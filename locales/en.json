@@ -6235,6 +6235,16 @@
   "chatTransOn": "On",
   "chatTransOff": "Off",
   "chatTransScopeSession": "Session",
+  "chatTransSessionToggleLabel": "Translate This Session",
+  "chatTransStatusSessionOnFmt": "On for this session · {mode}",
+  "@chatTransStatusSessionOnFmt": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTransStatusSessionOff": "Off for this session",
   "chatTransScopeResetSessionFmt": "Reset to {agent} default",
   "@chatTransScopeResetSessionFmt": {
     "placeholders": {

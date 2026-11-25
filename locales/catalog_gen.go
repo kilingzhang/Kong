@@ -34144,6 +34144,38 @@ func (msgs Messages) ChatTransScopeSession() string {
 	return Catalog.Format(msgs.locale, "chatTransScopeSession", nil)
 }
 
+// ChatTransSessionToggleLabel says "Translate This Session"
+// in the language the app shows.
+func ChatTransSessionToggleLabel() string { return In(i18n.Locale()).ChatTransSessionToggleLabel() }
+
+// ChatTransSessionToggleLabel says "Translate This Session"
+// in the language of msgs.
+func (msgs Messages) ChatTransSessionToggleLabel() string {
+	return Catalog.Format(msgs.locale, "chatTransSessionToggleLabel", nil)
+}
+
+// ChatTransStatusSessionOnFmt says "On for this session · {mode}"
+// in the language the app shows.
+func ChatTransStatusSessionOnFmt(mode string) string {
+	return In(i18n.Locale()).ChatTransStatusSessionOnFmt(mode)
+}
+
+// ChatTransStatusSessionOnFmt says "On for this session · {mode}"
+// in the language of msgs.
+func (msgs Messages) ChatTransStatusSessionOnFmt(mode string) string {
+	return Catalog.Format(msgs.locale, "chatTransStatusSessionOnFmt", map[string]any{"mode": mode})
+}
+
+// ChatTransStatusSessionOff says "Off for this session"
+// in the language the app shows.
+func ChatTransStatusSessionOff() string { return In(i18n.Locale()).ChatTransStatusSessionOff() }
+
+// ChatTransStatusSessionOff says "Off for this session"
+// in the language of msgs.
+func (msgs Messages) ChatTransStatusSessionOff() string {
+	return Catalog.Format(msgs.locale, "chatTransStatusSessionOff", nil)
+}
+
 // ChatTransScopeResetSessionFmt says "Reset to {agent} default"
 // in the language the app shows.
 func ChatTransScopeResetSessionFmt(agent string) string {

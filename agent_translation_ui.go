@@ -655,38 +655,26 @@ func (a *app) renderTranslationSideOrb(c *ui.Context, t *ui.Theme, p uiPalette, 
 		a.applyPillSurfaceSolid(pop, c, p, 14, false, false)
 		pop.Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, mapBoolFloat(t.Dark, 0.38, 0.14)))
 		pop.Children(func() {
-			// Header: plugin name + clear ON/OFF status line + master switch
-			ui.Row(c.Key("trans-pop-hdr-"+blk.ID)).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
-					statusDotCol := tones.Tertiary.Alpha(0.55)
-					statusTextCol := tones.Tertiary
-					statusText := stateWord
-					if active {
-						statusDotCol = p.Accent
-						statusTextCol = tones.Secondary
-						statusText = stateWord + " · " + modeLbl
-					}
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(statusDotCol).Shrink(0)
-						ui.Text(c, statusText).FontSize(11).FontWeight(mapBoolInt(active, 500, 400)).TextColor(statusTextCol).SingleLine().Ellipsis("…")
-					})
-				})
-				activeVal := active
-				toggleSw := settingsSwitchKeyed(c.Key("trans-toggle-"+blk.ID), &activeVal).
-					Label(tx.ChatTransLabel()).Shrink(0)
-				toggleSw.OnChange(func() {
-					if sessID != "" {
-						a.setTranslationSessionOverride(sessID, activeVal)
-					} else {
-						a.setTranslationAgentOverride(effEngine, activeVal)
-					}
+			// Header: plugin name + unambiguous current-session status
+			ui.Column(c.Key("trans-pop-hdr-"+blk.ID)).FillWidth().Gap(3).Children(func() {
+				ui.Text(c, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+				statusDotCol := tones.Tertiary.Alpha(0.55)
+				statusTextCol := tones.Tertiary
+				statusText := tx.ChatTransStatusSessionOff()
+				if active {
+					statusDotCol = p.Accent
+					statusTextCol = tones.Secondary
+					statusText = tx.ChatTransStatusSessionOnFmt(modeLbl)
+				}
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(6, 6).Radius(3).Background(statusDotCol).Shrink(0)
+					ui.Text(c, statusText).FontSize(11).FontWeight(mapBoolInt(active, 500, 400)).TextColor(statusTextCol).SingleLine().Ellipsis("…")
 				})
 			})
 
 			ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.75))
 
-			// Reading Mode 3-way segmented selector (softly dimmed when session translation is off)
+			// Reading Mode 3-way segmented selector (softly dimmed when current session is off)
 			modeBar := ui.Row(c.Key("trans-pop-modes-"+blk.ID)).FillWidth().Padding(2).Radius(8).
 				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder.Alpha(0.6)).Gap(2)
 			if !active {
@@ -723,9 +711,27 @@ func (a *app) renderTranslationSideOrb(c *ui.Context, t *ui.Theme, p uiPalette, 
 				}
 			})
 
-			// Toggle switch rows: Agent default + Expression learning
-			ui.Column(c.Key("trans-pop-switches-"+blk.ID)).FillWidth().Gap(8).Children(func() {
+			// Toggle switch rows: each switch states its exact scope explicitly.
+			ui.Column(c.Key("trans-pop-switches-"+blk.ID)).FillWidth().Gap(9).Children(func() {
 				agentOnVal := a.translationAgentEnabled(effEngine)
+				if sessID != "" {
+					activeVal := active
+					sessLbl := tx.ChatTransSessionToggleLabel()
+					ui.Row(c.Key("trans-session-row-"+blk.ID)).FillWidth().MinHeight(24).Gap(10).
+						AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+						ui.Text(c, sessLbl).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+						toggleSw := settingsSwitchKeyed(c.Key("trans-toggle-"+blk.ID), &activeVal).
+							Label(sessLbl).Shrink(0)
+						toggleSw.OnChange(func() {
+							if activeVal == a.translationAgentEnabled(effEngine) {
+								a.clearTranslationSessionOverride(sessID)
+							} else {
+								a.setTranslationSessionOverride(sessID, activeVal)
+							}
+						})
+					})
+				}
+
 				agLbl := tx.ChatTransScopeAgentDefaultFmt(agentLabel)
 				ui.Row(c.Key("trans-scope-agent-row-"+blk.ID)).FillWidth().MinHeight(24).Gap(10).
 					AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -734,24 +740,11 @@ func (a *app) renderTranslationSideOrb(c *ui.Context, t *ui.Theme, p uiPalette, 
 						Label(agLbl).Shrink(0)
 					agSw.OnChange(func() {
 						a.setTranslationAgentOverride(effEngine, agentOnVal)
+						if sessID != "" && a.translationScopeSource(sessID, effEngine) == "session" && a.translationEnabledFor(sessID, effEngine) == agentOnVal {
+							a.clearTranslationSessionOverride(sessID)
+						}
 					})
 				})
-
-				if sessID != "" && scopeSrc == "session" && active != agentOnVal {
-					rstLbl := tx.ChatTransScopeResetSessionFmt(agentLabel)
-					rBtn := ui.ButtonBase(c.Key("trans-scope-reset-"+blk.ID)).Height(20).Padding(0, 2).Radius(4).
-						Justify(ui.Start).AlignItems(ui.Center).Label(rstLbl)
-					rstFg := tones.Tertiary
-					if touchHover(c, rBtn) || rBtn.Pressed() {
-						rstFg = p.Accent
-					}
-					rBtn.Children(func() {
-						ui.Text(c, rstLbl).FontSize(11).TextColor(rstFg).SingleLine().Ellipsis("…")
-					})
-					rBtn.OnClick(func() {
-						a.clearTranslationSessionOverride(sessID)
-					})
-				}
 
 				learnVal := a.prefs.Translation.LearningEnabled
 				ui.Row(c.Key("trans-learn-row-"+blk.ID)).FillWidth().MinHeight(24).Gap(10).

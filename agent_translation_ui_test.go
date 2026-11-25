@@ -122,17 +122,35 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	agentLabel := translationEngineDisplayLabel(agentsvc.EngineCodex)
 	agDefaultLbl := tx.ChatTransScopeAgentDefaultFmt(agentLabel)
 
-	// 1. Master session toggle switch (true -> false)
+	// 1. Current-session toggle switch (true -> false -> true auto-clears override)
 	if !a.translationEnabledFor(sessID, agentsvc.EngineCodex) {
 		t.Fatal("expected translation active initially")
 	}
-	clickSwitchByLabel(tx.ChatTransLabel())
+	clickSwitchByLabel(tx.ChatTransSessionToggleLabel())
 	if a.translationEnabledFor(sessID, agentsvc.EngineCodex) {
-		t.Fatal("expected master switch click to disable session translation")
+		t.Fatal("expected session switch click to disable current-session translation")
 	}
-	// Reset link should appear once session diverges from agent default.
-	if _, ok := tt.Find(tx.ChatTransScopeResetSessionFmt(agentLabel)); !ok {
-		t.Fatalf("expected session reset link after overriding session, texts=%v", tt.Texts())
+	if _, ok := tt.Find(tx.ChatTransStatusSessionOff()); !ok {
+		t.Fatalf("expected explicit session-off status %q, texts=%v", tx.ChatTransStatusSessionOff(), tt.Texts())
+	}
+	if _, ok := tt.Find(tx.ChatTransScopeResetSessionFmt(agentLabel)); ok {
+		t.Fatalf("expected confusing reset line removed from side orb popover, texts=%v", tt.Texts())
+	}
+
+	// Capture zh-Hans popover snapshot in OFF state (session off, agent default on).
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.Frame()
+	saveTranslationPreviewPNG(t, tt, "01c-side-orb-popover-zh-off")
+	a.prefs.Interface.Language = "en"
+	tt.Frame()
+
+	// Toggling session switch back ON to match agent default automatically clears session override.
+	clickSwitchByLabel(tx.ChatTransSessionToggleLabel())
+	if !a.translationEnabledFor(sessID, agentsvc.EngineCodex) {
+		t.Fatal("expected second session switch click to re-enable translation")
+	}
+	if a.translationScopeSource(sessID, agentsvc.EngineCodex) == "session" {
+		t.Fatal("expected matching session toggle to automatically clear stale session override")
 	}
 
 	// 2. Agent default switch (true -> false -> true)
@@ -140,10 +158,6 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	clickSwitchByLabel(agDefaultLbl)
 	if a.translationAgentEnabled(agentsvc.EngineCodex) == wasAgentOn {
 		t.Fatal("expected agent default switch click to toggle agent override")
-	}
-	// When session and agent default both agree (both false), reset link hides automatically.
-	if _, ok := tt.Find(tx.ChatTransScopeResetSessionFmt(agentLabel)); ok {
-		t.Fatalf("expected reset link hidden when session state matches agent default, texts=%v", tt.Texts())
 	}
 	clickSwitchByLabel(agDefaultLbl)
 	if a.translationAgentEnabled(agentsvc.EngineCodex) != wasAgentOn {
@@ -160,11 +174,8 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 		t.Fatal("expected second learning switch click to re-enable expression learning")
 	}
 
-	// Capture zh-Hans popover snapshots in both OFF (with session divergence) and ON states.
+	// Capture zh-Hans popover snapshot in ON state.
 	a.prefs.Interface.Language = "zh-Hans"
-	tt.Frame()
-	saveTranslationPreviewPNG(t, tt, "01c-side-orb-popover-zh-off")
-	a.clearTranslationSessionOverride(sessID)
 	tt.Frame()
 	saveTranslationPreviewPNG(t, tt, "01d-side-orb-popover-zh-on")
 	a.prefs.Interface.Language = "en"
