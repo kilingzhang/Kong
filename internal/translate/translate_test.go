@@ -499,3 +499,104 @@ func TestClientSSEStreamingAnalyzeAndTranslateWithFallback(t *testing.T) {
 		t.Fatalf("unexpected fallback result: partials=%d res=%+v", fbPartials, fbRes)
 	}
 }
+
+func TestReasoningEffortDefaultNoneAndAutoFallback(t *testing.T) {
+	// 1. Default sends reasoning_effort="none".
+	var seenEfforts []string
+	srvDefault := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"auto/deepseek-v4.1-flash"}]}`))
+		case "/v1/chat/completions":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			eff, _ := body["reasoning_effort"].(string)
+			seenEfforts = append(seenEfforts, eff)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"text\":\"Hello world\"}"}}]}`))
+		}
+	}))
+	defer srvDefault.Close()
+
+	cl1 := NewClient(Config{BaseURL: srvDefault.URL + "/v1"}, srvDefault.Client())
+	out, err := cl1.TranslateToEnglish(context.Background(), "你好世界")
+	if err != nil || out != "Hello world" {
+		t.Fatalf("TranslateToEnglish = (%q, %v), want Hello world", out, err)
+	}
+	if len(seenEfforts) != 1 || seenEfforts[0] != "none" {
+		t.Fatalf("expected default reasoning_effort=none, got %v", seenEfforts)
+	}
+
+	// 2. Gateway rejecting "none" automatically falls back to "low" and caches it.
+	var fbEfforts []string
+	srvFallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"strict-reasoning-model"}]}`))
+		case "/v1/chat/completions":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			eff, has := body["reasoning_effort"].(string)
+			if !has {
+				eff = "<omitted>"
+			}
+			fbEfforts = append(fbEfforts, eff)
+			if eff == "none" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"Unsupported value: 'none' is not supported for reasoning_effort"}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"translation\\\":\\\"你好\\\"}\"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		}
+	}))
+	defer srvFallback.Close()
+
+	cl2 := NewClient(Config{BaseURL: srvFallback.URL + "/v1"}, srvFallback.Client())
+	res, err := cl2.AnalyzeToChineseStream(context.Background(), "Hello", false, nil)
+	if err != nil || res.Translation != "你好" {
+		t.Fatalf("AnalyzeToChineseStream fallback = (%+v, %v)", res, err)
+	}
+	// Second call on a fresh Client to the same (baseURL, model) must use cached "low" directly.
+	cl2b := NewClient(Config{BaseURL: srvFallback.URL + "/v1"}, srvFallback.Client())
+	res2, err := cl2b.AnalyzeToChineseStream(context.Background(), "Hello again", false, nil)
+	if err != nil || res2.Translation != "你好" {
+		t.Fatalf("cached fallback call = (%+v, %v)", res2, err)
+	}
+	want := []string{"none", "low", "low"}
+	if len(fbEfforts) != len(want) || fbEfforts[0] != want[0] || fbEfforts[1] != want[1] || fbEfforts[2] != want[2] {
+		t.Fatalf("fallback efforts = %v, want %v", fbEfforts, want)
+	}
+
+	// 3. Gateway rejecting both "none" and "low" falls back to omitting reasoning_effort.
+	var omitEfforts []string
+	srvOmit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"legacy-non-reasoning"}]}`))
+		case "/v1/chat/completions":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if eff, has := body["reasoning_effort"]; has {
+				omitEfforts = append(omitEfforts, eff.(string))
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"Unknown parameter: reasoning_effort"}}`))
+				return
+			}
+			omitEfforts = append(omitEfforts, "<omitted>")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"text\":\"Done\"}"}}]}`))
+		}
+	}))
+	defer srvOmit.Close()
+
+	cl3 := NewClient(Config{BaseURL: srvOmit.URL + "/v1"}, srvOmit.Client())
+	if out3, err := cl3.TranslateToEnglish(context.Background(), "完成"); err != nil || out3 != "Done" {
+		t.Fatalf("omit fallback = (%q, %v)", out3, err)
+	}
+	wantOmit := []string{"none", "low", "<omitted>"}
+	if len(omitEfforts) != len(wantOmit) || omitEfforts[0] != wantOmit[0] || omitEfforts[1] != wantOmit[1] || omitEfforts[2] != wantOmit[2] {
+		t.Fatalf("omit efforts = %v, want %v", omitEfforts, wantOmit)
+	}
+}

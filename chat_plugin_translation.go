@@ -1083,14 +1083,11 @@ func (a *app) requestItemTranslation(sessionID, engine string, sv *agentSessionV
 			}
 		}
 
+		var streamFlushMu sync.Mutex
 		var lastStreamFlush time.Time
-		res, err := cl.AnalyzeToChineseStream(ctx, sourceText, learning, func(partial string) {
-			now := time.Now()
-			if !lastStreamFlush.IsZero() && now.Sub(lastStreamFlush) < 50*time.Millisecond {
-				return
-			}
-			lastStreamFlush = now
-			pText := partial
+		var pendingPartial string
+		var flushTimer *time.Timer
+		dispatchPartial := func(pText string) {
 			a.postTranslationUIUpdate(func() {
 				liveSV, liveRI := resolveLiveItem()
 				if liveSV == nil || liveRI == nil || liveRI.ExtensionOverlays == nil {
@@ -1106,6 +1103,48 @@ func (a *app) requestItemTranslation(sessionID, engine string, sv *agentSessionV
 				liveSV.contentSeq++
 				a.invalidateAllWindows()
 			})
+		}
+		defer func() {
+			streamFlushMu.Lock()
+			if flushTimer != nil {
+				flushTimer.Stop()
+				flushTimer = nil
+			}
+			streamFlushMu.Unlock()
+		}()
+		res, err := cl.AnalyzeToChineseStream(ctx, sourceText, learning, func(partial string) {
+			const minInterval = 45 * time.Millisecond
+			streamFlushMu.Lock()
+			now := time.Now()
+			if lastStreamFlush.IsZero() || now.Sub(lastStreamFlush) >= minInterval {
+				lastStreamFlush = now
+				pendingPartial = ""
+				if flushTimer != nil {
+					flushTimer.Stop()
+					flushTimer = nil
+				}
+				streamFlushMu.Unlock()
+				dispatchPartial(partial)
+				return
+			}
+			pendingPartial = partial
+			if flushTimer == nil {
+				wait := minInterval - now.Sub(lastStreamFlush)
+				flushTimer = time.AfterFunc(wait, func() {
+					streamFlushMu.Lock()
+					pText := pendingPartial
+					pendingPartial = ""
+					flushTimer = nil
+					if pText != "" {
+						lastStreamFlush = time.Now()
+					}
+					streamFlushMu.Unlock()
+					if pText != "" {
+						dispatchPartial(pText)
+					}
+				})
+			}
+			streamFlushMu.Unlock()
 		})
 		if err != nil {
 			a.finishItemTranslationError(resolveLiveItem, actualProvKey, err)
@@ -1319,14 +1358,11 @@ func (a *app) startSelectionTranslation(pv *agentPaneView, rawText string, ancho
 			return
 		}
 
+		var selFlushMu sync.Mutex
 		var lastFlush time.Time
-		emitPartial := func(partial string) {
-			now := time.Now()
-			if !lastFlush.IsZero() && now.Sub(lastFlush) < 40*time.Millisecond {
-				return
-			}
-			lastFlush = now
-			pText := partial
+		var pendingSel string
+		var selTimer *time.Timer
+		dispatchSelPartial := func(pText string) {
 			a.postTranslationUIUpdate(func() {
 				pop := pv.transSelectionPopup
 				if pop == nil || pop.reqID != reqID || !pop.loading || pop.translation == pText {
@@ -1335,6 +1371,48 @@ func (a *app) startSelectionTranslation(pv *agentPaneView, rawText string, ancho
 				pop.translation = pText
 				a.invalidateAllWindows()
 			})
+		}
+		defer func() {
+			selFlushMu.Lock()
+			if selTimer != nil {
+				selTimer.Stop()
+				selTimer = nil
+			}
+			selFlushMu.Unlock()
+		}()
+		emitPartial := func(partial string) {
+			const minInterval = 40 * time.Millisecond
+			selFlushMu.Lock()
+			now := time.Now()
+			if lastFlush.IsZero() || now.Sub(lastFlush) >= minInterval {
+				lastFlush = now
+				pendingSel = ""
+				if selTimer != nil {
+					selTimer.Stop()
+					selTimer = nil
+				}
+				selFlushMu.Unlock()
+				dispatchSelPartial(partial)
+				return
+			}
+			pendingSel = partial
+			if selTimer == nil {
+				wait := minInterval - now.Sub(lastFlush)
+				selTimer = time.AfterFunc(wait, func() {
+					selFlushMu.Lock()
+					pText := pendingSel
+					pendingSel = ""
+					selTimer = nil
+					if pText != "" {
+						lastFlush = time.Now()
+					}
+					selFlushMu.Unlock()
+					if pText != "" {
+						dispatchSelPartial(pText)
+					}
+				})
+			}
+			selFlushMu.Unlock()
 		}
 
 		if dir == "zh_to_en" {

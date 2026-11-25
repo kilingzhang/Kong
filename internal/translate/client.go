@@ -35,10 +35,11 @@ const (
 
 // Config configures an OpenAI-compatible translation client.
 type Config struct {
-	BaseURL string
-	Model   string // Empty means auto-resolve the first model from GET /models.
-	APIKey  string
-	LogFile string
+	BaseURL         string
+	Model           string // Empty means auto-resolve the first model from GET /models.
+	APIKey          string
+	LogFile         string
+	ReasoningEffort string // Empty defaults to "none" with automatic fallback to "low" then omitted.
 }
 
 // Client calls an OpenAI-compatible Chat Completions endpoint for prompt translation,
@@ -50,6 +51,83 @@ type Client struct {
 	modelMu       sync.Mutex
 	resolvedModel string
 	logMu         sync.Mutex
+}
+
+// cachedEffortByModel caches the highest-speed accepted reasoning_effort per
+// (baseURL, model) across Client instances so fallback probing happens at most once.
+var cachedEffortByModel sync.Map // key: baseURL + "\x00" + model -> string ("none", "low", or "")
+
+func effortFallbackChain(configured string) []string {
+	c := strings.ToLower(strings.TrimSpace(configured))
+	switch c {
+	case "", "none":
+		return []string{"none", "low", ""}
+	case "low":
+		return []string{"low", ""}
+	default:
+		return []string{c, "low", ""}
+	}
+}
+
+func resolveEffortCandidates(baseURL, model, configured string) []string {
+	key := baseURL + "\x00" + model
+	if strings.TrimSpace(configured) == "" {
+		if v, ok := cachedEffortByModel.Load(key); ok {
+			if cached, ok := v.(string); ok {
+				switch cached {
+				case "none":
+					return []string{"none", "low", ""}
+				case "low":
+					return []string{"low", ""}
+				case "":
+					return []string{""}
+				}
+			}
+		}
+	}
+	return effortFallbackChain(configured)
+}
+
+func rememberAcceptedEffort(baseURL, model, configured, effort string) {
+	if strings.TrimSpace(configured) != "" {
+		return
+	}
+	cachedEffortByModel.Store(baseURL+"\x00"+model, effort)
+}
+
+func applyReasoningEffort(bodyMap map[string]any, model, effort string) {
+	if effort != "" {
+		bodyMap["reasoning_effort"] = effort
+	}
+	if effort == "none" && strings.Contains(strings.ToLower(model), "deepseek") {
+		bodyMap["thinking"] = map[string]string{"type": "disabled"}
+	}
+}
+
+type gatewayStatusError struct {
+	statusCode int
+	detail     string
+	msg        string
+}
+
+func (e *gatewayStatusError) Error() string { return e.msg }
+
+func isUnsupportedReasoningEffortError(err error) bool {
+	var ge *gatewayStatusError
+	if !errors.As(err, &ge) {
+		return false
+	}
+	if ge.statusCode != http.StatusBadRequest && ge.statusCode != http.StatusUnprocessableEntity {
+		return false
+	}
+	low := strings.ToLower(ge.detail)
+	return strings.Contains(low, "reasoning") ||
+		strings.Contains(low, "effort") ||
+		strings.Contains(low, "thinking") ||
+		strings.Contains(low, "unsupported") ||
+		strings.Contains(low, "unknown parameter") ||
+		strings.Contains(low, "extra_forbidden") ||
+		strings.Contains(low, "unrecognized")
 }
 
 // NewClient constructs a translation client. If hc is nil, a default pooled http.Client is used.
@@ -567,6 +645,24 @@ func (c *Client) chatJSON(ctx context.Context, op, system, user string, timeout 
 	if err != nil {
 		return "", err
 	}
+	candidates := resolveEffortCandidates(base, model, c.cfg.ReasoningEffort)
+	var lastErr error
+	for idx, effort := range candidates {
+		out, attemptErr := c.chatJSONOnce(ctx, base, model, effort, op, system, user, timeout, secrets)
+		if attemptErr == nil {
+			rememberAcceptedEffort(base, model, c.cfg.ReasoningEffort, effort)
+			return out, nil
+		}
+		lastErr = attemptErr
+		if idx+1 < len(candidates) && isUnsupportedReasoningEffortError(attemptErr) {
+			continue
+		}
+		return "", attemptErr
+	}
+	return "", lastErr
+}
+
+func (c *Client) chatJSONOnce(ctx context.Context, base, model, effort, op, system, user string, timeout time.Duration, secrets []string) (string, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -578,9 +674,7 @@ func (c *Client) chatJSON(ctx context.Context, op, system, user string, timeout 
 			{"role": "user", "content": user},
 		},
 	}
-	if strings.Contains(strings.ToLower(model), "deepseek") {
-		bodyMap["thinking"] = map[string]string{"type": "disabled"}
-	}
+	applyReasoningEffort(bodyMap, model, effort)
 	rawReq, err := json.Marshal(bodyMap)
 	if err != nil {
 		return "", err
@@ -610,7 +704,7 @@ func (c *Client) chatJSON(ctx context.Context, op, system, user string, timeout 
 		detail := extractProviderError(respBytes)
 		msg := fmt.Sprintf("HTTP %d: %s", resp.StatusCode, safeDetail(detail, allSecrets, 400))
 		c.logFailure(op, model, endpoint, msg, allSecrets)
-		return "", errors.New(msg)
+		return "", &gatewayStatusError{statusCode: resp.StatusCode, detail: detail, msg: msg}
 	}
 
 	var completion struct {
@@ -648,6 +742,31 @@ func (c *Client) chatStream(
 	if err != nil {
 		return "", err
 	}
+	candidates := resolveEffortCandidates(base, model, c.cfg.ReasoningEffort)
+	var lastErr error
+	for idx, effort := range candidates {
+		out, attemptErr := c.chatStreamOnce(ctx, base, model, effort, op, system, user, idleTimeout, totalTimeout, secrets, onAccumulated)
+		if attemptErr == nil {
+			rememberAcceptedEffort(base, model, c.cfg.ReasoningEffort, effort)
+			return out, nil
+		}
+		lastErr = attemptErr
+		if idx+1 < len(candidates) && isUnsupportedReasoningEffortError(attemptErr) {
+			continue
+		}
+		return "", attemptErr
+	}
+	return "", lastErr
+}
+
+func (c *Client) chatStreamOnce(
+	ctx context.Context,
+	base, model, effort string,
+	op, system, user string,
+	idleTimeout, totalTimeout time.Duration,
+	secrets []string,
+	onAccumulated func(string),
+) (string, error) {
 	if totalTimeout <= 0 {
 		totalTimeout = streamTotalTimeout
 	}
@@ -680,9 +799,7 @@ func (c *Client) chatStream(
 			{"role": "user", "content": user},
 		},
 	}
-	if strings.Contains(strings.ToLower(model), "deepseek") {
-		bodyMap["thinking"] = map[string]string{"type": "disabled"}
-	}
+	applyReasoningEffort(bodyMap, model, effort)
 	rawReq, err := json.Marshal(bodyMap)
 	if err != nil {
 		return "", err
@@ -722,7 +839,7 @@ func (c *Client) chatStream(
 		detail := extractProviderError(respBytes)
 		msg := fmt.Sprintf("HTTP %d: %s", resp.StatusCode, safeDetail(detail, allSecrets, 400))
 		c.logFailure(op, model, endpoint, msg, allSecrets)
-		return "", errors.New(msg)
+		return "", &gatewayStatusError{statusCode: resp.StatusCode, detail: detail, msg: msg}
 	}
 
 	// Graceful fallback if the gateway ignored stream:true and returned standard JSON.

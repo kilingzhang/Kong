@@ -235,6 +235,12 @@ func (a *app) renderAgentAssistantBody(
 		return workbench.RenderMarkdown(c, item.Text, mdOpts, true), true
 	}
 	renderText := a.assistantDisplayTextForRender(item)
+	streamingChinese := false
+	if ov := a.itemTranslationOverlay(item); ov != nil &&
+		a.prefs.Translation.ReadingMode == translationModeChinese &&
+		ov.Status == "translating" && strings.TrimSpace(ov.Translated) != "" {
+		streamingChinese = true
+	}
 	matches := collectAssistantCitations(renderText)
 	standalone := make([]assistantCitationMatch, 0, len(matches))
 	for _, match := range matches {
@@ -243,7 +249,7 @@ func (a *app) renderAgentAssistantBody(
 		}
 	}
 	if len(standalone) == 0 {
-		return workbench.RenderMarkdown(c, renderText, mdOpts, false), true
+		return workbench.RenderMarkdown(c, renderText, mdOpts, streamingChinese), true
 	}
 	body := ui.Column(c.Key("msg-body-" + agentItemKey(item))).FillWidth().MinWidth(0).Gap(8)
 	body.Children(func() {
