@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"kong/internal/creation"
+	"kong/internal/kongdb"
 )
 
 func TestConfigSnapshotAndPreferenceValues(t *testing.T) {
@@ -137,24 +138,26 @@ func TestLogFilesAndListMetadata(t *testing.T) {
 
 func TestStoreDecodeAndFilter(t *testing.T) {
 	stateDir := t.TempDir()
-	store := `{
-  "version": 1,
-  "revision": 7,
-  "projects": [{"id":"p1","name":"Kong","root_path":"/Users/example/Kong","created_at":1,"updated_at":2}],
-  "sessions": [
-    {"id":"s1","project_id":"p1","title":"Fix the login","status":"idle","updated_at":2},
-    {"id":"s2","project_id":"p1","title":"Archived","status":"archived","archived_at":3,"updated_at":3}
-  ]
-}`
-	if err := os.WriteFile(filepath.Join(stateDir, "agent_store.json"), []byte(store), 0600); err != nil {
+	db, err := kongdb.OpenStateDir(stateDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	var disk storeDisk
-	if err := readJSONBounded(filepath.Join(stateDir, "agent_store.json"), maxStoreBytes, &disk); err != nil {
+	defer func() { _ = db.Close() }()
+	if err := db.SaveAgentStore(kongdb.AgentStoreState{
+		Meta: kongdb.AgentStoreMeta{Revision: 7},
+		Projects: []kongdb.ProjectRow{
+			{ID: "p1", Name: "Kong", RootPath: "/Users/example/Kong", DataJSON: `{"id":"p1","name":"Kong","root_path":"/Users/example/Kong","created_at":1,"updated_at":2}`, UpdatedAtMs: 2},
+		},
+		Sessions: []kongdb.SessionRow{
+			{ID: "s1", ProjectID: "p1", Provider: "codex", Status: "idle", DataJSON: `{"id":"s1","project_id":"p1","title":"Fix the login","status":"idle","updated_at":2}`, UpdatedAtMs: 2},
+			{ID: "s2", ProjectID: "p1", Provider: "codex", Status: "archived", Archived: true, DataJSON: `{"id":"s2","project_id":"p1","title":"Archived","status":"archived","archived_at":3,"updated_at":3}`, UpdatedAtMs: 3},
+		},
+		UpdatedAtMs: 3,
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(disk.Projects) != 1 || len(disk.Sessions) != 2 {
-		t.Fatalf("unexpected store decode: %+v", disk)
+	if err := runStore([]string{"--state-dir", stateDir, "--kind", "sessions"}); err != nil {
+		t.Fatalf("runStore: %v", err)
 	}
 }
 

@@ -8,13 +8,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"crypto/sha512"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"net/http"
 	"os"
@@ -24,10 +20,11 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"kong/internal/binmgr"
 )
 
 const (
-	antigravityBinaryConfigFile         = "antigravity_binary_config.json"
 	antigravityManagedActiveFile        = "active.json"
 	antigravityManagedCompleteFile      = ".install-complete.json"
 	antigravityManifestBaseURL          = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
@@ -75,11 +72,7 @@ var (
 	}
 )
 
-type persistedAgyProbe struct {
-	RealPath   string `json:"real_path"`
-	VersionRaw string `json:"version_raw"`
-	CheckedAt  int64  `json:"checked_at"`
-}
+type persistedAgyProbe = binmgr.ProbeRecord
 
 type persistedAntigravityBinaryConfig struct {
 	Config              CodexBinaryConfig            `json:"config"`
@@ -112,13 +105,6 @@ func antigravityStagingRootDir(stateDir string) string {
 		return ""
 	}
 	return filepath.Join(filepath.Clean(clean), "tools", "antigravity-staging")
-}
-
-func (s *Service) antigravityBinaryConfigFilePath() string {
-	if strings.TrimSpace(s.stateDir) == "" {
-		return ""
-	}
-	return filepath.Join(filepath.Clean(s.stateDir), antigravityBinaryConfigFile)
 }
 
 func detectHostMusl(goos, goarch string) bool {
@@ -297,34 +283,23 @@ func parseCustomAntigravityFeed(body []byte, target, defaultExe, defaultFormat s
 	})
 }
 
+const antigravityBinaryConfigKey = "antigravity_binary_config"
+
 func (s *Service) initAntigravityBinaryManager() {
 	s.agyMu.Lock()
 	s.agyCfg = normalizeCodexBinaryConfig(CodexBinaryConfig{})
 	var loadedProbes map[string]persistedAgyProbe
-	if path := s.antigravityBinaryConfigFilePath(); path != "" {
-		if data, err := os.ReadFile(path); err == nil {
-			var doc persistedAntigravityBinaryConfig
-			if json.Unmarshal(data, &doc) == nil {
-				s.agyCfg = normalizeCodexBinaryConfig(doc.Config)
-				s.agyCachedLatest = strings.TrimSpace(doc.CachedLatestVersion)
-				s.agyCachedAsset = doc.CachedAsset
-				s.agyLastCheckedAt = doc.LastCheckedAt
-				loadedProbes = doc.ProbeCache
-			}
-		}
+	var doc persistedAntigravityBinaryConfig
+	if s.readConfigJSON(antigravityBinaryConfigKey, &doc) {
+		s.agyCfg = normalizeCodexBinaryConfig(doc.Config)
+		s.agyCachedLatest = strings.TrimSpace(doc.CachedLatestVersion)
+		s.agyCachedAsset = doc.CachedAsset
+		s.agyLastCheckedAt = doc.LastCheckedAt
+		loadedProbes = doc.ProbeCache
 	}
 	s.agyMu.Unlock()
 
-	if len(loadedProbes) > 0 {
-		s.agyProbeMu.Lock()
-		for k, v := range loadedProbes {
-			if len(s.agyProbeCache) >= antigravityMaxPersistedProbes {
-				break
-			}
-			s.agyProbeCache[k] = v
-		}
-		s.agyProbeMu.Unlock()
-	}
+	s.agyProbes.Import(loadedProbes)
 
 	if managedRoot := antigravityManagedRootDir(s.stateDir); managedRoot != "" {
 		cleanupStaleBinaryStaging(managedRoot)
@@ -430,49 +405,14 @@ func (s *Service) closeAntigravityBinaryManager() {
 }
 
 func (s *Service) saveAntigravityBinaryConfigLocked() error {
-	path := s.antigravityBinaryConfigFilePath()
-	if path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	s.agyProbeMu.Lock()
-	probesCopy := make(map[string]persistedAgyProbe, len(s.agyProbeCache))
-	for k, v := range s.agyProbeCache {
-		probesCopy[k] = v
-	}
-	s.agyProbeMu.Unlock()
-
 	doc := persistedAntigravityBinaryConfig{
 		Config:              s.agyCfg,
 		CachedLatestVersion: s.agyCachedLatest,
 		CachedAsset:         s.agyCachedAsset,
 		LastCheckedAt:       s.agyLastCheckedAt,
-		ProbeCache:          probesCopy,
+		ProbeCache:          s.agyProbes.Export(),
 	}
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".agy-bin-cfg-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, path)
+	return s.writeConfigJSON(antigravityBinaryConfigKey, doc)
 }
 
 func (s *Service) isAgyPhaseActiveLocked() bool {
@@ -1457,114 +1397,45 @@ func (s *Service) setAntigravityBinaryPhase(opID, phase, progressLine string) {
 }
 
 func (s *Service) downloadAndVerifyAntigravityAsset(ctx context.Context, opID string, asset *AntigravityReleaseAsset, archivePath string) error {
-	if strings.TrimSpace(asset.URL) == "" {
-		return newBinaryOpError("download_failed", "Missing download URL for Antigravity CLI.", nil)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
-	if err != nil {
-		return newBinaryOpError("download_failed", fmt.Sprintf("Invalid download URL: %v", err), err)
-	}
-	req.Header.Set("User-Agent", "kong/"+s.version)
-
-	resp, err := s.httpClientOrDefault().Do(req)
-	if err != nil {
-		return newBinaryOpError("download_failed", fmt.Sprintf("Antigravity download failed: %v", err), err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return newBinaryOpError("download_failed", fmt.Sprintf("Download server returned HTTP %d.", resp.StatusCode), nil)
-	}
-
-	totalBytes := asset.ArchiveBytes
-	if totalBytes <= 0 && resp.ContentLength > 0 {
-		totalBytes = resp.ContentLength
-	}
-	if totalBytes > 0 {
-		s.agyMu.Lock()
-		if s.agyOperationID == opID {
-			s.agyTotalBytes = totalBytes
-		}
-		s.agyMu.Unlock()
-	}
-
-	outFile, err := os.OpenFile(archivePath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
-	if err != nil {
-		return newBinaryOpError("download_failed", fmt.Sprintf("Create archive file: %v", err), err)
-	}
-	defer outFile.Close()
-
-	var hasher hash.Hash
-	expectedHex := ""
-	if s512 := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(asset.SHA512), "sha512:")); s512 != "" {
-		hasher = sha512.New()
-		expectedHex = s512
-	} else if s256 := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(asset.SHA256), "sha256:")); s256 != "" {
-		hasher = sha256.New()
-		expectedHex = s256
-	} else {
-		return newBinaryOpError("checksum_mismatch", "Antigravity release metadata is missing a cryptographic checksum.", nil)
-	}
-
-	maxAllowed := int64(antigravityMaxDownloadBytes)
-	if asset.ArchiveBytes > 0 {
-		maxAllowed = asset.ArchiveBytes
-	}
-
-	buf := make([]byte, 64*1024)
-	var downloaded int64
-	lastEmit := time.Time{}
-
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			chunk := buf[:n]
-			downloaded += int64(n)
-			if downloaded > maxAllowed {
-				return newBinaryOpError("checksum_mismatch", "The Antigravity download exceeded its allowed size.", nil)
+	err := binmgr.DownloadAndVerify(ctx, binmgr.DownloadSpec{
+		Label:            "Antigravity CLI",
+		URL:              asset.URL,
+		UserAgent:        "kong/" + s.version,
+		DestPath:         archivePath,
+		HTTPClient:       s.httpClientOrDefault(),
+		ExpectedBytes:    asset.ArchiveBytes,
+		MaxBytes:         antigravityMaxDownloadBytes,
+		SHA512:           asset.SHA512,
+		SHA256:           asset.SHA256,
+		RequireDigest:    true,
+		ProgressThrottle: agentProgressThrottle,
+		OnTotalResolved: func(totalBytes int64) {
+			s.agyMu.Lock()
+			if s.agyOperationID == opID {
+				s.agyTotalBytes = totalBytes
 			}
-			if _, wErr := outFile.Write(chunk); wErr != nil {
-				return newBinaryOpError("download_failed", fmt.Sprintf("Write archive file: %v", wErr), wErr)
-			}
-			_, _ = hasher.Write(chunk)
-
-			if time.Since(lastEmit) >= agentProgressThrottle || (totalBytes > 0 && downloaded >= totalBytes) {
-				lastEmit = time.Now()
-				s.agyMu.Lock()
-				if s.agyOperationID == opID && s.isAgyPhaseActiveLocked() {
-					s.agyDownloaded = downloaded
-					if totalBytes > 0 {
-						s.agyTotalBytes = totalBytes
-					}
-					st := s.buildAntigravityBinaryStateLocked(context.Background())
-					s.agyMu.Unlock()
-					s.maybeBroadcastAntigravityBinaryState(st)
-				} else {
-					s.agyMu.Unlock()
+			s.agyMu.Unlock()
+		},
+		OnProgress: func(downloaded, totalBytes int64) {
+			s.agyMu.Lock()
+			if s.agyOperationID == opID && s.isAgyPhaseActiveLocked() {
+				s.agyDownloaded = downloaded
+				if totalBytes > 0 {
+					s.agyTotalBytes = totalBytes
 				}
+				st := s.buildAntigravityBinaryStateLocked(context.Background())
+				s.agyMu.Unlock()
+				s.maybeBroadcastAntigravityBinaryState(st)
+			} else {
+				s.agyMu.Unlock()
 			}
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			return newBinaryOpError("download_failed", fmt.Sprintf("Interrupted reading Antigravity archive: %v", readErr), readErr)
-		}
+		},
+	})
+	var bErr *binmgr.OpError
+	if errors.As(err, &bErr) {
+		return newBinaryOpError(bErr.Kind, bErr.Detail, bErr.Cause)
 	}
-
-	if err := outFile.Sync(); err != nil {
-		return newBinaryOpError("download_failed", fmt.Sprintf("Flush archive file: %v", err), err)
-	}
-	if asset.ArchiveBytes > 0 && downloaded != asset.ArchiveBytes {
-		return newBinaryOpError("checksum_mismatch", fmt.Sprintf("Downloaded archive size %d bytes does not match expected %d bytes.", downloaded, asset.ArchiveBytes), nil)
-	}
-	if actualHex := hex.EncodeToString(hasher.Sum(nil)); actualHex != expectedHex {
-		return newBinaryOpError("checksum_mismatch", "The Antigravity download failed its checksum verification. Nothing was installed.", nil)
-	}
-	return nil
+	return err
 }
 
 func extractAntigravityArchive(ctx context.Context, archivePath, destDir, format, expectedExeName string) (string, int64, error) {
@@ -2267,25 +2138,7 @@ func (s *Service) reconcileAntigravitySingleCopyLocked(localCand resolvedCandida
 }
 
 func buildAgyFingerprintKey(execPath, realPath string) (string, bool) {
-	eInfo, err := os.Stat(execPath)
-	if err != nil || eInfo.IsDir() {
-		return "", false
-	}
-	rInfo := eInfo
-	if realPath != "" && realPath != execPath {
-		if ri, rErr := os.Stat(realPath); rErr == nil && !ri.IsDir() {
-			rInfo = ri
-		}
-	}
-	return fmt.Sprintf("%s|%s|%d|%d|%o|%d|%d",
-		filepath.Clean(execPath),
-		filepath.Clean(realPath),
-		rInfo.Size(),
-		rInfo.ModTime().UnixNano(),
-		rInfo.Mode().Perm(),
-		eInfo.Size(),
-		eInfo.ModTime().UnixNano(),
-	), true
+	return binmgr.BuildExecutableFingerprint(execPath, realPath)
 }
 
 func (s *Service) recordVerifiedAgyProbe(execPath, realPath, versionRaw string) {
@@ -2293,16 +2146,11 @@ func (s *Service) recordVerifiedAgyProbe(execPath, realPath, versionRaw string) 
 	if !ok || strings.TrimSpace(versionRaw) == "" {
 		return
 	}
-	s.agyProbeMu.Lock()
-	if len(s.agyProbeCache) >= antigravityMaxPersistedProbes {
-		clear(s.agyProbeCache)
-	}
-	s.agyProbeCache[key] = persistedAgyProbe{
+	s.agyProbes.Put(key, persistedAgyProbe{
 		RealPath:   realPath,
 		VersionRaw: versionRaw,
 		CheckedAt:  time.Now().UnixMilli(),
-	}
-	s.agyProbeMu.Unlock()
+	})
 }
 
 func (s *Service) probeAntigravityBinaryCached(ctx context.Context, execPath, realPath, harnessPath string, baseEnv []string) (Semver, bool) {
@@ -2311,10 +2159,7 @@ func (s *Service) probeAntigravityBinaryCached(ctx context.Context, execPath, re
 		return Semver{}, false
 	}
 
-	s.agyProbeMu.Lock()
-	cached, hit := s.agyProbeCache[key]
-	s.agyProbeMu.Unlock()
-	if hit && cached.VersionRaw != "" {
+	if cached, hit := s.agyProbes.Get(key); hit && cached.VersionRaw != "" {
 		if sv, valid := parseSemverToken(cached.VersionRaw); valid {
 			return sv, true
 		}
@@ -2326,16 +2171,11 @@ func (s *Service) probeAntigravityBinaryCached(ctx context.Context, execPath, re
 		return Semver{}, false
 	}
 
-	s.agyProbeMu.Lock()
-	if len(s.agyProbeCache) >= antigravityMaxPersistedProbes {
-		clear(s.agyProbeCache)
-	}
-	s.agyProbeCache[key] = persistedAgyProbe{
+	s.agyProbes.Put(key, persistedAgyProbe{
 		RealPath:   realPath,
 		VersionRaw: sv.Raw,
 		CheckedAt:  time.Now().UnixMilli(),
-	}
-	s.agyProbeMu.Unlock()
+	})
 
 	return sv, true
 }
@@ -2387,20 +2227,11 @@ func probeAntigravityVersionOnce(ctx context.Context, execPath, harnessPath, cli
 }
 
 func (s *Service) invalidateAgyProbeCacheUnder(root string) {
-	cleanRoot := filepath.Clean(root)
-	s.agyProbeMu.Lock()
-	for k := range s.agyProbeCache {
-		if strings.Contains(k, cleanRoot) {
-			delete(s.agyProbeCache, k)
-		}
-	}
-	s.agyProbeMu.Unlock()
+	s.agyProbes.InvalidateUnder(root)
 }
 
 func (s *Service) invalidateAllAgyProbeCache() {
-	s.agyProbeMu.Lock()
-	clear(s.agyProbeCache)
-	s.agyProbeMu.Unlock()
+	s.agyProbes.Clear()
 }
 
 func detectAntigravityBinaryOwnership(resolvedPath, realPath, mergedPath string) (source, updateCmd, updateBin string, updateArgs []string) {

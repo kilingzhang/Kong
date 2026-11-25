@@ -65,23 +65,7 @@ type activeClaudeLoginFlow struct {
 
 var claudeAuthURLRE = regexp.MustCompile(`https://[^\s"'<>]+`)
 
-func (s *Service) claudeConfigFilePath() string {
-	if strings.TrimSpace(s.stateDir) == "" {
-		return ""
-	}
-	return filepath.Join(filepath.Clean(s.stateDir), "claude-config.json")
-}
-
-func (s *Service) claudeSessionDataPath(sessionID string) string {
-	if strings.TrimSpace(s.stateDir) == "" || strings.TrimSpace(sessionID) == "" {
-		return ""
-	}
-	cleanKey := cleanSessionMediaKey(sessionID)
-	if cleanKey == "" || cleanKey == "draft" {
-		return ""
-	}
-	return filepath.Join(filepath.Clean(s.stateDir), "claude_sessions", cleanKey+".json")
-}
+const claudeConfigKey = "claude_config"
 
 func (s *Service) initClaudeRuntime() {
 	LoadClaudeModelManifestFromDisk(s.stateDir)
@@ -93,16 +77,8 @@ func (s *Service) initClaudeRuntime() {
 	s.claudeProbesByInstance = make(map[string]*claudeInstanceProbeEntry)
 	s.claudeTextOnlyModels = make(map[string]bool)
 	s.claudeFirstProbeDone = make(chan struct{})
-	p := s.claudeConfigFilePath()
-	if p == "" {
-		return
-	}
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		return
-	}
 	var doc persistedClaudeConfigDoc
-	if json.Unmarshal(raw, &doc) != nil {
+	if !s.readConfigJSON(claudeConfigKey, &doc) {
 		return
 	}
 	s.claudeCfg = normalizeClaudeConfig(doc.Config)
@@ -203,10 +179,6 @@ func (s *Service) cancelClaudeStatusRefreshLocked(id string) {
 }
 
 func (s *Service) saveClaudeConfigLocked() {
-	p := s.claudeConfigFilePath()
-	if p == "" {
-		return
-	}
 	doc := persistedClaudeConfigDoc{
 		Config: s.claudeCfg,
 	}
@@ -218,9 +190,7 @@ func (s *Service) saveClaudeConfigLocked() {
 		doc.CachedBinaryPath = cp.BinaryPath
 		doc.CachedConfigDir = s.resolveClaudeConfigDirLocked()
 	}
-	if raw, err := json.MarshalIndent(doc, "", "  "); err == nil {
-		_ = writeAtomicSecretFile(p, append(raw, '\n'))
-	}
+	_ = s.writeConfigJSON(claudeConfigKey, doc)
 }
 
 func slugifyClaudeInstanceID(raw string) string {
@@ -462,18 +432,19 @@ func (s *Service) ClaudeStatusForInstance(ctx context.Context, instanceID string
 	}
 	instID := normalizeClaudeInstanceID(instanceID)
 	binSt, _ := s.ExternalCLIBinaryStatus(ctx, EngineClaude)
+	pluginDirs := s.ClaudeRuntimePluginDirs(s.stateDir)
 	s.claudeMu.Lock()
 	defer s.claudeMu.Unlock()
-	return s.claudeStatusForInstanceLocked(instID, binSt)
+	return s.claudeStatusForInstanceLocked(instID, binSt, pluginDirs)
 }
 
-func (s *Service) claudeStatusForInstanceLocked(instID string, binSt CodexBinaryState) ClaudeStatus {
+func (s *Service) claudeStatusForInstanceLocked(instID string, binSt CodexBinaryState, pluginDirs []string) ClaudeStatus {
 	binPath := strings.TrimSpace(binSt.ExecutablePath)
 	version := strings.TrimSpace(binSt.InstalledVersion)
 
 	cfg := cloneClaudeConfig(claudeConfigForInstance(s.claudeCfg, instID))
 	cfgDir := resolveClaudeConfigDir(cfg.ConfigDir)
-	cacheKey := binPath + "\x00" + cfgDir
+	cacheKey := binPath + "\x00" + cfgDir + "\x00" + strings.Join(pluginDirs, "\x1f")
 
 	activeID := normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
 	authState := s.claudeAuthState
@@ -657,7 +628,8 @@ func (s *Service) refreshClaudeStatusOnce(ctx context.Context, instID string, re
 	version := strings.TrimSpace(binSt.InstalledVersion)
 	cfg := refresh.config
 	cfgDir := refresh.configDir
-	cacheKey := binPath + "\x00" + cfgDir
+	pluginDirs := s.ClaudeRuntimePluginDirs(s.stateDir)
+	cacheKey := binPath + "\x00" + cfgDir + "\x00" + strings.Join(pluginDirs, "\x1f")
 
 	s.claudeMu.Lock()
 	if err := ctx.Err(); err != nil {
@@ -667,7 +639,7 @@ func (s *Service) refreshClaudeStatusOnce(ctx context.Context, instID string, re
 	active := instID == normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
 	if !binSt.Installed || binPath == "" {
 		s.markClaudeFirstProbeSettledLocked()
-		st := s.claudeStatusForInstanceLocked(instID, binSt)
+		st := s.claudeStatusForInstanceLocked(instID, binSt, pluginDirs)
 		s.claudeMu.Unlock()
 		if active {
 			s.broadcastClaudeStatus(st, refresh)
@@ -683,7 +655,7 @@ func (s *Service) refreshClaudeStatusOnce(ctx context.Context, instID string, re
 		entry.hasUsage && time.Since(entry.probedAt) < claudeProbeTTL {
 		// A forced call arriving after this decision must start a fresh probe.
 		delete(s.claudeStatusRefreshes, instID)
-		st := s.claudeStatusForInstanceLocked(instID, binSt)
+		st := s.claudeStatusForInstanceLocked(instID, binSt, pluginDirs)
 		s.claudeMu.Unlock()
 		return st, nil
 	}
@@ -698,7 +670,7 @@ func (s *Service) refreshClaudeStatusOnce(ctx context.Context, instID string, re
 		probeEnv := buildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, s.stateDir)
 		probe, err = probeFn(ctx, binPath, cfgDir, probeEnv)
 	} else {
-		probe, err = probeClaudeCapabilitiesWithOptions(ctx, binPath, cfgDir, s.stateDir, baseEnv, cfg.Env)
+		probe, err = probeClaudeCapabilitiesWithOptions(ctx, binPath, cfgDir, s.stateDir, baseEnv, cfg.Env, pluginDirs)
 	}
 	now := time.Now()
 	if err != nil {
@@ -735,7 +707,7 @@ func (s *Service) refreshClaudeStatusOnce(ctx context.Context, instID string, re
 			s.claudeCachedProbe = nil
 		}
 		if active {
-			st := s.claudeStatusForInstanceLocked(instID, binSt)
+			st := s.claudeStatusForInstanceLocked(instID, binSt, pluginDirs)
 			s.claudeMu.Unlock()
 			s.broadcastClaudeStatus(st, refresh)
 			return st, err
@@ -1097,7 +1069,8 @@ func (s *Service) ListClaudeSkills(ctx context.Context, cwd string) ([]SkillMeta
 	return s.ListClaudeSkillsForInstance(ctx, "", cwd)
 }
 
-// ListClaudeSkillsForInstance discovers Claude Code skills scoped to one named Claude instance and cwd.
+// ListClaudeSkillsForInstance discovers Claude Code skills scoped to one named Claude instance and cwd,
+// merging universal `.agents/skills` and active extension skills without shadowing native Claude skills.
 func (s *Service) ListClaudeSkillsForInstance(_ context.Context, providerInstanceID, cwd string) ([]SkillMeta, error) {
 	cfg := s.ClaudeConfigForInstance(providerInstanceID)
 	cfgDir := s.ResolveClaudeConfigDirForInstance(providerInstanceID)
@@ -1107,13 +1080,20 @@ func (s *Service) ListClaudeSkillsForInstance(_ context.Context, providerInstanc
 		LaunchArgs: cfg.LaunchArgs,
 		Env:        cfg.Env,
 	})
+	universalSkills := s.ListUniversalAgentsSkills(cwd)
 	extSkills := s.ExtensionSkillsForCwd(cwd)
-	if len(extSkills) == 0 {
+	if len(universalSkills) == 0 && len(extSkills) == 0 {
 		return base, nil
 	}
 	seen := make(map[string]bool, len(base))
 	for _, sk := range base {
 		seen[strings.ToLower(sk.Name)] = true
+	}
+	for _, usk := range universalSkills {
+		if !seen[strings.ToLower(usk.Name)] {
+			seen[strings.ToLower(usk.Name)] = true
+			base = append(base, usk)
+		}
 	}
 	for _, esk := range extSkills {
 		if !seen[strings.ToLower(esk.Name)] {
@@ -1124,11 +1104,24 @@ func (s *Service) ListClaudeSkillsForInstance(_ context.Context, providerInstanc
 	return base, nil
 }
 
+func (s *Service) invalidateClaudeProbeCacheForExtensions() {
+	if s == nil {
+		return
+	}
+	s.claudeMu.Lock()
+	for _, entry := range s.claudeProbesByInstance {
+		if entry != nil {
+			entry.probedAt = time.Time{}
+		}
+	}
+	s.claudeMu.Unlock()
+}
+
 // --- Claude Session Persistence, Hydration, Compact, Fork, Rollback, and External Import ---
 
 func (s *Service) loadClaudeSessionData(sessionID string) persistedClaudeSessionData {
-	p := s.claudeSessionDataPath(sessionID)
-	if p == "" {
+	cleanKey := validSessionHistoryKey(sessionID)
+	if s.db == nil || cleanKey == "" {
 		s.claudeHistMu.Lock()
 		mem, ok := s.claudeMemHistory[sessionID]
 		s.claudeHistMu.Unlock()
@@ -1137,52 +1130,52 @@ func (s *Service) loadClaudeSessionData(sessionID string) persistedClaudeSession
 		}
 		return persistedClaudeSessionData{SessionID: sessionID}
 	}
-	info, statErr := os.Stat(p)
+	raw, updatedAtMs, exists, getErr := s.db.GetEngineSessionState("claude", cleanKey)
 	s.claudeHistMu.Lock()
 	genBefore := s.claudeHistSaveGen
-	if statErr == nil {
-		stamp := sessionDiskFileStamp{modTimeUnixNano: info.ModTime().UnixNano(), size: info.Size()}
+	if getErr == nil && exists {
+		stamp := sessionDiskFileStamp{modTimeUnixNano: updatedAtMs, size: int64(len(raw))}
 		if cur, ok := s.claudeMemHistoryStamp[sessionID]; ok && cur == stamp {
 			if mem, hasMem := s.claudeMemHistory[sessionID]; hasMem {
 				s.claudeHistMu.Unlock()
 				return cloneClaudeSessionData(mem)
 			}
 		}
-	} else if mem, hasMem := s.claudeMemHistory[sessionID]; hasMem {
-		s.claudeHistMu.Unlock()
-		return cloneClaudeSessionData(mem)
+	} else if getErr != nil {
+		if mem, hasMem := s.claudeMemHistory[sessionID]; hasMem {
+			s.claudeHistMu.Unlock()
+			return cloneClaudeSessionData(mem)
+		}
 	}
 	s.claudeHistMu.Unlock()
-	if statErr != nil {
+	if getErr != nil || !exists {
 		return persistedClaudeSessionData{SessionID: sessionID}
 	}
-	if raw, err := os.ReadFile(p); err == nil {
-		var doc persistedClaudeSessionData
-		if json.Unmarshal(raw, &doc) == nil {
-			stamp := sessionDiskFileStamp{modTimeUnixNano: info.ModTime().UnixNano(), size: info.Size()}
-			s.claudeHistMu.Lock()
-			if s.claudeHistSaveGen == genBefore {
-				if s.claudeMemHistory == nil {
-					s.claudeMemHistory = make(map[string]persistedClaudeSessionData)
-				}
-				if s.claudeMemHistoryStamp == nil {
-					s.claudeMemHistoryStamp = make(map[string]sessionDiskFileStamp)
-				}
-				if len(s.claudeMemHistory) >= maxCachedSessionDiskHistories {
-					if _, exists := s.claudeMemHistory[sessionID]; !exists {
-						for k := range s.claudeMemHistory {
-							delete(s.claudeMemHistory, k)
-							delete(s.claudeMemHistoryStamp, k)
-							break
-						}
+	var doc persistedClaudeSessionData
+	if json.Unmarshal([]byte(raw), &doc) == nil {
+		stamp := sessionDiskFileStamp{modTimeUnixNano: updatedAtMs, size: int64(len(raw))}
+		s.claudeHistMu.Lock()
+		if s.claudeHistSaveGen == genBefore {
+			if s.claudeMemHistory == nil {
+				s.claudeMemHistory = make(map[string]persistedClaudeSessionData)
+			}
+			if s.claudeMemHistoryStamp == nil {
+				s.claudeMemHistoryStamp = make(map[string]sessionDiskFileStamp)
+			}
+			if len(s.claudeMemHistory) >= maxCachedSessionDiskHistories {
+				if _, exists := s.claudeMemHistory[sessionID]; !exists {
+					for k := range s.claudeMemHistory {
+						delete(s.claudeMemHistory, k)
+						delete(s.claudeMemHistoryStamp, k)
+						break
 					}
 				}
-				s.claudeMemHistory[sessionID] = cloneClaudeSessionData(doc)
-				s.claudeMemHistoryStamp[sessionID] = stamp
 			}
-			s.claudeHistMu.Unlock()
-			return doc
+			s.claudeMemHistory[sessionID] = cloneClaudeSessionData(doc)
+			s.claudeMemHistoryStamp[sessionID] = stamp
 		}
+		s.claudeHistMu.Unlock()
+		return doc
 	}
 	s.claudeHistMu.Lock()
 	mem, ok := s.claudeMemHistory[sessionID]
@@ -1201,8 +1194,8 @@ func (s *Service) saveClaudeSessionData(sessionID string, doc persistedClaudeSes
 	if s.claudeMemHistory == nil {
 		s.claudeMemHistory = make(map[string]persistedClaudeSessionData)
 	}
-	p := s.claudeSessionDataPath(sessionID)
-	if p != "" && len(s.claudeMemHistory) >= maxCachedSessionDiskHistories {
+	cleanKey := validSessionHistoryKey(sessionID)
+	if s.db != nil && cleanKey != "" && len(s.claudeMemHistory) >= maxCachedSessionDiskHistories {
 		if _, exists := s.claudeMemHistory[sessionID]; !exists {
 			for k := range s.claudeMemHistory {
 				delete(s.claudeMemHistory, k)
@@ -1212,19 +1205,18 @@ func (s *Service) saveClaudeSessionData(sessionID string, doc persistedClaudeSes
 		}
 	}
 	s.claudeMemHistory[sessionID] = cloneClaudeSessionData(doc)
-	if p != "" {
+	if s.db != nil && cleanKey != "" {
 		if raw, err := json.Marshal(doc); err == nil {
-			if writeAtomicSecretFile(p, raw) == nil {
-				if info, statErr := os.Stat(p); statErr == nil {
-					if s.claudeMemHistoryStamp == nil {
-						s.claudeMemHistoryStamp = make(map[string]sessionDiskFileStamp)
-					}
-					s.claudeMemHistoryStamp[sessionID] = sessionDiskFileStamp{
-						modTimeUnixNano: info.ModTime().UnixNano(),
-						size:            info.Size(),
-					}
-					return
+			nowMs := s.currentTime().UnixMilli()
+			if s.db.PutEngineSessionState("claude", cleanKey, string(raw), nowMs) == nil {
+				if s.claudeMemHistoryStamp == nil {
+					s.claudeMemHistoryStamp = make(map[string]sessionDiskFileStamp)
 				}
+				s.claudeMemHistoryStamp[sessionID] = sessionDiskFileStamp{
+					modTimeUnixNano: nowMs,
+					size:            int64(len(raw)),
+				}
+				return
 			}
 		}
 		delete(s.claudeMemHistoryStamp, sessionID)
@@ -1236,8 +1228,10 @@ func (s *Service) deleteClaudeSessionHistory(sess Session) {
 	s.claudeHistSaveGen++
 	delete(s.claudeMemHistory, sess.ID)
 	delete(s.claudeMemHistoryStamp, sess.ID)
-	if p := s.claudeSessionDataPath(sess.ID); p != "" {
-		_ = os.Remove(p)
+	if s.db != nil {
+		if cleanKey := validSessionHistoryKey(sess.ID); cleanKey != "" {
+			_ = s.db.DeleteEngineSessionState("claude", cleanKey)
+		}
 	}
 	s.claudeHistMu.Unlock()
 }
@@ -1258,37 +1252,6 @@ func cloneClaudeSessionData(in persistedClaudeSessionData) persistedClaudeSessio
 		}
 	}
 	return out
-}
-
-func (s *Service) persistClaudeTurnSnapshot(sessionID string, sess Session) {
-	if sess.EffectiveEngine() != EngineClaude {
-		return
-	}
-	liveTurns, _ := s.overlayLiveStreamOnHydrate(sessionID, "", nil)
-	if len(liveTurns) == 0 {
-		return
-	}
-	doc := s.loadClaudeSessionData(sessionID)
-	if tid := sess.NativeThreadIDForEngine(EngineClaude); tid != "" {
-		doc.ThreadID = tid
-	}
-	byID := make(map[string]int, len(doc.Turns))
-	for i, t := range doc.Turns {
-		byID[t.TurnID] = i
-	}
-	for _, lt := range liveTurns {
-		if idx, ok := byID[lt.TurnID]; ok {
-			doc.Turns[idx] = cloneTurnForBudget(lt)
-		} else {
-			byID[lt.TurnID] = len(doc.Turns)
-			doc.Turns = append(doc.Turns, cloneTurnForBudget(lt))
-		}
-	}
-	if usage := s.tokenUsageForSession(sessionID); usage != nil {
-		doc.TokenUsage = cloneTokenUsage(usage)
-	}
-	doc.ResumeSessionAt = "" // cleared once a new turn advances the conversation
-	s.saveClaudeSessionData(sessionID, doc)
 }
 
 func (s *Service) hydrateClaudeSession(ctx context.Context, sess Session) (HydrateResult, error) {
@@ -1334,44 +1297,6 @@ func (s *Service) hydrateClaudeSession(ctx context.Context, sess Session) (Hydra
 	res.PromptSuggestion = s.PromptSuggestionForHydrate(sess.ID, res)
 	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
 	return res, nil
-}
-
-func (s *Service) loadOlderClaudeTurns(sess Session, beforeTurnID string, budget int) (OlderTurnsResult, error) {
-	if strings.TrimSpace(beforeTurnID) == "" {
-		return OlderTurnsResult{}, nil
-	}
-	if budget <= 0 {
-		budget = olderTurnsBudgetBytes
-	}
-	hist := s.loadClaudeSessionData(sess.ID)
-	allTurns := hist.Turns
-	if len(allTurns) == 0 && sess.NativeThreadIDForEngine(EngineClaude) != "" {
-		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-		allTurns, _ = ReadClaudeTranscriptTurns(cfgDir, sess.NativeThreadIDForEngine(EngineClaude))
-	}
-	idx := -1
-	for i, t := range allTurns {
-		if t.TurnID == beforeTurnID {
-			idx = i
-			break
-		}
-	}
-	if idx <= 0 {
-		return OlderTurnsResult{}, nil
-	}
-	olderAll := allTurns[:idx]
-	start := max(0, len(olderAll)-olderTurnsTargetTurns)
-	slice := make([]HydrateTurn, len(olderAll[start:]))
-	for i, t := range olderAll[start:] {
-		slice[i] = cloneTurnForBudget(t)
-	}
-	stripConversationContextFromTurns(slice, sess)
-	res := HydrateResult{Turns: slice}
-	trimHydrateResultToBudget(&res, budget)
-	return OlderTurnsResult{
-		Turns:   res.Turns,
-		HasMore: len(res.Turns) < len(olderAll),
-	}, nil
 }
 
 // compactClaudeSession triggers native `/compact` on Claude Code (matching T3 Code ClaudeAdapterV2.compactThread).
@@ -1962,7 +1887,7 @@ func (s *Service) ProbeClaudeWorkspaceSnapshot(ctx context.Context, instanceID, 
 	cfg := s.ClaudeConfigForInstance(instID)
 	cfgDir := s.ResolveClaudeConfigDirForInstance(instID)
 	baseEnv, _ := s.buildBaseEnvironment(ctx)
-	return ProbeClaudeWorkspaceSnapshot(ctx, binPath, cfgDir, cwd, baseEnv, cfg.Env)
+	return probeClaudeCapabilitiesWithOptions(ctx, binPath, cfgDir, cwd, baseEnv, cfg.Env, s.ClaudeRuntimePluginDirs(cwd))
 }
 
 // ClaudeProbeFingerprintForInstance returns the probe settings fingerprint captured for an instance

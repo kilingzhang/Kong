@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"kong/internal/kongdb"
 	"kong/internal/usagesvc"
 )
 
@@ -51,9 +52,20 @@ func newClaudeRefreshTestService(t *testing.T, script string, probe ClaudeProbeF
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stateDir, "external-clis.json"), config, 0o600); err != nil {
+	db, err := kongdb.OpenStateDir(stateDir)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := db.PutConfig(kongdb.ConfigRow{
+		Key:         externalCLIsConfigKey,
+		Revision:    1,
+		UpdatedAtMs: time.Now().UnixMilli(),
+		ValueJSON:   string(config),
+	}); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	_ = db.Close()
 	opts.StateDir = stateDir
 	opts.PurePATHOnly = true
 	opts.ClaudeProbeFunc = probe

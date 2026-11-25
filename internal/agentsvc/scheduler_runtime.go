@@ -49,20 +49,26 @@ type selectionSwitchingSession interface {
 }
 
 type activeTurnTracking struct {
-	turnID           string
-	prompt           string
-	activeProfile    ExecutionProfile
-	isSchedulerTurn  bool
+	turnID               string
+	prompt               string
+	attachments          []string
+	media                []MediaInput
+	skills               []SkillInput
+	mentions             []MentionInput
+	startedAtMs          int64
+	steeredUsers         []TurnItem
+	activeProfile        ExecutionProfile
+	isSchedulerTurn      bool
 	resourceDiagnosticID string
-	assistantText    strings.Builder
-	tokensUsed       int64
-	startedAt        time.Time
-	controlSignal    string
-	controlPayload   json.RawMessage
-	goalCompleted    bool
-	lastError        string
-	isRateLimited    bool
-	isTransientFault bool
+	assistantText        strings.Builder
+	tokensUsed           int64
+	startedAt            time.Time
+	controlSignal        string
+	controlPayload       json.RawMessage
+	goalCompleted        bool
+	lastError            string
+	isRateLimited        bool
+	isTransientFault     bool
 }
 
 // RegisterSlashCommandHandler installs an all-engine slash command router (/goal, /orchestrator, /orc, /swarm).
@@ -264,8 +270,10 @@ func (s *Service) dispatchSlashCommand(ctx context.Context, sessionID, prompt st
 func (s *Service) startTurnWithScheduling(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
 	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanSkills := normalizeSkillInputs(opts.Skills)
-	cleanMentions := normalizeMentionInputs(opts.Mentions)
-	hasNonText := len(cleanAttachments) > 0 || len(cleanMedia) > 0 || len(cleanSkills) > 0 || len(cleanMentions) > 0
+	// Inline @file mentions already appear in prompt text; only external payloads
+	// (attachments, media, skills) count as non-text inputs that control-only slash
+	// commands must not silently drop.
+	hasNonText := len(cleanAttachments) > 0 || len(cleanMedia) > 0 || len(cleanSkills) > 0
 
 	if !opts.IsSchedulerTurn {
 		if s.hasRegisteredSlashHandlers() {
@@ -621,6 +629,10 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		s.diagOperationFailure("turn.start_failed", "project_stat", sess, err)
 		return Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
 	}
+	if !opts.IsSchedulerTurn {
+		opts.Skills = s.ResolveInlinePromptSkills(proj.ID, cwd, prompt, opts.Skills)
+		cleanSkills = normalizeSkillInputs(opts.Skills)
+	}
 
 	schedActive := !allSchedulersNil(&sess)
 
@@ -705,7 +717,10 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		})
 		for _, blk := range extBlocks {
 			if strings.TrimSpace(blk.Content) != "" {
-				plan.AppendContext = append(plan.AppendContext, blk.Content)
+				// Deliver per-turn / one-shot extension context (bootstrap, mode switches,
+				// selection_context) in UserTurnContext so Codex keeps thread-level
+				// developerInstructions stable for prompt KV caching.
+				plan.UserTurnContext = append(plan.UserTurnContext, blk.Content)
 				pendingExtTraceBlocks = append(pendingExtTraceBlocks, blk)
 			}
 		}
@@ -1610,6 +1625,7 @@ func (s *Service) startProviderDriverTurn(
 	s.notifyIndexChanged(s.withPendingCounts(snap))
 
 	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn)
+	s.setTurnTrackingUserInput(sessionID, cleanAttachments, cleanMedia, cleanSkills, cleanMentions, turnStartedAt)
 
 	turnReq := ProviderTurnRequest{
 		SessionID:      sessionID,
@@ -1648,6 +1664,19 @@ func (s *Service) startProviderDriverTurn(
 		_ = managed.ps.InterruptTurn(intCtx, turnID)
 		intCancel()
 	}
+	s.emitProviderTurnUserItem(
+		sessionID,
+		managed.ps,
+		updated,
+		turnID,
+		strings.TrimSpace(managed.ps.NativeThreadID()),
+		prompt,
+		cleanAttachments,
+		cleanMedia,
+		cleanSkills,
+		cleanMentions,
+		turnStartedAt,
+	)
 
 	_, turnSnap, err := s.store.UpdateSession(sessionID, func(st *Session) {
 		st.MessageCount++
@@ -1782,6 +1811,35 @@ func (s *Service) setTurnTrackingID(sessionID, turnID string) {
 	s.schedMu.Lock()
 	if tr := s.turnTrackBySess[sessionID]; tr != nil {
 		tr.turnID = turnID
+	}
+	s.schedMu.Unlock()
+}
+
+func (s *Service) setTurnTrackingUserInput(
+	sessionID string,
+	attachments []string,
+	media []MediaInput,
+	skills []SkillInput,
+	mentions []MentionInput,
+	startedAtMs int64,
+) {
+	s.schedMu.Lock()
+	if tr := s.turnTrackBySess[sessionID]; tr != nil {
+		tr.attachments = append([]string(nil), attachments...)
+		tr.media = append([]MediaInput(nil), media...)
+		tr.skills = append([]SkillInput(nil), skills...)
+		tr.mentions = append([]MentionInput(nil), mentions...)
+		if startedAtMs > 0 {
+			tr.startedAtMs = startedAtMs
+		}
+	}
+	s.schedMu.Unlock()
+}
+
+func (s *Service) appendTurnTrackingSteer(sessionID string, item TurnItem) {
+	s.schedMu.Lock()
+	if tr := s.turnTrackBySess[sessionID]; tr != nil {
+		tr.steeredUsers = append(tr.steeredUsers, cloneTurnItem(item))
 	}
 	s.schedMu.Unlock()
 }
@@ -2382,9 +2440,8 @@ func (s *Service) finishDriverTurn(sessionID string, ev SessionEvent) {
 	ev.WillContinue = holdRunning || hasBgWork
 	ev.BackgroundTaskCount = bgState.count
 	ev.BackgroundWakeupPending = bgState.wakeupPending
-	s.persistACPTurnSnapshot(sessionID, sess, ev, promptToRetry)
+	s.persistProviderTurnSnapshot(sessionID, sess, ev, tr)
 	s.emitEvent(ev)
-	s.persistClaudeTurnSnapshot(sessionID, sess)
 	if sess.EffectiveEngine() == EngineClaude && strings.EqualFold(strings.TrimSpace(status), "completed") {
 		s.scheduleClaudeIdleCompactionTimer(sessionID)
 	}
@@ -2780,6 +2837,33 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 	}
 	if turnID == "" {
 		turnID = expectedTurnID
+	}
+	if steered && !strings.EqualFold(strings.TrimSpace(ps.Driver()), DriverRemote) {
+		if steeredItem, ok := buildTrackedProviderUserItem(
+			turnID,
+			sess,
+			opts.Prompt,
+			cleanAttachments,
+			cleanMedia,
+			cleanSkills,
+			cleanMentions,
+			time.Now().UnixMilli(),
+			"steer",
+		); ok {
+			s.appendTurnTrackingSteer(sess.ID, steeredItem)
+			itemCopy := cloneTurnItem(steeredItem)
+			s.emitEvent(SessionEvent{
+				Type:      "item_completed",
+				SessionID: sess.ID,
+				ThreadID:  strings.TrimSpace(ps.NativeThreadID()),
+				TurnID:    turnID,
+				ItemID:    steeredItem.ID,
+				Phase:     "steer",
+				Text:      steeredItem.Text,
+				Status:    "user",
+				Item:      &itemCopy,
+			})
+		}
 	}
 	return sess, turnID, steered, true, nil
 }

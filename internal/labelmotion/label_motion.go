@@ -14,9 +14,10 @@ import (
 // changed digits roll like an odometer, changed words crossfade through a
 // short blur, and running labels sweep a highlight.
 const (
-	MorphDur     = 260 * time.Millisecond
-	DigitStagger = 30 * time.Millisecond
-	ShimmerPeriod     = 2200 * time.Millisecond
+	MorphDur        = 260 * time.Millisecond
+	DigitStagger    = 30 * time.Millisecond
+	ShimmerPeriod   = 2000 * time.Millisecond
+	shimmerGlowBlur = float32(7.0)
 )
 
 // codexLabelMorphElapsed is the last label transition's progress, for render
@@ -34,6 +35,7 @@ type Style struct {
 	DisableMotion bool
 	Shimmer       bool
 	Highlight     ui.Color
+	Glow          ui.Color
 }
 
 type Token struct {
@@ -141,9 +143,10 @@ func MorphEase(p float32) float32 {
 
 type agentShimmerBand struct {
 	active    bool
-	band      float32
-	spanWidth float32
+	bandX     float32
+	sigma     float32
 	highlight ui.Color
+	glow      ui.Color
 }
 
 func newAgentShimmerBand(c *ui.Context, text string, fontSize float32, style Style) agentShimmerBand {
@@ -154,23 +157,56 @@ func newAgentShimmerBand(c *ui.Context, text string, fontSize float32, style Sty
 	if total < 1 {
 		return agentShimmerBand{}
 	}
-	phase := float32(c.Now().UnixNano()%int64(ShimmerPeriod)) / float32(ShimmerPeriod)
+	nowNs := c.Now().UnixNano()
+	periodNs := int64(ShimmerPeriod)
+	rem := nowNs % periodNs
+	if rem < 0 {
+		rem += periodNs
+	}
+	phase := float32(rem) / float32(periodNs)
+	spanWidth := max(total, 64)
+	sigma := max(float32(16), min(float32(78), spanWidth*0.22))
+	// Sweep cleanly across the full label then leave a calm ~360ms dark breath
+	// before the next beam enters from the left.
+	startX := -1.6 * sigma
+	endX := spanWidth + 2.8*sigma
 	return agentShimmerBand{
 		active:    true,
-		band:      -0.35 + phase*1.7,
-		spanWidth: max(total, 72),
+		bandX:     startX + phase*(endX-startX),
+		sigma:     sigma,
 		highlight: style.Highlight,
+		glow:      style.Glow,
 	}
 }
 
+func (sb agentShimmerBand) weightAt(xCenter float32) float32 {
+	if !sb.active || sb.sigma < 1 {
+		return 0
+	}
+	d := (xCenter - sb.bandX) / sb.sigma
+	return float32(math.Exp(-float64(d * d)))
+}
+
 func (sb agentShimmerBand) colorAt(xCenter float32, base ui.Color) ui.Color {
-	if !sb.active || sb.spanWidth < 1 {
+	w := sb.weightAt(xCenter)
+	if w < 0.01 {
 		return base
 	}
-	center := xCenter / sb.spanWidth
-	d := (center - sb.band) / 0.18
-	weight := float32(math.Exp(-float64(d * d)))
-	return base.Mix(sb.highlight, weight*0.85)
+	lift := float32(math.Pow(float64(w), 0.82))
+	return base.Mix(sb.highlight, lift*0.95)
+}
+
+func (sb agentShimmerBand) shadowAt(xCenter float32) ui.TextShadow {
+	if !sb.active || sb.glow.A == 0 {
+		return ui.TextShadow{}
+	}
+	w := sb.weightAt(xCenter)
+	if w <= 0.14 {
+		return ui.TextShadow{}
+	}
+	gw := clamp01((w - 0.14) / 0.86)
+	gw = gw * gw
+	return ui.NewTextShadow(0, 0, shimmerGlowBlur, sb.glow.Alpha(gw))
 }
 
 // renderCodexMorphLabel draws a single-line label whose changed segment
@@ -178,7 +214,7 @@ func (sb agentShimmerBand) colorAt(xCenter float32, base ui.Color) ui.Color {
 // and untouched prefix/suffix stay in place. While running, style.Shimmer
 // sweeps continuously without blinking off during digit rolls.
 func RenderMorphLabel(c *ui.Context, key, text string, fontSize float32, color ui.Color, style Style) ui.Element {
-	row := ui.Row(c.Key(key)).AlignItems(ui.Center).MinWidth(0).ClipX()
+	row := ui.Row(c.Key(key)).AlignItems(ui.Center).MinWidth(0)
 	st := ui.Local(row, "morph", func() agentLabelMorphState { return agentLabelMorphState{} })
 	now := c.Now()
 	if !st.initialized {
@@ -192,16 +228,20 @@ func RenderMorphLabel(c *ui.Context, key, text string, fontSize float32, color u
 
 	plain := func() {
 		if style.Shimmer && !style.DisableMotion && !c.Instant() {
-			renderAgentShimmerText(c, text, fontSize, color, style.Highlight)
+			renderAgentShimmerText(c, text, fontSize, color, style)
 			return
 		}
 		ui.Text(c, text).FontSize(fontSize).TextColor(color).FontFeatures("tnum").SingleLine().Ellipsis("…").
 			Shrink(1).MinWidth(0)
 	}
 	if style.DisableMotion || c.Instant() || st.prev == "" || st.prev == text {
+		if !style.Shimmer || style.Glow.A == 0 {
+			row.ClipX()
+		}
 		row.Children(plain)
 		return row
 	}
+	row.ClipX()
 
 	elapsed := now.Sub(st.at)
 	if elapsed < 0 {
@@ -340,8 +380,10 @@ func renderAgentSegmentText(c *ui.Context, text string, xStart, fontSize float32
 	for _, r := range runes {
 		s := string(r)
 		w, _ := agentExactSpanAdvance(c, s, fontSize)
-		col := shimmer.colorAt(x+w/2, color)
-		spans = append(spans, ui.Span{Text: s, Size: fontSize, Color: col, Features: "tnum"})
+		xc := x + w/2
+		col := shimmer.colorAt(xc, color)
+		sh := shimmer.shadowAt(xc)
+		spans = append(spans, ui.Span{Text: s, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"})
 		x += w
 	}
 	ui.Box(c).Width(fullW).Padding(0, 0, 0, leadW).Shrink(0).Children(func() {
@@ -366,12 +408,14 @@ func renderAgentBlurToken(c *ui.Context, oldText, newText string, p, xStart, fon
 	if w < 1 {
 		w = 1
 	}
-	col := shimmer.colorAt(xStart+w/2, color)
+	xc := xStart + w/2
+	col := shimmer.colorAt(xc, color)
+	sh := shimmer.shadowAt(xc)
 	box := ui.Box(c).Width(w).Height(slotH).Shrink(0)
 	box.Children(func() {
 		alphaOut := clamp01(1 - p*1.45)
 		if alphaOut > 0.01 && oldText != "" {
-			oldEl := ui.Text(c, oldText).FontSize(fontSize).TextColor(col).FontFeatures("tnum").
+			oldEl := ui.RichText(c, ui.Span{Text: oldText, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"}).
 				SingleLine().Absolute().Left(0).Top(0).Opacity(alphaOut).IgnoreInput(true).AccessHidden(true)
 			if sig := 1.15 * p; sig > 0.05 {
 				oldEl.Blur(sig)
@@ -381,7 +425,7 @@ func renderAgentBlurToken(c *ui.Context, oldText, newText string, p, xStart, fon
 		if alphaIn < 0.001 {
 			alphaIn = 0.001
 		}
-		newEl := ui.Text(c, newText).FontSize(fontSize).TextColor(col).FontFeatures("tnum").
+		newEl := ui.RichText(c, ui.Span{Text: newText, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"}).
 			SingleLine().Absolute().Left(0).Top(0).Opacity(alphaIn)
 		if sig := 1.15 * (1 - p); sig > 0.05 {
 			newEl.Blur(sig)
@@ -390,10 +434,11 @@ func renderAgentBlurToken(c *ui.Context, oldText, newText string, p, xStart, fon
 	return w
 }
 
-// renderCodexShimmerText sweeps a subtle band across the label. Each rune is a
-// span whose color follows the band, so the label stays one text layout.
-func renderAgentShimmerText(c *ui.Context, text string, fontSize float32, color, highlight ui.Color) {
-	band := newAgentShimmerBand(c, text, fontSize, Style{Shimmer: true, Highlight: highlight})
+// renderCodexShimmerText sweeps a luminous band and soft optical glow across
+// the label. Each rune is a span whose color and shadow follow the band, so
+// the label stays one text layout.
+func renderAgentShimmerText(c *ui.Context, text string, fontSize float32, color ui.Color, style Style) {
+	band := newAgentShimmerBand(c, text, fontSize, style)
 	if !band.active {
 		ui.Text(c, text).FontSize(fontSize).TextColor(color).FontFeatures("tnum").SingleLine().Ellipsis("…").
 			Shrink(1).MinWidth(0)
@@ -405,11 +450,13 @@ func renderAgentShimmerText(c *ui.Context, text string, fontSize float32, color,
 	for _, r := range runes {
 		s := string(r)
 		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: fontSize, Features: "tnum"})
-		col := band.colorAt(x+w/2, color)
-		if n := len(spans); n > 0 && spans[n-1].Color == col {
+		xc := x + w/2
+		col := band.colorAt(xc, color)
+		sh := band.shadowAt(xc)
+		if n := len(spans); n > 0 && spans[n-1].Color == col && spans[n-1].Shadow == sh {
 			spans[n-1].Text += s
 		} else {
-			spans = append(spans, ui.Span{Text: s, Size: fontSize, Color: col, Features: "tnum"})
+			spans = append(spans, ui.Span{Text: s, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"})
 		}
 		x += w
 	}
@@ -417,14 +464,46 @@ func renderAgentShimmerText(c *ui.Context, text string, fontSize float32, color,
 	if x > 460 {
 		rt.Ellipsis("…")
 	}
-	c.AnimationFrame()
+	if !c.WindowHidden() {
+		c.AnimationFrame()
+	}
 }
 
 func ShimmerHighlight(dark bool, color ui.Color) ui.Color {
 	if dark {
-		return color.Mix(ui.RGBA(255, 255, 255, 1), 0.34)
+		return color.Mix(ui.RGBA(255, 255, 255, 1), 0.78)
 	}
-	return color.Mix(ui.RGBA(0, 0, 0, 1), 0.24)
+	return color.Mix(ui.RGBA(0, 0, 0, 1), 0.45)
+}
+
+// AccentShimmerHighlight returns the luminous peak color of the running label
+// sweep, harmonizing with the active theme's primary accent.
+func AccentShimmerHighlight(dark bool, base, textCol, accent ui.Color) ui.Color {
+	if dark {
+		if accent.A == 0 {
+			return ShimmerHighlight(true, base)
+		}
+		return ui.RGBA(255, 255, 255, 1).Mix(accent, 0.20)
+	}
+	if textCol.A == 0 {
+		textCol = ui.RGBA(20, 22, 32, 1)
+	}
+	if accent.A == 0 {
+		return ShimmerHighlight(false, base)
+	}
+	return textCol.Mix(accent, 0.44).Alpha(0.98)
+}
+
+// AccentShimmerGlow returns the soft optical bloom tint cast behind the lit
+// characters of an in-progress label.
+func AccentShimmerGlow(dark bool, accent ui.Color) ui.Color {
+	if accent.A == 0 {
+		return ui.Color{}
+	}
+	if dark {
+		return accent.Alpha(0.84)
+	}
+	return accent.Alpha(0.30)
 }
 
 func renderAgentRollingDigit(c *ui.Context, oldDigit, newDigit rune, p, xStart, fontSize float32, color ui.Color, shimmer agentShimmerBand) float32 {
@@ -439,7 +518,9 @@ func renderAgentRollingDigit(c *ui.Context, oldDigit, newDigit rune, p, xStart, 
 	if slotH < fontSize {
 		slotH = float32(math.Ceil(float64(fontSize * 1.28)))
 	}
-	col := shimmer.colorAt(xStart+slotW/2, color)
+	xc := xStart + slotW/2
+	col := shimmer.colorAt(xc, color)
+	sh := shimmer.shadowAt(xc)
 	// Clip without MaskLinearGradient to keep rolling digits off the CPU
 	// software ClipMask rasterizer during long streaming turns.
 	box := ui.Box(c).Width(slotW).Height(slotH).Clip().Shrink(0)
@@ -452,14 +533,14 @@ func renderAgentRollingDigit(c *ui.Context, oldDigit, newDigit rune, p, xStart, 
 			newY = -travel * (1 - p)
 		}
 		if alpha := 1 - p; alpha > 0.01 {
-			oldEl := ui.Text(c, oldS).FontSize(fontSize).TextColor(col).FontFeatures("tnum").
+			oldEl := ui.RichText(c, ui.Span{Text: oldS, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"}).
 				SingleLine().Absolute().Left(0).Top(0).
 				Translate(0, oldY).Opacity(alpha).IgnoreInput(true).AccessHidden(true)
 			if sig := 0.8 * p; sig > 0.05 {
 				oldEl.Blur(sig)
 			}
 		}
-		newEl := ui.Text(c, newS).FontSize(fontSize).TextColor(col).FontFeatures("tnum").
+		newEl := ui.RichText(c, ui.Span{Text: newS, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"}).
 			SingleLine().Absolute().Left(0).Top(0).
 			Translate(0, newY).Opacity(p).IgnoreInput(true).AccessHidden(true)
 		if sig := 0.8 * (1 - p); sig > 0.05 {

@@ -22,7 +22,9 @@ import (
 	"github.com/dominicnunez/codex-sdk-go/appserver"
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 
+	"kong/internal/binmgr"
 	_ "kong/internal/fdlimit"
+	"kong/internal/kongdb"
 	"kong/internal/redact"
 	"kong/internal/resourcediag"
 	"kong/internal/usagesvc"
@@ -44,6 +46,7 @@ const (
 // Options configures a Codex service instance owned by kongd.
 type Options struct {
 	StateDir      string
+	DB            *kongdb.DB
 	Version       string
 	ServerVersion string
 	// ServerSocketPath and ServerEndpoint let managed children reach the
@@ -65,10 +68,11 @@ type Options struct {
 	OnKongCLIStateChanged           func(KongCLICommandState)
 	OnRateLimitsUpdated             func(usagesvc.ProviderAccountLimits)
 	OnScheduledTasksChanged         func(ScheduledTaskListResult)
+	OnDraftChanged                  func(DraftEvent)
 	WebhookBaseURLFunc              func() string
 	// ResourceEvent observes provider process and work lifecycle transitions.
 	// The callback should return promptly.
-	ResourceEvent func(resourcediag.Event)
+	ResourceEvent   func(resourcediag.Event)
 	ResourceMarkers *resourcediag.SessionMarkers
 	// ResourceToolHelper points to the Kong CLI for short-lived native helpers.
 	ResourceToolHelper string
@@ -101,6 +105,9 @@ type Options struct {
 	AntigravityMCPProvider AntigravityMCPProvider
 	// Now optionally overrides the wall clock for deterministic tests.
 	Now func() time.Time
+	// Locale optionally returns the current UI BCP 47 locale tag (for example "zh-Hans" or "en")
+	// used for localized automatic prompts. Empty defaults to the catalog source locale ("en").
+	Locale func() string
 }
 
 type turnKey struct {
@@ -159,23 +166,25 @@ type turnInferenceState struct {
 // Service manages Codex projects, sessions, lazy shared app-server lifecycle,
 // and real-time streamed turn events for kongd.
 type Service struct {
-	store             *Store
-	stateDir          string
-	batcher           *DeltaBatcher
-	version           string
-	now               func() time.Time
-	onIndexChanged    func(IndexSnapshot)
-	onSessionArchived func(sessionID string)
-	onSessionEvent    func(SessionEvent)
-	onTitleEvent      func(TitleEvent)
-	diag              func(category, event string, fields map[string]any)
-	resourceEvent     func(resourcediag.Event)
+	db                 *kongdb.DB
+	store              *Store
+	stateDir           string
+	batcher            *DeltaBatcher
+	version            string
+	now                func() time.Time
+	onIndexChanged     func(IndexSnapshot)
+	onSessionArchived  func(sessionID string)
+	onSessionEvent     func(SessionEvent)
+	onTitleEvent       func(TitleEvent)
+	diag               func(category, event string, fields map[string]any)
+	resourceEvent      func(resourcediag.Event)
 	resourceMarkers    *resourcediag.SessionMarkers
 	resourceToolHelper string
 	resourceActionsMu  sync.RWMutex
 	resourceActions    ResourceProtectionActions
-	processFactory    func(ctx context.Context) (*appserver.Process, string, error)
-	firstMessages     firstUserMessageCache
+	locale             func() string
+	processFactory     func(ctx context.Context) (*appserver.Process, string, error)
+	firstMessages      firstUserMessageCache
 
 	backgroundRecoveryMu     sync.Mutex
 	backgroundRecoveryFrozen bool
@@ -194,6 +203,8 @@ type Service struct {
 	sharedMCPBySession      map[sharedMCPThreadKey]sharedMCPAttachment
 	sessionMCPTokenBySess   map[string]sharedMCPToken
 	devInstrBySession       map[string]codexDevInstrAttachment
+	codexExtraSkillRoots    []string
+	codexExtraSkillRootsSet bool
 	serverSocketPath        string
 	serverEndpoint          string
 	toolEnvMu               sync.Mutex
@@ -288,9 +299,8 @@ type Service struct {
 	subagentBackfillInFlight  map[string]bool
 	disableSubagentParentWake bool
 
-	skillsMu    sync.Mutex
-	skillsCache map[string][]SkillMeta
-	extInbox    *extensionSessionInbox
+	skills   skillCatalogCache
+	extInbox *extensionSessionInbox
 
 	agentModelsMu       sync.RWMutex
 	agentModelsLoaded   bool
@@ -351,12 +361,12 @@ type Service struct {
 	agyAutoTimer            *time.Timer
 	agyLeases               map[string]int
 
-	agyProbeMu    sync.Mutex
-	agyProbeCache map[string]persistedAgyProbe
+	agyProbes     *binmgr.ProbeCache
 	agyProbeCount atomic.Int64
 
 	agySpawnMu              sync.Mutex
 	agyRuntimeMu            sync.Mutex
+	agyRuntimeClosing       bool
 	agyHistMu               sync.Mutex
 	schedEventsMu           sync.Mutex
 	schedEventsBySess       map[string][]persistedSchedulerEvent
@@ -423,8 +433,7 @@ type Service struct {
 	extCLICheckIntervalHrs float64
 	extCLIAutoTimer        *time.Timer
 	extCLILastBroadcast    map[string]string
-	extCLIProbeMu          sync.Mutex
-	extCLIProbeCache       map[string]persistedAgyProbe
+	extCLIProbes           *binmgr.ProbeCache
 	extModelsMu            sync.Mutex
 	extModelsCache         map[string]cachedExtEngineModels
 	extModelsDiskLoaded    bool
@@ -434,6 +443,9 @@ type Service struct {
 	kongCLIBundledExe    string
 	onKongCLIStateChange func(KongCLICommandState)
 	kongCLILastBroadcast string
+	kongCLIErrKind       string
+	kongCLIErrPath       string
+	kongCLIErrDetail     string
 
 	shellProbeMu    sync.Mutex
 	shellProbed     bool
@@ -459,6 +471,8 @@ type Service struct {
 	autoArchiveTimer   *time.Timer
 
 	onScheduledTasksChanged func(ScheduledTaskListResult)
+	onDraftChanged          func(DraftEvent)
+	drafts                  *draftStore
 	webhookBaseURLFn        func() string
 	schedTasks              *scheduledTaskManager
 
@@ -472,14 +486,23 @@ type Service struct {
 	worktreeBranchGenerator WorktreeBranchTextGenFunc
 }
 
-// New constructs a Service backed by persistent metadata under opts.StateDir.
+// New constructs a Service backed by persistent metadata in <opts.StateDir>/kong.db.
 func New(opts Options) (*Service, error) {
-	storePath := ""
-	if opts.StateDir != "" {
-		storePath = filepath.Join(opts.StateDir, "agent_store.json")
+	var db *kongdb.DB
+	if opts.DB != nil {
+		db = opts.DB.Clone()
+	} else if strings.TrimSpace(opts.StateDir) != "" {
+		opened, err := kongdb.OpenStateDir(opts.StateDir)
+		if err != nil {
+			return nil, err
+		}
+		db = opened
 	}
-	store, err := NewStore(storePath)
+	store, err := NewStoreWithDB(db)
 	if err != nil {
+		if db != nil {
+			_ = db.Close()
+		}
 		return nil, err
 	}
 	if opts.Now != nil {
@@ -494,6 +517,7 @@ func New(opts Options) (*Service, error) {
 	configuredVer := strings.TrimSpace(opts.ServerVersion)
 	initialProfile := BuildProtocolProfile(ParseCodexServerVersion("", configuredVer))
 	svc := &Service{
+		db:                              db,
 		store:                           store,
 		stateDir:                        opts.StateDir,
 		version:                         strings.TrimSpace(opts.Version),
@@ -504,10 +528,13 @@ func New(opts Options) (*Service, error) {
 		onSessionArchived:               opts.OnSessionArchived,
 		onSessionEvent:                  opts.OnSessionEvent,
 		onTitleEvent:                    opts.OnTitleEvent,
+		onDraftChanged:                  opts.OnDraftChanged,
+		drafts:                          newDraftStoreWithDB(db, opts.Now),
 		diag:                            opts.Diag,
 		resourceEvent:                   opts.ResourceEvent,
 		resourceMarkers:                 opts.ResourceMarkers,
 		resourceToolHelper:              opts.ResourceToolHelper,
+		locale:                          opts.Locale,
 		processFactory:                  opts.ProcessFactory,
 		loadedThreads:                   make(map[string]bool),
 		sharedMCPBySession:              make(map[sharedMCPThreadKey]sharedMCPAttachment),
@@ -536,7 +563,6 @@ func New(opts Options) (*Service, error) {
 		queuedBySession:                 make(map[string][]QueuedTurn),
 		drainingBySession:               make(map[string]bool),
 		parentThreadByChild:             make(map[string]string),
-		skillsCache:                     make(map[string][]SkillMeta),
 		extInbox:                        newExtensionSessionInbox(),
 		turnDiffBySession:               make(map[string]string),
 		warningsBySession:               make(map[string][]string),
@@ -577,14 +603,14 @@ func New(opts Options) (*Service, error) {
 		binProbeCache:                   make(map[string]cachedBinaryProbe),
 		agyPhase:                        BinaryPhaseIdle,
 		agyLeases:                       make(map[string]int),
-		agyProbeCache:                   make(map[string]persistedAgyProbe),
+		agyProbes:                       binmgr.NewProbeCache(antigravityMaxPersistedProbes),
 		agyLoadedSessions:               make(map[string]agyLoadedSessionMeta),
 		agyActiveTurns:                  make(map[string]*agyActiveTurnState),
 		agySessionApprovals:             make(map[string]agySessionApprovalMemory),
 		agyMemHistory:                   make(map[string]persistedAntigravitySessionData),
 		extCLIRuntimes:                  make(map[string]*extCLIRuntimeEntry),
 		extCLILastBroadcast:             make(map[string]string),
-		extCLIProbeCache:                make(map[string]persistedAgyProbe),
+		extCLIProbes:                    binmgr.NewProbeCache(externalCLIMaxPersistedKeys),
 		profiles:                        NewProfileRegistry(store.Profiles()...),
 		switcher:                        NewProviderSwitchService(),
 		drivers:                         make(map[string]ProviderDriver),
@@ -609,6 +635,7 @@ func New(opts Options) (*Service, error) {
 	})
 	svc.schedCtx, svc.schedCancel = context.WithCancel(context.Background())
 	svc.restoreProtectedQueues()
+	svc.drivers[DriverAntigravity] = NewAntigravityDriver(svc)
 	for name, drv := range opts.Drivers {
 		if drv == nil {
 			continue
@@ -1993,6 +2020,9 @@ func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, know
 
 // Close shuts down the delta batcher, pending requests, binary operations, and shared codex app-server child process cleanly.
 func (s *Service) Close() error {
+	s.reqMu.Lock()
+	s.reqClosed = true
+	s.reqMu.Unlock()
 	s.checkpointBackgroundWork(true)
 	s.closeBinaryManager()
 	s.closeAntigravityBinaryManager()
@@ -2030,9 +2060,6 @@ func (s *Service) Close() error {
 	s.clearCachedCodexModels()
 	s.resetThreadToolConfigs()
 
-	s.reqMu.Lock()
-	s.reqClosed = true
-	s.reqMu.Unlock()
 	s.cancelAllPendingRequests("cancelled")
 
 	for _, unsub := range unsubs {
@@ -2042,11 +2069,42 @@ func (s *Service) Close() error {
 	}
 	s.closeSchedulerRuntime()
 	s.batcher.Close()
+	if s.drafts != nil {
+		_ = s.drafts.Close()
+	}
+	if closer, ok := s.worktreeMgr.(interface{ Close() error }); ok && closer != nil {
+		_ = closer.Close()
+	}
 	_ = s.store.Close()
+	if s.db != nil {
+		_ = s.db.Close()
+	}
 	if proc != nil {
 		return proc.Close()
 	}
 	return nil
+}
+
+func (s *Service) readConfigJSON(key string, out any) bool {
+	if s == nil || s.db == nil {
+		return false
+	}
+	_, ok, err := s.db.GetConfigJSON(key, out)
+	return err == nil && ok
+}
+
+func (s *Service) writeConfigJSON(key string, val any) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.PutConfigJSON(key, 1, "", s.currentTime().UnixMilli(), val)
+}
+
+func (s *Service) deleteConfigKey(key string) {
+	if s == nil || s.db == nil {
+		return
+	}
+	_ = s.db.DeleteConfig(key)
 }
 
 func (s *Service) currentProc() (*appserver.Process, string, bool) {
@@ -2116,6 +2174,8 @@ func (s *Service) ensureProcess(ctx context.Context) (*appserver.Process, string
 	s.sharedMCPBySession = make(map[sharedMCPThreadKey]sharedMCPAttachment)
 	s.sessionMCPTokenBySess = make(map[string]sharedMCPToken)
 	s.devInstrBySession = make(map[string]codexDevInstrAttachment)
+	s.codexExtraSkillRoots = nil
+	s.codexExtraSkillRootsSet = false
 	finalPath := s.codexPath
 	s.procMu.Unlock()
 	if s.processFactory == nil && s.resourceEvent != nil && proc.PID() > 0 {
@@ -2123,6 +2183,7 @@ func (s *Service) ensureProcess(ctx context.Context) (*appserver.Process, string
 	}
 	s.clearCachedCodexModels()
 	s.resetThreadToolConfigs()
+	s.syncCodexExtensionSkillRootsOnProc(ctx, proc, s.CodexExtensionSkillRoots(""))
 
 	if s.processFactory == nil {
 		go s.watchProcess(proc)
@@ -2201,6 +2262,8 @@ func (s *Service) watchProcess(proc *appserver.Process) {
 		s.sharedMCPBySession = make(map[sharedMCPThreadKey]sharedMCPAttachment)
 		s.sessionMCPTokenBySess = make(map[string]sharedMCPToken)
 		s.devInstrBySession = make(map[string]codexDevInstrAttachment)
+		s.codexExtraSkillRoots = nil
+		s.codexExtraSkillRootsSet = false
 	}
 	s.procMu.Unlock()
 	if wasCurrent {
@@ -3911,7 +3974,7 @@ func (s *Service) takeThoughtDurationMs(sessionID, turnID, itemID string) int64 
 // wakeup timers belong to the live process. Serialize sampling with the write so an
 // older event cannot overwrite a newer transition. Freeze before provider teardown.
 func (s *Service) checkpointBackgroundWork(shuttingDown bool) {
-	if s.store.path == "" {
+	if s.db == nil {
 		return
 	}
 	s.backgroundRecoveryMu.Lock()
@@ -4047,7 +4110,7 @@ func summarizeAccount(resp protocol.GetAccountResponse) AccountStatus {
 	return out
 }
 
-const codexModelsCacheFile = "codex_models_cache.json"
+const codexModelsCacheConfigKey = "codex_models_cache"
 
 type persistedCodexModelsCache struct {
 	CodexPath     string        `json:"codex_path,omitempty"`
@@ -4057,24 +4120,9 @@ type persistedCodexModelsCache struct {
 	UpdatedAt     int64         `json:"updated_at,omitempty"`
 }
 
-func (s *Service) codexModelsCachePath() string {
-	if strings.TrimSpace(s.stateDir) == "" {
-		return ""
-	}
-	return filepath.Join(filepath.Clean(s.stateDir), codexModelsCacheFile)
-}
-
 func (s *Service) initCodexModelsCache() {
-	p := s.codexModelsCachePath()
-	if p == "" {
-		return
-	}
-	raw, err := os.ReadFile(p)
-	if err != nil || len(raw) == 0 {
-		return
-	}
 	var cached persistedCodexModelsCache
-	if json.Unmarshal(raw, &cached) != nil {
+	if !s.readConfigJSON(codexModelsCacheConfigKey, &cached) {
 		return
 	}
 	s.agentModelsMu.Lock()
@@ -4089,8 +4137,7 @@ func (s *Service) initCodexModelsCache() {
 }
 
 func (s *Service) saveCodexModelsCacheLocked() {
-	p := s.codexModelsCachePath()
-	if p == "" || len(s.agentCachedModels) == 0 {
+	if len(s.agentCachedModels) == 0 {
 		return
 	}
 	doc := persistedCodexModelsCache{
@@ -4100,15 +4147,7 @@ func (s *Service) saveCodexModelsCacheLocked() {
 		Models:        cloneModelOptions(s.agentCachedModels),
 		UpdatedAt:     time.Now().UnixMilli(),
 	}
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		return
-	}
-	_ = os.MkdirAll(filepath.Dir(p), 0o700)
-	tmp := p + ".tmp"
-	if os.WriteFile(tmp, raw, 0o600) == nil {
-		_ = os.Rename(tmp, p)
-	}
+	_ = s.writeConfigJSON(codexModelsCacheConfigKey, doc)
 }
 
 func (s *Service) recordCodexStatusCache(binPath, serverVer string, acct AccountStatus, models []ModelOption) {

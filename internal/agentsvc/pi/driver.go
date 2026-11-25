@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -619,29 +620,72 @@ func (s *Session) composePromptMessage(req agentsvc.ProviderTurnRequest) string 
 	return strings.Join(parts, "\n\n")
 }
 
+func inferPiImageMimeType(path, explicit string) string {
+	if trimmed := strings.ToLower(strings.TrimSpace(explicit)); strings.HasPrefix(trimmed, "image/") {
+		return trimmed
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".heic":
+		return "image/heic"
+	case ".heif":
+		return "image/heif"
+	case ".bmp":
+		return "image/bmp"
+	case ".tif", ".tiff":
+		return "image/tiff"
+	default:
+		return ""
+	}
+}
+
 func encodePiPromptImages(req agentsvc.ProviderTurnRequest) []map[string]any {
 	var images []map[string]any
+	seen := make(map[string]bool)
 	addFile := func(path, mimeType string) {
 		p := strings.TrimSpace(path)
 		if p == "" {
 			return
 		}
-		raw, err := os.ReadFile(p)
+		cleaned := filepath.Clean(p)
+		if seen[cleaned] {
+			return
+		}
+		raw, err := os.ReadFile(cleaned)
 		if err != nil || len(raw) == 0 {
 			return
 		}
-		if mimeType == "" {
-			mimeType = "image/png"
+		seen[cleaned] = true
+		effMime := inferPiImageMimeType(cleaned, mimeType)
+		if effMime == "" {
+			effMime = "image/png"
 		}
 		images = append(images, map[string]any{
 			"type":     "image",
 			"data":     base64.StdEncoding.EncodeToString(raw),
-			"mimeType": mimeType,
+			"mimeType": effMime,
 		})
 	}
 	for _, m := range req.Media {
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.MimeType)), "image/") || strings.EqualFold(m.Kind, "image") {
+		lowerMime := strings.ToLower(strings.TrimSpace(m.MimeType))
+		isImg := m.Kind == agentsvc.MediaKindLocalImage ||
+			strings.EqualFold(m.Kind, agentsvc.MediaKindImage) ||
+			strings.HasPrefix(lowerMime, "image/") ||
+			inferPiImageMimeType(m.Path, "") != ""
+		if isImg {
 			addFile(m.Path, m.MimeType)
+		}
+	}
+	for _, att := range req.Attachments {
+		if inferPiImageMimeType(att, "") != "" {
+			addFile(att, "")
 		}
 	}
 	return images

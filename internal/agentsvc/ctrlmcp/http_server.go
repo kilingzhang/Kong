@@ -41,15 +41,17 @@ type mcpToolWire struct {
 	InputSchema json.RawMessage `json:"inputSchema"`
 }
 
-type mcpTextContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+type mcpContentBlock struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
 }
 
 type mcpCallToolResult struct {
-	Content           []mcpTextContent `json:"content"`
-	StructuredContent json.RawMessage  `json:"structuredContent,omitempty"`
-	IsError           bool             `json:"isError"`
+	Content           []mcpContentBlock `json:"content"`
+	StructuredContent json.RawMessage   `json:"structuredContent,omitempty"`
+	IsError           bool              `json:"isError"`
 }
 
 func (g *Gateway) handleMCP(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +182,7 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 			}
 			errJSON, _ := json.Marshal(gwErr)
 			writeJSONRPCResult(w, req.ID, mcpCallToolResult{
-				Content:           []mcpTextContent{{Type: "text", Text: string(errJSON)}},
+				Content:           []mcpContentBlock{{Type: "text", Text: string(errJSON)}},
 				StructuredContent: errJSON,
 				IsError:           true,
 			})
@@ -189,8 +191,9 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 		if len(res) == 0 {
 			res = json.RawMessage(`{}`)
 		}
+		content := buildMCPCallContent(callParams.Name, res)
 		writeJSONRPCResult(w, req.ID, mcpCallToolResult{
-			Content:           []mcpTextContent{{Type: "text", Text: string(res)}},
+			Content:           content,
 			StructuredContent: res,
 			IsError:           false,
 		})
@@ -198,6 +201,42 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 	default:
 		writeJSONRPCError(w, req.ID, -32601, fmt.Sprintf("method %q not found", req.Method))
 	}
+}
+
+func buildMCPCallContent(toolName string, res json.RawMessage) []mcpContentBlock {
+	if toolName == ToolDeviceScreenshot {
+		var shot struct {
+			Device     json.RawMessage `json:"device"`
+			MimeType   string          `json:"mimeType"`
+			Data       string          `json:"data"`
+			Width      int             `json:"width"`
+			Height     int             `json:"height"`
+			Screenshot struct {
+				MimeType string `json:"mimeType"`
+				Data     string `json:"data"`
+				Width    int    `json:"width"`
+				Height   int    `json:"height"`
+			} `json:"screenshot"`
+		}
+		if json.Unmarshal(res, &shot) == nil {
+			mime, data, w, h := shot.Screenshot.MimeType, shot.Screenshot.Data, shot.Screenshot.Width, shot.Screenshot.Height
+			if data == "" || mime == "" {
+				mime, data, w, h = shot.MimeType, shot.Data, shot.Width, shot.Height
+			}
+			if data != "" && mime != "" {
+				meta, _ := json.Marshal(map[string]any{
+					"device": shot.Device,
+					"width":  w,
+					"height": h,
+				})
+				return []mcpContentBlock{
+					{Type: "image", MimeType: mime, Data: data},
+					{Type: "text", Text: string(meta)},
+				}
+			}
+		}
+	}
+	return []mcpContentBlock{{Type: "text", Text: string(res)}}
 }
 
 func (g *Gateway) handleMCPSSE(w http.ResponseWriter, r *http.Request, sessionID string) {

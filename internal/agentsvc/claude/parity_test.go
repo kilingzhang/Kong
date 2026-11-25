@@ -48,6 +48,27 @@ func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 		t.Fatalf("expected user-invocation-only path hint, got: %+v", planTwo)
 	}
 
+	// Extension shorthand $ryugi rewrites to plugin-namespaced /ryugi:artifacts, and popup chip req.Skills
+	// without inline $ in Prompt still dispatches /ryugi:artifacts on Claude wire.
+	skillsWithRyugi := map[string]SkillTarget{
+		"ryugi":     {Path: "/tmp/extensions/ryugi/current/skills/artifacts/SKILL.md", CommandName: "ryugi:artifacts"},
+		"artifacts": {Path: "/tmp/extensions/ryugi/current/skills/artifacts/SKILL.md", CommandName: "ryugi:artifacts"},
+	}
+	planRyugi := PlanSkillDispatch("$ryugi 画一个架构页", skillsWithRyugi)
+	if planRyugi == nil || planRyugi.CommandText != "/ryugi:artifacts 画一个架构页" {
+		t.Fatalf("expected $ryugi -> /ryugi:artifacts, got %+v", planRyugi)
+	}
+	chipRaw := buildClaudeUserContent(agentsvc.ProviderTurnRequest{
+		Prompt: "画一个架构页",
+		Skills: []agentsvc.SkillInput{{
+			Name: "artifacts",
+			Path: "/tmp/extensions/ryugi/current/skills/artifacts/SKILL.md",
+		}},
+	}, nil)
+	if chipStr, ok := chipRaw.(string); !ok || chipStr != "/ryugi:artifacts 画一个架构页" {
+		t.Fatalf("expected chip req.Skills to dispatch '/ryugi:artifacts 画一个架构页', got %#v", chipRaw)
+	}
+
 	// Multimodal content with image + PDF + file attachment + trailing $skill.
 	req := agentsvc.ProviderTurnRequest{
 		Prompt: "Inspect this $review",

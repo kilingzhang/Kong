@@ -563,6 +563,110 @@ func TestWebhookDedupeCoalesceAndDeliveryLog(t *testing.T) {
 		t.Fatalf("unexpected pending owner delivery detail: %+v", detail.Delivery)
 	}
 
+	// Delete a completed/filtered delivery preserves existing replay keys; deleting pending delivery cancels window and frees replay key.
+	var filteredID, dupID string
+	for _, d := range delivList.Deliveries {
+		switch d.Outcome {
+		case WebhookOutcomeFiltered:
+			filteredID = d.ID
+		case WebhookOutcomeDuplicate:
+			dupID = d.ID
+		}
+	}
+	if filteredID == "" || dupID == "" {
+		t.Fatalf("expected both filtered and duplicate deliveries in list: %+v", delivList.Deliveries)
+	}
+	delOne, err := svc.DeleteScheduledTaskWebhookDeliveries(ScheduledTaskDeleteWebhookDeliveriesInput{
+		ID:         task.ID,
+		DeliveryID: filteredID,
+	})
+	if err != nil || delOne.DeletedCount != 1 {
+		t.Fatalf("delete single delivery: res=%+v err=%v", delOne, err)
+	}
+	if _, err := svc.GetScheduledTaskWebhookDelivery(task.ID, filteredID); !errors.Is(err, ErrWebhookDeliveryNotFound) {
+		t.Fatalf("expected ErrWebhookDeliveryNotFound after single delete, got %v", err)
+	}
+	if _, err := svc.DeleteScheduledTaskWebhookDeliveries(ScheduledTaskDeleteWebhookDeliveriesInput{
+		ID:         task.ID,
+		DeliveryID: filteredID,
+	}); !errors.Is(err, ErrWebhookDeliveryNotFound) {
+		t.Fatalf("expected ErrWebhookDeliveryNotFound deleting already-deleted single ID, got %v", err)
+	}
+
+	// Deleting duplicate (non-pending) record keeps replay key active for pending d-1.
+	if _, err := svc.DeleteScheduledTaskWebhookDeliveries(ScheduledTaskDeleteWebhookDeliveriesInput{
+		ID:          task.ID,
+		DeliveryIDs: []string{dupID},
+	}); err != nil {
+		t.Fatalf("delete batch delivery: %v", err)
+	}
+	resReplayStillBlocked, _ := svc.TriggerScheduledTaskWebhook(context.Background(), WebhookTriggerRequest{
+		HookID: task.ID,
+		Token:  token,
+		Body:   []byte(body1),
+		WebhookRequest: WebhookRequest{
+			Method:   "POST",
+			Path:     "/api/hooks/" + task.ID,
+			Headers:  map[string]string{"x-hub-signature-256": sign(body1), "x-delivery-id": "d-1"},
+			BodyText: body1,
+		},
+	})
+	if resReplayStillBlocked.Outcome != WebhookOutcomeDuplicate {
+		t.Fatalf("expected d-1 replay key to remain active while owner pending, got %+v", resReplayStillBlocked)
+	}
+
+	// Deleting pending owner delivery cancels the coalescing window and releases its replay key.
+	if _, err := svc.DeleteScheduledTaskWebhookDeliveries(ScheduledTaskDeleteWebhookDeliveriesInput{
+		ID:         task.ID,
+		DeliveryID: res1.DeliveryID,
+	}); err != nil {
+		t.Fatalf("delete pending owner delivery: %v", err)
+	}
+	resAfterPendingDelete, _ := svc.TriggerScheduledTaskWebhook(context.Background(), WebhookTriggerRequest{
+		HookID: task.ID,
+		Token:  token,
+		Body:   []byte(body1),
+		WebhookRequest: WebhookRequest{
+			Method:   "POST",
+			Path:     "/api/hooks/" + task.ID,
+			Headers:  map[string]string{"x-hub-signature-256": sign(body1), "x-delivery-id": "d-1"},
+			BodyText: body1,
+		},
+	})
+	if resAfterPendingDelete.Outcome != WebhookOutcomeAccepted {
+		t.Fatalf("expected d-1 accepted again after cancelling pending owner delivery, got %+v", resAfterPendingDelete)
+	}
+
+	// Clear all remaining deliveries.
+	clearRes, err := svc.DeleteScheduledTaskWebhookDeliveries(ScheduledTaskDeleteWebhookDeliveriesInput{
+		ID:  task.ID,
+		All: true,
+	})
+	if err != nil || clearRes.DeletedCount == 0 || clearRes.Remaining != 0 {
+		t.Fatalf("clear all deliveries: res=%+v err=%v", clearRes, err)
+	}
+	afterClear, err := svc.ListScheduledTaskWebhookDeliveries(task.ID)
+	if err != nil || len(afterClear.Deliveries) != 0 {
+		t.Fatalf("expected 0 deliveries after clear all, got %+v err=%v", afterClear.Deliveries, err)
+	}
+
+	// Verify persistence across restart.
+	_ = svc.Close()
+	svcReopened, err := New(Options{
+		StateDir: stateDir,
+		WebhookBaseURLFunc: func() string {
+			return "https://kong.example.test"
+		},
+	})
+	if err != nil {
+		t.Fatalf("New reopen: %v", err)
+	}
+	svc = svcReopened
+	afterReopen, err := svc.ListScheduledTaskWebhookDeliveries(task.ID)
+	if err != nil || len(afterReopen.Deliveries) != 0 {
+		t.Fatalf("expected deleted deliveries to stay deleted after reopen, got %+v err=%v", afterReopen.Deliveries, err)
+	}
+
 	// Token rotation invalidates old token.
 	rotated, err := svc.RotateScheduledTaskWebhookToken(task.ID)
 	if err != nil {

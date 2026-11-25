@@ -27,6 +27,7 @@ type TurnOptions struct {
 	TitleSeed           string
 	ScheduledTaskID     string
 	FreshContext        bool
+	SkipTranslation     bool
 	titleSeed           string
 	runtimeModeOverride string
 	appendPrompt        string

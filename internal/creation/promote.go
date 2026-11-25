@@ -335,6 +335,8 @@ func filteredHostEnv(stateDir, prefsPath string, extra []string) []string {
 		"KONG_SERVER_READY_PATH":    true,
 		"KONG_DETACH_MODE":          true,
 		"KONG_STATE_DIR":            true,
+		"KONG_CLI_INSTALL_HOME":     true,
+		"KONG_CLI_TARGET_BIN":       true,
 		"KONG_PREFERENCES_PATH":     true,
 		"KONG_RENDER_DIR":           true,
 		"MYGO_AUTOMATION":           true,

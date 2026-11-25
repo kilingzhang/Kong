@@ -1191,10 +1191,7 @@ func TestM2SearchFilesListSkillsCompactAndTokenUsage(t *testing.T) {
 	tr.emitNotify(context.Background(), "skills/changed", map[string]any{})
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		svc.skillsMu.Lock()
-		empty := len(svc.skillsCache) == 0
-		svc.skillsMu.Unlock()
-		if empty {
+		if svc.skills.Len() == 0 {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)

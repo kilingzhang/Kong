@@ -285,6 +285,20 @@ type ScheduledTaskGetWebhookDeliveryResult struct {
 	Delivery ScheduledTaskWebhookDelivery `json:"delivery"`
 }
 
+// ScheduledTaskDeleteWebhookDeliveriesInput deletes specific or all delivery records for a task.
+type ScheduledTaskDeleteWebhookDeliveriesInput struct {
+	ID          string   `json:"id"`
+	DeliveryID  string   `json:"delivery_id,omitempty"`
+	DeliveryIDs []string `json:"delivery_ids,omitempty"`
+	All         bool     `json:"all,omitempty"`
+}
+
+// ScheduledTaskDeleteWebhookDeliveriesResult reports how many delivery records were deleted.
+type ScheduledTaskDeleteWebhookDeliveriesResult struct {
+	DeletedCount int `json:"deleted_count"`
+	Remaining    int `json:"remaining"`
+}
+
 // Clone returns a deep copy of ScheduledTask.
 func (t ScheduledTask) Clone() ScheduledTask {
 	cp := t

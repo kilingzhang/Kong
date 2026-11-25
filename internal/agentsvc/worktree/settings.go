@@ -3,28 +3,27 @@
 package worktree
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongdb"
 )
 
-const worktreeSettingsFileName = "worktree_settings.json"
+const worktreeSettingsConfigKey = "worktree_settings"
 
 type persistedSettingsDoc struct {
 	Version  int                       `json:"version"`
 	Settings agentsvc.WorktreeSettings `json:"settings"`
 }
 
-// SettingsStore manages persisted global and per-project Git worktree settings under <StateDir>/worktree_settings.json.
+// SettingsStore manages persisted global and per-project Git worktree settings in <StateDir>/kong.db.
 type SettingsStore struct {
-	path                   string
+	db                     *kongdb.DB
 	onFastCheckoutDisabled func()
 
 	mu       sync.RWMutex
@@ -41,28 +40,48 @@ func NewSettingsStore(stateDir string, onFastCheckoutDisabled func()) (*Settings
 	if err != nil {
 		return nil, err
 	}
+	db, err := kongdb.OpenStateDir(absState)
+	if err != nil {
+		return nil, err
+	}
 	s := &SettingsStore{
-		path:                   filepath.Join(absState, worktreeSettingsFileName),
+		db:                     db,
 		onFastCheckoutDisabled: onFastCheckoutDisabled,
 		settings:               agentsvc.DefaultWorktreeSettings(),
 	}
 	if err := s.load(); err != nil {
+		_ = db.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
+// Close releases the settings store's SQLite handle.
+func (s *SettingsStore) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	db := s.db
+	s.db = nil
+	s.mu.Unlock()
+	if db != nil {
+		return db.Close()
+	}
+	return nil
+}
+
 func (s *SettingsStore) load() error {
-	raw, err := os.ReadFile(s.path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
+	if s.db == nil {
+		return nil
 	}
 	var doc persistedSettingsDoc
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return fmt.Errorf("parse worktree settings %s: %w", s.path, err)
+	_, ok, err := s.db.GetConfigJSON(worktreeSettingsConfigKey, &doc)
+	if err != nil {
+		return fmt.Errorf("parse worktree settings: %w", err)
+	}
+	if !ok {
+		return nil
 	}
 	s.settings = normalizeWorktreeSettings(doc.Settings)
 	return nil
@@ -164,36 +183,14 @@ func (s *SettingsStore) ResolveForProject(projectID string) agentsvc.ResolvedWor
 }
 
 func (s *SettingsStore) saveLocked(settings agentsvc.WorktreeSettings) error {
+	if s.db == nil {
+		return nil
+	}
 	doc := persistedSettingsDoc{
 		Version:  1,
 		Settings: settings,
 	}
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".worktree-settings-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, s.path)
+	return s.db.PutConfigJSON(worktreeSettingsConfigKey, 1, "", time.Now().UnixMilli(), doc)
 }
 
 func normalizeWorktreeSettings(in agentsvc.WorktreeSettings) agentsvc.WorktreeSettings {

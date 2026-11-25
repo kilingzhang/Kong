@@ -139,6 +139,7 @@ type ExtensionEventMeta struct {
 	EventType          string                   `json:"event_type"` // e.g. "ryugi-comments" | "ryugi-choices" | "ryugi-answers"
 	Title              string                   `json:"title"`
 	Body               string                   `json:"body,omitempty"`
+	DisplaySummary     string                   `json:"display_summary,omitempty"`
 	SessionID          string                   `json:"session_id,omitempty"`
 	Artifact           *ArtifactCardMeta        `json:"artifact,omitempty"`
 	Withdrawal         *ArtifactFeedbackReceipt `json:"withdrawal,omitempty"`
@@ -196,13 +197,15 @@ type DeliverExtensionEventInput struct {
 	Event       json.RawMessage `json:"event,omitempty"`
 
 	// Canonical Kong extension delivery fields
-	PluginID     string            `json:"plugin_id,omitempty"`
-	SessionID    string            `json:"session_id,omitempty"`
-	EventID      string            `json:"event_id,omitempty"`
-	EventType    string            `json:"event_type,omitempty"`
-	Title        string            `json:"title,omitempty"`
-	Body         string            `json:"body,omitempty"`
-	DeliveryMode string            `json:"delivery_mode,omitempty"` // "wake_or_queue" | "steer_if_busy" | "notify_only"
+	PluginID         string            `json:"plugin_id,omitempty"`
+	SessionID        string            `json:"session_id,omitempty"`
+	ProviderThreadID string            `json:"provider_thread_id,omitempty"`
+	EventID          string            `json:"event_id,omitempty"`
+	EventType        string            `json:"event_type,omitempty"`
+	Title            string            `json:"title,omitempty"`
+	Body             string            `json:"body,omitempty"`
+	DisplaySummary   string            `json:"display_summary,omitempty"`
+	DeliveryMode     string            `json:"delivery_mode,omitempty"` // "wake_or_queue" | "steer_if_busy" | "notify_only"
 	ReceiptToken string            `json:"receipt_token,omitempty"`
 	ArtifactRef  *ArtifactCardMeta `json:"artifact_ref,omitempty"`
 }
@@ -249,11 +252,12 @@ type DeliverExtensionEventOutput struct {
 // NotifyArtifactInput registers or updates an interactive artifact card in a session timeline
 // and optionally requests user review (forwarding to Dispatcher when Leave Mode is active).
 type NotifyArtifactInput struct {
-	PluginID      string           `json:"plugin_id"`
-	SessionID     string           `json:"session_id,omitempty"`
-	ProjectRoot   string           `json:"project_root,omitempty"`
-	RequestReview bool             `json:"request_review,omitempty"`
-	Artifact      ArtifactCardMeta `json:"artifact"`
+	PluginID         string           `json:"plugin_id"`
+	SessionID        string           `json:"session_id,omitempty"`
+	ProviderThreadID string           `json:"provider_thread_id,omitempty"`
+	ProjectRoot      string           `json:"project_root,omitempty"`
+	RequestReview    bool             `json:"request_review,omitempty"`
+	Artifact         ArtifactCardMeta `json:"artifact"`
 }
 
 // NotifyArtifactOutput reports the created/updated timeline card and resolved session ID.

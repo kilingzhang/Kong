@@ -4,7 +4,6 @@ package agentsvc
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 )
@@ -162,16 +161,15 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 		t.Fatalf("expected ReadThreadHistory across all 4 multi-engine turns (8 messages), got turns=%d items=%d", readRes.Thread.TurnCount, len(readRes.Items))
 	}
 
-	// Deleting the multi-engine session cleans up ALL engines' history files.
-	agyPath := svc.antigravitySessionDataPath(sess.ID)
-	claudePath := svc.claudeSessionDataPath(sess.ID)
-	acpPath := svc.acpSessionDataPath(sess.ID)
+	// Deleting the multi-engine session cleans up ALL engines' history rows in kong.db.
 	if _, err := svc.DeleteSession(context.Background(), sess.ID); err != nil {
 		t.Fatalf("DeleteSession: %v", err)
 	}
-	for name, p := range map[string]string{"agy": agyPath, "claude": claudePath, "acp": acpPath} {
-		if _, err := os.Stat(p); !os.IsNotExist(err) {
-			t.Fatalf("expected %s history file %q removed on DeleteSession, stat err=%v", name, p, err)
+	cleanKey := validSessionHistoryKey(sess.ID)
+	for _, engine := range []string{"antigravity", "claude", "acp"} {
+		_, _, exists, qErr := svc.db.GetEngineSessionState(engine, cleanKey)
+		if qErr != nil || exists {
+			t.Fatalf("expected %s history row for %q removed on DeleteSession, exists=%v err=%v", engine, cleanKey, exists, qErr)
 		}
 	}
 }

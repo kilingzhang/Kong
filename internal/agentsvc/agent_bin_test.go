@@ -887,3 +887,119 @@ printf '%%s\n' '#!/bin/sh' \
 		t.Fatalf("unexpected state after turn completion auto-recycle: %+v", settledAfterTurn)
 	}
 }
+
+func TestAgentBinSystemPathUpdateInstallsManagedAndSupersedesLocal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script mock")
+	}
+	target := agentHostTarget()
+	if target == "" {
+		t.Skip("unsupported host target")
+	}
+
+	// Verify ownership detection parity for Vite+ and non-/lib/ npm prefixes as well as mise/node separation.
+	for _, tc := range []struct {
+		resolved string
+		real     string
+		wantSrc  string
+		wantCmd  string
+	}{
+		{"/Users/example/.vite-plus/bin/codex", "/Users/example/.vite-plus/bin/codex", BinarySourceVitePlus, "vp i -g @openai/codex"},
+		{"/Users/example/.local/share/vite-plus/bin/codex", "/Users/example/.local/share/vite-plus/bin/codex", BinarySourceVitePlus, "vp i -g @openai/codex"},
+		{"/Users/example/.npm-global/bin/codex", "/Users/example/.npm-global/node_modules/@openai/codex/bin/codex.js", BinarySourceNpm, "npm install -g @openai/codex@latest"},
+		{"/Users/example/.local/share/mise/installs/node/22/bin/codex", "/Users/example/.local/share/mise/installs/node/22/lib/node_modules/@openai/codex/bin/codex.js", BinarySourceNpm, "npm install -g @openai/codex@latest"},
+		{"/Users/example/.local/bin/codex", "/Users/example/.local/bin/codex", BinarySourceSystem, ""},
+	} {
+		src, cmd, _, _ := detectBinaryOwnership(tc.resolved, tc.real, nil, "")
+		if src != tc.wantSrc || cmd != tc.wantCmd {
+			t.Fatalf("detectBinaryOwnership(%q, %q) = (%q, %q), want (%q, %q)", tc.resolved, tc.real, src, cmd, tc.wantSrc, tc.wantCmd)
+		}
+	}
+
+	pkg172 := buildMockCodexPackageArchive(t, "0.172.0", target, "", false)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/feed":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"version": "0.172.0",
+				"assets": map[string]any{
+					target: map[string]any{
+						"version":       "0.172.0",
+						"target":        target,
+						"url":           srv.URL + "/pkg-0.172.0.tar.gz",
+						"sha256":        pkg172.SHA256,
+						"archive_bytes": pkg172.Size,
+					},
+				},
+			})
+		case "/pkg-0.172.0.tar.gz":
+			_, _ = w.Write(pkg172.Data)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	pathDir := t.TempDir()
+	localCodex := filepath.Join(pathDir, "codex")
+	if err := os.WriteFile(localCodex, []byte(makeMockCodexScript("0.169.0", "")), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", pathDir)
+
+	stateDir := t.TempDir()
+	svc, err := New(Options{
+		StateDir:       stateDir,
+		ReleaseFeedURL: srv.URL + "/feed",
+		PurePATHOnly:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	// 1. Standalone PATH binary is detected as BinarySourceSystem (v0.169.0).
+	initSt := svc.CodexBinaryStatus(context.Background())
+	if !initSt.Installed || initSt.Source != BinarySourceSystem || initSt.InstalledVersion != "0.169.0" || initSt.ManagedInstalled {
+		t.Fatalf("expected initial system PATH 0.169.0 install, got %+v", initSt)
+	}
+
+	// 2. Plain StartCodexBinaryInstall still reuses the existing supported PATH binary without downloading a duplicate.
+	reuseSt, err := svc.StartCodexBinaryInstall(context.Background(), CodexInstallOptions{})
+	if err != nil {
+		t.Fatalf("StartCodexBinaryInstall reuse system PATH: %v", err)
+	}
+	if reuseSt.Phase != BinaryPhaseSucceeded || reuseSt.Source != BinarySourceSystem || reuseSt.ManagedInstalled {
+		t.Fatalf("expected StartCodexBinaryInstall to reuse local system PATH binary, got %+v", reuseSt)
+	}
+
+	// 3. CheckCodexBinaryUpdates discovers 0.172.0 -> UpdateAvailable=true, CanUpdate=true.
+	chkSt, err := svc.CheckCodexBinaryUpdates(context.Background())
+	if err != nil {
+		t.Fatalf("CheckCodexBinaryUpdates: %v", err)
+	}
+	if !chkSt.UpdateAvailable || !chkSt.CanUpdate || chkSt.LatestVersion != "0.172.0" {
+		t.Fatalf("expected system PATH update available to 0.172.0, got %+v", chkSt)
+	}
+
+	// 4. StartCodexBinaryUpdate MUST download & activate Kong-managed 0.172.0 instead of short-circuiting on local PATH 0.169.0.
+	updSt, err := svc.StartCodexBinaryUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("StartCodexBinaryUpdate: %v", err)
+	}
+	if updSt.Phase == BinaryPhaseSucceeded && updSt.InstalledVersion == "0.169.0" {
+		t.Fatalf("StartCodexBinaryUpdate silently no-oped on system PATH 0.169.0: %+v", updSt)
+	}
+
+	finalSt := waitBinaryState(t, svc, 5*time.Second, func(st CodexBinaryState) bool {
+		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "0.172.0"
+	})
+	if finalSt.Source != BinarySourceManaged || !finalSt.ManagedInstalled || finalSt.UpdateAvailable {
+		t.Fatalf("expected upgraded managed 0.172.0 superseding system PATH 0.169.0, got %+v", finalSt)
+	}
+	binPath, _, err := svc.resolveRuntimeEnvironment(context.Background())
+	if err != nil || !strings.HasSuffix(binPath, filepath.Join("0.172.0", "bin", "codex")) {
+		t.Fatalf("expected resolveRuntimeEnvironment to pick managed 0.172.0, got (%q, %v)", binPath, err)
+	}
+}

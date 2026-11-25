@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"kong/internal/redact"
 	"kong/internal/resourcediag"
+	"kong/locales"
 )
 
 type ResourceProtectionActions struct {
@@ -151,7 +153,7 @@ func (s *Service) advanceResourceProtection(ctx context.Context, r *ResourceProt
 	if changed, err := s.transitionResourceProtection(r, ResourceProtectionDiagnosing, ""); err != nil || !changed {
 		return err
 	}
-	_, turnID, err := s.executeScheduledOrDirectTurn(ctx, sessionID, resourceDiagnosticPrompt(r), TurnOptions{
+	_, turnID, err := s.executeScheduledOrDirectTurn(ctx, sessionID, s.resourceDiagnosticPrompt(r), TurnOptions{
 		IsSchedulerTurn: true, resourceDiagnosticID: r.ID,
 	})
 	if err != nil || turnID == "" {
@@ -520,20 +522,39 @@ func (s *Service) launchResourceDiagnostic(ctx context.Context, sess Session, pr
 	}
 }
 
-func resourceReading(r *ResourceProtection) string {
+func (s *Service) currentLocale() string {
+	if s != nil && s.locale != nil {
+		return strings.TrimSpace(s.locale())
+	}
+	return ""
+}
+
+func resourceReading(r *ResourceProtection, tx locales.Messages) string {
 	var parts []string
 	e := r.Event
 	if e.CPUExceeded {
-		parts = append(parts, fmt.Sprintf("CPU %.1f%% (limit %.1f%%; 100%% = one logical core)", e.CPUPercent, e.Limits.CPUPercent))
+		parts = append(parts, tx.ResourceDiagnosticCPUReading(
+			fmt.Sprintf("%.1f", e.CPUPercent),
+			fmt.Sprintf("%.1f", e.Limits.CPUPercent),
+		))
 	}
 	if e.MemoryExceeded {
-		parts = append(parts, fmt.Sprintf("physical memory %d bytes (limit %d bytes)", e.MemoryBytes, e.Limits.MemoryBytes))
+		parts = append(parts, tx.ResourceDiagnosticMemoryReading(
+			strconv.FormatUint(e.MemoryBytes, 10),
+			strconv.FormatUint(e.Limits.MemoryBytes, 10),
+		))
 	}
 	return strings.Join(parts, "; ")
 }
 
-func resourceDiagnosticPrompt(r *ResourceProtection) string {
-	return fmt.Sprintf("Kong paused the previous work at %s because this session exceeded its resource limit: %s. The original conversation has been reopened for diagnosis only. Do not repeat the interrupted command, make changes, or resume ordinary work. Inspect existing history and evidence to identify the resource use, what operations and side effects already happened, and a corrected next step. If evidence is incomplete or any side effect is uncertain, request human review. Explain your findings, then end with exactly one verdict line:\nKONG_RESOURCE_DIAGNOSIS %s safe_to_continue\nKONG_RESOURCE_DIAGNOSIS %s needs_review", r.Event.At.Format(time.RFC3339), resourceReading(r), r.ID, r.ID)
+func (s *Service) resourceDiagnosticPrompt(r *ResourceProtection) string {
+	return resourceDiagnosticPromptForLocale(r, s.currentLocale())
+}
+
+func resourceDiagnosticPromptForLocale(r *ResourceProtection, locale string) string {
+	tx := locales.In(locale)
+	body := tx.ResourceDiagnosticPromptBody(r.Event.At.Format(time.RFC3339), resourceReading(r, tx))
+	return fmt.Sprintf("KONG_RESOURCE_DIAGNOSTIC_REQUEST %[1]s\n%[2]s\nKONG_RESOURCE_DIAGNOSIS %[1]s safe_to_continue\nKONG_RESOURCE_DIAGNOSIS %[1]s needs_review", r.ID, body)
 }
 
 func resourceDiagnosticApproved(id, answer string) bool {
@@ -597,7 +618,7 @@ func (s *Service) emitResourceProtectionTimeline(sessionID string, r *ResourcePr
 	meta := SchedulerEventMeta{
 		Module: "resource_protection", EventKind: "resource_" + phase,
 		TargetTurnID: r.Event.TurnID, CreatedAtMs: r.Event.At.UnixMilli(),
-		Title: "Session resource limit exceeded", Detail: resourceReading(r),
+		Title: "Session resource limit exceeded", Detail: resourceReading(r, locales.In("en")),
 	}
 	usage := r.Event
 	usage.Processes = nil

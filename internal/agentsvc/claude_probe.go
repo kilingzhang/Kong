@@ -532,14 +532,14 @@ func ProbeClaudeWorkspaceSnapshot(
 	baseEnv []string,
 	configuredEnv map[string]string,
 ) (ClaudeCapabilitiesProbe, error) {
-	return probeClaudeCapabilitiesWithOptions(ctx, binaryPath, configDir, cwd, baseEnv, configuredEnv)
+	return probeClaudeCapabilitiesWithOptions(ctx, binaryPath, configDir, cwd, baseEnv, configuredEnv, nil)
 }
 
 // defaultProbeClaudeCapabilities performs a zero-token local Claude Code CLI initialization handshake
 // (matching T3 Code ClaudeProvider.probeClaudeCapabilities): never sends a user prompt, disables hooks
 // and MCP servers, and collects account info, dynamic models, slash commands, and effort caps.
 func defaultProbeClaudeCapabilities(ctx context.Context, binaryPath, configDir string, baseEnv []string) (ClaudeCapabilitiesProbe, error) {
-	return probeClaudeCapabilitiesWithOptions(ctx, binaryPath, configDir, "", baseEnv, nil)
+	return probeClaudeCapabilitiesWithOptions(ctx, binaryPath, configDir, "", baseEnv, nil, nil)
 }
 
 func probeClaudeCapabilitiesWithOptions(
@@ -547,6 +547,7 @@ func probeClaudeCapabilitiesWithOptions(
 	binaryPath, configDir, probeCwd string,
 	baseEnv []string,
 	configuredEnv map[string]string,
+	pluginDirs []string,
 ) (ClaudeCapabilitiesProbe, error) {
 	bin := strings.TrimSpace(binaryPath)
 	if bin == "" {
@@ -568,6 +569,11 @@ func probeClaudeCapabilitiesWithOptions(
 	}
 	if !claudeHasManagedMCPConfig() {
 		args = append(args, "--strict-mcp-config")
+	}
+	for _, pdir := range pluginDirs {
+		if d := strings.TrimSpace(pdir); d != "" {
+			args = append(args, "--plugin-dir", d)
+		}
 	}
 
 	// Read user + managed settings env ONLY (never untrusted project `.claude/settings.json`).

@@ -363,15 +363,18 @@ func (s *Service) waitPendingRequest(
 		}
 	case <-ctx.Done():
 		s.reqMu.Lock()
+		closing := s.reqClosed
 		_, stillPending := s.pendingReqs[req.ID]
 		if stillPending {
 			delete(s.pendingReqs, req.ID)
 		}
 		s.reqMu.Unlock()
 		if stillPending {
-			s.refreshSessionAwaitingInput(req.SessionID)
-			if req.SubagentSessionID != "" && req.SubagentSessionID != req.SessionID {
-				s.refreshSessionAwaitingInput(req.SubagentSessionID)
+			if !closing {
+				s.refreshSessionAwaitingInput(req.SessionID)
+				if req.SubagentSessionID != "" && req.SubagentSessionID != req.SessionID {
+					s.refreshSessionAwaitingInput(req.SubagentSessionID)
+				}
 			}
 			if req.ItemID != "" && req.Kind != PendingRequestMcpElicitation {
 				s.recordItemApproval(req.SessionID, req.ItemID, "cancelled", "")

@@ -29,12 +29,13 @@ type GoalCommand struct {
 	Objective string
 }
 
-// ParseGoalCommand reads /goal control syntax from a prompt. A prompt carrying
-// any non-text input is an ordinary turn, matching T3 Code's command boundary.
+// ParseGoalCommand reads /goal control syntax from a prompt. Turn-starting
+// commands (/goal <objective>, /goal set <objective>, /goal resume) are parsed
+// even when non-text inputs (@ mentions, $ skills, media, attachments) are
+// present so those inputs are forwarded to the started turn. Control-only
+// subcommands (/goal, /goal show, /goal edit, /goal pause, /goal clear) return
+// nil when hasNonTextInput is true so non-text payloads are not dropped.
 func ParseGoalCommand(prompt string, hasNonTextInput bool) *GoalCommand {
-	if hasNonTextInput {
-		return nil
-	}
 	text := strings.TrimSpace(prompt)
 	if !strings.HasPrefix(strings.ToLower(text), "/goal") {
 		return nil
@@ -47,10 +48,19 @@ func ParseGoalCommand(prompt string, hasNonTextInput bool) *GoalCommand {
 	low := strings.ToLower(argument)
 	switch low {
 	case "", "show", "edit":
+		if hasNonTextInput {
+			return nil
+		}
 		return &GoalCommand{Type: GoalCommandShow}
 	case "clear":
+		if hasNonTextInput {
+			return nil
+		}
 		return &GoalCommand{Type: GoalCommandClear}
 	case "pause":
+		if hasNonTextInput {
+			return nil
+		}
 		return &GoalCommand{Type: GoalCommandPause}
 	case "resume":
 		return &GoalCommand{Type: GoalCommandResume}

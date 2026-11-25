@@ -9,9 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"kong/internal/kongd"
-	"kong/internal/redact"
 	"kong/internal/creation"
+	"kong/internal/kongd"
+	"kong/internal/kongdb"
+	"kong/internal/redact"
 )
 
 // redactValue walks JSON-shaped values and redacts strings. Structs are
@@ -155,18 +156,21 @@ func runStatus(ctx context.Context, args []string) error {
 		GCPLocation       string `json:"gcp_location"`
 		ExplicitLoggedOut bool   `json:"explicit_logged_out"`
 	}
-	if readJSONBounded(filepath.Join(cfg.StateDir, "antigravity_auth_config.json"), 16<<10, &agyAuthDisk) == nil {
-		if strings.TrimSpace(agyAuthDisk.Method) != "" {
-			agyAuthSummary["method"] = agyAuthDisk.Method
+	if db, exists, dbErr := kongdb.OpenExistingStateDir(cfg.StateDir); dbErr == nil && exists {
+		if _, ok, cErr := db.GetConfigJSON("antigravity_auth_config", &agyAuthDisk); cErr == nil && ok {
+			if strings.TrimSpace(agyAuthDisk.Method) != "" {
+				agyAuthSummary["method"] = agyAuthDisk.Method
+			}
+			agyAuthSummary["has_api_key"] = strings.TrimSpace(agyAuthDisk.APIKey) != ""
+			if agyAuthDisk.GCPProject != "" {
+				agyAuthSummary["gcp_project"] = redact.Line(agyAuthDisk.GCPProject)
+			}
+			if agyAuthDisk.GCPLocation != "" {
+				agyAuthSummary["gcp_location"] = redact.Line(agyAuthDisk.GCPLocation)
+			}
+			agyAuthSummary["explicit_logged_out"] = agyAuthDisk.ExplicitLoggedOut
 		}
-		agyAuthSummary["has_api_key"] = strings.TrimSpace(agyAuthDisk.APIKey) != ""
-		if agyAuthDisk.GCPProject != "" {
-			agyAuthSummary["gcp_project"] = redact.Line(agyAuthDisk.GCPProject)
-		}
-		if agyAuthDisk.GCPLocation != "" {
-			agyAuthSummary["gcp_location"] = redact.Line(agyAuthDisk.GCPLocation)
-		}
-		agyAuthSummary["explicit_logged_out"] = agyAuthDisk.ExplicitLoggedOut
+		_ = db.Close()
 	}
 	_, agyTokenErr := os.Stat(filepath.Join(cfg.StateDir, "providers", "antigravity", "default", "antigravity-acp", "acp_token.json"))
 	agyAuthSummary["has_oauth_token"] = agyTokenErr == nil
@@ -184,7 +188,7 @@ func runStatus(ctx context.Context, args []string) error {
 			"client_log":  redact.Line(filepath.Join(cfg.StateDir, "diagnostics", "client.log")),
 			"build_logs":  redact.Line(filepath.Join(cfg.StateDir, "diagnostics", "builds")),
 			"server_logs": redact.Line(filepath.Join(cfg.StateDir, "servers")),
-			"preferences": redact.Line(filepath.Join(cfg.StateDir, "preferences.json")),
+			"database":    redact.Line(filepath.Join(cfg.StateDir, kongdb.FileName)),
 		},
 		"recent_errors": recentErrors,
 	}

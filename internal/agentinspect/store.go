@@ -1,12 +1,13 @@
 package agentinspect
 
 import (
+	"encoding/json"
 	"flag"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"kong/internal/kongdb"
 	"kong/internal/redact"
 )
 
@@ -58,20 +59,52 @@ func runStore(args []string) error {
 	if err != nil {
 		return err
 	}
-	storePath := filepath.Join(cfg.StateDir, "agent_store.json")
-	var disk storeDisk
-	if err := readJSONBounded(storePath, maxStoreBytes, &disk); err != nil {
+	dbPath := filepath.Join(cfg.StateDir, kongdb.FileName)
+	db, exists, openErr := kongdb.OpenExistingStateDir(cfg.StateDir)
+	if openErr != nil || !exists {
 		out := map[string]any{
 			"v":          1,
 			"available":  false,
-			"store_file": fileRelative(cfg.StateDir, storePath),
+			"store_file": fileRelative(cfg.StateDir, dbPath),
 		}
-		if os.IsNotExist(err) {
-			out["reason"] = "agent_store.json does not exist yet"
+		if !exists {
+			out["reason"] = "kong.db does not exist yet"
 		} else {
-			out["reason"] = redact.Line(err.Error())
+			out["reason"] = redact.Line(openErr.Error())
 		}
 		return writeJSON(out)
+	}
+	defer func() { _ = db.Close() }()
+
+	st, loadErr := db.LoadAgentStore()
+	if loadErr != nil {
+		return writeJSON(map[string]any{
+			"v":          1,
+			"available":  false,
+			"store_file": fileRelative(cfg.StateDir, dbPath),
+			"reason":     redact.Line(loadErr.Error()),
+		})
+	}
+	disk := storeDisk{
+		Version:  1,
+		Revision: int(st.Meta.Revision),
+		Projects: make([]storeProject, 0, len(st.Projects)),
+		Sessions: make([]storeSession, 0, len(st.Sessions)),
+	}
+	for _, pr := range st.Projects {
+		var p storeProject
+		if json.Unmarshal([]byte(pr.DataJSON), &p) == nil {
+			disk.Projects = append(disk.Projects, p)
+		}
+	}
+	for _, sr := range st.Sessions {
+		var s storeSession
+		if json.Unmarshal([]byte(sr.DataJSON), &s) == nil {
+			if strings.TrimSpace(s.Engine) == "" {
+				s.Engine = sr.Provider
+			}
+			disk.Sessions = append(disk.Sessions, s)
+		}
 	}
 
 	max := clampLimit(*limit)
@@ -88,8 +121,8 @@ func runStore(args []string) error {
 		}
 		return writeJSON(map[string]any{
 			"v":        1,
-			"engine":   "json",
-			"store":    "agent_store.json",
+			"engine":   "sqlite",
+			"store":    kongdb.FileName,
 			"revision": disk.Revision,
 			"counts": map[string]int{
 				"projects":             len(disk.Projects),
@@ -99,7 +132,7 @@ func runStore(args []string) error {
 			},
 			"project_fields": []string{"id", "name", "root_path", "created_at", "updated_at", "archived_at", "meta"},
 			"session_fields": []string{"id", "project_id", "thread_id", "title", "model", "reasoning_effort", "sandbox_mode", "engine", "status", "created_at", "updated_at", "archived_at"},
-			"note":           "Read-only JSON metadata. Message bodies are not stored here and are never returned.",
+			"note":           "Read-only SQLite metadata. Message bodies are not stored here and are never returned.",
 		})
 	case "projects":
 		return writeProjectRows(&disk, max, *includeArchived)

@@ -1502,6 +1502,7 @@ type StartTurnOptions struct {
 	ScheduledTaskID string         `json:"scheduled_task_id,omitempty"`
 	FreshContext    bool           `json:"fresh_context,omitempty"`
 	ExtraContext    string         `json:"extra_context,omitempty"`
+	SkipTranslation bool           `json:"skip_translation,omitempty"`
 }
 
 // SkillMeta describes an installed workspace skill.
@@ -1750,6 +1751,7 @@ type QueuedTurn struct {
 	ScheduledTaskID string         `json:"scheduled_task_id,omitempty"`
 	FreshContext    bool           `json:"fresh_context,omitempty"`
 	ExtraContext    string         `json:"extra_context,omitempty"`
+	SkipTranslation bool           `json:"skip_translation,omitempty"`
 }
 
 // EnqueueTurnResult reports the outcome of queueing a follow-up turn.
@@ -2008,4 +2010,7 @@ type KongCLICommandState struct {
 	LauncherPath  string            `json:"launcher_path,omitempty"`
 	ShadowedBy    string            `json:"shadowed_by"`
 	PathSetup     *KongCLIPathSetup `json:"path_setup"`
+	ErrorKind     string            `json:"error_kind,omitempty"`
+	ErrorPath     string            `json:"error_path,omitempty"`
+	ErrorDetail   string            `json:"error_detail,omitempty"`
 }

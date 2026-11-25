@@ -26,7 +26,11 @@ func TestParseGoalCommand(t *testing.T) {
 		{name: "set", prompt: "/goal all tests pass", wantType: GoalCommandSet, wantObj: "all tests pass"},
 		{name: "unicode objective", prompt: "/goal 完成中文目标", wantType: GoalCommandSet, wantObj: "完成中文目标"},
 		{name: "not a goal command", prompt: "/goalship it", wantNil: true},
-		{name: "context turns it into a prompt", prompt: "/goal all tests pass", context: true, wantNil: true},
+		{name: "set with non-text context allowed", prompt: "/goal all tests pass", context: true, wantType: GoalCommandSet, wantObj: "all tests pass"},
+		{name: "resume with non-text context allowed", prompt: "/goal resume", context: true, wantType: GoalCommandResume},
+		{name: "show with non-text context bypassed", prompt: "/goal", context: true, wantNil: true},
+		{name: "pause with non-text context bypassed", prompt: "/goal pause", context: true, wantNil: true},
+		{name: "clear with non-text context bypassed", prompt: "/goal clear", context: true, wantNil: true},
 	}
 
 	for _, tt := range tests {

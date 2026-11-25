@@ -278,6 +278,279 @@ func TestKongCLISelfHealsLegacyLauncherDanglingAndMigratedEntries(t *testing.T) 
 	}
 }
 
+func TestKongCLIIsolatedAndTestProcessesNeverHijackUserHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlink test")
+	}
+
+	// 1. Unit-test the production vs isolated home decision matrix.
+	prodDir := filepath.Join(t.TempDir(), "Kong")
+	if err := os.MkdirAll(prodDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	prodAlias := filepath.Join(t.TempDir(), "KongAlias")
+	if err := os.Symlink(prodDir, prodAlias); err != nil {
+		t.Fatal(err)
+	}
+	isolatedDir := t.TempDir()
+
+	if !allowsDefaultKongCLIHomeDirFor(false, false, prodDir, prodDir) {
+		t.Fatal("expected production non-test process to allow default user home")
+	}
+	if !allowsDefaultKongCLIHomeDirFor(false, false, prodAlias, prodDir) {
+		t.Fatal("expected symlinked production state dir to allow default user home")
+	}
+	if allowsDefaultKongCLIHomeDirFor(false, false, isolatedDir, prodDir) {
+		t.Fatal("expected isolated state dir (e.g. canary/temp dir) to deny default user home")
+	}
+	if allowsDefaultKongCLIHomeDirFor(true, false, prodDir, prodDir) {
+		t.Fatal("expected test binary to deny default user home even for production state dir")
+	}
+	if allowsDefaultKongCLIHomeDirFor(false, true, prodDir, prodDir) {
+		t.Fatal("expected MYGO_AUTOMATION run to deny default user home")
+	}
+	if allowsDefaultKongCLIHomeDirFor(false, false, "", prodDir) || allowsDefaultKongCLIHomeDirFor(false, false, prodDir, "") {
+		t.Fatal("expected empty state dir or production dir to fail closed")
+	}
+
+	// 2. End-to-end guard: an isolated test Service without explicit KongCLIHomeDir /
+	// KONG_CLI_INSTALL_HOME must never rewrite or remove existing Kong symlinks in $HOME.
+	fakeUserHome := t.TempDir()
+	fakeProdState := filepath.Join(fakeUserHome, "Library", "Application Support", "Kong")
+	fakeProdLauncher := filepath.Join(fakeProdState, "bin", "kong")
+	localBinLink := filepath.Join(fakeUserHome, ".local", "bin", "kong")
+	homeBinLink := filepath.Join(fakeUserHome, "bin", "kong")
+	for _, d := range []string{filepath.Dir(fakeProdLauncher), filepath.Dir(localBinLink), filepath.Dir(homeBinLink)} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bundledKong := filepath.Join(t.TempDir(), "Contents", "Helpers", "kong")
+	if err := os.MkdirAll(filepath.Dir(bundledKong), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundledKong, []byte("#!/bin/sh\necho kong-helper\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fakeProdLauncher, []byte(renderKongCLILauncherShim(bundledKong, fakeProdState)), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(fakeProdLauncher, localBinLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(fakeProdLauncher, homeBinLink); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("HOME", fakeUserHome)
+	t.Setenv("KONG_CLI_INSTALL_HOME", "")
+	t.Setenv("SHELL", "/bin/zsh")
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("PATH", filepath.Dir(localBinLink)+":/usr/bin:/bin")
+
+	tempStateDir := t.TempDir()
+	svc, err := New(Options{
+		StateDir:                 tempStateDir,
+		PurePATHOnly:             true,
+		KongCLIBundledExecutable: bundledKong,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	if st := svc.KongCLIStatus(context.Background()); st.Supported {
+		t.Fatalf("expected KongCLIStatus to report Supported=false in isolated test service, got %+v", st)
+	}
+	if _, err := os.Lstat(filepath.Join(tempStateDir, "bin", "kong")); !os.IsNotExist(err) {
+		t.Fatalf("expected isolated KongCLIStatus not to create temp launcher shim, err=%v", err)
+	}
+	if _, err := svc.InstallKongCLI(context.Background()); err == nil {
+		t.Fatal("expected InstallKongCLI to refuse in isolated test service without explicit home")
+	} else {
+		var opErr *BinaryOpError
+		if !errors.As(err, &opErr) || opErr.Kind != "cli_unsupported" {
+			t.Fatalf("expected cli_unsupported from InstallKongCLI, got %v", err)
+		}
+	}
+	if st, err := svc.UninstallKongCLI(context.Background()); err != nil || st.Supported {
+		t.Fatalf("expected UninstallKongCLI to no-op cleanly in isolated test service, got st=%+v err=%v", st, err)
+	}
+	if _, err := svc.AddKongCLIToPath(context.Background()); err == nil {
+		t.Fatal("expected AddKongCLIToPath to refuse in isolated test service without explicit home")
+	} else {
+		var opErr *BinaryOpError
+		if !errors.As(err, &opErr) || opErr.Kind != "cli_unsupported" {
+			t.Fatalf("expected cli_unsupported from AddKongCLIToPath, got %v", err)
+		}
+	}
+
+	for _, link := range []string{localBinLink, homeBinLink} {
+		gotTarget, rErr := os.Readlink(link)
+		if rErr != nil {
+			t.Fatalf("expected %s to remain intact, got error: %v", link, rErr)
+		}
+		if gotTarget != fakeProdLauncher {
+			t.Fatalf("expected %s to still point to %s, got %s", link, fakeProdLauncher, gotTarget)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(fakeUserHome, ".zshrc")); !os.IsNotExist(err) {
+		t.Fatalf("expected isolated service never to create ~/.zshrc, err=%v", err)
+	}
+
+	// 3. Explicit KongCLIHomeDir stays strictly inside home (never scans /opt/homebrew/bin or /usr/local/bin).
+	explicitHome := t.TempDir()
+	explicitSvc, err := New(Options{
+		StateDir:                 t.TempDir(),
+		PurePATHOnly:             true,
+		KongCLIHomeDir:           explicitHome,
+		KongCLIBundledExecutable: bundledKong,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer explicitSvc.Close()
+	for _, dir := range explicitSvc.kongCLIKnownDirs(explicitHome) {
+		if dir == "/opt/homebrew/bin" || dir == "/usr/local/bin" {
+			t.Fatalf("explicit KongCLIHomeDir must never scan global macOS dir %q", dir)
+		}
+	}
+}
+
+func TestKongCLIInstallReplacesDanglingSymlinksAndReportsExactFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlink and chmod test")
+	}
+
+	homeDir := t.TempDir()
+	stateDir := t.TempDir()
+	bundleDir := t.TempDir()
+	localBin := filepath.Join(homeDir, ".local", "bin")
+	homeBin := filepath.Join(homeDir, "bin")
+	for _, d := range []string{localBin, homeBin} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bundledKong := filepath.Join(bundleDir, "Contents", "Helpers", "kong")
+	if err := os.MkdirAll(filepath.Dir(bundledKong), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundledKong, []byte("#!/bin/sh\necho kong-helper-ok\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("SHELL", "/bin/zsh")
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("PATH", localBin+":/usr/bin:/bin")
+
+	svc, err := New(Options{
+		StateDir:                 stateDir,
+		PurePATHOnly:             true,
+		KongCLIHomeDir:           homeDir,
+		KongCLIBundledExecutable: bundledKong,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	// 1. Dangling symlinks in both ~/.local/bin/kong and ~/bin/kong (e.g. stale temp-dir links)
+	// must be replaced atomically on explicit InstallKongCLI instead of failing as foreign binaries.
+	localLink := filepath.Join(localBin, "kong")
+	homeLink := filepath.Join(homeBin, "kong")
+	if err := os.Symlink(filepath.Join(homeDir, "deleted-test-run", "state", "bin", "kong"), localLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/tmp/deleted-test-run-2/state/bin/kong", homeLink); err != nil {
+		t.Fatal(err)
+	}
+
+	st0 := svc.KongCLIStatus(context.Background())
+	if st0.ShadowedBy != "" || st0.InstalledPath != "" {
+		t.Fatalf("expected dangling symlinks to report uninstalled and unshadowed, got %+v", st0)
+	}
+	st1, err := svc.InstallKongCLI(context.Background())
+	if err != nil {
+		t.Fatalf("InstallKongCLI should replace dangling symlink, got err=%v st=%+v", err, st1)
+	}
+	if st1.InstalledPath != localLink || !st1.OnPath || st1.ErrorKind != "" {
+		t.Fatalf("expected installed at %s on PATH with no error, got %+v", localLink, st1)
+	}
+	if !kongCLILinkLeadsTo(localLink, filepath.Join(stateDir, "bin", "kong")) {
+		t.Fatalf("expected %s to point to launcher", localLink)
+	}
+
+	// 2. Live non-executable foreign files in both candidate dirs must NOT be overwritten and must
+	// report structured cli_install_occupied with the exact blocking paths.
+	if _, err := svc.UninstallKongCLI(context.Background()); err != nil {
+		t.Fatalf("UninstallKongCLI: %v", err)
+	}
+	_ = os.Remove(homeLink)
+	if err := os.WriteFile(localLink, []byte("not-kong-1"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(homeLink, []byte("not-kong-2"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	stOcc, err := svc.InstallKongCLI(context.Background())
+	if err == nil {
+		t.Fatalf("expected InstallKongCLI to refuse overwriting live foreign files, got %+v", stOcc)
+	}
+	var opErr *BinaryOpError
+	if !errors.As(err, &opErr) || opErr.Kind != "cli_install_occupied" {
+		t.Fatalf("expected cli_install_occupied error, got %v", err)
+	}
+	if stOcc.ErrorKind != "cli_install_occupied" || !strings.Contains(stOcc.ErrorPath, localLink) || !strings.Contains(stOcc.ErrorPath, homeLink) {
+		t.Fatalf("expected structured occupied paths in state, got %+v", stOcc)
+	}
+	if got, _ := os.ReadFile(localLink); string(got) != "not-kong-1" {
+		t.Fatalf("live foreign file at %s was modified: %q", localLink, string(got))
+	}
+	// Status polling returns the recorded structured error until resolved.
+	stAfterOcc := svc.KongCLIStatus(context.Background())
+	if stAfterOcc.ErrorKind != "cli_install_occupied" || !strings.Contains(stAfterOcc.ErrorPath, localLink) {
+		t.Fatalf("expected KongCLIStatus to expose recorded error, got %+v", stAfterOcc)
+	}
+
+	// 3. Removing the blocking file and installing clears the structured error.
+	if err := os.Remove(localLink); err != nil {
+		t.Fatal(err)
+	}
+	stFixed, err := svc.InstallKongCLI(context.Background())
+	if err != nil || stFixed.InstalledPath != localLink || stFixed.ErrorKind != "" {
+		t.Fatalf("expected clean install after removing blocking file, got st=%+v err=%v", stFixed, err)
+	}
+
+	// 4. Unwritable candidate directories report cli_install_not_writable (not cli_install_occupied).
+	if _, err := svc.UninstallKongCLI(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(homeLink)
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(localBin, 0555); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(localBin, 0755)
+		if err := os.Chmod(homeBin, 0555); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(homeBin, 0755)
+
+		stRO, err := svc.InstallKongCLI(context.Background())
+		if err == nil {
+			t.Fatalf("expected InstallKongCLI to fail on read-only dirs, got %+v", stRO)
+		}
+		var roErr *BinaryOpError
+		if !errors.As(err, &roErr) || roErr.Kind != "cli_install_not_writable" {
+			t.Fatalf("expected cli_install_not_writable, got %v", err)
+		}
+		if stRO.ErrorKind != "cli_install_not_writable" || stRO.ErrorPath != localBin {
+			t.Fatalf("expected ErrorKind=cli_install_not_writable ErrorPath=%s, got %+v", localBin, stRO)
+		}
+	}
+}
+
 func TestExternalCLIRuntimesClaudeOpenCodeGrokPiLifecycle(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell script mock")

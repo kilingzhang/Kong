@@ -559,9 +559,9 @@ func TestAntigravityAuthOAuthCallbackRedactionAndModelsRefresh(t *testing.T) {
 	if stKey.AuthConfig.APIKey != "" || !stKey.AuthConfig.HasAPIKey || !stKey.Account.SignedIn {
 		t.Fatalf("expected redacted API key status & signed-in state, got %+v", stKey)
 	}
-	info, err := os.Stat(filepath.Join(stateDir, antigravityAuthConfigFile))
+	info, err := os.Stat(filepath.Join(stateDir, "kong.db"))
 	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("expected 0600 auth config permissions, err=%v mode=%v", err, info.Mode().Perm())
+		t.Fatalf("expected 0600 kong.db permissions, err=%v mode=%v", err, info.Mode().Perm())
 	}
 
 	// 3. Switch to OAuth Personal and run interactive loopback callback flow.
@@ -2390,8 +2390,8 @@ func writeMockAntigravityToken(t *testing.T, stateDir string) {
 func TestAntigravityImmediateClientViewFileCompletion(t *testing.T) {
 	peer := newMockACPPeer(t)
 	var (
-		evMu          sync.Mutex
-		completedEvs  []SessionEvent
+		evMu         sync.Mutex
+		completedEvs []SessionEvent
 	)
 	svc, stateDir := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
 		if ev.Type == "item_completed" && ev.ItemID == "sub-open-read-1" {
@@ -2722,6 +2722,152 @@ func TestAntigravityInspectOutcomePropagatesFaultFlags(t *testing.T) {
 	if out.Status != "failed" || !out.IsRateLimited || !out.IsTransientFault {
 		t.Fatalf("expected failed + IsRateLimited + IsTransientFault from InspectAntigravityTurnOutcome, got %+v", out)
 	}
+}
+
+func TestAntigravityContinueImmediatelyAfterServiceRestart(t *testing.T) {
+	peer := newMockACPPeer(t)
+	svc, stateDir := setupIsolatedAntigravityService(t, peer, nil)
+	writeMockAntigravityToken(t, stateDir)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	firstPrompt := make(chan struct{})
+	resumedThread := make(chan string, 1)
+	var promptCalls atomic.Int32
+	peer.promptHandler = func(conn *mockACPPeerConn, threadID string, _ []map[string]any) (string, error) {
+		if promptCalls.Add(1) == 1 {
+			conn.sendUpdate(threadID, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "Partial reply"},
+			})
+			close(firstPrompt)
+			<-conn.done
+		}
+		return "end_turn", nil
+	}
+	peer.loadHandler = func(_ *mockACPPeerConn, threadID string) { resumedThread <- threadID }
+
+	project, _, err := svc.AddProject("Restart", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: project.ID, Engine: EngineAntigravity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, turnID, err := svc.StartTurnWithOptions(ctx, session.ID, "Start work", TurnOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-firstPrompt:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	completed := make(chan SessionEvent, 1)
+	restarted, err := New(Options{
+		StateDir:               stateDir,
+		Version:                "test",
+		PurePATHOnly:           true,
+		AntigravityConnFactory: peer.factory(),
+		OnSessionEvent: func(ev SessionEvent) {
+			if ev.SessionID == session.ID && ev.Type == "turn_completed" {
+				completed <- ev
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	recovered, _, ok := restarted.FindSession(session.ID)
+	if !ok || recovered.Status != "interrupted" || !recovered.InterruptedByRestart || recovered.LastError != "" {
+		t.Fatalf("recovered session: status=%q restart=%v error=%q", recovered.Status, recovered.InterruptedByRestart, recovered.LastError)
+	}
+	_, continuedTurnID, err := restarted.StartTurnWithOptions(ctx, session.ID, "continue", TurnOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case threadID := <-resumedThread:
+		if threadID != started.ActiveNativeThreadID() {
+			t.Fatalf("resumed thread %q, want %q", threadID, started.ActiveNativeThreadID())
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case ev := <-completed:
+		if ev.TurnID != continuedTurnID || ev.Status != "completed" || ev.Error != "" {
+			t.Fatalf("continue did not complete: %+v", ev)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	history := restarted.loadAntigravitySessionData(session.ID)
+	if len(history.Turns) != 2 {
+		t.Fatalf("history has %d turns, want 2", len(history.Turns))
+	}
+	interrupted := history.Turns[0]
+	if interrupted.TurnID != turnID || interrupted.Status != "interrupted" || interrupted.ErrorMessage != "" ||
+		!slices.ContainsFunc(interrupted.Items, func(item TurnItem) bool { return item.Text == "Partial reply" }) {
+		t.Fatalf("shutdown did not preserve the interrupted turn: %+v", interrupted)
+	}
+	if got := promptCalls.Load(); got != 2 {
+		t.Fatalf("session/prompt called %d times, want 2", got)
+	}
+}
+
+func TestAntigravityRestartPreservesPendingApprovalExclusion(t *testing.T) {
+	peer := newMockACPPeer(t)
+	approvalOpened := make(chan struct{}, 1)
+	svc, stateDir := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+		if ev.Type == "request_opened" {
+			approvalOpened <- struct{}{}
+		}
+	})
+	writeMockAntigravityToken(t, stateDir)
+	peer.promptHandler = func(conn *mockACPPeerConn, threadID string, _ []map[string]any) (string, error) {
+		_, err := conn.callClient("session/request_permission", map[string]any{
+			"sessionId": threadID,
+			"toolCall":  map[string]any{"toolCallId": "cmd", "title": "Run a command", "kind": "execute"},
+			"options": []map[string]any{
+				{"optionId": "allow", "kind": "allow_once"},
+				{"optionId": "deny", "kind": "reject_once"},
+			},
+		})
+		return "end_turn", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	project, _, err := svc.AddProject("Pending approval", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID:   project.ID,
+		Engine:      EngineAntigravity,
+		RuntimeMode: RuntimeModeReadOnly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(ctx, session.ID, "Use a tool", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-approvalOpened:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checkBackgroundRestartFromDisk(t, svc, session.ID, "interrupted", false)
 }
 
 func TestAntigravityAutoResumeAndBrokenThreadRecovery(t *testing.T) {

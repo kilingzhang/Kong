@@ -49,8 +49,8 @@ func (s *Service) LoadOlderTurns(ctx context.Context, sessionID, beforeTurnID st
 	if sess.EffectiveEngine() == EngineAntigravity {
 		return s.loadOlderAntigravityTurns(sess, beforeTurnID, budget)
 	}
-	if sess.EffectiveEngine() == EngineClaude {
-		return s.loadOlderClaudeTurns(sess, beforeTurnID, budget)
+	if older, handled := s.loadOlderLocalTurns(sess, beforeTurnID, budget); handled {
+		return older, nil
 	}
 	threadID := sess.ActiveNativeThreadID()
 	if threadID == "" || strings.TrimSpace(beforeTurnID) == "" {
@@ -73,6 +73,20 @@ func (s *Service) LoadOlderTurns(ctx context.Context, sessionID, beforeTurnID st
 	pages, boundaryPage, boundaryIdx, err := s.walkOlderTurnPages(rpcCtx, proc, threadID, beforeTurnID)
 	if err != nil {
 		return OlderTurnsResult{}, err
+	}
+	if boundaryPage < 0 && len(pages) > 0 {
+		liveTurns, liveActive := s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), nil)
+		isLiveBoundary := beforeTurnID == liveActive
+		for _, lt := range liveTurns {
+			if lt.TurnID == beforeTurnID {
+				isLiveBoundary = true
+				break
+			}
+		}
+		if isLiveBoundary {
+			boundaryPage = len(pages) - 1
+			boundaryIdx = len(pages[boundaryPage].ids)
+		}
 	}
 	if boundaryPage < 0 {
 		// The caller's loaded history no longer matches the persisted thread
@@ -280,50 +294,11 @@ func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess Session, proj
 		return s.loadSingleHydratedTurnMultiEngine(ctx, sess, proj, cleanTurnID, cleanItemID)
 	}
 	threadID := sess.ActiveNativeThreadID()
-	if sess.EffectiveEngine() == EngineAntigravity {
-		hist := s.loadAntigravitySessionData(sess.ID)
-		effThreadID := firstNonEmptyString(threadID, hist.ThreadID)
-		liveOnly, liveActive := s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), nil)
-		if s.shouldHydrateExternalAntigravityTranscript(sess, hist, liveActive, liveOnly) {
-			if imported := s.hydrateExternalAntigravityTranscript(effThreadID, hist.ExternalAppDataDir); len(imported) > 0 {
-				hist.Turns = imported
-			}
-		}
-		turns := make([]HydrateTurn, len(hist.Turns))
-		for i, t := range hist.Turns {
-			turns[i] = cloneTurnForBudget(t)
-		}
+	if turns, effThreadID, handled := s.loadLocalPersistedTurns(sess); handled {
 		turns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", turns)
-		turns, _ = dedupeAntigravityTranscriptShadowTurns(turns, effThreadID)
-		stripConversationContextFromTurns(turns, sess)
-		for _, t := range turns {
-			if cleanTurnID != "" && t.TurnID != cleanTurnID {
-				continue
-			}
-			if cleanItemID == "" {
-				return t, true, nil
-			}
-			for _, it := range t.Items {
-				if it.ID == cleanItemID {
-					return t, true, nil
-				}
-			}
+		if s.usesSharedAntigravityRuntime(sess) {
+			turns, _ = dedupeAntigravityTranscriptShadowTurns(turns, effThreadID)
 		}
-		return HydrateTurn{}, false, nil
-	}
-	if sess.EffectiveEngine() == EngineClaude {
-		hist := s.loadClaudeSessionData(sess.ID)
-		turns := make([]HydrateTurn, len(hist.Turns))
-		for i, t := range hist.Turns {
-			turns[i] = cloneTurnForBudget(t)
-		}
-		if len(turns) == 0 && threadID != "" {
-			cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-			if nativeTurns, _ := ReadClaudeTranscriptTurns(cfgDir, threadID); len(nativeTurns) > 0 {
-				turns = nativeTurns
-			}
-		}
-		turns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", turns)
 		stripConversationContextFromTurns(turns, sess)
 		for _, t := range turns {
 			if cleanTurnID != "" && t.TurnID != cleanTurnID {

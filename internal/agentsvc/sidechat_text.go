@@ -196,12 +196,18 @@ func stripPortableContextHandoffPrefix(text string) string {
 
 // StripConversationContext returns the original user message from provider history.
 func StripConversationContext(text string, sess Session) string {
-	text = StripHandoffContext(text)
-	if ctxPrefix := sideChatInlineContext(sess); ctxPrefix != "" {
-		text = strings.TrimPrefix(text, ctxPrefix+conversationContextSeparator)
+	for {
+		prev := text
+		text = StripHandoffContext(text)
+		if ctxPrefix := sideChatInlineContext(sess); ctxPrefix != "" {
+			text = strings.TrimPrefix(text, ctxPrefix+conversationContextSeparator)
+		}
+		text = stripPortableContextHandoffPrefix(text)
+		text = StripMergeBackPrefixes(text, sess)
+		if text == prev {
+			break
+		}
 	}
-	text = stripPortableContextHandoffPrefix(text)
-	text = StripMergeBackPrefixes(text, sess)
 	return normalizeGoalStartPromptDisplay(text)
 }
 

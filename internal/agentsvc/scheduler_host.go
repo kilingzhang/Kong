@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -421,30 +419,30 @@ func schedulerTimelineItem(rec persistedSchedulerEvent) TurnItem {
 	}
 }
 
-func (s *Service) schedulerEventsDataPath(sessionID string) string {
-	if strings.TrimSpace(s.stateDir) == "" || strings.TrimSpace(sessionID) == "" {
+func schedulerEventsSessionKey(sessionID string) string {
+	trimmed := strings.TrimSpace(sessionID)
+	if trimmed == "" {
 		return ""
 	}
-	cleanKey := strings.Map(func(r rune) rune {
+	return strings.Map(func(r rune) rune {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
 			return r
 		}
 		return '_'
-	}, sessionID)
-	return filepath.Join(filepath.Clean(s.stateDir), "scheduler_events", cleanKey+".json")
+	}, trimmed)
 }
 
 func (s *Service) loadPersistedSchedulerEventsLocked(sessionID string) []persistedSchedulerEvent {
 	if cached, ok := s.schedEventsBySess[sessionID]; ok {
 		return cached
 	}
-	p := s.schedulerEventsDataPath(sessionID)
-	if p == "" {
+	key := schedulerEventsSessionKey(sessionID)
+	if s.db == nil || key == "" {
 		return nil
 	}
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+	raw, _, exists, err := s.db.GetEngineSessionState("scheduler_events", key)
+	if err != nil || !exists {
+		if err == nil && !exists {
 			if s.schedEventsBySess == nil {
 				s.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
 			}
@@ -453,7 +451,7 @@ func (s *Service) loadPersistedSchedulerEventsLocked(sessionID string) []persist
 		return nil
 	}
 	var list []persistedSchedulerEvent
-	if json.Unmarshal(raw, &list) != nil {
+	if json.Unmarshal([]byte(raw), &list) != nil {
 		return nil
 	}
 	if s.schedEventsBySess == nil {
@@ -511,12 +509,12 @@ func keepExtensionHistory(rec persistedSchedulerEvent) bool {
 }
 
 func (s *Service) savePersistedSchedulerEventsLocked(sessionID string, records []persistedSchedulerEvent) error {
-	if p := s.schedulerEventsDataPath(sessionID); p != "" {
+	if key := schedulerEventsSessionKey(sessionID); s.db != nil && key != "" {
 		raw, err := json.Marshal(records)
 		if err != nil {
 			return err
 		}
-		if err := writeAtomicSecretFile(p, raw); err != nil {
+		if err := s.db.PutEngineSessionState("scheduler_events", key, string(raw), s.currentTime().UnixMilli()); err != nil {
 			return err
 		}
 	}
@@ -567,9 +565,8 @@ func (s *Service) deletePersistedSchedulerEvents(sessionID string) {
 	s.schedEventsMu.Lock()
 	defer s.schedEventsMu.Unlock()
 	delete(s.schedEventsBySess, sessionID)
-	p := s.schedulerEventsDataPath(sessionID)
-	if p != "" {
-		_ = os.Remove(p)
+	if key := schedulerEventsSessionKey(sessionID); s.db != nil && key != "" {
+		_ = s.db.DeleteEngineSessionState("scheduler_events", key)
 	}
 }
 
@@ -596,11 +593,10 @@ func (s *Service) prunePersistedSchedulerEvents(sessionID string, droppedTurnIDs
 		}
 		kept = append(kept, rec)
 	}
-	p := s.schedulerEventsDataPath(sessionID)
 	if len(kept) == 0 {
 		delete(s.schedEventsBySess, sessionID)
-		if p != "" {
-			_ = os.Remove(p)
+		if key := schedulerEventsSessionKey(sessionID); s.db != nil && key != "" {
+			_ = s.db.DeleteEngineSessionState("scheduler_events", key)
 		}
 		return
 	}

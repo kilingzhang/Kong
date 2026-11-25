@@ -39,9 +39,13 @@ var (
 	reURL          = regexp.MustCompile(`https?://[^\s<>"'\)\]]+`)
 	reAtMention    = regexp.MustCompile(`(?:^|[\s(\[（【])(@[A-Za-z0-9._/~:-]+(?:/[A-Za-z0-9._:~-]+)*)`)
 	reDollarRef    = regexp.MustCompile(`(?:^|[\s(\[（【])(\$[A-Za-z_][A-Za-z0-9_.-]*)`)
-	reAbsRelPath   = regexp.MustCompile(`(?:^|[\s(\[（【])((?:~/|\./|\.\./|/)[A-Za-z0-9._@%+-]+(?:/[A-Za-z0-9._@%+-]+)*(?::\d+(?:-\d+)?)?)`)
-	reRepoFilePath = regexp.MustCompile(`(?:^|[\s(\[（【])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,10}(?::\d+(?:-\d+)?)?)`)
-	reQuotedLit    = regexp.MustCompile(`"[^"\n]{1,200}"|「[^」\n]{1,200}」|『[^』\n]{1,200}』|“[^”\n]{1,200}”`)
+	reAbsRelPath        = regexp.MustCompile(`(?:^|[\s(\[（【])((?:~/|\./|\.\./|/)[A-Za-z0-9._@%+-]+(?:/[A-Za-z0-9._@%+-]+)*(?::\d+(?:-\d+)?)?)`)
+	reRepoFilePath      = regexp.MustCompile(`(?:^|[\s(\[（【])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,10}(?::\d+(?:-\d+)?)?)`)
+	reQuotedLit          = regexp.MustCompile(`"[^"\n]{1,200}"|「[^」\n]{1,200}」|『[^』\n]{1,200}』|“[^”\n]{1,200}”`)
+	reAssistantQuoteLink = regexp.MustCompile(`\[Assistant quote\]\(kong-citation://[^\s)]+\)`)
+	reAssistantQuoteRef  = regexp.MustCompile(`\[assistant-quote-\d+\]`)
+	reCitationsBlock     = regexp.MustCompile(`(?s)<assistant_citations>.*?</assistant_citations>`)
+	reSessionRefBlock    = regexp.MustCompile(`(?s)<session_reference>.*?</session_reference>`)
 )
 
 // MaskProtected replaces fenced/indented code, inline code, URLs, Markdown link
@@ -141,6 +145,18 @@ func collectProtectedSpans(text string, includePathsAndQuotes bool) []byteSpan {
 	spans := append([]byteSpan(nil), mergedCode...)
 	spans = append(spans, findMarkdownLinkURLSpans(text)...)
 	for _, loc := range reURL.FindAllStringIndex(text, -1) {
+		spans = append(spans, byteSpan{start: loc[0], end: loc[1]})
+	}
+	for _, loc := range reAssistantQuoteLink.FindAllStringIndex(text, -1) {
+		spans = append(spans, byteSpan{start: loc[0], end: loc[1]})
+	}
+	for _, loc := range reAssistantQuoteRef.FindAllStringIndex(text, -1) {
+		spans = append(spans, byteSpan{start: loc[0], end: loc[1]})
+	}
+	for _, loc := range reCitationsBlock.FindAllStringIndex(text, -1) {
+		spans = append(spans, byteSpan{start: loc[0], end: loc[1]})
+	}
+	for _, loc := range reSessionRefBlock.FindAllStringIndex(text, -1) {
 		spans = append(spans, byteSpan{start: loc[0], end: loc[1]})
 	}
 	if includePathsAndQuotes {

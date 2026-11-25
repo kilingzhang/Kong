@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +15,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/acp"
+	"kong/internal/kongdb"
 )
 
 type mockGenericACPPeer struct {
@@ -210,8 +209,7 @@ func TestGenericACPForkNegotiationAndBudgetedFallback(t *testing.T) {
 		}
 		sess = waitForSessionIdle(t, svc, sess.ID)
 
-		// Seed a massive 107-turn persisted ACP history (>250 KB) on disk to test strict T3 budget enforcement.
-		acpPath := filepath.Join(stateDir, "acp_sessions", sess.ID+".json")
+		// Seed a massive 107-turn persisted ACP history (>250 KB) in SQLite to test strict T3 budget enforcement.
 		exitZero := int32(0)
 		var bigTurns []agentsvc.HydrateTurn
 		for i := 1; i <= 107; i++ {
@@ -244,9 +242,15 @@ func TestGenericACPForkNegotiationAndBudgetedFallback(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal bigTurns: %v", err)
 		}
-		if err := os.WriteFile(acpPath, rawDoc, 0600); err != nil {
-			t.Fatalf("write acp session file: %v", err)
+		db, err := kongdb.OpenStateDir(stateDir)
+		if err != nil {
+			t.Fatalf("open kongdb: %v", err)
 		}
+		if err := db.PutEngineSessionState("acp", sess.ID, string(rawDoc), time.Now().UnixMilli()); err != nil {
+			_ = db.Close()
+			t.Fatalf("write acp session state: %v", err)
+		}
+		_ = db.Close()
 
 		// Fork the OpenCode ACP session (backend does NOT advertise sessionCapabilities.fork).
 		forked, _, err := svc.ForkSession(ctx, agentsvc.ForkSessionOptions{

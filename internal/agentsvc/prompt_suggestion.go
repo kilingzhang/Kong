@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,9 +14,9 @@ import (
 )
 
 const (
-	agentExperimentalConfigFile = "agent_experimental.json"
-	promptSampleTimeout         = 20 * time.Second
-	promptSampleCancelTimeout   = 2 * time.Second
+	agentExperimentalConfigKey = "agent_experimental"
+	promptSampleTimeout        = 20 * time.Second
+	promptSampleCancelTimeout  = 2 * time.Second
 
 	// PromptSuggestionPrompt instructs Codex to emit a concise next user prompt without tool calls.
 	PromptSuggestionPrompt = "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools. If there is no clear next step, reply with nothing."
@@ -43,24 +41,9 @@ type threadSampleResponse struct {
 	Text         *string `json:"text,omitempty"`
 }
 
-func (s *Service) experimentalConfigPath() string {
-	if s == nil || s.stateDir == "" {
-		return ""
-	}
-	return filepath.Join(s.stateDir, agentExperimentalConfigFile)
-}
-
 func (s *Service) initExperimentalConfig() {
-	path := s.experimentalConfigPath()
-	if path == "" {
-		return
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
 	var cfg ExperimentalConfig
-	if json.Unmarshal(data, &cfg) != nil {
+	if !s.readConfigJSON(agentExperimentalConfigKey, &cfg) {
 		return
 	}
 	s.runtimeMu.Lock()
@@ -69,35 +52,7 @@ func (s *Service) initExperimentalConfig() {
 }
 
 func (s *Service) persistExperimentalConfig(cfg ExperimentalConfig) {
-	path := s.experimentalConfigPath()
-	if path == "" {
-		return
-	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".codex-experimental-*")
-	if err != nil {
-		return
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err := f.Write(append(data, '\n')); err != nil {
-		_ = f.Close()
-		return
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return
-	}
-	if err := f.Close(); err != nil {
-		return
-	}
-	_ = os.Rename(name, path)
+	_ = s.writeConfigJSON(agentExperimentalConfigKey, cfg)
 }
 
 // ExperimentalStatus reports the active experimental switches and negotiated protocol support.

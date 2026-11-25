@@ -1307,3 +1307,102 @@ func TestClaudeMultiStepTokenUsagePreservesContextWindowAndAccumulatesTurns(t *t
 		t.Fatalf("afterTurn2 cumulative = %+v, want accumulated total=155670 in=155000 cached=143000 out=670", afterTurn2)
 	}
 }
+
+func TestClaudeRecycleOnExtensionWorkflowModeSwitch(t *testing.T) {
+	fake := &fakeClaudeCLI{}
+	var pluginDir atomic.Value
+	pluginDir.Store("/tmp/claude-plugin-view/ryugi-full_workflow")
+	drv := NewDriver(Options{
+		IdleTimeout:    30 * time.Minute,
+		ProcessFactory: fake.factory,
+		PluginDirsProvider: func(string) []string {
+			return []string{pluginDir.Load().(string)}
+		},
+	})
+	defer drv.Close()
+
+	var delegatedPending atomic.Bool
+	delegatedPending.Store(true)
+	turnDoneCh := make(chan string, 4)
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:             "sess-ext-switch",
+		Cwd:                   "/tmp/repo",
+		RuntimeMode:           agentsvc.RuntimeModeFullAccess,
+		DelegatedTaskWillWake: delegatedPending.Load,
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			if ev.Type == "turn_completed" {
+				turnDoneCh <- ev.TurnID
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+	claudeSess := sess.(*Session)
+
+	if got := flagValue(fake.spawns[0].Args, "--plugin-dir"); got != "/tmp/claude-plugin-view/ryugi-full_workflow" {
+		t.Fatalf("initial --plugin-dir = %q, want ryugi-full_workflow", got)
+	}
+
+	// 1. Idle recycle must still recycle immediately even when DelegatedTaskWillWake is true.
+	pluginDir.Store("/tmp/claude-plugin-view/ryugi-artifacts_only")
+	drv.RecycleIdleSessions()
+	if sess.Alive() || fake.liveCount.Load() != 0 {
+		t.Fatalf("expected idle Claude process to recycle immediately on extension change: alive=%v liveCount=%d",
+			sess.Alive(), fake.liveCount.Load())
+	}
+
+	turn1, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
+		SessionID: "sess-ext-switch",
+		Prompt:    "Use artifacts only",
+	})
+	if err != nil || turn1 == "" {
+		t.Fatalf("StartTurn 1: (%q, %v)", turn1, err)
+	}
+	select {
+	case <-turnDoneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for turn 1")
+	}
+	if len(fake.spawns) != 2 {
+		t.Fatalf("expected 2 spawns after idle recycle, got %d", len(fake.spawns))
+	}
+	if got := flagValue(fake.spawns[1].Args, "--plugin-dir"); got != "/tmp/claude-plugin-view/ryugi-artifacts_only" {
+		t.Fatalf("restarted --plugin-dir = %q, want ryugi-artifacts_only", got)
+	}
+
+	// 2. Switching while a turn is active must NOT kill the in-flight turn, and must
+	// automatically relaunch with the updated --plugin-dir on the next turn.
+	claudeSess.mu.Lock()
+	claudeSess.activeTurnID = "simulated-active-turn"
+	claudeSess.mu.Unlock()
+	pluginDir.Store("/tmp/claude-plugin-view/ryugi-full_workflow")
+	drv.RecycleIdleSessions()
+	if !sess.Alive() || fake.liveCount.Load() != 1 {
+		t.Fatalf("busy Claude session must not be killed mid-turn: alive=%v liveCount=%d",
+			sess.Alive(), fake.liveCount.Load())
+	}
+	claudeSess.mu.Lock()
+	claudeSess.activeTurnID = ""
+	claudeSess.mu.Unlock()
+
+	turn2, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
+		SessionID: "sess-ext-switch",
+		Prompt:    "Back to full workflow",
+	})
+	if err != nil || turn2 == "" {
+		t.Fatalf("StartTurn 2: (%q, %v)", turn2, err)
+	}
+	select {
+	case <-turnDoneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for turn 2")
+	}
+	if len(fake.spawns) != 3 {
+		t.Fatalf("expected 3 spawns after deferred busy-turn recycle, got %d", len(fake.spawns))
+	}
+	if got := flagValue(fake.spawns[2].Args, "--plugin-dir"); got != "/tmp/claude-plugin-view/ryugi-full_workflow" {
+		t.Fatalf("next-turn --plugin-dir = %q, want ryugi-full_workflow", got)
+	}
+}

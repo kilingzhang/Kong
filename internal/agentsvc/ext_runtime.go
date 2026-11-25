@@ -165,10 +165,17 @@ func (s *Service) MergedRuntimePath(ctx context.Context) string {
 	return merged
 }
 
-// InvalidateAllExtensionCaches clears cached skill lists and recycles idle warm Claude processes
-// so newly installed, disabled, or reconfigured extensions take effect immediately.
+// InvalidateAllExtensionCaches clears cached skill lists, refreshes Antigravity/Codex
+// extension skill projections, invalidates Claude capability probe TTLs, and recycles
+// idle warm Claude processes so extension changes take effect immediately.
 func (s *Service) InvalidateAllExtensionCaches() {
 	s.invalidateSkillsCache()
+	s.syncAntigravitySkillConfig(false)
+	s.invalidateClaudeProbeCacheForExtensions()
+	if proc, _, ok := s.currentProc(); ok && proc != nil {
+		roots := s.CodexExtensionSkillRoots("")
+		go s.syncCodexExtensionSkillRootsOnProc(context.Background(), proc, roots)
+	}
 	if drv, ok := s.Driver(DriverClaude); ok {
 		if recycler, ok := drv.(interface{ RecycleIdleSessions() }); ok {
 			recycler.RecycleIdleSessions()
@@ -256,6 +263,32 @@ func (s *Service) matchProjectForCwd(cwd string) (projectID string, projectRoot 
 	if best != nil {
 		return best.ID, best.RootPath
 	}
+	// Fall back to active session worktrees stored outside the project's primary root.
+	var bestWtProj *Project
+	var bestWtLen int
+	for _, sess := range snap.Sessions {
+		if sess.ArchivedAt != nil || strings.TrimSpace(sess.WorktreePath) == "" {
+			continue
+		}
+		wt := filepath.Clean(sess.WorktreePath)
+		if resolved, err := filepath.EvalSymlinks(wt); err == nil && resolved != "" {
+			wt = filepath.Clean(resolved)
+		}
+		if cleanCwd == wt || strings.HasPrefix(cleanCwd, wt+string(filepath.Separator)) {
+			if len(wt) > bestWtLen {
+				for i := range snap.Projects {
+					if snap.Projects[i].ID == sess.ProjectID && snap.Projects[i].ArchivedAt == nil {
+						bestWtProj = &snap.Projects[i]
+						bestWtLen = len(wt)
+						break
+					}
+				}
+			}
+		}
+	}
+	if bestWtProj != nil {
+		return bestWtProj.ID, bestWtProj.RootPath
+	}
 	return "", cleanCwd
 }
 
@@ -329,6 +362,39 @@ func (s *Service) ResolveSessionContextForCwd(cwd string) ResolveSessionContextO
 	}
 }
 
+// ResolveVisibleSessionByThreadID resolves a native provider thread/conversation ID
+// (including hidden subagent child threads) to its owning non-archived visible Session.
+func (s *Service) ResolveVisibleSessionByThreadID(threadID string) (Session, Project, bool) {
+	sess, proj, ok := s.resolveSessionByThreadID(threadID)
+	if !ok {
+		return Session{}, Project{}, false
+	}
+	for depth := 0; depth < 8 && sess.IsHiddenChild() && strings.TrimSpace(sess.Lineage.ParentSessionID) != ""; depth++ {
+		parentSess, parentProj, found := s.store.FindSession(strings.TrimSpace(sess.Lineage.ParentSessionID))
+		if !found {
+			break
+		}
+		sess, proj = parentSess, parentProj
+	}
+	if sess.ArchivedAt != nil || sess.Status == "archived" {
+		return Session{}, Project{}, false
+	}
+	return sess, proj, true
+}
+
+// HasSessionForThreadID reports whether threadID belongs to any known session (active or archived) in this Kong store.
+func (s *Service) HasSessionForThreadID(threadID string) bool {
+	tid := strings.TrimSpace(threadID)
+	if tid == "" || s == nil {
+		return false
+	}
+	if _, _, ok := s.store.FindSessionByThreadIDAny(tid); ok {
+		return true
+	}
+	_, _, ok := s.resolveSessionByThreadID(tid)
+	return ok
+}
+
 // DeliverExtensionEvent records an external review/comment event in ExtensionEventInbox,
 // appends a structured notice TurnItem on the timeline, and wakes/queues the target session.
 // If the target session is archived, deleted, or closed, returns SessionClosed=true & Unsubscribe=true
@@ -339,6 +405,11 @@ func (s *Service) DeliverExtensionEvent(
 	in DeliverExtensionEventInput,
 ) (DeliverExtensionEventOutput, error) {
 	sid := in.NormalizedSessionID()
+	if sid == "" && strings.TrimSpace(in.ProviderThreadID) != "" {
+		if sess, _, ok := s.ResolveVisibleSessionByThreadID(in.ProviderThreadID); ok {
+			sid = sess.ID
+		}
+	}
 	if sid == "" && strings.TrimSpace(in.Project) != "" {
 		resolved := s.ResolveSessionContextForCwd(in.Project)
 		if resolved.Ambiguous {
@@ -442,18 +513,23 @@ func (s *Service) DeliverExtensionEvent(
 		}
 	}
 
+	displaySummary := strings.TrimSpace(in.DisplaySummary)
+	if displaySummary == "" && feedback != nil {
+		displaySummary = strings.TrimSpace(feedback.Summary)
+	}
 	evMeta := &ExtensionEventMeta{
-		EventID:      evID,
-		PluginID:     pluginID,
-		PluginName:   pluginName,
-		EventType:    evType,
-		Title:        title,
-		Body:         body,
-		SessionID:    sid,
-		Artifact:     artMeta,
-		Withdrawal:   withdrawal,
-		ReceiptToken: evID,
-		CreatedAtMs:  now.UnixMilli(),
+		EventID:        evID,
+		PluginID:       pluginID,
+		PluginName:     pluginName,
+		EventType:      evType,
+		Title:          title,
+		Body:           body,
+		DisplaySummary: displaySummary,
+		SessionID:      sid,
+		Artifact:       artMeta,
+		Withdrawal:     withdrawal,
+		ReceiptToken:   evID,
+		CreatedAtMs:    now.UnixMilli(),
 	}
 	turnID := s.activeTurn(sid)
 	notice := TurnItem{
@@ -814,6 +890,11 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in NotifyArtifactIn
 	if projRoot == "" {
 		projRoot = strings.TrimSpace(in.Artifact.ProjectRoot)
 	}
+	if sid == "" && strings.TrimSpace(in.ProviderThreadID) != "" {
+		if sess, _, ok := s.ResolveVisibleSessionByThreadID(in.ProviderThreadID); ok {
+			sid = sess.ID
+		}
+	}
 	if sid == "" && projRoot != "" {
 		res := s.ResolveSessionContextForCwd(projRoot)
 		if !res.Ambiguous && res.SessionID != "" {
@@ -922,6 +1003,57 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in NotifyArtifactIn
 		OpenMode:  openMode,
 		Artifact:  *rec.Item.ArtifactCard.Clone(),
 	}, nil
+}
+
+// SessionExtensionArtifactRefs returns unique "<kind>/<slug>" artifact references
+// created or opened within sessionID for pluginID.
+func (s *Service) SessionExtensionArtifactRefs(sessionID, pluginID string) []string {
+	sid := strings.TrimSpace(sessionID)
+	pid := strings.TrimSpace(pluginID)
+	if s == nil || sid == "" {
+		return nil
+	}
+	records := s.loadPersistedSchedulerEvents(sid)
+	if len(records) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	for _, rec := range records {
+		if rec.Item == nil || rec.Item.ArtifactCard == nil {
+			continue
+		}
+		card := rec.Item.ArtifactCard
+		if pid != "" && !strings.EqualFold(strings.TrimSpace(card.PluginID), pid) {
+			continue
+		}
+		kind := strings.TrimSpace(card.Kind)
+		slug := strings.TrimSpace(card.Slug)
+		if kind == "" || slug == "" {
+			continue
+		}
+		ref := kind + "/" + slug
+		if _, exists := seen[ref]; !exists {
+			seen[ref] = struct{}{}
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
+// BindSessionThread records a provider native thread ID on sessionID for engine.
+func (s *Service) BindSessionThread(sessionID, engine, nativeThreadID string) (Session, error) {
+	sid := strings.TrimSpace(sessionID)
+	tid := strings.TrimSpace(nativeThreadID)
+	eng := strings.TrimSpace(engine)
+	updated, _, err := s.store.UpdateSession(sid, func(st *Session) {
+		drv := st.UserSelection.Driver
+		if eng != "" {
+			drv = eng
+		}
+		st.BindProviderThread(drv, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, tid, time.Now().UnixMilli())
+	})
+	return updated, err
 }
 
 func (s *Service) emitExtensionTimelineItem(sessionID, turnID string, item TurnItem) {

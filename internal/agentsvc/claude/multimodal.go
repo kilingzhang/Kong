@@ -33,6 +33,134 @@ const (
 type SkillTarget struct {
 	Path               string
 	UserInvocationOnly bool
+	CommandName        string // Optional wire slash-command name when namespaced by a plugin (e.g. "ryugi:artifacts").
+}
+
+func effectiveSkillCommandName(matchedName string, sk SkillTarget) string {
+	if cmd := strings.TrimSpace(sk.CommandName); cmd != "" {
+		return cmd
+	}
+	return matchedName
+}
+
+func inferClaudePluginCommandName(name, path string) string {
+	if name == "" || strings.Contains(name, ":") || path == "" {
+		return ""
+	}
+	slash := filepath.ToSlash(path)
+	if idx := strings.Index(slash, "/extensions/"); idx >= 0 {
+		rest := slash[idx+len("/extensions/"):]
+		if s := strings.IndexByte(rest, '/'); s > 0 {
+			return strings.ToLower(rest[:s]) + ":" + name
+		}
+	}
+	if idx := strings.Index(slash, "/claude-plugin-view/"); idx >= 0 {
+		rest := slash[idx+len("/claude-plugin-view/"):]
+		if s := strings.IndexByte(rest, '/'); s > 0 {
+			seg := rest[:s]
+			if d := strings.IndexByte(seg, '-'); d > 0 {
+				seg = seg[:d]
+			}
+			if seg != "" {
+				return strings.ToLower(seg) + ":" + name
+			}
+		}
+	}
+	if strings.Contains(slash, "/.agents/skills/") || strings.Contains(slash, "/claude-agents-view/") {
+		return "agents-skills:" + name
+	}
+	return ""
+}
+
+func injectUnmentionedClaudeChipSkills(baseText string, mentionsFrom int, chipNames []string, skillTargets map[string]SkillTarget) string {
+	if len(chipNames) == 0 {
+		return baseText
+	}
+	if mentionsFrom < 0 {
+		mentionsFrom = 0
+	}
+	if mentionsFrom > len(baseText) {
+		mentionsFrom = len(baseText)
+	}
+	userSuffix := baseText[mentionsFrom:]
+	var missing []string
+	seen := make(map[string]bool, len(chipNames))
+	for _, name := range chipNames {
+		target := skillTargets[name]
+		cmd := effectiveSkillCommandName(name, target)
+		canon := strings.ToLower(cmd)
+		if seen[canon] {
+			continue
+		}
+		if hasInlineSkillMentionForTarget(userSuffix, name, cmd, target.Path, skillTargets) {
+			seen[canon] = true
+			continue
+		}
+		seen[canon] = true
+		missing = append(missing, "$"+name)
+	}
+	if len(missing) == 0 {
+		return baseText
+	}
+	prefixTokens := strings.Join(missing, " ")
+	trimmed := strings.TrimSpace(userSuffix)
+	if trimmed == "" {
+		return baseText[:mentionsFrom] + prefixTokens
+	}
+	trimmedLead := strings.TrimLeft(userSuffix, " \t\r\n")
+	if strings.HasPrefix(strings.ToLower(trimmedLead), "/goal ") || strings.EqualFold(trimmedLead, "/goal") {
+		return strings.TrimRight(baseText, " \t\r\n") + " " + prefixTokens
+	}
+	return baseText[:mentionsFrom] + prefixTokens + " " + strings.TrimLeft(userSuffix, " ")
+}
+
+func hasInlineSkillMentionForTarget(text, name, cmd, targetPath string, skills map[string]SkillTarget) bool {
+	if !strings.Contains(text, "$") {
+		return false
+	}
+	cleanTargetPath := ""
+	if strings.TrimSpace(targetPath) != "" {
+		cleanTargetPath = filepath.Clean(strings.TrimSpace(targetPath))
+	}
+	for i := 0; i < len(text); i++ {
+		if text[i] != '$' {
+			continue
+		}
+		if i > 0 {
+			prevRune, _ := utf8.DecodeLastRuneInString(text[:i])
+			if !unicode.IsSpace(prevRune) {
+				continue
+			}
+		}
+		j := i + 1
+		if j >= len(text) || !isSkillNameStartByte(text[j]) {
+			continue
+		}
+		j++
+		for j < len(text) && isSkillNameContByte(text[j]) {
+			j++
+		}
+		if j < len(text) {
+			nextRune, _ := utf8.DecodeRuneInString(text[j:])
+			if !unicode.IsSpace(nextRune) {
+				continue
+			}
+		}
+		tok := text[i+1 : j]
+		if strings.EqualFold(tok, name) || (cmd != "" && strings.EqualFold(tok, cmd)) {
+			return true
+		}
+		if hit, ok := skills[tok]; ok {
+			hitCmd := effectiveSkillCommandName(tok, hit)
+			if cmd != "" && strings.EqualFold(hitCmd, cmd) {
+				return true
+			}
+			if cleanTargetPath != "" && strings.TrimSpace(hit.Path) != "" && filepath.Clean(strings.TrimSpace(hit.Path)) == cleanTargetPath {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SkillDispatch holds the split text blocks for Claude's single-leading-skill expansion rule.
@@ -104,7 +232,10 @@ func PlanSkillDispatchFrom(prompt string, mentionsFrom int, skills map[string]Sk
 		}
 		sk, ok := skills[name]
 		if !ok {
-			continue
+			sk, ok = skills[strings.ToLower(name)]
+			if !ok {
+				continue
+			}
 		}
 		hits = append(hits, matchHit{
 			name:  name,
@@ -126,14 +257,15 @@ func PlanSkillDispatchFrom(prompt string, mentionsFrom int, skills map[string]Sk
 		var out strings.Builder
 		cursor := 0
 		for _, h := range hits {
+			cmdName := effectiveSkillCommandName(h.name, h.skill)
 			out.WriteString(prompt[cursor:h.start])
 			out.WriteByte('/')
-			out.WriteString(h.name)
-			if h.skill.UserInvocationOnly && !annotated[h.name] && strings.TrimSpace(h.skill.Path) != "" {
+			out.WriteString(cmdName)
+			if h.skill.UserInvocationOnly && !annotated[cmdName] && strings.TrimSpace(h.skill.Path) != "" {
 				out.WriteString(" [The user invoked this skill. Follow the instructions at: ")
 				out.WriteString(h.skill.Path)
 				out.WriteByte(']')
-				annotated[h.name] = true
+				annotated[cmdName] = true
 			}
 			cursor = h.end
 		}
@@ -145,18 +277,20 @@ func PlanSkillDispatchFrom(prompt string, mentionsFrom int, skills map[string]Sk
 	}
 
 	last := hits[len(hits)-1]
-	annotated := map[string]bool{last.name: true}
+	lastCmd := effectiveSkillCommandName(last.name, last.skill)
+	annotated := map[string]bool{lastCmd: true}
 	var leading strings.Builder
 	cursor := 0
 	for _, h := range hits[:len(hits)-1] {
+		cmdName := effectiveSkillCommandName(h.name, h.skill)
 		leading.WriteString(prompt[cursor:h.start])
 		leading.WriteByte('/')
-		leading.WriteString(h.name)
-		if h.skill.UserInvocationOnly && !annotated[h.name] && strings.TrimSpace(h.skill.Path) != "" {
+		leading.WriteString(cmdName)
+		if h.skill.UserInvocationOnly && !annotated[cmdName] && strings.TrimSpace(h.skill.Path) != "" {
 			leading.WriteString(" [The user invoked this skill. Follow the instructions at: ")
 			leading.WriteString(h.skill.Path)
 			leading.WriteByte(']')
-			annotated[h.name] = true
+			annotated[cmdName] = true
 		}
 		cursor = h.end
 	}
@@ -166,7 +300,7 @@ func PlanSkillDispatchFrom(prompt string, mentionsFrom int, skills map[string]Sk
 	if strings.TrimSpace(prompt[:last.start]) != "" {
 		leadingStr = strings.TrimRight(leading.String(), " \t\r\n")
 	}
-	commandStr := strings.TrimRight("/"+last.name+prompt[last.end:], " \t\r\n")
+	commandStr := strings.TrimRight("/"+lastCmd+prompt[last.end:], " \t\r\n")
 	return &SkillDispatch{
 		LeadingText: leadingStr,
 		CommandText: commandStr,
@@ -813,22 +947,35 @@ func buildClaudeUserContentWithBudget(req agentsvc.ProviderTurnRequest, skillTar
 		for k, v := range skillTargets {
 			merged[k] = v
 		}
+		var chipNames []string
 		for _, sk := range req.Skills {
 			name := strings.TrimSpace(sk.Name)
 			if name == "" {
 				continue
 			}
+			pth := strings.TrimSpace(sk.Path)
 			if existing, exists := merged[name]; !exists {
 				merged[name] = SkillTarget{
-					Path:               strings.TrimSpace(sk.Path),
+					Path:               pth,
 					UserInvocationOnly: sk.UserInvocationOnly,
+					CommandName:        inferClaudePluginCommandName(name, pth),
 				}
-			} else if sk.UserInvocationOnly && !existing.UserInvocationOnly {
-				existing.UserInvocationOnly = true
+			} else {
+				if sk.UserInvocationOnly && !existing.UserInvocationOnly {
+					existing.UserInvocationOnly = true
+				}
+				if existing.Path == "" && pth != "" {
+					existing.Path = pth
+				}
+				if existing.CommandName == "" {
+					existing.CommandName = inferClaudePluginCommandName(name, existing.Path)
+				}
 				merged[name] = existing
 			}
+			chipNames = append(chipNames, name)
 		}
 		skillTargets = merged
+		baseText = injectUnmentionedClaudeChipSkills(baseText, mentionsFrom, chipNames, skillTargets)
 	}
 
 	dispatch := PlanSkillDispatchFrom(baseText, mentionsFrom, skillTargets)

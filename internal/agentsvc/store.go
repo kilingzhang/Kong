@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/kongdb"
 )
 
 var (
@@ -24,24 +26,12 @@ var (
 	ErrSessionNotFound = errors.New("session not found")
 	// ErrInvalidRootPath indicates the project path is empty or not an existing directory.
 	ErrInvalidRootPath = errors.New("project root path must be an existing directory")
-	// ErrUnsupportedStoreSchema indicates agent_store.json does not carry schema_version: 2.
-	ErrUnsupportedStoreSchema = errors.New("unsupported agent store schema version")
 )
 
-type storeDisk struct {
-	SchemaVersion        int                `json:"schema_version"`
-	Revision             uint64             `json:"revision"`
-	Projects             []Project          `json:"projects"`
-	Sessions             []Session          `json:"sessions"`
-	Profiles             []ExecutionProfile `json:"profiles,omitempty"`
-	DismissedWarnings    []string           `json:"dismissed_warnings,omitempty"`
-	BackgroundSessionIDs []string           `json:"background_session_ids,omitempty"`
-}
-
-// Store persists Schema v2 projects, sessions, and custom profiles atomically under stateDir/agent_store.json.
+// Store persists Schema v2 projects, sessions, and custom profiles atomically in <StateDir>/kong.db.
 type Store struct {
 	mu                   sync.RWMutex
-	path                 string
+	db                   *kongdb.DB
 	closed               bool
 	revision             uint64
 	projects             []Project
@@ -55,14 +45,32 @@ type Store struct {
 // ErrStoreClosed reports a write attempted after the owning service stopped.
 var ErrStoreClosed = errors.New("agent store closed")
 
-// NewStore loads or initializes a Schema v2 Store backed by path.
+// NewStore loads or initializes a Store backed by <StateDir>/kong.db resolved from path.
 func NewStore(path string) (*Store, error) {
-	s := &Store{
-		path: path,
-		now:  time.Now,
+	if strings.TrimSpace(path) == "" {
+		return NewStoreWithDB(nil)
 	}
-	if path != "" {
+	db, err := kongdb.OpenStateDir(path)
+	if err != nil {
+		return nil, err
+	}
+	st, err := NewStoreWithDB(db)
+	_ = db.Close() // NewStoreWithDB clones its own reference.
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// NewStoreWithDB loads or initializes a Store backed by an open *kongdb.DB (or in-memory if db == nil).
+func NewStoreWithDB(db *kongdb.DB) (*Store, error) {
+	s := &Store{
+		db:  db.Clone(),
+		now: time.Now,
+	}
+	if s.db != nil {
 		if err := s.loadLocked(); err != nil {
+			_ = s.db.Close()
 			return nil, err
 		}
 	}
@@ -151,34 +159,42 @@ func (s *Store) SetProfiles(profiles []ExecutionProfile) (IndexSnapshot, error) 
 }
 
 func (s *Store) loadLocked() error {
-	data, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
+	if s.db == nil {
 		return nil
 	}
+	state, err := s.db.LoadAgentStore()
 	if err != nil {
-		return fmt.Errorf("read agent store: %w", err)
+		return fmt.Errorf("read agent store from kong.db: %w", err)
 	}
-	if len(data) == 0 {
-		return nil
+	s.revision = state.Meta.Revision
+	s.projects = make([]Project, 0, len(state.Projects))
+	for _, r := range state.Projects {
+		var p Project
+		if err := json.Unmarshal([]byte(r.DataJSON), &p); err != nil {
+			return fmt.Errorf("decode project %s: %w", r.ID, err)
+		}
+		s.projects = append(s.projects, cloneProject(p))
 	}
-	var disk storeDisk
-	if err := json.Unmarshal(data, &disk); err != nil {
-		return fmt.Errorf("decode agent store: %w", err)
+	s.sessions = make([]Session, 0, len(state.Sessions))
+	for _, r := range state.Sessions {
+		var sess Session
+		if err := json.Unmarshal([]byte(r.DataJSON), &sess); err != nil {
+			return fmt.Errorf("decode session %s: %w", r.ID, err)
+		}
+		s.sessions = append(s.sessions, cloneSession(sess))
 	}
-	if disk.SchemaVersion != StoreSchemaVersion {
-		return fmt.Errorf("%w: got schema_version=%d, expected %d; run 'kong state migrate'", ErrUnsupportedStoreSchema, disk.SchemaVersion, StoreSchemaVersion)
-	}
-	s.revision = disk.Revision
-	s.projects = cloneProjects(disk.Projects)
-	s.sessions = cloneSessions(disk.Sessions)
-	s.profiles = make([]ExecutionProfile, 0, len(disk.Profiles))
-	for _, p := range disk.Profiles {
+	s.profiles = make([]ExecutionProfile, 0, len(state.Profiles))
+	for _, r := range state.Profiles {
+		var p ExecutionProfile
+		if err := json.Unmarshal([]byte(r.DataJSON), &p); err != nil {
+			return fmt.Errorf("decode execution profile %s: %w", r.ID, err)
+		}
 		if strings.TrimSpace(p.ID) != "" {
 			s.profiles = append(s.profiles, NormalizeExecutionProfile(p))
 		}
 	}
-	s.dismissedWarnings = normalizeWarningKeys(disk.DismissedWarnings)
-	s.backgroundSessionIDs = disk.BackgroundSessionIDs
+	s.dismissedWarnings = normalizeWarningKeys(state.Meta.DismissedWarnings)
+	s.backgroundSessionIDs = state.Meta.BackgroundSessionIDs
 
 	changed := false
 	creationProjIDs := make(map[string]bool)
@@ -232,60 +248,95 @@ func (s *Store) saveLocked() error {
 	if s.closed {
 		return ErrStoreClosed
 	}
-	if s.path == "" {
+	if s.db == nil {
 		return nil
 	}
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create agent store dir: %w", err)
+	nowMs := s.now().UnixMilli()
+	bgSet := make(map[string]bool, len(s.backgroundSessionIDs))
+	for _, id := range s.backgroundSessionIDs {
+		bgSet[id] = true
 	}
-	disk := storeDisk{
-		SchemaVersion:        StoreSchemaVersion,
-		Revision:             s.revision,
-		Projects:             s.projects,
-		Sessions:             s.sessions,
-		Profiles:             s.profiles,
-		DismissedWarnings:    s.dismissedWarnings,
-		BackgroundSessionIDs: s.backgroundSessionIDs,
-	}
-	data, err := json.MarshalIndent(disk, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode agent store: %w", err)
-	}
-	tmp, err := os.CreateTemp(dir, "agent_store-*.json")
-	if err != nil {
-		return fmt.Errorf("create temp agent store: %w", err)
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
+
+	projRows := make([]kongdb.ProjectRow, 0, len(s.projects))
+	for i, p := range s.projects {
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return fmt.Errorf("encode project %s: %w", p.ID, err)
 		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write temp agent store: %w", err)
+		upd := p.UpdatedAt
+		if upd <= 0 {
+			upd = nowMs
+		}
+		projRows = append(projRows, kongdb.ProjectRow{
+			ID:          p.ID,
+			Name:        p.Name,
+			RootPath:    p.RootPath,
+			SortOrder:   i,
+			Archived:    p.ArchivedAt != nil,
+			DataJSON:    string(raw),
+			UpdatedAtMs: upd,
+		})
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("sync temp agent store: %w", err)
+
+	sessRows := make([]kongdb.SessionRow, 0, len(s.sessions))
+	for i, sess := range s.sessions {
+		raw, err := json.Marshal(sess)
+		if err != nil {
+			return fmt.Errorf("encode session %s: %w", sess.ID, err)
+		}
+		upd := sess.UpdatedAt
+		if upd <= 0 {
+			upd = nowMs
+		}
+		sessRows = append(sessRows, kongdb.SessionRow{
+			ID:          sess.ID,
+			ProjectID:   sess.ProjectID,
+			Provider:    EngineForProfile(sess.UserSelection),
+			Status:      sess.Status,
+			Archived:    sess.ArchivedAt != nil,
+			Background:  bgSet[sess.ID],
+			SortOrder:   i,
+			DataJSON:    string(raw),
+			UpdatedAtMs: upd,
+		})
 	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp agent store: %w", err)
+
+	profRows := make([]kongdb.ExecutionProfileRow, 0, len(s.profiles))
+	for _, ep := range s.profiles {
+		raw, err := json.Marshal(ep)
+		if err != nil {
+			return fmt.Errorf("encode execution profile %s: %w", ep.ID, err)
+		}
+		profRows = append(profRows, kongdb.ExecutionProfileRow{
+			ID:          ep.ID,
+			DataJSON:    string(raw),
+			UpdatedAtMs: nowMs,
+		})
 	}
-	if err := os.Rename(tmpName, s.path); err != nil {
-		return fmt.Errorf("replace agent store: %w", err)
-	}
-	cleanup = false
-	return nil
+
+	return s.db.SaveAgentStore(kongdb.AgentStoreState{
+		Meta: kongdb.AgentStoreMeta{
+			Revision:             s.revision,
+			DismissedWarnings:    s.dismissedWarnings,
+			BackgroundSessionIDs: s.backgroundSessionIDs,
+		},
+		Projects:    projRows,
+		Sessions:    sessRows,
+		Profiles:    profRows,
+		UpdatedAtMs: nowMs,
+	})
 }
 
 // Close prevents further persistence after its service has stopped.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	s.closed = true
+	db := s.db
+	s.db = nil
 	s.mu.Unlock()
+	if db != nil {
+		return db.Close()
+	}
 	return nil
 }
 
@@ -443,6 +494,11 @@ func (s *Store) addProjectWithMeta(name, rootPath string, meta map[string]string
 		metaCopy = make(map[string]string, len(meta))
 		for k, v := range meta {
 			metaCopy[k] = v
+		}
+	}
+	for _, existing := range s.projects {
+		if existing.CreatedAt >= nowMs {
+			nowMs = existing.CreatedAt + 1
 		}
 	}
 	p := Project{

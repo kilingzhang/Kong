@@ -24,6 +24,10 @@ const (
 	ToolThreadRead       = "kong_thread_read"
 	ToolWorktreeStatus   = "kong_worktree_status"
 	ToolWorktreeHandoff  = "kong_worktree_handoff"
+	ToolDeviceList       = "device_list"
+	ToolDeviceOpen       = "device_open"
+	ToolDeviceScreenshot = "device_screenshot"
+	ToolDeviceClose      = "device_close"
 )
 
 // Machine-readable gateway error codes.
@@ -209,6 +213,14 @@ var (
 	schemaWorktreeStatus = json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)
 
 	schemaWorktreeHandoff = json.RawMessage(`{"type":"object","properties":{"branch":{"type":"string","description":"Optional target branch name for the new worktree."},"base_ref":{"type":"string","description":"Optional base branch or ref to branch from."},"start_from_origin":{"type":"boolean","description":"Fetch and base on origin before creating the worktree."},"run_setup_script":{"type":"boolean","description":"Run the project's configured worktree setup script after creating the worktree (default true)."},"continuation_prompt":{"type":"string","description":"Follow-up prompt to automatically continue work inside the newly created worktree."},"repositories":{"type":"array","items":{"type":"string"},"description":"Optional subset of tracked repository relative paths for multi-repo task folders."}},"additionalProperties":false}`)
+
+	schemaDeviceList = json.RawMessage(`{"type":"object","properties":{"hostId":{"type":"string","description":"Limit to one device host. Defaults to all hosts."}},"additionalProperties":false}`)
+
+	schemaDeviceOpen = json.RawMessage(`{"type":"object","properties":{"deviceId":{"type":"string","description":"Device id from device_list. Default: the booted or last used device."},"platform":{"type":"string","enum":["ios","android"],"description":"Needed with no deviceId when both platforms exist."},"hostId":{"type":"string","description":"Host from device_list. Default local."}},"additionalProperties":false}`)
+
+	schemaDeviceTarget = json.RawMessage(`{"type":"object","properties":{"deviceId":{"type":"string","description":"Device. Default: the last one opened here."},"hostId":{"type":"string","description":"Optional device host id."}},"additionalProperties":false}`)
+
+	schemaDeviceClose = json.RawMessage(`{"type":"object","properties":{"deviceId":{"type":"string","description":"Device to close. None: close all here."},"hostId":{"type":"string","description":"Optional device host id."},"shutdown":{"type":"boolean","description":"Also turn it off. Default false."}},"additionalProperties":false}`)
 )
 
 // BuiltInToolDecls returns the canonical 7 dynamically scoped scheduling control tool declarations.
@@ -283,6 +295,34 @@ func BuiltInToolDecls() []ToolDecl {
 			Name:          ToolWorktreeHandoff,
 			Description:   "Move the current local Git session into a newly created isolated Git worktree and optionally continue with a follow-up prompt in the new worktree.",
 			InputSchema:   schemaWorktreeHandoff,
+			ExposeToModel: func(*agentsvc.Session) bool { return false },
+			TargetCheck:   TargetCallerSelf,
+		},
+		{
+			Name:          ToolDeviceList,
+			Description:   "List iOS Simulators and Android Emulators on every device host, what each host can run, and what is open in this thread's Device panel. Call before device_open when you do not know a device id.",
+			InputSchema:   schemaDeviceList,
+			ExposeToModel: func(*agentsvc.Session) bool { return false },
+			TargetCheck:   TargetCallerSelf,
+		},
+		{
+			Name:          ToolDeviceOpen,
+			Description:   "Open a simulator or emulator for this thread. Pass deviceId and hostId from device_list. Boots it if needed and shows it in the user's Device panel. Returns the agent-device CLI call pinned to that device. Drive the device with that CLI.",
+			InputSchema:   schemaDeviceOpen,
+			ExposeToModel: func(*agentsvc.Session) bool { return false },
+			TargetCheck:   TargetCallerSelf,
+		},
+		{
+			Name:          ToolDeviceScreenshot,
+			Description:   "Get a PNG of an open device's screen. For taps and text, use the agent-device CLI.",
+			InputSchema:   schemaDeviceTarget,
+			ExposeToModel: func(*agentsvc.Session) bool { return false },
+			TargetCheck:   TargetCallerSelf,
+		},
+		{
+			Name:          ToolDeviceClose,
+			Description:   "Remove a device from this thread's Device panel. shutdown=true also turns it off.",
+			InputSchema:   schemaDeviceClose,
 			ExposeToModel: func(*agentsvc.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},

@@ -53,7 +53,7 @@ func (o StartTurnOptions) toTurnOptions() TurnOptions {
 		Mentions:        o.Mentions,
 	}
 	if extra := strings.TrimSpace(o.ExtraContext); extra != "" {
-		opts.AppendContext = append(opts.AppendContext, extra)
+		opts.UserTurnContext = append(opts.UserTurnContext, extra)
 	}
 	return opts
 }
@@ -669,6 +669,13 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 	if sess.ResourcePaused() {
 		return sess, "", false, ErrResourcePaused
 	}
+	if sess.Status == "running" {
+		if _, proj, okProj := s.store.FindSession(opts.SessionID); okProj {
+			cwd := s.resolveSessionCwd(sess, proj)
+			opts.Skills = s.ResolveInlinePromptSkills(proj.ID, cwd, opts.Prompt, opts.Skills)
+			cleanSkills = normalizeSkillInputs(opts.Skills)
+		}
+	}
 	if psSess, psTurnID, psSteered, handled, psErr := s.steerLiveProviderSession(ctx, sess, opts); handled {
 		if psErr != nil {
 			return Session{}, "", false, psErr
@@ -982,21 +989,60 @@ func listShallowWorkspaceFiles(rootPath string, limit int) []FuzzyFileHit {
 	return hits
 }
 
-// ListSkills returns Codex skills scoped to projectID, backed by a per-project cache unless forceReload is true.
+// ListSkills returns merged skills scoped to projectID across engines (legacy union view),
+// backed by a per-project cache unless forceReload is true.
 func (s *Service) ListSkills(ctx context.Context, projectID string, forceReload bool) ([]SkillMeta, error) {
+	return s.ListSkillsForEngine(ctx, projectID, "", forceReload)
+}
+
+// ListSkillsForEngine returns skills actually available to `engine` in `projectID`
+// (or the legacy cross-engine union when `engine == ""`), backed by a cache keyed by `(rootPath, engine)`.
+func (s *Service) ListSkillsForEngine(ctx context.Context, projectID, engine string, forceReload bool) ([]SkillMeta, error) {
 	proj, ok := s.store.FindProject(projectID)
 	if !ok {
 		return nil, ErrProjectNotFound
 	}
-	rootKey := filepath.Clean(proj.RootPath)
+	normEng := ""
+	if strings.TrimSpace(engine) != "" {
+		normEng = NormalizeEngine(engine)
+	}
+	cacheKey := filepath.Clean(proj.RootPath)
+	if normEng != "" {
+		cacheKey += "\x00" + normEng
+	}
 	if !forceReload {
-		s.skillsMu.Lock()
-		cached, hit := s.skillsCache[rootKey]
-		s.skillsMu.Unlock()
-		if hit {
-			out := make([]SkillMeta, len(cached))
-			copy(out, cached)
-			return out, nil
+		if cached, hit := s.skills.Get(cacheKey); hit {
+			return cached, nil
+		}
+	}
+
+	storeAndReturn := func(list []SkillMeta) ([]SkillMeta, error) {
+		s.skills.Put(cacheKey, list)
+		return list, nil
+	}
+
+	switch normEng {
+	case EngineClaude:
+		skills, err := s.ListClaudeSkills(ctx, proj.RootPath)
+		if err != nil {
+			return nil, err
+		}
+		return storeAndReturn(skills)
+	case EngineAntigravity:
+		return storeAndReturn(s.listLocalAndAntigravitySkills(proj.RootPath))
+	case EnginePi:
+		skills, err := s.ListUniversalSkills(ctx, proj.RootPath)
+		if err != nil {
+			return nil, err
+		}
+		return storeAndReturn(skills)
+	default:
+		if normEng != "" && isNonAntigravityACPEngine(normEng) {
+			skills, err := s.ListUniversalSkills(ctx, proj.RootPath)
+			if err != nil {
+				return nil, err
+			}
+			return storeAndReturn(skills)
 		}
 	}
 
@@ -1004,6 +1050,11 @@ func (s *Service) ListSkills(ctx context.Context, projectID string, forceReload 
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		var fallback []SkillMeta
+		if normEng == EngineCodex {
+			fallback, _ = s.ListUniversalSkills(ctx, proj.RootPath)
+			return storeAndReturn(fallback)
 		}
 		localSkills := s.listLocalAndAntigravitySkills(proj.RootPath)
 		claudeSkills, _ := s.ListClaudeSkills(ctx, proj.RootPath)
@@ -1023,25 +1074,24 @@ func (s *Service) ListSkills(ctx context.Context, projectID string, forceReload 
 				localSkills = append(localSkills, esk)
 			}
 		}
-		s.skillsMu.Lock()
-		cached := make([]SkillMeta, len(localSkills))
-		copy(cached, localSkills)
-		s.skillsCache[rootKey] = cached
-		s.skillsMu.Unlock()
-		return localSkills, nil
+		return storeAndReturn(localSkills)
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, skillsListWaitTimeout)
 	defer cancel()
 
 	resp, err := proc.Client.Skills.List(rpcCtx, protocol.SkillsListParams{
-		Cwds:        []string{proj.RootPath},
-		ForceReload: &forceReload,
+		Cwds:                 []string{proj.RootPath},
+		ForceReload:          &forceReload,
+		PerCwdExtraUserRoots: s.CodexPerCwdExtraRoots(proj.RootPath),
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	repoGeminiSkills := listSkillDirectory(filepath.Join(proj.RootPath, ".gemini", "skills"), "repo")
+	var repoGeminiSkills []SkillMeta
+	if normEng == "" {
+		repoGeminiSkills = listSkillDirectory(filepath.Join(proj.RootPath, ".gemini", "skills"), "repo")
+	}
 	out := make([]SkillMeta, 0, len(repoGeminiSkills)+8)
 	seenNames := make(map[string]bool)
 	for _, entry := range resp.Data {
@@ -1073,33 +1123,41 @@ func (s *Service) ListSkills(ctx context.Context, projectID string, forceReload 
 			out = append(out, lsk)
 		}
 	}
-	claudeSkills, _ := s.ListClaudeSkills(ctx, proj.RootPath)
-	for _, csk := range claudeSkills {
-		if !seenNames[csk.Name] {
-			seenNames[csk.Name] = true
-			out = append(out, csk)
+	for _, usk := range s.ListUniversalAgentsSkills(proj.RootPath) {
+		if !seenNames[usk.Name] {
+			seenNames[usk.Name] = true
+			out = append(out, usk)
+		}
+	}
+	if normEng == "" {
+		claudeSkills, _ := s.ListClaudeSkills(ctx, proj.RootPath)
+		for _, csk := range claudeSkills {
+			if !seenNames[csk.Name] {
+				seenNames[csk.Name] = true
+				out = append(out, csk)
+			}
 		}
 	}
 	for _, esk := range s.ExtensionSkillsForProject(proj.ID, proj.RootPath) {
 		if !seenNames[esk.Name] {
 			seenNames[esk.Name] = true
 			out = append(out, esk)
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(esk.Scope)), "extension:") {
+			for i := range out {
+				if strings.EqualFold(out[i].Name, esk.Name) && !strings.HasPrefix(strings.ToLower(out[i].Scope), "extension:") {
+					out[i].Scope = esk.Scope
+				}
+			}
 		}
 	}
 
-	s.skillsMu.Lock()
-	cached := make([]SkillMeta, len(out))
-	copy(cached, out)
-	s.skillsCache[rootKey] = cached
-	s.skillsMu.Unlock()
-
-	return out, nil
+	return storeAndReturn(out)
 }
 
 func (s *Service) invalidateSkillsCache() {
-	s.skillsMu.Lock()
-	clear(s.skillsCache)
-	s.skillsMu.Unlock()
+	s.skills.Clear()
 }
 
 // compactableProviderSession is implemented by ProviderSessions that support native

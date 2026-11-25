@@ -120,9 +120,11 @@ func RenderOrbitSpinner(c *ui.Context, size float32, dark bool, p Palette, disab
 	}
 
 	step := 0
-	if !disableMotion {
+	if !disableMotion && !c.Instant() {
 		step = int((c.Now().UnixMilli() / 75) % 8)
-		c.After(75 * time.Millisecond)
+		if !c.WindowHidden() {
+			c.After(75 * time.Millisecond)
+		}
 	}
 
 	el := ui.Box(c).Size(size, size).Shrink(0)

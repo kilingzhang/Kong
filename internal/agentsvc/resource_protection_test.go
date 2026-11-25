@@ -110,6 +110,7 @@ func TestResourceDiagnosticRequiresCorrelatedFinalVerdict(t *testing.T) {
 		want bool
 	}{
 		{"matching", conclusion + "\nKONG_RESOURCE_DIAGNOSIS " + eventID + " safe_to_continue", true},
+		{"Chinese diagnosis", "命令已停止，尚未写入文件。\nKONG_RESOURCE_DIAGNOSIS " + eventID + " safe_to_continue", true},
 		{"other incident", conclusion + "\nKONG_RESOURCE_DIAGNOSIS some-other-event safe_to_continue", false},
 		{"normal reply", "Can continue now.", false},
 		{"missing conclusion", "KONG_RESOURCE_DIAGNOSIS " + eventID + " safe_to_continue", false},
@@ -121,6 +122,53 @@ func TestResourceDiagnosticRequiresCorrelatedFinalVerdict(t *testing.T) {
 				t.Fatalf("resourceDiagnosticApproved = %t, want %t", got, test.want)
 			}
 		})
+	}
+}
+
+func TestResourceDiagnosticPromptUsesConfiguredLocale(t *testing.T) {
+	at := time.Date(2026, 11, 24, 15, 30, 0, 0, time.UTC)
+	incident := &ResourceProtection{
+		ID: "resource-0123456789abcdef",
+		Event: resourcediag.Exceedance{
+			At:             at,
+			CPUExceeded:    true,
+			CPUPercent:     180,
+			MemoryExceeded: true,
+			MemoryBytes:    42,
+			Limits: resourcediag.Limits{
+				CPUPercent:  75,
+				MemoryBytes: 21,
+			},
+		},
+	}
+
+	enPrompt := resourceDiagnosticPromptForLocale(incident, "en")
+	for _, want := range []string{
+		"KONG_RESOURCE_DIAGNOSTIC_REQUEST resource-0123456789abcdef\n",
+		"Kong paused this session at 2026-11-24T15:30:00Z",
+		"CPU 180.0% (limit 75.0%; 100% = one logical core)",
+		"physical memory 42 bytes (limit 21 bytes)",
+		"\nKONG_RESOURCE_DIAGNOSIS resource-0123456789abcdef safe_to_continue\nKONG_RESOURCE_DIAGNOSIS resource-0123456789abcdef needs_review",
+	} {
+		if !strings.Contains(enPrompt, want) {
+			t.Fatalf("en prompt missing %q:\n%s", want, enPrompt)
+		}
+	}
+
+	zhPrompt := resourceDiagnosticPromptForLocale(incident, "zh-Hans")
+	for _, want := range []string{
+		"KONG_RESOURCE_DIAGNOSTIC_REQUEST resource-0123456789abcdef\n",
+		"Kong 于 2026-11-24T15:30:00Z 暂停了此会话",
+		"CPU 180.0%（上限 75.0%；100% = 1 个逻辑核心）",
+		"物理内存 42 字节（上限 21 字节）",
+		"\nKONG_RESOURCE_DIAGNOSIS resource-0123456789abcdef safe_to_continue\nKONG_RESOURCE_DIAGNOSIS resource-0123456789abcdef needs_review",
+	} {
+		if !strings.Contains(zhPrompt, want) {
+			t.Fatalf("zh-Hans prompt missing %q:\n%s", want, zhPrompt)
+		}
+	}
+	if strings.Contains(zhPrompt, "Kong paused this session") {
+		t.Fatalf("zh-Hans prompt unexpectedly contained English body:\n%s", zhPrompt)
 	}
 }
 
@@ -634,6 +682,9 @@ func TestResourceProtectionCodexUsesScopedRPCAndDiagnosesOriginalThread(t *testi
 	}
 	if len(gotPrompts) != 5 || gotPrompts[0] != "run original A once" || gotPrompts[1] != "keep B active" || !strings.Contains(gotPrompts[2], "physical memory 42 bytes (limit 21 bytes)") || gotPrompts[3] != "queued one" || gotPrompts[4] != "queued two" {
 		t.Fatalf("unexpected prompt order: %v", gotPrompts)
+	}
+	if !strings.HasPrefix(gotPrompts[2], "KONG_RESOURCE_DIAGNOSTIC_REQUEST ") || !strings.Contains(gotPrompts[2], "Kong paused this session at ") {
+		t.Fatalf("missing diagnostic envelope or localized body: %q", gotPrompts[2])
 	}
 	if current := svc.activeTurn(b.ID); current != turnB || threadA == threadB {
 		t.Fatalf("B's original turn changed to %q", current)

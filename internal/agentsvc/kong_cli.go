@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,12 +26,76 @@ func shellSingleQuote(word string) string {
 	return "'" + strings.ReplaceAll(word, "'", `'"'"'`) + "'"
 }
 
+func isKongCLITestProcess() bool {
+	if flag.Lookup("test.v") != nil {
+		return true
+	}
+	if len(os.Args) == 0 {
+		return false
+	}
+	base := filepath.Base(os.Args[0])
+	return strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".test.exe")
+}
+
+func productionKongStateDir() string {
+	base, err := os.UserConfigDir()
+	if err != nil || strings.TrimSpace(base) == "" {
+		return ""
+	}
+	return filepath.Join(base, "Kong")
+}
+
+func sameKongStateDir(a, b string) bool {
+	ta := strings.TrimSpace(a)
+	tb := strings.TrimSpace(b)
+	if ta == "" || tb == "" {
+		return false
+	}
+	ca := filepath.Clean(ta)
+	cb := filepath.Clean(tb)
+	if ca == cb {
+		return true
+	}
+	sa, errA := os.Stat(ca)
+	sb, errB := os.Stat(cb)
+	if errA == nil && errB == nil {
+		return os.SameFile(sa, sb)
+	}
+	return evalPathPrefix(ca) == evalPathPrefix(cb)
+}
+
+func allowsDefaultKongCLIHomeDirFor(testProcess, automationActive bool, stateDir, prodStateDir string) bool {
+	if testProcess || automationActive {
+		return false
+	}
+	if strings.TrimSpace(stateDir) == "" || strings.TrimSpace(prodStateDir) == "" {
+		return false
+	}
+	return sameKongStateDir(stateDir, prodStateDir)
+}
+
+func (s *Service) hasExplicitKongCLIHomeDir() bool {
+	return s.kongCLIHomeDir != "" || strings.TrimSpace(os.Getenv("KONG_CLI_INSTALL_HOME")) != ""
+}
+
+func (s *Service) allowsDefaultKongCLIHomeDir() bool {
+	return allowsDefaultKongCLIHomeDirFor(
+		isKongCLITestProcess(),
+		strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != "",
+		s.stateDir,
+		productionKongStateDir(),
+	)
+}
+
 func (s *Service) effectiveKongCLIHomeDir() string {
 	if s.kongCLIHomeDir != "" {
 		return s.kongCLIHomeDir
 	}
 	if envHome := strings.TrimSpace(os.Getenv("KONG_CLI_INSTALL_HOME")); envHome != "" {
 		return envHome
+	}
+	if !s.allowsDefaultKongCLIHomeDir() {
+		return ""
 	}
 	home, _ := os.UserHomeDir()
 	return strings.TrimSpace(home)
@@ -195,9 +260,16 @@ func kongCLIUserCandidateDirs(home string) []string {
 	}
 }
 
-func kongCLIKnownDirs(home string) []string {
+func (s *Service) kongCLIKnownDirs(home string) []string {
+	if home == "" {
+		return nil
+	}
 	dirs := kongCLIUserCandidateDirs(home)
-	if runtime.GOOS == "darwin" {
+	// Only inspect global macOS bin folders when managing the real host home.
+	// Explicit KongCLIHomeDir / KONG_CLI_INSTALL_HOME overrides must stay
+	// strictly inside home so tests and sandboxes never touch /opt/homebrew/bin
+	// or /usr/local/bin.
+	if runtime.GOOS == "darwin" && !s.hasExplicitKongCLIHomeDir() {
 		dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
 	}
 	return dirs
@@ -319,6 +391,58 @@ func kongCLILinkLeadsTo(linkPath, launcher string) bool {
 		target = filepath.Join(filepath.Dir(linkPath), target)
 	}
 	return samePathOrReal(target, launcher)
+}
+
+func isDanglingSymlink(path string) bool {
+	linfo, err := os.Lstat(path)
+	if err != nil || linfo.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	_, statErr := os.Stat(path)
+	return os.IsNotExist(statErr)
+}
+
+func (s *Service) setKongCLIErrorLocked(kind, path, detail string) {
+	s.kongCLIErrKind = strings.TrimSpace(kind)
+	s.kongCLIErrPath = strings.TrimSpace(path)
+	s.kongCLIErrDetail = strings.TrimSpace(detail)
+}
+
+func (s *Service) clearKongCLIErrorLocked() {
+	s.kongCLIErrKind = ""
+	s.kongCLIErrPath = ""
+	s.kongCLIErrDetail = ""
+}
+
+func (s *Service) reconcileKongCLIErrorLocked(st *KongCLICommandState) {
+	if st == nil || s.kongCLIErrKind == "" {
+		return
+	}
+	switch s.kongCLIErrKind {
+	case "cli_install_occupied", "cli_install_not_writable", "cli_install_failed", "cli_launcher_failed":
+		if st.InstalledPath != "" {
+			s.clearKongCLIErrorLocked()
+		}
+	case "cli_shadowed":
+		if st.ShadowedBy == "" {
+			s.clearKongCLIErrorLocked()
+		}
+	case "cli_not_installed":
+		if st.InstalledPath != "" {
+			s.clearKongCLIErrorLocked()
+		}
+	case "cli_remove_failed":
+		if st.InstalledPath == "" {
+			s.clearKongCLIErrorLocked()
+		}
+	case "cli_path_unsupported", "cli_path_failed":
+		if st.OnPath || (st.PathSetup != nil && st.PathSetup.Added) {
+			s.clearKongCLIErrorLocked()
+		}
+	}
+	st.ErrorKind = s.kongCLIErrKind
+	st.ErrorPath = s.kongCLIErrPath
+	st.ErrorDetail = s.kongCLIErrDetail
 }
 
 func atomicReplaceSymlink(linkPath, target string) error {
@@ -491,7 +615,7 @@ func (s *Service) healKongCLILocked(bundled, home, launcher string, pathDirs []s
 		}
 	}
 
-	for _, dir := range kongCLIKnownDirs(home) {
+	for _, dir := range s.kongCLIKnownDirs(home) {
 		cand := filepath.Join(dir, "kong")
 		if isOurKongCLIEntry(cand, launcher, s.stateDir, bundled) {
 			addEntry(cand)
@@ -561,7 +685,7 @@ func (s *Service) computeKongCLIStateWithPathLocked(bundled, home, launcher stri
 	}
 
 	foundOurLink := ""
-	for _, dir := range kongCLIKnownDirs(home) {
+	for _, dir := range s.kongCLIKnownDirs(home) {
 		cand := filepath.Join(dir, "kong")
 		if isOurKongCLIEntry(cand, launcher, s.stateDir, bundled) {
 			foundOurLink = cand
@@ -618,7 +742,7 @@ func (s *Service) computeKongCLIStateWithPathLocked(bundled, home, launcher stri
 		}
 	}
 
-	return KongCLICommandState{
+	st := KongCLICommandState{
 		Supported:     true,
 		InstalledPath: installedPath,
 		OnPath:        onPath,
@@ -626,6 +750,8 @@ func (s *Service) computeKongCLIStateWithPathLocked(bundled, home, launcher stri
 		ShadowedBy:    shadowedBy,
 		PathSetup:     pathSetup,
 	}
+	s.reconcileKongCLIErrorLocked(&st)
+	return st
 }
 
 func (s *Service) maybeBroadcastKongCLIState(st KongCLICommandState) {
@@ -676,24 +802,30 @@ func (s *Service) KongCLIStatus(ctx context.Context) KongCLICommandState {
 	return st
 }
 
-// InstallKongCLI writes Kong's launcher shim and links `~/.local/bin/kong` (or `~/bin/kong`) without overwriting foreign binaries.
+// InstallKongCLI writes Kong's launcher shim and links `~/.local/bin/kong` (or `~/bin/kong`) without overwriting live foreign binaries.
 func (s *Service) InstallKongCLI(ctx context.Context) (KongCLICommandState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	s.kongCLIMu.Lock()
+	s.clearKongCLIErrorLocked()
 	if runtime.GOOS == "windows" {
 		s.kongCLIMu.Unlock()
-		return KongCLICommandState{Supported: false}, newBinaryOpError("cli_unsupported", "The kong CLI installer is only supported on macOS and Linux.", nil)
+		return KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "The kong CLI installer is only supported on macOS and Linux.", nil)
 	}
 	bundled := s.resolveBundledKongExecutable()
 	home := s.effectiveKongCLIHomeDir()
-	if bundled == "" || home == "" {
+	if home == "" {
 		s.kongCLIMu.Unlock()
-		return KongCLICommandState{Supported: false}, newBinaryOpError("cli_unsupported", "Kong CLI helper executable was not found in the app bundle.", nil)
+		return KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "Kong CLI installation is disabled for isolated or test state directories.", nil)
+	}
+	if bundled == "" {
+		s.kongCLIMu.Unlock()
+		return KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "Kong CLI helper executable was not found in the app bundle.", nil)
 	}
 	launcher, err := s.ensureKongCLILauncher(bundled)
 	if err != nil {
+		s.setKongCLIErrorLocked("cli_launcher_failed", filepath.Dir(s.kongCLILauncherPath()), err.Error())
 		st := s.computeKongCLIStateLocked(ctx)
 		s.kongCLIMu.Unlock()
 		return st, err
@@ -703,12 +835,15 @@ func (s *Service) InstallKongCLI(ctx context.Context) (KongCLICommandState, erro
 	_ = s.healKongCLILocked(bundled, home, launcher, pathDirs)
 	curBefore := s.computeKongCLIStateWithPathLocked(bundled, home, launcher, pathDirs)
 	if curBefore.ShadowedBy != "" {
+		detail := fmt.Sprintf("Another kong command at %s runs first in PATH. Remove it first, or run %s directly.", curBefore.ShadowedBy, launcher)
+		s.setKongCLIErrorLocked("cli_shadowed", curBefore.ShadowedBy, detail)
+		curBefore = s.computeKongCLIStateWithPathLocked(bundled, home, launcher, pathDirs)
 		s.kongCLIMu.Unlock()
-		return curBefore, newBinaryOpError("cli_shadowed", fmt.Sprintf("Another kong command at %s runs first in PATH. Remove it first, or run %s directly.", curBefore.ShadowedBy, launcher), nil)
+		return curBefore, newBinaryOpError("cli_shadowed", detail, nil)
 	}
 
 	replaced := ""
-	for _, dir := range kongCLIKnownDirs(home) {
+	for _, dir := range s.kongCLIKnownDirs(home) {
 		cand := filepath.Join(dir, "kong")
 		if isOurKongCLIEntry(cand, launcher, s.stateDir, bundled) {
 			replaced = cand
@@ -749,24 +884,56 @@ func (s *Service) InstallKongCLI(ctx context.Context) (KongCLICommandState, erro
 		pushDir(c)
 	}
 
+	var occupiedPaths []string
+	var firstWriteDir string
+	var firstWriteErr error
+	firstFailureKind := ""
 	linked := false
 	for _, dir := range orderedDirs {
 		if err := os.MkdirAll(dir, 0755); err != nil {
+			if firstWriteErr == nil {
+				firstWriteDir = dir
+				firstWriteErr = err
+			}
+			if firstFailureKind == "" {
+				firstFailureKind = "cli_install_not_writable"
+			}
 			continue
 		}
 		link := filepath.Join(dir, "kong")
-		if link == replaced {
+		if link == replaced || isDanglingSymlink(link) {
 			if err := atomicReplaceSymlink(link, launcher); err != nil {
+				if firstWriteErr == nil {
+					firstWriteDir = dir
+					firstWriteErr = err
+				}
+				if firstFailureKind == "" {
+					firstFailureKind = "cli_install_not_writable"
+				}
 				continue
+			}
+			if replaced != "" && replaced != link {
+				_ = os.Remove(replaced)
 			}
 			linked = true
 			break
 		}
-		// Refuse to overwrite any non-Kong file or symlink at link.
+		// Refuse to overwrite any live non-Kong file, directory, or symlink at link.
 		if _, lerr := os.Lstat(link); lerr == nil {
+			occupiedPaths = append(occupiedPaths, link)
+			if firstFailureKind == "" {
+				firstFailureKind = "cli_install_occupied"
+			}
 			continue
 		}
 		if err := os.Symlink(launcher, link); err != nil {
+			if firstWriteErr == nil {
+				firstWriteDir = dir
+				firstWriteErr = err
+			}
+			if firstFailureKind == "" {
+				firstFailureKind = "cli_install_not_writable"
+			}
 			continue
 		}
 		if replaced != "" && replaced != link {
@@ -776,11 +943,29 @@ func (s *Service) InstallKongCLI(ctx context.Context) (KongCLICommandState, erro
 		break
 	}
 
+	if !linked {
+		var opErr *BinaryOpError
+		switch {
+		case len(occupiedPaths) > 0 && (firstWriteErr == nil || firstFailureKind == "cli_install_occupied"):
+			joined := strings.Join(occupiedPaths, ", ")
+			detail := fmt.Sprintf("Another kong file already exists at %s. Remove or rename it, or run %s directly.", joined, launcher)
+			s.setKongCLIErrorLocked("cli_install_occupied", joined, detail)
+			opErr = newBinaryOpError("cli_install_occupied", detail, nil)
+		case firstWriteErr != nil:
+			detail := fmt.Sprintf("Cannot write kong command to %s (%v). Run %s directly.", firstWriteDir, firstWriteErr, launcher)
+			s.setKongCLIErrorLocked("cli_install_not_writable", firstWriteDir, detail)
+			opErr = newBinaryOpError("cli_install_not_writable", detail, firstWriteErr)
+		default:
+			detail := fmt.Sprintf("Could not install the kong command. Run %s directly.", launcher)
+			s.setKongCLIErrorLocked("cli_install_failed", "", detail)
+			opErr = newBinaryOpError("cli_install_failed", detail, nil)
+		}
+		st := s.computeKongCLIStateWithPathLocked(bundled, home, launcher, pathDirs)
+		s.kongCLIMu.Unlock()
+		return st, opErr
+	}
 	st := s.computeKongCLIStateWithPathLocked(bundled, home, launcher, pathDirs)
 	s.kongCLIMu.Unlock()
-	if !linked {
-		return st, newBinaryOpError("cli_install_occupied", fmt.Sprintf("Another kong command already exists in ~/.local/bin and ~/bin, or neither folder is writable. Run %s directly.", launcher), nil)
-	}
 	s.maybeBroadcastKongCLIState(st)
 	return st, nil
 }
@@ -791,17 +976,31 @@ func (s *Service) UninstallKongCLI(ctx context.Context) (KongCLICommandState, er
 		ctx = context.Background()
 	}
 	s.kongCLIMu.Lock()
+	s.clearKongCLIErrorLocked()
+	if runtime.GOOS == "windows" {
+		s.kongCLIMu.Unlock()
+		return KongCLICommandState{Supported: false}, nil
+	}
 	bundled := s.resolveBundledKongExecutable()
 	home := s.effectiveKongCLIHomeDir()
 	launcher := s.kongCLILauncherPath()
+	if home == "" || launcher == "" {
+		s.kongCLIMu.Unlock()
+		return KongCLICommandState{Supported: false}, nil
+	}
 	var removeErr error
-	for _, dir := range kongCLIKnownDirs(home) {
+	var failLink string
+	for _, dir := range s.kongCLIKnownDirs(home) {
 		link := filepath.Join(dir, "kong")
 		if isOurKongCLIEntry(link, launcher, s.stateDir, bundled) {
 			if err := os.Remove(link); err != nil && !os.IsNotExist(err) && removeErr == nil {
+				failLink = link
 				removeErr = newBinaryOpError("cli_remove_failed", fmt.Sprintf("Could not remove %s: %v", link, err), err)
 			}
 		}
+	}
+	if removeErr != nil {
+		s.setKongCLIErrorLocked("cli_remove_failed", failLink, removeErr.Error())
 	}
 	st := s.computeKongCLIStateLocked(ctx)
 	s.kongCLIMu.Unlock()
@@ -818,21 +1017,36 @@ func (s *Service) AddKongCLIToPath(ctx context.Context) (KongCLICommandState, er
 		ctx = context.Background()
 	}
 	s.kongCLIMu.Lock()
+	s.clearKongCLIErrorLocked()
+	if runtime.GOOS == "windows" {
+		s.kongCLIMu.Unlock()
+		return KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "The kong CLI installer is only supported on macOS and Linux.", nil)
+	}
 	bundled := s.resolveBundledKongExecutable()
 	home := s.effectiveKongCLIHomeDir()
 	launcher := s.kongCLILauncherPath()
-	if runtime.GOOS != "windows" && bundled != "" && home != "" && launcher != "" {
+	if home == "" {
+		s.kongCLIMu.Unlock()
+		return KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "Kong CLI installation is disabled for isolated or test state directories.", nil)
+	}
+	if bundled != "" && launcher != "" {
 		pathDirs := s.userVisiblePathEntries(ctx)
 		_ = s.healKongCLILocked(bundled, home, launcher, pathDirs)
 	}
 	cur := s.computeKongCLIStateLocked(ctx)
 	if cur.InstalledPath == "" {
+		detail := "Install the kong command first."
+		s.setKongCLIErrorLocked("cli_not_installed", "", detail)
+		cur = s.computeKongCLIStateLocked(ctx)
 		s.kongCLIMu.Unlock()
-		return cur, newBinaryOpError("cli_not_installed", "Install the kong command first.", nil)
+		return cur, newBinaryOpError("cli_not_installed", detail, nil)
 	}
 	if cur.ShadowedBy != "" {
+		detail := fmt.Sprintf("Another kong command at %s runs first in PATH.", cur.ShadowedBy)
+		s.setKongCLIErrorLocked("cli_shadowed", cur.ShadowedBy, detail)
+		cur = s.computeKongCLIStateLocked(ctx)
 		s.kongCLIMu.Unlock()
-		return cur, newBinaryOpError("cli_shadowed", fmt.Sprintf("Another kong command at %s runs first in PATH.", cur.ShadowedBy), nil)
+		return cur, newBinaryOpError("cli_shadowed", detail, nil)
 	}
 	spec, ok := resolveKongCLIShellPathSetup(
 		cur.InstalledPath,
@@ -842,18 +1056,27 @@ func (s *Service) AddKongCLIToPath(ctx context.Context) (KongCLICommandState, er
 		os.Getenv("ZDOTDIR"),
 	)
 	if !ok {
+		detail := "Kong cannot automatically edit PATH for the current login shell."
+		s.setKongCLIErrorLocked("cli_path_unsupported", "", detail)
+		cur = s.computeKongCLIStateLocked(ctx)
 		s.kongCLIMu.Unlock()
-		return cur, newBinaryOpError("cli_path_unsupported", "Kong cannot automatically edit PATH for the current login shell.", nil)
+		return cur, newBinaryOpError("cli_path_unsupported", detail, nil)
 	}
 	if !cur.OnPath && !fileContainsExactTrimmedLine(spec.AbsFile, spec.Line) {
 		if err := os.MkdirAll(filepath.Dir(spec.AbsFile), 0755); err != nil {
+			detail := fmt.Sprintf("Could not create %s: %v", filepath.Dir(spec.AbsFile), err)
+			s.setKongCLIErrorLocked("cli_path_failed", spec.DisplayFile, detail)
+			cur = s.computeKongCLIStateLocked(ctx)
 			s.kongCLIMu.Unlock()
-			return cur, newBinaryOpError("cli_path_failed", fmt.Sprintf("Could not create %s: %v", filepath.Dir(spec.AbsFile), err), err)
+			return cur, newBinaryOpError("cli_path_failed", detail, err)
 		}
 		f, err := os.OpenFile(spec.AbsFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 		if err != nil {
+			detail := fmt.Sprintf("Could not update %s: %v", spec.DisplayFile, err)
+			s.setKongCLIErrorLocked("cli_path_failed", spec.DisplayFile, detail)
+			cur = s.computeKongCLIStateLocked(ctx)
 			s.kongCLIMu.Unlock()
-			return cur, newBinaryOpError("cli_path_failed", fmt.Sprintf("Could not update %s: %v", spec.DisplayFile, err), err)
+			return cur, newBinaryOpError("cli_path_failed", detail, err)
 		}
 		_, wErr := f.WriteString("\n# Added by Kong\n" + spec.Line + "\n")
 		cErr := f.Close()
@@ -862,8 +1085,11 @@ func (s *Service) AddKongCLIToPath(ctx context.Context) (KongCLICommandState, er
 			if errOut == nil {
 				errOut = cErr
 			}
+			detail := fmt.Sprintf("Could not update %s: %v", spec.DisplayFile, errOut)
+			s.setKongCLIErrorLocked("cli_path_failed", spec.DisplayFile, detail)
+			cur = s.computeKongCLIStateLocked(ctx)
 			s.kongCLIMu.Unlock()
-			return cur, newBinaryOpError("cli_path_failed", fmt.Sprintf("Could not update %s: %v", spec.DisplayFile, errOut), errOut)
+			return cur, newBinaryOpError("cli_path_failed", detail, errOut)
 		}
 	}
 	st := s.computeKongCLIStateLocked(ctx)

@@ -14,6 +14,8 @@ import (
 
 	"github.com/dominicnunez/codex-sdk-go/appserver"
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+
+	"kong/internal/kongdb"
 )
 
 type mockTransport struct {
@@ -1695,13 +1697,24 @@ func TestNewServiceRecoversStaleRunningSessions(t *testing.T) {
 func checkBackgroundRestartFromDisk(t *testing.T, svc *Service, sessionID string, wantStatus string, wantContinue bool) {
 	t.Helper()
 	stateDir := t.TempDir()
-	data, err := os.ReadFile(svc.store.path)
+	srcDB, err := kongdb.OpenStateDir(svc.stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stateDir, "agent_store.json"), data, 0600); err != nil {
+	st, err := srcDB.LoadAgentStore()
+	_ = srcDB.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
+	copyDB, err := kongdb.OpenStateDir(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := copyDB.SaveAgentStore(st); err != nil {
+		_ = copyDB.Close()
+		t.Fatal(err)
+	}
+	_ = copyDB.Close()
 	restarted, err := New(Options{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)

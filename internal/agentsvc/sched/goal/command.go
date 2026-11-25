@@ -44,11 +44,12 @@ type Command struct {
 //   - /goal set <objective> [--max-turns N] [--max-tokens N] [--minutes M]
 //   - /goal <objective> [--max-turns N] [--max-tokens N] [--minutes M]
 //
-// Prompts carrying non-text input or not starting with /goal return (nil, nil).
+// Turn-starting commands (/goal <objective>, /goal set <objective>, /goal resume)
+// are parsed even when non-text inputs (@ mentions, $ skills, media, attachments)
+// are present so those inputs are forwarded to the started turn. Control-only
+// subcommands (/goal, /goal show, /goal edit, /goal pause, /goal clear) return
+// (nil, nil) when hasNonTextInput is true so non-text payloads are not dropped.
 func ParseCommand(prompt string, hasNonTextInput bool) (*Command, error) {
-	if hasNonTextInput {
-		return nil, nil
-	}
 	text := strings.TrimSpace(prompt)
 	if !strings.HasPrefix(strings.ToLower(text), "/goal") {
 		return nil, nil
@@ -62,10 +63,19 @@ func ParseCommand(prompt string, hasNonTextInput bool) (*Command, error) {
 
 	switch low {
 	case "", "show", "edit":
+		if hasNonTextInput {
+			return nil, nil
+		}
 		return &Command{Type: CommandShow}, nil
 	case "clear":
+		if hasNonTextInput {
+			return nil, nil
+		}
 		return &Command{Type: CommandClear}, nil
 	case "pause":
+		if hasNonTextInput {
+			return nil, nil
+		}
 		return &Command{Type: CommandPause}, nil
 	case "resume":
 		return &Command{Type: CommandResume}, nil

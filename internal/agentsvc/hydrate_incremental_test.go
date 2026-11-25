@@ -2,11 +2,11 @@ package agentsvc
 
 import (
 	"encoding/json"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+	"kong/internal/kongdb"
 )
 
 func TestTrimHydrateResultForKnownTurns(t *testing.T) {
@@ -128,7 +128,13 @@ func TestMatchPaginatedKnownTurnPrefix(t *testing.T) {
 }
 
 func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
-	svc := &Service{stateDir: t.TempDir()}
+	dir := t.TempDir()
+	db, err := kongdb.OpenStateDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	svc := &Service{stateDir: dir, db: db}
 
 	// Antigravity: save populates memory cache + stamp; load hits cache; external
 	// disk modification invalidates cache immediately.
@@ -150,21 +156,19 @@ func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
 	if got2.Turns[0].Items[0].Text != "v1" {
 		t.Fatalf("cache was mutated through returned copy: %+v", got2)
 	}
-	// External file update with new content + future mtime invalidates stamp.
+	// External DB row update with new content + future timestamp invalidates stamp.
 	agyDoc.Turns[0].Items[0].Text = "v2-external-update"
 	raw, err := json.Marshal(agyDoc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := svc.antigravitySessionDataPath("sess-agy-1")
-	if err := os.WriteFile(p, raw, 0600); err != nil {
+	futureMs := time.Now().Add(2 * time.Second).UnixMilli()
+	if err := svc.db.PutEngineSessionState("antigravity", validSessionHistoryKey("sess-agy-1"), string(raw), futureMs); err != nil {
 		t.Fatal(err)
 	}
-	future := time.Now().Add(2 * time.Second)
-	_ = os.Chtimes(p, future, future)
 	got3 := svc.loadRawAntigravitySessionData("sess-agy-1")
 	if got3.Turns[0].Items[0].Text != "v2-external-update" {
-		t.Fatalf("expected external file change to invalidate cache, got %q", got3.Turns[0].Items[0].Text)
+		t.Fatalf("expected external DB change to invalidate cache, got %q", got3.Turns[0].Items[0].Text)
 	}
 
 	// Claude: same stamp validation check.
@@ -185,13 +189,11 @@ func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := svc.claudeSessionDataPath("sess-cl-1")
-	if err := os.WriteFile(cp, clRaw, 0600); err != nil {
+	if err := svc.db.PutEngineSessionState("claude", validSessionHistoryKey("sess-cl-1"), string(clRaw), futureMs); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.Chtimes(cp, future, future)
 	clGot2 := svc.loadClaudeSessionData("sess-cl-1")
 	if clGot2.Turns[0].Items[0].Text != "cl-v2-external" {
-		t.Fatalf("expected external claude file change to invalidate cache, got %q", clGot2.Turns[0].Items[0].Text)
+		t.Fatalf("expected external claude DB change to invalidate cache, got %q", clGot2.Turns[0].Items[0].Text)
 	}
 }

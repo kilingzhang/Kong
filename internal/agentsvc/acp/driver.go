@@ -5,9 +5,14 @@ package acp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
+	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -799,7 +804,12 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		Status:    "running",
 	})
 
-	blocks := buildACPPromptBlocks(req, includeDevInstr)
+	caps := acpPromptCaps{
+		Image:           client.initRes.AgentCapabilities.PromptCapabilities.Image,
+		Audio:           client.initRes.AgentCapabilities.PromptCapabilities.Audio,
+		EmbeddedContext: client.initRes.AgentCapabilities.PromptCapabilities.EmbeddedContext,
+	}
+	blocks := buildACPPromptBlocks(req, includeDevInstr, caps)
 	sentCh := make(chan error, 1)
 
 	go func() {
@@ -1799,7 +1809,69 @@ func (s *Session) emitStep(step agentsvc.StepEvent) {
 	}
 }
 
-func buildACPPromptBlocks(req agentsvc.ProviderTurnRequest, devInstr string) []map[string]any {
+type acpPromptCaps struct {
+	Image           bool
+	Audio           bool
+	EmbeddedContext bool
+}
+
+const acpMaxInlineMediaBytes = 10 << 20
+
+func detectACPMediaMimeType(path, explicit string) string {
+	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
+		return strings.ToLower(trimmed)
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".heic":
+		return "image/heic"
+	case ".heif":
+		return "image/heif"
+	case ".bmp":
+		return "image/bmp"
+	case ".tif", ".tiff":
+		return "image/tiff"
+	case ".wav":
+		return "audio/wav"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".m4a":
+		return "audio/mp4"
+	case ".aac":
+		return "audio/aac"
+	case ".ogg", ".oga":
+		return "audio/ogg"
+	case ".flac":
+		return "audio/flac"
+	case ".opus":
+		return "audio/opus"
+	case ".pdf":
+		return "application/pdf"
+	}
+	if ext := filepath.Ext(path); ext != "" {
+		if detected := mime.TypeByExtension(ext); detected != "" {
+			if semi := strings.IndexByte(detected, ';'); semi >= 0 {
+				detected = detected[:semi]
+			}
+			return strings.ToLower(strings.TrimSpace(detected))
+		}
+	}
+	return ""
+}
+
+func acpFileURI(path string) string {
+	cleaned := filepath.Clean(path)
+	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(cleaned)}).String()
+}
+
+func buildACPPromptBlocks(req agentsvc.ProviderTurnRequest, devInstr string, caps acpPromptCaps) []map[string]any {
 	var sections []string
 	if trimmed := strings.TrimSpace(devInstr); trimmed != "" {
 		sections = append(sections, trimmed)
@@ -1810,20 +1882,113 @@ func buildACPPromptBlocks(req agentsvc.ProviderTurnRequest, devInstr string) []m
 		}
 	}
 
+	var (
+		mediaBlocks      []map[string]any
+		fallbackTextRefs []string
+		seenPaths        = make(map[string]bool)
+	)
+	appendMediaItem := func(m agentsvc.MediaInput) {
+		p := strings.TrimSpace(m.Path)
+		if p == "" {
+			if u := strings.TrimSpace(m.URL); u != "" {
+				fallbackTextRefs = append(fallbackTextRefs, u)
+			}
+			return
+		}
+		p = filepath.Clean(p)
+		if seenPaths[p] {
+			return
+		}
+		seenPaths[p] = true
+		name := strings.TrimSpace(m.Name)
+		if name == "" {
+			name = filepath.Base(p)
+		}
+		mimeType := detectACPMediaMimeType(p, m.MimeType)
+		isImg := m.Kind == agentsvc.MediaKindLocalImage || strings.EqualFold(m.Kind, agentsvc.MediaKindImage) || strings.HasPrefix(mimeType, "image/")
+		isAud := m.Kind == agentsvc.MediaKindLocalAudio || strings.EqualFold(m.Kind, agentsvc.MediaKindAudio) || strings.HasPrefix(mimeType, "audio/")
+
+		if isImg && caps.Image {
+			if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Size() > 0 && info.Size() <= acpMaxInlineMediaBytes {
+				if raw, rErr := os.ReadFile(p); rErr == nil && len(raw) > 0 {
+					if mimeType == "" {
+						mimeType = "image/png"
+					}
+					mediaBlocks = append(mediaBlocks, map[string]any{
+						"type":     "image",
+						"mimeType": mimeType,
+						"data":     base64.StdEncoding.EncodeToString(raw),
+					})
+					return
+				}
+			}
+		}
+		if isAud && caps.Audio {
+			if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Size() > 0 && info.Size() <= acpMaxInlineMediaBytes {
+				if raw, rErr := os.ReadFile(p); rErr == nil && len(raw) > 0 {
+					if mimeType == "" {
+						mimeType = "audio/wav"
+					}
+					mediaBlocks = append(mediaBlocks, map[string]any{
+						"type":     "audio",
+						"mimeType": mimeType,
+						"data":     base64.StdEncoding.EncodeToString(raw),
+					})
+					return
+				}
+			}
+		}
+
+		link := map[string]any{
+			"type": "resource_link",
+			"name": name,
+			"uri":  acpFileURI(p),
+		}
+		if mimeType != "" {
+			link["mimeType"] = mimeType
+		}
+		mediaBlocks = append(mediaBlocks, link)
+		switch {
+		case isImg:
+			fallbackTextRefs = append(fallbackTextRefs, fmt.Sprintf("[Image: %s]", p))
+		case isAud:
+			fallbackTextRefs = append(fallbackTextRefs, fmt.Sprintf("[Audio: %s]", p))
+		}
+	}
+
+	for _, m := range req.Media {
+		appendMediaItem(m)
+	}
+	for _, att := range req.Attachments {
+		if p := strings.TrimSpace(att); p != "" {
+			appendMediaItem(agentsvc.MediaInput{Path: p, Name: filepath.Base(p)})
+		}
+	}
+
+	promptText := req.Prompt
+	if len(fallbackTextRefs) > 0 {
+		refBlock := strings.Join(fallbackTextRefs, "\n")
+		if strings.TrimSpace(promptText) != "" {
+			promptText = strings.TrimRight(promptText, "\n") + "\n\n" + refBlock
+		} else {
+			promptText = refBlock
+		}
+	}
+
 	var buf bytes.Buffer
 	if req.Handoff != nil {
 		buf.WriteString(agentsvc.FormatHandoffContext(*req.Handoff))
 		buf.WriteString("\n\n")
 	}
-	isSlash := strings.HasPrefix(strings.TrimLeft(req.Prompt, " \t\r\n"), "/")
+	isSlash := strings.HasPrefix(strings.TrimLeft(promptText, " \t\r\n"), "/")
 	if len(sections) > 0 && !isSlash {
 		buf.WriteString("<kong_instructions>\n")
 		buf.WriteString(strings.Join(sections, "\n\n"))
 		buf.WriteString("\n</kong_instructions>\n\n<user_request>\n")
-		buf.WriteString(req.Prompt)
+		buf.WriteString(promptText)
 		buf.WriteString("\n</user_request>")
 	} else {
-		buf.WriteString(req.Prompt)
+		buf.WriteString(promptText)
 	}
 	blocks := []map[string]any{
 		{
@@ -1831,12 +1996,14 @@ func buildACPPromptBlocks(req agentsvc.ProviderTurnRequest, devInstr string) []m
 			"text": buf.String(),
 		},
 	}
+	blocks = append(blocks, mediaBlocks...)
 	for _, m := range req.Mentions {
-		if strings.TrimSpace(m.Path) != "" {
+		if p := strings.TrimSpace(m.Path); p != "" && !seenPaths[filepath.Clean(p)] {
+			seenPaths[filepath.Clean(p)] = true
 			blocks = append(blocks, map[string]any{
 				"type": "resource_link",
 				"name": strings.TrimSpace(m.Name),
-				"uri":  "file://" + strings.TrimSpace(m.Path),
+				"uri":  "file://" + p,
 			})
 		}
 	}

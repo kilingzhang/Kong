@@ -402,8 +402,9 @@ func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMe
 }
 
 // Close terminates all active Claude sessions and their process groups.
-// RecycleIdleSessions gracefully closes idle warm Claude processes so updated extension
-// --plugin-dir skill views take effect immediately on the next resumed turn.
+// RecycleIdleSessions gracefully closes idle warm Claude processes and marks busy ones
+// to recycle as soon as they finish so updated extension --plugin-dir skill views take
+// effect immediately on the next resumed turn.
 func (d *Driver) RecycleIdleSessions() {
 	d.mu.RLock()
 	sessions := make([]*Session, 0, len(d.sessions))
@@ -412,7 +413,7 @@ func (d *Driver) RecycleIdleSessions() {
 	}
 	d.mu.RUnlock()
 	for _, s := range sessions {
-		s.onIdleTimeout()
+		s.recycleForExtensionChangeNow()
 	}
 }
 
@@ -741,10 +742,12 @@ type Session struct {
 	mcpBearerToken        string
 	mcpCapabilities       map[string]bool
 	procEnv               []string
-	startedBinaryRealPath string
-	startedWithModel      string
-	startedPinnedAlias    string
-	startedContextWindow  string
+	startedBinaryRealPath     string
+	startedWithModel          string
+	startedPinnedAlias        string
+	startedContextWindow      string
+	startedPluginDirs         []string
+	recycleForExtensionChange bool
 	emittedMessageUUIDs   map[string]struct{}
 	attachmentBudget      *AttachmentBudget
 	mcpElicitationGrants  map[string]map[string]any
@@ -1080,6 +1083,8 @@ func (s *Session) startProcess(ctx context.Context, resumeID, resumeAt string, f
 	s.startedWithModel = routedModel
 	s.startedPinnedAlias = pinnedAlias
 	s.startedContextWindow = contextWindow
+	s.startedPluginDirs = slices.Clone(pluginDirs)
+	s.recycleForExtensionChange = false
 	// Initialize explicit non-nil empty baseline so ComputeLedgerDelta detects backwards resets safely.
 	s.modelLedger = make(ModelLedger)
 	s.mu.Unlock()
@@ -1239,13 +1244,45 @@ func (s *Session) stopIdleTimerLocked() {
 
 func (s *Session) armIdleTimer() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.stopIdleTimerLocked()
 	if s.closed || s.activeTurnID != "" || s.proc == nil {
+		s.mu.Unlock()
+		return
+	}
+	if s.recycleForExtensionChange && s.runningBackgroundTaskCountLocked() == 0 {
+		proc := s.proc
+		s.proc = nil
+		s.idleExited = true
+		s.idlePinStartedAt = time.Time{}
+		s.recycleForExtensionChange = false
+		s.mu.Unlock()
+		go func() { _ = proc.Close() }()
 		return
 	}
 	timeout := s.driver.idleTimeout
 	s.idleTimer = time.AfterFunc(timeout, s.onIdleTimeout)
+	s.mu.Unlock()
+}
+
+func (s *Session) recycleForExtensionChangeNow() {
+	s.mu.Lock()
+	if s.closed || s.proc == nil {
+		s.mu.Unlock()
+		return
+	}
+	s.recycleForExtensionChange = true
+	if s.activeTurnID != "" || s.runningBackgroundTaskCountLocked() > 0 {
+		s.mu.Unlock()
+		return
+	}
+	s.stopIdleTimerLocked()
+	proc := s.proc
+	s.proc = nil
+	s.idleExited = true
+	s.idlePinStartedAt = time.Time{}
+	s.recycleForExtensionChange = false
+	s.mu.Unlock()
+	_ = proc.Close()
 }
 
 func (s *Session) onIdleTimeout() {
@@ -1714,6 +1751,28 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		}
 	}
 
+	if hasLiveProc && !hasBgWork {
+		var wantPluginDirs []string
+		if s.driver.pluginDirs != nil {
+			wantPluginDirs = s.driver.pluginDirs(s.cwd)
+		}
+		var staleProc *liveClaudeProcess
+		s.mu.Lock()
+		if s.proc != nil && s.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 &&
+			(s.recycleForExtensionChange || !slices.Equal(s.startedPluginDirs, wantPluginDirs)) {
+			s.stopIdleTimerLocked()
+			staleProc = s.proc
+			s.proc = nil
+			s.idleExited = true
+			s.idlePinStartedAt = time.Time{}
+			s.recycleForExtensionChange = false
+		}
+		s.mu.Unlock()
+		if staleProc != nil {
+			_ = staleProc.Close()
+		}
+	}
+
 	proc, err := s.ensureWarmProcess(ctx)
 	if err != nil {
 		return "", err
@@ -2067,16 +2126,74 @@ func (s *Session) resolveSkillTargets(ctx context.Context) map[string]SkillTarge
 	if err != nil || len(skills) == 0 {
 		return nil
 	}
-	out := make(map[string]SkillTarget, len(skills))
+	out := make(map[string]SkillTarget, len(skills)*2)
+	byExt := make(map[string][]agentsvc.SkillMeta)
+	var extOrder []string
 	for _, sk := range skills {
 		if !sk.Enabled {
 			continue
 		}
-		if name := strings.TrimSpace(sk.Name); name != "" {
-			out[name] = SkillTarget{
-				Path:               strings.TrimSpace(sk.Path),
-				UserInvocationOnly: sk.UserInvocationOnly,
+		name := strings.TrimSpace(sk.Name)
+		if name == "" {
+			continue
+		}
+		scope := strings.TrimSpace(sk.Scope)
+		cmdName := ""
+		extID := ""
+		if strings.HasPrefix(strings.ToLower(scope), "extension:") {
+			extID = strings.ToLower(strings.TrimSpace(scope[len("extension:"):]))
+			base := name
+			if extID != "" && strings.HasPrefix(strings.ToLower(base), extID+":") {
+				base = strings.TrimSpace(base[len(extID)+1:])
 			}
+			if extID != "" && base != "" {
+				cmdName = extID + ":" + base
+			}
+		} else if scope == "repo-agents" || scope == "user-agents" {
+			if !strings.Contains(name, ":") {
+				cmdName = "agents-skills:" + name
+			}
+		}
+		target := SkillTarget{
+			Path:               strings.TrimSpace(sk.Path),
+			UserInvocationOnly: sk.UserInvocationOnly,
+			CommandName:        cmdName,
+		}
+		out[name] = target
+		if cmdName != "" {
+			if _, exists := out[cmdName]; !exists {
+				out[cmdName] = target
+			}
+		}
+		if extID != "" {
+			if _, seen := byExt[extID]; !seen {
+				extOrder = append(extOrder, extID)
+			}
+			byExt[extID] = append(byExt[extID], sk)
+		}
+	}
+	for _, extID := range extOrder {
+		if _, exists := out[extID]; exists {
+			continue
+		}
+		list := byExt[extID]
+		chosen := list[0]
+		for _, sk := range list {
+			if strings.EqualFold(sk.Name, "using-"+extID) || strings.EqualFold(sk.Name, extID) {
+				chosen = sk
+				break
+			}
+		}
+		if !strings.EqualFold(chosen.Name, "using-"+extID) && !strings.EqualFold(chosen.Name, extID) {
+			for _, sk := range list {
+				if strings.EqualFold(sk.Name, "artifacts") {
+					chosen = sk
+					break
+				}
+			}
+		}
+		if target, ok := out[strings.TrimSpace(chosen.Name)]; ok {
+			out[extID] = target
 		}
 	}
 	return out

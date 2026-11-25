@@ -70,15 +70,19 @@ func ryugiFeedback(in DeliverExtensionEventInput, sid, workspace string, nowMs i
 			return nil, false, nil
 		}
 	}
-	// The upstream wake message starts with an English status and processing
-	// instruction. The remaining lines, if any, are the runtime's review brief.
-	_, brief, _ := strings.Cut(in.WakeMessage, "\n")
+	summary := strings.TrimSpace(in.DisplaySummary)
+	if summary == "" {
+		// Legacy fallback: upstream wake messages start with an English status and
+		// instruction, followed by the CLI's brief lines.
+		_, brief, _ := strings.Cut(in.WakeMessage, "\n")
+		summary = projectRyugiReviewBrief(brief)
+	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		"ryugi", sid, workspace, raw.Artifact, raw.Type, raw.Round, raw.Submit,
 	}, "\x00")))
 	return &ArtifactFeedbackReceipt{
 		EventID: "extevt-" + hex.EncodeToString(sum[:16]), EventType: in.Type,
-		SubmissionID: raw.Submit, RoundID: raw.Round, Count: count, Summary: projectRyugiReviewBrief(brief), SubmittedAtMs: nowMs,
+		SubmissionID: raw.Submit, RoundID: raw.Round, Count: count, Summary: summary, SubmittedAtMs: nowMs,
 	}, raw.Withdrawn, nil
 }
 

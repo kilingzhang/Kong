@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongdb"
 )
 
 func TestResolveAndValidateManagedWorktreePath(t *testing.T) {
@@ -141,25 +142,31 @@ func TestAllocateWorktreePathCollisionAndOriginCompat(t *testing.T) {
 		t.Fatalf("third path: got %q, want %q", third, first+"-3")
 	}
 
-	// Backward compatibility: loading legacy leases.json without "origin" field succeeds.
-	stateDir := filepath.Join(tmp, "legacy-state")
-	wtDir := filepath.Join(stateDir, "worktrees")
-	if err := os.MkdirAll(wtDir, 0o755); err != nil {
+	// Persisted worktree_leases row without "origin" field loads cleanly from kong.db.
+	stateDir := filepath.Join(tmp, "sqlite-state")
+	db, err := kongdb.OpenStateDir(stateDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	legacyJSON := `{"version":1,"leases":[{"id":"wt-old-1","project_id":"proj-1","project_root":"/tmp/r","path":"/tmp/wt","branch":"kong/wt/old","created_at":123}]}`
-	if err := os.WriteFile(filepath.Join(wtDir, "leases.json"), []byte(legacyJSON), 0o644); err != nil {
+	if err := db.ReplaceWorktreeLeases([]kongdb.WorktreeLeaseRow{{
+		ID:          "wt-old-1",
+		ProjectID:   "proj-1",
+		DataJSON:    `{"id":"wt-old-1","project_id":"proj-1","project_root":"/tmp/r","path":"/tmp/wt","branch":"kong/wt/old","created_at":123}`,
+		UpdatedAtMs: 123,
+	}}); err != nil {
+		_ = db.Close()
 		t.Fatal(err)
 	}
+	_ = db.Close()
 	mgr, err := NewManager(Options{StateDir: stateDir})
 	if err != nil {
-		t.Fatalf("NewManager with legacy leases.json: %v", err)
+		t.Fatalf("NewManager with kong.db lease row: %v", err)
 	}
 	lease, ok := mgr.Get("wt-old-1")
 	if !ok {
-		t.Fatalf("legacy lease not loaded")
+		t.Fatalf("lease not loaded from kong.db")
 	}
 	if lease.Origin != "" {
-		t.Fatalf("legacy lease origin: got %q, want empty", lease.Origin)
+		t.Fatalf("lease origin: got %q, want empty", lease.Origin)
 	}
 }

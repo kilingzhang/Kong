@@ -4,24 +4,14 @@ package agentsvc
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"time"
 )
 
 const (
-	agentArchivePolicyFile  = "agent_archive_policy.json"
-	maxAutoArchiveTimerStep = time.Hour
-	autoArchiveSweepTimeout = 15 * time.Second
+	agentArchivePolicyConfigKey = "agent_archive_policy"
+	maxAutoArchiveTimerStep     = time.Hour
+	autoArchiveSweepTimeout     = 15 * time.Second
 )
-
-func (s *Service) archivePolicyPath() string {
-	if s == nil || s.stateDir == "" {
-		return ""
-	}
-	return filepath.Join(s.stateDir, agentArchivePolicyFile)
-}
 
 func (s *Service) currentTime() time.Time {
 	if s != nil && s.now != nil {
@@ -32,13 +22,9 @@ func (s *Service) currentTime() time.Time {
 
 func (s *Service) initAutoArchivePolicy() {
 	cfg := ArchivePolicyConfig{SettledAfter: DefaultAutoArchiveSettledAfter}
-	if path := s.archivePolicyPath(); path != "" {
-		if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
-			var loaded ArchivePolicyConfig
-			if json.Unmarshal(data, &loaded) == nil {
-				cfg = NormalizeArchivePolicyConfig(loaded)
-			}
-		}
+	var loaded ArchivePolicyConfig
+	if s.readConfigJSON(agentArchivePolicyConfigKey, &loaded) {
+		cfg = NormalizeArchivePolicyConfig(loaded)
 	}
 	s.autoArchiveMu.Lock()
 	s.autoArchiveCfg = cfg
@@ -50,35 +36,7 @@ func (s *Service) initAutoArchivePolicy() {
 }
 
 func (s *Service) persistArchivePolicy(cfg ArchivePolicyConfig) {
-	path := s.archivePolicyPath()
-	if path == "" {
-		return
-	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".agent-archive-policy-*")
-	if err != nil {
-		return
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err := f.Write(append(data, '\n')); err != nil {
-		_ = f.Close()
-		return
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return
-	}
-	if err := f.Close(); err != nil {
-		return
-	}
-	_ = os.Rename(name, path)
+	_ = s.writeConfigJSON(agentArchivePolicyConfigKey, cfg)
 }
 
 // ArchivePolicy returns the active persisted auto-archive policy.

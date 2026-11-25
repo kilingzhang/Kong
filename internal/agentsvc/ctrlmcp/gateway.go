@@ -43,6 +43,8 @@ type Options struct {
 	OnToolsChanged func(sessionID string)
 	// WorktreeEligible reports whether a session should expose kong_worktree_status / kong_worktree_handoff.
 	WorktreeEligible func(sess *agentsvc.Session) bool
+	// DeviceEligible reports whether a session should expose device_list / device_open / device_screenshot / device_close.
+	DeviceEligible func(sess *agentsvc.Session) bool
 	// DisableHTTP skips binding the loopback HTTP /mcp server (useful for in-process-only tests).
 	DisableHTTP bool
 	// LazyHTTP defers binding the loopback HTTP /mcp listener until the first non-default AttachSession call,
@@ -82,6 +84,7 @@ type Gateway struct {
 	withAuthLock     func(sessionID string, fn func() error) error
 	onToolsChanged   func(sessionID string)
 	worktreeEligible func(sess *agentsvc.Session) bool
+	deviceEligible   func(sess *agentsvc.Session) bool
 
 	mu          sync.RWMutex
 	tools       map[string]*registeredTool
@@ -114,6 +117,7 @@ func NewGateway(opts Options) (*Gateway, error) {
 		withAuthLock:     opts.WithAuthLock,
 		onToolsChanged:   opts.OnToolsChanged,
 		worktreeEligible: opts.WorktreeEligible,
+		deviceEligible:   opts.DeviceEligible,
 		tools:            make(map[string]*registeredTool),
 		sessions:       make(map[string]*agentsvc.Session),
 		gates:          make(map[string]*toolGateState),
@@ -127,6 +131,11 @@ func NewGateway(opts Options) (*Gateway, error) {
 		if (decl.Name == ToolWorktreeStatus || decl.Name == ToolWorktreeHandoff) && opts.WorktreeEligible != nil {
 			eligibleFn := opts.WorktreeEligible
 			decl.ExposeToModel = eligibleFn
+		}
+		if isDeviceToolName(decl.Name) {
+			decl.ExposeToModel = func(sess *agentsvc.Session) bool {
+				return g.isDeviceEligible(sess)
+			}
 		}
 		g.tools[decl.Name] = &registeredTool{decl: decl}
 		g.toolOrder = append(g.toolOrder, decl.Name)
@@ -267,6 +276,42 @@ func (g *Gateway) SetToolHandler(name string, handler ToolHandler) error {
 // AttachSession binds sess to the gateway and returns (endpointURL, bearerToken, nil).
 // For default single-model sessions (all three SessionSchedulers pointers nil), AttachSession
 // returns ("", "", nil) with zero token minted so no MCP server is attached.
+// SetDeviceEligible updates the dynamic predicate controlling whether device_* tools are exposed.
+func (g *Gateway) SetDeviceEligible(fn func(sess *agentsvc.Session) bool) {
+	g.mu.Lock()
+	g.deviceEligible = fn
+	sids := make([]string, 0, len(g.sessions))
+	for sid := range g.sessions {
+		sids = append(sids, sid)
+	}
+	g.mu.Unlock()
+	for _, sid := range sids {
+		g.NotifyToolsChanged(sid)
+	}
+}
+
+func isDeviceToolName(name string) bool {
+	switch name {
+	case ToolDeviceList, ToolDeviceOpen, ToolDeviceScreenshot, ToolDeviceClose:
+		return true
+	default:
+		return false
+	}
+}
+
+func (g *Gateway) isDeviceEligible(sess *agentsvc.Session) bool {
+	if g == nil || sess == nil || sess.IsHiddenChild() {
+		return false
+	}
+	g.mu.RLock()
+	fn := g.deviceEligible
+	g.mu.RUnlock()
+	if fn == nil {
+		return false
+	}
+	return fn(sess)
+}
+
 func (g *Gateway) isWorktreeEligible(sess *agentsvc.Session) bool {
 	if g == nil || sess == nil || g.worktreeEligible == nil {
 		return false
@@ -275,7 +320,7 @@ func (g *Gateway) isWorktreeEligible(sess *agentsvc.Session) bool {
 }
 
 func (g *Gateway) hasAnyToolsForSession(sess *agentsvc.Session) bool {
-	return hasControlOrHistoryTools(sess) || g.isWorktreeEligible(sess)
+	return hasControlOrHistoryTools(sess) || g.isWorktreeEligible(sess) || g.isDeviceEligible(sess)
 }
 
 func (g *Gateway) AttachSession(sess *agentsvc.Session) (string, string, error) {

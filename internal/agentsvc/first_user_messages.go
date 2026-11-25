@@ -104,10 +104,9 @@ func (s *Service) FirstUserMessages(ctx context.Context, sessionIDs []string) Fi
 		}
 
 		var item *TurnItem
-		switch {
-		case sess.EffectiveEngine() == EngineAntigravity:
-			item = s.firstAntigravityUserMessage(sess)
-		case sess.ActiveNativeThreadID() != "":
+		if localItem, handled := s.firstLocalUserMessage(sess); handled {
+			item = localItem
+		} else if sess.ActiveNativeThreadID() != "" {
 			proc, err := process()
 			if err != nil {
 				continue
@@ -132,17 +131,21 @@ func (s *Service) FirstUserMessages(ctx context.Context, sessionIDs []string) Fi
 }
 
 func (s *Service) firstAntigravityUserMessage(sess Session) *TurnItem {
-	history := s.loadAntigravitySessionData(sess.ID)
-	tid := firstNonEmptyString(sess.ActiveNativeThreadID(), history.ThreadID)
-	turns, _ := dedupeAntigravityTranscriptShadowTurns(history.Turns, tid)
+	item, _ := s.firstLocalUserMessage(sess)
+	return item
+}
+
+func (s *Service) firstLocalUserMessage(sess Session) (*TurnItem, bool) {
+	turns, _, handled := s.loadLocalPersistedTurns(sess)
+	if !handled {
+		return nil, false
+	}
 	if len(turns) == 0 {
-		liveTurns, liveActive := s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), nil)
-		if len(liveTurns) > 0 {
+		if liveTurns, _ := s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), nil); len(liveTurns) > 0 {
 			turns = liveTurns
-		} else if s.shouldHydrateExternalAntigravityTranscript(sess, history, liveActive, liveTurns) {
-			turns = s.hydrateExternalAntigravityTranscript(tid, history.ExternalAppDataDir)
 		}
 	}
+	isAgy := s.usesSharedAntigravityRuntime(sess)
 	sideChatForked := sess.SideChat != nil && sess.SideChat.ForkedFromParent
 	for _, turn := range turns {
 		if sideChatForked && !sideChatOwnsTurn(sess, turn.TurnID) {
@@ -150,12 +153,14 @@ func (s *Service) firstAntigravityUserMessage(sess Session) *TurnItem {
 		}
 		for _, item := range turn.Items {
 			if item.Kind == "user" {
-				item.Text = unwrapAntigravityTranscriptUserText(item.Text)
-				return &item
+				if isAgy {
+					item.Text = unwrapAntigravityTranscriptUserText(item.Text)
+				}
+				return &item, true
 			}
 		}
 	}
-	return nil
+	return nil, true
 }
 
 func (s *Service) firstCodexUserMessage(ctx context.Context, proc *appserver.Process, sess Session, proj Project) (*TurnItem, error) {

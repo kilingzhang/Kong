@@ -4,7 +4,6 @@ package agentsvc
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -184,14 +183,6 @@ func TestProviderSwitchServiceFourStatesAndHandoffCaps(t *testing.T) {
 
 func TestStoreSchemaV2EnforcementAndSchedulerHost(t *testing.T) {
 	tmp := t.TempDir()
-	v1Path := filepath.Join(tmp, "v1_store.json")
-	if err := os.WriteFile(v1Path, []byte(`{"version":1,"projects":[],"sessions":[]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := NewStore(v1Path); !errors.Is(err, ErrUnsupportedStoreSchema) {
-		t.Fatalf("expected ErrUnsupportedStoreSchema on v1 store file, got %v", err)
-	}
-
 	repoDir := filepath.Join(tmp, "repo")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		t.Fatal(err)

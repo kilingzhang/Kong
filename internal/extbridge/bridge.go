@@ -26,6 +26,8 @@ type viewAccess struct {
 
 type loopbackInstance struct {
 	serverID     string
+	nodeID       string // non-empty when routed through a single ingress gateway to a target node
+	gatewayMode  bool
 	pluginID     string
 	access       atomic.Pointer[viewAccess]
 	renewMu      sync.Mutex
@@ -145,6 +147,22 @@ func (b *Bridge) HasInstance(key [3]string) bool {
 	return b.instances[key] != nil
 }
 
+func (b *Bridge) InstanceCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.instances)
+}
+
+func (b *Bridge) RenewTicketForTest(key [3]string, ctx context.Context, cli *kongd.Client) (string, error) {
+	b.mu.Lock()
+	inst := b.instances[key]
+	b.mu.Unlock()
+	if inst == nil {
+		return "", fmt.Errorf("missing bridge instance %v", key)
+	}
+	return inst.ticketForRequest(ctx, cli)
+}
+
 func (b *Bridge) TicketFor(key [3]string) string {
 	b.mu.Lock()
 	inst := b.instances[key]
@@ -185,12 +203,59 @@ func (b *Bridge) EnsureOriginURL(
 	resolveClient func(serverID string) *kongd.Client,
 	serverID string, request kongd.PluginIssueViewTicketInput, ticket kongd.PluginIssueViewTicketOutput,
 ) (string, error) {
+	return b.ensureOriginURLInternal(resolveClient, serverID, "", false, request, ticket)
+}
+
+// EnsureNodeOriginURL routes extension previews for any mesh nodeID through a
+// single ingress gateway connection while preserving dual Hub/Board Origin isolation.
+func (b *Bridge) EnsureNodeOriginURL(
+	gateway func() *kongd.Client,
+	nodeID string, request kongd.PluginIssueViewTicketInput, ticket kongd.PluginIssueViewTicketOutput,
+) (string, error) {
+	normNode := strings.TrimSpace(nodeID)
+	if strings.EqualFold(normNode, "local") || strings.EqualFold(normNode, "self") {
+		normNode = ""
+	}
+	sid := normNode
+	if sid == "" {
+		sid = localServerID
+	}
+	return b.ensureOriginURLInternal(func(string) *kongd.Client {
+		if gateway == nil {
+			return nil
+		}
+		return gateway()
+	}, sid, normNode, true, request, ticket)
+}
+
+func (b *Bridge) ensureOriginURLInternal(
+	resolveClient func(serverID string) *kongd.Client,
+	serverID, nodeID string, gatewayMode bool,
+	request kongd.PluginIssueViewTicketInput, ticket kongd.PluginIssueViewTicketOutput,
+) (string, error) {
 	if serverID == "" {
 		serverID = localServerID
 	}
-	request.ProjectRoot = firstNonEmptyString(ticket.ProjectRoot, request.ProjectRoot)
+	route, subpath := request.RouteKind, request.Subpath
+	scope := firstNonEmptyString(ticket.ProjectRoot, request.ProjectRoot)
+	if request.SidebarActionID != "" {
+		// The server resolves the registered action. Keep its renewal request independent
+		// of the active session, and its origins separate from workspace previews.
+		scope = "action:" + request.SidebarActionID
+		prefix := "/ext/" + request.PluginID + "/"
+		switch {
+		case strings.HasPrefix(ticket.TargetPath, prefix+"hub/"):
+			route, subpath = "hub", strings.TrimPrefix(ticket.TargetPath, prefix+"hub/")
+		case strings.HasPrefix(ticket.TargetPath, prefix+"board/"):
+			route, subpath = "board", strings.TrimPrefix(ticket.TargetPath, prefix+"board/")
+		default:
+			return "", fmt.Errorf("invalid extension action target %q", ticket.TargetPath)
+		}
+	} else {
+		request.ProjectRoot = scope
+	}
 	access := &viewAccess{request, ticket}
-	key := [3]string{serverID, request.PluginID, request.ProjectRoot}
+	key := [3]string{serverID, request.PluginID, scope}
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -199,7 +264,7 @@ func (b *Bridge) EnsureOriginURL(
 	}
 	if inst, ok := b.instances[key]; ok {
 		inst.access.Store(access)
-		return inst.targetURL(request.RouteKind, request.Subpath), nil
+		return inst.targetURL(route, subpath), nil
 	}
 
 	hubLn, err := net.Listen("tcp", "127.0.0.1:0")
@@ -213,12 +278,14 @@ func (b *Bridge) EnsureOriginURL(
 	}
 
 	inst := &loopbackInstance{
-		serverID:   serverID,
-		pluginID:   request.PluginID,
-		hubLn:      hubLn,
-		boardLn:    boardLn,
-		hubBaseURL: "http://" + hubLn.Addr().String(),
-		boardURL:   "http://" + boardLn.Addr().String(),
+		serverID:    serverID,
+		nodeID:      nodeID,
+		gatewayMode: gatewayMode,
+		pluginID:    request.PluginID,
+		hubLn:       hubLn,
+		boardLn:     boardLn,
+		hubBaseURL:  "http://" + hubLn.Addr().String(),
+		boardURL:    "http://" + boardLn.Addr().String(),
 	}
 	inst.access.Store(access)
 	inst.hubSrv = &http.Server{
@@ -231,7 +298,7 @@ func (b *Bridge) EnsureOriginURL(
 	go func() { _ = inst.boardSrv.Serve(boardLn) }()
 
 	b.instances[key] = inst
-	return inst.targetURL(request.RouteKind, request.Subpath), nil
+	return inst.targetURL(route, subpath), nil
 }
 
 // Renew on actual HTTP traffic so an idle review can submit without reloading
@@ -253,10 +320,17 @@ func (inst *loopbackInstance) ticketForRequest(ctx context.Context, cli *kongd.C
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var ticket kongd.PluginIssueViewTicketOutput
-	if _, err := cli.Call(ctx, "plugin.view_ticket", access.request, &ticket); err != nil {
-		return "", err
+	if inst.gatewayMode && inst.nodeID != "" {
+		if _, err := cli.CallNode(ctx, inst.nodeID, "plugin.view_ticket", access.request, &ticket); err != nil {
+			return "", err
+		}
+	} else {
+		if _, err := cli.Call(ctx, "plugin.view_ticket", access.request, &ticket); err != nil {
+			return "", err
+		}
 	}
-	if ticket.Ticket == "" || (ticket.ProjectRoot != "" && ticket.ProjectRoot != access.request.ProjectRoot) {
+	wantRoot := firstNonEmptyString(access.ticket.ProjectRoot, access.request.ProjectRoot)
+	if ticket.Ticket == "" || (ticket.ProjectRoot != "" && ticket.ProjectRoot != wantRoot) {
 		return "", fmt.Errorf("extension ticket no longer matches its workspace")
 	}
 	inst.access.CompareAndSwap(access, &viewAccess{access.request, ticket})
@@ -309,11 +383,12 @@ func (b *Bridge) newOriginHandler(
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cleanPath := path.Clean(r.URL.Path)
+		action := inst.access.Load().request.SidebarActionID != ""
 		// Forward only canonical paths under kongd's extension mount. Its control API
 		// is never reachable from either extension origin.
 		if (cleanPath != r.URL.Path && cleanPath+"/" != r.URL.Path) ||
 			cleanPath == "/api/control" || strings.HasPrefix(cleanPath, "/api/control/") ||
-			(inst.pluginID != "ryugi" && strings.HasPrefix(cleanPath, "/api/")) {
+			(!action && inst.pluginID != "ryugi" && strings.HasPrefix(cleanPath, "/api/")) {
 			http.Error(w, "forbidden cross-surface API request", http.StatusForbidden)
 			return
 		}
@@ -340,6 +415,9 @@ func (b *Bridge) newOriginHandler(
 		}
 
 		extPath := fmt.Sprintf("/ext/%s/%s/%s", inst.pluginID, routeKind, strings.TrimLeft(r.URL.Path, "/"))
+		if inst.gatewayMode && inst.nodeID != "" && !strings.EqualFold(inst.nodeID, cli.ServerHostID()) {
+			extPath = "/api/mesh/node/" + url.PathEscape(inst.nodeID) + extPath
+		}
 		q := r.URL.Query()
 		q.Del("project")
 		q.Del("kong_ext_ticket")
@@ -433,6 +511,10 @@ func forwardWebSocket(
 
 func (b *Bridge) ClosePlugin(pluginID string) {
 	b.closePlugin("", pluginID)
+}
+
+func (b *Bridge) CloseAll() {
+	b.closePlugin("", "")
 }
 
 func (b *Bridge) CloseServerPlugin(serverID, pluginID string) {

@@ -25,7 +25,7 @@ func (qt QueuedTurn) toTurnOptions() TurnOptions {
 		FreshContext:    qt.FreshContext,
 	}
 	if extra := strings.TrimSpace(qt.ExtraContext); extra != "" {
-		opts.AppendContext = append(opts.AppendContext, extra)
+		opts.UserTurnContext = append(opts.UserTurnContext, extra)
 	}
 	return opts
 }
@@ -233,7 +233,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 			FreshContext:    opts.FreshContext,
 		}
 		if extra := strings.TrimSpace(opts.ExtraContext); extra != "" {
-			turnOpts.AppendContext = append(turnOpts.AppendContext, extra)
+			turnOpts.UserTurnContext = append(turnOpts.UserTurnContext, extra)
 		}
 		startedSess, turnID, err := s.StartTurnWithOptions(ctx, sessionID, opts.Prompt, turnOpts)
 		if err != nil && !errors.Is(err, ErrResourcePaused) {
@@ -574,8 +574,7 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 	if err != nil {
 		command := ParseGoalCommand(
 			qt.Prompt,
-			len(qt.Attachments) > 0 || len(qt.Media) > 0 ||
-				len(qt.Skills) > 0 || len(qt.Mentions) > 0,
+			len(qt.Attachments) > 0 || len(qt.Media) > 0 || len(qt.Skills) > 0,
 		)
 		if command != nil && errors.Is(err, ErrNoGoal) {
 			s.emitEvent(SessionEvent{

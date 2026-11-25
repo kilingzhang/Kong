@@ -20,7 +20,25 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"kong/internal/kongdb"
 )
+
+func writeTestAntigravityAuthConfig(t *testing.T, stateDir, rawJSON string) {
+	t.Helper()
+	db, err := kongdb.OpenStateDir(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.PutConfig(kongdb.ConfigRow{
+		Key:         "antigravity_auth_config",
+		Revision:    1,
+		UpdatedAtMs: time.Now().UnixMilli(),
+		ValueJSON:   rawJSON,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestMakeWindowAndFormatters(t *testing.T) {
 	loc, _ := ResolveLocation("America/New_York")
@@ -961,9 +979,7 @@ func TestAntigravityKeychainSignedInLimitsAndCache(t *testing.T) {
 	defer srv.Close()
 
 	stateDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(stateDir, "antigravity_auth_config.json"), []byte(`{"method":"oauth-personal","signed_in":true}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestAntigravityAuthConfig(t, stateDir, `{"method":"oauth-personal","signed_in":true}`)
 	keychainDoc := `{
 		"token": {
 			"access_token": "synthetic-expired-access",
@@ -1025,9 +1041,7 @@ func TestAntigravityKeychainSignedInLimitsAndCache(t *testing.T) {
 func TestAntigravityKeychainExplicitLogoutAndUnavailable(t *testing.T) {
 	t.Run("explicit logout blocks Keychain", func(t *testing.T) {
 		stateDir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(stateDir, "antigravity_auth_config.json"), []byte(`{"method":"oauth-personal","signed_in":true,"explicit_logged_out":true}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeTestAntigravityAuthConfig(t, stateDir, `{"method":"oauth-personal","signed_in":true,"explicit_logged_out":true}`)
 		keychainReads := 0
 		svc, err := New(Options{
 			StateDir: stateDir,
@@ -1051,9 +1065,7 @@ func TestAntigravityKeychainExplicitLogoutAndUnavailable(t *testing.T) {
 
 	t.Run("signed in but unreadable surfaces a reason", func(t *testing.T) {
 		stateDir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(stateDir, "antigravity_auth_config.json"), []byte(`{"method":"oauth-personal","signed_in":true}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeTestAntigravityAuthConfig(t, stateDir, `{"method":"oauth-personal","signed_in":true}`)
 		svc, err := New(Options{
 			StateDir: stateDir,
 			HostID:   "hostid:agy-unavailable",
@@ -1187,9 +1199,7 @@ func TestAntigravityTokenDiscoveryStrictT3CodeIsolation(t *testing.T) {
 	}
 
 	// Verify explicit_logged_out blocks quota probing and clears cached Antigravity limits.
-	if err := os.WriteFile(filepath.Join(stateDir, "antigravity_auth_config.json"), []byte(`{"method":"oauth-personal","explicit_logged_out":true}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestAntigravityAuthConfig(t, stateDir, `{"method":"oauth-personal","explicit_logged_out":true}`)
 	snap2 := svc.Limits(context.Background(), false)
 	if len(snap2.Accounts) != 0 {
 		t.Fatalf("expected 0 Antigravity accounts after explicit logout, got %+v", snap2.Accounts)

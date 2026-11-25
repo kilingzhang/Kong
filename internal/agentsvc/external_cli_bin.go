@@ -126,32 +126,7 @@ func externalCLISpecFor(driver string) (externalCLISpec, bool) {
 	}
 }
 
-func (s *Service) externalCLIConfigFilePath() string {
-	if strings.TrimSpace(s.stateDir) == "" {
-		return ""
-	}
-	return filepath.Join(s.stateDir, "external-clis.json")
-}
-
-func (s *Service) effectiveNPMRegistryURL() string {
-	if s.npmRegistryURL != "" {
-		return strings.TrimRight(s.npmRegistryURL, "/")
-	}
-	if env := strings.TrimSpace(os.Getenv("KONG_NPM_REGISTRY_URL")); env != "" {
-		return strings.TrimRight(env, "/")
-	}
-	return defaultNPMRegistryURL
-}
-
-func (s *Service) effectiveClaudeReleasesURL() string {
-	if s.claudeReleasesURL != "" {
-		return strings.TrimRight(s.claudeReleasesURL, "/")
-	}
-	if env := strings.TrimSpace(os.Getenv("KONG_CLAUDE_RELEASES_URL")); env != "" {
-		return strings.TrimRight(env, "/")
-	}
-	return defaultClaudeReleasesURL
-}
+const externalCLIsConfigKey = "external_clis"
 
 func (s *Service) initExternalCLIManager() {
 	s.extCLIMu.Lock()
@@ -165,48 +140,35 @@ func (s *Service) initExternalCLIManager() {
 	}
 
 	var loadedProbes map[string]persistedAgyProbe
-	if path := s.externalCLIConfigFilePath(); path != "" {
-		if data, err := os.ReadFile(path); err == nil {
-			var doc persistedExternalCLIsDoc
-			if json.Unmarshal(data, &doc) == nil {
-				normShared := normalizeCodexBinaryConfig(CodexBinaryConfig{
-					UpdatePolicy:       doc.UpdatePolicy,
-					CheckIntervalHours: doc.CheckIntervalHours,
-				})
-				s.extCLIUpdatePolicy = normShared.UpdatePolicy
-				s.extCLICheckIntervalHrs = normShared.CheckIntervalHours
-				for _, drv := range ExternalCLIDrivers {
-					if saved, ok := doc.Runtimes[drv]; ok {
-						cfg := normalizeCodexBinaryConfig(saved.Config)
-						if cfg.Mode == BinaryModeManaged {
-							cfg.Mode = BinaryModeAuto
-						}
-						cfg.UpdatePolicy = s.extCLIUpdatePolicy
-						cfg.CheckIntervalHours = s.extCLICheckIntervalHrs
-						s.extCLIRuntimes[drv] = &extCLIRuntimeEntry{
-							Config:        cfg,
-							CachedLatest:  strings.TrimSpace(saved.CachedLatestVersion),
-							LastCheckedAt: saved.LastCheckedAt,
-							Phase:         BinaryPhaseIdle,
-						}
-					}
+	var doc persistedExternalCLIsDoc
+	if s.readConfigJSON(externalCLIsConfigKey, &doc) {
+		normShared := normalizeCodexBinaryConfig(CodexBinaryConfig{
+			UpdatePolicy:       doc.UpdatePolicy,
+			CheckIntervalHours: doc.CheckIntervalHours,
+		})
+		s.extCLIUpdatePolicy = normShared.UpdatePolicy
+		s.extCLICheckIntervalHrs = normShared.CheckIntervalHours
+		for _, drv := range ExternalCLIDrivers {
+			if saved, ok := doc.Runtimes[drv]; ok {
+				cfg := normalizeCodexBinaryConfig(saved.Config)
+				if cfg.Mode == BinaryModeManaged {
+					cfg.Mode = BinaryModeAuto
 				}
-				loadedProbes = doc.ProbeCache
+				cfg.UpdatePolicy = s.extCLIUpdatePolicy
+				cfg.CheckIntervalHours = s.extCLICheckIntervalHrs
+				s.extCLIRuntimes[drv] = &extCLIRuntimeEntry{
+					Config:        cfg,
+					CachedLatest:  strings.TrimSpace(saved.CachedLatestVersion),
+					LastCheckedAt: saved.LastCheckedAt,
+					Phase:         BinaryPhaseIdle,
+				}
 			}
 		}
+		loadedProbes = doc.ProbeCache
 	}
 	s.extCLIMu.Unlock()
 
-	if len(loadedProbes) > 0 {
-		s.extCLIProbeMu.Lock()
-		for k, v := range loadedProbes {
-			if len(s.extCLIProbeCache) >= externalCLIMaxPersistedKeys {
-				break
-			}
-			s.extCLIProbeCache[k] = v
-		}
-		s.extCLIProbeMu.Unlock()
-	}
+	s.extCLIProbes.Import(loadedProbes)
 
 	s.extCLIMu.Lock()
 	s.rescheduleExternalCLIAutoCheckLocked(binaryAutoScheduleBoot)
@@ -234,25 +196,28 @@ func (s *Service) closeExternalCLIManager() {
 	}
 }
 
+func (s *Service) effectiveNPMRegistryURL() string {
+	if s.npmRegistryURL != "" {
+		return strings.TrimRight(s.npmRegistryURL, "/")
+	}
+	if env := strings.TrimSpace(os.Getenv("KONG_NPM_REGISTRY_URL")); env != "" {
+		return strings.TrimRight(env, "/")
+	}
+	return defaultNPMRegistryURL
+}
+
+func (s *Service) effectiveClaudeReleasesURL() string {
+	if s.claudeReleasesURL != "" {
+		return strings.TrimRight(s.claudeReleasesURL, "/")
+	}
+	if env := strings.TrimSpace(os.Getenv("KONG_CLAUDE_RELEASES_URL")); env != "" {
+		return strings.TrimRight(env, "/")
+	}
+	return defaultClaudeReleasesURL
+}
+
 func (s *Service) saveExternalCLIConfigLocked() error {
-	path := s.externalCLIConfigFilePath()
-	if path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-
-	s.extCLIProbeMu.Lock()
-	var probes map[string]persistedAgyProbe
-	if len(s.extCLIProbeCache) > 0 {
-		probes = make(map[string]persistedAgyProbe, len(s.extCLIProbeCache))
-		for k, v := range s.extCLIProbeCache {
-			probes[k] = v
-		}
-	}
-	s.extCLIProbeMu.Unlock()
-
+	probes := s.extCLIProbes.Export()
 	runtimes := make(map[string]persistedExtCLIRuntime, len(s.extCLIRuntimes))
 	for drv, rt := range s.extCLIRuntimes {
 		runtimes[drv] = persistedExtCLIRuntime{
@@ -267,28 +232,7 @@ func (s *Service) saveExternalCLIConfigLocked() error {
 		Runtimes:           runtimes,
 		ProbeCache:         probes,
 	}
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".ext-clis-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, path)
+	return s.writeConfigJSON(externalCLIsConfigKey, doc)
 }
 
 func (s *Service) customExternalFeedOverrideLocked() string {
@@ -1663,10 +1607,7 @@ func (s *Service) probeExternalCLIVersionCached(ctx context.Context, execPath, r
 		return Semver{}, false
 	}
 
-	s.extCLIProbeMu.Lock()
-	cached, hit := s.extCLIProbeCache[fpKey]
-	s.extCLIProbeMu.Unlock()
-	if hit {
+	if cached, hit := s.extCLIProbes.Get(fpKey); hit {
 		sv := ParseCodexServerVersion("", cached.VersionRaw)
 		if sv.Known {
 			return sv, true
@@ -1702,22 +1643,15 @@ func (s *Service) probeExternalCLIVersionCached(ctx context.Context, execPath, r
 		return Semver{}, false
 	}
 
-	s.extCLIProbeMu.Lock()
-	if len(s.extCLIProbeCache) >= externalCLIMaxPersistedKeys {
-		clear(s.extCLIProbeCache)
-	}
-	s.extCLIProbeCache[fpKey] = persistedAgyProbe{
+	s.extCLIProbes.Put(fpKey, persistedAgyProbe{
 		RealPath:   realPath,
 		VersionRaw: sv.Raw,
-	}
-	s.extCLIProbeMu.Unlock()
+	})
 	return sv, true
 }
 
 func (s *Service) invalidateAllExtCLIProbeCache() {
-	s.extCLIProbeMu.Lock()
-	clear(s.extCLIProbeCache)
-	s.extCLIProbeMu.Unlock()
+	s.extCLIProbes.Clear()
 }
 
 func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, baseEnv []string, mergedPath string) CodexBinaryState {

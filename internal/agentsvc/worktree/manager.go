@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongdb"
 )
 
 // AcquireProgress receives streaming lifecycle callbacks during worktree creation.
@@ -51,7 +52,6 @@ var (
 )
 
 const (
-	leasesFileName        = "leases.json"
 	defaultMaxConcurrency = 8
 )
 
@@ -62,15 +62,11 @@ type CommandRunner func(ctx context.Context, dir string, name string, args ...st
 // Options configures a worktree Manager rooted under StateDir/worktrees.
 type Options struct {
 	StateDir       string
+	DB             *kongdb.DB
 	CacheTTL       time.Duration // Optional metadata cache TTL for SampleStatuses; 0 disables time-based caching while preserving single-flight coalescing.
 	MaxConcurrency int           // Max concurrent status probes inside a single SampleStatuses batch; defaults to 8.
 	RunCommand     CommandRunner // Optional command runner override for tests.
 	Now            func() time.Time
-}
-
-type persistedLeaseStore struct {
-	Version int                      `json:"version"`
-	Leases  []agentsvc.WorktreeLease `json:"leases"`
 }
 
 type cachedSample struct {
@@ -88,9 +84,9 @@ type inflightSample struct {
 // <StateDir>/worktrees (or a user-configured worktrees directory), with single-batch git
 // metadata sampling, relative ../<dir> go.mod replace symlink management, and safe orphan reclamation.
 type Manager struct {
+	db             *kongdb.DB
 	stateDir       string
 	rootDir        string
-	storePath      string
 	settings       *SettingsStore
 	checkoutCache  *CheckoutCache
 	cacheTTL       time.Duration
@@ -108,7 +104,7 @@ type Manager struct {
 }
 
 // NewManager constructs a WorktreeManager rooted at <opts.StateDir>/worktrees and loads
-// any persisted lease metadata and worktree settings from disk.
+// any persisted lease metadata and worktree settings from <opts.StateDir>/kong.db.
 func NewManager(opts Options) (*Manager, error) {
 	stateDir := strings.TrimSpace(opts.StateDir)
 	if stateDir == "" {
@@ -136,11 +132,22 @@ func NewManager(opts Options) (*Manager, error) {
 		nowFn = time.Now
 	}
 
+	var db *kongdb.DB
+	if opts.DB != nil {
+		db = opts.DB.Clone()
+	} else {
+		opened, oErr := kongdb.OpenStateDir(absState)
+		if oErr != nil {
+			return nil, oErr
+		}
+		db = opened
+	}
+
 	cacheDir := filepath.Join(absState, "worktree-checkout-cache")
 	m := &Manager{
+		db:             db,
 		stateDir:       absState,
 		rootDir:        rootDir,
-		storePath:      filepath.Join(rootDir, leasesFileName),
 		checkoutCache:  NewCheckoutCache(cacheDir, runner),
 		cacheTTL:       opts.CacheTTL,
 		maxConcurrency: maxConc,
@@ -156,13 +163,38 @@ func NewManager(opts Options) (*Manager, error) {
 		}
 	})
 	if err != nil {
+		_ = db.Close()
 		return nil, err
 	}
 	m.settings = settingsStore
 	if err := m.loadStore(); err != nil {
+		_ = db.Close()
 		return nil, err
 	}
 	return m, nil
+}
+
+// Close releases the manager's SQLite references (both manager and settings store).
+func (m *Manager) Close() error {
+	if m == nil {
+		return nil
+	}
+	var firstErr error
+	if m.settings != nil {
+		if err := m.settings.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	m.mu.Lock()
+	db := m.db
+	m.db = nil
+	m.mu.Unlock()
+	if db != nil {
+		if err := db.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // CheckoutCache returns the optional APFS CoW checkout cache attached to m (nil on non-darwin).
@@ -258,18 +290,18 @@ func defaultRunCommand(ctx context.Context, dir string, name string, args ...str
 }
 
 func (m *Manager) loadStore() error {
-	raw, err := os.ReadFile(m.storePath)
+	if m.db == nil {
+		return nil
+	}
+	rows, err := m.db.ListWorktreeLeases()
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
 		return err
 	}
-	var doc persistedLeaseStore
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return fmt.Errorf("parse worktree lease store %s: %w", m.storePath, err)
-	}
-	for _, lease := range doc.Leases {
+	for _, r := range rows {
+		var lease agentsvc.WorktreeLease
+		if err := json.Unmarshal([]byte(r.DataJSON), &lease); err != nil {
+			return fmt.Errorf("parse worktree lease %s: %w", r.ID, err)
+		}
 		if strings.TrimSpace(lease.ID) != "" {
 			m.leases[lease.ID] = lease
 		}
@@ -278,6 +310,9 @@ func (m *Manager) loadStore() error {
 }
 
 func (m *Manager) saveStoreLocked() error {
+	if m.db == nil {
+		return nil
+	}
 	leases := make([]agentsvc.WorktreeLease, 0, len(m.leases))
 	for _, lease := range m.leases {
 		leases = append(leases, lease)
@@ -288,35 +323,26 @@ func (m *Manager) saveStoreLocked() error {
 		}
 		return leases[i].ID < leases[j].ID
 	})
-	doc := persistedLeaseStore{
-		Version: 1,
-		Leases:  leases,
+	nowMs := m.nowFn().UnixMilli()
+	rows := make([]kongdb.WorktreeLeaseRow, 0, len(leases))
+	for _, lease := range leases {
+		raw, err := json.Marshal(lease)
+		if err != nil {
+			return err
+		}
+		upd := lease.CreatedAt
+		if upd <= 0 {
+			upd = nowMs
+		}
+		rows = append(rows, kongdb.WorktreeLeaseRow{
+			ID:          lease.ID,
+			ProjectID:   lease.ProjectID,
+			SessionID:   lease.SessionID,
+			DataJSON:    string(raw),
+			UpdatedAtMs: upd,
+		})
 	}
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(m.storePath), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(m.storePath), ".leases-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, m.storePath)
+	return m.db.ReplaceWorktreeLeases(rows)
 }
 
 // resolveDefaultBaseRef mimics T3 Code's automatic default-branch selection:

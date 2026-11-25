@@ -33,8 +33,8 @@ var (
 )
 
 // ShouldTranslateInput reports whether a user composer draft should be translated
-// before sending (zh->en). Commands starting with `/` or `!`, empty text, and
-// inputs without Han characters pass through unchanged.
+// before sending (zh->en). Commands and text without Han characters in the
+// unprotected prose pass through unchanged.
 func ShouldTranslateInput(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
@@ -43,7 +43,17 @@ func ShouldTranslateInput(text string) bool {
 	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "!") {
 		return false
 	}
-	return HasHan(trimmed)
+	if !HasHan(trimmed) {
+		return false
+	}
+	cursor := 0
+	for _, span := range mergeSpans(collectProtectedSpans(trimmed, true)) {
+		if HasHan(trimmed[cursor:span.start]) {
+			return true
+		}
+		cursor = span.end
+	}
+	return HasHan(trimmed[cursor:])
 }
 
 // ShouldTranslateReply reports whether a completed assistant/commentary reply

@@ -112,6 +112,35 @@ func TestShouldTranslateInputAndReply(t *testing.T) {
 	if ShouldTranslateInput("Fix the bug in main.go please") {
 		t.Fatal("pure English input should not trigger zh->en translation")
 	}
+	if ShouldTranslateInput("Explain the log message “文件不存在” in `main.go`.") || ShouldTranslateInput("Inspect `print(\"检查\")`") {
+		t.Fatal("Chinese inside a quotation or code must not mark an English request as translated")
+	}
+	citationEnglish := "1. [assistant-quote-1] Fix this\n\n<assistant_citations>\n[{\"id\":\"assistant-quote-1\",\"citation\":{\"text\":\"这是之前回复里的中文引用\"}}]\n</assistant_citations>"
+	if ShouldTranslateInput(citationEnglish) {
+		t.Fatal("Chinese inside <assistant_citations> payload must not force translating an English prompt")
+	}
+	citationChinese := "1. [assistant-quote-1] 帮我修一下\n\n<assistant_citations>\n[{\"id\":\"assistant-quote-1\",\"citation\":{\"text\":\"这是之前回复里的中文引用\"}}]\n</assistant_citations>"
+	if !ShouldTranslateInput(citationChinese) {
+		t.Fatal("Chinese prose outside <assistant_citations> must still trigger translation")
+	}
+	maskedCit := MaskProtected(citationChinese)
+	if strings.Contains(maskedCit.Text, "assistant-quote-1") || strings.Contains(maskedCit.Text, "<assistant_citations>") {
+		t.Fatalf("expected assistant citation ref and block masked, got %q", maskedCit.Text)
+	}
+	if restoredCit, err := maskedCit.Restore(strings.Replace(maskedCit.Text, "帮我修一下", "Please fix it", 1)); err != nil || !strings.Contains(restoredCit, "[assistant-quote-1] Please fix it") || !strings.Contains(restoredCit, "这是之前回复里的中文引用") {
+		t.Fatalf("expected citation block restored verbatim, got %q err=%v", restoredCit, err)
+	}
+	inlineQuoteAndSessionRef := "[Assistant quote](kong-citation://v1/local/sess-1/msg-1?text=%E4%B8%AD%E6%96%87&start=0&end=2&prefix=&suffix=) <session_reference>{\"session_id\":\"sess-1\",\"title\":\"中文会话标题\"}</session_reference> Fix this handler"
+	if ShouldTranslateInput(inlineQuoteAndSessionRef) {
+		t.Fatal("Chinese inside kong-citation link or <session_reference> must not force translating an English prompt")
+	}
+	maskedInline := MaskProtected(inlineQuoteAndSessionRef)
+	if strings.Contains(maskedInline.Text, "[Assistant quote]") || strings.Contains(maskedInline.Text, "kong-citation://") || strings.Contains(maskedInline.Text, "<session_reference>") {
+		t.Fatalf("expected [Assistant quote](kong-citation://...) and <session_reference> to be masked, got %q", maskedInline.Text)
+	}
+	if restoredInline, err := maskedInline.Restore(maskedInline.Text); err != nil || restoredInline != inlineQuoteAndSessionRef {
+		t.Fatalf("expected inline quote and session_reference restored verbatim, got %q err=%v", restoredInline, err)
+	}
 	if !ShouldTranslateInput("帮我修复 main.go 里的空指针问题") {
 		t.Fatal("Chinese prompt must trigger translation")
 	}

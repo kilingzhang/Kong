@@ -1,14 +1,13 @@
 package agentsvc
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/kongdb"
 )
 
 // ClaudeCLICompatibilityTier classifies an installed Claude CLI version against T3 Code's manifest policy.
@@ -41,18 +40,19 @@ var (
 // BundledClaudeModelManifestUpdatedAt is the baseline timestamp of Kong's bundled Claude model manifest.
 const BundledClaudeModelManifestUpdatedAt = "2026-11-23T00:00:00Z"
 
-// LoadClaudeModelManifestFromDisk loads `<stateDir>/model-manifest.json` if newer than the bundled baseline
-// (matching T3 Code's updatedAt monotonicity guard).
+// LoadClaudeModelManifestFromDisk loads the optional `claude_model_manifest` overlay from `<stateDir>/kong.db`
+// if newer than the bundled baseline (matching T3 Code's updatedAt monotonicity guard).
 func LoadClaudeModelManifestFromDisk(stateDir string) {
 	if strings.TrimSpace(stateDir) == "" {
 		return
 	}
-	raw, err := os.ReadFile(filepath.Join(stateDir, "model-manifest.json"))
-	if err != nil {
+	db, exists, err := kongdb.OpenExistingStateDir(stateDir)
+	if err != nil || !exists {
 		return
 	}
+	defer func() { _ = db.Close() }()
 	var overlay ClaudeModelManifestOverlay
-	if json.Unmarshal(raw, &overlay) != nil || len(overlay.Models) == 0 {
+	if _, ok, err := db.GetConfigJSON("claude_model_manifest", &overlay); err != nil || !ok || len(overlay.Models) == 0 {
 		return
 	}
 	if !isManifestNewer(overlay.UpdatedAt, BundledClaudeModelManifestUpdatedAt) {

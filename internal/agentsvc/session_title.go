@@ -189,16 +189,17 @@ func (s *Service) regenerateSessionTitle(ctx context.Context, sessionID string, 
 	if sess.EffectiveEngine() == EngineClaude {
 		nextTitle, genErr := s.GenerateClaudeSessionTitle(ctx, sess, origin == titleSampleManual)
 		if genErr != nil || nextTitle == "" {
-			hist := s.loadClaudeSessionData(sess.ID)
-			for _, t := range hist.Turns {
-				for _, it := range t.Items {
-					if it.Kind == "user" && strings.TrimSpace(it.Text) != "" {
-						nextTitle = deriveSessionTitle(StripConversationContext(it.Text, sess))
+			if turns, _, handled := s.loadLocalPersistedTurns(sess); handled {
+				for _, t := range turns {
+					for _, it := range t.Items {
+						if it.Kind == "user" && strings.TrimSpace(it.Text) != "" {
+							nextTitle = deriveSessionTitle(StripConversationContext(it.Text, sess))
+							break
+						}
+					}
+					if nextTitle != "" {
 						break
 					}
-				}
-				if nextTitle != "" {
-					break
 				}
 			}
 		}
@@ -218,9 +219,8 @@ func (s *Service) regenerateSessionTitle(ctx context.Context, sessionID string, 
 		}
 		return sess, s.Index(), nil
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
-		hist := s.loadAntigravitySessionData(sess.ID)
-		for _, t := range hist.Turns {
+	if turns, _, handled := s.loadLocalPersistedTurns(sess); handled {
+		for _, t := range turns {
 			for _, it := range t.Items {
 				if it.Kind == "user" && strings.TrimSpace(it.Text) != "" {
 					nextTitle := deriveSessionTitle(StripConversationContext(it.Text, sess))

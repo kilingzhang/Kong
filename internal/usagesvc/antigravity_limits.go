@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/kongdb"
 )
 
 const (
@@ -346,16 +348,17 @@ func readAntigravityLocalAuthConfig(stateDir string) antigravityLocalAuthConfig 
 	if strings.TrimSpace(stateDir) == "" {
 		return antigravityLocalAuthConfig{}
 	}
-	raw, err := os.ReadFile(filepath.Join(filepath.Clean(stateDir), "antigravity_auth_config.json"))
-	if err != nil {
+	db, exists, err := kongdb.OpenExistingStateDir(stateDir)
+	if err != nil || !exists {
 		return antigravityLocalAuthConfig{}
 	}
+	defer func() { _ = db.Close() }()
 	var doc struct {
 		Method            string `json:"method"`
 		SignedIn          bool   `json:"signed_in"`
 		ExplicitLoggedOut bool   `json:"explicit_logged_out"`
 	}
-	if json.Unmarshal(raw, &doc) != nil {
+	if _, ok, err := db.GetConfigJSON("antigravity_auth_config", &doc); err != nil || !ok {
 		return antigravityLocalAuthConfig{}
 	}
 	return antigravityLocalAuthConfig{

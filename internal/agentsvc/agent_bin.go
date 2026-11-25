@@ -9,7 +9,6 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,10 +24,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/binmgr"
 )
 
 const (
-	codexBinaryConfigFile       = "codex_binary_config.json"
 	codexManagedActiveFile      = "active.json"
 	codexManagedCompleteFile    = ".install-complete.json"
 	codexPackageManifestFile    = "codex-package.json"
@@ -214,12 +214,12 @@ func normalizeCodexBinaryConfig(cfg CodexBinaryConfig) CodexBinaryConfig {
 	return cfg
 }
 
-type binaryAutoScheduleMode uint8
+type binaryAutoScheduleMode = binmgr.ScheduleMode
 
 const (
-	binaryAutoScheduleBoot binaryAutoScheduleMode = iota
-	binaryAutoScheduleConfigChange
-	binaryAutoScheduleNextInterval
+	binaryAutoScheduleBoot         = binmgr.ScheduleBoot
+	binaryAutoScheduleConfigChange = binmgr.ScheduleConfigChange
+	binaryAutoScheduleNextInterval = binmgr.ScheduleNextInterval
 )
 
 func binaryCheckInterval(cfg CodexBinaryConfig) time.Duration {
@@ -239,16 +239,7 @@ func (s *Service) effectiveBinaryCheckInterval(cfg CodexBinaryConfig) time.Durat
 }
 
 func shouldRunBackgroundBinaryChecks(cfg CodexBinaryConfig, customFeedURL string) bool {
-	if cfg.UpdatePolicy == BinaryUpdatePolicyManual {
-		return false
-	}
-	if os.Getenv("KONG_DISABLE_AUTO_UPDATE_CHECK") == "1" {
-		return false
-	}
-	if os.Getenv("CI") == "true" && strings.TrimSpace(customFeedURL) == "" && os.Getenv("KONG_FORCE_AUTO_UPDATE_CHECK") != "1" {
-		return false
-	}
-	return true
+	return binmgr.ShouldRunBackgroundChecks(cfg.UpdatePolicy, BinaryUpdatePolicyManual, customFeedURL)
 }
 
 func computeBinaryAutoDelay(
@@ -258,31 +249,7 @@ func computeBinaryAutoDelay(
 	defaultBootDelay time.Duration,
 	overrideBootDelay time.Duration,
 ) time.Duration {
-	bootDelay := defaultBootDelay
-	if overrideBootDelay > 0 {
-		bootDelay = overrideBootDelay
-	}
-	switch mode {
-	case binaryAutoScheduleNextInterval:
-		return interval
-	case binaryAutoScheduleConfigChange:
-		if lastCheckedAt > 0 {
-			if elapsed := time.Since(time.UnixMilli(lastCheckedAt)); elapsed >= 0 && elapsed < interval {
-				return interval - elapsed
-			}
-		}
-		if overrideBootDelay > 0 {
-			return overrideBootDelay
-		}
-		return 150 * time.Millisecond
-	default:
-		if lastCheckedAt > 0 {
-			if elapsed := time.Since(time.UnixMilli(lastCheckedAt)); elapsed >= 0 && elapsed < interval {
-				return max(bootDelay, interval-elapsed)
-			}
-		}
-		return bootDelay
-	}
+	return binmgr.ComputeAutoCheckDelay(mode, lastCheckedAt, interval, defaultBootDelay, overrideBootDelay)
 }
 
 func agentHostTarget() string {
@@ -327,26 +294,17 @@ func codexManagedRootDir(stateDir string) string {
 	return filepath.Join(filepath.Clean(clean), "tools", "codex")
 }
 
-func (s *Service) binaryConfigFilePath() string {
-	if strings.TrimSpace(s.stateDir) == "" {
-		return ""
-	}
-	return filepath.Join(filepath.Clean(s.stateDir), codexBinaryConfigFile)
-}
+const codexBinaryConfigKey = "codex_binary_config"
 
 func (s *Service) initBinaryManager() {
 	s.binMu.Lock()
 	s.binCfg = normalizeCodexBinaryConfig(CodexBinaryConfig{})
-	if path := s.binaryConfigFilePath(); path != "" {
-		if data, err := os.ReadFile(path); err == nil {
-			var doc persistedBinaryConfig
-			if json.Unmarshal(data, &doc) == nil {
-				s.binCfg = normalizeCodexBinaryConfig(doc.Config)
-				s.binCachedLatest = strings.TrimSpace(doc.CachedLatestVersion)
-				s.binCachedAsset = doc.CachedAsset
-				s.binLastCheckedAt = doc.LastCheckedAt
-			}
-		}
+	var doc persistedBinaryConfig
+	if s.readConfigJSON(codexBinaryConfigKey, &doc) {
+		s.binCfg = normalizeCodexBinaryConfig(doc.Config)
+		s.binCachedLatest = strings.TrimSpace(doc.CachedLatestVersion)
+		s.binCachedAsset = doc.CachedAsset
+		s.binLastCheckedAt = doc.LastCheckedAt
 	}
 	s.binMu.Unlock()
 
@@ -466,41 +424,13 @@ func cleanupStaleBinaryStaging(managedRoot string) {
 }
 
 func (s *Service) saveBinaryConfigLocked() error {
-	path := s.binaryConfigFilePath()
-	if path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
 	doc := persistedBinaryConfig{
 		Config:              s.binCfg,
 		CachedLatestVersion: s.binCachedLatest,
 		CachedAsset:         s.binCachedAsset,
 		LastCheckedAt:       s.binLastCheckedAt,
 	}
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".codex-bin-cfg-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, path)
+	return s.writeConfigJSON(codexBinaryConfigKey, doc)
 }
 
 func isBinaryPhaseActive(phase string) bool {
@@ -703,6 +633,10 @@ func (s *Service) CheckCodexBinaryUpdates(ctx context.Context) (CodexBinaryState
 // StartCodexBinaryInstall starts an asynchronous download, verification, and atomic activation
 // of the Kong-managed Codex CLI runtime under <stateDir>/tools/codex.
 func (s *Service) StartCodexBinaryInstall(ctx context.Context, opts CodexInstallOptions) (CodexBinaryState, error) {
+	return s.startCodexBinaryInstall(ctx, opts, true, "")
+}
+
+func (s *Service) startCodexBinaryInstall(ctx context.Context, opts CodexInstallOptions, allowLocalReuse bool, minVersion string) (CodexBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -723,7 +657,7 @@ func (s *Service) StartCodexBinaryInstall(ctx context.Context, opts CodexInstall
 	}
 
 	cfg := s.binCfg
-	if !opts.Reinstall && strings.TrimSpace(opts.Version) == "" && cfg.Mode == BinaryModeAuto {
+	if allowLocalReuse && !opts.Reinstall && strings.TrimSpace(opts.Version) == "" && cfg.Mode == BinaryModeAuto {
 		baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
 		managedCand := s.resolveManagedCandidate(ctx, baseEnv, false)
 		localCand := s.resolveLocalCandidate(ctx, mergedPath, baseEnv, false)
@@ -769,14 +703,14 @@ func (s *Service) StartCodexBinaryInstall(ctx context.Context, opts CodexInstall
 
 	s.maybeBroadcastBinaryState(st)
 
-	go s.runManagedInstallWorker(opCtx, opID, cfg.Channel, opts, preAsset, managedRoot)
+	go s.runManagedInstallWorker(opCtx, opID, cfg.Channel, opts, preAsset, managedRoot, minVersion)
 	return st, nil
 }
 
 // StartCodexBinaryUpdate updates the active Codex CLI runtime:
-//   - If the active binary is Kong-managed (or mode is auto/managed with managed installed or nothing installed),
-//     downloads and atomically switches to the latest managed release.
-//   - If a package manager (Homebrew, npm, pnpm, bun, yarn, volta, mise) owns the active binary and an
+//   - If the active binary is Kong-managed (or mode is auto/managed with managed installed or nothing installed,
+//     or a standalone System PATH binary in auto mode), downloads and atomically switches to the latest managed release.
+//   - If a package manager (Homebrew, npm, pnpm, bun, yarn, volta, mise, vite-plus) owns the active binary and an
 //     update command was detected, executes that upgrade command and streams progress.
 func (s *Service) StartCodexBinaryUpdate(ctx context.Context) (CodexBinaryState, error) {
 	if ctx == nil {
@@ -796,17 +730,29 @@ func (s *Service) StartCodexBinaryUpdate(ctx context.Context) (CodexBinaryState,
 	customCand := s.customCandidate(ctx, cfg.CustomBinaryPath, baseEnv, false)
 	active := pickActiveCandidate(cfg, managedCand, localCand, customCand)
 
-	// Managed runtime update path
+	// Managed runtime update path (also supersedes outdated standalone System PATH installs in auto mode).
 	if active.Source == BinarySourceManaged || (!active.Valid && cfg.Mode != BinaryModeCustom) || (active.Source == BinarySourceSystem && cfg.Mode == BinaryModeAuto) {
-		if s.binCachedAsset != nil && active.VersionRaw != "" && compareSemverStrings(active.VersionRaw, s.binCachedAsset.Version) >= 0 {
+		if s.binCachedAsset != nil && ((active.VersionRaw != "" && compareSemverStrings(active.VersionRaw, s.binCachedAsset.Version) >= 0) ||
+			(s.binCachedLatest != "" && compareSemverStrings(s.binCachedAsset.Version, s.binCachedLatest) < 0)) {
 			s.binCachedAsset = nil
 		}
 		s.binMu.Unlock()
-		return s.StartCodexBinaryInstall(ctx, CodexInstallOptions{Reinstall: false})
+		return s.startCodexBinaryInstall(ctx, CodexInstallOptions{Reinstall: false}, false, active.VersionRaw)
 	}
 
-	// Package-manager upgrade path (homebrew, npm, pnpm, bun, yarn, volta, mise)
+	// Package-manager upgrade path (homebrew, npm, pnpm, bun, yarn, volta, mise, vite-plus)
 	if active.UpdateBin != "" && len(active.UpdateArgs) > 0 {
+		updateArgs := append([]string(nil), active.UpdateArgs...)
+		updateCmd := active.UpdateCommand
+		// Work around pnpm 11 `minimumReleaseAge` silently no-oping `@latest` by pinning the exact version when known.
+		if active.Source == BinarySourcePnpm && s.binCachedLatest != "" && len(updateArgs) > 0 {
+			last := updateArgs[len(updateArgs)-1]
+			if strings.HasSuffix(last, "@latest") {
+				pinned := strings.TrimSuffix(last, "@latest") + "@" + s.binCachedLatest
+				updateArgs[len(updateArgs)-1] = pinned
+				updateCmd = strings.Replace(updateCmd, last, pinned, 1)
+			}
+		}
 		opID := newBinaryOpID()
 		opCtx, opCancel := context.WithTimeout(context.Background(), codexUpdateCmdTimeout)
 		s.binOpCancel = opCancel
@@ -815,14 +761,14 @@ func (s *Service) StartCodexBinaryUpdate(ctx context.Context) (CodexBinaryState,
 		s.binDownloaded = 0
 		s.binTotalBytes = 0
 		s.binTargetVersion = s.binCachedLatest
-		s.binProgressLine = active.UpdateCommand
+		s.binProgressLine = updateCmd
 		s.binErrorKind = ""
 		s.binErrorDetail = ""
 		st := s.buildBinaryStateLocked(ctx)
 		s.binMu.Unlock()
 
 		s.maybeBroadcastBinaryState(st)
-		go s.runPackageUpdateWorker(opCtx, opID, active.UpdateBin, active.UpdateArgs, active.UpdateCommand, baseEnv)
+		go s.runPackageUpdateWorker(opCtx, opID, active.UpdateBin, updateArgs, updateCmd, baseEnv)
 		return st, nil
 	}
 
@@ -830,7 +776,7 @@ func (s *Service) StartCodexBinaryUpdate(ctx context.Context) (CodexBinaryState,
 	if cfg.Mode == BinaryModeCustom {
 		return s.buildBinaryState(ctx), newBinaryOpError("custom_not_updatable", "Custom Codex executable cannot be updated automatically.", nil)
 	}
-	return s.StartCodexBinaryInstall(ctx, CodexInstallOptions{Reinstall: false})
+	return s.startCodexBinaryInstall(ctx, CodexInstallOptions{Reinstall: false}, false, active.VersionRaw)
 }
 
 // CancelCodexBinaryInstall cancels an in-flight download/install/update operation
@@ -963,6 +909,7 @@ func (s *Service) runManagedInstallWorker(
 	opts CodexInstallOptions,
 	preAsset *CodexReleaseAsset,
 	managedRoot string,
+	minVersion string,
 ) {
 	defer func() {
 		s.binMu.Lock()
@@ -1012,6 +959,10 @@ func (s *Service) runManagedInstallWorker(
 
 	if err := validateVersionString(asset.Version); err != nil {
 		failOrCancel(newBinaryOpError("verify_failed", fmt.Sprintf("Invalid release version %q.", asset.Version), err))
+		return
+	}
+	if minVersion != "" && compareSemverStrings(asset.Version, minVersion) < 0 {
+		failOrCancel(newBinaryOpError("check_failed", fmt.Sprintf("Could not fetch a Codex release newer than v%s (got v%s).", minVersion, asset.Version), nil))
 		return
 	}
 
@@ -1099,30 +1050,9 @@ func (s *Service) runManagedInstallWorker(
 	}
 
 	// Atomically move verified runtimeDir into destDir, backing up any existing copy of the same version.
-	var backupDir string
-	if _, statErr := os.Stat(destDir); statErr == nil {
-		tmpBackup, bErr := os.MkdirTemp(managedRoot, ".backup-*")
-		if bErr != nil {
-			failOrCancel(bErr)
-			return
-		}
-		_ = os.RemoveAll(tmpBackup)
-		if rErr := os.Rename(destDir, tmpBackup); rErr != nil {
-			failOrCancel(newBinaryOpError("install_failed", fmt.Sprintf("Replace existing version %s: %v", asset.Version, rErr), rErr))
-			return
-		}
-		backupDir = tmpBackup
-	}
-
-	if err := os.Rename(runtimeDir, destDir); err != nil {
-		if backupDir != "" {
-			_ = os.Rename(backupDir, destDir)
-		}
+	if err := binmgr.AtomicReplaceDir(managedRoot, runtimeDir, destDir); err != nil {
 		failOrCancel(newBinaryOpError("install_failed", fmt.Sprintf("Promote version %s: %v", asset.Version, err), err))
 		return
-	}
-	if backupDir != "" {
-		_ = os.RemoveAll(backupDir)
 	}
 
 	if err := atomicWriteActiveVersion(managedRoot, asset.Version); err != nil {
@@ -1327,101 +1257,42 @@ func (s *Service) setBinaryPhase(opID, phase, progressLine string) {
 }
 
 func (s *Service) downloadAndVerifyAsset(ctx context.Context, opID string, asset *CodexReleaseAsset, archivePath string) error {
-	if strings.TrimSpace(asset.URL) == "" {
-		return newBinaryOpError("download_failed", "Missing download URL for Codex package.", nil)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
-	if err != nil {
-		return newBinaryOpError("download_failed", fmt.Sprintf("Invalid download URL: %v", err), err)
-	}
-	req.Header.Set("User-Agent", "kong/"+s.version)
-
-	resp, err := s.httpClientOrDefault().Do(req)
-	if err != nil {
-		return newBinaryOpError("download_failed", fmt.Sprintf("Codex download failed: %v", err), err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return newBinaryOpError("download_failed", fmt.Sprintf("Download server returned HTTP %d.", resp.StatusCode), nil)
-	}
-
-	totalBytes := asset.ArchiveBytes
-	if totalBytes <= 0 && resp.ContentLength > 0 {
-		totalBytes = resp.ContentLength
-	}
-	if totalBytes > 0 {
-		s.binMu.Lock()
-		if s.binOperationID == opID {
-			s.binTotalBytes = totalBytes
-		}
-		s.binMu.Unlock()
-	}
-
-	outFile, err := os.OpenFile(archivePath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
-	if err != nil {
-		return newBinaryOpError("download_failed", fmt.Sprintf("Create archive file: %v", err), err)
-	}
-	defer outFile.Close()
-
-	hasher := sha256.New()
-	buf := make([]byte, 64*1024)
-	var downloaded int64
-	lastEmit := time.Time{}
-
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			chunk := buf[:n]
-			downloaded += int64(n)
-			if asset.ArchiveBytes > 0 && downloaded > asset.ArchiveBytes {
-				return newBinaryOpError("checksum_mismatch", "The downloaded Codex archive exceeded the expected release size.", nil)
+	err := binmgr.DownloadAndVerify(ctx, binmgr.DownloadSpec{
+		Label:            "Codex",
+		URL:              asset.URL,
+		UserAgent:        "kong/" + s.version,
+		DestPath:         archivePath,
+		HTTPClient:       s.httpClientOrDefault(),
+		ExpectedBytes:    asset.ArchiveBytes,
+		SHA256:           asset.SHA256,
+		ProgressThrottle: agentProgressThrottle,
+		OnTotalResolved: func(totalBytes int64) {
+			s.binMu.Lock()
+			if s.binOperationID == opID {
+				s.binTotalBytes = totalBytes
 			}
-			if _, wErr := outFile.Write(chunk); wErr != nil {
-				return newBinaryOpError("download_failed", fmt.Sprintf("Write archive file: %v", wErr), wErr)
-			}
-			_, _ = hasher.Write(chunk)
-
-			if time.Since(lastEmit) >= agentProgressThrottle || (totalBytes > 0 && downloaded >= totalBytes) {
-				lastEmit = time.Now()
-				s.binMu.Lock()
-				if s.binOperationID == opID {
-					s.binDownloaded = downloaded
-					if totalBytes > 0 {
-						s.binTotalBytes = totalBytes
-					}
-					st := s.buildBinaryStateLocked(context.Background())
-					s.binMu.Unlock()
-					s.maybeBroadcastBinaryState(st)
-				} else {
-					s.binMu.Unlock()
+			s.binMu.Unlock()
+		},
+		OnProgress: func(downloaded, totalBytes int64) {
+			s.binMu.Lock()
+			if s.binOperationID == opID {
+				s.binDownloaded = downloaded
+				if totalBytes > 0 {
+					s.binTotalBytes = totalBytes
 				}
+				st := s.buildBinaryStateLocked(context.Background())
+				s.binMu.Unlock()
+				s.maybeBroadcastBinaryState(st)
+			} else {
+				s.binMu.Unlock()
 			}
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			return newBinaryOpError("download_failed", fmt.Sprintf("Interrupted reading Codex archive: %v", readErr), readErr)
-		}
+		},
+	})
+	var bErr *binmgr.OpError
+	if errors.As(err, &bErr) {
+		return newBinaryOpError(bErr.Kind, bErr.Detail, bErr.Cause)
 	}
-
-	if err := outFile.Sync(); err != nil {
-		return newBinaryOpError("download_failed", fmt.Sprintf("Flush archive file: %v", err), err)
-	}
-	if asset.ArchiveBytes > 0 && downloaded != asset.ArchiveBytes {
-		return newBinaryOpError("checksum_mismatch", fmt.Sprintf("Downloaded archive size %d bytes does not match expected %d bytes.", downloaded, asset.ArchiveBytes), nil)
-	}
-	if expectedHex := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(asset.SHA256), "sha256:")); expectedHex != "" {
-		actualHex := hex.EncodeToString(hasher.Sum(nil))
-		if actualHex != expectedHex {
-			return newBinaryOpError("checksum_mismatch", "The Codex download failed its SHA-256 verification. Nothing was installed.", nil)
-		}
-	}
-	return nil
+	return err
 }
 
 func extractCodexArchive(ctx context.Context, archivePath, destDir string) error {
@@ -2204,45 +2075,46 @@ func detectBinaryOwnership(resolvedPath, realPath string, env []string, mergedPa
 	normReal := filepath.ToSlash(strings.ToLower(realPath))
 	slashReal := filepath.ToSlash(realPath)
 
-	// 1. npm global package (`<prefix>/lib/node_modules/@openai/codex/...`)
-	const npmPkgSeg = "/lib/node_modules/@openai/codex/"
-	if idx := strings.LastIndex(normReal, npmPkgSeg); idx >= 0 {
-		prefix := "/"
-		if idx > 0 {
-			prefix = slashReal[:idx]
-		}
-		if !strings.Contains(normReal[:idx], "/node_modules/") && (!strings.Contains(normReal[:idx], "/mise/installs/") || strings.Contains(normReal[:idx], "/mise/installs/node/")) {
-			npmBin := findCommandNearOrPath(filepath.Join(prefix, "bin", "npm"), "npm", mergedPath)
-			args := []string{"install", "-g", "--prefix", prefix, "@openai/codex@latest"}
-			return BinarySourceNpm, "npm install -g @openai/codex@latest", npmBin, args
+	// 1. mise (excluding npm global installs under mise's Node toolchain)
+	isMiseShim := strings.TrimSuffix(filepath.Base(normReal), ".exe") == "mise"
+	customMiseMatch := false
+	for _, envKey := range []string{"MISE_DATA_DIR", "MISE_INSTALLS_DIR"} {
+		if root := strings.TrimSpace(os.Getenv(envKey)); root != "" {
+			normRoot := strings.ToLower(strings.TrimRight(filepath.ToSlash(filepath.Clean(root)), "/")) + "/"
+			if strings.HasPrefix(normReal, normRoot) || strings.HasPrefix(normResolved, normRoot) {
+				customMiseMatch = true
+				break
+			}
 		}
 	}
-
-	// 2. Homebrew keg or cask (`<prefix>/(Cellar|Caskroom)/<name>/<version>/...`)
-	if matches := homebrewKegRegex.FindStringSubmatch(slashReal); len(matches) == 4 {
-		prefix, kind, pkgName := matches[1], strings.ToLower(matches[2]), matches[3]
-		brewBin := findCommandNearOrPath(filepath.Join(prefix, "bin", "brew"), "brew", mergedPath)
-		var args []string
-		if kind == "caskroom" {
-			args = []string{"upgrade", "--cask", pkgName}
-		} else {
-			args = []string{"upgrade", pkgName}
-		}
-		return BinarySourceHomebrew, "brew " + strings.Join(args, " "), brewBin, args
+	if isMiseShim || (customMiseMatch && !strings.Contains(normReal, "/mise/installs/node/")) ||
+		(strings.Contains(normReal, "/mise/installs/") && !strings.Contains(normReal, "/mise/installs/node/")) ||
+		strings.Contains(normResolved, "/mise/shims/") ||
+		strings.Contains(normResolved, "/mise/command-wrappers/") {
+		miseBin := findCommandNearOrPath("", "mise", mergedPath)
+		args := []string{"upgrade", "codex"}
+		return BinarySourceMise, "mise upgrade codex", miseBin, args
 	}
 
-	// 3. pnpm global
-	if strings.Contains(normResolved, "/pnpm/") || strings.Contains(normReal, "/pnpm/") {
-		pnpmBin := findCommandNearOrPath("", "pnpm", mergedPath)
-		args := []string{"add", "-g", "@openai/codex@latest"}
-		return BinarySourcePnpm, "pnpm add -g @openai/codex@latest", pnpmBin, args
+	// 2. Vite+ global
+	if strings.Contains(normResolved, "/.vite-plus/bin/") || strings.Contains(normResolved, "/.local/share/vite-plus/bin/") {
+		vpBin := findCommandNearOrPath("", "vp", mergedPath)
+		args := []string{"i", "-g", "@openai/codex"}
+		return BinarySourceVitePlus, "vp i -g @openai/codex", vpBin, args
 	}
 
-	// 4. bun global
+	// 3. bun global
 	if strings.Contains(normResolved, "/.bun/bin/") || strings.Contains(normReal, "/.bun/bin/") {
 		bunBin := findCommandNearOrPath("", "bun", mergedPath)
 		args := []string{"i", "-g", "@openai/codex@latest"}
 		return BinarySourceBun, "bun i -g @openai/codex@latest", bunBin, args
+	}
+
+	// 4. pnpm global
+	if strings.Contains(normResolved, "/pnpm/") || strings.Contains(normReal, "/pnpm/") {
+		pnpmBin := findCommandNearOrPath("", "pnpm", mergedPath)
+		args := []string{"add", "-g", "@openai/codex@latest"}
+		return BinarySourcePnpm, "pnpm add -g @openai/codex@latest", pnpmBin, args
 	}
 
 	// 5. yarn global
@@ -2259,11 +2131,24 @@ func detectBinaryOwnership(resolvedPath, realPath string, env []string, mergedPa
 		return BinarySourceVolta, "volta install @openai/codex@latest", voltaBin, args
 	}
 
-	// 7. mise
-	if strings.Contains(normResolved, "/mise/") || strings.Contains(normReal, "/mise/") {
-		miseBin := findCommandNearOrPath("", "mise", mergedPath)
-		args := []string{"upgrade", "codex"}
-		return BinarySourceMise, "mise upgrade codex", miseBin, args
+	// 7. npm global package (`<prefix>/lib/node_modules/@openai/codex/...` or `<prefix>/node_modules/@openai/codex/...`)
+	if prefix := detectExactNPMGlobalPrefix(realPath, "@openai/codex"); prefix != "" {
+		npmBin := findCommandNearOrPath(filepath.Join(prefix, "bin", "npm"), "npm", mergedPath)
+		args := []string{"install", "-g", "--prefix", prefix, "@openai/codex@latest"}
+		return BinarySourceNpm, "npm install -g @openai/codex@latest", npmBin, args
+	}
+
+	// 8. Homebrew keg or cask (`<prefix>/(Cellar|Caskroom)/<name>/<version>/...`)
+	if matches := homebrewKegRegex.FindStringSubmatch(slashReal); len(matches) == 4 {
+		prefix, kind, pkgName := matches[1], strings.ToLower(matches[2]), matches[3]
+		brewBin := findCommandNearOrPath(filepath.Join(prefix, "bin", "brew"), "brew", mergedPath)
+		var args []string
+		if kind == "caskroom" {
+			args = []string{"upgrade", "--cask", pkgName}
+		} else {
+			args = []string{"upgrade", pkgName}
+		}
+		return BinarySourceHomebrew, "brew " + strings.Join(args, " "), brewBin, args
 	}
 
 	_ = env

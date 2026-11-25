@@ -853,6 +853,13 @@ func (s *Service) deleteBranchBestEffort(repoRoot, branch string) {
 	_ = cmd.Run()
 }
 
+// SetWorktreeTurnDispatcher registers an optional turn starter hook used when
+// LaunchSessionWithWorkspace dispatches an initial turn synchronously or after
+// async worktree preparation.
+func (s *Service) SetWorktreeTurnDispatcher(fn func(ctx context.Context, sessionID, prompt string, opts TurnOptions) error) {
+	s.worktreeTurnDispatcher = fn
+}
+
 func (s *Service) dispatchWorktreeInitialTurn(ctx context.Context, sessionID, prompt string, opts TurnOptions) error {
 	if s.worktreeTurnDispatcher != nil {
 		return s.worktreeTurnDispatcher(ctx, sessionID, prompt, opts)

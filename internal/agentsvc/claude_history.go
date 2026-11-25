@@ -152,6 +152,118 @@ func cleanClaudeTranscriptUserText(raw string) string {
 	return out
 }
 
+// parseClaudeAttachedFilesPrompt reverses the "Attached files:" block that
+// Kong injects into the provider prompt. The provider history only stores the
+// flattened text, so restoring it verbatim would show raw paths instead of the
+// image gallery and file chips the user saw before restarting.
+func parseClaudeAttachedFilesPrompt(text string) (string, []MediaInput) {
+	lines := strings.Split(text, "\n")
+	for headerIdx := range lines {
+		if !strings.EqualFold(strings.TrimSpace(lines[headerIdx]), "Attached files:") {
+			continue
+		}
+		listEnd := headerIdx + 1
+		for listEnd < len(lines) {
+			line := strings.TrimSpace(lines[listEnd])
+			if strings.HasPrefix(line, "- ") || line == "-" {
+				listEnd++
+				continue
+			}
+			break
+		}
+		if listEnd == headerIdx+1 {
+			continue
+		}
+
+		media := make([]MediaInput, 0, listEnd-headerIdx-1)
+		seen := make(map[string]bool, listEnd-headerIdx-1)
+		for _, line := range lines[headerIdx+1 : listEnd] {
+			item, ok := parseClaudeAttachedFileRef(line)
+			if !ok || seen[item.Path] {
+				continue
+			}
+			seen[item.Path] = true
+			media = append(media, item)
+		}
+		if len(media) == 0 {
+			continue
+		}
+
+		removeStart, removeEnd := headerIdx, listEnd
+		hasFollowingContent := false
+		for i := listEnd; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) != "" {
+				hasFollowingContent = true
+				break
+			}
+		}
+		if hasFollowingContent {
+			if removeEnd < len(lines) && strings.TrimSpace(lines[removeEnd]) == "" {
+				removeEnd++
+			}
+		} else if removeStart > 0 && strings.TrimSpace(lines[removeStart-1]) == "" {
+			removeStart--
+		}
+		bodyLines := make([]string, 0, len(lines)-(removeEnd-removeStart))
+		bodyLines = append(bodyLines, lines[:removeStart]...)
+		bodyLines = append(bodyLines, lines[removeEnd:]...)
+		body := strings.TrimRight(strings.Join(bodyLines, "\n"), " \t\r\n")
+		return body, media
+	}
+	return text, nil
+}
+
+func parseClaudeAttachedFileRef(line string) (MediaInput, bool) {
+	ref := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "-"))
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.HasPrefix(ref, "[") && !strings.HasPrefix(strings.ToLower(ref), "[attached ") {
+		return MediaInput{}, false
+	}
+
+	kind := ""
+	for _, prefix := range []struct {
+		text string
+		kind string
+	}{
+		{"[attached image is saved at:", MediaKindLocalImage},
+		{"[attached pdf is saved at:", MediaKindFile},
+	} {
+		lower := strings.ToLower(ref)
+		if strings.HasPrefix(lower, prefix.text) && strings.HasSuffix(ref, "]") {
+			ref = strings.TrimSpace(ref[len(prefix.text) : len(ref)-1])
+			kind = prefix.kind
+			break
+		}
+	}
+	if kind == "" {
+		if idx := strings.LastIndex(ref, " (extracted text saved at: "); idx >= 0 && strings.HasSuffix(ref, ")") {
+			ref = strings.TrimSpace(ref[:idx])
+		}
+	}
+	if ref == "" || !filepath.IsAbs(ref) {
+		return MediaInput{}, false
+	}
+	if kind == "" {
+		kind = claudeAttachmentMediaKind(ref)
+	}
+	return MediaInput{
+		Kind: kind,
+		Path: ref,
+		Name: filepath.Base(ref),
+	}, true
+}
+
+func claudeAttachmentMediaKind(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".tif", ".tiff", ".bmp":
+		return MediaKindLocalImage
+	case ".wav", ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".flac", ".webm", ".opus":
+		return MediaKindLocalAudio
+	default:
+		return MediaKindFile
+	}
+}
+
 type transcriptUUIDEntry struct {
 	uuid string
 	kind string // "user" | "assistant" | "tool_result" | "rejected_tool" | "interrupted_user" | "interrupted_tool_use"
@@ -393,7 +505,8 @@ func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]HydrateTurn
 						curUUIDStack = append(curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_user"})
 						continue
 					}
-					if joined == "" && !hasMedia {
+					joined, media := parseClaudeAttachedFilesPrompt(joined)
+					if joined == "" && !hasMedia && len(media) == 0 {
 						continue
 					}
 					flushTurn()
@@ -410,6 +523,7 @@ func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]HydrateTurn
 							ID:          fmt.Sprintf("%s-user-%d", turnID, itemSeq),
 							Kind:        "user",
 							Text:        joined,
+							Media:       media,
 							StartedAtMs: tsMs,
 							Status:      "completed",
 						}},
@@ -432,7 +546,8 @@ func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]HydrateTurn
 						curUUIDStack = append(curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_user"})
 						continue
 					}
-					if txt == "" {
+					txt, media := parseClaudeAttachedFilesPrompt(txt)
+					if txt == "" && len(media) == 0 {
 						continue
 					}
 					flushTurn()
@@ -449,6 +564,7 @@ func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]HydrateTurn
 							ID:          fmt.Sprintf("%s-user-%d", turnID, itemSeq),
 							Kind:        "user",
 							Text:        txt,
+							Media:       media,
 							StartedAtMs: tsMs,
 							Status:      "completed",
 						}},
@@ -798,15 +914,15 @@ func inspectClaudeTranscriptHeader(filePath, fileSessionID string, modTimeMs int
 	defer f.Close()
 
 	var (
-		sessionID       string
-		cwd             string
-		customTitle     string
-		aiTitle         string
-		firstTitle      string
-		model           string
-		hasRealMsg      bool
-		hasNonBareUser  bool
-		hasRealAssist   bool
+		sessionID      string
+		cwd            string
+		customTitle    string
+		aiTitle        string
+		firstTitle     string
+		model          string
+		hasRealMsg     bool
+		hasNonBareUser bool
+		hasRealAssist  bool
 	)
 
 	r := bufio.NewReaderSize(f, 32*1024)

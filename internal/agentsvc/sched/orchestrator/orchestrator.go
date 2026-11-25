@@ -334,29 +334,41 @@ func (m *Module) Enable(s *agentsvc.Session, plannerSlot, executorSlot string) e
 		executor = agentsvc.ProfileSlotExecutor
 	}
 
-	nextState := &agentsvc.OrchestratorState{
-		Enabled:                 true,
-		Phase:                   PhasePlan,
-		PlannerSlot:             planner,
-		ExecutorSlot:            executor,
-		ActivePlan:              "",
-		InvocationsSinceHandoff: 0,
-		ConsecutiveCmdFailures:  0,
+	preserveLive := false
+	buildState := func(existing *agentsvc.OrchestratorState) *agentsvc.OrchestratorState {
+		if existing != nil && existing.Enabled && strings.TrimSpace(existing.Phase) != "" {
+			preserveLive = true
+			cp := existing.Clone()
+			cp.PlannerSlot = planner
+			cp.ExecutorSlot = executor
+			return cp
+		}
+		return &agentsvc.OrchestratorState{
+			Enabled:                 true,
+			Phase:                   PhasePlan,
+			PlannerSlot:             planner,
+			ExecutorSlot:            executor,
+			ActivePlan:              "",
+			InvocationsSinceHandoff: 0,
+			ConsecutiveCmdFailures:  0,
+		}
 	}
 
 	if m.host != nil {
 		updated, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
-			cur.Schedulers.Orchestrator = nextState.Clone()
+			cur.Schedulers.Orchestrator = buildState(cur.Schedulers.Orchestrator)
 		})
 		if err != nil {
 			return err
 		}
 		s.Schedulers.Orchestrator = updated.Schedulers.Orchestrator.Clone()
 	} else {
-		s.Schedulers.Orchestrator = nextState
+		s.Schedulers.Orchestrator = buildState(s.Schedulers.Orchestrator)
 	}
 
-	m.ResetSessionState(s.ID)
+	if !preserveLive {
+		m.ResetSessionState(s.ID)
+	}
 	m.mu.Lock()
 	_ = m.runtimeLocked(s.ID)
 	m.mu.Unlock()

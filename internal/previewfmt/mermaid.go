@@ -142,6 +142,10 @@ type MermaidPalette struct {
 
 type MermaidThemeKey = mermaidThemeKey
 
+type mermaidBitmapKey struct {
+	w, h int
+}
+
 type MermaidRendered struct {
 	SVG         *ui.SVG
 	RawSVG      string
@@ -149,6 +153,59 @@ type MermaidRendered struct {
 	Height      float32
 	DiagramType pele.DiagramType
 	ErrMsg      string
+
+	bitmapMu    sync.Mutex
+	bitmaps     map[mermaidBitmapKey]*ui.Bitmap
+	bitmapOrder []mermaidBitmapKey
+}
+
+const mermaidBitmapCachePerDiagram = 4
+
+// RasterizedBitmap returns a cached rasterized *ui.Bitmap of the Mermaid SVG at
+// exact pixel dimensions pw x ph. Caching a stable Bitmap avoids subpixel
+// scroll-snap ±1px cache misses and MyGo's 30-frame SVG picture eviction that
+// would otherwise re-rasterize the full SVG synchronously on the UI thread.
+func (r *MermaidRendered) RasterizedBitmap(pw, ph int) *ui.Bitmap {
+	if r == nil || r.SVG == nil || pw <= 0 || ph <= 0 {
+		return nil
+	}
+	if pw > 4096 {
+		pw = 4096
+	}
+	if ph > 4096 {
+		ph = 4096
+	}
+	key := mermaidBitmapKey{w: pw, h: ph}
+	r.bitmapMu.Lock()
+	if bm, ok := r.bitmaps[key]; ok {
+		r.bitmapMu.Unlock()
+		return bm
+	}
+	r.bitmapMu.Unlock()
+
+	rgba := r.SVG.Image(pw, ph, nil)
+	if rgba == nil {
+		return nil
+	}
+	bm := ui.NewBitmap(rgba)
+
+	r.bitmapMu.Lock()
+	if r.bitmaps == nil {
+		r.bitmaps = make(map[mermaidBitmapKey]*ui.Bitmap, mermaidBitmapCachePerDiagram)
+	}
+	if existing, ok := r.bitmaps[key]; ok {
+		r.bitmapMu.Unlock()
+		return existing
+	}
+	if len(r.bitmapOrder) >= mermaidBitmapCachePerDiagram {
+		evict := r.bitmapOrder[0]
+		r.bitmapOrder = r.bitmapOrder[1:]
+		delete(r.bitmaps, evict)
+	}
+	r.bitmaps[key] = bm
+	r.bitmapOrder = append(r.bitmapOrder, key)
+	r.bitmapMu.Unlock()
+	return bm
 }
 
 func MermaidDiagramBg(dark bool, p MermaidPalette) ui.Color {

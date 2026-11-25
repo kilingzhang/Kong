@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	antigravityAuthConfigFile  = "antigravity_auth_config.json"
-	antigravityModelsCacheFile = "antigravity_models_cache.json"
+	antigravityAuthConfigKey   = "antigravity_auth_config"
+	antigravityModelsCacheKey  = "antigravity_models_cache"
 	antigravityLoginTimeout    = 5 * time.Minute
 )
 
@@ -71,45 +71,23 @@ func (s *Service) antigravityACPDataDir() string {
 	return filepath.Join(root, "antigravity-acp")
 }
 
-func (s *Service) antigravityAuthConfigPath() string {
-	if strings.TrimSpace(s.stateDir) == "" {
-		return ""
-	}
-	return filepath.Join(filepath.Clean(s.stateDir), antigravityAuthConfigFile)
-}
-
-func (s *Service) antigravityModelsCachePath() string {
-	if strings.TrimSpace(s.stateDir) == "" {
-		return ""
-	}
-	return filepath.Join(filepath.Clean(s.stateDir), antigravityModelsCacheFile)
-}
-
 func (s *Service) initAntigravityRuntimeManager() {
 	s.agyRuntimeMu.Lock()
 	s.agyAuth = persistedAntigravityAuth{Method: AntigravityAuthOAuthPersonal}
 	s.agyAuthState = AntigravityAuthState{Phase: AntigravityAuthPhaseIdle}
-	if authPath := s.antigravityAuthConfigPath(); authPath != "" {
-		if raw, err := os.ReadFile(authPath); err == nil {
-			var loaded persistedAntigravityAuth
-			if json.Unmarshal(raw, &loaded) == nil {
-				loaded.Method = NormalizeAntigravityAuthMethod(loaded.Method)
-				s.agyAuth = loaded
-			}
-		}
+	var loaded persistedAntigravityAuth
+	if s.readConfigJSON(antigravityAuthConfigKey, &loaded) {
+		loaded.Method = NormalizeAntigravityAuthMethod(loaded.Method)
+		s.agyAuth = loaded
 	}
 	if acct := s.computeAntigravityAccountLocked(); acct.SignedIn {
-		if cachePath := s.antigravityModelsCachePath(); cachePath != "" {
-			if raw, err := os.ReadFile(cachePath); err == nil {
-				var cached persistedAntigravityModelsCache
-				if json.Unmarshal(raw, &cached) == nil {
-					if len(cached.Models) > 0 {
-						s.agyCachedModels = cached.Models
-					}
-					if len(cached.SlashCommands) > 0 {
-						s.agySlashCommands = cached.SlashCommands
-					}
-				}
+		var cached persistedAntigravityModelsCache
+		if s.readConfigJSON(antigravityModelsCacheKey, &cached) {
+			if len(cached.Models) > 0 {
+				s.agyCachedModels = cached.Models
+			}
+			if len(cached.SlashCommands) > 0 {
+				s.agySlashCommands = cached.SlashCommands
 			}
 		}
 	}
@@ -127,25 +105,17 @@ func (s *Service) clearAntigravityAccountMetadataLocked() string {
 	}
 	s.agyCachedModels = nil
 	s.agySlashCommands = nil
-	return s.antigravityModelsCachePath()
+	s.deleteConfigKey(antigravityModelsCacheKey)
+	return ""
 }
 
 func (s *Service) saveAntigravityAuthLocked() error {
-	p := s.antigravityAuthConfigPath()
-	if p == "" {
-		return nil
-	}
 	s.agyAuth.Method = NormalizeAntigravityAuthMethod(s.agyAuth.Method)
-	raw, err := json.MarshalIndent(s.agyAuth, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeAtomicSecretFile(p, raw)
+	return s.writeConfigJSON(antigravityAuthConfigKey, s.agyAuth)
 }
 
 func (s *Service) saveAntigravityModelsCacheLocked(serverVer string) {
-	p := s.antigravityModelsCachePath()
-	if p == "" || len(s.agyCachedModels) == 0 {
+	if len(s.agyCachedModels) == 0 {
 		return
 	}
 	rec := persistedAntigravityModelsCache{
@@ -155,9 +125,7 @@ func (s *Service) saveAntigravityModelsCacheLocked(serverVer string) {
 		SlashCommands: append([]string(nil), s.agySlashCommands...),
 		UpdatedAt:     time.Now().UnixMilli(),
 	}
-	if raw, err := json.MarshalIndent(rec, "", "  "); err == nil {
-		_ = writeAtomicSecretFile(p, raw)
-	}
+	_ = s.writeConfigJSON(antigravityModelsCacheKey, rec)
 }
 
 func writeAtomicSecretFile(path string, content []byte) error {
@@ -309,11 +277,9 @@ func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, 
 		_ = writeAtomicSecretFile(filepath.Join(acpDir, "settings.json"), append(settingsBytes, '\n'))
 	}
 
-	// Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills from ~/.gemini matching T3 Code AntigravitySkills.ts.
-	homeDir := s.kongCLIHomeDir
-	if homeDir == "" {
-		homeDir, _ = os.UserHomeDir()
-	}
+	// Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills/plugins from ~/.gemini
+	// and project universal ~/.agents/skills + active Kong extension skills via config/skills.json.
+	homeDir := s.userHomeDir()
 	if homeDir != "" && !s.purePATHOnly {
 		userGemini := filepath.Join(homeDir, ".gemini")
 		reconcileAntigravitySkillLink(
@@ -321,10 +287,15 @@ func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, 
 			filepath.Join(profileDir, "config", "skills"),
 		)
 		reconcileAntigravitySkillLink(
+			filepath.Join(userGemini, "config", "plugins"),
+			filepath.Join(profileDir, "config", "plugins"),
+		)
+		reconcileAntigravitySkillLink(
 			filepath.Join(userGemini, "antigravity-cli", "skills"),
 			filepath.Join(profileDir, "antigravity-cli", "skills"),
 		)
 	}
+	s.syncAntigravitySkillConfig(true)
 
 	browserScript, err := writeAntigravityBrowserCaptureScript(runTmpDir)
 	if err != nil {
@@ -991,9 +962,7 @@ func (s *Service) LogoutAntigravity(ctx context.Context) (AntigravityStatus, err
 		s.settleAntigravityDetachedTools(tid, "failed")
 	}
 
-	if cachePath := s.antigravityModelsCachePath(); cachePath != "" {
-		_ = os.Remove(cachePath)
-	}
+	s.deleteConfigKey(antigravityModelsCacheKey)
 
 	if len(clientsToClose) > 0 {
 		logoutCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

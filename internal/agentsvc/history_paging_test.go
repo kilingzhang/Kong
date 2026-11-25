@@ -658,3 +658,94 @@ func TestLoadTurnItemsAndItemDetailPullRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	svc, err := New(Options{
+		StateDir: filepath.Join(tmp, "state"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	proj, _, err := svc.AddProject("LiveBoundaryRepo", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "Live Boundary", "gemini-4-carbon", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(s *Session) {
+		s.UserSelection = NewUserSelectionProfile(EngineAntigravity, "gemini-4-carbon", "", "")
+		s.SetActiveNativeThreadID("agy-thread-live-boundary")
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc.saveAntigravitySessionData(sess.ID, persistedAntigravitySessionData{
+		SessionID: sess.ID,
+		ThreadID:  "agy-thread-live-boundary",
+		Turns: []HydrateTurn{
+			{
+				TurnID: "turn-1",
+				Status: "completed",
+				Items: []TurnItem{
+					{ID: "u-1", Kind: "user", Text: "first question"},
+					{ID: "a-1", Kind: "assistant", Text: "first answer"},
+				},
+			},
+			{
+				TurnID: "turn-2",
+				Status: "completed",
+				Items: []TurnItem{
+					{ID: "u-2", Kind: "user", Text: "second question"},
+					{ID: "a-2", Kind: "assistant", Text: "second answer"},
+				},
+			},
+		},
+	})
+
+	liveTurnID := "turn-live-3"
+	svc.streamMu.Lock()
+	svc.streamBySession[sess.ID] = &sessionStreamState{
+		activeTurnID: liveTurnID,
+		liveOrder:    []string{liveTurnID + "\x00cmd-live"},
+		liveItems: map[string]*liveStreamItem{
+			liveTurnID + "\x00cmd-live": {
+				turnID: liveTurnID,
+				item: TurnItem{
+					ID:      "cmd-live",
+					Kind:    "command",
+					Command: "go test ./...",
+					Output:  strings.Repeat("output line\n", 50000),
+					Status:  "running",
+				},
+			},
+		},
+	}
+	svc.streamMu.Unlock()
+	svc.setActiveTurn(sess.ID, liveTurnID)
+
+	hyd, err := svc.HydrateSession(context.Background(), sess.ID)
+	if err != nil {
+		t.Fatalf("HydrateSession: %v", err)
+	}
+	if len(hyd.Turns) != 1 || hyd.Turns[0].TurnID != liveTurnID || !hyd.Truncated {
+		t.Fatalf("expected initial hydrate trimmed to running turn %s, got turns=%d truncated=%v", liveTurnID, len(hyd.Turns), hyd.Truncated)
+	}
+
+	older, err := svc.LoadOlderTurns(context.Background(), sess.ID, liveTurnID, 0)
+	if err != nil {
+		t.Fatalf("LoadOlderTurns: %v", err)
+	}
+	if len(older.Turns) != 2 || older.Turns[0].TurnID != "turn-1" || older.Turns[1].TurnID != "turn-2" || older.HasMore {
+		t.Fatalf("expected persisted turns [turn-1, turn-2] before live turn, got %+v", older)
+	}
+}

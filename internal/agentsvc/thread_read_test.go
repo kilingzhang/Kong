@@ -7,14 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
+	"kong/internal/kongdb"
 )
 
 func TestKongThreadReadOmittedRecoveryRunePagingAndLineageAuth(t *testing.T) {
@@ -102,17 +102,19 @@ func TestKongThreadReadOmittedRecoveryRunePagingAndLineageAuth(t *testing.T) {
 			},
 		})
 	}
-	acpDir := filepath.Join(stateDir, "acp_sessions")
-	if err := os.MkdirAll(acpDir, 0700); err != nil {
-		t.Fatalf("mkdir acp_sessions: %v", err)
-	}
 	rawDoc, _ := json.Marshal(map[string]any{
 		"session_id": parent.ID,
 		"turns":      turns,
 	})
-	if err := os.WriteFile(filepath.Join(acpDir, parent.ID+".json"), rawDoc, 0600); err != nil {
+	db, err := kongdb.OpenStateDir(stateDir)
+	if err != nil {
+		t.Fatalf("open kongdb: %v", err)
+	}
+	if err := db.PutEngineSessionState("acp", parent.ID, string(rawDoc), time.Now().UnixMilli()); err != nil {
+		_ = db.Close()
 		t.Fatalf("write acp session: %v", err)
 	}
+	_ = db.Close()
 
 	// Fork parent (portable handoff fallback).
 	forked, _, err := svc.ForkSession(ctx, agentsvc.ForkSessionOptions{

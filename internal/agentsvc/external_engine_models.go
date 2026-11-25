@@ -37,28 +37,15 @@ var (
 	cliModelSlugLineRE = regexp.MustCompile(`^([A-Za-z0-9._-]+/[A-Za-z0-9._:@+-]+)$`)
 )
 
-func (s *Service) externalModelsCacheFilePath() string {
-	if strings.TrimSpace(s.stateDir) == "" {
-		return ""
-	}
-	return filepath.Join(s.stateDir, "ext_models_cache.json")
-}
+const extModelsCacheConfigKey = "ext_models_cache"
 
 func (s *Service) loadExternalModelsDiskCacheLocked() {
 	if s.extModelsDiskLoaded {
 		return
 	}
 	s.extModelsDiskLoaded = true
-	path := s.externalModelsCacheFilePath()
-	if path == "" {
-		return
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil || len(raw) == 0 {
-		return
-	}
 	var doc persistedExtEngineModelsDoc
-	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Engines) == 0 {
+	if !s.readConfigJSON(extModelsCacheConfigKey, &doc) || len(doc.Engines) == 0 {
 		return
 	}
 	if s.extModelsCache == nil {
@@ -72,31 +59,10 @@ func (s *Service) loadExternalModelsDiskCacheLocked() {
 }
 
 func (s *Service) saveExternalModelsDiskCache(snapshot map[string]cachedExtEngineModels) {
-	path := s.externalModelsCacheFilePath()
-	if path == "" || len(snapshot) == 0 {
+	if len(snapshot) == 0 {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return
-	}
-	data, err := json.MarshalIndent(persistedExtEngineModelsDoc{Engines: snapshot}, "", "  ")
-	if err != nil {
-		return
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".ext-models-*")
-	if err != nil {
-		return
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		_ = tmp.Close()
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		return
-	}
-	_ = os.Rename(tmpName, path)
+	_ = s.writeConfigJSON(extModelsCacheConfigKey, persistedExtEngineModelsDoc{Engines: snapshot})
 }
 
 // ResolveExternalCLIBinaryPath returns the resolved executable path for a managed external CLI driver

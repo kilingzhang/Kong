@@ -128,6 +128,9 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 
 	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
 	defer cancel()
+	if d.svc != nil {
+		d.svc.SyncCodexExtensionSkillRoots(rpcCtx, cwd)
+	}
 
 	var nativeThreadID string
 	switch {
@@ -283,10 +286,14 @@ func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMe
 		cleanCwd = filepath.Clean(cleanCwd)
 	}
 	forceReload := false
-	resp, err := proc.Client.Skills.List(ctx, protocol.SkillsListParams{
+	params := protocol.SkillsListParams{
 		Cwds:        []string{cleanCwd},
 		ForceReload: &forceReload,
-	})
+	}
+	if d.svc != nil {
+		params.PerCwdExtraUserRoots = d.svc.CodexPerCwdExtraRoots(cleanCwd)
+	}
+	resp, err := proc.Client.Skills.List(ctx, params)
 	if err != nil {
 		return nil, err
 	}
@@ -470,6 +477,9 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 
 	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
 	defer cancel()
+	if s.driver != nil && s.driver.svc != nil {
+		s.driver.svc.SyncCodexExtensionSkillRoots(rpcCtx, s.cwd)
+	}
 	resp, err := proc.Client.Turn.Start(rpcCtx, params)
 	if err != nil {
 		return "", err

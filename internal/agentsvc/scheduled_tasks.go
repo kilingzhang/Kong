@@ -18,27 +18,27 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"kong/internal/kongdb"
 )
 
 const (
-	scheduledTasksStoreFile         = "scheduled_tasks.json"
-	scheduledTasksStoreSchemaVer    = 1
 	maxScheduledTaskTimerStep       = time.Minute
 	scheduledTaskDispatchTimeout    = 30 * time.Second
 	scheduledTaskWebhookRoutePrefix = "/api/hooks"
 
-	webhookMaxPromptChars           = 200_000
-	webhookDeliveryBodyLogLimit     = 64 * 1024
-	webhookDeliveryPromptLogLimit   = 64 * 1024
-	webhookMainDeliveryRetention    = 50
-	webhookFilteredDeliveryRetain   = 20
-	webhookDedupeDeliveryRetain     = 20
-	webhookRateLimitPerMinute       = 60
-	webhookMaxQueuedPerTask         = 20
-	webhookDedupeLogPerMinute       = 10
-	webhookFilteredLogPerMinute     = 10
-	webhookReplayTTL                = 7 * 24 * time.Hour
-	webhookPromptTooLongErr         = "The filled-in prompt is too long."
+	webhookMaxPromptChars         = 200_000
+	webhookDeliveryBodyLogLimit   = 64 * 1024
+	webhookDeliveryPromptLogLimit = 64 * 1024
+	webhookMainDeliveryRetention  = 50
+	webhookFilteredDeliveryRetain = 20
+	webhookDedupeDeliveryRetain   = 20
+	webhookRateLimitPerMinute     = 60
+	webhookMaxQueuedPerTask       = 20
+	webhookDedupeLogPerMinute     = 10
+	webhookFilteredLogPerMinute   = 10
+	webhookReplayTTL              = 7 * 24 * time.Hour
+	webhookPromptTooLongErr       = "The filled-in prompt is too long."
 )
 
 var (
@@ -146,13 +146,6 @@ func newScheduledTaskManager() *scheduledTaskManager {
 	}
 }
 
-func (s *Service) scheduledTasksStorePath() string {
-	if s == nil || strings.TrimSpace(s.stateDir) == "" {
-		return ""
-	}
-	return filepath.Join(s.stateDir, scheduledTasksStoreFile)
-}
-
 func (s *Service) webhookBaseURL() string {
 	if s == nil {
 		return ""
@@ -190,68 +183,77 @@ func (s *Service) decorateTaskLocked(rec *persistedScheduledTaskRecord) Schedule
 	return t
 }
 
+type scheduledTasksMetaDoc struct {
+	Deliveries       map[string][]ScheduledTaskWebhookDelivery `json:"deliveries,omitempty"`
+	ReplayKeys       []persistedWebhookReplayKey               `json:"replay_keys,omitempty"`
+	Pending          []persistedWebhookPending                 `json:"pending,omitempty"`
+	TurnAttributions []persistedScheduledTurnAttribution       `json:"turn_attributions,omitempty"`
+}
+
 func (s *Service) initScheduledTasks() {
 	m := newScheduledTaskManager()
 	s.schedTasks = m
 
-	path := s.scheduledTasksStorePath()
 	recovered := false
-	if path != "" {
-		if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
-			var disk scheduledTasksDisk
-			if json.Unmarshal(data, &disk) == nil {
-				now := s.currentTime()
-				nowISO := FormatScheduledISO(now)
-				for i := range disk.Tasks {
-					rec := disk.Tasks[i]
-					if strings.TrimSpace(rec.Task.ID) == "" {
-						continue
-					}
-					rec.Task.ThreadMode = EffectiveScheduledTaskThreadMode(rec.Task.ThreadMode, rec.Task.SessionID)
-					rec.Task.RuntimeMode = NormalizeRuntimeMode(rec.Task.RuntimeMode)
-					rec.Task.WorkspaceStrategy = NormalizeScheduledTaskWorkspaceStrategy(rec.Task.WorkspaceStrategy)
-					if rec.Task.LastRunStatus == "" {
-						rec.Task.LastRunStatus = ScheduledRunStatusNever
-					}
-					// Crash recovery: reset stuck 'running' rows so the scheduler does not skip them forever.
-					if rec.Task.LastRunStatus == ScheduledRunStatusRunning {
-						rec.Task.LastRunStatus = ScheduledRunStatusFailed
-						rec.Task.LastRunError = "Run was interrupted by a server restart."
-						rec.Task.UpdatedAt = nowISO
-						rec.Task.RunCount++
-						rec.Task.NextRunAt = nextRunAfterInterrupted(rec.Task, now)
-						recovered = true
-					}
-					cp := rec
-					m.tasks[cp.Task.ID] = &cp
+	if s.db != nil {
+		rows, metaJSON, err := s.db.LoadScheduledTasksState()
+		if err == nil {
+			now := s.currentTime()
+			nowISO := FormatScheduledISO(now)
+			for _, row := range rows {
+				var rec persistedScheduledTaskRecord
+				if json.Unmarshal([]byte(row.DataJSON), &rec) != nil || strings.TrimSpace(rec.Task.ID) == "" {
+					continue
 				}
-				if disk.Deliveries != nil {
-					m.deliveries = disk.Deliveries
+				rec.Task.ThreadMode = EffectiveScheduledTaskThreadMode(rec.Task.ThreadMode, rec.Task.SessionID)
+				rec.Task.RuntimeMode = NormalizeRuntimeMode(rec.Task.RuntimeMode)
+				rec.Task.WorkspaceStrategy = NormalizeScheduledTaskWorkspaceStrategy(rec.Task.WorkspaceStrategy)
+				if rec.Task.LastRunStatus == "" {
+					rec.Task.LastRunStatus = ScheduledRunStatusNever
 				}
-				nowMs := now.UnixMilli()
-				for _, rk := range disk.ReplayKeys {
-					if rk.ExpiresAt > nowMs {
-						m.replayKeys = append(m.replayKeys, rk)
-					}
+				// Crash recovery: reset stuck 'running' rows so the scheduler does not skip them forever.
+				if rec.Task.LastRunStatus == ScheduledRunStatusRunning {
+					rec.Task.LastRunStatus = ScheduledRunStatusFailed
+					rec.Task.LastRunError = "Run was interrupted by a server restart."
+					rec.Task.UpdatedAt = nowISO
+					rec.Task.RunCount++
+					rec.Task.NextRunAt = nextRunAfterInterrupted(rec.Task, now)
+					recovered = true
 				}
-				for i := range disk.Pending {
-					p := disk.Pending[i]
-					if _, exists := m.tasks[p.TaskID]; !exists {
-						continue
+				cp := rec
+				m.tasks[cp.Task.ID] = &cp
+			}
+			if strings.TrimSpace(metaJSON) != "" {
+				var meta scheduledTasksMetaDoc
+				if json.Unmarshal([]byte(metaJSON), &meta) == nil {
+					if meta.Deliveries != nil {
+						m.deliveries = meta.Deliveries
 					}
-					if p.State == "dispatching" || p.State == "running" {
-						p.State = "pending"
-						p.DueAtMs = nowMs
-						recovered = true
+					nowMs := now.UnixMilli()
+					for _, rk := range meta.ReplayKeys {
+						if rk.ExpiresAt > nowMs {
+							m.replayKeys = append(m.replayKeys, rk)
+						}
 					}
-					cp := p
-					m.pending[cp.DeliveryID] = &cp
-				}
-				for _, attr := range disk.TurnAttributions {
-					if strings.TrimSpace(attr.SessionID) == "" || strings.TrimSpace(attr.TurnID) == "" {
-						continue
+					for i := range meta.Pending {
+						p := meta.Pending[i]
+						if _, exists := m.tasks[p.TaskID]; !exists {
+							continue
+						}
+						if p.State == "dispatching" || p.State == "running" {
+							p.State = "pending"
+							p.DueAtMs = nowMs
+							recovered = true
+						}
+						cp := p
+						m.pending[cp.DeliveryID] = &cp
 					}
-					m.turnAttributions[attr.SessionID+"\x00"+attr.TurnID] = attr
+					for _, attr := range meta.TurnAttributions {
+						if strings.TrimSpace(attr.SessionID) == "" || strings.TrimSpace(attr.TurnID) == "" {
+							continue
+						}
+						m.turnAttributions[attr.SessionID+"\x00"+attr.TurnID] = attr
+					}
 				}
 			}
 		}
@@ -297,10 +299,10 @@ func nextRunAfterInterrupted(task ScheduledTask, now time.Time) string {
 }
 
 func (s *Service) saveScheduledTasksLocked() error {
-	path := s.scheduledTasksStorePath()
-	if path == "" {
+	if s == nil || s.db == nil {
 		return nil
 	}
+	nowMs := s.currentTime().UnixMilli()
 	m := s.schedTasks
 	recs := make([]persistedScheduledTaskRecord, 0, len(m.tasks))
 	for _, r := range m.tasks {
@@ -314,6 +316,24 @@ func (s *Service) saveScheduledTasksLocked() error {
 		}
 		return recs[i].Task.ID < recs[j].Task.ID
 	})
+	rows := make([]kongdb.ScheduledTaskRow, 0, len(recs))
+	for _, rec := range recs {
+		raw, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		updMs := nowMs
+		if ts, ok := ParseScheduledISO(rec.Task.UpdatedAt); ok {
+			updMs = ts.UnixMilli()
+		}
+		rows = append(rows, kongdb.ScheduledTaskRow{
+			ID:          rec.Task.ID,
+			ProjectID:   rec.Task.ProjectID,
+			Enabled:     rec.Task.Enabled,
+			DataJSON:    string(raw),
+			UpdatedAtMs: updMs,
+		})
+	}
 	pending := make([]persistedWebhookPending, 0, len(m.pending))
 	for _, p := range m.pending {
 		pending = append(pending, *p)
@@ -331,48 +351,20 @@ func (s *Service) saveScheduledTasksLocked() error {
 	if len(attrs) > maxPersistedTurnAttributions {
 		attrs = attrs[:maxPersistedTurnAttributions]
 	}
-	disk := scheduledTasksDisk{
-		SchemaVersion:    scheduledTasksStoreSchemaVer,
-		Tasks:            recs,
-		Deliveries:       m.deliveries,
-		ReplayKeys:       m.replayKeys,
-		Pending:          pending,
-		TurnAttributions: attrs,
-	}
-	data, err := json.MarshalIndent(disk, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".scheduled-tasks-*.json")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
+	metaJSON := ""
+	if len(m.deliveries) > 0 || len(m.replayKeys) > 0 || len(pending) > 0 || len(attrs) > 0 {
+		metaRaw, err := json.Marshal(scheduledTasksMetaDoc{
+			Deliveries:       m.deliveries,
+			ReplayKeys:       m.replayKeys,
+			Pending:          pending,
+			TurnAttributions: attrs,
+		})
+		if err != nil {
+			return err
 		}
-	}()
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		_ = tmp.Close()
-		return err
+		metaJSON = string(metaRaw)
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return s.db.SaveScheduledTasksState(rows, metaJSON, nowMs)
 }
 
 func (s *Service) listScheduledTasksLocked() ScheduledTaskListResult {
@@ -1069,6 +1061,129 @@ func (s *Service) GetScheduledTaskWebhookDelivery(taskID, deliveryID string) (Sc
 		}
 	}
 	return ScheduledTaskGetWebhookDeliveryResult{}, ErrWebhookDeliveryNotFound
+}
+
+// DeleteScheduledTaskWebhookDeliveries deletes matching or all webhook delivery records for taskID.
+func (s *Service) DeleteScheduledTaskWebhookDeliveries(input ScheduledTaskDeleteWebhookDeliveriesInput) (ScheduledTaskDeleteWebhookDeliveriesResult, error) {
+	if s == nil || s.schedTasks == nil {
+		return ScheduledTaskDeleteWebhookDeliveriesResult{}, errors.New("scheduled task service unavailable")
+	}
+	taskID := strings.TrimSpace(input.ID)
+	if taskID == "" {
+		return ScheduledTaskDeleteWebhookDeliveriesResult{}, errors.New("id is required")
+	}
+	singleID := strings.TrimSpace(input.DeliveryID)
+	targets := make(map[string]bool, len(input.DeliveryIDs)+1)
+	if singleID != "" {
+		targets[singleID] = true
+	}
+	for _, raw := range input.DeliveryIDs {
+		if id := strings.TrimSpace(raw); id != "" {
+			targets[id] = true
+		}
+	}
+	if !input.All && len(targets) == 0 {
+		return ScheduledTaskDeleteWebhookDeliveriesResult{}, errors.New("delivery_id, delivery_ids, or all is required")
+	}
+
+	m := s.schedTasks
+	m.mu.Lock()
+	if _, ok := m.tasks[taskID]; !ok {
+		m.mu.Unlock()
+		return ScheduledTaskDeleteWebhookDeliveriesResult{}, ErrScheduledTaskNotFound
+	}
+
+	list := m.deliveries[taskID]
+	var prevDeliveries []ScheduledTaskWebhookDelivery
+	var prevPending map[string]*persistedWebhookPending
+	var prevReplay []persistedWebhookReplayKey
+	snapshotForRollback := func() {
+		if prevDeliveries != nil {
+			return
+		}
+		prevDeliveries = slices.Clone(list)
+		prevPending = make(map[string]*persistedWebhookPending, len(m.pending))
+		for k, v := range m.pending {
+			cp := *v
+			cp.DeliveryIDs = slices.Clone(v.DeliveryIDs)
+			prevPending[k] = &cp
+		}
+		prevReplay = slices.Clone(m.replayKeys)
+	}
+
+	deleted := 0
+	cancelledPending := false
+	cancelPendingIfMatched := func(deliveryID string) {
+		if p, ok := m.pending[deliveryID]; ok && p.TaskID == taskID && p.State == "pending" {
+			delete(m.pending, deliveryID)
+			m.releaseReplayKeyLocked(deliveryID)
+			cancelledPending = true
+		}
+	}
+
+	if input.All {
+		if len(list) > 0 {
+			snapshotForRollback()
+			deleted = len(list)
+			for _, d := range list {
+				cancelPendingIfMatched(d.ID)
+			}
+			delete(m.deliveries, taskID)
+		}
+		// Clean up any pending windows belonging to taskID even if already pruned from list.
+		for deliveryID, p := range m.pending {
+			if p.TaskID == taskID && p.State == "pending" {
+				snapshotForRollback()
+				delete(m.pending, deliveryID)
+				m.releaseReplayKeyLocked(deliveryID)
+				cancelledPending = true
+			}
+		}
+	} else {
+		kept := make([]ScheduledTaskWebhookDelivery, 0, len(list))
+		for _, d := range list {
+			if targets[d.ID] {
+				snapshotForRollback()
+				deleted++
+				cancelPendingIfMatched(d.ID)
+				continue
+			}
+			kept = append(kept, d)
+		}
+		if deleted == 0 && len(input.DeliveryIDs) == 0 && singleID != "" {
+			m.mu.Unlock()
+			return ScheduledTaskDeleteWebhookDeliveriesResult{}, ErrWebhookDeliveryNotFound
+		}
+		if deleted > 0 {
+			if len(kept) == 0 {
+				delete(m.deliveries, taskID)
+			} else {
+				m.deliveries[taskID] = kept
+			}
+		}
+	}
+
+	if deleted > 0 || cancelledPending {
+		if err := s.saveScheduledTasksLocked(); err != nil {
+			if prevDeliveries != nil {
+				m.deliveries[taskID] = prevDeliveries
+				m.pending = prevPending
+				m.replayKeys = prevReplay
+			}
+			m.mu.Unlock()
+			return ScheduledTaskDeleteWebhookDeliveriesResult{}, err
+		}
+	}
+	remaining := len(m.deliveries[taskID])
+	m.mu.Unlock()
+
+	if cancelledPending {
+		s.rescheduleScheduledTasks()
+	}
+	return ScheduledTaskDeleteWebhookDeliveriesResult{
+		DeletedCount: deleted,
+		Remaining:    remaining,
+	}, nil
 }
 
 // --- Event-driven zero-idle scheduling engine ---
