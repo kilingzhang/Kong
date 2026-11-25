@@ -773,3 +773,37 @@ func TestDetectPendingCrashReportParsesLargeIPSAndFiltersOlderVersion(t *testing
 		t.Fatalf("expected identical deterministic .ips signatures, got (%v %q) vs (%v %q)", okA, parsedA.signature, okB, parsedB.signature)
 	}
 }
+
+func TestDetectPendingCrashReportFiltersOlderIPSAcrossReadCap(t *testing.T) {
+	tmp := t.TempDir()
+	crashDir := filepath.Join(tmp, "DiagnosticReports")
+	if err := os.MkdirAll(crashDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fakeHome := "/Users/alice"
+	hugePad := strings.Repeat("A", int(maxIPSReadBytes)+1)
+	oldPath := filepath.Join(crashDir, "Kong-2026-11-23-184933.ips")
+	oldBytes := makeSyntheticIPSReport(
+		"0.2.25",
+		"app.kong",
+		"SIGABRT",
+		fakeHome+"/Applications/Kong.app/Contents/MacOS/Kong",
+		hugePad,
+	)
+	if len(oldBytes) <= maxIPSReadBytes {
+		t.Fatalf("expected synthetic .ips to exceed %d-byte read cap, got %d", maxIPSReadBytes, len(oldBytes))
+	}
+	if err := os.WriteFile(oldPath, oldBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	head, err := readRegularHeadNoFollow(oldPath, maxIPSReadBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := parseAndSummarizeIPSCrash(head); ok {
+		t.Fatal("expected capped .ips body to be incomplete JSON")
+	}
+	if found := detectPendingCrashReport("", crashDir, fakeHome, nil, "", "0.2.29", time.Now()); found != nil {
+		t.Fatalf("expected older-version .ips beyond read cap to be filtered, got %+v", found)
+	}
+}

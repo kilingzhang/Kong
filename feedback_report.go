@@ -343,13 +343,17 @@ func detectPendingCrashReport(stateDir, crashDir, home string, projects []diagPr
 		}
 		if strings.HasSuffix(strings.ToLower(c.source), ".ips") {
 			if rawIPS, err := readRegularHeadNoFollow(c.path, maxIPSReadBytes); err == nil && len(bytes.TrimSpace(rawIPS)) > 0 {
+				// Check the header before parsing the body. Large .ips files can exceed
+				// maxIPSReadBytes and fail the full JSON parse, but the header still
+				// carries the version needed to reject a stale report.
+				if hdr, _, ok := splitIPSCrashParts(rawIPS); ok && ipsCrashOlderThan(hdr.AppVersion, curVer) {
+					continue
+				}
 				if parsed, ok := parseAndSummarizeIPSCrash(rawIPS); ok {
 					// Skip stale .ips crash reports from an older app version after upgrading
 					// so we never falsely attribute an old-version crash to the newly installed build.
-					if curVer != "" && parsed.appVersion != "" {
-						if cmp, valid := compareFeedbackSemver(parsed.appVersion, curVer); valid && cmp < 0 {
-							continue
-						}
+					if ipsCrashOlderThan(parsed.appVersion, curVer) {
+						continue
 					}
 					redacted := redact.Secrets(redactDiagnosticPaths(parsed.summary, home, projects))
 					redacted = truncateUTF8Bytes(strings.TrimSpace(redacted), maxFeedbackCrashTraceBytes)
@@ -383,6 +387,32 @@ func detectPendingCrashReport(stateDir, crashDir, home string, projects []diagPr
 		}
 	}
 	return nil
+}
+
+func splitIPSCrashParts(raw []byte) (ipsHeaderJSON, []byte, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return ipsHeaderJSON{}, nil, false
+	}
+	nl := bytes.IndexByte(trimmed, '\n')
+	if nl <= 0 || nl+1 >= len(trimmed) {
+		return ipsHeaderJSON{}, nil, false
+	}
+	var hdr ipsHeaderJSON
+	if err := json.Unmarshal(trimmed[:nl], &hdr); err != nil {
+		return ipsHeaderJSON{}, nil, false
+	}
+	return hdr, bytes.TrimSpace(trimmed[nl+1:]), true
+}
+
+func ipsCrashOlderThan(reportVersion, currentVersion string) bool {
+	reportVersion = strings.TrimSpace(reportVersion)
+	currentVersion = strings.TrimSpace(currentVersion)
+	if reportVersion == "" || currentVersion == "" {
+		return false
+	}
+	cmp, valid := compareFeedbackSemver(reportVersion, currentVersion)
+	return valid && cmp < 0
 }
 
 type parsedIPSCrash struct {
@@ -424,11 +454,11 @@ type ipsBodyJSON struct {
 		Codes  string `json:"codes"`
 	} `json:"exception"`
 	Termination struct {
-		Flags     int    `json:"flags"`
-		Code      int    `json:"code"`
-		Namespace string `json:"namespace"`
-		Indicator string `json:"indicator"`
-		ByProc    string `json:"byProc"`
+		Flags     int      `json:"flags"`
+		Code      int      `json:"code"`
+		Namespace string   `json:"namespace"`
+		Indicator string   `json:"indicator"`
+		ByProc    string   `json:"byProc"`
 		Reasons   []string `json:"reasons"`
 	} `json:"termination"`
 	ASI            map[string][]string `json:"asi"`
@@ -459,20 +489,12 @@ type ipsBodyJSON struct {
 // never lose their top-level version/exception/termination headers and always produce
 // a deterministic crash signature from the exception + faulting thread frames.
 func parseAndSummarizeIPSCrash(raw []byte) (parsedIPSCrash, bool) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return parsedIPSCrash{}, false
-	}
-	nl := bytes.IndexByte(trimmed, '\n')
-	if nl <= 0 || nl+1 >= len(trimmed) {
-		return parsedIPSCrash{}, false
-	}
-	var hdr ipsHeaderJSON
-	if err := json.Unmarshal(trimmed[:nl], &hdr); err != nil {
+	hdr, bodyRaw, ok := splitIPSCrashParts(raw)
+	if !ok {
 		return parsedIPSCrash{}, false
 	}
 	var body ipsBodyJSON
-	if err := json.Unmarshal(bytes.TrimSpace(trimmed[nl+1:]), &body); err != nil {
+	if err := json.Unmarshal(bodyRaw, &body); err != nil {
 		return parsedIPSCrash{}, false
 	}
 
