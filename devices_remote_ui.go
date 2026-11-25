@@ -1457,6 +1457,11 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							hostDisplay := displayHostLabel(hostRec.Label)
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, hostDisplay).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
+								if a.isCurrentSettingsDevice(hostRec) {
+									ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(p.Accent.Alpha(.16)).Center().Shrink(0).Children(func() {
+										ui.Text(c, tx.RemoteHostCurrentNodeBadge()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+									})
+								}
 								srcLabel := hostSourceBadgeText(tx, hostRec)
 								if srcLabel != "" {
 									ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {

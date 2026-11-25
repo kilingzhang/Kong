@@ -5012,6 +5012,7 @@
   "remoteHostGuide": "Open Settings",
   "remoteHostOpenSettings": "Open Settings",
   "remoteHostICloudDevices": "Your iCloud devices",
+  "remoteHostCurrentNodeBadge": "Current node",
   "remoteHostUnlockNow": "Unlock",
   "remoteHostUnlockFailedHint": "Unable to unlock. Check or update the Mac login password.",
   "remoteHostPreLoginInstall": "Install",

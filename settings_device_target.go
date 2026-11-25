@@ -269,6 +269,40 @@ func (a *app) effectiveSettingsTarget() string {
 	return localServerID
 }
 
+// isCurrentSettingsDevice reports whether rec is the remote device whose
+// settings page is open, so the device list can label that row instead of
+// presenting the same device as a separately discovered one.
+func (a *app) isCurrentSettingsDevice(rec kongd.HostRecord) bool {
+	if a == nil {
+		return false
+	}
+	target := strings.TrimSpace(a.effectiveSettingsTarget())
+	if target == "" || target == localServerID {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(rec.ID), target) {
+		return true
+	}
+	hostID := strings.TrimSpace(rec.HostID)
+	if hostID != "" && strings.EqualFold(hostID, target) {
+		return true
+	}
+	// Rows fed from mesh-node summaries may only carry the peer host ID while
+	// the settings target is keyed by the host record ID, so resolve the target
+	// record and compare both identities.
+	for _, targetRec := range a.remoteHostsSnapshot() {
+		if !strings.EqualFold(strings.TrimSpace(targetRec.ID), target) &&
+			(targetRec.HostID == "" || !strings.EqualFold(strings.TrimSpace(targetRec.HostID), target)) {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(targetRec.ID), strings.TrimSpace(rec.ID)) {
+			return true
+		}
+		return targetRec.HostID != "" && hostID != "" && strings.EqualFold(strings.TrimSpace(targetRec.HostID), hostID)
+	}
+	return false
+}
+
 // settingsPreviewServerID returns the concrete server ID whose live state
 // populates labels, model catalogs, and control values.
 func (a *app) settingsPreviewServerID() string {

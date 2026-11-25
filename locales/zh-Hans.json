@@ -3281,6 +3281,7 @@
   "remoteHostGuide": "打开系统设置",
   "remoteHostOpenSettings": "打开系统设置",
   "remoteHostICloudDevices": "同一 iCloud 设备",
+  "remoteHostCurrentNodeBadge": "当前节点",
   "remoteHostUnlockNow": "解锁电脑",
   "remoteHostUnlockFailedHint": "无法解锁电脑，请检查或更新 Mac 登录密码。",
   "remoteHostPreLoginInstall": "安装",

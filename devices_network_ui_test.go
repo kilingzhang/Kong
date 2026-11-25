@@ -45,6 +45,97 @@ func saveDevicesTestPNG(t *testing.T, img image.Image, name string) {
 	}
 }
 
+func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	mobile := false
+	a.platformDesktopOverride = &mobile
+	defer func() { a.platformDesktopOverride = nil }()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+	a.server.status = kongd.ServerStatus{Running: true, Version: kongd.Version, HostID: "hostid:phone"}
+
+	dev := kongd.HostRecord{
+		ID: "host:dev", HostID: "hostid:dev", Label: "dev",
+		Endpoints: []string{"p2p://dev"}, Source: "icloud", RegistryManaged: true,
+	}
+	devRemote := kongd.HostRecord{
+		ID: "host:dev-remote", HostID: "hostid:dev-remote", Label: "dev-remote",
+		Endpoints: []string{"https://192.168.32.28:8421"}, Source: "icloud", RegistryManaged: true,
+	}
+	a.hub.mu.Lock()
+	a.hub.hosts = []kongd.HostRecord{dev, devRemote}
+	a.hub.mu.Unlock()
+
+	view := func(c *ui.Context) {
+		p := uiColors(false)
+		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
+			a.devicesSettings(c, p, ui.Hex("#ffffff"))
+		})
+	}
+	tt := testpreview.NewTester(t, view, 390, 1600)
+	currentRowLabel := func() (string, int) {
+		texts := tt.Texts()
+		count := 0
+		label := ""
+		for i, text := range texts {
+			if text != "Current node" {
+				continue
+			}
+			count++
+			if i > 0 {
+				label = texts[i-1]
+			}
+		}
+		return label, count
+	}
+
+	// The page is configuring dev, so its row in My Devices must be labelled as
+	// the current node instead of reading like a separately discovered device.
+	a.selectSettingsTargetDevice(dev.ID)
+	a.settings.navigate(settingsCategoryIndex("devices"))
+	tt.Frame()
+	for _, want := range []string{"My Devices", "dev", "dev-remote"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in %v", want, tt.Texts())
+		}
+	}
+	if label, got := currentRowLabel(); got != 1 || label != "dev" {
+		t.Fatalf("expected exactly one Current node badge on the dev row, got label=%q count=%d in %v", label, got, tt.Texts())
+	}
+	if !a.isCurrentSettingsDevice(kongd.HostRecord{HostID: dev.HostID}) {
+		t.Fatal("expected the current node to match by host ID as well as record ID")
+	}
+	if a.isCurrentSettingsDevice(devRemote) {
+		t.Fatal("dev-remote must not be treated as the current node while dev is selected")
+	}
+	saveDevicesTestPNG(t, tt.Image(), "devices-current-node-badge-mobile.png")
+
+	// Switching the target moves the badge to the newly selected node.
+	a.selectSettingsTargetDevice(devRemote.ID)
+	tt.Frame()
+	if label, got := currentRowLabel(); got != 1 || label != "dev-remote" {
+		t.Fatalf("expected exactly one Current node badge on the dev-remote row, got label=%q count=%d in %v", label, got, tt.Texts())
+	}
+	for _, want := range []string{"dev", "dev-remote"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q after switching the node in %v", want, tt.Texts())
+		}
+	}
+
+	a.prefs.Interface.Language = "zh-Hans"
+	a.selectSettingsTargetDevice(dev.ID)
+	tt.Frame()
+	if !tt.HasText("当前节点") {
+		t.Fatalf("missing zh-Hans current node badge in %v", tt.Texts())
+	}
+	saveDevicesTestPNG(t, tt.Image(), "devices-current-node-badge-mobile-zh.png")
+}
+
 func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_STATE_DIR", t.TempDir())

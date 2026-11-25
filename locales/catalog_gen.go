@@ -25880,6 +25880,16 @@ func (msgs Messages) RemoteHostICloudDevices() string {
 	return Catalog.Format(msgs.locale, "remoteHostICloudDevices", nil)
 }
 
+// RemoteHostCurrentNodeBadge says "Current node"
+// in the language the app shows.
+func RemoteHostCurrentNodeBadge() string { return In(i18n.Locale()).RemoteHostCurrentNodeBadge() }
+
+// RemoteHostCurrentNodeBadge says "Current node"
+// in the language of msgs.
+func (msgs Messages) RemoteHostCurrentNodeBadge() string {
+	return Catalog.Format(msgs.locale, "remoteHostCurrentNodeBadge", nil)
+}
+
 // RemoteHostUnlockNow says "Unlock"
 // in the language the app shows.
 func RemoteHostUnlockNow() string { return In(i18n.Locale()).RemoteHostUnlockNow() }
