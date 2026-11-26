@@ -1,0 +1,234 @@
+//go:build !ios && !android
+
+package kongdb
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+type sharedCore struct {
+	path       string
+	sqlDB      *sql.DB
+	writeMu    sync.Mutex
+	failWrites bool
+	refs       int
+}
+
+var (
+	sharedPoolMu sync.Mutex
+	sharedByPath = make(map[string]*sharedCore)
+)
+
+// DB is a reference-counted handle to <StateDir>/kong.db backed by pure-Go SQLite
+// in WAL mode with serialized in-process write transactions.
+type DB struct {
+	core      *sharedCore
+	closeOnce sync.Once
+}
+
+// OpenStateDir opens (or reuses the active in-process handle for) <StateDir>/kong.db.
+func OpenStateDir(stateDir string) (*DB, error) {
+	p := ResolveDBPath(stateDir)
+	if p == "" {
+		return nil, errors.New("kongdb: state directory is empty")
+	}
+	return Open(p)
+}
+
+// OpenExistingStateDir opens <StateDir>/kong.db only if the database file already exists on disk.
+func OpenExistingStateDir(stateDir string) (*DB, bool, error) {
+	p := ResolveDBPath(stateDir)
+	if p == "" {
+		return nil, false, nil
+	}
+	sharedPoolMu.Lock()
+	absPath, err := filepath.Abs(p)
+	if err == nil {
+		if existing := sharedByPath[absPath]; existing != nil {
+			existing.refs++
+			sharedPoolMu.Unlock()
+			return &DB{core: existing}, true, nil
+		}
+	}
+	sharedPoolMu.Unlock()
+	if info, sErr := os.Stat(p); sErr != nil || info.IsDir() {
+		return nil, false, nil
+	}
+	db, oErr := Open(p)
+	if oErr != nil {
+		return nil, false, oErr
+	}
+	return db, true, nil
+}
+
+// Open opens (or reuses the active in-process handle for) the SQLite database at dbPath.
+func Open(dbPath string) (*DB, error) {
+	resolved := ResolveDBPath(dbPath)
+	if resolved == "" {
+		return nil, errors.New("kongdb: database path is empty")
+	}
+	absPath, err := filepath.Abs(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("kongdb: resolve path %q: %w", resolved, err)
+	}
+
+	sharedPoolMu.Lock()
+	defer sharedPoolMu.Unlock()
+
+	if existing := sharedByPath[absPath]; existing != nil {
+		existing.refs++
+		return &DB{core: existing}, nil
+	}
+
+	dir := filepath.Dir(absPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("kongdb: create directory %s: %w", dir, err)
+	}
+	if f, err := os.OpenFile(absPath, os.O_RDWR|os.O_CREATE, 0o600); err == nil {
+		_ = f.Chmod(0o600)
+		_ = f.Close()
+	}
+
+	sqlDB, err := sql.Open("sqlite", absPath)
+	if err != nil {
+		return nil, fmt.Errorf("kongdb: open sqlite %s: %w", absPath, err)
+	}
+	sqlDB.SetMaxOpenConns(4)
+	sqlDB.SetMaxIdleConns(2)
+
+	if err := initConnectionPragmasAndSchema(sqlDB); err != nil {
+		_ = sqlDB.Close()
+		return nil, err
+	}
+	_ = os.Chmod(absPath, 0o600)
+
+	core := &sharedCore{
+		path:  absPath,
+		sqlDB: sqlDB,
+		refs:  1,
+	}
+	sharedByPath[absPath] = core
+	return &DB{core: core}, nil
+}
+
+func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
+	pragmas := []string{
+		"PRAGMA journal_mode = WAL;",
+		"PRAGMA synchronous = NORMAL;",
+		"PRAGMA foreign_keys = ON;",
+		"PRAGMA busy_timeout = 5000;",
+	}
+	for _, p := range pragmas {
+		if _, err := sqlDB.Exec(p); err != nil {
+			return fmt.Errorf("kongdb: apply %s: %w", strings.TrimSpace(p), err)
+		}
+	}
+	tx, err := sqlDB.Begin()
+	if err != nil {
+		return fmt.Errorf("kongdb: begin schema tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(schemaV1DDL); err != nil {
+		return fmt.Errorf("kongdb: apply schema v1: %w", err)
+	}
+	if _, err := tx.Exec(
+		`INSERT OR IGNORE INTO schema_migrations (version, applied_at_ms) VALUES (?, ?)`,
+		CurrentSchemaVersion,
+		time.Now().UnixMilli(),
+	); err != nil {
+		return fmt.Errorf("kongdb: record schema migration: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("kongdb: commit schema v1: %w", err)
+	}
+	return nil
+}
+
+// Path returns the absolute filesystem path of kong.db.
+func (db *DB) Path() string {
+	if db == nil || db.core == nil {
+		return ""
+	}
+	return db.core.path
+}
+
+// Clone increments the reference count and returns an independent handle to the same DB.
+func (db *DB) Clone() *DB {
+	if db == nil || db.core == nil {
+		return nil
+	}
+	sharedPoolMu.Lock()
+	defer sharedPoolMu.Unlock()
+	if sharedByPath[db.core.path] != db.core {
+		return nil
+	}
+	db.core.refs++
+	return &DB{core: db.core}
+}
+
+// Close releases one reference to the shared DB, closing the underlying SQLite pool when refs reach 0.
+func (db *DB) Close() error {
+	if db == nil || db.core == nil {
+		return nil
+	}
+	var closeErr error
+	db.closeOnce.Do(func() {
+		sharedPoolMu.Lock()
+		core := db.core
+		core.refs--
+		shouldClose := core.refs <= 0
+		if shouldClose {
+			delete(sharedByPath, core.path)
+		}
+		sharedPoolMu.Unlock()
+		if shouldClose {
+			closeErr = core.sqlDB.Close()
+		}
+	})
+	return closeErr
+}
+
+// SetFailWritesForTest toggles simulated SQLite write failures on the shared DB handle.
+func (db *DB) SetFailWritesForTest(fail bool) {
+	if db == nil || db.core == nil {
+		return
+	}
+	db.core.writeMu.Lock()
+	db.core.failWrites = fail
+	db.core.writeMu.Unlock()
+}
+
+func (db *DB) withWriteTx(fn func(tx *sql.Tx) error) error {
+	if db == nil || db.core == nil {
+		return errors.New("kongdb: nil database handle")
+	}
+	db.core.writeMu.Lock()
+	defer db.core.writeMu.Unlock()
+
+	if db.core.failWrites {
+		return errors.New("kongdb: forced write failure")
+	}
+
+	if _, err := db.core.sqlDB.Exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;"); err != nil {
+		return err
+	}
+	tx, err := db.core.sqlDB.Begin()
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
