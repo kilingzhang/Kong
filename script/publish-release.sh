@@ -196,7 +196,7 @@ cleanup() {
   local rc=$?
   trap - EXIT INT TERM
   if [ -n "$SIGN_HELPER" ]; then
-    rm -f "$SIGN_HELPER"
+    rm -rf "$SIGN_HELPER"
   fi
   if [ -n "$REMOTEHOST_WORK" ]; then
     rm -rf "$REMOTEHOST_WORK"
@@ -820,8 +820,8 @@ package_tar_and_resign_manifest() {
   fi
 
   step "Resigning $MANIFEST_PATH for split bundle tarball"
-  SIGN_HELPER="$(mktemp /tmp/kong-sign-manifest.XXXXXX.go)"
-  cat <<'GO' >"$SIGN_HELPER"
+  SIGN_HELPER="$(mktemp -d "${TMPDIR:-/tmp}/kong-sign-manifest.XXXXXX")"
+  cat <<'GO' >"$SIGN_HELPER/sign.go"
 package main
 
 import (
@@ -880,7 +880,7 @@ func main() {
 	}
 }
 GO
-  go run "$SIGN_HELPER" "$OUT_DIR/$TAR_NAME" "$MANIFEST_PATH"
+  go run "$SIGN_HELPER/sign.go" "$OUT_DIR/$TAR_NAME" "$MANIFEST_PATH"
 }
 
 flush_ios_log() {
@@ -1145,8 +1145,8 @@ if [ "$DO_PUBLISH" -eq 1 ]; then
   # TestFlight processing is the longest network wait; start it before the
   # macOS build so Apple can process the verified IPA in parallel.
   step "Starting the verified iOS TestFlight upload in parallel with the macOS build"
-  IOS_LOG="$(mktemp "${TMPDIR:-/tmp}/kong-ios-upload.XXXXXX.log")"
-  IOS_STATUS="$(mktemp "${TMPDIR:-/tmp}/kong-ios-upload.XXXXXX.status")"
+  IOS_LOG="$(mktemp "${TMPDIR:-/tmp}/kong-ios-upload-log.XXXXXX")"
+  IOS_STATUS="$(mktemp "${TMPDIR:-/tmp}/kong-ios-upload-status.XXXXXX")"
   : >"$IOS_STATUS"
   IOS_DONE=0
   (
@@ -1193,8 +1193,8 @@ if [ "$DO_UPLOAD" -eq 1 ]; then
   # parallel with the Apple notarization wait. Wait for them to finish before
   # stapling Kong.app and regenerating SHA256SUMS.
   step "Starting multi-arch standalone server tarballs in parallel with Apple notarization"
-  SERVER_TARBALLS_LOG="$(mktemp "${TMPDIR:-/tmp}/kong-server-tarballs.XXXXXX.log")"
-  SERVER_TARBALLS_STATUS="$(mktemp "${TMPDIR:-/tmp}/kong-server-tarballs.XXXXXX.status")"
+  SERVER_TARBALLS_LOG="$(mktemp "${TMPDIR:-/tmp}/kong-server-tarballs-log.XXXXXX")"
+  SERVER_TARBALLS_STATUS="$(mktemp "${TMPDIR:-/tmp}/kong-server-tarballs-status.XXXXXX")"
   : >"$SERVER_TARBALLS_STATUS"
   (
     rc=0
@@ -1207,8 +1207,8 @@ if [ "$DO_UPLOAD" -eq 1 ]; then
 
   if [ "$SKIP_WINDOWS" -eq 0 ]; then
     step "Starting Windows amd64 release build in parallel with Apple notarization"
-    WINDOWS_LOG="$(mktemp "${TMPDIR:-/tmp}/kong-windows-build.XXXXXX.log")"
-    WINDOWS_STATUS="$(mktemp "${TMPDIR:-/tmp}/kong-windows-build.XXXXXX.status")"
+    WINDOWS_LOG="$(mktemp "${TMPDIR:-/tmp}/kong-windows-build-log.XXXXXX")"
+    WINDOWS_STATUS="$(mktemp "${TMPDIR:-/tmp}/kong-windows-build-status.XXXXXX")"
     : >"$WINDOWS_STATUS"
     (
       rc=0
