@@ -18,6 +18,7 @@ type NodeCard struct {
 	Label        string              `json:"label"`
 	Platform     string              `json:"platform"`
 	TLSFP        string              `json:"tls_fp"`
+	MachineSlot  string              `json:"machine_slot,omitempty"`
 	Capabilities NodeCapabilities    `json:"capabilities"`
 	Channels     NodeChannelManifest `json:"channels"`
 	UpdatedAtMs  int64               `json:"updated_at_ms"`
@@ -101,6 +102,7 @@ func (c NodeCard) Normalized() NodeCard {
 	} else {
 		out.TLSFP = strings.TrimSpace(out.TLSFP)
 	}
+	out.MachineSlot = strings.ToLower(strings.TrimSpace(out.MachineSlot))
 	if out.Capabilities.SupportsRemoteDesktop || out.Capabilities.RemoteDesktopEnabled {
 		out.Capabilities.SupportsRemoteDesktop = true
 		out.Capabilities.RemoteDesktopEnabled = true
@@ -273,4 +275,108 @@ func NodeCardFromHostRecord(r HostRecord) NodeCard {
 		card.Channels.Relay.Endpoint = "relay://" + card.HostID
 	}
 	return card.Normalized()
+}
+
+// IsSupersededSelfNodeCard reports whether peerCard is an older, orphaned
+// CloudKit record previously published by this same Kong installation under a
+// different HostID (for example after recreating kong.db or node_identity).
+func IsSupersededSelfNodeCard(selfCard, peerCard NodeCard, peerUpdatedAtMs int64) bool {
+	selfNorm := selfCard.Normalized()
+	peerNorm := peerCard.Normalized()
+	if selfNorm.HostID == "" || peerNorm.HostID == "" {
+		return false
+	}
+	if strings.EqualFold(selfNorm.HostID, peerNorm.HostID) {
+		return false
+	}
+	if selfNorm.TLSFP != "" && peerNorm.TLSFP != "" && strings.EqualFold(selfNorm.TLSFP, peerNorm.TLSFP) {
+		return true
+	}
+	if selfNorm.Channels.P2P.EndpointID != "" &&
+		peerNorm.Channels.P2P.EndpointID != "" &&
+		strings.EqualFold(selfNorm.Channels.P2P.EndpointID, peerNorm.Channels.P2P.EndpointID) {
+		return true
+	}
+	selfUpdated := selfNorm.UpdatedAtMs
+	peerUpdated := max(peerNorm.UpdatedAtMs, peerUpdatedAtMs)
+	if selfUpdated <= 0 || peerUpdated <= 0 || peerUpdated >= selfUpdated {
+		return false
+	}
+	if selfNorm.MachineSlot != "" &&
+		peerNorm.MachineSlot != "" &&
+		strings.EqualFold(selfNorm.MachineSlot, peerNorm.MachineSlot) {
+		return true
+	}
+	if !sharesNonLoopbackLANEndpoint(selfNorm.Channels.LAN.Endpoints, peerNorm.Channels.LAN.Endpoints) {
+		return false
+	}
+	if selfNorm.Platform != "" && peerNorm.Platform != "" && !strings.EqualFold(selfNorm.Platform, peerNorm.Platform) {
+		return false
+	}
+	return sameHostIdentityName(selfNorm, peerNorm)
+}
+
+func normalizedNonLoopbackLANKey(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	host := strings.Trim(strings.TrimSpace(u.Hostname()), "[]")
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
+		return ""
+	}
+	port := strings.TrimSpace(u.Port())
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "https", "wss":
+			port = "443"
+		case "http", "ws":
+			port = "80"
+		default:
+			return ""
+		}
+	}
+	return strings.ToLower(u.Scheme) + "://" + ip.String() + ":" + port
+}
+
+func sharesNonLoopbackLANEndpoint(a, b []string) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	seen := make(map[string]struct{}, len(a))
+	for _, ep := range a {
+		if k := normalizedNonLoopbackLANKey(ep); k != "" {
+			seen[k] = struct{}{}
+		}
+	}
+	if len(seen) == 0 {
+		return false
+	}
+	for _, ep := range b {
+		if k := normalizedNonLoopbackLANKey(ep); k != "" {
+			if _, ok := seen[k]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func normalizeComparableHostname(raw string) string {
+	h := strings.ToLower(strings.TrimSpace(raw))
+	h = strings.TrimSuffix(h, ".")
+	h = strings.TrimSuffix(h, ".local")
+	return strings.TrimSpace(h)
+}
+
+func sameHostIdentityName(a, b NodeCard) bool {
+	ha := normalizeComparableHostname(a.Capabilities.Hostname)
+	hb := normalizeComparableHostname(b.Capabilities.Hostname)
+	if ha != "" && hb != "" {
+		return ha == hb
+	}
+	la := strings.TrimSpace(a.Label)
+	lb := strings.TrimSpace(b.Label)
+	return la != "" && lb != "" && strings.EqualFold(la, lb)
 }

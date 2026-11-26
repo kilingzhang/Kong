@@ -610,3 +610,114 @@ func TestMergeMeshProfilesPreservesConfiguredTranslationAgainstUnconfiguredPeer(
 		t.Fatal("expected explicit user disable (with populated AgentOverrides) to turn off Translation")
 	}
 }
+
+func TestPluginTranslationTranslateLocalAndMeshBorrow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	magpieA := newFakeTranslationGateway(t, "magpie-qwen-fast")
+	srvA, _, dirA := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, dirB := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	tcpA := findTCPListenerEndpoint(t, srvA)
+
+	connectLocal := func(dir string) *Client {
+		cli, err := ConnectControl(ctx, ClientOptions{
+			Config: Config{
+				StateDir:   dir,
+				SocketPath: filepath.Join(dir, "s.sock"),
+				Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
+			},
+		})
+		if err != nil {
+			t.Fatalf("connect %s: %v", dir, err)
+		}
+		t.Cleanup(func() { cli.Close(context.Background()) })
+		return cli
+	}
+	cliA := connectLocal(dirA)
+	cliB := connectLocal(dirB)
+
+	// 1. Configure Node A with BaseURL + Enabled=false, then run plugin.translation.test:
+	//    a passing connectivity test should automatically mark Node A's local backend Enabled=true.
+	ncA := srvA.RedactedNodeConfig()
+	ncA.Translation.Enabled = false
+	ncA.Translation.BaseURL = magpieA.URL + "/v1"
+	ncA.Translation.AllowMeshBorrow = false
+	if _, err := cliA.Call(ctx, "config.node.set", NodeConfigSetInput{Config: ncA}, nil); err != nil {
+		t.Fatalf("config.node.set A: %v", err)
+	}
+	var testOut TranslationTestOutput
+	if _, err := cliA.Call(ctx, "plugin.translation.test", nil, &testOut); err != nil || !testOut.OK {
+		t.Fatalf("plugin.translation.test A: out=%+v err=%v", testOut, err)
+	}
+	if !srvA.RedactedNodeConfig().Translation.Enabled {
+		t.Fatalf("expected successful plugin.translation.test to enable local translation backend on Node A")
+	}
+
+	// 2. With AllowMeshBorrow=false, Node A must STILL serve its own plugin.translation.translate,
+	//    while mesh.translate.invoke continues refusing peer borrowing with 503.
+	var localOut MeshTranslateInvokeOutput
+	if _, err := cliA.Call(ctx, "plugin.translation.translate", MeshTranslateInvokeInput{
+		Op:       "analyze_chinese",
+		Text:     "I fixed the cache invalidation bug.",
+		Learning: true,
+	}, &localOut); err != nil {
+		t.Fatalf("plugin.translation.translate on Node A with AllowMeshBorrow=false failed: %v", err)
+	}
+	if !strings.Contains(localOut.Translated, "缓存失效") {
+		t.Fatalf("unexpected local translation output: %+v", localOut)
+	}
+	if _, err := cliA.Call(ctx, "mesh.translate.invoke", MeshTranslateInvokeInput{
+		Op:   "analyze_chinese",
+		Text: "architecture",
+	}, &localOut); err == nil || !strings.Contains(err.Error(), "does not offer mesh translation borrowing") {
+		t.Fatalf("expected mesh.translate.invoke to keep rejecting when AllowMeshBorrow=false, got err=%v", err)
+	}
+
+	// 3. Node B (Enabled=false, no peers yet) must return a clear 503 unavailability error,
+	//    not the misleading mesh borrowing refusal error.
+	if _, err := cliB.Call(ctx, "plugin.translation.translate", MeshTranslateInvokeInput{
+		Op:   "analyze_chinese",
+		Text: "architecture",
+	}, &localOut); err == nil || !strings.Contains(err.Error(), "no translation backend available on this node or mesh") {
+		t.Fatalf("expected clear unavailability error on unconfigured Node B, got err=%v", err)
+	}
+
+	// 4. Enable AllowMeshBorrow on Node A and pair Node B -> Node A:
+	//    Node B's plugin.translation.translate must automatically borrow from Node A.
+	ncA = srvA.RedactedNodeConfig()
+	ncA.Translation.AllowMeshBorrow = true
+	if _, err := cliA.Call(ctx, "config.node.set", NodeConfigSetInput{Config: ncA}, nil); err != nil {
+		t.Fatalf("enable AllowMeshBorrow on A: %v", err)
+	}
+	tokAforB, _, err := cliA.MintPairedClient(ctx, "Node B")
+	if err != nil {
+		t.Fatalf("mint token on A: %v", err)
+	}
+	if _, err := cliB.CallRaw(ctx, "hosts.put", HostsPutInput{
+		Host: HostRecord{
+			ID:        "host:mac-a",
+			Label:     "Mac A",
+			Endpoints: []string{tcpA},
+			Token:     tokAforB,
+		},
+	}); err != nil {
+		t.Fatalf("B hosts.put A: %v", err)
+	}
+	waitForMeshNodeOnline(t, ctx, cliB, "host:mac-a")
+
+	var borrowedOut MeshTranslateInvokeOutput
+	if _, err := cliB.Call(ctx, "plugin.translation.translate", MeshTranslateInvokeInput{
+		Op:       "analyze_chinese",
+		Text:     "I fixed the cache invalidation bug.",
+		Learning: true,
+	}, &borrowedOut); err != nil {
+		t.Fatalf("expected Node B plugin.translation.translate to borrow from Node A, got err=%v", err)
+	}
+	if !strings.Contains(borrowedOut.Translated, "缓存失效") || borrowedOut.ProviderNodeID != srvA.hostID {
+		t.Fatalf("unexpected borrowed output: %+v (want providerNodeID=%q)", borrowedOut, srvA.hostID)
+	}
+	if srvB.RedactedNodeConfig().Translation.Enabled {
+		t.Fatalf("expected Node B local translation Enabled to remain false after mesh borrow")
+	}
+}

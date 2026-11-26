@@ -117,7 +117,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 			switch ev.Type {
 			case "kong_cli_changed":
 				kongEvents++
-			case "external_cli_changed":
+			case "provider_binary_changed":
 				extEvents++
 			}
 			evMu.Unlock()
@@ -143,24 +143,24 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	}
 
 	var listMap map[string]agentsvc.CodexBinaryState
-	if _, err := cl.Call(ctx, "cli.runtime.list", nil, &listMap); err != nil {
-		t.Fatalf("cli.runtime.list: %v", err)
+	if _, err := cl.Call(ctx, "provider.binary.list", nil, &listMap); err != nil {
+		t.Fatalf("provider.binary.list: %v", err)
 	}
 	if !listMap[agentsvc.EngineClaude].Installed || listMap[agentsvc.EngineClaude].InstalledVersion != "2.0.70" {
 		t.Fatalf("unexpected claude state in list: %+v", listMap[agentsvc.EngineClaude])
 	}
 
 	var cSt agentsvc.CodexBinaryState
-	if _, err := cl.Call(ctx, "cli.runtime.check_updates", map[string]any{"driver": "claude"}, &cSt); err != nil {
-		t.Fatalf("cli.runtime.check_updates(claude): %v", err)
+	if _, err := cl.Call(ctx, "provider.binary.check_updates", map[string]any{"driver": "claude"}, &cSt); err != nil {
+		t.Fatalf("provider.binary.check_updates(claude): %v", err)
 	}
 	if !cSt.UpdateAvailable || cSt.LatestVersion != "2.0.81" {
 		t.Fatalf("expected claude update 2.0.81 available, got %+v", cSt)
 	}
 
 	var uninstallSt agentsvc.CodexBinaryState
-	if _, err := cl.Call(ctx, "cli.runtime.uninstall", map[string]any{"driver": "claude"}, &uninstallSt); err != nil {
-		t.Fatalf("cli.runtime.uninstall(claude): %v", err)
+	if _, err := cl.Call(ctx, "provider.binary.uninstall", map[string]any{"driver": "claude"}, &uninstallSt); err != nil {
+		t.Fatalf("provider.binary.uninstall(claude): %v", err)
 	}
 	if uninstallSt.Installed || uninstallSt.CanRemove {
 		t.Fatalf("expected Claude to be uninstalled over RPC, got %+v", uninstallSt)
@@ -174,6 +174,6 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	ke, ee := kongEvents, extEvents
 	evMu.Unlock()
 	if ke < 2 || ee < 1 {
-		t.Fatalf("expected kong_cli_changed (>=2) and external_cli_changed (>=1) events, got %d and %d", ke, ee)
+		t.Fatalf("expected kong_cli_changed (>=2) and provider_binary_changed (>=1) events, got %d and %d", ke, ee)
 	}
 }

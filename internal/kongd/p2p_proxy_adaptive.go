@@ -123,7 +123,8 @@ func normalizeRelayHostKey(raw string) string {
 
 var (
 	adaptiveIrohProxyCacheMu sync.Mutex
-	adaptiveIrohProxyCache   = map[string]adaptiveIrohProxyCacheEntry{}
+	//archlint:allow ARCH-GLOBAL-MAP bounded TTL cache of probed relay proxy URLs
+	adaptiveIrohProxyCache = map[string]adaptiveIrohProxyCacheEntry{}
 )
 
 type adaptiveIrohProxyCacheEntry struct {

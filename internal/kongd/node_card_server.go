@@ -98,6 +98,7 @@ func (s *Server) currentNodeCardLocked() NodeCard {
 		Label:        s.currentHostLabelLocked(),
 		Platform:     platformSlugForGOOS(runtime.GOOS),
 		TLSFP:        s.network.TLSFingerprint,
+		MachineSlot:  s.machineSlot,
 		Capabilities: capVal,
 		Channels: NodeChannelManifest{
 			LAN: LANChannelInfo{

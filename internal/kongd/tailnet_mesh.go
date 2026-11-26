@@ -280,6 +280,7 @@ func (s *Server) wakeTailscaleAutoMesh() {
 	}
 }
 
+//archlint:keep synchronous Tailscale mesh sync seam invoked by deterministic unit tests
 func (s *Server) syncTailscaleAutoMeshNow(ctx context.Context) error {
 	if s == nil {
 		return nil

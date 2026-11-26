@@ -528,10 +528,10 @@ func TestServerRefusesCorruptPersistentState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := putRawConfigInDB(cfg.StateDir, sharedStateConfigKey, "{broken"); err != nil {
+	if err := putRawConfigInDB(cfg.StateDir, nodeConfigKey, "{broken"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewServer(cfg, nil); err == nil || !strings.Contains(err.Error(), "shared state") {
+	if _, err := NewServer(cfg, nil); err == nil || !strings.Contains(err.Error(), "read node config") {
 		t.Fatal("corrupt state ignored", err)
 	}
 	if _, err := os.Stat(cfg.SocketPath); !os.IsNotExist(err) {

@@ -65,14 +65,14 @@ func TestExternalImportListAndSelectiveSyncRPC(t *testing.T) {
 	call := func(method string, payload any) json.RawMessage {
 		t.Helper()
 		raw, _ := json.Marshal(payload)
-		res, apiErr := srv.dispatchClaudeMethod(ctx, peer, method, raw)
+		res, apiErr := srv.dispatchProviderMethod(ctx, peer, method, raw)
 		if apiErr != nil {
 			t.Fatalf("%s failed: %+v", method, apiErr)
 		}
 		return res
 	}
 
-	listRaw := call("claude.session.list_external", map[string]any{"project_id": proj.ID})
+	listRaw := call("provider.external_sessions.list", map[string]any{"driver": agentsvc.EngineClaude, "project_id": proj.ID})
 	var listRes struct {
 		Threads []agentsvc.ExternalThreadCandidate `json:"threads"`
 	}
@@ -83,7 +83,8 @@ func TestExternalImportListAndSelectiveSyncRPC(t *testing.T) {
 		t.Fatalf("expected 2 listed Claude threads, got %+v", listRes.Threads)
 	}
 
-	syncRaw := call("claude.session.sync_external", map[string]any{
+	syncRaw := call("provider.external_sessions.sync", map[string]any{
+		"driver":     agentsvc.EngineClaude,
 		"project_id": proj.ID,
 		"thread_ids": []string{idA},
 	})

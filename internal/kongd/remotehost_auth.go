@@ -3,7 +3,6 @@
 package kongd
 
 import (
-	"context"
 	"strings"
 	"time"
 )
@@ -113,16 +112,4 @@ func (a *remoteHostAuthorizer) Authorize(subj remoteHostSubject, action remoteHo
 	default:
 		return RemoteHostAPIError(ErrCodeDesktopIdentityRequired, "A paired device identity is required.")
 	}
-}
-
-// contextWithRemoteHostSubject records the resolved subject on a request.
-type remoteHostSubjectKey struct{}
-
-func remoteHostSubjectFromContext(ctx context.Context) (remoteHostSubject, bool) {
-	s, ok := ctx.Value(remoteHostSubjectKey{}).(remoteHostSubject)
-	return s, ok
-}
-
-func withRemoteHostSubject(ctx context.Context, s remoteHostSubject) context.Context {
-	return context.WithValue(ctx, remoteHostSubjectKey{}, s)
 }

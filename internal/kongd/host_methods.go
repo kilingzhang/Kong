@@ -81,6 +81,9 @@ func (s *Server) registerHostMethods() {
 		}
 		if saved.HostID != "" {
 			s.clearTailscaleOptOut(saved.HostID)
+			if s.clearICloudOptOut(saved.HostID) && peerSourceForHostRecord(saved) == "icloud" {
+				s.wakeICloudMesh()
+			}
 		}
 		if changed {
 			s.broadcastHostsChanged(listOut)
@@ -102,6 +105,8 @@ func (s *Server) registerHostMethods() {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid hosts.remove payload")
 		}
 		var removedTailscaleHostID string
+		var removedICloudHostID string
+		var removedICloudOnline bool
 		if before, lErr := s.hosts.list(false); lErr == nil {
 			id := strings.TrimSpace(in.ID)
 			label := strings.TrimSpace(in.Label)
@@ -109,6 +114,14 @@ func (s *Server) registerHostMethods() {
 				if (id != "" && rec.ID == id) || (label != "" && strings.EqualFold(rec.Label, label)) {
 					if strings.EqualFold(strings.TrimSpace(rec.Source), "tailscale") && strings.TrimSpace(rec.HostID) != "" {
 						removedTailscaleHostID = strings.TrimSpace(rec.HostID)
+					}
+					if peerSourceForHostRecord(rec) == "icloud" && strings.TrimSpace(rec.HostID) != "" {
+						removedICloudHostID = strings.TrimSpace(rec.HostID)
+						if s.peerHub != nil {
+							_, okByID := s.peerHub.PeerClient(rec.ID)
+							_, okByHost := s.peerHub.PeerClient(removedICloudHostID)
+							removedICloudOnline = okByID || okByHost
+						}
 					}
 					break
 				}
@@ -120,6 +133,12 @@ func (s *Server) registerHostMethods() {
 		}
 		if removed && removedTailscaleHostID != "" {
 			s.addTailscaleOptOut(removedTailscaleHostID)
+		}
+		if removed && removedICloudHostID != "" {
+			s.addICloudOptOut(removedICloudHostID)
+			if !removedICloudOnline {
+				s.deleteICloudNodeCardAsync(removedICloudHostID)
+			}
 		}
 		if changed {
 			s.broadcastHostsChanged(listOut)
@@ -156,6 +175,9 @@ func (s *Server) registerHostMethods() {
 		}
 		if saved.HostID != "" {
 			s.clearTailscaleOptOut(saved.HostID)
+			if s.clearICloudOptOut(saved.HostID) && peerSourceForHostRecord(saved) == "icloud" {
+				s.wakeICloudMesh()
+			}
 		}
 		if changed {
 			s.broadcastHostsChanged(listOut)

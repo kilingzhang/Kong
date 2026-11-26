@@ -125,6 +125,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	defaultDrivers := []agentsvc.ProviderDriver{
 		codex.NewDriver(codex.Options{Service: svc}),
 		claude.NewDriver(claude.Options{
+			Service: svc,
 			ResolveExecutablePath: func() string {
 				return svc.ResolveClaudeBinaryPath(context.Background())
 			},
@@ -150,6 +151,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 			OnControlCancelRequest:         svc.DismissPendingRequest,
 		}),
 		acp.NewDriver(acp.Options{
+			Service:              svc,
 			KongExecutable:       kongExe,
 			ClientVersion:        Version,
 			SkillCatalogProvider: svc.ListUniversalSkills,
@@ -158,6 +160,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 			},
 		}),
 		pi.NewDriver(pi.Options{
+			Service:              svc,
 			SkillCatalogProvider: svc.ListUniversalSkills,
 			ResolveExecutablePath: func(ctx context.Context) string {
 				return svc.ResolveExternalCLIBinaryPath(ctx, agentsvc.EnginePi)

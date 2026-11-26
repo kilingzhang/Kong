@@ -65,13 +65,11 @@ func (s *Server) statusLocked(caller *Principal) ServerStatus {
 		ExitEmpty:       s.cfg.ExitEmpty,
 		ClientCount:     len(s.clients),
 		Config: ConfigSummary{
-			Generation:   s.configGen,
-			ScriptEngine: "moejs",
-			PluginCount:  len(s.jsPlugins),
+			Generation:  s.configGen,
+			PluginCount: len(s.listPluginsLocked()),
 		},
 		Listeners:     slices.Clone(s.listeners),
 		You:           youCopy,
-		StateRevision: s.stateRev,
 		ServerDomain:  ServerDomainID(),
 		ActiveTurns:   s.activeTurnCountLocked(),
 		ScreenViewers: viewers,
@@ -87,18 +85,6 @@ func (s *Server) activeTurnCountLocked() int {
 		return 0
 	}
 	return s.agent.ActiveTurnCount()
-}
-
-func (s *Server) stateSnapshotLocked() StateSnapshot {
-	cp := make(map[string]any, len(s.stateData))
-	for k, v := range s.stateData {
-		cp[k] = v
-	}
-	return StateSnapshot{
-		Revision:  s.stateRev,
-		Data:      cp,
-		UpdatedAt: s.stateUpdatedAt,
-	}
 }
 
 func (s *Server) clientSummaryLocked(cl *clientState) ClientSummary {
@@ -130,9 +116,6 @@ func (s *Server) broadcastAllLocked(evType string, payload any) {
 		if cl.ActiveConn != nil {
 			cl.ActiveConn.enqueueEvent(evType, raw)
 		}
-	}
-	if srvScript := s.serverScript; srvScript != nil {
-		go srvScript.emitEvent(context.Background(), evType, raw)
 	}
 }
 
@@ -178,12 +161,6 @@ func (s *Server) broadcastAgentIndexLocked(wireSnap agentsvc.IndexSnapshot) {
 			rawSnap, _ = json.Marshal(wireSnap)
 		}
 		cc.enqueueEvent("agent_index_changed", rawSnap)
-	}
-	if srvScript := s.serverScript; srvScript != nil {
-		if rawSnap == nil {
-			rawSnap, _ = json.Marshal(wireSnap)
-		}
-		go srvScript.emitEvent(context.Background(), "agent_index_changed", rawSnap)
 	}
 }
 
@@ -256,9 +233,6 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 	if strings.HasPrefix(method, "management.") {
 		return s.dispatchManagement(ctx, cc, p, method, payload)
 	}
-	if strings.HasPrefix(method, "server.tailscale.") {
-		return s.dispatchTailscaleMethod(ctx, cc, p, method, payload)
-	}
 	switch method {
 	// --- Server Lifecycle & Introspection ---
 	case "server.status":
@@ -273,7 +247,6 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 			ControlProto:   ControlProtocol,
 			APIMinRevision: MinAPIRevision,
 			APIMaxRevision: CurrentAPIRevision,
-			ScriptRuntime:  "github.com/MoeForge/moejs",
 		})
 
 	case "server.whoami":
@@ -354,7 +327,6 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 			DataTickets:  dataTickets,
 		}
 		if !in.Lite {
-			out.State = s.stateSnapshotLocked()
 			out.Plugins = s.listPluginsLocked()
 			out.Extensions = extSnap.Extensions
 			out.ExtCatalog = extSnap.Catalog
@@ -414,157 +386,21 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 		}
 		return marshalResp(map[string]any{"stopping": true})
 
-	case "server.config_reload", "plugin.reload":
+	case "server.config_reload":
 		s.mu.Lock()
-		s.reloadPluginsAndConfigLocked()
 		s.configGen++
 		gen := s.configGen
 		plugins := s.listPluginsLocked()
-		pDiags := slices.Clone(s.pluginDiags)
-		sDiags := slices.Clone(s.scriptDiags)
-		s.broadcastAllLocked("keymap_changed", map[string]any{"generation": gen})
-		for _, pl := range plugins {
-			if pl.Runtime == "moejs" {
-				s.broadcastAllLocked("plugin_changed", pl)
-			}
-		}
 		s.mu.Unlock()
 		return marshalResp(map[string]any{
-			"generation":         gen,
-			"plugins":            plugins,
-			"plugin_diagnostics": pDiags,
-			"script_diagnostics": sDiags,
-		})
-
-	case "plugin.list":
-		s.mu.Lock()
-		plugins := s.listPluginsLocked()
-		pDiags := slices.Clone(s.pluginDiags)
-		s.mu.Unlock()
-		return marshalResp(map[string]any{
-			"plugins":     plugins,
-			"diagnostics": pDiags,
+			"generation": gen,
+			"plugins":    plugins,
 		})
 
 	case "help.all":
 		return marshalResp(s.buildHelpObject())
 
-	// --- Generic Shared State Store ---
-	case "state.get":
-		s.mu.Lock()
-		snap := s.stateSnapshotLocked()
-		s.mu.Unlock()
-		return marshalResp(snap)
-
-	case "state.set":
-		var in struct {
-			Data map[string]any `json:"data"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || in.Data == nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "data object is required")
-		}
-		s.mu.Lock()
-		snap, apiErr := s.commitStateLocked(in.Data)
-		s.mu.Unlock()
-		if apiErr != nil {
-			return nil, apiErr
-		}
-		return marshalResp(snap)
-
-	case "state.patch":
-		var in struct {
-			Merge *bool          `json:"merge,omitempty"`
-			Patch map[string]any `json:"patch"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || in.Patch == nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "patch object is required")
-		}
-		merge := true
-		if in.Merge != nil {
-			merge = *in.Merge
-		}
-		s.mu.Lock()
-		next := make(map[string]any, len(s.stateData)+len(in.Patch))
-		if merge {
-			for k, v := range s.stateData {
-				next[k] = v
-			}
-		}
-		for k, v := range in.Patch {
-			if v == nil {
-				delete(next, k)
-			} else {
-				next[k] = v
-			}
-		}
-		snap, apiErr := s.commitStateLocked(next)
-		s.mu.Unlock()
-		if apiErr != nil {
-			return nil, apiErr
-		}
-		return marshalResp(snap)
-
-	// --- Client Management, moejs Scripts, Keymaps & Reverse RPC ---
-	case "client.list":
-		s.mu.Lock()
-		out := make([]ClientSummary, 0, len(s.clients))
-		for _, cl := range s.clients {
-			out = append(out, s.clientSummaryLocked(cl))
-		}
-		s.mu.Unlock()
-		return marshalResp(map[string]any{"clients": out})
-
-	case "client.inspect":
-		var in struct {
-			ClientID string `json:"client_id"`
-		}
-		_ = json.Unmarshal(payload, &in)
-		s.mu.Lock()
-		targetID := in.ClientID
-		if targetID == "" && cc != nil && cc.client != nil {
-			targetID = cc.client.ID
-		}
-		cl, ok := s.clients[targetID]
-		if !ok {
-			s.mu.Unlock()
-			return nil, NewAPIError(ErrCodeNotFound, 404, "client not found")
-		}
-		sum := s.clientSummaryLocked(cl)
-		s.mu.Unlock()
-		return marshalResp(sum)
-
-	case "client.set_label":
-		var in struct {
-			Label string `json:"label"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid payload")
-		}
-		if cc == nil || cc.client == nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, "requires a client connection")
-		}
-		s.mu.Lock()
-		if cc.client.Info == nil {
-			cc.client.Info = &ClientSelfInfo{}
-		}
-		cc.client.Info.Label = in.Label
-		sum := s.clientSummaryLocked(cc.client)
-		s.broadcastAllLocked("client_changed", sum)
-		s.mu.Unlock()
-		return marshalResp(sum)
-
-	case "client.set_script":
-		return s.handleClientSetScript(cc, p, payload)
-
-	case "client.keymap":
-		return s.handleClientKeymap(cc)
-
-	case "client.key":
-		return s.handleClientKey(ctx, cc, p, payload)
-
-	case "client.action":
-		return s.handleClientAction(ctx, cc, p, payload)
-
+	// --- Reverse RPC ---
 	case "client.perform":
 		return s.handleClientPerform(ctx, cc, p, payload)
 
@@ -572,16 +408,13 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 		return s.handleClientReply(cc, payload)
 	}
 
-	if strings.HasPrefix(method, "agent.") || strings.HasPrefix(method, "codex.") {
+	if strings.HasPrefix(method, "agent.") {
 		return s.dispatchAgentMethod(ctx, cc, method, payload)
 	}
-	if strings.HasPrefix(method, "antigravity.") {
-		return s.dispatchAntigravityMethod(ctx, cc, method, payload)
+	if strings.HasPrefix(method, "provider.") {
+		return s.dispatchProviderMethod(ctx, cc, method, payload)
 	}
-	if strings.HasPrefix(method, "claude.") {
-		return s.dispatchClaudeMethod(ctx, cc, method, payload)
-	}
-	if strings.HasPrefix(method, "cli.runtime.") || strings.HasPrefix(method, "kong.cli.") {
+	if strings.HasPrefix(method, "kong.cli.") {
 		return s.dispatchCLIRuntimeMethod(ctx, cc, method, payload)
 	}
 	if strings.HasPrefix(method, "usage.") {
@@ -591,7 +424,7 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 		return s.dispatchCreationMethod(ctx, p, method, payload)
 	}
 
-	// 1. Check custom Go methods registered via Server.RegisterMethod.
+	// Check custom Go methods registered via Server.RegisterMethod.
 	s.mu.Lock()
 	goEntry, hasGo := s.goMethods[method]
 	s.mu.Unlock()
@@ -603,150 +436,7 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 		return marshalResp(res)
 	}
 
-	// 2. Check `<plugin_name>.<short_method>` across loaded moejs JS/TS plugins.
-	s.mu.Lock()
-	var matchedPlugin *MoeJSPlugin
-	var shortMethod string
-	for pName, pl := range s.jsPlugins {
-		prefix := pName + "."
-		if strings.HasPrefix(method, prefix) {
-			short := strings.TrimPrefix(method, prefix)
-			if short != "" && !strings.Contains(short, ".") {
-				matchedPlugin = pl
-				shortMethod = short
-				break
-			}
-		}
-	}
-	s.mu.Unlock()
-	if matchedPlugin != nil {
-		return matchedPlugin.Call(ctx, shortMethod, payload)
-	}
-
 	return nil, NewAPIError(ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
-}
-
-func (s *Server) handleClientSetScript(cc *controlConn, p Principal, payload json.RawMessage) (json.RawMessage, *APIError) {
-	if cc == nil || cc.client == nil {
-		return nil, NewAPIError(ErrCodeConflict, 409, "client.set_script requires a client connection")
-	}
-	var in SetScriptInput
-	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-	}
-
-	caller := func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, *APIError) {
-		return s.dispatchMethod(ctx, cc, p, method, raw)
-	}
-	bundle, diags := compileScriptBundle(in.Scripts, caller, s.logger)
-
-	s.mu.Lock()
-	cc.client.Script = bundle
-	s.mu.Unlock()
-
-	return marshalResp(SetScriptOutput{
-		Bindings:    bundle.bindingKeys(),
-		Diagnostics: diags,
-	})
-}
-
-func (s *Server) handleClientKeymap(cc *controlConn) (json.RawMessage, *APIError) {
-	var entries []KeymapEntry
-	s.mu.Lock()
-	srvScript := s.serverScript
-	var cliScript *scriptBundle
-	if cc != nil && cc.client != nil {
-		cliScript = cc.client.Script
-	}
-	s.mu.Unlock()
-
-	entries = append(entries, srvScript.keymapEntries("config")...)
-	entries = append(entries, cliScript.keymapEntries("client")...)
-	return marshalResp(map[string]any{"bindings": entries})
-}
-
-func (s *Server) handleClientKey(ctx context.Context, cc *controlConn, p Principal, payload json.RawMessage) (json.RawMessage, *APIError) {
-	var in struct {
-		Key  string         `json:"key"`
-		Data map[string]any `json:"data,omitempty"`
-	}
-	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Key) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "key is required")
-	}
-
-	s.mu.Lock()
-	var cliScript *scriptBundle
-	clientID := ""
-	if cc != nil && cc.client != nil {
-		cliScript = cc.client.Script
-		clientID = cc.client.ID
-	}
-	srvScript := s.serverScript
-	s.mu.Unlock()
-
-	evCtx := map[string]any{
-		"key":       in.Key,
-		"client_id": clientID,
-		"data":      in.Data,
-	}
-
-	if handled, delegated, res, apiErr := cliScript.runKey(ctx, in.Key, evCtx); handled {
-		if apiErr != nil {
-			return nil, apiErr
-		}
-		if delegated != "" {
-			actPayload, _ := json.Marshal(map[string]any{"action": delegated, "args": in.Data})
-			return s.handleClientAction(ctx, cc, p, actPayload)
-		}
-		return marshalResp(map[string]any{"handled": true, "source": "client", "result": res})
-	}
-
-	if handled, delegated, res, apiErr := srvScript.runKey(ctx, in.Key, evCtx); handled {
-		if apiErr != nil {
-			return nil, apiErr
-		}
-		if delegated != "" {
-			actPayload, _ := json.Marshal(map[string]any{"action": delegated, "args": in.Data})
-			return s.handleClientAction(ctx, cc, p, actPayload)
-		}
-		return marshalResp(map[string]any{"handled": true, "source": "config", "result": res})
-	}
-
-	return marshalResp(map[string]any{"handled": false})
-}
-
-func (s *Server) handleClientAction(ctx context.Context, cc *controlConn, p Principal, payload json.RawMessage) (json.RawMessage, *APIError) {
-	var in struct {
-		Action string          `json:"action"`
-		Args   json.RawMessage `json:"args,omitempty"`
-	}
-	if err := json.Unmarshal(payload, &in); err != nil || in.Action == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "action is required")
-	}
-
-	s.mu.Lock()
-	var cliScript *scriptBundle
-	clientID := ""
-	if cc != nil && cc.client != nil {
-		cliScript = cc.client.Script
-		clientID = cc.client.ID
-	}
-	srvScript := s.serverScript
-	s.mu.Unlock()
-
-	actCtx := map[string]any{
-		"action":    in.Action,
-		"client_id": clientID,
-	}
-
-	if found, res, apiErr := cliScript.runAction(ctx, in.Action, actCtx, in.Args); found {
-		return res, apiErr
-	}
-	if found, res, apiErr := srvScript.runAction(ctx, in.Action, actCtx, in.Args); found {
-		return res, apiErr
-	}
-
-	return s.dispatchMethod(ctx, cc, p, in.Action, in.Args)
 }
 
 func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p Principal, payload json.RawMessage) (json.RawMessage, *APIError) {

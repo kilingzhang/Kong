@@ -53,6 +53,9 @@ type Config struct {
 	// AppleCloudStatus supplies the current Apple Account status when the
 	// daemon runs without its native registrar, such as isolated tests.
 	AppleCloudStatus func(context.Context) (applecloud.AccountStatus, error) `json:"-"`
+	// MachineSlot optionally overrides the derived per-machine installation slot
+	// identifier used to prune superseded CloudKit records in tests.
+	MachineSlot string `json:"-"`
 	// ServerUI runs the hidden macOS event loop that owns the sharing
 	// indicator and permission guides.
 	ServerUI bool `json:"-"`

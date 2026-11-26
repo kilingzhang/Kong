@@ -285,16 +285,6 @@ func (m *ExtensionManager) clearSessionHookState(sessionID string) {
 	m.bootstrapMu.Unlock()
 }
 
-func (m *ExtensionManager) resetSelectionDedupForSession(sessionID string) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return
-	}
-	m.bootstrapMu.Lock()
-	delete(m.selectionDedup, sid)
-	m.bootstrapMu.Unlock()
-}
-
 func (m *ExtensionManager) recordSelectionContextChanged(sessionID, pluginID, wrapped string) bool {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {

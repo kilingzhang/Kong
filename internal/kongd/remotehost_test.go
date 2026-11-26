@@ -320,9 +320,6 @@ func TestRemoteHostScreenLockAndSecureInputNeverInterruptSessionOrControl(t *tes
 	}
 
 	env.locked = true
-	if block := env.mgr.CheckSecurity(); block != nil {
-		t.Fatalf("screen lock must not block remote desktop, got %v", block)
-	}
 	select {
 	case <-viewer.closed:
 		t.Fatal("locking the Mac must not close an active stream")
@@ -337,9 +334,6 @@ func TestRemoteHostScreenLockAndSecureInputNeverInterruptSessionOrControl(t *tes
 
 	env.locked = false
 	env.secure = true
-	if block := env.mgr.CheckSecurity(); block != nil {
-		t.Fatalf("secure input must not block remote desktop, got %v", block)
-	}
 	select {
 	case <-viewer.closed:
 		t.Fatal("secure input must not close an active stream")

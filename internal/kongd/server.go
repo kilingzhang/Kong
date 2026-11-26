@@ -108,7 +108,6 @@ type clientState struct {
 	ReconnectToken string
 	Principal      Principal
 	Info           *ClientSelfInfo
-	Script         *scriptBundle
 	ActiveConn     *controlConn
 	DisconnectedAt time.Time
 }
@@ -329,6 +328,7 @@ type Server struct {
 	commandResults       map[string]CommandResult
 	cfg                  Config
 	hostID               string
+	machineSlot          string
 	instanceID           string
 	responsiblePath      string
 	startedAt            time.Time
@@ -338,6 +338,9 @@ type Server struct {
 	tickets              *dataTicketStore
 	meshBackend           meshRegistrarBackend
 	meshRegistrar         *meshRegistrar
+	icloudOptOutMu        sync.Mutex
+	icloudOptOutLoaded    bool
+	icloudOptOut          map[string]bool
 	tailscaleMesh         *tailscaleMeshSync
 	tsOptOutMu            sync.Mutex
 	tsOptOutLoaded        bool
@@ -348,15 +351,8 @@ type Server struct {
 
 	mu                sync.Mutex
 	configGen         uint64
-	stateRev          uint64
-	stateData         map[string]any
-	stateUpdatedAt    time.Time
 	goMethods         map[string]goMethodEntry
 	modules           []ServerModule
-	jsPlugins         map[string]*MoeJSPlugin // pluginName -> plugin
-	pluginDiags       []ScriptDiagnostic
-	scriptDiags       []ScriptDiagnostic
-	serverScript      *scriptBundle
 	listeners         []ListenerInfo
 	clients           map[string]*clientState
 	tokens            map[string]string // reconnectToken -> clientID
@@ -420,11 +416,16 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		return nil, err
 	}
 	hostID := idRow.HostID
+	machineSlot := strings.ToLower(strings.TrimSpace(resolved.MachineSlot))
+	if machineSlot == "" {
+		machineSlot = machineSlotForStateDir(resolved.StateDir)
+	}
 
 	s := &Server{
 		db:              db,
 		cfg:             resolved,
 		hostID:          hostID,
+		machineSlot:     machineSlot,
 		instanceID:      randomHex(16),
 		responsiblePath: exePath,
 		startedAt:       time.Now().UTC(),
@@ -432,21 +433,13 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		hosts:           newHostStoreWithDB(resolved.StateDir, db),
 		tickets:         newDataTicketStore(),
 		configGen:       1,
-		stateRev:        1,
-		stateData:       make(map[string]any),
-		stateUpdatedAt:  time.Now().UTC(),
 		goMethods:       make(map[string]goMethodEntry),
-		jsPlugins:       make(map[string]*MoeJSPlugin),
 		clients:         make(map[string]*clientState),
 		tokens:          make(map[string]string),
 		pendingPerforms: make(map[string]pendingPerformEntry),
 		agentSubs:       make(map[string]map[*controlConn]struct{}),
 		connSubs:        make(map[*controlConn]map[string]struct{}),
 		shutdownCh:      make(chan struct{}),
-	}
-	if err := s.loadPersistentState(); err != nil {
-		_ = db.Close()
-		return nil, err
 	}
 	if err := s.loadServerSettings(); err != nil {
 		_ = db.Close()
@@ -535,33 +528,39 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		// only, never message text.
 		Diag: s.logDiagnostic,
 		OnBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
+			if st.Driver == "" {
+				st.Driver = agentsvc.EngineCodex
+			}
 			s.mu.Lock()
-			s.broadcastAllLocked("codex_binary_changed", st)
+			s.broadcastAllLocked("provider_binary_changed", st)
 			s.mu.Unlock()
 		},
 		OnCodexStatusChanged: func(st agentsvc.DaemonStatus) {
 			s.mu.Lock()
-			s.broadcastAllLocked("codex_status_changed", st)
+			s.broadcastAllLocked("provider_status_changed", agentsvc.BuildCodexProviderStatusSnapshot(st))
 			s.mu.Unlock()
 		},
 		OnAntigravityBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
+			if st.Driver == "" {
+				st.Driver = agentsvc.EngineAntigravity
+			}
 			s.mu.Lock()
-			s.broadcastAllLocked("antigravity_binary_changed", st)
+			s.broadcastAllLocked("provider_binary_changed", st)
 			s.mu.Unlock()
 		},
 		OnAntigravityStatusChanged: func(st agentsvc.AntigravityStatus) {
 			s.mu.Lock()
-			s.broadcastAllLocked("antigravity_status_changed", st)
+			s.broadcastAllLocked("provider_status_changed", agentsvc.BuildAntigravityProviderStatusSnapshot(st))
 			s.mu.Unlock()
 		},
 		OnClaudeStatusChanged: func(st agentsvc.ClaudeStatus) {
 			s.mu.Lock()
-			s.broadcastAllLocked("claude_status_changed", st)
+			s.broadcastAllLocked("provider_status_changed", agentsvc.BuildClaudeProviderStatusSnapshot("", st))
 			s.mu.Unlock()
 		},
 		OnExternalCLIBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
 			s.mu.Lock()
-			s.broadcastAllLocked("external_cli_changed", st)
+			s.broadcastAllLocked("provider_binary_changed", st)
 			s.mu.Unlock()
 		},
 		OnKongCLIStateChanged: func(st agentsvc.KongCLICommandState) {
@@ -809,7 +808,6 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 	agentSvc.SetExtensionBridge(extMgr)
 	s.registerExtensionMethods()
 	s.commandResults = make(map[string]CommandResult)
-	s.reloadPluginsAndConfigLocked()
 	return s, nil
 }
 
@@ -824,61 +822,8 @@ func (s *Server) RegisterMethod(name, description string, ordered bool, handler 
 	s.mu.Unlock()
 }
 
-// RegisterJSPlugin compiles and registers a sandboxed moejs JS/TS plugin from source code.
-func (s *Server) RegisterJSPlugin(name, source string) (PluginInfo, error) {
-	var pluginName string
-	p, err := newInlineMoeJSPlugin(name, source, func(ev string, payload any) {
-		s.mu.Lock()
-		s.broadcastAllLocked("plugin_event", map[string]any{
-			"plugin": pluginName,
-			"event":  ev,
-			"data":   payload,
-		})
-		s.mu.Unlock()
-	}, s.logger)
-	if err != nil {
-		return PluginInfo{}, err
-	}
-	pluginName = p.Info().Name
-	s.mu.Lock()
-	s.jsPlugins[pluginName] = p
-	info := p.Info()
-	s.broadcastAllLocked("plugin_changed", info)
-	s.mu.Unlock()
-	return info, nil
-}
-
-func (s *Server) reloadPluginsAndConfigLocked() {
-	_ = os.MkdirAll(s.cfg.PluginsDir(), 0700)
-	filePlugins, pDiags := LoadMoeJSPluginsDir(s.cfg.PluginsDir(), func(pluginName string) func(string, any) {
-		return func(ev string, payload any) {
-			s.mu.Lock()
-			s.broadcastAllLocked("plugin_event", map[string]any{
-				"plugin": pluginName,
-				"event":  ev,
-				"data":   payload,
-			})
-			s.mu.Unlock()
-		}
-	}, s.logger)
-
-	for name, p := range s.jsPlugins {
-		if p.Info().SourcePath != "" {
-			delete(s.jsPlugins, name)
-		}
-	}
-	for _, p := range filePlugins {
-		s.jsPlugins[p.Info().Name] = p
-	}
-	s.pluginDiags = pDiags
-
-	srvScript, sDiags := LoadServerConfigScript(s.cfg.StateDir, s.internalScriptCall, s.logger)
-	s.serverScript = srvScript
-	s.scriptDiags = sDiags
-}
-
 func (s *Server) listPluginsLocked() []PluginInfo {
-	out := make([]PluginInfo, 0, len(s.jsPlugins)+1)
+	var out []PluginInfo
 	if len(s.goMethods) > 0 {
 		methods := make(map[string]string, len(s.goMethods))
 		for k, v := range s.goMethods {
@@ -891,9 +836,6 @@ func (s *Server) listPluginsLocked() []PluginInfo {
 			Methods:     methods,
 		})
 	}
-	for _, p := range s.jsPlugins {
-		out = append(out, p.Info())
-	}
 	if s.extMgr != nil {
 		out = append(out, s.extMgr.ListAsPluginInfos()...)
 	}
@@ -904,21 +846,6 @@ func (s *Server) listPluginsLocked() []PluginInfo {
 		return out[i].Name < out[j].Name
 	})
 	return out
-}
-
-func (s *Server) internalScriptCall(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
-	uid := os.Getuid()
-	gid := os.Getgid()
-	pid := os.Getpid()
-	sysPrincipal := Principal{
-		Kind:      "peer",
-		Transport: "internal",
-		Display:   "server-script",
-		UID:       &uid,
-		GID:       &gid,
-		PID:       &pid,
-	}
-	return s.dispatchMethod(ctx, nil, sysPrincipal, method, payload)
 }
 
 // validateSocketOwnership keeps a daemon from binding or unlinking a socket
@@ -1621,7 +1548,7 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 // client can hide desktop sharing instead of failing at the first call.
 func (s *Server) welcomeFeatures() []string {
 	features := []string{
-		"moejs_plugins", "moejs_scripts", "extension_bundles", "reverse_rpc",
+		"extension_bundles", "reverse_rpc",
 		"permessage_deflate", "data_tickets", "hosts_overlay", "workspace_fs",
 		FeatureChunkedMessages, FeatureAgentIndexDelta, FeatureMeshRouting,
 	}
@@ -1840,7 +1767,12 @@ func (s *Server) onControlConnExit(cc *controlConn, cleanClose bool) {
 		s.removeClientLocked(cl)
 	} else {
 		cl.DisconnectedAt = time.Now()
-		s.broadcastAllLocked("client_changed", s.clientSummaryLocked(cl))
+		s.broadcastAllLocked("client_changed", ClientSummary{
+			ClientID:  cl.ID,
+			Connected: cl.ActiveConn != nil,
+			Info:      cl.Info,
+			Principal: cl.Principal,
+		})
 	}
 }
 
@@ -1868,7 +1800,6 @@ func (s *Server) reapExpired() {
 	s.tickets.prune()
 	if s.remoteHost != nil {
 		s.remoteHost.Reap()
-		s.remoteHost.CheckSecurity()
 	}
 	s.mu.Lock()
 	now := time.Now()

@@ -1,3 +1,5 @@
+// Package kongdb implements the unified SQLite store (<StateDir>/kong.db).
+// Active spec: docs/specs/mesh-and-store.md
 package kongdb
 
 import (

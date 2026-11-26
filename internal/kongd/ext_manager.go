@@ -1,5 +1,6 @@
 //go:build !ios && !android
 
+// Active spec: docs/specs/extensions.md
 package kongd
 
 import (

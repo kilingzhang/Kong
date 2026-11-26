@@ -777,7 +777,7 @@ func uniqueICloudPeerLabel(desired string, hostID string, existing []HostRecord,
 	return fmt.Sprintf("%s (%s)", base, randomHex(4))
 }
 
-func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, selfHostID string) (bool, HostsListOutput) {
+func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, selfHostID string, optedOut map[string]bool) (bool, HostsListOutput) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
@@ -804,7 +804,11 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 
 	for _, entry := range entries {
 		hid := strings.TrimSpace(entry.HostID)
-		if hid == "" || strings.ToLower(hid) == selfLower {
+		hidLower := strings.ToLower(hid)
+		if hid == "" || hidLower == selfLower {
+			continue
+		}
+		if optedOut != nil && optedOut[hidLower] {
 			continue
 		}
 		var card NodeCard
@@ -897,7 +901,7 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 }
 
 func (hs *hostStore) clearICloudPeers() (bool, HostsListOutput) {
-	return hs.reconcileICloudPeers(nil, "")
+	return hs.reconcileICloudPeers(nil, "", nil)
 }
 
 func isTailscaleAutoMeshRecord(r HostRecord) bool {

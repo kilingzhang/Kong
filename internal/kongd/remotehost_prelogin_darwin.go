@@ -142,6 +142,7 @@ func uninstallPreLoginLaunchAgent(ctx context.Context) error {
 }
 
 func openScreenSharingSettings() error {
+	//archlint:allow ARCH-TCC non-TCC macOS Sharing daemon pane for pre-login loopback unlock
 	cmd := exec.Command("open", "x-apple.systempreferences:com.apple.Sharing-Settings.extension")
 	return cmd.Start()
 }

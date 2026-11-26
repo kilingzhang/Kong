@@ -106,17 +106,6 @@ func TestDaemonAdoptionAndSharedStateSync(t *testing.T) {
 		t.Fatalf("expected kernel peer Principal on unix socket, got %+v", boot1.ServerStatus.You)
 	}
 
-	// Patch shared server state via state.patch.
-	var patched StateSnapshot
-	if _, err := c1.Call(ctx, "state.patch", map[string]any{
-		"patch": map[string]any{"ping_count": 2, "section": "workspace"},
-	}, &patched); err != nil {
-		t.Fatalf("state.patch: %v", err)
-	}
-	if patched.Revision != 2 {
-		t.Fatalf("expected state revision 2, got %d", patched.Revision)
-	}
-
 	// 2. Client 1 closes cleanly (1000). Daemon stays alive; Start() adopts it.
 	c1.Close(ctx)
 	startRes, err := Start(ctx, resolved)
@@ -124,7 +113,7 @@ func TestDaemonAdoptionAndSharedStateSync(t *testing.T) {
 		t.Fatalf("expected idempotent adoption, got %+v err=%v", startRes, err)
 	}
 
-	// 3. Client 2 connects to the adopted daemon and sees the live shared state.
+	// 3. Client 2 connects to the adopted daemon and sees the same instance_id.
 	c2, boot2, err := Connect(ctx, ClientOptions{
 		Config:      resolved,
 		ClientLabel: "client-2",
@@ -137,9 +126,6 @@ func TestDaemonAdoptionAndSharedStateSync(t *testing.T) {
 
 	if boot2.ServerStatus.InstanceID != boot1.ServerStatus.InstanceID {
 		t.Fatal("expected adopted instance_id to match")
-	}
-	if v, _ := boot2.State.Data["ping_count"].(float64); int(v) != 2 {
-		t.Fatalf("expected ping_count=2 on adopted daemon, got %+v", boot2.State.Data)
 	}
 }
 
@@ -214,89 +200,8 @@ func TestReconnectTokenCausalSeqAndReverseRPC(t *testing.T) {
 	}
 }
 
-func TestGoMethodRegistryAndMoeJSPluginsAndScripting(t *testing.T) {
+func TestGoMethodRegistry(t *testing.T) {
 	stateDir := t.TempDir()
-	pluginsDir := filepath.Join(stateDir, "plugins")
-	if err := os.MkdirAll(pluginsDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-
-	// 1. Write a helper TypeScript module + a TypeScript plugin using MoeForge/moejs!
-	helperTS := `
-export function formatItem(prefix: string, title: string): string {
-	return prefix + ": " + title.trim();
-}
-`
-	pluginTS := `
-import { formatItem } from "./_helper.ts";
-
-interface TodoState {
-	items: string[];
-	hash?: string;
-}
-
-export const manifest = {
-	name: "com.kong.todo",
-	description: "Sandboxed TypeScript Plugin powered by MoeForge/moejs",
-	timeout_ms: 80,
-	methods: {
-		add: "Add a todo item",
-		list: "List todo items",
-		infinite: "Test timeout interruption",
-	},
-	events: ["todo_added"],
-};
-
-export function init(): TodoState {
-	return { items: [formatItem("TASK", "Initial item")] };
-}
-
-export function call(ctx: { method: string }, args: { title?: string }, state: TodoState) {
-	if (ctx.method === "add") {
-		if (!args?.title) {
-			throw new Error("bad_request: title is required");
-		}
-		const formatted = formatItem("TASK", args.title);
-		const nextItems = [...state.items, formatted];
-		const nextState: TodoState = {
-			items: nextItems,
-			hash: kong.sha256(formatted).slice(0, 8),
-		};
-		return {
-			result: { count: nextItems.length, latest: formatted, hash: nextState.hash },
-			state: nextState,
-			events: [{ name: "todo_added", payload: { count: nextItems.length, latest: formatted } }],
-		};
-	}
-	if (ctx.method === "list") {
-		return { result: state };
-	}
-	if (ctx.method === "infinite") {
-		for (;;) {}
-	}
-	throw new Error("unknown");
-}
-`
-	if err := os.WriteFile(filepath.Join(pluginsDir, "_helper.ts"), []byte(helperTS), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(pluginsDir, "todo.plugin.ts"), []byte(pluginTS), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	// 2. Write a server-level `init.ts` configuration script binding keys & custom actions via moejs!
-	initTS := `
-kong.action.register("custom.add_todo", (_ctx: any, args: { title?: string }) => {
-	return kong.call("com.kong.todo.add", { title: args?.title ?? "From Keymap" });
-});
-
-kong.keymap.set("ctrl+shift+t", "custom.add_todo");
-`
-	if err := os.WriteFile(filepath.Join(stateDir, "init.ts"), []byte(initTS), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	// Start in-process server with custom Go RegisterMethod + file-loaded moejs plugins!
 	cfg, err := ResolveConfig(Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
@@ -327,114 +232,31 @@ kong.keymap.set("ctrl+shift+t", "custom.add_todo");
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	eventCh := make(chan SequencedEvent, 16)
 	c, boot, err := Connect(ctx, ClientOptions{
 		Config:      cfg,
-		ClientLabel: "moejs-tester",
+		ClientLabel: "go-method-tester",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
-			if ev.Type == "plugin_event" {
-				select {
-				case eventCh <- ev:
-				default:
-				}
-			}
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close(ctx)
 
-	// Verify both `go.host` and `com.kong.todo` appear in plugins!
-	foundGo, foundTS := false, false
+	foundGo := false
 	for _, pl := range boot.Plugins {
 		if pl.Name == "go.host" && pl.Runtime == "go" {
 			foundGo = true
 		}
-		if pl.Name == "com.kong.todo" && pl.Runtime == "moejs" {
-			foundTS = true
-		}
 	}
-	if !foundGo || !foundTS {
-		t.Fatalf("expected both go.host and com.kong.todo plugins, got %+v", boot.Plugins)
+	if !foundGo {
+		t.Fatalf("expected go.host plugin, got %+v", boot.Plugins)
 	}
 
-	// Call native Go method!
 	var echoOut struct {
 		Runtime string `json:"runtime"`
 	}
 	if _, err := c.Call(ctx, "go.echo", map[string]any{"hello": "kong"}, &echoOut); err != nil || echoOut.Runtime != "go" {
 		t.Fatalf("go.echo failed: %+v err=%v", echoOut, err)
-	}
-
-	// Trigger server `init.ts` keybinding `ctrl+shift+t` via `client.key` -> invokes `com.kong.todo.add`!
-	var keyOut struct {
-		Count  int    `json:"count"`
-		Latest string `json:"latest"`
-		Hash   string `json:"hash"`
-	}
-	if _, err := c.Call(ctx, "client.key", map[string]any{"key": "ctrl+shift+t"}, &keyOut); err != nil {
-		t.Fatalf("client.key ctrl+shift+t failed: %v", err)
-	}
-	if keyOut.Count != 2 || keyOut.Latest != "TASK: From Keymap" || len(keyOut.Hash) != 8 {
-		t.Fatalf("unexpected moejs plugin key result: %+v", keyOut)
-	}
-
-	select {
-	case ev := <-eventCh:
-		if !strings.Contains(string(ev.Data), "todo_added") {
-			t.Fatalf("unexpected plugin_event payload: %s", string(ev.Data))
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for todo_added plugin_event from moejs plugin")
-	}
-
-	// Verify infinite loop inside moejs plugin is interrupted on the server side with 504 timeout!
-	_, loopErr := c.CallRaw(ctx, "com.kong.todo.infinite", nil)
-	apiTimeoutErr, ok := loopErr.(*APIError)
-	if !ok || apiTimeoutErr.Code != ErrCodeTimeout || apiTimeoutErr.Status != 504 {
-		t.Fatalf("expected server-side 504 timeout error on infinite loop, got %v", loopErr)
-	}
-
-	// Load per-client TypeScript via `client.set_script` (including syntax diagnostic test).
-	var badDiagOut SetScriptOutput
-	if _, err := c.Call(ctx, "client.set_script", SetScriptInput{
-		Scripts: []ScriptSource{{Name: "broken.ts", Source: "const x: number = ;"}},
-	}, &badDiagOut); err != nil {
-		t.Fatalf("client.set_script diagnostic call failed: %v", err)
-	}
-	if len(badDiagOut.Diagnostics) == 0 || !strings.HasPrefix(badDiagOut.Diagnostics[0].Source, "broken.ts:") {
-		t.Fatalf("expected file:line diagnostic for broken.ts, got %+v", badDiagOut)
-	}
-
-	var goodScriptOut SetScriptOutput
-	if _, err := c.Call(ctx, "client.set_script", SetScriptInput{
-		Scripts: []ScriptSource{{
-			Name: "client-keys.ts",
-			Source: `
-				kong.keymap.set("alt+l", () => kong.call("com.kong.todo.list", {}));
-			`,
-		}},
-	}, &goodScriptOut); err != nil {
-		t.Fatal(err)
-	}
-	if len(goodScriptOut.Bindings) != 1 || goodScriptOut.Bindings[0] != "alt+l" {
-		t.Fatalf("expected alt+l binding, got %+v", goodScriptOut)
-	}
-
-	var keyCallOut struct {
-		Handled bool   `json:"handled"`
-		Source  string `json:"source"`
-		Result  struct {
-			Items []string `json:"items"`
-		} `json:"result"`
-	}
-	if _, err := c.Call(ctx, "client.key", map[string]any{"key": "alt+l"}, &keyCallOut); err != nil {
-		t.Fatalf("client.key alt+l: %v", err)
-	}
-	if !keyCallOut.Handled || keyCallOut.Source != "client" || len(keyCallOut.Result.Items) != 2 {
-		t.Fatalf("unexpected client moejs key result: %+v", keyCallOut)
 	}
 
 	srvCancel()
@@ -450,14 +272,12 @@ func TestDetachedChildSurvivesSpawningClientProcessExit(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		c, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "spawner", AutoStart: true})
+		c, boot, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "spawner", AutoStart: true})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "helper connect failed: %v\n", err)
 			os.Exit(2)
 		}
-		_, _ = c.CallRaw(ctx, "state.patch", map[string]any{
-			"patch": map[string]any{"survived": true},
-		})
+		_ = os.WriteFile(filepath.Join(cfg.StateDir, "spawner_instance_id"), []byte(boot.ServerStatus.InstanceID), 0600)
 		c.Close(ctx)
 		os.Exit(0)
 	}
@@ -472,6 +292,11 @@ func TestDetachedChildSurvivesSpawningClientProcessExit(t *testing.T) {
 		t.Fatalf("helper failed: %v\n%s", err, string(out))
 	}
 
+	wantInstance, err := os.ReadFile(filepath.Join(stateDir, "spawner_instance_id"))
+	if err != nil || strings.TrimSpace(string(wantInstance)) == "" {
+		t.Fatalf("missing spawner instance id: %v", err)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	c, boot, err := Connect(ctx, ClientOptions{
@@ -483,8 +308,8 @@ func TestDetachedChildSurvivesSpawningClientProcessExit(t *testing.T) {
 		t.Fatalf("next client connect failed: %v", err)
 	}
 	defer c.Close(ctx)
-	if survived, _ := boot.State.Data["survived"].(bool); !survived {
-		t.Fatalf("expected survived=true after spawner exited, got %+v", boot.State.Data)
+	if boot.ServerStatus.InstanceID != strings.TrimSpace(string(wantInstance)) {
+		t.Fatalf("expected daemon instance %q to survive spawner exit, got %q", string(wantInstance), boot.ServerStatus.InstanceID)
 	}
 }
 
@@ -513,8 +338,8 @@ func TestBidirectionalCompatTranslator(t *testing.T) {
 	if err != nil || !strings.Contains(string(rawStatus), `"listeners"`) {
 		t.Fatalf("expected listeners on server.status, got %s err=%v", string(rawStatus), err)
 	}
-	if _, err := cNew.CallRaw(ctx, "plugin.reload", nil); err != nil {
-		t.Fatalf("plugin.reload failed: %v", err)
+	if _, err := cNew.CallRaw(ctx, "help.all", nil); err != nil {
+		t.Fatalf("help.all failed: %v", err)
 	}
 
 	// 2. Legacy revision-0/1 clients are rejected cleanly on handshake (MinAPIRevision == CurrentAPIRevision == 2).

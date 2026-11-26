@@ -40,7 +40,7 @@ func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(
 		HostID:       icloudCard.HostID,
 		NodeCardJSON: string(icloudCardBytes),
 		AccessToken:  "icloud-secret-token",
-	}}, s.hostID); !changed {
+	}}, s.hostID, nil); !changed {
 		t.Fatal("expected initial iCloud peer sync to report changed=true")
 	}
 
@@ -71,7 +71,7 @@ func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(
 		HostID:       icloudCard.HostID,
 		NodeCardJSON: string(icloudCardBytes),
 		AccessToken:  "icloud-secret-token",
-	}}, s.hostID); icChanged {
+	}}, s.hostID, nil); icChanged {
 		t.Fatal("expected subsequent iCloud sync to leave Tailscale peer untouched")
 	}
 

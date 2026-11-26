@@ -512,3 +512,12 @@ func TestRyugiFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
 		t.Fatalf("NotifyArtifact OpenMode = %q, want right_panel", out.OpenMode)
 	}
 }
+
+func (w *ryugiWatchHub) setSocketOverride(sockPath string) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	w.socketOverride = strings.TrimSpace(sockPath)
+	w.mu.Unlock()
+}

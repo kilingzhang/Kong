@@ -257,14 +257,6 @@ func checkWebSocketOrigin(r *http.Request, allowedPatterns []string) bool {
 	return false
 }
 
-// upgradeWebSocket upgrades an HTTP request to RFC 6455 WebSocket with default same-origin checking.
-func upgradeWebSocket(w http.ResponseWriter, r *http.Request, allowedSubprotocols []string, principal Principal) (*WSConn, error) {
-	return upgradeWebSocketWithOptions(w, r, wsUpgradeOptions{
-		AllowedSubprotocols: allowedSubprotocols,
-		Principal:           principal,
-	})
-}
-
 func upgradeWebSocketWithOptions(w http.ResponseWriter, r *http.Request, opts wsUpgradeOptions) (*WSConn, error) {
 	if !checkWebSocketOrigin(r, opts.AllowedOrigins) {
 		http.Error(w, "forbidden websocket origin", http.StatusForbidden)
@@ -338,11 +330,6 @@ func upgradeWebSocketWithOptions(w http.ResponseWriter, r *http.Request, opts ws
 
 	_ = conn.SetDeadline(time.Time{})
 	return newWSConn(conn, rw.Reader, false, selected, useCompress, MaxMessageBytes, opts.Principal), nil
-}
-
-// dialWebSocket dials a WebSocket over a custom dialFunc (such as a Unix domain socket).
-func dialWebSocket(ctx context.Context, dialFn func(ctx context.Context) (net.Conn, error), reqPath string, subprotocol string) (*WSConn, error) {
-	return dialWebSocketWithOptions(ctx, dialFn, reqPath, wsDialOptions{Subprotocol: subprotocol})
 }
 
 func dialWebSocketWithOptions(ctx context.Context, dialFn func(ctx context.Context) (net.Conn, error), reqPath string, opts wsDialOptions) (*WSConn, error) {

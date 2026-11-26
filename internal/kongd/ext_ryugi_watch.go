@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -24,6 +23,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/resourcediag"
 )
 
 var ryugiWatchArtifactRef = regexp.MustCompile(`^(?:document|artboard|whiteboard|slides|storyboard|preview)/[a-z0-9][a-z0-9-]*$`)
@@ -72,15 +72,6 @@ func (w *ryugiWatchHub) hasSession(sessionID string) bool {
 	_, ok := w.sessions[sid]
 	w.mu.Unlock()
 	return ok
-}
-
-func (w *ryugiWatchHub) setSocketOverride(sockPath string) {
-	if w == nil {
-		return
-	}
-	w.mu.Lock()
-	w.socketOverride = strings.TrimSpace(sockPath)
-	w.mu.Unlock()
 }
 
 func (s *ryugiWatchSession) setConn(c net.Conn) {
@@ -802,12 +793,10 @@ func (m *ExtensionManager) reapSingleLegacyWatchWorker(sessionID string) {
 }
 
 func isLikelyRyugiWatcherProcess(pid int) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-p", fmt.Sprintf("%d", pid), "-o", "command=").Output()
-	if err != nil {
+	cmdLine, ok := resourcediag.ProcessCommandLine(pid)
+	if !ok {
 		return false
 	}
-	cmd := strings.ToLower(strings.TrimSpace(string(out)))
+	cmd := strings.ToLower(strings.TrimSpace(cmdLine))
 	return strings.Contains(cmd, "ryugi") || strings.Contains(cmd, "watch-comments") || strings.Contains(cmd, "cmd-comment-watch")
 }

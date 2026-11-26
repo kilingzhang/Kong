@@ -122,11 +122,9 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 		d.wsLayout = in
 		d.mu.Unlock()
 		raw, apiErr = marshalResp(in)
-	case strings.HasPrefix(method, "claude."):
-		raw, apiErr = d.srv.dispatchClaudeMethod(ctx, cc, method, params)
-	case strings.HasPrefix(method, "antigravity."):
-		raw, apiErr = d.srv.dispatchAntigravityMethod(ctx, cc, method, params)
-	case strings.HasPrefix(method, "cli.runtime.") || strings.HasPrefix(method, "kong.cli."):
+	case strings.HasPrefix(method, "provider."):
+		raw, apiErr = d.srv.dispatchProviderMethod(ctx, cc, method, params)
+	case strings.HasPrefix(method, "kong.cli."):
 		raw, apiErr = d.srv.dispatchCLIRuntimeMethod(ctx, cc, method, params)
 	case method == "draft.list":
 		raw, apiErr = marshalResp(DraftListOutput{Drafts: d.srv.agent.ListDrafts()})

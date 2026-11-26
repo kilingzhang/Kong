@@ -1270,15 +1270,15 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 	}
 	defer cl.Close(ctx)
 
-	// 1. codex.status exposes input_modalities over WebSocket.
-	var statusResp agentsvc.DaemonStatus
-	if _, err := cl.Call(ctx, "codex.status", nil, &statusResp); err != nil {
-		t.Fatalf("codex.status: %v", err)
+	// 1. provider.status(codex) exposes input_modalities over WebSocket.
+	var statusResp agentsvc.ProviderStatusSnapshot
+	if _, err := cl.Call(ctx, "provider.status", map[string]any{"driver": agentsvc.EngineCodex}, &statusResp); err != nil {
+		t.Fatalf("provider.status(codex): %v", err)
 	}
 	if len(statusResp.Models) != 2 ||
 		!slices.Equal(statusResp.Models[0].InputModalities, []string{"text", "image"}) ||
 		!slices.Equal(statusResp.Models[1].InputModalities, []string{"text", "audio"}) {
-		t.Fatalf("unexpected codex.status model modalities: %+v", statusResp.Models)
+		t.Fatalf("unexpected provider.status(codex) model modalities: %+v", statusResp.Models)
 	}
 
 	var projResp struct {
@@ -1486,9 +1486,9 @@ func TestCodexBinaryRPCsAndEvents(t *testing.T) {
 		ClientLabel: "bin-rpc-test",
 		AutoStart:   false,
 		OnEvent: func(ev SequencedEvent) {
-			if ev.Type == "codex_binary_changed" {
+			if ev.Type == "provider_binary_changed" {
 				var st agentsvc.CodexBinaryState
-				if json.Unmarshal(ev.Data, &st) == nil {
+				if json.Unmarshal(ev.Data, &st) == nil && st.Driver == agentsvc.EngineCodex {
 					evMu.Lock()
 					events = append(events, st)
 					evMu.Unlock()
@@ -1502,27 +1502,27 @@ func TestCodexBinaryRPCsAndEvents(t *testing.T) {
 	defer cl.Close(ctx)
 
 	var st agentsvc.CodexBinaryState
-	if _, err := cl.Call(ctx, "codex.binary.status", nil, &st); err != nil {
-		t.Fatalf("codex.binary.status: %v", err)
+	if _, err := cl.Call(ctx, "provider.binary.status", map[string]any{"driver": agentsvc.EngineCodex}, &st); err != nil {
+		t.Fatalf("provider.binary.status: %v", err)
 	}
 	if st.Installed || !st.CanInstallManaged {
 		t.Fatalf("unexpected initial RPC binary status: %+v", st)
 	}
 
-	if _, err := cl.Call(ctx, "codex.binary.check_updates", nil, &st); err != nil {
-		t.Fatalf("codex.binary.check_updates: %v", err)
+	if _, err := cl.Call(ctx, "provider.binary.check_updates", map[string]any{"driver": agentsvc.EngineCodex}, &st); err != nil {
+		t.Fatalf("provider.binary.check_updates: %v", err)
 	}
 	if st.LatestVersion != "0.169.0" {
 		t.Fatalf("expected LatestVersion 0.169.0, got %+v", st)
 	}
 
-	if _, err := cl.Call(ctx, "codex.binary.install", map[string]any{}, &st); err != nil {
-		t.Fatalf("codex.binary.install: %v", err)
+	if _, err := cl.Call(ctx, "provider.binary.install", map[string]any{"driver": agentsvc.EngineCodex}, &st); err != nil {
+		t.Fatalf("provider.binary.install: %v", err)
 	}
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := cl.Call(ctx, "codex.binary.status", nil, &st); err != nil {
+		if _, err := cl.Call(ctx, "provider.binary.status", map[string]any{"driver": agentsvc.EngineCodex}, &st); err != nil {
 			t.Fatal(err)
 		}
 		if st.Phase == agentsvc.BinaryPhaseSucceeded && st.InstalledVersion == "0.169.0" {
@@ -1534,19 +1534,22 @@ func TestCodexBinaryRPCsAndEvents(t *testing.T) {
 		t.Fatalf("expected installed 0.169.0 over RPC, got %+v", st)
 	}
 
-	if _, err := cl.Call(ctx, "codex.binary.configure", agentsvc.CodexBinaryConfig{
-		Mode:              agentsvc.BinaryModeManaged,
-		Channel:           agentsvc.BinaryChannelStable,
-		AutoUpdateEngines: true,
+	if _, err := cl.Call(ctx, "provider.binary.configure", map[string]any{
+		"driver": agentsvc.EngineCodex,
+		"config": agentsvc.CodexBinaryConfig{
+			Mode:              agentsvc.BinaryModeManaged,
+			Channel:           agentsvc.BinaryChannelStable,
+			AutoUpdateEngines: true,
+		},
 	}, &st); err != nil {
-		t.Fatalf("codex.binary.configure: %v", err)
+		t.Fatalf("provider.binary.configure: %v", err)
 	}
 	if !st.Config.AutoUpdateEngines || st.Config.Mode != agentsvc.BinaryModeManaged {
 		t.Fatalf("expected configured binary state, got %+v", st)
 	}
 
-	if _, err := cl.Call(ctx, "codex.binary.uninstall", nil, &st); err != nil {
-		t.Fatalf("codex.binary.uninstall: %v", err)
+	if _, err := cl.Call(ctx, "provider.binary.uninstall", map[string]any{"driver": agentsvc.EngineCodex}, &st); err != nil {
+		t.Fatalf("provider.binary.uninstall: %v", err)
 	}
 	if st.Installed || st.ManagedInstalled || st.CanRemoveManaged {
 		t.Fatalf("expected uninstalled state over RPC, got %+v", st)
@@ -1556,7 +1559,7 @@ func TestCodexBinaryRPCsAndEvents(t *testing.T) {
 	gotEvents := len(events)
 	evMu.Unlock()
 	if gotEvents == 0 {
-		t.Fatalf("expected codex_binary_changed WebSocket events")
+		t.Fatalf("expected provider_binary_changed WebSocket events")
 	}
 }
 

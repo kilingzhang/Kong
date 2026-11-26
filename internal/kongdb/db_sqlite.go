@@ -25,6 +25,7 @@ type sharedCore struct {
 
 var (
 	sharedPoolMu sync.Mutex
+	//archlint:allow ARCH-GLOBAL-MAP ref-counted SQLite WAL handle registry evicted on final Close
 	sharedByPath = make(map[string]*sharedCore)
 )
 

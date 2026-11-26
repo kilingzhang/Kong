@@ -8,7 +8,6 @@ package serverui
 import (
 	"context"
 	"sync"
-	"time"
 
 	"kong/internal/kongd"
 )
@@ -116,14 +115,4 @@ func Quit() {
 // Run starts the hidden event loop. It must run on the main goroutine.
 func Run(ctx context.Context, opts Options) error {
 	return run(ctx, opts)
-}
-
-// sleepCtx is a small helper for platform files.
-func sleepCtx(ctx context.Context, d time.Duration) {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-	case <-t.C:
-	}
 }

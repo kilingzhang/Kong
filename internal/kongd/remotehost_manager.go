@@ -1955,19 +1955,6 @@ func (m *RemoteHostManager) postStateChange() {
 	m.flushInputReleases()
 	m.cleanupOrphanVirtualDisplay(false)
 	m.syncIndicator()
-	m.syncSecurityWatcher()
-}
-
-// syncSecurityWatcher is a no-op because lock screen and secure input never
-// terminate live remote-desktop sessions (zero background wakeups).
-func (m *RemoteHostManager) syncSecurityWatcher() {
-	m.mu.Lock()
-	cancel := m.securityWatchCancel
-	m.securityWatchCancel = nil
-	m.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
 }
 
 func (m *RemoteHostManager) activeLeaseLocked(sessionID, leaseID string) *remoteHostLease {
@@ -2115,22 +2102,6 @@ func (m *RemoteHostManager) SetIndicatorReady(ready bool, indicator RemoteHostIn
 		m.indicatorKey = ""
 	}
 	m.mu.Unlock()
-}
-
-// CheckSecurity stops remote sessions when the Mac locks or secure input
-// begins. It returns the observed blocking error, if any.
-func (m *RemoteHostManager) CheckSecurity() *APIError {
-	block := m.env.securityBlock()
-	if block == nil {
-		return nil
-	}
-	m.mu.Lock()
-	for _, s := range m.sessions {
-		m.closeSessionLocked(s, block.Code)
-	}
-	m.mu.Unlock()
-	m.postStateChange()
-	return block
 }
 
 // Busy reports active screen subscriptions and control leases. Server stop,

@@ -301,7 +301,7 @@ func dispatchServerGroup(target cliTarget, args []string) int {
 }
 
 func printServerUsage(w io.Writer) {
-	fmt.Fprintln(w, "Manage the persistent Kong server, remote hosts, API, and Go/moejs plugins")
+	fmt.Fprintln(w, "Manage the persistent Kong server, remote hosts, API, and extensions")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] server  <run|start|status|p2p|stop|reload|install> [flags]")
@@ -509,8 +509,8 @@ func statusServerCommand(target cliTarget, args []string) int {
 			_ = json.NewEncoder(os.Stdout).Encode(st)
 			return 0
 		}
-		fmt.Printf("Kong server is running\n  host_id: %s\n  pid: %d\n  instance_id: %s\n  endpoint: %s\n  clients: %d\n  state_rev: %d\n  moejs_plugins: %d\n",
-			st.HostID, st.PID, st.InstanceID, opts.Endpoint, st.ClientCount, st.StateRevision, st.Config.PluginCount)
+		fmt.Printf("Kong server is running\n  host_id: %s\n  pid: %d\n  instance_id: %s\n  endpoint: %s\n  clients: %d\n  plugins: %d\n",
+			st.HostID, st.PID, st.InstanceID, opts.Endpoint, st.ClientCount, st.Config.PluginCount)
 		return 0
 	}
 
@@ -526,8 +526,8 @@ func statusServerCommand(target cliTarget, args []string) int {
 		fmt.Printf("Kong server is stopped (%s)\n", st.SocketPath)
 		return 1
 	}
-	fmt.Printf("Kong server is running\n  host_id: %s\n  pid: %d\n  instance_id: %s\n  endpoint: %s\n  clients: %d\n  state_rev: %d\n  moejs_plugins: %d\n",
-		st.HostID, st.PID, st.InstanceID, st.Endpoint, st.ClientCount, st.StateRevision, st.Config.PluginCount)
+	fmt.Printf("Kong server is running\n  host_id: %s\n  pid: %d\n  instance_id: %s\n  endpoint: %s\n  clients: %d\n  plugins: %d\n",
+		st.HostID, st.PID, st.InstanceID, st.Endpoint, st.ClientCount, st.Config.PluginCount)
 	return 0
 }
 

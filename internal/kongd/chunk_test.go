@@ -150,15 +150,12 @@ func TestChunkedResponseAndEventExceedingMaxMessageBytes(t *testing.T) {
 		t.Fatalf("expected legacy client to receive 413 too_large, got %v", err)
 	}
 
-	// 4. If full server.bootstrap exceeds MaxMessageBytes on a non-chunked connection
-	// (e.g. bloated shared state on an older server), Bootstrap automatically falls back
-	// to Lite:true so the client still connects instead of looping on 413 too_large.
-	srv.mu.Lock()
-	if srv.stateData == nil {
-		srv.stateData = make(map[string]any)
-	}
-	srv.stateData["test_huge_state"] = strings.Repeat("x", MaxMessageBytes+64*1024)
-	srv.mu.Unlock()
+	// 4. If full server.bootstrap exceeds MaxMessageBytes on a non-chunked connection,
+	// Bootstrap automatically falls back to Lite:true so the client still connects
+	// instead of looping on 413 too_large.
+	srv.RegisterMethod("test.huge_doc", strings.Repeat("x", MaxMessageBytes+64*1024), false, func(_ context.Context, _ Principal, _ json.RawMessage) (any, *APIError) {
+		return map[string]bool{"ok": true}, nil
+	})
 
 	fallbackClient, boot, err := Connect(ctx, ClientOptions{
 		Config:                 resolved,

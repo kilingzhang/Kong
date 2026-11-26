@@ -803,9 +803,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev SequencedEvent) {
 		"session_overlay_updated", "server_settings_changed",
 		"network_changed", "pairing_changed", "paired_client_changed",
 		"hosts_changed", "client_changed", "client_joined", "client_left",
-		"codex_binary_changed", "codex_status_changed",
-		"antigravity_binary_changed", "antigravity_status_changed",
-		"claude_status_changed", "external_cli_changed", "kong_cli_changed":
+		"provider_binary_changed", "provider_status_changed", "kong_cli_changed":
 		h.server.mu.Lock()
 		h.server.broadcastNodeEventRawLocked(nodeID, ev.Type, ev.Data)
 		h.server.mu.Unlock()

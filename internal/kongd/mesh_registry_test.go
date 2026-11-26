@@ -312,3 +312,322 @@ func TestShouldDisableRealAppleCloudIsolationGuards(t *testing.T) {
 		t.Fatal("expected isolated /tmp state dir to disable real AppleCloud")
 	}
 }
+
+func TestIsSupersededSelfNodeCard(t *testing.T) {
+	selfCard := NodeCard{
+		HostID:      "hostid:d3a49483b041a1963293253f83f9bd99",
+		Label:       "kong-lab-pc-01",
+		Platform:    "macos",
+		TLSFP:       "sha256:0045f10b4c31854849de4f5b8108038fc7660b17cff82e46562291c628b2b79a",
+		MachineSlot: "slot:11112222333344445555666677778888",
+		Capabilities: NodeCapabilities{
+			OS:       "darwin",
+			Hostname: "LAB-PC-01.local",
+		},
+		Channels: NodeChannelManifest{
+			LAN: LANChannelInfo{
+				Enabled:   true,
+				Endpoints: []string{"https://10.0.0.231:8421"},
+			},
+			P2P: P2PChannelInfo{
+				Enabled:    true,
+				EndpointID: "cfdcf1fc15325baa6835637335fee7321a4e178227e50e557e5b147211b9576c",
+			},
+		},
+		UpdatedAtMs: 2000,
+	}
+
+	// Exact same HostID must never be flagged as a superseded duplicate.
+	if IsSupersededSelfNodeCard(selfCard, selfCard, 1000) {
+		t.Fatal("exact self HostID must not be flagged as superseded")
+	}
+
+	// Legacy stale self record (no MachineSlot): same non-loopback LAN endpoint + same hostname + older timestamp.
+	staleLegacy := NodeCard{
+		HostID:   "hostid:0bd1e200e3f765593b7aaeae1df41dee",
+		Label:    "kong-lab-pc-01",
+		Platform: "macos",
+		TLSFP:    "sha256:9266db42543f2506d84649206ea2e729994a683782cfd125502550fa64893555",
+		Capabilities: NodeCapabilities{
+			OS:       "darwin",
+			Hostname: "LAB-PC-01.local",
+		},
+		Channels: NodeChannelManifest{
+			LAN: LANChannelInfo{
+				Enabled:   true,
+				Endpoints: []string{"https://10.0.0.231:8421"},
+			},
+		},
+		UpdatedAtMs: 1500,
+	}
+	if !IsSupersededSelfNodeCard(selfCard, staleLegacy, 1500) {
+		t.Fatal("expected legacy stale self record with matching LAN endpoint and hostname to be detected")
+	}
+
+	// Stale self record on a different network / no LAN, matched by MachineSlot.
+	staleSlot := NodeCard{
+		HostID:      "hostid:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Label:       "renamed-host",
+		Platform:    "macos",
+		TLSFP:       "sha256:9266db42543f2506d84649206ea2e729994a683782cfd125502550fa64893555",
+		MachineSlot: "slot:11112222333344445555666677778888",
+		UpdatedAtMs: 1500,
+	}
+	if !IsSupersededSelfNodeCard(selfCard, staleSlot, 1500) {
+		t.Fatal("expected older record with matching MachineSlot to be detected")
+	}
+	if IsSupersededSelfNodeCard(selfCard, staleSlot, 2500) {
+		t.Fatal("newer record with matching MachineSlot must not be treated as superseded")
+	}
+
+	// Same TLSFP or same P2P endpoint ID is always self.
+	sameTLS := staleLegacy
+	sameTLS.Channels.LAN.Endpoints = nil
+	sameTLS.TLSFP = selfCard.TLSFP
+	sameTLS.UpdatedAtMs = 3000
+	if !IsSupersededSelfNodeCard(selfCard, sameTLS, 3000) {
+		t.Fatal("expected matching TLSFP to be detected as superseded self")
+	}
+
+	// Different machine sharing the same private LAN IP on another network must NOT match.
+	otherMacSameIP := staleLegacy
+	otherMacSameIP.Label = "kong-mac-mini"
+	otherMacSameIP.Capabilities.Hostname = "mac-mini.local"
+	if IsSupersededSelfNodeCard(selfCard, otherMacSameIP, 1500) {
+		t.Fatal("different hostname on same RFC1918 IP must not be treated as superseded self")
+	}
+
+	// Loopback endpoints must never trigger legacy LAN overlap.
+	loopbackSelf := selfCard
+	loopbackSelf.Channels.LAN.Endpoints = []string{"https://127.0.0.1:8421"}
+	loopbackPeer := staleLegacy
+	loopbackPeer.Channels.LAN.Endpoints = []string{"https://127.0.0.1:8421"}
+	if IsSupersededSelfNodeCard(loopbackSelf, loopbackPeer, 1500) {
+		t.Fatal("loopback endpoints must not match as superseded self")
+	}
+}
+
+func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testing.T) {
+	zone := newInMemoryMeshZone()
+	clientA := zone.client("apple-acct-1")
+	clientB := zone.client("apple-acct-1")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Seed an older superseded record for Server A (same MachineSlot, different HostID/TLSFP)
+	// and an unreachable offline zombie peer before Server A starts.
+	const (
+		slotA         = "slot:aaaa1111bbbb2222cccc3333dddd4444"
+		slotB         = "slot:eeee5555ffff66660000111122223333"
+		staleSelfID   = "hostid:0bd1e200e3f765593b7aaeae1df41dee"
+		offlinePeerID = "hostid:deadbeef000011112222333344445555"
+	)
+	staleSelfCard := NodeCard{
+		HostID:      staleSelfID,
+		Label:       "kong-lab-pc-01",
+		Platform:    "macos",
+		TLSFP:       "sha256:9266db42543f2506d84649206ea2e729994a683782cfd125502550fa64893555",
+		MachineSlot: slotA,
+		UpdatedAtMs: time.Now().Add(-10 * time.Minute).UnixMilli(),
+	}
+	staleSelfBytes, _ := json.Marshal(staleSelfCard)
+	_ = clientA.PutNodeCard(ctx, applecloud.CloudNodeEntry{
+		HostID:       staleSelfID,
+		NodeCardJSON: string(staleSelfBytes),
+		AccessToken:  "stale-self-token",
+		UpdatedAtMs:  staleSelfCard.UpdatedAtMs,
+	})
+
+	offlinePeerCard := NodeCard{
+		HostID:      offlinePeerID,
+		Label:       "retired-mac",
+		Platform:    "macos",
+		TLSFP:       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		MachineSlot: "slot:99998888777766665555444433332222",
+		Channels: NodeChannelManifest{
+			LAN: LANChannelInfo{
+				Enabled:   true,
+				Endpoints: []string{"https://127.0.0.1:1"},
+			},
+		},
+		UpdatedAtMs: time.Now().Add(-5 * time.Minute).UnixMilli(),
+	}
+	offlinePeerBytes, _ := json.Marshal(offlinePeerCard)
+	_ = clientA.PutNodeCard(ctx, applecloud.CloudNodeEntry{
+		HostID:       offlinePeerID,
+		NodeCardJSON: string(offlinePeerBytes),
+		AccessToken:  "retired-token",
+		UpdatedAtMs:  offlinePeerCard.UpdatedAtMs,
+	})
+
+	srvA, err := NewServer(Config{
+		StateDir:         t.TempDir(),
+		DirectListenAddr: "127.0.0.1:0",
+		MachineSlot:      slotA,
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewServer A: %v", err)
+	}
+	srvA.meshBackend = clientA
+	srvA.mu.Lock()
+	srvA.settings.Hostname = "kong-lab-pc-01"
+	srvA.mu.Unlock()
+
+	srvB, err := NewServer(Config{
+		StateDir:         t.TempDir(),
+		DirectListenAddr: "127.0.0.1:0",
+		MachineSlot:      slotB,
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewServer B: %v", err)
+	}
+	srvB.meshBackend = clientB
+	srvB.mu.Lock()
+	srvB.settings.Hostname = "macbook-pro"
+	srvB.mu.Unlock()
+
+	runCtxA, stopA := context.WithCancel(ctx)
+	doneA := make(chan error, 1)
+	go func() { doneA <- srvA.Run(runCtxA) }()
+	defer func() {
+		stopA()
+		<-doneA
+	}()
+
+	runCtxB, stopB := context.WithCancel(ctx)
+	doneB := make(chan error, 1)
+	go func() { doneB <- srvB.Run(runCtxB) }()
+	defer func() {
+		stopB()
+		<-doneB
+	}()
+
+	cliA, _ := waitConnectLocal(t, ctx, srvA.cfg.StateDir, srvA.cfg.Endpoint)
+	defer cliA.Close(ctx)
+
+	// Wait until Server A connects online to Server B and has pruned staleSelfID from CloudKit.
+	deadline := time.Now().Add(8 * time.Second)
+	var bOnline bool
+	for time.Now().Before(deadline) {
+		var meshOut MeshNodesListOutput
+		if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &meshOut); err == nil {
+			for _, n := range meshOut.Nodes {
+				if n.HostID == srvB.hostID && n.Online {
+					bOnline = true
+					break
+				}
+			}
+		}
+		if bOnline {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !bOnline {
+		t.Fatal("expected Server A to connect online to Server B")
+	}
+	if err := srvA.meshRegistrar.syncNow(ctx); err != nil {
+		t.Fatalf("syncNow: %v", err)
+	}
+
+	// Verify staleSelfID was never added to Server A's hosts and was deleted from CloudKit.
+	hostsA, err := cliA.ListHosts(ctx)
+	if err != nil {
+		t.Fatalf("ListHosts A: %v", err)
+	}
+	var recB, recOffline *HostRecord
+	for i := range hostsA.Hosts {
+		h := &hostsA.Hosts[i]
+		if h.HostID == staleSelfID {
+			t.Fatalf("expected superseded self record %s to be pruned, got hosts=%+v", staleSelfID, hostsA.Hosts)
+		}
+		if h.HostID == srvB.hostID {
+			recB = h
+		}
+		if h.HostID == offlinePeerID {
+			recOffline = h
+		}
+	}
+	if recB == nil || recOffline == nil {
+		t.Fatalf("expected both live srvB and offlinePeerID in hosts, got %+v", hostsA.Hosts)
+	}
+	zone.mu.Lock()
+	_, staleStillInCloud := zone.byScope["apple-acct-1"][staleSelfID]
+	zone.mu.Unlock()
+	if staleStillInCloud {
+		t.Fatalf("expected superseded self record %s to be deleted from CloudKit zone", staleSelfID)
+	}
+
+	// 1. Removing the ONLINE iCloud peer (srvB) opts it out locally so syncNow does NOT re-add it,
+	//    while leaving srvB's live CloudKit record intact for other devices.
+	if _, err := cliA.RemoveHost(ctx, recB.ID, ""); err != nil {
+		t.Fatalf("RemoveHost online srvB: %v", err)
+	}
+	if err := srvA.meshRegistrar.syncNow(ctx); err != nil {
+		t.Fatalf("syncNow after removing online srvB: %v", err)
+	}
+	hostsAfterRemoveB, err := cliA.ListHosts(ctx)
+	if err != nil {
+		t.Fatalf("ListHosts after removing srvB: %v", err)
+	}
+	for _, h := range hostsAfterRemoveB.Hosts {
+		if h.HostID == srvB.hostID {
+			t.Fatalf("expected removed online iCloud peer %s to stay opted out after syncNow", srvB.hostID)
+		}
+	}
+	zone.mu.Lock()
+	_, srvBStillInCloud := zone.byScope["apple-acct-1"][srvB.hostID]
+	zone.mu.Unlock()
+	if !srvBStillInCloud {
+		t.Fatalf("expected removing online peer %s to keep its live CloudKit record", srvB.hostID)
+	}
+
+	// Re-adding srvB via hosts.put clears opt-out so iCloud sync restores it cleanly.
+	if _, err := cliA.PutHost(ctx, HostRecord{
+		HostID:          srvB.hostID,
+		Label:           recB.Label,
+		Endpoints:       recB.Endpoints,
+		TLSFingerprint:  recB.TLSFingerprint,
+		Source:          "icloud",
+		RegistryManaged: true,
+	}); err != nil {
+		t.Fatalf("PutHost re-add srvB: %v", err)
+	}
+	if optOut := srvA.icloudOptOutSet(); optOut[strings.ToLower(srvB.hostID)] {
+		t.Fatalf("expected hosts.put to clear iCloud opt-out for %s", srvB.hostID)
+	}
+
+	// 2. Removing the OFFLINE/stale iCloud peer opts it out locally AND deletes its CloudKit record.
+	if _, err := cliA.RemoveHost(ctx, recOffline.ID, ""); err != nil {
+		t.Fatalf("RemoveHost offline peer: %v", err)
+	}
+	deleteDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deleteDeadline) {
+		zone.mu.Lock()
+		_, stillThere := zone.byScope["apple-acct-1"][offlinePeerID]
+		zone.mu.Unlock()
+		if !stillThere {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	zone.mu.Lock()
+	_, offlineStillInCloud := zone.byScope["apple-acct-1"][offlinePeerID]
+	zone.mu.Unlock()
+	if offlineStillInCloud {
+		t.Fatalf("expected removing offline iCloud peer %s to delete its stale CloudKit record", offlinePeerID)
+	}
+	if err := srvA.meshRegistrar.syncNow(ctx); err != nil {
+		t.Fatalf("syncNow after removing offline peer: %v", err)
+	}
+	hostsFinal, err := cliA.ListHosts(ctx)
+	if err != nil {
+		t.Fatalf("ListHosts final: %v", err)
+	}
+	for _, h := range hostsFinal.Hosts {
+		if h.HostID == offlinePeerID {
+			t.Fatalf("expected removed offline iCloud peer %s not to reappear after syncNow", offlinePeerID)
+		}
+	}
+}

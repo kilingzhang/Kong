@@ -162,7 +162,7 @@ type BootstrapOutput struct {
 	MeshNodes       []MeshNodeSummary                 `json:"mesh_nodes,omitempty"`
 }
 
-// --- Introspection, Plugins & moejs Scripting Models ---
+// --- Introspection & Extension Models ---
 
 type MethodDoc struct {
 	Name        string `json:"name"`
@@ -173,7 +173,7 @@ type MethodDoc struct {
 type PluginInfo struct {
 	ID             string            `json:"id,omitempty"`
 	Name           string            `json:"name"`
-	Runtime        string            `json:"runtime"` // "go", "moejs", or "bundle"
+	Runtime        string            `json:"runtime"` // "go" or "bundle"
 	Version        string            `json:"version,omitempty"`
 	Enabled        *bool             `json:"enabled,omitempty"`
 	State          string            `json:"state,omitempty"`
@@ -183,34 +183,6 @@ type PluginInfo struct {
 	Description    string            `json:"description,omitempty"`
 	Methods        map[string]string `json:"methods,omitempty"`
 	Events         []string          `json:"events,omitempty"`
-}
-
-type ScriptSource struct {
-	Name   string `json:"name"`
-	Source string `json:"source"`
-}
-
-type ScriptDiagnostic struct {
-	Severity string `json:"severity"` // "warning" or "error"
-	Source   string `json:"source,omitempty"`
-	Message  string `json:"message"`
-	Key      string `json:"key,omitempty"`
-	Action   string `json:"action,omitempty"`
-}
-
-type SetScriptInput struct {
-	Scripts []ScriptSource `json:"scripts"`
-}
-
-type SetScriptOutput struct {
-	Bindings    []string           `json:"bindings,omitempty"`
-	Diagnostics []ScriptDiagnostic `json:"diagnostics,omitempty"`
-}
-
-type KeymapEntry struct {
-	Key    string `json:"key"`
-	Action string `json:"action"`
-	Source string `json:"source"` // "builtin", "config", "client"
 }
 
 // --- Reverse RPC (`client.perform` -> `client_perform_requested` -> `client.reply`) ---

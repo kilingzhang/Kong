@@ -9,6 +9,7 @@ import (
 	"iter"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -360,11 +361,63 @@ func (r *meshRegistrar) syncOnce(ctx context.Context, forceFetch bool) (error, b
 		r.reportError("fetchNodeCards", err)
 		return err, true
 	}
+	filteredPeers := r.pruneSupersededSelfEntries(ctx, entry, peers)
 	if r.applyRemotePeers != nil {
-		r.applyRemotePeers(peers)
+		r.applyRemotePeers(filteredPeers)
 	}
 	r.lastErr = ""
 	return nil, false
+}
+
+func (r *meshRegistrar) pruneSupersededSelfEntries(
+	ctx context.Context,
+	selfEntry applecloud.CloudNodeEntry,
+	peers []applecloud.CloudNodeEntry,
+) []applecloud.CloudNodeEntry {
+	if len(peers) == 0 {
+		return peers
+	}
+	var selfCard NodeCard
+	if err := json.Unmarshal([]byte(selfEntry.NodeCardJSON), &selfCard); err != nil {
+		return peers
+	}
+	if selfCard.HostID == "" {
+		selfCard.HostID = strings.TrimSpace(selfEntry.HostID)
+	}
+	selfCard = selfCard.Normalized()
+	if selfCard.UpdatedAtMs == 0 {
+		selfCard.UpdatedAtMs = selfEntry.UpdatedAtMs
+	}
+	if selfCard.HostID == "" {
+		return peers
+	}
+
+	filtered := make([]applecloud.CloudNodeEntry, 0, len(peers))
+	for _, peer := range peers {
+		var peerCard NodeCard
+		if err := json.Unmarshal([]byte(peer.NodeCardJSON), &peerCard); err == nil {
+			if peerCard.HostID == "" {
+				peerCard.HostID = strings.TrimSpace(peer.HostID)
+			}
+			if IsSupersededSelfNodeCard(selfCard, peerCard, peer.UpdatedAtMs) {
+				targetID := strings.TrimSpace(peer.HostID)
+				if targetID == "" {
+					targetID = strings.TrimSpace(peerCard.HostID)
+				}
+				if r.logf != nil {
+					r.logf("iCloud mesh pruning superseded self node card %s", targetID)
+				}
+				if targetID != "" {
+					if dErr := r.backend.DeleteNodeCard(ctx, targetID); dErr != nil && r.logf != nil {
+						r.logf("iCloud mesh delete superseded self card %s: %v", targetID, dErr)
+					}
+				}
+				continue
+			}
+		}
+		filtered = append(filtered, peer)
+	}
+	return filtered
 }
 
 const envAllowIsolatedICloud = "KONG_ALLOW_ISOLATED_ICLOUD"
@@ -467,14 +520,161 @@ func (s *Server) buildCloudNodeEntry(ctx context.Context, accountScope string) (
 	return entry, sig, nil
 }
 
+const icloudAutoMeshConfigKey = "icloud_mesh_opt_out"
+
 func (s *Server) applyICloudRemotePeers(entries []applecloud.CloudNodeEntry) {
 	if s == nil || s.hosts == nil {
 		return
 	}
-	changed, listOut := s.hosts.reconcileICloudPeers(entries, s.hostID)
+	optedOut := s.icloudOptOutSet()
+	changed, listOut := s.hosts.reconcileICloudPeers(entries, s.hostID, optedOut)
 	if changed {
 		s.broadcastHostsChanged(listOut)
 	}
+}
+
+func (s *Server) loadICloudOptOutsLocked() {
+	if s.icloudOptOutLoaded {
+		return
+	}
+	s.icloudOptOutLoaded = true
+	if s.icloudOptOut == nil {
+		s.icloudOptOut = make(map[string]bool)
+	}
+	if s.db == nil {
+		return
+	}
+	var ids []string
+	if _, ok, err := s.db.GetConfigJSON(icloudAutoMeshConfigKey, &ids); err == nil && ok {
+		for _, id := range ids {
+			if norm := strings.ToLower(strings.TrimSpace(id)); norm != "" {
+				s.icloudOptOut[norm] = true
+			}
+		}
+	}
+}
+
+func (s *Server) persistICloudOptOutsLocked() {
+	if s.db == nil {
+		return
+	}
+	if len(s.icloudOptOut) == 0 {
+		_ = s.db.DeleteConfig(icloudAutoMeshConfigKey)
+		return
+	}
+	ids := make([]string, 0, len(s.icloudOptOut))
+	for id := range s.icloudOptOut {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	_ = s.db.PutConfigJSON(icloudAutoMeshConfigKey, 1, s.hostID, time.Now().UnixMilli(), ids)
+}
+
+func (s *Server) icloudOptOutSet() map[string]bool {
+	if s == nil {
+		return nil
+	}
+	s.icloudOptOutMu.Lock()
+	defer s.icloudOptOutMu.Unlock()
+	s.loadICloudOptOutsLocked()
+	if len(s.icloudOptOut) == 0 {
+		return nil
+	}
+	cp := make(map[string]bool, len(s.icloudOptOut))
+	for k, v := range s.icloudOptOut {
+		cp[k] = v
+	}
+	return cp
+}
+
+func (s *Server) addICloudOptOut(hostID string) {
+	if s == nil {
+		return
+	}
+	norm := strings.ToLower(strings.TrimSpace(hostID))
+	if norm == "" {
+		return
+	}
+	s.icloudOptOutMu.Lock()
+	defer s.icloudOptOutMu.Unlock()
+	s.loadICloudOptOutsLocked()
+	if s.icloudOptOut[norm] {
+		return
+	}
+	s.icloudOptOut[norm] = true
+	s.persistICloudOptOutsLocked()
+}
+
+func (s *Server) clearICloudOptOut(hostID string) bool {
+	if s == nil {
+		return false
+	}
+	norm := strings.ToLower(strings.TrimSpace(hostID))
+	if norm == "" {
+		return false
+	}
+	s.icloudOptOutMu.Lock()
+	defer s.icloudOptOutMu.Unlock()
+	s.loadICloudOptOutsLocked()
+	if !s.icloudOptOut[norm] {
+		return false
+	}
+	delete(s.icloudOptOut, norm)
+	s.persistICloudOptOutsLocked()
+	return true
+}
+
+func (s *Server) resetICloudOptOuts() {
+	if s == nil {
+		return
+	}
+	s.icloudOptOutMu.Lock()
+	defer s.icloudOptOutMu.Unlock()
+	s.icloudOptOutLoaded = true
+	s.icloudOptOut = make(map[string]bool)
+	s.persistICloudOptOutsLocked()
+}
+
+func (s *Server) wakeICloudMesh() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	reg := s.meshRegistrar
+	s.mu.Unlock()
+	if reg != nil {
+		reg.wakeNow()
+	}
+}
+
+func (s *Server) deleteICloudNodeCardAsync(hostID string) {
+	if s == nil {
+		return
+	}
+	cleanID := strings.TrimSpace(hostID)
+	if cleanID == "" || strings.EqualFold(cleanID, strings.TrimSpace(s.hostID)) {
+		return
+	}
+	s.mu.Lock()
+	var backend meshRegistrarBackend
+	if s.meshRegistrar != nil {
+		backend = s.meshRegistrar.backend
+	}
+	if backend == nil {
+		backend = s.meshBackend
+	}
+	logger := s.logger
+	s.mu.Unlock()
+	if backend == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := backend.DeleteNodeCard(ctx, cleanID); err != nil && logger != nil {
+			logger.Printf("iCloud mesh delete removed peer card %s: %v", cleanID, err)
+		}
+	}()
 }
 
 func (s *Server) ensureICloudMeshCredential(
@@ -506,6 +706,7 @@ func (s *Server) ensureICloudMeshCredential(
 		}
 		idRow.ICloudAccountScope = ""
 		idRow.ICloudTokenID = ""
+		s.resetICloudOptOuts()
 		if s.hosts != nil {
 			if changed, listOut := s.hosts.clearICloudPeers(); changed {
 				s.broadcastHostsChanged(listOut)
@@ -589,6 +790,7 @@ func (s *Server) revokeMeshCredentialForAccount(_ context.Context, nextAccountSc
 	if revokeErr != nil {
 		return revokeErr
 	}
+	s.resetICloudOptOuts()
 	if s.hosts != nil {
 		if changed, listOut := s.hosts.clearICloudPeers(); changed {
 			s.broadcastHostsChanged(listOut)

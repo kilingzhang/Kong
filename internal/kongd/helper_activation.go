@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"kong/internal/resourcediag"
 )
 
 const (
@@ -374,16 +376,6 @@ func defaultHelperActivationEnv(cfg Config) helperActivationEnv {
 
 func helperUsesSetsid(cfg Config) bool {
 	return strings.EqualFold(cfg.DetachMode, "setsid") || runtime.GOOS != "darwin"
-}
-
-// stopDetachedHelper terminates the detached trial process by its runtime
-// record. A launchd trial is stopped by label instead.
-func stopDetachedHelper(cfg Config) {
-	rec, err := ReadRuntimeRecord(cfg.RuntimePath())
-	if err != nil || !processAlive(rec.PID) {
-		return
-	}
-	terminateProcess(rec.PID)
 }
 
 // stopDetachedHelperAndWait terminates any helper recorded in runtime.json and
@@ -957,15 +949,15 @@ func sweepHelperVersions(stateDir string) {
 }
 
 // liveHelperVersionTags finds versions a currently running process still has
-// mapped, in one batched ps call.
+// mapped, in one native kernel process-table pass (0 /bin/ps spawns).
 func liveHelperVersionTags() []string {
-	out, err := exec.Command("/bin/ps", "-axo", "command=").Output()
-	if err != nil {
+	rows, err := resourcediag.SnapshotProcessTable(true)
+	if err != nil || len(rows) == 0 {
 		return nil
 	}
 	seen := map[string]bool{}
 	var tags []string
-	for _, line := range strings.Split(string(out), "\n") {
+	scanLine := func(line string) {
 		idx := strings.Index(line, "/Versions/")
 		for idx >= 0 {
 			rest := line[idx+len("/Versions/"):]
@@ -978,6 +970,13 @@ func liveHelperVersionTags() []string {
 				break
 			}
 			idx = idx + len("/Versions/") + next
+		}
+	}
+	for _, r := range rows {
+		if r.Command != "" {
+			scanLine(r.Command)
+		} else if r.Comm != "" {
+			scanLine(r.Comm)
 		}
 	}
 	return tags
