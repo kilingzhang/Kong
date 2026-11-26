@@ -171,8 +171,13 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 	}
 
 	localHID := ""
+	var localSelfCard *kongd.NodeCard
 	if a.isDesktopPlatform() {
 		localHID = strings.TrimSpace(a.server.status.HostID)
+		if a.server.status.NodeCard != nil {
+			cp := a.server.status.NodeCard.Normalized()
+			localSelfCard = &cp
+		}
 	}
 	entries, err := svc.FetchNodeCards(ctx, localHID, false)
 	if err != nil {
@@ -194,6 +199,9 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 		}
 		card = card.Normalized()
 		if card.HostID == "" || card.TLSFP == "" {
+			continue
+		}
+		if localSelfCard != nil && kongd.IsSupersededSelfNodeCard(*localSelfCard, card, entry.UpdatedAtMs) {
 			continue
 		}
 		if card.Channels.P2P.Enabled && kongd.IsIrohEndpointID(card.Channels.P2P.EndpointID) && len(card.Channels.P2P.DirectAddrs) > 0 {

@@ -58,7 +58,8 @@ type agentDeckUIState struct {
 
 var (
 	agentDeckStateMu sync.Mutex
-	agentDeckStates  = make(map[agentDeckStateKey]*agentDeckUIState)
+	//archlint:allow ARCH-GLOBAL-MAP per-block UI deck state swept when blocks leave workspaceLayout
+	agentDeckStates = make(map[agentDeckStateKey]*agentDeckUIState)
 )
 
 func getAgentDeckUIState(a *app, blockID string, create bool) *agentDeckUIState {
@@ -67,6 +68,11 @@ func getAgentDeckUIState(a *app, blockID string, create bool) *agentDeckUIState 
 	k := agentDeckStateKey{app: a, blockID: blockID}
 	st := agentDeckStates[k]
 	if st == nil && create {
+		for existing := range agentDeckStates {
+			if existing.app != nil && existing.app.layout != nil && existing.app.layout.Blocks[existing.blockID] == nil {
+				delete(agentDeckStates, existing)
+			}
+		}
 		st = &agentDeckUIState{
 			qFocusIdx: -1,
 		}

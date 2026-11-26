@@ -6,9 +6,8 @@ import (
 )
 
 type (
-	cosmosPhenomenonKind = cosmos.PhenomenonKind
-	cosmosPRNG           = cosmos.PRNG
-	cosmosDirectorState  = cosmos.DirectorState
+	cosmosPRNG          = cosmos.PRNG
+	cosmosDirectorState = cosmos.DirectorState
 )
 
 const (
@@ -21,9 +20,9 @@ const (
 	cosmosKindStarfury        = cosmos.KindStarfury
 )
 
-func newCosmosSeed(override uint64) uint64     { return cosmos.NewSeed(override) }
-func clampCosmos(v, lo, hi float32) float32    { return cosmos.Clamp(v, lo, hi) }
-func newCosmosPRNG(seed uint64) cosmosPRNG     { return cosmos.NewPRNG(seed) }
+func newCosmosSeed(override uint64) uint64  { return cosmos.NewSeed(override) }
+func clampCosmos(v, lo, hi float32) float32 { return cosmos.Clamp(v, lo, hi) }
+func newCosmosPRNG(seed uint64) cosmosPRNG  { return cosmos.NewPRNG(seed) }
 
 func cosmosPaletteFor(dark bool, p uiPalette) cosmos.Palette {
 	def := uiColors(dark)

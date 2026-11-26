@@ -554,7 +554,7 @@ func (a *app) enabledRemoteHosts() []kongd.HostRecord {
 		if hid := strings.ToLower(strings.TrimSpace(rec.HostID)); hid != "" && seenHostID[hid] {
 			continue
 		}
-		out = append(out, rec)
+		out = append(out, a.enrichRemoteDesktopHostRecord(rec))
 	}
 	return out
 }
@@ -573,7 +573,7 @@ func (a *app) sessionRemoteDesktopHost(blk *UIBlock) (kongd.HostRecord, bool) {
 			continue
 		}
 		if rec.ID == sid || rec.HostID == sid {
-			return rec, true
+			return a.enrichRemoteDesktopHostRecord(rec), true
 		}
 	}
 	return kongd.HostRecord{}, false
@@ -891,6 +891,7 @@ func (a *app) openRemoteDesktopHostInWindow(rec kongd.HostRecord, inSettings boo
 }
 
 func (a *app) startRemoteDesktopHostSession(rec kongd.HostRecord, inSettings bool, embeddedRPBlockID, embeddedSurfID string, openWindow bool) {
+	rec = a.enrichRemoteDesktopHostRecord(rec)
 	st := a.remoteDesktopState()
 	if embeddedRPBlockID == "" && st.embeddedRPBlockID != "" && st.embeddedSurfaceID != "" {
 		a.detachEmbeddedRemoteDesktopTab(st.embeddedRPBlockID, st.embeddedSurfaceID)
@@ -1121,6 +1122,15 @@ func (a *app) closeRemoteDesktopWith(notifyHost, invalidate bool) {
 }
 
 func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec kongd.HostRecord, stateDir string) {
+	rec = a.enrichRemoteDesktopHostRecord(rec)
+	if strings.TrimSpace(rec.Token) == "" && !a.isDesktopPlatform() {
+		// Peer hosts from hosts.list arrive without tokens on mobile; refresh
+		// same-account iCloud Mesh NodeCards once before prompting for a PIN.
+		syncCtx, syncCancel := context.WithTimeout(context.Background(), 6*time.Second)
+		_ = a.fetchICloudPeerHosts(syncCtx)
+		syncCancel()
+		rec = a.enrichRemoteDesktopHostRecord(rec)
+	}
 	client, err := dialRemoteDesktopControl(context.Background(), remoteDesktopDialOptions{
 		Record:          rec,
 		PrimaryEndpoint: primaryEndpoint,
@@ -1312,107 +1322,6 @@ func remoteDesktopLooksUnauthorized(err error) bool {
 	text := strings.ToLower(err.Error())
 	return strings.Contains(text, "401") || strings.Contains(text, "403") ||
 		strings.Contains(text, "pair this client") || strings.Contains(text, "unauthorized")
-}
-
-func (a *app) pairRemoteDesktopPIN() {
-	st := a.remoteDesktopState()
-	if st.pairingBusy || st.pin == "" {
-		return
-	}
-	st.pairingBusy = true
-	st.errText = ""
-	gen := st.gen
-	recordID := st.recordID
-	fingerprint := st.tlsFingerprint
-	label := st.label
-	pin := strings.TrimSpace(st.pin)
-	endpoint := ""
-	if conn, ok := a.remoteConnSnapshot(recordID); ok {
-		endpoint = conn.activeEndpoint
-	}
-	stateDir := a.server.cfg.StateDir
-	a.invalidateAllWindows()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		pairedRec, err := kongd.ExchangePairingPIN(ctx, endpoint, fingerprint, pin, a.remoteClientLabel())
-		var rec kongd.HostRecord
-		if err == nil {
-			rec = a.remoteHostRecord(recordID)
-			rec.Token = pairedRec.Token
-			if rec.HostID == "" {
-				rec.HostID = pairedRec.HostID
-			}
-			if len(rec.Endpoints) == 0 {
-				rec.Endpoints = []string{endpoint}
-			}
-			if rec.Label == "" {
-				rec.Label = label
-			}
-		}
-		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-			st.pairingBusy = false
-			if err != nil {
-				st.errText = err.Error()
-				return
-			}
-			st.pin = ""
-			st.phase = remoteDesktopConnecting
-		})
-		if err == nil {
-			go a.remoteDesktopConnectAsync(gen, a.desktopEndpointFor(rec), rec, stateDir)
-		}
-	}()
-}
-
-func (a *app) pairRemoteDesktopCode() {
-	st := a.remoteDesktopState()
-	if st.pairingBusy || strings.TrimSpace(st.code) == "" {
-		return
-	}
-	bundle, err := kongd.ParsePairingCode(st.code)
-	if err != nil {
-		st.errText = err.Error()
-		a.invalidateAllWindows()
-		return
-	}
-	st.pairingBusy = true
-	st.errText = ""
-	gen := st.gen
-	recordID := st.recordID
-	stateDir := a.server.cfg.StateDir
-	a.invalidateAllWindows()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		pairedRec, err := kongd.ExchangePairingBundle(ctx, bundle, a.remoteClientLabel())
-		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-			st.pairingBusy = false
-			if err != nil {
-				st.errText = err.Error()
-				return
-			}
-			st.code = ""
-			st.phase = remoteDesktopConnecting
-		})
-		if err == nil {
-			rec := a.remoteHostRecord(recordID)
-			rec.Token = pairedRec.Token
-			if len(rec.Endpoints) == 0 {
-				rec.Endpoints = pairedRec.Endpoints
-			}
-			go a.remoteDesktopConnectAsync(gen, a.desktopEndpointFor(rec), rec, stateDir)
-		}
-	}()
-}
-
-func (a *app) remoteHostRecord(hostID string) kongd.HostRecord {
-	for _, rec := range a.remoteHostsSnapshot() {
-		if rec.HostID == hostID || rec.ID == hostID {
-			return rec
-		}
-	}
-	return kongd.HostRecord{HostID: hostID, ID: hostID}
 }
 
 const (
@@ -5312,7 +5221,7 @@ func (a *app) renderDesktopMainStage(c *ui.Context, p uiPalette, ch rdChromePale
 	case remoteDesktopRemoteDisabled:
 		a.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopRemoteDisabledTitle(), tx.RemoteDesktopRemoteDisabledDetail(), a.remoteDesktopRetryConnect, closePanel)
 	case remoteDesktopNeedsPairing:
-		a.renderRDPairingStage(c, ch, tx)
+		a.renderRDPairingStage(c, ch, tx, closePanel)
 	case remoteDesktopError:
 		a.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopTitle(), st.detail, a.remoteDesktopRetryConnect, closePanel)
 	default:
@@ -5379,34 +5288,6 @@ func (a *app) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx locales.
 					btn.OnClick(retry)
 				}
 			})
-		})
-	})
-}
-
-func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales.Messages) {
-	st := a.remoteDesktopState()
-	darkP := uiColors(true)
-	ui.Box(c.Key("remote-desktop-pairing")).Grow(1).FillWidth().Center().Padding(24).Children(func() {
-		ui.Column(c).MaxWidth(440).FillWidth().Padding(22, 24).Gap(12).Radius(16).
-			Background(ch.popBg).Border(1, ch.popBorder).AlignItems(ui.Start).
-			Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
-			ui.Text(c, tx.RemoteDesktopPairingTitle()).FontSize(14.5).FontWeight(600).TextColor(ch.fgPrimary)
-			ui.Text(c, tx.RemoteDesktopPairingDetail()).FontSize(12.5).LineHeight(1.5).TextColor(ch.fgMuted)
-			ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-				settingsTextField(c, "remote-desktop-pin", &st.pin, tx.RemoteDesktopPairingPIN(), tx.RemoteDesktopPairingPINPlaceholder(), 180)
-				settingsPrimaryButton(c, "remote-desktop-pair-pin", darkP, tx.RemoteDesktopPairButton()).
-					Disabled(st.pairingBusy).
-					OnClick(func() { a.pairRemoteDesktopPIN() })
-			})
-			ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-				settingsTextField(c, "remote-desktop-code", &st.code, tx.RemoteDesktopPairingCode(), tx.RemoteDesktopPairingCodePlaceholder(), 280)
-				settingsButton(c, "remote-desktop-pair-code", darkP, tx.RemoteDesktopPairButton()).
-					Disabled(st.pairingBusy).
-					OnClick(func() { a.pairRemoteDesktopCode() })
-			})
-			if st.errText != "" {
-				ui.Text(c, st.errText).FontSize(11.5).TextColor(ch.danger).Selectable()
-			}
 		})
 	})
 }
@@ -5924,13 +5805,17 @@ func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Me
 			// uses keyboardLayoutGuide + liftAboveKeyboard() so the remote screen shifts
 			// smoothly without squishing; non-native fallback shrinks above the keyboard.
 			nativeIOSLift := runtime.GOOS == "ios" && st.surface != nil && st.codec.IsVideo()
+			stageTopPad := float32(0)
+			if st.phase != remoteDesktopStreaming && st.phase != remoteDesktopReady {
+				stageTopPad = top
+			}
 			stageBottomPad := float32(0)
 			if imeOpen && !nativeIOSLift {
 				stageBottomPad = bottom
 			}
 			appWindowActive := isAppMode && !st.appModeHome && (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady)
 			ui.Box(c.Key("rd-mobile-stage-wrap")).Grow(1).FillWidth().MinHeight(0).
-				Padding(0, 0, stageBottomPad, 0).Children(func() {
+				Padding(stageTopPad, 0, stageBottomPad, 0).Children(func() {
 				ui.Column(c).Fill().Children(func() {
 					// In App Mode viewing a placed window, keep the Mac app cleanly below
 					// the Dynamic Island / notch and above the docked Home Bar so neither

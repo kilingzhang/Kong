@@ -150,10 +150,6 @@ func (a *app) agentFindSessionAny(sessionID string) (agentsvc.Session, bool) {
 	return agentsvc.Session{}, false
 }
 
-func (a *app) agentRemoteConnected() bool {
-	return a != nil && a.gateway() != nil && a.server.connected
-}
-
 func (a *app) agentBlockProjectRoot(blockID, sessionID string) string {
 	wl := a.ensureLayout()
 	if wl != nil && blockID != "" {
@@ -367,10 +363,6 @@ func (a *app) agentRevertSession(sessionID, beforeTurnID string, restore *agentR
 			done(nil)
 		})
 	})
-}
-
-func (a *app) agentUnarchiveSession(sessionID string) {
-	a.agentUnarchiveSessionWithDone(sessionID, nil)
 }
 
 // codexUnarchiveSessionWithDone restores an archived session and runs done once
@@ -704,20 +696,6 @@ func (a *app) agentOpenTurnDiffPreview(blockID, sessionID string, tx locales.Mes
 		PreferDiff:        true,
 		TurnDiffSessionID: sessionID,
 	})
-}
-
-func (a *app) agentDismissSessionNotices(sessionID string) {
-	sv := a.agent.sessions[sessionID]
-	if sv == nil {
-		return
-	}
-	warnings := append([]string(nil), sv.warnings...)
-	sv.warnings = nil
-	sv.modelReroute = ""
-	a.invalidateAllWindows()
-	for _, msg := range warnings {
-		a.agentDismissAgentWarning(sessionID, msg)
-	}
 }
 
 // codexDismissCodexWarning clears the warning in the owning Codex service as

@@ -67,7 +67,8 @@ var (
 
 	voiceRegistryMu sync.Mutex
 	voiceNextHandle uintptr = 1
-	voiceRecorders          = make(map[uintptr]*darwinVoiceRecorder)
+	//archlint:allow ARCH-GLOBAL-MAP purego C AudioQueue callback handle table evicted on recorder stop
+	voiceRecorders = make(map[uintptr]*darwinVoiceRecorder)
 )
 
 func loadVoiceAudioToolbox() error {

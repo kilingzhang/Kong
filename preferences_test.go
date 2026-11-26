@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/internal/testpreview"
 )
@@ -263,5 +267,220 @@ func TestMeshProfileNotOverwrittenBeforeBootstrapLoads(t *testing.T) {
 	}
 	if !slices.Equal(gw.bootstrap.MeshProfile.Interface.FavoriteModels, []string{"antigravity:gemini-4-neon"}) {
 		t.Fatalf("server MeshProfile favorites were clobbered: %v", gw.bootstrap.MeshProfile.Interface.FavoriteModels)
+	}
+}
+
+func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelections(t *testing.T) {
+	const remoteNodeID = "host:peer-d3a49483b041a1963293253f83f9bd99"
+	const remoteRawProjID = "proj-9298adb281fc9a12"
+	remoteProjID := qualifyServerEntityID(remoteNodeID, remoteRawProjID)
+
+	gw := newFakeGateway("hostid:d578e8aac6faba342630ced4719f92d8")
+	savedMP := kongd.DefaultMeshProfile()
+	savedMP.Revision = 5
+	savedMP.Interface.FavoriteModels = []string{
+		"antigravity:gemini-4-neon",
+		"claude:codemaker/deepseek-flash[1m]",
+	}
+	savedMP.Composer = kongd.MeshComposerPrefs{
+		Projects: map[string]kongd.MeshComposerProjectSelection{
+			remoteRawProjID: {
+				Engine:             "claude",
+				Model:              "codemaker/deepseek-flash[1m]",
+				Effort:             "max",
+				ProviderInstanceID: "claude:default",
+			},
+			"@host:peer-d578e8aac6faba342630ced4719f92d8/proj-local-mac": {
+				Engine: "antigravity",
+				Model:  "gemini-4-carbon",
+			},
+		},
+	}
+	gw.bootstrap.MeshProfile = &savedMP
+	gw.bootstrap.ServerStatus.HostID = "hostid:d578e8aac6faba342630ced4719f92d8"
+	gw.bootstrap.MeshNodes = []kongd.MeshNodeSummary{
+		{
+			ID:     remoteNodeID,
+			HostID: "hostid:d3a49483b041a1963293253f83f9bd99",
+			Label:  "kong-lab-pc-01",
+			Online: true,
+			AgentIndex: agentsvc.IndexSnapshot{
+				Projects: []agentsvc.Project{
+					{ID: remoteRawProjID, Name: "RemoteRepo", RootPath: "/srv/remote"},
+				},
+			},
+		},
+	}
+
+	var agyRefreshAttempts atomic.Int32
+	var extListAttempts atomic.Int32
+
+	gw.Handle("provider.status", func(_ context.Context, nodeID string, raw json.RawMessage) (any, error) {
+		var in struct {
+			Driver string `json:"driver"`
+		}
+		_ = json.Unmarshal(raw, &in)
+		switch agentsvc.NormalizeEngine(in.Driver) {
+		case agentsvc.EngineCodex:
+			if nodeID != remoteNodeID {
+				return agentsvc.BuildCodexProviderStatusSnapshot(agentsvc.DaemonStatus{Running: true, CodexPath: "/usr/local/bin/codex"}), nil
+			}
+			return agentsvc.BuildCodexProviderStatusSnapshot(agentsvc.DaemonStatus{
+				Running:   true,
+				CodexPath: "/usr/bin/codex",
+				Models: []agentsvc.ModelOption{
+					{Model: "gpt-remote-only", DisplayName: "GPT Remote Only", SupportedEfforts: []string{"low", "high"}},
+				},
+			}), nil
+		case agentsvc.EngineAntigravity:
+			if nodeID != remoteNodeID {
+				return agentsvc.BuildAntigravityProviderStatusSnapshot(agentsvc.AntigravityStatus{}), nil
+			}
+			// Cold-start remote server: installed & signed in, empty cached models.
+			return agentsvc.BuildAntigravityProviderStatusSnapshot(agentsvc.AntigravityStatus{
+				Installed: true,
+				Account:   agentsvc.AccountStatus{SignedIn: true},
+			}), nil
+		case agentsvc.EngineClaude:
+			if nodeID != remoteNodeID {
+				return agentsvc.BuildClaudeProviderStatusSnapshot("", agentsvc.ClaudeStatus{}), nil
+			}
+			return agentsvc.BuildClaudeProviderStatusSnapshot("", agentsvc.ClaudeStatus{
+				Installed: true,
+				Probed:    false,
+			}), nil
+		default:
+			return agentsvc.ProviderStatusSnapshot{Driver: in.Driver}, nil
+		}
+	})
+	gw.Handle("provider.refresh", func(_ context.Context, nodeID string, raw json.RawMessage) (any, error) {
+		var in struct {
+			Driver string `json:"driver"`
+		}
+		_ = json.Unmarshal(raw, &in)
+		switch agentsvc.NormalizeEngine(in.Driver) {
+		case agentsvc.EngineAntigravity:
+			if nodeID != remoteNodeID {
+				return agentsvc.BuildAntigravityProviderStatusSnapshot(agentsvc.AntigravityStatus{}), nil
+			}
+			if agyRefreshAttempts.Add(1) == 1 {
+				return nil, errors.New("transient p2p timeout")
+			}
+			return agentsvc.BuildAntigravityProviderStatusSnapshot(agentsvc.AntigravityStatus{
+				Installed: true,
+				Account:   agentsvc.AccountStatus{SignedIn: true},
+				Models: []agentsvc.ModelOption{
+					{Model: "gemini-4-neon", DisplayName: "Gemini 4 Neon", IsDefault: true},
+				},
+			}), nil
+		case agentsvc.EngineClaude:
+			if nodeID != remoteNodeID {
+				return agentsvc.BuildClaudeProviderStatusSnapshot("", agentsvc.ClaudeStatus{}), nil
+			}
+			return agentsvc.BuildClaudeProviderStatusSnapshot("", agentsvc.ClaudeStatus{
+				Installed: true,
+				Probed:    true,
+				Models: []agentsvc.ModelOption{
+					{Model: "codemaker/deepseek-flash[1m]", DisplayName: "DeepSeek Flash 1M"},
+				},
+			}), nil
+		default:
+			return agentsvc.ProviderStatusSnapshot{Driver: in.Driver}, nil
+		}
+	})
+	gw.Handle("provider.binary.list", func(_ context.Context, nodeID string, _ json.RawMessage) (any, error) {
+		if nodeID != remoteNodeID {
+			return map[string]agentsvc.CodexBinaryState{}, nil
+		}
+		if extListAttempts.Add(1) == 1 {
+			return nil, errors.New("transient p2p timeout")
+		}
+		return map[string]agentsvc.CodexBinaryState{
+			agentsvc.EngineCursor: {Driver: agentsvc.EngineCursor, Installed: true},
+		}, nil
+	})
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	if err := a.loadPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	boot, err := gw.Bootstrap(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyConnectedGateway(gw, boot, localServerID, "Local", "local", 0)
+
+	// 1. Cross-device composer selection lookup restores remote project's selection saved locally on the peer,
+	//    and restores a local project's selection saved while controlled remotely from another peer.
+	sel, ok := a.composerSelectionForProject(remoteProjID)
+	if !ok || sel.Engine != "claude" || sel.Model != "codemaker/deepseek-flash[1m]" || sel.Effort != "max" {
+		t.Fatalf("expected cross-device fallback selection for remote project, got ok=%v sel=%+v", ok, sel)
+	}
+	localSel, ok := a.composerSelectionForProject("proj-local-mac")
+	if !ok || localSel.Engine != "antigravity" || localSel.Model != "gemini-4-carbon" {
+		t.Fatalf("expected peer-qualified fallback selection for local project, got ok=%v sel=%+v", ok, localSel)
+	}
+
+	// 2. Custom Claude favorite is NOT prematurely hidden on remote server while Probed==false.
+	//    Calling favoriteComposerModelRows also triggers the first (failing) cli.runtime.list probe.
+	a.applyClaudeStatus(remoteNodeID, agentsvc.ClaudeStatus{Installed: true, Probed: false})
+	favs := a.favoriteComposerModelRows(a.msg(), remoteNodeID, true, agentsvc.EngineCodex)
+	foundCustomClaude := false
+	for _, r := range favs {
+		if r.Engine == agentsvc.EngineClaude && r.Value == "codemaker/deepseek-flash[1m]" {
+			foundCustomClaude = true
+			break
+		}
+	}
+	if !foundCustomClaude {
+		t.Fatalf("expected unprobed remote Claude custom favorite to stay visible, got %+v", favs)
+	}
+
+	// Wait for the first failing cli.runtime.list goroutine to finish and verify it did NOT
+	// falsely lock extBinariesServerLoaded=true or leave extBinariesServerLoading stuck.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		a.ensureExtCLIMaps()
+		if extListAttempts.Load() >= 1 && !a.agent.extBinariesServerLoading[remoteNodeID] {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if a.agent.extBinariesServerLoaded[remoteNodeID] {
+		t.Fatal("failed cli.runtime.list must NOT mark extBinariesServerLoaded=true")
+	}
+
+	// 3. Selecting the remote project immediately triggers model catalog refreshes:
+	//    - Codex models populate immediately.
+	//    - cli.runtime.list retries (attempt #2) and succeeds.
+	//    - Antigravity fails its first models.refresh, then retrying via scope switch recovers.
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	a.agentSelectProjectForPane(blkID, remoteProjID)
+
+	if cxMods := a.codexModelsForServer(remoteNodeID); len(cxMods) != 1 || cxMods[0].Model != "gpt-remote-only" {
+		t.Fatalf("expected remote codex models loaded on project select, got %+v", cxMods)
+	}
+	// Remote Codex validation uses the remote node's catalog (not local daemon).
+	if got := a.agentValidComposerModelForServer(remoteNodeID, "gpt-remote-only"); got != "gpt-remote-only" {
+		t.Fatalf("expected remote Codex model validation to keep gpt-remote-only, got %q", got)
+	}
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		a.ensureExtCLIMaps()
+		if a.agent.extBinariesServerLoaded[remoteNodeID] {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !a.agent.extBinariesServerLoaded[remoteNodeID] || !a.agent.extBinariesByServer[remoteNodeID][agentsvc.EngineCursor].Installed {
+		t.Fatalf("expected cli.runtime.list retry on project select to succeed, loaded=%v map=%+v", a.agent.extBinariesServerLoaded[remoteNodeID], a.agent.extBinariesByServer[remoteNodeID])
+	}
+
+	// Retry Antigravity via scope switch -> second attempt succeeds!
+	a.ensureModelCatalogForScopeAsync(remoteNodeID, agentsvc.EngineAntigravity)
+	if agyMods := a.antigravityModelsForServer(remoteNodeID); len(agyMods) != 1 || agyMods[0].Model != "gemini-4-neon" {
+		t.Fatalf("expected Antigravity retry after transient refresh failure to populate models, got %+v (attempts=%d)", agyMods, agyRefreshAttempts.Load())
 	}
 }

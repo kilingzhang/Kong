@@ -32,11 +32,11 @@ type settingsDeviceTarget struct {
 type remoteDeviceSettingsState struct {
 	serverID string
 
-	statusLoaded      bool
-	statusLoading     bool
-	status            kongd.ServerStatus
-	draft             kongd.ServerSettings
-	draftReady        bool
+	statusLoaded     bool
+	statusLoading    bool
+	status           kongd.ServerStatus
+	draft            kongd.ServerSettings
+	draftReady       bool
 	settingsDirty    bool
 	settingsInFlight *kongd.ServerSettings
 	busy             bool
@@ -139,22 +139,6 @@ func (a *app) remoteDeviceSettings(serverID string) *remoteDeviceSettingsState {
 		st.extCLIs = make(map[string]agentsvc.CodexBinaryState)
 	}
 	return st
-}
-
-func (a *app) settingsConnectedServerIDs() []string {
-	out := make([]string, 0, 4)
-	if a.hasControlBackendFor(localServerID) {
-		out = append(out, localServerID)
-	}
-	for _, h := range a.remoteHostsSnapshot() {
-		if h.Disabled {
-			continue
-		}
-		if conn, ok := a.remoteConnSnapshot(h.ID); ok && conn.connected {
-			out = append(out, h.ID)
-		}
-	}
-	return out
 }
 
 func (a *app) localSettingsTargetLabelFor(tx locales.Messages, rawName string) string {
@@ -684,7 +668,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			var bin agentsvc.CodexBinaryState
-			_, err := a.callServerNode(ctx, serverID, "codex.binary.status", nil, &bin)
+			_, err := a.callServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineCodex}, &bin)
 			a.runOnCodexBinaryMain(func() {
 				if a.serverGenFor(serverID) != gen {
 					st.codexBinaryLoading = false
@@ -706,7 +690,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			var bin agentsvc.CodexBinaryState
-			_, err := a.callServerNode(ctx, serverID, "antigravity.binary.status", nil, &bin)
+			_, err := a.callServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineAntigravity}, &bin)
 			a.runOnCodexBinaryMain(func() {
 				if a.serverGenFor(serverID) != gen {
 					st.agyBinaryLoading = false
@@ -728,7 +712,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
 			var m map[string]agentsvc.CodexBinaryState
-			_, err := a.callServerNode(ctx, serverID, "cli.runtime.list", nil, &m)
+			_, err := a.callServerNode(ctx, serverID, "provider.binary.list", nil, &m)
 			a.runOnCodexBinaryMain(func() {
 				if a.serverGenFor(serverID) != gen {
 					st.extCLILoading = false
@@ -833,27 +817,22 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.Sequence
 			a.refreshRemoteDevicePairedClientsAsync(serverID, true)
 		}
 		return true
-	case "codex_binary_changed":
+	case "provider_binary_changed":
 		var bin agentsvc.CodexBinaryState
 		if json.Unmarshal(ev.Data, &bin) == nil && bin.Driver != "" {
-			a.applyRemoteCodexBinaryState(serverID, st, bin)
-			return true
-		}
-	case "antigravity_binary_changed":
-		var bin agentsvc.CodexBinaryState
-		if json.Unmarshal(ev.Data, &bin) == nil && bin.Driver != "" {
-			a.applyRemoteAntigravityBinaryState(serverID, st, bin)
-			return true
-		}
-	case "external_cli_changed":
-		var bin agentsvc.CodexBinaryState
-		if json.Unmarshal(ev.Data, &bin) == nil && bin.Driver != "" {
-			if st.extCLIs == nil {
-				st.extCLIs = make(map[string]agentsvc.CodexBinaryState)
+			switch agentsvc.NormalizeEngine(bin.Driver) {
+			case agentsvc.EngineCodex:
+				a.applyRemoteCodexBinaryState(serverID, st, bin)
+			case agentsvc.EngineAntigravity:
+				a.applyRemoteAntigravityBinaryState(serverID, st, bin)
+			default:
+				if st.extCLIs == nil {
+					st.extCLIs = make(map[string]agentsvc.CodexBinaryState)
+				}
+				st.extCLIs[bin.Driver] = bin
+				st.extCLILoaded = true
+				a.mirrorRemoteExternalCLIBinary(serverID, bin)
 			}
-			st.extCLIs[bin.Driver] = bin
-			st.extCLILoaded = true
-			a.mirrorRemoteExternalCLIBinary(serverID, bin)
 			return true
 		}
 	case "extensions_changed":
@@ -1317,10 +1296,6 @@ func (a *app) remoteServerProbeP2P(serverID string) {
 
 // --- Remote Device Mutation Runner ---
 
-func (a *app) fanOutDeviceMutation(serverIDs []string, work func(ctx context.Context, serverID string) error) {
-	a.fanOutDeviceMutationTimeout(serverIDs, 20*time.Second, work)
-}
-
 func (a *app) fanOutDeviceMutationTimeout(serverIDs []string, timeout time.Duration, work func(ctx context.Context, serverID string) error) {
 	if len(serverIDs) == 0 {
 		return
@@ -1378,10 +1353,6 @@ func (a *app) applyRemoteAntigravityBinaryState(serverID string, st *remoteDevic
 
 func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout time.Duration) {
 	runLocal := func() {
-		if strings.HasPrefix(method, "cli.runtime.") {
-			a.runExternalCLIBinaryRPC(driver, method, payload, timeout)
-			return
-		}
 		switch driver {
 		case agentsvc.EngineCodex:
 			a.runCodexBinaryRPC(method, payload, timeout)
@@ -1452,23 +1423,8 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			switch driver {
-			case agentsvc.EngineCodex:
-				if _, rErr := a.callServerNode(refCtx, sid, "codex.binary.status", nil, &refreshed); rErr == nil && refreshed.Driver != "" {
-					refreshedOK = true
-				}
-			case agentsvc.EngineAntigravity:
-				if _, rErr := a.callServerNode(refCtx, sid, "antigravity.binary.status", nil, &refreshed); rErr == nil && refreshed.Driver != "" {
-					refreshedOK = true
-				}
-			default:
-				var m map[string]agentsvc.CodexBinaryState
-				if _, rErr := a.callServerNode(refCtx, sid, "cli.runtime.list", nil, &m); rErr == nil {
-					if cur, ok := m[driver]; ok && cur.Driver != "" {
-						refreshed = cur
-						refreshedOK = true
-					}
-				}
+			if _, rErr := a.callServerNode(refCtx, sid, "provider.binary.status", map[string]any{"driver": driver}, &refreshed); rErr == nil && refreshed.Driver != "" {
+				refreshedOK = true
 			}
 			refCancel()
 		}
@@ -1625,13 +1581,13 @@ func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, 
 		}
 		snap := snaps[sid]
 		var cOut agentsvc.CodexBinaryState
-		if _, err := a.callServerNode(ctx, sid, "codex.binary.configure", snap.codex, &cOut); err != nil {
+		if _, err := a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentsvc.EngineCodex, "config": snap.codex}, &cOut); err != nil {
 			return err
 		}
 		var aOut agentsvc.CodexBinaryState
-		_, _ = a.callServerNode(ctx, sid, "antigravity.binary.configure", snap.agy, &aOut)
+		_, _ = a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentsvc.EngineAntigravity, "config": snap.agy}, &aOut)
 		var extMap map[string]agentsvc.CodexBinaryState
-		_, _ = a.callServerNode(ctx, sid, "cli.runtime.configure", map[string]any{
+		_, _ = a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{
 			"driver":               "*",
 			"update_policy":        policy,
 			"check_interval_hours": intervalHours,

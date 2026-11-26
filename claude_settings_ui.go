@@ -138,7 +138,8 @@ func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string
 		var out struct {
 			AuthURL string `json:"auth_url"`
 		}
-		_, err := a.callServerNode(ctx, sid, "claude.mcp.authenticate", map[string]any{
+		_, err := a.callServerNode(ctx, sid, "provider.mcp.authenticate", map[string]any{
+			"driver":      agentsvc.EngineClaude,
 			"session_id":  rawSessionID,
 			"server_name": serverName,
 		}, &out)
@@ -186,7 +187,8 @@ func (a *app) submitClaudeMCPOAuthCallbackForServer(serverID, sessionID, serverN
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, err := a.callServerNode(ctx, sid, "claude.mcp.oauth_callback", map[string]any{
+		_, err := a.callServerNode(ctx, sid, "provider.mcp.oauth_callback", map[string]any{
+			"driver":       agentsvc.EngineClaude,
 			"session_id":   rawSessionID,
 			"server_name":  serverName,
 			"callback_url": cbURL,
@@ -228,7 +230,8 @@ func (a *app) reconnectClaudeMCPServerForServer(serverID, sessionID, serverName 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, err := a.callServerNode(ctx, sid, "claude.mcp.reconnect", map[string]any{
+		_, err := a.callServerNode(ctx, sid, "provider.mcp.reconnect", map[string]any{
+			"driver":      agentsvc.EngineClaude,
 			"session_id":  rawSessionID,
 			"server_name": serverName,
 		}, nil)
@@ -248,7 +251,8 @@ func (a *app) stopClaudeTaskForSession(blockID, taskID string) {
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_, _ = a.callServerNode(ctx, sid, "claude.task.stop", map[string]any{
+		_, _ = a.callServerNode(ctx, sid, "provider.task.stop", map[string]any{
+			"driver":     agentsvc.EngineClaude,
 			"session_id": rawSessionID,
 			"task_id":    taskID,
 		}, nil)
@@ -274,7 +278,8 @@ func (a *app) claudeListExternalThreads(projectID string, done func(threads []ag
 		var out struct {
 			Threads []agentsvc.ExternalThreadCandidate `json:"threads"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "claude.session.list_external", map[string]any{
+		_, err := a.callAgentRPC(ctx, sid, "provider.external_sessions.list", map[string]any{
+			"driver":           agentsvc.EngineClaude,
 			"project_id":       rawProjID,
 			"include_archived": true,
 		}, &out)
@@ -322,13 +327,14 @@ func (a *app) claudeSyncExternalThreads(projectID string, threadIDs []string, do
 			Index    agentsvc.IndexSnapshot `json:"index"`
 		}
 		params := map[string]any{
+			"driver":           agentsvc.EngineClaude,
 			"project_id":       rawProjID,
 			"include_archived": true,
 		}
 		if threadIDs != nil {
 			params["thread_ids"] = threadIDs
 		}
-		_, err := a.callAgentRPC(ctx, sid, "claude.session.sync_external", params, &out)
+		_, err := a.callAgentRPC(ctx, sid, "provider.external_sessions.sync", params, &out)
 		a.agentRunOnMain(func() {
 			if err != nil {
 				complete(0, err)
@@ -518,6 +524,12 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 	}
 	query := &claudeStatusQuery{generation: gen, fallback: false}
 	form.statusQuery = query
+	fastTimeout := 4 * time.Second
+	liveTimeout := 25 * time.Second
+	if sid != localServerID {
+		fastTimeout = 10 * time.Second
+		liveTimeout = 35 * time.Second
+	}
 	go func() {
 		var st agentsvc.ClaudeStatus
 		var err error
@@ -527,10 +539,12 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 		var cached agentsvc.ClaudeStatus
 		haveCached := false
 		if !force {
-			fastCtx, fastCancel := context.WithTimeout(context.Background(), 4*time.Second)
-			_, cacheErr := a.callServerNode(fastCtx, sid, "claude.status", nil, &cached)
+			fastCtx, fastCancel := context.WithTimeout(context.Background(), fastTimeout)
+			var cachedSnap agentsvc.ProviderStatusSnapshot
+			_, cacheErr := a.callServerNode(fastCtx, sid, "provider.status", map[string]any{"driver": agentsvc.EngineClaude}, &cachedSnap)
 			fastCancel()
 			if cacheErr == nil {
+				cached, _ = agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](cachedSnap)
 				haveCached = true
 				snap := cached
 				a.runOnCodexBinaryMain(func() {
@@ -552,15 +566,18 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 				}
 			}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
 		defer cancel()
-		_, err = a.callServerNode(ctx, sid, "claude.refresh", map[string]any{"force": force}, &st)
-		if err != nil {
-			if haveCached {
-				st, err = cached, nil
-			} else {
-				var fallbackCached agentsvc.ClaudeStatus
-				if _, cacheErr := a.callServerNode(ctx, sid, "claude.status", nil, &fallbackCached); cacheErr == nil {
+		var liveSnap agentsvc.ProviderStatusSnapshot
+		_, err = a.callServerNode(ctx, sid, "provider.refresh", map[string]any{"driver": agentsvc.EngineClaude, "force": force}, &liveSnap)
+		if err == nil {
+			st, _ = agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](liveSnap)
+		} else if haveCached {
+			st, err = cached, nil
+		} else {
+			var fbSnap agentsvc.ProviderStatusSnapshot
+			if _, cacheErr := a.callServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentsvc.EngineClaude}, &fbSnap); cacheErr == nil {
+				if fallbackCached, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](fbSnap); ok {
 					st, err = fallbackCached, nil
 				}
 			}
@@ -603,7 +620,7 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 			st  agentsvc.ClaudeStatus
 			err error
 		)
-		if method == "claude.session.sync_external" {
+		if method == "provider.external_sessions.sync" {
 			var syncResp struct {
 				Imported int                    `json:"imported"`
 				Index    agentsvc.IndexSnapshot `json:"index"`
@@ -614,9 +631,16 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 					a.recordServerAgentIndex(sid, syncResp.Index)
 				})
 			}
-			_, _ = a.callServerNode(ctx, sid, "claude.status", nil, &st)
+			var snap agentsvc.ProviderStatusSnapshot
+			if _, sErr := a.callServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentsvc.EngineClaude}, &snap); sErr == nil {
+				st, _ = agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](snap)
+			}
 		} else {
-			_, err = a.callServerNode(ctx, sid, method, payload, &st)
+			var snap agentsvc.ProviderStatusSnapshot
+			_, err = a.callServerNode(ctx, sid, method, payload, &snap)
+			if err == nil {
+				st, _ = agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](snap)
+			}
 		}
 		apply := func() {
 			form.busy = false
@@ -774,7 +798,7 @@ func (a *app) renderClaudeComposerBanner(
 				ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 			})
 			cancelBtn.OnClick(func() {
-				a.runClaudeRPCForServer(sid, "claude.auth.cancel", nil, 10*time.Second)
+				a.runClaudeRPCForServer(sid, "provider.auth.cancel", map[string]any{"driver": agentsvc.EngineClaude}, 10*time.Second)
 			})
 		})
 		return
@@ -793,7 +817,7 @@ func (a *app) renderClaudeComposerBanner(
 				ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 			})
 			signBtn.OnClick(func() {
-				a.runClaudeRPCForServer(sid, "claude.auth.login", nil, 20*time.Second)
+				a.runClaudeRPCForServer(sid, "provider.auth.login", map[string]any{"driver": agentsvc.EngineClaude}, 20*time.Second)
 			})
 			refBtn := ui.ButtonBase(c.Key("claude-banner-refresh-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerRefreshAction())
@@ -1056,8 +1080,9 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p uiPalette, card ui.Color
 					MinWidth(160).Label(tx.ClaudeAccountProfileTitle()).
 					Disabled(busy || !hasControlBackend).
 					OnChange(func() {
-						runTargetClaude("claude.instances.select", map[string]any{
-							"id": form.activeInstanceID,
+						runTargetClaude("provider.instances.select", map[string]any{
+							"driver": agentsvc.EngineClaude,
+							"id":     form.activeInstanceID,
 						}, 25*time.Second, true)
 					})
 				addBtn := ui.ButtonBase(c.Key("claude-settings-instance-add")).
@@ -1082,8 +1107,9 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p uiPalette, card ui.Color
 						ui.Text(c, tx.ClaudeAccountProfileRemoveAction()).FontSize(12).FontWeight(500).TextColor(p.Danger).SingleLine()
 					})
 					remBtn.OnClick(func() {
-						runTargetClaude("claude.instances.remove", map[string]any{
-							"id": activeInstID,
+						runTargetClaude("provider.instances.remove", map[string]any{
+							"driver": agentsvc.EngineClaude,
+							"id":     activeInstID,
 						}, 25*time.Second, false)
 					})
 				}
@@ -1101,9 +1127,12 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p uiPalette, card ui.Color
 				form.addingInstance = false
 				form.newInstanceName = ""
 				form.newInstanceDir = ""
-				runTargetClaude("claude.instances.upsert", agentsvc.ClaudeAccountInstance{
-					Name:      name,
-					ConfigDir: dir,
+				runTargetClaude("provider.instances.upsert", map[string]any{
+					"driver": agentsvc.EngineClaude,
+					"instance": agentsvc.ClaudeAccountInstance{
+						Name:      name,
+						ConfigDir: dir,
+					},
 				}, 25*time.Second, true)
 			}
 			ui.Row(c).Padding(8, 0).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -1159,7 +1188,7 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p uiPalette, card ui.Color
 						ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 					})
 					signBtn.OnClick(func() {
-						runTargetClaude("claude.auth.login", nil, 20*time.Second, false)
+						runTargetClaude("provider.auth.login", map[string]any{"driver": agentsvc.EngineClaude}, 20*time.Second, false)
 					})
 				}
 				retryInitial := !loaded && query != nil && query.err != nil
@@ -1177,7 +1206,7 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p uiPalette, card ui.Color
 							a.refreshClaudeStatusForServerAsync(previewSID, true)
 							return
 						}
-						runTargetClaude("claude.models.refresh", nil, 25*time.Second, true)
+						runTargetClaude("provider.refresh", map[string]any{"driver": agentsvc.EngineClaude, "refresh_models": true}, 25*time.Second, true)
 					})
 				}
 				if st.Installed && st.AuthStatus == agentsvc.ClaudeAuthStatusAuthenticated && st.CustomEndpoint == "" && (st.APIProvider == "" || st.APIProvider == "firstParty") {
@@ -1190,7 +1219,7 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p uiPalette, card ui.Color
 						ui.Text(c, tx.ClaudeAccountSignOutAction()).FontSize(12).FontWeight(500).TextColor(p.Danger).SingleLine()
 					})
 					outBtn.OnClick(func() {
-						runTargetClaude("claude.auth.logout", nil, 20*time.Second, false)
+						runTargetClaude("provider.auth.logout", map[string]any{"driver": agentsvc.EngineClaude}, 20*time.Second, false)
 					})
 				}
 			})
@@ -1254,7 +1283,10 @@ func (a *app) claudeAccountAdvancedSection(c *ui.Context, p uiPalette, card ui.C
 		} else {
 			next.AutoCompactWindow = 0
 		}
-		runTargetClaude("claude.configure", next, 25*time.Second, true)
+		runTargetClaude("provider.configure", map[string]any{
+			"driver": agentsvc.EngineClaude,
+			"config": next,
+		}, 25*time.Second, true)
 	}
 
 	settingsHeading(c, p, tx.SettingsAdvancedOptions())

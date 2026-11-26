@@ -883,9 +883,10 @@ type agentFrontendState struct {
 	extBinaryLoaded          map[string]bool
 	extBinaryReqBusy         map[string]bool
 	extBinaryLoading         bool
-	extBinariesByServer      map[string]map[string]agentsvc.CodexBinaryState
-	extBinariesServerLoaded  map[string]bool
-	extBinariesServerLoading map[string]bool
+	extBinariesByServer       map[string]map[string]agentsvc.CodexBinaryState
+	extBinariesServerLoaded   map[string]bool
+	extBinariesServerLoading  map[string]bool
+	extBinariesServerFailedAt map[string]time.Time
 	extModels                map[string][]agentsvc.ModelOption
 	extModelsLoaded          map[string]bool
 	extModelsLoading         map[string]bool
@@ -934,9 +935,10 @@ func newAgentFrontendState() agentFrontendState {
 		extBinaries:              make(map[string]agentsvc.CodexBinaryState),
 		extBinaryLoaded:          make(map[string]bool),
 		extBinaryReqBusy:         make(map[string]bool),
-		extBinariesByServer:      make(map[string]map[string]agentsvc.CodexBinaryState),
-		extBinariesServerLoaded:  make(map[string]bool),
-		extBinariesServerLoading: make(map[string]bool),
+		extBinariesByServer:       make(map[string]map[string]agentsvc.CodexBinaryState),
+		extBinariesServerLoaded:   make(map[string]bool),
+		extBinariesServerLoading:  make(map[string]bool),
+		extBinariesServerFailedAt: make(map[string]time.Time),
 		extModels:                make(map[string][]agentsvc.ModelOption),
 		extModelsLoaded:          make(map[string]bool),
 		extModelsLoading:         make(map[string]bool),
@@ -1380,6 +1382,10 @@ func (a *app) agentSessionsForProject(projectID string) []agentsvc.Session {
 }
 
 func (a *app) onAgentServerConnected(bootIndex agentsvc.IndexSnapshot, sameEpoch bool) {
+	a.reconcileAgentServerConnected(bootIndex, sameEpoch, true)
+}
+
+func (a *app) reconcileAgentServerConnected(bootIndex agentsvc.IndexSnapshot, sameEpoch, refreshRuntimes bool) {
 	a.recordLocalAgentIndex(bootIndex)
 	for _, sess := range bootIndex.Sessions {
 		if sess.HasActiveWork() {
@@ -1387,25 +1393,20 @@ func (a *app) onAgentServerConnected(bootIndex agentsvc.IndexSnapshot, sameEpoch
 			sv.workingNotified = true
 		}
 	}
-	// Clear prior local attach set because reconnect establishes a fresh WebSocket subscription state.
-	for id := range a.agent.attached {
-		if ownerSID, _ := splitServerEntityID(id); ownerSID == localServerID {
-			delete(a.agent.attached, id)
-		}
-	}
-	for pid := range a.agent.skillsLoading {
-		if ownerSID, _ := splitServerEntityID(pid); ownerSID == localServerID {
-			delete(a.agent.skillsLoading, pid)
-		}
-	}
+	// Clear the entire attach set because reconnect establishes a fresh ingress
+	// WebSocket where both local agentSubs and peerHub remoteSubs start empty.
+	clear(a.agent.attached)
+	clear(a.agent.skillsLoading)
 	clear(a.agent.reqInFlight)
 	for id, sv := range a.agent.sessions {
 		if sv == nil {
 			continue
 		}
+		sv.stopDetachTimer()
+		sv.attachOp++
+		sv.attachInFlight = false
+		sv.hydrating = false
 		if ownerSID, _ := splitServerEntityID(id); ownerSID == localServerID {
-			sv.attachInFlight = false
-			sv.hydrating = false
 			if sameEpoch && sv.hydrated {
 				sv.needsHydrate = false
 			} else {
@@ -1416,12 +1417,14 @@ func (a *app) onAgentServerConnected(bootIndex agentsvc.IndexSnapshot, sameEpoch
 			}
 		}
 	}
-	a.refreshCodexStatusAsync()
-	a.refreshClaudeStatusAsync()
-	a.refreshAntigravityStatusAsync()
-	a.refreshIntegrationsRuntimesAsync()
-	a.refreshAgentExperimentalStatusAsync()
-	a.refreshAgentArchivePolicyAsync()
+	if refreshRuntimes {
+		a.refreshCodexStatusAsync()
+		a.refreshClaudeStatusAsync()
+		a.refreshAntigravityStatusAsync()
+		a.refreshIntegrationsRuntimesAsync()
+		a.refreshAgentExperimentalStatusAsync()
+		a.refreshAgentArchivePolicyAsync()
+	}
 	a.syncAgentAttachments()
 	if !sameEpoch {
 		a.agentAutoContinueRestartedSessions(localServerID)
@@ -1434,16 +1437,8 @@ func (a *app) onAgentServerConnected(bootIndex agentsvc.IndexSnapshot, sameEpoch
 
 func (a *app) onAgentServerDisconnected() {
 	a.agent.indexLoaded = false
-	for id := range a.agent.attached {
-		if ownerSID, _ := splitServerEntityID(id); ownerSID == localServerID {
-			delete(a.agent.attached, id)
-		}
-	}
-	for pid := range a.agent.skillsLoading {
-		if ownerSID, _ := splitServerEntityID(pid); ownerSID == localServerID {
-			delete(a.agent.skillsLoading, pid)
-		}
-	}
+	clear(a.agent.attached)
+	clear(a.agent.skillsLoading)
 	clear(a.agent.reqInFlight)
 	a.clearAgentPendingOps()
 	a.clearAgentActionNotices()
@@ -1451,9 +1446,11 @@ func (a *app) onAgentServerDisconnected() {
 		if sv == nil {
 			continue
 		}
+		sv.stopDetachTimer()
+		sv.attachOp++
+		sv.attachInFlight = false
+		sv.hydrating = false
 		if ownerSID, _ := splitServerEntityID(id); ownerSID == localServerID {
-			sv.attachInFlight = false
-			sv.hydrating = false
 			if sv.hydrated {
 				sv.needsHydrate = true
 			}
@@ -1551,41 +1548,15 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			a.agent.worktreeSettings = &cp
 			return true
 		}
-	case "codex_binary_changed":
+	case "provider_binary_changed":
 		var st agentsvc.CodexBinaryState
 		if json.Unmarshal(raw, &st) == nil {
-			a.applyCodexBinaryState(st)
-			return true
+			return a.applyLocalProviderBinaryState(st)
 		}
-	case "codex_status_changed":
-		var st agentsvc.DaemonStatus
-		if json.Unmarshal(raw, &st) == nil {
-			a.applyCodexStatus(localServerID, st)
-			return true
-		}
-	case "antigravity_binary_changed":
-		var st agentsvc.CodexBinaryState
-		if json.Unmarshal(raw, &st) == nil {
-			a.applyAntigravityBinaryState(st)
-			return true
-		}
-	case "antigravity_status_changed":
-		var st agentsvc.AntigravityStatus
-		if json.Unmarshal(raw, &st) == nil {
-			a.applyAntigravityStatus(localServerID, st)
-			return true
-		}
-	case "claude_status_changed":
-		var st agentsvc.ClaudeStatus
-		if json.Unmarshal(raw, &st) == nil {
-			a.applyClaudeStatus(localServerID, st)
-			return true
-		}
-	case "external_cli_changed":
-		var st agentsvc.CodexBinaryState
-		if json.Unmarshal(raw, &st) == nil {
-			a.applyExternalCLIBinaryState(st)
-			return true
+	case "provider_status_changed":
+		var snap agentsvc.ProviderStatusSnapshot
+		if json.Unmarshal(raw, &snap) == nil {
+			return a.applyProviderStatusSnapshot(localServerID, snap)
 		}
 	case "kong_cli_changed":
 		var st agentsvc.KongCLICommandState
@@ -1607,6 +1578,44 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 		}
 	case "agent_scheduled_tasks_changed":
 		return a.handleScheduledTasksServerEvent(localServerID, raw)
+	}
+	return false
+}
+
+func (a *app) applyProviderStatusSnapshot(serverID string, snap agentsvc.ProviderStatusSnapshot) bool {
+	switch agentsvc.NormalizeEngine(snap.Driver) {
+	case agentsvc.EngineCodex:
+		if st, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.DaemonStatus](snap); ok {
+			a.applyCodexStatus(serverID, st)
+			return true
+		}
+	case agentsvc.EngineAntigravity:
+		if st, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](snap); ok {
+			a.applyAntigravityStatus(serverID, st)
+			return true
+		}
+	case agentsvc.EngineClaude:
+		if st, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](snap); ok {
+			a.applyClaudeStatus(serverID, st)
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) applyLocalProviderBinaryState(st agentsvc.CodexBinaryState) bool {
+	switch agentsvc.NormalizeEngine(st.Driver) {
+	case agentsvc.EngineCodex:
+		a.applyCodexBinaryState(st)
+		return true
+	case agentsvc.EngineAntigravity:
+		a.applyAntigravityBinaryState(st)
+		return true
+	default:
+		if st.Driver != "" {
+			a.applyExternalCLIBinaryState(st)
+			return true
+		}
 	}
 	return false
 }
@@ -1861,9 +1870,15 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 	if sessionID != "" {
 		sid, _ := splitServerEntityID(sessionID)
 		blk.ServerID = sid
+		if sid != localServerID {
+			a.ensureModelCatalogsForServerAsync(sid)
+		}
 	} else if draftProjectID != "" {
 		sid, _ := splitServerEntityID(draftProjectID)
 		blk.ServerID = sid
+		if sid != localServerID {
+			a.ensureModelCatalogsForServerAsync(sid)
+		}
 	}
 	if sessionID == "" {
 		if draftProjectID != "" {
@@ -1973,6 +1988,9 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 		return
 	}
 	projSID, _ := splitServerEntityID(projectID)
+	if projSID != localServerID {
+		a.ensureModelCatalogsForServerAsync(projSID)
+	}
 	a.gw.mu.Lock()
 	// Switch the sidebar's active project cleanly.
 	a.gw.mu.Unlock()
@@ -2548,6 +2566,9 @@ func (a *app) applyCodexStatus(serverID string, st agentsvc.DaemonStatus) {
 	sid := normalizeServerID(serverID)
 	now := time.Now()
 	if sid == localServerID {
+		if len(st.Models) == 0 && st.Error != "" && len(a.agent.daemon.Models) > 0 {
+			st.Models = a.agent.daemon.Models
+		}
 		a.agent.daemonErr = ""
 		a.agent.daemon = st
 		a.agent.daemonLoaded = true
@@ -2557,6 +2578,9 @@ func (a *app) applyCodexStatus(serverID string, st agentsvc.DaemonStatus) {
 	}
 	a.gw.mu.Lock()
 	if cur := a.gw.nodes[sid]; cur != nil {
+		if len(st.Models) == 0 && st.Error != "" && len(cur.daemonStatus.Models) > 0 {
+			st.Models = cur.daemonStatus.Models
+		}
 		cur.daemonStatus = st
 		cur.daemonLoaded = true
 		cur.daemonLoading = false
@@ -2610,6 +2634,90 @@ func (a *app) refreshCodexStatusAsync() {
 	a.refreshCodexStatusForServerAsync(localServerID)
 }
 
+// ensureModelCatalogsForServerAsync refreshes missing or stale engine model
+// catalogs for serverID on demand (when selecting a remote project/session,
+// opening the model picker, or reconnecting an active pane's peer).
+func (a *app) ensureModelCatalogsForServerAsync(serverID string) {
+	sid := normalizeServerID(serverID)
+	if !a.hasControlBackendFor(sid) {
+		return
+	}
+	if cxSt, ok := a.codexStatusForServer(sid); !ok || len(cxSt.Models) == 0 || a.codexStatusStaleForServer(sid, 60*time.Second) {
+		a.refreshCodexStatusForServerAsync(sid)
+	}
+	if agySt, ok := a.antigravityStatusForServer(sid); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 || a.antigravityStatusStaleForServer(sid, 60*time.Second) {
+		a.refreshAntigravityStatusForServerAsync(sid)
+	}
+	if clSt, ok := a.claudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
+		a.refreshClaudeStatusForServerAsync(sid, false)
+	}
+	if sid != localServerID {
+		a.ensureExtCLIMaps()
+		if !a.agent.extBinariesServerLoaded[sid] {
+			a.refreshExternalCLIBinariesForServerAsync(sid)
+		}
+	}
+}
+
+// ensureModelCatalogForScopeAsync triggers a targeted catalog refresh when the
+// user switches to an agent tab or Favorites inside the model picker.
+func (a *app) ensureModelCatalogForScopeAsync(serverID, scope string) {
+	sid := normalizeServerID(serverID)
+	if !a.hasControlBackendFor(sid) {
+		return
+	}
+	switch scope {
+	case "", composerScopeFavorites:
+		a.ensureModelCatalogsForServerAsync(sid)
+	case composerScopeOrchestration:
+		return
+	case agentsvc.EngineCodex:
+		if cxSt, ok := a.codexStatusForServer(sid); !ok || len(cxSt.Models) == 0 || a.codexStatusStaleForServer(sid, 60*time.Second) {
+			a.refreshCodexStatusForServerAsync(sid)
+		}
+	case agentsvc.EngineAntigravity:
+		if agySt, ok := a.antigravityStatusForServer(sid); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 || a.antigravityStatusStaleForServer(sid, 60*time.Second) {
+			a.refreshAntigravityStatusForServerAsync(sid)
+		}
+	case agentsvc.EngineClaude:
+		if clSt, ok := a.claudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
+			a.refreshClaudeStatusForServerAsync(sid, false)
+		}
+	default:
+		if isSecondaryOptionalCLIDriver(scope) {
+			a.ensureExtCLIMaps()
+			if sid != localServerID && !a.agent.extBinariesServerLoaded[sid] {
+				a.refreshExternalCLIBinariesForServerAsync(sid)
+			}
+			key := a.externalEngineModelsKey(sid, scope)
+			if !a.agent.extModelsLoaded[key] && !a.agent.extModelsLoading[key] {
+				a.refreshExternalEngineModelsAsync(sid, scope, false)
+			}
+		}
+	}
+}
+
+func (a *app) hasOpenPaneForServer(serverID string) bool {
+	sid := normalizeServerID(serverID)
+	if a == nil || a.layout == nil {
+		return false
+	}
+	for _, blk := range a.layout.Blocks {
+		if blk == nil || blk.Kind != blockKindAgentChat {
+			continue
+		}
+		if a.blockWorkspaceServerID(blk) == sid {
+			return true
+		}
+		if proj, ok := a.agentPaneProject(blk); ok && proj.ID != "" {
+			if psid, _ := splitServerEntityID(proj.ID); psid == sid {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 	sid := normalizeServerID(serverID)
 	if !a.hasControlBackendFor(sid) {
@@ -2634,14 +2742,24 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 		a.gw.mu.Unlock()
 	}
 	gen := a.serverGenFor(sid)
+	cachedTimeout := 3 * time.Second
+	liveTimeout := 12 * time.Second
+	if sid != localServerID {
+		cachedTimeout = 8 * time.Second
+		liveTimeout = 25 * time.Second
+	}
 	a.runAgentRPC(func() {
 		// Stage 1 (SWR fast path): fetch disk/memory cached Codex models immediately
 		// without waiting for codex app-server cold startup when client has no models yet.
 		if !alreadyHasModels {
-			fastCtx, fastCancel := context.WithTimeout(context.Background(), 3*time.Second)
-			var cached agentsvc.DaemonStatus
-			_, cacheErr := a.callServerNode(fastCtx, sid, "codex.status", map[string]any{"cached": true}, &cached)
+			fastCtx, fastCancel := context.WithTimeout(context.Background(), cachedTimeout)
+			var cachedSnap agentsvc.ProviderStatusSnapshot
+			_, cacheErr := a.callServerNode(fastCtx, sid, "provider.status", map[string]any{
+				"driver": agentsvc.EngineCodex,
+				"cached": true,
+			}, &cachedSnap)
 			fastCancel()
+			cached, _ := agentsvc.DecodeProviderStatusDetail[agentsvc.DaemonStatus](cachedSnap)
 			if cacheErr == nil && len(cached.Models) > 0 {
 				snap := cached
 				applyCached := func() {
@@ -2671,11 +2789,14 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 			}
 		}
 
-		// Stage 2: live codex.status refresh.
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		// Stage 2: live provider.status refresh for Codex.
+		ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
 		defer cancel()
-		var st agentsvc.DaemonStatus
-		_, err := a.callServerNode(ctx, sid, "codex.status", nil, &st)
+		var liveSnap agentsvc.ProviderStatusSnapshot
+		_, err := a.callServerNode(ctx, sid, "provider.status", map[string]any{
+			"driver": agentsvc.EngineCodex,
+		}, &liveSnap)
+		st, _ := agentsvc.DecodeProviderStatusDetail[agentsvc.DaemonStatus](liveSnap)
 		apply := func() {
 			if a.serverGenFor(sid) != gen {
 				if sid != localServerID {
@@ -2811,15 +2932,27 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 		a.gw.mu.Unlock()
 	}
 	gen := a.serverGenFor(sid)
+	statusTimeout := 12 * time.Second
+	refreshTimeout := 30 * time.Second
+	if sid != localServerID {
+		statusTimeout = 20 * time.Second
+		refreshTimeout = 45 * time.Second
+	}
 	a.runAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 		defer cancel()
-		var st agentsvc.AntigravityStatus
-		_, err := a.callServerNode(ctx, sid, "antigravity.status", nil, &st)
+		var stSnap agentsvc.ProviderStatusSnapshot
+		_, err := a.callServerNode(ctx, sid, "provider.status", map[string]any{
+			"driver": agentsvc.EngineAntigravity,
+		}, &stSnap)
+		st, _ := agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](stSnap)
 		// If Antigravity is installed and signed in on this server, but its cold-start
-		// in-memory/disk model cache is empty, self-heal once per connection epoch via
-		// antigravity.models.refresh instead of leaving the picker permanently empty.
+		// in-memory/disk model cache is empty, self-heal via provider.refresh
+		// instead of leaving the picker permanently empty. Apply the initial status first
+		// (keeping loading=true) and clear antigravityAutoRefreshed if the refresh fails
+		// so a transient P2P/Tailscale timeout never locks the server empty.
 		shouldAutoDiscover := err == nil && st.Installed && st.Account.SignedIn && len(st.Models) == 0
+		resetAutoRefresh := false
 		if shouldAutoDiscover {
 			alreadyTried := false
 			if sid == localServerID {
@@ -2840,12 +2973,46 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 				a.gw.mu.Unlock()
 			}
 			if !alreadyTried {
-				refCtx, refCancel := context.WithTimeout(context.Background(), 30*time.Second)
-				var refreshed agentsvc.AntigravityStatus
-				_, refErr := a.callServerNode(refCtx, sid, "antigravity.models.refresh", nil, &refreshed)
+				initialSnap := st
+				applyInitial := func() {
+					if a.serverGenFor(sid) != gen {
+						return
+					}
+					if sid == localServerID {
+						if len(a.agent.antigravity.Models) == 0 {
+							a.agent.antigravity = initialSnap
+							a.agent.antigravityLoaded = true
+						}
+					} else {
+						a.gw.mu.Lock()
+						if cur := a.gw.nodes[sid]; cur != nil && len(cur.antigravityStatus.Models) == 0 {
+							cur.antigravityStatus = initialSnap
+							cur.antigravityLoaded = true
+						}
+						a.gw.mu.Unlock()
+					}
+					a.invalidateAllWindows()
+				}
+				if a.runtimeReady {
+					mygo.RunOnMain(applyInitial)
+				} else {
+					applyInitial()
+				}
+
+				refCtx, refCancel := context.WithTimeout(context.Background(), refreshTimeout)
+				var refSnap agentsvc.ProviderStatusSnapshot
+				_, refErr := a.callServerNode(refCtx, sid, "provider.refresh", map[string]any{
+					"driver":         agentsvc.EngineAntigravity,
+					"refresh_models": true,
+				}, &refSnap)
 				refCancel()
+				refreshed, _ := agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](refSnap)
 				if refErr == nil && (len(refreshed.Models) > 0 || refreshed.Installed) {
 					st = refreshed
+				}
+				if refErr != nil || len(st.Models) == 0 {
+					// Allow retry on next open/scope switch instead of staying empty forever.
+					resetAutoRefresh = true
 				}
 			}
 		}
@@ -2862,6 +3029,9 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 			}
 			if sid == localServerID {
 				a.agent.antigravityLoading = false
+				if resetAutoRefresh {
+					a.agent.antigravityAutoRefreshed = false
+				}
 				if err != nil {
 					a.agent.antigravityErr = err.Error()
 				} else {
@@ -2871,6 +3041,9 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 				a.gw.mu.Lock()
 				if cur := a.gw.nodes[sid]; cur != nil {
 					cur.antigravityLoading = false
+					if resetAutoRefresh {
+						cur.antigravityAutoRefreshed = false
+					}
 				}
 				a.gw.mu.Unlock()
 				if err == nil {
@@ -3050,7 +3223,7 @@ func (a *app) agentDetachSession(sessionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		_, _ = a.callAgentRPC(ctx, ownerSID, "agent.session.detach", map[string]any{"session_id": sessionID}, nil)
-		mygo.RunOnMain(func() {
+		a.runHubUIUpdate(func() {
 			view := a.agent.ensureSessionView(sessionID)
 			if view.attachOp != op {
 				return
@@ -3125,7 +3298,7 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 			reqParams["known_turns"] = knownTurns
 		}
 		_, rpcGen, err := a.callAgentRPCWithGeneration(ctx, ownerSID, "agent.session.attach", reqParams, &res)
-		mygo.RunOnMain(func() {
+		a.runHubUIUpdate(func() {
 			view := a.agent.ensureSessionView(sessionID)
 			if view.attachOp != op {
 				return

@@ -31,7 +31,7 @@ func TestMetalHUDDefaultsOffAndConfigMeta(t *testing.T) {
 	if defaultPreferences().Developer.MetalHUD {
 		t.Fatal("the Metal performance HUD must default off")
 	}
-	meta, ok := ConfigDescribe("developer.metalHUD")
+	meta, ok := defaultConfigMetaRegistry.Describe("developer.metalHUD")
 	if !ok {
 		t.Fatal("developer.metalHUD has no metadata")
 	}
@@ -43,7 +43,7 @@ func TestMetalHUDDefaultsOffAndConfigMeta(t *testing.T) {
 	}
 	for _, query := range []string{"fps", "frame rate", "帧率", "性能浮层"} {
 		found := false
-		for _, result := range ConfigSearch(query, 10) {
+		for _, result := range defaultConfigMetaRegistry.Search(query, 10) {
 			if result.Key == "developer.metalHUD" {
 				found = true
 				break

@@ -665,6 +665,10 @@ func (a *app) runHubUIUpdate(fn func()) {
 		return
 	}
 	if a.runtimeReady {
+		if a.uiDispatch.runOnMain != nil {
+			a.uiDispatch.runOnMain(fn)
+			return
+		}
 		mygo.RunOnMain(fn)
 		return
 	}
@@ -696,14 +700,42 @@ func (a *app) syncRemoteHostsFromLocalServer() {
 
 func (a *app) applyHostsListOutput(out kongd.HostsListOutput) {
 	a.gw.mu.Lock()
-	a.gw.hosts = slices.Clone(out.Hosts)
+	// Preserve cached secrets (Token, RelayURL) when an incoming hosts_changed
+	// broadcast redacts them so direct Remote Desktop dials keep working.
+	prevByID := make(map[string]kongd.HostRecord, len(a.gw.hosts))
+	prevByHostID := make(map[string]kongd.HostRecord, len(a.gw.hosts))
+	for _, prev := range a.gw.hosts {
+		if id := strings.ToLower(strings.TrimSpace(prev.ID)); id != "" {
+			prevByID[id] = prev
+		}
+		if hid := strings.ToLower(strings.TrimSpace(prev.HostID)); hid != "" {
+			prevByHostID[hid] = prev
+		}
+	}
+	merged := slices.Clone(out.Hosts)
+	for i := range merged {
+		h := &merged[i]
+		prev, ok := prevByID[strings.ToLower(strings.TrimSpace(h.ID))]
+		if !ok && strings.TrimSpace(h.HostID) != "" {
+			prev, ok = prevByHostID[strings.ToLower(strings.TrimSpace(h.HostID))]
+		}
+		if ok {
+			if strings.TrimSpace(h.Token) == "" && strings.TrimSpace(prev.Token) != "" {
+				h.Token = prev.Token
+			}
+			if strings.TrimSpace(h.RelayURL) == "" && strings.TrimSpace(prev.RelayURL) != "" {
+				h.RelayURL = prev.RelayURL
+			}
+		}
+	}
+	a.gw.hosts = merged
 	a.gw.hostsHash = out.Hash
 	a.gw.hostsDiags = slices.Clone(out.Diagnostics)
 	if a.gw.nodes == nil {
-		a.gw.nodes = make(map[string]*meshNodeState, len(out.Hosts))
+		a.gw.nodes = make(map[string]*meshNodeState, len(merged))
 	}
-	keep := make(map[string]bool, len(out.Hosts))
-	for _, h := range out.Hosts {
+	keep := make(map[string]bool, len(merged))
+	for _, h := range merged {
 		keep[h.ID] = true
 		st := a.ensureGatewayNodeLocked(h.ID)
 		st.record = h
@@ -943,25 +975,17 @@ func (a *app) handleMeshNodeEvent(serverID string, ev kongd.SequencedEvent) {
 		if json.Unmarshal(ev.Data, &lim) == nil {
 			a.applyUsageRateLimitsEvent(sid, lim)
 		}
-	case "codex_status_changed":
-		var st agentsvc.DaemonStatus
-		if json.Unmarshal(ev.Data, &st) == nil {
-			a.applyCodexStatus(sid, st)
+	case "provider_status_changed":
+		var snap agentsvc.ProviderStatusSnapshot
+		if json.Unmarshal(ev.Data, &snap) == nil {
+			a.applyProviderStatusSnapshot(sid, snap)
 		}
-	case "antigravity_status_changed":
-		var st agentsvc.AntigravityStatus
-		if json.Unmarshal(ev.Data, &st) == nil {
-			a.applyAntigravityStatus(sid, st)
-		}
-	case "claude_status_changed":
-		var st agentsvc.ClaudeStatus
-		if json.Unmarshal(ev.Data, &st) == nil {
-			a.applyClaudeStatus(sid, st)
-		}
-	case "external_cli_changed":
+	case "provider_binary_changed":
 		var bin agentsvc.CodexBinaryState
 		if json.Unmarshal(ev.Data, &bin) == nil && bin.Driver != "" {
-			a.mirrorRemoteExternalCLIBinary(sid, bin)
+			if bin.Driver != agentsvc.EngineCodex && bin.Driver != agentsvc.EngineAntigravity {
+				a.mirrorRemoteExternalCLIBinary(sid, bin)
+			}
 		}
 		needRedraw = a.handleRemoteDeviceSettingsEvent(sid, ev) || bin.Driver != ""
 	case "extensions_changed":
@@ -1612,6 +1636,27 @@ func (a *app) onRemoteHostAgentDisconnected(serverID string) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
 		return
+	}
+	a.gw.mu.Lock()
+	if cur := a.gw.nodes[sid]; cur != nil {
+		cur.daemonLoading = false
+		cur.antigravityLoading = false
+		cur.antigravityAutoRefreshed = false
+	}
+	a.gw.mu.Unlock()
+	if a.agent.extBinariesServerLoading != nil {
+		delete(a.agent.extBinariesServerLoading, sid)
+	}
+	if a.agent.extBinariesServerLoaded != nil {
+		delete(a.agent.extBinariesServerLoaded, sid)
+	}
+	if a.agent.extBinariesServerFailedAt != nil {
+		delete(a.agent.extBinariesServerFailedAt, sid)
+	}
+	if a.settings.remoteDevices != nil {
+		if r := a.settings.remoteDevices[sid]; r != nil {
+			r.claudeForm.statusQuery = nil
+		}
 	}
 	if a.agent.prefetchActive != nil {
 		delete(a.agent.prefetchActive, sid)

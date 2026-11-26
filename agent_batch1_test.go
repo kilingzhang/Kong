@@ -1378,7 +1378,7 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 		AutoStart:   false,
 		OnEvent: func(ev kongd.SequencedEvent) {
 			switch ev.Type {
-			case "agent_index_changed", "agent_session_event", "agent_session_events_batch", "codex_binary_changed", "antigravity_binary_changed", "agent_experimental_changed":
+			case "agent_index_changed", "agent_session_event", "agent_session_events_batch", "provider_binary_changed", "agent_experimental_changed":
 				evCopy := ev
 				enqueue(func() {
 					a.handleAgentServerEvent(evCopy.Type, evCopy.Data)

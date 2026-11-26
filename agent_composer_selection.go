@@ -222,8 +222,8 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 			}
 		}
 	} else {
-		model = a.agentValidComposerModel(sel.Model)
-		effort = a.agentValidComposerEffort(model, sel.Effort)
+		model = a.agentValidComposerModelForServer(sid, sel.Model)
+		effort = a.agentValidComposerEffortForServer(sid, model, sel.Effort)
 	}
 	pv.modelOverride = model
 	pv.effortOverride = effort
@@ -326,11 +326,20 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 // codexValidComposerModel keeps a remembered model only while the daemon still
 // offers it. Before the model list loads, the remembered value passes through.
 func (a *app) agentValidComposerModel(model string) string {
+	return a.agentValidComposerModelForServer(localServerID, model)
+}
+
+func (a *app) agentValidComposerModelForServer(serverID, model string) string {
 	model = strings.TrimSpace(model)
-	if model == "" || !a.agent.daemonLoaded || len(a.agent.daemon.Models) == 0 {
+	if model == "" {
 		return model
 	}
-	if _, ok := a.agentModelOption(model); ok {
+	sid := normalizeServerID(serverID)
+	st, loaded := a.codexStatusForServer(sid)
+	if !loaded || len(st.Models) == 0 {
+		return model
+	}
+	if _, ok := a.modelOptionForEngine(sid, agentsvc.EngineCodex, model); ok {
 		return model
 	}
 	return ""
@@ -339,11 +348,20 @@ func (a *app) agentValidComposerModel(model string) string {
 // codexValidComposerEffort keeps a remembered effort only while the model
 // supports it, and before the model list loads.
 func (a *app) agentValidComposerEffort(model, effort string) string {
+	return a.agentValidComposerEffortForServer(localServerID, model, effort)
+}
+
+func (a *app) agentValidComposerEffortForServer(serverID, model, effort string) string {
 	effort = strings.TrimSpace(effort)
-	if effort == "" || !a.agent.daemonLoaded || len(a.agent.daemon.Models) == 0 {
+	if effort == "" {
 		return effort
 	}
-	for _, opt := range a.agentEffortSelectOptions(a.msg(), model) {
+	sid := normalizeServerID(serverID)
+	st, loaded := a.codexStatusForServer(sid)
+	if !loaded || len(st.Models) == 0 {
+		return effort
+	}
+	for _, opt := range a.effortSelectOptionsForEngine(a.msg(), sid, agentsvc.EngineCodex, model) {
 		if opt.Value == effort {
 			return effort
 		}

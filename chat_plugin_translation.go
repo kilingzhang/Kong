@@ -286,29 +286,6 @@ func (a *app) inheritTranslationSessionOverride(parentSessionID, childSessionID 
 	}
 }
 
-func (a *app) cycleTranslationReadingMode() {
-	if a == nil {
-		return
-	}
-	switch a.prefs.Translation.ReadingMode {
-	case translationModeBilingual:
-		a.prefs.Translation.ReadingMode = translationModeChinese
-	case translationModeChinese:
-		a.prefs.Translation.ReadingMode = translationModeEnglish
-	default:
-		a.prefs.Translation.ReadingMode = translationModeBilingual
-	}
-	a.preferencesChanged()
-}
-
-func (a *app) toggleTranslationLearning() {
-	if a == nil {
-		return
-	}
-	a.prefs.Translation.LearningEnabled = !a.prefs.Translation.LearningEnabled
-	a.preferencesChanged()
-}
-
 // commitNodeTranslationConfig mutates and persists target node's local
 // translation backend settings (BaseURL, Model, AllowMeshBorrow) via config.node.set
 // without leaking machine-local endpoints into MeshProfile or other nodes.
@@ -375,6 +352,7 @@ func (a *app) saveTranslationAPIKeyAsync(raw string) {
 		clearKey = true
 	} else {
 		keyPtr = &val
+		nc.Translation.Enabled = true
 	}
 	a.pushNodeConfigToGatewayAsync(target, nc, keyPtr, clearKey, func(out kongd.NodeConfig, err error) {
 		a.translation.mu.Lock()
@@ -711,16 +689,17 @@ func (a *app) isTranslationBeforeSendCandidate(blk *UIBlock, pv *agentPaneView, 
 }
 
 type agentTranslationSelectionPopup struct {
-	reqID       uint64
-	sourceText  string
-	direction   string // "en_to_zh" or "zh_to_en"
-	anchor      ui.Rect
-	loading     bool
-	translation string
-	phrases     []agentsvc.TranslationPhrase
-	errText     string
-	copiedUntil time.Time
-	cancel      context.CancelFunc
+	reqID        uint64
+	targetNodeID string
+	sourceText   string
+	direction    string // "en_to_zh" or "zh_to_en"
+	anchor       ui.Rect
+	loading      bool
+	translation  string
+	phrases      []agentsvc.TranslationPhrase
+	errText      string
+	copiedUntil  time.Time
+	cancel       context.CancelFunc
 }
 
 func (p *agentTranslationSelectionPopup) cancelStream() {
@@ -746,9 +725,60 @@ func translationSelectionDirection(text string) string {
 	return "en_to_zh"
 }
 
+// selectionTranslationTargetNode resolves the owning server node for a text
+// selection (preferring the session's owning node so translation runs on that
+// host's local backend first, falling back to mesh borrow).
+func (a *app) selectionTranslationTargetNode(blk *UIBlock, pv *agentPaneView, sessionID string) string {
+	if a == nil {
+		return ""
+	}
+	tryEntity := func(id string) (string, bool) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return "", false
+		}
+		ownerSID, _ := splitServerEntityID(id)
+		if ownerSID != "" && ownerSID != localServerID {
+			return ownerSID, true
+		}
+		return "", false
+	}
+	if sid, ok := tryEntity(sessionID); ok {
+		return sid
+	}
+	if blk == nil && pv != nil {
+		for blockID, pane := range a.agent.panes {
+			if pane == pv {
+				blk = a.ensureLayout().Blocks[blockID]
+				break
+			}
+		}
+	}
+	for cur, depth := blk, 0; cur != nil && depth < 4; depth++ {
+		for _, id := range []string{cur.SessionID, cur.OwnerSessionID, cur.AgentSessionID, cur.TurnDiffSessionID, cur.ProjectID} {
+			if sid, ok := tryEntity(id); ok {
+				return sid
+			}
+		}
+		if s := normalizeServerID(cur.ServerID); s != "" && s != localServerID {
+			return s
+		}
+		if cur.OwnerChatBlockID == "" {
+			break
+		}
+		cur = a.ensureLayout().Blocks[cur.OwnerChatBlockID]
+	}
+	return ""
+}
+
 // startSelectionTranslation delegates on-demand selection translation to the
-// ingress/owning server via mesh.translate.invoke (using local backend or mesh borrow).
+// session's owning server (or ingress server) via plugin.translation.translate,
+// which runs local-first with automatic mesh borrowing.
 func (a *app) startSelectionTranslation(pv *agentPaneView, rawText string, anchor ui.Rect) {
+	a.startSelectionTranslationForNode(a.selectionTranslationTargetNode(nil, pv, ""), pv, rawText, anchor)
+}
+
+func (a *app) startSelectionTranslationForNode(targetNodeID string, pv *agentPaneView, rawText string, anchor ui.Rect) {
 	if a == nil || pv == nil || !a.prefs.Translation.Enabled || strings.TrimSpace(rawText) == "" {
 		return
 	}
@@ -758,6 +788,7 @@ func (a *app) startSelectionTranslation(pv *agentPaneView, rawText string, ancho
 	pv.transReqSeq++
 	reqID := pv.transReqSeq
 	a.runSelectionTranslation(
+		targetNodeID,
 		rawText,
 		anchor,
 		reqID,
@@ -771,6 +802,11 @@ func (a *app) startSelectionTranslation(pv *agentPaneView, rawText string, ancho
 }
 
 func (a *app) startPanelSelectionTranslation(blockID string, rawText string, anchor ui.Rect) {
+	blk := a.ensureLayout().Blocks[blockID]
+	a.startPanelSelectionTranslationForNode(a.selectionTranslationTargetNode(blk, nil, ""), blockID, rawText, anchor)
+}
+
+func (a *app) startPanelSelectionTranslationForNode(targetNodeID string, blockID string, rawText string, anchor ui.Rect) {
 	if a == nil || blockID == "" || !a.prefs.Translation.Enabled {
 		return
 	}
@@ -784,6 +820,7 @@ func (a *app) startPanelSelectionTranslation(blockID string, rawText string, anc
 	st.transReqSeq++
 	reqID := st.transReqSeq
 	a.runSelectionTranslation(
+		targetNodeID,
 		rawText,
 		anchor,
 		reqID,
@@ -797,6 +834,7 @@ func (a *app) startPanelSelectionTranslation(blockID string, rawText string, anc
 }
 
 func (a *app) runSelectionTranslation(
+	targetNodeID string,
 	rawText string,
 	anchor ui.Rect,
 	reqID uint64,
@@ -815,12 +853,13 @@ func (a *app) runSelectionTranslation(
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	setPopup(&agentTranslationSelectionPopup{
-		reqID:      reqID,
-		sourceText: text,
-		direction:  dir,
-		anchor:     anchor,
-		loading:    true,
-		cancel:     cancel,
+		reqID:        reqID,
+		targetNodeID: targetNodeID,
+		sourceText:   text,
+		direction:    dir,
+		anchor:       anchor,
+		loading:      true,
+		cancel:       cancel,
 	})
 	a.invalidateAllWindows()
 
@@ -831,11 +870,19 @@ func (a *app) runSelectionTranslation(
 	go func() {
 		defer cancel()
 		var out kongd.MeshTranslateInvokeOutput
-		_, err := a.callNode(ctx, "", "mesh.translate.invoke", kongd.MeshTranslateInvokeInput{
+		req := kongd.MeshTranslateInvokeInput{
 			Op:       op,
 			Text:     text,
 			Learning: learning,
-		}, &out)
+		}
+		_, err := a.callNode(ctx, targetNodeID, "plugin.translation.translate", req, &out)
+		if err != nil && ctx.Err() == nil && a.targetNodeID(targetNodeID) != "" {
+			var fallbackOut kongd.MeshTranslateInvokeOutput
+			if _, fbErr := a.callNode(ctx, "", "plugin.translation.translate", req, &fallbackOut); fbErr == nil {
+				out = fallbackOut
+				err = nil
+			}
+		}
 		a.postTranslationUIUpdate(func() {
 			pop := getPopup()
 			if pop == nil || pop.reqID != reqID {

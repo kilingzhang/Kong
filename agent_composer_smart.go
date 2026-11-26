@@ -22,16 +22,16 @@ import (
 type agentSlashCmdID string
 
 const (
-	agentSlashCompact  agentSlashCmdID = "compact"
-	agentSlashNew      agentSlashCmdID = "new"
-	agentSlashModel    agentSlashCmdID = "model"
-	agentSlashEffort   agentSlashCmdID = "effort"
-	agentSlashSandbox  agentSlashCmdID = "sandbox"
-	agentSlashFast     agentSlashCmdID = "fast"
-	agentSlashClear    agentSlashCmdID = "clear"
-	agentSlashReview   agentSlashCmdID = "review"
-	agentSlashFork     agentSlashCmdID = "fork"
-	agentSlashBtw      agentSlashCmdID = "btw"
+	agentSlashCompact      agentSlashCmdID = "compact"
+	agentSlashNew          agentSlashCmdID = "new"
+	agentSlashModel        agentSlashCmdID = "model"
+	agentSlashEffort       agentSlashCmdID = "effort"
+	agentSlashSandbox      agentSlashCmdID = "sandbox"
+	agentSlashFast         agentSlashCmdID = "fast"
+	agentSlashClear        agentSlashCmdID = "clear"
+	agentSlashReview       agentSlashCmdID = "review"
+	agentSlashFork         agentSlashCmdID = "fork"
+	agentSlashBtw          agentSlashCmdID = "btw"
 	agentSlashRollback     agentSlashCmdID = "rollback"
 	agentSlashGoal         agentSlashCmdID = "goal"
 	agentSlashOrchestrator agentSlashCmdID = "orchestrator"
@@ -72,25 +72,25 @@ type agentComposerSmartLocal struct {
 }
 
 type agentContextPopoverLocal struct {
-	openedAt       time.Time
-	initialized    bool
-	hoveredIdx     int
-	weights        [4]float32
-	lifts          [4]float32
-	pillY          float32
-	pillAlpha      float32
-	pillColor      ui.Color
-	animFrac       float32
-	animUsed       float64
-	animSegs       [4][2]float32
-	sweepStartedAt time.Time
-	sweepDur       float64
-	sweepFromFrac  float32
-	sweepFromUsed  float64
-	sweepFromSegs  [4][2]float32
-	lastTargetUsed int64
-	lastTargetFrac float32
-	lastTick       time.Time
+	openedAt          time.Time
+	initialized       bool
+	hoveredIdx        int
+	weights           [4]float32
+	lifts             [4]float32
+	pillY             float32
+	pillAlpha         float32
+	pillColor         ui.Color
+	animFrac          float32
+	animUsed          float64
+	animSegs          [4][2]float32
+	sweepStartedAt    time.Time
+	sweepDur          float64
+	sweepFromFrac     float32
+	sweepFromUsed     float64
+	sweepFromSegs     [4][2]float32
+	lastTargetUsed    int64
+	lastTargetFrac    float32
+	lastTick          time.Time
 	donutHandle       ui.Handle
 	rowHandles        [4]ui.Handle
 	rowsColHandle     ui.Handle
@@ -179,10 +179,6 @@ func agentCycleSandboxMode(current string) string {
 	default:
 		return agentsvc.RuntimeModeFullAccess
 	}
-}
-
-func (a *app) agentCycleReasoningEffort(tx locales.Messages, effModel, currentEffort string) string {
-	return a.agentCycleReasoningEffortForEngine(tx, localServerID, agentsvc.EngineCodex, effModel, currentEffort)
 }
 
 func (a *app) agentCycleReasoningEffortForEngine(tx locales.Messages, serverID, engine, effModel, currentEffort string) string {
@@ -2332,7 +2328,7 @@ func (a *app) renderAgentRunningActionCluster(
 				stopBtn.Scale(stopPressedScale, stopPressedScale)
 			}
 			stopBtn.Children(func() {
-				stopCircle := ui.Box(c).Size(stopVisual, stopVisual).Radius(stopVisual / 2).Center().
+				stopCircle := ui.Box(c).Size(stopVisual, stopVisual).Radius(stopVisual/2).Center().
 					Background(p.DangerContainer).Border(0.75, p.Danger.Alpha(0.32))
 				if stopBtn.Pressed() {
 					stopCircle.Background(p.Danger.Alpha(0.24))
@@ -2355,7 +2351,7 @@ func (a *app) renderAgentRunningActionCluster(
 				// (where Send lives when idle) and label it explicitly so users know the
 				// default follow-up behavior; long-pressing opens a single-shot Queue/Steer chooser.
 				queueBtn := ui.ButtonBase(c.Key("composer-queue-send-"+blk.ID)).
-					Height(actionSize).MinWidth(actionSize).Padding(0, pillPadX).Radius(actionSize / 2).
+					Height(actionSize).MinWidth(actionSize).Padding(0, pillPadX).Radius(actionSize/2).
 					Gap(5).Center().Shrink(0).
 					Background(p.Accent).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28)).
 					Opacity(alpha).
@@ -2460,17 +2456,6 @@ func formatAgentTokenCount(n int64) string {
 		return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + "K"
 	}
 	return strconv.FormatInt(n, 10)
-}
-
-func buildAgentClockwiseCirclePath(cx, cy, r float32) *ui.Path {
-	const k = 0.5522847498
-	path := &ui.Path{}
-	path.MoveTo(cx, cy-r)
-	path.CubeTo(cx+r*k, cy-r, cx+r, cy-r*k, cx+r, cy)
-	path.CubeTo(cx+r, cy+r*k, cx+r*k, cy+r, cx, cy+r)
-	path.CubeTo(cx-r*k, cy+r, cx-r, cy+r*k, cx-r, cy)
-	path.CubeTo(cx-r, cy-r*k, cx-r*k, cy-r, cx, cy-r)
-	return path.Close()
 }
 
 func agentContextUsedTokens(tu *agentsvc.TokenUsageSnapshot) int64 {

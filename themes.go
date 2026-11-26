@@ -503,12 +503,6 @@ func normalizeThemeID(id string) string {
 	}
 }
 
-func (a *app) allThemes() []AppTheme {
-	if a.themes.builtin == nil {
-		a.themes.builtin, _ = bundledThemes()
-	}
-	return append(slices.Clone(a.themes.builtin), a.prefs.Themes.Custom...)
-}
 func (a *app) findTheme(id string) (AppTheme, bool) {
 	id = normalizeThemeID(id)
 	if a.themes.builtin == nil {
@@ -781,44 +775,6 @@ func (a *app) themesSingleStripSection(c *ui.Context, p uiPalette, card ui.Color
 			})
 		})
 	})
-}
-
-func (a *app) themesPickersSection(c *ui.Context, p uiPalette, card ui.Color) {
-	t := c.Theme()
-	tx := a.tx(c)
-	for _, dark := range []bool{false, true} {
-		appearance := "light"
-		title := tx.ThemesLightMode()
-		if dark {
-			appearance = "dark"
-			title = tx.ThemesDarkMode()
-		}
-		settingsHeadingRow(c, p, title, func() {
-			showActive := false
-			switch a.prefs.Interface.Scheme {
-			case 1:
-				showActive = !dark
-			case 2:
-				showActive = dark
-			default:
-				showActive = t.Dark == dark
-			}
-			if showActive {
-				ui.Box(c).Height(22).Radius(6).Padding(0, 8).Background(p.Accent.Alpha(.14)).Border(1, p.Accent.Alpha(.28)).Center().Children(func() {
-					ui.Text(c, tx.ThemesActiveBadge()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
-				})
-			}
-		}, false)
-		settingsCard(c, card, func() {
-			ui.ScrollHorizontal(c.Key("themes-" + appearance)).Height(120).Children(func() {
-				ui.Row(c).Gap(10).Padding(10, 4, 10, 4).Children(func() {
-					for _, theme := range a.sortedThemesForAppearance(dark) {
-						a.themeTile(c, theme, p)
-					}
-				})
-			})
-		})
-	}
 }
 
 func (a *app) renderCustomThemesAdvancedCard(c *ui.Context, p uiPalette, card ui.Color) {

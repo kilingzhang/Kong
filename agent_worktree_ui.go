@@ -623,7 +623,7 @@ func (a *app) renderComposerWorktreeControls(
 
 	var modeBtn, baseBtn ui.Element
 	hasBaseBtn := false
-	ui.Row(c.Key("composer-wt-strip-"+blk.ID)).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
+	ui.Row(c.Key("composer-wt-strip-" + blk.ID)).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
 		// Workspace mode button
 		modeBtn = ui.ButtonBase(c.Key("composer-wt-mode-"+blk.ID)).
 			Height(metaCtrlH).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).
@@ -850,7 +850,7 @@ func (a *app) renderComposerWorktreeReposControl(
 	}
 
 	var reposBtn ui.Element
-	ui.Row(c.Key("composer-wt-repos-wrap-"+blk.ID)).Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("composer-wt-repos-wrap-" + blk.ID)).Gap(6).AlignItems(ui.Center).Children(func() {
 		reposBtn = ui.ButtonBase(c.Key("composer-wt-repos-btn-"+blk.ID)).
 			Height(metaCtrlH).Padding(0, 8).Radius(6).Gap(4).AlignItems(ui.Center).
 			Label(chipLabel).AccessSelected(pv.wtReposMenuOpen)
@@ -957,7 +957,7 @@ func (a *app) renderWorktreeRepoSwitcher(
 	if pv.wtActiveRepoPath == "" {
 		pv.wtActiveRepoPath = repoPaths[0]
 	}
-	ui.Row(c.Key("wt-repo-switcher-"+blk.ID)).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
+	ui.Row(c.Key("wt-repo-switcher-" + blk.ID)).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Text(c, tx.WtRepoSwitcherLabel()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(0, 4, 0, 0)
 		for _, rp := range repoPaths {
 			target := rp
@@ -1102,7 +1102,7 @@ func (a *app) renderWorktreeSetupCard(
 				br = strings.TrimSpace(sess.Branch)
 			}
 			summary := tx.WtSetupDoneSummaryFmt(br, elapsed)
-			ui.Row(c.Key("wt-setup-done-bar-"+sess.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("wt-setup-done-bar-" + sess.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				checkIcon.standardView(c, tones.Tertiary).Shrink(0)
 				ui.Text(c, summary).FontSize(13).TextColor(tones.Secondary).Grow(1).SingleLine().Ellipsis("…")
 			})
@@ -1141,7 +1141,7 @@ func (a *app) renderWorktreeSetupCard(
 						labelCol = p.Text
 					}
 
-					ui.Row(c.Key("wt-stage-"+sess.ID+"-"+stage.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c.Key("wt-stage-" + sess.ID + "-" + stage.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Box(c).Size(14, 14).Center().Shrink(0).Children(func() {
 							switch stage.Status {
 							case agentsvc.WorktreeSetupStatusDone:
@@ -1397,10 +1397,6 @@ func (a *app) agentContinueWorktreeSetup(sessionID string) {
 	}()
 }
 
-func (a *app) agentFetchWorktreeSettings(onDone func(agentsvc.WorktreeSettings, error)) {
-	a.agentFetchWorktreeSettingsForServer(localServerID, onDone)
-}
-
 func (a *app) agentFetchWorktreeSettingsForServer(serverID string, onDone func(agentsvc.WorktreeSettings, error)) {
 	target := strings.TrimSpace(serverID)
 	if target == "" {
@@ -1443,10 +1439,6 @@ func (a *app) agentFetchWorktreeSettingsForServer(serverID string, onDone func(a
 			a.invalidateAllWindows()
 		})
 	}()
-}
-
-func (a *app) agentUpdateWorktreeSettings(next agentsvc.WorktreeSettings, onDone func(agentsvc.WorktreeSettings, error)) {
-	a.agentUpdateWorktreeSettingsForServer(localServerID, next, onDone)
 }
 
 func (a *app) agentUpdateWorktreeSettingsForServer(serverID string, next agentsvc.WorktreeSettings, onDone func(agentsvc.WorktreeSettings, error)) {

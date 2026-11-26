@@ -489,108 +489,6 @@ func (a *app) selectSetting(c *ui.Context, p uiPalette, key, title string, value
 		settingsSelect(c.Key(key), value, options).Label(title).Width(180).MinHeight(workspaceControlSize(c, 28)).OnChange(onChange)
 	})
 }
-func (a *app) tabsSettings(c *ui.Context, p uiPalette, card ui.Color) {
-	t := c.Theme()
-	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
-	tx := a.tx(c)
-	prefs := &a.prefs
-	f := &prefs.Interface
-	onChange := a.preferencesChanged
-	settingsHeading(c, p, tx.TabsHeading(), true)
-	settingsCard(c, card, func() {
-		ui.Row(c).Margin(12, 0, 8, 0).Padding(12).Gap(10).Radius(8).Background(trackColor).Border(1, t.Text.Alpha(.08)).Children(func() {
-			for i, title := range []string{tx.TabsPreviewWork(), tx.TabsPreviewReview()} {
-				tabBg := t.Text.Alpha(.05)
-				tabBorder := t.Text.Alpha(.07)
-				if i == 0 {
-					tabBg = card
-					tabBorder = t.Text.Alpha(.14)
-				}
-				ui.Row(c).Grow(1).Height(32).Radius(16).Padding(0, 10).Gap(6).Background(tabBg).Border(1, tabBorder).Children(func() {
-					for j := 0; j < int(f.TabIcons); j++ {
-						tabBadge(c, c.Theme().Dark, terminalIcon, p.Text)
-					}
-					ui.Text(c, title).FontSize(13).TextColor(p.Text)
-				})
-			}
-		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.TabsShowIcons(), tx.TabsShowIconsDesc(), func() {
-			ui.StepSlider(c.Key("tabs-show-icons"), &f.TabIcons, 0, 3, 1).Width(160).Label(tx.TabsShowIcons()).OnChange(onChange)
-		})
-		if f.TabIcons > 0 {
-			settingsRule(c, p)
-			a.selectSetting(c, p, "tabs-color-icons", tx.TabsColorIcons(), &f.TabColor, []selectOption{
-				{Value: "Always", Label: tx.OptAlways()},
-				{Value: "When active", Label: tx.OptWhenActive()},
-				{Value: "Never", Label: tx.OptNever()},
-			})
-			settingsRule(c, p)
-			settingsRow(c, p, tx.TabsShellIconTheme(), tx.TabsShellIconThemeDesc(), func() {
-				settingsSelect(c.Key("tabs-shell-theme"), &f.ShellTheme, []selectOption{
-					{Value: "Use theme", Label: tx.OptUseTheme()},
-					{Value: "Light", Label: tx.SchemeLight()},
-					{Value: "Dark", Label: tx.SchemeDark()},
-				}).Label(tx.TabsShellIconTheme()).Width(180).OnChange(onChange)
-			})
-		}
-	})
-}
-func (a *app) panesSettings(c *ui.Context, p uiPalette, card ui.Color) {
-	tx := a.tx(c)
-	target := a.effectiveSettingsTarget()
-	prefs := &a.prefs
-	f := &prefs.Interface
-	onChange := a.preferencesChanged
-	settingsHeading(c, p, tx.PanesPaddingHeading(), true)
-	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.PanesMinSize(), "", func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.NumberInput(c.Key("panes-pad-x"), &f.PaddingX, 0, 80, 1).Width(98).Label(tx.PanesPadXLabel()).OnChange(onChange)
-				ui.NumberInput(c.Key("panes-pad-y"), &f.PaddingY, 0, 80, 1).Width(98).Label(tx.PanesPadYLabel()).OnChange(onChange)
-			})
-		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.PanesFillProgram(), tx.PanesFillProgramDesc(), func() {
-			settingsSelect(c.Key("panes-fill-program"), &f.FillProgram, []selectOption{
-				{Value: "Automatic", Label: tx.OptAutomatic()},
-				{Value: "Always", Label: tx.OptAlways()},
-				{Value: "Never", Label: tx.OptNever()},
-			}).Label(tx.PanesFillProgram()).Width(180).OnChange(onChange)
-		})
-	})
-	settingsHeading(c, p, tx.PanesActiveHeading())
-	settingsCard(c, card, func() {
-		a.switchSetting(c, p, "panes-highlight-active", tx.PanesHighlightActive(), tx.PanesHighlightActiveDesc(), &f.HighlightActive)
-		settingsRule(c, p)
-		settingsRow(c, p, tx.PanesFadeInactive(), tx.PanesFadeInactiveDesc(), func() {
-			settingsSelect(c.Key("panes-fade-inactive"), &f.FadeInactive, []selectOption{
-				{Value: "Surface & Content", Label: tx.OptSurfaceAndContent()},
-				{Value: "Surface", Label: tx.OptSurface()},
-				{Value: "Content", Label: tx.OptContent()},
-				{Value: "Never", Label: tx.OptNever()},
-			}).Label(tx.PanesFadeInactive()).Width(180).OnChange(onChange)
-		})
-	})
-	settingsHeading(c, p, tx.PanesSplitsHeading())
-	settingsCard(c, card, func() {
-		a.switchSetting(c, p, "panes-autobalance", tx.PanesAutobalance(), tx.PanesAutobalanceDesc(), &f.AutoBalance)
-		settingsRule(c, p)
-		a.switchSetting(c, p, "panes-golden-splits", tx.PanesGoldenSplits(), tx.PanesGoldenSplitsDesc(), &f.GoldenSplits)
-		if target == localServerID {
-			settingsRule(c, p)
-			settingsRow(c, p, tx.PanesApplyGoldenTitle(), tx.PanesApplyGoldenDesc(), func() {
-				settingsButton(c, "panes-apply-golden", p, tx.PanesApplyGoldenBtn()).OnClick(func() {
-					if a.ensureLayout().applyGoldenRatioActive() {
-						a.refreshMain()
-					}
-				})
-			})
-		}
-		settingsRule(c, p)
-		a.switchSetting(c, p, "panes-focus-mouse", tx.PanesFocusMouse(), tx.PanesFocusMouseDesc(), &f.FocusMouse)
-	})
-}
 func (a *app) toggleSidebar() {
 	if a.usesPhoneSessionRoot() {
 		a.phoneOnSessionList = !a.phoneOnSessionList
@@ -717,9 +615,6 @@ func (a *app) updateAppIcon() {
 	a.updateDockVisibility()
 }
 
-func (a *app) unavailableSwitch(c *ui.Context, p uiPalette, key, title, detail string, value *bool) {
-	settingsRow(c, p, title, detail, func() { settingsSwitch(c.Key(key), value).Label(title).Disabled(true) })
-}
 func (a *app) interfaceStylePreviewOrb(c *ui.Context, glass, dark bool, p uiPalette) {
 	primary, secondary, tertiary := pixelAccents(dark, p)
 	color := p.Canvas

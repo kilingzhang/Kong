@@ -425,10 +425,6 @@ func (a *app) setTerminalBlockCwd(blk *UIBlock, cwd string) {
 	a.term.cwdMu.Unlock()
 }
 
-func (a *app) terminalCreateParams(cwd, projectID, agentSessionID string, command []string) termsvc.CreateParams {
-	return a.terminalCreateParamsForServer(localServerID, cwd, projectID, agentSessionID, command)
-}
-
 func (a *app) terminalCreateParamsForServer(serverID, cwd, projectID, agentSessionID string, command []string) termsvc.CreateParams {
 	if len(command) == 0 && a.canOpenInLocalHostShell(serverID) {
 		switch a.prefs.Terminal.ShellMode {

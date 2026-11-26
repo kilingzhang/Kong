@@ -1064,27 +1064,6 @@ func (a *app) agentStopAllAudioAndRecording() {
 	a.agent.voice.cancelGuide()
 }
 
-func (a *app) agentModelModalities(modelID string) []string {
-	m, ok := a.agentModelOption(strings.TrimSpace(modelID))
-	if !ok || len(m.InputModalities) == 0 {
-		return nil
-	}
-	seen := make(map[string]bool, len(m.InputModalities))
-	out := make([]string, 0, len(m.InputModalities))
-	for _, raw := range m.InputModalities {
-		mod := strings.ToLower(strings.TrimSpace(raw))
-		if mod == "" || seen[mod] {
-			continue
-		}
-		seen[mod] = true
-		out = append(out, mod)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 func agentSliceHasModality(modalities []string, target string) bool {
 	target = strings.ToLower(strings.TrimSpace(target))
 	if target == "" {
@@ -1096,10 +1075,6 @@ func agentSliceHasModality(modalities []string, target string) bool {
 		}
 	}
 	return false
-}
-
-func (a *app) agentDraftUnsupportedModality(pv *agentPaneView, modelID string) string {
-	return a.agentDraftUnsupportedModalityForEngine(localServerID, agentsvc.EngineCodex, pv, modelID)
 }
 
 func (a *app) agentDraftUnsupportedModalityForEngine(serverID, engine string, pv *agentPaneView, modelID string) string {
@@ -1138,10 +1113,6 @@ func (a *app) agentDraftUnsupportedModalityForEngine(serverID, engine string, pv
 		return "image"
 	}
 	return ""
-}
-
-func (a *app) agentFindBestModelWithModality(currentModelID, modality string) (agentsvc.ModelOption, bool) {
-	return a.agentFindBestModelWithModalityForEngine(localServerID, agentsvc.EngineCodex, currentModelID, modality)
 }
 
 func (a *app) agentFindBestModelWithModalityForEngine(serverID, engine, currentModelID, modality string) (agentsvc.ModelOption, bool) {

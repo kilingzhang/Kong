@@ -14,14 +14,14 @@ type (
 	configNode        = previewfmt.ConfigNode
 	configUIState     = previewfmt.ConfigUIState
 	envPreviewData    = previewfmt.EnvData
-	envEntry          = previewfmt.EnvEntry
 	envUIState        = previewfmt.EnvUIState
 )
 
-func parseConfigPreview(text, path string) *configPreviewData { return previewfmt.ParseConfig(text, path) }
-func loadPlistPreview(path string) *configPreviewData         { return previewfmt.LoadPlist(path) }
-func configDisplayValue(s string) string { return previewfmt.ConfigDisplayValue(s) }
-func parseEnvPreview(text string) *envPreviewData             { return previewfmt.ParseEnv(text) }
+func parseConfigPreview(text, path string) *configPreviewData {
+	return previewfmt.ParseConfig(text, path)
+}
+func loadPlistPreview(path string) *configPreviewData { return previewfmt.LoadPlist(path) }
+func parseEnvPreview(text string) *envPreviewData     { return previewfmt.ParseEnv(text) }
 
 func (a *app) renderConfigPreviewView(c *ui.Context, p uiPalette, tx locales.Messages, blockID, path string, data *configPreviewData, state *configUIState) {
 	if data == nil || data.Err != "" || len(data.Root) == 0 {
@@ -171,7 +171,6 @@ func (a *app) renderEnvPreviewView(c *ui.Context, p uiPalette, tx locales.Messag
 	})
 }
 
-
 func configPreviewToggle(c *ui.Context, p uiPalette, key, label string, fn func()) {
 	b := ui.ButtonBase(c.Key(key)).Height(22).Padding(0, 8).Radius(5).Center().Label(label)
 	if b.Hovered() {
@@ -183,4 +182,3 @@ func configPreviewToggle(c *ui.Context, p uiPalette, key, label string, fn func(
 func configPreviewBadge(c *ui.Context, p uiPalette, label string) {
 	ui.Box(c).Padding(2, 7).Radius(5).Background(p.AccentContainer).Children(func() { ui.Text(c, label).FontSize(10).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine() })
 }
-

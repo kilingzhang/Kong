@@ -711,7 +711,11 @@ func (a *app) renderPanelSelectionOverlay(
 				c.Invalidate()
 			},
 			func() {
-				a.startPanelSelectionTranslation(hostID, pop.sourceText, pop.anchor)
+				targetNodeID := pop.targetNodeID
+				if targetNodeID == "" {
+					targetNodeID = a.selectionTranslationTargetNode(blk, nil, "")
+				}
+				a.startPanelSelectionTranslationForNode(targetNodeID, hostID, pop.sourceText, pop.anchor)
 			},
 		)
 	}

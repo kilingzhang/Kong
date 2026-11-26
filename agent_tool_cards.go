@@ -38,9 +38,9 @@ const (
 	agentImageThumbRevalidateRemoteOKTTL   = 5 * time.Minute
 	agentImageThumbRevalidateRemoteFailTTL = 10 * time.Second
 	agentToolScrollMaxHeight               = float32(240)
-	agentToolFullMaxHeadLines          = 900
-	agentToolFullMaxTailLines          = 100
-	agentToolFullDiffBudget            = 1000
+	agentToolFullMaxHeadLines              = 900
+	agentToolFullMaxTailLines              = 100
+	agentToolFullDiffBudget                = 1000
 )
 
 var (
@@ -709,10 +709,6 @@ func firstNonEmpty(vals ...string) string {
 
 func agentCommandClamped(cmd string) bool {
 	return strings.Contains(cmd, "\n") || utf8.RuneCountInString(cmd) > 90
-}
-
-func agentShellCommandNeedsPrompt(cmd string) bool {
-	return agentCommandClamped(strings.TrimSpace(cmd))
 }
 
 func countAgentSearchMatches(output string) int {
@@ -3619,17 +3615,6 @@ type agentThumbReadResult struct {
 	origW        int
 	origH        int
 	hash         [32]byte
-}
-
-func (a *app) invalidateImageThumbFreshness() {
-	if a == nil || len(a.agent.imageThumbCache) == 0 {
-		return
-	}
-	for _, entry := range a.agent.imageThumbCache {
-		if entry != nil {
-			entry.checkedAt = time.Time{}
-		}
-	}
 }
 
 func (a *app) invalidateImageThumbFreshnessForServer(serverID string) {

@@ -789,7 +789,7 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	gw := newFakeGateway("host:tr-sel")
-	gw.Handle("mesh.translate.invoke", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+	gw.Handle("plugin.translation.translate", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		var in kongd.MeshTranslateInvokeInput
 		_ = json.Unmarshal(params, &in)
 		if in.Op == "to_english" {
@@ -1086,7 +1086,7 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	gw := newFakeGateway("host:tr-cancel")
-	gw.Handle("mesh.translate.invoke", func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+	gw.Handle("plugin.translation.translate", func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
 		reqNum++
 		cur := reqNum
 		started <- struct{}{}

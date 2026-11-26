@@ -284,7 +284,7 @@ func TestIsolatedKongdDoesNotProbeHostClaude(t *testing.T) {
 	var status agentsvc.CodexBinaryState
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := cli.Call(ctx, "cli.runtime.status", map[string]string{"driver": agentsvc.EngineClaude}, &status); err != nil {
+	if _, err := cli.Call(ctx, "provider.binary.status", map[string]string{"driver": agentsvc.EngineClaude}, &status); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) || status.Installed {

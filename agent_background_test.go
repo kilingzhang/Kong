@@ -517,7 +517,7 @@ type stopTaskSpyService struct {
 }
 
 func (s *stopTaskSpyService) attach(gw *FakeGateway) {
-	gw.Handle("claude.task.stop", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+	gw.Handle("provider.task.stop", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
 		var in struct {
 			SessionID string `json:"session_id"`
 			TaskID    string `json:"task_id"`

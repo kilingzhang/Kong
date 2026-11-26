@@ -589,15 +589,15 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 		t.Fatal("clearExternalEngineModelsCacheForServer cleared local server cache")
 	}
 
-	// 4. Remote codex_status_changed push must update dev-host without touching local.
+	// 4. Remote provider_status_changed push must update dev-host without touching local.
 	a.handleMeshNodeEvent("dev-host", kongd.SequencedEvent{
-		Type: "codex_status_changed",
-		Data: []byte(`{"running":true,"codex_path":"/srv/bin/codex-v2","models":[{"model":"dev-codex-v2","display_name":"Dev Codex V2","is_default":true}]}`),
+		Type: "provider_status_changed",
+		Data: []byte(`{"driver":"codex","running":true,"detail":{"running":true,"codex_path":"/srv/bin/codex-v2","models":[{"model":"dev-codex-v2","display_name":"Dev Codex V2","is_default":true}]}}`),
 	})
 	if st, ok := a.codexStatusForServer("dev-host"); !ok || len(st.Models) != 1 || st.Models[0].Model != "dev-codex-v2" {
-		t.Fatalf("remote codex_status_changed did not update dev-host status: ok=%v st=%+v", ok, st)
+		t.Fatalf("remote provider_status_changed did not update dev-host status: ok=%v st=%+v", ok, st)
 	}
 	if len(a.agent.daemon.Models) != 1 || a.agent.daemon.Models[0].Model != "local-codex-model" {
-		t.Fatalf("remote codex_status_changed clobbered local Codex models: %+v", a.agent.daemon.Models)
+		t.Fatalf("remote provider_status_changed clobbered local Codex models: %+v", a.agent.daemon.Models)
 	}
 }

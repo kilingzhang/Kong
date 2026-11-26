@@ -1,13 +1,10 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 )
@@ -88,44 +85,6 @@ func (a *app) showDevicesSettings() {
 	a.updateDockVisibility()
 	a.openSettings()
 	a.discoverRemoteHostsAsync()
-}
-
-func (a *app) checkServerUpdate() {
-	a.showDevicesSettings()
-	gw, gen := a.gateway(), a.server.gen
-	if gw == nil || a.server.busy {
-		return
-	}
-	a.server.busy = true
-	a.invalidateAllWindows()
-	a.syncTrayMenu()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		var status kongd.ServerStatus
-		_, err := gw.CallNode(ctx, "", "server.status", nil, &status)
-		mygo.RunOnMain(func() {
-			if a.server.gen != gen {
-				return
-			}
-			a.server.busy = false
-			if err != nil {
-				a.server.lastErrScope = serverErrScopeServer
-				a.server.lastErr = err.Error()
-				a.invalidateAllWindows()
-				a.syncTrayMenu()
-				return
-			}
-			a.acceptServerStatus(status)
-			a.invalidateAllWindows()
-			a.syncTrayMenu()
-			if status.Version != kongd.Version || status.APIRevision < kongd.APIRevision {
-				a.confirmRestartServer()
-				return
-			}
-			a.server.infoOpen = true
-		})
-	}()
 }
 
 func (a *app) versionClipboardText(notStarted string) string {

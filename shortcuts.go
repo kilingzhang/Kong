@@ -1405,36 +1405,6 @@ func (a *app) shortcutRow(c *ui.Context, p uiPalette, trackColor ui.Color, actio
 	})
 }
 
-// lua emits documented Kong configuration statements in increasing precedence.
-func (p shortcutPreferences) lua() string {
-	var out strings.Builder
-	out.WriteString("-- Shortcuts recorded in Kong.\n")
-	ids := make([]string, 0, len(p.Recorded))
-	for id := range p.Recorded {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool {
-		pi, pj := p.priority(ids[i]), p.priority(ids[j])
-		if pi == pj {
-			return ids[i] < ids[j]
-		}
-		return pi > pj
-	})
-	for _, id := range ids {
-		fallback := p
-		fallback.Recorded = nil
-		if old := fallback.key(id); old != "" {
-			fmt.Fprintf(&out, "kong.unbind(%q, %q)\n", old, id)
-		}
-	}
-	for _, id := range ids {
-		if key := p.Recorded[id]; key != "" {
-			fmt.Fprintf(&out, "kong.bind(%q, %q)\n", key, id)
-		}
-	}
-	return out.String()
-}
-
 // settingsMenuItem retains the real native menu item so edited bindings update
 // both its visible key equivalent and AppKit shortcut dispatch.
 func (a *app) settingsMenuItem() *mygo.MenuItem {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -636,5 +637,122 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 	}
 	if pv.citationComment == nil || pv.citationComment.draft != "keep my note" {
 		t.Fatalf("stale draft_changed clobbered citation comment state: %#v", pv.citationComment)
+	}
+}
+
+func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testing.T) {
+	a := newApp()
+	a.runtimeReady = true
+	nowMs := int64(1_700_000_000_000)
+	a.agent.composerDrafts.nowFn = func() time.Time { return time.UnixMilli(nowMs) }
+
+	gw := newFakeGateway("host:local-mac")
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	secondDone := make(chan struct{})
+	var mu sync.Mutex
+	var calls []agentsvc.ComposerDraft
+	inFlight := 0
+	maxConcurrent := 0
+
+	gw.Handle("draft.put", func(_ context.Context, nodeID string, params json.RawMessage) (any, error) {
+		var req struct {
+			Draft agentsvc.ComposerDraft `json:"draft"`
+		}
+		_ = json.Unmarshal(params, &req)
+		mu.Lock()
+		inFlight++
+		if inFlight > maxConcurrent {
+			maxConcurrent = inFlight
+		}
+		callNum := len(calls) + 1
+		calls = append(calls, req.Draft)
+		mu.Unlock()
+		if callNum == 1 {
+			close(firstStarted)
+			<-releaseFirst
+		}
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		if callNum == 2 {
+			close(secondDone)
+		}
+		return req.Draft, nil
+	})
+	a.setTestGateway(gw)
+
+	remoteSID := qualifyServerEntityID("host:peer-b", "sess-remote-race")
+	qKey := agentSessionDraftKey(remoteSID)
+	win := a.ensureLayout().activeWindow()
+	blk := a.ensureLayout().Blocks[win.FocusedBlockID]
+	blk.Kind = blockKindAgentChat
+	blk.SessionID = remoteSID
+	pv := a.agent.ensurePaneView(blk.ID)
+
+	// 1. User types "hello", syncs, and the first async draft.put starts in-flight.
+	pv.draft = "hello"
+	a.syncComposerDraftForPane(blk, pv)
+	a.flushComposerDraftsAsync()
+	select {
+	case <-firstStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first draft.put RPC to start")
+	}
+
+	// 2. While first draft.put is still in-flight, user keeps typing "hello world"
+	// and another flush is requested.
+	pv.draft = "hello world"
+	a.syncComposerDraftForPane(blk, pv)
+	a.flushComposerDraftsAsync()
+
+	// 3. Stale draft_changed for "hello" arrives while RPC #1 is in-flight.
+	mu.Lock()
+	firstDraft := calls[0]
+	mu.Unlock()
+	staleRaw, _ := json.Marshal(agentsvc.DraftEvent{
+		Action: "put",
+		Key:    "sess:sess-remote-race",
+		Draft:  &firstDraft,
+	})
+	a.handleServerDraftChangedEvent("host:peer-b", staleRaw)
+	if pv.draft != "hello world" {
+		t.Fatalf("in-flight stale draft_changed reverted draft to %q", pv.draft)
+	}
+
+	// 4. Release RPC #1 and wait for serialized RPC #2 to complete.
+	close(releaseFirst)
+	select {
+	case <-secondDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for second serialized draft.put RPC")
+	}
+
+	mu.Lock()
+	gotMaxConc := maxConcurrent
+	gotCalls := append([]agentsvc.ComposerDraft(nil), calls...)
+	mu.Unlock()
+	if gotMaxConc != 1 {
+		t.Fatalf("expected strictly serialized draft.put RPCs, got max concurrency %d", gotMaxConc)
+	}
+	if len(gotCalls) != 2 || gotCalls[0].Draft != "hello" || gotCalls[1].Draft != "hello world" {
+		t.Fatalf("unexpected draft.put call order: %+v", gotCalls)
+	}
+	if gotCalls[1].UpdatedAtMs <= gotCalls[0].UpdatedAtMs {
+		t.Fatalf("expected strictly increasing UpdatedAtMs: first=%d second=%d", gotCalls[0].UpdatedAtMs, gotCalls[1].UpdatedAtMs)
+	}
+
+	// 5. Even after both RPCs finish, a delayed stale draft_changed or snapshot
+	// carrying the older UpdatedAtMs must not revert pv.draft or st.entries.
+	a.handleServerDraftChangedEvent("host:peer-b", staleRaw)
+	if pv.draft != "hello world" {
+		t.Fatalf("delayed stale draft_changed reverted draft to %q", pv.draft)
+	}
+	a.applyServerDraftsSnapshot("host:peer-b", map[string]agentsvc.ComposerDraft{
+		"sess:sess-remote-race": firstDraft,
+	})
+	stored, ok := a.getPersistedComposerDraft(qKey)
+	if !ok || stored.Draft != "hello world" {
+		t.Fatalf("stale snapshot overwrote persisted draft: ok=%v draft=%q", ok, stored.Draft)
 	}
 }

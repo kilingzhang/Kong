@@ -383,7 +383,7 @@ func (a *app) historyImportCandidateRow(
 			}
 		}
 
-		body := ui.ButtonBase(c.Key("history-import-toggle-" + cand.ThreadID)).Label(title).
+		body := ui.ButtonBase(c.Key("history-import-toggle-"+cand.ThreadID)).Label(title).
 			Grow(1).MinWidth(0).Radius(6).Padding(2, 4)
 		if !st.pending && touchHover(c, body) {
 			body.Background(t.Text.Alpha(.035))
@@ -478,12 +478,6 @@ func (a *app) historyImportProjectOptions(tx locales.Messages) []selectOption {
 	return opts
 }
 
-// historyImportEnsureSelection keeps a valid project on the selected Settings
-// target device without overriding a valid choice the user already made.
-func (a *app) historyImportEnsureSelection() {
-	a.historyImportEnsureSelectionFor(a.effectiveSettingsTarget())
-}
-
 func (a *app) historyImportEnsureSelectionFor(target string) {
 	target = normalizeServerID(target)
 	st := a.historyImportStateFor(target)
@@ -527,31 +521,12 @@ func (a *app) historyImportReady(projectID string) bool {
 	return a.hasControlBackendFor(sid)
 }
 
-func (a *app) historyImportUnavailableText(tx locales.Messages) string {
-	return a.historyImportUnavailableTextFor(tx, a.historyImportStateFor(a.effectiveSettingsTarget()).projectID)
-}
-
 func (a *app) historyImportUnavailableTextFor(tx locales.Messages, projectID string) string {
 	sid, _ := splitServerEntityID(projectID)
 	if normalizeServerID(sid) != localServerID && !a.hasControlBackendFor(sid) {
 		return tx.HistoryImportHostOffline()
 	}
 	return tx.HistoryImportServiceUnavailable()
-}
-
-func (a *app) historyImportResetResult() {
-	a.historyImportResetResultFor(a.effectiveSettingsTarget())
-}
-
-func (a *app) historyImportResetResultFor(serverID string) {
-	st := a.historyImportStateFor(serverID)
-	if st.pending {
-		return
-	}
-	st.errText = ""
-	st.completed = false
-	st.imported = 0
-	a.invalidateAllWindows()
 }
 
 func (a *app) historyImportSelectionChangedFor(serverID string) {

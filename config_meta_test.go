@@ -5,14 +5,16 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"kong/internal/configmeta"
 )
 
 func TestConfigMetadataCoversEveryPreference(t *testing.T) {
-	metas, order := configMeta()
+	metas, order := defaultConfigMetaRegistry.All()
 	if len(order) != len(metas) {
 		t.Fatalf("metadata order %d does not match map %d", len(order), len(metas))
 	}
-	for _, key := range preferenceLeafPaths() {
+	for _, key := range configmeta.LeafPaths(Preferences{}) {
 		meta, ok := metas[key]
 		if !ok {
 			t.Fatalf("missing metadata for preference %q", key)
@@ -52,7 +54,7 @@ func TestConfigCategoriesFollowSettingsIA(t *testing.T) {
 		{"interface.language", "interface"},
 	}
 	for _, tc := range cases {
-		meta, ok := ConfigDescribe(tc.key)
+		meta, ok := defaultConfigMetaRegistry.Describe(tc.key)
 		if !ok {
 			t.Fatalf("missing metadata for %q", tc.key)
 		}
@@ -63,7 +65,7 @@ func TestConfigCategoriesFollowSettingsIA(t *testing.T) {
 }
 
 func TestConfigCompactIndexStaysSmall(t *testing.T) {
-	raw, err := json.Marshal(ConfigCompactIndex())
+	raw, err := json.Marshal(defaultConfigMetaRegistry.CompactIndex())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +75,7 @@ func TestConfigCompactIndexStaysSmall(t *testing.T) {
 }
 
 func TestConfigSearchDescribeAndGet(t *testing.T) {
-	results := ConfigSearch("language", 10)
+	results := defaultConfigMetaRegistry.Search("language", 10)
 	found := false
 	for _, meta := range results {
 		if meta.Key == "interface.language" {
@@ -85,16 +87,16 @@ func TestConfigSearchDescribeAndGet(t *testing.T) {
 		t.Fatalf("config search for language did not return interface.language: %+v", results)
 	}
 
-	meta, ok := ConfigDescribe("interface.language")
+	meta, ok := defaultConfigMetaRegistry.Describe("interface.language")
 	if !ok || meta.Risk != SettingRiskSafe || meta.Apply != SettingApplyLive {
 		t.Fatalf("unexpected metadata for interface.language: ok=%v meta=%+v", ok, meta)
 	}
-	if _, ok := ConfigDescribe("does.not.exist"); ok {
+	if _, ok := defaultConfigMetaRegistry.Describe("does.not.exist"); ok {
 		t.Fatal("unknown config key should not resolve")
 	}
 
 	prefs := defaultPreferences()
-	value, ok := ConfigGet(&prefs, "interface.language")
+	value, ok := configmeta.ValueByKey(&prefs, "interface.language")
 	if !ok {
 		t.Fatal("expected interface.language value")
 	}
@@ -104,7 +106,7 @@ func TestConfigSearchDescribeAndGet(t *testing.T) {
 }
 
 func TestConfigCategoryLoadsOneSection(t *testing.T) {
-	entries := ConfigCategory("interface")
+	entries := defaultConfigMetaRegistry.Category("interface")
 	if len(entries) == 0 {
 		t.Fatal("expected interface metadata entries")
 	}
@@ -113,13 +115,13 @@ func TestConfigCategoryLoadsOneSection(t *testing.T) {
 			t.Fatalf("category loader leaked %q from %q", meta.Category, meta.Key)
 		}
 	}
-	if got := ConfigCategory("does-not-exist"); len(got) != 0 {
+	if got := defaultConfigMetaRegistry.Category("does-not-exist"); len(got) != 0 {
 		t.Fatalf("unknown category returned %d entries", len(got))
 	}
 }
 
 func TestConfigRelatedResolvesDependencies(t *testing.T) {
-	related, ok := ConfigRelated("interface.glassPanes")
+	related, ok := defaultConfigMetaRegistry.Related("interface.glassPanes")
 	if !ok {
 		t.Fatal("expected metadata for interface.glassPanes")
 	}
@@ -133,7 +135,7 @@ func TestConfigRelatedResolvesDependencies(t *testing.T) {
 }
 
 func TestConfigMetadataJSON(t *testing.T) {
-	raw, err := ConfigMetadataJSON()
+	raw, err := defaultConfigMetaRegistry.MetadataJSON()
 	if err != nil {
 		t.Fatal(err)
 	}

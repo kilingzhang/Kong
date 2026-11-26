@@ -432,8 +432,9 @@ func (a *app) runAntigravityAuthRPCForServer(serverID, method string, payload an
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		var st agentsvc.AntigravityStatus
-		_, err := a.callServerNode(ctx, sid, method, payload, &st)
+		var snap agentsvc.ProviderStatusSnapshot
+		_, err := a.callServerNode(ctx, sid, method, payload, &snap)
+		st, _ := agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](snap)
 		apply := func() {
 			if a.serverGenFor(sid) != gen {
 				form.busy = false
@@ -475,7 +476,8 @@ func (a *app) antigravityListExternalThreads(projectID string, done func(threads
 		var out struct {
 			Threads []agentsvc.ExternalThreadCandidate `json:"threads"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "antigravity.session.list_external", map[string]any{
+		_, err := a.callAgentRPC(ctx, sid, "provider.external_sessions.list", map[string]any{
+			"driver":           agentsvc.EngineAntigravity,
 			"project_id":       projectID,
 			"include_archived": true,
 		}, &out)
@@ -522,13 +524,14 @@ func (a *app) antigravitySyncExternalThreads(projectID string, threadIDs []strin
 			Index    agentsvc.IndexSnapshot `json:"index"`
 		}
 		params := map[string]any{
+			"driver":           agentsvc.EngineAntigravity,
 			"project_id":       projectID,
 			"include_archived": true,
 		}
 		if threadIDs != nil {
 			params["thread_ids"] = threadIDs
 		}
-		_, err := a.callAgentRPC(ctx, sid, "antigravity.session.sync_external", params, &out)
+		_, err := a.callAgentRPC(ctx, sid, "provider.external_sessions.sync", params, &out)
 		a.agentRunOnMain(func() {
 			if err != nil {
 				complete(0, err)
@@ -824,6 +827,21 @@ func (a *app) favoriteComposerModelRows(
 		}
 		ag, supported := knownAgent[eng]
 		if !supported {
+			sid := normalizeServerID(serverID)
+			if sid != localServerID && isSecondaryOptionalCLIDriver(eng) {
+				a.ensureExtCLIMaps()
+				if !a.agent.extBinariesServerLoaded[sid] {
+					ag = composerAgentSpec{
+						ID:        eng,
+						Label:     a.engineDisplayLabel(tx, eng),
+						Icon:      engineBrandIcon(eng),
+						Installed: true,
+					}
+					supported = true
+				}
+			}
+		}
+		if !supported {
 			continue
 		}
 		dedupKey := eng + ":" + strings.ToLower(slug)
@@ -857,7 +875,15 @@ func (a *app) favoriteComposerModelRows(
 				break
 			}
 		}
-		if slug != "" && catalogLoaded && !catalogLoading && hasRealModels && !matched {
+		allowGhostFilter := catalogLoaded && !catalogLoading && hasRealModels
+		if allowGhostFilter && eng == agentsvc.EngineClaude {
+			// Before claude.refresh finishes probing, claudeModelsForServer falls back to
+			// built-in Anthropic slugs only; do not hide custom-provider Claude favorites.
+			if clSt, ok := a.claudeStatusForServer(serverID); ok && clSt.Installed && !clSt.Probed {
+				allowGhostFilter = false
+			}
+		}
+		if slug != "" && allowGhostFilter && !matched {
 			// Skip ghost favorites from another machine that do not exist in this server's model catalog.
 			continue
 		}
@@ -1133,7 +1159,7 @@ func (a *app) renderAntigravitySignInBanner(c *ui.Context, p uiPalette, tx local
 			ui.Text(c, tx.AgyBannerSignInAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 		})
 		signInBtn.OnClick(func() {
-			a.runAntigravityAuthRPCForServer(serverID, "antigravity.auth.login", nil, 20*time.Second)
+			a.runAntigravityAuthRPCForServer(serverID, "provider.auth.login", map[string]any{"driver": agentsvc.EngineAntigravity}, 20*time.Second)
 		})
 
 		settingsBtn := ui.ButtonBase(c.Key("agy-banner-auth-settings-"+serverID)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -1203,7 +1229,7 @@ func (a *app) renderAntigravityWaitingAuthBanner(
 				ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 			})
 			cancelBtn.OnClick(func() {
-				a.runAntigravityAuthRPCForServer(serverID, "antigravity.auth.cancel", nil, 10*time.Second)
+				a.runAntigravityAuthRPCForServer(serverID, "provider.auth.cancel", map[string]any{"driver": agentsvc.EngineAntigravity}, 10*time.Second)
 			})
 		})
 
@@ -1219,7 +1245,7 @@ func (a *app) renderAntigravityWaitingAuthBanner(
 					if cb == "" {
 						return
 					}
-					a.runAntigravityAuthRPCForServer(serverID, "antigravity.auth.callback", map[string]any{"callback_url": cb}, 15*time.Second)
+					a.runAntigravityAuthRPCForServer(serverID, "provider.auth.callback", map[string]any{"driver": agentsvc.EngineAntigravity, "callback_url": cb}, 15*time.Second)
 				}
 				in.OnSubmit(submitCallback)
 
@@ -1285,10 +1311,13 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 			sel := settingsSelect(c.Key("agy-account-method"), &form.authMethod, methodOpts).
 				MinWidth(210).Label(tx.AgyAccountMethodTitle()).Disabled(busy || !hasControlBackend)
 			sel.OnChange(func() {
-				runTargetAgy("antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
-					Method:      form.authMethod,
-					GCPProject:  form.gcpProject,
-					GCPLocation: form.gcpLocation,
+				runTargetAgy("provider.auth.configure", map[string]any{
+					"driver": agentsvc.EngineAntigravity,
+					"config": agentsvc.AntigravityAuthConfig{
+						Method:      form.authMethod,
+						GCPProject:  form.gcpProject,
+						GCPLocation: form.gcpLocation,
+					},
 				}, 10*time.Second, true)
 			})
 		})
@@ -1311,11 +1340,14 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 					saveKeyBtn.OnClick(func() {
 						key := strings.TrimSpace(form.apiKeyDraft)
 						form.apiKeyDraft = ""
-						runTargetAgy("antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
-							Method:      form.authMethod,
-							APIKey:      key,
-							GCPProject:  form.gcpProject,
-							GCPLocation: form.gcpLocation,
+						runTargetAgy("provider.auth.configure", map[string]any{
+							"driver": agentsvc.EngineAntigravity,
+							"config": agentsvc.AntigravityAuthConfig{
+								Method:      form.authMethod,
+								APIKey:      key,
+								GCPProject:  form.gcpProject,
+								GCPLocation: form.gcpLocation,
+							},
 						}, 10*time.Second, true)
 					})
 					if st.AuthConfig.HasAPIKey {
@@ -1323,11 +1355,14 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 							Disabled(busy || !hasControlBackend)
 						clearBtn.OnClick(func() {
 							form.apiKeyDraft = ""
-							runTargetAgy("antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
-								Method:      form.authMethod,
-								ClearAPIKey: true,
-								GCPProject:  form.gcpProject,
-								GCPLocation: form.gcpLocation,
+							runTargetAgy("provider.auth.configure", map[string]any{
+								"driver": agentsvc.EngineAntigravity,
+								"config": agentsvc.AntigravityAuthConfig{
+									Method:      form.authMethod,
+									ClearAPIKey: true,
+									GCPProject:  form.gcpProject,
+									GCPLocation: form.gcpLocation,
+								},
 							}, 10*time.Second, true)
 						})
 					}
@@ -1344,10 +1379,13 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 						saveGCP := settingsButton(c, "agy-account-save-gcp", p, tx.AgyAccountSaveAction()).
 							Disabled(busy || !hasControlBackend)
 						saveGCP.OnClick(func() {
-							runTargetAgy("antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
-								Method:      form.authMethod,
-								GCPProject:  strings.TrimSpace(form.gcpProject),
-								GCPLocation: strings.TrimSpace(form.gcpLocation),
+							runTargetAgy("provider.auth.configure", map[string]any{
+								"driver": agentsvc.EngineAntigravity,
+								"config": agentsvc.AntigravityAuthConfig{
+									Method:      form.authMethod,
+									GCPProject:  strings.TrimSpace(form.gcpProject),
+									GCPLocation: strings.TrimSpace(form.gcpLocation),
+								},
 							}, 10*time.Second, true)
 						})
 					}
@@ -1363,10 +1401,13 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 					saveLoc := settingsButton(c, "agy-account-save-loc", p, tx.AgyAccountSaveAction()).
 						Disabled(busy || !hasControlBackend)
 					saveLoc.OnClick(func() {
-						runTargetAgy("antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
-							Method:      form.authMethod,
-							GCPProject:  strings.TrimSpace(form.gcpProject),
-							GCPLocation: strings.TrimSpace(form.gcpLocation),
+						runTargetAgy("provider.auth.configure", map[string]any{
+							"driver": agentsvc.EngineAntigravity,
+							"config": agentsvc.AntigravityAuthConfig{
+								Method:      form.authMethod,
+								GCPProject:  strings.TrimSpace(form.gcpProject),
+								GCPLocation: strings.TrimSpace(form.gcpLocation),
+							},
 						}, 10*time.Second, true)
 					})
 				})
@@ -1429,7 +1470,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 					}
 					settingsButton(c, "agy-acct-cancel-login", p, tx.CodexBinCancelAction()).
 						OnClick(func() {
-							runTargetAgy("antigravity.auth.cancel", nil, 10*time.Second, false)
+							runTargetAgy("provider.auth.cancel", map[string]any{"driver": agentsvc.EngineAntigravity}, 10*time.Second, false)
 						})
 					return
 				}
@@ -1438,12 +1479,12 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 					settingsButton(c, "agy-acct-refresh-models", p, tx.AgyAccountRefreshModelsAction()).
 						Disabled(busy || !hasControlBackend || !st.Installed).
 						OnClick(func() {
-							runTargetAgy("antigravity.models.refresh", nil, 30*time.Second, true)
+							runTargetAgy("provider.refresh", map[string]any{"driver": agentsvc.EngineAntigravity, "refresh_models": true}, 30*time.Second, true)
 						})
 					settingsButton(c, "agy-acct-signout", p, tx.AgyAccountSignOutAction()).
 						Disabled(busy || !hasControlBackend).
 						OnClick(func() {
-							runTargetAgy("antigravity.auth.logout", nil, 10*time.Second, false)
+							runTargetAgy("provider.auth.logout", map[string]any{"driver": agentsvc.EngineAntigravity}, 10*time.Second, false)
 						})
 				} else {
 					signInLbl := tx.AgyAccountSignInAction()
@@ -1453,7 +1494,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 					settingsPrimaryButton(c, "agy-acct-signin", p, signInLbl).
 						Disabled(busy || !hasControlBackend || !st.Installed).
 						OnClick(func() {
-							runTargetAgy("antigravity.auth.login", nil, 20*time.Second, false)
+							runTargetAgy("provider.auth.login", map[string]any{"driver": agentsvc.EngineAntigravity}, 20*time.Second, false)
 						})
 				}
 			})
@@ -1469,7 +1510,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 						if cb == "" {
 							return
 						}
-						runTargetAgy("antigravity.auth.callback", map[string]any{"callback_url": cb}, 15*time.Second, false)
+						runTargetAgy("provider.auth.callback", map[string]any{"driver": agentsvc.EngineAntigravity, "callback_url": cb}, 15*time.Second, false)
 					}
 					in.OnSubmit(submitCB)
 					settingsPrimaryButton(c, "agy-acct-submit-cb", p, tx.AgyBannerSubmitCallbackAction()).

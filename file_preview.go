@@ -24,6 +24,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/previewfmt"
 	"kong/locales"
 )
 
@@ -1808,7 +1809,7 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 		})
 	}
 
-	if isSQLitePreviewPath(path) || st.Kind == "sqlite" {
+	if previewfmt.IsSQLitePath(path) || st.Kind == "sqlite" {
 		if platformDesktop && st.Size <= filePreviewMaxRemoteSQLiteSize {
 			localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemoteSQLiteSize, ".sqlite")
 			if dlErr != nil {
@@ -1856,7 +1857,7 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 		})
 	}
 
-	if isPlistPreviewPath(path) && st.Size <= filePreviewMaxBytes && platformDesktop {
+	if previewfmt.IsPlistPath(path) && st.Size <= filePreviewMaxBytes && platformDesktop {
 		localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxBytes, ".plist")
 		if dlErr == nil {
 			data := loadPlistPreview(localPath)
@@ -1960,7 +1961,7 @@ func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
 		}
 	}
 
-	if isSQLitePreviewPath(path) {
+	if previewfmt.IsSQLitePath(path) {
 		return fileLoadResult{
 			kind:    fileKindSQLite,
 			size:    info.Size(),
@@ -1969,7 +1970,7 @@ func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
 		}
 	}
 
-	if isPlistPreviewPath(path) {
+	if previewfmt.IsPlistPath(path) {
 		data := loadPlistPreview(path)
 		text := ""
 		if raw, err := os.ReadFile(path); err == nil {
@@ -2060,19 +2061,19 @@ func classifyLoadedTextBytesFS(pfs previewFS, path string, size int64, modTime t
 		csvData = parseCSVPreview(text, path)
 	case isHTMLPreviewExt(path):
 		kind = fileKindHTML
-	case isJSONLPreviewExt(path):
+	case previewfmt.IsJSONLExt(path):
 		kind = fileKindJSONL
 		jsonlData = parseJSONLPreview(text)
-	case isNotebookPreviewExt(path):
+	case previewfmt.IsNotebookExt(path):
 		kind = fileKindNotebook
 		notebookData = parseNotebookPreview(text)
-	case isPatchPreviewExt(path):
+	case previewfmt.IsPatchExt(path):
 		kind = fileKindPatch
 		patchData = parsePatchPreview(text)
-	case isConfigPreviewExt(path), isPlistPreviewPath(path):
+	case previewfmt.IsConfigExt(path), previewfmt.IsPlistPath(path):
 		kind = fileKindConfig
 		configData = parseConfigPreview(text, path)
-	case isEnvPreviewPath(path):
+	case previewfmt.IsEnvPath(path):
 		kind = fileKindEnv
 		envData = parseEnvPreview(text)
 	}
@@ -2261,17 +2262,17 @@ func filePreviewIconForPath(path string) iconRef {
 		return fileHTMLIcon
 	case isPDFPreviewExt(path):
 		return filePDFIcon
-	case isJSONLPreviewExt(path):
+	case previewfmt.IsJSONLExt(path):
 		return jsonlIcon
-	case isNotebookPreviewExt(path):
+	case previewfmt.IsNotebookExt(path):
 		return notebookIcon
-	case isPatchPreviewExt(path):
+	case previewfmt.IsPatchExt(path):
 		return patchIcon
-	case isSQLitePreviewPath(path):
+	case previewfmt.IsSQLitePath(path):
 		return sqliteIcon
-	case isEnvPreviewPath(path):
+	case previewfmt.IsEnvPath(path):
 		return envIcon
-	case isConfigPreviewExt(path), isPlistPreviewPath(path):
+	case previewfmt.IsConfigExt(path), previewfmt.IsPlistPath(path):
 		return configIcon
 	case !isMarkdownFileExt(path) && editor.LanguageFor(filepath.Base(path)) != nil:
 		return fileCodeIcon

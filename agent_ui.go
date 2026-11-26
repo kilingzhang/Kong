@@ -4324,7 +4324,7 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
 	paneSID := a.blockWorkspaceServerID(blk)
-	if paneSID == localServerID && proj.ID != "" {
+	if proj.ID != "" && (blk == nil || blk.SessionID == "" || paneSID == localServerID) {
 		paneSID, _ = splitServerEntityID(proj.ID)
 	}
 	effModel := pv.modelOverride
@@ -10691,7 +10691,7 @@ func (a *app) renderAgentBottomContextStrip(
 			// loads, instead of falling back to "Default Model".
 			effEngine := a.effectivePaneEngine(blk, pv)
 			metaSID := a.blockWorkspaceServerID(blk)
-			if metaSID == localServerID && proj.ID != "" {
+			if proj.ID != "" && (blk == nil || blk.SessionID == "" || metaSID == localServerID) {
 				metaSID, _ = splitServerEntityID(proj.ID)
 			}
 			modelLabel := tx.AgentModelDefault()
@@ -10811,23 +10811,7 @@ func (a *app) renderAgentBottomContextStrip(
 						pv.modelPickerFavOnly = false
 					}
 					pv.modelPickerOpenedAt = c.Now()
-					if a.hasControlBackendFor(metaSID) {
-						if cxSt, ok := a.codexStatusForServer(metaSID); !ok || len(cxSt.Models) == 0 || a.codexStatusStaleForServer(metaSID, 60*time.Second) {
-							a.refreshCodexStatusForServerAsync(metaSID)
-						}
-						if agySt, ok := a.antigravityStatusForServer(metaSID); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 || a.antigravityStatusStaleForServer(metaSID, 60*time.Second) {
-							a.refreshAntigravityStatusForServerAsync(metaSID)
-						}
-						if clSt, ok := a.claudeStatusForServer(metaSID); !ok || !clSt.Probed || len(clSt.Models) == 0 {
-							a.refreshClaudeStatusForServerAsync(metaSID, false)
-						}
-						if metaSID != localServerID {
-							a.ensureExtCLIMaps()
-							if !a.agent.extBinariesServerLoaded[metaSID] {
-								a.refreshExternalCLIBinariesForServerAsync(metaSID)
-							}
-						}
-					}
+					a.ensureModelCatalogsForServerAsync(metaSID)
 				} else {
 					pv.modelPickerOpenedAt = time.Time{}
 				}
@@ -10963,10 +10947,8 @@ func (a *app) renderAgentModelEffortPopover(
 	effEngine := a.effectivePaneEngine(blk, pv)
 	canSwitchEngine := a.canSwitchPaneEngine(blk)
 	popSID := a.blockWorkspaceServerID(blk)
-	if popSID == localServerID {
-		if proj, ok := a.agentPaneProject(blk); ok && proj.ID != "" {
-			popSID, _ = splitServerEntityID(proj.ID)
-		}
+	if proj, ok := a.agentPaneProject(blk); ok && proj.ID != "" && (blk == nil || blk.SessionID == "" || popSID == localServerID) {
+		popSID, _ = splitServerEntityID(proj.ID)
 	}
 	var sv *agentSessionView
 	if blk != nil && blk.SessionID != "" {
@@ -11193,6 +11175,7 @@ func (a *app) renderModelEffortPopoverCore(
 			*st.favOnly = scope == composerScopeFavorites
 
 			setScope := func(nextScope string, viaPointer bool) {
+				a.ensureModelCatalogForScopeAsync(popSID, nextScope)
 				if *st.scope == nextScope {
 					return
 				}
@@ -11542,6 +11525,7 @@ func (a *app) renderModelEffortPopoverCore(
 										*st.scope = effEngine
 										*st.favOnly = false
 									}
+									a.ensureModelCatalogForScopeAsync(popSID, *st.scope)
 									if !disableMotion {
 										*st.stageChangedAt = c.Now()
 									}
@@ -11846,7 +11830,7 @@ func (a *app) renderModelEffortPopoverCore(
 									})
 									signBtn.OnClick(func() {
 										a.touchHapticSelection(c)
-										a.runClaudeRPCForServer(popSID, "claude.auth.login", nil, 20*time.Second)
+										a.runClaudeRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentsvc.EngineClaude}, 20*time.Second)
 									})
 								}
 								setBtn := ui.ButtonBase(c.Key("model-claude-settings-"+keyID)).
@@ -11888,7 +11872,7 @@ func (a *app) renderModelEffortPopoverCore(
 									})
 									signBtn.OnClick(func() {
 										a.touchHapticSelection(c)
-										a.runAntigravityAuthRPCForServer(popSID, "antigravity.auth.login", nil, 20*time.Second)
+										a.runAntigravityAuthRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentsvc.EngineAntigravity}, 20*time.Second)
 									})
 								}
 								setBtn := ui.ButtonBase(c.Key("model-agy-settings-"+keyID)).

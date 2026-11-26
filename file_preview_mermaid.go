@@ -55,15 +55,6 @@ func renderMermaidSVG(c *ui.Context, code string, dark bool, p uiPalette, uiFont
 	return previewfmt.RenderMermaidSVG(c, code, mermaidThemeKeyFor(dark, p, uiFont, monoFont))
 }
 
-func prepareMermaidSVG(raw string, theme map[string]string) (string, error) {
-	return previewfmt.PrepareMermaidSVG(raw, theme)
-}
-func resolveMermaidVars(svg string, theme map[string]string, post ...func(string) string) (string, error) {
-	return previewfmt.ResolveMermaidVars(svg, theme, post...)
-}
-func resolveMermaidColorMix(value string) string { return previewfmt.ResolveMermaidColorMix(value) }
-func promoteMermaidRectRadii(svg string) string  { return previewfmt.PromoteMermaidRectRadii(svg) }
-
 func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlockView) {
 	tx := a.tx(c)
 	if b.Open {
@@ -270,4 +261,3 @@ func mermaidHeaderActionButton(c *ui.Context, key, label, tooltip string, p uiPa
 	btn.OnClick(onClick)
 	return btn
 }
-

@@ -840,6 +840,24 @@ func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t
 	if remoteSV.lastSeq != 0 || !remoteSV.needsHydrate || !idleRemoteSV.needsHydrate {
 		t.Fatalf("after restarted remote reconnect: lastSeq=%d needsHydrate=%v, want 0 and true", remoteSV.lastSeq, remoteSV.needsHydrate)
 	}
+
+	// Ingress reconnect (sameEpoch == true) must also clear remote peer attachments
+	// because peerHub.DetachAllForConn dropped them on the replaced ingress socket,
+	// while preserving remote lastSeq for incremental replay.
+	remoteSV.lastSeq = 91
+	remoteSV.needsHydrate = false
+	a.agent.attached[remoteSID] = true
+	prevRemoteOp := remoteSV.attachOp
+	a.onAgentServerConnected(agentsvc.IndexSnapshot{}, true)
+	if a.agent.attached[remoteSID] {
+		t.Fatal("expected ingress reconnect to clear stale remote session attachment")
+	}
+	if remoteSV.attachOp <= prevRemoteOp {
+		t.Fatalf("expected ingress reconnect to bump remote attachOp (prev=%d cur=%d)", prevRemoteOp, remoteSV.attachOp)
+	}
+	if remoteSV.lastSeq != 91 || remoteSV.needsHydrate {
+		t.Fatalf("expected ingress same-epoch reconnect to preserve remote lastSeq/needsHydrate, got lastSeq=%d needsHydrate=%v", remoteSV.lastSeq, remoteSV.needsHydrate)
+	}
 }
 
 func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T) {

@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
@@ -289,4 +293,87 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	if got := a.userBubbleDisplayText(sv3.items[0]); got != "有现成的官方接口吗 文档啥的 " {
 		t.Fatalf("expected original Chinese text preserved without flash, got %q", got)
 	}
+}
+
+func TestSelectionTranslationRoutesToSessionOwnerAndFallsBackToIngress(t *testing.T) {
+	a := newApp()
+	doneCh := make(chan struct{}, 4)
+	a.translation.dispatchMain = func(fn func()) {
+		fn()
+		select {
+		case doneCh <- struct{}{}:
+		default:
+		}
+	}
+	a.prefs.Translation.Enabled = true
+
+	var (
+		mu       sync.Mutex
+		calledOn []string
+		failDev  bool
+	)
+	gw := newFakeGateway("host:laptop")
+	gw.Handle("plugin.translation.translate", func(_ context.Context, nodeID string, params json.RawMessage) (any, error) {
+		mu.Lock()
+		calledOn = append(calledOn, nodeID)
+		shouldFail := failDev && nodeID == "host:dev"
+		mu.Unlock()
+		if shouldFail {
+			return nil, errors.New("no translation backend available on this node or mesh")
+		}
+		if nodeID == "host:dev" {
+			return kongd.MeshTranslateInvokeOutput{
+				Translated:     "架构（来自 dev）",
+				ReadingText:    "架构（来自 dev）",
+				ProviderNodeID: "host:dev",
+			}, nil
+		}
+		return kongd.MeshTranslateInvokeOutput{
+			Translated:     "架构（来自入口回退）",
+			ReadingText:    "架构（来自入口回退）",
+			ProviderNodeID: "host:laptop",
+		}, nil
+	})
+	a.setTestGateway(gw)
+	a.prefs.Translation.Enabled = true
+
+	// Bind a chat block to a remote session owned by host:dev.
+	wl := a.ensureLayout()
+	blk := wl.createBlock(blockKindAgentChat)
+	blk.SessionID = qualifyServerEntityID("host:dev", "sess-remote-1")
+	pv := a.agent.ensurePaneView(blk.ID)
+
+	// 1. Primary path: routes directly to session owner "host:dev".
+	a.startSelectionTranslation(pv, "architecture", ui.Rect{X: 10, Y: 10, W: 80, H: 20})
+	select {
+	case <-doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for remote-owned selection translation")
+	}
+	if pv.transSelectionPopup == nil || pv.transSelectionPopup.errText != "" || pv.transSelectionPopup.translation != "架构（来自 dev）" {
+		t.Fatalf("expected translation from host:dev, got %+v", pv.transSelectionPopup)
+	}
+	mu.Lock()
+	if len(calledOn) != 1 || calledOn[0] != "host:dev" {
+		t.Fatalf("expected single call to host:dev, got %v", calledOn)
+	}
+	calledOn = nil
+	failDev = true
+	mu.Unlock()
+
+	// 2. Fallback path: if remote owner has no translation backend, automatically falls back to ingress node "".
+	a.startSelectionTranslation(pv, "architecture", ui.Rect{X: 10, Y: 10, W: 80, H: 20})
+	select {
+	case <-doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for ingress fallback selection translation")
+	}
+	if pv.transSelectionPopup == nil || pv.transSelectionPopup.errText != "" || pv.transSelectionPopup.translation != "架构（来自入口回退）" {
+		t.Fatalf("expected fallback translation from ingress node, got %+v", pv.transSelectionPopup)
+	}
+	mu.Lock()
+	if len(calledOn) != 2 || calledOn[0] != "host:dev" || calledOn[1] != "" {
+		t.Fatalf("expected call order [host:dev, \"\"], got %v", calledOn)
+	}
+	mu.Unlock()
 }

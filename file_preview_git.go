@@ -149,49 +149,6 @@ func remotePathBase(raw string) string {
 	return b
 }
 
-func parseGitStatus(out string) string {
-	best := ""
-	rank := func(s string) int {
-		switch s {
-		case "A":
-			return 6
-		case "D":
-			return 5
-		case "R":
-			return 4
-		case "M", "T":
-			return 3
-		case "U":
-			return 2
-		default:
-			return 1
-		}
-	}
-	for _, line := range strings.Split(out, "\n") {
-		if len(line) < 2 {
-			continue
-		}
-		x, y := line[0], line[1]
-		var status string
-		switch {
-		case x == '?' && y == '?':
-			status = "U"
-		case x == 'A' || y == 'A':
-			status = "A"
-		case x == 'D' || y == 'D':
-			status = "D"
-		case x == 'R' || y == 'R':
-			status = "R"
-		case x == 'M' || y == 'M' || x == 'T' || y == 'T':
-			status = "M"
-		}
-		if status != "" && rank(status) > rank(best) {
-			best = status
-		}
-	}
-	return best
-}
-
 func (a *app) filePreviewGitDiffForServer(serverID string, info gitFileInfo, targetPath string) (diff, kind string, err error) {
 	if info.RepoRoot == "" {
 		return "", "", fmt.Errorf("not a git repository")

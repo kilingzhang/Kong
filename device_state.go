@@ -128,12 +128,6 @@ func (a *app) autoShowFloatingDevicePreview() bool {
 	return *a.prefs.Interface.AutoShowFloatingDevicePreview
 }
 
-func (a *app) setAutoShowFloatingDevicePreview(v bool) {
-	b := v
-	a.prefs.Interface.AutoShowFloatingDevicePreview = &b
-	a.preferencesChanged()
-}
-
 func (a *app) ensureDeviceUIState(serverID string) *serverDeviceClientState {
 	sid := normalizeServerID(serverID)
 	if a.deviceUI.servers == nil {

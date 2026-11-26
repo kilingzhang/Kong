@@ -15,8 +15,6 @@ import (
 
 type (
 	notebookPreviewData = previewfmt.NotebookData
-	notebookCell        = previewfmt.NotebookCell
-	notebookOutput      = previewfmt.NotebookOutput
 	notebookUIState     = previewfmt.NotebookUIState
 )
 

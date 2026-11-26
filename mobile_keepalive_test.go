@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"iter"
 	"log"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/internal/mobilekeepalive"
 	"kong/internal/testpreview"
@@ -273,7 +275,24 @@ func (p *perConnBlackholeProxy) pipe(pc *proxiedConn, dst, src net.Conn) {
 	}
 }
 
+func isolateMobileKeepAliveTestEnv(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	binDir := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", binDir)
+	t.Setenv("KONG_CODEX_PURE_PATH", "1")
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CLAUDE_BINARY_PATH", "")
+	t.Setenv("CLAUDE_USAGE_LIMITS_DISABLE", "1")
+	t.Setenv("KONG_STATE_DIR", "")
+	t.Setenv("KONG_SERVER_SOCK", "")
+	t.Setenv("KONG_SERVER", "")
+}
+
 func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
+	isolateMobileKeepAliveTestEnv(t)
 	stateDir := t.TempDir()
 	sockPath := filepath.Join(stateDir, "kong.sock")
 	tmpLn, err := net.Listen("tcp", "127.0.0.1:0")
@@ -378,6 +397,270 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 	if curClient != origClient {
 		t.Fatal("expected in-place fast resume to reuse existing kongd.Client")
 	}
+}
+
+func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
+	isolateMobileKeepAliveTestEnv(t)
+	stateDir := t.TempDir()
+	sockPath := filepath.Join(stateDir, "kong.sock")
+	tmpLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen tcp: %v", err)
+	}
+	tcpAddr := tmpLn.Addr().String()
+	_ = tmpLn.Close()
+
+	srv, err := kongd.NewServer(kongd.Config{
+		StateDir:       stateDir,
+		SocketPath:     sockPath,
+		Endpoint:       "unix://" + sockPath,
+		ExtraListeners: []string{"tcp://" + tcpAddr},
+		AllowAnonymous: true,
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	srvCtx, cancelSrv := context.WithCancel(context.Background())
+	srvDone := make(chan struct{})
+	go func() {
+		defer close(srvDone)
+		_ = srv.Run(srvCtx)
+	}()
+	t.Cleanup(func() {
+		cancelSrv()
+		<-srvDone
+	})
+
+	waitMobileKeepAliveCondition(t, 5*time.Second, func() bool {
+		c, dErr := net.DialTimeout("tcp", tcpAddr, 100*time.Millisecond)
+		if dErr == nil {
+			_ = c.Close()
+			return true
+		}
+		return false
+	}, "remote kongd TCP listener")
+
+	proxy := newPerConnBlackholeProxy(t, tcpAddr)
+
+	mainCh := make(chan func(), 256)
+	mainStop := make(chan struct{})
+	mainDone := make(chan struct{})
+	go func() {
+		defer close(mainDone)
+		for {
+			select {
+			case fn := <-mainCh:
+				if fn != nil {
+					fn()
+				}
+			case <-mainStop:
+				return
+			}
+		}
+	}()
+	enqueueMain := func(fn func()) {
+		select {
+		case mainCh <- fn:
+		case <-mainStop:
+		}
+	}
+	onMain := func(fn func()) {
+		done := make(chan struct{})
+		enqueueMain(func() {
+			defer close(done)
+			fn()
+		})
+		select {
+		case <-done:
+		case <-mainStop:
+		}
+	}
+	t.Cleanup(func() {
+		close(mainStop)
+		<-mainDone
+	})
+
+	a := newApp()
+	isDesktop := false
+	a.platformDesktopOverride = &isDesktop
+	a.runtimeReady = true
+	a.uiDispatch.runOnMain = enqueueMain
+	a.agent.binaryDispatchMain = enqueueMain
+	a.mobileKeepAlive.probeTimeout = 200 * time.Millisecond
+	fake := newFakeMobileKeepAliveService()
+	a.mobileKeepAlive.backend = fake
+	a.startMobileKeepAliveRuntime()
+	t.Cleanup(func() {
+		onMain(func() {
+			a.stopMobileKeepAliveRuntime()
+			a.shutdownRemoteHub()
+		})
+	})
+
+	var evMu sync.Mutex
+	var seenTitles []string
+	recordEvent := func(ev kongd.SequencedEvent) {
+		switch ev.Type {
+		case "agent_session_event":
+			var sev agentsvc.SessionEvent
+			if json.Unmarshal(ev.Data, &sev) == nil && sev.Item != nil && sev.Item.SchedulerEvent != nil {
+				evMu.Lock()
+				seenTitles = append(seenTitles, sev.Item.SchedulerEvent.Title)
+				evMu.Unlock()
+			}
+		case "agent_session_events_batch":
+			var batch []agentsvc.SessionEvent
+			if json.Unmarshal(ev.Data, &batch) == nil {
+				evMu.Lock()
+				for _, sev := range batch {
+					if sev.Item != nil && sev.Item.SchedulerEvent != nil {
+						seenTitles = append(seenTitles, sev.Item.SchedulerEvent.Title)
+					}
+				}
+				evMu.Unlock()
+			}
+		}
+	}
+	hasSeenTitle := func(want string) bool {
+		evMu.Lock()
+		defer evMu.Unlock()
+		for _, title := range seenTitles {
+			if title == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	const initialGen uint64 = 1
+	cli, boot, err := kongd.Connect(context.Background(), kongd.ClientOptions{
+		Config: kongd.Config{
+			StateDir: stateDir,
+			Endpoint: "ws://" + proxy.Addr(),
+		},
+		ClientLabel: "test-mobile-fast-resume-attach",
+		AutoStart:   false,
+		OnEvent: func(ev kongd.SequencedEvent) {
+			recordEvent(ev)
+			a.handleGatewaySequencedEvent(initialGen, ev)
+		},
+	})
+	if err != nil {
+		t.Fatalf("connect initial mobile gateway: %v", err)
+	}
+	t.Cleanup(func() { cli.Close(context.Background()) })
+
+	repoDir := t.TempDir()
+	var projResp struct {
+		Project agentsvc.Project `json:"project"`
+	}
+	if _, err := cli.Call(context.Background(), "agent.project.add", map[string]any{
+		"name":      "FastResumeProj",
+		"root_path": repoDir,
+	}, &projResp); err != nil {
+		t.Fatalf("agent.project.add: %v", err)
+	}
+	var sessResp struct {
+		Session agentsvc.Session       `json:"session"`
+		Index   agentsvc.IndexSnapshot `json:"index"`
+	}
+	if _, err := cli.Call(context.Background(), "agent.session.create", map[string]any{
+		"project_id": projResp.Project.ID,
+		"title":      "Fast Resume Stream",
+	}, &sessResp); err != nil {
+		t.Fatalf("agent.session.create: %v", err)
+	}
+	sid := sessResp.Session.ID
+
+	onMain(func() {
+		a.server.gen = initialGen
+		a.server.cfg.Endpoint = "ws://" + proxy.Addr()
+		a.server.client = cli
+		a.server.connected = true
+		a.server.status = boot.ServerStatus
+		a.setActiveGateway(wrapKongdClient(cli), "mac-studio", "Mac Studio", "tcp", 0)
+		wl := a.ensureLayout()
+		var blk *UIBlock
+		for _, cand := range wl.Blocks {
+			if cand != nil && cand.Kind == blockKindAgentChat {
+				blk = cand
+				break
+			}
+		}
+		if blk == nil {
+			blk = &UIBlock{ID: "mobile-chat", Kind: blockKindAgentChat}
+			wl.Blocks[blk.ID] = blk
+		}
+		blk.SessionID = sid
+		a.reconcileAgentServerConnected(sessResp.Index, true, false)
+	})
+
+	waitMobileKeepAliveCondition(t, 5*time.Second, func() bool {
+		var ok bool
+		onMain(func() {
+			sv := a.agent.ensureSessionView(sid)
+			ok = sv.hydrated && !sv.attachInFlight && a.agent.attached[sid]
+		})
+		return ok
+	}, "initial session attach")
+
+	// 1. Confirm live session events arrive before the blackhole.
+	srv.AgentService().EmitSchedulerEvent(sid, agentsvc.SchedulerEventMeta{
+		Module:    "goal",
+		EventKind: "goal_set",
+		Title:     "before-drop",
+	})
+	var origAttachOp uint64
+	waitMobileKeepAliveCondition(t, 5*time.Second, func() bool {
+		var seq uint64
+		onMain(func() {
+			sv := a.agent.ensureSessionView(sid)
+			seq = sv.lastSeq
+			origAttachOp = sv.attachOp
+		})
+		return hasSeenTitle("before-drop") && seq > 0
+	}, "initial live session event")
+
+	// 2. Blackhole existing TCP flow and emit a missed event while disconnected.
+	proxy.BlackholeExisting()
+	srv.AgentService().EmitSchedulerEvent(sid, agentsvc.SchedulerEventMeta{
+		Module:    "goal",
+		EventKind: "goal_updated",
+		Title:     "missed-during-drop",
+	})
+
+	// 3. Foreground wake detects zombie, fast-resumes with reconnect_token, and must
+	// re-attach the active session on the new controlConn + replay missed events.
+	onMain(func() {
+		a.onMobileConnectionWake("keepalive_foreground")
+	})
+
+	waitMobileKeepAliveCondition(t, 5*time.Second, func() bool {
+		_, _, resumed, _ := cli.Info()
+		if !resumed {
+			return false
+		}
+		var ok bool
+		onMain(func() {
+			sv := a.agent.ensureSessionView(sid)
+			ok = sv.attachOp > origAttachOp && !sv.attachInFlight && a.agent.attached[sid]
+		})
+		return ok
+	}, "fast resume re-attach on new controlConn")
+
+	waitMobileKeepAliveCondition(t, 5*time.Second, func() bool {
+		return hasSeenTitle("missed-during-drop")
+	}, "replayed event after fast resume")
+
+	// 4. Subsequent live events must continue streaming on the resumed controlConn.
+	srv.AgentService().EmitSchedulerEvent(sid, agentsvc.SchedulerEventMeta{
+		Module:    "goal",
+		EventKind: "goal_completed",
+		Title:     "live-after-resume",
+	})
+	waitMobileKeepAliveCondition(t, 5*time.Second, func() bool {
+		return hasSeenTitle("live-after-resume")
+	}, "live event after fast resume")
 }
 
 func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {

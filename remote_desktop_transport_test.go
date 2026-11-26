@@ -110,3 +110,107 @@ func TestMobileIngressRemoteDesktopHostResolution(t *testing.T) {
 		t.Fatal("expected desktop client to exclude its own local machine from sessionRemoteDesktopHost")
 	}
 }
+
+func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreservesTokens(t *testing.T) {
+	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
+	store := newBootstrapGatewayStore(t.TempDir()+"/gateways.json", nil)
+	if err := store.Put(BootstrapGateway{
+		ID:             "icloud:host-peer-mac",
+		HostID:         "host-peer-mac",
+		Label:          "Peer Mac",
+		Endpoints:      []string{"https://peer.tail123.ts.net:48800"},
+		TLSFingerprint: "sha256:peerfp",
+		Token:          "tok-icloud-peer",
+		RelayURL:       "https://relay.example.com/r/peer",
+		Source:         "icloud",
+	}); err != nil {
+		t.Fatalf("store.Put: %v", err)
+	}
+	a.gw.mu.Lock()
+	a.gw.bootstrapStore = store
+	// Simulate redacted hosts.list entry received by iOS from the ingress gateway.
+	a.gw.hosts = []kongd.HostRecord{
+		{
+			ID:        "peer-id-1",
+			HostID:    "host-peer-mac",
+			Label:     "Peer Mac",
+			Endpoints: []string{"https://peer.tail123.ts.net:48800"},
+			Token:     "", // redacted by remote hosts.list
+		},
+		{
+			ID:        "peer-id-2",
+			HostID:    "host-cloud-only",
+			Label:     "Cloud Mac",
+			Endpoints: []string{"https://cloud.tail123.ts.net:48800"},
+			Token:     "",
+		},
+	}
+	a.gw.mu.Unlock()
+
+	a.cloudMesh.mu.Lock()
+	a.cloudMesh.registry = []cloudRegistryHost{
+		{
+			HostID:         "host-cloud-only",
+			Label:          "Cloud Mac",
+			Endpoints:      []string{"https://cloud.tail123.ts.net:48800"},
+			TLSFingerprint: "sha256:cloudfp",
+			Token:          "tok-cloud-registry",
+			RelayURL:       "https://relay.example.com/r/cloud",
+		},
+	}
+	a.cloudMesh.mu.Unlock()
+
+	// Clear local index entries so peer blocks resolve to their own peer server IDs.
+	a.agent.index.Projects = nil
+	a.agent.index.Sessions = nil
+
+	// Point a peer session block at peer-id-1 (redacted in a.gw.hosts) -> must enrich from bootstrapStore.
+	peerBlk1 := &UIBlock{ID: "blk-peer-1", Kind: blockKindAgentChat, SessionID: qualifyServerEntityID("peer-id-1", "sess-1"), ServerID: "peer-id-1"}
+	rec, ok := a.sessionRemoteDesktopHost(peerBlk1)
+	if !ok || rec.ID != "peer-id-1" {
+		t.Fatalf("expected sessionRemoteDesktopHost to match peer-id-1, ok=%v rec=%+v", ok, rec)
+	}
+	if rec.Token != "tok-icloud-peer" || rec.RelayURL != "https://relay.example.com/r/peer" || rec.TLSFingerprint != "sha256:peerfp" {
+		t.Fatalf("expected bootstrapStore credentials merged into peer record, got %+v", rec)
+	}
+
+	// Peer-id-2 is not in bootstrapStore yet, but present in cloudMesh.registry -> must enrich from registry.
+	peerBlk2 := &UIBlock{ID: "blk-peer-2", Kind: blockKindAgentChat, SessionID: qualifyServerEntityID("peer-id-2", "sess-2"), ServerID: "peer-id-2"}
+	rec2, ok := a.sessionRemoteDesktopHost(peerBlk2)
+	if !ok || rec2.ID != "peer-id-2" {
+		t.Fatalf("expected sessionRemoteDesktopHost to match peer-id-2, ok=%v rec=%+v", ok, rec2)
+	}
+	if rec2.Token != "tok-cloud-registry" || rec2.RelayURL != "https://relay.example.com/r/cloud" {
+		t.Fatalf("expected cloudMesh.registry credentials merged into peer record, got %+v", rec2)
+	}
+	_ = blk
+
+	// Desktop hosts_changed broadcasts carry redacted tokens; applyHostsListOutput must preserve existing cached secrets.
+	desktopApp := newApp()
+	desktopApp.applyHostsListOutput(kongd.HostsListOutput{
+		Hosts: []kongd.HostRecord{{
+			ID:        "h-desk",
+			HostID:    "host-desk-peer",
+			Label:     "Desk Peer",
+			Endpoints: []string{"https://10.0.0.8:48800"},
+			Token:     "tok-desktop-secret",
+			RelayURL:  "https://relay.example.com/r/desk",
+		}},
+		Hash: "h1",
+	})
+	desktopApp.applyHostsListOutput(kongd.HostsListOutput{
+		Hosts: []kongd.HostRecord{{
+			ID:        "h-desk",
+			HostID:    "host-desk-peer",
+			Label:     "Desk Peer",
+			Endpoints: []string{"https://10.0.0.8:48800"},
+			Token:     "", // redacted by broadcastHostsChanged
+			RelayURL:  "",
+		}},
+		Hash: "h2",
+	})
+	snaps := desktopApp.remoteHostsSnapshot()
+	if len(snaps) != 1 || snaps[0].Token != "tok-desktop-secret" || snaps[0].RelayURL != "https://relay.example.com/r/desk" {
+		t.Fatalf("expected applyHostsListOutput to preserve cached secrets across redacted hosts_changed, got %+v", snaps)
+	}
+}

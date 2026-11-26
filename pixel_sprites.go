@@ -62,16 +62,8 @@ func renderPixelLoaderKind(c *ui.Context, kind pixelart.LoaderKind, size float32
 	return pixelart.RenderLoader(c, kind, size, dark, toPixelArtPalette(dark, p), disableMotion)
 }
 
-func renderPixelTurnGlint(c *ui.Context, size float32, prog float32, dark bool, p uiPalette) ui.Element {
-	return pixelart.RenderTurnGlint(c, size, prog, dark, toPixelArtPalette(dark, p))
-}
-
 func renderPixelPlanetBadge(c *ui.Context, size float32, dark bool, p uiPalette) ui.Element {
 	return pixelart.RenderPlanetBadge(c, size, toPixelArtPalette(dark, p))
-}
-
-func renderPixelStatusSprite(c *ui.Context, status string, size float32, dark bool, p uiPalette, disableMotion bool) ui.Element {
-	return pixelart.RenderStatusGlyph(c, status, size, ui.Color{}, dark, toPixelArtPalette(dark, p), disableMotion)
 }
 
 func renderPixelStatusGlyph(c *ui.Context, status string, size float32, overrideCol ui.Color, dark bool, p uiPalette, disableMotion bool) ui.Element {
@@ -100,8 +92,4 @@ func renderPixelPendingBeacon(c *ui.Context, size float32, dark bool, p uiPalett
 
 func drawTrayPixelBackgroundAndHeader(pt *ui.Painter, cardRect ui.Rect, trayBg ui.Color, hdrH, rightReserve float32, dark bool, p uiPalette) {
 	pixelart.DrawTrayBackgroundAndHeader(pt, cardRect, trayBg, hdrH, rightReserve, dark, toPixelArtPalette(dark, p))
-}
-
-func drawTrayPixelStarMotes(pt *ui.Painter, r ui.Rect, dark bool, p uiPalette) {
-	pixelart.DrawTrayStarMotes(pt, r, dark, toPixelArtPalette(dark, p))
 }

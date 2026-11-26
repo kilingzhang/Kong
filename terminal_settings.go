@@ -9,11 +9,6 @@ import (
 	"kong/locales"
 )
 
-type terminalFontPreset struct {
-	value string
-	label string
-}
-
 func (a *app) terminalSummaryText(tx locales.Messages) string {
 	target := a.effectiveSettingsTarget()
 	nc, _ := a.nodeConfigFor(target)

@@ -1218,66 +1218,6 @@ type clientRelaunchPlan struct {
 
 var clientRelaunchHook func(plan clientRelaunchPlan) error
 
-// relaunchClientForSettings restarts only the UI client. It preserves the
-// current slot and leaves the background server and its running sessions
-// untouched so a layout change does not interrupt active work.
-func (a *app) relaunchClientForSettings(reason string) error {
-	stateDir := a.agentStateDir()
-	snapPath := creation.UISnapshotPath(stateDir)
-	if err := a.saveCreationUISnapshot(snapPath); err != nil {
-		return fmt.Errorf("save ui snapshot: %w", err)
-	}
-	meta := currentCreationBundleMeta(a)
-	args := []string{"--restore-snapshot=" + snapPath}
-	env := withMetalHUDLaunchEnv(clientRelaunchEnv(stateDir), false)
-	plan := clientRelaunchPlan{
-		Reason:       reason,
-		SnapshotPath: snapPath,
-		HostBinary:   meta.HostBinary,
-		Args:         args,
-		Env:          env,
-	}
-	if clientRelaunchHook != nil {
-		return clientRelaunchHook(plan)
-	}
-	if meta.HostBinary == "" {
-		return a.msgErrorNoBundleHost()
-	}
-	if err := spawnCreationRespawn(os.Getpid(), meta.HostBinary, args, env); err != nil {
-		return err
-	}
-	a.allowQuit = true
-	if a.runtimeReady {
-		mygo.App.Quit()
-	}
-	return nil
-}
-
-// clientRelaunchEnv preserves the current slot and state directory while
-// rebuilding the launch-only Metal HUD variables from the current preferences.
-func clientRelaunchEnv(stateDir string) []string {
-	drop := map[string]bool{
-		"KONG_BOOT_FALLBACK_REASON": true,
-		"KONG_UPGRADED_FROM_SLOT":   true,
-		"KONG_SERVER_BIN":           true,
-		"MTL_HUD_ENABLED":           true,
-		"MTL_HUD_DISABLE_MENU_BAR":  true,
-		"MTL_HUD_ELEMENTS":          true,
-	}
-	var env []string
-	for _, entry := range os.Environ() {
-		k, _, ok := strings.Cut(entry, "=")
-		if !ok || drop[k] {
-			continue
-		}
-		env = append(env, entry)
-	}
-	if strings.TrimSpace(os.Getenv("KONG_STATE_DIR")) == "" && stateDir != "" {
-		env = append(env, "KONG_STATE_DIR="+stateDir)
-	}
-	return env
-}
-
 func (a *app) msgErrorNoBundleHost() error {
 	return fmt.Errorf("%s", a.msg().CreationErrorNoBundleHost())
 }

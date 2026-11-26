@@ -15,10 +15,6 @@ func renderAgentMorphLabel(c *ui.Context, key, label string, fontSize float32, c
 	return labelmotion.RenderMorphLabel(c, key, label, fontSize, color, style)
 }
 
-func agentShimmerHighlight(dark bool, base ui.Color) ui.Color {
-	return labelmotion.ShimmerHighlight(dark, base)
-}
-
 func agentShimmerStyle(dark bool, p uiPalette, base ui.Color, shimmer, disableMotion bool) agentLabelStyle {
 	if !shimmer {
 		return agentLabelStyle{DisableMotion: disableMotion}

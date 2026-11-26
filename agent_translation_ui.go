@@ -249,6 +249,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 					a.translation.mu.Unlock()
 					a.commitNodeTranslationConfig(target, func(nt *kongd.NodeTranslationServiceConfig) {
 						nt.BaseURL = next
+						nt.Enabled = true
 					})
 				}
 			})
@@ -284,6 +285,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 						a.translation.modelDraft = chosen
 						a.commitNodeTranslationConfig(target, func(nt *kongd.NodeTranslationServiceConfig) {
 							nt.Model = chosen
+							nt.Enabled = true
 						})
 						a.invalidateAllWindows()
 					})
@@ -1389,7 +1391,7 @@ func builtInTranslateSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ 
 		Icon:     &globeIcon,
 		Accent:   false,
 		Order:    20,
-		OnInvoke: func(c *ui.Context, _ *UIBlock, pv *agentPaneView, sel chatSelectionContext) {
+		OnInvoke: func(c *ui.Context, blk *UIBlock, pv *agentPaneView, sel chatSelectionContext) {
 			anchor := sel.Bounds
 			if pv != nil {
 				chatCol := c.Resolve(pv.chatColHandle)
@@ -1402,14 +1404,23 @@ func builtInTranslateSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ 
 				if chatCol.Valid() {
 					chatCol.ClearSelection()
 				}
-				a.startSelectionTranslation(pv, sel.Text, anchor)
+				targetNodeID := a.selectionTranslationTargetNode(blk, pv, sel.SessionID)
+				a.startSelectionTranslationForNode(targetNodeID, pv, sel.Text, anchor)
 				c.Invalidate()
 				return
 			}
 			if sel.Clear != nil {
 				sel.Clear()
 			}
-			a.startPanelSelectionTranslation(sel.BlockID, sel.Text, anchor)
+			targetBlk := blk
+			if targetBlk == nil {
+				targetBlk = sel.OwnerChat
+			}
+			if targetBlk == nil && sel.BlockID != "" {
+				targetBlk = a.ensureLayout().Blocks[sel.BlockID]
+			}
+			targetNodeID := a.selectionTranslationTargetNode(targetBlk, nil, sel.SessionID)
+			a.startPanelSelectionTranslationForNode(targetNodeID, sel.BlockID, sel.Text, anchor)
 			c.Invalidate()
 		},
 	}
@@ -1437,7 +1448,11 @@ func (a *app) renderSelectionTranslationPopup(
 			c.Invalidate()
 		},
 		func() {
-			a.startSelectionTranslation(pv, pop.sourceText, pop.anchor)
+			targetNodeID := pop.targetNodeID
+			if targetNodeID == "" {
+				targetNodeID = a.selectionTranslationTargetNode(blk, pv, "")
+			}
+			a.startSelectionTranslationForNode(targetNodeID, pv, pop.sourceText, pop.anchor)
 		},
 	)
 }

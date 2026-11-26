@@ -2404,10 +2404,6 @@ func rdAppSearchScore(normQuery string, fields ...string) int {
 	return best
 }
 
-func rdMatchesAppQuery(q string, fields ...string) bool {
-	return rdAppSearchScore(rdNormalizeSearch(q), fields...) > 0
-}
-
 func rdKeepWindowOrder(shown []uint32, fresh []kongd.RemoteHostWindow) []kongd.RemoteHostWindow {
 	if len(shown) == 0 || len(fresh) <= 1 {
 		return fresh
@@ -2491,10 +2487,6 @@ func rdIsSystemDaemonWindow(w kongd.RemoteHostWindow) bool {
 		return true
 	}
 	return false
-}
-
-func rdGroupRunningWindows(windows []kongd.RemoteHostWindow, apps []kongd.RemoteHostApp, query string) []rdRunningAppGroup {
-	return rdGroupRunningWindowsOrdered(windows, apps, query, nil, nil, false)
 }
 
 // rdGroupRunningWindowsOrdered groups running apps and windows preserving host
@@ -4191,7 +4183,7 @@ func (a *app) rdDesktopWindowRow(
 	onViewOnly func(),
 	onBringOrPutBack func(),
 ) {
-	ui.Row(c.Key(key+"-wrap")).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key(key + "-wrap")).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
 		btn := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).MinHeight(34).Padding(6, 8).Radius(8).
 			AlignItems(ui.Center).Label(title).Disabled(disabled).AccessSelected(selected)
 		if selected {

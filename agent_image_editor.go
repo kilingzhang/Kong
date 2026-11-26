@@ -66,10 +66,7 @@ func fullNormRect() imageEditorNormRect { return imageeditor.FullNormRect() }
 func cloneImageEditorAnnotations(src []imageEditorAnnotation) []imageEditorAnnotation {
 	return imageeditor.CloneAnnotations(src)
 }
-func imageEditorColorAt(idx int) ui.Color { return imageeditor.ColorAt(idx) }
-func imageEditorStrokeWidth(sizeIdx int, refDim float32) float32 {
-	return imageeditor.StrokeWidth(sizeIdx, refDim)
-}
+func imageEditorColorAt(idx int) ui.Color             { return imageeditor.ColorAt(idx) }
 func imageEditorMosaicRadiusNorm(sizeIdx int) float32 { return imageeditor.MosaicRadiusNorm(sizeIdx) }
 func imageEditorTextFontSize(sizeIdx int, refDim float32) float32 {
 	return imageeditor.TextFontSize(sizeIdx, refDim)
@@ -77,8 +74,7 @@ func imageEditorTextFontSize(sizeIdx int, refDim float32) float32 {
 func imageEditorStepRadius(sizeIdx int, refDim float32) float32 {
 	return imageeditor.StepRadius(sizeIdx, refDim)
 }
-func imageEditorTextInkForFill(bg ui.Color) ui.Color { return imageeditor.TextInkForFill(bg) }
-func rotateNormPointCW(pt [2]float32) [2]float32     { return imageeditor.RotateNormPointCW(pt) }
+func rotateNormPointCW(pt [2]float32) [2]float32 { return imageeditor.RotateNormPointCW(pt) }
 func rotateNormRectCW(r imageEditorNormRect) imageEditorNormRect {
 	return imageeditor.RotateNormRectCW(r)
 }
@@ -173,7 +169,6 @@ type agentImageEditor struct {
 	cancelSave func()
 }
 
-
 func imageEditorColorLabel(tx locales.Messages, idx int) string {
 	switch idx {
 	case 0:
@@ -195,7 +190,6 @@ func imageEditorColorLabel(tx locales.Messages, idx int) string {
 	}
 }
 
-
 func (st *agentImageEditor) nextStepNumber() int {
 	maxNum := 0
 	for _, ann := range st.annotations {
@@ -206,13 +200,12 @@ func (st *agentImageEditor) nextStepNumber() int {
 	return maxNum + 1
 }
 
-
 func (st *agentImageEditor) hasEdits() bool {
 	return st.rotation != 0 || !st.crop.IsFull() || len(st.annotations) > 0
 }
 
 func (st *agentImageEditor) snapshot() imageEditorSnapshot {
-	return imageEditorSnapshot{Rotation:    st.rotation,
+	return imageEditorSnapshot{Rotation: st.rotation,
 		Crop:        st.crop,
 		Annotations: cloneImageEditorAnnotations(st.annotations),
 	}
@@ -301,7 +294,6 @@ func (st *agentImageEditor) resetAll() bool {
 	}
 	return true
 }
-
 
 func (st *agentImageEditor) rotate90CW() {
 	if st.baseRGBA == nil {
@@ -398,7 +390,6 @@ func (st *agentImageEditor) cancelInlineText() {
 	st.textWantFocus = false
 }
 
-
 func (st *agentImageEditor) deleteSelectedText() bool {
 	idx := st.selectedTextIdx
 	if idx < 0 || idx >= len(st.annotations) || !isSelectableAnnotationKind(st.annotations[idx].Kind) {
@@ -409,8 +400,6 @@ func (st *agentImageEditor) deleteSelectedText() bool {
 	st.selectedTextIdx = -1
 	return true
 }
-
-
 
 func (a *app) readImageEditorSourceBytes(serverID string, m agentsvc.MediaInput) ([]byte, string, error) {
 	src := agentMediaItemSource(m)
@@ -1208,10 +1197,6 @@ func imageEditorToolbarButton(
 		applyTouchPressScale(c, btn, 0.92, c.Preferences().ReduceMotion)
 	}
 	return btn
-}
-
-func (a *app) agentImageEditorOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
-	a.agentImageEditorOverlayForWindow(c, t, p, false)
 }
 
 func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiPalette, inSettingsWindow bool) {

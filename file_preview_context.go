@@ -49,10 +49,6 @@ func isAgentInstructionFile(path string) bool {
 	return false
 }
 
-func parseAgentContextPreview(path, text string) *agentContextPreview {
-	return parseAgentContextPreviewFS(noopPreviewFS{}, path, text)
-}
-
 func parseAgentContextPreviewFS(pfs previewFS, path, text string) *agentContextPreview {
 	if !isAgentInstructionFile(path) {
 		return nil

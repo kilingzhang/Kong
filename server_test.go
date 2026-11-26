@@ -98,19 +98,6 @@ func TestAppPingSyncsWithInProcessServer(t *testing.T) {
 	a.server.client = c1
 	a.server.connected = true
 	a.server.status = boot1.ServerStatus
-	a.applyServerState(boot1.State)
-
-	a.syncServerPing()
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		var snap kongd.StateSnapshot
-		if _, err := c1.Call(ctx, "state.get", nil, &snap); err == nil {
-			if v, _ := snap.Data["ping_count"].(float64); int(v) == 1 {
-				break
-			}
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 
 	a.disconnectServerClient()
 
@@ -123,9 +110,8 @@ func TestAppPingSyncsWithInProcessServer(t *testing.T) {
 		t.Fatalf("connect 2: %v", err)
 	}
 	defer c2.Close(ctx)
-	gotPing, _ := boot2.State.Data["ping_count"].(float64)
-	if int(gotPing) != 1 {
-		t.Fatalf("expected pingCount=1 after client reconnect, got %+v", boot2.State.Data)
+	if boot2.ServerStatus.InstanceID != boot1.ServerStatus.InstanceID {
+		t.Fatalf("expected daemon instance_id %q after client reconnect, got %q", boot1.ServerStatus.InstanceID, boot2.ServerStatus.InstanceID)
 	}
 
 	cancel()

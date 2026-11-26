@@ -26,21 +26,21 @@ const (
 )
 
 type mobileOutboxEntry struct {
-	ID          string                  `json:"id"`
-	SessionID   string                  `json:"sessionId"`
-	ServerID    string                  `json:"serverId"`
-	BlockID     string                  `json:"blockId,omitempty"`
-	Prompt      string                  `json:"prompt"`
-	Engine      string                  `json:"engine,omitempty"`
-	Model       string                  `json:"model,omitempty"`
-	Effort      string                  `json:"effort,omitempty"`
-	SandboxMode string                  `json:"sandboxMode,omitempty"`
-	ServiceTier string                  `json:"serviceTier,omitempty"`
-	Attachments []string                `json:"attachments,omitempty"`
-	Media       []agentsvc.MediaInput   `json:"media,omitempty"`
-	Skills      []agentsvc.SkillInput   `json:"skills,omitempty"`
-	Mentions    []agentsvc.MentionInput `json:"mentions,omitempty"`
-	CreatedAtMs int64                   `json:"createdAtMs"`
+	ID              string                  `json:"id"`
+	SessionID       string                  `json:"sessionId"`
+	ServerID        string                  `json:"serverId"`
+	BlockID         string                  `json:"blockId,omitempty"`
+	Prompt          string                  `json:"prompt"`
+	Engine          string                  `json:"engine,omitempty"`
+	Model           string                  `json:"model,omitempty"`
+	Effort          string                  `json:"effort,omitempty"`
+	SandboxMode     string                  `json:"sandboxMode,omitempty"`
+	ServiceTier     string                  `json:"serviceTier,omitempty"`
+	Attachments     []string                `json:"attachments,omitempty"`
+	Media           []agentsvc.MediaInput   `json:"media,omitempty"`
+	Skills          []agentsvc.SkillInput   `json:"skills,omitempty"`
+	Mentions        []agentsvc.MentionInput `json:"mentions,omitempty"`
+	CreatedAtMs     int64                   `json:"createdAtMs"`
 	State           string                  `json:"state"`
 	LastError       string                  `json:"lastError,omitempty"`
 	Attempts        int                     `json:"attempts,omitempty"`
@@ -168,16 +168,6 @@ func isMobileOutboxRetryableNetErr(err error) bool {
 		}
 	}
 	return false
-}
-
-func (a *app) enqueueMobileOutbox(
-	sessionID, blockID, prompt, model, effort, sandboxMode, serviceTier string,
-	atts []string,
-	media []agentsvc.MediaInput,
-	skills []agentsvc.SkillInput,
-	mentions []agentsvc.MentionInput,
-) mobileOutboxEntry {
-	return a.enqueueMobileOutboxWithEngine(sessionID, blockID, prompt, "", model, effort, sandboxMode, serviceTier, atts, media, skills, mentions)
 }
 
 func (a *app) enqueueMobileOutboxWithEngine(
@@ -477,7 +467,7 @@ func (a *app) renderMobileOutboxItems(
 	disableMotion := a.agentMotionDisabled(c)
 	for _, entry := range entries {
 		item := entry
-		ui.Column(c.Key("outbox-item-"+item.ID)).FillWidth().AlignItems(ui.End).Gap(5).Children(func() {
+		ui.Column(c.Key("outbox-item-" + item.ID)).FillWidth().AlignItems(ui.End).Gap(5).Children(func() {
 			bubbleBg := p.AccentContainer.Alpha(0.72)
 			if t.Dark {
 				bubbleBg = p.SurfaceRaised.Mix(p.Accent, 0.14)
@@ -485,7 +475,7 @@ func (a *app) renderMobileOutboxItems(
 			ui.Column(c.Key("outbox-bubble-"+item.ID)).MaxWidthPercent(86).Padding(10, 13).Radius(16).Gap(6).
 				Background(bubbleBg).Border(0.75, p.Border.Alpha(0.6)).Opacity(0.88).Children(func() {
 				if len(item.Media) > 0 || len(item.Attachments) > 0 {
-					ui.Row(c.Key("outbox-atts-"+item.ID)).Wrap().Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Row(c.Key("outbox-atts-" + item.ID)).Wrap().Gap(4).AlignItems(ui.Center).Children(func() {
 						chipBg := p.SurfaceSubtle.Alpha(0.85)
 						if t.Dark {
 							chipBg = p.SurfaceRaised.Alpha(0.72)
@@ -536,7 +526,7 @@ func (a *app) renderMobileOutboxItems(
 				}
 			})
 
-			ui.Row(c.Key("outbox-meta-"+item.ID)).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c.Key("outbox-meta-" + item.ID)).AlignItems(ui.Center).Gap(8).Children(func() {
 				switch item.State {
 				case mobileOutboxStateSending:
 					renderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)

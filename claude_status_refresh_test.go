@@ -22,21 +22,21 @@ func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
 	defer close(result)
 
 	gw := newFakeGateway("")
-	gw.Handle("claude.status", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+	gw.Handle("provider.status", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
 		return nil, errors.New("cache miss")
 	})
-	gw.Handle("claude.refresh", func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+	gw.Handle("provider.refresh", func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
 		calls.Add(1)
 		select {
 		case entered <- struct{}{}:
 		case <-ctx.Done():
-			return agentsvc.ClaudeStatus{}, ctx.Err()
+			return agentsvc.ProviderStatusSnapshot{}, ctx.Err()
 		}
 		select {
 		case err := <-result:
-			return agentsvc.ClaudeStatus{Installed: err == nil}, err
+			return agentsvc.BuildClaudeProviderStatusSnapshot("", agentsvc.ClaudeStatus{Installed: err == nil}), err
 		case <-ctx.Done():
-			return agentsvc.ClaudeStatus{}, ctx.Err()
+			return agentsvc.ProviderStatusSnapshot{}, ctx.Err()
 		}
 	})
 	a.setTestGateway(gw)

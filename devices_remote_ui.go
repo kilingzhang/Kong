@@ -434,15 +434,6 @@ func (a *app) removeRemoteHostAsync(rec kongd.HostRecord) {
 				a.invalidateAllWindows()
 				return
 			}
-			// Keep the same-account HPKE credential request/grant in iCloud KVS when
-			// removing a host from this device's local list: un-imported hosts are never
-			// fetched with credentials, actual access revocation happens on the host's
-			// Paired Clients list or on iCloud sign-out, and preserving the grant lets
-			// delete-and-reimport reconnect immediately without a 15-minute KVS round-trip.
-			// Record an auto-enroll opt-out so background iCloud sync does not silently
-			// re-add the device, while keeping it visible in Nearby & Same-Account Devices.
-			if strings.TrimSpace(rec.HostID) != "" {
-			}
 			a.applyHostsListOutput(kongd.HostsListOutput{
 				Hosts: out.Hosts,
 				Hash:  out.Hash,
@@ -1093,8 +1084,6 @@ func (a *app) submitCloudImport() {
 				st.cloudImportErr = err.Error()
 				a.invalidateAllWindows()
 				return
-			}
-			if rec.RegistryManaged {
 			}
 			st.cloudImportOpen = false
 			if !editing {

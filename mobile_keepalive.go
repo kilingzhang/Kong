@@ -477,9 +477,7 @@ func (a *app) verifyAndRecoverRemoteHosts(reason string) {
 		if reconnErr == nil {
 			a.runHubUIUpdate(func() {
 				if a.server.gen == gen && !a.allowQuit {
-					a.applyBootstrapV2(boot)
-					a.syncMobileKeepAlive()
-					a.invalidateAllWindows()
+					a.applyFastResumedGateway(cli, boot)
 				}
 			})
 			return

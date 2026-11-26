@@ -118,22 +118,6 @@ type resourceProtectionSettingsState struct {
 	dispatchMain func(func())
 }
 
-func (a *app) renderResourceProtectionSettingsEntry(c *ui.Context, p uiPalette, card ui.Color) {
-	tx := a.tx(c)
-	title := tx.ResourceProtectionSettingsTitle()
-	settingsCard(c, card, func() {
-		settingsDisclosureCustomRow(c, "resource-protection-settings", p, title, func() {
-			a.settings.navigateSubpage(resourceProtectionSettingsPage)
-		}, func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(13).TextColor(p.Text)
-				ui.Text(c, tx.ResourceProtectionSettingsSummary()).FontSize(11.5).TextColor(p.Muted)
-			})
-		})
-	})
-	settingsCardGap(c)
-}
-
 func (a *app) renderResourceProtectionSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	host := a.effectiveSettingsTarget()

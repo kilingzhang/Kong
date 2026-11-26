@@ -452,73 +452,6 @@ func (a *app) agentUpsertProfile(serverID string, profile agentsvc.ExecutionProf
 	})
 }
 
-func (a *app) agentDeleteProfile(serverID, profileID string, onDone func(error)) {
-	sid := strings.TrimSpace(serverID)
-	if sid == "" {
-		sid = localServerID
-	}
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		var out struct {
-			Index agentsvc.IndexSnapshot `json:"index"`
-		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.profile.delete", map[string]any{"id": profileID}, &out)
-		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
-				return
-			}
-			if err == nil {
-				if sid == localServerID {
-					a.agent.profiles = out.Index.Profiles
-				} else if r := a.remoteDeviceSettings(sid); r != nil {
-					r.profiles = out.Index.Profiles
-					r.profilesLoaded = true
-				}
-				a.recordServerAgentIndex(sid, out.Index)
-				a.invalidateAllWindows()
-			}
-			if onDone != nil {
-				onDone(err)
-			}
-		})
-	})
-}
-
-func (a *app) agentGoalSet(sessionID, objective string, maxTurns int, maxTokens int64, minutes int, startTurn bool, onDone func(AgentGoalActionResult, error)) {
-	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		var out AgentGoalActionResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.goal.set", map[string]any{
-			"session_id": sessionID,
-			"objective":  objective,
-			"max_turns":  maxTurns,
-			"max_tokens": maxTokens,
-			"minutes":    minutes,
-			"start_turn": startTurn,
-		}, &out)
-		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
-				return
-			}
-			if err == nil {
-				sv := a.agent.ensureSessionView(sessionID)
-				sv.goal = out.Goal.Clone()
-				a.invalidateAllWindows()
-			}
-			if onDone != nil {
-				onDone(out, err)
-			}
-		})
-	})
-}
-
 func (a *app) agentGoalPause(sessionID, reason string, onDone func(AgentGoalActionResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
@@ -594,31 +527,6 @@ func (a *app) agentGoalClear(sessionID string, onDone func(AgentGoalActionResult
 			if err == nil {
 				sv := a.agent.ensureSessionView(sessionID)
 				sv.goal = nil
-				a.invalidateAllWindows()
-			}
-			if onDone != nil {
-				onDone(out, err)
-			}
-		})
-	})
-}
-
-func (a *app) agentGoalStatus(sessionID string, onDone func(AgentGoalActionResult, error)) {
-	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		var out AgentGoalActionResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.goal.status", map[string]any{"session_id": sessionID}, &out)
-		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
-				return
-			}
-			if err == nil {
-				sv := a.agent.ensureSessionView(sessionID)
-				sv.goal = out.Goal.Clone()
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {
@@ -705,26 +613,6 @@ func (a *app) agentOrchestratorForceReview(sessionID string, onDone func(AgentOr
 				sv.orchestratorSoftGateNotice = out.SoftGateNotice
 				sv.contentSeq++
 				a.invalidateAllWindows()
-			}
-			if onDone != nil {
-				onDone(out, err)
-			}
-		})
-	})
-}
-
-func (a *app) agentOrchestratorStatus(sessionID string, onDone func(AgentOrchestratorStatusResult, error)) {
-	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		var out AgentOrchestratorStatusResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.orchestrator.status", map[string]any{"session_id": sessionID}, &out)
-		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
-				return
 			}
 			if onDone != nil {
 				onDone(out, err)
@@ -910,29 +798,6 @@ func (a *app) agentSwarmMemberModel(sessionID, name, profileID, model, effort st
 			}
 			if err == nil {
 				a.invalidateAllWindows()
-			}
-			if onDone != nil {
-				onDone(out, err)
-			}
-		})
-	})
-}
-
-func (a *app) agentSwarmStatus(sessionID, swarmID string, onDone func(AgentSwarmStatusResult, error)) {
-	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		var out AgentSwarmStatusResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.status", map[string]any{
-			"session_id": sessionID,
-			"swarm_id":   swarmID,
-		}, &out)
-		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
-				return
 			}
 			if onDone != nil {
 				onDone(out, err)

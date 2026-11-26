@@ -166,7 +166,6 @@ type app struct {
 	fullScreen                bool
 	windowMinimized           bool
 	windowChrome              windowchrome.Service
-	pingCount                 int
 	sidebarWidth              float32
 	sidebarHandle             ui.Handle
 	sidebarDragBase           float32

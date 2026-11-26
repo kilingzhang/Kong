@@ -123,7 +123,7 @@ func (a *app) refreshCodexBinaryStatusAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var st agentsvc.CodexBinaryState
-		_, err := a.callServerNode(ctx, localServerID, "codex.binary.status", nil, &st)
+		_, err := a.callServerNode(ctx, localServerID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineCodex}, &st)
 		a.runOnCodexBinaryMain(func() {
 			if a.server.gen != gen {
 				return
@@ -164,7 +164,7 @@ func (a *app) runCodexBinaryRPC(method string, payload any, timeout time.Duratio
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := a.callServerNode(refCtx, localServerID, "codex.binary.status", nil, &refreshed); rErr == nil && refreshed.Driver != "" {
+			if _, rErr := a.callServerNode(refCtx, localServerID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineCodex}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 			refCancel()
@@ -212,15 +212,15 @@ func (a *app) configureCodexBinaryConfig(cfg agentsvc.CodexBinaryConfig) {
 	a.preferencesChanged()
 	a.syncLocalIntegrationsNodeConfig()
 
-	a.runCodexBinaryRPC("codex.binary.configure", cfg, 10*time.Second)
+	a.runCodexBinaryRPC("provider.binary.configure", map[string]any{"driver": agentsvc.EngineCodex, "config": cfg}, 10*time.Second)
 }
 
 func (a *app) installCodexBinaryAsync(reinstall bool) {
-	a.runCodexBinaryRPC("codex.binary.install", agentsvc.CodexInstallOptions{Reinstall: reinstall}, 10*time.Second)
+	a.runCodexBinaryRPC("provider.binary.install", map[string]any{"driver": agentsvc.EngineCodex, "reinstall": reinstall}, 10*time.Second)
 }
 
 func (a *app) cancelCodexBinaryInstallAsync() {
-	a.runCodexBinaryRPC("codex.binary.cancel", map[string]any{"operation_id": a.agent.binary.OperationID}, 10*time.Second)
+	a.runCodexBinaryRPC("provider.binary.cancel", map[string]any{"driver": agentsvc.EngineCodex, "operation_id": a.agent.binary.OperationID}, 10*time.Second)
 }
 
 func (a *app) confirmCodexBinaryUninstall() {
@@ -298,7 +298,7 @@ func (a *app) refreshAntigravityBinaryStatusAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var st agentsvc.CodexBinaryState
-		_, err := a.callServerNode(ctx, localServerID, "antigravity.binary.status", nil, &st)
+		_, err := a.callServerNode(ctx, localServerID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineAntigravity}, &st)
 		a.runOnCodexBinaryMain(func() {
 			if a.server.gen != gen {
 				return
@@ -328,7 +328,7 @@ func (a *app) runAntigravityBinaryRPC(method string, payload any, timeout time.D
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := a.callServerNode(refCtx, localServerID, "antigravity.binary.status", nil, &refreshed); rErr == nil && refreshed.Driver != "" {
+			if _, rErr := a.callServerNode(refCtx, localServerID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineAntigravity}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 			refCancel()
@@ -397,7 +397,7 @@ func (a *app) configureAntigravityBinaryConfig(cfg agentsvc.CodexBinaryConfig) {
 	a.preferencesChanged()
 	a.syncLocalIntegrationsNodeConfig()
 
-	a.runAntigravityBinaryRPC("antigravity.binary.configure", cfg, 10*time.Second)
+	a.runAntigravityBinaryRPC("provider.binary.configure", map[string]any{"driver": agentsvc.EngineAntigravity, "config": cfg}, 10*time.Second)
 }
 
 func cliRuntimeUpdatePolicyOptions(tx locales.Messages) []selectOption {
@@ -422,13 +422,16 @@ func (a *app) cliRuntimeUpdatePreferencesChanged() {
 	if agentCh == "" {
 		agentCh = agentsvc.BinaryChannelStable
 	}
-	a.runCodexBinaryRPC("codex.binary.configure", agentsvc.CodexBinaryConfig{
-		Mode:               agentMode,
-		CustomBinaryPath:   ip.CodexBinaryPath,
-		Channel:            agentCh,
-		AutoUpdateEngines:  ip.AutoUpdateEngines,
-		UpdatePolicy:       ip.RuntimeUpdatePolicy,
-		CheckIntervalHours: ip.RuntimeCheckIntervalHours,
+	a.runCodexBinaryRPC("provider.binary.configure", map[string]any{
+		"driver": agentsvc.EngineCodex,
+		"config": agentsvc.CodexBinaryConfig{
+			Mode:               agentMode,
+			CustomBinaryPath:   ip.CodexBinaryPath,
+			Channel:            agentCh,
+			AutoUpdateEngines:  ip.AutoUpdateEngines,
+			UpdatePolicy:       ip.RuntimeUpdatePolicy,
+			CheckIntervalHours: ip.RuntimeCheckIntervalHours,
+		},
 	}, 10*time.Second)
 
 	agyMode := ip.AntigravityMode
@@ -439,13 +442,16 @@ func (a *app) cliRuntimeUpdatePreferencesChanged() {
 	if agyCh == "" {
 		agyCh = agentsvc.BinaryChannelStable
 	}
-	a.runAntigravityBinaryRPC("antigravity.binary.configure", agentsvc.CodexBinaryConfig{
-		Mode:               agyMode,
-		CustomBinaryPath:   ip.AntigravityBinaryPath,
-		Channel:            agyCh,
-		AutoUpdateEngines:  ip.AutoUpdateEngines,
-		UpdatePolicy:       ip.RuntimeUpdatePolicy,
-		CheckIntervalHours: ip.RuntimeCheckIntervalHours,
+	a.runAntigravityBinaryRPC("provider.binary.configure", map[string]any{
+		"driver": agentsvc.EngineAntigravity,
+		"config": agentsvc.CodexBinaryConfig{
+			Mode:               agyMode,
+			CustomBinaryPath:   ip.AntigravityBinaryPath,
+			Channel:            agyCh,
+			AutoUpdateEngines:  ip.AutoUpdateEngines,
+			UpdatePolicy:       ip.RuntimeUpdatePolicy,
+			CheckIntervalHours: ip.RuntimeCheckIntervalHours,
+		},
 	}, 10*time.Second)
 
 	a.configureExternalCLISharedPolicy(ip.RuntimeUpdatePolicy, ip.RuntimeCheckIntervalHours)
@@ -493,12 +499,18 @@ func (a *app) autoCheckCLIRuntimesForServerAsync(sid string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		var cSt agentsvc.CodexBinaryState
-		_, cErr := a.callServerNode(ctx, sid, "codex.binary.auto_check", nil, &cSt)
-		var gSt agentsvc.CodexBinaryState
-		_, gErr := a.callServerNode(ctx, sid, "antigravity.binary.auto_check", nil, &gSt)
-		var extMap map[string]agentsvc.CodexBinaryState
-		_, extErr := a.callServerNode(ctx, sid, "cli.runtime.auto_check", nil, &extMap)
+		var allMap map[string]agentsvc.CodexBinaryState
+		_, allErr := a.callServerNode(ctx, sid, "provider.binary.auto_check", map[string]any{"driver": "*"}, &allMap)
+		cSt, hasC := allMap[agentsvc.EngineCodex]
+		gSt, hasG := allMap[agentsvc.EngineAntigravity]
+		cErr, gErr, extErr := allErr, allErr, allErr
+		if !hasC && cErr == nil {
+			cErr = errors.New("missing codex auto_check")
+		}
+		if !hasG && gErr == nil {
+			gErr = errors.New("missing antigravity auto_check")
+		}
+		extMap := allMap
 		a.runOnCodexBinaryMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
@@ -569,6 +581,9 @@ func (a *app) ensureExtCLIMaps() {
 	}
 	if a.agent.extBinariesServerLoading == nil {
 		a.agent.extBinariesServerLoading = make(map[string]bool)
+	}
+	if a.agent.extBinariesServerFailedAt == nil {
+		a.agent.extBinariesServerFailedAt = make(map[string]time.Time)
 	}
 	if a.agent.extModels == nil {
 		a.agent.extModels = make(map[string][]agentsvc.ModelOption)
@@ -682,6 +697,8 @@ func (a *app) setCLIRuntimeReqBusy(driver string, busy bool) {
 	}
 }
 
+const extBinariesRetryCooldown = 5 * time.Second
+
 func (a *app) externalCLIBinaryStateForServer(serverID, driver string) (agentsvc.CodexBinaryState, bool) {
 	a.ensureExtCLIMaps()
 	sid := normalizeServerID(serverID)
@@ -694,7 +711,11 @@ func (a *app) externalCLIBinaryStateForServer(serverID, driver string) (agentsvc
 			return st, true
 		}
 	}
-	if !a.agent.extBinariesServerLoaded[sid] && !a.agent.extBinariesServerLoading[sid] {
+	failedRecently := false
+	if failedAt, ok := a.agent.extBinariesServerFailedAt[sid]; ok && time.Since(failedAt) < extBinariesRetryCooldown {
+		failedRecently = true
+	}
+	if !a.agent.extBinariesServerLoaded[sid] && !a.agent.extBinariesServerLoading[sid] && !failedRecently {
 		a.refreshExternalCLIBinariesForServerAsync(sid)
 	}
 	return agentsvc.CodexBinaryState{Driver: drv, Phase: agentsvc.BinaryPhaseIdle}, a.agent.extBinariesServerLoaded[sid]
@@ -715,21 +736,23 @@ func (a *app) refreshExternalCLIBinariesForServerAsync(serverID string) {
 	}
 	gen := a.serverGenFor(sid)
 	a.agent.extBinariesServerLoading[sid] = true
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var m map[string]agentsvc.CodexBinaryState
-		_, err := a.callServerNode(ctx, sid, "cli.runtime.list", nil, &m)
+		_, err := a.callServerNode(ctx, sid, "provider.binary.list", nil, &m)
 		a.runOnCodexBinaryMain(func() {
+			a.ensureExtCLIMaps()
+			a.agent.extBinariesServerLoading[sid] = false
 			if a.serverGenFor(sid) != gen {
 				return
 			}
-			a.ensureExtCLIMaps()
-			a.agent.extBinariesServerLoading[sid] = false
-			a.agent.extBinariesServerLoaded[sid] = true
 			if err != nil {
+				a.agent.extBinariesServerFailedAt[sid] = time.Now()
 				return
 			}
+			delete(a.agent.extBinariesServerFailedAt, sid)
+			a.agent.extBinariesServerLoaded[sid] = true
 			prev := a.agent.extBinariesByServer[sid]
 			changed := len(prev) != len(m)
 			if !changed {
@@ -748,7 +771,7 @@ func (a *app) refreshExternalCLIBinariesForServerAsync(serverID string) {
 				a.invalidateAllWindows()
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) externalEngineModelsKey(serverID, engine string) string {
@@ -824,7 +847,7 @@ func (a *app) refreshExternalEngineModelsAsync(serverID, engine string, refresh 
 			Driver string                 `json:"driver"`
 			Models []agentsvc.ModelOption `json:"models"`
 		}
-		_, err := a.callServerNode(ctx, sid, "cli.runtime.models", map[string]any{
+		_, err := a.callServerNode(ctx, sid, "provider.models.list", map[string]any{
 			"driver":  eng,
 			"refresh": refresh,
 		}, &resp)
@@ -866,7 +889,7 @@ func (a *app) refreshExternalCLIBinariesAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var m map[string]agentsvc.CodexBinaryState
-		_, err := a.callServerNode(ctx, localServerID, "cli.runtime.list", nil, &m)
+		_, err := a.callServerNode(ctx, localServerID, "provider.binary.list", nil, &m)
 		a.runOnCodexBinaryMain(func() {
 			if a.server.gen != gen {
 				return
@@ -894,7 +917,7 @@ func (a *app) configureExternalCLISharedPolicy(policy string, intervalHours floa
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var m map[string]agentsvc.CodexBinaryState
-		_, err := a.callServerNode(ctx, localServerID, "cli.runtime.configure", payload, &m)
+		_, err := a.callServerNode(ctx, localServerID, "provider.binary.configure", payload, &m)
 		a.runOnCodexBinaryMain(func() {
 			if a.server.gen != gen {
 				return
@@ -924,23 +947,8 @@ func (a *app) runExternalCLIBinaryRPC(driver, method string, payload any, timeou
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			switch driver {
-			case agentsvc.EngineCodex:
-				if _, rErr := a.callServerNode(refCtx, localServerID, "codex.binary.status", nil, &refreshed); rErr == nil && refreshed.Driver != "" {
-					refreshedOK = true
-				}
-			case agentsvc.EngineAntigravity:
-				if _, rErr := a.callServerNode(refCtx, localServerID, "antigravity.binary.status", nil, &refreshed); rErr == nil && refreshed.Driver != "" {
-					refreshedOK = true
-				}
-			default:
-				var m map[string]agentsvc.CodexBinaryState
-				if _, rErr := a.callServerNode(refCtx, localServerID, "cli.runtime.list", nil, &m); rErr == nil {
-					if cur, ok := m[driver]; ok && cur.Driver != "" {
-						refreshed = cur
-						refreshedOK = true
-					}
-				}
+			if _, rErr := a.callServerNode(refCtx, localServerID, "provider.binary.status", map[string]any{"driver": driver}, &refreshed); rErr == nil && refreshed.Driver != "" {
+				refreshedOK = true
 			}
 			refCancel()
 		}
@@ -971,7 +979,7 @@ func (a *app) runExternalCLIBinaryRPC(driver, method string, payload any, timeou
 }
 
 func (a *app) installExternalCLIBinaryAsync(driver string) {
-	a.runExternalCLIBinaryRPC(driver, "cli.runtime.install", map[string]any{"driver": driver}, 15*time.Second)
+	a.runExternalCLIBinaryRPC(driver, "provider.binary.install", map[string]any{"driver": driver}, 15*time.Second)
 }
 
 func (a *app) confirmExternalCLIUninstall(driver string) {
@@ -1210,11 +1218,11 @@ func (a *app) addKongCLIToPathAsync() {
 }
 
 func (a *app) installAntigravityBinaryAsync(reinstall bool) {
-	a.runAntigravityBinaryRPC("antigravity.binary.install", agentsvc.CodexInstallOptions{Reinstall: reinstall}, 10*time.Second)
+	a.runAntigravityBinaryRPC("provider.binary.install", map[string]any{"driver": agentsvc.EngineAntigravity, "reinstall": reinstall}, 10*time.Second)
 }
 
 func (a *app) cancelAntigravityBinaryInstallAsync() {
-	a.runAntigravityBinaryRPC("antigravity.binary.cancel", map[string]any{"operation_id": a.agent.agyBinary.OperationID}, 10*time.Second)
+	a.runAntigravityBinaryRPC("provider.binary.cancel", map[string]any{"driver": agentsvc.EngineAntigravity, "operation_id": a.agent.agyBinary.OperationID}, 10*time.Second)
 }
 
 func (a *app) confirmAntigravityBinaryUninstall() {
@@ -1409,14 +1417,14 @@ func (a *app) externalCLIRowSpec(tx locales.Messages, driver string) cliRuntimeR
 		statusSummary:      extCliStatusSummary(tx, title, st),
 		errorText:          extCliErrorMessage(tx, title, st),
 		onInstall: func() {
-			a.runTargetBinaryRPC(drv, "cli.runtime.install", map[string]any{"driver": drv}, 15*time.Second)
+			a.runTargetBinaryRPC(drv, "provider.binary.install", map[string]any{"driver": drv}, 15*time.Second)
 		},
-		onUpdate: func() { a.runTargetBinaryRPC(drv, "cli.runtime.update", map[string]any{"driver": drv}, 15*time.Second) },
+		onUpdate: func() { a.runTargetBinaryRPC(drv, "provider.binary.update", map[string]any{"driver": drv}, 15*time.Second) },
 		onCheck: func() {
-			a.runTargetBinaryRPC(drv, "cli.runtime.check_updates", map[string]any{"driver": drv}, 25*time.Second)
+			a.runTargetBinaryRPC(drv, "provider.binary.check_updates", map[string]any{"driver": drv}, 25*time.Second)
 		},
 		onCancel: func() {
-			a.runTargetBinaryRPC(drv, "cli.runtime.cancel", map[string]any{"driver": drv, "operation_id": opID}, 10*time.Second)
+			a.runTargetBinaryRPC(drv, "provider.binary.cancel", map[string]any{"driver": drv, "operation_id": opID}, 10*time.Second)
 		},
 		onConfirmUninstall: func() { a.confirmExternalCLIUninstall(drv) },
 	}
@@ -1461,12 +1469,16 @@ func (a *app) codexCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 		statusSummary: codexBinStatusSummary(tx, agentSt),
 		errorText:     codexBinErrorMessage(tx, agentSt),
 		onInstall: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineCodex, "codex.binary.install", agentsvc.CodexInstallOptions{}, 15*time.Second)
+			a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.install", map[string]any{"driver": agentsvc.EngineCodex}, 15*time.Second)
 		},
-		onUpdate: func() { a.runTargetBinaryRPC(agentsvc.EngineCodex, "codex.binary.update", nil, 15*time.Second) },
-		onCheck:  func() { a.runTargetBinaryRPC(agentsvc.EngineCodex, "codex.binary.check_updates", nil, 25*time.Second) },
+		onUpdate: func() {
+			a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.update", map[string]any{"driver": agentsvc.EngineCodex}, 15*time.Second)
+		},
+		onCheck: func() {
+			a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.check_updates", map[string]any{"driver": agentsvc.EngineCodex}, 25*time.Second)
+		},
 		onCancel: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineCodex, "codex.binary.cancel", map[string]any{"operation_id": agentSt.OperationID}, 10*time.Second)
+			a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.cancel", map[string]any{"driver": agentsvc.EngineCodex, "operation_id": agentSt.OperationID}, 10*time.Second)
 		},
 		onConfirmUninstall: a.confirmCodexBinaryUninstall,
 	}
@@ -1503,16 +1515,16 @@ func (a *app) agyCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 		statusSummary:      agyBinStatusSummary(tx, agySt),
 		errorText:          agyBinErrorMessage(tx, agySt),
 		onInstall: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "antigravity.binary.install", agentsvc.CodexInstallOptions{}, 15*time.Second)
+			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "provider.binary.install", map[string]any{"driver": agentsvc.EngineAntigravity}, 15*time.Second)
 		},
 		onUpdate: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "antigravity.binary.update", nil, 15*time.Second)
+			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "provider.binary.update", map[string]any{"driver": agentsvc.EngineAntigravity}, 15*time.Second)
 		},
 		onCheck: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "antigravity.binary.check_updates", nil, 25*time.Second)
+			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "provider.binary.check_updates", map[string]any{"driver": agentsvc.EngineAntigravity}, 25*time.Second)
 		},
 		onCancel: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "antigravity.binary.cancel", map[string]any{"operation_id": agySt.OperationID}, 10*time.Second)
+			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "provider.binary.cancel", map[string]any{"driver": agentsvc.EngineAntigravity, "operation_id": agySt.OperationID}, 10*time.Second)
 		},
 		onConfirmUninstall: a.confirmAntigravityBinaryUninstall,
 	}
@@ -1895,7 +1907,7 @@ func (a *app) codexBinaryConfirmation(c *ui.Context, p uiPalette) {
 	tx := a.tx(c)
 	a.renderRuntimeUninstallDialog(c, p, "codex-bin", &a.agent.binaryConfirmOpen, &a.agent.binaryConfirmCancel,
 		tx.CodexBinUninstallConfirmTitle(), tx.CodexBinUninstallConfirmDetail(), "", tx.CodexBinUninstallConfirmBtn(), "", func() {
-			a.runTargetBinaryRPC(agentsvc.EngineCodex, "codex.binary.uninstall", nil, 2*time.Minute)
+			a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.uninstall", map[string]any{"driver": agentsvc.EngineCodex}, 2*time.Minute)
 		})
 }
 
@@ -1903,7 +1915,7 @@ func (a *app) antigravityBinaryConfirmation(c *ui.Context, p uiPalette) {
 	tx := a.tx(c)
 	a.renderRuntimeUninstallDialog(c, p, "agy-bin", &a.agent.agyConfirmOpen, &a.agent.agyConfirmCancel,
 		tx.AgyBinUninstallConfirmTitle(), tx.AgyBinUninstallConfirmDetail(), "", tx.CodexBinUninstallConfirmBtn(), "", func() {
-			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "antigravity.binary.uninstall", nil, 2*time.Minute)
+			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "provider.binary.uninstall", map[string]any{"driver": agentsvc.EngineAntigravity}, 2*time.Minute)
 		})
 }
 
@@ -1942,7 +1954,7 @@ func (a *app) externalCLIUninstallConfirmation(c *ui.Context, p uiPalette) {
 	a.renderRuntimeUninstallDialog(c, p, "ext-cli-"+driver, &a.agent.extConfirmOpen, &a.agent.extConfirmCancel,
 		tx.ExtCliUninstallConfirmTitleFmt(name), tx.ExtCliUninstallConfirmDetailFmt(name), st.RemoveCommand,
 		tx.ExtCliUninstallConfirmBtn(), tx.ExtCliUninstallConfirmActionAriaFmt(name), func() {
-			a.runTargetBinaryRPC(driver, "cli.runtime.uninstall", map[string]any{"driver": driver}, 2*time.Minute)
+			a.runTargetBinaryRPC(driver, "provider.binary.uninstall", map[string]any{"driver": driver}, 2*time.Minute)
 		})
 }
 

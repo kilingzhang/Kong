@@ -495,11 +495,41 @@ func (a *app) composerSelectionForProject(projectID string) (composerProjectSele
 	if pid == "" || len(a.prefs.Composer.Projects) == 0 {
 		return composerProjectSelection{}, false
 	}
-	sel, ok := a.prefs.Composer.Projects[pid]
-	if !ok {
+	if sel, ok := a.prefs.Composer.Projects[pid]; ok {
+		return sel.clone(), true
+	}
+	// Cross-device MeshProfile fallback: a project used locally on another node
+	// is persisted under its unqualified raw ID (`proj-...`), whereas controlling
+	// that node remotely qualifies it as `@<peer>/<rawID>` (and vice versa).
+	sid, rawID := splitServerEntityID(pid)
+	if sid != localServerID && rawID != "" {
+		if _, conflictsLocal := a.agentFindProject(rawID); !conflictsLocal {
+			if sel, ok := a.prefs.Composer.Projects[rawID]; ok {
+				return sel.clone(), true
+			}
+		}
 		return composerProjectSelection{}, false
 	}
-	return sel.clone(), true
+	ownHostID := strings.TrimSpace(a.server.status.HostID)
+	if ownHostID == "" {
+		if gw := a.gateway(); gw != nil {
+			ownHostID = strings.TrimSpace(gw.HostID())
+		}
+	}
+	ownHex := strings.TrimPrefix(ownHostID, "hostid:")
+	if ownHex != "" {
+		suffix := "/" + pid
+		for key, sel := range a.prefs.Composer.Projects {
+			if !strings.HasSuffix(key, suffix) {
+				continue
+			}
+			kSID, kRaw := splitServerEntityID(key)
+			if kRaw == pid && kSID != localServerID && (strings.EqualFold(kSID, ownHostID) || strings.Contains(strings.ToLower(kSID), strings.ToLower(ownHex))) {
+				return sel.clone(), true
+			}
+		}
+	}
+	return composerProjectSelection{}, false
 }
 
 func (a *app) setComposerSelectionForProject(projectID, engine, model, effort string) {

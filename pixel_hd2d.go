@@ -20,10 +20,6 @@ func drawHD2DPixelLattice(pt *ui.Painter, r ui.Rect, pitch, alpha float32, dark 
 	pixelart.DrawPixelLattice(pt, r, pitch, alpha, dark, p.Text)
 }
 
-func drawHD2DDitherBar(pt *ui.Painter, r ui.Rect, frac float32, dark bool, primary, secondary, tertiary ui.Color) {
-	pixelart.DrawDitherBar(pt, r, frac, dark, primary, secondary, tertiary)
-}
-
 func renderHD2DDitherProgressBar(
 	c *ui.Context, key string, height, frac float32, dark bool, p uiPalette, overridePrimary ui.Color, disableMotion bool,
 ) ui.Element {

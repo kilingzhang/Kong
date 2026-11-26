@@ -43,11 +43,6 @@ func (a *app) personalIrohRelaysSnapshot() ([]kongd.CustomIrohRelay, bool) {
 	return nil, a.prefs.Network.IrohDisableDefaultRelays
 }
 
-func (a *app) effectivePersonalIrohRelayCSV() string {
-	relays, _ := a.personalIrohRelaysSnapshot()
-	return kongd.EffectiveIrohRelayCSV(relays, a.server.draft.IrohRelayURL)
-}
-
 func (a *app) formatIrohRelayDisplay(rawURL string) string {
 	relays, _ := a.personalIrohRelaysSnapshot()
 	return kongd.FormatIrohRelayLabel(rawURL, relays)
@@ -411,7 +406,7 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPre
 						dotColor = p.Success
 					}
 
-					ui.Row(c.Key(keyPrefix+"-relay-item-"+r.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c.Key(keyPrefix + "-relay-item-" + r.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Box(c).Size(7, 7).Radius(3.5).Background(dotColor).Shrink(0)
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {

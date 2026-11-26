@@ -103,13 +103,6 @@ func TestShortcutSerializationAndLua(t *testing.T) {
 	if restored.winner("cmd+k") != "client.sidebar.toggle" || restored.key("client.window.new") != "" {
 		t.Fatal("roundtrip lost precedence or removal")
 	}
-	lua := restored.lua()
-	if !strings.Contains(lua, `kong.unbind("cmd+n", "client.window.new")`) || !strings.Contains(lua, `kong.bind("cmd+k", "client.settings")`) {
-		t.Fatalf("invalid export: %s", lua)
-	}
-	if strings.Index(lua, `"client.settings")`) > strings.LastIndex(lua, `"client.sidebar.toggle")`) {
-		t.Fatal("Lua export changed conflict priority")
-	}
 }
 func TestShortcutKeys(t *testing.T) {
 	for _, key := range []string{"Command+Shift+K", "ctrl+alt+left", "cmd+,", "cmd+shift+=", "f12"} {

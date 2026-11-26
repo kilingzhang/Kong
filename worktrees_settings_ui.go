@@ -14,10 +14,6 @@ import (
 	"kong/locales"
 )
 
-func (a *app) currentWorktreeSettings() agentsvc.WorktreeSettings {
-	return a.currentWorktreeSettingsForServer(localServerID)
-}
-
 func (a *app) currentWorktreeSettingsForServer(serverID string) agentsvc.WorktreeSettings {
 	target := strings.TrimSpace(serverID)
 	if target == "" {
@@ -525,4 +521,3 @@ func (a *app) worktreesAdvancedSection(c *ui.Context, p uiPalette, card ui.Color
 		})
 	})
 }
-

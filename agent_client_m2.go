@@ -775,35 +775,6 @@ func (a *app) agentAttachMedia(blockID string, items ...agentsvc.MediaInput) {
 	}
 }
 
-func (a *app) agentAttachPastedAudio(blockID string, raw []byte, ext string) (string, error) {
-	if a == nil || blockID == "" {
-		return "", errors.New("block id is required")
-	}
-	cleanExt := strings.ToLower(strings.TrimSpace(ext))
-	if cleanExt != "" && !strings.HasPrefix(cleanExt, ".") {
-		cleanExt = "." + cleanExt
-	}
-	if cleanExt == "" || !agentsvc.IsAudioAttachmentExt("audio"+cleanExt) {
-		return "", fmt.Errorf("unsupported audio extension %q", ext)
-	}
-	savedPath, err := a.agentSavePastedBytes(a.agentVoiceOwnerKey(blockID), "pasted", cleanExt, raw)
-	if err != nil {
-		return "", err
-	}
-	var durMs int64
-	if meta := a.agentProbeAudioMeta(savedPath); meta.Duration > 0 {
-		durMs = meta.Duration.Milliseconds()
-	}
-	a.agentAttachMedia(blockID, agentsvc.MediaInput{
-		Kind:       agentsvc.MediaKindLocalAudio,
-		Path:       savedPath,
-		Name:       filepath.Base(savedPath),
-		DurationMs: durMs,
-		MimeType:   agentAudioMIMETypeForExt(cleanExt),
-	})
-	return savedPath, nil
-}
-
 func (a *app) agentAttachDataURI(blockID, raw string) bool {
 	if a == nil || blockID == "" {
 		return false
@@ -932,35 +903,6 @@ func (a *app) agentRemoveMedia(blockID string, idx int) {
 				}
 			}
 		}
-	}
-	a.invalidateAllWindows()
-}
-
-func (a *app) agentCycleImageDetail(blockID string, idx int) {
-	if a == nil || blockID == "" {
-		return
-	}
-	pv := a.agent.panes[blockID]
-	if pv == nil || idx < 0 || idx >= len(pv.media) {
-		return
-	}
-	item := &pv.media[idx]
-	if item.Kind != agentsvc.MediaKindLocalImage && item.Kind != agentsvc.MediaKindImage {
-		return
-	}
-	cur := agentsvc.NormalizeImageDetail(item.Detail)
-	if cur == "" {
-		cur = agentsvc.ImageDetailAuto
-	}
-	switch cur {
-	case agentsvc.ImageDetailAuto:
-		item.Detail = agentsvc.ImageDetailLow
-	case agentsvc.ImageDetailLow:
-		item.Detail = agentsvc.ImageDetailHigh
-	case agentsvc.ImageDetailHigh:
-		item.Detail = agentsvc.ImageDetailOriginal
-	default:
-		item.Detail = agentsvc.ImageDetailAuto
 	}
 	a.invalidateAllWindows()
 }
@@ -1752,22 +1694,6 @@ func agentTypedMentionDelimiter(r rune) bool {
 	return strings.ContainsRune("，。；：、,;!?", r)
 }
 
-func agentCleanAttachments(attachments []string) []string {
-	if len(attachments) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(attachments))
-	for _, raw := range attachments {
-		if clean := strings.TrimSpace(raw); clean != "" {
-			out = append(out, clean)
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 func agentCleanSkills(skills []agentsvc.SkillInput) []agentsvc.SkillInput {
 	if len(skills) == 0 {
 		return nil
@@ -1919,15 +1845,6 @@ func (a *app) agentSyncSessionSelectionIfEligible(blk *UIBlock, pv *agentPaneVie
 	})
 }
 
-func (a *app) agentSetSessionSelection(sessionID, engine, model, effort, serviceTier string) {
-	a.agentSetSessionSelectionFull(sessionID, agentsvc.SessionSelectionUpdate{
-		Engine:      engine,
-		Model:       model,
-		Effort:      effort,
-		ServiceTier: serviceTier,
-	})
-}
-
 func (a *app) agentSetSessionSelectionFull(sessionID string, upd agentsvc.SessionSelectionUpdate) {
 	sessionID = strings.TrimSpace(sessionID)
 	if a == nil || sessionID == "" {
@@ -2069,18 +1986,6 @@ func agentOptimisticMediaLabel(trimmed string, media []agentsvc.MediaInput, atts
 
 func (a *app) agentSubmitOrSteer(blockID, prompt string) {
 	a.agentSubmitOrSteerMode(blockID, prompt, a.defaultFollowUpSteer())
-}
-
-func (a *app) agentSubmitAndQueue(blockID, prompt string) {
-	a.agentSubmitOrSteerMode(blockID, prompt, false)
-}
-
-func (a *app) agentSubmitAndSteer(blockID, prompt string) {
-	a.agentSubmitOrSteerMode(blockID, prompt, true)
-}
-
-func (a *app) agentSubmitFollowUpAlternate(blockID, prompt string) {
-	a.agentSubmitOrSteerMode(blockID, prompt, !a.defaultFollowUpSteer())
 }
 
 func (a *app) agentSubmitOrSteerMode(blockID, prompt string, steerNow bool) {
@@ -3070,10 +2975,6 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 	})
 }
 
-func (a *app) agentSteerTurn(blockID, sessionID, prompt string, attachments []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput) {
-	a.agentSteerTurnWithOptions(blockID, sessionID, prompt, "", "", "", "", attachments, media, skills, mentions)
-}
-
 func (a *app) agentSteerTurnWithOptions(blockID, sessionID, prompt, model, effort, sandboxMode, serviceTier string, attachments []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput) {
 	trimmed := strings.TrimSpace(prompt)
 	providerPrompt := expandAssistantCitationsForProvider(prompt)
@@ -3377,10 +3278,6 @@ func (a *app) invalidateAgentSkillsForServer(serverID string) {
 			delete(a.agent.skillsLoading, pid)
 		}
 	}
-}
-
-func (a *app) agentEnsureSkillsLoaded(projectID string, force bool) []agentsvc.SkillMeta {
-	return a.agentEnsureSkillsLoadedForEngine(projectID, "", force)
 }
 
 func (a *app) agentEnsureSkillsLoadedForEngine(projectID, engine string, force bool) []agentsvc.SkillMeta {

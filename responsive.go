@@ -254,13 +254,6 @@ func isPhoneWorkspace(c *ui.Context) bool {
 	return (contentW > 0 && contentW < phoneWorkspaceWidth) || (contentH > 0 && contentH < shortViewportHeight)
 }
 
-func compactWorkspaceThreshold(c *ui.Context) float32 {
-	if usesTouchControls(c) {
-		return compactTouchWorkspaceWidth
-	}
-	return compactWorkspaceWidth
-}
-
 func workspaceControlSize(c *ui.Context, standard float32) float32 {
 	if usesTouchControls(c) {
 		return max(standard, minTouchTarget)
@@ -1410,10 +1403,6 @@ func agentComposerSubmitKey(k ui.TextKey, touchControls bool) bool {
 		return k.Mods == ui.Cmd || k.Mods == ui.Super
 	}
 	return k.Mods == 0 || k.Mods == ui.Cmd || k.Mods == ui.Super
-}
-
-func agentComposerSteerKey(k ui.TextKey) bool {
-	return k.Key == ui.KeyEnter && (k.Mods == ui.Cmd || k.Mods == ui.Super)
 }
 
 // agentComposerAlternateSubmitKey reports whether k requests the alternate

@@ -832,6 +832,20 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	if !tt.HasText("Import History") || !tt.HasText("Antigravity") {
 		t.Fatalf("expected Antigravity selected in Import History, texts=%v", tt.Texts())
 	}
+	loadDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(loadDeadline) {
+		drain()
+		tt.Frame()
+		if a.historyImport.loaded && len(a.historyImport.candidates) > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !a.historyImport.loaded || len(a.historyImport.candidates) == 0 {
+		t.Fatalf("expected Antigravity history import candidates to load, state=%+v", a.historyImport)
+	}
+	a.historyImport.selected = map[string]bool{a.historyImport.candidates[0].ThreadID: true}
+	tt.Frame()
 	a.historyImportRun()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {

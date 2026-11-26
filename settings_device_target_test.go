@@ -789,7 +789,7 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	) {
 		t.Fatal("stale active RPC response must not overwrite terminal state")
 	}
-	a.runTargetBinaryRPC(agentsvc.EngineCodex, "codex.binary.nonexistent_method", nil, 5*time.Second)
+	a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.nonexistent_method", map[string]any{"driver": agentsvc.EngineCodex}, 5*time.Second)
 	pumpUntil(5*time.Second, func() bool {
 		return !r.codexBinaryBusy && r.codexBinary.ErrorKind != "" && r.codexBinary.ErrorDetail != ""
 	})

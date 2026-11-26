@@ -1391,3 +1391,67 @@ func TestRemoteDesktopHighRefreshRateOptionsAndPrefs(t *testing.T) {
 		t.Fatalf("after SetFPS(60): state=%d pref=%d", a.remoteDesktopState().targetFPS, a.prefs.RemoteDesktop.MaxFPS)
 	}
 }
+
+func TestRemoteDesktopMobilePairingStageClosableAndNoTextInputAutoFocus(t *testing.T) {
+	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
+	a.prefs.Interface.Language = "zh-Hans"
+	st := a.remoteDesktopState()
+	st.open = true
+	st.gen = 1
+	st.label = "Mac Studio"
+	st.phase = remoteDesktopNeedsPairing
+	st.modifiers = map[string]bool{}
+
+	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		a.remoteDesktopDialog(c, uiColors(false))
+	}, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: false})
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+
+	// Phone defaults to App Mode where the top desktop toolbar is hidden;
+	// the pairing card must stay non-input focused initially and remain closable.
+	if !a.remoteDesktopIsAppMode(st) {
+		t.Fatalf("expected phone viewport to default to App Mode, got viewMode=%q", st.viewMode)
+	}
+	if tt.Focused("桌面配对码") || tt.Focused("配对码") {
+		t.Fatal("pairing modal auto-focused a TextInput on open, which triggers iOS keyboard bounce loops")
+	}
+
+	// Focus the PIN field explicitly, then tap outside on the dark stage backdrop:
+	// DialogBase's modal focus trap must settle on the Close button rather than
+	// snapping focus right back into the PIN TextInput.
+	tt.Click("桌面配对码")
+	tt.Frame()
+	if !tt.Focused("桌面配对码") {
+		t.Fatal("expected tapping PIN input to focus it")
+	}
+	tt.ClickAt(20, 760)
+	tt.Frame()
+	if tt.Focused("桌面配对码") || tt.Focused("配对码") {
+		t.Fatal("tapping outside the pairing card bounced focus back into a TextInput")
+	}
+
+	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir KONG_RENDER_DIR: %v", err)
+		}
+		img := tt.Image()
+		f, err := os.Create(filepath.Join(dir, "mobile-remote-desktop-pairing-light.png"))
+		if err != nil {
+			t.Fatalf("create snapshot: %v", err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			_ = f.Close()
+			t.Fatalf("encode snapshot: %v", err)
+		}
+		_ = f.Close()
+	}
+
+	// Clicking Close must dismiss the pairing modal cleanly in App Mode.
+	tt.Click("关闭")
+	tt.Frame()
+	if a.remoteDesktopState().open {
+		t.Fatal("expected Close button in mobile App Mode pairing stage to dismiss Remote Desktop")
+	}
+}

@@ -275,10 +275,6 @@ func imagePreviewControl(c *ui.Context, key, label string, width, height float32
 	return btn
 }
 
-func (a *app) agentImagePreviewOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
-	a.agentImagePreviewOverlayForWindow(c, t, p, false)
-}
-
 func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p uiPalette, inSettingsWindow bool) {
 	st := &a.agent.imagePreview
 	if !st.open || st.src == nil {

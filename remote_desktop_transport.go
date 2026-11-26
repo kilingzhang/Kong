@@ -144,7 +144,7 @@ func (a *app) mobileIngressRemoteDesktopHost() (kongd.HostRecord, bool) {
 		}
 	}
 	lbl := firstNonEmptyString(activeLabel, matched.Label, a.server.status.HostLabel)
-	return kongd.HostRecord{
+	return a.enrichRemoteDesktopHostRecord(kongd.HostRecord{
 		ID:              matched.ID,
 		HostID:          firstNonEmptyString(matched.HostID, hostID),
 		Label:           lbl,
@@ -156,7 +156,162 @@ func (a *app) mobileIngressRemoteDesktopHost() (kongd.HostRecord, bool) {
 		Token:           matched.Token,
 		Source:          matched.Source,
 		Card:            card,
-	}, true
+	}), true
+}
+
+// enrichRemoteDesktopHostRecord fills redacted direct-dial credentials (Token,
+// RelayURL, TLSFingerprint, Iroh hints, Endpoints, Card) from the client's local
+// BootstrapGatewayStore, synced iCloud registry, and gateway host cache.
+//
+// In single-gateway mode, hosts.list / server.bootstrap redact peer tokens for
+// remote callers (such as iOS) and hosts_changed broadcasts redact tokens for
+// all callers, while Remote Desktop dials the target host directly for RTP media.
+func (a *app) enrichRemoteDesktopHostRecord(rec kongd.HostRecord) kongd.HostRecord {
+	if a == nil {
+		return rec
+	}
+	wantID := strings.TrimSpace(rec.ID)
+	wantHostID := strings.TrimSpace(rec.HostID)
+	wantFP := strings.TrimSpace(rec.TLSFingerprint)
+	matchesIdentity := func(id, hostID, fp string) bool {
+		if wantHostID != "" && hostID != "" && strings.EqualFold(wantHostID, hostID) {
+			return true
+		}
+		if wantID != "" && id != "" && strings.EqualFold(wantID, id) {
+			return true
+		}
+		if wantID != "" && hostID != "" && strings.EqualFold(wantID, hostID) {
+			return true
+		}
+		if wantHostID != "" && id != "" && strings.EqualFold(wantHostID, id) {
+			return true
+		}
+		if wantFP != "" && fp != "" && strings.EqualFold(wantFP, fp) {
+			return true
+		}
+		return false
+	}
+	mergeFields := func(hostID, token, relayURL, tlsFP, irohRelay string, directAddrs, endpoints []string, card *kongd.NodeCard) {
+		if strings.TrimSpace(rec.HostID) == "" && strings.TrimSpace(hostID) != "" {
+			rec.HostID = strings.TrimSpace(hostID)
+			wantHostID = rec.HostID
+		}
+		if strings.TrimSpace(rec.Token) == "" && strings.TrimSpace(token) != "" {
+			rec.Token = strings.TrimSpace(token)
+		}
+		if strings.TrimSpace(rec.RelayURL) == "" && strings.TrimSpace(relayURL) != "" {
+			rec.RelayURL = strings.TrimSpace(relayURL)
+		}
+		if strings.TrimSpace(rec.TLSFingerprint) == "" && strings.TrimSpace(tlsFP) != "" {
+			rec.TLSFingerprint = strings.TrimSpace(tlsFP)
+			wantFP = rec.TLSFingerprint
+		}
+		if strings.TrimSpace(rec.IrohRelayURL) == "" && strings.TrimSpace(irohRelay) != "" {
+			rec.IrohRelayURL = strings.TrimSpace(irohRelay)
+		}
+		if len(rec.IrohDirectAddrs) == 0 && len(directAddrs) > 0 {
+			rec.IrohDirectAddrs = slices.Clone(directAddrs)
+		}
+		if len(rec.Endpoints) == 0 && len(endpoints) > 0 {
+			rec.Endpoints = slices.Clone(endpoints)
+		}
+		if rec.Card == nil && card != nil {
+			cp := *card
+			rec.Card = &cp
+		}
+	}
+
+	a.gw.mu.RLock()
+	store := a.gw.bootstrapStore
+	hostsCopy := slices.Clone(a.gw.hosts)
+	a.gw.mu.RUnlock()
+
+	// 1. Check BootstrapGatewayStore (Keychain-backed tokens on mobile). Prefer
+	// entries carrying a bearer token when multiple records match the same host.
+	if store != nil {
+		entries := store.List()
+		for _, g := range entries {
+			if strings.TrimSpace(g.Token) == "" {
+				continue
+			}
+			if matchesIdentity(g.ID, g.HostID, g.TLSFingerprint) {
+				mergeFields(g.HostID, g.Token, g.RelayURL, g.TLSFingerprint, g.IrohRelayURL, g.IrohDirectAddrs, g.Endpoints, g.Card)
+				break
+			}
+		}
+		for _, g := range entries {
+			if matchesIdentity(g.ID, g.HostID, g.TLSFingerprint) {
+				mergeFields(g.HostID, g.Token, g.RelayURL, g.TLSFingerprint, g.IrohRelayURL, g.IrohDirectAddrs, g.Endpoints, g.Card)
+			}
+		}
+	}
+
+	// 2. Check in-memory iCloud Mesh registry (same-Apple-Account peers).
+	a.cloudMesh.mu.Lock()
+	regCopy := slices.Clone(a.cloudMesh.registry)
+	a.cloudMesh.mu.Unlock()
+	for _, entry := range regCopy {
+		if matchesIdentity("icloud:"+entry.HostID, entry.HostID, entry.TLSFingerprint) {
+			cardCopy := entry.Card
+			var cardPtr *kongd.NodeCard
+			if cardCopy.HostID != "" || len(cardCopy.AllEndpoints()) > 0 {
+				cardPtr = &cardCopy
+			}
+			mergeFields(entry.HostID, entry.Token, entry.RelayURL, entry.TLSFingerprint, entry.IrohRelayURL, entry.IrohDirectAddrs, entry.Endpoints, cardPtr)
+		}
+	}
+
+	// 3. Fall back to the gateway host list cache (preserves desktop tokens).
+	for _, h := range hostsCopy {
+		if matchesIdentity(h.ID, h.HostID, h.TLSFingerprint) {
+			mergeFields(h.HostID, h.Token, h.RelayURL, h.TLSFingerprint, h.IrohRelayURL, h.IrohDirectAddrs, h.Endpoints, h.Card)
+		}
+	}
+	return rec
+}
+
+// persistRemoteDesktopPairedHost stores a newly paired Remote Desktop bearer
+// token into BootstrapGatewayStore (on mobile) and the in-memory host cache so
+// subsequent Remote Desktop sessions connect directly without re-pairing.
+func (a *app) persistRemoteDesktopPairedHost(rec kongd.HostRecord) {
+	if a == nil || strings.TrimSpace(rec.Token) == "" {
+		return
+	}
+	a.gw.mu.Lock()
+	store := a.gw.bootstrapStore
+	for i := range a.gw.hosts {
+		h := &a.gw.hosts[i]
+		if (rec.HostID != "" && strings.EqualFold(h.HostID, rec.HostID)) ||
+			(rec.ID != "" && strings.EqualFold(h.ID, rec.ID)) {
+			h.Token = strings.TrimSpace(rec.Token)
+			if strings.TrimSpace(h.RelayURL) == "" && strings.TrimSpace(rec.RelayURL) != "" {
+				h.RelayURL = strings.TrimSpace(rec.RelayURL)
+			}
+			if strings.TrimSpace(h.TLSFingerprint) == "" && strings.TrimSpace(rec.TLSFingerprint) != "" {
+				h.TLSFingerprint = strings.TrimSpace(rec.TLSFingerprint)
+			}
+		}
+	}
+	a.gw.mu.Unlock()
+
+	if store != nil {
+		gwID := firstNonEmptyString(strings.TrimSpace(rec.ID), strings.TrimSpace(rec.HostID))
+		if gwID != "" {
+			_ = store.Put(BootstrapGateway{
+				ID:              gwID,
+				HostID:          strings.TrimSpace(rec.HostID),
+				Label:           strings.TrimSpace(rec.Label),
+				Endpoints:       slices.Clone(rec.Endpoints),
+				TLSFingerprint:  strings.TrimSpace(rec.TLSFingerprint),
+				IrohRelayURL:    strings.TrimSpace(rec.IrohRelayURL),
+				IrohDirectAddrs: slices.Clone(rec.IrohDirectAddrs),
+				Card:            rec.Card,
+				Source:          firstNonEmptyString(strings.TrimSpace(rec.Source), "paired"),
+				Token:           strings.TrimSpace(rec.Token),
+				RelayURL:        strings.TrimSpace(rec.RelayURL),
+			})
+		}
+	}
 }
 
 func (a *app) remoteDesktopLocalNetSnapshot() kongd.LocalNetSnapshot {

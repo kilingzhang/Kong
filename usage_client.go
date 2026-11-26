@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -359,14 +358,6 @@ func (a *app) refreshUsageActive() {
 		a.usage.limitsNow = time.Now()
 	}
 	a.fetchUsageActive(true)
-}
-
-func (a *app) usageRunOffMain(fn func(apply func())) {
-	if !a.runtimeReady {
-		fn(func() {})
-		return
-	}
-	go fn(func() {})
 }
 
 func (a *app) publishUsage(fn func()) {
@@ -815,17 +806,4 @@ func usageResetCountdownText(resetsAt string, now time.Time, tx locales.Messages
 		return tx.UsageLimitsResetsSoon()
 	}
 	return tx.UsageLimitsResetsIn(usagesvc.FormatCompactDuration(rem))
-}
-
-func usageHasMixedSettings(byHost map[string]usagesvc.UsageSettings, hostIDs []string) bool {
-	if len(hostIDs) <= 1 {
-		return false
-	}
-	first := byHost[hostIDs[0]]
-	for _, sid := range hostIDs[1:] {
-		if !maps.Equal(first.ModelAliases, byHost[sid].ModelAliases) || !maps.Equal(first.PriceOverrides, byHost[sid].PriceOverrides) {
-			return true
-		}
-	}
-	return false
 }

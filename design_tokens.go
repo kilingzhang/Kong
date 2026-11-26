@@ -1,3 +1,4 @@
+// Active design doc: DESIGN.md (verified against uiMetrics and golden* by doc_hygiene_test.go).
 package main
 
 import (
@@ -27,21 +28,18 @@ type UIMetrics struct {
 	SidebarWidth, WindowRadius, PaneRadius, FloatingRadius, TabRadius float32
 	PaneGap, RowRadius, RowHeight, PaneHeaderHeight                   float32
 
-	// Type scale. the reference app measures text by accessibility height: 21 for the
-	// page title, 16 for labels and headings, 14 to 15 for secondary
-	// lines, 13 for footnotes.
+	// Type scale (see DESIGN.md §2.2: page titles 17pt, body 13pt, supporting
+	// labels 12pt, captions/footnotes 11pt).
 	FontSize, SmallFont, CaptionFont, PageTitleFont float32
 
-	// Content inset inside a pane.
+	// Content inset inside a pane (21pt compact, 34pt comfortable).
 	ContentInset float32
 
-	// Controls. the reference app keeps ordinary buttons at 24, a segmented control at
-	// 30 with 28-high segments, and switches at 36 by 16.
+	// Controls: standard buttons 24pt, segmented controls 30pt (28pt inner).
 	ControlHeight, SegmentedHeight, SegmentedInner float32
 
-	// Settings chrome. The sidebar is 215 wide, category rows are 32
-	// high, cards pad 10 horizontally, rows are 39 high, and a heading
-	// sits 10 above its card and 30 below the last.
+	// Settings chrome: category rows 32pt, search 30pt, card horizontal inset
+	// 16pt, standard settings rows 42pt (see DESIGN.md §2.1).
 	SettingsRowHeight, SettingsTitleRowHeight float32
 	SettingsCardPadding, SettingsHeadingTop   float32
 	SettingsHeadingGap, SettingsCategoryRow   float32

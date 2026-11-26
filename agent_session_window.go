@@ -11,17 +11,6 @@ import (
 
 const hotSessionAttachLimit = 6
 
-func (a *app) serverInstanceIDFor(serverID string) string {
-	sid := normalizeServerID(serverID)
-	if sid == localServerID {
-		return strings.TrimSpace(a.server.status.InstanceID)
-	}
-	if conn, ok := a.remoteConnSnapshot(sid); ok {
-		return strings.TrimSpace(conn.status.InstanceID)
-	}
-	return ""
-}
-
 // buildKnownTurnFingerprints summarizes completed turns already in memory so
 // agent.session.attach can omit unchanged historical turns on re-hydration.
 func buildKnownTurnFingerprints(sv *agentSessionView) []agentsvc.KnownTurnFingerprint {

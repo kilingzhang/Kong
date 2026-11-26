@@ -17,8 +17,6 @@ type (
 	sqliteUIState      = previewfmt.SQLiteUIState
 )
 
-func sqlitePreviewCell(v any) string { return previewfmt.SQLiteCell(v) }
-func sqlitePreviewDisplay(s string) string { return previewfmt.SQLiteDisplay(s) }
 func loadSQLitePreview(ctx context.Context, path string) *sqlitePreviewData {
 	return previewfmt.LoadSQLite(ctx, path, hideCmdWindow)
 }

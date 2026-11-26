@@ -354,6 +354,41 @@ func (a *app) applyConnectedGateway(gw GatewayClient, boot kongd.BootstrapOutput
 	a.syncTrayMenu()
 }
 
+// applyFastResumedGateway reconciles client state after an in-place
+// reconnect_token resume. Although the clientID and kongd.Client are reused,
+// kongd replaces the underlying controlConn and drops all prior session and
+// peerHub subscriptions on the old connection, so agent sessions and terminals
+// must be re-attached on the resumed socket.
+func (a *app) applyFastResumedGateway(cli *kongd.Client, boot kongd.BootstrapOutput) {
+	if a == nil {
+		return
+	}
+	sameEpoch := sameKongdProcessEpoch(a.server.status, boot.ServerStatus)
+	a.server.connected = true
+	a.server.lost = false
+	if cli != nil {
+		_, _, a.server.resumed, _ = cli.Info()
+	}
+	a.server.clientID = boot.ClientID
+	a.applyBootstrapV2(boot)
+	a.acceptServerStatus(boot.ServerStatus)
+	a.server.lastErr = ""
+	a.server.plugins = boot.Plugins
+	a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
+	a.applyServerState(boot.State)
+	a.reconcileAgentServerConnected(boot.AgentIndex, sameEpoch, !sameEpoch)
+	a.onTerminalServerConnected(boot.Terminals)
+	a.syncRemoteHostsFromLocalServer()
+	if !a.isDesktopPlatform() {
+		if !sameEpoch {
+			a.resetLiveActivitySyncState()
+		}
+		a.syncLiveActivityTokensToAllServers()
+	}
+	a.syncMobileKeepAlive()
+	a.invalidateAllWindows()
+}
+
 func (a *app) refreshIngressPairedClientsAsync() {
 	if a == nil || !a.hasControlBackendFor(localServerID) {
 		return
@@ -907,6 +942,9 @@ func (a *app) applyMeshNodesSnapshot(nodes []kongd.MeshNodeSummary) {
 	}
 	for _, id := range cameOnline {
 		a.reattachDisconnectedSessionsForServer(id, false)
+		if a.hasOpenPaneForServer(id) {
+			a.ensureModelCatalogsForServerAsync(id)
+		}
 	}
 	if len(cameOnline) > 0 && !a.isDesktopPlatform() {
 		a.syncLiveActivityTokensToAllServers()
@@ -951,6 +989,17 @@ func (a *app) applyServerDraftsSnapshot(serverID string, drafts map[string]agent
 	}
 	for k, d := range drafts {
 		qKey := qualifyComposerDraftKey(sid, k)
+		if _, pending := st.pendingKeys[qKey]; pending || st.inFlightKeys[qKey] > 0 {
+			continue
+		}
+		if d.UpdatedAtMs > 0 {
+			if localAt := st.lastLocalAtMs[qKey]; localAt > 0 && d.UpdatedAtMs < localAt {
+				continue
+			}
+			if existing, ok := st.entries[qKey]; ok && existing.UpdatedAtMs > d.UpdatedAtMs {
+				continue
+			}
+		}
 		qSess := strings.TrimSpace(d.SessionID)
 		if sid != localServerID && qSess != "" {
 			qSess = qualifyServerEntityID(sid, qSess)

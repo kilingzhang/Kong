@@ -17,8 +17,7 @@ const (
 )
 
 type (
-	assistantCitation              = citation.Citation
-	assistantCitationProviderEntry = citation.ProviderEntry
+	assistantCitation = citation.Citation
 )
 
 type assistantCitationMatch struct {
@@ -39,10 +38,6 @@ func findAssistantCitationRange(source string, c assistantCitation) (int, int, b
 func withAssistantCitationComment(c assistantCitation, comment string) assistantCitation {
 	return citation.WithComment(c, comment)
 }
-func formatAssistantCitationHref(c assistantCitation) string { return citation.FormatHref(c) }
-func parseAssistantCitationHref(href string) (assistantCitation, bool) {
-	return citation.ParseHref(href)
-}
 func serializeAssistantCitation(c assistantCitation) string { return citation.Serialize(c) }
 func assistantCitationLabel(c assistantCitation) string     { return citation.Label(c) }
 func collectAssistantCitations(text string) []assistantCitationMatch {
@@ -56,11 +51,9 @@ func collectAssistantCitations(text string) []assistantCitationMatch {
 	}
 	return out
 }
-func assistantCitationsToPlainText(prompt string) string { return citation.ToPlainText(prompt) }
 func expandAssistantCitationsForProvider(prompt string) string {
 	return citation.ExpandForProvider(prompt)
 }
-func renderAssistantCitationsAsText(prompt string) string { return citation.RenderAsText(prompt) }
 func restoreAssistantCitationsInPrompt(prompt string) string {
 	return citation.RestoreInPrompt(prompt)
 }

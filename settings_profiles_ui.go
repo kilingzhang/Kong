@@ -280,10 +280,6 @@ func (a *app) profileStatusErrorFor(serverID string) string {
 	return a.settings.profiles.statusErrorByServer[normalizeServerID(serverID)]
 }
 
-func (a *app) upsertProfileImmediate(prof agentsvc.ExecutionProfile) {
-	a.upsertProfileImmediateFor(a.effectiveSettingsTarget(), prof)
-}
-
 func (a *app) upsertProfileImmediateFor(serverID string, prof agentsvc.ExecutionProfile) {
 	if prof.ProviderInstanceID == "" && prof.Driver != "" {
 		prof.ProviderInstanceID = prof.Driver + ":default"
@@ -473,12 +469,12 @@ func (a *app) renderProfileModelEffortPopover(
 
 	previewSID := a.settingsPreviewServerID()
 	a.renderModelEffortPopoverCore(c, t, p, tones, tx, anchor, modelEffortPickerProps{
-		keyID:           "profile-" + keyID,
-		attachFrom:      ui.AnchorBottomEnd,
-		attachTo:        ui.AnchorTopEnd,
-		serverID:        previewSID,
-		engine:          effEngine,
-		canSwitchEngine: true,
+		keyID:              "profile-" + keyID,
+		attachFrom:         ui.AnchorBottomEnd,
+		attachTo:           ui.AnchorTopEnd,
+		serverID:           previewSID,
+		engine:             effEngine,
+		canSwitchEngine:    true,
 		model:              prof.Model,
 		shownEffort:        shownEffort,
 		fastMode:           isFast,

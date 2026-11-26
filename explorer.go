@@ -209,61 +209,6 @@ func (a *app) readExplorerDirRemote(serverID, dir string) *explorerDirData {
 	return data
 }
 
-func readExplorerDir(dir string) *explorerDirData {
-	data := &explorerDirData{}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		data.Err = err.Error()
-		return data
-	}
-	for _, entry := range entries {
-		if len(data.Entries) >= explorerDirMaxEntries {
-			data.Truncated = true
-			break
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		isDir := entry.IsDir()
-		if info.Mode()&os.ModeSymlink != 0 {
-			if target, statErr := os.Stat(filepath.Join(dir, entry.Name())); statErr == nil {
-				isDir = target.IsDir()
-				info = target
-			}
-		}
-		data.Entries = append(data.Entries, explorerEntry{
-			Name:    entry.Name(),
-			Path:    filepath.Join(dir, entry.Name()),
-			IsDir:   isDir,
-			Hidden:  strings.HasPrefix(entry.Name(), "."),
-			Size:    info.Size(),
-			ModTime: info.ModTime(),
-		})
-	}
-	sort.SliceStable(data.Entries, func(i, j int) bool {
-		if data.Entries[i].IsDir != data.Entries[j].IsDir {
-			return data.Entries[i].IsDir
-		}
-		return strings.ToLower(data.Entries[i].Name) < strings.ToLower(data.Entries[j].Name)
-	})
-	return data
-}
-
-func explorerVisibleEntries(data *explorerDirData, showHidden bool) []explorerEntry {
-	if data == nil {
-		return nil
-	}
-	out := make([]explorerEntry, 0, len(data.Entries))
-	for _, entry := range data.Entries {
-		if entry.Hidden && !showHidden {
-			continue
-		}
-		out = append(out, entry)
-	}
-	return out
-}
-
 func explorerVisibleEntryCount(data *explorerDirData, showHidden bool) int {
 	if data == nil {
 		return 0

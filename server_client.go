@@ -461,12 +461,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongd.SequencedEvent) {
 		}
 		needRedraw := true
 		switch ev.Type {
-		case "state_changed":
-			var snap kongd.StateSnapshot
-			if json.Unmarshal(ev.Data, &snap) == nil {
-				a.applyServerState(snap)
-			}
-		case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "agent_title_event", "codex_binary_changed", "codex_status_changed", "antigravity_binary_changed", "antigravity_status_changed", "claude_status_changed", "external_cli_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent/swarmBoardDelta", "worktree_setup_changed", "worktree_settings_changed":
+		case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "agent_title_event", "provider_binary_changed", "provider_status_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent/swarmBoardDelta", "worktree_setup_changed", "worktree_settings_changed":
 			needRedraw = a.handleAgentServerEvent(ev.Type, ev.Data)
 		case "terminal_index_changed", "terminal_event":
 			a.handleTerminalServerEvent(ev.Type, ev.Data)
@@ -689,39 +684,6 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 			}
 			a.invalidateAllWindows()
 			a.syncTrayMenu()
-		})
-	}()
-}
-
-func (a *app) syncServerPing() {
-	client := a.activeKongdClient()
-	if client == nil {
-		if !a.runtimeReady {
-			a.pingCount++
-		}
-		return
-	}
-	a.pingCount++
-	next, gen := a.pingCount, a.server.gen
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		var snap kongd.StateSnapshot
-		_, err := client.Call(ctx, "state.patch", map[string]any{"patch": map[string]any{"ping_count": next}}, &snap)
-		mygo.RunOnMain(func() {
-			if a.server.gen != gen {
-				return
-			}
-			if err != nil {
-				a.server.lastErrScope = serverErrScopeServer
-				a.server.lastErr = err.Error()
-				a.applyServerState(a.server.state)
-			} else {
-				a.applyServerState(snap)
-				tx := a.msg()
-				a.HandleActivity(ActivityEvent{ID: "workspace", Title: tx.AppName(), Body: tx.WorkspaceActionCompleted(), Status: "done"})
-			}
-			a.invalidateAllWindows()
 		})
 	}()
 }
@@ -1128,17 +1090,8 @@ func (a *app) handleServerCommand(cmd kongd.ClientCommand) {
 	}()
 }
 
-func (a *app) applyServerState(snap kongd.StateSnapshot) {
-	if snap.Revision < a.server.state.Revision {
-		return
-	}
-	a.server.state = snap
-	if v, ok := snap.Data["ping_count"].(float64); ok {
-		a.pingCount = int(v)
-	} else if v, ok := snap.Data["ping_count"].(int); ok {
-		a.pingCount = v
-	}
-}
+// applyServerState is retained as a no-op while in-flight gateway_client.go edits settle.
+func (a *app) applyServerState(_ kongd.StateSnapshot) {}
 
 // handleClientPerformRequest handles trusted local reverse RPC on the UI thread.
 func (a *app) handleClientPerformRequest(ctx context.Context, action string, _ json.RawMessage) (any, error) {
