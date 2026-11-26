@@ -1,6 +1,6 @@
 # Kong Remote Protocol Contract (`kong.control.v1` & `kong.terminal.v1`)
 
-Status: Active (`CurrentAPIRevision = 1`, `MinAPIRevision = 0`)  
+Status: Superseded by [mesh-and-store.md](mesh-and-store.md) (legacy `ServerHub`, `hosts.json`, single-URL `#pair`, and 6-tier admission replaced by `GatewayClient`, server mesh, `kong.db`, and 2-tier local/external admission)  
 Audience: Kong Desktop (`Kong.app`), `kong` CLI, Kong iOS, and third-party clients.
 
 ---

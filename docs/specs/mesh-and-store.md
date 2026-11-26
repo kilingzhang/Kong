@@ -1,0 +1,31 @@
+# Mesh Networking, Single Client Kernel & SQLite Store
+
+- **Status**: Active
+- **Domain**: Multi-device networking, control-plane admission, client state model, and local persistence
+
+## 1. Code Ownership
+
+- **SQLite Store (`<StateDir>/kong.db`)**: [db.go](../../internal/kongdb/db.go), [schema.go](../../internal/kongdb/schema.go)
+- **Server Mesh & Control Plane**: `internal/kongd` (`server.go`, `peer_hub.go`, `hosts.go`, `mesh_registry.go`, `tailnet_mesh.go`, `pairing.go`, `sshtunnel`)
+- **Native P2P Transport**: `internal/irohp2p`
+- **Unified Client Kernel**: [gateway_client.go](../../gateway_client.go), [gateway_mesh.go](../../gateway_mesh.go)
+
+## 2. Architecture & State Boundaries
+
+1. **Single SQLite Store per Node**:
+   - Every persistent daemon and session record on a host lives in `<StateDir>/kong.db` (`internal/kongdb`), covering node identity, `MeshProfile`, `NodeConfig`, encrypted `NodeSecrets`, `WorkspaceLayout`, `peer_nodes`, projects, sessions, engine history caches, composer drafts, and extension overlays.
+   - Do not introduce standalone `.json` or `.toml` state files under `<StateDir>` or client user-data directories.
+2. **One Stateless Rendering Client Across Desktop and Mobile**:
+   - Desktop (`macOS`) and mobile (`iOS` / `iPadOS`) share one `GatewayClient` implementation. Platform differences are limited to OS window/lifecycle shells and how the initial ingress `kongd` connection is established (local Unix socket on macOS; paired remote gateway on mobile).
+   - The client renders state and dispatches actions over `kong.control.v1` without maintaining parallel local-vs-remote settings state tables or holding provider/translation secrets in client preferences.
+3. **Server-Mediated Peer Mesh Across Five Transports**:
+   - Each `kongd` node connects to peer nodes over five transport paths while preserving native transport security: local Unix domain socket, LAN mDNS, Tailscale (`tsnet` / `tailscaled`), managed SSH tunnels (`sshtunnel`), and Iroh QUIC P2P (`internal/irohp2p`) with optional end-to-end TLS 1.3 relay fallback (`kong relay serve` / TURN).
+   - Remote node operations route through the ingress `kongd`'s `PeerHub` (`node_id` targeting) so mobile clients can reach SSH-connected Linux hosts and peer Macs through one connection.
+4. **Two-Tier Admission Boundary**:
+   - Control-plane authorization distinguishes local kernel-verified same-UID Unix peers from authenticated external paired/mesh peers, with explicit capability checks for device management and desktop control.
+
+## 3. Hard Invariants & Non-Goals
+
+- **Zero background polling when unconfigured**: iCloud mesh signaling, Tailscale sync, and relay probes stay idle when signed out or when no peers are configured.
+- **Dirty-checked broadcasts**: `mesh_profile_changed`, `network_changed`, and `agent_index_delta` events emit only when visible values change.
+- **Non-Goals**: No dual-write JSON compatibility layers, no desktop ingress-gateway switching UI, and no separate SSH host registry outside `peer_nodes`.

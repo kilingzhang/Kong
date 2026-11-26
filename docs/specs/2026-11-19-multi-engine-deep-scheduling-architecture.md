@@ -1,10 +1,10 @@
 # L3 Engineering Architecture Specification and Implementation Plan: Kong Multi-Engine Session Kernel and Built-In Modular Deep Scheduling
 
-- **Status**: Reviewed & Finalized
+- **Status**: Superseded by [scheduling-and-sessions.md](scheduling-and-sessions.md) (historical implementation record)
 - **Complexity**: `L3 High-Risk / Architectural`
 - **Date**: 2026-11-19
 - **Software-stage strategy**: Start from a clean slate with no legacy baggage. Use `schema_version: 2` as the minimal data model. Upgrade existing developer-machine data once with the idempotent `kong state migrate` command.
-- **Related specs**: [2026-11-15-self-edit-architecture.md](2026-11-15-self-edit-architecture.md) · [2026-11-17-antigravity-session-chat.md](2026-11-17-antigravity-session-chat.md) · [2026-11-17-multi-host-workbench-architecture.md](2026-11-17-multi-host-workbench-architecture.md) · [kong-dispatch-model](../../.agents/skills/kong-dispatch-model/SKILL.md)
+- **Related specs**: [2026-11-25-unified-mesh-and-sqlite-architecture.md](2026-11-25-unified-mesh-and-sqlite-architecture.md)
 
 ---
 
@@ -410,7 +410,7 @@ type SchedulerModule interface {
    - `Goal [10]`: verifies remaining turn/token/wall-clock budget; if exceeded, transitions `Goal.Status = "paused"` and emits a clear pause card. Otherwise appends `<goal_contract>` with objective and remaining budget.
    - `Swarm [20]`: attaches unread board delta and peer roster. If the session is a Swarm `Coordinator` and `Orchestrator` is also enabled, sets `Swarm.CoordinatorPassthrough = true` and selects `planner` directly so coordination does not require per-message `exit_plan_mode` calls.
    - `Orchestrator [30]`: skipped on Coordinator when `CoordinatorPassthrough == true`; otherwise selects `planner` (`plan`/`plan_review`) or `executor` (`execute`) as `TurnOverride` and injects `<plan>` (wrapped in the untrusted-plan notice) or soft-gate reminders.
-2. **`OnApprovalRequest`**: runs synchronously before enqueueing `pendingReqs` or triggering `kong-dispatch-model` leave-state notifications, blocking disallowed tool calls during active `GateToolsUntil` windows without popping false approval prompts. `AskUserQuestion` is never blocked.
+2. **`OnApprovalRequest`**: runs synchronously before enqueueing `pendingReqs`, blocking disallowed tool calls during active `GateToolsUntil` windows without popping false approval prompts. `AskUserQuestion` is never blocked.
 3. **`OnStepObserved`**: incrementally updates `Orchestrator.InvocationsSinceHandoff`, `Orchestrator.ConsecutiveCmdFailures`, `Goal.UsedTokens`, and Swarm `scoped_edit` failure counters in memory.
 4. **`OnTurnSettled` (Strict `P1 -> P2 -> P3 -> P4` Cascade)**:
    - **P1 `FaultRecovery`**: catches 429 rate-limit / provider outage failures and rotates to the next entry in `ExecutionProfile.FailoverChain` while preserving `Session.ID` and `HandoffBundle`.

@@ -12,6 +12,10 @@ work.
 - **Dirty-check before broadcast or redraw**: compare state before emitting IPC events or invalidating UI; do not broadcast or redraw when no visible value or state changed.
 - **Streaming auto-follow scroll (`TrackScroll`)**: never write `ScrollState.Y` unconditionally every frame or while `scroll.Scrolling()` is active; that cancels mouse-wheel glides and trackpad momentum. Auto-follow must pin only when `Y >= MaxY` within tolerance and not actively scrolling. Every new or modified auto-following `TrackScroll` container needs `ui.Tester` regression tests and Stage 2 checks across mouse wheel, small-step trackpad swipes, and scrollbar drag, covering both unpinning away from bottom and scrolling back to bottom.
 - **Chronological thinking and tool interleaving**: every timeline surface (main chat, session detail, previews, galleries) renders reasoning (`thought`) and tool steps in exact chronological execution order. Never hoist or merge multiple thinking segments into one block above tool calls. Render single-call tool steps directly as a tool card without an extra group summary header, and preserve per-step collapse state independently.
+- **Sidechat in-place promotion**: fleeting (`闪念`) and branch (`支线`) sidechats share one underlying `sidechat` session model with full chat capabilities; promoting fleeting to branch mutates state in place on the same session ID without recreating the session or copying history.
+- **Domain-owned files and naming**: organize files, types, functions, and tests by product or technical domain—never by milestone, batch, Intention Group number, or one-off bug symptom (forbid names such as `*_m2.go`, `*_batch1_*.go`, `group6_*`, `*_v2.go`, `*_fixes_test.go`). When moving code into `internal/`, update callers directly instead of leaving pass-through wrapper files.
+- **Clean replacement on requirement pivots**: when changing or reversing an earlier requirement, protocol, storage layout, or UI flow, delete the superseded code branches, struct fields, RPCs, locale keys, migration shims, and tests asserting the retired behavior in the same change instead of stacking new flags around dead paths. Update the matching undated living domain spec (`docs/specs/<domain>.md`, `<= 160` lines: ownership, state boundaries, and invariants only), mark completed or superseded dated proposals (`docs/specs/YYYY-MM-DD-*.md`) `Status: Superseded by <domain>.md`, keep `docs/specs/README.md` and `// Active spec:` package comments in sync, and update the top-level living docs (`PRODUCT.md`, `DESIGN.md`, `AGENTS.md`) when affected—verified automatically by `doc_hygiene_test.go`.
+- **Explicit state ownership and shared infrastructure**: represent mutually exclusive UI or lifecycle states (active popover/menu, connection state, mode) with typed enums or cohesive sub-structs rather than scattered booleans (do not accumulate >2 mutually exclusive flags on a struct). Reuse shared packages (`internal/resourcediag`, `internal/binmgr`, `internal/kongdb`, unified main-thread dispatch, single draft types) instead of duplicating per-engine or local-vs-remote copies. Layering, domain naming, struct/file/function caps, runtime subprocess/TCC guards, and zero-caller/test-only symbol ratchets are enforced mechanically against [.arch-baseline.json](.arch-baseline.json) by `go run ./script/archlint` (run automatically by `./script/test.sh`; tighten downward after cleanups via `go run ./script/archlint --update-baseline`).
 - **Concurrent sessions**: multiple agent sessions may edit this repository concurrently without `git worktree` isolation. Re-read target files and confirm paths immediately before editing. If a file is unexpectedly missing or externally modified, search by symbol or identifier instead of recreating the old path. Check `ps` before builds or installing `/Applications/Kong.app`.
 
 ## Required Verification
@@ -41,13 +45,14 @@ the iOS build is already uploaded and the macOS draft is complete.
 
 ## Daily macOS Installation
 
-When the user asks to replace the daily Kong app, run `./script/install-daily.py`
-from the repository after the applicable verification. Add `--test '<regex>'`
-to run focused Go tests before replacing the app. The installer builds and signs
-an isolated copy of the current source, checks the signing team, replaces
-`/Applications/Kong.app`, and verifies that the relaunched process loads its core.
-If startup fails, it restores the previous bundle. Use Kong's built-in update
-flow for the background server.
+When replacing `/Applications/Kong.app` locally after the applicable verification, build a signed creation-ready bundle and install it through Kong's built-in atomic updater (never bare `go tool mygo build`, never ad-hoc `-sign -`, and never manually killing the running server):
+
+```sh
+./script/build-creation-bundle.sh --sign "$KONG_SIGN_IDENTITY" --out build/darwin-arm64/Kong.app
+/Applications/Kong.app/Contents/Helpers/kong update install --bundle build/darwin-arm64/Kong.app --json
+```
+
+`kong update install` swaps `/Applications/Kong.app` via a same-volume rename, asks the running client to relaunch, and restarts the background server only when `KongServerDomainSHA256` changed and sessions are idle.
 
 ## On-Demand Playbooks
 
@@ -55,9 +60,9 @@ Read only the matching reference before working in that area. The hard rules bel
 
 - **i18n and user-facing copy**: read `.agents/skills/kong-playbooks/references/i18n.md`. Never hardcode user-facing strings. Update `locales/en.json` and every target catalog in the same change. Never hand-edit `locales/catalog_gen.go`; regenerate it with `go tool mygo generate .`.
 - **Creation Mode**: read `.agents/skills/kong-playbooks/references/creation-mode.md`. The Creation Mode session, chat, patch stack, saved versions, build status, and apply/switch entries may use the daily store. Every process spawned to build, test, launch a canary, or perform acceptance must use its own `StateDir`, `KONG_PREFERENCES_PATH`, and `PathUserData`, and must clear `KONG_SERVER_SOCK`, `KONG_SERVER`, and `KONG_STATE_DIR`. Never attach to the daily server or write into the real store. Never hand-edit `active.json`, `boot_sentinel.json`, manifests, receipts, or cached binaries.
-- **Native app testing**: read `.agents/skills/kong-playbooks/references/native-app-testing.md`. Run MyGo headless tests first, then `cua-pool` Stage 2 with isolated state. Build `/Applications/Kong.app` only via `./script/build-creation-bundle.sh --sign "$KONG_SIGN_IDENTITY" --out build/darwin-arm64/Kong.app`; never bare `go tool mygo build`. Quit the tested app and its daemon, remove temporary bundles and state, and verify with `ps` that no test process remains.
+- **Native app testing**: read `.agents/skills/kong-playbooks/references/native-app-testing.md`. Run MyGo headless tests first, then `cua-pool` Stage 2 with isolated state when required. Build `/Applications/Kong.app` only via `./script/build-creation-bundle.sh --sign "$KONG_SIGN_IDENTITY" --out build/darwin-arm64/Kong.app`; never bare `go tool mygo build`. Quit the tested app and its daemon, remove temporary bundles and state, and verify with `ps` that no test process remains.
 - **Permissions and TCC**: read `.agents/skills/kong-playbooks/references/permissions.md`. Use MyGo `permissionflow` for every OS/TCC permission check, request, and Settings recovery flow. Passive preflight first; request just-in-time off the main thread on explicit user action; use `permissionflow.Guide` for denied or System Settings changes. Never scatter ad-hoc `AXIsProcessTrusted`, `CGRequestScreenCaptureAccess`, `AVCaptureDevice`, or shell `open x-apple.systempreferences:...` calls.
 - **Reference and competitor studies**: read `.agents/skills/kong-playbooks/references/reference-hygiene.md`. Distill conclusions into Markdown under `docs/archive/`. Delete raw recordings, frame trees, evidence dumps, temporary test bundles, and stale worktrees on every machine used. Verify no >100 MB media or cache remnants remain.
 - **UI design, surfaces, materials, color, icons, sprites, motion**: read `DESIGN.md`.
-- **Dispatcher sessions, sidechats, leave mode, notice cards**: read `.agents/skills/kong-dispatch-model/SKILL.md`.
+- **Requirement pivots, dead-code/zombie-chain cleanup, and periodic module audits**: read `.agents/skills/kong-architecture-hygiene/SKILL.md`.
 - **Stage 2 GUI acceptance and `mygo-automation`**: read the matching `*-verification` skill under `.agents/skills/`.

@@ -1,6 +1,6 @@
 # L3 Architecture Spec: Host Permission Unification & Shared Desktop
 
-- **Status**: Reviewed Revision, for grouped implementation and acceptance. Interfaces, states, and tests in this spec are implementation requirements.
+- **Status**: Superseded by [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md) (historical implementation record)
 - **2026-11-23 Evolution Note**: The path where Terminal / Agent / CUA delegated screenshots and desktop control via the `kong remotehost` CLI has been removed. The internal host-side native module and adapter layer were renamed to `internal/remotehost` and `internal/remotehostsvc` (paired with client-side `internal/remoteview`), unifying the wire protocol (`remotehost.*` RPC / `kong.remotehost.v1`) and internal implementation.
 - **Source Baseline**: Local workspace, `HEAD 4283f5a`. Section 2 records historical machine observations; Section 20 lists pending acceptance tests.
 - **Complexity**: `L3 Architectural`
@@ -133,7 +133,7 @@ Never use `tccutil reset` or wipe the TCC database to "solve" this.
 | Entry Point | Current Behavior & Design Dependencies |
 | --- | --- |
 | [terminal_methods.go](../../internal/kongd/terminal_methods.go), [management.go](../../internal/kongd/management.go), [tunnel.go](../../internal/kongd/sshtunnel/tunnel.go) | `terminal.create` does not currently retain the creator's Principal; SSH can forward to the local Unix socket; `sameUserManagement` only checks same UID. Tool attribution and local UI verification required by Section 10 must be added |
-| [applecloud_sync.go](../../applecloud_sync.go), [pairing.go](../../internal/kongd/pairing.go) | `ensureICloudMeshToken` issues (and upgrades legacy records in place to) view+control desktop credentials by default for devices on the same iCloud account, synced via end-to-end encrypted iCloud Keychain. `remoteServeHandler` must still verify desktop credentials even when `tailscale_owner` matches |
+| `applecloud_sync.go` (migrated to [mesh_registry.go](../../internal/kongd/mesh_registry.go)), [pairing.go](../../internal/kongd/pairing.go) | `ensureICloudMeshToken` issues (and upgrades legacy records in place to) view+control desktop credentials by default for devices on the same iCloud account, synced via end-to-end encrypted iCloud Keychain. `remoteServeHandler` must still verify desktop credentials even when `tailscale_owner` matches |
 | [tickets.go](../../internal/kongd/tickets.go) | `consume` returns the issuing principal by ticket and resource. New media routes add redeemer and live-authorization checks per §12.1 while keeping legacy terminal paths intact |
 | [staging.go](../../internal/kongd/staging.go), [paths.go](../../internal/kongd/paths.go), [server_update.go](../../server_update.go) | Version directory is shared across endpoints; current `Versions/Current` points directly to the app; updates check active Agent turns mainly. Sections 18 and 19 specify new activation and rollback behavior |
 

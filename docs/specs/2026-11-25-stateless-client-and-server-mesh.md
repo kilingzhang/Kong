@@ -1,6 +1,6 @@
 # L3 工程架构规范：无状态纯渲染客户端与 Server 对等组网架构
 
-- **状态**：草案待确认（按 Intention Group 1 → Group 6 顺序实施）
+- **状态**：已废弃（Status: Superseded by [mesh-and-store.md](mesh-and-store.md) — `mesh_profile.json`、`node_config.json` 与桌面端远程网关切换方案已被 SQLite 单库 `kong.db` 与统一网格架构替代）
 - **复杂度**：`L3 High-Risk / Architectural`
 - **日期**：2026-11-25
 - **设计原则**：只保留最终目标形态，不保留双轨兼容层、旧版镜像协议或进程内直连分支；历史本地配置与草稿通过启动时一次性迁移处理完毕后立即清理。

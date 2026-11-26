@@ -1,9 +1,9 @@
 # L3 Engineering Architecture Specification: Kong Agent-Native Perception and Operations
 
-- **Status**: Confirmed (the user confirmed naming, default policies, logging boundaries, and deferral of the capability catalog)
+- **Status**: Superseded by [creation-and-observability.md](creation-and-observability.md) (historical implementation record; `"Atelier / 我的世界"` was renamed to `"Creative Workshop / 创意工坊"`)
 - **Complexity**: `L3 High-Risk / Architectural`
 - **Date**: 2026-11-17
-- **Related specification**: [2026-11-15-creation-architecture.md](2026-11-15-creation-architecture.md)
+- **Related specification**: [2026-11-15-self-edit-architecture.md](2026-11-15-self-edit-architecture.md)
 
 ---
 

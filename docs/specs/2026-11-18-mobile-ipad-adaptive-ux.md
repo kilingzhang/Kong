@@ -1,6 +1,6 @@
 # L3 Engineering and Interaction Specification: Kong Mobile and iPad Adaptive Interface Rebuild
 
-- **Status**: Approved for Execution (implement and verify G1 through G6 in two stages)
+- **Status**: Superseded by [mobile-experience.md](mobile-experience.md) (opaque mobile surfaces and multi-row docked composer replaced by Liquid Glass and morphing compact capsule)
 - **Complexity**: `L3 High-Risk / Architectural`
 - **Date**: 2026-11-18
 - **Related documents**: [AGENTS.md](../../AGENTS.md) · [DESIGN.md](../../DESIGN.md)

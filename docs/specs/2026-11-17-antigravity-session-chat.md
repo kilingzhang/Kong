@@ -1,7 +1,7 @@
 # Session Interface Antigravity Alignment Specification
 
 Date: 2026-11-17
-Status: In progress
+Status: Superseded by [DESIGN.md](../../DESIGN.md) and [AGENTS.md](../../AGENTS.md) (turn spacing, user-bubble metadata placement, and chronological non-merged thinking blocks follow `DESIGN.md` §2.2 and `AGENTS.md` Core Invariants)
 Scope: session chat surfaces (timeline, folding, follow-up questions, message layout, composer, scroll feedback)
 Decisions:
 - Structure, density, type sizes, motion, and material layers align with Antigravity 2.32.1.

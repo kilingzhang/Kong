@@ -1,6 +1,6 @@
 # Creative Workshop Platform Design: Source Patches and Plugins First
 
-- **Status**: Proposed
+- **Status**: Superseded by [extensions.md](extensions.md) (`moejs` client plugins and standalone `game` surface were replaced by process-level Extension Bundles)
 - **Date**: 2026-11-17
 - **Scope**: the Creative Workshop supports two extension mechanisms first, source patches and plugins. Games are one plugin surface
 - **Prerequisite**: [Creative Workshop Naming and Information Architecture](2026-11-17-creative-workshop-naming.md)

@@ -1,6 +1,6 @@
 # L3 Engineering Architecture Specification: Multi-Network Auto-Mesh, Pairing v2, and iCloud Device Interconnect
 
-- **Status**: Approved (implement in stages by Intention Group 1 through 6)
+- **Status**: Superseded by [mesh-and-store.md](mesh-and-store.md) (pre-SQLite `hosts.json` and client-side `applecloud_sync.go` consolidated into `kongd` + `kong.db`)
 - **Complexity**: `L3 High-Risk / Architectural`
 - **Date**: 2026-11-18
 - **Related specifications**: [2026-11-17-multi-host-workbench-architecture.md](2026-11-17-multi-host-workbench-architecture.md) · [kong-remote-protocol.md](kong-remote-protocol.md)

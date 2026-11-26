@@ -1,6 +1,6 @@
 # L3 Architecture Spec: Zero-Account Cross-Network Direct Connect (Layer 2 P2P Hole Punching & Optional Self-Hosted Relay)
 
-- **Status**: Confirmed (implemented and verified sequentially from Group 1 → Group 6)
+- **Status**: Superseded by [mesh-and-store.md](mesh-and-store.md) (pure-Go `internal/kongd/p2p` and client `server_hub.go` replaced by native `internal/irohp2p` and unified server mesh)
 - **Complexity**: `L3 Architectural`
 - **Date**: 2026-11-19
 - **Related Specs**: [2026-11-18-multi-network-pairing-and-icloud-mesh.md](2026-11-18-multi-network-pairing-and-icloud-mesh.md) · [kong-remote-protocol.md](kong-remote-protocol.md)

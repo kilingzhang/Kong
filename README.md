@@ -1,6 +1,6 @@
 # Kong
 
-Kong is a macOS coding session client built with Go and MyGo.
+Kong is a native macOS and iOS coding session workbench built with Go and MyGo.
 
 ## Requirements
 

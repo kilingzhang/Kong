@@ -1,6 +1,6 @@
 # 多设备全通道自动组网、单一客户端内核与 SQLite 单库统一详细设计文档
 
-- **状态**：详细设计待审阅（审阅通过后按第 10 节 Intention Group 1 → Group 7 顺序实施）
+- **状态**：已废弃（Status: Superseded by [mesh-and-store.md](mesh-and-store.md) — 历史重构实施记录）
 - **复杂度**：`L3 High-Risk / Architectural`
 - **日期**：2026-11-25
 - **关联上下文**：整合多设备全通道组网重构与客户端/服务端边界统一结论（桌面端与移动端共用唯一客户端实现，差异仅限底层连接方式与宿主 OS 外壳）

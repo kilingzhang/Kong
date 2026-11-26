@@ -1,0 +1,29 @@
+# Mobile & iPad Native Experience
+
+- **Status**: Active
+- **Domain**: iOS and iPadOS adaptive layout, GPU glass materials, offline outbox, background keep-alive, voice, and Live Activities
+
+## 1. Code Ownership
+
+- **Background Keep-Alive & Audio Session**: [mobilekeepalive.go](../../internal/mobilekeepalive/mobilekeepalive.go), [mobile_keepalive.go](../../mobile_keepalive.go)
+- **Live Activities & Push Updates**: `internal/liveactivity`, [liveactivity_push.go](../../internal/kongd/liveactivity_push.go), [mobile_live_activity.go](../../mobile_live_activity.go)
+- **Native Voice Input**: `internal/mobilevoice`, [agent_voice_ios.go](../../agent_voice_ios.go)
+- **Mobile Layout, Outbox & Diff Review**: `mobile_*.go`
+
+## 2. Architecture & State Boundaries
+
+1. **GPU Liquid Glass & Touch-First Ergonomics**:
+   - On iOS/iPadOS (`Vibrancy() == false`), chrome and floating clusters render through MyGo's GPU `plugins/glass` (`Glass`, `Group`, `ScrollEdge`, `Blur`) while following [DESIGN.md](../../DESIGN.md) theme palettes and `Off` / Reduce Motion rules.
+   - Below `760pt` width, the sidebar becomes an edge-swipeable overlay drawer; interactive touch targets maintain at least `44×44pt`.
+   - The mobile composer rests as a compact `44pt` reading capsule and morphs into the full multi-row input bay on focus; session rows support momentum-gated horizontal swipe actions (archive/settle/delete).
+2. **Durable Offline Outbox & Fast Reconnect**:
+   - Prompts submitted while offline or mid-handoff enter a client outbox with optimistic timeline display, edit/cancel support, and idempotent drain upon `GatewayClient` reconnect (`reconnect_token` fast resume).
+   - Mobile Git diff views (`git_changes_pane.go`, [mobile_review_comments.go](../../mobile_review_comments.go)) support line/range inline review comments sent directly back to the active session.
+3. **Scoped Keep-Alive, Voice & Live Activities**:
+   - `internal/mobilekeepalive` activates OS background assertions and mix-with-others silent audio **only** while `ActiveConnections > 0`, releasing audio immediately when disconnected or disabled.
+   - iOS Live Activities surface active turn progress and pending approval prompts on the Lock Screen / Dynamic Island with `kong://` deep-link return.
+
+## 3. Hard Invariants & Non-Goals
+
+- **Paired macOS + iOS release discipline**: Every Kong release ships macOS and iOS TestFlight builds together via `./script/publish-release.sh --publish`.
+- **No mobile-only business state fork**: Mobile shares the same `GatewayClient`, session reducer, and node settings surface as desktop.

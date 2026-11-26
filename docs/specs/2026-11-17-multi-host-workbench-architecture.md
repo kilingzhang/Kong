@@ -1,6 +1,6 @@
 # L3 Engineering Architecture Specification: Kong 1-to-N Multi-Host Workbench Architecture
 
-- **Status**: Reviewed and hardened (deep review against the current repository code and security boundaries is complete; staged implementation follows the Intention Groups)
+- **Status**: Superseded by [mesh-and-store.md](mesh-and-store.md) (1-to-N client `ServerHub` replaced by single-gateway client + server mesh + `kong.db`)
 - **Complexity**: `L3 High-Risk / Architectural`
 - **Date**: 2026-11-17
 - **Related specifications**: [2026-11-15-self-edit-architecture.md](2026-11-15-self-edit-architecture.md) · [2026-11-17-agent-native-observability.md](2026-11-17-agent-native-observability.md)

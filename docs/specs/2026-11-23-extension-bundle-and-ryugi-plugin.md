@@ -1,13 +1,13 @@
 # L3 Architecture & Protocol Spec: Kong Extension Bundle System & Official Ryugi Integration Plugin (`ryugi`)
 
-- **Status**: Reviewed & Finalized — Rev 3 (code-level security review, upstream protocol audit, and 4 product decisions finalized)
+- **Status**: Superseded by [extensions.md](extensions.md) (historical implementation record)
 - **Complexity**: `L3 High-Risk / Architectural`
 - **Date**: 2026-11-23
 - **Core Principles & Repository Boundaries**:
   - **Respect the upstream author and brand**: Preserve **[Ryugi](https://github.com/Innei/ryugi)**'s original name, upstream author attribution `Innei`, CLI command `ryugi`, project directory `.ryugi/`, and all 10 upstream `skills/*/SKILL.md` texts verbatim—**no rebranding, reskinning, or rewritten copies**; positioned as "Kong's officially maintained deep integration bundle for Ryugi."
   - **Main Kong repository (`kong`)**: Implements the generic Extension Bundle Runtime (process-level extension foundation for the Creative Workshop `Plugin Host`), signature & permission verification, unified multi-engine mounting, cross-host `ExtViewBridge` preview bridge, and client management UI, decoupled from any plugin-specific business logic.
   - **Standalone adapter repository (`kong-plugin-ryugi`, plugin ID `ryugi`)**: Packages upstream `Innei/ryugi` per the Kong Extension Bundle standard (including full `LICENSE` and `Exhibit B` notice), Kong tool mapping (`kong-tools.md`), and `plugin.json`, downloaded on demand via GitHub Releases. The core `ryugi-artifacts` app continues to be fetched on demand by upstream's `ryugi.cjs` into Kong's isolated data directory—achieving **one-click install, one-click uninstall, and zero global leftovers**.
-- **Related Docs**: [PRODUCT.md](../../PRODUCT.md) · [2026-11-17-creative-workshop-platform.md](2026-11-17-creative-workshop-platform.md) · [2026-11-17-multi-host-workbench-architecture.md](2026-11-17-multi-host-workbench-architecture.md) · [2026-11-19-multi-engine-deep-scheduling-architecture.md](2026-11-19-multi-engine-deep-scheduling-architecture.md) · [kong-dispatch-model](../../.agents/skills/kong-dispatch-model/SKILL.md)
+- **Related Docs**: [PRODUCT.md](../../PRODUCT.md) · [2026-11-19-multi-engine-deep-scheduling-architecture.md](2026-11-19-multi-engine-deep-scheduling-architecture.md) · [2026-11-25-unified-mesh-and-sqlite-architecture.md](2026-11-25-unified-mesh-and-sqlite-architecture.md)
 
 ---
 
@@ -37,9 +37,9 @@
 4. **Zero-restart activation for live processes & unambiguous session binding**:
    - Exposing the CLI via the managed `<StateDir>/bin/ryugi` shim lets already-running shared `codex app-server`, 30-minute warm `claude`, Antigravity ACP, and open terminal PTYs pick it up immediately with **0 restarts**.
    - Leverage upstream `custom-hosts.cjs` + `cmd-comment-watch.cjs` (Protocol v1 + unsubscribe exit code `10`) to bind each watcher strictly by `session_id`, solving concurrent wakeups across shared `codex app-server` and multi-session workspaces.
-5. **Compatibility with Creative Workshop, built-in scheduler, and Leave mode**:
-   - Plugin manifests and registry records align with `WorkshopItem` (`mechanism: "plugin"`) from [2026-11-17-creative-workshop-platform.md](2026-11-17-creative-workshop-platform.md).
-   - Review events persist first into `ExtensionEventInbox` so busy `Swarm` turns never drop events, and follow Leave-mode (`leave`) forwarding and structured notice-card rules from [kong-dispatch-model](../../.agents/skills/kong-dispatch-model/SKILL.md).
+5. **Compatibility with Creative Workshop and built-in scheduler**:
+   - Plugin manifests and registry records align with the Extension Bundle runtime under `<StateDir>/extensions/`.
+   - Review events persist first into `ExtensionEventInbox` so busy `Swarm` turns never drop events, and render in chronological order per `AGENTS.md`.
 6. **License & upstream porting compliance**:
    - Follow upstream `docs/porting-to-a-new-harness.md`: keep `skills/*/SKILL.md` verbatim, adding only the `kong-tools.md` tool mapping and host bootstrap layer.
    - Follow `Ryugi License 1.0` sections 3.2–3.4: include the full `LICENSE`, copyright notice, and `Exhibit B`, clearly credit `Innei` and the `Ryugi` brand, and never repackage proprietary `ryugi-artifacts` assets inside the extension bundle.
@@ -375,7 +375,6 @@ After inspecting upstream `skills/artifacts/app/custom-hosts.cjs` and `cmd-comme
    - When the user clicks Submit on an artboard, document, whiteboard, or verification page, `cmd-comment-watch.cjs` executes `kong plugin deliver-event --plugin ryugi`, passing Protocol v1 JSON on `stdin` (`session`, `project`, `artifact`, `type: "ryugi-comments" | "ryugi-choices" | "ryugi-answers"`, `wakeMessage`, `event`).
    - `kongd` writes the event to the persistent session inbox **`ExtensionEventInbox`** (preventing silent drops when `Swarm` is mid-turn), wraps it in untrusted-review boundary tags, wakes idle sessions or queues for busy turns, and returns JSON receipt `{"delivered": true, "receipt": "..."}` on stdout.
    - **Session lifecycle sync**: If the target `session_id` is archived, deleted, or an expired fleeting sidechat, `kong plugin deliver-event` exits immediately with **exit code `10`**—matching `cmd-comment-watch.cjs`'s `UNSUBSCRIBE_EXIT_CODE = 10` contract so the watcher unsubscribes and exits cleanly with 0 zombie processes.
-   - **Leave-mode integration**: When the user is away in `leave` mode, pending artifact review cards emitted by agents are surfaced to the dispatcher's decision queue per [kong-dispatch-model](../../.agents/skills/kong-dispatch-model/SKILL.md).
 
 ### 5.3 Bootstrap, Three-Engine Skill Projection & Zero-Subprocess Progress Streaming
 

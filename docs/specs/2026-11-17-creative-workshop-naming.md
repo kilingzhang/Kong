@@ -1,6 +1,6 @@
 # Creative Workshop Naming and Information Architecture
 
-- **Status**: Implemented
+- **Status**: Superseded by [creation-and-observability.md](creation-and-observability.md) (historical implementation record)
 - **Date**: 2026-11-17
 - **Scope**: user-visible naming in Creation Mode, the Creative Workshop page structure, and reserved vocabulary for a future remote workshop
 - **Out of scope**: remote subscription or publishing implementation

@@ -1,6 +1,6 @@
 # L3 Engineering Architecture Specification: Kong Zero Self-Signing Self-Editing Product Architecture
 
-- **Status**: Proposed (core assumptions verified end to end on real hardware and on a clean virtual machine without CLT)
+- **Status**: Superseded by [creation-and-observability.md](creation-and-observability.md) and [extensions.md](extensions.md) (Creation Mode slot/canary baseline retained in `internal/creation`; `self-dev`, `codexsvc`, and `moejs` plugins retired)
 - **Complexity**: `L3 High-Risk / Architectural`
 - **Date**: 2026-11-15
 

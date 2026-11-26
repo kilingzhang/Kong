@@ -1,6 +1,6 @@
 # L3 Engineering & Interaction Specification: Kong Mobile Experience Upgrade (T3 Parity + iOS Native Polish)
 
-- **Status**: Approved for Group-by-Group Execution (`G1`–`G8`)
+- **Status**: Superseded by [mobile-experience.md](mobile-experience.md) (historical implementation record)
 - **Complexity**: `L3 High-Risk / Architectural`
 - **Date**: 2026-11-22
 - **Related documents**: [AGENTS.md](../../AGENTS.md) · [DESIGN.md](../../DESIGN.md) · [2026-11-18-mobile-ipad-adaptive-ux.md](2026-11-18-mobile-ipad-adaptive-ux.md)
