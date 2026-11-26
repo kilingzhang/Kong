@@ -3,8 +3,8 @@
 # By default, root-package test builds:
 #   1) disable SSA optimization/inlining and limit backend concurrency (-N -l -c=1)
 #      while preserving full Go stack traces (pclntab); set KONG_TEST_OPTIMIZE=1 to opt out.
-#   2) exclude server-only Tailscale/gVisor and MoeJS archives from the root UI test binary
-#      (-tags kong_no_tailscale,kong_no_moejs), cutting linker RSS and binary size in half
+#   2) exclude server-only Tailscale/gVisor archives from the root UI test binary
+#      (-tags kong_no_tailscale), cutting linker RSS and binary size in half
 #      while keeping full dependencies for ./internal/kongd and ./cmd/... tests;
 #      set KONG_TEST_FULL_DEPS=1 to opt out.
 set -eu
@@ -16,7 +16,28 @@ fi
 export GOGC="${GOGC:-50}"
 export GOMEMLIMIT="${GOMEMLIMIT:-1200MiB}"
 build_p="${KONG_TEST_BUILD_P:-2}"
-slim_root_tags="kong_no_tailscale,kong_no_moejs"
+slim_root_tags="kong_no_tailscale"
+
+if [ "${KONG_SKIP_ARCHLINT:-0}" != "1" ] && [ -f .arch-baseline.json ]; then
+  archlint_bin=".build/archlint"
+  rebuild_archlint=0
+  if [ ! -x "$archlint_bin" ]; then
+    rebuild_archlint=1
+  else
+    for archlint_src in script/archlint/main.go internal/archlint/*.go; do
+      if [ "$archlint_src" -nt "$archlint_bin" ]; then
+        rebuild_archlint=1
+        break
+      fi
+    done
+  fi
+  if [ "$rebuild_archlint" = "1" ]; then
+    mkdir -p .build
+    go build -o "${archlint_bin}.$$" ./script/archlint
+    mv -f "${archlint_bin}.$$" "$archlint_bin"
+  fi
+  "$archlint_bin" --root .
+fi
 
 run_go_test() {
   if [ "${KONG_TEST_OPTIMIZE:-0}" = "1" ]; then

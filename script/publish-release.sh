@@ -1129,6 +1129,7 @@ python3 -m py_compile "$SCRIPT_DIR/publish-ios-testflight.py"
 go tool mygo i18n check .
 go tool mygo generate .
 go tool mygo vet .
+go run ./script/archlint --root "$REPO_ROOT"
 
 REMOTEHOST_DYLIB=""
 if [ -d "$REPO_ROOT/internal/remotehost/swift" ]; then
