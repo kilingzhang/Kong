@@ -1,0 +1,134 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/kongd"
+)
+
+func TestSidebarExtensionActions(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Interface.Material = 1
+	a.material = 1
+	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+	a.agent.daemonLoaded = true
+	a.sidebarWidth = 288
+	desktop := true
+	a.platformDesktopOverride = &desktop
+
+	tt := newTester(t, a)
+	tt.SetScale(2)
+	getButton := func(label string) ui.AccessInfo {
+		t.Helper()
+		info, ok := tt.AccessByRole(ui.RoleButton, label)
+		if !ok {
+			t.Fatalf("missing footer button %q", label)
+		}
+		return info
+	}
+	assertAbsent := func(label string) {
+		t.Helper()
+		if _, ok := tt.AccessByRole(ui.RoleButton, label); ok {
+			t.Fatalf("unexpected footer button %q", label)
+		}
+	}
+	assertAbsent("Ryugi")
+
+	ryugi := kongd.ExtensionSidebarAction{ID: "home", Label: "Ryugi", Icon: "ryugi", RouteKind: "hub"}
+	other := kongd.ExtensionSidebarAction{ID: "home", Label: "Release Notes", Icon: "unknown.fixture", RouteKind: "hub", Subpath: "releases"}
+	extensions := []kongd.ExtensionStatusInfo{
+		sidebarActionTestExtension("ryugi", true, ryugi),
+		sidebarActionTestExtension("release-notes", true, other),
+	}
+	a.applyExtensionsSnapshot(extensions, nil)
+	tt.Frame()
+	labels := []string{"Send Feedback", ryugi.Label, other.Label, "Open Usage", "Open Settings"}
+	img, all := tt.Image(), tt.AccessAll()
+	metrics := make([]inkMetrics, 0, len(labels))
+	for _, label := range labels {
+		m := mustMeasureAction(t, all, img, label, 2, -1)
+		if m.bounds.W != 32 || m.bounds.H != 32 || m.inkW == 0 || m.inkH == 0 {
+			t.Fatalf("%q pill=%+v ink=%dx%d", label, m.bounds, m.inkW, m.inkH)
+		}
+		if i := len(metrics); i > 0 {
+			prev := metrics[i-1].bounds
+			if m.bounds.X != prev.X+36 || m.bounds.Y != prev.Y {
+				t.Fatalf("%q bounds=%+v must follow %q bounds=%+v", label, m.bounds, labels[i-1], prev)
+			}
+		}
+		metrics = append(metrics, m)
+	}
+	saveActionStripSnapshot(t, img, metrics, "sidebar-extension-actions", 2)
+	saveFooterFullFrame(t, img, "sidebar-extension-actions-full.png")
+
+	for _, entry := range []extensionSidebarAction{{pluginID: "ryugi", action: ryugi}, {pluginID: "release-notes", action: other}} {
+		bounds := getButton(entry.action.Label).Bounds
+		tt.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+		key := extensionActionWindowKey{pluginID: entry.pluginID, actionID: entry.action.ID}
+		surface := a.extUI.actionWindows[key]
+		if surface == nil || surface.SidebarAction == nil || *surface.SidebarAction != entry.action {
+			t.Fatalf("clicking %q did not open its manifest action", entry.action.Label)
+		}
+	}
+	if len(a.extUI.actionWindows) != 2 {
+		t.Fatal("actions with the same ID in different plugins must open separate windows")
+	}
+
+	extensions[0].Record.Enabled = false
+	a.applyExtensionsSnapshot(extensions, nil)
+	tt.Frame()
+	assertAbsent(ryugi.Label)
+	getButton(other.Label)
+	if a.extUI.actionWindows[extensionActionWindowKey{pluginID: "ryugi", actionID: ryugi.ID}] != nil {
+		t.Fatal("Ryugi window remained open after disabling the plugin")
+	}
+
+	desktop = false
+	tt.Frame()
+	assertAbsent(other.Label)
+
+	// A full extension strip must leave the built-in controls in view even
+	// at the minimum sidebar width while an app update is available.
+	desktop = true
+	a.sidebarWidth = 220
+	a.updater.phase = updatePhaseAvailable
+	a.updater.availableVersion = "0.2.3"
+	moreActions := []kongd.ExtensionSidebarAction{other}
+	for _, label := range []string{"Builds", "Requests", "Reports", "History"} {
+		moreActions = append(moreActions, kongd.ExtensionSidebarAction{ID: label, Label: label, RouteKind: "hub"})
+	}
+	a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{sidebarActionTestExtension("release-notes", true, moreActions...)}, nil)
+	tt.Frame()
+	toggle := getButton("Toggle Appearance").Bounds
+	update := getButton("Kong 0.2.3 available — Click to download").Bounds
+	feedback := getButton("Send Feedback").Bounds
+	usage := getButton("Open Usage").Bounds
+	settings := getButton("Open Settings").Bounds
+	if update.W != 32 || toggle.X+toggle.W > update.X || update.X+update.W > feedback.X ||
+		usage.X+usage.W > settings.X || settings.X+settings.W > a.sidebarWidth-8 {
+		t.Fatalf("extension overflow displaced built-in buttons: toggle=%+v update=%+v feedback=%+v usage=%+v settings=%+v",
+			toggle, update, feedback, usage, settings)
+	}
+	tt.Scroll(feedback.X+feedback.W+12, feedback.Y+12, 500, 0)
+	tt.Frame()
+	history := getButton("History").Bounds
+	if history.X < feedback.X+feedback.W || history.X+history.W > usage.X {
+		t.Fatalf("scrolling did not reveal the last extension between feedback and usage: %+v", history)
+	}
+}
+
+func sidebarActionTestExtension(id string, enabled bool, actions ...kongd.ExtensionSidebarAction) kongd.ExtensionStatusInfo {
+	return kongd.ExtensionStatusInfo{
+		Record: kongd.ExtensionRecord{ID: id, Enabled: enabled},
+		Manifest: &kongd.ExtensionManifest{
+			ID: id, UI: &kongd.ExtensionUISpec{SidebarActions: actions},
+		},
+	}
+}

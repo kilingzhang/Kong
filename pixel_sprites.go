@@ -54,6 +54,14 @@ func renderPixelOrbitSpinner(c *ui.Context, size float32, dark bool, p uiPalette
 	return pixelart.RenderOrbitSpinner(c, size, dark, toPixelArtPalette(dark, p), disableMotion)
 }
 
+func renderSessionLoadingSprite(c *ui.Context, sessionID string, size float32, dark bool, p uiPalette, disableMotion bool) ui.Element {
+	return pixelart.RenderSessionLoader(c, sessionID, size, dark, toPixelArtPalette(dark, p), disableMotion)
+}
+
+func renderPixelLoaderKind(c *ui.Context, kind pixelart.LoaderKind, size float32, dark bool, p uiPalette, disableMotion bool) ui.Element {
+	return pixelart.RenderLoader(c, kind, size, dark, toPixelArtPalette(dark, p), disableMotion)
+}
+
 func renderPixelTurnGlint(c *ui.Context, size float32, prog float32, dark bool, p uiPalette) ui.Element {
 	return pixelart.RenderTurnGlint(c, size, prog, dark, toPixelArtPalette(dark, p))
 }

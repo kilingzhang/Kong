@@ -737,18 +737,26 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	tt.SetDark(true)
 	tt.SetVibrancy(false)
 
-	// 1. Settings -> Integrations -> Antigravity Account card.
-	click(t, tt, "Integrations")
+	// 1. Settings -> Agents -> Antigravity CLI -> Manage subpage -> Antigravity Account card.
+	click(t, tt, "Agents")
 	drain()
 	tt.Frame()
 
+	for _, want := range []string{"Agents & Accounts", "Antigravity CLI", "Manage"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing Agents text %q, texts=%v", want, tt.Texts())
+		}
+	}
+	click(t, tt, "Manage")
+	tt.Frame()
+
 	for _, want := range []string{
-		"CLI Runtimes", "Antigravity CLI",
+		"Antigravity CLI",
 		"Antigravity Account", "Authentication method", "Google Account (OAuth)",
 		"Account status", "Not signed in", "Sign in with Google",
 	} {
 		if !tt.HasText(want) {
-			t.Fatalf("missing Integrations text %q, texts=%v", want, tt.Texts())
+			t.Fatalf("missing Antigravity subpage text %q, texts=%v", want, tt.Texts())
 		}
 	}
 
@@ -810,19 +818,13 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	}
 	maybeWriteRenderSnapshot(t, "agy-settings-integrations-light-zh.png", tt)
 
-	// 2. Settings -> Integrations -> Import History -> Antigravity.
+	// 2. Settings -> Sessions -> Import History subpage -> Antigravity.
 	a.prefs.Interface.Language = "en"
 	tt.SetDark(true)
 	tt.Frame()
-	click(t, tt, "Integrations")
+	click(t, tt, "Sessions")
+	click(t, tt, "Import History")
 	tt.Frame()
-	for range 8 {
-		if _, ok := tt.Find("Antigravity"); ok {
-			break
-		}
-		tt.Scroll(500, 300, 0, 600)
-		tt.Frame()
-	}
 
 	a.historyImport.agent = agentsvc.EngineAntigravity
 	a.historyImport.projectID = proj.ID

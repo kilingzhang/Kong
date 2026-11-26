@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"kong/internal/creation"
 	_ "kong/internal/fdlimit"
 	"kong/internal/kongd"
+	"kong/internal/nodebridge"
 	"kong/internal/windowchrome"
 	"kong/locales"
 )
@@ -90,8 +90,10 @@ type app struct {
 	notices                   notificationRuntime
 	feedback                  feedbackReportState
 	server                    serverRuntime
-	hub                       serverHub
+	gw                        gatewayRuntime
+	nodeBridge                nodebridge.Bridge
 	extUI                     extensionUIState
+	deviceUI                  deviceUIState
 	translation               translationPluginRuntime
 	uiDispatch                uiMainDispatchState
 	sshPrompts                sshPromptCenter
@@ -100,7 +102,6 @@ type app struct {
 	cloudMesh                 appleCloudState
 	mobileKeepAlive           mobileKeepAliveState
 	mobileLiveActivity        mobileLiveActivityState
-	deviceRelay               deviceRelayState
 	qrScanner                 mobileQRScannerState
 	pendingOpenURL            string
 	layout                    *workspaceLayout
@@ -130,6 +131,9 @@ type app struct {
 	metalHUDScale             float64
 	metalHUDMainEnabled       bool
 	metalHUDAppliedLayout     string
+	metalHUDSampledAt         time.Time
+	metalHUDSampledLayout     string
+	metalHUDSampled           ui.PerfMetrics
 	collapsed                 bool
 	phoneWorkspace            bool
 	phoneOnSessionList        bool
@@ -174,11 +178,13 @@ type app struct {
 	term                      terminalRuntime
 	filePreviews              map[string]*filePreviewPane
 	remoteMediaCacheDir       string
-	remoteMediaProxy          *remoteMediaProxy
 	explorers                 map[string]*explorerPane
 	gitChanges                map[string]*gitChangesPane
 	gitChangesFileListHeight  float32
 	rightPanels               map[string]*rightPanelPane
+	panelSelections           map[string]*panelSelectionState
+	hiddenRightPanels         map[string]*hiddenRightPanel
+	closedRightPanelTabs      map[string][]closedRightPanelTab
 	rpSubBlockParents         map[string]string
 	localServersCache         localServersCacheState
 	openInAppHook             func(appID, dirPath string) error
@@ -205,7 +211,7 @@ func newApp() *app {
 		sidebarWidth:      uiMetrics(false).SidebarWidth,
 		settings:          newSettingsState(),
 		notices:           notificationRuntime{previewPos: -1},
-		hub:               newServerHub(),
+		gw:                newGatewayRuntime(),
 		agent:             newAgentFrontendState(),
 		term:              newTerminalRuntime(),
 		creation:          newCreationFrontendState(),
@@ -213,8 +219,10 @@ func newApp() *app {
 		filePreviews:      make(map[string]*filePreviewPane),
 		explorers:         make(map[string]*explorerPane),
 		gitChanges:        make(map[string]*gitChangesPane),
-		rightPanels:       make(map[string]*rightPanelPane),
-		rpSubBlockParents: make(map[string]string),
+		rightPanels:          make(map[string]*rightPanelPane),
+		hiddenRightPanels:    make(map[string]*hiddenRightPanel),
+		closedRightPanelTabs: make(map[string][]closedRightPanelTab),
+		rpSubBlockParents:    make(map[string]string),
 	}
 	a.sshPrompts = newSSHPromptCenter(a)
 	a.layout.onCloseBlock = a.parkSideChatPanesForClosingBlock
@@ -243,18 +251,18 @@ func (a *app) deletePaneBlock(blockID string) {
 	a.destroyExplorerPane(blockID)
 	a.destroyGitChangesPane(blockID)
 	a.destroyRightPanelPane(blockID)
+	a.destroyPanelSelection(blockID)
+	a.destroyHiddenRightPanelsForDraftBlock(blockID)
+	a.destroyClosedRightPanelTabsForDraftBlock(blockID)
 	delete(a.agent.panes, blockID)
 	a.deleteTerminalBlock(blockID)
 }
 
 func (a *app) currentLocale() string {
-	if a.settings.editingRemotePrefsID != "" && a.settings.localLocaleOverride != "" {
-		return a.settings.localLocaleOverride
-	}
 	if a.prefs.Interface.Language != "" {
 		return a.prefs.Interface.Language
 	}
-	if a.runtimeReady {
+	if a.runtimeReady && !isGoTestProcess() {
 		return mygo.App.Locale()
 	}
 	if env := i18n.Normalize(os.Getenv("MYGO_LOCALE")); env != "" {
@@ -264,13 +272,10 @@ func (a *app) currentLocale() string {
 }
 
 func (a *app) effectiveLocale(c *ui.Context) string {
-	if a.settings.editingRemotePrefsID != "" && a.settings.localLocaleOverride != "" {
-		return a.settings.localLocaleOverride
-	}
 	if a.prefs.Interface.Language != "" {
 		return a.prefs.Interface.Language
 	}
-	if a.runtimeReady {
+	if a.runtimeReady && !isGoTestProcess() {
 		if c != nil {
 			if loc := c.Locale(); loc != "" {
 				return loc
@@ -298,10 +303,7 @@ func (a *app) setLanguage(tag string) {
 	tag = normalizeLanguagePreference(tag)
 	a.prefs.Interface.Language = tag
 	a.preferencesChanged()
-	if a.settings.editingRemotePrefsID != "" {
-		return
-	}
-	if a.runtimeReady {
+	if a.runtimeReady && !isGoTestProcess() {
 		mygo.App.SetLocale(tag)
 	}
 	a.refreshLocalizedChrome()
@@ -430,7 +432,6 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, uiPalette, UIMetrics) {
 	}
 	uiFont := a.uiFontFamily()
 	livePreview := a.themeEditorOpen() && a.themes.preview &&
-		(a.themes.targetServerID == "" || a.themes.targetServerID == localServerID) &&
 		(a.themes.draft.Appearance == "dark") == dark
 	key := appliedThemeCacheKey{
 		valid:        true,
@@ -735,6 +736,13 @@ func (a *app) view(c *ui.Context) {
 	if !a.screensaver.open {
 		c.OnWindowShortcut(0, ui.KeyBack, func() { a.navigateHistory(-1) })
 		c.OnWindowShortcut(0, ui.KeyForward, func() { a.navigateHistory(1) })
+		if !a.onboarding.open && !a.usage.open && !a.settings.inWindowOpen && !a.agent.paletteOpen {
+			c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
+				if win := a.ensureLayout().activeWindow(); win != nil {
+					a.reopenLastClosedRightPanelTab(win.FocusedBlockID)
+				}
+			})
+		}
 	}
 
 	if a.compactWorkspace {
@@ -811,6 +819,7 @@ func (a *app) view(c *ui.Context) {
 	a.renderPlatformSettings(c, p)
 	a.renderPlatformQRScanner(c, p)
 	a.renderGlobalRemoteModals(c, p, false)
+	a.renderFloatingDeviceMiniPlayer(c, t, p)
 	a.renderFeedbackOverlay(c, p, false)
 	a.agentImagePreviewOverlayForWindow(c, t, p, false)
 	a.agentImageEditorOverlayForWindow(c, t, p, false)
@@ -1886,11 +1895,9 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	}
 	a.refreshSystemAppearance()
 	a.syncNativeAppearance()
-	if !opts.Canary {
-		showOnboardingByDefault := runtime.GOOS != "darwin" || currentCreationBundleMeta(a).ReleaseBuild
-		if a.shouldShowOnboardingOnLaunch(showOnboardingByDefault) {
-			a.startOnboarding(false)
-		}
+	if !opts.Canary && os.Getenv("KONG_OPEN_ONBOARDING") == "1" && os.Getenv("KONG_SKIP_ONBOARDING") != "1" {
+		a.onboarding.promptChecked = true
+		a.startOnboarding(false)
 	}
 	if !opts.Canary && !a.onboarding.open && os.Getenv("KONG_OPEN_SCREENSAVER") == "1" {
 		a.startScreensaver()

@@ -86,19 +86,30 @@ func (a *app) renderAgentSideChatHeader(
 		}
 
 		if !sess.IsRetainedSideChat() {
+			promoteDisabled := sess.ID == ""
 			promote := ui.ButtonBase(c.Key("sidechat-promote-"+blk.ID)).
 				Size(btnSize, btnSize).Radius(8).Center().Shrink(0).Label(tx.AgentSideChatPromote()).
-				Tooltip(tx.AgentSideChatPromoteHint())
-			if promote.Pressed() {
-				promote.Background(p.Pressed)
-			} else if touchHover(c, promote) {
-				promote.Background(p.Hover)
+				Tooltip(tx.AgentSideChatPromoteHint()).
+				Disabled(promoteDisabled)
+			if !promoteDisabled {
+				if promote.Pressed() {
+					promote.Background(p.Pressed)
+				} else if touchHover(c, promote) {
+					promote.Background(p.Hover)
+				}
+				applyTouchPressScale(c, promote, 0.92, disableMotion)
 			}
-			applyTouchPressScale(c, promote, 0.92, disableMotion)
 			promote.Children(func() {
-				agentForkIcon.actionView(c, headerActionTone)
+				color := headerActionTone
+				if promoteDisabled {
+					color = tones.Tertiary.Alpha(0.55)
+				}
+				agentForkIcon.actionView(c, color)
 			})
 			promote.OnClick(func() {
+				if promoteDisabled {
+					return
+				}
 				a.touchHapticMedium(c)
 				a.agentPromoteSideChat(sess.ID)
 				c.Services().Invalidate()
@@ -166,6 +177,20 @@ func (a *app) renderAgentSideChatHeader(
 		})
 		del.OnClick(func() {
 			a.touchHapticWarning(c)
+			if sess.ID == "" {
+				if rpID := a.rightPanelOwningSubBlock(blk.ID); rpID != "" {
+					if rp := a.rightPanels[rpID]; rp != nil {
+						for _, s := range rp.surfaces {
+							if s.SubBlockID == blk.ID {
+								a.closeRightPanelSurface(rpID, rp, s.ID)
+								break
+							}
+						}
+					}
+				}
+				c.Services().Invalidate()
+				return
+			}
 			a.agentRequestDeleteSideChat(sess)
 			c.Services().Invalidate()
 		})

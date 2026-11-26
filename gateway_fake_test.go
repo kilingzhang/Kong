@@ -1,0 +1,376 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"kong/internal/agentsvc"
+	"kong/internal/kongd"
+)
+
+// FakeGatewayCall records one RPC sent by the stateless UI client to GatewayClient.
+type FakeGatewayCall struct {
+	NodeID string
+	Method string
+	Params json.RawMessage
+}
+
+// FakeGatewayHandler handles one mocked RPC call in memory with zero processes or disk.
+type FakeGatewayHandler func(ctx context.Context, nodeID string, params json.RawMessage) (any, error)
+
+// FakeGateway is a pure in-memory GatewayClient test double enabling millisecond,
+// zero-process, zero-disk ui.Tester tests that assert both UI rendering and outgoing RPCs.
+type FakeGateway struct {
+	mu          sync.Mutex
+	hostID      string
+	endpoint    string
+	connected   bool
+	seq         uint64
+	bootstrap   kongd.BootstrapOutput
+	handlers    map[string]FakeGatewayHandler
+	nodeHandler map[string]map[string]FakeGatewayHandler
+	fallback    func(ctx context.Context, nodeID, method string, params json.RawMessage) (any, error)
+	termClient  *kongd.Client
+	calls       []FakeGatewayCall
+	onEvent     func(kongd.SequencedEvent)
+}
+
+func newFakeGateway(hostID string) *FakeGateway {
+	if strings.TrimSpace(hostID) == "" {
+		hostID = "host:fake-gateway"
+	}
+	mp := kongd.DefaultMeshProfile()
+	nc := kongd.DefaultNodeConfig(kongd.ServerSettings{})
+	return &FakeGateway{
+		hostID:      hostID,
+		endpoint:    "fake://" + hostID,
+		connected:   true,
+		handlers:    make(map[string]FakeGatewayHandler),
+		nodeHandler: make(map[string]map[string]FakeGatewayHandler),
+		bootstrap: kongd.BootstrapOutput{
+			ServerStatus: kongd.ServerStatus{
+				Running: true,
+				HostID:  hostID,
+			},
+			MeshProfile: &mp,
+			NodeConfig:  &nc,
+		},
+	}
+}
+
+func (f *FakeGateway) Handle(method string, fn FakeGatewayHandler) {
+	f.mu.Lock()
+	f.handlers[method] = fn
+	f.mu.Unlock()
+}
+
+func (f *FakeGateway) HandleNode(nodeID, method string, fn FakeGatewayHandler) {
+	f.mu.Lock()
+	if f.nodeHandler[nodeID] == nil {
+		f.nodeHandler[nodeID] = make(map[string]FakeGatewayHandler)
+	}
+	f.nodeHandler[nodeID][method] = fn
+	f.mu.Unlock()
+}
+
+func (f *FakeGateway) SetBootstrap(boot kongd.BootstrapOutput) {
+	f.mu.Lock()
+	f.bootstrap = boot
+	f.mu.Unlock()
+}
+
+func (f *FakeGateway) Calls() []FakeGatewayCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]FakeGatewayCall, len(f.calls))
+	copy(out, f.calls)
+	return out
+}
+
+func (f *FakeGateway) CallCount(method string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if c.Method == method {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *FakeGateway) EmitEvent(nodeID, eventType string, payload any) {
+	raw, _ := json.Marshal(payload)
+	f.mu.Lock()
+	f.seq++
+	ev := kongd.SequencedEvent{
+		Type:   eventType,
+		NodeID: nodeID,
+		Seq:    f.seq,
+		Data:   raw,
+	}
+	cb := f.onEvent
+	f.mu.Unlock()
+	if cb != nil {
+		cb(ev)
+	}
+}
+
+func (f *FakeGateway) CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error) {
+	raw, seq, err := f.CallNodeRaw(ctx, nodeID, method, params)
+	if err != nil {
+		return seq, err
+	}
+	if out != nil && len(raw) > 0 && string(raw) != "null" {
+		if uErr := json.Unmarshal(raw, out); uErr != nil {
+			return seq, uErr
+		}
+	}
+	return seq, nil
+}
+
+func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error) {
+	var rawParams json.RawMessage
+	if params != nil {
+		if existing, ok := params.(json.RawMessage); ok {
+			rawParams = existing
+		} else {
+			b, err := json.Marshal(params)
+			if err != nil {
+				return nil, 0, err
+			}
+			rawParams = b
+		}
+	}
+	f.mu.Lock()
+	if !f.connected {
+		f.mu.Unlock()
+		return nil, 0, errors.New("fake gateway disconnected")
+	}
+	f.seq++
+	seq := f.seq
+	f.calls = append(f.calls, FakeGatewayCall{NodeID: nodeID, Method: method, Params: rawParams})
+	var h FakeGatewayHandler
+	if nodeID != "" {
+		if nh := f.nodeHandler[nodeID]; nh != nil {
+			h = nh[method]
+		}
+	}
+	if h == nil {
+		h = f.handlers[method]
+	}
+	fb := f.fallback
+	termCli := f.termClient
+	f.mu.Unlock()
+
+	if h == nil && termCli != nil && strings.HasPrefix(method, "terminal.") {
+		return termCli.CallNodeRaw(ctx, nodeID, method, rawParams)
+	}
+	if h == nil {
+		if fb != nil {
+			res, err := fb(ctx, nodeID, method, rawParams)
+			if err != nil {
+				return nil, seq, err
+			}
+			if res == nil {
+				return json.RawMessage(`{}`), seq, nil
+			}
+			if rawRes, ok := res.(json.RawMessage); ok {
+				return rawRes, seq, nil
+			}
+			b, err := json.Marshal(res)
+			if err != nil {
+				return nil, seq, err
+			}
+			return json.RawMessage(b), seq, nil
+		}
+		switch method {
+		case "config.mesh.get":
+			f.mu.Lock()
+			var mp kongd.MeshProfile
+			if f.bootstrap.MeshProfile != nil {
+				mp = *f.bootstrap.MeshProfile
+			} else {
+				mp = kongd.DefaultMeshProfile()
+			}
+			f.mu.Unlock()
+			b, _ := json.Marshal(mp)
+			return json.RawMessage(b), seq, nil
+		case "config.mesh.set":
+			var in kongd.MeshProfileSetInput
+			if err := json.Unmarshal(rawParams, &in); err != nil {
+				return nil, seq, err
+			}
+			next := in.Profile
+			kongd.NormalizeMeshProfile(&next)
+			f.mu.Lock()
+			var prevRev uint64
+			if f.bootstrap.MeshProfile != nil {
+				prevRev = f.bootstrap.MeshProfile.Revision
+			}
+			next.Revision = prevRev + 1
+			cp := next
+			f.bootstrap.MeshProfile = &cp
+			f.mu.Unlock()
+			b, _ := json.Marshal(next)
+			return json.RawMessage(b), seq, nil
+		case "config.node.get":
+			f.mu.Lock()
+			var nc kongd.NodeConfig
+			if f.bootstrap.NodeConfig != nil {
+				nc = *f.bootstrap.NodeConfig
+			} else {
+				nc = kongd.DefaultNodeConfig(kongd.ServerSettings{})
+			}
+			f.mu.Unlock()
+			b, _ := json.Marshal(nc)
+			return json.RawMessage(b), seq, nil
+		case "config.node.set":
+			var in kongd.NodeConfigSetInput
+			if err := json.Unmarshal(rawParams, &in); err != nil {
+				return nil, seq, err
+			}
+			next := in.Config
+			kongd.NormalizeNodeConfig(&next)
+			f.mu.Lock()
+			var prevRev uint64
+			if f.bootstrap.NodeConfig != nil {
+				prevRev = f.bootstrap.NodeConfig.Revision
+			}
+			next.Revision = prevRev + 1
+			cp := next
+			f.bootstrap.NodeConfig = &cp
+			f.mu.Unlock()
+			b, _ := json.Marshal(next)
+			return json.RawMessage(b), seq, nil
+		}
+		return nil, seq, fmt.Errorf("fake gateway: unhandled method %q (node=%q)", method, nodeID)
+	}
+	res, err := h(ctx, nodeID, rawParams)
+	if err != nil {
+		return nil, seq, err
+	}
+	if res == nil {
+		return json.RawMessage(`{}`), seq, nil
+	}
+	if rawRes, ok := res.(json.RawMessage); ok {
+		return rawRes, seq, nil
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		return nil, seq, err
+	}
+	return json.RawMessage(b), seq, nil
+}
+
+func (f *FakeGateway) Bootstrap(ctx context.Context) (kongd.BootstrapOutput, error) {
+	f.mu.Lock()
+	if !f.connected {
+		f.mu.Unlock()
+		return kongd.BootstrapOutput{}, errors.New("fake gateway disconnected")
+	}
+	boot := f.bootstrap
+	f.mu.Unlock()
+	return boot, nil
+}
+
+func (f *FakeGateway) DialRaw(context.Context) (net.Conn, error) {
+	return nil, errors.New("fake gateway does not support raw TCP dialing")
+}
+
+func (f *FakeGateway) PrepareExtensionHTTPRequest(*http.Request) {}
+func (f *FakeGateway) isInlineTestDouble() bool                  { return true }
+func (f *FakeGateway) RawClient() *kongd.Client {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.termClient
+}
+func (f *FakeGateway) HostID() string                            { return f.hostID }
+func (f *FakeGateway) Endpoint() string                          { return f.endpoint }
+func (f *FakeGateway) Connected() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.connected
+}
+func (f *FakeGateway) SupportsFeature(string) bool { return true }
+func (f *FakeGateway) Close(context.Context) error {
+	f.mu.Lock()
+	f.connected = false
+	f.mu.Unlock()
+	return nil
+}
+
+// setTestGateway attaches a pure in-memory FakeGateway to app and hydrates its
+// bootstrap state immediately with zero subprocesses, sockets, or disk files.
+func (a *app) setTestGateway(gw *FakeGateway) {
+	if gw == nil {
+		a.setActiveGateway(nil, "", "", "", 0)
+		a.server.connected = false
+		return
+	}
+	a.setActiveGateway(gw, gw.HostID(), "Fake Gateway", "local", 0)
+	a.server.connected = gw.Connected()
+	if boot, err := gw.Bootstrap(context.Background()); err == nil {
+		a.applyBootstrapV2(boot)
+	}
+}
+
+// setTestAgentService wires a pure in-memory FakeGateway backed by
+// kongd.NewInMemoryAgentDispatcher(svc), routing 100% of client RPCs through
+// GatewayClient.CallNode without any in-process localSvc fallback in production.
+func (a *app) setTestAgentService(svc *agentsvc.Service) *FakeGateway {
+	if svc == nil {
+		a.setTestGateway(nil)
+		return nil
+	}
+	savedPrefs := a.prefs
+	savedMotion := a.motion
+	disp := kongd.NewInMemoryAgentDispatcher(svc)
+	gw := newFakeGateway("host:test-local")
+	gw.bootstrap.MeshProfile = nil // preserve test's pre-configured a.prefs & a.motion
+	gw.bootstrap.NodeConfig = nil
+	gw.bootstrap.Drafts = svc.ListDrafts()
+	gw.fallback = func(ctx context.Context, _ string, method string, params json.RawMessage) (any, error) {
+		return disp.Dispatch(ctx, method, params)
+	}
+	a.setTestGateway(gw)
+	a.prefs = savedPrefs
+	a.motion = savedMotion
+	a.gw.mu.Lock()
+	a.gw.meshProfile = prefsToMeshProfile(a.prefs, kongd.DefaultMeshProfile())
+	a.gw.meshProfileLoaded = true
+	a.gw.mu.Unlock()
+	a.applyAgentIndex(svc.Index())
+	a.applyCodexStatus(localServerID, svc.Status(context.Background()))
+	a.applyAntigravityStatus(localServerID, svc.AntigravityStatus(context.Background()))
+	a.applyCodexBinaryState(svc.CodexBinaryStatus(context.Background()))
+	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+	a.applyExternalCLIRuntimesMap(svc.ExternalCLIRuntimesStatus(context.Background()))
+	a.applyKongCLIState(svc.KongCLIStatus(context.Background()))
+	a.applyAgentArchivePolicy(svc.ArchivePolicy())
+	return gw
+}
+
+// writePreferences is a test-only helper retained strictly for legacy unit tests
+// that serialize Preferences JSON fixtures to temporary directories.
+func writePreferences(path string, p Preferences) error {
+	if path == "" {
+		return errors.New("preferences directory unavailable")
+	}
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o600)
+}

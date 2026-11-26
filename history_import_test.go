@@ -30,14 +30,9 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 	a.applyAgentIndex(snap)
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
-	click(t, tt, "Integrations")
-	for range 8 {
-		if info, ok := tt.AccessByRole(ui.RoleButton, locales.In("en").HistoryImportAction()); ok && info.Bounds.Y >= 40 && info.Bounds.Y+info.Bounds.H <= 565 {
-			break
-		}
-		tt.Scroll(500, 300, 0, 600)
-		tt.Frame()
-	}
+	click(t, tt, "Sessions")
+	click(t, tt, locales.In("en").HistoryImportHeading())
+	tt.Frame()
 	if !tt.HasText(locales.In("en").HistoryImportHeading()) {
 		t.Fatal("missing Import History section in Integrations settings")
 	}
@@ -109,14 +104,9 @@ func TestRenderHistoryImportSettings(t *testing.T) {
 	a.applyAgentIndex(snap)
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
-	click(t, tt, "Integrations")
-	for range 8 {
-		if info, ok := tt.AccessByRole(ui.RoleButton, locales.In("en").HistoryImportAction()); ok && info.Bounds.Y >= 40 && info.Bounds.Y+info.Bounds.H <= 565 {
-			break
-		}
-		tt.Scroll(500, 300, 0, 600)
-		tt.Frame()
-	}
+	click(t, tt, "Sessions")
+	click(t, tt, locales.In("en").HistoryImportHeading())
+	tt.Frame()
 	writeRender(t, dir, "history-import-settings-light.png", tt)
 
 	a.historyImport.pending = true

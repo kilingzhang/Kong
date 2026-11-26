@@ -149,8 +149,8 @@ func TestMobileUnifiedBottomSheetsAcrossShortcutsAndThreadDialogs(t *testing.T) 
 	if sheet.Bounds.W < 380 || sheet.Bounds.Y+sheet.Bounds.H < 840 {
 		t.Fatalf("expected full-width bottom-anchored shortcuts sheet, got %+v", sheet.Bounds)
 	}
-	if _, ok := ttShortcuts.AccessByRole(ui.RoleButton, tx.ShortcutsCopyConfigPath()); !ok {
-		t.Fatalf("missing %q in shortcuts bottom sheet", tx.ShortcutsCopyConfigPath())
+	if _, ok := ttShortcuts.AccessByRole(ui.RoleButton, tx.ShortcutsResetRecorded()); !ok {
+		t.Fatalf("missing %q in shortcuts bottom sheet", tx.ShortcutsResetRecorded())
 	}
 
 	// 2. Thread Details commit dialog anchors to the bottom as an adaptive sheet on phone.

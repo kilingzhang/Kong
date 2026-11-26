@@ -2975,7 +2975,7 @@ func (a *app) prepareAgentMcpCard(
 					ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
 				}
 				serverID := a.blockWorkspaceServerIDByID(blockID)
-				remote := a.shouldUseRemoteFS(serverID)
+				remote := a.usesGatewayFS(serverID)
 				ui.Row(c.Key("mcp-media-"+itemKey)).Padding(7, rPad, 7, 9).Wrap().Gap(6).AlignItems(ui.Center).FillWidth().MinWidth(0).Children(func() {
 					for idx, mItem := range item.Media {
 						m := mItem
@@ -3709,7 +3709,7 @@ func (a *app) agentMarkdownImageCacheSpec(serverID, baseDir, rawDest string) (si
 		_, _ = h.Write([]byte(trimmed))
 		return sid, fmt.Sprintf("data:%016x:%d", h.Sum64(), len(trimmed)), true, []string{trimmed}, true
 	}
-	remoteFS := a.shouldUseRemoteFS(sid)
+	remoteFS := a.usesGatewayFS(sid)
 	candidates = resolveMarkdownImageCandidatesForFS(trimmed, baseDir, remoteFS)
 	if len(candidates) == 0 {
 		return "", "", false, nil, false
@@ -3729,7 +3729,7 @@ func (a *app) agentLoadMarkdownImage(serverID, baseDir, rawDest string) *agentTh
 	if !ok {
 		return nil
 	}
-	allowLocalFallback := !a.shouldUseRemoteFS(sid)
+	allowLocalFallback := a.canOpenInLocalHostShell(sid)
 	return a.agentLoadImageCandidatesForServer(sid, cacheKey, isDataURI, allowLocalFallback, candidates)
 }
 
@@ -3743,7 +3743,7 @@ func (a *app) agentRetryMarkdownImage(serverID, baseDir, rawDest string) {
 			entry.checkedAt = time.Time{}
 		}
 	}
-	allowLocalFallback := !a.shouldUseRemoteFS(sid)
+	allowLocalFallback := a.canOpenInLocalHostShell(sid)
 	a.agentLoadImageCandidatesForServer(sid, cacheKey, false, allowLocalFallback, candidates)
 }
 
@@ -3753,7 +3753,7 @@ func (a *app) agentLoadImageThumbForServer(serverID, absPath string) *agentThumb
 		return nil
 	}
 	sid := normalizeServerID(serverID)
-	remoteFS := a.shouldUseRemoteFS(sid)
+	remoteFS := a.usesGatewayFS(sid)
 	isDataURI := len(trimmed) >= 11 && strings.EqualFold(trimmed[:11], "data:image/")
 	if !isDataURI && !isImageFileExt(trimmed) {
 		return nil
@@ -3797,9 +3797,9 @@ func (a *app) agentLoadImageCandidatesForServer(sid, cacheKey string, isDataURI,
 		return entry
 	}
 
-	remoteFS := a.shouldUseRemoteFS(sid)
-	remoteClient := a.serverClientFor(sid)
-	if remoteFS && !isDataURI && remoteClient == nil {
+	remoteFS := a.usesGatewayFS(sid)
+	hasBackend := a.hasControlBackendFor(sid)
+	if remoteFS && !isDataURI && !hasBackend {
 		localExists := false
 		if allowLocalFallback {
 			for _, pth := range candidates {
@@ -3995,27 +3995,30 @@ type remoteImageFetchResult struct {
 	transientErr bool
 }
 
-// readRemoteImageBytes fetches a remote image optimized for weak networks:
-// 1) Server-side adaptive preview via GET /api/fs/image (downscaled + JPEG for large PNGs, ~50x smaller, pooled keep-alive stream)
-// 2) Direct raw binary original via GET /api/fs/download (zero Base64 bloat, no 512 KiB stop-and-wait)
-// 3) Legacy fallback via fs.read RPC for older kongd servers.
-func readRemoteImageBytes(client *kongd.Client, path string, maxBytes int64) (data []byte, totalSize int64, truncated bool, transientErr bool, err error) {
-	res, err := readRemoteImagePreviewBytes(client, path, maxBytes, true)
+// readNodeImageBytes fetches an image from serverID over the single ingress gateway:
+// 1) Server-side adaptive preview via GET /api/mesh/node/<nodeID>/api/fs/image (or /api/fs/image)
+// 2) Direct raw binary original via GET /api/mesh/node/<nodeID>/api/fs/download (or /api/fs/download)
+// 3) RPC fallback via fs.read.
+func (a *app) readNodeImageBytes(serverID, path string, maxBytes int64) (data []byte, totalSize int64, truncated bool, transientErr bool, err error) {
+	res, err := a.readNodeImagePreviewBytes(serverID, path, maxBytes, true)
 	return res.data, res.totalSize, res.truncated, res.transientErr, err
 }
 
-func readRemoteImagePreviewBytes(client *kongd.Client, path string, maxBytes int64, preferPreview bool) (remoteImageFetchResult, error) {
-	if client == nil {
+func (a *app) readNodeImagePreviewBytes(serverID, path string, maxBytes int64, preferPreview bool) (remoteImageFetchResult, error) {
+	if !a.hasControlBackendFor(serverID) {
 		return remoteImageFetchResult{transientErr: true}, kongd.ErrNotConnected
 	}
 	remoteImageFetchSem <- struct{}{}
 	defer func() { <-remoteImageFetchSem }()
 
-	if preferPreview {
+	gwCli := a.activeKongdClient()
+	nodeID := a.targetNodeID(serverID)
+
+	if preferPreview && gwCli != nil {
 		prevCtx, prevCancel := context.WithTimeout(context.Background(), 25*time.Second)
 		var prevBuf bytes.Buffer
 		cw := &cappedMediaWriter{dst: &prevBuf, limit: maxBytes}
-		meta, unsupported, prevErr := client.DownloadImagePreview(prevCtx, path, remoteImagePreviewMaxDim, remoteImagePreviewQuality, cw)
+		meta, unsupported, prevErr := gwCli.DownloadNodeImagePreview(prevCtx, nodeID, path, remoteImagePreviewMaxDim, remoteImagePreviewQuality, cw)
 		prevCancel()
 		if prevErr == nil && prevBuf.Len() > 0 {
 			totalSize := meta.OriginalSize
@@ -4035,26 +4038,25 @@ func readRemoteImagePreviewBytes(client *kongd.Client, path string, maxBytes int
 		}
 	}
 
-	// Binary original stream (/api/fs/download): avoids Base64 inflation and
-	// never contends with live chat streaming on the control WebSocket.
-	dlCtx, dlCancel := context.WithTimeout(context.Background(), 25*time.Second)
-	var dlBuf bytes.Buffer
-	dlCW := &cappedMediaWriter{dst: &dlBuf, limit: maxBytes}
-	n, dlErr := client.DownloadFileStream(dlCtx, path, dlCW)
-	dlCancel()
-	if dlErr == nil && n > 0 {
-		return remoteImageFetchResult{
-			data:      dlBuf.Bytes(),
-			totalSize: n,
-		}, nil
-	}
-	if dlErr != nil && isKongdNotFoundErr(dlErr) {
-		return remoteImageFetchResult{transientErr: false}, dlErr
+	if gwCli != nil {
+		dlCtx, dlCancel := context.WithTimeout(context.Background(), 25*time.Second)
+		var dlBuf bytes.Buffer
+		dlCW := &cappedMediaWriter{dst: &dlBuf, limit: maxBytes}
+		n, dlErr := gwCli.DownloadNodeFileStream(dlCtx, nodeID, path, dlCW)
+		dlCancel()
+		if dlErr == nil && n > 0 {
+			return remoteImageFetchResult{
+				data:      dlBuf.Bytes(),
+				totalSize: n,
+			}, nil
+		}
+		if dlErr != nil && isKongdNotFoundErr(dlErr) {
+			return remoteImageFetchResult{transientErr: false}, dlErr
+		}
 	}
 
-	// Legacy fallback for older kongd servers without HTTP binary download routes.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	raw, totalSize, truncated, rpcErr := readRemoteFileBytes(ctx, client, path, maxBytes)
+	raw, totalSize, truncated, rpcErr := a.readNodeFileBytes(ctx, serverID, path, maxBytes)
 	cancel()
 	if rpcErr == nil {
 		return remoteImageFetchResult{
@@ -4069,11 +4071,11 @@ func readRemoteImagePreviewBytes(client *kongd.Client, path string, maxBytes int
 	return remoteImageFetchResult{transientErr: true}, rpcErr
 }
 
-func (a *app) readAgentThumbCandidates(sid string, remoteFS, allowLocalFallback bool, remoteClient *kongd.Client, candidates []string) agentThumbReadResult {
+func (a *app) readAgentThumbCandidates(sid string, remoteFS, allowLocalFallback bool, hasBackend bool, candidates []string) agentThumbReadResult {
 	var sawTransient bool
-	if remoteFS && remoteClient != nil {
+	if remoteFS && hasBackend {
 		for _, pth := range candidates {
-			res, err := readRemoteImagePreviewBytes(remoteClient, pth, filePreviewMaxImageSize, true)
+			res, err := a.readNodeImagePreviewBytes(sid, pth, filePreviewMaxImageSize, true)
 			if err == nil {
 				if res.truncated || len(res.data) == 0 || (!res.isPreview && res.totalSize > filePreviewMaxImageSize) {
 					return agentThumbReadResult{found: true, tooLarge: true, totalSize: res.totalSize}
@@ -4165,7 +4167,7 @@ func (a *app) agentRevalidateImageCandidates(sid string, allowLocalFallback bool
 	if entry.loading || entry.revalidating {
 		return
 	}
-	remoteFS := a.shouldUseRemoteFS(sid)
+	remoteFS := a.usesGatewayFS(sid)
 	now := time.Now()
 	ttl := agentImageThumbRevalidateLocalTTL
 	if remoteFS {
@@ -4178,8 +4180,8 @@ func (a *app) agentRevalidateImageCandidates(sid string, allowLocalFallback bool
 	if a.runtimeReady && entry.loaded && !entry.checkedAt.IsZero() && now.Sub(entry.checkedAt) < ttl {
 		return
 	}
-	remoteClient := a.serverClientFor(sid)
-	if remoteFS && remoteClient == nil && entry.loaded && entry.ok {
+	hasBackend := a.hasControlBackendFor(sid)
+	if remoteFS && !hasBackend && entry.loaded && entry.ok {
 		// Keep the previously decoded remote image while the remote host is temporarily offline.
 		entry.checkedAt = now
 		return
@@ -4192,7 +4194,7 @@ func (a *app) agentRevalidateImageCandidates(sid string, allowLocalFallback bool
 	candsCopy := append([]string(nil), candidates...)
 
 	eval := func() (next agentThumbEntry, unchanged bool, changed bool, transient bool) {
-		rd := a.readAgentThumbCandidates(sid, remoteFS, allowLocalFallback, remoteClient, candsCopy)
+		rd := a.readAgentThumbCandidates(sid, remoteFS, allowLocalFallback, hasBackend, candsCopy)
 		if !rd.found || rd.tooLarge || len(rd.data) == 0 {
 			if rd.transientErr && prevLoaded && prevOK {
 				// Preserve a previously decoded remote image across transient network blips.
@@ -4245,7 +4247,7 @@ func (a *app) agentRevalidateImageCandidates(sid string, allowLocalFallback bool
 				dst.loading = false
 				dst.revalidating = false
 				dst.loaded = true
-				if transient && remoteFS && a.serverClientFor(sid) == nil {
+				if transient && remoteFS && !a.hasControlBackendFor(sid) {
 					dst.checkedAt = time.Time{}
 				} else {
 					dst.checkedAt = time.Now()
@@ -4255,7 +4257,7 @@ func (a *app) agentRevalidateImageCandidates(sid string, allowLocalFallback bool
 			lastUsed := dst.lastUsedAt
 			*dst = next
 			dst.lastUsedAt = lastUsed
-			if transient && !dst.ok && remoteFS && a.serverClientFor(sid) == nil {
+			if transient && !dst.ok && remoteFS && !a.hasControlBackendFor(sid) {
 				dst.checkedAt = time.Time{}
 			}
 			if changed {

@@ -51,6 +51,7 @@ type agentComposerPopupItem struct {
 	kind          string
 	title         string
 	subtitle      string
+	extBadge      string
 	indices       []int
 	fileHit       agentsvc.FuzzyFileHit
 	skill         agentsvc.SkillMeta
@@ -304,28 +305,79 @@ func (a *app) buildAgentComposerPopupItems(
 		if !hasProj || proj.ID == "" {
 			return nil
 		}
-		skills := a.agentEnsureSkillsLoaded(proj.ID, false)
-		items := make([]agentComposerPopupItem, 0, len(skills))
+		skills := a.agentEnsureSkillsLoadedForEngine(proj.ID, a.effectivePaneEngine(blk, pv), false)
+		type rankedSkillItem struct {
+			tier int
+			item agentComposerPopupItem
+		}
+		ranked := make([]rankedSkillItem, 0, len(skills))
 		for _, sk := range skills {
 			if !sk.Enabled {
 				continue
 			}
-			desc := strings.TrimSpace(sk.ShortDescription)
+			extID := agentSkillExtensionID(sk)
+			baseName := agentSkillBaseName(sk, extID)
+			lowerName := strings.ToLower(strings.TrimSpace(sk.Name))
+			lowerBase := strings.ToLower(baseName)
+			namespaced := ""
+			if extID != "" && lowerBase != "" {
+				namespaced = extID + ":" + lowerBase
+			}
+			shortDesc := strings.TrimSpace(sk.ShortDescription)
+			fullDesc := strings.TrimSpace(sk.Description)
+			desc := shortDesc
 			if desc == "" {
-				desc = strings.TrimSpace(sk.Description)
+				desc = fullDesc
 			}
-			if q != "" &&
-				!strings.Contains(strings.ToLower(sk.Name), q) &&
-				!strings.Contains(strings.ToLower(desc), q) {
-				continue
+
+			tier := 0
+			if q != "" {
+				isPrimaryExt := extID != "" && (lowerBase == extID || lowerBase == "using-"+extID || lowerBase == "artifacts")
+				switch {
+				case lowerName == q || lowerBase == q || (namespaced != "" && namespaced == q):
+					tier = 0
+				case extID != "" && (extID == q || q == extID+":"):
+					if isPrimaryExt {
+						tier = 0
+					} else {
+						tier = 1
+					}
+				case strings.HasPrefix(lowerName, q) || strings.HasPrefix(lowerBase, q) || (namespaced != "" && strings.HasPrefix(namespaced, q)):
+					tier = 1
+				case extID != "" && strings.HasPrefix(extID, q):
+					if isPrimaryExt {
+						tier = 1
+					} else {
+						tier = 2
+					}
+				case strings.Contains(lowerName, q) || (namespaced != "" && strings.Contains(namespaced, q)) || (extID != "" && strings.Contains(extID, q)):
+					tier = 2
+				case strings.Contains(strings.ToLower(shortDesc), q) || strings.Contains(strings.ToLower(fullDesc), q):
+					tier = 3
+				default:
+					continue
+				}
 			}
-			items = append(items, agentComposerPopupItem{
-				key:      "skill-" + sk.Name + "-" + sk.Path,
-				kind:     "$",
-				title:    sk.Name,
-				subtitle: desc,
-				skill:    sk,
+			ranked = append(ranked, rankedSkillItem{
+				tier: tier,
+				item: agentComposerPopupItem{
+					key:      "skill-" + sk.Name + "-" + sk.Path,
+					kind:     "$",
+					title:    sk.Name,
+					subtitle: desc,
+					extBadge: extID,
+					skill:    sk,
+				},
 			})
+		}
+		if q != "" {
+			sort.SliceStable(ranked, func(i, j int) bool {
+				return ranked[i].tier < ranked[j].tier
+			})
+		}
+		items := make([]agentComposerPopupItem, len(ranked))
+		for i, r := range ranked {
+			items[i] = r.item
 		}
 		return items
 	case "/":
@@ -380,7 +432,9 @@ func (a *app) buildAgentComposerPopupItems(
 			addBuiltIn(agentSlashRollback, tx.AgentSlashRollbackDesc(), tx.AgentSlashRollbackDesc())
 		}
 		isRootPane := true
-		if hasSession {
+		if isDraftSideChatBlock(blk) {
+			isRootPane = false
+		} else if hasSession {
 			if sess, ok := a.agentFindSession(blk.SessionID); ok && (sess.IsSideChat() || sess.IsSubagent()) {
 				isRootPane = false
 			}
@@ -748,6 +802,13 @@ func (a *app) renderAgentComposerTriggerPopup(
 				})
 				return
 			}
+			if trig.kind == "$" && proj.ID != "" && a.agentIsSkillsLoading(proj.ID, a.effectivePaneEngine(blk, pv)) {
+				ui.Row(c.Key("composer-trigger-skill-loading-"+blk.ID)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+					renderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
+					ui.Text(c, tx.AgentSkillHeader()).FontSize(12).TextColor(tones.Secondary).SingleLine()
+				})
+				return
+			}
 			if emptyMsg != "" {
 				ui.Row(c.Key("composer-trigger-empty-"+blk.ID)).FillWidth().Padding(8, 12).Children(func() {
 					ui.Text(c, emptyMsg).FontSize(12).TextColor(tones.Secondary).SingleLine()
@@ -815,6 +876,12 @@ func (a *app) renderAgentComposerTriggerPopup(
 								ui.Text(c, "$").FontSize(11).FontWeight(600).TextColor(p.Accent).SingleLine()
 							})
 							ui.Text(c, it.title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
+							if it.extBadge != "" && !strings.HasPrefix(strings.ToLower(it.title), it.extBadge+":") {
+								ui.Box(c).Padding(1, 5).Radius(4).Shrink(0).
+									Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Children(func() {
+									ui.Text(c, it.extBadge).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
+								})
+							}
 							if it.subtitle != "" {
 								ui.Text(c, it.subtitle).FontSize(11.5).TextColor(tones.Secondary).
 									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -1983,7 +2050,7 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 				}
 				displayText := a.userBubbleDisplayText(item)
 				if refs := collectAgentPromptReferences(displayText); len(refs) > 0 {
-					a.renderAgentUserCitationBody(c, p, tones, tx, location.blockID, itemKey, displayText, refs, sidebarPreview)
+					a.renderAgentUserCitationBody(c, p, tones, tx, location.blockID, itemKey, displayText, refs, item, sidebarPreview)
 					a.renderUserTranslationSubtext(c, tones, tx, item, sidebarPreview)
 					return
 				}

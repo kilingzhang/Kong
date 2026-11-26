@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
@@ -33,16 +32,11 @@ func TestSystemNotificationRowsExplainMissingPermission(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.notices.permission = "not-determined"
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 680, 1800)
+		ui.Column(c).Fill().Children(func() { a.generalNotificationsMainSection(c, uiColors(false), ui.Hex("#eae6ef")) })
+	}, 680, 900)
 	tt.Frame()
 	if !tt.HasText(a.msg().NotifSystemNeedsPermission()) {
 		t.Fatal("system notification master does not explain the missing permission")
-	}
-	a.settings.subpage = "blocked"
-	tt.Frame()
-	if !tt.HasText(a.msg().NotifSystemNeedsPermission()) {
-		t.Fatal("status system notifications do not explain the missing permission")
 	}
 }
 
@@ -74,21 +68,6 @@ func TestStatusPreferencesAreIndependent(t *testing.T) {
 func TestNotificationSoundsDefaultToSilent(t *testing.T) {
 	if defaultNotificationPreferences().Sounds {
 		t.Fatal("new installations should not play notification sounds before opt-in")
-	}
-}
-
-func TestNotificationStatusSettingsRender(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	for _, status := range []string{"working", "blocked", "error", "done"} {
-		t.Run(status, func(t *testing.T) {
-			a := newApp()
-			a.settings.subpage = status
-			tt := testpreview.NewTester(t, func(c *ui.Context) { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) }, 680, 620)
-			tt.Frame()
-			if !tt.HasText("Enable status") || !tt.HasText("Play sound") {
-				t.Fatal("status settings did not render")
-			}
-		})
 	}
 }
 
@@ -346,8 +325,8 @@ func TestTerminalNotificationsFollowDoneStatus(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Notifications.Done.Enabled = false
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 680, 1600)
+		ui.Column(c).Fill().Children(func() { a.generalNotificationsSubpage(c, uiColors(false), ui.Hex("#eae6ef")) })
+	}, 680, 1200)
 	tt.Frame()
 	terminal, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().NotifTerminal())
 	if !ok || !terminal.Disabled {
@@ -355,50 +334,6 @@ func TestTerminalNotificationsFollowDoneStatus(t *testing.T) {
 	}
 	if !tt.HasText(a.msg().NotifTerminalNeedsDone()) {
 		t.Fatal("terminal notifications do not explain the Done dependency")
-	}
-	if tt.HasText(a.msg().NotifSummarySound("Success")) {
-		t.Fatal("disabled Done status still advertises its delivery channels")
-	}
-}
-
-func TestStatusChannelsFollowGlobalMasters(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	a.prefs.Notifications.System = false
-	a.settings.subpage = "done"
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 680, 900)
-	tt.Frame()
-	system, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().NotifShowSystem())
-	if !ok || !system.Disabled {
-		t.Fatal("status system notifications stay enabled while the global master is off")
-	}
-	if !tt.HasText(a.msg().NotifChannelNeedsSystem()) {
-		t.Fatal("status system notifications do not explain the global master")
-	}
-}
-
-func TestStatusSummaryOnlyAdvertisesEffectiveChannels(t *testing.T) {
-	tx := newApp().msg()
-	p := defaultNotificationPreferences()
-	p.Sounds = true
-	p.Done.Sound = true
-	if summary := notificationStatusSummary(tx, p, &p.Done); len(summary) != 4 {
-		t.Fatalf("enabled channels were not summarized: %v", summary)
-	}
-	p.Tabs = false
-	p.System = false
-	p.Dock = false
-	p.Sounds = false
-	if summary := notificationStatusSummary(tx, p, &p.Done); len(summary) != 0 {
-		t.Fatalf("disabled masters still appear in the summary: %v", summary)
-	}
-	p = defaultNotificationPreferences()
-	p.Done.Enabled = false
-	if summary := notificationStatusSummary(tx, p, &p.Done); len(summary) != 0 {
-		t.Fatalf("disabled status still appears in the summary: %v", summary)
 	}
 }
 
@@ -409,220 +344,28 @@ func TestTailscaleAlertsFollowTheirStatuses(t *testing.T) {
 	a.prefs.Notifications.Blocked.Enabled = false
 	a.prefs.Notifications.Error.Enabled = false
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 680, 1800)
+		ui.Column(c).Fill().Children(func() { a.generalNotificationsSubpage(c, uiColors(false), ui.Hex("#eae6ef")) })
+	}, 680, 1200)
 	tt.Frame()
-	signIn, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().NotifTailscaleSignIn())
-	if !ok || !signIn.Disabled {
-		t.Fatal("Tailscale sign-in stays enabled without the Blocked status")
+	tsSwitch, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().NotifTailscaleAlerts())
+	if !ok || !tsSwitch.Disabled {
+		t.Fatal("Tailscale alerts stay enabled without Blocked/Error statuses")
 	}
-	failures, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().NotifTailscaleFailures())
-	if !ok || !failures.Disabled {
-		t.Fatal("Tailscale failures stay enabled without the Error status")
-	}
-	if !tt.HasText(a.msg().NotifNeedsBlockedStatus()) || !tt.HasText(a.msg().NotifNeedsErrorStatus()) {
+	if !tt.HasText(a.msg().NotifTailscaleUsesStatuses()) {
 		t.Fatal("Tailscale alerts do not explain the status dependency")
 	}
 }
 
-func TestNotificationPositionSelectionUpdatesPreview(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	a := newApp()
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 680, 1200)
-	tt.Frame()
-	if err := tt.Click("Top left"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	info, ok := tt.AccessByRole(ui.RoleSwitch, "Terminal notifications")
-	if !ok || info.Disabled || info.Checked {
-		t.Fatalf("terminal notification control should be enabled and off by default: ok=%v info=%+v", ok, info)
-	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
-	tt.Frame()
-	if !a.prefs.Notifications.Terminal {
-		t.Fatal("clicking terminal notifications switch did not enable it")
-	}
-	if a.prefs.Notifications.Position != 0 || a.notices.toast == nil || a.notices.toast.Body != "Top left" {
-		t.Fatal("position selector did not update notification preview")
-	}
-}
-
-func TestNotificationStatusDisclosuresUseEntireRow(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	for _, status := range []struct{ id, title string }{{"working", "Working"}, {"blocked", "Blocked"}, {"error", "Error"}, {"done", "Done"}} {
-		for _, fraction := range []float32{.01, .5, .99} {
-			t.Run(status.id+fmt.Sprint(fraction), func(t *testing.T) {
-				a := newApp()
-				tt := testpreview.NewTester(t, func(c *ui.Context) {
-					ui.Column(c).Fill().Children(func() { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-				}, 680, 1200)
-				tt.Frame()
-				info, ok := tt.AccessByRole(ui.RoleButton, status.title)
-				if !ok || info.Bounds.W < 600 {
-					t.Fatalf("status disclosure does not span the row: %+v", info)
-				}
-				tt.ClickAt(info.Bounds.X+info.Bounds.W*fraction, info.Bounds.Y+info.Bounds.H/2)
-				if a.settings.subpage != status.id {
-					t.Fatalf("row click did not navigate: want %s got %s", status.id, a.settings.subpage)
-				}
-			})
-		}
-	}
-}
-
-func TestDisabledStatusPreventsSoundPreview(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	a.settings.subpage = "blocked"
-	a.prefs.Notifications.Blocked.Enabled = false
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 680, 620)
-	tt.Frame()
-	soundSwitch, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().NotifPlaySound())
-	if !ok || !soundSwitch.Disabled {
-		t.Fatal("sound switch remains enabled for a disabled status")
-	}
-	if !tt.HasText(a.msg().NotifSoundNeedsStatus()) {
-		t.Fatal("disabled status does not explain why its sound is unavailable")
-	}
-	label := a.msg().NotifSoundPlay()
-	info, ok := tt.AccessByRole(ui.RoleButton, label)
-	if !ok || !info.Disabled {
-		t.Fatal("sound preview remains enabled for a disabled status")
-	}
-	if err := tt.Click(label); err != nil {
-		t.Fatal(err)
-	}
-	if a.notices.service != nil {
-		t.Fatal("disabled sound preview invoked a native service")
-	}
-}
-
-func TestSoundMasterGatesVolumeAndStatusControls(t *testing.T) {
+func TestSoundMasterGatesPreview(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Notifications.Sounds = false
-	a.prefs.Notifications.Blocked.Sound = true
 	service := &recordingNoticeService{}
 	a.notices.service = service
-	a.settings.subpage = "blocked"
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 680, 900)
-	tt.Frame()
-
-	statusSound, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().NotifPlaySound())
-	if !ok || !statusSound.Disabled {
-		t.Fatal("status sound switch remains enabled while the master sound switch is off")
-	}
-	statusPreview, ok := tt.AccessByRole(ui.RoleButton, a.msg().NotifSoundPlay())
-	if !ok || !statusPreview.Disabled {
-		t.Fatal("status preview remains enabled while the master sound switch is off")
-	}
-	if !tt.HasText(a.msg().NotifSoundNeedsMaster()) {
-		t.Fatal("disabled status sound does not explain the master sound switch")
-	}
-
-	a.settings.subpage = ""
-	tt.Frame()
-	volume, ok := tt.AccessByRole(ui.RoleSlider, a.msg().NotifSoundVolume())
-	if !ok || !volume.Disabled {
-		t.Fatal("volume slider remains enabled while the master sound switch is off")
-	}
-	globalPreview, ok := tt.AccessByRole(ui.RoleButton, a.msg().NotifSoundVolumePlay())
-	if !ok || !globalPreview.Disabled {
-		t.Fatal("global preview remains enabled while the master sound switch is off")
-	}
-	for _, option := range notificationSoundOptions(a.msg()) {
-		libraryPreview, ok := tt.AccessByRole(ui.RoleButton, a.msg().NotifSoundPreviewName(option.Label))
-		if !ok || !libraryPreview.Disabled {
-			t.Fatalf("sound library preview %q remains enabled while the master sound switch is off", option.Value)
-		}
-	}
 	a.previewNotificationSound(nil, "Attention")
 	if len(service.played) != 0 {
 		t.Fatal("preview bypassed the master sound switch")
-	}
-}
-
-func TestSoundLibraryPreviewsEveryCue(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	a.prefs.Notifications.Sounds = true
-	service := &recordingNoticeService{}
-	a.notices.service = service
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 900, 1000)
-	tt.Frame()
-
-	options := notificationSoundOptions(a.msg())
-	for _, option := range options {
-		preview, ok := tt.AccessByRole(ui.RoleButton, a.msg().NotifSoundPreviewName(option.Label))
-		if !ok || preview.Disabled {
-			t.Fatalf("sound library preview %q is unavailable", option.Value)
-		}
-		tt.ClickAt(preview.Bounds.X+preview.Bounds.W/2, preview.Bounds.Y+preview.Bounds.H/2)
-	}
-	if len(service.played) != len(options) {
-		t.Fatalf("sound library played %d of %d cues: %v", len(service.played), len(options), service.played)
-	}
-	for i, option := range options {
-		if service.played[i] != option.Value || service.volumes[i] != a.prefs.Notifications.Volume {
-			t.Fatalf("cue %d = %q at %.2f, want %q at %.2f", i, service.played[i], service.volumes[i], option.Value, a.prefs.Notifications.Volume)
-		}
-	}
-}
-
-func TestStatusSoundPreviewsAndSummaryTracksMaster(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	a.prefs.Notifications.Sounds = true
-	status := &a.prefs.Notifications.Blocked
-	status.Enabled = true
-	status.Tabs = false
-	status.System = false
-	status.Dock = false
-	status.Sound = false
-	status.SoundName = "Attention"
-	a.settings.subpage = "blocked"
-	service := &recordingNoticeService{}
-	a.notices.service = service
-	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 680, 900)
-	tt.Frame()
-
-	soundSwitch, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().NotifPlaySound())
-	if !ok || soundSwitch.Disabled {
-		t.Fatal("status sound switch is unavailable while the master sound switch is on")
-	}
-	tt.ClickAt(soundSwitch.Bounds.X+soundSwitch.Bounds.W/2, soundSwitch.Bounds.Y+soundSwitch.Bounds.H/2)
-	tt.Frame()
-	if !status.Sound {
-		t.Fatal("status sound switch did not enable the status sound")
-	}
-	if len(service.played) != 1 || service.played[0] != "Attention" || service.volumes[0] != a.prefs.Notifications.Volume {
-		t.Fatalf("enabling status sound did not preview it once: names=%v volumes=%v", service.played, service.volumes)
-	}
-
-	a.settings.subpage = ""
-	tt.Frame()
-	if !tt.HasText("Sound: Attention") {
-		t.Fatal("status summary does not show the active sound")
-	}
-	a.prefs.Notifications.Sounds = false
-	tt.Frame()
-	if tt.HasText("Sound: Attention") {
-		t.Fatal("status summary still advertises a sound after the master switch is off")
 	}
 }
 
@@ -678,8 +421,8 @@ func TestNotificationCheckShowsTestNotificationOnEveryClick(t *testing.T) {
 	}
 
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 680, 1800)
+		ui.Column(c).Fill().Children(func() { a.generalNotificationsSubpage(c, uiColors(false), ui.Hex("#eae6ef")) })
+	}, 680, 1200)
 	tt.Frame()
 
 	for i := 0; i < 3; i++ {

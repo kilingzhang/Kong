@@ -20,8 +20,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 	"kong/internal/testpreview"
+	"kong/locales"
 )
 
 func testHostTargetTriple() string {
@@ -191,6 +194,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 
 	stateDir := t.TempDir()
 	pathBinDir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_CODEX_PURE_PATH", "1")
 	t.Setenv("PATH", pathBinDir)
@@ -263,27 +267,31 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 		t.Fatalf("timed out waiting for UI condition (agyBinary=%+v, texts=%v)", a.agent.agyBinary, tt.Texts())
 	}
 
-	// 1. Navigate to Integrations and verify unified CLI Runtimes card with both rows uninstalled + update policy controls.
-	click(t, tt, "Integrations")
+	// 1. Navigate to Agents and verify unified Agents & Accounts card with both rows uninstalled + Orchestration & Updates.
+	click(t, tt, "Agents")
 	drain()
 	tt.Frame()
 	for _, want := range []string{
-		"CLI Runtimes", "Codex CLI", "Antigravity CLI", "Not installed",
+		"Agents & Accounts", "Codex CLI", "Antigravity CLI", "Not installed",
 		"Install Codex", "Install Antigravity",
-		"Automatic updates", "Check and notify", "Check interval",
+		"Automatic updates", "Check and notify",
 	} {
 		if !tt.HasText(want) {
-			t.Fatalf("missing expected initial text %q", want)
+			t.Fatalf("missing expected initial text %q (texts=%v)", want, tt.Texts())
 		}
 	}
-	for _, unwanted := range []string{"Check Updates", "Install Managed", "Binary source", "Auto-check engine updates"} {
+	for _, unwanted := range []string{"Check Updates", "Install Managed", "Binary source", "Auto-check engine updates", "Check interval"} {
 		if tt.HasText(unwanted) {
 			t.Fatalf("unexpected removed control %q shown in uninstalled CLI Runtimes UI", unwanted)
 		}
 	}
 
-	// 2. Click Install Codex -> upgrades to 0.169.0 and displays version + Check Updates + Uninstall.
+	// 2. Click Install Codex -> upgrades to 0.169.0, then drill into Manage subpage for Check Updates + Uninstall.
 	click(t, tt, "Install Codex")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("v0.169.0 · Ready") && tt.HasText("Manage")
+	})
+	click(t, tt, "Manage")
 	pumpUntil(5*time.Second, func() bool {
 		return tt.HasText("v0.169.0 · Ready") && tt.HasText("Check Updates") && tt.HasText("Uninstall")
 	})
@@ -360,6 +368,10 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 		return !a.agent.binary.Installed && !a.agent.binaryConfirmOpen
 	})
 
+	// Return to Agents main page before testing Antigravity install -> manage subpage.
+	a.settings.navigate(settingsCategoryIndex("agents"))
+	tt.Frame()
+
 	// 5. Exercise Antigravity CLI download -> cancel -> retry -> managed install -> update -> uninstall.
 	mu.Lock()
 	agyStall = true
@@ -385,6 +397,9 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	pumpUntil(5*time.Second, func() bool {
 		return tt.HasText("v1.5.10 · Ready") && a.agent.agyBinary.CanRemoveManaged
 	})
+
+	a.settings.navigateSubpage("agent_antigravity")
+	tt.Frame()
 
 	mu.Lock()
 	agyVersion, agyArc, agySha = "1.5.11", agy1511, agySha1511
@@ -423,8 +438,11 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 			t.Fatalf("missing adopted system PATH agy text %q", want)
 		}
 	}
-	if tt.HasText("Install Antigravity") || tt.HasText("Uninstall") {
-		t.Fatal("adopted system PATH agy must not offer duplicate Install or Uninstall actions")
+	if tt.HasText("Install Antigravity") {
+		t.Fatal("adopted system PATH agy must not offer duplicate Install action")
+	}
+	if _, hasUninstall := tt.AccessByRole(ui.RoleButton, "Uninstall Antigravity"); hasUninstall {
+		t.Fatal("adopted system PATH agy must not offer duplicate Uninstall action")
 	}
 	mu.Lock()
 	agyVersion, agyArc, agySha = "1.5.12", agy1512, agySha1512
@@ -447,20 +465,21 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	drain()
 	tt.Frame()
 
-	// 7. Test live language switch EN -> zh-Hans + update policy/interval controls + IPv6/page-size error copy.
+	// 7. Test live language switch EN -> zh-Hans + update policy controls + IPv6/page-size error copy.
+	a.settings.navigate(settingsCategoryIndex("agents"))
 	a.setLanguage("zh-Hans")
 	drain()
 	tt.Frame()
 	for _, want := range []string{
-		"CLI 运行时", "Codex CLI", "Antigravity CLI", "未安装",
+		"代理与账号", "Codex CLI", "Antigravity CLI", "未安装",
 		"安装 Codex", "安装 Antigravity",
-		"自动更新", "自动检查并提示", "自动检查间隔（小时）",
+		"自动更新", "自动检查并提示",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing zh-Hans translation %q", want)
 		}
 	}
-	for _, unwanted := range []string{"可执行文件来源", "自动检查引擎更新", "托管安装"} {
+	for _, unwanted := range []string{"可执行文件来源", "自动检查引擎更新", "托管安装", "自动检查间隔（小时）"} {
 		if tt.HasText(unwanted) {
 			t.Fatalf("unexpected removed zh-Hans control %q", unwanted)
 		}
@@ -610,9 +629,9 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 
 	// 1. Light zh-Hans unified CLI Runtimes card (Homebrew Codex + System PATH Antigravity).
 	a := newApp()
-	a.agent.localSvc = &agentsvc.Service{}
+	a.setTestGateway(newFakeGateway(""))
 	a.prefs.Interface.Language = "zh-Hans"
-	a.settings.navigate(settingsCategoryIndex("integrations"))
+	a.settings.navigate(settingsCategoryIndex("agents"))
 	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
 		Driver:            agentsvc.EngineCodex,
 		Installed:         true,
@@ -891,14 +910,45 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 		}
 	}
 
-	click(t, tt, "Integrations")
+	// 1. Kong CLI lives under Plugins & Tools; install Kong CLI -> Add to PATH -> verify ~/.zshrc updated.
+	click(t, tt, "Plugins & Tools")
 	drain()
 	tt.Frame()
+	for _, want := range []string{"Command-Line & Terminal", "Kong CLI", "Install"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing expected Kong CLI text %q in Plugins & Tools", want)
+		}
+	}
+	kongCLIRect, ok := tt.Find("Kong CLI")
+	if !ok {
+		t.Fatal("missing Kong CLI title bounds")
+	}
+	clickedKongInstall := false
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == "Install" && info.Bounds.Y >= kongCLIRect.Y-16 {
+			tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+			tt.Frame()
+			clickedKongInstall = true
+			break
+		}
+	}
+	if !clickedKongInstall {
+		t.Fatalf("missing Install button on Kong CLI row (kongCLIRect=%+v)", kongCLIRect)
+	}
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("Add to PATH") && tt.HasText("Remove")
+	})
+	click(t, tt, "Add to PATH")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("added to ~/.zshrc") && !tt.HasText("Add to PATH")
+	})
 
-	// 1. Primary CLIs (Codex, Claude, Antigravity) + Kong CLI + "Show more CLIs (5)" are shown; uninstalled Pi, OpenCode, Grok, Cursor, and Kimi stay collapsed.
+	// 2. Primary CLIs (Codex, Claude, Antigravity) + "Show more CLIs (5)" live under Agents; uninstalled optional CLIs stay collapsed.
+	click(t, tt, "Agents")
+	drain()
+	tt.Frame()
 	for _, want := range []string{
-		"Command-Line Tool", "Kong CLI", "Install",
-		"CLI Runtimes", "Codex CLI", "Claude Code", "Antigravity CLI",
+		"Agents & Accounts", "Codex CLI", "Claude Code", "Antigravity CLI",
 		"Install Claude Code", "Show more CLIs (5)",
 	} {
 		if !tt.HasText(want) {
@@ -911,16 +961,6 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 		}
 	}
 	assertVerticalOrder("Codex CLI", "Claude Code", "Antigravity CLI")
-
-	// 2. Install Kong CLI -> Add to PATH -> verify ~/.zshrc updated.
-	click(t, tt, "Install")
-	pumpUntil(5*time.Second, func() bool {
-		return tt.HasText("Add to PATH") && tt.HasText("Remove")
-	})
-	click(t, tt, "Add to PATH")
-	pumpUntil(5*time.Second, func() bool {
-		return tt.HasText("added to ~/.zshrc") && !tt.HasText("Add to PATH")
-	})
 
 	// 3. Expand "Show more CLIs (5)" to verify Pi/OpenCode/Grok/Cursor/Kimi order & collapse; installing Pi/Grok keeps them visible when collapsed.
 	click(t, tt, "Show more CLIs (5)")
@@ -1023,6 +1063,24 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	pumpUntil(5*time.Second, func() bool {
 		return tt.HasText("v1.5.12 · Ready")
 	})
+	agyRect, ok := tt.Find("Antigravity CLI")
+	if !ok {
+		t.Fatal("missing Antigravity CLI row bounds")
+	}
+	clickedAgyManage := false
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == "Manage" && info.Bounds.Y >= agyRect.Y-16 && info.Bounds.Y <= agyRect.Y+36 {
+			tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+			tt.Frame()
+			clickedAgyManage = true
+			break
+		}
+	}
+	if !clickedAgyManage {
+		t.Fatalf("missing Manage button on Antigravity CLI row (agyRect=%+v)", agyRect)
+	}
+	drain()
+	tt.Frame()
 	click(t, tt, "Uninstall Antigravity")
 	drain()
 	tt.Frame()
@@ -1038,20 +1096,33 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	if _, err := os.Stat(agyBin); !os.IsNotExist(err) {
 		t.Fatalf("expected Antigravity executable to be removed, err=%v", err)
 	}
+	a.settings.navigateSubpage("")
+	drain()
+	tt.Frame()
 
-	// 6. Switch to zh-Hans -> verify live localization across all new sections.
+	// 6. Switch to zh-Hans -> verify live localization across both Agents and Plugins & Tools sections.
 	a.setLanguage("zh-Hans")
 	drain()
 	tt.Frame()
 	for _, want := range []string{
-		"命令行工具", "Kong CLI", "移除",
-		"CLI 运行时", "Claude Code", "Pi", "OpenCode", "Grok CLI", "安装 Claude Code", "安装 OpenCode",
+		"代理与账号", "Claude Code", "Pi", "OpenCode", "Grok CLI", "安装 Claude Code", "安装 OpenCode",
 		"v0.52.0 · 就绪", "v0.2.1 · 就绪",
 	} {
 		if !tt.HasText(want) {
-			t.Fatalf("missing zh-Hans text %q", want)
+			t.Fatalf("missing zh-Hans Agents text %q", want)
 		}
 	}
+	click(t, tt, "插件与工具")
+	drain()
+	tt.Frame()
+	for _, want := range []string{"命令行与终端", "Kong CLI", "移除"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing zh-Hans Plugins & Tools text %q", want)
+		}
+	}
+	click(t, tt, "编码代理")
+	drain()
+	tt.Frame()
 
 	// 7. Verify external CLI active phase status copy names the target CLI (never bleeds "Codex CLI") and respects Motion Off.
 	a.motion = int(motionOff)
@@ -1095,5 +1166,58 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("OpenCode") || !tt.HasText("Cursor CLI") || !tt.HasText("Kimi CLI") || tt.HasText("Hide uninstalled optional CLIs") || tt.HasText("Show more CLIs") {
 		t.Fatal("expected optional CLI toggle to disappear when all optional CLIs are installed")
+	}
+}
+
+func TestKongCLIErrorLocalizationAndAPIErrorStripping(t *testing.T) {
+	if got := apiErrorMessage(kongd.NewAPIError(kongd.ErrCodeBadRequest, 400, "Custom detail")); got != "Custom detail" {
+		t.Fatalf("expected apiErrorMessage to strip code/status prefix, got %q", got)
+	}
+
+	homeDir, err := os.UserHomeDir()
+	if err != nil || homeDir == "" {
+		homeDir = "/Users/example"
+	}
+	stOccupied := agentsvc.KongCLICommandState{
+		Supported:    true,
+		LauncherPath: filepath.Join(homeDir, "Library", "Application Support", "Kong", "bin", "kong"),
+		ErrorKind:    "cli_install_occupied",
+		ErrorPath:    filepath.Join(homeDir, ".local", "bin", "kong"),
+	}
+	zhMsg := kongCLIErrorMessage(locales.In("zh-Hans"), stOccupied, "")
+	if zhMsg == "" || bytes.Contains([]byte(zhMsg), []byte("bad_request")) || !bytes.Contains([]byte(zhMsg), []byte("~/.local/bin/kong")) || !bytes.Contains([]byte(zhMsg), []byte("已存在其他 kong 文件")) {
+		t.Fatalf("unexpected zh-Hans occupied message: %q", zhMsg)
+	}
+	enMsg := kongCLIErrorMessage(locales.In("en"), stOccupied, "")
+	if enMsg == "" || bytes.Contains([]byte(enMsg), []byte("bad_request")) || !bytes.Contains([]byte(enMsg), []byte("~/.local/bin/kong")) || !bytes.Contains([]byte(enMsg), []byte("Another kong file already exists")) {
+		t.Fatalf("unexpected en occupied message: %q", enMsg)
+	}
+
+	stNotWritable := agentsvc.KongCLICommandState{
+		Supported:    true,
+		LauncherPath: filepath.Join(homeDir, "Library", "Application Support", "Kong", "bin", "kong"),
+		ErrorKind:    "cli_install_not_writable",
+		ErrorPath:    filepath.Join(homeDir, ".local", "bin"),
+	}
+	zhRO := kongCLIErrorMessage(locales.In("zh-Hans"), stNotWritable, "")
+	if !bytes.Contains([]byte(zhRO), []byte("无法写入目录")) || !bytes.Contains([]byte(zhRO), []byte("~/.local/bin")) {
+		t.Fatalf("unexpected zh-Hans not-writable message: %q", zhRO)
+	}
+
+	// Verify UI renders localized Kong CLI error and switches live between zh-Hans and en.
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.applyKongCLIState(stOccupied)
+	tt := testpreview.NewTester(t, a.settingsView, 960, 860)
+	click(t, tt, "插件与工具")
+	tt.Frame()
+	if !tt.HasText(zhMsg) {
+		t.Fatalf("expected zh-Hans Kong CLI error %q in settings UI, texts=%v", zhMsg, tt.Texts())
+	}
+	a.setLanguage("en")
+	tt.Frame()
+	if !tt.HasText(enMsg) {
+		t.Fatalf("expected en Kong CLI error %q after live language switch, texts=%v", enMsg, tt.Texts())
 	}
 }

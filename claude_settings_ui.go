@@ -128,22 +128,7 @@ func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string
 		a.runOnCodexBinaryMain(apply)
 	}
 
-	if a.agentUseLocalFallback(sid) {
-		svc := a.ensureLocalAgentSvc()
-		if svc == nil {
-			finish("", nil)
-			return
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			url, err := svc.AuthenticateClaudeMCPServer(ctx, rawSessionID, serverName)
-			finish(url, err)
-		}()
-		return
-	}
-	client := a.serverClientFor(sid)
-	if client == nil {
+	if !a.hasControlBackendFor(sid) {
 		finish("", nil)
 		return
 	}
@@ -153,7 +138,7 @@ func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string
 		var out struct {
 			AuthURL string `json:"auth_url"`
 		}
-		_, err := client.Call(ctx, "claude.mcp.authenticate", map[string]any{
+		_, err := a.callServerNode(ctx, sid, "claude.mcp.authenticate", map[string]any{
 			"session_id":  rawSessionID,
 			"server_name": serverName,
 		}, &out)
@@ -194,28 +179,14 @@ func (a *app) submitClaudeMCPOAuthCallbackForServer(serverID, sessionID, serverN
 		a.runOnCodexBinaryMain(apply)
 	}
 
-	if a.agentUseLocalFallback(sid) {
-		svc := a.ensureLocalAgentSvc()
-		if svc == nil {
-			finish(nil)
-			return
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			finish(svc.SubmitClaudeMCPOAuthCallback(ctx, rawSessionID, serverName, cbURL))
-		}()
-		return
-	}
-	client := a.serverClientFor(sid)
-	if client == nil {
+	if !a.hasControlBackendFor(sid) {
 		finish(nil)
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, err := client.Call(ctx, "claude.mcp.oauth_callback", map[string]any{
+		_, err := a.callServerNode(ctx, sid, "claude.mcp.oauth_callback", map[string]any{
 			"session_id":   rawSessionID,
 			"server_name":  serverName,
 			"callback_url": cbURL,
@@ -250,28 +221,14 @@ func (a *app) reconnectClaudeMCPServerForServer(serverID, sessionID, serverName 
 		}
 		a.runOnCodexBinaryMain(apply)
 	}
-	if a.agentUseLocalFallback(sid) {
-		svc := a.ensureLocalAgentSvc()
-		if svc == nil {
-			finish(nil)
-			return
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			finish(svc.ReconnectClaudeMCPServer(ctx, rawSessionID, serverName))
-		}()
-		return
-	}
-	client := a.serverClientFor(sid)
-	if client == nil {
+	if !a.hasControlBackendFor(sid) {
 		finish(nil)
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, err := client.Call(ctx, "claude.mcp.reconnect", map[string]any{
+		_, err := a.callServerNode(ctx, sid, "claude.mcp.reconnect", map[string]any{
 			"session_id":  rawSessionID,
 			"server_name": serverName,
 		}, nil)
@@ -285,30 +242,17 @@ func (a *app) stopClaudeTaskForSession(blockID, taskID string) {
 		return
 	}
 	sid, rawSessionID := splitServerEntityID(blk.SessionID)
-	if a.agentUseLocalFallback(sid) {
-		svc := a.ensureLocalAgentSvc()
-		if svc == nil {
-			return
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			_ = svc.StopClaudeTask(ctx, rawSessionID, taskID)
-		}()
+	if !a.hasControlBackendFor(sid) {
 		return
 	}
-	client := a.serverClientFor(sid)
-	if client == nil {
-		return
-	}
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_, _ = client.Call(ctx, "claude.task.stop", map[string]any{
+		_, _ = a.callServerNode(ctx, sid, "claude.task.stop", map[string]any{
 			"session_id": rawSessionID,
 			"task_id":    taskID,
 		}, nil)
-	}()
+	})
 }
 
 func (a *app) claudeSyncExternalThreads(projectID string, done func(imported int, err error)) {
@@ -330,25 +274,6 @@ func (a *app) claudeSyncExternalThreads(projectID string, done func(imported int
 	rawProjID := projectID
 	if projectID != "" {
 		sid, rawProjID = splitServerEntityID(projectID)
-	}
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
-				defer cancel()
-				imported, snap, err := svc.SyncExternalClaudeThreads(ctx, rawProjID, true)
-				a.agentRunOnMain(func() {
-					if err == nil {
-						a.recordLocalAgentIndex(snap)
-						a.invalidateAllWindows()
-					}
-					complete(imported, err)
-				})
-			}()
-			return
-		}
-		complete(0, errors.New(a.msg().HistoryImportServiceUnavailable()))
-		return
 	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
@@ -490,12 +415,12 @@ func (a *app) applyClaudeStatus(serverID string, st agentsvc.ClaudeStatus) {
 		a.agent.claudeLoaded = true
 		return
 	}
-	a.hub.mu.Lock()
-	if cur := a.hub.conns[sid]; cur != nil {
+	a.gw.mu.Lock()
+	if cur := a.gw.nodes[sid]; cur != nil {
 		cur.claudeStatus = st
 		cur.claudeLoaded = true
 	}
-	a.hub.mu.Unlock()
+	a.gw.mu.Unlock()
 }
 
 func (a *app) claudeStatusForServer(serverID string) (agentsvc.ClaudeStatus, bool) {
@@ -503,9 +428,9 @@ func (a *app) claudeStatusForServer(serverID string) (agentsvc.ClaudeStatus, boo
 	if sid == localServerID {
 		return a.agent.claude, a.agent.claudeLoaded
 	}
-	a.hub.mu.RLock()
-	defer a.hub.mu.RUnlock()
-	if cur := a.hub.conns[sid]; cur != nil {
+	a.gw.mu.RLock()
+	defer a.gw.mu.RUnlock()
+	if cur := a.gw.nodes[sid]; cur != nil {
 		return cur.claudeStatus, cur.claudeLoaded
 	}
 	return agentsvc.ClaudeStatus{}, false
@@ -541,79 +466,61 @@ func (a *app) claudeLoadingForServer(serverID string) bool {
 
 func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 	sid := normalizeServerID(serverID)
-	client := a.serverClientFor(sid)
-	var svc localAgentService
-	if client == nil {
-		if !a.agentUseLocalFallback(sid) {
-			return
-		}
-		svc = a.ensureLocalAgentSvc()
-		if svc == nil {
-			return
-		}
+	if !a.hasControlBackendFor(sid) {
+		return
 	}
 
 	form := a.claudeFormForServer(sid)
 	gen := a.serverGenFor(sid)
-	if q := form.statusQuery; q.matches(gen, client == nil) && q.err == nil {
+	if q := form.statusQuery; q.matches(gen, false) && q.err == nil {
 		return
 	}
-	query := &claudeStatusQuery{generation: gen, fallback: client == nil}
+	query := &claudeStatusQuery{generation: gen, fallback: false}
 	form.statusQuery = query
 	go func() {
 		var st agentsvc.ClaudeStatus
 		var err error
-		if svc != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
-			defer cancel()
-			st, err = svc.RefreshClaudeStatus(ctx, force)
-			if st.Installed {
-				// A failed capability probe can still supply a usable status.
-				err = nil
-			}
-		} else {
-			// Two-stage SWR: fetch zero-subprocess cached snapshot immediately (~1ms)
-			// so the model picker populates right away, then run live claude.refresh
-			// only when forced or when the cached snapshot is not yet probed / missing models.
-			var cached agentsvc.ClaudeStatus
-			haveCached := false
-			if !force {
-				fastCtx, fastCancel := context.WithTimeout(context.Background(), 4*time.Second)
-				_, cacheErr := client.Call(fastCtx, "claude.status", nil, &cached)
-				fastCancel()
-				if cacheErr == nil {
-					haveCached = true
-					snap := cached
-					a.runOnCodexBinaryMain(func() {
-						if a.serverGenFor(sid) != gen || a.serverClientFor(sid) != client {
-							return
-						}
-						a.applyClaudeStatus(sid, snap)
-						a.invalidateAllWindows()
-					})
-					if !cached.Installed || (cached.Probed && len(cached.Models) > 0) {
-						st = cached
-						a.runOnCodexBinaryMain(func() {
-							if form.statusQuery == query {
-								form.statusQuery = nil
-								a.invalidateAllWindows()
-							}
-						})
+		// Two-stage SWR: fetch zero-subprocess cached snapshot immediately (~1ms)
+		// so the model picker populates right away, then run live claude.refresh
+		// only when forced or when the cached snapshot is not yet probed / missing models.
+		var cached agentsvc.ClaudeStatus
+		haveCached := false
+		if !force {
+			fastCtx, fastCancel := context.WithTimeout(context.Background(), 4*time.Second)
+			_, cacheErr := a.callServerNode(fastCtx, sid, "claude.status", nil, &cached)
+			fastCancel()
+			if cacheErr == nil {
+				haveCached = true
+				snap := cached
+				a.runOnCodexBinaryMain(func() {
+					if a.serverGenFor(sid) != gen || !a.hasControlBackendFor(sid) {
 						return
 					}
+					a.applyClaudeStatus(sid, snap)
+					a.invalidateAllWindows()
+				})
+				if !cached.Installed || (cached.Probed && len(cached.Models) > 0) {
+					st = cached
+					a.runOnCodexBinaryMain(func() {
+						if form.statusQuery == query {
+							form.statusQuery = nil
+							a.invalidateAllWindows()
+						}
+					})
+					return
 				}
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-			defer cancel()
-			_, err = client.Call(ctx, "claude.refresh", map[string]any{"force": force}, &st)
-			if err != nil {
-				if haveCached {
-					st, err = cached, nil
-				} else {
-					var fallbackCached agentsvc.ClaudeStatus
-					if _, cacheErr := client.Call(ctx, "claude.status", nil, &fallbackCached); cacheErr == nil {
-						st, err = fallbackCached, nil
-					}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		_, err = a.callServerNode(ctx, sid, "claude.refresh", map[string]any{"force": force}, &st)
+		if err != nil {
+			if haveCached {
+				st, err = cached, nil
+			} else {
+				var fallbackCached agentsvc.ClaudeStatus
+				if _, cacheErr := a.callServerNode(ctx, sid, "claude.status", nil, &fallbackCached); cacheErr == nil {
+					st, err = fallbackCached, nil
 				}
 			}
 		}
@@ -621,7 +528,7 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 			if form.statusQuery != query {
 				return
 			}
-			if a.serverGenFor(sid) != gen || a.serverClientFor(sid) != client {
+			if a.serverGenFor(sid) != gen || !a.hasControlBackendFor(sid) {
 				form.statusQuery = nil
 				return
 			}
@@ -643,73 +550,7 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 	form.feedbackErr = ""
 	form.feedbackMsg = ""
 	a.invalidateAllWindows()
-	if a.agentUseLocalFallback(sid) {
-		svc := a.ensureLocalAgentSvc()
-		if svc == nil {
-			form.busy = false
-			a.invalidateAllWindows()
-			return
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			var (
-				st  agentsvc.ClaudeStatus
-				err error
-			)
-			switch method {
-			case "claude.configure":
-				cfg, _ := payload.(agentsvc.ClaudeConfig)
-				st, err = svc.ConfigureClaude(ctx, cfg)
-			case "claude.instances.upsert":
-				inst, _ := payload.(agentsvc.ClaudeAccountInstance)
-				st, err = svc.UpsertClaudeInstance(ctx, inst)
-			case "claude.instances.select":
-				id := ""
-				if m, ok := payload.(map[string]any); ok {
-					id, _ = m["id"].(string)
-				}
-				st, err = svc.SelectClaudeInstance(ctx, id)
-			case "claude.instances.remove":
-				id := ""
-				if m, ok := payload.(map[string]any); ok {
-					id, _ = m["id"].(string)
-				}
-				st, err = svc.RemoveClaudeInstance(ctx, id)
-			case "claude.auth.login":
-				st, err = svc.StartClaudeLogin(ctx)
-			case "claude.auth.cancel":
-				st, err = svc.CancelClaudeLogin(ctx)
-			case "claude.auth.logout":
-				st, err = svc.LogoutClaude(ctx)
-			case "claude.models.refresh":
-				st, err = svc.RefreshClaudeModels(ctx)
-			case "claude.session.sync_external":
-				_, snap, sErr := svc.SyncExternalClaudeThreads(ctx, "", true)
-				err = sErr
-				st = svc.ClaudeStatus(ctx)
-				if err == nil {
-					a.runOnCodexBinaryMain(func() { a.applyAgentIndex(snap) })
-				}
-			default:
-				st = svc.ClaudeStatus(ctx)
-			}
-			apply := func() {
-				form.busy = false
-				if err != nil {
-					form.feedbackErr = err.Error()
-				}
-				if err == nil || st.Installed {
-					a.applyClaudeStatus(sid, st)
-				}
-				a.invalidateAllWindows()
-			}
-			a.runOnCodexBinaryMain(apply)
-		}()
-		return
-	}
-	client := a.serverClientFor(sid)
-	if client == nil {
+	if !a.hasControlBackendFor(sid) {
 		form.busy = false
 		a.invalidateAllWindows()
 		return
@@ -726,15 +567,15 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 				Imported int                    `json:"imported"`
 				Index    agentsvc.IndexSnapshot `json:"index"`
 			}
-			_, err = client.Call(ctx, method, payload, &syncResp)
+			_, err = a.callServerNode(ctx, sid, method, payload, &syncResp)
 			if err == nil {
 				a.runOnCodexBinaryMain(func() {
 					a.recordServerAgentIndex(sid, syncResp.Index)
 				})
 			}
-			_, _ = client.Call(ctx, "claude.status", nil, &st)
+			_, _ = a.callServerNode(ctx, sid, "claude.status", nil, &st)
 		} else {
-			_, err = client.Call(ctx, method, payload, &st)
+			_, err = a.callServerNode(ctx, sid, method, payload, &st)
 		}
 		apply := func() {
 			form.busy = false
@@ -1063,15 +904,9 @@ func (a *app) renderClaudeComposerBanner(
 	_ = tones
 }
 
-func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.Color) {
-	tx := a.tx(c)
-	t := c.Theme()
-	previewSID := a.settingsPreviewServerID()
+func (a *app) syncClaudeSettingsForm(previewSID string) (agentsvc.ClaudeStatus, bool, *claudeSettingsFormState, bool, bool, *claudeStatusQuery) {
 	st, loaded := a.claudeStatusForServer(previewSID)
 	form := a.claudeFormForServer(previewSID)
-	runTargetClaude := func(method string, payload any, timeout time.Duration, _ bool) {
-		a.runClaudeRPCForServer(previewSID, method, payload, timeout)
-	}
 
 	if !form.inited || !claudeConfigEqual(form.lastSynced, st.Config) {
 		form.inited = true
@@ -1096,10 +931,9 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 		form.envText = formatClaudeEnvText(st.Config.Env)
 	}
 
-	client := a.serverClientFor(previewSID)
-	hasControlBackend := client != nil || (previewSID == localServerID && a.agent.localSvc != nil)
+	hasControlBackend := a.hasControlBackendFor(previewSID)
 	query := form.statusQuery
-	if !query.matches(a.serverGenFor(previewSID), client == nil) {
+	if !query.matches(a.serverGenFor(previewSID), false) {
 		query = nil
 	}
 	if hasControlBackend && !loaded && query == nil {
@@ -1107,6 +941,17 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 		query = form.statusQuery
 	}
 	busy := form.busy || (query != nil && query.err == nil)
+	return st, loaded, form, hasControlBackend, busy, query
+}
+
+func (a *app) claudeAccountMainSection(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	t := c.Theme()
+	previewSID := a.settingsPreviewServerID()
+	st, loaded, form, hasControlBackend, busy, query := a.syncClaudeSettingsForm(previewSID)
+	runTargetClaude := func(method string, payload any, timeout time.Duration, _ bool) {
+		a.runClaudeRPCForServer(previewSID, method, payload, timeout)
+	}
 
 	instanceOpts := make([]selectOption, 0, max(1, len(st.Config.Instances)))
 	if len(st.Config.Instances) == 0 {
@@ -1294,19 +1139,6 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 						runTargetClaude("claude.models.refresh", nil, 25*time.Second, true)
 					})
 				}
-				if st.Installed {
-					impBtn := ui.ButtonBase(c.Key("claude-settings-import")).
-						Height(28).Padding(0, 10).Radius(7).Center().
-						Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
-						Disabled(busy || !hasControlBackend).
-						Label(tx.ClaudeAccountImportAction())
-					impBtn.Children(func() {
-						ui.Text(c, tx.ClaudeAccountImportAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
-					})
-					impBtn.OnClick(func() {
-						runTargetClaude("claude.session.sync_external", map[string]any{"include_archived": true}, 20*time.Second, false)
-					})
-				}
 				if st.Installed && st.AuthStatus == agentsvc.ClaudeAuthStatusAuthenticated && st.CustomEndpoint == "" && (st.APIProvider == "" || st.APIProvider == "firstParty") {
 					outBtn := ui.ButtonBase(c.Key("claude-settings-signout")).
 						Height(28).Padding(0, 10).Radius(7).Center().
@@ -1347,154 +1179,6 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 			}
 		}
 
-		saveCfg := func() {
-			next := st.Config
-			next.ConfigDir = strings.TrimSpace(form.configDir)
-			next.DefaultEffort = strings.TrimSpace(form.defaultEffort)
-			next.IdleCompactionMode = strings.TrimSpace(form.idleCompactMode)
-			next.LaunchArgs = strings.TrimSpace(form.launchArgs)
-			next.CustomModels = parseClaudeCustomModelsText(form.customModels)
-			next.Env = parseClaudeEnvText(form.envText)
-			if rawWin := strings.TrimSpace(form.autoCompactStr); rawWin != "" {
-				if n, err := strconv.ParseInt(rawWin, 10, 64); err == nil && n > 0 {
-					next.AutoCompactWindow = n
-				}
-			} else {
-				next.AutoCompactWindow = 0
-			}
-			runTargetClaude("claude.configure", next, 25*time.Second, true)
-		}
-
-		settingsRule(c, p)
-		settingsRow(c, p, tx.ClaudeAccountConfigDirTitle(), tx.ClaudeAccountConfigDirDesc(), func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				in := ui.TextInputBase(c.Key("claude-settings-config-dir"), &form.configDir).
-					Width(220).Height(28).Padding(0, 8).Radius(7).
-					FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
-					Background(p.SurfaceSubtle).Border(0.5, p.Border).
-					Placeholder(tx.ClaudeAccountConfigDirPlaceholder()).
-					Label(tx.ClaudeAccountConfigDirTitle())
-				in.OnSubmit(saveCfg)
-
-				saveBtn := ui.ButtonBase(c.Key("claude-settings-config-save")).
-					Height(28).Padding(0, 10).Radius(7).Center().
-					Background(p.Accent).Disabled(busy || !hasControlBackend).
-					Label(tx.ClaudeAccountSaveAction())
-				saveBtn.Children(func() {
-					ui.Text(c, tx.ClaudeAccountSaveAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-				})
-				saveBtn.OnClick(saveCfg)
-			})
-		})
-
-		settingsRule(c, p)
-		toggleLabel := tx.ClaudeAccountAdvancedShow()
-		if form.showAdvanced {
-			toggleLabel = tx.ClaudeAccountAdvancedHide()
-		}
-		ui.Row(c).Padding(8, 0).AlignItems(ui.Center).Children(func() {
-			advBtn := ui.ButtonBase(c.Key("claude-settings-advanced-toggle")).
-				Height(24).Padding(0, 8).Radius(6).Center().
-				Background(ui.Transparent).Label(toggleLabel)
-			advBtn.Children(func() {
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, toggleLabel).FontSize(12).FontWeight(500).TextColor(p.Muted).SingleLine()
-				})
-			})
-			advBtn.OnClick(func() {
-				form.showAdvanced = !form.showAdvanced
-				a.invalidateAllWindows()
-			})
-		})
-
-		if form.showAdvanced {
-			settingsRule(c, p)
-			effortOpts := []selectOption{
-				{Value: "", Label: tx.ClaudeAccountDefaultEffortAuto()},
-				{Value: "low", Label: tx.AgentEffortLow()},
-				{Value: "medium", Label: tx.AgentEffortMedium()},
-				{Value: "high", Label: tx.AgentEffortHigh()},
-				{Value: "xhigh", Label: tx.AgentEffortXHigh()},
-				{Value: "max", Label: tx.AgentEffortMax()},
-			}
-			settingsRow(c, p, tx.ClaudeAccountDefaultEffortTitle(), tx.ClaudeAccountDefaultEffortDesc(), func() {
-				settingsSelect(c.Key("claude-settings-default-effort"), &form.defaultEffort, effortOpts).
-					MinWidth(210).Label(tx.ClaudeAccountDefaultEffortTitle()).
-					Disabled(busy || !hasControlBackend).
-					OnChange(saveCfg)
-			})
-
-			settingsRule(c, p)
-			idleOpts := []selectOption{
-				{Value: agentsvc.ClaudeIdleCompactionReturn, Label: tx.ClaudeAccountIdleCompactReturn()},
-				{Value: agentsvc.ClaudeIdleCompactionBeforeExpiry, Label: tx.ClaudeAccountIdleCompactBeforeExpiry()},
-				{Value: agentsvc.ClaudeIdleCompactionAfterIdle, Label: tx.ClaudeAccountIdleCompactAfterIdle()},
-				{Value: agentsvc.ClaudeIdleCompactionNever, Label: tx.ClaudeAccountIdleCompactNever()},
-			}
-			settingsRow(c, p, tx.ClaudeAccountIdleCompactTitle(), tx.ClaudeAccountIdleCompactDesc(), func() {
-				settingsSelect(c.Key("claude-settings-idle-compact"), &form.idleCompactMode, idleOpts).
-					MinWidth(210).Label(tx.ClaudeAccountIdleCompactTitle()).
-					Disabled(busy || !hasControlBackend).
-					OnChange(saveCfg)
-			})
-
-			settingsRule(c, p)
-			settingsRow(c, p, tx.ClaudeAccountAutoCompactTitle(), tx.ClaudeAccountAutoCompactDesc(), func() {
-				in := ui.TextInputBase(c.Key("claude-settings-auto-compact"), &form.autoCompactStr).
-					Width(180).Height(28).Padding(0, 8).Radius(7).
-					FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
-					Background(p.SurfaceSubtle).Border(0.5, p.Border).
-					Placeholder(tx.ClaudeAccountAutoCompactPlaceholder()).
-					Label(tx.ClaudeAccountAutoCompactTitle())
-				in.OnSubmit(saveCfg)
-			})
-
-			settingsRule(c, p)
-			settingsRow(c, p, tx.ClaudeAccountLaunchArgsTitle(), tx.ClaudeAccountLaunchArgsDesc(), func() {
-				in := ui.TextInputBase(c.Key("claude-settings-launch-args"), &form.launchArgs).
-					Width(220).Height(28).Padding(0, 8).Radius(7).
-					FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
-					Background(p.SurfaceSubtle).Border(0.5, p.Border).
-					Placeholder(tx.ClaudeAccountLaunchArgsPlaceholder()).
-					Label(tx.ClaudeAccountLaunchArgsTitle())
-				in.OnSubmit(saveCfg)
-			})
-
-			settingsRule(c, p)
-			settingsRow(c, p, tx.ClaudeAccountCustomModelsTitle(), tx.ClaudeAccountCustomModelsDesc(), func() {
-				in := ui.TextInputBase(c.Key("claude-settings-custom-models"), &form.customModels).
-					Width(220).Height(28).Padding(0, 8).Radius(7).
-					FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
-					Background(p.SurfaceSubtle).Border(0.5, p.Border).
-					Placeholder(tx.ClaudeAccountCustomModelsPlaceholder()).
-					Label(tx.ClaudeAccountCustomModelsTitle())
-				in.OnSubmit(saveCfg)
-			})
-
-			settingsRule(c, p)
-			settingsRow(c, p, tx.ClaudeAccountEnvTitle(), tx.ClaudeAccountEnvDesc(), func() {
-				in := ui.TextInputBase(c.Key("claude-settings-env"), &form.envText).
-					Width(220).Height(28).Padding(0, 8).Radius(7).
-					FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
-					Background(p.SurfaceSubtle).Border(0.5, p.Border).
-					Placeholder(tx.ClaudeAccountEnvPlaceholder()).
-					Label(tx.ClaudeAccountEnvTitle())
-				in.OnSubmit(saveCfg)
-			})
-
-			settingsRule(c, p)
-			ui.Row(c).FillWidth().Padding(8, 0, 4, 0).Justify(ui.End).Children(func() {
-				advSaveBtn := ui.ButtonBase(c.Key("claude-settings-advanced-save")).
-					Height(28).Padding(0, 12).Radius(7).Center().
-					Background(p.Accent).Disabled(busy || !hasControlBackend).
-					Label(tx.ClaudeAccountSaveAction())
-				advSaveBtn.Children(func() {
-					ui.Text(c, tx.ClaudeAccountSaveAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-				})
-				advSaveBtn.OnClick(saveCfg)
-			})
-		}
-
 		feedback := form.feedbackErr
 		if feedback == "" && query != nil && query.err != nil && !loaded {
 			feedback = query.err.Error()
@@ -1505,5 +1189,88 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 				ui.Text(c, displayHomeText(feedback)).FontSize(12).TextColor(p.Danger).Selectable()
 			})
 		}
+	})
+}
+
+func (a *app) claudeAccountAdvancedSection(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	previewSID := a.settingsPreviewServerID()
+	st, _, form, hasControlBackend, busy, _ := a.syncClaudeSettingsForm(previewSID)
+	runTargetClaude := func(method string, payload any, timeout time.Duration, _ bool) {
+		a.runClaudeRPCForServer(previewSID, method, payload, timeout)
+	}
+	saveCfg := func() {
+		next := st.Config
+		next.ConfigDir = strings.TrimSpace(form.configDir)
+		next.IdleCompactionMode = strings.TrimSpace(form.idleCompactMode)
+		next.LaunchArgs = strings.TrimSpace(form.launchArgs)
+		next.CustomModels = parseClaudeCustomModelsText(form.customModels)
+		next.Env = parseClaudeEnvText(form.envText)
+		if rawWin := strings.TrimSpace(form.autoCompactStr); rawWin != "" {
+			if n, err := strconv.ParseInt(rawWin, 10, 64); err == nil && n > 0 {
+				next.AutoCompactWindow = n
+			}
+		} else {
+			next.AutoCompactWindow = 0
+		}
+		runTargetClaude("claude.configure", next, 25*time.Second, true)
+	}
+
+	settingsHeading(c, p, tx.SettingsAdvancedOptions())
+	settingsCard(c, card, func() {
+		settingsRow(c, p, tx.ClaudeAccountConfigDirTitle(), tx.ClaudeAccountConfigDirDesc(), func() {
+			settingsTextField(c, "claude-settings-config-dir", &form.configDir,
+				tx.ClaudeAccountConfigDirTitle(), tx.ClaudeAccountConfigDirPlaceholder(), 220).
+				OnSubmit(saveCfg)
+		})
+
+		settingsRule(c, p)
+		idleOpts := []selectOption{
+			{Value: agentsvc.ClaudeIdleCompactionReturn, Label: tx.ClaudeAccountIdleCompactReturn()},
+			{Value: agentsvc.ClaudeIdleCompactionBeforeExpiry, Label: tx.ClaudeAccountIdleCompactBeforeExpiry()},
+			{Value: agentsvc.ClaudeIdleCompactionAfterIdle, Label: tx.ClaudeAccountIdleCompactAfterIdle()},
+			{Value: agentsvc.ClaudeIdleCompactionNever, Label: tx.ClaudeAccountIdleCompactNever()},
+		}
+		settingsRow(c, p, tx.ClaudeAccountIdleCompactTitle(), tx.ClaudeAccountIdleCompactDesc(), func() {
+			settingsSelect(c.Key("claude-settings-idle-compact"), &form.idleCompactMode, idleOpts).
+				Width(220).Label(tx.ClaudeAccountIdleCompactTitle()).
+				Disabled(busy || !hasControlBackend).
+				OnChange(saveCfg)
+		})
+
+		settingsRule(c, p)
+		settingsRow(c, p, tx.ClaudeAccountAutoCompactTitle(), tx.ClaudeAccountAutoCompactDesc(), func() {
+			settingsTextField(c, "claude-settings-auto-compact", &form.autoCompactStr,
+				tx.ClaudeAccountAutoCompactTitle(), tx.ClaudeAccountAutoCompactPlaceholder(), 220).
+				OnSubmit(saveCfg)
+		})
+
+		settingsRule(c, p)
+		settingsRow(c, p, tx.ClaudeAccountLaunchArgsTitle(), tx.ClaudeAccountLaunchArgsDesc(), func() {
+			settingsTextField(c, "claude-settings-launch-args", &form.launchArgs,
+				tx.ClaudeAccountLaunchArgsTitle(), tx.ClaudeAccountLaunchArgsPlaceholder(), 220).
+				OnSubmit(saveCfg)
+		})
+
+		settingsRule(c, p)
+		settingsRow(c, p, tx.ClaudeAccountCustomModelsTitle(), tx.ClaudeAccountCustomModelsDesc(), func() {
+			settingsTextField(c, "claude-settings-custom-models", &form.customModels,
+				tx.ClaudeAccountCustomModelsTitle(), tx.ClaudeAccountCustomModelsPlaceholder(), 220).
+				OnSubmit(saveCfg)
+		})
+
+		settingsRule(c, p)
+		settingsRow(c, p, tx.ClaudeAccountEnvTitle(), tx.ClaudeAccountEnvDesc(), func() {
+			settingsTextField(c, "claude-settings-env", &form.envText,
+				tx.ClaudeAccountEnvTitle(), tx.ClaudeAccountEnvPlaceholder(), 220).
+				OnSubmit(saveCfg)
+		})
+
+		settingsRule(c, p)
+		ui.Row(c).FillWidth().Padding(9, 0).Justify(ui.End).Children(func() {
+			settingsPrimaryButton(c, "claude-settings-advanced-save", p, tx.ClaudeAccountSaveAction()).
+				Disabled(busy || !hasControlBackend).
+				OnClick(saveCfg)
+		})
 	})
 }

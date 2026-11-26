@@ -50,7 +50,7 @@ func isAgentInstructionFile(path string) bool {
 }
 
 func parseAgentContextPreview(path, text string) *agentContextPreview {
-	return parseAgentContextPreviewFS(localPreviewFS{}, path, text)
+	return parseAgentContextPreviewFS(noopPreviewFS{}, path, text)
 }
 
 func parseAgentContextPreviewFS(pfs previewFS, path, text string) *agentContextPreview {

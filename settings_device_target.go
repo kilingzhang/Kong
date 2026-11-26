@@ -37,23 +37,14 @@ type remoteDeviceSettingsState struct {
 	status            kongd.ServerStatus
 	draft             kongd.ServerSettings
 	draftReady        bool
-	settingsDirty     bool
-	settingsQueued    bool
-	settingsInFlight  *kongd.ServerSettings
-	busy              bool
-	signingIn         bool
-	signingOut        bool
-	pendingAuthURL    string
-	browserOpenFailed bool
-	tagsInput         string
-	tagsInputErr      string
-	lastErr           string
-	lastErrScope      string
-	copiedUntil       time.Time
-	advancedOpen      bool
-	legacyRelayOpen   bool
-	customRelayInput  string
-	customRelayFor    string
+	settingsDirty    bool
+	settingsInFlight *kongd.ServerSettings
+	busy             bool
+	signingIn        bool
+	signingOut       bool
+	pendingAuthURL   string
+	lastErr          string
+	lastErrScope     string
 
 	pairedLoaded  bool
 	pairedLoading bool
@@ -83,6 +74,12 @@ type remoteDeviceSettingsState struct {
 	extCLIBusy    map[string]bool
 	extCLIs       map[string]agentsvc.CodexBinaryState
 
+	kongCLILoaded      bool
+	kongCLILoading     bool
+	kongCLIReqBusy     bool
+	kongCLI            agentsvc.KongCLICommandState
+	kongCLIErrFallback string
+
 	profilesLoaded  bool
 	profilesLoading bool
 	profiles        []agentsvc.ExecutionProfile
@@ -99,31 +96,20 @@ type remoteDeviceSettingsState struct {
 	extDoctorHealthy  bool
 	extDoctorChecks   []kongd.PluginDoctorCheck
 
-	archiveLoaded  bool
-	archiveLoading bool
-	archivePolicy  agentsvc.ArchivePolicyConfig
-
-	experimentalLoaded  bool
-	experimentalLoading bool
-	experimental        agentsvc.ExperimentalState
-
-	prefsLoaded       bool
-	prefsLoading      bool
-	prefsRevision     uint64
-	prefsPushSeq      uint64
-	prefsPushInFlight int
-	prefs             Preferences
-	mirrors           settingsUIMirrors
-
 	claudeForm    claudeSettingsFormState
 	agyForm       antigravitySettingsFormState
 	historyImport historyImportState
 }
 
-func isDeviceScopedSettingsCategory(id string) bool {
-	switch id {
-	case "devices", "integrations", "archive":
+// isNodeScopedSettingsPage reports whether the active settings page configures
+// node-local environment/runtime state (NodeConfig / per-node services) rather
+// than personal preferences synced across the entire mesh (MeshProfile).
+func isNodeScopedSettingsPage(catID, subpage string) bool {
+	switch catID {
+	case "devices", "agents", "integrations", "scheduled_tasks", "tools", "advanced":
 		return true
+	case "sessions":
+		return subpage == resourceProtectionSettingsPage || subpage == "import_history" || subpage == "worktrees" || subpage == "archive"
 	default:
 		return false
 	}
@@ -157,7 +143,7 @@ func (a *app) remoteDeviceSettings(serverID string) *remoteDeviceSettingsState {
 
 func (a *app) settingsConnectedServerIDs() []string {
 	out := make([]string, 0, 4)
-	if a.isDesktopPlatform() && (a.server.connected || a.agent.localSvc != nil) {
+	if a.hasControlBackendFor(localServerID) {
 		out = append(out, localServerID)
 	}
 	for _, h := range a.remoteHostsSnapshot() {
@@ -171,8 +157,102 @@ func (a *app) settingsConnectedServerIDs() []string {
 	return out
 }
 
+func (a *app) localSettingsTargetLabelFor(tx locales.Messages, rawName string) string {
+	name := strings.TrimSpace(displayHostLabel(rawName))
+	if isGenericClientLabel(name) {
+		name = strings.TrimSpace(a.localDeviceName())
+	}
+	if name == "" || strings.EqualFold(name, "local") {
+		if !a.isDesktopPlatform() || runtime.GOOS != "darwin" {
+			return tx.ServerThisDeviceHeading()
+		}
+		return tx.SettingsTargetThisMac()
+	}
+	return name
+}
+
+func (a *app) localSettingsTargetLabel(tx locales.Messages) string {
+	return a.localSettingsTargetLabelFor(tx, a.localDeviceName())
+}
+
 func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget {
-	targets := make([]settingsDeviceTarget, 0, 6)
+	_, _, ingressRoute, _, _ := a.activeGatewaySummary()
+
+	// Primary path: directly render the server-authoritative MeshNodes list.
+	if nodes := a.meshNodesSnapshot(); len(nodes) > 0 {
+		targets := make([]settingsDeviceTarget, 0, len(nodes))
+		for _, n := range nodes {
+			if n.IsIngress {
+				isLocal := n.IsLocalMachine && a.isDesktopPlatform()
+				sub := tx.SettingsTargetOfflineBadge()
+				if isLocal {
+					sub = tx.ServerStopped()
+				}
+				switch {
+				case a.server.connected:
+					if !isLocal && ingressRoute != "" && ingressRoute != "local" {
+						sub = transportBadgeText(tx, ingressRoute)
+					} else {
+						sub = tx.SettingsTargetOnlineBadge()
+					}
+				case a.server.connecting:
+					if isLocal {
+						sub = tx.ServerStarting()
+					} else {
+						sub = tx.SidebarConnecting()
+					}
+				}
+				if isLocal {
+					sub = tx.SettingsRemoteThisDeviceBadge() + " · " + sub
+				}
+				lbl := displayHostLabel(n.Label)
+				if isLocal {
+					lbl = a.localSettingsTargetLabelFor(tx, n.Label)
+				} else if lbl == "" {
+					lbl = tx.GatewayIngressTitle()
+				}
+				tk := ingressRoute
+				if isLocal {
+					tk = "local"
+				}
+				targets = append(targets, settingsDeviceTarget{
+					ID:            localServerID,
+					Label:         lbl,
+					Subtitle:      sub,
+					IsLocal:       isLocal,
+					Connected:     a.server.connected,
+					Connecting:    a.server.connecting,
+					TransportKind: tk,
+				})
+				continue
+			}
+
+			sub := tx.SettingsTargetOfflineBadge()
+			switch {
+			case n.Connecting:
+				sub = tx.SidebarConnecting()
+			case n.Online:
+				if n.ActiveRoute != "" {
+					sub = transportBadgeText(tx, n.ActiveRoute)
+				}
+				if sub == "" {
+					sub = tx.SettingsTargetOnlineBadge()
+				}
+			}
+			targets = append(targets, settingsDeviceTarget{
+				ID:            n.ID,
+				Label:         displayHostLabel(n.Label),
+				Subtitle:      sub,
+				Connected:     n.Online,
+				Connecting:    n.Connecting,
+				TransportKind: n.ActiveRoute,
+			})
+		}
+		return targets
+	}
+
+	// Disconnected / cold-start fallback before server.bootstrap delivers MeshNodes.
+	targets := make([]settingsDeviceTarget, 0, 4)
 	if a.isDesktopPlatform() {
 		sub := tx.ServerStopped()
 		switch {
@@ -181,35 +261,43 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 		case a.server.connecting:
 			sub = tx.ServerStarting()
 		}
-		localLabel := tx.SettingsTargetThisMac()
-		if runtime.GOOS != "darwin" {
-			localLabel = tx.ServerThisDeviceHeading()
-		}
 		targets = append(targets, settingsDeviceTarget{
 			ID:            localServerID,
-			Label:         localLabel,
-			Subtitle:      sub,
+			Label:         a.localSettingsTargetLabel(tx),
+			Subtitle:      tx.SettingsRemoteThisDeviceBadge() + " · " + sub,
 			IsLocal:       true,
 			Connected:     a.server.connected,
 			Connecting:    a.server.connecting,
 			TransportKind: "local",
 		})
-	} else {
-		// On mobile, include "This Device" so the user can configure this
-		// phone/tablet's own appearance, workspace, terminal, and notifications
-		// independently from connected Macs.
+	} else if a.hasIngressGatewayTarget() {
+		sub := tx.SettingsTargetOfflineBadge()
+		switch {
+		case a.server.connected:
+			if ingressRoute != "" && ingressRoute != "local" {
+				sub = transportBadgeText(tx, ingressRoute)
+			} else {
+				sub = tx.SettingsTargetOnlineBadge()
+			}
+		case a.server.connecting:
+			sub = tx.SidebarConnecting()
+		}
+		lbl := a.ingressGatewayDisplayLabel()
+		if lbl == "" {
+			lbl = tx.GatewayIngressTitle()
+		}
 		targets = append(targets, settingsDeviceTarget{
 			ID:            localServerID,
-			Label:         tx.ServerThisDeviceHeading(),
-			Subtitle:      tx.SettingsTargetOnlineBadge(),
-			IsLocal:       true,
-			Connected:     true,
-			TransportKind: "local",
+			Label:         lbl,
+			Subtitle:      sub,
+			IsLocal:       false,
+			Connected:     a.server.connected,
+			Connecting:    a.server.connecting,
+			TransportKind: ingressRoute,
 		})
 	}
 
-	hosts := a.remoteHostsSnapshot()
-	for _, h := range hosts {
+	for _, h := range a.remoteHostsSnapshot() {
 		conn, _ := a.remoteConnSnapshot(h.ID)
 		sub := tx.SettingsTargetOfflineBadge()
 		switch {
@@ -238,7 +326,8 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 }
 
 // effectiveSettingsTarget resolves the active target device ID.
-// Returns localServerID or a configured remote host ID.
+// Returns localServerID (local daemon on desktop, or active ingress server on mobile)
+// or a configured remote host ID.
 func (a *app) effectiveSettingsTarget() string {
 	raw := strings.TrimSpace(a.settings.targetServerID)
 	if raw != "" && raw != localServerID {
@@ -249,19 +338,26 @@ func (a *app) effectiveSettingsTarget() string {
 		}
 		raw = ""
 	}
-	if raw == localServerID && a.isDesktopPlatform() {
+	if raw == localServerID && (a.isDesktopPlatform() || a.hasIngressGatewayTarget()) {
 		return localServerID
 	}
 	if a.isDesktopPlatform() {
 		return localServerID
 	}
-	// Mobile has no local kongd daemon: target the first connected remote device,
-	// or the first configured remote device if any, or localServerID when none exist.
+	// On mobile, prefer the active connected ingress server (localServerID),
+	// then the first connected remote peer, then the first configured peer,
+	// or localServerID (unpaired setup view) when none exist.
+	if a.server.connected {
+		return localServerID
+	}
 	hosts := a.remoteHostsSnapshot()
 	for _, h := range hosts {
 		if conn, ok := a.remoteConnSnapshot(h.ID); ok && conn.connected {
 			return h.ID
 		}
+	}
+	if a.hasIngressGatewayTarget() {
+		return localServerID
 	}
 	if len(hosts) > 0 {
 		return hosts[0].ID
@@ -284,10 +380,13 @@ func (a *app) settingsMutationServerIDs() []string {
 func (a *app) settingsTargetLabel(tx locales.Messages, targetID string) string {
 	switch targetID {
 	case "", localServerID:
-		if !a.isDesktopPlatform() || runtime.GOOS != "darwin" {
-			return tx.ServerThisDeviceHeading()
+		if a.isDesktopPlatform() {
+			return a.localSettingsTargetLabel(tx)
 		}
-		return tx.SettingsTargetThisMac()
+		if lbl := a.ingressGatewayDisplayLabel(); lbl != "" {
+			return lbl
+		}
+		return tx.ServerThisDeviceHeading()
 	default:
 		return a.serverLabel(targetID)
 	}
@@ -309,11 +408,9 @@ func (a *app) invalidateRemoteDeviceSettingsCache(serverID string) {
 			st.codexBinaryLoaded = false
 			st.agyBinaryLoaded = false
 			st.extCLILoaded = false
+			st.kongCLILoaded = false
 			st.profilesLoaded = false
 			st.extLoaded = false
-			st.archiveLoaded = false
-			st.experimentalLoaded = false
-			st.prefsLoaded = false
 		}
 	}
 	a.invalidateThemeCache()
@@ -337,12 +434,10 @@ func (a *app) selectSettingsTargetDevice(targetID string) {
 		targetID = localServerID
 	}
 	if a.settings.targetServerID == targetID {
-		a.settings.targetMenuOpen = false
 		a.settings.headerTargetMenuOpen = false
 		return
 	}
 	a.settings.targetServerID = targetID
-	a.settings.targetMenuOpen = false
 	a.settings.headerTargetMenuOpen = false
 	a.settings.profiles.closePicker()
 	a.settings.schedTasks.filterProjectID = ""
@@ -352,6 +447,10 @@ func (a *app) selectSettingsTargetDevice(targetID string) {
 	a.settings.schedTasks.editorSaveSeq++
 	a.settings.schedTasks.deliveriesOpen = false
 	a.settings.schedTasks.deliveriesLoading = false
+	a.settings.schedTasks.deliveriesDeleting = false
+	a.settings.schedTasks.deliveriesConfirmClear = false
+	a.settings.schedTasks.deliveriesConfirmDeleteID = ""
+	a.settings.schedTasks.deliveriesActionErr = ""
 	a.settings.schedTasks.deliveriesReqSeq++
 	a.settings.schedTasks.deleteOpen = false
 	a.settings.schedTasks.rotateOpen = false
@@ -368,9 +467,6 @@ func (a *app) selectSettingsTargetDevice(targetID string) {
 	a.agent.extConfirmDriver = ""
 	a.extUI.confirmUninstallID = ""
 	a.cancelShortcutRecording()
-	if a.themeEditorOpen() && normalizeServerID(a.themes.targetServerID) != normalizeServerID(targetID) {
-		a.closeThemeEditor()
-	}
 	if targetID != localServerID && a.settings.subpage == "creative_workshop" {
 		a.settings.subpage = ""
 	}
@@ -386,7 +482,7 @@ func (a *app) openDeviceSettingsForHost(serverID string, categoryID string) {
 		a.settings.navigate(settingsCategoryIndex(categoryID))
 		a.settings.showCategories = false
 	}
-	a.settings.targetMenuOpen = false
+	a.settings.headerTargetMenuOpen = false
 	a.refreshActiveSettingsTargetData(true)
 	a.invalidateAllWindows()
 }
@@ -398,18 +494,26 @@ func (a *app) refreshActiveSettingsTargetData(force bool) {
 	}
 	sid := a.effectiveSettingsTarget()
 	if sid == localServerID {
-		if a.isDesktopPlatform() {
+		if a.isDesktopPlatform() || a.hasControlBackendFor(localServerID) {
 			switch catID {
 			case "devices":
 				a.discoverRemoteHostsAsync()
-				a.ensureRemoteHostStatus(force)
-			case "integrations":
+				a.refreshIngressPairedClientsAsync()
+				if a.targetSupportsRemoteDesktop(localServerID) {
+					a.ensureRemoteHostStatus(force)
+				}
+			case "agents":
 				a.refreshIntegrationsRuntimesAsync()
+			case "tools":
+				if a.targetSupportsKongCLI(localServerID) {
+					a.refreshKongCLIStatusAsync()
+				}
 				a.refreshExtensionCatalogAsync()
 			case "scheduled_tasks":
 				a.refreshScheduledTasksForServerAsync(localServerID)
-			case "archive":
+			case "sessions":
 				a.refreshAgentArchivePolicyAsync()
+				a.refreshAgentExperimentalStatusAsync()
 			case "advanced":
 				a.refreshAgentExperimentalStatusAsync()
 			}
@@ -421,23 +525,18 @@ func (a *app) refreshActiveSettingsTargetData(force bool) {
 		a.refreshRemoteDeviceStatusAsync(sid, force)
 		a.refreshRemoteDevicePairedClientsAsync(sid, force)
 		a.refreshRemoteDeviceHostStatusAsync(sid, force)
-	case "general":
-		a.refreshRemoteDevicePrefsAsync(sid, force)
-		a.refreshRemoteDeviceStatusAsync(sid, force)
-	case "integrations":
+	case "agents":
 		a.refreshRemoteDeviceIntegrationsAsync(sid, force)
-		a.refreshRemoteDevicePrefsAsync(sid, force)
+		a.ensureNodeConfigLoadedAsync(sid, force)
+	case "tools":
+		a.refreshRemoteDeviceIntegrationsAsync(sid, force)
+		if a.targetSupportsKongCLI(sid) {
+			a.refreshKongCLIStatusForServerAsync(sid, force)
+		}
+		a.ensureNodeConfigLoadedAsync(sid, force)
 	case "scheduled_tasks":
 		a.refreshScheduledTasksForServerAsync(sid)
-		a.refreshRemoteDevicePrefsAsync(sid, force)
 		a.ensureScheduledTaskModelCatalogsAsync(sid)
-	case "archive":
-		a.refreshRemoteDeviceArchivePolicyAsync(sid, force)
-	case "advanced":
-		a.refreshRemoteDeviceExperimentalAsync(sid, force)
-		a.refreshRemoteDevicePrefsAsync(sid, force)
-	default:
-		a.refreshRemoteDevicePrefsAsync(sid, force)
 	}
 }
 
@@ -448,8 +547,7 @@ func (a *app) refreshRemoteDeviceStatusAsync(serverID string, force bool) {
 	if st == nil || st.statusLoading || (st.statusLoaded && !force) {
 		return
 	}
-	client := a.serverClientFor(serverID)
-	if client == nil {
+	if !a.hasControlBackendFor(serverID) {
 		return
 	}
 	gen := a.serverGenFor(serverID)
@@ -457,10 +555,11 @@ func (a *app) refreshRemoteDeviceStatusAsync(serverID string, force bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		status, err := client.GetStatus(ctx)
+		var status kongd.ServerStatus
+		_, err := a.callServerNode(ctx, serverID, "management.status", nil, &status)
 		if err != nil {
-			// Older kongd servers fall back to read-only server.status
-			if pub, pErr := client.ServerStatus(ctx); pErr == nil {
+			var pub kongd.ServerStatus
+			if _, pErr := a.callServerNode(ctx, serverID, "server.status", nil, &pub); pErr == nil {
 				status = pub
 				err = nil
 			}
@@ -489,20 +588,19 @@ func (a *app) acceptRemoteDeviceStatus(serverID string, status kongd.ServerStatu
 	}
 	st.status = status
 	st.statusLoaded = true
-	if !st.draftReady || (!st.settingsDirty && !st.settingsQueued && st.settingsInFlight == nil) {
+	if !st.draftReady || (!st.settingsDirty && st.settingsInFlight == nil) {
 		st.draft = status.Settings
 		st.draftReady = true
 	}
 	if status.Network.SignedIn {
 		st.signingIn = false
 		st.pendingAuthURL = ""
-		st.browserOpenFailed = false
 	}
-	a.hub.mu.Lock()
-	if conn := a.hub.conns[serverID]; conn != nil {
+	a.gw.mu.Lock()
+	if conn := a.gw.nodes[serverID]; conn != nil {
 		conn.status = status
 	}
-	a.hub.mu.Unlock()
+	a.gw.mu.Unlock()
 }
 
 func (a *app) refreshRemoteDevicePairedClientsAsync(serverID string, force bool) {
@@ -510,8 +608,7 @@ func (a *app) refreshRemoteDevicePairedClientsAsync(serverID string, force bool)
 	if st == nil || st.pairedLoading || (st.pairedLoaded && !force) {
 		return
 	}
-	client := a.serverClientFor(serverID)
-	if client == nil {
+	if !a.hasControlBackendFor(serverID) {
 		return
 	}
 	gen := a.serverGenFor(serverID)
@@ -519,7 +616,10 @@ func (a *app) refreshRemoteDevicePairedClientsAsync(serverID string, force bool)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		list, err := client.ListPairedClients(ctx)
+		var out struct {
+			Clients []kongd.PairedClientSummary `json:"clients"`
+		}
+		_, err := a.callServerNode(ctx, serverID, "management.pairing.list", nil, &out)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
 				st.pairedLoading = false
@@ -527,7 +627,7 @@ func (a *app) refreshRemoteDevicePairedClientsAsync(serverID string, force bool)
 			}
 			st.pairedLoading = false
 			if err == nil {
-				st.pairedClients = list
+				st.pairedClients = out.Clients
 				st.pairedLoaded = true
 			}
 			a.invalidateAllWindows()
@@ -540,8 +640,7 @@ func (a *app) refreshRemoteDeviceHostStatusAsync(serverID string, force bool) {
 	if st == nil || st.remoteHostLoading || (st.remoteHostLoaded && !force) {
 		return
 	}
-	client := a.serverClientFor(serverID)
-	if client == nil {
+	if !a.hasControlBackendFor(serverID) {
 		return
 	}
 	gen := a.serverGenFor(serverID)
@@ -550,7 +649,7 @@ func (a *app) refreshRemoteDeviceHostStatusAsync(serverID string, force bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		var status kongd.RemoteHostStatus
-		_, err := client.Call(ctx, "remotehost.status", map[string]any{}, &status)
+		_, err := a.callServerNode(ctx, serverID, "remotehost.status", map[string]any{}, &status)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
 				st.remoteHostLoading = false
@@ -574,8 +673,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 	if st == nil {
 		return
 	}
-	client := a.serverClientFor(serverID)
-	if client == nil {
+	if !a.hasControlBackendFor(serverID) {
 		return
 	}
 	gen := a.serverGenFor(serverID)
@@ -586,8 +684,8 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			var bin agentsvc.CodexBinaryState
-			_, err := client.Call(ctx, "codex.binary.status", nil, &bin)
-			a.runServerMain(func() {
+			_, err := a.callServerNode(ctx, serverID, "codex.binary.status", nil, &bin)
+			a.runOnCodexBinaryMain(func() {
 				if a.serverGenFor(serverID) != gen {
 					st.codexBinaryLoading = false
 					return
@@ -608,8 +706,8 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			var bin agentsvc.CodexBinaryState
-			_, err := client.Call(ctx, "antigravity.binary.status", nil, &bin)
-			a.runServerMain(func() {
+			_, err := a.callServerNode(ctx, serverID, "antigravity.binary.status", nil, &bin)
+			a.runOnCodexBinaryMain(func() {
 				if a.serverGenFor(serverID) != gen {
 					st.agyBinaryLoading = false
 					return
@@ -630,8 +728,8 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
 			var m map[string]agentsvc.CodexBinaryState
-			_, err := client.Call(ctx, "cli.runtime.list", nil, &m)
-			a.runServerMain(func() {
+			_, err := a.callServerNode(ctx, serverID, "cli.runtime.list", nil, &m)
+			a.runOnCodexBinaryMain(func() {
 				if a.serverGenFor(serverID) != gen {
 					st.extCLILoading = false
 					return
@@ -670,7 +768,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
 			var out kongd.PluginCatalogOutput
-			_, err := client.Call(ctx, "plugin.catalog", nil, &out)
+			_, err := a.callServerNode(ctx, serverID, "plugin.catalog", nil, &out)
 			a.runServerMain(func() {
 				if a.serverGenFor(serverID) != gen {
 					st.extLoading = false
@@ -699,71 +797,6 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 		a.refreshClaudeStatusForServerAsync(serverID, force)
 	}
 	a.refreshAntigravityStatusForServerAsync(serverID)
-}
-
-func (a *app) refreshRemoteDeviceArchivePolicyAsync(serverID string, force bool) {
-	st := a.remoteDeviceSettings(serverID)
-	if st == nil || st.archiveLoading || (st.archiveLoaded && !force) {
-		return
-	}
-	client := a.serverClientFor(serverID)
-	if client == nil {
-		return
-	}
-	gen := a.serverGenFor(serverID)
-	st.archiveLoading = true
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
-		var cfg agentsvc.ArchivePolicyConfig
-		_, err := client.Call(ctx, "agent.archive_policy.status", nil, &cfg)
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
-				st.archiveLoading = false
-				return
-			}
-			st.archiveLoading = false
-			if err == nil {
-				normCfg := agentsvc.NormalizeArchivePolicyConfig(cfg)
-				st.archivePolicy = normCfg
-				st.archiveLoaded = true
-				st.prefs.Archive.AutoArchiveSettledAfter = normCfg.SettledAfter
-			}
-			a.invalidateAllWindows()
-		})
-	}()
-}
-
-func (a *app) refreshRemoteDeviceExperimentalAsync(serverID string, force bool) {
-	st := a.remoteDeviceSettings(serverID)
-	if st == nil || st.experimentalLoading || (st.experimentalLoaded && !force) {
-		return
-	}
-	client := a.serverClientFor(serverID)
-	if client == nil {
-		return
-	}
-	gen := a.serverGenFor(serverID)
-	st.experimentalLoading = true
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
-		var exp agentsvc.ExperimentalState
-		_, err := client.Call(ctx, "agent.experimental.status", nil, &exp)
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
-				st.experimentalLoading = false
-				return
-			}
-			st.experimentalLoading = false
-			if err == nil {
-				st.experimental = exp
-				st.experimentalLoaded = true
-				st.prefs.Developer.PromptSuggestions = exp.Config.PromptSuggestions
-			}
-			a.invalidateAllWindows()
-		})
-	}()
 }
 
 // handleRemoteDeviceSettingsEvent keeps cached remote device settings fresh on
@@ -803,15 +836,13 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.Sequence
 	case "codex_binary_changed":
 		var bin agentsvc.CodexBinaryState
 		if json.Unmarshal(ev.Data, &bin) == nil && bin.Driver != "" {
-			st.codexBinary = bin
-			st.codexBinaryLoaded = true
+			a.applyRemoteCodexBinaryState(serverID, st, bin)
 			return true
 		}
 	case "antigravity_binary_changed":
 		var bin agentsvc.CodexBinaryState
 		if json.Unmarshal(ev.Data, &bin) == nil && bin.Driver != "" {
-			st.agyBinary = bin
-			st.agyBinaryLoaded = true
+			a.applyRemoteAntigravityBinaryState(serverID, st, bin)
 			return true
 		}
 	case "external_cli_changed":
@@ -823,23 +854,6 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.Sequence
 			st.extCLIs[bin.Driver] = bin
 			st.extCLILoaded = true
 			a.mirrorRemoteExternalCLIBinary(serverID, bin)
-			return true
-		}
-	case "agent_archive_policy_changed":
-		var cfg agentsvc.ArchivePolicyConfig
-		if json.Unmarshal(ev.Data, &cfg) == nil {
-			normCfg := agentsvc.NormalizeArchivePolicyConfig(cfg)
-			st.archivePolicy = normCfg
-			st.archiveLoaded = true
-			st.prefs.Archive.AutoArchiveSettledAfter = normCfg.SettledAfter
-			return true
-		}
-	case "agent_experimental_changed":
-		var exp agentsvc.ExperimentalState
-		if json.Unmarshal(ev.Data, &exp) == nil {
-			st.experimental = exp
-			st.experimentalLoaded = true
-			st.prefs.Developer.PromptSuggestions = exp.Config.PromptSuggestions
 			return true
 		}
 	case "extensions_changed":
@@ -866,22 +880,17 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.Sequence
 			}
 			return true
 		}
-	case "device_preferences_changed":
-		var doc kongd.DevicePreferencesDocument
-		if json.Unmarshal(ev.Data, &doc) == nil && len(doc.Preferences) > 0 {
-			if st.prefsPushInFlight > 0 || (doc.Revision > 0 && doc.Revision < st.prefsRevision) {
-				return false
-			}
-			p := defaultPreferences()
-			if json.Unmarshal(doc.Preferences, &p) == nil {
-				normalizeAllPreferences(&p)
-				st.prefs = p
-				st.prefsLoaded = true
-				st.prefsRevision = doc.Revision
-				syncSettingsMirrorsFromPrefs(&st.mirrors, &st.prefs)
-				a.invalidateThemeCache()
-				return true
-			}
+	case "node_config_changed":
+		var nc kongd.NodeConfig
+		if json.Unmarshal(ev.Data, &nc) == nil {
+			a.storeNodeConfig(serverID, nc)
+			return true
+		}
+	case "mesh_profile_changed":
+		var mp kongd.MeshProfile
+		if json.Unmarshal(ev.Data, &mp) == nil {
+			a.applyServerMeshProfileLive(mp)
+			return true
 		}
 	}
 	return false
@@ -953,8 +962,7 @@ func (a *app) applyRemoteServerSettings(serverID string, next kongd.ServerSettin
 			return
 		}
 	}
-	client := a.serverClientFor(serverID)
-	if client == nil {
+	if !a.hasControlBackendFor(serverID) {
 		st.lastErr = a.msg().SidebarNotConnected()
 		st.lastErrScope = serverErrScopeServer
 		a.invalidateAllWindows()
@@ -963,7 +971,6 @@ func (a *app) applyRemoteServerSettings(serverID string, next kongd.ServerSettin
 	st.draft = next
 	if next.Equal(st.status.Settings) {
 		st.settingsDirty = false
-		st.settingsQueued = false
 		return
 	}
 	submitted := next
@@ -977,7 +984,8 @@ func (a *app) applyRemoteServerSettings(serverID string, next kongd.ServerSettin
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		updated, err := client.UpdateSettings(ctx, submitted)
+		var updated kongd.ServerStatus
+		_, err := a.callServerNode(ctx, serverID, "management.settings.update", submitted, &updated)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
 				st.busy = false
@@ -1003,8 +1011,7 @@ func (a *app) applyRemoteServerSettings(serverID string, next kongd.ServerSettin
 
 func (a *app) remoteServerLoginTailscale(serverID string) {
 	st := a.remoteDeviceSettings(serverID)
-	client := a.serverClientFor(serverID)
-	if st == nil || client == nil || st.busy {
+	if st == nil || !a.hasControlBackendFor(serverID) || st.busy {
 		return
 	}
 	st.busy = true
@@ -1016,12 +1023,16 @@ func (a *app) remoteServerLoginTailscale(serverID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		authURL, err := client.Login(ctx)
-		var browserErr error
-		if err == nil && authURL != "" {
-			browserErr = a.openServerExternalURL(authURL)
+		var loginOut struct {
+			URL string `json:"url"`
 		}
-		latest, stErr := client.GetStatus(ctx)
+		_, err := a.callServerNode(ctx, serverID, "management.network.login", nil, &loginOut)
+		authURL := loginOut.URL
+		if err == nil && authURL != "" {
+			_ = a.openServerExternalURL(authURL)
+		}
+		var latest kongd.ServerStatus
+		_, stErr := a.callServerNode(ctx, serverID, "management.status", nil, &latest)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
 				return
@@ -1037,7 +1048,6 @@ func (a *app) remoteServerLoginTailscale(serverID string) {
 				}
 				if authURL != "" && !st.status.Network.SignedIn {
 					st.pendingAuthURL = authURL
-					st.browserOpenFailed = browserErr != nil
 				}
 			}
 			a.invalidateAllWindows()
@@ -1047,8 +1057,7 @@ func (a *app) remoteServerLoginTailscale(serverID string) {
 
 func (a *app) remoteServerLogoutTailscale(serverID string, confirmed bool) {
 	st := a.remoteDeviceSettings(serverID)
-	client := a.serverClientFor(serverID)
-	if st == nil || client == nil || st.busy {
+	if st == nil || !a.hasControlBackendFor(serverID) || st.busy {
 		return
 	}
 	if !confirmed {
@@ -1068,8 +1077,9 @@ func (a *app) remoteServerLogoutTailscale(serverID string, confirmed bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		err := client.Logout(ctx)
-		latest, stErr := client.GetStatus(ctx)
+		_, err := a.callServerNode(ctx, serverID, "management.network.logout", nil, nil)
+		var latest kongd.ServerStatus
+		_, stErr := a.callServerNode(ctx, serverID, "management.status", nil, &latest)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
 				return
@@ -1089,8 +1099,7 @@ func (a *app) remoteServerLogoutTailscale(serverID string, confirmed bool) {
 
 func (a *app) remoteServerCreatePairing(serverID string) {
 	st := a.remoteDeviceSettings(serverID)
-	client := a.serverClientFor(serverID)
-	if st == nil || client == nil || st.busy {
+	if st == nil || !a.hasControlBackendFor(serverID) || st.busy {
 		return
 	}
 	st.busy = true
@@ -1101,7 +1110,8 @@ func (a *app) remoteServerCreatePairing(serverID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		pair, err := client.CreatePairing(ctx)
+		var pair kongd.PairingInfo
+		_, err := a.callServerNode(ctx, serverID, "management.pairing.create", nil, &pair)
 		var bitmap *ui.Bitmap
 		if err == nil {
 			if code, qErr := qrcode.New(pair.Code, qrcode.Medium); qErr == nil {
@@ -1136,8 +1146,7 @@ func (a *app) remoteServerCreatePairing(serverID string) {
 
 func (a *app) remoteServerRevokePairedClient(serverID, pairedID string, confirmed bool) {
 	st := a.remoteDeviceSettings(serverID)
-	client := a.serverClientFor(serverID)
-	if st == nil || client == nil || st.busy {
+	if st == nil || !a.hasControlBackendFor(serverID) || st.busy {
 		return
 	}
 	isSelf := st.status.You != nil && strings.TrimSpace(st.status.You.PairedClientID) == strings.TrimSpace(pairedID)
@@ -1155,7 +1164,11 @@ func (a *app) remoteServerRevokePairedClient(serverID, pairedID string, confirme
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		remaining, err := client.RevokePairedClient(ctx, pairedID)
+		var out struct {
+			Revoked bool                        `json:"revoked"`
+			Clients []kongd.PairedClientSummary `json:"clients"`
+		}
+		_, err := a.callServerNode(ctx, serverID, "management.pairing.revoke", map[string]string{"id": pairedID}, &out)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
 				st.busy = false
@@ -1166,7 +1179,7 @@ func (a *app) remoteServerRevokePairedClient(serverID, pairedID string, confirme
 				st.lastErr = err.Error()
 				st.lastErrScope = serverErrScopeServer
 			} else {
-				st.pairedClients = remaining
+				st.pairedClients = out.Clients
 				st.pairedLoaded = true
 			}
 			a.invalidateAllWindows()
@@ -1176,8 +1189,7 @@ func (a *app) remoteServerRevokePairedClient(serverID, pairedID string, confirme
 
 func (a *app) remoteServerSetDevicePermissions(serverID, clientID string, view, control bool) {
 	st := a.remoteDeviceSettings(serverID)
-	client := a.serverClientFor(serverID)
-	if st == nil || client == nil || st.busy {
+	if st == nil || !a.hasControlBackendFor(serverID) || st.busy {
 		return
 	}
 	st.busy = true
@@ -1187,15 +1199,17 @@ func (a *app) remoteServerSetDevicePermissions(serverID, clientID string, view, 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := client.Call(ctx, "remotehost.device.set_permissions", map[string]any{
+		_, err := a.callServerNode(ctx, serverID, "remotehost.device.set_permissions", map[string]any{
 			"client_id":            clientID,
 			"host_screen_view":     view,
 			"host_desktop_control": control,
 		}, nil)
-		var remaining []kongd.PairedClientSummary
+		var listOut struct {
+			Clients []kongd.PairedClientSummary `json:"clients"`
+		}
 		var listErr error
 		if err == nil {
-			remaining, listErr = client.ListPairedClients(ctx)
+			_, listErr = a.callServerNode(ctx, serverID, "management.pairing.list", nil, &listOut)
 		}
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
@@ -1207,7 +1221,7 @@ func (a *app) remoteServerSetDevicePermissions(serverID, clientID string, view, 
 				st.lastErr = err.Error()
 				st.lastErrScope = serverErrScopeServer
 			} else if listErr == nil {
-				st.pairedClients = remaining
+				st.pairedClients = listOut.Clients
 				st.pairedLoaded = true
 			}
 			a.invalidateAllWindows()
@@ -1217,8 +1231,7 @@ func (a *app) remoteServerSetDevicePermissions(serverID, clientID string, view, 
 
 func (a *app) remoteServerConfigureUnlock(serverID string, cfg kongd.RemoteHostUnlockConfig) {
 	st := a.remoteDeviceSettings(serverID)
-	client := a.serverClientFor(serverID)
-	if st == nil || client == nil || st.remoteHostBusy {
+	if st == nil || !a.hasControlBackendFor(serverID) || st.remoteHostBusy {
 		return
 	}
 	st.remoteHostBusy = true
@@ -1229,7 +1242,7 @@ func (a *app) remoteServerConfigureUnlock(serverID string, cfg kongd.RemoteHostU
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var status kongd.RemoteHostStatus
-		_, err := client.Call(ctx, "remotehost.unlock.configure", cfg, &status)
+		_, err := a.callServerNode(ctx, serverID, "remotehost.unlock.configure", cfg, &status)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
 				st.remoteHostBusy = false
@@ -1249,8 +1262,7 @@ func (a *app) remoteServerConfigureUnlock(serverID string, cfg kongd.RemoteHostU
 
 func (a *app) remoteServerStopAllSharing(serverID string) {
 	st := a.remoteDeviceSettings(serverID)
-	client := a.serverClientFor(serverID)
-	if st == nil || client == nil {
+	if st == nil || !a.hasControlBackendFor(serverID) {
 		return
 	}
 	st.remoteHostBusy = true
@@ -1260,7 +1272,7 @@ func (a *app) remoteServerStopAllSharing(serverID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := client.Call(ctx, "remotehost.stop_all", map[string]any{}, nil)
+		_, err := a.callServerNode(ctx, serverID, "remotehost.stop_all", map[string]any{}, nil)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
 				st.remoteHostBusy = false
@@ -1278,8 +1290,7 @@ func (a *app) remoteServerStopAllSharing(serverID string) {
 
 func (a *app) remoteServerProbeP2P(serverID string) {
 	st := a.remoteDeviceSettings(serverID)
-	client := a.serverClientFor(serverID)
-	if st == nil || client == nil || st.p2pProbing {
+	if st == nil || !a.hasControlBackendFor(serverID) || st.p2pProbing {
 		return
 	}
 	st.p2pProbing = true
@@ -1289,7 +1300,7 @@ func (a *app) remoteServerProbeP2P(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var res p2p.ProbeResult
-		_, err := client.Call(ctx, "p2p.probe", kongd.P2PProbeInput{Force: true}, &res)
+		_, err := a.callServerNode(ctx, serverID, "p2p.probe", kongd.P2PProbeInput{Force: true}, &res)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
 				st.p2pProbing = false
@@ -1334,103 +1345,35 @@ func (a *app) fanOutDeviceMutationTimeout(serverIDs []string, timeout time.Durat
 	}()
 }
 
-func (a *app) configureArchivePolicyForTargets(after string) {
-	a.configureArchivePolicyForTarget(a.effectiveSettingsTarget(), after)
+func (a *app) applyRemoteCodexBinaryState(serverID string, st *remoteDeviceSettingsState, bin agentsvc.CodexBinaryState) {
+	if st == nil || bin.Driver == "" {
+		return
+	}
+	prev := st.codexBinary
+	wasLoaded := st.codexBinaryLoaded
+	st.codexBinary = bin
+	st.codexBinaryLoaded = true
+	if wasLoaded && ((bin.Phase == agentsvc.BinaryPhaseSucceeded && prev.Phase != agentsvc.BinaryPhaseSucceeded) ||
+		(prev.RestartRequired && !bin.RestartRequired) ||
+		bin.ExecutablePath != prev.ExecutablePath ||
+		bin.InstalledVersion != prev.InstalledVersion) {
+		a.refreshCodexStatusForServerAsync(serverID)
+	}
 }
 
-func (a *app) configureArchivePolicyForTarget(target, after string) {
-	norm := agentsvc.NormalizeAutoArchiveSettledAfter(after)
-	cfg := agentsvc.NormalizeArchivePolicyConfig(agentsvc.ArchivePolicyConfig{SettledAfter: norm})
-	sid := normalizeServerID(target)
-	if sid == localServerID {
-		a.prefs.Archive.AutoArchiveSettledAfter = norm
-		a.preferencesChanged()
-		a.syncAgentArchivePolicySettings()
+func (a *app) applyRemoteAntigravityBinaryState(serverID string, st *remoteDeviceSettingsState, bin agentsvc.CodexBinaryState) {
+	if st == nil || bin.Driver == "" {
 		return
 	}
-	client := a.serverClientFor(sid)
-	if client == nil {
-		return
+	prev := st.agyBinary
+	wasLoaded := st.agyBinaryLoaded
+	st.agyBinary = bin
+	st.agyBinaryLoaded = true
+	if wasLoaded && ((bin.Phase == agentsvc.BinaryPhaseSucceeded && prev.Phase != agentsvc.BinaryPhaseSucceeded) ||
+		bin.ExecutablePath != prev.ExecutablePath ||
+		bin.InstalledVersion != prev.InstalledVersion) {
+		a.refreshAntigravityStatusForServerAsync(serverID)
 	}
-	gen := a.serverGenFor(sid)
-	var prevPolicy agentsvc.ArchivePolicyConfig
-	var hadPrev bool
-	if st := a.remoteDeviceSettings(sid); st != nil {
-		prevPolicy = st.archivePolicy
-		hadPrev = st.archiveLoaded
-		st.archivePolicy = cfg
-		st.archiveLoaded = true
-		st.prefs.Archive.AutoArchiveSettledAfter = cfg.SettledAfter
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		var out agentsvc.ArchivePolicyConfig
-		_, err := client.Call(ctx, "agent.archive_policy.configure", cfg, &out)
-		a.runServerMain(func() {
-			if a.serverGenFor(sid) != gen {
-				return
-			}
-			if st := a.remoteDeviceSettings(sid); st != nil {
-				if err == nil {
-					normOut := agentsvc.NormalizeArchivePolicyConfig(out)
-					st.archivePolicy = normOut
-					st.archiveLoaded = true
-					st.prefs.Archive.AutoArchiveSettledAfter = normOut.SettledAfter
-				} else if hadPrev {
-					st.archivePolicy = prevPolicy
-					st.prefs.Archive.AutoArchiveSettledAfter = prevPolicy.SettledAfter
-					a.setSettingsErrorForServer(sid, err.Error())
-				} else {
-					st.archiveLoaded = false
-					a.setSettingsErrorForServer(sid, err.Error())
-				}
-			}
-			a.invalidateAllWindows()
-		})
-	}()
-}
-
-func (a *app) configureExperimentalPromptSuggestionsForTargets(enabled bool) {
-	a.configureExperimentalPromptSuggestionsForTarget(a.effectiveSettingsTarget(), enabled)
-}
-
-func (a *app) configureExperimentalPromptSuggestionsForTarget(target string, enabled bool) {
-	sid := normalizeServerID(target)
-	if sid == localServerID {
-		a.prefs.Developer.PromptSuggestions = enabled
-		a.preferencesChanged()
-		a.syncAgentExperimentalSettings()
-		return
-	}
-	client := a.serverClientFor(sid)
-	if client == nil {
-		return
-	}
-	gen := a.serverGenFor(sid)
-	cfg := agentsvc.ExperimentalConfig{PromptSuggestions: enabled}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		var out agentsvc.ExperimentalState
-		_, err := client.Call(ctx, "agent.experimental.configure", cfg, &out)
-		a.runServerMain(func() {
-			if a.serverGenFor(sid) != gen {
-				return
-			}
-			if err != nil {
-				a.setSettingsErrorForServer(sid, err.Error())
-				a.invalidateAllWindows()
-				return
-			}
-			if st := a.remoteDeviceSettings(sid); st != nil {
-				st.experimental = out
-				st.experimentalLoaded = true
-				st.prefs.Developer.PromptSuggestions = out.Config.PromptSuggestions
-			}
-			a.invalidateAllWindows()
-		})
-	}()
 }
 
 func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout time.Duration) {
@@ -1467,11 +1410,13 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 			}
 		}
 	}
+	gens := make(map[string]uint64, len(sids))
 	// Mark busy on targeted remote devices
 	for _, sid := range sids {
 		if sid == localServerID {
 			continue
 		}
+		gens[sid] = a.serverGenFor(sid)
 		if st := a.remoteDeviceSettings(sid); st != nil {
 			switch driver {
 			case agentsvc.EngineCodex:
@@ -1490,41 +1435,115 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 
 	a.fanOutDeviceMutationTimeout(sids, timeout, func(ctx context.Context, sid string) error {
 		if sid == localServerID {
-			a.runServerMain(runLocal)
+			a.runOnCodexBinaryMain(runLocal)
 			return nil
 		}
-		client := a.serverClientFor(sid)
-		if client == nil {
-			a.runServerMain(func() {
+		gen := gens[sid]
+		if !a.hasControlBackendFor(sid) {
+			a.runOnCodexBinaryMain(func() {
 				clearBusy(sid)
 				a.invalidateAllWindows()
 			})
 			return fmt.Errorf("offline")
 		}
 		var out agentsvc.CodexBinaryState
-		_, err := client.Call(ctx, method, payload, &out)
-		a.runServerMain(func() {
+		_, err := a.callServerNode(ctx, sid, method, payload, &out)
+		var refreshed agentsvc.CodexBinaryState
+		var refreshedOK bool
+		if err != nil {
+			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
+			switch driver {
+			case agentsvc.EngineCodex:
+				if _, rErr := a.callServerNode(refCtx, sid, "codex.binary.status", nil, &refreshed); rErr == nil && refreshed.Driver != "" {
+					refreshedOK = true
+				}
+			case agentsvc.EngineAntigravity:
+				if _, rErr := a.callServerNode(refCtx, sid, "antigravity.binary.status", nil, &refreshed); rErr == nil && refreshed.Driver != "" {
+					refreshedOK = true
+				}
+			default:
+				var m map[string]agentsvc.CodexBinaryState
+				if _, rErr := a.callServerNode(refCtx, sid, "cli.runtime.list", nil, &m); rErr == nil {
+					if cur, ok := m[driver]; ok && cur.Driver != "" {
+						refreshed = cur
+						refreshedOK = true
+					}
+				}
+			}
+			refCancel()
+		}
+		a.runOnCodexBinaryMain(func() {
 			clearBusy(sid)
+			if a.serverGenFor(sid) != gen {
+				a.invalidateAllWindows()
+				return
+			}
 			if st := a.remoteDeviceSettings(sid); st != nil {
 				switch driver {
 				case agentsvc.EngineCodex:
-					if err == nil && out.Driver != "" {
-						st.codexBinary = out
-						st.codexBinaryLoaded = true
+					if err == nil {
+						if shouldApplyBinaryRPCState(st.codexBinary, out) {
+							a.applyRemoteCodexBinaryState(sid, st, out)
+						}
+					} else {
+						next := st.codexBinary
+						if refreshedOK && shouldApplyBinaryRPCState(next, refreshed) {
+							next = refreshed
+						}
+						if next.Driver == "" {
+							next.Driver = agentsvc.EngineCodex
+						}
+						if next.ErrorKind == "" && !strings.HasSuffix(method, ".cancel") {
+							next.ErrorKind = "rpc_failed"
+							next.ErrorDetail = err.Error()
+						}
+						a.applyRemoteCodexBinaryState(sid, st, next)
 					}
 				case agentsvc.EngineAntigravity:
-					if err == nil && out.Driver != "" {
-						st.agyBinary = out
-						st.agyBinaryLoaded = true
+					if err == nil {
+						if shouldApplyBinaryRPCState(st.agyBinary, out) {
+							a.applyRemoteAntigravityBinaryState(sid, st, out)
+						}
+					} else {
+						next := st.agyBinary
+						if refreshedOK && shouldApplyBinaryRPCState(next, refreshed) {
+							next = refreshed
+						}
+						if next.Driver == "" {
+							next.Driver = agentsvc.EngineAntigravity
+						}
+						if next.ErrorKind == "" && !strings.HasSuffix(method, ".cancel") {
+							next.ErrorKind = "rpc_failed"
+							next.ErrorDetail = err.Error()
+						}
+						a.applyRemoteAntigravityBinaryState(sid, st, next)
 					}
 				default:
-					if err == nil && out.Driver != "" {
-						if st.extCLIs == nil {
-							st.extCLIs = make(map[string]agentsvc.CodexBinaryState)
+					if st.extCLIs == nil {
+						st.extCLIs = make(map[string]agentsvc.CodexBinaryState)
+					}
+					cur := st.extCLIs[driver]
+					if err == nil {
+						if shouldApplyBinaryRPCState(cur, out) {
+							st.extCLIs[driver] = out
+							st.extCLILoaded = true
+							a.mirrorRemoteExternalCLIBinary(sid, out)
 						}
-						st.extCLIs[driver] = out
+					} else {
+						next := cur
+						if refreshedOK && shouldApplyBinaryRPCState(next, refreshed) {
+							next = refreshed
+						}
+						if next.Driver == "" {
+							next.Driver = driver
+						}
+						if next.ErrorKind == "" && !strings.HasSuffix(method, ".cancel") {
+							next.ErrorKind = "rpc_failed"
+							next.ErrorDetail = err.Error()
+						}
+						st.extCLIs[driver] = next
 						st.extCLILoaded = true
-						a.mirrorRemoteExternalCLIBinary(sid, out)
+						a.mirrorRemoteExternalCLIBinary(sid, next)
 					}
 				}
 			}
@@ -1601,19 +1620,18 @@ func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, 
 	}
 
 	a.fanOutDeviceMutationTimeout(remoteIDs, 20*time.Second, func(ctx context.Context, sid string) error {
-		client := a.serverClientFor(sid)
-		if client == nil {
+		if !a.hasControlBackendFor(sid) {
 			return fmt.Errorf("offline")
 		}
 		snap := snaps[sid]
 		var cOut agentsvc.CodexBinaryState
-		if _, err := client.Call(ctx, "codex.binary.configure", snap.codex, &cOut); err != nil {
+		if _, err := a.callServerNode(ctx, sid, "codex.binary.configure", snap.codex, &cOut); err != nil {
 			return err
 		}
 		var aOut agentsvc.CodexBinaryState
-		_, _ = client.Call(ctx, "antigravity.binary.configure", snap.agy, &aOut)
+		_, _ = a.callServerNode(ctx, sid, "antigravity.binary.configure", snap.agy, &aOut)
 		var extMap map[string]agentsvc.CodexBinaryState
-		_, _ = client.Call(ctx, "cli.runtime.configure", map[string]any{
+		_, _ = a.callServerNode(ctx, sid, "cli.runtime.configure", map[string]any{
 			"driver":               "*",
 			"update_policy":        policy,
 			"check_interval_hours": intervalHours,
@@ -1635,11 +1653,11 @@ func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, 
 						a.mirrorRemoteExternalCLIBinary(sid, b)
 					}
 				}
-				r.prefs.Integrations.RuntimeUpdatePolicy = policy
-				r.prefs.Integrations.RuntimeCheckIntervalHours = intervalHours
-				r.prefs.Integrations.AutoUpdateEngines = autoUpdate
-				if r.prefsLoaded {
-					a.pushRemoteDevicePrefsAsync(sid, r.prefs, false)
+				if nc, ok := a.nodeConfigFor(sid); ok {
+					nc.Integrations.RuntimeUpdatePolicy = policy
+					nc.Integrations.RuntimeCheckIntervalHours = intervalHours
+					nc.Integrations.AutoUpdateEngines = autoUpdate
+					a.pushNodeConfigToGatewayAsync(sid, nc, nil, false, nil)
 				}
 			}
 			a.invalidateAllWindows()
@@ -1648,7 +1666,20 @@ func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, 
 	})
 }
 
-func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Duration, fn func(ctx context.Context, cli *kongd.Client) (func(), error)) {
+type nodeCallClient interface {
+	Call(ctx context.Context, method string, params, out any) (uint64, error)
+}
+
+type appNodeCaller struct {
+	a   *app
+	sid string
+}
+
+func (c appNodeCaller) Call(ctx context.Context, method string, params, out any) (uint64, error) {
+	return c.a.callServerNode(ctx, c.sid, method, params, out)
+}
+
+func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Duration, fn func(ctx context.Context, cli nodeCallClient) (func(), error)) {
 	sids := a.settingsMutationServerIDs()
 	if len(sids) == 1 && sids[0] == localServerID {
 		a.runExtensionRPC(pluginID, action, timeout, fn)
@@ -1678,16 +1709,19 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 
 	a.fanOutDeviceMutationTimeout(activeIDs, timeout, func(ctx context.Context, sid string) error {
 		if sid == localServerID {
-			cli := a.serverClientFor(localServerID)
-			if cli == nil {
+			if !a.hasControlBackendFor(localServerID) {
 				return fmt.Errorf("offline")
 			}
-			applyUI, err := fn(ctx, cli)
+			caller := appNodeCaller{a: a, sid: localServerID}
+			applyUI, err := fn(ctx, caller)
 			var snap kongd.PluginCatalogOutput
-			_, _ = cli.Call(ctx, "plugin.catalog", nil, &snap)
+			_, _ = caller.Call(ctx, "plugin.catalog", nil, &snap)
 			a.runServerMain(func() {
 				if len(snap.Catalog) > 0 || len(snap.Extensions) > 0 {
 					a.applyExtensionsSnapshot(snap.Extensions, snap.Catalog)
+				}
+				if err == nil && action != "doctor" {
+					a.invalidateAgentSkillsForServer(localServerID)
 				}
 				if err == nil && applyUI != nil {
 					applyUI()
@@ -1696,8 +1730,7 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 			})
 			return err
 		}
-		cli := a.serverClientFor(sid)
-		if cli == nil {
+		if !a.hasControlBackendFor(sid) {
 			a.runServerMain(func() {
 				if st := a.remoteDeviceSettings(sid); st != nil {
 					st.extBusyID = ""
@@ -1709,19 +1742,38 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 			})
 			return fmt.Errorf("offline")
 		}
-		applyUI, err := fn(ctx, cli)
+		caller := appNodeCaller{a: a, sid: sid}
+		applyUI, err := fn(ctx, caller)
 		var snap kongd.PluginCatalogOutput
-		_, _ = cli.Call(ctx, "plugin.catalog", nil, &snap)
+		_, _ = caller.Call(ctx, "plugin.catalog", nil, &snap)
 		a.runServerMain(func() {
 			if st := a.remoteDeviceSettings(sid); st != nil {
 				st.extBusyID = ""
 				st.extBusyAction = ""
 				if len(snap.Catalog) > 0 || len(snap.Extensions) > 0 {
+					var prevVersions map[string][2]string
+					if st.extLoaded {
+						prevVersions = make(map[string][2]string, len(st.extensions))
+						for _, ext := range st.extensions {
+							if ext.Record.Enabled {
+								prevVersions[ext.Record.ID] = [2]string{ext.Record.CurrentVersion, ext.RuntimeVersion}
+							}
+						}
+					}
 					st.extensions = snap.Extensions
 					if len(snap.Catalog) > 0 {
 						st.extCatalog = snap.Catalog
 					}
 					st.extLoaded = true
+					for _, ext := range st.extensions {
+						if !ext.Record.Enabled {
+							continue
+						}
+						if prev, ok := prevVersions[ext.Record.ID]; ok &&
+							(prev[0] != ext.Record.CurrentVersion || prev[1] != ext.RuntimeVersion) {
+							a.reloadExtensionPreviews(sid, ext.Record.ID)
+						}
+					}
 					if st.extDoctorPluginID != "" {
 						stillInstalled := false
 						for _, ext := range st.extensions {
@@ -1736,6 +1788,9 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 							st.extDoctorChecks = nil
 						}
 					}
+				}
+				if err == nil && action != "doctor" {
+					a.invalidateAgentSkillsForServer(sid)
 				}
 				if err == nil && applyUI != nil {
 					applyUI()
@@ -1764,106 +1819,6 @@ func settingsTargetDotColor(p uiPalette, target settingsDeviceTarget) ui.Color {
 	}
 }
 
-func (a *app) renderSettingsSidebarDeviceSwitcher(c *ui.Context, p uiPalette, tx locales.Messages, keySuffix string, interactive bool) {
-	t := c.Theme()
-	_, _, cardColor, _, selectedColor, _, segmentColor, popupColor := settingsSurfacesFor(t)
-	targets := a.settingsDeviceTargets(tx)
-	if len(targets) == 0 {
-		return
-	}
-	activeID := a.effectiveSettingsTarget()
-	active := targets[0]
-	for _, tgt := range targets {
-		if tgt.ID == activeID {
-			active = tgt
-			break
-		}
-	}
-
-	fill := segmentColor
-	if t.Dark {
-		fill = cardColor.Mix(ui.Hex("#ffffff"), .04)
-	}
-	ctrlH := a.touchControlSize(c, 32)
-	trigger := ui.ButtonBase(c.Key("settings-target-device-trigger"+keySuffix)).
-		FillWidth().Height(ctrlH).Padding(0, 6, 0, 8).Radius(8).Gap(6).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).
-		Label(tx.SettingsTargetDeviceLabel() + ": " + active.Label).
-		Background(fill).Border(1, t.Text.Alpha(.10))
-	if interactive {
-		if trigger.Pressed() {
-			trigger.Background(fill.Mix(t.Text, .07))
-		} else if touchHover(c, trigger) {
-			trigger.Background(fill.Mix(t.Text, .035))
-		}
-		applyTouchPressScale(c, trigger, 0.98, a.agentMotionDisabled(c))
-	}
-	trigger.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-			dotCol := settingsTargetDotColor(p, active)
-			ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(dotCol).Shrink(0)
-			ui.Text(c, active.Label).FontSize(12).FontWeight(600).
-				TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		})
-		if len(targets) > 1 {
-			ui.Box(c).Size(15, 15).Radius(4).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
-				chevronUpDown.standardView(c, p.Muted)
-			})
-		}
-	})
-	if interactive && len(targets) > 1 {
-		trigger.OnClick(func() {
-			a.touchHapticSelection(c)
-			a.settings.targetMenuOpen = !a.settings.targetMenuOpen
-			a.invalidateAllWindows()
-		})
-	}
-
-	if interactive && a.settings.targetMenuOpen && len(targets) > 1 {
-		pop := ui.Popover(c, trigger, &a.settings.targetMenuOpen, func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				for _, tgt := range targets {
-					item := tgt
-					isSel := item.ID == activeID
-					row := ui.ButtonBase(c.Key("settings-target-opt-"+item.ID)).
-						FillWidth().MinHeight(a.touchControlSize(c, 34)).Padding(6, 8).Radius(7).Gap(8).
-						AlignItems(ui.Center).Justify(ui.Start).Label(item.Label).AccessSelected(isSel)
-					if isSel {
-						row.Background(selectedColor)
-					} else if row.Pressed() {
-						row.Background(p.Pressed)
-					} else if touchHover(c, row) {
-						row.Background(p.Hover)
-					}
-					row.Children(func() {
-						ui.Box(c).Size(7, 7).Radius(3.5).Background(settingsTargetDotColor(p, item)).Shrink(0)
-						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-							lbl := ui.Text(c, item.Label).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…")
-							if isSel {
-								lbl.FontWeight(600)
-							}
-							if item.Subtitle != "" {
-								ui.Text(c, item.Subtitle).FontSize(10.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
-							}
-						})
-						if isSel {
-							copiedIcon.standardView(c, p.Accent).Shrink(0)
-						}
-					})
-					row.OnClick(func() {
-						a.touchHapticSelection(c)
-						a.selectSettingsTargetDevice(item.ID)
-					})
-				}
-			})
-		})
-		pop.Label(tx.SettingsTargetDeviceLabel()).Width(236).Padding(6).Radius(10).
-			Background(popupColor).Border(1, t.Text.Alpha(.12)).
-			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
-			AttachTo(trigger, ui.AnchorTopStart, ui.AnchorBottomStart).AttachEdgeMargin(4)
-	}
-}
-
 func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p uiPalette, tx locales.Messages) {
 	t := c.Theme()
 	_, _, cardColor, _, selectedColor, _, _, popupColor := settingsSurfacesFor(t)
@@ -1882,8 +1837,16 @@ func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p uiPalette, tx loca
 
 	pillBg := cardColor
 	pillBorder := t.Text.Alpha(.10)
+	pillH := float32(26)
+	pillRadius := float32(7)
+	pillMaxTextW := float32(150)
+	if a.useTouchUI(c) {
+		pillH = 32
+		pillRadius = 16
+		pillMaxTextW = 104
+	}
 	pill := ui.ButtonBase(c.Key("settings-header-target-pill")).
-		Height(26).Padding(0, 8, 0, 9).Radius(7).Gap(6).Shrink(0).
+		Height(pillH).Padding(0, 8, 0, 9).Radius(pillRadius).Gap(6).Shrink(0).
 		AlignItems(ui.Center).Background(pillBg).Border(1, pillBorder).
 		Label(tx.SettingsTargetDeviceLabel() + ": " + active.Label)
 	if len(targets) > 1 {
@@ -1900,7 +1863,7 @@ func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p uiPalette, tx loca
 	}
 	pill.Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(settingsTargetDotColor(p, active)).Shrink(0)
-		ui.Text(c, active.Label).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().MaxWidth(150).Ellipsis("…")
+		ui.Text(c, active.Label).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().MaxWidth(pillMaxTextW).Ellipsis("…")
 		if len(targets) > 1 {
 			chevronUpDown.standardView(c, p.Muted).Shrink(0)
 		}
@@ -1948,11 +1911,19 @@ func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p uiPalette, tx loca
 		pop.Label(tx.SettingsTargetDeviceLabel()).Width(240).Padding(6).Radius(10).
 			Background(popupColor).Border(1, t.Text.Alpha(.12)).
 			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
-			AttachTo(pill, ui.AnchorTopEnd, ui.AnchorBottomEnd).AttachEdgeMargin(4)
+			AttachTo(pill, ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachEdgeMargin(6)
 	}
 }
 
 func (a *app) renderSettingsTargetBanner(c *ui.Context, p uiPalette, card ui.Color, tx locales.Messages) {
+	catID := ""
+	if a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) {
+		catID = settingsCategories[a.settings.selected].id
+	}
+	nodeScoped := isNodeScopedSettingsPage(catID, a.settings.subpage)
+	if !nodeScoped {
+		return
+	}
 	target := a.effectiveSettingsTarget()
 	if target != localServerID {
 		conn, ok := a.remoteConnSnapshot(target)
@@ -1971,265 +1942,21 @@ func (a *app) renderSettingsTargetBanner(c *ui.Context, p uiPalette, card ui.Col
 
 // --- Remote Device View for Devices & Network ---
 
-func (a *app) remoteDeviceDevicesSettings(c *ui.Context, p uiPalette, card ui.Color, serverID string) {
+// renderRemoteNodeSharedDesktopSubpage renders remote host screen-sharing permissions
+// and unlock controls for a non-ingress peer node.
+func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, card ui.Color, serverID string) {
 	tx := a.tx(c)
-	t := c.Theme()
-	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
-	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
 	rhText := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil) }
 
 	st := a.remoteDeviceSettings(serverID)
 	conn, _ := a.remoteConnSnapshot(serverID)
 	if conn.connected {
-		a.refreshRemoteDeviceStatusAsync(serverID, false)
-		a.refreshRemoteDevicePairedClientsAsync(serverID, false)
 		a.refreshRemoteDeviceHostStatusAsync(serverID, false)
 	}
 	disabled := !conn.connected || st.busy
 	devLabel := a.serverLabel(serverID)
-	n := st.status.Network
 
-	settingsHeadingRow(c, p, devLabel, func() {
-		ui.Box(c).Grow(1)
-		if a.isDesktopPlatform() {
-			backLabel := tx.SettingsRemoteBackToLocal()
-			if runtime.GOOS != "darwin" {
-				backLabel = tx.SettingsRemoteBackToLocalDevice()
-			}
-			settingsButton(c, "remote-dev-back-local", p, backLabel).
-				OnClick(func() { a.selectSettingsTargetDevice(localServerID) })
-		}
-	}, true)
-
-	settingsCard(c, card, func() {
-		ui.Row(c).Padding(12, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-			settingsCategoryIcon(c, settingsCategories[0], 34)
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, devLabel+" · Kong Server").FontSize(13.5).FontWeight(600).TextColor(p.Text)
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					dotColor := p.Muted.Alpha(.6)
-					subtitle := tx.RemoteStatusOffline()
-					switch {
-					case conn.connecting:
-						dotColor = p.Warning
-						subtitle = tx.SidebarConnecting()
-					case conn.connected && !st.status.StartedAt.IsZero():
-						dotColor = p.Success
-						subtitle = fmt.Sprintf("%s %s", text("RunningFor"), serverUptime(st.status.StartedAt))
-					case conn.connected:
-						dotColor = p.Success
-						subtitle = tx.SettingsTargetOnlineBadge()
-					}
-					if st.status.Version != "" {
-						subtitle += " · v" + st.status.Version
-					}
-					renderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), conn.connecting, a.agentMotionDisabled(c))
-					ui.Text(c, subtitle).FontSize(11.5).TextColor(p.Muted)
-				})
-			})
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				settingsPrimaryButton(c, "remote-server-pair", p, tx.ServerPairNewDevice()).
-					Disabled(disabled).
-					OnClick(func() { a.remoteServerCreatePairing(serverID) })
-			})
-		})
-		if st.lastErr != "" && st.lastErrScope == serverErrScopeServer {
-			settingsRule(c, p)
-			serverErrorRow(c, "remote-server-err", p, tx, st.lastErr, func() {
-				st.lastErr = ""
-				a.invalidateAllWindows()
-			})
-		}
-
-		// Local Network (LAN)
-		settingsRule(c, p)
-		lanVal := st.draft.LANEnabled
-		lanDetail := tx.ServerLANDirectDetail()
-		if len(n.LANAddresses) > 0 {
-			lanDetail = tx.ServerLANListening(strings.Join(n.LANAddresses, ", "))
-		}
-		settingsRow(c, p, tx.ServerLANDirect(), lanDetail, func() {
-			settingsSwitchKeyed(c.Key("remote-lan-enabled-"+serverID), &lanVal).
-				Label(tx.ServerLANDirect()).
-				Disabled(disabled).
-				OnChange(func() {
-					next := st.draft
-					next.LANEnabled = lanVal
-					a.applyRemoteServerSettings(serverID, next, false)
-				})
-		})
-
-		// Cross-network hybrid P2P (Iroh)
-		settingsRule(c, p)
-		p2pVal := st.draft.P2PEnabled
-		p2pDetail := tx.ServerP2PDetail()
-		if p2pVal && conn.connected {
-			switch {
-			case n.IrohRelayError != "" && !n.IrohRelayConnected:
-				p2pDetail = tx.ServerP2PErrorFmt(n.IrohRelayError)
-			case n.IrohRelayURL != "":
-				p2pDetail = tx.ServerP2PRelayFmt(a.formatIrohRelayDisplay(n.IrohRelayURL))
-			case n.IrohEndpointID != "":
-				p2pDetail = tx.ServerP2PReady()
-			default:
-				p2pDetail = tx.ServerP2PStarting()
-			}
-		}
-		settingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if p2pVal && conn.connected {
-					probeLbl := tx.ServerP2PRefresh()
-					if st.p2pProbing {
-						probeLbl = tx.ServerP2PRefreshing()
-					}
-					settingsButton(c, "remote-p2p-probe-"+serverID, p, probeLbl).
-						Disabled(disabled || st.p2pProbing).
-						OnClick(func() { a.remoteServerProbeP2P(serverID) })
-				}
-				settingsSwitchKeyed(c.Key("remote-p2p-enabled-"+serverID), &p2pVal).
-					Label(tx.ServerP2PDirect()).
-					Disabled(disabled).
-					OnChange(func() {
-						next := st.draft
-						next.P2PEnabled = p2pVal
-						a.applyRemoteServerSettings(serverID, next, false)
-					})
-			})
-		})
-
-		// Private Discovery toggle
-		settingsRule(c, p)
-		privDisc := st.draft.IrohDisablePublicDiscovery
-		settingsRow(c, p, tx.ServerIrohPrivateDiscoveryLabel(), tx.ServerIrohPrivateDiscoveryDetail(), func() {
-			settingsSwitchKeyed(c.Key("remote-iroh-private-"+serverID), &privDisc).
-				Label(tx.ServerIrohPrivateDiscoveryLabel()).
-				Disabled(disabled).
-				OnChange(func() {
-					next := st.draft
-					next.IrohDisablePublicDiscovery = privDisc
-					a.applyRemoteServerSettings(serverID, next, false)
-				})
-		})
-	})
-	settingsFootnote(c, p, tx.SettingsRemoteServerLifecycleHint(devLabel))
-
-	// Tailscale section on the remote device
-	settingsHeading(c, p, "Tailscale")
-	settingsCard(c, card, func() {
-		modeIdx := 1
-		if !st.draft.TailscaleEnabled || st.draft.TailscaleMode == "off" {
-			modeIdx = 2
-		} else if st.draft.TailscaleMode == "auto" {
-			modeIdx = 0
-		}
-		settingsRow(c, p, tx.ServerTailscaleModeLabel(), tx.ServerTailscaleModeDetail(), func() {
-			a.keyedSegmented(c, "remote-ts-mode-"+serverID, &modeIdx, tx.ServerTailscaleModeAuto(), tx.ServerTailscaleModeBuiltIn(), tx.ServerTailscaleModeOff()).
-				Label(tx.ServerTailscaleModeLabel()).
-				MinWidth(228).Shrink(0).
-				Disabled(disabled).
-				OnChange(func() {
-					next := st.draft
-					switch modeIdx {
-					case 0:
-						next.TailscaleEnabled = true
-						next.TailscaleMode = "auto"
-					case 1:
-						next.TailscaleEnabled = true
-						next.TailscaleMode = "tsnet"
-					default:
-						next.TailscaleEnabled = false
-						next.TailscaleMode = "off"
-					}
-					a.applyRemoteServerSettings(serverID, next, false)
-				})
-		})
-
-		if modeIdx != 2 {
-			settingsRule(c, p)
-			statusTitle := tx.ServerTailscaleSignInTitle()
-			statusDetail := tx.ServerTailscaleSignInSubtitle()
-			if n.SignedIn {
-				statusTitle = tx.ServerSignedIn()
-				id := strings.TrimSpace(n.LoginName)
-				if id == "" {
-					id = strings.TrimSpace(n.DNSName)
-				}
-				if id != "" {
-					statusDetail = tx.ServerSignedInAs() + " " + id
-				} else {
-					statusDetail = ""
-				}
-			}
-			serverIdentityRow(c, p, statusTitle, statusDetail, trackColor, func() {
-				switch {
-				case modeIdx == 0 && n.ActiveTailscaleMode == "tailscaled":
-					if len(n.TailscaleAddresses) > 0 {
-						ui.Text(c, n.TailscaleAddresses[0]).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(220)
-					}
-				case n.SignedIn:
-					settingsButton(c, "remote-ts-signout-"+serverID, p, text("SignOut")).
-						Disabled(disabled || st.signingOut).
-						OnClick(func() { a.remoteServerLogoutTailscale(serverID, false) })
-				default:
-					settingsPrimaryButton(c, "remote-ts-signin-"+serverID, p, tx.ServerTailscaleSignInAction()).
-						Disabled(disabled || st.signingIn).
-						OnClick(func() { a.remoteServerLoginTailscale(serverID) })
-				}
-			})
-
-			settingsRule(c, p)
-			serveVal := n.SignedIn && st.draft.Serve
-			settingsRow(c, p, text("Serve"), text("ServeDetail"), func() {
-				settingsSwitchKeyed(c.Key("remote-ts-serve-"+serverID), &serveVal).
-					Label(text("Serve")).
-					Disabled(disabled || !n.SignedIn).
-					OnChange(func() {
-						next := st.draft
-						next.Serve = serveVal
-						a.applyRemoteServerSettings(serverID, next, false)
-					})
-			})
-
-			if modeIdx == 1 {
-				settingsRule(c, p)
-				settingsRow(c, p, text("Hostname"), text("HostnameDetail"), func() {
-					field := settingsTextField(c, "remote-ts-hostname-"+serverID, &st.draft.Hostname, text("Hostname"), "", 220).
-						Disabled(disabled).
-						OnChange(func() { st.settingsDirty = true }).
-						OnSubmit(func() { a.applyRemoteServerSettings(serverID, st.draft, false) })
-					if field.FocusLeft() && st.settingsDirty {
-						a.applyRemoteServerSettings(serverID, st.draft, false)
-					}
-				})
-			}
-
-			settingsRule(c, p)
-			tagged := len(n.Tags) > 0 || (!n.SignedIn && strings.TrimSpace(st.draft.AdvertiseTags) != "")
-			restrictVal := !tagged && (st.draft.RestrictAccount || !st.draft.AllowTailnetMembers)
-			settingsRow(c, p, text("RestrictAccount"), tx.ServerRestrictAccountDetail(), func() {
-				settingsSwitchKeyed(c.Key("remote-ts-restrict-"+serverID), &restrictVal).
-					Label(text("RestrictAccount")).
-					Disabled(disabled || tagged).
-					OnChange(func() {
-						next := st.draft
-						next.RestrictAccount = restrictVal
-						next.AllowTailnetMembers = !restrictVal
-						a.applyRemoteServerSettings(serverID, next, false)
-					})
-			})
-		}
-
-		if st.lastErr != "" && st.lastErrScope == serverErrScopeTailscale {
-			settingsRule(c, p)
-			serverErrorRow(c, "remote-ts-err-"+serverID, p, tx, st.lastErr, func() {
-				st.lastErr = ""
-				a.invalidateAllWindows()
-			})
-		}
-	})
-
-	// Remote Desktop Host settings on that remote Mac
-	settingsHeading(c, p, tx.SettingsRemoteSharingHeading(devLabel))
+	settingsHeading(c, p, tx.SettingsRemoteSharingHeading(devLabel), true)
 	settingsCard(c, card, func() {
 		permRow := func(perm string, state kongd.RemoteHostPermissionState) {
 			title := rhText("ScreenRecording")
@@ -2314,74 +2041,4 @@ func (a *app) remoteDeviceDevicesSettings(c *ui.Context, p uiPalette, card ui.Co
 		}
 	})
 	settingsFootnote(c, p, tx.SettingsTargetLocalMacOnlyHint())
-
-	// Paired Devices on this remote Mac
-	if len(st.pairedClients) > 0 {
-		settingsHeading(c, p, text("PairedDevices"))
-		settingsCard(c, card, func() {
-			selfPairedID := ""
-			if st.status.You != nil {
-				selfPairedID = strings.TrimSpace(st.status.You.PairedClientID)
-			}
-			for i, dev := range st.pairedClients {
-				device := dev
-				if i > 0 {
-					settingsRule(c, p)
-				}
-				lbl := device.Label
-				if strings.EqualFold(strings.TrimSpace(lbl), "iCloud Mesh") {
-					lbl = tx.RemoteHostICloudDevices()
-				}
-				if strings.TrimSpace(lbl) == "" {
-					lbl = device.ID
-				}
-				if selfPairedID != "" && device.ID == selfPairedID {
-					lbl = lbl + " · " + tx.SettingsRemoteThisDeviceBadge()
-				}
-				sub := ""
-				if !device.CreatedAt.IsZero() {
-					sub = device.CreatedAt.Local().Format("2006-01-02 15:04")
-				}
-				settingsRow(c, p, lbl, sub, func() {
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						viewVal := device.HostScreenView
-						ctrlVal := device.HostDesktopControl
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, rhText("AllowView")).FontSize(11.5).TextColor(p.Muted)
-							settingsSwitchKeyed(c.Key("remote-paired-view-"+serverID+"-"+device.ID), &viewVal).
-								Disabled(disabled).
-								OnChange(func() {
-									nextCtrl := ctrlVal && viewVal
-									a.remoteServerSetDevicePermissions(serverID, device.ID, viewVal, nextCtrl)
-								})
-						})
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, rhText("AllowControl")).FontSize(11.5).TextColor(p.Muted)
-							settingsSwitchKeyed(c.Key("remote-paired-ctrl-"+serverID+"-"+device.ID), &ctrlVal).
-								Disabled(disabled).
-								OnChange(func() {
-									nextView := viewVal || ctrlVal
-									a.remoteServerSetDevicePermissions(serverID, device.ID, nextView, ctrlVal)
-								})
-						})
-						settingsDangerButton(c, "remote-revoke-paired-"+serverID+"-"+device.ID, p, text("Revoke")).
-							Disabled(disabled).
-							OnClick(func() {
-								a.remoteServerRevokePairedClient(serverID, device.ID, false)
-							})
-					})
-				})
-			}
-		})
-	}
-
-	if !a.isDesktopPlatform() {
-		a.withLocalSettingsPrefs(func() {
-			a.discoveredHostsSection(c, p, card)
-			a.remoteHostsSettings(c, p, card)
-			settingsCardGap(c)
-			a.mobileAdvancedNetworkSection(c, p, card)
-		})
-	}
-	ui.Box(c).Height(8)
 }

@@ -152,13 +152,9 @@ func TestMobileKeepAliveSyncTracksConnectionsAndDirtyChecks(t *testing.T) {
 		t.Fatalf("expected dirty check to skip redundant Configure call, got %d calls", got)
 	}
 
-	// Simulate an active remote host connection.
-	a.hub.mu.Lock()
-	a.hub.conns["mac-1"] = &serverConnState{
-		record:    kongd.HostRecord{ID: "mac-1", Endpoints: []string{"wss://mac-1.local:7777"}},
-		connected: true,
-	}
-	a.hub.mu.Unlock()
+	// Simulate an active ingress gateway connection on mobile.
+	gw := newFakeGateway("host:mac-1")
+	a.setTestGateway(gw)
 	a.syncMobileKeepAlive()
 
 	cfgs = fake.snapshotConfigs()
@@ -175,15 +171,16 @@ func TestMobileKeepAliveSyncTracksConnectionsAndDirtyChecks(t *testing.T) {
 		t.Fatalf("expected keepalive disarmed when preference turned off, got %+v", cfgs)
 	}
 
-	// Re-enabling and then disconnecting the host drops ActiveConnections back to 0.
+	// Re-enabling and then disconnecting the gateway drops ActiveConnections back to 0.
 	a.prefs.Network.BackgroundKeepAlive = true
 	a.preferencesChanged()
-	a.disconnectRemoteHost("mac-1")
+	a.setTestGateway(nil)
+	a.syncMobileKeepAlive()
 
 	cfgs = fake.snapshotConfigs()
 	last := cfgs[len(cfgs)-1]
 	if !last.Enabled || last.ActiveConnections != 0 {
-		t.Fatalf("expected ActiveConnections=0 after disconnectRemoteHost, got %+v", last)
+		t.Fatalf("expected ActiveConnections=0 after gateway disconnect, got %+v", last)
 	}
 }
 
@@ -322,7 +319,6 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 	isDesktop := false
 	a.platformDesktopOverride = &isDesktop
 	a.mobileKeepAlive.probeTimeout = 200 * time.Millisecond
-	a.mobileKeepAlive.fastResumeDelay = 20 * time.Millisecond
 	fake := newFakeMobileKeepAliveService()
 	a.mobileKeepAlive.backend = fake
 	a.startMobileKeepAliveRuntime()
@@ -331,22 +327,25 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 		a.shutdownRemoteHub()
 	})
 
-	a.applyHostsListOutput(kongd.HostsListOutput{
-		Hash: "h1",
-		Hosts: []kongd.HostRecord{{
-			ID:        "mac-studio",
-			Label:     "Mac Studio",
-			Endpoints: []string{"ws://" + proxy.Addr()},
-		}},
+	cli, boot, err := kongd.Connect(context.Background(), kongd.ClientOptions{
+		Config: kongd.Config{
+			StateDir: stateDir,
+			Endpoint: "ws://" + proxy.Addr(),
+		},
+		ClientLabel: "test-mobile-keepalive",
+		AutoStart:   false,
 	})
+	if err != nil {
+		t.Fatalf("connect initial mobile gateway: %v", err)
+	}
+	t.Cleanup(func() { cli.Close(context.Background()) })
+	a.server.cfg.Endpoint = "ws://" + proxy.Addr()
+	a.server.client = cli
+	a.server.connected = true
+	a.server.status = boot.ServerStatus
+	a.setActiveGateway(wrapKongdClient(cli), "mac-studio", "Mac Studio", "tcp", 0)
 
-	waitMobileKeepAliveCondition(t, 5*time.Second, func() bool {
-		st, ok := a.remoteConnSnapshot("mac-studio")
-		return ok && st.connected && st.client != nil
-	}, "initial remote host connection")
-
-	snap1, _ := a.remoteConnSnapshot("mac-studio")
-	origClient := snap1.client
+	origClient := a.activeKongdClient()
 	origClientID, _, _, _ := origClient.Info()
 	if origClientID == "" {
 		t.Fatal("expected non-empty initial clientID")
@@ -360,27 +359,24 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 	a.onMobileConnectionWake("keepalive_foreground")
 
 	waitMobileKeepAliveCondition(t, 5*time.Second, func() bool {
-		st, ok := a.remoteConnSnapshot("mac-studio")
-		if !ok || !st.connected || st.client == nil {
+		c := a.activeKongdClient()
+		if c == nil {
 			return false
 		}
-		_, _, resumed, _ := st.client.Info()
+		_, _, resumed, _ := c.Info()
 		return resumed
 	}, "fast token resume after zombie detection")
 
-	snap2, _ := a.remoteConnSnapshot("mac-studio")
-	resumedClientID, _, resumed, _ := snap2.client.Info()
+	curClient := a.activeKongdClient()
+	resumedClientID, _, resumed, _ := curClient.Info()
 	if !resumed {
 		t.Fatal("expected client.Info().resumed == true after fast resume")
 	}
 	if resumedClientID != origClientID {
 		t.Fatalf("expected fast resume to preserve clientID %q, got %q", origClientID, resumedClientID)
 	}
-	if snap2.client != origClient {
+	if curClient != origClient {
 		t.Fatal("expected in-place fast resume to reuse existing kongd.Client")
-	}
-	if snap2.activeRouteIdx != 0 {
-		t.Fatalf("expected activeRouteIdx restored to 0, got %d", snap2.activeRouteIdx)
 	}
 }
 
@@ -399,8 +395,9 @@ func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {
 		_, _, card, _, _, _, _, _ := settingsSurfacesFor(c.Theme())
 		ui.Column(c).Fill().Padding(16).Children(func() {
 			a.mobileDeviceStatusSection(c, p, card)
+			a.mobileNetworkAdvancedSubpage(c, p, card)
 		})
-	}, 390, 844)
+	}, 390, 960)
 	tt.Frame()
 
 	if !tt.HasText("Background Keep-Alive") {

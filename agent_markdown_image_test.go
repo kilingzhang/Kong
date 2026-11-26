@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"image"
@@ -424,59 +423,12 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 		t.Fatalf("expected remote ~/ path preserved for remote kongd, got %v", remoteCands)
 	}
 
-	// 2. Start a real isolated kongd server representing remote host B ("dev").
+	// 2. Start isolated local ingress gateway peered with remote host B ("dev").
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	localState := t.TempDir()
-	// Keep remoteState under /tmp so the Unix socket path stays below macOS's 104-byte sun_path limit.
-	remoteState, err := os.MkdirTemp("/tmp", "kong-md-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(remoteState) })
-	t.Setenv("KONG_STATE_DIR", localState)
-	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: remoteState})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, err := kongd.NewServer(cfg, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
-	serverExited := false
-	defer func() {
-		cancel()
-		if !serverExited {
-			<-done
-		}
-	}()
-
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		select {
-		case runErr := <-done:
-			serverExited = true
-			t.Fatalf("remote kongd exited early: %v", runErr)
-		default:
-		}
-		if st, pErr := kongd.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-
-	remoteClient, boot, err := kongd.Connect(ctx, kongd.ClientOptions{
-		Config:      cfg,
-		ClientLabel: "test-remote-md-img",
-		AutoStart:   false,
-	})
-	if err != nil {
-		t.Fatalf("connect remote server: %v", err)
-	}
-	defer remoteClient.Close(ctx)
+	_, localClient, localBoot, _ := startIsolatedTestKongdWithShell(t, nil, nil)
+	_, remoteClient, _, _ := startIsolatedTestKongdWithShell(t, []string{"tcp://127.0.0.1:0"}, nil)
+	const hostBID = "host:host-b"
+	hostBRec, hostBStatus := peerTestKongdNodes(t, localClient, remoteClient, hostBID, "dev")
 
 	remoteImgDir := filepath.Join(t.TempDir(), "Application Support", "Kong", "scratch", "rd-appmode")
 	if err := os.MkdirAll(remoteImgDir, 0o755); err != nil {
@@ -493,46 +445,50 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
+	a.server.client = localClient
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{Running: true, HostID: "local-laptop-host"}
+	a.server.status = localBoot.ServerStatus
+	a.setActiveGateway(wrapKongdClient(localClient), localServerID, "Local", "local", 0)
 
-	hostARec := kongd.HostRecord{ID: "host-a", Label: "117"}
-	hostBRec := kongd.HostRecord{ID: "host-b", Label: "dev", Endpoints: []string{"unix://" + cfg.SocketPath}}
-	hostBStatus := boot.ServerStatus
-	hostBStatus.HostID = "remote-dev-host"
+	hostARec := kongd.HostRecord{ID: "host:host-a", Label: "117"}
 
 	sessA := agentsvc.Session{ID: "sess-a", ProjectID: "proj-a", Title: "Host A Session"}
 	projA := agentsvc.Project{ID: "proj-a", Name: "Kong", RootPath: sharedProjectRoot}
 	sessB := agentsvc.Session{ID: "sess-b", ProjectID: "proj-b", Title: "UURemote 学习"}
 	projB := agentsvc.Project{ID: "proj-b", Name: "Kong", RootPath: sharedProjectRoot}
 
-	a.hub.mu.Lock()
-	a.hub.hosts = []kongd.HostRecord{hostARec, hostBRec}
-	a.hub.conns["host-a"] = &serverConnState{
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{hostARec, hostBRec}
+	a.gw.nodes[hostARec.ID] = &meshNodeState{serverConnState: serverConnState{
 		record:    hostARec,
 		connected: false,
 		status:    kongd.ServerStatus{HostID: "remote-117-host"},
-		agentIndex: qualifyAgentIndex("host-a", agentsvc.IndexSnapshot{
+		agentIndex: qualifyAgentIndex(hostARec.ID, agentsvc.IndexSnapshot{
 			Projects: []agentsvc.Project{projA},
 			Sessions: []agentsvc.Session{sessA},
 		}),
+	}}
+	a.gw.nodes[hostBID] = &meshNodeState{
+		Summary: kongd.MeshNodeSummary{ID: hostBRec.ID, HostID: hostBStatus.HostID, Label: "dev", Online: true},
+		serverConnState: serverConnState{
+			record:        hostBRec,
+			connected:     true,
+			transportKind: "tcp",
+			status:        hostBStatus,
+			agentIndex: qualifyAgentIndex(hostBID, agentsvc.IndexSnapshot{
+				Projects: []agentsvc.Project{projB},
+				Sessions: []agentsvc.Session{sessB},
+			}),
+		},
 	}
-	a.hub.conns["host-b"] = &serverConnState{
-		record:        hostBRec,
-		client:        remoteClient,
-		connected:     true,
-		transportKind: "ssh",
-		status:        hostBStatus,
-		agentIndex: qualifyAgentIndex("host-b", agentsvc.IndexSnapshot{
-			Projects: []agentsvc.Project{projB},
-			Sessions: []agentsvc.Session{sessB},
-		}),
+	if nodeA := a.gw.nodes[hostARec.ID]; nodeA != nil {
+		nodeA.Summary = kongd.MeshNodeSummary{ID: hostARec.ID, HostID: "remote-117-host", Label: "117", Online: false}
 	}
-	a.hub.mu.Unlock()
+	a.gw.mu.Unlock()
 	a.rebuildMergedAgentIndex()
 
-	qSessA := qualifyServerEntityID("host-a", sessA.ID)
-	qSessB := qualifyServerEntityID("host-b", sessB.ID)
+	qSessA := qualifyServerEntityID(hostARec.ID, sessA.ID)
+	qSessB := qualifyServerEntityID(hostBID, sessB.ID)
 
 	tt := newTester(t, a)
 	tt.SetDark(false)
@@ -592,7 +548,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	// 3. Background events from an undisplayed session must NOT invalidate the displayed
 	// remote session's cached image freshness (prevents remote FSRead storms / flicker
 	// while other sessions are working in the background).
-	cacheKey := qualifyServerEntityID("host-b", remoteImgPath)
+	cacheKey := qualifyServerEntityID(hostBID, remoteImgPath)
 	entry := a.agent.imageThumbCache[cacheKey]
 	if entry == nil {
 		t.Fatalf("expected thumb cache entry %q", cacheKey)
@@ -624,7 +580,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	entry.src = nil
 	entry.hasHash = false
 	entry.checkedAt = time.Now()
-	a.reattachDisconnectedSessionsForServer("host-b", false)
+	a.reattachDisconnectedSessionsForServer(hostBID, false)
 	if !entry.checkedAt.IsZero() {
 		t.Fatal("expected reattachDisconnectedSessionsForServer to clear thumb checkedAt for host-b")
 	}
@@ -640,8 +596,8 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	if err := os.WriteFile(remoteVideoPath, videoPayload, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	defer a.closeRemoteMediaProxy()
-	streamURL := a.remoteMediaStreamURL("host-b", remoteVideoPath)
+	defer a.nodeBridge.CloseAll()
+	streamURL := a.remoteMediaStreamURL(hostBID, remoteVideoPath)
 	if !strings.HasPrefix(streamURL, "http://127.0.0.1:") {
 		t.Fatalf("expected loopback stream URL, got %q", streamURL)
 	}

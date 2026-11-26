@@ -22,7 +22,7 @@ func TestRouteAgentRPC_WrappedProfileUpsertPreservesServerID(t *testing.T) {
 
 	// agentUpsertProfile wraps profile under {"profile": ...} so routeAgentRPC routes to the
 	// target daemon (localServerID) instead of rerouting or stripping ExecutionProfile.ServerID.
-	routedServer, _, rewritten := a.routeAgentRPC(localServerID, map[string]any{
+	routedServer, rewritten := a.routeAgentRPC(localServerID, map[string]any{
 		"profile": prof,
 	})
 	if routedServer != localServerID {

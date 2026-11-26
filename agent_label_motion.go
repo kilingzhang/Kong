@@ -19,4 +19,17 @@ func agentShimmerHighlight(dark bool, base ui.Color) ui.Color {
 	return labelmotion.ShimmerHighlight(dark, base)
 }
 
+func agentShimmerStyle(dark bool, p uiPalette, base ui.Color, shimmer, disableMotion bool) agentLabelStyle {
+	if !shimmer {
+		return agentLabelStyle{DisableMotion: disableMotion}
+	}
+	primary, _, _ := pixelAccents(dark, p)
+	return agentLabelStyle{
+		DisableMotion: disableMotion,
+		Shimmer:       true,
+		Highlight:     labelmotion.AccentShimmerHighlight(dark, base, p.Text, primary),
+		Glow:          labelmotion.AccentShimmerGlow(dark, primary),
+	}
+}
+
 func agentMorphEase(t float32) float32 { return labelmotion.MorphEase(t) }

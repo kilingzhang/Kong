@@ -500,7 +500,7 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 	if base == "" {
 		base = "HEAD"
 	}
-	remoteFS := a.shouldUseRemoteFS(sid)
+	remoteFS := a.usesGatewayFS(sid)
 	if a.agent.gitSummaryCache == nil {
 		a.agent.gitSummaryCache = make(map[string]*agentGitSummaryEntry)
 	}
@@ -519,7 +519,7 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 			return entry.summary, entry.loading, entry.err
 		}
 	}
-	if !a.runtimeReady && !remoteFS {
+	if !a.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
 		out, err := kongd.GitSummary(context.Background(), cleanRoot, base)
 		errMsg := ""
 		if err != nil {
@@ -533,7 +533,7 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 		}
 		return out, false, errMsg
 	}
-	if remoteFS && a.serverClientFor(sid) == nil {
+	if !a.hasControlBackendFor(sid) {
 		if entry != nil {
 			return entry.summary, false, entry.err
 		}
@@ -557,14 +557,10 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 			defer cancel()
 			var out kongd.FSGitSummaryOutput
 			var err error
-			if remoteFS {
-				if client := a.serverClientFor(sid); client != nil {
-					out, err = client.FSGitSummary(ctx, kongd.FSGitSummaryInput{Path: cleanRoot, BaseRef: base})
-				} else {
-					err = errors.New("host disconnected")
-				}
+			if a.hasControlBackendFor(sid) {
+				_, err = a.callServerNode(ctx, sid, "fs.git_summary", kongd.FSGitSummaryInput{Path: cleanRoot, BaseRef: base}, &out)
 			} else {
-				out, err = kongd.GitSummary(ctx, cleanRoot, base)
+				err = errors.New("host disconnected")
 			}
 			finish := func() {
 				if remoteFS && a.serverGenFor(sid) != srvGen {
@@ -647,8 +643,8 @@ func (a *app) fetchGitBranchesForServer(serverID, rootPath string, done func(kon
 		return
 	}
 	sid := normalizeServerID(serverID)
-	remoteFS := a.shouldUseRemoteFS(sid)
-	if !a.runtimeReady && !remoteFS {
+	remoteFS := a.usesGatewayFS(sid)
+	if !a.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
 		out, err := kongd.GitBranches(context.Background(), cleanRoot)
 		if done != nil {
 			done(out, err)
@@ -656,21 +652,17 @@ func (a *app) fetchGitBranchesForServer(serverID, rootPath string, done func(kon
 		return
 	}
 	srvGen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out kongd.FSGitBranchesOutput
 		var err error
-		if remoteFS {
-			if client := a.serverClientFor(sid); client != nil {
-				out, err = client.FSGitBranches(ctx, cleanRoot)
-			} else {
-				err = errors.New("host disconnected")
-			}
+		if a.hasControlBackendFor(sid) {
+			_, err = a.callServerNode(ctx, sid, "fs.git_branches", kongd.FSGitBranchesInput{Path: cleanRoot}, &out)
 		} else {
-			out, err = kongd.GitBranches(ctx, cleanRoot)
+			err = errors.New("host disconnected")
 		}
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if remoteFS && a.serverGenFor(sid) != srvGen {
 				return
 			}
@@ -678,13 +670,13 @@ func (a *app) fetchGitBranchesForServer(serverID, rootPath string, done func(kon
 				done(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) checkoutGitBranchForServer(serverID string, in kongd.FSGitCheckoutInput, done func(kongd.FSGitCheckoutOutput, error)) {
 	sid := normalizeServerID(serverID)
-	remoteFS := a.shouldUseRemoteFS(sid)
-	if !a.runtimeReady && !remoteFS {
+	remoteFS := a.usesGatewayFS(sid)
+	if !a.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
 		out, err := kongd.GitCheckout(context.Background(), in)
 		if err == nil {
 			a.invalidateGitStateForRepo(sid, in.Path)
@@ -695,21 +687,17 @@ func (a *app) checkoutGitBranchForServer(serverID string, in kongd.FSGitCheckout
 		return
 	}
 	srvGen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
 		defer cancel()
 		var out kongd.FSGitCheckoutOutput
 		var err error
-		if remoteFS {
-			if client := a.serverClientFor(sid); client != nil {
-				out, err = client.FSGitCheckout(ctx, in)
-			} else {
-				err = errors.New("host disconnected")
-			}
+		if a.hasControlBackendFor(sid) {
+			_, err = a.callServerNode(ctx, sid, "fs.git_checkout", in, &out)
 		} else {
-			out, err = kongd.GitCheckout(ctx, in)
+			err = errors.New("host disconnected")
 		}
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if remoteFS && a.serverGenFor(sid) != srvGen {
 				return
 			}
@@ -720,14 +708,14 @@ func (a *app) checkoutGitBranchForServer(serverID string, in kongd.FSGitCheckout
 				done(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) execGitActionForServer(serverID string, in kongd.FSGitActionInput, done func(kongd.FSGitActionOutput, error)) {
 	sid := normalizeServerID(serverID)
-	remoteFS := a.shouldUseRemoteFS(sid)
+	remoteFS := a.usesGatewayFS(sid)
 	shouldInvalidate := in.Action != "generate_message"
-	if !a.runtimeReady && !remoteFS {
+	if !a.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
 		out, err := kongd.GitAction(context.Background(), in, nil)
 		if err == nil && shouldInvalidate {
 			a.invalidateGitStateForRepo(sid, in.Path)
@@ -738,21 +726,17 @@ func (a *app) execGitActionForServer(serverID string, in kongd.FSGitActionInput,
 		return
 	}
 	srvGen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 		defer cancel()
 		var out kongd.FSGitActionOutput
 		var err error
-		if remoteFS {
-			if client := a.serverClientFor(sid); client != nil {
-				out, err = client.FSGitAction(ctx, in)
-			} else {
-				err = errors.New("host disconnected")
-			}
+		if a.hasControlBackendFor(sid) {
+			_, err = a.callServerNode(ctx, sid, "fs.git_action", in, &out)
 		} else {
-			out, err = kongd.GitAction(ctx, in, nil)
+			err = errors.New("host disconnected")
 		}
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if remoteFS && a.serverGenFor(sid) != srvGen {
 				return
 			}
@@ -763,13 +747,13 @@ func (a *app) execGitActionForServer(serverID string, in kongd.FSGitActionInput,
 				done(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) fetchGitDiffForServer(serverID string, in kongd.FSGitDiffInput, done func(kongd.FSGitDiffOutput, error)) {
 	sid := normalizeServerID(serverID)
-	remoteFS := a.shouldUseRemoteFS(sid)
-	if !a.runtimeReady && !remoteFS {
+	remoteFS := a.usesGatewayFS(sid)
+	if !a.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
 		out, err := kongd.GitDiff(context.Background(), in)
 		if done != nil {
 			done(out, err)
@@ -777,21 +761,17 @@ func (a *app) fetchGitDiffForServer(serverID string, in kongd.FSGitDiffInput, do
 		return
 	}
 	srvGen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out kongd.FSGitDiffOutput
 		var err error
-		if remoteFS {
-			if client := a.serverClientFor(sid); client != nil {
-				out, err = client.FSGitDiff(ctx, in)
-			} else {
-				err = errors.New("host disconnected")
-			}
+		if a.hasControlBackendFor(sid) {
+			_, err = a.callServerNode(ctx, sid, "fs.git_diff", in, &out)
 		} else {
-			out, err = kongd.GitDiff(ctx, in)
+			err = errors.New("host disconnected")
 		}
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if remoteFS && a.serverGenFor(sid) != srvGen {
 				return
 			}
@@ -799,7 +779,7 @@ func (a *app) fetchGitDiffForServer(serverID string, in kongd.FSGitDiffInput, do
 				done(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) attachAgentHeaderContextMenu(

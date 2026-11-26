@@ -235,15 +235,14 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.ClickAt(196, 100)
 	tt.Frame()
 
-	// Check Notifications 6-cell position grid touch sizing.
-	a.settings.navigate(settingsCategoryIndex("notifications"))
+	// Check General notifications switches and touch layout on mobile.
+	a.settings.navigate(settingsCategoryIndex("general"))
 	a.settings.showCategories = false
 	tt.Frame()
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "06c-settings-notifications", tt)
-	posCell, ok := tt.AccessByRole(ui.RoleButton, tx.NotifPosBottomRight())
-	if !ok || posCell.Bounds.W < 40 || posCell.Bounds.H < 30 {
-		t.Fatalf("expected touch-sized notification position cell (>=40x30), ok=%v bounds=%+v", ok, posCell.Bounds)
+	if _, ok := tt.AccessByRole(ui.RoleSwitch, tx.NotifShowSystem()); !ok {
+		t.Fatalf("expected System notifications switch on mobile General settings, texts=%v", tt.Texts())
 	}
 	a.settings.inWindowOpen = false
 	tt.Frame()
@@ -380,8 +379,8 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 	a.openSettings()
 	tt.Frame()
 	tt.Frame()
-	if err := tt.Click(tx.CatNotifications()); err != nil {
-		t.Fatalf("push Notifications settings: %v", err)
+	if err := tt.Click(tx.CatGeneral()); err != nil {
+		t.Fatalf("push General settings: %v", err)
 	}
 	tt.Advance(48 * time.Millisecond)
 	tt.Frame()
@@ -483,9 +482,19 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "15-iphone-se-light-launcher", tt)
 
 	// Verify Terminal touch accessory bar sizing (50pt height, 42x42 keys).
+	attachTestTerminalKongd(t, a)
+	defer a.shutdownTerminals()
 	a.popToPrimaryPane()
 	a.toggleWorkspaceTerminalSplit(blk.ID)
-	tt.Frame()
+	termBlkID := a.ensureLayout().activeWindow().FocusedBlockID
+	termDeadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(termDeadline) {
+		tt.Frame()
+		if v := a.term.views[termBlkID]; v != nil && v.term != nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "16-iphone-se-light-terminal-bar", tt)
 	escKey, ok := tt.AccessByRole(ui.RoleButton, "Esc")

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"kong/internal/kongd"
 	"kong/internal/mobilekeepalive"
 )
 
@@ -33,18 +32,16 @@ type mobileKeepAliveState struct {
 	suspendOff      func()
 	resumeOff       func()
 	netOff          func()
-	lastWakeAt      time.Time
-	healthChecking  map[string]bool
-	configCh        chan mobilekeepalive.Config
-	configDone      chan struct{}
-	probeTimeout    time.Duration // test hook; defaults to mobileResumeProbeTimeout
-	fastResumeDelay time.Duration // test hook; defaults to remoteHostFastResumeDelay
+	lastWakeAt     time.Time
+	healthChecking bool
+	configCh       chan mobilekeepalive.Config
+	configDone     chan struct{}
+	probeTimeout   time.Duration // test hook; defaults to mobileResumeProbeTimeout
 }
 
 const (
-	mobileResumeProbeTimeout  = 2500 * time.Millisecond
-	mobileWakeDebounceWindow  = 500 * time.Millisecond
-	remoteHostFastResumeDelay = 250 * time.Millisecond
+	mobileResumeProbeTimeout = 2500 * time.Millisecond
+	mobileWakeDebounceWindow = 500 * time.Millisecond
 )
 
 func (a *app) ensureMobileKeepAliveBackend() mobileKeepAliveBackend {
@@ -94,9 +91,6 @@ func (a *app) startDesktopWakeRecovery() {
 		return
 	}
 	a.mobileKeepAlive.started = true
-	if a.mobileKeepAlive.healthChecking == nil {
-		a.mobileKeepAlive.healthChecking = make(map[string]bool)
-	}
 	a.mobileKeepAlive.mu.Unlock()
 
 	resumeOff := mygo.Power.OnResume(func() {
@@ -135,9 +129,6 @@ func (a *app) startMobileKeepAliveRuntime() {
 		return
 	}
 	a.mobileKeepAlive.started = true
-	if a.mobileKeepAlive.healthChecking == nil {
-		a.mobileKeepAlive.healthChecking = make(map[string]bool)
-	}
 	cfgCh := make(chan mobilekeepalive.Config, 1)
 	cfgDone := make(chan struct{})
 	a.mobileKeepAlive.configCh = cfgCh
@@ -336,28 +327,20 @@ func (a *app) onMobileNetworkChanged(st mygo.NetworkStatus) {
 	}
 }
 
-// activeRemoteHostConnectionCount returns how many remote hosts are currently
-// connected, connecting, or awaiting automatic reconnect. When zero, iOS
-// background audio keep-alive stays disarmed so idle battery drain is zero.
+// activeRemoteHostConnectionCount reports 1 when the single ingress gateway is
+// active on a mobile/remote client, or 0 when idle so iOS background audio
+// keep-alive stays disarmed with zero idle battery drain.
 func (a *app) activeRemoteHostConnectionCount() int {
 	if a == nil {
 		return 0
 	}
-	a.hub.mu.RLock()
-	defer a.hub.mu.RUnlock()
-	count := 0
-	for _, st := range a.hub.conns {
-		if st == nil || st.stopRequested || st.record.Disabled {
-			continue
-		}
-		if len(dialableEndpointsForHost(st.record)) == 0 {
-			continue
-		}
-		if st.connected || st.connecting || st.retryAttempt > 0 {
-			count++
-		}
+	if a.server.connected || a.server.connecting {
+		return 1
 	}
-	return count
+	if gw := a.gateway(); gw != nil && gw.Connected() {
+		return 1
+	}
+	return 0
 }
 
 // syncMobileKeepAlive pushes the desired keep-alive policy to the native mobile
@@ -445,78 +428,70 @@ func (a *app) onMobileConnectionWake(reason string) {
 	a.drainMobileOutboxForAllConnected()
 }
 
-// verifyAndRecoverRemoteHosts actively pings every remote host that believes it
-// is connected (catching dead half-open sockets after background sleep or NAT
-// expiry) and immediately wakes disconnected hosts out of retry backoff.
+// verifyAndRecoverRemoteHosts actively pings the single active ingress gateway
+// on wake/network transition so silent OS-sleep or NAT drops recover immediately.
 func (a *app) verifyAndRecoverRemoteHosts(reason string) {
 	if a == nil || a.allowQuit {
 		return
 	}
-	type liveTarget struct {
-		sid    string
-		gen    uint64
-		client *kongd.Client
+	cli := a.activeKongdClient()
+	if cli == nil {
+		a.notifyNetworkPathChanged()
+		return
 	}
-	var live []liveTarget
-	var toDial []string
-
-	a.hub.mu.Lock()
-	for sid, st := range a.hub.conns {
-		if st == nil || st.stopRequested || st.record.Disabled {
-			continue
-		}
-		if st.connected && st.client != nil {
-			live = append(live, liveTarget{sid: sid, gen: st.gen, client: st.client})
-			continue
-		}
-		if !st.connecting && len(dialableEndpointsForHost(st.record)) > 0 {
-			st.retryAttempt = 0
-			toDial = append(toDial, sid)
-		}
+	a.mobileKeepAlive.mu.Lock()
+	if a.mobileKeepAlive.healthChecking {
+		a.mobileKeepAlive.mu.Unlock()
+		return
 	}
-	a.hub.mu.Unlock()
-
-	for _, sid := range toDial {
-		a.connectRemoteHostAsync(sid)
-	}
+	a.mobileKeepAlive.healthChecking = true
+	a.mobileKeepAlive.mu.Unlock()
 
 	probeTimeout := a.mobileKeepAlive.probeTimeout
 	if probeTimeout <= 0 {
 		probeTimeout = mobileResumeProbeTimeout
 	}
-
-	for _, tgt := range live {
-		a.mobileKeepAlive.mu.Lock()
-		if a.mobileKeepAlive.healthChecking == nil {
-			a.mobileKeepAlive.healthChecking = make(map[string]bool)
-		}
-		if a.mobileKeepAlive.healthChecking[tgt.sid] {
+	gen := a.server.gen
+	go func() {
+		defer func() {
+			a.mobileKeepAlive.mu.Lock()
+			a.mobileKeepAlive.healthChecking = false
 			a.mobileKeepAlive.mu.Unlock()
-			continue
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+		err := cli.Ping(ctx)
+		cancel()
+		if err == nil {
+			return
 		}
-		a.mobileKeepAlive.healthChecking[tgt.sid] = true
-		a.mobileKeepAlive.mu.Unlock()
-
-		go func(t liveTarget) {
-			defer func() {
-				a.mobileKeepAlive.mu.Lock()
-				delete(a.mobileKeepAlive.healthChecking, t.sid)
-				a.mobileKeepAlive.mu.Unlock()
-			}()
-			ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
-			err := t.client.Ping(ctx)
-			cancel()
-			if err == nil {
-				return
-			}
-			a.recordDiag("server", "zombie_detected", map[string]any{
-				"server_id": t.sid,
-				"reason":    reason,
-				"error":     truncateDiagError(err.Error(), 180),
-			})
+		a.recordDiag("server", "zombie_detected", map[string]any{
+			"server_id": localServerID,
+			"reason":    reason,
+			"error":     truncateDiagError(err.Error(), 180),
+		})
+		// Attempt in-place fast resume using reconnect_token first so the
+		// existing kongd.Client and clientID survive transient NAT drops.
+		reconnCtx, reconnCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		boot, reconnErr := cli.Reconnect(reconnCtx)
+		reconnCancel()
+		if reconnErr == nil {
 			a.runHubUIUpdate(func() {
-				a.recoverStaleRemoteHost(t.sid, t.gen, t.client, err)
+				if a.server.gen == gen && !a.allowQuit {
+					a.applyBootstrapV2(boot)
+					a.syncMobileKeepAlive()
+					a.invalidateAllWindows()
+				}
 			})
-		}(tgt)
-	}
+			return
+		}
+		a.runHubUIUpdate(func() {
+			if a.server.gen == gen && !a.allowQuit {
+				if !a.isDesktopPlatform() {
+					a.notifyMobileSessionLost(reconnErr)
+				} else {
+					a.connectServerAsync()
+				}
+			}
+		})
+	}()
 }

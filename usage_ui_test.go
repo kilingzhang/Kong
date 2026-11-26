@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -153,7 +154,17 @@ func seedUsageTestTranscripts(t *testing.T, baseDir string, now time.Time) {
 
 func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	now := time.Now()
-	seedUsageTestTranscripts(t, t.TempDir(), now)
+	tmp := t.TempDir()
+	seedUsageTestTranscripts(t, tmp, now)
+	localSvc, err := usagesvc.New(usagesvc.Options{
+		StateDir: filepath.Join(tmp, "state"),
+		HostID:   "hostid:ui-workflows",
+		HomeDir:  tmp,
+		Now:      func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
@@ -163,7 +174,25 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	a.material = 1
 	a.motion = int(motionOff)
 	a.prefs.Interface.Motion = int(motionOff)
-	a.setTestAgentService(h.svc)
+	gw := a.setTestAgentService(h.svc)
+	gw.Handle("usage.summary", func(ctx context.Context, _ string, params json.RawMessage) (any, error) {
+		var in usagesvc.SummaryInput
+		_ = json.Unmarshal(params, &in)
+		return localSvc.GetSummary(ctx, in)
+	})
+	gw.Handle("usage.limits", func(ctx context.Context, _ string, params json.RawMessage) (any, error) {
+		var in struct {
+			Refresh bool `json:"refresh"`
+		}
+		_ = json.Unmarshal(params, &in)
+		return localSvc.Limits(ctx, in.Refresh), nil
+	})
+	gw.Handle("usage.settings.update", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var patch usagesvc.UsageSettingsPatch
+		_ = json.Unmarshal(params, &patch)
+		u, _, err := localSvc.UpdateSettings(patch)
+		return u, err
+	})
 	a.agent.daemonLoaded = true
 
 	tt := newTester(t, a)
@@ -594,10 +623,10 @@ func TestUsagePriceDialogDefaultsToLocalTarget(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
 	remote := kongd.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"ssh://dev@gpu-box"}}
-	a.hub.mu.Lock()
-	a.hub.hosts = []kongd.HostRecord{remote}
-	a.hub.conns[remote.ID] = &serverConnState{record: remote, connected: true, transportKind: "ssh"}
-	a.hub.mu.Unlock()
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{remote}
+	a.gw.nodes[remote.ID] = &meshNodeState{serverConnState: serverConnState{record: remote, connected: true, transportKind: "ssh"}}
+	a.gw.mu.Unlock()
 
 	a.openUsagePriceOverridesDialog("")
 	if !a.usage.priceDialogTargets[localServerID] || len(a.usage.priceDialogTargets) != 1 {
@@ -608,7 +637,7 @@ func TestUsagePriceDialogDefaultsToLocalTarget(t *testing.T) {
 	// than silently selecting every device.
 	a.server.connected = false
 	a.runtimeReady = true
-	a.agent.localSvc = nil
+	a.setTestGateway(nil)
 	a.openUsagePriceOverridesDialog("")
 	if a.usage.priceDialogTargets[localServerID] {
 		t.Fatalf("offline device must not be a default write target: %+v", a.usage.priceDialogTargets)
@@ -797,7 +826,31 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a.setTestAgentService(h.svc)
 	a.agent.daemonLoaded = true
-	a.usage.localSvc = localSvc
+	gw := newFakeGateway("host:usage-test")
+	gw.Handle("usage.summary", func(ctx context.Context, _ string, params json.RawMessage) (any, error) {
+		var in usagesvc.SummaryInput
+		_ = json.Unmarshal(params, &in)
+		return localSvc.GetSummary(ctx, in)
+	})
+	gw.Handle("usage.limits", func(ctx context.Context, _ string, params json.RawMessage) (any, error) {
+		var in struct {
+			Refresh bool `json:"refresh"`
+		}
+		_ = json.Unmarshal(params, &in)
+		return localSvc.Limits(ctx, in.Refresh), nil
+	})
+	gw.Handle("usage.settings.update", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var patch usagesvc.UsageSettingsPatch
+		_ = json.Unmarshal(params, &patch)
+		u, _, err := localSvc.UpdateSettings(patch)
+		return u, err
+	})
+	gw.Handle("usage.limits.consumeResetCredit", func(ctx context.Context, _ string, params json.RawMessage) (any, error) {
+		var in usagesvc.ConsumeResetCreditInput
+		_ = json.Unmarshal(params, &in)
+		return localSvc.ConsumeResetCredit(ctx, in)
+	})
+	a.setTestGateway(gw)
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
 	a.material = 1
@@ -987,9 +1040,9 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 	a.usage.limitsNow = now
 	resetAt := now.Add(4*24*time.Hour + 23*time.Hour).Format(time.RFC3339)
 
-	a.hub.mu.Lock()
-	a.hub.hosts = []kongd.HostRecord{{ID: "lab-host", Label: "lab-pc-01"}}
-	a.hub.mu.Unlock()
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{{ID: "lab-host", Label: "lab-pc-01"}}
+	a.gw.mu.Unlock()
 
 	// Orphan unprobed anonymous codex-default event on remote host must be ignored instead of creating a ghost bar.
 	a.applyUsageRateLimitsEvent("lab-host", usagesvc.ProviderAccountLimits{

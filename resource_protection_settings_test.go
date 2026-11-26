@@ -39,11 +39,19 @@ func TestSettingsResourceProtectionSavesOnlySelectedSession(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	host := kongd.HostRecord{ID: "test-host", Label: "Execution Mac"}
-	a.hub.hosts = []kongd.HostRecord{host}
-	a.hub.conns[host.ID] = &serverConnState{record: host, client: client, connected: true, gen: 1}
+	a.gw.hosts = []kongd.HostRecord{host}
+	a.gw.nodes[host.ID] = &meshNodeState{
+		Summary: kongd.MeshNodeSummary{
+			ID:           host.ID,
+			Label:        host.Label,
+			Online:       true,
+			Capabilities: &kongd.NodeCapabilities{OS: "darwin", SupportsResourceProtection: true},
+		},
+		serverConnState: serverConnState{record: host, client: client, connected: true, gen: 1},
+	}
 	a.settings.targetServerID = host.ID
 	remote := a.remoteDeviceSettings(host.ID)
-	remote.statusLoaded, remote.pairedLoaded, remote.remoteHostLoaded, remote.prefsLoaded = true, true, true, true
+	remote.statusLoaded, remote.pairedLoaded, remote.remoteHostLoaded = true, true, true
 	a.agent.index.Sessions = []agentsvc.Session{
 		{ID: qualifyServerEntityID(host.ID, "raw-a"), Title: "Session A"},
 		{ID: qualifyServerEntityID(host.ID, "raw-b"), Title: "Session B"},
@@ -75,6 +83,15 @@ func TestSettingsResourceProtectionSavesOnlySelectedSession(t *testing.T) {
 		tt.Type(value)
 	}
 	tx := a.msg()
+	a.settings.navigate(settingsCategoryIndex("sessions"))
+	tt.Frame()
+	for range 8 {
+		if r, ok := tt.Find(tx.ResourceProtectionSettingsTitle()); ok && r.Y >= 56 && r.Y+r.H <= 660 {
+			break
+		}
+		tt.Scroll(500, 300, 0, 320)
+		tt.Frame()
+	}
 	click(t, tt, tx.ResourceProtectionSettingsTitle())
 	await()
 	if !tt.HasText(tx.ResourceProtectionSettingsDefault()) {

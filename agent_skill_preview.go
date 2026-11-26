@@ -88,21 +88,125 @@ func agentSkillTokenKey(tok *agentSkillToken) string {
 	return strconv.Itoa(tok.start) + ":" + tok.name
 }
 
-// codexScanSkillTokens finds $name tokens in draft that name an enabled skill
-// of the project. A token starts at the beginning of a word, as the $ trigger
-// that adds skill chips does, so email addresses and prices stay plain text.
-func agentScanSkillTokens(draft string, skills []agentsvc.SkillMeta) []agentSkillToken {
-	if len(skills) == 0 || !strings.Contains(draft, "$") {
-		return nil
+// agentSkillExtensionID extracts the owning extension/plugin identifier (lowercase)
+// when sk comes from an extension scope ("extension:ryugi"), a namespaced plugin
+// skill ("ryugi:artifacts"), or an extension runtime path.
+func agentSkillExtensionID(sk agentsvc.SkillMeta) string {
+	scope := strings.TrimSpace(sk.Scope)
+	if strings.HasPrefix(strings.ToLower(scope), "extension:") {
+		if id := strings.ToLower(strings.TrimSpace(scope[len("extension:"):])); id != "" {
+			return id
+		}
 	}
-	byName := make(map[string]agentsvc.SkillMeta, len(skills))
+	if name := strings.TrimSpace(sk.Name); name != "" {
+		if idx := strings.IndexByte(name, ':'); idx > 0 {
+			ns := strings.ToLower(strings.TrimSpace(name[:idx]))
+			if ns != "" && ns != "agents-skills" {
+				return ns
+			}
+		}
+	}
+	slashPath := strings.ReplaceAll(strings.TrimSpace(sk.Path), "\\", "/")
+	if idx := strings.Index(slashPath, "/extensions/"); idx >= 0 {
+		rest := slashPath[idx+len("/extensions/"):]
+		if slash := strings.IndexByte(rest, '/'); slash > 0 {
+			return strings.ToLower(strings.TrimSpace(rest[:slash]))
+		}
+	}
+	if idx := strings.Index(slashPath, "/claude-plugin-view/"); idx >= 0 {
+		rest := slashPath[idx+len("/claude-plugin-view/"):]
+		if slash := strings.IndexByte(rest, '/'); slash > 0 {
+			seg := rest[:slash]
+			if dash := strings.IndexByte(seg, '-'); dash > 0 {
+				return strings.ToLower(strings.TrimSpace(seg[:dash]))
+			}
+			return strings.ToLower(strings.TrimSpace(seg))
+		}
+	}
+	return ""
+}
+
+func agentSkillBaseName(sk agentsvc.SkillMeta, extID string) string {
+	name := strings.TrimSpace(sk.Name)
+	if extID != "" && strings.HasPrefix(strings.ToLower(name), extID+":") {
+		return strings.TrimSpace(name[len(extID)+1:])
+	}
+	return name
+}
+
+// agentPrimaryExtensionSkill picks the primary entry skill when the user types
+// "$<pluginID>" (for example "$ryugi"): prefers "using-<pluginID>" when active,
+// then "artifacts", then the first enabled skill from that extension.
+func agentPrimaryExtensionSkill(extID string, extSkills []agentsvc.SkillMeta) (agentsvc.SkillMeta, bool) {
+	if len(extSkills) == 0 {
+		return agentsvc.SkillMeta{}, false
+	}
+	wantUsing := "using-" + extID
+	for _, sk := range extSkills {
+		base := strings.ToLower(agentSkillBaseName(sk, extID))
+		if base == extID || base == wantUsing {
+			return sk, true
+		}
+	}
+	for _, sk := range extSkills {
+		if strings.EqualFold(agentSkillBaseName(sk, extID), "artifacts") {
+			return sk, true
+		}
+	}
+	return extSkills[0], true
+}
+
+func agentBuildSkillLookup(skills []agentsvc.SkillMeta) map[string]agentsvc.SkillMeta {
+	byName := make(map[string]agentsvc.SkillMeta, len(skills)*2)
+	byExt := make(map[string][]agentsvc.SkillMeta)
+	var extOrder []string
 	for _, sk := range skills {
 		name := strings.TrimSpace(sk.Name)
 		if !sk.Enabled || name == "" {
 			continue
 		}
-		byName[strings.ToLower(name)] = sk
+		lowerName := strings.ToLower(name)
+		if _, exists := byName[lowerName]; !exists {
+			byName[lowerName] = sk
+		}
+		if extID := agentSkillExtensionID(sk); extID != "" {
+			base := agentSkillBaseName(sk, extID)
+			lowerBase := strings.ToLower(base)
+			if lowerBase != "" {
+				nsKey := extID + ":" + lowerBase
+				if _, exists := byName[nsKey]; !exists {
+					byName[nsKey] = sk
+				}
+				if _, exists := byName[lowerBase]; !exists {
+					byName[lowerBase] = sk
+				}
+			}
+			if _, seen := byExt[extID]; !seen {
+				extOrder = append(extOrder, extID)
+			}
+			byExt[extID] = append(byExt[extID], sk)
+		}
 	}
+	for _, extID := range extOrder {
+		if _, exists := byName[extID]; exists {
+			continue
+		}
+		if primary, ok := agentPrimaryExtensionSkill(extID, byExt[extID]); ok {
+			byName[extID] = primary
+		}
+	}
+	return byName
+}
+
+// codexScanSkillTokens finds $name tokens in draft that name an enabled skill
+// of the project (including "$<plugin>:<skill>" and "$<plugin>" aliases such as
+// "$ryugi"). A token starts at the beginning of a word, as the $ trigger that
+// adds skill chips does, so email addresses and prices stay plain text.
+func agentScanSkillTokens(draft string, skills []agentsvc.SkillMeta) []agentSkillToken {
+	if len(skills) == 0 || !strings.Contains(draft, "$") {
+		return nil
+	}
+	byName := agentBuildSkillLookup(skills)
 	if len(byName) == 0 {
 		return nil
 	}
@@ -143,7 +247,7 @@ func agentScanSkillTokens(draft string, skills []agentsvc.SkillMeta) []agentSkil
 }
 
 func agentSkillNameRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' || r == ':'
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == ':'
 }
 
 // codexSkillTokenRects shapes the draft as the composer shows it and returns
@@ -233,7 +337,7 @@ func (a *app) renderAgentComposerSkillPreview(
 		local.skillCardHovered = false
 		return
 	}
-	tokens := agentScanSkillTokens(pv.draft, a.agentEnsureSkillsLoaded(proj.ID, false))
+	tokens := agentScanSkillTokens(pv.draft, a.agentEnsureSkillsLoadedForEngine(proj.ID, a.effectivePaneEngine(blk, pv), false))
 	if len(tokens) == 0 {
 		st.dismiss()
 		st.hoverKey = ""

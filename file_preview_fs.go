@@ -2,17 +2,15 @@ package main
 
 import (
 	"context"
-	"io"
-	"os"
+	"encoding/base64"
 
 	"kong/internal/kongd"
 )
 
-// previewFS reads the files beside a previewed file: the instructions a
-// Markdown file pulls in and the resources a skill ships. Local previews use
-// this Mac's disk; a file opened from a remote session is analyzed through
-// that host's filesystem, so its skill references are checked on the machine
-// the skill actually lives on.
+// previewFS reads the files beside a previewed file (for example, Markdown
+// instruction includes and skill reference files) strictly through the owning
+// Kong Server node via GatewayClient so the client never performs direct
+// workspace disk reads.
 type previewFS interface {
 	Stat(path string) (previewFSInfo, error)
 	ReadDir(dir string) ([]previewFSEntry, error)
@@ -32,59 +30,45 @@ type previewFSEntry struct {
 	Size      int64
 }
 
-type localPreviewFS struct{}
+// noopPreviewFS is used only when parsing standalone text buffers with no
+// attached GatewayClient (zero local disk reads).
+type noopPreviewFS struct{}
 
-func (localPreviewFS) Stat(path string) (previewFSInfo, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return previewFSInfo{}, nil
-		}
-		return previewFSInfo{}, err
-	}
-	return previewFSInfo{Exists: true, IsDir: info.IsDir(), Size: info.Size()}, nil
-}
+func (noopPreviewFS) Stat(string) (previewFSInfo, error)            { return previewFSInfo{}, nil }
+func (noopPreviewFS) ReadDir(string) ([]previewFSEntry, error)      { return nil, nil }
+func (noopPreviewFS) ReadFile(string, int64) ([]byte, error)        { return nil, nil }
 
-func (localPreviewFS) ReadDir(dir string) ([]previewFSEntry, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]previewFSEntry, 0, len(entries))
-	for _, entry := range entries {
-		info, iErr := entry.Info()
-		if iErr != nil {
-			continue
-		}
-		out = append(out, previewFSEntry{
-			Name:      entry.Name(),
-			IsDir:     entry.IsDir(),
-			IsSymlink: entry.Type()&os.ModeSymlink != 0,
-			Size:      info.Size(),
-		})
-	}
-	return out, nil
-}
-
-func (localPreviewFS) ReadFile(path string, maxBytes int64) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, maxBytes))
-}
-
-// remotePreviewFS serves preview parsing from the host a remote session runs
-// on. Paths are absolute paths on that host and resolve through kongd.
-type remotePreviewFS struct {
+// nodePreviewFS resolves workspace paths strictly on the target mesh node via
+// the single active GatewayClient (local Mac nodes traverse the sub-ms Unix socket).
+type nodePreviewFS struct {
 	ctx    context.Context
-	client *kongd.Client
+	gw     GatewayClient
+	nodeID string
+	client *kongd.Client // optional direct client for legacy unit tests
 }
 
-func (r remotePreviewFS) Stat(path string) (previewFSInfo, error) {
-	st, err := r.client.FSStat(r.ctx, path)
-	if err != nil {
+// remotePreviewFS is an alias of nodePreviewFS retained for existing callers.
+type remotePreviewFS = nodePreviewFS
+
+func (r nodePreviewFS) call(method string, in any, out any) error {
+	ctx := r.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if r.gw != nil {
+		_, err := r.gw.CallNode(ctx, r.nodeID, method, in, out)
+		return err
+	}
+	if r.client != nil {
+		_, err := r.client.CallNode(ctx, r.nodeID, method, in, out)
+		return err
+	}
+	return context.Canceled
+}
+
+func (r nodePreviewFS) Stat(path string) (previewFSInfo, error) {
+	var st kongd.FSStatOutput
+	if err := r.call("fs.stat", kongd.FSStatInput{Path: path}, &st); err != nil {
 		return previewFSInfo{}, err
 	}
 	if !st.Exists || st.BrokenSymlink {
@@ -93,9 +77,9 @@ func (r remotePreviewFS) Stat(path string) (previewFSInfo, error) {
 	return previewFSInfo{Exists: true, IsDir: st.IsDir, Size: st.Size}, nil
 }
 
-func (r remotePreviewFS) ReadDir(dir string) ([]previewFSEntry, error) {
-	out, err := r.client.FSList(r.ctx, kongd.FSListInput{Path: dir})
-	if err != nil {
+func (r nodePreviewFS) ReadDir(dir string) ([]previewFSEntry, error) {
+	var out kongd.FSListOutput
+	if err := r.call("fs.list", kongd.FSListInput{Path: dir}, &out); err != nil {
 		return nil, err
 	}
 	entries := make([]previewFSEntry, 0, len(out.Entries))
@@ -110,7 +94,13 @@ func (r remotePreviewFS) ReadDir(dir string) ([]previewFSEntry, error) {
 	return entries, nil
 }
 
-func (r remotePreviewFS) ReadFile(path string, maxBytes int64) ([]byte, error) {
-	raw, _, _, err := readRemoteFileBytes(r.ctx, r.client, path, maxBytes)
-	return raw, err
+func (r nodePreviewFS) ReadFile(path string, maxBytes int64) ([]byte, error) {
+	var out kongd.FSReadOutput
+	if err := r.call("fs.read", kongd.FSReadInput{Path: path, Limit: int(maxBytes)}, &out); err != nil {
+		return nil, err
+	}
+	if out.Encoding == "base64" {
+		return base64.StdEncoding.DecodeString(out.Content)
+	}
+	return []byte(out.Content), nil
 }

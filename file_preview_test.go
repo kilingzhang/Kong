@@ -960,9 +960,9 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 	projB := agentsvc.Project{ID: "proj-b", Name: "utility-x-cli", RootPath: remoteRoot}
 	sessB := agentsvc.Session{ID: "sess-b", ProjectID: "proj-b", Title: "Remote session"}
 
-	a.hub.mu.Lock()
-	a.hub.hosts = []kongd.HostRecord{hostARec, hostBRec}
-	a.hub.conns["host-a"] = &serverConnState{
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{hostARec, hostBRec}
+	a.gw.nodes["host-a"] = &meshNodeState{serverConnState: serverConnState{
 		record:    hostARec,
 		connected: false,
 		status:    kongd.ServerStatus{HostID: "remote-a-host"},
@@ -970,8 +970,8 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 			Projects: []agentsvc.Project{projA},
 			Sessions: []agentsvc.Session{sessA},
 		}),
-	}
-	a.hub.conns["gpu-box"] = &serverConnState{
+	}}
+	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
 		record:        hostBRec,
 		client:        host.client,
 		connected:     true,
@@ -981,12 +981,12 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 			Projects: []agentsvc.Project{projB},
 			Sessions: []agentsvc.Session{sessB},
 		}),
-	}
-	a.hub.mu.Unlock()
+	}}
+	a.gw.mu.Unlock()
 	a.rebuildMergedAgentIndex()
 
-	if !a.shouldUseRemoteFS("gpu-box") {
-		t.Fatal("expected shouldUseRemoteFS(gpu-box) == true")
+	if !a.usesGatewayFS("gpu-box") || a.canOpenInLocalHostShell("gpu-box") {
+		t.Fatal("expected usesGatewayFS(gpu-box) == true")
 	}
 
 	qSessA := qualifyServerEntityID("host-a", sessA.ID)

@@ -385,20 +385,9 @@ func (a *app) agentListProfiles(serverID string, onDone func([]agentsvc.Executio
 	if sid == "" {
 		sid = localServerID
 	}
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			list := svc.Profiles()
-			a.agent.profiles = list
-			a.invalidateAllWindows()
-			if onDone != nil {
-				onDone(list, nil)
-			}
-			return
-		}
-	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
@@ -422,7 +411,7 @@ func (a *app) agentListProfiles(serverID string, onDone func([]agentsvc.Executio
 				onDone(out.Profiles, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentUpsertProfile(serverID string, profile agentsvc.ExecutionProfile, onDone func(agentsvc.ExecutionProfile, error)) {
@@ -430,23 +419,9 @@ func (a *app) agentUpsertProfile(serverID string, profile agentsvc.ExecutionProf
 	if sid == "" {
 		sid = localServerID
 	}
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			prof, snap, err := svc.UpsertProfile(profile)
-			if err == nil {
-				a.agent.profiles = snap.Profiles
-				a.recordLocalAgentIndex(snap)
-				a.invalidateAllWindows()
-			}
-			if onDone != nil {
-				onDone(prof, err)
-			}
-			return
-		}
-	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
@@ -474,7 +449,7 @@ func (a *app) agentUpsertProfile(serverID string, profile agentsvc.ExecutionProf
 				onDone(out.Profile, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentDeleteProfile(serverID, profileID string, onDone func(error)) {
@@ -482,23 +457,9 @@ func (a *app) agentDeleteProfile(serverID, profileID string, onDone func(error))
 	if sid == "" {
 		sid = localServerID
 	}
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			snap, err := svc.DeleteProfile(profileID)
-			if err == nil {
-				a.agent.profiles = snap.Profiles
-				a.recordLocalAgentIndex(snap)
-				a.invalidateAllWindows()
-			}
-			if onDone != nil {
-				onDone(err)
-			}
-			return
-		}
-	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
@@ -523,14 +484,14 @@ func (a *app) agentDeleteProfile(serverID, profileID string, onDone func(error))
 				onDone(err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentGoalSet(sessionID, objective string, maxTurns int, maxTokens int64, minutes int, startTurn bool, onDone func(AgentGoalActionResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var out AgentGoalActionResult
@@ -555,14 +516,14 @@ func (a *app) agentGoalSet(sessionID, objective string, maxTurns int, maxTokens 
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentGoalPause(sessionID, reason string, onDone func(AgentGoalActionResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentGoalActionResult
@@ -583,14 +544,14 @@ func (a *app) agentGoalPause(sessionID, reason string, onDone func(AgentGoalActi
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentGoalResume(sessionID string, maxTurns int, maxTokens int64, minutes int, startTurn bool, onDone func(AgentGoalActionResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var out AgentGoalActionResult
@@ -614,14 +575,14 @@ func (a *app) agentGoalResume(sessionID string, maxTurns int, maxTokens int64, m
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentGoalClear(sessionID string, onDone func(AgentGoalActionResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentGoalActionResult
@@ -639,14 +600,14 @@ func (a *app) agentGoalClear(sessionID string, onDone func(AgentGoalActionResult
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentGoalStatus(sessionID string, onDone func(AgentGoalActionResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out AgentGoalActionResult
@@ -664,14 +625,14 @@ func (a *app) agentGoalStatus(sessionID string, onDone func(AgentGoalActionResul
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentOrchestratorEnable(sessionID, plannerSlot, executorSlot string, onDone func(AgentOrchestratorStatusResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentOrchestratorStatusResult
@@ -695,14 +656,14 @@ func (a *app) agentOrchestratorEnable(sessionID, plannerSlot, executorSlot strin
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentOrchestratorDisable(sessionID string, onDone func(AgentOrchestratorStatusResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentOrchestratorStatusResult
@@ -722,14 +683,14 @@ func (a *app) agentOrchestratorDisable(sessionID string, onDone func(AgentOrches
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentOrchestratorForceReview(sessionID string, onDone func(AgentOrchestratorStatusResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentOrchestratorStatusResult
@@ -749,14 +710,14 @@ func (a *app) agentOrchestratorForceReview(sessionID string, onDone func(AgentOr
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentOrchestratorStatus(sessionID string, onDone func(AgentOrchestratorStatusResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out AgentOrchestratorStatusResult
@@ -769,14 +730,14 @@ func (a *app) agentOrchestratorStatus(sessionID string, onDone func(AgentOrchest
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentSwarmStart(sessionID, goalText, mode string, onDone func(AgentSwarmStartResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var out AgentSwarmStartResult
@@ -797,14 +758,14 @@ func (a *app) agentSwarmStart(sessionID, goalText, mode string, onDone func(Agen
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentSwarmStop(sessionID string, onDone func(error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.stop", map[string]any{"session_id": sessionID}, nil)
@@ -819,14 +780,14 @@ func (a *app) agentSwarmStop(sessionID string, onDone func(error)) {
 				onDone(err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentSwarmSetMode(sessionID, mode string, onDone func(AgentSwarmManageResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentSwarmManageResult
@@ -845,14 +806,14 @@ func (a *app) agentSwarmSetMode(sessionID, mode string, onDone func(AgentSwarmMa
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentSwarmBoardDelta(sessionID, swarmID string, afterSeq int64, onDone func(agentsvc.SwarmBoardDelta, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out agentsvc.SwarmBoardDelta
@@ -873,14 +834,14 @@ func (a *app) agentSwarmBoardDelta(sessionID, swarmID string, afterSeq int64, on
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentSwarmPost(sessionID, text string, onDone func(AgentSwarmPostResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentSwarmPostResult
@@ -899,14 +860,14 @@ func (a *app) agentSwarmPost(sessionID, text string, onDone func(AgentSwarmPostR
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentSwarmMemberKill(sessionID, name string, onDone func(AgentSwarmManageResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentSwarmManageResult
@@ -925,14 +886,14 @@ func (a *app) agentSwarmMemberKill(sessionID, name string, onDone func(AgentSwar
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentSwarmMemberModel(sessionID, name, profileID, model, effort string, onDone func(AgentSwarmManageResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentSwarmManageResult
@@ -954,14 +915,14 @@ func (a *app) agentSwarmMemberModel(sessionID, name, profileID, model, effort st
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentSwarmStatus(sessionID, swarmID string, onDone func(AgentSwarmStatusResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out AgentSwarmStatusResult
@@ -977,5 +938,5 @@ func (a *app) agentSwarmStatus(sessionID, swarmID string, onDone func(AgentSwarm
 				onDone(out, err)
 			}
 		})
-	}()
+	})
 }

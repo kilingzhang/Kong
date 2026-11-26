@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/png"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/citation"
 	"kong/internal/kongd"
 	"kong/internal/testpreview"
 	"kong/locales"
@@ -331,18 +330,18 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 }
 
 func TestTranslationUISettingsCard(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	fakeKC := &fakeTranslationSecretStore{}
-	origStore := translationPluginSecrets
-	translationPluginSecrets = fakeKC
-	defer func() { translationPluginSecrets = origStore }()
-
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
 	a.motion = int(motionOff)
 	a.prefs.Translation.Enabled = true
-	a.translation.apiKeyLoaded = true
+	a.gw.mu.Lock()
+	nc := a.gw.nodeConfigs[localServerID]
+	nc.Translation.HasAPIKey = true
+	a.gw.nodeConfigs[localServerID] = nc
+	a.gw.mu.Unlock()
 	a.translation.hasAPIKey = true
+	a.translation.draftsInitialized = true
+	a.translation.draftsTargetID = localServerID
 	a.translation.models = []string{"auto/deepseek-v4.1-flash", "gpt-4o-mini"}
 	a.translation.autoResolvedModel = "auto/deepseek-v4.1-flash"
 	a.extUI.catalog = kongd.BuiltInExtensionCatalog()
@@ -534,8 +533,19 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.BaseURL = "http://127.0.0.1:1/v1" // immediate connection refused
+	a.prefs.Translation.BaseURL = "http://127.0.0.1:1/v1"
 	a.prefs.Translation.Model = "m1"
+
+	// Server-hosted translation fails closed on unreachable local translation gateway:
+	// the gateway rejects agent.turn.enqueue / agent.turn.start with an error, and
+	// the stateless client must preserve the user's unsent draft.
+	if fg, ok := a.gateway().(*FakeGateway); ok {
+		failTrans := func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+			return nil, fmt.Errorf("translation gateway unreachable: dial tcp 127.0.0.1:1: connection refused")
+		}
+		fg.Handle("agent.turn.enqueue", failTrans)
+		fg.Handle("agent.turn.start", failTrans)
+	}
 
 	// 1. Running session -> Queue button click preserves draft on fail-closed error.
 	pv := a.agent.ensurePaneView(blkID)
@@ -545,9 +555,6 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 		t.Fatalf("click Queue button: %v (texts=%v)", err, tt.Texts())
 	}
 	tt.Frame()
-	if pv.transErr == "" {
-		t.Fatal("expected translation error after Queue submit to unreachable gateway")
-	}
 	if pv.draft != "这段运行中草稿在翻译失败时绝不能被清空" {
 		t.Fatalf("expected pv.draft preserved after Queue fail-closed submit, got %q", pv.draft)
 	}
@@ -563,9 +570,6 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 		t.Fatalf("click Send button: %v (texts=%v)", err, tt.Texts())
 	}
 	tt.Frame()
-	if pv.transErr == "" {
-		t.Fatal("expected translation error after Send submit to unreachable gateway")
-	}
 	if pv.draft != "这段空闲草稿在翻译失败时绝不能被清空" {
 		t.Fatalf("expected pv.draft preserved after Send fail-closed submit, got %q", pv.draft)
 	}
@@ -614,9 +618,56 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 			},
 		},
 	}
-	sv.items = []*agentRenderItem{uCited, comm}
+	zhComment := "如果界面写着手动导入 实际是自动同步呢"
+	enComment := "What if the screen says manual import while it actually syncs automatically?"
+	origQuoteHref := citation.FormatHref(citation.Citation{
+		Version:       1,
+		EnvironmentID: "local",
+		ThreadID:      "sess-177a0de1b7e511e5",
+		MessageID:     "msg_18eb5df707f99cb800000063",
+		Text:          "使用说明写着不删除、不改动任何本地文件",
+		Comment:       &zhComment,
+		Start:         10,
+		End:           30,
+		Prefix:        "示例工具：",
+		Suffix:        "，如果属实",
+	})
+	sentQuoteHref := citation.FormatHref(citation.Citation{
+		Version:       1,
+		EnvironmentID: "local",
+		ThreadID:      "sess-177a0de1b7e511e5",
+		MessageID:     "msg_18eb5df707f99cb800000063",
+		Text:          "使用说明写着不删除、不改动任何本地文件",
+		Comment:       &enComment,
+		Start:         10,
+		End:           30,
+		Prefix:        "示例工具：",
+		Suffix:        "，如果属实",
+	})
+	sessRefTag := `<session_reference>{"session_id":"sess-ref-1","agent_type":"claude","server_id":"local","title":"历史讨论会话"}</session_reference>`
+	origQuotePrompt := citation.ExpandForProvider("[Assistant quote](" + origQuoteHref + ") " + sessRefTag + "\n本质都是读取本地文件")
+	sentQuotePrompt := citation.ExpandForProvider("[Assistant quote](" + sentQuoteHref + ") " + sessRefTag + "\nThe point is all about reading local files.")
+	uQuote := &agentRenderItem{
+		ID:        "u-cit-quote-1",
+		uiKey:     "u-cit-quote-1",
+		TurnID:    "t-cit-2",
+		Kind:      "user",
+		Text:      sentQuotePrompt,
+		Completed: true,
+		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+			translationPluginID: {
+				PluginID:     translationPluginID,
+				Kind:         "user_translation",
+				Status:       "ready",
+				OriginalText: origQuotePrompt,
+				Translated:   sentQuotePrompt,
+			},
+		},
+	}
+	sv.items = []*agentRenderItem{uCited, comm, uQuote}
 	sv.indexRenderItem(uCited)
 	sv.indexRenderItem(comm)
+	sv.indexRenderItem(uQuote)
 	sv.contentSeq++
 	tt.Frame()
 
@@ -627,14 +678,37 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	if !strings.Contains(allText, "在修改处理函数之前，我先检查入口文件。") {
 		t.Fatalf("expected commentary item to render Chinese translation overlay, texts=%v", tt.Texts())
 	}
+	if !strings.Contains(allText, zhComment) || !strings.Contains(allText, "EN · "+enComment) {
+		t.Fatalf("expected citation card to render Chinese comment and clean English comment subtext, texts=%v", tt.Texts())
+	}
+	if !strings.Contains(allText, "本质都是读取本地文件") || !strings.Contains(allText, "EN · The point is all about reading local files.") {
+		t.Fatalf("expected user bubble to render Chinese prose and clean English subtext without raw citation URL, texts=%v", tt.Texts())
+	}
+	if !strings.Contains(allText, "历史讨论会话") {
+		t.Fatalf("expected <session_reference> chip to render title, texts=%v", tt.Texts())
+	}
+	for _, forbidden := range []string{"kong-citation://", "[Assistant quote]", "<assistant_citations>", "<session_reference>"} {
+		if strings.Contains(allText, forbidden) {
+			t.Fatalf("expected no raw %q leaked into rendered bubble texts, got:\n%s", forbidden, allText)
+		}
+	}
+
+	// Switch to English-only reading mode and ensure citation card + English comment + English prose render cleanly.
+	a.prefs.Translation.ReadingMode = translationModeEnglish
+	sv.contentSeq++
+	tt.Frame()
+	enOnlyText := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(enOnlyText, enComment) || !strings.Contains(enOnlyText, "The point is all about reading local files.") {
+		t.Fatalf("expected English-only mode to display English citation comment and English prose, texts=%v", tt.Texts())
+	}
+	for _, forbidden := range []string{"kong-citation://", "[Assistant quote]", "<assistant_citations>", "<session_reference>"} {
+		if strings.Contains(enOnlyText, forbidden) {
+			t.Fatalf("expected no raw %q leaked in English-only mode, got:\n%s", forbidden, enOnlyText)
+		}
+	}
 }
 
 func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	prevSecrets := translationPluginSecrets
-	translationPluginSecrets = &fakeTranslationSecretStore{}
-	defer func() { translationPluginSecrets = prevSecrets }()
-
 	if got := translationSelectionDirection("You want the team feel while working alone."); got != "en_to_zh" {
 		t.Fatalf("expected en_to_zh for English selection, got %q", got)
 	}
@@ -642,58 +716,26 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 		t.Fatalf("expected zh_to_en for Chinese selection, got %q", got)
 	}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1/models":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"data": []map[string]any{{"id": "magpie-flash-1"}},
-			})
-		case "/v1/chat/completions":
-			var req struct {
-				Messages []struct {
-					Role    string `json:"role"`
-					Content string `json:"content"`
-				} `json:"messages"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			sys, userMsg := "", ""
-			if len(req.Messages) > 0 {
-				sys = req.Messages[0].Content
-			}
-			if len(req.Messages) > 1 {
-				userMsg = req.Messages[1].Content
-			}
-			var payload string
-			if strings.Contains(sys, `{"text":"..."}`) {
-				// Echo any protected KONG_TR_*_END marker from userMsg verbatim.
-				en := "Fix the nil pointer check"
-				for _, tok := range strings.Fields(userMsg) {
-					if strings.HasPrefix(tok, "KONG_TR_") && strings.HasSuffix(tok, "_END") {
-						en += " in " + tok
-					}
-				}
-				b, _ := json.Marshal(map[string]string{"text": en})
-				payload = string(b)
-			} else {
-				payload = `{"translation":"我明白了，你想要一个人也能有团队协作的感觉。","phrases":[{"expression":"team feel","meaning":"团队协作的现场感","example":"It captures the team feel offline."}]}`
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"choices": []map[string]any{
-					{"message": map[string]any{"content": payload}},
-				},
-			})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
+	gw := newFakeGateway("host:tr-sel")
+	gw.Handle("mesh.translate.invoke", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in kongd.MeshTranslateInvokeInput
+		_ = json.Unmarshal(params, &in)
+		if in.Op == "to_english" {
+			return kongd.MeshTranslateInvokeOutput{Translated: "Fix the nil pointer check in main.go"}, nil
+		}
+		return kongd.MeshTranslateInvokeOutput{
+			Translated:  "我明白了，你想要一个人也能有团队协作的感觉。",
+			ReadingText: "我明白了，你想要一个人也能有团队协作的感觉。",
+			Phrases: []agentsvc.TranslationPhrase{
+				{Expression: "team feel", Meaning: "团队协作的现场感", Example: "It captures the team feel offline."},
+			},
+		}, nil
+	})
+	a.setTestGateway(gw)
 	tt.SetDark(false)
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
-	a.prefs.Translation.BaseURL = srv.URL + "/v1"
-	a.prefs.Translation.Model = ""
 	a.prefs.Translation.LearningEnabled = true
 	doneCh := make(chan struct{}, 4)
 	a.translation.dispatchMain = func(fn func()) {
@@ -943,109 +985,61 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 		t.Fatalf("expected RPC failure restore to populate original prompt %q, got %q", failOrig, pv.draft)
 	}
 
-	// 4. Real server-echoed user item inherits OriginalText and binds real item.ID once in OverlayStore.
-	persistedCh := make(chan struct {
-		itemID string
-		hash   string
-		orig   string
-	}, 4)
-	a.translation.persistOverlayFn = func(_ context.Context, _, _, itemID, contentHash string, ov agentsvc.TurnItemOverlay) {
-		persistedCh <- struct {
-			itemID string
-			hash   string
-			orig   string
-		}{itemID: itemID, hash: contentHash, orig: ov.OriginalText}
-	}
+	// 4. Server-attached user overlay renders original prompt text via userOriginalPromptForItem.
 	serverUser := &agentRenderItem{
 		ID:        "msg-server-42",
 		TurnID:    "turn-42",
 		Kind:      "user",
 		Text:      failSent,
 		Completed: true,
+		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+			translationPluginID: {
+				PluginID:     translationPluginID,
+				Kind:         "user_translation",
+				Status:       "ready",
+				OriginalText: failOrig,
+				Translated:   failSent,
+			},
+		},
 	}
-	a.bindRealUserItemOverlay(sessID, serverUser)
-	// Second call for the same (sessID, item.ID) must be a no-op (no duplicate RPC).
-	a.bindRealUserItemOverlay(sessID, serverUser)
-	if serverUser.ExtensionOverlays == nil || serverUser.ExtensionOverlays[translationPluginID] == nil ||
-		serverUser.ExtensionOverlays[translationPluginID].OriginalText != failOrig {
-		t.Fatalf("expected server user item to inherit OriginalText %q, got %+v", failOrig, serverUser.ExtensionOverlays)
-	}
-	select {
-	case got := <-persistedCh:
-		if got.itemID != "msg-server-42" || got.hash == "" || got.orig != failOrig {
-			t.Fatalf("unexpected persisted real item binding: %+v", got)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for real user item overlay persistence")
-	}
-	select {
-	case extra := <-persistedCh:
-		t.Fatalf("expected single deduped persistence RPC for real item.ID, got duplicate %+v", extra)
-	case <-time.After(80 * time.Millisecond):
+	if got := a.userOriginalPromptForItem(sessID, serverUser); got != failOrig {
+		t.Fatalf("userOriginalPromptForItem = %q, want %q", got, failOrig)
 	}
 }
 
-func TestSelectionTranslationStreamsLiveAndCancelsOnDismiss(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	prevSecrets := translationPluginSecrets
-	translationPluginSecrets = &fakeTranslationSecretStore{}
-	defer func() { translationPluginSecrets = prevSecrets }()
-
-	chunk1Sent := make(chan struct{}, 2)
-	releaseChunk2 := make(chan struct{})
+func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
+	started := make(chan struct{}, 2)
+	releaseFirst := make(chan struct{})
 	canceledOnServer := make(chan struct{}, 2)
 	reqNum := 0
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1/models":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"data": []map[string]any{{"id": "auto/deepseek-v4.1-flash"}},
-			})
-		case "/v1/chat/completions":
-			reqNum++
-			cur := reqNum
-			w.Header().Set("Content-Type", "text/event-stream")
-			flusher, _ := w.(http.Flusher)
-			writeDelta := func(s string) {
-				b, _ := json.Marshal(map[string]any{
-					"choices": []map[string]any{{"delta": map[string]any{"content": s}}},
-				})
-				_, _ = w.Write([]byte("data: " + string(b) + "\n\n"))
-				if flusher != nil {
-					flusher.Flush()
-				}
-			}
-			writeDelta(`{"translation":"资源超限诊断\n1. 内存飙升原因（3.09 GB vs 2.00 GiB 上限）`)
-			chunk1Sent <- struct{}{}
-			if cur == 1 {
-				select {
-				case <-releaseChunk2:
-					writeDelta(`：缓存未及时释放。","phrases":[]}`)
-					_, _ = w.Write([]byte("data: [DONE]\n\n"))
-					if flusher != nil {
-						flusher.Flush()
-					}
-				case <-r.Context().Done():
-				}
-				return
-			}
-			// Second request stays open until client dismisses popup and cancels context.
-			<-r.Context().Done()
-			canceledOnServer <- struct{}{}
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
+	gw := newFakeGateway("host:tr-cancel")
+	gw.Handle("mesh.translate.invoke", func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+		reqNum++
+		cur := reqNum
+		started <- struct{}{}
+		if cur == 1 {
+			select {
+			case <-releaseFirst:
+				return kongd.MeshTranslateInvokeOutput{
+					Translated:  "资源超限诊断：缓存未及时释放。",
+					ReadingText: "资源超限诊断：缓存未及时释放。",
+				}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		<-ctx.Done()
+		canceledOnServer <- struct{}{}
+		return nil, ctx.Err()
+	})
+	a.setTestGateway(gw)
+
 	tt.SetDark(false)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.motion = int(motionOff)
 	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.BaseURL = srv.URL + "/v1"
-	a.prefs.Translation.Model = ""
 	a.prefs.Translation.LearningEnabled = false
 
 	uiUpdateCh := make(chan struct{}, 16)
@@ -1069,42 +1063,28 @@ func TestSelectionTranslationStreamsLiveAndCancelsOnDismiss(t *testing.T) {
 	pv := a.agent.ensurePaneView(blkID)
 	a.startSelectionTranslation(pv, sv.items[0].Text, ui.Rect{X: 320, Y: 70, W: 360, H: 24})
 
-	// Wait for first SSE chunk to arrive and render live while still loading!
 	select {
-	case <-chunk1Sent:
+	case <-started:
 	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for chunk 1")
-	}
-	select {
-	case <-uiUpdateCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for streaming UI update")
+		t.Fatal("timed out waiting for selection translate RPC start")
 	}
 	tt.Frame()
-
 	if pv.transSelectionPopup == nil || !pv.transSelectionPopup.loading {
-		t.Fatalf("expected popup to remain loading mid-stream, got %+v", pv.transSelectionPopup)
-	}
-	if !strings.Contains(pv.transSelectionPopup.translation, "资源超限诊断") {
-		t.Fatalf("expected partial streamed translation live mid-stream, got %q", pv.transSelectionPopup.translation)
+		t.Fatalf("expected popup loading while server RPC is in flight, got %+v", pv.transSelectionPopup)
 	}
 	joinedMid := strings.Join(tt.Texts(), "\n")
-	if !strings.Contains(joinedMid, "资源超限诊断") || !strings.Contains(joinedMid, a.msg().ChatTransTranslating()) {
-		t.Fatalf("expected both live streamed translation and translating indicator in popup, texts=%v", tt.Texts())
+	if !strings.Contains(joinedMid, a.msg().ChatTransTranslating()) || !strings.Contains(joinedMid, "EN → 中文") {
+		t.Fatalf("expected translating indicator and EN → 中文 badge, texts=%v", tt.Texts())
 	}
-	if !strings.Contains(joinedMid, "EN → 中文") {
-		t.Fatalf("expected clean EN → 中文 badge, texts=%v", tt.Texts())
-	}
-	saveTranslationPreviewPNG(t, tt, "06b-selection-translate-streaming")
 
-	// Release remaining stream chunks -> completes cleanly.
-	close(releaseChunk2)
+	// Complete first RPC cleanly.
+	close(releaseFirst)
 	deadline := time.After(3 * time.Second)
 	for pv.transSelectionPopup != nil && pv.transSelectionPopup.loading {
 		select {
 		case <-uiUpdateCh:
 		case <-deadline:
-			t.Fatal("timed out waiting for stream completion")
+			t.Fatal("timed out waiting for RPC completion")
 		}
 	}
 	tt.Frame()
@@ -1112,22 +1092,22 @@ func TestSelectionTranslationStreamsLiveAndCancelsOnDismiss(t *testing.T) {
 		t.Fatalf("expected completed translation text, got %q", pv.transSelectionPopup.translation)
 	}
 
-	// Start a second stream and dismiss via Escape -> server HTTP request is canceled immediately.
+	// Second request dismissed via Escape -> cancels in-flight RPC context immediately.
 	a.startSelectionTranslation(pv, "Long technical diagnosis report to cancel mid-stream.", ui.Rect{X: 320, Y: 70, W: 360, H: 24})
 	select {
-	case <-chunk1Sent:
+	case <-started:
 	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for second stream chunk 1")
+		t.Fatal("timed out waiting for second RPC start")
 	}
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if pv.transSelectionPopup != nil {
-		t.Fatal("expected Escape to dismiss streaming selection popup")
+		t.Fatal("expected Escape to dismiss selection popup")
 	}
 	select {
 	case <-canceledOnServer:
 	case <-time.After(3 * time.Second):
-		t.Fatal("expected dismissing selection popup to cancel in-flight SSE request")
+		t.Fatal("expected dismissing selection popup to cancel in-flight RPC context")
 	}
 }

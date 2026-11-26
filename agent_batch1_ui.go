@@ -11,7 +11,6 @@ import (
 	"kong/internal/agentsvc"
 	"kong/locales"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -152,7 +151,7 @@ func (a *app) agentFindSessionAny(sessionID string) (agentsvc.Session, bool) {
 }
 
 func (a *app) agentRemoteConnected() bool {
-	return a != nil && a.server.client != nil && a.server.connected
+	return a != nil && a.gateway() != nil && a.server.connected
 }
 
 func (a *app) agentBlockProjectRoot(blockID, sessionID string) string {
@@ -181,20 +180,8 @@ func (a *app) agentRehydrateSessionWithReset(sessionID string, resetBeforeApply 
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			if hyd, err := svc.HydrateSession(context.Background(), sessionID); err == nil {
-				if resetBeforeApply {
-					a.agentPrepareRehydrateReset(sessionID)
-				}
-				a.applyAgentHydrateResult(hyd)
-				a.invalidateAllWindows()
-			}
-		}
-		return
-	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var hyd agentsvc.HydrateResult
@@ -212,7 +199,7 @@ func (a *app) agentRehydrateSessionWithReset(sessionID string, resetBeforeApply 
 			a.applyAgentHydrateResult(hyd)
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) agentForkSession(sessionID, lastTurnID string) {
@@ -239,26 +226,9 @@ func (a *app) agentForkSession(sessionID, lastTurnID string) {
 		}
 		a.invalidateAllWindows()
 	}
-	if a.agentUseLocalFallback(sid) {
-		defer a.finishAgentPendingOp(opKey)
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			sess, snap, err := svc.ForkSession(context.Background(), opts)
-			if err != nil {
-				a.agent.ensureSessionView(sessionID).turnError = err.Error()
-				a.showAgentActionFailure(sessionID, err.Error())
-				if !a.agentSessionVisible(sessionID) {
-					a.queueErrorToast(err)
-				}
-				a.invalidateAllWindows()
-				return
-			}
-			applyForked(sess, snap)
-		}
-		return
-	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentForkOpTimeout)
 		defer cancel()
 		var out struct {
@@ -266,7 +236,7 @@ func (a *app) agentForkSession(sessionID, lastTurnID string) {
 			Index   agentsvc.IndexSnapshot `json:"index"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.fork", opts, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			a.finishAgentPendingOp(opKey)
 			if a.serverGenFor(sid) != gen {
 				return
@@ -282,7 +252,7 @@ func (a *app) agentForkSession(sessionID, lastTurnID string) {
 			}
 			applyForked(out.Session, out.Index)
 		})
-	}()
+	})
 }
 
 func (a *app) agentPrepareRehydrateReset(sessionID string) {
@@ -314,30 +284,12 @@ func (a *app) agentRollbackSession(sessionID string, numTurns uint32) {
 		a.finishAgentPendingOp(opKey)
 		a.agentPrepareRehydrateReset(sessionID)
 		a.applyAgentHydrateResult(hyd)
-		if a.agentUseLocalFallback(sid) {
-			if svc := a.ensureLocalAgentSvc(); svc != nil {
-				a.recordLocalAgentIndex(svc.Index())
-			}
-		}
 		a.invalidateAllWindows()
-	}
-	if a.agentUseLocalFallback(sid) {
-		defer a.finishAgentPendingOp(opKey)
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			hyd, err := svc.RollbackSession(context.Background(), sessionID, numTurns)
-			if err != nil {
-				a.agent.ensureSessionView(sessionID).turnError = err.Error()
-				a.invalidateAllWindows()
-				return
-			}
-			applyHyd(hyd)
-		}
-		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
 	sv.rewindInFlight++
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentRewindOpTimeout)
 		defer cancel()
 		var hyd agentsvc.HydrateResult
@@ -360,7 +312,7 @@ func (a *app) agentRollbackSession(sessionID string, numTurns uint32) {
 			}
 			applyHyd(hyd)
 		})
-	}()
+	})
 }
 
 // codexRevertSession reverts the thread before beforeTurnID. onDone, when set,
@@ -382,29 +334,10 @@ func (a *app) agentRevertSession(sessionID, beforeTurnID string, restore *agentR
 		}
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			hyd, err := svc.RevertSession(context.Background(), sessionID, cleanTurn)
-			if err != nil {
-				a.agent.ensureSessionView(sessionID).turnError = err.Error()
-				a.showAgentActionFailure(sessionID, err.Error())
-				a.invalidateAllWindows()
-				done(err)
-				return
-			}
-			a.agentPrepareRehydrateReset(sessionID)
-			a.applyAgentHydrateResult(hyd)
-			a.recordLocalAgentIndex(svc.Index())
-			a.agentRestoreDraft(sessionID, restore)
-			a.invalidateAllWindows()
-		}
-		done(nil)
-		return
-	}
 	sv := a.agent.ensureSessionView(sessionID)
 	sv.rewindInFlight++
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentRewindOpTimeout)
 		defer cancel()
 		var hyd agentsvc.HydrateResult
@@ -433,7 +366,7 @@ func (a *app) agentRevertSession(sessionID, beforeTurnID string, restore *agentR
 			a.invalidateAllWindows()
 			done(nil)
 		})
-	}()
+	})
 }
 
 func (a *app) agentUnarchiveSession(sessionID string) {
@@ -463,32 +396,16 @@ func (a *app) agentUnarchiveSessionWithResult(sessionID string, done func(bool))
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		svc := a.ensureLocalAgentSvc()
-		if svc == nil {
-			finish(false)
-			return
-		}
-		if _, snap, err := svc.UnarchiveSession(context.Background(), sessionID); err == nil {
-			a.recordLocalAgentIndex(snap)
-			a.invalidateAllWindows()
-			finish(true)
-		} else {
-			a.queueErrorToast(err)
-			finish(false)
-		}
-		return
-	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
 			Index agentsvc.IndexSnapshot `json:"index"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.unarchive", map[string]any{"session_id": sessionID}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				finish(false)
 				return
@@ -502,7 +419,7 @@ func (a *app) agentUnarchiveSessionWithResult(sessionID string, done func(bool))
 			a.invalidateAllWindows()
 			finish(true)
 		})
-	}()
+	})
 }
 
 func (a *app) agentUnarchiveSessions(sessionIDs []string) {
@@ -577,31 +494,16 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 		a.syncAgentAttachments()
 		a.invalidateAllWindows()
 	}
-	if a.agentUseLocalFallback(sid) {
-		svc := a.ensureLocalAgentSvc()
-		if svc == nil {
-			finish(false)
-			return
-		}
-		if snap, err := svc.DeleteSession(context.Background(), sessionID); err == nil {
-			applyDeleted(snap)
-			finish(true)
-		} else {
-			a.queueErrorToast(err)
-			finish(false)
-		}
-		return
-	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
 			Index agentsvc.IndexSnapshot `json:"index"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.delete", map[string]any{"session_id": sessionID}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				finish(false)
 				return
@@ -614,7 +516,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 			applyDeleted(out.Index)
 			finish(true)
 		})
-	}()
+	})
 }
 
 func (a *app) agentDeleteSessions(sessionIDs []string) {
@@ -639,17 +541,8 @@ func (a *app) agentMarkSessionRead(sessionID string) {
 		}
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			if _, snap, err := svc.MarkSessionRead(sessionID); err == nil {
-				a.recordLocalAgentIndex(snap)
-				a.invalidateAllWindows()
-			}
-		}
-		return
-	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
@@ -659,7 +552,7 @@ func (a *app) agentMarkSessionRead(sessionID string) {
 			"session_id": sessionID,
 			"omit_index": true,
 		}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunOnMain(func() {
 			if a.serverGenFor(sid) != gen || err != nil {
 				return
 			}
@@ -668,7 +561,7 @@ func (a *app) agentMarkSessionRead(sessionID string) {
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) agentSyncExternalThreads(projectID string, done func(imported int, err error)) {
@@ -690,28 +583,9 @@ func (a *app) agentSyncExternalThreads(projectID string, done func(imported int,
 	if projectID != "" {
 		sid, _ = splitServerEntityID(projectID)
 	}
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
-				defer cancel()
-				imported, snap, err := svc.SyncExternalThreads(ctx, projectID, true)
-				a.agentRunOnMain(func() {
-					if err == nil {
-						a.recordLocalAgentIndex(snap)
-						a.invalidateAllWindows()
-					}
-					complete(imported, err)
-				})
-			}()
-			return
-		}
-		complete(0, errors.New(a.msg().HistoryImportServiceUnavailable()))
-		return
-	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
 		defer cancel()
 		var out struct {
@@ -735,7 +609,7 @@ func (a *app) agentSyncExternalThreads(projectID string, done func(imported int,
 			a.invalidateAllWindows()
 			complete(out.Imported, nil)
 		})
-	}()
+	})
 }
 
 func (a *app) agentStartReview(sessionID string, opts agentsvc.ReviewStartOptions, onDone func(error)) {
@@ -759,32 +633,12 @@ func (a *app) agentStartReview(sessionID string, opts agentsvc.ReviewStartOption
 	}
 	sv := a.agent.ensureSessionView(sessionID)
 	sv.turnError = ""
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), agentReviewOpTimeout)
-				defer cancel()
-				_, _, err := svc.StartReview(ctx, opts)
-				mygo.RunOnMain(func() {
-					if err != nil {
-						sv.turnError = err.Error()
-						a.showAgentActionFailure(sessionID, err.Error())
-					}
-					a.invalidateAllWindows()
-					done(err)
-				})
-			}()
-			return
-		}
-		done(nil)
-		return
-	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentReviewOpTimeout)
 		defer cancel()
 		_, err := a.callAgentRPC(ctx, sid, "agent.review.start", opts, nil)
-		mygo.RunOnMain(func() {
+		a.agentRunOnMain(func() {
 			if a.serverGenFor(sid) == gen && err != nil {
 				sv.turnError = err.Error()
 				a.showAgentActionFailure(sessionID, err.Error())
@@ -794,7 +648,7 @@ func (a *app) agentStartReview(sessionID string, opts agentsvc.ReviewStartOption
 			}
 			done(nil)
 		})
-	}()
+	})
 }
 
 func (a *app) agentOpenTurnDiffPreview(blockID, sessionID string, tx locales.Messages) {
@@ -842,27 +696,21 @@ func (a *app) agentDismissAgentWarning(sessionID, message string) {
 		a.invalidateAllWindows()
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			svc.DismissSessionWarning(sessionID, message)
-		}
-		return
-	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, _ = a.callAgentRPC(ctx, sid, "agent.session.dismiss_warning", map[string]any{
 			"session_id": sessionID,
 			"message":    message,
 		}, nil)
-		mygo.RunOnMain(func() {
+		a.agentRunOnMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) agentOpenReviewPopover(pv *agentPaneView, now time.Time) {

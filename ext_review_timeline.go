@@ -408,6 +408,9 @@ func cleanRyugiSubmissionBody(body string) string {
 		lower := strings.ToLower(trimmed)
 		if trimmed == "" ||
 			strings.HasPrefix(lower, "comment list ") ||
+			strings.HasPrefix(lower, "comment list:") ||
+			strings.HasPrefix(lower, "settle (") ||
+			strings.HasPrefix(lower, "settle:") ||
 			strings.HasPrefix(lower, "more:") ||
 			strings.HasPrefix(lower, "run:") ||
 			strings.HasPrefix(lower, "groups ·") ||

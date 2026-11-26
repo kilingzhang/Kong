@@ -1,16 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +15,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/nodebridge"
 	"kong/locales"
 )
 
@@ -48,6 +44,11 @@ type rightPanelSurface struct {
 	BrowserURL             string
 	BrowserDraft           string
 	BrowserErr             string
+	BrowserNodeID          string
+	BrowserBridgeNodeID    string
+	BrowserBridgePort      int
+	BrowserWindow          *mygo.Window // standalone host; embedded surfaces belong to the main window
+	SidebarAction          *kongd.ExtensionSidebarAction
 	BrowserView            *mygo.WebView
 	BrowserRefreshing      bool
 	BrowserCrashRecoveries int
@@ -56,24 +57,43 @@ type rightPanelSurface struct {
 	ExtensionTicketErr     bool
 	ExtensionLocale        string
 	InlineRyugi            *inlineRyugiPreview
-}
 
-type simDeviceItem struct {
-	UDID    string
-	Name    string
-	Runtime string
-	State   string // "Booted", "Shutdown", etc.
+	// Mobile simulator / emulator surface state
+	DeviceTarget           *deviceTargetRef
+	DeviceViewID           string
+	DeviceView             *mygo.WebView
+	DeviceViewURL          string
+	DeviceViewTheme        string
+	DeviceViewPaused       bool
+	DeviceToolsOpen        bool
+	DeviceAxOverlay        bool
+	DevicePresentation     string // "phone" | "flat"
+	DeviceEventLogOpen     bool
+	DeviceMoreMenuOpen     bool
+	DeviceTextSizeMenuOpen bool
+	DeviceRotateMenuOpen   bool
+	DeviceScreenshotBusy   bool
+	DeviceToolsScroll      ui.ScrollState
+	DevicePickerScroll     ui.ScrollState
+	DeviceURLDraft         string
+	DeviceLaunchAppDraft   string
+	DeviceLatDraft         string
+	DeviceLngDraft         string
+	DevicePermAppDraft     string
+	DevicePermSelected     string
+	DevicePushDraft        string
 }
 
 type rightPanelPane struct {
-	surfaces        []*rightPanelSurface
-	activeSurfaceID string
-	revealSurfaceID string
-	addMenuOpen     bool
-	browserMenuOpen bool
-	highlightIdx    int
-	nextSurfSeq     int
-	tabScroll       ui.ScrollState
+	surfaces            []*rightPanelSurface
+	activeSurfaceID     string
+	revealSurfaceID     string
+	addMenuOpen         bool
+	addMenuHighlightIdx int
+	browserMenuOpen     bool
+	highlightIdx        int
+	nextSurfSeq         int
+	tabScroll           ui.ScrollState
 
 	prServerID  string
 	prRootPath  string
@@ -82,17 +102,48 @@ type rightPanelPane struct {
 	prFetchedAt time.Time
 	prOut       kongd.FSGitPullRequestsOutput
 	prScroll    ui.ScrollState
+}
 
-	simLoading bool
-	simLoaded  bool
-	simDevices []simDeviceItem
-	simErr     string
-	devScroll  ui.ScrollState
+type hiddenRightPanel struct {
+	Block     *UIBlock
+	SubBlocks map[string]*UIBlock
+	SplitPct  float32
+}
+
+const maxClosedRightPanelTabs = 10
+
+type closedSideChatDraftSnapshot struct {
+	Draft           string
+	Attachments     []string
+	Media           []agentsvc.MediaInput
+	SelectedSkills  []agentsvc.SkillInput
+	Mentions        []agentsvc.MentionInput
+	ModelOverride   string
+	EffortOverride  string
+	SandboxOverride string
+}
+
+type closedRightPanelTab struct {
+	Kind       string
+	Title      string
+	Arg        string
+	FilePath   string
+	PRNumber   int
+	BrowserURL string
+	Device     *deviceTargetRef
+	ExtPreview *extensionArtifactPreview
+	DraftSide  *closedSideChatDraftSnapshot
+}
+
+type rightPanelTabDrag struct {
+	rpID   string
+	surfID string
 }
 
 func newRightPanelPane() *rightPanelPane {
 	return &rightPanelPane{
-		highlightIdx: -1,
+		addMenuHighlightIdx: -1,
+		highlightIdx:        -1,
 	}
 }
 
@@ -127,6 +178,7 @@ func (a *app) destroyRightPanelSurfaceResources(rpBlockID string, s *rightPanelS
 		s.BrowserView.Destroy()
 	}
 	s.BrowserView = nil
+	a.detachSurfaceDeviceView(s)
 	if s.ExtensionPreviewCancel != nil {
 		s.ExtensionPreviewCancel()
 		s.ExtensionPreviewCancel = nil
@@ -136,15 +188,38 @@ func (a *app) destroyRightPanelSurfaceResources(rpBlockID string, s *rightPanelS
 		s.BrowserURL = ""
 		a.releaseExtensionViewOrigin(originURL)
 	}
+	if s.BrowserBridgePort > 0 {
+		a.nodeBridge.CloseLoopbackPort(s.BrowserBridgeNodeID, s.BrowserBridgePort)
+		s.BrowserBridgeNodeID = ""
+		s.BrowserBridgePort = 0
+	}
 	s.ExtensionPreview = nil
 	if s.SubBlockID != "" {
-		delete(a.rpSubBlockParents, s.SubBlockID)
+		subID := s.SubBlockID
+		delete(a.rpSubBlockParents, subID)
+		var subBlk *UIBlock
 		if wl := a.layout; wl != nil {
-			if subBlk := wl.Blocks[s.SubBlockID]; subBlk != nil && subBlk.Kind == blockKindWireInspector {
-				a.closeWireInspectorBlock(subBlk)
+			subBlk = wl.Blocks[subID]
+		}
+		if subBlk == nil {
+			for _, hidden := range a.hiddenRightPanels {
+				if hidden != nil && hidden.SubBlocks[subID] != nil {
+					subBlk = hidden.SubBlocks[subID]
+					break
+				}
 			}
-			a.deletePaneBlock(s.SubBlockID)
-			delete(wl.Blocks, s.SubBlockID)
+		}
+		if subBlk != nil && subBlk.Kind == blockKindWireInspector {
+			a.closeWireInspectorBlock(subBlk)
+		}
+		a.deletePaneBlock(subID)
+		if wl := a.layout; wl != nil {
+			delete(wl.Blocks, subID)
+		}
+		for _, hidden := range a.hiddenRightPanels {
+			if hidden != nil {
+				delete(hidden.SubBlocks, subID)
+			}
 		}
 		s.SubBlockID = ""
 	}
@@ -160,6 +235,7 @@ func (a *app) destroyRightPanelPane(blockID string) {
 			a.destroyRightPanelSurfaceResources(blockID, s)
 		}
 	}
+	a.destroyPanelSelection(blockID)
 	delete(a.rightPanels, blockID)
 }
 
@@ -272,7 +348,16 @@ func (a *app) pruneStaleRightPanelSideChats() {
 					continue
 				}
 				sub := wl.Blocks[s.SubBlockID]
-				if sub == nil || sub.SessionID == "" {
+				if sub == nil {
+					continue
+				}
+				if sub.SessionID == "" {
+					if isDraftSideChatBlock(sub) {
+						parent, ok := a.agentFindSession(sub.OwnerSessionID)
+						if !ok || parent.ArchivedAt != nil {
+							stale = append(stale, s.ID)
+						}
+					}
 					continue
 				}
 				sess, ok := a.agentFindSession(sub.SessionID)
@@ -284,22 +369,368 @@ func (a *app) pruneStaleRightPanelSideChats() {
 				continue
 			}
 			for _, surfID := range stale {
-				a.closeRightPanelSurface(rpBlk.ID, rp, surfID)
-			}
-			if len(rp.surfaces) == 0 {
-				owner := a.owningChatBlockInWindow(win, rpBlk)
-				prevWin := wl.ActiveWindowID
-				wl.ActiveWindowID = win.ID
-				wl.closeBlockWithReplacement(rpBlk.ID, true)
-				if prevWin != win.ID {
-					wl.ActiveWindowID = prevWin
-				}
-				if owner != nil && wl.Blocks[owner.ID] != nil {
-					win.FocusedBlockID = owner.ID
-				}
+				a.closeRightPanelSurfaceInternal(rpBlk.ID, rp, surfID, false)
 			}
 		}
 	}
+	a.pruneHiddenRightPanels()
+}
+
+func (a *app) rightPanelHiddenOwnerKey(win *WorkspaceWindow, rpBlk, anchorBlk *UIBlock) string {
+	if anchorBlk == nil && rpBlk != nil && win != nil {
+		anchorBlk = a.owningChatBlockInWindow(win, rpBlk)
+		if anchorBlk == nil {
+			anchorBlk = a.primaryChatBlockInWindow(win)
+		}
+	}
+	if anchorBlk != nil {
+		sessID := anchorBlk.SessionID
+		if sessID != "" {
+			if root := a.agentRootCompanionParentID(sessID); root != "" {
+				sessID = root
+			}
+		}
+		return a.chatBlockOwnerKey(anchorBlk, sessID, "")
+	}
+	if rpBlk != nil {
+		ownerSess, ownerDraft, _, _ := a.blockOwnerSlot(rpBlk)
+		if ownerSess != "" {
+			return sessionPaneOwnerKey(ownerSess, "", "")
+		}
+		if ownerDraft != "" {
+			return sessionPaneOwnerKey("", ownerDraft, "")
+		}
+		return "rp:" + rpBlk.ID
+	}
+	return ""
+}
+
+func (a *app) hiddenRightPanelTabCount(win *WorkspaceWindow, chatBlk *UIBlock) int {
+	if a == nil || win == nil || chatBlk == nil || len(a.hiddenRightPanels) == 0 {
+		return 0
+	}
+	ownerKey := a.rightPanelHiddenOwnerKey(win, nil, chatBlk)
+	if ownerKey == "" {
+		return 0
+	}
+	hidden := a.hiddenRightPanels[ownerKey]
+	if hidden == nil || hidden.Block == nil {
+		return 0
+	}
+	rp := a.rightPanels[hidden.Block.ID]
+	if rp == nil {
+		return 0
+	}
+	return len(rp.surfaces)
+}
+
+func (a *app) destroyHiddenRightPanel(ownerKey string) {
+	if a == nil || ownerKey == "" || a.hiddenRightPanels == nil {
+		return
+	}
+	hidden := a.hiddenRightPanels[ownerKey]
+	if hidden == nil {
+		return
+	}
+	delete(a.hiddenRightPanels, ownerKey)
+	if hidden.Block == nil {
+		return
+	}
+	wl := a.layout
+	for subID, sub := range hidden.SubBlocks {
+		if wl != nil && sub != nil && wl.Blocks[subID] == nil {
+			wl.Blocks[subID] = sub
+		}
+	}
+	a.deletePaneBlock(hidden.Block.ID)
+	for subID := range hidden.SubBlocks {
+		delete(a.rpSubBlockParents, subID)
+		a.deletePaneBlock(subID)
+		if wl != nil {
+			delete(wl.Blocks, subID)
+		}
+	}
+}
+
+func (a *app) destroyHiddenRightPanelsForDraftBlock(chatBlockID string) {
+	if a == nil || chatBlockID == "" || len(a.hiddenRightPanels) == 0 {
+		return
+	}
+	prefix := "draft:" + chatBlockID + ":"
+	var keys []string
+	for k := range a.hiddenRightPanels {
+		if strings.HasPrefix(k, prefix) {
+			keys = append(keys, k)
+		}
+	}
+	for _, k := range keys {
+		a.destroyHiddenRightPanel(k)
+	}
+}
+
+func (a *app) pruneHiddenRightPanel(ownerKey string) {
+	if a == nil || ownerKey == "" || a.hiddenRightPanels == nil {
+		return
+	}
+	hidden := a.hiddenRightPanels[ownerKey]
+	if hidden == nil || hidden.Block == nil {
+		delete(a.hiddenRightPanels, ownerKey)
+		return
+	}
+	if parentID, ok := strings.CutPrefix(ownerKey, "sess:"); ok && parentID != "" {
+		if _, exists := a.agentFindSession(parentID); !exists {
+			a.destroyHiddenRightPanel(ownerKey)
+			return
+		}
+	}
+	rp := a.rightPanels[hidden.Block.ID]
+	if rp == nil || len(rp.surfaces) == 0 {
+		a.destroyHiddenRightPanel(ownerKey)
+		return
+	}
+	parentID, hasParent := strings.CutPrefix(ownerKey, "sess:")
+	var stale []string
+	for _, s := range rp.surfaces {
+		if s.Kind != rpKindSideChat || s.SubBlockID == "" {
+			continue
+		}
+		sub := hidden.SubBlocks[s.SubBlockID]
+		if sub == nil && a.layout != nil {
+			sub = a.layout.Blocks[s.SubBlockID]
+		}
+		if sub == nil {
+			stale = append(stale, s.ID)
+			continue
+		}
+		if sub.SessionID == "" {
+			if !isDraftSideChatBlock(sub) {
+				stale = append(stale, s.ID)
+				continue
+			}
+			parent, found := a.agentFindSession(sub.OwnerSessionID)
+			if !found || parent.ArchivedAt != nil || (hasParent && parentID != "" && sub.OwnerSessionID != parentID) {
+				stale = append(stale, s.ID)
+			}
+			continue
+		}
+		sess, found := a.agentFindSession(sub.SessionID)
+		if !found || sess.ArchivedAt != nil || (hasParent && parentID != "" && a.agentRootCompanionParentID(sess.ID) != parentID) {
+			stale = append(stale, s.ID)
+		}
+	}
+	for _, surfID := range stale {
+		a.closeRightPanelSurfaceInternal(hidden.Block.ID, rp, surfID, false)
+	}
+}
+
+func (a *app) pruneHiddenRightPanels() {
+	if a == nil || len(a.hiddenRightPanels) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(a.hiddenRightPanels))
+	for k := range a.hiddenRightPanels {
+		keys = append(keys, k)
+	}
+	for _, k := range keys {
+		a.pruneHiddenRightPanel(k)
+	}
+}
+
+func (a *app) hideRightPanelBlock(win *WorkspaceWindow, rpBlk, anchorBlk *UIBlock) bool {
+	if a == nil || win == nil || rpBlk == nil || rpBlk.Kind != blockKindRightPanel {
+		return false
+	}
+	rp := a.rightPanels[rpBlk.ID]
+	if rp == nil || len(rp.surfaces) == 0 {
+		return false
+	}
+	splitPct := float32(goldenSplitPct)
+	removedFromLayer := false
+	for i := len(win.Layers) - 1; i >= 0; i-- {
+		layer := win.Layers[i]
+		if layer == nil || layer.Layout == nil {
+			continue
+		}
+		var ids []string
+		collectLeafBlockIDs(layer.Layout, &ids)
+		if !slices.Contains(ids, rpBlk.ID) {
+			continue
+		}
+		if layer.Kind == layerKindTiled && len(ids) <= 1 {
+			return false
+		}
+		if parent := findSplitParent(layer.Layout, rpBlk.ID); parent != nil && parent.Direction == "horizontal" && parent.Percent >= 15 && parent.Percent <= 85 {
+			splitPct = parent.Percent
+		}
+		next, removed := removeTreeLeaf(layer.Layout, rpBlk.ID)
+		if !removed {
+			return false
+		}
+		if next == nil {
+			if layer.Kind == layerKindTiled {
+				return false
+			}
+			win.Layers = slices.Delete(win.Layers, i, i+1)
+		} else {
+			layer.Layout = next
+		}
+		removedFromLayer = true
+		break
+	}
+	if !removedFromLayer {
+		return false
+	}
+
+	wl := a.ensureLayout()
+	hidden := &hiddenRightPanel{
+		Block:     rpBlk,
+		SubBlocks: make(map[string]*UIBlock),
+		SplitPct:  splitPct,
+	}
+	for _, s := range rp.surfaces {
+		if s.Kind == rpKindRemoteDesktop {
+			st := a.remoteDesktopState()
+			if st.open && st.embeddedRPBlockID == rpBlk.ID && st.embeddedSurfaceID == s.ID {
+				if st.leaseID != "" && len(st.modifiers) > 0 {
+					releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.modifiers, st.target.DisplayID)
+				}
+				a.pauseRemoteDesktop(true)
+				a.syncRemoteDesktopNativeInteraction()
+			}
+		}
+		if s.Kind == rpKindDevice && s.DeviceView != nil && !s.DeviceView.IsDestroyed() && !s.DeviceViewPaused {
+			s.DeviceViewPaused = true
+			a.evalDeviceWebView(s.DeviceView, "window.__kongDevice && window.__kongDevice.pause()")
+		}
+		if s.SubBlockID == "" {
+			continue
+		}
+		sub := wl.Blocks[s.SubBlockID]
+		if sub == nil {
+			continue
+		}
+		switch sub.Kind {
+		case blockKindAgentChat:
+			if pv := a.agent.panes[sub.ID]; pv != nil {
+				if sub.SessionID != "" {
+					applyAgentPaneDraftToSession(a.agent.ensureSessionView(sub.SessionID), pv)
+				}
+				a.savePersistedPaneDraft(sub, pv, "")
+			}
+		case blockKindTerminal:
+			a.detachTerminalBlockView(sub.ID)
+		case blockKindFilePreview:
+			if fp := a.filePreviews[sub.ID]; fp != nil {
+				fp.closeVideoPlayer()
+				fp.closeDocView()
+			}
+		case blockKindWireInspector:
+			a.closeWireInspectorBlock(sub)
+		}
+		hidden.SubBlocks[sub.ID] = sub
+		delete(wl.Blocks, sub.ID)
+	}
+	delete(wl.Blocks, rpBlk.ID)
+
+	ownerKey := a.rightPanelHiddenOwnerKey(win, rpBlk, anchorBlk)
+	if a.hiddenRightPanels == nil {
+		a.hiddenRightPanels = make(map[string]*hiddenRightPanel)
+	}
+	if prev := a.hiddenRightPanels[ownerKey]; prev != nil && prev.Block != nil && prev.Block.ID != rpBlk.ID {
+		a.destroyHiddenRightPanel(ownerKey)
+	}
+	a.hiddenRightPanels[ownerKey] = hidden
+
+	wasFocused := win.FocusedBlockID == rpBlk.ID
+	if win.ZoomedBlockID == rpBlk.ID {
+		win.ZoomedBlockID = ""
+	}
+	if anchorBlk != nil && anchorBlk.ID != rpBlk.ID && wl.Blocks[anchorBlk.ID] != nil {
+		win.FocusedBlockID = anchorBlk.ID
+		if wasFocused && anchorBlk.Kind == blockKindAgentChat {
+			a.agent.ensurePaneView(anchorBlk.ID).composerHandle.Focus()
+		}
+	} else if wasFocused {
+		var rem []string
+		for _, l := range win.Layers {
+			if l != nil && !l.Minimized {
+				collectLeafBlockIDs(l.Layout, &rem)
+			}
+		}
+		if len(rem) > 0 {
+			win.FocusedBlockID = rem[0]
+		}
+	}
+	return true
+}
+
+func (a *app) restoreHiddenRightPanel(win *WorkspaceWindow, anchorBlk *UIBlock) string {
+	if a == nil || win == nil || anchorBlk == nil || len(a.hiddenRightPanels) == 0 {
+		return ""
+	}
+	ownerKey := a.rightPanelHiddenOwnerKey(win, nil, anchorBlk)
+	if ownerKey == "" {
+		return ""
+	}
+	a.pruneHiddenRightPanel(ownerKey)
+	hidden := a.hiddenRightPanels[ownerKey]
+	if hidden == nil || hidden.Block == nil {
+		return ""
+	}
+	rp := a.rightPanels[hidden.Block.ID]
+	if rp == nil || len(rp.surfaces) == 0 {
+		a.destroyHiddenRightPanel(ownerKey)
+		return ""
+	}
+	wl := a.ensureLayout()
+	pct := hidden.SplitPct
+	if pct < 15 || pct > 85 {
+		pct = goldenSplitPct
+	}
+	placed := false
+	for _, layer := range win.Layers {
+		if layer == nil {
+			continue
+		}
+		if next, ok := splitTreeLeafDirectional(layer.Layout, anchorBlk.ID, hidden.Block.ID, "horizontal", false, wl.allocID("split"), wl.allocID("leaf"), wl.allocID("leaf"), pct); ok {
+			layer.Layout = next
+			layer.Minimized = false
+			placed = true
+			break
+		}
+	}
+	if !placed {
+		return ""
+	}
+	delete(a.hiddenRightPanels, ownerKey)
+
+	rpBlk := hidden.Block
+	wl.Blocks[rpBlk.ID] = rpBlk
+	sid, _, proj, hasProj := a.agentBlockEffectiveServerAndRoot(anchorBlk)
+	rpBlk.ServerID = sid
+	if hasProj {
+		rpBlk.ProjectID = proj.ID
+	}
+	a.rebindRestoredPaneOwner(rpBlk, anchorBlk)
+
+	for subID, sub := range hidden.SubBlocks {
+		if sub == nil {
+			continue
+		}
+		wl.Blocks[subID] = sub
+		a.rebindRestoredPaneOwner(sub, anchorBlk)
+	}
+
+	wl.ActiveWindowID = win.ID
+	win.FocusedBlockID = rpBlk.ID
+	if win.ZoomedBlockID != "" && win.ZoomedBlockID != rpBlk.ID {
+		win.ZoomedBlockID = ""
+	}
+	a.focusActiveRightPanelSurface(rpBlk.ID)
+	a.syncAgentAttachments()
+	a.recordWorkspaceNav()
+	a.invalidateAllWindows()
+	return rpBlk.ID
 }
 
 func (a *app) findOwnedRightPanelBlock(win *WorkspaceWindow, chatBlk *UIBlock) *UIBlock {
@@ -351,6 +782,12 @@ func (a *app) toggleWorkspaceRightPanel(blockID string) string {
 		if owner := a.owningChatBlockInWindow(win, blk); owner != nil {
 			anchorBlk = owner
 		}
+		if a.hideRightPanelBlock(win, blk, anchorBlk) {
+			a.syncAgentAttachments()
+			a.recordWorkspaceNav()
+			a.invalidateAllWindows()
+			return ""
+		}
 		if win.ZoomedBlockID == blk.ID {
 			win.ZoomedBlockID = ""
 		}
@@ -364,6 +801,12 @@ func (a *app) toggleWorkspaceRightPanel(blockID string) string {
 		return ""
 	}
 	if existing := a.findOwnedRightPanelBlock(win, anchorBlk); existing != nil {
+		if a.hideRightPanelBlock(win, existing, anchorBlk) {
+			a.syncAgentAttachments()
+			a.recordWorkspaceNav()
+			a.invalidateAllWindows()
+			return ""
+		}
 		if win.ZoomedBlockID == existing.ID {
 			win.ZoomedBlockID = ""
 		}
@@ -422,6 +865,9 @@ func (a *app) ensureWorkspaceRightPanelOpen(blockID string) string {
 		a.invalidateAllWindows()
 		return existing.ID
 	}
+	if restoredID := a.restoreHiddenRightPanel(win, anchorBlk); restoredID != "" {
+		return restoredID
+	}
 
 	// Place right panel at the right of the window's chat split.
 	wl.ActiveWindowID = win.ID
@@ -471,11 +917,19 @@ func (a *app) openRightPanelBrowserSurface(anchorBlockID string, browser *rightP
 	if page := browser.InlineRyugi; page.rightPanelID != "" {
 		if rp := a.rightPanels[page.rightPanelID]; rp != nil {
 			wl := a.ensureLayout()
-			wl.focusWorkspaceBlock(wl.windowContainingBlock(page.rightPanelID), page.rightPanelID)
-			rp.activeSurfaceID = browser.ID
-			rp.revealSurfaceID = browser.ID
-			a.recordWorkspaceNav()
-			return page.rightPanelID
+			if win := wl.windowContainingBlock(page.rightPanelID); win != nil {
+				wl.focusWorkspaceBlock(win, page.rightPanelID)
+				rp.activeSurfaceID = browser.ID
+				rp.revealSurfaceID = browser.ID
+				a.recordWorkspaceNav()
+				return page.rightPanelID
+			}
+			if restoredID := a.ensureWorkspaceRightPanelOpen(anchorBlockID); restoredID == page.rightPanelID {
+				rp.activeSurfaceID = browser.ID
+				rp.revealSurfaceID = browser.ID
+				a.recordWorkspaceNav()
+				return page.rightPanelID
+			}
 		}
 	}
 	rpID := a.ensureWorkspaceRightPanelOpen(anchorBlockID)
@@ -560,7 +1014,7 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 			a.invalidateAllWindows()
 			return existing.ID
 		}
-	case rpKindFiles, rpKindDiff, rpKindPRs, rpKindDevice, rpKindWire:
+	case rpKindFiles, rpKindDiff, rpKindPRs, rpKindWire:
 		for _, existing := range rp.surfaces {
 			if existing.Kind == kind {
 				rp.activeSurfaceID = existing.ID
@@ -589,6 +1043,19 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 				return existing.ID
 			}
 		}
+	case rpKindDevice:
+		// Reuse an open unassigned Device picker tab (preserves TestRightPanelTabBarHorizontalScroll),
+		// while allowing multiple independent Device tabs once existing tabs have attached devices.
+		if strings.TrimSpace(arg) == "" {
+			for _, existing := range rp.surfaces {
+				if existing.Kind == rpKindDevice && existing.DeviceTarget == nil {
+					rp.activeSurfaceID = existing.ID
+					rp.revealSurfaceID = existing.ID
+					a.invalidateAllWindows()
+					return existing.ID
+				}
+			}
+		}
 	case rpKindPR:
 		wantNum, _ := strconv.Atoi(strings.TrimSpace(arg))
 		if wantNum == 0 && rp.prOut.CurrentPR != nil {
@@ -607,6 +1074,30 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 			for _, existing := range rp.surfaces {
 				if existing.Kind == rpKindSideChat && existing.SubBlockID != "" {
 					if subBlk := wl.Blocks[existing.SubBlockID]; subBlk != nil && subBlk.SessionID == arg {
+						rp.activeSurfaceID = existing.ID
+						rp.revealSurfaceID = existing.ID
+						a.agent.ensurePaneView(subBlk.ID).composerHandle.Focus()
+						a.recordWorkspaceNav()
+						a.invalidateAllWindows()
+						return existing.ID
+					}
+				}
+			}
+		} else {
+			if reason := a.agentSideChatDisabledReason(tx, ownerChat); reason != "" {
+				a.actionBlockedToast(tx.RpSurfaceSideChat(), reason)
+				a.invalidateAllWindows()
+				return ""
+			}
+			if ownerChat == nil {
+				return ""
+			}
+			if _, ok := a.agentFindSession(ownerChat.SessionID); !ok {
+				return ""
+			}
+			for _, existing := range rp.surfaces {
+				if existing.Kind == rpKindSideChat && existing.SubBlockID != "" {
+					if subBlk := wl.Blocks[existing.SubBlockID]; subBlk != nil && subBlk.OwnerSessionID == ownerChat.SessionID && a.isUntouchedDraftSideChat(subBlk) {
 						rp.activeSurfaceID = existing.ID
 						rp.revealSurfaceID = existing.ID
 						a.agent.ensurePaneView(subBlk.ID).composerHandle.Focus()
@@ -641,6 +1132,9 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 			surf.RelPath = "ext:" + preview.card.PluginID
 		}
 		initURL := strings.TrimSpace(arg)
+		if anchorBlk := a.findBlockIncludingHidden(anchorBlockID); anchorBlk != nil {
+			surf.BrowserNodeID = serverIDForBlock(anchorBlk)
+		}
 		surf.BrowserURL = initURL
 		surf.BrowserDraft = initURL
 		if initURL != "" {
@@ -698,7 +1192,9 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 		a.ensureRightPanelPRs(rpID, rp, sid, root, true)
 	case rpKindDevice:
 		surf.Title = tx.RpSurfaceDevice()
-		a.refreshRightPanelSimulators(rpID, rp, false)
+		surf.DevicePresentation = "phone"
+		sid, _, _, _ := a.agentBlockEffectiveServerAndRoot(ownerChat)
+		a.ensureDeviceStateLoaded(sid, false)
 	case rpKindSideChat:
 		surf.Title = tx.RpSurfaceSideChat()
 		subBlk := a.registerRightPanelSubBlock(rpID, blockKindAgentChat, ownerChat)
@@ -711,7 +1207,7 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 			}
 			a.syncAgentAttachments()
 		} else if ownerChat != nil {
-			a.createSideChatIntoSubBlock(ownerChat, subBlk, surf)
+			a.initDraftSideChatSubBlock(ownerChat, subBlk)
 		}
 	case rpKindWire:
 		surf.Title = tx.RpSurfaceWireInspector()
@@ -795,76 +1291,495 @@ func (a *app) openFileInRightPanel(rpID string, projectRoot string, target fileP
 	return true
 }
 
-func (a *app) createSideChatIntoSubBlock(ownerChat *UIBlock, subBlk *UIBlock, surf *rightPanelSurface) {
-	if a == nil || ownerChat == nil || subBlk == nil {
+func (a *app) isUntouchedDraftSideChat(subBlk *UIBlock) bool {
+	if a == nil || !isDraftSideChatBlock(subBlk) {
+		return false
+	}
+	pv := a.agent.panes[subBlk.ID]
+	if pv == nil {
+		return true
+	}
+	return strings.TrimSpace(pv.draft) == "" &&
+		len(pv.attachments) == 0 &&
+		len(pv.media) == 0 &&
+		len(pv.selectedSkills) == 0 &&
+		len(pv.mentions) == 0 &&
+		!pv.creatingSession
+}
+
+func (a *app) focusActiveRightPanelSurface(rpID string) {
+	if a == nil || rpID == "" || a.rightPanels == nil {
 		return
 	}
-	tx := a.msg()
-	if reason := a.agentSideChatDisabledReason(tx, ownerChat); reason != "" {
-		a.actionBlockedToast(tx.RpSurfaceSideChat(), reason)
+	rp := a.rightPanels[rpID]
+	if rp == nil || rp.activeSurfaceID == "" {
+		return
+	}
+	var active *rightPanelSurface
+	for _, s := range rp.surfaces {
+		if s.ID == rp.activeSurfaceID {
+			active = s
+			break
+		}
+	}
+	if active == nil {
+		return
+	}
+	wl := a.layout
+	switch active.Kind {
+	case rpKindSideChat:
+		if active.SubBlockID != "" {
+			a.agent.ensurePaneView(active.SubBlockID).composerHandle.Focus()
+		}
+	case rpKindTerminal:
+		if active.SubBlockID != "" {
+			v := a.ensureTerminalViewStruct(active.SubBlockID)
+			v.unreadBell = false
+			v.pendingFocus = true
+		}
+	case rpKindWire:
+		if active.SubBlockID != "" && wl != nil {
+			if subBlk := wl.Blocks[active.SubBlockID]; subBlk != nil {
+				if sessID := firstNonEmptyString(subBlk.OwnerSessionID, subBlk.SessionID); sessID != "" {
+					a.fetchCodexWireTrace(sessID, false)
+				}
+			}
+		}
+	case rpKindRemoteDesktop:
+		st := a.remoteDesktopState()
+		if st.open && st.embeddedRPBlockID == rpID && st.embeddedSurfaceID == active.ID {
+			if !st.pausedAt.IsZero() && st.pausedForBackground {
+				a.resumeRemoteDesktop()
+			}
+			st.canvasPendingFocus = true
+			a.syncRemoteDesktopNativeInteraction()
+		}
+	}
+}
+
+func (a *app) activateRightPanelSurface(rpID string, rp *rightPanelPane, surfID string) bool {
+	if a == nil || rp == nil || surfID == "" {
+		return false
+	}
+	found := false
+	for _, s := range rp.surfaces {
+		if s.ID == surfID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return false
+	}
+	prevActive := rp.activeSurfaceID
+	rp.activeSurfaceID = surfID
+	rp.revealSurfaceID = surfID
+	if wl := a.layout; wl != nil {
+		if win := wl.windowContainingBlock(rpID); win != nil {
+			win.FocusedBlockID = rpID
+		}
+	}
+	if prevActive != surfID {
+		st := a.remoteDesktopState()
+		if st.open && st.embeddedRPBlockID == rpID && st.embeddedSurfaceID == prevActive {
+			if st.leaseID != "" && len(st.modifiers) > 0 {
+				releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.modifiers, st.target.DisplayID)
+			}
+			a.syncRemoteDesktopNativeInteraction()
+		}
+	}
+	a.focusActiveRightPanelSurface(rpID)
+	a.recordWorkspaceNav()
+	a.invalidateAllWindows()
+	return true
+}
+
+func (a *app) cycleRightPanelSurface(rpID string, delta int) bool {
+	if a == nil || rpID == "" || a.rightPanels == nil {
+		return false
+	}
+	rp := a.rightPanels[rpID]
+	if rp == nil || len(rp.surfaces) < 2 {
+		return false
+	}
+	idx := slices.IndexFunc(rp.surfaces, func(s *rightPanelSurface) bool { return s.ID == rp.activeSurfaceID })
+	if idx < 0 {
+		idx = 0
+	}
+	next := (idx + delta + len(rp.surfaces)) % len(rp.surfaces)
+	return a.activateRightPanelSurface(rpID, rp, rp.surfaces[next].ID)
+}
+
+func (a *app) cycleFocusedRightPanelSurface(delta int) bool {
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	if win == nil || win.FocusedBlockID == "" {
+		return false
+	}
+	blk := wl.Blocks[win.FocusedBlockID]
+	if blk == nil || blk.Kind != blockKindRightPanel {
+		return false
+	}
+	return a.cycleRightPanelSurface(blk.ID, delta)
+}
+
+func (a *app) selectRightPanelSurfaceAt(rpID string, index int) bool {
+	if a == nil || rpID == "" || a.rightPanels == nil || index < 0 {
+		return false
+	}
+	rp := a.rightPanels[rpID]
+	if rp == nil || len(rp.surfaces) < 2 {
+		return false
+	}
+	if index == 8 {
+		index = len(rp.surfaces) - 1
+	}
+	if index >= len(rp.surfaces) {
+		return false
+	}
+	return a.activateRightPanelSurface(rpID, rp, rp.surfaces[index].ID)
+}
+
+func (a *app) moveRightPanelSurface(rpID string, rp *rightPanelPane, surfID, targetID string, before bool) bool {
+	if a == nil || rp == nil || surfID == "" || targetID == "" || surfID == targetID {
+		return false
+	}
+	from := slices.IndexFunc(rp.surfaces, func(s *rightPanelSurface) bool { return s.ID == surfID })
+	to := slices.IndexFunc(rp.surfaces, func(s *rightPanelSurface) bool { return s.ID == targetID })
+	if from < 0 || to < 0 || from == to {
+		return false
+	}
+	item := rp.surfaces[from]
+	rp.surfaces = append(rp.surfaces[:from], rp.surfaces[from+1:]...)
+	if from < to {
+		to--
+	}
+	insertAt := to
+	if !before {
+		insertAt = to + 1
+	}
+	if insertAt < 0 {
+		insertAt = 0
+	}
+	if insertAt > len(rp.surfaces) {
+		insertAt = len(rp.surfaces)
+	}
+	rp.surfaces = slices.Insert(rp.surfaces, insertAt, item)
+	rp.revealSurfaceID = item.ID
+	a.invalidateAllWindows()
+	return true
+}
+
+func (a *app) rightPanelOwnerKeyByID(rpID string) string {
+	if a == nil || rpID == "" {
+		return ""
+	}
+	if wl := a.layout; wl != nil {
+		if rpBlk := wl.Blocks[rpID]; rpBlk != nil {
+			win := wl.windowContainingBlock(rpID)
+			return a.rightPanelHiddenOwnerKey(win, rpBlk, nil)
+		}
+	}
+	for ownerKey, hidden := range a.hiddenRightPanels {
+		if hidden != nil && hidden.Block != nil && hidden.Block.ID == rpID {
+			return ownerKey
+		}
+	}
+	return ""
+}
+
+func (a *app) recordClosedRightPanelTab(rpID string, s *rightPanelSurface) {
+	if a == nil || rpID == "" || s == nil {
+		return
+	}
+	ownerKey := a.rightPanelOwnerKeyByID(rpID)
+	if ownerKey == "" {
+		return
+	}
+	entry := closedRightPanelTab{
+		Kind:  s.Kind,
+		Title: s.Title,
+	}
+	subBlk := a.findBlockIncludingHidden(s.SubBlockID)
+	switch s.Kind {
+	case rpKindBrowser:
+		entry.BrowserURL = s.BrowserURL
+		entry.Arg = s.BrowserURL
+		entry.ExtPreview = s.ExtensionPreview
+	case rpKindFile:
+		if strings.TrimSpace(s.FilePath) == "" {
+			return
+		}
+		entry.FilePath = s.FilePath
+		entry.Arg = s.FilePath
+	case rpKindDiff:
+		if subBlk != nil {
+			entry.Arg = strings.TrimSpace(subBlk.GitChangesBaseRef)
+		}
+	case rpKindPR:
+		entry.PRNumber = s.PRNumber
+		if s.PRNumber > 0 {
+			entry.Arg = strconv.Itoa(s.PRNumber)
+		}
+	case rpKindDevice:
+		if s.DeviceTarget != nil {
+			cp := *s.DeviceTarget
+			entry.Device = &cp
+		}
+	case rpKindRemoteDesktop:
+		st := a.remoteDesktopState()
+		if st.open && st.embeddedRPBlockID == rpID && st.embeddedSurfaceID == s.ID {
+			entry.Arg = firstNonEmptyString(st.recordID, st.hostID)
+		}
+	case rpKindWire:
+		if subBlk != nil {
+			entry.Arg = firstNonEmptyString(subBlk.OwnerSessionID, subBlk.SessionID)
+		}
+	case rpKindSideChat:
+		if subBlk == nil {
+			return
+		}
+		if subBlk.SessionID != "" {
+			sess, ok := a.agentFindSession(subBlk.SessionID)
+			if !ok || sess.ArchivedAt != nil {
+				return
+			}
+			entry.Arg = subBlk.SessionID
+		} else if isDraftSideChatBlock(subBlk) {
+			if a.isUntouchedDraftSideChat(subBlk) {
+				return
+			}
+			if pv := a.agent.panes[subBlk.ID]; pv != nil {
+				entry.DraftSide = &closedSideChatDraftSnapshot{
+					Draft:           pv.draft,
+					Attachments:     slices.Clone(pv.attachments),
+					Media:           slices.Clone(pv.media),
+					SelectedSkills:  slices.Clone(pv.selectedSkills),
+					Mentions:        slices.Clone(pv.mentions),
+					ModelOverride:   pv.modelOverride,
+					EffortOverride:  pv.effortOverride,
+					SandboxOverride: pv.sandboxOverride,
+				}
+			}
+		} else {
+			return
+		}
+	case rpKindTerminal, rpKindFiles, rpKindPRs:
+		// Reopen directly by kind.
+	default:
+		return
+	}
+	if a.closedRightPanelTabs == nil {
+		a.closedRightPanelTabs = make(map[string][]closedRightPanelTab)
+	}
+	stack := append(a.closedRightPanelTabs[ownerKey], entry)
+	if len(stack) > maxClosedRightPanelTabs {
+		stack = stack[len(stack)-maxClosedRightPanelTabs:]
+	}
+	a.closedRightPanelTabs[ownerKey] = stack
+}
+
+func (a *app) hasClosedRightPanelTabs(win *WorkspaceWindow, rpBlk *UIBlock) bool {
+	if a == nil || len(a.closedRightPanelTabs) == 0 {
+		return false
+	}
+	ownerKey := a.rightPanelHiddenOwnerKey(win, rpBlk, nil)
+	return ownerKey != "" && len(a.closedRightPanelTabs[ownerKey]) > 0
+}
+
+func (a *app) destroyClosedRightPanelTabsForDraftBlock(chatBlockID string) {
+	if a == nil || chatBlockID == "" || len(a.closedRightPanelTabs) == 0 {
+		return
+	}
+	prefix := "draft:" + chatBlockID + ":"
+	for k := range a.closedRightPanelTabs {
+		if strings.HasPrefix(k, prefix) {
+			delete(a.closedRightPanelTabs, k)
+		}
+	}
+}
+
+func (a *app) reopenLastClosedRightPanelTab(anchorBlockID string) bool {
+	if a == nil || len(a.closedRightPanelTabs) == 0 {
+		return false
+	}
+	wl := a.ensureLayout()
+	win := wl.windowContainingBlock(anchorBlockID)
+	if win == nil {
+		win = wl.activeWindow()
+	}
+	if win == nil {
+		return false
+	}
+	chatBlk := a.resolveWorkspaceChatBlock(win, anchorBlockID)
+	anchorBlk := chatBlk
+	if anchorBlk == nil {
+		anchorBlk = wl.Blocks[anchorBlockID]
+	}
+	if anchorBlk == nil {
+		return false
+	}
+	var rpBlk *UIBlock
+	if blk := wl.Blocks[anchorBlockID]; blk != nil && blk.Kind == blockKindRightPanel {
+		rpBlk = blk
+	}
+	ownerKey := a.rightPanelHiddenOwnerKey(win, rpBlk, anchorBlk)
+	if ownerKey == "" {
+		return false
+	}
+	stack := a.closedRightPanelTabs[ownerKey]
+	for len(stack) > 0 {
+		entry := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if len(stack) == 0 {
+			delete(a.closedRightPanelTabs, ownerKey)
+		} else {
+			a.closedRightPanelTabs[ownerKey] = stack
+		}
+
+		var reopenedID string
+		switch entry.Kind {
+		case rpKindDevice:
+			if entry.Device != nil {
+				reopenedID = a.openRightPanelDeviceTarget(anchorBlk.ID, *entry.Device)
+			} else {
+				reopenedID = a.openRightPanelSurface(anchorBlk.ID, rpKindDevice, "")
+			}
+		case rpKindBrowser:
+			if entry.ExtPreview != nil {
+				reopenedID = a.openRightPanelSurfaceWithPreview(anchorBlk.ID, rpKindBrowser, entry.BrowserURL, entry.ExtPreview)
+			} else {
+				reopenedID = a.openRightPanelSurface(anchorBlk.ID, rpKindBrowser, entry.BrowserURL)
+			}
+		case rpKindFile:
+			reopenedID = a.openRightPanelSurface(anchorBlk.ID, rpKindFile, entry.FilePath)
+		case rpKindSideChat:
+			if entry.DraftSide != nil {
+				reopenedID = a.openRightPanelSurface(anchorBlk.ID, rpKindSideChat, "")
+				if reopenedID != "" {
+					if openRP := a.findOwnedRightPanelBlock(win, anchorBlk); openRP != nil {
+						if rp := a.rightPanels[openRP.ID]; rp != nil {
+							for _, s := range rp.surfaces {
+								if s.ID == reopenedID && s.SubBlockID != "" {
+									pv := a.agent.ensurePaneView(s.SubBlockID)
+									pv.draft = entry.DraftSide.Draft
+									pv.attachments = slices.Clone(entry.DraftSide.Attachments)
+									pv.media = slices.Clone(entry.DraftSide.Media)
+									pv.selectedSkills = slices.Clone(entry.DraftSide.SelectedSkills)
+									pv.mentions = slices.Clone(entry.DraftSide.Mentions)
+									if entry.DraftSide.ModelOverride != "" {
+										pv.modelOverride = entry.DraftSide.ModelOverride
+									}
+									if entry.DraftSide.EffortOverride != "" {
+										pv.effortOverride = entry.DraftSide.EffortOverride
+									}
+									if entry.DraftSide.SandboxOverride != "" {
+										pv.sandboxOverride = entry.DraftSide.SandboxOverride
+									}
+									pv.composerHandle.Focus()
+									break
+								}
+							}
+						}
+					}
+				}
+			} else if entry.Arg != "" {
+				sess, ok := a.agentFindSession(entry.Arg)
+				if !ok || sess.ArchivedAt != nil {
+					continue
+				}
+				reopenedID = a.openRightPanelSurface(anchorBlk.ID, rpKindSideChat, entry.Arg)
+			}
+		default:
+			reopenedID = a.openRightPanelSurface(anchorBlk.ID, entry.Kind, entry.Arg)
+		}
+		if reopenedID != "" {
+			if openRP := a.findOwnedRightPanelBlock(win, anchorBlk); openRP != nil {
+				a.focusActiveRightPanelSurface(openRP.ID)
+			}
+			a.recordWorkspaceNav()
+			a.invalidateAllWindows()
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) initDraftSideChatSubBlock(ownerChat *UIBlock, subBlk *UIBlock) {
+	if a == nil || ownerChat == nil || subBlk == nil {
 		return
 	}
 	parent, ok := a.agentFindSession(ownerChat.SessionID)
 	if !ok {
 		return
 	}
-	pv := a.agent.ensurePaneView(ownerChat.ID)
-	model, effort, sandbox, _ := a.agentResolvePaneTurnOptions(ownerChat, pv)
-	opts := agentsvc.CreateSideChatOptions{
-		ParentSessionID: parent.ID,
-		Model:           model,
-		ReasoningEffort: effort,
-		RuntimeMode:     sandbox,
-	}
-	sid, _ := splitServerEntityID(parent.ID)
-	bindCreated := func(sess agentsvc.Session, snap agentsvc.IndexSnapshot) {
-		a.recordServerAgentIndex(sid, snap)
-		a.switchBlockSession(subBlk, sess.ID)
-		if strings.TrimSpace(sess.Title) != "" {
-			surf.Title = strings.TrimSpace(sess.Title)
-		}
-		a.agent.ensurePaneView(subBlk.ID).composerHandle.Focus()
-		a.recordWorkspaceNav()
-		a.syncAgentAttachments()
-		a.invalidateAllWindows()
-	}
-	if a.agentUseLocalFallback(sid) {
-		svc := a.ensureLocalAgentSvc()
-		if svc == nil {
-			return
-		}
-		sess, snap, err := svc.CreateSideChat(opts)
-		if err != nil {
-			a.queueErrorToast(err)
-			return
-		}
-		bindCreated(sess, snap)
+	subBlk.SessionID = ""
+	subBlk.Companion = true
+	a.setAuxiliaryBlockOwner(subBlk, parent.ID, "")
+	subBlk.ProjectID = parent.ProjectID
+	ownerPV := a.agent.ensurePaneView(ownerChat.ID)
+	model, effort, sandbox, _ := a.agentResolvePaneTurnOptions(ownerChat, ownerPV)
+	subPV := a.agent.ensurePaneView(subBlk.ID)
+	subPV.modelOverride = model
+	subPV.effortOverride = effort
+	subPV.sandboxOverride = sandbox
+	subPV.composerHandle.Focus()
+}
+
+func (a *app) closeEmptyRightPanel(rpID string) {
+	if a == nil || rpID == "" {
 		return
 	}
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), agentSideChatOpTimeout)
-		defer cancel()
-		var out struct {
-			Session agentsvc.Session       `json:"session"`
-			Index   agentsvc.IndexSnapshot `json:"index"`
+	if wl := a.layout; wl != nil {
+		if rpBlk := wl.Blocks[rpID]; rpBlk != nil && rpBlk.Kind == blockKindRightPanel {
+			if win := wl.windowContainingBlock(rpID); win != nil {
+				owner := a.owningChatBlockInWindow(win, rpBlk)
+				if owner == nil {
+					owner = a.primaryChatBlockInWindow(win)
+				}
+				wasFocused := win.FocusedBlockID == rpID
+				if win.ZoomedBlockID == rpID {
+					win.ZoomedBlockID = ""
+				}
+				prevWin := wl.ActiveWindowID
+				wl.ActiveWindowID = win.ID
+				closed := wl.closeBlockWithReplacement(rpID, true)
+				if prevWin != win.ID {
+					wl.ActiveWindowID = prevWin
+				}
+				if closed {
+					if owner != nil && owner.ID != rpID && wl.Blocks[owner.ID] != nil &&
+						(wasFocused || win.FocusedBlockID == "" || wl.Blocks[win.FocusedBlockID] == nil) {
+						win.FocusedBlockID = owner.ID
+						if wasFocused && owner.Kind == blockKindAgentChat {
+							a.agent.ensurePaneView(owner.ID).composerHandle.Focus()
+						}
+					}
+					a.recordWorkspaceNav()
+				}
+				return
+			}
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.sidechat.create", opts, &out)
-		mygo.RunOnMain(func() {
-			if a.serverGenFor(sid) != gen {
-				return
-			}
-			if err != nil {
-				a.queueErrorToast(err)
-				return
-			}
-			bindCreated(out.Session, out.Index)
-		})
-	}()
+	}
+	for stashKey, stash := range a.term.sessionLayouts {
+		if stash != nil && stash.Blocks[rpID] != nil {
+			a.removeStashedPane(stashKey, stash, rpID)
+			return
+		}
+	}
+	for ownerKey, hidden := range a.hiddenRightPanels {
+		if hidden != nil && hidden.Block != nil && hidden.Block.ID == rpID {
+			a.destroyHiddenRightPanel(ownerKey)
+			return
+		}
+	}
 }
 
 func (a *app) closeRightPanelSurface(rpID string, rp *rightPanelPane, surfID string) {
+	a.closeRightPanelSurfaceInternal(rpID, rp, surfID, true)
+}
+
+func (a *app) closeRightPanelSurfaceInternal(rpID string, rp *rightPanelPane, surfID string, recordHistory bool) {
 	if rp == nil {
 		return
 	}
@@ -879,19 +1794,56 @@ func (a *app) closeRightPanelSurface(rpID string, rp *rightPanelPane, surfID str
 		return
 	}
 	target := rp.surfaces[idx]
-	a.destroyRightPanelSurfaceResources(rpID, target)
+	if recordHistory {
+		a.recordClosedRightPanelTab(rpID, target)
+	}
+	activeChanged := rp.activeSurfaceID == surfID
 	rp.surfaces = append(rp.surfaces[:idx], rp.surfaces[idx+1:]...)
-	if rp.activeSurfaceID == surfID {
+	if activeChanged {
 		if len(rp.surfaces) == 0 {
 			rp.activeSurfaceID = ""
 		} else if idx < len(rp.surfaces) {
 			rp.activeSurfaceID = rp.surfaces[idx].ID
+			rp.revealSurfaceID = rp.activeSurfaceID
 		} else {
 			rp.activeSurfaceID = rp.surfaces[len(rp.surfaces)-1].ID
+			rp.revealSurfaceID = rp.activeSurfaceID
 		}
+	}
+	a.destroyRightPanelSurfaceResources(rpID, target)
+	if len(rp.surfaces) == 0 {
+		a.closeEmptyRightPanel(rpID)
+	} else if activeChanged {
+		a.focusActiveRightPanelSurface(rpID)
 	}
 	a.syncAgentAttachments()
 	a.invalidateAllWindows()
+}
+
+func (a *app) closeActiveRightPanelSurface(rpID string) bool {
+	if a == nil || rpID == "" || a.rightPanels == nil {
+		return false
+	}
+	rp := a.rightPanels[rpID]
+	if rp == nil || len(rp.surfaces) == 0 {
+		return false
+	}
+	surfID := rp.activeSurfaceID
+	found := false
+	for _, s := range rp.surfaces {
+		if s.ID == surfID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		surfID = rp.surfaces[len(rp.surfaces)-1].ID
+	}
+	a.closeRightPanelSurface(rpID, rp, surfID)
+	if len(rp.surfaces) > 0 {
+		a.recordWorkspaceNav()
+	}
+	return true
 }
 
 func (a *app) closeOtherRightPanelSurfaces(rpID string, rp *rightPanelPane, keepID string) {
@@ -899,18 +1851,29 @@ func (a *app) closeOtherRightPanelSurfaces(rpID string, rp *rightPanelPane, keep
 		return
 	}
 	kept := make([]*rightPanelSurface, 0, 1)
+	var removed []*rightPanelSurface
 	for _, s := range rp.surfaces {
 		if s.ID == keepID {
 			kept = append(kept, s)
 		} else {
-			a.destroyRightPanelSurfaceResources(rpID, s)
+			removed = append(removed, s)
 		}
 	}
 	rp.surfaces = kept
 	if len(kept) > 0 {
 		rp.activeSurfaceID = kept[0].ID
+		rp.revealSurfaceID = kept[0].ID
 	} else {
 		rp.activeSurfaceID = ""
+	}
+	for _, s := range removed {
+		a.recordClosedRightPanelTab(rpID, s)
+		a.destroyRightPanelSurfaceResources(rpID, s)
+	}
+	if len(rp.surfaces) == 0 {
+		a.closeEmptyRightPanel(rpID)
+	} else {
+		a.focusActiveRightPanelSurface(rpID)
 	}
 	a.syncAgentAttachments()
 	a.invalidateAllWindows()
@@ -931,6 +1894,7 @@ func (a *app) closeRightOfRightPanelSurface(rpID string, rp *rightPanelPane, fro
 		return
 	}
 	for _, s := range rp.surfaces[idx+1:] {
+		a.recordClosedRightPanelTab(rpID, s)
 		a.destroyRightPanelSurfaceResources(rpID, s)
 	}
 	rp.surfaces = rp.surfaces[:idx+1]
@@ -943,6 +1907,8 @@ func (a *app) closeRightOfRightPanelSurface(rpID string, rp *rightPanelPane, fro
 	}
 	if !stillExists {
 		rp.activeSurfaceID = fromID
+		rp.revealSurfaceID = fromID
+		a.focusActiveRightPanelSurface(rpID)
 	}
 	a.syncAgentAttachments()
 	a.invalidateAllWindows()
@@ -952,11 +1918,14 @@ func (a *app) closeAllRightPanelSurfaces(rpID string, rp *rightPanelPane) {
 	if rp == nil {
 		return
 	}
-	for _, s := range rp.surfaces {
-		a.destroyRightPanelSurfaceResources(rpID, s)
-	}
+	surfaces := rp.surfaces
 	rp.surfaces = nil
 	rp.activeSurfaceID = ""
+	for _, s := range surfaces {
+		a.recordClosedRightPanelTab(rpID, s)
+		a.destroyRightPanelSurfaceResources(rpID, s)
+	}
+	a.closeEmptyRightPanel(rpID)
 	a.syncAgentAttachments()
 	a.invalidateAllWindows()
 }
@@ -1006,35 +1975,15 @@ func (a *app) ensureRightPanelPRs(rpID string, rp *rightPanelPane, serverID, roo
 	rp.prServerID = sid
 	rp.prRootPath = cleanRoot
 
-	if sid == localServerID && (!a.runtimeReady || a.serverClientFor(sid) == nil) {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			defer cancel()
-			out, _ := kongd.GitPullRequests(ctx, cleanRoot)
-			mygo.RunOnMain(func() {
-				cur := a.rightPanels[rpID]
-				if cur == nil || cur.prRootPath != cleanRoot {
-					return
-				}
-				cur.prLoading = false
-				cur.prLoaded = true
-				cur.prFetchedAt = time.Now()
-				cur.prOut = out
-				a.invalidateAllWindows()
-			})
-		}()
-		return
-	}
-
-	client := a.serverClientFor(sid)
-	if client == nil {
+	if !a.hasControlBackendFor(sid) {
 		rp.prLoading = false
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
 		defer cancel()
-		out, err := client.FSGitPullRequests(ctx, cleanRoot)
+		var out kongd.FSGitPullRequestsOutput
+		_, err := a.callServerNode(ctx, sid, "fs.git_prs", kongd.FSGitPullRequestsInput{Path: cleanRoot}, &out)
 		mygo.RunOnMain(func() {
 			cur := a.rightPanels[rpID]
 			if cur == nil || cur.prRootPath != cleanRoot {
@@ -1051,80 +2000,58 @@ func (a *app) ensureRightPanelPRs(rpID string, rp *rightPanelPane, serverID, roo
 	}()
 }
 
-func (a *app) refreshRightPanelSimulators(rpID string, rp *rightPanelPane, force bool) {
-	if runtime.GOOS != "darwin" || rp == nil || (!force && (rp.simLoaded || rp.simLoading)) {
-		return
+func (a *app) openRightPanelDeviceTarget(anchorBlockID string, target deviceTargetRef) string {
+	rpID := a.ensureWorkspaceRightPanelOpen(anchorBlockID)
+	if rpID == "" {
+		return ""
 	}
-	rp.simLoading = true
-	rp.simErr = ""
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		xcrunBin, err := exec.LookPath("xcrun")
-		var items []simDeviceItem
-		var errText string
-		if err == nil {
-			cmd := exec.CommandContext(ctx, xcrunBin, "simctl", "list", "devices", "available", "-j")
-			var stdout bytes.Buffer
-			cmd.Stdout = &stdout
-			if runErr := cmd.Run(); runErr == nil {
-				var payload struct {
-					Devices map[string][]struct {
-						UDID        string `json:"udid"`
-						Name        string `json:"name"`
-						State       string `json:"state"`
-						IsAvailable bool   `json:"isAvailable"`
-					} `json:"devices"`
-				}
-				if json.Unmarshal(stdout.Bytes(), &payload) == nil {
-					for runtimeKey, list := range payload.Devices {
-						shortRuntime := runtimeKey
-						if idx := strings.LastIndex(runtimeKey, "SimRuntime."); idx >= 0 {
-							shortRuntime = strings.ReplaceAll(runtimeKey[idx+len("SimRuntime."):], "-", " ")
-						}
-						for _, d := range list {
-							if !d.IsAvailable || strings.TrimSpace(d.UDID) == "" {
-								continue
-							}
-							items = append(items, simDeviceItem{
-								UDID:    d.UDID,
-								Name:    d.Name,
-								Runtime: shortRuntime,
-								State:   d.State,
-							})
-						}
-					}
-					sort.Slice(items, func(i, j int) bool {
-						bi := items[i].State == "Booted"
-						bj := items[j].State == "Booted"
-						if bi != bj {
-							return bi
-						}
-						if items[i].Runtime != items[j].Runtime {
-							return items[i].Runtime > items[j].Runtime
-						}
-						return items[i].Name < items[j].Name
-					})
-					if len(items) > 18 {
-						items = items[:18]
-					}
-				}
-			} else {
-				errText = runErr.Error()
-			}
-		}
-		mygo.RunOnMain(func() {
-			cur := a.rightPanels[rpID]
-			if cur == nil {
-				return
-			}
-			cur.simLoading = false
-			cur.simLoaded = true
-			cur.simDevices = items
-			cur.simErr = errText
+	rp := a.ensureRightPanelPane(rpID)
+	wantKey := target.key()
+	for _, existing := range rp.surfaces {
+		if existing.Kind == rpKindDevice && existing.DeviceTarget != nil && existing.DeviceTarget.key() == wantKey {
+			rp.activeSurfaceID = existing.ID
+			rp.revealSurfaceID = existing.ID
+			a.refreshDeviceDetailAsync(target.ServerID, target.HostID, target.DeviceID, false)
 			a.invalidateAllWindows()
-		})
-	}()
+			return existing.ID
+		}
+	}
+	for _, existing := range rp.surfaces {
+		if existing.Kind == rpKindDevice && existing.DeviceTarget == nil {
+			cp := target
+			existing.DeviceTarget = &cp
+			if target.Name != "" {
+				existing.Title = target.Name
+			}
+			if existing.DevicePresentation == "" {
+				existing.DevicePresentation = "phone"
+			}
+			rp.activeSurfaceID = existing.ID
+			rp.revealSurfaceID = existing.ID
+			a.refreshDeviceDetailAsync(target.ServerID, target.HostID, target.DeviceID, true)
+			a.invalidateAllWindows()
+			return existing.ID
+		}
+	}
+	rp.nextSurfSeq++
+	cp := target
+	title := target.Name
+	if title == "" {
+		title = a.msg().RpSurfaceDevice()
+	}
+	surf := &rightPanelSurface{
+		ID:                 fmt.Sprintf("rps-%d", rp.nextSurfSeq),
+		Kind:               rpKindDevice,
+		Title:              title,
+		DeviceTarget:       &cp,
+		DevicePresentation: "phone",
+	}
+	rp.surfaces = append(rp.surfaces, surf)
+	rp.activeSurfaceID = surf.ID
+	rp.revealSurfaceID = surf.ID
+	a.refreshDeviceDetailAsync(target.ServerID, target.HostID, target.DeviceID, true)
+	a.invalidateAllWindows()
+	return surf.ID
 }
 
 type rpLauncherOption struct {
@@ -1233,12 +2160,13 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 			run:            func() { a.openRightPanelSurface(anchorID, rpKindPRs, "") },
 		},
 		{
-			kind:      rpKindDevice,
-			label:     tx.RpSurfaceDevice(),
-			shortcut:  "M",
-			icon:      rpDeviceIcon,
-			available: a.isDesktopPlatform(),
-			run:       func() { a.openRightPanelSurface(anchorID, rpKindDevice, "") },
+			kind:           rpKindDevice,
+			label:          tx.RpSurfaceDevice(),
+			shortcut:       "M",
+			icon:           rpDeviceIcon,
+			available:      a.isDesktopPlatform() || (ownerChat != nil && normalizeServerID(ownerChat.ServerID) != localServerID),
+			disabledReason: tx.RpDisabledDeviceRemoteRequired(),
+			run:            func() { a.openRightPanelSurface(anchorID, rpKindDevice, "") },
 		},
 		{
 			kind:           rpKindRemoteDesktop,
@@ -1339,14 +2267,72 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		options = filtered
 	}
 
-	// Single-key shortcuts (B/T/F/D/P/L/M/S) and ArrowUp/ArrowDown/Enter when empty launcher is visible and right panel is focused.
+	// Single-key shortcuts (B/T/F/D/P/L/M/R/S/W) and ArrowUp/ArrowDown/Enter for "+" add-surface popover or empty launcher.
 	typingActive := a.agent.paletteOpen
+	rpOverlaysBlocked := a.agent.paletteOpen || a.screensaver.open || a.onboarding.open || a.usage.open || a.settings.inWindowOpen || a.agent.projectFilterOpen
 	if ownerChat != nil {
-		if chatPV := a.agent.panes[ownerChat.ID]; chatPV != nil && (chatPV.composerFocused || chatPV.tdCommitDialogOpen || chatPV.tdScriptModalOpen || chatPV.anyTDMenuOpen()) {
-			typingActive = true
+		if chatPV := a.agent.panes[ownerChat.ID]; chatPV != nil {
+			if chatPV.composerFocused || chatPV.tdCommitDialogOpen || chatPV.tdScriptModalOpen || chatPV.anyTDMenuOpen() {
+				typingActive = true
+			}
+			if chatPV.modelPickerOpen || chatPV.workspacePopoverOpen || chatPV.tdCommitDialogOpen || chatPV.tdScriptModalOpen || chatPV.anyTDMenuOpen() {
+				rpOverlaysBlocked = true
+			}
 		}
 	}
-	if rp.activeSurfaceID == "" && win != nil && win.FocusedBlockID == blk.ID && !rp.addMenuOpen && !typingActive {
+	if activeSC := a.activeRightPanelSideChatBlock(blk); activeSC != nil {
+		if scPV := a.agent.panes[activeSC.ID]; scPV != nil && (scPV.modelPickerOpen || scPV.workspacePopoverOpen || scPV.composerTriggerKind != "") {
+			rpOverlaysBlocked = true
+		}
+	}
+	if rp.addMenuOpen && !a.agent.paletteOpen {
+		var availIndices []int
+		for i, opt := range options {
+			if opt.available {
+				availIndices = append(availIndices, i)
+			}
+		}
+		c.OnWindowShortcut(0, ui.KeyEscape, func() {
+			rp.addMenuOpen = false
+			rp.addMenuHighlightIdx = -1
+			c.Invalidate()
+		})
+		c.OnWindowShortcut(0, ui.KeyDown, func() {
+			if len(availIndices) > 0 {
+				rp.addMenuHighlightIdx = (rp.addMenuHighlightIdx + 1) % len(availIndices)
+				c.Invalidate()
+			}
+		})
+		c.OnWindowShortcut(0, ui.KeyUp, func() {
+			if len(availIndices) > 0 {
+				if rp.addMenuHighlightIdx <= 0 {
+					rp.addMenuHighlightIdx = len(availIndices) - 1
+				} else {
+					rp.addMenuHighlightIdx--
+				}
+				c.Invalidate()
+			}
+		})
+		c.OnWindowShortcut(0, ui.KeyEnter, func() {
+			if rp.addMenuHighlightIdx >= 0 && rp.addMenuHighlightIdx < len(availIndices) {
+				rp.addMenuOpen = false
+				chosen := options[availIndices[rp.addMenuHighlightIdx]]
+				rp.addMenuHighlightIdx = -1
+				chosen.run()
+			}
+		})
+		for _, opt := range options {
+			item := opt
+			if item.available && len(item.shortcut) == 1 && item.shortcut[0] >= 'A' && item.shortcut[0] <= 'Z' {
+				k := ui.KeyA + ui.Key(item.shortcut[0]-'A')
+				c.OnWindowShortcut(0, k, func() {
+					rp.addMenuOpen = false
+					rp.addMenuHighlightIdx = -1
+					item.run()
+				})
+			}
+		}
+	} else if rp.activeSurfaceID == "" && win != nil && win.FocusedBlockID == blk.ID && !typingActive {
 		var availIndices []int
 		for i, opt := range options {
 			if opt.available {
@@ -1382,6 +2368,19 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 					item.run()
 				})
 			}
+		}
+	} else if win != nil && win.FocusedBlockID == blk.ID && len(rp.surfaces) >= 2 && !rpOverlaysBlocked {
+		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() {
+			a.cycleRightPanelSurface(blk.ID, -1)
+		})
+		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() {
+			a.cycleRightPanelSurface(blk.ID, 1)
+		})
+		for idx := 0; idx < 9; idx++ {
+			targetIdx := idx
+			c.OnWindowShortcut(ui.Cmd, ui.Key1+ui.Key(targetIdx), func() {
+				a.selectRightPanelSurfaceAt(blk.ID, targetIdx)
+			})
 		}
 	}
 
@@ -1440,7 +2439,7 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			}
 			ui.Row(c.Key("rp-tabbar-left-" + blk.ID)).FillHeight().Grow(1).Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
 				if len(rp.surfaces) > 0 {
-					tabsScroll := ui.ScrollHorizontal(c.Key("rp-tabs-scroll-" + blk.ID)).
+					tabsScroll := ui.ScrollHorizontal(c.Key("rp-tabs-scroll-"+blk.ID)).
 						FillHeight().Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).
 						TrackScroll(&rp.tabScroll).
 						ScrollbarAxes(true, false).
@@ -1468,6 +2467,9 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 						return false
 					})
 					tabsScroll.Children(func() {
+						canReorder := len(rp.surfaces) > 1 && !touch
+						var dragMoveID, dragTargetID string
+						var dragMoveBefore bool
 						for i, s := range rp.surfaces {
 							surfItem := s
 							idx := i
@@ -1504,6 +2506,44 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 							} else if tabRow.Hovered() {
 								tabRow.Background(p.Hover)
 							}
+							tabRow.HandleInput(func(ev ui.InputEvent) bool {
+								if ev.Button != 2 {
+									return false
+								}
+								switch ev.Kind {
+								case ui.InputPointerDown:
+									return true
+								case ui.InputPointerUp:
+									if !ev.Canceled {
+										a.closeRightPanelSurface(blk.ID, rp, surfItem.ID)
+									}
+									return true
+								}
+								return false
+							})
+							if canReorder {
+								drag, dropped := ui.Drop[rightPanelTabDrag](tabRow)
+								if !dropped {
+									drag, _ = ui.DragOver[rightPanelTabDrag](tabRow)
+								}
+								if drag.rpID == blk.ID && drag.surfID != "" && drag.surfID != surfItem.ID {
+									from := slices.IndexFunc(rp.surfaces, func(x *rightPanelSurface) bool { return x.ID == drag.surfID })
+									if from >= 0 {
+										before := from > idx
+										if dropped {
+											dragMoveID, dragTargetID, dragMoveBefore = drag.surfID, surfItem.ID, before
+										} else {
+											tabRow.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+												x := r.X
+												if !before {
+													x += r.W - 2
+												}
+												pt.Fill(ui.Rect{X: x, Y: r.Y + 4, W: 2, H: max(0, r.H-8)}, p.Accent, 1)
+											})
+										}
+									}
+								}
+							}
 							tabIcon := rightPanelSurfaceIcon(surfItem.Kind, surfItem.FilePath)
 							tabFg := tones.Secondary
 							if isActive {
@@ -1511,8 +2551,14 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 							}
 							disableTabMotion := a.agentMotionDisabled(c)
 							tabRow.Children(func() {
-								selBtn := ui.ButtonBase(c.Key("rp-tab-sel-"+surfItem.ID)).Height(tabSelH).Gap(5).
+								selBtn := ui.ButtonBase(c.Key("rp-tab-sel-" + surfItem.ID)).Height(tabSelH).Gap(5).
 									AlignItems(ui.Center).Label(tabTitle).AccessSelected(isActive)
+								if canReorder {
+									selBtn.Drag(rightPanelTabDrag{rpID: blk.ID, surfID: surfItem.ID})
+									if selBtn.Dragging() {
+										tabRow.Opacity(0.42)
+									}
+								}
 								if selBtn.Pressed() && !isActive {
 									tabRow.Background(p.Pressed)
 								}
@@ -1532,35 +2578,7 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 								})
 								selBtn.OnClick(func() {
 									a.touchHapticSelection(c)
-									prevActive := rp.activeSurfaceID
-									rp.activeSurfaceID = surfItem.ID
-									rp.revealSurfaceID = surfItem.ID
-									if win != nil {
-										win.FocusedBlockID = blk.ID
-									}
-									if prevActive != surfItem.ID {
-										st := a.remoteDesktopState()
-										if st.open && st.embeddedRPBlockID == blk.ID && st.embeddedSurfaceID == prevActive {
-											if st.leaseID != "" && len(st.modifiers) > 0 {
-												releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.modifiers, st.target.DisplayID)
-											}
-											a.syncRemoteDesktopNativeInteraction()
-										}
-									}
-									if surfItem.Kind == rpKindSideChat && surfItem.SubBlockID != "" {
-										a.agent.ensurePaneView(surfItem.SubBlockID).composerHandle.Focus()
-									} else if surfItem.Kind == rpKindWire && surfItem.SubBlockID != "" {
-										if subBlk := wl.Blocks[surfItem.SubBlockID]; subBlk != nil {
-											sessID := firstNonEmptyString(subBlk.OwnerSessionID, subBlk.SessionID)
-											if sessID != "" {
-												a.fetchCodexWireTrace(sessID, false)
-											}
-										}
-									} else if surfItem.Kind == rpKindRemoteDesktop {
-										a.syncRemoteDesktopNativeInteraction()
-									}
-									a.recordWorkspaceNav()
-									c.Services().Invalidate()
+									a.activateRightPanelSurface(blk.ID, rp, surfItem.ID)
 								})
 
 								closeBtn := ui.ButtonBase(c.Key("rp-tab-close-"+surfItem.ID)).Size(tabCloseSz, tabCloseSz).Radius(6).Center().Shrink(0).
@@ -1627,6 +2645,15 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 									run:   func() { a.closeRightOfRightPanelSurface(blk.ID, rp, surfID) },
 								})
 							}
+							if a.hasClosedRightPanelTabs(win, blk) {
+								tabItems = append(tabItems,
+									phoneActionSheetItem{separator: true},
+									phoneActionSheetItem{
+										label: tx.RpTabReopenClosed(),
+										run:   func() { a.reopenLastClosedRightPanelTab(blk.ID) },
+									},
+								)
+							}
 							if len(rp.surfaces) > 1 {
 								tabItems = append(tabItems,
 									phoneActionSheetItem{separator: true},
@@ -1638,6 +2665,9 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 								)
 							}
 							a.attachAdaptiveContextMenu(c, p, tabRow, "rp-tab-actions-"+blk.ID+"-"+surfItem.ID, tabTitle, tabItems)
+						}
+						if dragMoveID != "" {
+							a.moveRightPanelSurface(blk.ID, rp, dragMoveID, dragTargetID, dragMoveBefore)
 						}
 					})
 				}
@@ -1663,6 +2693,7 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 				})
 				addBtn.OnClick(func() {
 					rp.addMenuOpen = !rp.addMenuOpen
+					rp.addMenuHighlightIdx = -1
 					c.Services().Invalidate()
 				})
 				if rp.addMenuOpen || isPhoneWorkspace(c) {
@@ -1678,8 +2709,15 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 								if sheet || touch {
 									rowH = 44
 								}
+								availRank := 0
 								for _, opt := range options {
 									item := opt
+									myRank := -1
+									if item.available {
+										myRank = availRank
+										availRank++
+									}
+									isAddHighlighted := item.available && rp.addMenuHighlightIdx == myRank
 									row := ui.ButtonBase(c.Key("rp-add-opt-"+blk.ID+"-"+item.kind)).
 										FillWidth().Height(rowH).Padding(0, 10).Radius(8).Gap(10).AlignItems(ui.Center).
 										Label(item.label).Disabled(!item.available)
@@ -1695,7 +2733,7 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 									if item.available {
 										if row.Pressed() {
 											row.Background(p.Pressed)
-										} else if row.Hovered() {
+										} else if row.Hovered() || isAddHighlighted {
 											row.Background(surf.RowHover)
 										}
 									}
@@ -1717,6 +2755,7 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 											return
 										}
 										rp.addMenuOpen = false
+										rp.addMenuHighlightIdx = -1
 										item.run()
 									})
 								}
@@ -1849,7 +2888,7 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 				launcherBotPad = max(launcherBotPad, a.viewport.HWBottom+16)
 			}
 			disableLauncherMotion := a.agentMotionDisabled(c)
-			ui.Scroll(c.Key("rp-empty-launcher-"+blk.ID)).Grow(1).FillWidth().MinHeight(0).Children(func() {
+			ui.Scroll(c.Key("rp-empty-launcher-" + blk.ID)).Grow(1).FillWidth().MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(16, 20, launcherBotPad, 20).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Width(min(float32(336), max(float32(220), contentPaneW-40))).Gap(launchGap).Children(func() {
 						ui.Box(c).FillWidth().Padding(0, 0, 10, 0).Center().Children(func() {
@@ -1923,7 +2962,23 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		if activeSurf == nil {
 			return
 		}
-		ui.Column(c.Key("rp-body-" + activeSurf.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Children(func() {
+		// Only the visible Device tab streams video; pause hidden tabs without closing sessions.
+		for _, s := range rp.surfaces {
+			if s.Kind != rpKindDevice || s.DeviceView == nil || s.DeviceView.IsDestroyed() {
+				continue
+			}
+			wantPaused := s.ID != activeSurf.ID
+			if s.DeviceViewPaused != wantPaused {
+				s.DeviceViewPaused = wantPaused
+				if wantPaused {
+					a.evalDeviceWebView(s.DeviceView, "window.__kongDevice && window.__kongDevice.pause()")
+				} else {
+					a.evalDeviceWebView(s.DeviceView, "window.__kongDevice && window.__kongDevice.resume()")
+				}
+			}
+		}
+		bodyHost := ui.Column(c.Key("rp-body-" + activeSurf.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0)
+		bodyHost.Children(func() {
 			switch activeSurf.Kind {
 			case rpKindBrowser:
 				a.renderRightPanelBrowserSurface(c, t, p, tones, surf, tx, blk.ID, activeSurf, ownerChat)
@@ -1948,7 +3003,7 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			case rpKindPRs:
 				a.renderRightPanelLinkedPRsSurface(c, t, p, tones, surf, tx, blk.ID, rp, ownerChat, sid, root)
 			case rpKindDevice:
-				a.renderRightPanelDeviceSurface(c, t, p, tones, surf, tx, blk.ID, rp)
+				a.renderRightPanelDeviceSurfaceV2(c, t, p, tones, surf, tx, blk.ID, rp, activeSurf, ownerChat, sid)
 			case rpKindRemoteDesktop:
 				a.renderRightPanelRemoteDesktopSurface(c, p, tones, tx, blk.ID, rp, activeSurf, ownerChat, contentPaneW)
 			case rpKindSideChat:
@@ -1964,6 +3019,9 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 					a.renderWireInspectorBlock(c, t, p, m, subBlk, fadeContent, contentPaneW)
 				}
 			}
+			if activeSurf.Kind != rpKindSideChat {
+				a.renderPanelSelectionOverlay(c, t, p, tones, tx, blk, ownerChat, bodyHost, activeSurf.ID)
+			}
 		})
 	})
 }
@@ -1976,16 +3034,23 @@ func (a *app) renderRightPanelSideChatSurface(
 	if subBlk == nil {
 		return
 	}
+	var sideSess agentsvc.Session
+	hasSideSess := false
 	if subBlk.SessionID != "" {
 		if sess, ok := a.agentFindSession(subBlk.SessionID); ok && sess.IsSideChat() {
-			barH := a.touchControlSize(c, 32)
-			ui.Row(c.Key("rp-sidechat-bar-"+subBlk.ID)).FillWidth().Height(barH).Shrink(0).
-				Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-				a.renderAgentSideChatHeader(c, p, tones, tx, wl, subBlk, sess, contentPaneW, headerActionTone, false, false)
-			})
-			if surf.HeaderHairline.A > 0 {
-				ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
-			}
+			sideSess, hasSideSess = sess, true
+		}
+	} else if sess, ok := a.draftSideChatPreviewSession(subBlk, a.agent.panes[subBlk.ID]); ok {
+		sideSess, hasSideSess = sess, true
+	}
+	if hasSideSess {
+		barH := a.touchControlSize(c, 32)
+		ui.Row(c.Key("rp-sidechat-bar-"+subBlk.ID)).FillWidth().Height(barH).Shrink(0).
+			Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+			a.renderAgentSideChatHeader(c, p, tones, tx, wl, subBlk, sideSess, contentPaneW, headerActionTone, false, false)
+		})
+		if surf.HeaderHairline.A > 0 {
+			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
 		}
 	}
 	ui.Column(c.Key("rp-sidechat-body-" + subBlk.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Children(func() {
@@ -2040,24 +3105,24 @@ func (a *app) handleRightPanelBrowserRenderProcessGone(s *rightPanelSurface, wv 
 			s.BrowserCrashRecoveries++
 			if s.InlineRyugi != nil && !a.inlineRyugiCanFinish(s.InlineRyugi, s.ExtensionPreview) {
 				s.BrowserURL = ""
-				a.invalidateAllWindows()
+				a.invalidateExtensionSurface(s)
 				return
 			}
 			a.loadExtensionArtifactPreview(s.ExtensionPreview, s)
 			return
 		}
 		s.BrowserErr = firstNonEmptyString(strings.TrimSpace(reason), "Web view process terminated.")
-		a.invalidateAllWindows()
+		a.invalidateExtensionSurface(s)
 		return
 	}
 	if s.BrowserCrashRecoveries < 1 && s.BrowserURL != "" {
 		s.BrowserCrashRecoveries++
 		a.navigateRightPanelBrowser(s, s.BrowserURL)
-		a.invalidateAllWindows()
+		a.invalidateExtensionSurface(s)
 		return
 	}
 	s.BrowserErr = firstNonEmptyString(strings.TrimSpace(reason), "Web view process terminated.")
-	a.invalidateAllWindows()
+	a.invalidateExtensionSurface(s)
 }
 
 func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
@@ -2094,7 +3159,11 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 		}
 		s.ExtensionLocale = ""
 	}
-	if a.runtimeReady && a.win != nil && !a.win.IsDestroyed() {
+	host := s.BrowserWindow
+	if host == nil {
+		host = a.win
+	}
+	if a.runtimeReady && host != nil && !host.IsDestroyed() {
 		created := false
 		if s.BrowserView == nil || s.BrowserView.IsDestroyed() {
 			pageOpts := mygo.PageOptions{Untrusted: true}
@@ -2102,7 +3171,7 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 				pageOpts.PreloadScript = extensionLocalePreloadScript(extLocaleTag)
 				pageOpts.PreloadAllFrames = true
 			}
-			wv, wErr := a.win.NewWebView(mygo.WebViewOptions{BackgroundColor: "#ffffff", Page: pageOpts})
+			wv, wErr := host.NewWebView(mygo.WebViewOptions{BackgroundColor: "#ffffff", Page: pageOpts})
 			if wErr != nil {
 				s.BrowserErr = wErr.Error()
 				return
@@ -2117,7 +3186,7 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 			wv.Page().OnDidFailLoad(func(err *mygo.LoadError) {
 				if s.BrowserView == wv && rightPanelBrowserMatchesLoadError(s, err) {
 					s.BrowserErr = firstNonEmptyString(strings.TrimSpace(err.Description), "Failed to load page.")
-					a.invalidateAllWindows()
+					a.invalidateExtensionSurface(s)
 				}
 			})
 			wv.Page().OnRenderProcessGone(func(reason string) {
@@ -2133,12 +3202,35 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 				}
 				s.Title = title
 				a.rememberInlineRyugiTitle(s.ExtensionPreview, title)
-				a.invalidateAllWindows()
+				a.invalidateExtensionSurface(s)
 			})
+		}
+		loadTargetURL := norm
+		if s.ExtensionPreview == nil {
+			if port, subpath, ok := nodebridge.ParseLocalhostURL(norm); ok && a.activeKongdClient() != nil {
+				targetNode := a.targetNodeID(s.BrowserNodeID)
+				if s.BrowserBridgePort > 0 && (s.BrowserBridgePort != port || s.BrowserBridgeNodeID != targetNode) {
+					a.nodeBridge.CloseLoopbackPort(s.BrowserBridgeNodeID, s.BrowserBridgePort)
+					s.BrowserBridgePort = 0
+					s.BrowserBridgeNodeID = ""
+				}
+				bridgedURL, bErr := a.nodeBridge.EnsureLoopbackPortURL(a.activeKongdClient, targetNode, port, subpath)
+				if bErr != nil {
+					s.BrowserErr = bErr.Error()
+					return
+				}
+				s.BrowserBridgeNodeID = targetNode
+				s.BrowserBridgePort = port
+				loadTargetURL = bridgedURL
+			} else if s.BrowserBridgePort > 0 {
+				a.nodeBridge.CloseLoopbackPort(s.BrowserBridgeNodeID, s.BrowserBridgePort)
+				s.BrowserBridgePort = 0
+				s.BrowserBridgeNodeID = ""
+			}
 		}
 		if !created && sameURL && s.ExtensionPreview != nil {
 			s.BrowserView.Page().ReloadIgnoringCache()
-		} else if lErr := s.BrowserView.Page().LoadURL(norm); lErr != nil {
+		} else if lErr := s.BrowserView.Page().LoadURL(loadTargetURL); lErr != nil {
 			s.BrowserErr = lErr.Error()
 			return
 		}
@@ -2172,7 +3264,7 @@ func (a *app) renderRightPanelBrowserSurface(
 ) {
 	if s.InlineRyugi != nil {
 		ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			a.renderRyugiPage(c, t, p, tx, s, true)
+			a.renderExtensionPage(c, t, p, tx, s, true)
 		})
 		return
 	}
@@ -2249,7 +3341,7 @@ func (a *app) renderRightPanelBrowserSurface(
 		return
 	}
 
-	ui.Column(c.Key("rp-browser-empty-"+s.ID)).Grow(1).FillWidth().MinHeight(0).Center().Padding(24).Gap(10).Children(func() {
+	ui.Column(c.Key("rp-browser-empty-" + s.ID)).Grow(1).FillWidth().MinHeight(0).Center().Padding(24).Gap(10).Children(func() {
 		rpBrowserIcon.standardView(c, tones.Tertiary)
 		if s.BrowserURL != "" {
 			ui.Text(c, s.BrowserURL).Font(a.monoFontFamily()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
@@ -2376,8 +3468,10 @@ func (a *app) renderRightPanelSinglePRSurface(
 	}
 	pr := *target
 	s.Title = fmt.Sprintf("PR #%d", pr.Number)
-	ui.Scroll(c.Key("rp-pr-scroll-" + s.ID)).Fill().TrackScroll(&rp.prScroll).ScrollbarAxes(false, true).Children(func() {
-		ui.Column(c).FillWidth().Padding(16).Gap(10).Children(func() {
+	ui.Scroll(c.Key("rp-pr-scroll-"+s.ID)).Fill().TrackScroll(&rp.prScroll).ScrollbarAxes(false, true).Children(func() {
+		prCol := ui.Column(c.Key("rp-pr-col-" + s.ID)).FillWidth().Padding(16).Gap(10).Selectable()
+		a.attachPanelSelectable(c, rpID, textSelectionSource{Kind: "pr"}, prCol)
+		prCol.Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				stLabel, stBg, stFg := prStateBadgeColors(p, tx, pr)
 				agentReqPillBadge(c, stBg, ui.Color{}, stFg, stLabel, false)
@@ -2433,7 +3527,7 @@ func (a *app) renderRightPanelLinkedPRsSurface(
 	if ownerChat != nil {
 		anchorID = ownerChat.ID
 	}
-	ui.Scroll(c.Key("rp-prs-list-" + rpID)).Fill().TrackScroll(&rp.prScroll).ScrollbarAxes(false, true).Children(func() {
+	ui.Scroll(c.Key("rp-prs-list-"+rpID)).Fill().TrackScroll(&rp.prScroll).ScrollbarAxes(false, true).Children(func() {
 		ui.Column(c).FillWidth().Padding(10).Gap(4).Children(func() {
 			for _, item := range rp.prOut.PullRequests {
 				pr := item
@@ -2455,125 +3549,6 @@ func (a *app) renderRightPanelLinkedPRsSurface(
 				})
 				row.OnClick(func() {
 					a.openRightPanelSurface(anchorID, rpKindPR, strconv.Itoa(pr.Number))
-				})
-			}
-		})
-	})
-}
-
-func (a *app) renderRightPanelDeviceSurface(
-	c *ui.Context, _ *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, rpID string, rp *rightPanelPane,
-) {
-	showSimulators := runtime.GOOS == "darwin"
-	if showSimulators {
-		a.refreshRightPanelSimulators(rpID, rp, false)
-	}
-	headerTitle := tx.RpDeviceHostsTitle()
-	if showSimulators {
-		headerTitle = tx.RpDeviceSimulatorsTitle()
-	}
-	ui.Row(c.Key("rp-dev-bar-"+rpID)).FillWidth().Height(34).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-		rpDeviceIcon.standardView(c, p.Accent).Shrink(0)
-		ui.Text(c, headerTitle).FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).SingleLine()
-
-		if showSimulators {
-			simAppBtn := ui.ButtonBase(c.Key("rp-dev-open-sim-"+rpID)).Height(24).Padding(0, 8).Radius(6).Center().
-				Label(tx.RpDeviceOpenSimulatorApp()).Background(surf.SegmentTrackBg)
-			simAppBtn.Children(func() {
-				ui.Text(c, tx.RpDeviceOpenSimulatorApp()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
-			})
-			simAppBtn.OnClick(func() {
-				if a.runtimeReady {
-					go func() {
-						_ = exec.Command("open", "-a", "Simulator").Run()
-					}()
-				}
-			})
-
-			refBtn := ui.ButtonBase(c.Key("rp-dev-ref-"+rpID)).Size(24, 24).Radius(5).Center().
-				Label(tx.ExplorerRefresh()).Tooltip(tx.ExplorerRefresh())
-			if refBtn.Hovered() {
-				refBtn.Background(p.Hover)
-			}
-			refBtn.Children(func() { refreshIcon.actionView(c, tones.Secondary) })
-			refBtn.OnClick(func() { a.refreshRightPanelSimulators(rpID, rp, true) })
-		}
-	})
-	if surf.HeaderHairline.A > 0 {
-		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
-	}
-
-	ui.Scroll(c.Key("rp-dev-scroll-" + rpID)).Grow(1).FillWidth().MinHeight(0).TrackScroll(&rp.devScroll).ScrollbarAxes(false, true).Children(func() {
-		ui.Column(c).FillWidth().Padding(12).Gap(6).Children(func() {
-			if showSimulators {
-				if len(rp.simDevices) == 0 {
-					ui.Text(c, tx.RpDeviceEmptySimulators()).FontSize(12).TextColor(tones.Secondary).Padding(8, 2)
-				}
-				for _, dev := range rp.simDevices {
-					item := dev
-					booted := item.State == "Booted"
-					ui.Row(c.Key("rp-sim-"+item.UDID)).FillWidth().Height(38).Padding(0, 10).Radius(8).Gap(8).
-						AlignItems(ui.Center).Background(surf.SegmentTrackBg.Alpha(0.55)).Children(func() {
-						rpDeviceIcon.standardView(c, func() ui.Color {
-							if booted {
-								return p.Success
-							}
-							return tones.Secondary
-						}()).Shrink(0)
-						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-							ui.Text(c, item.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-							ui.Text(c, item.Runtime).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
-						})
-						actLabel := tx.RpDeviceBoot()
-						if booted {
-							actLabel = tx.RpDeviceShutdown()
-						}
-						actBtn := ui.ButtonBase(c.Key("rp-sim-act-"+item.UDID)).Height(24).Padding(0, 8).Radius(6).Center().
-							Label(actLabel + " " + item.Name).Background(func() ui.Color {
-							if booted {
-								return p.SuccessContainer
-							}
-							return surf.SegmentTrackBg
-						}())
-						actBtn.Children(func() {
-							fg := p.Text
-							if booted {
-								fg = p.SuccessOnContainer
-							}
-							ui.Text(c, actLabel).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
-						})
-						actBtn.OnClick(func() {
-							if !a.runtimeReady {
-								return
-							}
-							udid := item.UDID
-							verb := "boot"
-							if booted {
-								verb = "shutdown"
-							}
-							go func() {
-								_ = exec.Command("xcrun", "simctl", verb, udid).Run()
-								if verb == "boot" {
-									_ = exec.Command("open", "-a", "Simulator").Run()
-								}
-								mygo.RunOnMain(func() {
-									a.refreshRightPanelSimulators(rpID, rp, true)
-								})
-							}()
-						})
-					})
-				}
-
-				// Connected hosts section
-				ui.Box(c).Height(6)
-				ui.Text(c, tx.RpDeviceHostsTitle()).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary)
-			}
-			for _, opt := range a.workspaceEnvironmentOptions(tx) {
-				ui.Row(c.Key("rp-host-"+opt.ServerID)).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(8).
-					AlignItems(ui.Center).Background(surf.SegmentTrackBg.Alpha(0.45)).Children(func() {
-					wsDeviceIcon.standardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, opt.Label).FontSize(12).FontWeight(500).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
 				})
 			}
 		})

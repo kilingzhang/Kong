@@ -23,7 +23,7 @@ func (a *app) renderMobileExtensionPreview(c *ui.Context, t *ui.Theme, p uiPalet
 			Background(p.Canvas).Children(func() {
 			ui.Column(c.Key("mobile-extension-preview-body")).Absolute().
 				Left(vp.SafeLeft).Top(vp.SafeTop).Right(vp.SafeRight).Bottom(0).Children(func() {
-				a.renderRyugiPage(c, t, p, tx, tab, false)
+				a.renderExtensionPage(c, t, p, tx, tab, false)
 			})
 			pillBg := p.Canvas.Alpha(0.88)
 			if t.Dark {

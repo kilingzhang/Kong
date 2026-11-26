@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"kong/internal/kongd"
 )
 
 func TestEstimateTextTokensAndFormat(t *testing.T) {
@@ -81,32 +85,35 @@ func TestGitFileInfoAndDiff(t *testing.T) {
 	run("add", "note.md")
 	run("commit", "-m", "initial")
 
-	info := loadGitFileInfo(path, time.Now())
-	if info.RepoRoot == "" || !info.Tracked || info.Status != "" || info.CommitHash == "" {
-		t.Fatalf("clean git info = %+v", info)
-	}
+	// Test client-side Git diff/info strictly over GatewayClient (kongd fs.git_info & fs.git_diff).
+	a := newApp()
+	gw := newFakeGateway("host:git-node")
+	gw.Handle("fs.git_info", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		return kongd.FSGitInfoOutput{IsRepo: true, Root: dir, Files: map[string]string{"note.md": "M", "new.txt": "?"}}, nil
+	})
+	gw.Handle("fs.git_diff", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		return kongd.FSGitDiffOutput{Diff: "+two\n"}, nil
+	})
+	gw.Handle("fs.read", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		return kongd.FSReadOutput{Content: "fresh\n"}, nil
+	})
+	a.setTestGateway(gw)
 
-	if err := os.WriteFile(path, []byte("one\ntwo\n"), 0o644); err != nil {
-		t.Fatal(err)
+	info := a.loadGitFileInfoForServer(localServerID, path, time.Now())
+	if info.RepoRoot != dir || !info.Tracked || info.Status != "M" {
+		t.Fatalf("modified git info via gateway = %+v", info)
 	}
-	info = readGitFileInfo(path)
-	if info.Status != "M" || !info.Tracked {
-		t.Fatalf("modified git info = %+v", info)
-	}
-	diff, kind, err := filePreviewGitDiff(info, path)
+	diff, kind, err := a.filePreviewGitDiffForServer(localServerID, info, path)
 	if err != nil || kind != "update" || !strings.Contains(diff, "+two") {
 		t.Fatalf("git diff kind=%q err=%v diff=%q", kind, err, diff)
 	}
 
 	untracked := filepath.Join(dir, "new.txt")
-	if err := os.WriteFile(untracked, []byte("fresh\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	uinfo := readGitFileInfo(untracked)
+	uinfo := a.loadGitFileInfoForServer(localServerID, untracked, time.Now())
 	if uinfo.Status != "U" || uinfo.Tracked {
-		t.Fatalf("untracked git info = %+v", uinfo)
+		t.Fatalf("untracked git info via gateway = %+v", uinfo)
 	}
-	udiff, ukind, err := filePreviewGitDiff(uinfo, untracked)
+	udiff, ukind, err := a.filePreviewGitDiffForServer(localServerID, uinfo, untracked)
 	if err != nil || ukind != "add" || !strings.Contains(udiff, "fresh") {
 		t.Fatalf("untracked diff kind=%q err=%v diff=%q", ukind, err, udiff)
 	}

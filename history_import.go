@@ -57,14 +57,18 @@ func (a *app) historyImportStateFor(serverID string) *historyImportState {
 	return &a.historyImport
 }
 
-// historyImportSection renders the import panel on the Integrations settings page.
-func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color) {
+// historyImportSection renders the import panel on the Sessions -> Import History subpage.
+func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
 	tx := a.tx(c)
 	target := a.effectiveSettingsTarget()
 	st := a.historyImportStateFor(target)
 	a.historyImportEnsureSelectionFor(target)
 
-	settingsHeading(c, p, tx.HistoryImportHeading())
+	first := false
+	if len(firstArg) > 0 {
+		first = firstArg[0]
+	}
+	settingsHeading(c, p, tx.HistoryImportHeading(), first)
 	ready := a.historyImportReady(st.projectID)
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.HistoryImportAgentTitle(), tx.HistoryImportAgentDesc(), func() {
@@ -184,10 +188,7 @@ func (a *app) historyImportReady(projectID string) bool {
 		return false
 	}
 	sid, _ := splitServerEntityID(projectID)
-	if normalizeServerID(sid) == localServerID {
-		return a.serverClientFor(localServerID) != nil || a.agent.localSvc != nil
-	}
-	return a.serverClientFor(sid) != nil
+	return a.hasControlBackendFor(sid)
 }
 
 func (a *app) historyImportUnavailableText(tx locales.Messages) string {
@@ -196,7 +197,7 @@ func (a *app) historyImportUnavailableText(tx locales.Messages) string {
 
 func (a *app) historyImportUnavailableTextFor(tx locales.Messages, projectID string) string {
 	sid, _ := splitServerEntityID(projectID)
-	if normalizeServerID(sid) != localServerID && a.serverClientFor(sid) == nil {
+	if normalizeServerID(sid) != localServerID && !a.hasControlBackendFor(sid) {
 		return tx.HistoryImportHostOffline()
 	}
 	return tx.HistoryImportServiceUnavailable()

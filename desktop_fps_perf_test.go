@@ -275,7 +275,8 @@ func BenchmarkDesktopSettingsArchive150Scroll(b *testing.B) {
 		})
 	}
 	a.agent.index.ArchivedSessions = archived
-	a.settings.selected = settingsCategoryIndex("archive")
+	a.settings.navigate(settingsCategoryIndex("sessions"))
+	a.settings.navigateSubpage("archive")
 	prefs := ui.Preferences{Pointer: ui.PointerFine, NoHover: false, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.settingsView, 920, 680, ui.TesterOptions{Preferences: prefs, Dark: true})
 	tt.SetScale(2)
@@ -385,7 +386,8 @@ func TestDesktopArchiveSettingsVirtualScrollAndCache(t *testing.T) {
 		})
 	}
 	a.agent.index.ArchivedSessions = archived
-	a.settings.selected = settingsCategoryIndex("archive")
+	a.settings.navigate(settingsCategoryIndex("sessions"))
+	a.settings.navigateSubpage("archive")
 	prefs := ui.Preferences{Pointer: ui.PointerFine, NoHover: false, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.settingsView, 920, 680, ui.TesterOptions{Preferences: prefs, Dark: true})
 	tt.SetScale(2)

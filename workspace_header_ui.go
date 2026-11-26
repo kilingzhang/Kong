@@ -429,9 +429,17 @@ func (a *app) renderAgentWorkspaceHeaderActions(
 				a.toggleWorkspaceTerminalSplit(blk.ID)
 			})
 
-			renderHdrBtn("ws-hdr-changes-"+blk.ID, wsChangesPanelIcon, tx.WorkspaceToggleChangesTooltip(), false, func() {
+			hiddenTabs := a.hiddenRightPanelTabCount(win, blk)
+			changesBtn := renderHdrBtn("ws-hdr-changes-"+blk.ID, wsChangesPanelIcon, tx.WorkspaceToggleChangesTooltip(), false, func() {
 				a.toggleWorkspaceRightPanel(blk.ID)
 			})
+			if hiddenTabs > 0 {
+				changesBtn.Tooltip(tx.WorkspaceToggleChangesHiddenTooltip(hiddenTabs))
+				changesBtn.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+					dotSz := float32(5)
+					pt.Fill(ui.Rect{X: r.X + r.W - dotSz - 3, Y: r.Y + 3, W: dotSz, H: dotSz}, p.Accent, dotSz/2)
+				})
+			}
 
 			if canClosePane {
 				renderHdrBtn("ws-hdr-close-"+blk.ID, closeIcon, tx.LayoutClosePane(), false, func() {
@@ -682,7 +690,7 @@ func (a *app) renderThreadDetailsCardBody(
 	surf := a.agentSurfaces(t, p)
 	tones := a.agentChatTones(t, p)
 	sid, root, proj, hasProj := a.agentBlockEffectiveServerAndRoot(blk)
-	remoteFS := a.shouldUseRemoteFS(sid)
+	canOpenShell := a.canOpenInLocalHostShell(sid)
 
 	var sum kongd.FSGitSummaryOutput
 	var sumLoading bool
@@ -708,7 +716,7 @@ func (a *app) renderThreadDetailsCardBody(
 	}
 
 	rawRunContext := a.isThreadDetailsItemVisible("runContext")
-	rawOpenIn := a.isThreadDetailsItemVisible("openIn") && hasProj && root != "" && a.isDesktopPlatform() && !remoteFS
+	rawOpenIn := a.isThreadDetailsItemVisible("openIn") && hasProj && root != "" && canOpenShell
 	rawScripts := a.isThreadDetailsItemVisible("scripts") && hasProj && root != ""
 	rawBranch := a.isThreadDetailsItemVisible("branch") && hasProj && root != ""
 	rawGitActions := a.isThreadDetailsItemVisible("gitActions") && hasProj && root != "" && sum.IsRepo
@@ -914,7 +922,7 @@ func (a *app) renderThreadDetailsCardBody(
 							tdStopIcon.standardView(c, p.Danger)
 						})
 						stopBtn.OnClick(func() {
-							stopLocalDevServerProcess(entry.PID)
+							a.stopWorkspaceDevServer(blk, entry.PID)
 							a.localServersCache.checkedAt = time.Time{}
 							c.Services().Invalidate()
 						})

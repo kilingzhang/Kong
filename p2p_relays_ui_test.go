@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"iter"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,36 +13,7 @@ import (
 	"kong/internal/testpreview"
 )
 
-type fakePersonalRelaysCloudBackend struct {
-	storedJSON string
-	putCount   int
-}
-
-func (f *fakePersonalRelaysCloudBackend) Status(context.Context) (applecloud.AccountStatus, error) {
-	return applecloud.AccountStatus{State: "available", AccountScope: "scope-test"}, nil
-}
-func (f *fakePersonalRelaysCloudBackend) FetchPeerHosts(context.Context, string, []string) ([]applecloud.CloudPeerHost, error) {
-	return nil, nil
-}
-func (f *fakePersonalRelaysCloudBackend) RequestPeerCredential(context.Context, string, string, string, string) error {
-	return nil
-}
-func (f *fakePersonalRelaysCloudBackend) RevokePeerCredentialRequest(context.Context, string, string) error {
-	return nil
-}
-func (f *fakePersonalRelaysCloudBackend) WatchNetwork(context.Context) iter.Seq2[string, error] {
-	return func(func(string, error) bool) {}
-}
-func (f *fakePersonalRelaysCloudBackend) PutPersonalRelaysJSON(_ context.Context, payloadJSON string) error {
-	f.storedJSON = payloadJSON
-	f.putCount++
-	return nil
-}
-func (f *fakePersonalRelaysCloudBackend) FetchPersonalRelaysJSON(context.Context) (string, error) {
-	return f.storedJSON, nil
-}
-
-func TestPersonalIrohRelaysLifecycleAndICloudSync(t *testing.T) {
+func TestPersonalIrohRelaysLifecycle(t *testing.T) {
 	prefPath := filepath.Join(t.TempDir(), "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", prefPath)
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
@@ -79,42 +49,8 @@ func TestPersonalIrohRelaysLifecycleAndICloudSync(t *testing.T) {
 	if a.server.draft.IrohRelayURL != "https://198.51.100.20:7842/" {
 		t.Fatalf("expected only enabled relay in CSV, got %q", a.server.draft.IrohRelayURL)
 	}
-
-	// Sync up to fake private iCloud store.
-	cloud := &fakePersonalRelaysCloudBackend{}
-	a.syncPersonalIrohRelaysWithCloud(context.Background(), cloud)
-	if cloud.putCount != 1 || cloud.storedJSON == "" {
-		t.Fatalf("expected local relays pushed to private iCloud store, putCount=%d", cloud.putCount)
-	}
-
-	// Simulate a second device (e.g. iPhone or 117) pulling the private relay list from iCloud.
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "device2-prefs.json"))
-	b := newApp()
-	b.server.draftReady = true
-	b.syncPersonalIrohRelaysWithCloud(context.Background(), cloud)
-	if len(b.prefs.Network.IrohRelays) != 2 {
-		t.Fatalf("device B expected 2 synced relays from iCloud, got %+v", b.prefs.Network.IrohRelays)
-	}
-	if b.prefs.Network.IrohRelays[0].Name != "示例中继 · 甲地" || b.prefs.Network.IrohRelays[0].Enabled {
-		t.Fatalf("device B did not preserve name/enabled state: %+v", b.prefs.Network.IrohRelays[0])
-	}
-	if b.formatIrohRelayDisplay("https://198.51.100.20:7842/") != "示例中继 · 乙地" {
-		t.Fatalf("device B alias formatting failed: %q", b.formatIrohRelayDisplay("https://198.51.100.20:7842/"))
-	}
-
-	// Simulate a newer edit on cloud overriding device B.
-	newerPayload, _ := json.Marshal(cloudPersonalRelaysPayload{
-		SchemaVersion:        1,
-		UpdatedAtUnix:        b.prefs.Network.IrohRelaysUpdatedAtUnix + 100,
-		DisableDefaultRelays: true,
-		Relays: []kongd.CustomIrohRelay{
-			{ID: "rel-tx", Name: "示例中继 · 乙地", URL: "https://198.51.100.20:7842/", Enabled: true},
-		},
-	})
-	cloud.storedJSON = string(newerPayload)
-	b.syncPersonalIrohRelaysWithCloud(context.Background(), cloud)
-	if len(b.prefs.Network.IrohRelays) != 1 || !b.prefs.Network.IrohDisableDefaultRelays {
-		t.Fatalf("device B did not adopt newer cloud snapshot: relays=%+v disableDef=%t", b.prefs.Network.IrohRelays, b.prefs.Network.IrohDisableDefaultRelays)
+	if a.formatIrohRelayDisplay("https://198.51.100.20:7842/") != "示例中继 · 乙地" {
+		t.Fatalf("alias formatting failed: %q", a.formatIrohRelayDisplay("https://198.51.100.20:7842/"))
 	}
 }
 
@@ -128,7 +64,6 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 	a.motion = int(motionOff)
 	a.server.connected = true
 	a.server.draftReady = true
-	a.server.advancedOpen = true
 	a.cloudMesh.status = applecloud.AccountStatus{State: "available"}
 	relays := []kongd.CustomIrohRelay{
 		{ID: "rel-sz", Name: "示例中继 · 甲地", URL: "https://203.0.113.10:7842/", Enabled: true},
@@ -171,7 +106,9 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 		},
 	}
 
-	tt := testpreview.NewTester(t, a.settingsView, 920, 1520)
+	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.navigateSubpage("network_advanced")
+	tt := testpreview.NewTester(t, a.settingsView, 920, 1700)
 	for _, want := range []string{
 		"Iroh 已就绪 · 示例中继 · 乙地",
 		"示例中继 · 甲地",
@@ -227,4 +164,46 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 		}
 	}
 	saveDevicesTestPNG(t, tt.Image(), "personal-relays-diag-en.png")
+}
+
+func TestMobileReceivesAndSyncsPersonalIrohRelaysViaMeshProfile(t *testing.T) {
+	a := newApp()
+	a.persistSettings = true
+	mobile := false
+	a.platformDesktopOverride = &mobile
+	gw := newFakeGateway("host:mac-dev")
+	var pushedRelays []kongd.CustomIrohRelay
+	gw.Handle("config.mesh.set", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in kongd.MeshProfileSetInput
+		_ = json.Unmarshal(params, &in)
+		pushedRelays = append([]kongd.CustomIrohRelay(nil), in.Profile.Network.IrohRelays...)
+		in.Profile.Revision++
+		return in.Profile, nil
+	})
+	a.setTestGateway(gw)
+
+	// 1. Mobile receives MeshProfile pushed by ingress gateway -> personalIrohRelaysSnapshot returns synced relays.
+	mp := kongd.DefaultMeshProfile()
+	mp.Revision = 3
+	mp.Network = kongd.MeshNetworkConfig{
+		IrohRelays: []kongd.CustomIrohRelay{
+			{ID: "r-sz", Name: "示例中继 · 甲地", URL: "https://203.0.113.10:7842/", Enabled: true},
+			{ID: "r-gz", Name: "示例中继 · 乙地", URL: "https://198.51.100.20:7842/", Enabled: true},
+		},
+		IrohRelaysUpdatedAtUnix: 1795552488,
+	}
+	a.applyServerMeshProfileLive(mp)
+
+	got, disableDef := a.personalIrohRelaysSnapshot()
+	if disableDef || len(got) != 2 || got[0].Name != "示例中继 · 甲地" || got[1].Name != "示例中继 · 乙地" {
+		t.Fatalf("expected mobile to see 2 synced relays from MeshProfile, got relays=%+v disableDef=%v", got, disableDef)
+	}
+
+	// 2. Mobile edits relay list -> pushes updated Network.IrohRelays back to ingress gateway via config.mesh.set.
+	if err := a.commitPersonalIrohRelays(got[:1], true); err != nil {
+		t.Fatalf("commitPersonalIrohRelays: %v", err)
+	}
+	if len(pushedRelays) != 1 || pushedRelays[0].Name != "示例中继 · 甲地" {
+		t.Fatalf("expected mobile edit to push 1 relay via config.mesh.set, got %+v", pushedRelays)
+	}
 }

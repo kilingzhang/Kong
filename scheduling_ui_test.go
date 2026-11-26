@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"image/color"
 	"image/png"
@@ -100,22 +101,25 @@ func TestProfilesSettingsUI(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 
-	// Navigate settings directly to "integrations" where Execution Profiles live.
+	// Navigate settings to "agents" -> "agent_profiles" subpage where Execution Profiles live.
 	for i, cat := range settingsCategories {
-		if cat.id == "integrations" {
+		if cat.id == "agents" {
 			a.settings.selected = i
 			break
 		}
 	}
+	a.settings.navigateSubpage("agent_profiles")
 
 	ut := ui.NewTester(a.settingsView, 960, 720)
 	ut.Frame()
 	ut.Frame()
 
 	tx := a.msg()
-	// Verify all 5 built-in slots render.
+	// Verify the 4 configurable built-in slots render (read-only Inherit row is intentionally hidden).
+	if _, ok := ut.Find(tx.SchedProfilesSlotInherit()); ok {
+		t.Fatalf("unexpected read-only slot %q in settings UI", tx.SchedProfilesSlotInherit())
+	}
 	for _, slot := range []string{
-		tx.SchedProfilesSlotInherit(),
 		tx.SchedProfilesSlotPlanner(),
 		tx.SchedProfilesSlotExecutor(),
 		tx.SchedProfilesSlotVerifier(),
@@ -530,6 +534,16 @@ func TestGoalUICrossEngine(t *testing.T) {
 	pv := a.agent.ensurePaneView(blkID)
 	sv.hydrated = true
 	sv.status = "idle"
+	if _, err := a.callAgentRPC(context.Background(), localServerID, "agent.goal.set", map[string]any{
+		"session_id": sess.ID,
+		"objective":  "Complete Wave 2b native UI and pass all Stage 1 checks",
+		"max_turns":  12,
+		"max_tokens": int64(200000),
+		"minutes":    0,
+		"start_turn": false,
+	}, nil); err != nil {
+		t.Fatalf("seed active goal on test gateway: %v", err)
+	}
 	sv.goal = &agentsvc.GoalState{
 		Status:          "active",
 		Objective:       "Complete Wave 2b native UI and pass all Stage 1 checks",
@@ -1313,12 +1327,16 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 	tt.Frame()
 
 	// 1. applyAgentIndex updates live Orchestrator phase from backend snapshot (plan -> execute).
-	updated := sess
-	updated.Schedulers.Orchestrator = &agentsvc.OrchestratorState{
-		Enabled:      true,
-		Phase:        "execute",
-		PlannerSlot:  agentsvc.ProfileSlotPlanner,
-		ExecutorSlot: agentsvc.ProfileSlotExecutor,
+	updated, err := h.svc.UpdateSession(sess.ID, func(cur *agentsvc.Session) {
+		cur.Schedulers.Orchestrator = &agentsvc.OrchestratorState{
+			Enabled:      true,
+			Phase:        "execute",
+			PlannerSlot:  agentsvc.ProfileSlotPlanner,
+			ExecutorSlot: agentsvc.ProfileSlotExecutor,
+		}
+	})
+	if err != nil {
+		t.Fatalf("update backend orchestrator phase: %v", err)
 	}
 	a.applyAgentIndex(agentsvc.IndexSnapshot{
 		Projects: []agentsvc.Project{proj},

@@ -149,19 +149,14 @@ func archiveSettingsSelectedIDs(
 	return out
 }
 
-func (a *app) archiveSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) archiveSettingsSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	s := &a.settings
 	if s.archiveSelected == nil {
 		s.archiveSelected = map[string]bool{}
 	}
-	settingsHeading(c, p, tx.ArchiveAutoHeading(), true)
-	settingsCard(c, card, func() {
-		a.archiveAutoSettledRow(c, p, tx)
-	})
-
 	all, filtered, groups := a.archiveSettingsCachedLists(c, tx, s.archiveQuery)
-	settingsHeading(c, p, tx.ArchiveHeading())
+	settingsHeading(c, p, tx.ArchiveHeading(), true)
 	if len(all) == 0 {
 		s.archiveSelected = map[string]bool{}
 		a.archiveSettingsEmptyCard(c, p, card, tx, tx.ArchiveNoThreads(), tx.ArchiveEmptyHint())
@@ -208,7 +203,7 @@ func (a *app) archiveSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	if a.viewport.WindowH > 0 {
 		viewH = a.viewport.WindowH
 	}
-	sectionY := float32(210)
+	sectionY := float32(120)
 	for _, group := range groups {
 		sectionY = a.archiveSettingsGroupVirtual(c, p, card, tx, group, scrollY, viewH, sectionY)
 	}
@@ -256,18 +251,8 @@ func (a *app) archiveSettingsCachedLists(c *ui.Context, tx locales.Messages, que
 }
 
 func (a *app) archiveAutoSettledRow(c *ui.Context, p uiPalette, tx locales.Messages) {
-	previewSID := a.settingsPreviewServerID()
 	curVal := agentsvc.NormalizeAutoArchiveSettledAfter(a.prefs.Archive.AutoArchiveSettledAfter)
-	remoteOffline := false
-	if previewSID != localServerID {
-		a.refreshRemoteDeviceArchivePolicyAsync(previewSID, false)
-		if r := a.remoteDeviceSettings(previewSID); r != nil && r.archiveLoaded {
-			curVal = agentsvc.NormalizeAutoArchiveSettledAfter(r.archivePolicy.SettledAfter)
-		}
-		remoteOffline = a.serverClientFor(previewSID) == nil
-	} else {
-		a.prefs.Archive.AutoArchiveSettledAfter = curVal
-	}
+	a.prefs.Archive.AutoArchiveSettledAfter = curVal
 	options := []selectOption{
 		{Value: agentsvc.AutoArchiveSettled3d, Label: tx.ArchiveAutoSettled3d()},
 		{Value: agentsvc.AutoArchiveSettled7d, Label: tx.ArchiveAutoSettled7d()},
@@ -276,8 +261,10 @@ func (a *app) archiveAutoSettledRow(c *ui.Context, p uiPalette, tx locales.Messa
 	}
 	settingsRow(c, p, tx.ArchiveAutoSettledLabel(), tx.ArchiveAutoSettledDesc(), func() {
 		settingsSelect(c.Key("archive-auto-settled-after"), &curVal, options).
-			MinWidth(140).Label(tx.ArchiveAutoSettledLabel()).Disabled(remoteOffline).OnChange(func() {
-			a.configureArchivePolicyForTarget(previewSID, curVal)
+			MinWidth(140).Label(tx.ArchiveAutoSettledLabel()).OnChange(func() {
+			a.prefs.Archive.AutoArchiveSettledAfter = agentsvc.NormalizeAutoArchiveSettledAfter(curVal)
+			a.preferencesChanged()
+			a.syncAgentArchivePolicySettings()
 		})
 	})
 }

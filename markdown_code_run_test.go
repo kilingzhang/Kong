@@ -121,6 +121,7 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 	a.prefs.Terminal.CursorBlink = false
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
+	attachTestTerminalKongd(t, a)
 
 	proj, _, err := h.svc.AddProject("run-shell-repo", h.repoDir)
 	if err != nil {
@@ -290,6 +291,7 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 	a.prefs.Terminal.CursorBlink = false
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
+	attachTestTerminalKongd(t, a)
 
 	proj, _, err := h.svc.AddProject("restart-shell-repo", h.repoDir)
 	if err != nil {

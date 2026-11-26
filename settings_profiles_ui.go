@@ -362,7 +362,7 @@ func (a *app) applyProfileModelSelectionFor(tx locales.Messages, serverID string
 	a.upsertProfileImmediateFor(sid, next)
 }
 
-func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
 	tx := a.tx(c)
 	ps := &a.settings.profiles
 	previewSID := a.settingsPreviewServerID()
@@ -374,13 +374,17 @@ func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card 
 	allProfiles := a.executionProfilesList()
 	var builtIn []agentsvc.ExecutionProfile
 	for _, prof := range allProfiles {
-		if agentsvc.IsBuiltInProfileSlot(prof.ID) {
+		if agentsvc.IsBuiltInProfileSlot(prof.ID) && !strings.EqualFold(prof.ID, agentsvc.ProfileSlotInherit) {
 			builtIn = append(builtIn, prof)
 		}
 	}
 
-	// Built-in 5 slots card.
-	settingsHeading(c, p, tx.SchedProfilesBuiltInHeading())
+	first := false
+	if len(firstArg) > 0 {
+		first = firstArg[0]
+	}
+	// Built-in slots card.
+	settingsHeading(c, p, tx.SchedProfilesBuiltInHeading(), first)
 	settingsCard(c, card, func() {
 		for i, prof := range builtIn {
 			if i > 0 {

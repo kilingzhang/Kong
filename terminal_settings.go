@@ -14,16 +14,61 @@ type terminalFontPreset struct {
 	label string
 }
 
-func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) terminalSummaryText(tx locales.Messages) string {
+	target := a.effectiveSettingsTarget()
+	nc, _ := a.nodeConfigFor(target)
+	shellMode := nc.Terminal.ShellMode
+	if shellMode == "" && target == localServerID {
+		shellMode = a.prefs.Terminal.ShellMode
+	}
+	shellLabel := tx.FollowSystem()
+	switch shellMode {
+	case "zsh":
+		shellLabel = tx.TerminalShellZsh()
+	case "bash":
+		shellLabel = tx.TerminalShellBash()
+	case "powershell":
+		shellLabel = "PowerShell"
+	case "cmd":
+		shellLabel = "Command Prompt"
+	case "custom":
+		shellLabel = tx.TerminalShellCustom()
+	}
+	fontSize := a.prefs.Terminal.FontSize
+	if fontSize <= 0 {
+		fontSize = 13
+	}
+	return shellLabel + " · " + strconv.FormatFloat(fontSize, 'f', -1, 64) + "pt"
+}
+
+func (a *app) terminalMainSection(c *ui.Context, p uiPalette, card ui.Color, first bool) {
 	tx := a.tx(c)
-	target, prefs := a.targetSettingsPrefs()
-	tp := &prefs.Terminal
-	cursorSeg := a.targetSettingsTermCursor(target)
-	onChange := a.settingsPrefsOnChange()
+	target := a.effectiveSettingsTarget()
+	nc, _ := a.nodeConfigFor(target)
+	shellMode := nc.Terminal.ShellMode
+	customShell := nc.Terminal.CustomShell
+	if shellMode == "" && target == localServerID {
+		shellMode = a.prefs.Terminal.ShellMode
+		customShell = a.prefs.Terminal.CustomShell
+	}
+	if shellMode == "" {
+		shellMode = "system"
+	}
+	saveShell := func() {
+		next, _ := a.nodeConfigFor(target)
+		next.Terminal.ShellMode = shellMode
+		next.Terminal.CustomShell = customShell
+		a.storeNodeConfig(target, next)
+		if target == localServerID {
+			a.prefs.Terminal.ShellMode = shellMode
+			a.prefs.Terminal.CustomShell = customShell
+		}
+		a.pushNodeConfigToGatewayAsync(target, next, nil, false, nil)
+	}
 
-	a.terminalSettingsPreviewCard(c, p, card, tx, tp)
-
-	settingsHeading(c, p, tx.TerminalShellHeading())
+	if !first {
+		settingsHeading(c, p, tx.CatTerminal(), first)
+	}
 	settingsCard(c, card, func() {
 		shellOpts := []selectOption{
 			{Value: "system", Label: tx.FollowSystem()},
@@ -32,7 +77,7 @@ func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			{Value: "custom", Label: tx.TerminalShellCustom()},
 		}
 		customPlaceholder := "/opt/homebrew/bin/fish -l"
-		if runtime.GOOS == "windows" {
+		if a.targetNodeCapabilities(target).OS == "windows" {
 			shellOpts = []selectOption{
 				{Value: "system", Label: tx.FollowSystem()},
 				{Value: "powershell", Label: "PowerShell"},
@@ -41,23 +86,30 @@ func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			}
 			customPlaceholder = "pwsh.exe"
 		}
-		a.selectSetting(c, p, "term-shell-mode", tx.TerminalDefaultShell(), &tp.ShellMode, shellOpts)
-		if tp.ShellMode == "custom" {
+		settingsRow(c, p, tx.TerminalDefaultShell(), "", func() {
+			settingsSelect(c.Key("term-shell-mode-"+target), &shellMode, shellOpts).
+				MinWidth(180).Label(tx.TerminalDefaultShell()).OnChange(saveShell)
+		})
+		if shellMode == "custom" {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.TerminalCustomShell(), tx.TerminalCustomShellDesc(), func() {
-				settingsTextField(c, "term-custom-shell", &tp.CustomShell, tx.TerminalCustomShell(), customPlaceholder, 220).
-					OnChange(onChange)
+				settingsTextField(c, "term-custom-shell-"+target, &customShell, tx.TerminalCustomShell(), customPlaceholder, 220).
+					OnChange(saveShell)
 			})
 		}
-		settingsRule(c, p)
-		a.selectSetting(c, p, "term-exit-behavior", tx.TerminalExitBehavior(), &tp.ExitBehavior, []selectOption{
-			{Value: "keep", Label: tx.TerminalExitKeep()},
-			{Value: "close-clean", Label: tx.TerminalExitCloseClean()},
-			{Value: "close-always", Label: tx.TerminalExitCloseAlways()},
-		})
 	})
+}
 
-	settingsHeading(c, p, tx.TerminalTypographyHeading())
+func (a *app) terminalAdvancedSection(c *ui.Context, p uiPalette, card ui.Color, first bool) {
+	tx := a.tx(c)
+	prefs := &a.prefs
+	tp := &prefs.Terminal
+	cursorSeg := &a.term.settingsCursor
+	onChange := a.preferencesChanged
+
+	settingsHeading(c, p, tx.ToolsTerminalAdvancedHeading(), first)
+	a.terminalSettingsPreviewCardInline(c, p, card, tx, tp)
+	settingsCardGap(c)
 	settingsCard(c, card, func() {
 		fontChoice := terminalFontChoiceValueFor(tp.FontFamily)
 		fontOpts := []selectOption{
@@ -111,8 +163,6 @@ func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				Width(104).Label(tx.TerminalLineHeight()).OnChange(onChange)
 		})
 		settingsRule(c, p)
-		a.switchSetting(c, p, "term-font-thicken", tx.TerminalFontThicken(), tx.TerminalFontThickenDesc(), &tp.FontThicken)
-		settingsRule(c, p)
 		*cursorSeg = 0
 		switch tp.CursorStyle {
 		case "bar":
@@ -138,14 +188,17 @@ func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		})
 		settingsRule(c, p)
 		a.switchSetting(c, p, "term-cursor-blink", tx.TerminalCursorBlink(), tx.TerminalCursorBlinkDesc(), &tp.CursorBlink)
-	})
-
-	settingsHeading(c, p, tx.TerminalInteractionHeading())
-	settingsCard(c, card, func() {
+		settingsRule(c, p)
+		a.selectSetting(c, p, "term-exit-behavior", tx.TerminalExitBehavior(), &tp.ExitBehavior, []selectOption{
+			{Value: "keep", Label: tx.TerminalExitKeep()},
+			{Value: "close-clean", Label: tx.TerminalExitCloseClean()},
+			{Value: "close-always", Label: tx.TerminalExitCloseAlways()},
+		})
 		if runtime.GOOS == "darwin" {
-			a.switchSetting(c, p, "term-option-alt", tx.TerminalOptionAsAlt(), tx.TerminalOptionAsAltDesc(), &tp.OptionAsAlt)
 			settingsRule(c, p)
+			a.switchSetting(c, p, "term-option-alt", tx.TerminalOptionAsAlt(), tx.TerminalOptionAsAltDesc(), &tp.OptionAsAlt)
 		}
+		settingsRule(c, p)
 		a.switchSetting(c, p, "term-copy-select", tx.TerminalCopyOnSelect(), tx.TerminalCopyOnSelectDesc(), &tp.CopyOnSelect)
 		settingsRule(c, p)
 		a.selectSetting(c, p, "term-right-click", tx.TerminalRightClick(), &tp.RightClick, []selectOption{
@@ -158,12 +211,11 @@ func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			ui.NumberInput(c.Key("term-scrollback-mb"), &tp.ScrollbackMB, 1, 256, 5).
 				Width(104).Label(tx.TerminalScrollbackMB()).OnChange(onChange)
 		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.TerminalMinContrast(), tx.TerminalMinContrastDesc(), func() {
-			ui.NumberInput(c.Key("term-min-contrast"), &tp.MinContrast, 1.0, 21.0, 0.5).
-				Width(104).Label(tx.TerminalMinContrast()).OnChange(onChange)
-		})
 	})
+}
+
+func (a *app) terminalSettingsPreviewCardInline(c *ui.Context, p uiPalette, card ui.Color, tx locales.Messages, tp *terminalPreferences) {
+	a.renderTerminalSettingsPreview(c, p, card, tx, tp, false)
 }
 
 func terminalFontChoiceValueFor(fontFamily string) string {
@@ -197,11 +249,7 @@ func terminalFontChoiceValueFor(fontFamily string) string {
 	}
 }
 
-func (a *app) terminalFontChoiceValue() string {
-	return terminalFontChoiceValueFor(a.prefs.Terminal.FontFamily)
-}
-
-func (a *app) terminalSettingsPreviewCard(c *ui.Context, p uiPalette, _ ui.Color, tx locales.Messages, tp *terminalPreferences) {
+func (a *app) renderTerminalSettingsPreview(c *ui.Context, p uiPalette, _ ui.Color, tx locales.Messages, tp *terminalPreferences, sticky bool) {
 	light, dark := a.resolvedTerminalThemes()
 	shellDark := a.resolvedShellDark(a.targetPreviewDark(c))
 	th := light
@@ -227,11 +275,21 @@ func (a *app) terminalSettingsPreviewCard(c *ui.Context, p uiPalette, _ ui.Color
 		bg = bg.Alpha(0.78)
 	}
 
-	// Keep the live preview in view while the typography rows are edited further
-	// down the page; without sticking it scrolls away and changes look inert.
-	ui.Column(c.Key("terminal-settings-preview")).
-		FillWidth().Radius(12).Padding(14, 16).Gap(10).
-		Background(bg).Border(1, p.BorderStrong).Sticky().Top(0).ZIndex(2).Children(func() {
+	t := c.Theme()
+	previewBorder := t.Text.Alpha(.075)
+	if t.Dark {
+		previewBorder = t.Text.Alpha(.085)
+	}
+	if c.Preferences().HighContrast {
+		previewBorder = t.Border
+	}
+	col := ui.Column(c.Key("terminal-settings-preview")).
+		FillWidth().Radius(13).Padding(14, 16).Gap(10).
+		Background(bg).Border(1, previewBorder)
+	if sticky {
+		col.Sticky().Top(0).ZIndex(2)
+	}
+	col.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			terminalIcon.standardView(c, th.Foreground.Alpha(0.7)).Shrink(0)
 			ui.Text(c, tx.TerminalPreviewTitle()).FontSize(11.5).FontWeight(500).TextColor(th.Foreground.Alpha(0.7)).Grow(1).SingleLine()

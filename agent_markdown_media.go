@@ -455,8 +455,9 @@ func (a *app) configureMarkdownMediaBlock(opts *markdown.Options, serverID, sour
 		return
 	}
 	sid := normalizeServerID(serverID)
+	remoteMedia := remoteFS && !a.canOpenInLocalHostShell(sid)
 	opts.Block = func(mc *ui.Context, d *parser.Document, i int) bool {
-		items, ok := a.extractMarkdownMediaParagraph(d, i, baseDir, remoteFS)
+		items, ok := a.extractMarkdownMediaParagraph(d, i, baseDir, remoteMedia)
 		if !ok {
 			return false
 		}
@@ -480,9 +481,9 @@ func (a *app) configureMarkdownMediaBlock(opts *markdown.Options, serverID, sour
 				cardKey := sourceBlockID + "|" + strconv.Itoa(i) + "|" + strconv.Itoa(idx) + "|" + keyDest
 				switch item.kind {
 				case markdownMediaVideo:
-					a.renderInlineMarkdownVideoCard(mc, t, p, tones, tx, sid, sourceBlockID, baseDir, remoteFS, cardKey, item)
+					a.renderInlineMarkdownVideoCard(mc, t, p, tones, tx, sid, sourceBlockID, baseDir, remoteMedia, cardKey, item)
 				case markdownMediaAudio:
-					a.renderInlineMarkdownAudioCard(mc, t, p, tones, tx, sid, sourceBlockID, baseDir, remoteFS, cardKey, item)
+					a.renderInlineMarkdownAudioCard(mc, t, p, tones, tx, sid, sourceBlockID, baseDir, remoteMedia, cardKey, item)
 				case markdownMediaImage:
 					thumb := a.agentLoadMarkdownImage(sid, baseDir, item.rawDest)
 					if thumb != nil && thumb.ok && thumb.src != nil {

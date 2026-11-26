@@ -251,6 +251,7 @@ func TestRemoteDesktopResetKeepsMonotonicGeneration(t *testing.T) {
 func TestRemoteHostPermissionBusyDoesNotLockOtherSettingsActions(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.server.connected = true
+	a.setTestGateway(newFakeGateway("host:local"))
 	a.remoteHost.loaded = true
 	a.remoteHost.status.ActiveSessions = 1
 	a.remoteHost.busyPerm = "screen_recording:guide"
@@ -321,6 +322,7 @@ func TestRemoteHostPermissionRowsExposeOneActionEach(t *testing.T) {
 func TestRemoteHostAutoUnlockAndKeepAwakeSettingsRows(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.server.connected = true
+	a.setTestGateway(newFakeGateway("host:local"))
 	a.remoteHost.loaded = true
 	a.remoteHost.status.KeepAwake = true
 	p := uiColors(false)
@@ -401,7 +403,7 @@ func saveRemoteHostSnapshot(t *testing.T, tt *ui.Tester, name string) {
 
 func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
-	a.hub.hosts = []kongd.HostRecord{
+	a.gw.hosts = []kongd.HostRecord{
 		{ID: "host:studio", HostID: "hostid:studio", Label: "Studio Mac", Endpoints: []string{"p2p://studio"}},
 		{ID: "host:mini", HostID: "hostid:mini", Label: "Mac mini", Endpoints: []string{"p2p://mini"}},
 	}
@@ -988,7 +990,7 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.setLanguage("zh-Hans")
-	a.hub.hosts = []kongd.HostRecord{
+	a.gw.hosts = []kongd.HostRecord{
 		{ID: "host:studio", HostID: "hostid:studio", Label: "Studio Mac", Endpoints: []string{"p2p://studio"}},
 		{ID: "host:mini", HostID: "hostid:mini", Label: "Mac mini", Endpoints: []string{"p2p://mini"}},
 	}
@@ -1072,6 +1074,9 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	if len(rp.surfaces) != 0 {
 		t.Fatalf("expected pop-out to remove embedded tab from Right Panel, got %d surfaces", len(rp.surfaces))
 	}
+	if a.findOwnedRightPanelBlock(win, remoteBlk) != nil {
+		t.Fatal("expected popping out the only Right Panel tab to auto-close the Right Panel")
+	}
 	ttWin := ui.NewTester(func(c *ui.Context) {
 		a.remoteDesktopWindowView(c)
 	}, 1024, 680)
@@ -1080,11 +1085,19 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 		t.Fatalf("expected Move to right panel button in standalone Remote Desktop window; texts=%v", ttWin.Texts())
 	}
 	a.dockRemoteDesktopToRightPanel()
-	if !st.open || st.embeddedRPBlockID != rpBlk.ID || st.embeddedSurfaceID == "" || len(rp.surfaces) != 1 {
-		t.Fatalf("expected dockRemoteDesktopToRightPanel to re-embed live session in Right Panel, got open=%v rp=%q surf=%q surfaces=%d",
-			st.open, st.embeddedRPBlockID, st.embeddedSurfaceID, len(rp.surfaces))
+	dockedRP := a.findOwnedRightPanelBlock(win, remoteBlk)
+	if dockedRP == nil {
+		t.Fatal("expected dockRemoteDesktopToRightPanel to reopen Right Panel")
+	}
+	dockedPane := a.rightPanels[dockedRP.ID]
+	if !st.open || st.embeddedRPBlockID != dockedRP.ID || st.embeddedSurfaceID == "" || dockedPane == nil || len(dockedPane.surfaces) != 1 {
+		t.Fatalf("expected dockRemoteDesktopToRightPanel to re-embed live session in Right Panel, got open=%v rp=%q surf=%q pane=%+v",
+			st.open, st.embeddedRPBlockID, st.embeddedSurfaceID, dockedPane)
 	}
 	a.closeRemoteDesktop(false)
+	if a.findOwnedRightPanelBlock(win, remoteBlk) != nil {
+		t.Fatal("expected closing embedded Remote Desktop as the only tab to auto-close the Right Panel")
+	}
 
 	// 5. Picking a host from the Host Picker dialog embeds it in the Right Panel split on desktop.
 	localBlk := wl.createBlock(blockKindAgentChat)
@@ -1110,11 +1123,14 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 			st.open, st.recordID, st.embeddedRPBlockID)
 	}
 
-	// 6. Closing the Right Panel Remote Desktop tab disconnects Remote Desktop cleanly.
+	// 6. Closing the Right Panel Remote Desktop tab disconnects Remote Desktop cleanly and closes the Right Panel.
 	rp2 := a.rightPanels[st.embeddedRPBlockID]
 	a.closeRightPanelSurface(st.embeddedRPBlockID, rp2, st.embeddedSurfaceID)
 	if st.open {
 		t.Fatal("expected closing Right Panel Remote Desktop tab to close Remote Desktop session")
+	}
+	if a.findOwnedRightPanelBlock(win, localBlk) != nil {
+		t.Fatal("expected closing the last Remote Desktop tab to auto-close the Right Panel")
 	}
 }
 

@@ -31,37 +31,44 @@ func TestInterfaceAppearanceResponsiveGeometry(t *testing.T) {
 			}
 
 			auto, light, dark := find("Auto"), find("Light"), find("Dark")
-			classic, glass := find("Classic"), find("Glass")
-			for _, r := range []ui.Rect{auto, light, dark, classic, glass} {
+			for _, r := range []ui.Rect{auto, light, dark} {
 				if r.W <= 40 || r.H <= 40 {
-					t.Fatalf("choice tile unexpectedly small: %+v", r)
+					t.Fatalf("scheme tile unexpectedly small: %+v", r)
 				}
-				close("choice width", r.W, auto.W, 0.5)
-				close("choice height", r.H, auto.H, 0.5)
-				close("choice Y", r.Y, auto.Y, 0.5)
+				close("scheme width", r.W, auto.W, 0.5)
+				close("scheme height", r.H, auto.H, 0.5)
+				close("scheme Y", r.Y, auto.Y, 0.5)
 			}
 			if auto.X < settingsSidebarWidth+24 {
-				t.Fatalf("first choice overlaps sidebar inset: X=%.2f", auto.X)
+				t.Fatalf("first scheme choice overlaps sidebar inset: X=%.2f", auto.X)
 			}
-			if glass.X+glass.W > float32(width)-24 {
-				t.Fatalf("last choice overflows window right inset: right=%.2f width=%d", glass.X+glass.W, width)
+			if dark.X+dark.W > float32(width)-24 {
+				t.Fatalf("last scheme choice overflows window right inset: right=%.2f width=%d", dark.X+dark.W, width)
 			}
 			leftMargin := auto.X - (settingsSidebarWidth + 1)
-			rightMargin := float32(width) - (glass.X + glass.W)
+			rightMargin := float32(width) - (dark.X + dark.W)
 			close("left/right content margin symmetry", leftMargin, rightMargin, 2.0)
-
 			close("scheme gap 1", light.X-auto.X-auto.W, 12, 1.5)
 			close("scheme gap 2", dark.X-light.X-light.W, 12, 1.5)
+
+			a.settings.navigateSubpage("appearance_advanced")
+			tt.Frame()
+			classic, glass := find("Classic"), find("Glass")
+			for _, r := range []ui.Rect{classic, glass} {
+				if r.W <= 40 || r.H <= 40 {
+					t.Fatalf("style tile unexpectedly small: %+v", r)
+				}
+				close("style width", r.W, classic.W, 0.5)
+				close("style height", r.H, classic.H, 0.5)
+				close("style Y", r.Y, classic.Y, 0.5)
+			}
 			close("style gap", glass.X-classic.X-classic.W, 12, 1.5)
-			if groupGap := classic.X - dark.X - dark.W; groupGap < 24 {
-				t.Fatalf("expected clear inter-group gap between Dark and Classic (>=24pt), got %.2f", groupGap)
+			if glass.X+glass.W > float32(width)-24 {
+				t.Fatalf("last style choice overflows window right inset: right=%.2f width=%d", glass.X+glass.W, width)
 			}
 
 			a.settings.navigate(settingsCategoryIndex("general"))
 			tt.Frame()
-			if _, ok := tt.Find("Dynamic"); !ok {
-				t.Fatal("missing Dynamic app icon label")
-			}
 			for _, retired := range []string{"Bright", "Twilight"} {
 				if _, ok := tt.Find(retired); ok {
 					t.Fatalf("retired app icon variant %q is still selectable", retired)

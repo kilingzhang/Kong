@@ -22,10 +22,10 @@ var kubaiBitmapCache sync.Map
 // ui.Icon, which tints a vector mask with the surrounding text color.
 func kubaiIcon(name string) *ui.Bitmap {
 	aliases := map[string]string{
-		"gear": "settings", "general": "settings", "interface": "app-window", "workspace": "app-window",
+		"gear": "settings", "general": "settings", "interface": "app-window", "workspace": "app-window", "sessions": "app-window",
 		"themes": "palette", "appearance": "palette", "shortcuts": "keyboard",
-		"integrations": "plug", "notifications": "bell", "remote": "globe",
-		"creation": "hammer", "labs": "sliders", "logs": "sidebar", "advanced": "sliders",
+		"agents": "terminal", "tools": "plug", "integrations": "plug", "notifications": "bell", "remote": "globe",
+		"creation": "hammer", "labs": "sliders", "logs": "sidebar", "advanced": "hammer", "system": "hammer",
 		"developer": "hammer", "back": "arrow-left", "forward": "arrow-right",
 		"computer": "monitor", "devices": "monitor", "new": "circle-plus",
 		"working": "clock", "scheduled_tasks": "clock", "blocked": "hourglass", "error": "triangle-alert", "done": "circle-check", "close": "circle-x", "configuration": "sliders", "sound": "speaker",

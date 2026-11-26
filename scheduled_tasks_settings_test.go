@@ -2,16 +2,21 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/locales"
 )
 
 func TestScheduledTasksSettingsFlowAndDeliveries(t *testing.T) {
@@ -40,7 +45,7 @@ func TestScheduledTasksSettingsFlowAndDeliveries(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.localSvc = svc
+	a.setTestAgentService(svc)
 	a.recordLocalAgentIndex(snap)
 
 	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
@@ -505,7 +510,7 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.localSvc = svc
+	a.setTestAgentService(svc)
 	a.recordLocalAgentIndex(snap)
 
 	models := make([]agentsvc.ModelOption, 0, 12)
@@ -639,6 +644,313 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 	if a.settings.schedTasks.draft.runtimeMode != agentsvc.RuntimeModeReadOnly {
 		t.Fatalf("draft.runtimeMode = %q, want %q", a.settings.schedTasks.draft.runtimeMode, agentsvc.RuntimeModeReadOnly)
 	}
+}
+
+func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
+	stateDir := t.TempDir()
+	repoDir := t.TempDir()
+
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: stateDir,
+		WebhookBaseURLFunc: func() string {
+			return "https://kong.example.test"
+		},
+	})
+	if err != nil {
+		t.Fatalf("agentsvc.New: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	proj, snap, err := svc.AddProject("HookRepo", repoDir)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+
+	const hookSecret = "test-webhook-secret"
+	signBody := func(body string) string {
+		mac := hmac.New(sha256.New, []byte(hookSecret))
+		_, _ = mac.Write([]byte(body))
+		return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	}
+
+	whTask, err := svc.UpsertScheduledTask(context.Background(), agentsvc.ScheduledTaskUpsertInput{
+		Title:      "Feedback Auto-Fix",
+		Prompt:     "Handle {{body.event}}",
+		Enabled:    true,
+		ProjectID:  proj.ID,
+		ThreadMode: agentsvc.ScheduledThreadModeNewThread,
+		Schedule: agentsvc.ScheduledTaskUpsertSchedule{
+			Type: agentsvc.ScheduleTypeWebhook,
+			Signature: &agentsvc.ScheduledTaskWebhookSignatureInput{
+				Header:   "x-hub-signature-256",
+				Encoding: "hex",
+				Prefix:   "sha256=",
+				Secret:   hookSecret,
+			},
+			Dedupe: &agentsvc.ScheduledTaskWebhookDedupe{
+				ReplayKey:             "{{headers.x-delivery-id}}",
+				CoalesceKey:           "{{body.group}}",
+				CoalesceWindowSeconds: 120,
+			},
+			Filters: []agentsvc.ScheduledTaskWebhookFilter{
+				{Path: "body.env", Op: agentsvc.WebhookFilterOpEquals, Value: "prod"},
+			},
+			HasFilters: true,
+		},
+		WorkspaceStrategy: agentsvc.ScheduledTaskWorkspaceStrategy{Type: agentsvc.ScheduledWorkspaceRoot},
+	})
+	if err != nil {
+		t.Fatalf("UpsertScheduledTask: %v", err)
+	}
+
+	parts := splitSlash(whTask.Webhook.Path)
+	token := parts[len(parts)-1]
+
+	// Seed 4 diverse deliveries:
+	// 1. Invalid signature (GET)
+	if res, _ := svc.TriggerScheduledTaskWebhook(context.Background(), agentsvc.WebhookTriggerRequest{
+		HookID: whTask.ID,
+		Token:  token,
+		Body:   []byte(`{"env":"prod","event":"ping"}`),
+		WebhookRequest: agentsvc.WebhookRequest{
+			Method:   "GET",
+			Path:     "/api/hooks/" + whTask.ID,
+			Headers:  map[string]string{"x-hub-signature-256": "sha256=bad"},
+			BodyText: `{"env":"prod","event":"ping"}`,
+		},
+	}); res.Tag != "rejected_signature" {
+		t.Fatalf("expected rejected_signature, got %+v", res)
+	}
+	// 2. Filtered (POST)
+	filtBody := `{"env":"staging","event":"noise"}`
+	if res, _ := svc.TriggerScheduledTaskWebhook(context.Background(), agentsvc.WebhookTriggerRequest{
+		HookID: whTask.ID,
+		Token:  token,
+		Body:   []byte(filtBody),
+		WebhookRequest: agentsvc.WebhookRequest{
+			Method:   "POST",
+			Path:     "/api/hooks/" + whTask.ID,
+			Headers:  map[string]string{"x-hub-signature-256": signBody(filtBody), "x-delivery-id": "d-filt"},
+			BodyText: filtBody,
+		},
+	}); res.Outcome != agentsvc.WebhookOutcomeFiltered {
+		t.Fatalf("expected filtered, got %+v", res)
+	}
+	// 3. Pending coalescing window (POST)
+	pendBody := `{"env":"prod","group":"g-1","event":"issue-1"}`
+	resPend, _ := svc.TriggerScheduledTaskWebhook(context.Background(), agentsvc.WebhookTriggerRequest{
+		HookID: whTask.ID,
+		Token:  token,
+		Body:   []byte(pendBody),
+		WebhookRequest: agentsvc.WebhookRequest{
+			Method:   "POST",
+			Path:     "/api/hooks/" + whTask.ID,
+			Headers:  map[string]string{"x-hub-signature-256": signBody(pendBody), "x-delivery-id": "d-pend"},
+			BodyText: pendBody,
+		},
+	})
+	if resPend.Outcome != agentsvc.WebhookOutcomeAccepted {
+		t.Fatalf("expected accepted pending, got %+v", resPend)
+	}
+	// 4. Coalesced follower (POST)
+	coalBody := `{"env":"prod","group":"g-1","event":"issue-2"}`
+	if res, _ := svc.TriggerScheduledTaskWebhook(context.Background(), agentsvc.WebhookTriggerRequest{
+		HookID: whTask.ID,
+		Token:  token,
+		Body:   []byte(coalBody),
+		WebhookRequest: agentsvc.WebhookRequest{
+			Method:   "POST",
+			Path:     "/api/hooks/" + whTask.ID,
+			Headers:  map[string]string{"x-hub-signature-256": signBody(coalBody), "x-delivery-id": "d-coal"},
+			BodyText: coalBody,
+		},
+	}); res.Outcome != agentsvc.WebhookOutcomeCoalesced {
+		t.Fatalf("expected coalesced, got %+v", res)
+	}
+	// 5. Second Invalid signature (POST)
+	if res, _ := svc.TriggerScheduledTaskWebhook(context.Background(), agentsvc.WebhookTriggerRequest{
+		HookID: whTask.ID,
+		Token:  token,
+		Body:   []byte(`{"env":"prod"}`),
+		WebhookRequest: agentsvc.WebhookRequest{
+			Method:   "POST",
+			Path:     "/api/hooks/" + whTask.ID,
+			Headers:  map[string]string{"x-hub-signature-256": "sha256=deadbeef"},
+			BodyText: `{"env":"prod"}`,
+		},
+	}); res.Tag != "rejected_signature" {
+		t.Fatalf("expected second rejected_signature, got %+v", res)
+	}
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(svc)
+	a.recordLocalAgentIndex(snap)
+
+	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
+	click(t, tt, "Scheduled tasks")
+	click(t, tt, "Deliveries")
+	tt.Frame()
+
+	if len(a.settings.schedTasks.deliveries) != 5 {
+		t.Fatalf("expected 5 deliveries, got %d", len(a.settings.schedTasks.deliveries))
+	}
+
+	if renderDir := os.Getenv("KONG_RENDER_DIR"); renderDir != "" {
+		_ = os.MkdirAll(renderDir, 0o755)
+		savePNG := func(name string) {
+			if f, err := os.Create(filepath.Join(renderDir, name)); err == nil {
+				_ = png.Encode(f, tt.Image())
+				_ = f.Close()
+			}
+		}
+		tt.Advance(250 * time.Millisecond)
+		tt.Frame()
+		savePNG("scheduled-tasks-deliveries-list-en.png")
+
+		a.prefs.Interface.Language = "zh-Hans"
+		tt.Frame()
+		savePNG("scheduled-tasks-deliveries-list-zh.png")
+		a.prefs.Interface.Language = "en"
+		tt.Frame()
+	}
+
+	// 1. Outcome chip filter: click "Invalid signature" -> shows 2 rows (GET + POST), hides Filtered/Coalesced.
+	txEn := locales.In("en")
+	invChip, ok := tt.AccessByRole(ui.RoleButton, txEn.SchedTaskOutcomeRejectedSig())
+	if !ok {
+		t.Fatalf("expected outcome filter chip %q", txEn.SchedTaskOutcomeRejectedSig())
+	}
+	tt.ClickAt(invChip.Bounds.X+invChip.Bounds.W/2, invChip.Bounds.Y+invChip.Bounds.H/2)
+	tt.Frame()
+	if a.settings.schedTasks.deliveriesFilterOutcome != agentsvc.WebhookOutcomeRejectedSignature {
+		t.Fatalf("deliveriesFilterOutcome = %q, want %q", a.settings.schedTasks.deliveriesFilterOutcome, agentsvc.WebhookOutcomeRejectedSignature)
+	}
+	if !tt.HasText("GET") || tt.HasText("staging") {
+		t.Fatalf("expected Invalid signature filter to show GET row and hide Filtered staging row")
+	}
+	if !tt.HasText("Delete filtered (2)") {
+		t.Fatalf("expected 'Delete filtered (2)' footer action, texts=%v", tt.Texts())
+	}
+
+	// 2. Method filter: select GET -> shows only 1 of 5.
+	methTrigger, ok := tt.AccessByRole(ui.RolePopUpButton, txEn.SchedTaskDeliveriesMethodLabel())
+	if !ok {
+		t.Fatalf("expected Method filter popup button")
+	}
+	tt.ClickAt(methTrigger.Bounds.X+methTrigger.Bounds.W/2, methTrigger.Bounds.Y+methTrigger.Bounds.H/2)
+	tt.Frame()
+	click(t, tt, "GET")
+	tt.Frame()
+	if !tt.HasText("1 of 5") {
+		t.Fatalf("expected '1 of 5' counter after Method=GET + Invalid signature, texts=%v", tt.Texts())
+	}
+
+	// 3. Delete filtered (1) with inline confirm -> removes only the GET Invalid signature record!
+	click(t, tt, "Delete filtered (1)")
+	tt.Frame()
+	if !tt.HasText("Permanently delete this matching delivery record?") {
+		t.Fatalf("expected inline delete filtered confirmation")
+	}
+	click(t, tt, "Confirm delete")
+	tt.Frame()
+	if len(a.settings.schedTasks.deliveries) != 4 {
+		t.Fatalf("expected 4 deliveries remaining after deleting GET Invalid signature, got %d", len(a.settings.schedTasks.deliveries))
+	}
+	if !tt.HasText(txEn.SchedTaskDeliveriesFilteredEmpty()) {
+		t.Fatalf("expected filtered empty state after deleting only GET row")
+	}
+	click(t, tt, txEn.SchedTaskDeliveriesResetFilters())
+	tt.Frame()
+	if a.settings.schedTasks.deliveriesFilterActive() {
+		t.Fatal("expected Reset filters to clear all active filters")
+	}
+
+	// 4. Search filter (including cross-locale query) -> search "签名无效" matches the remaining POST Invalid signature record.
+	a.settings.schedTasks.deliveriesQuery = "签名无效"
+	tt.Frame()
+	if !tt.HasText("1 of 4") || !tt.HasText("Delete filtered (1)") {
+		t.Fatalf("expected cross-locale search '签名无效' to match 1 of 4, texts=%v", tt.Texts())
+	}
+	a.settings.schedTasks.deliveriesQuery = ""
+	tt.Frame()
+
+	// 5. Single-row delete on the Filtered record directly from list.
+	var filtID string
+	for _, d := range a.settings.schedTasks.deliveries {
+		if d.Outcome == agentsvc.WebhookOutcomeFiltered {
+			filtID = d.ID
+			break
+		}
+	}
+	if filtID == "" {
+		t.Fatal("expected a Filtered delivery to remain")
+	}
+	delRowBtn, ok := tt.AccessByRole(ui.RoleButton, txEn.SchedTaskDeliveryDeleteRowLabelFmt(txEn.SchedTaskOutcomeFiltered(), "POST"))
+	if !ok {
+		t.Fatalf("expected row delete button for Filtered POST delivery")
+	}
+	tt.ClickAt(delRowBtn.Bounds.X+delRowBtn.Bounds.W/2, delRowBtn.Bounds.Y+delRowBtn.Bounds.H/2)
+	tt.Frame()
+	if len(a.settings.schedTasks.deliveries) != 3 {
+		t.Fatalf("expected 3 deliveries after deleting Filtered row, got %d", len(a.settings.schedTasks.deliveries))
+	}
+	for _, d := range a.settings.schedTasks.deliveries {
+		if d.ID == filtID {
+			t.Fatalf("deleted Filtered delivery %s still present", filtID)
+		}
+	}
+
+	// 6. PendingWindow row delete asks inline confirmation and cancels pending run.
+	pendBtn, ok := tt.AccessByRole(ui.RoleButton, txEn.SchedTaskDeliveryDeleteRowLabelFmt(txEn.SchedTaskOutcomePendingWindow(), "POST"))
+	if !ok {
+		t.Fatal("expected row delete button for PendingWindow delivery")
+	}
+	tt.ClickAt(pendBtn.Bounds.X+pendBtn.Bounds.W/2, pendBtn.Bounds.Y+pendBtn.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText(txEn.SchedTaskDeliveryPendingDeleteConfirm()) {
+		t.Fatal("expected inline confirmation when deleting PendingWindow delivery")
+	}
+	click(t, tt, txEn.SchedTaskDeliveryPendingDeleteBtn())
+	tt.Frame()
+	if len(a.settings.schedTasks.deliveries) != 2 {
+		t.Fatalf("expected 2 deliveries after deleting PendingWindow row, got %d", len(a.settings.schedTasks.deliveries))
+	}
+
+	// 7. Drill into detail view for one delivery and delete from detail view -> returns to list with 1 remaining.
+	targetID := a.settings.schedTasks.deliveries[0].ID
+	click(t, tt, targetID)
+	tt.Frame()
+	if a.settings.schedTasks.selectedDeliveryID != targetID {
+		t.Fatalf("expected selectedDeliveryID=%q, got %q", targetID, a.settings.schedTasks.selectedDeliveryID)
+	}
+	click(t, tt, txEn.SchedTaskDeliveryDeleteBtn())
+	tt.Frame()
+	if a.settings.schedTasks.selectedDeliveryID != "" {
+		t.Fatalf("expected detail delete to return to list, selectedDeliveryID=%q", a.settings.schedTasks.selectedDeliveryID)
+	}
+	if len(a.settings.schedTasks.deliveries) != 1 {
+		t.Fatalf("expected 1 delivery remaining after detail delete, got %d", len(a.settings.schedTasks.deliveries))
+	}
+
+	// 8. Live Chinese language switch while Deliveries dialog is open + Clear all confirmation.
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.Frame()
+	txZh := locales.In("zh-Hans")
+	if !tt.HasText(txZh.SchedTaskDeliveriesClearAll()) || !tt.HasText(txZh.SchedTaskDeliveriesFilterAll()) {
+		t.Fatalf("expected live Chinese re-translation inside Deliveries dialog, texts=%v", tt.Texts())
+	}
+	click(t, tt, txZh.SchedTaskDeliveriesClearAll())
+	tt.Frame()
+	if !tt.HasText("确定永久删除全部 1 条投递记录吗？") {
+		t.Fatalf("expected Chinese clear all confirm prompt, texts=%v", tt.Texts())
+	}
+	click(t, tt, txZh.SchedTaskDeliveriesConfirmDeleteBtn())
+	tt.Frame()
+	if len(a.settings.schedTasks.deliveries) != 0 || !tt.HasText(txZh.SchedTaskDeliveriesEmpty()) {
+		t.Fatalf("expected 0 deliveries and empty text after Clear all, count=%d texts=%v", len(a.settings.schedTasks.deliveries), tt.Texts())
+	}
+	_ = strings.TrimSpace
 }
 
 func splitSlash(s string) []string {

@@ -234,18 +234,18 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	rec := kongd.HostRecord{ID: "mac-host", Label: "Mac Host", Endpoints: []string{"unix://" + host.socket}}
 	remoteStatus := host.status
 	remoteStatus.HostID = "remote-mac-host"
-	a.hub.mu.Lock()
-	a.hub.hosts = []kongd.HostRecord{rec}
-	a.hub.conns["mac-host"] = &serverConnState{
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{rec}
+	a.gw.nodes["mac-host"] = &meshNodeState{serverConnState: serverConnState{
 		record:        rec,
 		client:        host.client,
 		connected:     true,
 		transportKind: "p2p",
 		status:        remoteStatus,
-	}
-	a.hub.mu.Unlock()
-	if !a.shouldUseRemoteFS("mac-host") {
-		t.Fatal("mac-host should route through remote filesystem")
+	}}
+	a.gw.mu.Unlock()
+	if !a.usesGatewayFS("mac-host") || a.canOpenInLocalHostShell("mac-host") {
+		t.Fatal("mac-host should route through gateway filesystem")
 	}
 
 	payload := bytes.Repeat([]byte("0123456789abcdef"), 4096) // 64 KiB
@@ -365,16 +365,16 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	rec := kongd.HostRecord{ID: "mac-host", Label: "Mac Host", Endpoints: []string{"unix://" + host.socket}}
 	remoteStatus := host.status
 	remoteStatus.HostID = "remote-mac-host"
-	a.hub.mu.Lock()
-	a.hub.hosts = []kongd.HostRecord{rec}
-	a.hub.conns["mac-host"] = &serverConnState{
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{rec}
+	a.gw.nodes["mac-host"] = &meshNodeState{serverConnState: serverConnState{
 		record:        rec,
 		client:        host.client,
 		connected:     true,
 		transportKind: "p2p",
 		status:        remoteStatus,
-	}
-	a.hub.mu.Unlock()
+	}}
+	a.gw.mu.Unlock()
 
 	remoteDir := t.TempDir()
 

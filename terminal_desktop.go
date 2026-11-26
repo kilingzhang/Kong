@@ -61,28 +61,6 @@ func terminalReadyForStagedInput(term *paneTerminal, shell, staleText string, wa
 	return waited >= 1200*time.Millisecond
 }
 
-func (a *app) ensureLocalTerminalService() localTerminalService {
-	a.term.mu.Lock()
-	defer a.term.mu.Unlock()
-	if a.term.localSvc != nil {
-		return a.term.localSvc
-	}
-	svc := termsvc.NewService(
-		func(list []termsvc.SessionInfo) {
-			a.agentRunOnMain(func() {
-				a.applyTerminalSessionIndex(list)
-			})
-		},
-		func(ev termsvc.Event) {
-			a.agentRunOnMain(func() {
-				a.handleTerminalEvent(ev)
-			})
-		},
-	)
-	a.term.localSvc = svc
-	return svc
-}
-
 func (a *app) newClientTerminal(blockID string, conn *termsvc.StreamConn, terminalID string, remote bool) (*terminal.Terminal, terminalAppliedStructuralOpts, error) {
 	light, dark := a.resolvedTerminalThemes()
 	structOpts := a.currentTerminalStructuralOpts()

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 func TestAssistantCitationStandalone(t *testing.T) {
@@ -43,5 +46,117 @@ func TestAssistantCitationCardSpans(t *testing.T) {
 	}
 	if partial[0].Background != (ui.Color{}) || partial[1].Background != p.Accent.Alpha(0.13) || partial[2].Background != (ui.Color{}) {
 		t.Fatalf("only the excerpt should use the theme accent: %#v", partial)
+	}
+}
+
+func TestFormatPanelSelectionCitation(t *testing.T) {
+	got := formatPanelSelectionCitation(chatSelectionContext{
+		Text: "return nil",
+		Source: textSelectionSource{
+			Kind:      "file",
+			FilePath:  "/repo/internal/foo.go",
+			StartLine: 12,
+			EndLine:   14,
+		},
+	}, "/repo")
+	want := "internal/foo.go:12-14\n```go\nreturn nil\n```\n"
+	if got != want {
+		t.Fatalf("formatPanelSelectionCitation(file) = %q, want %q", got, want)
+	}
+
+	prGot := formatPanelSelectionCitation(chatSelectionContext{
+		Text:   "Fix race condition\nin cache loader",
+		Source: textSelectionSource{Kind: "pr"},
+	}, "/repo")
+	wantPR := "> Fix race condition\n> in cache loader\n"
+	if prGot != wantPR {
+		t.Fatalf("formatPanelSelectionCitation(pr) = %q, want %q", prGot, wantPR)
+	}
+}
+
+func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
+	a := newApp()
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.TargetLang = "zh-Hans"
+
+	wl := a.ensureLayout()
+	chatBlk := wl.createBlock(blockKindAgentChat)
+	chatBlk.SessionID = "sess-rp-sel"
+	rpBlk := wl.createBlock(blockKindRightPanel)
+	rpBlk.OwnerChatBlockID = chatBlk.ID
+	rpBlk.OwnerSessionID = chatBlk.SessionID
+	subBlk := a.registerRightPanelSubBlock(rpBlk.ID, blockKindFilePreview, chatBlk)
+
+	tmpDir := t.TempDir()
+	codePath := filepath.Join(tmpDir, "demo.go")
+	fp := a.ensureFilePreviewPane(subBlk.ID)
+	fp.path = codePath
+	fp.kind = fileKindCode
+	fp.textContent = "package demo\n\nfunc hello() string {\n\treturn \"world\"\n}\n"
+	fp.edState.Buffer = editor.NewBuffer(fp.textContent)
+	fp.edState.ReadOnly = true
+
+	rp := a.ensureRightPanelPane(rpBlk.ID)
+	rp.surfaces = []*rightPanelSurface{{
+		ID:         "surf-code",
+		Kind:       rpKindFile,
+		Title:      "demo.go",
+		SubBlockID: subBlk.ID,
+		FilePath:   codePath,
+	}}
+	rp.activeSurfaceID = "surf-code"
+
+	// Select "func hello() string" (line 3) in the read-only code editor.
+	startOff := strings.Index(fp.textContent, "func hello() string")
+	endOff := startOff + len("func hello() string")
+	fp.edState.Select(startOff, endOff)
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		tTheme := c.Theme()
+		p := uiColors(tTheme.Dark)
+		a.renderRightPanelBlock(c, tTheme, p, uiMetrics(false), rpBlk, false, 900, false)
+	}, 900, 560)
+
+	tt.Frame()
+	tt.Frame()
+
+	tx := a.msg()
+	citeBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentCiteSelection())
+	if !ok {
+		t.Fatalf("expected Cite button %q in right-panel code editor selection toolbar", tx.AgentCiteSelection())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.ChatTransActionTranslate()); !ok {
+		t.Fatalf("expected Translate button %q in right-panel code editor selection toolbar", tx.ChatTransActionTranslate())
+	}
+
+	// Click Cite and verify formatted file+line citation lands in owner chat draft and clears selection.
+	_ = citeBtn
+	tt.Click(tx.AgentCiteSelection())
+	tt.Frame()
+
+	pv := a.agent.ensurePaneView(chatBlk.ID)
+	if !strings.Contains(pv.draft, "demo.go:3") || !strings.Contains(pv.draft, "func hello() string") {
+		t.Fatalf("expected cited code with file:line in owner chat draft, got %q", pv.draft)
+	}
+	if sel := fp.edState.Selection(); sel.Anchor != sel.Head {
+		t.Fatalf("expected editor selection cleared after citing, got %+v", sel)
+	}
+
+	// Re-select and switch active surface key; selection state should clear cleanly.
+	fp.edState.Select(startOff, endOff)
+	tt.Frame()
+	tt.Frame()
+	if st := a.panelSelections[rpBlk.ID]; st == nil || !strings.Contains(st.text, "func hello() string") {
+		t.Fatalf("expected active panel selection after re-select, got %+v", st)
+	}
+	rp.surfaces = append(rp.surfaces, &rightPanelSurface{
+		ID:    "surf-pr",
+		Kind:  rpKindPR,
+		Title: "PR #1",
+	})
+	rp.activeSurfaceID = "surf-pr"
+	tt.Frame()
+	if st := a.panelSelections[rpBlk.ID]; st != nil && st.text != "" {
+		t.Fatalf("expected panel selection cleared after switching right-panel tab, got %q", st.text)
 	}
 }

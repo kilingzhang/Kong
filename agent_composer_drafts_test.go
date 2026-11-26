@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -433,9 +434,207 @@ func TestComposerDraftsFlushBeforeQuitAndCreationSnapshot(t *testing.T) {
 	}
 }
 
-func TestComposerDraftsRespectTestIsolationGuard(t *testing.T) {
+func TestComposerDraftsSyncToServerAndWriteZeroDiskFiles(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(dir, "preferences.json"))
 	a := newApp()
-	if got := a.agentComposerDraftsPath(); got != "" {
-		t.Fatalf("expected empty drafts path in unisolated .test process, got %q", got)
+	gw := newFakeGateway("host:draft-node")
+	var savedKey string
+	gw.Handle("draft.put", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var req struct {
+			Draft agentsvc.ComposerDraft `json:"draft"`
+		}
+		_ = json.Unmarshal(params, &req)
+		savedKey = req.Draft.Key
+		return req.Draft, nil
+	})
+	a.setTestGateway(gw)
+	a.setPersistedComposerDraft("sess:s1", persistedComposerDraft{
+		Key:       "sess:s1",
+		SessionID: "s1",
+		Draft:     "synced via server RPC",
+	}, true)
+	a.flushComposerDraftsNow()
+	if savedKey != "sess:s1" {
+		t.Fatalf("expected draft.put RPC for sess:s1, got %q", savedKey)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "composer_drafts.json")); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write composer_drafts.json on disk")
+	}
+}
+
+func TestCrossNodeComposerDraftsBidirectionalKeyQualificationAndLiveSync(t *testing.T) {
+	a := newApp()
+	gw := newFakeGateway("host:local-mac")
+	var sentPutNode, sentPutKey, sentDelNode, sentDelKey string
+	gw.Handle("draft.put", func(_ context.Context, nodeID string, params json.RawMessage) (any, error) {
+		var req struct {
+			Draft agentsvc.ComposerDraft `json:"draft"`
+		}
+		_ = json.Unmarshal(params, &req)
+		sentPutNode = nodeID
+		sentPutKey = req.Draft.Key
+		return req.Draft, nil
+	})
+	gw.Handle("draft.delete", func(_ context.Context, nodeID string, params json.RawMessage) (any, error) {
+		var req struct {
+			Key string `json:"key"`
+		}
+		_ = json.Unmarshal(params, &req)
+		sentDelNode = nodeID
+		sentDelKey = req.Key
+		return map[string]any{"deleted": true}, nil
+	})
+	a.setTestGateway(gw)
+
+	remoteSID := qualifyServerEntityID("host:peer-b", "sess-remote-1")
+	qualifiedKey := agentSessionDraftKey(remoteSID)
+
+	// 1. Outbound: remote qualified draft key strips peer prefix before calling draft.put / draft.delete on host:peer-b.
+	a.setPersistedComposerDraft(qualifiedKey, persistedComposerDraft{
+		Key:       qualifiedKey,
+		SessionID: remoteSID,
+		Draft:     "outbound remote draft",
+	}, true)
+	a.flushComposerDraftsNow()
+	if sentPutNode != "host:peer-b" || sentPutKey != "sess:sess-remote-1" {
+		t.Fatalf("expected outbound draft.put to host:peer-b with unqualified key sess:sess-remote-1, got node=%q key=%q", sentPutNode, sentPutKey)
+	}
+	a.setPersistedComposerDraft(qualifiedKey, persistedComposerDraft{}, false)
+	a.flushComposerDraftsNow()
+	if sentDelNode != "host:peer-b" || sentDelKey != "sess:sess-remote-1" {
+		t.Fatalf("expected outbound draft.delete to host:peer-b with unqualified key sess:sess-remote-1, got node=%q key=%q", sentDelNode, sentDelKey)
+	}
+
+	// 2. Inbound: draft_changed from host:peer-b qualifies key and live-updates an open unmodified pane.
+	win := a.ensureLayout().activeWindow()
+	blk := a.ensureLayout().Blocks[win.FocusedBlockID]
+	blk.Kind = blockKindAgentChat
+	blk.SessionID = remoteSID
+	pv := a.agent.ensurePaneView(blk.ID)
+	pv.lastSyncedDraft = captureComposerDraftSnapshot(qualifiedKey, pv)
+
+	rawPut, _ := json.Marshal(agentsvc.DraftEvent{
+		Action: "put",
+		Key:    "sess:sess-remote-1",
+		Draft: &agentsvc.ComposerDraft{
+			Key:       "sess:sess-remote-1",
+			SessionID: "sess-remote-1",
+			Draft:     "typed on peer-b",
+		},
+	})
+	a.handleServerDraftChangedEvent("host:peer-b", rawPut)
+	if pv.draft != "typed on peer-b" {
+		t.Fatalf("expected live draft_changed from host:peer-b to update open pane, got %q", pv.draft)
+	}
+
+	// 3. Delete event from host:peer-b clears the open unmodified pane.
+	rawDel, _ := json.Marshal(agentsvc.DraftEvent{
+		Action: "delete",
+		Key:    "sess:sess-remote-1",
+	})
+	a.handleServerDraftChangedEvent("host:peer-b", rawDel)
+	if pv.draft != "" {
+		t.Fatalf("expected live draft delete from host:peer-b to clear open pane, got %q", pv.draft)
+	}
+}
+
+func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("kong-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Citation Echo", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	a.bindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
+		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+			Text: "Alpha beta gamma delta epsilon zeta eta theta."},
+	}
+	sv.contentSeq++
+	tt.Frame()
+
+	var bounds ui.Rect
+	found := false
+	for _, info := range tt.AccessAll() {
+		if info.Name != "" && len(info.Name) >= 16 && info.Name[:16] == "Alpha beta gamma" {
+			bounds, found = info.Bounds, true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("assistant text not found in access tree")
+	}
+	tt.Press(bounds.X+40, bounds.Y+bounds.H/2)
+	tt.Move(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
+	tt.Release(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
+	tt.Frame()
+
+	click(t, tt, a.msg().AgentCiteSelection())
+	tt.Frame()
+	tt.Frame()
+
+	blockID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.panes[blockID]
+	if pv == nil || pv.citationComment == nil {
+		t.Fatal("expected citation comment editor to open after clicking Cite")
+	}
+	if !tt.Focused(a.msg().AgentCitationComment()) {
+		t.Fatal("expected citation comment input to hold focus")
+	}
+
+	// Simulate the server broadcasting draft_changed back after the 250ms draft.put flush.
+	key := agentSessionDraftKey(sess.ID)
+	echoDraft := pv.draft
+	rawEcho, _ := json.Marshal(agentsvc.DraftEvent{
+		Action: "put",
+		Key:    key,
+		Draft: &agentsvc.ComposerDraft{
+			Key:       key,
+			SessionID: sess.ID,
+			Draft:     echoDraft,
+		},
+	})
+	a.handleServerDraftChangedEvent(localServerID, rawEcho)
+	tt.Frame()
+
+	if pv.citationComment == nil {
+		t.Fatal("self-echo draft_changed unexpectedly closed the citation comment popover")
+	}
+	if !tt.Focused(a.msg().AgentCitationComment()) {
+		t.Fatal("self-echo draft_changed unexpectedly stole focus from the citation comment input")
+	}
+
+	// Also verify a stale server broadcast arriving while a newer local mutation is queued
+	// does not overwrite the newer draft or close active popups.
+	pv.citationComment.draft = "keep my note"
+	pv.draft = echoDraft + "more"
+	a.setPersistedComposerDraft(key, persistedComposerDraft{
+		Key:       key,
+		SessionID: sess.ID,
+		Draft:     pv.draft,
+	}, true)
+	pv.lastSyncedDraft = captureComposerDraftSnapshot(key, pv)
+	a.handleServerDraftChangedEvent(localServerID, rawEcho)
+	tt.Frame()
+
+	if pv.draft != echoDraft+"more" {
+		t.Fatalf("stale draft_changed clobbered pending local draft: got %q", pv.draft)
+	}
+	if pv.citationComment == nil || pv.citationComment.draft != "keep my note" {
+		t.Fatalf("stale draft_changed clobbered citation comment state: %#v", pv.citationComment)
 	}
 }

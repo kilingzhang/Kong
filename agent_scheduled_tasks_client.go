@@ -37,19 +37,19 @@ func (a *app) scheduledTasksStateForServer(serverID string) *scheduledTasksServe
 
 func (a *app) scheduledTasksServerIDs() []string {
 	ids := make([]string, 0, 4)
-	if a.isDesktopPlatform() && (a.server.connected || a.agent.localSvc != nil || len(a.hub.hosts) == 0) {
+	hasLocal := a.hasControlBackendFor(localServerID)
+	a.gw.mu.RLock()
+	hasHosts := len(a.gw.hosts) > 0
+	if hasLocal || (a.isDesktopPlatform() && !hasHosts) {
 		ids = append(ids, localServerID)
 	}
-	if a.hub.conns != nil {
-		a.hub.mu.RLock()
-		for sid, conn := range a.hub.conns {
-			if sid == "" || sid == localServerID || conn == nil || !conn.connected {
-				continue
-			}
-			ids = append(ids, sid)
+	for sid, conn := range a.gw.nodes {
+		if sid == "" || sid == localServerID || conn == nil || conn.Summary.IsIngress || !conn.connected {
+			continue
 		}
-		a.hub.mu.RUnlock()
+		ids = append(ids, sid)
 	}
+	a.gw.mu.RUnlock()
 	return ids
 }
 
@@ -83,23 +83,16 @@ func (a *app) refreshScheduledTasksForServerAsync(serverID string) {
 	sid := normalizeServerID(serverID)
 	st := a.scheduledTasksStateForServer(sid)
 
-	client := a.serverClientFor(sid)
-	if client == nil {
-		if sid == localServerID && a.agent.localSvc != nil {
-			res := a.agent.localSvc.ListScheduledTasks()
-			a.applyScheduledTasksList(sid, res)
-			a.invalidateAllWindows()
-			return
-		}
+	if !a.hasControlBackendFor(sid) {
 		return
 	}
 
 	st.loading = true
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var res agentsvc.ScheduledTaskListResult
-		_, err := client.Call(ctx, "agent.scheduled_tasks.list", nil, &res)
+		_, err := a.callServerNode(ctx, sid, "agent.scheduled_tasks.list", nil, &res)
 		a.postHubUIUpdate(func() {
 			cur := a.scheduledTasksStateForServer(sid)
 			cur.loading = false
@@ -110,37 +103,25 @@ func (a *app) refreshScheduledTasksForServerAsync(serverID string) {
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) upsertScheduledTaskAsync(serverID string, input agentsvc.ScheduledTaskUpsertInput, onDone func(agentsvc.ScheduledTask, error)) {
 	sid := normalizeServerID(serverID)
-	client := a.serverClientFor(sid)
-	if client == nil {
-		if sid == localServerID && a.agent.localSvc != nil {
-			task, err := a.agent.localSvc.UpsertScheduledTask(context.Background(), input)
-			if err == nil {
-				a.applyScheduledTasksList(sid, a.agent.localSvc.ListScheduledTasks())
-			}
-			if onDone != nil {
-				onDone(task, err)
-			}
-			a.invalidateAllWindows()
-			return
-		}
+	if !a.hasControlBackendFor(sid) {
 		if onDone != nil {
 			onDone(agentsvc.ScheduledTask{}, errors.New("server is not connected"))
 		}
 		return
 	}
 
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
 			Task agentsvc.ScheduledTask `json:"task"`
 		}
-		_, err := client.Call(ctx, "agent.scheduled_tasks.upsert", input, &out)
+		_, err := a.callServerNode(ctx, sid, "agent.scheduled_tasks.upsert", input, &out)
 		a.postHubUIUpdate(func() {
 			if err == nil {
 				a.refreshScheduledTasksForServerAsync(sid)
@@ -150,38 +131,26 @@ func (a *app) upsertScheduledTaskAsync(serverID string, input agentsvc.Scheduled
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) setScheduledTaskEnabledAsync(serverID, taskID string, enabled bool, onDone func(agentsvc.ScheduledTask, error)) {
 	sid := normalizeServerID(serverID)
 	in := agentsvc.ScheduledTaskSetEnabledInput{ID: taskID, Enabled: enabled}
-	client := a.serverClientFor(sid)
-	if client == nil {
-		if sid == localServerID && a.agent.localSvc != nil {
-			task, err := a.agent.localSvc.SetScheduledTaskEnabled(in)
-			if err == nil {
-				a.applyScheduledTasksList(sid, a.agent.localSvc.ListScheduledTasks())
-			}
-			if onDone != nil {
-				onDone(task, err)
-			}
-			a.invalidateAllWindows()
-			return
-		}
+	if !a.hasControlBackendFor(sid) {
 		if onDone != nil {
 			onDone(agentsvc.ScheduledTask{}, errors.New("server is not connected"))
 		}
 		return
 	}
 
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out struct {
 			Task agentsvc.ScheduledTask `json:"task"`
 		}
-		_, err := client.Call(ctx, "agent.scheduled_tasks.set_enabled", in, &out)
+		_, err := a.callServerNode(ctx, sid, "agent.scheduled_tasks.set_enabled", in, &out)
 		a.postHubUIUpdate(func() {
 			if err == nil {
 				a.refreshScheduledTasksForServerAsync(sid)
@@ -191,35 +160,23 @@ func (a *app) setScheduledTaskEnabledAsync(serverID, taskID string, enabled bool
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) deleteScheduledTaskAsync(serverID, taskID string, onDone func(error)) {
 	sid := normalizeServerID(serverID)
 	in := agentsvc.ScheduledTaskDeleteInput{ID: taskID}
-	client := a.serverClientFor(sid)
-	if client == nil {
-		if sid == localServerID && a.agent.localSvc != nil {
-			err := a.agent.localSvc.DeleteScheduledTask(taskID)
-			if err == nil {
-				a.applyScheduledTasksList(sid, a.agent.localSvc.ListScheduledTasks())
-			}
-			if onDone != nil {
-				onDone(err)
-			}
-			a.invalidateAllWindows()
-			return
-		}
+	if !a.hasControlBackendFor(sid) {
 		if onDone != nil {
 			onDone(errors.New("server is not connected"))
 		}
 		return
 	}
 
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		_, err := client.Call(ctx, "agent.scheduled_tasks.delete", in, nil)
+		_, err := a.callServerNode(ctx, sid, "agent.scheduled_tasks.delete", in, nil)
 		a.postHubUIUpdate(func() {
 			if err == nil {
 				a.refreshScheduledTasksForServerAsync(sid)
@@ -229,37 +186,24 @@ func (a *app) deleteScheduledTaskAsync(serverID, taskID string, onDone func(erro
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) runScheduledTaskNowAsync(serverID, taskID string, onDone func(agentsvc.ScheduledTaskRunNowResult, error)) {
 	sid := normalizeServerID(serverID)
 	in := agentsvc.ScheduledTaskRunNowInput{ID: taskID}
-	client := a.serverClientFor(sid)
-	if client == nil {
-		if sid == localServerID && a.agent.localSvc != nil {
-			res, err := a.agent.localSvc.RunScheduledTaskNow(context.Background(), taskID)
-			if err == nil {
-				a.applyScheduledTasksList(sid, a.agent.localSvc.ListScheduledTasks())
-				a.recordLocalAgentIndex(a.agent.localSvc.Index())
-			}
-			if onDone != nil {
-				onDone(res, err)
-			}
-			a.invalidateAllWindows()
-			return
-		}
+	if !a.hasControlBackendFor(sid) {
 		if onDone != nil {
 			onDone(agentsvc.ScheduledTaskRunNowResult{}, errors.New("server is not connected"))
 		}
 		return
 	}
 
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var res agentsvc.ScheduledTaskRunNowResult
-		_, err := client.Call(ctx, "agent.scheduled_tasks.run_now", in, &res)
+		_, err := a.callServerNode(ctx, sid, "agent.scheduled_tasks.run_now", in, &res)
 		a.postHubUIUpdate(func() {
 			if err == nil {
 				a.refreshScheduledTasksForServerAsync(sid)
@@ -269,38 +213,26 @@ func (a *app) runScheduledTaskNowAsync(serverID, taskID string, onDone func(agen
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) rotateScheduledTaskWebhookTokenAsync(serverID, taskID string, onDone func(agentsvc.ScheduledTask, error)) {
 	sid := normalizeServerID(serverID)
 	in := agentsvc.ScheduledTaskRotateWebhookTokenInput{ID: taskID}
-	client := a.serverClientFor(sid)
-	if client == nil {
-		if sid == localServerID && a.agent.localSvc != nil {
-			task, err := a.agent.localSvc.RotateScheduledTaskWebhookToken(taskID)
-			if err == nil {
-				a.applyScheduledTasksList(sid, a.agent.localSvc.ListScheduledTasks())
-			}
-			if onDone != nil {
-				onDone(task, err)
-			}
-			a.invalidateAllWindows()
-			return
-		}
+	if !a.hasControlBackendFor(sid) {
 		if onDone != nil {
 			onDone(agentsvc.ScheduledTask{}, errors.New("server is not connected"))
 		}
 		return
 	}
 
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out struct {
 			Task agentsvc.ScheduledTask `json:"task"`
 		}
-		_, err := client.Call(ctx, "agent.scheduled_tasks.rotate_webhook_token", in, &out)
+		_, err := a.callServerNode(ctx, sid, "agent.scheduled_tasks.rotate_webhook_token", in, &out)
 		a.postHubUIUpdate(func() {
 			if err == nil {
 				a.refreshScheduledTasksForServerAsync(sid)
@@ -310,73 +242,78 @@ func (a *app) rotateScheduledTaskWebhookTokenAsync(serverID, taskID string, onDo
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) listScheduledTaskWebhookDeliveriesAsync(serverID, taskID string, onDone func(agentsvc.ScheduledTaskListWebhookDeliveriesResult, error)) {
 	sid := normalizeServerID(serverID)
 	in := agentsvc.ScheduledTaskListWebhookDeliveriesInput{ID: taskID}
-	client := a.serverClientFor(sid)
-	if client == nil {
-		if sid == localServerID && a.agent.localSvc != nil {
-			res, err := a.agent.localSvc.ListScheduledTaskWebhookDeliveries(taskID)
-			if onDone != nil {
-				onDone(res, err)
-			}
-			a.invalidateAllWindows()
-			return
-		}
+	if !a.hasControlBackendFor(sid) {
 		if onDone != nil {
 			onDone(agentsvc.ScheduledTaskListWebhookDeliveriesResult{}, errors.New("server is not connected"))
 		}
 		return
 	}
 
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var res agentsvc.ScheduledTaskListWebhookDeliveriesResult
-		_, err := client.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.list", in, &res)
+		_, err := a.callServerNode(ctx, sid, "agent.scheduled_tasks.webhook_deliveries.list", in, &res)
 		a.postHubUIUpdate(func() {
 			if onDone != nil {
 				onDone(res, err)
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) getScheduledTaskWebhookDeliveryAsync(serverID, taskID, deliveryID string, onDone func(agentsvc.ScheduledTaskGetWebhookDeliveryResult, error)) {
 	sid := normalizeServerID(serverID)
 	in := agentsvc.ScheduledTaskGetWebhookDeliveryInput{ID: taskID, DeliveryID: deliveryID}
-	client := a.serverClientFor(sid)
-	if client == nil {
-		if sid == localServerID && a.agent.localSvc != nil {
-			res, err := a.agent.localSvc.GetScheduledTaskWebhookDelivery(taskID, deliveryID)
-			if onDone != nil {
-				onDone(res, err)
-			}
-			a.invalidateAllWindows()
-			return
-		}
+	if !a.hasControlBackendFor(sid) {
 		if onDone != nil {
 			onDone(agentsvc.ScheduledTaskGetWebhookDeliveryResult{}, errors.New("server is not connected"))
 		}
 		return
 	}
 
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var res agentsvc.ScheduledTaskGetWebhookDeliveryResult
-		_, err := client.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.get", in, &res)
+		_, err := a.callServerNode(ctx, sid, "agent.scheduled_tasks.webhook_deliveries.get", in, &res)
 		a.postHubUIUpdate(func() {
 			if onDone != nil {
 				onDone(res, err)
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
+}
+
+func (a *app) deleteScheduledTaskWebhookDeliveriesAsync(serverID string, in agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput, onDone func(agentsvc.ScheduledTaskDeleteWebhookDeliveriesResult, error)) {
+	sid := normalizeServerID(serverID)
+	if !a.hasControlBackendFor(sid) {
+		if onDone != nil {
+			onDone(agentsvc.ScheduledTaskDeleteWebhookDeliveriesResult{}, errors.New("server is not connected"))
+		}
+		return
+	}
+
+	a.runAgentRPC(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		var res agentsvc.ScheduledTaskDeleteWebhookDeliveriesResult
+		_, err := a.callServerNode(ctx, sid, "agent.scheduled_tasks.webhook_deliveries.delete", in, &res)
+		a.postHubUIUpdate(func() {
+			if onDone != nil {
+				onDone(res, err)
+			}
+			a.invalidateAllWindows()
+		})
+	})
 }
 
 func (a *app) handleScheduledTasksServerEvent(serverID string, raw json.RawMessage) bool {

@@ -1,11 +1,14 @@
 package main
 
 import (
+	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"kong/locales"
 )
@@ -15,14 +18,41 @@ type agentCitationSelection struct {
 	tooLong  bool
 }
 
-// chatSelectionContext describes the current chat timeline text selection passed
-// to built-in and plugin-registered selection toolbar action providers.
+// textSelectionSource describes a non-chat selection origin (e.g., file preview,
+// diff view, PR surface, wire inspector) so built-in actions can format citations.
+type textSelectionSource struct {
+	Kind      string // "chat", "file", "diff", "pr", "wire"
+	FilePath  string
+	StartLine int
+	EndLine   int
+}
+
+// panelSelectionState tracks the active text selection and floating translation
+// popup for a right-panel or standalone split pane.
+type panelSelectionState struct {
+	surfaceKey  string
+	elHandle    ui.Handle
+	elID        any
+	text        string
+	rects       []ui.Rect
+	editorBound bool
+	source      textSelectionSource
+	clearFn     func()
+	transPopup  *agentTranslationSelectionPopup
+	transReqSeq uint64
+}
+
+// chatSelectionContext describes the current text selection passed to built-in
+// and plugin-registered selection toolbar action providers.
 type chatSelectionContext struct {
 	BlockID   string
 	SessionID string
 	Text      string
 	Citation  *agentCitationSelection
+	Source    textSelectionSource
+	OwnerChat *UIBlock
 	Bounds    ui.Rect
+	Clear     func()
 }
 
 // chatSelectionAction describes one action button rendered inside the floating
@@ -89,24 +119,42 @@ func (a *app) collectChatSelectionActions(tx locales.Messages, blk *UIBlock, pv 
 	return actions
 }
 
-func builtInCiteSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ *agentPaneView, sel chatSelectionContext) *chatSelectionAction {
-	if sel.Citation == nil {
+func builtInCiteSelectionAction(a *app, tx locales.Messages, blk *UIBlock, _ *agentPaneView, sel chatSelectionContext) *chatSelectionAction {
+	if sel.Citation != nil {
+		label := tx.AgentCiteSelection()
+		if sel.Citation.tooLong {
+			label = tx.AgentCitationTooLong()
+		}
+		return &chatSelectionAction{
+			ID:       "cite",
+			Label:    label,
+			Tooltip:  label,
+			Icon:     &quoteIcon,
+			Accent:   false,
+			Disabled: sel.Citation.tooLong,
+			Order:    10,
+			OnInvoke: func(c *ui.Context, _ *UIBlock, pv *agentPaneView, _ chatSelectionContext) {
+				a.agentCiteSelection(c, pv)
+			},
+		}
+	}
+	if strings.TrimSpace(sel.Text) == "" {
+		return nil
+	}
+	targetChat := a.resolveSelectionTargetChat(blk, sel.OwnerChat)
+	if targetChat == nil {
 		return nil
 	}
 	label := tx.AgentCiteSelection()
-	if sel.Citation.tooLong {
-		label = tx.AgentCitationTooLong()
-	}
 	return &chatSelectionAction{
-		ID:       "cite",
-		Label:    label,
-		Tooltip:  label,
-		Icon:     &quoteIcon,
-		Accent:   true,
-		Disabled: sel.Citation.tooLong,
-		Order:    10,
-		OnInvoke: func(c *ui.Context, _ *UIBlock, pv *agentPaneView, _ chatSelectionContext) {
-			a.agentCiteSelection(c, pv)
+		ID:      "cite",
+		Label:   label,
+		Tooltip: label,
+		Icon:    &quoteIcon,
+		Accent:  false,
+		Order:   10,
+		OnInvoke: func(c *ui.Context, _ *UIBlock, _ *agentPaneView, selCtx chatSelectionContext) {
+			a.citePanelSelectionToChat(c, targetChat, selCtx)
 		},
 	}
 }
@@ -268,7 +316,6 @@ func (a *app) renderCitationToolbar(
 	if len(rects) == 0 {
 		return
 	}
-	rect := rects[len(rects)-1]
 	selMinX, selMaxX := rects[0].X, rects[0].X+rects[0].W
 	selTop, selBottom := rects[0].Y, rects[0].Y+rects[0].H
 	for _, r := range rects[1:] {
@@ -290,6 +337,7 @@ func (a *app) renderCitationToolbar(
 		SessionID: blk.SessionID,
 		Text:      selText,
 		Citation:  sel,
+		Source:    textSelectionSource{Kind: "chat"},
 		Bounds: ui.Rect{
 			X: selMinX,
 			Y: selTop,
@@ -297,9 +345,484 @@ func (a *app) renderCitationToolbar(
 			H: max(float32(1), selBottom-selTop),
 		},
 	}
+	a.renderSelectionToolbarBar(c, p, tx, blk, pv, host, rects, selCtx)
+}
+
+func (a *app) selectionHostBlockID(blockID string) string {
+	if a == nil || blockID == "" {
+		return blockID
+	}
+	if rpID := a.rightPanelOwningSubBlock(blockID); rpID != "" {
+		return rpID
+	}
+	return blockID
+}
+
+func (a *app) ensurePanelSelection(blockID string) *panelSelectionState {
+	if a == nil || blockID == "" {
+		return nil
+	}
+	hostID := a.selectionHostBlockID(blockID)
+	if a.panelSelections == nil {
+		a.panelSelections = make(map[string]*panelSelectionState)
+	}
+	st := a.panelSelections[hostID]
+	if st == nil {
+		st = &panelSelectionState{}
+		a.panelSelections[hostID] = st
+	}
+	return st
+}
+
+func (a *app) clearPanelSelection(blockID string, dismissPopup bool) {
+	if a == nil || blockID == "" || a.panelSelections == nil {
+		return
+	}
+	hostID := a.selectionHostBlockID(blockID)
+	st := a.panelSelections[hostID]
+	if st == nil {
+		return
+	}
+	st.text = ""
+	st.rects = nil
+	st.editorBound = false
+	st.clearFn = nil
+	st.elHandle = ui.Handle{}
+	st.elID = nil
+	if dismissPopup && st.transPopup != nil {
+		st.transPopup.cancelStream()
+		st.transPopup = nil
+	}
+}
+
+func (a *app) destroyPanelSelection(blockID string) {
+	if a == nil || blockID == "" || a.panelSelections == nil {
+		return
+	}
+	if st := a.panelSelections[blockID]; st != nil {
+		if st.transPopup != nil {
+			st.transPopup.cancelStream()
+			st.transPopup = nil
+		}
+		delete(a.panelSelections, blockID)
+	}
+}
+
+// attachPanelSelectable wires a MyGo Selectable() container in a right-panel or
+// split pane to the shared floating selection toolbar.
+func (a *app) attachPanelSelectable(c *ui.Context, blockID string, source textSelectionSource, el ui.Element) {
+	if a == nil || c == nil || blockID == "" || !el.Valid() {
+		return
+	}
+	hostID := a.selectionHostBlockID(blockID)
+	elID := el.ID()
+	var localHandle ui.Handle
+	el.Bind(&localHandle)
+	el.OnSelectionChange(func(parts []ui.SelectedText) {
+		st := a.ensurePanelSelection(hostID)
+		if st == nil {
+			return
+		}
+		joined := joinSelectedTextParts(parts)
+		if joined == "" {
+			if !st.editorBound && st.elID == elID && st.text != "" {
+				st.text = ""
+				st.rects = nil
+				st.clearFn = nil
+				c.Invalidate()
+			}
+			return
+		}
+		st.elHandle = localHandle
+		st.elID = elID
+		st.text = joined
+		st.rects = nil
+		st.editorBound = false
+		st.source = source
+		st.clearFn = func() {
+			if target := c.Resolve(localHandle); target.Valid() {
+				target.ClearSelection()
+			}
+			st.text = ""
+			st.rects = nil
+			st.clearFn = nil
+		}
+		c.Invalidate()
+	})
+}
+
+// syncPanelEditorSelection mirrors a read-only editor.State text selection into
+// the shared floating selection toolbar state for the enclosing split pane.
+func (a *app) syncPanelEditorSelection(c *ui.Context, blockID string, source textSelectionSource, ed *editor.State, edEl ui.Element) {
+	if a == nil || c == nil || blockID == "" || ed == nil || ed.Buffer == nil {
+		return
+	}
+	hostID := a.selectionHostBlockID(blockID)
+	sel := ed.Selection()
+	if sel.Anchor == sel.Head {
+		if st := a.panelSelections[hostID]; st != nil && st.editorBound {
+			st.text = ""
+			st.rects = nil
+			st.editorBound = false
+			st.clearFn = nil
+		}
+		return
+	}
+	text := strings.TrimSpace(ed.SelectedText())
+	if text == "" {
+		if st := a.panelSelections[hostID]; st != nil && st.editorBound {
+			st.text = ""
+			st.rects = nil
+			st.editorBound = false
+			st.clearFn = nil
+		}
+		return
+	}
+	edBounds := edEl.Bounds()
+	if edBounds.W <= 0 || edBounds.H <= 0 {
+		return
+	}
+	startOff, endOff := sel.Anchor, sel.Head
+	if startOff > endOff {
+		startOff, endOff = endOff, startOff
+	}
+	startPos := ed.Buffer.Pos(startOff)
+	endPos := ed.Buffer.Pos(endOff)
+	src := source
+	src.StartLine = startPos.Line + 1
+	src.EndLine = endPos.Line + 1
+	if endOff > startOff && endPos.Col == 0 && src.EndLine > src.StartLine {
+		src.EndLine--
+	}
+
+	rStart, okStart := ed.Rect(startOff)
+	rEnd, okEnd := ed.Rect(endOff)
+	if endOff > startOff && okEnd && endPos.Col == 0 {
+		if rPrev, okPrev := ed.Rect(endOff - 1); okPrev {
+			rEnd = rPrev
+		}
+	}
+	var rects []ui.Rect
+	addRect := func(r ui.Rect, ok bool) {
+		if !ok || r.H <= 0 {
+			return
+		}
+		abs := ui.Rect{
+			X: edBounds.X + r.X,
+			Y: edBounds.Y + r.Y,
+			W: max(float32(2), r.W),
+			H: r.H,
+		}
+		if abs.Y+abs.H < edBounds.Y || abs.Y > edBounds.Y+edBounds.H {
+			return
+		}
+		rects = append(rects, abs)
+	}
+	if okStart && okEnd && rStart.Y == rEnd.Y {
+		span := ui.Rect{
+			X: edBounds.X + min(rStart.X, rEnd.X),
+			Y: edBounds.Y + rStart.Y,
+			W: max(float32(4), max(rStart.X+rStart.W, rEnd.X+rEnd.W)-min(rStart.X, rEnd.X)),
+			H: max(rStart.H, rEnd.H),
+		}
+		if span.Y+span.H >= edBounds.Y && span.Y <= edBounds.Y+edBounds.H {
+			rects = append(rects, span)
+		}
+	} else {
+		addRect(rStart, okStart)
+		addRect(rEnd, okEnd)
+	}
+
+	st := a.ensurePanelSelection(hostID)
+	if st == nil {
+		return
+	}
+	st.text = text
+	st.rects = rects
+	st.editorBound = true
+	st.source = src
+	st.clearFn = func() {
+		head := ed.Selection().Head
+		ed.Select(head, head)
+		st.text = ""
+		st.rects = nil
+		st.editorBound = false
+		st.clearFn = nil
+	}
+}
+
+func (a *app) resolveSelectionTargetChat(blk *UIBlock, ownerChat *UIBlock) *UIBlock {
+	if ownerChat != nil && ownerChat.Kind == blockKindAgentChat {
+		return ownerChat
+	}
+	if a == nil || a.layout == nil {
+		return nil
+	}
+	if blk != nil && blk.OwnerChatBlockID != "" {
+		if b := a.layout.Blocks[blk.OwnerChatBlockID]; b != nil && b.Kind == blockKindAgentChat {
+			return b
+		}
+	}
+	if blk != nil && blk.OwnerSessionID != "" {
+		for _, b := range a.layout.Blocks {
+			if b != nil && b.Kind == blockKindAgentChat && b.SessionID == blk.OwnerSessionID {
+				return b
+			}
+		}
+	}
+	if win := a.layout.activeWindow(); win != nil {
+		if b := a.layout.Blocks[win.FocusedBlockID]; b != nil && b.Kind == blockKindAgentChat {
+			return b
+		}
+	}
+	for _, b := range a.layout.Blocks {
+		if b != nil && b.Kind == blockKindAgentChat {
+			return b
+		}
+	}
+	return nil
+}
+
+func formatPanelSelectionCitation(sel chatSelectionContext, projectRoot string) string {
+	text := strings.TrimSpace(sel.Text)
+	if text == "" {
+		return ""
+	}
+	if sel.Source.FilePath != "" {
+		displayPath := firstNonEmpty(agentRelPath(projectRoot, sel.Source.FilePath), displayHomePath(sel.Source.FilePath))
+		header := displayPath
+		if sel.Source.StartLine > 0 {
+			if sel.Source.EndLine > sel.Source.StartLine {
+				header = fmt.Sprintf("%s:%d-%d", displayPath, sel.Source.StartLine, sel.Source.EndLine)
+			} else {
+				header = fmt.Sprintf("%s:%d", displayPath, sel.Source.StartLine)
+			}
+		}
+		lang := strings.TrimPrefix(strings.ToLower(filepath.Ext(sel.Source.FilePath)), ".")
+		switch lang {
+		case "markdown":
+			lang = "md"
+		case "htm":
+			lang = "html"
+		}
+		if sel.Source.Kind == "diff" && lang == "" {
+			lang = "diff"
+		}
+		var b strings.Builder
+		b.WriteString(header)
+		b.WriteString("\n```")
+		if lang != "" {
+			b.WriteString(lang)
+		}
+		b.WriteByte('\n')
+		b.WriteString(text)
+		if !strings.HasSuffix(text, "\n") {
+			b.WriteByte('\n')
+		}
+		b.WriteString("```\n")
+		return b.String()
+	}
+	lines := strings.Split(text, "\n")
+	var b strings.Builder
+	for _, ln := range lines {
+		b.WriteString("> ")
+		b.WriteString(ln)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func (a *app) citePanelSelectionToChat(c *ui.Context, targetChat *UIBlock, sel chatSelectionContext) {
+	if a == nil || targetChat == nil {
+		return
+	}
+	pv := a.agent.ensurePaneView(targetChat.ID)
+	if pv == nil {
+		return
+	}
+	_, root, _, _ := a.agentBlockEffectiveServerAndRoot(targetChat)
+	formatted := formatPanelSelectionCitation(sel, root)
+	if formatted == "" {
+		return
+	}
+	el := c.Resolve(pv.composerHandle)
+	runes := []rune(pv.draft)
+	start, end := len(runes), len(runes)
+	if el.Valid() {
+		start, end = el.TextSelection()
+		start = max(0, min(start, len(runes)))
+		end = max(start, min(end, len(runes)))
+	}
+	insert := formatted
+	if start > 0 && runes[start-1] != '\n' {
+		insert = "\n" + insert
+	}
+	if el.Valid() {
+		pv.pendingTextReplace = &agentPendingReplace{Start: start, End: end, Text: insert}
+		el.Focus()
+	} else {
+		pv.draft = string(runes[:start]) + insert + string(runes[end:])
+	}
+	if sel.Clear != nil {
+		sel.Clear()
+	}
+	if a.layout != nil {
+		if win := a.layout.activeWindow(); win != nil {
+			win.FocusedBlockID = targetChat.ID
+		}
+	}
+	c.Invalidate()
+}
+
+func (a *app) renderPanelSelectionOverlay(
+	c *ui.Context,
+	t *ui.Theme,
+	p uiPalette,
+	tones agentTones,
+	tx locales.Messages,
+	blk *UIBlock,
+	ownerChat *UIBlock,
+	host ui.Element,
+	surfaceKey string,
+) {
+	if a == nil || blk == nil || !host.Valid() {
+		return
+	}
+	hostID := a.selectionHostBlockID(blk.ID)
+	st := a.panelSelections[hostID]
+	if st == nil {
+		return
+	}
+	if surfaceKey != "" && st.surfaceKey != "" && st.surfaceKey != surfaceKey {
+		a.clearPanelSelection(hostID, true)
+		st.surfaceKey = surfaceKey
+		return
+	}
+	if surfaceKey != "" {
+		st.surfaceKey = surfaceKey
+	}
+	if st.transPopup != nil {
+		pop := st.transPopup
+		a.renderSelectionTranslationPopupWith(
+			c, t, p, tones, tx, "panel-"+hostID, pop, host,
+			func() {
+				pop.cancelStream()
+				st.transPopup = nil
+				c.Invalidate()
+			},
+			func() {
+				a.startPanelSelectionTranslation(hostID, pop.sourceText, pop.anchor)
+			},
+		)
+	}
+	selText := strings.TrimSpace(st.text)
+	if selText == "" {
+		return
+	}
+	hostBounds := host.Bounds()
+	if hostBounds.W <= 0 || hostBounds.H <= 0 {
+		return
+	}
+	var rects []ui.Rect
+	if st.editorBound {
+		rects = st.rects
+	} else if el := c.Resolve(st.elHandle); el.Valid() {
+		rects = el.SelectionRects()
+		if len(rects) == 0 {
+			st.text = ""
+			st.clearFn = nil
+			return
+		}
+	}
+	if len(rects) == 0 {
+		return
+	}
+	visible := make([]ui.Rect, 0, len(rects))
+	for _, r := range rects {
+		if r.Y+r.H < hostBounds.Y || r.Y > hostBounds.Y+hostBounds.H {
+			continue
+		}
+		visible = append(visible, r)
+	}
+	if len(visible) == 0 {
+		return
+	}
+	selMinX, selMaxX := visible[0].X, visible[0].X+visible[0].W
+	selTop, selBottom := visible[0].Y, visible[0].Y+visible[0].H
+	for _, r := range visible[1:] {
+		if r.X < selMinX {
+			selMinX = r.X
+		}
+		if r.X+r.W > selMaxX {
+			selMaxX = r.X + r.W
+		}
+		if r.Y < selTop {
+			selTop = r.Y
+		}
+		if r.Y+r.H > selBottom {
+			selBottom = r.Y + r.H
+		}
+	}
+	selCtx := chatSelectionContext{
+		BlockID:   hostID,
+		SessionID: blk.SessionID,
+		Text:      selText,
+		Source:    st.source,
+		OwnerChat: ownerChat,
+		Bounds: ui.Rect{
+			X: selMinX,
+			Y: selTop,
+			W: max(float32(1), selMaxX-selMinX),
+			H: max(float32(1), selBottom-selTop),
+		},
+		Clear: func() {
+			if st.clearFn != nil {
+				st.clearFn()
+			} else {
+				a.clearPanelSelection(hostID, false)
+			}
+		},
+	}
+	a.renderSelectionToolbarBar(c, p, tx, blk, nil, host, visible, selCtx)
+}
+
+func (a *app) renderSelectionToolbarBar(
+	c *ui.Context,
+	p uiPalette,
+	tx locales.Messages,
+	blk *UIBlock,
+	pv *agentPaneView,
+	host ui.Element,
+	rects []ui.Rect,
+	selCtx chatSelectionContext,
+) {
+	if len(rects) == 0 {
+		return
+	}
+	hostBounds := host.Bounds()
+	if hostBounds.W <= 0 || hostBounds.H <= 0 {
+		return
+	}
 	actions := a.collectChatSelectionActions(tx, blk, pv, selCtx)
 	if len(actions) == 0 {
 		return
+	}
+	rect := rects[len(rects)-1]
+	selMinX, selMaxX := rects[0].X, rects[0].X+rects[0].W
+	selTop, selBottom := rects[0].Y, rects[0].Y+rects[0].H
+	for _, r := range rects[1:] {
+		if r.X < selMinX {
+			selMinX = r.X
+		}
+		if r.X+r.W > selMaxX {
+			selMaxX = r.X + r.W
+		}
+		if r.Y < selTop {
+			selTop = r.Y
+		}
+		if r.Y+r.H > selBottom {
+			selBottom = r.Y + r.H
+		}
 	}
 	const inset, gap, fontSize = 8, 5, 11.5
 	touchUI := a.useTouchUI(c) || !a.isDesktopPlatform()
@@ -342,7 +865,7 @@ func (a *app) renderCitationToolbar(
 		x = max(inset, min(selCenterX-width/2, hostBounds.W-width-inset))
 		// Place cleanly below the selection handle, keeping above composer/IME.
 		bottomReserve := float32(inset)
-		if !a.viewport.DockedComposer && pv.composerH > 0 {
+		if !a.viewport.DockedComposer && pv != nil && pv.composerH > 0 {
 			bottomReserve = max(float32(inset), pv.composerH+12)
 		}
 		y = selBottom + vertGap - hostBounds.Y
@@ -358,7 +881,11 @@ func (a *app) renderCitationToolbar(
 		}
 	}
 	y = max(inset, min(y, max(inset, hostBounds.H-height-inset)))
-	bar := ui.Row(c.Key("selection-toolbar-"+blk.ID)).
+	barKeyID := selCtx.BlockID
+	if barKeyID == "" && blk != nil {
+		barKeyID = blk.ID
+	}
+	bar := ui.Row(c.Key("selection-toolbar-"+barKeyID)).
 		Height(height).Radius(radius).AlignItems(ui.Center).
 		Absolute().Left(x).Top(y).ZIndex(30).Clip().
 		Background(p.SurfaceRaised).
@@ -368,13 +895,13 @@ func (a *app) renderCitationToolbar(
 		for i, act := range actions {
 			act := act
 			if i > 0 {
-				ui.Box(c.Key("sel-div-"+blk.ID+"-"+act.ID)).
+				ui.Box(c.Key("sel-div-"+barKeyID+"-"+act.ID)).
 					Width(0.5).Height(max(float32(10), height-10)).
 					Background(p.Text.Alpha(.14)).Shrink(0)
 			}
-			key := "sel-act-" + act.ID + "-" + blk.ID
+			key := "sel-act-" + act.ID + "-" + barKeyID
 			if act.ID == "cite" {
-				key = "cite-selection-" + blk.ID
+				key = "cite-selection-" + barKeyID
 			}
 			tip := act.Tooltip
 			if tip == "" {

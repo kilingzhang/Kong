@@ -266,12 +266,21 @@ func (a *app) openServerUpdatePrompt() {
 	a.invalidateAllWindows()
 }
 
+var (
+	relaunchQuitFn     = func() { mygo.App.Quit() }
+	relaunchFallbackFn = func() { mygo.App.Relaunch() }
+)
+
 // relaunchForInstall restarts the app into the bundle that was just installed
 // while the server keeps running across the relaunch.
 func (a *app) relaunchForInstall() {
 	a.stopUpdaterRuntime()
 	a.allowQuit = true
-	mygo.App.Relaunch()
+	if relaunchInstalledBundleAfterExit() {
+		relaunchQuitFn()
+		return
+	}
+	relaunchFallbackFn()
 }
 
 // serverUpdateOverlay asks how to apply a server update when running turns

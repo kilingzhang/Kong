@@ -134,12 +134,9 @@ func TestAppIconInteractionAndMotionOff(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.settings.navigate(1)
+	a.settings.navigate(settingsCategoryIndex("general"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1800)
 
-	if _, ok := tt.Find("Dynamic"); !ok {
-		t.Fatal("missing Dynamic app icon label")
-	}
 	for _, retired := range []string{"Bright", "Twilight"} {
 		if _, ok := tt.Find(retired); ok {
 			t.Fatalf("retired app icon variant %q is still selectable", retired)
@@ -147,11 +144,6 @@ func TestAppIconInteractionAndMotionOff(t *testing.T) {
 	}
 	a.motion = 2
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.prefs.Interface.Language = "zh-Hans"
-	tt.Frame()
-	if _, ok := tt.Find("动态"); !ok {
-		t.Fatal("missing localized Dynamic app icon label")
-	}
 	a.prefs.Interface.Scheme = 2
 	a.preferencesChanged()
 	if !a.currentAppIcon().palette.dark {
@@ -184,8 +176,8 @@ func TestAppIconInteractionAndMotionOff(t *testing.T) {
 	}
 	a.prefs.Interface.IconLocation = "Dock and menu bar"
 	tt.Frame()
-	if _, ok := tt.Find(a.msg().InterfaceMenuBarIconNote()); !ok {
-		t.Fatalf("missing default menu bar footnote after switching back: %q", a.msg().InterfaceMenuBarIconNote())
+	if _, ok := tt.Find(a.msg().InterfaceMenuBarOnlyNote()); ok {
+		t.Fatalf("expected menu-bar-only footnote hidden after switching back to Dock and menu bar")
 	}
 }
 

@@ -99,18 +99,7 @@ func (a *app) currentAppIcon() *appIconArtwork {
 	return a.appIcon
 }
 
-var remoteAppIconBadgeCache sync.Map // map[appIconPalette]*ui.Bitmap
-
 func (a *app) currentAppIconBadge() *ui.Bitmap {
-	if a.settings.editingRemotePrefsID != "" {
-		palette := a.activeAppIconPalette()
-		if cached, ok := remoteAppIconBadgeCache.Load(palette); ok {
-			return cached.(*ui.Bitmap)
-		}
-		badge := renderThemedAppIcon(palette).badge
-		remoteAppIconBadgeCache.Store(palette, badge)
-		return badge
-	}
 	return a.currentAppIcon().badge
 }
 

@@ -20,7 +20,11 @@ func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p uiPalette,
 	value := tx.SidebarAllMachines()
 	tone := tones.Secondary
 	if sid := a.agent.machineFilterID; sid != "" {
-		value = a.serverLabel(sid)
+		if sid == localServerID && a.isDesktopPlatform() {
+			value = tx.HostLocalLabel()
+		} else {
+			value = a.serverLabel(sid)
+		}
 		tone = p.Accent
 	}
 	btn := ui.ButtonBase(c.Key("sidebar-machine-scope")).FillWidth().Height(workspaceControlSize(c, 30)).
@@ -103,6 +107,14 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 			option("", tx.SidebarAllMachines(), "")
 			if a.isDesktopPlatform() {
 				option(localServerID, tx.HostLocalLabel(), "")
+			} else if a.hasIngressGatewayTarget() {
+				status := ""
+				if a.server.connecting {
+					status = tx.SidebarConnecting()
+				} else if !a.server.connected {
+					status = tx.RemoteStatusOffline()
+				}
+				option(localServerID, a.serverLabel(localServerID), status)
 			}
 			for _, rec := range a.remoteHostsSnapshot() {
 				conn, _ := a.remoteConnSnapshot(rec.ID)

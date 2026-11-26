@@ -2,35 +2,28 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"log"
-	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"kong/internal/kongd"
+	"kong/internal/kongdb"
 )
 
-// seedDeviceSettings writes a daemon settings file before startup so the test
-// never depends on the default Tailscale auto-connect path (or the network).
+// seedDeviceSettings writes a daemon node_config into kong.db before startup so
+// the test never depends on the default Tailscale auto-connect path (or the network).
 func seedDeviceSettings(t *testing.T, dir string, settings kongd.ServerSettings) {
 	t.Helper()
-	resolved, err := kongd.ResolveConfig(kongd.Config{StateDir: dir})
+	db, err := kongdb.OpenStateDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	serverDir := resolved.ServerDir()
-	if err := os.MkdirAll(serverDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(serverDir, "settings.json"), data, 0o600); err != nil {
+	defer func() { _ = db.Close() }()
+	nc := kongd.DefaultNodeConfig(settings)
+	if err := db.PutConfigJSON("node_config", 1, "", time.Now().UnixMilli(), nc); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -156,52 +149,55 @@ func TestServerSettingsAreIndependentPerDevice(t *testing.T) {
 	}
 }
 
-// Preferences are per-device files: saving or resetting one device must leave
-// the other device untouched.
+// Independent mesh gateways maintain isolated MeshProfiles: saving or resetting
+// one gateway leaves another unpeered gateway untouched, with zero client disk files.
 func TestPreferencesAreIndependentPerDevice(t *testing.T) {
 	root := t.TempDir()
 	pathA := filepath.Join(root, "device-a", "preferences.json")
 	pathB := filepath.Join(root, "device-b", "preferences.json")
+	gwA := newFakeGateway("host:device-a")
+	gwB := newFakeGateway("host:device-b")
 
-	load := func(path string) *app {
+	load := func(path string, gw *FakeGateway) *app {
 		t.Helper()
 		t.Setenv("KONG_PREFERENCES_PATH", path)
 		a := newApp()
 		if err := a.loadPreferences(); err != nil {
 			t.Fatalf("loadPreferences(%s): %v", path, err)
 		}
+		a.setTestGateway(gw)
 		return a
 	}
 
-	a := load(pathA)
+	a := load(pathA, gwA)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Notifications.Position = 2
 	a.preferencesChanged()
 
-	b := load(pathB)
+	b := load(pathB, gwB)
 	b.prefs.Interface.Language = "en"
 	b.prefs.Notifications.Position = 0
 	b.preferencesChanged()
 
-	reloadedA := load(pathA)
+	reloadedA := load(pathA, gwA)
 	if reloadedA.prefs.Interface.Language != "zh-Hans" || reloadedA.prefs.Notifications.Position != 2 {
 		t.Fatalf("device A preferences changed by device B: %+v", reloadedA.prefs.Interface)
 	}
-	reloadedB := load(pathB)
+	reloadedB := load(pathB, gwB)
 	if reloadedB.prefs.Interface.Language != "en" || reloadedB.prefs.Notifications.Position != 0 {
 		t.Fatalf("device B preferences changed by device A: %+v", reloadedB.prefs.Interface)
 	}
 
 	// Resetting device A restores its own defaults only.
-	resetA := load(pathA)
+	resetA := load(pathA, gwA)
 	resetA.resetAllSettings(time.Now())
 	resetA.preferencesChanged()
 
-	afterResetA := load(pathA)
+	afterResetA := load(pathA, gwA)
 	if afterResetA.prefs.Interface.Language != "" {
 		t.Fatalf("device A was not reset: %+v", afterResetA.prefs.Interface)
 	}
-	afterResetB := load(pathB)
+	afterResetB := load(pathB, gwB)
 	if afterResetB.prefs.Interface.Language != "en" || afterResetB.prefs.Notifications.Position != 0 {
 		t.Fatalf("device B changed when device A reset: %+v", afterResetB.prefs.Interface)
 	}

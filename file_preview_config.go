@@ -63,7 +63,9 @@ func (a *app) renderConfigPreviewView(c *ui.Context, p uiPalette, tx locales.Mes
 				configPreviewToggle(c, p, "fp-config-reveal-"+blockID, label, func() { state.Reveal = !state.Reveal })
 			}
 		})
-		ui.List(c.Key("fp-config-list-"+blockID), &state.List, len(rows)).Grow(1).MinHeight(0).ItemKey(func(i int) any { return rows[i].Path }).Rows(func(row ui.ListRow) {
+		cfgList := ui.List(c.Key("fp-config-list-"+blockID), &state.List, len(rows)).Grow(1).MinHeight(0).Selectable()
+		a.attachPanelSelectable(c, blockID, textSelectionSource{Kind: "file", FilePath: path}, cfgList)
+		cfgList.ItemKey(func(i int) any { return rows[i].Path }).Rows(func(row ui.ListRow) {
 			r := rows[row.Index]
 			n := r.Node
 			b := ui.Row(row.Context.Key("config-node-"+r.Path)).FillWidth().Height(28).Padding(0, 8+float32(r.Depth)*16).Gap(6).AlignItems(ui.Center)

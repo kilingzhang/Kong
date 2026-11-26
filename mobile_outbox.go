@@ -62,7 +62,7 @@ func (a *app) mobileOutboxEnabled() bool {
 	if a == nil {
 		return false
 	}
-	return !a.isDesktopPlatform() || a.agent.outbox.forceEnabled
+	return !a.isDesktopPlatform() || a.runtimeReady || a.agent.outbox.forceEnabled
 }
 
 func (a *app) mobileOutboxPath() string {
@@ -137,18 +137,7 @@ func (a *app) isServerOfflineForOutbox(sid string) bool {
 	if a == nil {
 		return false
 	}
-	sid = normalizeServerID(sid)
-	if sid == localServerID {
-		if a.agent.localSvc != nil {
-			return false
-		}
-		return !a.server.connected || a.server.client == nil
-	}
-	a.hub.mu.RLock()
-	st := a.hub.conns[sid]
-	connected := st != nil && st.connected && st.client != nil
-	a.hub.mu.RUnlock()
-	return !connected
+	return !a.hasControlBackendFor(normalizeServerID(sid))
 }
 
 func isMobileOutboxRetryableNetErr(err error) bool {

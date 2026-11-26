@@ -1,9 +1,11 @@
 package main
 
 import (
-	"github.com/egoist/mygo/ui"
 	"math"
 	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
 )
 
 type integrationPreferences struct {
@@ -98,49 +100,216 @@ func (p *integrationPreferences) normalize() {
 	p.KimiBinaryPath = strings.TrimSpace(p.KimiBinaryPath)
 }
 
-func (a *app) integrationSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) agentsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	previewSID := a.settingsPreviewServerID()
-	if !a.isDesktopPlatform() && previewSID == localServerID {
+	if !a.isDesktopPlatform() && previewSID == localServerID && !a.hasControlBackendFor(localServerID) {
 		settingsCard(c, card, func() {
 			ui.Column(c).FillWidth().Padding(16, 4).Gap(10).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, tx.SettingsTargetNoRemoteConnected()).FontSize(13).TextColor(p.Muted)
-				settingsPrimaryButton(c, "integrations-goto-devices", p, tx.CatDevices()).
+				settingsPrimaryButton(c, "agents-goto-devices", p, tx.CatDevices()).
 					OnClick(func() {
 						a.settings.navigate(settingsCategoryIndex("devices"))
 						a.invalidateAllWindows()
 					})
 			})
 		})
-		// Built-in client-owned plugins (such as Phrase Translate) remain configurable locally on mobile.
-		settingsHeading(c, p, tx.ExtPluginsHeading())
-		settingsCard(c, card, func() {
-			a.renderTranslationSettingsCard(c, p, card)
-		})
 		return
 	}
 	if previewSID != localServerID {
 		a.refreshRemoteDeviceIntegrationsAsync(previewSID, false)
 	}
-	a.codexBinarySettingsSection(c, p, card)
-	a.extensionBundlesSettingsSection(c, p, card)
-	a.executionProfilesSettingsSection(c, p, card)
-	a.integrationConversationSettingsSection(c, p, card)
-	a.historyImportSection(c, p, card)
+	switch a.settings.subpage {
+	case "agent_codex":
+		a.cliRuntimeSingleSubpage(c, p, card, agentsvc.EngineCodex)
+		return
+	case "agent_claude":
+		a.cliRuntimeSingleSubpage(c, p, card, agentsvc.EngineClaude)
+		a.claudeAccountMainSection(c, p, card)
+		a.claudeAccountAdvancedSection(c, p, card)
+		return
+	case "agent_antigravity":
+		a.cliRuntimeSingleSubpage(c, p, card, agentsvc.EngineAntigravity)
+		a.antigravityAccountSettingsSection(c, p, card)
+		return
+	case "agent_profiles":
+		a.executionProfilesSettingsSection(c, p, card, true)
+		return
+	}
+
+	a.cliRuntimesMainSection(c, p, card)
+
+	settingsHeading(c, p, tx.AgentsOrchestrationHeading())
+	settingsCard(c, card, func() {
+		settingsDrillRow(c, "agents-open-profiles", p, tx.SchedProfilesBuiltInHeading(), "", tx.AgentsRoleSlotsCountFmt(4), func() {
+			a.settings.navigateSubpage("agent_profiles")
+		})
+		settingsRule(c, p)
+		a.cliRuntimesUpdatePolicyRow(c, p)
+	})
 }
 
-func (a *app) integrationConversationSettingsSection(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) sessionsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
-	_, prefs := a.targetSettingsPrefs()
-	f := &prefs.Interface
-	settingsHeading(c, p, tx.InterfaceConversationHeading())
+	switch a.settings.subpage {
+	case "archive":
+		a.archiveSettingsSubpage(c, p, card)
+		return
+	case "import_history":
+		a.historyImportSection(c, p, card, true)
+		return
+	case "worktrees":
+		a.worktreesAdvancedSection(c, p, card)
+		return
+	case "sessions_advanced":
+		a.sessionsBehaviorAdvancedSection(c, p, card, true)
+		return
+	}
+	a.followUpBehaviorCard(c, p, card)
+
+	// Archive policy + Archived sessions & Import History drill-downs
+	archivedCount := len(a.archiveSettingsSessions())
+	settingsHeading(c, p, tx.CatArchive())
 	settingsCard(c, card, func() {
+		a.archiveAutoSettledRow(c, p, tx)
+		settingsRule(c, p)
+		settingsDrillRow(c, "sessions-open-archive", p, tx.SessionsArchiveManageTitle(), "", tx.SessionsArchiveCountFmt(archivedCount), func() {
+			a.settings.navigateSubpage("archive")
+		})
+		settingsRule(c, p)
+		settingsDrillRow(c, "sessions-open-import", p, tx.HistoryImportHeading(), tx.SessionsImportHistoryDesc(), "", func() {
+			a.settings.navigateSubpage("import_history")
+		})
+	})
+
+	// Workspace & Behavior drill-down card
+	settingsHeading(c, p, tx.SessionsWorkspaceAdvancedHeading())
+	settingsCard(c, card, func() {
+		settingsDrillRow(c, "sessions-open-worktrees", p, tx.CatWorktrees(), "", "", func() {
+			a.settings.navigateSubpage("worktrees")
+		})
+		if a.targetSupportsResourceProtection(a.effectiveSettingsTarget()) {
+			settingsRule(c, p)
+			settingsDrillRow(c, "resource-protection-settings", p, tx.ResourceProtectionSettingsTitle(), "", "", func() {
+				a.settings.navigateSubpage(resourceProtectionSettingsPage)
+			})
+		}
+		settingsRule(c, p)
+		settingsDrillRow(c, "sessions-open-advanced", p, tx.SessionsBehaviorAdvancedHeading(), tx.SessionsBehaviorHint(), "", func() {
+			a.settings.navigateSubpage("sessions_advanced")
+		})
+	})
+}
+
+func (a *app) toolsSettings(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	target := a.effectiveSettingsTarget()
+	prefs := &a.prefs
+	previewSID := a.settingsPreviewServerID()
+	hasRemoteOrDesktop := a.isDesktopPlatform() || previewSID != localServerID || a.hasControlBackendFor(localServerID)
+
+	if previewSID != localServerID {
+		a.refreshRemoteDeviceIntegrationsAsync(previewSID, false)
+	}
+	a.ensureTranslationSettingsDrafts(target, prefs)
+
+	switch a.settings.subpage {
+	case "plugin_ryugi":
+		if hasRemoteOrDesktop {
+			a.ryugiPluginSubpage(c, p, card)
+			return
+		}
+	case "plugin_translation":
+		settingsCard(c, card, func() {
+			a.renderTranslationSettingsMainCard(c, p, card)
+		})
+		if prefs.Translation.Enabled {
+			settingsHeading(c, p, tx.SettingsAdvancedOptions())
+			settingsCard(c, card, func() {
+				a.renderTranslationSettingsAdvancedCard(c, p, card)
+			})
+		}
+		return
+	case "mobile_devices":
+		if hasRemoteOrDesktop {
+			a.mobileDevicesMainSection(c, p, card, true)
+			a.mobileDeviceSourcesSection(c, p, card, false)
+			return
+		}
+	case "terminal":
+		a.terminalMainSection(c, p, card, true)
+		a.terminalAdvancedSection(c, p, card, false)
+		return
+	}
+
+	settingsHeading(c, p, tx.ExtPluginsHeading(), true)
+	settingsCard(c, card, func() {
+		if hasRemoteOrDesktop {
+			a.extensionBundlesSummaryRows(c, p)
+			settingsRule(c, p)
+			a.mobileDevicesSummaryRow(c, p)
+		} else {
+			a.renderTranslationSummaryRow(c, p)
+		}
+	})
+
+	settingsHeading(c, p, tx.ToolsCLITerminalHeading())
+	settingsCard(c, card, func() {
+		if hasRemoteOrDesktop {
+			if a.kongCLISettingsRow(c, p) {
+				settingsRule(c, p)
+			}
+		}
+		settingsDrillRow(c, "tools-open-terminal", p, tx.CatTerminal(), "", a.terminalSummaryText(tx), func() {
+			a.settings.navigateSubpage("terminal")
+		})
+	})
+}
+
+func (a *app) sessionsBehaviorAdvancedSection(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
+	tx := a.tx(c)
+	target := a.effectiveSettingsTarget()
+	prefs := &a.prefs
+	f := &prefs.Interface
+	onChange := a.preferencesChanged
+	first := false
+	if len(firstArg) > 0 {
+		first = firstArg[0]
+	}
+	settingsHeading(c, p, tx.SessionsBehaviorAdvancedHeading(), first)
+	settingsCard(c, card, func() {
+		a.switchSetting(c, p, "integrations-auto-continue-restarted-sessions",
+			tx.InterfaceAutoContinueRestartedSessions(), tx.InterfaceAutoContinueRestartedSessionsDesc(),
+			&f.AutoContinueRestartedSessions)
+		settingsRule(c, p)
 		a.switchSetting(c, p, "integrations-hide-model-service-tier-warnings",
 			tx.InterfaceHideModelServiceTierWarnings(), tx.InterfaceHideModelServiceTierWarningsDesc(),
 			&f.HideModelServiceTierWarnings)
 		settingsRule(c, p)
-		a.switchSetting(c, p, "integrations-auto-continue-restarted-sessions",
-			tx.InterfaceAutoContinueRestartedSessions(), tx.InterfaceAutoContinueRestartedSessionsDesc(),
-			&f.AutoContinueRestartedSessions)
+		settingsRow(c, p, tx.ExperimentalPromptSuggestionsTitle(), tx.ExperimentalPromptSuggestionsDesc(), func() {
+			settingsSwitchKeyed(c.Key("labs-prompt-suggestions"), &a.prefs.Developer.PromptSuggestions).
+				Label(tx.ExperimentalPromptSuggestionsTitle()).
+				OnChange(func() {
+					a.preferencesChanged()
+					a.syncAgentExperimentalSettings()
+				})
+		})
+		settingsRule(c, p)
+		settingsRow(c, p, tx.ExperimentalMinimalStreamTitle(), tx.ExperimentalMinimalStreamDesc(), func() {
+			settingsSwitchKeyed(c.Key("labs-minimal-stream"), &prefs.Developer.MinimalStream).
+				Label(tx.ExperimentalMinimalStreamTitle()).
+				OnChange(onChange)
+		})
 	})
+	var codexSt agentsvc.CodexBinaryState
+	if target == localServerID {
+		codexSt = a.currentCodexBinaryState()
+	} else if r := a.remoteDeviceSettings(target); r != nil && r.codexBinaryLoaded {
+		codexSt = r.codexBinary
+	}
+	if codexSt.Installed && strings.TrimSpace(codexSt.InstalledVersion) != "" {
+		if sv := agentsvc.ParseCodexServerVersion("", codexSt.InstalledVersion); sv.Known && !sv.AtLeast(0, 165, 0) {
+			settingsFootnote(c, p, tx.ExperimentalPromptSuggestionsUnsupportedFmt(codexSt.InstalledVersion))
+		}
+	}
 }

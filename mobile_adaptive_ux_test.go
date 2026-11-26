@@ -1218,27 +1218,27 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	a.openSettings()
 	tt.Frame()
 	tt.Frame()
-	if err := tt.Click(tx.CatWorkspace()); err != nil {
+	if err := tt.Click(tx.CatAppearance()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if a.settings.showCategories {
-		t.Fatal("expected tapping Workspace & Layout category to push detail page")
+		t.Fatal("expected tapping Appearance category to push detail page")
 	}
-	scaleSlider, ok := tt.AccessByRole(ui.RoleSlider, tx.InterfaceScale())
+	scaleSlider, ok := tt.AccessByRole(ui.RoleSlider, tx.InterfaceTextSize())
 	if !ok {
-		t.Fatalf("missing Interface Scale slider %q", tx.InterfaceScale())
+		t.Fatalf("missing Text Size slider %q", tx.InterfaceTextSize())
 	}
 	dragFinger(tt, scaleSlider.Bounds.X+scaleSlider.Bounds.W*0.3, scaleSlider.Bounds.Y+scaleSlider.Bounds.H/2,
 		scaleSlider.Bounds.X+scaleSlider.Bounds.W*0.8, scaleSlider.Bounds.Y+scaleSlider.Bounds.H/2, nil)
 	if a.settings.showCategories {
-		t.Fatal("dragging StepSlider inside Workspace & Layout settings must not trigger swipe-back")
+		t.Fatal("dragging StepSlider inside Appearance settings must not trigger swipe-back")
 	}
 	dragFinger(tt, 12, 420, 290, 422, nil)
 	if !a.settings.showCategories {
-		t.Fatal("left-edge swipe-right inside Workspace & Layout settings must pop back to category list")
+		t.Fatal("left-edge swipe-right inside Appearance settings must pop back to category list")
 	}
-	if err := tt.Click(tx.CatNotifications()); err != nil {
+	if err := tt.Click(tx.CatGeneral()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -1593,17 +1593,18 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	// 5. Settings long detail page: scroll down, then tap header title to scroll back to top.
 	a.openSettings()
 	tt.Frame()
-	if err := tt.Click(tx.CatNotifications()); err != nil {
-		t.Fatalf("open Notifications settings: %v", err)
+	if err := tt.Click(tx.CatGeneral()); err != nil {
+		t.Fatalf("open General settings: %v", err)
 	}
+	a.settings.navigateSubpage("shortcuts")
 	tt.Frame()
 	drag(tt, 196, 680, 196, 240)
 	drag(tt, 196, 680, 196, 240)
 	if a.settings.detailScroll.Y <= 100 {
-		t.Fatalf("expected Notifications settings to scroll down, got Y=%.1f", a.settings.detailScroll.Y)
+		t.Fatalf("expected Shortcuts settings to scroll down, got Y=%.1f MaxY=%.1f", a.settings.detailScroll.Y, a.settings.detailScroll.MaxY)
 	}
-	if err := tt.Click(tx.CatNotifications()); err != nil {
-		t.Fatalf("tap Notifications title to scroll to top: %v", err)
+	if err := tt.Click(tx.CatShortcuts()); err != nil {
+		t.Fatalf("tap Shortcuts title to scroll to top: %v", err)
 	}
 	tt.Frame()
 	if a.settings.detailScroll.Y > 1 {

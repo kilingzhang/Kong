@@ -1,0 +1,256 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/devicesvc"
+)
+
+const (
+	floatingDeviceDefaultW float32 = 276
+	floatingDeviceDefaultH float32 = 540
+	floatingDeviceMinW     float32 = 220
+	floatingDeviceMaxW     float32 = 480
+	floatingDeviceMinH     float32 = 360
+	floatingDeviceMaxH     float32 = 820
+	floatingDeviceMargin   float32 = 16
+)
+
+func (a *app) openFloatingDevice(target deviceTargetRef, threadID, anchorBlockID string) {
+	if a == nil {
+		return
+	}
+	f := &a.deviceUI.floating
+	sameTarget := f.open && f.target.key() == target.key()
+	if !sameTarget && f.webView != nil && !f.webView.IsDestroyed() {
+		f.webView.Destroy()
+		f.webView = nil
+		f.webViewURL = ""
+	}
+	if !sameTarget && f.viewID != "" {
+		delete(a.deviceUI.viewerState, f.viewID)
+		delete(a.deviceUI.viewerTargetByID, f.viewID)
+		f.viewID = ""
+	}
+	f.open = true
+	f.serverID = normalizeServerID(target.ServerID)
+	f.threadID = threadID
+	f.anchorBlockID = anchorBlockID
+	f.target = target
+	if f.viewID == "" {
+		a.deviceUI.nextViewSeq++
+		f.viewID = fmt.Sprintf("dev-float-%d", a.deviceUI.nextViewSeq)
+	}
+	if f.w <= 0 {
+		f.w = floatingDeviceDefaultW
+	}
+	if f.h <= 0 {
+		f.h = floatingDeviceDefaultH
+	}
+	a.invalidateAllWindows()
+}
+
+func (a *app) closeFloatingDevice() {
+	if a == nil {
+		return
+	}
+	f := &a.deviceUI.floating
+	if f.webView != nil && !f.webView.IsDestroyed() {
+		f.webView.Destroy()
+	}
+	f.webView = nil
+	f.webViewURL = ""
+	if f.viewID != "" {
+		delete(a.deviceUI.viewerState, f.viewID)
+		delete(a.deviceUI.viewerTargetByID, f.viewID)
+		f.viewID = ""
+	}
+	f.open = false
+	f.dragging = false
+	f.resizing = false
+	a.invalidateAllWindows()
+}
+
+func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p uiPalette) {
+	if a == nil || !a.deviceUI.floating.open || !a.isDesktopPlatform() {
+		return
+	}
+	f := &a.deviceUI.floating
+	tx := a.tx(c)
+	tones := a.agentChatTones(t, p)
+	surf := a.agentSurfaces(t, p)
+
+	winW, winH := c.Size()
+	if winW <= 0 {
+		winW = 1280
+	}
+	if winH <= 0 {
+		winH = 820
+	}
+	if f.w <= 0 {
+		f.w = floatingDeviceDefaultW
+	}
+	if f.h <= 0 {
+		f.h = floatingDeviceDefaultH
+	}
+	f.w = max(floatingDeviceMinW, min(min(floatingDeviceMaxW, winW-floatingDeviceMargin*2), f.w))
+	f.h = max(floatingDeviceMinH, min(min(floatingDeviceMaxH, winH-floatingDeviceMargin*2), f.h))
+	if !f.positioned {
+		f.x = max(floatingDeviceMargin, winW-f.w-24)
+		f.y = max(56, winH-f.h-24)
+		f.positioned = true
+	}
+	f.x = max(floatingDeviceMargin, min(winW-f.w-floatingDeviceMargin, f.x))
+	f.y = max(40, min(winH-f.h-floatingDeviceMargin, f.y))
+
+	live := a.deviceUI.viewerState[f.viewID]
+
+	ui.Overlay(c, func() {
+		card := ui.Column(c.Key("dev-floating-card")).Absolute().
+			Left(f.x).Top(f.y).Size(f.w, f.h).Radius(13).Clip().
+			Background(surf.PopoverBg).Border(1, surf.PopoverBorder)
+		card.Draw(func(pt *ui.Painter, r ui.Rect) {
+			pt.Shadow(r, 13, 0, 8, 28, 0, ui.RGBA(0, 0, 0, 0.24))
+		})
+		card.Children(func() {
+			// Draggable header bar (only the title region drags so action buttons remain directly clickable)
+			hdr := ui.Row(c.Key("dev-floating-hdr")).FillWidth().Height(34).Shrink(0).Padding(0, 8, 0, 10).Gap(5).
+				AlignItems(ui.Center).Background(p.SurfaceSubtle)
+			hdr.Children(func() {
+				dragArea := ui.Row(c.Key("dev-floating-drag")).Grow(1).FillHeight().MinWidth(0).Gap(6).AlignItems(ui.Center)
+				dragArea.HandleInput(func(ev ui.InputEvent) bool {
+					switch ev.Kind {
+					case ui.InputPointerDown:
+						if ev.Button == 0 {
+							f.dragging = true
+							f.dragBaseX = ev.X - f.x
+							f.dragBaseY = ev.Y - f.y
+							return true
+						}
+					case ui.InputPointerMove:
+						if f.dragging {
+							f.x = max(floatingDeviceMargin, min(winW-f.w-floatingDeviceMargin, ev.X-f.dragBaseX))
+							f.y = max(40, min(winH-f.h-floatingDeviceMargin, ev.Y-f.dragBaseY))
+							a.invalidateAllWindows()
+							return true
+						}
+					case ui.InputPointerUp:
+						if f.dragging {
+							f.dragging = false
+							return true
+						}
+					}
+					return false
+				})
+				dragArea.Children(func() {
+					dotColor := p.Success
+					if live.Status == "error" {
+						dotColor = p.Danger
+					} else if live.Status != "streaming" && live.Status != "" {
+						dotColor = p.Warning
+					}
+					ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(dotColor)
+					ui.Text(c, firstNonEmptyString(f.target.Name, tx.RpSurfaceDevice())).
+						FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+				})
+
+				miniBtn := func(key, tip string, icon iconRef, disabled bool, onClick func()) {
+					b := ui.ButtonBase(c.Key("dev-flt-"+key)).Size(22, 22).Radius(5).Center().Shrink(0).
+						Label(tip).Tooltip(tip).Disabled(disabled)
+					if b.Hovered() {
+						b.Background(p.Hover)
+					}
+					b.Children(func() { icon.actionView(c, tones.Secondary) })
+					b.OnClick(onClick)
+				}
+
+				miniBtn("home", tx.DevActHome(), devHomeIcon, false, func() {
+					a.evalDeviceWebView(f.webView, `window.__kongDevice && window.__kongDevice.sendAction("home")`)
+				})
+				miniBtn("shot", tx.DevActScreenshot(), rdCameraIcon, f.screenshotBusy, func() {
+					f.screenshotBusy = true
+					a.invalidateAllWindows()
+					a.saveDeviceScreenshotAsync(f.target.ServerID, f.target.HostID, f.target.DeviceID, f.target.Name, func() {
+						f.screenshotBusy = false
+					})
+				})
+				miniBtn("dock", tx.DevOpenInRightPanel(), rpMaximizeIcon, false, func() {
+					target := f.target
+					anchor := f.anchorBlockID
+					if anchor == "" && a.layout != nil {
+						if win := a.layout.activeWindow(); win != nil {
+							anchor = win.FocusedBlockID
+						}
+					}
+					a.closeFloatingDevice()
+					if anchor != "" {
+						a.openRightPanelDeviceTarget(anchor, target)
+					}
+				})
+				miniBtn("close", tx.RpTabClose(), closeIcon, false, func() {
+					a.closeFloatingDevice()
+				})
+			})
+			if surf.HeaderHairline.A > 0 {
+				ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
+			}
+
+			// Live viewport
+			ui.Box(c.Key("dev-floating-body")).Grow(1).FillWidth().MinHeight(0).Clip().Children(func() {
+				wv := a.ensureDeviceWebView(
+					a.win,
+					&f.webView,
+					&f.webViewURL,
+					&f.webViewTheme,
+					f.viewID,
+					f.target,
+					t.Dark,
+					uiColorHex(p.Accent),
+					true,
+				)
+				if wv != nil {
+					ui.WebView(c, wv).Fill()
+				} else {
+					ui.Column(c).Fill().Center().Padding(16).Gap(6).Background(p.Canvas).Children(func() {
+						rpDeviceIcon.standardView(c, p.Accent)
+						ui.Text(c, f.target.Name).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
+						plat := "iOS"
+						if f.target.Platform == devicesvc.PlatformAndroid {
+							plat = "Android"
+						}
+						ui.Text(c, plat).FontSize(11).TextColor(tones.Tertiary)
+					})
+				}
+
+				// Bottom-right resize grip
+				grip := ui.Box(c.Key("dev-floating-resize")).Absolute().Right(0).Bottom(0).Size(16, 16)
+				grip.HandleInput(func(ev ui.InputEvent) bool {
+					switch ev.Kind {
+					case ui.InputPointerDown:
+						if ev.Button == 0 {
+							f.resizing = true
+							f.resizeBaseW = f.w - ev.X
+							f.resizeBaseH = f.h - ev.Y
+							return true
+						}
+					case ui.InputPointerMove:
+						if f.resizing {
+							f.w = max(floatingDeviceMinW, min(min(floatingDeviceMaxW, winW-f.x-floatingDeviceMargin), ev.X+f.resizeBaseW))
+							f.h = max(floatingDeviceMinH, min(min(floatingDeviceMaxH, winH-f.y-floatingDeviceMargin), ev.Y+f.resizeBaseH))
+							a.invalidateAllWindows()
+							return true
+						}
+					case ui.InputPointerUp:
+						if f.resizing {
+							f.resizing = false
+							return true
+						}
+					}
+					return false
+				})
+			})
+		})
+	})
+}

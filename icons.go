@@ -1216,6 +1216,69 @@ var (
 				`</svg>`,
 		)),
 	}
+	devHomeIcon = iconRef{
+		symbol: "house",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M2.25 7.5 8 2.5l5.75 5"/><path d="M3.75 6.5v6.25a1 1 0 0 0 1 1h6.5a1 1 0 0 0 1-1V6.5"/>` +
+				`</svg>`,
+		)),
+	}
+	devRotateIcon = iconRef{
+		symbol: "rotate.left",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M3.1 6.2A5.25 5.25 0 1 1 4 11.7"/><path d="M2.75 3.25v3.25H6"/>` +
+				`</svg>`,
+		)),
+	}
+	devPowerIcon = iconRef{
+		symbol: "power",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round">` +
+				`<path d="M8 2.25v5.25"/><path d="M4.6 4.5a5 5 0 1 0 6.8 0"/>` +
+				`</svg>`,
+		)),
+	}
+	devMoonIcon = iconRef{
+		symbol: "moon",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M12.75 9.8A5.25 5.25 0 0 1 6.2 3.25a5.5 5.5 0 1 0 6.55 6.55z"/>` +
+				`</svg>`,
+		)),
+	}
+	devCube3DIcon = iconRef{
+		symbol: "cube",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M8 1.8 13.4 4.9v6.2L8 14.2 2.6 11.1V4.9L8 1.8z"/><path d="M8 8.1 13.4 4.9M8 8.1 2.6 4.9M8 8.1v6.1"/>` +
+				`</svg>`,
+		)),
+	}
+	devTextSizeIcon = iconRef{
+		symbol: "textformat.size",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M3 4h10M8 4v9M5.75 13h4.5"/>` +
+				`</svg>`,
+		)),
+	}
+	devRecentsIcon = iconRef{
+		symbol: "square",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">` +
+				`<rect x="3.25" y="3.25" width="9.5" height="9.5" rx="2"/>` +
+				`</svg>`,
+		)),
+	}
 	rpSideChatIcon = iconRef{
 		svg: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">` +

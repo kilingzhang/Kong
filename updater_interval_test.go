@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
 )
 
@@ -71,21 +70,19 @@ func TestUpdatesSettingsShowsCheckInterval(t *testing.T) {
 	a.openUpdateSettings()
 	tt := testpreview.NewTester(t, a.settingsView, 900, 620)
 	tt.Frame()
-	if !tt.HasText("Check interval") {
-		t.Fatalf("updates settings missing interval row: %v", tt.Texts())
+	if tt.HasText("Check interval") {
+		t.Fatalf("updates settings should use default interval without exposing check interval knob: %v", tt.Texts())
+	}
+	if !tt.HasText("Automatic updates") {
+		t.Fatalf("updates settings missing automatic updates row: %v", tt.Texts())
 	}
 
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
-	if !tt.HasText("自动检查间隔（小时）") {
-		t.Fatalf("updates settings interval row did not localize: %v", tt.Texts())
+	if tt.HasText("自动检查间隔（小时）") {
+		t.Fatalf("updates settings should not show localized interval knob: %v", tt.Texts())
 	}
-
-	// The interval control renders next to its label with stepper buttons.
-	if _, ok := tt.AccessByRole(ui.RoleGroup, "自动检查间隔（小时）"); !ok {
-		t.Fatal("updates settings missing interval stepper")
-	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, "Increase"); !ok {
-		t.Fatal("updates settings missing interval increase button")
+	if !tt.HasText("自动更新") {
+		t.Fatalf("updates settings automatic updates row did not localize: %v", tt.Texts())
 	}
 }

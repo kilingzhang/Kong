@@ -21,8 +21,8 @@ func TestSidebarMachineFilter(t *testing.T) {
 	m := a.msg()
 
 	host := kongd.HostRecord{ID: "dev-remote", Label: "Build Mac"}
-	a.hub.hosts = []kongd.HostRecord{host, {ID: "offline", Label: "Studio Mac"}}
-	a.hub.conns[host.ID] = &serverConnState{record: host, connected: true}
+	a.gw.hosts = []kongd.HostRecord{host, {ID: "offline", Label: "Studio Mac"}}
+	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
 	a.recordLocalAgentIndex(a.agent.index)
 	marker := int64(1)
 	a.recordServerAgentIndex(host.ID, agentsvc.IndexSnapshot{
@@ -211,8 +211,8 @@ func TestSidebarHostLabelStripsKongPrefix(t *testing.T) {
 	a, tt := env.a, env.tt
 
 	host := kongd.HostRecord{ID: "dev-kong-host", Label: "kong-lab-pc-01"}
-	a.hub.hosts = []kongd.HostRecord{host}
-	a.hub.conns[host.ID] = &serverConnState{record: host, connected: true}
+	a.gw.hosts = []kongd.HostRecord{host}
+	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
 	a.recordLocalAgentIndex(a.agent.index)
 	a.recordServerAgentIndex(host.ID, agentsvc.IndexSnapshot{
 		Projects: []agentsvc.Project{

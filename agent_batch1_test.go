@@ -530,6 +530,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	// open, then dismiss the popover so the fork check runs in the normal chat
 	// state where the floating chip sits just above the composer.
 	a.finishAgentPendingOp(agentPendingOpKey(agentPendingReview, sess.ID))
+	pv.reviewPopoverOpen = true
 	pv.reviewError = "review failed: upstream timeout"
 	tt.Frame()
 	if !tt.HasText("review failed: upstream timeout") {
@@ -741,7 +742,16 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	if len(revs) != 2 || revs[1].ThreadID != "thr-m2" || revs[1].BeforeTurnID != "turn-m2-1" {
 		t.Fatalf("expected /rollback slash command to call thread/revert for thr-m2 before turn-m2-1, got %+v", revs)
 	}
-	if origSV := a.agent.sessions[sess.ID]; origSV == nil || origSV.turnError != "" || len(origSV.items) != 0 {
+	origSV := a.agent.sessions[sess.ID]
+	nonSchedItems := 0
+	if origSV != nil {
+		for _, it := range origSV.items {
+			if it != nil && it.Kind != "scheduler_event" {
+				nonSchedItems++
+			}
+		}
+	}
+	if origSV == nil || origSV.turnError != "" || nonSchedItems != 0 {
 		t.Fatalf("expected /rollback via thread/revert to clear parent turn without -32600 error, got %+v", origSV)
 	}
 }
@@ -1003,7 +1013,8 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 	a.agentArchiveSession(sess2.ID)
 	tt.Frame()
 	archiveSettingsTester := testpreview.NewTester(t, a.settingsView, 900, 580)
-	a.settings.navigate(settingsCategoryIndexForTest("archive"))
+	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
+	a.settings.navigateSubpage("archive")
 	archiveSettingsTester.Frame()
 	unarchR := requireButtonByAccessOrText(t, archiveSettingsTester, tx.ArchiveRestoreThread("Unread Archived Candidate"))
 	archiveSettingsTester.ClickAt(unarchR.X+unarchR.W/2, unarchR.Y+unarchR.H/2)

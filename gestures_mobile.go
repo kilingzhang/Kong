@@ -311,32 +311,25 @@ func (a *app) triggerSidebarPullRefresh() {
 		gen uint64
 	}
 	var targets []refreshTarget
-	if a.server.connected && a.server.client != nil {
+	if a.hasControlBackendFor(localServerID) {
 		targets = append(targets, refreshTarget{sid: localServerID, gen: a.serverGenFor(localServerID)})
 	}
-	a.hub.mu.RLock()
-	for _, h := range a.hub.hosts {
-		if h.Disabled {
+	a.gw.mu.RLock()
+	for sid, st := range a.gw.nodes {
+		if st == nil || st.Summary.IsIngress || !st.connected || st.record.Disabled {
 			continue
 		}
-		if st := a.hub.conns[h.ID]; st != nil && st.connected && st.client != nil {
-			targets = append(targets, refreshTarget{sid: h.ID, gen: st.gen})
-		}
+		targets = append(targets, refreshTarget{sid: sid, gen: st.gen})
 	}
-	a.hub.mu.RUnlock()
+	a.gw.mu.RUnlock()
 
 	if len(targets) == 0 {
-		if a.agentUseLocalFallback(localServerID) {
-			if svc := a.ensureLocalAgentSvc(); svc != nil {
-				a.recordLocalAgentIndex(svc.Index())
-			}
-		}
 		a.agent.sidebarRefresh.Refreshing = false
 		a.invalidateAllWindows()
 		return
 	}
 
-	go func() {
+	a.runAgentRPC(func() {
 		type refreshResult struct {
 			sid  string
 			gen  uint64
@@ -347,22 +340,31 @@ func (a *app) triggerSidebarPullRefresh() {
 			wg      sync.WaitGroup
 			results []refreshResult
 		)
-		for _, target := range targets {
-			wg.Add(1)
-			go func(t refreshTarget) {
-				defer wg.Done()
-				ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-				defer cancel()
-				var snap agentsvc.IndexSnapshot
-				if _, err := a.callAgentRPC(ctx, t.sid, "agent.index.list", nil, &snap); err == nil {
-					mu.Lock()
-					results = append(results, refreshResult{sid: t.sid, gen: t.gen, snap: snap})
-					mu.Unlock()
-				}
-			}(target)
+		fetchOne := func(t refreshTarget) {
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			defer cancel()
+			var snap agentsvc.IndexSnapshot
+			if _, err := a.callAgentRPC(ctx, t.sid, "agent.index.list", nil, &snap); err == nil {
+				mu.Lock()
+				results = append(results, refreshResult{sid: t.sid, gen: t.gen, snap: snap})
+				mu.Unlock()
+			}
 		}
-		wg.Wait()
-		a.agentRunOnMain(func() {
+		if a.isInlineTestGateway() {
+			for _, target := range targets {
+				fetchOne(target)
+			}
+		} else {
+			for _, target := range targets {
+				wg.Add(1)
+				go func(t refreshTarget) {
+					defer wg.Done()
+					fetchOne(t)
+				}(target)
+			}
+			wg.Wait()
+		}
+		a.agentRunMain(func() {
 			for _, res := range results {
 				if a.serverGenFor(res.sid) == res.gen {
 					a.recordServerAgentIndex(res.sid, res.snap)
@@ -371,5 +373,5 @@ func (a *app) triggerSidebarPullRefresh() {
 			a.agent.sidebarRefresh.Refreshing = false
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }

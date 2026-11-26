@@ -18,21 +18,29 @@ type settingsCategory struct {
 }
 
 var settingsCategories = []settingsCategory{
-	{"devices", false},
-	{"general", true},
+	{"general", false},
 	{"appearance", false},
-	{"workspace", false},
-	{"worktrees", false},
-	{"integrations", true},
+	{"agents", true},
+	{"sessions", false},
 	{"scheduled_tasks", false},
-	{"terminal", false},
-	{"shortcuts", false},
-	{"notifications", false},
-	{"archive", true},
-	{"advanced", true},
+	{"tools", false},
+	{"devices", true},
+	{"advanced", false},
 }
 
 func settingsCategoryIndex(id string) int {
+	switch id {
+	case "integrations":
+		id = "agents"
+	case "workspace", "worktrees", "archive":
+		id = "sessions"
+	case "terminal":
+		id = "tools"
+	case "notifications", "shortcuts":
+		id = "general"
+	case "system", "creation", "labs", "logs":
+		id = "advanced"
+	}
 	for i, category := range settingsCategories {
 		if category.id == id {
 			return i
@@ -43,7 +51,7 @@ func settingsCategoryIndex(id string) int {
 
 func settingsCategoryHasSliders(id string) bool {
 	switch id {
-	case "general", "appearance", "workspace", "advanced":
+	case "appearance":
 		return true
 	default:
 		return false
@@ -58,34 +66,16 @@ func settingsCategoryTitle(tx locales.Messages, id string) string {
 		return tx.CatGeneral()
 	case "appearance":
 		return tx.CatAppearance()
-	case "workspace":
-		return tx.CatWorkspace()
-	case "worktrees":
-		return tx.CatWorktrees()
-	case "interface":
-		return tx.CatInterface()
-	case "themes":
-		return tx.CatThemes()
-	case "terminal":
-		return tx.CatTerminal()
-	case "shortcuts":
-		return tx.CatShortcuts()
-	case "integrations":
-		return tx.CatIntegrations()
+	case "agents":
+		return tx.CatAgents()
+	case "sessions":
+		return tx.CatSessions()
+	case "tools":
+		return tx.CatTools()
 	case "scheduled_tasks":
 		return tx.CatScheduledTasks()
-	case "notifications":
-		return tx.CatNotifications()
-	case "creation":
-		return tx.CatCreation()
-	case "labs":
-		return tx.CatLabs()
-	case "logs":
-		return tx.CatLogs()
 	case "advanced":
 		return tx.CatAdvanced()
-	case "archive":
-		return tx.CatArchive()
 	default:
 		return id
 	}
@@ -99,34 +89,16 @@ func settingsCategoryKeywords(tx locales.Messages, id string) string {
 		return tx.SearchKeywordsGeneral()
 	case "appearance":
 		return tx.SearchKeywordsAppearance()
-	case "workspace":
-		return tx.SearchKeywordsWorkspace()
-	case "worktrees":
-		return tx.SearchKeywordsWorktrees()
-	case "interface":
-		return tx.SearchKeywordsInterface()
-	case "themes":
-		return tx.SearchKeywordsThemes()
-	case "terminal":
-		return tx.SearchKeywordsTerminal()
-	case "shortcuts":
-		return tx.SearchKeywordsShortcuts()
-	case "integrations":
-		return tx.SearchKeywordsIntegrations()
+	case "agents":
+		return tx.SearchKeywordsAgents()
+	case "sessions":
+		return tx.SearchKeywordsSessions()
+	case "tools":
+		return tx.SearchKeywordsTools()
 	case "scheduled_tasks":
 		return tx.SearchKeywordsScheduledTasks()
-	case "notifications":
-		return tx.SearchKeywordsNotifications()
-	case "creation":
-		return tx.SearchKeywordsCreation()
-	case "labs":
-		return tx.SearchKeywordsLabs()
-	case "logs":
-		return tx.SearchKeywordsLogs()
 	case "advanced":
 		return tx.SearchKeywordsAdvanced()
-	case "archive":
-		return tx.SearchKeywordsArchive()
 	default:
 		return ""
 	}
@@ -168,17 +140,12 @@ type settingsState struct {
 	schedTasks        scheduledTasksSettingsState
 
 	resourceProtection resourceProtectionSettingsState
+	themeStripMode     string // "", "light", or "dark"
 
 	// Target device scope for Settings ("local" or "<hostID>").
-	targetServerID          string
-	targetMenuOpen          bool
-	headerTargetMenuOpen    bool
-	remoteDevices           map[string]*remoteDeviceSettingsState
-	editingRemotePrefsID    string
-	localLocaleOverride     string
-	savedLocalPrefs         *Preferences
-	applyingRemotePrefsPush bool
-	lastMirroredLocalPrefs  []byte
+	targetServerID       string
+	headerTargetMenuOpen bool
+	remoteDevices        map[string]*remoteDeviceSettingsState
 }
 
 func newSettingsState() settingsState {
@@ -335,18 +302,6 @@ func (a *app) settingsView(c *ui.Context) {
 	a.renderWindowPillToasts(c, p)
 }
 
-func (a *app) isSettingsCategoryAvailable(category settingsCategory) bool {
-	if a.isDesktopPlatform() {
-		return true
-	}
-	switch category.id {
-	case "shortcuts":
-		return false
-	default:
-		return true
-	}
-}
-
 func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 	s := &a.settings
 	if !s.inWindowOpen {
@@ -449,12 +404,8 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 					if !hdr.Dragging() && hdrDragSt.X >= swipeW*0.5 &&
 						(!hdr.Transitioning() || hdrDragX >= swipeW*0.92) {
 						*hdrDragSt = ui.Point{}
-						if s.subpage != "" {
-							s.navigate(s.selected)
-							a.shortcutSettingsDidNavigate()
-						} else {
-							s.showCategories = true
-						}
+						s.navigateUp()
+						a.shortcutSettingsDidNavigate()
 						a.touchHapticLight(c)
 						c.Invalidate()
 					} else if hdrDragX > 0 {
@@ -465,7 +416,9 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 				hdr.Children(func() {
 					if stacked && !s.showCategories {
 						backLabel := tx.SettingsTitle()
-						if s.subpage != "" {
+						if parentSub := settingsSubpageParent(s.subpage); parentSub != "" {
+							backLabel = s.subpageTitle(tx, parentSub)
+						} else if s.subpage != "" {
 							backLabel = settingsCategoryTitle(tx, settingsCategories[s.selected].id)
 						}
 						backBtn := ui.ButtonBase(c.Key("settings-stack-back")).
@@ -485,12 +438,8 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 						})
 						backBtn.OnClick(func() {
 							a.touchHapticLight(c)
-							if s.subpage != "" {
-								s.navigate(s.selected)
-								a.shortcutSettingsDidNavigate()
-							} else {
-								s.showCategories = true
-							}
+							s.navigateUp()
+							a.shortcutSettingsDidNavigate()
 						})
 					}
 					titleText := tx.SettingsTitle()
@@ -510,7 +459,7 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 							switch settingsCategories[s.selected].id {
 							case "devices":
 								target = &a.server.scroll
-							case "integrations":
+							case "agents":
 								target = &a.agent.binarySettingsScroll
 							case "advanced", "creation":
 								target = &a.creation.settingsScroll
@@ -531,10 +480,14 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 						ui.Text(c, titleText).Grow(1).MinWidth(0).FontSize(17).FontWeight(600).
 							TextColor(p.Text).SingleLine().Ellipsis("…")
 					}
-					settingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {
-						s.inWindowOpen = false
-						a.cancelShortcutRecording()
-					})
+					if stacked && !s.showCategories && isNodeScopedSettingsPage(settingsCategories[s.selected].id, s.subpage) && len(a.settingsDeviceTargets(tx)) > 1 {
+						a.renderSettingsTargetHeaderPill(c, p, tx)
+					} else {
+						settingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {
+							s.inWindowOpen = false
+							a.cancelShortcutRecording()
+						})
+					}
 				})
 				ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
 				ui.Column(c).Grow(1).MinHeight(0).Children(func() {
@@ -550,12 +503,12 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 }
 
 type settingsStackNavState struct {
-	primed         bool
-	lastShowCat    bool
-	lastSubpage    string
-	dir            int // +1 push (slide in from right), -1 pop (slide out to right)
-	animating      bool
-	skipNextAnim   bool
+	primed       bool
+	lastShowCat  bool
+	lastSubpage  string
+	dir          int // +1 push (slide in from right), -1 pop (slide out to right)
+	animating    bool
+	skipNextAnim bool
 }
 
 func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inWindow, stacked bool) {
@@ -590,10 +543,10 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 				} else if !nav.lastShowCat && s.showCategories {
 					nav.dir = -1
 					nav.animating = true
-				} else if nav.lastSubpage == "" && s.subpage != "" {
+				} else if settingsSubpageDepth(s.subpage) > settingsSubpageDepth(nav.lastSubpage) {
 					nav.dir = 1
 					nav.animating = true
-				} else if nav.lastSubpage != "" && s.subpage == "" {
+				} else if settingsSubpageDepth(s.subpage) < settingsSubpageDepth(nav.lastSubpage) {
 					nav.dir = -1
 					nav.animating = true
 				}
@@ -673,14 +626,17 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 					ui.TextInput(c.Key("settings-search"), &s.query).Bind(&s.searchHandle).Label(tx.SettingsSearchPlaceholder()).Placeholder(tx.SettingsSearchPlaceholder()).Grow(1).MinWidth(0).
 						Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).FontSize(searchFontSize).OnSubmit(func() {
 						for i, category := range settingsCategories {
-							if a.isSettingsCategoryAvailable(category) && s.matches(category, tx) {
+							if s.matches(category, tx) {
 								a.touchHapticSelection(c)
 								s.navigate(i)
 								s.showCategories = false
 								a.shortcutSettingsDidNavigate()
 								a.refreshActiveSettingsTargetData(false)
-								if category.id == "integrations" && a.effectiveSettingsTarget() == localServerID && a.isDesktopPlatform() {
-									a.autoCheckCLIRuntimesAsync()
+								if category.id == "agents" {
+									target := a.effectiveSettingsTarget()
+									if a.hasControlBackendFor(target) {
+										a.autoCheckCLIRuntimesForServerAsync(target)
+									}
 								}
 								break
 							}
@@ -720,12 +676,6 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 					})
 				}
 			})
-			if s.query == "" && len(a.settingsDeviceTargets(tx)) > 1 {
-				switcherMarginX := searchMarginX
-				ui.Box(c).FillWidth().Padding(0, switcherMarginX, 6, switcherMarginX).Shrink(0).Children(func() {
-					a.renderSettingsSidebarDeviceSwitcher(c, p, tx, keySuffix, interactive)
-				})
-			}
 			listPadTop, listPadX, listPadBot := float32(4), float32(10), float32(14)
 			rowPadX, rowRadius := float32(10), float32(8)
 			if stacked {
@@ -741,7 +691,7 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 					}
 
 					for index, category := range settingsCategories {
-						if !a.isSettingsCategoryAvailable(category) || !s.matches(category, tx) {
+						if !s.matches(category, tx) {
 							continue
 						}
 						matches++
@@ -771,7 +721,7 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 								targetID := a.effectiveSettingsTarget()
 								dotColor := p.Muted.Alpha(.45)
 								switch {
-								case targetID == localServerID && a.isDesktopPlatform():
+								case targetID == localServerID && (a.isDesktopPlatform() || a.hasIngressGatewayTarget()):
 									switch {
 									case a.server.connected:
 										dotColor = p.Success
@@ -800,8 +750,11 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 								s.showCategories = false
 								a.shortcutSettingsDidNavigate()
 								a.refreshActiveSettingsTargetData(false)
-								if catID == "integrations" && a.effectiveSettingsTarget() == localServerID && a.isDesktopPlatform() {
-									a.autoCheckCLIRuntimesAsync()
+								if catID == "agents" {
+									target := a.effectiveSettingsTarget()
+									if a.hasControlBackendFor(target) {
+										a.autoCheckCLIRuntimesForServerAsync(target)
+									}
 								}
 							})
 						}
@@ -924,7 +877,7 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 						hdrPadRight = max(hdrPadRight, barR+12)
 					}
 				}
-				header := ui.Row(c).Height(m.SettingsTitleRowHeight).Shrink(0).Padding(0, hdrPadRight, 0, 24).Gap(12).AlignItems(ui.Center)
+				header := ui.Row(c).FillWidth().Height(m.SettingsTitleRowHeight).Shrink(0).Padding(0, hdrPadRight, 0, 24).Gap(12).AlignItems(ui.Center)
 				if !inWindow {
 					header.DragWindow()
 				}
@@ -943,37 +896,43 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 						})
 					}
 					if s.subpage != "" {
-						parentTitle := settingsCategoryTitle(tx, settingsCategories[s.selected].id)
-						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-							crumb := ui.ButtonBase(c.Key("settings-breadcrumb-parent")).Label(parentTitle).
-								Height(26).Padding(0, 6).Radius(6).Center()
-							if !a.agentMotionDisabled(c) {
-								crumb.Transition(ui.ElementTransition{
-									Duration:     140 * time.Millisecond,
-									ExitDuration: 100 * time.Millisecond,
-									Ease:         motionEaseOut,
-									Enter:        &ui.Motion{X: -6, Opacity: 0},
-									Exit:         &ui.Motion{X: -6, Opacity: 0},
-								})
-							}
+						catID := settingsCategories[s.selected].id
+						parentTitle := settingsCategoryTitle(tx, catID)
+						parentSub := settingsSubpageParent(s.subpage)
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+							crumb := ui.ButtonBase(c.Key("settings-breadcrumb-parent-"+catID)).Label(parentTitle).
+								Height(26).Padding(0, 6).Radius(6).Center().Shrink(0)
 							if touchHover(c, crumb) {
 								crumb.Background(p.Hover)
 							}
 							crumb.Children(func() {
-								ui.Text(c, parentTitle).FontSize(14).TextColor(p.Muted).SingleLine()
+								ui.Text(c, parentTitle).FontSize(14).TextColor(p.Muted).SingleLine().Shrink(0)
 							})
 							crumb.OnClick(func() { s.navigate(s.selected); a.shortcutSettingsDidNavigate() })
 							forwardIcon.standardView(c, p.Muted.Alpha(.55))
-							ui.Text(c, s.pageTitle(tx)).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
+							if parentSub != "" {
+								midTitle := s.subpageTitle(tx, parentSub)
+								mid := ui.ButtonBase(c.Key("settings-breadcrumb-sub-"+parentSub)).Label(midTitle).
+									Height(26).Padding(0, 6).Radius(6).Center().Shrink(0)
+								if touchHover(c, mid) {
+									mid.Background(p.Hover)
+								}
+								mid.Children(func() {
+									ui.Text(c, midTitle).FontSize(14).TextColor(p.Muted).SingleLine().Shrink(0)
+								})
+								mid.OnClick(func() { s.navigateSubpage(parentSub); a.shortcutSettingsDidNavigate() })
+								forwardIcon.standardView(c, p.Muted.Alpha(.55))
+							}
+							ui.Text(c, s.pageTitle(tx)).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
 						})
 					} else {
 						ui.Text(c, s.pageTitle(tx)).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
 					}
 					ui.Box(c).Grow(1)
-					if stacked && len(a.settingsDeviceTargets(tx)) > 1 {
+					if isNodeScopedSettingsPage(settingsCategories[s.selected].id, s.subpage) && len(a.settingsDeviceTargets(tx)) > 1 {
 						a.renderSettingsTargetHeaderPill(c, p, tx)
 					}
-					if settingsCategories[s.selected].id == "shortcuts" {
+					if settingsCategories[s.selected].id == "general" && s.subpage == "shortcuts" {
 						a.shortcutConfigurationMenu(c)
 					}
 				})
@@ -982,17 +941,11 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 					headerRule = p.Border
 				}
 				ui.Box(c).Height(1).FillWidth().Shrink(0).Background(headerRule)
-			} else if len(a.settingsDeviceTargets(tx)) > 1 {
-				ui.Row(c.Key("settings-mobile-target-bar")).FillWidth().Padding(8, 16).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-					ui.Text(c, tx.SettingsTargetDeviceLabel()).FontSize(12).FontWeight(500).TextColor(p.Muted)
-					a.renderSettingsTargetHeaderPill(c, p, tx)
-				})
-				ui.Box(c).Height(0.5).FillWidth().Shrink(0).Background(p.Border)
 			}
 			scroller := ui.Scroll(c.Key(a.effectiveSettingsTarget() + "/" + settingsCategories[s.selected].id + "/" + s.subpage)).Grow(1).MinHeight(0)
 			if settingsCategories[s.selected].id == "devices" && s.subpage == "" {
 				scroller.TrackScroll(&a.server.scroll)
-			} else if settingsCategories[s.selected].id == "integrations" {
+			} else if settingsCategories[s.selected].id == "agents" {
 				scroller.TrackScroll(&a.agent.binarySettingsScroll)
 			} else if settingsCategories[s.selected].id == "advanced" || settingsCategories[s.selected].id == "creation" {
 				scroller.TrackScroll(&a.creation.settingsScroll)
@@ -1090,16 +1043,16 @@ func (a *app) renderSettingsOverlays(c *ui.Context, p uiPalette) {
 	a.serverP2PDiagnosticsDialog(c, p)
 	a.pinPairingDialog(c, p)
 	a.cloudImportDialog(c, p)
-	if a.isDesktopPlatform() {
+	if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
 		a.remoteSSHImportDialog(c, p)
+	}
+	if a.targetSupportsTailscale(a.effectiveSettingsTarget()) {
 		a.tailnetSignInDialog(c, p)
 	}
 	a.codexBinaryConfirmation(c, p)
 	a.antigravityBinaryConfirmation(c, p)
 	a.externalCLIUninstallConfirmation(c, p)
-	a.withTargetSettingsPrefs(func() {
-		a.settingsResetConfirmation(c, p)
-	})
+	a.settingsResetConfirmation(c, p)
 	a.renderThemeEditorDialog(c)
 	a.archiveDeleteConfirmation(c, p)
 	if !a.settings.inWindowOpen {
@@ -1109,16 +1062,8 @@ func (a *app) renderSettingsOverlays(c *ui.Context, p uiPalette) {
 	a.scheduledTasksOverlays(c, p)
 }
 
-func settingsCategoryAvailable(category settingsCategory) bool {
-	if platformDesktop {
-		return true
-	}
-	switch category.id {
-	case "shortcuts":
-		return false
-	default:
-		return true
-	}
+func settingsCategoryAvailable(_ settingsCategory) bool {
+	return true
 }
 
 func settingsCategoryIcon(c *ui.Context, category settingsCategory, size float32) {
@@ -1248,13 +1193,28 @@ func settingsFootnote(c *ui.Context, p uiPalette, text string) {
 	ui.Text(c, text).FontSize(11.5).TextColor(p.Muted).Margin(8, 0, 0, 0)
 }
 
+func settingsTagBadge(c *ui.Context, p uiPalette, label string, monoFont ...string) {
+	t := c.Theme()
+	ui.Row(c).Height(18).Padding(0, 6).Radius(5).AlignItems(ui.Center).Shrink(0).
+		Background(p.SurfaceSubtle).Border(0.5, t.Text.Alpha(.10)).Children(func() {
+		txt := ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
+		if len(monoFont) > 0 && monoFont[0] != "" {
+			txt.Font(monoFont[0])
+		}
+	})
+}
+
 func settingsDisclosureCustomRow(c *ui.Context, key string, p uiPalette, label string, onClick func(), body func()) {
 	minH := uiMetrics(false).SettingsRowHeight
 	if usesTouchControls(c) {
 		minH = max(minH, 48)
 	}
-	row := ui.ButtonBase(c.Key(key)).Label(label).FillWidth().MinHeight(minH).
-		Padding(9, 10).Margin(0, -10).Radius(8).Gap(10).AlignItems(ui.Center).Justify(ui.Start)
+	// Inset hover pill inside settingsCard (Padding(2, 16), Radius(13)):
+	// Margin(3, -10) without FillWidth lets Column stretch expand symmetrically
+	// to 6px from the card edges, keeping 3px clearance from settingsRule
+	// hairlines, concentric 8px corners, and exact text/control alignment.
+	row := ui.ButtonBase(c.Key(key)).Label(label).AlignSelf(ui.Stretch).MinHeight(minH-6).
+		Margin(3, -10).Padding(6, 10).Radius(8).Gap(10).AlignItems(ui.Center).Justify(ui.Start)
 	if row.Pressed() {
 		row.Background(p.Pressed)
 	} else if touchHover(c, row) {
@@ -1270,6 +1230,30 @@ func settingsDisclosureCustomRow(c *ui.Context, key string, p uiPalette, label s
 		if onClick != nil {
 			onClick()
 		}
+	})
+}
+
+func settingsDrillRow(c *ui.Context, key string, p uiPalette, title, detail, summary string, onClick func()) {
+	settingsDisclosureCustomRow(c, key, p, title, onClick, func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…")
+			if detail != "" {
+				ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted)
+			}
+		})
+		if summary != "" {
+			ui.Text(c, summary).FontSize(12).TextColor(p.Muted).SingleLine().Shrink(0)
+		}
+	})
+}
+
+func (a *app) settingsAdvancedSubpageRow(c *ui.Context, p uiPalette, card ui.Color, key, subpage, hint string) {
+	tx := a.tx(c)
+	settingsCardGap(c)
+	settingsCard(c, card, func() {
+		settingsDrillRow(c, "settings-advanced-subpage-"+key, p, tx.SettingsAdvancedOptions(), hint, "", func() {
+			a.settings.navigateSubpage(subpage)
+		})
 	})
 }
 
@@ -1297,42 +1281,60 @@ func (a *app) settingsBody(c *ui.Context, p uiPalette, card ui.Color) {
 	s := &a.settings
 	catID := settingsCategories[s.selected].id
 	a.renderSettingsTargetBanner(c, p, card, a.tx(c))
-	resourceProtection := catID == "devices" && a.isDesktopPlatform() && runtime.GOOS == "darwin"
+	resourceProtection := catID == "sessions" && a.targetSupportsResourceProtection(a.effectiveSettingsTarget())
 	if resourceProtection && s.subpage == resourceProtectionSettingsPage {
 		a.renderResourceProtectionSettings(c, p, card)
 		return
 	}
-	a.withTargetSettingsPrefs(func() {
-		switch catID {
-		case "devices":
-			if resourceProtection {
-				a.renderResourceProtectionSettingsEntry(c, p, card)
-			}
-			a.devicesSettings(c, p, card)
-		case "general":
-			a.generalSettings(c, p, card)
-		case "appearance":
-			a.appearanceSettings(c, p, card)
-		case "workspace":
-			a.workspaceSettings(c, p, card)
-		case "integrations":
-			a.integrationSettings(c, p, card)
-		case "scheduled_tasks":
-			a.scheduledTasksSettings(c, p, card)
-		case "terminal":
-			a.terminalSettings(c, p, card)
-		case "shortcuts":
-			a.shortcutSettings(c, p, card)
-		case "notifications":
-			a.notificationSettings(c, p, card)
-		case "archive":
-			a.archiveSettings(c, p, card)
-		case "worktrees":
-			a.worktreesSettingsSection(c, p, card)
-		case "advanced":
-			a.advancedSettings(c, p, card)
-		}
-	})
+	switch catID {
+	case "general":
+		a.generalSettings(c, p, card)
+	case "appearance":
+		a.appearanceSettings(c, p, card)
+	case "agents":
+		a.agentsSettings(c, p, card)
+	case "sessions":
+		a.sessionsSettings(c, p, card)
+	case "scheduled_tasks":
+		a.scheduledTasksSettings(c, p, card)
+	case "tools":
+		a.toolsSettings(c, p, card)
+	case "devices":
+		a.devicesSettings(c, p, card)
+	case "advanced":
+		a.advancedSettings(c, p, card)
+	}
+}
+
+func settingsSubpageParent(subpage string) string {
+	switch subpage {
+	case "working", "blocked", "error", "done":
+		return "notifications"
+	default:
+		return ""
+	}
+}
+
+func settingsSubpageDepth(subpage string) int {
+	if subpage == "" {
+		return 0
+	}
+	if settingsSubpageParent(subpage) != "" {
+		return 2
+	}
+	return 1
+}
+
+func (s *settingsState) navigateUp() {
+	if s.subpage == "" {
+		s.showCategories = true
+		return
+	}
+	if parent := settingsSubpageParent(s.subpage); parent != "" {
+		s.navigateSubpage(parent)
+		return
+	}
+	s.navigate(s.selected)
 }
 
 func (s *settingsState) navigateSubpage(page string) {
@@ -1344,31 +1346,62 @@ func (s *settingsState) navigateSubpage(page string) {
 	s.position++
 	s.subpage = page
 }
+
 func (s *settingsState) pageTitle(tx locales.Messages) string {
-	switch s.subpage {
+	return s.subpageTitle(tx, s.subpage)
+}
+
+func (s *settingsState) subpageTitle(tx locales.Messages, subpage string) string {
+	switch subpage {
 	case "":
 		return settingsCategoryTitle(tx, settingsCategories[s.selected].id)
+	case "notifications":
+		return tx.CatNotifications()
+	case "working", "blocked", "error", "done":
+		return notifStatusTitle(tx, subpage)
+	case "shortcuts":
+		return tx.CatShortcuts()
+	case "updates":
+		return tx.UpdatesHeading()
+	case "general_advanced", "appearance_advanced", "agents_advanced", "sessions_advanced", "network_advanced", "system_advanced":
+		return tx.SettingsAdvancedOptions()
+	case "agent_codex":
+		return tx.CodexBinTitle()
+	case "agent_claude":
+		return tx.ClaudeBinTitle()
+	case "agent_antigravity":
+		return tx.AgyBinTitle()
+	case "agent_profiles":
+		return tx.SchedProfilesBuiltInHeading()
+	case "archive":
+		return tx.CatArchive()
+	case "import_history":
+		return tx.HistoryImportHeading()
+	case "worktrees":
+		return tx.CatWorktrees()
+	case "plugin_ryugi":
+		return "Ryugi"
+	case "plugin_translation":
+		return tx.ExtTransName()
+	case "mobile_devices":
+		return tx.DevSettingsHeading()
+	case "terminal":
+		return tx.CatTerminal()
+	case "shared_desktop":
+		return tx.RemoteDesktopTitle()
+	case "paired_devices":
+		return tx.ServerPairedDevices()
 	case "tabs":
 		return tx.SubpageTabsTitle()
 	case "panes":
 		return tx.SubpagePanesTitle()
 	case "typography":
 		return tx.SubpageTypographyTitle()
-	case "working":
-		return tx.NotifStatusWorking()
-	case "blocked":
-		return tx.NotifStatusBlocked()
-	case "error":
-		return tx.NotifStatusError()
-	case "done":
-		return tx.NotifStatusDone()
 	case "creative_workshop":
 		return tx.CreationSubpageWorkshop()
-	case "updates":
-		return tx.UpdatesHeading()
 	case resourceProtectionSettingsPage:
 		return tx.ResourceProtectionSettingsTitle()
 	default:
-		return strings.ToUpper(s.subpage[:1]) + s.subpage[1:]
+		return strings.ToUpper(subpage[:1]) + subpage[1:]
 	}
 }

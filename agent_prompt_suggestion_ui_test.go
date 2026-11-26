@@ -62,11 +62,12 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 	tt := testpreview.NewTester(t, a.settingsView, 900, 1400)
 	tt.SetDark(false)
 	tt.SetVibrancy(false)
-	click(t, tt, "Advanced & Developer")
+	click(t, tt, "Sessions")
+	a.settings.navigateSubpage("sessions_advanced")
 	tt.Frame()
 
-	if !tt.HasText("Experimental") || !tt.HasText("Prompt suggestions") {
-		t.Fatal("expected Experimental section and Prompt suggestions row in Advanced & Developer settings")
+	if !tt.HasText("Session behavior") || !tt.HasText("Prompt suggestions") {
+		t.Fatal("expected Session behavior section and Prompt suggestions row in Sessions -> Advanced")
 	}
 	if !tt.HasText("Current Codex CLI (0.164.0) is older than 0.165.0") {
 		t.Fatal("expected unsupported Codex version footnote for 0.164.0")
@@ -94,8 +95,8 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.preferencesChanged()
 	tt.Frame()
-	if !tt.HasText("实验功能") || !tt.HasText("输入提示预测") {
-		t.Fatal("expected zh-Hans Experimental labels after live language switch")
+	if !tt.HasText("会话行为") || !tt.HasText("输入提示预测") {
+		t.Fatal("expected zh-Hans Session behavior labels after live language switch")
 	}
 	if !tt.HasText("当前 Codex CLI（0.164.0）低于 0.165.0") {
 		t.Fatal("expected zh-Hans unsupported Codex version footnote after live language switch")
@@ -109,17 +110,17 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 	click(t, tt, "Search Settings")
 	tt.Type("prompt suggestion")
 	tt.Frame()
-	if _, ok := tt.Find("Advanced & Developer"); !ok {
-		t.Fatal("expected Advanced & Developer category matched when searching prompt suggestion")
+	if _, ok := tt.Find("Sessions"); !ok {
+		t.Fatal("expected Sessions category matched when searching prompt suggestion")
 	}
-	if _, ok := tt.Find("Appearance & Themes"); ok {
-		t.Fatal("expected Appearance & Themes filtered out when searching prompt suggestion")
+	if _, ok := tt.Find("Appearance"); ok {
+		t.Fatal("expected Appearance filtered out when searching prompt suggestion")
 	}
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("输入预测")
 	tt.Frame()
-	if _, ok := tt.Find("Advanced & Developer"); !ok {
-		t.Fatal("expected Advanced & Developer category matched when searching 输入预测")
+	if _, ok := tt.Find("Sessions"); !ok {
+		t.Fatal("expected Sessions category matched when searching 输入预测")
 	}
 }
 
@@ -354,11 +355,14 @@ func TestMinimalStreamExperimentalSettings(t *testing.T) {
 	tt := testpreview.NewTester(t, a.settingsView, 900, 1400)
 	tt.SetDark(false)
 	tt.SetVibrancy(false)
-	click(t, tt, "Advanced & Developer")
+	click(t, tt, "Sessions")
+	a.settings.navigateSubpage("sessions_advanced")
+	tt.Frame()
+	tt.Scroll(500, 400, 0, 500)
 	tt.Frame()
 
 	if !tt.HasText("Minimal streaming timeline") {
-		t.Fatalf("expected Minimal streaming timeline row in Advanced & Developer settings, texts=%v", tt.Texts())
+		t.Fatalf("expected Minimal streaming timeline row in Sessions -> Advanced, texts=%v", tt.Texts())
 	}
 	sw, ok := tt.AccessByRole(ui.RoleSwitch, "Minimal streaming timeline")
 	if !ok || sw.Checked {
@@ -370,9 +374,11 @@ func TestMinimalStreamExperimentalSettings(t *testing.T) {
 	if !a.prefs.Developer.MinimalStream {
 		t.Fatal("expected MinimalStream preference enabled after clicking switch")
 	}
-	loaded, err := readPreferences(prefsPath)
-	if err != nil || !loaded.Developer.MinimalStream {
-		t.Fatalf("expected MinimalStream persisted to disk, err=%v minimalStream=%v", err, loaded.Developer.MinimalStream)
+	if !a.gw.meshProfile.Developer.MinimalStream {
+		t.Fatalf("expected MinimalStream persisted to MeshProfile, got %+v", a.gw.meshProfile.Developer)
+	}
+	if _, err := os.Stat(prefsPath); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write preferences.json: err=%v", err)
 	}
 	savePromptSuggestionTestPNG(t, tt, "settings-labs-minimal-stream-en.png")
 
@@ -391,15 +397,15 @@ func TestMinimalStreamExperimentalSettings(t *testing.T) {
 	click(t, tt, "Search Settings")
 	tt.Type("minimal stream")
 	tt.Frame()
-	if _, ok := tt.Find("Advanced & Developer"); !ok {
-		t.Fatal("expected Advanced & Developer category matched when searching 'minimal stream'")
+	if _, ok := tt.Find("Sessions"); !ok {
+		t.Fatal("expected Sessions category matched when searching 'minimal stream'")
 	}
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("极简流式")
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
-	if _, ok := tt.Find("高级与开发者"); !ok {
-		t.Fatalf("expected 高级与开发者 category matched when searching '极简流式', texts=%v", tt.Texts())
+	if _, ok := tt.Find("会话与工作区"); !ok {
+		t.Fatalf("expected 会话与工作区 category matched when searching '极简流式', texts=%v", tt.Texts())
 	}
 
 	a.resetAllSettings(tt.Now())

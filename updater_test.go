@@ -509,8 +509,8 @@ func TestUpdaterShortcutsMenusAndTray(t *testing.T) {
 		t.Fatalf("expected tray panel restart click to relaunch, got %d", relaunches)
 	}
 
-	// Verify status and set_channel shortcuts open Settings Interface -> Updates.
-	if !a.executeShortcut("client.update.set_channel") || a.settings.selected != 1 || a.settings.subpage != "updates" {
+	// Verify status and set_channel shortcuts open Settings General -> Updates.
+	if !a.executeShortcut("client.update.set_channel") || a.settings.selected != settingsCategoryIndex("general") || a.settings.subpage != "updates" {
 		t.Fatalf("set_channel shortcut did not navigate to updates subpage: selected=%d subpage=%q", a.settings.selected, a.settings.subpage)
 	}
 }
@@ -532,15 +532,16 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 		a.updater.backend = fb
 
 		// Search matches auto-update and 自动更新 in both locales.
+		generalIdx := settingsCategoryIndex("general")
 		st := newSettingsState()
 		st.query = "auto-update"
-		if !st.matches(settingsCategories[1], a.msg()) {
-			t.Fatal("expected settings search 'auto-update' to match Interface category")
+		if !st.matches(settingsCategories[generalIdx], a.msg()) {
+			t.Fatal("expected settings search 'auto-update' to match General category")
 		}
 		a.prefs.Interface.Language = "zh-Hans"
 		st.query = "自动更新"
-		if !st.matches(settingsCategories[1], a.msg()) {
-			t.Fatal("expected zh-Hans search '自动更新' to match Interface category")
+		if !st.matches(settingsCategories[generalIdx], a.msg()) {
+			t.Fatal("expected zh-Hans search '自动更新' to match General category")
 		}
 		a.prefs.Interface.Language = "en"
 

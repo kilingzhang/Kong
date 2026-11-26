@@ -1418,6 +1418,24 @@ func agentPreferIncomingUserText(cur, incoming string) bool {
 	return agentShouldPreferIncomingText(cur, incoming)
 }
 
+func agentUserItemMatchesOptimisticText(optText, serverText string, overlays map[string]*agentsvc.TurnItemOverlay, sess agentsvc.Session) bool {
+	optTrim := strings.TrimSpace(optText)
+	srvTrim := strings.TrimSpace(serverText)
+	if optTrim == "" || srvTrim == "" || optTrim == srvTrim {
+		return true
+	}
+	if overlays != nil {
+		if ov := overlays[translationPluginID]; ov != nil && ov.Kind == "user_translation" {
+			origClean := strings.TrimSpace(agentUserMessageText(ov.OriginalText, sess))
+			origRaw := strings.TrimSpace(ov.OriginalText)
+			if (origClean != "" && optTrim == origClean) || (origRaw != "" && optTrim == origRaw) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionEvent) bool {
 	if sv == nil {
 		return false
@@ -1433,6 +1451,15 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionE
 	}
 	if ev.Text == "" && ev.Item != nil {
 		ev.Text = ev.Item.Text
+	}
+	var itemOverlays map[string]*agentsvc.TurnItemOverlay
+	if ev.Item != nil {
+		itemOverlays = ev.Item.ExtensionOverlays
+		if ov := itemOverlays[translationPluginID]; ov != nil && ov.Kind == "user_translation" {
+			origCopy := *ov
+			origCopy.OriginalText = agentUserMessageText(origCopy.OriginalText, sess)
+			a.recordPendingUserTranslation(ev.SessionID, "", ev.Text, &origCopy, "")
+		}
 	}
 	if ev.ItemID != "" {
 		if existing := sv.lookupRenderItem(ev.TurnID, ev.ItemID); existing != nil {
@@ -1467,10 +1494,11 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionE
 		}
 		itTrim := strings.TrimSpace(it.Text)
 		goalFlagMatch := strings.HasPrefix(strings.ToLower(itTrim), "/goal ") && strings.HasPrefix(strings.ToLower(evTrim), "/goal ")
-		if evTrim != "" && itTrim != "" && evTrim != itTrim && !goalFlagMatch {
+		textMatched := agentUserItemMatchesOptimisticText(itTrim, evTrim, itemOverlays, sess)
+		if evTrim != "" && itTrim != "" && !textMatched && !goalFlagMatch {
 			continue
 		}
-		if !((ev.TurnID != "" && it.TurnID == ev.TurnID) || it.TurnID == "" || (evTrim != "" && evTrim == itTrim) || goalFlagMatch) {
+		if !((ev.TurnID != "" && it.TurnID == ev.TurnID) || it.TurnID == "" || (evTrim != "" && textMatched) || goalFlagMatch) {
 			continue
 		}
 		_ = agentItemKey(it)
@@ -1503,7 +1531,7 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionE
 				continue
 			}
 			hasTurnItem = true
-			if it.Kind == "user" && it.Phase != "steer" && evTrim != "" && strings.TrimSpace(it.Text) == evTrim {
+			if it.Kind == "user" && it.Phase != "steer" && evTrim != "" && agentUserItemMatchesOptimisticText(it.Text, evTrim, itemOverlays, sess) {
 				if ev.Text != "" {
 					it.Text = ev.Text
 				}
@@ -1573,6 +1601,74 @@ func agentPruneMentions(prompt string, mentions []agentsvc.MentionInput) []agent
 		return nil
 	}
 	return out
+}
+
+// agentMergeTypedSkills extracts inline $skill, $plugin:skill, and $plugin tokens
+// (such as $ryugi or $ryugi:artifacts) typed directly in prompt and merges them
+// into selected without duplicating already-attached skill chips.
+func agentMergeTypedSkills(prompt string, catalog []agentsvc.SkillMeta, selected []agentsvc.SkillInput) []agentsvc.SkillInput {
+	out := cloneAgentSkills(selected)
+	if len(catalog) == 0 || !strings.ContainsRune(prompt, '$') {
+		return out
+	}
+	tokens := agentScanSkillTokens(prompt, catalog)
+	if len(tokens) == 0 {
+		return out
+	}
+	seen := make(map[string]bool, len(out))
+	for _, sk := range out {
+		key := strings.ToLower(strings.TrimSpace(sk.Name)) + "\x00" + filepath.Clean(strings.TrimSpace(sk.Path))
+		seen[key] = true
+	}
+	for _, tok := range tokens {
+		name := strings.TrimSpace(tok.name)
+		pth := strings.TrimSpace(tok.path)
+		if name == "" && pth == "" {
+			continue
+		}
+		cleanPath := ""
+		if pth != "" {
+			cleanPath = filepath.Clean(pth)
+		}
+		key := strings.ToLower(name) + "\x00" + cleanPath
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, agentsvc.SkillInput{
+			Name: name,
+			Path: cleanPath,
+		})
+	}
+	return out
+}
+
+func (a *app) agentResolveSubmissionSkills(blk *UIBlock, pv *agentPaneView, prompt string, selected []agentsvc.SkillInput) []agentsvc.SkillInput {
+	out := cloneAgentSkills(selected)
+	if a == nil || blk == nil || !strings.ContainsRune(prompt, '$') {
+		return out
+	}
+	proj, ok := a.agentPaneProject(blk)
+	if !ok || proj.ID == "" {
+		return out
+	}
+	catalog := a.agentEnsureSkillsLoadedForEngine(proj.ID, a.effectivePaneEngine(blk, pv), false)
+	return agentMergeTypedSkills(prompt, catalog, out)
+}
+
+func (a *app) agentIsSkillsLoading(projectID, engine string) bool {
+	if a == nil || projectID == "" || a.agent.skillsLoading == nil {
+		return false
+	}
+	normEngine := strings.TrimSpace(engine)
+	if normEngine != "" {
+		normEngine = agentsvc.NormalizeEngine(normEngine)
+	}
+	cacheKey := projectID
+	if normEngine != "" {
+		cacheKey = projectID + "\x00" + normEngine
+	}
+	return a.agent.skillsLoading[cacheKey]
 }
 
 // agentMergeTypedFileMentions adds @relative/path tokens that resolve to real
@@ -1683,6 +1779,8 @@ func (a *app) agentResolvePaneTurnOptions(blk *UIBlock, pv *agentPaneView) (mode
 	var hasSession bool
 	if blk != nil && blk.SessionID != "" {
 		sess, hasSession = a.agentFindSession(blk.SessionID)
+	} else if draftSess, ok := a.draftSideChatPreviewSession(blk, pv); ok {
+		sess, hasSession = draftSess, true
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
 	sameEngine := !hasSession || effEngine == sess.EffectiveEngine()
@@ -1729,6 +1827,8 @@ func (a *app) agentResolvePaneClaudeExtras(blk *UIBlock, pv *agentPaneView) (con
 	hasSession := false
 	if blk != nil && blk.SessionID != "" {
 		sess, hasSession = a.agentFindSession(blk.SessionID)
+	} else if draftSess, ok := a.draftSideChatPreviewSession(blk, pv); ok {
+		sess, hasSession = draftSess, true
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
 	if effEngine != agentsvc.EngineClaude {
@@ -1839,20 +1939,8 @@ func (a *app) agentSetSessionSelectionFull(sessionID string, upd agentsvc.Sessio
 	}
 
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			updated, snap, err := svc.SetSessionSelectionFull(sessionID, upd)
-			if err == nil {
-				a.recordLocalAgentIndex(snap)
-				applyUpdated(updated)
-				a.invalidateAllWindows()
-			}
-		}
-		return
-	}
-
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		params := map[string]any{
@@ -1875,7 +1963,8 @@ func (a *app) agentSetSessionSelectionFull(sessionID string, upd agentsvc.Sessio
 			params["ultracode"] = *upd.Ultracode
 		}
 		var out struct {
-			Session agentsvc.Session `json:"session"`
+			Session agentsvc.Session       `json:"session"`
+			Index   agentsvc.IndexSnapshot `json:"index"`
 		}
 		_, sentGen, err := a.callAgentRPCWithGeneration(ctx, sid, "agent.session.set_selection", params, &out)
 		if sid != localServerID {
@@ -1884,14 +1973,17 @@ func (a *app) agentSetSessionSelectionFull(sessionID string, upd agentsvc.Sessio
 		if err != nil {
 			return
 		}
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if gen != a.serverGenFor(sid) {
 				return
+			}
+			if len(out.Index.Sessions) > 0 || len(out.Index.Projects) > 0 {
+				a.recordServerAgentIndex(sid, out.Index)
 			}
 			applyUpdated(out.Session)
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 // reconcilePaneSelectionAfterSessionUpdate clears staged pane overrides once the backend session
@@ -2065,10 +2157,6 @@ func (a *app) agentSubmitOrSteerModeWithSkip(blockID, prompt string, steerNow, s
 			}
 			return
 		}
-		trimmed := strings.TrimSpace(prompt)
-		if trimmed != "" && !strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "!") {
-			a.recordPendingUserTranslation(sessionID, blockID, prompt, nil, translate.EnglishReplyGuidance())
-		}
 	}
 	a.agentSubmitOrSteerModeDispatch(blockID, prompt, steerNow)
 }
@@ -2097,7 +2185,7 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow bo
 		if (hasSess && sess.HasActiveWork()) || (sv != nil && sv.status == "running") {
 			atts := cloneAgentStrings(pv.attachments)
 			media := cloneAgentMedia(pv.media)
-			skills := cloneAgentSkills(pv.selectedSkills)
+			skills := a.agentResolveSubmissionSkills(blk, pv, prompt, pv.selectedSkills)
 			mentions := agentPruneMentions(prompt, pv.mentions)
 			effEngine := a.effectivePaneEngine(blk, pv)
 			model, effort, sandbox, serviceTier := a.agentResolvePaneTurnOptions(blk, pv)
@@ -2121,7 +2209,7 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow bo
 			}
 			command := agentsvc.ParseGoalCommand(
 				prompt,
-				len(atts) > 0 || len(media) > 0 || len(skills) > 0 || len(mentions) > 0,
+				len(atts) > 0 || len(media) > 0 || len(skills) > 0,
 			)
 			goalStatus := ""
 			if sv != nil && sv.goal != nil {
@@ -2221,7 +2309,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string) {
 	}
 	atts := cloneAgentStrings(pv.attachments)
 	media := cloneAgentMedia(pv.media)
-	skills := cloneAgentSkills(pv.selectedSkills)
+	skills := a.agentResolveSubmissionSkills(blk, pv, prompt, pv.selectedSkills)
 	mentions := agentPruneMentions(prompt, pv.mentions)
 	if strings.TrimSpace(prompt) == "" && len(media) == 0 && len(atts) == 0 && len(skills) == 0 && len(mentions) == 0 {
 		return
@@ -2261,7 +2349,11 @@ func (a *app) agentSubmitPrompt(blockID, prompt string) {
 		return
 	}
 	if blk.SessionID == "" {
-		hasNonText := len(atts) > 0 || len(media) > 0 || len(skills) > 0 || len(mentions) > 0
+		if isDraftSideChatBlock(blk) {
+			a.agentCreateSideChatAndStartTurn(blockID, prompt, model, effort, sandbox, serviceTier, atts, media, skills, mentions)
+			return
+		}
+		hasNonText := len(atts) > 0 || len(media) > 0 || len(skills) > 0
 		if gCmd := agentsvc.ParseGoalCommand(prompt, hasNonText); gCmd != nil {
 			if gCmd.Type != agentsvc.GoalCommandSet {
 				a.queueToast("info", a.msg().AgentGoalNone(), "")
@@ -2378,8 +2470,14 @@ func (a *app) restoreAgentTurnDraftOnError(sessionID, blockID, prompt string, at
 	if blk == nil {
 		if sess, ok := a.agentFindSession(sessionID); ok && sess.IsHiddenChild() {
 			rootID := a.agentRootCompanionParentID(sess.ID)
-			if parked := a.term.sessionLayouts[sessionPaneOwnerKey(rootID, "", "")]; parked != nil {
+			key := sessionPaneOwnerKey(rootID, "", "")
+			if parked := a.term.sessionLayouts[key]; parked != nil {
 				blk = parked.Blocks[blockID]
+			}
+			if blk == nil {
+				if hidden := a.hiddenRightPanels[key]; hidden != nil {
+					blk = hidden.SubBlocks[blockID]
+				}
 			}
 		}
 	}
@@ -2581,85 +2679,10 @@ func (a *app) agentStartTurnM2InternalWithEngine(sessionID, blockID, prompt, eng
 		}
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			run := func() {
-				localOpts := agentsvc.TurnOptions{
-					Engine:          engine,
-					Model:           model,
-					ReasoningEffort: effort,
-					RuntimeMode:     sandboxMode,
-					ServiceTier:     serviceTier,
-					ContextWindow:   ctxWindow,
-					AlwaysThinking:  alwaysThinking,
-					Ultracode:       ultracode,
-					Attachments:     atts,
-					Media:           cleanMedia,
-					Skills:          cleanSkills,
-					Mentions:        cleanMentions,
-				}
-				if extraCtx != "" {
-					localOpts.AppendContext = append(localOpts.AppendContext, extraCtx)
-				}
-				updatedSess, turnID, err := svc.StartTurnWithOptions(context.Background(), sessionID, providerPrompt, localOpts)
-				finish := func() {
-					if onStart != nil {
-						defer onStart(err)
-					}
-					if err != nil {
-						if agentGoalCommandErrorIsTooLong(err) {
-							a.finishAgentGoalCommandNotice(sessionID, a.msg().AgentGoalTooLong(), sv)
-							a.recordLocalAgentIndex(svc.Index())
-							a.invalidateAllWindows()
-							return
-						}
-						if agentGoalCommandErrorIsNoGoal(err) {
-							a.finishAgentGoalCommandNoGoal(sessionID, sv)
-							a.recordLocalAgentIndex(svc.Index())
-							a.invalidateAllWindows()
-							return
-						}
-						if removeUnacceptedOptimisticAgentItem(sv, optID) && !preserveDraft {
-							a.restoreAgentTurnDraftOnError(sessionID, blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
-						}
-						sv.turnError = a.formatAppError(err)
-						sv.status = "error"
-						sv.contentSeq++
-						a.setAgentSessionStatus(sessionID, "error", sv.turnError)
-					} else if turnID != "" {
-						sv.activeTurnID = turnID
-						if it := findAgentItemByOptKey(sv, optID); it != nil && it.TurnID == "" {
-							it.TurnID = turnID
-							sv.indexRenderItem(it)
-						}
-						a.reconcilePaneSelectionAfterSessionUpdate(blockID, updatedSess)
-					} else {
-						a.finishAgentGoalCommand(sessionID, prompt, sv)
-					}
-					a.recordLocalAgentIndex(svc.Index())
-					a.invalidateAllWindows()
-				}
-				if a.runtimeReady {
-					mygo.RunOnMain(finish)
-				} else {
-					finish()
-				}
-			}
-			if a.runtimeReady {
-				go run()
-			} else {
-				run()
-			}
-		} else if onStart != nil {
-			onStart(context.Canceled)
-		}
-		return
-	}
-
 	a.ensureServerReadyForAction(sid)
 	a.syncAgentAttachments()
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.remoteAttachmentStageTimeout(sid, atts, cleanMedia))
 		wireAtts, wireMedia, stageErr := a.stageRemoteTurnAttachments(stageCtx, sid, atts, cleanMedia)
 		stageCancel()
@@ -2716,7 +2739,7 @@ func (a *app) agentStartTurnM2InternalWithEngine(sessionID, blockID, prompt, eng
 				gen = sentGen
 			}
 		}
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if !a.canApplyAgentRPCResult(sid, sessionID, sv, gen, err) {
 				if err != nil && !preserveDraft && a.agent.sessions[sessionID] == sv {
 					if removeUnacceptedOptimisticAgentItem(sv, optID) {
@@ -2779,7 +2802,7 @@ func (a *app) agentStartTurnM2InternalWithEngine(sessionID, blockID, prompt, eng
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effort, sandboxMode, serviceTier string, attachments []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput) {
@@ -2841,32 +2864,6 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 		ctxWindow, alwaysThinking, ultracode, _ = a.agentResolvePaneClaudeExtras(blk, pv)
 	}
 	sid, _ := splitServerEntityID(projectID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			sess, snap, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
-				ProjectID:       projectID,
-				Title:           initTitle,
-				TitleAuto:       initTitle != "",
-				Model:           model,
-				ReasoningEffort: effort,
-				ServiceTier:     serviceTier,
-				ContextWindow:   ctxWindow,
-				AlwaysThinking:  alwaysThinking,
-				Ultracode:       ultracode,
-				RuntimeMode:     sandboxMode,
-				Engine:          effEngine,
-			})
-			if err != nil {
-				a.agent.daemonErr = err.Error()
-				restoreOnError()
-				a.invalidateAllWindows()
-				return
-			}
-			a.agent.daemonErr = ""
-			a.bindCreatedAgentSessionAndStartTurnM2(projectID, blockID, prompt, model, effort, sandboxMode, serviceTier, atts, cleanMedia, cleanSkills, cleanMentions, sess, snap)
-		}
-		return
-	}
 
 	var prebuiltOpt *agentRenderItem
 	if pv != nil {
@@ -2920,7 +2917,7 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 	providerPrompt := expandAssistantCitationsForProvider(prompt)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		var wireAtts []string
 		var wireMedia []agentsvc.MediaInput
 		var stageErr error
@@ -3025,7 +3022,7 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 				gen = sentGen
 			}
 		}
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if !a.canApplyAgentCreateResult(sid, gen, err) {
 				_ = clearCreatingPane()
 				if err != nil {
@@ -3051,7 +3048,7 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 			turnStarted := out.TurnStarted || (atomicInitialTurn && launchStrategy != nil && launchStrategy.Type == agentsvc.WorkspaceStrategyWorktree)
 			a.bindCreatedAgentSessionAndStartTurnM2WithAttachAndResult(projectID, blockID, prompt, model, effort, sandboxMode, serviceTier, atts, cleanMedia, cleanSkills, cleanMentions, out.Session, out.Index, out.Attached, out.LastSeq, handedOpt, turnStarted, out.TurnID)
 		})
-	}()
+	})
 }
 
 func (a *app) agentSteerTurn(blockID, sessionID, prompt string, attachments []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput) {
@@ -3169,40 +3166,9 @@ func (a *app) agentSteerTurnWithOptions(blockID, sessionID, prompt, model, effor
 	}
 
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			run := func() {
-				_, turnID, steered, err := svc.SteerTurnDetailed(context.Background(), opts)
-				finish := func() {
-					if err != nil {
-						if removeUnacceptedOptimisticAgentItem(sv, optID) {
-							a.restoreAgentTurnDraftOnError(sessionID, blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
-						}
-						sv.turnError = a.formatAppError(err)
-						sv.contentSeq++
-					} else {
-						reconcileSteerFallback(turnID, steered)
-					}
-					a.invalidateAllWindows()
-				}
-				if a.runtimeReady {
-					mygo.RunOnMain(finish)
-				} else {
-					finish()
-				}
-			}
-			if a.runtimeReady {
-				go run()
-			} else {
-				run()
-			}
-		}
-		return
-	}
-
 	a.syncAgentAttachments()
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.remoteAttachmentStageTimeout(sid, atts, cleanMedia))
 		wireAtts, wireMedia, stageErr := a.stageRemoteTurnAttachments(stageCtx, sid, atts, cleanMedia)
 		stageCancel()
@@ -3224,7 +3190,7 @@ func (a *app) agentSteerTurnWithOptions(blockID, sessionID, prompt, model, effor
 				gen = sentGen
 			}
 		}
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if !a.canApplyAgentRPCResult(sid, sessionID, sv, gen, err) {
 				if err != nil && a.agent.sessions[sessionID] == sv {
 					if removeUnacceptedOptimisticAgentItem(sv, optID) {
@@ -3248,7 +3214,7 @@ func (a *app) agentSteerTurnWithOptions(blockID, sessionID, prompt, model, effor
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) agentRespondRequest(sessionID, requestID string, decision agentsvc.RequestDecision) {
@@ -3306,29 +3272,8 @@ func (a *app) agentRespondRequest(sessionID, requestID string, decision agentsvc
 	}
 
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			run := func() {
-				err := svc.RespondRequest(context.Background(), sessionID, requestID, decision)
-				if a.runtimeReady {
-					mygo.RunOnMain(func() { finish(err) })
-				} else {
-					finish(err)
-				}
-			}
-			if a.runtimeReady {
-				go run()
-			} else {
-				run()
-			}
-		} else {
-			finish(errors.New("codex service unavailable"))
-		}
-		return
-	}
-
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_, err := a.callAgentRPC(ctx, sid, "agent.request.respond", map[string]any{
@@ -3336,13 +3281,13 @@ func (a *app) agentRespondRequest(sessionID, requestID string, decision agentsvc
 			"request_id": requestID,
 			"decision":   decision,
 		}, nil)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
 			}
 			finish(err)
 		})
-	}()
+	})
 }
 
 func (a *app) agentSearchFilesAsync(blockID, projectID, query string) {
@@ -3370,29 +3315,8 @@ func (a *app) agentSearchFilesAsync(blockID, projectID, query string) {
 	}
 
 	sid, _ := splitServerEntityID(projectID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			run := func() {
-				hits, err := svc.SearchFiles(context.Background(), projectID, query, 20)
-				if a.runtimeReady {
-					mygo.RunOnMain(func() { applyResult(hits, err) })
-				} else {
-					applyResult(hits, err)
-				}
-			}
-			if a.runtimeReady {
-				go run()
-			} else {
-				run()
-			}
-		} else {
-			applyResult(nil, nil)
-		}
-		return
-	}
-
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
@@ -3403,13 +3327,13 @@ func (a *app) agentSearchFilesAsync(blockID, projectID, query string) {
 			"query":      query,
 			"limit":      20,
 		}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
 			}
 			applyResult(out.Hits, err)
 		})
-	}()
+	})
 }
 
 // invalidateAgentSkillsForServer clears cached project skills for serverID and
@@ -3437,6 +3361,10 @@ func (a *app) invalidateAgentSkillsForServer(serverID string) {
 }
 
 func (a *app) agentEnsureSkillsLoaded(projectID string, force bool) []agentsvc.SkillMeta {
+	return a.agentEnsureSkillsLoadedForEngine(projectID, "", force)
+}
+
+func (a *app) agentEnsureSkillsLoadedForEngine(projectID, engine string, force bool) []agentsvc.SkillMeta {
 	if projectID == "" {
 		return nil
 	}
@@ -3449,14 +3377,28 @@ func (a *app) agentEnsureSkillsLoaded(projectID string, force bool) []agentsvc.S
 	if a.agent.skillsCacheGen == nil {
 		a.agent.skillsCacheGen = make(map[string]uint64)
 	}
-	cached, ok := a.agent.skillsByProject[projectID]
+	normEngine := strings.TrimSpace(engine)
+	if normEngine != "" {
+		normEngine = agentsvc.NormalizeEngine(normEngine)
+	}
+	cacheKey := projectID
+	if normEngine != "" {
+		cacheKey = projectID + "\x00" + normEngine
+	}
+	cached, ok := a.agent.skillsByProject[cacheKey]
 	if ok && !force {
 		return cached
 	}
-	if a.agent.skillsLoading[projectID] {
+	// Fall back to project-level union cache (e.g. seeded in tests) while engine-specific RPC loads.
+	if !ok && normEngine != "" {
+		if baseCached, baseOK := a.agent.skillsByProject[projectID]; baseOK && !force {
+			cached = baseCached
+		}
+	}
+	if a.agent.skillsLoading[cacheKey] {
 		return cached
 	}
-	a.agent.skillsLoading[projectID] = true
+	a.agent.skillsLoading[cacheKey] = true
 
 	sid, _ := splitServerEntityID(projectID)
 	skillsGen := a.agent.skillsCacheGen[sid]
@@ -3464,55 +3406,41 @@ func (a *app) agentEnsureSkillsLoaded(projectID string, force bool) []agentsvc.S
 		if a.agent.skillsCacheGen[sid] != skillsGen {
 			return
 		}
-		delete(a.agent.skillsLoading, projectID)
+		delete(a.agent.skillsLoading, cacheKey)
 		if err == nil {
 			if skills == nil {
 				skills = []agentsvc.SkillMeta{}
 			}
-			a.agent.skillsByProject[projectID] = append([]agentsvc.SkillMeta(nil), skills...)
+			a.agent.skillsByProject[cacheKey] = append([]agentsvc.SkillMeta(nil), skills...)
 		}
 		a.invalidateAllWindows()
 	}
 
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			run := func() {
-				skills, err := svc.ListSkills(context.Background(), projectID, force)
-				if a.runtimeReady {
-					mygo.RunOnMain(func() { applyResult(skills, err) })
-				} else {
-					applyResult(skills, err)
-				}
-			}
-			if a.runtimeReady {
-				go run()
-			} else {
-				run()
-			}
-		} else {
-			delete(a.agent.skillsLoading, projectID)
-		}
-		return a.agent.skillsByProject[projectID]
-	}
-
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var out struct {
 			Skills []agentsvc.SkillMeta `json:"skills"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.skills.list", map[string]any{
+		reqPayload := map[string]any{
 			"project_id":   projectID,
 			"force_reload": force,
-		}, &out)
-		mygo.RunOnMain(func() {
+		}
+		if normEngine != "" {
+			reqPayload["engine"] = normEngine
+		}
+		_, err := a.callAgentRPC(ctx, sid, "agent.skills.list", reqPayload, &out)
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
 			}
 			applyResult(out.Skills, err)
 		})
-	}()
+	})
+	if got, gotOK := a.agent.skillsByProject[cacheKey]; gotOK {
+		return got
+	}
 	return cached
 }
 
@@ -3541,51 +3469,30 @@ func (a *app) agentCompactSession(sessionID string) {
 	}
 
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			run := func() {
-				err := svc.CompactSession(context.Background(), sessionID)
-				if a.runtimeReady {
-					mygo.RunOnMain(func() { finish(err) })
-				} else {
-					finish(err)
-				}
-			}
-			if a.runtimeReady {
-				go run()
-			} else {
-				run()
-			}
-		} else {
-			finish(errors.New("codex service unavailable"))
-		}
-		return
-	}
-
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.compact", map[string]any{
 			"session_id": sessionID,
 		}, nil)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
 			}
 			finish(err)
 		})
-	}()
+	})
 }
 
 func (a *app) agentReconnectDaemon() {
 	a.agent.daemonErr = ""
 	for _, h := range a.remoteHostsSnapshot() {
-		if !h.Disabled && a.serverClientFor(h.ID) == nil {
+		if !h.Disabled && !a.hasControlBackendFor(h.ID) {
 			a.retryRemoteHostAsync(h.ID)
 		}
 	}
-	if a.server.client == nil || !a.server.connected {
+	if a.gateway() == nil || !a.server.connected {
 		a.connectServerAsync()
 		a.invalidateAllWindows()
 		return

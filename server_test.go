@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"image/png"
-	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -48,6 +47,7 @@ func TestSettingsServerCardAndSidebarStatus(t *testing.T) {
 		ClientCount: 1,
 	}
 
+	a.settings.navigate(settingsCategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if !tt.HasText("Running") {
 		t.Fatal("missing running subtitle in Settings sidebar")
@@ -185,13 +185,15 @@ func TestServerTaggedNodeDisablesAccountRestriction(t *testing.T) {
 	a.server.status.Network = kongd.NetworkStatus{SignedIn: true, LoginName: "test@example.com", Tags: []string{"tag:server"}}
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 680, 950)
+	}, 680, 1500)
+	if !tt.HasText("Signed in as test@example.com") {
+		t.Fatal("missing actual signed-in identity")
+	}
+	a.settings.navigateSubpage("network_advanced")
+	tt.Frame()
 	control, ok := tt.AccessByRole(ui.RoleSwitch, "Limit access to your Tailscale account")
 	if !ok || !control.Disabled {
 		t.Fatal("tagged-node account restriction must be disabled")
-	}
-	if !tt.HasText("Signed in as test@example.com") {
-		t.Fatal("missing actual signed-in identity")
 	}
 }
 
@@ -287,9 +289,10 @@ func TestServerAddressCopyShowsFeedback(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
 	a.server.status.Network.Address = "https://kong.test.ts.net"
+	a.settings.navigateSubpage("network_advanced")
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 680, 950)
+	}, 680, 1500)
 	if err := tt.Click("Copy"); err != nil {
 		t.Fatal(err)
 	}
@@ -305,15 +308,12 @@ func TestServerTextFieldsCommitOnFocusLossAndKeepDirtyDraft(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	for _, field := range []struct {
 		label, value string
-		client       bool
-	}{{"Preferred Hostname", "edited-host", false}, {"Label", "Edited Client", true}} {
+	}{{"Preferred Hostname", "edited-host"}} {
 		t.Run(field.label, func(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = "en"
 			a.server.connected = true
-			if field.client {
-				a.server.advancedOpen = true
-			}
+			a.settings.navigateSubpage("network_advanced")
 			st := kongd.ServerStatus{Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
 			a.acceptServerStatus(st)
 			tt := testpreview.NewTester(t, func(c *ui.Context) {
@@ -322,21 +322,19 @@ func TestServerTextFieldsCommitOnFocusLossAndKeepDirtyDraft(t *testing.T) {
 			focusServerTestField(t, tt, field.label)
 			tt.Key(ui.Super, ui.KeyA)
 			tt.Type(field.value)
-			if a.server.settingsQueued || a.server.clientQueued {
+			if a.server.settingsQueued {
 				t.Fatal("typing submitted an operation before focus left")
 			}
-			if !field.client {
-				updated := st
-				updated.Settings.Hostname = "changed-elsewhere"
-				a.acceptServerStatus(updated)
-				tt.Frame()
-				actual := a.server.draft.Hostname
-				if actual != field.value {
-					t.Fatalf("status refresh overwrote field: want %q, got %q; dirty=%v", field.value, actual, a.server.settingsDirty)
-				}
+			updated := st
+			updated.Settings.Hostname = "changed-elsewhere"
+			a.acceptServerStatus(updated)
+			tt.Frame()
+			actual := a.server.draft.Hostname
+			if actual != field.value {
+				t.Fatalf("status refresh overwrote field: want %q, got %q; dirty=%v", field.value, actual, a.server.settingsDirty)
 			}
 			tt.Key(0, ui.KeyTab)
-			if field.client && !a.server.clientQueued || !field.client && !a.server.settingsQueued {
+			if !a.server.settingsQueued {
 				t.Fatal("leaving edited field did not queue a commit")
 			}
 		})
@@ -347,6 +345,7 @@ func TestServerFieldUnmountCommitsAndUnchangedBlurDoesNotSubmit(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
+	a.settings.navigateSubpage("network_advanced")
 	st := kongd.ServerStatus{Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
 	a.acceptServerStatus(st)
 	shown := true
@@ -356,7 +355,7 @@ func TestServerFieldUnmountCommitsAndUnchangedBlurDoesNotSubmit(t *testing.T) {
 				a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef"))
 			}
 		})
-	}, 680, 950)
+	}, 680, 1500)
 	focusServerTestField(t, tt, "Preferred Hostname")
 	tt.Key(0, ui.KeyTab)
 	if a.server.settingsQueued || a.server.clientQueued {
@@ -409,10 +408,11 @@ func TestServerHostnameCommitsWhenWindowLosesFocus(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
+	a.settings.navigateSubpage("network_advanced")
 	a.acceptServerStatus(kongd.ServerStatus{Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}})
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
-	}, 680, 950)
+	}, 680, 1500)
 	focusServerTestField(t, tt, "Preferred Hostname")
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("window-blur")
@@ -428,33 +428,18 @@ func TestServerFieldWidthsAdaptToSettingsWindow(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = "en"
 			a.server.connected = true
-			a.server.advancedOpen = true
+			a.settings.navigate(settingsCategoryIndex("devices"))
+			a.settings.navigateSubpage("network_advanced")
 			a.acceptServerStatus(kongd.ServerStatus{Running: true, Version: kongd.Version, APIRevision: kongd.APIRevision, Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "kong-test", ControlURL: "https://controlplane.tailscale.com"}})
 			tt := testpreview.NewTester(t, a.settingsView, width, 2000)
-			fields := map[string]ui.AccessInfo{}
-			for _, label := range []string{"Preferred Hostname", "Label"} {
-				field, ok := tt.AccessByRole(ui.RoleTextField, label)
-				if !ok {
-					t.Fatal("missing field " + label)
-				}
-				fields[label] = field
-				if field.Bounds.W < 160 || field.Bounds.X+field.Bounds.W > float32(width)-29 {
-					t.Fatalf("%s overflows settings content: %+v", label, field.Bounds)
-				}
+			field, ok := tt.AccessByRole(ui.RoleTextField, "Preferred Hostname")
+			if !ok {
+				t.Fatal("missing field Preferred Hostname")
 			}
-			refWidth := fields["Preferred Hostname"].Bounds.W
-			refRight := fields["Preferred Hostname"].Bounds.X + refWidth
-			for _, label := range []string{"Label"} {
-				b := fields[label].Bounds
-				if math.Abs(float64(b.W-refWidth)) > .6 {
-					t.Fatalf("%s width=%v differs from aligned field width=%v", label, b.W, refWidth)
-				}
-				if math.Abs(float64((b.X+b.W)-refRight)) > .6 {
-					t.Fatalf("%s right edge=%v differs from aligned right edge=%v", label, b.X+b.W, refRight)
-				}
+			if field.Bounds.W < 160 || field.Bounds.X+field.Bounds.W > float32(width)-29 {
+				t.Fatalf("Preferred Hostname overflows settings content: %+v", field.Bounds)
 			}
-			host, client := fields["Preferred Hostname"].Bounds, fields["Label"].Bounds
-			t.Logf("window=%d uniformWidth=%v fieldHeight=%v rightEdge=%v/%v", width, host.W, host.H, host.X+host.W, client.X+client.W)
+			t.Logf("window=%d hostWidth=%v fieldHeight=%v rightEdge=%v", width, field.Bounds.W, field.Bounds.H, field.Bounds.X+field.Bounds.W)
 		})
 	}
 }
@@ -464,6 +449,7 @@ func TestServerVersionPopoverCompactGeometryAndDismissal(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
 	a.acceptServerStatus(kongd.ServerStatus{Running: true, Version: "0.0.9-fixture", APIRevision: 2})
+	a.settings.navigate(settingsCategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if err := tt.Click("Server Information"); err != nil {
 		t.Fatal(err)
@@ -540,6 +526,7 @@ func TestStoppedServerRejectsLateRunningStatus(t *testing.T) {
 	a.server.stopRequested = true
 	a.server.connected = false
 	a.acceptServerStatus(kongd.ServerStatus{Running: true, PID: 1234, ClientCount: 1})
+	a.settings.navigate(settingsCategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if a.server.status.Running || !tt.HasText("Stopped") || !tt.HasText("Start Server") || tt.HasText("Disconnected") {
 		t.Fatal("late status replaced the stopped server state")
@@ -550,16 +537,16 @@ func TestServerErrorStaysInItsCard(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.server.advancedOpen = true
-	tt := testpreview.NewTester(t, a.settingsView, 893, 1500)
+	a.settings.navigate(settingsCategoryIndex("devices"))
+	tt := testpreview.NewTester(t, a.settingsView, 893, 1700)
 	tt.Frame()
 	tailscale, ok := tt.Find("Tailscale")
 	if !ok {
-		t.Fatalf("expected the Tailscale heading, texts=%v", tt.Texts())
+		t.Fatalf("expected the Tailscale row, texts=%v", tt.Texts())
 	}
-	adv, ok := tt.Find("Advanced Network & SSH")
+	myDevices, ok := tt.Find("My Devices")
 	if !ok {
-		t.Fatalf("expected the Advanced Network & SSH heading, texts=%v", tt.Texts())
+		t.Fatalf("expected the My Devices heading, texts=%v", tt.Texts())
 	}
 
 	a.server.lastErr = "sign-in failed: network unreachable"
@@ -569,8 +556,8 @@ func TestServerErrorStaysInItsCard(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected the Tailscale failure to render, texts=%v", tt.Texts())
 	}
-	if r.Y <= tailscale.Y || r.Y >= adv.Y {
-		t.Fatalf("expected the Tailscale error inside its card, errY=%.1f tailscaleY=%.1f advY=%.1f", r.Y, tailscale.Y, adv.Y)
+	if r.Y <= tailscale.Y || r.Y >= myDevices.Y {
+		t.Fatalf("expected the Tailscale error inside its card, errY=%.1f tailscaleY=%.1f myDevicesY=%.1f", r.Y, tailscale.Y, myDevices.Y)
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err == nil {
@@ -595,14 +582,6 @@ func TestServerErrorStaysInItsCard(t *testing.T) {
 	if !ok || r.Y >= tailscale.Y {
 		t.Fatalf("expected the server error above the Tailscale heading, errY=%.1f tailscaleY=%.1f", r.Y, tailscale.Y)
 	}
-
-	a.server.lastErr = "client label failed"
-	a.server.lastErrScope = serverErrScopeClient
-	tt.Frame()
-	r, ok = tt.Find("client label failed")
-	if !ok || r.Y <= adv.Y {
-		t.Fatalf("expected the client error inside the Advanced section, errY=%.1f advY=%.1f", r.Y, adv.Y)
-	}
 }
 
 func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
@@ -614,8 +593,10 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = false
+	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.navigateSubpage("network_advanced")
 
-	tt := testpreview.NewTester(t, a.settingsView, 893, 1500)
+	tt := testpreview.NewTester(t, a.settingsView, 893, 2100)
 	if !tt.HasText("Waiting for Kong Server to start.") {
 		t.Fatal("expected Remote Address disconnected status when server is stopped")
 	}
@@ -635,20 +616,27 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 	})
 	tt.Frame()
 
-	// Verify legacy AllowTailnetMembers toggle is gone, Tailscale Mode segmented control is present, and Control Server is read-only "Tailscale".
+	// Verify legacy AllowTailnetMembers toggle is gone and Control Server is read-only "Tailscale" on network_advanced subpage.
 	if tt.HasText("Allow Other Tailnet Members") {
 		t.Fatal("unexpected legacy control Allow Other Tailnet Members on Reference-aligned Server page")
-	}
-	for _, want := range []string{"Tailscale Mode", "Auto", "Built-in", "Off"} {
-		if !tt.HasText(want) {
-			t.Fatalf("missing Tailscale Mode control text %q", want)
-		}
 	}
 	if !tt.HasText("Sign in to Tailscale to start serving.") {
 		t.Fatal("expected Remote Address signed-out status")
 	}
 	if !tt.HasText("Control Server") || !tt.HasText("Tailscale") || !tt.HasText("Choose a custom control server when signing in.") {
 		t.Fatal("expected read-only Control Server row displaying Tailscale with signed-out subtitle")
+	}
+
+	// Return to Devices main page to verify Tailscale mode segmented control and open TailnetSignInSheet via "Sign In…".
+	a.settings.navigate(settingsCategoryIndex("devices"))
+	tt.Frame()
+	for _, want := range []string{"Tailscale", "Auto", "Off"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing Tailscale Mode control text %q", want)
+		}
+	}
+	if tt.HasText("Built-in") {
+		t.Fatal("unexpected legacy Built-in segment in Tailscale Mode control")
 	}
 
 	// Open TailnetSignInSheet via "Sign In…" button and verify field validation.
@@ -758,6 +746,7 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 			DNSName:   "office-mac-1.ts.example.net",
 		},
 	})
+	a.settings.navigateSubpage("network_advanced")
 	tt.Frame()
 	if !tt.HasText("Not serving over Tailscale.") {
 		t.Fatal("expected Not serving over Tailscale. when Serve is disabled")
@@ -796,15 +785,19 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 
 	// Verify Simplified Chinese (zh-Hans) with Animation Style: Off and non-colliding Client Name label.
 	a.prefs.Interface.Language = "zh-Hans"
-	a.server.advancedOpen = true
 	tt.Frame()
 	if tt.HasText("接入模式") || tt.HasText("允许同一 Tailnet 成员访问") {
 		t.Fatal("zh-Hans view must not render legacy Tailscale mode dropdown or second ACL switch")
 	}
-	for _, wantZH := range []string{"已登录 Tailscale", "通过 Tailscale 提供服务", "仅允许自己的 Tailscale 账户访问", "标签", "添加", "客户端名称", "向本机和远程 Kong 服务器标识此客户端的名称。", "控制服务器", "如需更改控制服务器，请退出登录后重新登录。"} {
+	for _, wantZH := range []string{"通过 Tailscale 提供服务", "仅允许自己的 Tailscale 账户访问", "标签", "添加", "控制服务器", "如需更改控制服务器，请退出登录后重新登录。"} {
 		if !tt.HasText(wantZH) {
 			t.Fatalf("missing expected zh-Hans Reference-aligned label %q", wantZH)
 		}
+	}
+	a.settings.navigate(settingsCategoryIndex("devices"))
+	tt.Frame()
+	if !tt.HasText("已登录 Tailscale") {
+		t.Fatalf("missing expected zh-Hans Reference-aligned label %q on Devices main screen", "已登录 Tailscale")
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -166,19 +167,25 @@ func TestComposerProjectSelectionPersistsAcrossRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "Kong", "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", path)
 
+	gw := newFakeGateway("host:composer-proj-mem")
 	a := newApp()
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	a.setTestGateway(gw)
 	a.setComposerSelectionForProject("proj-1", "", "gpt-6.1-sol", "high")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write preferences.json: err=%v", err)
+	}
 
 	b := newApp()
 	if err := b.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	b.setTestGateway(gw)
 	sel, ok := b.composerSelectionForProject("proj-1")
 	if !ok || sel.Model != "gpt-6.1-sol" || sel.Effort != "high" {
-		t.Fatalf("expected project selection restored from disk, got %+v (ok=%v)", sel, ok)
+		t.Fatalf("expected project selection restored from MeshProfile, got %+v (ok=%v)", sel, ok)
 	}
 
 	b.setComposerSelectionForProject("proj-1", "", "", "")
@@ -186,8 +193,9 @@ func TestComposerProjectSelectionPersistsAcrossRestart(t *testing.T) {
 	if err := c.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	c.setTestGateway(gw)
 	if _, ok := c.composerSelectionForProject("proj-1"); ok {
-		t.Fatal("expected cleared project selection to be dropped from preferences")
+		t.Fatal("expected cleared project selection to be dropped from MeshProfile")
 	}
 }
 
@@ -253,15 +261,17 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	prefsPath := filepath.Join(t.TempDir(), "Kong", "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", prefsPath)
 
+	gw := newFakeGateway("host:new-sess-proj-mem")
 	a := newApp()
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	a.setTestGateway(gw)
 	a.motion = int(motionOff)
 
 	host := kongd.HostRecord{ID: "lab-pc-01", Label: "lab-pc-01"}
-	a.hub.hosts = []kongd.HostRecord{host}
-	a.hub.conns[host.ID] = &serverConnState{record: host, connected: true}
+	a.gw.hosts = []kongd.HostRecord{host}
+	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
 
 	remoteSnap := agentsvc.IndexSnapshot{
 		Projects: []agentsvc.Project{
@@ -324,14 +334,15 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	if err := b.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	b.setTestGateway(gw)
 	if got := b.rememberedNewSessionProjectID(); got != remoteProjID {
 		t.Fatalf("expected persisted LastProjectID %q after restart, got %q", remoteProjID, got)
 	}
 	if b.settingsDifferFromDefaults() {
 		t.Fatal("composer last project memory should not count as modified settings")
 	}
-	b.hub.hosts = []kongd.HostRecord{host}
-	b.hub.conns[host.ID] = &serverConnState{record: host, connected: true}
+	b.gw.hosts = []kongd.HostRecord{host}
+	b.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
 	b.recordLocalAgentIndex(localSnap)
 	if b.agent.selectedProjectID != "proj-kong" {
 		t.Fatalf("expected temporary local default before remembered remote host connects, got %q", b.agent.selectedProjectID)

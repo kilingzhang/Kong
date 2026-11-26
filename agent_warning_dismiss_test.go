@@ -124,13 +124,16 @@ func TestHideSessionWarningsFiltersAllWarningsInDisplayLayer(t *testing.T) {
 func TestInterfaceHideModelServiceTierWarningsSetting(t *testing.T) {
 	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", prefsPath)
+	gw := newFakeGateway("host:warn-dismiss")
 	a := newApp()
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	a.setTestGateway(gw)
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
-	a.settings.navigate(settingsCategoryIndexForTest("integrations"))
+	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
+	a.settings.navigateSubpage("sessions_advanced")
 
 	tt := testpreview.NewTester(t, a.settingsView, 900, 1100)
 	tt.SetDark(false)
@@ -158,12 +161,11 @@ func TestInterfaceHideModelServiceTierWarningsSetting(t *testing.T) {
 	if !a.prefs.Interface.HideModelServiceTierWarnings {
 		t.Fatal("switch did not enable warning suppression")
 	}
-	loaded, err := readPreferences(prefsPath)
-	if err != nil {
-		t.Fatal(err)
+	if gw.bootstrap.MeshProfile == nil || !gw.bootstrap.MeshProfile.Interface.HideModelServiceTierWarnings {
+		t.Fatal("warning suppression was not persisted to MeshProfile")
 	}
-	if !loaded.Interface.HideModelServiceTierWarnings {
-		t.Fatal("warning suppression was not persisted")
+	if _, err := os.Stat(prefsPath); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write preferences.json: err=%v", err)
 	}
 	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {

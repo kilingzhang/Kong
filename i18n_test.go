@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
@@ -17,10 +18,12 @@ func TestLanguageDefaultsNormalizationAndPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "Kong", "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", path)
 
+	gw := newFakeGateway("host:i18n-lang")
 	a := newApp()
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	a.setTestGateway(gw)
 	if a.prefs.Interface.Language != "" {
 		t.Fatalf("expected default Follow System language (\"\"), got %q", a.prefs.Interface.Language)
 	}
@@ -62,11 +65,15 @@ func TestLanguageDefaultsNormalizationAndPersistence(t *testing.T) {
 	if a.prefs.Interface.Language != "zh-Hans" {
 		t.Fatalf("setLanguage did not normalize: lang=%q", a.prefs.Interface.Language)
 	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write preferences.json: err=%v", err)
+	}
 
 	b := newApp()
 	if err := b.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	b.setTestGateway(gw)
 	if b.prefs.Interface.Language != "zh-Hans" {
 		t.Fatalf("persisted language not restored: lang=%q", b.prefs.Interface.Language)
 	}
@@ -76,6 +83,7 @@ func TestLanguageDefaultsNormalizationAndPersistence(t *testing.T) {
 	if err := c.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	c.setTestGateway(gw)
 	if c.prefs.Interface.Language != "" {
 		t.Fatalf("Follow System language not restored: lang=%q", c.prefs.Interface.Language)
 	}
@@ -125,10 +133,12 @@ func TestLanguageSwitchUpdatesAllSurfacesAndPreservesCanonicalPrefs(t *testing.T
 	path := filepath.Join(t.TempDir(), "Kong", "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", path)
 
+	gw := newFakeGateway("host:i18n-canonical")
 	a := newApp()
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	a.setTestGateway(gw)
 	ttMain := newTester(t, a)
 	ttSettings := testpreview.NewTester(t, a.settingsView, 893, 572)
 
@@ -152,20 +162,16 @@ func TestLanguageSwitchUpdatesAllSurfacesAndPreservesCanonicalPrefs(t *testing.T
 		t.Fatalf("application menu did not localize to Chinese: %+v", item)
 	}
 
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write preferences.json: err=%v", err)
 	}
-	doc := string(raw)
-	for _, want := range []string{
-		`"language": "zh-Hans"`,
-		`"toolbarBehavior": "Always show"`,
-		`"gesture": "Swipe"`,
-		`"iconLocation": "Dock and menu bar"`,
-	} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("preferences.json missing canonical entry %s:\n%s", want, doc)
-		}
+	mp := gw.bootstrap.MeshProfile
+	if mp == nil ||
+		mp.Interface.Language != "zh-Hans" ||
+		mp.Interface.ToolbarBehavior != "Always show" ||
+		mp.Interface.Gesture != "Swipe" ||
+		mp.Interface.IconLocation != "Dock and menu bar" {
+		t.Fatalf("MeshProfile missing canonical interface entries: %+v", mp)
 	}
 
 	// Switching explicitly to English overrides even a zh-Hans system locale.
@@ -204,8 +210,8 @@ func TestSettingsBilingualSearchAndShortcutLocalization(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleTab, "General"); !ok {
 		t.Fatal("Chinese search keyword '语言' did not match General in English UI")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Appearance & Themes"); ok {
-		t.Fatal("Chinese search keyword '语言' unexpectedly matched Appearance & Themes")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "Appearance"); ok {
+		t.Fatal("Chinese search keyword '语言' unexpectedly matched Appearance")
 	}
 
 	// Switch to Chinese and search English keyword.
@@ -220,15 +226,17 @@ func TestSettingsBilingualSearchAndShortcutLocalization(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleTab, "通用"); !ok {
 		t.Fatal("English search keyword 'language' did not match 通用 in Chinese UI")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleTab, "外观与主题"); ok {
-		t.Fatal("English search keyword 'language' unexpectedly matched 外观与主题")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "外观"); ok {
+		t.Fatal("English search keyword 'language' unexpectedly matched 外观")
 	}
 
-	// Clear search, open Shortcuts, and verify localized action search & catalog coverage.
+	// Clear search, open Shortcuts (under General -> Advanced), and verify localized action search & catalog coverage.
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
-	click(t, tt, "快捷键")
+	a.settings.navigate(settingsCategoryIndex("general"))
+	a.settings.navigateSubpage("shortcuts")
+	tt.Frame()
 	if !tt.HasText("切换侧栏") {
 		t.Fatal("expected Chinese shortcut title '切换侧栏' in Shortcuts settings")
 	}
@@ -270,12 +278,19 @@ func TestLiveRetranslationOfPermissionErrorAndPreviewToast(t *testing.T) {
 		t.Fatal("missing English structured settingsError")
 	}
 
-	// Open Notifications and trigger a position preview toast.
-	click(t, ttSettings, "Notifications")
+	// General displays macOS notification permission status directly, and preview toasts re-translate live.
+	click(t, ttSettings, "General")
+	ttSettings.Scroll(500, 300, 0, 200)
+	ttSettings.Frame()
 	if !ttSettings.HasText("Authorized") {
 		t.Fatal("expected localized Authorized permission label")
 	}
-	click(t, ttSettings, "Top left")
+	a.prefs.Notifications.Position = 0
+	a.notices.mu.Lock()
+	a.notices.previewPos = 0
+	a.notices.toast = &ActivityEvent{ID: "notif-pos-preview", Title: a.msg().NotifPreviewTitle(), Body: notificationPositionLabel(a.msg(), 0), Status: "info"}
+	a.notices.until = time.Now().Add(4 * time.Second)
+	a.notices.mu.Unlock()
 	ttMain.Frame()
 	if !ttMain.HasText("Notification preview") || !ttMain.HasText("Top left") {
 		t.Fatal("missing English preview toast in main window")
@@ -317,7 +332,8 @@ func TestShortcutConflictShowsLocalizedActionTitle(t *testing.T) {
 	a.prefs.Shortcuts.set("client.sidebar.toggle", "cmd+shift+k")
 	a.shortcuts.query = "cmd+shift+k"
 
-	a.settings.navigate(settingsCategoryIndex("shortcuts"))
+	a.settings.navigate(settingsCategoryIndex("general"))
+	a.settings.navigateSubpage("shortcuts")
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if !tt.HasText("Conflicts with Toggle Sidebar; the higher priority binding takes precedence. Unavailable actions do not run.") {
 		t.Fatal("expected conflict text with localized English action title 'Toggle Sidebar'")
@@ -353,7 +369,7 @@ func TestMultiLanguageNarrowWindowLayout(t *testing.T) {
 			ttMain.Frame()
 
 			ttSettings := testpreview.NewTester(t, a.settingsView, 760, 520)
-			for _, id := range []string{"devices", "general", "appearance", "workspace", "shortcuts", "notifications"} {
+			for _, id := range []string{"general", "appearance", "agents", "sessions", "scheduled_tasks", "tools", "devices", "advanced"} {
 				a.settings.navigate(settingsCategoryIndex(id))
 				ttSettings.Frame()
 			}

@@ -111,7 +111,7 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 	st := player.State()
 	if st.Error != "" {
 		var errActions func()
-		if !a.shouldUseRemoteFS(fp.serverID) && a.isDesktopPlatform() {
+		if a.canOpenInLocalHostShell(fp.serverID) {
 			errActions = func() {
 				a.renderPreviewShellButton(c, p, "fp-open-video-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 					if a.runtimeReady {

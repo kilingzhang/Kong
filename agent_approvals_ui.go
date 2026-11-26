@@ -1015,7 +1015,7 @@ func (a *app) renderAgentPendingRequestCard(
 			if hasBadges {
 				ui.Row(c.Key("req-card-badges-" + req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
 					if hasSubagent {
-						subTitle := firstNonEmptyString(strings.TrimSpace(req.SubagentTitle), tx.AgentSubagentLabel())
+						subTitle := firstNonEmpty(strings.TrimSpace(req.SubagentTitle), tx.AgentSubagentLabel())
 						badgeText := tx.AgentSubagentAttributionBadge(subTitle)
 						if req.SubagentSessionID != "" {
 							btn := ui.ButtonBase(c.Key("req-subagent-badge-"+req.ID)).Height(20).Padding(0, 7).

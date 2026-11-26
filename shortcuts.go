@@ -620,7 +620,8 @@ func (a *app) executeShortcut(id string) bool {
 	case "client.diagnostics":
 		a.openLogsSettings()
 	case "client.shortcuts.edit":
-		a.settings.navigate(settingsCategoryIndex("shortcuts"))
+		a.settings.navigate(settingsCategoryIndex("general"))
+		a.settings.navigateSubpage("shortcuts")
 		a.openSettings()
 	case "client.sidebar.toggle":
 		a.toggleSidebar()
@@ -688,6 +689,21 @@ func (a *app) executeShortcut(id string) bool {
 	case "client.usage.open":
 		a.toggleUsage()
 	case "client.tab.new":
+		if wl := a.ensureLayout(); wl != nil {
+			if win := wl.activeWindow(); win != nil {
+				if blk := wl.Blocks[win.FocusedBlockID]; blk != nil && blk.Kind == blockKindRightPanel {
+					rp := a.ensureRightPanelPane(blk.ID)
+					if len(rp.surfaces) > 0 {
+						rp.addMenuOpen = !rp.addMenuOpen
+						rp.addMenuHighlightIdx = -1
+					} else {
+						rp.addMenuOpen = false
+					}
+					a.invalidateAllWindows()
+					return true
+				}
+			}
+		}
 		kind := blockKindAgentChat
 		if blk, _ := a.activeTerminalBlock(); blk != nil {
 			kind = blockKindTerminal
@@ -726,8 +742,14 @@ func (a *app) executeShortcut(id string) bool {
 		a.syncAgentAttachments()
 		a.recordWorkspaceNav()
 	case "client.tab.next":
+		if a.cycleFocusedRightPanelSurface(1) {
+			return true
+		}
 		return a.cycleWorkspaceTab(1)
 	case "client.tab.previous":
+		if a.cycleFocusedRightPanelSurface(-1) {
+			return true
+		}
 		return a.cycleWorkspaceTab(-1)
 	case "pane.split.left":
 		return a.executeSplitShortcut("left")
@@ -892,7 +914,9 @@ func (a *app) executeShortcut(id string) bool {
 
 func (a *app) runFontShortcutAction(fn func()) {
 	if (a.settingsWin != nil && !a.settingsWin.IsDestroyed() && mygo.FocusedWindow() == a.settingsWin) || a.settings.inWindowOpen {
-		a.withTargetSettingsAction(a.effectiveSettingsTarget(), fn)
+		if fn != nil {
+			fn()
+		}
 		return
 	}
 	fn()
@@ -900,9 +924,9 @@ func (a *app) runFontShortcutAction(fn func()) {
 
 func (a *app) fontShortcutTargetsTerminal() bool {
 	if a.settingsWin != nil && !a.settingsWin.IsDestroyed() && mygo.FocusedWindow() == a.settingsWin {
-		return a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) && settingsCategories[a.settings.selected].id == "terminal"
+		return a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) && settingsCategories[a.settings.selected].id == "tools"
 	}
-	if !a.runtimeReady && a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) && settingsCategories[a.settings.selected].id == "terminal" {
+	if !a.runtimeReady && a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) && settingsCategories[a.settings.selected].id == "tools" {
 		return true
 	}
 	if blk, _ := a.activeTerminalBlock(); blk != nil {
@@ -1185,13 +1209,10 @@ func (a *app) registerShortcuts(c *ui.Context) {
 					parts = append(parts, name)
 					recID := s.recording
 					combo := strings.Join(parts, "+")
-					target := a.effectiveSettingsTarget()
 					a.setShortcutRecording("")
-					a.withTargetSettingsAction(target, func() {
-						a.prefs.Shortcuts.set(recID, combo)
-						a.preferencesChanged()
-						a.syncShortcutMenu()
-					})
+					a.prefs.Shortcuts.set(recID, combo)
+					a.preferencesChanged()
+					a.syncShortcutMenu()
 				})
 			}
 		}
@@ -1210,49 +1231,27 @@ func (a *app) registerShortcuts(c *ui.Context) {
 func (a *app) shortcutConfigurationMenu(c *ui.Context) {
 	_, p, _ := a.applyTheme(c)
 	tx := a.tx(c)
-	services := c.Services()
 	btn := settingsIconButton(c, "shortcuts-configuration", p, tx.ShortcutsConfigButton(), settingsIcon).
 		Tooltip(tx.ShortcutsConfigButton())
-	copyIc := copyIcon
 	resetIc := agentResetIcon
-	items := make([]phoneActionSheetItem, 0, 4)
-	if a.effectiveSettingsTarget() == localServerID {
-		items = append(items, phoneActionSheetItem{
-			label: tx.ShortcutsCopyConfigPath(),
-			icon:  &copyIc,
-			run:   func() { services.WriteClipboard(preferencesPath()) },
-		})
-	}
-	items = append(items,
-		phoneActionSheetItem{
-			label: tx.ShortcutsCopyLua(),
-			icon:  &copyIc,
-			run: func() {
-				_, prefs := a.targetSettingsPrefs()
-				services.WriteClipboard(prefs.Shortcuts.lua())
-			},
-		},
-		phoneActionSheetItem{separator: true},
-		phoneActionSheetItem{
+	items := []phoneActionSheetItem{
+		{
 			label:       tx.ShortcutsResetRecorded(),
 			icon:        &resetIc,
 			destructive: true,
 			run: func() {
-				target := a.effectiveSettingsTarget()
 				a.setShortcutRecording("")
-				a.withTargetSettingsAction(target, func() {
-					if len(a.prefs.Shortcuts.Recorded) == 0 {
-						a.actionBlockedToast(tx.ShortcutsResetRecorded(), tx.ShortcutsResetBlocked())
-						return
-					}
-					a.prefs.Shortcuts.Recorded = map[string]string{}
-					a.prefs.Shortcuts.Order = nil
-					a.preferencesChanged()
-					a.syncShortcutMenu()
-				})
+				if len(a.prefs.Shortcuts.Recorded) == 0 {
+					a.actionBlockedToast(tx.ShortcutsResetRecorded(), tx.ShortcutsResetBlocked())
+					return
+				}
+				a.prefs.Shortcuts.Recorded = map[string]string{}
+				a.prefs.Shortcuts.Order = nil
+				a.preferencesChanged()
+				a.syncShortcutMenu()
 			},
 		},
-	)
+	}
 	if isPhoneWorkspace(c) && a.useTouchUI(c) {
 		a.attachAdaptiveMenuButton(c, p, btn, "shortcuts-configuration-sheet", tx.ShortcutsConfigButton(), items)
 		return
@@ -1293,11 +1292,9 @@ func (a *app) shortcutSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		}
 		settingsFootnote(c, p, intro)
 		actions := a.prefs.Shortcuts.sortedIn(s.query, locale)
-		if !platformDesktop {
-			actions = slices.DeleteFunc(actions, func(action shortcutAction) bool {
-				return action.Category == "Global"
-			})
-		}
+		actions = slices.DeleteFunc(actions, func(action shortcutAction) bool {
+			return !shortcutSupported(action.ID) || action.RequiredArguments
+		})
 		if len(actions) == 0 {
 			settingsCardGap(c)
 			settingsCard(c, card, func() {
@@ -1369,14 +1366,11 @@ func (a *app) shortcutRow(c *ui.Context, p uiPalette, trackColor ui.Color, actio
 						FontSize(13).Padding(0).Size(26, 26).Radius(7).
 						Background(trackColor).TextColor(p.Text).Border(1, t.Text.Alpha(.12)).
 						Disabled(key == "").OnClick(func() {
-						target := a.effectiveSettingsTarget()
 						actID := action.ID
 						a.setShortcutRecording("")
-						a.withTargetSettingsAction(target, func() {
-							a.prefs.Shortcuts.set(actID, "")
-							a.preferencesChanged()
-							a.syncShortcutMenu()
-						})
+						a.prefs.Shortcuts.set(actID, "")
+						a.preferencesChanged()
+						a.syncShortcutMenu()
 					})
 				})
 			} else {
@@ -1503,9 +1497,6 @@ func (a *app) attachShortcutMenu(menu *mygo.Menu) *mygo.Menu {
 	return menu
 }
 func (a *app) syncShortcutMenu() {
-	if a.settings.editingRemotePrefsID != "" {
-		return
-	}
 	if item := a.shortcuts.menu; item != nil {
 		item.SetAccelerator(a.settingsMenuAccelerator())
 	}
@@ -1562,7 +1553,7 @@ func (a *app) cancelShortcutRecording() {
 
 // shortcutSettingsDidNavigate must run after settings navigation or history.
 func (a *app) shortcutSettingsDidNavigate() {
-	if a.settings.selected != settingsCategoryIndex("shortcuts") {
+	if a.settings.selected != settingsCategoryIndex("general") || a.settings.subpage != "shortcuts" {
 		a.cancelShortcutRecording()
 	}
 }
@@ -1578,10 +1569,11 @@ type shortcutWindow interface {
 	Invalidate()
 }
 
-// closeFocusedPane closes the pane that has the focus in the active
-// workspace window, and the workspace window with it when that was its
-// last pane. It reports whether something closed: the last pane of the
-// only window stays, so the caller closes that window instead.
+// closeFocusedPane closes the active tab of a focused Right Panel (closing the
+// Right Panel itself when its last tab closes), or closes the pane that has the
+// focus in the active workspace window, and the workspace window with it when
+// that was its last pane. It reports whether something closed: the last pane of
+// the only window stays, so the caller closes that window instead.
 func (a *app) closeFocusedPane() bool {
 	wl := a.ensureLayout()
 	win := wl.activeWindow()
@@ -1589,6 +1581,24 @@ func (a *app) closeFocusedPane() bool {
 		return false
 	}
 	blk := wl.Blocks[win.FocusedBlockID]
+	if blk != nil && blk.Kind == blockKindRightPanel && a.closeActiveRightPanelSurface(blk.ID) {
+		return true
+	}
+	// Never close the sole draft primary chat pane and leave an orphaned Right Panel behind.
+	if blk != nil && blk.Kind == blockKindAgentChat && !a.isCompanionBlock(blk) && blk.SessionID == "" && a.countPrimaryChatBlocksInWindow(win) == 1 {
+		if rpBlk := a.findOwnedRightPanelBlock(win, blk); rpBlk != nil {
+			if a.closeActiveRightPanelSurface(rpBlk.ID) {
+				return true
+			}
+			if wl.closeBlock(rpBlk.ID) {
+				win.FocusedBlockID = blk.ID
+				a.syncAgentAttachments()
+				a.recordWorkspaceNav()
+				a.invalidateAllWindows()
+				return true
+			}
+		}
+	}
 	isSideChat := blk != nil && (len(blk.SideChatTabs) > 0 || (blk.Kind == blockKindRightPanel && a.rightPanelHasSideChat(blk.ID)))
 	if blk != nil && !isSideChat {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
@@ -1605,6 +1615,7 @@ func (a *app) closeFocusedPane() bool {
 		a.syncAgentAttachments()
 	}
 	a.recordWorkspaceNav()
+	a.invalidateAllWindows()
 	return true
 }
 

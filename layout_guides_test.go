@@ -111,8 +111,10 @@ func TestLayoutGuidesLabsSwitch(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1200)
 	tt.Frame()
-	click(t, tt, "Advanced & Developer")
+	click(t, tt, "System & Creation")
+	a.settings.navigateSubpage("system_advanced")
+	tt.Frame()
 	if !tt.HasText("Layout Guides") {
-		t.Fatalf("the Advanced & Developer page does not offer layout guides: %q", tt.Texts())
+		t.Fatalf("the System & Creation page does not offer layout guides: %q", tt.Texts())
 	}
 }

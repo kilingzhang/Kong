@@ -38,10 +38,12 @@ func TestTypographyDefaultsNormalizationAndPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "Kong", "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", path)
 
+	gw := newFakeGateway("host:typo-roundtrip")
 	a := newApp()
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	a.setTestGateway(gw)
 	f := a.prefs.Interface
 	if f.FontFamily != "" || f.MonoFontFamily != "" || f.FontSize != 14 || f.LineHeight != defaultProseLineHeight || f.UIScale != 100 || f.ContentMaxWidth != 840 {
 		t.Fatalf("unexpected default typography prefs: %+v", f)
@@ -86,7 +88,7 @@ func TestTypographyDefaultsNormalizationAndPersistence(t *testing.T) {
 		t.Fatalf("legacy ContentWidth migration failed: %+v", legacy)
 	}
 
-	// Persist custom settings and reload in a fresh instance.
+	// Persist custom settings via server MeshProfile and reload in a fresh stateless instance.
 	a.prefs.Interface.FontFamily = "Hiragino Sans GB"
 	a.prefs.Interface.MonoFontFamily = "Menlo"
 	a.prefs.Interface.FontSize = 17
@@ -94,11 +96,15 @@ func TestTypographyDefaultsNormalizationAndPersistence(t *testing.T) {
 	a.prefs.Interface.UIScale = 125
 	a.prefs.Interface.ContentMaxWidth = 1040
 	a.preferencesChanged()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write preferences.json: err=%v", err)
+	}
 
 	b := newApp()
 	if err := b.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	b.setTestGateway(gw)
 	got := b.prefs.Interface
 	if got.FontFamily != "Hiragino Sans GB" || got.MonoFontFamily != "Menlo" ||
 		got.FontSize != 17 || got.LineHeight != 1.75 || got.UIScale != 125 || got.ContentMaxWidth != 1040 {
@@ -123,85 +129,56 @@ func TestTypographySettingsUIAndSubpageFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.prefs.Interface.Language = "en"
-	tt := testpreview.NewTester(t, a.settingsView, 900, 740)
+	tt := testpreview.NewTester(t, a.settingsView, 900, 1400)
 
 	// Bilingual search checks before navigating.
 	click(t, tt, "Search Settings")
 	tt.Type("字体")
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Workspace & Layout"); !ok {
-		t.Fatal("Chinese search keyword '字体' did not match Workspace & Layout in English UI")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "Appearance"); !ok {
+		t.Fatal("Chinese search keyword '字体' did not match Appearance in English UI")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Appearance & Themes"); ok {
-		t.Fatal("Chinese search keyword '字体' unexpectedly matched Appearance & Themes")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "General"); ok {
+		t.Fatal("Chinese search keyword '字体' unexpectedly matched General")
 	}
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("排版")
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Workspace & Layout"); !ok {
-		t.Fatal("Chinese search keyword '排版' did not match Workspace & Layout")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "Appearance"); !ok {
+		t.Fatal("Chinese search keyword '排版' did not match Appearance")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Terminal"); ok {
-		t.Fatal("Chinese search keyword '排版' unexpectedly matched Terminal")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "Plugins & Tools"); ok {
+		t.Fatal("Chinese search keyword '排版' unexpectedly matched Plugins & Tools")
 	}
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("typography")
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Workspace & Layout"); !ok {
-		t.Fatal("English search keyword 'typography' did not match Workspace & Layout")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "Appearance"); !ok {
+		t.Fatal("English search keyword 'typography' did not match Appearance")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Terminal"); ok {
-		t.Fatal("English search keyword 'typography' unexpectedly matched Terminal")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "Plugins & Tools"); ok {
+		t.Fatal("English search keyword 'typography' unexpectedly matched Plugins & Tools")
 	}
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
 
-	click(t, tt, "Workspace & Layout")
+	click(t, tt, "Appearance")
 	tt.Frame()
-	if !tt.HasText("Typography") || !tt.HasText("Interface scale") || !tt.HasText("Text size") || !tt.HasText("Customize fonts & spacing") {
-		t.Fatalf("expected Typography section in Workspace & Layout settings, texts=%v", tt.Texts())
+	if !tt.HasText("Text size") {
+		t.Fatalf("expected Text size on Appearance main page, texts=%v", tt.Texts())
 	}
-	typoBtn, ok := tt.Find("Customize fonts & spacing")
-	if !ok {
-		t.Fatal("missing Customize fonts & spacing")
-	}
-	tabsBtn, ok := tt.Find("Customize tabs")
-	if !ok {
-		t.Fatal("missing Customize tabs")
-	}
-	winHeader, ok := tt.Find("Window")
-	if !ok {
-		t.Fatal("missing Window heading")
-	}
-	if !(typoBtn.Y < tabsBtn.Y && tabsBtn.Y < winHeader.Y) {
-		t.Fatalf("Typography must sit above Tabs and Window: typo=%.1f tabs=%.1f window=%.1f", typoBtn.Y, tabsBtn.Y, winHeader.Y)
-	}
-	tt.Scroll(560, 400, 0, 640)
-	tt.Frame()
 	saveTypographyRenderArtifact(t, tt, "typography-interface-en")
 
-	// Scroll back to top so Typography row is visible before opening its subpage.
-	tt.Scroll(560, 400, 0, -640)
+	// Expand Appearance -> Advanced to access Interface scale, fonts, line height, and reset.
+	a.settings.navigateSubpage("appearance_advanced")
 	tt.Frame()
-	// Open Typography subpage and test Back/Forward navigation.
-	click(t, tt, "Customize fonts & spacing")
+	tt.Scroll(560, 400, 0, 800)
 	tt.Frame()
-	if a.settings.subpage != "typography" || !tt.HasText("Preview") || !tt.HasText("Interface font") || !tt.HasText("Monospace font") {
-		t.Fatalf("typography subpage did not open cleanly: subpage=%q texts=%v", a.settings.subpage, tt.Texts())
+	if !tt.HasText("Interface scale") || !tt.HasText("Interface font") || !tt.HasText("Monospace font") {
+		t.Fatalf("Appearance -> Advanced missing typography controls: texts=%v", tt.Texts())
 	}
 	saveTypographyRenderArtifact(t, tt, "typography-subpage-en")
-
-	click(t, tt, "Back")
-	tt.Frame()
-	if a.settings.subpage != "" {
-		t.Fatalf("Back did not return from typography subpage: %q", a.settings.subpage)
-	}
-	click(t, tt, "Forward")
-	tt.Frame()
-	if a.settings.subpage != "typography" {
-		t.Fatalf("Forward did not restore typography subpage: %q", a.settings.subpage)
-	}
 
 	// Switch UI font to PingFang SC, then Custom…
 	selectLanguageOption(t, tt, "Interface font", "PingFang SC")
@@ -212,6 +189,8 @@ func TestTypographySettingsUIAndSubpageFlow(t *testing.T) {
 	if a.prefs.Interface.FontFamily == "" || !tt.HasText("Custom interface font") {
 		t.Fatalf("selecting Custom interface font did not show custom field: font=%q", a.prefs.Interface.FontFamily)
 	}
+	tt.Scroll(560, 400, 0, 400)
+	tt.Frame()
 	fieldInfo, ok := tt.AccessByRole(ui.RoleTextField, "Custom interface font")
 	if !ok {
 		t.Fatal("missing Custom interface font text field")
@@ -222,7 +201,7 @@ func TestTypographySettingsUIAndSubpageFlow(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if a.prefs.Interface.FontFamily != "Hiragino Sans GB" {
-		t.Fatalf("custom interface font input did not commit: got %q", a.prefs.Interface.FontFamily)
+		t.Fatalf("custom interface font input did not commit: got %q (bounds=%+v)", a.prefs.Interface.FontFamily, fieldInfo.Bounds)
 	}
 
 	// Switch Monospace font to JetBrains Mono, then Custom…
@@ -235,13 +214,13 @@ func TestTypographySettingsUIAndSubpageFlow(t *testing.T) {
 		t.Fatalf("selecting Custom monospace font did not show custom field: font=%q", a.prefs.Interface.MonoFontFamily)
 	}
 
-	// Live switch to zh-Hans + Dark mode and verify localized subpage strings + reset button.
+	// Live switch to zh-Hans + Dark mode and verify localized strings + reset button.
 	a.setLanguage("zh-Hans")
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
 	tt.Frame()
-	if !tt.HasText("字体与排版") || !tt.HasText("界面字体") || !tt.HasText("代码与等宽字体") || !tt.HasText("恢复默认") {
-		t.Fatalf("live Chinese translation missing on typography subpage: texts=%v", tt.Texts())
+	if !tt.HasText("界面字体") || !tt.HasText("代码与等宽字体") || !tt.HasText("恢复默认") {
+		t.Fatalf("live Chinese translation missing on Appearance -> Advanced typography: texts=%v", tt.Texts())
 	}
 	saveTypographyRenderArtifact(t, tt, "typography-subpage-zh-dark")
 

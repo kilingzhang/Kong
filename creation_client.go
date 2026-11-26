@@ -410,8 +410,8 @@ func (a *app) creationBundlePayload(includeBootReasons bool) map[string]any {
 }
 
 func (a *app) refreshCreationStatus() {
-	client := a.server.client
-	if client == nil {
+	gw := a.gateway()
+	if gw == nil {
 		return
 	}
 	gen := a.server.gen
@@ -423,7 +423,7 @@ func (a *app) refreshCreationStatus() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var snap creation.StatusSnapshot
-		_, err := client.Call(ctx, "creation.status", payload, &snap)
+		_, err := gw.CallNode(ctx, "", "creation.status", payload, &snap)
 		a.runOnCreationMain(func() {
 			if a.server.gen != gen || a.creation.statusReqSeq != reqSeq {
 				return
@@ -465,8 +465,8 @@ func (a *app) openCreationSession(createNew bool) {
 	if a.creation.opening {
 		return
 	}
-	client := a.server.client
-	if client == nil {
+	gw := a.gateway()
+	if gw == nil {
 		if !a.server.connecting && a.runtimeReady {
 			a.connectServerAsync()
 		}
@@ -488,7 +488,7 @@ func (a *app) openCreationSession(createNew bool) {
 			Index   agentsvc.IndexSnapshot  `json:"index"`
 			Status  creation.StatusSnapshot `json:"status"`
 		}
-		_, err := client.Call(ctx, "creation.open_session", payload, &out)
+		_, err := gw.CallNode(ctx, "", "creation.open_session", payload, &out)
 		a.runOnCreationMain(func() {
 			a.creation.opening = false
 			if a.server.gen != gen {
@@ -551,8 +551,8 @@ func (a *app) openCreativeWorkshop() {
 }
 
 func (a *app) callCreationSetupMethod(method string) {
-	client := a.server.client
-	if client == nil {
+	gw := a.gateway()
+	if gw == nil {
 		a.creation.lastErr = a.msg().SidebarNotConnected()
 		a.openCreationPopoverOnFocusedPane()
 		a.invalidateAllWindows()
@@ -569,7 +569,7 @@ func (a *app) callCreationSetupMethod(method string) {
 			Started bool                    `json:"started"`
 			Status  creation.StatusSnapshot `json:"status"`
 		}
-		_, err := client.Call(ctx, method, payload, &out)
+		_, err := gw.CallNode(ctx, "", method, payload, &out)
 		a.runOnCreationMain(func() {
 			if a.server.gen != gen {
 				return
@@ -595,8 +595,8 @@ func (a *app) setupCreationToolchain() {
 }
 
 func (a *app) triggerCreationBuild(featureID, title string) {
-	client := a.server.client
-	if client == nil {
+	gw := a.gateway()
+	if gw == nil {
 		a.creation.lastErr = a.msg().SidebarNotConnected()
 		a.openCreationPopoverOnFocusedPane()
 		a.invalidateAllWindows()
@@ -619,7 +619,7 @@ func (a *app) triggerCreationBuild(featureID, title string) {
 		if strings.TrimSpace(title) != "" {
 			payload["title"] = strings.TrimSpace(title)
 		}
-		_, err := client.Call(ctx, "creation.build", payload, &out)
+		_, err := gw.CallNode(ctx, "", "creation.build", payload, &out)
 		a.runOnCreationMain(func() {
 			if a.server.gen != gen {
 				return
@@ -637,8 +637,8 @@ func (a *app) triggerCreationBuild(featureID, title string) {
 }
 
 func (a *app) toggleCreationFeature(featureID string, enabled bool) {
-	client := a.server.client
-	if client == nil {
+	gw := a.gateway()
+	if gw == nil {
 		a.creation.lastErr = a.msg().SidebarNotConnected()
 		a.invalidateAllWindows()
 		return
@@ -653,7 +653,7 @@ func (a *app) toggleCreationFeature(featureID string, enabled bool) {
 			AllDisabled bool                    `json:"all_disabled"`
 			Status      creation.StatusSnapshot `json:"status"`
 		}
-		_, err := client.Call(ctx, "creation.feature.toggle", map[string]any{
+		_, err := gw.CallNode(ctx, "", "creation.feature.toggle", map[string]any{
 			"feature_id": featureID,
 			"enabled":    enabled,
 		}, &out)
@@ -673,8 +673,8 @@ func (a *app) toggleCreationFeature(featureID string, enabled bool) {
 }
 
 func (a *app) exportCreationPatch(featureID string, now time.Time, copyClipboard func(string)) {
-	client := a.server.client
-	if client == nil {
+	gw := a.gateway()
+	if gw == nil {
 		a.creation.lastErr = a.msg().SidebarNotConnected()
 		a.invalidateAllWindows()
 		return
@@ -685,7 +685,7 @@ func (a *app) exportCreationPatch(featureID string, now time.Time, copyClipboard
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var res creation.ExportResult
-		_, err := client.Call(ctx, "creation.feature.export_patch", map[string]any{
+		_, err := gw.CallNode(ctx, "", "creation.feature.export_patch", map[string]any{
 			"feature_id": featureID,
 		}, &res)
 		a.runOnCreationMain(func() {
@@ -709,8 +709,8 @@ func (a *app) exportCreationPatch(featureID string, now time.Time, copyClipboard
 }
 
 func (a *app) adaptCreationMigration(featureID string, autoSend bool) {
-	client := a.server.client
-	if client == nil {
+	gw := a.gateway()
+	if gw == nil {
 		a.creation.lastErr = a.msg().SidebarNotConnected()
 		a.invalidateAllWindows()
 		return
@@ -727,7 +727,7 @@ func (a *app) adaptCreationMigration(featureID string, autoSend bool) {
 			Feature creation.FeaturePatch  `json:"feature"`
 			Prompt  string                 `json:"prompt"`
 		}
-		_, err := client.Call(ctx, "creation.migration.adapt", map[string]any{
+		_, err := gw.CallNode(ctx, "", "creation.migration.adapt", map[string]any{
 			"feature_id": featureID,
 			"auto_send":  autoSend,
 		}, &out)
@@ -857,8 +857,8 @@ func (a *app) applyPendingCreationBuild() {
 }
 
 func (a *app) saveCreationVersion(sourceSlot, name string, forceNew bool) {
-	client := a.server.client
-	if client == nil {
+	gw := a.gateway()
+	if gw == nil {
 		a.creation.lastErr = a.msg().SidebarNotConnected()
 		a.invalidateAllWindows()
 		return
@@ -878,7 +878,7 @@ func (a *app) saveCreationVersion(sourceSlot, name string, forceNew bool) {
 			Version *creation.SavedVersion  `json:"version"`
 			Status  creation.StatusSnapshot `json:"status"`
 		}
-		_, err := client.Call(ctx, "creation.version.save", map[string]any{
+		_, err := gw.CallNode(ctx, "", "creation.version.save", map[string]any{
 			"source_slot":     strings.TrimSpace(sourceSlot),
 			"name":            cleanName,
 			"name_is_default": nameIsDefault,
@@ -906,8 +906,8 @@ func (a *app) saveCreationVersion(sourceSlot, name string, forceNew bool) {
 }
 
 func (a *app) renameCreationVersion(versionID, newName string) {
-	client := a.server.client
-	if client == nil {
+	gw := a.gateway()
+	if gw == nil {
 		a.creation.lastErr = a.msg().SidebarNotConnected()
 		a.invalidateAllWindows()
 		return
@@ -925,7 +925,7 @@ func (a *app) renameCreationVersion(versionID, newName string) {
 			Version *creation.SavedVersion  `json:"version"`
 			Status  creation.StatusSnapshot `json:"status"`
 		}
-		_, err := client.Call(ctx, "creation.version.rename", map[string]any{
+		_, err := gw.CallNode(ctx, "", "creation.version.rename", map[string]any{
 			"version_id": versionID,
 			"name":       trimmed,
 		}, &out)
@@ -947,8 +947,8 @@ func (a *app) renameCreationVersion(versionID, newName string) {
 }
 
 func (a *app) deleteCreationVersion(versionID string) {
-	client := a.server.client
-	if client == nil {
+	gw := a.gateway()
+	if gw == nil {
 		a.creation.lastErr = a.msg().SidebarNotConnected()
 		a.invalidateAllWindows()
 		return
@@ -961,7 +961,7 @@ func (a *app) deleteCreationVersion(versionID string) {
 		var out struct {
 			Status creation.StatusSnapshot `json:"status"`
 		}
-		_, err := client.Call(ctx, "creation.version.delete", map[string]any{
+		_, err := gw.CallNode(ctx, "", "creation.version.delete", map[string]any{
 			"version_id": versionID,
 		}, &out)
 		a.runOnCreationMain(func() {
@@ -985,8 +985,8 @@ func (a *app) deleteCreationVersion(versionID string) {
 }
 
 func (a *app) developFromCreationVersion(versionID string) {
-	client := a.server.client
-	if client == nil {
+	gw := a.gateway()
+	if gw == nil {
 		a.creation.lastErr = a.msg().SidebarNotConnected()
 		a.invalidateAllWindows()
 		return
@@ -1005,7 +1005,7 @@ func (a *app) developFromCreationVersion(versionID string) {
 			Index   agentsvc.IndexSnapshot  `json:"index"`
 			Status  creation.StatusSnapshot `json:"status"`
 		}
-		_, err := client.Call(ctx, "creation.version.checkout", payload, &out)
+		_, err := gw.CallNode(ctx, "", "creation.version.checkout", payload, &out)
 		a.runOnCreationMain(func() {
 			if a.server.gen != gen {
 				return
@@ -1051,8 +1051,8 @@ func (a *app) switchToSavedCreationVersion(v creation.SavedVersion) {
 	if a.creation.applying {
 		return
 	}
-	client := a.server.client
-	if client == nil {
+	gw := a.gateway()
+	if gw == nil {
 		a.creation.applyErr = a.msg().SidebarNotConnected()
 		a.invalidateAllWindows()
 		return
@@ -1081,7 +1081,7 @@ func (a *app) switchToSavedCreationVersion(v creation.SavedVersion) {
 			VersionID       string                  `json:"version_id"`
 			Status          creation.StatusSnapshot `json:"status"`
 		}
-		_, err := client.Call(ctx, "creation.version.stage_activate", payload, &out)
+		_, err := gw.CallNode(ctx, "", "creation.version.stage_activate", payload, &out)
 		a.runOnCreationMain(func() {
 			if a.server.gen != gen {
 				a.creation.applying = false

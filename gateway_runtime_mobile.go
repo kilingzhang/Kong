@@ -1,0 +1,284 @@
+//go:build ios || android
+
+package main
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"kong/internal/kongd"
+)
+
+type mobileConnectedSession struct {
+	cli  GatewayClient
+	boot kongd.BootstrapOutput
+	gw   BootstrapGateway
+}
+
+func (a *app) startServerRuntime() {
+	dir := ""
+	if p := strings.TrimSpace(preferencesPath()); p != "" {
+		dir = filepath.Dir(p)
+	}
+	if dir != "" {
+		store := newBootstrapGatewayStore(filepath.Join(dir, bootstrapGatewaysFileName), nil)
+		_ = store.Load()
+		_, _ = MigrateLegacyMobileFiles(dir, store)
+		a.gw.mu.Lock()
+		a.gw.bootstrapStore = store
+		a.gw.mu.Unlock()
+	}
+	a.maybeOpenOnboardingAfterBootstrap(true)
+	a.startOrUpdateMobileHostConnector(false)
+	if pending := a.pendingOpenURL; pending != "" {
+		a.pendingOpenURL = ""
+		a.pairRemoteHostFromInput(pending)
+	}
+}
+
+func (a *app) mobileLocalNetSnapshot(ctx context.Context) kongd.LocalNetSnapshot {
+	if svc := a.ensureAppleCloudService(); svc != nil {
+		if np, ok := svc.(cloudNetSnapshotProvider); ok {
+			if st, err := np.CurrentNetwork(ctx); err == nil {
+				return kongd.LocalNetSnapshot{
+					HasAnyNetwork:  st.HasAnyNetwork,
+					HasLAN:         st.HasLAN,
+					TailscaleReady: st.TailscaleReady,
+					PathSignature:  st.PathSignature,
+				}
+			}
+		}
+	}
+	return kongd.DetectLocalNetSnapshot()
+}
+
+// startOrUpdateMobileHostConnector binds a disciplined HostConnector strictly to
+// the user-selected ingress gateway (never cross-host racing, never switching
+// machines on disconnect).
+func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
+	if a == nil || a.allowQuit {
+		return
+	}
+	a.gw.mu.RLock()
+	store := a.gw.bootstrapStore
+	a.gw.mu.RUnlock()
+	if store == nil {
+		return
+	}
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		gw, ok := ResolveSelectedBootstrapGateway(ctx, store, a.fetchICloudPeerHosts)
+		cancel()
+		if !ok {
+			mygo.RunOnMain(func() {
+				a.server.connecting = false
+				a.invalidateAllWindows()
+			})
+			return
+		}
+
+		a.gw.mu.Lock()
+		prevID := a.gw.connectorGatewayID
+		prevHC, _ := a.gw.mobileConnector.(*kongd.HostConnector[*mobileConnectedSession])
+		if prevHC != nil && strings.EqualFold(prevID, gw.ID) {
+			a.gw.mu.Unlock()
+			prevHC.UpdateInput(dialInputForBootstrapGateway(gw), manualRetry || !gw.AuthFailed)
+			if manualRetry {
+				prevHC.TriggerReconnect()
+			}
+			return
+		}
+		a.gw.connectorGatewayID = gw.ID
+		a.gw.mu.Unlock()
+
+		if prevHC != nil {
+			prevHC.Stop()
+		}
+
+		mygo.RunOnMain(func() {
+			a.server.gen++
+			a.server.connecting = true
+			a.invalidateAllWindows()
+		})
+
+		var hc *kongd.HostConnector[*mobileConnectedSession]
+		hc = kongd.NewHostConnector(kongd.HostConnectorConfig[*mobileConnectedSession]{
+			InitialInput: dialInputForBootstrapGateway(gw),
+			Source:       gw.Source,
+			LocalNet:     a.mobileLocalNetSnapshot,
+			DialEndpoint: func(dCtx context.Context, _, ep string) (*mobileConnectedSession, error) {
+				curGW := gw
+				for _, item := range store.List() {
+					if strings.EqualFold(item.ID, gw.ID) {
+						curGW = item
+						break
+					}
+				}
+				rec := kongd.HostRecord{
+					ID:              curGW.ID,
+					HostID:          curGW.HostID,
+					Label:           curGW.Label,
+					Endpoints:       slices.Clone(curGW.Endpoints),
+					TLSFingerprint:  curGW.TLSFingerprint,
+					IrohRelayURL:    curGW.IrohRelayURL,
+					IrohDirectAddrs: slices.Clone(curGW.IrohDirectAddrs),
+					RelayURL:        curGW.RelayURL,
+					Token:           curGW.Token,
+				}
+				var sessCli GatewayClient
+				cli, err := kongd.ConnectControl(dCtx, kongd.ClientOptions{
+					Endpoint:        ep,
+					BearerToken:     rec.Token,
+					RelayURL:        rec.RelayURL,
+					TLSFingerprint:  rec.TLSFingerprint,
+					IrohRelayURL:    rec.IrohRelayURL,
+					IrohDirectAddrs: slices.Clone(rec.IrohDirectAddrs),
+					ClientLabel:     a.remoteClientLabel(),
+					AgentIndexDelta: true,
+					ClientKind:      "app",
+					P2PDial:         a.hostTransportDialer(rec, ep),
+					OnEvent: func(ev kongd.SequencedEvent) {
+						a.handleGatewaySequencedEvent(a.server.gen, ev)
+					},
+					OnDisconnect: func(dErr error) {
+						if hc != nil {
+							hc.NotifySessionLost(dErr)
+						}
+					},
+				})
+				if err != nil {
+					return nil, err
+				}
+				sessCli = wrapKongdClient(cli)
+				bootCtx, bootCancel := context.WithTimeout(dCtx, 10*time.Second)
+				boot, bErr := sessCli.Bootstrap(bootCtx)
+				bootCancel()
+				if bErr != nil {
+					_ = sessCli.Close(context.Background())
+					return nil, bErr
+				}
+				return &mobileConnectedSession{cli: sessCli, boot: boot, gw: curGW}, nil
+			},
+			CloseConn: func(s *mobileConnectedSession) {
+				if s != nil && s.cli != nil {
+					_ = s.cli.Close(context.Background())
+				}
+			},
+			OnConnected: func(out kongd.HostDialOutcome[*mobileConnectedSession], _ bool) {
+				sess := out.Conn
+				if sess == nil || sess.cli == nil {
+					return
+				}
+				updated := sess.gw
+				updated.AuthFailed = false
+				updated.AuthError = ""
+				updated.LastConnected = time.Now().UnixMilli()
+				_ = store.Put(updated)
+				a.postHubUIUpdate(func() {
+					a.gw.mu.Lock()
+					a.gw.switching = false
+					a.gw.switchErr = ""
+					a.gw.mu.Unlock()
+					a.applyConnectedGateway(sess.cli, sess.boot, updated.ID, updated.Label, classifyEndpointTransport(out.Endpoint), int64(out.RTTMs))
+				})
+			},
+			OnDisconnected: func(dErr error, _ []kongd.ChannelStatus) {
+				a.postHubUIUpdate(func() {
+					if a.allowQuit {
+						return
+					}
+					a.server.connected = false
+					a.server.lost = true
+					if dErr != nil {
+						a.server.lastErr = dErr.Error()
+					}
+					a.onAgentServerDisconnected()
+					a.onTerminalServerDisconnected()
+					a.invalidateAllWindows()
+				})
+			},
+			OnStateChanged: func(state kongd.HostState, _ []kongd.ChannelStatus, lastErr string) {
+				a.postHubUIUpdate(func() {
+					a.server.connecting = state == kongd.HostStateDialing
+					if state == kongd.HostStateAuthFailed || state == kongd.HostStateBackoffWait {
+						a.gw.mu.Lock()
+						a.gw.switching = false
+						if lastErr != "" {
+							a.gw.switchErr = lastErr
+						}
+						a.gw.mu.Unlock()
+						if lastErr != "" {
+							a.server.lastErr = lastErr
+						}
+					}
+					a.invalidateAllWindows()
+				})
+			},
+			OnRefreshAuth: func(rCtx context.Context) (kongd.HostDialInput, bool) {
+				refreshed, rOK := ResolveSelectedBootstrapGateway(rCtx, store, a.fetchICloudPeerHosts)
+				if !rOK || refreshed.Token == gw.Token {
+					return kongd.HostDialInput{}, false
+				}
+				gw = refreshed
+				return dialInputForBootstrapGateway(refreshed), true
+			},
+			OnAuthFailed: func(authErr string) {
+				store.SetAuthFailure(gw.ID, true, authErr)
+			},
+		})
+		if gw.AuthFailed && !manualRetry {
+			// Respect persisted auth circuit-breaker until credentials update or manual retry.
+			hc.SetPaused(true)
+		}
+		a.gw.mu.Lock()
+		a.gw.mobileConnector = hc
+		a.gw.mu.Unlock()
+		hc.Start(context.Background())
+	}()
+}
+
+func (a *app) notifyMobileSessionLost(err error) {
+	if a == nil || a.allowQuit {
+		return
+	}
+	a.gw.mu.RLock()
+	hc, _ := a.gw.mobileConnector.(*kongd.HostConnector[*mobileConnectedSession])
+	a.gw.mu.RUnlock()
+	if hc != nil {
+		hc.NotifySessionLost(err)
+		return
+	}
+	a.startOrUpdateMobileHostConnector(true)
+}
+
+func (a *app) triggerMobileAutoConnectIfNeeded() {
+	if a == nil || a.allowQuit || a.server.connected || a.server.connecting {
+		return
+	}
+	a.startOrUpdateMobileHostConnector(false)
+}
+
+func (*app) isTestAutoQuit() bool                     { return false }
+func (*app) applyDesktopServerPolicy(*kongd.Config) {}
+func (*app) stopIsolatedServerIfIdle()              {}
+
+func (a *app) remoteHostStore() remoteHostStore {
+	if cli := a.activeKongdClient(); cli != nil {
+		return cli
+	}
+	return nil
+}
+
+
+func (*app) installRemoteServerOverSSH(_ string, onDone func(error)) {
+	if onDone != nil {
+		onDone(errors.New("SSH transport is unavailable on mobile"))
+	}
+}

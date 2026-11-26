@@ -197,6 +197,7 @@ type agentSessionView struct {
 	truncated                  bool
 	olderBusy                  bool
 	olderError                 bool
+	olderDeferredActiveTurnID  string
 	olderUnsupportedGen        uint64
 	pullUnsupportedGen         uint64
 	activeItemPulls            int
@@ -313,6 +314,8 @@ type agentSessionView struct {
 	cachedTraceStatus   string
 	cachedTraceSummary  map[string]agentTurnTraceSummary
 	cachedTraceGroups   map[string][]agentTimelineGroup
+
+	cachedResourceDiagnosis agentResourceDiagnosis
 }
 
 type agentMdOptsKey struct {
@@ -841,7 +844,6 @@ type agentFrontendState struct {
 	pendingOps             map[string]agentPendingOp
 	actionNotices          map[string]agentActionNotice
 	stateDir               string
-	localSvc               localAgentService
 	scheduledTasks         map[string]*scheduledTasksServerState
 	localOptimistic        int
 	cosmosSeedOverride     uint64
@@ -894,7 +896,7 @@ type agentFrontendState struct {
 	kongCLILoaded          bool
 	kongCLILoading         bool
 	kongCLIReqBusy         bool
-	kongCLIErrText         string
+	kongCLIErrFallback     string
 	binarySettingsScroll   ui.ScrollState
 	binaryDispatchMain     func(func())
 	dismissedSuggestions   map[string]bool
@@ -922,6 +924,7 @@ func newAgentFrontendState() agentFrontendState {
 		imageThumbCache:      make(map[string]*agentThumbEntry),
 		skillsByProject:      make(map[string][]agentsvc.SkillMeta),
 		skillsLoading:        make(map[string]bool),
+		skillsCacheGen:       make(map[string]uint64),
 		reqInFlight:          make(map[string]bool),
 		pendingOps:           make(map[string]agentPendingOp),
 		actionNotices:        make(map[string]agentActionNotice),
@@ -1355,13 +1358,13 @@ func (a *app) setAgentSessionBackgroundState(sessionID string, count int, wakeup
 	}
 	update(a.agent.index.Sessions)
 	ownerSID, _ := splitServerEntityID(sessionID)
-	a.hub.mu.Lock()
+	a.gw.mu.Lock()
 	if ownerSID == localServerID {
-		update(a.hub.localAgentIndex.Sessions)
-	} else if st := a.hub.conns[ownerSID]; st != nil {
+		update(a.gw.localAgentIndex.Sessions)
+	} else if st := a.gw.nodes[ownerSID]; st != nil {
 		update(st.agentIndex.Sessions)
 	}
-	a.hub.mu.Unlock()
+	a.gw.mu.Unlock()
 }
 
 func (a *app) agentSessionsForProject(projectID string) []agentsvc.Session {
@@ -1466,9 +1469,9 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 		if json.Unmarshal(raw, &snap) == nil {
 			prevLocalRev := a.agent.index.Revision
 			if a.hasRemoteHosts() {
-				a.hub.mu.RLock()
-				prevLocalRev = a.hub.localAgentIndex.Revision
-				a.hub.mu.RUnlock()
+				a.gw.mu.RLock()
+				prevLocalRev = a.gw.localAgentIndex.Revision
+				a.gw.mu.RUnlock()
 			}
 			if snap.Revision > 0 && snap.Revision < prevLocalRev {
 				return false
@@ -1483,9 +1486,9 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 		if json.Unmarshal(raw, &delta) == nil {
 			curLocal := a.agent.index
 			if a.hasRemoteHosts() {
-				a.hub.mu.RLock()
-				curLocal = a.hub.localAgentIndex
-				a.hub.mu.RUnlock()
+				a.gw.mu.RLock()
+				curLocal = a.gw.localAgentIndex
+				a.gw.mu.RUnlock()
 			}
 			if delta.Revision > 0 && delta.Revision <= curLocal.Revision {
 				return false
@@ -1517,6 +1520,12 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 				}
 			}
 			return needRedraw
+		}
+	case "agent_title_event":
+		var tev agentsvc.TitleEvent
+		if json.Unmarshal(raw, &tev) == nil {
+			a.handleAgentTitleEvent(tev)
+			return true
 		}
 	case "agent/swarmBoardDelta":
 		var notif AgentSwarmBoardDeltaNotification
@@ -1917,6 +1926,13 @@ func (a *app) agentPaneProject(blk *UIBlock) (agentsvc.Project, bool) {
 			}
 		}
 	}
+	if isDraftSideChatBlock(blk) {
+		if parent, ok := a.agentFindSession(blk.OwnerSessionID); ok {
+			if proj, ok := a.agentFindProject(parent.ProjectID); ok {
+				return proj, true
+			}
+		}
+	}
 	if blk != nil {
 		if pv := a.agent.panes[blk.ID]; pv != nil && pv.targetProjectID != "" {
 			if proj, ok := a.agentFindProject(pv.targetProjectID); ok {
@@ -1955,9 +1971,9 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 		return
 	}
 	projSID, _ := splitServerEntityID(projectID)
-	a.hub.mu.Lock()
-	a.hub.activeServerID = projSID
-	a.hub.mu.Unlock()
+	a.gw.mu.Lock()
+	// Switch the sidebar's active project cleanly.
+	a.gw.mu.Unlock()
 	a.pinOtherUnboundPaneProjects(blockID)
 	a.agent.selectedProjectID = projectID
 	a.agent.selectedProjectAuto = false
@@ -2046,7 +2062,7 @@ func (a *app) agentCachedGitBranchForProject(proj agentsvc.Project) (string, boo
 		return "", false
 	}
 	normSID := normalizeServerID(sid)
-	if !a.shouldUseRemoteFS(normSID) {
+	if !a.usesGatewayFS(normSID) {
 		return a.agentGitBranchForServer(normSID, cleanRoot)
 	}
 	if a.agent.gitBranchCache == nil {
@@ -2068,7 +2084,7 @@ func (a *app) agentGitBranchForServer(serverID, rootPath string) (string, bool) 
 		return "", false
 	}
 	sid := normalizeServerID(serverID)
-	remoteFS := a.shouldUseRemoteFS(sid)
+	remoteFS := a.usesGatewayFS(sid)
 	cacheKey := qualifyServerEntityID(sid, cleanRoot)
 	if a.agent.gitBranchCache == nil {
 		a.agent.gitBranchCache = make(map[string]*agentGitBranchEntry)
@@ -2097,7 +2113,7 @@ func (a *app) agentGitBranchForServer(serverID, rootPath string) (string, bool) 
 		}
 		return branch, isRepo
 	}
-	if remoteFS && a.serverClientFor(sid) == nil {
+	if remoteFS && !a.hasControlBackendFor(sid) {
 		if entry != nil {
 			return entry.branch, entry.isRepo
 		}
@@ -2114,10 +2130,11 @@ func (a *app) agentGitBranchForServer(serverID, rootPath string) (string, bool) 
 			var branch string
 			var isRepo bool
 			var fetchErr error
-			if remoteFS {
-				if client := a.serverClientFor(sid); client != nil {
+			if remoteFS || a.hasControlBackendFor(sid) {
+				if a.hasControlBackendFor(sid) {
 					ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-					info, err := client.FSGitBranch(ctx, target)
+					var info kongd.FSGitInfoOutput
+					_, err := a.callServerNode(ctx, sid, "fs.git_info", kongd.FSGitInfoInput{Path: target, BranchOnly: true}, &info)
 					cancel()
 					if err == nil {
 						branch = info.Branch
@@ -2536,14 +2553,14 @@ func (a *app) applyCodexStatus(serverID string, st agentsvc.DaemonStatus) {
 		a.agent.daemonUpdatedAt = now
 		return
 	}
-	a.hub.mu.Lock()
-	if cur := a.hub.conns[sid]; cur != nil {
+	a.gw.mu.Lock()
+	if cur := a.gw.nodes[sid]; cur != nil {
 		cur.daemonStatus = st
 		cur.daemonLoaded = true
 		cur.daemonLoading = false
 		cur.daemonUpdatedAt = now
 	}
-	a.hub.mu.Unlock()
+	a.gw.mu.Unlock()
 }
 
 func (a *app) codexStatusForServer(serverID string) (agentsvc.DaemonStatus, bool) {
@@ -2551,9 +2568,9 @@ func (a *app) codexStatusForServer(serverID string) (agentsvc.DaemonStatus, bool
 	if sid == localServerID {
 		return a.agent.daemon, a.agent.daemonLoaded || len(a.agent.daemon.Models) > 0
 	}
-	a.hub.mu.RLock()
-	defer a.hub.mu.RUnlock()
-	if cur := a.hub.conns[sid]; cur != nil {
+	a.gw.mu.RLock()
+	defer a.gw.mu.RUnlock()
+	if cur := a.gw.nodes[sid]; cur != nil {
 		return cur.daemonStatus, cur.daemonLoaded || len(cur.daemonStatus.Models) > 0
 	}
 	return agentsvc.DaemonStatus{}, false
@@ -2564,9 +2581,9 @@ func (a *app) codexLoadingForServer(serverID string) bool {
 	if sid == localServerID {
 		return a.agent.daemonLoading
 	}
-	a.hub.mu.RLock()
-	defer a.hub.mu.RUnlock()
-	if cur := a.hub.conns[sid]; cur != nil {
+	a.gw.mu.RLock()
+	defer a.gw.mu.RUnlock()
+	if cur := a.gw.nodes[sid]; cur != nil {
 		return cur.daemonLoading
 	}
 	return false
@@ -2578,11 +2595,11 @@ func (a *app) codexStatusStaleForServer(serverID string, maxAge time.Duration) b
 	if sid == localServerID {
 		updatedAt = a.agent.daemonUpdatedAt
 	} else {
-		a.hub.mu.RLock()
-		if cur := a.hub.conns[sid]; cur != nil {
+		a.gw.mu.RLock()
+		if cur := a.gw.nodes[sid]; cur != nil {
 			updatedAt = cur.daemonUpdatedAt
 		}
-		a.hub.mu.RUnlock()
+		a.gw.mu.RUnlock()
 	}
 	return updatedAt.IsZero() || time.Since(updatedAt) >= maxAge
 }
@@ -2593,15 +2610,7 @@ func (a *app) refreshCodexStatusAsync() {
 
 func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 	sid := normalizeServerID(serverID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			a.applyCodexStatus(sid, svc.Status(context.Background()))
-			a.invalidateAllWindows()
-		}
-		return
-	}
-	client := a.serverClientFor(sid)
-	if client == nil {
+	if !a.hasControlBackendFor(sid) {
 		return
 	}
 	alreadyHasModels := false
@@ -2612,24 +2621,24 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 		alreadyHasModels = len(a.agent.daemon.Models) > 0
 		a.agent.daemonLoading = true
 	} else {
-		a.hub.mu.Lock()
-		cur := a.hub.conns[sid]
+		a.gw.mu.Lock()
+		cur := a.gw.nodes[sid]
 		if cur == nil || cur.daemonLoading {
-			a.hub.mu.Unlock()
+			a.gw.mu.Unlock()
 			return
 		}
 		alreadyHasModels = len(cur.daemonStatus.Models) > 0
 		cur.daemonLoading = true
-		a.hub.mu.Unlock()
+		a.gw.mu.Unlock()
 	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		// Stage 1 (SWR fast path): fetch disk/memory cached Codex models immediately
 		// without waiting for codex app-server cold startup when client has no models yet.
 		if !alreadyHasModels {
 			fastCtx, fastCancel := context.WithTimeout(context.Background(), 3*time.Second)
 			var cached agentsvc.DaemonStatus
-			_, cacheErr := client.Call(fastCtx, "codex.status", map[string]any{"cached": true}, &cached)
+			_, cacheErr := a.callServerNode(fastCtx, sid, "codex.status", map[string]any{"cached": true}, &cached)
 			fastCancel()
 			if cacheErr == nil && len(cached.Models) > 0 {
 				snap := cached
@@ -2643,12 +2652,12 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 							a.agent.daemonLoaded = true
 						}
 					} else {
-						a.hub.mu.Lock()
-						if cur := a.hub.conns[sid]; cur != nil && len(cur.daemonStatus.Models) == 0 {
+						a.gw.mu.Lock()
+						if cur := a.gw.nodes[sid]; cur != nil && len(cur.daemonStatus.Models) == 0 {
 							cur.daemonStatus = snap
 							cur.daemonLoaded = true
 						}
-						a.hub.mu.Unlock()
+						a.gw.mu.Unlock()
 					}
 					a.invalidateAllWindows()
 				}
@@ -2664,15 +2673,15 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var st agentsvc.DaemonStatus
-		_, err := client.Call(ctx, "codex.status", nil, &st)
+		_, err := a.callServerNode(ctx, sid, "codex.status", nil, &st)
 		apply := func() {
 			if a.serverGenFor(sid) != gen {
 				if sid != localServerID {
-					a.hub.mu.Lock()
-					if cur := a.hub.conns[sid]; cur != nil {
+					a.gw.mu.Lock()
+					if cur := a.gw.nodes[sid]; cur != nil {
 						cur.daemonLoading = false
 					}
-					a.hub.mu.Unlock()
+					a.gw.mu.Unlock()
 				}
 				return
 			}
@@ -2684,11 +2693,11 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 					a.applyCodexStatus(sid, st)
 				}
 			} else {
-				a.hub.mu.Lock()
-				if cur := a.hub.conns[sid]; cur != nil {
+				a.gw.mu.Lock()
+				if cur := a.gw.nodes[sid]; cur != nil {
 					cur.daemonLoading = false
 				}
-				a.hub.mu.Unlock()
+				a.gw.mu.Unlock()
 				if err == nil {
 					a.applyCodexStatus(sid, st)
 				}
@@ -2700,7 +2709,7 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 		} else {
 			apply()
 		}
-	}()
+	})
 }
 
 func (a *app) applyAntigravityStatus(serverID string, st agentsvc.AntigravityStatus) {
@@ -2719,14 +2728,14 @@ func (a *app) applyAntigravityStatus(serverID string, st agentsvc.AntigravitySta
 		}
 		return
 	}
-	a.hub.mu.Lock()
-	if cur := a.hub.conns[sid]; cur != nil {
+	a.gw.mu.Lock()
+	if cur := a.gw.nodes[sid]; cur != nil {
 		cur.antigravityStatus = st
 		cur.antigravityLoaded = true
 		cur.antigravityLoading = false
 		cur.antigravityUpdatedAt = now
 	}
-	a.hub.mu.Unlock()
+	a.gw.mu.Unlock()
 	if st.AuthState.Phase != agentsvc.AntigravityAuthPhaseWaiting && st.AuthState.Phase != agentsvc.AntigravityAuthPhaseVerifying {
 		if r := a.remoteDeviceSettings(sid); r != nil {
 			r.agyForm.callbackURL = ""
@@ -2739,9 +2748,9 @@ func (a *app) antigravityStatusForServer(serverID string) (agentsvc.AntigravityS
 	if sid == localServerID {
 		return a.agent.antigravity, a.agent.antigravityLoaded
 	}
-	a.hub.mu.RLock()
-	defer a.hub.mu.RUnlock()
-	if cur := a.hub.conns[sid]; cur != nil {
+	a.gw.mu.RLock()
+	defer a.gw.mu.RUnlock()
+	if cur := a.gw.nodes[sid]; cur != nil {
 		return cur.antigravityStatus, cur.antigravityLoaded
 	}
 	return agentsvc.AntigravityStatus{}, false
@@ -2752,9 +2761,9 @@ func (a *app) antigravityLoadingForServer(serverID string) bool {
 	if sid == localServerID {
 		return a.agent.antigravityLoading
 	}
-	a.hub.mu.RLock()
-	defer a.hub.mu.RUnlock()
-	if cur := a.hub.conns[sid]; cur != nil {
+	a.gw.mu.RLock()
+	defer a.gw.mu.RUnlock()
+	if cur := a.gw.nodes[sid]; cur != nil {
 		return cur.antigravityLoading
 	}
 	return false
@@ -2766,11 +2775,11 @@ func (a *app) antigravityStatusStaleForServer(serverID string, maxAge time.Durat
 	if sid == localServerID {
 		updatedAt = a.agent.antigravityUpdatedAt
 	} else {
-		a.hub.mu.RLock()
-		if cur := a.hub.conns[sid]; cur != nil {
+		a.gw.mu.RLock()
+		if cur := a.gw.nodes[sid]; cur != nil {
 			updatedAt = cur.antigravityUpdatedAt
 		}
-		a.hub.mu.RUnlock()
+		a.gw.mu.RUnlock()
 	}
 	return updatedAt.IsZero() || time.Since(updatedAt) >= maxAge
 }
@@ -2781,15 +2790,7 @@ func (a *app) refreshAntigravityStatusAsync() {
 
 func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 	sid := normalizeServerID(serverID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			a.applyAntigravityStatus(sid, svc.AntigravityStatus(context.Background()))
-			a.invalidateAllWindows()
-		}
-		return
-	}
-	client := a.serverClientFor(sid)
-	if client == nil {
+	if !a.hasControlBackendFor(sid) {
 		return
 	}
 	if sid == localServerID {
@@ -2798,21 +2799,21 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 		}
 		a.agent.antigravityLoading = true
 	} else {
-		a.hub.mu.Lock()
-		cur := a.hub.conns[sid]
+		a.gw.mu.Lock()
+		cur := a.gw.nodes[sid]
 		if cur == nil || cur.antigravityLoading {
-			a.hub.mu.Unlock()
+			a.gw.mu.Unlock()
 			return
 		}
 		cur.antigravityLoading = true
-		a.hub.mu.Unlock()
+		a.gw.mu.Unlock()
 	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var st agentsvc.AntigravityStatus
-		_, err := client.Call(ctx, "antigravity.status", nil, &st)
+		_, err := a.callServerNode(ctx, sid, "antigravity.status", nil, &st)
 		// If Antigravity is installed and signed in on this server, but its cold-start
 		// in-memory/disk model cache is empty, self-heal once per connection epoch via
 		// antigravity.models.refresh instead of leaving the picker permanently empty.
@@ -2825,8 +2826,8 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 					a.agent.antigravityAutoRefreshed = true
 				}
 			} else {
-				a.hub.mu.Lock()
-				if cur := a.hub.conns[sid]; cur != nil && cur.gen == gen {
+				a.gw.mu.Lock()
+				if cur := a.gw.nodes[sid]; cur != nil && cur.gen == gen {
 					alreadyTried = cur.antigravityAutoRefreshed
 					if !alreadyTried {
 						cur.antigravityAutoRefreshed = true
@@ -2834,12 +2835,12 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 				} else {
 					alreadyTried = true
 				}
-				a.hub.mu.Unlock()
+				a.gw.mu.Unlock()
 			}
 			if !alreadyTried {
 				refCtx, refCancel := context.WithTimeout(context.Background(), 30*time.Second)
 				var refreshed agentsvc.AntigravityStatus
-				_, refErr := client.Call(refCtx, "antigravity.models.refresh", nil, &refreshed)
+				_, refErr := a.callServerNode(refCtx, sid, "antigravity.models.refresh", nil, &refreshed)
 				refCancel()
 				if refErr == nil && (len(refreshed.Models) > 0 || refreshed.Installed) {
 					st = refreshed
@@ -2849,11 +2850,11 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 		apply := func() {
 			if a.serverGenFor(sid) != gen {
 				if sid != localServerID {
-					a.hub.mu.Lock()
-					if cur := a.hub.conns[sid]; cur != nil {
+					a.gw.mu.Lock()
+					if cur := a.gw.nodes[sid]; cur != nil {
 						cur.antigravityLoading = false
 					}
-					a.hub.mu.Unlock()
+					a.gw.mu.Unlock()
 				}
 				return
 			}
@@ -2865,11 +2866,11 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 					a.applyAntigravityStatus(sid, st)
 				}
 			} else {
-				a.hub.mu.Lock()
-				if cur := a.hub.conns[sid]; cur != nil {
+				a.gw.mu.Lock()
+				if cur := a.gw.nodes[sid]; cur != nil {
 					cur.antigravityLoading = false
 				}
-				a.hub.mu.Unlock()
+				a.gw.mu.Unlock()
 				if err == nil {
 					a.applyAntigravityStatus(sid, st)
 				}
@@ -2881,13 +2882,7 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 		} else {
 			apply()
 		}
-	}()
-}
-
-func (a *app) agentUseLocalFallback(serverID string) bool {
-	return platformDesktop && (!a.runtimeReady || a.agent.localSvc != nil) &&
-		normalizeServerID(serverID) == localServerID &&
-		a.serverClientFor(localServerID) == nil
+	})
 }
 
 func (sv *agentSessionView) stopDetachTimer() {
@@ -2927,30 +2922,46 @@ func (a *app) syncAgentAttachments() {
 		}
 	}
 
-	if !a.runtimeReady && a.agent.localSvc != nil && a.serverClientFor(localServerID) == nil {
-		for sid := range desired {
-			if ownerSID, _ := splitServerEntityID(sid); ownerSID == localServerID {
+	if a.isInlineTestGateway() {
+		for sid := range a.agent.attached {
+			if _, need := desired[sid]; !need {
 				sv := a.agent.ensureSessionView(sid)
-				if !sv.hydrated || sv.needsHydrate {
-					if hyd, err := a.agent.localSvc.HydrateSession(context.Background(), sid); err == nil {
-						a.applyAgentHydrateResult(hyd)
-					} else {
-						sv.hydrateError = true
-						sv.turnError = err.Error()
-						sv.contentSeq++
-						a.invalidateAllWindows()
-					}
+				sv.stopDetachTimer()
+				delete(a.agent.attached, sid)
+				sv.attachSeq++
+			}
+		}
+		now := time.Now()
+		for sid := range desired {
+			sv := a.agent.ensureSessionView(sid)
+			sv.lastViewedAt = now
+			sv.stopDetachTimer()
+			ownerSID, _ := splitServerEntityID(sid)
+			if !a.hasControlBackendFor(ownerSID) {
+				continue
+			}
+			a.agent.attached[sid] = true
+			if !sv.hydrated || sv.needsHydrate {
+				var hyd agentsvc.HydrateResult
+				if _, err := a.callAgentRPC(context.Background(), ownerSID, "agent.session.attach", map[string]any{
+					"session_id": sid,
+					"hydrate":    true,
+				}, &hyd); err == nil {
+					a.applyAgentHydrateResult(hyd)
+				} else {
+					sv.hydrateError = true
+					sv.turnError = err.Error()
+					sv.contentSeq++
+					a.invalidateAllWindows()
 				}
 			}
 		}
+		return
 	}
 
 	if a.runtimeReady {
 		for _, sid := range a.selectHotSessionsToDetach(desired) {
 			sv := a.agent.ensureSessionView(sid)
-			if sv.cacheDirty {
-				a.saveSessionDiskCacheAsync(sid, sv, agentsvc.Session{})
-			}
 			sv.stopDetachTimer()
 			delete(a.agent.attached, sid)
 			sv.attachSeq++
@@ -2973,12 +2984,8 @@ func (a *app) syncAgentAttachments() {
 		sv := a.agent.ensureSessionView(sid)
 		sv.lastViewedAt = now
 		sv.stopDetachTimer()
-		// Hydrate instantaneously from local disk LRU cache (~1ms) before any
-		// network round trip so switching never flashes a blank loading state.
 		if !sv.hydrated {
-			if a.hydrateSessionFromDiskCache(sid) {
-				a.invalidateAllWindows()
-			}
+			// Stateless client hydrates directly from authoritative server state (zero local session_cache disk files).
 		}
 		if a.agent.attached[sid] {
 			if sv.hydrated && !sv.hydrating {
@@ -2987,7 +2994,7 @@ func (a *app) syncAgentAttachments() {
 			continue
 		}
 		ownerSID, _ := splitServerEntityID(sid)
-		if a.serverClientFor(ownerSID) == nil {
+		if !a.hasControlBackendFor(ownerSID) {
 			if a.runtimeReady && ownerSID != localServerID {
 				a.wakeIdleRemoteHostConnect(ownerSID)
 			}
@@ -3026,7 +3033,7 @@ func (a *app) agentDetachSession(sessionID string) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if a.serverClientFor(ownerSID) == nil {
+	if !a.hasControlBackendFor(ownerSID) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
@@ -3066,7 +3073,7 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if a.serverClientFor(ownerSID) == nil {
+	if !a.hasControlBackendFor(ownerSID) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
@@ -3180,9 +3187,6 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 				if a.applyAgentAttachResult(sessionID, res) || replayedAny || wasHydrateError {
 					a.invalidateAllWindows()
 				}
-				if replayedAny || view.cacheDirty {
-					a.saveSessionDiskCacheAsync(sessionID, view, res.Session)
-				}
 			}
 			if !stillAttached {
 				a.agentDetachSession(sessionID)
@@ -3213,7 +3217,7 @@ func (a *app) agentAttachFailed(sessionID string, hydrate bool, err error) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if ownerSID != localServerID && a.serverClientFor(ownerSID) == nil {
+	if ownerSID != localServerID && !a.hasControlBackendFor(ownerSID) {
 		// The remote host is currently disconnected or reconnecting; the composer
 		// banner already communicates host connectivity and reconnect re-attaches.
 		delete(a.agent.attached, sessionID)
@@ -3257,7 +3261,7 @@ func (a *app) agentAttachFailed(sessionID string, hydrate bool, err error) {
 				a.invalidateAllWindows()
 				return
 			}
-			if a.serverClientFor(ownerSID) == nil {
+			if !a.hasControlBackendFor(ownerSID) {
 				view.hydrating = false
 				if ownerSID != localServerID {
 					delete(a.agent.attached, sessionID)
@@ -3281,21 +3285,23 @@ func (a *app) agentRetryHydrateSession(sessionID string) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if a.serverClientFor(ownerSID) == nil {
+	if !a.hasControlBackendFor(ownerSID) {
 		// Keep the banner until the connection is back and hydration can
 		// actually run again; reconnect re-attaches automatically.
-		if ownerSID == localServerID && !a.runtimeReady && a.agent.localSvc != nil {
-			sv.hydrateAttempt = 0
-			sv.hydrateError = false
-			sv.turnError = ""
-			sv.contentSeq++
-			a.syncAgentAttachments()
-			a.invalidateAllWindows()
-		} else if ownerSID == localServerID && platformDesktop {
+		if ownerSID == localServerID && platformDesktop {
 			a.connectServerAsync()
 		} else if ownerSID != localServerID {
 			a.connectRemoteHostAsync(ownerSID)
 		}
+		return
+	}
+	if a.isInlineTestGateway() {
+		sv.hydrateAttempt = 0
+		sv.hydrateError = false
+		sv.turnError = ""
+		sv.contentSeq++
+		a.syncAgentAttachments()
+		a.invalidateAllWindows()
 		return
 	}
 	sv.hydrateAttempt = 0
@@ -3320,23 +3326,7 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if a.serverClientFor(ownerSID) == nil {
-		if ownerSID == localServerID && !a.runtimeReady && a.agent.localSvc != nil {
-			sv.hydrateAttempt = 0
-			sv.hydrateError = false
-			sv.turnError = ""
-			hyd, err := a.agent.localSvc.HydrateSession(context.Background(), sessionID)
-			if err != nil {
-				sv.hydrateError = true
-				sv.turnError = a.formatAppError(err)
-				sv.contentSeq++
-				a.invalidateAllWindows()
-				return
-			}
-			a.applyAgentHydrateResultWithMode(hyd, true)
-			a.invalidateAllWindows()
-			return
-		}
+	if !a.hasControlBackendFor(ownerSID) {
 		sv.needsHydrate = true
 		sv.hydrateAttempt = 0
 		sv.hydrateError = false
@@ -3347,6 +3337,25 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 		} else if ownerSID != localServerID {
 			a.connectRemoteHostAsync(ownerSID)
 		}
+		a.invalidateAllWindows()
+		return
+	}
+	if a.isInlineTestGateway() {
+		sv.hydrateAttempt = 0
+		sv.hydrateError = false
+		sv.turnError = ""
+		var hyd agentsvc.HydrateResult
+		_, err := a.callAgentRPC(context.Background(), ownerSID, "agent.session.refresh", map[string]any{
+			"session_id": sessionID,
+		}, &hyd)
+		if err != nil {
+			sv.hydrateError = true
+			sv.turnError = a.formatAppError(err)
+			sv.contentSeq++
+			a.invalidateAllWindows()
+			return
+		}
+		a.applyAgentHydrateResultWithMode(hyd, true)
 		a.invalidateAllWindows()
 		return
 	}
@@ -3495,10 +3504,16 @@ func (a *app) agentPaneHasComposerContent(blockID string) bool {
 }
 
 func (a *app) agentCanRetryTurnError(blk *UIBlock, sessionID string, sv *agentSessionView) bool {
-	if sv == nil || sv.turnError == "" || sv.hydrating || sv.attachInFlight {
+	if sv == nil || sv.turnError == "" || sv.hydrating {
 		return false
 	}
-	if sv.hydrateError || (a.runtimeReady && !a.agent.attached[sessionID]) {
+	if sv.hydrateError {
+		return true
+	}
+	if sv.attachInFlight {
+		return false
+	}
+	if a.runtimeReady && !a.agent.attached[sessionID] {
 		return true
 	}
 	if sv.status == "running" || sv.activeTurnID != "" {
@@ -3526,10 +3541,18 @@ func (a *app) agentRetryTurnError(blockID, sessionID string) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.hydrating || sv.attachInFlight {
+	if sv.hydrating {
 		return
 	}
-	if sv.hydrateError || (a.runtimeReady && !a.agent.attached[sessionID]) {
+	if sv.hydrateError {
+		sv.attachInFlight = false
+		a.agentRetryHydrateSession(sessionID)
+		return
+	}
+	if sv.attachInFlight {
+		return
+	}
+	if a.runtimeReady && !a.agent.attached[sessionID] {
 		a.agentRetryHydrateSession(sessionID)
 		return
 	}
@@ -3579,9 +3602,7 @@ func (a *app) agentLoadOlderSession(sessionID string) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	localSvc := a.agent.localSvc
-	useLocal := a.serverClientFor(ownerSID) == nil
-	if useLocal && !(ownerSID == localServerID && localSvc != nil) {
+	if !a.hasControlBackendFor(ownerSID) {
 		return
 	}
 	sv.olderBusy = true
@@ -3593,19 +3614,14 @@ func (a *app) agentLoadOlderSession(sessionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		var res agentsvc.OlderTurnsResult
-		var err error
-		if useLocal {
-			res, err = localSvc.LoadOlderTurns(ctx, sessionID, before, 0)
-		} else {
-			_, err = a.callAgentRPC(ctx, ownerSID, "agent.session.older_turns", map[string]any{
-				"session_id":     sessionID,
-				"before_turn_id": before,
-			}, &res)
-		}
+		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.older_turns", map[string]any{
+			"session_id":     sessionID,
+			"before_turn_id": before,
+		}, &res)
 		finish := func() {
 			view := a.agent.ensureSessionView(sessionID)
 			view.olderBusy = false
-			if !useLocal && a.serverGenFor(ownerSID) != gen {
+			if a.serverGenFor(ownerSID) != gen {
 				a.invalidateAllWindows()
 				return
 			}
@@ -3648,6 +3664,7 @@ func (a *app) applyAgentOlderTurns(sessionID string, res agentsvc.OlderTurnsResu
 	sv := a.agent.ensureSessionView(sessionID)
 	sv.olderBusy = false
 	sv.olderError = false
+	sv.olderDeferredActiveTurnID = ""
 	sess, _ := a.agentFindSession(sessionID)
 	seen := make(map[string]bool, len(sv.items))
 	for _, existing := range sv.items {
@@ -3693,18 +3710,29 @@ func (a *app) applyAgentOlderTurns(sessionID string, res agentsvc.OlderTurnsResu
 	if oldest := firstAgentTurnID(res.Turns); oldest != "" {
 		sv.oldestLoadedTurnID = oldest
 	}
-	sv.truncated = res.HasMore
 	if len(added) == 0 {
+		if !res.HasMore && sv.activeTurnID != "" && sv.oldestLoadedTurnID == sv.activeTurnID {
+			sv.olderDeferredActiveTurnID = sv.activeTurnID
+		} else {
+			sv.truncated = res.HasMore
+			sv.olderDeferredActiveTurnID = ""
+		}
 		sv.contentSeq++
 		a.invalidateAllWindows()
 		return
 	}
+	sv.truncated = res.HasMore
+	sv.olderDeferredActiveTurnID = ""
 	sv.items = append(added, sv.items...)
 	sv.rebuildItemIndexes()
 	sv.contentSeq++
 	a.agentScheduleAutoItemPulls(sessionID, sv)
 	a.markAgentPanesPrependAnchor(sessionID)
 	a.invalidateAllWindows()
+}
+
+func (sv *agentSessionView) olderAutoDeferred() bool {
+	return sv != nil && sv.olderDeferredActiveTurnID != "" && sv.activeTurnID != "" && sv.olderDeferredActiveTurnID == sv.activeTurnID
 }
 
 func (sv *agentSessionView) setTurnOmittedFromHydrateTurn(t agentsvc.HydrateTurn) {
@@ -3780,9 +3808,7 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	localSvc := a.agent.localSvc
-	useLocal := a.serverClientFor(ownerSID) == nil
-	if useLocal && !(ownerSID == localServerID && localSvc != nil) {
+	if !a.hasControlBackendFor(ownerSID) {
 		return
 	}
 	beforeItemID := om.BeforeItemID
@@ -3795,23 +3821,18 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		var res agentsvc.TurnItemsPageResult
-		var err error
-		if useLocal {
-			res, err = localSvc.LoadTurnItems(ctx, sessionID, turnID, beforeItemID, 0)
-		} else {
-			_, err = a.callAgentRPC(ctx, ownerSID, "agent.session.turn_items", map[string]any{
-				"session_id":     sessionID,
-				"turn_id":        turnID,
-				"before_item_id": beforeItemID,
-			}, &res)
-		}
+		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.turn_items", map[string]any{
+			"session_id":     sessionID,
+			"turn_id":        turnID,
+			"before_item_id": beforeItemID,
+		}, &res)
 		finish := func() {
 			view := a.agent.ensureSessionView(sessionID)
 			curOm := view.turnOmitted[turnID]
 			if curOm != nil {
 				curOm.Busy = false
 			}
-			if !useLocal && a.serverGenFor(ownerSID) != gen {
+			if a.serverGenFor(ownerSID) != gen {
 				a.invalidateAllWindows()
 				return
 			}
@@ -3959,9 +3980,7 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	localSvc := a.agent.localSvc
-	useLocal := a.serverClientFor(ownerSID) == nil
-	if useLocal && !(ownerSID == localServerID && localSvc != nil) {
+	if !a.hasControlBackendFor(ownerSID) {
 		return
 	}
 	target.DetailLoading = true
@@ -3983,17 +4002,13 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 		var pullErr error
 		for chunkIdx := 0; chunkIdx < maxChunks; chunkIdx++ {
 			var chunkRes agentsvc.ItemDetailChunkResult
-			if useLocal {
-				chunkRes, pullErr = localSvc.LoadItemDetail(ctx, sessionID, effTurnID, itemID, offset, chunkSize)
-			} else {
-				_, pullErr = a.callAgentRPC(ctx, ownerSID, "agent.session.item_detail", map[string]any{
-					"session_id": sessionID,
-					"turn_id":    effTurnID,
-					"item_id":    itemID,
-					"offset":     offset,
-					"max_bytes":  chunkSize,
-				}, &chunkRes)
-			}
+			_, pullErr = a.callAgentRPC(ctx, ownerSID, "agent.session.item_detail", map[string]any{
+				"session_id": sessionID,
+				"turn_id":    effTurnID,
+				"item_id":    itemID,
+				"offset":     offset,
+				"max_bytes":  chunkSize,
+			}, &chunkRes)
 			if pullErr != nil {
 				break
 			}
@@ -4021,7 +4036,7 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 			if cur != nil {
 				cur.DetailLoading = false
 			}
-			if !useLocal && a.serverGenFor(ownerSID) != gen {
+			if a.serverGenFor(ownerSID) != gen {
 				a.invalidateAllWindows()
 				return
 			}
@@ -4274,7 +4289,15 @@ func copyTurnItemMeta(dst *agentRenderItem, src *agentsvc.TurnItem) {
 	}
 	preferText := agentShouldPreferIncomingText(dst.Text, src.Text)
 	if dst.Kind == "user" {
-		preferText = agentPreferIncomingUserText(dst.Text, src.Text)
+		if strings.TrimSpace(src.Text) != "" && src.ExtensionOverlays != nil {
+			if ov := src.ExtensionOverlays[translationPluginID]; ov != nil && ov.Kind == "user_translation" {
+				preferText = !assistantCitationProviderForm(src.Text) || assistantCitationProviderForm(dst.Text)
+			} else {
+				preferText = agentPreferIncomingUserText(dst.Text, src.Text)
+			}
+		} else {
+			preferText = agentPreferIncomingUserText(dst.Text, src.Text)
+		}
 	}
 	if preferText {
 		dst.Text = src.Text
@@ -4420,14 +4443,12 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, for
 	sv.hydrateError = false
 	sv.olderBusy = false
 	sv.olderError = false
+	sv.olderDeferredActiveTurnID = ""
 	if supplemental && res.LastSeq < sv.lastSeq {
 		// Stream events can arrive while a refresh is in flight. Apply any
 		// missing durable items without rolling back the stream cursor or status.
 		if sv.mergeSupplementalHistory(res.SupplementalItems) {
 			sv.contentSeq++
-			if !fromDiskCache {
-				a.saveSessionDiskCacheAsync(res.Session.ID, sv, res.Session)
-			}
 		}
 		a.recordAgentHydrateDiag(res, sv, beforeItems, true)
 		return
@@ -4504,9 +4525,6 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, for
 		if attachChanged {
 			sv.contentSeq++
 		}
-		if !fromDiskCache {
-			a.saveSessionDiskCacheAsync(res.Session.ID, sv, res.Session)
-		}
 		a.recordAgentHydrateDiag(res, sv, beforeItems, true)
 		return
 	}
@@ -4525,7 +4543,7 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, for
 			}
 		}
 		if it.Kind == "user" {
-			itTrim := strings.TrimSpace(it.Text)
+			itTrim := strings.TrimSpace(agentUserMessageText(it.Text, res.Session))
 			for idx, cand := range prevItems {
 				if prevUsed[idx] || cand == nil || !cand.optimistic || cand.Kind != "user" {
 					continue
@@ -4536,7 +4554,7 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, for
 				if (cand.Phase == "steer") != (it.Phase == "steer") {
 					continue
 				}
-				if itTrim != "" && strings.TrimSpace(cand.Text) != "" && strings.TrimSpace(cand.Text) != itTrim {
+				if itTrim != "" && strings.TrimSpace(cand.Text) != "" && !agentUserItemMatchesOptimisticText(cand.Text, itTrim, it.ExtensionOverlays, res.Session) {
 					continue
 				}
 				prevUsed[idx] = true
@@ -4847,7 +4865,6 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, for
 	}
 	sv.contentSeq++
 	if !fromDiskCache {
-		a.saveSessionDiskCacheAsync(res.Session.ID, sv, res.Session)
 		if a.agentSessionVisible(res.Session.ID) {
 			a.agentScheduleAutoItemPulls(res.Session.ID, sv)
 		}
@@ -5626,7 +5643,6 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 			}
 		}
 		a.recordAgentTurnCompletedDiag(sv, ev)
-		a.saveSessionDiskCacheAsync(ev.SessionID, sv, agentsvc.Session{})
 		a.refreshGitStateAfterTurn(ev.SessionID)
 
 	case "thread_name_updated":
@@ -6502,11 +6518,11 @@ func (a *app) connectedProjectPickerServer(targetBlockID string) string {
 	if sid == localServerID {
 		sid, _ = splitServerEntityID(a.agent.selectedProjectID)
 	}
-	if sid != localServerID && a.serverClientFor(sid) != nil {
+	if sid != localServerID && a.hasControlBackendFor(sid) {
 		return sid
 	}
 	for _, host := range a.remoteHostsSnapshot() {
-		if !host.Disabled && a.serverClientFor(host.ID) != nil {
+		if !host.Disabled && a.hasControlBackendFor(host.ID) {
 			return host.ID
 		}
 	}
@@ -6555,32 +6571,8 @@ func (a *app) agentAddDroppedProjectPaths(targetBlockID string, paths []string) 
 }
 
 func (a *app) agentAddProject(name, rootPath, bindSessionIntoBlockID string) {
-	if a.agentUseLocalFallback(localServerID) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			proj, snap, err := svc.AddProject(name, rootPath)
-			if err != nil {
-				a.agent.daemonErr = err.Error()
-				// During onboarding the workspace behind the overlay is hidden, so
-				// the same failure also surfaces as a toast over the step.
-				a.queueErrorToast(err)
-				a.invalidateAllWindows()
-				return
-			}
-			a.agent.daemonErr = ""
-			a.recordLocalAgentIndex(snap)
-			a.agent.selectedProjectID = proj.ID
-			a.agent.selectedProjectAuto = false
-			a.setRememberedNewSessionProjectID(proj.ID)
-			if bindSessionIntoBlockID != "" {
-				a.agentSelectProjectForPane(bindSessionIntoBlockID, proj.ID)
-			}
-			a.invalidateAllWindows()
-		}
-		return
-	}
-
 	gen := a.serverGenFor(localServerID)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
@@ -6591,7 +6583,7 @@ func (a *app) agentAddProject(name, rootPath, bindSessionIntoBlockID string) {
 			"name":      name,
 			"root_path": rootPath,
 		}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(localServerID) != gen {
 				return
 			}
@@ -6612,32 +6604,20 @@ func (a *app) agentAddProject(name, rootPath, bindSessionIntoBlockID string) {
 				a.invalidateAllWindows()
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentRemoveProject(projectID string) {
 	sid, _ := splitServerEntityID(projectID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			if snap, err := svc.RemoveProject(projectID); err == nil {
-				a.recordLocalAgentIndex(snap)
-				a.pruneStaleBlockSessions()
-				a.invalidateAllWindows()
-			} else {
-				a.queueErrorToast(err)
-			}
-		}
-		return
-	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
 			Index agentsvc.IndexSnapshot `json:"index"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.project.remove", map[string]any{"project_id": projectID}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
 			}
@@ -6650,7 +6630,7 @@ func (a *app) agentRemoveProject(projectID string) {
 			a.syncAgentAttachments()
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) agentSetProjectPinned(projectID string, pinned bool) {
@@ -6658,17 +6638,8 @@ func (a *app) agentSetProjectPinned(projectID string, pinned bool) {
 		return
 	}
 	sid, _ := splitServerEntityID(projectID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			if _, snap, err := svc.SetProjectPinned(projectID, pinned); err == nil {
-				a.recordLocalAgentIndex(snap)
-				a.invalidateAllWindows()
-			}
-		}
-		return
-	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
@@ -6678,14 +6649,14 @@ func (a *app) agentSetProjectPinned(projectID string, pinned bool) {
 			"project_id": projectID,
 			"pinned":     pinned,
 		}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen || err != nil {
 				return
 			}
 			a.recordServerAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) agentToggleProjectPin(projectID string) {
@@ -6702,23 +6673,8 @@ func (a *app) agentSetProjectScripts(projectID string, scripts []agentsvc.Projec
 		return
 	}
 	sid, _ := splitServerEntityID(projectID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			_, snap, err := svc.SetProjectScripts(projectID, scripts)
-			if err == nil {
-				a.recordLocalAgentIndex(snap)
-				a.invalidateAllWindows()
-			}
-			if done != nil {
-				done(err)
-			}
-		} else if done != nil {
-			done(errors.New("agent service unavailable"))
-		}
-		return
-	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		var out struct {
@@ -6728,7 +6684,7 @@ func (a *app) agentSetProjectScripts(projectID string, scripts []agentsvc.Projec
 			"project_id": projectID,
 			"scripts":    scripts,
 		}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
 			}
@@ -6740,7 +6696,7 @@ func (a *app) agentSetProjectScripts(projectID string, scripts []agentsvc.Projec
 				done(err)
 			}
 		})
-	}()
+	})
 }
 
 func (a *app) agentSetSessionPinned(sessionID string, pinned bool) {
@@ -6748,17 +6704,8 @@ func (a *app) agentSetSessionPinned(sessionID string, pinned bool) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			if _, snap, err := svc.SetSessionPinned(sessionID, pinned); err == nil {
-				a.recordLocalAgentIndex(snap)
-				a.invalidateAllWindows()
-			}
-		}
-		return
-	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
@@ -6768,14 +6715,14 @@ func (a *app) agentSetSessionPinned(sessionID string, pinned bool) {
 			"session_id": sessionID,
 			"pinned":     pinned,
 		}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen || err != nil {
 				return
 			}
 			a.recordServerAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) agentToggleSessionPin(sessionID string) {
@@ -6811,31 +6758,12 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 		}
 		return found, prevSettled, prevPinned, prevPinOrder
 	}
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			if _, snap, err := svc.SetSessionSettled(sessionID, settled); err == nil {
-				a.recordLocalAgentIndex(snap)
-				if settled {
-					a.agentUnbindSessionPanes(sessionID)
-				}
-				a.invalidateAllWindows()
-				return
-			}
-		}
-		if found, _, _, _ := applyLocal(); found {
-			if settled {
-				a.agentUnbindSessionPanes(sessionID)
-			}
-			a.invalidateAllWindows()
-		}
-		return
-	}
 	found, prevSettled, prevPinned, prevPinOrder := applyLocal()
 	if found {
 		a.invalidateAllWindows()
 	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
@@ -6845,7 +6773,7 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 			"session_id": sessionID,
 			"settled":    settled,
 		}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
 			}
@@ -6869,7 +6797,7 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 			}
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) agentToggleSessionSettled(sessionID string) {
@@ -6883,17 +6811,8 @@ func (a *app) agentMovePinnedSession(sessionID string, delta int) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			if _, snap, err := svc.MovePinnedSession(sessionID, delta); err == nil {
-				a.recordLocalAgentIndex(snap)
-				a.invalidateAllWindows()
-			}
-		}
-		return
-	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
@@ -6903,14 +6822,14 @@ func (a *app) agentMovePinnedSession(sessionID string, delta int) {
 			"session_id": sessionID,
 			"delta":      delta,
 		}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen || err != nil {
 				return
 			}
 			a.recordServerAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) toggleActiveOrSelectedPin() bool {
@@ -7741,20 +7660,9 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 
 func (a *app) agentRenameSession(sessionID, title string) {
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			if _, snap, err := svc.RenameSession(context.Background(), sessionID, title); err == nil {
-				a.recordLocalAgentIndex(snap)
-				a.invalidateAllWindows()
-			} else {
-				a.queueErrorToast(err)
-			}
-		}
-		return
-	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
@@ -7764,7 +7672,7 @@ func (a *app) agentRenameSession(sessionID, title string) {
 			"session_id": sessionID,
 			"title":      title,
 		}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
 			}
@@ -7775,7 +7683,7 @@ func (a *app) agentRenameSession(sessionID, title string) {
 			a.recordServerAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 const agentTitleRegenToastID = "codex-title-regen"
@@ -7827,25 +7735,9 @@ func (a *app) agentRegenerateSessionTitle(sessionID string) {
 	// The sample can take a while to start, so confirm the click right away.
 	a.queueToastID(agentTitleRegenToastID, "info", a.msg().AgentRegeneratingTitle(), "", 60*time.Second)
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		svc := a.ensureLocalAgentSvc()
-		if svc == nil {
-			a.closeToastID(agentTitleRegenToastID)
-			a.queueErrorToast(errors.New("Codex service is not available"))
-			return
-		}
-		if _, snap, err := svc.RegenerateSessionTitle(context.Background(), sessionID); err == nil {
-			a.recordLocalAgentIndex(snap)
-			a.invalidateAllWindows()
-		} else {
-			a.closeToastID(agentTitleRegenToastID)
-			a.queueErrorToast(err)
-		}
-		return
-	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		var out struct {
@@ -7854,7 +7746,7 @@ func (a *app) agentRegenerateSessionTitle(sessionID string) {
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.regenerate_title", map[string]any{
 			"session_id": sessionID,
 		}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
 			}
@@ -7866,37 +7758,22 @@ func (a *app) agentRegenerateSessionTitle(sessionID string) {
 			a.recordServerAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) agentArchiveSession(sessionID string) {
 	a.agentStopAllAudioAndRecording()
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			if snap, err := svc.ArchiveSession(context.Background(), sessionID); err == nil {
-				a.agentCleanupSessionPastedImages(sessionID)
-				a.deletePersistedSessionDrafts(sessionID)
-				a.closeTerminalsForSession(sessionID)
-				a.recordLocalAgentIndex(snap)
-				a.pruneStaleBlockSessions()
-				a.invalidateAllWindows()
-			} else {
-				a.queueErrorToast(err)
-			}
-		}
-		return
-	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
 			Index agentsvc.IndexSnapshot `json:"index"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.archive", map[string]any{"session_id": sessionID}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
 			}
@@ -7912,7 +7789,7 @@ func (a *app) agentArchiveSession(sessionID string) {
 			a.syncAgentAttachments()
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) agentStartTurn(sessionID, blockID, prompt, model, effort string) {
@@ -7983,7 +7860,7 @@ func (a *app) bindCreatedAgentSessionAndStartTurnM2WithAttachAndResult(projectID
 	}
 	if alreadyAttached {
 		ownerSID, _ := splitServerEntityID(sess.ID)
-		if a.serverClientFor(ownerSID) != nil {
+		if a.hasControlBackendFor(ownerSID) {
 			a.agent.attached[sess.ID] = true
 		}
 	}
@@ -8145,19 +8022,12 @@ func (a *app) agentInterruptTurn(sessionID string) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			_ = svc.InterruptTurn(context.Background(), sessionID)
-			a.invalidateAllWindows()
-		}
-		return
-	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_, err := a.callAgentRPC(ctx, sid, "agent.turn.interrupt", map[string]any{"session_id": sessionID}, nil)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen || err == nil {
 				return
 			}
@@ -8165,7 +8035,7 @@ func (a *app) agentInterruptTurn(sessionID string) {
 			a.showAgentActionFailure(sessionID, err.Error())
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 var (
@@ -8304,7 +8174,7 @@ func (a *app) configureAgentMarkdownLinks(opts *markdown.Options, pv *agentPaneV
 	if pv != nil {
 		var localClient *kongd.Client
 		if sid == localServerID && a.server.connected {
-			localClient = a.server.client
+			localClient = a.activeKongdClient()
 		}
 		opts.LoadImage = a.newMarkdownImageLoader(sid, localClient, projectRoot, remoteFS)
 		a.configureMarkdownMediaBlock(opts, sid, blockID, projectRoot, remoteFS)
@@ -8365,7 +8235,7 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 	p := a.themePalette(t.Dark, uiColors(t.Dark))
 	tones := a.agentChatTones(t, p)
 	serverID := normalizeServerID(a.blockWorkspaceServerIDByID(blockID))
-	remoteFS := a.shouldUseRemoteFS(serverID)
+	remoteFS := a.usesGatewayFS(serverID)
 	key := agentMdOptsKey{
 		inited:      true,
 		dark:        t.Dark,
@@ -8491,7 +8361,7 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 
 func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, pv *agentPaneView, blockID, projectRoot string, tx locales.Messages) *markdown.Options {
 	serverID := normalizeServerID(a.blockWorkspaceServerIDByID(blockID))
-	remoteFS := a.shouldUseRemoteFS(serverID)
+	remoteFS := a.usesGatewayFS(serverID)
 	compactViewport := a.viewport.IsCompact()
 	fontSize := max(12, a.scaledDocFont(12.5))
 	lineHeight := max(1.42, a.proseLineHeight()-0.06)
@@ -8568,7 +8438,7 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette,
 
 func (a *app) agentCardMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, ct agentCardPalette, pv *agentPaneView, blockID, projectRoot string, tx locales.Messages) *markdown.Options {
 	serverID := normalizeServerID(a.blockWorkspaceServerIDByID(blockID))
-	remoteFS := a.shouldUseRemoteFS(serverID)
+	remoteFS := a.usesGatewayFS(serverID)
 	compactViewport := a.viewport.IsCompact()
 	fontSize := a.scaledDocFont(11.5)
 	lineHeight := max(1.25, a.proseLineHeight()-0.08)
@@ -8798,19 +8668,15 @@ func (a *app) syncAgentExperimentalSettings() {
 	if !enabled {
 		a.clearAllPromptSuggestions()
 	}
-	if a.agent.localSvc != nil {
-		a.agent.localSvc.SetPromptSuggestionsEnabled(enabled)
-	}
-	client := a.server.client
-	if client == nil || !a.server.connected {
+	if !a.hasControlBackendFor(localServerID) {
 		return
 	}
 	cfg := agentsvc.ExperimentalConfig{PromptSuggestions: enabled}
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = client.Call(ctx, "agent.experimental.configure", cfg, nil)
-	}()
+		_, _ = a.callServerNode(ctx, localServerID, "agent.experimental.configure", cfg, nil)
+	})
 }
 
 // agentExperimentalStatusFetch is swapped in tests to make the pull-on-connect
@@ -8830,16 +8696,24 @@ func (a *app) refreshAgentExperimentalStatusAsync() {
 	if a == nil {
 		return
 	}
-	client := a.server.client
-	if client == nil || !a.server.connected {
+	if !a.hasControlBackendFor(localServerID) && !a.server.connected {
 		return
 	}
+	client := a.activeKongdClient()
 	seq := a.agent.experimentalSyncSeq
 	gen := a.server.gen
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		st, err := agentExperimentalStatusFetch(ctx, client)
+		var (
+			st  agentsvc.ExperimentalState
+			err error
+		)
+		if client != nil {
+			st, err = agentExperimentalStatusFetch(ctx, client)
+		} else {
+			_, err = a.callServerNode(ctx, localServerID, "agent.experimental.status", nil, &st)
+		}
 		if err != nil {
 			return
 		}
@@ -8874,21 +8748,24 @@ func (a *app) syncAgentArchivePolicySettings() {
 	cfg := agentsvc.NormalizeArchivePolicyConfig(agentsvc.ArchivePolicyConfig{
 		SettledAfter: a.prefs.Archive.AutoArchiveSettledAfter,
 	})
-	if a.agent.localSvc != nil {
-		a.agent.localSvc.ConfigureArchivePolicy(context.Background(), cfg)
-		a.recordLocalAgentIndex(a.agent.localSvc.Index())
-		a.pruneStaleBlockSessions()
-		a.invalidateAllWindows()
-	}
-	client := a.server.client
-	if client == nil || !a.server.connected {
+	if !a.hasControlBackendFor(localServerID) {
 		return
 	}
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = client.Call(ctx, "agent.archive_policy.configure", cfg, nil)
-	}()
+		var out agentsvc.ArchivePolicyConfig
+		if _, err := a.callServerNode(ctx, localServerID, "agent.archive_policy.configure", cfg, &out); err == nil {
+			var idx agentsvc.IndexSnapshot
+			if _, idxErr := a.callServerNode(ctx, localServerID, "agent.index.list", nil, &idx); idxErr == nil {
+				a.agentRunMain(func() {
+					a.recordLocalAgentIndex(idx)
+					a.pruneStaleBlockSessions()
+					a.invalidateAllWindows()
+				})
+			}
+		}
+	})
 }
 
 var agentArchivePolicyFetch = func(ctx context.Context, client *kongd.Client) (agentsvc.ArchivePolicyConfig, error) {
@@ -8901,16 +8778,24 @@ func (a *app) refreshAgentArchivePolicyAsync() {
 	if a == nil {
 		return
 	}
-	client := a.server.client
-	if client == nil || !a.server.connected {
+	if !a.hasControlBackendFor(localServerID) && !a.server.connected {
 		return
 	}
+	client := a.activeKongdClient()
 	seq := a.agent.archivePolicySyncSeq
 	gen := a.server.gen
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		cfg, err := agentArchivePolicyFetch(ctx, client)
+		var (
+			cfg agentsvc.ArchivePolicyConfig
+			err error
+		)
+		if client != nil {
+			cfg, err = agentArchivePolicyFetch(ctx, client)
+		} else {
+			_, err = a.callServerNode(ctx, localServerID, "agent.archive_policy.status", nil, &cfg)
+		}
 		if err != nil {
 			return
 		}

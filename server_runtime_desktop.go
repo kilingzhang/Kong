@@ -26,6 +26,8 @@ func (a *app) isTestManagedServer(stateDir string) bool {
 	return creationWithE2E || strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != "" || kongd.IsIsolatedStateDir(stateDir)
 }
 
+func (*app) triggerMobileAutoConnectIfNeeded() {}
+
 func (a *app) isTestAutoQuit() bool {
 	if creationWithE2E || strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != "" {
 		return true
@@ -74,11 +76,11 @@ func (a *app) stopIsolatedServerIfIdle() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	if client := a.server.client; client != nil && a.server.status.ExitEmpty {
-		_, _ = client.CallRaw(ctx, "server.stop", map[string]any{"if_idle": true, "force": true})
+	if gw := a.gateway(); gw != nil && a.server.status.ExitEmpty {
+		_, _, _ = gw.CallNodeRaw(ctx, "", "server.stop", map[string]any{"if_idle": true, "force": true})
 		return
 	}
-	if a.server.client == nil && strings.TrimSpace(a.server.cfg.StateDir) != "" && kongd.IsIsolatedStateDir(a.server.cfg.StateDir) {
+	if a.gateway() == nil && strings.TrimSpace(a.server.cfg.StateDir) != "" && kongd.IsIsolatedStateDir(a.server.cfg.StateDir) {
 		probeCtx, probeCancel := context.WithTimeout(ctx, 300*time.Millisecond)
 		st, err := kongd.ProbeStatus(probeCtx, a.server.cfg.SocketPath)
 		probeCancel()
@@ -89,20 +91,20 @@ func (a *app) stopIsolatedServerIfIdle() {
 }
 
 func (a *app) remoteHostStore() remoteHostStore {
-	if !a.server.connected || a.server.client == nil {
+	cli := a.activeKongdClient()
+	if !a.server.connected || cli == nil {
 		return nil
 	}
-	return a.server.client
+	return cli
 }
 
-func remoteServerMissing(err error) bool { return errors.Is(err, sshtunnel.ErrRemoteKongMissing) }
 
 func (a *app) installRemoteServerOverSSH(serverID string, onDone func(error)) {
 	sid := normalizeServerID(serverID)
-	a.hub.mu.Lock()
-	st := a.hub.conns[sid]
+	a.gw.mu.Lock()
+	st := a.gw.nodes[sid]
 	if st == nil || st.installing {
-		a.hub.mu.Unlock()
+		a.gw.mu.Unlock()
 		return
 	}
 	var sshEndpoint string
@@ -113,7 +115,7 @@ func (a *app) installRemoteServerOverSSH(serverID string, onDone func(error)) {
 		}
 	}
 	if sshEndpoint == "" {
-		a.hub.mu.Unlock()
+		a.gw.mu.Unlock()
 		if onDone != nil {
 			onDone(errors.New("no ssh:// endpoint configured for this host"))
 		}
@@ -122,7 +124,7 @@ func (a *app) installRemoteServerOverSSH(serverID string, onDone func(error)) {
 	st.installing = true
 	st.lastErr = ""
 	rec := st.record
-	a.hub.mu.Unlock()
+	a.gw.mu.Unlock()
 	a.invalidateAllWindows()
 
 	go func() {
@@ -135,16 +137,15 @@ func (a *app) installRemoteServerOverSSH(serverID string, onDone func(error)) {
 			AskpassHandler: a.sshPrompts.HandlerForHost(sid, rec.Label),
 		})
 		mygo.RunOnMain(func() {
-			a.hub.mu.Lock()
-			if cur := a.hub.conns[sid]; cur != nil {
+			a.gw.mu.Lock()
+			if cur := a.gw.nodes[sid]; cur != nil {
 				cur.installing = false
 				if err != nil {
 					cur.lastErr = err.Error()
 				} else {
-					cur.needsInstall = false
 				}
 			}
-			a.hub.mu.Unlock()
+			a.gw.mu.Unlock()
 			if err == nil {
 				a.retryRemoteHostAsync(sid)
 			}
@@ -156,4 +157,5 @@ func (a *app) installRemoteServerOverSSH(serverID string, onDone func(error)) {
 	}()
 }
 
-// qualifyCodexIndex namespaces all Project/Session IDs belonging to a remote server.
+func (*app) startOrUpdateMobileHostConnector(bool) {}
+func (*app) notifyMobileSessionLost(error)         {}

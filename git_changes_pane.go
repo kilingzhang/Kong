@@ -876,7 +876,8 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 						if a.viewport.DockedComposer && !a.viewport.KeyboardOpen && a.viewport.HWBottom > 0 {
 							diffPadBot += a.viewport.HWBottom
 						}
-						diffCol := ui.Column(c).MinWidthPercent(100).Padding(0, 0, diffPadBot, 0)
+						diffCol := ui.Column(c.Key("changes-diff-col-"+blk.ID+"-"+selFile.Path)).MinWidthPercent(100).Padding(0, 0, diffPadBot, 0).Selectable()
+						a.attachPanelSelectable(c, blk.ID, textSelectionSource{Kind: "diff", FilePath: selFile.Path}, diffCol)
 						if gp.softWrap {
 							diffCol.FillWidth().MinWidth(0)
 						}
@@ -1143,6 +1144,9 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			})
 		}
 		a.renderDiffReviewEditorModal(c, p, tones, tx, blk)
+		if a.rightPanelOwningSubBlock(blk.ID) == "" {
+			a.renderPanelSelectionOverlay(c, t, p, tones, tx, blk, nil, col, "changes-"+gp.selectedPath)
+		}
 	})
 	_ = time.Now // keep import cleanly aligned if future timestamps are shown
 }

@@ -426,14 +426,12 @@ func (a *app) readImageEditorSourceBytes(serverID string, m agentsvc.MediaInput)
 	}
 	if m.Path != "" {
 		sid := normalizeServerID(serverID)
-		if a.shouldUseRemoteFS(sid) {
-			if rc := a.serverClientFor(sid); rc != nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				data, _, truncated, err := readRemoteFileBytes(ctx, rc, m.Path, filePreviewMaxImageSize)
-				cancel()
-				if err == nil && !truncated && len(data) > 0 {
-					return data, filepath.Ext(m.Path), nil
-				}
+		if a.usesGatewayFS(sid) && a.hasControlBackendFor(sid) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			data, _, truncated, err := a.readNodeFileBytes(ctx, sid, m.Path, filePreviewMaxImageSize)
+			cancel()
+			if err == nil && !truncated && len(data) > 0 {
+				return data, filepath.Ext(m.Path), nil
 			}
 		}
 		data, err := os.ReadFile(m.Path)
@@ -785,11 +783,8 @@ func (a *app) agentReplaceMediaImage(
 			checkedAt:   now,
 			lastUsedAt:  now,
 		}
-		cacheKey := savedPath
 		sid := normalizeServerID(target.serverID)
-		if a.shouldUseRemoteFS(sid) {
-			cacheKey = qualifyServerEntityID(sid, savedPath)
-		}
+		cacheKey := qualifyServerEntityID(sid, savedPath)
 		a.agent.imageThumbCache[cacheKey] = entry
 		a.agent.imageThumbCache[savedPath] = entry
 	}

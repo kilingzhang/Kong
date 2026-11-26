@@ -95,6 +95,61 @@ func TestComposerSkillTokenScan(t *testing.T) {
 	}
 }
 
+func TestRyugiExtensionSkillPopupAndInlineTokenRecognition(t *testing.T) {
+	// 1. In artifacts_only mode, only artifacts + interface-craft exist (no literal "ryugi" skill).
+	artifactsOnlySkills := []agentsvc.SkillMeta{
+		{
+			Name:             "artifacts",
+			Description:      "Use when seeing decides faster than reading — or when they paste a Ryugi Cloud link.",
+			ShortDescription: "Use when seeing decides faster than reading — UI directions or mockups to choose between...",
+			Path:             "/tmp/extensions/ryugi/current/skills/artifacts/SKILL.md",
+			Scope:            "extension:ryugi",
+			Enabled:          true,
+		},
+		{
+			Name:             "interface-craft",
+			Description:      "Use when a visible product interface needs design judgment.",
+			ShortDescription: "Use when a visible product interface needs design judgment.",
+			Path:             "/tmp/extensions/ryugi/current/skills/interface-craft/SKILL.md",
+			Scope:            "extension:ryugi",
+			Enabled:          true,
+		},
+	}
+
+	// "$ryugi", "$ryugi:interface-craft", and "$ryugi帮我画图" (adjacent CJK without space) must all resolve!
+	tokens := agentScanSkillTokens("请用 $ryugi 和 $ryugi:interface-craft 以及 $ryugi帮我画图", artifactsOnlySkills)
+	if len(tokens) != 3 {
+		t.Fatalf("expected 3 recognized Ryugi tokens, got %+v", tokens)
+	}
+	if tokens[0].name != "artifacts" || tokens[1].name != "interface-craft" || tokens[2].name != "artifacts" {
+		t.Fatalf("unexpected resolved token names: %+v", tokens)
+	}
+	merged := agentMergeTypedSkills("$ryugi 帮我做个架构图", artifactsOnlySkills, nil)
+	if len(merged) != 1 || merged[0].Name != "artifacts" || merged[0].Path != "/tmp/extensions/ryugi/current/skills/artifacts/SKILL.md" {
+		t.Fatalf("expected agentMergeTypedSkills to attach artifacts skill for $ryugi, got %+v", merged)
+	}
+
+	// 2. Verify composer $ryugi popup lists both Ryugi skills with "ryugi" badge and selects primary skill on Enter.
+	a, tt, _ := newSkillPreviewHarness(t)
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blk := a.ensureLayout().Blocks[blkID]
+	proj, _ := a.agentPaneProject(blk)
+	a.agent.skillsByProject[proj.ID] = artifactsOnlySkills
+	pv := a.agent.ensurePaneView(blkID)
+
+	click(t, tt, a.msg().AgentComposerPlaceholder())
+	tt.Type("$ryugi")
+	tt.Frame()
+	if !tt.HasText("artifacts") || !tt.HasText("interface-craft") || !tt.HasText("ryugi") {
+		t.Fatalf("expected $ryugi popup to list artifacts & interface-craft with ryugi badge, texts=%v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if len(pv.selectedSkills) != 1 || pv.selectedSkills[0].Name != "artifacts" {
+		t.Fatalf("expected Enter on $ryugi to select primary Ryugi skill 'artifacts', got %+v", pv.selectedSkills)
+	}
+}
+
 func TestComposerSkillTokenHoverCardAndInstructions(t *testing.T) {
 	a, tt, skillPath := newSkillPreviewHarness(t)
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID

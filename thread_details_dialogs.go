@@ -1,19 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"os"
-	"os/exec"
-	"path"
-	"runtime"
-	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -51,20 +43,21 @@ func projectScriptIconRef(icon string) iconRef {
 	}
 }
 
-// cachedLocalDevServers inspects listening TCP ports whose working directory is
-// inside the active project workspace on demand when ThreadDetailsPanel or Browser
-// surface is visible. Zero background timers or subprocesses run when hidden or idle.
+// cachedLocalDevServers queries listening TCP ports on the target session's
+// owning node via workspace.ports.list RPC on demand when ThreadDetailsPanel or
+// Browser surface is visible. Zero client-side lsof subprocesses and zero
+// background timers run when hidden or idle.
 func (a *app) cachedLocalDevServers(chatBlk *UIBlock) []localDevServerEntry {
-	if a == nil || chatBlk == nil || !a.runtimeReady || !a.isDesktopPlatform() {
+	if a == nil || chatBlk == nil {
 		return nil
 	}
 	sid, root, _, _ := a.agentBlockEffectiveServerAndRoot(chatBlk)
 	cleanRoot := strings.TrimSpace(root)
-	if a.shouldUseRemoteFS(sid) || cleanRoot == "" {
+	if cleanRoot == "" || a.gateway() == nil {
 		return nil
 	}
-
-	if a.localServersCache.rootKey == cleanRoot && !a.localServersCache.checkedAt.IsZero() && time.Since(a.localServersCache.checkedAt) < 8*time.Second {
+	cacheKey := normalizeServerID(sid) + "\x00" + cleanRoot
+	if a.localServersCache.rootKey == cacheKey && !a.localServersCache.checkedAt.IsZero() && time.Since(a.localServersCache.checkedAt) < 8*time.Second {
 		return a.localServersCache.servers
 	}
 	if a.localServersCache.loading {
@@ -72,10 +65,24 @@ func (a *app) cachedLocalDevServers(chatBlk *UIBlock) []localDevServerEntry {
 	}
 
 	a.localServersCache.loading = true
-	a.localServersCache.rootKey = cleanRoot
+	a.localServersCache.rootKey = cacheKey
 	go func() {
-		found := discoverListeningWorkspacePorts(cleanRoot)
-		mygo.RunOnMain(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		var out kongd.WorkspacePortsListOutput
+		_, err := a.callNode(ctx, sid, "workspace.ports.list", kongd.WorkspacePortsListInput{RootPath: cleanRoot}, &out)
+		cancel()
+		var found []localDevServerEntry
+		if err == nil {
+			found = make([]localDevServerEntry, 0, len(out.Ports))
+			for _, p := range out.Ports {
+				found = append(found, localDevServerEntry{
+					PID:     p.PID,
+					Port:    p.Port,
+					Command: p.Command,
+				})
+			}
+		}
+		a.postHubUIUpdate(func() {
 			a.localServersCache.loading = false
 			a.localServersCache.checkedAt = time.Now()
 			prevChanged := len(a.localServersCache.servers) != len(found)
@@ -96,126 +103,27 @@ func (a *app) cachedLocalDevServers(chatBlk *UIBlock) []localDevServerEntry {
 	return a.localServersCache.servers
 }
 
-func discoverListeningWorkspacePorts(workspaceRoot string) []localDevServerEntry {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	lsofBin, err := exec.LookPath("lsof")
-	if err != nil || workspaceRoot == "" {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	// Step 1: single batched pass of listening TCP sockets on this machine.
-	var listenOut bytes.Buffer
-	cmd := exec.CommandContext(ctx, lsofBin, "-Pan", "-iTCP", "-sTCP:LISTEN", "-Fpcn")
-	cmd.Stdout = &listenOut
-	_ = cmd.Run()
-
-	type rawListener struct {
-		pid  int
-		comm string
-		port int
-	}
-	var listeners []rawListener
-	pidSet := make(map[int]bool)
-	selfPID := os.Getpid()
-	curPID := 0
-	curComm := ""
-	for _, line := range strings.Split(listenOut.String(), "\n") {
-		if len(line) < 2 {
-			continue
-		}
-		switch line[0] {
-		case 'p':
-			curPID, _ = strconv.Atoi(line[1:])
-			curComm = ""
-		case 'c':
-			curComm = line[1:]
-		case 'n':
-			if curPID <= 1 || curPID == selfPID || strings.EqualFold(curComm, "Kong") {
-				continue
-			}
-			idx := strings.LastIndexByte(line, ':')
-			if idx < 0 {
-				continue
-			}
-			port, pErr := strconv.Atoi(line[idx+1:])
-			if pErr != nil || port < 1024 || port > 65535 {
-				continue
-			}
-			pidSet[curPID] = true
-			listeners = append(listeners, rawListener{pid: curPID, comm: curComm, port: port})
-		}
-	}
-	if len(listeners) == 0 {
-		return nil
-	}
-
-	// Step 2: single batched cwd lookup for candidate listener PIDs.
-	var pidArg strings.Builder
-	first := true
-	for pid := range pidSet {
-		if !first {
-			pidArg.WriteByte(',')
-		}
-		first = false
-		pidArg.WriteString(strconv.Itoa(pid))
-	}
-	var cwdOut bytes.Buffer
-	cwdCmd := exec.CommandContext(ctx, lsofBin, "-Pan", "-a", "-d", "cwd", "-p", pidArg.String(), "-Fn")
-	cwdCmd.Stdout = &cwdOut
-	_ = cwdCmd.Run()
-
-	inWorkspace := make(map[int]bool)
-	cleanRoot := strings.TrimRight(workspaceRoot, "/")
-	curPID = 0
-	for _, line := range strings.Split(cwdOut.String(), "\n") {
-		if len(line) < 2 {
-			continue
-		}
-		switch line[0] {
-		case 'p':
-			curPID, _ = strconv.Atoi(line[1:])
-		case 'n':
-			dir := strings.TrimRight(line[1:], "/")
-			if curPID > 0 && (dir == cleanRoot || strings.HasPrefix(dir, cleanRoot+"/")) {
-				inWorkspace[curPID] = true
-			}
-		}
-	}
-
-	seenPorts := make(map[int]bool)
-	var entries []localDevServerEntry
-	for _, l := range listeners {
-		if !inWorkspace[l.pid] || seenPorts[l.port] {
-			continue
-		}
-		seenPorts[l.port] = true
-		entries = append(entries, localDevServerEntry{
-			PID:     l.pid,
-			Port:    l.port,
-			Command: path.Base(l.comm),
-		})
-	}
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Port < entries[j].Port
-	})
-	return entries
-}
-
-func stopLocalDevServerProcess(pid int) {
-	if pid <= 1 {
+func (a *app) stopWorkspaceDevServer(chatBlk *UIBlock, pid int) {
+	if a == nil || chatBlk == nil || pid <= 1 {
 		return
 	}
-	if proc, err := os.FindProcess(pid); err == nil && proc != nil {
-		if runtime.GOOS == "windows" {
-			_ = proc.Kill()
-			return
-		}
-		_ = proc.Signal(syscall.SIGTERM)
+	sid, root, _, _ := a.agentBlockEffectiveServerAndRoot(chatBlk)
+	cleanRoot := strings.TrimSpace(root)
+	if cleanRoot == "" || a.gateway() == nil {
+		return
 	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		_, _, _ = a.callNodeRaw(ctx, sid, "workspace.ports.stop", kongd.WorkspacePortStopInput{
+			RootPath: cleanRoot,
+			PID:      pid,
+		})
+		cancel()
+		a.postHubUIUpdate(func() {
+			a.localServersCache.checkedAt = time.Time{}
+			a.invalidateAllWindows()
+		})
+	}()
 }
 
 func (a *app) openThreadDetailsScriptModal(pv *agentPaneView, editScript *agentsvc.ProjectScript) {

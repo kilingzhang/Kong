@@ -19,21 +19,26 @@ func (a *app) personalIrohRelaysSnapshot() ([]kongd.CustomIrohRelay, bool) {
 	if len(a.prefs.Network.IrohRelays) > 0 || a.prefs.Network.IrohRelaysUpdatedAtUnix > 0 {
 		return append([]kongd.CustomIrohRelay(nil), a.prefs.Network.IrohRelays...), a.prefs.Network.IrohDisableDefaultRelays
 	}
-	draft := a.server.draft
-	if sid := a.settings.editingRemotePrefsID; sid != "" {
+	tryDraft := func(draft kongd.ServerSettings) ([]kongd.CustomIrohRelay, bool, bool) {
+		if len(draft.IrohRelays) > 0 {
+			return append([]kongd.CustomIrohRelay(nil), draft.IrohRelays...), draft.IrohDisableDefaultRelays, true
+		}
+		if strings.TrimSpace(draft.IrohRelayURL) != "" {
+			if parsed, err := kongd.ParseLegacyIrohRelayCSV(draft.IrohRelayURL); err == nil && len(parsed) > 0 {
+				return parsed, draft.IrohDisableDefaultRelays, true
+			}
+		}
+		return nil, false, false
+	}
+	if sid := a.effectiveSettingsTarget(); sid != localServerID {
 		if r := a.remoteDeviceSettings(sid); r != nil {
-			draft = r.draft
-		} else {
-			draft = kongd.ServerSettings{}
+			if relays, disableDef, ok := tryDraft(r.draft); ok {
+				return relays, disableDef
+			}
 		}
 	}
-	if len(draft.IrohRelays) > 0 {
-		return append([]kongd.CustomIrohRelay(nil), draft.IrohRelays...), draft.IrohDisableDefaultRelays
-	}
-	if strings.TrimSpace(draft.IrohRelayURL) != "" {
-		if parsed, err := kongd.ParseLegacyIrohRelayCSV(draft.IrohRelayURL); err == nil {
-			return parsed, draft.IrohDisableDefaultRelays
-		}
+	if relays, disableDef, ok := tryDraft(a.server.draft); ok {
+		return relays, disableDef
 	}
 	return nil, a.prefs.Network.IrohDisableDefaultRelays
 }
@@ -58,7 +63,15 @@ func (a *app) applyPersonalIrohRelaysToClient() {
 // existing desktop kongd settings.json when preferences.json has never stored
 // personal Iroh relays yet.
 func (a *app) adoptServerIrohRelaysIfPrefsEmpty(st kongd.ServerSettings) {
-	if a.prefs.Network.IrohRelaysUpdatedAtUnix > 0 || len(a.prefs.Network.IrohRelays) > 0 {
+	if a.gateway() != nil {
+		a.gw.mu.RLock()
+		loaded := a.gw.meshProfileLoaded
+		a.gw.mu.RUnlock()
+		if !loaded {
+			return
+		}
+	}
+	if a.prefs.Network.IrohRelaysUpdatedAtUnix > 0 || len(a.prefs.Network.IrohRelays) > 0 || a.prefs.Network.IrohDisableDefaultRelays {
 		return
 	}
 	relays, _, err := kongd.NormalizeCustomIrohRelays(st.IrohRelays, st.IrohRelayURL)
@@ -90,7 +103,7 @@ func (a *app) syncPersonalIrohRelaysToServer() {
 		a.server.draft.IrohRelayURL = wantCSV
 		a.server.draft.IrohDisableDefaultRelays = wantDisableDef
 	}
-	if !a.server.connected || a.server.client == nil ||
+	if !a.server.connected || a.gateway() == nil ||
 		a.server.connecting || a.server.stopping || a.server.stopRequested {
 		return
 	}
@@ -122,7 +135,6 @@ func (a *app) commitPersonalIrohRelays(relays []kongd.CustomIrohRelay, disableDe
 	a.server.draft.IrohDisableDefaultRelays = disableDefaultRelays
 	a.applyPersonalIrohRelaysToClient()
 	a.syncPersonalIrohRelaysToServer()
-	a.pushPersonalIrohRelaysToCloudAsync()
 	a.invalidateAllWindows()
 	return nil
 }

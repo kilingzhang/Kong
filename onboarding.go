@@ -4,12 +4,14 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/kongd"
 	"kong/locales"
 )
 
@@ -62,6 +64,7 @@ type onboardingFluidState struct {
 type onboardingState struct {
 	open            bool
 	replay          bool
+	promptChecked   bool
 	step            int
 	stepDir         int
 	stepChangedAt   time.Time
@@ -294,7 +297,26 @@ func (a *app) shouldShowOnboardingOnLaunch(showByDefault bool) bool {
 	if os.Getenv("KONG_OPEN_ONBOARDING") == "1" {
 		return true
 	}
-	return showByDefault && !a.prefs.Interface.OnboardingCompleted
+	if !showByDefault || a.prefs.Interface.OnboardingCompleted {
+		return false
+	}
+	a.gw.mu.RLock()
+	store := a.gw.bootstrapStore
+	a.gw.mu.RUnlock()
+	if store != nil && (store.OnboardingDismissed() || len(store.List()) > 0) {
+		return false
+	}
+	return true
+}
+
+func (a *app) maybeOpenOnboardingAfterBootstrap(showByDefault bool) {
+	if a == nil || a.launchOpts.Canary || a.onboarding.open || a.onboarding.promptChecked {
+		return
+	}
+	a.onboarding.promptChecked = true
+	if a.shouldShowOnboardingOnLaunch(showByDefault) {
+		a.startOnboarding(false)
+	}
 }
 
 func (a *app) startOnboarding(replay bool) {
@@ -339,10 +361,56 @@ func (a *app) setOnboardingStep(next int, now time.Time) {
 	a.refreshMain()
 }
 
+func (a *app) applyLocalNodeOnboarding(nc kongd.NodeConfig) {
+	if a == nil || !a.isDesktopPlatform() {
+		return
+	}
+	if nc.OnboardingCompleted {
+		a.prefs.Interface.OnboardingCompleted = true
+		a.onboarding.promptChecked = true
+		if a.onboarding.open && !a.onboarding.replay {
+			a.onboarding.open = false
+		}
+		return
+	}
+	if a.prefs.Interface.OnboardingCompleted {
+		return
+	}
+	showOnboardingByDefault := runtime.GOOS != "darwin" || currentCreationBundleMeta(a).ReleaseBuild
+	a.maybeOpenOnboardingAfterBootstrap(showOnboardingByDefault)
+}
+
+func (a *app) pushLocalOnboardingCompletedAsync() {
+	if a == nil || !a.isDesktopPlatform() {
+		return
+	}
+	nc, _ := a.nodeConfigFor(localServerID)
+	if nc.OnboardingCompleted {
+		return
+	}
+	nc.OnboardingCompleted = true
+	a.storeNodeConfig(localServerID, nc)
+	a.pushNodeConfigToGatewayAsync(localServerID, nc, nil, false, nil)
+}
+
 func (a *app) completeOnboarding() {
 	a.onboarding.open = false
+	a.onboarding.promptChecked = true
 	a.prefs.Interface.OnboardingCompleted = true
-	a.preferencesChanged()
+	if !a.isDesktopPlatform() {
+		a.gw.mu.RLock()
+		store := a.gw.bootstrapStore
+		a.gw.mu.RUnlock()
+		if store != nil {
+			_ = store.SetOnboardingDismissed(true)
+		}
+	} else if a.persistSettings {
+		a.pushLocalOnboardingCompletedAsync()
+	}
+	a.refreshMain()
+	if a.settingsWin != nil {
+		a.settingsWin.Invalidate()
+	}
 }
 
 func (a *app) modalVisibilityProgress(root ui.Element, c *ui.Context, key string, open bool) float32 {
@@ -1371,6 +1439,18 @@ func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p uiPalette,
 	}
 	if !a.isDesktopPlatform() {
 		hosts := a.remoteHostsSnapshot()
+		connectedCount := len(hosts)
+		if a.server.connected && connectedCount == 0 {
+			connectedCount = 1
+		}
+		a.gw.mu.RLock()
+		gwStore := a.gw.bootstrapStore
+		a.gw.mu.RUnlock()
+		if gwStore != nil {
+			if n := len(gwStore.List()); n > connectedCount {
+				connectedCount = n
+			}
+		}
 		services := c.Services()
 		a.renderOnboardingCard(c, "onboard-card-ready", t, p, compact, func() {
 			ui.Column(c).Gap(4).Children(func() {
@@ -1383,8 +1463,8 @@ func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p uiPalette,
 				Padding(12).Gap(8).Children(func() {
 				statusLabel := tx.OnboardingMobileStatusNone()
 				statusCol := p.Info
-				if len(hosts) > 0 {
-					statusLabel = tx.OnboardingMobileStatusSaved(len(hosts))
+				if connectedCount > 0 {
+					statusLabel = tx.OnboardingMobileStatusSaved(connectedCount)
 					statusCol = p.Success
 				}
 				a.renderOnboardingStatusRow(c, p, statusCol, statusLabel, false, disableMotion)
@@ -1395,7 +1475,7 @@ func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p uiPalette,
 			narrowBtn := vp.UsableW < 520
 			ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
 				var scanBtn ui.Element
-				if len(hosts) == 0 {
+				if connectedCount == 0 {
 					scanBtn = settingsPrimaryButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
 				} else {
 					scanBtn = settingsButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
@@ -1418,7 +1498,7 @@ func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p uiPalette,
 				a.renderOnboardingSecondaryBtn(c, p, tones, "onboard-back-2", tx.OnboardingBack(), func() {
 					a.setOnboardingStep(onboardStepAppearance, c.Now())
 				})
-				if len(hosts) == 0 {
+				if connectedCount == 0 {
 					a.renderOnboardingSecondaryBtn(c, p, tones, "onboard-enter-kong", tx.OnboardingEnterKong(), a.completeOnboarding)
 				} else {
 					a.renderOnboardingPrimaryCTA(c, p, "onboard-enter-kong", tx.OnboardingEnterKong(), disableMotion, a.completeOnboarding)

@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo/plugins/permissionflow"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 	"kong/internal/mobilevoice"
 )
 
@@ -425,7 +426,7 @@ func (a *app) agentResolvedAudioSource(serverID, pathOrURI string) string {
 		return source
 	}
 	sid := normalizeServerID(serverID)
-	if !a.shouldUseRemoteFS(sid) {
+	if !a.usesGatewayFS(sid) || a.canOpenInLocalHostShell(sid) {
 		return source
 	}
 	key := qualifyServerEntityID(sid, source)
@@ -444,7 +445,7 @@ func (a *app) agentRemoteAudioLoading(serverID, pathOrURI string) bool {
 		return false
 	}
 	sid := normalizeServerID(serverID)
-	if !a.shouldUseRemoteFS(sid) {
+	if !a.usesGatewayFS(sid) || a.canOpenInLocalHostShell(sid) {
 		return false
 	}
 	key := qualifyServerEntityID(sid, source)
@@ -467,7 +468,7 @@ func (a *app) agentToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 		return
 	}
 	sid := normalizeServerID(serverID)
-	if !a.shouldUseRemoteFS(sid) {
+	if !a.usesGatewayFS(sid) || a.canOpenInLocalHostShell(sid) {
 		a.agentToggleAudioPlayback(source)
 		return
 	}
@@ -483,8 +484,7 @@ func (a *app) agentToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 	if loading {
 		return
 	}
-	client := a.serverClientFor(sid)
-	if client == nil {
+	if !a.hasControlBackendFor(sid) {
 		if fileExistsOnDisk(source) {
 			a.agentToggleAudioPlayback(source)
 		}
@@ -501,7 +501,8 @@ func (a *app) agentToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 	fetchAndPlay := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		st, err := client.FSStat(ctx, source)
+		var st kongd.FSStatOutput
+		_, err := a.callServerNode(ctx, sid, "fs.stat", kongd.FSStatInput{Path: source}, &st)
 		var localPath string
 		if err == nil {
 			if !st.Exists || st.IsDir {
@@ -519,7 +520,7 @@ func (a *app) agentToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 						modTime = parsed
 					}
 				}
-				localPath, err = a.fetchRemoteMediaToCache(ctx, client, sid, source, st.Size, modTime, filePreviewMaxRemoteAudioSize, ".wav")
+				localPath, err = a.fetchNodeMediaToCache(ctx, sid, source, st.Size, modTime, filePreviewMaxRemoteAudioSize, ".wav")
 			}
 		} else if fileExistsOnDisk(source) {
 			localPath = source

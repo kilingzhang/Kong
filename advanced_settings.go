@@ -2,7 +2,6 @@ package main
 
 import (
 	"reflect"
-	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -31,37 +30,90 @@ func (a *app) settingsDifferFromDefaults() bool {
 	want.Interface.OnboardingCompleted = false
 	want.Composer.LastProjectID = ""
 	want.Composer.Projects = nil
-	want.Interface.normalize()
-	want.Network.normalize()
+	normalizeAllPreferences(&want)
 	want.Network.RelaySource = relaySourceOff
+	normalizeAllPreferences(&p)
+	if p.Network.RelaySource == "" {
+		p.Network.RelaySource = relaySourceOff
+	}
+	if len(p.Shortcuts.Recorded) == 0 {
+		p.Shortcuts.Recorded = nil
+	}
+	if len(p.Shortcuts.Order) == 0 {
+		p.Shortcuts.Order = nil
+	}
+	if len(p.Shortcuts.FileBindings) == 0 {
+		p.Shortcuts.FileBindings = nil
+	}
+	if len(p.RemoteDesktop.QuickInputs) == 0 {
+		p.RemoteDesktop.QuickInputs = nil
+	}
+	if len(p.RemoteDesktop.HiddenToolbar) == 0 {
+		p.RemoteDesktop.HiddenToolbar = nil
+	}
+	if len(p.Usage.HiddenProviders) == 0 {
+		p.Usage.HiddenProviders = nil
+	}
+	if len(p.Interface.FavoriteModels) == 0 {
+		p.Interface.FavoriteModels = nil
+	}
+	if len(p.Interface.ThreadDetailsItems) == 0 {
+		p.Interface.ThreadDetailsItems = nil
+	}
+	if len(p.Interface.PreferredScriptByProject) == 0 {
+		p.Interface.PreferredScriptByProject = nil
+	}
+	if len(want.Shortcuts.Recorded) == 0 {
+		want.Shortcuts.Recorded = nil
+	}
+	if len(want.RemoteDesktop.QuickInputs) == 0 {
+		want.RemoteDesktop.QuickInputs = nil
+	}
 	return !reflect.DeepEqual(p, want)
 }
 
-// advancedSettings holds developer tools, diagnostics, experiments, and
-// app-wide reset controls.
+// advancedSettings holds Creation Mode, local logs/reset, and drill-down
+// subpages for Creative Workshop and Developer & debug tools.
 func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	s := &a.settings
 	target := a.effectiveSettingsTarget()
-	creationSupported := target == localServerID && a.isDesktopPlatform() && runtime.GOOS == "darwin"
+	creationSupported := target == localServerID && a.targetSupportsCreationMode(target)
 	if creationSupported && a.settings.subpage == "creative_workshop" {
 		a.creationWorkshopSubpage(c, p, card)
 		return
 	}
+	if a.settings.subpage == "system_advanced" {
+		a.systemDebugAdvancedSection(c, p, card)
+		return
+	}
+
+	firstSection := true
 	if creationSupported {
 		a.creationSettings(c, p, card)
+		firstSection = false
 	}
-	a.labsSettings(c, p, card, !creationSupported)
-	a.logsSettings(c, p, card, false)
 
 	now := c.Now()
 	done := !s.resetDoneUntil.IsZero() && now.Before(s.resetDoneUntil) && (s.resetDoneTarget == "" || s.resetDoneTarget == target)
 	if done {
 		c.After(s.resetDoneUntil.Sub(now))
 	}
-	settingsHeading(c, p, tx.AdvancedResetHeading())
+
+	settingsHeading(c, p, tx.SystemLogsAndResetHeading(), firstSection)
+	if target == localServerID {
+		a.renderPendingCrashBanner(c, p)
+	}
 	custom := a.settingsDifferFromDefaults()
 	settingsCard(c, card, func() {
+		if target == localServerID {
+			a.logsSummaryRows(c, p)
+			settingsRule(c, p)
+		}
+		settingsDrillRow(c, "system-open-advanced", p, tx.SystemDebugRowTitle(), tx.SystemDebugRowHint(), "", func() {
+			a.settings.navigateSubpage("system_advanced")
+		})
+		settingsRule(c, p)
 		settingsRow(c, p, tx.AdvancedResetTitle(), tx.AdvancedResetDesc(), func() {
 			btn := settingsDangerButton(c, "advanced-reset-all", p, tx.AdvancedResetAction()).
 				Disabled(!custom).
@@ -76,9 +128,7 @@ func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	})
 	if done {
 		settingsFootnote(c, p, "✓ "+tx.AdvancedResetDone())
-		return
 	}
-	settingsFootnote(c, p, tx.AdvancedResetFootnote())
 }
 
 // resetAllSettings puts every preferences page back to its defaults and
@@ -86,6 +136,11 @@ func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 // content, and the welcome guide and update checks are one-time state rather
 // than settings, so they survive the reset.
 func (a *app) resetAllSettings(now time.Time) {
+	a.resetAllSettingsForTarget(localServerID, now)
+}
+
+func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
+	target = normalizeServerID(target)
 	customThemes := a.prefs.Themes.Custom
 	onboarded := a.prefs.Interface.OnboardingCompleted
 	skippedVersion := a.prefs.Updates.SkippedVersion
@@ -115,25 +170,19 @@ func (a *app) resetAllSettings(now time.Time) {
 	a.sidebarWidth = a.prefs.Interface.SidebarWidth
 
 	a.setLanguage(a.prefs.Interface.Language)
-	if a.settings.editingRemotePrefsID == "" {
-		a.cancelShortcutRecording()
-		a.updateAppIcon()
-		a.syncShortcutMenu()
-	}
-	if remoteSID := a.settings.editingRemotePrefsID; remoteSID != "" {
-		if integrationsChanged {
-			a.resetRemoteRuntimePolicies(remoteSID)
-		}
-		a.configureExperimentalPromptSuggestionsForTarget(remoteSID, a.prefs.Developer.PromptSuggestions)
-		a.configureArchivePolicyForTarget(remoteSID, a.prefs.Archive.AutoArchiveSettledAfter)
-		a.settings.resetDoneTarget = remoteSID
+	a.cancelShortcutRecording()
+	a.updateAppIcon()
+	a.syncShortcutMenu()
+	if target != localServerID {
+		a.resetRemoteRuntimePolicies(target)
+		a.settings.resetDoneTarget = target
 		a.settings.resetDoneUntil = now.Add(2400 * time.Millisecond)
 		a.invalidateAllWindows()
 		return
 	}
 	// The running service keeps its own copy of the Codex binary config, and
 	// syncs it back into preferences, so a reset has to reach it as well.
-	if integrationsChanged && (a.server.connected && a.server.client != nil || a.agent.localSvc != nil) {
+	if integrationsChanged && a.hasControlBackendFor(localServerID) {
 		a.configureCodexBinaryConfig(agentsvc.CodexBinaryConfig{
 			Mode:               agentsvc.BinaryModeAuto,
 			Channel:            agentsvc.BinaryChannelStable,
@@ -151,9 +200,6 @@ func (a *app) resetAllSettings(now time.Time) {
 	a.syncAgentExperimentalSettings()
 	a.syncAgentArchivePolicySettings()
 	a.syncRelaySelectionIfNeeded()
-	if !platformDesktop {
-		a.saveDeviceRelayURLAsync("")
-	}
 	a.settings.resetDoneTarget = localServerID
 	a.settings.resetDoneUntil = now.Add(2400 * time.Millisecond)
 	a.invalidateAllWindows()
@@ -203,9 +249,7 @@ func (a *app) settingsResetConfirmation(c *ui.Context, p uiPalette) {
 					now := c.Now()
 					cancel()
 					a.cancelShortcutRecording()
-					a.withTargetSettingsAction(target, func() {
-						a.resetAllSettings(now)
-					})
+					a.resetAllSettingsForTarget(target, now)
 				})
 			})
 		})

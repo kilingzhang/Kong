@@ -231,6 +231,7 @@ func TestServerSettingsShowsPendingUpdateRow(t *testing.T) {
 		Version: "0.0.1", APIRevision: 0,
 	}
 	a.server.updatePending = true
+	a.settings.navigate(settingsCategoryIndex("devices"))
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
 	if !tt.HasText("Server update ready") {
@@ -260,6 +261,7 @@ func TestServerSettingsFallsBackToVersionRowWithoutBuildDomain(t *testing.T) {
 		Running: true, PID: 4242, InstanceID: "inst-version",
 		Version: "0.0.1", APIRevision: 0,
 	}
+	a.settings.navigate(settingsCategoryIndex("devices"))
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
 	if !tt.HasText("New API features are available") {

@@ -386,3 +386,53 @@ func TestAgentPullFallbackAutoRecoversProseToolStepsAndOmittedSteps(t *testing.T
 		writeRender(t, renderDir, "pull-fallback-recovered.png", tt)
 	}
 }
+
+func TestAgentOlderTurnsPreservesTruncatedWhenActiveBoundaryNotPersistedYet(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("paging-live-boundary", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Live Boundary Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	a.bindActivePaneToSession(sess.ID)
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.truncated = true
+	sv.activeTurnID = "turn-live"
+	sv.oldestLoadedTurnID = "turn-live"
+	sv.items = []*agentRenderItem{{
+		ID: "cmd-live", TurnID: "turn-live", Kind: "command", Command: "echo running", Status: "running",
+	}}
+	sv.rebuildItemIndexes()
+	tt.Frame()
+
+	// Simulate an older server returning empty turns before turn-live is flushed to disk.
+	a.applyAgentOlderTurns(sess.ID, agentsvc.OlderTurnsResult{Turns: nil, HasMore: false})
+	tt.Frame()
+
+	if !sv.truncated {
+		t.Fatal("expected sv.truncated preserved while oldestLoadedTurnID is still the active turn")
+	}
+	if !sv.olderAutoDeferred() {
+		t.Fatal("expected automatic scroll-top retry deferred while the same turn remains active")
+	}
+	if !tt.HasText("Load earlier turns") {
+		t.Fatal("expected Load earlier turns button to remain visible")
+	}
+
+	// Once the active turn completes, olderAutoDeferred clears automatically.
+	sv.activeTurnID = ""
+	if sv.olderAutoDeferred() {
+		t.Fatal("expected olderAutoDeferred to clear once activeTurnID ends")
+	}
+}

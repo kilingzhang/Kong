@@ -236,3 +236,89 @@ func TestAgentCitationCommentEditing(t *testing.T) {
 		t.Fatal("Cmd+Enter in the comment editor must send without splitting the pane")
 	}
 }
+
+func TestAgentCitationCommentMobileSheet(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lang string
+		dark bool
+	}{
+		{name: "light-zh", lang: "zh-Hans", dark: false},
+		{name: "dark-en", lang: "en", dark: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newAgentTestHarness(t, nil)
+			a := newApp()
+			a.prefs.Interface.Language = tc.lang
+			a.setTestAgentService(h.svc)
+			proj, _, err := h.svc.AddProject("kong-repo", h.repoDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess, snap, err := h.svc.CreateSession(proj.ID, "Mobile citation", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.applyAgentIndex(snap)
+			tt := newTester(t, a)
+			tt.SetSize(390, 844)
+			tt.SetDark(tc.dark)
+			tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true})
+			if os.Getenv("KONG_RENDER_DIR") != "" {
+				tt.SetScale(2)
+			}
+			a.bindActivePaneToSession(sess.ID)
+			tt.Frame()
+
+			sv := a.agent.ensureSessionView(sess.ID)
+			sv.items = []*agentRenderItem{
+				{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
+				{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+					Text: "Alpha beta gamma delta epsilon zeta eta theta."},
+			}
+			sv.contentSeq++
+			tt.Frame()
+
+			blockID := a.ensureLayout().activeWindow().FocusedBlockID
+			pv := a.agent.panes[blockID]
+			cit := assistantCitation{
+				Version:       assistantCitationVersion,
+				EnvironmentID: localServerID,
+				ThreadID:      sess.ID,
+				MessageID:     "a1",
+				Text:          "Alpha beta gamma delta epsilon",
+				Start:         0,
+				End:           30,
+			}
+			pv.draft = serializeAssistantCitation(cit) + " "
+			pv.openNewAgentCitationComment(cit, 0, 0, assistantCitationRuneLen(pv.draft), ui.Rect{X: 24, Y: 200, W: 180, H: 24}, "")
+			tt.Frame()
+			tt.Frame()
+
+			tx := a.msg()
+			if !hasAccessContaining(tt, tx.AgentCitationAddComment()) {
+				t.Fatalf("mobile citation sheet missing title %q", tx.AgentCitationAddComment())
+			}
+			if !hasAccessContaining(tt, "Alpha beta gamma") {
+				t.Fatal("mobile citation sheet missing quoted excerpt preview")
+			}
+			cancelBtn, okCancel := tt.AccessByRole(ui.RoleButton, tx.AgentCitationCancel())
+			saveBtn, okSave := tt.AccessByRole(ui.RoleButton, tx.AgentCitationSave())
+			if !okCancel || !okSave {
+				t.Fatalf("mobile citation sheet missing Cancel/Save buttons: cancel=%v save=%v", okCancel, okSave)
+			}
+			if saveBtn.Bounds.H != 40 || cancelBtn.Bounds.H != 40 || saveBtn.Bounds.W <= saveBtn.Bounds.H || cancelBtn.Bounds.W <= cancelBtn.Bounds.H {
+				t.Fatalf("unexpected mobile button proportions: cancel=%+v save=%+v", cancelBtn.Bounds, saveBtn.Bounds)
+			}
+			saveCitationSnapshot(t, tt, "mobile-sheet-"+tc.name)
+
+			tt.Type("Needs clarification")
+			tt.Frame()
+			click(t, tt, tx.AgentCitationSave())
+			tt.Frame()
+			if pv.citationComment != nil || !strings.Contains(pv.draft, "Needs+clarification") {
+				t.Fatalf("mobile sheet did not save comment: %q", pv.draft)
+			}
+		})
+	}
+}

@@ -168,18 +168,7 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 		t.Fatalf("non-extension browser surface mutated on language switch: %q", plainSurf.ExtensionLocale)
 	}
 
-	// Editing a remote host's preferences must not flip local Ryugi preview language.
-	a.settings.editingRemotePrefsID = "remote-1"
-	a.settings.localLocaleOverride = "zh-Hans"
-	a.setLanguage("en")
-	if inlinePage.surface.ExtensionLocale != "zh-CN" || a.extUI.bridge.AcceptLanguageHeader() != "zh-CN,zh;q=0.9,en;q=0.8" {
-		t.Fatalf("remote prefs edit changed local extension locale: surface=%q header=%q",
-			inlinePage.surface.ExtensionLocale, a.extUI.bridge.AcceptLanguageHeader())
-	}
-
-	// Clearing remote edit mode and switching local language back to English updates immediately.
-	a.settings.editingRemotePrefsID = ""
-	a.settings.localLocaleOverride = ""
+	// Switching language back to English updates immediately.
 	a.setLanguage("en")
 	if inlinePage.surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" || a.extUI.bridge.AcceptLanguageHeader() != "en-US,en;q=0.9" {
 		t.Fatalf("after en switch: inline=%q mobile=%q header=%q",

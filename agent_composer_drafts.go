@@ -1,10 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -15,12 +14,9 @@ import (
 	"github.com/egoist/mygo"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 )
 
 const (
-	composerDraftsFileName     = "composer_drafts.json"
-	composerDraftsFileVersion  = 1
 	composerDraftsMaxEntries   = 256
 	composerDraftFlushDebounce = 250 * time.Millisecond
 )
@@ -83,8 +79,8 @@ type composerDraftSnapshot struct {
 
 type composerDraftsState struct {
 	loaded          bool
-	loadedPath      string
 	entries         map[string]persistedComposerDraft
+	pendingKeys     map[string]bool // keys modified since last RPC sync (true=put, false=delete)
 	dirty           bool
 	timer           *time.Timer
 	latestQueuedSeq atomic.Uint64
@@ -108,45 +104,6 @@ func agentUnboundDraftKey(projectID string) string {
 	return "draft:" + pid
 }
 
-func (a *app) agentComposerDraftsPath() string {
-	if a == nil || a.launchOpts.Canary {
-		return ""
-	}
-	var dir string
-	if d := strings.TrimSpace(a.agent.stateDir); d != "" {
-		dir = d
-	} else if d := strings.TrimSpace(a.server.cfg.StateDir); d != "" {
-		dir = d
-	} else if svc, ok := a.agent.localSvc.(interface{ StateDir() string }); ok && strings.TrimSpace(svc.StateDir()) != "" {
-		dir = svc.StateDir()
-	} else if d := strings.TrimSpace(os.Getenv("KONG_STATE_DIR")); d != "" {
-		dir = d
-	} else if pref := strings.TrimSpace(os.Getenv("KONG_PREFERENCES_PATH")); pref != "" {
-		dir = filepath.Dir(pref)
-	} else if platformDesktop {
-		if d, err := kongd.DefaultStateDir(); err == nil && strings.TrimSpace(d) != "" {
-			dir = d
-		}
-	} else if a.runtimeReady && mygo.App != nil {
-		if d, err := mygo.App.Path(mygo.PathUserData); err == nil && strings.TrimSpace(d) != "" {
-			dir = d
-		}
-	}
-	if strings.TrimSpace(dir) == "" {
-		if pref := strings.TrimSpace(preferencesPath()); pref != "" {
-			dir = filepath.Dir(pref)
-		}
-	}
-	if strings.TrimSpace(dir) == "" {
-		return ""
-	}
-	clean := filepath.Clean(dir)
-	if isProductionStateDirForTestProcess(clean) {
-		return ""
-	}
-	return filepath.Join(clean, composerDraftsFileName)
-}
-
 func (a *app) composerDraftsNow() time.Time {
 	if a != nil && a.agent.composerDrafts.nowFn != nil {
 		return a.agent.composerDrafts.nowFn()
@@ -154,47 +111,42 @@ func (a *app) composerDraftsNow() time.Time {
 	return time.Now()
 }
 
+func ensureComposerDraftsLoadedLocked(st *composerDraftsState) {
+	if st == nil || st.loaded {
+		return
+	}
+	st.loaded = true
+	if st.entries == nil {
+		st.entries = make(map[string]persistedComposerDraft)
+	}
+	if st.pendingKeys == nil {
+		st.pendingKeys = make(map[string]bool)
+	}
+}
+
 func (a *app) ensureComposerDraftsLoaded() {
 	if a == nil {
 		return
 	}
 	st := &a.agent.composerDrafts
-	path := a.agentComposerDraftsPath()
-	if st.loaded && st.loadedPath == path {
-		return
+	st.writeMu.Lock()
+	ensureComposerDraftsLoadedLocked(st)
+	st.writeMu.Unlock()
+}
+
+func (a *app) getPersistedComposerDraft(key string) (persistedComposerDraft, bool) {
+	if a == nil || key == "" {
+		return persistedComposerDraft{}, false
 	}
-	st.loaded = true
-	st.loadedPath = path
-	st.entries = make(map[string]persistedComposerDraft)
-	st.dirty = false
-	if path == "" {
-		return
+	st := &a.agent.composerDrafts
+	st.writeMu.Lock()
+	ensureComposerDraftsLoadedLocked(st)
+	d, ok := st.entries[key]
+	if ok {
+		d = clonePersistedComposerDraft(d)
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	var doc composerDraftsFile
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return
-	}
-	if doc.Version != composerDraftsFileVersion || len(doc.Drafts) == 0 {
-		return
-	}
-	for k, d := range doc.Drafts {
-		cleanKey := strings.TrimSpace(k)
-		if cleanKey == "" {
-			cleanKey = strings.TrimSpace(d.Key)
-		}
-		if cleanKey == "" {
-			continue
-		}
-		d.Key = cleanKey
-		if !persistedComposerDraftHasContent(d) {
-			continue
-		}
-		st.entries[cleanKey] = clonePersistedComposerDraft(d)
-	}
+	st.writeMu.Unlock()
+	return d, ok
 }
 
 func clonePersistedComposerDraft(d persistedComposerDraft) persistedComposerDraft {
@@ -443,7 +395,7 @@ func buildPersistedComposerDraftFromSessionView(sessionID string, sv *agentSessi
 	return buildPersistedComposerDraftFromPane(agentSessionDraftKey(sessionID), sessionID, "", tmp, nowMs)
 }
 
-func applyPersistedDraftToPane(d persistedComposerDraft, pv *agentPaneView) {
+func applyPersistedDraftFieldsToPane(d persistedComposerDraft, pv *agentPaneView) {
 	if pv == nil {
 		return
 	}
@@ -474,7 +426,34 @@ func applyPersistedDraftToPane(d persistedComposerDraft, pv *agentPaneView) {
 	pv.reqOtherSelected = cloneAgentBoolMap(d.ReqOtherSelected)
 	pv.reqOtherText = cloneAgentStringMap(d.ReqOtherText)
 	pv.reqMultiSelect = cloneAgentBoolMap(d.ReqMultiSelect)
+}
+
+func applyPersistedDraftToPane(d persistedComposerDraft, pv *agentPaneView) {
+	if pv == nil {
+		return
+	}
+	applyPersistedDraftFieldsToPane(d, pv)
 	pv.resetComposerTransientM2()
+}
+
+func persistedDraftMatchesPane(key string, d persistedComposerDraft, pv *agentPaneView) bool {
+	if pv == nil {
+		return true
+	}
+	projected := agentPaneView{
+		engineOverride:           pv.engineOverride,
+		modelOverride:            pv.modelOverride,
+		effortOverride:           pv.effortOverride,
+		contextWindowOverride:    pv.contextWindowOverride,
+		alwaysThinkingOverride:   cloneBoolPtr(pv.alwaysThinkingOverride),
+		ultracodeOverride:        cloneBoolPtr(pv.ultracodeOverride),
+		providerInstanceOverride: pv.providerInstanceOverride,
+	}
+	applyPersistedDraftFieldsToPane(d, &projected)
+	return composerDraftSnapshotsEqual(
+		captureComposerDraftSnapshot(key, pv),
+		captureComposerDraftSnapshot(key, &projected),
+	)
 }
 
 func applyPersistedDraftToSessionView(d persistedComposerDraft, sv *agentSessionView) {
@@ -530,6 +509,9 @@ func (a *app) agentDraftProjectIDForPane(blk *UIBlock, pv *agentPaneView, fallba
 }
 
 func (a *app) composerDraftKeyForPane(blk *UIBlock, pv *agentPaneView, fallbackProjectID string) (key, sessionID, projectID string) {
+	if isDraftSideChatBlock(blk) {
+		return "", "", ""
+	}
 	if blk != nil && blk.SessionID != "" {
 		return agentSessionDraftKey(blk.SessionID), blk.SessionID, ""
 	}
@@ -541,16 +523,22 @@ func (a *app) setPersistedComposerDraft(key string, entry persistedComposerDraft
 	if a == nil || key == "" {
 		return false
 	}
-	a.ensureComposerDraftsLoaded()
 	st := &a.agent.composerDrafts
+	st.writeMu.Lock()
+	defer st.writeMu.Unlock()
+	ensureComposerDraftsLoadedLocked(st)
 	if st.entries == nil {
 		st.entries = make(map[string]persistedComposerDraft)
+	}
+	if st.pendingKeys == nil {
+		st.pendingKeys = make(map[string]bool)
 	}
 	if !ok {
 		if _, exists := st.entries[key]; !exists {
 			return false
 		}
 		delete(st.entries, key)
+		st.pendingKeys[key] = false
 		st.dirty = true
 		return true
 	}
@@ -559,6 +547,7 @@ func (a *app) setPersistedComposerDraft(key string, entry persistedComposerDraft
 		return false
 	}
 	st.entries[key] = clonePersistedComposerDraft(entry)
+	st.pendingKeys[key] = true
 	if len(st.entries) > composerDraftsMaxEntries {
 		pruneOldestPersistedComposerDrafts(st.entries, composerDraftsMaxEntries)
 	}
@@ -599,6 +588,8 @@ func (a *app) scheduleComposerDraftFlush() {
 		return
 	}
 	st := &a.agent.composerDrafts
+	st.writeMu.Lock()
+	defer st.writeMu.Unlock()
 	if !st.dirty {
 		return
 	}
@@ -613,72 +604,154 @@ func (a *app) scheduleComposerDraftFlush() {
 	})
 }
 
-func (a *app) prepareComposerDraftWriteLocked() (path string, data []byte, remove bool, seq uint64, shouldWrite bool) {
-	if a == nil {
-		return "", nil, false, 0, false
-	}
-	a.ensureComposerDraftsLoaded()
-	st := &a.agent.composerDrafts
-	if !st.dirty {
-		return "", nil, false, 0, false
-	}
-	path = a.agentComposerDraftsPath()
-	st.dirty = false
-	if path == "" {
-		return "", nil, false, 0, false
-	}
-	seq = st.latestQueuedSeq.Add(1)
-	if len(st.entries) == 0 {
-		return path, nil, true, seq, true
-	}
-	payload := composerDraftsFile{
-		Version: composerDraftsFileVersion,
-		Drafts:  make(map[string]persistedComposerDraft, len(st.entries)),
-	}
-	for k, v := range st.entries {
-		payload.Drafts[k] = clonePersistedComposerDraft(v)
-	}
-	encoded, err := json.MarshalIndent(payload, "", "  ")
-	if err != nil {
-		return "", nil, false, 0, false
-	}
-	encoded = append(encoded, '\n')
-	return path, encoded, false, seq, true
+type composerDraftRPCMutation struct {
+	nodeID string
+	key    string
+	put    bool
+	draft  agentsvc.ComposerDraft
 }
 
-func writeComposerDraftsFile(path string, data []byte, remove bool, seq uint64, mu *sync.Mutex, latestSeq *atomic.Uint64) {
-	if path == "" {
+func unqualifyComposerDraftKey(key string) string {
+	k := strings.TrimSpace(key)
+	if strings.HasPrefix(k, "sess:") {
+		_, raw := splitServerEntityID(strings.TrimPrefix(k, "sess:"))
+		if raw != "" {
+			return "sess:" + raw
+		}
+	}
+	if strings.HasPrefix(k, "draft:") {
+		rest := strings.TrimPrefix(k, "draft:")
+		if rest == "_default" {
+			return "draft:_default"
+		}
+		_, raw := splitServerEntityID(rest)
+		if raw != "" {
+			return "draft:" + raw
+		}
+	}
+	return k
+}
+
+func qualifyComposerDraftKey(serverID, key string) string {
+	k := strings.TrimSpace(key)
+	sid := normalizeServerID(serverID)
+	if k == "" || sid == localServerID {
+		return unqualifyComposerDraftKey(k)
+	}
+	if strings.HasPrefix(k, "sess:") {
+		_, raw := splitServerEntityID(strings.TrimPrefix(k, "sess:"))
+		if raw != "" {
+			return "sess:" + qualifyServerEntityID(sid, raw)
+		}
+	}
+	if strings.HasPrefix(k, "draft:") {
+		rest := strings.TrimPrefix(k, "draft:")
+		if rest == "_default" {
+			return "draft:_default"
+		}
+		_, raw := splitServerEntityID(rest)
+		if raw != "" {
+			return "draft:" + qualifyServerEntityID(sid, raw)
+		}
+	}
+	return k
+}
+
+func persistedToAgentsvcDraft(d persistedComposerDraft) agentsvc.ComposerDraft {
+	_, rawSession := splitServerEntityID(d.SessionID)
+	_, rawProject := splitServerEntityID(d.ProjectID)
+	return agentsvc.ComposerDraft{
+		Key:                      unqualifyComposerDraftKey(d.Key),
+		SessionID:                rawSession,
+		ProjectID:                rawProject,
+		Draft:                    d.Draft,
+		EngineOverride:           d.EngineOverride,
+		ModelOverride:            d.ModelOverride,
+		EffortOverride:           d.EffortOverride,
+		SandboxOverride:          d.SandboxOverride,
+		ContextWindowOverride:    d.ContextWindowOverride,
+		AlwaysThinkingOverride:   cloneBoolPtr(d.AlwaysThinkingOverride),
+		UltracodeOverride:        cloneBoolPtr(d.UltracodeOverride),
+		ProviderInstanceOverride: d.ProviderInstanceOverride,
+		Attachments:              cloneAgentStrings(d.Attachments),
+		Media:                    cloneAgentMedia(d.Media),
+		SelectedSkills:           cloneAgentSkills(d.SelectedSkills),
+		Mentions:                 cloneAgentMentions(d.Mentions),
+		ReqActiveID:              d.ReqActiveID,
+		ReqQuestionIdx:           d.ReqQuestionIdx,
+		ReqScopeSession:          d.ReqScopeSession,
+		ReqDraftAnswers:          cloneAgentStringSliceMap(d.ReqDraftAnswers),
+		ReqOtherSelected:         cloneAgentBoolMap(d.ReqOtherSelected),
+		ReqOtherText:             cloneAgentStringMap(d.ReqOtherText),
+		ReqMultiSelect:           cloneAgentBoolMap(d.ReqMultiSelect),
+		UpdatedAtMs:              d.UpdatedAtMs,
+	}
+}
+
+func draftKeyOwnerNodeID(key string, entry persistedComposerDraft) string {
+	if entry.SessionID != "" {
+		sid, _ := splitServerEntityID(entry.SessionID)
+		return sid
+	}
+	if entry.ProjectID != "" {
+		sid, _ := splitServerEntityID(entry.ProjectID)
+		return sid
+	}
+	if strings.HasPrefix(key, "sess:") {
+		sid, _ := splitServerEntityID(strings.TrimPrefix(key, "sess:"))
+		return sid
+	}
+	if strings.HasPrefix(key, "draft:") {
+		sid, _ := splitServerEntityID(strings.TrimPrefix(key, "draft:"))
+		return sid
+	}
+	return localServerID
+}
+
+func (a *app) drainComposerDraftRPCMutations() []composerDraftRPCMutation {
+	if a == nil {
+		return nil
+	}
+	st := &a.agent.composerDrafts
+	st.writeMu.Lock()
+	defer st.writeMu.Unlock()
+	ensureComposerDraftsLoadedLocked(st)
+	if !st.dirty && len(st.pendingKeys) == 0 {
+		return nil
+	}
+	st.dirty = false
+	if len(st.pendingKeys) == 0 {
+		return nil
+	}
+	ops := make([]composerDraftRPCMutation, 0, len(st.pendingKeys))
+	for key, isPut := range st.pendingKeys {
+		entry := st.entries[key]
+		op := composerDraftRPCMutation{
+			nodeID: draftKeyOwnerNodeID(key, entry),
+			key:    unqualifyComposerDraftKey(key),
+			put:    isPut,
+		}
+		if isPut {
+			op.draft = persistedToAgentsvcDraft(entry)
+		}
+		ops = append(ops, op)
+	}
+	clear(st.pendingKeys)
+	return ops
+}
+
+func (a *app) sendComposerDraftRPCMutations(ops []composerDraftRPCMutation) {
+	if len(ops) == 0 || a.gateway() == nil {
 		return
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if seq != latestSeq.Load() {
-		return
-	}
-	if remove {
-		_ = os.Remove(path)
-		return
-	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return
-	}
-	f, err := os.CreateTemp(dir, ".composer-drafts-*.tmp")
-	if err != nil {
-		return
-	}
-	tmpName := f.Name()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpName)
-		return
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
+	for _, op := range ops {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		if op.put {
+			_, _, _ = a.callNodeRaw(ctx, op.nodeID, "draft.put", map[string]any{"draft": op.draft})
+		} else {
+			_, _, _ = a.callNodeRaw(ctx, op.nodeID, "draft.delete", map[string]any{"key": op.key})
+		}
+		cancel()
 	}
 }
 
@@ -687,15 +760,121 @@ func (a *app) flushComposerDraftsAsync() {
 		return
 	}
 	st := &a.agent.composerDrafts
+	st.writeMu.Lock()
 	if st.timer != nil {
 		st.timer.Stop()
 		st.timer = nil
 	}
-	path, data, remove, seq, ok := a.prepareComposerDraftWriteLocked()
-	if !ok {
+	st.writeMu.Unlock()
+	ops := a.drainComposerDraftRPCMutations()
+	if len(ops) == 0 {
 		return
 	}
-	go writeComposerDraftsFile(path, data, remove, seq, &st.writeMu, &st.latestQueuedSeq)
+	a.runAgentRPC(func() { a.sendComposerDraftRPCMutations(ops) })
+}
+
+func (a *app) hasPendingComposerDraftMutation(key string) bool {
+	if a == nil || key == "" {
+		return false
+	}
+	st := &a.agent.composerDrafts
+	st.writeMu.Lock()
+	defer st.writeMu.Unlock()
+	_, pending := st.pendingKeys[key]
+	return pending
+}
+
+// handleServerDraftChangedEvent applies live draft_changed updates broadcast by
+// any mesh node so open composer panes stay synchronized across devices.
+func (a *app) handleServerDraftChangedEvent(nodeID string, raw json.RawMessage) {
+	if a == nil || len(raw) == 0 {
+		return
+	}
+	var ev agentsvc.DraftEvent
+	if err := json.Unmarshal(raw, &ev); err != nil || strings.TrimSpace(ev.Key) == "" {
+		return
+	}
+	sid := normalizeServerID(nodeID)
+	qKey := qualifyComposerDraftKey(sid, ev.Key)
+	// Ignore stale server broadcasts while a newer local mutation for this key
+	// is waiting in the debounce queue to be flushed.
+	if a.hasPendingComposerDraftMutation(qKey) {
+		return
+	}
+	if ev.Action == "delete" || ev.Draft == nil {
+		st := &a.agent.composerDrafts
+		st.writeMu.Lock()
+		ensureComposerDraftsLoadedLocked(st)
+		delete(st.entries, qKey)
+		st.writeMu.Unlock()
+		a.applyLiveComposerDraftToOpenPanes(qKey, persistedComposerDraft{}, false)
+		return
+	}
+	d := *ev.Draft
+	a.applyServerDraftsSnapshot(sid, map[string]agentsvc.ComposerDraft{ev.Key: d})
+	if updated, ok := a.getPersistedComposerDraft(qKey); ok {
+		a.applyLiveComposerDraftToOpenPanes(qKey, updated, true)
+	}
+}
+
+func (a *app) applyLiveComposerDraftToOpenPanes(key string, entry persistedComposerDraft, hasEntry bool) {
+	if a == nil || key == "" {
+		return
+	}
+	changed := false
+	if strings.HasPrefix(key, "sess:") {
+		sessID := strings.TrimPrefix(key, "sess:")
+		if sv := a.agent.sessions[sessID]; sv != nil {
+			if hasEntry {
+				applyPersistedDraftToSessionView(entry, sv)
+			} else {
+				applyPersistedDraftToSessionView(persistedComposerDraft{}, sv)
+				sv.hasSavedPaneState = false
+			}
+		}
+	}
+	target := persistedComposerDraft{Key: key}
+	if hasEntry {
+		target = entry
+	}
+	wl := a.ensureLayout()
+	for blockID, pv := range a.agent.panes {
+		if pv == nil {
+			continue
+		}
+		var blk *UIBlock
+		if wl != nil {
+			blk = wl.Blocks[blockID]
+		}
+		if blk == nil || blk.Kind != blockKindAgentChat {
+			continue
+		}
+		paneKey, _, _ := a.composerDraftKeyForPane(blk, pv, "")
+		if paneKey != key {
+			continue
+		}
+		curSnap := captureComposerDraftSnapshot(paneKey, pv)
+		// Do not clobber unsaved local edits currently being typed in this pane.
+		if !composerDraftSnapshotsEqual(curSnap, pv.lastSyncedDraft) {
+			continue
+		}
+		// Skip self-echoes / identical server broadcasts so active transient UI
+		// (citation comment editor, trigger popups, selection highlights) is not reset.
+		if persistedDraftMatchesPane(paneKey, target, pv) {
+			pv.draftRestoredKey = key
+			continue
+		}
+		if pv.citationComment != nil || pv.pendingTextReplace != nil {
+			continue
+		}
+		applyPersistedDraftToPane(target, pv)
+		pv.draftRestoredKey = key
+		pv.lastSyncedDraft = captureComposerDraftSnapshot(key, pv)
+		changed = true
+	}
+	if changed {
+		a.invalidateAllWindows()
+	}
 }
 
 func (a *app) syncAllOpenPanesToComposerDrafts() {
@@ -715,6 +894,14 @@ func (a *app) syncAllOpenPanesToComposerDrafts() {
 			for _, stash := range a.term.sessionLayouts {
 				if stash != nil && stash.Blocks[blockID] != nil {
 					blk = stash.Blocks[blockID]
+					break
+				}
+			}
+		}
+		if blk == nil {
+			for _, hidden := range a.hiddenRightPanels {
+				if hidden != nil && hidden.SubBlocks[blockID] != nil {
+					blk = hidden.SubBlocks[blockID]
 					break
 				}
 			}
@@ -742,15 +929,21 @@ func (a *app) flushComposerDraftsNow() {
 	}
 	a.syncAllOpenPanesToComposerDrafts()
 	st := &a.agent.composerDrafts
+	st.writeMu.Lock()
 	if st.timer != nil {
 		st.timer.Stop()
 		st.timer = nil
 	}
-	path, data, remove, seq, ok := a.prepareComposerDraftWriteLocked()
-	if !ok {
+	st.writeMu.Unlock()
+	ops := a.drainComposerDraftRPCMutations()
+	if len(ops) == 0 {
 		return
 	}
-	writeComposerDraftsFile(path, data, remove, seq, &st.writeMu, &st.latestQueuedSeq)
+	if a.runtimeReady {
+		a.runAgentRPC(func() { a.sendComposerDraftRPCMutations(ops) })
+	} else {
+		a.sendComposerDraftRPCMutations(ops)
+	}
 }
 
 func (a *app) syncComposerDraftForPane(blk *UIBlock, pv *agentPaneView) {
@@ -850,9 +1043,8 @@ func (a *app) restorePersistedSessionDraftToView(sessionID string, sv *agentSess
 	if a == nil || sessionID == "" || sv == nil || sv.hasSavedPaneState {
 		return false
 	}
-	a.ensureComposerDraftsLoaded()
 	key := agentSessionDraftKey(sessionID)
-	d, ok := a.agent.composerDrafts.entries[key]
+	d, ok := a.getPersistedComposerDraft(key)
 	if !ok {
 		return false
 	}
@@ -864,9 +1056,8 @@ func (a *app) restorePersistedUnboundDraftToPane(projectID string, pv *agentPane
 	if a == nil || pv == nil {
 		return false
 	}
-	a.ensureComposerDraftsLoaded()
 	key := agentUnboundDraftKey(projectID)
-	d, ok := a.agent.composerDrafts.entries[key]
+	d, ok := a.getPersistedComposerDraft(key)
 	if !ok {
 		pv.draftRestoredKey = key
 		pv.lastSyncedDraft = captureComposerDraftSnapshot(key, pv)
@@ -911,9 +1102,8 @@ func (a *app) restoreComposerDraftMissingFieldsForPane(blk *UIBlock, pv *agentPa
 	if a == nil || blk == nil || pv == nil || blk.Kind != blockKindAgentChat {
 		return
 	}
-	a.ensureComposerDraftsLoaded()
 	key, _, _ := a.composerDraftKeyForPane(blk, pv, "")
-	d, ok := a.agent.composerDrafts.entries[key]
+	d, ok := a.getPersistedComposerDraft(key)
 	if !ok {
 		return
 	}

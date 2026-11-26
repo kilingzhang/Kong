@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/creation"
 	"kong/locales"
 )
@@ -701,10 +700,10 @@ func (a *app) renderCreationHeaderStatusPill(c *ui.Context, t *ui.Theme, p uiPal
 							}
 							creationPopoverButton(c, p, tones, surf, "creation-apply-btn", applyLabel, true, st.BuildRunning || a.creation.applying, disableMotion, func() {
 								if !disableMotion {
-										a.creation.ritualBurstAt = c.Now()
-									}
-									a.applyPendingCreationBuild()
-								})
+									a.creation.ritualBurstAt = c.Now()
+								}
+								a.applyPendingCreationBuild()
+							})
 						}
 					})
 				})
@@ -986,51 +985,47 @@ func (a *app) creationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					})
 			})
 		})
-		settingsRule(c, p)
 		setupPrompt, setupBtn, sourceOnly := creationSetupPromptAndAction(tx, st)
-		tcDetail := tx.CreationToolchainReadyBadge()
-		switch {
-		case st.SourceInstalling:
-			tcDetail = tx.CreationDownloadingSource(st.SourceStage, int(math.Round(float64(clamp01(float32(st.SourceProgress))*100))))
-		case st.ToolchainInstalling:
-			tcDetail = tx.CreationToolchainInstalling(st.ToolchainStage, int(math.Round(float64(clamp01(float32(st.ToolchainProgress))*100))))
-		case setupPrompt != "":
-			tcDetail = setupPrompt
-		}
-		settingsRow(c, p, tx.CreationEnvRow(), tcDetail, func() {
+		if setupPrompt != "" || st.SourceInstalling || st.ToolchainInstalling {
+			settingsRule(c, p)
+			tcDetail := setupPrompt
 			switch {
-			case st.SourceInstalling || st.ToolchainInstalling:
-				btnText := setupBtn
-				if btnText == "" {
-					btnText = tx.CreationToolchainSetupAction()
-				}
-				settingsButton(c, "dev-setup-tc", p, btnText).Disabled(true)
-			case setupPrompt != "":
-				settingsButton(c, "dev-setup-tc", p, setupBtn).
-					OnClick(func() {
-						if sourceOnly {
-							a.setupCreationSource()
-						} else {
-							a.setupCreationToolchain()
-						}
-					})
-			default:
-				creationBadge(c, p, "done", tx.CreationToolchainReadyBadge())
+			case st.SourceInstalling:
+				tcDetail = tx.CreationDownloadingSource(st.SourceStage, int(math.Round(float64(clamp01(float32(st.SourceProgress))*100))))
+			case st.ToolchainInstalling:
+				tcDetail = tx.CreationToolchainInstalling(st.ToolchainStage, int(math.Round(float64(clamp01(float32(st.ToolchainProgress))*100))))
 			}
-		})
+			settingsRow(c, p, tx.CreationEnvRow(), tcDetail, func() {
+				if st.SourceInstalling || st.ToolchainInstalling {
+					btnText := setupBtn
+					if btnText == "" {
+						btnText = tx.CreationToolchainSetupAction()
+					}
+					settingsButton(c, "dev-setup-tc", p, btnText).Disabled(true)
+				} else {
+					settingsButton(c, "dev-setup-tc", p, setupBtn).
+						OnClick(func() {
+							if sourceOnly {
+								a.setupCreationSource()
+							} else {
+								a.setupCreationToolchain()
+							}
+						})
+				}
+			})
+		}
 		settingsRule(c, p)
 		timelineSummary := tx.CreationFeatureCountSummary(activeCount, len(st.Features))
 		if len(st.Versions) > 0 {
 			timelineSummary = tx.CreationWorkshopSettingsSummary(activeCount, len(st.Features), len(st.Versions))
 		}
-		settingsRow(c, p, tx.CreationSubpageWorkshop(), timelineSummary, func() {
-			settingsButton(c, "dev-open-workshop", p, tx.CreationOpenWorkshop()).
-				OnClick(func() {
-					a.settings.navigateSubpage("creative_workshop")
-					if a.server.connected {
-						a.refreshCreationStatus()
-					}
-				})
+		timelineSummary = strings.TrimPrefix(timelineSummary, tx.CreationSubpageWorkshop()+"：")
+		timelineSummary = strings.TrimPrefix(timelineSummary, tx.CreationSubpageWorkshop()+": ")
+		settingsDrillRow(c, "dev-open-workshop", p, tx.CreationSubpageWorkshop(), "", timelineSummary, func() {
+			a.settings.navigateSubpage("creative_workshop")
+			if a.server.connected {
+				a.refreshCreationStatus()
+			}
 		})
 	})
 	// The error sits below the card, so a failure never pushes the control the
@@ -1043,22 +1038,51 @@ func (a *app) creationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 }
 
-func (a *app) logsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
+// logsSummaryRows renders compact local logs and pending crash rows inside
+// the System & Creation main Logs & System card.
+func (a *app) logsSummaryRows(c *ui.Context, p uiPalette) {
 	tx := a.tx(c)
-	first := true
-	if len(firstArg) > 0 {
-		first = firstArg[0]
+	now := c.Now()
+	usageBytes, usageFiles := diagnosticsUsage(a.diagnosticsStateDir())
+	logsCleared := !a.diag.logsClearedUntil.IsZero() && now.Before(a.diag.logsClearedUntil)
+	if logsCleared {
+		c.After(a.diag.logsClearedUntil.Sub(now))
 	}
-	target, prefs := a.targetSettingsPrefs()
+	clearLabel := tx.LogsClearAction()
+	if logsCleared {
+		clearLabel = "✓ " + tx.LogsClearedAction()
+	}
+	settingsRow(c, p, tx.LogsStorageTitle(), tx.LogsUsageFmt(formatDiagnosticSize(usageBytes), usageFiles), func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			settingsButton(c, "logs-reveal-folder", p, tx.LogsRevealAction()).
+				OnClick(func() { a.revealDiagnosticsFolder() })
+			settingsButton(c, "logs-clear", p, clearLabel).
+				OnClick(func() { a.clearDiagnosticLogs() })
+		})
+	})
+	if a.feedback.pendingCrash != nil {
+		settingsRule(c, p)
+		settingsRow(c, p, tx.FeedbackSettingsTitle(), tx.FeedbackSettingsCrashReadyDesc(), func() {
+			settingsPrimaryButton(c, "logs-report-crash", p, tx.FeedbackSettingsReportCrashAction()).
+				OnClick(func() {
+					a.openFeedbackDialog(true, true)
+				})
+		})
+	}
+}
+
+// systemDebugAdvancedSection renders low-frequency diagnostics & developer
+// inspection tools inside System & Creation -> Advanced.
+func (a *app) systemDebugAdvancedSection(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	target := a.effectiveSettingsTarget()
+	prefs := &a.prefs
 	isLocal := target == localServerID
-	settingsHeading(c, p, tx.CatLogs(), first)
-	if isLocal {
-		a.renderPendingCrashBanner(c, p)
-	}
+	hudLayoutSeg := &a.metalHUDLayoutSeg
+	onChange := a.preferencesChanged
+
+	settingsHeading(c, p, tx.SystemDebugAdvancedHeading(), true)
 	settingsCard(c, card, func() {
-		services := c.Services()
-		now := c.Now()
-		onChange := a.settingsPrefsOnChange()
 		settingsRow(c, p, tx.DeveloperModeTitle(), tx.DeveloperModeDesc(), func() {
 			settingsSwitchKeyed(c.Key("logs-collection-switch"), &prefs.Developer.Enabled).
 				Label(tx.DeveloperModeTitle()).
@@ -1069,132 +1093,55 @@ func (a *app) logsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg .
 					}
 				})
 		})
-		if !isLocal {
-			return
-		}
-		settingsRule(c, p)
-
-		usageBytes, usageFiles := diagnosticsUsage(a.diagnosticsStateDir())
-		logsCleared := !a.diag.logsClearedUntil.IsZero() && now.Before(a.diag.logsClearedUntil)
-		if logsCleared {
-			c.After(a.diag.logsClearedUntil.Sub(now))
-		}
-		clearLabel := tx.LogsClearAction()
-		if logsCleared {
-			clearLabel = "✓ " + tx.LogsClearedAction()
-		}
-		settingsRow(c, p, tx.LogsStorageTitle(), tx.LogsUsageFmt(formatDiagnosticSize(usageBytes), usageFiles), func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				settingsButton(c, "logs-reveal-folder", p, tx.LogsRevealAction()).
-					OnClick(func() { a.revealDiagnosticsFolder() })
-				settingsButton(c, "logs-clear", p, clearLabel).
-					OnClick(func() { a.clearDiagnosticLogs() })
-			})
-		})
-		settingsRule(c, p)
-
-		bundleDesc := tx.DeveloperBundleDisabledDesc()
-		switch {
-		case a.diag.exporting:
-			bundleDesc = tx.DeveloperBundleExportingDesc()
-		case a.prefs.Developer.Enabled && a.diag.lastExportPath != "":
-			bundleDesc = tx.DeveloperBundleSavedFmt(filepath.Base(a.diag.lastExportPath))
-		case a.prefs.Developer.Enabled:
-			bundleDesc = tx.DeveloperBundleReadyDesc()
-		}
-		exportLabel := tx.DeveloperExportBundleAction()
-		if a.diag.exporting {
-			exportLabel = tx.DeveloperExportingAction()
-		}
-		settingsRow(c, p, tx.DeveloperBundleTitle(), bundleDesc, func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				if a.prefs.Developer.Enabled && !a.diag.exporting && a.diag.lastExportPath != "" {
-					settingsButton(c, "logs-reveal-bundle", p, tx.FilePreviewRevealInFinder()).
-						OnClick(func() {
-							a.revealLastDiagnosticBundle()
-						})
-				}
-				settingsButton(c, "logs-export-bundle", p, exportLabel).
-					Disabled(!a.prefs.Developer.Enabled || a.diag.exporting).
-					OnClick(func() {
-						a.exportDiagnosticsInteractive()
-					})
-			})
-		})
-		settingsRule(c, p)
-
-		debugCopied := !a.diag.debugCopiedUntil.IsZero() && now.Before(a.diag.debugCopiedUntil)
-		if debugCopied {
-			c.After(a.diag.debugCopiedUntil.Sub(now))
-		}
-		copyLabel := tx.ShortcutActionClientDebugCopy()
-		if debugCopied {
-			copyLabel = "✓ " + tx.ServerCopied()
-		}
-		settingsRow(c, p, tx.DeveloperDebugSummaryTitle(), tx.DeveloperDebugSummaryDesc(), func() {
-			settingsButton(c, "logs-copy-debug", p, copyLabel).
-				OnClick(func() {
-					services.WriteClipboard(a.debugSummaryClipboardText())
-					a.diag.debugCopiedUntil = now.Add(1400 * time.Millisecond)
-				})
-		})
-		settingsRule(c, p)
-		feedbackDesc := tx.FeedbackSettingsDesc()
-		if a.feedback.pendingCrash != nil {
-			feedbackDesc = tx.FeedbackSettingsCrashReadyDesc()
-		}
-		settingsRow(c, p, tx.FeedbackSettingsTitle(), feedbackDesc, func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				if a.feedback.pendingCrash != nil {
-					settingsPrimaryButton(c, "logs-report-crash", p, tx.FeedbackSettingsReportCrashAction()).
-						OnClick(func() {
-							a.openFeedbackDialog(true, true)
-						})
-				}
-				settingsButton(c, "logs-send-feedback", p, tx.FeedbackSettingsSendAction()).
-					OnClick(func() {
-						a.openFeedbackDialog(false, true)
-					})
-			})
-		})
-	})
-	settingsFootnote(c, p, tx.LogsRetentionNote())
-}
-
-func (a *app) labsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
-	tx := a.tx(c)
-	first := true
-	if len(firstArg) > 0 {
-		first = firstArg[0]
-	}
-	settingsHeading(c, p, tx.ExperimentalHeading(), first)
-	target, prefs := a.targetSettingsPrefs()
-	hudLayoutSeg := a.targetSettingsMetalHUDLayoutSeg(target)
-	onChange := a.settingsPrefsOnChange()
-	settingsCard(c, card, func() {
-		promptSugVal := prefs.Developer.PromptSuggestions
-		remoteOffline := false
-		if target != localServerID {
-			a.refreshRemoteDeviceExperimentalAsync(target, false)
-			if r := a.remoteDeviceSettings(target); r != nil && r.experimentalLoaded {
-				promptSugVal = r.experimental.Config.PromptSuggestions
+		if isLocal {
+			settingsRule(c, p)
+			bundleDesc := tx.DeveloperBundleDisabledDesc()
+			switch {
+			case a.diag.exporting:
+				bundleDesc = tx.DeveloperBundleExportingDesc()
+			case a.prefs.Developer.Enabled && a.diag.lastExportPath != "":
+				bundleDesc = tx.DeveloperBundleSavedFmt(filepath.Base(a.diag.lastExportPath))
+			case a.prefs.Developer.Enabled:
+				bundleDesc = tx.DeveloperBundleReadyDesc()
 			}
-			remoteOffline = a.serverClientFor(target) == nil
-		}
-		settingsRow(c, p, tx.ExperimentalPromptSuggestionsTitle(), tx.ExperimentalPromptSuggestionsDesc(), func() {
-			settingsSwitchKeyed(c.Key("labs-prompt-suggestions"), &promptSugVal).
-				Label(tx.ExperimentalPromptSuggestionsTitle()).
-				Disabled(remoteOffline).
-				OnChange(func() {
-					a.configureExperimentalPromptSuggestionsForTarget(target, promptSugVal)
+			exportLabel := tx.DeveloperExportBundleAction()
+			if a.diag.exporting {
+				exportLabel = tx.DeveloperExportingAction()
+			}
+			settingsRow(c, p, tx.DeveloperBundleTitle(), bundleDesc, func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					if a.prefs.Developer.Enabled && !a.diag.exporting && a.diag.lastExportPath != "" {
+						settingsButton(c, "logs-reveal-bundle", p, tx.FilePreviewRevealInFinder()).
+							OnClick(func() {
+								a.revealLastDiagnosticBundle()
+							})
+					}
+					settingsButton(c, "logs-export-bundle", p, exportLabel).
+						Disabled(!a.prefs.Developer.Enabled || a.diag.exporting).
+						OnClick(func() {
+							a.exportDiagnosticsInteractive()
+						})
 				})
-		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.ExperimentalMinimalStreamTitle(), tx.ExperimentalMinimalStreamDesc(), func() {
-			settingsSwitchKeyed(c.Key("labs-minimal-stream"), &prefs.Developer.MinimalStream).
-				Label(tx.ExperimentalMinimalStreamTitle()).
-				OnChange(onChange)
-		})
+			})
+			settingsRule(c, p)
+			services := c.Services()
+			now := c.Now()
+			debugCopied := !a.diag.debugCopiedUntil.IsZero() && now.Before(a.diag.debugCopiedUntil)
+			if debugCopied {
+				c.After(a.diag.debugCopiedUntil.Sub(now))
+			}
+			copyLabel := tx.ShortcutActionClientDebugCopy()
+			if debugCopied {
+				copyLabel = "✓ " + tx.ServerCopied()
+			}
+			settingsRow(c, p, tx.DeveloperDebugSummaryTitle(), tx.DeveloperDebugSummaryDesc(), func() {
+				settingsButton(c, "logs-copy-debug", p, copyLabel).
+					OnClick(func() {
+						services.WriteClipboard(a.debugSummaryClipboardText())
+						a.diag.debugCopiedUntil = now.Add(1400 * time.Millisecond)
+					})
+			})
+		}
 		settingsRule(c, p)
 		settingsRow(c, p, tx.LayoutGuidesTitle(), tx.LayoutGuidesDesc(), func() {
 			settingsSwitchKeyed(c.Key("labs-layout-guides"), &prefs.Developer.LayoutGuides).
@@ -1207,7 +1154,7 @@ func (a *app) labsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg .
 				settingsSwitchKeyed(c.Key("labs-metal-hud"), &prefs.Developer.MetalHUD).
 					Label(tx.MetalHudTitle()).
 					OnChange(func() {
-						a.withTargetSettingsAction(target, a.metalHUDSettingChanged)
+						a.metalHUDSettingChanged()
 					})
 			})
 			if prefs.Developer.MetalHUD {
@@ -1225,17 +1172,6 @@ func (a *app) labsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg .
 			}
 		}
 	})
-	var codexSt agentsvc.CodexBinaryState
-	if target == localServerID {
-		codexSt = a.currentCodexBinaryState()
-	} else if r := a.remoteDeviceSettings(target); r != nil && r.codexBinaryLoaded {
-		codexSt = r.codexBinary
-	}
-	if codexSt.Installed && strings.TrimSpace(codexSt.InstalledVersion) != "" {
-		if sv := agentsvc.ParseCodexServerVersion("", codexSt.InstalledVersion); sv.Known && !sv.AtLeast(0, 165, 0) {
-			settingsFootnote(c, p, tx.ExperimentalPromptSuggestionsUnsupportedFmt(codexSt.InstalledVersion))
-		}
-	}
 }
 
 func (a *app) creationWorkshopSubpage(c *ui.Context, p uiPalette, card ui.Color) {

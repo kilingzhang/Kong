@@ -232,11 +232,94 @@ func (a *app) monoFontChoiceValue() string {
 	}
 }
 
+func (a *app) renderTypographyAdvancedRows(c *ui.Context, p uiPalette) {
+	tx := a.tx(c)
+	prefs := &a.prefs
+	f := &prefs.Interface
+	onChange := a.preferencesChanged
+
+	uiChoice := a.uiFontChoiceValue()
+	uiOpts := []selectOption{
+		{Value: "", Label: tx.TypographyUIFontSystem()},
+		{Value: "PingFang SC", Label: "PingFang SC"},
+		{Value: "Hiragino Sans GB", Label: "Hiragino Sans GB"},
+		{Value: "Helvetica Neue", Label: "Helvetica Neue"},
+		{Value: "Avenir Next", Label: "Avenir Next"},
+		{Value: "Songti SC", Label: "Songti SC"},
+		{Value: "__custom__", Label: tx.TerminalFontCustom()},
+	}
+	settingsRow(c, p, tx.TypographyUIFont(), tx.TypographyUIFontDesc(), func() {
+		settingsSelect(c.Key("typo-ui-font"), &uiChoice, uiOpts).
+			Label(tx.TypographyUIFont()).Width(180).OnChange(func() {
+			if uiChoice == "__custom__" {
+				if strings.TrimSpace(f.FontFamily) == "" || f.FontFamily == "PingFang SC" || f.FontFamily == "Hiragino Sans GB" || f.FontFamily == "Helvetica Neue" || f.FontFamily == "Avenir Next" || f.FontFamily == "Songti SC" {
+					f.FontFamily = "PingFang SC, sans-serif"
+				}
+			} else {
+				f.FontFamily = uiChoice
+			}
+			onChange()
+		})
+	})
+	if uiChoice == "__custom__" {
+		settingsRule(c, p)
+		settingsRow(c, p, tx.TypographyCustomUIFont(), tx.TerminalCustomFontFamilyDesc(), func() {
+			settingsTextField(c, "typo-custom-ui-font", &f.FontFamily, tx.TypographyCustomUIFont(), "PingFang SC, Helvetica Neue", 200).
+				OnChange(onChange)
+		})
+	}
+
+	settingsRule(c, p)
+
+	monoChoice := a.monoFontChoiceValue()
+	monoOpts := []selectOption{
+		{Value: "", Label: tx.TerminalFontMonospace()},
+		{Value: "SF Mono", Label: "SF Mono"},
+		{Value: "Menlo", Label: "Menlo"},
+		{Value: "Monaco", Label: "Monaco"},
+		{Value: "JetBrains Mono", Label: "JetBrains Mono"},
+		{Value: "__custom__", Label: tx.TerminalFontCustom()},
+	}
+	settingsRow(c, p, tx.TypographyMonoFont(), tx.TypographyMonoFontDesc(), func() {
+		settingsSelect(c.Key("typo-mono-font"), &monoChoice, monoOpts).
+			Label(tx.TypographyMonoFont()).Width(180).OnChange(func() {
+			if monoChoice == "__custom__" {
+				if strings.TrimSpace(f.MonoFontFamily) == "" || f.MonoFontFamily == "SF Mono" || f.MonoFontFamily == "Menlo" || f.MonoFontFamily == "Monaco" || f.MonoFontFamily == "JetBrains Mono" {
+					f.MonoFontFamily = "Fira Code, monospace"
+				}
+			} else {
+				f.MonoFontFamily = monoChoice
+			}
+			onChange()
+		})
+	})
+	if monoChoice == "__custom__" {
+		settingsRule(c, p)
+		settingsRow(c, p, tx.TypographyCustomMonoFont(), tx.TerminalCustomFontFamilyDesc(), func() {
+			settingsTextField(c, "typo-custom-mono-font", &f.MonoFontFamily, tx.TypographyCustomMonoFont(), "Fira Code, monospace", 200).
+				OnChange(onChange)
+		})
+	}
+	settingsRule(c, p)
+	settingsRow(c, p, tx.TypographyLineHeight(), tx.TypographyLineHeightDesc(), func() {
+		ui.NumberInput(c.Key("typo-line-height"), &f.LineHeight, 1.2, 2.0, 0.05).
+			Width(104).Label(tx.TypographyLineHeight()).OnChange(onChange)
+	})
+	if a.hasCustomTypography() {
+		settingsRule(c, p)
+		ui.Row(c).FillWidth().Padding(8, 0).Justify(ui.End).Children(func() {
+			settingsButton(c, "typography-reset", p, tx.TypographyRestoreDefault()).OnClick(func() {
+				a.resetTypography()
+			})
+		})
+	}
+}
+
 func (a *app) typographySettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
-	target, prefs := a.targetSettingsPrefs()
+	prefs := &a.prefs
 	f := &prefs.Interface
-	onChange := a.settingsPrefsOnChange()
+	onChange := a.preferencesChanged
 	settingsHeadingRow(c, p, tx.InterfaceTypographyHeading(), func() {
 		ui.Box(c).Grow(1)
 		resetBtn := settingsButton(c, "typography-reset", p, tx.TypographyRestoreDefault()).
@@ -245,7 +328,7 @@ func (a *app) typographySettings(c *ui.Context, p uiPalette, card ui.Color) {
 			resetBtn.Opacity(0.45)
 		}
 		resetBtn.OnClick(func() {
-			a.withTargetSettingsAction(target, a.resetTypography)
+			a.resetTypography()
 		})
 	}, true)
 

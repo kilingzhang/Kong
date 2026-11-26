@@ -35,15 +35,14 @@ func (a *app) motionSegmented(c *ui.Context, key, label string, minW float32) ui
 		_, right, _, left := c.SafeArea()
 		minW = min(minW, max(float32(180), w-left-right-88))
 	}
-	target := a.effectiveSettingsTarget()
-	_, _, _, mMotion, mMotionSeg := a.targetSettingsMirrors(target)
+	mMotion, mMotionSeg := &a.motion, &a.motionSeg
 	*mMotionSeg = motionToSegmentIndex(motionMode(*mMotion))
 	anim := motionControlAnim(motionMode(a.motion))
 	return settingsSegmentedCustom(c, key, anim, 5.5, mMotionSeg,
 		tx.MotionSnappy(), tx.MotionNatural(), tx.MotionOverdrive(), tx.MotionOff()).
 		Label(label).MinWidth(minW).OnChange(func() {
 		*mMotion = int(segmentIndexToMotion(*mMotionSeg))
-		a.commitSettingsPrefsForTarget(target)
+		a.preferencesChanged()
 	})
 }
 

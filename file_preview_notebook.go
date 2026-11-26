@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/kongd"
 	"kong/internal/previewfmt"
 	"kong/internal/workbench"
 	"kong/locales"
@@ -37,11 +36,8 @@ func (a *app) renderNotebookPreviewView(c *ui.Context, t *ui.Theme, p uiPalette,
 		return
 	}
 	// Keep notebook options independent of the pane's standalone Markdown state.
-	remoteFS := a.shouldUseRemoteFS(serverID)
-	var localClient *kongd.Client
-	if normalizeServerID(serverID) == localServerID && a.server.connected {
-		localClient = a.server.client
-	}
+	remoteFS := a.usesGatewayFS(serverID)
+	localClient := a.activeKongdClient()
 	options := markdown.Options{ShareSelection: false, Theme: &markdown.Theme{
 		Font: a.uiFontFamily(), CodeFont: a.monoFontFamily(), FontSize: a.contentFontSize(), LineHeight: a.proseLineHeight(),
 	}, LoadImage: a.newMarkdownImageLoader(serverID, localClient, filepath.Dir(path), remoteFS)}
@@ -50,7 +46,9 @@ func (a *app) renderNotebookPreviewView(c *ui.Context, t *ui.Theme, p uiPalette,
 	a.configureMarkdownRichTokens(&options, func() ui.Services { return nbServices }, func() locales.Messages { return tx }, t.Dark, p)
 	ui.Column(c.Key("fp-notebook-" + blockID)).Fill().MinHeight(0).MinWidth(0).Children(func() {
 		ui.Scroll(c.Key("fp-notebook-scroll-" + blockID)).Grow(1).MinHeight(0).MinWidth(0).TrackScroll(&state.Scroll).Children(func() {
-			ui.Column(c).FillWidth().MinWidth(0).Padding(13).Gap(13).Children(func() {
+			nbCol := ui.Column(c.Key("fp-notebook-col-" + blockID)).FillWidth().MinWidth(0).Padding(13).Gap(13).Selectable()
+			a.attachPanelSelectable(c, blockID, textSelectionSource{Kind: "file", FilePath: path}, nbCol)
+			nbCol.Children(func() {
 				if data.Title != "" {
 					ui.Text(c, data.Title).Font(a.uiFontFamily()).FontSize(12).FontWeight(500).TextColor(p.Muted)
 				}

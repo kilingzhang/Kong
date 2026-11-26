@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -511,16 +512,22 @@ type stopTaskCall struct {
 }
 
 type stopTaskSpyService struct {
-	localAgentService
 	mu    sync.Mutex
 	calls []stopTaskCall
 }
 
-func (s *stopTaskSpyService) StopClaudeTask(_ context.Context, sessionID, taskID string) error {
-	s.mu.Lock()
-	s.calls = append(s.calls, stopTaskCall{sessionID: sessionID, taskID: taskID})
-	s.mu.Unlock()
-	return nil
+func (s *stopTaskSpyService) attach(gw *FakeGateway) {
+	gw.Handle("claude.task.stop", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in struct {
+			SessionID string `json:"session_id"`
+			TaskID    string `json:"task_id"`
+		}
+		_ = json.Unmarshal(raw, &in)
+		s.mu.Lock()
+		s.calls = append(s.calls, stopTaskCall{sessionID: in.SessionID, taskID: in.TaskID})
+		s.mu.Unlock()
+		return map[string]any{"ok": true}, nil
+	})
 }
 
 func (s *stopTaskSpyService) snapshot() []stopTaskCall {
@@ -531,12 +538,12 @@ func (s *stopTaskSpyService) snapshot() []stopTaskCall {
 
 func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
-	spy := &stopTaskSpyService{localAgentService: h.svc}
+	spy := &stopTaskSpyService{}
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.agent.workingExpanded = true
-	a.setTestAgentService(h.svc)
-	a.agent.localSvc = spy
+	gw := a.setTestAgentService(h.svc)
+	spy.attach(gw)
 	proj, _, err := h.svc.AddProject("bg-stop-gating", h.repoDir)
 	if err != nil {
 		t.Fatal(err)
@@ -681,12 +688,12 @@ func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
 
 func TestAgentSubagentRowStopTwoStepConfirm(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
-	spy := &stopTaskSpyService{localAgentService: h.svc}
+	spy := &stopTaskSpyService{}
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.agent.workingExpanded = true
-	a.setTestAgentService(h.svc)
-	a.agent.localSvc = spy
+	gw := a.setTestAgentService(h.svc)
+	spy.attach(gw)
 	proj, _, err := h.svc.AddProject("subagent-stop-confirm", h.repoDir)
 	if err != nil {
 		t.Fatal(err)

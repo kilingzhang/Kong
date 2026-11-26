@@ -484,7 +484,7 @@ func (fp *filePreviewPane) ensureDocView(a *app) {
 		})
 	}
 	source := fp.mediaSourcePath()
-	if fp.kind == fileKindHTML && (a.shouldUseRemoteFS(fp.serverID) || (!fileExistsOnDisk(source) && fp.textContent != "")) {
+	if fp.kind == fileKindHTML && (fp.localMediaPath == "" || !fileExistsOnDisk(source)) && fp.textContent != "" {
 		fp.docView.Page().LoadHTML(fp.textContent, "")
 		fp.docErr = ""
 		return
@@ -665,7 +665,7 @@ func csvCellLess(a, b string) bool {
 func (a *app) renderFilePreviewCSVView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, services ui.Services, blockID string, fp *filePreviewPane, paneW float32) {
 	if fp.csvData == nil || len(fp.csvData.Rows) == 0 {
 		var csvActions func()
-		if !a.shouldUseRemoteFS(fp.serverID) && a.isDesktopPlatform() {
+		if a.canOpenInLocalHostShell(fp.serverID) {
 			csvActions = func() {
 				a.renderPreviewShellButton(c, p, "fp-open-csv-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 					if a.runtimeReady {
@@ -770,7 +770,7 @@ func (a *app) renderFilePreviewVideoView(c *ui.Context, t *ui.Theme, p uiPalette
 			desc = fp.videoErr
 		}
 		var videoActions func()
-		if !a.shouldUseRemoteFS(fp.serverID) && a.isDesktopPlatform() {
+		if a.canOpenInLocalHostShell(fp.serverID) {
 			videoActions = func() {
 				a.renderPreviewShellButton(c, p, "fp-open-video-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 					if a.runtimeReady {
@@ -791,7 +791,7 @@ func (a *app) renderFilePreviewVideoView(c *ui.Context, t *ui.Theme, p uiPalette
 	playErr := player.Err()
 	if playErr != nil {
 		var errActions func()
-		if !a.shouldUseRemoteFS(fp.serverID) && a.isDesktopPlatform() {
+		if a.canOpenInLocalHostShell(fp.serverID) {
 			errActions = func() {
 				a.renderPreviewShellButton(c, p, "fp-open-video-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 					if a.runtimeReady {
@@ -1008,7 +1008,7 @@ func (a *app) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p uiPalette, 
 				icon = filePDFIcon
 			}
 			var docActions func()
-			if !a.shouldUseRemoteFS(fp.serverID) && a.isDesktopPlatform() {
+			if a.canOpenInLocalHostShell(fp.serverID) {
 				docActions = func() {
 					a.renderPreviewShellButton(c, p, "fp-open-doc-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 						if a.runtimeReady {

@@ -1324,7 +1324,7 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 			ui.Box(c.Key("phone-root-footer-hairline")).Absolute().Left(-14).Right(-14).Top(0).Height(0.5).
 				Background(p.Border.Alpha(0.65)).IgnoreInput(true)
 		}
-		leftRow := ui.Row(c.Key("sidebar-footer-left")).Grow(1).AlignItems(ui.Center)
+		leftRow := ui.Row(c.Key("sidebar-footer-left")).Grow(1).MinWidth(buttonSize).AlignItems(ui.Center)
 		leftRow.Children(func() {
 			appBtn := ui.ButtonBase(c.Key("sidebar-theme-toggle")).Size(buttonSize, buttonSize).Radius(btnRadius).Center().
 				Label(tx.SidebarToggleAppearance()).Tooltip(tx.SidebarToggleAppearance())
@@ -1352,8 +1352,10 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 			})
 		})
 
-		ui.Row(c.Key("sidebar-footer-right")).Shrink(0).Gap(4).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			if a.isDesktopPlatform() {
+		const actionGap = 4
+		desktop := a.isDesktopPlatform()
+		ui.Row(c.Key("sidebar-footer-right")).MinWidth(0).Gap(actionGap).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+			if desktop {
 				a.renderSidebarUpdateButton(c, t, p, tx)
 				a.drainCreationMain()
 			}
@@ -1363,7 +1365,7 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 			if hasPendingCrash {
 				fbLabel = tx.FeedbackSidebarCrashTooltip()
 			}
-			fbBtn := ui.ButtonBase(c.Key("sidebar-feedback-btn")).Size(buttonSize, buttonSize).Radius(btnRadius).Center().
+			fbBtn := ui.ButtonBase(c.Key("sidebar-feedback-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().
 				Label(fbLabel).Tooltip(fbLabel)
 			if fbBtn.Pressed() || a.feedback.open {
 				fbBtn.Background(p.Pressed)
@@ -1384,7 +1386,11 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 				a.openFeedbackDialogWithTrigger(hasPendingCrash, false, "sidebar")
 			})
 
-			usageBtn := ui.ButtonBase(c.Key("sidebar-usage-btn")).Size(buttonSize, buttonSize).Radius(btnRadius).Center().
+			if desktop {
+				a.renderExtensionSidebarActions(c, t, p, buttonSize, btnRadius, actionGap, disableMotion)
+			}
+
+			usageBtn := ui.ButtonBase(c.Key("sidebar-usage-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().
 				Label(tx.SidebarOpenUsage()).Tooltip(tx.SidebarOpenUsage())
 			if usageBtn.Pressed() || a.usage.open {
 				usageBtn.Background(p.Pressed)
@@ -1400,7 +1406,7 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 				a.openUsage()
 			})
 
-			cfgBtn := ui.ButtonBase(c.Key("sidebar-settings-btn")).Size(buttonSize, buttonSize).Radius(btnRadius).Center().
+			cfgBtn := ui.ButtonBase(c.Key("sidebar-settings-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().
 				Label(tx.SidebarOpenSettings()).Tooltip(tx.SidebarOpenSettings())
 			if cfgBtn.Pressed() {
 				cfgBtn.Background(p.Pressed)
@@ -2233,7 +2239,7 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 						}
 
 						projSID, _ := splitServerEntityID(proj.ID)
-						projRemoteFS := !isVirtualCreation && a.shouldUseRemoteFS(projSID)
+						canRevealProj := !isVirtualCreation && a.canOpenInLocalHostShell(projSID)
 
 						projMenuTitle := a.projectDisplayName(tx, proj)
 						projCopy := proj
@@ -2267,7 +2273,7 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 										a.agentToggleProjectPin(projCopy.ID)
 									},
 								})
-								if a.isDesktopPlatform() && !projRemoteFS && a.runtimeReady && projCopy.RootPath != "" {
+								if canRevealProj && a.runtimeReady && projCopy.RootPath != "" {
 									rootPath := projCopy.RootPath
 									projMenuItems = append(projMenuItems, phoneActionSheetItem{
 										label: tx.FilePreviewRevealInFinder(),
@@ -3379,19 +3385,30 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 	a.agentScheduleAudioPlaybackRefresh(c, a.agentMotionDisabled(c))
 
 	root := ui.Column(c.Key("chat-root-" + blk.ID)).Grow(1).MinHeight(0).MinWidth(0)
-	if fadeContent {
-		root.Opacity(0.68)
-	}
 	root.Draw(func(_ *ui.Painter, r ui.Rect) {
 		pv.chatPaneBounds = r
 	})
 
 	root.Children(func() {
+		if fadeContent {
+			defer a.renderInactivePaneFadeScrim(c, t, p)
+		}
 		defer a.renderResidentThreadDetailsOverlay(c, t, p, m, tx, blk, pv, paneW)
 		a.reconcilePaneProjectPicker(blk)
 		sess, ok := a.agentFindSession(blk.SessionID)
 		var sv *agentSessionView
-		if (blk.SessionID == "" || !ok) && pv.creatingSession && pv.creatingSessionView != nil {
+		if (blk.SessionID == "" || !ok) && isDraftSideChatBlock(blk) {
+			if draftSess, hasDraft := a.draftSideChatPreviewSession(blk, pv); hasDraft {
+				sess = draftSess
+				if pv.creatingSession && pv.creatingSessionView != nil {
+					sess.Status = "running"
+					sv = pv.creatingSessionView
+				} else {
+					sv = &agentSessionView{hydrated: true}
+				}
+				ok = true
+			}
+		} else if (blk.SessionID == "" || !ok) && pv.creatingSession && pv.creatingSessionView != nil {
 			if proj, hasProj := a.agentFindProject(pv.creatingProjectID); hasProj {
 				sess = agentsvc.Session{
 					ProjectID: proj.ID,
@@ -3427,8 +3444,13 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 		if sess.IsHiddenChild() {
 			a.renderAgentCompanionTabStrip(c, t, p, tones, tx, blk, sess)
 		}
-		if sess.ID != "" && !sv.hydrated && !sv.attachInFlight && !a.runtimeReady && a.agent.localSvc != nil {
-			if hyd, err := a.agent.localSvc.HydrateSession(context.Background(), sess.ID); err == nil {
+		if sess.ID != "" && !sv.hydrated && !sv.attachInFlight && a.isInlineTestGateway() {
+			ownerSID, _ := splitServerEntityID(sess.ID)
+			var hyd agentsvc.HydrateResult
+			if _, err := a.callAgentRPC(context.Background(), ownerSID, "agent.session.attach", map[string]any{
+				"session_id": sess.ID,
+				"hydrate":    true,
+			}, &hyd); err == nil {
 				a.applyAgentHydrateResult(hyd)
 			}
 		}
@@ -3607,7 +3629,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					}
 				} else if !sessionChanged && !sc.Active() && sc.MaxY > 0 && prevMaxY > 0 &&
 					sc.Y <= 0.5 && !pv.pinnedBottom && sv.truncated && !sv.olderBusy && !sv.olderError &&
-					!a.agentOlderUnsupported(sess.ID, sv) {
+					!sv.olderAutoDeferred() && !a.agentOlderUnsupported(sess.ID, sv) {
 					// Scrolling to the top of a budget-truncated timeline pages the
 					// next older turns in automatically.
 					a.agentLoadOlderSession(sess.ID)
@@ -3706,7 +3728,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 								effectiveActiveTurnID = "__pending_turn__"
 							}
 						}
-						displayTurns := sv.cachedDisplayTurnsFor(effectiveActiveTurnID)
+						displayTurns := sv.cachedDisplayTurnsFor(effectiveActiveTurnID, sess.ResourceProtection)
 						a.reconcileInlineRyugiChoice(blk.ID, sv)
 						if len(displayTurns) > 0 {
 							if pv.seenTurnKeys == nil {
@@ -4037,7 +4059,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					}
 					jp.Children(func() {
 						if liveStreamPill {
-							renderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
+							renderSessionLoadingSprite(c, sess.ID, 12, t.Dark, p, a.agentMotionDisabled(c))
 							ui.Text(c, tx.AgentStreamingLivePill()).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine()
 						}
 						ui.Box(c).Size(15, 15).Center().Rotate(90).Children(func() {
@@ -4404,7 +4426,7 @@ type agentBottomSheetOpenKey struct {
 
 func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, selected *string, proj agentsvc.Project) ui.Element {
 	projSID, _ := splitServerEntityID(proj.ID)
-	projRemoteFS := proj.ID != "" && !proj.IsCreation() && a.shouldUseRemoteFS(projSID)
+	canRevealProj := proj.ID != "" && !proj.IsCreation() && a.canOpenInLocalHostShell(projSID)
 	projDisplay := a.projectDisplayName(tx, proj)
 	projLabel := projDisplay
 	if a.hasRemoteHosts() && proj.ID != "" && !proj.IsCreation() {
@@ -4560,7 +4582,7 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, 
 	revealIc := folderIcon
 	copyPathIc := copyIcon
 	var hdrProjItems []phoneActionSheetItem
-	if a.isDesktopPlatform() && !projRemoteFS {
+	if canRevealProj {
 		rootPath := proj.RootPath
 		hdrProjItems = append(hdrProjItems, phoneActionSheetItem{
 			label: tx.FilePreviewRevealInFinder(),
@@ -5207,7 +5229,7 @@ func (a *app) renderAgentNoticeBanner(c *ui.Context, p uiPalette, status, msg st
 }
 
 func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p uiPalette, tx locales.Messages) {
-	hasControlBackend := (a.server.client != nil && a.server.connected) || a.agent.localSvc != nil
+	hasControlBackend := a.hasControlBackendFor(localServerID)
 	binSt := a.currentCodexBinaryState()
 	active := codexBinaryPhaseActive(binSt.Phase)
 	if !hasControlBackend || (!binSt.CanInstallManaged && !active) {
@@ -5371,8 +5393,8 @@ func (a *app) renderAgentSessionLoading(c *ui.Context, p uiPalette, tones agentT
 		label = tx.AgentSessionLoadingRetryFmt(strconv.Itoa(sv.hydrateAttempt+1), strconv.Itoa(agentAttachMaxAttempts))
 	}
 	ui.Column(c.Key("chat-session-loading-"+sessID)).FillWidth().Padding(48, 16, 24, 16).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(18, 18).Center().Children(func() {
-			renderPixelOrbitSpinner(c, 18, c.Theme().Dark, p, a.agentMotionDisabled(c))
+		ui.Box(c).Size(20, 20).Center().Children(func() {
+			renderSessionLoadingSprite(c, sessID, 20, c.Theme().Dark, p, a.agentMotionDisabled(c))
 		})
 		ui.Text(c, label).FontSize(12.5).TextColor(tones.Secondary).TextAlign(ui.Center)
 	})
@@ -6433,20 +6455,23 @@ func agentAdvanceCollapsedTurnBookkeeping(sv *agentSessionView, turn []agentTurn
 	}
 }
 
-func (sv *agentSessionView) cachedDisplayTurnsFor(activeTurnID string) [][]agentTurnSegment {
+func (sv *agentSessionView) cachedDisplayTurnsFor(activeTurnID string, resource *agentsvc.ResourceProtection) [][]agentTurnSegment {
 	if sv == nil {
 		return nil
 	}
+	diagnosis := currentAgentResourceDiagnosis(resource)
 	first, last := agentItemsBoundary(sv.items)
 	if sv.cachedTurnsSeq == sv.contentSeq &&
 		sv.cachedTurnsLen == len(sv.items) &&
 		sv.cachedTurnsFirst == first &&
 		sv.cachedTurnsLast == last &&
 		sv.cachedTurnsActiveID == activeTurnID &&
+		sv.cachedResourceDiagnosis == diagnosis &&
 		sv.cachedDisplayTurns != nil {
 		return sv.cachedDisplayTurns
 	}
-	turns := groupAgentDisplayTurns(groupAgentTurnSegments(sv.projectRyugiReviews(), activeTurnID))
+	items := projectResourceDiagnosticAnswers(sv.projectRyugiReviews(), diagnosis)
+	turns := groupAgentDisplayTurns(groupAgentTurnSegments(items, activeTurnID))
 	labels := make([]string, len(turns))
 	for i, turn := range turns {
 		labels[i] = agentDisplayTurnPreviewLabel(turn)
@@ -6456,6 +6481,7 @@ func (sv *agentSessionView) cachedDisplayTurnsFor(activeTurnID string) [][]agent
 	sv.cachedTurnsFirst = first
 	sv.cachedTurnsLast = last
 	sv.cachedTurnsActiveID = activeTurnID
+	sv.cachedResourceDiagnosis = diagnosis
 	sv.cachedDisplayTurns = turns
 	sv.cachedTurnLabels = labels
 	return turns
@@ -7080,6 +7106,28 @@ func agentTraceStatusGutter(c *ui.Context) ui.Element {
 		Width(12).Center().IgnoreInput(true).AccessHidden(true)
 }
 
+func (a *app) agentBlockSessionID(blockID string) string {
+	if a == nil || blockID == "" {
+		return ""
+	}
+	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+		return blk.SessionID
+	}
+	return ""
+}
+
+func agentTimelineLoaderSize(traceFont float32) float32 {
+	if traceFont <= 14.5 {
+		return 15.5
+	}
+	return max(float32(15.5), float32(math.Round(float64(traceFont*1.12)*2)/2))
+}
+
+func renderAgentTimelineLoader(c *ui.Context, sessionID string, traceFont float32, dark bool, p uiPalette, disableMotion bool) ui.Element {
+	return renderSessionLoadingSprite(c, sessionID, agentTimelineLoaderSize(traceFont), dark, p, disableMotion).
+		Margin(0, 3, 0, 0)
+}
+
 // renderCodexTurnTrace renders one turn's trace as compact single-line rows
 // while running (avoiding auto-expand/collapse height swings), then settles
 // smoothly into a "Worked for" summary once the final answer begins.
@@ -7100,11 +7148,9 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 			liveCol := agentTraceLabelColor(t.Dark, p, false)
 			ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
 				MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
-				renderAgentMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, liveCol, agentLabelStyle{
-					DisableMotion: disableMotion,
-					Shimmer:       true,
-					Highlight:     agentShimmerHighlight(t.Dark, liveCol),
-				}).Shrink(1)
+				renderAgentTimelineLoader(c, firstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
+				renderAgentMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, liveCol,
+					agentShimmerStyle(t.Dark, p, liveCol, true, disableMotion)).Shrink(1)
 			})
 		}
 		return
@@ -7218,12 +7264,10 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 			if !anyGroupRunning && anyGroupExpanded {
 				workCol := agentTraceLabelColor(t.Dark, p, false)
 				ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
-					MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).AlignItems(ui.Center).Children(func() {
-					renderAgentMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol, agentLabelStyle{
-						DisableMotion: disableMotion,
-						Shimmer:       true,
-						Highlight:     agentShimmerHighlight(t.Dark, workCol),
-					}).Shrink(1)
+					MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
+					renderAgentTimelineLoader(c, firstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
+					renderAgentMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
+						agentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)
 				})
 			}
 		})
@@ -7862,11 +7906,11 @@ func (a *app) renderAgentMinimalRunningTrace(
 				activeRow := hasWorkItems && (ephRow.Hovered() || ephRow.Pressed())
 				color := agentTraceLabelColor(t.Dark, p, activeRow)
 				metaCol := agentTraceMetaColor(t.Dark, p, activeRow)
-				renderAgentMorphLabel(c, "work-label-"+ephemeralKey, ephLabel, traceFont, color, agentLabelStyle{
-					DisableMotion: disableMotion,
-					Shimmer:       ephShimmer,
-					Highlight:     agentShimmerHighlight(t.Dark, color),
-				}).Shrink(1)
+				if ephShimmer {
+					renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), traceFont, t.Dark, p, disableMotion)
+				}
+				renderAgentMorphLabel(c, "work-label-"+ephemeralKey, ephLabel, traceFont, color,
+					agentShimmerStyle(t.Dark, p, color, ephShimmer, disableMotion)).Shrink(1)
 				if showLiveTimer && elapsedMs >= 1000 {
 					ui.Text(c, formatAgentWorkDuration(elapsedMs)).FontSize(traceFont).
 						TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 0, 0, 3)
@@ -7911,12 +7955,10 @@ func (a *app) renderAgentMinimalRunningTrace(
 		if showPostWorkWorking {
 			workCol := agentTraceLabelColor(t.Dark, p, false)
 			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
-				MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).AlignItems(ui.Center).Children(func() {
-				renderAgentMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol, agentLabelStyle{
-					DisableMotion: disableMotion,
-					Shimmer:       true,
-					Highlight:     agentShimmerHighlight(t.Dark, workCol),
-				}).Shrink(1)
+				MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
+				renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), traceFont, t.Dark, p, disableMotion)
+				renderAgentMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
+					agentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)
 			})
 		}
 	})
@@ -8143,11 +8185,11 @@ func (a *app) renderAgentThoughtDisclosure(
 				activeRow := hasBody && (touchHover(c, row) || row.Pressed())
 				color := agentTraceLabelColor(t.Dark, p, activeRow)
 				chevCol := agentTraceMetaColor(t.Dark, p, activeRow)
-				renderAgentMorphLabel(c, "work-label-"+stateKey, label, traceFont, color, agentLabelStyle{
-					DisableMotion: disableMotion,
-					Shimmer:       running,
-					Highlight:     agentShimmerHighlight(t.Dark, color),
-				}).Shrink(1)
+				if running {
+					renderAgentTimelineLoader(c, sessID, traceFont, t.Dark, p, disableMotion)
+				}
+				renderAgentMorphLabel(c, "work-label-"+stateKey, label, traceFont, color,
+					agentShimmerStyle(t.Dark, p, color, running, disableMotion)).Shrink(1)
 				if hasBody {
 					renderAgentTraceChevron(c, rowProg*90, chevCol)
 				}
@@ -8392,11 +8434,11 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, t *ui.Theme, p uiPalette, 
 					activeRow := touchHover(c, row) || row.Pressed()
 					color := agentTraceLabelColor(t.Dark, p, activeRow)
 					metaCol := agentTraceMetaColor(t.Dark, p, activeRow)
-					renderAgentMorphLabel(c, "work-label-"+stateKey, label, traceFont, color, agentLabelStyle{
-						DisableMotion: disableMotion,
-						Shimmer:       groupShimmer,
-						Highlight:     agentShimmerHighlight(t.Dark, color),
-					}).Shrink(1)
+					if groupShimmer && !expanded {
+						renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), traceFont, t.Dark, p, disableMotion)
+					}
+					renderAgentMorphLabel(c, "work-label-"+stateKey, label, traceFont, color,
+						agentShimmerStyle(t.Dark, p, color, groupShimmer, disableMotion)).Shrink(1)
 					if groupLiveMs >= 1000 {
 						ui.Text(c, formatAgentWorkDuration(groupLiveMs)).FontSize(traceFont).
 							TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 0, 0, 3)
@@ -8599,14 +8641,14 @@ func (a *app) attachAgentStepContextMenu(el ui.Element, c *ui.Context, tx locale
 		return
 	}
 
-	remoteFS := a.shouldUseRemoteFS(a.blockWorkspaceServerIDByID(blockID))
+	canReveal := a.canOpenInLocalHostShell(a.blockWorkspaceServerIDByID(blockID))
 	el.ContextMenu(func(menu *ui.Menu) {
 		if hasTarget {
 			if menu.Item(tx.FilePreviewOpenSplit()).Chosen() {
 				a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
 				services.Invalidate()
 			}
-			if a.isDesktopPlatform() && !remoteFS && menu.Item(tx.FilePreviewRevealInFinder()).Chosen() {
+			if canReveal && menu.Item(tx.FilePreviewRevealInFinder()).Chosen() {
 				if a.runtimeReady {
 					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(tgt.Path)
 				}
@@ -8710,11 +8752,11 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 				labelColor := agentTraceLabelColor(t.Dark, p, activeRow)
 				metaColor := agentTraceMetaColor(t.Dark, p, activeRow)
 				_ = monoTarget
-				renderAgentMorphLabel(c, "step-label-"+itemKey, label, stepFont, labelColor, agentLabelStyle{
-					DisableMotion: disableMotion,
-					Shimmer:       running,
-					Highlight:     agentShimmerHighlight(t.Dark, labelColor),
-				}).MinWidth(0).Shrink(1)
+				if running && !background {
+					renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), stepFont, t.Dark, p, disableMotion)
+				}
+				renderAgentMorphLabel(c, "step-label-"+itemKey, label, stepFont, labelColor,
+					agentShimmerStyle(t.Dark, p, labelColor, running, disableMotion)).MinWidth(0).Shrink(1)
 
 				if stepLiveMs >= 1000 {
 					ui.Text(c, formatAgentWorkDuration(stepLiveMs)).FontSize(stepFont).
@@ -9689,6 +9731,8 @@ func (a *app) renderAgentUnifiedComposer(
 					if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsSideChat() {
 						basePlaceholder = tx.AgentSideChatComposerPlaceholder()
 					}
+				} else if isDraftSideChatBlock(blk) {
+					basePlaceholder = tx.AgentSideChatComposerPlaceholder()
 				}
 				placeholderText := basePlaceholder
 				if offeredSuggestion != "" {
@@ -10285,6 +10329,18 @@ func (a *app) renderAgentUnifiedComposer(
 									k.SetText("")
 									return true
 								}
+								if k.Mods == 0 && !running && strings.TrimSpace(k.Text()) == "" && isDraftSideChatBlock(blk) && a.isUntouchedDraftSideChat(blk) {
+									if rpID := a.rightPanelOwningSubBlock(blk.ID); rpID != "" {
+										if rp := a.rightPanels[rpID]; rp != nil {
+											for _, s := range rp.surfaces {
+												if s.SubBlockID == blk.ID {
+													a.closeRightPanelSurface(rpID, rp, s.ID)
+													return true
+												}
+											}
+										}
+									}
+								}
 								return false
 							}
 							if popupOpen && k.Mods == 0 {
@@ -10750,7 +10806,7 @@ func (a *app) renderAgentBottomContextStrip(
 						pv.modelPickerFavOnly = false
 					}
 					pv.modelPickerOpenedAt = c.Now()
-					if a.serverClientFor(metaSID) != nil {
+					if a.hasControlBackendFor(metaSID) {
 						if cxSt, ok := a.codexStatusForServer(metaSID); !ok || len(cxSt.Models) == 0 || a.codexStatusStaleForServer(metaSID, 60*time.Second) {
 							a.refreshCodexStatusForServerAsync(metaSID)
 						}
@@ -11888,15 +11944,8 @@ func (a *app) renderModelEffortPopoverCore(
 						starBtn.Children(func() {
 							starIcon.standardView(c, starCol)
 						})
-						favTargetSID := a.settings.editingRemotePrefsID
 						starBtn.OnClick(func() {
 							a.touchHapticLight(c)
-							if favTargetSID != "" {
-								a.withTargetSettingsAction(favTargetSID, func() {
-									a.toggleFavoriteEngineModel(rEng, rVal)
-								})
-								return
-							}
 							a.toggleFavoriteEngineModel(rEng, rVal)
 						})
 					})

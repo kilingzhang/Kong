@@ -51,7 +51,9 @@ func (a *app) renderJSONLPreviewView(c *ui.Context, p uiPalette, tx locales.Mess
 			}
 			return jsonlRoleLabel(tx, ev.Kind)
 		}
-		ui.List(c.Key("fp-jsonl-list-"+blockID), &state.List, len(events)).Grow(1).MinHeight(0).MinWidth(0).
+		jsonlList := ui.List(c.Key("fp-jsonl-list-"+blockID), &state.List, len(events)).Grow(1).MinHeight(0).MinWidth(0).Selectable()
+		a.attachPanelSelectable(c, blockID, textSelectionSource{Kind: "file"}, jsonlList)
+		jsonlList.
 			ItemKey(func(i int) any { return events[i].Index }).Rows(func(row ui.ListRow) {
 			rc := row.Context
 			ev := events[row.Index]

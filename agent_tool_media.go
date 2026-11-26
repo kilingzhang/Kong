@@ -87,7 +87,7 @@ func (a *app) renderAgentToolOutputMedia(
 	}
 	sid := a.blockWorkspaceServerIDByID(blockID)
 	baseDir := firstNonEmpty(item.Cwd, projectRoot)
-	remote := a.shouldUseRemoteFS(sid)
+	remote := a.usesGatewayFS(sid)
 	key := agentItemKey(item)
 	state := ui.Local(card, "tool-output-media", func() agentToolOutputMediaState { return agentToolOutputMediaState{} })
 	if state.output != output || state.baseDir != baseDir || state.remote != remote {
@@ -141,7 +141,7 @@ func (a *app) renderAgentToolFileMedia(
 		switch {
 		case media.kind == markdownMediaImage && src != nil:
 			a.openImagePreviewFromThumb(label, image, nil)
-		case media.kind == markdownMediaVideo && src != nil && !a.shouldUseRemoteFS(serverID):
+		case media.kind == markdownMediaVideo && src != nil && a.canOpenInLocalHostShell(serverID):
 			a.openVideoPreview(label, media.path, time.Time{}, 0, blockID, baseDir, nil, false, nil)
 		default:
 			a.openFilePreviewFromBlock(blockID, baseDir, filePreviewTarget{Path: media.path, ServerID: serverID})
@@ -187,7 +187,7 @@ func (a *app) agentToolVideoPoster(c *ui.Context, tile ui.Element, serverID, pat
 	state := ui.Local(tile, key, func() agentToolVideoPosterState { return agentToolVideoPosterState{} })
 	if !state.started {
 		source := path
-		if a.shouldUseRemoteFS(serverID) {
+		if a.usesGatewayFS(serverID) && !a.canOpenInLocalHostShell(serverID) {
 			if !a.runtimeReady {
 				return nil
 			}

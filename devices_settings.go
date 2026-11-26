@@ -13,295 +13,373 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
 	"kong/internal/kongd"
+	"kong/internal/kongd/p2p"
 	"kong/locales"
 )
 
+// deviceNodeView unifies ingress-node and remote-node state + actions so the
+// Devices & Network page renders a single consistent layout for every mesh node.
+type deviceNodeView struct {
+	serverID         string
+	isIngress        bool
+	isLocalUnix      bool
+	heading          string
+	serverTitle      string
+	connected        bool
+	connecting       bool
+	stopping         bool
+	disabled         bool
+	status           kongd.ServerStatus
+	draft            *kongd.ServerSettings
+	lastErr          string
+	lastErrScope     string
+	clearErr         func()
+	canPair          bool
+	onPair           func()
+	pairedClients    []kongd.PairedClientSummary
+	selfPairedID     string
+	onRevokePaired   func(devID, devLbl string)
+	onSetDevicePerms func(devID string, view, ctrl bool)
+	onApplySettings  func(next kongd.ServerSettings)
+	onMarkDirty      func()
+	tsSigningIn      bool
+	tsSigningOut     bool
+	tsAuthURL        string
+	tsStatusTitle    string
+	tsStatusDetail   string
+	onTSSignIn       func()
+	onTSSignOut      func()
+	onTSReopen       func()
+	onTSCancel       func()
+	p2pProbing       bool
+	p2pProbe         p2p.ProbeResult
+	onProbeP2P       func()
+}
+
+func (a *app) buildDeviceNodeView(c *ui.Context, tx locales.Messages, target string) deviceNodeView {
+	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
+	sid := normalizeServerID(target)
+	if sid == localServerID {
+		s := &a.server
+		if !s.clientSyncedKnown {
+			s.clientSynced = a.prefs.Server
+			s.clientSyncedKnown = true
+		}
+		hasBackend := a.hasControlBackendFor(localServerID)
+		isLocalUnix := a.canOpenInLocalHostShell(localServerID)
+		remoteLabel := a.ingressGatewayDisplayLabel()
+		if remoteLabel == "" {
+			remoteLabel = a.localDeviceName()
+		}
+		heading := tx.ServerThisMacHeading()
+		if !isLocalUnix {
+			heading = remoteLabel
+		} else if runtime.GOOS != "darwin" {
+			heading = tx.ServerThisDeviceHeading()
+		}
+		serverTitle := "Kong Server"
+		if !isLocalUnix && remoteLabel != "" {
+			serverTitle = remoteLabel + " · Kong Server"
+		}
+		a.gw.mu.RLock()
+		paired := append([]kongd.PairedClientSummary(nil), a.gw.pairedClients...)
+		a.gw.mu.RUnlock()
+		tsTitle, tsDetail := tailscaleStatusPresentation(tx, s)
+		if s.status.Network.ActiveTailscaleMode == "tailscaled" && s.status.Network.SignedIn {
+			tsTitle = tx.ServerTailscaleAutoAdopted()
+		}
+		return deviceNodeView{
+			serverID:      localServerID,
+			isIngress:     true,
+			isLocalUnix:   isLocalUnix,
+			heading:       heading,
+			serverTitle:   serverTitle,
+			connected:     s.connected || hasBackend,
+			connecting:    s.connecting,
+			stopping:      s.stopping,
+			disabled:      !(s.connected || hasBackend) || s.busy || s.stopping,
+			status:        s.status,
+			draft:         &s.draft,
+			lastErr:       s.lastErr,
+			lastErrScope:  s.lastErrScope,
+			clearErr:      func() { s.lastErr = ""; a.invalidateAllWindows() },
+			canPair:       a.canPairServer(),
+			onPair:        a.createServerPairing,
+			pairedClients: paired,
+			onRevokePaired: func(devID, devLbl string) {
+				a.confirmServerAction(
+					text("Revoke")+" — "+devLbl,
+					tx.ServerRevokeConfirmDetail(devLbl),
+					text("Revoke"),
+					func() {
+						a.server.lastErrScope = serverErrScopeServer
+						a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
+							remaining, err := client.RevokePairedClient(ctx, devID)
+							if err != nil {
+								return err
+							}
+							mygo.RunOnMain(func() {
+								a.gw.mu.Lock()
+								a.gw.pairedClients = remaining
+								a.gw.mu.Unlock()
+								a.invalidateAllWindows()
+							})
+							return nil
+						})
+					},
+				)
+			},
+			onApplySettings: func(next kongd.ServerSettings) {
+				s.draft = next
+				a.applyServerSettings()
+			},
+			onMarkDirty:    func() { s.settingsDirty = true },
+			tsSigningIn:    s.signingIn,
+			tsSigningOut:   s.signingOut,
+			tsAuthURL:      tailscaleActiveAuthURL(s),
+			tsStatusTitle:  tsTitle,
+			tsStatusDetail: tsDetail,
+			onTSSignIn:     a.openTailnetSignInSheet,
+			onTSSignOut: func() {
+				a.confirmServerAction(text("SignOutTitle"), text("SignOutDetail"), text("SignOutConfirm"), a.signOutTailscale)
+			},
+			onTSReopen: a.reopenTailscaleSignIn,
+			onTSCancel: a.cancelTailscaleSignIn,
+			p2pProbing: s.p2pProbing,
+			p2pProbe:   s.p2pProbe,
+			onProbeP2P: a.probeP2PAsync,
+		}
+	}
+
+	st := a.remoteDeviceSettings(sid)
+	conn, _ := a.remoteConnSnapshot(sid)
+	if conn.connected {
+		a.refreshRemoteDeviceStatusAsync(sid, false)
+		a.refreshRemoteDevicePairedClientsAsync(sid, false)
+		a.refreshRemoteDeviceHostStatusAsync(sid, false)
+	}
+	devLabel := a.serverLabel(sid)
+	n := st.status.Network
+	tsTitle := tx.ServerTailscaleSignInTitle()
+	tsDetail := tx.ServerTailscaleSignInSubtitle()
+	if n.ActiveTailscaleMode == "tailscaled" && n.SignedIn {
+		tsTitle = tx.ServerTailscaleAutoAdopted()
+		tsDetail = ""
+	} else if n.SignedIn {
+		tsTitle = tx.ServerSignedIn()
+		id := firstNonEmptyString(n.LoginName, n.DNSName)
+		if id != "" {
+			tsDetail = tx.ServerSignedInAs() + " " + id
+		} else {
+			tsDetail = ""
+		}
+	}
+	selfPairedID := ""
+	if st.status.You != nil {
+		selfPairedID = strings.TrimSpace(st.status.You.PairedClientID)
+	}
+	return deviceNodeView{
+		serverID:      sid,
+		isIngress:     false,
+		isLocalUnix:   false,
+		heading:       devLabel,
+		serverTitle:   devLabel + " · Kong Server",
+		connected:     conn.connected,
+		connecting:    conn.connecting,
+		stopping:      false,
+		disabled:      !conn.connected || st.busy,
+		status:        st.status,
+		draft:         &st.draft,
+		lastErr:       st.lastErr,
+		lastErrScope:  st.lastErrScope,
+		clearErr:      func() { st.lastErr = ""; a.invalidateAllWindows() },
+		canPair:       conn.connected && !st.busy,
+		onPair:        func() { a.remoteServerCreatePairing(sid) },
+		pairedClients: st.pairedClients,
+		selfPairedID:  selfPairedID,
+		onRevokePaired: func(devID, _ string) {
+			a.remoteServerRevokePairedClient(sid, devID, false)
+		},
+		onSetDevicePerms: func(devID string, view, ctrl bool) {
+			a.remoteServerSetDevicePermissions(sid, devID, view, ctrl)
+		},
+		onApplySettings: func(next kongd.ServerSettings) {
+			a.applyRemoteServerSettings(sid, next, false)
+		},
+		onMarkDirty:    func() { st.settingsDirty = true },
+		tsSigningIn:    st.signingIn,
+		tsSigningOut:   st.signingOut,
+		tsAuthURL:      strings.TrimSpace(st.pendingAuthURL),
+		tsStatusTitle:  tsTitle,
+		tsStatusDetail: tsDetail,
+		onTSSignIn:     func() { a.remoteServerLoginTailscale(sid) },
+		onTSSignOut:    func() { a.remoteServerLogoutTailscale(sid, false) },
+		p2pProbing:     st.p2pProbing,
+		p2pProbe:       st.p2pProbe,
+		onProbeP2P:     func() { a.remoteServerProbeP2P(sid) },
+	}
+}
+
 func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	target := a.effectiveSettingsTarget()
-	if target != localServerID {
-		a.remoteDeviceDevicesSettings(c, p, card, target)
-		return
-	}
-	if !a.isDesktopPlatform() {
+	if target == localServerID && !a.isDesktopPlatform() && !a.hasControlBackendFor(localServerID) {
+		if a.settings.subpage == "network_advanced" {
+			a.mobileNetworkAdvancedSubpage(c, p, card)
+			ui.Box(c).Height(8)
+			return
+		}
+		tx := a.tx(c)
+		a.renderActiveIngressGatewaySection(c, p, card, true)
 		a.mobileDeviceStatusSection(c, p, card)
 		a.discoveredHostsSection(c, p, card)
 		a.remoteHostsSettings(c, p, card)
-		settingsCardGap(c)
-		a.mobileAdvancedNetworkSection(c, p, card)
+		a.settingsAdvancedSubpageRow(c, p, card, "devices", "network_advanced", tx.ServerBackgroundKeepAlive())
 		ui.Box(c).Height(8)
 		return
 	}
-	t := c.Theme()
+
 	tx := a.tx(c)
+	m := a.buildDeviceNodeView(c, tx, target)
+
+	switch a.settings.subpage {
+	case "shared_desktop":
+		if m.isIngress {
+			a.remoteHostSettingsSection(c, p, card, true)
+		} else {
+			a.renderRemoteNodeSharedDesktopSubpage(c, p, card, m.serverID)
+		}
+		ui.Box(c).Height(8)
+		return
+	case "paired_devices":
+		a.nodePairedDevicesSubpage(c, p, card, m)
+		ui.Box(c).Height(8)
+		return
+	case "network_advanced":
+		a.nodeNetworkAdvancedSubpage(c, p, card, m)
+		if !a.isDesktopPlatform() {
+			settingsCardGap(c)
+			a.mobileKeepAliveCard(c, p, card)
+		}
+		ui.Box(c).Height(8)
+		return
+	}
+
+	t := c.Theme()
 	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
 	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
-	s := &a.server
-	if !s.clientSyncedKnown {
-		s.clientSynced = a.prefs.Server
-		s.clientSyncedKnown = true
-	}
-	disabled := !s.connected || s.busy || s.stopping
-	n := s.status.Network
+	n := m.status.Network
 
-	thisDeviceHeading := tx.ServerThisMacHeading()
-	if runtime.GOOS != "darwin" {
-		thisDeviceHeading = tx.ServerThisDeviceHeading()
+	modeIdx := 0 // Auto (system Tailscale or built-in node)
+	if !m.draft.TailscaleEnabled || m.draft.TailscaleMode == "off" {
+		modeIdx = 1
 	}
-	settingsHeading(c, p, thisDeviceHeading, true)
+
+	settingsHeading(c, p, m.heading, true)
 	settingsCard(c, card, func() {
 		ui.Row(c).Padding(12, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-			settingsCategoryIcon(c, settingsCategories[0], 34)
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, "Kong Server").FontSize(13.5).FontWeight(600).TextColor(p.Text)
+			settingsCategoryIcon(c, settingsCategories[settingsCategoryIndex("devices")], 34)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Text(c, m.serverTitle).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					dotColor := p.Muted.Alpha(.6)
-					subtitle := text("Stopped")
-					if s.status.Running && !s.connected {
-						subtitle = text("Disconnected")
-						dotColor = p.Warning
+					subtitle := tx.RemoteStatusOffline()
+					if m.isIngress {
+						subtitle = text("Stopped")
+						if m.status.Running && !m.connected {
+							subtitle = text("Disconnected")
+							dotColor = p.Warning
+						}
 					}
-					if s.stopping {
+					if m.stopping {
 						subtitle = text("Stopping")
 						dotColor = p.Warning
-					} else if s.connecting {
-						subtitle = text("Starting")
-						dotColor = p.Warning
-					} else if s.connected {
-						subtitle = fmt.Sprintf("%s %s", text("RunningFor"), serverUptime(s.status.StartedAt))
+					} else if m.connected {
 						dotColor = p.Success
+						if !m.status.StartedAt.IsZero() {
+							subtitle = fmt.Sprintf("%s %s", text("RunningFor"), serverUptime(m.status.StartedAt))
+						} else if m.isIngress {
+							subtitle = text("Running")
+						} else {
+							subtitle = tx.SettingsTargetOnlineBadge()
+						}
+					} else if m.connecting {
+						if m.isLocalUnix {
+							subtitle = text("Starting")
+						} else {
+							subtitle = tx.SidebarConnecting()
+						}
+						dotColor = p.Warning
 					}
-					renderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), s.stopping || s.connecting, a.agentMotionDisabled(c))
+					if !m.isIngress && m.status.Version != "" {
+						subtitle += " · v" + m.status.Version
+					}
+					renderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), m.stopping || m.connecting, a.agentMotionDisabled(c))
 					ui.Text(c, subtitle).FontSize(11.5).TextColor(p.Muted)
-					b := ui.ButtonBase(c.Key("server-info")).Size(18, 18).Radius(9).Center().Label(text("Information")).Tooltip(text("Information")).OnClick(func() { s.infoOpen = !s.infoOpen })
-					if b.Hovered() || s.infoOpen {
-						b.Background(t.Text.Alpha(.08))
-					}
-					b.Children(func() { infoIcon.standardView(c, p.Muted) })
-					infoRows := [][2]string{
-						{text("RunningVersion"), s.status.Version},
-						{text("AfterRestart"), kongd.Version},
-						{text("APIRevision"), fmt.Sprint(s.status.APIRevision)},
-					}
-					popoverH := float32(81)
-					if s.status.HostID != "" {
-						infoRows = append(infoRows, [2]string{text("HostID"), s.status.HostID})
-						popoverH = 104
-					}
-					panel := ui.Popover(c, b, &s.infoOpen, func() {
-						for _, row := range infoRows {
-							ui.Row(c).Height(15).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, row[0]).Width(90).Shrink(0).SingleLine().TextAlign(ui.End).FontSize(12).TextColor(p.Text)
-								ui.Text(c, row[1]).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(12).TextColor(p.Text)
-							})
+					if m.isIngress {
+						s := &a.server
+						b := ui.ButtonBase(c.Key("server-info")).Size(18, 18).Radius(9).Center().Label(text("Information")).Tooltip(text("Information")).OnClick(func() { s.infoOpen = !s.infoOpen })
+						if b.Hovered() || s.infoOpen {
+							b.Background(t.Text.Alpha(.08))
 						}
-					})
-					panel.Label(text("Information")).Width(318).Height(popoverH).Padding(10, 15).Gap(8).
-						AttachTo(b, ui.AnchorTop, ui.AnchorBottom).AttachEdgeMargin(0).Margin(0, 0, 8, 0)
+						b.Children(func() { infoIcon.standardView(c, p.Muted) })
+						infoRows := [][2]string{
+							{text("RunningVersion"), s.status.Version},
+							{text("AfterRestart"), kongd.Version},
+							{text("APIRevision"), fmt.Sprint(s.status.APIRevision)},
+						}
+						popoverH := float32(81)
+						if s.status.HostID != "" {
+							infoRows = append(infoRows, [2]string{text("HostID"), s.status.HostID})
+							popoverH = 104
+						}
+						panel := ui.Popover(c, b, &s.infoOpen, func() {
+							for _, row := range infoRows {
+								ui.Row(c).Height(15).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, row[0]).Width(90).Shrink(0).SingleLine().TextAlign(ui.End).FontSize(12).TextColor(p.Text)
+									ui.Text(c, row[1]).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(12).TextColor(p.Text)
+								})
+							}
+						})
+						panel.Label(text("Information")).Width(318).Height(popoverH).Padding(10, 15).Gap(8).
+							AttachTo(b, ui.AnchorTop, ui.AnchorBottom).AttachEdgeMargin(0).Margin(0, 0, 8, 0)
+					}
 				})
 			})
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				settingsPrimaryButton(c, "server-pair", p, tx.ServerPairNewDevice()).
-					Disabled(!a.canPairServer()).
-					OnClick(a.createServerPairing)
-				if s.connected {
-					settingsDangerButton(c, "server-stop", p, text("Stop")).Disabled(disabled).OnClick(a.confirmStopServer)
-				} else {
-					settingsPrimaryButton(c, "server-start", p, text("Start")).Disabled(s.connecting || s.stopping).OnClick(a.connectServerAsync)
-				}
-			})
-		})
-		if s.lastErr != "" && s.lastErrScope == serverErrScopeServer {
-			settingsRule(c, p)
-			serverErrorRow(c, "server-error-server", p, a.msg(), s.lastErr, func() {
-				s.lastErr = ""
-				a.invalidateAllWindows()
-			})
-		}
-		available := s.connected && ((s.status.Version != "" && s.status.Version != kongd.Version) || s.status.APIRevision < kongd.APIRevision)
-		if s.updatePending {
-			settingsRule(c, p)
-			settingsRow(c, p, text("UpdatePending"), text("UpdatePendingDetail"), func() {
-				settingsPrimaryButton(c, "server-update-pending", p, text("Update")).Disabled(disabled).OnClick(a.openServerUpdatePrompt)
-			})
-		} else if available {
-			settingsRule(c, p)
-			settingsRow(c, p, text("UpdateAvailable"), text("UpdateDetail"), func() {
-				settingsPrimaryButton(c, "server-update", p, text("Update")).Disabled(disabled).OnClick(a.confirmRestartServer)
-			})
-		}
-
-		// Local Network (LAN) direct TLS listener toggle + listening addresses copy
-		settingsRule(c, p)
-		lanVal := s.draft.LANEnabled
-		lanDetail := tx.ServerLANDirectDetail()
-		if len(n.LANAddresses) > 0 {
-			lanDetail = tx.ServerLANListening(strings.Join(n.LANAddresses, ", "))
-		}
-		settingsRow(c, p, tx.ServerLANDirect(), lanDetail, func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if len(n.LANAddresses) > 0 {
-					now := c.Now()
-					copiedUntil := ui.Local(c.Root(), "server-copy-lan-until", func() time.Time { return time.Time{} })
-					copyLabel := text("Copy")
-					copyIc := copyIcon
-					if rem := copiedUntil.Sub(now); rem > 0 {
-						copyLabel = text("Copied")
-						copyIc = copiedIcon
-						c.After(rem)
-					}
-					services := c.Services()
-					settingsIconButton(c, "server-copy-address", p, copyLabel, copyIc).Tooltip(n.LANAddresses[0]).OnClick(func() {
-						services.WriteClipboard(n.LANAddresses[0])
-						*copiedUntil = c.Now().Add(2 * time.Second)
-						a.invalidateAllWindows()
-					})
-				}
-				settingsSwitchKeyed(c.Key("server-lan-enabled"), &lanVal).
-					Label(tx.ServerLANDirect()).
-					Disabled(disabled).
-					OnChange(func() {
-						s.draft.LANEnabled = lanVal
-						a.applyServerSettings()
-					})
-			})
-		})
-
-		// Cross-network hybrid P2P (Iroh: Ed25519 QUIC + instant relay + automatic UDP hole punching)
-		settingsRule(c, p)
-		p2pVal := s.draft.P2PEnabled
-		p2pDetail := tx.ServerP2PDetail()
-		if p2pVal && s.connected {
-			switch {
-			case n.IrohRelayError != "" && !n.IrohRelayConnected:
-				p2pDetail = tx.ServerP2PErrorFmt(n.IrohRelayError)
-			case n.IrohRelayURL != "":
-				p2pDetail = tx.ServerP2PRelayFmt(a.formatIrohRelayDisplay(n.IrohRelayURL))
-			case n.IrohEndpointID != "":
-				p2pDetail = tx.ServerP2PReady()
-			default:
-				p2pDetail = tx.ServerP2PStarting()
-			}
-		}
-		settingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if p2pVal && s.connected && len(n.P2PAddresses) > 0 {
-					now := c.Now()
-					copiedUntil := ui.Local(c.Root(), "server-copy-p2p-until", func() time.Time { return time.Time{} })
-					copyLabel := text("Copy")
-					copyIc := copyIcon
-					if rem := copiedUntil.Sub(now); rem > 0 {
-						copyLabel = text("Copied")
-						copyIc = copiedIcon
-						c.After(rem)
-					}
-					services := c.Services()
-					settingsIconButton(c, "server-copy-p2p-address", p, copyLabel, copyIc).Tooltip(n.P2PAddresses[0]).OnClick(func() {
-						services.WriteClipboard(n.P2PAddresses[0])
-						*copiedUntil = c.Now().Add(2 * time.Second)
-						a.invalidateAllWindows()
-					})
-				}
-				if p2pVal && s.connected {
-					settingsButton(c, "server-p2p-diagnose", p, tx.ServerP2PDiagnose()).
-						Disabled(disabled).
-						OnClick(a.openP2PDiagnostics)
-					probeLbl := tx.ServerP2PRefresh()
-					if s.p2pProbing {
-						probeLbl = tx.ServerP2PRefreshing()
-					}
-					settingsButton(c, "server-p2p-probe", p, probeLbl).
-						Disabled(disabled || s.p2pProbing).
-						OnClick(a.probeP2PAsync)
-				}
-				settingsSwitchKeyed(c.Key("server-p2p-enabled"), &p2pVal).
-					Label(tx.ServerP2PDirect()).
-					Disabled(disabled).
-					OnChange(func() {
-						s.draft.P2PEnabled = p2pVal
-						a.applyServerSettings()
-					})
-			})
-		})
-		if p2pVal && s.connected {
-			p2pWarn := ""
-			if n.IrohRelayConnected && !n.IrohHasPublicAddr && len(n.IrohDirectAddrs) > 0 {
-				if n.IrohFakeIPTUN {
-					p2pWarn = tx.ServerP2PWarningFakeIPTUN()
-				} else {
-					p2pWarn = tx.ServerP2PWarningNoPublicUDP()
-				}
-			}
-			var probeParts []string
-			if len(s.p2pProbe.RelayProbes) > 0 {
-				for _, pr := range s.p2pProbe.RelayProbes {
-					host := a.formatIrohRelayDisplay(pr.URL)
-					if pr.Reachable {
-						entry := fmt.Sprintf("%s %dms", host, pr.RTTMs)
-						if pr.FakeIP {
-							entry += " (" + tx.ServerP2PProbeFakeIPTag() + ")"
-						}
-						probeParts = append(probeParts, entry)
+				settingsPrimaryButton(c, "server-pair-"+m.serverID, p, tx.ServerPairNewDevice()).
+					Disabled(!m.canPair).
+					OnClick(m.onPair)
+				if m.isLocalUnix {
+					if m.connected {
+						settingsDangerButton(c, "server-stop", p, text("Stop")).Disabled(m.disabled).OnClick(a.confirmStopServer)
 					} else {
-						probeParts = append(probeParts, fmt.Sprintf("%s %s", host, tx.ServerP2PProbeRelayUnreachable()))
+						settingsPrimaryButton(c, "server-start", p, text("Start")).Disabled(m.connecting || m.stopping).OnClick(a.connectServerAsync)
 					}
 				}
-			}
-			if p2pWarn != "" || len(probeParts) > 0 {
-				ui.Column(c.Key("server-p2p-diagnostics")).FillWidth().Gap(4).Padding(0, 0, 10, 0).Selectable().Children(func() {
-					if p2pWarn != "" {
-						ui.Text(c, p2pWarn).FontSize(11.5).TextColor(p.Warning)
-					}
-					if len(probeParts) > 0 {
-						modeSummary := tx.ServerP2PProbeSummaryRelayOnly()
-						if s.p2pProbe.HolePunchReady {
-							modeSummary = tx.ServerP2PProbeSummaryDirect()
-						}
-						ui.Text(c, modeSummary+" · "+strings.Join(probeParts, " · ")).
-							FontSize(11).Font(a.monoFontFamily()).TextColor(p.Muted)
-					}
+			})
+		})
+		if m.lastErr != "" && m.lastErrScope == serverErrScopeServer {
+			settingsRule(c, p)
+			serverErrorRow(c, "server-error-server-"+m.serverID, p, a.msg(), m.lastErr, m.clearErr)
+		}
+		if m.isLocalUnix {
+			s := &a.server
+			available := m.connected && ((s.status.Version != "" && s.status.Version != kongd.Version) || s.status.APIRevision < kongd.APIRevision)
+			if s.updatePending {
+				settingsRule(c, p)
+				settingsRow(c, p, text("UpdatePending"), text("UpdatePendingDetail"), func() {
+					settingsPrimaryButton(c, "server-update-pending", p, text("Update")).Disabled(m.disabled).OnClick(a.openServerUpdatePrompt)
+				})
+			} else if available {
+				settingsRule(c, p)
+				settingsRow(c, p, text("UpdateAvailable"), text("UpdateDetail"), func() {
+					settingsPrimaryButton(c, "server-update", p, text("Update")).Disabled(m.disabled).OnClick(a.confirmRestartServer)
 				})
 			}
 		}
 
-		// Primary reachable address row (when Tailscale address differs from LAN or MagicDNS disabled)
-		address := n.Address
-		addrDetail := serverRemoteAddressDetail(tx, s)
-		if address != "" && (len(n.LANAddresses) == 0 || address != n.LANAddresses[0]) {
-			settingsRule(c, p)
-			settingsRow(c, p, text("RemoteAddress"), addrDetail, func() {
-				label := text("Copy")
-				icon := copyIcon
-				if time.Now().Before(s.copiedUntil) {
-					label = text("Copied")
-					icon = copiedIcon
-				}
-				services := c.Services()
-				settingsIconButton(c, "server-copy-remote-address", p, label, icon).Tooltip(label).OnClick(func() {
-					services.WriteClipboard(address)
-					s.copiedUntil = time.Now().Add(2 * time.Second)
-					a.invalidateAllWindows()
-				})
-			})
-		} else if address == "" && len(n.LANAddresses) == 0 {
-			settingsRule(c, p)
-			settingsRow(c, p, text("RemoteAddress"), addrDetail, func() {
-				if s.connected && n.SignedIn && s.draft.Serve && (n.MagicDNSDisabled || n.Error != "") {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-						if n.MagicDNSDisabled && isDefaultTailscaleControlURL(s.draft.ControlURL) {
-							settingsButton(c, "server-open-dns-settings", p, tx.ServerOpenDNSSettings()).
-								OnClick(func() { _ = a.openServerExternalURL("https://login.tailscale.com/admin/dns") })
-						}
-						settingsButton(c, "server-retry-serve", p, tx.ServerRetryServe()).
-							Tooltip(tx.ServerRetryServeTooltip()).
-							Disabled(disabled).
-							OnClick(a.retryTailscaleServe)
-					})
-				}
-			})
-		}
-
-		// iCloud Auto-Mesh status row (Apple platforms only)
-		if runtime.GOOS == "darwin" {
+		// iCloud Auto-Mesh status row (Apple ingress host)
+		if m.isIngress && (runtime.GOOS == "darwin" || runtime.GOOS == "ios") {
 			settingsRule(c, p)
 			cloudSt, cloudSyncing, _, cloudErr := a.appleCloudStatusSnapshot()
 			cloudDetail := tx.ServerICloudUnsupported()
@@ -329,130 +407,442 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			})
 		}
 
-	})
-	settingsHeading(c, p, "Tailscale")
-	settingsCard(c, card, func() {
-		n := s.status.Network
-		modeIdx := 1 // Built-in default if draft.TailscaleMode == "" (tests/legacy)
-		if !s.draft.TailscaleEnabled || s.draft.TailscaleMode == "off" {
-			modeIdx = 2
-		} else if s.draft.TailscaleMode == "auto" {
-			modeIdx = 0
-		}
-		settingsRow(c, p, tx.ServerTailscaleModeLabel(), tx.ServerTailscaleModeDetail(), func() {
-			a.segmented(c, &modeIdx, tx.ServerTailscaleModeAuto(), tx.ServerTailscaleModeBuiltIn(), tx.ServerTailscaleModeOff()).
-				Label(tx.ServerTailscaleModeLabel()).
-				MinWidth(228).Shrink(0).
-				Disabled(disabled).
-				OnChange(func() {
-					switch modeIdx {
-					case 0:
-						s.draft.TailscaleEnabled = true
-						s.draft.TailscaleMode = "auto"
-					case 1:
-						s.draft.TailscaleEnabled = true
-						s.draft.TailscaleMode = "tsnet"
+		if a.targetSupportsTailscale(m.serverID) {
+			settingsRule(c, p)
+			settingsRow(c, p, "Tailscale", "", func() {
+				a.keyedSegmented(c, "node-ts-mode-"+m.serverID, &modeIdx, tx.ServerTailscaleModeAuto(), tx.ServerTailscaleModeOff()).
+					Label(tx.ServerTailscaleModeLabel()).
+					MinWidth(152).Shrink(0).
+					Disabled(m.disabled).
+					OnChange(func() {
+						next := *m.draft
+						if modeIdx == 0 {
+							next.TailscaleEnabled = true
+							next.TailscaleMode = "auto"
+						} else {
+							next.TailscaleEnabled = false
+							next.TailscaleMode = "off"
+						}
+						m.onApplySettings(next)
+					})
+			})
+
+			if modeIdx == 0 {
+				settingsRule(c, p)
+				enrolling := !n.SignedIn && !m.tsSigningOut && (m.tsAuthURL != "" || m.tsSigningIn || (m.draft.TailscaleEnabled && m.draft.TailscaleMode != "off" && n.State == "starting"))
+				serverIdentityRow(c, p, m.tsStatusTitle, m.tsStatusDetail, trackColor, func() {
+					switch {
+					case n.ActiveTailscaleMode == "tailscaled" && n.SignedIn:
+						if len(n.TailscaleAddresses) > 0 {
+							ui.Text(c, n.TailscaleAddresses[0]).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(220)
+						}
+					case m.tsSigningOut:
+						settingsButton(c, "server-signout-"+m.serverID, p, text("SignOut")).Disabled(true)
+					case n.SignedIn || n.NeedsMachineAuth:
+						settingsButton(c, "server-signout-"+m.serverID, p, text("SignOut")).Disabled(m.disabled).OnClick(m.onTSSignOut)
+					case enrolling && m.onTSCancel != nil:
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+							if m.tsAuthURL != "" && m.onTSReopen != nil {
+								settingsPrimaryButton(c, "server-signin-reopen", p, tx.ServerTailscaleReopen()).
+									Tooltip(tx.ServerTailscaleReopenTooltip()).
+									Disabled(!m.connected || m.stopping).
+									OnClick(m.onTSReopen)
+							}
+							settingsButton(c, "server-signin-cancel", p, text("Cancel")).
+								Tooltip(tx.ServerTailscaleCancelSignInTooltip()).
+								Disabled(!m.connected || m.stopping).
+								OnClick(m.onTSCancel)
+						})
 					default:
-						s.draft.TailscaleEnabled = false
-						s.draft.TailscaleMode = "off"
+						settingsPrimaryButton(c, "server-signin-"+m.serverID, p, tx.ServerTailscaleSignInAction()).
+							Disabled(m.disabled || m.tsSigningIn).
+							OnClick(m.onTSSignIn)
 					}
-					a.applyServerSettings()
 				})
+			}
+		}
+
+		if n.SmallMTUWarning {
+			mtuParts := make([]string, 0, len(n.SmallMTUInterfaces))
+			for _, iface := range n.SmallMTUInterfaces {
+				mtuParts = append(mtuParts, fmt.Sprintf("%s (MTU %s)", iface.Name, strconv.Itoa(iface.MTU)))
+			}
+			smallMTUText := tx.ServerSmallMTUWarning(strings.Join(mtuParts, ", "), strconv.Itoa(n.SmallMTURequired), strconv.Itoa(n.SmallMTURecommended))
+			ui.Row(c.Key("server-mtu-warning-"+m.serverID)).FillWidth().Padding(8, 0, 4, 0).Gap(6).AlignItems(ui.Center).Children(func() {
+				statusErrorIcon.standardView(c, p.Warning)
+				ui.Text(c, smallMTUText).FontSize(11.5).TextColor(p.Warning).Grow(1).MinWidth(0).Selectable()
+			})
+		}
+		if m.lastErr != "" && m.lastErrScope == serverErrScopeTailscale {
+			settingsRule(c, p)
+			serverErrorRow(c, "server-error-tailscale-"+m.serverID, p, a.msg(), m.lastErr, m.clearErr)
+		}
+		if netErr := m.status.Network.Error; netErr != "" && netErr != m.lastErr {
+			serverErrorRow(c, "server-error-network-"+m.serverID, p, a.msg(), netErr, nil)
+		}
+	})
+	if !m.isLocalUnix {
+		settingsFootnote(c, p, tx.SettingsRemoteServerLifecycleHint(m.heading))
+	}
+
+	if m.isIngress {
+		a.discoveredHostsSection(c, p, card)
+		a.remoteHostsSettings(c, p, card)
+	} else if !a.isDesktopPlatform() {
+		a.discoveredHostsSection(c, p, card)
+		a.remoteHostsSettings(c, p, card)
+	}
+
+	settingsHeading(c, p, tx.DevicesMoreHeading())
+	settingsCard(c, card, func() {
+		if a.targetSupportsRemoteDesktop(m.serverID) {
+			settingsDrillRow(c, "devices-open-shared-desktop-"+m.serverID, p, tx.RemoteDesktopTitle(), tx.DevicesSharedDesktopDesc(), "", func() {
+				a.settings.navigateSubpage("shared_desktop")
+			})
+			settingsRule(c, p)
+		}
+		settingsDrillRow(c, "devices-open-paired-"+m.serverID, p, text("PairedDevices"), "", tx.DevicesPairedCountFmt(len(m.pairedClients)), func() {
+			a.settings.navigateSubpage("paired_devices")
+		})
+		settingsRule(c, p)
+		advHint := tx.DevicesNetworkAdvancedHint()
+		if !a.targetSupportsTailscale(m.serverID) {
+			advHint = strings.TrimSuffix(advHint, " · Tailscale")
+		}
+		settingsDrillRow(c, "devices-open-network-advanced-"+m.serverID, p, tx.SettingsAdvancedOptions(), advHint, "", func() {
+			a.settings.navigateSubpage("network_advanced")
+		})
+	})
+	if !a.isDesktopPlatform() {
+		a.renderActiveIngressGatewaySection(c, p, card, false)
+	}
+	ui.Box(c).Height(8)
+}
+
+func (a *app) nodePairedDevicesSubpage(c *ui.Context, p uiPalette, card ui.Color, m deviceNodeView) {
+	tx := a.tx(c)
+	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
+	rhText := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil) }
+
+	settingsCard(c, card, func() {
+		if len(m.pairedClients) == 0 {
+			ui.Row(c).FillWidth().Padding(14, 0).Children(func() {
+				ui.Text(c, tx.DevicesPairedCountFmt(0)).FontSize(12.5).TextColor(p.Muted)
+			})
+			return
+		}
+		for i, dev := range m.pairedClients {
+			device := dev
+			if i > 0 {
+				settingsRule(c, p)
+			}
+			lbl := device.Label
+			if strings.EqualFold(strings.TrimSpace(lbl), "iCloud Mesh") {
+				lbl = tx.RemoteHostICloudDevices()
+			}
+			if strings.TrimSpace(lbl) == "" {
+				lbl = device.ID
+			}
+			if m.selfPairedID != "" && device.ID == m.selfPairedID {
+				lbl = lbl + " · " + tx.SettingsRemoteThisDeviceBadge()
+			}
+			sub := ""
+			if !device.CreatedAt.IsZero() {
+				sub = device.CreatedAt.Local().Format("2006-01-02 15:04")
+			}
+			settingsRow(c, p, lbl, sub, func() {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					if a.targetSupportsRemoteDesktop(m.serverID) {
+						if m.onSetDevicePerms == nil {
+							a.remoteHostDeviceControls(c, p, device)
+						} else {
+							viewVal := device.HostScreenView
+							ctrlVal := device.HostDesktopControl
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, rhText("AllowView")).FontSize(11.5).TextColor(p.Muted)
+								settingsSwitchKeyed(c.Key("node-paired-view-"+m.serverID+"-"+device.ID), &viewVal).
+									Disabled(m.disabled).
+									OnChange(func() {
+										m.onSetDevicePerms(device.ID, viewVal, ctrlVal && viewVal)
+									})
+							})
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, rhText("AllowControl")).FontSize(11.5).TextColor(p.Muted)
+								settingsSwitchKeyed(c.Key("node-paired-ctrl-"+m.serverID+"-"+device.ID), &ctrlVal).
+									Disabled(m.disabled).
+									OnChange(func() {
+										m.onSetDevicePerms(device.ID, viewVal || ctrlVal, ctrlVal)
+									})
+							})
+						}
+					}
+					settingsDangerButton(c, "server-revoke-paired-"+m.serverID+"-"+device.ID, p, text("Revoke")).
+						Disabled(m.disabled).
+						OnClick(func() {
+							m.onRevokePaired(device.ID, lbl)
+						})
+				})
+			})
+		}
+	})
+}
+
+func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Color, m deviceNodeView) {
+	t := c.Theme()
+	tx := a.tx(c)
+	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
+	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
+	n := m.status.Network
+
+	tailscaleOn := a.targetSupportsTailscale(m.serverID) && m.draft.TailscaleEnabled && m.draft.TailscaleMode != "off"
+
+	settingsHeading(c, p, tx.DevicesNetworkAdvancedHeading(), true)
+	settingsCard(c, card, func() {
+		// Local Network (LAN) direct TLS listener toggle + listening addresses copy
+		lanVal := m.draft.LANEnabled
+		lanDetail := tx.ServerLANDirectDetail()
+		if len(n.LANAddresses) > 0 {
+			lanDetail = tx.ServerLANListening(strings.Join(n.LANAddresses, ", "))
+		}
+		settingsRow(c, p, tx.ServerLANDirect(), lanDetail, func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if len(n.LANAddresses) > 0 {
+					now := c.Now()
+					copiedUntil := ui.Local(c.Root(), "server-copy-lan-until-"+m.serverID, func() time.Time { return time.Time{} })
+					copyLabel := text("Copy")
+					copyIc := copyIcon
+					if rem := copiedUntil.Sub(now); rem > 0 {
+						copyLabel = text("Copied")
+						copyIc = copiedIcon
+						c.After(rem)
+					}
+					services := c.Services()
+					settingsIconButton(c, "server-copy-address-"+m.serverID, p, copyLabel, copyIc).Tooltip(n.LANAddresses[0]).OnClick(func() {
+						services.WriteClipboard(n.LANAddresses[0])
+						*copiedUntil = c.Now().Add(2 * time.Second)
+						a.invalidateAllWindows()
+					})
+				}
+				settingsSwitchKeyed(c.Key("server-lan-enabled-"+m.serverID), &lanVal).
+					Label(tx.ServerLANDirect()).
+					Disabled(m.disabled).
+					OnChange(func() {
+						next := *m.draft
+						next.LANEnabled = lanVal
+						m.onApplySettings(next)
+					})
+			})
 		})
 
-		if modeIdx == 0 && n.ActiveTailscaleMode != "tailscaled" && !n.SignedIn {
-			settingsRule(c, p)
-			settingsRow(c, p, tx.ServerTailscaleAutoWaiting(), "", func() {
-				settingsButton(c, "server-switch-builtin-tsnet", p, tx.ServerTailscaleModeBuiltIn()).
-					Disabled(disabled).
-					OnClick(func() {
-						s.draft.TailscaleEnabled = true
-						s.draft.TailscaleMode = "tsnet"
-						a.applyServerSettings()
-						a.openTailnetSignInSheet()
-					})
-			})
-		} else if modeIdx != 2 {
-			settingsRule(c, p)
-			statusTitle, statusDetail := tailscaleStatusPresentation(tx, s)
-			if modeIdx == 0 && n.ActiveTailscaleMode == "tailscaled" && n.SignedIn {
-				statusTitle = tx.ServerTailscaleAutoAdopted()
+		// Cross-network hybrid P2P (Iroh)
+		settingsRule(c, p)
+		p2pVal := m.draft.P2PEnabled
+		p2pDetail := tx.ServerP2PDetail()
+		if p2pVal && m.connected {
+			switch {
+			case n.IrohRelayError != "" && !n.IrohRelayConnected:
+				p2pDetail = tx.ServerP2PErrorFmt(n.IrohRelayError)
+			case n.IrohRelayURL != "":
+				p2pDetail = tx.ServerP2PRelayFmt(a.formatIrohRelayDisplay(n.IrohRelayURL))
+			case n.IrohEndpointID != "":
+				p2pDetail = tx.ServerP2PReady()
+			default:
+				p2pDetail = tx.ServerP2PStarting()
 			}
-			authURL := tailscaleActiveAuthURL(s)
-			enrolling := !n.SignedIn && !s.signingOut && (authURL != "" || s.signingIn || (s.draft.TailscaleEnabled && s.draft.TailscaleMode == "tsnet" && n.State == "starting"))
-
-			serverIdentityRow(c, p, statusTitle, statusDetail, trackColor, func() {
-				switch {
-				case modeIdx == 0 && n.ActiveTailscaleMode == "tailscaled":
-					if len(n.TailscaleAddresses) > 0 {
-						ui.Text(c, n.TailscaleAddresses[0]).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(220)
+		}
+		settingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if p2pVal && m.connected && len(n.P2PAddresses) > 0 {
+					now := c.Now()
+					copiedUntil := ui.Local(c.Root(), "server-copy-p2p-until-"+m.serverID, func() time.Time { return time.Time{} })
+					copyLabel := text("Copy")
+					copyIc := copyIcon
+					if rem := copiedUntil.Sub(now); rem > 0 {
+						copyLabel = text("Copied")
+						copyIc = copiedIcon
+						c.After(rem)
 					}
-				case s.signingOut:
-					settingsButton(c, "server-signout", p, text("SignOut")).Disabled(true)
-				case n.SignedIn || n.NeedsMachineAuth:
-					settingsButton(c, "server-signout", p, text("SignOut")).Disabled(disabled).OnClick(func() {
-						a.confirmServerAction(text("SignOutTitle"), text("SignOutDetail"), text("SignOutConfirm"), a.signOutTailscale)
+					services := c.Services()
+					settingsIconButton(c, "server-copy-p2p-address-"+m.serverID, p, copyLabel, copyIc).Tooltip(n.P2PAddresses[0]).OnClick(func() {
+						services.WriteClipboard(n.P2PAddresses[0])
+						*copiedUntil = c.Now().Add(2 * time.Second)
+						a.invalidateAllWindows()
 					})
-				case enrolling:
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-						if authURL != "" {
-							settingsPrimaryButton(c, "server-signin-reopen", p, tx.ServerTailscaleReopen()).
-								Tooltip(tx.ServerTailscaleReopenTooltip()).
-								Disabled(!s.connected || s.stopping).
-								OnClick(a.reopenTailscaleSignIn)
-						}
-						settingsButton(c, "server-signin-cancel", p, text("Cancel")).
-							Tooltip(tx.ServerTailscaleCancelSignInTooltip()).
-							Disabled(!s.connected || s.stopping).
-							OnClick(a.cancelTailscaleSignIn)
-					})
-				default:
-					settingsPrimaryButton(c, "server-signin", p, tx.ServerTailscaleSignInAction()).
-						Disabled(disabled).
-						OnClick(a.openTailnetSignInSheet)
 				}
-			})
-
-			settingsRule(c, p)
-			serveVal := n.SignedIn && s.draft.Serve
-			settingsRow(c, p, text("Serve"), text("ServeDetail"), func() {
-				settingsSwitchKeyed(c.Key("server-serve"), &serveVal).
-					Label(text("Serve")).
-					Disabled(disabled || !n.SignedIn).
+				if p2pVal && m.connected {
+					if m.isIngress {
+						settingsButton(c, "server-p2p-diagnose", p, tx.ServerP2PDiagnose()).
+							Disabled(m.disabled).
+							OnClick(a.openP2PDiagnostics)
+					}
+					probeLbl := tx.ServerP2PRefresh()
+					if m.p2pProbing {
+						probeLbl = tx.ServerP2PRefreshing()
+					}
+					settingsButton(c, "server-p2p-probe-"+m.serverID, p, probeLbl).
+						Disabled(m.disabled || m.p2pProbing).
+						OnClick(m.onProbeP2P)
+				}
+				settingsSwitchKeyed(c.Key("server-p2p-enabled-"+m.serverID), &p2pVal).
+					Label(tx.ServerP2PDirect()).
+					Disabled(m.disabled).
 					OnChange(func() {
-						s.draft.Serve = serveVal
+						next := *m.draft
+						next.P2PEnabled = p2pVal
+						m.onApplySettings(next)
+					})
+			})
+		})
+		if p2pVal && m.connected {
+			p2pWarn := ""
+			if n.IrohRelayConnected && !n.IrohHasPublicAddr && len(n.IrohDirectAddrs) > 0 {
+				if n.IrohFakeIPTUN {
+					p2pWarn = tx.ServerP2PWarningFakeIPTUN()
+				} else {
+					p2pWarn = tx.ServerP2PWarningNoPublicUDP()
+				}
+			}
+			var probeParts []string
+			if len(m.p2pProbe.RelayProbes) > 0 {
+				for _, pr := range m.p2pProbe.RelayProbes {
+					host := a.formatIrohRelayDisplay(pr.URL)
+					if pr.Reachable {
+						entry := fmt.Sprintf("%s %dms", host, pr.RTTMs)
+						if pr.FakeIP {
+							entry += " (" + tx.ServerP2PProbeFakeIPTag() + ")"
+						}
+						probeParts = append(probeParts, entry)
+					} else {
+						probeParts = append(probeParts, fmt.Sprintf("%s %s", host, tx.ServerP2PProbeRelayUnreachable()))
+					}
+				}
+			}
+			if p2pWarn != "" || len(probeParts) > 0 {
+				ui.Column(c.Key("server-p2p-diagnostics-"+m.serverID)).FillWidth().Gap(4).Padding(0, 0, 10, 0).Selectable().Children(func() {
+					if p2pWarn != "" {
+						ui.Text(c, p2pWarn).FontSize(11.5).TextColor(p.Warning)
+					}
+					if len(probeParts) > 0 {
+						modeSummary := tx.ServerP2PProbeSummaryRelayOnly()
+						if m.p2pProbe.HolePunchReady {
+							modeSummary = tx.ServerP2PProbeSummaryDirect()
+						}
+						ui.Text(c, modeSummary+" · "+strings.Join(probeParts, " · ")).
+							FontSize(11).Font(a.monoFontFamily()).TextColor(p.Muted)
+					}
+				})
+			}
+		}
+
+		if m.isIngress {
+			s := &a.server
+			address := n.Address
+			addrDetail := serverRemoteAddressDetail(tx, s)
+			if address != "" && (len(n.LANAddresses) == 0 || address != n.LANAddresses[0]) {
+				settingsRule(c, p)
+				settingsRow(c, p, text("RemoteAddress"), addrDetail, func() {
+					label := text("Copy")
+					icon := copyIcon
+					if time.Now().Before(s.copiedUntil) {
+						label = text("Copied")
+						icon = copiedIcon
+					}
+					services := c.Services()
+					settingsIconButton(c, "server-copy-remote-address", p, label, icon).Tooltip(label).OnClick(func() {
+						services.WriteClipboard(address)
+						s.copiedUntil = time.Now().Add(2 * time.Second)
+						a.invalidateAllWindows()
+					})
+				})
+			} else if address == "" && len(n.LANAddresses) == 0 {
+				settingsRule(c, p)
+				settingsRow(c, p, text("RemoteAddress"), addrDetail, func() {
+					if s.connected && n.SignedIn && s.draft.Serve && (n.MagicDNSDisabled || n.Error != "") {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+							if n.MagicDNSDisabled && isDefaultTailscaleControlURL(s.draft.ControlURL) {
+								settingsButton(c, "server-open-dns-settings", p, tx.ServerOpenDNSSettings()).
+									OnClick(func() { _ = a.openServerExternalURL("https://login.tailscale.com/admin/dns") })
+							}
+							settingsButton(c, "server-retry-serve", p, tx.ServerRetryServe()).
+								Tooltip(tx.ServerRetryServeTooltip()).
+								Disabled(m.disabled).
+								OnClick(a.retryTailscaleServe)
+						})
+					}
+				})
+			}
+
+			// Personal self-hosted Iroh relay nodes
+			settingsRule(c, p)
+			a.renderPersonalIrohRelaysSection(c, p, "server-iroh", m.disabled)
+		}
+
+		settingsRule(c, p)
+		privDisc := m.draft.IrohDisablePublicDiscovery
+		settingsRow(c, p, tx.ServerIrohPrivateDiscoveryLabel(), tx.ServerIrohPrivateDiscoveryDetail(), func() {
+			settingsSwitchKeyed(c.Key("server-iroh-private-discovery-"+m.serverID), &privDisc).
+				Label(tx.ServerIrohPrivateDiscoveryLabel()).
+				Disabled(m.disabled).
+				OnChange(func() {
+					next := *m.draft
+					next.IrohDisablePublicDiscovery = privDisc
+					if m.isIngress {
+						m.onMarkDirty()
+						a.applyPersonalIrohRelaysToClient()
+					}
+					m.onApplySettings(next)
+				})
+		})
+	})
+
+	showBuiltInFields := n.ActiveTailscaleMode != "tailscaled"
+	if tailscaleOn && (n.SignedIn || n.ActiveTailscaleMode == "tsnet" || m.draft.TailscaleMode == "tsnet" || !m.isIngress) {
+		settingsHeading(c, p, tx.DevicesTailscaleAdvancedHeading())
+		settingsCard(c, card, func() {
+			serveVal := n.SignedIn && m.draft.Serve
+			settingsRow(c, p, text("Serve"), text("ServeDetail"), func() {
+				settingsSwitchKeyed(c.Key("server-serve-"+m.serverID), &serveVal).
+					Label(text("Serve")).
+					Disabled(m.disabled || !n.SignedIn).
+					OnChange(func() {
+						next := *m.draft
+						next.Serve = serveVal
 						if serveVal {
-							s.draft.TailscaleEnabled = true
-							if s.draft.TailscaleMode == "" || s.draft.TailscaleMode == "off" {
-								s.draft.TailscaleMode = "tsnet"
+							next.TailscaleEnabled = true
+							if next.TailscaleMode == "" || next.TailscaleMode == "off" {
+								next.TailscaleMode = "auto"
 							}
 						}
-						a.applyServerSettings()
+						m.onApplySettings(next)
 					})
 			})
 
-			if modeIdx == 1 {
+			if showBuiltInFields {
 				settingsRule(c, p)
 				hostnameDetail := text("HostnameDetail")
 				if n.SignedIn && n.DNSName != "" {
 					assignedShort := strings.Split(n.DNSName, ".")[0]
-					if assignedShort != "" && !strings.EqualFold(assignedShort, strings.TrimSpace(s.draft.Hostname)) {
+					if assignedShort != "" && !strings.EqualFold(assignedShort, strings.TrimSpace(m.draft.Hostname)) {
 						hostnameDetail = tx.ServerHostnameAssignedFmt(n.DNSName)
 					}
 				}
 				settingsRow(c, p, text("Hostname"), hostnameDetail, func() {
-					field := settingsTextField(c, "server-hostname", &s.draft.Hostname, text("Hostname"), "", 240).
-						Disabled(disabled).
-						OnChange(func() { s.settingsDirty = true }).OnSubmit(a.applyServerSettings).OnUnmount(a.applyServerSettings)
+					field := settingsTextField(c, "server-hostname-"+m.serverID, &m.draft.Hostname, text("Hostname"), "", 240).
+						Disabled(m.disabled).
+						OnChange(m.onMarkDirty).
+						OnSubmit(func() { m.onApplySettings(*m.draft) })
+					if m.isIngress {
+						field.OnUnmount(func() { m.onApplySettings(*m.draft) })
+					}
 					if field.FocusLeft() {
-						a.applyServerSettings()
+						m.onApplySettings(*m.draft)
 					}
 				})
 			}
 
 			settingsRule(c, p)
-			tagged := len(n.Tags) > 0 || (!n.SignedIn && strings.TrimSpace(s.draft.AdvertiseTags) != "")
-			restrictVal := !tagged && (s.draft.RestrictAccount || !s.draft.AllowTailnetMembers)
+			tagged := len(n.Tags) > 0 || (!n.SignedIn && strings.TrimSpace(m.draft.AdvertiseTags) != "")
+			restrictVal := !tagged && (m.draft.RestrictAccount || !m.draft.AllowTailnetMembers)
 			var restrictDetail string
 			switch {
 			case tagged:
@@ -465,19 +855,20 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				restrictDetail = tx.ServerRestrictAccountDetail()
 			}
 			settingsRow(c, p, text("RestrictAccount"), restrictDetail, func() {
-				settingsSwitchKeyed(c.Key("server-restrict"), &restrictVal).
+				settingsSwitchKeyed(c.Key("server-restrict-"+m.serverID), &restrictVal).
 					Label(text("RestrictAccount")).
-					Disabled(disabled || tagged).
+					Disabled(m.disabled || tagged).
 					OnChange(func() {
-						s.draft.RestrictAccount = restrictVal
-						s.draft.AllowTailnetMembers = !restrictVal
-						a.applyServerSettings()
+						next := *m.draft
+						next.RestrictAccount = restrictVal
+						next.AllowTailnetMembers = !restrictVal
+						m.onApplySettings(next)
 					})
 			})
 
-			if modeIdx == 1 {
+			if showBuiltInFields && m.isIngress {
 				settingsRule(c, p)
-				a.tailscaleMainTagsSection(c, p, tx, trackColor, disabled)
+				a.tailscaleMainTagsSection(c, p, tx, trackColor, m.disabled)
 
 				settingsRule(c, p)
 				controlDetail := tx.ServerControlDetailSignedOut()
@@ -486,284 +877,16 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				}
 				controlDisplay := "Tailscale"
 				controlTooltip := "https://controlplane.tailscale.com"
-				if !isDefaultTailscaleControlURL(s.draft.ControlURL) {
-					controlDisplay = strings.TrimSpace(s.draft.ControlURL)
+				if !isDefaultTailscaleControlURL(m.draft.ControlURL) {
+					controlDisplay = strings.TrimSpace(m.draft.ControlURL)
 					controlTooltip = controlDisplay
 				}
 				settingsRow(c, p, text("ControlServer"), controlDetail, func() {
 					ui.Text(c, controlDisplay).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(260).Tooltip(controlTooltip)
 				})
 			}
-		}
-
-		if n.SmallMTUWarning {
-			mtuParts := make([]string, 0, len(n.SmallMTUInterfaces))
-			for _, iface := range n.SmallMTUInterfaces {
-				mtuParts = append(mtuParts, fmt.Sprintf("%s (MTU %s)", iface.Name, strconv.Itoa(iface.MTU)))
-			}
-			smallMTUText := tx.ServerSmallMTUWarning(strings.Join(mtuParts, ", "), strconv.Itoa(n.SmallMTURequired), strconv.Itoa(n.SmallMTURecommended))
-			ui.Row(c.Key("server-mtu-warning")).FillWidth().Padding(8, 0, 4, 0).Gap(6).AlignItems(ui.Center).Children(func() {
-				statusErrorIcon.standardView(c, p.Warning)
-				ui.Text(c, smallMTUText).FontSize(11.5).TextColor(p.Warning).Grow(1).MinWidth(0).Selectable()
-			})
-		}
-		if s.lastErr != "" && s.lastErrScope == serverErrScopeTailscale {
-			serverErrorRow(c, "server-error-tailscale", p, a.msg(), s.lastErr, func() {
-				s.lastErr = ""
-				a.invalidateAllWindows()
-			})
-		}
-		if netErr := s.status.Network.Error; netErr != "" && netErr != s.lastErr {
-			serverErrorRow(c, "server-error-network", p, a.msg(), netErr, nil)
-		}
-	})
-
-	a.discoveredHostsSection(c, p, card)
-	a.remoteHostsSettings(c, p, card)
-	a.remoteHostSettingsSection(c, p, card)
-
-	a.hub.mu.RLock()
-	paired := append([]kongd.PairedClientSummary(nil), a.hub.pairedClients...)
-	a.hub.mu.RUnlock()
-	if len(paired) > 0 {
-		settingsHeading(c, p, text("PairedDevices"))
-		settingsCard(c, card, func() {
-			for i, dev := range paired {
-				device := dev
-				if i > 0 {
-					settingsRule(c, p)
-				}
-				lbl := device.Label
-				if strings.EqualFold(strings.TrimSpace(lbl), "iCloud Mesh") {
-					lbl = tx.RemoteHostICloudDevices()
-				}
-				if strings.TrimSpace(lbl) == "" {
-					lbl = device.ID
-				}
-				sub := ""
-				if !device.CreatedAt.IsZero() {
-					sub = device.CreatedAt.Local().Format("2006-01-02 15:04")
-				}
-				settingsRow(c, p, lbl, sub, func() {
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						a.remoteHostDeviceControls(c, p, device)
-						settingsDangerButton(c, "server-revoke-paired-"+device.ID, p, text("Revoke")).
-							Disabled(disabled).
-							OnClick(func() {
-								devID, devLbl := device.ID, lbl
-								a.confirmServerAction(
-									text("Revoke")+" — "+devLbl,
-									tx.ServerRevokeConfirmDetail(devLbl),
-									text("Revoke"),
-									func() {
-										a.server.lastErrScope = serverErrScopeServer
-										a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
-											remaining, err := client.RevokePairedClient(ctx, devID)
-											if err != nil {
-												return err
-											}
-											mygo.RunOnMain(func() {
-												a.hub.mu.Lock()
-												a.hub.pairedClients = remaining
-												a.hub.mu.Unlock()
-												a.invalidateAllWindows()
-											})
-											return nil
-										})
-									},
-								)
-							})
-					})
-				})
-			}
 		})
 	}
-
-	// Collapsible Advanced Network & SSH section
-	settingsCardGap(c)
-	advBtn := ui.ButtonBase(c.Key("server-advanced-toggle")).FillWidth().Padding(8, 12).Radius(10).
-		Background(card).Border(1, t.Text.Alpha(.08)).
-		Label(tx.ServerAdvancedHeading()).
-		Expanded(s.advancedOpen).
-		OnClick(func() {
-			s.advancedOpen = !s.advancedOpen
-			if s.advancedOpen {
-				a.ensureRemoteSSHProbeLoaded(false)
-			}
-			a.invalidateAllWindows()
-		})
-	advBtn.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, tx.ServerAdvancedHeading()).FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1)
-			targetDeg := float32(0)
-			if s.advancedOpen {
-				targetDeg = 90
-			}
-			var chevDeg float32
-			if a.agentMotionDisabled(c) {
-				chevDeg = advBtn.Jump("adv-chev-deg", targetDeg)
-			} else {
-				chevDeg = advBtn.AnimateTo("adv-chev-deg", targetDeg, a.agentDisclosureAnim())
-			}
-			renderAgentDisclosureChevron(c, 12, 0.72, chevDeg, p.Muted)
-		})
-	})
-	if s.advancedOpen {
-		ui.Box(c).Height(10)
-		settingsCard(c, card, func() {
-			settingsRow(c, p, text("Label"), text("LabelDetail"), func() {
-				labelPlaceholder := "Kong.app"
-				if runtime.GOOS != "darwin" {
-					labelPlaceholder = "Kong"
-				}
-				field := settingsTextField(c, "server-client-label", &a.prefs.Server.ClientLabel, text("Label"), labelPlaceholder, 240).
-					Disabled(disabled).
-					OnSubmit(a.updateServerClientPreferences).OnUnmount(a.updateServerClientPreferences)
-				if field.FocusLeft() {
-					a.updateServerClientPreferences()
-				}
-			})
-			settingsRule(c, p)
-			settingsRow(c, p, text("RemoteControl"), text("RemoteControlHelp"), func() {
-				settingsSwitch(c.Key("server-remote-control"), &a.prefs.Server.RemoteControl).Label(text("RemoteControl")).Disabled(disabled).OnChange(a.updateServerClientPreferences)
-			})
-			if s.lastErr != "" && s.lastErrScope == serverErrScopeClient {
-				serverErrorRow(c, "server-error-client", p, a.msg(), s.lastErr, func() {
-					s.lastErr = ""
-					a.invalidateAllWindows()
-				})
-			}
-
-			// Personal self-hosted Iroh relay nodes (not official infrastructure; synced privately via iCloud).
-			settingsRule(c, p)
-			a.renderPersonalIrohRelaysSection(c, p, "server-iroh", disabled)
-			settingsRule(c, p)
-			settingsRow(c, p, tx.ServerIrohPrivateDiscoveryLabel(), tx.ServerIrohPrivateDiscoveryDetail(), func() {
-				settingsSwitch(c.Key("server-iroh-private-discovery"), &s.draft.IrohDisablePublicDiscovery).
-					Label(tx.ServerIrohPrivateDiscoveryLabel()).
-					Disabled(disabled).
-					OnChange(func() {
-						s.settingsDirty = true
-						a.applyPersonalIrohRelaysToClient()
-						a.applyServerSettings()
-					})
-			})
-
-			// Legacy kong-relay:// fallback: auto-expanded when active/configured, collapsed
-			// by default so users aren't confronted with two competing relay concepts.
-			settingsRule(c, p)
-			legacyActive := a.prefs.Network.RelaySource == relaySourceCustom ||
-				strings.TrimSpace(a.prefs.Network.RelayURL) != "" ||
-				strings.TrimSpace(s.draft.RelayURL) != "" ||
-				s.status.Network.RelayState == "connected" ||
-				s.status.Network.RelayState == "connecting" ||
-				s.status.Network.RelayState == "error"
-			showLegacyRelay := legacyActive || s.legacyRelayOpen
-			if !legacyActive {
-				legBtn := ui.ButtonBase(c.Key("server-legacy-relay-toggle")).FillWidth().Padding(8, 0).
-					Label(tx.ServerLegacyRelayToggle()).
-					Expanded(s.legacyRelayOpen).
-					OnClick(func() {
-						s.legacyRelayOpen = !s.legacyRelayOpen
-						a.invalidateAllWindows()
-					})
-				legBtn.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, tx.ServerLegacyRelayToggle()).FontSize(12.5).TextColor(p.Muted).Grow(1)
-						targetDeg := float32(0)
-						if s.legacyRelayOpen {
-							targetDeg = 90
-						}
-						var chevDeg float32
-						if a.agentMotionDisabled(c) {
-							chevDeg = legBtn.Jump("legacy-chev-deg", targetDeg)
-						} else {
-							chevDeg = legBtn.AnimateTo("legacy-chev-deg", targetDeg, a.agentDisclosureAnim())
-						}
-						renderAgentDisclosureChevron(c, 12, 0.72, chevDeg, p.Muted)
-					})
-				})
-			}
-			if showLegacyRelay {
-				relayDetail := tx.ServerRelayDetail()
-				switch s.status.Network.RelayState {
-				case "connected":
-					relayDetail = tx.ServerRelayConnected()
-				case "connecting":
-					relayDetail = tx.ServerRelayConnecting()
-				case "error":
-					if s.status.Network.RelayError != "" {
-						relayDetail = tx.ServerRelayErrorFmt(s.status.Network.RelayError)
-					}
-				}
-				copyCmdLbl := tx.ServerRelayCopyCmd()
-				if time.Now().Before(s.relayCopiedUntil) {
-					copyCmdLbl = tx.ServerRelayCopiedCmd()
-				}
-				services := c.Services()
-				ui.Column(c.Key("server-relay-section")).FillWidth().Gap(8).Padding(10, 0).Children(func() {
-					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tx.ServerRelayLabel()).FontSize(13).TextColor(p.Text)
-							ui.Text(c, relayDetail).FontSize(11.5).TextColor(p.Muted)
-						})
-						settingsButton(c, "server-relay-copy-cmd", p, copyCmdLbl).
-							OnClick(func() {
-								services.WriteClipboard("kong relay serve --listen :8443 --host <your-vps-ip>")
-								s.relayCopiedUntil = time.Now().Add(2 * time.Second)
-								a.invalidateAllWindows()
-							})
-					})
-					sourceIdx := relaySourceIndex(a.prefs.Network.RelaySource)
-					a.segmented(c.Key("server-relay-source"), &sourceIdx,
-						tx.ServerRelaySourceOff(), tx.ServerRelaySourceCustom()).
-						Label(tx.ServerRelaySourceLabel()).
-						OnChange(func() { a.setRelaySource(relaySourceFromIndex(sourceIdx)) })
-					ui.Text(c, tx.ServerRelaySourceDetail()).FontSize(11.5).TextColor(p.Muted)
-					if a.prefs.Network.RelaySource == relaySourceCustom {
-						if a.server.customRelayInputFor != a.prefs.Network.RelayURL {
-							a.server.customRelayInput = a.prefs.Network.RelayURL
-							a.server.customRelayInputFor = a.prefs.Network.RelayURL
-						}
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							settingsTextField(c, "server-relay-url", &a.server.customRelayInput, tx.ServerRelaySourceCustom(), tx.ServerRelayPlaceholder(), 0).
-								Grow(1).MinWidth(0).
-								Disabled(disabled).
-								OnSubmit(func() { a.saveCustomRelayURL(a.server.customRelayInput) })
-							settingsButton(c, "server-relay-save", p, tx.ServerRelaySave()).
-								Disabled(disabled).
-								OnClick(func() { a.saveCustomRelayURL(a.server.customRelayInput) })
-						})
-					}
-				})
-			}
-
-			settingsRule(c, p)
-			a.ensureRemoteSSHProbeLoaded(false)
-			st := &a.remoteHostsUI
-			settingsRow(c, p, tx.RemoteSSHImportTitle(), tx.RemoteSSHImportDetail(), func() {
-				settingsButton(c, "remote-ssh-import-btn", p, tx.RemoteImportConfig()).
-					Disabled(!a.server.connected).
-					OnClick(a.openSSHConfigImportModal)
-			})
-			settingsRule(c, p)
-			termDetail := tx.RemoteSSHTermGuardDetail()
-			canSetEnv := st.sshCaps.Available && st.sshCaps.SupportsSetEnv
-			if st.probeLoaded && st.sshCaps.Available && !st.sshCaps.SupportsSetEnv {
-				termDetail = tx.RemoteSSHTermGuardUnsupported(st.sshCaps.VersionRaw)
-			} else if st.sshCaps.VersionRaw != "" {
-				termDetail = termDetail + " (" + st.sshCaps.VersionRaw + ")"
-			}
-			guardActive := st.sshCaps.TermGuardActive
-			settingsRow(c, p, tx.RemoteSSHTermGuardTitle(), termDetail, func() {
-				settingsSwitchKeyed(c.Key("remote-ssh-term-guard"), &guardActive).
-					Label(tx.RemoteSSHTermGuardTitle()).
-					Disabled(!a.server.connected || !canSetEnv).
-					OnChange(func() { a.setSSHTermGuardAsync(guardActive) })
-			})
-		})
-	}
-	ui.Box(c).Height(8)
 }
 
 // serverErrorRow keeps a failure inside the card whose control caused it, next
@@ -876,6 +999,138 @@ func (a *app) stopPairCountdownLocked() {
 	}
 }
 
+func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card ui.Color, first bool) {
+	tx := a.tx(c)
+	t := c.Theme()
+	_, _, _, _, selectedColor, _, _, popupColor := settingsSurfacesFor(t)
+	_, label, route, rttMs, connected := a.activeGatewaySummary()
+	a.gw.mu.RLock()
+	switching := a.gw.switching
+	switchErr := a.gw.switchErr
+	a.gw.mu.RUnlock()
+
+	dotColor := p.Danger
+	detail := tx.GatewayIngressDisconnected()
+	switch {
+	case switching:
+		dotColor = p.Warning
+		detail = tx.GatewayIngressSwitching()
+	case connected && (route == "" || route == "local"):
+		dotColor = p.Success
+		detail = tx.GatewayIngressConnectedLocal()
+	case connected:
+		dotColor = p.Success
+		routeLabel := transportBadgeText(tx, route)
+		if routeLabel == "" {
+			routeLabel = route
+		}
+		if rttMs > 0 {
+			detail = tx.GatewayIngressDetailFmt(routeLabel, strconv.FormatInt(rttMs, 10))
+		} else {
+			detail = routeLabel
+		}
+	}
+
+	opts := a.ingressGatewayCandidates(tx)
+	settingsHeading(c, p, tx.GatewayIngressTitle(), first)
+	settingsCard(c, card, func() {
+		ui.Row(c.Key("active-ingress-gateway-row")).FillWidth().Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+			renderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), switching, a.agentMotionDisabled(c))
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				title := label
+				if !connected && !switching {
+					title = tx.GatewayIngressTitle()
+				}
+				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+			})
+			if len(opts) > 1 {
+				btnLabel := tx.GatewayIngressSwitch()
+				if switching {
+					btnLabel = tx.GatewayIngressSwitching()
+				}
+				btn := settingsButton(c, "ingress-gateway-switch", p, btnLabel).Disabled(switching)
+				btn.OnClick(func() {
+					a.touchHapticSelection(c)
+					a.gw.mu.Lock()
+					a.gw.switchMenuOpen = !a.gw.switchMenuOpen
+					a.gw.mu.Unlock()
+					a.invalidateAllWindows()
+				})
+				a.gw.mu.RLock()
+				menuOpen := a.gw.switchMenuOpen
+				a.gw.mu.RUnlock()
+				if menuOpen {
+					pop := ui.Popover(c, btn, &a.gw.switchMenuOpen, func() {
+						ui.Column(c).FillWidth().Gap(2).Children(func() {
+							for _, opt := range opts {
+								item := opt
+								key := "ingress-opt-" + item.ID
+								row := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(a.touchControlSize(c, 34)).
+									Padding(6, 8).Radius(7).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
+									Label(item.Label).AccessSelected(item.Active)
+								if item.Active {
+									row.Background(selectedColor)
+								} else if row.Pressed() {
+									row.Background(p.Pressed)
+								} else if touchHover(c, row) {
+									row.Background(p.Hover)
+								}
+								row.Children(func() {
+									ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+										lbl := ui.Text(c, item.Label).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…")
+										if item.Active {
+											lbl.FontWeight(600)
+										}
+										if item.Subtitle != "" {
+											ui.Text(c, item.Subtitle).FontSize(10.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+										}
+									})
+									if item.Active {
+										copiedIcon.standardView(c, p.Accent).Shrink(0)
+									}
+								})
+								row.OnClick(func() {
+									a.touchHapticSelection(c)
+									a.switchIngressGatewayAsync(item.ID)
+								})
+							}
+						})
+					})
+					pop.Label(tx.GatewayIngressSwitchTitle()).Width(250).Padding(6).Radius(10).
+						Background(popupColor).Border(1, t.Text.Alpha(.12)).
+						Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
+						AttachTo(btn, ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachEdgeMargin(6)
+				}
+			}
+		})
+		if switchErr != "" {
+			settingsRule(c, p)
+			serverErrorRow(c, "ingress-gateway-err", p, tx, switchErr, func() {
+				a.gw.mu.Lock()
+				a.gw.switchErr = ""
+				a.gw.mu.Unlock()
+				a.invalidateAllWindows()
+			})
+		}
+	})
+}
+
+func (a *app) mobileKeepAliveCard(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	settingsCard(c, card, func() {
+		keepAliveDetail := tx.ServerBackgroundKeepAliveDetail()
+		if st := a.mobileKeepAliveSnapshot(); st.LastError != "" && a.prefs.Network.BackgroundKeepAlive {
+			keepAliveDetail = st.LastError
+		}
+		settingsRow(c, p, tx.ServerBackgroundKeepAlive(), keepAliveDetail, func() {
+			settingsSwitchKeyed(c.Key("mobile-background-keepalive"), &a.prefs.Network.BackgroundKeepAlive).
+				Label(tx.ServerBackgroundKeepAlive()).
+				OnChange(a.preferencesChanged)
+		})
+	})
+}
+
 func (a *app) mobileDeviceStatusSection(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	settingsHeading(c, p, tx.ServerThisDeviceHeading(), true)
@@ -916,9 +1171,13 @@ func (a *app) mobileDeviceStatusSection(c *ui.Context, p uiPalette, card ui.Colo
 			settingsButton(c, "mobile-p2p-diagnose", p, tx.ServerP2PDiagnose()).
 				OnClick(a.openP2PDiagnostics)
 		})
+	})
+}
 
-		// Mobile background keep-alive
-		settingsRule(c, p)
+func (a *app) mobileNetworkAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	settingsHeading(c, p, tx.DevicesNetworkAdvancedHeading(), true)
+	settingsCard(c, card, func() {
 		keepAliveDetail := tx.ServerBackgroundKeepAliveDetail()
 		if st := a.mobileKeepAliveSnapshot(); st.LastError != "" && a.prefs.Network.BackgroundKeepAlive {
 			keepAliveDetail = st.LastError
@@ -928,75 +1187,8 @@ func (a *app) mobileDeviceStatusSection(c *ui.Context, p uiPalette, card ui.Colo
 				Label(tx.ServerBackgroundKeepAlive()).
 				OnChange(a.preferencesChanged)
 		})
-	})
-}
-
-func (a *app) mobileAdvancedNetworkSection(c *ui.Context, p uiPalette, card ui.Color) {
-	tx := a.tx(c)
-	t := c.Theme()
-	s := &a.server
-	advBtn := ui.ButtonBase(c.Key("mobile-advanced-toggle")).FillWidth().Padding(8, 12).Radius(10).
-		Background(card).Border(1, t.Text.Alpha(.08)).
-		Label(tx.ServerAdvancedHeading()).
-		Expanded(s.advancedOpen).
-		OnClick(func() {
-			s.advancedOpen = !s.advancedOpen
-			a.invalidateAllWindows()
-		})
-	advBtn.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, tx.ServerAdvancedHeading()).FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1)
-			targetDeg := float32(0)
-			if s.advancedOpen {
-				targetDeg = 90
-			}
-			var chevDeg float32
-			if a.agentMotionDisabled(c) {
-				chevDeg = advBtn.Jump("adv-chev-deg", targetDeg)
-			} else {
-				chevDeg = advBtn.AnimateTo("adv-chev-deg", targetDeg, a.agentDisclosureAnim())
-			}
-			renderAgentDisclosureChevron(c, 12, 0.72, chevDeg, p.Muted)
-		})
-	})
-	if s.advancedOpen {
-		ui.Box(c).Height(10)
-		settingsCard(c, card, func() {
-			a.renderPersonalIrohRelaysSection(c, p, "mobile-iroh", false)
-		})
-		ui.Box(c).Height(10)
-		a.deviceRelaySettings(c, p, card)
-	}
-}
-
-func (a *app) deviceRelaySettings(c *ui.Context, p uiPalette, card ui.Color) {
-	tx := a.tx(c)
-	settingsCard(c, card, func() {
-		ui.Column(c.Key("device-relay-section")).FillWidth().Gap(8).Padding(12, 0).Children(func() {
-			ui.Text(c, tx.ServerRelayLabel()).FontSize(13).TextColor(p.Text)
-			ui.Text(c, tx.ServerDeviceRelayDetail()).FontSize(11.5).TextColor(p.Muted)
-			sourceIdx := relaySourceIndex(a.prefs.Network.RelaySource)
-			a.segmented(c.Key("device-relay-source"), &sourceIdx,
-				tx.ServerRelaySourceOff(), tx.ServerRelaySourceCustom()).
-				Label(tx.ServerRelaySourceLabel()).
-				OnChange(func() { a.setRelaySource(relaySourceFromIndex(sourceIdx)) })
-			ui.Text(c, tx.ServerRelaySourceDetail()).FontSize(11.5).TextColor(p.Muted)
-			switch a.prefs.Network.RelaySource {
-			case relaySourceCustom:
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					settingsTextField(c, "device-relay-url", &a.deviceRelay.draft, tx.ServerRelaySourceCustom(), tx.ServerRelayPlaceholder(), 0).
-						Grow(1).MinWidth(0).
-						OnSubmit(func() { a.saveCustomRelayURL(a.deviceRelay.draft) })
-					settingsButton(c, "device-relay-save", p, tx.ServerRelaySave()).
-						OnClick(func() { a.saveCustomRelayURL(a.deviceRelay.draft) })
-				})
-			default:
-				ui.Text(c, tx.ServerRelayOffDetail()).FontSize(11.5).TextColor(p.Muted)
-			}
-			if errText := a.deviceRelayErr(); errText != "" {
-				ui.Text(c, errText).FontSize(11.5).TextColor(p.Danger).Selectable()
-			}
-		})
+		settingsRule(c, p)
+		a.renderPersonalIrohRelaysSection(c, p, "mobile-iroh", false)
 	})
 }
 
@@ -1015,7 +1207,7 @@ func (a *app) createServerPairing() {
 		}
 		bitmap := ui.NewBitmap(code.Image(448))
 		mygo.RunOnMain(func() {
-			if a.server.gen != gen || a.server.client != client {
+			if a.server.gen != gen || a.activeKongdClient() != client {
 				return
 			}
 			a.stopPairCountdownLocked()
@@ -1067,15 +1259,14 @@ func (a *app) cancelServerPairing() {
 		return
 	}
 	if targetID != "" && targetID != localServerID {
-		client := a.serverClientFor(targetID)
-		if client == nil {
+		if !a.hasControlBackendFor(targetID) {
 			a.invalidateAllWindows()
 			return
 		}
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			_ = client.CancelPairing(ctx)
+			_, _ = a.callServerNode(ctx, targetID, "management.pairing.cancel", nil, nil)
 		}()
 		a.invalidateAllWindows()
 		return

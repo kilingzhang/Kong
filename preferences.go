@@ -316,26 +316,6 @@ func (p *networkPreferences) normalize() {
 	}
 }
 
-func relaySourceIndex(source string) int {
-	switch source {
-	case relaySourceOff:
-		return 0
-	case relaySourceCustom:
-		return 1
-	default:
-		return 0
-	}
-}
-
-func relaySourceFromIndex(index int) string {
-	switch index {
-	case 1:
-		return relaySourceCustom
-	default:
-		return relaySourceOff
-	}
-}
-
 type usagePreferences struct {
 	Metric          string   `json:"metric,omitempty"`
 	WindowDays      int      `json:"windowDays,omitempty"`
@@ -548,11 +528,7 @@ func (a *app) setComposerSelectionForProjectFull(projectID string, sel composerP
 		a.prefs.Composer.Projects[pid] = sel
 	}
 	if a.persistSettings {
-		if err := writePreferences(preferencesPath(), a.prefs); err != nil {
-			a.setSettingsError(errSavePreferences, err)
-		} else {
-			a.clearSettingsError(errSavePreferences)
-		}
+		a.pushMeshProfileToGatewayAsync()
 	}
 }
 
@@ -579,11 +555,7 @@ func (a *app) setRememberedNewSessionProjectID(projectID string) {
 	}
 	a.prefs.Composer.LastProjectID = pid
 	if a.persistSettings {
-		if err := writePreferences(preferencesPath(), a.prefs); err != nil {
-			a.setSettingsError(errSavePreferences, err)
-		} else {
-			a.clearSettingsError(errSavePreferences)
-		}
+		a.pushMeshProfileToGatewayAsync()
 	}
 }
 
@@ -776,7 +748,8 @@ type interfacePreferences struct {
 	ScreensaverIdle               string            `json:"screensaverIdle"`
 	ScreensaverShowHUD            bool              `json:"screensaverShowHUD"`
 	HideModelServiceTierWarnings  bool              `json:"hideModelServiceTierWarnings,omitempty"`
-	AutoContinueRestartedSessions bool              `json:"autoContinueRestartedSessions,omitempty"`
+	AutoContinueRestartedSessions bool              `json:"autoContinueRestartedSessions"`
+	AutoShowFloatingDevicePreview *bool             `json:"autoShowFloatingDevicePreview,omitempty"`
 	DefaultOpenInApp              string            `json:"defaultOpenInApp,omitempty"`
 	DefaultGitAction              string            `json:"defaultGitAction,omitempty"`
 	FollowUpBehavior              string            `json:"followUpBehavior,omitempty"`
@@ -876,7 +849,7 @@ func defaultInterfacePreferences() interfacePreferences {
 	if !platformDesktop {
 		defaultMaterial = 0
 	}
-	return interfacePreferences{Scheme: 0, Material: defaultMaterial, StreamHaptics: true, Tint: true, GlassPanes: true, Layout: 1, ToolbarBehavior: "Always show", HeaderBehavior: "Always show", FontSize: 14, LineHeight: defaultProseLineHeight, UIScale: 100, ContentMaxWidth: 840, SidebarText: 13, SidebarWidth: uiMetrics(false).SidebarWidth, PreserveWidth: true, Gesture: "Swipe", Trackpad: true, IconLocation: "Dock and menu bar", ShowOnLaunch: true, TabIcons: 3, TabColor: "Never", ShellTheme: "Use theme", PaddingX: 10, PaddingY: 6, FillProgram: "Automatic", IncludeHeader: true, FadeInactive: "Surface & Content", AutoBalance: true, ScreensaverIdle: "Off", ScreensaverShowHUD: true, FollowUpBehavior: followUpBehaviorQueue}
+	return interfacePreferences{Scheme: 0, Material: defaultMaterial, StreamHaptics: true, Tint: true, GlassPanes: true, Layout: 1, ToolbarBehavior: "Always show", HeaderBehavior: "Always show", FontSize: 14, LineHeight: defaultProseLineHeight, UIScale: 100, ContentMaxWidth: 840, SidebarText: 13, SidebarWidth: uiMetrics(false).SidebarWidth, PreserveWidth: true, Gesture: "Swipe", Trackpad: true, IconLocation: "Dock and menu bar", ShowOnLaunch: true, TabIcons: 3, TabColor: "Never", ShellTheme: "Use theme", PaddingX: 10, PaddingY: 6, FillProgram: "Automatic", IncludeHeader: true, FadeInactive: "Surface & Content", AutoBalance: true, ScreensaverIdle: "Off", ScreensaverShowHUD: true, AutoContinueRestartedSessions: true, FollowUpBehavior: followUpBehaviorQueue}
 }
 func defaultPreferences() Preferences {
 	clientLabel := "Kong"
@@ -1145,7 +1118,7 @@ func (a *app) setPreferredProjectScriptID(projectID, scriptID string) {
 		a.prefs.Interface.PreferredScriptByProject[pid] = sid
 	}
 	if a.persistSettings {
-		_ = writePreferences(preferencesPath(), a.prefs)
+		a.pushMeshProfileToGatewayAsync()
 	}
 }
 
@@ -1205,41 +1178,11 @@ func normalizeLanguagePreference(lang string) string {
 	}
 }
 
-func writePreferences(path string, p Preferences) error {
-	if path == "" {
-		return errors.New("preferences directory unavailable")
-	}
-	data, err := json.MarshalIndent(p, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".preferences-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err = f.Write(append(data, '\n')); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
-}
+// loadPreferences initializes pure in-memory preference defaults without reading
+// or creating client-side preferences.json; authoritative MeshProfile arrives via
+// server.bootstrap when the gateway connects.
 func (a *app) loadPreferences() error {
-	p, err := readPreferences(preferencesPath())
-	if err != nil {
-		return err
-	}
+	p := defaultPreferences()
 	a.prefs = p
 	a.material = p.Interface.Material
 	a.density = p.Interface.Density
@@ -1278,17 +1221,6 @@ func (a *app) preferencesChanged() {
 	a.prefs.Interface.SidebarWidth = a.sidebarWidth
 	normalizeAllPreferences(&a.prefs)
 
-	if sid := a.settings.editingRemotePrefsID; sid != "" {
-		a.invalidateThemeCache()
-		if r := a.remoteDeviceSettings(sid); r != nil {
-			r.prefs = a.prefs
-			syncSettingsMirrorsFromPrefs(&r.mirrors, &r.prefs)
-		}
-		a.pushRemoteDevicePrefsAsync(sid, a.prefs, false)
-		a.invalidateSettingsViews()
-		return
-	}
-
 	a.invalidateThemeCache()
 	if a.runtimeReady && mygo.App.IsReady() {
 		a.syncNativeAppearance()
@@ -1306,14 +1238,7 @@ func (a *app) preferencesChanged() {
 	a.syncDiagnosticsCollection()
 	a.syncMetalHUDWindows()
 	if a.persistSettings {
-		if err := writePreferences(preferencesPath(), a.prefs); err != nil {
-			a.setSettingsError(errSavePreferences, err)
-		} else {
-			a.clearSettingsError(errSavePreferences)
-		}
-	}
-	if !a.settings.applyingRemotePrefsPush {
-		a.mirrorLocalPrefsToServerAsync()
+		a.pushMeshProfileToGatewayAsync()
 	}
 	a.refreshMain()
 	if a.settingsWin != nil {

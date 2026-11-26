@@ -39,10 +39,8 @@ func TestSessionResourceComposerAndTimeline(t *testing.T) {
 
 func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	local, localClient, _, stopLocal := startIsolatedTestKongd(t)
-	t.Cleanup(stopLocal)
-	owner, ownerClient, _, stopOwner := startIsolatedTestKongd(t)
-	t.Cleanup(stopOwner)
+	local, localClient, localBoot, _ := startIsolatedTestKongdWithShell(t, nil, nil)
+	owner, ownerClient, _, _ := startIsolatedTestKongdWithShell(t, []string{"tcp://127.0.0.1:0"}, nil)
 
 	type callRecord struct {
 		host, method, sessionID string
@@ -62,16 +60,22 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 			})
 		}
 	}
-	const host, rawID = "execution-mac", "raw-paused"
+	const host, rawID = "host:execution-mac", "raw-paused"
 	observe(local, localServerID)
 	observe(owner, host)
+	record, ownerStatus := peerTestKongdNodes(t, localClient, ownerClient, host, "Execution Mac")
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
-	a.server.client, a.server.connected = localClient, true
-	record := kongd.HostRecord{ID: host, Label: "Execution Mac"}
-	a.hub.hosts = []kongd.HostRecord{record}
-	a.hub.conns[host] = &serverConnState{record: record, client: ownerClient, connected: true, gen: 1}
+	a.server.client, a.server.connected, a.server.status = localClient, true, localBoot.ServerStatus
+	a.setActiveGateway(wrapKongdClient(localClient), localServerID, "Local", "local", 0)
+	a.gw.hosts = []kongd.HostRecord{record}
+	a.gw.nodes[host] = &meshNodeState{serverConnState: serverConnState{record: record, connected: true, status: ownerStatus, gen: 1}}
+	a.gw.mu.Lock()
+	a.gw.nodes[host] = &meshNodeState{
+		Summary: kongd.MeshNodeSummary{ID: record.ID, HostID: ownerStatus.HostID, Label: "Execution Mac", Online: true},
+	}
+	a.gw.mu.Unlock()
 
 	sess := agentsvc.Session{
 		ID: qualifyServerEntityID(host, rawID), Status: "interrupted", InterruptedByRestart: true,

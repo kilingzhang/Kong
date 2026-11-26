@@ -140,6 +140,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.setTestAgentService(svc)
+	attachTestTerminalKongd(t, a)
 	a.applyAgentIndex(snap)
 	a.agent.selectedProjectID = proj1.ID
 
@@ -427,6 +428,17 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	if a.isWireInspectorOpenForSession(sess1.ID) {
 		t.Fatal("expected isWireInspectorOpenForSession=false after closing Wire Inspector tab in Right Panel")
 	}
+	if a.findOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
+		t.Fatal("expected Right Panel to close automatically after closing its last tab")
+	}
+
+	// Reopen Right Panel via [|] to test launcher -> Files -> file tab flow.
+	click(t, tt, tx.WorkspaceToggleChangesTooltip())
+	tt.Frame()
+	rpBlk = a.findOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win))
+	if rpBlk == nil {
+		t.Fatal("expected Right Panel to reopen via toggle button")
+	}
 
 	// 9. Open Files surface -> click main.go -> opens file tab inside Right Panel!
 	click(t, tt, tx.RpSurfaceFiles())
@@ -536,6 +548,11 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	// At 1360px with Right Panel open, chat pane is < 980px so inline card yields to popover mode;
 	// at wide width (1920px), chat pane stays >= 980px so BOTH resident #1 and #3 fit cleanly.
 	a.closeAllRightPanelSurfaces(rpBlk.ID, rp)
+	tt.Frame()
+	if a.findOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
+		t.Fatal("expected closeAllRightPanelSurfaces to auto-close Right Panel")
+	}
+	a.toggleWorkspaceRightPanel(a.primaryChatBlockInWindow(win).ID)
 	a.prefs.Interface.ThreadDetailsOpen = true
 	a.prefs.Interface.Scheme = 2
 	a.material = 0
@@ -882,4 +899,407 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 		t.Fatalf("expected localized zh-Hans force refresh button %q", a.msg().WorkspaceForceRefreshTooltip())
 	}
 	saveWorkspaceSnapshot(t, tt, "header-force-refresh-dark-zh")
+}
+
+func TestRightPanelClosesAutomaticallyWhenLastTabClosed(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+
+	tt := newTester(t, a)
+	tt.SetSize(1280, 800)
+	tt.Frame()
+
+	tx := a.msg()
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	chatBlk := a.primaryChatBlockInWindow(win)
+	if chatBlk == nil {
+		t.Fatal("expected primary chat block")
+	}
+
+	// Open two tabs in Right Panel.
+	a.openRightPanelSurface(chatBlk.ID, rpKindBrowser, "")
+	a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
+	tt.Frame()
+
+	rpBlk := a.findOwnedRightPanelBlock(win, chatBlk)
+	if rpBlk == nil {
+		t.Fatal("expected Right Panel to be open")
+	}
+	rpID := rpBlk.ID
+	if rp := a.rightPanels[rpID]; rp == nil || len(rp.surfaces) != 2 {
+		t.Fatalf("expected 2 Right Panel tabs, got %+v", rp)
+	}
+
+	// Closing the first tab keeps the Right Panel open with the remaining tab.
+	click(t, tt, tx.RpTabClose()+" "+tx.RpSurfaceBrowser())
+	tt.Frame()
+	if a.findOwnedRightPanelBlock(win, chatBlk) == nil {
+		t.Fatal("expected Right Panel to stay open while another tab remains")
+	}
+	if rp := a.rightPanels[rpID]; rp == nil || len(rp.surfaces) != 1 || rp.surfaces[0].Kind != rpKindDevice {
+		t.Fatalf("expected Device tab to remain after closing Browser tab, got %+v", rp)
+	}
+
+	// Even when Right Panel is zoomed, closing the last remaining tab closes the sidebar and returns focus to chat.
+	wl.toggleZoom(rpID)
+	tt.Frame()
+	if win.ZoomedBlockID != rpID {
+		t.Fatalf("expected Right Panel zoomed, got %q", win.ZoomedBlockID)
+	}
+	click(t, tt, tx.RpTabClose()+" "+tx.RpSurfaceDevice())
+	tt.Frame()
+	if a.findOwnedRightPanelBlock(win, chatBlk) != nil {
+		t.Fatal("expected closing the last tab to automatically close the Right Panel")
+	}
+	if a.rightPanels[rpID] != nil {
+		t.Fatal("expected closed Right Panel pane state to be cleaned up")
+	}
+	if win.ZoomedBlockID != "" {
+		t.Fatalf("expected ZoomedBlockID cleared after auto-closing Right Panel, got %q", win.ZoomedBlockID)
+	}
+	if win.FocusedBlockID != chatBlk.ID {
+		t.Fatalf("expected focus to return to chat block %q, got %q", chatBlk.ID, win.FocusedBlockID)
+	}
+
+	// Reopening via the Right Panel toggle still opens the empty launcher.
+	click(t, tt, tx.WorkspaceToggleChangesTooltip())
+	tt.Frame()
+	if a.findOwnedRightPanelBlock(win, chatBlk) == nil || !tt.HasText(tx.RpOpenASurface()) {
+		t.Fatal("expected toggling Right Panel open to show the empty launcher")
+	}
+
+	// Closing all tabs via closeAllRightPanelSurfaces also auto-closes the Right Panel.
+	a.openRightPanelSurface(chatBlk.ID, rpKindBrowser, "")
+	a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
+	tt.Frame()
+	rpBlk = a.findOwnedRightPanelBlock(win, chatBlk)
+	a.closeAllRightPanelSurfaces(rpBlk.ID, a.rightPanels[rpBlk.ID])
+	tt.Frame()
+	if a.findOwnedRightPanelBlock(win, chatBlk) != nil {
+		t.Fatal("expected closeAllRightPanelSurfaces to automatically close the Right Panel")
+	}
+}
+
+func TestRightPanelHidePreservesTabsOnReopen(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("HideRepo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess1, _, err := h.svc.CreateSession(proj.ID, "Session One", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess2, snap, err := h.svc.CreateSession(proj.ID, "Session Two", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1280, 800)
+	a.bindActivePaneToSession(sess1.ID)
+	tt.Frame()
+
+	tx := a.msg()
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	chatBlk := a.primaryChatBlockInWindow(win)
+	if chatBlk == nil {
+		t.Fatal("expected primary chat block")
+	}
+
+	// Open two tabs and activate the first (Browser).
+	browserID := a.openRightPanelSurface(chatBlk.ID, rpKindBrowser, "http://localhost:3000")
+	a.openRightPanelSurface(chatBlk.ID, rpKindFiles, "")
+	rpBlk := a.findOwnedRightPanelBlock(win, chatBlk)
+	if rpBlk == nil {
+		t.Fatal("expected Right Panel to open")
+	}
+	rpID := rpBlk.ID
+	rp := a.rightPanels[rpID]
+	rp.activeSurfaceID = browserID
+	tt.Frame()
+
+	// 1. Clicking [|] hides the Right Panel while keeping its tabs intact.
+	click(t, tt, tx.WorkspaceToggleChangesTooltip())
+	tt.Frame()
+	if a.findOwnedRightPanelBlock(win, chatBlk) != nil {
+		t.Fatal("expected clicking [|] to hide the Right Panel")
+	}
+	if win.FocusedBlockID != chatBlk.ID {
+		t.Fatalf("expected focus to return to chat %q, got %q", chatBlk.ID, win.FocusedBlockID)
+	}
+	if wl.Blocks[rpID] != nil {
+		t.Fatal("expected hidden Right Panel block removed from active layout blocks")
+	}
+	if got := a.rightPanels[rpID]; got == nil || len(got.surfaces) != 2 {
+		t.Fatalf("expected hidden Right Panel to keep its 2 tabs, got %+v", got)
+	}
+
+	// 2. Clicking [|] again restores the same Right Panel and both tabs with Browser still active.
+	click(t, tt, tx.WorkspaceToggleChangesTooltip())
+	tt.Frame()
+	reopened := a.findOwnedRightPanelBlock(win, chatBlk)
+	if reopened == nil || reopened.ID != rpID {
+		t.Fatalf("expected reopening [|] to restore Right Panel %q, got %+v", rpID, reopened)
+	}
+	if got := a.rightPanels[rpID]; got == nil || len(got.surfaces) != 2 || got.activeSurfaceID != browserID {
+		t.Fatalf("expected restored Right Panel to preserve 2 tabs and active Browser tab, got %+v", got)
+	}
+
+	// 3. Hiding again and opening a new surface restores existing tabs alongside the new one.
+	click(t, tt, tx.WorkspaceToggleChangesTooltip())
+	tt.Frame()
+	a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
+	tt.Frame()
+	reopened = a.findOwnedRightPanelBlock(win, chatBlk)
+	if reopened == nil || reopened.ID != rpID {
+		t.Fatalf("expected opening a surface while hidden to restore Right Panel %q, got %+v", rpID, reopened)
+	}
+	if got := a.rightPanels[rpID]; got == nil || len(got.surfaces) != 3 {
+		t.Fatalf("expected 3 tabs (2 preserved + 1 new Device), got %+v", got)
+	}
+
+	// 4. Hiding on Session One, switching to Session Two and back keeps Right Panel hidden until toggled open.
+	click(t, tt, tx.WorkspaceToggleChangesTooltip())
+	tt.Frame()
+	a.bindActivePaneToSession(sess2.ID)
+	tt.Frame()
+	if a.findOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
+		t.Fatal("expected Session Two not to show Session One's hidden Right Panel")
+	}
+	a.bindActivePaneToSession(sess1.ID)
+	tt.Frame()
+	if a.findOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
+		t.Fatal("expected Session One's Right Panel to remain hidden after switching back")
+	}
+	click(t, tt, tx.WorkspaceToggleChangesTooltip())
+	tt.Frame()
+	reopened = a.findOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win))
+	if reopened == nil || reopened.ID != rpID || len(a.rightPanels[rpID].surfaces) != 3 {
+		t.Fatalf("expected toggling Right Panel open after session round-trip to restore all 3 tabs, got blk=%+v rp=%+v", reopened, a.rightPanels[rpID])
+	}
+
+	// 5. Closing all 3 tabs one-by-one via ⌘W destroys the panel so reopening shows the empty launcher.
+	for i := range 3 {
+		if !a.closeFocusedPane() {
+			t.Fatalf("⌘W #%d failed to close Right Panel tab", i+1)
+		}
+		tt.Frame()
+	}
+	if a.findOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
+		t.Fatal("expected Right Panel closed after closing all tabs")
+	}
+	if len(a.hiddenRightPanels) != 0 {
+		t.Fatalf("expected no hidden Right Panel after closing all tabs, got %d", len(a.hiddenRightPanels))
+	}
+	click(t, tt, tx.WorkspaceToggleChangesTooltip())
+	tt.Frame()
+	if !tt.HasText(tx.RpOpenASurface()) {
+		t.Fatal("expected reopening Right Panel after closing all tabs to show the empty launcher")
+	}
+}
+
+func TestRightPanelUXPolishInteractions(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := newApp()
+	defer a.shutdownTerminals()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+
+	tt := newTester(t, a)
+	tt.SetSize(1280, 800)
+	tt.Frame()
+
+	tx := a.msg()
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	chatBlk := a.primaryChatBlockInWindow(win)
+	if chatBlk == nil {
+		t.Fatal("expected primary chat block")
+	}
+
+	// 1. Open 3 tabs: Browser (with URL), Files, Device.
+	browserID := a.openRightPanelSurface(chatBlk.ID, rpKindBrowser, "http://localhost:4321")
+	filesID := a.openRightPanelSurface(chatBlk.ID, rpKindFiles, "")
+	deviceID := a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
+	tt.Frame()
+
+	rpBlk := a.findOwnedRightPanelBlock(win, chatBlk)
+	if rpBlk == nil {
+		t.Fatal("expected Right Panel open")
+	}
+	rp := a.rightPanels[rpBlk.ID]
+	if rp == nil || len(rp.surfaces) != 3 {
+		t.Fatalf("expected 3 surfaces, got %+v", rp)
+	}
+
+	// 2. Hidden Right Panel badge count & localized tooltip on [|].
+	click(t, tt, tx.WorkspaceToggleChangesTooltip())
+	tt.Frame()
+	if got := a.hiddenRightPanelTabCount(win, chatBlk); got != 3 {
+		t.Fatalf("expected hiddenRightPanelTabCount=3, got %d", got)
+	}
+	toggleBtn, ok := tt.AccessByRole(ui.RoleButton, tx.WorkspaceToggleChangesTooltip())
+	if !ok {
+		t.Fatalf("expected toggle button with label %q", tx.WorkspaceToggleChangesTooltip())
+	}
+	wantHiddenTip := tx.WorkspaceToggleChangesHiddenTooltip(3)
+	if !strings.Contains(wantHiddenTip, "3") {
+		t.Fatalf("unexpected hidden tooltip: %q", wantHiddenTip)
+	}
+	_ = toggleBtn
+	// Reopen via [|].
+	click(t, tt, tx.WorkspaceToggleChangesTooltip())
+	tt.Frame()
+	if got := a.hiddenRightPanelTabCount(win, chatBlk); got != 0 {
+		t.Fatalf("expected hiddenRightPanelTabCount=0 after reopen, got %d", got)
+	}
+
+	// 3. Keyboard tab switching in focused Right Panel: Ctrl+Tab, Cmd+Shift+[, Cmd+1..9.
+	if rp.activeSurfaceID != deviceID {
+		t.Fatalf("expected Device active initially, got %q", rp.activeSurfaceID)
+	}
+	if !a.executeShortcut("client.tab.next") {
+		t.Fatal("expected Ctrl+Tab to cycle Right Panel tabs")
+	}
+	tt.Frame()
+	if rp.activeSurfaceID != browserID {
+		t.Fatalf("expected Ctrl+Tab to wrap from Device to Browser %q, got %q", browserID, rp.activeSurfaceID)
+	}
+	if !a.executeShortcut("client.tab.previous") {
+		t.Fatal("expected Ctrl+Shift+Tab to cycle Right Panel tabs backward")
+	}
+	tt.Frame()
+	if rp.activeSurfaceID != deviceID {
+		t.Fatalf("expected Ctrl+Shift+Tab to wrap back to Device %q, got %q", deviceID, rp.activeSurfaceID)
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyBracketLeft)
+	tt.Frame()
+	if rp.activeSurfaceID != filesID {
+		t.Fatalf("expected Cmd+Shift+[ to select Files %q, got %q", filesID, rp.activeSurfaceID)
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyBracketRight)
+	tt.Frame()
+	if rp.activeSurfaceID != deviceID {
+		t.Fatalf("expected Cmd+Shift+] to select Device %q, got %q", deviceID, rp.activeSurfaceID)
+	}
+	tt.Key(ui.Cmd, ui.Key1)
+	tt.Frame()
+	if rp.activeSurfaceID != browserID {
+		t.Fatalf("expected Cmd+1 to select Browser %q, got %q", browserID, rp.activeSurfaceID)
+	}
+	tt.Key(ui.Cmd, ui.Key9)
+	tt.Frame()
+	if rp.activeSurfaceID != deviceID {
+		t.Fatalf("expected Cmd+9 to select last tab Device %q, got %q", deviceID, rp.activeSurfaceID)
+	}
+
+	// 4. Cmd+T in focused Right Panel opens "+" menu instead of a new workspace window,
+	//    and Esc / single-key shortcut works inside the "+" popover.
+	winCountBefore := len(wl.Windows)
+	if !a.executeShortcut("client.tab.new") {
+		t.Fatal("expected Cmd+T in focused Right Panel to toggle add menu")
+	}
+	tt.Frame()
+	if len(wl.Windows) != winCountBefore {
+		t.Fatalf("Cmd+T in focused Right Panel should not add workspace window: before=%d after=%d", winCountBefore, len(wl.Windows))
+	}
+	if !rp.addMenuOpen {
+		t.Fatal("expected Cmd+T to open Right Panel add menu")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if rp.addMenuOpen {
+		t.Fatal("expected Esc to close Right Panel add menu")
+	}
+	click(t, tt, tx.RpAddSurfaceTooltip())
+	tt.Frame()
+	if !rp.addMenuOpen {
+		t.Fatal("expected clicking + to open add menu")
+	}
+	tt.Key(0, ui.KeyB)
+	tt.Frame()
+	if rp.addMenuOpen {
+		t.Fatal("expected pressing B in + menu to close menu and open Browser")
+	}
+	if len(rp.surfaces) != 4 {
+		t.Fatalf("expected 4 tabs after opening Browser via + menu key B, got %d", len(rp.surfaces))
+	}
+	extraBrowserID := rp.activeSurfaceID
+	a.closeRightPanelSurface(rpBlk.ID, rp, extraBrowserID)
+	tt.Frame()
+
+	// 5. Drag-to-reorder tabs: drag first tab (Browser "localhost:4321") onto third tab (Device).
+	browserTab, ok := tt.AccessByRole(ui.RoleButton, "localhost:4321")
+	if !ok {
+		t.Fatalf("expected Browser tab button 'localhost:4321', texts=%v", tt.Texts())
+	}
+	deviceTab, ok := tt.AccessByRole(ui.RoleButton, tx.RpSurfaceDevice())
+	if !ok {
+		t.Fatalf("expected Device tab button %q", tx.RpSurfaceDevice())
+	}
+	bx := browserTab.Bounds.X + browserTab.Bounds.W/2
+	by := browserTab.Bounds.Y + browserTab.Bounds.H/2
+	dx := deviceTab.Bounds.X + deviceTab.Bounds.W/2
+	dy := deviceTab.Bounds.Y + deviceTab.Bounds.H/2
+	tt.Press(bx, by)
+	tt.Move(bx+18, by)
+	tt.Move(dx, dy)
+	tt.Release(dx, dy)
+	tt.Frame()
+	if len(rp.surfaces) != 3 || rp.surfaces[2].ID != browserID {
+		t.Fatalf("expected dragging Browser onto Device to reorder Browser to end, got order=[%s,%s,%s]",
+			rp.surfaces[0].ID, rp.surfaces[1].ID, rp.surfaces[2].ID)
+	}
+
+	// 6. Middle-click on Files tab closes it.
+	filesTab, ok := tt.AccessByRole(ui.RoleButton, tx.RpSurfaceFiles())
+	if !ok {
+		t.Fatalf("expected Files tab button %q", tx.RpSurfaceFiles())
+	}
+	fx := filesTab.Bounds.X + filesTab.Bounds.W/2
+	fy := filesTab.Bounds.Y + filesTab.Bounds.H/2
+	tt.PressButton(2, fx, fy)
+	tt.ReleaseButton(2, fx, fy)
+	tt.Frame()
+	if len(rp.surfaces) != 2 {
+		t.Fatalf("expected middle-click to close Files tab leaving 2 tabs, got %d", len(rp.surfaces))
+	}
+	for _, s := range rp.surfaces {
+		if s.ID == filesID {
+			t.Fatal("Files tab still present after middle-click")
+		}
+	}
+
+	// 7. Close remaining tabs so Right Panel closes, then Cmd+Shift+T reopens the last closed tab (with URL).
+	a.closeRightPanelSurface(rpBlk.ID, rp, deviceID)
+	a.closeRightPanelSurface(rpBlk.ID, rp, browserID)
+	tt.Frame()
+	if a.findOwnedRightPanelBlock(win, chatBlk) != nil {
+		t.Fatal("expected Right Panel closed after closing all tabs")
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyT)
+	tt.Frame()
+	reopenedRP := a.findOwnedRightPanelBlock(win, chatBlk)
+	if reopenedRP == nil {
+		t.Fatal("expected Cmd+Shift+T to reopen Right Panel with last closed tab")
+	}
+	rp = a.rightPanels[reopenedRP.ID]
+	if rp == nil || len(rp.surfaces) != 1 || rp.surfaces[0].Kind != rpKindBrowser || rp.surfaces[0].BrowserURL != "http://localhost:4321" {
+		t.Fatalf("expected Cmd+Shift+T to restore Browser tab at http://localhost:4321, got %+v", rp)
+	}
 }

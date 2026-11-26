@@ -258,7 +258,8 @@ func (a *app) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p uiPalette, tx
 			sc = ui.ScrollBoth(c.Key("patch-scroll-" + blockID + "-" + strconv.Itoa(state.Selected)))
 		}
 		sc.Grow(1).MinHeight(0).MinWidth(0).FillWidth().TrackScroll(&state.Scroll).ScrollbarAxes(!state.SoftWrap, true).Children(func() {
-			col := ui.Column(c).MinWidthPercent(100)
+			col := ui.Column(c.Key("patch-col-" + blockID + "-" + strconv.Itoa(state.Selected))).MinWidthPercent(100).Selectable()
+			a.attachPanelSelectable(c, blockID, textSelectionSource{Kind: "diff", FilePath: f.DisplayPath}, col)
 			if state.SoftWrap {
 				col.FillWidth().MinWidth(0)
 			}

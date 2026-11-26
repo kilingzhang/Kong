@@ -132,14 +132,14 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 		t.Fatalf("expected running composer send button labeled %q when default is steer, texts=%v", tx.AgentSteerButton(), tt.Texts())
 	}
 
-	// Verify Workspace settings renders the follow-up behavior choices and toggles preference.
-	a.settings.selected = settingsCategoryIndex("workspace")
+	// Verify Sessions settings renders the follow-up behavior choices and toggles preference.
+	a.settings.selected = settingsCategoryIndex("sessions")
 	a.settings.subpage = ""
 	ttSet := ui.NewTesterWith(func(c *ui.Context) {
 		p := a.themePalette(c.Theme().Dark, uiColors(c.Theme().Dark))
 		ui.Scroll(c.Key("test-ws-settings")).Fill().Children(func() {
 			ui.Column(c).FillWidth().Padding(16).Children(func() {
-				a.workspaceSettings(c, p, p.SurfaceRaised)
+				a.sessionsSettings(c, p, p.SurfaceRaised)
 			})
 		})
 	}, 393, 852, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: true})

@@ -1021,27 +1021,31 @@ func TestThemeCarouselFirstSelectedTileOutlineNotClipped(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	// Find the first selected Light & Dark theme buttons and verify their X sits
-	// inside the card with >= 4px horizontal clearance beyond the card's inner
-	// left edge, so the -2px outset (2px stroke -> 3px total left bleed) is never
-	// clipped by ScrollHorizontal.
-	lightBtn, okLight := tt.AccessByRole(ui.RoleButton, tx.ThemesSelectLabel("Starlight Mist"))
-	if !okLight || lightBtn.Bounds.W != 120 {
-		t.Fatalf("expected Starlight Mist theme tile width=120, ok=%v bounds=%+v", okLight, lightBtn.Bounds)
-	}
+	// Find the first selected Dark & Light theme buttons (single-strip switcher) and
+	// verify their X sits inside the card with >= 3.5px horizontal clearance beyond
+	// the section heading's left edge, so the -2px outset accent ring is never clipped.
 	darkBtn, okDark := tt.AccessByRole(ui.RoleButton, tx.ThemesSelectLabel("Obsidian Dusk"))
 	if !okDark || darkBtn.Bounds.W != 120 {
 		t.Fatalf("expected Obsidian Dusk theme tile width=120, ok=%v bounds=%+v", okDark, darkBtn.Bounds)
 	}
-	extendedRow, okExt := tt.Find(tx.ThemesUseExtended())
-	if !okExt {
-		t.Fatalf("expected %q row inside theme card", tx.ThemesUseExtended())
+	themeHeading, okHeading := tt.Find(tx.AppearanceThemeHeading())
+	if !okHeading {
+		t.Fatalf("expected %q heading above theme strip", tx.AppearanceThemeHeading())
 	}
-	if lightBtn.Bounds.X-extendedRow.X < 3.5 {
-		t.Fatalf("expected Starlight Mist tile inset >= 3.5px inside ScrollHorizontal to avoid clipping -2px accent ring: tile.X=%.1f row.X=%.1f", lightBtn.Bounds.X, extendedRow.X)
+	if darkBtn.Bounds.X-themeHeading.X < 3.5 {
+		t.Fatalf("expected Obsidian Dusk tile inset >= 3.5px inside ScrollHorizontal to avoid clipping -2px accent ring: tile.X=%.1f heading.X=%.1f", darkBtn.Bounds.X, themeHeading.X)
 	}
-	if darkBtn.Bounds.X-extendedRow.X < 3.5 {
-		t.Fatalf("expected Obsidian Dusk tile inset >= 3.5px inside ScrollHorizontal to avoid clipping -2px accent ring: tile.X=%.1f row.X=%.1f", darkBtn.Bounds.X, extendedRow.X)
+
+	// Switch theme strip mode to Light and verify Starlight Mist tile clearance too.
+	a.settings.themeStripMode = "light"
+	tt.Frame()
+	tt.Frame()
+	lightBtn, okLight := tt.AccessByRole(ui.RoleButton, tx.ThemesSelectLabel("Starlight Mist"))
+	if !okLight || lightBtn.Bounds.W != 120 {
+		t.Fatalf("expected Starlight Mist theme tile width=120, ok=%v bounds=%+v", okLight, lightBtn.Bounds)
+	}
+	if lightBtn.Bounds.X-themeHeading.X < 3.5 {
+		t.Fatalf("expected Starlight Mist tile inset >= 3.5px inside ScrollHorizontal to avoid clipping -2px accent ring: tile.X=%.1f heading.X=%.1f", lightBtn.Bounds.X, themeHeading.X)
 	}
 
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {

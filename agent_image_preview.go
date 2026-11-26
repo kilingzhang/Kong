@@ -41,8 +41,7 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, ed
 	if !thumb.isPreview || !a.runtimeReady || thumb.remoteSID == "" || thumb.remotePath == "" {
 		return
 	}
-	client := a.serverClientFor(thumb.remoteSID)
-	if client == nil {
+	if !a.hasControlBackendFor(thumb.remoteSID) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -51,7 +50,7 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, ed
 	a.agent.imagePreview.upgradingFullRes = true
 	sid, remotePath := thumb.remoteSID, thumb.remotePath
 	go func() {
-		res, err := readRemoteImagePreviewBytes(client, remotePath, filePreviewMaxImageSize, false)
+		res, err := a.readNodeImagePreviewBytes(sid, remotePath, filePreviewMaxImageSize, false)
 		if err != nil || ctx.Err() != nil || len(res.data) == 0 || res.truncated {
 			mygo.RunOnMain(func() {
 				if a.agent.imagePreview.src == previewSrc {
@@ -712,15 +711,11 @@ func (a *app) newMarkdownImageLoader(serverID string, localClient *kongd.Client,
 			return nil, os.ErrNotExist
 		}
 		if remoteFS {
-			client := a.serverClientFor(sid)
-			if client == nil && sid == localServerID {
-				client = localClient
-			}
-			if client == nil {
+			if !a.hasControlBackendFor(sid) {
 				return nil, os.ErrNotExist
 			}
 			for _, pth := range candidates {
-				data, totalSize, truncated, _, err := readRemoteImageBytes(client, pth, filePreviewMaxImageSize)
+				data, totalSize, truncated, _, err := a.readNodeImageBytes(sid, pth, filePreviewMaxImageSize)
 				if err == nil && !truncated && totalSize <= filePreviewMaxImageSize && len(data) > 0 {
 					return decodeMarkdownImageBytes(filepath.Ext(pth), data)
 				}

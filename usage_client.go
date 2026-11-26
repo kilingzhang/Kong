@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -32,9 +31,7 @@ type usagePriceDraftRow struct {
 }
 
 type usageState struct {
-	open       bool
-	localSvcMu sync.Mutex
-	localSvc   *usagesvc.Service
+	open bool
 
 	selectedHosts     map[string]bool // nil = all hosts
 	hostsMenuOpen     bool
@@ -131,69 +128,12 @@ func isUsageMethodNotFound(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), kongd.ErrCodeMethodNotFound)
 }
 
-func (a *app) ensureLocalUsageSvc() *usagesvc.Service {
-	a.usage.localSvcMu.Lock()
-	defer a.usage.localSvcMu.Unlock()
-	if a.usage.localSvc != nil {
-		return a.usage.localSvc
+func (a *app) callUsageRPC(ctx context.Context, hostID, method string, params, out any) error {
+	if a.hasControlBackendFor(hostID) {
+		_, err := a.callServerNode(ctx, hostID, method, params, out)
+		return err
 	}
-	var opts usagesvc.Options
-	if svc, ok := a.agent.localSvc.(interface {
-		StateDir() string
-		ResolveTurnSpeed(sessionID, turnID, model string) usagesvc.Speed
-		UsageLimits(context.Context, bool) usagesvc.ProviderAccountLimits
-		ConsumeResetCredit(context.Context, string) (string, error)
-	}); ok {
-		opts.StateDir = svc.StateDir()
-		opts.ServiceTierResolver = svc.ResolveTurnSpeed
-		var claudeSnaps func() []usagesvc.ProviderAccountLimits
-		if cs, okC := a.agent.localSvc.(interface {
-			ResolveClaudeBinaryPath(context.Context) string
-			ClaudeConfigDirs() []string
-			ClaudeUsageLimitsSnapshots() []usagesvc.ProviderAccountLimits
-		}); okC {
-			opts.ClaudeBinaryResolver = cs.ResolveClaudeBinaryPath
-			opts.ClaudeConfigDirs = cs.ClaudeConfigDirs
-			claudeSnaps = cs.ClaudeUsageLimitsSnapshots
-		}
-		if gs, okG := a.agent.localSvc.(interface {
-			ResolveExternalCLIBinaryPath(context.Context, string) string
-		}); okG {
-			opts.GrokBinaryResolver = func(ctx context.Context) string {
-				return gs.ResolveExternalCLIBinaryPath(ctx, "grok")
-			}
-		}
-		opts.LimitsProvider = func(ctx context.Context, refresh bool) []usagesvc.ProviderAccountLimits {
-			list := []usagesvc.ProviderAccountLimits{svc.UsageLimits(ctx, refresh)}
-			if claudeSnaps != nil {
-				list = append(list, claudeSnaps()...)
-			}
-			return list
-		}
-		opts.CodexRedeemFunc = svc.ConsumeResetCredit
-	} else if svc, ok := a.agent.localSvc.(interface {
-		StateDir() string
-		ResolveTurnSpeed(sessionID, turnID, model string) usagesvc.Speed
-		UsageLimits(context.Context, bool) usagesvc.ProviderAccountLimits
-	}); ok {
-		opts.StateDir = svc.StateDir()
-		opts.ServiceTierResolver = svc.ResolveTurnSpeed
-		opts.LimitsProvider = func(ctx context.Context, refresh bool) []usagesvc.ProviderAccountLimits {
-			return []usagesvc.ProviderAccountLimits{svc.UsageLimits(ctx, refresh)}
-		}
-	}
-	if opts.StateDir == "" {
-		if resolved, err := kongd.ResolveConfig(kongd.Config{StateDir: a.server.cfg.StateDir}); err == nil {
-			opts.StateDir = resolved.StateDir
-		}
-	}
-	opts.AllowNetworkFetch = a.runtimeReady
-	u, err := usagesvc.New(opts)
-	if err != nil {
-		return nil
-	}
-	a.usage.localSvc = u
-	return u
+	return hostNotConnectedError{serverID: hostID}
 }
 
 func (a *app) openUsage() {
@@ -388,7 +328,7 @@ func (a *app) usageSelectedHostIDs() []string {
 func (a *app) usageHostReady(sid string) (connected bool, connecting bool, errMsg string) {
 	sid = normalizeServerID(sid)
 	if sid == localServerID {
-		if a.agentUseLocalFallback(localServerID) {
+		if gw := a.gateway(); gw != nil && gw.Connected() {
 			return true, false, ""
 		}
 		if a.server.connected {
@@ -491,29 +431,9 @@ func (a *app) fetchUsageSummaries(force bool) {
 		hostID := sid
 		run := func() {
 			var sum usagesvc.Summary
-			var err error
-			runLocal := func() (usagesvc.Summary, error) {
-				svc := a.ensureLocalUsageSvc()
-				if svc == nil {
-					return usagesvc.Summary{}, context.Canceled
-				}
-				return svc.GetSummary(context.Background(), in)
-			}
-			if hostID == localServerID && a.agentUseLocalFallback(localServerID) {
-				sum, err = runLocal()
-			} else {
-				cli := a.serverClientFor(hostID)
-				if cli == nil {
-					err = hostNotConnectedError{serverID: hostID}
-				} else {
-					ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-					_, err = cli.Call(ctx, "usage.summary", in, &sum)
-					cancel()
-					if err != nil && hostID == localServerID && isUsageMethodNotFound(err) {
-						sum, err = runLocal()
-					}
-				}
-			}
+			ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+			err := a.callUsageRPC(ctx, hostID, "usage.summary", in, &sum)
+			cancel()
 
 			a.publishUsage(func() {
 				if a.usage.summaryGen != gen {
@@ -541,7 +461,7 @@ func (a *app) fetchUsageSummaries(force bool) {
 				a.invalidateAllWindows()
 			})
 		}
-		if !a.runtimeReady && hostID == localServerID && a.agentUseLocalFallback(localServerID) {
+		if !a.runtimeReady {
 			run()
 		} else {
 			go run()
@@ -591,29 +511,9 @@ func (a *app) fetchUsageLimits(force bool) {
 		hostID := sid
 		run := func() {
 			var snap usagesvc.LimitsSnapshot
-			var err error
-			runLocal := func() (usagesvc.LimitsSnapshot, error) {
-				svc := a.ensureLocalUsageSvc()
-				if svc == nil {
-					return usagesvc.LimitsSnapshot{}, context.Canceled
-				}
-				return svc.Limits(context.Background(), force), nil
-			}
-			if hostID == localServerID && a.agentUseLocalFallback(localServerID) {
-				snap, err = runLocal()
-			} else {
-				cli := a.serverClientFor(hostID)
-				if cli == nil {
-					err = hostNotConnectedError{serverID: hostID}
-				} else {
-					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-					_, err = cli.Call(ctx, "usage.limits", map[string]bool{"refresh": force}, &snap)
-					cancel()
-					if err != nil && hostID == localServerID && isUsageMethodNotFound(err) {
-						snap, err = runLocal()
-					}
-				}
-			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			err := a.callUsageRPC(ctx, hostID, "usage.limits", map[string]bool{"refresh": force}, &snap)
+			cancel()
 			a.publishUsage(func() {
 				if a.usage.limitsGen != gen {
 					return
@@ -639,7 +539,7 @@ func (a *app) fetchUsageLimits(force bool) {
 				a.invalidateAllWindows()
 			})
 		}
-		if !a.runtimeReady && hostID == localServerID && a.agentUseLocalFallback(localServerID) {
+		if !a.runtimeReady {
 			run()
 		} else {
 			go run()

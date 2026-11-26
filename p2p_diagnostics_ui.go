@@ -40,14 +40,7 @@ func (a *app) probeRemoteP2PHostAsync(hostID string) {
 	if a.server.remoteP2PProbing[hostID] {
 		return
 	}
-	a.hub.mu.RLock()
-	st := a.hub.conns[hostID]
-	var cli *kongd.Client
-	if st != nil && st.connected {
-		cli = st.client
-	}
-	a.hub.mu.RUnlock()
-	if cli == nil {
+	if !a.hasControlBackendFor(hostID) {
 		return
 	}
 	if a.server.remoteP2PProbing == nil {
@@ -57,7 +50,8 @@ func (a *app) probeRemoteP2PHostAsync(hostID string) {
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		res, err := cli.ProbeP2P(ctx, true)
+		var res p2p.ProbeResult
+		_, err := a.callServerNode(ctx, hostID, "p2p.probe", map[string]any{"force": true}, &res)
 		cancel()
 		apply := func() {
 			delete(a.server.remoteP2PProbing, hostID)
@@ -89,7 +83,7 @@ func (a *app) runP2PDiagnosticsAsync() {
 		}
 	}
 
-	if a.server.connected && a.server.client != nil {
+	if a.server.connected && a.gateway() != nil {
 		a.probeP2PAsync()
 		return
 	}

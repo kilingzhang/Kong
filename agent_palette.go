@@ -296,8 +296,8 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 		a.openSettings()
 	})
 	addCmd("cmd-typography", tx.PaletteCmdCustomizeTypography(), "", func() {
-		a.settings.navigate(settingsCategoryIndex("workspace"))
-		a.settings.navigateSubpage("typography")
+		a.settings.navigate(settingsCategoryIndex("appearance"))
+		a.settings.navigateSubpage("appearance_advanced")
 		a.openSettings()
 	})
 	addCmd("cmd-font-increase", tx.PaletteCmdIncreaseFont(), a.shortcutDisplayFor("client.font.increase"), func() {

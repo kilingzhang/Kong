@@ -245,13 +245,14 @@ func (a *app) autoUpdateDelay() time.Duration {
 }
 
 func (a *app) hasVisibleUpdateSurface() bool {
-	// Settings can only show update feedback on its Updates page; a main
+	// Settings can show update feedback on General or its Updates subpage; a main
 	// window behind Settings does not count, or the pill would appear where
 	// the user cannot see it.
 	if a.settingsWin != nil && !a.settingsWin.IsDestroyed() && mygo.FocusedWindow() == a.settingsWin {
 		return a.effectiveSettingsTarget() == localServerID &&
 			a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) &&
-			settingsCategories[a.settings.selected].id == "general" && a.settings.subpage == "updates"
+			settingsCategories[a.settings.selected].id == "general" &&
+			(a.settings.subpage == "" || a.settings.subpage == "updates")
 	}
 	return a.win != nil && !a.win.IsDestroyed() && a.win.IsVisible()
 }
@@ -611,9 +612,6 @@ func (a *app) maybeApplyUpdateWhenIdle() {
 func (a *app) updatePreferencesChanged() {
 	a.prefs.Updates.normalize()
 	a.preferencesChanged()
-	if a.settings.editingRemotePrefsID != "" {
-		return
-	}
 	a.rescheduleAutoUpdateTimer()
 	a.refreshUpdaterChrome()
 }
@@ -621,10 +619,6 @@ func (a *app) updatePreferencesChanged() {
 func (a *app) updateChannelChanged() {
 	a.prefs.Updates.normalize()
 	a.prefs.Updates.SkippedVersion = ""
-	if a.settings.editingRemotePrefsID != "" {
-		a.preferencesChanged()
-		return
-	}
 	a.updateBackend().SetPrereleases(a.prefs.Updates.Channel == "beta")
 	if a.updater.phase == updatePhaseAvailable || a.updater.phase == updatePhaseUpToDate || a.updater.phase == updatePhaseError {
 		a.updater.phase = updatePhaseIdle
@@ -870,7 +864,7 @@ func updateChannelOptions(tx locales.Messages) []selectOption {
 func (a *app) updatesSubpageSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	settingsHeading(c, p, tx.UpdatesHeading(), true)
-	a.renderUpdatesSettingsCard(c, p, card)
+	a.renderUpdatesSettingsCard(c, p, card, true)
 }
 
 func (a *app) updaterMarkdownOptions(c *ui.Context, p uiPalette) *markdown.Options {
@@ -917,28 +911,12 @@ func (a *app) updaterMarkdownOptions(c *ui.Context, p uiPalette) *markdown.Optio
 	return opts
 }
 
-func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Color, includeAutomation bool) {
 	tx := a.tx(c)
-	target, prefs := a.targetSettingsPrefs()
-	u := &prefs.Updates
-	commitUpdates := func() {
-		a.withTargetSettingsAction(target, a.updatePreferencesChanged)
-	}
+	u := &a.prefs.Updates
+	commitUpdates := a.updatePreferencesChanged
 	settingsCard(c, card, func() {
-		if target != localServerID {
-			a.refreshRemoteDeviceStatusAsync(target, false)
-			devLabel := a.serverLabel(target)
-			remoteVer := ""
-			if r := a.remoteDeviceSettings(target); r != nil && strings.TrimSpace(r.status.Version) != "" {
-				remoteVer = strings.TrimSpace(r.status.Version)
-			}
-			title := devLabel
-			if remoteVer != "" {
-				title = tx.UpdatesCurrentVersion(remoteVer)
-			}
-			settingsRow(c, p, title, tx.SettingsTargetLocalMacOnly(devLabel), nil)
-		} else {
-			settingsRow(c, p, tx.UpdatesCurrentVersion(a.appVersion()), a.updateStatusDetail(tx), func() {
+		settingsRow(c, p, tx.UpdatesCurrentVersion(a.appVersion()), a.updateStatusDetail(tx), func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 					switch a.updater.phase {
 					case updatePhaseChecking:
@@ -996,34 +974,17 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Colo
 					})
 				})
 			}
-		}
-		settingsRule(c, p)
-		settingsRow(c, p, tx.UpdatesAutoLabel(), tx.UpdatesAutoDesc(), func() {
-			settingsSelect(c.Key("updates-automation"), &u.Automation, updateAutomationOptions(tx)).
-				MinWidth(190).Label(tx.UpdatesAutoLabel()).OnChange(commitUpdates)
-		})
-		if u.Automation != "manual" {
+		if includeAutomation {
 			settingsRule(c, p)
-			settingsRow(c, p, tx.UpdatesIntervalLabel(), tx.UpdatesIntervalDesc(), func() {
-				numW := float32(104)
-				numH := workspaceControlSize(c, 28)
-				if usesTouchControls(c) {
-					numW = 136
-					numH = max(numH, 40)
-				}
-				ui.NumberInput(c.Key("updates-interval-hours"), &u.IntervalHours, 1, 24, 1).
-					Width(numW).Height(numH).Label(tx.UpdatesIntervalLabel()).OnChange(func() {
-					a.touchHapticSelection(c)
-					commitUpdates()
-				})
+			settingsRow(c, p, tx.UpdatesAutoLabel(), tx.UpdatesAutoDesc(), func() {
+				settingsSelect(c.Key("updates-automation"), &u.Automation, updateAutomationOptions(tx)).
+					MinWidth(190).Label(tx.UpdatesAutoLabel()).OnChange(commitUpdates)
 			})
 		}
 		settingsRule(c, p)
 		settingsRow(c, p, tx.UpdatesChannelLabel(), tx.UpdatesChannelDesc(), func() {
 			settingsSelect(c.Key("updates-channel"), &u.Channel, updateChannelOptions(tx)).
-				MinWidth(160).Label(tx.UpdatesChannelLabel()).OnChange(func() {
-				a.withTargetSettingsAction(target, a.updateChannelChanged)
-			})
+				MinWidth(160).Label(tx.UpdatesChannelLabel()).OnChange(a.updateChannelChanged)
 		})
 	})
 }

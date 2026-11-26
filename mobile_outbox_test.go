@@ -13,7 +13,7 @@ func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.
 	stateDir := t.TempDir()
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.agent.stateDir = stateDir
-	a.agent.localSvc = nil // force remote-host path so offline state is exercised
+	a.setTestGateway(nil) // force disconnected state so offline outbox is exercised
 	a.server.connected = false
 	a.server.client = nil
 
@@ -106,7 +106,7 @@ func TestMobileOutboxRendersOnFreshEmptySessionWithoutHeroFallback(t *testing.T)
 	stateDir := t.TempDir()
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.agent.stateDir = stateDir
-	a.agent.localSvc = nil
+	a.setTestGateway(nil)
 	a.server.connected = false
 	a.server.client = nil
 

@@ -377,6 +377,22 @@ func (a *app) pruneParkedSideChatPanes(ownerKey string, stash *sessionPaneLayout
 				a.deletePaneBlock(s.SubBlockID)
 				continue
 			}
+			if sub.SessionID == "" {
+				if isDraftSideChatBlock(sub) && sub.OwnerSessionID == parentID {
+					if parent, ok := a.agentFindSession(parentID); ok && parent.ArchivedAt == nil {
+						kept = append(kept, s)
+						continue
+					}
+				}
+				prunedAny = true
+				delete(a.rpSubBlockParents, s.SubBlockID)
+				a.deletePaneBlock(s.SubBlockID)
+				delete(stash.Blocks, s.SubBlockID)
+				if a.layout != nil {
+					delete(a.layout.Blocks, s.SubBlockID)
+				}
+				continue
+			}
 			sess, found := a.agentFindSession(sub.SessionID)
 			if !found || !sess.IsHiddenChild() || a.agentRootCompanionParentID(sess.ID) != parentID || sess.ArchivedAt != nil {
 				prunedAny = true
@@ -478,7 +494,7 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 				continue
 			}
 			owned, isComp := a.blockBelongsToChatSlot(win, b, chatBlk, chatSessionID, singleChatTab)
-			if !owned || (companionsOnly && !isComp && !(b.Kind == blockKindRightPanel && a.rightPanelHasSideChat(b.ID))) {
+			if !owned || (companionsOnly && !isComp && !(b.Kind == blockKindRightPanel && (singleChatTab || a.rightPanelHasSideChat(b.ID)))) {
 				continue
 			}
 			ownedIDs[id] = true
@@ -763,6 +779,7 @@ func (a *app) promoteDraftPanesToSession(chatBlk *UIBlock, newSessionID string) 
 		}
 	}
 	prefix := "draft:" + chatBlk.ID + ":"
+	activeDraftKey := a.chatBlockOwnerKey(chatBlk, "", "")
 	for k, st := range a.term.sessionLayouts {
 		if !strings.HasPrefix(k, prefix) || st == nil {
 			continue
@@ -771,6 +788,44 @@ func (a *app) promoteDraftPanesToSession(chatBlk *UIBlock, newSessionID string) 
 		for bid := range st.Blocks {
 			a.deletePaneBlock(bid)
 		}
+	}
+	if len(a.hiddenRightPanels) > 0 {
+		sessKey := sessionPaneOwnerKey(newSessionID, "", "")
+		if activeHidden := a.hiddenRightPanels[activeDraftKey]; activeHidden != nil && activeHidden.Block != nil {
+			delete(a.hiddenRightPanels, activeDraftKey)
+			a.setAuxiliaryBlockOwner(activeHidden.Block, newSessionID, "")
+			for _, sub := range activeHidden.SubBlocks {
+				if sub == nil {
+					continue
+				}
+				a.setAuxiliaryBlockOwner(sub, newSessionID, "")
+				if sub.Kind == blockKindTerminal {
+					v := a.term.views[sub.ID]
+					remote := v != nil && v.attachedRemote
+					if v != nil && v.hasInfo {
+						v.info.AgentSessionID = newSessionID
+					}
+					a.bindTerminalAgentSession(sub.TerminalID, newSessionID, remote)
+				}
+			}
+			if prev := a.hiddenRightPanels[sessKey]; prev != nil && prev != activeHidden {
+				a.destroyHiddenRightPanel(sessKey)
+			}
+			a.hiddenRightPanels[sessKey] = activeHidden
+		}
+		a.destroyHiddenRightPanelsForDraftBlock(chatBlk.ID)
+	}
+	if len(a.closedRightPanelTabs) > 0 {
+		sessKey := sessionPaneOwnerKey(newSessionID, "", "")
+		if activeClosed := a.closedRightPanelTabs[activeDraftKey]; len(activeClosed) > 0 {
+			delete(a.closedRightPanelTabs, activeDraftKey)
+			merged := append(a.closedRightPanelTabs[sessKey], activeClosed...)
+			if len(merged) > maxClosedRightPanelTabs {
+				merged = merged[len(merged)-maxClosedRightPanelTabs:]
+			}
+			a.closedRightPanelTabs[sessKey] = merged
+		}
+		a.destroyClosedRightPanelTabsForDraftBlock(chatBlk.ID)
 	}
 }
 

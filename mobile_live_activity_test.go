@@ -184,12 +184,12 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 		unregCt int
 	)
 	a.agent.stateDir = t.TempDir()
-	a.hub.mu.Lock()
-	if a.hub.conns == nil {
-		a.hub.conns = make(map[string]*serverConnState)
+	a.gw.mu.Lock()
+	if a.gw.nodes == nil {
+		a.gw.nodes = make(map[string]*meshNodeState)
 	}
-	a.hub.conns["mac-studio"] = &serverConnState{connected: true}
-	a.hub.mu.Unlock()
+	a.gw.nodes["mac-studio"] = &meshNodeState{serverConnState: serverConnState{connected: true}}
+	a.gw.mu.Unlock()
 	a.mobileLiveActivity.testRegisterHook = func(sid string, in kongd.LiveActivityRegisterInput) error {
 		regMu.Lock()
 		regLog = append(regLog, in)
@@ -221,9 +221,9 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	})
 
 	// Connecting a 2nd remote host flips MultiHost from false -> true and re-syncs all hosts.
-	a.hub.mu.Lock()
-	a.hub.conns["linux-box"] = &serverConnState{connected: true}
-	a.hub.mu.Unlock()
+	a.gw.mu.Lock()
+	a.gw.nodes["linux-box"] = &meshNodeState{serverConnState: serverConnState{connected: true}}
+	a.gw.mu.Unlock()
 	a.syncLiveActivityTokensToAllServers()
 
 	a.handleMobileLiveActivityPushTokenEvent(liveactivity.PushTokenEvent{
@@ -289,5 +289,122 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	a.handleOpenURL("kong://session/sess-remote-42")
 	if a.phoneOnSessionList || blk.SessionID != remoteID {
 		t.Fatalf("expected unqualified remote deep link to resolve to %q, got session=%q onList=%v", remoteID, blk.SessionID, a.phoneOnSessionList)
+	}
+}
+
+func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
+	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
+	a.agent.stateDir = t.TempDir()
+	a.server.connected = true
+	a.server.status.HostID = "host-mac-ingress"
+	a.server.status.HostLabel = "Mac Studio"
+	a.gw.mu.Lock()
+	a.gw.activeGatewayLabel = "Mac Studio"
+	a.gw.nodes = map[string]*meshNodeState{
+		"self": {
+			Summary: kongd.MeshNodeSummary{
+				ID:        "self",
+				HostID:    "host-mac-ingress",
+				Label:     "Mac Studio",
+				IsIngress: true,
+				Online:    true,
+			},
+			inMesh: true,
+		},
+	}
+	a.gw.mu.Unlock()
+
+	type regCall struct {
+		sid string
+		in  kongd.LiveActivityRegisterInput
+	}
+	var (
+		mu      sync.Mutex
+		regs    []regCall
+		unregs  []string
+	)
+	a.mobileLiveActivity.testRegisterHook = func(sid string, in kongd.LiveActivityRegisterInput) error {
+		mu.Lock()
+		regs = append(regs, regCall{sid: sid, in: in})
+		mu.Unlock()
+		return nil
+	}
+	a.mobileLiveActivity.testUnregisterHook = func(sid string, _ kongd.LiveActivityUnregisterInput) error {
+		mu.Lock()
+		unregs = append(unregs, sid)
+		mu.Unlock()
+		return nil
+	}
+
+	startTok := strings.Repeat("cc", 32)
+	a.handleMobileLiveActivityPushTokenEvent(liveactivity.PushTokenEvent{
+		Kind:        "start",
+		TokenHex:    startTok,
+		Environment: "production",
+		Active:      true,
+	})
+
+	mu.Lock()
+	if len(regs) != 1 {
+		mu.Unlock()
+		t.Fatalf("expected single mobile ingress gateway to receive registration, got %d (%+v)", len(regs), regs)
+	}
+	if regs[0].sid != localServerID || regs[0].in.ServerID != "" || regs[0].in.HostLabel != "Mac Studio" || regs[0].in.MultiHost {
+		mu.Unlock()
+		t.Fatalf("unexpected ingress register payload: %+v", regs[0])
+	}
+	mu.Unlock()
+
+	// Switching ingress gateway to a different host with the exact same label must still register.
+	a.server.status.HostID = "host-mac-ingress-2"
+	a.syncLiveActivityTokensToAllServers()
+	mu.Lock()
+	if len(regs) != 2 {
+		mu.Unlock()
+		t.Fatalf("expected switched ingress host (same label, new HostID) to register, got %d (%+v)", len(regs), regs)
+	}
+	mu.Unlock()
+
+	// Adding an online peer flips MultiHost=true and registers both ingress and peer.
+	a.gw.mu.Lock()
+	a.gw.nodes["peer-linux"] = &meshNodeState{
+		Summary:         kongd.MeshNodeSummary{ID: "peer-linux", HostID: "host-linux", Label: "Linux Box", Online: true},
+		inMesh:          true,
+		serverConnState: serverConnState{connected: true},
+	}
+	a.gw.mu.Unlock()
+	a.syncLiveActivityTokensToAllServers()
+
+	mu.Lock()
+	if len(regs) != 4 {
+		mu.Unlock()
+		t.Fatalf("expected ingress re-sync + peer registration (4 total), got %d (%+v)", len(regs), regs)
+	}
+	if !regs[2].in.MultiHost || !regs[3].in.MultiHost {
+		mu.Unlock()
+		t.Fatalf("expected MultiHost=true for both ingress and peer, got %+v", regs[2:])
+	}
+	mu.Unlock()
+
+	// Ending the Live Activity unregisters both ingress and peer.
+	a.handleMobileLiveActivityPushTokenEvent(liveactivity.PushTokenEvent{
+		Kind:        "update",
+		ActivityID:  "act-ingress",
+		TokenHex:    "",
+		Environment: "production",
+		Active:      false,
+	})
+	mu.Lock()
+	if len(unregs) != 2 {
+		mu.Unlock()
+		t.Fatalf("expected 2 unregister calls (ingress + peer), got %v", unregs)
+	}
+	mu.Unlock()
+
+	// Desktop client must skip its own local machine node.
+	desktopApp, _, _, _, _, _ := newMobileAdaptiveTestApp(t, true)
+	desktopApp.server.connected = true
+	if got := desktopApp.liveActivityTargetServers(true); len(got) != 0 {
+		t.Fatalf("expected desktop client to exclude its own local machine, got %v", got)
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +35,14 @@ func (m mappedPreviewFS) Stat(path string) (previewFSInfo, error) {
 	if !ok {
 		return previewFSInfo{}, nil
 	}
-	return localPreviewFS{}.Stat(p)
+	info, err := os.Stat(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return previewFSInfo{}, nil
+		}
+		return previewFSInfo{}, err
+	}
+	return previewFSInfo{Exists: true, IsDir: info.IsDir(), Size: info.Size()}, nil
 }
 
 func (m mappedPreviewFS) ReadDir(dir string) ([]previewFSEntry, error) {
@@ -42,7 +50,24 @@ func (m mappedPreviewFS) ReadDir(dir string) ([]previewFSEntry, error) {
 	if !ok {
 		return nil, os.ErrNotExist
 	}
-	return localPreviewFS{}.ReadDir(p)
+	entries, err := os.ReadDir(p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]previewFSEntry, 0, len(entries))
+	for _, entry := range entries {
+		info, iErr := entry.Info()
+		if iErr != nil {
+			continue
+		}
+		out = append(out, previewFSEntry{
+			Name:      entry.Name(),
+			IsDir:     entry.IsDir(),
+			IsSymlink: entry.Type()&os.ModeSymlink != 0,
+			Size:      info.Size(),
+		})
+	}
+	return out, nil
 }
 
 func (m mappedPreviewFS) ReadFile(path string, maxBytes int64) ([]byte, error) {
@@ -50,7 +75,12 @@ func (m mappedPreviewFS) ReadFile(path string, maxBytes int64) ([]byte, error) {
 	if !ok {
 		return nil, os.ErrNotExist
 	}
-	return localPreviewFS{}.ReadFile(p, maxBytes)
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxBytes))
 }
 
 // TestSkillPreviewScansThePreviewFileSystem guards the regression where a

@@ -23,9 +23,10 @@ type remoteHostsUIState struct {
 	scroll ui.ScrollState
 
 	// On-demand OpenSSH & agent probe state (loaded when opening Remote settings or Host editor; zero idle polling)
-	probeLoaded  bool
-	probeLoading bool
-	sshCaps      sshconfig.ClientCapabilities
+	probeLoaded   bool
+	probeLoading  bool
+	probeServerID string
+	sshCaps       sshconfig.ClientCapabilities
 	agents       []sshagent.AgentInfo
 	pageErr      string
 
@@ -77,15 +78,12 @@ type remoteHostsUIState struct {
 }
 
 func (a *app) ensureRemoteSSHProbeLoaded(force bool) {
-	if !a.isDesktopPlatform() {
+	targetSID := a.effectiveSettingsTarget()
+	if !a.targetSupportsSSHOutbound(targetSID) || !a.hasControlBackendFor(targetSID) {
 		return
 	}
 	st := &a.remoteHostsUI
-	if st.probeLoading || (st.probeLoaded && !force) {
-		return
-	}
-	client := a.server.client
-	if !a.server.connected || client == nil {
+	if st.probeLoading || (st.probeLoaded && st.probeServerID == targetSID && !force) {
 		return
 	}
 	st.probeLoading = true
@@ -93,21 +91,24 @@ func (a *app) ensureRemoteSSHProbeLoaded(force bool) {
 	if strings.TrimSpace(st.draftCustomSock) != "" {
 		extraSock = append(extraSock, strings.TrimSpace(st.draftCustomSock))
 	}
-	gen := a.server.gen
+	gen := a.serverGenFor(targetSID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		caps, _ := client.SSHClientCapabilities(ctx, "")
-		agents, _ := client.ListSSHAgents(ctx, extraSock...)
+		var caps sshconfig.ClientCapabilities
+		_, _ = a.callServerNode(ctx, targetSID, "ssh.config.capabilities", kongd.SSHConfigCapabilitiesInput{}, &caps)
+		var agOut kongd.SSHAgentsListOutput
+		_, _ = a.callServerNode(ctx, targetSID, "ssh.agents.list", kongd.SSHAgentsListInput{CustomPaths: extraSock}, &agOut)
 		apply := func() {
-			if a.server.gen != gen {
+			if a.serverGenFor(targetSID) != gen {
 				st.probeLoading = false
 				return
 			}
 			st.probeLoading = false
 			st.probeLoaded = true
+			st.probeServerID = targetSID
 			st.sshCaps = caps
-			st.agents = agents
+			st.agents = agOut.Agents
 			a.invalidateAllWindows()
 		}
 		if a.runtimeReady {
@@ -123,7 +124,7 @@ func (a *app) openAddRemoteHostModal() {
 	st.editorOpen = true
 	st.editingID = ""
 	st.draftLabel = ""
-	if a.isDesktopPlatform() {
+	if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
 		st.draftEndpoints = []string{"ssh://"}
 	} else {
 		st.draftEndpoints = []string{""}
@@ -145,7 +146,7 @@ func (a *app) handleOpenURL(rawURL string) {
 	if _, err := kongd.ParsePairingCode(rawURL); err != nil {
 		return
 	}
-	if a.remoteHostStore() == nil {
+	if !a.runtimeReady || (a.isDesktopPlatform() && a.remoteHostStore() == nil) {
 		a.pendingOpenURL = rawURL
 		return
 	}
@@ -153,7 +154,8 @@ func (a *app) handleOpenURL(rawURL string) {
 }
 
 func (a *app) pairRemoteHostFromInput(raw string) {
-	if _, err := kongd.ParsePairingCode(raw); err != nil {
+	bundle, err := kongd.ParsePairingCode(raw)
+	if err != nil {
 		st := &a.remoteHostsUI
 		msg := a.msg().RemoteClipboardNoPairing()
 		if st.editorOpen {
@@ -164,12 +166,58 @@ func (a *app) pairRemoteHostFromInput(raw string) {
 		}
 		return
 	}
+	label := a.remoteClientLabel()
 	store := a.remoteHostStore()
 	if store == nil {
-		a.pendingOpenURL = raw
+		if a.isDesktopPlatform() {
+			a.pendingOpenURL = raw
+			return
+		}
+		// Mobile edge client not yet connected to any gateway: exchange the
+		// pairing code directly, store the resulting BootstrapGateway, and dial.
+		a.gw.mu.RLock()
+		gwStore := a.gw.bootstrapStore
+		a.gw.mu.RUnlock()
+		if gwStore == nil {
+			a.pendingOpenURL = raw
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			rec, exErr := kongd.ExchangePairingBundle(ctx, bundle, label)
+			if exErr != nil {
+				a.runHubUIUpdate(func() {
+					a.actionBlockedToast(a.msg().RemotePastePairing(), exErr.Error())
+				})
+				return
+			}
+			gwID := strings.TrimSpace(rec.ID)
+			if gwID == "" {
+				gwID = strings.TrimSpace(rec.HostID)
+			}
+			gw := BootstrapGateway{
+				ID:              gwID,
+				HostID:          strings.TrimSpace(rec.HostID),
+				Label:           strings.TrimSpace(rec.Label),
+				Endpoints:       append([]string(nil), rec.Endpoints...),
+				TLSFingerprint:  strings.TrimSpace(rec.TLSFingerprint),
+				IrohRelayURL:    strings.TrimSpace(rec.IrohRelayURL),
+				IrohDirectAddrs: append([]string(nil), rec.IrohDirectAddrs...),
+				Card:            rec.Card,
+				Source:          "paired",
+				Preferred:       true,
+				Token:           strings.TrimSpace(rec.Token),
+				RelayURL:        strings.TrimSpace(rec.RelayURL),
+			}
+			_ = gwStore.Put(gw)
+			_ = gwStore.SetSelectedGatewayID(gw.ID)
+			a.runHubUIUpdate(func() {
+				a.switchIngressGatewayAsync(gw.ID)
+			})
+		}()
 		return
 	}
-	label := a.remoteClientLabel()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
@@ -182,7 +230,6 @@ func (a *app) pairRemoteHostFromInput(raw string) {
 				a.actionBlockedToast(a.msg().RemotePastePairing(), pErr.Error())
 				return
 			}
-			a.clearCloudAutoEnrollOptOut(out.Host.HostID)
 			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
 	}()
@@ -233,7 +280,7 @@ func (a *app) saveRemoteHostDraft() {
 		return
 	}
 	store := a.remoteHostStore()
-	if store == nil {
+	if store == nil && a.isDesktopPlatform() {
 		st.editorErr = a.msg().SidebarNotConnected()
 		a.invalidateAllWindows()
 		return
@@ -255,6 +302,42 @@ func (a *app) saveRemoteHostDraft() {
 		SSHAgent:  sshAgentVal,
 		Token:     strings.TrimSpace(st.draftToken),
 		Disabled:  st.draftDisabled,
+	}
+	if store == nil {
+		if len(rec.Endpoints) == 0 {
+			st.editorErr = a.msg().RemoteMobileInvalidEndpoint()
+			a.invalidateAllWindows()
+			return
+		}
+		gwID := strings.TrimSpace(rec.ID)
+		if gwID == "" {
+			gwID = "manual:" + strings.TrimSpace(rec.Endpoints[0])
+		}
+		gwLabel := strings.TrimSpace(rec.Label)
+		if gwLabel == "" {
+			gwLabel = rec.Endpoints[0]
+		}
+		a.gw.mu.RLock()
+		bStore := a.gw.bootstrapStore
+		a.gw.mu.RUnlock()
+		if bStore == nil {
+			st.editorErr = a.msg().SidebarNotConnected()
+			a.invalidateAllWindows()
+			return
+		}
+		_ = bStore.Put(BootstrapGateway{
+			ID:        gwID,
+			Label:     gwLabel,
+			Endpoints: append([]string(nil), rec.Endpoints...),
+			Token:     rec.Token,
+			Source:    "manual",
+		})
+		_ = bStore.SetSelectedGatewayID(gwID)
+		st.editorOpen = false
+		st.editorErr = ""
+		a.switchIngressGatewayAsync(gwID)
+		a.invalidateAllWindows()
+		return
 	}
 	st.editorSaving = true
 	st.editorErr = ""
@@ -284,13 +367,6 @@ func (a *app) saveRemoteHostDraft() {
 				return
 			}
 			st.editorOpen = false
-			if out.Host.ID != "" && !out.Host.Disabled {
-				a.hub.mu.Lock()
-				if cur := a.hub.conns[out.Host.ID]; cur != nil {
-					cur.retryAttempt = 0
-				}
-				a.hub.mu.Unlock()
-			}
 			a.applyHostsListOutput(kongd.HostsListOutput{
 				Hosts: out.Hosts,
 				Hash:  out.Hash,
@@ -366,7 +442,6 @@ func (a *app) removeRemoteHostAsync(rec kongd.HostRecord) {
 			// Record an auto-enroll opt-out so background iCloud sync does not silently
 			// re-add the device, while keeping it visible in Nearby & Same-Account Devices.
 			if strings.TrimSpace(rec.HostID) != "" {
-				a.markCloudAutoEnrollOptOut(rec.HostID)
 			}
 			a.applyHostsListOutput(kongd.HostsListOutput{
 				Hosts: out.Hosts,
@@ -382,6 +457,10 @@ func (a *app) removeRemoteHostAsync(rec kongd.HostRecord) {
 }
 
 func (a *app) openSSHConfigImportModal() {
+	targetSID := a.effectiveSettingsTarget()
+	if !a.targetSupportsSSHOutbound(targetSID) {
+		return
+	}
 	st := &a.remoteHostsUI
 	st.importOpen = true
 	st.importLoading = true
@@ -392,20 +471,20 @@ func (a *app) openSSHConfigImportModal() {
 	st.importErr = ""
 	a.invalidateAllWindows()
 
-	client := a.server.client
-	if !a.server.connected || client == nil {
+	if !a.hasControlBackendFor(targetSID) {
 		st.importLoading = false
 		st.importErr = a.msg().SidebarNotConnected()
 		a.invalidateAllWindows()
 		return
 	}
-	gen := a.server.gen
+	gen := a.serverGenFor(targetSID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		hosts, err := client.DiscoverSSHConfigHosts(ctx, "")
+		var out kongd.SSHConfigHostsOutput
+		_, err := a.callServerNode(ctx, targetSID, "ssh.config.hosts", kongd.SSHConfigHostsInput{}, &out)
 		apply := func() {
-			if a.server.gen != gen || !st.importOpen {
+			if a.serverGenFor(targetSID) != gen || !st.importOpen {
 				return
 			}
 			st.importLoading = false
@@ -414,7 +493,7 @@ func (a *app) openSSHConfigImportModal() {
 				a.invalidateAllWindows()
 				return
 			}
-			st.discoveredSSH = hosts
+			st.discoveredSSH = out.Hosts
 			a.invalidateAllWindows()
 		}
 		if a.runtimeReady {
@@ -430,8 +509,8 @@ func (a *app) importSelectedSSHHosts() {
 	if st.importSaving {
 		return
 	}
-	client := a.server.client
-	if !a.server.connected || client == nil {
+	targetSID := a.effectiveSettingsTarget()
+	if !a.hasControlBackendFor(targetSID) {
 		st.importErr = a.msg().SidebarNotConnected()
 		a.invalidateAllWindows()
 		return
@@ -447,7 +526,7 @@ func (a *app) importSelectedSSHHosts() {
 	}
 	st.importSaving = true
 	st.importErr = ""
-	gen := a.server.gen
+	gen := a.serverGenFor(targetSID)
 	a.invalidateAllWindows()
 
 	go func() {
@@ -461,15 +540,15 @@ func (a *app) importSelectedSSHHosts() {
 				Endpoints: []string{h.Endpoint},
 				SSHAgent:  h.IdentityAgent,
 			}
-			out, err := client.PutHost(ctx, rec)
-			if err != nil {
+			var out kongd.HostsPutOutput
+			if _, err := a.callServerNode(ctx, targetSID, "hosts.put", kongd.HostsPutInput{Host: rec}, &out); err != nil {
 				firstErr = err
 				break
 			}
 			lastOut = out
 		}
 		apply := func() {
-			if a.server.gen != gen {
+			if a.serverGenFor(targetSID) != gen {
 				st.importSaving = false
 				return
 			}
@@ -480,7 +559,7 @@ func (a *app) importSelectedSSHHosts() {
 				return
 			}
 			st.importOpen = false
-			if len(lastOut.Hosts) > 0 || lastOut.Hash != "" {
+			if targetSID == localServerID && (len(lastOut.Hosts) > 0 || lastOut.Hash != "") {
 				a.applyHostsListOutput(kongd.HostsListOutput{
 					Hosts: lastOut.Hosts,
 					Hash:  lastOut.Hash,
@@ -499,19 +578,20 @@ func (a *app) importSelectedSSHHosts() {
 }
 
 func (a *app) setSSHTermGuardAsync(enabled bool) {
-	client := a.server.client
-	if !a.server.connected || client == nil {
+	targetSID := a.effectiveSettingsTarget()
+	if !a.hasControlBackendFor(targetSID) {
 		return
 	}
 	st := &a.remoteHostsUI
 	st.pageErr = ""
-	gen := a.server.gen
+	gen := a.serverGenFor(targetSID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		caps, err := client.SetSSHTermGuard(ctx, enabled, "")
+		var caps sshconfig.ClientCapabilities
+		_, err := a.callServerNode(ctx, targetSID, "ssh.config.set_term_guard", kongd.SSHSetTermGuardInput{Enabled: enabled}, &caps)
 		apply := func() {
-			if a.server.gen != gen {
+			if a.serverGenFor(targetSID) != gen {
 				return
 			}
 			if err != nil {
@@ -596,8 +676,6 @@ func discoverySourceBadgeText(tx locales.Messages, source string) string {
 		return tx.DiscoverBadgeTailscale()
 	case "lan":
 		return tx.DiscoverBadgeLAN()
-	case "declarative":
-		return "hosts.toml"
 	default:
 		return ""
 	}
@@ -649,13 +727,8 @@ func (a *app) discoverRemoteHostsWithStore(store remoteHostStore) {
 			out kongd.HostsDiscoverOutput
 			err error
 		}
-		type cloudResult struct {
-			latest  kongd.HostsListOutput
-			changed bool
-			err     error
-		}
 		localCh := make(chan discoveryResult, 1)
-		cloudCh := make(chan cloudResult, 1)
+		cloudCh := make(chan struct{}, 1)
 		go func() {
 			localCtx, cancel := context.WithTimeout(context.Background(), localDiscoveryTimeout)
 			defer cancel()
@@ -665,8 +738,8 @@ func (a *app) discoverRemoteHostsWithStore(store remoteHostStore) {
 		go func() {
 			cloudCtx, cancel := context.WithTimeout(context.Background(), cloudSyncTimeout)
 			defer cancel()
-			latest, changed, err := a.refreshCloudRegistryForDiscovery(cloudCtx, store)
-			cloudCh <- cloudResult{latest: latest, changed: changed, err: err}
+			_ = a.fetchICloudPeerHosts(cloudCtx)
+			cloudCh <- struct{}{}
 		}()
 
 		applyMerged := func(finishLoading bool) {
@@ -713,7 +786,7 @@ func (a *app) discoverRemoteHostsWithStore(store remoteHostStore) {
 					}
 					a.invalidateAllWindows()
 				})
-			case cloud := <-cloudCh:
+			case <-cloudCh:
 				cloudDone = true
 				if !graceTimer.Stop() {
 					select {
@@ -724,9 +797,6 @@ func (a *app) discoverRemoteHostsWithStore(store remoteHostStore) {
 				graceExpired = true
 				finishLoading := localDone
 				a.runHubUIUpdate(func() {
-					if cloud.changed {
-						a.applyHostsListOutput(cloud.latest)
-					}
 					if st.discoverGen != gen {
 						return
 					}
@@ -754,11 +824,8 @@ func (a *app) discoverRemoteHostsWithStore(store remoteHostStore) {
 		// Keep waiting on a slow CloudKit refresh in the background up to
 		// cloudSyncTimeout so newly fetched iCloud devices still appear once ready.
 		if !cloudDone {
-			cloud := <-cloudCh
+			<-cloudCh
 			a.runHubUIUpdate(func() {
-				if cloud.changed {
-					a.applyHostsListOutput(cloud.latest)
-				}
 				if st.discoverGen == gen {
 					applyMerged(false)
 					if len(st.discovered) > 0 {
@@ -820,8 +887,6 @@ func (a *app) connectDiscoveredTailscaleHost(d kongd.DiscoveredHost) {
 				a.invalidateAllWindows()
 				return
 			}
-			a.clearCloudAutoEnrollOptOut(d.HostID)
-			a.requestCloudCredential(d.HostID, d.TLSFingerprint)
 			a.removeDiscoveredHost(d)
 			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
@@ -878,7 +943,6 @@ func (a *app) submitPINPairing() {
 			st.pinModalOpen = false
 			st.pinModalInput = ""
 			st.pinModalErr = ""
-			a.clearCloudAutoEnrollOptOut(target.HostID)
 			a.removeDiscoveredHost(target)
 			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
@@ -1031,8 +1095,6 @@ func (a *app) submitCloudImport() {
 				return
 			}
 			if rec.RegistryManaged {
-				a.clearCloudAutoEnrollOptOut(rec.HostID)
-				a.requestCloudCredential(rec.HostID, rec.TLSFingerprint)
 			}
 			st.cloudImportOpen = false
 			if !editing {
@@ -1198,7 +1260,15 @@ func (a *app) pinPairingDialog(c *ui.Context, p uiPalette) {
 	})
 }
 
+func (a *app) hasVisibleDiscoveredHostsSection() bool {
+	st := &a.remoteHostsUI
+	return len(st.discovered) > 0 || st.discoverLoading || st.discoverErr != "" || st.discoverTimedOut
+}
+
 func (a *app) discoveredHostsSection(c *ui.Context, p uiPalette, card ui.Color) {
+	if !a.hasVisibleDiscoveredHostsSection() {
+		return
+	}
 	tx := a.tx(c)
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
@@ -1299,36 +1369,68 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	st := &a.remoteHostsUI
 
 	hosts := a.remoteHostsSnapshot()
-	a.hub.mu.RLock()
-	diags := slices.Clone(a.hub.hostsDiags)
-	a.hub.mu.RUnlock()
+	a.gw.mu.RLock()
+	diags := slices.Clone(a.gw.hostsDiags)
+	a.gw.mu.RUnlock()
 
+	renderScanButton := func() {
+		if a.hasVisibleDiscoveredHostsSection() {
+			return
+		}
+		scanLabel := tx.DiscoverRefresh()
+		if st.discoverLoading {
+			scanLabel = tx.DiscoverScanning()
+		}
+		settingsButton(c, "discover-scan-btn", p, scanLabel).
+			MinHeight(workspaceControlSize(c, 28)).
+			Disabled(st.discoverLoading || a.remoteHostStore() == nil).
+			OnClick(a.discoverRemoteHostsAsync)
+	}
+	supportsSSH := a.targetSupportsSSHOutbound(a.effectiveSettingsTarget())
+	hasTargetBackend := a.hasControlBackendFor(a.effectiveSettingsTarget())
+	canPairOrAdd := a.remoteHostStore() != nil || !a.isDesktopPlatform()
 	renderMyDevicesActions := func() {
 		services := c.Services()
+		renderScanButton()
+		if supportsSSH {
+			settingsButton(c, "remote-ssh-import-btn", p, tx.RemoteImportConfig()).
+				MinHeight(workspaceControlSize(c, 30)).
+				Disabled(!hasTargetBackend).
+				OnClick(a.openSSHConfigImportModal)
+		}
 		settingsButton(c, "remote-paste-pairing-hdr", p, tx.RemotePastePairing()).
 			MinHeight(workspaceControlSize(c, 30)).
-			Disabled(a.remoteHostStore() == nil).
+			Disabled(!canPairOrAdd).
 			OnClick(func() {
 				a.pairRemoteHostFromInput(services.ReadClipboard())
 			})
 		if !a.isDesktopPlatform() {
 			settingsButton(c, "remote-scan-qr-hdr", p, tx.RemoteScanQR()).
 				MinHeight(workspaceControlSize(c, 30)).
-				Disabled(a.remoteHostStore() == nil).
+				Disabled(!canPairOrAdd).
 				OnClick(a.openMobileQRScanner)
 		}
 		settingsPrimaryButton(c, "remote-add-host-btn", p, tx.RemoteAddHost()).
 			MinHeight(workspaceControlSize(c, 30)).
-			Disabled(a.remoteHostStore() == nil).
+			Disabled(!canPairOrAdd).
 			OnClick(a.openAddRemoteHostModal)
 	}
 	if a.isDesktopPlatform() {
 		settingsHeadingRow(c, p, tx.MyDevicesHeading(), func() {
 			ui.Box(c).Grow(1)
-			renderMyDevicesActions()
+			if len(hosts) == 0 {
+				renderScanButton()
+			} else {
+				renderMyDevicesActions()
+			}
 		})
 	} else {
-		settingsHeading(c, p, tx.MyDevicesHeading())
+		settingsHeadingRow(c, p, tx.MyDevicesHeading(), func() {
+			if len(hosts) == 0 {
+				ui.Box(c).Grow(1)
+				renderScanButton()
+			}
+		})
 		if len(hosts) > 0 {
 			ui.Row(c).FillWidth().Wrap().Gap(8).Margin(0, 0, 8, 0).Children(renderMyDevicesActions)
 		}
@@ -1347,17 +1449,22 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
 						settingsPrimaryButton(c, "remote-empty-scan", p, tx.RemoteScanQR()).
 							FillWidth().MinHeight(btnH).
-							Disabled(a.remoteHostStore() == nil).OnClick(a.openMobileQRScanner)
+							Disabled(!canPairOrAdd).OnClick(a.openMobileQRScanner)
 						ui.Row(c).FillWidth().Gap(8).Children(func() {
 							settingsButton(c, "remote-empty-paste", p, tx.RemotePastePairing()).
 								Grow(1).MinWidth(0).MinHeight(btnH).
-								Disabled(a.remoteHostStore() == nil).OnClick(func() {
+								Disabled(!canPairOrAdd).OnClick(func() {
 								a.pairRemoteHostFromInput(services.ReadClipboard())
 							})
 							settingsButton(c, "remote-empty-add", p, tx.RemoteAddHost()).
 								Grow(1).MinWidth(0).MinHeight(btnH).
-								Disabled(a.remoteHostStore() == nil).OnClick(a.openAddRemoteHostModal)
+								Disabled(!canPairOrAdd).OnClick(a.openAddRemoteHostModal)
 						})
+						if supportsSSH {
+							settingsButton(c, "remote-empty-import", p, tx.RemoteImportConfig()).
+								FillWidth().MinHeight(btnH).
+								Disabled(!hasTargetBackend).OnClick(a.openSSHConfigImportModal)
+						}
 					})
 				} else {
 					ui.Row(c).Wrap().Gap(8).Children(func() {
@@ -1369,8 +1476,10 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							Disabled(a.remoteHostStore() == nil).OnClick(func() {
 							a.pairRemoteHostFromInput(services.ReadClipboard())
 						})
-						settingsButton(c, "remote-empty-import", p, tx.RemoteImportConfig()).
-							Disabled(!a.server.connected).OnClick(a.openSSHConfigImportModal)
+						if supportsSSH {
+							settingsButton(c, "remote-empty-import", p, tx.RemoteImportConfig()).
+								Disabled(!hasTargetBackend).OnClick(a.openSSHConfigImportModal)
+						}
 					})
 				}
 			})
@@ -1418,9 +1527,9 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							default:
 								statusLabel = ""
 							}
-						case conn.needsInstall:
-							dotColor = p.Warning
-							statusLabel = tx.RemoteStatusMissingServer()
+						case hostRec.AuthFailed || conn.authFailed:
+							dotColor = p.Danger
+							statusLabel = firstNonEmptyString(hostRec.AuthError, conn.authErr, tx.RemoteStatusAuthFailed())
 						case hostRec.Source == "icloud" && strings.TrimSpace(hostRec.Token) == "":
 							dotColor = p.Warning
 							statusLabel = tx.RemoteStatusWaitingKeychain()
@@ -1507,8 +1616,11 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 								remoteStatusDot(c, "remote-status-dot-"+hostRec.ID, p, dotColor, 7,
 									pulsing, a.agentMotionDisabled(c), displayHostLabel(hostRec.Label)+" · "+dotTip, dotTip, dotClick)
-								ui.Text(c, strings.Join(metaParts, " · ")).
-									FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+								metaTxt := ui.Text(c, strings.Join(metaParts, " · ")).
+									FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…")
+								if epText != "" {
+									metaTxt.Tooltip(epText)
+								}
 							})
 						})
 
@@ -1518,7 +1630,7 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							actions.FillWidth().Wrap()
 						}
 						actions.Children(func() {
-							if conn.needsInstall || conn.installing {
+							if conn.installing {
 								settingsPrimaryButton(c, "remote-install-"+hostRec.ID, p, tx.RemoteInstallServer()).
 									Disabled(conn.installing).
 									OnClick(func() { a.installRemoteServerOverSSH(hostRec.ID, nil) })
@@ -1536,11 +1648,13 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 											a.addRemoteProjectAndOpen(sid, chosenPath)
 										})
 									})
-								settingsButton(c, "remote-desktop-"+hostRec.ID, p, tx.RemoteDesktopOpen()).
-									Tooltip(tx.RemoteDesktopOpen()).
-									OnClick(func() {
-										a.openRemoteDesktopHost(hostRec)
-									})
+								if (conn.status.Capabilities == nil && hostRec.Card == nil) || a.targetSupportsRemoteDesktop(hostRec.ID) {
+									settingsButton(c, "remote-desktop-"+hostRec.ID, p, tx.RemoteDesktopOpen()).
+										Tooltip(tx.RemoteDesktopOpen()).
+										OnClick(func() {
+											a.openRemoteDesktopHost(hostRec)
+										})
+								}
 							}
 							if hostRec.Disabled {
 								settingsButton(c, "remote-enable-"+hostRec.ID, p, tx.RemoteConnect()).
@@ -1571,97 +1685,17 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 						})
 					})
 
-					if len(hostRec.Endpoints) > 0 {
-						expanded := st.routesExpanded != nil && st.routesExpanded[hostRec.ID]
-						toggleLbl := tx.RemoteRoutesToggle(len(hostRec.Endpoints))
-						routeBtn := ui.ButtonBase(c.Key("remote-routes-toggle-"+hostRec.ID)).
-							Height(22).Padding(0, 6).Radius(5).
-							Label(toggleLbl).Expanded(expanded).
-							OnClick(func() {
-								if st.routesExpanded == nil {
-									st.routesExpanded = make(map[string]bool)
-								}
-								st.routesExpanded[hostRec.ID] = !st.routesExpanded[hostRec.ID]
-								a.invalidateAllWindows()
-							})
-						if routeBtn.Hovered() {
-							routeBtn.Background(p.Hover)
-						}
-						routeBtn.Children(func() {
-							arrow := ">"
-							if expanded {
-								arrow = "v"
-							}
-							ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, arrow).FontSize(10).Font(a.monoFontFamily()).TextColor(p.Muted)
-								ui.Text(c, toggleLbl).FontSize(11).FontWeight(500).TextColor(p.Muted)
-							})
-						})
-
-						if expanded {
-							localNet := a.server.status.Network
-							routeList := conn.routes
-							if len(routeList) != len(hostRec.Endpoints) {
-								routeList = buildInitialRouteStates(hostRec.Endpoints, localNet)
-							}
-							ui.Column(c.Key("remote-routes-list-"+hostRec.ID)).FillWidth().Padding(8, 10).Radius(8).
-								Background(trackColor).Border(1, t.Text.Alpha(.08)).Gap(6).Children(func() {
-								for rIdx, rState := range routeList {
-									idxCopy := rIdx
-									route := rState
-									ui.Row(c.Key(fmt.Sprintf("remote-route-%s-%d", hostRec.ID, idxCopy))).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-										ui.Text(c, fmt.Sprintf("#%d", idxCopy+1)).FontSize(11).Font(a.monoFontFamily()).TextColor(p.Muted).Width(20).Shrink(0)
-										routeBadge := transportBadgeText(tx, route.Transport)
-										if route.Transport == "p2p" && route.Active && route.IrohPathKind == "relay" {
-											routeBadge = tx.RemoteTransportP2PRelay()
-										}
-										ui.Box(c).Height(18).Padding(0, 5).Radius(4).Background(card).Border(1, t.Text.Alpha(.08)).Center().Shrink(0).Children(func() {
-											ui.Text(c, routeBadge).FontSize(10).FontWeight(500).TextColor(p.Text).SingleLine()
-										})
-										ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-											ui.Text(c, route.Endpoint).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Text).SingleLine().Ellipsis("…")
-											switch {
-											case route.LastErr != "":
-												ui.Text(c, route.LastErr).FontSize(10.5).TextColor(p.Danger).SingleLine().Ellipsis("…").Selectable()
-											case route.Active && route.RTTMs > 0:
-												ui.Text(c, fmt.Sprintf("%s · %d ms", tx.RemoteRouteActive(), route.RTTMs)).FontSize(10.5).TextColor(p.Success).SingleLine()
-											case route.Active:
-												ui.Text(c, tx.RemoteRouteActive()).FontSize(10.5).TextColor(p.Success).SingleLine()
-											case route.RTTMs > 0:
-												ui.Text(c, fmt.Sprintf("%d ms", route.RTTMs)).FontSize(10.5).TextColor(p.Muted).SingleLine()
-											}
-										})
-										if hostRec.Source != "declarative" && !hostRec.RegistryManaged && len(routeList) > 1 {
-											settingsButton(c, fmt.Sprintf("remote-route-up-%s-%d", hostRec.ID, idxCopy), p, "↑").
-												Tooltip(tx.RemoteRouteMoveUp()).Height(24).Padding(0, 6).
-												Disabled(idxCopy == 0).
-												OnClick(func() { a.moveHostEndpoint(hostRec, idxCopy, -1) })
-											settingsButton(c, fmt.Sprintf("remote-route-down-%s-%d", hostRec.ID, idxCopy), p, "↓").
-												Tooltip(tx.RemoteRouteMoveDown()).Height(24).Padding(0, 6).
-												Disabled(idxCopy == len(routeList)-1).
-												OnClick(func() { a.moveHostEndpoint(hostRec, idxCopy, +1) })
-										}
-										testLbl := tx.RemoteRouteTest()
-										if route.Probing {
-											testLbl = tx.RemoteRouteTesting()
-										}
-										settingsButton(c, fmt.Sprintf("remote-route-test-%s-%d", hostRec.ID, idxCopy), p, testLbl).
-											Height(24).Padding(0, 8).
-											Disabled(route.Probing).
-											OnClick(func() { a.pingSingleEndpointAsync(hostRec.ID, idxCopy) })
-									})
-								}
-							})
-						}
+					if len(hostRec.Endpoints) > 0 || len(conn.channelStatuses) > 0 {
+						a.renderRemoteHostRoutes(c, p, card, hostRec, conn)
 					}
 
 					if conn.lastErr != "" && !hostRec.Disabled {
 						serverErrorRow(c, "remote-host-err-"+hostRec.ID, p, tx, conn.lastErr, func() {
-							a.hub.mu.Lock()
-							if cur := a.hub.conns[hostRec.ID]; cur != nil {
+							a.gw.mu.Lock()
+							if cur := a.gw.nodes[hostRec.ID]; cur != nil {
 								cur.lastErr = ""
 							}
-							a.hub.mu.Unlock()
+							a.gw.mu.Unlock()
 							a.invalidateAllWindows()
 						})
 					}
@@ -1678,6 +1712,534 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				a.invalidateAllWindows()
 			})
 		}
+	})
+}
+
+func remoteChannelSkipReasonText(tx locales.Messages, reason string) string {
+	switch strings.TrimSpace(reason) {
+	case kongd.SkipDisabledOnPeer:
+		return tx.RemoteChannelSkipDisabledOnPeer()
+	case kongd.SkipNoLocalLAN:
+		return tx.RemoteChannelSkipNoLocalLAN()
+	case kongd.SkipLANPathCooldown:
+		return tx.RemoteChannelSkipLANPathCooldown()
+	case kongd.SkipLocalTailscaleOff:
+		return tx.RemoteChannelSkipLocalTailscaleOff()
+	case kongd.SkipMissingRelaySecret:
+		return tx.RemoteChannelSkipMissingRelaySecret()
+	case kongd.SkipClientUnsupported:
+		return tx.RemoteChannelSkipClientUnsupported()
+	case kongd.SkipNoNetwork:
+		return tx.RemoteChannelSkipNoNetwork()
+	default:
+		return strings.TrimSpace(reason)
+	}
+}
+
+func normalizeRouteChannelKey(transport string) string {
+	switch strings.ToLower(strings.TrimSpace(transport)) {
+	case "lan", "direct":
+		return kongd.ChannelLAN
+	case "tailscale", "tsnet":
+		return kongd.ChannelTailscale
+	case "p2p", "iroh":
+		return kongd.ChannelP2P
+	case "relay":
+		return kongd.ChannelRelay
+	case "ssh":
+		return kongd.ChannelSSH
+	default:
+		return strings.ToLower(strings.TrimSpace(transport))
+	}
+}
+
+func (a *app) renderRemoteHostRoutes(c *ui.Context, p uiPalette, card ui.Color, hostRec kongd.HostRecord, conn serverConnState) {
+	tx := a.tx(c)
+	t := c.Theme()
+	st := &a.remoteHostsUI
+	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
+	disableMotion := a.agentMotionDisabled(c)
+	desktop := a.isDesktopPlatform()
+	touch := usesTouchControls(c)
+
+	expanded := st.routesExpanded != nil && st.routesExpanded[hostRec.ID]
+	routeList := slices.Clone(conn.routes)
+	if len(routeList) != len(hostRec.Endpoints) {
+		routeList = buildInitialRouteStates(hostRec.Endpoints, a.server.status.Network)
+	}
+	chByKey := make(map[string]kongd.ChannelStatus, len(conn.channelStatuses))
+	for _, cs := range conn.channelStatuses {
+		key := normalizeRouteChannelKey(cs.Channel)
+		if key != "" {
+			chByKey[key] = cs
+		}
+	}
+	coveredChannels := make(map[string]bool, len(routeList))
+	for i := range routeList {
+		key := normalizeRouteChannelKey(routeList[i].Transport)
+		if key != "" {
+			coveredChannels[key] = true
+		}
+		if cs, ok := chByKey[key]; ok {
+			if cs.Active {
+				routeList[i].Active = true
+				if cs.RTTMs > 0 && routeList[i].RTTMs == 0 {
+					routeList[i].RTTMs = int64(cs.RTTMs)
+				}
+			}
+			if cs.LastError != "" && routeList[i].LastErr == "" {
+				routeList[i].LastErr = cs.LastError
+			}
+			if cs.SkippedReason != "" && !routeList[i].Active {
+				routeList[i].SkippedReason = cs.SkippedReason
+			}
+		}
+	}
+	var extraChannels []kongd.ChannelStatus
+	for _, cs := range conn.channelStatuses {
+		key := normalizeRouteChannelKey(cs.Channel)
+		if key == "" || coveredChannels[key] {
+			continue
+		}
+		coveredChannels[key] = true
+		extraChannels = append(extraChannels, cs)
+	}
+
+	toggleLbl := tx.RemoteRoutesToggle(len(routeList) + len(extraChannels))
+	anyProbing := false
+	allProbing := len(routeList) > 0
+	for _, r := range routeList {
+		if r.Probing {
+			anyProbing = true
+		} else {
+			allProbing = false
+		}
+	}
+
+	toggleH := float32(24)
+	if touch {
+		toggleH = 32
+	}
+	ui.Column(c.Key("remote-routes-section-"+hostRec.ID)).FillWidth().Gap(4).Children(func() {
+		ui.Row(c.Key("remote-routes-bar-"+hostRec.ID)).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			routeBtn := ui.ButtonBase(c.Key("remote-routes-toggle-"+hostRec.ID)).
+				Height(toggleH).Padding(0, 8, 0, 6).Margin(0, 0, 0, -6).Radius(6).Shrink(0).
+				AlignItems(ui.Center).Justify(ui.Start).
+				Label(toggleLbl).Expanded(expanded).
+				OnClick(func() {
+					playTouchHapticSelection(c)
+					if st.routesExpanded == nil {
+						st.routesExpanded = make(map[string]bool)
+					}
+					st.routesExpanded[hostRec.ID] = !st.routesExpanded[hostRec.ID]
+					a.invalidateAllWindows()
+				})
+			hovered := touchHover(c, routeBtn)
+			switch {
+			case routeBtn.Pressed():
+				routeBtn.Background(p.Pressed)
+			case hovered:
+				routeBtn.Background(p.Hover)
+			}
+			applyInteractivePressScale(c, routeBtn, 0.97, 0.95, disableMotion)
+
+			targetDeg := float32(0)
+			if expanded {
+				targetDeg = 90
+			}
+			var chevDeg float32
+			if disableMotion {
+				chevDeg = routeBtn.Jump("routes-chev-deg", targetDeg)
+			} else {
+				chevDeg = routeBtn.AnimateTo("routes-chev-deg", targetDeg, a.agentDisclosureAnim())
+			}
+			labelColor := p.Muted
+			if expanded || hovered {
+				labelColor = p.Text
+			}
+			routeBtn.Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					renderAgentDisclosureChevron(c, 11, 0.68, chevDeg, labelColor)
+					ui.Text(c, toggleLbl).FontSize(11.5).FontWeight(500).TextColor(labelColor).SingleLine()
+				})
+			})
+
+			if expanded && len(routeList) > 1 {
+				ui.Box(c).Grow(1)
+				allLbl := tx.RemoteRoutesTestAll()
+				if allProbing {
+					allLbl = tx.RemoteRouteTesting()
+				}
+				allBtn := ui.ButtonBase(c.Key("remote-routes-test-all-"+hostRec.ID)).
+					Height(toggleH).Padding(0, 8).Margin(0, -8, 0, 0).Radius(6).Shrink(0).Center().
+					Label(allLbl).Disabled(anyProbing).
+					OnClick(func() {
+						playTouchHapticSelection(c)
+						a.pingAllEndpointsAsync(hostRec.ID)
+					})
+				allHovered := !anyProbing && touchHover(c, allBtn)
+				if anyProbing {
+					if !allProbing {
+						allBtn.Opacity(0.45)
+					}
+				} else {
+					switch {
+					case allBtn.Pressed():
+						allBtn.Background(p.Pressed)
+					case allHovered:
+						allBtn.Background(p.Hover)
+					}
+					applyInteractivePressScale(c, allBtn, 0.96, 0.95, disableMotion)
+				}
+				allBtn.Children(func() {
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						if allProbing {
+							renderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
+						}
+						fg := p.Muted
+						if allHovered {
+							fg = p.Text
+						}
+						ui.Text(c, allLbl).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+					})
+				})
+			}
+		})
+
+		if !expanded {
+			return
+		}
+
+		routePanelBg := card.Mix(p.Text, .024)
+		routePanelBorder := t.Text.Alpha(.08)
+		routeDivider := t.Text.Alpha(.065)
+		activeRowWash := p.Success.Alpha(.042)
+		if t.Dark {
+			routePanelBg = card.Mix(ui.Hex("#000000"), .16)
+			routePanelBorder = t.Text.Alpha(.095)
+			routeDivider = t.Text.Alpha(.08)
+			activeRowWash = p.Success.Alpha(.065)
+		}
+		if c.Preferences().HighContrast {
+			routePanelBorder = t.Border
+			routeDivider = t.Border
+		}
+
+		services := c.Services()
+		canReorder := !hostRec.RegistryManaged && len(routeList) > 1
+		actH := float32(24)
+		if touch {
+			actH = 34
+		}
+
+		ui.Column(c.Key("remote-routes-list-"+hostRec.ID)).FillWidth().Radius(10).
+			Background(routePanelBg).Border(1, routePanelBorder).Clip().Children(func() {
+			for rIdx, rState := range routeList {
+				idxCopy := rIdx
+				route := rState
+				if rIdx > 0 {
+					ui.Box(c).Height(1).FillWidth().Shrink(0).Background(routeDivider)
+				}
+
+				dotColor := p.Muted.Alpha(.38)
+				switch {
+				case route.Probing:
+					dotColor = p.Warning
+				case route.LastErr != "":
+					dotColor = p.Danger
+				case route.Active:
+					dotColor = p.Success
+				case route.SkippedReason == kongd.SkipLANPathCooldown || route.SkippedReason == kongd.SkipMissingRelaySecret:
+					dotColor = p.Warning
+				}
+				renderRouteDot := func() {
+					showHalo := route.Active && !route.Probing && route.LastErr == ""
+					ui.Box(c).Size(12, 12).Center().Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
+						dot := ui.Rect{X: r.X + 2.75, Y: r.Y + 2.75, W: 6.5, H: 6.5}
+						if showHalo {
+							halo := ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: 11, H: 11}
+							pt.Fill(halo, dotColor.Alpha(.18), halo.W/2)
+						}
+						pt.Fill(dot, dotColor, dot.W/2)
+					})
+				}
+
+				routeBadge := transportBadgeText(tx, route.Transport)
+				if route.Transport == "p2p" && route.IrohPathKind == "relay" {
+					routeBadge = tx.RemoteTransportP2PRelay()
+				}
+				renderRouteBadge := func() {
+					badge := ui.Box(c).Height(20).Padding(0, 7).Radius(5).Center().Shrink(0)
+					if desktop {
+						badge.MinWidth(70)
+					}
+					badgeTextColor := p.Text.Alpha(.82)
+					if route.Active {
+						badge.Background(p.SuccessContainer).Border(1, p.Success.Alpha(.24))
+						badgeTextColor = p.SuccessOnContainer
+					} else {
+						badge.Background(t.Text.Alpha(.055)).Border(1, t.Text.Alpha(.08))
+					}
+					badge.Children(func() {
+						ui.Text(c, routeBadge).FontSize(10.5).FontWeight(500).TextColor(badgeTextColor).SingleLine()
+					})
+				}
+
+				renderRouteStatus := func(singleLine bool) {
+					switch {
+					case route.Probing:
+						ui.Text(c, tx.RemoteRouteTesting()).FontSize(11).TextColor(p.Muted).SingleLine()
+					case route.LastErr != "":
+						errTxt := ui.Text(c, route.LastErr).FontSize(11).TextColor(p.Danger).Tooltip(route.LastErr).Selectable()
+						if singleLine {
+							errTxt.SingleLine().Ellipsis("…")
+						}
+					case route.Active && route.RTTMs > 0:
+						ui.Text(c, fmt.Sprintf("%s · %d ms", tx.RemoteRouteActive(), route.RTTMs)).
+							FontSize(11).FontFeatures("tnum").TextColor(p.Success).SingleLine()
+					case route.Active:
+						ui.Text(c, tx.RemoteRouteActive()).FontSize(11).TextColor(p.Success).SingleLine()
+					case route.RTTMs > 0:
+						ui.Text(c, fmt.Sprintf("%d ms", route.RTTMs)).
+							FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+					case route.SkippedReason != "":
+						skipCol := p.Muted.Alpha(.78)
+						if route.SkippedReason == kongd.SkipLANPathCooldown || route.SkippedReason == kongd.SkipMissingRelaySecret {
+							skipCol = p.Warning
+						}
+						skipTxt := ui.Text(c, remoteChannelSkipReasonText(tx, route.SkippedReason)).
+							FontSize(11).TextColor(skipCol)
+						if singleLine {
+							skipTxt.SingleLine().Ellipsis("…")
+						}
+					default:
+						ui.Text(c, tx.RemoteRouteStandby()).FontSize(11).TextColor(p.Muted.Alpha(.72)).SingleLine()
+					}
+				}
+
+				renderReorderButtons := func() {
+					renderMoveBtn := func(key, label string, deg float32, disabled bool, delta int) {
+						mb := ui.ButtonBase(c.Key(key)).Size(actH, actH).Radius(6).Center().Shrink(0).
+							Label(label).Tooltip(label).Disabled(disabled).
+							OnClick(func() {
+								playTouchHapticSelection(c)
+								a.moveHostEndpoint(hostRec, idxCopy, delta)
+							})
+						iconCol := p.Muted
+						if disabled {
+							iconCol = p.Muted.Alpha(.38)
+						} else {
+							switch {
+							case mb.Pressed():
+								mb.Background(p.Pressed)
+								iconCol = p.Text
+							case touchHover(c, mb):
+								mb.Background(p.Hover)
+								iconCol = p.Text
+							}
+							applyInteractivePressScale(c, mb, 0.94, 0.92, disableMotion)
+						}
+						mb.Children(func() {
+							renderAgentDisclosureChevron(c, 11, 0.78, deg, iconCol)
+						})
+					}
+					renderMoveBtn(fmt.Sprintf("remote-route-up-%s-%d", hostRec.ID, idxCopy), tx.RemoteRouteMoveUp(), -90, idxCopy == 0, -1)
+					renderMoveBtn(fmt.Sprintf("remote-route-down-%s-%d", hostRec.ID, idxCopy), tx.RemoteRouteMoveDown(), 90, idxCopy == len(routeList)-1, +1)
+				}
+
+				renderCopyAndTestButtons := func() {
+					now := c.Now()
+					copiedUntil := ui.Local(c.Root(), "remote-route-copied-"+hostRec.ID+"|"+route.Endpoint, func() time.Time { return time.Time{} })
+					isCopied := false
+					if rem := copiedUntil.Sub(now); rem > 0 {
+						isCopied = true
+						c.After(rem)
+					}
+					copyLbl := tx.RemoteRouteCopy()
+					if isCopied {
+						copyLbl = tx.RemoteRouteCopied()
+					}
+					copyBtn := ui.ButtonBase(c.Key(fmt.Sprintf("remote-route-copy-%s-%d", hostRec.ID, idxCopy))).
+						Size(actH, actH).Radius(6).Center().Shrink(0).
+						Label(copyLbl).Tooltip(copyLbl).
+						OnClick(func() {
+							playTouchHapticSelection(c)
+							services.WriteClipboard(route.Endpoint)
+							*copiedUntil = c.Now().Add(2 * time.Second)
+							a.invalidateAllWindows()
+						})
+					copyCol := p.Muted
+					if isCopied {
+						copyCol = p.Success
+					} else if copyBtn.Pressed() {
+						copyBtn.Background(p.Pressed)
+						copyCol = p.Text
+					} else if touchHover(c, copyBtn) {
+						copyBtn.Background(p.Hover)
+						copyCol = p.Text
+					}
+					applyInteractivePressScale(c, copyBtn, 0.94, 0.92, disableMotion)
+					copyBtn.Children(func() {
+						if isCopied {
+							copiedIcon.standardView(c, copyCol)
+						} else {
+							copyIcon.standardView(c, copyCol)
+						}
+					})
+
+					testLbl := tx.RemoteRouteTest()
+					if route.Probing {
+						testLbl = tx.RemoteRouteTesting()
+					}
+					testBtn := ui.ButtonBase(c.Key(fmt.Sprintf("remote-route-test-%s-%d", hostRec.ID, idxCopy))).
+						Height(actH).Padding(0, 9).Radius(6).Center().Shrink(0).
+						Label(testLbl).Disabled(route.Probing).
+						OnClick(func() {
+							playTouchHapticSelection(c)
+							a.pingSingleEndpointAsync(hostRec.ID, idxCopy)
+						})
+					testHovered := !route.Probing && touchHover(c, testBtn)
+					testPressed := !route.Probing && testBtn.Pressed()
+					testBtn.Background(settingsButtonFill(t, segmentColor, testHovered, testPressed)).
+						Border(1, t.Text.Alpha(.11))
+					if !route.Probing {
+						applyInteractivePressScale(c, testBtn, 0.96, 0.95, disableMotion)
+					}
+					testBtn.Children(func() {
+						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+							if route.Probing {
+								renderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
+								ui.Text(c, testLbl).FontSize(11.5).TextColor(p.Muted).SingleLine()
+							} else {
+								ui.Text(c, testLbl).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+							}
+						})
+					})
+				}
+
+				if desktop {
+					row := ui.Row(c.Key(fmt.Sprintf("remote-route-%s-%d", hostRec.ID, idxCopy))).
+						FillWidth().Padding(9, 12).Gap(10).AlignItems(ui.Center)
+					if route.Active {
+						row.Background(activeRowWash)
+					}
+					row.Children(func() {
+						if len(routeList) > 1 {
+							ui.Text(c, fmt.Sprintf("%d", idxCopy+1)).
+								FontSize(10.5).Font(a.monoFontFamily()).FontFeatures("tnum").
+								TextColor(p.Muted.Alpha(.72)).Width(12).TextAlign(ui.End).Shrink(0)
+						}
+						renderRouteDot()
+						renderRouteBadge()
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, route.Endpoint).FontSize(12).Font(a.monoFontFamily()).
+								TextColor(p.Text).SingleLine().Ellipsis("…").Tooltip(route.Endpoint)
+							renderRouteStatus(true)
+						})
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+							if canReorder {
+								renderReorderButtons()
+							}
+							renderCopyAndTestButtons()
+						})
+					})
+				} else {
+					row := ui.Column(c.Key(fmt.Sprintf("remote-route-%s-%d", hostRec.ID, idxCopy))).
+						FillWidth().Padding(10, 12).Gap(6)
+					if route.Active {
+						row.Background(activeRowWash)
+					}
+					row.Children(func() {
+						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+							if len(routeList) > 1 {
+								ui.Text(c, fmt.Sprintf("%d", idxCopy+1)).
+									FontSize(10.5).Font(a.monoFontFamily()).FontFeatures("tnum").
+									TextColor(p.Muted.Alpha(.72)).Shrink(0)
+							}
+							renderRouteDot()
+							renderRouteBadge()
+							ui.Box(c).Grow(1)
+							if route.LastErr == "" {
+								renderRouteStatus(true)
+							}
+						})
+						if canReorder {
+							ui.Text(c, route.Endpoint).FontSize(12).Font(a.monoFontFamily()).
+								TextColor(p.Text).SingleLine().Ellipsis("…").Tooltip(route.Endpoint).FillWidth()
+							if route.LastErr != "" {
+								renderRouteStatus(false)
+							}
+							ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+								renderReorderButtons()
+								ui.Box(c).Grow(1)
+								renderCopyAndTestButtons()
+							})
+						} else {
+							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, route.Endpoint).FontSize(12).Font(a.monoFontFamily()).
+									TextColor(p.Text).SingleLine().Ellipsis("…").Tooltip(route.Endpoint).
+									Grow(1).MinWidth(0)
+								ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(renderCopyAndTestButtons)
+							})
+							if route.LastErr != "" {
+								renderRouteStatus(false)
+							}
+						}
+					})
+				}
+			}
+			for eIdx, cs := range extraChannels {
+				if len(routeList) > 0 || eIdx > 0 {
+					ui.Box(c).Height(1).FillWidth().Shrink(0).Background(routeDivider)
+				}
+				ch := cs
+				dotCol := p.Muted.Alpha(.38)
+				statusTxt := tx.RemoteRouteStandby()
+				statusCol := p.Muted.Alpha(.72)
+				switch {
+				case ch.Active && ch.RTTMs > 0:
+					dotCol = p.Success
+					statusTxt = fmt.Sprintf("%s · %d ms", tx.RemoteRouteActive(), ch.RTTMs)
+					statusCol = p.Success
+				case ch.Active:
+					dotCol = p.Success
+					statusTxt = tx.RemoteRouteActive()
+					statusCol = p.Success
+				case ch.LastError != "":
+					dotCol = p.Danger
+					statusTxt = ch.LastError
+					statusCol = p.Danger
+				case ch.SkippedReason != "":
+					statusTxt = remoteChannelSkipReasonText(tx, ch.SkippedReason)
+					statusCol = p.Muted.Alpha(.78)
+					if ch.SkippedReason == kongd.SkipLANPathCooldown || ch.SkippedReason == kongd.SkipMissingRelaySecret {
+						dotCol = p.Warning
+						statusCol = p.Warning
+					}
+				}
+				badgeLbl := transportBadgeText(tx, normalizeRouteChannelKey(ch.Channel))
+				row := ui.Row(c.Key(fmt.Sprintf("remote-channel-%s-%s", hostRec.ID, ch.Channel))).
+					FillWidth().Padding(8, 12).Gap(10).AlignItems(ui.Center)
+				if ch.Active {
+					row.Background(activeRowWash)
+				}
+				row.Children(func() {
+					ui.Box(c).Size(12, 12).Center().Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
+						dot := ui.Rect{X: r.X + 2.75, Y: r.Y + 2.75, W: 6.5, H: 6.5}
+						pt.Fill(dot, dotCol, dot.W/2)
+					})
+					badge := ui.Box(c).Height(20).Padding(0, 7).Radius(5).Center().Shrink(0).
+						Background(t.Text.Alpha(.055)).Border(1, t.Text.Alpha(.08))
+					if desktop {
+						badge.MinWidth(70)
+					}
+					badge.Children(func() {
+						ui.Text(c, badgeLbl).FontSize(10.5).FontWeight(500).TextColor(p.Text.Alpha(.78)).SingleLine()
+					})
+					ui.Text(c, statusTxt).FontSize(11).TextColor(statusCol).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+				})
+			}
+		})
 	})
 }
 
@@ -1753,8 +2315,9 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
 								ui.Text(c, tx.RemoteFieldEndpoints()).FontSize(12).FontWeight(500).TextColor(p.Text)
+								supportsTargetSSH := a.targetSupportsSSHOutbound(a.effectiveSettingsTarget())
 								hint := tx.RemoteFieldEndpointsHint()
-								if !a.isDesktopPlatform() {
+								if !supportsTargetSSH {
 									hint = tx.RemoteMobileEndpointsHint()
 								}
 								ui.Text(c, hint).FontSize(11).TextColor(p.Muted)
@@ -1767,7 +2330,7 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 						})
 
 						endpointExample := "https://host.ts.net"
-						if a.isDesktopPlatform() {
+						if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
 							endpointExample = "ssh://user@host or https://host.ts.net"
 						}
 						hasInsecure := false
@@ -1813,7 +2376,7 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 								Background(p.Warning.Alpha(.12)).Border(1, p.Warning.Alpha(.34)).AlignItems(ui.Center).Children(func() {
 								statusErrorIcon.standardView(c, p.Warning)
 								warning := tx.RemoteInsecureEndpointWarning()
-								if !a.isDesktopPlatform() {
+								if !a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
 									warning = tx.RemoteMobileInsecureEndpointWarning()
 								}
 								ui.Text(c, warning).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0).Selectable()
@@ -1821,7 +2384,7 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 						}
 					})
 
-					if a.isDesktopPlatform() {
+					if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
 						// SSH Agent Picker
 						ui.Column(c).FillWidth().Gap(6).Children(func() {
 							ui.Text(c, tx.RemoteFieldSSHAgent()).FontSize(12).FontWeight(500).TextColor(p.Text)
@@ -2059,8 +2622,7 @@ func (a *app) addRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 	if cleanPath == "" {
 		return
 	}
-	client := a.serverClientFor(sid)
-	if client == nil {
+	if !a.hasControlBackendFor(sid) {
 		return
 	}
 	baseName := remotePathBase(cleanPath)
@@ -2071,7 +2633,7 @@ func (a *app) addRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		raw, err := client.CallRaw(ctx, "agent.project.add", map[string]any{
+		raw, _, err := a.callNodeRaw(ctx, sid, "agent.project.add", map[string]any{
 			"name":      baseName,
 			"root_path": cleanPath,
 		})

@@ -343,9 +343,7 @@ func (a *app) fetchCodexWireTrace(sessionID string, forceFull bool) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	localSvc := a.agent.localSvc
-	useLocal := a.serverClientFor(ownerSID) == nil
-	if useLocal && !(ownerSID == localServerID && localSvc != nil) {
+	if !a.hasControlBackendFor(ownerSID) {
 		return
 	}
 
@@ -361,20 +359,15 @@ func (a *app) fetchCodexWireTrace(sessionID string, forceFull bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var res agentsvc.CodexWireTraceSnapshot
-		var err error
-		if useLocal {
-			res, err = localSvc.LoadCodexWireTrace(ctx, sessionID, afterOffset, 250)
-		} else {
-			_, err = a.callAgentRPC(ctx, ownerSID, "agent.session.wire_trace", map[string]any{
-				"session_id":   sessionID,
-				"after_offset": afterOffset,
-				"limit":        250,
-			}, &res)
-		}
+		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.wire_trace", map[string]any{
+			"session_id":   sessionID,
+			"after_offset": afterOffset,
+			"limit":        250,
+		}, &res)
 		finish := func() {
 			cur := a.ensureWireInspectorUIState(sessionID)
 			cur.loading = false
-			if !useLocal && a.serverGenFor(ownerSID) != gen {
+			if a.serverGenFor(ownerSID) != gen {
 				return
 			}
 			if err != nil {
@@ -409,11 +402,7 @@ func (a *app) fetchCodexWireTrace(sessionID string, forceFull bool) {
 			finish()
 		}
 	}
-	if a.runtimeReady {
-		go run()
-	} else {
-		run()
-	}
+	a.runAgentRPC(run)
 }
 
 func (a *app) fetchCodexWireTraceTurn(sessionID string, turnIndex int) {
@@ -425,9 +414,7 @@ func (a *app) fetchCodexWireTraceTurn(sessionID string, turnIndex int) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	localSvc := a.agent.localSvc
-	useLocal := a.serverClientFor(ownerSID) == nil
-	if useLocal && !(ownerSID == localServerID && localSvc != nil) {
+	if !a.hasControlBackendFor(ownerSID) {
 		return
 	}
 	st.loadingTurns[turnIndex] = true
@@ -438,19 +425,14 @@ func (a *app) fetchCodexWireTraceTurn(sessionID string, turnIndex int) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var res agentsvc.CodexWireTurnDetailResult
-		var err error
-		if useLocal {
-			res, err = localSvc.LoadCodexWireTraceTurn(ctx, sessionID, turnIndex)
-		} else {
-			_, err = a.callAgentRPC(ctx, ownerSID, "agent.session.wire_trace_turn", map[string]any{
-				"session_id": sessionID,
-				"turn_index": turnIndex,
-			}, &res)
-		}
+		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.wire_trace_turn", map[string]any{
+			"session_id": sessionID,
+			"turn_index": turnIndex,
+		}, &res)
 		finish := func() {
 			cur := a.ensureWireInspectorUIState(sessionID)
 			delete(cur.loadingTurns, turnIndex)
-			if !useLocal && a.serverGenFor(ownerSID) != gen {
+			if a.serverGenFor(ownerSID) != gen {
 				return
 			}
 			if err == nil {
@@ -464,11 +446,7 @@ func (a *app) fetchCodexWireTraceTurn(sessionID string, turnIndex int) {
 			finish()
 		}
 	}
-	if a.runtimeReady {
-		go run()
-	} else {
-		run()
-	}
+	a.runAgentRPC(run)
 }
 
 // --- Turn & Chronological Execution-Group Folding Helpers ---
@@ -1034,6 +1012,9 @@ func (a *app) renderWireInspectorBlock(
 
 		// 3. Flat Hairline-Divided Turn Stream (with elevated expanded Turn cards & vertical timeline)
 		a.renderWireInspectorTurnStream(c, dark, p, hairline, tx, blk, st, turns, mono, paneW)
+		if a.rightPanelOwningSubBlock(blk.ID) == "" {
+			a.renderPanelSelectionOverlay(c, t, p, a.agentChatTones(t, p), tx, blk, nil, root, "wire-"+blk.ID)
+		}
 	})
 }
 
@@ -1755,7 +1736,9 @@ func (a *app) renderWireInspectorTurnStream(
 
 	ui.Scroll(c.Key("wire-stream-scroll-"+blk.ID)).Grow(1).FillWidth().MinHeight(0).
 		TrackScroll(&st.scroll).Children(func() {
-		ui.Column(c.Key("wire-stream-list-"+blk.ID)).FillWidth().Padding(4, 0, 20, 0).Gap(0).Children(func() {
+		streamCol := ui.Column(c.Key("wire-stream-list-"+blk.ID)).FillWidth().Padding(4, 0, 20, 0).Gap(0).Selectable()
+		a.attachPanelSelectable(c, blk.ID, textSelectionSource{Kind: "wire"}, streamCol)
+		streamCol.Children(func() {
 			n := len(filtered)
 			for i := 0; i < n; i++ {
 				a.renderWireInspectorTurnRow(c, dark, p, hairline, tx, blk, st, filtered[i], mono, paneW, i < n-1)

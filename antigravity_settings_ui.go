@@ -30,6 +30,9 @@ type antigravitySettingsFormState struct {
 // in-session engine switching via ProviderSwitchService + context handoff (matching T3 Code).
 // Hidden child sessions, Creation Mode sessions, and provider-native subagents stay pinned.
 func (a *app) canSwitchPaneEngine(blk *UIBlock) bool {
+	if isDraftSideChatBlock(blk) {
+		return false
+	}
 	if blk == nil || blk.SessionID == "" {
 		return true
 	}
@@ -41,6 +44,11 @@ func (a *app) canSwitchPaneEngine(blk *UIBlock) bool {
 }
 
 func (a *app) effectivePaneEngine(blk *UIBlock, pv *agentPaneView) string {
+	if isDraftSideChatBlock(blk) {
+		if parent, ok := a.agentFindSession(blk.OwnerSessionID); ok {
+			return parent.EffectiveEngine()
+		}
+	}
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
 			if !a.canSwitchPaneEngine(blk) {
@@ -376,13 +384,24 @@ func (a *app) modelSupportsFastForEngine(serverID, engine, modelID string) bool 
 }
 
 func (a *app) openSettingsCategory(catID string) {
-	for i, cat := range settingsCategories {
-		if cat.id == catID {
-			a.settings.selected = i
-			a.settings.subpage = ""
-			break
-		}
+	a.settings.navigate(settingsCategoryIndex(catID))
+	switch catID {
+	case "shortcuts":
+		a.settings.navigateSubpage("shortcuts")
+	case "notifications":
+		a.settings.navigateSubpage("notifications")
+	case "archive":
+		a.settings.navigateSubpage("archive")
+	case "worktrees":
+		a.settings.navigateSubpage("worktrees")
+	case "terminal":
+		a.settings.navigateSubpage("terminal")
+	case "logs", "labs":
+		a.settings.navigateSubpage("system_advanced")
 	}
+	a.settings.showCategories = false
+	a.shortcutSettingsDidNavigate()
+	a.refreshActiveSettingsTargetData(false)
 	a.openSettings()
 }
 
@@ -404,74 +423,17 @@ func (a *app) runAntigravityAuthRPCForServer(serverID, method string, payload an
 	form.feedbackErr = ""
 	a.invalidateAllWindows()
 
-	if a.agentUseLocalFallback(sid) {
-		svc := a.ensureLocalAgentSvc()
-		if svc == nil {
-			form.busy = false
-			a.invalidateAllWindows()
-			return
-		}
-		run := func() {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			var (
-				st  agentsvc.AntigravityStatus
-				err error
-			)
-			switch method {
-			case "antigravity.auth.configure":
-				cfg, _ := payload.(agentsvc.AntigravityAuthConfig)
-				st, err = svc.ConfigureAntigravityAuth(ctx, cfg)
-			case "antigravity.auth.login":
-				st, err = svc.StartAntigravityLogin(ctx)
-			case "antigravity.auth.callback":
-				in, _ := payload.(map[string]any)
-				cb, _ := in["callback_url"].(string)
-				st, err = svc.SubmitAntigravityAuthCallback(ctx, cb)
-			case "antigravity.auth.cancel":
-				st, err = svc.CancelAntigravityLogin(ctx)
-			case "antigravity.auth.logout":
-				st, err = svc.LogoutAntigravity(ctx)
-			case "antigravity.models.refresh":
-				st, err = svc.RefreshAntigravityModels(ctx)
-			}
-			finish := func() {
-				form.busy = false
-				if err != nil {
-					form.feedbackErr = err.Error()
-				} else {
-					form.feedbackErr = ""
-					form.callbackURL = ""
-				}
-				a.applyAntigravityStatus(sid, st)
-				a.invalidateAllWindows()
-			}
-			if a.runtimeReady {
-				mygo.RunOnMain(finish)
-			} else {
-				finish()
-			}
-		}
-		if a.runtimeReady {
-			go run()
-		} else {
-			run()
-		}
-		return
-	}
-
-	client := a.serverClientFor(sid)
-	if client == nil {
+	if !a.hasControlBackendFor(sid) {
 		form.busy = false
 		a.invalidateAllWindows()
 		return
 	}
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var st agentsvc.AntigravityStatus
-		_, err := client.Call(ctx, method, payload, &st)
+		_, err := a.callServerNode(ctx, sid, method, payload, &st)
 		apply := func() {
 			if a.serverGenFor(sid) != gen {
 				form.busy = false
@@ -492,7 +454,7 @@ func (a *app) runAntigravityAuthRPCForServer(serverID, method string, payload an
 		} else {
 			apply()
 		}
-	}()
+	})
 }
 
 func (a *app) antigravitySyncExternalThreads(projectID string, done func(imported int, err error)) {
@@ -513,25 +475,6 @@ func (a *app) antigravitySyncExternalThreads(projectID string, done func(importe
 	sid := localServerID
 	if projectID != "" {
 		sid, _ = splitServerEntityID(projectID)
-	}
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
-				defer cancel()
-				imported, snap, err := svc.SyncExternalAntigravityThreads(ctx, projectID, true)
-				a.agentRunOnMain(func() {
-					if err == nil {
-						a.recordLocalAgentIndex(snap)
-						a.invalidateAllWindows()
-					}
-					complete(imported, err)
-				})
-			}()
-			return
-		}
-		complete(0, errors.New(a.msg().HistoryImportServiceUnavailable()))
-		return
 	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
@@ -1071,7 +1014,7 @@ func (a *app) renderSecondaryCLIAuthBanner(c *ui.Context, p uiPalette, tx locale
 			ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 		})
 		settingsBtn.OnClick(func() {
-			a.openSettingsCategory("integrations")
+			a.openSettingsCategory("agents")
 		})
 	})
 }
@@ -1079,7 +1022,7 @@ func (a *app) renderSecondaryCLIAuthBanner(c *ui.Context, p uiPalette, tx locale
 func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p uiPalette, tx locales.Messages) {
 	binSt := a.currentAntigravityBinaryState()
 	active := codexBinaryPhaseActive(binSt.Phase)
-	hasControlBackend := (a.server.client != nil && a.server.connected) || a.agent.localSvc != nil
+	hasControlBackend := a.hasControlBackendFor(localServerID)
 
 	tone := resolvePillTone("warning", p)
 	msg := tx.AgyStatusMissingBinary()
@@ -1127,7 +1070,7 @@ func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p uiPalette, t
 			ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 		})
 		settingsBtn.OnClick(func() {
-			a.openSettingsCategory("integrations")
+			a.openSettingsCategory("agents")
 		})
 	})
 }
@@ -1159,7 +1102,7 @@ func (a *app) renderAntigravitySignInBanner(c *ui.Context, p uiPalette, tx local
 			ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 		})
 		settingsBtn.OnClick(func() {
-			a.openSettingsCategory("integrations")
+			a.openSettingsCategory("agents")
 		})
 	})
 }
@@ -1289,7 +1232,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 		{Value: agentsvc.AntigravityAuthAgentPlatform, Label: tx.AgyAccountMethodVertex()},
 	}
 
-	hasControlBackend := a.serverClientFor(previewSID) != nil || (previewSID == localServerID && a.agent.localSvc != nil)
+	hasControlBackend := a.hasControlBackendFor(previewSID)
 	agyLoading := a.antigravityLoadingForServer(previewSID)
 	if hasControlBackend && !loaded && !agyLoading {
 		a.refreshAntigravityStatusForServerAsync(previewSID)

@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/locales"
 )
 
@@ -89,7 +88,7 @@ func resourceProtectionMemoryBytes(gib string) (uint64, bool) {
 }
 
 type resourceProtectionHostSettings struct {
-	client    *kongd.Client
+	gw        GatewayClient
 	gen       uint64
 	loaded    bool
 	busy      bool
@@ -138,19 +137,19 @@ func (a *app) renderResourceProtectionSettingsEntry(c *ui.Context, p uiPalette, 
 func (a *app) renderResourceProtectionSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	host := a.effectiveSettingsTarget()
-	client := a.serverClientFor(host)
 	states := &a.settings.resourceProtection
-	if client == nil {
+	if !a.hasControlBackendFor(host) {
 		settingsFootnote(c, p, tx.ResourceProtectionSettingsOffline())
 		return
 	}
+	gw := a.gateway()
 	state := states.hosts[host]
 	gen := a.serverGenFor(host)
-	if state == nil || state.gen != gen || state.client != client {
+	if state == nil || state.gen != gen || state.gw != gw {
 		if states.hosts == nil {
 			states.hosts = make(map[string]*resourceProtectionHostSettings)
 		}
-		state = &resourceProtectionHostSettings{client: client, gen: gen}
+		state = &resourceProtectionHostSettings{gw: gw, gen: gen}
 		states.hosts[host] = state
 		a.requestResourceProtectionSettings(host, state, nil)
 	}
@@ -289,7 +288,7 @@ func (a *app) resourceProtectionScopeOptions(tx locales.Messages, host string, p
 }
 
 func (a *app) requestResourceProtectionSettings(host string, state *resourceProtectionHostSettings, edit *resourceProtectionEdit) {
-	if state.busy || state.client != a.serverClientFor(host) || state.gen != a.serverGenFor(host) {
+	if state.busy || !a.hasControlBackendFor(host) || state.gw != a.gateway() || state.gen != a.serverGenFor(host) {
 		return
 	}
 	state.busy, state.failed, state.saved = true, false, false
@@ -303,9 +302,9 @@ func (a *app) requestResourceProtectionSettings(host string, state *resourceProt
 		var policy resourceProtectionPolicy
 		var err error
 		if edit == nil {
-			_, err = state.client.Call(ctx, "resource.protection.get", nil, &policy)
+			_, err = a.callServerNode(ctx, host, "resource.protection.get", nil, &policy)
 		} else {
-			_, err = state.client.Call(ctx, "resource.protection.set", edit, &policy)
+			_, err = a.callServerNode(ctx, host, "resource.protection.set", edit, &policy)
 		}
 		dispatch(func() {
 			if a.settings.resourceProtection.hosts[host] != state {

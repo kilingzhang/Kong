@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -76,8 +75,6 @@ type serverRuntime struct {
 	p2pRelaysCopiedUntil time.Time
 	remoteP2PProbes      map[string]p2p.ProbeResult
 	remoteP2PProbing     map[string]bool
-	legacyRelayOpen      bool
-	advancedOpen         bool
 
 	tagsInput           string
 	tagsInputErr        string
@@ -89,8 +86,6 @@ type serverRuntime struct {
 	signInAuthKeyOpen   bool
 	signInAuthKey       string
 	signInErrKind       string
-	customRelayInput    string
-	customRelayInputFor string
 	signInCancel        context.CancelFunc
 	signingIn           bool
 	signingOut          bool
@@ -222,7 +217,7 @@ func (a *app) ensureServerReadyForAction(serverID string) {
 	if normalizeServerID(serverID) != localServerID {
 		return
 	}
-	if !a.runtimeReady || a.allowQuit || a.agent.localSvc != nil {
+	if !a.runtimeReady || a.allowQuit || a.isInlineTestGateway() {
 		return
 	}
 	if !a.server.connected && !a.server.connecting && !a.server.stopping {
@@ -263,6 +258,7 @@ func (a *app) scheduleExternalServerRestartProbes(gen uint64) {
 
 func (a *app) connectServerAsync() {
 	if !platformDesktop {
+		a.triggerMobileAutoConnectIfNeeded()
 		return
 	}
 	a.recordDiag("server", "connect_requested", map[string]any{
@@ -290,7 +286,10 @@ func (a *app) connectServerAsync() {
 	a.server.lastErr = ""
 	if old := a.server.client; old != nil {
 		a.server.client = nil
+		a.setActiveGateway(nil, "", "", "", 0)
 		go old.Close(context.Background())
+	} else {
+		a.setActiveGateway(nil, "", "", "", 0)
 	}
 	cfg := a.server.cfg
 	label, remoteControl := a.prefs.Server.ClientLabel, a.prefs.Server.RemoteControl
@@ -320,99 +319,7 @@ func (a *app) connectServerAsync() {
 				return a.handleClientPerformRequest(ctx, action, args)
 			},
 			OnEvent: func(ev kongd.SequencedEvent) {
-				a.postHubUIUpdate(func() {
-					if a.server.gen != gen {
-						return
-					}
-					if ev.Type == "remote_command" {
-						var cmd kongd.ClientCommand
-						if json.Unmarshal(ev.Data, &cmd) == nil {
-							a.handleServerCommand(cmd)
-						}
-						return
-					}
-					if ev.Type == "server_stopping" {
-						externalStop := !a.server.stopping && !a.server.stopRequested
-						a.server.statusSeq++
-						a.server.pollSeq++
-						a.server.refreshing = false
-						a.server.stopRequested = true
-						a.server.connected = false
-						a.server.lost = false
-						a.server.status.Running = false
-						a.server.status.ClientCount = 0
-						a.server.status.PID = 0
-						a.onAgentServerDisconnected()
-						a.onTerminalServerDisconnected()
-						if externalStop && !a.allowQuit {
-							a.scheduleExternalServerRestartProbes(gen)
-						}
-						a.invalidateAllWindows()
-						a.syncTrayMenu()
-						return
-					}
-					if ev.Type == "server_settings_changed" || ev.Type == "network_changed" || ev.Type == "client_changed" {
-						a.refreshServerStatus()
-						if ev.Type == "network_changed" {
-							a.notifyNetworkPathChanged()
-						}
-					}
-					needRedraw := true
-					switch ev.Type {
-
-					case "state_changed":
-						var snap kongd.StateSnapshot
-						if json.Unmarshal(ev.Data, &snap) == nil {
-							a.applyServerState(snap)
-						}
-					case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "codex_binary_changed", "codex_status_changed", "antigravity_binary_changed", "antigravity_status_changed", "claude_status_changed", "external_cli_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent/swarmBoardDelta", "worktree_setup_changed", "worktree_settings_changed":
-						needRedraw = a.handleAgentServerEvent(ev.Type, ev.Data)
-					case "terminal_index_changed", "terminal_event":
-						a.handleTerminalServerEvent(ev.Type, ev.Data)
-					case "creation_changed":
-						a.handleCreationEvent(ev.Data)
-					case "extensions_changed":
-						a.handleExtensionsChangedEvent(ev.Data)
-					case "device_preferences_changed":
-						a.applyIncomingDevicePrefsEvent(ev.Data)
-					case "hosts_changed":
-						a.syncRemoteHostsFromLocalServer()
-					case "pairing_changed":
-						var pEv struct {
-							PairedClient kongd.PairedClientSummary `json:"paired_client"`
-						}
-						if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
-							a.server.pairOpen &&
-							(a.server.pairTargetServerID == "" || a.server.pairTargetServerID == localServerID) &&
-							strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
-							!strings.EqualFold(strings.TrimSpace(pEv.PairedClient.Label), "iCloud Mesh") {
-							lbl := strings.TrimSpace(pEv.PairedClient.Label)
-							if lbl == "" {
-								lbl = pEv.PairedClient.ID
-							}
-							a.server.pairedConfirmClient = lbl
-						}
-						a.syncRemoteHostsFromLocalServer()
-					case "usage_settings_changed":
-						var st usagesvc.UsageSettings
-						if json.Unmarshal(ev.Data, &st) == nil {
-							a.applyUsageSettingsEvent(localServerID, st)
-						}
-					case "account_rate_limits_updated":
-						var lim usagesvc.ProviderAccountLimits
-						if json.Unmarshal(ev.Data, &lim) == nil {
-							a.applyUsageRateLimitsEvent(localServerID, lim)
-						}
-					case "client_joined", "client_left":
-						a.refreshServerStatus()
-					}
-					if needRedraw {
-						a.invalidateAllWindows()
-					}
-					if ev.Type != "agent_session_event" && ev.Type != "agent_session_events_batch" && ev.Type != "terminal_event" {
-						a.syncTrayMenu()
-					}
-				})
+				a.handleGatewaySequencedEvent(gen, ev)
 			},
 			OnDisconnect: func(dErr error) {
 				a.postHubUIUpdate(func() {
@@ -466,11 +373,13 @@ func (a *app) connectServerAsync() {
 			_, adopted, resumed, _ := client.Info()
 			sameEpoch := sameKongdProcessEpoch(a.server.status, boot.ServerStatus)
 			a.server.client = client
+			a.setActiveGateway(wrapKongdClient(client), localServerID, a.localDeviceName(), "local", 0)
 			a.server.connected = true
 			a.server.lost = false
 			a.server.adopted = adopted
 			a.server.resumed = resumed
 			a.server.clientID = boot.ClientID
+			a.applyBootstrapV2(boot)
 			a.acceptServerStatus(boot.ServerStatus)
 			a.server.lastErr = ""
 			a.finishLocalConnectWait(client)
@@ -489,7 +398,6 @@ func (a *app) connectServerAsync() {
 			a.onAgentServerConnected(boot.AgentIndex, sameEpoch)
 			a.onTerminalServerConnected(boot.Terminals)
 			a.syncRemoteHostsFromLocalServer()
-			a.syncLocalDevicePrefsOnConnect()
 			a.refreshCreationStatus()
 			if resolved, resolveErr := kongd.ResolveConfig(kongd.Config{StateDir: a.server.cfg.StateDir}); resolveErr == nil {
 				go func(stateDir string) {
@@ -506,6 +414,132 @@ func (a *app) connectServerAsync() {
 	}()
 }
 
+func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongd.SequencedEvent) {
+	a.postHubUIUpdate(func() {
+		if a.server.gen != gen {
+			return
+		}
+		// Route peer-forwarded mesh events (`ev.NodeID != ""`) to the matching
+		// peer node state over this single ingress connection.
+		evSID := a.eventServerID(ev.NodeID)
+		if evSID != localServerID {
+			a.handleMeshNodeEvent(evSID, ev)
+			return
+		}
+		if ev.Type == "remote_command" {
+			var cmd kongd.ClientCommand
+			if json.Unmarshal(ev.Data, &cmd) == nil {
+				a.handleServerCommand(cmd)
+			}
+			return
+		}
+		if ev.Type == "server_stopping" {
+			externalStop := !a.server.stopping && !a.server.stopRequested
+			a.server.statusSeq++
+			a.server.pollSeq++
+			a.server.refreshing = false
+			a.server.stopRequested = true
+			a.server.connected = false
+			a.server.lost = false
+			a.server.status.Running = false
+			a.server.status.ClientCount = 0
+			a.server.status.PID = 0
+			a.onAgentServerDisconnected()
+			a.onTerminalServerDisconnected()
+			if externalStop && !a.allowQuit {
+				a.scheduleExternalServerRestartProbes(gen)
+			}
+			a.invalidateAllWindows()
+			a.syncTrayMenu()
+			return
+		}
+		if ev.Type == "server_settings_changed" || ev.Type == "network_changed" || ev.Type == "client_changed" {
+			a.refreshServerStatus()
+			if ev.Type == "network_changed" {
+				a.notifyNetworkPathChanged()
+			}
+		}
+		needRedraw := true
+		switch ev.Type {
+		case "state_changed":
+			var snap kongd.StateSnapshot
+			if json.Unmarshal(ev.Data, &snap) == nil {
+				a.applyServerState(snap)
+			}
+		case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "agent_title_event", "codex_binary_changed", "codex_status_changed", "antigravity_binary_changed", "antigravity_status_changed", "claude_status_changed", "external_cli_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent/swarmBoardDelta", "worktree_setup_changed", "worktree_settings_changed":
+			needRedraw = a.handleAgentServerEvent(ev.Type, ev.Data)
+		case "terminal_index_changed", "terminal_event":
+			a.handleTerminalServerEvent(ev.Type, ev.Data)
+		case "creation_changed":
+			a.handleCreationEvent(ev.Data)
+		case "extensions_changed":
+			a.handleExtensionsChangedEvent(ev.Data)
+		case "device_state_changed":
+			a.handleDeviceStateChangedEvent(localServerID, ev.Data)
+		case "mesh_profile_changed":
+			var mp kongd.MeshProfile
+			if json.Unmarshal(ev.Data, &mp) == nil {
+				a.applyServerMeshProfileLive(mp)
+			}
+		case "node_config_changed":
+			var nc kongd.NodeConfig
+			if json.Unmarshal(ev.Data, &nc) == nil {
+				a.storeNodeConfig(ev.NodeID, nc)
+				if normalizeServerID(ev.NodeID) == localServerID && a.isDesktopPlatform() {
+					a.applyLocalNodeOnboarding(nc)
+				}
+			}
+		case "mesh_nodes_changed":
+			var list kongd.MeshNodesListOutput
+			if json.Unmarshal(ev.Data, &list) == nil {
+				a.applyMeshNodesSnapshot(list.Nodes)
+			}
+		case "draft_changed":
+			a.handleServerDraftChangedEvent(ev.NodeID, ev.Data)
+		case "session_overlay_updated":
+			a.handleServerOverlayUpdatedEvent(ev.NodeID, ev.Data)
+		case "hosts_changed":
+			a.syncRemoteHostsFromLocalServer()
+		case "pairing_changed", "paired_client_changed":
+			a.refreshIngressPairedClientsAsync()
+			var pEv struct {
+				PairedClient kongd.PairedClientSummary `json:"paired_client"`
+			}
+			if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
+				a.server.pairOpen &&
+				(a.server.pairTargetServerID == "" || a.server.pairTargetServerID == localServerID) &&
+				strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
+				!strings.EqualFold(strings.TrimSpace(pEv.PairedClient.Label), "iCloud Mesh") {
+				lbl := strings.TrimSpace(pEv.PairedClient.Label)
+				if lbl == "" {
+					lbl = pEv.PairedClient.ID
+				}
+				a.server.pairedConfirmClient = lbl
+			}
+			a.refreshServerStatus()
+			a.syncRemoteHostsFromLocalServer()
+		case "usage_settings_changed":
+			var st usagesvc.UsageSettings
+			if json.Unmarshal(ev.Data, &st) == nil {
+				a.applyUsageSettingsEvent(localServerID, st)
+			}
+		case "account_rate_limits_updated":
+			var lim usagesvc.ProviderAccountLimits
+			if json.Unmarshal(ev.Data, &lim) == nil {
+				a.applyUsageRateLimitsEvent(localServerID, lim)
+			}
+		case "client_joined", "client_left":
+			a.refreshServerStatus()
+		}
+		if needRedraw {
+			a.invalidateAllWindows()
+		}
+		if ev.Type != "agent_session_event" && ev.Type != "agent_session_events_batch" && ev.Type != "terminal_event" {
+			a.syncTrayMenu()
+		}
+	})
+}
+
 func sameKongdProcessEpoch(prev, next kongd.ServerStatus) bool {
 	if prev.InstanceID != "" || next.InstanceID != "" {
 		return prev.InstanceID != "" && prev.InstanceID == next.InstanceID
@@ -519,7 +553,7 @@ func (a *app) reconnectLoop(gen uint64) {
 		if a.server.gen != gen || a.server.stopRequested || a.allowQuit || a.server.connected || a.server.connecting {
 			return
 		}
-		client := a.server.client
+		client := a.activeKongdClient()
 		if client == nil {
 			a.connectServerAsync()
 			return
@@ -546,10 +580,13 @@ func (a *app) reconnectLoop(gen uint64) {
 					return
 				}
 				sameEpoch := sameKongdProcessEpoch(a.server.status, boot.ServerStatus)
+				a.server.client = client
+				a.setActiveGateway(wrapKongdClient(client), localServerID, a.localDeviceName(), "local", 0)
 				a.server.connected = true
 				a.server.lost = false
 				_, _, a.server.resumed, _ = client.Info()
 				a.server.clientID = boot.ClientID
+				a.applyBootstrapV2(boot)
 				a.acceptServerStatus(boot.ServerStatus)
 				a.server.lastErr = ""
 				a.finishLocalConnectWait(client)
@@ -560,7 +597,7 @@ func (a *app) reconnectLoop(gen uint64) {
 					"resumed":     a.server.resumed,
 				})
 				a.server.plugins = boot.Plugins
-			a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
+				a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 				a.applyServerState(boot.State)
 				a.onAgentServerConnected(boot.AgentIndex, sameEpoch)
 				a.onTerminalServerConnected(boot.Terminals)
@@ -600,8 +637,10 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 	a.onAgentServerDisconnected()
 	a.onTerminalServerDisconnected()
 	cfg := a.server.cfg
-	if old := a.server.client; old != nil {
-		a.server.client = nil
+	old := a.activeKongdClient()
+	a.server.client = nil
+	a.setActiveGateway(nil, "", "", "", 0)
+	if old != nil {
 		go old.Close(context.Background())
 	}
 	a.invalidateAllWindows()
@@ -655,7 +694,7 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 }
 
 func (a *app) syncServerPing() {
-	client := a.server.client
+	client := a.activeKongdClient()
 	if client == nil {
 		if !a.runtimeReady {
 			a.pingCount++
@@ -695,8 +734,10 @@ func (a *app) disconnectServerClient() {
 	a.server.connecting = false
 	a.stopPairCountdownLocked()
 	a.finishLocalConnectWait(nil)
-	if client := a.server.client; client != nil {
-		a.server.client = nil
+	client := a.activeKongdClient()
+	a.server.client = nil
+	a.setActiveGateway(nil, "", "", "", 0)
+	if client != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		client.Close(ctx)
 		cancel()
@@ -772,7 +813,7 @@ func (a *app) acceptServerStatus(st kongd.ServerStatus) {
 	a.server.networkObserved = true
 	changed := !a.server.draftReady || !st.Settings.Equal(prevStatus.Settings)
 	a.server.status = st
-	if platformDesktop && changed {
+	if changed {
 		a.adoptServerIrohRelaysIfPrefsEmpty(st.Settings)
 		effCSV := kongd.EffectiveIrohRelayDialCSV(st.Settings.IrohRelays, st.Settings.IrohRelayURL)
 		kongd.SetSharedIrohClientOptions(effCSV, st.Settings.IrohDisablePublicDiscovery, st.Settings.IrohDisableDefaultRelays)
@@ -791,14 +832,6 @@ func (a *app) acceptServerStatus(st kongd.ServerStatus) {
 		}
 	}
 	a.observeTailscaleNotifications(wasObserved, prevNet, st.Network, st.Settings)
-	if platformDesktop && st.HostID != "" && (!wasObserved || serverStatusCloudCoordsChanged(prevStatus, st)) {
-		a.cloudMesh.mu.Lock()
-		cloudStarted := a.cloudMesh.started
-		a.cloudMesh.mu.Unlock()
-		if cloudStarted {
-			a.triggerCloudMeshSync()
-		}
-	}
 	if !a.server.busy && !a.server.settingsDirty && !a.server.settingsQueued && changed {
 		a.server.draft = st.Settings
 		a.server.draftReady = true
@@ -814,25 +847,6 @@ func (a *app) acceptServerStatus(st kongd.ServerStatus) {
 	a.syncRelaySelectionIfNeeded()
 	a.syncPersonalIrohRelaysToServer()
 	a.noteServerUpdateStatus(st)
-}
-
-func serverStatusCloudCoordsChanged(prev, next kongd.ServerStatus) bool {
-	if prev.HostID != next.HostID ||
-		prev.HostLabel != next.HostLabel ||
-		prev.Network.State != next.Network.State ||
-		prev.Network.DNSName != next.Network.DNSName ||
-		prev.Network.TLSFingerprint != next.Network.TLSFingerprint ||
-		prev.Network.IrohEndpointID != next.Network.IrohEndpointID ||
-		prev.Network.IrohRelayURL != next.Network.IrohRelayURL ||
-		prev.Settings.IrohRelayURL != next.Settings.IrohRelayURL ||
-		prev.Settings.IrohDisableDefaultRelays != next.Settings.IrohDisableDefaultRelays ||
-		!slices.Equal(prev.Settings.IrohRelays, next.Settings.IrohRelays) {
-		return true
-	}
-	return !slices.Equal(prev.Network.LANAddresses, next.Network.LANAddresses) ||
-		!slices.Equal(prev.Network.TailscaleAddresses, next.Network.TailscaleAddresses) ||
-		!slices.Equal(prev.Network.P2PAddresses, next.Network.P2PAddresses) ||
-		!slices.Equal(prev.Network.IrohDirectAddrs, next.Network.IrohDirectAddrs)
 }
 func (a *app) pollServerStatus(gen uint64) {
 	a.server.pollSeq++
@@ -852,11 +866,12 @@ func (a *app) pollServerStatus(gen uint64) {
 	})
 }
 func (a *app) refreshServerStatus() {
-	if a.server.client == nil || !a.server.connected || a.server.stopRequested || a.server.refreshing || a.server.busy {
+	client := a.activeKongdClient()
+	if client == nil || !a.server.connected || a.server.stopRequested || a.server.refreshing || a.server.busy {
 		return
 	}
 	a.server.refreshing = true
-	client, gen, seq := a.server.client, a.server.gen, a.server.statusSeq
+	gen, seq := a.server.gen, a.server.statusSeq
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -942,13 +957,14 @@ func (a *app) superviseLocalServer() {
 }
 
 func (a *app) runServerOperation(work func(context.Context, *kongd.Client) error) {
-	if a.server.busy || a.server.client == nil {
+	client := a.activeKongdClient()
+	if a.server.busy || client == nil {
 		return
 	}
 	a.server.busy = true
 	a.server.statusSeq++
 	a.server.lastErr = ""
-	client, gen := a.server.client, a.server.gen
+	gen := a.server.gen
 	a.invalidateAllWindows()
 	a.syncTrayMenu()
 	go func() {
@@ -1003,7 +1019,7 @@ func (a *app) updateServerClientPreferences() {
 // flushServerEdits serializes deferred field commits with network operations.
 // Each result is published only to the connection generation that submitted it.
 func (a *app) flushServerEdits() {
-	if a.server.busy || a.server.client == nil || !a.server.connected || a.server.connecting || a.server.stopping {
+	if a.server.busy || a.activeKongdClient() == nil || !a.server.connected || a.server.connecting || a.server.stopping {
 		return
 	}
 	if a.server.settingsQueued {
@@ -1092,7 +1108,7 @@ func (a *app) handleServerCommand(cmd kongd.ClientCommand) {
 		return
 	}
 	err := a.executeServerCommand(cmd)
-	client := a.server.client
+	client := a.activeKongdClient()
 	if client == nil {
 		return
 	}
@@ -1164,10 +1180,10 @@ func (a *app) handleClientPerformRequest(ctx context.Context, action string, _ j
 }
 
 func (a *app) probeP2PAsync() {
-	if a.server.p2pProbing || !a.server.connected || a.server.client == nil {
+	cli := a.activeKongdClient()
+	if a.server.p2pProbing || !a.server.connected || cli == nil {
 		return
 	}
-	cli := a.server.client
 	a.server.p2pProbing = true
 	a.invalidateAllWindows()
 	go func() {

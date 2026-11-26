@@ -218,24 +218,107 @@ func (a *app) handleMobileLiveActivityPushTokenEvent(ev liveactivity.PushTokenEv
 	a.syncLiveActivityTokensToAllServers()
 }
 
+func (a *app) liveActivityHasIngressGateway() bool {
+	if a == nil || a.isDesktopPlatform() {
+		return false
+	}
+	a.gw.mu.RLock()
+	for _, st := range a.gw.nodes {
+		if st != nil && st.Summary.IsIngress && (st.Summary.Online || st.connected) {
+			a.gw.mu.RUnlock()
+			return true
+		}
+	}
+	gw := a.gw.client
+	a.gw.mu.RUnlock()
+	if a.isInlineTestGateway() {
+		return false
+	}
+	return a.server.connected || (gw != nil && gw.Connected())
+}
+
+// liveActivityTargetServers returns every connected remote Kong Server that
+// should receive iOS Live Activity APNs tokens. On mobile, this includes both
+// the active ingress gateway (`localServerID`) and any online mesh peers behind
+// it; on desktop, the local machine is always excluded.
+func (a *app) liveActivityTargetServers(hasHook bool) []string {
+	if a == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var targets []string
+	add := func(sid string) {
+		norm := normalizeServerID(sid)
+		if norm == "" || a.isLocalMachineNode(norm) {
+			return
+		}
+		if _, dup := seen[norm]; dup {
+			return
+		}
+		seen[norm] = struct{}{}
+		targets = append(targets, norm)
+	}
+	if a.liveActivityHasIngressGateway() {
+		add(localServerID)
+	}
+	a.gw.mu.RLock()
+	gwConnected := a.gw.client != nil || a.server.connected
+	for sid, st := range a.gw.nodes {
+		if st == nil || st.Summary.IsIngress {
+			continue
+		}
+		if st.connected && (st.client != nil || hasHook || gwConnected) {
+			add(sid)
+		}
+	}
+	a.gw.mu.RUnlock()
+	sort.Strings(targets)
+	return targets
+}
+
 func (a *app) mobileLiveActivityIsMultiHost() bool {
 	if a == nil {
 		return false
 	}
-	a.hub.mu.RLock()
-	defer a.hub.mu.RUnlock()
 	seen := make(map[string]struct{})
-	for _, h := range a.hub.hosts {
+	var ingressHostID string
+	if a.liveActivityHasIngressGateway() {
+		if gw := a.gateway(); gw != nil {
+			ingressHostID = strings.ToLower(strings.TrimSpace(gw.HostID()))
+		}
+		if ingressHostID == "" {
+			ingressHostID = strings.ToLower(strings.TrimSpace(a.server.status.HostID))
+		}
+		if ingressHostID != "" {
+			seen[ingressHostID] = struct{}{}
+		} else {
+			seen[localServerID] = struct{}{}
+		}
+	}
+	a.gw.mu.RLock()
+	defer a.gw.mu.RUnlock()
+	for _, h := range a.gw.hosts {
 		if h.Disabled {
 			continue
 		}
+		if hid := strings.ToLower(strings.TrimSpace(h.HostID)); hid != "" && hid == ingressHostID {
+			continue
+		}
 		if sid := normalizeServerID(h.ID); sid != "" && sid != localServerID {
-			seen[sid] = struct{}{}
+			key := sid
+			if hid := strings.ToLower(strings.TrimSpace(h.HostID)); hid != "" {
+				key = hid
+			}
+			seen[key] = struct{}{}
 		}
 	}
-	for sid, st := range a.hub.conns {
-		if st != nil && st.connected && sid != "" && sid != localServerID {
-			seen[sid] = struct{}{}
+	for sid, st := range a.gw.nodes {
+		if st != nil && !st.Summary.IsIngress && st.connected && sid != "" && sid != localServerID {
+			key := sid
+			if hid := strings.ToLower(strings.TrimSpace(st.Summary.HostID)); hid != "" {
+				key = hid
+			}
+			seen[key] = struct{}{}
 		}
 	}
 	return len(seen) > 1
@@ -275,6 +358,32 @@ func (a *app) buildLiveActivityRegisterInputForServer(serverID string, multiHost
 	relayTok := strings.TrimSpace(os.Getenv("KONG_APNS_RELAY_TOKEN"))
 	sid := normalizeServerID(serverID)
 	hostLabel := strings.TrimSpace(a.serverLabel(sid))
+	targetHostID := ""
+	if sid == localServerID {
+		targetHostID = strings.TrimSpace(a.server.status.HostID)
+		if targetHostID == "" {
+			if gw := a.gateway(); gw != nil {
+				targetHostID = strings.TrimSpace(gw.HostID())
+			}
+		}
+		if targetHostID == "" {
+			a.gw.mu.RLock()
+			targetHostID = strings.TrimSpace(a.gw.activeGatewayID)
+			a.gw.mu.RUnlock()
+		}
+	} else {
+		a.gw.mu.RLock()
+		if st := a.gw.nodes[sid]; st != nil {
+			targetHostID = firstNonEmptyString(st.Summary.HostID, st.record.HostID)
+		}
+		a.gw.mu.RUnlock()
+	}
+	// Ingress sessions are unqualified on the client, so leave ServerID empty
+	// for the ingress gateway to keep APNs deep links unqualified (`kong://session/<id>`).
+	wireServerID := sid
+	if wireServerID == localServerID {
+		wireServerID = ""
+	}
 	in := kongd.LiveActivityRegisterInput{
 		DeviceID:         a.mobileLiveActivityDeviceID(),
 		ActivityID:       actID,
@@ -284,11 +393,12 @@ func (a *app) buildLiveActivityRegisterInputForServer(serverID string, multiHost
 		Locale:           locale,
 		RelayURL:         relayURL,
 		RelayToken:       relayTok,
-		ServerID:         sid,
+		ServerID:         wireServerID,
 		HostLabel:        hostLabel,
 		MultiHost:        multiHost,
 	}
 	sig := strings.Join([]string{
+		targetHostID,
 		in.DeviceID,
 		in.ActivityID,
 		in.PushToken,
@@ -303,6 +413,16 @@ func (a *app) buildLiveActivityRegisterInputForServer(serverID string, multiHost
 	return in, sig, true
 }
 
+func (a *app) resetLiveActivitySyncState() {
+	if a == nil {
+		return
+	}
+	a.mobileLiveActivity.mu.Lock()
+	a.mobileLiveActivity.syncedByServer = make(map[string]string)
+	a.mobileLiveActivity.unsupportedClients = make(map[string]*kongd.Client)
+	a.mobileLiveActivity.mu.Unlock()
+}
+
 func (a *app) syncLiveActivityTokensToAllServers() {
 	if a == nil || a.allowQuit {
 		return
@@ -311,28 +431,20 @@ func (a *app) syncLiveActivityTokensToAllServers() {
 	hasHook := a.mobileLiveActivity.testRegisterHook != nil
 	a.mobileLiveActivity.mu.Unlock()
 
-	var sids []string
-	a.hub.mu.RLock()
-	for sid, st := range a.hub.conns {
-		if st != nil && st.connected && (st.client != nil || hasHook) {
-			sids = append(sids, sid)
-		}
-	}
-	a.hub.mu.RUnlock()
-	for _, sid := range sids {
+	for _, sid := range a.liveActivityTargetServers(hasHook) {
 		a.syncLiveActivityTokensToServer(sid)
 	}
 }
 
 // syncLiveActivityTokensToServer pushes the device's ActivityKit push-to-start
 // and active activity push tokens to a connected remote kongd host over Kong's
-// existing authenticated LAN / Iroh P2P mesh (dirty-checked per server).
+// single active gateway (including the mobile ingress gateway and online peers).
 func (a *app) syncLiveActivityTokensToServer(serverID string) {
 	if a == nil || a.allowQuit {
 		return
 	}
 	sid := normalizeServerID(serverID)
-	if sid == localServerID {
+	if a.isLocalMachineNode(sid) {
 		return
 	}
 	in, sig, ok := a.buildLiveActivityRegisterInputForServer(sid, a.mobileLiveActivityIsMultiHost())
@@ -363,14 +475,7 @@ func (a *app) syncLiveActivityTokensToServer(serverID string) {
 		return
 	}
 
-	a.hub.mu.RLock()
-	st := a.hub.conns[sid]
-	var cl *kongd.Client
-	if st != nil && st.connected {
-		cl = st.client
-	}
-	a.hub.mu.RUnlock()
-	if cl == nil {
+	if !a.hasControlBackendFor(sid) {
 		a.mobileLiveActivity.mu.Lock()
 		if a.mobileLiveActivity.syncedByServer[sid] == sig {
 			delete(a.mobileLiveActivity.syncedByServer, sid)
@@ -378,8 +483,12 @@ func (a *app) syncLiveActivityTokensToServer(serverID string) {
 		a.mobileLiveActivity.mu.Unlock()
 		return
 	}
+	cl := a.activeKongdClient()
+	if cl == nil {
+		cl = a.serverClientFor(sid)
+	}
 	a.mobileLiveActivity.mu.Lock()
-	if a.mobileLiveActivity.unsupportedClients[sid] == cl {
+	if cl != nil && a.mobileLiveActivity.unsupportedClients[sid] == cl {
 		a.mobileLiveActivity.mu.Unlock()
 		return
 	}
@@ -388,10 +497,11 @@ func (a *app) syncLiveActivityTokensToServer(serverID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := cl.RegisterLiveActivity(ctx, in); err != nil {
+		_, err := a.callServerNode(ctx, sid, "liveactivity.register", in, nil)
+		if err != nil {
 			isUnsupported := strings.Contains(err.Error(), kongd.ErrCodeMethodNotFound) || strings.Contains(err.Error(), "(404)")
 			a.mobileLiveActivity.mu.Lock()
-			if isUnsupported {
+			if isUnsupported && cl != nil {
 				if a.mobileLiveActivity.unsupportedClients == nil {
 					a.mobileLiveActivity.unsupportedClients = make(map[string]*kongd.Client)
 				}
@@ -423,31 +533,18 @@ func (a *app) unregisterLiveActivityOnAllServers(activityID string) {
 	hook := a.mobileLiveActivity.testUnregisterHook
 	a.mobileLiveActivity.mu.Unlock()
 
-	var targets []struct {
-		sid string
-		cl  *kongd.Client
-	}
-	a.hub.mu.RLock()
-	for sid, st := range a.hub.conns {
-		if st != nil && st.connected && (st.client != nil || hook != nil) {
-			targets = append(targets, struct {
-				sid string
-				cl  *kongd.Client
-			}{sid: sid, cl: st.client})
-		}
-	}
-	a.hub.mu.RUnlock()
+	targets := a.liveActivityTargetServers(hook != nil)
 
-	for _, tgt := range targets {
+	for _, sid := range targets {
 		if hook != nil {
-			_ = hook(tgt.sid, in)
+			_ = hook(sid, in)
 			continue
 		}
-		cl := tgt.cl
+		targetSID := sid
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
-			_ = cl.UnregisterLiveActivity(ctx, in)
+			_, _ = a.callServerNode(ctx, targetSID, "liveactivity.unregister", in, nil)
 		}()
 	}
 }

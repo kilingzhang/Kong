@@ -216,30 +216,25 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	t.Setenv("KONG_STATE_DIR", stateDir)
 	t.Setenv("KONG_PREFERENCES_PATH", prefPath)
 
-	if err := os.MkdirAll(filepath.Dir(prefPath), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(prefPath, []byte(`{"version":1,"developer":{"enabled":false}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	gw := newFakeGateway("host:diag-gate")
+	gw.bootstrap.MeshProfile.Developer.Enabled = false
 
 	a := newApp()
 	a.server.cfg.StateDir = stateDir
 	a.diag.crashDir = crashDir
-	if err := a.loadPreferences(); err != nil {
-		t.Fatal(err)
-	}
+	a.setTestGateway(gw)
 	defer a.closeDiagnostics()
 
 	if a.prefs.Developer.Enabled {
-		t.Fatal("expected diagnostic logging to stay off when the preference explicitly disables it")
+		t.Fatal("expected diagnostic logging to stay off when MeshProfile disables it")
 	}
 
 	// Render both main view and Logs & Diagnostics settings while diagnostic logging is OFF:
 	// zero diagnostic files may be created.
 	ttMain := newTester(t, a)
 	a.settings.navigate(logsCategoryIndex())
-	ttSettings := testpreview.NewTester(t, a.settingsView, 900, 580)
+	a.settings.navigateSubpage("system_advanced")
+	ttSettings := testpreview.NewTester(t, a.settingsView, 900, 900)
 	ttMain.Frame()
 	ttSettings.Frame()
 	for range 6 {
@@ -696,7 +691,8 @@ func TestSessionContextMenuCopySessionIDAcrossAllSurfaces(t *testing.T) {
 	a.setLanguage("zh-Hans")
 	tt.Frame()
 	archiveSettingsTester := testpreview.NewTester(t, a.settingsView, 900, 580)
-	a.settings.navigate(settingsCategoryIndexForTest("archive"))
+	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
+	a.settings.navigateSubpage("archive")
 	archiveSettingsTester.Frame()
 	archivedRow, ok := archiveSettingsTester.Find("Archived Session")
 	if !ok {

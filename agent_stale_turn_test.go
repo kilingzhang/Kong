@@ -79,6 +79,7 @@ func TestServerStopDetailWarnsRunningSessions(t *testing.T) {
 
 func TestServerConnectionLostIgnoresIntentionalStops(t *testing.T) {
 	a := newApp()
+	a.server.connected = false
 	a.server.lost = true
 	if !a.serverConnectionLost() {
 		t.Fatal("lost connection should be reported")
@@ -132,6 +133,7 @@ func TestAgentServerConnectionLostBanner(t *testing.T) {
 		t.Fatalf("banner shown without a connection loss, texts=%v", tt.Texts())
 	}
 
+	a.server.connected = false
 	a.server.lost = true
 	tt.Frame()
 	if !tt.HasText("Connection interrupted") {

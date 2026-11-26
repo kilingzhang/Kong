@@ -47,22 +47,9 @@ type sessionPaneLayout struct {
 	Blocks         map[string]*UIBlock
 }
 
-type localTerminalService interface {
-	Create(termsvc.CreateParams) (termsvc.SessionInfo, error)
-	Get(string) (termsvc.SessionInfo, bool)
-	AttachInMemory(string, func(termsvc.SessionInfo)) (*termsvc.StreamConn, termsvc.SessionInfo, error)
-	Clear(string) (bool, error)
-	Restart(termsvc.RestartParams) (termsvc.SessionInfo, error)
-	BindAgentSession(string, string) (termsvc.SessionInfo, error)
-	CloseByAgentSession(string) int
-	CloseSession(string) bool
-	Close() error
-}
-
 type terminalRuntime struct {
 	mu       sync.Mutex
 	cwdMu    sync.Mutex
-	localSvc localTerminalService
 	sessions map[string]termsvc.SessionInfo
 	views    map[string]*terminalBlockView
 	// sessionLayouts is keyed by sessionPaneOwnerKey and holds every parked
@@ -122,8 +109,6 @@ func (a *app) shutdownTerminals() {
 	views := a.term.views
 	a.term.views = make(map[string]*terminalBlockView)
 	a.term.sessionLayouts = make(map[string]*sessionPaneLayout)
-	svc := a.term.localSvc
-	a.term.localSvc = nil
 	a.term.sessions = make(map[string]termsvc.SessionInfo)
 	a.term.nextGen++
 	a.term.mu.Unlock()
@@ -140,9 +125,6 @@ func (a *app) shutdownTerminals() {
 			_ = v.conn.Close()
 			v.conn = nil
 		}
-	}
-	if svc != nil {
-		_ = svc.Close()
 	}
 }
 
@@ -191,6 +173,14 @@ func (a *app) findTerminalBlock(blockID string) (blk *UIBlock, stashKey string, 
 			return blk, k, st
 		}
 	}
+	for _, hidden := range a.hiddenRightPanels {
+		if hidden == nil {
+			continue
+		}
+		if blk = hidden.SubBlocks[blockID]; blk != nil {
+			return blk, "", nil
+		}
+	}
 	return nil, "", nil
 }
 
@@ -216,39 +206,31 @@ func (a *app) matchingTerminalBlockIDs(terminalID string) []string {
 			}
 		}
 	}
+	for _, hidden := range a.hiddenRightPanels {
+		if hidden == nil {
+			continue
+		}
+		for id, blk := range hidden.SubBlocks {
+			if blk != nil && blk.Kind == blockKindTerminal && blk.TerminalID == terminalID && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
 	return ids
 }
 
-func (a *app) closeTerminalBackendSession(terminalID string, remote bool) {
+func (a *app) closeTerminalBackendSession(terminalID string, _ bool) {
 	if terminalID == "" {
 		return
 	}
 	sid, rawID := splitServerEntityID(terminalID)
-	if sid != localServerID {
-		if client := a.serverClientFor(sid); client != nil {
-			go func(id string) {
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				_, _ = client.Call(ctx, "terminal.close", map[string]string{"terminal_id": id}, nil)
-			}(rawID)
+	go func(nodeID, id string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if a.hasControlBackendFor(nodeID) {
+			_, _ = a.callServerNode(ctx, nodeID, "terminal.close", map[string]string{"terminal_id": id}, nil)
 		}
-		return
-	}
-	if (remote || (a.server.connected && a.server.client != nil)) && a.server.connected && a.server.client != nil {
-		client := a.server.client
-		go func(id string) {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			_, _ = client.Call(ctx, "terminal.close", map[string]string{"terminal_id": id}, nil)
-		}(rawID)
-		return
-	}
-	a.term.mu.Lock()
-	svc := a.term.localSvc
-	a.term.mu.Unlock()
-	if svc != nil {
-		_ = svc.CloseSession(rawID)
-	}
+	}(sid, rawID)
 }
 
 func (a *app) deleteTerminalBlock(blockID string) {
@@ -311,7 +293,7 @@ func (a *app) isValidDirForServer(serverID, dir string) bool {
 	if clean == "" {
 		return false
 	}
-	if a.shouldUseRemoteFS(serverID) {
+	if !a.canOpenInLocalHostShell(serverID) {
 		return true
 	}
 	return isExistingDir(clean)
@@ -379,7 +361,7 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 				}
 			}
 		}
-		if a.shouldUseRemoteFS(targetSID) {
+		if !a.canOpenInLocalHostShell(targetSID) {
 			return "", anchorBlk.ProjectID
 		}
 	}
@@ -389,7 +371,7 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 			return proj.RootPath, proj.ID
 		}
 	}
-	if a.shouldUseRemoteFS(targetSID) {
+	if !a.canOpenInLocalHostShell(targetSID) {
 		return "", ""
 	}
 	for _, proj := range a.agentUserProjects() {
@@ -448,7 +430,7 @@ func (a *app) terminalCreateParams(cwd, projectID, agentSessionID string, comman
 }
 
 func (a *app) terminalCreateParamsForServer(serverID, cwd, projectID, agentSessionID string, command []string) termsvc.CreateParams {
-	if len(command) == 0 && !a.shouldUseRemoteFS(serverID) {
+	if len(command) == 0 && a.canOpenInLocalHostShell(serverID) {
 		switch a.prefs.Terminal.ShellMode {
 		case "zsh":
 			if runtime.GOOS == "windows" {
@@ -625,13 +607,12 @@ func (a *app) attachTerminalClient(blk *UIBlock, v *terminalBlockView) {
 	}
 	targetSID := serverIDForBlock(blk)
 	blk.ServerID = targetSID
-	if platformDesktop && strings.TrimSpace(a.terminalBlockCwd(blk)) == "" && !a.shouldUseRemoteFS(targetSID) {
+	if strings.TrimSpace(a.terminalBlockCwd(blk)) == "" && a.canOpenInLocalHostShell(targetSID) {
 		a.initTerminalBlockDefaults(blk, nil)
 		targetSID = serverIDForBlock(blk)
 	}
 
-	client := a.serverClientFor(targetSID)
-	if (targetSID != localServerID || !platformDesktop) && client == nil {
+	if !a.hasControlBackendFor(targetSID) {
 		v.attaching = false
 		v.errMsg = a.msg().RemoteHostNotConnected(a.serverLabel(targetSID))
 		return
@@ -645,7 +626,7 @@ func (a *app) attachTerminalClient(blk *UIBlock, v *terminalBlockView) {
 	v.errMsg = ""
 	a.term.mu.Unlock()
 
-	if client != nil {
+	if a.hasControlBackendFor(targetSID) {
 		serverGen := a.serverGenFor(targetSID)
 		_, existingRawID := splitServerEntityID(blk.TerminalID)
 		hadExistingID := existingRawID != ""
@@ -667,13 +648,13 @@ func (a *app) attachTerminalClient(blk *UIBlock, v *terminalBlockView) {
 			var info termsvc.SessionInfo
 			var err error
 			if tryGet {
-				_, err = client.Call(ctx, "terminal.get", map[string]string{"terminal_id": rawID}, &info)
+				_, err = a.callServerNode(ctx, targetSID, "terminal.get", map[string]string{"terminal_id": rawID}, &info)
 				if err != nil {
 					tryGet = false
 				}
 			}
 			if !tryGet {
-				_, err = client.Call(ctx, "terminal.create", params, &info)
+				_, err = a.callServerNode(ctx, targetSID, "terminal.create", params, &info)
 				if err != nil {
 					a.agentRunOnMain(func() {
 						a.finishTerminalAttachError(targetSID, blockID, gen, serverGen, err)
@@ -690,7 +671,14 @@ func (a *app) attachTerminalClient(blk *UIBlock, v *terminalBlockView) {
 					a.applyTerminalMeta(blockID, qMeta)
 				})
 			}
-			conn, err := client.DialTerminalStream(context.Background(), rawTermID, onMeta)
+			streamCli := a.activeKongdClient()
+			if streamCli == nil {
+				a.agentRunOnMain(func() {
+					a.finishTerminalAttachError(targetSID, blockID, gen, serverGen, hostNotConnectedError{serverID: targetSID})
+				})
+				return
+			}
+			conn, err := streamCli.DialNodeTerminalStream(context.Background(), a.targetNodeID(targetSID), rawTermID, onMeta)
 			if err != nil {
 				a.agentRunOnMain(func() {
 					if curBlk, _, _ := a.findTerminalBlock(blockID); curBlk == nil {
@@ -712,42 +700,9 @@ func (a *app) attachTerminalClient(blk *UIBlock, v *terminalBlockView) {
 		return
 	}
 
-	svc := a.ensureLocalTerminalService()
-	if svc == nil {
-		v.attaching = false
-		v.errMsg = a.msg().TerminalConnecting()
-		return
-	}
-	var info termsvc.SessionInfo
-	var err error
-	if blk.TerminalID != "" {
-		var ok bool
-		info, ok = svc.Get(blk.TerminalID)
-		if !ok {
-			blk.TerminalID = ""
-		}
-	}
-	if blk.TerminalID == "" {
-		info, err = svc.Create(a.terminalCreateParams(a.terminalBlockCwd(blk), blk.ProjectID, blk.AgentSessionID, blk.TerminalCommand))
-		if err != nil {
-			v.attaching = false
-			v.errMsg = err.Error()
-			return
-		}
-		blk.TerminalID = info.ID
-	}
-	blockID := blk.ID
-	conn, meta, err := svc.AttachInMemory(info.ID, func(m termsvc.SessionInfo) {
-		a.agentRunOnMain(func() {
-			a.applyTerminalMeta(blockID, m)
-		})
-	})
-	if err != nil {
-		v.attaching = false
-		v.errMsg = err.Error()
-		return
-	}
-	a.bindTerminalConn(blockID, gen, conn, meta, false)
+	// Stateless client never spawns an in-process PTY service; terminals run on kongd.
+	v.attaching = false
+	v.errMsg = a.msg().TerminalConnecting()
 }
 
 func (a *app) finishTerminalAttachError(serverID, blockID string, gen, serverGen uint64, err error) {
@@ -776,6 +731,17 @@ func (a *app) bindTerminalConn(blockID string, gen uint64, conn *termsvc.StreamC
 		if blk == nil {
 			a.closeTerminalBackendSession(info.ID, remote)
 		}
+		return
+	}
+	if blk.TerminalID != "" && blk.TerminalID != info.ID {
+		a.term.mu.Unlock()
+		_ = conn.Close()
+		a.closeTerminalBackendSession(info.ID, remote)
+		return
+	}
+	if stash == nil && v.attachGen != gen {
+		a.term.mu.Unlock()
+		_ = conn.Close()
 		return
 	}
 	blk.TerminalID = info.ID
@@ -894,31 +860,14 @@ func (a *app) clearTerminalBlock(blockID, terminalID string, remote bool) {
 		_ = v.conn.ClearScreen()
 	}
 	sid, rawID := splitServerEntityID(terminalID)
-	if sid != localServerID {
-		if client := a.serverClientFor(sid); client != nil {
-			go func(id string) {
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				_, _ = client.Call(ctx, "terminal.clear", map[string]string{"terminal_id": id}, nil)
-			}(rawID)
-		}
+	if !a.hasControlBackendFor(sid) {
 		return
 	}
-	if remote && a.server.connected && a.server.client != nil {
-		client := a.server.client
-		go func(id string) {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			_, _ = client.Call(ctx, "terminal.clear", map[string]string{"terminal_id": id}, nil)
-		}(rawID)
-		return
-	}
-	a.term.mu.Lock()
-	svc := a.term.localSvc
-	a.term.mu.Unlock()
-	if svc != nil {
-		_, _ = svc.Clear(rawID)
-	}
+	go func(nodeID, id string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, _ = a.callServerNode(ctx, nodeID, "terminal.clear", map[string]string{"terminal_id": id}, nil)
+	}(sid, rawID)
 }
 
 func (a *app) restartTerminalBlock(blockID string) {
@@ -950,14 +899,13 @@ func (a *app) restartTerminalBlock(blockID string) {
 		Command:    a.terminalCreateParamsForServer(targetSID, cwd, blk.ProjectID, blk.AgentSessionID, blk.TerminalCommand).Command,
 	}
 
-	client := a.serverClientFor(targetSID)
-	if (v.attachedRemote || targetSID != localServerID) && client != nil && rawTermID != "" {
+	if (v.attachedRemote || targetSID != localServerID) && a.hasControlBackendFor(targetSID) && rawTermID != "" {
 		serverGen := a.serverGenFor(targetSID)
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			var info termsvc.SessionInfo
-			_, err := client.Call(ctx, "terminal.restart", params, &info)
+			_, err := a.callServerNode(ctx, targetSID, "terminal.restart", params, &info)
 			qInfo := qualifySingleTerminalInfo(targetSID, info)
 			a.agentRunOnMain(func() {
 				if a.serverGenFor(targetSID) != serverGen {
@@ -974,26 +922,6 @@ func (a *app) restartTerminalBlock(blockID string) {
 			})
 		}()
 		return
-	}
-	if targetSID != localServerID {
-		blk.TerminalID = ""
-		a.reattachTerminalView(blockID, v)
-		v.pendingFocus = true
-		a.invalidateAllWindows()
-		return
-	}
-
-	svc := a.ensureLocalTerminalService()
-	if svc == nil {
-		return
-	}
-	if params.TerminalID != "" {
-		if info, err := svc.Restart(params); err == nil {
-			a.applyTerminalMeta(blockID, info)
-			v.pendingFocus = true
-			a.invalidateAllWindows()
-			return
-		}
 	}
 	blk.TerminalID = ""
 	a.reattachTerminalView(blockID, v)
@@ -1362,6 +1290,16 @@ func (a *app) onTerminalServerDisconnected() {
 				continue
 			}
 			for id, blk := range st.Blocks {
+				if blk != nil && serverIDForBlock(blk) != localServerID {
+					localViewIDs[id] = false
+				}
+			}
+		}
+		for _, hidden := range a.hiddenRightPanels {
+			if hidden == nil {
+				continue
+			}
+			for id, blk := range hidden.SubBlocks {
 				if blk != nil && serverIDForBlock(blk) != localServerID {
 					localViewIDs[id] = false
 				}
@@ -1763,25 +1701,18 @@ func (a *app) bindTerminalAgentSession(terminalID, agentSessionID string, remote
 		sid = sessSID
 	}
 	if remote || sid != localServerID {
-		client := a.serverClientFor(sid)
-		if client == nil {
+		if !a.hasControlBackendFor(sid) {
 			return
 		}
-		go func(tid, asid string) {
+		go func(nodeID, tid, asid string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			_, _ = client.Call(ctx, "terminal.bind_session", termsvc.BindSessionParams{
+			_, _ = a.callServerNode(ctx, nodeID, "terminal.bind_session", termsvc.BindSessionParams{
 				TerminalID:     tid,
 				AgentSessionID: asid,
 			}, nil)
-		}(rawTermID, rawSessID)
+		}(sid, rawTermID, rawSessID)
 		return
-	}
-	a.term.mu.Lock()
-	svc := a.term.localSvc
-	a.term.mu.Unlock()
-	if svc != nil {
-		_, _ = svc.BindAgentSession(rawTermID, rawSessID)
 	}
 }
 
@@ -1858,8 +1789,8 @@ func (a *app) closeTerminalsForSession(sessionID string) {
 			a.deletePaneBlock(bid)
 		}
 	}
+	a.destroyHiddenRightPanel(stashKey)
 	a.term.mu.Lock()
-	svc := a.term.localSvc
 	var remoteExtraIDs []string
 	for tid, info := range a.term.sessions {
 		if info.AgentSessionID == sessionID && len(a.matchingTerminalBlockIDs(tid)) == 0 {
@@ -1867,10 +1798,6 @@ func (a *app) closeTerminalsForSession(sessionID string) {
 		}
 	}
 	a.term.mu.Unlock()
-	sessSID, rawSessID := splitServerEntityID(sessionID)
-	if svc != nil && sessSID == localServerID {
-		svc.CloseByAgentSession(rawSessID)
-	}
 	for _, tid := range remoteExtraIDs {
 		a.closeTerminalBackendSession(tid, true)
 	}

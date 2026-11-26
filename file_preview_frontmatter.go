@@ -118,7 +118,7 @@ func prettifyFrontMatterKey(key string) string {
 // Markdown after it. It accepts the subset agent skills and site pages
 // use: top-level keys, quoted or folded values, and a metadata map.
 func parseMarkdownFrontMatter(path, text string) *markdownFrontMatter {
-	return parseMarkdownFrontMatterFS(localPreviewFS{}, path, text)
+	return parseMarkdownFrontMatterFS(noopPreviewFS{}, path, text)
 }
 
 // parseMarkdownFrontMatterFS reads the header and checks a skill's package

@@ -17,6 +17,51 @@ func contextTestWrite(t *testing.T, path, text string) {
 	}
 }
 
+type testOSPreviewFS struct{}
+
+func (testOSPreviewFS) Stat(path string) (previewFSInfo, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return previewFSInfo{}, nil
+		}
+		return previewFSInfo{}, err
+	}
+	return previewFSInfo{Exists: true, IsDir: st.IsDir(), Size: st.Size()}, nil
+}
+
+func (testOSPreviewFS) ReadDir(dir string) ([]previewFSEntry, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]previewFSEntry, 0, len(entries))
+	for _, e := range entries {
+		var sz int64
+		if info, err := e.Info(); err == nil {
+			sz = info.Size()
+		}
+		out = append(out, previewFSEntry{
+			Name:      e.Name(),
+			IsDir:     e.IsDir(),
+			IsSymlink: e.Type()&os.ModeSymlink != 0,
+			Size:      sz,
+		})
+	}
+	return out, nil
+}
+
+func (testOSPreviewFS) ReadFile(path string, maxBytes int64) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return data[:maxBytes], nil
+	}
+	return data, nil
+}
+
 func TestParseAgentContextPreview(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "AGENTS.md")
@@ -24,7 +69,8 @@ func TestParseAgentContextPreview(t *testing.T) {
 	contextTestWrite(t, filepath.Join(dir, "docs", "RULES.md"), "# Rules\n\nUse tabs.\n\n## Rules\n\nNested duplicate.\n")
 	contextTestWrite(t, filepath.Join(dir, "..", "outside.md"), "# Outside\n\n## Rules\n\nOutside rules.\n")
 
-	ctx := parseAgentContextPreview(root, mustRead(t, root))
+	pfs := testOSPreviewFS{}
+	ctx := parseAgentContextPreviewFS(pfs, root, mustRead(t, root))
 	if ctx == nil || len(ctx.Files) < 3 {
 		t.Fatalf("context files = %+v", ctx)
 	}
@@ -49,11 +95,11 @@ func TestParseAgentContextPreview(t *testing.T) {
 
 	missingRoot := filepath.Join(dir, "CLAUDE.md")
 	contextTestWrite(t, missingRoot, "See @docs/NOPE.md and @docs/RULES.md.\n")
-	mctx := parseAgentContextPreview(missingRoot, mustRead(t, missingRoot))
+	mctx := parseAgentContextPreviewFS(pfs, missingRoot, mustRead(t, missingRoot))
 	if mctx == nil || len(mctx.Missing) != 1 || mctx.Missing[0] != "docs/NOPE.md" {
 		t.Fatalf("missing refs = %+v", mctx)
 	}
-	if got := parseAgentContextPreview(filepath.Join(dir, "README.md"), "no refs"); got != nil {
+	if got := parseAgentContextPreviewFS(pfs, filepath.Join(dir, "README.md"), "no refs"); got != nil {
 		t.Fatal("README.md must not get an agent context card")
 	}
 }
@@ -74,7 +120,7 @@ func TestScanSkillPackage(t *testing.T) {
 	contextTestWrite(t, filepath.Join(skill, "references", "guide.md"), "# Guide\n\nUse the demo.\n")
 	contextTestWrite(t, filepath.Join(skill, "scripts", "run.sh"), "echo demo\n")
 
-	fm := parseMarkdownFrontMatter(filepath.Join(skill, "SKILL.md"), mustRead(t, filepath.Join(skill, "SKILL.md")))
+	fm := parseMarkdownFrontMatterFS(testOSPreviewFS{}, filepath.Join(skill, "SKILL.md"), mustRead(t, filepath.Join(skill, "SKILL.md")))
 	if fm == nil || !fm.IsSkill {
 		t.Fatalf("front matter = %+v", fm)
 	}

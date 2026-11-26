@@ -27,18 +27,18 @@ func TestFilePreviewRemoteSkillCardHeadless(t *testing.T) {
 	rec := kongd.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"unix://" + host.socket}}
 	remoteStatus := host.status
 	remoteStatus.HostID = "remote-preview-host"
-	a.hub.mu.Lock()
-	a.hub.hosts = []kongd.HostRecord{rec}
-	a.hub.conns["gpu-box"] = &serverConnState{
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{rec}
+	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
 		record:        rec,
 		client:        host.client,
 		connected:     true,
 		transportKind: "ssh",
 		status:        remoteStatus,
-	}
-	a.hub.mu.Unlock()
-	if !a.shouldUseRemoteFS("gpu-box") {
-		t.Fatal("gpu-box should route through the remote filesystem")
+	}}
+	a.gw.mu.Unlock()
+	if !a.usesGatewayFS("gpu-box") || a.canOpenInLocalHostShell("gpu-box") {
+		t.Fatal("gpu-box should route through the gateway filesystem")
 	}
 
 	skillDir := filepath.Join(proj.RootPath, "remote-skills", "denotes-design-judgment")

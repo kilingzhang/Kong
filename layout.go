@@ -92,8 +92,9 @@ type UIBlock struct {
 	GitChangesFileListHeight float32 `json:"git_changes_file_list_height,omitempty"`
 	TerminalCommand          []string `json:"-"`
 
-	leafHandle ui.Handle
-	lastBounds ui.Rect
+	leafHandle      ui.Handle
+	lastBounds      ui.Rect
+	lastFocusWithin bool
 }
 
 type workspaceLayout struct {
@@ -2026,12 +2027,14 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 	if leafW <= 0 {
 		leafW = availW
 	}
-	if leaf.PressedInside() {
+	focusWithin := leaf.FocusWithin()
+	if leaf.PressedInside() || (focusWithin && !blk.lastFocusWithin) {
 		win.FocusedBlockID = blk.ID
 		if layer.Kind == layerKindFloating {
 			wl.bringLayerToFront(layer.ID)
 		}
 	}
+	blk.lastFocusWithin = focusWithin
 	focused := win.FocusedBlockID == blk.ID
 	isActivePane := isSingleInLayer || focused
 
@@ -2550,7 +2553,7 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 								addAction(p.Muted, "explorer-refresh-"+blk.ID, refreshIcon, tx.ExplorerRefresh(), func() {
 									a.refreshExplorerPane(blk.ID)
 								})
-								if !a.shouldUseRemoteFS(a.explorerServerID(blk)) {
+								if a.canOpenInLocalHostShell(a.explorerServerID(blk)) {
 									addAction(p.Muted, "explorer-reveal-"+blk.ID, folderIcon, tx.ExplorerRevealRoot(), func() {
 										if a.runtimeReady {
 											go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(explorerRootPath)

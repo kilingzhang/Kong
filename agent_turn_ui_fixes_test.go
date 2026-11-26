@@ -1042,16 +1042,16 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	rec := kongd.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"unix://" + cfg.SocketPath}}
 	remoteStatus := boot.ServerStatus
 	remoteStatus.HostID = "remote-linux-host"
-	a.hub.mu.Lock()
-	a.hub.hosts = []kongd.HostRecord{rec}
-	a.hub.conns["gpu-box"] = &serverConnState{
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{rec}
+	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
 		record:        rec,
 		client:        remoteClient,
 		connected:     true,
 		transportKind: "ssh",
 		status:        remoteStatus,
-	}
-	a.hub.mu.Unlock()
+	}}
+	a.gw.mu.Unlock()
 
 	// 1. Toggling PromptSuggestions only writes the local server; connected
 	// remote hosts keep their own device-local experimental settings.

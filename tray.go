@@ -92,8 +92,8 @@ func (a *app) showDevicesSettings() {
 
 func (a *app) checkServerUpdate() {
 	a.showDevicesSettings()
-	client, gen := a.server.client, a.server.gen
-	if client == nil || a.server.busy {
+	gw, gen := a.gateway(), a.server.gen
+	if gw == nil || a.server.busy {
 		return
 	}
 	a.server.busy = true
@@ -102,7 +102,8 @@ func (a *app) checkServerUpdate() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		status, err := client.GetStatus(ctx)
+		var status kongd.ServerStatus
+		_, err := gw.CallNode(ctx, "", "server.status", nil, &status)
 		mygo.RunOnMain(func() {
 			if a.server.gen != gen {
 				return

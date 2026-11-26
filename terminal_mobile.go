@@ -56,8 +56,6 @@ type paneTerminal struct {
 	selectedMatch int
 }
 
-func (*app) ensureLocalTerminalService() localTerminalService { return nil }
-
 func terminalCurrentText(_ *paneTerminal) string { return "" }
 
 func terminalReadyForStagedInput(term *paneTerminal, _, _ string, waited time.Duration) bool {

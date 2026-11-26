@@ -496,7 +496,7 @@ func (a *app) renderInlineRyugiArtifact(
 			bodyPadBottom = 0
 		}
 		ui.Column(c.Key(keyBase+"-body")).FillWidth().Height(height).Padding(0, 5, bodyPadBottom).Children(func() {
-			a.renderRyugiPage(c, t, p, tx, page.surface, true)
+			a.renderExtensionPage(c, t, p, tx, page.surface, true)
 		})
 		if resizable {
 			grip := ui.Row(c.Key(keyBase + "-resize")).FillWidth().Height(10).Center().
@@ -590,7 +590,7 @@ func (a *app) renderRyugiHeaderButton(c *ui.Context, p uiPalette, key, label str
 	b.OnClick(click)
 }
 
-func (a *app) renderRyugiPage(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, s *rightPanelSurface, rounded bool) {
+func (a *app) renderExtensionPage(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, s *rightPanelSurface, rounded bool) {
 	needsLoad := s.BrowserURL == "" || (a.runtimeReady && (s.BrowserView == nil || s.BrowserView.IsDestroyed()))
 	if page := s.InlineRyugi; page != nil && !c.WindowHidden() && needsLoad && s.BrowserErr == "" &&
 		!s.BrowserRefreshing && a.inlineRyugiCanFinish(page, s.ExtensionPreview) {

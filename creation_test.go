@@ -218,8 +218,8 @@ func TestCreationIdleProjectHiddenFromSidebar(t *testing.T) {
 	a.applyAgentIndex(svc.Index())
 
 	host := kongd.HostRecord{ID: "remote", Label: "Remote Mac"}
-	a.hub.hosts = []kongd.HostRecord{host}
-	a.hub.conns[host.ID] = &serverConnState{record: host, connected: true, transportKind: "ssh"}
+	a.gw.hosts = []kongd.HostRecord{host}
+	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true, transportKind: "ssh"}}
 	a.server.connected = true
 
 	tt := newTester(t, a)
@@ -661,12 +661,12 @@ func TestCreationTimelineDiffToggleExportAndReducedMotion(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if !tt.HasText("Creative Workshop: 1 items enabled · 1 total") {
-		t.Fatalf("expected 1 active item summary in Creation settings; loaded=%v err=%q", a.creation.loaded, a.creation.lastErr)
+	if !tt.HasText("Creative Workshop") || !tt.HasText("1 items enabled · 1 total") {
+		t.Fatalf("expected 1 active item summary in Creation settings; loaded=%v err=%q texts=%v", a.creation.loaded, a.creation.lastErr, tt.Texts())
 	}
 
 	// Open Creative Workshop subpage.
-	click(t, tt, "Open Creative Workshop")
+	click(t, tt, "Creative Workshop")
 	tt.Frame()
 	if !tt.HasText("Custom Footer Pill") {
 		t.Fatal("expected workshop item card on Creative Workshop subpage")

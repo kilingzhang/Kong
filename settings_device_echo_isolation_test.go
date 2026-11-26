@@ -24,10 +24,29 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	a.prefs.Interface.FavoriteModels = []string{
 		"codex:local-codex-model",
 		"claude:local-claude-model",
+		"claude:dev-claude-model",
 	}
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.BaseURL = "https://local-translate.example/v1"
 	a.prefs.Translation.Model = "local-translate-model"
+	a.gw.mu.Lock()
+	a.gw.nodeConfigs[localServerID] = kongd.NodeConfig{
+		Version: 2,
+		Translation: kongd.NodeTranslationServiceConfig{
+			Enabled: true,
+			BaseURL: "https://local-translate.example/v1",
+			Model:   "local-translate-model",
+		},
+	}
+	a.gw.nodeConfigs["dev-host"] = kongd.NodeConfig{
+		Version: 2,
+		Translation: kongd.NodeTranslationServiceConfig{
+			Enabled: true,
+			BaseURL: "https://dev-translate.example/v1",
+			Model:   "dev-translate-model",
+		},
+	}
+	a.gw.mu.Unlock()
 
 	a.server.connected = true
 	a.server.status = kongd.ServerStatus{
@@ -95,12 +114,12 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	})
 
 	// Remote "dev" host
-	a.hub.mu.Lock()
-	a.hub.hosts = []kongd.HostRecord{
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{
 		{ID: "dev-host", Label: "dev", Endpoints: []string{"https://10.0.0.2:8421"}},
 	}
-	a.hub.conns["dev-host"] = &serverConnState{
-		record:        a.hub.hosts[0],
+	a.gw.nodes["dev-host"] = &meshNodeState{serverConnState: serverConnState{
+		record:        a.gw.hosts[0],
 		connected:     true,
 		transportKind: "lan",
 		status: kongd.ServerStatus{
@@ -122,8 +141,8 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 			},
 		},
 		claudeLoaded: true,
-	}
-	a.hub.mu.Unlock()
+	}}
+	a.gw.mu.Unlock()
 
 	remoteIdx := agentsvc.IndexSnapshot{
 		Projects: []agentsvc.Project{
@@ -150,23 +169,12 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	devSt.statusLoaded = true
 	devSt.draftReady = true
 	devSt.status = kongd.ServerStatus{Running: true, Version: "0.9.9-dev"}
-	devSt.prefsLoaded = true
-	devPrefs := defaultPreferences()
-	devPrefs.Interface.FavoriteModels = []string{"claude:dev-claude-model"}
-	devPrefs.Translation.Enabled = true
-	devPrefs.Translation.BaseURL = "https://dev-translate.example/v1"
-	devPrefs.Translation.Model = "dev-translate-model"
-	devSt.prefs = devPrefs
 	devSt.codexBinaryLoaded = true
 	devSt.codexBinary = agentsvc.CodexBinaryState{
 		Driver:           agentsvc.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.200.0", // newer than 0.165.0
 		Phase:            agentsvc.BinaryPhaseIdle,
-	}
-	devSt.experimentalLoaded = true
-	devSt.experimental = agentsvc.ExperimentalState{
-		Config: agentsvc.ExperimentalConfig{PromptSuggestions: true},
 	}
 	return a, devSt
 }
@@ -243,20 +251,21 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 		t.Fatalf("local favorites leaked into dev-host scheduled task model picker, texts=%v", tt.Texts())
 	}
 
-	// Toggling a favorite in dev-host's editor must mutate devSt.prefs, NOT local a.prefs.
+	// Toggling a favorite in dev-host's editor removes it from the shared MeshProfile favorites
+	// without leaking local models into dev-host's filtered view.
 	a.settings.schedTasks.pickerScope = agentsvc.EngineClaude
 	a.settings.schedTasks.pickerFavOnly = false
 	tt.Frame()
 	if star, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentModelFavoriteRemove()); ok {
 		tt.ClickAt(star.Bounds.X+star.Bounds.W/2, star.Bounds.Y+star.Bounds.H/2)
 		tt.Frame()
-		if len(devSt.prefs.Interface.FavoriteModels) != 0 {
-			t.Fatalf("expected dev-host favorite to be removed, got %v", devSt.prefs.Interface.FavoriteModels)
-		}
-		if len(a.prefs.Interface.FavoriteModels) != 2 {
-			t.Fatalf("toggling dev-host favorite mutated local favorites: %v", a.prefs.Interface.FavoriteModels)
+		for _, fav := range a.prefs.Interface.FavoriteModels {
+			if fav == "claude:dev-claude-model" {
+				t.Fatalf("expected claude:dev-claude-model removed from favorites, got %v", a.prefs.Interface.FavoriteModels)
+			}
 		}
 	}
+	_ = devSt
 }
 
 func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testing.T) {
@@ -314,7 +323,10 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 		t.Fatalf("unexpected dev-host History Import options: %+v", opts)
 	}
 
-	// Translation card must echo dev-host's BaseURL and Model, and mutations must target devSt.prefs only.
+	// Translation card (under Plugins & Tools -> plugin_translation) echoes dev-host's
+	// machine-local NodeConfig BaseURL and Model without leaking local's gateway URL.
+	a.settings.navigate(settingsCategoryIndex("tools"))
+	a.settings.navigateSubpage("plugin_translation")
 	tt := testpreview.NewTester(t, a.settingsView, 920, 900)
 	tt.Frame()
 	if a.translation.baseURLDraft != "https://dev-translate.example/v1" {
@@ -323,25 +335,15 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 	if a.translation.modelDraft != "dev-translate-model" {
 		t.Fatalf("translation modelDraft = %q, want dev-host model", a.translation.modelDraft)
 	}
-	a.withTargetSettingsAction("dev-host", func() {
-		a.prefs.Translation.Enabled = false
-		a.preferencesChanged()
-	})
-	if devSt.prefs.Translation.Enabled {
-		t.Fatalf("expected dev-host translation Enabled=false after targeted toggle")
-	}
-	if !a.prefs.Translation.Enabled {
-		t.Fatalf("toggling dev-host translation mutated local Translation.Enabled")
-	}
 
-	// Switching back to local must immediately re-echo local's BaseURL and Model.
+	// Switching back to local immediately re-echoes local's NodeConfig BaseURL and Model.
 	a.selectSettingsTargetDevice(localServerID)
 	tt.Frame()
 	if a.translation.baseURLDraft != "https://local-translate.example/v1" {
 		t.Fatalf("translation baseURLDraft after switching back to local = %q, want local URL", a.translation.baseURLDraft)
 	}
-	if devSt.prefs.Translation.BaseURL != "https://dev-translate.example/v1" {
-		t.Fatalf("dev-host translation prefs mutated: %q", devSt.prefs.Translation.BaseURL)
+	if nc, ok := a.nodeConfigFor("dev-host"); !ok || nc.Translation.BaseURL != "https://dev-translate.example/v1" {
+		t.Fatalf("dev-host NodeConfig translation mutated: ok=%v nc=%+v", ok, nc.Translation)
 	}
 }
 
@@ -353,29 +355,41 @@ func TestSettingsAdvancedGeneralNotificationsScopedToDevice(t *testing.T) {
 	a.prefs.Updates.Channel = "stable"
 	a.prefs.Notifications.System = true
 	a.prefs.Interface.FontSize = 15
-	devSt.prefs.Updates.Channel = "beta"
-	devSt.prefs.Notifications.System = false
-	devSt.prefs.Interface.FontSize = 18
 	a.selectSettingsTargetDevice("dev-host")
 
 	tt := testpreview.NewTester(t, a.settingsView, 920, 760)
 
-	// 1. General -> Updates must NOT echo local Mac's pending update version/action for dev-host.
+	// 1. General is a global MeshProfile page (not node-scoped);
+	//    node-scoped pages like System & Creation (advanced) isolate local-only surfaces.
 	a.settings.navigate(settingsCategoryIndex("general"))
-	tt.Frame()
-	if tt.HasText("9.9.9-local-only") {
-		t.Fatalf("local updater availableVersion leaked into dev-host General -> Updates, texts=%v", tt.Texts())
+	if isNodeScopedSettingsPage("general", "") {
+		t.Fatal("General must be mesh-global, not node-scoped")
+	}
+	if !isNodeScopedSettingsPage("advanced", "") {
+		t.Fatal("Advanced must remain node-scoped")
 	}
 
-	// 2. Notifications must NOT echo local Mac's denied macOS system notification permission.
-	a.settings.navigate(settingsCategoryIndex("notifications"))
+	// 2. Sessions -> Advanced must echo mesh-wide PromptSuggestions from a.prefs
+	//    and must NOT echo local Codex <0.165 footnote when targeting dev-host.
+	a.prefs.Developer.PromptSuggestions = true
+	a.settings.navigate(settingsCategoryIndex("sessions"))
+	a.settings.navigateSubpage("sessions_advanced")
 	tt.Frame()
-	if tt.HasText(a.msg().NotifSystemPermission()) {
-		t.Fatalf("local macOS notification permission row leaked into dev-host Notifications, texts=%v", tt.Texts())
+	for range 6 {
+		if sw, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().ExperimentalPromptSuggestionsTitle()); ok && sw.Bounds.Y >= 40 && sw.Bounds.Y+sw.Bounds.H <= 750 {
+			break
+		}
+		tt.Scroll(500, 400, 0, 400)
+		tt.Frame()
+	}
+	if tt.HasText("0.100.0") {
+		t.Fatalf("local Codex version 0.100.0 leaked into dev-host Sessions -> Advanced footnote, texts=%v", tt.Texts())
+	}
+	if sw, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().ExperimentalPromptSuggestionsTitle()); !ok || !sw.Checked {
+		t.Fatalf("dev-host Prompt Suggestions switch ok=%v checked=%v, want true", ok, sw.Checked)
 	}
 
-	// 3. Advanced & Developer must NOT echo local Creation Mode, local Codex <0.165 footnote, or local Logs storage,
-	//    and Labs Prompt Suggestions must echo devSt.experimental.Config.PromptSuggestions (true, while local is false).
+	// 3. System & Creation (advanced) is node-scoped and must NOT echo local Creation Mode or local Logs storage.
 	a.settings.navigate(settingsCategoryIndex("advanced"))
 	tt.Frame()
 	if tt.HasText(a.msg().CreationDevCardTitle()) {
@@ -384,36 +398,7 @@ func TestSettingsAdvancedGeneralNotificationsScopedToDevice(t *testing.T) {
 	if tt.HasText(a.msg().LogsStorageTitle()) {
 		t.Fatalf("local Logs storage section leaked into dev-host Advanced settings, texts=%v", tt.Texts())
 	}
-	if tt.HasText("0.100.0") {
-		t.Fatalf("local Codex version 0.100.0 leaked into dev-host Labs footnote, texts=%v", tt.Texts())
-	}
-	if sw, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().ExperimentalPromptSuggestionsTitle()); !ok || !sw.Checked {
-		t.Fatalf("dev-host Prompt Suggestions switch ok=%v checked=%v, want true", ok, sw.Checked)
-	}
-
-	// 4. Remote updateChannelChanged, notificationPreferencesChanged, and resetAllSettings must NOT mutate local state.
-	a.withTargetSettingsAction("dev-host", func() {
-		a.prefs.Updates.Channel = "stable"
-		a.updateChannelChanged()
-		a.prefs.Notifications.System = true
-		a.notificationPreferencesChanged()
-		a.resetAllSettings(tt.Now())
-	})
-	if a.updater.phase != updatePhaseAvailable || a.updater.availableVersion != "9.9.9-local-only" {
-		t.Fatalf("remote updateChannelChanged mutated local updater: phase=%v ver=%q", a.updater.phase, a.updater.availableVersion)
-	}
-	if a.prefs.Interface.FontSize != 15 {
-		t.Fatalf("remote resetAllSettings mutated local FontSize: got %v, want 15", a.prefs.Interface.FontSize)
-	}
-	if devSt.prefs.Interface.FontSize == 18 {
-		t.Fatalf("remote resetAllSettings did not reset devSt.prefs.Interface.FontSize")
-	}
-	// Reset completion banner must be scoped to dev-host and NOT echo on local.
-	a.selectSettingsTargetDevice(localServerID)
-	tt.Frame()
-	if tt.HasText(a.msg().AdvancedResetDone()) {
-		t.Fatalf("dev-host reset-done footnote leaked onto local Advanced settings")
-	}
+	_ = devSt
 }
 
 func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
@@ -432,37 +417,8 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	devSt.draft.IrohRelays = []kongd.CustomIrohRelay{
 		{ID: "r-dev", Name: "Dev Relay", URL: "https://dev-relay.example", Enabled: true},
 	}
-	devSt.prefs.Interface.Language = "" // Follow System on dev
-	devSt.prefs.Interface.Scheme = 1    // Remote is Light
-	devSt.prefs.Interface.ShellTheme = "Use theme"
-	devSt.prefs.Interface.Material = 0
-	devSt.prefs.Interface.Density = 0
-	devSt.prefs.Interface.Motion = int(motionOverdrive)
-	devSt.prefs.Interface.SidebarWidth = 310
-	devCustom := newImportedTheme("Dev Custom Dark")
-	devCustom.ID = "custom-dev"
-	devCustom.Appearance = "dark"
-	devSt.prefs.Themes.Custom = []AppTheme{devCustom}
-	// Simulate stale r.mirrors (zeros/defaults) before an action runs.
-	devSt.mirrors = settingsUIMirrors{material: 1, density: 1, motion: int(motionOff), sidebarWidth: 200}
-
-	// 1. withTargetSettingsAction must sync mirrors from devSt.prefs first (not clobber them),
-	//    and currentLocale() must stay on local "en" even if dev has "zh-Hans".
-	devSt.prefs.Interface.Language = "zh-Hans"
-	a.withTargetSettingsAction("dev-host", func() {
-		if got := a.currentLocale(); got != "en" {
-			t.Fatalf("currentLocale() inside remote action = %q, want local %q", got, "en")
-		}
-		a.prefs.Interface.FontSize = 17
-		a.preferencesChanged()
-	})
-	if devSt.prefs.Interface.Material != 0 || devSt.prefs.Interface.Motion != int(motionOverdrive) || devSt.prefs.Interface.SidebarWidth != 310 {
-		t.Fatalf("stale r.mirrors clobbered remote prefs: mat=%d motion=%d sw=%v",
-			devSt.prefs.Interface.Material, devSt.prefs.Interface.Motion, devSt.prefs.Interface.SidebarWidth)
-	}
-	devSt.prefs.Interface.Language = ""
-
-	// 2. Global settingsError must be scoped to its originating device.
+	// 1. Navigate to a node-scoped category (Devices) and verify settingsError is scoped per device.
+	a.settings.navigate(settingsCategoryIndex("devices"))
 	a.setSettingsErrorForServer("dev-host", "dev-only-error")
 	a.selectSettingsTargetDevice(localServerID)
 	if got := a.settingsErrorText(a.msg()); got != "" {
@@ -474,55 +430,22 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	}
 	a.clearSettingsError()
 
-	// 3. Devices: personalIrohRelaysSnapshot under dev-host must NOT echo local a.server.draft.IrohRelays.
-	a.withTargetSettingsPrefs(func() {
-		relays, _ := a.personalIrohRelaysSnapshot()
-		if len(relays) != 1 || relays[0].Name != "Dev Relay" {
-			t.Fatalf("remote personalIrohRelaysSnapshot = %+v, want Dev Relay only", relays)
-		}
-	})
+	// 2. Devices: personalIrohRelaysSnapshot under dev-host must NOT echo local a.server.draft.IrohRelays.
+	relays, _ := a.personalIrohRelaysSnapshot()
+	if len(relays) != 1 || relays[0].Name != "Dev Relay" {
+		t.Fatalf("remote personalIrohRelaysSnapshot = %+v, want Dev Relay only", relays)
+	}
 
-	// 4. General: Follow System must not echo local autonym, and local-only Onboarding/Screensaver Start are hidden.
+	// 3. Appearance & General are global MeshProfile tabs (consistent across mesh nodes).
 	tt := testpreview.NewTester(t, a.settingsView, 920, 900)
-	a.settings.navigate(settingsCategoryIndex("general"))
-	tt.Frame()
-	if tt.HasText(a.msg().LanguageFollowSystemDesc(a.msg().LanguageAutonymEn())) {
-		t.Fatalf("remote General language description leaked local Mac autonym")
-	}
-	if tt.HasText(a.msg().OnboardingSettingsOpen()) {
-		t.Fatalf("local-only Onboarding Open button leaked onto dev-host General page")
-	}
-	if tt.HasText(a.msg().ScreensaverSettingsStart()) {
-		t.Fatalf("local-only Screensaver Start button leaked onto dev-host General page")
-	}
-
-	// 5. Appearance: custom themes with equal count (1 vs 1) must NOT collide across devices!
-	//    Warm local cache first, then inspect dev-host.
-	a.selectSettingsTargetDevice(localServerID)
 	a.settings.navigate(settingsCategoryIndex("appearance"))
 	tt.Frame()
 	if !tt.HasText("Local Custom Dark") {
-		t.Fatalf("expected local custom theme on local Appearance page")
-	}
-	a.selectSettingsTargetDevice("dev-host")
-	tt.Frame()
-	if !tt.HasText("Dev Custom Dark") {
-		t.Fatalf("expected Dev Custom Dark on dev-host Appearance page, texts=%v", tt.Texts())
-	}
-	if tt.HasText("Local Custom Dark") {
-		t.Fatalf("Local Custom Dark leaked into dev-host Appearance page via sortedThemes cache")
+		t.Fatalf("expected MeshProfile custom theme on Appearance page")
 	}
 
-	// 6. Workspace -> Panes: local-only Apply Golden Ratio button must be hidden on dev-host.
-	a.settings.navigate(settingsCategoryIndex("workspace"))
-	a.settings.navigateSubpage("panes")
-	tt.Frame()
-	if tt.HasText(a.msg().PanesApplyGoldenBtn()) {
-		t.Fatalf("local-only Apply Golden Ratio button leaked onto dev-host Workspace -> Panes")
-	}
-
-	// 7. Integrations: agentModelDisplayLabelForEngine must resolve remote Codex model,
-	//    Translation drafts must resync when devSt.prefsLoaded transitions false -> true,
+	// 4. Integrations: agentModelDisplayLabelForEngine must resolve remote Codex model,
+	//    Translation drafts must resync when dev-host NodeConfig arrives asynchronously,
 	//    and History Import / Profile status errors must be isolated per device.
 	a.applyCodexStatus("dev-host", agentsvc.DaemonStatus{
 		Running: true,
@@ -537,18 +460,25 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 		t.Fatalf("agentModelDisplayLabelForEngine(dev-host, codex, default) = %q, want Dev Codex Model", got)
 	}
 
-	// Simulate async Translation prefs load transition (false -> true):
-	devSt.prefsLoaded = false
-	devSt.prefs.Translation.BaseURL = ""
-	devSt.prefs.Translation.Model = ""
+	// Simulate async NodeConfig translation load transition (not loaded -> loaded):
+	a.gw.mu.Lock()
+	delete(a.gw.nodeConfigs, "dev-host")
+	a.gw.mu.Unlock()
 	a.translation.draftsInitialized = false
-	a.ensureTranslationSettingsDrafts("dev-host", &devSt.prefs)
-	devSt.prefsLoaded = true
-	devSt.prefs.Translation.BaseURL = "https://dev-async.example/v1"
-	devSt.prefs.Translation.Model = "dev-async-model"
-	a.ensureTranslationSettingsDrafts("dev-host", &devSt.prefs)
+	a.ensureTranslationSettingsDrafts("dev-host", &a.prefs)
+	a.gw.mu.Lock()
+	a.gw.nodeConfigs["dev-host"] = kongd.NodeConfig{
+		Version: 2,
+		Translation: kongd.NodeTranslationServiceConfig{
+			Enabled: true,
+			BaseURL: "https://dev-async.example/v1",
+			Model:   "dev-async-model",
+		},
+	}
+	a.gw.mu.Unlock()
+	a.ensureTranslationSettingsDrafts("dev-host", &a.prefs)
 	if a.translation.baseURLDraft != "https://dev-async.example/v1" || a.translation.modelDraft != "dev-async-model" {
-		t.Fatalf("translation drafts stayed stale after async remote prefs load: base=%q model=%q",
+		t.Fatalf("translation drafts stayed stale after async NodeConfig load: base=%q model=%q",
 			a.translation.baseURLDraft, a.translation.modelDraft)
 	}
 
@@ -562,20 +492,14 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 		t.Fatalf("dev-host profile error leaked to local")
 	}
 
-	// 8. Terminal: preview card must reflect remote Scheme=1 (Light), NOT local Dark.
-	a.settings.navigate(settingsCategoryIndex("terminal"))
-	tt.Frame()
-	if !tt.HasText(a.msg().SchemeLight()) {
-		t.Fatalf("expected Light terminal preview badge for dev-host (Scheme=1), texts=%v", tt.Texts())
-	}
-
-	// 9. Shortcuts: navigating from shortcuts -> integrations must cancel recording.
-	a.settings.navigate(settingsCategoryIndex("shortcuts"))
+	// 9. Shortcuts (under General -> shortcuts subpage): navigating away to agents must cancel recording.
+	a.settings.navigate(settingsCategoryIndex("general"))
+	a.settings.navigateSubpage("shortcuts")
 	a.shortcuts.recording = "client.font.increase"
-	a.settings.navigate(settingsCategoryIndex("integrations"))
+	a.settings.navigate(settingsCategoryIndex("agents"))
 	a.shortcutSettingsDidNavigate()
 	if a.shortcuts.recording != "" {
-		t.Fatalf("expected shortcutSettingsDidNavigate() to cancel recording on navigating to integrations")
+		t.Fatalf("expected shortcutSettingsDidNavigate() to cancel recording on navigating to agents")
 	}
 
 	// 10. Archive & transient dialogs: switching device clears transient dialogs/queries, and disconnect invalidates remote *Loaded caches.
@@ -588,7 +512,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 		t.Fatalf("selectSettingsTargetDevice left stale transient modal/query state")
 	}
 	a.invalidateRemoteDeviceSettingsCache("dev-host")
-	if devSt.prefsLoaded || devSt.statusLoaded || devSt.codexBinaryLoaded || devSt.experimentalLoaded {
+	if devSt.statusLoaded || devSt.codexBinaryLoaded {
 		t.Fatalf("invalidateRemoteDeviceSettingsCache did not clear *Loaded flags")
 	}
 }
@@ -625,11 +549,11 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	}
 
 	// 2. Model picker renders calm Loading indicator when engine catalog is actively fetching.
-	a.hub.mu.Lock()
-	a.hub.conns["dev-host"].daemonStatus = agentsvc.DaemonStatus{}
-	a.hub.conns["dev-host"].daemonLoaded = false
-	a.hub.conns["dev-host"].daemonLoading = true
-	a.hub.mu.Unlock()
+	a.gw.mu.Lock()
+	a.gw.nodes["dev-host"].daemonStatus = agentsvc.DaemonStatus{}
+	a.gw.nodes["dev-host"].daemonLoaded = false
+	a.gw.nodes["dev-host"].daemonLoading = true
+	a.gw.mu.Unlock()
 
 	if !a.modelCatalogLoadingForEngine("dev-host", agentsvc.EngineCodex) {
 		t.Fatal("expected modelCatalogLoadingForEngine(dev-host, codex) == true while daemonLoading")
@@ -666,7 +590,7 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	}
 
 	// 4. Remote codex_status_changed push must update dev-host without touching local.
-	a.handleRemoteHostEvent("dev-host", a.serverGenFor("dev-host"), kongd.SequencedEvent{
+	a.handleMeshNodeEvent("dev-host", kongd.SequencedEvent{
 		Type: "codex_status_changed",
 		Data: []byte(`{"running":true,"codex_path":"/srv/bin/codex-v2","models":[{"model":"dev-codex-v2","display_name":"Dev Codex V2","is_default":true}]}`),
 	})

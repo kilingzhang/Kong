@@ -560,8 +560,8 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 	a.extUI.dispatchMain = enqueue
 	a.agent.binaryDispatchMain = enqueue
 
-	// Tall viewport so CLI Runtimes + Extension Plugins + diagnostics are all visible without clipping.
-	tt := testpreview.NewTester(t, a.settingsView, 980, 1280)
+	// Tall viewport so Extension Plugins + Advanced plugin diagnostics are visible without clipping.
+	tt := testpreview.NewTester(t, a.settingsView, 980, 1680)
 	pumpUntil := func(timeout time.Duration, pred func() bool) {
 		t.Helper()
 		deadline := time.Now().Add(timeout)
@@ -576,13 +576,13 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 		t.Fatalf("timed out waiting for UI condition; visible texts=%v", tt.Texts())
 	}
 
-	click(t, tt, "Integrations")
+	click(t, tt, "Plugins & Tools")
 	drain()
 	tt.Frame()
 
-	for _, want := range []string{"Extension Plugins", "Ryugi", "by Innei", "Install"} {
+	for _, want := range []string{"Extension Plugins", "Ryugi", "Install"} {
 		if !tt.HasText(want) {
-			t.Fatalf("missing uninstalled Ryugi text %q in Settings -> Integrations; texts=%v", want, tt.Texts())
+			t.Fatalf("missing uninstalled Ryugi text %q in Settings -> Plugins & Tools; texts=%v", want, tt.Texts())
 		}
 	}
 	for _, label := range tt.Texts() {
@@ -592,12 +592,17 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 	}
 	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-uninstalled-en")
 
-	// Click Install -> installs official Ryugi bundle into isolated StateDir.
+	// Click Install -> installs official Ryugi bundle into isolated StateDir, then drill into Manage subpage.
 	click(t, tt, "Install")
 	pumpUntil(25*time.Second, func() bool {
+		return tt.HasText("Manage")
+	})
+	click(t, tt, "Manage")
+	pumpUntil(5*time.Second, func() bool {
 		return tt.HasText("Workflow Mode") && tt.HasText("Full Workflow (All 10 Skills)") &&
 			tt.HasText("New Artifact Display") && tt.HasText("Preview in the Conversation") &&
-			tt.HasText("Diagnostics") && tt.HasText("Uninstall") && tt.HasText("Bundled runtime v1.102.9")
+			tt.HasText("Diagnostics") && tt.HasText("Uninstall") && tt.HasText("Bundled runtime v1.102.9") &&
+			tt.HasText("by Innei")
 	})
 	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-installed-en")
 
@@ -611,7 +616,7 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
 	for _, wantZH := range []string{
-		"扩展插件", "Ryugi", "作者：Innei", "工作流模式", "全套工程流程（全部 10 个 Skill）",
+		"插件与工具", "Ryugi", "作者：Innei", "工作流模式", "全套工程流程（全部 10 个 Skill）",
 		"新产物展示方式", "在会话中预览", "运行自检", "卸载",
 	} {
 		if !tt.HasText(wantZH) {
@@ -647,8 +652,9 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	defer cleanup()
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	tt := testpreview.NewTester(t, a.settingsView, 960, 1280)
-	click(t, tt, "Integrations")
+	tt := testpreview.NewTester(t, a.settingsView, 960, 1680)
+	click(t, tt, "Plugins & Tools")
+	a.settings.navigateSubpage("plugin_ryugi")
 	setStatus := func(state, detail string) {
 		t.Helper()
 		ext := kongd.ExtensionStatusInfo{
@@ -658,12 +664,9 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 				Enabled:        true,
 				Source:         "official_catalog",
 			},
-			CanRollback:            true,
-			PreviousVer:            "1.102.8+artifacts.2.3.0",
-			RuntimeVersion:         "2.4.0",
-			PreviousRuntimeVersion: "2.3.0",
-			UpdateState:            state,
-			UpdateError:            detail,
+			RuntimeVersion: "2.4.0",
+			UpdateState:    state,
+			UpdateError:    detail,
 		}
 		a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{ext}, nil)
 		tt.Frame()
@@ -679,25 +682,40 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 
 	setStatus("waiting_for_idle", "")
 	mustHave("v1.102.9", "Bundled runtime v2.4.0", "Waiting for Ryugi activity to finish before updating",
-		"Check for Updates", "Restore Previous Plugin and Runtime")
+		"Force Restart & Update")
+	if tt.HasText("Restore Previous Plugin and Runtime") {
+		t.Fatal("rollback button should not appear in Ryugi settings")
+	}
+	if tt.HasText("Check for Updates") {
+		t.Fatal("waiting_for_idle should show Force Restart & Update instead of Check for Updates")
+	}
 	if tt.HasText("v1.102.9+artifacts.2.4.0") {
 		t.Fatal("storage version appeared in Ryugi settings")
 	}
 	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-update-waiting-en")
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.Frame()
+	mustHave("内置运行时 v2.4.0", "正在等待 Ryugi 完成当前活动，随后自动更新", "强制重启更新")
+	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-update-waiting-zh")
+	a.prefs.Interface.Language = "en"
+	tt.Frame()
 
 	setStatus("checking", "")
 	mustHave("Checking for updates…")
 	setStatus("applying", "")
 	mustHave("Installing update…")
 	setStatus("current", "")
-	mustHave("Up to date")
+	mustHave("Up to date", "Check for Updates")
 	setStatus("updated", "")
 	mustHave("Update installed")
 	setStatus("failed", "Release server unavailable")
-	mustHave("Update failed", "Release server unavailable")
+	mustHave("Update failed", "Release server unavailable", "Check for Updates", "Force Restart & Update")
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
-	mustHave("内置运行时 v2.4.0", "更新失败", "检查更新", "恢复上一版插件和运行时")
+	mustHave("内置运行时 v2.4.0", "更新失败", "检查更新", "强制重启更新")
+	if tt.HasText("恢复上一版插件和运行时") {
+		t.Fatal("rollback button should not appear in localized Ryugi settings")
+	}
 	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-update-failed-zh")
 
 	a.prefs.Interface.Language = "en"
@@ -709,19 +727,17 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 
 	setStatus("current", "")
 	a.server.client = cli
-	called := make(chan string, 1)
-	completed := make(chan func(), 1)
+	called := make(chan kongd.PluginCheckUpdateInput, 2)
+	completed := make(chan func(), 2)
 	a.extUI.dispatchMain = func(fn func()) { completed <- fn }
 	updated, _ := a.installedExtensionByID("ryugi")
 	updated.UpdateState = "updated"
 	srv.RegisterMethod("plugin.check_update", "Check for an update", true, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
-		var in struct {
-			ID string `json:"id"`
-		}
+		var in kongd.PluginCheckUpdateInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongd.NewAPIError(kongd.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
 		}
-		called <- in.ID
+		called <- in
 		return updated, nil
 	})
 	srv.RegisterMethod("plugin.catalog", "Read extension status", false, func(context.Context, kongd.Principal, json.RawMessage) (any, *kongd.APIError) {
@@ -730,9 +746,9 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	click(t, tt, "Check for Updates")
 	mustHave("Checking for updates…")
 	select {
-	case id := <-called:
-		if id != "ryugi" {
-			t.Fatalf("checked extension %q, want ryugi", id)
+	case req := <-called:
+		if req.ID != "ryugi" || req.Force {
+			t.Fatalf("checked extension %+v, want ryugi with force=false", req)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("manual update check RPC did not arrive")
@@ -745,6 +761,76 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	}
 	tt.Frame()
 	mustHave("Update installed")
+
+	// Waiting for idle -> clicking Force Restart & Update sends force=true and refreshes catalog.
+	setStatus("waiting_for_idle", "")
+	click(t, tt, "Force Restart & Update")
+	mustHave("Installing update…")
+	select {
+	case req := <-called:
+		if req.ID != "ryugi" || !req.Force {
+			t.Fatalf("forced update sent %+v, want ryugi with force=true", req)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("forced update RPC did not arrive")
+	}
+	select {
+	case finish := <-completed:
+		finish()
+	case <-time.After(5 * time.Second):
+		t.Fatal("forced update did not refresh the extension catalog")
+	}
+	tt.Frame()
+	mustHave("Update installed")
+
+	// When an update changes Ryugi's runtime version while a preview tab is open,
+	// applyExtensionsSnapshot must automatically reload the preview with a fresh ticket.
+	reloadedTickets := make(chan kongd.PluginIssueViewTicketInput, 1)
+	srv.RegisterMethod("plugin.view_ticket", "Issue refreshed ticket", false, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
+		var in kongd.PluginIssueViewTicketInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, kongd.NewAPIError(kongd.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+		}
+		reloadedTickets <- in
+		return kongd.PluginIssueViewTicketOutput{Ticket: "fresh-ticket", ProjectRoot: in.ProjectRoot}, nil
+	})
+	preview := &extensionArtifactPreview{
+		serverID: localServerID,
+		card:     agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: "/tmp/demo"},
+	}
+	a.extUI.actionWindows = map[extensionActionWindowKey]*rightPanelSurface{
+		{pluginID: "ryugi", actionID: "home"}: {
+			Kind:             rpKindBrowser,
+			Title:            "Ryugi",
+			BrowserURL:       "http://127.0.0.1:41234/",
+			SidebarAction:    &kongd.ExtensionSidebarAction{ID: "home", Label: "Ryugi", RouteKind: "hub"},
+			ExtensionPreview: preview,
+		},
+	}
+	upgraded := updated
+	upgraded.Manifest = &kongd.ExtensionManifest{
+		UI: &kongd.ExtensionUISpec{
+			SidebarActions: []kongd.ExtensionSidebarAction{{ID: "home", Label: "Ryugi", RouteKind: "hub"}},
+		},
+	}
+	upgraded.Record.CurrentVersion = "1.102.9+artifacts.2.5.0"
+	upgraded.RuntimeVersion = "2.5.0"
+	a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{upgraded}, nil)
+	select {
+	case req := <-reloadedTickets:
+		if req.PluginID != "ryugi" || req.SidebarActionID != "home" {
+			t.Fatalf("unexpected preview reload ticket request: %+v", req)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("open Ryugi preview was not reloaded after runtime update")
+	}
+	select {
+	case finish := <-completed:
+		finish()
+	case <-time.After(5 * time.Second):
+		t.Fatal("preview reload did not finish")
+	}
+	a.extUI.bridge.ClosePlugin("ryugi")
 }
 
 func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
@@ -992,7 +1078,7 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			a.prefs.Interface.Language = "en"
 			a.motion = int(motionOff)
 			const serverID = "ryugi-remote-test"
-			a.hub.conns[serverID] = &serverConnState{client: cli, connected: true}
+			a.gw.nodes[serverID] = &meshNodeState{serverConnState: serverConnState{client: cli, connected: true}}
 			defer a.extUI.bridge.ClosePlugin("")
 			updates := make(chan func(), 4)
 			a.extUI.dispatchMain = func(fn func()) { updates <- fn }
@@ -1096,5 +1182,136 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 				t.Fatalf("closing the larger view did not return the page to the chat, texts=%v", tt.Texts())
 			}
 		})
+	}
+}
+
+func TestExtensionsChangedInvalidatesClientSkillsCache(t *testing.T) {
+	a := newApp()
+	const remoteServer = "srv-remote-skills"
+	localProjID := "proj-local"
+	remoteProjID := qualifyServerEntityID(remoteServer, "proj-remote")
+
+	a.agent.skillsByProject[localProjID] = []agentsvc.SkillMeta{
+		{Name: "artifacts", Enabled: true},
+		{Name: "brainstorming", Enabled: true},
+	}
+	a.agent.skillsLoading[localProjID] = true
+	a.agent.skillsByProject[remoteProjID] = []agentsvc.SkillMeta{
+		{Name: "artifacts", Enabled: true},
+		{Name: "brainstorming", Enabled: true},
+	}
+	a.agent.skillsLoading[remoteProjID] = true
+
+	// Local extensions_changed clears only local project skill caches and bumps local generation.
+	snapBytes, err := json.Marshal(kongd.PluginCatalogOutput{
+		Extensions: []kongd.ExtensionStatusInfo{{
+			Record: kongd.ExtensionRecord{
+				ID:       "ryugi",
+				Enabled:  true,
+				State:    kongd.ExtStateActive,
+				Settings: map[string]string{"skills_profile": "artifacts_only"},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.handleExtensionsChangedEvent(snapBytes)
+
+	if _, ok := a.agent.skillsByProject[localProjID]; ok {
+		t.Fatal("expected local skillsByProject entry to be invalidated on local extensions_changed")
+	}
+	if a.agent.skillsLoading[localProjID] {
+		t.Fatal("expected local skillsLoading flag to be cleared on local extensions_changed")
+	}
+	if a.agent.skillsCacheGen[localServerID] != 1 {
+		t.Fatalf("expected local skillsCacheGen=1, got %d", a.agent.skillsCacheGen[localServerID])
+	}
+	if _, ok := a.agent.skillsByProject[remoteProjID]; !ok {
+		t.Fatal("expected remote skillsByProject entry to remain intact on local extensions_changed")
+	}
+
+	// Remote invalidation clears only that remote host's skill caches.
+	a.invalidateAgentSkillsForServer(remoteServer)
+	if _, ok := a.agent.skillsByProject[remoteProjID]; ok {
+		t.Fatal("expected remote skillsByProject entry to be invalidated")
+	}
+	if a.agent.skillsLoading[remoteProjID] {
+		t.Fatal("expected remote skillsLoading flag to be cleared")
+	}
+	if a.agent.skillsCacheGen[remoteServer] != 1 {
+		t.Fatalf("expected remote skillsCacheGen=1, got %d", a.agent.skillsCacheGen[remoteServer])
+	}
+}
+
+func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	srv, cli, _, cleanup := startIsolatedTestKongd(t)
+	defer cleanup()
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.server.client = cli
+	a.agent.skillsByProject["proj-local"] = []agentsvc.SkillMeta{
+		{Name: "artifacts", Enabled: true},
+		{Name: "brainstorming", Enabled: true},
+	}
+	ext := kongd.ExtensionStatusInfo{
+		Record: kongd.ExtensionRecord{
+			ID:             "ryugi",
+			CurrentVersion: "1.105.3-kong.1",
+			Enabled:        true,
+			State:          kongd.ExtStateActive,
+			Source:         "official_catalog",
+			Settings:       map[string]string{"skills_profile": "full_workflow"},
+		},
+		RuntimeVersion: "1.105.4",
+	}
+	a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{ext}, nil)
+
+	configured := make(chan kongd.PluginConfigureInput, 2)
+	completed := make(chan func(), 2)
+	a.extUI.dispatchMain = func(fn func()) { completed <- fn }
+	srv.RegisterMethod("plugin.configure", "Configure plugin", true, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
+		var in kongd.PluginConfigureInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, kongd.NewAPIError(kongd.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+		}
+		configured <- in
+		ext.Record.Settings["skills_profile"] = in.Settings["skills_profile"]
+		return ext, nil
+	})
+	srv.RegisterMethod("plugin.catalog", "Read extension catalog", false, func(context.Context, kongd.Principal, json.RawMessage) (any, *kongd.APIError) {
+		return kongd.PluginCatalogOutput{Extensions: []kongd.ExtensionStatusInfo{ext}}, nil
+	})
+
+	a.configureTargetExtensionSetting("ryugi", "skills_profile", "artifacts_only")
+
+	// Before the RPC even returns, cached UI setting and client skills cache must update immediately,
+	// without putting the card into a blocking "Working..." busy state.
+	gotExt, ok := a.installedExtensionByID("ryugi")
+	if !ok || gotExt.Record.Settings["skills_profile"] != "artifacts_only" {
+		t.Fatalf("expected optimistic skills_profile=artifacts_only, got %+v", gotExt.Record.Settings)
+	}
+	if a.extUI.busyID != "" {
+		t.Fatalf("workflow mode switch should not replace header toggle with busy spinner; busyID=%q", a.extUI.busyID)
+	}
+	if _, stillCached := a.agent.skillsByProject["proj-local"]; stillCached {
+		t.Fatal("expected client skills cache to invalidate immediately upon switching workflow mode")
+	}
+
+	select {
+	case req := <-configured:
+		if req.ID != "ryugi" || req.Settings["skills_profile"] != "artifacts_only" {
+			t.Fatalf("unexpected plugin.configure payload: %+v", req)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("plugin.configure RPC did not arrive")
+	}
+	select {
+	case finish := <-completed:
+		finish()
+	case <-time.After(5 * time.Second):
+		t.Fatal("plugin.configure UI callback did not run")
 	}
 }

@@ -97,6 +97,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 	a.settings.wasStacked = true
 	a.settings.showCategories = false
 	a.settings.selected = settingsCategoryIndex("appearance")
+	a.settings.navigateSubpage("appearance_advanced")
 	tt.SetSize(393, 852)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()

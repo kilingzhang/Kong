@@ -47,16 +47,16 @@ func (a *app) readAgentMemorySources(card *agentMemoryCitationCard, serverID str
 	read := &agentMemorySourceRead{}
 	card.read = read
 	entries = slices.Clone(entries)
-	client := a.serverClientFor(serverID)
+	hasBackend := a.hasControlBackendFor(serverID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var sources []agentsvc.MemoryCitationSource
-		if client != nil {
-			if _, err := client.Call(ctx, "agent.memory_citations.read", entries, &sources); err != nil {
+		if hasBackend {
+			if _, err := a.callServerNode(ctx, serverID, "agent.memory_citations.read", entries, &sources); err != nil {
 				sources = nil
 			}
-		} else if serverID == localServerID {
+		} else if serverID == localServerID && !a.runtimeReady {
 			sources = agentsvc.ReadMemoryCitationSources(ctx, entries)
 		}
 		mygo.RunOnMain(func() {

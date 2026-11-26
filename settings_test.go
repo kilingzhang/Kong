@@ -26,29 +26,31 @@ func settingsCategoryIndexForTest(id string) int {
 func TestSettingsNavigationSearchAndAppearance(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
-	click(t, tt, "Appearance & Themes")
+	tt := testpreview.NewTester(t, a.settingsView, 893, 900)
+	click(t, tt, "Appearance")
+	a.settings.navigateSubpage("appearance_advanced")
+	tt.Frame()
 	click(t, tt, "Classic")
 	if a.material != 1 {
 		t.Fatal("style not applied")
 	}
-	click(t, tt, "Workspace & Layout")
+	click(t, tt, "Sessions")
 	click(t, tt, "Back")
 	if a.settings.selected != settingsCategoryIndex("appearance") {
 		t.Fatal("back did not restore appearance")
 	}
-	click(t, tt, "Workspace & Layout")
-	a.settings.navigateSubpage("tabs")
+	click(t, tt, "Sessions")
+	a.settings.navigateSubpage("archive")
 	tt.Frame()
-	if !tt.HasText("Tab icons") {
-		t.Fatal("tab customization missing")
+	if !tt.HasText(a.msg().ArchiveNoThreads()) {
+		t.Fatalf("archive subpage missing empty state, texts=%v", tt.Texts())
 	}
 	click(t, tt, "Back")
 	if a.settings.subpage != "" {
 		t.Fatal("back did not restore parent")
 	}
 	click(t, tt, "Forward")
-	if a.settings.subpage != "tabs" {
+	if a.settings.subpage != "archive" {
 		t.Fatal("forward lost subpage")
 	}
 	click(t, tt, "General")
@@ -58,13 +60,13 @@ func TestSettingsNavigationSearchAndAppearance(t *testing.T) {
 	click(t, tt, "Search Settings")
 	tt.Type("terminal")
 	tt.Frame()
-	if _, ok := tt.Find("Integrations"); ok {
+	if _, ok := tt.Find("Appearance"); ok {
 		t.Fatal("search did not filter")
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.settings.selected != settingsCategoryIndex("terminal") {
-		t.Fatal("search submission failed")
+	if a.settings.selected != settingsCategoryIndex("tools") {
+		t.Fatalf("search submission navigated to %d, want tools (%d)", a.settings.selected, settingsCategoryIndex("tools"))
 	}
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("no-such-setting")
@@ -242,81 +244,44 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 		a.settings.navigate(i)
 		save(category.id)
 	}
-	a.settings.navigate(settingsCategoryIndexForTest("notifications"))
-	prevSounds := a.prefs.Notifications.Sounds
-	a.prefs.Notifications.Sounds = false
-	save("notifications-sounds-off")
-	a.prefs.Notifications.Sounds = prevSounds
-	prevTabs := a.prefs.Notifications.Tabs
-	a.prefs.Notifications.Tabs = false
-	tt.Advance(300 * time.Millisecond)
-	save("notifications-tabs-off")
-	a.prefs.Notifications.Tabs = prevTabs
-	tt.Advance(300 * time.Millisecond)
-	a.settings.navigate(settingsCategoryIndexForTest("notifications"))
-	tt.Frame()
-	tt.Scroll(500, 300, 0, 1600)
-	a.notices.permission = "not-determined"
-	save("notifications-bottom-undetermined")
-	a.notices.permission = "denied"
-	save("notifications-bottom-denied")
-	prevDone := a.prefs.Notifications.Done.Enabled
-	a.prefs.Notifications.Done.Enabled = false
-	tt.Advance(300 * time.Millisecond)
-	save("notifications-terminal-needs-done")
-	a.prefs.Notifications.Done.Enabled = prevDone
-	tt.Advance(300 * time.Millisecond)
-	a.notices.permission = ""
-	tt.Scroll(500, 300, 0, -1600)
-	// General bottom scroll (Startup, Screensaver, Updates)
-	a.settings.navigate(settingsCategoryIndexForTest("general"))
-	tt.Frame()
-	tt.Scroll(500, 300, 0, 1400)
-	save("general-scroll-bottom")
-	tt.Scroll(500, 300, 0, -1400)
+	// Render key A+C drill-down subpages (Light EN)
+	subpageShots := []struct {
+		cat, sub, name string
+	}{
+		{"general", "notifications", "subpage-notifications"},
+		{"general", "shortcuts", "subpage-shortcuts"},
+		{"general", "updates", "subpage-updates"},
+		{"general", "general_advanced", "subpage-general-advanced"},
+		{"appearance", "appearance_advanced", "subpage-appearance-advanced"},
+		{"agents", "agent_claude", "subpage-agent-claude"},
+		{"agents", "agent_profiles", "subpage-agent-profiles"},
+		{"sessions", "archive", "subpage-archive"},
+		{"sessions", "import_history", "subpage-import-history"},
+		{"sessions", "worktrees", "subpage-worktrees"},
+		{"sessions", "sessions_advanced", "subpage-sessions-advanced"},
+		{"tools", "plugin_ryugi", "subpage-plugin-ryugi"},
+		{"tools", "plugin_translation", "subpage-plugin-translation"},
+		{"tools", "mobile_devices", "subpage-mobile-devices"},
+		{"tools", "terminal", "subpage-terminal"},
+		{"devices", "shared_desktop", "subpage-shared-desktop"},
+		{"devices", "network_advanced", "subpage-network-advanced"},
+		{"advanced", "creative_workshop", "subpage-dev-timeline"},
+		{"advanced", "system_advanced", "subpage-system-advanced"},
+	}
+	for _, sc := range subpageShots {
+		a.settings.navigate(settingsCategoryIndexForTest(sc.cat))
+		a.settings.navigateSubpage(sc.sub)
+		save(sc.name)
+	}
 
-	// Subpages
-	a.settings.navigate(settingsCategoryIndexForTest("workspace"))
-	a.settings.navigateSubpage("tabs")
-	save("subpage-tabs")
-	a.settings.navigateSubpage("panes")
-	save("subpage-panes")
-	a.settings.navigate(settingsCategoryIndexForTest("notifications"))
-	prevSound := a.prefs.Notifications.Working.Sound
-	a.prefs.Notifications.Working.Sound = true
-	a.settings.navigateSubpage("working")
-	save("subpage-notif-working")
-	a.prefs.Notifications.Working.Sound = false
-	save("subpage-notif-working-sound-off")
-	a.prefs.Notifications.Sounds = false
-	save("subpage-notif-working-master-off")
-	a.prefs.Notifications.Sounds = prevSounds
-	a.prefs.Notifications.Working.Sound = prevSound
-	prevEnabled := a.prefs.Notifications.Working.Enabled
-	a.prefs.Notifications.Working.Enabled = false
-	tt.Advance(300 * time.Millisecond)
-	save("subpage-notif-working-disabled")
-	a.prefs.Notifications.Working.Enabled = prevEnabled
-	prevSystem := a.prefs.Notifications.System
-	a.prefs.Notifications.System = false
-	a.settings.navigate(settingsCategoryIndexForTest("notifications"))
-	a.settings.navigateSubpage("done")
-	tt.Advance(300 * time.Millisecond)
-	save("subpage-notif-done-system-off")
-	a.prefs.Notifications.System = prevSystem
-	a.settings.navigate(settingsCategoryIndexForTest("advanced"))
-	a.settings.navigateSubpage("creative_workshop")
-	save("subpage-dev-timeline")
-
-	// Built-in Dark mode across key categories
+	// Built-in Dark mode across all 8 categories
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	for _, id := range []string{"devices", "general", "appearance", "workspace", "shortcuts", "notifications", "advanced"} {
-		idx := settingsCategoryIndexForTest(id)
-		a.settings.navigate(idx)
-		save("dark-" + id)
+	for _, category := range settingsCategories {
+		a.settings.navigate(settingsCategoryIndexForTest(category.id))
+		save("dark-" + category.id)
 	}
-	a.settings.navigate(1)
+	a.settings.navigate(settingsCategoryIndexForTest("appearance"))
 	save("dark")
 
 	// Custom purple theme (#17121f / #a855f7) matching reported settings appearance in zh-Hans
@@ -347,15 +312,29 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	a.server.draft.Serve = true
 	a.server.draft.ControlURL = "https://controlplane.tailscale.com"
 	a.server.draft.Hostname = "office-mac"
-	for _, id := range []string{"devices", "general", "appearance", "shortcuts", "notifications"} {
-		idx := settingsCategoryIndexForTest(id)
-		a.settings.navigate(idx)
-		save("purple-zh-" + id)
+	for _, category := range settingsCategories {
+		a.settings.navigate(settingsCategoryIndexForTest(category.id))
+		save("purple-zh-" + category.id)
+	}
+	for _, sc := range []struct {
+		cat, sub, name string
+	}{
+		{"general", "notifications", "purple-zh-subpage-notifications"},
+		{"general", "working", "purple-zh-subpage-notif-working"},
+		{"appearance", "appearance_advanced", "purple-zh-subpage-appearance-advanced"},
+		{"agents", "agent_claude", "purple-zh-subpage-agent-claude"},
+		{"tools", "terminal", "purple-zh-subpage-terminal"},
+		{"devices", "network_advanced", "purple-zh-subpage-network-advanced"},
+	} {
+		a.settings.navigate(settingsCategoryIndexForTest(sc.cat))
+		a.settings.navigateSubpage(sc.sub)
+		save(sc.name)
 	}
 
 	// Recording shortcut state + confirmation modal + theme editor modal
-	a.settings.navigate(settingsCategoryIndexForTest("shortcuts"))
-	a.shortcuts.recording = a.prefs.Shortcuts.sortedIn("", "zh-Hans")[0].ID
+	a.settings.navigate(settingsCategoryIndexForTest("general"))
+	a.settings.navigateSubpage("shortcuts")
+	a.shortcuts.recording = "client.sidebar.toggle"
 	save("purple-zh-shortcuts-recording")
 	a.shortcuts.recording = ""
 
@@ -365,7 +344,7 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	save("advanced-reset-confirm")
 	a.settings.resetConfirmOpen = false
 
-	a.settings.navigate(0)
+	a.settings.navigate(settingsCategoryIndexForTest("devices"))
 	a.server.confirmTitle = "停止 Kong Server？"
 	a.server.confirmDetail = "所有活动会话的远程访问将中断。"
 	a.server.confirmLabel = "停止服务器"
@@ -384,7 +363,7 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 
 	// Accessibility, narrow width, and empty search
 	a.prefs.Interface.Language = "en"
-	a.settings.navigate(1)
+	a.settings.navigate(settingsCategoryIndexForTest("appearance"))
 	tt.SetPreferences(ui.Preferences{HighContrast: true, ReduceTransparency: true})
 	save("contrast")
 	tt.SetPreferences(ui.Preferences{})
@@ -394,7 +373,7 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	save("narrow")
 	a.settings.navigate(settingsCategoryIndexForTest("advanced"))
 	save("advanced-narrow")
-	a.settings.navigate(1)
+	a.settings.navigate(settingsCategoryIndexForTest("general"))
 	a.settings.query = "no-such-setting"
 	save("empty-search")
 }
@@ -405,9 +384,9 @@ func TestSettingsErrorFloatsBelowHeaderAndDismisses(t *testing.T) {
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	tt.Frame()
 
-	before, ok := tt.Find("Kong Server")
+	before, ok := tt.Find(a.msg().LanguageLabel())
 	if !ok {
-		t.Fatalf("expected the server page content, texts=%v", tt.Texts())
+		t.Fatalf("expected the default General page content, texts=%v", tt.Texts())
 	}
 	msg := a.msg().ErrSavePreferences("disk is full")
 	a.setSettingsError(errSavePreferences, errors.New("disk is full"))
@@ -419,7 +398,7 @@ func TestSettingsErrorFloatsBelowHeaderAndDismisses(t *testing.T) {
 	if r.Y > 120 {
 		t.Fatalf("expected the settings error below the header, got y=%.1f", r.Y)
 	}
-	after, ok := tt.Find("Kong Server")
+	after, ok := tt.Find(a.msg().LanguageLabel())
 	if !ok || after.Y != before.Y {
 		t.Fatalf("expected the error to float without shifting the page, before=%.1f after=%.1f", before.Y, after.Y)
 	}
@@ -473,10 +452,12 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 		return r
 	}
 
-	// 1. Integrations: built-in profile rows align with standard settings rows,
-	// redundant Execution Profiles heading/subtitle is omitted above Built-in Slots,
-	// and Import History heading has normal section top margin below Conversation card.
-	a.settings.navigate(settingsCategoryIndexForTest("integrations"))
+	// 1. Agents: Automatic updates on main screen aligns with built-in profile rows on agent_profiles subpage,
+	// and redundant Execution Profiles heading/subtitle and read-only Inherit row are omitted.
+	a.settings.navigate(settingsCategoryIndexForTest("agents"))
+	tt.Frame()
+	autoUpdateTitle := scrollUntilVisible(tx.CliRuntimesAutoLabel())
+	a.settings.navigateSubpage("agent_profiles")
 	tt.Frame()
 	scrollUntilVisible(tx.SchedProfilesBuiltInHeading())
 	if _, ok := tt.Find(tx.SchedProfilesHeading()); ok {
@@ -485,66 +466,263 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 	if _, ok := tt.Find(tx.SchedProfilesDesc()); ok {
 		t.Fatalf("unexpected redundant %q subtitle above built-in slots", tx.SchedProfilesDesc())
 	}
-	inheritTitle := scrollUntilVisible(tx.SchedProfilesSlotInherit())
-	hideTierTitle := scrollUntilVisible(tx.InterfaceHideModelServiceTierWarnings())
-	if absDiff(inheritTitle.X, hideTierTitle.X) > 1.5 {
+	if _, ok := tt.Find(tx.SchedProfilesSlotInherit()); ok {
+		t.Fatalf("unexpected read-only %q slot row in Execution Profiles", tx.SchedProfilesSlotInherit())
+	}
+	plannerTitle := scrollUntilVisible(tx.SchedProfilesSlotPlanner())
+	if absDiff(plannerTitle.X, autoUpdateTitle.X) > 1.5 {
 		t.Fatalf("expected profile row title X (%.1f) to align with standard settingsRow title X (%.1f)",
-			inheritTitle.X, hideTierTitle.X)
-	}
-	autoContDesc := scrollUntilVisible(tx.InterfaceAutoContinueRestartedSessionsDesc())
-	importHead := scrollUntilVisible(tx.HistoryImportHeading())
-	if gap := importHead.Y - (autoContDesc.Y + autoContDesc.H); gap < 26 {
-		t.Fatalf("expected normal top spacing before Import History heading (>=26pt from previous card row text), got %.1f", gap)
+			plannerTitle.X, autoUpdateTitle.X)
 	}
 
-	// 2. Notifications: Sound select + preview play button are grouped with tight 6pt gap, not row 16pt gap,
-	// and Tailscale footnote renders below System notifications card.
-	a.settings.navigate(settingsCategoryIndexForTest("notifications"))
-	a.settings.navigateSubpage("blocked")
+	// 2. Sessions: Workspace & Behavior heading has normal section top margin below Archive card.
+	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
 	tt.Frame()
-	playBtn, ok := tt.AccessByRole(ui.RoleButton, tx.NotifSoundPlay())
-	if !ok {
-		t.Fatalf("missing sound preview button %q", tx.NotifSoundPlay())
-	}
-	var soundSelectBounds ui.Rect
-	foundSelect := false
-	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RolePopUpButton && info.Name == tx.NotifSound() {
-			soundSelectBounds = info.Bounds
-			foundSelect = true
-			break
-		}
-	}
-	if !foundSelect {
-		t.Fatalf("missing sound select control labeled %q", tx.NotifSound())
-	}
-	if gap := playBtn.Bounds.X - (soundSelectBounds.X + soundSelectBounds.W); gap < 3 || gap > 9 {
-		t.Fatalf("expected tight sound select->play button gap (~6pt), got %.1f", gap)
-	}
-	a.settings.navigate(settingsCategoryIndexForTest("notifications"))
-	tt.Frame()
-	if _, ok := tt.Find(tx.NotifTailscaleUsesStatuses()); !ok {
-		scrollUntilVisible(tx.NotifTailscaleUsesStatuses())
+	importDesc := scrollUntilVisible(tx.SessionsImportHistoryDesc())
+	wsHead := scrollUntilVisible(tx.SessionsWorkspaceAdvancedHeading())
+	if gap := wsHead.Y - (importDesc.Y + importDesc.H); gap < 26 {
+		t.Fatalf("expected normal top spacing before Workspace & Behavior heading (>=26pt from previous card row text), got %.1f", gap)
 	}
 
-	// 3. Devices: desktop RemoteHost card does not emit an extra trailing card gap before Paired Devices.
+	// 3. Devices: This Mac sits above My Devices, and Network & Sharing sits below My Devices.
 	a.settings.navigate(settingsCategoryIndexForTest("devices"))
 	tt.Frame()
-	if _, ok := tt.Find(tx.ServerThisMacHeading()); !ok {
-		t.Fatalf("expected Devices heading %q", tx.ServerThisMacHeading())
-	}
-	discoverHead := scrollUntilVisible(tx.DiscoverHeading())
+	thisMac := scrollUntilVisible(tx.ServerThisMacHeading())
 	myDevicesHead := scrollUntilVisible(tx.MyDevicesHeading())
-	if myDevicesHead.Y <= discoverHead.Y {
-		t.Fatalf("expected My Devices below Discover")
+	moreHead := scrollUntilVisible(tx.DevicesMoreHeading())
+	if myDevicesHead.Y <= thisMac.Y || moreHead.Y <= myDevicesHead.Y {
+		t.Fatalf("unexpected Devices section order: thisMac=%.1f myDevices=%.1f more=%.1f", thisMac.Y, myDevicesHead.Y, moreHead.Y)
 	}
 
-	// 4. Terminal: Shell card has no stray trailing divider inflating bottom card spacing before Typography heading.
-	a.settings.navigate(settingsCategoryIndexForTest("terminal"))
+	// 4. Plugins & Tools -> Terminal subpage: Terminal section has clean vertical spacing.
+	a.settings.navigate(settingsCategoryIndexForTest("tools"))
+	a.settings.navigateSubpage("terminal")
 	tt.Frame()
-	exitLabel := scrollUntilVisible(tx.TerminalExitBehavior())
-	typoHead := scrollUntilVisible(tx.TerminalTypographyHeading())
-	if gap := typoHead.Y - (exitLabel.Y + exitLabel.H); gap < 28 || gap > 60 {
-		t.Fatalf("expected clean Terminal->Typography heading gap without stray divider inflation, got %.1f", gap)
+	previewLabel := scrollUntilVisible(tx.TerminalPreviewTitle())
+	copyOnSelect := scrollUntilVisible(tx.TerminalCopyOnSelect())
+	if copyOnSelect.Y <= previewLabel.Y {
+		t.Fatalf("expected Terminal Copy on Select row below Terminal Preview")
+	}
+}
+
+func TestSettingsReorganizedEightTabIAAndUnifiedAdvanced(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	tx := locales.In("en")
+
+	// 1. Exact 8 categories in 3 logical groups.
+	wantIDs := []string{"general", "appearance", "agents", "sessions", "scheduled_tasks", "tools", "devices", "advanced"}
+	if len(settingsCategories) != len(wantIDs) {
+		t.Fatalf("expected %d settings categories, got %d", len(wantIDs), len(settingsCategories))
+	}
+	for i, id := range wantIDs {
+		if settingsCategories[i].id != id {
+			t.Fatalf("settingsCategories[%d].id = %q, want %q", i, settingsCategories[i].id, id)
+		}
+	}
+	if !settingsCategories[2].gapBefore || !settingsCategories[6].gapBefore {
+		t.Fatalf("expected 3 sidebar groups breaking at agents (2) and devices (6)")
+	}
+
+	// 2. Bilingual search finds relocated settings in their new tabs.
+	searchCases := []struct {
+		query  string
+		wantID string
+		lang   string
+	}{
+		{"notifications", "general", "en"},
+		{"快捷键", "general", "zh-Hans"},
+		{"typography", "appearance", "en"},
+		{"字体", "appearance", "zh-Hans"},
+		{"codex", "agents", "en"},
+		{"worktree", "sessions", "en"},
+		{"资源保护", "sessions", "zh-Hans"},
+		{"自动归档", "sessions", "zh-Hans"},
+		{"terminal", "tools", "en"},
+		{"翻译", "tools", "zh-Hans"},
+		{"tailscale", "devices", "en"},
+		{"重置", "advanced", "zh-Hans"},
+	}
+	for _, tc := range searchCases {
+		a.settings.query = tc.query
+		idx := settingsCategoryIndexForTest(tc.wantID)
+		if !a.settings.matches(settingsCategories[idx], locales.In(tc.lang)) {
+			t.Fatalf("search %q (%s) did not match category %q", tc.query, tc.lang, tc.wantID)
+		}
+	}
+	a.settings.query = ""
+
+	// 3. General main page keeps detailed notification position, sounds & triggers in a clean drill-down subpage.
+	tt := testpreview.NewTester(t, a.settingsView, 900, 1200)
+	a.settings.navigate(settingsCategoryIndexForTest("general"))
+	tt.Frame()
+	if tt.HasText(tx.NotifTailscaleAlerts()) {
+		t.Fatal("expected detailed notification triggers to stay inside the notifications subpage")
+	}
+	click(t, tt, tx.GeneralNotifTriggersTitle())
+	tt.Frame()
+	if a.settings.subpage != "notifications" || !tt.HasText(tx.NotifPosition()) || !tt.HasText(tx.NotifTailscaleAlerts()) {
+		t.Fatalf("clicking Notification row did not navigate to notifications subpage with position grid, subpage=%q texts=%v", a.settings.subpage, tt.Texts())
+	}
+
+	// Notification position 6-grid updates preferences and live preview.
+	click(t, tt, tx.NotifPosTopLeft())
+	tt.Frame()
+	if a.prefs.Notifications.Position != 0 {
+		t.Fatalf("clicking top-left position did not update Position, got %d", a.prefs.Notifications.Position)
+	}
+	click(t, tt, tx.NotifPosBottomRight())
+	tt.Frame()
+	if a.prefs.Notifications.Position != 5 {
+		t.Fatalf("clicking bottom-right position did not restore Position, got %d", a.prefs.Notifications.Position)
+	}
+
+	// 4. Merged Tailscale alerts toggle updates all 3 Tailscale notification flags together.
+	a.prefs.Notifications.TailscaleSignIn = true
+	a.prefs.Notifications.TailscaleApproval = true
+	a.prefs.Notifications.TailscaleFailures = true
+	tt.Frame()
+	sw, ok := tt.AccessByRole(ui.RoleSwitch, tx.NotifTailscaleAlerts())
+	if !ok || !sw.Checked {
+		t.Fatalf("expected merged Tailscale alerts switch checked, ok=%v checked=%v", ok, sw.Checked)
+	}
+	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.Frame()
+	if a.prefs.Notifications.TailscaleSignIn || a.prefs.Notifications.TailscaleApproval || a.prefs.Notifications.TailscaleFailures {
+		t.Fatalf("disabling merged Tailscale alerts left flags enabled: signIn=%v approval=%v failures=%v",
+			a.prefs.Notifications.TailscaleSignIn, a.prefs.Notifications.TailscaleApproval, a.prefs.Notifications.TailscaleFailures)
+	}
+	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.Frame()
+	if !a.prefs.Notifications.TailscaleSignIn || !a.prefs.Notifications.TailscaleApproval || !a.prefs.Notifications.TailscaleFailures {
+		t.Fatalf("re-enabling merged Tailscale alerts did not enable all 3 flags")
+	}
+
+	// Per-status drill-down renders independent controls and 3-level breadcrumb, and Back unwinds cleanly.
+	click(t, tt, tx.NotifStatusWorking())
+	tt.Frame()
+	if a.settings.subpage != "working" || !tt.HasText(tx.NotifEnableStatus()) {
+		t.Fatalf("clicking Working status did not open status subpage, subpage=%q", a.settings.subpage)
+	}
+	click(t, tt, tx.SettingsBack())
+	tt.Frame()
+	if a.settings.subpage != "notifications" {
+		t.Fatalf("Back from status subpage did not return to notifications, subpage=%q", a.settings.subpage)
+	}
+	click(t, tt, tx.SettingsBack())
+	tt.Frame()
+	if a.settings.subpage != "" || tt.HasText(tx.NotifTailscaleAlerts()) {
+		t.Fatalf("Back button did not return to General main screen, subpage=%q", a.settings.subpage)
+	}
+
+	// 5. Legacy category IDs map cleanly via settingsCategoryIndex.
+	legacyMap := map[string]string{
+		"integrations":  "agents",
+		"workspace":     "sessions",
+		"worktrees":     "sessions",
+		"archive":       "sessions",
+		"terminal":      "tools",
+		"notifications": "general",
+		"shortcuts":     "general",
+		"logs":          "advanced",
+		"labs":          "advanced",
+	}
+	for oldID, newID := range legacyMap {
+		if got := settingsCategoryIndex(oldID); got != settingsCategoryIndexForTest(newID) {
+			t.Fatalf("settingsCategoryIndex(%q) = %d, want %d (%q)", oldID, got, settingsCategoryIndexForTest(newID), newID)
+		}
+	}
+}
+
+func TestSettingsDisclosureHoverBoundsAndToolsAlignment(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Scheme = 1
+	a.agent.kongCLILoaded = true
+	a.agent.kongCLI.Supported = true
+	a.agent.kongCLI.InstalledPath = "/Users/dev/.local/bin/kong"
+	a.agent.kongCLI.OnPath = true
+	tx := locales.In("zh-Hans")
+
+	tt := testpreview.NewTester(t, a.settingsView, 1180, 620)
+	a.settings.navigate(settingsCategoryIndexForTest("tools"))
+	tt.Frame()
+
+	cliTitle, ok := tt.Find(tx.KongCliTitle())
+	if !ok {
+		t.Fatalf("expected Kong CLI title, texts=%v", tt.Texts())
+	}
+	termTitle, ok := tt.Find(tx.CatTerminal())
+	if !ok {
+		t.Fatalf("expected Terminal row title, texts=%v", tt.Texts())
+	}
+	termBtn, ok := tt.AccessByRole(ui.RoleButton, tx.CatTerminal())
+	if !ok {
+		t.Fatalf("expected Terminal disclosure button")
+	}
+	removeBtn, ok := tt.AccessByRole(ui.RoleButton, tx.KongCliRemoveAction())
+	if !ok {
+		t.Fatalf("expected Kong CLI remove button")
+	}
+
+	absDiff := func(x, y float32) float32 {
+		if x > y {
+			return x - y
+		}
+		return y - x
+	}
+
+	// Hover pill must expand symmetrically around card content:
+	// -10pt past the left text edge (aligned to cliTitle.X) and
+	// +10pt past the right control edge (aligned to removeBtn right edge),
+	// while inner padding (10pt) keeps the row label aligned with cliTitle.X.
+	leftOutset := cliTitle.X - termBtn.Bounds.X
+	rightOutset := (termBtn.Bounds.X + termBtn.Bounds.W) - (removeBtn.Bounds.X + removeBtn.Bounds.W)
+	if leftOutset < 8 || leftOutset > 12 {
+		t.Fatalf("expected ~10pt left hover expansion past standard row title X, got %.1f (btnX=%.1f cliTitleX=%.1f)",
+			leftOutset, termBtn.Bounds.X, cliTitle.X)
+	}
+	if rightOutset < 8 || rightOutset > 12 {
+		t.Fatalf("expected ~10pt symmetric right hover expansion past right-aligned controls, got %.1f (btnRight=%.1f removeRight=%.1f)",
+			rightOutset, termBtn.Bounds.X+termBtn.Bounds.W, removeBtn.Bounds.X+removeBtn.Bounds.W)
+	}
+	if absDiff(leftOutset, rightOutset) > 1.5 {
+		t.Fatalf("expected symmetric hover pill outsets, got left=%.1f right=%.1f", leftOutset, rightOutset)
+	}
+	_ = termTitle
+
+	// Hover over the Terminal row and optionally save a snapshot for visual review.
+	tt.Move(termBtn.Bounds.X+termBtn.Bounds.W/2, termBtn.Bounds.Y+termBtn.Bounds.H/2)
+	tt.Frame()
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			if f, err := os.Create(filepath.Join(dir, "settings-tools-hover-zh.png")); err == nil {
+				_ = png.Encode(f, tt.Image())
+				_ = f.Close()
+			}
+			// Also capture Agents with hover over "Show more CLIs"
+			a.settings.navigate(settingsCategoryIndexForTest("agents"))
+			tt.Frame()
+			if moreBtn, ok := tt.AccessByRole(ui.RoleButton, tx.CliRuntimesMoreShowFmt(5)); ok {
+				tt.Move(moreBtn.Bounds.X+moreBtn.Bounds.W/2, moreBtn.Bounds.Y+moreBtn.Bounds.H/2)
+				tt.Frame()
+			}
+			if f, err := os.Create(filepath.Join(dir, "settings-agents-hover-zh.png")); err == nil {
+				_ = png.Encode(f, tt.Image())
+				_ = f.Close()
+			}
+			// Also capture General with hover over Advanced
+			a.settings.navigate(settingsCategoryIndexForTest("general"))
+			tt.Frame()
+			if advBtn, ok := tt.AccessByRole(ui.RoleButton, tx.SettingsAdvancedOptions()); ok {
+				tt.Move(advBtn.Bounds.X+advBtn.Bounds.W/2, advBtn.Bounds.Y+advBtn.Bounds.H/2)
+				tt.Frame()
+			}
+			if f, err := os.Create(filepath.Join(dir, "settings-general-hover-zh.png")); err == nil {
+				_ = png.Encode(f, tt.Image())
+				_ = f.Close()
+			}
+		}
 	}
 }

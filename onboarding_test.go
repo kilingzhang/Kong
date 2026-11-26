@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 	"kong/internal/testpreview"
 	"kong/locales"
 )
@@ -53,10 +54,12 @@ func TestOnboardingFirstLaunchAndPersistence(t *testing.T) {
 	t.Setenv("KONG_OPEN_ONBOARDING", "")
 	t.Setenv("KONG_ONBOARDING_STEP", "")
 
+	gw := newFakeGateway("host:onboarding-persist")
 	a := newApp()
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	a.setTestGateway(gw)
 	if a.prefs.Interface.OnboardingCompleted {
 		t.Fatal("fresh app unexpectedly marked onboarding completed")
 	}
@@ -117,22 +120,116 @@ func TestOnboardingFirstLaunchAndPersistence(t *testing.T) {
 	if !a.prefs.Interface.OnboardingCompleted {
 		t.Fatal("onboardingCompleted preference was not set")
 	}
+	if gw.CallCount("config.node.set") == 0 {
+		t.Fatal("desktop onboarding completion must persist via local NodeConfig (config.node.set)")
+	}
+	if gw.bootstrap.NodeConfig == nil || !gw.bootstrap.NodeConfig.OnboardingCompleted {
+		t.Fatalf("expected local NodeConfig.OnboardingCompleted=true, got %+v", gw.bootstrap.NodeConfig)
+	}
+	if gw.bootstrap.MeshProfile != nil && gw.bootstrap.MeshProfile.Interface.OnboardingCompleted {
+		t.Fatal("onboardingCompleted must not replicate into MeshProfile")
+	}
+	if _, err := os.Stat(prefsPath); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write preferences.json: err=%v", err)
+	}
 
-	// Reload preferences from disk and confirm onboarding does not auto-open again.
+	// Reload preferences from server NodeConfig and confirm onboarding does not auto-open again,
+	// even after a higher-revision MeshProfile arrives from another peer.
 	b := newApp()
 	if err := b.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	b.setTestGateway(gw)
 	if !b.prefs.Interface.OnboardingCompleted {
-		t.Fatal("onboardingCompleted did not persist to disk")
+		t.Fatal("onboardingCompleted did not persist via local NodeConfig")
 	}
 	if b.shouldShowOnboardingOnLaunch(true) {
 		t.Fatal("completed onboarding should not auto-open on subsequent launch")
 	}
 
+	remoteMP := kongd.DefaultMeshProfile()
+	remoteMP.Revision = 999
+	remoteMP.OriginHostID = "host:remote-peer"
+	remoteMP.Interface.SidebarWidth = 312
+	remoteMP.Interface.OnboardingCompleted = false
+	b.applyServerMeshProfileLive(remoteMP)
+	if !b.prefs.Interface.OnboardingCompleted {
+		t.Fatal("incoming peer MeshProfile unexpectedly cleared local OnboardingCompleted")
+	}
+	if b.shouldShowOnboardingOnLaunch(true) {
+		t.Fatal("local device must stay onboarded after peer MeshProfile sync")
+	}
+
 	t.Setenv("KONG_OPEN_ONBOARDING", "1")
 	if !b.shouldShowOnboardingOnLaunch(false) {
 		t.Fatal("KONG_OPEN_ONBOARDING=1 should force launch onboarding")
+	}
+}
+
+func TestOnboardingStateIsolatedPerDevice(t *testing.T) {
+	t.Setenv("KONG_SKIP_ONBOARDING", "")
+	t.Setenv("KONG_OPEN_ONBOARDING", "")
+
+	// Desktop A completes onboarding -> only Desktop A's NodeConfig records it.
+	gwA := newFakeGateway("host:desktop-a")
+	deskA := newApp()
+	_ = deskA.loadPreferences()
+	deskA.setTestGateway(gwA)
+	deskA.startOnboarding(false)
+	deskA.completeOnboarding()
+	if gwA.bootstrap.NodeConfig == nil || !gwA.bootstrap.NodeConfig.OnboardingCompleted {
+		t.Fatalf("desktop A failed to persist NodeConfig.OnboardingCompleted")
+	}
+
+	// Desktop B shares the synced MeshProfile from Desktop A, but keeps its own NodeConfig.
+	gwB := newFakeGateway("host:desktop-b")
+	syncedMP := *gwA.bootstrap.MeshProfile
+	gwB.bootstrap.MeshProfile = &syncedMP
+	deskB := newApp()
+	_ = deskB.loadPreferences()
+	deskB.setTestGateway(gwB)
+	if deskB.prefs.Interface.OnboardingCompleted {
+		t.Fatal("desktop B unexpectedly inherited OnboardingCompleted from desktop A")
+	}
+	if !deskB.shouldShowOnboardingOnLaunch(true) {
+		t.Fatal("desktop B should still show onboarding independently")
+	}
+
+	// Remote node_config_changed event from desktop B must not affect desktop A.
+	deskA.handleGatewaySequencedEvent(deskA.server.gen, kongd.SequencedEvent{
+		Type:   "node_config_changed",
+		NodeID: "host:desktop-b",
+		Data:   []byte(`{"version":2,"onboarding_completed":false}`),
+	})
+	if !deskA.prefs.Interface.OnboardingCompleted {
+		t.Fatal("remote node_config_changed cleared local desktop A onboarding state")
+	}
+
+	// Mobile device connecting to completed Desktop A keeps its own independent onboarding state,
+	// and completing onboarding on mobile must NOT mutate Desktop B's NodeConfig.
+	mobile := false
+	store := newBootstrapGatewayStore(filepath.Join(t.TempDir(), bootstrapGatewaysFileName), &memBootstrapSecrets{})
+	mob := newApp()
+	mob.platformDesktopOverride = &mobile
+	mob.gw.mu.Lock()
+	mob.gw.bootstrapStore = store
+	mob.gw.mu.Unlock()
+	mob.maybeOpenOnboardingAfterBootstrap(true)
+	if !mob.onboarding.open {
+		t.Fatal("fresh mobile device should open its own onboarding")
+	}
+	mob.setTestGateway(gwA)
+	if !mob.onboarding.open {
+		t.Fatal("connecting to an already-onboarded desktop must not dismiss mobile onboarding")
+	}
+	mob.setTestGateway(gwB)
+	nodeSetBefore := gwB.CallCount("config.node.set")
+	mob.completeOnboarding()
+	if !store.OnboardingDismissed() {
+		t.Fatal("mobile completeOnboarding did not persist to local bootstrap_gateways.json")
+	}
+	if gwB.CallCount("config.node.set") != nodeSetBefore || gwB.bootstrap.NodeConfig.OnboardingCompleted {
+		t.Fatal("mobile completeOnboarding must not modify connected desktop NodeConfig")
 	}
 }
 
@@ -283,13 +380,14 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 		t.Fatal("Escape should close replay onboarding")
 	}
 
-	// Entry point 2: Settings -> General -> Open Welcome guide.
-	st := testpreview.NewTester(t, a.settingsView, 893, 572)
-	click(t, st, "General")
-	st.Frame()
-	click(t, st, "Open")
+	// Entry point 2: Application menu -> Welcome Guide….
+	welcomeItem := findMenuItemByID(a.applicationMenu().Items(), "welcome-guide")
+	if welcomeItem == nil || welcomeItem.Click == nil {
+		t.Fatal("missing Welcome Guide menu item")
+	}
+	welcomeItem.Click(welcomeItem, nil)
 	if !a.onboarding.open || !a.onboarding.replay {
-		t.Fatal("Settings -> General -> Open did not reopen onboarding")
+		t.Fatal("Application menu -> Welcome Guide did not reopen onboarding")
 	}
 
 	// KONG_ONBOARDING_STEP env override.
@@ -406,8 +504,15 @@ func TestOnboardingDirectOpenFolderAndStart(t *testing.T) {
 	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", prefsPath)
 
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
 	a := newApp()
 	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(svc)
 	a.startOnboarding(false)
 	a.setOnboardingStep(onboardStepReady, time.Time{})
 	tt := newTester(t, a)
@@ -551,5 +656,73 @@ func TestOnboardingRenderArtifacts(t *testing.T) {
 	defer f2.Close()
 	if err := png.Encode(f2, tt2.Image()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t *testing.T) {
+	t.Setenv("KONG_SKIP_ONBOARDING", "")
+	t.Setenv("KONG_OPEN_ONBOARDING", "")
+
+	// 1. Fresh unpaired mobile opens onboarding once; clicking Skip persists onboarding_dismissed in bootstrap_gateways.json.
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, bootstrapGatewaysFileName)
+	secrets := &memBootstrapSecrets{}
+	store := newBootstrapGatewayStore(storePath, secrets)
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+
+	mobile := false
+	a := newApp()
+	a.platformDesktopOverride = &mobile
+	a.gw.mu.Lock()
+	a.gw.bootstrapStore = store
+	a.gw.mu.Unlock()
+
+	a.maybeOpenOnboardingAfterBootstrap(true)
+	if !a.onboarding.open {
+		t.Fatal("expected fresh unpaired mobile to open onboarding once")
+	}
+	a.completeOnboarding()
+	if a.onboarding.open {
+		t.Fatal("expected completeOnboarding to close onboarding")
+	}
+
+	// Simulate app restart with NO connected server: onboarding must NOT open again.
+	store2 := newBootstrapGatewayStore(storePath, secrets)
+	if err := store2.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if !store2.OnboardingDismissed() {
+		t.Fatal("expected onboarding_dismissed=true to persist in bootstrap_gateways.json")
+	}
+	a2 := newApp()
+	a2.platformDesktopOverride = &mobile
+	a2.gw.mu.Lock()
+	a2.gw.bootstrapStore = store2
+	a2.gw.mu.Unlock()
+	a2.maybeOpenOnboardingAfterBootstrap(true)
+	if a2.onboarding.open {
+		t.Fatal("restarted mobile app must not reopen onboarding after user skipped/completed it")
+	}
+
+	// 2. Paired mobile (existing gateway in bootstrap_gateways.json) must NOT flash onboarding on cold start.
+	pairedDir := t.TempDir()
+	pairedStore := newBootstrapGatewayStore(filepath.Join(pairedDir, bootstrapGatewaysFileName), &memBootstrapSecrets{})
+	_ = pairedStore.Put(BootstrapGateway{
+		ID:        "icloud:hostid-dev",
+		HostID:    "hostid-dev",
+		Label:     "dev",
+		Endpoints: []string{"https://kong-dev.ts.net"},
+		Token:     "tok-123",
+	})
+	a3 := newApp()
+	a3.platformDesktopOverride = &mobile
+	a3.gw.mu.Lock()
+	a3.gw.bootstrapStore = pairedStore
+	a3.gw.mu.Unlock()
+	a3.maybeOpenOnboardingAfterBootstrap(true)
+	if a3.onboarding.open {
+		t.Fatal("already-paired mobile must not flash onboarding on cold start")
 	}
 }

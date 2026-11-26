@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -62,13 +61,6 @@ func (a *app) filePreviewContextText(fp *filePreviewPane) string {
 		return ""
 	}
 	text := fp.textContent
-	if text == "" && !a.shouldUseRemoteFS(fp.serverID) {
-		if info, err := os.Stat(fp.path); err == nil && info.Size() <= filePreviewMaxLineBytes {
-			if data, err := os.ReadFile(fp.path); err == nil {
-				text = string(data)
-			}
-		}
-	}
 	if text == "" {
 		return fp.path
 	}

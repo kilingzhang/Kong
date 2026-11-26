@@ -533,8 +533,25 @@ func (a *app) remoteDesktopWindow() *mygo.Window {
 
 func (a *app) enabledRemoteHosts() []kongd.HostRecord {
 	var out []kongd.HostRecord
+	seenID := make(map[string]bool)
+	seenHostID := make(map[string]bool)
+	if ingress, ok := a.mobileIngressRemoteDesktopHost(); ok {
+		out = append(out, ingress)
+		if id := strings.ToLower(strings.TrimSpace(ingress.ID)); id != "" {
+			seenID[id] = true
+		}
+		if hid := strings.ToLower(strings.TrimSpace(ingress.HostID)); hid != "" {
+			seenHostID[hid] = true
+		}
+	}
 	for _, rec := range a.remoteHostsSnapshot() {
 		if rec.Disabled {
+			continue
+		}
+		if id := strings.ToLower(strings.TrimSpace(rec.ID)); id != "" && seenID[id] {
+			continue
+		}
+		if hid := strings.ToLower(strings.TrimSpace(rec.HostID)); hid != "" && seenHostID[hid] {
 			continue
 		}
 		out = append(out, rec)
@@ -549,7 +566,7 @@ func (a *app) sessionRemoteDesktopHost(blk *UIBlock) (kongd.HostRecord, bool) {
 	sid, _, _, _ := a.agentBlockEffectiveServerAndRoot(blk)
 	sid = normalizeServerID(sid)
 	if sid == "" || sid == localServerID {
-		return kongd.HostRecord{}, false
+		return a.mobileIngressRemoteDesktopHost()
 	}
 	for _, rec := range a.remoteHostsSnapshot() {
 		if rec.Disabled {
@@ -671,6 +688,9 @@ func (a *app) detachEmbeddedRemoteDesktopTab(rpID, surfID string) {
 		} else {
 			rp.activeSurfaceID = rp.surfaces[len(rp.surfaces)-1].ID
 		}
+	}
+	if len(rp.surfaces) == 0 {
+		a.closeEmptyRightPanel(rpID)
 	}
 }
 
@@ -921,37 +941,6 @@ func (a *app) startRemoteDesktopHostSession(rec kongd.HostRecord, inSettings boo
 	go a.remoteDesktopConnectAsync(gen, a.desktopEndpointFor(rec), rec, a.server.cfg.StateDir)
 }
 
-// desktopEndpointsFor orders encrypted routes for the host, preferring the
-// route already carrying its control connection and falling back across all
-// other encrypted routes (LAN / Tailscale / Iroh P2P) if the first fails.
-func (a *app) desktopEndpointsFor(rec kongd.HostRecord) []string {
-	var out []string
-	seen := map[string]bool{}
-	add := func(ep string) {
-		ep = strings.TrimSpace(ep)
-		if ep == "" || seen[ep] || !kongd.EndpointCarriesEncryption(ep) {
-			return
-		}
-		seen[ep] = true
-		out = append(out, ep)
-	}
-	if conn, ok := a.remoteConnSnapshot(rec.ID); ok {
-		add(conn.activeEndpoint)
-	}
-	for _, ep := range rec.Endpoints {
-		add(ep)
-	}
-	return out
-}
-
-func (a *app) desktopEndpointFor(rec kongd.HostRecord) string {
-	eps := a.desktopEndpointsFor(rec)
-	if len(eps) == 0 {
-		return ""
-	}
-	return eps[0]
-}
-
 func (a *app) bindRemoteDesktopLifecycle() {
 	st := a.remoteDesktopState()
 	a.unbindRemoteDesktopLifecycle()
@@ -1132,62 +1121,27 @@ func (a *app) closeRemoteDesktopWith(notifyHost, invalidate bool) {
 }
 
 func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec kongd.HostRecord, stateDir string) {
-	candidates := a.desktopEndpointsFor(rec)
-	if ep := strings.TrimSpace(primaryEndpoint); ep != "" && kongd.EndpointCarriesEncryption(ep) {
-		filtered := []string{ep}
-		for _, c := range candidates {
-			if c != ep {
-				filtered = append(filtered, c)
-			}
-		}
-		candidates = filtered
-	}
-	if len(candidates) == 0 {
+	client, err := dialRemoteDesktopControl(context.Background(), remoteDesktopDialOptions{
+		Record:          rec,
+		PrimaryEndpoint: primaryEndpoint,
+		StateDir:        stateDir,
+		AllowSSH:        a.isDesktopPlatform(),
+		LocalNet:        a.remoteDesktopLocalNetSnapshot(),
+		ClientLabel:     a.remoteClientLabel(),
+		AskpassHandler:  a.sshPrompts.HandlerForHost(rec.ID, rec.Label),
+		P2PDialFor:      a.hostTransportDialer,
+	})
+	if errors.Is(err, errRemoteDesktopNoEncryptedRoute) {
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.phase = remoteDesktopNeedsEncryption
 		})
 		return
 	}
-	bearerToken := strings.TrimSpace(rec.Token)
-	if bearerToken == "" {
+	if errors.Is(err, errRemoteDesktopNeedsPairing) {
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.phase = remoteDesktopNeedsPairing
 		})
 		return
-	}
-	var (
-		client *kongd.Client
-		err    error
-	)
-	for i, ep := range candidates {
-		p2pDial := a.hostTransportDialer(rec, ep)
-		perTimeout := 12 * time.Second
-		if len(candidates) > 1 && i < len(candidates)-1 && !strings.HasPrefix(ep, "p2p://") && !strings.HasPrefix(ep, "relay://") {
-			// Fail fast past unreachable LAN / Tailscale candidates when fallback
-			// routes exist instead of stalling startup for 12s per dead address.
-			perTimeout = 2500 * time.Millisecond
-		}
-		dialCtx, cancelDial := context.WithTimeout(context.Background(), perTimeout)
-		client, err = kongd.ConnectControl(dialCtx, kongd.ClientOptions{
-			Config:         kongd.Config{StateDir: stateDir},
-			Endpoint:       ep,
-			HostLabel:      rec.Label,
-			TLSFingerprint: rec.TLSFingerprint,
-			SSHAgent:       rec.SSHAgent,
-			AskpassHandler: a.sshPrompts.HandlerForHost(rec.ID, rec.Label),
-			BearerToken:    bearerToken,
-			P2PDial:        p2pDial,
-			ClientLabel:    a.remoteClientLabel(),
-			ClientKind:     "app",
-			AutoStart:      false,
-		})
-		cancelDial()
-		if err == nil {
-			break
-		}
-		if remoteDesktopLooksUnauthorized(err) {
-			break
-		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()

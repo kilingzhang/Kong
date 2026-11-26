@@ -1024,14 +1024,17 @@ func (a *app) trayServerSubmenuView(c *ui.Context) {
 func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
 	busy := a.server.connecting || a.server.busy || a.server.stopping
 	running := a.server.connected && a.server.status.Running
+	isLocalUnix := a.canOpenInLocalHostShell(localServerID)
 	localEndpoint := a.serverLocalEndpoint()
 	address := a.server.status.Network.Address
 
 	toggleLabel := tx.ServerStart()
 	toggleAction := a.connectServerAsync
+	toggleDisabled := busy || !isLocalUnix
 	if running {
 		toggleLabel = tx.ServerStop()
 		toggleAction = a.confirmStopServer
+		toggleDisabled = busy || !isLocalUnix
 	}
 
 	return []trayMenuItemSpec{
@@ -1079,7 +1082,7 @@ func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
 			key:      "tray-sub-toggle",
 			label:    toggleLabel,
 			height:   trayActionRowHeight,
-			disabled: busy,
+			disabled: toggleDisabled,
 			activate: func(ui.Services) {
 				// Starting keeps the panel open so its hero row can show the
 				// connecting state and a failure reason. Stopping needs the
@@ -1094,7 +1097,7 @@ func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
 			key:      "tray-sub-restart",
 			label:    tx.ServerRestart(),
 			height:   trayActionRowHeight,
-			disabled: !running || busy,
+			disabled: !running || busy || !isLocalUnix,
 			activate: func(ui.Services) {
 				a.closeTrayPanel()
 				a.confirmRestartServer()

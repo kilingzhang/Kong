@@ -1,20 +1,27 @@
 package main
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/internal/testpreview"
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/kongd"
+	"kong/internal/testpreview"
 )
 
 func TestPreferencesPersistAcrossApplicationInstances(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "Kong", "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", path)
+	gw := newFakeGateway("host:prefs-roundtrip")
 	a := newApp()
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	a.setTestGateway(gw)
 	a.material = 0
 	a.density = 1
 	a.motion = 2
@@ -23,19 +30,16 @@ func TestPreferencesPersistAcrossApplicationInstances(t *testing.T) {
 	a.prefs.Notifications.Position = 0
 	a.prefs.Themes.LightID = "lilac-study"
 	a.preferencesChanged()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write preferences.json to disk, stat err=%v", err)
+	}
 	b := newApp()
 	if err := b.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	b.setTestGateway(gw)
 	if b.material != 0 || b.density != 1 || b.motion != 2 || b.prefs.Interface.Layout != 2 || b.prefs.Interface.Scheme != 2 || b.prefs.Notifications.Position != 0 {
-		t.Fatal("persisted settings were not restored")
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0600 {
-		t.Fatal("preferences must remain private")
+		t.Fatal("persisted MeshProfile settings were not restored")
 	}
 }
 func TestInvalidPreferencesAreReportedWithoutOverwriting(t *testing.T) {
@@ -45,9 +49,12 @@ func TestInvalidPreferencesAreReportedWithoutOverwriting(t *testing.T) {
 	if err := os.WriteFile(path, bad, 0600); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := readPreferences(path); err == nil {
+		t.Fatal("corrupt settings silently accepted by readPreferences")
+	}
 	a := newApp()
-	if err := a.loadPreferences(); err == nil {
-		t.Fatal("corrupt settings silently accepted")
+	if err := a.loadPreferences(); err != nil {
+		t.Fatalf("stateless loadPreferences should not fail on unused legacy file: %v", err)
 	}
 	after, _ := os.ReadFile(path)
 	if string(after) != string(bad) {
@@ -115,5 +122,146 @@ func TestTerminalPreferencesPreserveWindowsShellModesAndRemotePathHelpers(t *tes
 	}
 	if got := remotePathBase(`C:\Users\dev\Kong\`); got != "Kong" {
 		t.Fatalf("remotePathBase windows = %q", got)
+	}
+}
+
+func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelections(t *testing.T) {
+	relays := []kongd.CustomIrohRelay{
+		{ID: "r-sz", Name: "Relay SZ", URL: "https://203.0.113.10:7842/", Enabled: true},
+	}
+	gw := newFakeGateway("host:restart-preserve")
+	savedMP := kongd.DefaultMeshProfile()
+	savedMP.Revision = 42
+	savedMP.Interface.FavoriteModels = []string{
+		"antigravity:gemini-4-neon",
+		"codex:gpt-6.1-sol",
+	}
+	savedMP.Composer = kongd.MeshComposerPrefs{
+		LastProjectID: "proj-kong",
+		Projects: map[string]kongd.MeshComposerProjectSelection{
+			"proj-kong": {
+				Engine: "antigravity",
+				Model:  "gemini-4-neon",
+				Effort: "high",
+			},
+		},
+	}
+	savedMP.Network = kongd.MeshNetworkConfig{
+		IrohRelays:              relays,
+		IrohRelaysUpdatedAtUnix: 1795594006,
+	}
+	gw.bootstrap.MeshProfile = &savedMP
+	gw.bootstrap.ServerStatus.Settings.IrohRelays = relays
+	gw.bootstrap.ServerStatus.Settings.IrohRelayURL = "https://203.0.113.10:7842/"
+
+	meshSetCalls := 0
+	gw.Handle("config.mesh.set", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		meshSetCalls++
+		var in kongd.MeshProfileSetInput
+		if err := json.Unmarshal(params, &in); err != nil {
+			return nil, err
+		}
+		next := in.Profile
+		kongd.NormalizeMeshProfile(&next)
+		next.Revision = gw.bootstrap.MeshProfile.Revision + 1
+		cp := next
+		gw.bootstrap.MeshProfile = &cp
+		return next, nil
+	})
+
+	// 1. Simulate a fresh restart connecting to a gateway that has custom Iroh relays.
+	restarted := newApp()
+	if err := restarted.loadPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	boot, err := gw.Bootstrap(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.applyConnectedGateway(gw, boot, localServerID, "Local", "local", 0)
+
+	if meshSetCalls != 0 {
+		t.Fatalf("expected 0 config.mesh.set calls during restart bootstrap, got %d (gw profile=%+v)", meshSetCalls, gw.bootstrap.MeshProfile)
+	}
+	if !slices.Equal(restarted.prefs.Interface.FavoriteModels, savedMP.Interface.FavoriteModels) {
+		t.Fatalf("favorites lost after restart: got %v, want %v", restarted.prefs.Interface.FavoriteModels, savedMP.Interface.FavoriteModels)
+	}
+	if got := restarted.rememberedNewSessionProjectID(); got != "proj-kong" {
+		t.Fatalf("last project lost after restart: got %q, want proj-kong", got)
+	}
+	sel, ok := restarted.composerSelectionForProject("proj-kong")
+	if !ok || sel.Engine != "antigravity" || sel.Model != "gemini-4-neon" || sel.Effort != "high" {
+		t.Fatalf("composer selection lost after restart: ok=%v sel=%+v", ok, sel)
+	}
+
+	// 2. Subsequent user edits persist and survive a second restart.
+	restarted.toggleFavoriteEngineModel("claude", "claude-opus-4-6")
+	restarted.setComposerSelectionForProject("proj-kong", "claude", "claude-opus-4-6", "medium")
+	if meshSetCalls < 2 {
+		t.Fatalf("expected user edits to persist via config.mesh.set, calls=%d", meshSetCalls)
+	}
+
+	secondRestart := newApp()
+	if err := secondRestart.loadPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	boot2, err := gw.Bootstrap(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeSecond := meshSetCalls
+	secondRestart.applyConnectedGateway(gw, boot2, localServerID, "Local", "local", 0)
+	if meshSetCalls != beforeSecond {
+		t.Fatalf("expected no config.mesh.set on second restart, got +%d calls", meshSetCalls-beforeSecond)
+	}
+	if !secondRestart.isFavoriteEngineModel("claude", "claude-opus-4-6") || !secondRestart.isFavoriteEngineModel("antigravity", "gemini-4-neon") {
+		t.Fatalf("favorites did not survive second restart: %v", secondRestart.prefs.Interface.FavoriteModels)
+	}
+	sel2, ok := secondRestart.composerSelectionForProject("proj-kong")
+	if !ok || sel2.Engine != "claude" || sel2.Model != "claude-opus-4-6" || sel2.Effort != "medium" {
+		t.Fatalf("updated composer selection did not survive second restart: ok=%v sel=%+v", ok, sel2)
+	}
+}
+
+func TestMeshProfileNotOverwrittenBeforeBootstrapLoads(t *testing.T) {
+	relays := []kongd.CustomIrohRelay{
+		{ID: "r-gz", Name: "Relay GZ", URL: "https://198.51.100.20:7842/", Enabled: true},
+	}
+	gw := newFakeGateway("host:pre-bootstrap-guard")
+	savedMP := kongd.DefaultMeshProfile()
+	savedMP.Revision = 10
+	savedMP.Interface.FavoriteModels = []string{"antigravity:gemini-4-neon"}
+	savedMP.Composer.LastProjectID = "proj-alpha"
+	savedMP.Composer.Projects = map[string]kongd.MeshComposerProjectSelection{
+		"proj-alpha": {Engine: "antigravity", Model: "gemini-4-neon", Effort: "high"},
+	}
+	gw.bootstrap.MeshProfile = &savedMP
+
+	meshSetCalls := 0
+	gw.Handle("config.mesh.set", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		meshSetCalls++
+		return savedMP, nil
+	})
+
+	a := newApp()
+	if err := a.loadPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	// Gateway attached, but applyBootstrapV2 has NOT run yet (e.g. cold connect or Lite bootstrap).
+	a.setActiveGateway(gw, localServerID, "Local", "local", 0)
+	a.server.connected = true
+	a.acceptServerStatus(kongd.ServerStatus{
+		Settings: kongd.ServerSettings{
+			IrohRelays:   relays,
+			IrohRelayURL: "https://198.51.100.20:7842/",
+		},
+	})
+	a.preferencesChanged()
+
+	if meshSetCalls != 0 {
+		t.Fatalf("expected 0 config.mesh.set calls before MeshProfile bootstrap loads, got %d", meshSetCalls)
+	}
+	if !slices.Equal(gw.bootstrap.MeshProfile.Interface.FavoriteModels, []string{"antigravity:gemini-4-neon"}) {
+		t.Fatalf("server MeshProfile favorites were clobbered: %v", gw.bootstrap.MeshProfile.Interface.FavoriteModels)
 	}
 }

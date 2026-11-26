@@ -24,7 +24,6 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
-	"kong/internal/workbench"
 	"kong/locales"
 )
 
@@ -95,6 +94,10 @@ func encodeFilePreviewURL(t filePreviewTarget) string {
 // "/abs/file.go:1090", "/abs/file.go:12:4", "file:///abs/file.go#L10-L20",
 // or project-relative "internal/foo.go:42". External web/mail URLs return false.
 func parseFilePreviewTarget(raw, projectRoot string) (filePreviewTarget, bool) {
+	return parseFilePreviewTargetWithExists(raw, projectRoot, fileExistsOnDisk)
+}
+
+func parseFilePreviewTargetWithExists(raw, projectRoot string, existsFn func(string) bool) (filePreviewTarget, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "//") {
 		return filePreviewTarget{}, false
@@ -138,9 +141,11 @@ func parseFilePreviewTarget(raw, projectRoot string) (filePreviewTarget, bool) {
 				}
 			}
 		}
-		if line == 0 && !fileExistsOnDisk(candidate) {
+		if line == 0 {
 			if stripped, sl, sel, sc, ok := splitPathLineSuffix(candidate); ok {
-				candidate, line, endLine, col = stripped, sl, sel, sc
+				if existsFn == nil || !existsFn(candidate) {
+					candidate, line, endLine, col = stripped, sl, sel, sc
+				}
 			}
 		}
 	} else {
@@ -156,9 +161,11 @@ func parseFilePreviewTarget(raw, projectRoot string) (filePreviewTarget, bool) {
 			}
 		}
 		candidate = unescapePreviewPathCandidate(candidate, projectRoot)
-		if line == 0 && !fileExistsOnDisk(expandHomePath(candidate)) {
+		if line == 0 {
 			if stripped, sl, sel, sc, ok := splitPathLineSuffix(candidate); ok {
-				candidate, line, endLine, col = stripped, sl, sel, sc
+				if existsFn == nil || !existsFn(expandHomePath(candidate)) {
+					candidate, line, endLine, col = stripped, sl, sel, sc
+				}
 			}
 		}
 	}
@@ -209,7 +216,7 @@ func resolveInlineCodeFileTarget(code, projectRoot string, existsFn func(string)
 	if hasNonFileURLScheme(trimmed) || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") {
 		return filePreviewTarget{}, false
 	}
-	target, ok := parseFilePreviewTarget(trimmed, projectRoot)
+	target, ok := parseFilePreviewTargetWithExists(trimmed, projectRoot, existsFn)
 	if !ok {
 		return filePreviewTarget{}, false
 	}
@@ -474,34 +481,32 @@ func (a *app) evictCodeLinkStatCache(serverID, absPath string) bool {
 		return false
 	}
 	sid := normalizeServerID(serverID)
-	if !a.shouldUseRemoteFS(sid) {
-		if a.agent.codeLinkStatCache != nil {
-			if _, ok := a.agent.codeLinkStatCache[absPath]; ok {
-				delete(a.agent.codeLinkStatCache, absPath)
-				return true
-			}
+	evicted := false
+	if a.agent.codeLinkStatCache != nil {
+		if _, ok := a.agent.codeLinkStatCache[absPath]; ok {
+			delete(a.agent.codeLinkStatCache, absPath)
+			evicted = true
 		}
-		return false
 	}
 	if a.agent.remoteCodeLinkStatCache != nil {
 		key := qualifyServerEntityID(sid, absPath)
 		if _, ok := a.agent.remoteCodeLinkStatCache[key]; ok {
 			delete(a.agent.remoteCodeLinkStatCache, key)
-			return true
+			evicted = true
 		}
 	}
-	return false
+	return evicted
 }
 
 // agentCachedFileExistsForServer resolves whether absPath exists as a regular
-// file on serverID. On remote hosts it returns the cached stat state and
-// triggers an asynchronous fs.stat probe on misses without blocking the UI.
+// file on serverID via GatewayClient fs.stat (falling back to local stat only in
+// pure-UI tests constructed with no gateway).
 func (a *app) agentCachedFileExistsForServer(serverID, absPath string) (exists bool, pending bool) {
 	if a == nil || absPath == "" {
 		return false, false
 	}
 	sid := normalizeServerID(serverID)
-	if !a.shouldUseRemoteFS(sid) {
+	if !a.usesGatewayFS(sid) {
 		return a.agentCachedFileExists(absPath), false
 	}
 	if a.agent.remoteCodeLinkStatCache == nil {
@@ -518,8 +523,7 @@ func (a *app) agentCachedFileExistsForServer(serverID, absPath string) (exists b
 			return entry.exists, false
 		}
 	}
-	client := a.serverClientFor(sid)
-	if client == nil {
+	if !a.hasControlBackendFor(sid) {
 		if entry != nil && entry.loaded {
 			return entry.exists, false
 		}
@@ -541,7 +545,8 @@ func (a *app) agentCachedFileExistsForServer(serverID, absPath string) (exists b
 			defer func() { <-remoteCodeLinkStatSem }()
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), remoteCodeLinkStatTimeout)
-		st, err := client.FSStat(ctx, absPath)
+		var st kongd.FSStatOutput
+		_, err := a.callServerNode(ctx, sid, "fs.stat", kongd.FSStatInput{Path: absPath}, &st)
 		cancel()
 
 		finish := func() {
@@ -809,14 +814,27 @@ type filePreviewPane struct {
 
 	edState editor.State
 
-	mdPreviewMode  bool
-	mdOptsLight    *markdown.Options
-	mdOptsDark     *markdown.Options
-	mdOptsServerID string
-	mdOptsPath     string
-	mdAnchor       string
-	mdAnchorVer   uint64
-	mdScroll      ui.ScrollState
+	mdPreviewMode       bool
+	mdOptsLight         *markdown.Options
+	mdOptsDark          *markdown.Options
+	mdOptsLightPlain    *markdown.Options
+	mdOptsDarkPlain     *markdown.Options
+	mdOptsLightKey      filePreviewMDOptsKey
+	mdOptsDarkKey       filePreviewMDOptsKey
+	mdOptsLightPlainKey filePreviewMDOptsKey
+	mdOptsDarkPlainKey  filePreviewMDOptsKey
+	mdOptsServerID      string
+	mdOptsPath          string
+	mdCodeLinkCache    map[string]filePreviewCodeLinkEntry
+	mdCodeLinkRoot     string
+	mdCodeLinkProjRoot string
+	mdCodeLinkServerID string
+	mdCodeLinkRemoteFS bool
+	mdCodeLinkLoadGen  uint64
+	mdVirtual          mdVirtualDoc
+	mdAnchor           string
+	mdAnchorVer        uint64
+	mdScroll           ui.ScrollState
 
 	csvData          *csvPreviewData
 	csvPath          string
@@ -1142,11 +1160,9 @@ func (fp *filePreviewPane) reloadDiskData(a *app) {
 	fp.loadCancel = loadCancel
 
 	loadOne := func() fileLoadResult {
-		if a.shouldUseRemoteFS(sid) {
+		if a.hasControlBackendFor(sid) {
 			res := a.loadFilePreviewDataRemote(loadCtx, sid, pth, wantLine)
-			// Unsent composer attachments picked on mobile (or local temp files) exist on
-			// this device rather than on the connected remote host; fall back locally so
-			// tapping the chip previews the file instead of reporting Not Found.
+			// Unsent composer attachments picked on this device exist locally before upload.
 			if (res.kind == fileKindNotFound || res.kind == fileKindError) && loadCtx.Err() == nil && fileExistsOnDisk(pth) {
 				return loadFilePreviewData(pth, wantLine)
 			}
@@ -1280,41 +1296,32 @@ func (fp *filePreviewPane) openTarget(a *app, target filePreviewTarget, projectR
 	fp.turnDiffSessionID = target.TurnDiffSessionID
 	fp.applyTargetDiff(target, !sameFile || !sameDiff)
 
-	remoteFS := a.shouldUseRemoteFS(fp.serverID)
-	samePath := sameFile && !fp.loading && fp.kind != fileKindEmpty && fp.kind != fileKindNotFound && fp.kind != fileKindError
-	if samePath && !remoteFS {
-		if info, err := os.Stat(target.Path); err == nil && info.Size() == fp.fileSize && info.ModTime().Equal(fp.modTime) {
-			imageHashMatches := true
-			if fp.kind == fileKindImage && fp.hasImgHash && info.Size() <= filePreviewMaxImageSize {
-				if data, rErr := os.ReadFile(target.Path); rErr != nil || sha256.Sum256(data) != fp.imgHash {
-					imageHashMatches = false
+	if !a.usesGatewayFS(fp.serverID) {
+		samePath := sameFile && !fp.loading && fp.kind != fileKindEmpty && fp.kind != fileKindNotFound && fp.kind != fileKindError
+		if samePath {
+			if info, err := os.Stat(target.Path); err == nil && info.Size() == fp.fileSize && info.ModTime().Equal(fp.modTime) {
+				imageHashMatches := true
+				if fp.kind == fileKindImage && fp.hasImgHash && info.Size() <= filePreviewMaxImageSize {
+					if data, rErr := os.ReadFile(target.Path); rErr != nil || sha256.Sum256(data) != fp.imgHash {
+						imageHashMatches = false
+					}
+				}
+				if imageHashMatches {
+					fp.projectRoot = projectRoot
+					fp.setTargetRange(target.Line, target.EndLine, target.Col)
+					if target.PreferSource {
+						fp.setPreviewMode(false)
+					}
+					if !fp.isShowingDiff() {
+						fp.triggerJump()
+					}
+					if prevShowingDiff != fp.isShowingDiff() {
+						fp.entrancePending = true
+						fp.entranceAt = time.Time{}
+					}
+					return
 				}
 			}
-			if imageHashMatches {
-				fp.projectRoot = projectRoot
-				fp.setTargetRange(target.Line, target.EndLine, target.Col)
-				if target.PreferSource {
-					fp.setPreviewMode(false)
-				}
-				if !fp.isShowingDiff() {
-					fp.triggerJump()
-				}
-				if prevShowingDiff != fp.isShowingDiff() {
-					fp.entrancePending = true
-					fp.entranceAt = time.Time{}
-				}
-				return
-			}
-		}
-	} else if sameFile && fp.isShowingDiff() && !fp.loading && fp.kind == fileKindNotFound && !remoteFS {
-		if _, err := os.Stat(target.Path); err != nil {
-			fp.projectRoot = projectRoot
-			fp.setTargetRange(target.Line, target.EndLine, target.Col)
-			if prevShowingDiff != fp.isShowingDiff() {
-				fp.entrancePending = true
-				fp.entranceAt = time.Time{}
-			}
-			return
 		}
 	}
 
@@ -1400,13 +1407,10 @@ func loadFilePreviewData(path string, targetLine int) fileLoadResult {
 	if res.text != "" {
 		res.tokens = estimateTextTokens(res.text)
 	}
-	if !res.modTime.IsZero() && res.kind != fileKindDirectory {
-		res.git = loadGitFileInfo(path, res.modTime)
-	}
 	return res
 }
 
-func readRemoteFileBytes(ctx context.Context, client *kongd.Client, path string, maxBytes int64) (raw []byte, totalSize int64, truncated bool, err error) {
+func (a *app) readNodeFileBytes(ctx context.Context, serverID, path string, maxBytes int64) (raw []byte, totalSize int64, truncated bool, err error) {
 	const chunkLimit = 512 << 10
 	var buf bytes.Buffer
 	var offset int64
@@ -1416,11 +1420,12 @@ func readRemoteFileBytes(ctx context.Context, client *kongd.Client, path string,
 		if rem < int64(reqLimit) {
 			reqLimit = int(rem)
 		}
-		out, rErr := client.FSRead(ctx, kongd.FSReadInput{
+		var out kongd.FSReadOutput
+		_, rErr := a.callServerNode(ctx, serverID, "fs.read", kongd.FSReadInput{
 			Path:   path,
 			Offset: offset,
 			Limit:  reqLimit,
-		})
+		}, &out)
 		if rErr != nil {
 			return nil, 0, false, rErr
 		}
@@ -1492,7 +1497,7 @@ func (w *cappedMediaWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func streamRemoteFileViaFSRead(ctx context.Context, client *kongd.Client, path string, dst io.Writer, maxBytes int64) (int64, error) {
+func (a *app) streamNodeFileViaFSRead(ctx context.Context, serverID, path string, dst io.Writer, maxBytes int64) (int64, error) {
 	const chunkLimit = 512 << 10
 	var offset int64
 	for offset < maxBytes {
@@ -1501,11 +1506,12 @@ func streamRemoteFileViaFSRead(ctx context.Context, client *kongd.Client, path s
 		if rem < int64(reqLimit) {
 			reqLimit = int(rem)
 		}
-		out, err := client.FSRead(ctx, kongd.FSReadInput{
+		var out kongd.FSReadOutput
+		_, err := a.callServerNode(ctx, serverID, "fs.read", kongd.FSReadInput{
 			Path:   path,
 			Offset: offset,
 			Limit:  reqLimit,
-		})
+		}, &out)
 		if err != nil {
 			return offset, err
 		}
@@ -1531,7 +1537,7 @@ func streamRemoteFileViaFSRead(ctx context.Context, client *kongd.Client, path s
 	return offset, fmt.Errorf("remote file exceeds %d MiB limit", maxBytes>>20)
 }
 
-func readRemoteFileBytesFast(parentCtx context.Context, client *kongd.Client, path string, size, maxBytes int64) ([]byte, error) {
+func (a *app) readNodeFileBytesFast(parentCtx context.Context, serverID, path string, size, maxBytes int64) ([]byte, error) {
 	timeout := 20 * time.Second
 	if size > 0 {
 		timeout += time.Duration(size/(256<<10)) * time.Second
@@ -1542,15 +1548,17 @@ func readRemoteFileBytesFast(parentCtx context.Context, client *kongd.Client, pa
 	dlCtx, dlCancel := context.WithTimeout(parentCtx, timeout)
 	defer dlCancel()
 
-	var buf bytes.Buffer
-	cw := &cappedMediaWriter{dst: &buf, limit: maxBytes}
-	if _, err := client.DownloadFileStream(dlCtx, path, cw); err == nil {
-		return buf.Bytes(), nil
+	if gwCli := a.activeKongdClient(); gwCli != nil {
+		var buf bytes.Buffer
+		cw := &cappedMediaWriter{dst: &buf, limit: maxBytes}
+		if _, err := gwCli.DownloadNodeFileStream(dlCtx, a.targetNodeID(serverID), path, cw); err == nil {
+			return buf.Bytes(), nil
+		}
+		if dlCtx.Err() != nil {
+			return nil, dlCtx.Err()
+		}
 	}
-	if dlCtx.Err() != nil {
-		return nil, dlCtx.Err()
-	}
-	data, _, _, err := readRemoteFileBytes(dlCtx, client, path, maxBytes)
+	data, _, _, err := a.readNodeFileBytes(dlCtx, serverID, path, maxBytes)
 	return data, err
 }
 
@@ -1613,7 +1621,7 @@ func pruneRemoteMediaCache(cacheDir, keepPath string, maxBytes int64, maxFiles i
 	}
 }
 
-func (a *app) fetchRemoteMediaToCache(ctx context.Context, client *kongd.Client, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error) {
+func (a *app) fetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error) {
 	if maxBytes <= 0 {
 		maxBytes = filePreviewMaxRemoteVideoSize
 	}
@@ -1655,8 +1663,13 @@ func (a *app) fetchRemoteMediaToCache(ctx context.Context, client *kongd.Client,
 		}
 	}()
 
-	cw := &cappedMediaWriter{dst: tmpFile, limit: maxBytes}
-	_, dlErr := client.DownloadFileStream(dlCtx, remotePath, cw)
+	var dlErr error
+	if gwCli := a.activeKongdClient(); gwCli != nil {
+		cw := &cappedMediaWriter{dst: tmpFile, limit: maxBytes}
+		_, dlErr = gwCli.DownloadNodeFileStream(dlCtx, a.targetNodeID(serverID), remotePath, cw)
+	} else {
+		dlErr = kongd.ErrNotConnected
+	}
 	if dlErr != nil {
 		if dlCtx.Err() != nil {
 			return "", dlCtx.Err()
@@ -1667,7 +1680,7 @@ func (a *app) fetchRemoteMediaToCache(ctx context.Context, client *kongd.Client,
 		if tErr := tmpFile.Truncate(0); tErr != nil {
 			return "", dlErr
 		}
-		if _, rpcErr := streamRemoteFileViaFSRead(dlCtx, client, remotePath, tmpFile, maxBytes); rpcErr != nil {
+		if _, rpcErr := a.streamNodeFileViaFSRead(dlCtx, serverID, remotePath, tmpFile, maxBytes); rpcErr != nil {
 			return "", rpcErr
 		}
 	}
@@ -1689,14 +1702,14 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
-	client := a.serverClientFor(serverID)
-	if client == nil {
+	if !a.hasControlBackendFor(serverID) {
 		return fileLoadResult{kind: fileKindError, errText: "host disconnected"}
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 	defer cancel()
 
-	st, err := client.FSStat(ctx, path)
+	var st kongd.FSStatOutput
+	_, err := a.callServerNode(ctx, serverID, "fs.stat", kongd.FSStatInput{Path: path}, &st)
 	if err != nil {
 		return fileLoadResult{kind: fileKindError, errText: err.Error()}
 	}
@@ -1737,7 +1750,7 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 		if st.Size > filePreviewMaxRemoteVideoSize {
 			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
 		}
-		localPath, dlErr := a.fetchRemoteMediaToCache(parentCtx, client, serverID, path, st.Size, modTime, filePreviewMaxRemoteVideoSize, ".mp4")
+		localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemoteVideoSize, ".mp4")
 		if dlErr != nil {
 			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}
 		}
@@ -1750,13 +1763,27 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 	}
 
 	if isAudioPreviewExt(path) {
+		if a.canOpenInLocalHostShell(serverID) && fileExistsOnDisk(path) {
+			return attachGit(fileLoadResult{
+				kind:    fileKindAudio,
+				size:    st.Size,
+				modTime: modTime,
+			})
+		}
 		if st.Size > filePreviewMaxRemoteAudioSize {
 			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
 		}
-		localPath, dlErr := a.fetchRemoteMediaToCache(parentCtx, client, serverID, path, st.Size, modTime, filePreviewMaxRemoteAudioSize, ".wav")
+		localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemoteAudioSize, ".wav")
 		if dlErr != nil {
 			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}
 		}
+		key := qualifyServerEntityID(normalizeServerID(serverID), path)
+		a.agent.remoteAudioMu.Lock()
+		if a.agent.remoteAudioCache == nil {
+			a.agent.remoteAudioCache = make(map[string]string)
+		}
+		a.agent.remoteAudioCache[key] = localPath
+		a.agent.remoteAudioMu.Unlock()
 		return attachGit(fileLoadResult{
 			kind:           fileKindAudio,
 			size:           st.Size,
@@ -1769,7 +1796,7 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 		if st.Size > filePreviewMaxRemotePDFSize {
 			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
 		}
-		localPath, dlErr := a.fetchRemoteMediaToCache(parentCtx, client, serverID, path, st.Size, modTime, filePreviewMaxRemotePDFSize, ".pdf")
+		localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemotePDFSize, ".pdf")
 		if dlErr != nil {
 			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}
 		}
@@ -1783,7 +1810,7 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 
 	if isSQLitePreviewPath(path) || st.Kind == "sqlite" {
 		if platformDesktop && st.Size <= filePreviewMaxRemoteSQLiteSize {
-			localPath, dlErr := a.fetchRemoteMediaToCache(parentCtx, client, serverID, path, st.Size, modTime, filePreviewMaxRemoteSQLiteSize, ".sqlite")
+			localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemoteSQLiteSize, ".sqlite")
 			if dlErr != nil {
 				return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}
 			}
@@ -1802,7 +1829,7 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 		if st.Size > filePreviewMaxImageSize {
 			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
 		}
-		data, rErr := readRemoteFileBytesFast(parentCtx, client, path, st.Size, filePreviewMaxImageSize)
+		data, rErr := a.readNodeFileBytesFast(parentCtx, serverID, path, st.Size, filePreviewMaxImageSize)
 		if rErr != nil {
 			return fileLoadResult{kind: fileKindError, errText: rErr.Error()}
 		}
@@ -1830,7 +1857,7 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 	}
 
 	if isPlistPreviewPath(path) && st.Size <= filePreviewMaxBytes && platformDesktop {
-		localPath, dlErr := a.fetchRemoteMediaToCache(parentCtx, client, serverID, path, st.Size, modTime, filePreviewMaxBytes, ".plist")
+		localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxBytes, ".plist")
 		if dlErr == nil {
 			data := loadPlistPreview(localPath)
 			text := ""
@@ -1864,14 +1891,14 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 	if targetLine > 0 && st.Size > limit {
 		limit = int64(filePreviewMaxLineBytes)
 	}
-	raw, totalSize, truncated, rErr := readRemoteFileBytes(ctx, client, path, limit)
+	raw, totalSize, truncated, rErr := a.readNodeFileBytes(ctx, serverID, path, limit)
 	if rErr != nil {
 		return fileLoadResult{kind: fileKindError, errText: rErr.Error()}
 	}
 	if totalSize == 0 {
 		totalSize = st.Size
 	}
-	res := classifyLoadedTextBytesFS(remotePreviewFS{ctx: ctx, client: client}, path, totalSize, modTime, raw, truncated)
+	res := classifyLoadedTextBytesFS(nodePreviewFS{ctx: ctx, gw: a.gateway(), nodeID: a.targetNodeID(serverID)}, path, totalSize, modTime, raw, truncated)
 	if res.text != "" {
 		res.tokens = estimateTextTokens(res.text)
 	}
@@ -1988,7 +2015,7 @@ func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
 }
 
 func classifyLoadedTextBytes(path string, size int64, modTime time.Time, raw []byte, truncated bool) fileLoadResult {
-	return classifyLoadedTextBytesFS(localPreviewFS{}, path, size, modTime, raw, truncated)
+	return classifyLoadedTextBytesFS(noopPreviewFS{}, path, size, modTime, raw, truncated)
 }
 
 func classifyLoadedTextBytesFS(pfs previewFS, path string, size int64, modTime time.Time, raw []byte, truncated bool) fileLoadResult {
@@ -2106,6 +2133,8 @@ func (fp *filePreviewPane) applyLoadResult(a *app, res fileLoadResult) {
 	fp.mdAnchor = ""
 	fp.mdAnchorVer = 0
 	fp.mdScroll = ui.ScrollState{}
+	fp.mdVirtual.reset()
+	clear(fp.mdCodeLinkCache)
 
 	newCSV := res.kind == fileKindCSV && (prevKind != fileKindCSV || fp.csvPath != fp.path || fp.csvData == nil)
 	if res.kind == fileKindCSV {
@@ -2396,12 +2425,9 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 	if sid := serverIDForBlock(blk); sid != localServerID && fp.serverID == localServerID {
 		fp.serverID = sid
 	}
-	remoteFS := a.shouldUseRemoteFS(fp.serverID)
+	canOpenShell := a.canOpenInLocalHostShell(fp.serverID)
 
 	root := ui.Column(c.Key("file-preview-root-" + blk.ID)).Grow(1).MinHeight(0).MinWidth(0)
-	if fadeContent {
-		root.Opacity(0.68)
-	}
 
 	var motionOpacity float32 = 1
 	if fp.entrancePending {
@@ -2432,6 +2458,9 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 	}
 
 	root.Children(func() {
+		if fadeContent {
+			defer a.renderInactivePaneFadeScrim(c, t, p)
+		}
 		if fp.path == "" {
 			a.renderFilePreviewEmptyCard(c, p, tx, folderIcon, tx.FilePreviewPaneTitle(), "", nil)
 			return
@@ -2461,7 +2490,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 				Background(p.WarningContainer).Children(func() {
 				statusErrorIcon.standardView(c, p.WarningOnContainer)
 				ui.Text(c, notice).FontSize(11).TextColor(p.WarningOnContainer).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
-				if !remoteFS && a.isDesktopPlatform() {
+				if canOpenShell {
 					openBtn := ui.ButtonBase(c.Key("fp-trunc-open-"+blk.ID)).Size(20, 20).Radius(5).
 						Center().Label(tx.FilePreviewOpenExternal()).Tooltip(tx.FilePreviewOpenExternal())
 					if openBtn.Pressed() {
@@ -2505,7 +2534,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 
 			case fp.kind == fileKindDirectory:
 				var dirActions func()
-				if !remoteFS && a.isDesktopPlatform() {
+				if canOpenShell {
 					dirActions = func() {
 						a.renderPreviewShellButton(c, p, "fp-reveal-dir-"+blk.ID, folderIcon, tx.FilePreviewRevealInFinder(), func() {
 							if a.runtimeReady {
@@ -2519,7 +2548,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 			case fp.kind == fileKindBinary:
 				desc := fmt.Sprintf("%s (%s)\n\n%s", displayHomePath(fp.path), formatByteSize(fp.fileSize), tx.FilePreviewBinaryBody())
 				var binActions func()
-				if !remoteFS && a.isDesktopPlatform() {
+				if canOpenShell {
 					binActions = func() {
 						a.renderPreviewShellButton(c, p, "fp-open-bin-"+blk.ID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 							if a.runtimeReady {
@@ -2623,32 +2652,14 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 				a.renderSQLitePreviewView(c, t, p, tx, blk.ID, fp.path, fp.sqliteData, &fp.sqliteUI)
 
 			case fp.kind == fileKindMarkdown && fp.mdPreviewMode:
-				mdOpts := fp.markdownViewOptions(c, t, a, blk.ID)
-				mdPadX := float32(22)
-				if a.viewport.IsCompact() {
-					mdPadX = 14
-				}
-				scrollWrap := ui.Box(c.Key("fp-md-wrap-" + blk.ID)).Grow(1).MinHeight(0).MinWidth(0)
-				scrollWrap.Children(func() {
-					ui.Scroll(c.Key("fp-md-scroll-" + blk.ID)).Fill().TrackScroll(&fp.mdScroll).Children(func() {
-						ui.Row(c).FillWidth().Justify(ui.Center).Padding(18, mdPadX, 24, mdPadX).Children(func() {
-							ui.Column(c.Key("fp-md-col-" + blk.ID)).Grow(1).MaxWidth(a.filePreviewMarkdownMaxWidth(paneW)).MinWidth(0).Gap(18).Children(func() {
-								if fp.frontMatter != nil {
-									a.renderMarkdownFrontMatterCard(c, p, tx, blk.ID, fp, fp.frontMatter)
-								}
-								if fp.agentContext != nil {
-									a.renderAgentContextCard(c, p, tx, blk.ID, fp, fp.agentContext)
-								}
-								if body := fp.markdownPreviewText(); body != "" {
-									workbench.RenderMarkdown(c, body, mdOpts, false)
-								}
-							})
-						})
-					})
-				})
+				a.renderFilePreviewMarkdownBody(c, t, p, tx, blk.ID, fp, paneW)
 
 			case fp.edState.Buffer != nil:
 				a.renderFilePreviewCodeView(c, t, p, tx, services, blk.ID, fp)
+			}
+			if a.rightPanelOwningSubBlock(blk.ID) == "" {
+				viewKey := fmt.Sprintf("%s|%v|%v", fp.path, fp.isShowingDiff(), fp.mdPreviewMode)
+				a.renderPanelSelectionOverlay(c, t, p, a.agentChatTones(t, p), tx, blk, nil, bodyWrap, viewKey)
 			}
 		})
 
@@ -3019,7 +3030,7 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetr
 						run:   func() { a.filePreviewCopyContext(c, services, fp) },
 					})
 				}
-				if onDisk && !a.shouldUseRemoteFS(fp.serverID) && a.isDesktopPlatform() {
+				if onDisk && a.canOpenInLocalHostShell(fp.serverID) {
 					overflowItems = append(overflowItems,
 						fpMenuItem{
 							label: tx.FilePreviewRevealInFinder(),
@@ -3110,7 +3121,7 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetr
 							a.filePreviewCopyContext(c, services, fp)
 						})
 				}
-				if onDisk && !a.shouldUseRemoteFS(fp.serverID) && a.isDesktopPlatform() {
+				if onDisk && a.canOpenInLocalHostShell(fp.serverID) {
 					leafAction(c, p, p.Muted, "fp-reveal-"+blockID, folderIcon, tx.FilePreviewRevealInFinder(), func() {
 						if a.runtimeReady {
 							go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
@@ -3163,7 +3174,7 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetr
 						run:   func() { a.filePreviewCopyContext(c, services, fp) },
 					})
 				}
-				if !a.shouldUseRemoteFS(fp.serverID) && a.isDesktopPlatform() {
+				if a.canOpenInLocalHostShell(fp.serverID) {
 					overflowItems = append(overflowItems,
 						fpMenuItem{
 							label: tx.FilePreviewRevealInFinder(),
@@ -3248,7 +3259,7 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetr
 					})
 			}
 
-			if !a.shouldUseRemoteFS(fp.serverID) && a.isDesktopPlatform() {
+			if a.canOpenInLocalHostShell(fp.serverID) {
 				leafAction(c, p, p.Muted, "fp-reveal-"+blockID, folderIcon, tx.FilePreviewRevealInFinder(), func() {
 					if a.runtimeReady {
 						go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
@@ -3322,7 +3333,7 @@ func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette,
 						a.queueToast("success", tx.FilePreviewCopiedPath(), "")
 					}
 				}
-				if onDisk && !a.shouldUseRemoteFS(fp.serverID) && a.isDesktopPlatform() {
+				if onDisk && a.canOpenInLocalHostShell(fp.serverID) {
 					if menu.Item(tx.FilePreviewRevealInFinder()).Chosen() && a.runtimeReady {
 						go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
 					}
@@ -3393,6 +3404,7 @@ func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette,
 				fp.diffSpansPath = fp.path
 			}
 			listCol := ui.Column(c.Key("fp-diff-list-"+blockID)).Padding(6, 0).MinWidthPercent(100).Selectable()
+			a.attachPanelSelectable(c, blockID, textSelectionSource{Kind: "diff", FilePath: fp.path}, listCol)
 			if fp.softWrap {
 				listCol.FillWidth().MinWidth(0)
 			}
@@ -3598,7 +3610,7 @@ func (a *app) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p uiPalette,
 					a.queueToast("success", tx.FilePreviewCopiedPath(), "")
 				}
 			}
-			if !a.shouldUseRemoteFS(fp.serverID) && a.isDesktopPlatform() && menu.Item(tx.FilePreviewRevealInFinder()).Chosen() && a.runtimeReady {
+			if a.canOpenInLocalHostShell(fp.serverID) && menu.Item(tx.FilePreviewRevealInFinder()).Chosen() && a.runtimeReady {
 				go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
 			}
 		}
@@ -3614,7 +3626,8 @@ func (a *app) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p uiPalette,
 		fp.appliedJumpSeq = fp.pendingJumpSeq
 	}
 
-	editor.View(c, &fp.edState).Fill().MinHeight(0).MinWidth(0)
+	edEl := editor.View(c, &fp.edState).Fill().MinHeight(0).MinWidth(0)
+	a.syncPanelEditorSelection(c, blockID, textSelectionSource{Kind: "file", FilePath: fp.path}, &fp.edState, edEl)
 }
 
 func (a *app) renderFilePreviewAudioView(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
@@ -4022,35 +4035,110 @@ func (a *app) renderPreviewShellButton(c *ui.Context, p uiPalette, key string, i
 	btn.OnClick(onClick)
 }
 
+type filePreviewMDOptsKey struct {
+	dark           bool
+	compact        bool
+	withMedia      bool
+	shareSelection bool
+	remoteFS       bool
+	connected      bool
+	blockID        string
+	path           string
+	projectRoot    string
+	serverID       string
+	font           string
+	monoFont       string
+	fontSize       float32
+	lineHeight     float32
+	lang           string
+	textColor      ui.Color
+	borderColor    ui.Color
+	loadGen        uint64
+}
+
 func (fp *filePreviewPane) markdownViewOptions(c *ui.Context, t *ui.Theme, a *app, blockID string) *markdown.Options {
+	return fp.markdownViewOptionsFor(c, t, a, blockID, true, false)
+}
+
+func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, a *app, blockID string, withMedia, shareSelection bool) *markdown.Options {
 	services := c.Services()
 	if fp.mdOptsServerID != fp.serverID || fp.mdOptsPath != fp.path {
 		fp.mdOptsLight = nil
 		fp.mdOptsDark = nil
+		fp.mdOptsLightPlain = nil
+		fp.mdOptsDarkPlain = nil
+		fp.mdOptsLightKey = filePreviewMDOptsKey{}
+		fp.mdOptsDarkKey = filePreviewMDOptsKey{}
+		fp.mdOptsLightPlainKey = filePreviewMDOptsKey{}
+		fp.mdOptsDarkPlainKey = filePreviewMDOptsKey{}
 		fp.mdOptsServerID = fp.serverID
 		fp.mdOptsPath = fp.path
+		clear(fp.mdCodeLinkCache)
 	}
-	slot := &fp.mdOptsLight
-	if t.Dark {
-		slot = &fp.mdOptsDark
+	var slot **markdown.Options
+	var keySlot *filePreviewMDOptsKey
+	switch {
+	case t.Dark && withMedia:
+		slot, keySlot = &fp.mdOptsDark, &fp.mdOptsDarkKey
+	case t.Dark:
+		slot, keySlot = &fp.mdOptsDarkPlain, &fp.mdOptsDarkPlainKey
+	case withMedia:
+		slot, keySlot = &fp.mdOptsLight, &fp.mdOptsLightKey
+	default:
+		slot, keySlot = &fp.mdOptsLightPlain, &fp.mdOptsLightPlainKey
+	}
+	isCompact := a.viewport.IsCompact()
+	pal := a.themePalette(t.Dark, uiColors(t.Dark))
+	tones := a.agentChatTones(t, pal)
+	remoteFS := a.usesGatewayFS(fp.serverID)
+	connected := a.hasControlBackendFor(fp.serverID)
+	key := filePreviewMDOptsKey{
+		dark:           t.Dark,
+		compact:        isCompact,
+		withMedia:      withMedia,
+		shareSelection: shareSelection,
+		remoteFS:       remoteFS,
+		connected:      connected,
+		blockID:        blockID,
+		path:           fp.path,
+		projectRoot:    fp.projectRoot,
+		serverID:       fp.serverID,
+		font:           a.uiFontFamily(),
+		monoFont:       a.monoFontFamily(),
+		fontSize:       a.contentFontSize(),
+		lineHeight:     a.proseLineHeight(),
+		lang:           a.prefs.Interface.Language,
+		textColor:      pal.Text,
+		borderColor:    tones.CardBorder,
+		loadGen:        fp.loadGen,
+	}
+	if *slot != nil && *keySlot == key {
+		opts := *slot
+		if shareSelection {
+			opts.Anchor = ""
+			opts.AnchorVersion = 0
+		} else {
+			opts.Anchor = fp.mdAnchor
+			opts.AnchorVersion = fp.mdAnchorVer
+		}
+		return opts
 	}
 	if *slot == nil {
 		*slot = &markdown.Options{
-			ShareSelection: false,
+			ShareSelection: shareSelection,
 		}
 	}
+	*keySlot = key
 	opts := *slot
-	isCompact := a.viewport.IsCompact()
+	opts.ShareSelection = shareSelection
 	opts.WrapCode = isCompact
-	pal := a.themePalette(t.Dark, uiColors(t.Dark))
-	tones := a.agentChatTones(t, pal)
 	fpTx := a.tx(c)
 	a.configureMarkdownRichTokens(opts, func() ui.Services { return services }, func() locales.Messages { return fpTx }, t.Dark, pal)
 	mdTheme := &markdown.Theme{
-		Font:       a.uiFontFamily(),
-		CodeFont:   a.monoFontFamily(),
-		FontSize:   a.contentFontSize(),
-		LineHeight: a.proseLineHeight(),
+		Font:       key.font,
+		CodeFont:   key.monoFont,
+		FontSize:   key.fontSize,
+		LineHeight: key.lineHeight,
 	}
 	applyMarkdownTableTheme(mdTheme, t.Dark, pal.Text, tones.CardBorder, isCompact, false)
 	if isCompact {
@@ -4070,28 +4158,58 @@ func (fp *filePreviewPane) markdownViewOptions(c *ui.Context, t *ui.Theme, a *ap
 	if baseDir != "" {
 		rootForRel = baseDir
 	}
-	remoteFS := a.shouldUseRemoteFS(fp.serverID)
 	var localClient *kongd.Client
-	if normalizeServerID(fp.serverID) == localServerID && a.server.connected {
-		localClient = a.server.client
+	if connected {
+		localClient = a.activeKongdClient()
 	}
 	opts.LoadImage = a.newMarkdownImageLoader(fp.serverID, localClient, baseDir, remoteFS)
-	a.configureMarkdownMediaBlock(opts, fp.serverID, blockID, rootForRel, remoteFS)
-	opts.Anchor = fp.mdAnchor
-	opts.AnchorVersion = fp.mdAnchorVer
+	if withMedia {
+		a.configureMarkdownMediaBlock(opts, fp.serverID, blockID, rootForRel, remoteFS)
+	} else {
+		opts.Block = nil
+	}
+	if shareSelection {
+		opts.Anchor = ""
+		opts.AnchorVersion = 0
+	} else {
+		opts.Anchor = fp.mdAnchor
+		opts.AnchorVersion = fp.mdAnchorVer
+	}
 	var existsCheck func(string) bool
 	if !remoteFS {
 		existsCheck = a.agentCachedFileExists
 	}
+	if fp.mdCodeLinkRoot != rootForRel ||
+		fp.mdCodeLinkProjRoot != fp.projectRoot ||
+		fp.mdCodeLinkServerID != fp.serverID ||
+		fp.mdCodeLinkRemoteFS != remoteFS ||
+		fp.mdCodeLinkLoadGen != fp.loadGen {
+		clear(fp.mdCodeLinkCache)
+		fp.mdCodeLinkRoot = rootForRel
+		fp.mdCodeLinkProjRoot = fp.projectRoot
+		fp.mdCodeLinkServerID = fp.serverID
+		fp.mdCodeLinkRemoteFS = remoteFS
+		fp.mdCodeLinkLoadGen = fp.loadGen
+	}
 	opts.CodeLink = func(code string) (string, bool) {
+		if cached, hit := fp.mdCodeLinkCache[code]; hit {
+			return cached.url, cached.ok
+		}
 		target, ok := resolveInlineCodeFileTarget(code, rootForRel, existsCheck)
 		if !ok && fp.projectRoot != "" && fp.projectRoot != rootForRel {
 			target, ok = resolveInlineCodeFileTarget(code, fp.projectRoot, existsCheck)
 		}
-		if !ok {
-			return "", false
+		urlStr := ""
+		if ok {
+			urlStr = encodeFilePreviewURL(target)
 		}
-		return encodeFilePreviewURL(target), true
+		if fp.mdCodeLinkCache == nil {
+			fp.mdCodeLinkCache = make(map[string]filePreviewCodeLinkEntry, 64)
+		}
+		if len(fp.mdCodeLinkCache) < mdCodeLinkCacheMaxEntries {
+			fp.mdCodeLinkCache[code] = filePreviewCodeLinkEntry{url: urlStr, ok: ok}
+		}
+		return urlStr, ok
 	}
 	opts.OnLink = func(dest string) {
 		if dest == "" {

@@ -540,36 +540,31 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		t.Fatalf("expected phone settings label column not squished (<176pt), got %+v", langDesc)
 	}
 
-	a.settings.selected = settingsCategoryIndex("appearance")
-	ttSettings.Frame()
-	tintLabel, ok := ttSettings.Find(tx.InterfaceTint())
+	notifLabel, ok := ttSettings.Find(tx.NotifShowSystem())
 	if !ok {
-		t.Fatalf("missing Tint label %q in phone settings", tx.InterfaceTint())
+		t.Fatalf("missing Notification switch label %q in phone settings", tx.NotifShowSystem())
 	}
-	tintSw, ok := ttSettings.AccessByRole(ui.RoleSwitch, tx.InterfaceTint())
+	notifSw, ok := ttSettings.AccessByRole(ui.RoleSwitch, tx.NotifShowSystem())
 	if !ok {
-		t.Fatalf("missing Tint switch in phone settings")
+		t.Fatalf("missing Notification switch in phone settings")
 	}
-	if math.Abs(float64((tintSw.Bounds.Y+tintSw.Bounds.H/2)-(tintLabel.Y+tintLabel.H/2))) > 14 {
-		t.Fatalf("expected compact switch row to stay inline on 390pt phone: label=%+v sw=%+v", tintLabel, tintSw.Bounds)
+	if math.Abs(float64((notifSw.Bounds.Y+notifSw.Bounds.H/2)-(notifLabel.Y+notifLabel.H/2))) > 14 {
+		t.Fatalf("expected compact switch row to stay inline on 390pt phone: label=%+v sw=%+v", notifLabel, notifSw.Bounds)
 	}
 
-	a.settings.selected = settingsCategoryIndex("workspace")
+	a.settings.selected = settingsCategoryIndex("appearance")
+	a.settings.navigateSubpage("appearance_advanced")
 	ttSettings.Frame()
-	layoutLabel, ok := ttSettings.Find(tx.InterfaceToolbarLayout())
+	animLabel, ok := ttSettings.Find(tx.InterfaceAnimationStyle())
 	if !ok {
-		t.Fatalf("missing Toolbar Layout label %q in phone settings", tx.InterfaceToolbarLayout())
+		t.Fatalf("missing Animation Style label %q in phone settings", tx.InterfaceAnimationStyle())
 	}
-	toolbarSeg, ok := ttSettings.Find(tx.LayoutAbove())
+	snappyBtn, ok := ttSettings.Find(tx.MotionSnappy())
 	if !ok {
-		t.Fatalf("missing Toolbar Layout segment %q in phone settings", tx.LayoutAbove())
+		t.Fatalf("missing Animation Style option %q in phone settings", tx.MotionSnappy())
 	}
-	toolbarBehLabel, ok := ttSettings.Find(tx.InterfaceToolbarBehavior())
-	if !ok {
-		t.Fatalf("missing Toolbar Behavior label %q in phone settings", tx.InterfaceToolbarBehavior())
-	}
-	if !(toolbarSeg.Y > layoutLabel.Y+layoutLabel.H && toolbarSeg.Y < toolbarBehLabel.Y) {
-		t.Fatalf("expected Toolbar Layout segmented control wrapped cleanly inside its own row: label=%+v seg=%+v nextRow=%+v", layoutLabel, toolbarSeg, toolbarBehLabel)
+	if !(snappyBtn.Y > animLabel.Y) {
+		t.Fatalf("expected Animation Style options wrapped cleanly below label: label=%+v opt=%+v", animLabel, snappyBtn)
 	}
 	a.settings.inWindowOpen = false
 

@@ -92,21 +92,17 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 		p := a.previewPalette(theme.Dark)
 		_, _, cardColor, _, _, _, _, _ := settingsSurfacesFor(theme)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(20).Children(func() {
-			a.worktreesSettingsSection(c, p, cardColor)
+			a.worktreesAdvancedSection(c, p, cardColor)
 		})
 	}, 760, 860)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 
-	// 1. Default view: single scope dropdown (NOT a pill wall!), Creation, Branches, Cleanup, collapsed Advanced.
+	// 1. Default view: single scope dropdown (NOT a pill wall!), Creation, Branches, Cleanup.
 	for _, want := range []string{
 		tx.WtSetScopeApplying(),
 		tx.WtSetScopeAllProjects(),
-		tx.WtSetSectionCreation(),
 		tx.WtSetStartRemoteLabel(),
-		tx.WtSetSectionBranches(),
-		tx.WtSetSectionCleanup(),
 		tx.WtSetCleanNow(),
-		tx.WtSetAdvanced(),
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected %q in Settings -> Worktrees (texts=%v)", want, tt.Texts())
@@ -115,8 +111,11 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 	if tt.HasText("team-a/07") || tt.HasText("Alpha") || tt.HasText("CreationModeProj") {
 		t.Fatalf("expected projects hidden inside scope dropdown, not rendered as a pill wall (texts=%v)", tt.Texts())
 	}
-	if tt.HasText(tx.WtSetFastCheckoutLabel()) || tt.HasText(tx.WtSetBranchPrefixLabel()) || tt.HasText(tx.WtSetKeepWhenLabel()) {
-		t.Fatalf("expected Advanced/static-only controls collapsed by default (texts=%v)", tt.Texts())
+	if tt.HasText(tx.WtSetBranchPrefixLabel()) {
+		t.Fatalf("expected static-only branch prefix hidden in semantic mode (texts=%v)", tt.Texts())
+	}
+	if !tt.HasText(tx.WtSetKeepWhenLabel()) {
+		t.Fatalf("expected Keep worktree when selector visible directly in worktrees subpage (texts=%v)", tt.Texts())
 	}
 
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
@@ -133,17 +132,7 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 		t.Fatalf("expected WorktreeAfterDays=9 after increment, got %+v", savedSettings[len(savedSettings)-1].Cleanup.WorktreeAfterDays)
 	}
 
-	// 3. Expand Creation Advanced -> toggle Fast Checkout off via native Switch.
-	a.agent.wtSettingsCreationAdvOpen = true
-	tt.Frame()
-	clickControlRole(t, tt, ui.RoleSwitch, tx.WtSetFastCheckoutLabel())
-	if savedSettings[len(savedSettings)-1].FastCheckout {
-		t.Fatalf("expected FastCheckout=false after toggle")
-	}
-	a.agent.wtSettingsCreationAdvOpen = false
-	tt.Frame()
-
-	// 4. Switch Branch Naming mode via native Select to Static prefix -> Branch prefix field appears.
+	// 3. Switch Branch Naming mode via native Select to Static prefix -> Branch prefix field appears.
 	selectOptionInSettingsSelect(t, tt, tx.WtSetBranchModeLabel(), tx.WtSetBranchModeStatic())
 	if savedSettings[len(savedSettings)-1].BranchNamingMode != agentsvc.BranchNamingStatic {
 		t.Fatalf("expected BranchNamingMode=static, got %q", savedSettings[len(savedSettings)-1].BranchNamingMode)

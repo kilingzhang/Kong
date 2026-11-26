@@ -221,8 +221,10 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 	}
 	t.Cleanup(func() { clientRelaunchHook = previousRelaunch })
 
+	gw := newFakeGateway("host:metal-hud")
 	a := newApp()
 	a.agent.stateDir = t.TempDir()
+	a.setTestGateway(gw)
 	a.persistSettings = true
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
@@ -231,10 +233,11 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 	a.material = 1
 	a.motion = int(motionOff)
 
-	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
+	tt := testpreview.NewTester(t, a.settingsView, 900, 1200)
 	tt.SetDark(false)
 	tt.SetVibrancy(false)
-	click(t, tt, "Advanced & Developer")
+	click(t, tt, "System & Creation")
+	a.settings.navigateSubpage("system_advanced")
 	tt.Frame()
 
 	if !tt.HasText("Metal performance HUD") {
@@ -256,9 +259,11 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 	if relaunches != 0 {
 		t.Fatalf("Kong's self-rendered HUD must apply live without relaunch, got %d", relaunches)
 	}
-	loaded, err := readPreferences(prefsPath)
-	if err != nil || !loaded.Developer.MetalHUD {
-		t.Fatalf("the Metal HUD preference did not persist: err=%v metalHUD=%v", err, loaded.Developer.MetalHUD)
+	if gw.bootstrap.MeshProfile == nil || !gw.bootstrap.MeshProfile.Developer.MetalHUD {
+		t.Fatalf("the Metal HUD preference did not persist to MeshProfile: %+v", gw.bootstrap.MeshProfile)
+	}
+	if _, err := os.Stat(prefsPath); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write preferences.json: err=%v", err)
 	}
 	if !tt.HasText("Overlay content") || !tt.HasText("FPS only") || !tt.HasText("Full") {
 		t.Fatalf("the Labs page does not offer the HUD content choice: %q", tt.Texts())
@@ -278,9 +283,8 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 	if tt.HasText("Restart to apply this layout") || tt.HasText("Relaunch now") {
 		t.Fatalf("unexpected relaunch prompt for live HUD: %q", tt.Texts())
 	}
-	loadedLayout, err := readPreferences(prefsPath)
-	if err != nil || loadedLayout.Developer.MetalHUDLayout != metalHUDLayoutFPS {
-		t.Fatalf("the HUD layout did not persist: err=%v layout=%q", err, loadedLayout.Developer.MetalHUDLayout)
+	if gw.bootstrap.MeshProfile == nil || gw.bootstrap.MeshProfile.Developer.MetalHUDLayout != metalHUDLayoutFPS {
+		t.Fatalf("the HUD layout did not persist to MeshProfile: %+v", gw.bootstrap.MeshProfile)
 	}
 
 	a.prefs.Interface.Language = "zh-Hans"

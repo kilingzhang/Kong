@@ -217,7 +217,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	// Bilingual Settings search + Preview button in General settings.
+	// Bilingual Settings search + ScreenSaver idle selector in General -> Advanced.
 	aSettings := newEmptyFluidTestApp("en", 1, false, motionOff)
 	st := testpreview.NewTester(t, aSettings.settingsView, 900, 620)
 	st.Frame()
@@ -228,17 +228,13 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	}
 	click(t, st, "General")
 	aSettings.settings.query = ""
+	aSettings.settings.navigateSubpage("general_advanced")
 	st.Frame()
 	st.Scroll(650, 300, 0, 2400)
 	st.Frame()
-	if !st.HasText("Pixel aquarium ScreenSaver") || !st.HasText("Start when idle") || !st.HasText("Show clock and session status") {
-		t.Fatalf("missing screensaver controls in General settings: %v", st.Texts())
+	if !st.HasText("Start when idle") {
+		t.Fatalf("missing screensaver idle control in General settings: %v", st.Texts())
 	}
-	click(t, st, "Preview")
-	if !aSettings.screensaver.open {
-		t.Fatal("Settings -> General Preview button did not start screensaver")
-	}
-	aSettings.stopScreensaver(time.Time{})
 
 	aSettingsZh := newEmptyFluidTestApp("zh-Hans", 1, false, motionOff)
 	stZh := testpreview.NewTester(t, aSettingsZh.settingsView, 900, 620)
@@ -250,12 +246,12 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	}
 	click(t, stZh, "通用")
 	aSettingsZh.settings.query = ""
+	aSettingsZh.settings.navigateSubpage("general_advanced")
 	stZh.Frame()
 	stZh.Scroll(650, 300, 0, 2400)
 	stZh.Frame()
-	click(t, stZh, "立即开启")
-	if !aSettingsZh.screensaver.open {
-		t.Fatal("zh-Hans 立即开启 button did not start screensaver")
+	if !stZh.HasText(aSettingsZh.msg().ScreensaverIdleLabel()) {
+		t.Fatalf("missing zh-Hans screensaver idle control: %v", stZh.Texts())
 	}
 }
 

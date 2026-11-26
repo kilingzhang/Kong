@@ -387,7 +387,7 @@ func (a *app) renderAgentSubagentRow(
 		renderRowBtn := func() {
 			row := ui.ButtonBase(c.Key(rowKey)).MaxWidthPercent(100).MinWidth(0).
 				MinHeight(minHeight).Radius(7).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).
-				Gap(5).AlignItems(ui.Center).Justify(ui.Start).
+				Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 				Label(title + " · " + statusLabel).
 				Description(tx.AgentSubagentOpenHint())
 			if showClaudeStop {
@@ -405,9 +405,7 @@ func (a *app) renderAgentSubagentRow(
 
 			row.Children(func() {
 				if active {
-					agentTraceStatusGutter(c).Children(func() {
-						renderPixelOrbitSpinner(c, 11, dark, p, a.agentMotionDisabled(c))
-					})
+					renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), rowFont, dark, p, a.agentMotionDisabled(c))
 				} else if status == agentsvc.SubagentStatusFailed || status == agentsvc.SubagentStatusWaiting {
 					agentTraceStatusGutter(c).Children(func() {
 						ui.Box(c).Size(5, 5).Radius(2.5).Background(agentSubagentStatusTone(p, tones, status))
@@ -562,7 +560,7 @@ func (a *app) renderAgentSubagentGroup(
 	col.Children(func() {
 		rowFont := a.scaledDocFont(13.5)
 		hdr := ui.ButtonBase(c.Key("subagent-grp-hdr-" + groupKey)).MaxWidthPercent(100).MinWidth(0).
-			MinHeight(workspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(5).
+			MinHeight(workspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).
 			AlignItems(ui.Center).Justify(ui.Start).
 			Label(countLabel + " · " + mixLabel)
 		if hdr.Pressed() {
@@ -577,9 +575,7 @@ func (a *app) renderAgentSubagentGroup(
 
 		hdr.Children(func() {
 			if anyActive {
-				agentTraceStatusGutter(c).Children(func() {
-					renderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
-				})
+				renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), rowFont, t.Dark, p, a.agentMotionDisabled(c))
 			}
 			ui.Text(c, countLabel).FontSize(rowFont).TextColor(labelCol).
 				FontFeatures("tnum").SingleLine().Shrink(0)

@@ -74,8 +74,7 @@ func (a *app) loadRemoteFolderPickerDir(targetPath string) {
 	if !st.open {
 		return
 	}
-	client := a.serverClientFor(st.serverID)
-	if client == nil {
+	if !a.hasControlBackendFor(st.serverID) {
 		st.loading = false
 		st.errText = a.msg().RemoteHostNotConnected(a.serverLabel(st.serverID))
 		a.invalidateAllWindows()
@@ -95,11 +94,12 @@ func (a *app) loadRemoteFolderPickerDir(targetPath string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		out, err := client.FSList(ctx, kongd.FSListInput{
+		var out kongd.FSListOutput
+		_, err := a.callServerNode(ctx, st.serverID, "fs.list", kongd.FSListInput{
 			Path:          cleanTarget,
 			IncludeHidden: includeHidden,
 			DirsOnly:      true,
-		})
+		}, &out)
 		apply := func() {
 			if !st.open || st.gen != gen {
 				return
@@ -141,8 +141,7 @@ func (a *app) createRemotePickerSubfolder() {
 		a.invalidateAllWindows()
 		return
 	}
-	client := a.serverClientFor(st.serverID)
-	if client == nil {
+	if !a.hasControlBackendFor(st.serverID) {
 		st.errText = a.msg().RemoteHostNotConnected(a.serverLabel(st.serverID))
 		a.invalidateAllWindows()
 		return
@@ -160,7 +159,10 @@ func (a *app) createRemotePickerSubfolder() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		created, err := client.FSMkdir(ctx, fullPath)
+		var created struct {
+			Path string `json:"path"`
+		}
+		_, err := a.callServerNode(ctx, st.serverID, "fs.mkdir", map[string]any{"path": fullPath}, &created)
 		apply := func() {
 			if !st.open || st.gen != gen {
 				return
@@ -174,8 +176,8 @@ func (a *app) createRemotePickerSubfolder() {
 			st.newFolderOpen = false
 			st.newFolderName = ""
 			target := fullPath
-			if created != "" {
-				target = created
+			if created.Path != "" {
+				target = created.Path
 			}
 			a.loadRemoteFolderPickerDir(target)
 		}

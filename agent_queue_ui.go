@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -351,32 +350,9 @@ func (a *app) agentEnqueueTurnWithEngine(
 	}
 
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			run := func() {
-				res, err := svc.EnqueueTurn(context.Background(), opts)
-				finish := func() {
-					reconcileAck(res, err)
-					a.recordLocalAgentIndex(svc.Index())
-				}
-				if a.runtimeReady {
-					mygo.RunOnMain(finish)
-				} else {
-					finish()
-				}
-			}
-			if a.runtimeReady {
-				go run()
-			} else {
-				run()
-			}
-		}
-		return
-	}
-
 	a.syncAgentAttachments()
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.remoteAttachmentStageTimeout(sid, atts, cleanMedia))
 		wireAtts, wireMedia, stageErr := a.stageRemoteTurnAttachments(stageCtx, sid, atts, cleanMedia)
 		stageCancel()
@@ -394,7 +370,7 @@ func (a *app) agentEnqueueTurnWithEngine(
 				gen = sentGen
 			}
 		}
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if !a.canApplyAgentRPCResult(sid, sessionID, sv, gen, err) {
 				if err != nil && a.agent.sessions[sessionID] == sv {
 					reconcileAck(res, err)
@@ -403,7 +379,7 @@ func (a *app) agentEnqueueTurnWithEngine(
 			}
 			reconcileAck(res, err)
 		})
-	}()
+	})
 }
 
 func (a *app) agentInsertDispatchedQueueOptimisticItem(sv *agentSessionView, sessionID, turnID string, qt agentsvc.QueuedTurn) {
@@ -450,23 +426,8 @@ func (a *app) agentInsertDispatchedQueueOptimisticItem(sv *agentSessionView, ses
 
 func (a *app) agentMoveQueuedTurn(sessionID, queueID, targetID string, before bool) {
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			if !a.runtimeReady {
-				a.queueErrorToast(svc.MoveQueuedTurn(sessionID, queueID, targetID, before))
-				return
-			}
-			go func() {
-				if err := svc.MoveQueuedTurn(sessionID, queueID, targetID, before); err != nil {
-					mygo.RunOnMain(func() { a.queueErrorToast(err) })
-				}
-			}()
-		}
-		return
-	}
-
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_, err := a.callAgentRPC(ctx, sid, "agent.turn.queue.move", map[string]any{
@@ -476,13 +437,13 @@ func (a *app) agentMoveQueuedTurn(sessionID, queueID, targetID string, before bo
 			"before":     before,
 		}, nil)
 		if err != nil {
-			mygo.RunOnMain(func() {
+			a.agentRunMain(func() {
 				if a.serverGenFor(sid) == gen {
 					a.queueErrorToast(err)
 				}
 			})
 		}
-	}()
+	})
 }
 
 func (a *app) agentRemoveQueuedTurn(sessionID, queueID string) {
@@ -511,37 +472,8 @@ func (a *app) agentRemoveQueuedTurn(sessionID, queueID string) {
 
 	queueEventSeq := sv.queueEventSeq
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			run := func() {
-				_, snap, _, err := svc.RemoveQueuedTurn(sessionID, queueID)
-				finish := func() {
-					if err != nil {
-						sv.queuedTurns = append([]agentsvc.QueuedTurn{removed}, sv.queuedTurns...)
-						sv.turnError = a.formatAppError(err)
-					} else {
-						sv.reconcileQueuedTurnSnapshot(queueEventSeq, snap)
-					}
-					sv.contentSeq++
-					a.invalidateAllWindows()
-				}
-				if a.runtimeReady {
-					mygo.RunOnMain(finish)
-				} else {
-					finish()
-				}
-			}
-			if a.runtimeReady {
-				go run()
-			} else {
-				run()
-			}
-		}
-		return
-	}
-
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
@@ -551,7 +483,7 @@ func (a *app) agentRemoveQueuedTurn(sessionID, queueID string) {
 			"session_id": sessionID,
 			"queue_id":   queueID,
 		}, &out)
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return
 			}
@@ -564,7 +496,7 @@ func (a *app) agentRemoveQueuedTurn(sessionID, queueID string) {
 			sv.contentSeq++
 			a.invalidateAllWindows()
 		})
-	}()
+	})
 }
 
 func (a *app) agentEditQueuedTurn(c *ui.Context, blockID, sessionID, queueID string) {
@@ -783,32 +715,9 @@ func (a *app) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 	}
 
 	sid, _ := splitServerEntityID(sessionID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			run := func() {
-				res, err := svc.SteerQueuedTurn(context.Background(), sessionID, queueID)
-				finish := func() {
-					reconcileResult(res, err)
-					a.recordLocalAgentIndex(svc.Index())
-				}
-				if a.runtimeReady {
-					mygo.RunOnMain(finish)
-				} else {
-					finish()
-				}
-			}
-			if a.runtimeReady {
-				go run()
-			} else {
-				run()
-			}
-		}
-		return
-	}
-
 	a.syncAgentAttachments()
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
 		var res agentsvc.SteerQueuedTurnResult
@@ -819,14 +728,14 @@ func (a *app) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 		if sid != localServerID {
 			gen = sentGen
 		}
-		mygo.RunOnMain(func() {
+		a.agentRunMain(func() {
 			if !a.canApplyAgentRPCResult(sid, sessionID, sv, gen, err) {
 				delete(sv.queueOpInFlight, queueID)
 				return
 			}
 			reconcileResult(res, err)
 		})
-	}()
+	})
 }
 
 func (a *app) agentQueuedTurnLabel(tx locales.Messages, qt agentsvc.QueuedTurn) string {

@@ -85,9 +85,9 @@ func (a *app) agentServerProcessStartedAt(serverID string) time.Time {
 	if sid == localServerID {
 		return a.server.status.StartedAt
 	}
-	a.hub.mu.RLock()
-	defer a.hub.mu.RUnlock()
-	if st := a.hub.conns[sid]; st != nil {
+	a.gw.mu.RLock()
+	defer a.gw.mu.RUnlock()
+	if st := a.gw.nodes[sid]; st != nil {
 		return st.status.StartedAt
 	}
 	return time.Time{}

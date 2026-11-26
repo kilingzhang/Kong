@@ -64,15 +64,6 @@ func (a *app) rebuildPriceOverrideDraftRows() {
 	}
 	sort.Strings(targetIDs)
 
-	// Refresh local settings snapshot if needed.
-	for _, sid := range targetIDs {
-		if _, ok := a.usage.settingsByHost[sid]; !ok && sid == localServerID && a.agentUseLocalFallback(localServerID) {
-			if svc := a.ensureLocalUsageSvc(); svc != nil {
-				a.usage.settingsByHost[sid] = svc.Settings()
-			}
-		}
-	}
-
 	modelSet := make(map[string]bool)
 	for _, sid := range targetIDs {
 		st := a.usage.settingsByHost[sid]
@@ -648,30 +639,9 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 
 		run := func() {
 			var updated usagesvc.UsageSettings
-			var err error
-			runLocalUpdate := func() (usagesvc.UsageSettings, error) {
-				svc := a.ensureLocalUsageSvc()
-				if svc == nil {
-					return usagesvc.UsageSettings{}, context.Canceled
-				}
-				u, _, uErr := svc.UpdateSettings(patch)
-				return u, uErr
-			}
-			if hostID == localServerID && a.agentUseLocalFallback(localServerID) {
-				updated, err = runLocalUpdate()
-			} else {
-				cli := a.serverClientFor(hostID)
-				if cli == nil {
-					err = hostNotConnectedError{serverID: hostID}
-				} else {
-					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-					_, err = cli.Call(ctx, "usage.settings.update", patch, &updated)
-					cancel()
-					if err != nil && hostID == localServerID && isUsageMethodNotFound(err) {
-						updated, err = runLocalUpdate()
-					}
-				}
-			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			err := a.callUsageRPC(ctx, hostID, "usage.settings.update", patch, &updated)
+			cancel()
 			a.publishUsage(func() {
 				if err != nil {
 					if isUsageMethodNotFound(err) {
@@ -700,11 +670,7 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 				}
 			})
 		}
-		if !a.runtimeReady && hostID == localServerID && a.agentUseLocalFallback(localServerID) {
-			run()
-		} else {
-			go run()
-		}
+		a.runAgentRPC(run)
 	}
 }
 
@@ -1055,20 +1021,7 @@ func (a *app) saveLimitSourcesPatch(
 		defer cancel()
 
 		var updated usagesvc.UsageSettings
-		var err error
-		if hostID == localServerID && a.agentUseLocalFallback(localServerID) {
-			updated, _, err = a.ensureLocalUsageSvc().UpdateSettings(patch)
-		} else {
-			cli := a.serverClientFor(hostID)
-			if cli == nil {
-				err = hostNotConnectedError{serverID: hostID}
-			} else {
-				_, err = cli.Call(ctx, "usage.settings.update", patch, &updated)
-				if err != nil && hostID == localServerID && isUsageMethodNotFound(err) {
-					updated, _, err = a.ensureLocalUsageSvc().UpdateSettings(patch)
-				}
-			}
-		}
+		err := a.callUsageRPC(ctx, hostID, "usage.settings.update", patch, &updated)
 
 		a.publishUsage(func() {
 			a.usage.hubsSaving = false
@@ -1088,11 +1041,7 @@ func (a *app) saveLimitSourcesPatch(
 			a.invalidateAllWindows()
 		})
 	}
-	if !a.runtimeReady && hostID == localServerID && a.agentUseLocalFallback(localServerID) {
-		run()
-	} else {
-		go run()
-	}
+	a.runAgentRPC(run)
 }
 
 func (a *app) openUsageRedeemDialog(
@@ -1217,20 +1166,7 @@ func (a *app) confirmUsageRedeem() {
 		defer cancel()
 
 		var res usagesvc.ConsumeResetCreditResult
-		var err error
-		if hostID == localServerID && a.agentUseLocalFallback(localServerID) {
-			res, err = a.ensureLocalUsageSvc().ConsumeResetCredit(ctx, in)
-		} else {
-			cli := a.serverClientFor(hostID)
-			if cli == nil {
-				err = hostNotConnectedError{serverID: hostID}
-			} else {
-				_, err = cli.Call(ctx, "usage.limits.consumeResetCredit", in, &res)
-				if err != nil && hostID == localServerID && isUsageMethodNotFound(err) {
-					res, err = a.ensureLocalUsageSvc().ConsumeResetCredit(ctx, in)
-				}
-			}
-		}
+		err := a.callUsageRPC(ctx, hostID, "usage.limits.consumeResetCredit", in, &res)
 
 		a.publishUsage(func() {
 			a.usage.redeemBusy = false
@@ -1259,9 +1195,5 @@ func (a *app) confirmUsageRedeem() {
 			a.invalidateAllWindows()
 		})
 	}
-	if !a.runtimeReady && hostID == localServerID && a.agentUseLocalFallback(localServerID) {
-		run()
-	} else {
-		go run()
-	}
+	a.runAgentRPC(run)
 }

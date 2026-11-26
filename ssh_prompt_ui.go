@@ -43,11 +43,10 @@ func (e *sshPromptEntry) resolve(resp sshaskpass.Response) {
 }
 
 type sshPromptCenter struct {
-	mu          sync.Mutex
-	queue       []*sshPromptEntry
-	notifyFn    func()
-	retryHostFn func(serverID string)
-	targetFn    func(serverID string) string
+	mu       sync.Mutex
+	queue    []*sshPromptEntry
+	notifyFn func()
+	targetFn func(serverID string) string
 }
 
 func newSSHPromptCenter(a *app) sshPromptCenter {
@@ -57,22 +56,13 @@ func newSSHPromptCenter(a *app) sshPromptCenter {
 				mygo.RunOnMain(a.invalidateAllWindows)
 			}
 		},
-		retryHostFn: func(serverID string) {
-			if a != nil && serverID != "" {
-				if a.runtimeReady {
-					mygo.RunOnMain(func() { a.retryRemoteHostAsync(serverID) })
-				} else {
-					a.retryRemoteHostAsync(serverID)
-				}
-			}
-		},
 		targetFn: func(serverID string) string {
 			if a == nil || serverID == "" {
 				return ""
 			}
-			a.hub.mu.RLock()
-			defer a.hub.mu.RUnlock()
-			if st := a.hub.conns[serverID]; st != nil {
+			a.gw.mu.RLock()
+			defer a.gw.mu.RUnlock()
+			if st := a.gw.nodes[serverID]; st != nil {
 				for _, ep := range st.record.Endpoints {
 					if strings.HasPrefix(strings.TrimSpace(ep), "ssh://") {
 						return extractKnownHostsTargetFromEndpoint(ep)

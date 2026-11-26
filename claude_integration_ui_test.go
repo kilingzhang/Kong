@@ -324,7 +324,7 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 		a.agent.binaryLoaded = true
 		a.agent.antigravityLoaded = true
 		for i, cat := range settingsCategories {
-			if cat.id == "integrations" {
+			if cat.id == "agents" {
 				a.settings.navigate(i)
 				break
 			}
@@ -369,9 +369,9 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 			},
 			Models: agentsvc.BuiltInClaudeModels(),
 		})
-		a.agent.claudeSettings.showAdvanced = true
+		a.settings.navigateSubpage("agent_claude")
 
-		tt := testpreview.NewTester(t, a.settingsView, 960, 1240)
+		tt := testpreview.NewTester(t, a.settingsView, 960, 1600)
 		tt.SetDark(dark)
 		tt.SetVibrancy(false)
 		tt.Frame()
@@ -388,7 +388,6 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 			"Claude Max",
 			"Update Claude Code CLI (current v2.0.50)",
 			tx.ClaudeAccountRefreshAction(),
-			tx.ClaudeAccountImportAction(),
 			tx.ClaudeAccountSignOutAction(),
 			tx.ClaudeAccountConfigDirTitle(),
 			tx.ClaudeAccountIdleCompactTitle(),
@@ -401,6 +400,9 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 			if !tt.HasText(want) {
 				t.Fatalf("lang=%s missing Settings Claude card text %q, texts=%v", lang, want, tt.Texts())
 			}
+		}
+		if tt.HasText(tx.ClaudeAccountImportAction()) {
+			t.Fatalf("lang=%s unexpected duplicate Claude Import button %q", lang, tx.ClaudeAccountImportAction())
 		}
 		maybeWriteRenderSnapshot(t, snapName, tt)
 	}
@@ -570,7 +572,9 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 	prefsFile := filepath.Join(t.TempDir(), "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", prefsFile)
 
+	gw := newFakeGateway("host:claude-proj-mem")
 	a := newApp()
+	a.setTestGateway(gw)
 	a.persistSettings = true
 	claudeSt := agentsvc.ClaudeStatus{
 		Installed: true,
@@ -598,10 +602,10 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 		ProviderInstanceID: "claude:work",
 	})
 
-	// Reload preferences from disk into a fresh app to verify JSON round-trip.
+	// Reload preferences from server MeshProfile into a fresh stateless app.
 	b := newApp()
+	b.setTestGateway(gw)
 	b.applyClaudeStatus(localServerID, claudeSt)
-	b.prefs, _ = readPreferences(prefsFile)
 	sel, ok := b.composerSelectionForProject("proj-claude")
 	if !ok || sel.ContextWindow != "1m" || sel.AlwaysThinking == nil || *sel.AlwaysThinking || !sel.Ultracode || sel.ProviderInstanceID != "claude:work" {
 		t.Fatalf("reloaded composerProjectSelection mismatch: ok=%v sel=%+v", ok, sel)

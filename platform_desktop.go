@@ -71,7 +71,7 @@ func (a *app) openSettings() {
 			return
 		}
 		switch settingsCategories[a.settings.selected].id {
-		case "notifications":
+		case "general":
 			a.refreshNotificationPermission()
 		case "devices":
 			a.ensureRemoteHostStatus(true)

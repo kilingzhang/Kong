@@ -78,11 +78,12 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 	}
 
 	settings := testpreview.NewTester(t, a.settingsView, 900, 720)
-	archiveIndex := settingsCategoryIndexForTest("archive")
-	if archiveIndex < 0 {
-		t.Fatal("missing archive settings category")
+	sessionsIndex := settingsCategoryIndexForTest("sessions")
+	if sessionsIndex < 0 {
+		t.Fatal("missing sessions settings category")
 	}
-	a.settings.navigate(archiveIndex)
+	a.settings.navigate(sessionsIndex)
+	a.settings.navigateSubpage("archive")
 	settings.Frame()
 	if !settings.HasText("Release checklist") || !settings.HasText("Voice notes") {
 		t.Fatalf("archive settings missing archived threads (texts=%v)", settings.Texts())
@@ -140,7 +141,8 @@ func TestArchiveSettingsOpenRestoresAndBindsThread(t *testing.T) {
 	a, _, _, _, sessionA, _ := setupArchiveSettingsTestApp(t)
 	tx := a.msg()
 	settings := testpreview.NewTester(t, a.settingsView, 900, 720)
-	a.settings.navigate(settingsCategoryIndexForTest("archive"))
+	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
+	a.settings.navigateSubpage("archive")
 	settings.Frame()
 	clickAccessLabel(t, settings, ui.RoleButton, tx.ArchiveOpenThread("Release checklist"))
 	if _, ok := a.agentFindSession(sessionA.ID); !ok {
@@ -161,7 +163,8 @@ func TestArchiveSettingsDeleteConfirmationNamesSingleThread(t *testing.T) {
 	a, _, _, _, sessionA, _ := setupArchiveSettingsTestApp(t)
 	tx := a.msg()
 	settings := testpreview.NewTester(t, a.settingsView, 900, 720)
-	a.settings.navigate(settingsCategoryIndexForTest("archive"))
+	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
+	a.settings.navigateSubpage("archive")
 	a.archiveRequestDelete([]string{sessionA.ID})
 	settings.Frame()
 	if !settings.HasText(tx.ArchiveDeleteConfirmTitleNamed("Release checklist")) {
@@ -213,14 +216,11 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 
 	tx := a.msg()
 	settings := testpreview.NewTester(t, a.settingsView, 900, 720)
-	a.settings.navigate(settingsCategoryIndexForTest("archive"))
+	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
 	settings.Frame()
 
 	if !settings.HasText(tx.ArchiveAutoSettledLabel()) {
 		t.Fatalf("missing auto-archive settled label (texts=%v)", settings.Texts())
-	}
-	if !settings.HasText(tx.ArchiveNoThreads()) {
-		t.Fatalf("expected empty archive list before tightening threshold (texts=%v)", settings.Texts())
 	}
 
 	// Open the select popup and pick "3 days" -> should persist and immediately archive the 5d-old settled thread.
@@ -237,37 +237,35 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	if _, ok := a.agentFindSession(sess.ID); ok {
 		t.Fatal("expected 5d-old settled session to move out of active sessions after switching to 3d")
 	}
+	a.settings.navigateSubpage("archive")
 	settings.Frame()
 	if !settings.HasText("Five days settled") {
-		t.Fatalf("expected auto-archived thread to appear in Archive settings list (texts=%v)", settings.Texts())
+		t.Fatalf("expected auto-archived thread to appear in Archive subpage list (texts=%v)", settings.Texts())
 	}
 
-	// Verify preferences.json round-trips default ("3d") and explicit ("off") cleanly.
-	loaded, err := readPreferences(prefPath)
-	if err != nil {
-		t.Fatalf("readPreferences: %v", err)
+	// Verify MeshProfile carries the updated archive setting (zero client preferences.json disk files).
+	if a.gw.meshProfile.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettled3d {
+		t.Fatalf("persisted MeshProfile archive policy = %q, want 3d", a.gw.meshProfile.Archive.AutoArchiveSettledAfter)
 	}
-	if loaded.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettled3d {
-		t.Fatalf("persisted preference = %q, want 3d", loaded.Archive.AutoArchiveSettledAfter)
+	if _, err := os.Stat(prefPath); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write legacy preferences.json, got err=%v", err)
 	}
 
+	click(t, settings, tx.NavBack())
+	settings.Frame()
 	clickAccessLabel(t, settings, ui.RolePopUpButton, tx.ArchiveAutoSettledLabel())
 	click(t, settings, tx.ArchiveAutoSettledOff())
 	settings.Frame()
-	loadedOff, err := readPreferences(prefPath)
-	if err != nil {
-		t.Fatalf("readPreferences(off): %v", err)
-	}
-	if loadedOff.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettledOff {
-		t.Fatalf("persisted off preference = %q, want off", loadedOff.Archive.AutoArchiveSettledAfter)
+	if a.gw.meshProfile.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettledOff {
+		t.Fatalf("persisted MeshProfile off policy = %q, want off", a.gw.meshProfile.Archive.AutoArchiveSettledAfter)
 	}
 
-	// Verify bilingual Settings search finds Archive for auto-archive keywords.
-	archiveCat := settingsCategories[settingsCategoryIndexForTest("archive")]
+	// Verify bilingual Settings search finds Sessions & Workspaces for auto-archive keywords.
+	sessionsCat := settingsCategories[settingsCategoryIndexForTest("sessions")]
 	for _, query := range []string{"auto-archive", "自动归档", "已完结"} {
 		a.settings.query = query
-		if !a.settings.matches(archiveCat, tx) {
-			t.Fatalf("expected settings search %q to match Archive category", query)
+		if !a.settings.matches(sessionsCat, tx) {
+			t.Fatalf("expected settings search %q to match Sessions category", query)
 		}
 	}
 	a.settings.query = ""
@@ -283,7 +281,8 @@ func TestArchiveSettingsRenderArtifacts(t *testing.T) {
 	}
 	a, _, _, _, sessionA, _ := setupArchiveSettingsTestApp(t)
 	settings := testpreview.NewTester(t, a.settingsView, 900, 580)
-	a.settings.navigate(settingsCategoryIndexForTest("archive"))
+	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
+	a.settings.navigateSubpage("archive")
 	save := func(name string) {
 		t.Helper()
 		settings.Frame()

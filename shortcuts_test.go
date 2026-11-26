@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -125,7 +126,9 @@ func TestShortcutKeys(t *testing.T) {
 }
 func TestShortcutRecordingCancelRemoveAndDispatch(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	gw := newFakeGateway("host:shortcuts")
 	a := newApp()
+	a.setTestGateway(gw)
 	a.persistSettings = true
 	view := func(c *ui.Context) {
 		_, p, _ := a.applyTheme(c)
@@ -150,8 +153,11 @@ func TestShortcutRecordingCancelRemoveAndDispatch(t *testing.T) {
 	if a.prefs.Shortcuts.key("client.sidebar.toggle") != "cmd+shift+k" || a.shortcuts.recording != "" {
 		t.Fatal("recording did not persist key")
 	}
-	if _, err := os.Stat(preferencesPath()); err != nil {
-		t.Fatal("recording did not persist preferences:", err)
+	if gw.bootstrap.MeshProfile == nil || gw.bootstrap.MeshProfile.Shortcuts.Recorded["client.sidebar.toggle"] != "cmd+shift+k" {
+		t.Fatalf("recording did not persist to MeshProfile: %+v", gw.bootstrap.MeshProfile)
+	}
+	if _, err := os.Stat(preferencesPath()); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write preferences.json: err=%v", err)
 	}
 	tt.Key(ui.Super|ui.Shift, ui.KeyK)
 	tt.Frame()
@@ -194,7 +200,8 @@ func TestShortcutRenderArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newApp()
-	a.settings.navigate(settingsCategoryIndex("shortcuts"))
+	a.settings.navigate(settingsCategoryIndex("general"))
+	a.settings.navigateSubpage("shortcuts")
 	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
 	for _, name := range []string{"shortcuts", "shortcuts-recording"} {
 		if name == "shortcuts-recording" {
@@ -220,26 +227,17 @@ func TestShortcutConfigurationMenu(t *testing.T) {
 	a.persistSettings = true
 	a.prefs.Shortcuts.set("client.settings", "cmd+k")
 	tt := testpreview.NewTester(t, func(c *ui.Context) { a.shortcutConfigurationMenu(c) }, 500, 300)
-	choose := func(label string) {
-		t.Helper()
-		if err := tt.Click("Configuration"); err != nil {
-			t.Fatal(err)
-		}
-		tt.Frame()
-		if err := tt.ChooseMenuItem(label); err != nil {
-			t.Fatal(err)
-		}
-		tt.Frame()
+	if err := tt.Click("Configuration"); err != nil {
+		t.Fatal(err)
 	}
-	choose("Copy Configuration File Path")
-	if tt.Clipboard() != preferencesPath() {
-		t.Fatal("copied path differs from actual preferences")
+	tt.Frame()
+	if err := tt.ChooseMenuItem("Copy Recorded Shortcuts as Lua"); err == nil {
+		t.Fatal("removed Lua export item should not appear in shortcut configuration menu")
 	}
-	choose("Copy Recorded Shortcuts as Lua")
-	if !strings.Contains(tt.Clipboard(), `kong.bind("cmd+k", "client.settings")`) {
-		t.Fatal("export did not reach clipboard")
+	if err := tt.ChooseMenuItem("Reset Recorded Shortcuts"); err != nil {
+		t.Fatal(err)
 	}
-	choose("Reset Recorded Shortcuts")
+	tt.Frame()
 	if len(a.prefs.Shortcuts.Recorded) != 0 || a.prefs.Shortcuts.key("client.settings") != "cmd+," {
 		t.Fatal("reset did not restore defaults")
 	}
@@ -320,12 +318,11 @@ func TestShortcutUnavailableActionsAreDisabled(t *testing.T) {
 		ui.Column(c).Fill().Children(func() { a.shortcutSettings(c, p, p.Pane) })
 	}
 	tt := testpreview.NewTester(t, view, 900, 580)
-	if err := tt.Click("Change the shortcut for New Window"); err != nil {
-		t.Fatal(err)
+	if _, ok := tt.Find("Change the shortcut for New Window"); ok {
+		t.Fatal("unavailable New Window placeholder should be hidden from Shortcuts UI")
 	}
-	tt.Frame()
-	if a.shortcuts.recording != "" {
-		t.Fatal("unavailable New Window entered recording")
+	if tt.HasText("New Window") {
+		t.Fatalf("unavailable New Window should not appear in Shortcuts UI, texts=%v", tt.Texts())
 	}
 	a.setShortcutRecording("client.window.new")
 	if a.shortcuts.recording != "" {
@@ -353,14 +350,16 @@ func TestShortcutUnavailableActionsAreDisabled(t *testing.T) {
 func TestShortcutRecordingLifecycleRestoresNativeMenu(t *testing.T) {
 	a := newApp()
 	item := a.settingsMenuItem()
-	a.settings.navigate(settingsCategoryIndex("shortcuts"))
+	a.settings.navigate(settingsCategoryIndex("general"))
+	a.settings.navigateSubpage("shortcuts")
 	a.setShortcutRecording("client.sidebar.toggle")
-	a.settings.navigate(1)
+	a.settings.navigate(settingsCategoryIndex("appearance"))
 	a.shortcutSettingsDidNavigate()
 	if a.shortcuts.recording != "" || item.Accelerator != "CmdOrCtrl+," {
 		t.Fatal("leaving Shortcuts did not restore native accelerator")
 	}
-	a.settings.navigate(settingsCategoryIndex("shortcuts"))
+	a.settings.navigate(settingsCategoryIndex("general"))
+	a.settings.navigateSubpage("shortcuts")
 	a.setShortcutRecording("client.sidebar.toggle")
 	a.cancelShortcutRecording()
 	a.cancelShortcutRecording()
@@ -388,7 +387,8 @@ func TestShortcutDisabledLegacyBindingDoesNotMaskWorkingAction(t *testing.T) {
 
 func TestShortcutSettingsNavigationRestoresNativeMenu(t *testing.T) {
 	a := newApp()
-	a.settings.navigate(settingsCategoryIndex("shortcuts"))
+	a.settings.navigate(settingsCategoryIndex("general"))
+	a.settings.navigateSubpage("shortcuts")
 	a.shortcuts.query = "Toggle Sidebar"
 	item := a.settingsMenuItem()
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
@@ -399,7 +399,7 @@ func TestShortcutSettingsNavigationRestoresNativeMenu(t *testing.T) {
 	if item.Accelerator != "" {
 		t.Fatal("recording did not suspend the settings accelerator")
 	}
-	if err := tt.Click("Appearance & Themes"); err != nil {
+	if err := tt.Click("Appearance"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -518,5 +518,143 @@ func TestWindowSupportsFullScreen(t *testing.T) {
 	}
 	if a.windowSupportsFullScreen(nil) {
 		t.Fatal("nil window must not support fullscreen")
+	}
+}
+
+func TestCloseFocusedPaneClosesRightPanelTabsOneByOne(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	chatID := win.FocusedBlockID
+	chatBlk := wl.Blocks[chatID]
+
+	browserID := a.openRightPanelSurface(chatID, rpKindBrowser, "")
+	filesID := a.openRightPanelSurface(chatID, rpKindFiles, "")
+	deviceID := a.openRightPanelSurface(chatID, rpKindDevice, "")
+
+	rpBlk := a.findOwnedRightPanelBlock(win, chatBlk)
+	if rpBlk == nil {
+		t.Fatal("expected Right Panel to open")
+	}
+	rp := a.rightPanels[rpBlk.ID]
+	if rp == nil || len(rp.surfaces) != 3 {
+		t.Fatalf("expected 3 Right Panel tabs, got %+v", rp)
+	}
+	if win.FocusedBlockID != rpBlk.ID {
+		t.Fatalf("expected Right Panel focused, got %q", win.FocusedBlockID)
+	}
+
+	// Activate middle tab (Files) and press ⌘W: closes Files only, keeping Browser + Device.
+	rp.activeSurfaceID = filesID
+	if !a.closeFocusedPane() {
+		t.Fatal("first ⌘W did not close active Right Panel tab")
+	}
+	if a.findOwnedRightPanelBlock(win, chatBlk) == nil || win.FocusedBlockID != rpBlk.ID {
+		t.Fatal("first ⌘W should keep Right Panel open and focused while tabs remain")
+	}
+	if len(rp.surfaces) != 2 || rp.activeSurfaceID != deviceID {
+		t.Fatalf("expected [Browser, Device] with Device active, got len=%d active=%q", len(rp.surfaces), rp.activeSurfaceID)
+	}
+
+	// Second ⌘W: closes Device only, keeping Browser active.
+	if !a.closeFocusedPane() {
+		t.Fatal("second ⌘W did not close second Right Panel tab")
+	}
+	if a.findOwnedRightPanelBlock(win, chatBlk) == nil || win.FocusedBlockID != rpBlk.ID {
+		t.Fatal("second ⌘W should keep Right Panel open while final tab remains")
+	}
+	if len(rp.surfaces) != 1 || rp.activeSurfaceID != browserID {
+		t.Fatalf("expected [Browser] active, got len=%d active=%q", len(rp.surfaces), rp.activeSurfaceID)
+	}
+
+	// Third ⌘W: closes the last tab (Browser) and automatically closes the Right Panel sidebar.
+	if !a.closeFocusedPane() {
+		t.Fatal("third ⌘W did not close last Right Panel tab")
+	}
+	if a.findOwnedRightPanelBlock(win, chatBlk) != nil {
+		t.Fatal("closing the last Right Panel tab via ⌘W should auto-close the Right Panel")
+	}
+	if win.FocusedBlockID != chatID {
+		t.Fatalf("expected focus to return to chat pane %q, got %q", chatID, win.FocusedBlockID)
+	}
+
+	// Fourth ⌘W on the only remaining chat pane defers to window close.
+	if a.closeFocusedPane() {
+		t.Fatal("⌘W on the sole remaining pane must wait for window close")
+	}
+
+	// Empty Right Panel (0 tabs) closes directly on ⌘W.
+	emptyRPID := a.ensureWorkspaceRightPanelOpen(chatID)
+	if emptyRPID == "" || win.FocusedBlockID != emptyRPID {
+		t.Fatalf("expected empty Right Panel open and focused, id=%q focused=%q", emptyRPID, win.FocusedBlockID)
+	}
+	if !a.closeFocusedPane() {
+		t.Fatal("⌘W did not close empty Right Panel")
+	}
+	if a.findOwnedRightPanelBlock(win, chatBlk) != nil {
+		t.Fatal("empty Right Panel remained open after ⌘W")
+	}
+}
+
+func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	chatID := win.FocusedBlockID
+	chatBlk := wl.Blocks[chatID]
+
+	// 1. Sole draft chat + Right Panel (Browser, Files): focusing the draft chat and pressing ⌘W
+	//    closes Right Panel tabs instead of deleting the draft chat and leaving an orphaned Right Panel.
+	a.openRightPanelSurface(chatID, rpKindBrowser, "")
+	a.openRightPanelSurface(chatID, rpKindFiles, "")
+	rpBlk := a.findOwnedRightPanelBlock(win, chatBlk)
+	if rpBlk == nil {
+		t.Fatal("expected Right Panel open")
+	}
+	win.FocusedBlockID = chatID
+	if !a.closeFocusedPane() {
+		t.Fatal("first ⌘W on sole draft chat with Right Panel should close active Right Panel tab")
+	}
+	if wl.Blocks[chatID] == nil || len(a.rightPanels[rpBlk.ID].surfaces) != 1 {
+		t.Fatalf("expected draft chat preserved and 1 Right Panel tab left, chat=%v rp=%+v", wl.Blocks[chatID], a.rightPanels[rpBlk.ID])
+	}
+	win.FocusedBlockID = chatID
+	if !a.closeFocusedPane() {
+		t.Fatal("second ⌘W should close final Right Panel tab and sidebar")
+	}
+	if wl.Blocks[chatID] == nil || a.findOwnedRightPanelBlock(win, chatBlk) != nil {
+		t.Fatalf("expected sole draft chat preserved and Right Panel closed, chat=%v rp=%v", wl.Blocks[chatID], a.findOwnedRightPanelBlock(win, chatBlk))
+	}
+
+	// 2. Sole live session chat + non-sidechat Right Panel (Browser): closing the focused chat
+	//    parks the Right Panel with that session and replaces the chat with a fresh draft (never stranding an orphan).
+	a.applyAgentIndex(agentsvc.IndexSnapshot{
+		Sessions: []agentsvc.Session{{ID: "sess-1", Title: "Live thread"}},
+	})
+	a.bindActivePaneToSession("sess-1")
+	chatBlk = a.primaryChatBlockInWindow(win)
+	a.openRightPanelSurface(chatBlk.ID, rpKindBrowser, "http://localhost:8080")
+	rpBlk = a.findOwnedRightPanelBlock(win, chatBlk)
+	if rpBlk == nil {
+		t.Fatal("expected Right Panel open for live session")
+	}
+	win.FocusedBlockID = chatBlk.ID
+	if !a.closeFocusedPane() {
+		t.Fatal("⌘W on live session chat should close it cleanly")
+	}
+	if a.findOwnedRightPanelBlock(win, nil) != nil {
+		t.Fatal("closing sole live chat stranded an orphaned Right Panel")
+	}
+	nextChat := a.primaryChatBlockInWindow(win)
+	if nextChat == nil || nextChat.SessionID != "" {
+		t.Fatalf("expected fresh draft chat after closing live session, got %+v", nextChat)
+	}
+	// Re-selecting the session restores its parked Right Panel too.
+	a.bindActivePaneToSession("sess-1")
+	if restored := a.findOwnedRightPanelBlock(win, nextChat); restored == nil {
+		t.Fatal("reopening session did not restore its parked Right Panel")
 	}
 }

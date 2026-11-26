@@ -344,9 +344,17 @@ func TestSlashBtwIsOnlySideChatSuggestion(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	chats := a.agentSideChatsFor(parent.ID)
-	if len(chats) != 1 || a.agentSideChatBlockFor(chats[0].ID) == "" {
-		t.Fatal("submitting bare /btw did not open an empty side chat pane")
+	if chats := a.agentSideChatsFor(parent.ID); len(chats) != 0 {
+		t.Fatalf("submitting bare /btw should not create a real side chat session yet, got %+v", chats)
+	}
+	wl := a.ensureLayout()
+	rpBlk := a.findOwnedRightPanelBlock(wl.activeWindow(), wl.Blocks[blockID])
+	if rpBlk == nil {
+		t.Fatal("submitting bare /btw did not open a draft side chat pane in Right Panel")
+	}
+	sub := a.activeRightPanelSideChatBlock(rpBlk)
+	if !isDraftSideChatBlock(sub) || sub.OwnerSessionID != parent.ID {
+		t.Fatalf("expected active draft fleeting side chat owned by %q, got %+v", parent.ID, sub)
 	}
 }
 
@@ -502,38 +510,31 @@ func TestThreadDetailsSideChatAddButtonCreatesChat(t *testing.T) {
 			count++
 		}
 	}
-	if count != 2 {
-		t.Fatalf("expected a second side chat, got %d", count)
+	if count != 1 {
+		t.Fatalf("opening an empty side chat should not create a real session yet, got %d side chats", count)
 	}
 	if pv.draft != "A draft for the main thread" || !slices.Equal(pv.attachments, []string{"parent-notes.md"}) {
-		t.Fatalf("creating a side chat changed the parent's composer: draft %q, attachments %v", pv.draft, pv.attachments)
-	}
-	var createdID string
-	for _, sess := range a.agent.index.Sessions {
-		if sess.IsSideChat() && sess.Lineage.ParentSessionID == parent.ID && sess.Title != "Why is it slow?" {
-			createdID = sess.ID
-		}
-	}
-	if createdID == "" {
-		t.Fatal("new side chat session was not created")
+		t.Fatalf("opening a side chat changed the parent's composer: draft %q, attachments %v", pv.draft, pv.attachments)
 	}
 	rpBlk := a.findOwnedRightPanelBlock(win, parentBlock)
 	if rpBlk == nil {
 		t.Fatal("new side chat did not open in the right panel")
 	}
 	rp := a.ensureRightPanelPane(rpBlk.ID)
+	var sideBlk *UIBlock
 	var sidePane *agentPaneView
 	for _, surf := range rp.surfaces {
 		if surf.Kind != rpKindSideChat || surf.SubBlockID == "" {
 			continue
 		}
-		if blk := wl.Blocks[surf.SubBlockID]; blk != nil && blk.SessionID == createdID {
+		if blk := wl.Blocks[surf.SubBlockID]; isDraftSideChatBlock(blk) && blk.OwnerSessionID == parent.ID {
+			sideBlk = blk
 			sidePane = a.agent.ensurePaneView(surf.SubBlockID)
 			break
 		}
 	}
-	if sidePane == nil || sidePane.draft != "" || len(sidePane.attachments) != 0 {
-		t.Fatalf("new side chat did not get its own empty composer: %+v", sidePane)
+	if sideBlk == nil || sidePane == nil || sidePane.draft != "" || len(sidePane.attachments) != 0 {
+		t.Fatalf("new draft side chat did not get its own empty composer: blk=%+v pane=%+v", sideBlk, sidePane)
 	}
 }
 
@@ -669,7 +670,7 @@ func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
 	const host = "workstation"
 	const parentID = "@workstation/parent"
 	const sideID = "@workstation/side"
-	serverID, _, wire := a.routeAgentRPC(localServerID, agentsvc.CreateSideChatOptions{ParentSessionID: parentID})
+	serverID, wire := a.routeAgentRPC(localServerID, agentsvc.CreateSideChatOptions{ParentSessionID: parentID})
 	params, ok := wire.(json.RawMessage)
 	if !ok {
 		t.Fatalf("expected serialized RPC params, got %T", wire)
@@ -755,7 +756,8 @@ func TestArchivedSideChatIsHidden(t *testing.T) {
 	}
 
 	archiveSettingsTester := testpreview.NewTester(t, a.settingsView, 900, 580)
-	a.settings.navigate(settingsCategoryIndexForTest("archive"))
+	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
+	a.settings.navigateSubpage("archive")
 	archiveSettingsTester.Frame()
 	if !archiveSettingsTester.HasText("Archived main thread") {
 		t.Fatalf("missing archived main thread from settings (texts=%v)", archiveSettingsTester.Texts())
@@ -846,6 +848,7 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 	// When accepted, forward attachments, skills, mentions, and expanded citations, then clear parent composer.
 	rejectNext = false
 	a.agentSubmitOrSteer(blk.ID, commandWithContext)
+	a.applyAgentIndex(h.svc.Index())
 	chats := a.agentSideChatsFor(parent.ID)
 	if len(chats) != 1 {
 		t.Fatalf("expected 1 side chat, got %d", len(chats))
@@ -1158,5 +1161,281 @@ func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
 	a.bindActivePaneToSession(parent.ID)
 	if wl.Blocks[sideBlockID] != nil {
 		t.Fatal("switching back restored a deleted side chat pane")
+	}
+}
+
+func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	var (
+		rejectNext   bool
+		turnRequests []protocol.TurnStartParams
+	)
+	var h *agentTestHarness
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/start":
+			b, _ := json.Marshal(map[string]any{
+				"approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"cwd": h.repoDir, "model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "workspaceWrite"},
+				"thread": map[string]any{
+					"id": "thr-draft-side", "projectId": nil, "sessionId": "sess-wire", "cliVersion": "1.0.0",
+					"createdAt": 1700000000, "cwd": h.repoDir, "modelProvider": "openai", "preview": "",
+					"source": "exec", "status": map[string]any{"type": "idle"}, "turns": []any{},
+					"updatedAt": 1700000000, "ephemeral": false,
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			if rejectNext {
+				return protocol.Response{}, errors.New("rejected first turn")
+			}
+			var params protocol.TurnStartParams
+			_ = json.Unmarshal(req.Params, &params)
+			turnRequests = append(turnRequests, params)
+			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-draft-side", "status": "inProgress", "items": []any{}}})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		}
+		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	})
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("DraftSideChat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, snap, err := h.svc.CreateSession(proj.ID, "Other thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	a.agent.ensureSessionView(parent.ID).items = []*agentRenderItem{
+		{ID: "parent-u1", TurnID: "t1", Kind: "user", Text: "Main message"},
+	}
+
+	tt := testpreview.NewTester(t, a.view, 1280, 760)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+
+	// 1. Opening a fleeting side chat in Right Panel creates NO real session yet.
+	if surfID := a.openRightPanelSurface(parentBlock.ID, rpKindSideChat, ""); surfID == "" {
+		t.Fatal("failed to open draft fleeting side chat surface")
+	}
+	tt.Frame()
+
+	if chats := a.agentSideChatsFor(parent.ID); len(chats) != 0 {
+		t.Fatalf("opening fleeting side chat created real sessions prematurely: %+v", chats)
+	}
+	for _, s := range h.svc.Index().Sessions {
+		if s.IsSideChat() {
+			t.Fatalf("backend store contains premature side chat session: %+v", s)
+		}
+	}
+	rpBlk := a.findOwnedRightPanelBlock(win, parentBlock)
+	if rpBlk == nil {
+		t.Fatal("expected Right Panel open for draft fleeting side chat")
+	}
+	subBlk := a.activeRightPanelSideChatBlock(rpBlk)
+	if !isDraftSideChatBlock(subBlk) {
+		t.Fatalf("expected draft side chat sub-block, got %+v", subBlk)
+	}
+	if !tt.HasText(a.msg().AgentSideChatFleeting()) || !tt.HasText(a.msg().AgentSideChatEmpty()) {
+		t.Fatalf("draft fleeting side chat missing badge or empty prompt; texts=%v", tt.Texts())
+	}
+	if promote, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatPromote()); !ok || !promote.Disabled {
+		t.Fatalf("Keep as branch should be disabled before the first message is sent: ok=%v btn=%+v", ok, promote)
+	}
+	if bringBack, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatBringBack()); !ok || !bringBack.Disabled {
+		t.Fatalf("Bring back should be disabled before a reply exists: ok=%v btn=%+v", ok, bringBack)
+	}
+
+	// 2. Typing a draft survives hiding/reopening the Right Panel and switching sessions,
+	//    without touching the project's unbound New Session draft or creating a real session.
+	subPV := a.agent.ensurePaneView(subBlk.ID)
+	subPV.draft = "Unsent fleeting question"
+	a.syncComposerDraftForPane(subBlk, subPV)
+	if _, leaked := a.agent.composerDrafts.entries[agentUnboundDraftKey(proj.ID)]; leaked {
+		t.Fatal("draft fleeting side chat leaked into the project's unbound New Session draft")
+	}
+
+	a.toggleWorkspaceRightPanel(rpBlk.ID)
+	tt.Frame()
+	if a.findOwnedRightPanelBlock(win, parentBlock) != nil {
+		t.Fatal("expected Right Panel hidden")
+	}
+	a.toggleWorkspaceRightPanel(parentBlock.ID)
+	tt.Frame()
+	rpBlk = a.findOwnedRightPanelBlock(win, parentBlock)
+	subBlk = a.activeRightPanelSideChatBlock(rpBlk)
+	if !isDraftSideChatBlock(subBlk) || a.agent.ensurePaneView(subBlk.ID).draft != "Unsent fleeting question" {
+		t.Fatalf("hide/reopen did not preserve draft fleeting side chat: blk=%+v", subBlk)
+	}
+
+	a.bindActivePaneToSession(other.ID)
+	tt.Frame()
+	a.bindActivePaneToSession(parent.ID)
+	tt.Frame()
+	rpBlk = a.findOwnedRightPanelBlock(win, parentBlock)
+	subBlk = a.activeRightPanelSideChatBlock(rpBlk)
+	if !isDraftSideChatBlock(subBlk) || a.agent.ensurePaneView(subBlk.ID).draft != "Unsent fleeting question" {
+		t.Fatalf("session switch round-trip did not preserve draft fleeting side chat: blk=%+v", subBlk)
+	}
+
+	// 3. Clicking Trash on an unsent draft closes the tab directly (and closes the Right Panel) with 0 sessions created.
+	if err := tt.Click(a.msg().AgentSideChatDelete()); err != nil {
+		t.Fatalf("click delete on unsent draft side chat: %v", err)
+	}
+	tt.Frame()
+	if a.findOwnedRightPanelBlock(win, parentBlock) != nil {
+		t.Fatal("deleting the sole unsent draft side chat tab should close the Right Panel")
+	}
+	if len(a.agentSideChatsFor(parent.ID)) != 0 {
+		t.Fatal("discarding unsent draft side chat should leave 0 real side chat sessions")
+	}
+
+	// 4. If the very first turn fails, discard the unused session, stay in draft mode, and restore the prompt.
+	if surfID := a.openRightPanelSurface(parentBlock.ID, rpKindSideChat, ""); surfID == "" {
+		t.Fatal("failed to reopen draft fleeting side chat")
+	}
+	tt.Frame()
+	rpBlk = a.findOwnedRightPanelBlock(win, parentBlock)
+	subBlk = a.activeRightPanelSideChatBlock(rpBlk)
+	subPV = a.agent.ensurePaneView(subBlk.ID)
+
+	rejectNext = true
+	a.agentSubmitOrSteer(subBlk.ID, "Why is this slow?")
+	tt.Frame()
+	if !isDraftSideChatBlock(subBlk) {
+		t.Fatalf("rejected first turn should leave side chat in draft state, got sessionID=%q", subBlk.SessionID)
+	}
+	if len(a.agentSideChatsFor(parent.ID)) != 0 {
+		t.Fatalf("rejected first turn left unused real side chat sessions: %+v", a.agentSideChatsFor(parent.ID))
+	}
+	if subPV.draft != "Why is this slow?" {
+		t.Fatalf("rejected first turn did not restore draft, got %q", subPV.draft)
+	}
+
+	// 5. Submitting a message creates the real fleeting side chat session, binds it to the tab, and starts the turn.
+	rejectNext = false
+	a.agentSubmitOrSteer(subBlk.ID, "Why is this slow?")
+	tt.Frame()
+	chats := a.agentSideChatsFor(parent.ID)
+	if len(chats) != 1 {
+		t.Fatalf("expected 1 real side chat after sending first message, got %d", len(chats))
+	}
+	if subBlk.SessionID != chats[0].ID {
+		t.Fatalf("side chat tab bound to %q, want %q", subBlk.SessionID, chats[0].ID)
+	}
+	if len(turnRequests) != 1 {
+		t.Fatalf("expected 1 turn/start request, got %d", len(turnRequests))
+	}
+	if promote, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatPromote()); !ok || promote.Disabled {
+		t.Fatalf("Keep as branch should be enabled once the real session exists: ok=%v btn=%+v", ok, promote)
+	}
+}
+
+func TestDraftSideChatReuseEscDismissAndReopen(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("DraftPolish", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	a.agent.ensureSessionView(parent.ID).items = []*agentRenderItem{
+		{ID: "parent-u1", TurnID: "t1", Kind: "user", Text: "Main message"},
+	}
+
+	tt := testpreview.NewTester(t, a.view, 1280, 760)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+
+	// 1. Opening fleeting side chat twice while untouched reuses the same blank draft tab.
+	firstSurfID := a.openRightPanelSurface(parentBlock.ID, rpKindSideChat, "")
+	tt.Frame()
+	secondSurfID := a.openRightPanelSurface(parentBlock.ID, rpKindSideChat, "")
+	tt.Frame()
+	if firstSurfID == "" || secondSurfID != firstSurfID {
+		t.Fatalf("expected untouched blank draft side chat to be reused: first=%q second=%q", firstSurfID, secondSurfID)
+	}
+	rpBlk := a.findOwnedRightPanelBlock(win, parentBlock)
+	rp := a.rightPanels[rpBlk.ID]
+	if len(rp.surfaces) != 1 {
+		t.Fatalf("expected 1 draft side chat tab, got %d", len(rp.surfaces))
+	}
+
+	// 2. Typing into the draft allows opening a second blank draft tab beside it.
+	firstSub := a.activeRightPanelSideChatBlock(rpBlk)
+	a.agent.ensurePaneView(firstSub.ID).draft = "Keep this thought"
+	tt.Frame()
+	blankSurfID := a.openRightPanelSurface(parentBlock.ID, rpKindSideChat, "")
+	tt.Frame()
+	if blankSurfID == "" || blankSurfID == firstSurfID || len(rp.surfaces) != 2 {
+		t.Fatalf("expected a second draft tab when first has text: first=%q blank=%q count=%d", firstSurfID, blankSurfID, len(rp.surfaces))
+	}
+
+	// 3. Pressing Esc inside the blank untouched draft side chat closes it immediately
+	//    without pushing an empty tab into reopen history, and falls back to the first draft.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if len(rp.surfaces) != 1 || rp.activeSurfaceID != firstSurfID {
+		t.Fatalf("expected Esc to close blank draft side chat and select first draft: len=%d active=%q", len(rp.surfaces), rp.activeSurfaceID)
+	}
+	if a.hasClosedRightPanelTabs(win, rpBlk) {
+		t.Fatal("closing an untouched blank draft side chat must not clutter reopen history")
+	}
+
+	// 4. Pressing Esc inside the non-empty draft side chat must NOT close it.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if len(rp.surfaces) != 1 || a.agent.ensurePaneView(firstSub.ID).draft != "Keep this thought" {
+		t.Fatal("Esc must not close a draft side chat that contains unsent text")
+	}
+
+	// 5. Explicitly closing the non-empty draft side chat closes the Right Panel,
+	//    and Cmd+Shift+T restores the draft side chat with its unsent text and 0 real sessions.
+	a.closeRightPanelSurface(rpBlk.ID, rp, firstSurfID)
+	tt.Frame()
+	if a.findOwnedRightPanelBlock(win, parentBlock) != nil {
+		t.Fatal("expected Right Panel closed after closing final draft side chat")
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyT)
+	tt.Frame()
+	reopenedRP := a.findOwnedRightPanelBlock(win, parentBlock)
+	if reopenedRP == nil {
+		t.Fatal("expected Cmd+Shift+T to reopen closed non-empty draft side chat")
+	}
+	reopenedSub := a.activeRightPanelSideChatBlock(reopenedRP)
+	if !isDraftSideChatBlock(reopenedSub) || a.agent.ensurePaneView(reopenedSub.ID).draft != "Keep this thought" {
+		t.Fatalf("expected reopened draft side chat to preserve unsent text, got sub=%+v draft=%q", reopenedSub, a.agent.ensurePaneView(reopenedSub.ID).draft)
+	}
+	if len(a.agentSideChatsFor(parent.ID)) != 0 {
+		t.Fatal("reopening draft side chat must not create a real backend session")
 	}
 }

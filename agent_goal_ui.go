@@ -527,8 +527,7 @@ func (a *app) hasAttachedServerForSession(sessionID string) bool {
 	if sid == "" {
 		sid = localServerID
 	}
-	_, client, _ := a.routeAgentRPC(sid, nil)
-	return client != nil
+	return a.hasControlBackendFor(sid)
 }
 
 // localizeGoalStatusEventDetail extracts only optional budget constraints from

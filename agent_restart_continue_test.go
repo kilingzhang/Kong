@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -34,7 +35,9 @@ func TestAgentAutoContinueRestartedSessionsSendsLocalizedContinueOnce(t *testing
 	}
 	marked := markInterrupted()
 	a.applyAgentIndex(marked)
-	a.prefs.Interface.AutoContinueRestartedSessions = true
+	if !a.prefs.Interface.AutoContinueRestartedSessions {
+		t.Fatal("expected AutoContinueRestartedSessions to default true")
+	}
 	a.agentAutoContinueRestartedSessions(localServerID)
 
 	var req protocol.Request
@@ -119,13 +122,16 @@ func TestAgentRestartContinueCandidatesFiltersIneligibleSessions(t *testing.T) {
 func TestInterfaceAutoContinueRestartedSessionsSetting(t *testing.T) {
 	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", prefsPath)
+	gw := newFakeGateway("host:restart-continue")
 	a := newApp()
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
+	a.setTestGateway(gw)
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
-	a.settings.navigate(settingsCategoryIndexForTest("integrations"))
+	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
+	a.settings.navigateSubpage("sessions_advanced")
 
 	tt := testpreview.NewTester(t, a.settingsView, 900, 1100)
 	tt.SetDark(false)
@@ -144,21 +150,41 @@ func TestInterfaceAutoContinueRestartedSessionsSetting(t *testing.T) {
 	if !found {
 		t.Fatalf("missing %q switch, texts=%v", a.msg().InterfaceAutoContinueRestartedSessions(), tt.Texts())
 	}
-	if sw.Checked {
-		t.Fatal("auto-continue switch should default off")
+	if !sw.Checked {
+		t.Fatal("auto-continue switch should default on")
+	}
+
+	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.Frame()
+	if a.prefs.Interface.AutoContinueRestartedSessions {
+		t.Fatal("switch did not disable auto-continue")
+	}
+	if gw.bootstrap.MeshProfile == nil || gw.bootstrap.MeshProfile.Interface.AutoContinueRestartedSessions {
+		t.Fatal("disabled auto-continue preference was not persisted to MeshProfile")
+	}
+	if _, err := os.Stat(prefsPath); !os.IsNotExist(err) {
+		t.Fatalf("stateless client must not write preferences.json: err=%v", err)
 	}
 
 	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
 	tt.Frame()
 	if !a.prefs.Interface.AutoContinueRestartedSessions {
-		t.Fatal("switch did not enable auto-continue")
+		t.Fatal("switch did not re-enable auto-continue")
 	}
-	loaded, err := readPreferences(prefsPath)
+	if gw.bootstrap.MeshProfile == nil || !gw.bootstrap.MeshProfile.Interface.AutoContinueRestartedSessions {
+		t.Fatal("re-enabled auto-continue preference was not persisted to MeshProfile")
+	}
+
+	legacyPath := filepath.Join(t.TempDir(), "legacy-preferences.json")
+	if err := os.WriteFile(legacyPath, []byte(`{"version":1,"interface":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := readPreferences(legacyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !loaded.Interface.AutoContinueRestartedSessions {
-		t.Fatal("auto-continue preference was not persisted")
+	if !legacy.Interface.AutoContinueRestartedSessions {
+		t.Fatal("legacy preferences without autoContinueRestartedSessions should default on")
 	}
 }
 

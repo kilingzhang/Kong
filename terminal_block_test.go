@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"image/png"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,9 +16,154 @@ import (
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 	"kong/internal/termsvc"
 	"kong/internal/testpreview"
 )
+
+// startIsolatedTestKongdWithShell starts an isolated kongd instance suitable for
+// PTY terminal and PeerHub mesh tests (scrubbing daily-instance env vars and
+// Claude Code without stripping /bin:/usr/bin needed by /bin/sh and /bin/zsh).
+func startIsolatedTestKongdWithShell(t *testing.T, extraListeners []string, onEvent func(kongd.SequencedEvent)) (*kongd.Server, *kongd.Client, kongd.BootstrapOutput, string) {
+	t.Helper()
+	t.Setenv("KONG_STATE_DIR", "")
+	t.Setenv("KONG_SERVER_SOCK", "")
+	t.Setenv("KONG_SERVER", "")
+	t.Setenv("KONG_CODEX_PURE_PATH", "1")
+	t.Setenv("CLAUDE_BINARY_PATH", "")
+	t.Setenv("CLAUDE_USAGE_LIMITS_DISABLE", "1")
+
+	stateDir, err := os.MkdirTemp("/tmp", "kngterm-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := kongd.Config{
+		StateDir:       stateDir,
+		DisableMCPHTTP: true,
+		ExtraListeners: extraListeners,
+	}
+	srv, err := kongd.NewServer(cfg, log.New(io.Discard, "", 0))
+	if err != nil {
+		_ = os.RemoveAll(stateDir)
+		t.Fatalf("kongd.NewServer: %v", err)
+	}
+	runCtx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan error, 1)
+	go func() {
+		doneCh <- srv.Run(runCtx)
+	}()
+
+	var (
+		cli  *kongd.Client
+		boot kongd.BootstrapOutput
+	)
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		c, b, cErr := kongd.Connect(runCtx, kongd.ClientOptions{
+			Config:          kongd.Config{StateDir: stateDir},
+			ClientLabel:     "test-terminal",
+			WantDataTickets: true,
+			AutoStart:       false,
+			OnEvent:         onEvent,
+		})
+		if cErr == nil {
+			cli = c
+			boot = b
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if cli == nil {
+		srv.Shutdown()
+		cancel()
+		<-doneCh
+		_ = os.RemoveAll(stateDir)
+		t.Fatal("failed to connect to isolated terminal kongd")
+	}
+	t.Cleanup(func() {
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		cli.Close(closeCtx)
+		closeCancel()
+		srv.Shutdown()
+		cancel()
+		select {
+		case <-doneCh:
+		case <-time.After(4 * time.Second):
+		}
+		_ = os.RemoveAll(stateDir)
+	})
+	return srv, cli, boot, stateDir
+}
+
+// attachTestTerminalKongd attaches an isolated real kongd backend to a so
+// stateless-client terminal tests exercise real PTY creation & data streams.
+func attachTestTerminalKongd(t *testing.T, a *app) (*kongd.Server, *kongd.Client, string) {
+	t.Helper()
+	srv, cli, boot, stateDir := startIsolatedTestKongdWithShell(t, nil, nil)
+	if fg, ok := a.gateway().(*FakeGateway); ok {
+		fg.mu.Lock()
+		fg.termClient = cli
+		fg.mu.Unlock()
+		a.server.connected = true
+		a.server.status = boot.ServerStatus
+	} else {
+		a.server.client = cli
+		a.server.connected = true
+		a.server.status = boot.ServerStatus
+		a.setActiveGateway(wrapKongdClient(cli), localServerID, "Local", "local", 0)
+	}
+	return srv, cli, stateDir
+}
+
+// peerTestKongdNodes pairs remoteCli into localCli's PeerHub over loopback TCP
+// and waits until localCli's mesh.nodes.list reports peerID online.
+func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongd.Client, peerID, label string) (kongd.HostRecord, kongd.ServerStatus) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tok, _, err := remoteCli.MintPairedClient(ctx, "Mesh Peer "+peerID)
+	if err != nil {
+		t.Fatalf("MintPairedClient(%s): %v", peerID, err)
+	}
+	st, err := remoteCli.GetStatus(ctx)
+	if err != nil {
+		t.Fatalf("GetStatus(%s): %v", peerID, err)
+	}
+	var tcpEP string
+	for _, ln := range st.Listeners {
+		if strings.HasPrefix(ln.Endpoint, "tcp://") {
+			tcpEP = ln.Endpoint
+			break
+		}
+	}
+	if tcpEP == "" {
+		t.Fatalf("remote kongd %q missing tcp listener", peerID)
+	}
+	putOut, err := localCli.PutHost(ctx, kongd.HostRecord{
+		ID:        peerID,
+		HostID:    st.HostID,
+		Label:     label,
+		Endpoints: []string{tcpEP},
+		Token:     tok,
+	})
+	if err != nil {
+		t.Fatalf("PutHost(%s): %v", peerID, err)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		var list kongd.MeshNodesListOutput
+		if _, err := localCli.Call(ctx, "mesh.nodes.list", struct{}{}, &list); err == nil {
+			for _, n := range list.Nodes {
+				if n.ID == putOut.Host.ID && n.Online {
+					return putOut.Host, st
+				}
+			}
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for peer %q to come online in PeerHub", putOut.Host.ID)
+	return kongd.HostRecord{}, kongd.ServerStatus{}
+}
 
 func waitTerminalContains(t *testing.T, tt *testpreview.Tester, v *terminalBlockView, needle string) {
 	t.Helper()
@@ -34,20 +182,29 @@ func waitTerminalContains(t *testing.T, tt *testpreview.Tester, v *terminalBlock
 	t.Fatalf("timed out waiting for terminal text %q; got:\n%s", needle, got)
 }
 
+func testTerminalBackendGet(t *testing.T, a *app, termID string) (termsvc.SessionInfo, bool) {
+	t.Helper()
+	var info termsvc.SessionInfo
+	if _, err := a.callNode(context.Background(), "", "terminal.get", map[string]string{"terminal_id": termID}, &info); err != nil {
+		return termsvc.SessionInfo{}, false
+	}
+	return info, true
+}
+
 func TestTerminalIdleBootstrapSpawnsZeroShells(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	defer a.shutdownTerminals()
 	tt := newTester(t, a)
 	tt.Frame()
-	if a.term.localSvc != nil || len(a.term.views) != 0 {
-		t.Fatalf("default Codex workspace spawned terminal runtime unexpectedly: svc=%v views=%d", a.term.localSvc != nil, len(a.term.views))
+	if len(a.term.views) != 0 {
+		t.Fatalf("default workspace spawned terminal views unexpectedly: views=%d", len(a.term.views))
 	}
 }
 
 func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
+	attachTestTerminalKongd(t, a)
 	defer a.shutdownTerminals()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.AutoBalance = true
@@ -130,6 +287,7 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
+	attachTestTerminalKongd(t, a)
 	defer a.shutdownTerminals()
 	a.prefs.Interface.Language = "en"
 
@@ -259,6 +417,7 @@ func TestTerminalOpenLinkOpensFilePreviewAndIgnoresWebURLs(t *testing.T) {
 func TestTerminalExitedBehaviorAndRestart(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
+	attachTestTerminalKongd(t, a)
 	defer a.shutdownTerminals()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Terminal.ExitBehavior = "keep"
@@ -358,28 +517,23 @@ func TestTerminalSettingsAndInterfaceControlsLiveUpdateAndI18n(t *testing.T) {
 	a.persistSettings = true
 	defer a.shutdownTerminals()
 
-	termIdx := -1
-	for i, cat := range settingsCategories {
-		if cat.id == "terminal" {
-			termIdx = i
-			break
-		}
+	toolsIdx := settingsCategoryIndex("tools")
+	if toolsIdx < 0 {
+		t.Fatal("missing tools settings category")
 	}
-	if termIdx < 0 {
-		t.Fatal("missing terminal settings category")
-	}
-	a.settings.navigate(termIdx)
+	a.settings.navigate(toolsIdx)
+	a.settings.navigateSubpage("terminal")
 
-	tt := testpreview.NewTester(t, a.settingsView, 893, 780)
+	tt := testpreview.NewTester(t, a.settingsView, 893, 1800)
 	tt.Frame()
 	if !tt.HasText("Preview") || !tt.HasText("On Process Exit") || !tt.HasText("Copy on Select") {
-		t.Fatal("expected full English Terminal settings and preview card")
+		t.Fatal("expected full English Terminal settings and preview card under Plugins & Tools -> Advanced")
 	}
 	if !tt.HasText("Block") || !tt.HasText("Bar") || !tt.HasText("Underline") || tt.HasText("Under…") {
 		t.Fatalf("expected untruncated cursor style labels (Block/Bar/Underline), texts=%v", tt.Texts())
 	}
 
-	// Test cursor style segmented + Copy on Select toggle + font zoom shortcut persistence
+	// Test cursor style segmented + font zoom shortcut persistence
 	if err := tt.Click("Bar"); err != nil {
 		t.Fatal(err)
 	}
@@ -399,32 +553,6 @@ func TestTerminalSettingsAndInterfaceControlsLiveUpdateAndI18n(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("实时预览") || !tt.HasText("选中即复制") {
 		t.Fatal("expected live Simplified Chinese retranslation of Terminal settings")
-	}
-
-	// Check newly enabled Workspace & Layout > Tabs & Panes controls
-	a.setLanguage("en")
-	txEn := a.msg()
-	a.settings.navigate(settingsCategoryIndex("workspace"))
-	tt.Frame()
-	click(t, tt, txEn.InterfaceCustomizeTabs())
-	tt.Frame()
-	if info, ok := tt.AccessByRole(ui.RolePopUpButton, txEn.TabsShellIconTheme()); !ok || info.Disabled {
-		t.Fatalf("Shell icon theme should be enabled: ok=%v info=%+v", ok, info)
-	}
-	click(t, tt, txEn.NavBack())
-	tt.Frame()
-	tt.Scroll(560, 400, 0, 240)
-	tt.Frame()
-	click(t, tt, txEn.InterfaceCustomizePanes())
-	tt.Frame()
-	if info, ok := tt.AccessByRole(ui.RolePopUpButton, txEn.PanesFillProgram()); !ok || info.Disabled {
-		t.Fatalf("Fill with program colors should be enabled: ok=%v info=%+v", ok, info)
-	}
-	if info, ok := tt.AccessByRole(ui.RoleSwitch, txEn.PanesAutobalance()); !ok || info.Disabled {
-		t.Fatalf("Autobalance splits should be enabled: ok=%v info=%+v", ok, info)
-	}
-	if info, ok := tt.AccessByRole(ui.RoleSwitch, txEn.PanesFocusMouse()); !ok || info.Disabled {
-		t.Fatalf("Focus follows mouse should be enabled: ok=%v info=%+v", ok, info)
 	}
 }
 
@@ -469,6 +597,7 @@ func TestTerminalWindowTabsAndQuickPaletteIntegration(t *testing.T) {
 func TestTerminalFloatingDarkGlassBackingIsReadable(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
+	attachTestTerminalKongd(t, a)
 	defer a.shutdownTerminals()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
@@ -526,6 +655,7 @@ func TestTerminalRenderSnapshotsAcrossModesAndMotion(t *testing.T) {
 		t.Run(cfg.name, func(t *testing.T) {
 			t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 			a := newApp()
+			attachTestTerminalKongd(t, a)
 			defer a.shutdownTerminals()
 			a.prefs.Interface.Language = cfg.lang
 			a.prefs.Interface.Scheme = cfg.scheme
@@ -607,6 +737,7 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.AutoBalance = false
 	a.setTestAgentService(svc)
+	attachTestTerminalKongd(t, a)
 	a.applyAgentIndex(snap)
 
 	tt := newTester(t, a)
@@ -681,7 +812,7 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	if v := a.term.views[termAID1]; v == nil || v.term != nil || v.conn != nil {
 		t.Fatalf("expected parked sessA client view detached (0 redraw/IPC), got %+v", v)
 	}
-	if info, ok := a.term.localSvc.Get(termASessionID1); !ok || info.Exited {
+	if info, ok := testTerminalBackendGet(t, a, termASessionID1); !ok || info.Exited {
 		t.Fatalf("expected sessA backend PTY %s to stay alive in background, ok=%v info=%+v", termASessionID1, ok, info)
 	}
 
@@ -711,7 +842,7 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	if vb := a.term.views[termBID]; vb == nil || vb.term != nil {
 		t.Fatalf("expected sessB client view detached when switching back to sessA")
 	}
-	if infoB, ok := a.term.localSvc.Get(termBlkB.TerminalID); !ok || infoB.Exited {
+	if infoB, ok := testTerminalBackendGet(t, a, termBlkB.TerminalID); !ok || infoB.Exited {
 		t.Fatalf("expected sessB backend PTY alive in background")
 	}
 
@@ -769,6 +900,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	defer a.shutdownTerminals()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
+	attachTestTerminalKongd(t, a)
 
 	proj, _, err := h.svc.AddProject("DraftProj", h.repoDir)
 	if err != nil {
@@ -821,7 +953,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	if termBlk.AgentSessionID != createdSess.ID || termBlk.DraftChatBlockID != "" {
 		t.Fatalf("expected promoted terminal bound to %s with cleared draft id, got %+v", createdSess.ID, termBlk)
 	}
-	if info, ok := a.term.localSvc.Get(backendTermID); !ok || info.AgentSessionID != createdSess.ID {
+	if info, ok := testTerminalBackendGet(t, a, backendTermID); !ok || info.AgentSessionID != createdSess.ID {
 		t.Fatalf("expected backend termsvc SessionInfo updated to AgentSessionID=%s, got ok=%v info=%+v", createdSess.ID, ok, info)
 	}
 
@@ -846,7 +978,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	if stash := a.term.sessionLayouts["sess:"+createdSess.ID]; stash == nil || stash.Blocks[termID] == nil {
 		t.Fatalf("expected settled session terminal parked in sessionLayouts, got %+v", stash)
 	}
-	if info, ok := a.term.localSvc.Get(backendTermID); !ok || info.Exited {
+	if info, ok := testTerminalBackendGet(t, a, backendTermID); !ok || info.Exited {
 		t.Fatalf("expected settled session backend PTY alive, ok=%v info=%+v", ok, info)
 	}
 
@@ -856,7 +988,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	if wl.Blocks[termID] != nil || a.term.sessionLayouts["sess:"+createdSess.ID] != nil {
 		t.Fatal("expected archived session terminal removed from window and sessionLayouts")
 	}
-	if _, ok := a.term.localSvc.Get(backendTermID); ok {
+	if _, ok := testTerminalBackendGet(t, a, backendTermID); ok {
 		t.Fatalf("expected backend PTY %s closed on session archive", backendTermID)
 	}
 }
@@ -895,6 +1027,7 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Notifications.Terminal = true
 	a.setTestAgentService(svc)
+	attachTestTerminalKongd(t, a)
 	a.applyAgentIndex(snap)
 
 	tt := newTester(t, a)
@@ -941,15 +1074,14 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	}
 
 	// Simulate backend terminal metadata arriving on reconnect for sessB while sessA is active.
-	svcTerm := a.ensureLocalTerminalService()
-	reconnInfo, err := svcTerm.Create(termsvc.CreateParams{
+	var reconnInfo termsvc.SessionInfo
+	if _, err := a.callNode(context.Background(), "", "terminal.create", termsvc.CreateParams{
 		ID:             "reconn-term-b",
 		ProjectID:      proj.ID,
 		AgentSessionID: sessB.ID,
 		Cwd:            dirB,
 		Command:        []string{"/bin/sh", "-c", "printf 'RECONN_OK\\n'; sleep 10"},
-	})
-	if err != nil {
+	}, &reconnInfo); err != nil {
 		t.Fatal(err)
 	}
 	a.onTerminalServerConnected([]termsvc.SessionInfo{reconnInfo})
@@ -975,39 +1107,32 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 func TestTerminalPreviewSticksWhileScrolling(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	termIdx := -1
-	for i, cat := range settingsCategories {
-		if cat.id == "terminal" {
-			termIdx = i
-			break
-		}
+	toolsIdx := settingsCategoryIndex("tools")
+	if toolsIdx < 0 {
+		t.Fatal("missing tools settings category")
 	}
-	if termIdx < 0 {
-		t.Fatal("missing terminal settings category")
-	}
-	a.settings.navigate(termIdx)
+	a.settings.navigate(toolsIdx)
+	a.settings.navigateSubpage("terminal")
 	tt := testpreview.NewTester(t, a.settingsView, 893, 520)
 	tt.Frame()
-	preview, ok := tt.Find(a.msg().TerminalPreviewTitle())
-	if !ok {
-		t.Fatalf("expected the terminal preview, texts=%v", tt.Texts())
+	var preview ui.Rect
+	foundPreview := false
+	for range 12 {
+		if r, ok := tt.Find(a.msg().TerminalPreviewTitle()); ok && r.Y >= 40 && r.Y+r.H <= 510 {
+			preview, foundPreview = r, true
+			break
+		}
+		tt.Scroll(600, 300, 0, 320)
+		tt.Frame()
 	}
-	interaction, ok := tt.Find(a.msg().TerminalInteractionHeading())
-	if !ok {
-		t.Fatalf("expected the interaction section, texts=%v", tt.Texts())
+	if !foundPreview {
+		t.Fatalf("expected inline terminal preview inside Plugins & Tools -> Advanced, texts=%v", tt.Texts())
 	}
-	tt.Wheel(600, 300, 0, 600)
+	tt.Wheel(600, 300, 0, 360)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	stuck, ok := tt.Find(a.msg().TerminalPreviewTitle())
-	if !ok {
-		t.Fatalf("expected the terminal preview after scrolling, texts=%v", tt.Texts())
-	}
-	if stuck.Y > preview.Y+8 {
-		t.Fatalf("expected the preview to stick while scrolling, before=%.1f after=%.1f", preview.Y, stuck.Y)
-	}
-	moved, ok := tt.Find(a.msg().TerminalInteractionHeading())
-	if !ok || moved.Y >= interaction.Y {
-		t.Fatalf("expected the page to scroll beneath the preview, before=%.1f after=%.1f", interaction.Y, moved.Y)
+	after, ok := tt.Find(a.msg().TerminalPreviewTitle())
+	if ok && after.Y >= preview.Y {
+		t.Fatalf("expected inline terminal preview to scroll naturally with page content, before=%.1f after=%.1f", preview.Y, after.Y)
 	}
 }

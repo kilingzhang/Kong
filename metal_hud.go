@@ -261,8 +261,20 @@ func (a *app) renderMetalDebugHUD(c *ui.Context, tx locales.Messages, topOff flo
 	if !a.isDesktopPlatform() || !metalHUDSupported() || !a.prefs.Developer.MetalHUD {
 		return
 	}
-	pm := c.PerfMetrics()
+	rawPM := c.PerfMetrics()
 	layout := normalizeMetalHUDLayout(a.prefs.Developer.MetalHUDLayout)
+	now := c.Now()
+	const hudSampleInterval = 200 * time.Millisecond
+	if a.metalHUDSampledAt.IsZero() ||
+		a.metalHUDSampledLayout != layout ||
+		a.metalHUDSampled.Backend != rawPM.Backend ||
+		(a.metalHUDSampled.FPS == 0) != (rawPM.FPS == 0) ||
+		now.Sub(a.metalHUDSampledAt) >= hudSampleInterval {
+		a.metalHUDSampled = rawPM
+		a.metalHUDSampledAt = now
+		a.metalHUDSampledLayout = layout
+	}
+	pm := a.metalHUDSampled
 
 	fgPrimary := ui.RGBA(255, 255, 255, 0.94)
 	fgMuted := ui.RGBA(255, 255, 255, 0.58)

@@ -68,7 +68,11 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 	if sid := agentSessionServerID(sess); sid != localServerID {
 		hostLabel = a.serverLabel(sid)
 	} else if a.hasRemoteHosts() {
-		hostLabel = tx.HostLocalLabel()
+		if !a.isDesktopPlatform() {
+			hostLabel = a.serverLabel(localServerID)
+		} else {
+			hostLabel = tx.HostLocalLabel()
+		}
 	}
 	branch := strings.TrimSpace(sess.Branch)
 	if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {

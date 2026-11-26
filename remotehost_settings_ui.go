@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -23,15 +22,14 @@ type remoteHostUIState struct {
 }
 
 func (a *app) ensureRemoteHostStatus(force bool) {
-	if !a.isDesktopPlatform() || runtime.GOOS != "darwin" {
+	if !a.targetSupportsRemoteDesktop(localServerID) {
 		return
 	}
 	st := &a.remoteHost
 	if st.loading || (st.loaded && !force) {
 		return
 	}
-	client := a.server.client
-	if !a.server.connected || client == nil {
+	if !a.hasControlBackendFor(localServerID) {
 		return
 	}
 	st.loading = true
@@ -40,7 +38,7 @@ func (a *app) ensureRemoteHostStatus(force bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		var status kongd.RemoteHostStatus
-		_, err := client.Call(ctx, "remotehost.status", map[string]any{}, &status)
+		_, err := a.callServerNode(ctx, localServerID, "remotehost.status", map[string]any{}, &status)
 		apply := func() {
 			st.loading = false
 			if a.server.gen != gen {
@@ -65,8 +63,7 @@ func (a *app) ensureRemoteHostStatus(force bool) {
 
 func (a *app) remoteHostPermissionAction(perm string, mode string) {
 	st := &a.remoteHost
-	client := a.server.client
-	if st.busyPerm != "" || !a.server.connected || client == nil {
+	if st.busyPerm != "" || !a.hasControlBackendFor(localServerID) {
 		return
 	}
 	st.busyPerm = perm + ":" + mode
@@ -83,7 +80,7 @@ func (a *app) remoteHostPermissionAction(perm string, mode string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		_, err := client.Call(ctx, method, map[string]any{"permission": perm}, nil)
+		_, err := a.callServerNode(ctx, localServerID, method, map[string]any{"permission": perm}, nil)
 		apply := func() {
 			if a.server.gen != gen {
 				return
@@ -104,18 +101,26 @@ func (a *app) remoteHostPermissionAction(perm string, mode string) {
 }
 
 func (a *app) remoteHostStopAll() {
-	a.server.lastErrScope = serverErrScopeServer
-	a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
-		_, err := client.Call(ctx, "remotehost.stop_all", map[string]any{}, nil)
-		mygo.RunOnMain(func() { a.ensureRemoteHostStatus(true) })
-		return err
-	})
+	if !a.hasControlBackendFor(localServerID) {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		_, err := a.callServerNode(ctx, localServerID, "remotehost.stop_all", map[string]any{}, nil)
+		a.runHubUIUpdate(func() {
+			if err != nil {
+				a.remoteHost.lastErr = err.Error()
+			}
+			a.ensureRemoteHostStatus(true)
+			a.invalidateAllWindows()
+		})
+	}()
 }
 
 func (a *app) remoteHostConfigureUnlock(cfg kongd.RemoteHostUnlockConfig, clearDraft bool) {
 	st := &a.remoteHost
-	client := a.server.client
-	if st.unlockBusy || !a.server.connected || client == nil {
+	if st.unlockBusy || !a.hasControlBackendFor(localServerID) {
 		return
 	}
 	st.unlockBusy = true
@@ -125,13 +130,12 @@ func (a *app) remoteHostConfigureUnlock(cfg kongd.RemoteHostUnlockConfig, clearD
 	go func() {
 		timeout := 10 * time.Second
 		if cfg.Password != nil && *cfg.Password != "" {
-			// Saving the login password may also trigger one-time system setup.
 			timeout = 2 * time.Minute
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var status kongd.RemoteHostStatus
-		_, err := client.Call(ctx, "remotehost.unlock.configure", cfg, &status)
+		_, err := a.callServerNode(ctx, localServerID, "remotehost.unlock.configure", cfg, &status)
 		apply := func() {
 			if a.server.gen != gen {
 				return
@@ -158,56 +162,56 @@ func (a *app) remoteHostConfigureUnlock(cfg kongd.RemoteHostUnlockConfig, clearD
 }
 
 func (a *app) remoteHostOpenScreenSharingSettings() {
-	client := a.server.client
-	if !a.server.connected || client == nil {
+	if !a.hasControlBackendFor(localServerID) {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = client.Call(ctx, "remotehost.screen_sharing.open", map[string]any{}, nil)
+		_, _ = a.callServerNode(ctx, localServerID, "remotehost.screen_sharing.open", map[string]any{}, nil)
 	}()
 }
 
 func (a *app) remoteHostSetDevicePermissions(clientID string, view, control bool) {
-	a.server.lastErrScope = serverErrScopeServer
-	a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
-		_, err := client.Call(ctx, "remotehost.device.set_permissions", map[string]any{
+	if !a.hasControlBackendFor(localServerID) {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		_, err := a.callServerNode(ctx, localServerID, "remotehost.device.set_permissions", map[string]any{
 			"client_id":            clientID,
 			"host_screen_view":     view,
 			"host_desktop_control": control,
 		}, nil)
 		if err == nil {
-			list, lerr := client.ListPairedClients(ctx)
-			if lerr == nil {
-				mygo.RunOnMain(func() {
-					a.hub.mu.Lock()
-					a.hub.pairedClients = list
-					a.hub.mu.Unlock()
-					a.invalidateAllWindows()
-				})
-			}
+			a.refreshIngressPairedClientsAsync()
 		}
-		return err
-	})
+	}()
 }
 
-// remoteHostSettingsSection renders the passive host permission state and the
-// local-only authorize/stop actions under Settings > Devices.
-func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Color) {
-	if !a.isDesktopPlatform() || runtime.GOOS != "darwin" {
+// remoteHostSettingsSection renders the host screen-sharing permission and unlock
+// controls for the active ingress node whenever NodeCapabilities.SupportsRemoteDesktop is true.
+func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
+	if !a.targetSupportsRemoteDesktop(localServerID) {
 		return
 	}
 	a.ensureRemoteHostStatus(false)
 	text := func(key string) string {
 		return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
 	}
+	tx := a.tx(c)
+	isLocalShell := a.canOpenInLocalHostShell(localServerID)
 	s := &a.server
 	st := &a.remoteHost
-	disabled := !s.connected || s.busy || s.stopping
+	disabled := !a.hasControlBackendFor(localServerID) || s.busy || s.stopping
 	permDisabled := disabled || st.busyPerm != ""
 
-	settingsHeading(c, p, text("HostHeading"))
+	first := false
+	if len(firstArg) > 0 {
+		first = firstArg[0]
+	}
+	settingsHeading(c, p, text("HostHeading"), first)
 	settingsCard(c, card, func() {
 		row := func(perm string, state kongd.RemoteHostPermissionState) {
 			title := text("ScreenRecording")
@@ -224,15 +228,19 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 				detail = text("Unsupported")
 			}
 			settingsRow(c, p, title, detail, func() {
+				if !isLocalShell {
+					if state != kongd.RemoteHostPermissionGranted {
+						devLabel := firstNonEmptyString(a.ingressGatewayDisplayLabel(), a.localDeviceName())
+						ui.Text(c, tx.SettingsTargetLocalMacOnly(devLabel)).FontSize(11.5).TextColor(p.Muted)
+					}
+					return
+				}
 				if state == kongd.RemoteHostPermissionGranted {
 					settingsButton(c, "remotehost-"+perm+"-settings", p, text("OpenSettings")).
 						Disabled(permDisabled).
 						OnClick(func() { a.remoteHostPermissionAction(perm, "settings") })
 					return
 				}
-				// One entry: the server asks macOS when this identity was never
-				// prompted and then shows the drag card while access is still
-				// missing, so a separate guide button would only duplicate it.
 				settingsPrimaryButton(c, "remotehost-"+perm+"-authorize", p, text("Authorize")).
 					Disabled(permDisabled).
 					OnClick(func() { a.remoteHostPermissionAction(perm, "request") })
@@ -425,9 +433,6 @@ func (a *app) remoteHostUnlockPasswordModal(c *ui.Context, p uiPalette) {
 // remoteHostDeviceControls renders the per-device view/control switches for any
 // paired device.
 func (a *app) remoteHostDeviceControls(c *ui.Context, p uiPalette, device kongd.PairedClientSummary) {
-	if runtime.GOOS != "darwin" {
-		return
-	}
 	text := func(key string) string {
 		return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
 	}

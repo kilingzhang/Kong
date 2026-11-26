@@ -126,10 +126,10 @@ func (ep *explorerPane) ensureDir(a *app, dir string, force bool) {
 	ep.dataRev++
 	readAndApply := func() {
 		var data *explorerDirData
-		if a.shouldUseRemoteFS(sid) {
+		if a.hasControlBackendFor(sid) {
 			data = a.readExplorerDirRemote(sid, dir)
 		} else {
-			data = readExplorerDir(dir)
+			data = &explorerDirData{Err: "gateway disconnected"}
 		}
 		apply := func() {
 			if ep.gen != gen || ep.root == "" {
@@ -163,19 +163,15 @@ func (ep *explorerPane) ensureDir(a *app, dir string, force bool) {
 
 func (a *app) readExplorerDirRemote(serverID, dir string) *explorerDirData {
 	data := &explorerDirData{}
-	client := a.serverClientFor(serverID)
-	if client == nil {
-		data.Err = "host disconnected"
-		return data
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	out, err := client.FSList(ctx, kongd.FSListInput{
+	in := kongd.FSListInput{
 		Path:          dir,
 		IncludeHidden: true,
 		DirsOnly:      false,
-	})
-	if err != nil {
+	}
+	var out kongd.FSListOutput
+	if _, err := a.callServerNode(ctx, serverID, "fs.list", in, &out); err != nil {
 		data.Err = err.Error()
 		return data
 	}
@@ -450,15 +446,8 @@ func (a *app) explorerRoot(blk *UIBlock) string {
 	if blk == nil {
 		return ""
 	}
-	sid := a.explorerServerID(blk)
 	if root := strings.TrimSpace(blk.ExplorerRoot); root != "" {
-		if a.shouldUseRemoteFS(sid) {
-			return filepath.Clean(root)
-		}
-		if info, err := os.Stat(root); err == nil && info.IsDir() {
-			return filepath.Clean(root)
-		}
-		return ""
+		return filepath.Clean(root)
 	}
 	if blk.ProjectID != "" {
 		if proj, ok := a.agentFindProject(blk.ProjectID); ok && proj.RootPath != "" {
@@ -763,7 +752,7 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 	tx := a.tx(c)
 	sid := a.explorerServerID(blk)
 	blk.ServerID = sid
-	remoteFS := a.shouldUseRemoteFS(sid)
+	canRevealInShell := a.canOpenInLocalHostShell(sid)
 	root := a.explorerRoot(blk)
 	ep := a.ensureExplorerPane(blk.ID)
 	if root != ep.root || ep.serverID != sid {
@@ -813,7 +802,7 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 	rows := a.explorerRows(blk, ep)
 	if len(rows) == 0 {
 		var emptyActions func()
-		if !remoteFS {
+		if canRevealInShell {
 			emptyActions = func() {
 				a.renderPreviewShellButton(c, p, "explorer-reveal-empty-"+blk.ID, folderIcon, tx.ExplorerRevealRoot(), func() {
 					if a.runtimeReady {

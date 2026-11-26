@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,9 +18,9 @@ const (
 	filePreviewGitDiffMax    = 4 * 1024 * 1024
 )
 
-// gitFileInfo is the state of a previewed file in its repository: how it
-// differs from HEAD, whether Git tracks it, and the last commit that
-// touched it. Git is read only and queried once per file version.
+// gitFileInfo is the state of a previewed file in its repository on its owning
+// server node. All Git inspection executes strictly on the target Kong Server
+// (zero client-side git subprocesses).
 type gitFileInfo struct {
 	RepoRoot      string
 	RelPath       string
@@ -45,14 +43,11 @@ var gitInfoCache = struct {
 	entries map[string]gitInfoCacheEntry
 }{entries: make(map[string]gitInfoCacheEntry)}
 
-// loadGitFileInfo reports the file's Git state without writing anything.
-// Outside a repository, or where Git is unavailable, it returns a zero
-// value and the preview simply shows no Git chrome.
-func loadGitFileInfo(path string, modTime time.Time) gitFileInfo {
-	if path == "" {
+func (a *app) loadGitFileInfoForServer(serverID, targetPath string, modTime time.Time) gitFileInfo {
+	if targetPath == "" {
 		return gitFileInfo{}
 	}
-	key := filepath.Clean(path)
+	key := qualifyServerEntityID(serverID, filepath.Clean(targetPath))
 	gitInfoCache.Lock()
 	if entry, ok := gitInfoCache.entries[key]; ok && entry.modTime.Equal(modTime) {
 		info := entry.info
@@ -61,7 +56,7 @@ func loadGitFileInfo(path string, modTime time.Time) gitFileInfo {
 	}
 	gitInfoCache.Unlock()
 
-	info := readGitFileInfo(path)
+	info := a.readNodeGitFileInfo(serverID, targetPath)
 	gitInfoCache.Lock()
 	if len(gitInfoCache.entries) >= filePreviewGitCacheLimit {
 		clear(gitInfoCache.entries)
@@ -71,41 +66,15 @@ func loadGitFileInfo(path string, modTime time.Time) gitFileInfo {
 	return info
 }
 
-func (a *app) loadGitFileInfoForServer(serverID, path string, modTime time.Time) gitFileInfo {
-	if path == "" {
-		return gitFileInfo{}
-	}
-	if !a.shouldUseRemoteFS(serverID) {
-		return loadGitFileInfo(path, modTime)
-	}
-	key := qualifyServerEntityID(serverID, filepath.Clean(path))
-	gitInfoCache.Lock()
-	if entry, ok := gitInfoCache.entries[key]; ok && entry.modTime.Equal(modTime) {
-		info := entry.info
-		gitInfoCache.Unlock()
-		return info
-	}
-	gitInfoCache.Unlock()
-
-	info := a.readRemoteGitFileInfo(serverID, path)
-	gitInfoCache.Lock()
-	if len(gitInfoCache.entries) >= filePreviewGitCacheLimit {
-		clear(gitInfoCache.entries)
-	}
-	gitInfoCache.entries[key] = gitInfoCacheEntry{modTime: modTime, info: info}
-	gitInfoCache.Unlock()
-	return info
-}
-
-func (a *app) readRemoteGitFileInfo(serverID, targetPath string) gitFileInfo {
-	client := a.serverClientFor(serverID)
-	if client == nil {
-		return gitFileInfo{}
-	}
+func (a *app) readNodeGitFileInfo(serverID, targetPath string) gitFileInfo {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	out, err := client.FSGitInfo(ctx, targetPath)
-	if err != nil || !out.IsRepo || out.Root == "" {
+
+	var out kongd.FSGitInfoOutput
+	if _, err := a.callServerNode(ctx, serverID, "fs.git_info", kongd.FSGitInfoInput{Path: targetPath}, &out); err != nil {
+		return gitFileInfo{}
+	}
+	if !out.IsRepo || out.Root == "" {
 		return gitFileInfo{}
 	}
 	slashRel, ok := remoteRelativeSlashPath(out.Root, targetPath)
@@ -144,7 +113,6 @@ func remoteRelativeSlashPath(root, targetPath string) (string, bool) {
 		return ".", true
 	}
 	prefix := strings.TrimRight(cleanRoot, "/") + "/"
-	// Compare case-insensitively only when matching a Windows drive root (e.g. C:/...)
 	hasWinDrive := len(cleanRoot) >= 2 && cleanRoot[1] == ':'
 	if strings.HasPrefix(cleanTarget, prefix) || (hasWinDrive && len(cleanTarget) > len(prefix) && strings.EqualFold(cleanTarget[:len(prefix)], prefix)) {
 		rel := strings.TrimPrefix(cleanTarget[len(prefix):], "/")
@@ -179,55 +147,6 @@ func remotePathBase(raw string) string {
 		return trimmed
 	}
 	return b
-}
-
-func readGitFileInfo(path string) gitFileInfo {
-	root := findGitRoot(filepath.Dir(path))
-	if root == "" {
-		return gitFileInfo{}
-	}
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return gitFileInfo{}
-	}
-	info := gitFileInfo{RepoRoot: root, RelPath: filepath.ToSlash(rel)}
-
-	if out, err := runGit(context.Background(), root, "status", "--porcelain=v1", "--untracked-files=normal", "--", path); err == nil {
-		info.Status = parseGitStatus(out)
-	}
-	if _, err := runGit(context.Background(), root, "ls-files", "--error-unmatch", "--", path); err == nil {
-		info.Tracked = true
-	}
-	if out, err := runGit(context.Background(), root, "log", "-1", "--format=%h%x00%ct%x00%s", "--", path); err == nil {
-		fields := strings.SplitN(strings.TrimRight(out, "\n"), "\x00", 3)
-		if len(fields) >= 1 {
-			info.CommitHash = strings.TrimSpace(fields[0])
-		}
-		if len(fields) >= 2 {
-			if sec, err := strconv.ParseInt(strings.TrimSpace(fields[1]), 10, 64); err == nil {
-				info.CommitTime = time.Unix(sec, 0)
-			}
-		}
-		if len(fields) >= 3 {
-			info.CommitSubject = strings.TrimSpace(fields[2])
-		}
-	}
-	return info
-}
-
-func findGitRoot(start string) string {
-	dir := filepath.Clean(start)
-	for i := 0; i < 64; i++ {
-		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir || parent == "" {
-			return ""
-		}
-		dir = parent
-	}
-	return ""
 }
 
 func parseGitStatus(out string) string {
@@ -273,24 +192,17 @@ func parseGitStatus(out string) string {
 	return best
 }
 
-func (a *app) filePreviewGitDiffForServer(serverID string, info gitFileInfo, path string) (diff, kind string, err error) {
-	if !a.shouldUseRemoteFS(serverID) {
-		return filePreviewGitDiff(info, path)
-	}
+func (a *app) filePreviewGitDiffForServer(serverID string, info gitFileInfo, targetPath string) (diff, kind string, err error) {
 	if info.RepoRoot == "" {
 		return "", "", fmt.Errorf("not a git repository")
-	}
-	client := a.serverClientFor(serverID)
-	if client == nil {
-		return "", "", fmt.Errorf("host disconnected")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 
-	readRemoteText := func() (string, error) {
-		out, rErr := client.FSRead(ctx, kongd.FSReadInput{Path: path, Limit: 512 << 10})
-		if rErr != nil {
-			return "", rErr
+	readNodeText := func() (string, error) {
+		var out kongd.FSReadOutput
+		if _, err := a.callServerNode(ctx, serverID, "fs.read", kongd.FSReadInput{Path: targetPath, Limit: 512 << 10}, &out); err != nil {
+			return "", err
 		}
 		if out.Encoding == "base64" {
 			raw, dErr := base64.StdEncoding.DecodeString(out.Content)
@@ -302,78 +214,37 @@ func (a *app) filePreviewGitDiffForServer(serverID string, info gitFileInfo, pat
 		return out.Content, nil
 	}
 
-	switch info.Status {
-	case "U":
-		text, rErr := readRemoteText()
-		if rErr != nil {
-			return "", "", rErr
+	callDiff := func(staged bool) (string, error) {
+		var out kongd.FSGitDiffOutput
+		in := kongd.FSGitDiffInput{Path: info.RepoRoot, File: targetPath, Staged: staged}
+		if _, err := a.callServerNode(ctx, serverID, "fs.git_diff", in, &out); err != nil {
+			return "", err
 		}
-		return text, "add", nil
-	case "A":
-		for _, staged := range []bool{false, true} {
-			if out, dErr := client.FSGitDiff(ctx, kongd.FSGitDiffInput{
-				Path:   info.RepoRoot,
-				File:   path,
-				Staged: staged,
-			}); dErr == nil && strings.TrimSpace(out.Diff) != "" {
-				return out.Diff, "add", nil
-			}
-		}
-		text, rErr := readRemoteText()
-		if rErr != nil {
-			return "", "", rErr
-		}
-		return text, "add", nil
-	default:
-		for _, staged := range []bool{false, true} {
-			if out, dErr := client.FSGitDiff(ctx, kongd.FSGitDiffInput{
-				Path:   info.RepoRoot,
-				File:   path,
-				Staged: staged,
-			}); dErr == nil && strings.TrimSpace(out.Diff) != "" {
-				return out.Diff, "update", nil
-			}
-		}
+		return out.Diff, nil
 	}
-	return "", "", fmt.Errorf("no changes")
-}
 
-// filePreviewGitDiff loads the working tree changes of a file, or the
-// whole file when Git does not track it yet, for the preview's diff view.
-func filePreviewGitDiff(info gitFileInfo, path string) (diff, kind string, err error) {
-	if info.RepoRoot == "" {
-		return "", "", fmt.Errorf("not a git repository")
-	}
 	switch info.Status {
 	case "U":
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return "", "", readErr
+		text, rErr := readNodeText()
+		if rErr != nil {
+			return "", "", rErr
 		}
-		if len(data) > filePreviewGitDiffMax {
-			data = data[:filePreviewGitDiffMax]
-		}
-		return string(data), "add", nil
+		return text, "add", nil
 	case "A":
-		if out, err := runGit(context.Background(), info.RepoRoot, "diff", "HEAD", "--no-ext-diff", "--unified=3", "--", path); err == nil && strings.TrimSpace(out) != "" {
-			return out, "add", nil
+		for _, staged := range []bool{false, true} {
+			if d, dErr := callDiff(staged); dErr == nil && strings.TrimSpace(d) != "" {
+				return d, "add", nil
+			}
 		}
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return "", "", readErr
+		text, rErr := readNodeText()
+		if rErr != nil {
+			return "", "", rErr
 		}
-		if len(data) > filePreviewGitDiffMax {
-			data = data[:filePreviewGitDiffMax]
-		}
-		return string(data), "add", nil
+		return text, "add", nil
 	default:
-		for _, args := range [][]string{
-			{"diff", "HEAD", "--no-ext-diff", "--unified=3", "--", path},
-			{"diff", "--cached", "--no-ext-diff", "--unified=3", "--", path},
-			{"diff", "--no-ext-diff", "--unified=3", "--", path},
-		} {
-			if out, err := runGit(context.Background(), info.RepoRoot, args...); err == nil && strings.TrimSpace(out) != "" {
-				return out, "update", nil
+		for _, staged := range []bool{false, true} {
+			if d, dErr := callDiff(staged); dErr == nil && strings.TrimSpace(d) != "" {
+				return d, "update", nil
 			}
 		}
 	}

@@ -19,6 +19,7 @@ func TestAgentTimelineStatusGutter(t *testing.T) {
 	ok := &agentRenderItem{ID: "ok", Kind: "command", Command: "echo ok", Status: "completed", Completed: true}
 	failed := &agentRenderItem{ID: "failed", Kind: "command", Command: "echo failed", Status: "failed", Completed: true, ExitCode: &exitCode}
 	background := &agentRenderItem{ID: "bg", Kind: "command", Command: "echo background", Status: "running", Background: true}
+	liveTool := &agentRenderItem{ID: "live-cmd", Kind: "command", Command: "echo live", Status: "running", Completed: false}
 	workers := []*agentRenderItem{
 		{ID: "done", Kind: "subagent", Subagents: []agentsvc.SubagentStateMeta{{Title: "已完成的子代理", Status: agentsvc.SubagentStatusCompleted}}},
 		{ID: "error", Kind: "subagent", Subagents: []agentsvc.SubagentStateMeta{{Title: "失败的子代理", Status: agentsvc.SubagentStatusFailed}}},
@@ -30,7 +31,7 @@ func TestAgentTimelineStatusGutter(t *testing.T) {
 		p := a.previewPalette(theme.Dark)
 		tones := a.agentChatTones(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(12, 16, 12, textX).Children(func() {
-			for _, item := range []*agentRenderItem{ok, failed, background} {
+			for _, item := range []*agentRenderItem{ok, failed, background, liveTool} {
 				a.renderAgentTraceToolStep(c, theme, p, tones, tx, nil, nil, "", sv, "", item, 0, false)
 			}
 			a.renderAgentTimelineGroup(c, theme, p, tones, tx, nil, "", sv, "", "test", agentTimelineGroup{
@@ -40,7 +41,7 @@ func TestAgentTimelineStatusGutter(t *testing.T) {
 				key: "workers", items: workers,
 			}, true)
 		})
-	}, 520, 260)
+	}, 520, 300)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		writeRender(t, dir, "timeline-status-gutter.png", tt)
@@ -50,43 +51,75 @@ func TestAgentTimelineStatusGutter(t *testing.T) {
 	canvas := img.RGBAAt(4, 4)
 	for _, row := range []struct {
 		label         string
-		textX         int
+		startX        int
 		wantIndicator bool
 	}{
 		{agentToolStepLabel(tx, "", ok), textX, false},
 		{agentToolStepLabel(tx, "", failed), textX, true},
 		{agentToolStepLabel(tx, "", background), textX, true},
+		{agentToolStepLabel(tx, "", liveTool), textX, false},
 		{agentToolGroupSummary(tx, "", []*agentRenderItem{ok, failed}), textX, true},
-		{tx.AgentSubagentsCount("3"), textX, true},
+		{tx.AgentSubagentsCount("3"), textX, false},
 		{"已完成的子代理", textX + 16, false},
 		{"失败的子代理", textX + 16, true},
-		{"运行中的子代理", textX + 16, true},
+		{"运行中的子代理", textX + 16, false},
 	} {
 		bounds, found := tt.Find(row.label)
 		if !found {
 			t.Errorf("timeline row %q missing, texts=%v", row.label, tt.Texts())
 			continue
 		}
-		// Sample near the center of each row, entirely to the left of its text.
+		// Sample near the center of each row, entirely to the left of its start edge.
 		midY := int(bounds.Y + bounds.H/2)
 		indicator := false
 		for y := midY - 4; y <= midY+4; y++ {
-			for x := row.textX - 15; x < row.textX-1; x++ {
+			for x := row.startX - 15; x < row.startX-1; x++ {
 				indicator = indicator || img.RGBAAt(x, y) != canvas
 			}
 		}
 		if indicator != row.wantIndicator {
 			t.Errorf("row %q indicator in left gutter = %v, want %v", row.label, indicator, row.wantIndicator)
 		}
-		// The leading glyph must still draw at the regular text start.
-		textStarted := false
+		// The leading glyph or inline loader must start at the shared start edge.
+		started := false
 		for y := midY - 6; y <= midY+6; y++ {
-			for x := row.textX; x < row.textX+5; x++ {
-				textStarted = textStarted || img.RGBAAt(x, y) != canvas
+			for x := row.startX; x < row.startX+6; x++ {
+				started = started || img.RGBAAt(x, y) != canvas
 			}
 		}
-		if !textStarted {
-			t.Errorf("row %q has no text at the shared start x=%d", row.label, row.textX)
+		if !started {
+			t.Errorf("row %q has no leading content at the shared start x=%d", row.label, row.startX)
 		}
+	}
+
+	// Active subagent group's inline loader and label text must align horizontally
+	// with an active tool step row (both start their loader at textX and text at the same X).
+	liveToolBounds, okTool := tt.Find(agentToolStepLabel(tx, "", liveTool))
+	subGrpBounds, okSubGrp := tt.Find(tx.AgentSubagentsCount("3"))
+	if !okTool || !okSubGrp {
+		t.Fatalf("missing active alignment bounds: okTool=%v okSubGrp=%v", okTool, okSubGrp)
+	}
+	firstPaintedX := func(midY, fromX, toX int) int {
+		for x := fromX; x < toX; x++ {
+			for y := midY - 6; y <= midY+6; y++ {
+				if img.RGBAAt(x, y) != canvas {
+					return x
+				}
+			}
+		}
+		return -1
+	}
+	toolMidY := int(liveToolBounds.Y + liveToolBounds.H/2)
+	subGrpMidY := int(subGrpBounds.Y + subGrpBounds.H/2)
+	toolLoaderX := firstPaintedX(toolMidY, textX-4, textX+20)
+	subGrpLoaderX := firstPaintedX(subGrpMidY, textX-4, textX+20)
+	if toolLoaderX != subGrpLoaderX || toolLoaderX < textX {
+		t.Errorf("active loader start X mismatch: tool=%d subagentGroup=%d (want >= %d and equal)", toolLoaderX, subGrpLoaderX, textX)
+	}
+	// After the 15.5pt inline loader, the label text on both rows starts at the same X.
+	toolTextX := firstPaintedX(toolMidY, textX+18, textX+40)
+	subGrpTextX := firstPaintedX(subGrpMidY, textX+18, textX+40)
+	if diff := toolTextX - subGrpTextX; diff < -1 || diff > 1 {
+		t.Errorf("active label text start X mismatch: tool=%d subagentGroup=%d", toolTextX, subGrpTextX)
 	}
 }

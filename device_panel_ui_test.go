@@ -1,0 +1,520 @@
+//go:build !ios && !android
+
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/devicesvc"
+)
+
+func seedDeviceUIState(a *app, state devicesvc.ServiceState) *serverDeviceClientState {
+	st := a.ensureDeviceUIState(localServerID)
+	st.loaded = true
+	st.loading = false
+	st.loadErr = ""
+	st.state = state
+	return st
+}
+
+func TestDevicePanelSetupWizardFlow(t *testing.T) {
+	a := newRemoteHostUITestApp(t)
+	a.setLanguage("en")
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	chatBlk := wl.createBlock(blockKindAgentChat)
+	win.Layers[0].Layout = &SplitNode{BlockID: chatBlk.ID}
+	win.FocusedBlockID = chatBlk.ID
+
+	rpID := a.ensureWorkspaceRightPanelOpen(chatBlk.ID)
+	rpBlk := wl.Blocks[rpID]
+	a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
+
+	st := seedDeviceUIState(a, devicesvc.ServiceState{
+		HostStatus:          devicesvc.HostStatusReady,
+		OnboardingCompleted: false,
+		Hosts: []devicesvc.HostSummary{
+			{
+				ID:    devicesvc.LocalHostID,
+				Label: "This machine",
+				Kind:  devicesvc.HostKindLocal,
+				Platforms: []devicesvc.PlatformAvailability{
+					{Platform: devicesvc.PlatformIOS, Available: true},
+					{Platform: devicesvc.PlatformAndroid, Available: false, Reason: "Android SDK not found"},
+				},
+			},
+		},
+		HostStatuses: map[string]devicesvc.HostStatusEntry{
+			devicesvc.LocalHostID: {Status: devicesvc.HostStatusReady},
+		},
+	})
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(false)
+		a.renderRightPanelBlock(c, c.Theme(), p, uiMetrics(false), rpBlk, false, 520, false)
+	}, 520, 680)
+	tt.Frame()
+
+	tx := a.msg()
+	// Step 0: Device Hub ready
+	texts := strings.Join(tt.Texts(), " | ")
+	if !strings.Contains(texts, tx.DevSetupHubTitle()) || !strings.Contains(texts, tx.DevStatusReady()) {
+		t.Fatalf("expected Step 0 Hub setup + Ready status, got texts=%s", texts)
+	}
+
+	// Click Continue -> Step 1: Simulators
+	contBtn, ok := tt.AccessByRole(ui.RoleButton, tx.DevContinue())
+	if !ok {
+		t.Fatalf("Continue button not found on Step 0, access=%v", tt.AccessAll())
+	}
+	tt.ClickAt(contBtn.Bounds.X+contBtn.Bounds.W/2, contBtn.Bounds.Y+contBtn.Bounds.H/2)
+	tt.Frame()
+	if st.wizardStep != 1 {
+		t.Fatalf("expected wizardStep=1 after Continue, got %d", st.wizardStep)
+	}
+	texts = strings.Join(tt.Texts(), " | ")
+	if !strings.Contains(texts, tx.DevSetupSimulatorsTitle()) || !strings.Contains(texts, "Android SDK not found") {
+		t.Fatalf("expected Step 1 platform cards with Android reason, got texts=%s", texts)
+	}
+
+	// Click Continue -> Step 2: Agent Access
+	contBtn, ok = tt.AccessByRole(ui.RoleButton, tx.DevContinue())
+	if !ok {
+		t.Fatal("Continue button not found on Step 1")
+	}
+	tt.ClickAt(contBtn.Bounds.X+contBtn.Bounds.W/2, contBtn.Bounds.Y+contBtn.Bounds.H/2)
+	tt.Frame()
+	if st.wizardStep != 2 {
+		t.Fatalf("expected wizardStep=2 after Continue, got %d", st.wizardStep)
+	}
+	texts = strings.Join(tt.Texts(), " | ")
+	if !strings.Contains(texts, tx.DevSetupAgentTitle()) || !strings.Contains(texts, tx.DevFinish()) {
+		t.Fatalf("expected Step 2 Agent access + Done button, got texts=%s", texts)
+	}
+
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "device-wizard.png", tt)
+	}
+}
+
+func TestDevicePanelPickerGroupedAndWarnings(t *testing.T) {
+	a := newRemoteHostUITestApp(t)
+	a.setLanguage("zh-Hans")
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	chatBlk := wl.createBlock(blockKindAgentChat)
+	win.Layers[0].Layout = &SplitNode{BlockID: chatBlk.ID}
+	win.FocusedBlockID = chatBlk.ID
+
+	rpID := a.ensureWorkspaceRightPanelOpen(chatBlk.ID)
+	rpBlk := wl.Blocks[rpID]
+	a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
+
+	seedDeviceUIState(a, devicesvc.ServiceState{
+		HostStatus:          devicesvc.HostStatusReady,
+		OnboardingCompleted: true,
+		Hosts: []devicesvc.HostSummary{
+			{
+				ID:    devicesvc.LocalHostID,
+				Label: "This machine",
+				Kind:  devicesvc.HostKindLocal,
+				Platforms: []devicesvc.PlatformAvailability{
+					{Platform: devicesvc.PlatformIOS, Available: true},
+					{Platform: devicesvc.PlatformAndroid, Available: true},
+				},
+			},
+		},
+		HostStatuses: map[string]devicesvc.HostStatusEntry{
+			devicesvc.LocalHostID: {
+				Status:              devicesvc.HostStatusReady,
+				Detail:              "adb timeout probing emulator",
+				IncompletePlatforms: []devicesvc.Platform{devicesvc.PlatformAndroid},
+			},
+		},
+		Devices: []devicesvc.DeviceSummary{
+			{HostID: devicesvc.LocalHostID, ID: "IOS-SHUT", Platform: devicesvc.PlatformIOS, Name: "iPhone 18", Version: "iOS 27.0", Booted: false},
+			{HostID: devicesvc.LocalHostID, ID: "IOS-RUN", Platform: devicesvc.PlatformIOS, Name: "iPhone 18 Pro", Version: "iOS 27.0", Booted: true},
+			{HostID: devicesvc.LocalHostID, ID: "AND-1", Platform: devicesvc.PlatformAndroid, Name: "Pixel 9 Pro", Version: "Android 15", Booted: false},
+		},
+	})
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(false)
+		a.renderRightPanelBlock(c, c.Theme(), p, uiMetrics(false), rpBlk, false, 500, false)
+	}, 500, 680)
+	tt.Frame()
+
+	tx := a.msg()
+	texts := strings.Join(tt.Texts(), " | ")
+	for _, want := range []string{tx.DevGroupIOS(), tx.DevGroupAndroid(), "iPhone 18 Pro", "iPhone 18", "Pixel 9 Pro", tx.DevWarningDetails()} {
+		if !strings.Contains(texts, want) {
+			t.Fatalf("expected picker text %q, got %s", want, texts)
+		}
+	}
+
+	// Click Details -> reveals incomplete discovery detail
+	detBtn, ok := tt.AccessByRole(ui.RoleButton, tx.DevWarningDetails())
+	if !ok {
+		t.Fatal("Details button not found on discovery warning banner")
+	}
+	tt.ClickAt(detBtn.Bounds.X+detBtn.Bounds.W/2, detBtn.Bounds.Y+detBtn.Bounds.H/2)
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), " | "), "adb timeout probing emulator") {
+		t.Fatalf("expected warning detail to expand after clicking Details")
+	}
+
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "device-picker-zh.png", tt)
+	}
+}
+
+func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
+	a := newRemoteHostUITestApp(t)
+	a.setLanguage("en")
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	chatBlk := wl.createBlock(blockKindAgentChat)
+	win.Layers[0].Layout = &SplitNode{BlockID: chatBlk.ID}
+	win.FocusedBlockID = chatBlk.ID
+
+	rpID := a.ensureWorkspaceRightPanelOpen(chatBlk.ID)
+	rpBlk := wl.Blocks[rpID]
+	rp := a.ensureRightPanelPane(rpID)
+
+	st := seedDeviceUIState(a, devicesvc.ServiceState{
+		HostStatus:          devicesvc.HostStatusReady,
+		OnboardingCompleted: true,
+		Devices: []devicesvc.DeviceSummary{
+			{HostID: devicesvc.LocalHostID, ID: "IOS-RUN", Platform: devicesvc.PlatformIOS, Name: "iPhone 18 Pro", Version: "iOS 27.0", Booted: true},
+		},
+	})
+	devKey := devicesvc.LocalHostID + "\x00IOS-RUN"
+	st.details[devKey] = &devicesvc.DeviceDetail{
+		HostID:        devicesvc.LocalHostID,
+		DeviceID:      "IOS-RUN",
+		Settings:      devicesvc.DeviceSettings{Appearance: "light", TextSize: "default", LiquidGlass: "clear"},
+		ForegroundApp: &devicesvc.ForegroundApp{ID: "com.example.demo", Name: "Demo App"},
+	}
+
+	target := deviceTargetRef{
+		ServerID: localServerID,
+		HostID:   devicesvc.LocalHostID,
+		DeviceID: "IOS-RUN",
+		Platform: devicesvc.PlatformIOS,
+		Name:     "iPhone 18 Pro",
+	}
+	surfID := a.openRightPanelDeviceTarget(chatBlk.ID, target)
+	var devSurf *rightPanelSurface
+	for _, s := range rp.surfaces {
+		if s.ID == surfID {
+			devSurf = s
+			break
+		}
+	}
+	if devSurf == nil {
+		t.Fatal("expected device surface created")
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(false)
+		a.renderRightPanelBlock(c, c.Theme(), p, uiMetrics(false), rpBlk, false, 760, false)
+		a.renderFloatingDeviceMiniPlayer(c, c.Theme(), p)
+	}, 760, 720)
+	tt.Frame()
+
+	tx := a.msg()
+	// 1. Toggle Flat view from Controls Rail
+	flatBtn, ok := tt.AccessByRole(ui.RoleButton, tx.DevViewFlat())
+	if !ok {
+		t.Fatalf("Flat view button missing on Controls Rail, access=%v", tt.AccessAll())
+	}
+	tt.ClickAt(flatBtn.Bounds.X+flatBtn.Bounds.W/2, flatBtn.Bounds.Y+flatBtn.Bounds.H/2)
+	tt.Frame()
+	if devSurf.DevicePresentation != "flat" {
+		t.Fatalf("expected DevicePresentation=flat, got %q", devSurf.DevicePresentation)
+	}
+
+	// 2. Open Device Tools Drawer
+	toolsBtn, ok := tt.AccessByRole(ui.RoleButton, tx.DevToolsTitle())
+	if !ok {
+		t.Fatal("Device tools button missing on Controls Rail")
+	}
+	tt.ClickAt(toolsBtn.Bounds.X+toolsBtn.Bounds.W/2, toolsBtn.Bounds.Y+toolsBtn.Bounds.H/2)
+	tt.Frame()
+	if !devSurf.DeviceToolsOpen {
+		t.Fatal("expected DeviceToolsOpen=true after clicking tools button")
+	}
+	texts := strings.Join(tt.Texts(), " | ")
+	for _, want := range []string{"Demo App", tx.DevAxOverlayLabel(), tx.DevLiquidGlassLabel(), tx.DevSectionEventLog()} {
+		if !strings.Contains(texts, want) {
+			t.Fatalf("expected drawer item %q, got texts=%s", want, texts)
+		}
+	}
+
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "device-workspace-drawer.png", tt)
+	}
+
+	// 3. Open More menu -> click "Float device over chat" -> floating mini-player opens
+	moreBtn, ok := tt.AccessByRole(ui.RoleButton, tx.DevActMore())
+	if !ok {
+		t.Fatal("More actions button missing on Controls Rail")
+	}
+	tt.ClickAt(moreBtn.Bounds.X+moreBtn.Bounds.W/2, moreBtn.Bounds.Y+moreBtn.Bounds.H/2)
+	tt.Frame()
+	floatBtn, ok := tt.AccessByRole(ui.RoleButton, tx.DevFloatOverChat())
+	if !ok {
+		t.Fatalf("Float over chat menu item missing, access=%v", tt.AccessAll())
+	}
+	tt.ClickAt(floatBtn.Bounds.X+floatBtn.Bounds.W/2, floatBtn.Bounds.Y+floatBtn.Bounds.H/2)
+	tt.Frame()
+	if !a.deviceUI.floating.open {
+		t.Fatal("expected floating device mini-player to open")
+	}
+
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "device-floating-miniplayer.png", tt)
+	}
+
+	// 4. Click "Open in right panel" on mini-player -> closes floating mini-player cleanly
+	dockBtn, ok := tt.AccessByRole(ui.RoleButton, tx.DevOpenInRightPanel())
+	if !ok {
+		t.Fatalf("Open in right panel button missing on floating mini-player, access=%v", tt.AccessAll())
+	}
+	tt.ClickAt(dockBtn.Bounds.X+dockBtn.Bounds.W/2, dockBtn.Bounds.Y+dockBtn.Bounds.H/2)
+	tt.Frame()
+	if a.deviceUI.floating.open {
+		t.Fatal("expected floating mini-player to close after docking back into right panel")
+	}
+}
+
+func TestDeviceSettingsMobileDevicesAndSSHForm(t *testing.T) {
+	a := newRemoteHostUITestApp(t)
+	a.setLanguage("en")
+	seedDeviceUIState(a, devicesvc.ServiceState{
+		HostStatus:             devicesvc.HostStatusReady,
+		OnboardingCompleted:    true,
+		AgentAccessEnabled:     true,
+		SupportsToolInspection: true,
+		SupportsToolUpdate:     true,
+		Hosts: []devicesvc.HostSummary{
+			{
+				ID:    devicesvc.LocalHostID,
+				Label: "This machine",
+				Kind:  devicesvc.HostKindLocal,
+				Platforms: []devicesvc.PlatformAvailability{
+					{Platform: devicesvc.PlatformIOS, Available: true},
+				},
+				Tools: &devicesvc.ToolVersions{
+					Hub:   devicesvc.ToolVersion{RequiredVersion: devicesvc.DeviceHubVersion, InstalledVersions: []string{devicesvc.DeviceHubVersion}, RunningVersion: devicesvc.DeviceHubVersion},
+					Agent: devicesvc.ToolVersion{RequiredVersion: devicesvc.AgentDeviceVersion, InstalledVersions: []string{"0.20.0"}},
+				},
+			},
+		},
+		SSHHosts: []devicesvc.SSHHostConfig{
+			{ID: "mac-mini", Label: "Mac Mini", Target: "dev@mac-mini.local", Port: 22},
+		},
+	})
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(false)
+		_, _, card := settingsColors(false)
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			a.mobileDevicesMainSection(c, p, card, true)
+			a.mobileDeviceSourcesSection(c, p, card, false)
+		})
+	}, 640, 760)
+	tt.Frame()
+
+	tx := a.msg()
+	texts := strings.Join(tt.Texts(), " | ")
+	for _, want := range []string{tx.DevSettingsHeading(), tx.DevSourcesHeading(), "Mac Mini", "expo-device-hub", "agent-device", tx.DevUpdateTool()} {
+		if !strings.Contains(texts, want) {
+			t.Fatalf("expected settings text %q, got %s", want, texts)
+		}
+	}
+
+	// Open Add SSH host editor and validate required target
+	addBtn, ok := tt.AccessByRole(ui.RoleButton, tx.DevAddSSHHost())
+	if !ok {
+		t.Fatal("Add SSH device host button missing")
+	}
+	tt.ClickAt(addBtn.Bounds.X+addBtn.Bounds.W/2, addBtn.Bounds.Y+addBtn.Bounds.H/2)
+	tt.Frame()
+	saveBtn, ok := tt.AccessByRole(ui.RoleButton, tx.DevSave())
+	if !ok {
+		t.Fatal("Save button missing in SSH host editor")
+	}
+	tt.ClickAt(saveBtn.Bounds.X+saveBtn.Bounds.W/2, saveBtn.Bounds.Y+saveBtn.Bounds.H/2)
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), " | "), tx.DevSSHTargetRequired()) {
+		t.Fatalf("expected SSH target validation message, got %v", tt.Texts())
+	}
+
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "device-settings.png", tt)
+	}
+}
+
+func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
+	a := newRemoteHostUITestApp(t)
+	a.setLanguage("en")
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	chatBlk := wl.createBlock(blockKindAgentChat)
+	chatBlk.SessionID = "thread-dev-1"
+	win.Layers[0].Layout = &SplitNode{BlockID: chatBlk.ID}
+	win.FocusedBlockID = chatBlk.ID
+
+	rpID := a.ensureWorkspaceRightPanelOpen(chatBlk.ID)
+	rpBlk := wl.Blocks[rpID]
+	rp := a.ensureRightPanelPane(rpID)
+
+	st := seedDeviceUIState(a, devicesvc.ServiceState{
+		HostStatus:          devicesvc.HostStatusReady,
+		SupportsHostRetry:   true,
+		OnboardingCompleted: true,
+		Hosts: []devicesvc.HostSummary{
+			{ID: devicesvc.LocalHostID, Label: "This machine", Kind: devicesvc.HostKindLocal},
+		},
+		HostStatuses: map[string]devicesvc.HostStatusEntry{
+			devicesvc.LocalHostID: {Status: devicesvc.HostStatusReady, Detail: "Xcode beta runtime notice"},
+		},
+		Devices: []devicesvc.DeviceSummary{
+			{HostID: devicesvc.LocalHostID, ID: "IOS-1", Platform: devicesvc.PlatformIOS, Name: "iPhone 18 Pro", Booted: true},
+			{HostID: devicesvc.LocalHostID, ID: "AND-1", Platform: devicesvc.PlatformAndroid, Name: "Pixel 9", Booted: true},
+		},
+		Sessions: []devicesvc.DeviceSession{
+			{ThreadID: "thread-dev-1", HostID: devicesvc.LocalHostID, DeviceID: "IOS-1", Platform: devicesvc.PlatformIOS},
+		},
+		Revision: 2,
+	})
+	st.details[devicesvc.LocalHostID+"\x00IOS-1"] = &devicesvc.DeviceDetail{
+		HostID:   devicesvc.LocalHostID,
+		DeviceID: "IOS-1",
+		Settings: devicesvc.DeviceSettings{Appearance: "light"},
+	}
+	st.details[devicesvc.LocalHostID+"\x00AND-1"] = &devicesvc.DeviceDetail{
+		HostID:   devicesvc.LocalHostID,
+		DeviceID: "AND-1",
+		Settings: devicesvc.DeviceSettings{Appearance: "dark"},
+	}
+
+	// 1. iOS Workspace + Tools Drawer parity
+	surfID := a.openRightPanelDeviceTarget(chatBlk.ID, deviceTargetRef{
+		ServerID: localServerID,
+		HostID:   devicesvc.LocalHostID,
+		DeviceID: "IOS-1",
+		Platform: devicesvc.PlatformIOS,
+		Name:     "iPhone 18 Pro",
+	})
+	var devSurf *rightPanelSurface
+	for _, s := range rp.surfaces {
+		if s.ID == surfID {
+			devSurf = s
+			break
+		}
+	}
+	devSurf.DeviceToolsOpen = true
+	devSurf.DeviceAxOverlay = true
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(false)
+		a.renderRightPanelBlock(c, c.Theme(), p, uiMetrics(false), rpBlk, false, 760, false)
+	}, 760, 1200)
+	tt.Frame()
+
+	tx := a.msg()
+	texts := strings.Join(tt.Texts(), " | ")
+	for _, want := range []string{
+		tx.DevSectionHostDiagnostics(),
+		"Xcode beta runtime notice",
+		tx.DevSectionSimulator(),
+		tx.DevPermFaceID(),
+		tx.DevPermReminders(),
+		tx.DevPermMediaLibrary(),
+		tx.DevPermReset(),
+		tx.DevClearLocation(),
+		tx.DevPushOpenAppFirst(),
+	} {
+		if !strings.Contains(texts, want) {
+			t.Fatalf("expected iOS drawer item %q, got texts=%s", want, texts)
+		}
+	}
+
+	// 3D view button must be disabled when AX overlay is active
+	view3DBtn, ok := tt.AccessByRole(ui.RoleButton, tx.DevView3D())
+	if !ok {
+		t.Fatal("3D view button missing")
+	}
+	if !view3DBtn.Disabled {
+		t.Fatal("expected 3D view button to be disabled when AX overlay is enabled")
+	}
+
+	// 2. Android Tools Drawer parity (Orientation shown; Clear location, Reset permission, Face ID, Push hidden)
+	devSurf.DeviceTarget = &deviceTargetRef{
+		ServerID: localServerID,
+		HostID:   devicesvc.LocalHostID,
+		DeviceID: "AND-1",
+		Platform: devicesvc.PlatformAndroid,
+		Name:     "Pixel 9",
+	}
+	devSurf.DeviceAxOverlay = false
+	tt.Frame()
+
+	andTexts := strings.Join(tt.Texts(), " | ")
+	for _, want := range []string{
+		tx.DevSectionEmulator(),
+		tx.DevOrientationLabel(),
+		tx.DevOrientLandscapeLeft(),
+		tx.DevPermPhysicalActivity(),
+	} {
+		if !strings.Contains(andTexts, want) {
+			t.Fatalf("expected Android drawer item %q, got texts=%s", want, andTexts)
+		}
+	}
+	for _, forbid := range []string{
+		tx.DevPermFaceID(),
+		tx.DevPermReset(),
+		tx.DevClearLocation(),
+		tx.DevSectionPush(),
+	} {
+		if strings.Contains(andTexts, forbid) {
+			t.Fatalf("expected iOS-only item %q to be hidden on Android drawer", forbid)
+		}
+	}
+
+	// 3. External session close reconciles open workspace back to picker + renders failed host update banner
+	devSurf.DeviceTarget = &deviceTargetRef{
+		ServerID: localServerID,
+		HostID:   devicesvc.LocalHostID,
+		DeviceID: "IOS-1",
+		Platform: devicesvc.PlatformIOS,
+		Name:     "iPhone 18 Pro",
+	}
+	a.applyDeviceServiceState(localServerID, devicesvc.ServiceState{
+		HostStatus:          devicesvc.HostStatusFailed,
+		SupportsHostRetry:   true,
+		OnboardingCompleted: true,
+		Hosts: []devicesvc.HostSummary{
+			{ID: devicesvc.LocalHostID, Label: "This machine", Kind: devicesvc.HostKindLocal},
+		},
+		HostStatuses: map[string]devicesvc.HostStatusEntry{
+			devicesvc.LocalHostID: {Status: devicesvc.HostStatusFailed, Detail: "Node 22.12 required"},
+		},
+		Sessions: []devicesvc.DeviceSession{},
+		Revision: 3,
+	})
+	if devSurf.DeviceTarget != nil {
+		t.Fatal("expected active workspace target to clear when its session ends externally")
+	}
+	tt.Frame()
+	pickerTexts := strings.Join(tt.Texts(), " | ")
+	if !strings.Contains(pickerTexts, "Node 22.12 required") || !strings.Contains(pickerTexts, tx.DevHostRetryHint()) {
+		t.Fatalf("expected DeviceHostUpdates banner in picker, got texts=%s", pickerTexts)
+	}
+}
