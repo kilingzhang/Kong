@@ -48,16 +48,6 @@ type claudeStatusRefresh struct {
 	err       error
 }
 
-type persistedClaudeSessionData struct {
-	SessionID       string              `json:"session_id"`
-	ThreadID        string              `json:"thread_id,omitempty"`
-	ResumeSessionAt string              `json:"resume_session_at,omitempty"`
-	ForkHeadUUID    string              `json:"fork_head_uuid,omitempty"`
-	Turns           []HydrateTurn       `json:"turns,omitempty"`
-	TokenUsage      *TokenUsageSnapshot `json:"token_usage,omitempty"`
-	TurnDiff        string              `json:"turn_diff,omitempty"`
-}
-
 type activeClaudeLoginFlow struct {
 	flowID string
 	cancel context.CancelFunc
@@ -72,7 +62,6 @@ func (s *Service) initClaudeRuntime() {
 	s.claudeMu.Lock()
 	defer s.claudeMu.Unlock()
 	s.claudeAuthState = ClaudeAuthState{Phase: ClaudeAuthPhaseIdle}
-	s.claudeMemHistory = make(map[string]persistedClaudeSessionData)
 	s.claudeIdleCompactTimers = make(map[string]*time.Timer)
 	s.claudeProbesByInstance = make(map[string]*claudeInstanceProbeEntry)
 	s.claudeTextOnlyModels = make(map[string]bool)
@@ -1119,184 +1108,34 @@ func (s *Service) invalidateClaudeProbeCacheForExtensions() {
 
 // --- Claude Session Persistence, Hydration, Compact, Fork, Rollback, and External Import ---
 
-func (s *Service) loadClaudeSessionData(sessionID string) persistedClaudeSessionData {
-	cleanKey := validSessionHistoryKey(sessionID)
-	if s.db == nil || cleanKey == "" {
-		s.claudeHistMu.Lock()
-		mem, ok := s.claudeMemHistory[sessionID]
-		s.claudeHistMu.Unlock()
-		if ok {
-			return cloneClaudeSessionData(mem)
-		}
-		return persistedClaudeSessionData{SessionID: sessionID}
-	}
-	raw, updatedAtMs, exists, getErr := s.db.GetEngineSessionState("claude", cleanKey)
-	s.claudeHistMu.Lock()
-	genBefore := s.claudeHistSaveGen
-	if getErr == nil && exists {
-		stamp := sessionDiskFileStamp{modTimeUnixNano: updatedAtMs, size: int64(len(raw))}
-		if cur, ok := s.claudeMemHistoryStamp[sessionID]; ok && cur == stamp {
-			if mem, hasMem := s.claudeMemHistory[sessionID]; hasMem {
-				s.claudeHistMu.Unlock()
-				return cloneClaudeSessionData(mem)
-			}
-		}
-	} else if getErr != nil {
-		if mem, hasMem := s.claudeMemHistory[sessionID]; hasMem {
-			s.claudeHistMu.Unlock()
-			return cloneClaudeSessionData(mem)
-		}
-	}
-	s.claudeHistMu.Unlock()
-	if getErr != nil || !exists {
-		return persistedClaudeSessionData{SessionID: sessionID}
-	}
-	var doc persistedClaudeSessionData
-	if json.Unmarshal([]byte(raw), &doc) == nil {
-		stamp := sessionDiskFileStamp{modTimeUnixNano: updatedAtMs, size: int64(len(raw))}
-		s.claudeHistMu.Lock()
-		if s.claudeHistSaveGen == genBefore {
-			if s.claudeMemHistory == nil {
-				s.claudeMemHistory = make(map[string]persistedClaudeSessionData)
-			}
-			if s.claudeMemHistoryStamp == nil {
-				s.claudeMemHistoryStamp = make(map[string]sessionDiskFileStamp)
-			}
-			if len(s.claudeMemHistory) >= maxCachedSessionDiskHistories {
-				if _, exists := s.claudeMemHistory[sessionID]; !exists {
-					for k := range s.claudeMemHistory {
-						delete(s.claudeMemHistory, k)
-						delete(s.claudeMemHistoryStamp, k)
-						break
-					}
-				}
-			}
-			s.claudeMemHistory[sessionID] = cloneClaudeSessionData(doc)
-			s.claudeMemHistoryStamp[sessionID] = stamp
-		}
-		s.claudeHistMu.Unlock()
-		return doc
-	}
-	s.claudeHistMu.Lock()
-	mem, ok := s.claudeMemHistory[sessionID]
-	s.claudeHistMu.Unlock()
-	if ok {
-		return cloneClaudeSessionData(mem)
-	}
-	return persistedClaudeSessionData{SessionID: sessionID}
-}
-
-func (s *Service) saveClaudeSessionData(sessionID string, doc persistedClaudeSessionData) {
-	doc.SessionID = sessionID
-	s.claudeHistMu.Lock()
-	defer s.claudeHistMu.Unlock()
-	s.claudeHistSaveGen++
-	if s.claudeMemHistory == nil {
-		s.claudeMemHistory = make(map[string]persistedClaudeSessionData)
-	}
-	cleanKey := validSessionHistoryKey(sessionID)
-	if s.db != nil && cleanKey != "" && len(s.claudeMemHistory) >= maxCachedSessionDiskHistories {
-		if _, exists := s.claudeMemHistory[sessionID]; !exists {
-			for k := range s.claudeMemHistory {
-				delete(s.claudeMemHistory, k)
-				delete(s.claudeMemHistoryStamp, k)
-				break
-			}
-		}
-	}
-	s.claudeMemHistory[sessionID] = cloneClaudeSessionData(doc)
-	if s.db != nil && cleanKey != "" {
-		if raw, err := json.Marshal(doc); err == nil {
-			nowMs := s.currentTime().UnixMilli()
-			if s.db.PutEngineSessionState("claude", cleanKey, string(raw), nowMs) == nil {
-				if s.claudeMemHistoryStamp == nil {
-					s.claudeMemHistoryStamp = make(map[string]sessionDiskFileStamp)
-				}
-				s.claudeMemHistoryStamp[sessionID] = sessionDiskFileStamp{
-					modTimeUnixNano: nowMs,
-					size:            int64(len(raw)),
-				}
-				return
-			}
-		}
-		delete(s.claudeMemHistoryStamp, sessionID)
+// PrepareClaudeTurnOpen cancels pending Claude idle compaction timers and populates ResumeAtTurnID
+// on cfg when resuming an existing native Claude thread.
+func (s *Service) PrepareClaudeTurnOpen(sessionID string, cfg *ProviderSessionConfig) {
+	s.cancelClaudeIdleCompactionTimer(sessionID)
+	if cfg != nil && strings.TrimSpace(cfg.ResumeNativeThreadID) != "" && strings.TrimSpace(cfg.ResumeAtTurnID) == "" {
+		hist := s.loadLocalHistory(localHistoryNamespaceClaude, sessionID)
+		cfg.ResumeAtTurnID = strings.TrimSpace(hist.ResumeSessionAt)
 	}
 }
 
-func (s *Service) deleteClaudeSessionHistory(sess Session) {
-	s.claudeHistMu.Lock()
-	s.claudeHistSaveGen++
-	delete(s.claudeMemHistory, sess.ID)
-	delete(s.claudeMemHistoryStamp, sess.ID)
-	if s.db != nil {
-		if cleanKey := validSessionHistoryKey(sess.ID); cleanKey != "" {
-			_ = s.db.DeleteEngineSessionState("claude", cleanKey)
-		}
-	}
-	s.claudeHistMu.Unlock()
+// HydrateClaudeDriverSession hydrates a Claude session via the unified HistoryProvider contract.
+func (s *Service) HydrateClaudeDriverSession(ctx context.Context, sess Session) (HydrateResult, error) {
+	return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceClaude)
 }
 
-func cloneClaudeSessionData(in persistedClaudeSessionData) persistedClaudeSessionData {
-	out := persistedClaudeSessionData{
-		SessionID:       in.SessionID,
-		ThreadID:        in.ThreadID,
-		ResumeSessionAt: in.ResumeSessionAt,
-		ForkHeadUUID:    in.ForkHeadUUID,
-		TokenUsage:      cloneTokenUsage(in.TokenUsage),
-		TurnDiff:        in.TurnDiff,
-	}
-	if len(in.Turns) > 0 {
-		out.Turns = make([]HydrateTurn, len(in.Turns))
-		for i, t := range in.Turns {
-			out.Turns[i] = cloneTurnForBudget(t)
-		}
-	}
-	return out
+// LoadClaudeDriverTurns loads persisted Claude turns via the unified HistoryProvider contract.
+func (s *Service) LoadClaudeDriverTurns(_ context.Context, sess Session) (HistorySnapshot, error) {
+	return s.loadLocalHistorySnapshot(localHistoryNamespaceClaude, sess, EngineClaude), nil
 }
 
-func (s *Service) hydrateClaudeSession(ctx context.Context, sess Session) (HydrateResult, error) {
-	_ = ctx
-	sess.PendingCount = s.pendingCountForSession(sess.ID)
-	hist := s.loadClaudeSessionData(sess.ID)
-	effThreadID := firstNonEmptyString(sess.NativeThreadIDForEngine(EngineClaude), hist.ThreadID)
+// ForkClaudeDriverSession forks a Claude session via the unified SessionForkDriver contract.
+func (s *Service) ForkClaudeDriverSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
+	return s.forkClaudeSession(ctx, sess, proj, opts)
+}
 
-	turns := make([]HydrateTurn, len(hist.Turns))
-	for i, t := range hist.Turns {
-		turns[i] = cloneTurnForBudget(t)
-	}
-	// If local persisted history is empty (e.g. imported session from terminal), read native JSONL transcript.
-	if len(turns) == 0 && effThreadID != "" {
-		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-		if nativeTurns, _ := ReadClaudeTranscriptTurns(cfgDir, effThreadID); len(nativeTurns) > 0 {
-			turns = nativeTurns
-		}
-	}
-	turns, _ = s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), turns)
-	turns = s.overlayPersistedSchedulerEvents(sess.ID, turns)
-	stripConversationContextFromTurns(turns, sess)
-
-	usage := s.tokenUsageForSession(sess.ID)
-	if usage == nil && hist.TokenUsage != nil {
-		usage = cloneTokenUsage(hist.TokenUsage)
-		s.seedTokenUsageIfAbsent(sess.ID, usage)
-	}
-
-	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
-	res := HydrateResult{
-		Session:         sess,
-		Turns:           turns,
-		ActiveTurnID:    s.activeTurn(sess.ID),
-		PendingRequests: s.PendingRequests(sess.ID),
-		AnsweredInputs:  s.answeredInputsForSession(sess.ID),
-		QueuedTurns:     s.QueuedTurns(sess.ID),
-		TokenUsage:      usage,
-		TurnDiff:        firstNonEmptyString(s.sessionTurnDiff(sess.ID), hist.TurnDiff),
-		Goal:            cloneGoal(sess.Schedulers.Goal),
-		LastSeq:         s.SessionLastSeq(sess.ID),
-	}
-	res.PromptSuggestion = s.PromptSuggestionForHydrate(sess.ID, res)
-	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
-	return res, nil
+// CompactClaudeDriverSession triggers native `/compact` via the unified CompactableDriver contract.
+func (s *Service) CompactClaudeDriverSession(ctx context.Context, sess Session) error {
+	return s.compactClaudeSession(ctx, sess)
 }
 
 // compactClaudeSession triggers native `/compact` on Claude Code (matching T3 Code ClaudeAdapterV2.compactThread).
@@ -1328,12 +1167,8 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 	}
 
 	var forkedTurns []HydrateTurn
-	srcHist := s.loadClaudeSessionData(sess.ID)
+	srcHist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
 	allTurns := srcHist.Turns
-	if len(allTurns) == 0 && sess.ActiveNativeThreadID() != "" {
-		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-		allTurns, _ = ReadClaudeTranscriptTurns(cfgDir, sess.ActiveNativeThreadID())
-	}
 	keepCount := len(allTurns)
 	if !opts.ExcludeTurns {
 		if lastTurn := strings.TrimSpace(opts.LastTurnID); lastTurn != "" {
@@ -1420,7 +1255,7 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 		}
 	}
 	if len(forkedTurns) > 0 || forkHeadUUID != "" {
-		s.saveClaudeSessionData(forked.ID, persistedClaudeSessionData{
+		s.saveLocalHistory(localHistoryNamespaceClaude, forked.ID, persistedSessionHistory{
 			SessionID:    forked.ID,
 			ThreadID:     newNativeThreadID,
 			ForkHeadUUID: forkHeadUUID,
@@ -1438,13 +1273,9 @@ func (s *Service) rollbackClaudeSession(ctx context.Context, sess Session, numTu
 	if numTurns == 0 {
 		numTurns = 1
 	}
-	hist := s.loadClaudeSessionData(sess.ID)
-	if len(hist.Turns) == 0 && sess.ActiveNativeThreadID() != "" {
-		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-		hist.Turns, _ = ReadClaudeTranscriptTurns(cfgDir, sess.ActiveNativeThreadID())
-	}
+	hist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
 	if len(hist.Turns) == 0 {
-		return s.hydrateClaudeSession(ctx, sess)
+		return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceClaude)
 	}
 	keep := len(hist.Turns) - int(numTurns)
 	if keep < 0 {
@@ -1457,11 +1288,7 @@ func (s *Service) revertClaudeSession(ctx context.Context, sess Session, beforeT
 	if s.isTurnActive(sess.ID) {
 		return HydrateResult{}, errors.New("cannot revert Claude session while a turn is active")
 	}
-	hist := s.loadClaudeSessionData(sess.ID)
-	if len(hist.Turns) == 0 && sess.ActiveNativeThreadID() != "" {
-		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-		hist.Turns, _ = ReadClaudeTranscriptTurns(cfgDir, sess.ActiveNativeThreadID())
-	}
+	hist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
 	keep := -1
 	for i, t := range hist.Turns {
 		if t.TurnID == beforeTurnID {
@@ -1475,7 +1302,7 @@ func (s *Service) revertClaudeSession(ctx context.Context, sess Session, beforeT
 	return s.applyClaudeRewind(ctx, sess, hist, keep)
 }
 
-func (s *Service) applyClaudeRewind(ctx context.Context, sess Session, hist persistedClaudeSessionData, keep int) (HydrateResult, error) {
+func (s *Service) applyClaudeRewind(ctx context.Context, sess Session, hist persistedSessionHistory, keep int) (HydrateResult, error) {
 	s.closeLiveProviderSession(sess.ID)
 	s.firstMessages.invalidate(sess.ID)
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
@@ -1504,7 +1331,7 @@ func (s *Service) applyClaudeRewind(ctx context.Context, sess Session, hist pers
 		hist.ThreadID = ""
 		hist.TokenUsage = nil
 	}
-	s.saveClaudeSessionData(sess.ID, hist)
+	s.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, hist)
 
 	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
 		st.Status = "idle"
@@ -1519,7 +1346,7 @@ func (s *Service) applyClaudeRewind(ctx context.Context, sess Session, hist pers
 		sess = updated
 		s.notifyIndexChanged(s.withPendingCounts(snap))
 	}
-	return s.hydrateClaudeSession(ctx, sess)
+	return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceClaude)
 }
 
 type externalClaudeScanEntry struct {
@@ -1652,9 +1479,22 @@ func (s *Service) SyncExternalClaudeThreadsSelected(ctx context.Context, project
 		if nowMs <= 0 {
 			nowMs = time.Now().UnixMilli()
 		}
+		cfgDir := s.ResolveClaudeConfigDirForInstance(entry.instID)
+		importedTurns, _ := ReadClaudeTranscriptTurns(cfgDir, sid)
+		if len(importedTurns) > 0 {
+			s.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
+				SessionID: sess.ID,
+				ThreadID:  sid,
+				Turns:     importedTurns,
+			})
+		}
+		msgCount := len(importedTurns)
+		if msgCount < 1 {
+			msgCount = 1
+		}
 		_, _, _ = s.store.UpdateSession(sess.ID, func(st *Session) {
 			st.BindProviderThread(DriverClaude, entry.instID, "", sid, nowMs)
-			st.MessageCount = 1
+			st.MessageCount = msgCount
 			st.UpdatedAt = nowMs
 		})
 		existingByNative[sid] = true
@@ -2099,12 +1939,8 @@ func (s *Service) GenerateClaudeSessionTitle(ctx context.Context, sess Session, 
 	if binPath == "" {
 		return "", errors.New("Claude Code CLI (`claude`) is not installed")
 	}
-	hist := s.loadClaudeSessionData(sess.ID)
+	hist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
 	turns := hist.Turns
-	if len(turns) == 0 && sess.ActiveNativeThreadID() != "" {
-		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-		turns, _ = ReadClaudeTranscriptTurns(cfgDir, sess.ActiveNativeThreadID())
-	}
 	var snippetParts []string
 	totalChars := 0
 	const maxTitleContextChars = 8000
@@ -2417,7 +2253,7 @@ func (s *Service) scheduleClaudeIdleCompactionTimer(sessionID string) {
 	if mode != ClaudeIdleCompactionBeforeExpiry && mode != ClaudeIdleCompactionAfterIdle {
 		return
 	}
-	hist := s.loadClaudeSessionData(sid)
+	hist := s.loadLocalHistory(localHistoryNamespaceClaude, sid)
 	if lastClaudeTurnWasCompact(hist.Turns) {
 		return
 	}

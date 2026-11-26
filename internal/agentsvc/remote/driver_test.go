@@ -71,13 +71,13 @@ func (f *fakeControlClient) Call(_ context.Context, method string, params any, r
 	case "agent.request.respond":
 		f.respond <- paramMap
 		resp = map[string]any{"ok": true}
-	case "codex.status":
-		resp = agentsvc.DaemonStatus{
+	case "provider.status":
+		resp = agentsvc.BuildCodexProviderStatusSnapshot(agentsvc.DaemonStatus{
 			Running: true,
 			Models: []agentsvc.ModelOption{
 				{ID: "gpt-5.4", Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true},
 			},
-		}
+		})
 	case "agent.skills.list":
 		resp = map[string]any{
 			"skills": []agentsvc.SkillMeta{

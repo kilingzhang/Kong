@@ -376,46 +376,22 @@ func (s *Service) canSessionReadThread(caller Session, targetID string) bool {
 }
 
 func (s *Service) loadTurnsForThreadRead(ctx context.Context, target Session) ([]HydrateTurn, error) {
+	_, proj, _ := s.store.FindSessionAny(target.ID)
 	if len(target.DistinctProviderEngines()) > 1 {
-		_, proj, _ := s.store.FindSessionAny(target.ID)
 		buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, target, proj, true)
 		turns := mergeChronologicalMultiEngineTurns(buckets)
 		turns, _ = s.overlayLiveStreamOnHydrate(target.ID, s.activeTurn(target.ID), turns)
 		return turns, nil
 	}
-	switch {
-	case s.usesSharedAntigravityRuntime(target):
-		hist := s.loadAntigravitySessionData(target.ID)
-		turns := hist.Turns
-		if len(turns) == 0 && target.ActiveNativeThreadID() != "" {
-			if imported := s.hydrateExternalAntigravityTranscript(target.ActiveNativeThreadID(), hist.ExternalAppDataDir); len(imported) > 0 {
-				turns = imported
-			}
-		}
-		turns, _ = s.overlayLiveStreamOnHydrate(target.ID, s.activeTurn(target.ID), turns)
+	if snap, ok, err := s.loadPersistedHistory(ctx, target, proj, HistoryLoadOptions{AllowSpawn: true}); err == nil && ok {
+		turns, _ := s.overlayLiveStreamOnHydrate(target.ID, s.activeTurn(target.ID), snap.Turns)
 		return turns, nil
-	case target.EffectiveEngine() == EngineClaude:
-		hist := s.loadClaudeSessionData(target.ID)
-		turns := hist.Turns
-		if len(turns) == 0 && target.ActiveNativeThreadID() != "" {
-			cfgDir := s.ResolveClaudeConfigDirForInstance(target.UserSelection.ProviderInstanceID)
-			if nativeTurns, _ := ReadClaudeTranscriptTurns(cfgDir, target.ActiveNativeThreadID()); len(nativeTurns) > 0 {
-				turns = nativeTurns
-			}
-		}
-		turns, _ = s.overlayLiveStreamOnHydrate(target.ID, s.activeTurn(target.ID), turns)
-		return turns, nil
-	case s.isGenericACPSession(target):
-		hist := s.loadACPSessionData(target.ID)
-		turns, _ := s.overlayLiveStreamOnHydrate(target.ID, s.activeTurn(target.ID), hist.Turns)
-		return turns, nil
-	default:
-		hyd, err := s.HydrateSession(ctx, target.ID)
-		if err != nil {
-			return nil, err
-		}
-		return hyd.Turns, nil
 	}
+	hyd, err := s.HydrateSession(ctx, target.ID)
+	if err != nil {
+		return nil, err
+	}
+	return hyd.Turns, nil
 }
 
 // HandleThreadReadMCP parses a JSON-RPC MCP tool call payload and executes ReadThreadHistory.

@@ -25,38 +25,6 @@ type AuthTokensRefreshHandler func(ctx context.Context, params protocol.ChatgptA
 // AttestationHandler supplies a client attestation token when requested by Codex.
 type AttestationHandler func(ctx context.Context) (string, error)
 
-// RegisterDynamicTool registers a programmatic handler for a named dynamic tool call.
-func (s *Service) RegisterDynamicTool(name string, fn DynamicToolHandler) {
-	clean := strings.TrimSpace(name)
-	if clean == "" {
-		return
-	}
-	s.hookMu.Lock()
-	if s.dynamicTools == nil {
-		s.dynamicTools = make(map[string]DynamicToolHandler)
-	}
-	if fn == nil {
-		delete(s.dynamicTools, clean)
-	} else {
-		s.dynamicTools[clean] = fn
-	}
-	s.hookMu.Unlock()
-}
-
-// SetAuthTokensRefreshHandler registers the callback for OnChatgptAuthTokensRefresh.
-func (s *Service) SetAuthTokensRefreshHandler(fn AuthTokensRefreshHandler) {
-	s.hookMu.Lock()
-	s.authRefreshHandler = fn
-	s.hookMu.Unlock()
-}
-
-// SetAttestationHandler registers the callback for OnAttestationGenerate.
-func (s *Service) SetAttestationHandler(fn AttestationHandler) {
-	s.hookMu.Lock()
-	s.attestationHandler = fn
-	s.hookMu.Unlock()
-}
-
 func (s *Service) handleDynamicToolCall(ctx context.Context, params protocol.DynamicToolCallParams) (protocol.DynamicToolCallResponse, error) {
 	s.hookMu.RLock()
 	handler := s.dynamicTools[strings.TrimSpace(params.Tool)]
@@ -441,27 +409,6 @@ func (s *Service) clearSessionExtraRuntime(sessionID string) {
 	s.runtimeMu.Unlock()
 	s.finishCancelPromptSample(cancelJob)
 	s.clearSessionQueue(sessionID)
-}
-
-func (s *Service) resetAllExtraRuntime() {
-	var cancelJobs []cancelPromptSampleJob
-	s.runtimeMu.Lock()
-	s.turnDiffBySession = make(map[string]string)
-	s.warningsBySession = make(map[string][]string)
-	s.dismissedWarnBySess = make(map[string]map[string]bool)
-	s.modelRerouteBySession = make(map[string]string)
-	cancelJobs = s.takeAllPromptSamplesLocked(true)
-	s.runtimeMu.Unlock()
-	s.finishCancelPromptSamples(cancelJobs)
-}
-
-// hydratePaginatedTurns loads the newest turns of a paginated thread without
-// resuming it or requesting full history. Paginated stores only support the
-// summary and notLoaded turn views, so items are paged separately with
-// thread/items/list. Older turns stay available through LoadOlderTurns.
-func (s *Service) hydratePaginatedTurns(ctx context.Context, proc *appserver.Process, threadID string) ([]protocol.Turn, bool) {
-	turns, truncated, _ := s.hydratePaginatedTurnsWithPrev(ctx, proc, threadID)
-	return turns, truncated
 }
 
 func (s *Service) hydratePaginatedTurnsWithPrev(ctx context.Context, proc *appserver.Process, threadID string) ([]protocol.Turn, bool, string) {

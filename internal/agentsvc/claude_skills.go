@@ -286,14 +286,6 @@ func claudeManagedSkillsDirs() []string {
 	}
 }
 
-func claudeManagedSkillsDir() string {
-	dirs := claudeManagedSkillsDirs()
-	if len(dirs) > 0 {
-		return dirs[0]
-	}
-	return ""
-}
-
 type claudeSkillSettings struct {
 	skillOverrides              map[string]string
 	enabledPlugins              map[string]bool
@@ -317,8 +309,8 @@ func readClaudeSkillSettings(configDir, cwd string) claudeSkillSettings {
 		env:            make(map[string]string),
 	}
 	type settingFile struct {
-		path      string
-		trustEnv  bool // only user + managed settings may supply `env` (never untrusted project `.claude/settings.json`)
+		path     string
+		trustEnv bool // only user + managed settings may supply `env` (never untrusted project `.claude/settings.json`)
 	}
 	var files []settingFile
 	seen := make(map[string]bool)

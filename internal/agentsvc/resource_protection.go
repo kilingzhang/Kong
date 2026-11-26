@@ -397,7 +397,7 @@ func (s *Service) interruptResourceSession(ctx context.Context, r *ResourceProte
 	if r.Engine == EngineAntigravity {
 		return s.interruptAntigravityResourceSession(ctx, sessionID, threadID, r.Event.TurnID)
 	}
-	if r.Engine != EngineCodex || s.hasLiveProviderSession(sessionID) {
+	if r.Engine != EngineCodex || s.hasExternalLiveProviderSession(sessionID) {
 		return errors.New("session-scoped resource interruption unavailable for this provider")
 	}
 	turnID, starting := s.activeOrRequestInterrupt(sessionID)

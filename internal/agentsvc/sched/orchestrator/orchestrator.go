@@ -1680,10 +1680,6 @@ func (m *Module) isCrossAgentSlotPair(s agentsvc.Session, orc *agentsvc.Orchestr
 	return !agentsvc.SameProfileVendor(plannerProf, execProf)
 }
 
-func formatPlannerInitialContext() string {
-	return formatPlannerInitialContextForSession(false)
-}
-
 func formatPlannerInitialContextForSession(crossAgent bool) string {
 	var b strings.Builder
 	b.WriteString("<orchestrator_role phase=\"plan\">\n")
@@ -1696,10 +1692,6 @@ func formatPlannerInitialContextForSession(crossAgent bool) string {
 	}
 	b.WriteString("</orchestrator_role>")
 	return b.String()
-}
-
-func formatPlannerReviewContext() string {
-	return formatPlannerReviewContextForSession(false, SoftGateNone)
 }
 
 func formatPlannerReviewContextForSession(crossAgent bool, handbackReason SoftGateReason) string {
@@ -1732,10 +1724,6 @@ func formatPlannerReviewContextForSession(crossAgent bool, handbackReason SoftGa
 
 func hasActiveGoal(s *agentsvc.Session) bool {
 	return s != nil && s.Schedulers.Goal != nil && strings.EqualFold(strings.TrimSpace(s.Schedulers.Goal.Status), "active")
-}
-
-func formatExecutorPlanContext(activePlan string) string {
-	return formatExecutorPlanContextForSession(activePlan, false, false)
 }
 
 func formatExecutorPlanContextForSession(activePlan string, goalActive, crossAgent bool) string {

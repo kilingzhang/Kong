@@ -9,7 +9,8 @@ import (
 )
 
 var (
-	hd2dGlowMu    sync.Mutex
+	hd2dGlowMu sync.Mutex
+	//archlint:allow ARCH-GLOBAL-MAP bounded <=96 bitmap cache for optical glow
 	hd2dGlowCache = make(map[int]*ui.Bitmap)
 )
 

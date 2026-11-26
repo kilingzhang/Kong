@@ -46,52 +46,10 @@ var (
 	}
 )
 
-type claudeUsageWindowRaw struct {
-	Utilization *float64 `json:"utilization"`
-	ResetsAt    *string  `json:"resets_at"`
-}
-
 type claudeScopedWindowRaw struct {
 	DisplayName string   `json:"display_name"`
 	Utilization *float64 `json:"utilization"`
 	ResetsAt    *string  `json:"resets_at"`
-}
-
-type claudeSpendMoneyRaw struct {
-	AmountMinor int64  `json:"amount_minor"`
-	Currency    string `json:"currency"`
-	Exponent    int64  `json:"exponent"`
-}
-
-type claudeExtraUsageRaw struct {
-	IsEnabled    bool     `json:"is_enabled"`
-	MonthlyLimit *float64 `json:"monthly_limit"`
-	UsedCredits  *float64 `json:"used_credits"`
-	Utilization  *float64 `json:"utilization"`
-}
-
-type claudeUsagePayloadRaw struct {
-	FiveHour     *claudeUsageWindowRaw    `json:"five_hour"`
-	SevenDay     *claudeUsageWindowRaw    `json:"seven_day"`
-	ModelScoped  []claudeScopedWindowRaw  `json:"model_scoped"`
-	Spend        *struct {
-		Enabled bool                 `json:"enabled"`
-		Used    *claudeSpendMoneyRaw `json:"used"`
-		Limit   *claudeSpendMoneyRaw `json:"limit"`
-	} `json:"spend"`
-	ExtraUsage *claudeExtraUsageRaw `json:"extra_usage"`
-	CedarEmber any                  `json:"cedar_ember"`
-	Limits     []struct {
-		Kind     string   `json:"kind"`
-		Percent  *float64 `json:"percent"`
-		ResetsAt *string  `json:"resets_at"`
-		Scope    *struct {
-			Model *struct {
-				DisplayName string `json:"display_name"`
-			} `json:"model"`
-		} `json:"scope"`
-	} `json:"limits"`
-	Extra map[string]any `json:"-"`
 }
 
 func readClaudeModelScopedFromMap(raw map[string]any) []claudeScopedWindowRaw {
@@ -795,20 +753,20 @@ func (s *Service) claudeCLIUsageProbeDetailed(ctx context.Context) (usageRaw map
 	hideCmdWindow(cmd)
 	baseEnv := os.Environ()
 	stripKeys := map[string]bool{
-		"CLAUDECODE":                   true,
-		"CLAUDE_CODE_ENTRYPOINT":       true,
-		"CLAUDE_CODE_SSE_PORT":         true,
-		"CLAUDE_CODE_SESSION_ID":       true,
-		"CLAUDE_CODE_ACTION":           true,
+		"CLAUDECODE":                    true,
+		"CLAUDE_CODE_ENTRYPOINT":        true,
+		"CLAUDE_CODE_SSE_PORT":          true,
+		"CLAUDE_CODE_SESSION_ID":        true,
+		"CLAUDE_CODE_ACTION":            true,
 		"CLAUDE_CODE_GITHUB_EVENT_NAME": true,
-		"CLAUDE_CODE_MODEL_CATALOG":    true,
+		"CLAUDE_CODE_MODEL_CATALOG":     true,
 		"CLAUDE_CODE_PARENT_SESSION_ID": true,
-		"CLAUDE_CODE_REMOTE":           true,
-		"CLAUDE_CODE_SIMPLE":           true,
-		"CLAUDE_AGENT_SDK_VERSION":     true,
-		"CLAUDE_CONFIG_DIR":            true,
-		"ELECTRON_RUN_AS_NODE":         true,
-		"FORCE_CODE_TERMINAL":          true,
+		"CLAUDE_CODE_REMOTE":            true,
+		"CLAUDE_CODE_SIMPLE":            true,
+		"CLAUDE_AGENT_SDK_VERSION":      true,
+		"CLAUDE_CONFIG_DIR":             true,
+		"ELECTRON_RUN_AS_NODE":          true,
+		"FORCE_CODE_TERMINAL":           true,
 	}
 	filteredEnv := make([]string, 0, len(baseEnv)+8)
 	for _, kv := range baseEnv {

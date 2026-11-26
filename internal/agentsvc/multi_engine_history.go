@@ -127,98 +127,34 @@ func (s *Service) loadMultiEngineTurnBuckets(
 	}
 
 	for _, eng := range engines {
-		switch {
-		case eng == EngineAntigravity:
-			turns, usage, diff := s.loadAntigravityTurnsForMultiEngine(sess)
-			recordFallback(eng, usage, diff)
-			if len(turns) > 0 {
-				buckets = append(buckets, multiEngineTurnBucket{
-					engine:           eng,
-					bindingCreatedAt: bindingCreatedByEngine[eng],
-					turns:            turns,
-				})
-			}
-
-		case eng == EngineClaude:
-			turns, usage, diff := s.loadClaudeTurnsForMultiEngine(sess)
-			recordFallback(eng, usage, diff)
-			if len(turns) > 0 {
-				buckets = append(buckets, multiEngineTurnBucket{
-					engine:           eng,
-					bindingCreatedAt: bindingCreatedByEngine[eng],
-					turns:            turns,
-				})
-			}
-
-		case isNonAntigravityACPEngine(eng):
+		if isNonAntigravityACPEngine(eng) {
 			if loadedACP {
 				continue
 			}
 			loadedACP = true
-			hist := s.loadACPSessionData(sess.ID)
-			recordFallback(eng, hist.TokenUsage, hist.TurnDiff)
-			if len(hist.Turns) > 0 {
-				turns := make([]HydrateTurn, len(hist.Turns))
-				for i, t := range hist.Turns {
-					turns[i] = cloneTurnForBudget(t)
-				}
-				buckets = append(buckets, multiEngineTurnBucket{
-					engine:           eng,
-					bindingCreatedAt: bindingCreatedByEngine[eng],
-					turns:            turns,
-				})
-			}
-
-		case eng == EngineCodex:
-			turns := s.loadCodexTurnsBestEffort(ctx, sess, proj, allowSpawnCodex)
-			if len(turns) > 0 {
-				buckets = append(buckets, multiEngineTurnBucket{
-					engine:           eng,
-					bindingCreatedAt: bindingCreatedByEngine[eng],
-					turns:            turns,
-				})
-			}
+		}
+		snap, ok, err := s.loadPersistedHistoryForEngine(ctx, eng, sess, proj, HistoryLoadOptions{AllowSpawn: allowSpawnCodex})
+		if err != nil || !ok {
+			continue
+		}
+		recordFallback(eng, snap.TokenUsage, snap.TurnDiff)
+		if len(snap.Turns) > 0 {
+			buckets = append(buckets, multiEngineTurnBucket{
+				engine:           eng,
+				bindingCreatedAt: bindingCreatedByEngine[eng],
+				turns:            snap.Turns,
+			})
 		}
 	}
 	return buckets, tokenFallback, diffFallback
 }
 
-func (s *Service) loadAntigravityTurnsForMultiEngine(sess Session) ([]HydrateTurn, *TokenUsageSnapshot, string) {
-	hist := s.loadRawAntigravitySessionData(sess.ID)
-	threadID := firstNonEmptyString(sess.NativeThreadIDForEngine(EngineAntigravity), hist.ThreadID)
-	if len(hist.Turns) == 0 && threadID != "" && sess.Status != "running" && !s.hasActiveAntigravityTurn(sess.ID) {
-		if imported := s.hydrateExternalAntigravityTranscript(threadID, hist.ExternalAppDataDir); len(imported) > 0 {
-			hist.Turns = imported
-			hist.ThreadID = threadID
-			s.saveAntigravitySessionData(sess.ID, hist)
-		}
-	}
-	if deduped, changed := dedupeAntigravityTranscriptShadowTurns(hist.Turns, threadID); changed {
-		hist.Turns = deduped
-		s.saveAntigravitySessionData(sess.ID, hist)
-	}
-	turns := make([]HydrateTurn, len(hist.Turns))
-	for i, t := range hist.Turns {
-		turns[i] = cloneTurnForBudget(t)
-	}
-	s.overlayAntigravityDetachedToolOutputs(threadID, turns)
-	return turns, hist.TokenUsage, hist.TurnDiff
-}
-
-func (s *Service) loadClaudeTurnsForMultiEngine(sess Session) ([]HydrateTurn, *TokenUsageSnapshot, string) {
-	hist := s.loadClaudeSessionData(sess.ID)
-	effThreadID := firstNonEmptyString(sess.NativeThreadIDForEngine(EngineClaude), hist.ThreadID)
-	turns := make([]HydrateTurn, len(hist.Turns))
-	for i, t := range hist.Turns {
-		turns[i] = cloneTurnForBudget(t)
-	}
-	if len(turns) == 0 && effThreadID != "" {
-		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-		if nativeTurns, _ := ReadClaudeTranscriptTurns(cfgDir, effThreadID); len(nativeTurns) > 0 {
-			turns = nativeTurns
-		}
-	}
-	return turns, hist.TokenUsage, hist.TurnDiff
+// LoadCodexDriverTurns loads persisted Codex turns via the unified HistoryProvider contract.
+func (s *Service) LoadCodexDriverTurns(ctx context.Context, sess Session, proj Project, opts HistoryLoadOptions) (HistorySnapshot, error) {
+	return HistorySnapshot{
+		Turns:    s.loadCodexTurnsBestEffort(ctx, sess, proj, opts.AllowSpawn),
+		ThreadID: sess.NativeThreadIDForEngine(EngineCodex),
+	}, nil
 }
 
 func (s *Service) loadCodexTurnsBestEffort(ctx context.Context, sess Session, proj Project, allowSpawn bool) []HydrateTurn {
@@ -551,7 +487,7 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 	for _, eng := range engines {
 		switch {
 		case eng == EngineAntigravity:
-			hist := s.loadRawAntigravitySessionData(sess.ID)
+			hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
 			kept := make([]HydrateTurn, 0, len(hist.Turns))
 			droppedAny := false
 			for _, t := range hist.Turns {
@@ -572,7 +508,7 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 				if len(kept) == 0 {
 					hist.TokenUsage = nil
 				}
-				s.saveAntigravitySessionData(sess.ID, hist)
+				s.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, hist)
 				dropEngineBindings[EngineAntigravity] = true
 				if oldAgyTID != "" {
 					var cancels []context.CancelFunc
@@ -598,7 +534,7 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 			}
 
 		case eng == EngineClaude:
-			hist := s.loadClaudeSessionData(sess.ID)
+			hist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
 			kept := make([]HydrateTurn, 0, len(hist.Turns))
 			droppedAny := false
 			for _, t := range hist.Turns {
@@ -633,7 +569,7 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 						dropEngineBindings[EngineClaude] = true
 					}
 				}
-				s.saveClaudeSessionData(sess.ID, hist)
+				s.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, hist)
 			}
 
 		case isNonAntigravityACPEngine(eng):
@@ -641,7 +577,7 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 				continue
 			}
 			trimmedACP = true
-			hist := s.loadACPSessionData(sess.ID)
+			hist := s.loadLocalHistory(localHistoryNamespaceACP, sess.ID)
 			kept := make([]HydrateTurn, 0, len(hist.Turns))
 			droppedAny := false
 			for _, t := range hist.Turns {
@@ -661,7 +597,7 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 				if len(kept) == 0 {
 					hist.TokenUsage = nil
 				}
-				s.saveACPSessionData(sess.ID, hist)
+				s.saveLocalHistory(localHistoryNamespaceACP, sess.ID, hist)
 				for _, e2 := range engines {
 					if isNonAntigravityACPEngine(e2) {
 						dropEngineBindings[e2] = true

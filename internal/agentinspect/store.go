@@ -28,19 +28,70 @@ type storeProject struct {
 	Meta       map[string]string `json:"meta,omitempty"`
 }
 
+type storeExecutionProfile struct {
+	Driver string `json:"driver,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}
+
+type storeProviderThread struct {
+	Ref      string `json:"ref,omitempty"`
+	Driver   string `json:"driver,omitempty"`
+	ThreadID string `json:"thread_id,omitempty"`
+}
+
 type storeSession struct {
-	ID              string `json:"id"`
-	ProjectID       string `json:"project_id"`
-	ThreadID        string `json:"thread_id,omitempty"`
-	Title           string `json:"title,omitempty"`
-	Model           string `json:"model,omitempty"`
-	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	SandboxMode     string `json:"sandbox_mode,omitempty"`
-	Engine          string `json:"engine,omitempty"`
-	Status          string `json:"status,omitempty"`
-	CreatedAt       int64  `json:"created_at"`
-	UpdatedAt       int64  `json:"updated_at"`
-	ArchivedAt      *int64 `json:"archived_at,omitempty"`
+	ID              string                `json:"id"`
+	ProjectID       string                `json:"project_id"`
+	ThreadID        string                `json:"thread_id,omitempty"`
+	Title           string                `json:"title,omitempty"`
+	Model           string                `json:"model,omitempty"`
+	ReasoningEffort string                `json:"reasoning_effort,omitempty"`
+	SandboxMode     string                `json:"sandbox_mode,omitempty"`
+	RuntimeMode     string                `json:"runtime_mode,omitempty"`
+	Engine          string                `json:"engine,omitempty"`
+	UserSelection   storeExecutionProfile `json:"user_selection,omitempty"`
+	ProviderThreads []storeProviderThread `json:"provider_threads,omitempty"`
+	ActiveThreadRef string                `json:"active_thread_ref,omitempty"`
+	Status          string                `json:"status,omitempty"`
+	CreatedAt       int64                 `json:"created_at"`
+	UpdatedAt       int64                 `json:"updated_at"`
+	ArchivedAt      *int64                `json:"archived_at,omitempty"`
+}
+
+func normalizeDecodedSession(s *storeSession, rowProvider string) {
+	var active storeProviderThread
+	if s.ActiveThreadRef != "" {
+		for _, pt := range s.ProviderThreads {
+			if pt.Ref == s.ActiveThreadRef {
+				active = pt
+				break
+			}
+		}
+	}
+	if active.ThreadID == "" && len(s.ProviderThreads) > 0 {
+		active = s.ProviderThreads[len(s.ProviderThreads)-1]
+	}
+	if strings.TrimSpace(s.ThreadID) == "" {
+		s.ThreadID = strings.TrimSpace(active.ThreadID)
+	}
+	if strings.TrimSpace(s.Model) == "" {
+		s.Model = strings.TrimSpace(s.UserSelection.Model)
+	}
+	if strings.TrimSpace(s.ReasoningEffort) == "" {
+		s.ReasoningEffort = strings.TrimSpace(s.UserSelection.Effort)
+	}
+	if strings.TrimSpace(s.SandboxMode) == "" {
+		s.SandboxMode = strings.TrimSpace(s.RuntimeMode)
+	}
+	if strings.TrimSpace(s.Engine) == "" {
+		for _, cand := range []string{s.UserSelection.Driver, active.Driver, rowProvider} {
+			if clean := strings.TrimSpace(cand); clean != "" {
+				s.Engine = clean
+				break
+			}
+		}
+	}
 }
 
 func runStore(args []string) error {
@@ -100,9 +151,7 @@ func runStore(args []string) error {
 	for _, sr := range st.Sessions {
 		var s storeSession
 		if json.Unmarshal([]byte(sr.DataJSON), &s) == nil {
-			if strings.TrimSpace(s.Engine) == "" {
-				s.Engine = sr.Provider
-			}
+			normalizeDecodedSession(&s, sr.Provider)
 			disk.Sessions = append(disk.Sessions, s)
 		}
 	}
@@ -110,26 +159,30 @@ func runStore(args []string) error {
 	max := clampLimit(*limit)
 	switch strings.ToLower(strings.TrimSpace(*kind)) {
 	case "schema":
-		codexCount := 0
-		agyCount := 0
+		byEngine := make(map[string]int)
 		for _, sess := range disk.Sessions {
-			if strings.EqualFold(strings.TrimSpace(sess.Engine), "antigravity") {
-				agyCount++
-			} else {
-				codexCount++
+			eng := strings.ToLower(strings.TrimSpace(sess.Engine))
+			if eng == "" {
+				eng = "codex"
 			}
+			byEngine[eng]++
+		}
+		counts := map[string]int{
+			"projects":             len(disk.Projects),
+			"sessions":             len(disk.Sessions),
+			"codex_sessions":       byEngine["codex"],
+			"antigravity_sessions": byEngine["antigravity"],
+			"claude_sessions":      byEngine["claude"],
+		}
+		for eng, n := range byEngine {
+			counts[eng+"_sessions"] = n
 		}
 		return writeJSON(map[string]any{
-			"v":        1,
+			"v":        2,
 			"engine":   "sqlite",
 			"store":    kongdb.FileName,
 			"revision": disk.Revision,
-			"counts": map[string]int{
-				"projects":             len(disk.Projects),
-				"sessions":             len(disk.Sessions),
-				"codex_sessions":       codexCount,
-				"antigravity_sessions": agyCount,
-			},
+			"counts":   counts,
 			"project_fields": []string{"id", "name", "root_path", "created_at", "updated_at", "archived_at", "meta"},
 			"session_fields": []string{"id", "project_id", "thread_id", "title", "model", "reasoning_effort", "sandbox_mode", "engine", "status", "created_at", "updated_at", "archived_at"},
 			"note":           "Read-only SQLite metadata. Message bodies are not stored here and are never returned.",

@@ -46,9 +46,6 @@ func (s *Service) LoadOlderTurns(ctx context.Context, sessionID, beforeTurnID st
 	if !ok {
 		return OlderTurnsResult{}, ErrSessionNotFound
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
-		return s.loadOlderAntigravityTurns(sess, beforeTurnID, budget)
-	}
 	if older, handled := s.loadOlderLocalTurns(sess, beforeTurnID, budget); handled {
 		return older, nil
 	}
@@ -294,11 +291,8 @@ func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess Session, proj
 		return s.loadSingleHydratedTurnMultiEngine(ctx, sess, proj, cleanTurnID, cleanItemID)
 	}
 	threadID := sess.ActiveNativeThreadID()
-	if turns, effThreadID, handled := s.loadLocalPersistedTurns(sess); handled {
+	if turns, _, handled := s.loadLocalPersistedTurns(sess); handled {
 		turns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", turns)
-		if s.usesSharedAntigravityRuntime(sess) {
-			turns, _ = dedupeAntigravityTranscriptShadowTurns(turns, effThreadID)
-		}
 		stripConversationContextFromTurns(turns, sess)
 		for _, t := range turns {
 			if cleanTurnID != "" && t.TurnID != cleanTurnID {

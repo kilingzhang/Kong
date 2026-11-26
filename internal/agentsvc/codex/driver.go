@@ -25,8 +25,15 @@ import (
 const defaultRPCTimeout = 30 * time.Second
 
 var (
-	_ agentsvc.ProviderDriver  = (*Driver)(nil)
-	_ agentsvc.ProviderSession = (*Session)(nil)
+	_ agentsvc.ProviderDriver         = (*Driver)(nil)
+	_ agentsvc.ProviderSession        = (*Session)(nil)
+	_ agentsvc.CapabilitiesProvider   = (*Driver)(nil)
+	_ agentsvc.StatusProvider         = (*Driver)(nil)
+	_ agentsvc.BinaryManagerProvider  = (*Driver)(nil)
+	_ agentsvc.HistoryProvider        = (*Driver)(nil)
+	_ agentsvc.HandoffSampler         = (*Driver)(nil)
+	_ agentsvc.CompactableDriver      = (*Driver)(nil)
+	_ agentsvc.SessionInterruptDriver = (*Driver)(nil)
 )
 
 // ProcessEntry represents one OS process row sampled in a single batched `ps` snapshot.
@@ -85,12 +92,6 @@ func (d *Driver) Name() string {
 	return agentsvc.DriverCodex
 }
 
-// UsesSharedServiceProcess reports whether this Codex driver delegates to Service's shared
-// on-demand app-server process rather than an isolated external transport.
-func (d *Driver) UsesSharedServiceProcess() bool {
-	return d.svc != nil
-}
-
 func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, int, error) {
 	d.closedMu.RLock()
 	closed := d.closed
@@ -106,6 +107,35 @@ func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, int, er
 
 // OpenSession opens, forks, or resumes a Codex native thread on the shared app-server.
 func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
+	if d.svc != nil {
+		d.closedMu.RLock()
+		closed := d.closed
+		d.closedMu.RUnlock()
+		if closed {
+			return nil, errors.New("codex driver closed")
+		}
+		instID := strings.TrimSpace(cfg.ProviderInstanceID)
+		if instID == "" {
+			instID = "codex:default"
+		}
+		return &Session{
+			driver:             d,
+			sessionID:          strings.TrimSpace(cfg.SessionID),
+			providerInstanceID: instID,
+			serverID:           strings.TrimSpace(cfg.ServerID),
+			nativeThreadID:     strings.TrimSpace(cfg.ResumeNativeThreadID),
+			cwd:                strings.TrimSpace(cfg.Cwd),
+			runtimeMode:        agentsvc.NormalizeRuntimeMode(cfg.RuntimeMode),
+			model:              strings.TrimSpace(cfg.Profile.Model),
+			effort:             strings.TrimSpace(cfg.Profile.Effort),
+			serviceTier:        strings.TrimSpace(cfg.Profile.ServiceTier),
+			developerInstr:     strings.TrimSpace(cfg.DeveloperInstructions),
+			mcpEndpointURL:     strings.TrimSpace(cfg.MCPEndpointURL),
+			mcpBearerToken:     strings.TrimSpace(cfg.MCPBearerToken),
+			alive:              true,
+		}, nil
+	}
+
 	proc, rootPID, err := d.ensureProcess(ctx)
 	if err != nil {
 		return nil, err
@@ -277,6 +307,9 @@ func (d *Driver) ListModels(ctx context.Context, _ string) ([]agentsvc.ModelOpti
 
 // ListSkills queries Codex skills available for cwd.
 func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error) {
+	if d.svc != nil {
+		return d.svc.ListCodexProjectSkills(ctx, cwd, false)
+	}
 	proc, _, err := d.ensureProcess(ctx)
 	if err != nil {
 		return nil, err
@@ -404,6 +437,46 @@ func (s *Session) AttachMCP(_ context.Context, endpointURL, bearerToken string) 
 
 // StartTurn sends TurnStartParams directly to the shared codex app-server (never calling thread/queue/add).
 func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
+	if s.driver != nil && s.driver.svc != nil {
+		s.mu.Lock()
+		if !s.alive {
+			s.mu.Unlock()
+			return "", errors.New("codex session closed")
+		}
+		if strings.TrimSpace(req.Model) != "" {
+			s.model = strings.TrimSpace(req.Model)
+		}
+		if strings.TrimSpace(req.Effort) != "" {
+			s.effort = strings.TrimSpace(req.Effort)
+		}
+		if strings.TrimSpace(req.ServiceTier) != "" {
+			s.serviceTier = strings.TrimSpace(req.ServiceTier)
+		}
+		if strings.TrimSpace(req.RuntimeMode) != "" {
+			s.runtimeMode = agentsvc.NormalizeRuntimeMode(req.RuntimeMode)
+		}
+		if strings.TrimSpace(req.SessionID) == "" {
+			req.SessionID = s.sessionID
+		}
+		if strings.TrimSpace(req.MCPEndpointURL) == "" {
+			req.MCPEndpointURL = s.mcpEndpointURL
+			req.MCPBearerToken = s.mcpBearerToken
+		}
+		s.mu.Unlock()
+
+		updated, turnID, err := s.driver.svc.StartCodexDriverTurn(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		s.mu.Lock()
+		if tid := strings.TrimSpace(updated.ActiveNativeThreadID()); tid != "" {
+			s.nativeThreadID = tid
+		}
+		s.activeTurnID = turnID
+		s.mu.Unlock()
+		return turnID, nil
+	}
+
 	proc, rootPID, err := s.driver.ensureProcess(ctx)
 	if err != nil {
 		return "", err
@@ -494,6 +567,22 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 
 // SteerTurn steers an in-flight Codex turn via Turn.Steer (never thread/queue/add), or starts a new turn if idle.
 func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, bool, error) {
+	if s.driver != nil && s.driver.svc != nil {
+		if strings.TrimSpace(req.SessionID) == "" {
+			req.SessionID = s.sessionID
+		}
+		_, turnID, steered, err := s.driver.svc.SteerCodexDriverTurn(ctx, req)
+		if err != nil {
+			return "", false, err
+		}
+		s.mu.Lock()
+		if turnID != "" {
+			s.activeTurnID = turnID
+		}
+		s.mu.Unlock()
+		return turnID, steered, nil
+	}
+
 	s.mu.Lock()
 	expectedTurnID := strings.TrimSpace(req.TurnIDHint)
 	if expectedTurnID == "" {
@@ -536,6 +625,15 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 // InterruptTurn interrupts the active Codex turn and cleans up any lingering background test descendants
 // spawned under the app-server process since turn start via a single batched process-table diff.
 func (s *Session) InterruptTurn(ctx context.Context, turnID string) error {
+	if s.driver != nil && s.driver.svc != nil {
+		s.mu.Lock()
+		s.activeTurnID = ""
+		s.baselineDescendant = nil
+		sid := s.sessionID
+		s.mu.Unlock()
+		return s.driver.svc.InterruptCodexDriverTurn(ctx, sid)
+	}
+
 	s.mu.Lock()
 	effTurnID := strings.TrimSpace(turnID)
 	if effTurnID == "" {

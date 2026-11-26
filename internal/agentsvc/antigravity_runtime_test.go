@@ -2808,7 +2808,7 @@ func TestAntigravityContinueImmediatelyAfterServiceRestart(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	history := restarted.loadAntigravitySessionData(session.ID)
+	history := restarted.loadLocalHistory(localHistoryNamespaceAntigravity, session.ID)
 	if len(history.Turns) != 2 {
 		t.Fatalf("history has %d turns, want 2", len(history.Turns))
 	}
@@ -3211,13 +3211,13 @@ func TestAntigravityMidTurnHydrateDoesNotDuplicateUserMessageOrLeakEnvelope(t *t
 		t.Fatalf("expected clean user text %q mid-turn, got %+v", wantPrompt, hydMid.Turns[0].Items)
 	}
 	// Disk history must remain empty while Turn 1 is still active (no mid-turn poisoning).
-	if histMid := svc.loadAntigravitySessionData(sess.ID); len(histMid.Turns) != 0 {
+	if histMid := svc.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID); len(histMid.Turns) != 0 {
 		t.Fatalf("expected 0 persisted turns while Turn 1 still running, got %d", len(histMid.Turns))
 	}
 	// FirstUserMessages during Turn 1 must also return clean user text (not raw XML envelope).
 	curSess, _, _ := svc.store.FindSession(sess.ID)
-	if firstItem := svc.firstAntigravityUserMessage(curSess); firstItem == nil || firstItem.Text != wantPrompt {
-		t.Fatalf("expected clean firstAntigravityUserMessage mid-turn, got %+v", firstItem)
+	if firstItem, _ := svc.firstLocalUserMessage(curSess); firstItem == nil || firstItem.Text != wantPrompt {
+		t.Fatalf("expected clean firstLocalUserMessage mid-turn, got %+v", firstItem)
 	}
 
 	// Finish Turn 1 and confirm exactly 1 clean turn persisted on disk.
@@ -3257,53 +3257,25 @@ func TestAntigravityMidTurnHydrateDoesNotDuplicateUserMessageOrLeakEnvelope(t *t
 		t.Fatalf("expected empty string for image-only wrapped envelope, got %q", got)
 	}
 
-	// 3. Verify poisoned history on disk is deduplicated by loadAntigravitySessionData (used by fork,
-	//    rollback, revert, older-turns, and title regeneration) AND self-healed on disk by HydrateSession.
-	poisoned := svc.loadRawAntigravitySessionData(sess.ID)
-	realTurn := poisoned.Turns[0]
-	poisoned.Turns = []HydrateTurn{
-		{
-			TurnID:      threadID + "-turn-1",
-			Status:      "completed",
-			StartedAtMs: realTurn.StartedAtMs - 288,
-			Items: []TurnItem{{
-				ID:     threadID + "-turn-1-u-1",
-				Kind:   "user",
-				Text:   rawTranscriptEnvelope,
-				Status: "completed",
-			}},
-		},
-		realTurn,
+	// 3. Verify ForkSession and RollbackSession operate cleanly on unified persisted history.
+	stored := svc.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	if len(stored.Turns) != 1 {
+		t.Fatalf("expected 1 persisted turn on disk, got %d", len(stored.Turns))
 	}
-	svc.saveAntigravitySessionData(sess.ID, poisoned)
-
-	if cleanRead := svc.loadAntigravitySessionData(sess.ID); len(cleanRead.Turns) != 1 || cleanRead.Turns[0].TurnID != realTurn.TurnID {
-		t.Fatalf("expected loadAntigravitySessionData to deduplicate shadow turn, got %+v", cleanRead.Turns)
-	}
+	realTurn := stored.Turns[0]
 	forkedSess, _, err := svc.ForkSession(ctx, ForkSessionOptions{SessionID: sess.ID, Title: "Forked Clean"})
 	if err != nil {
 		t.Fatalf("ForkSession: %v", err)
 	}
-	if forkHist := svc.loadRawAntigravitySessionData(forkedSess.ID); len(forkHist.Turns) != 1 || forkHist.Turns[0].TurnID != realTurn.TurnID {
-		t.Fatalf("expected forked session to inherit 1 clean turn (not shadow duplicate), got %+v", forkHist.Turns)
+	if forkHist := svc.loadLocalHistory(localHistoryNamespaceAntigravity, forkedSess.ID); len(forkHist.Turns) != 1 || forkHist.Turns[0].TurnID != realTurn.TurnID {
+		t.Fatalf("expected forked session to inherit 1 clean turn, got %+v", forkHist.Turns)
 	}
 	rbHyd, err := svc.RollbackSession(ctx, forkedSess.ID, 1)
 	if err != nil {
 		t.Fatalf("RollbackSession: %v", err)
 	}
 	if len(rbHyd.Turns) != 0 {
-		t.Fatalf("expected rolling back 1 turn to leave 0 turns (not shadow turn), got %+v", rbHyd.Turns)
-	}
-
-	hydHealed, err := svc.HydrateSession(ctx, sess.ID)
-	if err != nil {
-		t.Fatalf("HydrateSession self-heal: %v", err)
-	}
-	if len(hydHealed.Turns) != 1 || hydHealed.Turns[0].TurnID != realTurn.TurnID {
-		t.Fatalf("expected self-heal to drop duplicate synthetic transcript turn, got %+v", hydHealed.Turns)
-	}
-	if healedDisk := svc.loadRawAntigravitySessionData(sess.ID); len(healedDisk.Turns) != 1 {
-		t.Fatalf("expected healed history persisted to disk with 1 turn, got %d", len(healedDisk.Turns))
+		t.Fatalf("expected rolling back 1 turn to leave 0 turns, got %+v", rbHyd.Turns)
 	}
 }
 
@@ -3452,7 +3424,7 @@ func TestAntigravityBackgroundTaskDetachedAndOutOfTurnWakeup(t *testing.T) {
 	})
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		h := svc.loadAntigravitySessionData(sess.ID)
+		h := svc.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
 		if len(h.Turns) == 1 {
 			settled := false
 			for _, it := range h.Turns[0].Items {
@@ -3466,7 +3438,7 @@ func TestAntigravityBackgroundTaskDetachedAndOutOfTurnWakeup(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	hAfterBG := svc.loadAntigravitySessionData(sess.ID)
+	hAfterBG := svc.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
 	foundSettledBG := false
 	for _, it := range hAfterBG.Turns[0].Items {
 		if it.ID == "call_bg_1" && it.Status == "completed" && it.Output == "BG_OK\n" {
@@ -5058,7 +5030,7 @@ func TestAntigravityRollbackCountsUserTurnsAcrossOutOfTurnWakeups(t *testing.T) 
 		t.Fatalf("CreateSession: %v", err)
 	}
 
-	svc.saveAntigravitySessionData(sess.ID, persistedAntigravitySessionData{
+	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID:  sess.ID,
 		TokenUsage: &TokenUsageSnapshot{LastTurnTotalTokens: 1200},
 		Turns: []HydrateTurn{
@@ -5902,7 +5874,7 @@ func TestAntigravityPromptNeutralizesHandoffSlashCommandsAndStripsGoalComplete(t
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		hist := svc.loadAntigravitySessionData(sess.ID)
+		hist := svc.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
 		if len(hist.Turns) > 0 && hist.Turns[0].Status == "completed" {
 			break
 		}
@@ -5932,7 +5904,7 @@ func TestAntigravityPromptNeutralizesHandoffSlashCommandsAndStripsGoalComplete(t
 	}
 
 	// 2. Stored user turn preserves raw prompt, and stored assistant turn strips <!-- GOAL_COMPLETE -->.
-	hist := svc.loadAntigravitySessionData(sess.ID)
+	hist := svc.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
 	if len(hist.Turns) != 1 {
 		t.Fatalf("expected 1 persisted turn, got %d", len(hist.Turns))
 	}
@@ -5960,7 +5932,7 @@ func TestAntigravityPromptNeutralizesHandoffSlashCommandsAndStripsGoalComplete(t
 	}
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		hist2 := svc.loadAntigravitySessionData(sess.ID)
+		hist2 := svc.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
 		if len(hist2.Turns) >= 2 && hist2.Turns[1].Status == "completed" {
 			break
 		}

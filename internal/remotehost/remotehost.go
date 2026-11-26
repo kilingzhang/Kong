@@ -1,3 +1,5 @@
+// Package remotehost bridges native macOS screen capture, input injection, and TCC checks.
+// Active spec: docs/specs/remote-desktop-and-permissions.md
 package remotehost
 
 import (

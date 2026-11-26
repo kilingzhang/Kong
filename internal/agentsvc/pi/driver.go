@@ -25,6 +25,8 @@ var (
 
 // Options configures the native Pi RPC ProviderDriver (`pi --mode rpc`).
 type Options struct {
+	// Service optionally backs local history hydration and session forking through HistoryProvider / SessionForkDriver.
+	Service *agentsvc.Service
 	// ExecutablePath optionally pins the `pi` binary path.
 	ExecutablePath string
 	// ResolveExecutablePath dynamically resolves the user's configured/detected `pi` binary.
@@ -43,6 +45,7 @@ const defaultPiIdleTimeout = 30 * time.Minute
 
 // Driver implements agentsvc.ProviderDriver for Pi Coding Agent via native `pi --mode rpc` JSONL.
 type Driver struct {
+	svc          *agentsvc.Service
 	exePath      string
 	resolveExe   func(ctx context.Context) string
 	factory      TransportFactory
@@ -65,6 +68,7 @@ func NewDriver(opts Options) *Driver {
 		idleTimeout = defaultPiIdleTimeout
 	}
 	return &Driver{
+		svc:                  opts.Service,
 		exePath:              strings.TrimSpace(opts.ExecutablePath),
 		resolveExe:           opts.ResolveExecutablePath,
 		factory:              opts.TransportFactory,

@@ -4,19 +4,10 @@ package agentsvc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
 )
-
-type persistedACPSessionData struct {
-	SessionID  string              `json:"session_id"`
-	ThreadID   string              `json:"thread_id,omitempty"`
-	Turns      []HydrateTurn       `json:"turns,omitempty"`
-	TokenUsage *TokenUsageSnapshot `json:"token_usage,omitempty"`
-	TurnDiff   string              `json:"turn_diff,omitempty"`
-}
 
 func isNonAntigravityACPEngine(engine string) bool {
 	switch NormalizeEngine(engine) {
@@ -31,8 +22,11 @@ func (s *Service) usesSharedAntigravityRuntime(sess Session) bool {
 	if sess.EffectiveEngine() != EngineAntigravity {
 		return false
 	}
-	drv, hasDrv := s.Driver(DriverACP)
-	return s.agyConnFactory != nil || !hasDrv || isSharedAntigravityDriver(drv)
+	drv, ok := s.DriverForProfile(sess.UserSelection)
+	if !ok || drv == nil {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(drv.Name()), DriverAntigravity)
 }
 
 func (s *Service) isGenericACPSession(sess Session) bool {
@@ -47,172 +41,19 @@ func (s *Service) isGenericACPSession(sess Session) bool {
 	return isNonAntigravityACPEngine(sess.EffectiveEngine())
 }
 
-func cloneACPSessionData(in persistedACPSessionData) persistedACPSessionData {
-	out := persistedACPSessionData{
-		SessionID:  in.SessionID,
-		ThreadID:   in.ThreadID,
-		TokenUsage: cloneTokenUsage(in.TokenUsage),
-		TurnDiff:   in.TurnDiff,
-	}
-	if len(in.Turns) > 0 {
-		out.Turns = make([]HydrateTurn, len(in.Turns))
-		for i, t := range in.Turns {
-			out.Turns[i] = cloneTurnForBudget(t)
-		}
-	}
-	return out
+// HydrateACPDriverSession hydrates a generic ACP/Pi session via the unified HistoryProvider contract.
+func (s *Service) HydrateACPDriverSession(ctx context.Context, sess Session) (HydrateResult, error) {
+	return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceACP)
 }
 
-func (s *Service) loadACPSessionData(sessionID string) persistedACPSessionData {
-	cleanKey := validSessionHistoryKey(sessionID)
-	if s.db == nil || cleanKey == "" {
-		s.acpHistMu.Lock()
-		mem, ok := s.acpMemHistory[sessionID]
-		s.acpHistMu.Unlock()
-		if ok {
-			return cloneACPSessionData(mem)
-		}
-		return persistedACPSessionData{SessionID: sessionID}
-	}
-	raw, updatedAtMs, exists, getErr := s.db.GetEngineSessionState("acp", cleanKey)
-	s.acpHistMu.Lock()
-	genBefore := s.acpHistSaveGen
-	if getErr == nil && exists {
-		stamp := sessionDiskFileStamp{modTimeUnixNano: updatedAtMs, size: int64(len(raw))}
-		if cur, ok := s.acpMemHistoryStamp[sessionID]; ok && cur == stamp {
-			if mem, hasMem := s.acpMemHistory[sessionID]; hasMem {
-				s.acpHistMu.Unlock()
-				return cloneACPSessionData(mem)
-			}
-		}
-	} else if getErr != nil {
-		if mem, hasMem := s.acpMemHistory[sessionID]; hasMem {
-			s.acpHistMu.Unlock()
-			return cloneACPSessionData(mem)
-		}
-	}
-	s.acpHistMu.Unlock()
-	if getErr != nil || !exists {
-		return persistedACPSessionData{SessionID: sessionID}
-	}
-	var doc persistedACPSessionData
-	if json.Unmarshal([]byte(raw), &doc) == nil {
-		stamp := sessionDiskFileStamp{modTimeUnixNano: updatedAtMs, size: int64(len(raw))}
-		s.acpHistMu.Lock()
-		if s.acpHistSaveGen == genBefore {
-			if s.acpMemHistory == nil {
-				s.acpMemHistory = make(map[string]persistedACPSessionData)
-			}
-			if s.acpMemHistoryStamp == nil {
-				s.acpMemHistoryStamp = make(map[string]sessionDiskFileStamp)
-			}
-			if len(s.acpMemHistory) >= maxCachedSessionDiskHistories {
-				if _, exists := s.acpMemHistory[sessionID]; !exists {
-					for k := range s.acpMemHistory {
-						delete(s.acpMemHistory, k)
-						delete(s.acpMemHistoryStamp, k)
-						break
-					}
-				}
-			}
-			s.acpMemHistory[sessionID] = cloneACPSessionData(doc)
-			s.acpMemHistoryStamp[sessionID] = stamp
-		}
-		s.acpHistMu.Unlock()
-		return doc
-	}
-	s.acpHistMu.Lock()
-	mem, ok := s.acpMemHistory[sessionID]
-	s.acpHistMu.Unlock()
-	if ok {
-		return cloneACPSessionData(mem)
-	}
-	return persistedACPSessionData{SessionID: sessionID}
+// LoadACPDriverTurns loads persisted generic ACP/Pi turns via the unified HistoryProvider contract.
+func (s *Service) LoadACPDriverTurns(_ context.Context, sess Session) (HistorySnapshot, error) {
+	return s.loadLocalHistorySnapshot(localHistoryNamespaceACP, sess, ""), nil
 }
 
-func (s *Service) saveACPSessionData(sessionID string, doc persistedACPSessionData) {
-	doc.SessionID = sessionID
-	s.acpHistMu.Lock()
-	defer s.acpHistMu.Unlock()
-	s.acpHistSaveGen++
-	if s.acpMemHistory == nil {
-		s.acpMemHistory = make(map[string]persistedACPSessionData)
-	}
-	cleanKey := validSessionHistoryKey(sessionID)
-	if s.db != nil && cleanKey != "" && len(s.acpMemHistory) >= maxCachedSessionDiskHistories {
-		if _, exists := s.acpMemHistory[sessionID]; !exists {
-			for k := range s.acpMemHistory {
-				delete(s.acpMemHistory, k)
-				delete(s.acpMemHistoryStamp, k)
-				break
-			}
-		}
-	}
-	s.acpMemHistory[sessionID] = cloneACPSessionData(doc)
-	if s.db != nil && cleanKey != "" {
-		if raw, err := json.Marshal(doc); err == nil {
-			nowMs := s.currentTime().UnixMilli()
-			if s.db.PutEngineSessionState("acp", cleanKey, string(raw), nowMs) == nil {
-				if s.acpMemHistoryStamp == nil {
-					s.acpMemHistoryStamp = make(map[string]sessionDiskFileStamp)
-				}
-				s.acpMemHistoryStamp[sessionID] = sessionDiskFileStamp{
-					modTimeUnixNano: nowMs,
-					size:            int64(len(raw)),
-				}
-				return
-			}
-		}
-		delete(s.acpMemHistoryStamp, sessionID)
-	}
-}
-
-func (s *Service) deleteACPSessionHistory(sess Session) {
-	s.acpHistMu.Lock()
-	s.acpHistSaveGen++
-	delete(s.acpMemHistory, sess.ID)
-	delete(s.acpMemHistoryStamp, sess.ID)
-	if s.db != nil {
-		if cleanKey := validSessionHistoryKey(sess.ID); cleanKey != "" {
-			_ = s.db.DeleteEngineSessionState("acp", cleanKey)
-		}
-	}
-	s.acpHistMu.Unlock()
-}
-
-func (s *Service) hydrateACPSession(ctx context.Context, sess Session) (HydrateResult, error) {
-	_ = ctx
-	sess.PendingCount = s.pendingCountForSession(sess.ID)
-	hist := s.loadACPSessionData(sess.ID)
-	turns := make([]HydrateTurn, len(hist.Turns))
-	for i, t := range hist.Turns {
-		turns[i] = cloneTurnForBudget(t)
-	}
-	turns, _ = s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), turns)
-	turns = s.overlayPersistedSchedulerEvents(sess.ID, turns)
-	stripConversationContextFromTurns(turns, sess)
-
-	usage := s.tokenUsageForSession(sess.ID)
-	if usage == nil && hist.TokenUsage != nil {
-		usage = cloneTokenUsage(hist.TokenUsage)
-		s.seedTokenUsageIfAbsent(sess.ID, usage)
-	}
-	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
-	res := HydrateResult{
-		Session:          sess,
-		Turns:            turns,
-		ActiveTurnID:     s.activeTurn(sess.ID),
-		PendingRequests:  s.PendingRequests(sess.ID),
-		AnsweredInputs:   s.answeredInputsForSession(sess.ID),
-		QueuedTurns:      s.QueuedTurns(sess.ID),
-		TokenUsage:       usage,
-		TurnDiff:         firstNonEmptyString(s.sessionTurnDiff(sess.ID), hist.TurnDiff),
-		Goal:             cloneGoal(sess.Schedulers.Goal),
-		LastSeq:          s.SessionLastSeq(sess.ID),
-	}
-	res.PromptSuggestion = s.PromptSuggestionForHydrate(sess.ID, res)
-	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
-	return res, nil
+// ForkACPDriverSession forks a generic ACP/Pi session via the unified SessionForkDriver contract.
+func (s *Service) ForkACPDriverSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
+	return s.forkACPSession(ctx, sess, proj, opts)
 }
 
 // resolveSessionModelContextWindow returns the last known model context window for sessionID, or 0 if unknown.
@@ -265,7 +106,7 @@ func (s *Service) forkACPSession(ctx context.Context, sess Session, proj Project
 		title = forkPlaceholderTitle(sess.Title)
 	}
 
-	srcHist := s.loadACPSessionData(sess.ID)
+	srcHist := s.loadLocalHistory(localHistoryNamespaceACP, sess.ID)
 	allTurns := srcHist.Turns
 	if liveTurns, _ := s.overlayLiveStreamOnHydrate(sess.ID, "", allTurns); len(liveTurns) > len(allTurns) {
 		allTurns = liveTurns
@@ -304,7 +145,7 @@ func (s *Service) forkACPSession(ctx context.Context, sess Session, proj Project
 		return Session{}, IndexSnapshot{}, err
 	}
 	if len(forkedTurns) > 0 {
-		s.saveACPSessionData(forked.ID, persistedACPSessionData{
+		s.saveLocalHistory(localHistoryNamespaceACP, forked.ID, persistedSessionHistory{
 			SessionID: forked.ID,
 			ThreadID:  newNativeThreadID,
 			Turns:     forkedTurns,
@@ -379,9 +220,9 @@ func (s *Service) rollbackACPSession(ctx context.Context, sess Session, numTurns
 	if numTurns == 0 {
 		numTurns = 1
 	}
-	hist := s.loadACPSessionData(sess.ID)
+	hist := s.loadLocalHistory(localHistoryNamespaceACP, sess.ID)
 	if len(hist.Turns) == 0 {
-		return s.hydrateACPSession(ctx, sess)
+		return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceACP)
 	}
 	keep := len(hist.Turns) - int(numTurns)
 	if keep < 0 {
@@ -391,7 +232,7 @@ func (s *Service) rollbackACPSession(ctx context.Context, sess Session, numTurns
 }
 
 func (s *Service) revertACPSession(ctx context.Context, sess Session, beforeTurnID string) (HydrateResult, error) {
-	hist := s.loadACPSessionData(sess.ID)
+	hist := s.loadLocalHistory(localHistoryNamespaceACP, sess.ID)
 	keep := -1
 	for i, t := range hist.Turns {
 		if t.TurnID == beforeTurnID {
@@ -405,7 +246,7 @@ func (s *Service) revertACPSession(ctx context.Context, sess Session, beforeTurn
 	return s.applyACPRewind(ctx, sess, hist, keep)
 }
 
-func (s *Service) applyACPRewind(ctx context.Context, sess Session, hist persistedACPSessionData, keep int) (HydrateResult, error) {
+func (s *Service) applyACPRewind(ctx context.Context, sess Session, hist persistedSessionHistory, keep int) (HydrateResult, error) {
 	s.closeLiveProviderSession(sess.ID)
 	s.firstMessages.invalidate(sess.ID)
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
@@ -420,7 +261,7 @@ func (s *Service) applyACPRewind(ctx context.Context, sess Session, hist persist
 	if keep == 0 {
 		hist.TokenUsage = nil
 	}
-	s.saveACPSessionData(sess.ID, hist)
+	s.saveLocalHistory(localHistoryNamespaceACP, sess.ID, hist)
 
 	handoffCtx := BuildPortableHistoryHandoff(
 		"rewind_history",
@@ -458,5 +299,5 @@ func (s *Service) applyACPRewind(ctx context.Context, sess Session, hist persist
 		SessionID: sess.ID,
 		ThreadID:  oldThreadID,
 	})
-	return s.hydrateACPSession(ctx, sess)
+	return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceACP)
 }

@@ -98,14 +98,14 @@ type inflightScan struct {
 // Service scans local AI coding transcripts, computes priced usage buckets,
 // caches incremental scan state, and surfaces live provider quota limits.
 type Service struct {
-	stateDir          string
-	hostID            string
-	homeDir           string
-	env               map[string]string
-	httpClient        *http.Client
-	allowNetworkFetch bool
-	tierResolver      ServiceTierResolver
-	limitsProvider    LimitsProvider
+	stateDir             string
+	hostID               string
+	homeDir              string
+	env                  map[string]string
+	httpClient           *http.Client
+	allowNetworkFetch    bool
+	tierResolver         ServiceTierResolver
+	limitsProvider       LimitsProvider
 	codexRedeemFunc      CodexRedeemFunc
 	claudeBin            string
 	claudeBinResolver    func(ctx context.Context) string
@@ -113,52 +113,52 @@ type Service struct {
 	grokBin              string
 	grokBinResolver      func(ctx context.Context) string
 	now                  func() time.Time
-	agyOAuthURL       string
-	agyAPIEndpoints   []string
-	agyKeychainRead   func(ctx context.Context) (string, error)
+	agyOAuthURL          string
+	agyAPIEndpoints      []string
+	agyKeychainRead      func(ctx context.Context) (string, error)
 
-	mu                  sync.Mutex
-	scanMu              sync.Mutex
-	redeemMu            sync.Mutex
-	settings            UsageSettings
-	fileCache           map[string]*cachedTranscriptFile
-	antigravityCache    map[string]*cachedAntigravityDB
-	openCodeCache       map[string]*cachedOpenCodeDB
-	openCodeRowCache    map[string]*openCodeTableRowCache
-	agyTokenCache       map[string]*antigravityCachedToken
-	agyLastLimits       []ProviderAccountLimits
-	agyLimitsAt         time.Time
-	cursorCache         map[string]*cursorAccountCacheEntry
-	cursorLastFail      map[string]time.Time
-	cursorCacheLoaded   bool
-	cursorSessions      map[string]*cursorSession
-	cursorLastLimits    []ProviderAccountLimits
-	cursorLimitsAt      time.Time
+	mu                      sync.Mutex
+	scanMu                  sync.Mutex
+	redeemMu                sync.Mutex
+	settings                UsageSettings
+	fileCache               map[string]*cachedTranscriptFile
+	antigravityCache        map[string]*cachedAntigravityDB
+	openCodeCache           map[string]*cachedOpenCodeDB
+	openCodeRowCache        map[string]*openCodeTableRowCache
+	agyTokenCache           map[string]*antigravityCachedToken
+	agyLastLimits           []ProviderAccountLimits
+	agyLimitsAt             time.Time
+	cursorCache             map[string]*cursorAccountCacheEntry
+	cursorLastFail          map[string]time.Time
+	cursorCacheLoaded       bool
+	cursorSessions          map[string]*cursorSession
+	cursorLastLimits        []ProviderAccountLimits
+	cursorLimitsAt          time.Time
 	claudeLastLimits        []ProviderAccountLimits
 	claudeLimitsAt          time.Time
 	claudeProbedCLIVer      string
 	claudePendingRedeemReqs map[string]string // creditID -> idempotent request_id across unsettled failures
-	grokRefreshMu       sync.Mutex
-	grokLastLimits      []ProviderAccountLimits
-	grokLimitsAt        time.Time
-	grokMemToken        *grokCachedToken
-	grokFailedRefreshFP string
-	openCodeLastLimits  []ProviderAccountLimits
-	openCodeLimitsAt    time.Time
-	hubLastLimits       []ProviderAccountLimits
-	hubLastErrors       []string
-	hubLimitsAt         time.Time
-	cacheLoaded         bool
-	cacheDirty          bool
-	cacheSaving         bool
-	cacheFlushDone      chan struct{}
-	asyncCacheThreshold int
-	coveredSinceMs      *int64
-	rates               RateTable
-	pricing             UsagePricing
-	ratesLoadedAt       time.Time
-	lastRefreshAt       time.Time
-	inflight            map[string]*inflightScan
+	grokRefreshMu           sync.Mutex
+	grokLastLimits          []ProviderAccountLimits
+	grokLimitsAt            time.Time
+	grokMemToken            *grokCachedToken
+	grokFailedRefreshFP     string
+	openCodeLastLimits      []ProviderAccountLimits
+	openCodeLimitsAt        time.Time
+	hubLastLimits           []ProviderAccountLimits
+	hubLastErrors           []string
+	hubLimitsAt             time.Time
+	cacheLoaded             bool
+	cacheDirty              bool
+	cacheSaving             bool
+	cacheFlushDone          chan struct{}
+	asyncCacheThreshold     int
+	coveredSinceMs          *int64
+	rates                   RateTable
+	pricing                 UsagePricing
+	ratesLoadedAt           time.Time
+	lastRefreshAt           time.Time
+	inflight                map[string]*inflightScan
 }
 
 // New creates a usage service rooted at opts.StateDir.
@@ -183,14 +183,14 @@ func New(opts Options) (*Service, error) {
 		agyKeychainRead = readAntigravityKeychain
 	}
 	s := &Service{
-		stateDir:          strings.TrimSpace(opts.StateDir),
-		hostID:            hostID,
-		homeDir:           home,
-		env:               maps.Clone(opts.Env),
-		httpClient:        opts.HTTPClient,
-		allowNetworkFetch: opts.AllowNetworkFetch,
-		tierResolver:      opts.ServiceTierResolver,
-		limitsProvider:    opts.LimitsProvider,
+		stateDir:             strings.TrimSpace(opts.StateDir),
+		hostID:               hostID,
+		homeDir:              home,
+		env:                  maps.Clone(opts.Env),
+		httpClient:           opts.HTTPClient,
+		allowNetworkFetch:    opts.AllowNetworkFetch,
+		tierResolver:         opts.ServiceTierResolver,
+		limitsProvider:       opts.LimitsProvider,
 		codexRedeemFunc:      opts.CodexRedeemFunc,
 		claudeBin:            strings.TrimSpace(opts.ClaudeBinaryPath),
 		claudeBinResolver:    opts.ClaudeBinaryResolver,
@@ -198,19 +198,19 @@ func New(opts Options) (*Service, error) {
 		grokBin:              strings.TrimSpace(opts.GrokBinaryPath),
 		grokBinResolver:      opts.GrokBinaryResolver,
 		now:                  nowFn,
-		agyOAuthURL:       strings.TrimSpace(opts.AntigravityOAuthURL),
-		agyAPIEndpoints:   append([]string(nil), opts.AntigravityAPIEndpoints...),
-		agyKeychainRead:   agyKeychainRead,
-		settings:          UsageSettings{RetentionDays: DefaultRetentionDays},
-		fileCache:         make(map[string]*cachedTranscriptFile),
-		antigravityCache:  make(map[string]*cachedAntigravityDB),
-		openCodeCache:     make(map[string]*cachedOpenCodeDB),
-		openCodeRowCache:  make(map[string]*openCodeTableRowCache),
-		agyTokenCache:     make(map[string]*antigravityCachedToken),
-		cursorCache:       make(map[string]*cursorAccountCacheEntry),
-		cursorLastFail:    make(map[string]time.Time),
-		cursorSessions:    make(map[string]*cursorSession),
-		inflight:          make(map[string]*inflightScan),
+		agyOAuthURL:          strings.TrimSpace(opts.AntigravityOAuthURL),
+		agyAPIEndpoints:      append([]string(nil), opts.AntigravityAPIEndpoints...),
+		agyKeychainRead:      agyKeychainRead,
+		settings:             UsageSettings{RetentionDays: DefaultRetentionDays},
+		fileCache:            make(map[string]*cachedTranscriptFile),
+		antigravityCache:     make(map[string]*cachedAntigravityDB),
+		openCodeCache:        make(map[string]*cachedOpenCodeDB),
+		openCodeRowCache:     make(map[string]*openCodeTableRowCache),
+		agyTokenCache:        make(map[string]*antigravityCachedToken),
+		cursorCache:          make(map[string]*cursorAccountCacheEntry),
+		cursorLastFail:       make(map[string]time.Time),
+		cursorSessions:       make(map[string]*cursorSession),
+		inflight:             make(map[string]*inflightScan),
 	}
 	if err := s.loadSettingsLocked(); err != nil {
 		return nil, err
@@ -642,10 +642,6 @@ func (s *Service) shouldSyncSaveScanCacheLocked() bool {
 		}
 	}
 	return true
-}
-
-func (s *Service) saveScanCacheLocked() {
-	s.scheduleSaveScanCacheLocked()
 }
 
 func (s *Service) scheduleSaveScanCacheLocked() {

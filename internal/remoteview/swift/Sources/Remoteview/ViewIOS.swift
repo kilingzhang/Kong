@@ -233,6 +233,9 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
             self?.emitKey(kind: "key_up", keyCode: 51, modifiers: [])
         }
         keyProxy.onHardwareKey = { [weak self] code, down, mods in
+            if down {
+                self?.keyProxy.resetBuffer()
+            }
             self?.requestControlIfNeeded()
             self?.emitKey(kind: down ? "key_down" : "key_up", keyCode: code, modifiers: mods)
         }
@@ -1640,6 +1643,9 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     }
 
     private func emitPointer(kind: String, point: CGPoint, button: String, clicks: Int) {
+        if kind == "mouse_down" {
+            keyProxy.resetBuffer()
+        }
         emit(InputAction(
             kind: kind,
             x: Double(point.x),

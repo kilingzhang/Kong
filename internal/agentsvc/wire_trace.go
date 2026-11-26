@@ -23,17 +23,17 @@ import (
 )
 
 const (
-	wireTraceDefaultLimit           = 250
-	wireTraceMaxRetained            = 400
-	wireTraceMaxRetainedTurnsRaw    = 16
-	wireTraceMaxEntriesPerTurn      = 180
-	wireTraceMaxOverviewTurns       = 500
-	wireTraceMaxContentBytes        = 48 * 1024
-	wireTraceOverviewContentCap     = 4 * 1024
-	wireTraceOverviewInlineBudget   = 320 * 1024
-	wireTraceMaxResponseBytes       = 700 * 1024 // comfortably below kongd.MaxMessageBytes (1 MiB)
-	wireTraceMaxPreviewRunes        = 160
-	wireTraceMaxRPCRing             = 64
+	wireTraceDefaultLimit         = 250
+	wireTraceMaxRetained          = 400
+	wireTraceMaxRetainedTurnsRaw  = 16
+	wireTraceMaxEntriesPerTurn    = 180
+	wireTraceMaxOverviewTurns     = 500
+	wireTraceMaxContentBytes      = 48 * 1024
+	wireTraceOverviewContentCap   = 4 * 1024
+	wireTraceOverviewInlineBudget = 320 * 1024
+	wireTraceMaxResponseBytes     = 700 * 1024 // comfortably below kongd.MaxMessageBytes (1 MiB)
+	wireTraceMaxPreviewRunes      = 160
+	wireTraceMaxRPCRing           = 64
 )
 
 var (
@@ -1083,29 +1083,6 @@ func buildRPCTailEntries(events []codexWireRPCEvent, baseSeq int) []CodexWireTra
 		})
 	}
 	return out
-}
-
-func mergeRolloutAndRPCEntries(rolloutEntries, rpcEntries []CodexWireTraceEntry, limit int) []CodexWireTraceEntry {
-	if len(rpcEntries) == 0 {
-		if len(rolloutEntries) > limit {
-			return rolloutEntries[len(rolloutEntries)-limit:]
-		}
-		return rolloutEntries
-	}
-	merged := make([]CodexWireTraceEntry, 0, len(rolloutEntries)+len(rpcEntries))
-	merged = append(merged, rolloutEntries...)
-	merged = append(merged, rpcEntries...)
-	sort.SliceStable(merged, func(i, j int) bool {
-		ti, tj := merged[i].Timestamp, merged[j].Timestamp
-		if ti != "" && tj != "" && ti != tj {
-			return ti < tj
-		}
-		return merged[i].Seq < merged[j].Seq
-	})
-	if len(merged) > limit {
-		merged = merged[len(merged)-limit:]
-	}
-	return merged
 }
 
 func advanceCodexRolloutSegmentLocked(state *codexWireRolloutState, segPath string, rateTable usagesvc.RateTable) error {

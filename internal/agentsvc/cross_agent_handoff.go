@@ -46,15 +46,6 @@ func (s *Service) warmHandoffEnabled() bool {
 	return strings.TrimSpace(os.Getenv("KONG_WARM_HANDOFF")) == "1"
 }
 
-// buildWarmOrFallbackHandoff builds a bounded cross-agent HandoffBundle. By default it uses
-// T3 Code-aligned zero-latency deterministic budgeted portable history (+ kong_thread_read
-// recovery notice) plus diff/files; when warm handoff is explicitly enabled (KONG_WARM_HANDOFF=1
-// or SetWarmHandoffEnabled(true)), it first attempts silent warm-cache sampling on the previous agent.
-func (s *Service) buildWarmOrFallbackHandoff(ctx context.Context, sess Session, proj Project, cwd string) HandoffBundle {
-	hb, _ := s.buildSwitchHandoffWithStrategy(ctx, sess, proj, cwd, "", TurnOptions{}, TransitionDecision{}, true)
-	return hb
-}
-
 func (s *Service) buildWarmOrFallbackHandoffForSwitch(
 	ctx context.Context,
 	sess Session,
@@ -158,31 +149,25 @@ func (s *Service) sampleWarmThreadHandoff(
 	if threadID == "" {
 		return "", errors.New("empty previous native thread id")
 	}
-	drvKey := strings.ToLower(strings.TrimSpace(prevBinding.Driver))
-	if srvID := strings.TrimSpace(prevBinding.ServerID); srvID != "" && !strings.EqualFold(srvID, "local") {
-		drvKey = DriverRemote
-	}
-
-	drv, hasDrv := s.Driver(drvKey)
-
-	// 1. Shared Antigravity ACP runtime: run silent prompt collector without emitting timeline items.
 	prevProf := ExecutionProfile{
 		Driver:             prevBinding.Driver,
 		ProviderInstanceID: prevBinding.ProviderInstanceID,
 		ServerID:           prevBinding.ServerID,
 	}
-	if drvKey == DriverACP && EngineForProfile(prevProf) == EngineAntigravity && (s.agyConnFactory != nil || !hasDrv || isSharedAntigravityDriver(drv)) {
-		return s.sampleAntigravityThreadHandoff(ctx, sess, proj, threadID, crossAgentHandoffPrompt)
+	drv, hasDrv := s.DriverForProfile(prevProf)
+	if !hasDrv || drv == nil {
+		return "", fmt.Errorf("provider driver %q unavailable for handoff sampling", prevProf.Driver)
 	}
-
-	// 2. ProviderDriver path (Claude, generic ACP, Remote, or custom test ProviderDriver):
-	// close any existing live session lock first, then run a silent read-only forked/resumed pass.
-	if hasDrv && (drvKey != DriverCodex || !isSharedCodexDriver(drv)) {
-		return s.sampleProviderDriverThreadHandoff(ctx, drv, sess, cwd, prevBinding, crossAgentHandoffPrompt)
+	if sampler, ok := drv.(HandoffSampler); ok {
+		return sampler.SampleHandoff(ctx, ProviderHandoffRequest{
+			Session: sess,
+			Project: proj,
+			Cwd:     cwd,
+			Binding: prevBinding,
+			Prompt:  crossAgentHandoffPrompt,
+		})
 	}
-
-	// 3. Built-in shared Codex app-server path: use side-effect-free `thread/sample` against the warm KV cache.
-	return s.sampleCodexThreadHandoff(ctx, threadID, crossAgentHandoffPrompt)
+	return s.sampleProviderDriverThreadHandoff(ctx, drv, sess, cwd, prevBinding, crossAgentHandoffPrompt)
 }
 
 func (s *Service) sampleCodexThreadHandoff(ctx context.Context, threadID, prompt string) (string, error) {

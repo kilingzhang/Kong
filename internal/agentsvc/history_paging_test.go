@@ -332,7 +332,7 @@ func TestHydratePaginatedTurnsPagesNewestFirstWithoutFullView(t *testing.T) {
 	tr := &hydratePageTransport{turnIDs: ids}
 	svc, proc := newHydratePageService(t, tr)
 
-	turns, truncated := svc.hydratePaginatedTurns(context.Background(), proc, "thr-page")
+	turns, truncated, _ := svc.hydratePaginatedTurnsWithPrev(context.Background(), proc, "thr-page")
 	if !truncated {
 		t.Fatal("expected older history to remain after a bounded initial hydrate")
 	}
@@ -689,7 +689,7 @@ func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc.saveAntigravitySessionData(sess.ID, persistedAntigravitySessionData{
+	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thread-live-boundary",
 		Turns: []HydrateTurn{

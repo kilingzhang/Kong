@@ -30,6 +30,8 @@ var (
 // Options configures the standard ACP stdio JSON-RPC ProviderDriver covering
 // agy/antigravity, kimi, grok, opencode, and pi.
 type Options struct {
+	// Service optionally backs local history hydration and session forking through HistoryProvider / SessionForkDriver.
+	Service *agentsvc.Service
 	// KongExecutable overrides the path to the `kong` binary used for `kong __internal mcp-bridge`.
 	KongExecutable string
 	ClientVersion  string
@@ -54,6 +56,7 @@ const defaultACPIdleTimeout = 30 * time.Minute
 
 // Driver implements agentsvc.ProviderDriver over standard ACP stdio JSON-RPC 2.0.
 type Driver struct {
+	svc          *agentsvc.Service
 	kongExe      string
 	clientVer    string
 	backends     map[string]BackendConfig
@@ -84,6 +87,7 @@ func NewDriver(opts Options) *Driver {
 		idleTimeout = defaultACPIdleTimeout
 	}
 	return &Driver{
+		svc:                opts.Service,
 		kongExe:            strings.TrimSpace(opts.KongExecutable),
 		clientVer:          strings.TrimSpace(opts.ClientVersion),
 		backends:           backends,
@@ -101,14 +105,6 @@ func NewDriver(opts Options) *Driver {
 // Name returns `"acp"`.
 func (d *Driver) Name() string {
 	return agentsvc.DriverACP
-}
-
-// UsesSharedAntigravityRuntime signals agentsvc.Service that production acp:antigravity
-// turns should run through Service's dedicated Antigravity ACP runtime (managed/custom agy
-// binary resolution, isolated GEMINI_HOME/settings.json, OAuth/keyring auth, and wire parity).
-// Other ACP backends and tests injecting a TransportFactory still run through Driver.
-func (d *Driver) UsesSharedAntigravityRuntime() bool {
-	return d != nil && d.factory == nil
 }
 
 func (d *Driver) resolveBackendSpec(ctx context.Context, cfg agentsvc.ProviderSessionConfig) (SpawnSpec, string, error) {

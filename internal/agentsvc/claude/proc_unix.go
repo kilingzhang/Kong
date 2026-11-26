@@ -3,17 +3,14 @@
 package claude
 
 import (
-	"bufio"
-	"bytes"
-	"context"
 	"errors"
 	"os/exec"
-	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"kong/internal/resourcediag"
 )
 
 func setProcessGroup(cmd *exec.Cmd) {
@@ -37,6 +34,7 @@ func KillProcessGroupTree(pgid int) {
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 }
 
+//archlint:keep cross-platform OS process-liveness helper invoked by driver_test.go
 func isProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -247,32 +245,21 @@ func (t *claudeDescendantTracker) pollLoop(stopCh chan struct{}) {
 }
 
 func sampleUnixProcessTable() []psProcRow {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = runtime.GOOS
-	out, err := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=,pgid=,lstart=").Output()
-	if err != nil {
+	entries, err := resourcediag.SnapshotProcessTable(false)
+	if err != nil || len(entries) == 0 {
 		return nil
 	}
-	var rows []psProcRow
-	sc := bufio.NewScanner(bytes.NewReader(out))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
+	rows := make([]psProcRow, 0, len(entries))
+	for _, e := range entries {
+		if e.PID <= 0 {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) < 4 {
-			continue
-		}
-		pid, err1 := strconv.Atoi(fields[0])
-		ppid, err2 := strconv.Atoi(fields[1])
-		pgid, err3 := strconv.Atoi(fields[2])
-		if err1 != nil || err2 != nil || err3 != nil || pid <= 0 {
-			continue
-		}
-		lstart := strings.Join(fields[3:], " ")
-		rows = append(rows, psProcRow{pid: pid, ppid: ppid, pgid: pgid, lstart: lstart})
+		rows = append(rows, psProcRow{
+			pid:    e.PID,
+			ppid:   e.PPID,
+			pgid:   e.PGID,
+			lstart: strconv.FormatInt(e.Started, 10),
+		})
 	}
 	return rows
 }

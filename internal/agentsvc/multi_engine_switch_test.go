@@ -60,7 +60,7 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 	}
 
 	// Persist interleaved turns across the 3 engine history stores.
-	svc.saveAntigravitySessionData(sess.ID, persistedAntigravitySessionData{
+	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thr-1",
 		Turns: []HydrateTurn{
@@ -84,7 +84,7 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 			},
 		},
 	})
-	svc.saveClaudeSessionData(sess.ID, persistedClaudeSessionData{
+	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "claude-thr-1",
 		Turns: []HydrateTurn{
@@ -99,7 +99,7 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 			},
 		},
 	})
-	svc.saveACPSessionData(sess.ID, persistedACPSessionData{
+	svc.saveLocalHistory(localHistoryNamespaceACP, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "oc-thr-1",
 		Turns: []HydrateTurn{
@@ -202,7 +202,7 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
-	svc.saveAntigravitySessionData(sess.ID, persistedAntigravitySessionData{
+	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thr-1",
 		Turns: []HydrateTurn{
@@ -243,7 +243,7 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
-	svc.saveClaudeSessionData(sess.ID, persistedClaudeSessionData{
+	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "claude-thr-2",
 		Turns: []HydrateTurn{
@@ -389,7 +389,7 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 		t.Fatalf("UpdateSession: %v", err)
 	}
 
-	svc.saveAntigravitySessionData(sess.ID, persistedAntigravitySessionData{
+	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thr-1",
 		Turns: []HydrateTurn{
@@ -407,7 +407,7 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 			},
 		},
 	})
-	svc.saveClaudeSessionData(sess.ID, persistedClaudeSessionData{
+	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "claude-thr-1",
 		Turns: []HydrateTurn{
@@ -419,7 +419,7 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 			},
 		},
 	})
-	svc.saveACPSessionData(sess.ID, persistedACPSessionData{
+	svc.saveLocalHistory(localHistoryNamespaceACP, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "oc-thr-1",
 		Turns: []HydrateTurn{
@@ -464,7 +464,7 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 			t.Fatalf("rbRes.Turns[%d] = %q, want %q", i, rbRes.Turns[i].TurnID, want)
 		}
 	}
-	if len(svc.loadACPSessionData(sess.ID).Turns) != 0 {
+	if len(svc.loadLocalHistory(localHistoryNamespaceACP, sess.ID).Turns) != 0 {
 		t.Fatalf("expected OpenCode ACP turns cleared after rollback")
 	}
 
@@ -476,10 +476,10 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 	if len(revRes.Turns) != 1 || revRes.Turns[0].TurnID != "turn-1-agy" {
 		t.Fatalf("expected only turn-1-agy after cross-engine revert, got %+v", revRes.Turns)
 	}
-	if len(svc.loadClaudeSessionData(sess.ID).Turns) != 0 {
+	if len(svc.loadLocalHistory(localHistoryNamespaceClaude, sess.ID).Turns) != 0 {
 		t.Fatalf("expected Claude turns trimmed after cross-engine revert")
 	}
-	if agyTurns := svc.loadAntigravitySessionData(sess.ID).Turns; len(agyTurns) != 1 || agyTurns[0].TurnID != "turn-1-agy" {
+	if agyTurns := svc.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID).Turns; len(agyTurns) != 1 || agyTurns[0].TurnID != "turn-1-agy" {
 		t.Fatalf("expected Antigravity turns trimmed to [turn-1-agy], got %+v", agyTurns)
 	}
 	if evs := svc.loadPersistedSchedulerEvents(sess.ID); len(evs) != 0 {

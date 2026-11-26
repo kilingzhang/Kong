@@ -1,5 +1,6 @@
 //go:build !ios && !android
 
+// Active spec: docs/specs/scheduling-and-sessions.md
 package agentsvc
 
 import (
@@ -21,10 +22,6 @@ const (
 	schedulerContextCloseTag         = "</kong_scheduler_context>"
 )
 
-type sharedCodexProcessDriver interface {
-	UsesSharedServiceProcess() bool
-}
-
 type managedProviderSession struct {
 	ps             ProviderSession
 	driverName     string
@@ -42,6 +39,7 @@ type managedProviderSession struct {
 	mcpEndpoint    string
 	mcpToken       string
 	toolsSig       string
+	caps           ProviderCapabilities
 }
 
 type selectionSwitchingSession interface {
@@ -921,14 +919,10 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 			blk.Content,
 		)
 	}
-	driverKey := strings.ToLower(strings.TrimSpace(effProfile.Driver))
-	if srvID := strings.TrimSpace(effProfile.ServerID); srvID != "" && !strings.EqualFold(srvID, "local") {
-		driverKey = DriverRemote
+	drv, hasDrv := s.DriverForProfile(effProfile)
+	if !hasDrv || drv == nil {
+		return sess, "", fmt.Errorf("provider driver %q is not registered", effProfile.Driver)
 	}
-
-	drv, hasDrv := s.Driver(driverKey)
-
-	toolsSig := visibleToolsSignature(visibleTools)
 
 	maybeEmitSwitchNotice := func(startedSess Session, startedTurnID string, startErr error) (Session, string, error) {
 		if startErr == nil && startedTurnID != "" && emitProviderSwitchNotice {
@@ -946,66 +940,24 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		return startedSess, startedTurnID, startErr
 	}
 
-	// Dedicated Antigravity ACP runtime: provides managed/custom agy binary resolution,
-	// isolated GEMINI_HOME/settings.json, OAuth/keyring auth, T3 Code wire parity, and MCP negotiation.
-	// Custom test ProviderDrivers (or acp.Driver with an explicit TransportFactory) still use ProviderDriver.
-	if driverKey == DriverACP && EngineForProfile(effProfile) == EngineAntigravity && (s.agyConnFactory != nil || !hasDrv || isSharedAntigravityDriver(drv)) {
-		s.closeLiveProviderSession(sessionID)
-		s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn)
-		agyOpts := opts
-		if plan.ProfileOverride != nil {
-			cp := plan.ProfileOverride.Clone()
-			agyOpts.ProfileOverride = &cp
-		}
-		if strings.TrimSpace(effProfile.Model) != "" {
-			agyOpts.Model = strings.TrimSpace(effProfile.Model)
-		}
-		if strings.TrimSpace(effProfile.Effort) != "" {
-			agyOpts.ReasoningEffort = strings.TrimSpace(effProfile.Effort)
-		}
-		if strings.TrimSpace(plan.RuntimeModeOverride) != "" {
-			agyOpts.runtimeModeOverride = effRuntime
-		}
-		if ap := strings.TrimSpace(effProfile.AppendPrompt); ap != "" {
-			agyOpts.appendPrompt = ap
-		}
-		agyOpts.AppendContext = append(slices.Clone(plan.AppendContext), plan.UserTurnContext...)
-		agyOpts.Handoff = handoff
-		agyPrompt := prompt
-		if prefix := strings.TrimSpace(plan.PromptPrefix); prefix != "" {
-			agyPrompt = prefix + "\n\n" + agyPrompt
-		}
-		resSess, resTurnID, resErr := s.startAntigravityTurn(ctx, sess, proj, agyPrompt, agyOpts, mcpEndpoint, mcpToken, toolsSig)
-		return maybeEmitSwitchNotice(resSess, resTurnID, resErr)
-	}
-
-	// Use ProviderDriver path for claude, acp, remote, or any non-shared/custom codex ProviderDriver.
-	if hasDrv && (driverKey != DriverCodex || !isSharedCodexDriver(drv)) {
-		resSess, resTurnID, resErr := s.startProviderDriverTurn(
-			ctx,
-			drv,
-			sess,
-			proj,
-			cwd,
-			prompt,
-			opts,
-			plan,
-			decision,
-			effProfile,
-			effRuntime,
-			handoff,
-			mcpEndpoint,
-			mcpToken,
-			visibleTools,
-			isScheduledOverride,
-		)
-		return maybeEmitSwitchNotice(resSess, resTurnID, resErr)
-	}
-
-	// Built-in shared Codex app-server path: close any previous non-Codex ProviderSession first.
-	s.closeLiveProviderSession(sessionID)
-	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn)
-	resSess, resTurnID, resErr := s.startCodexTurn(ctx, sess, proj, cwd, prompt, opts, plan, effProfile, effRuntime, handoff, isScheduledOverride, mcpEndpoint, mcpToken, toolsSig)
+	resSess, resTurnID, resErr := s.startProviderDriverTurn(
+		ctx,
+		drv,
+		sess,
+		proj,
+		cwd,
+		prompt,
+		opts,
+		plan,
+		decision,
+		effProfile,
+		effRuntime,
+		handoff,
+		mcpEndpoint,
+		mcpToken,
+		visibleTools,
+		isScheduledOverride,
+	)
 	return maybeEmitSwitchNotice(resSess, resTurnID, resErr)
 }
 
@@ -1202,24 +1154,11 @@ func (s *Service) HasActiveTurn(sessionID string) bool {
 	return s.isTurnActive(sessionID)
 }
 
-func isSharedCodexDriver(drv ProviderDriver) bool {
-	if drv == nil {
-		return false
-	}
-	sc, ok := drv.(sharedCodexProcessDriver)
-	return ok && sc.UsesSharedServiceProcess()
-}
-
-type sharedAntigravityProcessDriver interface {
-	UsesSharedAntigravityRuntime() bool
-}
-
-func isSharedAntigravityDriver(drv ProviderDriver) bool {
-	if drv == nil {
-		return false
-	}
-	sa, ok := drv.(sharedAntigravityProcessDriver)
-	return ok && sa.UsesSharedAntigravityRuntime()
+func (s *Service) hasExternalLiveProviderSession(sessionID string) bool {
+	s.providerMu.Lock()
+	managed := s.providerSessions[sessionID]
+	s.providerMu.Unlock()
+	return managed != nil && managed.ps != nil && managed.ps.Alive() && !managed.caps.DriverManagedTurnLifecycle
 }
 
 type mcpSessionToucher interface {
@@ -1357,7 +1296,6 @@ func (s *Service) startProviderDriverTurn(
 	cleanMedia = s.prepareSessionMediaForSend(sessionID, cleanMedia)
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
 
-	s.cancelClaudeIdleCompactionTimer(sessionID)
 	s.providerMu.Lock()
 	existing := s.providerSessions[sessionID]
 	s.providerMu.Unlock()
@@ -1367,6 +1305,7 @@ func (s *Service) startProviderDriverTurn(
 		err     error
 	)
 
+	caps := CapabilitiesForDriver(drv)
 	toolsSig := visibleToolsSignature(visibleTools)
 	resourceGroup := EngineForProfile(effProfile)
 	localProvider := !strings.EqualFold(strings.TrimSpace(drv.Name()), DriverRemote)
@@ -1380,11 +1319,6 @@ func (s *Service) startProviderDriverTurn(
 			}
 			_ = existing.ps.Close()
 		}
-		resumeAtTurnID := ""
-		if strings.EqualFold(strings.TrimSpace(drv.Name()), DriverClaude) && resumeID != "" {
-			hist := s.loadClaudeSessionData(sessionID)
-			resumeAtTurnID = strings.TrimSpace(hist.ResumeSessionAt)
-		}
 		cfg := ProviderSessionConfig{
 			SessionID:            sessionID,
 			ProviderInstanceID:   effProfile.ProviderInstanceID,
@@ -1393,7 +1327,6 @@ func (s *Service) startProviderDriverTurn(
 			RuntimeMode:          effRuntime,
 			Profile:              effProfile.Clone(),
 			ResumeNativeThreadID: resumeID,
-			ResumeAtTurnID:       resumeAtTurnID,
 			MCPEndpointURL:       mcpEndpoint,
 			MCPBearerToken:       mcpToken,
 			DynamicTools:         slices.Clone(visibleTools),
@@ -1413,6 +1346,9 @@ func (s *Service) startProviderDriverTurn(
 			OnApproval: func(aCtx context.Context, req ApprovalRequest) (RequestDecision, error) {
 				return s.handleDriverApproval(aCtx, sessionID, req)
 			},
+		}
+		if prep, ok := drv.(SessionTurnPrepHook); ok {
+			prep.BeforeTurnPrepare(ctx, sess, &cfg)
 		}
 		if localProvider {
 			cfg.ResourceEvent = s.resourceEvent
@@ -1441,6 +1377,7 @@ func (s *Service) startProviderDriverTurn(
 			mcpEndpoint:    mcpEndpoint,
 			mcpToken:       mcpToken,
 			toolsSig:       toolsSig,
+			caps:           caps,
 		}, nil
 	}
 
@@ -1518,12 +1455,27 @@ func (s *Service) startProviderDriverTurn(
 		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, err)
 	}
 
+	if prep, ok := drv.(SessionTurnPrepHook); ok && existing != nil && managed == existing {
+		prep.BeforeTurnPrepare(ctx, sess, nil)
+	}
+
 	s.providerMu.Lock()
 	if s.providerSessions == nil {
 		s.providerSessions = make(map[string]*managedProviderSession)
 	}
 	s.providerSessions[sessionID] = managed
 	s.providerMu.Unlock()
+
+	if caps.DriverManagedTurnLifecycle {
+		in := managedLifecycleTurnInput{
+			ps: managed.ps, sess: sess, prompt: prompt, opts: opts, plan: plan,
+			effProfile: effProfile, handoff: handoff, cleanAttachments: cleanAttachments,
+			cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
+			mcpEndpoint: mcpEndpoint, mcpToken: mcpToken, toolsSig: toolsSig,
+			isScheduledOverride: isScheduledOverride,
+		}
+		return s.startManagedLifecycleProviderTurn(ctx, in)
+	}
 
 	autoTitle := sess.Title
 	if strings.TrimSpace(autoTitle) == "" {
@@ -2778,6 +2730,9 @@ func (s *Service) interruptLiveProviderSession(ctx context.Context, sessionID st
 	if managed == nil || managed.ps == nil {
 		return false, nil
 	}
+	if managed.caps.DriverManagedTurnLifecycle {
+		return true, managed.ps.InterruptTurn(ctx, "")
+	}
 	turnID, queued := s.activeOrRequestInterrupt(sessionID)
 	s.cancelPendingRequestsForSession(sessionID, "cancelled")
 	if queued || turnID == "" {
@@ -2794,19 +2749,21 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 		model       string
 		effort      string
 		serviceTier string
+		caps        ProviderCapabilities
 	)
 	if managed != nil {
 		ps = managed.ps
 		model = managed.model
 		effort = managed.effort
 		serviceTier = managed.serviceTier
+		caps = managed.caps
 	}
 	s.providerMu.Unlock()
 	if ps == nil || !ps.Alive() {
 		return Session{}, "", false, false, nil
 	}
 	expectedTurnID := s.activeTurn(sess.ID)
-	if sess.Status != "running" || expectedTurnID == "" {
+	if !caps.DriverManagedTurnLifecycle && (sess.Status != "running" || expectedTurnID == "") {
 		return Session{}, "", false, false, nil
 	}
 	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
@@ -2819,6 +2776,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 		SessionID:      sess.ID,
 		TurnIDHint:     expectedTurnID,
 		Prompt:         orchestratorExecuteSteerDirective(sess, opts.Prompt),
+		RawPrompt:      opts.Prompt,
 		Model:          firstNonEmptyString(opts.Model, model),
 		Effort:         firstNonEmptyString(opts.ReasoningEffort, effort),
 		ServiceTier:    firstNonEmptyString(opts.ServiceTier, serviceTier),
@@ -2830,6 +2788,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 		Media:          cleanMedia,
 		Skills:         cleanSkills,
 		Mentions:       cleanMentions,
+		ExtraContext:   opts.ExtraContext,
 	}
 	turnID, steered, err := ps.SteerTurn(ctx, req)
 	if err != nil {
@@ -2837,6 +2796,13 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 	}
 	if turnID == "" {
 		turnID = expectedTurnID
+	}
+	if caps.DriverManagedTurnLifecycle {
+		if latest, _, ok := s.store.FindSession(sess.ID); ok {
+			sess = latest
+		}
+		sess.PendingCount = s.pendingCountForSession(sess.ID)
+		return sess, turnID, steered, true, nil
 	}
 	if steered && !strings.EqualFold(strings.TrimSpace(ps.Driver()), DriverRemote) {
 		if steeredItem, ok := buildTrackedProviderUserItem(

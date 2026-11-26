@@ -139,15 +139,6 @@ func (m *agyLoadedSessionMeta) clearPendingWakeup() {
 	m.pendingWakeupWatching = false
 }
 
-type persistedAntigravitySessionData struct {
-	SessionID          string              `json:"session_id"`
-	ThreadID           string              `json:"thread_id,omitempty"`
-	ExternalAppDataDir string              `json:"external_app_data_dir,omitempty"`
-	Turns              []HydrateTurn       `json:"turns,omitempty"`
-	TokenUsage         *TokenUsageSnapshot `json:"token_usage,omitempty"`
-	TurnDiff           string              `json:"turn_diff,omitempty"`
-}
-
 type agyCachedEditDiff struct {
 	changes   []FileChangeMeta
 	patchText string
@@ -410,25 +401,6 @@ func isAntigravityUnsupportedSkipPermissionsErr(err error) bool {
 		strings.Contains(msg, "unrecognized") ||
 		strings.Contains(msg, "flag provided") ||
 		strings.Contains(msg, "invalid")
-}
-
-func (s *Service) hasAntigravityBackgroundWorkLocked(now time.Time) bool {
-	if !s.hasAnyAntigravityClientLocked() {
-		return false
-	}
-	for _, byTool := range s.agyDetachedTools {
-		for _, ref := range byTool {
-			if ref != nil && !ref.isDaemon {
-				return true
-			}
-		}
-	}
-	for _, meta := range s.agyLoadedSessions {
-		if meta.pendingWakeupSessionID != "" && now.Before(meta.pendingWakeupUntil) {
-			return true
-		}
-	}
-	return false
 }
 
 type agyPendingWakeupCheck struct {
@@ -906,10 +878,6 @@ func (s *Service) addAntigravityActiveSessions(seen map[string]struct{}, now tim
 	return seen
 }
 
-func (s *Service) countActiveTurnsWithAntigravityBackground(seen map[string]struct{}, now time.Time) int {
-	return len(s.addAntigravityActiveSessions(seen, now))
-}
-
 func (s *Service) hasBackgroundWorkForSession(sessionID string, now time.Time) bool {
 	if s.providerBackgroundTaskCount(sessionID) > 0 {
 		return true
@@ -1058,111 +1026,6 @@ func validSessionHistoryKey(sessionID string) string {
 	return cleanKey
 }
 
-func (s *Service) loadRawAntigravitySessionData(sessionID string) persistedAntigravitySessionData {
-	cleanKey := validSessionHistoryKey(sessionID)
-	if s.db == nil || cleanKey == "" {
-		s.agyHistMu.Lock()
-		mem := s.agyMemHistory[sessionID]
-		s.agyHistMu.Unlock()
-		return cloneAntigravitySessionData(mem)
-	}
-	raw, updatedAtMs, exists, getErr := s.db.GetEngineSessionState("antigravity", cleanKey)
-	s.agyHistMu.Lock()
-	genBefore := s.agyHistSaveGen
-	if getErr == nil && exists {
-		stamp := sessionDiskFileStamp{modTimeUnixNano: updatedAtMs, size: int64(len(raw))}
-		if cur, ok := s.agyMemHistoryStamp[sessionID]; ok && cur == stamp {
-			if mem, hasMem := s.agyMemHistory[sessionID]; hasMem {
-				s.agyHistMu.Unlock()
-				return cloneAntigravitySessionData(mem)
-			}
-		}
-	} else if getErr != nil {
-		if mem, hasMem := s.agyMemHistory[sessionID]; hasMem {
-			s.agyHistMu.Unlock()
-			return cloneAntigravitySessionData(mem)
-		}
-	}
-	s.agyHistMu.Unlock()
-	if getErr != nil || !exists {
-		return persistedAntigravitySessionData{SessionID: sessionID}
-	}
-	var doc persistedAntigravitySessionData
-	if json.Unmarshal([]byte(raw), &doc) != nil {
-		return persistedAntigravitySessionData{SessionID: sessionID}
-	}
-	stamp := sessionDiskFileStamp{modTimeUnixNano: updatedAtMs, size: int64(len(raw))}
-	s.agyHistMu.Lock()
-	if s.agyHistSaveGen == genBefore {
-		if s.agyMemHistory == nil {
-			s.agyMemHistory = make(map[string]persistedAntigravitySessionData)
-		}
-		if s.agyMemHistoryStamp == nil {
-			s.agyMemHistoryStamp = make(map[string]sessionDiskFileStamp)
-		}
-		if len(s.agyMemHistory) >= maxCachedSessionDiskHistories {
-			if _, exists := s.agyMemHistory[sessionID]; !exists {
-				for k := range s.agyMemHistory {
-					delete(s.agyMemHistory, k)
-					delete(s.agyMemHistoryStamp, k)
-					break
-				}
-			}
-		}
-		s.agyMemHistory[sessionID] = cloneAntigravitySessionData(doc)
-		s.agyMemHistoryStamp[sessionID] = stamp
-	}
-	s.agyHistMu.Unlock()
-	return doc
-}
-
-func (s *Service) loadAntigravitySessionData(sessionID string) persistedAntigravitySessionData {
-	doc := s.loadRawAntigravitySessionData(sessionID)
-	if deduped, changed := dedupeAntigravityTranscriptShadowTurns(doc.Turns, doc.ThreadID); changed {
-		doc.Turns = deduped
-	}
-	sanitizeAntigravityTurnsControlComments(doc.Turns)
-	return doc
-}
-
-func (s *Service) saveAntigravitySessionData(sessionID string, doc persistedAntigravitySessionData) {
-	doc.SessionID = sessionID
-	s.agyHistMu.Lock()
-	defer s.agyHistMu.Unlock()
-	s.agyHistSaveGen++
-	if s.agyMemHistory == nil {
-		s.agyMemHistory = make(map[string]persistedAntigravitySessionData)
-	}
-	cleanKey := validSessionHistoryKey(sessionID)
-	if s.db != nil && cleanKey != "" && len(s.agyMemHistory) >= maxCachedSessionDiskHistories {
-		if _, exists := s.agyMemHistory[sessionID]; !exists {
-			for k := range s.agyMemHistory {
-				delete(s.agyMemHistory, k)
-				delete(s.agyMemHistoryStamp, k)
-				break
-			}
-		}
-	}
-	s.agyMemHistory[sessionID] = cloneAntigravitySessionData(doc)
-	if s.db == nil || cleanKey == "" {
-		return
-	}
-	if raw, err := json.Marshal(doc); err == nil {
-		nowMs := s.currentTime().UnixMilli()
-		if s.db.PutEngineSessionState("antigravity", cleanKey, string(raw), nowMs) == nil {
-			if s.agyMemHistoryStamp == nil {
-				s.agyMemHistoryStamp = make(map[string]sessionDiskFileStamp)
-			}
-			s.agyMemHistoryStamp[sessionID] = sessionDiskFileStamp{
-				modTimeUnixNano: nowMs,
-				size:            int64(len(raw)),
-			}
-			return
-		}
-	}
-	delete(s.agyMemHistoryStamp, sessionID)
-}
-
 func (s *Service) cleanupAntigravitySessionRuntime(ctx context.Context, sessionID, threadID string) {
 	var cancels []context.CancelFunc
 	s.agyRuntimeMu.Lock()
@@ -1204,35 +1067,8 @@ func (s *Service) cleanupAntigravitySessionRuntime(ctx context.Context, sessionI
 }
 
 func (s *Service) deleteAntigravitySessionHistory(sess Session) {
-	s.agyHistMu.Lock()
-	s.agyHistSaveGen++
-	delete(s.agyMemHistory, sess.ID)
-	delete(s.agyMemHistoryStamp, sess.ID)
-	if s.db != nil {
-		if cleanKey := validSessionHistoryKey(sess.ID); cleanKey != "" {
-			_ = s.db.DeleteEngineSessionState("antigravity", cleanKey)
-		}
-	}
-	s.agyHistMu.Unlock()
-
+	s.deleteLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
 	s.cleanupAntigravitySessionRuntime(context.Background(), sess.ID, sess.ActiveNativeThreadID())
-}
-
-func cloneAntigravitySessionData(in persistedAntigravitySessionData) persistedAntigravitySessionData {
-	out := persistedAntigravitySessionData{
-		SessionID:          in.SessionID,
-		ThreadID:           in.ThreadID,
-		ExternalAppDataDir: in.ExternalAppDataDir,
-		TokenUsage:         cloneTokenUsage(in.TokenUsage),
-		TurnDiff:           in.TurnDiff,
-	}
-	if len(in.Turns) > 0 {
-		out.Turns = make([]HydrateTurn, len(in.Turns))
-		for i, t := range in.Turns {
-			out.Turns[i] = cloneTurnForBudget(t)
-		}
-	}
-	return out
 }
 
 func (s *Service) antigravitySessionMediaDir(sessionID string) string {
@@ -1896,7 +1732,7 @@ func (s *Service) maybeStageImportedAntigravityDB(acpDir string, sess Session) {
 	if _, err := os.Stat(dstDB); err == nil {
 		return
 	}
-	hist := s.loadAntigravitySessionData(sess.ID)
+	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
 	srcDir := strings.TrimSpace(hist.ExternalAppDataDir)
 	if srcDir == "" {
 		return
@@ -3120,7 +2956,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 			}
 		} else if prevThreadID != "" && prevThreadID != threadID {
 			// Native thread rotated (e.g. fallback from stale external thread): carry budgeted portable history.
-			hist := s.loadAntigravitySessionData(sess.ID)
+			hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
 			if handoffCtx := BuildPortableHistoryHandoff("full_thread_summary", sess.ID, hist.Turns, liveBudgetIn); strings.TrimSpace(handoffCtx) != "" {
 				providerPrompt = neutralizeAntigravitySlashCommands(handoffCtx, allSlashCmds) + conversationContextSeparator + providerPrompt
 			}
@@ -4307,7 +4143,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	persistTurn := !ts.isOutOfTurn || len(finalItems) > 0 || errMsg != ""
 	var completedTurn HydrateTurn
 	if persistTurn {
-		hist := s.loadAntigravitySessionData(ts.sessionID)
+		hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, ts.sessionID)
 		hist.ThreadID = ts.threadID
 		if cumDiff != "" {
 			if hist.TurnDiff != "" {
@@ -4328,14 +4164,14 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 			ErrorMessage:  errMsg,
 			Items:         finalItems,
 		}
-		hist.Turns = append(hist.Turns, completedTurn)
-		hist.Turns, _ = dedupeAntigravityTranscriptShadowTurns(hist.Turns, ts.threadID)
-		s.saveAntigravitySessionData(ts.sessionID, hist)
+		hist.Turns = upsertPersistedTurn(hist.Turns, completedTurn)
+		sanitizeAntigravityTurnsControlComments(hist.Turns)
+		s.saveLocalHistory(localHistoryNamespaceAntigravity, ts.sessionID, hist)
 		if inspectedOutcome != nil && inspectedOutcome.ThreadBroken && !superseded && !resourcePaused {
 			s.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)
 		}
 	} else if inspectedOutcome != nil && inspectedOutcome.ThreadBroken && !superseded && !resourcePaused {
-		hist := s.loadAntigravitySessionData(ts.sessionID)
+		hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, ts.sessionID)
 		s.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)
 	}
 
@@ -4766,7 +4602,7 @@ func (s *Service) updatePersistedAntigravityTurnItem(sessionID, turnID string, u
 	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(turnID) == "" || strings.TrimSpace(updated.ID) == "" {
 		return
 	}
-	hist := s.loadAntigravitySessionData(sessionID)
+	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sessionID)
 	changed := false
 	for i := range hist.Turns {
 		if hist.Turns[i].TurnID != turnID {
@@ -4782,7 +4618,7 @@ func (s *Service) updatePersistedAntigravityTurnItem(sessionID, turnID string, u
 		break
 	}
 	if changed {
-		s.saveAntigravitySessionData(sessionID, hist)
+		s.saveLocalHistory(localHistoryNamespaceAntigravity, sessionID, hist)
 	}
 }
 

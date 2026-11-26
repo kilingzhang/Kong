@@ -1138,6 +1138,22 @@ func findMatchingTurnUserItem(items []TurnItem, id, text string) int {
 	return -1
 }
 
+func findMatchingTurnUserItemWithInput(items []TurnItem, live TurnItem) int {
+	if idx := findMatchingTurnUserItem(items, live.ID, live.Text); idx >= 0 {
+		return idx
+	}
+	if strings.TrimSpace(live.Text) != "" {
+		return -1
+	}
+	for i := range items {
+		it := &items[i]
+		if it.Kind == "user" && it.Phase != "steer" && strings.TrimSpace(it.Text) == "" && userItemsShareResourceInput(*it, live) {
+			return i
+		}
+	}
+	return -1
+}
+
 func turnHasPrimaryUserItem(items []TurnItem) bool {
 	for i := range items {
 		if items[i].Kind == "user" && items[i].Phase != "steer" {

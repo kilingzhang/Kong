@@ -52,7 +52,7 @@ func (ds *draftStore) Close() error {
 }
 
 func (d ComposerDraft) isEmpty() bool {
-	return strings.TrimSpace(d.Draft) == "" &&
+	return d.Draft == "" &&
 		strings.TrimSpace(d.EngineOverride) == "" &&
 		strings.TrimSpace(d.ModelOverride) == "" &&
 		strings.TrimSpace(d.EffortOverride) == "" &&
@@ -277,10 +277,17 @@ func (s *Service) PutDraft(in ComposerDraft) (ComposerDraft, bool, error) {
 
 	ds.mu.Lock()
 	ds.loadLocked()
-	if prev, ok := ds.entries[ck]; ok && draftContentEqual(prev, in) {
-		cp := cloneComposerDraft(prev)
-		ds.mu.Unlock()
-		return cp, false, nil
+	if prev, ok := ds.entries[ck]; ok {
+		if in.UpdatedAtMs > 0 && prev.UpdatedAtMs > 0 && in.UpdatedAtMs < prev.UpdatedAtMs {
+			cp := cloneComposerDraft(prev)
+			ds.mu.Unlock()
+			return cp, false, nil
+		}
+		if draftContentEqual(prev, in) {
+			cp := cloneComposerDraft(prev)
+			ds.mu.Unlock()
+			return cp, false, nil
+		}
 	}
 	if in.UpdatedAtMs <= 0 {
 		in.UpdatedAtMs = ds.nowFn().UnixMilli()

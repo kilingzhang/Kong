@@ -807,7 +807,7 @@ func (s *Service) overlayLiveStreamOnHydrate(sessionID, activeTurnID string, tur
 				cur.Status = "running"
 			}
 		} else if live.Kind == "user" && live.Phase != "steer" {
-			if existingIdx := findMatchingTurnUserItem(ht.Items, live.ID, live.Text); existingIdx >= 0 {
+			if existingIdx := findMatchingTurnUserItemWithInput(ht.Items, live); existingIdx >= 0 {
 				idxByID[live.ID] = existingIdx
 			} else {
 				ht.Items = insertPrimaryUserItem(ht.Items, live)

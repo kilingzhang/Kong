@@ -85,15 +85,6 @@ type persistedScheduledTurnAttribution struct {
 
 const maxPersistedTurnAttributions = 500
 
-type scheduledTasksDisk struct {
-	SchemaVersion    int                                       `json:"schema_version"`
-	Tasks            []persistedScheduledTaskRecord            `json:"tasks"`
-	Deliveries       map[string][]ScheduledTaskWebhookDelivery `json:"deliveries,omitempty"`
-	ReplayKeys       []persistedWebhookReplayKey               `json:"replay_keys,omitempty"`
-	Pending          []persistedWebhookPending                 `json:"pending,omitempty"`
-	TurnAttributions []persistedScheduledTurnAttribution       `json:"turn_attributions,omitempty"`
-}
-
 type webhookRateWindow struct {
 	accepted       []int64
 	rejectedLogged bool

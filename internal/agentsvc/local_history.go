@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"time"
@@ -269,48 +270,20 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 // (Claude, generic ACP backends, Pi) into local SQLite session history. Must be called BEFORE
 // emitEvent(turn_completed) clears the in-memory live stream items for the turn.
 func (s *Service) persistProviderTurnSnapshot(sessionID string, sess Session, ev SessionEvent, tr *activeTurnTracking) {
-	isClaude := sess.EffectiveEngine() == EngineClaude
-	isACP := s.isGenericACPSession(sess)
-	if !isClaude && !isACP {
+	ns, ok := s.localHistoryNamespaceForSession(sess)
+	if !ok || ns == localHistoryNamespaceAntigravity {
 		return
 	}
-	completedTurn, ok := s.buildCompletedProviderTurnSnapshot(sessionID, sess, ev, tr)
-	if !ok || completedTurn == nil {
+	completedTurn, built := s.buildCompletedProviderTurnSnapshot(sessionID, sess, ev, tr)
+	if !built || completedTurn == nil {
 		return
 	}
-
-	if isClaude {
-		doc := s.loadClaudeSessionData(sessionID)
-		if tid := firstNonEmptyString(sess.NativeThreadIDForEngine(EngineClaude), strings.TrimSpace(ev.ThreadID)); tid != "" {
-			doc.ThreadID = tid
-		}
-		// If this session was previously imported from Claude CLI (so local SQLite had no turns yet)
-		// and just completed a follow-up turn in Kong, seed the earlier turns from native JSONL
-		// before appending the completed Kong turn so earlier history is never hidden.
-		if len(doc.Turns) == 0 && doc.ThreadID != "" {
-			cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-			if nativeTurns, _ := ReadClaudeTranscriptTurns(cfgDir, doc.ThreadID); len(nativeTurns) > 1 {
-				seed := nativeTurns
-				if turnsShareLeadingUserPrompt(seed[len(seed)-1], *completedTurn, sess) {
-					seed = seed[:len(seed)-1]
-				}
-				doc.Turns = append(doc.Turns, seed...)
-			}
-		}
-		doc.Turns = upsertPersistedTurn(doc.Turns, *completedTurn)
-		if usage := s.tokenUsageForSession(sessionID); usage != nil {
-			doc.TokenUsage = cloneTokenUsage(usage)
-		}
-		if diff := s.sessionTurnDiff(sessionID); diff != "" {
-			doc.TurnDiff = diff
-		}
-		doc.ResumeSessionAt = "" // cleared once a new turn advances the conversation
-		s.saveClaudeSessionData(sessionID, doc)
-		return
+	doc := s.loadLocalHistory(ns, sessionID)
+	nativeThreadID := sess.ActiveNativeThreadID()
+	if ns == localHistoryNamespaceClaude {
+		nativeThreadID = sess.NativeThreadIDForEngine(EngineClaude)
 	}
-
-	doc := s.loadACPSessionData(sessionID)
-	if tid := firstNonEmptyString(sess.ActiveNativeThreadID(), strings.TrimSpace(ev.ThreadID)); tid != "" {
+	if tid := firstNonEmptyString(nativeThreadID, strings.TrimSpace(ev.ThreadID)); tid != "" {
 		doc.ThreadID = tid
 	}
 	doc.Turns = upsertPersistedTurn(doc.Turns, *completedTurn)
@@ -320,7 +293,10 @@ func (s *Service) persistProviderTurnSnapshot(sessionID string, sess Session, ev
 	if diff := s.sessionTurnDiff(sessionID); diff != "" {
 		doc.TurnDiff = diff
 	}
-	s.saveACPSessionData(sessionID, doc)
+	if ns == localHistoryNamespaceClaude {
+		doc.ResumeSessionAt = "" // cleared once a new turn advances the conversation
+	}
+	s.saveLocalHistory(ns, sessionID, doc)
 }
 
 func upsertPersistedTurn(turns []HydrateTurn, completed HydrateTurn) []HydrateTurn {
@@ -334,74 +310,128 @@ func upsertPersistedTurn(turns []HydrateTurn, completed HydrateTurn) []HydrateTu
 	return append(turns, cp)
 }
 
-func turnsShareLeadingUserPrompt(a, b HydrateTurn, sess Session) bool {
-	norm := func(t HydrateTurn) string {
-		for _, it := range t.Items {
-			if it.Kind == "user" && it.Phase != "steer" {
-				return strings.Join(strings.Fields(StripConversationContext(it.Text, sess)), " ")
-			}
-		}
-		return ""
+func userItemResourcePaths(it TurnItem) []string {
+	if len(it.Media) == 0 && len(it.Attachments) == 0 {
+		return nil
 	}
-	ua := norm(a)
-	ub := norm(b)
-	return ua != "" && ua == ub
+	seen := make(map[string]bool, len(it.Media)+len(it.Attachments))
+	out := make([]string, 0, len(it.Media)+len(it.Attachments))
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		clean := filepath.Clean(trimmed)
+		if !seen[clean] {
+			seen[clean] = true
+			out = append(out, clean)
+		}
+	}
+	for _, m := range it.Media {
+		add(firstNonEmptyString(m.Path, m.URL))
+	}
+	for _, att := range it.Attachments {
+		add(att)
+	}
+	return out
 }
 
-// loadLocalPersistedTurns provides a unified read path across all locally persisted engines
-// (Antigravity, Claude, and generic ACP / Pi) for cross-cutting features such as first-message
-// previews, title derivation, single-turn detail expansion, older-turn paging, and handoff
-// context budgeting. Codex returns handled=false and continues using Thread.Read/paginated RPCs.
+func userItemsShareResourceInput(a, b TurnItem) bool {
+	pa := userItemResourcePaths(a)
+	pb := userItemResourcePaths(b)
+	if len(pa) == 0 && len(pb) == 0 {
+		return false
+	}
+	if len(pa) == 0 || len(pb) == 0 {
+		return strings.TrimSpace(a.Text) == "" && strings.TrimSpace(b.Text) == ""
+	}
+	setA := make(map[string]bool, len(pa))
+	for _, p := range pa {
+		setA[p] = true
+	}
+	for _, p := range pb {
+		if setA[p] {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) loadLocalHistorySnapshot(namespace string, sess Session, engine string) HistorySnapshot {
+	hist := s.loadLocalHistory(namespace, sess.ID)
+	nativeID := sess.ActiveNativeThreadID()
+	if strings.TrimSpace(engine) != "" {
+		nativeID = sess.NativeThreadIDForEngine(engine)
+	}
+	effThreadID := firstNonEmptyString(nativeID, hist.ThreadID)
+	turns := make([]HydrateTurn, len(hist.Turns))
+	for i, t := range hist.Turns {
+		turns[i] = cloneTurnForBudget(t)
+	}
+	return HistorySnapshot{
+		Turns:      turns,
+		ThreadID:   effThreadID,
+		TokenUsage: cloneTokenUsage(hist.TokenUsage),
+		TurnDiff:   hist.TurnDiff,
+	}
+}
+
+func (s *Service) hydrateLocalSession(ctx context.Context, sess Session, namespace string) (HydrateResult, error) {
+	if namespace == localHistoryNamespaceAntigravity {
+		return s.hydrateAntigravitySession(ctx, sess)
+	}
+	sess.PendingCount = s.pendingCountForSession(sess.ID)
+	activeTurnID := s.activeTurn(sess.ID)
+	engine := ""
+	if namespace == localHistoryNamespaceClaude {
+		engine = EngineClaude
+	}
+	snap := s.loadLocalHistorySnapshot(namespace, sess, engine)
+	turns := snap.Turns
+	turns, activeTurnID = s.overlayLiveStreamOnHydrate(sess.ID, activeTurnID, turns)
+	turns = s.overlayPersistedSchedulerEvents(sess.ID, turns)
+	stripConversationContextFromTurns(turns, sess)
+
+	usage := s.tokenUsageForSession(sess.ID)
+	if usage == nil && snap.TokenUsage != nil {
+		usage = cloneTokenUsage(snap.TokenUsage)
+		s.seedTokenUsageIfAbsent(sess.ID, usage)
+	}
+
+	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
+	res := HydrateResult{
+		Session:         sess,
+		Turns:           turns,
+		ActiveTurnID:    activeTurnID,
+		PendingRequests: s.PendingRequests(sess.ID),
+		AnsweredInputs:  s.answeredInputsForSession(sess.ID),
+		QueuedTurns:     s.QueuedTurns(sess.ID),
+		TokenUsage:      usage,
+		TurnDiff:        firstNonEmptyString(s.sessionTurnDiff(sess.ID), snap.TurnDiff),
+		Goal:            cloneGoal(sess.Schedulers.Goal),
+		LastSeq:         s.SessionLastSeq(sess.ID),
+	}
+	res.PromptSuggestion = s.PromptSuggestionForHydrate(sess.ID, res)
+	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
+	return res, nil
+}
+
+// loadLocalPersistedTurns loads persisted turns through the unified HistoryProvider contract
+// for locally persisted engines (Antigravity, Claude, and generic ACP / Pi). Codex returns
+// handled=false and continues using paginated Thread RPCs when needed.
 func (s *Service) loadLocalPersistedTurns(sess Session) (turns []HydrateTurn, threadID string, handled bool) {
-	switch {
-	case s.usesSharedAntigravityRuntime(sess):
-		hist := s.loadAntigravitySessionData(sess.ID)
-		effThreadID := firstNonEmptyString(sess.NativeThreadIDForEngine(EngineAntigravity), hist.ThreadID)
-		liveOnly, liveActive := s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), nil)
-		if s.shouldHydrateExternalAntigravityTranscript(sess, hist, liveActive, liveOnly) {
-			if imported := s.hydrateExternalAntigravityTranscript(effThreadID, hist.ExternalAppDataDir); len(imported) > 0 {
-				hist.Turns = imported
-			}
-		}
-		out := make([]HydrateTurn, len(hist.Turns))
-		for i, t := range hist.Turns {
-			out[i] = cloneTurnForBudget(t)
-		}
-		out, _ = dedupeAntigravityTranscriptShadowTurns(out, effThreadID)
-		s.overlayAntigravityDetachedToolOutputs(effThreadID, out)
-		return out, effThreadID, true
-
-	case sess.EffectiveEngine() == EngineClaude:
-		hist := s.loadClaudeSessionData(sess.ID)
-		effThreadID := firstNonEmptyString(sess.NativeThreadIDForEngine(EngineClaude), hist.ThreadID)
-		out := make([]HydrateTurn, len(hist.Turns))
-		for i, t := range hist.Turns {
-			out[i] = cloneTurnForBudget(t)
-		}
-		if len(out) == 0 && effThreadID != "" {
-			cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-			if nativeTurns, _ := ReadClaudeTranscriptTurns(cfgDir, effThreadID); len(nativeTurns) > 0 {
-				out = nativeTurns
-			}
-		}
-		return out, effThreadID, true
-
-	case s.isGenericACPSession(sess):
-		hist := s.loadACPSessionData(sess.ID)
-		effThreadID := firstNonEmptyString(sess.ActiveNativeThreadID(), hist.ThreadID)
-		out := make([]HydrateTurn, len(hist.Turns))
-		for i, t := range hist.Turns {
-			out[i] = cloneTurnForBudget(t)
-		}
-		return out, effThreadID, true
-
-	default:
+	if _, ok := s.localHistoryNamespaceForSession(sess); !ok {
 		return nil, sess.ActiveNativeThreadID(), false
 	}
+	snap, ok, err := s.loadPersistedHistory(context.Background(), sess, Project{}, HistoryLoadOptions{})
+	if err != nil || !ok {
+		return nil, sess.ActiveNativeThreadID(), false
+	}
+	return snap.Turns, snap.ThreadID, true
 }
 
 func (s *Service) loadOlderLocalTurns(sess Session, beforeTurnID string, budget int) (OlderTurnsResult, bool) {
-	allTurns, _, handled := s.loadLocalPersistedTurns(sess)
+	allTurns, effThreadID, handled := s.loadLocalPersistedTurns(sess)
 	if !handled {
 		return OlderTurnsResult{}, false
 	}
@@ -430,6 +460,9 @@ func (s *Service) loadOlderLocalTurns(sess Session, beforeTurnID string, budget 
 	slice := make([]HydrateTurn, len(olderAll[start:]))
 	for i, t := range olderAll[start:] {
 		slice[i] = cloneTurnForBudget(t)
+	}
+	if s.usesSharedAntigravityRuntime(sess) {
+		s.overlayAntigravityDetachedToolOutputs(effThreadID, slice)
 	}
 	stripConversationContextFromTurns(slice, sess)
 	res := HydrateResult{Turns: slice}

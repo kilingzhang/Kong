@@ -3,6 +3,7 @@ package agentinspect
 import (
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -158,14 +159,23 @@ func TestStoreDecodeAndFilter(t *testing.T) {
 			{ID: "p1", Name: "Kong", RootPath: "/Users/example/Kong", DataJSON: `{"id":"p1","name":"Kong","root_path":"/Users/example/Kong","created_at":1,"updated_at":2}`, UpdatedAtMs: 2},
 		},
 		Sessions: []kongdb.SessionRow{
-			{ID: "s1", ProjectID: "p1", Provider: "codex", Status: "idle", DataJSON: `{"id":"s1","project_id":"p1","title":"Fix the login","status":"idle","updated_at":2}`, UpdatedAtMs: 2},
+			{ID: "s1", ProjectID: "p1", Provider: "claude", Status: "idle", DataJSON: `{"id":"s1","project_id":"p1","title":"Fix the login","user_selection":{"driver":"claude","model":"claude-sonnet-4-6","effort":"high"},"runtime_mode":"workspace-write","provider_threads":[{"ref":"pt-1","driver":"claude","thread_id":"thr-v2-1"}],"active_thread_ref":"pt-1","status":"idle","updated_at":2}`, UpdatedAtMs: 2},
 			{ID: "s2", ProjectID: "p1", Provider: "codex", Status: "archived", Archived: true, DataJSON: `{"id":"s2","project_id":"p1","title":"Archived","status":"archived","archived_at":3,"updated_at":3}`, UpdatedAtMs: 3},
 		},
 		UpdatedAtMs: 3,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := runStore([]string{"--state-dir", stateDir, "--kind", "sessions"}); err != nil {
+	var decoded storeSession
+	rawV2 := `{"id":"s1","project_id":"p1","user_selection":{"driver":"claude","model":"claude-sonnet-4-6","effort":"high"},"runtime_mode":"workspace-write","provider_threads":[{"ref":"pt-1","driver":"claude","thread_id":"thr-v2-1"}],"active_thread_ref":"pt-1"}`
+	if err := json.Unmarshal([]byte(rawV2), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	normalizeDecodedSession(&decoded, "claude")
+	if decoded.ThreadID != "thr-v2-1" || decoded.Model != "claude-sonnet-4-6" || decoded.ReasoningEffort != "high" || decoded.SandboxMode != "workspace-write" || decoded.Engine != "claude" {
+		t.Fatalf("Schema v2 session fields not normalized: %+v", decoded)
+	}
+	if err := runStore([]string{"--state-dir", stateDir, "--kind", "sessions", "--engine", "claude"}); err != nil {
 		t.Fatalf("runStore: %v", err)
 	}
 }

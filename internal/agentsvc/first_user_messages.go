@@ -130,11 +130,6 @@ func (s *Service) FirstUserMessages(ctx context.Context, sessionIDs []string) Fi
 	return result
 }
 
-func (s *Service) firstAntigravityUserMessage(sess Session) *TurnItem {
-	item, _ := s.firstLocalUserMessage(sess)
-	return item
-}
-
 func (s *Service) firstLocalUserMessage(sess Session) (*TurnItem, bool) {
 	turns, _, handled := s.loadLocalPersistedTurns(sess)
 	if !handled {

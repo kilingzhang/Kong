@@ -1447,14 +1447,6 @@ func cloneProject(p Project) Project {
 	return p
 }
 
-func cloneProjects(src []Project) []Project {
-	out := make([]Project, len(src))
-	for i := range src {
-		out[i] = cloneProject(src[i])
-	}
-	return out
-}
-
 // FindSessionAny looks up an active or archived session whose parent project is active.
 func (s *Store) FindSessionAny(sessionID string) (Session, Project, bool) {
 	s.mu.RLock()

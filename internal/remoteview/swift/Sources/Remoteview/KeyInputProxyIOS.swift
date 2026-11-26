@@ -73,10 +73,19 @@ final class KeyInputProxy: UIView, UITextInput {
     }
 
     func resetBuffer() {
+        let hadContent = !textBuffer.isEmpty || markedRangeStorage != nil || selectedRangeStorage.location != 0 || selectedRangeStorage.length != 0
+        if hadContent {
+            inputDelegate?.selectionWillChange(self)
+            inputDelegate?.textWillChange(self)
+        }
         textBuffer = ""
         lastCommitted = ""
         markedRangeStorage = nil
         selectedRangeStorage = NSRange(location: 0, length: 0)
+        if hadContent {
+            inputDelegate?.textDidChange(self)
+            inputDelegate?.selectionDidChange(self)
+        }
     }
 
     // MARK: - UIKeyInput

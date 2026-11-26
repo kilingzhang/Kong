@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/resourcediag"
 )
 
 const (
@@ -225,24 +227,34 @@ func (tc *Toolchain) ensureTool(ctx context.Context, spec toolSpec, env []string
 var listRunningProcessCommands = defaultListRunningProcessCommands
 
 func defaultListRunningProcessCommands() (string, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
 			"[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process | Select-Object -ExpandProperty CommandLine")
-	} else {
-		cmd = exec.CommandContext(ctx, "ps", "-ax", "-o", "command=")
+		out, err := cmd.Output()
+		if err != nil {
+			return "", false
+		}
+		s := string(out)
+		return s, strings.TrimSpace(s) != ""
 	}
-	out, err := cmd.Output()
-	if err != nil {
+	rows, err := resourcediag.SnapshotProcessTable(true)
+	if err != nil || len(rows) == 0 {
 		return "", false
 	}
-	s := string(out)
-	if strings.TrimSpace(s) == "" {
-		return "", false
+	lines := make([]string, 0, len(rows))
+	for _, r := range rows {
+		line := strings.TrimSpace(r.Command)
+		if line == "" {
+			line = strings.TrimSpace(r.Comm)
+		}
+		if line != "" {
+			lines = append(lines, line)
+		}
 	}
-	return s, true
+	joined := strings.Join(lines, "\n")
+	return joined, joined != ""
 }
 
 func compareSemverDesc(a, b string) int {

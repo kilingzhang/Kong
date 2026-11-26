@@ -1,0 +1,220 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"encoding/json"
+	"strings"
+	"sync"
+)
+
+const (
+	localHistoryNamespaceAntigravity = "antigravity"
+	localHistoryNamespaceClaude      = "claude"
+	localHistoryNamespaceACP         = "acp"
+)
+
+// persistedSessionHistory is the unified SQLite-backed history record shared by every
+// locally persisted provider engine (Antigravity, Claude, and generic ACP / Pi), stored
+// in engine_session_state under (namespace, sessionID).
+type persistedSessionHistory struct {
+	SessionID          string              `json:"session_id"`
+	ThreadID           string              `json:"thread_id,omitempty"`
+	ExternalAppDataDir string              `json:"external_app_data_dir,omitempty"`
+	ResumeSessionAt    string              `json:"resume_session_at,omitempty"`
+	ForkHeadUUID       string              `json:"fork_head_uuid,omitempty"`
+	Turns              []HydrateTurn       `json:"turns,omitempty"`
+	TokenUsage         *TokenUsageSnapshot `json:"token_usage,omitempty"`
+	TurnDiff           string              `json:"turn_diff,omitempty"`
+}
+
+type localHistoryCacheKey struct {
+	namespace string
+	sessionID string
+}
+
+type localHistoryStore struct {
+	mu      sync.Mutex
+	cache   map[localHistoryCacheKey]persistedSessionHistory
+	stamps  map[localHistoryCacheKey]sessionDiskFileStamp
+	saveGen uint64
+}
+
+func clonePersistedSessionHistory(in persistedSessionHistory) persistedSessionHistory {
+	out := persistedSessionHistory{
+		SessionID:          in.SessionID,
+		ThreadID:           in.ThreadID,
+		ExternalAppDataDir: in.ExternalAppDataDir,
+		ResumeSessionAt:    in.ResumeSessionAt,
+		ForkHeadUUID:       in.ForkHeadUUID,
+		TokenUsage:         cloneTokenUsage(in.TokenUsage),
+		TurnDiff:           in.TurnDiff,
+	}
+	if len(in.Turns) > 0 {
+		out.Turns = make([]HydrateTurn, len(in.Turns))
+		for i, t := range in.Turns {
+			out.Turns[i] = cloneTurnForBudget(t)
+		}
+	}
+	return out
+}
+
+func localHistoryNamespaceForEngine(engine string) (string, bool) {
+	switch NormalizeEngine(engine) {
+	case EngineAntigravity:
+		return localHistoryNamespaceAntigravity, true
+	case EngineClaude:
+		return localHistoryNamespaceClaude, true
+	default:
+		if isNonAntigravityACPEngine(engine) {
+			return localHistoryNamespaceACP, true
+		}
+		return "", false
+	}
+}
+
+func (s *Service) localHistoryNamespaceForSession(sess Session) (string, bool) {
+	switch {
+	case s.usesSharedAntigravityRuntime(sess):
+		return localHistoryNamespaceAntigravity, true
+	case sess.EffectiveEngine() == EngineClaude:
+		return localHistoryNamespaceClaude, true
+	case s.isGenericACPSession(sess):
+		return localHistoryNamespaceACP, true
+	default:
+		return "", false
+	}
+}
+
+func (s *Service) loadLocalHistory(namespace, sessionID string) persistedSessionHistory {
+	ns := strings.TrimSpace(namespace)
+	key := localHistoryCacheKey{namespace: ns, sessionID: sessionID}
+	cleanKey := validSessionHistoryKey(sessionID)
+	if s.db == nil || cleanKey == "" || ns == "" {
+		s.localHist.mu.Lock()
+		mem, ok := s.localHist.cache[key]
+		s.localHist.mu.Unlock()
+		if ok {
+			return clonePersistedSessionHistory(mem)
+		}
+		return persistedSessionHistory{SessionID: sessionID}
+	}
+	raw, updatedAtMs, exists, getErr := s.db.GetEngineSessionState(ns, cleanKey)
+	s.localHist.mu.Lock()
+	genBefore := s.localHist.saveGen
+	if getErr == nil && exists {
+		stamp := sessionDiskFileStamp{modTimeUnixNano: updatedAtMs, size: int64(len(raw))}
+		if cur, ok := s.localHist.stamps[key]; ok && cur == stamp {
+			if mem, hasMem := s.localHist.cache[key]; hasMem {
+				s.localHist.mu.Unlock()
+				return clonePersistedSessionHistory(mem)
+			}
+		}
+	} else if getErr != nil {
+		if mem, hasMem := s.localHist.cache[key]; hasMem {
+			s.localHist.mu.Unlock()
+			return clonePersistedSessionHistory(mem)
+		}
+	}
+	s.localHist.mu.Unlock()
+	if getErr != nil || !exists {
+		return persistedSessionHistory{SessionID: sessionID}
+	}
+	var doc persistedSessionHistory
+	if json.Unmarshal([]byte(raw), &doc) != nil {
+		s.localHist.mu.Lock()
+		mem, ok := s.localHist.cache[key]
+		s.localHist.mu.Unlock()
+		if ok {
+			return clonePersistedSessionHistory(mem)
+		}
+		return persistedSessionHistory{SessionID: sessionID}
+	}
+	if doc.SessionID == "" {
+		doc.SessionID = sessionID
+	}
+	stamp := sessionDiskFileStamp{modTimeUnixNano: updatedAtMs, size: int64(len(raw))}
+	s.localHist.mu.Lock()
+	if s.localHist.saveGen == genBefore {
+		if s.localHist.cache == nil {
+			s.localHist.cache = make(map[localHistoryCacheKey]persistedSessionHistory)
+		}
+		if s.localHist.stamps == nil {
+			s.localHist.stamps = make(map[localHistoryCacheKey]sessionDiskFileStamp)
+		}
+		if len(s.localHist.cache) >= maxCachedSessionDiskHistories {
+			if _, ok := s.localHist.cache[key]; !ok {
+				for k := range s.localHist.cache {
+					delete(s.localHist.cache, k)
+					delete(s.localHist.stamps, k)
+					break
+				}
+			}
+		}
+		s.localHist.cache[key] = clonePersistedSessionHistory(doc)
+		s.localHist.stamps[key] = stamp
+	}
+	s.localHist.mu.Unlock()
+	return doc
+}
+
+func (s *Service) saveLocalHistory(namespace, sessionID string, doc persistedSessionHistory) {
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		return
+	}
+	doc.SessionID = sessionID
+	key := localHistoryCacheKey{namespace: ns, sessionID: sessionID}
+	s.localHist.mu.Lock()
+	defer s.localHist.mu.Unlock()
+	s.localHist.saveGen++
+	if s.localHist.cache == nil {
+		s.localHist.cache = make(map[localHistoryCacheKey]persistedSessionHistory)
+	}
+	cleanKey := validSessionHistoryKey(sessionID)
+	if s.db != nil && cleanKey != "" && len(s.localHist.cache) >= maxCachedSessionDiskHistories {
+		if _, ok := s.localHist.cache[key]; !ok {
+			for k := range s.localHist.cache {
+				delete(s.localHist.cache, k)
+				delete(s.localHist.stamps, k)
+				break
+			}
+		}
+	}
+	s.localHist.cache[key] = clonePersistedSessionHistory(doc)
+	if s.db == nil || cleanKey == "" {
+		return
+	}
+	if raw, err := json.Marshal(doc); err == nil {
+		nowMs := s.currentTime().UnixMilli()
+		if s.db.PutEngineSessionState(ns, cleanKey, string(raw), nowMs) == nil {
+			if s.localHist.stamps == nil {
+				s.localHist.stamps = make(map[localHistoryCacheKey]sessionDiskFileStamp)
+			}
+			s.localHist.stamps[key] = sessionDiskFileStamp{
+				modTimeUnixNano: nowMs,
+				size:            int64(len(raw)),
+			}
+			return
+		}
+	}
+	delete(s.localHist.stamps, key)
+}
+
+func (s *Service) deleteLocalHistory(namespace, sessionID string) {
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		return
+	}
+	key := localHistoryCacheKey{namespace: ns, sessionID: sessionID}
+	s.localHist.mu.Lock()
+	s.localHist.saveGen++
+	delete(s.localHist.cache, key)
+	delete(s.localHist.stamps, key)
+	if s.db != nil {
+		if cleanKey := validSessionHistoryKey(sessionID); cleanKey != "" {
+			_ = s.db.DeleteEngineSessionState(ns, cleanKey)
+		}
+	}
+	s.localHist.mu.Unlock()
+}

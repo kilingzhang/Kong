@@ -41,7 +41,7 @@ func TestSchedulerEventsPersistAcrossServiceRestartAndHydrate(t *testing.T) {
 		CreatedAtMs: 1000,
 	})
 	// 2. Turn 1 persisted with StartPrompt, command, and final assistant text.
-	svc1.saveAntigravitySessionData(sess.ID, persistedAntigravitySessionData{
+	svc1.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thr-goal-1",
 		Turns: []HydrateTurn{

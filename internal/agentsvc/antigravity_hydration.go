@@ -95,6 +95,34 @@ func (s *Service) steerAntigravityTurn(ctx context.Context, sess Session, opts S
 	return startedSess, startedTurn, false, err
 }
 
+func (s *Service) loadAntigravityPersistedHistory(sess Session) HistorySnapshot {
+	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	threadID := firstNonEmptyString(sess.NativeThreadIDForEngine(EngineAntigravity), hist.ThreadID)
+	isNativeSubagent := sess.IsSubagent() && sess.ProviderSubagent != nil && sess.ProviderSubagent.Origin == SubagentOriginProviderNative
+	if isNativeSubagent && threadID != "" {
+		if importedTurns := s.hydrateExternalAntigravityTranscript(threadID, hist.ExternalAppDataDir); len(importedTurns) > 0 {
+			sanitizeAntigravityTurnsControlComments(importedTurns)
+			hist.Turns = importedTurns
+			hist.ThreadID = threadID
+			if IsSubagentSettledStatus(sess.ProviderSubagent.Status) {
+				s.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, hist)
+			}
+		}
+	}
+	turns := make([]HydrateTurn, len(hist.Turns))
+	for i, t := range hist.Turns {
+		turns[i] = cloneTurnForBudget(t)
+	}
+	sanitizeAntigravityTurnsControlComments(turns)
+	s.overlayAntigravityDetachedToolOutputs(threadID, turns)
+	return HistorySnapshot{
+		Turns:      turns,
+		ThreadID:   threadID,
+		TokenUsage: cloneTokenUsage(hist.TokenUsage),
+		TurnDiff:   hist.TurnDiff,
+	}
+}
+
 func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (HydrateResult, error) {
 	_ = ctx
 	s.FlushSession(sess.ID)
@@ -112,37 +140,10 @@ func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (
 		LastSeq:         s.SessionLastSeq(sess.ID),
 	}
 
-	hist := s.loadRawAntigravitySessionData(sess.ID)
-	threadID := firstNonEmptyString(sess.NativeThreadIDForEngine(EngineAntigravity), hist.ThreadID)
-	liveOnlyTurns, liveActiveID := s.overlayLiveStreamOnHydrate(sess.ID, res.ActiveTurnID, nil)
-	isNativeSubagent := sess.IsSubagent() && sess.ProviderSubagent != nil && sess.ProviderSubagent.Origin == SubagentOriginProviderNative
-	if isNativeSubagent && threadID != "" {
-		if importedTurns := s.hydrateExternalAntigravityTranscript(threadID, hist.ExternalAppDataDir); len(importedTurns) > 0 {
-			hist.Turns = importedTurns
-			hist.ThreadID = threadID
-			if IsSubagentSettledStatus(sess.ProviderSubagent.Status) {
-				s.saveAntigravitySessionData(sess.ID, hist)
-			}
-		}
-	} else if s.shouldHydrateExternalAntigravityTranscript(sess, hist, firstNonEmptyString(res.ActiveTurnID, liveActiveID), liveOnlyTurns) {
-		if importedTurns := s.hydrateExternalAntigravityTranscript(threadID, hist.ExternalAppDataDir); len(importedTurns) > 0 {
-			hist.Turns = importedTurns
-			hist.ThreadID = threadID
-			s.saveAntigravitySessionData(sess.ID, hist)
-		}
-	}
-	if dedupedTurns, changed := dedupeAntigravityTranscriptShadowTurns(hist.Turns, threadID); changed {
-		hist.Turns = dedupedTurns
-		s.saveAntigravitySessionData(sess.ID, hist)
-	}
-
-	turns := make([]HydrateTurn, len(hist.Turns))
-	for i, t := range hist.Turns {
-		turns[i] = cloneTurnForBudget(t)
-	}
+	snap := s.loadAntigravityPersistedHistory(sess)
+	turns := snap.Turns
 	turns, res.ActiveTurnID = s.overlayLiveStreamOnHydrate(sess.ID, res.ActiveTurnID, turns)
-	s.overlayAntigravityDetachedToolOutputs(threadID, turns)
-	turns, _ = dedupeAntigravityTranscriptShadowTurns(turns, threadID)
+	s.overlayAntigravityDetachedToolOutputs(snap.ThreadID, turns)
 	turns = s.overlayPersistedSchedulerEvents(sess.ID, turns)
 	if current, _, ok := s.store.FindSessionAny(sess.ID); ok {
 		res.Session = current
@@ -152,12 +153,12 @@ func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (
 	res.Turns = turns
 	hasEarlier := false
 	res.HasEarlierTurns = &hasEarlier
-	if res.TokenUsage == nil && hist.TokenUsage != nil {
-		res.TokenUsage = cloneTokenUsage(hist.TokenUsage)
+	if res.TokenUsage == nil && snap.TokenUsage != nil {
+		res.TokenUsage = cloneTokenUsage(snap.TokenUsage)
 		s.seedTokenUsageIfAbsent(sess.ID, res.TokenUsage)
 	}
-	res.TokenUsage = s.healAntigravityHydratedTokenUsage(sess, threadID, res.TokenUsage)
-	res.TurnDiff = firstNonEmptyString(s.sessionTurnDiff(sess.ID), hist.TurnDiff)
+	res.TokenUsage = s.healAntigravityHydratedTokenUsage(sess, snap.ThreadID, res.TokenUsage)
+	res.TurnDiff = firstNonEmptyString(s.sessionTurnDiff(sess.ID), snap.TurnDiff)
 	res.Session.PendingCount = s.pendingCountForSession(sess.ID)
 	s.applySessionBackgroundState(&res.Session, s.backgroundTaskStateForSession(sess.ID))
 	res.PendingRequests = s.PendingRequests(sess.ID)
@@ -168,86 +169,6 @@ func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (
 
 	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
 	return res, nil
-}
-
-func (s *Service) hasActiveAntigravityTurn(sessionID string) bool {
-	if strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	s.agyRuntimeMu.Lock()
-	defer s.agyRuntimeMu.Unlock()
-	for _, ts := range s.agyActiveTurns {
-		if ts != nil && ts.sessionID == sessionID {
-			return true
-		}
-	}
-	return false
-}
-
-// shouldHydrateExternalAntigravityTranscript prevents scraping agy's live transcript.jsonl while
-// Kong's own Turn 1 is still streaming in memory (before finalizeAntigravityTurnItems persists it).
-// Otherwise a mid-turn hydrate writes a synthetic "<threadID>-turn-1" containing raw harness XML
-// wrappers, causing Turn 1 to appear twice once overlaid/finalized with Kong's real "turn-..." ID.
-func (s *Service) shouldHydrateExternalAntigravityTranscript(
-	sess Session,
-	hist persistedAntigravitySessionData,
-	activeTurnID string,
-	liveTurns []HydrateTurn,
-) bool {
-	if len(hist.Turns) > 0 {
-		return false
-	}
-	if strings.TrimSpace(firstNonEmptyString(sess.ActiveNativeThreadID(), hist.ThreadID)) == "" {
-		return false
-	}
-	if strings.TrimSpace(activeTurnID) != "" || len(liveTurns) > 0 {
-		return false
-	}
-	if sess.Status == "running" || s.hasActiveAntigravityTurn(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, time.Now()) {
-		return false
-	}
-	return true
-}
-
-func firstTurnUserTextNormalized(t HydrateTurn) string {
-	for _, it := range t.Items {
-		if it.Kind == "user" {
-			return strings.Join(strings.Fields(unwrapAntigravityTranscriptUserText(it.Text)), " ")
-		}
-	}
-	return ""
-}
-
-// dedupeAntigravityTranscriptShadowTurns self-heals sessions where a mid-turn transcript scrape
-// previously stored a synthetic "<threadID>-turn-N" immediately before Kong's real "turn-..."
-// for the exact same user message.
-func dedupeAntigravityTranscriptShadowTurns(turns []HydrateTurn, threadID string) ([]HydrateTurn, bool) {
-	tid := strings.TrimSpace(threadID)
-	if len(turns) < 2 || tid == "" {
-		return turns, false
-	}
-	synthPrefix := tid + "-turn-"
-	changed := false
-	out := make([]HydrateTurn, 0, len(turns))
-	for i := 0; i < len(turns); i++ {
-		cur := turns[i]
-		if i+1 < len(turns) && strings.HasPrefix(cur.TurnID, synthPrefix) && strings.HasPrefix(turns[i+1].TurnID, "turn-") {
-			next := turns[i+1]
-			curPrompt := firstTurnUserTextNormalized(cur)
-			nextPrompt := firstTurnUserTextNormalized(next)
-			closeInTime := cur.StartedAtMs == 0 || next.StartedAtMs == 0 ||
-				(cur.StartedAtMs-next.StartedAtMs <= 120_000 && next.StartedAtMs-cur.StartedAtMs <= 120_000)
-			if curPrompt != "" && curPrompt == nextPrompt && closeInTime {
-				changed = true
-				continue
-			}
-		}
-		out = append(out, cur)
-	}
-	if !changed {
-		return turns, false
-	}
-	return out, true
 }
 
 func (s *Service) hydrateExternalAntigravityTranscript(threadID, externalAppDir string) []HydrateTurn {
@@ -532,47 +453,6 @@ func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) TurnI
 	}
 }
 
-func (s *Service) loadOlderAntigravityTurns(sess Session, beforeTurnID string, budget int) (OlderTurnsResult, error) {
-	if strings.TrimSpace(beforeTurnID) == "" {
-		return OlderTurnsResult{}, nil
-	}
-	if budget <= 0 {
-		budget = olderTurnsBudgetBytes
-	}
-	hist := s.loadAntigravitySessionData(sess.ID)
-	threadID := firstNonEmptyString(sess.NativeThreadIDForEngine(EngineAntigravity), hist.ThreadID)
-	allTurns := hist.Turns
-	if liveTurns, _ := s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), allTurns); len(liveTurns) > len(allTurns) {
-		allTurns = liveTurns
-	}
-	allTurns = s.overlayPersistedSchedulerEvents(sess.ID, allTurns)
-	idx := -1
-	for i, t := range allTurns {
-		if t.TurnID == beforeTurnID {
-			idx = i
-			break
-		}
-	}
-	if idx <= 0 {
-		return OlderTurnsResult{}, nil
-	}
-	olderAll := allTurns[:idx]
-	start := max(0, len(olderAll)-olderTurnsTargetTurns)
-	slice := make([]HydrateTurn, len(olderAll[start:]))
-	for i, t := range olderAll[start:] {
-		slice[i] = cloneTurnForBudget(t)
-	}
-	s.overlayAntigravityDetachedToolOutputs(threadID, slice)
-	slice, _ = dedupeAntigravityTranscriptShadowTurns(slice, threadID)
-	stripConversationContextFromTurns(slice, sess)
-	res := HydrateResult{Turns: slice}
-	trimHydrateResultToBudget(&res, budget)
-	return OlderTurnsResult{
-		Turns:   res.Turns,
-		HasMore: len(res.Turns) < len(olderAll),
-	}, nil
-}
-
 func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
 	effModel := strings.TrimSpace(opts.Model)
 	if effModel == "" && sess.EffectiveEngine() == EngineAntigravity {
@@ -591,13 +471,9 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 	}
 
 	var forkedTurns []HydrateTurn
-	srcHist := s.loadAntigravitySessionData(sess.ID)
+	srcHist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	sanitizeAntigravityTurnsControlComments(srcHist.Turns)
 	srcNativeID := sess.ActiveNativeThreadID()
-	if len(srcHist.Turns) == 0 && srcNativeID != "" {
-		if importedTurns := s.hydrateExternalAntigravityTranscript(srcNativeID, srcHist.ExternalAppDataDir); len(importedTurns) > 0 {
-			srcHist.Turns = importedTurns
-		}
-	}
 	limit := len(srcHist.Turns)
 	if !opts.ExcludeTurns {
 		if lastTurn := strings.TrimSpace(opts.LastTurnID); lastTurn != "" {
@@ -638,7 +514,7 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 		s.bindAntigravityResourceMarker(forked.ID, newNativeThreadID)
 	}
 	if len(forkedTurns) > 0 {
-		s.saveAntigravitySessionData(forked.ID, persistedAntigravitySessionData{
+		s.saveLocalHistory(localHistoryNamespaceAntigravity, forked.ID, persistedSessionHistory{
 			SessionID: forked.ID,
 			ThreadID:  newNativeThreadID,
 			Turns:     forkedTurns,
@@ -722,7 +598,8 @@ func (s *Service) rollbackAntigravitySession(ctx context.Context, sess Session, 
 	if numTurns == 0 {
 		numTurns = 1
 	}
-	hist := s.loadAntigravitySessionData(sess.ID)
+	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	sanitizeAntigravityTurnsControlComments(hist.Turns)
 	if len(hist.Turns) == 0 {
 		return s.hydrateAntigravitySession(ctx, sess)
 	}
@@ -749,7 +626,8 @@ func (s *Service) rollbackAntigravitySession(ctx context.Context, sess Session, 
 }
 
 func (s *Service) revertAntigravitySession(ctx context.Context, sess Session, beforeTurnID string) (HydrateResult, error) {
-	hist := s.loadAntigravitySessionData(sess.ID)
+	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	sanitizeAntigravityTurnsControlComments(hist.Turns)
 	keep := -1
 	for i, t := range hist.Turns {
 		if t.TurnID == beforeTurnID {
@@ -763,7 +641,7 @@ func (s *Service) revertAntigravitySession(ctx context.Context, sess Session, be
 	return s.applyAntigravityRewind(ctx, sess, hist, keep)
 }
 
-func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist persistedAntigravitySessionData, keep int) (HydrateResult, error) {
+func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist persistedSessionHistory, keep int) (HydrateResult, error) {
 	_ = s.interruptAntigravityTurn(ctx, sess)
 	s.clearActiveTurn(sess.ID)
 	s.clearSessionRuntimeMeta(sess.ID)
@@ -780,7 +658,7 @@ func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist
 	if keptMessageCount == 0 && keep > 0 {
 		keptMessageCount = keep
 	}
-	s.saveAntigravitySessionData(sess.ID, hist)
+	s.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, hist)
 	s.firstMessages.invalidate(sess.ID)
 
 	if oldThreadID != "" {
@@ -978,13 +856,34 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 		}
 		impSess, changed, iErr := s.store.ImportExternalThreadWithEngine(item.project.ID, rec, EngineAntigravity)
 		if iErr == nil {
-			if sum.AppDataDir != "" {
-				hist := s.loadAntigravitySessionData(impSess.ID)
-				if hist.ExternalAppDataDir == "" {
-					hist.ExternalAppDataDir = sum.AppDataDir
-					hist.ThreadID = sum.ConversationID
-					s.saveAntigravitySessionData(impSess.ID, hist)
+			hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, impSess.ID)
+			dirty := false
+			if sum.AppDataDir != "" && hist.ExternalAppDataDir == "" {
+				hist.ExternalAppDataDir = sum.AppDataDir
+				dirty = true
+			}
+			if hist.ThreadID == "" {
+				hist.ThreadID = sum.ConversationID
+				dirty = true
+			}
+			if len(hist.Turns) == 0 {
+				if importedTurns := s.hydrateExternalAntigravityTranscript(sum.ConversationID, firstNonEmptyString(hist.ExternalAppDataDir, sum.AppDataDir)); len(importedTurns) > 0 {
+					sanitizeAntigravityTurnsControlComments(importedTurns)
+					hist.Turns = importedTurns
+					dirty = true
 				}
+			}
+			if dirty {
+				s.saveLocalHistory(localHistoryNamespaceAntigravity, impSess.ID, hist)
+			}
+			if len(hist.Turns) > 0 && impSess.MessageCount == 0 {
+				msgCount := countAntigravityUserTurns(hist.Turns)
+				if msgCount == 0 {
+					msgCount = len(hist.Turns)
+				}
+				_, _, _ = s.store.UpdateSession(impSess.ID, func(st *Session) {
+					st.MessageCount = msgCount
+				})
 			}
 			if changed {
 				imported++
@@ -1018,13 +917,25 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 				st.UserSelection.Driver = DriverACP
 				st.UserSelection.ProviderInstanceID = "acp:antigravity"
 			})
-			if ch.AppDataDir != "" {
-				hist := s.loadAntigravitySessionData(childSess.ID)
-				if hist.ExternalAppDataDir == "" {
-					hist.ExternalAppDataDir = ch.AppDataDir
-					hist.ThreadID = ch.ConversationID
-					s.saveAntigravitySessionData(childSess.ID, hist)
+			hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, childSess.ID)
+			dirty := false
+			if ch.AppDataDir != "" && hist.ExternalAppDataDir == "" {
+				hist.ExternalAppDataDir = ch.AppDataDir
+				dirty = true
+			}
+			if hist.ThreadID == "" {
+				hist.ThreadID = ch.ConversationID
+				dirty = true
+			}
+			if len(hist.Turns) == 0 {
+				if importedTurns := s.hydrateExternalAntigravityTranscript(ch.ConversationID, firstNonEmptyString(hist.ExternalAppDataDir, ch.AppDataDir)); len(importedTurns) > 0 {
+					sanitizeAntigravityTurnsControlComments(importedTurns)
+					hist.Turns = importedTurns
+					dirty = true
 				}
+			}
+			if dirty {
+				s.saveLocalHistory(localHistoryNamespaceAntigravity, childSess.ID, hist)
 			}
 			if changed {
 				imported++

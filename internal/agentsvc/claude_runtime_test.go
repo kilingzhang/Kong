@@ -719,7 +719,7 @@ func TestClaudeServiceRuntimeHydrateForkRollbackAndSync(t *testing.T) {
 	if len(rb.Turns) != 1 {
 		t.Fatalf("expected 1 turn after rollback, got %d", len(rb.Turns))
 	}
-	persisted := svc.loadClaudeSessionData(sess.ID)
+	persisted := svc.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
 	if persisted.ResumeSessionAt != "a1" {
 		t.Fatalf("expected ResumeSessionAt=a1 after rollback, got %+v", persisted)
 	}
@@ -833,7 +833,7 @@ func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess, _, _ = svc.store.FindSession(sess.ID)
-	svc.saveClaudeSessionData(sess.ID, persistedClaudeSessionData{
+	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		Turns: []HydrateTurn{{
 			TurnID: "turn-1",

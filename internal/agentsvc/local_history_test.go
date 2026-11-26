@@ -335,8 +335,6 @@ func TestClaudeImportedHistoryPreservedWhenNewKongTurnCompletes(t *testing.T) {
 	jsonl := strings.Join([]string{
 		`{"type":"user","uuid":"u1","sessionId":"` + nativeID + `","cwd":"` + filepath.ToSlash(projDir) + `","message":{"role":"user","content":"Imported turn 1"}}`,
 		`{"type":"assistant","uuid":"a1","sessionId":"` + nativeID + `","message":{"role":"assistant","content":[{"type":"text","text":"Imported answer 1"}]}}`,
-		`{"type":"user","uuid":"u2","sessionId":"` + nativeID + `","cwd":"` + filepath.ToSlash(projDir) + `","message":{"role":"user","content":"Follow up in Kong"}}`,
-		`{"type":"assistant","uuid":"a2","sessionId":"` + nativeID + `","message":{"role":"assistant","content":[{"type":"text","text":"Reviewed the attached image and report."}]}}`,
 	}, "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(projSlug, nativeID+".jsonl"), []byte(jsonl), 0o644); err != nil {
 		t.Fatal(err)
@@ -354,24 +352,25 @@ func TestClaudeImportedHistoryPreservedWhenNewKongTurnCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
-		ProjectID: proj.ID,
-		Engine:    EngineClaude,
-		Model:     "claude-opus-4-6",
-		UserSelection: &ExecutionProfile{
-			Driver:             DriverClaude,
-			ProviderInstanceID: "claude:default",
-			Model:              "claude-opus-4-6",
-		},
-	})
+	importedCount, snap, err := svc.SyncExternalClaudeThreads(context.Background(), proj.ID, false)
 	if err != nil {
-		t.Fatalf("CreateSessionWithOptions: %v", err)
+		t.Fatalf("SyncExternalClaudeThreads: %v", err)
 	}
-	_, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverClaude, "claude:default", "", nativeID, time.Now().UnixMilli())
-	})
-	if err != nil {
-		t.Fatalf("UpdateSession: %v", err)
+	if importedCount != 1 {
+		t.Fatalf("expected 1 imported Claude session, got %d", importedCount)
+	}
+	var sess Session
+	for _, s := range snap.Sessions {
+		if s.EffectiveEngine() == EngineClaude && s.ProjectID == proj.ID {
+			sess = s
+			break
+		}
+	}
+	if sess.ID == "" {
+		t.Fatalf("imported session not found in snapshot: %+v", snap.Sessions)
+	}
+	if hist := svc.loadLocalHistory(localHistoryNamespaceClaude, sess.ID); len(hist.Turns) != 1 || hist.Turns[0].Items[0].Text != "Imported turn 1" {
+		t.Fatalf("expected SyncExternalClaudeThreads to materialize turn 1 into SQLite, got %+v", hist.Turns)
 	}
 
 	imgPath := filepath.Join(projDir, "shot.png")
@@ -425,5 +424,352 @@ func TestParseAntigravityTranscriptRestoresInlineAttachments(t *testing.T) {
 	}
 	if len(u.Media) != 2 || u.Media[0].Kind != MediaKindLocalImage || u.Media[0].Path != "/tmp/screen-a.png" || u.Media[1].Path != "/tmp/design.pdf" {
 		t.Fatalf("media = %+v", u.Media)
+	}
+}
+
+func TestClaudeActiveTurnHydrateDoesNotDuplicateNativeTranscript(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	stateDir := t.TempDir()
+	claudeCfgDir := t.TempDir()
+	projDir := t.TempDir()
+	nativeID := "22222222-3333-4444-8555-666666666666"
+	imgPath := filepath.Join(projDir, "shot.png")
+	if err := os.WriteFile(imgPath, []byte("\x89PNG\r\n\x1a\nfake"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	projSlug := filepath.Join(claudeCfgDir, "projects", "-active")
+	if err := os.MkdirAll(projSlug, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeJSONL := func(lines ...string) {
+		t.Helper()
+		body := strings.Join(lines, "\n") + "\n"
+		if err := os.WriteFile(filepath.Join(projSlug, nativeID+".jsonl"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	svc, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer svc.Close()
+	svc.claudeCfg.ConfigDir = claudeCfgDir
+
+	proj, _, err := svc.AddProject("ActiveClaude", projDir)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    EngineClaude,
+		Model:     "claude-opus-4-6",
+		UserSelection: &ExecutionProfile{
+			Driver:             DriverClaude,
+			ProviderInstanceID: "claude:default",
+			Model:              "claude-opus-4-6",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
+		st.Status = "running"
+		st.BindProviderThread(DriverClaude, "claude:default", "", nativeID, time.Now().UnixMilli())
+	})
+	if err != nil {
+		t.Fatalf("UpdateSession: %v", err)
+	}
+
+	// Case 1: Brand-new session, Turn 1 is actively running (native JSONL already wrote user message
+	// with ultrathink effort prefix and image attachment, while live stream has synthetic "claude-turn-1").
+	turnID := "claude-turn-1"
+	prompt := "Why is there no data here in the prod orchestration?"
+	writeJSONL(
+		`{"type":"user","uuid":"u1-native","sessionId":"` + nativeID + `","cwd":"` + filepath.ToSlash(projDir) + `","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}},{"type":"text","text":"ultrathink\n\n` + prompt + `\n\nAttached files:\n- [Attached image is saved at: ` + filepath.ToSlash(imgPath) + `]"}]}}`,
+	)
+	svc.setActiveTurn(sess.ID, turnID)
+	liveUser := TurnItem{
+		ID:          turnID + "-user",
+		Kind:        "user",
+		Text:        prompt,
+		Media:       []MediaInput{{Kind: MediaKindLocalImage, Path: imgPath, Name: "shot.png"}},
+		StartedAtMs: time.Now().UnixMilli(),
+		Status:      "completed",
+	}
+	svc.emitEvent(SessionEvent{
+		Type:      "turn_started",
+		SessionID: sess.ID,
+		ThreadID:  nativeID,
+		TurnID:    turnID,
+		Status:    "running",
+	})
+	svc.emitEvent(SessionEvent{
+		Type:      "item_completed",
+		SessionID: sess.ID,
+		ThreadID:  nativeID,
+		TurnID:    turnID,
+		ItemID:    liveUser.ID,
+		Text:      liveUser.Text,
+		Status:    "user",
+		Item:      &liveUser,
+	})
+
+	hyd, err := svc.HydrateSession(context.Background(), sess.ID)
+	if err != nil {
+		t.Fatalf("HydrateSession: %v", err)
+	}
+	if len(hyd.Turns) != 1 {
+		t.Fatalf("brand-new active Turn 1 must not duplicate native JSONL turn: got %d turns (%+v)", len(hyd.Turns), hyd.Turns)
+	}
+	if hyd.Turns[0].TurnID != turnID {
+		t.Fatalf("turn ID = %q, want %q", hyd.Turns[0].TurnID, turnID)
+	}
+
+	// Thread-read and multi-engine Claude loader must also avoid duplicating Turn 1.
+	readTurns, err := svc.loadTurnsForThreadRead(context.Background(), sess)
+	if err != nil {
+		t.Fatalf("loadTurnsForThreadRead: %v", err)
+	}
+	if len(readTurns) != 1 || readTurns[0].TurnID != turnID {
+		t.Fatalf("loadTurnsForThreadRead got %d turns (%+v), want 1 live turn", len(readTurns), readTurns)
+	}
+	multiSnap, _, _ := svc.loadPersistedHistoryForEngine(context.Background(), EngineClaude, sess, proj, HistoryLoadOptions{})
+	if len(multiSnap.Turns) != 0 {
+		t.Fatalf("loadPersistedHistoryForEngine(claude) got %d base turns (%+v), want 0 while Turn 1 is live", len(multiSnap.Turns), multiSnap.Turns)
+	}
+
+	// Case 2: Imported CLI session (materialized into SQLite at import time) + active Kong Turn 1 in flight.
+	importedNativeID := "44444444-5555-4666-8777-888888888888"
+	importedBody := strings.Join([]string{
+		`{"type":"user","uuid":"u0-imported","sessionId":"` + importedNativeID + `","cwd":"` + filepath.ToSlash(projDir) + `","message":{"role":"user","content":"Imported earlier question"}}`,
+		`{"type":"assistant","uuid":"a0-imported","sessionId":"` + importedNativeID + `","message":{"role":"assistant","content":[{"type":"text","text":"Imported earlier answer"}]}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(projSlug, importedNativeID+".jsonl"), []byte(importedBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.SyncExternalClaudeThreadsSelected(context.Background(), proj.ID, false, []string{importedNativeID}); err != nil {
+		t.Fatalf("SyncExternalClaudeThreadsSelected: %v", err)
+	}
+	impSess, _, ok := svc.store.FindSessionByThreadIDAny(importedNativeID)
+	if !ok {
+		t.Fatalf("imported session %s not found", importedNativeID)
+	}
+	// Simulate Claude CLI appending the active Kong prompt to native JSONL while live turn is still in flight.
+	importedWithLive := importedBody + `{"type":"user","uuid":"u1-native","sessionId":"` + importedNativeID + `","cwd":"` + filepath.ToSlash(projDir) + `","message":{"role":"user","content":[{"type":"text","text":"` + prompt + `"}]}}` + "\n"
+	if err := os.WriteFile(filepath.Join(projSlug, importedNativeID+".jsonl"), []byte(importedWithLive), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svc.setActiveTurn(impSess.ID, turnID)
+	svc.emitEvent(SessionEvent{
+		Type:      "turn_started",
+		SessionID: impSess.ID,
+		ThreadID:  importedNativeID,
+		TurnID:    turnID,
+		Status:    "running",
+	})
+	svc.emitEvent(SessionEvent{
+		Type:      "item_completed",
+		SessionID: impSess.ID,
+		ThreadID:  importedNativeID,
+		TurnID:    turnID,
+		ItemID:    liveUser.ID,
+		Text:      liveUser.Text,
+		Status:    "user",
+		Item:      &liveUser,
+	})
+	hydImported, err := svc.HydrateSession(context.Background(), impSess.ID)
+	if err != nil {
+		t.Fatalf("HydrateSession (imported): %v", err)
+	}
+	if len(hydImported.Turns) != 2 {
+		t.Fatalf("imported active turn hydrate got %d turns (%+v), want 2 (1 imported + 1 active)", len(hydImported.Turns), hydImported.Turns)
+	}
+	if hydImported.Turns[0].TurnID != "u0-imported" || hydImported.Turns[1].TurnID != turnID {
+		t.Fatalf("unexpected turn IDs: %q, %q", hydImported.Turns[0].TurnID, hydImported.Turns[1].TurnID)
+	}
+
+	// Case 3: Image-only (empty text) brand-new active turn must also deduplicate.
+	svc.clearActiveTurn(sess.ID)
+	svc.streamMu.Lock()
+	delete(svc.streamBySession, sess.ID)
+	svc.streamMu.Unlock()
+	imgOnlyTurnID := "claude-turn-2"
+	writeJSONL(
+		`{"type":"user","uuid":"u-img-only","sessionId":"` + nativeID + `","cwd":"` + filepath.ToSlash(projDir) + `","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}},{"type":"text","text":"Attached files:\n- [Attached image is saved at: ` + filepath.ToSlash(imgPath) + `]"}]}}`,
+	)
+	svc.setActiveTurn(sess.ID, imgOnlyTurnID)
+	imgOnlyUser := TurnItem{
+		ID:          imgOnlyTurnID + "-user",
+		Kind:        "user",
+		Media:       []MediaInput{{Kind: MediaKindLocalImage, Path: imgPath, Name: "shot.png"}},
+		StartedAtMs: time.Now().UnixMilli(),
+		Status:      "completed",
+	}
+	svc.emitEvent(SessionEvent{
+		Type:      "turn_started",
+		SessionID: sess.ID,
+		ThreadID:  nativeID,
+		TurnID:    imgOnlyTurnID,
+		Status:    "running",
+	})
+	svc.emitEvent(SessionEvent{
+		Type:      "item_completed",
+		SessionID: sess.ID,
+		ThreadID:  nativeID,
+		TurnID:    imgOnlyTurnID,
+		ItemID:    imgOnlyUser.ID,
+		Status:    "user",
+		Item:      &imgOnlyUser,
+	})
+	hydImgOnly, err := svc.HydrateSession(context.Background(), sess.ID)
+	if err != nil {
+		t.Fatalf("HydrateSession (image-only): %v", err)
+	}
+	if len(hydImgOnly.Turns) != 1 || hydImgOnly.Turns[0].TurnID != imgOnlyTurnID {
+		t.Fatalf("image-only active turn hydrate got %d turns (%+v), want 1 live turn", len(hydImgOnly.Turns), hydImgOnly.Turns)
+	}
+}
+
+func TestAntigravityThreadReadDoesNotDuplicateActiveTurn(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	stateDir := t.TempDir()
+	projDir := t.TempDir()
+	extAppDir := t.TempDir()
+	threadID := "33333333-4444-4555-8666-777777777777"
+
+	logDir := filepath.Join(extAppDir, "brain", threadID, ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	row, _ := json.Marshal(map[string]any{
+		"step_index": 1,
+		"type":       "USER_INPUT",
+		"content":    "Investigate duplicate user bubble",
+		"created_at": time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	if err := os.WriteFile(filepath.Join(logDir, "transcript.jsonl"), append(row, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer svc.Close()
+
+	proj, _, err := svc.AddProject("ActiveAgy", projDir)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    EngineAntigravity,
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
+		st.Status = "running"
+		st.BindProviderThread(DriverAntigravity, "antigravity:default", "", threadID, time.Now().UnixMilli())
+	})
+	if err != nil {
+		t.Fatalf("UpdateSession: %v", err)
+	}
+	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
+		SessionID:          sess.ID,
+		ThreadID:           threadID,
+		ExternalAppDataDir: extAppDir,
+	})
+
+	turnID := "turn-agy-live-1"
+	svc.setActiveTurn(sess.ID, turnID)
+	liveUser := TurnItem{
+		ID:          "user-1",
+		Kind:        "user",
+		Text:        "Investigate duplicate user bubble",
+		StartedAtMs: time.Now().UnixMilli(),
+		Status:      "completed",
+	}
+	svc.emitEvent(SessionEvent{
+		Type:      "turn_started",
+		SessionID: sess.ID,
+		ThreadID:  threadID,
+		TurnID:    turnID,
+		Status:    "running",
+	})
+	svc.emitEvent(SessionEvent{
+		Type:      "item_completed",
+		SessionID: sess.ID,
+		ThreadID:  threadID,
+		TurnID:    turnID,
+		ItemID:    liveUser.ID,
+		Text:      liveUser.Text,
+		Status:    "user",
+		Item:      &liveUser,
+	})
+
+	turns, err := svc.loadTurnsForThreadRead(context.Background(), sess)
+	if err != nil {
+		t.Fatalf("loadTurnsForThreadRead: %v", err)
+	}
+	if len(turns) != 1 || turns[0].TurnID != turnID {
+		t.Fatalf("Antigravity loadTurnsForThreadRead got %d turns (%+v), want 1 live turn", len(turns), turns)
+	}
+}
+
+func TestOverlayLiveStreamDedupesImageOnlyPrimaryUserItem(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer svc.Close()
+
+	sessID := "sess-img-dedup"
+	turnID := "turn-1"
+	imgPath := "/tmp/same-screenshot.png"
+	liveUser := TurnItem{
+		ID:          turnID + "-user",
+		Kind:        "user",
+		Media:       []MediaInput{{Kind: MediaKindLocalImage, Path: imgPath, Name: "same-screenshot.png"}},
+		StartedAtMs: time.Now().UnixMilli(),
+		Status:      "completed",
+	}
+	svc.emitEvent(SessionEvent{
+		Type:      "turn_started",
+		SessionID: sessID,
+		TurnID:    turnID,
+		Status:    "running",
+	})
+	svc.emitEvent(SessionEvent{
+		Type:      "item_completed",
+		SessionID: sessID,
+		TurnID:    turnID,
+		ItemID:    liveUser.ID,
+		Status:    "user",
+		Item:      &liveUser,
+	})
+
+	base := []HydrateTurn{{
+		TurnID: turnID,
+		Status: "inProgress",
+		Items: []TurnItem{{
+			ID:     "server-item-1",
+			Kind:   "user",
+			Media:  []MediaInput{{Kind: MediaKindLocalImage, Path: imgPath, Name: "same-screenshot.png"}},
+			Status: "completed",
+		}},
+	}}
+	merged, _ := svc.overlayLiveStreamOnHydrate(sessID, turnID, base)
+	if len(merged) != 1 || len(merged[0].Items) != 1 {
+		t.Fatalf("expected 1 deduplicated image-only user item, got %+v", merged)
 	}
 }

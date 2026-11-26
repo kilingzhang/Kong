@@ -367,7 +367,6 @@ type Service struct {
 	agySpawnMu              sync.Mutex
 	agyRuntimeMu            sync.Mutex
 	agyRuntimeClosing       bool
-	agyHistMu               sync.Mutex
 	schedEventsMu           sync.Mutex
 	schedEventsBySess       map[string][]persistedSchedulerEvent
 	agyAuth                 persistedAntigravityAuth
@@ -391,12 +390,10 @@ type Service struct {
 	onAgyStatusChanged      func(AntigravityStatus)
 	agyConnFactory          AntigravityConnFactory
 	agyMCPProvider          AntigravityMCPProvider
-	agyMemHistory           map[string]persistedAntigravitySessionData
-	agyMemHistoryStamp      map[string]sessionDiskFileStamp
-	agyHistSaveGen          uint64
+
+	localHist localHistoryStore
 
 	claudeMu                sync.Mutex
-	claudeHistMu            sync.Mutex
 	claudeCfg               ClaudeConfig
 	claudeAuthState         ClaudeAuthState
 	claudeLoginFlow         *activeClaudeLoginFlow
@@ -413,15 +410,7 @@ type Service struct {
 	claudeLastBroadcast     string
 	onClaudeStatusChanged   func(ClaudeStatus)
 	claudeProbeFunc         ClaudeProbeFunc
-	claudeMemHistory        map[string]persistedClaudeSessionData
-	claudeMemHistoryStamp   map[string]sessionDiskFileStamp
-	claudeHistSaveGen       uint64
 	claudeIdleCompactTimers map[string]*time.Timer
-
-	acpHistMu          sync.Mutex
-	acpMemHistory      map[string]persistedACPSessionData
-	acpMemHistoryStamp map[string]sessionDiskFileStamp
-	acpHistSaveGen     uint64
 
 	npmRegistryURL         string
 	claudeReleasesURL      string
@@ -607,7 +596,6 @@ func New(opts Options) (*Service, error) {
 		agyLoadedSessions:               make(map[string]agyLoadedSessionMeta),
 		agyActiveTurns:                  make(map[string]*agyActiveTurnState),
 		agySessionApprovals:             make(map[string]agySessionApprovalMemory),
-		agyMemHistory:                   make(map[string]persistedAntigravitySessionData),
 		extCLIRuntimes:                  make(map[string]*extCLIRuntimeEntry),
 		extCLILastBroadcast:             make(map[string]string),
 		extCLIProbes:                    binmgr.NewProbeCache(externalCLIMaxPersistedKeys),
@@ -635,6 +623,7 @@ func New(opts Options) (*Service, error) {
 	})
 	svc.schedCtx, svc.schedCancel = context.WithCancel(context.Background())
 	svc.restoreProtectedQueues()
+	svc.drivers[DriverCodex] = newBuiltinCodexDriver(svc)
 	svc.drivers[DriverAntigravity] = NewAntigravityDriver(svc)
 	for name, drv := range opts.Drivers {
 		if drv == nil {
@@ -1559,40 +1548,16 @@ func (s *Service) interruptTurn(ctx context.Context, sessionID string, pauseGoal
 		pauseActiveGoal()
 		return err
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
-		err := s.interruptAntigravityTurn(ctx, sess)
-		pauseActiveGoal()
-		return err
-	}
-	activeTurn := s.activeTurn(sessionID)
-	threadID := sess.ActiveNativeThreadID()
-	if threadID != "" {
-		s.markAncestorTurnInterrupted(threadID, activeTurn)
-	}
-	s.cancelPendingRequestsForSession(sessionID, "cancelled")
-	turnID, queued := s.activeOrRequestInterrupt(sessionID)
-	for _, descID := range s.store.DescendantSessionIDs(sessionID) {
-		if desc, _, found := s.store.FindSession(descID); found && desc.ProviderSubagent != nil && IsSubagentActiveStatus(desc.ProviderSubagent.Status) {
-			_ = s.interruptSubagentChild(ctx, desc)
+	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+		if idrv, ok := drv.(SessionInterruptDriver); ok {
+			err := idrv.InterruptSession(ctx, sess)
+			pauseActiveGoal()
+			return err
 		}
 	}
-	if queued || threadID == "" || turnID == "" {
-		pauseActiveGoal()
-		return nil
-	}
-	proc, _, ok := s.currentProc()
-	if !ok {
-		pauseActiveGoal()
-		return nil
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	_, err := proc.Client.Turn.Interrupt(rpcCtx, protocol.TurnInterruptParams{
-		ThreadID: threadID,
-		TurnID:   turnID,
-	})
+	s.cancelPendingRequestsForSession(sessionID, "cancelled")
 	pauseActiveGoal()
-	return err
+	return nil
 }
 
 type sessionDiskFileStamp struct {
@@ -1728,7 +1693,7 @@ func (s *Service) HydrateSessionWithKnownTurns(ctx context.Context, sessionID st
 		sess.EffectiveEngine() == EngineCodex &&
 		len(sess.DistinctProviderEngines()) <= 1 &&
 		!sess.IsSideChat() &&
-		!s.hasLiveProviderSession(sessionID) &&
+		!s.hasExternalLiveProviderSession(sessionID) &&
 		sess.NativeThreadIDForEngine(EngineCodex) != "" &&
 		s.ProtocolProfile().UsePaginatedHydration {
 		res, err := s.hydrateSessionOnce(ctx, sessionID, known)
@@ -1783,7 +1748,6 @@ func (s *Service) hydrateWithoutProviderHistory(res HydrateResult) HydrateResult
 }
 
 func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, known []KnownTurnFingerprint) (HydrateResult, error) {
-	started := time.Now()
 	s.FlushSession(sessionID)
 	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
@@ -1792,14 +1756,16 @@ func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, know
 	if len(sess.DistinctProviderEngines()) > 1 {
 		return s.hydrateMultiEngineSession(ctx, sess, proj)
 	}
-	if sess.EffectiveEngine() == EngineAntigravity && !s.hasLiveProviderSession(sessionID) {
-		return s.hydrateAntigravitySession(ctx, sess)
+	if drv, hasDrv := s.DriverForProfile(sess.UserSelection); hasDrv && drv != nil {
+		if hp, ok := drv.(HistoryProvider); ok {
+			res, err := hp.HydrateSession(ctx, sess, proj, known)
+			if err == nil || !errors.Is(err, ErrUnsupportedCapability) {
+				return res, err
+			}
+		}
 	}
-	if sess.EffectiveEngine() == EngineClaude {
-		return s.hydrateClaudeSession(ctx, sess)
-	}
-	if s.isGenericACPSession(sess) {
-		return s.hydrateACPSession(ctx, sess)
+	if ns, ok := s.localHistoryNamespaceForSession(sess); ok {
+		return s.hydrateLocalSession(ctx, sess, ns)
 	}
 	sess.PendingCount = s.pendingCountForSession(sessionID)
 	res := HydrateResult{
@@ -1812,210 +1778,7 @@ func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, know
 		Goal:            cloneGoal(sess.Schedulers.Goal),
 		LastSeq:         s.SessionLastSeq(sessionID),
 	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" || (sess.EffectiveEngine() != EngineCodex && sess.EffectiveEngine() != EngineAntigravity) || s.hasLiveProviderSession(sessionID) {
-		return s.hydrateWithoutProviderHistory(res), nil
-	}
-
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return HydrateResult{}, err
-	}
-
-	rpcCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-
-	profile := s.ProtocolProfile()
-	var (
-		rawTurns           []protocol.Turn
-		paginatedTruncated bool
-		paginatedPrevID    string
-		incrementalPrefix  int
-		rolloutPath        string
-		historyMode        protocol.ThreadHistoryMode
-		ephemeral          bool
-		preview            string
-		threadName         string
-	)
-	readParams := protocol.ThreadReadParams{
-		ThreadID: threadID,
-	}
-	if !profile.UsePaginatedHydration {
-		readParams.IncludeTurns = protocol.Ptr(true)
-	}
-	readResp, err := proc.Client.Thread.Read(rpcCtx, readParams)
-	if err != nil && !s.isThreadLoaded(threadID) {
-		sandbox, _, approval := protocolSandboxConfig(sess.RuntimeMode)
-		resumeParams := protocol.ThreadResumeParams{
-			ThreadID:       threadID,
-			Cwd:            protocol.Ptr(proj.RootPath),
-			ApprovalPolicy: &approval,
-			Sandbox:        &sandbox,
-		}
-		if profile.UsePaginatedHydration {
-			resumeParams.ExcludeTurns = protocol.Ptr(true)
-		}
-		if sess.UserSelection.Model != "" {
-			resumeParams.Model = protocol.Ptr(sess.UserSelection.Model)
-		}
-		if cfg := codexResumeEffortConfig(sess.UserSelection.Effort); len(cfg) > 0 {
-			resumeParams.Config = cfg
-		}
-		if resumeResp, rErr := proc.Client.Thread.Resume(rpcCtx, resumeParams); rErr == nil {
-			s.markThreadLoaded(resumeResp.Thread.ID)
-			rawTurns = resumeResp.Thread.Turns
-			historyMode = resumeResp.Thread.HistoryMode
-			ephemeral = resumeResp.Thread.Ephemeral
-			preview = resumeResp.Thread.Preview
-			threadName = derefString(resumeResp.Thread.Name)
-			if resumeResp.Thread.Path != nil {
-				rolloutPath = *resumeResp.Thread.Path
-				recordCodexRolloutPath(threadID, rolloutPath)
-			}
-			err = nil
-		} else {
-			err = fmt.Errorf("%v (resume: %w)", err, rErr)
-		}
-	} else if err == nil {
-		rawTurns = readResp.Thread.Turns
-		historyMode = readResp.Thread.HistoryMode
-		ephemeral = readResp.Thread.Ephemeral
-		preview = readResp.Thread.Preview
-		threadName = derefString(readResp.Thread.Name)
-		if readResp.Thread.Path != nil {
-			rolloutPath = *readResp.Thread.Path
-			recordCodexRolloutPath(threadID, rolloutPath)
-		}
-	}
-	if err == nil && len(rawTurns) == 0 && profile.UsePaginatedHydration {
-		switch {
-		case !ephemeral && historyMode == protocol.ThreadHistoryModePaginated:
-			if len(known) > 0 && !sess.IsSideChat() {
-				rawTurns, paginatedTruncated, paginatedPrevID, incrementalPrefix = s.hydratePaginatedTurnsWithKnown(rpcCtx, proc, threadID, known)
-			} else {
-				rawTurns, paginatedTruncated, paginatedPrevID = s.hydratePaginatedTurnsWithPrev(rpcCtx, proc, threadID)
-			}
-		case ephemeral:
-			if fullResp, fErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
-				ThreadID:     threadID,
-				IncludeTurns: protocol.Ptr(true),
-			}); fErr == nil {
-				rawTurns = fullResp.Thread.Turns
-				if fullResp.Thread.Path != nil {
-					rolloutPath = *fullResp.Thread.Path
-					recordCodexRolloutPath(threadID, rolloutPath)
-				}
-			}
-		case historyMode == protocol.ThreadHistoryModeLegacy && (strings.TrimSpace(preview) != "" || rolloutPath != ""):
-			if fullResp, fErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
-				ThreadID:     threadID,
-				IncludeTurns: protocol.Ptr(true),
-			}); fErr == nil {
-				rawTurns = fullResp.Thread.Turns
-				if fullResp.Thread.Path != nil {
-					rolloutPath = *fullResp.Thread.Path
-					recordCodexRolloutPath(threadID, rolloutPath)
-				}
-			}
-		}
-	}
-	if err != nil {
-		fields := map[string]any{
-			"session_id": sess.ID,
-			"thread_id":  threadID,
-			"error":      redact.Line(err.Error()),
-			"elapsed_ms": time.Since(started).Milliseconds(),
-		}
-		if isNoRolloutError(err) {
-			fields["no_rollout"] = true
-			res.LastSeq = s.SessionLastSeq(sessionID)
-			s.diagEvent("agent", "thread.hydrate", fields)
-			return s.hydrateWithoutProviderHistory(res), nil
-		}
-		s.diagEvent("agent", "thread.hydrate_error", fields)
-		return HydrateResult{}, fmt.Errorf("hydrate thread %s: %w", threadID, err)
-	}
-
-	if preview != "" && strings.TrimSpace(threadName) == "" && !res.Session.IsSideChat() && !res.Session.IsCreation() && !res.Session.TitleAuto {
-		if derived := deriveSessionTitle(preview); derived != "" && strings.TrimSpace(res.Session.Title) == derived {
-			if _, snap, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
-				st.TitleAuto = true
-			}); uErr == nil {
-				res.Session.TitleAuto = true
-				s.notifyIndexChanged(snap)
-			}
-		}
-	}
-
-	s.FlushSession(sessionID)
-	turns := convertTurns(rawTurns)
-	s.enrichHydratedTurns(sessionID, threadID, rawTurns, turns)
-	s.overlayHydratedTurnMeta(sessionID, rawTurns, turns)
-	s.foldHydratedSubagentItemsWithRollout(sess, rolloutPath, rawTurns, turns)
-	hydrateCompactionItemsFromRollout(rolloutPath, turns)
-	turns, res.ActiveTurnID = s.overlayLiveStreamOnHydrate(sessionID, res.ActiveTurnID, turns)
-	turns = s.overlayPersistedSchedulerEvents(sessionID, turns)
-	if current, _, ok := s.store.FindSession(sessionID); ok && current.ActiveNativeThreadID() == threadID {
-		res.Session = current
-	}
-	turns, res.Session = s.hydrateSubagentInputItemsFromRollout(res.Session, rolloutPath, res.ActiveTurnID, turns)
-	hasEarlierTurns := paginatedTruncated
-	if res.Session.IsSideChat() && res.Session.SideChat != nil && res.Session.SideChat.ForkedFromParent {
-		turns = filterSideChatTurns(turns, res.Session)
-		ownCount := max(res.Session.MessageCount, len(res.Session.SideChat.OwnTurnIDs))
-		paginatedTruncated = paginatedTruncated && len(turns) > 0 && len(turns) < ownCount
-		if !paginatedTruncated || !sideChatOwnsTurn(res.Session, paginatedPrevID) {
-			paginatedPrevID = ""
-		}
-		if !sideChatOwnsTurn(res.Session, res.ActiveTurnID) {
-			res.ActiveTurnID = ""
-		}
-	}
-	if res.Session.IsSideChat() {
-		sc := res.Session.EnsureSideChatState()
-		if latest := latestSideChatCompletedTurn(turns); latest >= 0 {
-			sc.CompletedTurnID = turns[latest].TurnID
-		} else if !hasEarlierTurns {
-			sc.CompletedTurnID = ""
-		}
-	}
-	if res.ActiveTurnID == "" && len(turns) > 0 {
-		last := turns[len(turns)-1]
-		if last.Status == string(protocol.TurnStatusInProgress) {
-			res.ActiveTurnID = last.TurnID
-		}
-	}
-	stripConversationContextFromTurns(turns, res.Session)
-	res.Turns = turns
-	res.Truncated = paginatedTruncated
-	hasEarlier := paginatedTruncated
-	res.HasEarlierTurns = &hasEarlier
-	res.PreviousTurnID = paginatedPrevID
-	res.IncrementalPrefixTurns = incrementalPrefix
-	res.Session.PendingCount = s.pendingCountForSession(sessionID)
-	res.PendingRequests = s.PendingRequests(sessionID)
-	res.AnsweredInputs = s.answeredInputsForSession(sessionID)
-	res.QueuedTurns = s.QueuedTurns(sessionID)
-	s.hydrateTokenUsageFromRollout(sessionID, rolloutPath)
-	res.TokenUsage = s.tokenUsageForSession(sessionID)
-	res.TurnDiff = s.sessionTurnDiff(sessionID)
-	res.Goal = cloneGoal(res.Session.Schedulers.Goal)
-	res.Warnings = s.sessionWarnings(sessionID)
-	res.ModelReroute = s.sessionModelReroute(sessionID)
-	res.LastSeq = s.SessionLastSeq(sessionID)
-	res.PromptSuggestion = s.PromptSuggestionForHydrate(sessionID, res)
-	turnsBeforeTrim := len(res.Turns)
-	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
-	if s.restoreViewedImagesFromRollout(rpcCtx, sessionID, rolloutPath, res.Turns) {
-		trimHydrateResultToBudget(&res, hydrateBudgetBytes)
-	}
-	if res.IncrementalPrefixTurns > 0 && len(res.Turns) < turnsBeforeTrim {
-		res.IncrementalPrefixTurns = 0
-	}
-	if threadID != "" {
-		s.diagEvent("agent", "thread.hydrate", diagHydrateFields(sess, res, historyMode, ephemeral, rolloutPath, time.Since(started).Milliseconds()))
-	}
-	return res, nil
+	return s.hydrateWithoutProviderHistory(res), nil
 }
 
 // Close shuts down the delta batcher, pending requests, binary operations, and shared codex app-server child process cleanly.
@@ -5061,28 +4824,6 @@ func extractWebSearchActionQuery(act protocol.WebSearchAction) string {
 		}
 	}
 	return ""
-}
-
-func formatTurnPlanText(explanation *string, steps []protocol.TurnPlanStep) string {
-	var b strings.Builder
-	if explanation != nil && strings.TrimSpace(*explanation) != "" {
-		b.WriteString(strings.TrimSpace(*explanation))
-	}
-	for _, st := range steps {
-		if b.Len() > 0 {
-			b.WriteByte('\n')
-		}
-		marker := "[ ] "
-		switch st.Status {
-		case protocol.TurnPlanStepStatusCompleted:
-			marker = "[x] "
-		case protocol.TurnPlanStepStatusInProgress:
-			marker = "[›] "
-		}
-		b.WriteString(marker)
-		b.WriteString(strings.TrimSpace(st.Step))
-	}
-	return b.String()
 }
 
 func mapCommandStatus(st protocol.CommandExecutionStatus) string {

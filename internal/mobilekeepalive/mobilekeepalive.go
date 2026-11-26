@@ -1,6 +1,7 @@
 // Package mobilekeepalive manages OS-level mobile background execution
 // assertions and silent audio keep-alive sessions so Kong's remote control
 // connections stay alive when the app moves to the background or the screen locks.
+// Active spec: docs/specs/mobile-experience.md
 package mobilekeepalive
 
 import (

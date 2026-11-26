@@ -3,7 +3,6 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,9 +50,6 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 		mu             sync.Mutex
 		calls          []string
 		reviewPayloads []map[string]any
-		metadataCalls  []map[string]any
-		shellCalls     []map[string]any
-		guardianCalls  []map[string]any
 		injectCalls    []map[string]any
 	)
 
@@ -230,31 +226,6 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 			})
 			return protocol.Response{ID: req.ID, Result: b}, true, nil
 
-		case "thread/metadata/update":
-			var raw map[string]any
-			_ = json.Unmarshal(req.Params, &raw)
-			mu.Lock()
-			metadataCalls = append(metadataCalls, raw)
-			mu.Unlock()
-			b, _ := json.Marshal(map[string]any{"thread": m2ThreadWire("thr-m2", repoDir, []any{})})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/shellCommand":
-			var raw map[string]any
-			_ = json.Unmarshal(req.Params, &raw)
-			mu.Lock()
-			shellCalls = append(shellCalls, raw)
-			mu.Unlock()
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
-
-		case "thread/approveGuardianDeniedAction":
-			var raw map[string]any
-			_ = json.Unmarshal(req.Params, &raw)
-			mu.Lock()
-			guardianCalls = append(guardianCalls, raw)
-			mu.Unlock()
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
-
 		case "thread/inject_items":
 			var raw map[string]any
 			_ = json.Unmarshal(req.Params, &raw)
@@ -262,10 +233,6 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 			injectCalls = append(injectCalls, raw)
 			mu.Unlock()
 			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
-
-		case "thread/unsubscribe":
-			b, _ := json.Marshal(map[string]any{"status": "unsubscribed"})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
 
 		case "review/start":
 			var raw map[string]any
@@ -407,7 +374,7 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 		t.Fatalf("expected re-broadcast of acknowledged unread turn to stay read, got %+v", cur)
 	}
 
-	// 6. SyncExternalThreads & ListLoadedThreads & ListThreadTurns/Items
+	// 6. SyncExternalThreads & ListThreads
 	imported, syncSnap, err := svc.SyncExternalThreads(ctx, proj.ID, true)
 	if err != nil {
 		t.Fatalf("SyncExternalThreads: %v", err)
@@ -419,21 +386,11 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 		!slices.ContainsFunc(syncSnap.ArchivedSessions, func(s Session) bool { return s.ActiveNativeThreadID() == "thr-ext-arch" }) {
 		t.Fatalf("expected active and archived imported sessions in snapshot: %+v", syncSnap)
 	}
-	loaded, err := svc.ListLoadedThreads(ctx, "", 50)
-	if err != nil || len(loaded.Data) != 2 {
-		t.Fatalf("ListLoadedThreads failed: %+v err=%v", loaded, err)
-	}
 	if _, err := svc.ListThreads(ctx, protocol.ThreadListParams{Cwd: &repoDir}); err != nil {
 		t.Fatalf("ListThreads: %v", err)
 	}
 	if _, err := svc.ListThreadsJSON(ctx, protocol.ThreadListParamsJSON{}); err != nil {
 		t.Fatalf("ListThreadsJSON: %v", err)
-	}
-	if turns, err := svc.ListThreadTurns(ctx, sess.ID, "", 20, false); err != nil || len(turns.Data) != 1 {
-		t.Fatalf("ListThreadTurns: %+v err=%v", turns, err)
-	}
-	if items, err := svc.ListThreadItems(ctx, sess.ID, "", "", 20); err != nil || len(items.Data) != 2 {
-		t.Fatalf("ListThreadItems: %+v err=%v", items, err)
 	}
 
 	// 7. Thread Goal Set / Get / Clear
@@ -457,40 +414,11 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 		t.Fatalf("expected local goal cleared, got %+v", cleared.Schedulers.Goal)
 	}
 
-	// 8. Attachments Add / List / Owners / Remove
-	att, outcome, err := svc.AddThreadAttachment(ctx, sess.ID, "note", "k-1", json.RawMessage(`{"body":"check"}`))
-	if err != nil || att.ID != "att-1" || outcome == "" {
-		t.Fatalf("AddThreadAttachment failed: %+v outcome=%q err=%v", att, outcome, err)
-	}
-	if atts, _, err := svc.ListThreadAttachments(ctx, sess.ID, "", 20); err != nil || len(atts) != 1 {
-		t.Fatalf("ListThreadAttachments failed: %+v err=%v", atts, err)
-	}
-	if owners, _, err := svc.ListThreadAttachmentOwners(ctx, "note", "k-1", "", 20, nil); err != nil || len(owners) != 1 {
-		t.Fatalf("ListThreadAttachmentOwners failed: %+v err=%v", owners, err)
-	}
-	if err := svc.RemoveThreadAttachment(ctx, sess.ID, "note", "k-1"); err != nil {
-		t.Fatalf("RemoveThreadAttachment failed: %v", err)
-	}
-
-	// 9. MetadataUpdate, ShellCommand, ApproveGuardianDeniedAction, InjectItems, Unsubscribe
-	br := "feat/batch1"
-	if err := svc.UpdateThreadMetadata(ctx, ThreadMetadataPatch{SessionID: sess.ID, Branch: &br}); err != nil {
-		t.Fatalf("UpdateThreadMetadata: %v", err)
-	}
-	if err := svc.RunThreadShellCommand(ctx, sess.ID, "go version", nil); err != nil {
-		t.Fatalf("RunThreadShellCommand: %v", err)
-	}
-	if err := svc.ApproveGuardianAction(ctx, sess.ID, json.RawMessage(`{"id":"act-1"}`)); err != nil {
-		t.Fatalf("ApproveGuardianAction: %v", err)
-	}
+	// 8. InjectItems
 	if err := svc.InjectThreadItems(ctx, sess.ID, []json.RawMessage{
 		json.RawMessage(`{"type":"enteredReviewMode","id":"inj-1","review":"injected"}`),
 	}); err != nil {
 		t.Fatalf("InjectThreadItems: %v", err)
-	}
-	unsubStatus, err := svc.UnsubscribeSessionThread(ctx, sess.ID)
-	if err != nil || unsubStatus != "unsubscribed" {
-		t.Fatalf("UnsubscribeSessionThread: status=%q err=%v", unsubStatus, err)
 	}
 
 	// 10. Review.Start across all 4 target kinds with inline delivery
@@ -519,9 +447,8 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 			t.Fatalf("review[%d] target type=%v, want %s", i, tgt["type"], targets[i].TargetKind)
 		}
 	}
-	if len(metadataCalls) != 1 || len(shellCalls) != 1 || len(guardianCalls) != 1 || len(injectCalls) != 1 {
-		t.Fatalf("missing expected auxiliary calls: meta=%d shell=%d guard=%d inj=%d",
-			len(metadataCalls), len(shellCalls), len(guardianCalls), len(injectCalls))
+	if len(injectCalls) != 1 {
+		t.Fatalf("missing expected inject_items call: inj=%d", len(injectCalls))
 	}
 }
 
@@ -646,30 +573,7 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 		t.Fatalf("image_gen conversion mismatch: ok=%+v fail=%+v", hyd.Turns[0].Items[1], hyd.Turns[0].Items[2])
 	}
 
-	// 2. Programmatic DynamicToolCall handler + AuthTokensRefresh + AttestationGenerate
-	svc.RegisterDynamicTool("calc", func(_ context.Context, p protocol.DynamicToolCallParams) (protocol.DynamicToolCallResponse, error) {
-		return protocol.DynamicToolCallResponse{
-			Success: true,
-			ContentItems: []protocol.DynamicToolCallOutputContentItemWrapper{
-				{Value: &protocol.InputTextDynamicToolCallOutputContentItem{Text: "42"}},
-			},
-		}, nil
-	})
-	resp, err := tr.sendServerRequest(context.Background(), "dyn-prog-1", "item/tool/call", map[string]any{
-		"callId":    "c-prog",
-		"threadId":  "thr-m2",
-		"turnId":    "turn-m2-1",
-		"tool":      "calc",
-		"arguments": map[string]any{"expr": "6*7"},
-	})
-	if err != nil {
-		t.Fatalf("programmatic dynamicToolCall failed: %v", err)
-	}
-	if !strings.Contains(string(resp.Result), `"success":true`) || !strings.Contains(string(resp.Result), "42") {
-		t.Fatalf("unexpected programmatic dynamicToolCall result: %s", string(resp.Result))
-	}
-
-	// Interactive DynamicToolCall -> Accept with text, and another -> Decline ensuring non-null contentItems: []
+	// 2. Interactive DynamicToolCall -> Accept with text, and another -> Decline ensuring non-null contentItems: []
 	var wg sync.WaitGroup
 	wg.Add(1)
 	var interactiveResp protocol.Response
@@ -718,31 +622,6 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 	wg.Wait()
 	if !strings.Contains(string(declineResp.Result), `"contentItems":[]`) || !strings.Contains(string(declineResp.Result), `"success":false`) {
 		t.Fatalf("decline dynamic tool response must have non-null empty contentItems array, got: %s", string(declineResp.Result))
-	}
-
-	svc.SetAuthTokensRefreshHandler(func(context.Context, protocol.ChatgptAuthTokensRefreshParams) (protocol.ChatgptAuthTokensRefreshResponse, error) {
-		return protocol.ChatgptAuthTokensRefreshResponse{AccessToken: "fresh-tok", ChatgptAccountID: "acc-1"}, nil
-	})
-	authResp, err := tr.sendServerRequest(context.Background(), "auth-1", "account/chatgptAuthTokens/refresh", map[string]any{"reason": "unauthorized"})
-	if err != nil || !strings.Contains(string(authResp.Result), "fresh-tok") {
-		t.Fatalf("AuthTokensRefresh failed: resp=%s err=%v", string(authResp.Result), err)
-	}
-
-	svc.SetAttestationHandler(func(context.Context) (string, error) {
-		return "attest-xyz", nil
-	})
-	attResp, err := tr.sendServerRequest(context.Background(), "att-1", "attestation/generate", map[string]any{"nonce": "n1"})
-	if err != nil || !strings.Contains(string(attResp.Result), "attest-xyz") {
-		t.Fatalf("AttestationGenerate failed: resp=%s err=%v", string(attResp.Result), err)
-	}
-
-	// Verify handler error propagation works cleanly too.
-	svc.SetAttestationHandler(func(context.Context) (string, error) {
-		return "", errors.New("tpm unavailable")
-	})
-	errResp, err := tr.sendServerRequest(context.Background(), "att-2", "attestation/generate", map[string]any{"nonce": "n2"})
-	if err == nil && errResp.Error == nil {
-		t.Fatalf("expected error from failing attestation handler, got %+v", errResp)
 	}
 
 	// 3. Batch 1 Notifications -> SessionEvents & Hydrate extras

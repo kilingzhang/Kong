@@ -30,25 +30,40 @@ const (
 
 // ProviderTurnRequest supplies the prompt, effective parameters, and optional context/handoff for a turn.
 type ProviderTurnRequest struct {
-	SessionID       string
-	TurnIDHint      string
-	Prompt          string
-	Model           string
-	Effort          string
-	ServiceTier     string
-	ContextWindow   string
-	AlwaysThinking  *bool
-	Ultracode       bool
-	RuntimeMode     string
-	DeveloperInstr  string
-	AppendContext   []string
-	Handoff         *HandoffBundle
-	Attachments     []string
-	Media           []MediaInput
-	Skills          []SkillInput
-	Mentions        []MentionInput
-	AllowedTools    []string
-	DisallowedTools []string
+	SessionID            string
+	TurnIDHint           string
+	Prompt               string
+	RawPrompt            string
+	TitleSeed            string
+	Model                string
+	Effort               string
+	ServiceTier          string
+	ContextWindow        string
+	AlwaysThinking       *bool
+	Ultracode            bool
+	RuntimeMode          string
+	RuntimeModeOverride  string
+	DeveloperInstr       string
+	AppendPrompt         string
+	PromptPrefix         string
+	AppendContext        []string
+	UserTurnContext      []string
+	Handoff              *HandoffBundle
+	Attachments          []string
+	Media                []MediaInput
+	Skills               []SkillInput
+	Mentions             []MentionInput
+	AllowedTools         []string
+	DisallowedTools      []string
+	Profile              ExecutionProfile
+	ProfileOverride      *ExecutionProfile
+	IsSchedulerTurn      bool
+	IsScheduledOverride  bool
+	ResourceDiagnosticID string
+	MCPEndpointURL       string
+	MCPBearerToken       string
+	ToolsSignature       string
+	ExtraContext         string
 }
 
 // ProviderForkOptions configures branching an existing native provider session.

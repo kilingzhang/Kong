@@ -565,9 +565,7 @@ func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text strin
 
 	wireText := schedulerContextOpenTag + "\n" + trimmed + "\n" + schedulerContextCloseTag
 
-	// 1. Live ProviderSession path: ONLY inject mid-turn internal steer into drivers that
-	//    support non-destructive in-turn steering (Claude bidirectional stream-json). Never call
-	//    SteerTurn on ACP sessions, because ACP SteerTurn sends session/cancel and kills the turn.
+	// Live ProviderSession path: query declared capabilities instead of switching on engine names.
 	s.providerMu.Lock()
 	managed := s.providerSessions[sessionID]
 	var (
@@ -575,16 +573,18 @@ func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text strin
 		model       string
 		effort      string
 		serviceTier string
+		caps        ProviderCapabilities
 	)
 	if managed != nil {
 		ps = managed.ps
 		model = managed.model
 		effort = managed.effort
 		serviceTier = managed.serviceTier
+		caps = managed.caps
 	}
 	s.providerMu.Unlock()
 	if ps != nil && ps.Alive() {
-		if !strings.EqualFold(strings.TrimSpace(ps.Driver()), DriverClaude) {
+		if !caps.SupportsNonDestructiveSteer {
 			return nil
 		}
 		runCtx := s.serviceRunCtx()
@@ -598,6 +598,7 @@ func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text strin
 				SessionID:   sessionID,
 				TurnIDHint:  expectedTurnID,
 				Prompt:      wireText,
+				RawPrompt:   wireText,
 				Model:       model,
 				Effort:      effort,
 				ServiceTier: serviceTier,
@@ -606,43 +607,6 @@ func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text strin
 		}()
 		return nil
 	}
-
-	// 2. Shared Codex app-server path.
-	if sess.EffectiveEngine() == EngineAntigravity {
-		return nil
-	}
-	threadID := sess.ActiveNativeThreadID()
-	proc, _, hasProc := s.currentProc()
-	if threadID == "" || !hasProc || proc == nil {
-		return nil
-	}
-
-	clientMsgID := newID("internal-steer")
-	s.recordSteeredTurnItem(sessionID, steeredTurnMarker{
-		turnID:   expectedTurnID,
-		clientID: clientMsgID,
-	})
-	runCtx := s.serviceRunCtx()
-	s.schedWG.Add(1)
-	go func() {
-		defer s.schedWG.Done()
-		rpcCtx, cancel := context.WithTimeout(runCtx, turnRPCWaitTimeout)
-		s.recordCodexWireRPC(sessionID, threadID, "turn/steer", sess.UserSelection.Model, sess.UserSelection.Effort, "turn/steer (internal)", wireText)
-		resp, err := proc.Client.Turn.Steer(rpcCtx, protocol.TurnSteerParams{
-			ThreadID:            threadID,
-			ExpectedTurnID:      expectedTurnID,
-			Input:               buildTurnInputs(wireText, nil, nil, nil),
-			ClientUserMessageID: protocol.Ptr(clientMsgID),
-		})
-		cancel()
-		if err != nil {
-			s.removeSteeredTurnItem(sessionID, clientMsgID)
-			return
-		}
-		if resp.TurnID != "" && resp.TurnID != expectedTurnID {
-			s.updateSteeredTurnItemTurnID(sessionID, clientMsgID, resp.TurnID)
-		}
-	}()
 	return nil
 }
 
@@ -655,7 +619,7 @@ func (s *Service) SteerTurn(ctx context.Context, opts StartTurnOptions) (Session
 // SteerTurnDetailed injects a steering message into an active turn (steered == true) or falls back to starting a new turn (steered == false).
 func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) (Session, string, bool, error) {
 	trimmedPrompt := strings.TrimSpace(opts.Prompt)
-	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
+	_, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanSkills := normalizeSkillInputs(opts.Skills)
 	cleanMentions := normalizeMentionInputs(opts.Mentions)
 	if trimmedPrompt == "" && len(cleanMedia) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0 {
@@ -686,9 +650,14 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 		}
 		return psSess, psTurnID, psSteered, nil
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
-		return s.steerAntigravityTurn(ctx, sess, opts)
-	}
+	startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, opts.SessionID, opts.Prompt, opts.toTurnOptions())
+	return startedSess, startedTurn, false, err
+}
+
+func (s *Service) steerCodexTurn(ctx context.Context, sess Session, opts StartTurnOptions) (Session, string, bool, error) {
+	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
+	cleanSkills := normalizeSkillInputs(opts.Skills)
+	cleanMentions := normalizeMentionInputs(opts.Mentions)
 
 	threadID := sess.ActiveNativeThreadID()
 	expectedTurnID := s.activeTurn(sess.ID)
@@ -1021,139 +990,26 @@ func (s *Service) ListSkillsForEngine(ctx context.Context, projectID, engine str
 		return list, nil
 	}
 
-	switch normEng {
-	case EngineClaude:
-		skills, err := s.ListClaudeSkills(ctx, proj.RootPath)
-		if err != nil {
-			return nil, err
-		}
-		return storeAndReturn(skills)
-	case EngineAntigravity:
-		return storeAndReturn(s.listLocalAndAntigravitySkills(proj.RootPath))
-	case EnginePi:
-		skills, err := s.ListUniversalSkills(ctx, proj.RootPath)
-		if err != nil {
-			return nil, err
-		}
-		return storeAndReturn(skills)
-	default:
-		if normEng != "" && isNonAntigravityACPEngine(normEng) {
-			skills, err := s.ListUniversalSkills(ctx, proj.RootPath)
+	if normEng != "" {
+		if normEng == EngineCodex && forceReload {
+			skills, err := s.listCodexSkillsForProject(ctx, proj, true)
 			if err != nil {
 				return nil, err
 			}
 			return storeAndReturn(skills)
 		}
+		skills, err := s.ProviderSkills(ctx, normEng, "", proj.RootPath)
+		if err != nil {
+			return nil, err
+		}
+		return storeAndReturn(skills)
 	}
 
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		var fallback []SkillMeta
-		if normEng == EngineCodex {
-			fallback, _ = s.ListUniversalSkills(ctx, proj.RootPath)
-			return storeAndReturn(fallback)
-		}
-		localSkills := s.listLocalAndAntigravitySkills(proj.RootPath)
-		claudeSkills, _ := s.ListClaudeSkills(ctx, proj.RootPath)
-		seenLocal := make(map[string]bool, len(localSkills))
-		for _, lsk := range localSkills {
-			seenLocal[strings.ToLower(lsk.Name)] = true
-		}
-		for _, csk := range claudeSkills {
-			if !seenLocal[strings.ToLower(csk.Name)] {
-				seenLocal[strings.ToLower(csk.Name)] = true
-				localSkills = append(localSkills, csk)
-			}
-		}
-		for _, esk := range s.ExtensionSkillsForProject(proj.ID, proj.RootPath) {
-			if !seenLocal[strings.ToLower(esk.Name)] {
-				seenLocal[strings.ToLower(esk.Name)] = true
-				localSkills = append(localSkills, esk)
-			}
-		}
-		return storeAndReturn(localSkills)
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, skillsListWaitTimeout)
-	defer cancel()
-
-	resp, err := proc.Client.Skills.List(rpcCtx, protocol.SkillsListParams{
-		Cwds:                 []string{proj.RootPath},
-		ForceReload:          &forceReload,
-		PerCwdExtraUserRoots: s.CodexPerCwdExtraRoots(proj.RootPath),
-	})
+	skills, err := s.listUnionSkillsForProject(ctx, proj, forceReload)
 	if err != nil {
 		return nil, err
 	}
-
-	var repoGeminiSkills []SkillMeta
-	if normEng == "" {
-		repoGeminiSkills = listSkillDirectory(filepath.Join(proj.RootPath, ".gemini", "skills"), "repo")
-	}
-	out := make([]SkillMeta, 0, len(repoGeminiSkills)+8)
-	seenNames := make(map[string]bool)
-	for _, entry := range resp.Data {
-		for _, sk := range entry.Skills {
-			shortDesc := ""
-			brandColor := ""
-			if sk.Interface != nil {
-				shortDesc = derefString(sk.Interface.ShortDescription)
-				brandColor = derefString(sk.Interface.BrandColor)
-			}
-			if shortDesc == "" {
-				shortDesc = derefString(sk.ShortDescription)
-			}
-			seenNames[sk.Name] = true
-			out = append(out, SkillMeta{
-				Name:             sk.Name,
-				Description:      sk.Description,
-				ShortDescription: shortDesc,
-				Path:             sk.Path,
-				Scope:            string(sk.Scope),
-				Enabled:          sk.Enabled,
-				BrandColor:       brandColor,
-			})
-		}
-	}
-	for _, lsk := range repoGeminiSkills {
-		if !seenNames[lsk.Name] {
-			seenNames[lsk.Name] = true
-			out = append(out, lsk)
-		}
-	}
-	for _, usk := range s.ListUniversalAgentsSkills(proj.RootPath) {
-		if !seenNames[usk.Name] {
-			seenNames[usk.Name] = true
-			out = append(out, usk)
-		}
-	}
-	if normEng == "" {
-		claudeSkills, _ := s.ListClaudeSkills(ctx, proj.RootPath)
-		for _, csk := range claudeSkills {
-			if !seenNames[csk.Name] {
-				seenNames[csk.Name] = true
-				out = append(out, csk)
-			}
-		}
-	}
-	for _, esk := range s.ExtensionSkillsForProject(proj.ID, proj.RootPath) {
-		if !seenNames[esk.Name] {
-			seenNames[esk.Name] = true
-			out = append(out, esk)
-			continue
-		}
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(esk.Scope)), "extension:") {
-			for i := range out {
-				if strings.EqualFold(out[i].Name, esk.Name) && !strings.HasPrefix(strings.ToLower(out[i].Scope), "extension:") {
-					out[i].Scope = esk.Scope
-				}
-			}
-		}
-	}
-
-	return storeAndReturn(out)
+	return storeAndReturn(skills)
 }
 
 func (s *Service) invalidateSkillsCache() {
@@ -1166,78 +1022,41 @@ type compactableProviderSession interface {
 	Compact(ctx context.Context) error
 }
 
-// CompactSession triggers thread context compaction for sessionID.
+// CompactSession triggers thread context compaction for sessionID through the registered
+// ProviderDriver or live ProviderSession optional capability interface.
 func (s *Service) CompactSession(ctx context.Context, sessionID string) error {
 	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return ErrSessionNotFound
 	}
-	effEngine := sess.EffectiveEngine()
-	if effEngine == EngineAntigravity {
-		return errors.New("Antigravity manages conversation context automatically")
-	}
-	if effEngine == EngineClaude {
-		return s.compactClaudeSession(ctx, sess)
-	}
-	if effEngine == EnginePi {
-		s.providerMu.Lock()
-		managed := s.providerSessions[sessionID]
-		s.providerMu.Unlock()
-		if managed == nil || managed.ps == nil || !managed.ps.Alive() {
-			return errors.New("Pi session is not active yet; send a message first")
-		}
-		cs, ok := managed.ps.(compactableProviderSession)
-		if !ok {
-			return ErrUnsupportedCapability
-		}
-		s.noteCompactionRequested(sess.ID)
-		if err := cs.Compact(ctx); err != nil {
-			s.clearPreCompactionTokens(sess.ID)
-			return fmt.Errorf("compact pi session: %w", err)
-		}
-		s.emitEvent(SessionEvent{
-			Type:      "compacted",
-			SessionID: sess.ID,
-			ThreadID:  managed.ps.NativeThreadID(),
-			Status:    "completed",
-		})
-		return nil
-	}
-	if isNonAntigravityACPEngine(effEngine) {
-		return errors.New("Manual compaction is not supported by this CLI runtime")
-	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
-	defer cancel()
-
-	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, sess.RuntimeMode)
-	if err != nil {
-		return err
-	}
-	if sess.ActiveNativeThreadID() == "" && threadID != "" {
-		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
-		}); err == nil {
-			s.notifyIndexChanged(snap)
+	s.providerMu.Lock()
+	managed := s.providerSessions[sessionID]
+	s.providerMu.Unlock()
+	if managed != nil && managed.ps != nil && managed.ps.Alive() {
+		if cs, ok := managed.ps.(compactableProviderSession); ok {
+			s.noteCompactionRequested(sess.ID)
+			if err := cs.Compact(ctx); err != nil {
+				s.clearPreCompactionTokens(sess.ID)
+				return fmt.Errorf("compact session: %w", err)
+			}
+			s.emitEvent(SessionEvent{
+				Type:      "compacted",
+				SessionID: sess.ID,
+				ThreadID:  managed.ps.NativeThreadID(),
+				Status:    "completed",
+			})
+			return nil
 		}
 	}
-	s.noteCompactionRequested(sess.ID)
-	if _, err := proc.Client.Thread.CompactStart(rpcCtx, protocol.ThreadCompactStartParams{
-		ThreadID: threadID,
-	}); err != nil {
-		s.clearPreCompactionTokens(sess.ID)
-		return fmt.Errorf("compact session: %w", err)
+	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+		if cd, ok := drv.(CompactableDriver); ok {
+			return cd.CompactSession(ctx, sess, proj)
+		}
+		if CapabilitiesForDriver(drv).SupportsManualCompact {
+			return errors.New("Session is not active yet; send a message first")
+		}
 	}
-	s.emitEvent(SessionEvent{
-		Type:      "compacted",
-		SessionID: sess.ID,
-		ThreadID:  threadID,
-		Status:    "running",
-	})
-	return nil
+	return errors.New("Manual compaction is not supported by this CLI runtime")
 }
 
 func (s *Service) clearActiveTurnIfMatch(sessionID, turnID string) {

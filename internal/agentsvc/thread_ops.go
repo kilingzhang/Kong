@@ -77,15 +77,33 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 	if _, err := os.Stat(proj.RootPath); err != nil {
 		return Session{}, IndexSnapshot{}, fmt.Errorf("project directory unavailable: %w", err)
 	}
-	if s.usesSharedAntigravityRuntime(sess) {
-		return s.forkAntigravitySession(ctx, sess, proj, opts)
+	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+		if fd, ok := drv.(SessionForkDriver); ok {
+			forked, snap, err := fd.ForkSession(ctx, sess, proj, opts)
+			if err == nil || !errors.Is(err, ErrUnsupportedCapability) {
+				return forked, snap, err
+			}
+		}
 	}
-	if sess.EffectiveEngine() == EngineClaude {
-		return s.forkClaudeSession(ctx, sess, proj, opts)
+	if ns, ok := s.localHistoryNamespaceForSession(sess); ok {
+		switch ns {
+		case localHistoryNamespaceAntigravity:
+			return s.forkAntigravitySession(ctx, sess, proj, opts)
+		case localHistoryNamespaceClaude:
+			return s.forkClaudeSession(ctx, sess, proj, opts)
+		default:
+			return s.forkACPSession(ctx, sess, proj, opts)
+		}
 	}
-	if s.isGenericACPSession(sess) {
-		return s.forkACPSession(ctx, sess, proj, opts)
-	}
+	return s.forkCodexSession(ctx, sess, proj, opts)
+}
+
+// ForkCodexDriverSession forks a Codex session via the unified SessionForkDriver contract.
+func (s *Service) ForkCodexDriverSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
+	return s.forkCodexSession(ctx, sess, proj, opts)
+}
+
+func (s *Service) forkCodexSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
 
 	effModel := strings.TrimSpace(opts.Model)
 	if effModel == "" {
@@ -503,11 +521,11 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 		case eng == EngineAntigravity:
 			s.deleteAntigravitySessionHistory(sess)
 		case eng == EngineClaude:
-			s.deleteClaudeSessionHistory(sess)
+			s.deleteLocalHistory(localHistoryNamespaceClaude, sess.ID)
 		case isNonAntigravityACPEngine(eng):
 			if !deletedACP {
 				deletedACP = true
-				s.deleteACPSessionHistory(sess)
+				s.deleteLocalHistory(localHistoryNamespaceACP, sess.ID)
 			}
 		case eng == EngineCodex:
 			for _, pt := range sess.ProviderThreads {
@@ -1013,104 +1031,6 @@ func (s *Service) ListThreadsJSON(ctx context.Context, params protocol.ThreadLis
 	return proc.Client.Thread.ListJSON(rpcCtx, params)
 }
 
-// ListThreadsRaw decodes raw JSON filters into ThreadListParamsJSON and queries Thread.ListJSON.
-func (s *Service) ListThreadsRaw(ctx context.Context, payload json.RawMessage) (protocol.ThreadListResponse, error) {
-	var params protocol.ThreadListParamsJSON
-	if len(payload) > 0 {
-		if err := json.Unmarshal(payload, &params); err != nil {
-			return protocol.ThreadListResponse{}, err
-		}
-	}
-	return s.ListThreadsJSON(ctx, params)
-}
-
-// ListLoadedThreads lists currently loaded thread IDs in the Codex runtime.
-func (s *Service) ListLoadedThreads(ctx context.Context, cursor string, limit uint32) (protocol.ThreadLoadedListResponse, error) {
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return protocol.ThreadLoadedListResponse{}, err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	params := protocol.ThreadLoadedListParams{}
-	if strings.TrimSpace(cursor) != "" {
-		params.Cursor = protocol.Ptr(strings.TrimSpace(cursor))
-	}
-	if limit > 0 {
-		params.Limit = protocol.Ptr(limit)
-	}
-	return proc.Client.Thread.LoadedList(rpcCtx, params)
-}
-
-// ListThreadTurns calls protocol Thread.TurnsList for a session's thread.
-func (s *Service) ListThreadTurns(ctx context.Context, sessionID, cursor string, limit uint32, asc bool) (protocol.ThreadTurnsListResponse, error) {
-	sess, _, ok := s.store.FindSessionAny(sessionID)
-	if !ok {
-		return protocol.ThreadTurnsListResponse{}, ErrSessionNotFound
-	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" {
-		return protocol.ThreadTurnsListResponse{}, nil
-	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return protocol.ThreadTurnsListResponse{}, err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	dir := protocol.SortDirectionDesc
-	if asc {
-		dir = protocol.SortDirectionAsc
-	}
-	view := protocol.TurnItemsViewFull
-	if s.ProtocolProfile().UsePaginatedHydration {
-		view = protocol.TurnItemsViewSummary
-	}
-	params := protocol.ThreadTurnsListParams{
-		ThreadID:      threadID,
-		SortDirection: &dir,
-		ItemsView:     &view,
-	}
-	if strings.TrimSpace(cursor) != "" {
-		params.Cursor = protocol.Ptr(strings.TrimSpace(cursor))
-	}
-	if limit > 0 {
-		params.Limit = protocol.Ptr(limit)
-	}
-	return proc.Client.Thread.TurnsList(rpcCtx, params)
-}
-
-// ListThreadItems calls protocol Thread.ItemsList for a session's thread.
-func (s *Service) ListThreadItems(ctx context.Context, sessionID, turnID, cursor string, limit uint32) (protocol.ThreadItemsListResponse, error) {
-	sess, _, ok := s.store.FindSessionAny(sessionID)
-	if !ok {
-		return protocol.ThreadItemsListResponse{}, ErrSessionNotFound
-	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" {
-		return protocol.ThreadItemsListResponse{}, nil
-	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return protocol.ThreadItemsListResponse{}, err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	params := protocol.ThreadItemsListParams{
-		ThreadID: threadID,
-	}
-	if strings.TrimSpace(turnID) != "" {
-		params.TurnID = protocol.Ptr(strings.TrimSpace(turnID))
-	}
-	if strings.TrimSpace(cursor) != "" {
-		params.Cursor = protocol.Ptr(strings.TrimSpace(cursor))
-	}
-	if limit > 0 {
-		params.Limit = protocol.Ptr(limit)
-	}
-	return proc.Client.Thread.ItemsList(rpcCtx, params)
-}
-
 // GetThreadGoal reads and persists the current GoalState for sessionID.
 func (s *Service) GetThreadGoal(ctx context.Context, sessionID string) (*GoalState, error) {
 	sess, _, ok := s.store.FindSession(sessionID)
@@ -1259,240 +1179,6 @@ func (s *Service) clearThreadGoal(ctx context.Context, sessionID string, emit bo
 	return nil
 }
 
-// AddThreadAttachment registers an attachment identity on a session's thread.
-func (s *Service) AddThreadAttachment(ctx context.Context, sessionID, attType, identityKey string, payload json.RawMessage) (ThreadAttachmentMeta, string, error) {
-	sess, proj, ok := s.store.FindSession(sessionID)
-	if !ok {
-		return ThreadAttachmentMeta{}, "", ErrSessionNotFound
-	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return ThreadAttachmentMeta{}, "", err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, NormalizeRuntimeMode(sess.RuntimeMode))
-	if err != nil {
-		return ThreadAttachmentMeta{}, "", err
-	}
-	if sess.ActiveNativeThreadID() == "" && threadID != "" {
-		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
-		}); err == nil {
-			s.notifyIndexChanged(snap)
-		}
-	}
-	if len(payload) == 0 {
-		payload = json.RawMessage(`{}`)
-	}
-	resp, err := proc.Client.Thread.AttachmentAdd(rpcCtx, protocol.ThreadAttachmentAddParams{
-		ThreadID:       threadID,
-		AttachmentType: attType,
-		IdentityKey:    identityKey,
-		Payload:        payload,
-	})
-	if err != nil {
-		return ThreadAttachmentMeta{}, "", err
-	}
-	return ThreadAttachmentMeta{
-		ID:             resp.Attachment.ID,
-		AttachmentType: resp.Attachment.AttachmentType,
-		IdentityKey:    resp.Attachment.IdentityKey,
-		CreatedAt:      resp.Attachment.CreatedAt,
-		Payload:        resp.Attachment.Payload,
-	}, string(resp.Outcome), nil
-}
-
-// ListThreadAttachments lists attachments stored on a session's thread.
-func (s *Service) ListThreadAttachments(ctx context.Context, sessionID, cursor string, limit uint32) ([]ThreadAttachmentMeta, string, error) {
-	sess, _, ok := s.store.FindSessionAny(sessionID)
-	if !ok {
-		return nil, "", ErrSessionNotFound
-	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" {
-		return nil, "", nil
-	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return nil, "", err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	params := protocol.ThreadAttachmentListParams{ThreadID: threadID}
-	if strings.TrimSpace(cursor) != "" {
-		params.Cursor = protocol.Ptr(strings.TrimSpace(cursor))
-	}
-	if limit > 0 {
-		params.Limit = protocol.Ptr(limit)
-	}
-	resp, err := proc.Client.Thread.AttachmentList(rpcCtx, params)
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]ThreadAttachmentMeta, 0, len(resp.Data))
-	for _, att := range resp.Data {
-		out = append(out, ThreadAttachmentMeta{
-			ID:             att.ID,
-			AttachmentType: att.AttachmentType,
-			IdentityKey:    att.IdentityKey,
-			CreatedAt:      att.CreatedAt,
-			Payload:        att.Payload,
-		})
-	}
-	return out, derefString(resp.NextCursor), nil
-}
-
-// RemoveThreadAttachment removes an attachment identity from a session's thread.
-func (s *Service) RemoveThreadAttachment(ctx context.Context, sessionID, attType, identityKey string) error {
-	sess, _, ok := s.store.FindSession(sessionID)
-	if !ok {
-		return ErrSessionNotFound
-	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" {
-		return nil
-	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	_, err = proc.Client.Thread.AttachmentRemove(rpcCtx, protocol.ThreadAttachmentRemoveParams{
-		ThreadID:       threadID,
-		AttachmentType: attType,
-		IdentityKey:    identityKey,
-	})
-	return err
-}
-
-// ListThreadAttachmentOwners returns threads owning the specified attachment identity.
-func (s *Service) ListThreadAttachmentOwners(ctx context.Context, attType, identityKey, cursor string, limit uint32, archived *bool) ([]ThreadAttachmentOwnerMeta, string, error) {
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return nil, "", err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	params := protocol.ThreadAttachmentOwnerListParams{
-		AttachmentType: attType,
-		IdentityKey:    identityKey,
-		Archived:       archived,
-	}
-	if strings.TrimSpace(cursor) != "" {
-		params.Cursor = protocol.Ptr(strings.TrimSpace(cursor))
-	}
-	if limit > 0 {
-		params.Limit = protocol.Ptr(limit)
-	}
-	resp, err := proc.Client.Thread.AttachmentOwnerList(rpcCtx, params)
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]ThreadAttachmentOwnerMeta, 0, len(resp.Data))
-	for _, o := range resp.Data {
-		out = append(out, ThreadAttachmentOwnerMeta{ThreadID: o.ThreadID, Archived: o.Archived})
-	}
-	return out, derefString(resp.NextCursor), nil
-}
-
-// UpdateThreadMetadata patches stored Git metadata on a session's thread.
-func (s *Service) UpdateThreadMetadata(ctx context.Context, patch ThreadMetadataPatch) error {
-	sess, _, ok := s.store.FindSession(patch.SessionID)
-	if !ok {
-		return ErrSessionNotFound
-	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" {
-		return errors.New("session has no underlying codex thread")
-	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	gitPatch := &protocol.ThreadMetadataGitInfoUpdateParams{}
-	if patch.ClearBranch {
-		gitPatch.Branch = protocol.OptionalNullable[string]{Present: true, Value: nil}
-	} else if patch.Branch != nil {
-		v := *patch.Branch
-		gitPatch.Branch = protocol.OptionalNullable[string]{Present: true, Value: &v}
-	}
-	if patch.ClearOriginURL {
-		gitPatch.OriginURL = protocol.OptionalNullable[string]{Present: true, Value: nil}
-	} else if patch.OriginURL != nil {
-		v := *patch.OriginURL
-		gitPatch.OriginURL = protocol.OptionalNullable[string]{Present: true, Value: &v}
-	}
-	if patch.ClearSHA {
-		gitPatch.SHA = protocol.OptionalNullable[string]{Present: true, Value: nil}
-	} else if patch.SHA != nil {
-		v := *patch.SHA
-		gitPatch.SHA = protocol.OptionalNullable[string]{Present: true, Value: &v}
-	}
-	_, err = proc.Client.Thread.MetadataUpdate(rpcCtx, protocol.ThreadMetadataUpdateParams{
-		ThreadID: threadID,
-		GitInfo:  gitPatch,
-	})
-	return err
-}
-
-// RunThreadShellCommand invokes Thread.ShellCommand within the session thread's context.
-func (s *Service) RunThreadShellCommand(ctx context.Context, sessionID, command string, timeoutMs *int64) error {
-	sess, proj, ok := s.store.FindSession(sessionID)
-	if !ok {
-		return ErrSessionNotFound
-	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, NormalizeRuntimeMode(sess.RuntimeMode))
-	if err != nil {
-		return err
-	}
-	if sess.ActiveNativeThreadID() == "" && threadID != "" {
-		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
-		}); err == nil {
-			s.notifyIndexChanged(snap)
-		}
-	}
-	_, err = proc.Client.Thread.ShellCommand(rpcCtx, protocol.ThreadShellCommandParams{
-		ThreadID:  threadID,
-		Command:   command,
-		TimeoutMs: timeoutMs,
-	})
-	return err
-}
-
-// ApproveGuardianAction forwards a user approval override for a guardian-denied action.
-func (s *Service) ApproveGuardianAction(ctx context.Context, sessionID string, event json.RawMessage) error {
-	sess, _, ok := s.store.FindSession(sessionID)
-	if !ok {
-		return ErrSessionNotFound
-	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" {
-		return errors.New("session has no underlying codex thread")
-	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	_, err = proc.Client.Thread.ApproveGuardianDeniedAction(rpcCtx, protocol.ThreadApproveGuardianDeniedActionParams{
-		ThreadID: threadID,
-		Event:    event,
-	})
-	return err
-}
-
 // InjectThreadItems appends raw Responses API items to a session thread's history.
 func (s *Service) InjectThreadItems(ctx context.Context, sessionID string, items []json.RawMessage) error {
 	sess, proj, ok := s.store.FindSession(sessionID)
@@ -1525,33 +1211,6 @@ func (s *Service) InjectThreadItems(ctx context.Context, sessionID string, items
 	}
 	s.retainInjectedContextItems(sess.ID, items)
 	return nil
-}
-
-// UnsubscribeSessionThread unsubscribes from a loaded thread and clears loaded state.
-func (s *Service) UnsubscribeSessionThread(ctx context.Context, sessionID string) (string, error) {
-	sess, _, ok := s.store.FindSessionAny(sessionID)
-	if !ok {
-		return "", ErrSessionNotFound
-	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" {
-		return string(protocol.ThreadUnsubscribeStatusNotLoaded), nil
-	}
-	proc, _, ok := s.currentProc()
-	if !ok {
-		s.unmarkThreadLoaded(threadID)
-		return string(protocol.ThreadUnsubscribeStatusNotLoaded), nil
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	resp, err := proc.Client.Thread.Unsubscribe(rpcCtx, protocol.ThreadUnsubscribeParams{
-		ThreadID: threadID,
-	})
-	s.unmarkThreadLoaded(threadID)
-	if err != nil {
-		return "", err
-	}
-	return string(resp.Status), nil
 }
 
 // StartReview launches a native Codex inline code review turn on sessionID.

@@ -30,11 +30,12 @@ var (
 
 // Options configures the persistent bidirectional Claude Code stream-json ProviderDriver.
 type Options struct {
-	ExecutablePath           string
-	ResolveExecutablePath    func() string                          // Optional dynamic binary path resolver (tracks live Settings/CLI updates).
-	DefaultConfigDir         string
-	ResolveConfigDir         func(providerInstanceID string) string // Optional dynamic CLAUDE_CONFIG_DIR resolver.
-	ResolveConfig            func() agentsvc.ClaudeConfig           // Optional live ClaudeConfig resolver (AutoCompactWindow, LaunchArgs, Env).
+	Service                        *agentsvc.Service
+	ExecutablePath                 string
+	ResolveExecutablePath          func() string // Optional dynamic binary path resolver (tracks live Settings/CLI updates).
+	DefaultConfigDir               string
+	ResolveConfigDir               func(providerInstanceID string) string                // Optional dynamic CLAUDE_CONFIG_DIR resolver.
+	ResolveConfig                  func() agentsvc.ClaudeConfig                          // Optional live ClaudeConfig resolver (AutoCompactWindow, LaunchArgs, Env).
 	ResolveConfigForInstance       func(providerInstanceID string) agentsvc.ClaudeConfig // Optional per-instance ClaudeConfig resolver.
 	ResolveModelCatalog            func() ([]agentsvc.ModelOption, map[string]string)    // Optional live probed models + Bedrock/Vertex wire model routes.
 	ResolveModelCatalogForInstance func(providerInstanceID string) ([]agentsvc.ModelOption, map[string]string)
@@ -43,31 +44,32 @@ type Options struct {
 	ResolvePromptSuggestions       func() bool                            // Optional live prompt suggestion toggle.
 	ResolveScopedLimitName         func() string                          // Optional probed model-scoped rate-limit bucket display name.
 	ResolveScopedLimitForInstance  func(providerInstanceID string) string // Optional per-instance scoped rate-limit bucket display name.
-	ConfigDirs               map[string]string                      // Per-providerInstanceID CLAUDE_CONFIG_DIR isolation.
-	InstanceEnv              map[string]map[string]string           // Explicit per-instance env overrides (e.g. configured ANTHROPIC_*).
-	BaseEnv                  []string                               // Optional base env override for deterministic tests.
-	IdleTimeout              time.Duration                          // Defaults to DefaultIdleTimeout (30m).
-	BootTimeout              time.Duration                          // Defaults to DefaultBootTimeout.
-	MCPRegistrationTimeout   time.Duration                          // Defaults to DefaultMCPRegistrationTimeout.
-	MCPToolTimeoutMs         int                                    // Defaults to DefaultMCPToolTimeoutMs (65m).
-	InterruptGrace           time.Duration                          // Defaults to DefaultInterruptGrace.
-	ProcessFactory           ProcessFactory                         // Optional process factory override for deterministic NDJSON replay tests.
-	ModelCatalog             []agentsvc.ModelOption                 // Optional static/discovered model list.
-	SkillCatalogProvider        func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
-	SkillCatalogForInstance     func(ctx context.Context, providerInstanceID, cwd string) ([]agentsvc.SkillMeta, error)
-	PluginDirsProvider          func(cwd string) []string // Optional read-only synthesized extension --plugin-dir provider.
-	OnRateLimitEvent            func(raw json.RawMessage)
-	OnRateLimitEventForInstance func(providerInstanceID string, raw json.RawMessage)
-	OnUnreadSteer               func(sessionID string, req agentsvc.ProviderTurnRequest)
-	OnResumeCompactionNever     func(providerInstanceID string)
-	OnSessionTitleChanged       func(sessionID, title string)
-	OnControlCancelRequest      func(sessionID, requestID string)
+	ConfigDirs                     map[string]string                      // Per-providerInstanceID CLAUDE_CONFIG_DIR isolation.
+	InstanceEnv                    map[string]map[string]string           // Explicit per-instance env overrides (e.g. configured ANTHROPIC_*).
+	BaseEnv                        []string                               // Optional base env override for deterministic tests.
+	IdleTimeout                    time.Duration                          // Defaults to DefaultIdleTimeout (30m).
+	BootTimeout                    time.Duration                          // Defaults to DefaultBootTimeout.
+	MCPRegistrationTimeout         time.Duration                          // Defaults to DefaultMCPRegistrationTimeout.
+	MCPToolTimeoutMs               int                                    // Defaults to DefaultMCPToolTimeoutMs (65m).
+	InterruptGrace                 time.Duration                          // Defaults to DefaultInterruptGrace.
+	ProcessFactory                 ProcessFactory                         // Optional process factory override for deterministic NDJSON replay tests.
+	ModelCatalog                   []agentsvc.ModelOption                 // Optional static/discovered model list.
+	SkillCatalogProvider           func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
+	SkillCatalogForInstance        func(ctx context.Context, providerInstanceID, cwd string) ([]agentsvc.SkillMeta, error)
+	PluginDirsProvider             func(cwd string) []string // Optional read-only synthesized extension --plugin-dir provider.
+	OnRateLimitEvent               func(raw json.RawMessage)
+	OnRateLimitEventForInstance    func(providerInstanceID string, raw json.RawMessage)
+	OnUnreadSteer                  func(sessionID string, req agentsvc.ProviderTurnRequest)
+	OnResumeCompactionNever        func(providerInstanceID string)
+	OnSessionTitleChanged          func(sessionID, title string)
+	OnControlCancelRequest         func(sessionID, requestID string)
 }
 
 // Driver implements agentsvc.ProviderDriver for Claude Code using persistent bidirectional
 // `stream-json` child processes, 2m idle exit guarded by DelegatedTaskWillWake + native background
 // tasks, transparent `--resume`, `mcp_set_servers` control frames, `can_use_tool` in all modes, and clean env isolation.
 type Driver struct {
+	svc                     *agentsvc.Service
 	exePath                 string
 	resolveExePath          func() string
 	defaultCfgDir           string
@@ -146,28 +148,29 @@ func NewDriver(opts Options) *Driver {
 		instEnv[k] = cp
 	}
 	return &Driver{
-		exePath:           strings.TrimSpace(opts.ExecutablePath),
-		resolveExePath:    opts.ResolveExecutablePath,
-		defaultCfgDir:     strings.TrimSpace(opts.DefaultConfigDir),
-		resolveCfgDir:     opts.ResolveConfigDir,
-		resolveConfig:     opts.ResolveConfig,
-		resolveConfigInst:    opts.ResolveConfigForInstance,
-		resolveModels:        opts.ResolveModelCatalog,
-		resolveModelsInst:    opts.ResolveModelCatalogForInstance,
-		resolveProbeFP:       opts.ResolveProbeFingerprint,
-		waitForFirstProbe:    opts.WaitForFirstProbe,
-		resolvePromptSugg:    opts.ResolvePromptSuggestions,
-		resolveScopedLim:     opts.ResolveScopedLimitName,
-		resolveScopedLimInst: opts.ResolveScopedLimitForInstance,
-		configDirs:        cfgDirs,
-		instanceEnv:       instEnv,
-		baseEnv:           opts.BaseEnv,
-		idleTimeout:       idle,
-		bootTimeout:       boot,
-		mcpRegTimeout:     mcpReg,
-		mcpTimeoutMs:      mcpMs,
-		interruptWait:     intrGrace,
-		factory:           factory,
+		svc:                     opts.Service,
+		exePath:                 strings.TrimSpace(opts.ExecutablePath),
+		resolveExePath:          opts.ResolveExecutablePath,
+		defaultCfgDir:           strings.TrimSpace(opts.DefaultConfigDir),
+		resolveCfgDir:           opts.ResolveConfigDir,
+		resolveConfig:           opts.ResolveConfig,
+		resolveConfigInst:       opts.ResolveConfigForInstance,
+		resolveModels:           opts.ResolveModelCatalog,
+		resolveModelsInst:       opts.ResolveModelCatalogForInstance,
+		resolveProbeFP:          opts.ResolveProbeFingerprint,
+		waitForFirstProbe:       opts.WaitForFirstProbe,
+		resolvePromptSugg:       opts.ResolvePromptSuggestions,
+		resolveScopedLim:        opts.ResolveScopedLimitName,
+		resolveScopedLimInst:    opts.ResolveScopedLimitForInstance,
+		configDirs:              cfgDirs,
+		instanceEnv:             instEnv,
+		baseEnv:                 opts.BaseEnv,
+		idleTimeout:             idle,
+		bootTimeout:             boot,
+		mcpRegTimeout:           mcpReg,
+		mcpTimeoutMs:            mcpMs,
+		interruptWait:           intrGrace,
+		factory:                 factory,
 		modelCatalog:            append([]agentsvc.ModelOption(nil), opts.ModelCatalog...),
 		skillCatalog:            opts.SkillCatalogProvider,
 		skillCatalogInst:        opts.SkillCatalogForInstance,
@@ -220,10 +223,6 @@ func (d *Driver) currentConfigForInstance(providerInstanceID string) agentsvc.Cl
 	return agentsvc.ClaudeConfig{}
 }
 
-func (d *Driver) routeModelID(model string) string {
-	return d.routeModelIDForSession(context.Background(), "", "", nil, model)
-}
-
 func (d *Driver) routeModelIDForSession(ctx context.Context, providerInstanceID, cwd string, launchSettings map[string]any, model string) string {
 	trimmed := strings.TrimSpace(model)
 	if trimmed == "" {
@@ -268,10 +267,6 @@ func (d *Driver) routeModelIDForSession(ctx context.Context, providerInstanceID,
 		}
 	}
 	return trimmed
-}
-
-func (d *Driver) envForInstance(providerInstanceID string) []string {
-	return d.envForSession(providerInstanceID, "", nil)
 }
 
 func (d *Driver) envForSession(providerInstanceID, cwd string, defaultOverrides map[string]string) []string {
@@ -451,14 +446,14 @@ type liveClaudeProcess struct {
 
 	writeMu sync.Mutex
 
-	mu       sync.Mutex
-	exited   bool
-	exitErr  error
-	pending  map[string]*pendingControlCall
-	reqSeq   atomic.Int64
-	doneCh   chan struct{}
-	reqCtx   context.Context
-	reqStop  context.CancelFunc
+	mu      sync.Mutex
+	exited  bool
+	exitErr error
+	pending map[string]*pendingControlCall
+	reqSeq  atomic.Int64
+	doneCh  chan struct{}
+	reqCtx  context.Context
+	reqStop context.CancelFunc
 
 	onLine func(line []byte)
 	onExit func(proc *liveClaudeProcess, err error)
@@ -720,39 +715,39 @@ type Session struct {
 	onStep                func(agentsvc.StepEvent)
 	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
 
-	mu                    sync.Mutex
-	proc                  *liveClaudeProcess
-	closed                bool
-	idleExited            bool
-	idleTimer             *time.Timer
-	idlePinStartedAt      time.Time
-	nativeThreadID        string
-	resumeAtTurnID        string
-	model                 string
-	effort                string
-	serviceTier           string
-	contextWindow         string
-	alwaysThinking        *bool
-	ultracode             bool
-	allowedTools          []string
-	disallowedTools       []string
-	openedPermissionMode  string
-	activePermissionMode  string
-	mcpEndpointURL        string
-	mcpBearerToken        string
-	mcpCapabilities       map[string]bool
-	procEnv               []string
+	mu                        sync.Mutex
+	proc                      *liveClaudeProcess
+	closed                    bool
+	idleExited                bool
+	idleTimer                 *time.Timer
+	idlePinStartedAt          time.Time
+	nativeThreadID            string
+	resumeAtTurnID            string
+	model                     string
+	effort                    string
+	serviceTier               string
+	contextWindow             string
+	alwaysThinking            *bool
+	ultracode                 bool
+	allowedTools              []string
+	disallowedTools           []string
+	openedPermissionMode      string
+	activePermissionMode      string
+	mcpEndpointURL            string
+	mcpBearerToken            string
+	mcpCapabilities           map[string]bool
+	procEnv                   []string
 	startedBinaryRealPath     string
 	startedWithModel          string
 	startedPinnedAlias        string
 	startedContextWindow      string
 	startedPluginDirs         []string
 	recycleForExtensionChange bool
-	emittedMessageUUIDs   map[string]struct{}
-	attachmentBudget      *AttachmentBudget
-	mcpElicitationGrants  map[string]map[string]any
-	checkMCPSignIns       bool
-	pendingCancelMap      map[string]context.CancelFunc
+	emittedMessageUUIDs       map[string]struct{}
+	attachmentBudget          *AttachmentBudget
+	mcpElicitationGrants      map[string]map[string]any
+	checkMCPSignIns           bool
+	pendingCancelMap          map[string]context.CancelFunc
 
 	turnSeq              atomic.Int64
 	activeTurnID         string
@@ -4651,32 +4646,6 @@ func (s *Session) handleAssistantFrame(line []byte) {
 	s.mu.Unlock()
 }
 
-func extractClaudeTaskToolMarkdown(toolName string, rawInput json.RawMessage) string {
-	var in struct {
-		Subject string `json:"subject"`
-		TaskID  string `json:"taskId"`
-		Status  string `json:"status"`
-	}
-	if json.Unmarshal(rawInput, &in) != nil {
-		return ""
-	}
-	label := strings.TrimSpace(in.Subject)
-	if label == "" && strings.TrimSpace(in.TaskID) != "" {
-		label = "Task #" + strings.TrimSpace(in.TaskID)
-	}
-	if label == "" {
-		return ""
-	}
-	mark := "[ ]"
-	switch strings.ToLower(strings.TrimSpace(in.Status)) {
-	case "completed", "done":
-		mark = "[x]"
-	case "in_progress":
-		mark = "[-]"
-	}
-	return "- " + mark + " " + label
-}
-
 func (s *Session) handleUserFrame(line []byte) {
 	var frame struct {
 		ParentToolUseID string `json:"parent_tool_use_id,omitempty"`
@@ -5684,11 +5653,6 @@ func (s *Session) emitStep(step agentsvc.StepEvent) {
 	if s.onStep != nil {
 		s.onStep(step)
 	}
-}
-
-func buildClaudePromptText(req agentsvc.ProviderTurnRequest) string {
-	text, _ := buildClaudePromptTextWithOffset(req)
-	return text
 }
 
 func buildClaudePromptTextWithOffset(req agentsvc.ProviderTurnRequest) (string, int) {

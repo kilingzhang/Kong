@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/resourcediag"
 )
 
 const (
@@ -187,10 +189,7 @@ func (h *LocalHost) reapStaleHub() {
 	var rec hubStateRecord
 	if json.Unmarshal(raw, &rec) == nil && rec.PID > 0 && isProcessAlive(rec.PID) {
 		if runtime.GOOS != "windows" {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			out, _ := exec.CommandContext(ctx, "ps", "-o", "command=", "-p", strconv.Itoa(rec.PID)).Output()
-			cancel()
-			if rec.EntryPath != "" && strings.Contains(string(out), rec.EntryPath) {
+			if cmdLine, ok := resourcediag.ProcessCommandLine(rec.PID); ok && rec.EntryPath != "" && strings.Contains(cmdLine, rec.EntryPath) {
 				h.logger.Printf("devicesvc: stopping stale expo-device-hub pid=%d port=%d", rec.PID, rec.Port)
 				terminateProcess(rec.PID)
 			}

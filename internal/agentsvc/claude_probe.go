@@ -206,11 +206,6 @@ func isDefaultClaudeConfigDir(dir, home string) bool {
 	return filepath.Clean(trimmed) == filepath.Clean(filepath.Join(home, ".claude"))
 }
 
-// buildClaudeProbeEnv constructs a sanitized probe env from baseEnv without custom overrides.
-func buildClaudeProbeEnv(baseEnv []string, configDir string) []string {
-	return buildClaudeProbeEnvWithConfigured(baseEnv, nil, configDir, "")
-}
-
 // buildClaudeProbeEnvWithConfigured strips leaked host ANTHROPIC_* and Claude session vars,
 // injects probe-isolation vars (including MISE_OFFLINE=1), honors settings.json CLAUDE_CODE_ENTRYPOINT,
 // preserves HOME and default ~/.claude Keychain behavior, and overlays explicit configuredEnv
@@ -398,11 +393,6 @@ func readClaudeSettingsEnvMap(configDir, cwd string) map[string]string {
 	return out
 }
 
-func readClaudeSettingsBaseURL(configDir, cwd string) string {
-	env := readClaudeSettingsEnvMap(configDir, cwd)
-	return strings.TrimSpace(env["ANTHROPIC_BASE_URL"])
-}
-
 func claudeModelSettingsFingerprint(configDir, cwd string) string {
 	type snap struct {
 		AvailableModels any               `json:"availableModels,omitempty"`
@@ -533,13 +523,6 @@ func ProbeClaudeWorkspaceSnapshot(
 	configuredEnv map[string]string,
 ) (ClaudeCapabilitiesProbe, error) {
 	return probeClaudeCapabilitiesWithOptions(ctx, binaryPath, configDir, cwd, baseEnv, configuredEnv, nil)
-}
-
-// defaultProbeClaudeCapabilities performs a zero-token local Claude Code CLI initialization handshake
-// (matching T3 Code ClaudeProvider.probeClaudeCapabilities): never sends a user prompt, disables hooks
-// and MCP servers, and collects account info, dynamic models, slash commands, and effort caps.
-func defaultProbeClaudeCapabilities(ctx context.Context, binaryPath, configDir string, baseEnv []string) (ClaudeCapabilitiesProbe, error) {
-	return probeClaudeCapabilitiesWithOptions(ctx, binaryPath, configDir, "", baseEnv, nil, nil)
 }
 
 func probeClaudeCapabilitiesWithOptions(
@@ -1647,13 +1630,6 @@ func buildEnvChdirTrampoline(command string, args []string, cwd string) (string,
 	outArgs = append(outArgs, "-C", cwd, "--", command)
 	outArgs = append(outArgs, args...)
 	return envChdirBin, outArgs, true
-}
-
-func compareSimpleSemver(a, b string) int {
-	if cmp, ok := CompareClaudeSemver(a, b); ok {
-		return cmp
-	}
-	return 0
 }
 
 // ResolveClaudeUpdateRequiredModels returns non-legacy built-in models from the manifest whose

@@ -1,3 +1,5 @@
+// Package creation manages Creation Mode workspaces, patch stacks, gates, and slot promotion.
+// Active spec: docs/specs/creation-and-observability.md
 package creation
 
 import (

@@ -270,6 +270,7 @@ final class RemoteSurface: NativeView, Surface {
     func clear() {
         lastSample = nil
         needsSampleReplay = false
+        resetLocalIMEBuffer(discardMarked: true)
         releaseAllLocalInputs(notifyHost: false)
         setPointerLocked(false)
         setSymbolicHotKeysSuspended(false)
@@ -552,9 +553,7 @@ final class RemoteSurface: NativeView, Surface {
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned {
-            composedText = ""
-            composedMarkedRange = nil
-            typedText = ""
+            resetLocalIMEBuffer()
             releaseAllLocalInputs(notifyHost: true)
             setSymbolicHotKeysSuspended(false)
         }
@@ -1020,6 +1019,7 @@ final class RemoteSurface: NativeView, Surface {
 
     private func handleMouseDown(event: NSEvent, button: String) {
         window?.makeFirstResponder(self)
+        resetLocalIMEBuffer(discardMarked: true)
         if interaction.chromeBlocking {
             emitState(kind: "dismiss_chrome", active: false)
         }
@@ -1267,6 +1267,7 @@ final class RemoteSurface: NativeView, Surface {
                 interpretKeyEvents([event])
                 return nil
             }
+            resetLocalIMEBuffer(discardMarked: true)
             // Clipboard sync hooks on Cmd+V before key_down reaches remote host
             if event.modifierFlags.contains(.command) && event.keyCode == 9 && !event.isARepeat { // V
                 emitState(kind: "clipboard_paste", active: true)
@@ -1315,6 +1316,7 @@ final class RemoteSurface: NativeView, Surface {
         }
         pressedKeyCodes.removeAll()
         pressedButtons.removeAll()
+        resetLocalIMEBuffer(discardMarked: true)
         draggingViewport = false
         scrollRemainder = .zero
         scrollStarted = false
@@ -1530,6 +1532,15 @@ extension RemoteSurface: NSTextInputClient {
         composedTextDidChange()
     }
 
+    private func resetLocalIMEBuffer(discardMarked: Bool = false) {
+        if discardMarked && composedMarkedRange != nil {
+            inputContext?.discardMarkedText()
+        }
+        composedText = ""
+        composedMarkedRange = nil
+        typedText = ""
+    }
+
     private func composedTextDidChange() {
         let text = composedMarkedRange.map { (composedText as NSString).replacingCharacters(in: $0, with: "") } ?? composedText
         guard text != typedText else { return }
@@ -1543,6 +1554,9 @@ extension RemoteSurface: NSTextInputClient {
         let added = String(text.dropFirst(kept))
         if !added.isEmpty {
             emitText(added)
+        }
+        if composedMarkedRange == nil && composedText.count > 256 {
+            resetLocalIMEBuffer()
         }
     }
 

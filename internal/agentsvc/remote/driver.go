@@ -255,7 +255,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	return s, nil
 }
 
-// ListModels queries the paired remote host's model catalog via `codex.status`.
+// ListModels queries the paired remote host's model catalog via `provider.status`.
 func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -270,8 +270,10 @@ func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]a
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, d.rpcTimeout)
 	defer cancel()
-	var st agentsvc.DaemonStatus
-	if err := client.Call(rpcCtx, "codex.status", nil, &st); err != nil {
+	var st agentsvc.ProviderStatusSnapshot
+	if err := client.Call(rpcCtx, "provider.status", map[string]any{
+		"driver": agentsvc.EngineCodex,
+	}, &st); err != nil {
 		return nil, err
 	}
 	if len(st.Models) == 0 {

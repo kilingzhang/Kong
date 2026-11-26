@@ -1135,6 +1135,7 @@ func TestOrchestratorPreservesTurnStartedAtAcrossHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	svcRef = svc
+	seedCodexOrchProfiles(t, svc)
 	defer func() {
 		select {
 		case <-releaseExec:
@@ -1387,6 +1388,7 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 		t.Fatal(err)
 	}
 	svcRef = svc
+	seedCodexOrchProfiles(t, svc)
 	defer func() {
 		select {
 		case <-releaseExec:
@@ -1548,6 +1550,7 @@ func TestOrchestratorSuppressesExpectedCodexModelResumeWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = svc.Close() }()
+	seedCodexOrchProfiles(t, svc)
 	svc.SetWarmHandoffEnabled(true)
 
 	proj, _, err := svc.AddProject("Kong", repoDir)
@@ -1622,5 +1625,20 @@ func TestOrchestratorSuppressesExpectedCodexModelResumeWarning(t *testing.T) {
 	mu.Unlock()
 	if len(gotWarnings) != 2 || !strings.Contains(gotWarnings[1], "This session was recorded with model") {
 		t.Fatalf("expected model-resume warning to surface when Orchestrator is disabled, got %v", gotWarnings)
+	}
+}
+
+func seedCodexOrchProfiles(t *testing.T, svc *agentsvc.Service) {
+	t.Helper()
+	for _, slotID := range []string{agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor} {
+		if _, _, err := svc.UpsertProfile(agentsvc.ExecutionProfile{
+			ID:                 slotID,
+			ProviderInstanceID: "codex:default",
+			Driver:             agentsvc.DriverCodex,
+			Model:              "gpt-5.4",
+			Effort:             "high",
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
