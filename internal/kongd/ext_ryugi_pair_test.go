@@ -23,7 +23,7 @@ import (
 	"testing"
 )
 
-func TestRyugiRuntimeTravelsWithRollback(t *testing.T) {
+func TestRyugiAtomicUpgradeAndIntegrityFailureRecovery(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("requires Node.js")
 	}
@@ -129,17 +129,13 @@ func TestRyugiRuntimeTravelsWithRollback(t *testing.T) {
 		t.Fatalf("previous runtime was not stopped before activation: %q, %v", stopped, err)
 	}
 
-	if _, err := manager.Rollback(ctx, "ryugi"); err != nil {
-		t.Fatal(err)
-	}
-	assertVersion("1.105.2")
 	runtimeVersion.Store("1.105.5")
 	native.Store(true)
 	corruptHook.Store(true)
 	if _, err := manager.Install(ctx, install); err == nil || !strings.Contains(err.Error(), "hook integrity") {
 		t.Fatalf("expected native hook integrity failure, got %v", err)
 	}
-	assertVersion("1.105.2")
+	assertVersion("1.105.4")
 	corruptHook.Store(false)
 	if _, err := manager.Install(ctx, install); err != nil {
 		t.Fatal(err)
@@ -149,14 +145,85 @@ func TestRyugiRuntimeTravelsWithRollback(t *testing.T) {
 	if !fileExists(hookPath) {
 		t.Fatal("the active version is missing the native hook")
 	}
+}
 
-	registry.Close()
-	if _, err := manager.Rollback(ctx, "ryugi"); err != nil {
+func TestRyugiReusedNativeHookVersion(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("requires Node.js")
+	}
+	upstream := buildMockUpstreamRyugiTarball(t, "1.108.5", true)
+	runtimePkg := buildRyugiRuntimeFixture(t, "1.108.5")
+	arch := runtime.GOARCH
+	if arch == "amd64" {
+		arch = "x64"
+	}
+	hookName := "ryugi-hook-" + runtime.GOOS + "-" + arch
+
+	// Upstream hook.yml reuses unchanged ryugi-hook binaries from earlier tags, so
+	// v1.108.5 ships a binary whose --version still reports 1.108.2.
+	var hookBody atomic.Value
+	hookBody.Store([]byte("#!/bin/sh\nprintf 'ryugi-hook 1.108.2\\n'\n"))
+
+	var registry *httptest.Server
+	registry = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases/latest":
+			hook := hookBody.Load().([]byte)
+			fmt.Fprintf(w, `{"tag_name":"v1.108.5","tarball_url":%q,"assets":[{"name":%q,"browser_download_url":%q,"digest":"sha256:%x"}]}`,
+				registry.URL+"/source", hookName, registry.URL+"/hook", sha256.Sum256(hook))
+		case "/source":
+			_, _ = w.Write(upstream)
+		case "/hook":
+			_, _ = w.Write(hookBody.Load().([]byte))
+		case "/ryugi-artifacts/latest":
+			fmt.Fprintf(w, `{"name":"ryugi-artifacts","version":"1.108.5","dist":{"tarball":%q,"integrity":%q}}`,
+				registry.URL+"/runtime/1.108.5", ryugiFixtureIntegrity(runtimePkg))
+		case "/runtime/1.108.5":
+			_, _ = w.Write(runtimePkg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(registry.Close)
+	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", registry.URL)
+	t.Setenv("KONG_RYUGI_NPM_REGISTRY_URL", registry.URL)
+	t.Setenv("KONG_RYUGI_BUNDLE_URL", "")
+
+	ctx := context.Background()
+	install := PluginInstallInput{ID: "ryugi", AutoGrant: true}
+
+	for _, bad := range []struct {
+		name   string
+		script string
+	}{
+		{name: "wrong binary output", script: "#!/bin/sh\nprintf 'other-tool 1.108.2\\n'\n"},
+		{name: "invalid version", script: "#!/bin/sh\nprintf 'ryugi-hook not-a-version\\n'\n"},
+		{name: "non-zero exit", script: "#!/bin/sh\nexit 1\n"},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			hookBody.Store([]byte(bad.script))
+			manager, err := NewExtensionManager(ExtensionManagerOptions{Config: Config{StateDir: t.TempDir()}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = manager.Install(ctx, install)
+			if err == nil || !strings.Contains(err.Error(), "native hook") {
+				t.Fatalf("expected native hook failure for %s, got %v", bad.name, err)
+			}
+		})
+	}
+
+	hookBody.Store([]byte("#!/bin/sh\nprintf 'ryugi-hook 1.108.2\\n'\n"))
+	manager, err := NewExtensionManager(ExtensionManagerOptions{Config: Config{StateDir: t.TempDir()}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	assertVersion("1.105.2")
-	if fileExists(hookPath) {
-		t.Fatal("offline rollback retained the new native hook instead of restoring the previous group")
+	out, err := manager.Install(ctx, install)
+	if err != nil {
+		t.Fatalf("install with reused native hook failed: %v", err)
+	}
+	if out.Extension.Record.UpstreamVersion != "1.108.5" || out.Extension.RuntimeVersion != "1.108.5" {
+		t.Fatalf("unexpected versions: upstream=%q runtime=%q", out.Extension.Record.UpstreamVersion, out.Extension.RuntimeVersion)
 	}
 }
 

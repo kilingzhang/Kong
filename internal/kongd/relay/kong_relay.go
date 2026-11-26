@@ -56,17 +56,10 @@ type Server struct {
 	token  string
 	logger *log.Logger
 	apns   *APNSRelay
-	roster *rosterCoordinator
-	udp    *UDPRelayServer
 
 	mu      sync.Mutex
 	hosts   map[string]*registeredHost
 	pending map[string]*pendingStream
-}
-
-// UDPRelay returns the embedded authenticated UDP datagram relay handler.
-func (s *Server) UDPRelay() *UDPRelayServer {
-	return s.udp
 }
 
 // SetAPNSRelay attaches an optional stateless APNs Live Activity forwarder served at /v1/apns/live-activity.
@@ -85,8 +78,6 @@ func NewServer(token string, logger *log.Logger) *Server {
 	return &Server{
 		token:   trimmed,
 		logger:  logger,
-		roster:  newRosterCoordinator(),
-		udp:     NewUDPRelayServer(trimmed),
 		hosts:   make(map[string]*registeredHost),
 		pending: make(map[string]*pendingStream),
 	}
@@ -118,7 +109,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/relay/host", s.handleHostRegister)
 	mux.HandleFunc("/relay/dial", s.handleClientDial)
 	mux.HandleFunc("/relay/accept", s.handleHostAccept)
-	mux.HandleFunc("/v1/mesh/roster", s.handleMeshRoster)
 	mux.HandleFunc("/v1/apns/live-activity", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		apns := s.apns

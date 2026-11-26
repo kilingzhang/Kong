@@ -495,12 +495,12 @@ func TestRemoteHostSettingsPersistWithPrivateMode(t *testing.T) {
 	if err := m.SetSettings(subj, in); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(filepath.Join(dir, "remotehost.json"))
+	info, err := os.Stat(filepath.Join(dir, "kong.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info.Mode().Perm() != 0600 {
-		t.Fatalf("remotehost.json must be 0600, got %o", info.Mode().Perm())
+		t.Fatalf("kong.db must be 0600, got %o", info.Mode().Perm())
 	}
 	reloaded, err := NewRemoteHostManager(RemoteHostManagerOptions{StateDir: dir, ServerDir: dir, LocalUIVerifier: fakeLocalUIVerifier{}})
 	if err != nil {

@@ -88,12 +88,12 @@ func TestPersistentHostID(t *testing.T) {
 	if !strings.HasPrefix(id1, "hostid:") || len(id1) != len("hostid:")+32 {
 		t.Fatalf("unexpected host_id format: %q", id1)
 	}
-	fi, err := os.Stat(filepath.Join(dir, "host_id"))
+	fi, err := os.Stat(filepath.Join(dir, "kong.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("expected 0600 host_id perms, got %o", fi.Mode().Perm())
+		t.Fatalf("expected 0600 kong.db perms, got %o", fi.Mode().Perm())
 	}
 	id2, err := loadOrCreateHostID(dir)
 	if err != nil {
@@ -244,7 +244,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 		t.Fatalf("expected local caller to see token, got %+v", localHosts.Hosts)
 	}
 
-	// Strictly local-only RPCs must still be rejected for paired_bearer!
+	// Strictly local-only RPCs must still be rejected for PrincipalExternal!
 	for _, tc := range []struct {
 		method string
 		params any
@@ -253,18 +253,34 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 		{"creation.build", map[string]any{}},
 		{"creation.status", map[string]any{"bundle_info": map[string]any{"app_path": "/tmp/evil"}}},
 		{"management.pairing.mint", map[string]any{"label": "Sneaky"}},
-		{"hosts.put", HostRecord{Label: "Unauthorized", Endpoints: []string{"https://evil.example"}}},
 	} {
 		if _, err := remoteCli.CallRaw(ctx, tc.method, tc.params); err == nil {
-			t.Fatalf("expected strictly local method %s to be denied to paired_bearer", tc.method)
+			t.Fatalf("expected strictly local method %s to be denied to PrincipalExternal", tc.method)
 		}
 	}
-	// Interconnected device management RPCs are allowed for paired_bearer!
+	// Interconnected device management RPCs (including host discovery and peer host directory management) are allowed for paired_bearer!
 	if st, err := remoteCli.GetStatus(ctx); err != nil || !st.Running {
 		t.Fatalf("expected paired_bearer management.status to succeed, got st=%+v err=%v", st, err)
 	}
 	if list, err := remoteCli.ListPairedClients(ctx); err != nil || len(list) != 1 {
 		t.Fatalf("expected paired_bearer management.pairing.list to succeed, got list=%+v err=%v", list, err)
+	}
+	if _, err := remoteCli.DiscoverHosts(ctx); err != nil {
+		t.Fatalf("expected paired_bearer hosts.discover to succeed, got %v", err)
+	}
+	putOut, err := remoteCli.PutHost(ctx, HostRecord{
+		Label:     "Remote Added Peer",
+		Endpoints: []string{"https://peer.example.ts.net"},
+		Token:     "secret-peer-token",
+	})
+	if err != nil {
+		t.Fatalf("expected paired_bearer hosts.put to succeed, got %v", err)
+	}
+	if putOut.Host.Token != "" {
+		t.Fatalf("expected paired_bearer hosts.put response to redact secret token, got %q", putOut.Host.Token)
+	}
+	if _, err := remoteCli.RemoveHost(ctx, putOut.Host.ID, ""); err != nil {
+		t.Fatalf("expected paired_bearer hosts.remove to succeed, got %v", err)
 	}
 	// Read-only creation.status (empty input) remains allowed so remote status panels do not crash.
 	if _, err := remoteCli.CallRaw(ctx, "creation.status", nil); err != nil {
@@ -302,11 +318,11 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 		t.Fatal("expected reconnect with revoked bearer token to fail")
 	}
 
-	// 6. Verify tailscale_owner vs tailscale_identified on remoteHandler.
+	// 6. Verify Tailscale account access check vs admitted PrincipalExternal on remoteHandler.
 	ft := &fakeTailnet{
 		ownerPrincipal: &Principal{
-			Kind:          "tailscale_identified",
-			Admission:     AdmissionTailscaleIdentified,
+			Kind:          PrincipalKindExternal,
+			Admission:     AdmissionTailscale,
 			Transport:     "tsnet",
 			TailnetLogin:  "colleague@example.com",
 			TailnetUserID: 202,
@@ -314,6 +330,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 	}
 	srv.tailnet = ft
 	srv.mu.Lock()
+	srv.network.LoginName = "owner@example.com"
 	srv.settings.RestrictAccount = true
 	srv.settings.AllowTailnetMembers = false
 	srv.mu.Unlock()
@@ -323,13 +340,13 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 	req.RemoteAddr = "100.64.0.2:12345"
 	srv.remoteHandler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected tailscale_identified to be denied when RestrictAccount=true, got %d", rec.Code)
+		t.Fatalf("expected non-owner tailnet caller to be denied when RestrictAccount=true, got %d", rec.Code)
 	}
 
 	// Owner in RestrictAccount mode is admitted!
 	ft.ownerPrincipal = &Principal{
-		Kind:          "tailscale_owner",
-		Admission:     AdmissionTailscaleOwner,
+		Kind:          PrincipalKindExternal,
+		Admission:     AdmissionTailscale,
 		Transport:     "tsnet",
 		TailnetLogin:  "owner@example.com",
 		TailnetUserID: 101,
@@ -337,7 +354,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 	recOwner := httptest.NewRecorder()
 	srv.remoteHandler().ServeHTTP(recOwner, req)
 	if recOwner.Code != http.StatusOK {
-		t.Fatalf("expected tailscale_owner to be admitted when RestrictAccount=true, got %d", recOwner.Code)
+		t.Fatalf("expected owner tailscale caller to be admitted when RestrictAccount=true, got %d", recOwner.Code)
 	}
 }
 
@@ -584,22 +601,11 @@ func TestHostsOverlayStoreAndTombstones(t *testing.T) {
 	sock := filepath.Join(dir, "s.sock")
 	ep := "unix://" + sock
 
-	// Write declarative hosts.toml before connecting.
-	tomlBody := `
-[[hosts]]
-id = "gpu-rig"
-label = "Studio GPU"
-endpoints = ["https://gpu.tail.ts.net"]
-`
-	if err := os.WriteFile(filepath.Join(dir, "hosts.toml"), []byte(tomlBody), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 
 	var hostsChangedCount atomic.Int32
-	cli, boot, err := Connect(ctx, ClientOptions{
+	cli, _, err := Connect(ctx, ClientOptions{
 		Config:      Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
 		Endpoint:    ep,
 		ClientLabel: "hosts-tester",
@@ -615,11 +621,7 @@ endpoints = ["https://gpu.tail.ts.net"]
 	}
 	defer cli.Close(ctx)
 
-	if len(boot.Hosts) != 1 || boot.Hosts[0].ID != "host:gpu-rig" || boot.Hosts[0].Source != "declarative" {
-		t.Fatalf("expected declarative host in bootstrap, got %+v", boot.Hosts)
-	}
-
-	// Override declarative host via hosts.put and verify dirty-checking on identical put.
+	// Add host via hosts.put and verify dirty-checking on identical put.
 	putOut, err := cli.PutHost(ctx, HostRecord{
 		ID:        "host:gpu-rig",
 		Label:     "Renamed GPU",
@@ -627,7 +629,7 @@ endpoints = ["https://gpu.tail.ts.net"]
 		Disabled:  true,
 	})
 	if err != nil {
-		t.Fatalf("PutHost override: %v", err)
+		t.Fatalf("PutHost: %v", err)
 	}
 	if putOut.Host.Label != "Renamed GPU" {
 		t.Fatalf("unexpected saved record: %+v", putOut.Host)
@@ -652,17 +654,17 @@ endpoints = ["https://gpu.tail.ts.net"]
 		t.Fatalf("expected 0 duplicate hosts_changed events on no-op put, got %d", hostsChangedCount.Load())
 	}
 
-	// Removing declarative host creates a tombstone so it stays removed!
+	// Removing host deletes it from peer_nodes cleanly.
 	rmOut, err := cli.RemoveHost(ctx, "host:gpu-rig", "")
 	if err != nil || !rmOut.Removed {
-		t.Fatalf("RemoveHost declarative: out=%+v err=%v", rmOut, err)
+		t.Fatalf("RemoveHost: out=%+v err=%v", rmOut, err)
 	}
 	listAfter, err := cli.ListHosts(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(listAfter.Hosts) != 0 {
-		t.Fatalf("expected tombstoned declarative host to stay hidden, got %+v", listAfter.Hosts)
+		t.Fatalf("expected removed host to stay gone, got %+v", listAfter.Hosts)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -42,11 +43,14 @@ type tailnetService struct {
 	httpServer      *http.Server
 	closed          bool
 	directKick      atomic.Bool
+	peerSnapKey     string
+	hasOnlinePeers  bool
 }
 
 const (
 	tailnetProbeAttemptTimeout = 2500 * time.Millisecond
 	tailnetProbeDialTimeout    = 2 * time.Second
+	tailnetProbeStagger        = 200 * time.Millisecond
 	smallMTUCacheTTL           = 60 * time.Second
 )
 
@@ -84,7 +88,13 @@ func invalidateSmallMTUCache() {
 	smallMTUCacheMu.Unlock()
 }
 
+func hasSavedTailnetState(serverDir, controlURL string) bool {
+	info, err := os.Stat(filepath.Join(tailnetStateDir(serverDir, controlURL), "tailscaled.state"))
+	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
 func newTailnetService(s *Server) *tailnetService { return &tailnetService{owner: s} }
+func tailscaleSupportedOnBuild() bool             { return true }
 func (t *tailnetService) publish(v NetworkStatus) {
 	t.owner.mu.Lock()
 	if t.owner.direct != nil {
@@ -112,18 +122,135 @@ func (t *tailnetService) publish(v NetworkStatus) {
 	needDirectKick := v.ActiveTailscaleMode == "tailscaled" && v.State == "connected" &&
 		t.owner.direct != nil && directPort == 0 &&
 		(t.owner.cfg.DirectListenAddr != "" || !isTestBinary())
+	prevConnected := t.owner.network.State == "connected"
+	settingsNormalized := false
+	var normalizedSettings ServerSettings
+	if len(v.Tags) > 0 && t.owner.settings.RestrictAccount && !t.owner.settings.AllowTailnetMembers {
+		// Tagged nodes have no personal owner account; Tailnet ACL policy governs access.
+		t.owner.settings.RestrictAccount = false
+		t.owner.settings.AllowTailnetMembers = true
+		normalizedSettings = t.owner.settings
+		settingsNormalized = true
+	}
 	changed := !reflect.DeepEqual(t.owner.network, v)
 	if changed {
 		t.owner.network = v
 		t.owner.broadcastAllLocked("network_changed", nil)
 	}
+	if settingsNormalized {
+		t.owner.broadcastAllLocked("server_settings_changed", t.owner.statusLocked(nil))
+	}
+	peerHubRef := t.owner.peerHub
 	t.owner.mu.Unlock()
+	if settingsNormalized {
+		go func(next ServerSettings) {
+			_, _, _ = t.owner.saveNetworkSettings(next)
+		}(normalizedSettings)
+	}
+	if prevConnected != (v.State == "connected") && peerHubRef != nil {
+		go peerHubRef.NotifyNetworkChanged()
+	}
+	if !prevConnected && v.State == "connected" {
+		t.owner.wakeTailscaleAutoMesh()
+	}
 	if needDirectKick && t.directKick.CompareAndSwap(false, true) {
 		go func() {
 			t.owner.reconcileDirectAndAddresses()
 			_ = t.RefreshAddresses()
 		}()
 	}
+}
+
+func (t *tailnetService) HasEligibleOnlinePeers() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	has := t.hasOnlinePeers
+	t.mu.Unlock()
+	return has
+}
+
+func (t *tailnetService) effectiveAccessSettings() (restrict, allowMembers bool) {
+	if t == nil {
+		return false, false
+	}
+	if t.owner != nil {
+		t.owner.mu.Lock()
+		restrict = t.owner.settings.RestrictAccount
+		allowMembers = t.owner.settings.AllowTailnetMembers
+		t.owner.mu.Unlock()
+		return restrict, allowMembers
+	}
+	t.mu.Lock()
+	restrict = t.settings.RestrictAccount
+	allowMembers = t.settings.AllowTailnetMembers
+	t.mu.Unlock()
+	return restrict, allowMembers
+}
+
+func peerEligibleForTailnetDiscovery(self, peer *ipnstate.PeerStatus, restrict, allowMembers bool) bool {
+	if self == nil || peer == nil || !peer.Online || peer.ID == self.ID || peer.ShareeNode {
+		return false
+	}
+	selfTagged := self.Tags != nil && self.Tags.Len() > 0
+	peerTagged := peer.Tags != nil && peer.Tags.Len() > 0
+	if selfTagged || allowMembers || !restrict || peerTagged {
+		return true
+	}
+	return self.UserID != 0 && peer.UserID == self.UserID
+}
+
+func tailscalePeerSnapshotKey(st *ipnstate.Status, restrict, allowMembers bool) (string, bool) {
+	if st == nil || st.Self == nil || st.BackendState != "Running" || len(st.Peer) == 0 {
+		return "", false
+	}
+	parts := make([]string, 0, len(st.Peer))
+	for _, peer := range st.Peer {
+		if !peerEligibleForTailnetDiscovery(st.Self, peer, restrict, allowMembers) {
+			continue
+		}
+		var b strings.Builder
+		b.WriteString(string(peer.ID))
+		b.WriteByte('|')
+		b.WriteString(strings.TrimSuffix(peer.DNSName, "."))
+		for _, ip := range peer.TailscaleIPs {
+			if ip.IsValid() {
+				b.WriteByte('|')
+				b.WriteString(ip.String())
+			}
+		}
+		parts = append(parts, b.String())
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ";"), true
+}
+
+func (t *tailnetService) updatePeerSnapshotLocked(st *ipnstate.Status) bool {
+	restrict, allowMembers := t.effectiveAccessSettings()
+	key, hasEligible := tailscalePeerSnapshotKey(st, restrict, allowMembers)
+	changed := key != "" && key != t.peerSnapKey
+	t.peerSnapKey = key
+	t.hasOnlinePeers = hasEligible
+	return changed
+}
+
+// EmbeddedDialFunc returns the active embedded tsnet userspace dialer when
+// Kong owns an in-process tsnet node, or nil when routing through the host OS.
+func (t *tailnetService) EmbeddedDialFunc() func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	node := t.node
+	t.mu.Unlock()
+	if node == nil {
+		return nil
+	}
+	return node.Dial
 }
 func (t *tailnetService) stopServingLocked() {
 	if t.httpServer != nil {
@@ -186,36 +313,60 @@ func (t *tailnetService) Apply(ctx context.Context, v ServerSettings) error {
 		t.lastMode = v.TailscaleMode
 		t.lastStatus = nil
 
+		hasSavedBuiltIn := hasSavedTailnetState(t.owner.cfg.ServerDir(), v.ControlURL) || strings.TrimSpace(v.AuthKey) != ""
 		if v.TailscaleMode == "auto" && isTestBinary() && strings.TrimSpace(t.owner.cfg.TailscaledSocket) == "" {
-			t.publish(NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
-			return nil
-		}
-
-		lc := newHostTailscaleClient(t.owner.cfg.TailscaledSocket)
-		t.client = lc
-		runCtx, cancel := context.WithCancel(context.Background())
-		t.cancel = cancel
-		t.done = make(chan struct{})
-
-		probeCtx, cancelProbe := context.WithTimeout(ctx, 1500*time.Millisecond)
-		st, err := lc.StatusWithoutPeers(probeCtx)
-		cancelProbe()
-		if err == nil && st != nil {
-			t.lastStatus = st
-			if st.BackendState == "Running" {
-				t.warnSmallMTU()
+			if !hasSavedBuiltIn {
+				t.publish(NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
+				return nil
 			}
-			t.publish(t.reconcileHostTailscaledLocked(st, v.TailscaleMode))
-		} else if v.TailscaleMode == "auto" {
-			t.publish(NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
-		} else if err != nil {
-			t.warnSmallMTU()
-			t.publish(NetworkStatus{State: "error", ActiveTailscaleMode: "tailscaled", Error: err.Error()})
 		} else {
-			t.publish(NetworkStatus{State: "starting", ActiveTailscaleMode: "tailscaled"})
+			lc := newHostTailscaleClient(t.owner.cfg.TailscaledSocket)
+			probeCtx, cancelProbe := context.WithTimeout(ctx, 1500*time.Millisecond)
+			st, err := lc.Status(probeCtx)
+			cancelProbe()
+
+			if err == nil && st != nil && st.BackendState == "Running" && st.HaveNodeKey {
+				t.client = lc
+				runCtx, cancel := context.WithCancel(context.Background())
+				t.cancel = cancel
+				t.done = make(chan struct{})
+				t.warnSmallMTU()
+				t.publish(t.reconcileHostTailscaledLocked(st, v.TailscaleMode))
+				if t.updatePeerSnapshotLocked(st) {
+					t.owner.wakeTailscaleAutoMesh()
+				}
+				go t.monitorHostTailscaled(runCtx, lc, v.TailscaleMode, t.done)
+				return nil
+			}
+
+			if v.TailscaleMode == "tailscaled" {
+				t.client = lc
+				runCtx, cancel := context.WithCancel(context.Background())
+				t.cancel = cancel
+				t.done = make(chan struct{})
+				if err == nil && st != nil {
+					t.lastStatus = st
+					t.publish(t.reconcileHostTailscaledLocked(st, v.TailscaleMode))
+				} else if err != nil {
+					t.warnSmallMTU()
+					t.publish(NetworkStatus{State: "error", ActiveTailscaleMode: "tailscaled", Error: err.Error()})
+				} else {
+					t.publish(NetworkStatus{State: "starting", ActiveTailscaleMode: "tailscaled"})
+				}
+				go t.monitorHostTailscaled(runCtx, lc, v.TailscaleMode, t.done)
+				return nil
+			}
+
+			if !hasSavedBuiltIn {
+				t.client = lc
+				runCtx, cancel := context.WithCancel(context.Background())
+				t.cancel = cancel
+				t.done = make(chan struct{})
+				t.publish(NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
+				go t.monitorHostTailscaled(runCtx, lc, "auto", t.done)
+				return nil
+			}
 		}
-		go t.monitorHostTailscaled(runCtx, lc, v.TailscaleMode, t.done)
-		return nil
 	}
 	t.lastMode = "tsnet"
 	if t.node != nil && v.Hostname == t.settings.Hostname && v.ControlURL == t.settings.ControlURL && v.AuthKey == "" {
@@ -366,7 +517,7 @@ func (t *tailnetService) monitorHostTailscaled(ctx context.Context, lc *local.Cl
 		case <-timer.C:
 		}
 		probeCtx, cancelProbe := context.WithTimeout(ctx, 1500*time.Millisecond)
-		st, err := lc.StatusWithoutPeers(probeCtx)
+		st, err := lc.Status(probeCtx)
 		cancelProbe()
 		if ctx.Err() != nil {
 			return
@@ -380,10 +531,12 @@ func (t *tailnetService) monitorHostTailscaled(ctx context.Context, lc *local.Cl
 				wait = 2 * time.Second
 			}
 		} else if t.mu.TryLock() {
+			peerChanged := false
 			if t.client == lc && t.node == nil {
 				t.lastStatus = st
 				ns := t.reconcileHostTailscaledLocked(st, mode)
 				t.publish(ns)
+				peerChanged = t.updatePeerSnapshotLocked(st)
 				if mode == "auto" && st.BackendState != "Running" {
 					wait = 15 * time.Second
 				} else if st.BackendState == "Running" {
@@ -395,6 +548,9 @@ func (t *tailnetService) monitorHostTailscaled(ctx context.Context, lc *local.Cl
 				}
 			}
 			t.mu.Unlock()
+			if peerChanged {
+				t.owner.wakeTailscaleAutoMesh()
+			}
 		}
 	}
 }
@@ -436,7 +592,7 @@ func (t *tailnetService) monitor(ctx context.Context, node *tsnet.Server, lc *lo
 	defer close(done)
 	wait := time.Second
 	for {
-		st, err := lc.StatusWithoutPeers(ctx)
+		st, err := lc.Status(ctx)
 		if ctx.Err() != nil {
 			return
 		}
@@ -445,12 +601,17 @@ func (t *tailnetService) monitor(ctx context.Context, node *tsnet.Server, lc *lo
 			wait = 3 * time.Second
 		} else {
 			// Never wait for a lifecycle lock while shutdown waits for this monitor.
+			peerChanged := false
 			if t.mu.TryLock() {
 				if t.node == node {
 					t.lastStatus = st
 					t.publish(t.reconcileLocked(st, node, lc))
+					peerChanged = t.updatePeerSnapshotLocked(st)
 				}
 				t.mu.Unlock()
+			}
+			if peerChanged {
+				t.owner.wakeTailscaleAutoMesh()
 			}
 			if st.BackendState == "Running" {
 				wait = 10 * time.Second
@@ -537,6 +698,90 @@ func (t *tailnetService) RefreshAddresses() error {
 	return nil
 }
 
+type tailnetProbeHit struct {
+	url    string
+	status ServerStatus
+}
+
+func probeTailnetPeerURLs(ctx context.Context, hc *http.Client, urls []string, selfHostID string) (tailnetProbeHit, bool) {
+	if len(urls) == 0 {
+		return tailnetProbeHit{}, false
+	}
+	probeCtx, cancelAll := context.WithCancel(ctx)
+	defer cancelAll()
+
+	hitCh := make(chan tailnetProbeHit, len(urls))
+	var wg sync.WaitGroup
+	launch := func(rawURL string) {
+		wg.Add(1)
+		go func(u string) {
+			defer wg.Done()
+			attemptCtx, cancelAttempt := context.WithTimeout(probeCtx, tailnetProbeAttemptTimeout)
+			defer cancelAttempt()
+			req, reqErr := http.NewRequestWithContext(attemptCtx, http.MethodGet, strings.TrimRight(u, "/")+"/api/status", nil)
+			if reqErr != nil {
+				return
+			}
+			resp, doErr := hc.Do(req)
+			if doErr != nil {
+				return
+			}
+			var remoteSt ServerStatus
+			decErr := json.NewDecoder(resp.Body).Decode(&remoteSt)
+			_ = resp.Body.Close()
+			if resp.StatusCode != 200 || decErr != nil || !remoteSt.Running || remoteSt.HostID == "" {
+				return
+			}
+			if selfHostID != "" && remoteSt.HostID == selfHostID {
+				return
+			}
+			select {
+			case hitCh <- tailnetProbeHit{url: u, status: remoteSt}:
+			default:
+			}
+		}(rawURL)
+	}
+
+	doneCh := make(chan struct{})
+	go func() {
+		defer close(doneCh)
+		for i, u := range urls {
+			if i > 0 {
+				timer := time.NewTimer(tailnetProbeStagger)
+				select {
+				case <-probeCtx.Done():
+					timer.Stop()
+					wg.Wait()
+					return
+				case <-timer.C:
+				}
+			}
+			if probeCtx.Err() != nil {
+				wg.Wait()
+				return
+			}
+			launch(u)
+		}
+		wg.Wait()
+	}()
+
+	select {
+	case hit := <-hitCh:
+		cancelAll()
+		return hit, true
+	case <-doneCh:
+		select {
+		case hit := <-hitCh:
+			return hit, true
+		default:
+			return tailnetProbeHit{}, false
+		}
+	case <-ctx.Done():
+		cancelAll()
+		return tailnetProbeHit{}, false
+	}
+}
+
 func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]DiscoveredHost, error) {
 	t.mu.Lock()
 	lc := t.client
@@ -551,6 +796,7 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]DiscoveredHost, e
 	if err != nil || st == nil || st.Self == nil || st.BackendState != "Running" {
 		return nil, nil
 	}
+	restrict, allowMembers := t.effectiveAccessSettings()
 	type peerTarget struct {
 		label string
 		urls  []string
@@ -561,7 +807,7 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]DiscoveredHost, e
 		ports = []int{defaultDirectPort}
 	}
 	for _, peer := range st.Peer {
-		if peer == nil || !peer.Online || peer.UserID != st.Self.UserID || peer.ID == st.Self.ID {
+		if !peerEligibleForTailnetDiscovery(st.Self, peer, restrict, allowMembers) {
 			continue
 		}
 		var urls []string
@@ -619,63 +865,45 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]DiscoveredHost, e
 		defer ownedTr.CloseIdleConnections()
 	}
 
+	selfHostID := ""
+	if t.owner != nil {
+		selfHostID = t.owner.hostID
+	}
 	results := make([]*DiscoveredHost, len(targets))
 	var wg sync.WaitGroup
 	for i, tgt := range targets {
 		wg.Add(1)
 		go func(idx int, pt peerTarget) {
 			defer wg.Done()
-			for _, u := range pt.urls {
-				if ctx.Err() != nil {
-					return
-				}
-				attemptCtx, cancelAttempt := context.WithTimeout(ctx, tailnetProbeAttemptTimeout)
-				req, reqErr := http.NewRequestWithContext(attemptCtx, http.MethodGet, strings.TrimRight(u, "/")+"/api/status", nil)
-				if reqErr != nil {
-					cancelAttempt()
-					continue
-				}
-				resp, doErr := hc.Do(req)
-				if doErr != nil {
-					cancelAttempt()
-					continue
-				}
-				var remoteSt ServerStatus
-				decErr := json.NewDecoder(resp.Body).Decode(&remoteSt)
-				_ = resp.Body.Close()
-				cancelAttempt()
-				if resp.StatusCode != 200 || decErr != nil || !remoteSt.Running || remoteSt.HostID == "" {
-					continue
-				}
-				if t.owner != nil && remoteSt.HostID == t.owner.hostID {
-					continue
-				}
-				lbl := strings.TrimSpace(remoteSt.HostLabel)
-				if lbl == "" {
-					lbl = pt.label
-				}
-				if lbl == "" {
-					lbl = remoteSt.HostID
-				}
-				eps := make([]string, 0, len(remoteSt.Network.TailscaleAddresses)+1)
-				for _, a := range remoteSt.Network.TailscaleAddresses {
-					if strings.TrimSpace(a) != "" {
-						eps = appendUniqueString(eps, strings.TrimSpace(a))
-					}
-				}
-				if len(eps) == 0 {
-					eps = append(eps, strings.TrimRight(u, "/"))
-				}
-				fp, _ := NormalizeTLSFingerprint(remoteSt.Network.TLSFingerprint)
-				results[idx] = &DiscoveredHost{
-					HostID:          remoteSt.HostID,
-					Label:           lbl,
-					Endpoints:       eps,
-					TLSFingerprint:  fp,
-					Source:          "tailscale",
-					RequiresPairing: false,
-				}
+			hit, ok := probeTailnetPeerURLs(ctx, hc, pt.urls, selfHostID)
+			if !ok {
 				return
+			}
+			remoteSt := hit.status
+			lbl := strings.TrimSpace(remoteSt.HostLabel)
+			if lbl == "" {
+				lbl = pt.label
+			}
+			if lbl == "" {
+				lbl = remoteSt.HostID
+			}
+			eps := make([]string, 0, len(remoteSt.Network.TailscaleAddresses)+1)
+			if verified := strings.TrimRight(strings.TrimSpace(hit.url), "/"); verified != "" {
+				eps = appendUniqueString(eps, verified)
+			}
+			for _, a := range remoteSt.Network.TailscaleAddresses {
+				if trimmed := strings.TrimRight(strings.TrimSpace(a), "/"); trimmed != "" {
+					eps = appendUniqueString(eps, trimmed)
+				}
+			}
+			fp, _ := NormalizeTLSFingerprint(remoteSt.Network.TLSFingerprint)
+			results[idx] = &DiscoveredHost{
+				HostID:          remoteSt.HostID,
+				Label:           lbl,
+				Endpoints:       eps,
+				TLSFingerprint:  fp,
+				Source:          "tailscale",
+				RequiresPairing: false,
 			}
 		}(i, tgt)
 	}
@@ -729,14 +957,26 @@ func (t *tailnetService) Login(ctx context.Context) (string, error) {
 
 func (t *tailnetService) Logout(ctx context.Context) error {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.client != nil {
 		if err := t.client.Logout(ctx); err != nil {
+			t.mu.Unlock()
 			return err
 		}
 	}
 	t.stopLocked()
+	t.peerSnapKey = ""
+	t.hasOnlinePeers = false
+	owner := t.owner
 	t.publish(NetworkStatus{State: "signed-out"})
+	t.mu.Unlock()
+	if owner != nil {
+		owner.resetTailscaleOptOuts()
+		if owner.hosts != nil {
+			if changed, listOut := owner.hosts.clearTailscalePeers(); changed {
+				owner.broadcastHostsChanged(listOut)
+			}
+		}
+	}
 	return nil
 }
 
@@ -751,12 +991,11 @@ func (t *tailnetService) Close() { t.mu.Lock(); defer t.mu.Unlock(); t.closed = 
 func (t *tailnetService) Authorize(ctx context.Context, remote string) (Principal, error) {
 	t.mu.Lock()
 	lc := t.client
-	restrict := t.settings.RestrictAccount
-	allowMembers := t.settings.AllowTailnetMembers
 	t.mu.Unlock()
 	if lc == nil {
 		return Principal{}, errors.New("Tailnet is unavailable.")
 	}
+	restrict, allowMembers := t.effectiveAccessSettings()
 	who, err := lc.WhoIs(ctx, remote)
 	if err != nil {
 		return Principal{}, errors.New("Cannot verify tailnet identity.")
@@ -801,8 +1040,8 @@ func classifyTailscaleCaller(who *apitype.WhoIsResponse, st *ipnstate.Status, re
 	serverTagged := st != nil && st.Self != nil && st.Self.Tags != nil && st.Self.Tags.Len() > 0
 	if !serverTagged && st != nil && st.Self != nil && authorizeAccount(who, st) == nil {
 		return Principal{
-			Kind:          "tailscale_owner",
-			Admission:     AdmissionTailscaleOwner,
+			Kind:          PrincipalKindExternal,
+			Admission:     AdmissionTailscale,
 			Transport:     transport,
 			Path:          pathName,
 			Display:       display,
@@ -819,8 +1058,8 @@ func classifyTailscaleCaller(who *apitype.WhoIsResponse, st *ipnstate.Status, re
 
 	if allowMembers && who != nil && who.Node != nil {
 		return Principal{
-			Kind:          "tailscale_identified",
-			Admission:     AdmissionTailscaleIdentified,
+			Kind:          PrincipalKindExternal,
+			Admission:     AdmissionTailscale,
 			Transport:     transport,
 			Path:          pathName,
 			Display:       display,

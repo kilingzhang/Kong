@@ -3,26 +3,23 @@
 package kongd
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"time"
 )
 
-func (c Config) StatePath() string { return filepath.Join(c.ServerDir(), "state.json") }
+const sharedStateConfigKey = "shared_state"
 
 func (s *Server) loadPersistentState() error {
-	data, err := os.ReadFile(s.cfg.StatePath())
-	if os.IsNotExist(err) {
+	if s.db == nil {
 		return nil
 	}
+	var state StateSnapshot
+	_, exists, err := s.db.GetConfigJSON(sharedStateConfigKey, &state)
 	if err != nil {
 		return fmt.Errorf("load shared state: %w", err)
 	}
-	var state StateSnapshot
-	if err := json.Unmarshal(data, &state); err != nil {
-		return fmt.Errorf("decode shared state: %w", err)
+	if !exists {
+		return nil
 	}
 	if state.Revision == 0 || state.Data == nil || state.UpdatedAt.IsZero() {
 		return fmt.Errorf("load shared state: invalid snapshot")
@@ -33,16 +30,15 @@ func (s *Server) loadPersistentState() error {
 	return nil
 }
 
-// commitStateLocked publishes a state change only after atomic file replacement.
+// commitStateLocked publishes a state change only after SQLite transaction commit.
 // A failed write preserves the previous in-memory revision and emits no event.
 func (s *Server) commitStateLocked(data map[string]any) (StateSnapshot, *APIError) {
-	next := StateSnapshot{Revision: s.stateRev + 1, Data: data, UpdatedAt: time.Now().UTC()}
-	raw, err := json.Marshal(next)
-	if err != nil {
-		return StateSnapshot{}, NewAPIError(ErrCodeInternal, 500, "encode shared state: "+err.Error())
-	}
-	if err := writeFileAtomic(s.cfg.StatePath(), append(raw, '\n'), 0600); err != nil {
-		return StateSnapshot{}, NewAPIError(ErrCodeInternal, 500, "persist shared state: "+err.Error())
+	now := time.Now().UTC()
+	next := StateSnapshot{Revision: s.stateRev + 1, Data: data, UpdatedAt: now}
+	if s.db != nil {
+		if err := s.db.PutConfigJSON(sharedStateConfigKey, int64(next.Revision), s.hostID, now.UnixMilli(), next); err != nil {
+			return StateSnapshot{}, NewAPIError(ErrCodeInternal, 500, "persist shared state: "+err.Error())
+		}
 	}
 	s.stateData = next.Data
 	s.stateRev = next.Revision

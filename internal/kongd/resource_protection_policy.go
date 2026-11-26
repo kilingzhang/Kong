@@ -3,17 +3,16 @@
 package kongd
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"kong/internal/kongdb"
 	"kong/internal/resourcediag"
 )
 
@@ -85,25 +84,31 @@ func (doc resourcePolicyDocument) validate() error {
 	return nil
 }
 
+const resourceProtectionConfigKey = "resource_protection"
+
 type resourcePolicies struct {
 	mu        sync.RWMutex
-	path      string
+	dbPath    string
 	doc       resourcePolicyDocument
 	onChanged func()
 }
 
-func openResourcePolicies(path string) (*resourcePolicies, error) {
+func openResourcePolicies(pathOrDir string) (*resourcePolicies, error) {
 	doc := resourcePolicyDocument{
 		Default:  resourceBudget{Mode: "observe", CPUPercent: 400, CPUWindowSeconds: 30, MemoryBytes: 4 << 30},
 		Sessions: map[string]resourceBudget{}, Tools: map[string]resourceToolBudget{},
 	}
-	data, err := os.ReadFile(path)
-	if err == nil {
-		if err = json.Unmarshal(data, &doc); err != nil {
+	if strings.TrimSpace(pathOrDir) != "" {
+		db, err := kongdb.OpenStateDir(pathOrDir)
+		if err != nil {
 			return nil, err
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		_, ok, gErr := db.GetConfigJSON(resourceProtectionConfigKey, &doc)
+		_ = db.Close()
+		if gErr != nil {
+			return nil, gErr
+		}
+		_ = ok
 	}
 	if doc.Sessions == nil {
 		doc.Sessions = map[string]resourceBudget{}
@@ -114,7 +119,7 @@ func openResourcePolicies(path string) (*resourcePolicies, error) {
 	if err := doc.validate(); err != nil {
 		return nil, err
 	}
-	return &resourcePolicies{path: path, doc: doc}, nil
+	return &resourcePolicies{dbPath: pathOrDir, doc: doc}, nil
 }
 
 // Published documents are immutable. apply clones maps before updating them.
@@ -183,12 +188,16 @@ func (p *resourcePolicies) apply(e resourcePolicyEdit) (resourcePolicyDocument, 
 	if next.Default == cur.Default && maps.Equal(next.Tools, cur.Tools) && maps.Equal(next.Sessions, cur.Sessions) {
 		return cur, nil
 	}
-	encoded, err := json.MarshalIndent(next, "", "  ")
-	if err == nil {
-		err = writeFileAtomic(p.path, encoded, 0600)
-	}
-	if err != nil {
-		return cur, err
+	if strings.TrimSpace(p.dbPath) != "" {
+		db, err := kongdb.OpenStateDir(p.dbPath)
+		if err != nil {
+			return cur, err
+		}
+		err = db.PutConfigJSON(resourceProtectionConfigKey, 1, "", time.Now().UnixMilli(), next)
+		_ = db.Close()
+		if err != nil {
+			return cur, err
+		}
 	}
 	p.doc = next
 	changed = true

@@ -199,3 +199,7 @@ func killExtProcessGroup(pid int) {
 	_ = tk.Run()
 	terminateProcess(pid)
 }
+
+func checkSafeUnixSocketDir(string) bool {
+	return true
+}

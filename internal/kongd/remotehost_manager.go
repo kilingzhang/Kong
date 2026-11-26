@@ -4,17 +4,17 @@ package kongd
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/kongdb"
 )
 
 // Session states (spec §15.1).
@@ -290,21 +290,21 @@ func (m *RemoteHostManager) runtimeTrust() remoteHostRuntimeTrust {
 	return verdict
 }
 
+const remoteHostConfigKey = "remotehost"
+
 func (m *RemoteHostManager) loadSettings() {
 	m.settings = RemoteHostSettings{
 		AllowLocalScreenView: true,
 		MaxSessionMinutes:    remoteHostDefaultMinute,
 		AuditRetentionDays:   remoteHostDefaultKeepDay,
 	}
-	data, err := os.ReadFile(filepath.Join(m.stateDir, "remotehost.json"))
-	if err != nil {
+	db, exists, err := kongdb.OpenExistingStateDir(m.stateDir)
+	if err != nil || !exists {
 		return
 	}
+	defer func() { _ = db.Close() }()
 	var loaded RemoteHostSettings
-	if json.Unmarshal(data, &loaded) == nil {
-		if !loaded.AllowLocalScreenView {
-			// Default remains on; an explicit false is preserved.
-		}
+	if _, ok, gErr := db.GetConfigJSON(remoteHostConfigKey, &loaded); gErr == nil && ok {
 		if loaded.MaxSessionMinutes <= 0 {
 			loaded.MaxSessionMinutes = remoteHostDefaultMinute
 		}
@@ -317,11 +317,12 @@ func (m *RemoteHostManager) loadSettings() {
 }
 
 func (m *RemoteHostManager) saveSettingsLocked() error {
-	data, err := json.MarshalIndent(m.settings, "", "  ")
+	db, err := kongdb.OpenStateDir(m.stateDir)
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(m.stateDir, "remotehost.json"), data, 0600)
+	defer func() { _ = db.Close() }()
+	return db.PutConfigJSON(remoteHostConfigKey, 1, "", m.now().UnixMilli(), m.settings)
 }
 
 // deviceCredential resolves the current desktop credential for a device.

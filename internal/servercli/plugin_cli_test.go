@@ -250,6 +250,75 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 		t.Fatalf("managed watcher duplicate failed (rc=%d): %s %s", rc, receipt, detail)
 	}
 
+	// Verify notify-artifact --prepare + --hook-json with --project-dir and ANTIGRAVITY_CONVERSATION_ID
+	if _, err := srv.AgentService().UpdateSession(session.ID, func(st *agentsvc.Session) {
+		st.BindProviderThread(agentsvc.DriverACP, "acp:antigravity", "", "75979b49-bcca-4c35-b794-fd94232355e7", 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KONG_SESSION_ID", "")
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "75979b49-bcca-4c35-b794-fd94232355e7")
+	docXmlDir := filepath.Join(root, ".ryugi", "artifacts", "document", "hook-doc")
+	if err := os.MkdirAll(docXmlDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docXmlDir, "doc.xml"), []byte("<doc><h1>Hook Doc</h1></doc>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rcPrep, prepJSON, prepErr := runServerCLIWithIO(t, "", "plugin", "notify-artifact", "--prepare", "--cwd", t.TempDir(), "--", "start", "--background", "--no-open", "--project-dir", root, "--artifact", "document/hook-doc")
+	if rcPrep != 0 || strings.TrimSpace(prepJSON) == "" {
+		t.Fatalf("notify-artifact --prepare failed (rc=%d): %s %s", rcPrep, prepJSON, prepErr)
+	}
+	rcHook, _, hookErr := runServerCLIWithIO(t, "", "plugin", "notify-artifact", "--state-dir", stateDir, "--server", "local", "--plugin", "ryugi", "--hook-json", strings.TrimSpace(prepJSON))
+	if rcHook != 0 {
+		t.Fatalf("notify-artifact --hook-json failed (rc=%d): %s", rcHook, hookErr)
+	}
+	refs := srv.AgentService().SessionExtensionArtifactRefs(session.ID, "ryugi")
+	if len(refs) == 0 || refs[len(refs)-1] != "document/hook-doc" {
+		t.Fatalf("expected document/hook-doc recorded on Antigravity session %s, got %v", session.ID, refs)
+	}
+
+	// Verify positional `-- <argv...>` preserves paths with spaces and notify-url falls back to cwd + provider thread ID.
+	spacedRoot := filepath.Join(t.TempDir(), "My Spaced Project")
+	if err := os.MkdirAll(filepath.Join(spacedRoot, ".ryugi", "artifacts", "document", "spaced-doc"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	spacedProj, _, err := srv.AgentService().AddProject("Spaced Project", spacedRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spacedSess, _, err := srv.AgentService().CreateSession(spacedProj.ID, "Spaced Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.AgentService().UpdateSession(spacedSess.ID, func(st *agentsvc.Session) {
+		st.BindProviderThread(agentsvc.DriverACP, "acp:antigravity", "", "spaced-conv-id-123", 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "spaced-conv-id-123")
+	t.Setenv("KONG_PROJECT_ROOT", "")
+	rcPos, _, posErr := runServerCLIWithIO(t, "", "plugin", "notify-artifact", "--state-dir", stateDir, "--server", "local", "--plugin", "ryugi", "--cwd", t.TempDir(), "--", "start", "--project-dir", spacedRoot, "--artifact", "document/spaced-doc")
+	if rcPos != 0 {
+		t.Fatalf("notify-artifact positional argv failed (rc=%d): %s", rcPos, posErr)
+	}
+	if gotRefs := srv.AgentService().SessionExtensionArtifactRefs(spacedSess.ID, "ryugi"); len(gotRefs) == 0 || gotRefs[len(gotRefs)-1] != "document/spaced-doc" {
+		t.Fatalf("expected document/spaced-doc recorded with spaced path, got %v", gotRefs)
+	}
+
+	origWD, _ := os.Getwd()
+	if err := os.Chdir(spacedRoot); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+	rcURL, _, urlErr := runServerCLIWithIO(t, "", "plugin", "notify-url", "--state-dir", stateDir, "--server", "local", "http://127.0.0.1:27319/artboard/url-board?key=secret")
+	if rcURL != 0 {
+		t.Fatalf("notify-url failed (rc=%d): %s", rcURL, urlErr)
+	}
+	if gotRefs := srv.AgentService().SessionExtensionArtifactRefs(spacedSess.ID, "ryugi"); len(gotRefs) < 2 || gotRefs[len(gotRefs)-1] != "artboard/url-board" {
+		t.Fatalf("expected artboard/url-board recorded via notify-url cwd fallback, got %v", gotRefs)
+	}
+
 	// 8. Full zero-residue uninstall
 	if rc, out, errStr := runServerCLIWithIO(t, "", "plugin", "uninstall", "--state-dir", stateDir, "--purge=true", "ryugi"); rc != 0 {
 		t.Fatalf("plugin uninstall failed (rc=%d): out=%s err=%s", rc, out, errStr)

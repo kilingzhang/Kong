@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +28,7 @@ func (s *Server) configureResourceProtection() error {
 	if s.resources == nil {
 		return nil
 	}
-	policies, err := openResourcePolicies(filepath.Join(s.cfg.ServerDir(), "resource_protection.json"))
+	policies, err := openResourcePolicies(s.cfg.StateDir)
 	if err != nil {
 		return err
 	}

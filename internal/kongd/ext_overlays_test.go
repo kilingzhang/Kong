@@ -45,11 +45,11 @@ func TestOverlayStorePersistHydrateForkDeleteAndLRU(t *testing.T) {
 		t.Fatalf("Put ov2: %v", err)
 	}
 
-	// Verify 0600 file on disk and reload from fresh store instance.
-	diskPath := filepath.Join(dir, "extensions-data", "overlays", "translation.json")
+	// Verify 0600 SQLite DB on disk and reload from fresh store instance.
+	diskPath := filepath.Join(dir, "kong.db")
 	st, err := os.Stat(diskPath)
 	if err != nil {
-		t.Fatalf("expected persisted overlay file: %v", err)
+		t.Fatalf("expected persisted kong.db file: %v", err)
 	}
 	if st.Mode().Perm() != 0600 {
 		t.Fatalf("expected 0600 file mode, got %o", st.Mode().Perm())

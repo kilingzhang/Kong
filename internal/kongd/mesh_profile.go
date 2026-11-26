@@ -1,0 +1,397 @@
+//go:build !ios && !android
+
+package kongd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/i18n"
+
+	"kong/internal/agentsvc"
+)
+
+const (
+	meshProfileConfigKey     = "mesh_profile"
+	workspaceLayoutConfigKey = "workspace_layout"
+	maxWorkspaceLayoutBytes  = 512 * 1024
+)
+
+func canonicalCompactJSON(raw json.RawMessage) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, raw); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func (s *Server) loadMeshProfileLocked() MeshProfile {
+	if s.meshProfileLoaded {
+		return s.meshProfile
+	}
+	s.meshProfileLoaded = true
+	p := DefaultMeshProfile()
+	if s.db != nil {
+		if _, ok, err := s.db.GetConfigJSON(meshProfileConfigKey, &p); err == nil && ok {
+			NormalizeMeshProfile(&p)
+		} else {
+			p = DefaultMeshProfile()
+		}
+	}
+	// One-time adoption: seed MeshProfile.Network from existing node-local
+	// IrohRelays so nodes upgrading from pre-MeshProfile relays propagate them
+	// across all peers and mobile clients automatically.
+	if p.Network.IrohRelaysUpdatedAtUnix == 0 && len(p.Network.IrohRelays) == 0 && !p.Network.IrohDisableDefaultRelays {
+		nc := s.loadNodeConfigLocked()
+		netSrc := nc.Network
+		if len(netSrc.IrohRelays) == 0 && strings.TrimSpace(netSrc.IrohRelayURL) == "" && !netSrc.IrohDisableDefaultRelays {
+			netSrc = s.currentNetworkSettingsSnapshot()
+		}
+		if relays, _, err := NormalizeCustomIrohRelays(netSrc.IrohRelays, netSrc.IrohRelayURL); err == nil && (len(relays) > 0 || netSrc.IrohDisableDefaultRelays) {
+			ts := nc.UpdatedAtUnixMs / 1000
+			if ts <= 0 {
+				ts = time.Now().Unix()
+			}
+			p.Network = MeshNetworkConfig{
+				IrohRelays:               relays,
+				IrohDisableDefaultRelays: netSrc.IrohDisableDefaultRelays,
+				IrohRelaysUpdatedAtUnix:  ts,
+			}
+			if p.Revision == 0 {
+				p.Revision = 1
+			}
+			if p.UpdatedAtUnixMs == 0 {
+				p.UpdatedAtUnixMs = time.Now().UnixMilli()
+			}
+			if p.OriginHostID == "" {
+				p.OriginHostID = s.hostID
+			}
+			_ = s.saveMeshProfileLocked(p)
+		}
+	}
+	s.meshProfile = p
+	return s.meshProfile
+}
+
+func (s *Server) saveMeshProfileLocked(p MeshProfile) error {
+	NormalizeMeshProfile(&p)
+	if s.db != nil {
+		rev := p.Revision
+		if rev == 0 {
+			rev = 1
+		}
+		if err := s.db.PutConfigJSON(meshProfileConfigKey, int64(rev), p.OriginHostID, p.UpdatedAtUnixMs, p); err != nil {
+			return err
+		}
+	}
+	s.meshProfile = p
+	s.meshProfileLoaded = true
+	return nil
+}
+
+// MeshProfileSnapshot returns a copy of this node's current MeshProfile.
+func (s *Server) MeshProfileSnapshot() MeshProfile {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	return s.loadMeshProfileLocked()
+}
+
+func meshProfileContentEqual(a, b MeshProfile) bool {
+	a.Revision, b.Revision = 0, 0
+	a.UpdatedAtUnixMs, b.UpdatedAtUnixMs = 0, 0
+	a.OriginHostID, b.OriginHostID = "", ""
+	ab, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ab, bb)
+}
+
+func (s *Server) applyMeshProfileSideEffects(p MeshProfile) {
+	if s.agent != nil {
+		s.agent.SetPromptSuggestionsEnabled(p.Developer.PromptSuggestions)
+		s.agent.ConfigureArchivePolicy(context.Background(), agentsvc.ArchivePolicyConfig{
+			SettledAfter: p.Archive.AutoArchiveSettledAfter,
+		})
+	}
+	if p.Network.IrohRelaysUpdatedAtUnix > 0 || len(p.Network.IrohRelays) > 0 || p.Network.IrohDisableDefaultRelays {
+		s.applyMeshNetworkRelays(p.Network)
+	}
+}
+
+func (s *Server) applyMeshNetworkRelays(netCfg MeshNetworkConfig) {
+	wantRelays, wantCSV, err := NormalizeCustomIrohRelays(netCfg.IrohRelays, "")
+	if err != nil {
+		return
+	}
+	wantDisableDef := netCfg.IrohDisableDefaultRelays
+
+	s.mu.Lock()
+	curNet := s.settings
+	s.mu.Unlock()
+	if curNet.Hostname == "" {
+		curNet = defaultServerSettings()
+	}
+	if slicesEqualRelays(curNet.IrohRelays, wantRelays) &&
+		strings.TrimSpace(curNet.IrohRelayURL) == wantCSV &&
+		curNet.IrohDisableDefaultRelays == wantDisableDef {
+		return
+	}
+
+	nextNet := curNet
+	nextNet.IrohRelays = wantRelays
+	nextNet.IrohRelayURL = wantCSV
+	nextNet.IrohDisableDefaultRelays = wantDisableDef
+	nc, _, err := s.saveNetworkSettings(nextNet)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	s.settings = nextNet
+	s.mu.Unlock()
+
+	s.reconcileDirectAndAddresses()
+	s.mu.Lock()
+	s.broadcastAllLocked("node_config_changed", nc)
+	s.broadcastAllLocked("server_settings_changed", s.statusLocked(nil))
+	s.mu.Unlock()
+}
+
+func slicesEqualRelays(a, b []CustomIrohRelay) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) syncNetworkRelaysToMeshProfile(relays []CustomIrohRelay, disableDefaultRelays bool) {
+	norm, _, err := NormalizeCustomIrohRelays(relays, "")
+	if err != nil {
+		return
+	}
+	s.configMu.Lock()
+	cur := s.loadMeshProfileLocked()
+	if slicesEqualRelays(cur.Network.IrohRelays, norm) && cur.Network.IrohDisableDefaultRelays == disableDefaultRelays {
+		s.configMu.Unlock()
+		return
+	}
+	nowUnix := time.Now().Unix()
+	if nowUnix <= cur.Network.IrohRelaysUpdatedAtUnix {
+		nowUnix = cur.Network.IrohRelaysUpdatedAtUnix + 1
+	}
+	next := cur
+	next.Network = MeshNetworkConfig{
+		IrohRelays:               norm,
+		IrohDisableDefaultRelays: disableDefaultRelays,
+		IrohRelaysUpdatedAtUnix:  nowUnix,
+	}
+	next.Revision = cur.Revision + 1
+	next.UpdatedAtUnixMs = time.Now().UnixMilli()
+	next.OriginHostID = s.hostID
+	if err := s.saveMeshProfileLocked(next); err != nil {
+		s.configMu.Unlock()
+		return
+	}
+	s.configMu.Unlock()
+
+	s.mu.Lock()
+	s.broadcastAllLocked("mesh_profile_changed", next)
+	s.mu.Unlock()
+	if s.onMeshProfileUpdated != nil {
+		s.onMeshProfileUpdated(next)
+	}
+}
+
+// MergeIncomingMeshProfile reconciles a replicated MeshProfile received from a
+// mesh peer, persisting and broadcasting only when the profile actually changes.
+func (s *Server) MergeIncomingMeshProfile(incoming MeshProfile) (MeshProfile, bool, error) {
+	s.configMu.Lock()
+	cur := s.loadMeshProfileLocked()
+	merged, changed := MergeMeshProfiles(cur, incoming)
+	if !changed {
+		s.configMu.Unlock()
+		return cur, false, nil
+	}
+	if err := s.saveMeshProfileLocked(merged); err != nil {
+		s.configMu.Unlock()
+		return cur, false, err
+	}
+	s.configMu.Unlock()
+
+	s.applyMeshProfileSideEffects(merged)
+	s.mu.Lock()
+	s.broadcastAllLocked("mesh_profile_changed", merged)
+	s.mu.Unlock()
+	return merged, true, nil
+}
+
+// currentLocale resolves Kong's active UI locale from the server-owned
+// MeshProfile, falling back to MYGO_LOCALE or the host OS locale.
+func (s *Server) currentLocale() string {
+	s.configMu.Lock()
+	p := s.loadMeshProfileLocked()
+	s.configMu.Unlock()
+
+	lang := strings.TrimSpace(p.Interface.Language)
+	if lang != "" && !strings.EqualFold(lang, "auto") && !strings.EqualFold(lang, "system") {
+		if norm := i18n.Normalize(lang); norm != "" {
+			return norm
+		}
+		return lang
+	}
+	if env := i18n.Normalize(os.Getenv("MYGO_LOCALE")); env != "" {
+		return env
+	}
+	return i18n.Locale()
+}
+
+func (s *Server) loadWorkspaceLayoutLocked() WorkspaceLayoutDocument {
+	if s.workspaceLayoutLoaded {
+		return s.workspaceLayout
+	}
+	s.workspaceLayoutLoaded = true
+	doc := WorkspaceLayoutDocument{Version: 1}
+	if s.db != nil {
+		var parsed WorkspaceLayoutDocument
+		if _, ok, err := s.db.GetConfigJSON(workspaceLayoutConfigKey, &parsed); err == nil && ok {
+			if parsed.Version == 0 {
+				parsed.Version = 1
+			}
+			doc = parsed
+		}
+	}
+	s.workspaceLayout = doc
+	return s.workspaceLayout
+}
+
+func (s *Server) WorkspaceLayoutSnapshot() WorkspaceLayoutDocument {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	return s.loadWorkspaceLayoutLocked()
+}
+
+func (s *Server) registerConfigMethods() {
+	s.RegisterMethod("config.mesh.get", "Read the mesh-wide personal MeshProfile document.", false, func(_ context.Context, p Principal, _ json.RawMessage) (any, *APIError) {
+		if !canManageDevice(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Reading mesh profile requires an authenticated owner or paired device.")
+		}
+		return s.MeshProfileSnapshot(), nil
+	})
+
+	s.RegisterMethod("config.mesh.set", "Update the mesh-wide personal MeshProfile and replicate changes across mesh peers.", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+		if !canManageDevice(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Updating mesh profile requires an authenticated owner or paired device.")
+		}
+		var in MeshProfileSetInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		next := in.Profile
+		NormalizeMeshProfile(&next)
+
+		s.configMu.Lock()
+		cur := s.loadMeshProfileLocked()
+		if meshProfileContentEqual(cur, next) {
+			s.configMu.Unlock()
+			return cur, nil
+		}
+		next.Revision = cur.Revision + 1
+		next.UpdatedAtUnixMs = time.Now().UnixMilli()
+		next.OriginHostID = s.hostID
+		if err := s.saveMeshProfileLocked(next); err != nil {
+			s.configMu.Unlock()
+			return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
+		}
+		s.configMu.Unlock()
+
+		s.applyMeshProfileSideEffects(next)
+		s.mu.Lock()
+		s.broadcastAllLocked("mesh_profile_changed", next)
+		s.mu.Unlock()
+		if s.onMeshProfileUpdated != nil {
+			s.onMeshProfileUpdated(next)
+		}
+		return next, nil
+	})
+
+	s.RegisterMethod("config.node.get", "Read this node's machine-local NodeConfig (secrets redacted).", false, func(_ context.Context, p Principal, _ json.RawMessage) (any, *APIError) {
+		if !canManageDevice(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Reading node config requires an authenticated owner or paired device.")
+		}
+		return s.RedactedNodeConfig(), nil
+	})
+
+	s.RegisterMethod("config.node.set", "Update this node's machine-local NodeConfig.", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+		if !canManageDevice(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Updating node config requires an authenticated owner or paired device.")
+		}
+		var in NodeConfigSetInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		updated, apiErr := s.updateNodeConfig(ctx, in.Config)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		return updated, nil
+	})
+
+	s.RegisterMethod("workspace.layout.get", "Read the persisted server-side workspace layout snapshot.", false, func(_ context.Context, p Principal, _ json.RawMessage) (any, *APIError) {
+		if !canManageDevice(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Reading workspace layout requires an authenticated owner or paired device.")
+		}
+		return s.WorkspaceLayoutSnapshot(), nil
+	})
+
+	s.RegisterMethod("workspace.layout.put", "Persist the server-side workspace layout snapshot and notify connected clients.", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+		if !canManageDevice(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Updating workspace layout requires an authenticated owner or paired device.")
+		}
+		var in WorkspaceLayoutPutInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if len(in.Layout) > maxWorkspaceLayoutBytes {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "workspace layout exceeds 512 KiB limit")
+		}
+		compact, err := canonicalCompactJSON(in.Layout)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "workspace layout must be a valid JSON object")
+		}
+
+		s.configMu.Lock()
+		cur := s.loadWorkspaceLayoutLocked()
+		curCompact, _ := canonicalCompactJSON(cur.Layout)
+		if len(curCompact) > 0 && bytes.Equal(curCompact, compact) {
+			s.configMu.Unlock()
+			return cur, nil
+		}
+		next := WorkspaceLayoutDocument{
+			Version:         1,
+			Revision:        cur.Revision + 1,
+			UpdatedAtUnixMs: time.Now().UnixMilli(),
+			Layout:          json.RawMessage(compact),
+		}
+		if s.db != nil {
+			if err := s.db.PutConfigJSON(workspaceLayoutConfigKey, int64(next.Revision), s.hostID, next.UpdatedAtUnixMs, next); err != nil {
+				s.configMu.Unlock()
+				return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
+			}
+		}
+		s.workspaceLayout = next
+		s.workspaceLayoutLoaded = true
+		s.configMu.Unlock()
+
+		s.mu.Lock()
+		s.broadcastAllLocked("workspace_layout_changed", next)
+		s.mu.Unlock()
+		return next, nil
+	})
+}

@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"kong/internal/kongdb"
 )
 
 func newUnixHTTPClient(sockPath string, timeout time.Duration) *http.Client {
@@ -96,15 +98,16 @@ func refusesProductionTestServer(cfg Config) bool {
 }
 
 func existingHostID(stateDir string) string {
-	raw, err := os.ReadFile(filepath.Join(stateDir, "host_id"))
-	if err != nil {
-		return ""
+	if db, exists, err := kongdb.OpenExistingStateDir(stateDir); err == nil && exists {
+		defer db.Close()
+		if row, ok, gErr := db.GetNodeIdentity(); gErr == nil && ok {
+			id := strings.TrimSpace(row.HostID)
+			if isValidHostID(id) {
+				return id
+			}
+		}
 	}
-	id := strings.TrimSpace(string(raw))
-	if !isValidHostID(id) {
-		return ""
-	}
-	return id
+	return ""
 }
 
 func statusMatchesExpectedHostID(expectedHostID string, st ServerStatus) bool {

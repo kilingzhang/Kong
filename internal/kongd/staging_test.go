@@ -528,7 +528,7 @@ func TestServerRefusesCorruptPersistentState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeFileAtomic(cfg.StatePath(), []byte("{broken"), 0600); err != nil {
+	if err := putRawConfigInDB(cfg.StateDir, sharedStateConfigKey, "{broken"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := NewServer(cfg, nil); err == nil || !strings.Contains(err.Error(), "shared state") {

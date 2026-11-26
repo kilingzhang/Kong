@@ -114,11 +114,12 @@ fs.writeFileSync(%q, %q);
 			t.Fatalf("issue view ticket: %+v, %v", out, err)
 		}
 	}
-	waitForCondition(t, 3*time.Second, "JavaScript watcher to register its owning session", func() bool {
-		raw, err := os.ReadFile(watched)
-		var req struct{ Session, Project string }
-		return err == nil && json.Unmarshal(raw, &req) == nil && req.Session == session.ID && req.Project == project.RootPath
+	waitForCondition(t, 3*time.Second, "in-process Go hub watcher to register its owning session", func() bool {
+		return srv.extMgr.HasSessionMonitor(session.ID)
 	})
+	if _, err := os.Stat(watched); !os.IsNotExist(err) {
+		t.Fatalf("expected zero external cmd-comment-watch.cjs process spawns, but %s was written", watched)
+	}
 	if count, err := os.ReadFile(starts); err != nil || string(count) != "1" {
 		t.Fatalf("launcher should replace stale server-info once, got %q (%v)", count, err)
 	}

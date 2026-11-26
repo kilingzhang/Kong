@@ -78,6 +78,8 @@ func (c *Client) dialP2PEndpoint(ctx context.Context) (net.Conn, error) {
 	p2pDial := c.opts.P2PDial
 	ep := c.endpoint
 	relayHint := c.opts.IrohRelayURL
+	relaySecret := c.opts.RelayURL
+	pinnedFP := c.opts.TLSFingerprint
 	directHints := append([]string(nil), c.opts.IrohDirectAddrs...)
 	c.mu.Unlock()
 
@@ -117,8 +119,21 @@ func (c *Client) dialP2PEndpoint(ctx context.Context) (net.Conn, error) {
 					DirectAddrs: directHints,
 				})
 			}
+		} else if targetHostID, ok := ParseRelayEndpoint(ep); ok && targetHostID != "" && strings.TrimSpace(relaySecret) != "" {
+			cfg, rErr := relay.ParseURL(strings.TrimSpace(relaySecret))
+			if rErr != nil {
+				return nil, rErr
+			}
+			p2pDial = func(dCtx context.Context) (P2PDialResult, error) {
+				return P2PDialResult{
+					PathKind: "relay",
+					RawDial: func(sCtx context.Context) (net.Conn, error) {
+						return DialKongRelayTLS(sCtx, cfg, targetHostID, pinnedFP)
+					},
+				}, nil
+			}
 		} else {
-			return nil, errors.New("P2P dialer unavailable for p2p:// endpoint")
+			return nil, errors.New("P2P/Relay dialer unavailable for endpoint")
 		}
 	}
 	res, err := p2pDial(ctx)

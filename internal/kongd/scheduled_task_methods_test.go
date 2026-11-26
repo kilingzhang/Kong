@@ -182,6 +182,33 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 		t.Fatalf("unexpected delivery body: %q", detail.Delivery.Body)
 	}
 
+	// Delete delivery via RPC (single and all).
+	var delDelivOut agentsvc.ScheduledTaskDeleteWebhookDeliveriesResult
+	if _, err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.delete", agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput{
+		ID:         task.ID,
+		DeliveryID: delivs.Deliveries[0].ID,
+	}, &delDelivOut); err != nil {
+		t.Fatalf("webhook_deliveries.delete: %v", err)
+	}
+	if delDelivOut.DeletedCount != 1 || delDelivOut.Remaining != 0 {
+		t.Fatalf("unexpected webhook_deliveries.delete result: %+v", delDelivOut)
+	}
+	var afterDelDelivs agentsvc.ScheduledTaskListWebhookDeliveriesResult
+	if _, err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.list", agentsvc.ScheduledTaskListWebhookDeliveriesInput{
+		ID: task.ID,
+	}, &afterDelDelivs); err != nil {
+		t.Fatalf("webhook_deliveries.list after delete: %v", err)
+	}
+	if len(afterDelDelivs.Deliveries) != 0 {
+		t.Fatalf("expected 0 deliveries after delete, got %+v", afterDelDelivs.Deliveries)
+	}
+	// Missing target should return 400.
+	if _, err := cl.Call(ctx, "agent.scheduled_tasks.webhook_deliveries.delete", agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput{
+		ID: task.ID,
+	}, &delDelivOut); err == nil {
+		t.Fatal("expected error when webhook_deliveries.delete has no target")
+	}
+
 	// Rotate webhook token via RPC.
 	var rotOut struct {
 		Task agentsvc.ScheduledTask `json:"task"`

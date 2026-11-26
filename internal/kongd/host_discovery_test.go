@@ -68,3 +68,43 @@ func TestHostDiscoveryTailscaleFailureDoesNotCancelLAN(t *testing.T) {
 		t.Fatalf("Tailscale failure hid the LAN result: %+v", result.Hosts)
 	}
 }
+
+func TestHostDiscoveryPrincipalAuthorization(t *testing.T) {
+	s := managementServer(t)
+	s.mu.Lock()
+	discover := s.goMethods["hosts.discover"].handler
+	s.mu.Unlock()
+
+	for _, tc := range []struct {
+		name      string
+		principal Principal
+		wantErr   bool
+	}{
+		{
+			name:      "external_paired_bearer",
+			principal: Principal{Kind: PrincipalKindExternal, Admission: AdmissionPairedBearer, Transport: "lan", PairedClientID: "c1"},
+		},
+		{
+			name:      "external_tailscale",
+			principal: Principal{Kind: PrincipalKindExternal, Admission: AdmissionTailscale, Transport: "tsnet"},
+		},
+		{
+			name:      "anonymous",
+			principal: Principal{Kind: "anonymous", Admission: AdmissionAnonymous, Transport: "tcp"},
+			wantErr:   true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, apiErr := discover(context.Background(), tc.principal, nil)
+			if tc.wantErr {
+				if apiErr == nil || apiErr.Status != 403 {
+					t.Fatalf("expected 403 refused for %s, got %v", tc.name, apiErr)
+				}
+				return
+			}
+			if apiErr != nil {
+				t.Fatalf("unexpected error for %s: %v", tc.name, apiErr)
+			}
+		})
+	}
+}

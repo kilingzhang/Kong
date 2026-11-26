@@ -232,13 +232,23 @@ type ExtensionSettingField struct {
 	ProjectOverridable bool     `json:"project_overridable,omitempty"`
 }
 
-// ExtensionUISpec configures client preview surfaces, timeline card types, and settings schema.
+// ExtensionSidebarAction opens a page served by the extension in a standalone window.
+type ExtensionSidebarAction struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Icon      string `json:"icon,omitempty"`
+	RouteKind string `json:"route_kind"` // "hub" | "board"
+	Subpath   string `json:"subpath,omitempty"`
+}
+
+// ExtensionUISpec configures client preview surfaces, timeline cards, sidebar actions, and settings.
 type ExtensionUISpec struct {
-	DefaultSurface         string                  `json:"default_surface,omitempty"`
-	HomePath               string                  `json:"home_path,omitempty"`
-	SandboxUntrustedFrames bool                    `json:"sandbox_untrusted_frames,omitempty"`
-	TimelineCardTypes      []string                `json:"timeline_card_types,omitempty"`
-	SettingsSchema         []ExtensionSettingField `json:"settings_schema,omitempty"`
+	DefaultSurface         string                   `json:"default_surface,omitempty"`
+	HomePath               string                   `json:"home_path,omitempty"`
+	SandboxUntrustedFrames bool                     `json:"sandbox_untrusted_frames,omitempty"`
+	TimelineCardTypes      []string                 `json:"timeline_card_types,omitempty"`
+	SettingsSchema         []ExtensionSettingField  `json:"settings_schema,omitempty"`
+	SidebarActions         []ExtensionSidebarAction `json:"sidebar_actions,omitempty"`
 }
 
 // ExtensionManifest represents a parsed and validated plugin.json (schema_version: 1),
@@ -327,6 +337,24 @@ func (m ExtensionManifest) Validate() error {
 			return fmt.Errorf("unsafe project_gitignore.dir %q", m.Hooks.ProjectGitignore.Dir)
 		}
 	}
+	if m.UI != nil {
+		seen := make(map[string]bool, len(m.UI.SidebarActions))
+		for _, action := range m.UI.SidebarActions {
+			if !extCmdNamePattern.MatchString(action.ID) || seen[action.ID] {
+				return fmt.Errorf("invalid or duplicate sidebar action ID %q", action.ID)
+			}
+			seen[action.ID] = true
+			if strings.TrimSpace(action.Label) == "" {
+				return fmt.Errorf("sidebar action %q requires a label", action.ID)
+			}
+			if action.RouteKind != "hub" && action.RouteKind != "board" {
+				return fmt.Errorf("sidebar action %q has invalid route kind %q", action.ID, action.RouteKind)
+			}
+			if !isSafeSidebarActionPath(action.Subpath) {
+				return fmt.Errorf("sidebar action %q has unsafe subpath %q", action.ID, action.Subpath)
+			}
+		}
+	}
 	for _, perm := range m.Permissions {
 		if !IsValidExtensionPermission(perm) {
 			return fmt.Errorf("unknown or unsafe permission %q", perm)
@@ -334,6 +362,20 @@ func (m ExtensionManifest) Validate() error {
 	}
 	return nil
 }
+
+func isSafeSidebarActionPath(subpath string) bool {
+	if subpath == "" {
+		return true
+	}
+	for _, part := range strings.Split(strings.TrimSuffix(subpath, "/"), "/") {
+		if !sidebarPathSegmentPattern.MatchString(part) || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+var sidebarPathSegmentPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]+$`)
 
 // DefaultSettingsMap extracts default values declared in UI.SettingsSchema.
 func (m ExtensionManifest) DefaultSettingsMap() map[string]string {
@@ -668,8 +710,6 @@ type ExtensionRecord struct {
 	CurrentVersion           string                              `json:"current_version"`
 	UpstreamVersion          string                              `json:"upstream_version,omitempty"`
 	RuntimeVersion           string                              `json:"runtime_version,omitempty"`
-	RolledBackVersion        string                              `json:"rolled_back_version,omitempty"`
-	RolledBackRuntimeVersion string                              `json:"rolled_back_runtime_version,omitempty"`
 	InstalledVersions        []string                            `json:"installed_versions,omitempty"`
 	Enabled                  bool                                `json:"enabled"`
 	State                    string                              `json:"state"`
@@ -812,19 +852,16 @@ func BuiltInExtensionCatalog() []OfficialCatalogEntry {
 
 // ExtensionStatusInfo combines persisted record, manifest metadata, and live process status for UI/CLI.
 type ExtensionStatusInfo struct {
-	Record                 ExtensionRecord         `json:"record"`
-	Manifest               *ExtensionManifest      `json:"manifest,omitempty"`
-	ServiceRunning         bool                    `json:"service_running,omitempty"`
-	ActiveWatchers         int                     `json:"active_watchers,omitempty"`
-	CanRollback            bool                    `json:"can_rollback,omitempty"`
-	PreviousVer            string                  `json:"previous_version,omitempty"`
-	RuntimeVersion         string                  `json:"runtime_version,omitempty"`
-	PreviousRuntimeVersion string                  `json:"previous_runtime_version,omitempty"`
-	UpdateState            string                  `json:"update_state,omitempty"`
-	UpdateError            string                  `json:"update_error,omitempty"`
-	NodeAvailable          bool                    `json:"node_available,omitempty"`
-	NodeVersion            string                  `json:"node_version,omitempty"`
-	SettingsSchema         []ExtensionSettingField `json:"settings_schema,omitempty"`
+	Record         ExtensionRecord         `json:"record"`
+	Manifest       *ExtensionManifest      `json:"manifest,omitempty"`
+	ServiceRunning bool                    `json:"service_running,omitempty"`
+	ActiveWatchers int                     `json:"active_watchers,omitempty"`
+	RuntimeVersion string                  `json:"runtime_version,omitempty"`
+	UpdateState    string                  `json:"update_state,omitempty"`
+	UpdateError    string                  `json:"update_error,omitempty"`
+	NodeAvailable  bool                    `json:"node_available,omitempty"`
+	NodeVersion    string                  `json:"node_version,omitempty"`
+	SettingsSchema []ExtensionSettingField `json:"settings_schema,omitempty"`
 }
 
 // --- Plugin / Extension Control RPC Models ---
@@ -848,6 +885,11 @@ type ryugiRuntimeRelease struct {
 	TarballURL string
 }
 
+type PluginCheckUpdateInput struct {
+	ID    string `json:"id"`
+	Force bool   `json:"force,omitempty"`
+}
+
 type PluginInstallInput struct {
 	ID               string   `json:"id,omitempty"`
 	Source           string   `json:"source,omitempty"` // catalog ID, release URL, archive path, or local dir
@@ -859,6 +901,8 @@ type PluginInstallInput struct {
 	SkipPrewarm      bool     `json:"skip_prewarm,omitempty"`
 
 	automatic     bool
+	ryugiManual   bool
+	ryugiForce    bool
 	ryugiRelease  *ryugiRelease
 	ryugiRuntime  *ryugiRuntimeRelease
 	ryugiPrevious *ExtensionRecord
@@ -885,10 +929,6 @@ type PluginUninstallOutput struct {
 type PluginSetEnabledInput struct {
 	ID      string `json:"id"`
 	Enabled bool   `json:"enabled"`
-}
-
-type PluginRollbackInput struct {
-	ID string `json:"id"`
 }
 
 type PluginConfigureInput struct {
@@ -926,11 +966,12 @@ type PluginLogsOutput struct {
 }
 
 type PluginIssueViewTicketInput struct {
-	PluginID    string `json:"plugin_id"`
-	ProjectRoot string `json:"project_root,omitempty"`
-	SessionID   string `json:"session_id,omitempty"`
-	RouteKind   string `json:"route_kind,omitempty"` // "hub" | "board"
-	Subpath     string `json:"subpath,omitempty"`
+	PluginID        string `json:"plugin_id"`
+	ProjectRoot     string `json:"project_root,omitempty"`
+	SessionID       string `json:"session_id,omitempty"`
+	RouteKind       string `json:"route_kind,omitempty"` // "hub" | "board"
+	Subpath         string `json:"subpath,omitempty"`
+	SidebarActionID string `json:"sidebar_action_id,omitempty"`
 }
 
 type PluginIssueViewTicketOutput struct {

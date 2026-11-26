@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,10 +21,10 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd/relay"
+	"kong/internal/kongdb"
 )
 
 const (
-	liveActivityDevicesFileName = "liveactivity-devices.json"
 	liveActivityMaxRows         = 5
 	liveActivityDebounceWindow  = 800 * time.Millisecond
 	liveActivityStaleTTLSeconds = 1800
@@ -102,55 +101,77 @@ func newLiveActivityPusher(s *Server) *liveActivityPusher {
 	return p
 }
 
-func (p *liveActivityPusher) storePath() string {
-	return filepath.Join(p.server.cfg.ServerDir(), liveActivityDevicesFileName)
+func (p *liveActivityPusher) openDB() (*kongdb.DB, bool) {
+	if p == nil || p.server == nil {
+		return nil, false
+	}
+	if p.server.db != nil {
+		return p.server.db.Clone(), true
+	}
+	if strings.TrimSpace(p.server.cfg.StateDir) == "" {
+		return nil, false
+	}
+	db, err := kongdb.OpenStateDir(p.server.cfg.StateDir)
+	if err != nil {
+		return nil, false
+	}
+	return db, true
 }
 
 func (p *liveActivityPusher) loadLocked() {
-	raw, err := os.ReadFile(p.storePath())
+	db, ok := p.openDB()
+	if !ok {
+		return
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.ListLiveActivityDevices()
 	if err != nil {
 		return
 	}
-	var disk struct {
-		Devices []*liveActivityDeviceRecord `json:"devices"`
-	}
-	if err := json.Unmarshal(raw, &disk); err != nil {
-		return
-	}
-	for _, rec := range disk.Devices {
-		if rec == nil || strings.TrimSpace(rec.DeviceID) == "" {
+	for _, r := range rows {
+		var rec liveActivityDeviceRecord
+		if json.Unmarshal([]byte(r.DataJSON), &rec) != nil {
 			continue
 		}
-		if rec.PushToken == "" && rec.PushToStartToken == "" {
+		if strings.TrimSpace(rec.DeviceID) == "" {
+			rec.DeviceID = strings.TrimSpace(r.DeviceID)
+		}
+		if rec.DeviceID == "" || (rec.PushToken == "" && rec.PushToStartToken == "") {
 			continue
 		}
-		p.devices[rec.DeviceID] = rec
+		cp := rec
+		p.devices[cp.DeviceID] = &cp
 	}
 }
 
 func (p *liveActivityPusher) saveLocked() {
-	path := p.storePath()
-	if len(p.devices) == 0 {
-		_ = os.Remove(path)
+	db, ok := p.openDB()
+	if !ok {
 		return
 	}
-	list := make([]*liveActivityDeviceRecord, 0, len(p.devices))
+	defer func() { _ = db.Close() }()
+	rows := make([]kongdb.LiveActivityDeviceRow, 0, len(p.devices))
+	nowMs := p.nowFn().UnixMilli()
 	for _, rec := range p.devices {
 		if rec.PushToken == "" && rec.PushToStartToken == "" {
 			continue
 		}
-		cp := *rec
-		list = append(list, &cp)
+		raw, err := json.Marshal(rec)
+		if err != nil {
+			continue
+		}
+		updMs := rec.UpdatedAtUnix * 1000
+		if updMs <= 0 {
+			updMs = nowMs
+		}
+		rows = append(rows, kongdb.LiveActivityDeviceRow{
+			DeviceID:    rec.DeviceID,
+			DataJSON:    string(raw),
+			UpdatedAtMs: updMs,
+		})
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].DeviceID < list[j].DeviceID })
-	raw, err := json.MarshalIndent(struct {
-		Version int                         `json:"version"`
-		Devices []*liveActivityDeviceRecord `json:"devices"`
-	}{Version: 1, Devices: list}, "", "  ")
-	if err != nil {
-		return
-	}
-	_ = writeFileAtomic(path, raw, 0o600)
+	sort.Slice(rows, func(i, j int) bool { return rows[i].DeviceID < rows[j].DeviceID })
+	_ = db.ReplaceLiveActivityDevices(rows)
 }
 
 func (p *liveActivityPusher) Close() {
@@ -1061,7 +1082,10 @@ func (p *liveActivityPusher) computeContentState(
 			title = str.untitled
 		}
 		deepLinkID := cand.sess.ID
-		if rec.ServerID != "" && !strings.HasPrefix(deepLinkID, "@") {
+		if rec.ServerID != "" &&
+			!strings.EqualFold(rec.ServerID, "local") &&
+			!strings.EqualFold(rec.ServerID, "self") &&
+			!strings.HasPrefix(deepLinkID, "@") {
 			deepLinkID = "@" + rec.ServerID + "/" + deepLinkID
 		}
 		rows = append(rows, relay.APNSLiveActivityRow{

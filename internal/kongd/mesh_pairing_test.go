@@ -127,8 +127,8 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	const strangerUID = tailcfg.UserID(999)
 	srv.tailnet = &fakeTailnet{
 		ownerPrincipal: &Principal{
-			Kind:          "tailscale_owner",
-			Admission:     AdmissionTailscaleOwner,
+			Kind:          PrincipalKindExternal,
+			Admission:     AdmissionTailscale,
 			Transport:     "tsnet",
 			Path:          "tailscale",
 			TailnetLogin:  "owner@example.com",
@@ -213,13 +213,13 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 		t.Fatalf("expected paired_bearer to succeed over remoteHandler even when authFn denies cross-account peer, got %d", recStatus.Code)
 	}
 
-	// Verify tailscale_owner with a paired bearer token is NOT downgraded to paired_bearer!
+	// Verify Tailscale-admitted caller with a paired bearer token keeps Tailscale admission and receives PairedClientID!
 	ownerCtx, ownerCancel := context.WithTimeout(ctx, 4*time.Second)
 	defer ownerCancel()
 	ownerSrv := httptest.NewUnstartedServer(srv.remoteServeHandler(func(*http.Request) (Principal, error) {
 		return Principal{
-			Kind:          "tailscale_owner",
-			Admission:     AdmissionTailscaleOwner,
+			Kind:          PrincipalKindExternal,
+			Admission:     AdmissionTailscale,
 			Transport:     "tsnet",
 			Path:          "tailscale",
 			TailnetLogin:  "owner@example.com",
@@ -238,9 +238,9 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("owner Connect with paired token: %v", err)
 	}
-	if ownerBoot.ServerStatus.You == nil || ownerBoot.ServerStatus.You.Kind != "tailscale_owner" {
+	if ownerBoot.ServerStatus.You == nil || ownerBoot.ServerStatus.You.Kind != PrincipalKindExternal || ownerBoot.ServerStatus.You.Admission != AdmissionTailscale {
 		ownerCli.Close(ownerCtx)
-		t.Fatalf("expected tailscale_owner not to be downgraded by paired bearer, got %+v", ownerBoot.ServerStatus.You)
+		t.Fatalf("expected external principal with tailscale admission, got %+v", ownerBoot.ServerStatus.You)
 	}
 	ownerCli.Close(ownerCtx)
 	_ = strangerUID

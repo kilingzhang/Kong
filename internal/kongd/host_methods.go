@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 )
@@ -15,22 +16,39 @@ const (
 )
 
 func canMutateHosts(p Principal) bool {
-	return sameUserManagement(p) || p.Kind == "tailscale_owner" || p.Transport == "internal"
+	return canManageDevice(p)
 }
 
-func canApplyRegistryHosts(p Principal) bool {
-	return sameUserManagement(p) || p.Transport == "internal"
+func filterSelfHostRecords(records []HostRecord, selfHostID string) []HostRecord {
+	selfID := strings.TrimSpace(selfHostID)
+	if len(records) == 0 {
+		return []HostRecord{}
+	}
+	if selfID == "" {
+		return records
+	}
+	filtered := make([]HostRecord, 0, len(records))
+	for _, r := range records {
+		if hid := strings.TrimSpace(r.HostID); hid != "" && strings.EqualFold(hid, selfID) {
+			continue
+		}
+		filtered = append(filtered, r)
+	}
+	return filtered
 }
 
 func (s *Server) broadcastHostsChanged(listOut HostsListOutput) {
 	publicList := HostsListOutput{
-		Hosts:       redactHostsForCaller(listOut.Hosts, false),
+		Hosts:       redactHostsForCaller(filterSelfHostRecords(listOut.Hosts, s.hostID), false),
 		Hash:        listOut.Hash,
 		Diagnostics: listOut.Diagnostics,
 	}
 	s.mu.Lock()
 	s.broadcastAllLocked("hosts_changed", publicList)
 	s.mu.Unlock()
+	if s.peerHub != nil {
+		go s.peerHub.Reconcile()
+	}
 }
 
 func (s *Server) registerHostMethods() {
@@ -39,15 +57,13 @@ func (s *Server) registerHostMethods() {
 		if err != nil {
 			return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
 		}
-		if out.Hosts == nil {
-			out.Hosts = []HostRecord{}
-		}
+		out.Hosts = filterSelfHostRecords(out.Hosts, s.hostID)
 		return out, nil
 	})
 
 	s.RegisterMethod("hosts.put", "Add or update a remote host record in the overlay directory.", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
 		if !canMutateHosts(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Modifying the host directory requires local or owner privileges.")
+			return nil, NewAPIError(ErrCodeRefused, 403, "Modifying the host directory requires a local owner or paired device.")
 		}
 		var wrapper HostsPutInput
 		var record HostRecord
@@ -56,39 +72,22 @@ func (s *Server) registerHostMethods() {
 		} else if err := json.Unmarshal(payload, &record); err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid host record payload")
 		}
+		if hid := strings.TrimSpace(record.HostID); hid != "" && s.hostID != "" && strings.EqualFold(hid, strings.TrimSpace(s.hostID)) {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "cannot add the local server as a remote host")
+		}
 		saved, listOut, changed, err := s.hosts.put(record, sameUserManagement(p))
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if saved.HostID != "" {
+			s.clearTailscaleOptOut(saved.HostID)
 		}
 		if changed {
 			s.broadcastHostsChanged(listOut)
 		}
 		return HostsPutOutput{
 			Host:    saved,
-			Hosts:   listOut.Hosts,
-			Hash:    listOut.Hash,
-			Changed: changed,
-		}, nil
-	})
-
-	s.RegisterMethod("hosts.apply_registry", "Apply a complete iCloud registry card to an existing imported host.", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		if !canApplyRegistryHosts(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Applying registry updates requires a local trusted caller.")
-		}
-		var in HostsApplyRegistryInput
-		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid host registry payload")
-		}
-		saved, listOut, changed, err := s.hosts.applyRegistry(in.Host, in.SupportsRelay, sameUserManagement(p))
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		if listOut.PublicChanged {
-			s.broadcastHostsChanged(listOut)
-		}
-		return HostsPutOutput{
-			Host:    saved,
-			Hosts:   listOut.Hosts,
+			Hosts:   filterSelfHostRecords(listOut.Hosts, s.hostID),
 			Hash:    listOut.Hash,
 			Changed: changed,
 		}, nil
@@ -96,29 +95,45 @@ func (s *Server) registerHostMethods() {
 
 	s.RegisterMethod("hosts.remove", "Remove a remote host record (or tombstone a declarative entry).", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
 		if !canMutateHosts(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Modifying the host directory requires local or owner privileges.")
+			return nil, NewAPIError(ErrCodeRefused, 403, "Modifying the host directory requires a local owner or paired device.")
 		}
 		var in HostsRemoveInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid hosts.remove payload")
 		}
+		var removedTailscaleHostID string
+		if before, lErr := s.hosts.list(false); lErr == nil {
+			id := strings.TrimSpace(in.ID)
+			label := strings.TrimSpace(in.Label)
+			for _, rec := range before.Hosts {
+				if (id != "" && rec.ID == id) || (label != "" && strings.EqualFold(rec.Label, label)) {
+					if strings.EqualFold(strings.TrimSpace(rec.Source), "tailscale") && strings.TrimSpace(rec.HostID) != "" {
+						removedTailscaleHostID = strings.TrimSpace(rec.HostID)
+					}
+					break
+				}
+			}
+		}
 		removed, listOut, changed, err := s.hosts.remove(in.ID, in.Label, sameUserManagement(p))
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if removed && removedTailscaleHostID != "" {
+			s.addTailscaleOptOut(removedTailscaleHostID)
 		}
 		if changed {
 			s.broadcastHostsChanged(listOut)
 		}
 		return HostsRemoveOutput{
 			Removed: removed,
-			Hosts:   listOut.Hosts,
+			Hosts:   filterSelfHostRecords(listOut.Hosts, s.hostID),
 			Hash:    listOut.Hash,
 		}, nil
 	})
 
 	s.RegisterMethod("hosts.pair", "Exchange a v2 pairing code or 6-digit LAN PIN and save the remote host record.", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
 		if !canMutateHosts(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Pairing a host requires local or owner privileges.")
+			return nil, NewAPIError(ErrCodeRefused, 403, "Pairing a host requires a local owner or paired device.")
 		}
 		var in HostsPairInput
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -132,16 +147,22 @@ func (s *Server) registerHostMethods() {
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
+		if hid := strings.TrimSpace(rec.HostID); hid != "" && s.hostID != "" && strings.EqualFold(hid, strings.TrimSpace(s.hostID)) {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "cannot pair the local server with itself")
+		}
 		saved, listOut, changed, err := s.hosts.put(rec, sameUserManagement(p))
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if saved.HostID != "" {
+			s.clearTailscaleOptOut(saved.HostID)
 		}
 		if changed {
 			s.broadcastHostsChanged(listOut)
 		}
 		return HostsPutOutput{
 			Host:    saved,
-			Hosts:   listOut.Hosts,
+			Hosts:   filterSelfHostRecords(listOut.Hosts, s.hostID),
 			Hash:    listOut.Hash,
 			Changed: changed,
 		}, nil
@@ -149,7 +170,7 @@ func (s *Server) registerHostMethods() {
 
 	s.RegisterMethod("hosts.discover", "Discover reachable Kong servers on the local network and same-account Tailscale tailnet.", false, func(ctx context.Context, p Principal, _ json.RawMessage) (any, *APIError) {
 		if !canMutateHosts(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Discovering hosts requires local or owner privileges.")
+			return nil, NewAPIError(ErrCodeRefused, 403, "Discovering hosts requires a local owner or paired device.")
 		}
 		lanCtx, cancelLAN := context.WithTimeout(ctx, hostDiscoveryLANBudget)
 		defer cancelLAN()

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongdb"
 )
 
 const (
@@ -36,27 +36,34 @@ type pluginOverlayDiskState struct {
 	UpdatedAtMs   int64                                 `json:"updated_at_ms,omitempty"`
 }
 
-// OverlayStore persists plugin-agnostic TurnItem display overlays in <StateDir>/extensions-data/overlays/<plugin>.json
-// with bounded LRU eviction and 0600 atomic writes. It never mutates native provider history.
+const overlayPluginStateItemID = "__plugin_state__"
+
+// OverlayStore persists plugin-agnostic TurnItem display overlays in <StateDir>/kong.db
+// (turn_overlays table) with bounded LRU eviction. It never mutates native provider history.
 type OverlayStore struct {
-	dir        string
+	db         *kongdb.DB
 	maxEntries int
 	mu         sync.RWMutex
 	ioMu       sync.Mutex
 	byPlugin   map[string]*pluginOverlayDiskState
 }
 
-// Close ensures any in-flight atomic disk write has completed.
+// Close ensures any in-flight SQLite write has completed and releases the DB handle.
 func (s *OverlayStore) Close() error {
 	if s == nil {
 		return nil
 	}
 	s.ioMu.Lock()
+	db := s.db
+	s.db = nil
 	s.ioMu.Unlock()
+	if db != nil {
+		return db.Close()
+	}
 	return nil
 }
 
-// NewOverlayStore initializes an OverlayStore rooted at dir and loads any existing plugin files.
+// NewOverlayStore initializes an OverlayStore backed by <StateDir>/kong.db resolved from dir.
 func NewOverlayStore(dir string, maxEntries int) (*OverlayStore, error) {
 	clean := filepath.Clean(strings.TrimSpace(dir))
 	if clean == "" || clean == "." {
@@ -65,30 +72,22 @@ func NewOverlayStore(dir string, maxEntries int) (*OverlayStore, error) {
 	if maxEntries <= 0 {
 		maxEntries = defaultOverlayMaxEntries
 	}
-	if err := os.MkdirAll(clean, 0700); err != nil {
+	db, err := kongdb.OpenStateDir(clean)
+	if err != nil {
 		return nil, err
 	}
 	st := &OverlayStore{
-		dir:        clean,
+		db:         db,
 		maxEntries: maxEntries,
 		byPlugin:   make(map[string]*pluginOverlayDiskState),
 	}
-	entries, err := os.ReadDir(clean)
-	if err == nil {
-		for _, ent := range entries {
-			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
-				continue
-			}
-			pid := strings.TrimSuffix(ent.Name(), ".json")
-			if !extIDPattern.MatchString(pid) {
-				continue
-			}
-			raw, rErr := os.ReadFile(filepath.Join(clean, ent.Name()))
-			if rErr != nil {
+	if rows, lErr := db.ListAllTurnOverlays(); lErr == nil {
+		for _, r := range rows {
+			if r.ItemID != overlayPluginStateItemID || !extIDPattern.MatchString(r.ScopeID) {
 				continue
 			}
 			var parsed pluginOverlayDiskState
-			if json.Unmarshal(raw, &parsed) == nil {
+			if json.Unmarshal([]byte(r.DataJSON), &parsed) == nil {
 				if parsed.Contents == nil {
 					parsed.Contents = make(map[string]overlayContentEntry)
 				}
@@ -98,7 +97,7 @@ func NewOverlayStore(dir string, maxEntries int) (*OverlayStore, error) {
 				if parsed.UserTexts == nil {
 					parsed.UserTexts = make(map[string]map[string]string)
 				}
-				st.byPlugin[pid] = &parsed
+				st.byPlugin[r.ScopeID] = &parsed
 			}
 		}
 	}
@@ -240,8 +239,10 @@ func (s *OverlayStore) marshalTrimmedLocked(ps *pluginOverlayDiskState) ([]byte,
 func (s *OverlayStore) writePluginFile(pid string, raw []byte) error {
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
-	path := filepath.Join(s.dir, pid+".json")
-	return atomicWriteFile(path, raw, 0600)
+	if s.db == nil {
+		return nil
+	}
+	return s.db.PutTurnOverlay(pid, overlayPluginStateItemID, string(raw), time.Now().UnixMilli())
 }
 
 // LookupByContentHash looks up a cached overlay across sessions by (pluginID, contentHash)

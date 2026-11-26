@@ -94,8 +94,30 @@ func ParsePairingCode(raw string) (PairingBundle, error) {
 	if err := json.Unmarshal(rawJSON, &b); err != nil {
 		return PairingBundle{}, ErrInvalidPairing
 	}
-	if b.Version != 2 || !validPairingSecret(b.Token) {
+	if (b.Version != 1 && b.Version != 2) || !validPairingSecret(b.Token) {
 		return PairingBundle{}, ErrInvalidPairing
+	}
+	if b.Card != nil {
+		nc := b.Card.Normalized()
+		b.Card = &nc
+		if b.HostID == "" {
+			b.HostID = nc.HostID
+		}
+		if b.Label == "" {
+			b.Label = nc.Label
+		}
+		if b.TLSFP == "" {
+			b.TLSFP = nc.TLSFP
+		}
+		if b.IrohRelayURL == "" {
+			b.IrohRelayURL = nc.Channels.P2P.RelayURL
+		}
+		if len(b.IrohDirectAddrs) == 0 && len(nc.Channels.P2P.DirectAddrs) > 0 {
+			b.IrohDirectAddrs = append([]string(nil), nc.Channels.P2P.DirectAddrs...)
+		}
+		if len(b.Endpoints) == 0 {
+			b.Endpoints = nc.AllEndpoints()
+		}
 	}
 	b.HostID = strings.TrimSpace(b.HostID)
 	b.Label = strings.TrimSpace(b.Label)
@@ -170,35 +192,65 @@ func postPairExchange(ctx context.Context, client *http.Client, endpoint string,
 		return PairExchangeResult{}, resp.StatusCode, ErrPairingRejected
 	}
 	var out PairExchangeResult
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&out); err != nil || !validPairingSecret(out.Token) {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&out); err != nil {
+		return PairExchangeResult{}, resp.StatusCode, ErrPairingRejected
+	}
+	if out.AccessToken == "" && out.Token != "" {
+		out.AccessToken = out.Token
+	}
+	if out.Token == "" && out.AccessToken != "" {
+		out.Token = out.AccessToken
+	}
+	if !validPairingSecret(out.AccessToken) {
 		return PairExchangeResult{}, resp.StatusCode, ErrPairingRejected
 	}
 	return out, resp.StatusCode, nil
 }
 
 func buildPairedHostRecord(ex PairExchangeResult, fallbackHostID, fallbackLabel string, fallbackEPs []string, fallbackFP, fallbackIrohRelay string, fallbackIrohDirect ...string) HostRecord {
-	hid := strings.TrimSpace(ex.Host.HostID)
+	var cardCopy *NodeCard
+	if ex.Card.HostID != "" || len(ex.Card.AllEndpoints()) > 0 {
+		nc := ex.Card.Normalized()
+		cardCopy = &nc
+	}
+	hid := strings.TrimSpace(ex.Card.HostID)
+	if hid == "" {
+		hid = strings.TrimSpace(ex.Host.HostID)
+	}
 	if hid == "" {
 		hid = strings.TrimSpace(fallbackHostID)
 	}
-	lbl := strings.TrimSpace(ex.Host.Label)
+	lbl := strings.TrimSpace(ex.Card.Label)
+	if lbl == "" {
+		lbl = strings.TrimSpace(ex.Host.Label)
+	}
 	if lbl == "" {
 		lbl = strings.TrimSpace(fallbackLabel)
 	}
 	if lbl == "" {
 		lbl = "Kong Host"
 	}
-	fp, _ := NormalizeTLSFingerprint(ex.Host.TLSFingerprint)
+	fp, _ := NormalizeTLSFingerprint(ex.Card.TLSFP)
+	if fp == "" {
+		fp, _ = NormalizeTLSFingerprint(ex.Host.TLSFingerprint)
+	}
 	if fp == "" {
 		fp, _ = NormalizeTLSFingerprint(fallbackFP)
 	}
-	irohRelay := strings.TrimSpace(ex.Host.IrohRelayURL)
+	irohRelay := strings.TrimSpace(ex.Card.Channels.P2P.RelayURL)
+	if irohRelay == "" {
+		irohRelay = strings.TrimSpace(ex.Host.IrohRelayURL)
+	}
 	if irohRelay == "" {
 		irohRelay = strings.TrimSpace(fallbackIrohRelay)
 	}
-	irohDirect := uniqueTrimmedStrings(append(append([]string(nil), ex.Host.IrohDirectAddrs...), fallbackIrohDirect...))
+	irohDirect := uniqueTrimmedStrings(append(append(append([]string(nil), ex.Card.Channels.P2P.DirectAddrs...), ex.Host.IrohDirectAddrs...), fallbackIrohDirect...))
 	var eps []string
-	for _, rawEP := range append(append([]string(nil), ex.Host.Endpoints...), fallbackEPs...) {
+	var cardEPs []string
+	if cardCopy != nil {
+		cardEPs = cardCopy.AllEndpoints()
+	}
+	for _, rawEP := range append(append(cardEPs, ex.Host.Endpoints...), fallbackEPs...) {
 		ep := strings.TrimSpace(rawEP)
 		if ep == "" {
 			continue
@@ -208,14 +260,20 @@ func buildPairedHostRecord(ex PairExchangeResult, fallbackHostID, fallbackLabel 
 		}
 		eps = appendUniqueString(eps, ep)
 	}
+	tok := ex.AccessToken
+	if tok == "" {
+		tok = ex.Token
+	}
 	return HostRecord{
+		Card:            cardCopy,
 		HostID:          hid,
 		Label:           lbl,
 		Endpoints:       SortEndpointsByPreference(eps),
 		TLSFingerprint:  fp,
 		IrohRelayURL:    irohRelay,
 		IrohDirectAddrs: irohDirect,
-		Token:           ex.Token,
+		Token:           tok,
+		RelayURL:        strings.TrimSpace(ex.RelaySecret),
 		Source:          "user",
 	}
 }

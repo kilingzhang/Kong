@@ -8,6 +8,8 @@ DEFINE SCHEMA
         "___modifiedBy" REFERENCE,
         "___recordID"   REFERENCE,
         kind            STRING,
+        node_card_json  STRING,
+        updated_at_ms   INT64,
         payload         BYTES,
         GRANT WRITE TO "_creator",
         GRANT CREATE TO "_icloud",

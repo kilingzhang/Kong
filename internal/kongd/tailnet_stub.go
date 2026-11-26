@@ -11,6 +11,7 @@ import (
 type tailnetStub struct{}
 
 func newTailnetService(*Server) tailnetBackend { return &tailnetStub{} }
+func tailscaleSupportedOnBuild() bool          { return false }
 
 func (*tailnetStub) Apply(context.Context, ServerSettings) error { return nil }
 func (*tailnetStub) Login(context.Context) (string, error) {

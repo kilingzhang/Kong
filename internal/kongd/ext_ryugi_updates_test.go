@@ -4,29 +4,31 @@ package kongd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"kong/internal/agentsvc"
 )
 
 func TestRyugiUpdatePairSelection(t *testing.T) {
 	t.Parallel()
 	rec := ExtensionRecord{
-		UpstreamVersion:          "1.102.9",
-		CurrentVersion:           "1.102.9-kong.1",
-		RuntimeVersion:           "1.25.0",
-		RolledBackVersion:        "1.103.0",
-		RolledBackRuntimeVersion: "1.26.0",
+		UpstreamVersion: "1.102.9",
+		CurrentVersion:  "1.102.9-kong.1",
+		RuntimeVersion:  "1.25.0",
 	}
 	for _, tc := range []struct {
 		name    string
 		bundle  string
 		runtime string
-		manual  bool
 		want    bool
 	}{
 		{name: "same pair", bundle: "1.102.9", runtime: "1.25.0"},
@@ -34,19 +36,17 @@ func TestRyugiUpdatePairSelection(t *testing.T) {
 		{name: "bundle upgrade", bundle: "1.103.0", runtime: "1.25.0", want: true},
 		{name: "runtime downgrade", bundle: "1.103.0", runtime: "1.24.0"},
 		{name: "bundle downgrade", bundle: "1.102.8", runtime: "1.26.0"},
-		{name: "rejected automatic pair", bundle: "1.103.0", runtime: "1.26.0"},
-		{name: "retry rejected pair manually", bundle: "1.103.0", runtime: "1.26.0", manual: true, want: true},
-		{name: "release after rejected pair", bundle: "1.103.0", runtime: "1.26.1", want: true},
+		{name: "both upgrade", bundle: "1.103.0", runtime: "1.26.0", want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := shouldUpdateRyugi(rec, tc.bundle, tc.runtime, tc.manual)
+			got, err := shouldUpdateRyugi(rec, tc.bundle, tc.runtime)
 			if err != nil || got != tc.want {
 				t.Fatalf("shouldUpdateRyugi = %t, %v, want %t", got, err, tc.want)
 			}
 		})
 	}
 	rec.RuntimeVersion = ""
-	if update, err := shouldUpdateRyugi(rec, "1.102.9", "1.25.0", false); err != nil || !update {
+	if update, err := shouldUpdateRyugi(rec, "1.102.9", "1.25.0"); err != nil || !update {
 		t.Fatalf("unpinned Ryugi runtime update = %t, %v", update, err)
 	}
 }
@@ -79,12 +79,8 @@ func TestRyugiUpdateSkipsIneligibleInstallations(t *testing.T) {
 	}
 }
 
-func TestRyugiUpdateDefersForLiveView(t *testing.T) {
-	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("requires Node.js")
-	}
-	const initialVersion = "1.105.2"
-	const nextVersion = "1.105.4"
+func startMockRyugiUpdateRegistry(t *testing.T, initialVersion, nextVersion string) (*atomic.Bool, *atomic.Int32) {
+	t.Helper()
 	source := buildMockUpstreamRyugiTarball(t, "1.105.3")
 	initial := buildRyugiRuntimeFixture(t, initialVersion)
 	next := buildRyugiRuntimeFixture(t, nextVersion)
@@ -117,6 +113,16 @@ func TestRyugiUpdateDefersForLiveView(t *testing.T) {
 	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", registry.URL)
 	t.Setenv("KONG_RYUGI_NPM_REGISTRY_URL", registry.URL)
 	t.Setenv("KONG_RYUGI_BUNDLE_URL", "")
+	return &nextRelease, &sourceDownloads
+}
+
+func TestRyugiUpdateDefersForLiveView(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("requires Node.js")
+	}
+	const initialVersion = "1.105.2"
+	const nextVersion = "1.105.4"
+	nextRelease, sourceDownloads := startMockRyugiUpdateRegistry(t, initialVersion, nextVersion)
 	m, err := NewExtensionManager(ExtensionManagerOptions{Config: Config{StateDir: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
@@ -156,4 +162,337 @@ func TestRyugiUpdateDefersForLiveView(t *testing.T) {
 		t.Fatal("expired preview should permit activation")
 	}
 	assertUpdateStatus("updated", nextVersion)
+}
+
+func startRyugiUpdateTestServer(t *testing.T) (*Server, *Client, string, chan struct{}) {
+	t.Helper()
+	t.Setenv("CLAUDE_USAGE_LIMITS_DISABLE", "1")
+	scrubLiveKongEnv(t)
+
+	releaseTurn := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-releaseTurn:
+		default:
+			close(releaseTurn)
+		}
+	})
+	drv := newScriptedMockDriver(agentsvc.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+		select {
+		case <-releaseTurn:
+		case <-ctx.Done():
+		}
+		ps.CompleteTurn(turnID, "completed", "done", "")
+	})
+	cfg := isolatedResourceConfig(t)
+	cfg.DisableMCPHTTP = true
+	cfg.AllowAnonymous = true
+	cfg.AgentDrivers = map[string]agentsvc.ProviderDriver{
+		agentsvc.DriverCodex: drv,
+	}
+	srv, _, stateDir := startPhase1TestServer(t, cfg)
+	cli, err := ConnectControl(t.Context(), ClientOptions{
+		Config:   Config{StateDir: stateDir, SocketPath: srv.cfg.SocketPath},
+		Endpoint: srv.cfg.Endpoint,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cli.Close(context.Background()) })
+	return srv, cli, stateDir, releaseTurn
+}
+
+func TestRyugiManualUpdateAppliesWithActiveTurnAndPreviewWS(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("requires Node.js")
+	}
+	const initialVersion = "1.105.2"
+	const nextVersion = "1.105.4"
+	nextRelease, _ := startMockRyugiUpdateRegistry(t, initialVersion, nextVersion)
+	srv, cli, _, releaseTurn := startRyugiUpdateTestServer(t)
+
+	ctx := t.Context()
+	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "ryugi", AutoGrant: true}); err != nil {
+		t.Fatal(err)
+	}
+	projDir := t.TempDir()
+	proj, _, err := srv.agent.AddProject("Ryugi manual update", projDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentsvc.EngineCodex,
+		Model:     "gpt-5.4",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := srv.agent.StartTurn(ctx, sess.ID, "unrelated work", "gpt-5.4", "medium"); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, 3*time.Second, "active turn to start", func() bool {
+		return srv.agent.ActiveTurnCount() == 1
+	})
+
+	// Open a live Ryugi preview ticket and WebSocket while the unrelated turn is active.
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/status":
+			fmt.Fprint(w, `{"pid":1234}`)
+		case "/ws":
+			ws, wErr := upgradeWebSocket(w, r, nil, Principal{})
+			if wErr == nil {
+				defer ws.ForceClose()
+				for {
+					if _, _, rErr := ws.ReadMessage(); rErr != nil {
+						return
+					}
+				}
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(hub.Close)
+	stateFile := filepath.Join(projDir, ".ryugi", "artifacts", ".state", "server-info")
+	if err := os.MkdirAll(filepath.Dir(stateFile), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stateFile, []byte(fmt.Sprintf(`{"url":%q}`, hub.URL+"/?key=test")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var ticket PluginIssueViewTicketOutput
+	if _, err := cli.Call(ctx, "plugin.view_ticket", PluginIssueViewTicketInput{
+		PluginID: "ryugi", ProjectRoot: projDir, SessionID: sess.ID, RouteKind: "hub",
+	}, &ticket); err != nil {
+		t.Fatal(err)
+	}
+	_, base := cli.HTTPClient(3 * time.Second)
+	wsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+ticket.HubPrefix+"ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli.PrepareExtensionHTTPRequest(wsReq)
+	wsReq.Header.Set("X-Kong-Ext-Ticket", ticket.Ticket)
+	ws, err := dialWebSocketWithOptions(ctx, cli.DialRaw, ticket.HubPrefix+"ws", wsDialOptions{Host: wsReq.Host, Headers: wsReq.Header})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.ForceClose() })
+
+	nextRelease.Store(true)
+	if !srv.extMgr.checkRyugiUpdate(ctx, srv.agent, false) {
+		t.Fatal("automatic background update should defer while turn and live preview are active")
+	}
+	st, err := srv.extMgr.Status(ctx, "ryugi")
+	if err != nil || st.UpdateState != "waiting_for_idle" {
+		t.Fatalf("expected waiting_for_idle before manual check, got %+v (%v)", st, err)
+	}
+
+	// Explicit manual check_update must apply without stalling on unrelated active turns or open preview WS.
+	var checkOut ExtensionStatusInfo
+	if _, err := cli.Call(ctx, "plugin.check_update", json.RawMessage(`{"id":"ryugi"}`), &checkOut); err != nil {
+		t.Fatalf("plugin.check_update: %v", err)
+	}
+	waitForCondition(t, 10*time.Second, "manual Ryugi update to finish while turn and WS remain open", func() bool {
+		cur, sErr := srv.extMgr.Status(ctx, "ryugi")
+		return sErr == nil && cur.UpdateState == "updated" && cur.RuntimeVersion == nextVersion
+	})
+	close(releaseTurn)
+}
+
+func TestRyugiWaitingForIdleWakesOnTurnCompletion(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("requires Node.js")
+	}
+	const initialVersion = "1.105.2"
+	const nextVersion = "1.105.4"
+	nextRelease, _ := startMockRyugiUpdateRegistry(t, initialVersion, nextVersion)
+	srv, _, _, releaseTurn := startRyugiUpdateTestServer(t)
+
+	ctx := t.Context()
+	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "ryugi", AutoGrant: true}); err != nil {
+		t.Fatal(err)
+	}
+	proj, _, err := srv.agent.AddProject("Ryugi idle wake", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentsvc.EngineCodex,
+		Model:     "gpt-5.4",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := srv.agent.StartTurn(ctx, sess.ID, "running work", "gpt-5.4", "medium"); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, 3*time.Second, "active turn to start", func() bool {
+		return srv.agent.ActiveTurnCount() == 1
+	})
+
+	nextRelease.Store(true)
+	if !srv.extMgr.checkRyugiUpdate(ctx, srv.agent, false) {
+		t.Fatal("background check should enter waiting_for_idle while turn is running")
+	}
+
+	// Completing the active turn must wake runRyugiUpdates immediately instead of sleeping 15 minutes.
+	close(releaseTurn)
+	waitForCondition(t, 10*time.Second, "automatic Ryugi update to wake and apply on turn completion", func() bool {
+		cur, sErr := srv.extMgr.Status(ctx, "ryugi")
+		return sErr == nil && cur.UpdateState == "updated" && cur.RuntimeVersion == nextVersion
+	})
+}
+
+func TestRyugiTicketExpiryWakesPromptly(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("requires Node.js")
+	}
+	const initialVersion = "1.105.2"
+	const nextVersion = "1.105.4"
+	nextRelease, _ := startMockRyugiUpdateRegistry(t, initialVersion, nextVersion)
+	srv, _, _, _ := startRyugiUpdateTestServer(t)
+
+	ctx := t.Context()
+	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "ryugi", AutoGrant: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Bound the retry timer by the earliest Ryugi ticket expiration instead of sleeping 15 minutes.
+	srv.extMgr.ticketMu.Lock()
+	srv.extMgr.tickets["short-lived-ticket"] = extViewTicketEntry{
+		pluginID:  "ryugi",
+		expiresAt: time.Now().Add(600 * time.Millisecond),
+	}
+	srv.extMgr.ticketMu.Unlock()
+
+	if delay := srv.extMgr.nextRyugiRetryDelay(srv.agent, ryugiUpdateRetryDelay); delay <= 0 || delay > 2*time.Second {
+		t.Fatalf("expected ticket-bounded retry delay <= 2s, got %s", delay)
+	}
+
+	nextRelease.Store(true)
+	srv.signalRyugiIdle()
+	waitForCondition(t, 10*time.Second, "automatic Ryugi update to wake after short ticket expires", func() bool {
+		cur, sErr := srv.extMgr.Status(ctx, "ryugi")
+		return sErr == nil && cur.UpdateState == "updated" && cur.RuntimeVersion == nextVersion
+	})
+}
+
+func TestRyugiForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("requires Node.js")
+	}
+	if _, err := exec.LookPath("sleep"); err != nil {
+		t.Skip("requires sleep")
+	}
+	const initialVersion = "1.105.2"
+	const nextVersion = "1.105.4"
+	nextRelease, _ := startMockRyugiUpdateRegistry(t, initialVersion, nextVersion)
+	srv, cli, _, releaseTurn := startRyugiUpdateTestServer(t)
+
+	ctx := t.Context()
+	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "ryugi", AutoGrant: true}); err != nil {
+		t.Fatal(err)
+	}
+	projDir := t.TempDir()
+	proj, _, err := srv.agent.AddProject("Ryugi force update", projDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentsvc.EngineCodex,
+		Model:     "gpt-5.4",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := srv.agent.StartTurn(ctx, sess.ID, "unrelated turn", "gpt-5.4", "medium"); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, 3*time.Second, "active turn to start", func() bool {
+		return srv.agent.ActiveTurnCount() == 1
+	})
+
+	// Simulate a stuck managed Ryugi Hub process whose graceful stop command fails.
+	stuckCmd := exec.Command("sleep", "60")
+	setExtProcessGroup(stuckCmd)
+	if err := stuckCmd.Start(); err != nil {
+		t.Fatalf("start dummy hub process: %v", err)
+	}
+	stuckPID := stuckCmd.Process.Pid
+	go func() { _ = stuckCmd.Wait() }()
+	t.Cleanup(func() { killExtProcessGroup(stuckPID) })
+
+	serverDir := filepath.Join(srv.extMgr.pluginDataDir("ryugi"), "server")
+	if err := os.MkdirAll(serverDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pidFile := filepath.Join(serverDir, "server.pid")
+	infoFile := filepath.Join(serverDir, "server-info")
+	if err := os.WriteFile(pidFile, []byte(fmt.Sprintf("%d\n", stuckPID)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(infoFile, []byte(fmt.Sprintf(`{"url":"http://127.0.0.1:27399/?key=test","pid":%d}`, stuckPID)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	wrapperPath := filepath.Join(srv.extMgr.currentBundleDir("ryugi"), "kong", "ryugi-wrapper.sh")
+	if err := os.WriteFile(wrapperPath, []byte("#!/bin/sh\nif [ \"${1:-}\" = \"stop\" ]; then exit 1; fi\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	ticket, err := srv.extMgr.IssueViewTicket(PluginIssueViewTicketInput{
+		PluginID: "ryugi", ProjectRoot: projDir, SessionID: sess.ID, RouteKind: "hub",
+	}, Principal{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nextRelease.Store(true)
+	if !srv.extMgr.checkRyugiUpdate(ctx, srv.agent, false) {
+		t.Fatal("automatic background update should defer while turn and preview ticket are active")
+	}
+
+	// Non-forced manual update must fail when graceful stop fails.
+	var manualOut ExtensionStatusInfo
+	if _, err := cli.Call(ctx, "plugin.check_update", PluginCheckUpdateInput{ID: "ryugi"}, &manualOut); err != nil {
+		t.Fatalf("manual plugin.check_update: %v", err)
+	}
+	waitForCondition(t, 10*time.Second, "non-forced update to report failed stop", func() bool {
+		cur, sErr := srv.extMgr.Status(ctx, "ryugi")
+		return sErr == nil && cur.UpdateState == "failed" && cur.RuntimeVersion == initialVersion
+	})
+
+	// Forced restart update must kill the stuck managed Hub PID, revoke old tickets,
+	// install the new runtime, and leave the unrelated active turn running.
+	var forceOut ExtensionStatusInfo
+	if _, err := cli.Call(ctx, "plugin.check_update", PluginCheckUpdateInput{ID: "ryugi", Force: true}, &forceOut); err != nil {
+		t.Fatalf("forced plugin.check_update: %v", err)
+	}
+	if forceOut.UpdateState != "checking" && forceOut.UpdateState != "applying" {
+		t.Fatalf("expected immediate checking/applying status from forced check_update, got %q", forceOut.UpdateState)
+	}
+	waitForCondition(t, 10*time.Second, "forced Ryugi update to finish", func() bool {
+		cur, sErr := srv.extMgr.Status(ctx, "ryugi")
+		return sErr == nil && cur.UpdateState == "updated" && cur.RuntimeVersion == nextVersion
+	})
+	if isPIDAlive(stuckPID) {
+		t.Fatalf("stuck managed Ryugi Hub PID %d survived forced restart update", stuckPID)
+	}
+	if _, err := os.Stat(pidFile); !os.IsNotExist(err) {
+		t.Fatalf("expected stale server.pid to be removed, stat err=%v", err)
+	}
+	if _, err := os.Stat(infoFile); !os.IsNotExist(err) {
+		t.Fatalf("expected stale server-info to be removed, stat err=%v", err)
+	}
+	if _, ok := srv.extMgr.validateViewTicket(ticket.Ticket, "ryugi"); ok {
+		t.Fatal("expected forced restart update to revoke old Ryugi view tickets")
+	}
+	if got := srv.agent.ActiveTurnCount(); got != 1 {
+		t.Fatalf("expected unrelated active turn to remain running, got ActiveTurnCount=%d", got)
+	}
+	close(releaseTurn)
 }

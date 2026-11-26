@@ -7,13 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongnet/mesh"
 	"kong/internal/termsvc"
 )
 
@@ -45,6 +43,8 @@ func (s *Server) statusLocked(caller *Principal) ServerStatus {
 		youCopy = &cp
 	}
 	viewers, leases := s.remoteHost.Busy()
+	card := s.currentNodeCardLocked()
+	caps := card.Capabilities
 	return ServerStatus{
 		APIRevision:     CurrentAPIRevision,
 		HostID:          s.hostID,
@@ -76,31 +76,8 @@ func (s *Server) statusLocked(caller *Principal) ServerStatus {
 		ActiveTurns:   s.activeTurnCountLocked(),
 		ScreenViewers: viewers,
 		ControlLeases: leases,
-		Capabilities:  s.nodeCapabilitiesLocked(),
-	}
-}
-
-func (s *Server) nodeCapabilitiesLocked() *mesh.NodeCapabilities {
-	hostname, _ := os.Hostname()
-	features := []string{"agent", "terminal", "fs", "p2p"}
-	var screenOK, axOK, remoteOK bool
-	if s.remoteHost != nil {
-		st := s.remoteHost.Status(remoteHostSubject{})
-		screenOK = st.ScreenCaptureReady
-		axOK = st.AccessibilityReady
-		remoteOK = st.Available
-		if remoteOK {
-			features = append(features, "remote_view")
-		}
-	}
-	return &mesh.NodeCapabilities{
-		OS:                   runtime.GOOS,
-		Arch:                 runtime.GOARCH,
-		Hostname:             strings.TrimSpace(hostname),
-		Features:             features,
-		ScreenCaptureReady:   screenOK,
-		AccessibilityReady:   axOK,
-		RemoteDesktopEnabled: remoteOK,
+		Capabilities:  &caps,
+		NodeCard:      &card,
 	}
 }
 
@@ -133,11 +110,20 @@ func (s *Server) clientSummaryLocked(cl *clientState) ClientSummary {
 	}
 }
 
+func (s *Server) broadcastNodeEventRawLocked(nodeID, evType string, raw json.RawMessage) {
+	for _, cl := range s.clients {
+		if cl.ActiveConn != nil {
+			cl.ActiveConn.enqueueNodeEvent(nodeID, evType, raw)
+		}
+	}
+}
+
 func (s *Server) broadcastAllLocked(evType string, payload any) {
 	if evType == "network_changed" || evType == "server_settings_changed" {
 		if s.meshRegistrar != nil {
 			s.meshRegistrar.wakeNow()
 		}
+		s.broadcastNodeCardIfChangedLocked()
 	}
 	raw, _ := json.Marshal(payload)
 	for _, cl := range s.clients {
@@ -285,8 +271,8 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 		return marshalResp(VersionInfo{
 			Version:        Version,
 			ControlProto:   ControlProtocol,
-			APIMinRevision: s.compat.MinRev,
-			APIMaxRevision: s.compat.MaxRev,
+			APIMinRevision: MinAPIRevision,
+			APIMaxRevision: CurrentAPIRevision,
 			ScriptRuntime:  "github.com/MoeForge/moejs",
 		})
 
@@ -326,7 +312,7 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 		if !in.Lite {
 			if s.hosts != nil {
 				if hOut, hErr := s.hosts.list(sameUserManagement(p)); hErr == nil {
-					hosts = hOut.Hosts
+					hosts = filterSelfHostRecords(hOut.Hosts, s.hostID)
 				}
 			}
 			if s.extMgr != nil {
@@ -336,6 +322,25 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 			}
 		}
 		var agentIndex = s.agent.Index()
+		var drafts map[string]agentsvc.ComposerDraft
+		var meshProf *MeshProfile
+		var nodeCfg *NodeConfig
+		var wsLayout *WorkspaceLayoutDocument
+		var meshNodes []MeshNodeSummary
+		if !in.Lite {
+			mp := s.MeshProfileSnapshot()
+			meshProf = &mp
+			nc := s.RedactedNodeConfig()
+			nodeCfg = &nc
+			wl := s.WorkspaceLayoutSnapshot()
+			wsLayout = &wl
+			if s.agent != nil {
+				drafts = s.agent.ListDrafts()
+			}
+			if s.peerHub != nil {
+				meshNodes = s.peerHub.MeshNodes(sameUserManagement(p))
+			}
+		}
 		s.mu.Lock()
 		clientID := ""
 		if cc != nil && cc.client != nil {
@@ -354,6 +359,11 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 			out.Extensions = extSnap.Extensions
 			out.ExtCatalog = extSnap.Catalog
 			out.Hosts = hosts
+			out.MeshProfile = meshProf
+			out.NodeConfig = nodeCfg
+			out.WorkspaceLayout = wsLayout
+			out.Drafts = drafts
+			out.MeshNodes = meshNodes
 		}
 		s.mu.Unlock()
 		return marshalResp(out)

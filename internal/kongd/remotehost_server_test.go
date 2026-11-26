@@ -311,7 +311,7 @@ func TestWelcomeFeaturesAdvertiseFullSetWithNativeBackend(t *testing.T) {
 
 func remoteHostTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "krh-")
+	dir, err := os.MkdirTemp("", "")
 	if err != nil {
 		t.Fatal(err)
 	}

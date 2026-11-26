@@ -310,7 +310,7 @@ func (m *ExtensionManager) verifyRyugiPair(ctx context.Context, bundleDir, nodeB
 		hideCmdWindow(cmd)
 		cmd.Dir, cmd.Env = tempRoot, env
 		out, err := cmd.Output()
-		if err != nil || strings.TrimSpace(string(out)) != "ryugi-hook "+upstreamRyugiBundleVersion(bundleDir) {
+		if err != nil || !validRyugiNativeHookVersionOutput(string(out)) {
 			return errors.New("Ryugi candidate could not start the expected native hook")
 		}
 		env = append(env, "RYUGI_HOOK_BIN="+hook)
@@ -386,4 +386,12 @@ func (m *ExtensionManager) verifyRyugiPair(ctx context.Context, bundleDir, nodeB
 		return errors.New("Ryugi candidate did not return the probe's review comment")
 	}
 	return nil
+}
+
+// validRyugiNativeHookVersionOutput checks that ryugi-hook runs and prints a valid release version.
+// Upstream releases reuse unchanged ryugi-hook binaries from earlier tags, so the compiled-in
+// binary version may lag behind the Ryugi bundle version even for an official paired release.
+func validRyugiNativeHookVersionOutput(raw string) bool {
+	hookVer, ok := strings.CutPrefix(strings.TrimSpace(raw), "ryugi-hook ")
+	return ok && stableRyugiVersion.MatchString(hookVer)
 }

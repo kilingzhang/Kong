@@ -12,15 +12,7 @@ import (
 )
 
 func canManageExtensions(p Principal) bool {
-	if sameUserManagement(p) || p.Transport == "internal" {
-		return true
-	}
-	switch p.Admission {
-	case AdmissionTailscaleOwner, AdmissionPairedBearer:
-		return true
-	default:
-		return false
-	}
+	return canManageDevice(p)
 }
 
 func (s *Server) registerExtensionMethods() {
@@ -49,13 +41,11 @@ func (s *Server) registerExtensionMethods() {
 		return st, nil
 	})
 
-	s.RegisterMethod("plugin.check_update", "Check for and apply an official Ryugi update when idle", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.check_update", "Check for and apply an official Ryugi update (optionally forcing a runtime restart)", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
 		if !canManageExtensions(p) {
 			return nil, NewAPIError(ErrCodeRefused, 403, "Checking for extension updates requires an owner or local peer session.")
 		}
-		var in struct {
-			ID string `json:"id"`
-		}
+		var in PluginCheckUpdateInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) != "ryugi" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "id must be ryugi")
 		}
@@ -69,13 +59,16 @@ func (s *Server) registerExtensionMethods() {
 		if s.ryugiUpdateContext.Err() != nil {
 			return nil, NewAPIError(ErrCodeClientUnavailable, 503, "Extension update worker is shutting down.")
 		}
-		if status.UpdateState != "checking" && status.UpdateState != "applying" {
+		nextState, nextErr, trigger := s.extMgr.beginRyugiUpdateRequest(in.Force)
+		if trigger {
 			select {
 			case s.ryugiUpdateRequests <- struct{}{}:
 			default:
 			}
-			status.UpdateState = "checking"
-			status.UpdateError = ""
+		}
+		if nextState != "" {
+			status.UpdateState = nextState
+			status.UpdateError = nextErr
 		}
 		return status, nil
 	})
@@ -110,21 +103,6 @@ func (s *Server) registerExtensionMethods() {
 			return nil, NewAPIError(ErrCodeRefused, 403, "--allow-local requires a same-user local Unix socket connection.")
 		}
 		out, err := s.extMgr.Install(ctx, in)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		return out, nil
-	})
-
-	s.RegisterMethod("plugin.rollback", "Roll back an installed extension bundle to its previous version", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		if !canManageExtensions(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Rolling back extensions requires an owner or local peer session.")
-		}
-		var in PluginRollbackInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
-		}
-		out, err := s.extMgr.Rollback(ctx, in.ID)
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
@@ -226,6 +204,13 @@ func (s *Server) registerExtensionMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.PluginID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "plugin_id is required")
 		}
+		if in.SidebarActionID != "" {
+			out, apiErr := s.extMgr.issueSidebarViewTicket(ctx, in, p)
+			if apiErr != nil {
+				return nil, apiErr
+			}
+			return out, nil
+		}
 		if strings.TrimSpace(in.PluginID) == "ryugi" && p.Kind != "anonymous" {
 			session, project, projectRoot, allowed := s.extMgr.resolveRyugiPreview(in, sameUserManagement(p) || p.Transport == "internal")
 			if !allowed {
@@ -264,10 +249,8 @@ func (s *Server) registerExtensionMethods() {
 		if s.extMgr == nil {
 			return nil, NewAPIError(ErrCodeNotSupported, 501, "extension manager unavailable")
 		}
-		if pid == "ryugi" {
-			s.extMgr.ryugiUseMu.RLock()
-			defer s.extMgr.ryugiUseMu.RUnlock()
-		}
+		release := s.extMgr.acquirePluginUseRLock(pid)
+		defer release()
 		out, err := s.extMgr.DeliverEvent(ctx, s.agent, in.Event)
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
@@ -298,9 +281,10 @@ func (s *Server) registerExtensionMethods() {
 			return nil, NewAPIError(ErrCodeRefused, 403, "plugin.notify_url requires a local Unix peer.")
 		}
 		var in struct {
-			URL         string `json:"url"`
-			SessionID   string `json:"session_id,omitempty"`
-			ProjectRoot string `json:"project_root,omitempty"`
+			URL              string `json:"url"`
+			SessionID        string `json:"session_id,omitempty"`
+			ProviderThreadID string `json:"provider_thread_id,omitempty"`
+			ProjectRoot      string `json:"project_root,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
@@ -310,9 +294,10 @@ func (s *Server) registerExtensionMethods() {
 			return map[string]any{"captured": false}, nil
 		}
 		notifyIn := agentsvc.NotifyArtifactInput{
-			PluginID:    "ryugi",
-			SessionID:   strings.TrimSpace(in.SessionID),
-			ProjectRoot: strings.TrimSpace(in.ProjectRoot),
+			PluginID:         "ryugi",
+			SessionID:        strings.TrimSpace(in.SessionID),
+			ProviderThreadID: strings.TrimSpace(in.ProviderThreadID),
+			ProjectRoot:      strings.TrimSpace(in.ProjectRoot),
 			Artifact: agentsvc.ArtifactCardMeta{
 				PluginID:   "ryugi",
 				PluginName: "Ryugi",

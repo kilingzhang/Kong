@@ -14,6 +14,7 @@ import (
 
 	"kong/internal/irohp2p"
 	"kong/internal/kongd/p2p"
+	"kong/internal/kongdb"
 )
 
 const (
@@ -24,13 +25,13 @@ const (
 )
 
 var (
-	sharedIrohClientMu               sync.Mutex
-	sharedIrohClientInitMu           sync.Mutex
-	sharedIrohClientEP               irohp2p.Endpoint
-	sharedIrohClientInfo             irohp2p.EndpointInfo
-	sharedIrohClientSecretKeyHex     string
-	sharedIrohClientRelayURL         string
-	sharedIrohClientProxyURL         string
+	sharedIrohClientMu                   sync.Mutex
+	sharedIrohClientInitMu               sync.Mutex
+	sharedIrohClientEP                   irohp2p.Endpoint
+	sharedIrohClientInfo                 irohp2p.EndpointInfo
+	sharedIrohClientSecretKeyHex         string
+	sharedIrohClientRelayURL             string
+	sharedIrohClientProxyURL             string
 	sharedIrohClientReprobeAt            time.Time
 	sharedIrohClientLastNetworkNotifyAt  time.Time
 	sharedIrohClientReprobing            atomic.Bool
@@ -39,25 +40,29 @@ var (
 )
 
 // LoadOrCreateClientIrohSecretKey loads an existing persistent 32-byte Ed25519
-// seed (reusing the local daemon's server/iroh-secret.key when present so a
+// seed (reusing kong.db's node_identity.iroh_secret_hex when present so a
 // desktop node has one symmetric Ed25519 identity for both client and server),
-// or generates and saves iroh-client-secret.key inside dir.
+// or generates and saves iroh-client-secret.key inside mobile client dir.
 func LoadOrCreateClientIrohSecretKey(dir string) (string, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return "", fmt.Errorf("iroh client key dir is empty")
 	}
-	candidates := []string{
-		filepath.Join(dir, "server", "iroh-secret.key"),
-		filepath.Join(dir, "iroh-secret.key"),
-		filepath.Join(dir, "iroh-client-secret.key"),
-	}
-	for _, p := range candidates {
-		if raw, err := os.ReadFile(p); err == nil {
-			trimmed := strings.ToLower(strings.TrimSpace(string(raw)))
+	if db, exists, err := kongdb.OpenExistingStateDir(dir); err == nil && exists {
+		row, ok, gErr := db.GetNodeIdentity()
+		_ = db.Close()
+		if gErr == nil && ok {
+			trimmed := strings.ToLower(strings.TrimSpace(row.IrohSecretHex))
 			if decoded, dErr := hex.DecodeString(trimmed); dErr == nil && len(decoded) == 32 {
 				return trimmed, nil
 			}
+		}
+	}
+	target := filepath.Join(dir, "iroh-client-secret.key")
+	if raw, err := os.ReadFile(target); err == nil {
+		trimmed := strings.ToLower(strings.TrimSpace(string(raw)))
+		if decoded, dErr := hex.DecodeString(trimmed); dErr == nil && len(decoded) == 32 {
+			return trimmed, nil
 		}
 	}
 	var key [32]byte
@@ -65,7 +70,6 @@ func LoadOrCreateClientIrohSecretKey(dir string) (string, error) {
 		return "", err
 	}
 	encoded := hex.EncodeToString(key[:])
-	target := filepath.Join(dir, "iroh-client-secret.key")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
@@ -135,24 +139,6 @@ func SetSharedIrohClientOptions(rawURL string, disablePublicDiscovery bool, disa
 	if old != nil {
 		_ = old.Close()
 	}
-}
-
-// SetSharedIrohClientConfig updates the optional custom iroh-relay URL(s) and
-// public discovery privacy toggle used by the shared client Iroh endpoint.
-func SetSharedIrohClientConfig(rawURL string, disablePublicDiscovery bool) {
-	sharedIrohClientMu.Lock()
-	disableDef := sharedIrohClientDisableDefaultRelays
-	sharedIrohClientMu.Unlock()
-	SetSharedIrohClientOptions(rawURL, disablePublicDiscovery, disableDef)
-}
-
-// SetSharedIrohClientRelayURL updates the optional custom iroh-relay URL used by
-// the shared client Iroh endpoint while preserving the current discovery setting.
-func SetSharedIrohClientRelayURL(rawURL string) {
-	sharedIrohClientMu.Lock()
-	disableDisc := sharedIrohClientDisableDiscovery
-	sharedIrohClientMu.Unlock()
-	SetSharedIrohClientConfig(rawURL, disableDisc)
 }
 
 // SharedIrohClientStatus returns the cached status of the process-wide client Iroh

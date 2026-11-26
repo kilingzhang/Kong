@@ -202,8 +202,8 @@ func AuthorizeTailnetServeUnix(ctx context.Context, s *Server, r *http.Request, 
 
 	if !serverTagged && ownerLogin != "" && strings.EqualFold(login, ownerLogin) {
 		return Principal{
-			Kind:         "tailscale_owner",
-			Admission:    AdmissionTailscaleOwner,
+			Kind:         PrincipalKindExternal,
+			Admission:    AdmissionTailscale,
 			Transport:    "tailnet-serve",
 			Path:         "tailnet-serve",
 			Display:      display,
@@ -221,8 +221,8 @@ func AuthorizeTailnetServeUnix(ctx context.Context, s *Server, r *http.Request, 
 
 	if allowMembers {
 		return Principal{
-			Kind:         "tailscale_identified",
-			Admission:    AdmissionTailscaleIdentified,
+			Kind:         PrincipalKindExternal,
+			Admission:    AdmissionTailscale,
 			Transport:    "tailnet-serve",
 			Path:         "tailnet-serve",
 			Display:      display,

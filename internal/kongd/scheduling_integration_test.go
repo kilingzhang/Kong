@@ -2435,3 +2435,163 @@ func TestSchedulingIntegration_ACPAntigravityLiveProviderSessionInterruptSteerHy
 		t.Fatalf("expected live ACP ProviderSession.InterruptTurn invoked once, got %d", livePS.InterruptCount())
 	}
 }
+
+func TestSchedulingIntegration_GoalAndSwarmWithMentionsAndAttachments(t *testing.T) {
+	var (
+		turnReqs = make(chan agentsvc.ProviderTurnRequest, 8)
+		gateMu   sync.Mutex
+		gateCh   = make(chan struct{})
+	)
+	resetGate := func() {
+		gateMu.Lock()
+		gateCh = make(chan struct{})
+		gateMu.Unlock()
+	}
+	releaseGate := func() {
+		gateMu.Lock()
+		ch := gateCh
+		select {
+		case <-ch:
+		default:
+			close(ch)
+		}
+		gateMu.Unlock()
+	}
+
+	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+		turnReqs <- req
+		gateMu.Lock()
+		ch := gateCh
+		gateMu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return
+		}
+		ps.CompleteTurn(turnID, "completed", "ok", "")
+	})
+	codexDrv := newScriptedMockDriver(agentsvc.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+		ps.CompleteTurn(turnID, "completed", "ok", "")
+	})
+
+	srv, projID, repoDir := newTestSchedulingServer(t, codexDrv, claudeDrv, newMockWorktreeManager(t.TempDir()))
+	specPath := filepath.Join(repoDir, "docs", "spec.md")
+	if err := os.MkdirAll(filepath.Dir(specPath), 0o755); err != nil {
+		t.Fatalf("mkdir docs: %v", err)
+	}
+	if err := os.WriteFile(specPath, []byte("# Spec\n"), 0o644); err != nil {
+		t.Fatalf("write spec: %v", err)
+	}
+
+	var createResp struct {
+		Session agentsvc.Session `json:"session"`
+	}
+	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
+		"project_id": projID,
+		"engine":     agentsvc.EngineClaude,
+		"model":      "claude-sonnet-4-6",
+	}, &createResp); apiErr != nil {
+		t.Fatalf("create session: %v", apiErr)
+	}
+	sid := createResp.Session.ID
+
+	// 1. /goal with @mention + $skill must activate Goal AND forward Mentions & Skills to the first turn.
+	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
+		"session_id": sid,
+		"prompt":     "/goal 按 @docs/spec.md Group 1 推进",
+		"mentions": []agentsvc.MentionInput{
+			{Name: "docs/spec.md", Path: specPath},
+		},
+		"skills": []agentsvc.SkillInput{
+			{Name: "test-value", Path: "/tmp/test-value/SKILL.md"},
+		},
+	}, nil); apiErr != nil {
+		t.Fatalf("/goal with mention+skill: %v", apiErr)
+	}
+	var goalReq agentsvc.ProviderTurnRequest
+	select {
+	case goalReq = <-turnReqs:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for /goal turn with mention+skill")
+	}
+	cur, _, _ := srv.agent.FindSession(sid)
+	if cur.Schedulers.Goal == nil || cur.Schedulers.Goal.Status != "active" || cur.Schedulers.Goal.Objective != "按 @docs/spec.md Group 1 推进" {
+		t.Fatalf("expected active goal with @mention objective, got %+v", cur.Schedulers.Goal)
+	}
+	if len(goalReq.Mentions) != 1 || goalReq.Mentions[0].Path != specPath {
+		t.Fatalf("expected /goal turn to forward Mentions, got %+v", goalReq.Mentions)
+	}
+	if len(goalReq.Skills) != 1 || goalReq.Skills[0].Name != "test-value" {
+		t.Fatalf("expected /goal turn to forward Skills, got %+v", goalReq.Skills)
+	}
+	if apiErr := callRPCJSON(t, srv, "agent.goal.clear", map[string]any{"session_id": sid}, nil); apiErr != nil {
+		t.Fatalf("agent.goal.clear: %v", apiErr)
+	}
+	releaseGate()
+	waitForCondition(t, 3*time.Second, "session idle after /goal clear", func() bool {
+		c, _, ok := srv.agent.FindSession(sid)
+		return ok && c.Status == "idle"
+	})
+
+	// 2. /swarm <goal> with @mention + attachment must start Swarm AND forward Mentions & Attachments.
+	resetGate()
+	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
+		"session_id":  sid,
+		"prompt":      "/swarm 按 @docs/spec.md 并行推进",
+		"mentions":    []agentsvc.MentionInput{{Name: "docs/spec.md", Path: specPath}},
+		"attachments": []string{specPath},
+	}, nil); apiErr != nil {
+		t.Fatalf("/swarm with mention+attachment: %v", apiErr)
+	}
+	var swarmReq agentsvc.ProviderTurnRequest
+	select {
+	case swarmReq = <-turnReqs:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for /swarm turn with mention+attachment")
+	}
+	cur, _, _ = srv.agent.FindSession(sid)
+	if cur.Schedulers.Swarm == nil || cur.Schedulers.Swarm.SwarmID == "" {
+		t.Fatalf("expected active swarm with @mention+attachment, got %+v", cur.Schedulers.Swarm)
+	}
+	if len(swarmReq.Mentions) != 1 || swarmReq.Mentions[0].Path != specPath {
+		t.Fatalf("expected /swarm turn to forward Mentions, got %+v", swarmReq.Mentions)
+	}
+	if len(swarmReq.Attachments) != 1 || swarmReq.Attachments[0] != specPath {
+		t.Fatalf("expected /swarm turn to forward Attachments, got %+v", swarmReq.Attachments)
+	}
+	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
+		"session_id": sid,
+		"prompt":     "/swarm stop",
+	}, nil); apiErr != nil {
+		t.Fatalf("/swarm stop: %v", apiErr)
+	}
+	releaseGate()
+	waitForCondition(t, 3*time.Second, "session idle after /swarm stop", func() bool {
+		c, _, ok := srv.agent.FindSession(sid)
+		return ok && c.Status == "idle"
+	})
+
+	// 3. Control-only bare /goal with an attachment must NOT drop the attachment; it runs as an ordinary turn.
+	resetGate()
+	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
+		"session_id":  sid,
+		"prompt":      "/goal",
+		"attachments": []string{specPath},
+	}, nil); apiErr != nil {
+		t.Fatalf("bare /goal with attachment: %v", apiErr)
+	}
+	var bareReq agentsvc.ProviderTurnRequest
+	select {
+	case bareReq = <-turnReqs:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected bare /goal + attachment to fall through as an ordinary turn")
+	}
+	if len(bareReq.Attachments) != 1 || bareReq.Attachments[0] != specPath {
+		t.Fatalf("expected bare /goal + attachment to keep attachment, got %+v", bareReq.Attachments)
+	}
+	releaseGate()
+	waitForCondition(t, 3*time.Second, "session idle after bare /goal + attachment", func() bool {
+		c, _, ok := srv.agent.FindSession(sid)
+		return ok && c.Status == "idle"
+	})
+}

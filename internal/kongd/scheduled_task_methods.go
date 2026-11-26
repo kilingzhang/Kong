@@ -102,6 +102,29 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 		}
 		return marshalResp(res)
 
+	case "agent.scheduled_tasks.webhook_deliveries.delete":
+		var in agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
+		}
+		hasTargets := in.All || strings.TrimSpace(in.DeliveryID) != ""
+		if !hasTargets {
+			for _, id := range in.DeliveryIDs {
+				if strings.TrimSpace(id) != "" {
+					hasTargets = true
+					break
+				}
+			}
+		}
+		if !hasTargets {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "delivery_id, delivery_ids, or all is required")
+		}
+		res, err := s.agent.DeleteScheduledTaskWebhookDeliveries(in)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(res)
+
 	default:
 		return nil, NewAPIError(ErrCodeMethodNotFound, 404, "unknown scheduled task method")
 	}

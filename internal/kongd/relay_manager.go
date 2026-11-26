@@ -4,13 +4,13 @@ package kongd
 
 import (
 	"context"
+	"math/rand/v2"
 	"net"
 	"strings"
 	"sync"
 	"time"
 
 	"kong/internal/kongd/relay"
-	"kong/internal/kongnet/session"
 )
 
 // relayClientManager manages the optional single control WebSocket registering this
@@ -92,7 +92,7 @@ func (m *relayClientManager) runLoop(ctx context.Context, cfg relay.Config) {
 		m.setRelayStatus("error", errMsg)
 
 		attempt++
-		delay := session.JitterBackoff(2*time.Second, 30*time.Second, attempt)
+		delay := relayJitterBackoff(2*time.Second, 30*time.Second, attempt)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -101,6 +101,19 @@ func (m *relayClientManager) runLoop(ctx context.Context, cfg relay.Config) {
 		case <-timer.C:
 		}
 	}
+}
+
+func relayJitterBackoff(base, maxDelay time.Duration, attempt int) time.Duration {
+	if attempt <= 0 {
+		attempt = 1
+	}
+	shift := min(attempt-1, 6)
+	d := base << shift
+	if d > maxDelay || d <= 0 {
+		d = maxDelay
+	}
+	jitter := time.Duration(rand.Int64N(int64(d/5) + 1))
+	return d - d/10 + jitter
 }
 
 func (m *relayClientManager) setRelayStatus(state, errMsg string) {

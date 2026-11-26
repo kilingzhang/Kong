@@ -29,7 +29,6 @@ type Config struct {
 	MDNSDiscoverAddr        string
 	WebSocketOriginPatterns []string
 	TailscaledSocket        string
-	LoginServerSecret       string `json:"-"`
 	AllowAnonymous          bool
 	ExitEmpty               bool
 	Executable              string
@@ -61,7 +60,7 @@ type Config struct {
 	// platform has no remote-host implementation.
 	RemoteHostFactory  func() (RemoteHostBackend, error) `json:"-"`
 	RemoteHostEnv      *RemoteHostEnvironment            `json:"-"`
-	LocalUIVerifier RemoteHostLocalUIVerifier         `json:"-"`
+	LocalUIVerifier    RemoteHostLocalUIVerifier         `json:"-"`
 }
 
 // RuntimeRecord is written atomically while a server instance is alive.
@@ -111,16 +110,18 @@ func ResolveConfig(cfg Config) (Config, error) {
 			}
 		}
 		if cfg.SocketPath == "" {
-			cfg.SocketPath = filepath.Join(cfg.StateDir, "server.sock")
+			cand := filepath.Join(cfg.StateDir, "server.sock")
+			if len(cand) > 96 {
+				cfg.SocketPath = shortUnixSocketPath(cfg.StateDir)
+			} else {
+				cfg.SocketPath = cand
+			}
 		}
 	} else {
 		cfg.SocketPath = filepath.Clean(cfg.SocketPath)
-	}
-
-	// Unix domain socket paths on macOS are capped at 104 bytes (sun_path).
-	if len(cfg.SocketPath) > 96 && !discoveredFromEnv {
-		sum := sha256Hex(cfg.StateDir)[:16]
-		cfg.SocketPath = filepath.Join(os.TempDir(), "kong-"+sum+".sock")
+		if len(cfg.SocketPath) > 103 && !discoveredFromEnv {
+			cfg.SocketPath = shortUnixSocketPath(cfg.StateDir)
+		}
 	}
 
 	if strings.TrimSpace(cfg.Endpoint) == "" {
@@ -141,6 +142,20 @@ func ResolveConfig(cfg Config) (Config, error) {
 	return cfg, nil
 }
 
+func shortUnixSocketPath(stateDir string) string {
+	cleanDir := filepath.Clean(strings.TrimSpace(stateDir))
+	sum := sha256Hex(cleanDir)
+	cand := filepath.Clean(filepath.Join(os.TempDir(), "kong-"+sum[:16]+".sock"))
+	if len(cand) <= 102 {
+		return cand
+	}
+	compact := filepath.Clean(filepath.Join(os.TempDir(), "k-"+sum[:10]+".sock"))
+	if len(compact) <= 102 {
+		return compact
+	}
+	return filepath.Clean(filepath.Join("/tmp", "kong-"+sum[:16]+".sock"))
+}
+
 // DiscoverySocketMatchesStateDir reports whether an inherited discovery socket
 // belongs to stateDir rather than a different parent Kong state directory.
 func DiscoverySocketMatchesStateDir(sockPath, stateDir string) bool {
@@ -150,8 +165,11 @@ func DiscoverySocketMatchesStateDir(sockPath, stateDir string) bool {
 		return false
 	}
 	directSock := filepath.Join(cleanDir, "server.sock")
-	shortSock := filepath.Clean(filepath.Join(os.TempDir(), "kong-"+sha256Hex(cleanDir)[:16]+".sock"))
-	if cleanSock == directSock || cleanSock == shortSock {
+	sum := sha256Hex(cleanDir)
+	shortSock := filepath.Clean(filepath.Join(os.TempDir(), "kong-"+sum[:16]+".sock"))
+	compactSock := filepath.Clean(filepath.Join(os.TempDir(), "k-"+sum[:10]+".sock"))
+	tmpSock := filepath.Clean(filepath.Join("/tmp", "kong-"+sum[:16]+".sock"))
+	if cleanSock == directSock || cleanSock == shortSock || cleanSock == compactSock || cleanSock == tmpSock {
 		return true
 	}
 	base := filepath.Base(cleanSock)
@@ -159,6 +177,9 @@ func DiscoverySocketMatchesStateDir(sockPath, stateDir string) bool {
 		return false
 	}
 	if strings.HasPrefix(base, "kong-") && strings.HasSuffix(base, ".sock") && len(base) == len("kong-")+16+len(".sock") {
+		return false
+	}
+	if strings.HasPrefix(base, "k-") && strings.HasSuffix(base, ".sock") && len(base) == len("k-")+10+len(".sock") {
 		return false
 	}
 	return true

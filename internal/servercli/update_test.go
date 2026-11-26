@@ -3,6 +3,9 @@ package servercli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -66,9 +69,24 @@ func TestInstallAppBundleSwapsAndDropsThePreviousBuild(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("old"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	beforeInfo, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if err := installAppBundle(src, dst); err != nil {
 		t.Fatalf("install: %v", err)
+	}
+	if runtime.GOOS == "darwin" {
+		afterInfo, err := os.Stat(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforeStat, ok1 := beforeInfo.Sys().(*syscall.Stat_t)
+		afterStat, ok2 := afterInfo.Sys().(*syscall.Stat_t)
+		if !ok1 || !ok2 || beforeStat.Ino != afterStat.Ino {
+			t.Fatalf("dst bundle inode changed across swap: before=%v after=%v", beforeStat.Ino, afterStat.Ino)
+		}
 	}
 	got, err := inspectAppBundleWith(dst, false)
 	if err != nil {
@@ -88,6 +106,95 @@ func TestInstallAppBundleSwapsAndDropsThePreviousBuild(t *testing.T) {
 		if entry.Name() != "Kong.app" {
 			t.Fatalf("install left a staging artifact: %s", entry.Name())
 		}
+	}
+}
+
+func TestInstallAppBundleFreshInstallCreatesTarget(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "build", "Kong.app")
+	dst := filepath.Join(root, "Applications", "Kong.app")
+	newDomain := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	writeFakeApp(t, src, "app.kong", newDomain)
+
+	if err := installAppBundle(src, dst); err != nil {
+		t.Fatalf("fresh install: %v", err)
+	}
+	got, err := inspectAppBundleWith(dst, false)
+	if err != nil {
+		t.Fatalf("inspect fresh installed bundle: %v", err)
+	}
+	if got != newDomain {
+		t.Fatalf("installed domain = %q, want %q", got, newDomain)
+	}
+}
+
+func TestPruneDockRecentAppsXML(t *testing.T) {
+	makeDockPlist := func(persistent, recent string) []byte {
+		return []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>persistent-apps</key>
+	<array>` + persistent + `</array>
+	<key>recent-apps</key>
+	<array>` + recent + `</array>
+</dict>
+</plist>`)
+	}
+	tile := func(guid, bundleID, fileURL, modDate, bookmark string) string {
+		return `
+		<dict>
+			<key>GUID</key>
+			<integer>` + guid + `</integer>
+			<key>tile-data</key>
+			<dict>
+				<key>book</key>
+				<data>` + bookmark + `</data>
+				<key>bundle-identifier</key>
+				<string>` + bundleID + `</string>
+				<key>file-data</key>
+				<dict>
+					<key>_CFURLString</key>
+					<string>` + fileURL + `</string>
+				</dict>
+				<key>file-mod-date</key>
+				<integer>` + modDate + `</integer>
+			</dict>
+		</dict>`
+	}
+
+	kongOld := tile("535071655", "app.kong", "file:///Applications/Kong.app/", "141823698586618", "T0xEQk9PSw==")
+	kongNew := tile("535071656", "app.kong", "file:///Applications/Kong.app/", "208473001086608", "TkVXQk9PSw==")
+	other := tile("999", "com.example.other", "file:///Applications/Other.app/", "100", "T1RIRVI=")
+
+	// Single unpinned recent entry: no-op.
+	if _, changed, err := pruneDockRecentAppsXML(makeDockPlist("", kongNew+other), "app.kong", "/Applications/Kong.app"); err != nil || changed {
+		t.Fatalf("single unpinned entry: changed=%v err=%v, want false, nil", changed, err)
+	}
+
+	// Duplicate recent entries: keep newest Kong tile verbatim and keep other apps.
+	out, changed, err := pruneDockRecentAppsXML(makeDockPlist("", kongOld+other+kongNew), "app.kong", "/Applications/Kong.app")
+	if err != nil || !changed {
+		t.Fatalf("duplicate entries: changed=%v err=%v, want true, nil", changed, err)
+	}
+	got := string(out)
+	if strings.Contains(got, "535071655") || strings.Contains(got, "T0xEQk9PSw==") {
+		t.Fatalf("stale duplicate Kong entry was not pruned:\n%s", got)
+	}
+	if !strings.Contains(got, "535071656") || !strings.Contains(got, "TkVXQk9PSw==") {
+		t.Fatalf("newest Kong entry or bookmark was lost:\n%s", got)
+	}
+	if !strings.Contains(got, "com.example.other") {
+		t.Fatalf("unrelated recent app was lost:\n%s", got)
+	}
+
+	// Pinned in persistent-apps: remove Kong from recent-apps while keeping others.
+	outPinned, changed, err := pruneDockRecentAppsXML(makeDockPlist(kongNew, kongNew+other), "app.kong", "/Applications/Kong.app")
+	if err != nil || !changed {
+		t.Fatalf("pinned duplicate: changed=%v err=%v, want true, nil", changed, err)
+	}
+	if strings.Contains(string(outPinned), "app.kong") || !strings.Contains(string(outPinned), "com.example.other") {
+		t.Fatalf("unexpected pinned prune output:\n%s", string(outPinned))
 	}
 }
 

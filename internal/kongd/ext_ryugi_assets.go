@@ -73,7 +73,7 @@ func BuildRyugiOverlayManifest(upstreamVersion string) ExtensionManifest {
 				},
 				"artifacts_only": {
 					Label:           "Artifacts Only",
-					Include:         []string{"artifacts"},
+					Include:         []string{"artifacts", "interface-craft"},
 					InjectBootstrap: false,
 				},
 			},
@@ -128,10 +128,8 @@ func BuildRyugiOverlayManifest(upstreamVersion string) ExtensionManifest {
 				},
 				{
 					Event:       "on_turn_settled",
-					Command:     []string{"node", "hooks/flush-artifacts.cjs"},
 					Mode:        "async",
 					WakeService: "when_marker_present",
-					TimeoutMs:   2000,
 					OnError:     "ignore",
 				},
 			},
@@ -139,10 +137,9 @@ func BuildRyugiOverlayManifest(upstreamVersion string) ExtensionManifest {
 		Monitors: []ExtensionMonitorSpec{
 			{
 				ID:          "artifact-comments",
-				Driver:      "ryugi_cmd_comment_watch",
-				Entry:       []string{"node", "skills/artifacts/app/cmd-comment-watch.cjs"},
+				Driver:      "in_process_socket",
 				Activation:  "when_marker_present",
-				Description: "Delivers Ryugi comments, artboard choices, and document answers to the owning Kong session",
+				Description: "Delivers Ryugi comments, artboard choices, and document answers to the owning Kong session over the local Hub Unix socket",
 			},
 		},
 		UI: &ExtensionUISpec{
@@ -150,6 +147,7 @@ func BuildRyugiOverlayManifest(upstreamVersion string) ExtensionManifest {
 			SandboxUntrustedFrames: true,
 			TimelineCardTypes:      []string{"artifact_ready", "artifact_review_submitted"},
 			SettingsSchema:         BuiltInExtensionCatalog()[0].SettingsSchema,
+			SidebarActions:         []ExtensionSidebarAction{ryugiSidebarHomeAction},
 		},
 		Permissions: BuiltInExtensionCatalog()[0].RequestedPermissions,
 	}
@@ -228,6 +226,8 @@ if [ ! -f "$LAUNCHER" ]; then
   echo "ryugi: launcher missing at $LAUNCHER" >&2
   exit 1
 fi
+export AI_AGENT="${AI_AGENT:-Kong}"
+export KONG_RYUGI_WRAPPER_ACTIVE=1
 if [ -r "${PLUGIN_ROOT}/kong/runtime-version" ]; then
   if [ ! -f "${PLUGIN_ROOT}/skills/artifacts/app/cli.cjs" ]; then
     echo "ryugi: managed canvas runtime is missing." >&2
@@ -236,20 +236,26 @@ if [ -r "${PLUGIN_ROOT}/kong/runtime-version" ]; then
   IFS= read -r RYUGI_ARTIFACTS_VERSION < "${PLUGIN_ROOT}/kong/runtime-version"
   export RYUGI_ARTIFACTS_VERSION
   export RYUGI_NO_UPDATE_CHECK=1
-  if [ -x "${PLUGIN_ROOT}/hook/target/release/ryugi-hook" ]; then
+  if [ -n "${KONG_STATE_DIR:-}" ] && [ -x "${KONG_STATE_DIR}/bin/__kong_ryugi_hook" ]; then
+    export RYUGI_HOOK_BIN="${KONG_STATE_DIR}/bin/__kong_ryugi_hook"
+  elif [ -z "${RYUGI_HOOK_BIN:-}" ] && [ -x "${PLUGIN_ROOT}/hook/target/release/ryugi-hook" ]; then
     export RYUGI_HOOK_BIN="${PLUGIN_ROOT}/hook/target/release/ryugi-hook"
   fi
 fi
 
+run_ryugi() {
+  if [ "$INJECT_NO_OPEN" -eq 1 ]; then
+    sub="$1"
+    shift
+    "$NODE_BIN" "$LAUNCHER" "$sub" --no-open "$@"
+  else
+    "$NODE_BIN" "$LAUNCHER" "$@"
+  fi
+}
+
 set +e
-if [ "$INJECT_NO_OPEN" -eq 1 ]; then
-  shift
-  "$NODE_BIN" "$LAUNCHER" "$SUBCMD" --no-open "$@"
-  EXIT_CODE=$?
-else
-  "$NODE_BIN" "$LAUNCHER" "$@"
-  EXIT_CODE=$?
-fi
+run_ryugi "$@"
+EXIT_CODE=$?
 set -e
 
 # Ensure .ryugi/.gitignore keeps git status clean when .ryugi directory exists in cwd/project.
@@ -261,8 +267,8 @@ fi
 # Notify Kong timeline asynchronously on successful artifact creation/update without touching stdout.
 if [ "$EXIT_CODE" -eq 0 ] && [ -n "${KONG_STATE_DIR:-}" ] && [ -x "${KONG_STATE_DIR}/bin/kong" ]; then
   case "$SUBCMD" in
-    start|update|write|create|verify)
-      "${KONG_STATE_DIR}/bin/kong" plugin notify-artifact --plugin ryugi --cwd "$TARGET_DIR" --args "$*" >/dev/null 2>&1 &
+    start|update|write|create|verify|open)
+      "${KONG_STATE_DIR}/bin/kong" plugin notify-artifact --plugin ryugi --cwd "$TARGET_DIR" -- "$@" >/dev/null 2>&1 &
       ;;
   esac
 fi

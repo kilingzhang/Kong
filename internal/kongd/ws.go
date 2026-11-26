@@ -21,6 +21,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"kong/internal/kongproto"
 )
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -39,18 +41,18 @@ const (
 	wsOpPong         = 0xA
 )
 
-// WebSocket status codes aligned with Kong's control & data connection specification.
+// WebSocket status codes re-exported from kongproto.
 const (
-	WSCloseNormal          uint16 = 1000
-	WSCloseGoingAway       uint16 = 1001
-	WSCloseProtocolError   uint16 = 1002
-	WSCloseUnsupportedData uint16 = 1003
-	WSCloseInvalidUTF8     uint16 = 1007
-	WSClosePolicyViolation uint16 = 1008
-	WSCloseMessageTooBig   uint16 = 1009
-	WSCloseInternalError   uint16 = 1011
-	WSCloseTryAgainLater   uint16 = 1013
-	WSCloseBlockClosed     uint16 = 4000
+	WSCloseNormal          = kongproto.WSCloseNormal
+	WSCloseGoingAway       = kongproto.WSCloseGoingAway
+	WSCloseProtocolError   = kongproto.WSCloseProtocolError
+	WSCloseUnsupportedData = kongproto.WSCloseUnsupportedData
+	WSCloseInvalidUTF8     = kongproto.WSCloseInvalidUTF8
+	WSClosePolicyViolation = kongproto.WSClosePolicyViolation
+	WSCloseMessageTooBig   = kongproto.WSCloseMessageTooBig
+	WSCloseInternalError   = kongproto.WSCloseInternalError
+	WSCloseTryAgainLater   = kongproto.WSCloseTryAgainLater
+	WSCloseBlockClosed     = kongproto.WSCloseBlockClosed
 )
 
 type WSCloseError struct {

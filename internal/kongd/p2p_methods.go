@@ -12,9 +12,8 @@ import (
 
 func (s *Server) registerP2PMethods() {
 	s.RegisterMethod("p2p.probe", "Refresh the local Iroh P2P endpoint reachability and relay status.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		isLocal := sameUserManagement(p) || p.Transport == "internal"
-		isTrustedRemote := canManageDevice(p) || p.Admission == AdmissionTailscaleIdentified
-		if !isLocal && !isTrustedRemote {
+		isLocal := isPrincipalLocal(p)
+		if !canManageDevice(p) {
 			return nil, NewAPIError(ErrCodeRefused, 403, "p2p.probe requires a local or paired peer.")
 		}
 		var in P2PProbeInput

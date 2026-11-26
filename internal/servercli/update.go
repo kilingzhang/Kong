@@ -117,6 +117,7 @@ func updateInstallCommand(args []string) int {
 			return 1
 		}
 		res.Replaced = true
+		_ = pruneDuplicateDockRecentApps("app.kong", dst)
 	}
 
 	if !*noRelaunch {
@@ -256,6 +257,12 @@ func installAppBundle(src, dst string) error {
 	}
 	if _, err := inspectAppBundleWith(staged, false); err != nil {
 		return fmt.Errorf("staged bundle failed verification: %w", err)
+	}
+
+	if swapped, err := swapBundleContents(staged, dst); err != nil {
+		return err
+	} else if swapped {
+		return nil
 	}
 
 	backup, err := os.MkdirTemp(parent, "."+base+".old-")

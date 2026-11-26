@@ -91,11 +91,11 @@ func TestPairingSingleUseExpirationPersistence(t *testing.T) {
 	if newPairingService(dir).authenticate(token) != id {
 		t.Fatal("credential did not survive reload")
 	}
-	data, _ := os.ReadFile(p.path)
-	if strings.Contains(string(data), token) || strings.Contains(string(data), nonce) {
-		t.Fatal("plaintext secret persisted")
+	rows, _ := p.db.ListPairedDevices()
+	if len(rows) != 1 || rows[0].TokenPlaintext != "" || rows[0].TokenSHA256 == token || rows[0].TokenSHA256 == nonce {
+		t.Fatalf("paired credential row leaked plaintext secret: %+v", rows)
 	}
-	fi, _ := os.Stat(p.path)
+	fi, _ := os.Stat(filepath.Join(dir, "kong.db"))
 	if fi.Mode().Perm() != 0600 {
 		t.Fatalf("mode %o", fi.Mode().Perm())
 	}
@@ -112,7 +112,7 @@ func TestPairingSingleUseExpirationPersistence(t *testing.T) {
 }
 func TestPairingFailsClosedOnCorruptStore(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "paired-clients.json"), []byte("{"), 0600)
+	_ = os.WriteFile(filepath.Join(dir, "kong.db"), []byte("not-a-valid-sqlite-header-at-all"), 0600)
 	p := newPairingService(dir)
 	if _, err := p.create(HostCard{Label: "Kong", Endpoints: []string{"https://server.example"}}); err == nil {
 		t.Fatal("corrupt store accepted")
@@ -142,7 +142,7 @@ func TestCommandPermissionAcknowledgementAndOwnership(t *testing.T) {
 	s := managementServer(t)
 	uid := os.Getuid()
 	cl := &clientState{ID: "target", Principal: Principal{Kind: "peer", Transport: "unix", UID: &uid}}
-	cc := newControlConn(nil, CurrentAPIRevision, nil, cl.Principal, cl)
+	cc := newControlConn(nil, CurrentAPIRevision, cl.Principal, cl)
 	cl.ActiveConn = cc
 	s.clients[cl.ID] = cl
 	cmd := ClientCommand{TargetID: cl.ID, Action: "app.show"}

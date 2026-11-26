@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import unquote, urlparse
 
 
 APP = Path("/Applications/Kong.app")
@@ -60,6 +61,7 @@ def file_identity(path):
 def kong_env():
     overrides = {
         "KONG_SERVER", "KONG_SERVER_SOCK", "KONG_STATE_DIR", "KONG_SERVER_READY_PATH",
+        "KONG_CLI_INSTALL_HOME", "KONG_CLI_TARGET_BIN",
         "KONG_PREFERENCES_PATH", "KONG_USER_DATA_DIR", "KONG_ACTIVE_SLOT",
         "KONG_SERVER_APP_PATH", "MYGO_AUTOMATION", "MYGO_NATIVE_APPLECLOUD",
         "MYGO_NATIVE_REMOTEHOST", "MYGO_GHOSTTY_VT",
@@ -213,15 +215,89 @@ def swap_bundles(left, right):
         raise OSError(errno, f"Could not exchange Kong bundles: {os.strerror(errno)}")
 
 
+def dock_tile_matches(tile, bundle_id, app_path):
+    data = tile.get("tile-data") if isinstance(tile, dict) else None
+    if not isinstance(data, dict):
+        return False
+    if bundle_id and data.get("bundle-identifier") == bundle_id:
+        return True
+    file_data = data.get("file-data")
+    url_str = file_data.get("_CFURLString", "") if isinstance(file_data, dict) else ""
+    if url_str:
+        parsed = urlparse(url_str)
+        if parsed.scheme.lower() == "file" and parsed.path:
+            tile_path = os.path.normpath(unquote(parsed.path))
+            if tile_path.lower() == os.path.normpath(str(app_path)).lower():
+                return True
+    return False
+
+
+def prune_duplicate_dock_recent_apps(bundle_id, app_path):
+    """Remove duplicate (or pinned-redundant) Dock recent-apps entries only when present."""
+    try:
+        exported = subprocess.run(
+            ["/usr/bin/defaults", "export", "com.apple.dock", "-"],
+            check=True,
+            capture_output=True,
+        ).stdout
+        dock = plistlib.loads(exported)
+    except (OSError, subprocess.CalledProcessError, plistlib.InvalidFileException):
+        return
+    recent = dock.get("recent-apps")
+    if not isinstance(recent, list) or not recent:
+        return
+    persistent = dock.get("persistent-apps")
+    pinned = isinstance(persistent, list) and any(
+        dock_tile_matches(tile, bundle_id, app_path) for tile in persistent
+    )
+    matched = [i for i, tile in enumerate(recent) if dock_tile_matches(tile, bundle_id, app_path)]
+    if not matched or (not pinned and len(matched) <= 1):
+        return
+
+    target_norm = os.path.normpath(str(app_path)).lower()
+
+    def sort_key(idx):
+        data = recent[idx].get("tile-data", {})
+        file_data = data.get("file-data", {})
+        parsed = urlparse(file_data.get("_CFURLString", "")) if isinstance(file_data, dict) else None
+        path_match = 1 if (parsed and parsed.scheme.lower() == "file"
+                           and os.path.normpath(unquote(parsed.path)).lower() == target_norm) else 0
+        mod_date = data.get("file-mod-date", 0)
+        return (path_match, mod_date if isinstance(mod_date, int) else 0, idx)
+
+    keep_idx = None if pinned else max(matched, key=sort_key)
+    updated = [
+        tile for i, tile in enumerate(recent)
+        if i == keep_idx or not dock_tile_matches(tile, bundle_id, app_path)
+    ]
+    if len(updated) == len(recent):
+        return
+    xml_payload = plistlib.dumps(updated, fmt=plistlib.FMT_XML).decode("utf-8")
+    try:
+        subprocess.run(
+            ["/usr/bin/defaults", "write", "com.apple.dock", "recent-apps", xml_payload],
+            check=True,
+        )
+        subprocess.run(["/usr/bin/killall", "Dock"], check=False)
+    except (OSError, subprocess.CalledProcessError):
+        pass
+
+
 def install_bundle(app, candidate, original_id, installed_info):
+    app_contents = app / "Contents"
+    original_contents_id = file_identity(app_contents)
+
     def check_current():
-        if file_identity(app) != original_id or signing_info(app)["CDHash"] != installed_info["CDHash"]:
+        if (file_identity(app) != original_id
+                or file_identity(app_contents) != original_contents_id
+                or signing_info(app)["CDHash"] != installed_info["CDHash"]):
             raise RuntimeError("The installed Kong changed during the build. Run the installer again")
 
     check_current()
     # Stage beside the installed app so the swap works even when the build lives on another disk.
     stage = Path(tempfile.mkdtemp(prefix=".kong-install-", dir=app.parent))
     staged_app = stage / "Kong.app"
+    staged_contents = staged_app / "Contents"
     keep_stage = False
     try:
         run("/usr/bin/ditto", candidate, staged_app)
@@ -231,7 +307,10 @@ def install_bundle(app, candidate, original_id, installed_info):
         try:
             stop_app(app)
             check_current()
-            swap_bundles(app, staged_app)
+            # Swap Contents in-place so Kong.app keeps its directory inode and Dock recent-apps bookmark.
+            swap_bundles(app_contents, staged_contents)
+            os.utime(app, None)
+            prune_duplicate_dock_recent_apps("app.kong", app)
             start_app(app)
             pid = wait_for(lambda: running_core(app), 25)
             if pid is None:
@@ -239,10 +318,11 @@ def install_bundle(app, candidate, original_id, installed_info):
             print(f"Installed Kong {info['CFBundleShortVersionString']} at {app} (PID {pid})")
             print(f"Installed source SHA-256: {info['KongSourceSHA256']}")
         except (Exception, KeyboardInterrupt):
-            if file_identity(staged_app) == original_id:
+            if file_identity(staged_contents) == original_contents_id:
                 try:
                     stop_app(app)
-                    swap_bundles(app, staged_app)
+                    swap_bundles(app_contents, staged_contents)
+                    os.utime(app, None)
                 except (Exception, KeyboardInterrupt):
                     keep_stage = True
                     print(f"The previous bundle is available at {staged_app}", file=sys.stderr)

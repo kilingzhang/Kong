@@ -21,8 +21,9 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/devicesvc"
 	_ "kong/internal/fdlimit"
-	"kong/internal/kongnet/mesh"
+	"kong/internal/kongdb"
 	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
 	"kong/internal/usagesvc"
@@ -125,7 +126,6 @@ type controlRequest struct {
 type controlConn struct {
 	ws        *WSConn
 	rev       int
-	compat    *CompatGraph
 	principal Principal
 	client    *clientState
 	logger    *log.Logger
@@ -143,7 +143,7 @@ type controlConn struct {
 	doneCh          chan struct{}
 }
 
-func newControlConn(ws *WSConn, rev int, compat *CompatGraph, p Principal, cl *clientState, features ...string) *controlConn {
+func newControlConn(ws *WSConn, rev int, p Principal, cl *clientState, features ...string) *controlConn {
 	var featMap map[string]bool
 	if len(features) > 0 {
 		featMap = make(map[string]bool, len(features))
@@ -156,7 +156,6 @@ func newControlConn(ws *WSConn, rev int, compat *CompatGraph, p Principal, cl *c
 	return &controlConn{
 		ws:        ws,
 		rev:       rev,
-		compat:    compat,
 		principal: p,
 		client:    cl,
 		features:  featMap,
@@ -200,13 +199,10 @@ func (cc *controlConn) currentSeq() uint64 {
 }
 
 func (cc *controlConn) enqueueEvent(evType string, rawPayload json.RawMessage) {
-	if cc.compat != nil {
-		downgraded, keep := cc.compat.DowngradeEvent(cc.rev, evType, rawPayload)
-		if !keep {
-			return
-		}
-		rawPayload = downgraded
-	}
+	cc.enqueueNodeEvent("", evType, rawPayload)
+}
+
+func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.RawMessage) {
 	cc.mu.Lock()
 	if cc.closed {
 		cc.mu.Unlock()
@@ -218,6 +214,7 @@ func (cc *controlConn) enqueueEvent(evType string, rawPayload json.RawMessage) {
 		Seq:  cc.seq,
 		Payload: ControlEvent{
 			Type:    evType,
+			NodeID:  nodeID,
 			Payload: rawPayload,
 		},
 	}
@@ -327,6 +324,8 @@ type Server struct {
 	remoteHost           *RemoteHostManager
 	extMgr               *ExtensionManager
 	overlays             *OverlayStore
+	translator           *translatePlugin
+	db                   *kongdb.DB
 	commandResults       map[string]CommandResult
 	cfg                  Config
 	hostID               string
@@ -334,16 +333,18 @@ type Server struct {
 	responsiblePath      string
 	startedAt            time.Time
 	logger               *log.Logger
-	compat               *CompatGraph
 	hosts                *hostStore
+	peerHub              *peerHub
 	tickets              *dataTicketStore
-	meshBackend          meshRegistrarBackend
-	meshRegistrar        *meshRegistrar
-	meshRoster           *mesh.RosterStore
-	lanDiscovery         *mesh.LANDiscovery
-	meshSecretMu         sync.Mutex
-	icloudExchangeWindow time.Time
-	icloudExchangeCount  int
+	meshBackend           meshRegistrarBackend
+	meshRegistrar         *meshRegistrar
+	tailscaleMesh         *tailscaleMeshSync
+	tsOptOutMu            sync.Mutex
+	tsOptOutLoaded        bool
+	tsOptOut              map[string]bool
+	lastNodeCardDigest    string
+	lastNodeCardUpdatedMs int64
+	meshSecretMu          sync.Mutex
 
 	mu                sync.Mutex
 	configGen         uint64
@@ -351,6 +352,7 @@ type Server struct {
 	stateData         map[string]any
 	stateUpdatedAt    time.Time
 	goMethods         map[string]goMethodEntry
+	modules           []ServerModule
 	jsPlugins         map[string]*MoeJSPlugin // pluginName -> plugin
 	pluginDiags       []ScriptDiagnostic
 	scriptDiags       []ScriptDiagnostic
@@ -366,15 +368,25 @@ type Server struct {
 	sched             *SchedulingRuntime
 	usage             *usagesvc.Service
 	terms             *termsvc.Service
+	devices              *devicesvc.Service
+	deviceTickets        *deviceHubTicketStore
+	loopbackTickets      *loopbackTicketStore
 	agentSubMu        sync.RWMutex
 	agentSubs         map[string]map[*controlConn]struct{}
 	connSubs          map[*controlConn]map[string]struct{}
 	swarmDeltaMu      sync.Mutex
 	swarmDeltaDigests map[string][32]byte
-	devicePrefsMu     sync.Mutex
-	devicePrefsLoaded bool
-	devicePrefs       DevicePreferencesDocument
-	creation            creationRuntime
+	configMu              sync.Mutex
+	meshProfileLoaded     bool
+	meshProfile           MeshProfile
+	nodeConfigLoaded      bool
+	nodeConfig            NodeConfig
+	nodeSecretsLoaded     bool
+	nodeSecrets           nodeSecretsFile
+	workspaceLayoutLoaded bool
+	workspaceLayout       WorkspaceLayoutDocument
+	onMeshProfileUpdated  func(MeshProfile)
+	creation              creationRuntime
 	stopping            bool
 	shutdownCh          chan struct{}
 	stopOnce            sync.Once
@@ -384,6 +396,7 @@ type Server struct {
 	exitEmptyOverrides  exitEmptyTiming
 
 	ryugiUpdateRequests chan struct{}
+	ryugiIdleSignals    chan struct{}
 	ryugiUpdateContext  context.Context
 	ryugiUpdateCancel   context.CancelFunc
 }
@@ -397,20 +410,26 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		logger = log.New(os.Stderr, "", log.LstdFlags)
 	}
 	exePath, _ := os.Executable()
-	hostID, err := loadOrCreateHostID(resolved.StateDir)
+	db, err := kongdb.OpenStateDir(resolved.StateDir)
 	if err != nil {
 		return nil, err
 	}
+	idRow, _, err := ensureNodeIdentity(db)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	hostID := idRow.HostID
 
 	s := &Server{
+		db:              db,
 		cfg:             resolved,
 		hostID:          hostID,
 		instanceID:      randomHex(16),
 		responsiblePath: exePath,
 		startedAt:       time.Now().UTC(),
 		logger:          logger,
-		compat:          defaultCompatGraph,
-		hosts:           newHostStore(resolved.StateDir),
+		hosts:           newHostStoreWithDB(resolved.StateDir, db),
 		tickets:         newDataTicketStore(),
 		configGen:       1,
 		stateRev:        1,
@@ -425,13 +444,12 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		connSubs:        make(map[*controlConn]map[string]struct{}),
 		shutdownCh:      make(chan struct{}),
 	}
-	if rs, rErr := mesh.NewRosterStore(filepath.Join(resolved.StateDir, "mesh-roster.json")); rErr == nil {
-		s.meshRoster = rs
-	}
 	if err := s.loadPersistentState(); err != nil {
+		_ = db.Close()
 		return nil, err
 	}
 	if err := s.loadServerSettings(); err != nil {
+		_ = db.Close()
 		return nil, err
 	}
 	s.resources = resourcediag.New(resolved.StateDir, s.localResourceUIPIDs, func(err error) {
@@ -449,6 +467,7 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		recordResource = s.resources.Record
 	}
 	agentSvc, err := agentsvc.New(agentsvc.Options{
+		DB:                     db,
 		ResourceEvent:          recordResource,
 		ResourceMarkers:        markers,
 		ResourceToolHelper:     exePath,
@@ -467,16 +486,37 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 			if s.liveActivity != nil {
 				s.liveActivity.NotifyIndex(wireSnap)
 			}
+			if s.extMgr != nil && s.extMgr.IsWaitingForRyugiUpdate() && s.agent != nil && s.agent.ActiveTurnCount() == 0 {
+				s.signalRyugiIdle()
+			}
 		},
 		OnSessionArchived: func(sessionID string) {
 			s.dropSessionSubscribers(sessionID)
 			if s.terms != nil {
 				s.terms.CloseByAgentSession(sessionID)
 			}
+			if s.extMgr != nil {
+				s.extMgr.StopSessionMonitors(sessionID)
+			}
 		},
 		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+			if s.overlays != nil && ev.Item != nil && ev.Item.Kind == "user" {
+				tmp := []agentsvc.TurnItem{*ev.Item}
+				s.overlays.HydrateTurnItems(ev.SessionID, tmp)
+				if len(tmp[0].ExtensionOverlays) > 0 {
+					ev.Item = &tmp[0]
+					if ev.Item.ID != "" {
+						if ov := ev.Item.ExtensionOverlays[TranslationPluginID]; ov != nil {
+							_ = s.overlays.Put(TranslationPluginID, ev.SessionID, ev.Item.ID, "", *ov)
+						}
+					}
+				}
+			}
 			s.emitAgentSessionEvent(ev)
 			s.handleAgentSessionEventForCreation(ev)
+			if s.translator != nil {
+				s.translator.ObserveSessionEvent(ev)
+			}
 			if s.liveActivity != nil {
 				s.liveActivity.NotifySessionEvent(ev)
 			}
@@ -535,12 +575,20 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 			s.broadcastAllLocked("agent_scheduled_tasks_changed", res)
 			s.mu.Unlock()
 		},
+		OnDraftChanged: func(ev agentsvc.DraftEvent) {
+			s.mu.Lock()
+			s.broadcastAllLocked("draft_changed", ev)
+			s.mu.Unlock()
+		},
 		WebhookBaseURLFunc: s.scheduledTaskWebhookBaseURL,
+		Locale:             s.currentLocale,
 	})
 	if err != nil {
+		_ = db.Close()
 		return nil, err
 	}
 	s.agent = agentSvc
+	s.applyMeshProfileSideEffects(s.MeshProfileSnapshot())
 	s.lastWireIndex = agentsvc.ProjectIndexForWire(agentSvc.Index())
 	s.lastWireMaxRev = s.lastWireIndex.Revision
 	s.hasLastWireIndex = true
@@ -599,17 +647,86 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 	if s.protection != nil {
 		s.terms.ConfigureToolLaunch(s.resourceTerminalCommand, s.resources.RecordToolLimitExit)
 	}
-	s.registerResourceProtectionMethods()
-	s.registerTerminalMethods()
-	s.wireWorktreeRuntime()
-	s.registerWorktreeMethods()
-	s.registerHostMethods()
-	s.registerFSMethods()
-	s.registerSSHMethods()
-	s.registerP2PMethods()
-	s.registerDevicePrefsMethods()
+	for _, mod := range []ServerModule{
+		newFuncServerModule("resource_protection", func(srv *Server) error { srv.registerResourceProtectionMethods(); return nil }, nil),
+		newFuncServerModule("terminal", func(srv *Server) error { srv.registerTerminalMethods(); return nil }, nil),
+		newFuncServerModule("worktree", func(srv *Server) error { srv.wireWorktreeRuntime(); srv.registerWorktreeMethods(); return nil }, nil),
+		newFuncServerModule("hosts", func(srv *Server) error { srv.registerHostMethods(); return nil }, nil),
+		newFuncServerModule("fs", func(srv *Server) error { srv.registerFSMethods(); return nil }, nil),
+		newFuncServerModule("ssh", func(srv *Server) error { srv.registerSSHMethods(); return nil }, nil),
+		newFuncServerModule("p2p", func(srv *Server) error { srv.registerP2PMethods(); return nil }, nil),
+		newFuncServerModule("config", func(srv *Server) error { srv.registerConfigMethods(); return nil }, nil),
+		newFuncServerModule("drafts", func(srv *Server) error { srv.registerDraftMethods(); return nil }, nil),
+	} {
+		_ = s.RegisterModule(mod)
+	}
+	s.peerHub = newPeerHub(s)
+	s.translator = newTranslatePlugin(s)
+	if s.agent != nil {
+		s.agent.SetWorktreeTurnDispatcher(func(ctx context.Context, sessionID, prompt string, opts agentsvc.TurnOptions) error {
+			if s.translator != nil {
+				origPrompt := prompt
+				var transformed bool
+				prompt, transformed = s.translator.BeforeTurnSend(ctx, sessionID, opts.Engine, prompt, opts.SkipTranslation)
+				if transformed && strings.TrimSpace(opts.TitleSeed) == "" {
+					opts.TitleSeed = origPrompt
+				}
+			}
+			_, _, err := s.agent.StartTurnWithOptions(ctx, sessionID, prompt, opts)
+			return err
+		})
+	}
+	s.onMeshProfileUpdated = func(p MeshProfile) {
+		if s.peerHub != nil {
+			s.peerHub.BroadcastMeshProfile(p)
+		}
+	}
+	_ = s.RegisterModule(newFuncServerModule("peer", func(srv *Server) error { srv.registerPeerMethods(); return nil }, func() error {
+		if s.peerHub != nil {
+			s.peerHub.Stop()
+		}
+		return nil
+	}))
+	_ = s.RegisterModule(newFuncServerModule("translation", func(srv *Server) error { srv.registerTranslationMethods(); return nil }, nil))
+	s.loopbackTickets = newLoopbackTicketStore()
+	_ = s.RegisterModule(newFuncServerModule("workspace_ports", func(srv *Server) error { srv.registerWorkspacePortMethods(); return nil }, nil))
+	_ = s.RegisterModule(newFuncServerModule("node_proxy", func(srv *Server) error { srv.registerNodeProxyMethods(); return nil }, nil))
 	s.liveActivity = newLiveActivityPusher(s)
-	s.registerLiveActivityMethods()
+	_ = s.RegisterModule(newFuncServerModule("live_activity", func(srv *Server) error { srv.registerLiveActivityMethods(); return nil }, func() error {
+		if s.liveActivity != nil {
+			s.liveActivity.Close()
+		}
+		return nil
+	}))
+	s.deviceTickets = newDeviceHubTicketStore()
+	if devSvc, dErr := devicesvc.NewService(devicesvc.ServiceOptions{
+		StateDir: resolved.StateDir,
+		DB:       db,
+		Logger:   logger,
+		BaseEnvFunc: func() []string {
+			env := os.Environ()
+			if merged := strings.TrimSpace(agentSvc.MergedRuntimePath(context.Background())); merged != "" {
+				for i, entry := range env {
+					if k, _, ok := strings.Cut(entry, "="); ok && (k == "PATH" || (runtime.GOOS == "windows" && strings.EqualFold(k, "PATH"))) {
+						env[i] = k + "=" + merged
+						return env
+					}
+				}
+				env = append(env, "PATH="+merged)
+			}
+			return env
+		},
+		OnStateChange: func(snap devicesvc.ServiceState) {
+			s.mu.Lock()
+			s.broadcastAllLocked("device_state_changed", snap)
+			s.mu.Unlock()
+		},
+	}); dErr == nil {
+		s.devices = devSvc
+		s.registerDeviceMethods()
+	} else {
+		logger.Printf("warning: failed to initialize device service: %v", dErr)
+	}
 	s.network.State = "disabled"
 	directSvc, tlsFP, err := newDirectListenerService(s)
 	if err != nil {
@@ -620,7 +737,7 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 	s.relay = newRelayClientManager(s)
 	s.network.TLSFingerprint = tlsFP
 	s.tailnet = newTailnetService(s)
-	s.pairing = newPairingService(s.cfg.ServerDir())
+	s.pairing = newPairingService(s.cfg.StateDir)
 	remoteHostEnv := RemoteHostEnvironment{}
 	if resolved.RemoteHostEnv != nil {
 		remoteHostEnv = *resolved.RemoteHostEnv
@@ -677,12 +794,13 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		return nil, err
 	}
 	s.extMgr = extMgr
-	if overlayStore, oErr := NewOverlayStore(filepath.Join(resolved.ExtensionsDataDir(), "overlays"), defaultOverlayMaxEntries); oErr == nil {
+	if overlayStore, oErr := NewOverlayStore(resolved.StateDir, defaultOverlayMaxEntries); oErr == nil {
 		s.overlays = overlayStore
 	} else {
 		logger.Printf("warning: failed to initialize overlay store: %v", oErr)
 	}
 	s.ryugiUpdateRequests = make(chan struct{}, 1)
+	s.ryugiIdleSignals = make(chan struct{}, 1)
 	s.ryugiUpdateContext, s.ryugiUpdateCancel = context.WithCancel(context.Background())
 	agentSvc.SetExtensionBridge(extMgr)
 	s.registerExtensionMethods()
@@ -813,8 +931,7 @@ func (s *Server) validateSocketOwnership() error {
 	if sameStateDir(filepath.Dir(sock), dir) {
 		return nil
 	}
-	short := filepath.Join(os.TempDir(), "kong-"+sha256Hex(dir)[:16]+".sock")
-	if sock == short {
+	if DiscoverySocketMatchesStateDir(sock, dir) && (strings.HasPrefix(filepath.Base(sock), "kong-") || strings.HasPrefix(filepath.Base(sock), "k-")) {
 		return nil
 	}
 	return fmt.Errorf("refusing to listen on %s: %w (state dir %q)", sock, ErrForeignServer, dir)
@@ -856,11 +973,13 @@ func (s *Server) Run(ctx context.Context) error {
 	mux.HandleFunc("/api/help", s.handleHTTPHelp)
 	mux.HandleFunc("/llms.txt", s.handleHTTPLLMsTxt)
 	mux.HandleFunc("/api/pair/exchange", s.handlePairExchange)
-	mux.HandleFunc("/api/icloud/exchange", s.handleICloudExchange)
 	mux.HandleFunc("/api/fs/upload", s.handleFSUploadBinary)
 	mux.HandleFunc("/api/fs/download", s.handleFSDownloadBinary)
 	mux.HandleFunc("/api/fs/image", s.handleFSImagePreview)
 	mux.HandleFunc("/api/hooks/", s.handleScheduledTaskWebhook)
+	mux.HandleFunc("/api/device-hub/", s.handleDeviceHubHTTP)
+	mux.HandleFunc("/api/node/loopback/", s.handleNodeLoopbackHTTP)
+	mux.HandleFunc("/api/mesh/node/", s.handleMeshNodeProxyHTTP)
 	mux.HandleFunc("/ext/", s.handleExtHTTP)
 	mux.HandleFunc("/", http.NotFound)
 	s.registerManagementRoutes(mux)
@@ -925,7 +1044,7 @@ func (s *Server) Run(ctx context.Context) error {
 				Endpoint:  "tailnet-serve://unix" + sockPath,
 				Addresses: []string{sockPath},
 				Transport: "tailnet-serve",
-				Admission: AdmissionTailscaleOwner,
+				Admission: AdmissionTailscale,
 			})
 
 		case strings.HasPrefix(extra, "tailnet://"):
@@ -947,60 +1066,8 @@ func (s *Server) Run(ctx context.Context) error {
 				Endpoint:  "tailnet://" + tLn.Addr().String(),
 				Addresses: []string{tLn.Addr().String()},
 				Transport: "tailnet",
-				Admission: AdmissionTailscaleOwner,
+				Admission: AdmissionTailscale,
 			})
-
-		case strings.HasPrefix(extra, "login-server://"):
-			rest := strings.TrimPrefix(extra, "login-server://")
-			if strings.HasPrefix(rest, "unix/") || strings.HasPrefix(rest, "/") {
-				sockPath, pErr := parseExtraUnixPath(rest)
-				if pErr != nil {
-					s.mu.Unlock()
-					closeBound()
-					return fmt.Errorf("extra-listen %s: %w", extra, pErr)
-				}
-				uLn, lErr := listenPrivateUnixSocket(sockPath)
-				if lErr != nil {
-					s.mu.Unlock()
-					closeBound()
-					return fmt.Errorf("extra-listen %s: %w", extra, lErr)
-				}
-				bound = append(bound, boundListener{
-					ln:          uLn,
-					connKind:    "unix",
-					cleanupPath: sockPath,
-					handler: s.remoteServeHandler(func(r *http.Request) (Principal, error) {
-						return VerifyLoginServerRequest(r, principalFromContext(r.Context()), "login-server-unix", s.loginServerSecret(), time.Now())
-					}),
-				})
-				s.listeners = append(s.listeners, ListenerInfo{
-					Endpoint:  "login-server://unix" + sockPath,
-					Addresses: []string{sockPath},
-					Transport: "login-server",
-					Admission: AdmissionLoginServer,
-				})
-			} else {
-				addr := strings.TrimPrefix(rest, "tcp://")
-				tLn, lErr := net.Listen("tcp", addr)
-				if lErr != nil {
-					s.mu.Unlock()
-					closeBound()
-					return fmt.Errorf("extra-listen %s: %w", extra, lErr)
-				}
-				bound = append(bound, boundListener{
-					ln:       tLn,
-					connKind: "tcp",
-					handler: s.remoteServeHandler(func(r *http.Request) (Principal, error) {
-						return VerifyLoginServerRequest(r, principalFromContext(r.Context()), "login-server-tcp", s.loginServerSecret(), time.Now())
-					}),
-				})
-				s.listeners = append(s.listeners, ListenerInfo{
-					Endpoint:  "login-server://" + tLn.Addr().String(),
-					Addresses: []string{tLn.Addr().String()},
-					Transport: "login-server",
-					Admission: AdmissionLoginServer,
-				})
-			}
 
 		default:
 			addr := strings.TrimPrefix(extra, "tcp://")
@@ -1044,10 +1111,8 @@ func (s *Server) Run(ctx context.Context) error {
 	defer s.relay.Close()
 	defer s.p2p.Close()
 	defer s.closeMDNS()
-	defer s.stopLANDiscovery()
 	defer s.tailnet.Close()
 	s.reconcileDirectAndAddresses()
-	s.startLANDiscovery(ctx)
 	if s.settings.TailscaleEnabled && s.settings.TailscaleMode != "off" {
 		v := s.settings
 		go func() {
@@ -1082,6 +1147,11 @@ func (s *Server) Run(ctx context.Context) error {
 
 	s.signalReady()
 	s.startMeshRegistrar(ctx)
+	s.startTailscaleAutoMesh(ctx)
+	if s.peerHub != nil {
+		s.peerHub.Start(ctx)
+		defer s.peerHub.Stop()
+	}
 	ryugiUpdateDone := make(chan struct{})
 	go func() {
 		defer close(ryugiUpdateDone)
@@ -1121,9 +1191,11 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}
 
+	s.triggerShutdown()
 	s.ryugiUpdateCancel()
 	<-ryugiUpdateDone
 	s.closeAllConnections()
+	s.stopTailscaleAutoMesh()
 	s.stopMeshRegistrar()
 	s.shutdownCreation()
 	if s.terms != nil {
@@ -1149,15 +1221,17 @@ func (s *Server) Run(ctx context.Context) error {
 			_ = os.Remove(b.cleanupPath)
 		}
 	}
+	if s.overlays != nil {
+		_ = s.overlays.Close()
+	}
+	if s.pairing != nil && s.pairing.db != nil {
+		_ = s.pairing.db.Close()
+	}
+	if s.db != nil {
+		_ = s.db.Close()
+	}
 	s.cleanupRuntimeFiles()
 	return exitErr
-}
-
-func (s *Server) loginServerSecret() string {
-	if sec := strings.TrimSpace(s.cfg.LoginServerSecret); sec != "" {
-		return sec
-	}
-	return strings.TrimSpace(os.Getenv(EnvLoginServerSecret))
 }
 
 func parseExtraUnixPath(raw string) (string, error) {
@@ -1201,13 +1275,13 @@ func (s *Server) withBearerUpgrade(next http.Handler) http.Handler {
 		if p.Kind == "anonymous" && s.pairing != nil {
 			if tok, fromCookie := extractBearerOrSessionCookie(r); tok != "" {
 				if !fromCookie || r.Method == http.MethodGet || r.Method == http.MethodHead || checkWebSocketOrigin(r, s.cfg.WebSocketOriginPatterns) {
-					if cred, ok := s.pairing.authenticateInfo(tok); ok {
+					if cred, ok := s.pairing.markAuthenticated(tok); ok {
 						disp := cred.Label
 						if disp == "" {
 							disp = "paired:" + cred.ID[:8]
 						}
 						p = Principal{
-							Kind:           "paired_bearer",
+							Kind:           PrincipalKindExternal,
 							Admission:      AdmissionPairedBearer,
 							Transport:      p.Transport,
 							Path:           p.Path,
@@ -1234,11 +1308,20 @@ func (s *Server) triggerShutdown() {
 		if s.liveActivity != nil {
 			s.liveActivity.Close()
 		}
+		if s.devices != nil {
+			shCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			s.devices.CloseAll(shCtx)
+			cancel()
+		}
 		if s.extMgr != nil {
 			shCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			s.extMgr.ShutdownAll(shCtx)
 			cancel()
 		}
+		if s.peerHub != nil {
+			s.peerHub.Stop()
+		}
+		s.closeModules()
 		close(s.shutdownCh)
 	})
 }
@@ -1290,27 +1373,28 @@ func (s *Server) signalReady() {
 }
 
 func (s *Server) checkAdmission(p Principal) bool {
-	if p.Transport == "internal" {
+	if isPrincipalLocal(p) {
 		return true
 	}
-	switch p.Kind {
-	case "peer":
-		return p.UID != nil && *p.UID == os.Getuid()
-	case "tailscale_owner":
+	if isPrincipalExternal(p) {
+		if p.Admission == AdmissionTailscale && p.PairedClientID == "" {
+			s.mu.Lock()
+			serverTagged := len(s.network.Tags) > 0 || strings.TrimSpace(s.settings.AdvertiseTags) != ""
+			restrict := s.settings.RestrictAccount
+			allowMembers := s.settings.AllowTailnetMembers
+			ownerLogin := s.network.LoginName
+			s.mu.Unlock()
+			if !serverTagged && restrict {
+				if ownerLogin != "" && !strings.EqualFold(p.TailnetLogin, ownerLogin) {
+					return false
+				}
+			} else if !allowMembers && ownerLogin != "" && !strings.EqualFold(p.TailnetLogin, ownerLogin) {
+				return false
+			}
+		}
 		return true
-	case "tailscale_identified":
-		s.mu.Lock()
-		serverTagged := len(s.network.Tags) > 0 || strings.TrimSpace(s.settings.AdvertiseTags) != ""
-		allowMembers := s.settings.AllowTailnetMembers && (!s.settings.RestrictAccount || serverTagged)
-		s.mu.Unlock()
-		return allowMembers
-	case "paired_bearer":
-		return p.PairedClientID != ""
-	case "login_server":
-		return p.LoginUser != ""
-	default:
-		return s.cfg.AllowAnonymous
 	}
+	return s.cfg.AllowAnonymous
 }
 
 func (s *Server) samePrincipalIdentity(a, b Principal) bool {
@@ -1318,9 +1402,12 @@ func (s *Server) samePrincipalIdentity(a, b Principal) bool {
 		return false
 	}
 	switch a.Kind {
-	case "peer":
+	case "peer", PrincipalKindLocal:
 		return a.UID != nil && b.UID != nil && *a.UID == *b.UID && a.Transport == b.Transport
-	case "tailscale_owner", "tailscale_identified":
+	case PrincipalKindExternal, "paired_bearer", "tailscale_owner", "tailscale_identified":
+		if a.PairedClientID != "" || b.PairedClientID != "" {
+			return a.PairedClientID != "" && a.PairedClientID == b.PairedClientID
+		}
 		if (a.TailnetUserID == 0 && a.TailnetLogin == "") ||
 			(b.TailnetUserID == 0 && b.TailnetLogin == "") {
 			return a.TailnetNode != "" && a.TailnetNode == b.TailnetNode
@@ -1332,10 +1419,6 @@ func (s *Server) samePrincipalIdentity(a, b Principal) bool {
 			return a.TailnetLogin != "" && a.TailnetLogin == b.TailnetLogin
 		}
 		return a.TailnetNode != "" && a.TailnetNode == b.TailnetNode
-	case "paired_bearer":
-		return a.PairedClientID != "" && a.PairedClientID == b.PairedClientID
-	case "login_server":
-		return a.LoginUser != "" && a.LoginUser == b.LoginUser
 	case "anonymous":
 		return s.cfg.AllowAnonymous
 	default:
@@ -1422,7 +1505,8 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rev, err := s.compat.Negotiate(hello)
+	// Control protocol revision negotiation (single current revision, no downgrade graph).
+	rev, err := negotiateAPIRevision(hello)
 	if err != nil {
 		s.logControlHandshakeFailure(p, "negotiate", "incompatible_api_revision", 0, WSClosePolicyViolation)
 		_ = ws.CloseWithStatus(WSClosePolicyViolation, err.Error())
@@ -1474,7 +1558,7 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 	s.sawClient = true
 	s.emptySince = time.Time{}
 
-	cc := newControlConn(ws, rev, s.compat, p, cl, hello.Features...)
+	cc := newControlConn(ws, rev, p, cl, hello.Features...)
 	cc.logger = s.logger
 	cl.ActiveConn = cc
 	s.mu.Unlock()
@@ -1494,8 +1578,8 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 		},
 		Features:          s.welcomeFeatures(),
 		APIRevision:       rev,
-		APIServerRevision: s.compat.MaxRev,
-		APIMinRevision:    s.compat.MinRev,
+		APIServerRevision: CurrentAPIRevision,
+		APIMinRevision:    MinAPIRevision,
 	}
 	welcomeBytes, _ := json.Marshal(welcome)
 	if err := ws.WriteText(welcomeBytes); err != nil {
@@ -1523,6 +1607,8 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	s.maybeWakeTailscaleAutoMeshForInboundPeer(p, hello.ClientInfo)
+
 	s.serveControlConn(cc)
 }
 
@@ -1531,9 +1617,9 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 // client can hide desktop sharing instead of failing at the first call.
 func (s *Server) welcomeFeatures() []string {
 	features := []string{
-		"moejs_plugins", "moejs_scripts", "extension_bundles", "compat_translator", "reverse_rpc",
+		"moejs_plugins", "moejs_scripts", "extension_bundles", "reverse_rpc",
 		"permessage_deflate", "data_tickets", "hosts_overlay", "workspace_fs",
-		FeatureChunkedMessages, FeatureAgentIndexDelta,
+		FeatureChunkedMessages, FeatureAgentIndexDelta, FeatureMeshRouting,
 	}
 	if s.remoteHost != nil {
 		features = append(features, FeatureRemoteHostV1, FeatureRemoteHostPermissionsV1)
@@ -1732,6 +1818,9 @@ func (s *Server) isOrderedMethod(method string) bool {
 
 func (s *Server) onControlConnExit(cc *controlConn, cleanClose bool) {
 	s.detachAllAgentSessions(cc)
+	if s.peerHub != nil {
+		s.peerHub.DetachAllForConn(cc)
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1803,22 +1892,17 @@ func (s *Server) executeRequest(ctx context.Context, cc *controlConn, req contro
 	watermark := cc.currentSeq()
 
 	payload := req.Payload
-	if cc.compat != nil {
-		var compatErr *APIError
-		payload, compatErr = cc.compat.UpgradeRequest(cc.rev, req.Method, payload)
-		if compatErr != nil {
-			s.logRequestFailure(cc, req, "request_compat", "", compatErr.Code, compatErr.Status)
-			s.sendResponse(cc, req, ResponseMessage{
-				Type:  "response",
-				ID:    req.ID,
-				Seq:   watermark,
-				Error: compatErr,
-			})
-			return
-		}
-	}
 
-	resPayload, apiErr := s.dispatchMethod(ctx, cc, cc.principal, req.Method, payload)
+	var resPayload json.RawMessage
+	var apiErr *APIError
+	if !s.IsLocalNodeID(req.NodeID) {
+		forwardReq := req.RequestMessage
+		forwardReq.Payload = payload
+		resPayload, apiErr = s.peerHub.RouteRequest(ctx, cc, forwardReq)
+	} else {
+		effectivePrincipal := effectivePrincipalForRequest(cc.principal, req.RequestMessage)
+		resPayload, apiErr = s.dispatchMethod(ctx, cc, effectivePrincipal, req.Method, payload)
+	}
 	if apiErr != nil {
 		reason := ""
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -1833,9 +1917,6 @@ func (s *Server) executeRequest(ctx context.Context, cc *controlConn, req contro
 		})
 		return
 	}
-	if cc.compat != nil {
-		resPayload = cc.compat.DowngradeResponse(cc.rev, req.Method, resPayload)
-	}
 	if len(resPayload) == 0 {
 		resPayload = json.RawMessage("{}")
 	}
@@ -1848,6 +1929,32 @@ func (s *Server) executeRequest(ctx context.Context, cc *controlConn, req contro
 	if shutdownAfterResponse {
 		go s.triggerShutdown()
 	}
+}
+
+// negotiateAPIRevision enforces the supported control protocol revision range
+// [MinAPIRevision, CurrentAPIRevision] without a multi-step downgrade graph.
+func negotiateAPIRevision(hello HelloMessage) (int, error) {
+	clientMax := 0
+	if hello.APIRevision != nil {
+		clientMax = *hello.APIRevision
+	}
+	clientMin := 0
+	if hello.APIMinRevision != nil {
+		clientMin = *hello.APIMinRevision
+	}
+	if clientMin < 0 || clientMax < clientMin {
+		return 0, fmt.Errorf("invalid API revision range [%d..%d]", clientMin, clientMax)
+	}
+	if clientMax < MinAPIRevision {
+		return 0, fmt.Errorf("no common API revision: client speaks %d..%d, server requires >= %d (update client)", clientMin, clientMax, MinAPIRevision)
+	}
+	if clientMin > CurrentAPIRevision {
+		return 0, fmt.Errorf("no common API revision: client requires >= %d, server speaks %d..%d (update server)", clientMin, MinAPIRevision, CurrentAPIRevision)
+	}
+	if clientMax < CurrentAPIRevision {
+		return clientMax, nil
+	}
+	return CurrentAPIRevision, nil
 }
 
 func sameUID(a, b *int) bool {

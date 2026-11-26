@@ -103,29 +103,15 @@ func tlsConfigForEndpoint(base *tls.Config, pinnedFP, serverName string) *tls.Co
 	return cfg
 }
 
-func loadOrCreateMeshTLS(serverDir string) (tls.Certificate, string, error) {
-	if err := os.MkdirAll(serverDir, 0o700); err != nil {
-		return tls.Certificate{}, "", err
-	}
-	certPath := filepath.Join(serverDir, "mesh-tls.crt")
-	keyPath := filepath.Join(serverDir, "mesh-tls.key")
-
-	if certPEM, err := os.ReadFile(certPath); err == nil {
-		if keyPEM, kErr := os.ReadFile(keyPath); kErr == nil {
-			if cert, fp, pErr := parseTLSCertificateWithFP(certPEM, keyPEM); pErr == nil {
-				return cert, fp, nil
-			}
-		}
-	}
-
+func generateMeshTLSKeyPair() ([]byte, []byte, tls.Certificate, string, error) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return nil, nil, tls.Certificate{}, "", err
 	}
 	serialLimit := new(big.Int).Lsh(big.NewInt(1), 128)
 	serial, err := rand.Int(rand.Reader, serialLimit)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return nil, nil, tls.Certificate{}, "", err
 	}
 	now := time.Now().Add(-time.Hour)
 	tmpl := x509.Certificate{
@@ -139,22 +125,19 @@ func loadOrCreateMeshTLS(serverDir string) (tls.Certificate, string, error) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return nil, nil, tls.Certificate{}, "", err
 	}
 	keyDER, err := x509.MarshalECPrivateKey(priv)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return nil, nil, tls.Certificate{}, "", err
 	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-
-	if err := writeFileAtomic(certPath, certPEM, 0o600); err != nil {
-		return tls.Certificate{}, "", err
+	cert, fp, err := parseTLSCertificateWithFP(certPEM, keyPEM)
+	if err != nil {
+		return nil, nil, tls.Certificate{}, "", err
 	}
-	if err := writeFileAtomic(keyPath, keyPEM, 0o600); err != nil {
-		return tls.Certificate{}, "", err
-	}
-	return parseTLSCertificateWithFP(certPEM, keyPEM)
+	return certPEM, keyPEM, cert, fp, nil
 }
 
 func parseTLSCertificateWithFP(certPEM, keyPEM []byte) (tls.Certificate, string, error) {

@@ -65,14 +65,14 @@ func parseLeadingGlobalFlags(args []string) (cliTarget, []string, bool) {
 
 func isCLIGroup(cmd string) bool {
 	switch cmd {
-	case "server", "api", "plugin", "hosts", "login-server", "relay", "inspect", "creation", "update", "state", "__internal":
+	case "server", "api", "plugin", "hosts", "relay", "inspect", "creation", "update", "state", "__internal":
 		return true
 	default:
 		return false
 	}
 }
 
-// Run dispatches server, api, plugin, hosts, login-server, creation, inspect, state, and __internal CLI subcommands
+// Run dispatches server, api, plugin, hosts, creation, inspect, state, and __internal CLI subcommands
 // and returns whether args matched.
 func Run(args []string) (bool, int) {
 	if os.Getenv(sshaskpass.EnvInternalMode) == "askpass" {
@@ -105,14 +105,10 @@ func Run(args []string) (bool, int) {
 		return true, dispatchPluginGroup(target, rest[1:])
 	case "hosts":
 		return true, dispatchHostsGroup(target, rest[1:])
-	case "login-server":
-		return true, runLoginServerCommand(rest[1:])
 	case "relay":
 		return true, dispatchRelayGroup(rest[1:])
 	case "update":
 		return true, dispatchUpdateGroup(target, rest[1:])
-	case "state":
-		return true, dispatchStateGroup(rest[1:])
 	case "inspect":
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -312,7 +308,6 @@ func printServerUsage(w io.Writer) {
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] hosts   <list|add|remove|check> [flags]")
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] plugin  <list|reload> [flags]")
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] api     <list|call|llms> [flags]")
-	fmt.Fprintln(w, "  Kong login-server [flags]")
 	fmt.Fprintln(w, "  Kong creation <pack-source|bootstrap|toolchain-setup|verify-and-build|status> [flags]")
 	fmt.Fprintln(w, "  Kong inspect  <status|config|store|logs> [flags]")
 }
@@ -324,25 +319,13 @@ func runServerCommand(args []string) int {
 	exitEmpty := fs.Bool("exit-empty", false, "exit when all clients disconnect")
 	allowAnon := fs.Bool("allow-anonymous", false, "allow anonymous connections on extra TCP listeners")
 	tailscaledSock := fs.String("tailscaled-socket", "", "override host tailscaled Unix socket path")
-	loginSecret := fs.String("login-server-secret", "", "shared HMAC secret for login-server:// listeners")
-	loginSecretFile := fs.String("login-server-secret-file", "", "path to file containing shared HMAC secret for login-server:// listeners")
 	ui := fs.Bool("ui", false, "run the hidden menu-bar UI that owns screen sharing and permission guides")
 	var extra stringSliceFlag
 	var originPatterns stringSliceFlag
-	fs.Var(&extra, "extra-listen", "additional listener (tcp://, tailnet://, tailnet-serve://unix/..., login-server://...)")
+	fs.Var(&extra, "extra-listen", "additional listener (tcp://, tailnet://, tailnet-serve://unix/...)")
 	fs.Var(&originPatterns, "websocket-origin-pattern", "allowed Origin host glob pattern for WebSocket upgrades")
 	if err := fs.Parse(args); err != nil {
 		return 2
-	}
-
-	resolvedSecret := strings.TrimSpace(*loginSecret)
-	if *loginSecretFile != "" {
-		b, err := os.ReadFile(*loginSecretFile)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "read --login-server-secret-file: %v\n", err)
-			return 2
-		}
-		resolvedSecret = strings.TrimSpace(string(b))
 	}
 
 	cfg := kongd.Config{
@@ -352,7 +335,6 @@ func runServerCommand(args []string) int {
 		AllowAnonymous:          *allowAnon,
 		ExitEmpty:               *exitEmpty,
 		TailscaledSocket:        *tailscaledSock,
-		LoginServerSecret:       resolvedSecret,
 		RemoteHostFactory:       remotehostsvc.New,
 	}
 	if *listen != "" {
@@ -1322,72 +1304,6 @@ func callControlWithTarget(stateDir, serverSelector, method string, payload any)
 		_ = enc.Encode(pretty)
 	} else {
 		fmt.Println(string(raw))
-	}
-	return 0
-}
-
-func runLoginServerCommand(args []string) int {
-	fs := flag.NewFlagSet("login-server", flag.ContinueOnError)
-	listen := fs.String("listen", "127.0.0.1:8422", "HTTP listen address for the login-server gateway")
-	upstream := fs.String("upstream", "", "kongd login-server endpoint (unix:///path/to.sock or tcp://127.0.0.1:port)")
-	secret := fs.String("secret", "", "shared HMAC-SHA256 secret (or KONG_LOGIN_SERVER_SECRET)")
-	secretFile := fs.String("secret-file", "", "path to file containing shared HMAC-SHA256 secret")
-	trustedHeader := fs.String("trusted-user-header", "", "upstream SSO reverse proxy user header (e.g. X-Forwarded-Email)")
-	trustedDisplay := fs.String("trusted-display-header", "", "upstream SSO reverse proxy display name header")
-	var staticTokens stringSliceFlag
-	fs.Var(&staticTokens, "static-token", "grant static bearer/cookie token in user=token form (repeatable)")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if strings.TrimSpace(*upstream) == "" {
-		fmt.Fprintln(os.Stderr, "kong login-server: --upstream is required")
-		return 2
-	}
-
-	resolvedSecret := strings.TrimSpace(*secret)
-	if resolvedSecret == "" {
-		resolvedSecret = strings.TrimSpace(os.Getenv(kongd.EnvLoginServerSecret))
-	}
-	if *secretFile != "" {
-		b, err := os.ReadFile(*secretFile)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "kong login-server: read --secret-file: %v\n", err)
-			return 2
-		}
-		resolvedSecret = strings.TrimSpace(string(b))
-	}
-
-	tokMap := make(map[string]string, len(staticTokens))
-	for _, entry := range staticTokens {
-		parts := strings.SplitN(entry, "=", 2)
-		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
-			fmt.Fprintf(os.Stderr, "kong login-server: invalid --static-token (expected user=token)\n")
-			return 2
-		}
-		tokMap[strings.TrimSpace(parts[1])] = strings.TrimSpace(parts[0])
-	}
-
-	gw, err := kongd.NewLoginServerGateway(kongd.LoginServerGatewayOptions{
-		UpstreamEndpoint:     *upstream,
-		Secret:               resolvedSecret,
-		StaticTokens:         tokMap,
-		TrustedUserHeader:    *trustedHeader,
-		TrustedDisplayHeader: *trustedDisplay,
-	})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "kong login-server: %v\n", err)
-		return 1
-	}
-
-	srv := &http.Server{
-		Addr:              *listen,
-		Handler:           gw,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	log.Printf("kong login-server listening addr=%s upstream=%s", *listen, *upstream)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		fmt.Fprintf(os.Stderr, "kong login-server: %v\n", err)
-		return 1
 	}
 	return 0
 }

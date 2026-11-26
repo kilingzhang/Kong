@@ -296,6 +296,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 				Skills          []agentsvc.SkillInput      `json:"skills"`
 				Mentions        []agentsvc.MentionInput    `json:"mentions"`
 				ExtraContext    string                     `json:"extra_context"`
+				SkipTranslation bool                       `json:"skip_translation,omitempty"`
 			} `json:"initial_turn"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
@@ -324,9 +325,13 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 				Strategy: *in.WorkspaceStrategy,
 			}
 			if in.InitialTurn != nil {
+				effEngine := strings.TrimSpace(in.InitialTurn.Engine)
+				if effEngine == "" {
+					effEngine = strings.TrimSpace(in.Engine)
+				}
 				launchOpts.InitialPrompt = in.InitialTurn.Prompt
 				launchOpts.InitialTurnOpts = agentsvc.TurnOptions{
-					Engine:          in.InitialTurn.Engine,
+					Engine:          effEngine,
 					Model:           in.InitialTurn.Model,
 					ReasoningEffort: in.InitialTurn.ReasoningEffort,
 					RuntimeMode:     strings.TrimSpace(in.InitialTurn.RuntimeMode),
@@ -340,9 +345,10 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 					Media:           in.InitialTurn.Media,
 					Skills:          in.InitialTurn.Skills,
 					Mentions:        in.InitialTurn.Mentions,
+					SkipTranslation: in.InitialTurn.SkipTranslation,
 				}
 				if extra := strings.TrimSpace(in.InitialTurn.ExtraContext); extra != "" {
-					launchOpts.InitialTurnOpts.AppendContext = append(launchOpts.InitialTurnOpts.AppendContext, extra)
+					launchOpts.InitialTurnOpts.UserTurnContext = append(launchOpts.InitialTurnOpts.UserTurnContext, extra)
 				}
 			}
 			sess, snap, err := s.agent.LaunchSessionWithWorkspace(ctx, launchOpts)
@@ -423,9 +429,21 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 				Mentions:        in.InitialTurn.Mentions,
 			}
 			if extra := strings.TrimSpace(in.InitialTurn.ExtraContext); extra != "" {
-				initTurnOpts.AppendContext = append(initTurnOpts.AppendContext, extra)
+				initTurnOpts.UserTurnContext = append(initTurnOpts.UserTurnContext, extra)
 			}
-			startedSess, turnID, err := s.agent.StartTurnWithOptions(ctx, sess.ID, in.InitialTurn.Prompt, initTurnOpts)
+			initPrompt := in.InitialTurn.Prompt
+			if s.translator != nil {
+				effEngine := strings.TrimSpace(in.InitialTurn.Engine)
+				if effEngine == "" {
+					effEngine = strings.TrimSpace(in.Engine)
+				}
+				var transformed bool
+				initPrompt, transformed = s.translator.BeforeTurnSend(ctx, sess.ID, effEngine, initPrompt, in.InitialTurn.SkipTranslation)
+				if transformed && strings.TrimSpace(initTurnOpts.TitleSeed) == "" {
+					initTurnOpts.TitleSeed = in.InitialTurn.Prompt
+				}
+			}
+			startedSess, turnID, err := s.agent.StartTurnWithOptions(ctx, sess.ID, initPrompt, initTurnOpts)
 			if err != nil {
 				rollbackEmptySession()
 				return nil, mapAgentError(err)
@@ -485,6 +503,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if s.terms != nil {
 			s.terms.CloseByAgentSession(in.SessionID)
 		}
+		if s.extMgr != nil {
+			s.extMgr.StopSessionMonitors(in.SessionID)
+		}
 		return marshalResp(map[string]any{"index": snap})
 
 	case "agent.session.pin":
@@ -515,6 +536,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		sess, snap, err := s.agent.SetSessionSettled(in.SessionID, in.Settled)
 		if err != nil {
 			return nil, mapAgentError(err)
+		}
+		if in.Settled && s.extMgr != nil {
+			s.extMgr.StopSessionMonitors(in.SessionID)
 		}
 		return marshalResp(map[string]any{
 			"session": sess,
@@ -744,6 +768,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			Skills          []agentsvc.SkillInput      `json:"skills"`
 			Mentions        []agentsvc.MentionInput    `json:"mentions"`
 			ExtraContext    string                     `json:"extra_context"`
+			SkipTranslation bool                       `json:"skip_translation,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
@@ -766,11 +791,20 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			Media:           in.Media,
 			Skills:          in.Skills,
 			Mentions:        in.Mentions,
+			SkipTranslation: in.SkipTranslation,
 		}
 		if extra := strings.TrimSpace(in.ExtraContext); extra != "" {
-			turnOpts.AppendContext = append(turnOpts.AppendContext, extra)
+			turnOpts.UserTurnContext = append(turnOpts.UserTurnContext, extra)
 		}
-		sess, turnID, err := s.agent.StartTurnWithOptions(ctx, in.SessionID, in.Prompt, turnOpts)
+		effectivePrompt := in.Prompt
+		if s.translator != nil {
+			var transformed bool
+			effectivePrompt, transformed = s.translator.BeforeTurnSend(ctx, in.SessionID, in.Engine, effectivePrompt, in.SkipTranslation)
+			if transformed && strings.TrimSpace(turnOpts.TitleSeed) == "" {
+				turnOpts.TitleSeed = in.Prompt
+			}
+		}
+		sess, turnID, err := s.agent.StartTurnWithOptions(ctx, in.SessionID, effectivePrompt, turnOpts)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
@@ -786,6 +820,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		}
 		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
 			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		}
+		if s.translator != nil {
+			in.Prompt, _ = s.translator.BeforeTurnSend(ctx, in.SessionID, in.Engine, in.Prompt, in.SkipTranslation)
 		}
 		res, err := s.agent.EnqueueTurn(ctx, in)
 		if err != nil {
@@ -851,6 +888,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		}
 		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
 			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		}
+		if s.translator != nil {
+			in.Prompt, _ = s.translator.BeforeTurnSend(ctx, in.SessionID, in.Engine, in.Prompt, in.SkipTranslation)
 		}
 		sess, turnID, steered, err := s.agent.SteerTurnDetailed(ctx, in)
 		if err != nil {
@@ -943,6 +983,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		var in struct {
 			ProjectID        string `json:"project_id"`
 			ProjectIDCamel   string `json:"projectId"`
+			Engine           string `json:"engine"`
 			ForceReload      bool   `json:"force_reload"`
 			ForceReloadCamel bool   `json:"forceReload"`
 		}
@@ -956,7 +997,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if projID == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
 		}
-		skills, err := s.agent.ListSkills(ctx, projID, in.ForceReload || in.ForceReloadCamel)
+		skills, err := s.agent.ListSkillsForEngine(ctx, projID, in.Engine, in.ForceReload || in.ForceReloadCamel)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
@@ -1067,6 +1108,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			if s.overlays != nil {
 				_ = s.overlays.DeleteSession(in.SessionID)
 			}
+			if s.extMgr != nil {
+				s.extMgr.StopSessionMonitors(in.SessionID)
+			}
 		}
 		return marshalResp(map[string]any{
 			"index":   snap,
@@ -1136,6 +1180,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			}
 			if s.overlays != nil {
 				_ = s.overlays.DeleteSession(sessionID)
+			}
+			if s.extMgr != nil {
+				s.extMgr.StopSessionMonitors(sessionID)
 			}
 		}
 		return marshalResp(map[string]any{"index": snap})

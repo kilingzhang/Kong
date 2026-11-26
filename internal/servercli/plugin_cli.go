@@ -37,8 +37,6 @@ func dispatchPluginSubcommands(target cliTarget, args []string) int {
 		return runPluginSimpleIDCmd(target, "plugin.enable", "enable", args[1:])
 	case "disable":
 		return runPluginSimpleIDCmd(target, "plugin.disable", "disable", args[1:])
-	case "rollback":
-		return runPluginSimpleIDCmd(target, "plugin.rollback", "rollback", args[1:])
 	case "doctor":
 		fs := flag.NewFlagSet("plugin doctor", flag.ContinueOnError)
 		stateDir := fs.String("state-dir", "", "state dir")
@@ -154,7 +152,7 @@ func dispatchPluginSubcommands(target cliTarget, args []string) int {
 }
 
 func printPluginUsage() {
-	fmt.Fprintln(os.Stderr, "Usage: Kong plugin <catalog|list|status|install|upgrade|rollback|enable|disable|configure|uninstall|doctor|logs|pack|reload> [args]")
+	fmt.Fprintln(os.Stderr, "Usage: Kong plugin <catalog|list|status|install|upgrade|enable|disable|configure|uninstall|doctor|logs|pack|reload> [args]")
 }
 
 func runPluginSimpleIDCmd(target cliTarget, method, sub string, args []string) int {
@@ -222,6 +220,9 @@ func runPluginDeliverEventCLI(target cliTarget, args []string) int {
 	if *sessionID != "" && ev.SessionID == "" {
 		ev.SessionID = *sessionID
 	}
+	if ev.ProviderThreadID == "" {
+		ev.ProviderThreadID = detectProviderThreadEnv()
+	}
 	if ev.Session == "" && os.Getenv("RYUGI_SESSION") != "" {
 		ev.Session = os.Getenv("RYUGI_SESSION")
 	}
@@ -266,6 +267,92 @@ func runPluginDeliverEventCLI(target cliTarget, args []string) int {
 	return 0
 }
 
+func detectProviderThreadEnv() string {
+	for _, key := range []string{
+		"ANTIGRAVITY_CONVERSATION_ID",
+		"CODEX_THREAD_ID",
+		"CODEX_SESSION_ID",
+		"CLAUDE_CODE_SESSION_ID",
+	} {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+type ryugiHookPreparePayload struct {
+	Kong             int      `json:"kong"`
+	Cwd              string   `json:"cwd,omitempty"`
+	SessionID        string   `json:"session_id,omitempty"`
+	ProviderThreadID string   `json:"provider_thread_id,omitempty"`
+	Argv             []string `json:"argv,omitempty"`
+}
+
+func parseRyugiNotifyArgv(defaultCwd string, argv []string) (cwd, kind, slug string) {
+	cwd = strings.TrimSpace(defaultCwd)
+	applyArtifactVal := func(val string) {
+		val = strings.Trim(strings.TrimSpace(val), "/")
+		if val == "" {
+			return
+		}
+		parts := strings.SplitN(val, "/", 2)
+		if len(parts) == 2 {
+			kind, slug = parts[0], parts[1]
+		} else {
+			slug = val
+		}
+	}
+	for i := 0; i < len(argv); i++ {
+		f := strings.TrimSpace(argv[i])
+		if f == "" {
+			continue
+		}
+		if strings.HasPrefix(f, "-") {
+			flagName, eqVal, hasEq := strings.Cut(f, "=")
+			switch flagName {
+			case "--artifact", "--id":
+				if hasEq {
+					applyArtifactVal(eqVal)
+				} else if i+1 < len(argv) {
+					applyArtifactVal(argv[i+1])
+					i++
+				}
+			case "--project-dir":
+				if hasEq {
+					if strings.TrimSpace(eqVal) != "" {
+						cwd = strings.TrimSpace(eqVal)
+					}
+				} else if i+1 < len(argv) {
+					if strings.TrimSpace(argv[i+1]) != "" {
+						cwd = strings.TrimSpace(argv[i+1])
+					}
+					i++
+				}
+			case "--port", "--host", "--url-host", "--format", "--section", "--sections",
+				"--status", "--kind", "--from", "--block", "--thread", "--ask", "--round",
+				"--choice", "--text", "--ryugi-session":
+				if !hasEq && i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "-") {
+					i++
+				}
+			}
+			continue
+		}
+		switch f {
+		case "artboard", "document", "whiteboard", "html", "slides", "verify", "storyboard", "report", "preview":
+			if kind == "" {
+				kind = f
+			}
+		case "start", "update", "write", "create", "open":
+		default:
+			if slug == "" {
+				slug = f
+			}
+		}
+	}
+	return cwd, kind, slug
+}
+
 func runPluginNotifyArtifactCLI(target cliTarget, args []string) int {
 	fs := flag.NewFlagSet("plugin notify-artifact", flag.ContinueOnError)
 	stateDir := fs.String("state-dir", "", "state dir")
@@ -273,41 +360,55 @@ func runPluginNotifyArtifactCLI(target cliTarget, args []string) int {
 	pluginID := fs.String("plugin", "ryugi", "plugin ID")
 	cwd := fs.String("cwd", "", "project cwd")
 	rawArgs := fs.String("args", "", "cli args")
+	prepare := fs.Bool("prepare", false, "emit hook subscription JSON for ryugi.cjs launch-prepare")
+	hookJSON := fs.String("hook-json", "", "hook subscription JSON passed to subscribe")
 	if err := fs.Parse(args); err != nil {
 		return 0
 	}
-	var kind, slug string
-	fields := strings.Fields(*rawArgs)
-	for i := 0; i < len(fields); i++ {
-		f := fields[i]
-		if strings.HasPrefix(f, "-") {
-			if (f == "--artifact" || f == "--id") && i+1 < len(fields) {
-				parts := strings.SplitN(fields[i+1], "/", 2)
-				if len(parts) == 2 {
-					kind, slug = parts[0], parts[1]
-				} else {
-					slug = fields[i+1]
-				}
-				i++
-			}
-			continue
+	if *prepare {
+		payload := ryugiHookPreparePayload{
+			Kong:             1,
+			Cwd:              strings.TrimSpace(*cwd),
+			SessionID:        strings.TrimSpace(os.Getenv("KONG_SESSION_ID")),
+			ProviderThreadID: detectProviderThreadEnv(),
+			Argv:             fs.Args(),
 		}
-		switch f {
-		case "artboard", "document", "whiteboard", "html", "slides", "verify", "storyboard":
-			if kind == "" {
-				kind = f
+		enc, _ := json.Marshal(payload)
+		fmt.Println(string(enc))
+		return 0
+	}
+
+	sessionID := strings.TrimSpace(os.Getenv("KONG_SESSION_ID"))
+	providerThreadID := detectProviderThreadEnv()
+	var argv []string
+	baseCwd := strings.TrimSpace(*cwd)
+	if strings.TrimSpace(*hookJSON) != "" {
+		var hp ryugiHookPreparePayload
+		if json.Unmarshal([]byte(*hookJSON), &hp) == nil {
+			if hp.Cwd != "" {
+				baseCwd = hp.Cwd
 			}
-		case "start", "update", "write", "create":
-		default:
-			if slug == "" {
-				slug = f
+			if sessionID == "" && hp.SessionID != "" {
+				sessionID = hp.SessionID
 			}
+			if providerThreadID == "" && hp.ProviderThreadID != "" {
+				providerThreadID = hp.ProviderThreadID
+			}
+			argv = hp.Argv
 		}
 	}
+	if len(argv) == 0 && fs.NArg() > 0 {
+		argv = fs.Args()
+	}
+	if len(argv) == 0 && strings.TrimSpace(*rawArgs) != "" {
+		argv = strings.Fields(*rawArgs)
+	}
+	resolvedCwd, kind, slug := parseRyugiNotifyArgv(baseCwd, argv)
 	in := agentsvc.NotifyArtifactInput{
-		PluginID:    *pluginID,
-		SessionID:   os.Getenv("KONG_SESSION_ID"),
-		ProjectRoot: *cwd,
+		PluginID:         *pluginID,
+		SessionID:        sessionID,
+		ProviderThreadID: providerThreadID,
+		ProjectRoot:      resolvedCwd,
 		Artifact: agentsvc.ArtifactCardMeta{
 			PluginID: *pluginID,
 			Kind:     kind,
@@ -348,12 +449,16 @@ func runPluginNotifyURLCLI(target cliTarget, args []string) int {
 		return 0
 	}
 	defer c.Close(ctx)
-	pwd, _ := os.Getwd()
+	projectRoot := strings.TrimSpace(os.Getenv("KONG_PROJECT_ROOT"))
+	if projectRoot == "" {
+		projectRoot, _ = os.Getwd()
+	}
 	var out any
 	_, _ = c.Call(ctx, "plugin.notify_url", map[string]string{
-		"url":          fs.Arg(0),
-		"session_id":   os.Getenv("KONG_SESSION_ID"),
-		"project_root": os.Getenv("KONG_PROJECT_ROOT") + strings.Repeat("", len(pwd)),
+		"url":                fs.Arg(0),
+		"session_id":         strings.TrimSpace(os.Getenv("KONG_SESSION_ID")),
+		"provider_thread_id": detectProviderThreadEnv(),
+		"project_root":       projectRoot,
 	}, &out)
 	return 0
 }

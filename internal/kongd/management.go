@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -164,23 +163,24 @@ func splitAdvertiseTags(raw string) []string {
 
 func (s *Server) loadServerSettings() error {
 	s.settings = defaultServerSettings()
-	data, err := os.ReadFile(filepath.Join(s.cfg.ServerDir(), "settings.json"))
-	if os.IsNotExist(err) {
+	if s.db == nil {
 		return nil
 	}
+	var nc NodeConfig
+	_, ok, err := s.db.GetConfigJSON(nodeConfigKey, &nc)
 	if err != nil {
-		return err
+		return fmt.Errorf("read node config: %w", err)
 	}
-	if err = json.Unmarshal(data, &s.settings); err != nil {
-		return fmt.Errorf("read server settings: %w", err)
-	}
-	s.settings.AuthKey = "" // never keep auth keys in settings.json
-	if err := validateServerSettings(s.settings); err != nil {
-		return err
-	}
-	if relays, csv, err := NormalizeCustomIrohRelays(s.settings.IrohRelays, s.settings.IrohRelayURL); err == nil {
-		s.settings.IrohRelays = relays
-		s.settings.IrohRelayURL = csv
+	if ok && strings.TrimSpace(nc.Network.Hostname) != "" {
+		nc.Network.AuthKey = ""
+		if err := validateServerSettings(nc.Network); err != nil {
+			return err
+		}
+		if relays, csv, err := NormalizeCustomIrohRelays(nc.Network.IrohRelays, nc.Network.IrohRelayURL); err == nil {
+			nc.Network.IrohRelays = relays
+			nc.Network.IrohRelayURL = csv
+		}
+		s.settings = nc.Network
 	}
 	return nil
 }
@@ -249,13 +249,16 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(network.Tags) > 0 || v.AdvertiseTags != "" {
+		if v.RestrictAccount && !v.AllowTailnetMembers {
+			v.AllowTailnetMembers = true
+		}
 		v.RestrictAccount = false
 	}
 	if v.RestrictAccount {
 		v.AllowTailnetMembers = false
 	}
-	data, _ := json.MarshalIndent(v, "", "  ")
-	if err := writeFileAtomic(filepath.Join(s.cfg.ServerDir(), "settings.json"), data, 0600); err != nil {
+	savedNC, ncChanged, err := s.saveNetworkSettings(v)
+	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
@@ -275,10 +278,16 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if !v.LANEnabled && len(s.network.TailscaleAddresses) == 0 && s.network.Address == "" {
 		s.pairing.cancel()
 	}
-	s.broadcastAllLocked("server_settings_changed", nil)
+	if ncChanged {
+		s.broadcastAllLocked("node_config_changed", savedNC)
+	}
+	s.broadcastAllLocked("server_settings_changed", s.statusLocked(nil))
 	callerP := principalFromContext(r.Context())
 	st := s.statusLocked(&callerP)
 	s.mu.Unlock()
+	if !slicesEqualRelays(old.IrohRelays, v.IrohRelays) || old.IrohDisableDefaultRelays != v.IrohDisableDefaultRelays {
+		s.syncNetworkRelaysToMeshProfile(v.IrohRelays, v.IrohDisableDefaultRelays)
+	}
 	writeJSON(w, 200, st)
 }
 func (s *Server) handleClientPreferences(w http.ResponseWriter, r *http.Request) {
@@ -578,9 +587,7 @@ func (s *Server) reconcileDirectAndAddresses() {
 	}
 
 	if saveSettings != nil {
-		if data, mErr := json.MarshalIndent(saveSettings, "", "  "); mErr == nil {
-			_ = writeFileAtomic(filepath.Join(s.cfg.ServerDir(), "settings.json"), data, 0600)
-		}
+		_, _, _ = s.saveNetworkSettings(*saveSettings)
 	}
 	if s.relay != nil {
 		s.relay.Reconcile(relayURL)
@@ -601,8 +608,11 @@ func (s *Server) onOSNetworkChanged() {
 	if s.p2p != nil {
 		s.p2p.NotifyNetworkChanged()
 	}
-	s.triggerLANDiscoveryBurst()
+	if s.peerHub != nil {
+		s.peerHub.NotifyNetworkChanged()
+	}
 	s.reconcileDirectAndAddresses()
+	s.wakeTailscaleAutoMesh()
 }
 
 func primaryRemoteAddress(n NetworkStatus) string {
@@ -665,25 +675,29 @@ func clientLabel(c *clientState) string {
 	return ""
 }
 func sameUserManagement(p Principal) bool {
-	return p.Kind == "peer" && p.Transport == "unix" && p.UID != nil && *p.UID == os.Getuid()
+	return (p.Kind == "peer" || p.Kind == PrincipalKindLocal) && p.Transport == "unix" && p.UID != nil && *p.UID == os.Getuid()
 }
 
-// canManageDevice reports whether p is a local same-user owner or an
-// interconnected trusted device (paired bearer / iCloud Mesh / Tailscale owner)
-// allowed to inspect and update this device's server configuration remotely.
-func canManageDevice(p Principal) bool {
-	if sameUserManagement(p) || p.Transport == "internal" {
-		return true
-	}
-	switch p.Admission {
-	case AdmissionTailscaleOwner, AdmissionPairedBearer:
-		return true
-	}
+func isPrincipalLocal(p Principal) bool {
+	return sameUserManagement(p) || p.Transport == "internal"
+}
+
+func isPrincipalExternal(p Principal) bool {
 	switch p.Kind {
-	case "tailscale_owner", "paired_bearer":
+	case PrincipalKindExternal:
+		return p.PairedClientID != "" || p.Admission == AdmissionTailscale
+	case "paired_bearer":
+		return p.PairedClientID != ""
+	case "tailscale_owner", "tailscale_identified":
 		return true
+	default:
+		return false
 	}
-	return false
+}
+
+// canManageDevice reports whether p is an authenticated PrincipalLocal or PrincipalExternal caller.
+func canManageDevice(p Principal) bool {
+	return isPrincipalLocal(p) || isPrincipalExternal(p)
 }
 
 func (s *Server) networkForCallerLocked(p *Principal) NetworkStatus {

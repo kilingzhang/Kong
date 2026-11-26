@@ -12,8 +12,8 @@ import (
 
 func (s *Server) registerSSHMethods() {
 	s.RegisterMethod("ssh.agents.list", "Probe local and third-party SSH agent sockets on demand.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		if !sameUserManagement(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Inspecting local SSH agents requires same-user local privileges.")
+		if !canManageDevice(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Inspecting SSH agents requires an authenticated device.")
 		}
 		var in SSHAgentsListInput
 		if len(payload) > 0 {
@@ -27,8 +27,8 @@ func (s *Server) registerSSHMethods() {
 	})
 
 	s.RegisterMethod("ssh.config.hosts", "Discover concrete SSH host aliases from ~/.ssh/config and Include files.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		if !sameUserManagement(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Inspecting local ~/.ssh/config requires same-user local privileges.")
+		if !canManageDevice(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Inspecting ~/.ssh/config requires an authenticated device.")
 		}
 		var in SSHConfigHostsInput
 		if len(payload) > 0 {
@@ -45,8 +45,8 @@ func (s *Server) registerSSHMethods() {
 	})
 
 	s.RegisterMethod("ssh.config.capabilities", "Detect local OpenSSH client version, SetEnv support, and TERM guard state.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		if !sameUserManagement(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Inspecting local OpenSSH capabilities requires same-user local privileges.")
+		if !canManageDevice(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Inspecting OpenSSH capabilities requires an authenticated device.")
 		}
 		var in SSHConfigCapabilitiesInput
 		if len(payload) > 0 {
@@ -57,8 +57,8 @@ func (s *Server) registerSSHMethods() {
 	})
 
 	s.RegisterMethod("ssh.config.set_term_guard", "Enable or disable the opt-in TERM=xterm-256color guard in ~/.ssh/config.", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		if !sameUserManagement(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Modifying ~/.ssh/config requires same-user local privileges.")
+		if !canManageDevice(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Modifying ~/.ssh/config requires an authenticated device.")
 		}
 		var in SSHSetTermGuardInput
 		if err := json.Unmarshal(payload, &in); err != nil {

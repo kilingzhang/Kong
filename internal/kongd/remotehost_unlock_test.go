@@ -12,8 +12,6 @@ import (
 	"io"
 	"math/big"
 	"net"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -257,13 +255,13 @@ func TestRemoteHostAutoUnlockViaRFBAndFallbackAndKeepAwake(t *testing.T) {
 		t.Fatal("KeepAwake assertion was not activated on backend")
 	}
 
-	// Password must NEVER be persisted in remotehost.json or audit logs.
-	rawSettings, err := os.ReadFile(filepath.Join(env.mgr.stateDir, "remotehost.json"))
-	if err != nil {
-		t.Fatalf("read remotehost.json: %v", err)
+	// Password must NEVER be persisted in kong.db remotehost config or audit logs.
+	cfgRow, hasRow, err := readConfigValueFromDB(env.mgr.stateDir, remoteHostConfigKey)
+	if err != nil || !hasRow {
+		t.Fatalf("read remotehost config from kong.db: has=%v err=%v", hasRow, err)
 	}
-	if strings.Contains(string(rawSettings), secret) {
-		t.Fatal("unlock password leaked into remotehost.json")
+	if strings.Contains(cfgRow, secret) {
+		t.Fatal("unlock password leaked into kong.db remotehost config")
 	}
 	recs, _ := env.mgr.AuditRecords(local, 20)
 	for _, r := range recs {

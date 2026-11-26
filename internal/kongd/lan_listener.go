@@ -33,7 +33,19 @@ type directListenerService struct {
 }
 
 func newDirectListenerService(s *Server) (*directListenerService, string, error) {
-	cert, fp, err := loadOrCreateMeshTLS(s.cfg.ServerDir())
+	var (
+		cert tls.Certificate
+		fp   string
+		err  error
+	)
+	if s.db != nil {
+		_, cert, err = ensureNodeIdentity(s.db)
+		if err == nil {
+			fp = SPKIFingerprint(cert.Leaf)
+		}
+	} else {
+		cert, fp, err = loadOrCreateMeshTLS(s.cfg.StateDir)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -176,7 +188,7 @@ func (s *Server) authorizeDirectRequest(r *http.Request) (Principal, error) {
 		if wErr == nil {
 			return p, nil
 		}
-		if r.URL.Path == "/api/pair/exchange" || r.URL.Path == "/api/icloud/exchange" || strings.HasPrefix(r.URL.Path, "/api/hooks/") {
+		if r.URL.Path == "/api/pair/exchange" || strings.HasPrefix(r.URL.Path, "/api/hooks/") {
 			return Principal{
 				Kind:       "anonymous",
 				Admission:  AdmissionAnonymous,

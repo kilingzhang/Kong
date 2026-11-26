@@ -1843,7 +1843,7 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 	uid := os.Getuid()
 	local := &controlConn{principal: Principal{Kind: "peer", Transport: "unix", UID: &uid}}
 	untrusted := &controlConn{principal: Principal{Kind: "anonymous", Transport: "tcp"}}
-	paired := &controlConn{principal: Principal{Kind: "paired_bearer", Admission: AdmissionPairedBearer, Transport: "tsnet"}}
+	paired := &controlConn{principal: Principal{Kind: PrincipalKindExternal, Admission: AdmissionPairedBearer, PairedClientID: "paired-test-client", Transport: "tsnet"}}
 	configure := func(cc *controlConn, enabled bool) (agentsvc.ExperimentalState, *APIError) {
 		t.Helper()
 		payload, err := json.Marshal(agentsvc.ExperimentalConfig{PromptSuggestions: enabled})

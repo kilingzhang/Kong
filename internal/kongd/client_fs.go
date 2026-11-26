@@ -94,23 +94,21 @@ func (c *Client) FSGitPullRequests(ctx context.Context, path string) (FSGitPullR
 // without Base64 inflation or 512 KiB stop-and-wait RPC round trips. Returns
 // fallback=true when the server does not support the binary endpoint yet.
 func (c *Client) tryBinaryUpload(ctx context.Context, filename, mime string, body io.Reader) (remotePath string, fallback bool, err error) {
-	if c == nil || c.opts.CustomDial != nil || c.opts.P2PDial != nil {
+	return c.tryBinaryUploadNode(ctx, "", filename, mime, body)
+}
+
+// tryBinaryUploadNode streams raw binary attachment bytes to target nodeID
+// (empty/"local" targets the ingress gateway directly; peer nodes tunnel over
+// `/api/mesh/node/<nodeID>/api/fs/upload`) across any active Client transport.
+func (c *Client) tryBinaryUploadNode(ctx context.Context, nodeID, filename, mime string, body io.Reader) (remotePath string, fallback bool, err error) {
+	if c == nil {
 		return "", true, nil
 	}
-	ep := strings.TrimSpace(c.endpoint)
-	if ep == "" || strings.HasPrefix(ep, "ssh://") {
-		return "", true, nil
-	}
-	opts := c.opts
-	opts.Endpoint = ep
-	hc, baseURL, hErr := HTTPClientForOptions(opts, 5*time.Minute)
-	if hErr != nil {
-		return "", true, nil
-	}
+	hc, baseURL := c.HTTPClient(5 * time.Minute)
 	if tr, ok := hc.Transport.(*http.Transport); ok && tr != nil {
 		defer tr.CloseIdleConnections()
 	}
-	u := strings.TrimRight(baseURL, "/") + "/api/fs/upload?filename=" + url.QueryEscape(filename)
+	u := strings.TrimRight(baseURL, "/") + meshNodePathPrefix(nodeID) + "/api/fs/upload?filename=" + url.QueryEscape(filename)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, body)
 	if err != nil {
 		return "", false, err
@@ -120,15 +118,14 @@ func (c *Client) tryBinaryUpload(ctx context.Context, filename, mime string, bod
 	} else {
 		req.Header.Set("Content-Type", "application/octet-stream")
 	}
-	if tok := strings.TrimSpace(c.opts.BearerToken); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
+	c.attachClientHTTPHeaders(req)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return "", true, nil
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusForbidden {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return "", true, nil
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -168,10 +165,24 @@ func (c *Client) attachClientHTTPHeaders(req *http.Request) {
 	}
 }
 
+func meshNodePathPrefix(nodeID string) string {
+	n := strings.TrimSpace(nodeID)
+	if n == "" || strings.EqualFold(n, "local") || strings.EqualFold(n, "self") {
+		return ""
+	}
+	return "/api/mesh/node/" + url.PathEscape(n)
+}
+
 // DownloadImagePreview fetches a bandwidth-optimized preview of remotePath via
 // GET /api/fs/image over the client's pooled keep-alive transport.
 // Returns unsupported=true when the remote kongd is an older version without /api/fs/image.
 func (c *Client) DownloadImagePreview(ctx context.Context, remotePath string, maxDim, quality int, dst io.Writer) (meta ImagePreviewMeta, unsupported bool, err error) {
+	return c.DownloadNodeImagePreview(ctx, "", remotePath, maxDim, quality, dst)
+}
+
+// DownloadNodeImagePreview fetches an adaptive image preview from target nodeID
+// (or the ingress node when nodeID is empty/"local") over the single gateway transport.
+func (c *Client) DownloadNodeImagePreview(ctx context.Context, nodeID, remotePath string, maxDim, quality int, dst io.Writer) (meta ImagePreviewMeta, unsupported bool, err error) {
 	if c == nil {
 		return ImagePreviewMeta{}, false, ErrNotConnected
 	}
@@ -184,7 +195,7 @@ func (c *Client) DownloadImagePreview(ctx context.Context, remotePath string, ma
 	if quality > 0 {
 		q.Set("q", strconv.Itoa(quality))
 	}
-	u := strings.TrimRight(baseURL, "/") + "/api/fs/image?" + q.Encode()
+	u := strings.TrimRight(baseURL, "/") + meshNodePathPrefix(nodeID) + "/api/fs/image?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return ImagePreviewMeta{}, false, err
@@ -277,11 +288,17 @@ func (c *Client) ProxyMediaDownload(ctx context.Context, w http.ResponseWriter, 
 // over the client's active transport (including P2P, Relay, SSH, TLS, and Unix)
 // with zero Base64 inflation.
 func (c *Client) DownloadFileStream(ctx context.Context, remotePath string, dst io.Writer) (int64, error) {
+	return c.DownloadNodeFileStream(ctx, "", remotePath, dst)
+}
+
+// DownloadNodeFileStream streams a file from target nodeID (or the ingress node
+// when nodeID is empty/"local") over the single gateway transport.
+func (c *Client) DownloadNodeFileStream(ctx context.Context, nodeID, remotePath string, dst io.Writer) (int64, error) {
 	if c == nil {
 		return 0, ErrNotConnected
 	}
 	hc, baseURL := c.pooledMediaHTTPClient()
-	u := strings.TrimRight(baseURL, "/") + "/api/fs/download?path=" + url.QueryEscape(remotePath)
+	u := strings.TrimRight(baseURL, "/") + meshNodePathPrefix(nodeID) + "/api/fs/download?path=" + url.QueryEscape(remotePath)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return 0, err
@@ -306,24 +323,26 @@ func (c *Client) DownloadFileStream(ctx context.Context, remotePath string, dst 
 // QueryResumableUploadOffset queries how many bytes the server has already
 // persisted for uploadID so an interrupted transfer can resume cleanly.
 func (c *Client) QueryResumableUploadOffset(ctx context.Context, uploadID, filename string) (int64, error) {
-	opts := c.opts
-	opts.Endpoint = strings.TrimSpace(c.endpoint)
-	hc, baseURL, err := HTTPClientForOptions(opts, 15*time.Second)
-	if err != nil {
-		return 0, err
+	return c.QueryNodeResumableUploadOffset(ctx, "", uploadID, filename)
+}
+
+// QueryNodeResumableUploadOffset queries the persisted resumable upload offset on
+// target nodeID (empty/"local" targets the ingress gateway directly).
+func (c *Client) QueryNodeResumableUploadOffset(ctx context.Context, nodeID, uploadID, filename string) (int64, error) {
+	if c == nil {
+		return 0, ErrNotConnected
 	}
+	hc, baseURL := c.HTTPClient(15 * time.Second)
 	if tr, ok := hc.Transport.(*http.Transport); ok && tr != nil {
 		defer tr.CloseIdleConnections()
 	}
-	u := fmt.Sprintf("%s/api/fs/upload?upload_id=%s&filename=%s",
-		strings.TrimRight(baseURL, "/"), url.QueryEscape(uploadID), url.QueryEscape(filename))
+	u := fmt.Sprintf("%s%s/api/fs/upload?upload_id=%s&filename=%s",
+		strings.TrimRight(baseURL, "/"), meshNodePathPrefix(nodeID), url.QueryEscape(uploadID), url.QueryEscape(filename))
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, u, nil)
 	if err != nil {
 		return 0, err
 	}
-	if tok := strings.TrimSpace(c.opts.BearerToken); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
+	c.attachClientHTTPHeaders(req)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return 0, err
@@ -343,6 +362,15 @@ func (c *Client) QueryResumableUploadOffset(ctx context.Context, uploadID, filen
 // If uploadID was partially uploaded before a disconnect, it queries the server
 // offset via HEAD, seeks directly to that offset, and transfers only remaining bytes.
 func (c *Client) UploadFileResumable(ctx context.Context, localPath, filename, mime, uploadID string) (FSUploadAttachmentOutput, error) {
+	return c.UploadNodeFileResumable(ctx, "", localPath, filename, mime, uploadID)
+}
+
+// UploadNodeFileResumable streams localPath using raw binary resumable transfer
+// to target nodeID over the single active gateway transport.
+func (c *Client) UploadNodeFileResumable(ctx context.Context, nodeID, localPath, filename, mime, uploadID string) (FSUploadAttachmentOutput, error) {
+	if c == nil {
+		return FSUploadAttachmentOutput{}, ErrNotConnected
+	}
 	f, err := os.Open(localPath)
 	if err != nil {
 		return FSUploadAttachmentOutput{}, err
@@ -357,7 +385,7 @@ func (c *Client) UploadFileResumable(ctx context.Context, localPath, filename, m
 	}
 	var offset int64
 	if strings.TrimSpace(uploadID) != "" {
-		if existingOff, qErr := c.QueryResumableUploadOffset(ctx, uploadID, filename); qErr == nil && existingOff > 0 && existingOff <= st.Size() {
+		if existingOff, qErr := c.QueryNodeResumableUploadOffset(ctx, nodeID, uploadID, filename); qErr == nil && existingOff > 0 && existingOff <= st.Size() {
 			offset = existingOff
 		}
 	}
@@ -366,12 +394,7 @@ func (c *Client) UploadFileResumable(ctx context.Context, localPath, filename, m
 			return FSUploadAttachmentOutput{}, err
 		}
 	}
-	opts := c.opts
-	opts.Endpoint = strings.TrimSpace(c.endpoint)
-	hc, baseURL, err := HTTPClientForOptions(opts, 5*time.Minute)
-	if err != nil {
-		return FSUploadAttachmentOutput{}, err
-	}
+	hc, baseURL := c.HTTPClient(5 * time.Minute)
 	if tr, ok := hc.Transport.(*http.Transport); ok && tr != nil {
 		defer tr.CloseIdleConnections()
 	}
@@ -382,7 +405,7 @@ func (c *Client) UploadFileResumable(ctx context.Context, localPath, filename, m
 	}
 	q.Set("offset", strconv.FormatInt(offset, 10))
 	q.Set("final", "1")
-	u := strings.TrimRight(baseURL, "/") + "/api/fs/upload?" + q.Encode()
+	u := strings.TrimRight(baseURL, "/") + meshNodePathPrefix(nodeID) + "/api/fs/upload?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, f)
 	if err != nil {
 		return FSUploadAttachmentOutput{}, err
@@ -392,9 +415,7 @@ func (c *Client) UploadFileResumable(ctx context.Context, localPath, filename, m
 	} else {
 		req.Header.Set("Content-Type", "application/octet-stream")
 	}
-	if tok := strings.TrimSpace(c.opts.BearerToken); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
+	c.attachClientHTTPHeaders(req)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return FSUploadAttachmentOutput{}, err
@@ -460,6 +481,12 @@ func (c *Client) UploadAttachmentBytes(ctx context.Context, filename, mime strin
 // UploadAttachmentFile streams the file at localPath in <=512 KiB chunks to
 // `<StateDir>/uploads/` on the target server without loading the entire file into memory.
 func (c *Client) UploadAttachmentFile(ctx context.Context, localPath, filename, mime string) (string, error) {
+	return c.UploadNodeAttachmentFile(ctx, "", localPath, filename, mime)
+}
+
+// UploadNodeAttachmentFile streams localPath to `<StateDir>/uploads/` on the
+// target mesh node (empty nodeID targets the directly connected ingress server).
+func (c *Client) UploadNodeAttachmentFile(ctx context.Context, nodeID, localPath, filename, mime string) (string, error) {
 	f, err := os.Open(localPath)
 	if err != nil {
 		return "", err
@@ -477,9 +504,10 @@ func (c *Client) UploadAttachmentFile(ctx context.Context, localPath, filename, 
 	if totalSize > maxUploadTotalBytes {
 		return "", fmt.Errorf("attachment exceeds %d MiB limit", maxUploadTotalBytes>>20)
 	}
+	target := strings.TrimSpace(nodeID)
 	if totalSize == 0 {
 		var out FSUploadAttachmentOutput
-		_, err := c.Call(ctx, "fs.upload_attachment", FSUploadAttachmentInput{
+		_, err := c.CallNode(ctx, target, "fs.upload_attachment", FSUploadAttachmentInput{
 			Filename: filename,
 			Mime:     mime,
 			Offset:   0,
@@ -489,7 +517,7 @@ func (c *Client) UploadAttachmentFile(ctx context.Context, localPath, filename, 
 	}
 
 	if totalSize > 0 {
-		if p, fallback, uErr := c.tryBinaryUpload(ctx, filename, mime, f); !fallback {
+		if p, fallback, uErr := c.tryBinaryUploadNode(ctx, target, filename, mime, f); !fallback {
 			return p, uErr
 		}
 		if _, sErr := f.Seek(0, io.SeekStart); sErr != nil {
@@ -517,7 +545,7 @@ func (c *Client) UploadAttachmentFile(ctx context.Context, localPath, filename, 
 		}
 		isLast := eof || offset+int64(n) >= totalSize
 		var out FSUploadAttachmentOutput
-		_, err := c.Call(ctx, "fs.upload_attachment", FSUploadAttachmentInput{
+		_, err := c.CallNode(ctx, target, "fs.upload_attachment", FSUploadAttachmentInput{
 			UploadID: uploadID,
 			Filename: filename,
 			Mime:     mime,

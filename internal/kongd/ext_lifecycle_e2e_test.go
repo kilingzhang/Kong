@@ -346,6 +346,65 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		t.Fatalf("expected untrusted-wrapped selection_context block, got: %+v (err=%v)", blocks2, err)
 	}
 
+	// Switching workflow mode mid-session (full_workflow -> artifacts_only -> full_workflow) must take effect
+	// immediately on the very next turn of the existing session (and emit each transition notice once).
+	if _, err := cl.Call(ctx, "plugin.configure", PluginConfigureInput{
+		ID:       "ryugi",
+		Settings: map[string]string{"skills_profile": "artifacts_only"},
+	}, &cfgOut); err != nil {
+		t.Fatalf("plugin.configure artifacts_only: %v", err)
+	}
+	if dirs := srv.agent.ClaudeExtensionPluginDirs(projDir); len(dirs) != 1 || !strings.HasSuffix(dirs[0], "ryugi-artifacts_only") {
+		t.Fatalf("expected ClaudeExtensionPluginDirs to switch to ryugi-artifacts_only immediately, got %v", dirs)
+	}
+	blocksSwitchOff, err := srv.extMgr.RunBeforeTurnStart(ctx, agentsvc.ExtensionBeforeTurnInput{
+		SessionID:   sess.ID,
+		ProjectID:   proj.ID,
+		ProjectRoot: projDir,
+		Cwd:         projDir,
+		Engine:      agentsvc.EngineClaude,
+		UserPrompt:  "Continue in artifacts only mode",
+	})
+	if err != nil || len(blocksSwitchOff) != 1 || blocksSwitchOff[0].Label != "session_bootstrap" ||
+		!strings.Contains(blocksSwitchOff[0].Content, "artifacts_only") ||
+		!strings.Contains(blocksSwitchOff[0].Content, "supersedes") {
+		t.Fatalf("expected one-shot artifacts_only transition bootstrap (with unchanged selection_context deduplicated), got: %+v (err=%v)", blocksSwitchOff, err)
+	}
+	// Repeating a turn in artifacts_only must NOT re-emit the transition notice OR unchanged selection_context.
+	blocksSwitchOffRepeat, err := srv.extMgr.RunBeforeTurnStart(ctx, agentsvc.ExtensionBeforeTurnInput{
+		SessionID:   sess.ID,
+		ProjectID:   proj.ID,
+		ProjectRoot: projDir,
+		Cwd:         projDir,
+		Engine:      agentsvc.EngineClaude,
+		UserPrompt:  "Second turn in artifacts only mode",
+	})
+	if err != nil || len(blocksSwitchOffRepeat) != 0 {
+		t.Fatalf("expected zero duplicate blocks on second artifacts_only turn, got: %+v (err=%v)", blocksSwitchOffRepeat, err)
+	}
+	// Switching back to full_workflow must immediately re-inject using-ryugi bootstrap on the next turn.
+	if _, err := cl.Call(ctx, "plugin.configure", PluginConfigureInput{
+		ID:       "ryugi",
+		Settings: map[string]string{"skills_profile": "full_workflow"},
+	}, &cfgOut); err != nil {
+		t.Fatalf("plugin.configure full_workflow: %v", err)
+	}
+	if dirs := srv.agent.ClaudeExtensionPluginDirs(projDir); len(dirs) != 1 || !strings.HasSuffix(dirs[0], "ryugi-full_workflow") {
+		t.Fatalf("expected ClaudeExtensionPluginDirs to switch back to ryugi-full_workflow immediately, got %v", dirs)
+	}
+	blocksSwitchBack, err := srv.extMgr.RunBeforeTurnStart(ctx, agentsvc.ExtensionBeforeTurnInput{
+		SessionID:   sess.ID,
+		ProjectID:   proj.ID,
+		ProjectRoot: projDir,
+		Cwd:         projDir,
+		Engine:      agentsvc.EngineClaude,
+		UserPrompt:  "Back to full workflow",
+	})
+	if err != nil || len(blocksSwitchBack) != 1 || blocksSwitchBack[0].Label != "session_bootstrap" ||
+		!strings.Contains(blocksSwitchBack[0].Content, "Always check skills first.") {
+		t.Fatalf("expected using-ryugi bootstrap to re-inject when switching back to full_workflow, got: %+v (err=%v)", blocksSwitchBack, err)
+	}
+
 	// 4. Test /ext/ryugi/{hub,board}/* proxy security:
 	// Request without view ticket MUST fail 403; request with issued view ticket MUST succeed!
 	hc, baseURL := cl.HTTPClient(5 * time.Second)
@@ -397,7 +456,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		t.Fatalf("expected SessionClosed & Unsubscribe=true for closed session, got: %+v", delivOut)
 	}
 
-	// 6. Test Upgrade to 1.103.0 -> Offline Rollback back to 1.102.9-kong.1!
+	// 6. Test Upgrade to 1.103.0 and verify previous version directory is pruned cleanly.
 	var upgOut PluginInstallOutput
 	if _, err := cl.Call(ctx, "plugin.upgrade", PluginInstallInput{
 		ID:          "ryugi",
@@ -408,15 +467,8 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	}, &upgOut); err != nil {
 		t.Fatalf("plugin.upgrade: %v", err)
 	}
-	if upgOut.Extension.Record.CurrentVersion != "1.103.0-kong.1" || !upgOut.Extension.CanRollback {
-		t.Fatalf("expected upgraded version 1.103.0-kong.1 with CanRollback=true, got: %+v", upgOut.Extension)
-	}
-	var rbOut ExtensionStatusInfo
-	if _, err := cl.Call(ctx, "plugin.rollback", PluginRollbackInput{ID: "ryugi"}, &rbOut); err != nil {
-		t.Fatalf("plugin.rollback: %v", err)
-	}
-	if rbOut.Record.CurrentVersion != "1.102.9-kong.1" {
-		t.Fatalf("expected rollback to 1.102.9-kong.1, got %q", rbOut.Record.CurrentVersion)
+	if upgOut.Extension.Record.CurrentVersion != "1.103.0-kong.1" {
+		t.Fatalf("expected upgraded version 1.103.0-kong.1, got: %+v", upgOut.Extension)
 	}
 
 	// 7. Spawn a dummy background watcher process recorded in cmd-comment-watch/workers/kong/

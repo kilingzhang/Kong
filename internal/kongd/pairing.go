@@ -7,20 +7,18 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"kong/internal/kongnet/mesh"
+	"kong/internal/kongdb"
 )
 
 type principalKey struct{}
@@ -36,18 +34,20 @@ func requestPrincipal(r *http.Request) string {
 	}
 	p := principalFromContext(r.Context())
 	switch p.Kind {
-	case "paired_bearer":
-		return p.PairedClientID
-	case "tailscale_owner", "tailscale_identified":
+	case PrincipalKindExternal, "paired_bearer", "tailscale_owner", "tailscale_identified":
+		if p.PairedClientID != "" {
+			return p.PairedClientID
+		}
 		if p.TailnetLogin != "" {
 			return "ts:" + p.TailnetLogin
 		}
 		if p.TailnetNode != "" {
 			return "ts-node:" + p.TailnetNode
 		}
-		return "ts:" + p.Display
-	case "login_server":
-		return "login:" + p.LoginUser
+		if p.Display != "" {
+			return "ext:" + p.Display
+		}
+		return "external"
 	default:
 		return ""
 	}
@@ -59,9 +59,13 @@ func requestOwnsClient(r *http.Request, c *clientState) bool {
 }
 
 type pairedCredential struct {
-	ID        string    `json:"id"`
-	Label     string    `json:"label"`
-	CreatedAt time.Time `json:"created_at"`
+	ID         string    `json:"id"`
+	Label      string    `json:"label"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastSeenAt time.Time `json:"last_seen_at,omitempty"`
+	// PendingFirstUse is true for newly auto-minted iCloud peer credentials
+	// until that peer actually authenticates at least once. Never-used stale
+	// entries are auto-pruned so abandoned CloudKit requests cannot accumulate.
 
 	// Purpose is ""/"general" for connectivity-only credentials and
 	// "desktop" for independent per-device host credentials.
@@ -81,7 +85,7 @@ type pairedCredential struct {
 
 type pairingService struct {
 	mu          sync.Mutex
-	path        string
+	db          *kongdb.DB
 	nonceHash   string
 	pinHash     string
 	pinFailures int
@@ -92,17 +96,90 @@ type pairingService struct {
 }
 
 func newPairingService(dir string) *pairingService {
-	p := &pairingService{path: filepath.Join(dir, "paired-clients.json"), credentials: map[string]pairedCredential{}}
-	data, err := os.ReadFile(p.path)
-	if err == nil {
-		p.loadErr = json.Unmarshal(data, &p.credentials)
-		if p.credentials == nil {
-			p.credentials = map[string]pairedCredential{}
-		}
-	} else if !os.IsNotExist(err) {
+	p := &pairingService{credentials: map[string]pairedCredential{}}
+	if strings.TrimSpace(dir) == "" {
+		return p
+	}
+	db, err := kongdb.OpenStateDir(dir)
+	if err != nil {
 		p.loadErr = err
+		return p
+	}
+	p.db = db
+	rows, lErr := db.ListPairedDevices()
+	if lErr != nil {
+		p.loadErr = lErr
+		return p
+	}
+	for _, r := range rows {
+		var lastSeen time.Time
+		if r.LastSeenAtMs > 0 {
+			lastSeen = time.UnixMilli(r.LastSeenAtMs)
+		}
+		cred := pairedCredential{
+			ID:                 r.ID,
+			Label:              r.Label,
+			CreatedAt:          time.UnixMilli(r.CreatedAtMs),
+			LastSeenAt:         lastSeen,
+			HostScreenView:     r.ScreenView,
+			HostDesktopControl: r.DesktopControl,
+			AuthzVersion:       max(1, r.AuthzVersion),
+		}
+		if r.Kind == "icloud" {
+			cred.ICloudPeerID = r.DeviceID
+		} else {
+			cred.DesktopDeviceID = r.DeviceID
+		}
+		p.credentials[r.TokenSHA256] = cred
 	}
 	return p
+}
+
+func (p *pairingService) persistCredentialsLocked(icloudPlaintext map[string]string) error {
+	if p.db == nil {
+		return nil
+	}
+	// Preserve any existing token_plaintext for kind='icloud' rows unless overwritten.
+	existingPlain := make(map[string]string)
+	if oldRows, err := p.db.ListPairedDevices(); err == nil {
+		for _, r := range oldRows {
+			if r.Kind == "icloud" && r.TokenPlaintext != "" {
+				existingPlain[r.ID] = r.TokenPlaintext
+			}
+		}
+	}
+	for id, tok := range icloudPlaintext {
+		existingPlain[id] = tok
+	}
+	rows := make([]kongdb.PairedDeviceRow, 0, len(p.credentials))
+	for hash, c := range p.credentials {
+		kind := "paired"
+		deviceID := c.DesktopDeviceID
+		plain := ""
+		if c.ICloudPeerID != "" || existingPlain[c.ID] != "" {
+			kind = "icloud"
+			deviceID = c.ICloudPeerID
+			plain = existingPlain[c.ID]
+		}
+		var lastSeenMs int64
+		if !c.LastSeenAt.IsZero() {
+			lastSeenMs = c.LastSeenAt.UnixMilli()
+		}
+		rows = append(rows, kongdb.PairedDeviceRow{
+			ID:             c.ID,
+			TokenSHA256:    hash,
+			TokenPlaintext: plain,
+			Kind:           kind,
+			DeviceID:       deviceID,
+			Label:          c.Label,
+			ScreenView:     c.HostScreenView,
+			DesktopControl: c.HostDesktopControl,
+			AuthzVersion:   max(1, c.AuthzVersion),
+			CreatedAtMs:    c.CreatedAt.UnixMilli(),
+			LastSeenAtMs:   lastSeenMs,
+		})
+	}
+	return p.db.ReplacePairedDevices(rows)
 }
 
 func secretHash(v string) string { h := sha256.Sum256([]byte(v)); return hex.EncodeToString(h[:]) }
@@ -124,6 +201,10 @@ func (p *pairingService) clearChallengeLocked() {
 }
 
 func (p *pairingService) create(card HostCard) (PairingInfo, error) {
+	return p.createWithNodeCard(card, nil)
+}
+
+func (p *pairingService) createWithNodeCard(card HostCard, nodeCard *NodeCard) (PairingInfo, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.loadErr != nil {
@@ -155,8 +236,14 @@ func (p *pairingService) create(card HostCard) (PairingInfo, error) {
 	}
 	nonce := randomHex(32)
 	fp, _ := NormalizeTLSFingerprint(card.TLSFingerprint)
+	var cardCopy *NodeCard
+	if nodeCard != nil {
+		nc := nodeCard.Normalized()
+		cardCopy = &nc
+	}
 	bundle := PairingBundle{
 		Version:         2,
+		Card:            cardCopy,
 		HostID:          strings.TrimSpace(card.HostID),
 		Label:           strings.TrimSpace(card.Label),
 		Endpoints:       clean,
@@ -264,11 +351,11 @@ func (p *pairingService) issueCredentialLocked(label, purpose, desktopDeviceID, 
 		cred.ICloudPeerID = strings.TrimSpace(icloudPeerID)
 	}
 	p.credentials[hash] = cred
-	data, err := json.MarshalIndent(p.credentials, "", "  ")
-	if err == nil {
-		err = writeFileAtomic(p.path, data, 0600)
+	var plainMap map[string]string
+	if cred.ICloudPeerID != "" || defaultRemoteView {
+		plainMap = map[string]string{cred.ID: token}
 	}
-	if err != nil {
+	if err := p.persistCredentialsLocked(plainMap); err != nil {
 		delete(p.credentials, hash)
 		return "", PairedClientSummary{}, err
 	}
@@ -296,6 +383,37 @@ func (p *pairingService) mint(label string) (string, PairedClientSummary, error)
 		return "", PairedClientSummary{}, p.loadErr
 	}
 	return p.issueCredentialLocked(label, "", "", "", false)
+}
+
+// ensureSharedICloudToken returns or mints the shared kind='icloud' credential for same-account CloudKit peers,
+// reading token_plaintext from paired_devices across restarts when existingID still matches.
+func (p *pairingService) ensureSharedICloudToken(label, existingID string) (string, PairedClientSummary, bool, error) {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		label = "iCloud Mesh"
+	}
+	if len(label) > 128 {
+		return "", PairedClientSummary{}, false, errors.New("Client label is too long.")
+	}
+	existingID = strings.TrimSpace(existingID)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.loadErr != nil {
+		return "", PairedClientSummary{}, false, p.loadErr
+	}
+	if existingID != "" && p.db != nil {
+		if rows, err := p.db.ListPairedDevices(); err == nil {
+			for _, r := range rows {
+				if r.ID == existingID && r.Kind == "icloud" && r.TokenPlaintext != "" {
+					if c, ok := p.credentials[r.TokenSHA256]; ok && c.ID == existingID {
+						return r.TokenPlaintext, summaryFromCredential(c), false, nil
+					}
+				}
+			}
+		}
+	}
+	token, summary, err := p.issueCredentialLocked(label, PairingPurposeGeneral, "", "", true)
+	return token, summary, true, err
 }
 
 // ensureICloudMesh mints a credential for same-iCloud mesh traffic.
@@ -330,81 +448,6 @@ func (p *pairingService) ensureICloudMesh(label, existingID string) (string, Pai
 	return token, summary, true, err
 }
 
-// ensureICloudPeer mints or updates a dedicated connectivity-only credential
-// for one same-iCloud peer device. When existingID points to a legacy shared
-// general credential, it is adopted in-place for peerID while preserving its
-// view/control permissions.
-func (p *pairingService) ensureICloudPeer(peerID, label, existingID string) (string, PairedClientSummary, bool, error) {
-	peerID = strings.TrimSpace(peerID)
-	if peerID == "" {
-		return p.ensureICloudMesh(label, existingID)
-	}
-	cleanLabel := truncatePairedLabel(label)
-	existingID = strings.TrimSpace(existingID)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.loadErr != nil {
-		return "", PairedClientSummary{}, false, p.loadErr
-	}
-
-	targetHash := ""
-	if existingID != "" {
-		for h, c := range p.credentials {
-			if c.ID == existingID && (c.Purpose == "" || c.Purpose == PairingPurposeGeneral) {
-				targetHash = h
-				break
-			}
-		}
-	}
-	if targetHash == "" {
-		for h, c := range p.credentials {
-			if c.ICloudPeerID == peerID && (c.Purpose == "" || c.Purpose == PairingPurposeGeneral) {
-				targetHash = h
-				break
-			}
-		}
-	}
-	if targetHash != "" {
-		c := p.credentials[targetHash]
-		changed := false
-		if c.ICloudPeerID != peerID {
-			c.ICloudPeerID = peerID
-			changed = true
-		}
-		if !isGenericPairedClientLabel(cleanLabel) && c.Label != cleanLabel {
-			c.Label = cleanLabel
-			changed = true
-		} else if strings.TrimSpace(c.Label) == "" {
-			if cleanLabel != "" {
-				c.Label = cleanLabel
-			} else {
-				c.Label = "iCloud Mesh"
-			}
-			changed = true
-		}
-		if !changed {
-			return "", summaryFromCredential(c), false, nil
-		}
-		prev := p.credentials[targetHash]
-		p.credentials[targetHash] = c
-		data, err := json.MarshalIndent(p.credentials, "", "  ")
-		if err == nil {
-			err = writeFileAtomic(p.path, data, 0600)
-		}
-		if err != nil {
-			p.credentials[targetHash] = prev
-			return "", PairedClientSummary{}, false, err
-		}
-		return "", summaryFromCredential(c), true, nil
-	}
-
-	if cleanLabel == "" {
-		cleanLabel = "iCloud Mesh"
-	}
-	token, summary, err := p.issueCredentialLocked(cleanLabel, PairingPurposeGeneral, "", peerID, true)
-	return token, summary, true, err
-}
-
 // updateLabelIfGeneric replaces a placeholder label (or refreshes a bound
 // iCloud peer's name) when the paired device connects and reports its real
 // device name in WebSocket hello.
@@ -432,11 +475,7 @@ func (p *pairingService) updateLabelIfGeneric(id, label string) (PairedClientSum
 		prev := c
 		c.Label = label
 		p.credentials[h] = c
-		data, err := json.MarshalIndent(p.credentials, "", "  ")
-		if err == nil {
-			err = writeFileAtomic(p.path, data, 0600)
-		}
-		if err != nil {
+		if err := p.persistCredentialsLocked(nil); err != nil {
 			p.credentials[h] = prev
 			return PairedClientSummary{}, false, err
 		}
@@ -504,6 +543,29 @@ func (p *pairingService) authenticateInfo(token string) (pairedCredential, bool)
 	return cred, ok && cred.ID != ""
 }
 
+// markAuthenticated authenticates a real peer request and lazily records
+// first/periodic use (at most once per 24h after initial use to keep disk I/O
+// at zero during ordinary traffic).
+func (p *pairingService) markAuthenticated(token string) (pairedCredential, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if token == "" || p.loadErr != nil {
+		return pairedCredential{}, false
+	}
+	hash := secretHash(token)
+	cred, ok := p.credentials[hash]
+	if !ok || cred.ID == "" {
+		return pairedCredential{}, false
+	}
+	now := time.Now()
+	if cred.LastSeenAt.IsZero() || now.Sub(cred.LastSeenAt) >= 24*time.Hour {
+		cred.LastSeenAt = now
+		p.credentials[hash] = cred
+		_ = p.persistCredentialsLocked(nil)
+	}
+	return cred, true
+}
+
 func (p *pairingService) list() ([]PairedClientSummary, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -538,15 +600,6 @@ func (p *pairingService) pairedCredentialByID(id string) (PairedClientSummary, b
 		}
 	}
 	return PairedClientSummary{}, false
-}
-
-// credentialIDForToken returns the paired-client record ID behind a bearer token.
-func (p *pairingService) credentialIDForToken(token string) (string, bool) {
-	cred, ok := p.authenticateInfo(token)
-	if !ok {
-		return "", false
-	}
-	return cred.ID, true
 }
 
 // setDesktopPermissions updates one paired device's remote-host permissions and
@@ -586,11 +639,7 @@ func (p *pairingService) setDesktopPermissions(deviceID string, screenView, desk
 	if targetHash == "" {
 		return PairedClientSummary{}, false, nil
 	}
-	data, err := json.MarshalIndent(p.credentials, "", "  ")
-	if err == nil {
-		err = writeFileAtomic(p.path, data, 0600)
-	}
-	if err != nil {
+	if err := p.persistCredentialsLocked(nil); err != nil {
 		return PairedClientSummary{}, false, err
 	}
 	return updated, true, nil
@@ -623,11 +672,7 @@ func (p *pairingService) revokeWithInfo(id string) (bool, pairedCredential, erro
 	}
 	removed := p.credentials[targetHash]
 	delete(p.credentials, targetHash)
-	data, err := json.MarshalIndent(p.credentials, "", "  ")
-	if err == nil {
-		err = writeFileAtomic(p.path, data, 0600)
-	}
-	if err != nil {
+	if err := p.persistCredentialsLocked(nil); err != nil {
 		p.credentials[targetHash] = removed
 		return false, pairedCredential{}, err
 	}
@@ -719,8 +764,9 @@ func (s *Server) handlePairing(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		s.mu.Lock()
 		card := s.currentHostCardLocked()
+		nodeCard := s.currentNodeCardLocked()
 		s.mu.Unlock()
-		info, err := s.pairing.create(card)
+		info, err := s.pairing.createWithNodeCard(card, &nodeCard)
 		if err != nil {
 			writeJSON(w, 409, map[string]string{"error": err.Error()})
 			return
@@ -878,8 +924,7 @@ func (s *Server) handleNetworkLogin(w http.ResponseWriter, r *http.Request) {
 	if v.TailscaleMode == "off" {
 		v.TailscaleMode = "tsnet"
 	}
-	data, _ := json.MarshalIndent(v, "", "  ")
-	if err := writeFileAtomic(filepath.Join(s.cfg.ServerDir(), "settings.json"), data, 0600); err != nil {
+	if _, _, err := s.saveNetworkSettings(v); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
@@ -919,8 +964,7 @@ func (s *Server) handleNetworkLogout(w http.ResponseWriter, r *http.Request) {
 	s.settings = v
 	s.broadcastAllLocked("server_settings_changed", nil)
 	s.mu.Unlock()
-	data, _ := json.MarshalIndent(v, "", "  ")
-	if err := writeFileAtomic(filepath.Join(s.cfg.ServerDir(), "settings.json"), data, 0600); err != nil {
+	if _, _, err := s.saveNetworkSettings(v); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
@@ -949,8 +993,7 @@ func (s *Server) handleNetworkRename(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	data, _ := json.MarshalIndent(v, "", "  ")
-	if err := writeFileAtomic(filepath.Join(s.cfg.ServerDir(), "settings.json"), data, 0600); err != nil {
+	if _, _, err := s.saveNetworkSettings(v); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
@@ -1008,26 +1051,18 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	card := s.currentHostCardLocked()
+	nodeCard := s.currentNodeCardLocked()
+	relaySecret := strings.TrimSpace(s.settings.RelayURL)
 	s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": summary})
 	s.mu.Unlock()
 	setPairedSessionCookie(w, r, token)
-	writeJSON(w, 200, PairExchangeResult{Token: token, Host: card})
-}
-
-func pairExchangeRequestEncrypted(r *http.Request) bool {
-	if r == nil {
-		return false
-	}
-	if r.TLS != nil {
-		return true
-	}
-	if baseP, ok := r.Context().Value(ctxKeyPrincipal{}).(Principal); ok {
-		switch baseP.Transport {
-		case "unix", "tsnet", "tailnet", "tailnet-serve", "p2p", "relay", "internal":
-			return true
-		}
-	}
-	return false
+	writeJSON(w, 200, PairExchangeResult{
+		Card:        nodeCard,
+		AccessToken: token,
+		RelaySecret: relaySecret,
+		Token:       token,
+		Host:        card,
+	})
 }
 
 func (s *Server) remoteHandler() http.Handler {
@@ -1052,22 +1087,17 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (Principal, err
 			s.handlePairExchange(w, r)
 			return
 		}
-		if r.URL.Path == "/api/icloud/exchange" && r.Method == http.MethodPost {
-			s.handleICloudExchange(w, r)
-			return
-		}
 
 		baseP, authErr := authFn(r)
 		p := baseP
 		pairedOK := false
-		// Never downgrade an authenticated tailscale_owner to paired_bearer.
-		if (authErr != nil || baseP.Kind != "tailscale_owner") && s.pairing != nil {
+		if s.pairing != nil {
 			if tok, fromCookie := extractBearerOrSessionCookie(r); tok != "" {
 				if fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && !checkWebSocketOrigin(r, s.cfg.WebSocketOriginPatterns) {
 					http.Error(w, "forbidden origin", 403)
 					return
 				}
-				if cred, ok := s.pairing.authenticateInfo(tok); ok {
+				if cred, ok := s.pairing.markAuthenticated(tok); ok {
 					disp := cred.Label
 					if disp == "" {
 						disp = "paired:" + cred.ID[:8]
@@ -1082,45 +1112,22 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (Principal, err
 							pathName = baseP.Path
 						}
 					}
-					p = Principal{
-						Kind:           "paired_bearer",
-						Admission:      AdmissionPairedBearer,
-						Transport:      transport,
-						Path:           pathName,
-						Display:        disp,
-						RemoteAddr:     r.RemoteAddr,
-						PairedClientID: cred.ID,
+					if authErr == nil && p.Admission == AdmissionTailscale {
+						p.Kind = PrincipalKindExternal
+						p.PairedClientID = cred.ID
+					} else {
+						p = Principal{
+							Kind:           PrincipalKindExternal,
+							Admission:      AdmissionPairedBearer,
+							Transport:      transport,
+							Path:           pathName,
+							Display:        disp,
+							RemoteAddr:     r.RemoteAddr,
+							PairedClientID: cred.ID,
+						}
 					}
 					r = r.WithContext(context.WithValue(r.Context(), principalKey{}, cred.ID))
 					pairedOK = true
-				}
-			}
-		}
-		// Offline-verifiable 14-day mesh DeviceCert admission over Iroh P2P:
-		// binds the presented cert's subject Ed25519 key to the QUIC-verified
-		// Iroh remote EndpointID, allowing zero-internet LAN auto-auth.
-		if !pairedOK && s.meshRoster != nil {
-			if rawCert := strings.TrimSpace(r.Header.Get("X-Kong-Device-Cert")); rawCert != "" {
-				if authIrohID := irohRemoteIDFromContext(r.Context()); authIrohID != "" {
-					if cert, dErr := mesh.DecodeDeviceCertHeader(rawCert); dErr == nil {
-						if s.meshRoster.VerifyIncomingCert(cert, authIrohID, time.Now().UTC()) == nil {
-							disp := strings.TrimSpace(cert.Label)
-							if disp == "" {
-								disp = "mesh:" + cert.HostID
-							}
-							p = Principal{
-								Kind:           "paired_bearer",
-								Admission:      AdmissionPairedBearer,
-								Transport:      "p2p",
-								Path:           "p2p",
-								Display:        disp,
-								RemoteAddr:     "p2p://" + authIrohID,
-								PairedClientID: "mesh:" + cert.HostID,
-							}
-							r = r.WithContext(context.WithValue(r.Context(), principalKey{}, "mesh:"+cert.HostID))
-							pairedOK = true
-						}
-					}
 				}
 			}
 		}
@@ -1183,6 +1190,18 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (Principal, err
 		case "/api/fs/image":
 			s.handleFSImagePreview(w, r)
 		default:
+			if strings.HasPrefix(r.URL.Path, "/api/device-hub/") {
+				s.handleDeviceHubHTTP(w, r)
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/api/node/loopback/") {
+				s.handleNodeLoopbackHTTP(w, r)
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/api/mesh/node/") {
+				s.handleMeshNodeProxyHTTP(w, r)
+				return
+			}
 			if strings.HasPrefix(r.URL.Path, "/ext/") {
 				s.handleExtHTTP(w, r)
 				return

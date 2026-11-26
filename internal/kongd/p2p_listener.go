@@ -4,14 +4,10 @@ package kongd
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/tls"
-	"encoding/hex"
 	"errors"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +15,7 @@ import (
 
 	"kong/internal/irohp2p"
 	"kong/internal/kongd/p2p"
+	"kong/internal/kongdb"
 
 	"github.com/egoist/mygo/native"
 )
@@ -185,26 +182,17 @@ func (p *p2pListenerService) NotifyNetworkChanged() {
 	}()
 }
 
-func loadOrCreateIrohSecretKey(serverDir string) (string, error) {
-	path := filepath.Join(serverDir, "iroh-secret.key")
-	if raw, err := os.ReadFile(path); err == nil {
-		trimmed := strings.ToLower(strings.TrimSpace(string(raw)))
-		if decoded, dErr := hex.DecodeString(trimmed); dErr == nil && len(decoded) == 32 {
-			return trimmed, nil
-		}
-	}
-	var key [32]byte
-	if _, err := rand.Read(key[:]); err != nil {
+func loadOrCreateIrohSecretKey(stateOrServerDir string) (string, error) {
+	db, err := kongdb.OpenStateDir(stateOrServerDir)
+	if err != nil {
 		return "", err
 	}
-	encoded := hex.EncodeToString(key[:])
-	if err := os.MkdirAll(serverDir, 0700); err != nil {
+	defer func() { _ = db.Close() }()
+	row, _, err := ensureNodeIdentity(db)
+	if err != nil {
 		return "", err
 	}
-	if err := writeFileAtomic(path, []byte(encoded+"\n"), 0600); err != nil {
-		return "", err
-	}
-	return encoded, nil
+	return row.IrohSecretHex, nil
 }
 
 func (p *p2pListenerService) ensureIrohLocked(customRelayURL string, disablePublicDiscovery bool, disableDefaultRelays bool) {

@@ -4,8 +4,11 @@ package kongd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"slices"
 	"sync"
@@ -200,7 +203,7 @@ func TestTaggedServerTailnetMemberAdmissionAndNodePrincipalIsolation(t *testing.
 	if err != nil {
 		t.Fatalf("classifyTailscaleCaller on tagged server with AllowTailnetMembers=true failed: %v", err)
 	}
-	if pA.Kind != "tailscale_identified" || pA.Admission != AdmissionTailscaleIdentified {
+	if pA.Kind != PrincipalKindExternal || pA.Admission != AdmissionTailscale {
 		t.Fatalf("unexpected principal %+v", pA)
 	}
 	if !s.checkAdmission(pA) {
@@ -253,5 +256,119 @@ func TestBuildTailscaleAddressesExcludesDirectPortIPsInTsnetMode(t *testing.T) {
 	}
 	if !slices.Equal(hostAddrs, wantHost) {
 		t.Fatalf("host tailscaled TailscaleAddresses = %v, want %v", hostAddrs, wantHost)
+	}
+}
+
+func TestPeerEligibleForTailnetDiscoveryHandlesHeadscaleTaggedPeers(t *testing.T) {
+	selfTags := views.SliceOf([]string{"tag:dev"})
+	peerTags := views.SliceOf([]string{"tag:device"})
+
+	taggedSelf := &ipnstate.PeerStatus{ID: "self", UserID: 2147455579, Online: true, Tags: &selfTags}
+	taggedPeer := &ipnstate.PeerStatus{ID: "peer-magic", UserID: 2147455555, Online: true, Tags: &peerTags}
+	offlinePeer := &ipnstate.PeerStatus{ID: "peer-off", UserID: 2147455555, Online: false, Tags: &peerTags}
+	shareePeer := &ipnstate.PeerStatus{ID: "peer-ext", UserID: 2147455555, Online: true, Tags: &peerTags, ShareeNode: true}
+	untaggedSelf := &ipnstate.PeerStatus{ID: "self-u", UserID: 42, Online: true}
+	sameUserPeer := &ipnstate.PeerStatus{ID: "peer-same", UserID: 42, Online: true}
+	otherUserPeer := &ipnstate.PeerStatus{ID: "peer-other", UserID: 99, Online: true}
+
+	if !peerEligibleForTailnetDiscovery(taggedSelf, taggedPeer, false, true) {
+		t.Fatal("tagged self must discover tagged Headscale peer despite distinct synthetic UserIDs")
+	}
+	if peerEligibleForTailnetDiscovery(taggedSelf, offlinePeer, false, true) {
+		t.Fatal("offline peer must not be eligible")
+	}
+	if peerEligibleForTailnetDiscovery(taggedSelf, shareePeer, false, true) {
+		t.Fatal("externally shared ShareeNode must not be eligible")
+	}
+	if peerEligibleForTailnetDiscovery(taggedSelf, taggedSelf, false, true) {
+		t.Fatal("self must not be eligible")
+	}
+	if !peerEligibleForTailnetDiscovery(untaggedSelf, sameUserPeer, true, false) {
+		t.Fatal("untagged self must discover same-account peer when RestrictAccount=true")
+	}
+	if !peerEligibleForTailnetDiscovery(untaggedSelf, taggedPeer, true, false) {
+		t.Fatal("untagged self must discover tagged device in same tailnet")
+	}
+	if peerEligibleForTailnetDiscovery(untaggedSelf, otherUserPeer, true, false) {
+		t.Fatal("untagged self with RestrictAccount=true must skip other untagged account")
+	}
+	if !peerEligibleForTailnetDiscovery(untaggedSelf, otherUserPeer, false, true) {
+		t.Fatal("untagged self with AllowTailnetMembers=true must discover other tailnet members")
+	}
+}
+
+func TestPublishNormalizesDefaultRestrictAccountOnTaggedHostTailscaled(t *testing.T) {
+	s := managementServer(t)
+	s.mu.Lock()
+	s.settings.RestrictAccount = true
+	s.settings.AllowTailnetMembers = false
+	s.mu.Unlock()
+
+	svc := newTailnetService(s)
+	svc.publish(NetworkStatus{
+		State:               "connected",
+		ActiveTailscaleMode: "tailscaled",
+		SignedIn:            true,
+		Tags:                []string{"tag:device"},
+	})
+
+	s.mu.Lock()
+	restrict := s.settings.RestrictAccount
+	allowMembers := s.settings.AllowTailnetMembers
+	s.mu.Unlock()
+	if restrict || !allowMembers {
+		t.Fatalf("expected tagged node publish to normalize RestrictAccount=false AllowTailnetMembers=true, got restrict=%v allowMembers=%v", restrict, allowMembers)
+	}
+
+	// Verify explicit RestrictAccount=false, AllowTailnetMembers=false is NOT overwritten.
+	s.mu.Lock()
+	s.settings.RestrictAccount = false
+	s.settings.AllowTailnetMembers = false
+	s.mu.Unlock()
+	svc.publish(NetworkStatus{
+		State:               "connected",
+		ActiveTailscaleMode: "tailscaled",
+		SignedIn:            true,
+		Tags:                []string{"tag:device"},
+	})
+	s.mu.Lock()
+	if s.settings.AllowTailnetMembers {
+		s.mu.Unlock()
+		t.Fatal("expected explicit RestrictAccount=false AllowTailnetMembers=false to be preserved")
+	}
+	s.mu.Unlock()
+}
+
+func TestProbeTailnetPeerURLsStaggersPastHungPrimaryURL(t *testing.T) {
+	hungCh := make(chan struct{})
+	defer close(hungCh)
+	hungSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-hungCh:
+		}
+	}))
+	defer hungSrv.Close()
+
+	fastSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(ServerStatus{
+			Running:   true,
+			HostID:    "hostid:dev-magic",
+			HostLabel: "kong-build-pc",
+		})
+	}))
+	defer fastSrv.Close()
+
+	start := time.Now()
+	hit, ok := probeTailnetPeerURLs(context.Background(), fastSrv.Client(), []string{hungSrv.URL, fastSrv.URL}, "hostid:self")
+	elapsed := time.Since(start)
+	if !ok {
+		t.Fatal("expected staggered probe to succeed via fallback URL")
+	}
+	if hit.url != fastSrv.URL || hit.status.HostID != "hostid:dev-magic" {
+		t.Fatalf("unexpected probe hit: %+v", hit)
+	}
+	if elapsed > 1500*time.Millisecond {
+		t.Fatalf("expected staggered probe to bypass hung primary quickly, took %v", elapsed)
 	}
 }

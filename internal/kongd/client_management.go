@@ -3,7 +3,6 @@ package kongd
 import (
 	"context"
 	"encoding/json"
-	"strings"
 )
 
 func (c *Client) management(ctx context.Context, method string, body, out any) error {
@@ -103,36 +102,6 @@ func (c *Client) MintPairedClient(ctx context.Context, label string) (string, Pa
 	return out.Token, out.Client, err
 }
 
-// EnsureICloudMeshClient returns the connectivity-only iCloud Mesh credential.
-// Desktop viewing and control use a separate explicit desktop pairing flow.
-func (c *Client) EnsureICloudMeshClient(ctx context.Context, existingID string) (string, PairedClientSummary, error) {
-	return c.EnsureICloudMeshClientForAccount(ctx, existingID, "")
-}
-
-// EnsureICloudMeshClientForAccount requests the connectivity-only credential
-// for an observed Apple Account. Kongd resolves the authoritative current
-// account and uses this value only to reject a stale caller.
-func (c *Client) EnsureICloudMeshClientForAccount(
-	ctx context.Context,
-	existingID string,
-	accountScope string,
-) (string, PairedClientSummary, error) {
-	var out struct {
-		Token  string              `json:"token"`
-		Client PairedClientSummary `json:"client"`
-	}
-	body := map[string]string{
-		"label":   "iCloud Mesh",
-		"purpose": PairingPurposeICloud,
-	}
-	if existingID != "" {
-		body["existing_id"] = existingID
-	}
-	body["account_scope"] = strings.TrimSpace(accountScope)
-	err := c.management(ctx, "pairing.mint", body, &out)
-	return out.Token, out.Client, err
-}
-
 func (c *Client) UpdateClientPreferences(ctx context.Context, label string, remoteControl bool) (ServerStatus, error) {
 	c.mu.Lock()
 	id := c.clientID
@@ -172,15 +141,6 @@ func (c *Client) PutHost(ctx context.Context, host HostRecord) (HostsPutOutput, 
 	return out, err
 }
 
-func (c *Client) ApplyRegistryHost(ctx context.Context, host HostRecord, supportsRelay bool) (HostsPutOutput, error) {
-	var out HostsPutOutput
-	_, err := c.Call(ctx, "hosts.apply_registry", HostsApplyRegistryInput{
-		Host:          host,
-		SupportsRelay: supportsRelay,
-	}, &out)
-	return out, err
-}
-
 func (c *Client) RemoveHost(ctx context.Context, id, label string) (HostsRemoveOutput, error) {
 	var out HostsRemoveOutput
 	_, err := c.Call(ctx, "hosts.remove", HostsRemoveInput{ID: id, Label: label}, &out)
@@ -206,11 +166,4 @@ func (c *Client) DiscoverHosts(ctx context.Context) (HostsDiscoverOutput, error)
 // card and re-evaluate pending peer credential grants.
 func (c *Client) SyncICloudMesh(ctx context.Context) error {
 	return c.management(ctx, "icloud.sync", nil, nil)
-}
-
-// SyncICloudMeshSecrets wakes kongd to re-evaluate pending peer credential
-// requests and seal any missing HPKE grants without republishing this host's
-// own CloudKit card (preventing silent-push bounce loops).
-func (c *Client) SyncICloudMeshSecrets(ctx context.Context) error {
-	return c.management(ctx, "icloud.sync", map[string]bool{"secrets_only": true}, nil)
 }

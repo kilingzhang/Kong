@@ -26,7 +26,6 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 	s := &Server{
 		cfg:       Config{AllowAnonymous: true},
 		logger:    log.New(&output, "", 0),
-		compat:    defaultCompatGraph,
 		goMethods: make(map[string]goMethodEntry),
 		clients:   make(map[string]*clientState),
 		tokens:    make(map[string]string),
@@ -92,22 +91,18 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 		}
 	}
 
-	legacy := 0
-	write(HelloMessage{Type: "hello", Protocol: ControlProtocol, APIRevision: &legacy, ReconnectToken: privateHello})
+	rev := CurrentAPIRevision
+	write(HelloMessage{Type: "hello", Protocol: ControlProtocol, APIRevision: &rev, ReconnectToken: privateHello})
 	var welcome WelcomeMessage
 	read(&welcome)
-	if welcome.Type != "welcome" || welcome.Client == nil || welcome.APIRevision != legacy {
-		t.Fatal("control handshake did not negotiate legacy revision")
+	if welcome.Type != "welcome" || welcome.Client == nil || welcome.APIRevision != rev {
+		t.Fatal("control handshake did not negotiate current revision")
 	}
 	response := call("1", "test.reject", json.RawMessage(`{"input":"`+privateInput+`"}`))
 	if response.Error == nil || response.Error.Code != ErrCodeBadRequest || response.Error.Message != privateError {
 		t.Fatal("dispatch error changed on the wire")
 	}
-	response = call("2", "plugin.reload", nil)
-	if response.Error == nil || response.Error.Code != ErrCodeRevisionTooLow {
-		t.Fatal("legacy compatibility error changed on the wire")
-	}
-	if response = call("3", "test.success", nil); response.Error != nil {
+	if response = call("2", "test.success", nil); response.Error != nil {
 		t.Fatal("successful RPC returned a wire error")
 	}
 	if err := ws.WriteText([]byte(`{"type":"request","payload":"` + privateFrame + `"`)); err != nil {
@@ -130,14 +125,13 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 		}
 	}
 	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
-	if len(lines) != 3 {
+	if len(lines) != 2 {
 		t.Fatalf("expected one diagnostic per failure, got %d", len(lines))
 	}
 	for i, want := range []struct {
 		event, stage, id, method, code string
 	}{
 		{"request_failed", "dispatch", "1", "test.reject", ErrCodeBadRequest},
-		{"request_failed", "request_compat", "2", "plugin.reload", ErrCodeRevisionTooLow},
 		{"connection_failed", "request_decode", "", "", ""},
 	} {
 		raw, ok := strings.CutPrefix(lines[i], "diag ")

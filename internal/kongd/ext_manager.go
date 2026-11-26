@@ -34,6 +34,7 @@ import (
 const (
 	extShimMarkerPrefix      = "# Written by Kong Extension Manager: plugin="
 	extOpenHelperName        = "__kong_ext_open"
+	extRyugiHookHelperName   = "__kong_ryugi_hook"
 	maxExtensionArchiveBytes = 256 << 20 // 256 MiB max download/archive size
 	maxExtractedBundleBytes  = 512 << 20 // 512 MiB max extracted bundle size
 	maxExtractedBundleFiles  = 12000
@@ -43,10 +44,11 @@ const (
 )
 
 type extViewTicketEntry struct {
-	pluginID    string
-	projectRoot string
-	principal   Principal
-	expiresAt   time.Time
+	pluginID      string
+	projectRoot   string
+	sidebarAction bool
+	principal     Principal
+	expiresAt     time.Time
 }
 
 // ExtensionManagerOptions configures ExtensionManager for a kongd instance.
@@ -74,24 +76,26 @@ type ExtensionManager struct {
 	onSkillsChanged func()
 	agent           *agentsvc.Service
 
-	hasActive      atomic.Bool
-	lifecycleMu    sync.Mutex
-	ryugiUseMu     sync.RWMutex
-	ryugiPreviewMu sync.Mutex
+	hasActive   atomic.Bool
+	lifecycleMu sync.Mutex
+	ryugi       ryugiRuntimeState
 
-	mu               sync.RWMutex
-	index            ExtensionsIndex
-	manifests        map[string]*ExtensionManifest
-	tracked          map[string][]int // pluginID -> tracked helper/watcher PIDs
-	ryugiUpdateState string
-	ryugiUpdateError string
+	mu        sync.RWMutex
+	index     ExtensionsIndex
+	manifests map[string]*ExtensionManifest
+	tracked   map[string][]int // pluginID -> tracked helper/watcher PIDs
 
 	ticketMu sync.Mutex
 	tickets  map[string]extViewTicketEntry
 
-	bootstrapMu   sync.Mutex
-	bootstrapped  map[string]map[string]bool // sessionID -> pluginID -> injected
-	httpObserveCl *http.Client
+	extensionSocketTransport *http.Transport
+
+	bootstrapMu    sync.Mutex
+	bootstrapped   map[string]map[string]string // sessionID -> pluginID -> last applied skills_profile
+	selectionDedup map[string]map[string]string // sessionID -> pluginID -> last delivered selection_context
+	driversMu      sync.RWMutex
+	drivers        map[string]ExtensionRuntimeDriver
+	httpObserveCl  *http.Client
 
 	nodeProbeMu  sync.Mutex
 	nodeProbeAt  time.Time
@@ -127,16 +131,31 @@ func NewExtensionManager(opts ExtensionManagerOptions) (*ExtensionManager, error
 			SchemaVersion: ExtensionSchemaVersion,
 			Items:         make(map[string]ExtensionRecord),
 		},
-		manifests:     make(map[string]*ExtensionManifest),
-		tracked:       make(map[string][]int),
-		tickets:       make(map[string]extViewTicketEntry),
-		bootstrapped:  make(map[string]map[string]bool),
-		httpObserveCl: &http.Client{Timeout: 1200 * time.Millisecond},
+		manifests:      make(map[string]*ExtensionManifest),
+		tracked:        make(map[string][]int),
+		tickets:        make(map[string]extViewTicketEntry),
+		bootstrapped:   make(map[string]map[string]string),
+		selectionDedup: make(map[string]map[string]string),
+		ryugi:          ryugiRuntimeState{watch: newRyugiWatchHub()},
+		httpObserveCl:  &http.Client{Timeout: 1200 * time.Millisecond},
 	}
+	m.extensionSocketTransport = m.newExtensionSocketTransport()
+	m.RegisterDriver(newRyugiExtensionDriver(m))
 	if err := m.ReconcileOnStartup(); err != nil {
 		return nil, err
 	}
 	return m, nil
+}
+
+// acquirePluginUseRLock acquires a shared runtime use lock for plugins that support
+// in-place hot upgrades (currently Ryugi) and returns an idempotent release func.
+func (m *ExtensionManager) acquirePluginUseRLock(pluginID string) func() {
+	if m == nil || strings.TrimSpace(pluginID) != "ryugi" {
+		return func() {}
+	}
+	m.ryugi.useMu.RLock()
+	var once sync.Once
+	return func() { once.Do(m.ryugi.useMu.RUnlock) }
 }
 
 // HasActiveExtensions provides a lock-free fast path for agentsvc hot loops.
@@ -187,13 +206,14 @@ func (m *ExtensionManager) ReconcileOnStartup() error {
 			m.index.Items[id] = rec
 			continue
 		}
-		m.manifests[id] = &mf
-		if id == "ryugi" {
-			if ryugiBundleRuntimeVersion(curDir) == "" && rec.CurrentVersion != "" {
-				_ = m.pinLegacyRyugi(rec)
+		if drv := m.driver(id); drv != nil {
+			if drv.OnReconcile(curDir, &rec, &mf) {
+				if mfBytes, mErr := json.MarshalIndent(mf, "", "  "); mErr == nil {
+					_ = atomicWriteFile(filepath.Join(curDir, "plugin.json"), append(mfBytes, '\n'), 0644)
+				}
 			}
-			rec.RuntimeVersion = ryugiBundleRuntimeVersion(curDir)
 		}
+		m.manifests[id] = &mf
 		if rec.Enabled {
 			rec.State = ExtStateActive
 			_ = m.materializeExtensionRuntimeLocked(id, rec, mf)
@@ -206,6 +226,25 @@ func (m *ExtensionManager) ReconcileOnStartup() error {
 	m.refreshActiveFlagLocked()
 	_ = m.rebuildClaudeViewsLocked()
 	return m.saveIndexLocked()
+}
+
+// upgradeLegacyRyugiArtifactsProfile aligns previously installed Ryugi manifests whose
+// artifacts_only profile only included ["artifacts"] with upstream's ["artifacts", "interface-craft"]
+// whenever the installed bundle contains skills/interface-craft/SKILL.md.
+func upgradeLegacyRyugiArtifactsProfile(bundleDir string, mf *ExtensionManifest) bool {
+	if mf == nil || mf.Skills == nil || len(mf.Skills.Profiles) == 0 {
+		return false
+	}
+	prof, ok := mf.Skills.Profiles["artifacts_only"]
+	if !ok || !slices.Equal(prof.Include, []string{"artifacts"}) {
+		return false
+	}
+	if !fileExists(filepath.Join(bundleDir, "skills", "interface-craft", "SKILL.md")) {
+		return false
+	}
+	prof.Include = []string{"artifacts", "interface-craft"}
+	mf.Skills.Profiles["artifacts_only"] = prof
+	return true
 }
 
 func (m *ExtensionManager) refreshActiveFlagLocked() {
@@ -481,12 +520,13 @@ func (m *ExtensionManager) statusInfoLocked(id string, rec ExtensionRecord, node
 		if cp.UI != nil {
 			schema = slices.Clone(cp.UI.SettingsSchema)
 		}
-	}
-	prevVer := ""
-	for i := len(rec.InstalledVersions) - 1; i >= 0; i-- {
-		if rec.InstalledVersions[i] != rec.CurrentVersion {
-			prevVer = rec.InstalledVersions[i]
-			break
+		if actions := extensionSidebarActions(rec, mf); len(actions) > 0 {
+			ui := ExtensionUISpec{}
+			if cp.UI != nil {
+				ui = *cp.UI
+			}
+			ui.SidebarActions = slices.Clone(actions)
+			mfCopy.UI = &ui
 		}
 	}
 	watchers := m.countActiveWatchersLocked(id)
@@ -495,33 +535,50 @@ func (m *ExtensionManager) statusInfoLocked(id string, rec ExtensionRecord, node
 		Manifest:       mfCopy,
 		ServiceRunning: len(m.tracked[id]) > 0,
 		ActiveWatchers: watchers,
-		CanRollback:    prevVer != "",
-		PreviousVer:    prevVer,
 		NodeAvailable:  nodeOK,
 		NodeVersion:    nodeVer,
 		SettingsSchema: schema,
 	}
 	if id == "ryugi" {
 		out.RuntimeVersion = rec.RuntimeVersion
-		out.UpdateState = m.ryugiUpdateState
-		out.UpdateError = m.ryugiUpdateError
-		if prevVer != "" {
-			out.PreviousRuntimeVersion = ryugiBundleRuntimeVersion(m.versionBundleDir(id, prevVer))
-			if rec.RuntimeVersion != "" && out.PreviousRuntimeVersion == "" {
-				out.CanRollback = false
-			}
-		}
+		out.UpdateState = m.ryugi.updateState
+		out.UpdateError = m.ryugi.updateError
 	}
 	return out
 }
 
 func (m *ExtensionManager) countActiveWatchersLocked(id string) int {
+	aliveCount := 0
+	if id == "ryugi" && m.ryugi.watch != nil {
+		aliveCount += m.ryugi.watch.activeCount()
+	}
 	workersDir := filepath.Join(m.pluginDataDir(id), "data", "cmd-comment-watch", "workers", "kong")
+	if aliveCount == 0 {
+		entries, err := os.ReadDir(workersDir)
+		if err != nil {
+			return 0
+		}
+		for _, ent := range entries {
+			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
+				continue
+			}
+			raw, rErr := os.ReadFile(filepath.Join(workersDir, ent.Name()))
+			if rErr != nil {
+				continue
+			}
+			var st struct {
+				PID int `json:"pid"`
+			}
+			if json.Unmarshal(raw, &st) == nil && isPIDAlive(st.PID) {
+				aliveCount++
+			}
+		}
+		return aliveCount
+	}
 	entries, err := os.ReadDir(workersDir)
 	if err != nil {
-		return 0
+		return aliveCount
 	}
-	aliveCount := 0
 	for _, ent := range entries {
 		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
 			continue
@@ -765,10 +822,31 @@ func (m *ExtensionManager) Install(ctx context.Context, in PluginInstallInput) (
 		return PluginInstallOutput{}, err
 	}
 	if managedRyugi && prevRec != nil {
-		if !m.tryAcquireIdleRyugi(m.agent) {
+		var acquired bool
+		switch {
+		case in.ryugiForce:
+			// Revoke active Ryugi view tickets so open previews stop re-acquiring
+			// ryugiUseMu while we force-restart the runtime.
+			m.revokeViewTicketsForPlugin(mf.ID)
+			acquired = m.tryAcquireRyugiWriteLease(ctx, 3*time.Second)
+			if !acquired && ctx.Err() == nil {
+				// A wedged Ryugi Hub can keep a reverse-proxy reader holding ryugiUseMu;
+				// force-stop managed Ryugi processes to unblock readers, then retry.
+				m.mu.RLock()
+				prevMF := m.manifests[mf.ID]
+				m.mu.RUnlock()
+				_, _ = m.stopExtensionProcessesMode(ctx, mf.ID, prevMF, true)
+				acquired = m.tryAcquireRyugiWriteLease(ctx, 5*time.Second)
+			}
+		case in.ryugiManual || !in.automatic:
+			acquired = m.tryAcquireRyugiWriteLease(ctx, 2*time.Second)
+		default:
+			acquired = m.tryAcquireIdleRyugi(m.agent)
+		}
+		if !acquired {
 			return PluginInstallOutput{}, errRyugiUpdateBusy
 		}
-		defer m.ryugiUseMu.Unlock()
+		defer m.ryugi.useMu.Unlock()
 		if prevRec.RuntimeVersion == "" && prevRec.Source == "official_catalog" {
 			if err := m.pinLegacyRyugi(*prevRec); err != nil {
 				return PluginInstallOutput{}, err
@@ -810,7 +888,7 @@ func (m *ExtensionManager) Install(ctx context.Context, in PluginInstallInput) (
 		m.mu.RLock()
 		previousManifest := m.manifests[mf.ID]
 		m.mu.RUnlock()
-		if _, stopErr := m.stopExtensionProcesses(ctx, mf.ID, previousManifest); stopErr != nil && managedRyugi {
+		if _, stopErr := m.stopExtensionProcessesMode(ctx, mf.ID, previousManifest, in.ryugiForce); stopErr != nil && managedRyugi {
 			return PluginInstallOutput{}, stopErr
 		}
 	}
@@ -842,11 +920,6 @@ func (m *ExtensionManager) Install(ctx context.Context, in PluginInstallInput) (
 		versions = append(versions, mf.Version)
 	}
 	retainedVersions := []string{mf.Version}
-	if prevRec != nil && prevRec.CurrentVersion != mf.Version {
-		retainedVersions = []string{prevRec.CurrentVersion, mf.Version}
-	} else if prevRec != nil {
-		retainedVersions = prevRec.InstalledVersions
-	}
 
 	rec := ExtensionRecord{
 		ID:                 mf.ID,
@@ -1162,14 +1235,10 @@ func (m *ExtensionManager) stageOfficialRyugiFromGitHub(
 		}
 		for i := range mf.Hooks.Subscriptions {
 			sub := &mf.Hooks.Subscriptions[i]
-			switch sub.Event {
-			case "before_turn_start":
+			if sub.Event == "before_turn_start" {
 				sub.Command = []string{ryugiNativeHookPath, "context"}
-			case "on_turn_settled":
-				sub.Command = []string{ryugiNativeHookPath, "flush"}
 			}
 		}
-		mf.Monitors[0].Entry = []string{ryugiNativeHookPath, "watch", "cmd"}
 		if err := writeRyugiPairManifest(unpackDir, mf); err != nil {
 			return ExtensionManifest{}, "", err
 		}
@@ -1488,6 +1557,13 @@ func (m *ExtensionManager) materializeExtensionRuntimeLocked(id string, rec Exte
 	)
 	_ = atomicWriteFile(openHelperPath, []byte(openScript), 0755)
 
+	if id == "ryugi" {
+		hookHelperPath := filepath.Join(binDir, extRyugiHookHelperName)
+		hookVersion := firstNonEmptyExt(rec.RuntimeVersion, rec.UpstreamVersion, mf.UpstreamVersion, "1.111.1")
+		hookScript := renderRyugiHookHelperShim(deliveryCommand[0], m.cfg.StateDir, m.extensionLocalServer(), hookVersion)
+		_ = atomicWriteFile(hookHelperPath, []byte(hookScript), 0755)
+	}
+
 	// Write <StateDir>/bin/<cmd> shims for CLI commands declared in manifest.
 	if slices.Contains(rec.GrantedPermissions, ExtPermCLIPath) {
 		openMode := rec.EffectiveSetting("", "open_mode", "timeline_card_only")
@@ -1535,6 +1611,53 @@ func renderExtensionCLIShim(pluginID, targetBin, stateDir, sockPath, dataDir, rt
 	}, "\n")
 }
 
+func renderRyugiHookHelperShim(kongLauncher, stateDir, serverEndpoint, hookVersion string) string {
+	quotedKong := shellQuoteSingle(kongLauncher)
+	quotedState := shellQuoteSingle(stateDir)
+	quotedServer := shellQuoteSingle(serverEndpoint)
+	version := strings.TrimSpace(hookVersion)
+	if !stableRyugiVersion.MatchString(version) {
+		version = "1.111.1"
+	}
+	return strings.Join([]string{
+		"#!/bin/sh",
+		extShimMarkerPrefix + "ryugi",
+		`if [ "${KONG_RYUGI_WRAPPER_ACTIVE:-}" = "1" ]; then`,
+		`  exit 0`,
+		`fi`,
+		`case "${1:-}" in`,
+		`  launch-prepare)`,
+		`    shift`,
+		`    while [ $# -gt 0 ]; do`,
+		`      case "$1" in`,
+		`        --) shift; break ;;`,
+		`        *) shift ;;`,
+		`      esac`,
+		`    done`,
+		`    case "${1:-}" in`,
+		`      start|update|write|create|verify|open)`,
+		`        exec ` + quotedKong + ` plugin notify-artifact --prepare --cwd "$PWD" -- "$@"`,
+		`        ;;`,
+		`    esac`,
+		`    exit 0`,
+		`    ;;`,
+		`  subscribe)`,
+		`    PAYLOAD="$(cat)"`,
+		`    if [ -n "$PAYLOAD" ]; then`,
+		`      ` + quotedKong + ` plugin notify-artifact --state-dir ` + quotedState + ` --server ` + quotedServer + ` --plugin ryugi --hook-json "$PAYLOAD" >/dev/null 2>&1 &`,
+		`    fi`,
+		`    exit 0`,
+		`    ;;`,
+		`  --version)`,
+		`    printf 'ryugi-hook ` + version + `\n'`,
+		`    exit 0`,
+		`    ;;`,
+		`esac`,
+		`exit 0`,
+		"",
+	}, "\n")
+}
+
 func (m *ExtensionManager) removePluginShimsLocked(id string, mf *ExtensionManifest) {
 	binDir := filepath.Join(m.cfg.StateDir, "bin")
 	marker := extShimMarkerPrefix + id
@@ -1562,13 +1685,19 @@ func (m *ExtensionManager) removePluginShimsLocked(id string, mf *ExtensionManif
 }
 
 // rebuildClaudeViewsLocked synthesizes read-only skill-only Claude plugin directories
-// (excluding hooks/ and monitors/ so Claude never double-fires hooks).
+// (excluding hooks/ and monitors/ so Claude never double-fires hooks). Existing valid
+// profile directories are synchronized in place so live mid-turn Claude processes never
+// lose their mounted skill directory while settings or versions are updated.
 func (m *ExtensionManager) rebuildClaudeViewsLocked() error {
 	viewRoot := filepath.Join(m.cfg.ExtensionsRuntimeDir(), "claude-plugin-view")
-	_ = os.RemoveAll(viewRoot)
 	if !m.hasActive.Load() {
+		_ = os.RemoveAll(viewRoot)
 		return nil
 	}
+	if err := os.MkdirAll(viewRoot, 0755); err != nil {
+		return err
+	}
+	keepDirs := make(map[string]bool)
 	for id, rec := range m.index.Items {
 		if !rec.Enabled || rec.State != ExtStateActive {
 			continue
@@ -1589,11 +1718,14 @@ func (m *ExtensionManager) rebuildClaudeViewsLocked() error {
 			}
 		}
 		for profName, prof := range profiles {
-			profDir := filepath.Join(viewRoot, id+"-"+profName)
+			dirName := id + "-" + profName
+			keepDirs[dirName] = true
+			profDir := filepath.Join(viewRoot, dirName)
+			skillsDir := filepath.Join(profDir, "skills")
 			if err := os.MkdirAll(filepath.Join(profDir, ".claude-plugin"), 0755); err != nil {
 				continue
 			}
-			if err := os.MkdirAll(filepath.Join(profDir, "skills"), 0755); err != nil {
+			if err := os.MkdirAll(skillsDir, 0755); err != nil {
 				continue
 			}
 			cpJSON, _ := json.Marshal(map[string]any{
@@ -1601,9 +1733,10 @@ func (m *ExtensionManager) rebuildClaudeViewsLocked() error {
 				"version":     strings.Split(rec.CurrentVersion, "-")[0],
 				"description": rec.Description,
 			})
-			_ = os.WriteFile(filepath.Join(profDir, ".claude-plugin", "plugin.json"), append(cpJSON, '\n'), 0644)
+			_ = atomicWriteFile(filepath.Join(profDir, ".claude-plugin", "plugin.json"), append(cpJSON, '\n'), 0644)
 
 			includeAll := len(prof.Include) == 0 || slices.Contains(prof.Include, "*")
+			wantSkills := make(map[string]string)
 			for _, ent := range entries {
 				if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
 					continue
@@ -1613,8 +1746,29 @@ func (m *ExtensionManager) rebuildClaudeViewsLocked() error {
 				}
 				target := filepath.Join(skillsSrc, ent.Name())
 				if fileExists(filepath.Join(target, "SKILL.md")) {
-					_ = os.Symlink(target, filepath.Join(profDir, "skills", ent.Name()))
+					wantSkills[ent.Name()] = target
 				}
+			}
+			if existing, err := os.ReadDir(skillsDir); err == nil {
+				for _, ent := range existing {
+					if _, keep := wantSkills[ent.Name()]; !keep {
+						_ = os.RemoveAll(filepath.Join(skillsDir, ent.Name()))
+					}
+				}
+			}
+			for name, target := range wantSkills {
+				linkPath := filepath.Join(skillsDir, name)
+				if cur, err := os.Readlink(linkPath); err == nil && cur == target {
+					continue
+				}
+				_ = atomicSymlink(target, linkPath)
+			}
+		}
+	}
+	if existing, err := os.ReadDir(viewRoot); err == nil {
+		for _, ent := range existing {
+			if !keepDirs[ent.Name()] {
+				_ = os.RemoveAll(filepath.Join(viewRoot, ent.Name()))
 			}
 		}
 	}
@@ -1666,6 +1820,7 @@ func (m *ExtensionManager) SetEnabled(ctx context.Context, id string, enabled bo
 	} else {
 		rec.State = ExtStateInstalledDisabled
 		m.removePluginShimsLocked(id, mf)
+		m.revokeViewTicketsForPlugin(id)
 	}
 	m.index.Items[id] = rec
 	m.refreshActiveFlagLocked()
@@ -1722,106 +1877,6 @@ func (m *ExtensionManager) Configure(ctx context.Context, in PluginConfigureInpu
 	if err := m.saveIndexLocked(); err != nil {
 		m.mu.Unlock()
 		return ExtensionStatusInfo{}, err
-	}
-	info := m.statusInfoLocked(id, rec, nodeOK, nodeVer)
-	m.mu.Unlock()
-
-	m.notifyChanged(true)
-	return info, nil
-}
-
-// Rollback atomically switches an extension back to its retained previous version without network access.
-func (m *ExtensionManager) Rollback(ctx context.Context, id string) (ExtensionStatusInfo, error) {
-	m.lifecycleMu.Lock()
-	defer m.lifecycleMu.Unlock()
-	id = strings.TrimSpace(id)
-	m.mu.RLock()
-	rec, ok := m.index.Items[id]
-	if !ok {
-		m.mu.RUnlock()
-		return ExtensionStatusInfo{}, fmt.Errorf("extension %q is not installed", id)
-	}
-	prevVer := ""
-	for i := len(rec.InstalledVersions) - 1; i >= 0; i-- {
-		if rec.InstalledVersions[i] != rec.CurrentVersion {
-			prevVer = rec.InstalledVersions[i]
-			break
-		}
-	}
-	oldMF := m.manifests[id]
-	m.mu.RUnlock()
-
-	if prevVer == "" {
-		return ExtensionStatusInfo{}, fmt.Errorf("no previous version retained for %q", id)
-	}
-	prevDir := m.versionBundleDir(id, prevVer)
-	newMF, err := readAndValidateManifest(prevDir)
-	if err != nil {
-		return ExtensionStatusInfo{}, fmt.Errorf("validate previous version %s: %w", prevVer, err)
-	}
-
-	oldRec := rec
-	if id == "ryugi" && oldRec.RuntimeVersion != "" {
-		if !m.tryAcquireIdleRyugi(m.agent) {
-			return ExtensionStatusInfo{}, errRyugiUpdateBusy
-		}
-		defer m.ryugiUseMu.Unlock()
-	}
-	newRuntimeVersion := ryugiBundleRuntimeVersion(prevDir)
-	if id == "ryugi" && oldRec.RuntimeVersion != "" &&
-		(newRuntimeVersion == "" || !fileExists(filepath.Join(prevDir, "skills", "artifacts", "app", "cli.cjs"))) {
-		return ExtensionStatusInfo{}, errors.New("previous Ryugi runtime is unavailable")
-	}
-	if _, err := m.stopExtensionProcesses(ctx, id, oldMF); err != nil && oldRec.RuntimeVersion != "" {
-		return ExtensionStatusInfo{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return ExtensionStatusInfo{}, err
-	}
-	if err := atomicSymlink(filepath.Join("versions", prevVer), m.currentBundleDir(id)); err != nil {
-		return ExtensionStatusInfo{}, err
-	}
-
-	_, nodeVer, nodeOK := m.ProbeNodeRuntime(ctx)
-	m.mu.Lock()
-	rec = m.index.Items[id]
-	rec.CurrentVersion = newMF.Version
-	rec.UpstreamVersion = newMF.UpstreamVersion
-	rec.RuntimeVersion = newRuntimeVersion
-	if id == "ryugi" {
-		rec.RolledBackVersion = oldRec.UpstreamVersion
-		rec.RolledBackRuntimeVersion = oldRec.RuntimeVersion
-		if raw, err := os.ReadFile(filepath.Join(prevDir, "kong", "upstream-source")); err == nil {
-			rec.SourceURL = strings.TrimSpace(string(raw))
-		}
-	}
-	rec.UpdatedAt = time.Now().UTC()
-	m.manifests[id] = &newMF
-	restore := func() {
-		_ = atomicSymlink(filepath.Join("versions", oldRec.CurrentVersion), m.currentBundleDir(id))
-		m.index.Items[id], m.manifests[id] = oldRec, oldMF
-		if oldRec.Enabled && oldMF != nil {
-			_ = m.materializeExtensionRuntimeLocked(id, oldRec, *oldMF)
-		}
-		_ = m.rebuildClaudeViewsLocked()
-	}
-	if rec.Enabled {
-		rec.State = ExtStateActive
-		if err := m.materializeExtensionRuntimeLocked(id, rec, newMF); err != nil {
-			restore()
-			m.mu.Unlock()
-			return ExtensionStatusInfo{}, err
-		}
-	}
-	m.index.Items[id] = rec
-	_ = m.rebuildClaudeViewsLocked()
-	if err := m.saveIndexLocked(); err != nil {
-		restore()
-		m.mu.Unlock()
-		return ExtensionStatusInfo{}, err
-	}
-	if id == "ryugi" {
-		m.ryugiUpdateState, m.ryugiUpdateError = "", ""
 	}
 	info := m.statusInfoLocked(id, rec, nodeOK, nodeVer)
 	m.mu.Unlock()
@@ -1901,6 +1956,7 @@ func (m *ExtensionManager) ShutdownAll(ctx context.Context) {
 	if m == nil {
 		return
 	}
+	m.extensionSocketTransport.CloseIdleConnections()
 	m.mu.RLock()
 	ids := make([]string, 0, len(m.index.Items))
 	mfs := make(map[string]*ExtensionManifest, len(m.manifests))
@@ -1916,11 +1972,18 @@ func (m *ExtensionManager) ShutdownAll(ctx context.Context) {
 }
 
 func (m *ExtensionManager) stopExtensionProcesses(ctx context.Context, id string, mf *ExtensionManifest) (int, error) {
+	return m.stopExtensionProcessesMode(ctx, id, mf, false)
+}
+
+func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id string, mf *ExtensionManifest, force bool) (int, error) {
 	nodeBin, _, _ := m.ProbeNodeRuntime(ctx)
 	curBundle := m.currentBundleDir(id)
 	var gracefulErr error
 
-	// 1. Run graceful stop_command if configured (e.g. ryugi-wrapper.sh stop).
+	// 1. Stop in-process watchers first, then run graceful stop_command if configured.
+	if id == "ryugi" {
+		m.stopAllRyugiWatchers(true)
+	}
 	if mf != nil && mf.Service != nil && len(mf.Service.StopCommand) > 0 {
 		stopBin := filepath.Join(curBundle, filepath.FromSlash(mf.Service.StopCommand[0]))
 		if fileExists(stopBin) {
@@ -1936,13 +1999,17 @@ func (m *ExtensionManager) stopExtensionProcesses(ctx context.Context, id string
 		}
 	}
 
-	// 2. Collect all tracked PIDs + cmd-comment-watch worker lockfile PIDs.
+	// 2. Collect all tracked PIDs, watcher worker PIDs, and managed Ryugi Hub PIDs.
+	selfPID, parentPID := os.Getpid(), os.Getppid()
 	pidSet := make(map[int]struct{})
-	m.mu.Lock()
-	for _, pid := range m.tracked[id] {
-		if pid > 1 {
+	addPID := func(pid int) {
+		if pid > 1 && pid != selfPID && pid != parentPID {
 			pidSet[pid] = struct{}{}
 		}
+	}
+	m.mu.Lock()
+	for _, pid := range m.tracked[id] {
+		addPID(pid)
 	}
 	delete(m.tracked, id)
 	m.mu.Unlock()
@@ -1955,11 +2022,24 @@ func (m *ExtensionManager) stopExtensionProcesses(ctx context.Context, id string
 				var st struct {
 					PID int `json:"pid"`
 				}
-				if json.Unmarshal(raw, &st) == nil && st.PID > 1 {
-					pidSet[st.PID] = struct{}{}
+				if json.Unmarshal(raw, &st) == nil {
+					addPID(st.PID)
 				}
 			}
 			_ = os.Remove(p)
+		}
+	}
+
+	var managedServerDir string
+	if id == "ryugi" {
+		managedServerDir = filepath.Join(m.pluginDataDir(id), "server")
+		if raw, err := os.ReadFile(filepath.Join(managedServerDir, "server.pid")); err == nil {
+			if pid, pErr := strconv.Atoi(strings.TrimSpace(string(raw))); pErr == nil {
+				addPID(pid)
+			}
+		}
+		if _, _, _, pid, err := parseRyugiServerInfoFile(filepath.Join(managedServerDir, "server-info")); err == nil {
+			addPID(pid)
 		}
 	}
 
@@ -1986,9 +2066,46 @@ func (m *ExtensionManager) stopExtensionProcesses(ctx context.Context, id string
 			}
 			time.Sleep(40 * time.Millisecond)
 		}
+		killedAny := false
 		for _, pid := range livePIDs {
 			if isPIDAlive(pid) {
 				killExtProcessGroup(pid)
+				killedAny = true
+			}
+		}
+		if killedAny {
+			killDeadline := time.Now().Add(500 * time.Millisecond)
+			for time.Now().Before(killDeadline) {
+				stillAlive := false
+				for _, pid := range livePIDs {
+					if isPIDAlive(pid) {
+						stillAlive = true
+						break
+					}
+				}
+				if !stillAlive {
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+	}
+
+	if force && id == "ryugi" {
+		survivors := 0
+		for _, pid := range livePIDs {
+			if isPIDAlive(pid) {
+				survivors++
+			}
+		}
+		if survivors == 0 {
+			if gracefulErr != nil {
+				m.logger.Printf("extmgr: forced Ryugi runtime stop after graceful stop error: %v", gracefulErr)
+				gracefulErr = nil
+			}
+			if managedServerDir != "" {
+				_ = os.Remove(filepath.Join(managedServerDir, "server.pid"))
+				_ = os.Remove(filepath.Join(managedServerDir, "server-info"))
 			}
 		}
 	}
@@ -2038,8 +2155,13 @@ func (m *ExtensionManager) isolatedExtensionEnv(id, bundleDir, nodeBin, sessionI
 	set("RYUGI_HOSTS_CONFIG", filepath.Join(dataDir, "hosts.json"))
 	set("RYUGI_NO_UPDATE_CHECK", "1")
 	if id == "ryugi" {
+		set("AI_AGENT", "Kong")
+		set("KONG_RYUGI_WRAPPER_ACTIVE", "1")
 		set("RYUGI_ARTIFACTS_VERSION", ryugiBundleRuntimeVersion(bundleDir))
-		if hook := filepath.Join(bundleDir, ryugiNativeHookPath); fileExists(hook) {
+		if hookHelper := filepath.Join(m.cfg.StateDir, "bin", extRyugiHookHelperName); fileExists(hookHelper) {
+			set("RYUGI_HOOK_BIN", hookHelper)
+			set("RYUGI_PLUGIN_ROOT", bundleDir)
+		} else if hook := filepath.Join(bundleDir, ryugiNativeHookPath); fileExists(hook) {
 			set("RYUGI_HOOK_BIN", hook)
 			set("RYUGI_PLUGIN_ROOT", bundleDir)
 		}
@@ -2150,18 +2272,23 @@ func (m *ExtensionManager) appendExtensionLog(id, line string) {
 
 // IssueViewTicket mints a plugin-scoped view ticket (never sharing kongd's main control cookie).
 func (m *ExtensionManager) IssueViewTicket(in PluginIssueViewTicketInput, p Principal) (PluginIssueViewTicketOutput, error) {
-	id := strings.TrimSpace(in.PluginID)
-	if id == "ryugi" {
-		m.ryugiUseMu.RLock()
-		defer m.ryugiUseMu.RUnlock()
+	if in.SidebarActionID != "" {
+		return PluginIssueViewTicketOutput{}, errors.New("sidebar actions require a registered action ticket")
 	}
+	id := strings.TrimSpace(in.PluginID)
+	release := m.acquirePluginUseRLock(id)
+	defer release()
 	m.mu.RLock()
+	defer m.mu.RUnlock()
 	rec, ok := m.index.Items[id]
-	m.mu.RUnlock()
 	if !ok || !rec.Enabled {
 		return PluginIssueViewTicketOutput{}, fmt.Errorf("extension %q is not active", id)
 	}
+	return m.issueViewTicket(id, in, p), nil
+}
 
+// issueViewTicket requires m.mu to be held while the active extension is checked and the ticket is stored.
+func (m *ExtensionManager) issueViewTicket(id string, in PluginIssueViewTicketInput, p Principal) PluginIssueViewTicketOutput {
 	tok := randomHex(24)
 	exp := time.Now().Add(extViewTicketTTL)
 	projectRoot := strings.TrimSpace(in.ProjectRoot)
@@ -2174,10 +2301,11 @@ func (m *ExtensionManager) IssueViewTicket(in PluginIssueViewTicketInput, p Prin
 		}
 	}
 	m.tickets[tok] = extViewTicketEntry{
-		pluginID:    id,
-		projectRoot: projectRoot,
-		principal:   p,
-		expiresAt:   exp,
+		pluginID:      id,
+		projectRoot:   projectRoot,
+		sidebarAction: in.SidebarActionID != "",
+		principal:     p,
+		expiresAt:     exp,
 	}
 	m.ticketMu.Unlock()
 
@@ -2196,7 +2324,7 @@ func (m *ExtensionManager) IssueViewTicket(in PluginIssueViewTicketInput, p Prin
 		BoardPrefix: boardPrefix,
 		TargetPath:  target,
 		ExpiresAtMs: exp.UnixMilli(),
-	}, nil
+	}
 }
 
 func (m *ExtensionManager) validateViewTicket(tok, pluginID string) (extViewTicketEntry, bool) {

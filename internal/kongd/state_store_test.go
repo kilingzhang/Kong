@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,9 +26,9 @@ func TestGenericStateSurvivesDetachedServerStopAndRestart(t *testing.T) {
 	if err := Stop(ctx, cfg, StopOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(cfg.StatePath())
+	info, err := os.Stat(filepath.Join(cfg.StateDir, "kong.db"))
 	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatal("private state snapshot missing", err)
+		t.Fatal("private kong.db missing", err)
 	}
 	c2, boot2, err := Connect(ctx, ClientOptions{Config: cfg, AutoStart: true})
 	if err != nil {
@@ -78,17 +79,11 @@ func TestStateWriteFailureDoesNotCommitOrBroadcast(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("initial state event missing")
 	}
-	original, err := os.ReadFile(s.cfg.StatePath())
-	if err != nil {
-		t.Fatal(err)
+	// Simulate a DB write failure on the shared SQLite handle.
+	if s.db != nil {
+		s.db.SetFailWritesForTest(true)
+		t.Cleanup(func() { s.db.SetFailWritesForTest(false) })
 	}
-	if err := os.Remove(s.cfg.StatePath()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(s.cfg.StatePath(), 0700); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Remove(s.cfg.StatePath()); _ = os.WriteFile(s.cfg.StatePath(), original, 0600) }()
 	for _, method := range []string{"state.set", "state.patch"} {
 		payload := map[string]any{"data": map[string]any{"count": 9}}
 		if method == "state.patch" {

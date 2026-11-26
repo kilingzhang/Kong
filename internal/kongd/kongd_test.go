@@ -493,50 +493,11 @@ func TestBidirectionalCompatTranslator(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// 1. Connect an older revision-0 client against the revision-1 server.
-	rev0 := 0
-	cOld, err := ConnectControl(ctx, ClientOptions{
-		Config:      resolved,
-		ClientLabel: "legacy-rev0-client",
-		APIRevision: &rev0,
-		AutoStart:   true,
-	})
-	if err != nil {
-		t.Fatalf("rev0 connect failed: %v", err)
-	}
-	defer cOld.Close(ctx)
-
-	if cOld.NegotiatedRevision() != 0 {
-		t.Fatalf("expected negotiated revision 0, got %d", cOld.NegotiatedRevision())
-	}
-
-	// Request Upgrade: rev 0 omits `merge` in state.patch -> upgraded to merge:true automatically!
-	if _, err := cOld.CallRaw(ctx, "state.patch", map[string]any{
-		"patch": map[string]any{"legacy_key": "ok"},
-	}); err != nil {
-		t.Fatalf("rev0 state.patch upgrade failed: %v", err)
-	}
-
-	// Response Downgrade: rev 0 response must have `listeners` stripped from server.bootstrap / server.status!
-	rawBoot, err := cOld.CallRaw(ctx, "server.bootstrap", nil)
-	if err != nil {
-		t.Fatalf("rev0 server.bootstrap failed: %v", err)
-	}
-	if strings.Contains(string(rawBoot), `"listeners"`) {
-		t.Fatalf("expected DowngradeResponse to strip listeners for rev0 client, got %s", string(rawBoot))
-	}
-
-	// Calling a method that requires rev >= 1 (`plugin.reload`) must return `revision_too_low` (400)!
-	_, reloadErr := cOld.CallRaw(ctx, "plugin.reload", nil)
-	apiErr, ok := reloadErr.(*APIError)
-	if !ok || apiErr.Code != ErrCodeRevisionTooLow || apiErr.Status != 400 {
-		t.Fatalf("expected revision_too_low (400) for rev0 client calling plugin.reload, got %v", reloadErr)
-	}
-
-	// 2. A modern rev-1 client sees `listeners` in `server.status` and can call `plugin.reload`.
+	// 1. A current rev-2 client auto-starts the daemon, negotiates CurrentAPIRevision, and sees mesh routing.
 	cNew, err := ConnectControl(ctx, ClientOptions{
 		Config:      resolved,
-		ClientLabel: "modern-rev1-client",
+		ClientLabel: "modern-rev2-client",
+		AutoStart:   true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -545,12 +506,25 @@ func TestBidirectionalCompatTranslator(t *testing.T) {
 	if cNew.NegotiatedRevision() != CurrentAPIRevision {
 		t.Fatalf("expected negotiated revision %d, got %d", CurrentAPIRevision, cNew.NegotiatedRevision())
 	}
+	if !cNew.SupportsFeature(FeatureMeshRouting) {
+		t.Fatalf("expected server welcome to advertise %q", FeatureMeshRouting)
+	}
 	rawStatus, err := cNew.CallRaw(ctx, "server.status", nil)
 	if err != nil || !strings.Contains(string(rawStatus), `"listeners"`) {
-		t.Fatalf("expected listeners on rev1 server.status, got %s err=%v", string(rawStatus), err)
+		t.Fatalf("expected listeners on server.status, got %s err=%v", string(rawStatus), err)
 	}
 	if _, err := cNew.CallRaw(ctx, "plugin.reload", nil); err != nil {
-		t.Fatalf("rev1 plugin.reload failed: %v", err)
+		t.Fatalf("plugin.reload failed: %v", err)
+	}
+
+	// 2. Legacy revision-0/1 clients are rejected cleanly on handshake (MinAPIRevision == CurrentAPIRevision == 2).
+	rev0 := 0
+	if _, err := ConnectControl(ctx, ClientOptions{
+		Config:      resolved,
+		ClientLabel: "legacy-rev0-client",
+		APIRevision: &rev0,
+	}); err == nil {
+		t.Fatal("expected handshake failure for legacy rev0 client")
 	}
 
 	// 3. A future client requiring api_min_revision: 99 must be rejected on handshake (1008).

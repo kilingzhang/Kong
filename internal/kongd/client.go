@@ -43,9 +43,10 @@ func (e controlWriteError) Unwrap() error        { return e.error }
 
 // SequencedEvent pairs a server ControlEvent with its monotonic gapless connection seq.
 type SequencedEvent struct {
-	Seq  uint64
-	Type string
-	Data json.RawMessage
+	Seq    uint64
+	Type   string
+	NodeID string
+	Data   json.RawMessage
 }
 
 type ClientOptions struct {
@@ -64,12 +65,14 @@ type ClientOptions struct {
 	AskpassHandler         sshaskpass.PromptHandler
 	SSHOptions             *clientSSHOptions
 	BearerToken            string
+	RelayURL               string
 	TLSFingerprint         string
 	IrohRelayURL           string
 	IrohDirectAddrs        []string
 	Headers                http.Header
 	TLSConfig              *tls.Config
 	CustomDial             func(ctx context.Context) (net.Conn, error)
+	TailnetDial            func(ctx context.Context, network, addr string) (net.Conn, error)
 	P2PDial                func(ctx context.Context) (P2PDialResult, error)
 	ClientLabel            string
 	ClientKind             string // "app", "cli", "agent"
@@ -219,6 +222,7 @@ func (c *Client) buildWSDialOptions(subprotocol string) wsDialOptions {
 func (c *Client) dialTransport(ctx context.Context) (net.Conn, error) {
 	c.mu.Lock()
 	customDial := c.opts.CustomDial
+	tailnetDial := c.opts.TailnetDial
 	tlsCfg := c.opts.TLSConfig
 	tlsFP := c.opts.TLSFingerprint
 	ep := c.endpoint
@@ -262,6 +266,18 @@ func (c *Client) dialTransport(ctx context.Context) (net.Conn, error) {
 			addr = net.JoinHostPort(addr, "443")
 		}
 		cfg := tlsConfigForEndpoint(tlsCfg, tlsFP, u.Hostname())
+		if tailnetDial != nil {
+			rawConn, dErr := tailnetDial(ctx, "tcp", addr)
+			if dErr != nil {
+				return nil, dErr
+			}
+			tlsConn := tls.Client(rawConn, cfg)
+			if hErr := tlsConn.HandshakeContext(ctx); hErr != nil {
+				_ = rawConn.Close()
+				return nil, hErr
+			}
+			return tlsConn, nil
+		}
 		td := &tls.Dialer{NetDialer: dialer, Config: cfg}
 		return td.DialContext(ctx, "tcp", addr)
 
@@ -871,18 +887,42 @@ func (c *Client) handleIncomingEvent(ev EventMessage) {
 
 	if onEv != nil {
 		onEv(SequencedEvent{
-			Seq:  ev.Seq,
-			Type: ev.Payload.Type,
-			Data: ev.Payload.Payload,
+			Seq:    ev.Seq,
+			Type:   ev.Payload.Type,
+			NodeID: ev.Payload.NodeID,
+			Data:   ev.Payload.Payload,
 		})
 	}
 }
 
 func (c *Client) CallRawWithSeq(ctx context.Context, method string, params any) (json.RawMessage, uint64, error) {
-	return c.callRawWithSeq(ctx, method, params, nil)
+	return c.callRawWithSeq(ctx, "", false, method, params, nil)
 }
 
-func (c *Client) callRawWithSeq(ctx context.Context, method string, params any, decode func(json.RawMessage) error) (_ json.RawMessage, _ uint64, err error) {
+// CallNode sends an RPC targeted at a specific mesh node_id (empty targets the
+// ingress server itself) and decodes the response into out when non-nil.
+func (c *Client) CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error) {
+	var decode func(json.RawMessage) error
+	if out != nil {
+		decode = func(raw json.RawMessage) error {
+			return json.Unmarshal(raw, out)
+		}
+	}
+	_, seq, err := c.callRawWithSeq(ctx, nodeID, false, method, params, decode)
+	return seq, err
+}
+
+// CallNodeRaw sends an RPC targeted at nodeID and returns the raw JSON response.
+func (c *Client) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error) {
+	return c.callRawWithSeq(ctx, nodeID, false, method, params, nil)
+}
+
+// CallNodeForwarded forwards a single-hop cross-node RPC on behalf of an external caller.
+func (c *Client) CallNodeForwarded(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error) {
+	return c.callRawWithSeq(ctx, nodeID, true, method, params, nil)
+}
+
+func (c *Client) callRawWithSeq(ctx context.Context, nodeID string, forwarded bool, method string, params any, decode func(json.RawMessage) error) (_ json.RawMessage, _ uint64, err error) {
 	reqID := strconv.FormatUint(c.reqCounter.Add(1), 10)
 	stage := "params_encode"
 	var clientID string
@@ -911,10 +951,12 @@ func (c *Client) callRawWithSeq(ctx context.Context, method string, params any, 
 
 	stage = "request_encode"
 	reqBytes, err := json.Marshal(RequestMessage{
-		Type:    "request",
-		ID:      reqID,
-		Method:  method,
-		Payload: rawParams,
+		Type:      "request",
+		ID:        reqID,
+		Method:    method,
+		NodeID:    strings.TrimSpace(nodeID),
+		Forwarded: forwarded,
+		Payload:   rawParams,
 	})
 	if err != nil {
 		return nil, 0, err
@@ -1004,7 +1046,7 @@ func (c *Client) Call(ctx context.Context, method string, params any, target any
 
 // CallWithDecoder keeps response decoding in the request's diagnostic scope.
 func (c *Client) CallWithDecoder(ctx context.Context, method string, params any, decode func(json.RawMessage) error) (uint64, error) {
-	_, seq, err := c.callRawWithSeq(ctx, method, params, decode)
+	_, seq, err := c.callRawWithSeq(ctx, "", false, method, params, decode)
 	return seq, err
 }
 
@@ -1127,6 +1169,24 @@ func (c *Client) Info() (clientID string, adopted, resumed bool, st ServerStatus
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.clientID, c.adopted, c.resumed, c.status
+}
+
+func (c *Client) ServerHostID() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.TrimSpace(c.status.HostID)
+}
+
+func (c *Client) Connected() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.connected && !c.closed
 }
 
 func mapGOOS(goos string) string {

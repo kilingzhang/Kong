@@ -14,13 +14,25 @@ import (
 // DialTerminalStream opens a binary `kong.terminal.v1` WebSocket stream for
 // terminalID and adapts it into a *termsvc.StreamConn.
 func (c *Client) DialTerminalStream(ctx context.Context, terminalID string, onMeta func(termsvc.SessionInfo)) (*termsvc.StreamConn, error) {
+	return c.DialNodeTerminalStream(ctx, "", terminalID, onMeta)
+}
+
+// DialNodeTerminalStream opens a binary `kong.terminal.v1` WebSocket stream for
+// terminalID on target nodeID (empty or ingress hostID targets this server directly;
+// any other nodeID tunnels transparently through `/api/mesh/node/<nodeID>/api/data`).
+func (c *Client) DialNodeTerminalStream(ctx context.Context, nodeID, terminalID string, onMeta func(termsvc.SessionInfo)) (*termsvc.StreamConn, error) {
 	terminalID = strings.TrimSpace(terminalID)
 	if terminalID == "" {
 		return nil, errors.New("terminal_id is required")
 	}
+	nodeID = strings.TrimSpace(nodeID)
 	path := "/api/data?terminal_id=" + url.QueryEscape(terminalID)
-	if tok := c.takeDataTicket(terminalID); tok != "" {
-		path += "&ticket=" + url.QueryEscape(tok)
+	if nodeID == "" || strings.EqualFold(nodeID, "local") || strings.EqualFold(nodeID, "self") || (c.ServerHostID() != "" && strings.EqualFold(nodeID, c.ServerHostID())) {
+		if tok := c.takeDataTicket(terminalID); tok != "" {
+			path += "&ticket=" + url.QueryEscape(tok)
+		}
+	} else {
+		path = "/api/mesh/node/" + url.PathEscape(nodeID) + path
 	}
 	dialOpts := c.buildWSDialOptions(TerminalDataSubprotocol)
 	ws, err := dialWebSocketWithOptions(ctx, c.dialTransport, path, dialOpts)

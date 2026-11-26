@@ -102,6 +102,7 @@ func builtinMethodDocs() []MethodDoc {
 		{Name: "agent.scheduled_tasks.rotate_webhook_token", Description: "Rotate the bearer token for a webhook scheduled task."},
 		{Name: "agent.scheduled_tasks.webhook_deliveries.list", Description: "List recent webhook deliveries for a webhook scheduled task."},
 		{Name: "agent.scheduled_tasks.webhook_deliveries.get", Description: "Inspect the redacted request and rendered prompt for one webhook delivery."},
+		{Name: "agent.scheduled_tasks.webhook_deliveries.delete", Description: "Delete one, selected, or all webhook delivery records for a webhook scheduled task."},
 		{Name: "agent.index.list", Description: "List active Codex workspace projects and sessions."},
 		{Name: "agent.session.first_user_messages", Description: "Read the first user message for each requested session."},
 		{Name: "agent.project.add", Description: "Register a project directory path in the persistent Codex workspace index."},
@@ -171,8 +172,8 @@ func (s *Server) buildHelpObject() map[string]any {
 	s.mu.Unlock()
 	return map[string]any{
 		"protocol":            ControlProtocol,
-		"api_min_revision":    s.compat.MinRev,
-		"api_server_revision": s.compat.MaxRev,
+		"api_min_revision":    MinAPIRevision,
+		"api_server_revision": CurrentAPIRevision,
 		"script_engine":       "github.com/MoeForge/moejs",
 		"methods":             s.allMethodDocs(),
 		"plugins":             plugins,
@@ -182,7 +183,7 @@ func (s *Server) buildHelpObject() map[string]any {
 func (s *Server) renderLLMsTxt() string {
 	var b strings.Builder
 	b.WriteString("# Kong Server API Reference\n\n")
-	fmt.Fprintf(&b, "- Control WebSocket: `GET /api/control` (subprotocol `%s`, API revisions `%d..%d`)\n", ControlProtocol, s.compat.MinRev, s.compat.MaxRev)
+	fmt.Fprintf(&b, "- Control WebSocket: `GET /api/control` (subprotocol `%s`, API revisions `%d..%d`)\n", ControlProtocol, MinAPIRevision, CurrentAPIRevision)
 	b.WriteString("- Plugin & Scripting Runtime: Built-in Go + `github.com/MoeForge/moejs` (ES Modules & TypeScript)\n\n")
 
 	b.WriteString("## Control Methods\n\n")

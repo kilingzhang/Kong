@@ -6,13 +6,11 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
@@ -293,95 +291,5 @@ func TestHostTailscaledListenersRejectHeaderSpoofAndEnforceServeUnix(t *testing.
 	serveResp.Body.Close()
 	if serveResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 over 0600 tailnet-serve unix socket, got %d", serveResp.StatusCode)
-	}
-}
-
-func TestLoginServerGatewayHMACAndWebSocketProxy(t *testing.T) {
-	const sharedSecret = "super-secret-hmac-key-for-login-server"
-	srv, _, dir := startPhase1TestServer(t, Config{
-		LoginServerSecret: sharedSecret,
-		ExtraListeners:    []string{"login-server://127.0.0.1:0"},
-	})
-
-	var loginListenerAddr string
-	srv.mu.Lock()
-	for _, ln := range srv.listeners {
-		if ln.Transport == "login-server" && len(ln.Addresses) > 0 {
-			loginListenerAddr = ln.Addresses[0]
-		}
-	}
-	srv.mu.Unlock()
-	if loginListenerAddr == "" {
-		t.Fatal("missing login-server listener")
-	}
-
-	// 1. Direct unsigned or forged request to login-server TCP listener MUST fail with 403!
-	forgedReq, _ := http.NewRequest(http.MethodGet, "http://"+loginListenerAddr+"/api/status", nil)
-	forgedReq.Header.Set(HeaderLoginUser, "alice@corp.example")
-	forgedResp, err := http.DefaultClient.Do(forgedReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	forgedResp.Body.Close()
-	if forgedResp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 on unsigned login-server request, got %d", forgedResp.StatusCode)
-	}
-
-	// 2. Expired timestamp (> 60s skew) MUST fail with 403!
-	expiredReq, _ := http.NewRequest(http.MethodGet, "http://"+loginListenerAddr+"/api/status", nil)
-	SignLoginServerHeaders(expiredReq.Header, http.MethodGet, loginListenerAddr, "/api/status", "alice@corp.example", "Alice", sharedSecret, time.Now().Add(-5*time.Minute))
-	expiredResp, err := http.DefaultClient.Do(expiredReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expiredResp.Body.Close()
-	if expiredResp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 on replay/expired login-server signature, got %d", expiredResp.StatusCode)
-	}
-
-	// 3. Spin up NewLoginServerGateway in front of login-server:// and connect a full `kong.control.v1` WebSocket client through it!
-	gw, err := NewLoginServerGateway(LoginServerGatewayOptions{
-		UpstreamEndpoint: "tcp://" + loginListenerAddr,
-		Secret:           sharedSecret,
-		StaticTokens:     map[string]string{"idp-session-tok": "alice@corp.example"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gwServer := httptest.NewServer(gw)
-	defer gwServer.Close()
-
-	// Unauthenticated request to gateway -> 401
-	unauthResp, err := http.Get(gwServer.URL + "/api/status")
-	if err != nil {
-		t.Fatal(err)
-	}
-	unauthResp.Body.Close()
-	if unauthResp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401 on unauthenticated gateway request, got %d", unauthResp.StatusCode)
-	}
-
-	// Connect full kongd.Client over WebSocket through LoginServerGateway!
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
-	cli, boot, err := Connect(ctx, ClientOptions{
-		Config:      Config{StateDir: dir, Endpoint: gwServer.URL},
-		Endpoint:    gwServer.URL,
-		BearerToken: "idp-session-tok",
-		ClientLabel: "SSO Browser",
-		ClientKind:  "web",
-	})
-	if err != nil {
-		t.Fatalf("Connect through LoginServerGateway failed: %v", err)
-	}
-	defer cli.Close(ctx)
-
-	if boot.ServerStatus.You == nil || boot.ServerStatus.You.Kind != "login_server" || boot.ServerStatus.You.LoginUser != "alice@corp.example" {
-		t.Fatalf("expected login_server principal for alice@corp.example, got %+v", boot.ServerStatus.You)
-	}
-
-	// Verify privilege ceiling: login_server principal CANNOT stop server!
-	if _, err := cli.CallRaw(ctx, "server.stop", nil); err == nil {
-		t.Fatal("expected login_server principal to be refused on server.stop")
 	}
 }

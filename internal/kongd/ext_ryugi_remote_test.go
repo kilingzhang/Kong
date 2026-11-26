@@ -19,14 +19,15 @@ import (
 )
 
 func TestRyugiPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
-	const secret = "ryugi-remote-test-secret"
-	const token = "ryugi-gateway-client-token"
 	t.Setenv("CLAUDE_USAGE_LIMITS_DISABLE", "1")
 	srv, _, stateDir := startPhase1TestServer(t, Config{
-		DisableMCPHTTP:    true,
-		LoginServerSecret: secret,
-		ExtraListeners:    []string{"login-server://127.0.0.1:0"},
+		DisableMCPHTTP:   true,
+		DirectListenAddr: "127.0.0.1:0",
 	})
+	token, _, err := srv.pairing.mint("Remote Ryugi Client")
+	if err != nil {
+		t.Fatal(err)
+	}
 	project, _, err := srv.agent.AddProject("Remote artifact", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -51,8 +52,7 @@ func TestRyugiPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 			return
 		}
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" ||
-			r.Header.Get("X-Kong-Ext-Ticket") != "" || r.Header.Get("X-Kong-Device-Cert") != "" ||
-			r.Header.Get(HeaderLoginSignature) != "" || r.Header.Get(HeaderLoginUser) != "" {
+			r.Header.Get("X-Kong-Ext-Ticket") != "" {
 			http.Error(w, "Kong credentials forwarded to Ryugi", http.StatusBadRequest)
 			return
 		}
@@ -101,36 +101,13 @@ func TestRyugiPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 	}
 
 	srv.mu.Lock()
-	var loginAddress string
-	for _, listener := range srv.listeners {
-		if listener.Transport == "login-server" {
-			loginAddress = listener.Addresses[0]
-		}
-	}
+	lanEP := srv.network.LANAddresses[0]
+	fp := srv.network.TLSFingerprint
 	srv.mu.Unlock()
-	gateway, err := NewLoginServerGateway(LoginServerGatewayOptions{
-		UpstreamEndpoint: "tcp://" + loginAddress,
-		Secret:           secret,
-		StaticTokens:     map[string]string{token: "ryugi-user"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	remote := httptest.NewUnstartedServer(nil)
-	gatewayHost := remote.Listener.Addr().String()
-	remote.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != gatewayHost || r.Header.Get("Cookie") != "" {
-			http.Error(w, "invalid gateway host or leaked browser cookie", http.StatusBadRequest)
-			return
-		}
-		gateway.ServeHTTP(w, r)
-	})
-	remote.Start()
-	defer remote.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cli, err := ConnectControl(ctx, ClientOptions{
-		Config: Config{StateDir: stateDir}, Endpoint: remote.URL, BearerToken: token,
+		Config: Config{StateDir: stateDir}, Endpoint: lanEP, TLSFingerprint: fp, BearerToken: token,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -165,8 +142,6 @@ func TestRyugiPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 			req.Header.Set("Cookie", "browser-session=plain")
 			req.Header.Set("Authorization", "Bearer browser-session")
 			cli.PrepareExtensionHTTPRequest(req)
-		} else {
-			req.Host = gatewayHost
 		}
 		if ticketValue != "" {
 			req.Header.Set("X-Kong-Ext-Ticket", ticketValue)
@@ -181,7 +156,7 @@ func TestRyugiPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 			t.Fatalf("HTTP %d response %q (%v), wanted HTTP %d containing %q", resp.StatusCode, body, err, status, expected)
 		}
 	}
-	fetch(false, ticket.Ticket, http.StatusUnauthorized, "authentication required")
+	fetch(false, ticket.Ticket, http.StatusUnauthorized, "Pair this client")
 	fetch(true, "", http.StatusForbidden, "extension view ticket required")
 	fetch(true, ticket.Ticket, http.StatusOK, "remote worktree document")
 

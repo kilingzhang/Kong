@@ -140,7 +140,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 			ResolveScopedLimitForInstance:  svc.ClaudeScopedLimitNameForInstance,
 			SkillCatalogProvider:           svc.ListClaudeSkills,
 			SkillCatalogForInstance:        svc.ListClaudeSkillsForInstance,
-			PluginDirsProvider:             svc.ClaudeExtensionPluginDirs,
+			PluginDirsProvider:             svc.ClaudeRuntimePluginDirs,
 			ModelCatalog:                   agentsvc.BuiltInClaudeModels(),
 			OnRateLimitEvent:               svc.HandleClaudeRateLimitEvent,
 			OnRateLimitEventForInstance:    svc.HandleClaudeRateLimitEventForInstance,
@@ -150,13 +150,15 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 			OnControlCancelRequest:         svc.DismissPendingRequest,
 		}),
 		acp.NewDriver(acp.Options{
-			KongExecutable: kongExe,
-			ClientVersion:  Version,
+			KongExecutable:       kongExe,
+			ClientVersion:        Version,
+			SkillCatalogProvider: svc.ListUniversalSkills,
 			ResolveExecutablePath: func(ctx context.Context, backend string) string {
 				return svc.ResolveExternalCLIBinaryPath(ctx, backend)
 			},
 		}),
 		pi.NewDriver(pi.Options{
+			SkillCatalogProvider: svc.ListUniversalSkills,
 			ResolveExecutablePath: func(ctx context.Context) string {
 				return svc.ResolveExternalCLIBinaryPath(ctx, agentsvc.EnginePi)
 			},
@@ -482,14 +484,12 @@ func handleSchedulingSlashCommand(
 	}
 
 	// 3. All-engine /swarm command routing.
-	if !hasNonText {
-		trimmed := strings.TrimSpace(prompt)
-		low := strings.ToLower(trimmed)
-		if strings.HasPrefix(low, "/swarm") {
-			rest := trimmed[len("/swarm"):]
-			if rest == "" || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\n' || rest[0] == '\r' {
-				return applySwarmSlashCommand(ctx, svc, swarmMod, sessionID, strings.TrimSpace(rest))
-			}
+	trimmed := strings.TrimSpace(prompt)
+	low := strings.ToLower(trimmed)
+	if strings.HasPrefix(low, "/swarm") {
+		rest := trimmed[len("/swarm"):]
+		if rest == "" || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\n' || rest[0] == '\r' {
+			return applySwarmSlashCommand(ctx, svc, swarmMod, sessionID, strings.TrimSpace(rest), hasNonText)
 		}
 	}
 
@@ -502,13 +502,17 @@ func applySwarmSlashCommand(
 	swarmMod *swarm.Module,
 	sessionID string,
 	arg string,
+	hasNonText bool,
 ) (agentsvc.SlashCommandResult, error) {
-	sess, _, ok := svc.FindSession(sessionID)
-	if !ok {
-		return agentsvc.SlashCommandResult{Handled: true}, agentsvc.ErrSessionNotFound
-	}
 	fields := strings.Fields(arg)
 	if len(fields) == 0 || strings.EqualFold(fields[0], "status") || strings.EqualFold(fields[0], "show") {
+		if hasNonText {
+			return agentsvc.SlashCommandResult{}, nil
+		}
+		sess, _, ok := svc.FindSession(sessionID)
+		if !ok {
+			return agentsvc.SlashCommandResult{Handled: true}, agentsvc.ErrSessionNotFound
+		}
 		detail := "Swarm collaboration is not active."
 		if sess.Schedulers.Swarm != nil && sess.Schedulers.Swarm.SwarmID != "" {
 			if snap, err := swarmMod.DeriveSnapshot(sess.Schedulers.Swarm.SwarmID); err == nil {
@@ -528,6 +532,12 @@ func applySwarmSlashCommand(
 	sub := strings.ToLower(fields[0])
 	switch sub {
 	case "stop", "end", "off":
+		if hasNonText {
+			return agentsvc.SlashCommandResult{}, nil
+		}
+		if _, _, ok := svc.FindSession(sessionID); !ok {
+			return agentsvc.SlashCommandResult{Handled: true}, agentsvc.ErrSessionNotFound
+		}
 		if err := swarmMod.EndCollaboration(ctx, sessionID); err != nil {
 			return agentsvc.SlashCommandResult{Handled: true}, err
 		}
@@ -535,6 +545,12 @@ func applySwarmSlashCommand(
 		return agentsvc.SlashCommandResult{Handled: true, Session: latest}, nil
 
 	case "mode":
+		if hasNonText {
+			return agentsvc.SlashCommandResult{}, nil
+		}
+		if _, _, ok := svc.FindSession(sessionID); !ok {
+			return agentsvc.SlashCommandResult{Handled: true}, agentsvc.ErrSessionNotFound
+		}
 		if len(fields) < 2 {
 			return agentsvc.SlashCommandResult{Handled: true}, fmt.Errorf("%w: mode requires adaptive or strict", swarm.ErrInvalidArgument)
 		}
@@ -549,6 +565,12 @@ func applySwarmSlashCommand(
 		return agentsvc.SlashCommandResult{Handled: true, Session: latest}, nil
 
 	case "post":
+		if hasNonText {
+			return agentsvc.SlashCommandResult{}, nil
+		}
+		if _, _, ok := svc.FindSession(sessionID); !ok {
+			return agentsvc.SlashCommandResult{Handled: true}, agentsvc.ErrSessionNotFound
+		}
 		text := strings.TrimSpace(arg[len(fields[0]):])
 		if text == "" {
 			return agentsvc.SlashCommandResult{Handled: true}, fmt.Errorf("%w: message text is required", swarm.ErrInvalidArgument)
@@ -561,6 +583,9 @@ func applySwarmSlashCommand(
 		return agentsvc.SlashCommandResult{Handled: true, Session: latest}, nil
 
 	default:
+		if _, _, ok := svc.FindSession(sessionID); !ok {
+			return agentsvc.SlashCommandResult{Handled: true}, agentsvc.ErrSessionNotFound
+		}
 		mode := swarm.ModeAdaptive
 		var goalWords []string
 		for _, tok := range fields {
@@ -682,8 +707,21 @@ func (s *Server) AgentService() *agentsvc.Service {
 }
 
 // dialRemoteAgentHost connects to a configured paired remote kongd host over kong.control.v1
-// for remote.Driver cross-host child execution.
+// for remote.Driver cross-host child execution, preferring the server's live PeerHub connection
+// and falling back to full multi-channel dialing (LAN, Tailnet, P2P, Relay, SSH).
 func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remote.ControlClient, error) {
+	want := strings.TrimSpace(serverID)
+	if s.peerHub != nil {
+		if cli, ok := s.peerHub.PeerClient(want); ok && cli != nil {
+			adapter := &remoteControlClientAdapter{
+				client:   cli,
+				borrowed: true,
+				subs:     make(map[uint64]remoteEventSub),
+			}
+			adapter.unsubObs = s.peerHub.SubscribePeerSessionEvents(want, adapter.dispatch)
+			return adapter, nil
+		}
+	}
 	if s.hosts == nil {
 		return nil, fmt.Errorf("remote host store unavailable for %q", serverID)
 	}
@@ -691,7 +729,6 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 	if err != nil {
 		return nil, err
 	}
-	want := strings.TrimSpace(serverID)
 	var found *HostRecord
 	for i := range out.Hosts {
 		h := out.Hosts[i]
@@ -711,17 +748,34 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 	adapter := &remoteControlClientAdapter{
 		subs: make(map[uint64]remoteEventSub),
 	}
-	cli, err := ConnectControl(ctx, ClientOptions{
-		Endpoint:       found.Endpoints[0],
-		HostLabel:      found.Label,
-		BearerToken:    found.Token,
-		TLSFingerprint: found.TLSFingerprint,
-		ClientLabel:    "kongd-remote-driver",
-		ClientKind:     "agent",
-		OnEvent:        adapter.onEvent,
-	})
-	if err != nil {
-		return nil, err
+	endpoints := SortEndpointsByPreference(found.Endpoints)
+	var cli *Client
+	var lastErr error
+	for _, ep := range endpoints {
+		c, dErr := ConnectControl(ctx, ClientOptions{
+			Endpoint:        ep,
+			HostLabel:       found.Label,
+			BearerToken:     found.Token,
+			TLSFingerprint:  found.TLSFingerprint,
+			IrohRelayURL:    found.IrohRelayURL,
+			IrohDirectAddrs: found.IrohDirectAddrs,
+			RelayURL:        found.RelayURL,
+			SSHAgent:        found.SSHAgent,
+			ClientLabel:     "kongd-remote-driver",
+			ClientKind:      "agent",
+			OnEvent:         adapter.onEvent,
+		})
+		if dErr == nil {
+			cli = c
+			break
+		}
+		lastErr = dErr
+	}
+	if cli == nil {
+		if lastErr == nil {
+			lastErr = fmt.Errorf("failed to dial remote host %q", serverID)
+		}
+		return nil, lastErr
 	}
 	adapter.client = cli
 	return adapter, nil
@@ -733,10 +787,12 @@ type remoteEventSub struct {
 }
 
 type remoteControlClientAdapter struct {
-	client *Client
-	mu     sync.RWMutex
-	nextID uint64
-	subs   map[uint64]remoteEventSub
+	client   *Client
+	borrowed bool
+	unsubObs func()
+	mu       sync.RWMutex
+	nextID   uint64
+	subs     map[uint64]remoteEventSub
 }
 
 func (a *remoteControlClientAdapter) Call(ctx context.Context, method string, params any, result any) error {
@@ -764,7 +820,11 @@ func (a *remoteControlClientAdapter) SubscribeSessionEvents(remoteSessionID stri
 }
 
 func (a *remoteControlClientAdapter) Close(ctx context.Context) error {
-	if a.client != nil {
+	if a.unsubObs != nil {
+		a.unsubObs()
+		a.unsubObs = nil
+	}
+	if !a.borrowed && a.client != nil {
 		a.client.Close(ctx)
 	}
 	return nil

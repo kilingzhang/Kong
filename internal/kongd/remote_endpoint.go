@@ -219,14 +219,6 @@ func NormalizeTransportSelections(in []string) []string {
 	return out
 }
 
-func transportsForEndpoints(endpoints []string) []string {
-	out := make([]string, 0, len(endpoints))
-	for _, endpoint := range endpoints {
-		out = appendUniqueString(out, TransportForEndpoint(endpoint))
-	}
-	return out
-}
-
 // EndpointsForTransports returns the advertised endpoints belonging to the
 // caller's explicit transport selections.
 func EndpointsForTransports(endpoints, selections []string) []string {
@@ -245,24 +237,6 @@ func EndpointsForTransports(endpoints, selections []string) []string {
 		}
 	}
 	return out
-}
-
-// TransportTier groups transport kinds into staggered dial tiers shared by desktop,
-// mobile, and CLI clients:
-//   - Tier 0: local / LAN (zero-cost, lowest latency, dialed immediately)
-//   - Tier 1: cross-network direct/hybrid (Tailscale, Iroh P2P, public HTTPS/TCP)
-//   - Tier 2: fallback / ops tunnels (self-hosted Kong Relay, SSH)
-func TransportTier(transport string) int {
-	switch strings.ToLower(strings.TrimSpace(transport)) {
-	case "local", "lan":
-		return 0
-	case "tailscale", "p2p", "https", "tcp":
-		return 1
-	case "relay", "ssh":
-		return 2
-	default:
-		return 1
-	}
 }
 
 func transportPreferenceRank(transport string) int {

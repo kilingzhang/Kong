@@ -2,84 +2,55 @@ package kongd
 
 import (
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongnet/mesh"
+	"kong/internal/kongproto"
 	"kong/internal/termsvc"
 )
 
-const TerminalDataSubprotocol = "kong.terminal.v1"
+const TerminalDataSubprotocol = kongproto.TerminalDataSubprotocol
 
-// Error codes aligned with the control API specification.
+// Error codes re-exported from kongproto.
 const (
-	ErrCodeBadRequest        = "bad_request"
-	ErrCodeNotFound          = "not_found"
-	ErrCodeMethodNotFound    = "method_not_found"
-	ErrCodeConflict          = "conflict"
-	ErrCodeNotSupported      = "not_supported"
-	ErrCodeRefused           = "refused"
-	ErrCodeClientUnavailable = "client_unavailable"
-	ErrCodeTooLarge          = "too_large"
-	ErrCodeRevisionTooLow    = "revision_too_low"
-	ErrCodeTimeout           = "timeout"
-	ErrCodeInternal          = "internal"
+	ErrCodeBadRequest        = kongproto.ErrCodeBadRequest
+	ErrCodeNotFound          = kongproto.ErrCodeNotFound
+	ErrCodeMethodNotFound    = kongproto.ErrCodeMethodNotFound
+	ErrCodeConflict          = kongproto.ErrCodeConflict
+	ErrCodeNotSupported      = kongproto.ErrCodeNotSupported
+	ErrCodeRefused           = kongproto.ErrCodeRefused
+	ErrCodeClientUnavailable = kongproto.ErrCodeClientUnavailable
+	ErrCodeTooLarge          = kongproto.ErrCodeTooLarge
+	ErrCodeRevisionTooLow    = kongproto.ErrCodeRevisionTooLow
+	ErrCodeTimeout           = kongproto.ErrCodeTimeout
+	ErrCodeInternal          = kongproto.ErrCodeInternal
 )
 
-type APIError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Status  int    `json:"status"`
-}
-
-func (e *APIError) Error() string {
-	if e == nil {
-		return ""
-	}
-	return fmt.Sprintf("%s (%d): %s", e.Code, e.Status, e.Message)
-}
+type APIError = kongproto.APIError
 
 func NewAPIError(code string, status int, msg string) *APIError {
-	return &APIError{Code: code, Message: msg, Status: status}
+	return kongproto.NewAPIError(code, status, msg)
 }
 
-// Admission kinds reported on ListenerInfo and Principal.
+type PrincipalTier = kongproto.PrincipalTier
+
 const (
-	AdmissionPeerCredentials     = "peer_credentials"
-	AdmissionTailscaleOwner      = "tailscale_owner"
-	AdmissionTailscaleIdentified = "tailscale_identified"
-	AdmissionPairedBearer        = "paired_bearer"
-	AdmissionLoginServer         = "login_server"
-	AdmissionAnonymous           = "anonymous"
+	PrincipalLocal    = kongproto.PrincipalLocal
+	PrincipalExternal = kongproto.PrincipalExternal
+
+	PrincipalKindLocal    = kongproto.PrincipalKindLocal
+	PrincipalKindExternal = kongproto.PrincipalKindExternal
 )
 
-// Principal describes how the server authenticated a caller on a transport.
-type Principal struct {
-	Kind           string `json:"kind"` // "peer", "tailscale_owner", "tailscale_identified", "paired_bearer", "login_server", "anonymous", "internal"
-	Admission      string `json:"admission,omitempty"`
-	Transport      string `json:"transport"`      // "unix", "tcp", "tsnet", "tailnet", "tailnet-serve", "login-server", "internal"
-	Path           string `json:"path,omitempty"` // "unix", "tailscale", "tailnet", "tailnet-serve", "login-server", "tcp", "internal"
-	Display        string `json:"display"`
-	RemoteAddr     string `json:"remote_addr,omitempty"`
-	UID            *int   `json:"uid,omitempty"`
-	GID            *int   `json:"gid,omitempty"`
-	PID            *int   `json:"pid,omitempty"`
-	TailnetLogin   string `json:"tailnet_login,omitempty"`
-	TailnetUserID  int64  `json:"tailnet_user_id,omitempty"`
-	TailnetNode    string `json:"tailnet_node,omitempty"`
-	PairedClientID string `json:"paired_client_id,omitempty"`
-	LoginUser      string `json:"login_user,omitempty"`
-}
+const (
+	AdmissionPeerCredentials = kongproto.AdmissionPeerCredentials
+	AdmissionTailscale       = kongproto.AdmissionTailscale
+	AdmissionPairedBearer    = kongproto.AdmissionPairedBearer
+	AdmissionAnonymous       = kongproto.AdmissionAnonymous
+)
 
-// ListenerInfo describes an active server endpoint and its admission rule.
-type ListenerInfo struct {
-	Endpoint  string   `json:"endpoint"`
-	Addresses []string `json:"addresses,omitempty"`
-	Transport string   `json:"transport"`
-	Admission string   `json:"admission,omitempty"`
-	Primary   bool     `json:"primary,omitempty"`
-}
+type Principal = kongproto.Principal
+type ListenerInfo = kongproto.ListenerInfo
 
 type ConfigSummary struct {
 	Generation   uint64 `json:"generation"`
@@ -121,9 +92,10 @@ type ServerStatus struct {
 	// ScreenViewers counts live remote screen subscriptions and ControlLeases
 	// counts held desktop control leases. Both keep the server from restarting
 	// mid-share without an explicit confirmation.
-	ScreenViewers int                    `json:"screen_viewers"`
-	ControlLeases int                    `json:"control_leases"`
-	Capabilities  *mesh.NodeCapabilities `json:"capabilities,omitempty"`
+	ScreenViewers int               `json:"screen_viewers"`
+	ControlLeases int               `json:"control_leases"`
+	Capabilities  *NodeCapabilities `json:"capabilities,omitempty"`
+	NodeCard      *NodeCard         `json:"node_card,omitempty"`
 }
 
 type VersionInfo struct {
@@ -142,84 +114,18 @@ type WhoAmIOutput struct {
 	ResponsiblePath string    `json:"responsible_path,omitempty"`
 }
 
-// --- Control Connection Wire Protocol (`kong.control.v1`) ---
+// --- Control Connection Wire Protocol (`kong.control.v1`, re-exported from kongproto) ---
 
-type ClientSelfInfo struct {
-	RemoteControl bool     `json:"remote_control,omitempty"`
-	Kind          string   `json:"kind,omitempty"`     // "app", "cli", "agent", "other"
-	Platform      string   `json:"platform,omitempty"` // "macos", "linux", "windows", "web", "ios"
-	Name          string   `json:"name,omitempty"`
-	Version       string   `json:"version,omitempty"`
-	Label         string   `json:"label,omitempty"`
-	Actions       []string `json:"actions,omitempty"`
-}
-
-type HelloMessage struct {
-	Type           string          `json:"type"` // "hello"
-	Protocol       string          `json:"protocol"`
-	APIRevision    *int            `json:"api_revision,omitempty"`
-	APIMinRevision *int            `json:"api_min_revision,omitempty"`
-	ReconnectToken string          `json:"reconnect_token,omitempty"`
-	Features       []string        `json:"features,omitempty"`
-	ClientInfo     *ClientSelfInfo `json:"client_info,omitempty"`
-}
-
-type ConnectionLimits struct {
-	MaxMessageBytes int `json:"max_message_bytes"`
-}
-
-type WelcomeClient struct {
-	ID             string `json:"id"`
-	ReconnectToken string `json:"reconnect_token"`
-	Resumed        bool   `json:"resumed"`
-}
-
-type WelcomeMessage struct {
-	Type              string           `json:"type"` // "welcome"
-	Protocol          string           `json:"protocol"`
-	Limits            ConnectionLimits `json:"limits"`
-	Client            *WelcomeClient   `json:"client,omitempty"`
-	Features          []string         `json:"features,omitempty"`
-	APIRevision       int              `json:"api_revision"`
-	APIServerRevision int              `json:"api_server_revision"`
-	APIMinRevision    int              `json:"api_min_revision"`
-}
-
-type RequestMessage struct {
-	Type    string          `json:"type"` // "request"
-	ID      string          `json:"id"`
-	Method  string          `json:"method"`
-	Payload json.RawMessage `json:"payload,omitempty"`
-}
-
-type ResponseMessage struct {
-	Type    string          `json:"type"` // "response"
-	ID      string          `json:"id"`
-	Seq     uint64          `json:"seq"`
-	Payload json.RawMessage `json:"payload,omitempty"`
-	Error   *APIError       `json:"error,omitempty"`
-}
-
-type ControlEvent struct {
-	Type    string          `json:"type"`
-	Payload json.RawMessage `json:"payload,omitempty"`
-}
-
-type EventMessage struct {
-	Type    string       `json:"type"` // "event"
-	Seq     uint64       `json:"seq"`
-	Payload ControlEvent `json:"payload"`
-}
-
-// ChunkMessage carries one base64-encoded slice of a control JSON message
-// whose serialized length exceeded MaxMessageBytes.
-type ChunkMessage struct {
-	Type  string `json:"type"` // "chunk"
-	ID    string `json:"id"`
-	Index int    `json:"index"`
-	Total int    `json:"total"`
-	Data  string `json:"data"`
-}
+type ClientSelfInfo = kongproto.ClientSelfInfo
+type HelloMessage = kongproto.HelloMessage
+type ConnectionLimits = kongproto.ConnectionLimits
+type WelcomeClient = kongproto.WelcomeClient
+type WelcomeMessage = kongproto.WelcomeMessage
+type RequestMessage = kongproto.RequestMessage
+type ResponseMessage = kongproto.ResponseMessage
+type ControlEvent = kongproto.ControlEvent
+type EventMessage = kongproto.EventMessage
+type ChunkMessage = kongproto.ChunkMessage
 
 // --- Shared State Snapshot & Bootstrap ---
 
@@ -246,9 +152,14 @@ type BootstrapOutput struct {
 	Extensions   []ExtensionStatusInfo  `json:"extensions,omitempty"`
 	ExtCatalog   []OfficialCatalogEntry `json:"ext_catalog,omitempty"`
 	AgentIndex   agentsvc.IndexSnapshot `json:"agent_index"`
-	Terminals    []termsvc.SessionInfo  `json:"terminals,omitempty"`
-	DataTickets  map[string]string      `json:"data_tickets,omitempty"`
-	Hosts        []HostRecord           `json:"hosts,omitempty"`
+	Terminals       []termsvc.SessionInfo             `json:"terminals,omitempty"`
+	DataTickets     map[string]string                 `json:"data_tickets,omitempty"`
+	Hosts           []HostRecord                      `json:"hosts,omitempty"`
+	MeshProfile     *MeshProfile                      `json:"mesh_profile,omitempty"`
+	NodeConfig      *NodeConfig                       `json:"node_config,omitempty"`
+	WorkspaceLayout *WorkspaceLayoutDocument          `json:"workspace_layout,omitempty"`
+	Drafts          map[string]agentsvc.ComposerDraft `json:"drafts,omitempty"`
+	MeshNodes       []MeshNodeSummary                 `json:"mesh_nodes,omitempty"`
 }
 
 // --- Introspection, Plugins & moejs Scripting Models ---

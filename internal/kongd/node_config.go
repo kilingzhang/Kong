@@ -1,0 +1,304 @@
+//go:build !ios && !android
+
+package kongd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"kong/internal/translate"
+)
+
+const (
+	nodeConfigKey  = "node_config"
+	nodeSecretsKey = "node_secrets"
+)
+
+type nodeSecretsFile struct {
+	Version           int    `json:"version"`
+	TranslationAPIKey string `json:"translation_api_key,omitempty"`
+}
+
+func (s *Server) loadNodeSecretsLocked() nodeSecretsFile {
+	if s.nodeSecretsLoaded {
+		return s.nodeSecrets
+	}
+	s.nodeSecretsLoaded = true
+	var sec nodeSecretsFile
+	sec.Version = 1
+	if s.db != nil {
+		_, _, _ = s.db.GetConfigJSON(nodeSecretsKey, &sec)
+	}
+	s.nodeSecrets = sec
+	return s.nodeSecrets
+}
+
+func (s *Server) saveNodeSecretsLocked(sec nodeSecretsFile) error {
+	sec.Version = 1
+	if s.db != nil {
+		if err := s.db.PutConfigJSON(nodeSecretsKey, 1, s.hostID, time.Now().UnixMilli(), sec); err != nil {
+			return err
+		}
+	}
+	s.nodeSecrets = sec
+	s.nodeSecretsLoaded = true
+	return nil
+}
+
+// TranslationAPIKey returns this node's local translation gateway API key from
+// the 0600 node secret store.
+func (s *Server) TranslationAPIKey() string {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	return strings.TrimSpace(s.loadNodeSecretsLocked().TranslationAPIKey)
+}
+
+// SetTranslationAPIKey persists or clears this node's local translation API key.
+func (s *Server) SetTranslationAPIKey(key string) error {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	sec := s.loadNodeSecretsLocked()
+	clean := strings.TrimSpace(key)
+	if sec.TranslationAPIKey == clean {
+		return nil
+	}
+	sec.TranslationAPIKey = clean
+	return s.saveNodeSecretsLocked(sec)
+}
+
+func (s *Server) loadNodeConfigLocked() NodeConfig {
+	if s.nodeConfigLoaded {
+		return s.nodeConfig
+	}
+	s.nodeConfigLoaded = true
+	defNet := defaultServerSettings()
+	if s.settings.Hostname != "" {
+		defNet = s.settings
+	}
+	cfg := DefaultNodeConfig(defNet)
+	if s.db != nil {
+		if _, ok, err := s.db.GetConfigJSON(nodeConfigKey, &cfg); err == nil && ok {
+			NormalizeNodeConfig(&cfg)
+		} else {
+			cfg = DefaultNodeConfig(defNet)
+		}
+		// One-time adoption: if this host previously recorded onboarding completion
+		// in its own MeshProfile before onboarding moved to machine-local NodeConfig,
+		// preserve it locally without trusting another peer's MeshProfile.
+		if !cfg.OnboardingCompleted {
+			var rawMesh struct {
+				OriginHostID string `json:"origin_host_id"`
+				Interface    struct {
+					OnboardingCompleted bool `json:"onboarding_completed"`
+				} `json:"interface"`
+			}
+			if _, ok, err := s.db.GetConfigJSON(meshProfileConfigKey, &rawMesh); err == nil && ok {
+				if rawMesh.Interface.OnboardingCompleted && strings.TrimSpace(rawMesh.OriginHostID) != "" && strings.TrimSpace(rawMesh.OriginHostID) == strings.TrimSpace(s.hostID) {
+					cfg.OnboardingCompleted = true
+					if cfg.Revision == 0 {
+						cfg.Revision = 1
+					}
+					if cfg.UpdatedAtUnixMs == 0 {
+						cfg.UpdatedAtUnixMs = time.Now().UnixMilli()
+					}
+					_ = s.saveNodeConfigLocked(cfg)
+				}
+			}
+		}
+	}
+	// Never keep write-only secrets in NodeConfig struct memory or JSON.
+	cfg.Network.AuthKey = ""
+	cfg.Translation.APIKey = ""
+	cfg.Translation.ClearAPIKey = false
+	cfg.Translation.HasAPIKey = strings.TrimSpace(s.loadNodeSecretsLocked().TranslationAPIKey) != ""
+	s.nodeConfig = cfg
+	return s.nodeConfig
+}
+
+func (s *Server) saveNodeConfigLocked(cfg NodeConfig) error {
+	NormalizeNodeConfig(&cfg)
+	cfg.Network.AuthKey = ""
+	cfg.Translation.APIKey = ""
+	cfg.Translation.ClearAPIKey = false
+	cfg.Translation.HasAPIKey = strings.TrimSpace(s.loadNodeSecretsLocked().TranslationAPIKey) != ""
+
+	if s.db != nil {
+		rev := cfg.Revision
+		if rev == 0 {
+			rev = 1
+		}
+		if err := s.db.PutConfigJSON(nodeConfigKey, int64(rev), s.hostID, cfg.UpdatedAtUnixMs, cfg); err != nil {
+			return err
+		}
+	}
+	s.nodeConfig = cfg
+	s.nodeConfigLoaded = true
+	return nil
+}
+
+// RedactedNodeConfig returns this node's NodeConfig with HasAPIKey populated
+// and write-only secrets cleared.
+func (s *Server) RedactedNodeConfig() NodeConfig {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	cfg := s.loadNodeConfigLocked()
+	cfg.Network = s.currentNetworkSettingsSnapshot()
+	cfg.Network.AuthKey = ""
+	cfg.Translation.APIKey = ""
+	cfg.Translation.ClearAPIKey = false
+	cfg.Translation.HasAPIKey = strings.TrimSpace(s.loadNodeSecretsLocked().TranslationAPIKey) != ""
+	return cfg
+}
+
+func (s *Server) currentNetworkSettingsSnapshot() ServerSettings {
+	s.mu.Lock()
+	st := s.settings
+	s.mu.Unlock()
+	if st.Hostname == "" {
+		return defaultServerSettings()
+	}
+	return st
+}
+
+func nodeConfigContentEqual(a, b NodeConfig) bool {
+	a.Revision, b.Revision = 0, 0
+	a.UpdatedAtUnixMs, b.UpdatedAtUnixMs = 0, 0
+	a.Network.AuthKey, b.Network.AuthKey = "", ""
+	a.Translation.APIKey, b.Translation.APIKey = "", ""
+	a.Translation.ClearAPIKey, b.Translation.ClearAPIKey = false, false
+	ab, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ab, bb)
+}
+
+func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (NodeConfig, *APIError) {
+	// Validate translation base URL when provided.
+	if rawURL := strings.TrimSpace(incoming.Translation.BaseURL); rawURL != "" {
+		normURL, err := translate.ValidateBaseURL(rawURL)
+		if err != nil {
+			return NodeConfig{}, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		incoming.Translation.BaseURL = normURL
+	}
+
+	// Preserve existing network settings if caller sent zero-value Network block.
+	if strings.TrimSpace(incoming.Network.Hostname) == "" && strings.TrimSpace(incoming.Network.ControlURL) == "" {
+		incoming.Network = s.currentNetworkSettingsSnapshot()
+	} else {
+		incoming.Network.Hostname = strings.TrimSpace(incoming.Network.Hostname)
+		incoming.Network.ControlURL = strings.TrimRight(strings.TrimSpace(incoming.Network.ControlURL), "/")
+		if incoming.Network.ControlURL == "" {
+			incoming.Network.ControlURL = "https://controlplane.tailscale.com"
+		}
+		incoming.Network.AuthKey = ""
+		if err := validateServerSettings(incoming.Network); err != nil {
+			return NodeConfig{}, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if relays, csv, err := NormalizeCustomIrohRelays(incoming.Network.IrohRelays, incoming.Network.IrohRelayURL); err == nil {
+			incoming.Network.IrohRelays = relays
+			incoming.Network.IrohRelayURL = csv
+		}
+	}
+
+	newAPIKey := strings.TrimSpace(incoming.Translation.APIKey)
+	clearAPIKey := incoming.Translation.ClearAPIKey
+	incoming.Translation.APIKey = ""
+	incoming.Translation.ClearAPIKey = false
+	NormalizeNodeConfig(&incoming)
+
+	s.configMu.Lock()
+	cur := s.loadNodeConfigLocked()
+	// Keep local onboarding completion monotonic across partial or older-client updates.
+	if cur.OnboardingCompleted {
+		incoming.OnboardingCompleted = true
+	}
+	secretChanged := false
+	if clearAPIKey {
+		sec := s.loadNodeSecretsLocked()
+		if sec.TranslationAPIKey != "" {
+			sec.TranslationAPIKey = ""
+			if err := s.saveNodeSecretsLocked(sec); err != nil {
+				s.configMu.Unlock()
+				return NodeConfig{}, NewAPIError(ErrCodeInternal, 500, err.Error())
+			}
+			secretChanged = true
+		}
+	} else if newAPIKey != "" {
+		sec := s.loadNodeSecretsLocked()
+		if sec.TranslationAPIKey != newAPIKey {
+			sec.TranslationAPIKey = newAPIKey
+			if err := s.saveNodeSecretsLocked(sec); err != nil {
+				s.configMu.Unlock()
+				return NodeConfig{}, NewAPIError(ErrCodeInternal, 500, err.Error())
+			}
+			secretChanged = true
+		}
+	}
+	incoming.Translation.HasAPIKey = strings.TrimSpace(s.loadNodeSecretsLocked().TranslationAPIKey) != ""
+	if !secretChanged && nodeConfigContentEqual(cur, incoming) {
+		s.configMu.Unlock()
+		return cur, nil
+	}
+	incoming.Revision = cur.Revision + 1
+	incoming.UpdatedAtUnixMs = time.Now().UnixMilli()
+	if err := s.saveNodeConfigLocked(incoming); err != nil {
+		s.configMu.Unlock()
+		return NodeConfig{}, NewAPIError(ErrCodeInternal, 500, err.Error())
+	}
+	s.configMu.Unlock()
+
+	// Keep Server.settings synchronized with NodeConfig.Network and apply live side effects.
+	s.mu.Lock()
+	oldNet := s.settings
+	netChanged := !s.settings.Equal(incoming.Network)
+	if netChanged {
+		s.settings = incoming.Network
+	}
+	s.mu.Unlock()
+
+	if netChanged {
+		s.reconcileDirectAndAddresses()
+		if s.tailnet != nil {
+			_ = s.tailnet.Apply(ctx, incoming.Network)
+		}
+		s.reconcileDirectAndAddresses()
+		if !slicesEqualRelays(oldNet.IrohRelays, incoming.Network.IrohRelays) || oldNet.IrohDisableDefaultRelays != incoming.Network.IrohDisableDefaultRelays {
+			s.syncNetworkRelaysToMeshProfile(incoming.Network.IrohRelays, incoming.Network.IrohDisableDefaultRelays)
+		}
+	}
+
+	// Apply live agent integration policy changes on this node.
+	if s.agent != nil {
+		s.agent.ConfigureExternalCLISharedPolicy(ctx, incoming.Integrations.RuntimeUpdatePolicy, incoming.Integrations.RuntimeCheckIntervalHours)
+	}
+
+	s.mu.Lock()
+	s.broadcastAllLocked("node_config_changed", incoming)
+	if netChanged {
+		s.broadcastAllLocked("server_settings_changed", s.statusLocked(nil))
+	}
+	s.mu.Unlock()
+	return incoming, nil
+}
+
+// saveNetworkSettings persists host network settings exclusively into
+// node_config (returning the saved NodeConfig so callers avoid duplicate writes).
+func (s *Server) saveNetworkSettings(v ServerSettings) (NodeConfig, bool, error) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	cur := s.loadNodeConfigLocked()
+	v.AuthKey = ""
+	if cur.Network.Equal(v) {
+		return cur, false, nil
+	}
+	cur.Network = v
+	cur.Revision++
+	cur.UpdatedAtUnixMs = time.Now().UnixMilli()
+	if err := s.saveNodeConfigLocked(cur); err != nil {
+		return NodeConfig{}, false, err
+	}
+	return cur, true, nil
+}

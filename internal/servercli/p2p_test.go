@@ -4,9 +4,6 @@ package servercli
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,7 +16,16 @@ func TestConfigureP2PClientOptionsWiresIrohEndpointAndCredentials(t *testing.T) 
 	irohID := strings.Repeat("a1", 32)
 	irohEP := kongd.FormatIrohP2PEndpoint(irohID)
 	fingerprint := "sha256:" + strings.Repeat("ab", 32)
-	writeP2PHostTOML(t, stateDir, hostID, irohEP, fingerprint, "paired-token")
+	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongd.HostRecord{
+		ID:             "host:peer",
+		Label:          "peer",
+		HostID:         hostID,
+		TLSFingerprint: fingerprint,
+		Token:          "paired-token",
+		Endpoints:      []string{irohEP},
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	var gotOpts kongd.IrohDialOptions
 	deps := p2pClientDependencies{
@@ -62,23 +68,15 @@ func TestResolveClientOptionsAttachesP2PDialerForSavedIrohSelection(t *testing.T
 	irohID := strings.Repeat("b2", 32)
 	irohEP := kongd.FormatIrohP2PEndpoint(irohID)
 	fingerprint := "sha256:" + strings.Repeat("ab", 32)
-	store := map[string]any{
-		"version": 1,
-		"records": []map[string]any{{
-			"id":                   "host:peer",
-			"label":                "peer",
-			"host_id":              hostID,
-			"tls_fingerprint":      fingerprint,
-			"token":                "paired-token",
-			"endpoints":            []string{"https://stale-peer.example", irohEP},
-			"transport_selections": []string{"p2p"},
-		}},
-	}
-	payload, err := json.Marshal(store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(stateDir, "hosts.json"), payload, 0600); err != nil {
+	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongd.HostRecord{
+		ID:                  "host:peer",
+		Label:               "peer",
+		HostID:              hostID,
+		TLSFingerprint:      fingerprint,
+		Token:               "paired-token",
+		Endpoints:           []string{"https://stale-peer.example", irohEP},
+		TransportSelections: []string{"p2p"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -115,23 +113,15 @@ func TestResolveClientCandidatesOrdersPreferredTransportsAndWiresP2P(t *testing.
 	lanEP := "https://192.168.1.99:8421"
 	tsEP := "https://peer.tail123.ts.net"
 	fingerprint := "sha256:" + strings.Repeat("ab", 32)
-	store := map[string]any{
-		"version": 1,
-		"records": []map[string]any{{
-			"id":              "host:peer",
-			"label":           "peer",
-			"host_id":         hostID,
-			"tls_fingerprint": fingerprint,
-			"token":           "paired-token",
-			"iroh_relay_url":  "https://relay.example.com",
-			"endpoints":       []string{irohEP, tsEP, lanEP},
-		}},
-	}
-	payload, err := json.Marshal(store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(stateDir, "hosts.json"), payload, 0600); err != nil {
+	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongd.HostRecord{
+		ID:             "host:peer",
+		Label:          "peer",
+		HostID:         hostID,
+		TLSFingerprint: fingerprint,
+		Token:          "paired-token",
+		IrohRelayURL:   "https://relay.example.com",
+		Endpoints:      []string{irohEP, tsEP, lanEP},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -147,32 +137,5 @@ func TestResolveClientCandidatesOrdersPreferredTransportsAndWiresP2P(t *testing.
 	}
 	if candidates[2].P2PDial == nil {
 		t.Fatal("expected Iroh P2PDial attached to p2p:// fallback candidate")
-	}
-}
-
-func writeP2PHostTOML(t *testing.T, stateDir, hostID, endpoint, fingerprint, token string) {
-	t.Helper()
-	var b strings.Builder
-	b.WriteString("[[hosts]]\n")
-	b.WriteString("id = \"host:peer\"\n")
-	b.WriteString("label = \"peer\"\n")
-	b.WriteString("host_id = \"")
-	b.WriteString(hostID)
-	b.WriteString("\"\n")
-	if fingerprint != "" {
-		b.WriteString("tls_fingerprint = \"")
-		b.WriteString(fingerprint)
-		b.WriteString("\"\n")
-	}
-	if token != "" {
-		b.WriteString("token = \"")
-		b.WriteString(token)
-		b.WriteString("\"\n")
-	}
-	b.WriteString("endpoints = [\"")
-	b.WriteString(endpoint)
-	b.WriteString("\"]\n")
-	if err := os.WriteFile(filepath.Join(stateDir, "hosts.toml"), []byte(b.String()), 0600); err != nil {
-		t.Fatal(err)
 	}
 }

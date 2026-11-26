@@ -14,14 +14,15 @@ type HostCard struct {
 
 // PairingBundle is the compact JSON payload carried inside a kong://pair?b=... code.
 type PairingBundle struct {
-	Version         int      `json:"v"`
-	HostID          string   `json:"hid,omitempty"`
-	Label           string   `json:"lbl"`
-	Endpoints       []string `json:"eps"`
-	TLSFP           string   `json:"fp,omitempty"`
-	IrohRelayURL    string   `json:"ir,omitempty"`
-	IrohDirectAddrs []string `json:"ida,omitempty"`
-	Token           string   `json:"tok"`
+	Version         int       `json:"v"`
+	Card            *NodeCard `json:"card,omitempty"`
+	HostID          string    `json:"hid,omitempty"`
+	Label           string    `json:"lbl"`
+	Endpoints       []string  `json:"eps"`
+	TLSFP           string    `json:"fp,omitempty"`
+	IrohRelayURL    string    `json:"ir,omitempty"`
+	IrohDirectAddrs []string  `json:"ida,omitempty"`
+	Token           string    `json:"tok"`
 	// Purpose marks the pairing invitation type (such as general or icloud).
 	// Remote-host screen view and control are controlled per paired device.
 	Purpose string `json:"pur,omitempty"`
@@ -38,8 +39,11 @@ type PairingInfo struct {
 
 // PairExchangeResult is returned by POST /api/pair/exchange on successful pairing.
 type PairExchangeResult struct {
-	Token string   `json:"token"`
-	Host  HostCard `json:"host"`
+	Card        NodeCard `json:"card"`
+	AccessToken string   `json:"access_token"`
+	RelaySecret string   `json:"relay_secret,omitempty"`
+	Token       string   `json:"token"`
+	Host        HostCard `json:"host"`
 	// DesktopDeviceID is set only for a desktop-purpose exchange.
 	DesktopDeviceID string `json:"desktop_device_id,omitempty"`
 }

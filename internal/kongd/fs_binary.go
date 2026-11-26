@@ -3,8 +3,6 @@
 package kongd
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"kong/internal/kongnet/session"
 )
 
 // handleFSUploadBinary streams raw binary attachment bytes directly into
@@ -182,56 +178,4 @@ func (s *Server) handleFSDownloadBinary(w http.ResponseWriter, r *http.Request) 
 	}
 	w.Header().Set("Content-Type", fsMediaContentType(targetPath))
 	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
-}
-
-// RegisterFSBinarySessionHandlers mounts P4 raw binary upload & download
-// handlers onto a KongNet multiplexed session (zero Base64, progress timeout).
-func (s *Server) RegisterFSBinarySessionHandlers(sess *session.Session) {
-	if s == nil || sess == nil {
-		return
-	}
-	sess.RegisterHandler("fs.upload_binary", func(ctx context.Context, req session.RequestContext) session.ResponseResult {
-		var meta struct {
-			Filename string `json:"filename"`
-		}
-		_ = json.Unmarshal(req.Header.Meta, &meta)
-		uploadID := time.Now().UTC().Format("20060102") + randomHex(12)
-		uploadsDir := filepath.Join(s.cfg.StateDir, "uploads", uploadID[:8])
-		if err := os.MkdirAll(uploadsDir, 0700); err != nil {
-			return session.ResponseResult{Status: 500, ErrorCode: ErrCodeInternal, ErrorMessage: err.Error()}
-		}
-		dstPath := filepath.Join(uploadsDir, uploadID+"-"+sanitizeUploadFilename(meta.Filename))
-		tmpPath := dstPath + ".part"
-		f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
-		if err != nil {
-			return session.ResponseResult{Status: 500, ErrorCode: ErrCodeInternal, ErrorMessage: err.Error()}
-		}
-		n, copyErr := io.Copy(f, io.LimitReader(req.Body, maxUploadTotalBytes+1))
-		closeErr := f.Close()
-		if copyErr != nil || closeErr != nil {
-			_ = os.Remove(tmpPath)
-			msg := "upload failed"
-			if copyErr != nil {
-				msg = copyErr.Error()
-			} else if closeErr != nil {
-				msg = closeErr.Error()
-			}
-			return session.ResponseResult{Status: 500, ErrorCode: ErrCodeInternal, ErrorMessage: msg}
-		}
-		if n > maxUploadTotalBytes {
-			_ = os.Remove(tmpPath)
-			return session.ResponseResult{Status: 413, ErrorCode: ErrCodeTooLarge, ErrorMessage: "attachment exceeds limit"}
-		}
-		if err := os.Rename(tmpPath, dstPath); err != nil {
-			_ = os.Remove(tmpPath)
-			return session.ResponseResult{Status: 500, ErrorCode: ErrCodeInternal, ErrorMessage: err.Error()}
-		}
-		outMeta, _ := json.Marshal(FSUploadAttachmentOutput{
-			UploadID:  uploadID,
-			Path:      dstPath,
-			Size:      n,
-			Completed: true,
-		})
-		return session.ResponseResult{Status: 200, Meta: outMeta}
-	})
 }
