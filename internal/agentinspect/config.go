@@ -7,8 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"kong/internal/redact"
 	"kong/internal/creation"
+	"kong/internal/kongdb"
+	"kong/internal/redact"
 )
 
 type configSnapshot struct {
@@ -165,13 +166,27 @@ func findConfigSetting(snapshot configSnapshot, key string) (configSetting, bool
 }
 
 func loadPreferenceValues(stateDir string) (map[string]any, error) {
-	var raw map[string]any
-	path := filepath.Join(stateDir, "preferences.json")
-	if err := readJSONBounded(path, maxConfigBytes, &raw); err != nil {
+	db, exists, err := kongdb.OpenExistingStateDir(stateDir)
+	if err != nil {
 		return nil, err
 	}
+	if !exists {
+		return nil, os.ErrNotExist
+	}
+	defer func() { _ = db.Close() }()
+
 	out := make(map[string]any)
-	flattenPreferenceValues("", raw, out)
+	loadedAny := false
+	for _, cfgKey := range []string{"node_config", "mesh_profile"} {
+		var raw map[string]any
+		if _, ok, gErr := db.GetConfigJSON(cfgKey, &raw); gErr == nil && ok {
+			flattenPreferenceValues("", raw, out)
+			loadedAny = true
+		}
+	}
+	if !loadedAny {
+		return nil, os.ErrNotExist
+	}
 	return out, nil
 }
 

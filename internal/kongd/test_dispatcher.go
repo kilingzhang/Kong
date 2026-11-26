@@ -83,9 +83,8 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 		if err := json.Unmarshal(params, &in); err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
-		next := in.Profile
-		NormalizeMeshProfile(&next)
 		d.mu.Lock()
+		next := ReconcileClientMeshProfileSet(d.meshProfile, in.Base, in.Profile)
 		next.Revision = d.meshProfile.Revision + 1
 		d.meshProfile = next
 		d.mu.Unlock()

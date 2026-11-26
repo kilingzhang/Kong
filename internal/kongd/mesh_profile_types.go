@@ -2,6 +2,7 @@ package kongd
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -300,7 +301,8 @@ type WorkspaceLayoutDocument struct {
 }
 
 type MeshProfileSetInput struct {
-	Profile MeshProfile `json:"profile"`
+	Profile MeshProfile  `json:"profile"`
+	Base    *MeshProfile `json:"base,omitempty"`
 }
 
 type NodeConfigSetInput struct {
@@ -774,13 +776,174 @@ func NormalizeNodeConfig(c *NodeConfig) {
 }
 
 func meshProfileWins(candidate, current MeshProfile) bool {
-	if candidate.Revision != current.Revision {
-		return candidate.Revision > current.Revision
-	}
 	if candidate.UpdatedAtUnixMs != current.UpdatedAtUnixMs {
 		return candidate.UpdatedAtUnixMs > current.UpdatedAtUnixMs
 	}
+	if candidate.Revision != current.Revision {
+		return candidate.Revision > current.Revision
+	}
 	return candidate.OriginHostID > current.OriginHostID
+}
+
+func meshSectionJSONEqual(a, b any) bool {
+	ab, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && string(ab) == string(bb)
+}
+
+func mergeChangedMapEntries[K comparable, V comparable](cur, base, next map[K]V) map[K]V {
+	out := maps.Clone(cur)
+	for k, bVal := range base {
+		if nVal, ok := next[k]; !ok {
+			if curVal, exists := out[k]; exists && curVal == bVal {
+				delete(out, k)
+			}
+		} else if nVal != bVal {
+			if out == nil {
+				out = make(map[K]V)
+			}
+			out[k] = nVal
+		}
+	}
+	for k, nVal := range next {
+		if _, wasInBase := base[k]; !wasInBase {
+			if out == nil {
+				out = make(map[K]V)
+			}
+			out[k] = nVal
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// ReconcileClientMeshProfileSet merges a client's MeshProfile update against the
+// server's authoritative current profile when the client edited on top of an older
+// snapshot (e.g., mobile waking from background or concurrent client changes).
+// Only sections and map entries actually modified between base and next are applied
+// onto cur, preventing unrelated client actions (such as Composer model selection)
+// from resetting Translation toggles or overrides set on another device.
+func ReconcileClientMeshProfileSet(cur MeshProfile, base *MeshProfile, next MeshProfile) MeshProfile {
+	NormalizeMeshProfile(&cur)
+	NormalizeMeshProfile(&next)
+	if base == nil {
+		if next.Revision > 0 && next.Revision < cur.Revision {
+			isDefaultTr := func(t MeshTranslationPrefs) bool {
+				return !t.Enabled && !t.LearningEnabled && len(t.AgentOverrides) == 0 && len(t.SessionOverrides) == 0
+			}
+			if isDefaultTr(next.Translation) && !isDefaultTr(cur.Translation) {
+				next.Translation = cur.Translation
+				next.Translation.AgentOverrides = maps.Clone(cur.Translation.AgentOverrides)
+				next.Translation.SessionOverrides = maps.Clone(cur.Translation.SessionOverrides)
+			}
+		}
+		return next
+	}
+
+	b := *base
+	NormalizeMeshProfile(&b)
+	if b.Revision == cur.Revision {
+		return next
+	}
+
+	out := cur
+	if !meshSectionJSONEqual(b.Interface, next.Interface) {
+		mergedDetails := mergeChangedMapEntries(cur.Interface.ThreadDetailsItems, b.Interface.ThreadDetailsItems, next.Interface.ThreadDetailsItems)
+		mergedScripts := mergeChangedMapEntries(cur.Interface.PreferredScriptByProject, b.Interface.PreferredScriptByProject, next.Interface.PreferredScriptByProject)
+		out.Interface = next.Interface
+		out.Interface.ThreadDetailsItems = mergedDetails
+		out.Interface.PreferredScriptByProject = mergedScripts
+	}
+	if !meshSectionJSONEqual(b.Themes, next.Themes) {
+		out.Themes = next.Themes
+	}
+	if !meshSectionJSONEqual(b.Shortcuts, next.Shortcuts) {
+		out.Shortcuts = next.Shortcuts
+	}
+	if !meshSectionJSONEqual(b.Notifications, next.Notifications) {
+		out.Notifications = next.Notifications
+	}
+	if !meshSectionJSONEqual(b.Terminal, next.Terminal) {
+		out.Terminal = next.Terminal
+	}
+	if !meshSectionJSONEqual(b.Updates, next.Updates) {
+		out.Updates = next.Updates
+	}
+	if !meshSectionJSONEqual(b.Developer, next.Developer) {
+		out.Developer = next.Developer
+	}
+	if !meshSectionJSONEqual(b.Usage, next.Usage) {
+		out.Usage = next.Usage
+	}
+	if !meshSectionJSONEqual(b.RemoteDesktop, next.RemoteDesktop) {
+		out.RemoteDesktop = next.RemoteDesktop
+	}
+	if !meshSectionJSONEqual(b.Archive, next.Archive) {
+		out.Archive = next.Archive
+	}
+	if !meshSectionJSONEqual(b.Network, next.Network) {
+		out.Network = next.Network
+	}
+	if !meshSectionJSONEqual(b.Translation, next.Translation) {
+		if b.Translation.Enabled != next.Translation.Enabled {
+			out.Translation.Enabled = next.Translation.Enabled
+		}
+		if b.Translation.DefaultEnabled != next.Translation.DefaultEnabled {
+			out.Translation.DefaultEnabled = next.Translation.DefaultEnabled
+		}
+		if b.Translation.SourceLang != next.Translation.SourceLang {
+			out.Translation.SourceLang = next.Translation.SourceLang
+		}
+		if b.Translation.TargetLang != next.Translation.TargetLang {
+			out.Translation.TargetLang = next.Translation.TargetLang
+		}
+		if b.Translation.ReadingMode != next.Translation.ReadingMode {
+			out.Translation.ReadingMode = next.Translation.ReadingMode
+		}
+		if b.Translation.LearningEnabled != next.Translation.LearningEnabled {
+			out.Translation.LearningEnabled = next.Translation.LearningEnabled
+		}
+		if b.Translation.LearningExpanded != next.Translation.LearningExpanded {
+			out.Translation.LearningExpanded = next.Translation.LearningExpanded
+		}
+		out.Translation.AgentOverrides = mergeChangedMapEntries(cur.Translation.AgentOverrides, b.Translation.AgentOverrides, next.Translation.AgentOverrides)
+		out.Translation.SessionOverrides = mergeChangedMapEntries(cur.Translation.SessionOverrides, b.Translation.SessionOverrides, next.Translation.SessionOverrides)
+	}
+	if !meshSectionJSONEqual(b.Composer, next.Composer) {
+		if b.Composer.LastProjectID != next.Composer.LastProjectID {
+			out.Composer.LastProjectID = next.Composer.LastProjectID
+		}
+		mergedProj := maps.Clone(cur.Composer.Projects)
+		for pid, bSel := range b.Composer.Projects {
+			if nSel, ok := next.Composer.Projects[pid]; !ok {
+				if curSel, exists := mergedProj[pid]; exists && meshSectionJSONEqual(curSel, bSel) {
+					delete(mergedProj, pid)
+				}
+			} else if !meshSectionJSONEqual(bSel, nSel) {
+				if mergedProj == nil {
+					mergedProj = make(map[string]MeshComposerProjectSelection)
+				}
+				mergedProj[pid] = nSel
+			}
+		}
+		for pid, nSel := range next.Composer.Projects {
+			if _, wasInBase := b.Composer.Projects[pid]; !wasInBase {
+				if mergedProj == nil {
+					mergedProj = make(map[string]MeshComposerProjectSelection)
+				}
+				mergedProj[pid] = nSel
+			}
+		}
+		if len(mergedProj) == 0 {
+			out.Composer.Projects = nil
+		} else {
+			out.Composer.Projects = mergedProj
+		}
+	}
+	NormalizeMeshProfile(&out)
+	return out
 }
 
 // MergeMeshProfiles reconciles a local MeshProfile with an incoming peer
@@ -831,6 +994,12 @@ func MergeMeshProfiles(local, incoming MeshProfile) (MeshProfile, bool) {
 	sort.Slice(mergedCustom, func(i, j int) bool { return mergedCustom[i].ID < mergedCustom[j].ID })
 
 	out := winner
+	if loser.Revision > out.Revision {
+		out.Revision = loser.Revision
+	}
+	if loser.UpdatedAtUnixMs > out.UpdatedAtUnixMs {
+		out.UpdatedAtUnixMs = loser.UpdatedAtUnixMs
+	}
 	out.Themes.Custom = mergedCustom
 	if len(mergedDeleted) > 0 {
 		out.Themes.DeletedIDs = mergedDeleted
@@ -869,9 +1038,34 @@ func MergeMeshProfiles(local, incoming MeshProfile) (MeshProfile, bool) {
 		}
 	}
 
+	// Protect configured Translation preferences when a newly paired peer with a
+	// higher revision (from unrelated UI edits) still carries an untouched default
+	// Translation block.
+	isUnconfiguredTranslation := func(t MeshTranslationPrefs) bool {
+		return !t.Enabled && t.DefaultEnabled && t.ReadingMode == "bilingual" &&
+			!t.LearningEnabled && !t.LearningExpanded &&
+			len(t.AgentOverrides) == 0 && len(t.SessionOverrides) == 0
+	}
+	if isUnconfiguredTranslation(winner.Translation) && !isUnconfiguredTranslation(loser.Translation) {
+		out.Translation = loser.Translation
+		out.Translation.AgentOverrides = maps.Clone(loser.Translation.AgentOverrides)
+		out.Translation.SessionOverrides = maps.Clone(loser.Translation.SessionOverrides)
+	}
+
 	NormalizeMeshProfile(&out)
 
+	translationChanged := local.Translation.Enabled != out.Translation.Enabled ||
+		local.Translation.DefaultEnabled != out.Translation.DefaultEnabled ||
+		local.Translation.ReadingMode != out.Translation.ReadingMode ||
+		local.Translation.LearningEnabled != out.Translation.LearningEnabled ||
+		local.Translation.LearningExpanded != out.Translation.LearningExpanded ||
+		!maps.Equal(local.Translation.AgentOverrides, out.Translation.AgentOverrides) ||
+		!maps.Equal(local.Translation.SessionOverrides, out.Translation.SessionOverrides)
+
 	changed := wonByIncoming ||
+		out.Revision != local.Revision ||
+		out.UpdatedAtUnixMs != local.UpdatedAtUnixMs ||
+		translationChanged ||
 		!slices.EqualFunc(local.Themes.Custom, out.Themes.Custom, func(a, b MeshCustomTheme) bool {
 			return a.ID == b.ID && string(a.Data) == string(b.Data)
 		}) ||

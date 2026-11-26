@@ -293,11 +293,9 @@ func (s *Server) registerConfigMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
-		next := in.Profile
-		NormalizeMeshProfile(&next)
-
 		s.configMu.Lock()
 		cur := s.loadMeshProfileLocked()
+		next := ReconcileClientMeshProfileSet(cur, in.Base, in.Profile)
 		if meshProfileContentEqual(cur, next) {
 			s.configMu.Unlock()
 			return cur, nil

@@ -9,8 +9,8 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -48,6 +48,7 @@ const (
 type Recorder struct {
 	dir             string
 	uiPIDs          func() []int
+	enabledFn       func() bool
 	onError         func(error)
 	sampleOwned     func(samplingRequest) (SampleData, error)
 	protection      ProtectionOptions
@@ -249,6 +250,14 @@ func (r *Recorder) SetDiscovery(discover func([]Process, map[int]Event) map[int]
 	}
 }
 
+// SetEnabledFunc installs an in-memory preference reader (such as kongd's
+// MeshProfile.Developer.Enabled) so resource diagnostics never poll local JSON files.
+func (r *Recorder) SetEnabledFunc(fn func() bool) {
+	if r != nil {
+		r.enabledFn = fn
+	}
+}
+
 func (r *Recorder) notePressure(event PressureEvent) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -299,11 +308,17 @@ func (r *Recorder) run(done <-chan struct{}) {
 	var lastAttempt, nextSample, lastError time.Time
 	var retained map[int]Process
 	var requests []recheckRequest
-	prefsPath := os.Getenv("KONG_PREFERENCES_PATH")
-	if prefsPath == "" {
-		prefsPath = filepath.Join(r.dir, "preferences.json")
-	}
+	prefsPath := strings.TrimSpace(os.Getenv("KONG_PREFERENCES_PATH"))
 	prefs := loggingPreference{path: prefsPath}
+	isEnabled := func() bool {
+		if prefs.path != "" {
+			return prefs.enabled()
+		}
+		if r.enabledFn != nil {
+			return r.enabledFn()
+		}
+		return true
+	}
 	var timer *time.Timer
 	var tick <-chan time.Time
 	var due time.Time
@@ -360,7 +375,7 @@ func (r *Recorder) run(done <-chan struct{}) {
 		}
 		tick = nil
 		now := time.Now()
-		enabled := prefs.enabled()
+		enabled := isEnabled()
 
 		r.mu.Lock()
 		events, lost := r.pending, r.dropped

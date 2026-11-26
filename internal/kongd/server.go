@@ -452,8 +452,12 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	s.pruneObsoletePreSQLiteFiles()
 	s.resources = resourcediag.New(resolved.StateDir, s.localResourceUIPIDs, func(err error) {
 		logger.Printf("resource diagnostics: %v", err)
+	})
+	s.resources.SetEnabledFunc(func() bool {
+		return s.MeshProfileSnapshot().Developer.Enabled
 	})
 	if err := s.configureResourceProtection(); err != nil {
 		return nil, fmt.Errorf("resource protection configuration: %w", err)

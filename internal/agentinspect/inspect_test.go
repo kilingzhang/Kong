@@ -32,9 +32,18 @@ func TestConfigSnapshotAndPreferenceValues(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "config-meta.json"), []byte(snapshot), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stateDir, "preferences.json"), []byte(`{"interface":{"language":"zh-Hans"},"developer":{"enabled":true}}`), 0600); err != nil {
+	db, err := kongdb.OpenStateDir(stateDir)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := db.PutConfigJSON("mesh_profile", 1, "host-1", 1000, map[string]any{
+		"interface": map[string]any{"language": "zh-Hans"},
+		"developer": map[string]any{"enabled": true},
+	}); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	_ = db.Close()
 
 	loaded, err := loadConfigSnapshot(stateDir)
 	if err != nil {

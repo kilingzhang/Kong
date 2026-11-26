@@ -162,6 +162,7 @@ type gatewayRuntime struct {
 	switching          bool
 	switchErr          string
 	meshProfile        kongd.MeshProfile
+	serverMeshProfile  kongd.MeshProfile
 	meshProfileLoaded  bool
 	meshProfilePushing bool
 	meshProfilePending bool
@@ -233,6 +234,7 @@ func (a *app) setActiveGateway(gw GatewayClient, gatewayID, label, route string,
 	if nextID != "" && a.gw.activeGatewayID != "" && nextID != a.gw.activeGatewayID {
 		a.gw.meshProfileLoaded = false
 		a.gw.meshProfilePending = false
+		a.gw.serverMeshProfile = kongd.MeshProfile{}
 	}
 	a.gw.client = gw
 	a.gw.activeGatewayID = nextID

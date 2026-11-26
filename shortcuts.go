@@ -1126,7 +1126,7 @@ func (a *app) shortcutCacheForContext(s *shortcutState, svcs ui.Services) *short
 				}
 			case "client.config.copy_path":
 				entry.fn = func() {
-					ctxCache.svcs.WriteClipboard(preferencesPath())
+					ctxCache.svcs.WriteClipboard(clientStateConfigPath())
 				}
 			case "pane.copy_id":
 				entry.fn = func() {

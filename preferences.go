@@ -860,22 +860,44 @@ func defaultPreferences() Preferences {
 	}
 	return Preferences{Version: 1, Server: serverClientPreferences{ClientLabel: clientLabel}, Network: defaultNetworkPreferences(), Interface: defaultInterfacePreferences(), Themes: defaultThemePreferences(), Shortcuts: defaultShortcutPreferences(), Notifications: defaultNotificationPreferences(), Integrations: defaultIntegrationPreferences(), Updates: defaultUpdatePreferences(), Terminal: defaultTerminalPreferences(), Developer: developerPreferences{Enabled: true, MetalHUDLayout: metalHUDLayoutStandard}, Usage: defaultUsagePreferences(), Archive: defaultArchivePreferences(), Translation: defaultTranslationPluginPreferences()}
 }
-func preferencesPath() string {
-	if path := os.Getenv("KONG_PREFERENCES_PATH"); path != "" {
-		return path
+func clientDataDir() string {
+	if path := strings.TrimSpace(os.Getenv("KONG_PREFERENCES_PATH")); path != "" {
+		return filepath.Dir(path)
 	}
 	if !platformDesktop {
 		root, err := mygo.App.Path(mygo.PathUserData)
 		if err != nil {
 			return ""
 		}
-		return filepath.Join(root, "preferences.json")
+		return root
 	}
 	root, err := os.UserConfigDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(root, "Kong", "preferences.json")
+	return filepath.Join(root, "Kong")
+}
+
+func clientStateConfigPath() string {
+	dir := clientDataDir()
+	if dir == "" {
+		return ""
+	}
+	if !platformDesktop {
+		return filepath.Join(dir, bootstrapGatewaysFileName)
+	}
+	return filepath.Join(dir, "kong.db")
+}
+
+func preferencesPath() string {
+	dir := clientDataDir()
+	if dir == "" {
+		return ""
+	}
+	if path := strings.TrimSpace(os.Getenv("KONG_PREFERENCES_PATH")); path != "" {
+		return path
+	}
+	return filepath.Join(dir, "preferences.json")
 }
 func readPreferences(path string) (Preferences, error) {
 	p := defaultPreferences()

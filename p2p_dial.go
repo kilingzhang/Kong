@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -19,9 +18,7 @@ func (a *app) ensureClientIrohIdentity() {
 	clientIrohKeyOnce.Do(func() {
 		dir := strings.TrimSpace(a.server.cfg.StateDir)
 		if dir == "" {
-			if p := strings.TrimSpace(preferencesPath()); p != "" {
-				dir = filepath.Dir(p)
-			}
+			dir = strings.TrimSpace(clientDataDir())
 		}
 		if dir == "" {
 			return

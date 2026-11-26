@@ -251,6 +251,69 @@ func TestMergeMeshProfilesDeterministicLWWAndThemeUnion(t *testing.T) {
 	if !ids["theme-a"] || !ids["theme-b"] || ids["theme-del"] {
 		t.Fatalf("unexpected merged custom themes: %+v", ids)
 	}
+
+	// A peer with an older timestamp MUST NOT overwrite a newer local edit even if the
+	// peer accumulated a higher local Revision counter while disconnected.
+	newerLocal := DefaultMeshProfile()
+	newerLocal.Revision = 12
+	newerLocal.UpdatedAtUnixMs = 5000
+	newerLocal.OriginHostID = "host-a"
+	newerLocal.Translation.Enabled = true
+	newerLocal.Translation.SessionOverrides = map[string]bool{"sess-1": true}
+
+	staleHighRevPeer := DefaultMeshProfile()
+	staleHighRevPeer.Revision = 250
+	staleHighRevPeer.UpdatedAtUnixMs = 3000
+	staleHighRevPeer.OriginHostID = "host-b"
+	staleHighRevPeer.Translation.Enabled = true // previously synced without session_overrides
+
+	merged2, changed2 := MergeMeshProfiles(newerLocal, staleHighRevPeer)
+	if !changed2 {
+		t.Fatal("expected changed2=true when advancing Lamport revision ceiling")
+	}
+	if !merged2.Translation.Enabled || !merged2.Translation.SessionOverrides["sess-1"] {
+		t.Fatalf("stale high-revision peer overwrote newer local session_overrides: %+v", merged2.Translation)
+	}
+	if merged2.Revision != 250 || merged2.UpdatedAtUnixMs != 5000 {
+		t.Fatalf("expected Lamport revision=250 and updatedAt=5000, got rev=%d ts=%d", merged2.Revision, merged2.UpdatedAtUnixMs)
+	}
+}
+
+func TestConfigMeshSetReconcilesStaleClientWithoutResettingTranslation(t *testing.T) {
+	ctx := context.Background()
+	srv, cli := startIsolatedKongdForConfigTest(t, Config{})
+
+	var base MeshProfile
+	if _, err := cli.Call(ctx, "config.mesh.get", nil, &base); err != nil {
+		t.Fatalf("config.mesh.get: %v", err)
+	}
+
+	// Device A enables translation and sets a session override.
+	fromDeviceA := base
+	fromDeviceA.Translation.Enabled = true
+	fromDeviceA.Translation.AgentOverrides = map[string]bool{"claude": true}
+	fromDeviceA.Translation.SessionOverrides = map[string]bool{"sess-keep": true}
+	var afterA MeshProfile
+	if _, err := cli.Call(ctx, "config.mesh.set", MeshProfileSetInput{Profile: fromDeviceA, Base: &base}, &afterA); err != nil {
+		t.Fatalf("Device A config.mesh.set: %v", err)
+	}
+
+	// Device B wakes up still holding `base` (where Translation was off) and changes only Composer.LastProjectID.
+	fromDeviceB := base
+	fromDeviceB.Composer.LastProjectID = "proj-mobile"
+	var afterB MeshProfile
+	if _, err := cli.Call(ctx, "config.mesh.set", MeshProfileSetInput{Profile: fromDeviceB, Base: &base}, &afterB); err != nil {
+		t.Fatalf("Device B config.mesh.set: %v", err)
+	}
+	if !afterB.Translation.Enabled || !afterB.Translation.AgentOverrides["claude"] || !afterB.Translation.SessionOverrides["sess-keep"] {
+		t.Fatalf("stale Device B wiped Device A translation settings: %+v", afterB.Translation)
+	}
+	if afterB.Composer.LastProjectID != "proj-mobile" {
+		t.Fatalf("Device B composer update lost: %+v", afterB.Composer)
+	}
+	if snap := srv.MeshProfileSnapshot(); !snap.Translation.Enabled || snap.Composer.LastProjectID != "proj-mobile" {
+		t.Fatalf("persisted snapshot mismatch: %+v", snap)
+	}
 }
 
 func TestSingleSQLiteDatabaseCreatesZeroScatteredStateFiles(t *testing.T) {

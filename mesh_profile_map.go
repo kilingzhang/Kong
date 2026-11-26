@@ -475,12 +475,16 @@ func (a *app) pushMeshProfileToGatewayAsync() {
 	a.gw.mu.RLock()
 	loaded := a.gw.meshProfileLoaded
 	base := a.gw.meshProfile
+	serverBase := a.gw.serverMeshProfile
 	a.gw.mu.RUnlock()
 	if !loaded {
 		// Never push unbootstrapped client defaults before the server's
 		// MeshProfile has been loaded; doing so would wipe persisted favorites,
 		// composer selections, and other personal preferences.
 		return
+	}
+	if serverBase.Version == 0 {
+		serverBase = base
 	}
 
 	next := prefsToMeshProfile(a.prefs, base)
@@ -490,21 +494,32 @@ func (a *app) pushMeshProfileToGatewayAsync() {
 	inline := a.isInlineTestGateway()
 	a.gw.mu.Lock()
 	a.gw.meshProfile = next
+	if a.gw.serverMeshProfile.Version == 0 {
+		a.gw.serverMeshProfile = base
+	}
 	a.gw.meshProfileLoaded = true
 	if inline {
+		reqBase := a.gw.serverMeshProfile
 		a.gw.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		var out kongd.MeshProfile
-		if _, err := gw.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": next}, &out); err != nil {
+		if _, err := gw.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": next, "base": reqBase}, &out); err != nil {
 			return
 		}
 		a.gw.mu.Lock()
+		if out.Revision >= a.gw.serverMeshProfile.Revision {
+			a.gw.serverMeshProfile = out
+		}
+		reconciledOther := !meshProfilesVisuallyEqual(next, out)
 		if meshProfilesVisuallyEqual(next, a.gw.meshProfile) && out.Revision >= a.gw.meshProfile.Revision {
 			a.gw.meshProfile = out
 			a.gw.meshProfileLoaded = true
 		}
 		a.gw.mu.Unlock()
+		if reconciledOther {
+			a.applyServerMeshProfileLive(out)
+		}
 		return
 	}
 	if a.gw.meshProfilePushing {
@@ -527,22 +542,43 @@ func (a *app) pushMeshProfileToGatewayAsync() {
 				return
 			}
 			profile := a.gw.meshProfile
+			reqBase := a.gw.serverMeshProfile
+			if reqBase.Version == 0 {
+				reqBase = profile
+			}
 			a.gw.meshProfilePending = false
 			a.gw.mu.Unlock()
 
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			var out kongd.MeshProfile
-			_, err := curGW.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": profile}, &out)
+			_, err := curGW.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": profile, "base": reqBase}, &out)
 			cancel()
 
+			var syncOut *kongd.MeshProfile
 			a.gw.mu.Lock()
-			if err == nil && !a.gw.meshProfilePending && meshProfilesVisuallyEqual(profile, a.gw.meshProfile) && out.Revision >= a.gw.meshProfile.Revision {
-				a.gw.meshProfile = out
-				a.gw.meshProfileLoaded = true
+			if err == nil {
+				if out.Revision >= a.gw.serverMeshProfile.Revision {
+					a.gw.serverMeshProfile = out
+				}
+				if !a.gw.meshProfilePending {
+					if out.Revision >= a.gw.meshProfile.Revision {
+						a.gw.meshProfile = out
+						a.gw.meshProfileLoaded = true
+					}
+					if !meshProfilesVisuallyEqual(profile, out) {
+						copied := out
+						syncOut = &copied
+					}
+				}
 			}
 			if !a.gw.meshProfilePending {
 				a.gw.meshProfilePushing = false
 				a.gw.mu.Unlock()
+				if syncOut != nil {
+					a.postHubUIUpdate(func() {
+						a.applyServerMeshProfileLive(*syncOut)
+					})
+				}
 				return
 			}
 			a.gw.mu.Unlock()
@@ -621,6 +657,9 @@ func (a *app) applyServerMeshProfileLive(mp kongd.MeshProfile) {
 	}
 	kongd.NormalizeMeshProfile(&mp)
 	a.gw.mu.Lock()
+	if mp.Revision > a.gw.serverMeshProfile.Revision || !a.gw.meshProfileLoaded {
+		a.gw.serverMeshProfile = mp
+	}
 	if a.gw.meshProfileLoaded && meshProfilesVisuallyEqual(a.gw.meshProfile, mp) && mp.Revision <= a.gw.meshProfile.Revision {
 		a.gw.mu.Unlock()
 		return

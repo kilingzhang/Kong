@@ -200,8 +200,7 @@ func (a *app) diagnosticsStateDir() string {
 		}
 		return cfg.StateDir
 	}
-	if pref := preferencesPath(); pref != "" {
-		dir := filepath.Dir(pref)
+	if dir := clientDataDir(); dir != "" {
 		if isProductionStateDirForTestProcess(dir) {
 			return ""
 		}

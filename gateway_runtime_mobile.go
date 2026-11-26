@@ -22,10 +22,7 @@ type mobileConnectedSession struct {
 }
 
 func (a *app) startServerRuntime() {
-	dir := ""
-	if p := strings.TrimSpace(preferencesPath()); p != "" {
-		dir = filepath.Dir(p)
-	}
+	dir := strings.TrimSpace(clientDataDir())
 	if dir != "" {
 		store := newBootstrapGatewayStore(filepath.Join(dir, bootstrapGatewaysFileName), nil)
 		_ = store.Load()

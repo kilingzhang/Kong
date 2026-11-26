@@ -373,7 +373,6 @@ func (a *app) runUpdateCheck(manual bool) {
 			a.updater.opCancel = nil
 			a.updater.lastCheck = now
 			a.prefs.Updates.LastCheckedAt = now.Format(time.RFC3339)
-			a.preferencesChanged()
 
 			if err != nil {
 				a.updater.phase = updatePhaseError
