@@ -79,6 +79,63 @@
   "historyImportServiceUnavailable": "Codex is not available right now.",
   "historyImportHostOffline": "The project's host is not connected.",
   "historyImportInterrupted": "The server connection changed during the import. Try again.",
+  "historyImportSessionsHeading": "Sessions",
+  "historyImportSearchLabel": "Filter sessions",
+  "historyImportSearchPlaceholder": "Filter sessions by title or ID…",
+  "historyImportClearSearch": "Clear filter",
+  "historyImportSelectAll": "Select all sessions",
+  "historyImportSelectSession": "Select session {title}",
+  "@historyImportSelectSession": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "historyImportSelectionSummary": "{selected} of {count} selected",
+  "@historyImportSelectionSummary": {
+    "placeholders": {
+      "selected": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "historyImportClearSelection": "Clear",
+  "historyImportRefresh": "Refresh sessions",
+  "historyImportRetry": "Retry",
+  "historyImportActionSelected": "Import {count}",
+  "@historyImportActionSelected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "historyImportLoading": "Loading sessions…",
+  "historyImportLoadFailed": "Could not load sessions: {error}",
+  "@historyImportLoadFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "historyImportEmptyTitle": "No sessions found",
+  "historyImportEmptyHint": "No {agent} sessions match this project's workspace.",
+  "@historyImportEmptyHint": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "historyImportNoMatchesTitle": "No matching sessions",
+  "historyImportNoMatchesHint": "Try a different search term.",
+  "historyImportAlreadyInKong": "In Kong",
+  "historyImportArchivedBadge": "Archived",
   "advancedResetTitle": "Reset All Settings",
   "advancedResetDesc": "Restore every setting on every page to its default value. Projects, sessions, and custom themes are kept.",
   "advancedResetAction": "Reset All Settings…",

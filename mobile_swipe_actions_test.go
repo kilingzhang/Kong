@@ -3,6 +3,7 @@
 package main
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -251,5 +252,146 @@ func TestMobileSessionListSwipeActionsAndScrollMomentumGate(t *testing.T) {
 	advanceAndFrame(tt, 24*time.Millisecond, 16)
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSettleSession()); ok {
 		t.Fatal("expected gentle rightward nudge on open row to snap tray closed")
+	}
+}
+
+func TestMobileSessionListSwipePhysicsWeightAndProportionalReveal(t *testing.T) {
+	renderDir := os.Getenv("KONG_RENDER_DIR")
+	a, svc, proj, sess1, _, _ := newMobileAdaptiveTestApp(t, false)
+	a.motion = int(motionSnappy)
+	tx := a.msg()
+	if _, snap, err := svc.CreateSession(proj.ID, "Second weighted row", "", ""); err == nil {
+		a.applyAgentIndex(snap)
+	}
+	a.phoneOnSessionList = true
+
+	var probeRowKey string
+	var lastShownX float32
+	viewWithProbe := func(c *ui.Context) {
+		a.view(c)
+		listSt := mobileSwipeListStateFor(c)
+		if probeRowKey == "" && listSt.openKey != "" {
+			probeRowKey = listSt.openKey
+		}
+		if probeRowKey == "" {
+			for k := range listSt.activeRows {
+				probeRowKey = k
+				break
+			}
+		}
+		if probeRowKey != "" {
+			st := ui.Local(c.Root(), mobileSwipeRowStateKey{key: probeRowKey}, func() mobileSwipeRowState {
+				return mobileSwipeRowState{}
+			})
+			lastShownX = st.lastShownX
+		}
+	}
+
+	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
+	tt := ui.NewTesterWith(viewWithProbe, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
+	tt.SetScale(2)
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+	tt.Frame()
+
+	row1, ok := tt.AccessByRole(ui.RoleButton, sess1.Title)
+	if !ok {
+		t.Fatalf("expected session 1 row button %q", sess1.Title)
+	}
+	y := row1.Bounds.Y + row1.Bounds.H/2
+	xRight := row1.Bounds.X + row1.Bounds.W - 24
+
+	// 1. A tiny casual brush (18pt left) must settle cleanly back closed rather
+	// than popping open via over-sensitive velocity projection.
+	tt.FingerDown(xRight, y)
+	for i := 1; i <= 3; i++ {
+		tt.Advance(20 * time.Millisecond)
+		tt.FingerMove(xRight-float32(i)*6, y)
+		tt.Frame()
+	}
+	tt.Advance(20 * time.Millisecond)
+	tt.FingerUp(xRight-18, y)
+	advanceAndFrame(tt, 24*time.Millisecond, 18)
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSettleSession()); ok {
+		t.Fatal("tiny 18pt brush should snap closed, not fly open")
+	}
+
+	// 2. Partial drag (-76pt) tracks finger 1:1 within the open tray range
+	// while keeping the original circular action tray layout intact.
+	tt.FingerDown(xRight, y)
+	for i := 1; i <= 6; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.FingerMove(xRight-76*float32(i)/6, y)
+		tt.Frame()
+	}
+	if _, hasSettle := tt.AccessByRole(ui.RoleButton, tx.AgentSettleSession()); !hasSettle {
+		t.Fatal("expected Settle action button mounted during 76pt partial drag")
+	}
+	saveMobileRenderPNG(t, renderDir, "swipe-01-partial-76pt-dark", tt)
+
+	// 3. Pulling past actionsW (260pt total finger travel) engages progressive
+	// rubber-band resistance so card displacement is strictly less than raw 260pt
+	// and crosses full-swipe armed state cleanly.
+	for i := 1; i <= 8; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.FingerMove(xRight-76-184*float32(i)/8, y)
+		tt.Frame()
+	}
+	disp := -lastShownX
+	if disp >= 225 || disp <= mobileSwipeActionBtnWidth*2 {
+		t.Fatalf("expected progressive rubber-band displacement between %.1f and 225pt for 260pt drag, got %.1fpt", mobileSwipeActionBtnWidth*2, disp)
+	}
+	// Let the full-swipe pill spring settle briefly while held, then snapshot.
+	advanceAndFrame(tt, 24*time.Millisecond, 8)
+	saveMobileRenderPNG(t, renderDir, "swipe-02-full-armed-dark", tt)
+
+	// Pull back smoothly to open resting position (-148pt), pause briefly to zero
+	// release velocity, and lift so the row settles cleanly open.
+	for i := 1; i <= 6; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.FingerMove(xRight-260+112*float32(i)/6, y)
+		tt.Frame()
+	}
+	tt.Advance(120 * time.Millisecond)
+	tt.FingerUp(xRight-148, y)
+	advanceAndFrame(tt, 24*time.Millisecond, 18)
+	if lastShownX > -mobileSwipeActionBtnWidth*1.8 {
+		t.Fatalf("expected row settled open at -actionsW, got lastShownX=%.1f", lastShownX)
+	}
+	saveMobileRenderPNG(t, renderDir, "swipe-03-open-rest-dark", tt)
+
+	// 4. Fast closing flick from open must NEVER overshoot right past 0.
+	tt.FingerDown(row1.Bounds.X+60, y)
+	for i := 1; i <= 4; i++ {
+		tt.Advance(10 * time.Millisecond)
+		tt.FingerMove(row1.Bounds.X+60+float32(i)*40, y)
+		tt.Frame()
+	}
+	tt.Advance(10 * time.Millisecond)
+	tt.FingerUp(row1.Bounds.X+220, y)
+	for range 16 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+		if lastShownX > 0.25 {
+			t.Fatalf("closing flick overshot right past 0: lastShownX=%.2f", lastShownX)
+		}
+	}
+
+	// 5. Rightward drag from rest (100pt) stays tightly cushioned (<= 11pt)
+	// instead of flopping loosely across the list.
+	tt.FingerDown(row1.Bounds.X+40, y)
+	for i := 1; i <= 6; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.FingerMove(row1.Bounds.X+40+100*float32(i)/6, y)
+		tt.Frame()
+	}
+	if lastShownX <= 1 || lastShownX > 11.5 {
+		t.Fatalf("expected firm leading-edge cushion in (1, 11.5]pt for 100pt rightward drag, got %.1fpt", lastShownX)
+	}
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerUp(row1.Bounds.X+140, y)
+	advanceAndFrame(tt, 24*time.Millisecond, 18)
+	if mobileSwipeAbs(lastShownX) > 0.5 {
+		t.Fatalf("expected row to settle cleanly back to 0 after rightward cushion, got %.2f", lastShownX)
 	}
 }

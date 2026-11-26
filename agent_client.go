@@ -566,7 +566,7 @@ type agentPaneView struct {
 	codeLinkCacheServerID     string
 	codeLinkCache             map[string]agentCodeLinkCacheEntry
 	citationMessageIDs        map[uint64]string
-	citationMessageElementIDs map[string]uint64
+	citationMessageElementIDs map[string][]uint64
 	itemBounds                map[string]ui.Rect
 	chatViewportBounds        ui.Rect
 	chatColHandle             ui.Handle
@@ -589,7 +589,9 @@ type agentPaneView struct {
 	scrollMoving              bool
 	citationSelection         *agentCitationSelection
 	citationPendingReveal     *assistantCitation
+	citationPendingRevealAlt  *assistantCitation
 	citationHighlight         assistantCitation
+	citationHighlightAlt      *assistantCitation
 	citationHighlightUntil    time.Time
 	citationComment           *agentCitationCommentState
 	citationCommentHandle     ui.Handle
@@ -4554,7 +4556,8 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, for
 				if (cand.Phase == "steer") != (it.Phase == "steer") {
 					continue
 				}
-				if itTrim != "" && strings.TrimSpace(cand.Text) != "" && !agentUserItemMatchesOptimisticText(cand.Text, itTrim, it.ExtensionOverlays, res.Session) {
+				sameTurnRootUser := cand.Phase != "steer" && it.Phase != "steer" && turnID != "" && cand.TurnID == turnID
+				if itTrim != "" && strings.TrimSpace(cand.Text) != "" && !sameTurnRootUser && !agentUserItemMatchesOptimisticText(cand.Text, itTrim, it.ExtensionOverlays, res.Session) {
 					continue
 				}
 				prevUsed[idx] = true

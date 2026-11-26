@@ -4163,9 +4163,11 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 				a.renderAgentTurnMinimap(c, p, tones, tx, blk.ID, pv, colMaxW, lane)
 				if pv.citationPendingReveal != nil {
 					cit := *pv.citationPendingReveal
+					alt := pv.citationPendingRevealAlt
 					if rect, ok := pv.itemBounds[cit.MessageID]; ok && rect.H > 0 {
 						pv.citationPendingReveal = nil
-						a.agentScrollToCitation(c, pv, rect, cit)
+						pv.citationPendingRevealAlt = nil
+						a.agentScrollToCitation(c, pv, rect, cit, alt)
 						c.Invalidate()
 					}
 				}
@@ -8994,9 +8996,9 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, t *ui.Theme, p uiPalette, 
 			}
 			pv.citationMessageIDs[mdEl.ID()] = item.ID
 			if pv.citationMessageElementIDs == nil {
-				pv.citationMessageElementIDs = make(map[string]uint64)
+				pv.citationMessageElementIDs = make(map[string][]uint64)
 			}
-			pv.citationMessageElementIDs[item.ID] = mdEl.ID()
+			pv.citationMessageElementIDs[item.ID] = append(pv.citationMessageElementIDs[item.ID][:0], mdEl.ID())
 			a.renderAgentCitationHighlight(c, p, pv, item.ID, mdEl.ID(), msgCol)
 		}
 		revealed := true
@@ -9496,7 +9498,7 @@ func (a *app) renderAgentComposerCitations(
 				a.configureAgentSessionReferenceLink(link, match.session, label)
 				return
 			}
-			link.Tooltip(label).OnClick(func() { a.agentRevealCitation(c, blk, pv, match.citation) })
+			link.Tooltip(label).OnClick(func() { a.agentRevealCitation(c, blk, pv, match.citation, nil) })
 
 			editLabel := tx.AgentCitationAddComment()
 			if assistantCitationComment(match.citation) != "" {
@@ -10801,6 +10803,9 @@ func (a *app) renderAgentBottomContextStrip(
 				pv.modelListOpen = orchActive && pv.modelPickerOpen
 				pv.modelPickerQuery = ""
 				if pv.modelPickerOpen {
+					if isPhoneWorkspace(c) {
+						a.blurFocusedInputs(c)
+					}
 					if orchActive {
 						pv.modelPickerScope = composerScopeOrchestration
 						pv.modelPickerFavOnly = false
@@ -11066,12 +11071,23 @@ func (a *app) renderModelEffortPopoverCore(
 		attachFrom = ui.AnchorTopEnd
 		attachTo = ui.AnchorBottomEnd
 	}
+	searchFocused := ui.Local(c.Root(), "model-picker-search-focus-"+keyID, func() bool { return false })
+	if !*st.open {
+		*searchFocused = false
+	}
 	phonePopoverOrSheet(c, "model-effort-sheet-"+keyID, anchor, st.open, tx.AgentModelPickerLabel(),
-		surf.PopoverBg, surf.PopoverBorder, func() { a.blurFocusedInputs(c) }, func(panel ui.Element, sheet bool) {
+		surf.PopoverBg, surf.PopoverBorder, func() {
+			*searchFocused = false
+			a.blurFocusedInputs(c)
+		}, func(panel ui.Element, sheet bool) {
+			if !*st.open {
+				*searchFocused = false
+			}
 			c.OnWindowShortcut(0, ui.KeyEscape, func() {
 				*st.open = false
 				*st.listOpen = false
 				*st.query = ""
+				*searchFocused = false
 			})
 
 			effEngine := props.engine
@@ -11191,6 +11207,7 @@ func (a *app) renderModelEffortPopoverCore(
 			}
 
 			q := strings.ToLower(strings.TrimSpace(*st.query))
+			sheetSearchActive := sheet && (ui.FocusedValue(c, searchFocused) || *searchFocused || q != "")
 			shownModelName := ""
 			if props.modelDisplayFn != nil {
 				shownModelName = props.modelDisplayFn(effEngine, effModel)
@@ -11390,7 +11407,7 @@ func (a *app) renderModelEffortPopoverCore(
 
 				btnSize := float32(26)
 				if sheet {
-					btnSize = 40
+					btnSize = 34
 				}
 				canFast := false
 				if props.supportsFastFn != nil {
@@ -11405,10 +11422,12 @@ func (a *app) renderModelEffortPopoverCore(
 					}
 				}
 				isFast := canFast && !fastCooldown && props.fastMode
-				ui.Row(c.Key("effort-header-" + keyID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				renderFastControl := func() {
 					if effEngine != agentsvc.EngineCodex && effEngine != agentsvc.EngineClaude {
-						// Invisible balance spacer matching resetBtn width so the Effort title & Agent·Model pill stay centered without duplicating the Agent icon.
-						ui.Box(c).Size(btnSize, btnSize).Shrink(0)
+						if !sheet {
+							// Invisible balance spacer matching resetBtn width so the Effort title & Agent·Model pill stay centered without duplicating the Agent icon.
+							ui.Box(c).Size(btnSize, btnSize).Shrink(0)
+						}
 					} else if !canFast || fastCooldown {
 						tip := tx.AgentFastModeUnsupported()
 						if fastCooldown {
@@ -11432,7 +11451,7 @@ func (a *app) renderModelEffortPopoverCore(
 							fastBtn.Background(p.AccentContainer)
 							fastCol = p.Accent
 							boltIcon = agentBoltIcon
-						} else if fastBtn.Hovered() {
+						} else if touchHover(c, fastBtn) {
 							fastBtn.Background(surf.RowHover)
 							fastCol = tones.Secondary
 						}
@@ -11440,63 +11459,14 @@ func (a *app) renderModelEffortPopoverCore(
 							boltIcon.standardView(c, fastCol)
 						})
 						fastBtn.OnClick(func() {
+							a.touchHapticSelection(c)
 							if props.onToggleFast != nil {
 								props.onToggleFast(!isFast)
 							}
 						})
 					}
-
-					ui.Column(c.Key("effort-title-col-" + keyID)).Grow(1).MinWidth(0).
-						AlignItems(ui.Center).Gap(2).Children(func() {
-						activeLabel := agentEffortLabel(tx, shownEffort)
-						if activeIdx >= 0 && activeIdx < len(effortOpts) {
-							activeLabel = effortOpts[activeIdx].Label
-						}
-						if activeLabel == "" {
-							activeLabel = shownModelName
-						}
-						a.renderEffortAnimatedTitle(c, t, p, st.effortSlider, activeLabel, now, disableMotion)
-
-						if allowDrill {
-							modelDrillBtn := ui.ButtonBase(c.Key("model-drill-"+keyID)).
-								Height(22).Padding(0, 7).Radius(6).Gap(4).
-								AlignItems(ui.Center).Justify(ui.Center).MinWidth(0).MaxWidthPercent(100).
-								Label(shownModelName)
-							if modelDrillBtn.Pressed() {
-								modelDrillBtn.Background(p.Pressed)
-								if !disableMotion {
-									modelDrillBtn.Scale(0.98, 0.98)
-								}
-							} else if modelDrillBtn.Hovered() {
-								modelDrillBtn.Background(surf.RowHover)
-							}
-							modelDrillBtn.Children(func() {
-								engineBrandIcon(effEngine).drawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
-								ui.Text(c, shownModelName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-								agentChevronRight.standardView(c, tones.Tertiary).Shrink(0)
-							})
-							modelDrillBtn.OnClick(func() {
-								*st.listOpen = true
-								*st.query = ""
-								if usableFavCount > 0 {
-									*st.scope = composerScopeFavorites
-									*st.favOnly = true
-								} else {
-									*st.scope = effEngine
-									*st.favOnly = false
-								}
-								if !disableMotion {
-									*st.stageChangedAt = c.Now()
-								}
-							})
-						} else {
-							ui.Row(c).Gap(4).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
-								engineBrandIcon(effEngine).drawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
-								ui.Text(c, shownModelName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-							})
-						}
-					})
-
+				}
+				renderResetControl := func() {
 					hasOverride := props.hasOverride
 					resetBtn := ui.ButtonBase(c.Key("model-reset-btn-"+keyID)).
 						Size(btnSize, btnSize).Radius(7).Center().Shrink(0).
@@ -11508,7 +11478,7 @@ func (a *app) renderModelEffortPopoverCore(
 					} else if resetBtn.Pressed() {
 						resetBtn.Background(p.Pressed)
 						resetCol = p.Text
-					} else if resetBtn.Hovered() {
+					} else if touchHover(c, resetBtn) {
 						resetBtn.Background(surf.RowHover)
 						resetCol = tones.Secondary
 					}
@@ -11516,22 +11486,120 @@ func (a *app) renderModelEffortPopoverCore(
 						agentResetIcon.standardView(c, resetCol)
 					})
 					resetBtn.OnClick(func() {
+						a.touchHapticSelection(c)
 						if props.onReset != nil {
 							props.onReset()
 						}
 					})
-				})
+				}
+				renderEffortBody := func() {
+					ui.Row(c.Key("effort-header-" + keyID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						if sheet {
+							ui.Row(c.Key("effort-header-left-" + keyID)).MinWidth(56).Gap(2).AlignItems(ui.Center).Justify(ui.Start).Shrink(0).Children(func() {
+								renderFastControl()
+								renderResetControl()
+							})
+						} else {
+							renderFastControl()
+						}
 
-				if len(effortOpts) > 1 {
-					a.renderAgentPixelEffortSlider(c, t, p, tones, surf, tx, blkShim, st.effortSlider, effortOpts, recIdx, maxIdx, disableMotion, func(val string) {
-						if props.onSelectEffort != nil {
-							props.onSelectEffort(val)
+						ui.Column(c.Key("effort-title-col-" + keyID)).Grow(1).MinWidth(0).
+							AlignItems(ui.Center).Gap(2).Children(func() {
+							activeLabel := agentEffortLabel(tx, shownEffort)
+							if activeIdx >= 0 && activeIdx < len(effortOpts) {
+								activeLabel = effortOpts[activeIdx].Label
+							}
+							if activeLabel == "" {
+								activeLabel = shownModelName
+							}
+							a.renderEffortAnimatedTitle(c, t, p, st.effortSlider, activeLabel, now, disableMotion)
+
+							if allowDrill {
+								modelDrillBtn := ui.ButtonBase(c.Key("model-drill-"+keyID)).
+									Height(22).Padding(0, 7).Radius(6).Gap(4).
+									AlignItems(ui.Center).Justify(ui.Center).MinWidth(0).MaxWidthPercent(100).
+									Label(shownModelName)
+								if modelDrillBtn.Pressed() {
+									modelDrillBtn.Background(p.Pressed)
+									if !disableMotion {
+										modelDrillBtn.Scale(0.98, 0.98)
+									}
+								} else if modelDrillBtn.Hovered() {
+									modelDrillBtn.Background(surf.RowHover)
+								}
+								modelDrillBtn.Children(func() {
+									engineBrandIcon(effEngine).drawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
+									ui.Text(c, shownModelName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+									agentChevronRight.standardView(c, tones.Tertiary).Shrink(0)
+								})
+								modelDrillBtn.OnClick(func() {
+									*st.listOpen = true
+									*st.query = ""
+									if usableFavCount > 0 {
+										*st.scope = composerScopeFavorites
+										*st.favOnly = true
+									} else {
+										*st.scope = effEngine
+										*st.favOnly = false
+									}
+									if !disableMotion {
+										*st.stageChangedAt = c.Now()
+									}
+								})
+							} else {
+								ui.Row(c).Gap(4).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
+									engineBrandIcon(effEngine).drawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
+									ui.Text(c, shownModelName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+								})
+							}
+						})
+
+						if sheet {
+							doneBtn := ui.ButtonBase(c.Key("model-sheet-done-"+keyID)).
+								Height(32).Padding(0, 12).Radius(16).Center().Shrink(0).
+								Background(p.AccentContainer).Label(tx.AgentImageEditorDone())
+							if doneBtn.Pressed() {
+								doneBtn.Background(p.Pressed)
+							}
+							applyTouchPressScale(c, doneBtn, 0.95, disableMotion)
+							doneBtn.Children(func() {
+								ui.Text(c, tx.AgentImageEditorDone()).FontSize(13).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
+							})
+							doneBtn.OnClick(func() {
+								a.touchHapticLight(c)
+								*searchFocused = false
+								*st.open = false
+								*st.listOpen = false
+								*st.query = ""
+							})
+						} else {
+							renderResetControl()
 						}
 					})
+
+					if len(effortOpts) > 1 {
+						renderSlider := func() {
+							a.renderAgentPixelEffortSlider(c, t, p, tones, surf, tx, blkShim, st.effortSlider, effortOpts, recIdx, maxIdx, disableMotion, func(val string) {
+								if props.onSelectEffort != nil {
+									props.onSelectEffort(val)
+								}
+							})
+						}
+						if sheet {
+							ui.Column(c.Key("effort-slider-tight-" + keyID)).FillWidth().Gap(0).Children(renderSlider)
+						} else {
+							renderSlider()
+						}
+					} else {
+						ui.Row(c).FillWidth().Justify(ui.Center).Padding(2, 4, 0, 4).Children(func() {
+							ui.Text(c, tx.ComposerPickerEffortAuto()).FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+						})
+					}
+				}
+				if sheet {
+					ui.Column(c.Key("effort-sheet-section-" + keyID)).FillWidth().Gap(4).Children(renderEffortBody)
 				} else {
-					ui.Row(c).FillWidth().Justify(ui.Center).Padding(2, 4, 0, 4).Children(func() {
-						ui.Text(c, tx.ComposerPickerEffortAuto()).FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
-					})
+					renderEffortBody()
 				}
 
 				if effEngine == agentsvc.EngineClaude {
@@ -11607,16 +11675,78 @@ func (a *app) renderModelEffortPopoverCore(
 			}
 
 			renderSearchBar := func() {
-				searchH := float32(28)
-				if sheet {
-					searchH = 38
-				}
 				placeholder := tx.ComposerPickerSearchAllPlaceholder()
 				if !canSwitchEngine {
 					placeholder = tx.AgentModelSearchPlaceholder()
 				} else if hasOrchestrations {
 					placeholder = tx.ComposerPickerSearchWithOrchPlaceholder()
 				}
+				if sheet {
+					ui.Row(c.Key("model-picker-search-wrap-"+keyID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						searchRow := ui.Row(c.Key("model-picker-search-box-"+keyID)).Grow(1).MinWidth(0).Height(38).
+							Padding(0, 10).Radius(10).Gap(6).AlignItems(ui.Center).
+							Background(surf.SegmentTrackBg).Border(1, surf.PopoverBorder.Alpha(0.65))
+						searchRow.Children(func() {
+							agentSearchIcon.standardView(c, tones.Tertiary).Shrink(0)
+							in := ui.TextInputBase(c.Key("model-picker-search-"+keyID), st.query).
+								FocusBind(searchFocused, true).
+								Grow(1).MinWidth(0).Height(34).
+								FontSize(14).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
+								Placeholder(placeholder).Label(tx.AgentModelSearchPlaceholder())
+							if in.Focused() {
+								searchRow.Border(1, p.Accent.Alpha(0.75))
+							}
+							in.OnTextKey(func(k ui.TextKey) bool {
+								if k.Key == ui.KeyEscape {
+									*searchFocused = false
+									if *st.query != "" {
+										*st.query = ""
+										return true
+									}
+									*st.open = false
+									*st.listOpen = false
+									return true
+								}
+								return false
+							})
+							if *st.query != "" {
+								clr := ui.ButtonBase(c.Key("model-picker-search-clear-"+keyID)).
+									Size(28, 28).Radius(14).Center().Shrink(0).
+									Label(tx.SidebarSearchClear())
+								if clr.Pressed() {
+									clr.Background(p.Pressed)
+								}
+								clr.Children(func() {
+									closeIcon.drawView(c, 12, tones.Tertiary, 0, false)
+								})
+								clr.OnClick(func() {
+									a.touchHapticLight(c)
+									*st.query = ""
+								})
+							}
+						})
+						if sheetSearchActive {
+							cancelBtn := ui.ButtonBase(c.Key("model-picker-search-cancel-"+keyID)).
+								Height(38).Padding(0, 6).Radius(8).Center().Shrink(0).
+								Label(tx.AgentRenameCancel())
+							if cancelBtn.Pressed() {
+								cancelBtn.Background(p.Pressed)
+							}
+							applyTouchPressScale(c, cancelBtn, 0.96, disableMotion)
+							cancelBtn.Children(func() {
+								ui.Text(c, tx.AgentRenameCancel()).FontSize(14).FontWeight(500).TextColor(p.Accent).SingleLine()
+							})
+							cancelBtn.OnClick(func() {
+								a.touchHapticLight(c)
+								*st.query = ""
+								*searchFocused = false
+							})
+						}
+					})
+					return
+				}
+
+				searchH := float32(28)
 				searchRow := ui.Row(c.Key("model-picker-search-box-"+keyID)).FillWidth().Height(searchH).
 					Padding(0, 6).Gap(6).AlignItems(ui.Center).
 					BorderWidth(0, 0, 1, 0).BorderColor(surf.PopoverBorder)
@@ -11791,9 +11921,21 @@ func (a *app) renderModelEffortPopoverCore(
 				if scope == composerScopeFavorites || q != "" {
 					maxHotkeys = 9
 				}
+				rowPadEnd := float32(12)
+				itemRadius := float32(6)
+				itemPadX := float32(8)
+				itemGap := float32(6)
+				labelFontSize := float32(12.5)
+				subFontSize := float32(11)
 				if sheet {
-					rowH = 44
+					rowH = 46
 					starSize = 44
+					rowPadEnd = 8
+					itemRadius = 10
+					itemPadX = 10
+					itemGap = 8
+					labelFontSize = 14
+					subFontSize = 12
 				}
 				hotkeyIdx := 0
 				for _, row := range visibleRows {
@@ -11821,13 +11963,13 @@ func (a *app) renderModelEffortPopoverCore(
 					if row.Subtitle != "" {
 						curRowH = 44
 						if sheet {
-							curRowH = 54
+							curRowH = 56
 						}
 					}
 
-					ui.Row(c.Key("model-row-" + keyID + "-" + keySuffix)).FillWidth().MinHeight(curRowH).PaddingEnd(12).Gap(2).AlignItems(ui.Center).Children(func() {
+					ui.Row(c.Key("model-row-" + keyID + "-" + keySuffix)).FillWidth().MinHeight(curRowH).PaddingEnd(rowPadEnd).Gap(2).AlignItems(ui.Center).Children(func() {
 						item := ui.ButtonBase(c.Key("model-opt-"+keyID+"-"+keySuffix)).
-							MinHeight(curRowH).Grow(1).MinWidth(0).Radius(6).Padding(0, 8).Gap(6).
+							MinHeight(curRowH).Grow(1).MinWidth(0).Radius(itemRadius).Padding(0, itemPadX).Gap(itemGap).
 							AlignItems(ui.Center).Justify(ui.Start).
 							Role(ui.RoleOption).Label(row.Label).AccessSelected(isActive).
 							Disabled(lockedRow)
@@ -11839,7 +11981,12 @@ func (a *app) renderModelEffortPopoverCore(
 								if !disableMotion {
 									item.Scale(0.99, 0.99)
 								}
-							} else if item.Hovered() || isActive {
+							} else if isActive {
+								item.Background(surf.RowSelected)
+								if sheet {
+									item.Border(0.5, p.Accent.Alpha(0.28))
+								}
+							} else if touchHover(c, item) {
 								item.Background(surf.RowSelected)
 							}
 						}
@@ -11861,16 +12008,16 @@ func (a *app) renderModelEffortPopoverCore(
 							if row.Subtitle != "" {
 								ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 									ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
-										lbl := ui.Text(c, row.Label).FontSize(12.5).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
+										lbl := ui.Text(c, row.Label).FontSize(labelFontSize).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
 										if isActive {
 											lbl.FontWeight(600)
 											agentCheckIcon.standardView(c, p.Accent).Shrink(0)
 										}
 									})
-									ui.Text(c, row.Subtitle).FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+									ui.Text(c, row.Subtitle).FontSize(subFontSize).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
 								})
 							} else {
-								lbl := ui.Text(c, row.Label).FontSize(12.5).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
+								lbl := ui.Text(c, row.Label).FontSize(labelFontSize).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
 								if isActive {
 									lbl.FontWeight(600)
 									agentCheckIcon.standardView(c, p.Accent).Shrink(0)
@@ -11898,8 +12045,9 @@ func (a *app) renderModelEffortPopoverCore(
 						})
 						item.OnClick(func() {
 							a.touchHapticSelection(c)
+							*searchFocused = false
 							if props.onSelectModel != nil {
-								props.onSelectModel(rEng, rVal, false)
+								props.onSelectModel(rEng, rVal, sheet)
 							}
 						})
 
@@ -12013,10 +12161,10 @@ func (a *app) renderModelEffortPopoverCore(
 						TrackScroll(scopeScrollSt).ScrollbarAxes(false, false)
 					applyHorizontalScrollFadeMask(sc, scopeScrollSt)
 					sc.Children(func() {
-						ui.Row(c).Gap(6).Padding(2, 2).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).Gap(6).Padding(1, 2).AlignItems(ui.Center).Children(func() {
 							renderSheetPill := func(pillKey, scopeID, label string, icon iconRef, isStar bool, badge int, locked bool) {
 								active := scope == scopeID && q == ""
-								pill := ui.ButtonBase(c.Key(pillKey)).Height(40).Padding(0, 14).Radius(20).Gap(6).
+								pill := ui.ButtonBase(c.Key(pillKey)).Height(34).Padding(0, 12).Radius(17).Gap(5).
 									Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
 									Label(label).AccessSelected(active).Disabled(locked)
 								iconCol := tones.Tertiary
@@ -12040,9 +12188,9 @@ func (a *app) renderModelEffortPopoverCore(
 									if isStar {
 										icon.standardView(c, iconCol).Shrink(0)
 									} else {
-										icon.drawView(c, 13.5, iconCol, 0, false).Shrink(0)
+										icon.drawView(c, 13, iconCol, 0, false).Shrink(0)
 									}
-									lbl := ui.Text(c, label).FontSize(13).SingleLine().TextColor(txtCol)
+									lbl := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(txtCol)
 									if active {
 										lbl.FontWeight(600)
 									}
@@ -12053,6 +12201,7 @@ func (a *app) renderModelEffortPopoverCore(
 								pill.OnClick(func() {
 									a.touchHapticSelection(c)
 									*st.query = ""
+									*searchFocused = false
 									setScope(scopeID, true)
 								})
 							}
@@ -12065,7 +12214,20 @@ func (a *app) renderModelEffortPopoverCore(
 							if hasOrchestrations {
 								renderSheetPill("model-sheet-orch-"+keyID, composerScopeOrchestration, tx.ComposerPickerOrchestration(), agentPlanRunIcon, true, len(props.orchestrations), false)
 							}
+							// Keep the session's active agent visible first among agent pills so users
+							// immediately see which agent's models are displayed without horizontal scrolling.
+							orderedAgents := make([]composerAgentSpec, 0, len(agents))
 							for _, ag := range agents {
+								if ag.ID == effEngine {
+									orderedAgents = append(orderedAgents, ag)
+								}
+							}
+							for _, ag := range agents {
+								if ag.ID != effEngine {
+									orderedAgents = append(orderedAgents, ag)
+								}
+							}
+							for _, ag := range orderedAgents {
 								locked := !canSwitchEngine && ag.ID != effEngine
 								renderSheetPill("model-sheet-ag-"+keyID+"-"+ag.ID, ag.ID, ag.Label, ag.Icon, false, 0, locked)
 							}
@@ -12094,32 +12256,20 @@ func (a *app) renderModelEffortPopoverCore(
 					return
 				}
 
-				// On tall portrait mobile sheets (e.g. iPhone 16 Pro without keyboard), keep Effort,
-				// Scope pills, and Search pinned cleanly at the top while the full model list scrolls
-				// independently below so users can scroll 15+ models smoothly without losing Search.
-				_, curWinH := c.Size()
-				if !a.viewport.KeyboardOpen && curWinH >= 740 {
-					ui.Column(c.Key("model-effort-sheet-fixed-" + keyID)).FillWidth().Shrink(0).Gap(10).Children(func() {
+				// Keep ONE stable parent tree across keyboard/search transitions so the search input
+				// never remounts or triggers focus loops. When searching on mobile, collapse the
+				// effort slider & scope tabs so the search bar rises to the top and search results
+				// get the full viewport above the soft keyboard.
+				ui.Column(c.Key("model-effort-sheet-top-" + keyID)).FillWidth().Shrink(0).Gap(8).Children(func() {
+					if !sheetSearchActive {
 						renderEffortSection(false)
-						ui.Box(c).Height(1).FillWidth().Background(surf.PopoverBorder)
+						ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder)
 						renderSheetScopePills()
-						renderSearchBar()
-					})
-					ui.Scroll(c.Key("model-effort-sheet-scroll-"+keyID)).FillWidth().Grow(1).MinHeight(0).ScrollbarAxes(false, true).Children(func() {
-						ui.Column(c).FillWidth().Gap(4).Padding(2, 0, 14, 0).Children(renderRows)
-					})
-					return
-				}
-
-				// On shorter portrait screens or when the keyboard is open, scroll the full sheet body.
+					}
+					renderSearchBar()
+				})
 				ui.Scroll(c.Key("model-effort-sheet-scroll-"+keyID)).FillWidth().Grow(1).MinHeight(0).ScrollbarAxes(false, true).Children(func() {
-					ui.Column(c).FillWidth().Gap(10).Padding(0, 0, 14, 0).Children(func() {
-						renderEffortSection(false)
-						ui.Box(c).Height(1).FillWidth().Background(surf.PopoverBorder)
-						renderSheetScopePills()
-						renderSearchBar()
-						ui.Column(c).FillWidth().Gap(4).Children(renderRows)
-					})
+					ui.Column(c).FillWidth().Gap(4).Padding(2, 0, 14, 0).Children(renderRows)
 				})
 				return
 			}

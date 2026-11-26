@@ -255,7 +255,44 @@ func (a *app) stopClaudeTaskForSession(blockID, taskID string) {
 	})
 }
 
-func (a *app) claudeSyncExternalThreads(projectID string, done func(imported int, err error)) {
+func (a *app) claudeListExternalThreads(projectID string, done func(threads []agentsvc.ExternalThreadCandidate, err error)) {
+	finish := func(threads []agentsvc.ExternalThreadCandidate, err error) {
+		if done != nil {
+			done(threads, err)
+		}
+	}
+	sid := localServerID
+	rawProjID := projectID
+	if projectID != "" {
+		sid, rawProjID = splitServerEntityID(projectID)
+	}
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
+		defer cancel()
+		var out struct {
+			Threads []agentsvc.ExternalThreadCandidate `json:"threads"`
+		}
+		_, err := a.callAgentRPC(ctx, sid, "claude.session.list_external", map[string]any{
+			"project_id":       rawProjID,
+			"include_archived": true,
+		}, &out)
+		a.agentRunOnMain(func() {
+			if err != nil {
+				finish(nil, err)
+				return
+			}
+			if a.serverGenFor(sid) != gen {
+				finish(nil, errors.New(a.msg().HistoryImportInterrupted()))
+				return
+			}
+			finish(out.Threads, nil)
+		})
+	}()
+}
+
+func (a *app) claudeSyncExternalThreads(projectID string, threadIDs []string, done func(imported int, err error)) {
 	finish := func(imported int, err error) {
 		if done != nil {
 			done(imported, err)
@@ -284,10 +321,14 @@ func (a *app) claudeSyncExternalThreads(projectID string, done func(imported int
 			Imported int                    `json:"imported"`
 			Index    agentsvc.IndexSnapshot `json:"index"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "claude.session.sync_external", map[string]any{
+		params := map[string]any{
 			"project_id":       rawProjID,
 			"include_archived": true,
-		}, &out)
+		}
+		if threadIDs != nil {
+			params["thread_ids"] = threadIDs
+		}
+		_, err := a.callAgentRPC(ctx, sid, "claude.session.sync_external", params, &out)
 		a.agentRunOnMain(func() {
 			if err != nil {
 				complete(0, err)

@@ -332,7 +332,7 @@ func (a *app) renderAgentPixelEffortSlider(
 
 	sliderH := effortSliderH
 	if a.useTouchUI(c) {
-		sliderH = max(effortSliderH, 44)
+		sliderH = max(effortSliderH, 40)
 	}
 	sb := ui.SliderBase(c.Key("effort-slider-"+blk.ID), &s.value, 0, float64(max(1, maxIdx))).
 		Step(1).FocusRing(false).FillWidth().Height(sliderH).Padding(0, effortStopInset).

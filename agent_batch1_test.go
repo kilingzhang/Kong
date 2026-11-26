@@ -267,8 +267,12 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	tx := a.msg()
 	pv := a.agent.ensurePaneView(blkID)
 	sv := a.agent.sessions[sess.ID]
-	if _, _, err := h.svc.StartTurn(context.Background(), sess.ID, "init", "gpt-5.4", "medium"); err != nil {
+	_, initTurnID, err := h.svc.StartTurn(context.Background(), sess.ID, "init", "gpt-5.4", "medium")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if initTurnID == "" {
+		initTurnID = "turn-m2-1"
 	}
 	waitSessionStatus := func(want string) {
 		t.Helper()
@@ -288,42 +292,67 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	// The mock emits turn/started from a goroutine 5ms after turn/start, so a
 	// completion sent too early can be overwritten by that late start. Repeat
 	// the completion until the session settles on idle.
-	completed := map[string]any{
-		"threadId": "thr-m2",
-		"turn": map[string]any{
-			"id":         "turn-m2-1",
-			"status":     "completed",
-			"durationMs": 95000,
-			"items":      []any{},
-		},
-	}
-	settled := false
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
-		h.tr.emitNotify(context.Background(), "turn/completed", completed)
-		pumpWithAdvance(h, a, tt, 40*time.Millisecond)
-		idle := false
-		for _, st := range h.svc.Index().Sessions {
-			if st.ID == sess.ID && st.Status == "idle" {
-				idle = true
+	completeTurnAndSettle := func(turnID string, durationMs int) {
+		t.Helper()
+		if turnID == "" {
+			for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); {
+				pumpWithAdvance(h, a, tt, 10*time.Millisecond)
+				if sv.activeTurnID != "" {
+					turnID = sv.activeTurnID
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
 			}
 		}
-		if idle {
-			// A started notification can still be in flight; keep the session
-			// idle across a settle window before trusting it.
-			pumpWithAdvance(h, a, tt, 150*time.Millisecond)
+		if turnID == "" {
+			return
+		}
+		settled := false
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+			if sv.activeTurnID != "" {
+				turnID = sv.activeTurnID
+			}
+			completed := map[string]any{
+				"threadId": "thr-m2",
+				"turn": map[string]any{
+					"id":         turnID,
+					"status":     "completed",
+					"durationMs": durationMs,
+					"items":      []any{},
+				},
+			}
+			h.tr.emitNotify(context.Background(), "turn/completed", completed)
+			pumpWithAdvance(h, a, tt, 40*time.Millisecond)
+			idle := false
 			for _, st := range h.svc.Index().Sessions {
-				if st.ID == sess.ID && st.Status != "idle" {
-					idle = false
+				if st.ID == sess.ID && st.Status == "idle" {
+					idle = true
 				}
 			}
-			if idle {
-				settled = true
-				break
+			if idle && sv.status == "idle" {
+				// A started notification can still be in flight; keep the session
+				// idle across a settle window before trusting it.
+				pumpWithAdvance(h, a, tt, 50*time.Millisecond)
+				time.Sleep(15 * time.Millisecond)
+				pumpWithAdvance(h, a, tt, 50*time.Millisecond)
+				for _, st := range h.svc.Index().Sessions {
+					if st.ID == sess.ID && st.Status != "idle" {
+						idle = false
+					}
+				}
+				if idle && sv.status == "idle" {
+					settled = true
+					break
+				}
 			}
 		}
+		if !settled {
+			t.Fatalf("session %s never settled on idle after completing %s", sess.ID, turnID)
+		}
 	}
-	if !settled {
-		t.Fatalf("session %s never settled on idle after completion", sess.ID)
+	completeTurnAndSettle("turn-m2-1", 95000)
+	if initTurnID != "turn-m2-1" {
+		completeTurnAndSettle(initTurnID, 95000)
 	}
 
 	// Give session one real turn so timeline footer actions mount.
@@ -410,17 +439,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	tt.Frame()
 
 	// Complete the goal turn and clear it through the same native command path.
-	goalTurnID := sv.activeTurnID
-	h.tr.emitNotify(context.Background(), "turn/completed", map[string]any{
-		"threadId": "thr-m2",
-		"turn": map[string]any{
-			"id":         goalTurnID,
-			"status":     "completed",
-			"durationMs": 100,
-			"items":      []any{},
-		},
-	})
-	pumpWithAdvance(h, a, tt, 20*time.Millisecond)
+	completeTurnAndSettle(sv.activeTurnID, 100)
 	h.tr.emitNotify(context.Background(), "thread/goal/updated", map[string]any{
 		"threadId": "thr-m2",
 		"goal": map[string]any{
@@ -446,17 +465,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	if sv.goal == nil || agentsvc.NormalizeThreadGoalStatus(sv.goal.Status) != "active" {
 		t.Fatalf("expected Resume to activate the goal, got %+v", sv.goal)
 	}
-	goalTurnID = sv.activeTurnID
-	h.tr.emitNotify(context.Background(), "turn/completed", map[string]any{
-		"threadId": "thr-m2",
-		"turn": map[string]any{
-			"id":         goalTurnID,
-			"status":     "completed",
-			"durationMs": 100,
-			"items":      []any{},
-		},
-	})
-	pumpWithAdvance(h, a, tt, 20*time.Millisecond)
+	completeTurnAndSettle(sv.activeTurnID, 100)
 	a.agentSubmitPrompt(blkID, "/goal clear")
 	waitGoalCond(func() bool { return sv.goal == nil })
 	if sv.goal != nil {

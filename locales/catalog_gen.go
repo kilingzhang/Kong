@@ -686,6 +686,208 @@ func (msgs Messages) HistoryImportInterrupted() string {
 	return Catalog.Format(msgs.locale, "historyImportInterrupted", nil)
 }
 
+// HistoryImportSessionsHeading says "Sessions"
+// in the language the app shows.
+func HistoryImportSessionsHeading() string { return In(i18n.Locale()).HistoryImportSessionsHeading() }
+
+// HistoryImportSessionsHeading says "Sessions"
+// in the language of msgs.
+func (msgs Messages) HistoryImportSessionsHeading() string {
+	return Catalog.Format(msgs.locale, "historyImportSessionsHeading", nil)
+}
+
+// HistoryImportSearchLabel says "Filter sessions"
+// in the language the app shows.
+func HistoryImportSearchLabel() string { return In(i18n.Locale()).HistoryImportSearchLabel() }
+
+// HistoryImportSearchLabel says "Filter sessions"
+// in the language of msgs.
+func (msgs Messages) HistoryImportSearchLabel() string {
+	return Catalog.Format(msgs.locale, "historyImportSearchLabel", nil)
+}
+
+// HistoryImportSearchPlaceholder says "Filter sessions by title or ID…"
+// in the language the app shows.
+func HistoryImportSearchPlaceholder() string {
+	return In(i18n.Locale()).HistoryImportSearchPlaceholder()
+}
+
+// HistoryImportSearchPlaceholder says "Filter sessions by title or ID…"
+// in the language of msgs.
+func (msgs Messages) HistoryImportSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "historyImportSearchPlaceholder", nil)
+}
+
+// HistoryImportClearSearch says "Clear filter"
+// in the language the app shows.
+func HistoryImportClearSearch() string { return In(i18n.Locale()).HistoryImportClearSearch() }
+
+// HistoryImportClearSearch says "Clear filter"
+// in the language of msgs.
+func (msgs Messages) HistoryImportClearSearch() string {
+	return Catalog.Format(msgs.locale, "historyImportClearSearch", nil)
+}
+
+// HistoryImportSelectAll says "Select all sessions"
+// in the language the app shows.
+func HistoryImportSelectAll() string { return In(i18n.Locale()).HistoryImportSelectAll() }
+
+// HistoryImportSelectAll says "Select all sessions"
+// in the language of msgs.
+func (msgs Messages) HistoryImportSelectAll() string {
+	return Catalog.Format(msgs.locale, "historyImportSelectAll", nil)
+}
+
+// HistoryImportSelectSession says "Select session {title}"
+// in the language the app shows.
+func HistoryImportSelectSession(title string) string {
+	return In(i18n.Locale()).HistoryImportSelectSession(title)
+}
+
+// HistoryImportSelectSession says "Select session {title}"
+// in the language of msgs.
+func (msgs Messages) HistoryImportSelectSession(title string) string {
+	return Catalog.Format(msgs.locale, "historyImportSelectSession", map[string]any{"title": title})
+}
+
+// HistoryImportSelectionSummary says "{selected} of {count} selected"
+// in the language the app shows.
+func HistoryImportSelectionSummary(selected int, count int) string {
+	return In(i18n.Locale()).HistoryImportSelectionSummary(selected, count)
+}
+
+// HistoryImportSelectionSummary says "{selected} of {count} selected"
+// in the language of msgs.
+func (msgs Messages) HistoryImportSelectionSummary(selected int, count int) string {
+	return Catalog.Format(msgs.locale, "historyImportSelectionSummary", map[string]any{"selected": selected, "count": count})
+}
+
+// HistoryImportClearSelection says "Clear"
+// in the language the app shows.
+func HistoryImportClearSelection() string { return In(i18n.Locale()).HistoryImportClearSelection() }
+
+// HistoryImportClearSelection says "Clear"
+// in the language of msgs.
+func (msgs Messages) HistoryImportClearSelection() string {
+	return Catalog.Format(msgs.locale, "historyImportClearSelection", nil)
+}
+
+// HistoryImportRefresh says "Refresh sessions"
+// in the language the app shows.
+func HistoryImportRefresh() string { return In(i18n.Locale()).HistoryImportRefresh() }
+
+// HistoryImportRefresh says "Refresh sessions"
+// in the language of msgs.
+func (msgs Messages) HistoryImportRefresh() string {
+	return Catalog.Format(msgs.locale, "historyImportRefresh", nil)
+}
+
+// HistoryImportRetry says "Retry"
+// in the language the app shows.
+func HistoryImportRetry() string { return In(i18n.Locale()).HistoryImportRetry() }
+
+// HistoryImportRetry says "Retry"
+// in the language of msgs.
+func (msgs Messages) HistoryImportRetry() string {
+	return Catalog.Format(msgs.locale, "historyImportRetry", nil)
+}
+
+// HistoryImportActionSelected says "Import {count}"
+// in the language the app shows.
+func HistoryImportActionSelected(count int) string {
+	return In(i18n.Locale()).HistoryImportActionSelected(count)
+}
+
+// HistoryImportActionSelected says "Import {count}"
+// in the language of msgs.
+func (msgs Messages) HistoryImportActionSelected(count int) string {
+	return Catalog.Format(msgs.locale, "historyImportActionSelected", map[string]any{"count": count})
+}
+
+// HistoryImportLoading says "Loading sessions…"
+// in the language the app shows.
+func HistoryImportLoading() string { return In(i18n.Locale()).HistoryImportLoading() }
+
+// HistoryImportLoading says "Loading sessions…"
+// in the language of msgs.
+func (msgs Messages) HistoryImportLoading() string {
+	return Catalog.Format(msgs.locale, "historyImportLoading", nil)
+}
+
+// HistoryImportLoadFailed says "Could not load sessions: {error}"
+// in the language the app shows.
+func HistoryImportLoadFailed(error string) string {
+	return In(i18n.Locale()).HistoryImportLoadFailed(error)
+}
+
+// HistoryImportLoadFailed says "Could not load sessions: {error}"
+// in the language of msgs.
+func (msgs Messages) HistoryImportLoadFailed(error string) string {
+	return Catalog.Format(msgs.locale, "historyImportLoadFailed", map[string]any{"error": error})
+}
+
+// HistoryImportEmptyTitle says "No sessions found"
+// in the language the app shows.
+func HistoryImportEmptyTitle() string { return In(i18n.Locale()).HistoryImportEmptyTitle() }
+
+// HistoryImportEmptyTitle says "No sessions found"
+// in the language of msgs.
+func (msgs Messages) HistoryImportEmptyTitle() string {
+	return Catalog.Format(msgs.locale, "historyImportEmptyTitle", nil)
+}
+
+// HistoryImportEmptyHint says "No {agent} sessions match this project's workspace."
+// in the language the app shows.
+func HistoryImportEmptyHint(agent string) string {
+	return In(i18n.Locale()).HistoryImportEmptyHint(agent)
+}
+
+// HistoryImportEmptyHint says "No {agent} sessions match this project's workspace."
+// in the language of msgs.
+func (msgs Messages) HistoryImportEmptyHint(agent string) string {
+	return Catalog.Format(msgs.locale, "historyImportEmptyHint", map[string]any{"agent": agent})
+}
+
+// HistoryImportNoMatchesTitle says "No matching sessions"
+// in the language the app shows.
+func HistoryImportNoMatchesTitle() string { return In(i18n.Locale()).HistoryImportNoMatchesTitle() }
+
+// HistoryImportNoMatchesTitle says "No matching sessions"
+// in the language of msgs.
+func (msgs Messages) HistoryImportNoMatchesTitle() string {
+	return Catalog.Format(msgs.locale, "historyImportNoMatchesTitle", nil)
+}
+
+// HistoryImportNoMatchesHint says "Try a different search term."
+// in the language the app shows.
+func HistoryImportNoMatchesHint() string { return In(i18n.Locale()).HistoryImportNoMatchesHint() }
+
+// HistoryImportNoMatchesHint says "Try a different search term."
+// in the language of msgs.
+func (msgs Messages) HistoryImportNoMatchesHint() string {
+	return Catalog.Format(msgs.locale, "historyImportNoMatchesHint", nil)
+}
+
+// HistoryImportAlreadyInKong says "In Kong"
+// in the language the app shows.
+func HistoryImportAlreadyInKong() string { return In(i18n.Locale()).HistoryImportAlreadyInKong() }
+
+// HistoryImportAlreadyInKong says "In Kong"
+// in the language of msgs.
+func (msgs Messages) HistoryImportAlreadyInKong() string {
+	return Catalog.Format(msgs.locale, "historyImportAlreadyInKong", nil)
+}
+
+// HistoryImportArchivedBadge says "Archived"
+// in the language the app shows.
+func HistoryImportArchivedBadge() string { return In(i18n.Locale()).HistoryImportArchivedBadge() }
+
+// HistoryImportArchivedBadge says "Archived"
+// in the language of msgs.
+func (msgs Messages) HistoryImportArchivedBadge() string {
+	return Catalog.Format(msgs.locale, "historyImportArchivedBadge", nil)
+}
+
 // AdvancedResetTitle says "Reset All Settings"
 // in the language the app shows.
 func AdvancedResetTitle() string { return In(i18n.Locale()).AdvancedResetTitle() }

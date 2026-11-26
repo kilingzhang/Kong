@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,12 +15,60 @@ import (
 )
 
 func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
+	nowSec := time.Now().Unix()
+	var repoDir string
 	h := newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
 		if req.Method == "thread/list" {
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
+			var p struct {
+				Archived *bool `json:"archived"`
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			if p.Archived != nil && *p.Archived {
+				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
+			}
+			b, _ := json.Marshal(map[string]any{
+				"data": []any{
+					map[string]any{
+						"id":            "thr-pick-1",
+						"projectId":     nil,
+						"sessionId":     "sess-pick-1",
+						"name":          "Refactor parser",
+						"preview":       "Refactor parser",
+						"cwd":           repoDir,
+						"ephemeral":     false,
+						"model":         "gpt-5.4",
+						"modelProvider": "openai",
+						"cliVersion":    "0.100.0",
+						"source":        "cli",
+						"createdAt":     nowSec - 3600,
+						"updatedAt":     nowSec - 600,
+						"status":        map[string]any{"type": "idle"},
+						"turns":         []any{},
+					},
+					map[string]any{
+						"id":            "thr-skip-2",
+						"projectId":     nil,
+						"sessionId":     "sess-skip-2",
+						"name":          "Fix login bug",
+						"preview":       "Fix login bug",
+						"cwd":           repoDir,
+						"ephemeral":     false,
+						"model":         "gpt-5.4",
+						"modelProvider": "openai",
+						"cliVersion":    "0.100.0",
+						"source":        "cli",
+						"createdAt":     nowSec - 7200,
+						"updatedAt":     nowSec - 1800,
+						"status":        map[string]any{"type": "idle"},
+						"turns":         []any{},
+					},
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
 		}
 		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
+	repoDir = h.repoDir
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
@@ -29,12 +78,25 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 	}
 	a.applyAgentIndex(snap)
 
+	m := locales.In("en")
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	click(t, tt, "Sessions")
-	click(t, tt, locales.In("en").HistoryImportHeading())
-	tt.Frame()
-	if !tt.HasText(locales.In("en").HistoryImportHeading()) {
-		t.Fatal("missing Import History section in Integrations settings")
+	click(t, tt, m.HistoryImportHeading())
+
+	// Wait for external sessions to load automatically.
+	loadDeadline := time.Now().Add(3 * time.Second)
+	for {
+		tt.Frame()
+		if a.historyImport.loaded && !a.historyImport.loading {
+			break
+		}
+		if time.Now().After(loadDeadline) {
+			t.Fatal("timed out waiting for external sessions to load")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if a.historyImport.loadErr != "" {
+		t.Fatalf("failed to load external sessions: %s", a.historyImport.loadErr)
 	}
 	if a.historyImport.projectID != proj.ID {
 		t.Fatalf("expected the only project preselected, got %q", a.historyImport.projectID)
@@ -42,8 +104,33 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 	if a.historyImport.agent != "codex" {
 		t.Fatalf("expected Codex preselected, got %q", a.historyImport.agent)
 	}
+	if len(a.historyImport.candidates) != 2 {
+		t.Fatalf("expected 2 candidates, got %+v", a.historyImport.candidates)
+	}
+	if len(a.historyImport.selected) != 0 {
+		t.Fatalf("expected 0 sessions selected by default, got %+v", a.historyImport.selected)
+	}
+	if !tt.HasText("Refactor parser") || !tt.HasText("Fix login bug") {
+		t.Fatal("expected both external sessions to render in the selector list")
+	}
 
-	click(t, tt, locales.In("en").HistoryImportAction())
+	// Clicking Import while nothing is selected must not start an import.
+	a.historyImportRun()
+	if a.historyImport.pending {
+		t.Fatal("expected historyImportRun to stay idle when no sessions are selected")
+	}
+
+	// Select only "Refactor parser" and import it.
+	click(t, tt, "Refactor parser")
+	tt.Frame()
+	if !a.historyImport.selected["thr-pick-1"] || a.historyImport.selected["thr-skip-2"] {
+		t.Fatalf("expected only thr-pick-1 selected, got %+v", a.historyImport.selected)
+	}
+	if !tt.HasText(m.HistoryImportSelectionSummary(1, 2)) {
+		t.Fatal("missing selection summary after selecting one session")
+	}
+
+	click(t, tt, m.HistoryImportActionSelected(1))
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		tt.Frame()
@@ -58,13 +145,84 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 	if a.historyImport.errText != "" {
 		t.Fatalf("history import failed: %s", a.historyImport.errText)
 	}
-	if !a.historyImport.completed || a.historyImport.imported != 0 {
+	if !a.historyImport.completed || a.historyImport.imported != 1 {
 		t.Fatalf("unexpected import result: completed=%v imported=%d",
 			a.historyImport.completed, a.historyImport.imported)
 	}
+	if !slices.ContainsFunc(a.agent.index.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "thr-pick-1" }) {
+		t.Fatalf("expected thr-pick-1 to be imported into sessions: %+v", a.agent.index.Sessions)
+	}
+	if slices.ContainsFunc(a.agent.index.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "thr-skip-2" }) {
+		t.Fatalf("expected unselected thr-skip-2 not to be imported: %+v", a.agent.index.Sessions)
+	}
+	if len(a.historyImport.selected) != 0 {
+		t.Fatalf("expected imported session to be deselected, got %+v", a.historyImport.selected)
+	}
+	if !a.historyImport.candidates[0].AlreadyImported || a.historyImport.candidates[1].AlreadyImported {
+		t.Fatalf("expected only imported candidate to be marked AlreadyImported, got %+v", a.historyImport.candidates)
+	}
 	tt.Frame()
-	if !tt.HasText(locales.In("en").HistoryImportDone(0)) {
+	if !tt.HasText(m.HistoryImportDone(1)) {
 		t.Fatal("missing import result note")
+	}
+	if !tt.HasText(m.HistoryImportAlreadyInKong()) {
+		t.Fatal("expected Already in Kong badge on imported row")
+	}
+}
+
+func TestHistoryImportSelectAllAndFilter(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Alpha", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	a.historyImport = historyImportState{
+		agent:           "codex",
+		projectID:       proj.ID,
+		loaded:          true,
+		loadedAgent:     "codex",
+		loadedProjectID: proj.ID,
+		loadedGen:       a.serverGenFor(localServerID),
+		selected:        map[string]bool{},
+		candidates: []agentsvc.ExternalThreadCandidate{
+			{ThreadID: "thr-1", Title: "Refactor parser", Model: "gpt-5.4"},
+			{ThreadID: "thr-2", Title: "Fix login bug", Model: "gpt-5.4", AlreadyImported: true},
+			{ThreadID: "thr-3", Title: "Add parser tests", Model: "gpt-5.4", Archived: true},
+		},
+	}
+
+	m := locales.In("en")
+	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
+	click(t, tt, "Sessions")
+	click(t, tt, m.HistoryImportHeading())
+	tt.Frame()
+
+	// Select all selects all 3 visible candidates.
+	clickAccessLabel(t, tt, ui.RoleCheckBox, m.HistoryImportSelectAll())
+	tt.Frame()
+	if len(a.historyImport.selected) != 3 {
+		t.Fatalf("expected 3 selected after Select All, got %+v", a.historyImport.selected)
+	}
+
+	// Filtering prunes non-matching selections so hidden items are never imported accidentally.
+	a.historyImport.query = "parser"
+	tt.Frame()
+	if len(a.historyImport.selected) != 2 || a.historyImport.selected["thr-2"] {
+		t.Fatalf("expected filter to prune thr-2 from selection, got %+v", a.historyImport.selected)
+	}
+	if !tt.HasText(m.HistoryImportSelectionSummary(2, 2)) {
+		t.Fatal("expected 2 of 2 selected after filtering to parser")
+	}
+
+	// Clear button deselects everything.
+	click(t, tt, m.HistoryImportClearSelection())
+	tt.Frame()
+	if len(a.historyImport.selected) != 0 {
+		t.Fatalf("expected 0 selected after Clear, got %+v", a.historyImport.selected)
 	}
 }
 
@@ -97,11 +255,27 @@ func TestRenderHistoryImportSettings(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
-	_, snap, err := h.svc.AddProject("Import Target", h.repoDir)
+	proj, snap, err := h.svc.AddProject("Import Target", h.repoDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
+
+	nowMs := time.Now().UnixMilli()
+	a.historyImport = historyImportState{
+		agent:           "codex",
+		projectID:       proj.ID,
+		loaded:          true,
+		loadedAgent:     "codex",
+		loadedProjectID: proj.ID,
+		loadedGen:       a.serverGenFor(localServerID),
+		selected:        map[string]bool{"thr-1": true},
+		candidates: []agentsvc.ExternalThreadCandidate{
+			{ThreadID: "thr-1", Title: "Refactor parser for streaming tokens", Model: "gpt-5.4", UpdatedAtMs: nowMs - int64(18*time.Minute/time.Millisecond)},
+			{ThreadID: "thr-2", Title: "Fix sidebar keyboard navigation", Model: "gpt-5.4", UpdatedAtMs: nowMs - int64(3*time.Hour/time.Millisecond), AlreadyImported: true},
+			{ThreadID: "thr-3", Title: "Investigate worktree cleanup race", Model: "gpt-5.3-codex", UpdatedAtMs: nowMs - int64(26*time.Hour/time.Millisecond), Archived: true},
+		},
+	}
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	click(t, tt, "Sessions")
@@ -114,7 +288,9 @@ func TestRenderHistoryImportSettings(t *testing.T) {
 	writeRender(t, dir, "history-import-settings-importing.png", tt)
 
 	a.historyImport.pending = false
-	a.historyImport.imported = 3
+	a.historyImport.selected = map[string]bool{}
+	a.historyImport.candidates[0].AlreadyImported = true
+	a.historyImport.imported = 1
 	a.historyImport.completed = true
 	a.historyImport.doneUntil = time.Now().Add(time.Minute)
 	tt.Frame()
@@ -126,6 +302,8 @@ func TestRenderHistoryImportSettings(t *testing.T) {
 	writeRender(t, dir, "history-import-settings-error.png", tt)
 
 	a.historyImport.errText = ""
+	a.historyImport.selected = map[string]bool{"thr-1": true, "thr-3": true}
+	a.historyImport.candidates[0].AlreadyImported = false
 	tt.SetDark(true)
 	tt.Frame()
 	writeRender(t, dir, "history-import-settings-dark.png", tt)

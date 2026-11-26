@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"os"
 	"testing"
 	"time"
 
@@ -169,4 +170,158 @@ func pixelDelta(v int) int {
 		return -v
 	}
 	return v
+}
+
+func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
+	a.prefs.Interface.Language = "zh-Hans"
+	a.motion = int(motionOff)
+
+	// Populate rich Codex + Antigravity model catalogs to match real mobile usage.
+	codexModels := make([]agentsvc.ModelOption, 0, 8)
+	for i := 1; i <= 8; i++ {
+		codexModels = append(codexModels, agentsvc.ModelOption{
+			Model:                  fmt.Sprintf("gpt-5.%d-codex", i),
+			DisplayName:            fmt.Sprintf("GPT-5.%d Codex", i),
+			IsDefault:              i == 1,
+			DefaultReasoningEffort: "medium",
+			SupportedEfforts:       []string{"low", "medium", "high", "xhigh"},
+		})
+	}
+	a.agent.daemon.Models = codexModels
+	a.agent.antigravity = agentsvc.AntigravityStatus{
+		Installed: true,
+		Account:   agentsvc.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
+		Models: []agentsvc.ModelOption{
+			{Model: "gemini-4-neon", DisplayName: "Gemini 4 Neon", IsDefault: true, DefaultReasoningEffort: "high", SupportedEfforts: []string{"low", "medium", "high", "xhigh"}},
+			{Model: "gemini-4-carbon", DisplayName: "Gemini 4 Carbon", DefaultReasoningEffort: "high", SupportedEfforts: []string{"low", "medium", "high"}},
+			{Model: "gemini-4-argon", DisplayName: "Gemini 4 Argon", DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
+			{Model: "gemini-4-hydrogen", DisplayName: "Gemini 4 Hydrogen", DefaultReasoningEffort: "low", SupportedEfforts: []string{"low", "medium"}},
+			{Model: "orch-neon", DisplayName: "Orchestrator (Neon)", DefaultReasoningEffort: "high", SupportedEfforts: []string{"medium", "high"}},
+			{Model: "orch-carbon", DisplayName: "Orchestrator (Carbon)", DefaultReasoningEffort: "high", SupportedEfforts: []string{"medium", "high"}},
+		},
+	}
+
+	pv := a.agent.ensurePaneView(blk.ID)
+	pv.engineOverride = agentsvc.EngineAntigravity
+	pv.modelOverride = "gemini-4-neon"
+	pv.effortOverride = "high"
+
+	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	var lastFocusTakesText bool
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		a.view(c)
+		lastFocusTakesText = c.FocusTakesText()
+	}, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
+	tt.SetScale(3)
+	tt.SetInsets(59, 0, 336, 0)
+	tt.Frame()
+	tt.Frame()
+
+	// 1. Focus composer (soft keyboard open), then open the model picker.
+	pv.composerFocused = true
+	tt.Frame()
+	tt.Frame()
+	if !lastFocusTakesText {
+		t.Fatal("expected composer to take text focus before opening model picker")
+	}
+
+	pv.modelPickerOpen = true
+	tt.Frame()
+	tt.Frame()
+	if lastFocusTakesText {
+		t.Fatal("opening mobile model picker must blur composer and NOT auto-focus search input")
+	}
+
+	// Simulate iOS keyboard dismissing (inset 336 -> 34): must NOT bounce focus back onto search!
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+	tt.Frame()
+	if lastFocusTakesText {
+		t.Fatal("dismissing keyboard while mobile model picker is open must NOT re-focus search input")
+	}
+	saveMobileRenderPNG(t, dir, "mobile-model-picker-01-browse", tt)
+
+	// 2. Verify active agent pill (Antigravity) is visible without horizontal scroll,
+	//    and at least 5 model rows fit cleanly in browse mode.
+	agyPill, ok := tt.AccessByRole(ui.RoleButton, "Antigravity")
+	if !ok {
+		t.Fatalf("missing active agent pill Antigravity, texts=%v", tt.Texts())
+	}
+	if agyPill.Bounds.X+agyPill.Bounds.W > 393 {
+		t.Fatalf("expected active agent pill Antigravity visible on screen without scrolling, bounds=%+v", agyPill.Bounds)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleOption, "Gemini 4 Hydrogen"); !ok {
+		t.Fatalf("expected multiple model rows visible in browse mode, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentImageEditorDone()); !ok {
+		t.Fatalf("expected Done button in mobile model picker header")
+	}
+
+	// 3. Intentionally tap the search input -> keyboard opens, Effort collapses, search rises near top.
+	searchField, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentModelSearchPlaceholder())
+	if !ok {
+		t.Fatalf("missing mobile model picker search input")
+	}
+	browseSearchY := searchField.Bounds.Y
+	tt.ClickAt(searchField.Bounds.X+searchField.Bounds.W/2, searchField.Bounds.Y+searchField.Bounds.H/2)
+	tt.SetInsets(59, 0, 336, 0)
+	tt.Frame()
+	tt.Frame()
+	if !lastFocusTakesText {
+		t.Fatal("expected tapping search input to focus it")
+	}
+	searchFieldActive, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentModelSearchPlaceholder())
+	if !ok {
+		t.Fatal("missing search input in active search mode")
+	}
+	if searchFieldActive.Bounds.Y >= browseSearchY-60 {
+		t.Fatalf("expected search bar to rise to top when Effort collapses during search (browseY=%.1f activeY=%.1f)", browseSearchY, searchFieldActive.Bounds.Y)
+	}
+	saveMobileRenderPNG(t, dir, "mobile-model-picker-02-search-ime", tt)
+
+	// Tap Cancel -> clears query, blurs search input, restores Effort section & stays unfocused.
+	pv.modelPickerQuery = "carbon"
+	tt.Frame()
+	cancelBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentRenameCancel())
+	if !ok {
+		t.Fatalf("expected Cancel button beside search bar while searching")
+	}
+	tt.ClickAt(cancelBtn.Bounds.X+cancelBtn.Bounds.W/2, cancelBtn.Bounds.Y+cancelBtn.Bounds.H/2)
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+	tt.Frame()
+	if lastFocusTakesText || pv.modelPickerQuery != "" {
+		t.Fatalf("expected Cancel to clear query and blur search (focus=%v query=%q)", lastFocusTakesText, pv.modelPickerQuery)
+	}
+	if !tt.HasText(a.msg().AgentEffortFaster()) {
+		t.Fatal("expected Effort section restored after exiting search mode")
+	}
+
+	// 4. Tapping a model row selects it and closes the mobile sheet in one tap.
+	opt, ok := tt.AccessByRole(ui.RoleOption, "Gemini 4 Carbon")
+	if !ok {
+		t.Fatalf("missing Gemini 4 Carbon row")
+	}
+	tt.ClickAt(opt.Bounds.X+opt.Bounds.W/2, opt.Bounds.Y+opt.Bounds.H/2)
+	tt.Frame()
+	selectedModel, _, _, _ := a.agentResolvePaneTurnOptions(blk, pv)
+	if selectedModel != "gemini-4-carbon" || pv.modelPickerOpen {
+		t.Fatalf("expected tapping mobile model row to select model and close sheet, model=%q open=%v", selectedModel, pv.modelPickerOpen)
+	}
+
+	// 5. Reopen and verify Done button closes cleanly.
+	pv.modelPickerOpen = true
+	tt.Frame()
+	tt.Frame()
+	doneBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentImageEditorDone())
+	if !ok {
+		t.Fatal("missing Done button after reopening")
+	}
+	tt.ClickAt(doneBtn.Bounds.X+doneBtn.Bounds.W/2, doneBtn.Bounds.Y+doneBtn.Bounds.H/2)
+	tt.Frame()
+	if pv.modelPickerOpen {
+		t.Fatal("expected Done button to close mobile model picker sheet")
+	}
 }

@@ -222,7 +222,10 @@ func (pv *agentPaneView) resetComposerTransientM2() {
 		pv.transSelectionPopup = nil
 	}
 	pv.citationComment = nil
+	pv.citationPendingReveal = nil
+	pv.citationPendingRevealAlt = nil
 	pv.citationHighlight = assistantCitation{}
+	pv.citationHighlightAlt = nil
 	pv.citationHighlightUntil = time.Time{}
 	pv.contextPopoverOpen = false
 	pv.creationPopoverOpen = false
@@ -1494,14 +1497,16 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionE
 		}
 		itTrim := strings.TrimSpace(it.Text)
 		goalFlagMatch := strings.HasPrefix(strings.ToLower(itTrim), "/goal ") && strings.HasPrefix(strings.ToLower(evTrim), "/goal ")
+		sameTurnRootUser := it.Phase != "steer" && ev.Phase != "steer" && ev.TurnID != "" && it.TurnID == ev.TurnID
 		textMatched := agentUserItemMatchesOptimisticText(itTrim, evTrim, itemOverlays, sess)
-		if evTrim != "" && itTrim != "" && !textMatched && !goalFlagMatch {
+		if evTrim != "" && itTrim != "" && !textMatched && !goalFlagMatch && !sameTurnRootUser {
 			continue
 		}
 		if !((ev.TurnID != "" && it.TurnID == ev.TurnID) || it.TurnID == "" || (evTrim != "" && textMatched) || goalFlagMatch) {
 			continue
 		}
 		_ = agentItemKey(it)
+		prevOptText := it.Text
 		oldTurnID, oldID := it.TurnID, it.ID
 		if ev.TurnID != "" {
 			it.TurnID = ev.TurnID
@@ -1518,6 +1523,20 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionE
 			it.Text = ev.Text
 		}
 		copyTurnItemMeta(it, ev.Item)
+		if sameTurnRootUser && !textMatched && !goalFlagMatch && itTrim != "" && evTrim != "" &&
+			(it.ExtensionOverlays == nil || it.ExtensionOverlays[translationPluginID] == nil) &&
+			a.prefs.Translation.Enabled {
+			if it.ExtensionOverlays == nil {
+				it.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+			}
+			it.ExtensionOverlays[translationPluginID] = &agentsvc.TurnItemOverlay{
+				PluginID:     translationPluginID,
+				Kind:         "user_translation",
+				Status:       "ready",
+				OriginalText: prevOptText,
+				Translated:   ev.Text,
+			}
+		}
 		it.optimistic = false
 		it.Completed = true
 		it.Status = "completed"
