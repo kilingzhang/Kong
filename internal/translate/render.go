@@ -34,7 +34,7 @@ var (
 
 // ShouldTranslateInput reports whether a user composer draft should be translated
 // before sending (zh->en). Commands and text without Han characters in the
-// unprotected prose pass through unchanged.
+// unprotected prose pass through unchanged; even a single unprotected Han character translates.
 func ShouldTranslateInput(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
@@ -43,11 +43,35 @@ func ShouldTranslateInput(text string) bool {
 	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "!") {
 		return false
 	}
+	return hasUnmaskedHan(trimmed, promptMaskOptions)
+}
+
+// ShouldTranslateComment reports whether a citation comment should be translated (zh->en).
+// Unlike top-level composer input, a comment on a quote is never a slash/shell command.
+func ShouldTranslateComment(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return false
+	}
+	return hasUnmaskedHan(trimmed, promptMaskOptions)
+}
+
+// ShouldTranslateQuote reports whether a quoted assistant excerpt contains Chinese
+// prose (including inside quotation marks) that should be translated to English for the model.
+func ShouldTranslateQuote(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return false
+	}
+	return hasUnmaskedHan(trimmed, quoteMaskOptions)
+}
+
+func hasUnmaskedHan(trimmed string, opts maskOptions) bool {
 	if !HasHan(trimmed) {
 		return false
 	}
 	cursor := 0
-	for _, span := range mergeSpans(collectProtectedSpans(trimmed, true)) {
+	for _, span := range mergeSpans(collectProtectedSpans(trimmed, opts)) {
 		if HasHan(trimmed[cursor:span.start]) {
 			return true
 		}
@@ -57,7 +81,7 @@ func ShouldTranslateInput(text string) bool {
 }
 
 // ShouldTranslateReply reports whether a completed assistant/commentary reply
-// contains enough non-code English prose to warrant an en->zh translation.
+// contains non-code English text to warrant an en->zh translation (including short 1-word replies).
 func ShouldTranslateReply(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
@@ -76,7 +100,7 @@ func ShouldTranslateReply(text string) bool {
 			han++
 		}
 	}
-	if latin < 8 {
+	if latin == 0 {
 		return false
 	}
 	// If the prose is already predominantly Chinese, skip redundant en->zh translation.

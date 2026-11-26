@@ -116,21 +116,63 @@ func translationScopedSessionKey(sessionID string) string {
 	if sid == "" {
 		return ""
 	}
-	ownerSID, rawID := splitServerEntityID(sid)
-	if ownerSID == localServerID {
-		return rawID
+	_, rawID := splitServerEntityID(sid)
+	return strings.TrimSpace(rawID)
+}
+
+func lookupTranslationSessionOverride(overrides map[string]bool, sessionID string) (bool, bool) {
+	if len(overrides) == 0 {
+		return false, false
 	}
-	return qualifyServerEntityID(ownerSID, rawID)
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return false, false
+	}
+	ownerSID, rawID := splitServerEntityID(sid)
+	rawID = strings.TrimSpace(rawID)
+	if rawID == "" {
+		return false, false
+	}
+	if v, ok := overrides[rawID]; ok {
+		return v, true
+	}
+	if ownerSID != localServerID {
+		if q := qualifyServerEntityID(ownerSID, rawID); q != "" {
+			if v, ok := overrides[q]; ok {
+				return v, true
+			}
+		}
+	}
+	suffix := "/" + rawID
+	for k, v := range overrides {
+		if strings.HasSuffix(k, suffix) {
+			return v, true
+		}
+	}
+	return false, false
+}
+
+func pruneQualifiedSessionOverrideVariants(overrides map[string]bool, rawID string) bool {
+	if len(overrides) == 0 || rawID == "" {
+		return false
+	}
+	removed := false
+	suffix := "/" + rawID
+	for k := range overrides {
+		if k != rawID && strings.HasSuffix(k, suffix) {
+			delete(overrides, k)
+			removed = true
+		}
+	}
+	return removed
 }
 
 func (a *app) translationEnabledFor(sessionID, engine string) bool {
 	if a == nil || !a.prefs.Translation.Enabled {
 		return false
 	}
-	if key := translationScopedSessionKey(sessionID); key != "" && len(a.prefs.Translation.SessionOverrides) > 0 {
-		if v, ok := a.prefs.Translation.SessionOverrides[key]; ok {
-			return v
-		}
+	if v, ok := lookupTranslationSessionOverride(a.prefs.Translation.SessionOverrides, sessionID); ok {
+		return v
 	}
 	if eng := agentsvc.NormalizeEngine(engine); eng != "" && len(a.prefs.Translation.AgentOverrides) > 0 {
 		if v, ok := a.prefs.Translation.AgentOverrides[eng]; ok {
@@ -144,10 +186,8 @@ func (a *app) translationScopeSource(sessionID, engine string) string {
 	if a == nil || !a.prefs.Translation.Enabled {
 		return "off"
 	}
-	if key := translationScopedSessionKey(sessionID); key != "" && len(a.prefs.Translation.SessionOverrides) > 0 {
-		if _, ok := a.prefs.Translation.SessionOverrides[key]; ok {
-			return "session"
-		}
+	if _, ok := lookupTranslationSessionOverride(a.prefs.Translation.SessionOverrides, sessionID); ok {
+		return "session"
 	}
 	if eng := agentsvc.NormalizeEngine(engine); eng != "" && len(a.prefs.Translation.AgentOverrides) > 0 {
 		if _, ok := a.prefs.Translation.AgentOverrides[eng]; ok {
@@ -180,7 +220,8 @@ func (a *app) setTranslationSessionOverride(sessionID string, enabled bool) {
 	if a.prefs.Translation.SessionOverrides == nil {
 		a.prefs.Translation.SessionOverrides = make(map[string]bool)
 	}
-	if prev, ok := a.prefs.Translation.SessionOverrides[key]; ok && prev == enabled {
+	pruned := pruneQualifiedSessionOverrideVariants(a.prefs.Translation.SessionOverrides, key)
+	if prev, ok := a.prefs.Translation.SessionOverrides[key]; ok && prev == enabled && !pruned {
 		return
 	}
 	a.prefs.Translation.SessionOverrides[key] = enabled
@@ -195,10 +236,12 @@ func (a *app) clearTranslationSessionOverride(sessionID string) {
 	if key == "" || len(a.prefs.Translation.SessionOverrides) == 0 {
 		return
 	}
-	if _, ok := a.prefs.Translation.SessionOverrides[key]; !ok {
+	_, hadExact := a.prefs.Translation.SessionOverrides[key]
+	delete(a.prefs.Translation.SessionOverrides, key)
+	pruned := pruneQualifiedSessionOverrideVariants(a.prefs.Translation.SessionOverrides, key)
+	if !hadExact && !pruned {
 		return
 	}
-	delete(a.prefs.Translation.SessionOverrides, key)
 	a.preferencesChanged()
 }
 
@@ -238,12 +281,7 @@ func (a *app) inheritTranslationSessionOverride(parentSessionID, childSessionID 
 	if a == nil {
 		return
 	}
-	pKey := translationScopedSessionKey(parentSessionID)
-	cKey := translationScopedSessionKey(childSessionID)
-	if pKey == "" || cKey == "" || len(a.prefs.Translation.SessionOverrides) == 0 {
-		return
-	}
-	if v, ok := a.prefs.Translation.SessionOverrides[pKey]; ok {
+	if v, ok := lookupTranslationSessionOverride(a.prefs.Translation.SessionOverrides, parentSessionID); ok {
 		a.setTranslationSessionOverride(childSessionID, v)
 	}
 }

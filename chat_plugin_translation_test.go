@@ -260,4 +260,33 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 		t.Fatalf("expected itemless user_translation overlay to align optimistic bubble, got text=%q disp=%q",
 			sv2.items[0].Text, a.userBubbleDisplayText(sv2.items[0]))
 	}
+
+	// 4. Even if an early user event arrives for the same TurnID BEFORE ExtensionOverlays is attached,
+	// applyAgentUserEventItem must still merge into the single optimistic user bubble (never duplicating).
+	sv3 := a.agent.ensureSessionView("sess-align-3")
+	sv3.items = []*agentRenderItem{{
+		ID:         "optimistic-user-3",
+		uiKey:      "optimistic-user-3",
+		TurnID:     "turn-3",
+		Kind:       "user",
+		Text:       "有现成的官方接口吗 文档啥的 ",
+		Status:     "completed",
+		Completed:  true,
+		optimistic: true,
+	}}
+	if !a.applyAgentUserEventItem(sv3, agentsvc.SessionEvent{
+		SessionID: "sess-align-3",
+		TurnID:    "turn-3",
+		ItemID:    "user-real-3",
+		Type:      "item_started",
+		Text:      "Is there an official channel for this kind of thing, like an API or something?",
+	}) {
+		t.Fatal("expected same-TurnID translated user event to merge even before overlay arrives")
+	}
+	if len(sv3.items) != 1 || sv3.items[0].ID != "user-real-3" {
+		t.Fatalf("expected exactly 1 merged user bubble, got %d items (%+v)", len(sv3.items), sv3.items)
+	}
+	if got := a.userBubbleDisplayText(sv3.items[0]); got != "有现成的官方接口吗 文档啥的 " {
+		t.Fatalf("expected original Chinese text preserved without flash, got %q", got)
+	}
 }

@@ -989,17 +989,32 @@ func (a *app) itemTranslationOverlay(item *agentRenderItem) *agentsvc.TurnItemOv
 	return item.ExtensionOverlays[translationPluginID]
 }
 
+// persistedUserTranslationOverlay returns a stored user_translation overlay even when
+// the translation plugin is currently disabled or MeshProfile has not finished loading,
+// so historical user bubbles never hide what the user actually wrote behind English text.
+func persistedUserTranslationOverlay(item *agentRenderItem) *agentsvc.TurnItemOverlay {
+	if item == nil || item.ExtensionOverlays == nil {
+		return nil
+	}
+	ov := item.ExtensionOverlays[translationPluginID]
+	if ov == nil || ov.OriginalText == "" {
+		return nil
+	}
+	return ov
+}
+
 // userBubbleDisplayText returns the primary text to show in a user bubble:
-// original Chinese in Bilingual/Chinese mode, or translated English in English mode.
+// original Chinese in Bilingual/Chinese mode (or whenever translation is disabled),
+// or translated English when translation is enabled in English-only mode.
 func (a *app) userBubbleDisplayText(item *agentRenderItem) string {
 	if item == nil {
 		return ""
 	}
-	ov := a.itemTranslationOverlay(item)
-	if ov == nil || ov.OriginalText == "" {
+	ov := persistedUserTranslationOverlay(item)
+	if ov == nil {
 		return restoreAssistantCitationsInPrompt(item.Text)
 	}
-	if a.prefs.Translation.ReadingMode == translationModeEnglish {
+	if a != nil && a.prefs.Translation.Enabled && a.prefs.Translation.ReadingMode == translationModeEnglish {
 		return restoreAssistantCitationsInPrompt(item.Text)
 	}
 	return restoreAssistantCitationsInPrompt(ov.OriginalText)
@@ -1254,10 +1269,22 @@ func (a *app) renderAssistantTranslationOverlay(
 			bodyText = strings.TrimSpace(ov.Translated)
 		}
 		if bodyText != "" {
-			ui.Column(c.Key("tr-bilingual-"+itemKey)).FillWidth().MinWidth(0).Padding(8, 0, 2, 0).Gap(6).Children(func() {
+			trCol := ui.Column(c.Key("tr-bilingual-"+itemKey)).FillWidth().MinWidth(0).Padding(8, 0, 2, 0).Gap(6)
+			trCol.Children(func() {
 				ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.55))
 				ui.Text(c, tx.ChatTransTranslationHeading()).FontSize(11.5).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
-				workbench.RenderMarkdown(c, bodyText, mdOpts, false)
+				trMdEl := workbench.RenderMarkdown(c, bodyText, mdOpts, false)
+				if pv != nil && item.Kind == "assistant" {
+					if pv.citationMessageIDs == nil {
+						pv.citationMessageIDs = make(map[uint64]string)
+					}
+					pv.citationMessageIDs[trMdEl.ID()] = item.ID
+					if pv.citationMessageElementIDs == nil {
+						pv.citationMessageElementIDs = make(map[string][]uint64)
+					}
+					pv.citationMessageElementIDs[item.ID] = append(pv.citationMessageElementIDs[item.ID], trMdEl.ID())
+					a.renderAgentCitationHighlight(c, p, pv, item.ID, trMdEl.ID(), trCol)
+				}
 			})
 		}
 	}

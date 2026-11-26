@@ -577,13 +577,30 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 
 func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
+	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.ReadingMode = translationModeBilingual
 
 	sv := a.agent.ensureSessionView(sess.ID)
+	aBilingual := &agentRenderItem{
+		ID:        "msg_18eb5df707f99cb800000063",
+		uiKey:     "msg_18eb5df707f99cb800000063",
+		TurnID:    "t-cit-0",
+		Kind:      "assistant",
+		Text:      "Sample Tool: The user guide says it never deletes or changes any local file, if true.",
+		Completed: true,
+		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+			translationPluginID: {
+				PluginID:    translationPluginID,
+				Kind:        "assistant_translation",
+				Status:      "ready",
+				Translated:  "示例工具：使用说明写着不删除、不改动任何本地文件，如果属实。",
+				ReadingText: "示例工具：使用说明写着不删除、不改动任何本地文件，如果属实。",
+			},
+		},
+	}
 	uCited := &agentRenderItem{
 		ID:        "u-cit-1",
 		uiKey:     "u-cit-1",
@@ -623,26 +640,26 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	origQuoteHref := citation.FormatHref(citation.Citation{
 		Version:       1,
 		EnvironmentID: "local",
-		ThreadID:      "sess-177a0de1b7e511e5",
+		ThreadID:      sess.ID,
 		MessageID:     "msg_18eb5df707f99cb800000063",
 		Text:          "使用说明写着不删除、不改动任何本地文件",
 		Comment:       &zhComment,
-		Start:         10,
-		End:           30,
+		Start:         5,
+		End:           25,
 		Prefix:        "示例工具：",
-		Suffix:        "，如果属实",
+		Suffix:        "，如果属实。",
 	})
 	sentQuoteHref := citation.FormatHref(citation.Citation{
 		Version:       1,
 		EnvironmentID: "local",
-		ThreadID:      "sess-177a0de1b7e511e5",
+		ThreadID:      sess.ID,
 		MessageID:     "msg_18eb5df707f99cb800000063",
-		Text:          "使用说明写着不删除、不改动任何本地文件",
+		Text:          "The user guide says it never deletes or changes any local file",
 		Comment:       &enComment,
-		Start:         10,
-		End:           30,
-		Prefix:        "示例工具：",
-		Suffix:        "，如果属实",
+		Start:         5,
+		End:           25,
+		Prefix:        "",
+		Suffix:        "",
 	})
 	sessRefTag := `<session_reference>{"session_id":"sess-ref-1","agent_type":"claude","server_id":"local","title":"历史讨论会话"}</session_reference>`
 	origQuotePrompt := citation.ExpandForProvider("[Assistant quote](" + origQuoteHref + ") " + sessRefTag + "\n本质都是读取本地文件")
@@ -664,12 +681,31 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 			},
 		},
 	}
-	sv.items = []*agentRenderItem{uCited, comm, uQuote}
-	sv.indexRenderItem(uCited)
-	sv.indexRenderItem(comm)
-	sv.indexRenderItem(uQuote)
+	sv.items = []*agentRenderItem{aBilingual, uCited, comm, uQuote}
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
 	sv.contentSeq++
 	tt.Frame()
+	saveTranslationPreviewPNG(t, tt, "citation-quote-bilingual")
+
+	// Cross-gateway SessionOverrides: toggling on one gateway ("sess-x") must match when viewed
+	// via another gateway ("@hostid:node-a/sess-x"), and vice versa.
+	a.prefs.Translation.DefaultEnabled = false
+	a.prefs.Translation.AgentOverrides = map[string]bool{"codex": false}
+	a.setTranslationSessionOverride("@hostid:node-a/sess-cross-gw", true)
+	if !a.translationEnabledFor("sess-cross-gw", "codex") || !a.translationEnabledFor("@hostid:node-b/sess-cross-gw", "codex") {
+		t.Fatalf("expected session override to match across gateways: %+v", a.prefs.Translation.SessionOverrides)
+	}
+	if !a.prefs.Translation.SessionOverrides["sess-cross-gw"] {
+		t.Fatalf("expected canonical raw session key in SessionOverrides, got %+v", a.prefs.Translation.SessionOverrides)
+	}
+	a.prefs.Translation.DefaultEnabled = true
+
+	pv := a.agent.ensurePaneView(blkID)
+	if gotRoots := len(pv.citationMessageElementIDs["msg_18eb5df707f99cb800000063"]); gotRoots != 2 {
+		t.Fatalf("expected bilingual assistant message to register both English and Chinese citation roots (2), got %d", gotRoots)
+	}
 
 	allText := strings.Join(tt.Texts(), "\n")
 	if !strings.Contains(allText, "检查") {
@@ -677,6 +713,9 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	}
 	if !strings.Contains(allText, "在修改处理函数之前，我先检查入口文件。") {
 		t.Fatalf("expected commentary item to render Chinese translation overlay, texts=%v", tt.Texts())
+	}
+	if !strings.Contains(allText, "EN · The user guide says it never deletes or changes any local file") {
+		t.Fatalf("expected citation quote card to render translated English quote in bilingual mode, texts=%v", tt.Texts())
 	}
 	if !strings.Contains(allText, zhComment) || !strings.Contains(allText, "EN · "+enComment) {
 		t.Fatalf("expected citation card to render Chinese comment and clean English comment subtext, texts=%v", tt.Texts())
@@ -693,18 +732,50 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 		}
 	}
 
-	// Switch to English-only reading mode and ensure citation card + English comment + English prose render cleanly.
+	// Click the Chinese citation card in Bilingual mode -> must locate and highlight inside the Chinese translation subtree.
+	if err := tt.Click(a.msg().AgentCitationCardLabel()); err != nil {
+		t.Fatalf("click citation card in Bilingual mode: %v", err)
+	}
+	tt.Frame()
+	if pv.citationHighlight.MessageID != "msg_18eb5df707f99cb800000063" || pv.citationHighlight.Text != "使用说明写着不删除、不改动任何本地文件" {
+		t.Fatalf("expected Bilingual citation click to highlight Chinese quote in translation subtree, got %+v", pv.citationHighlight)
+	}
+
+	// Switch to English-only reading mode: card must display clean English quote + English comment (no leftover Chinese prefix/suffix)
+	// and clicking it must locate and highlight the English original subtree.
+	pv.citationHighlight = assistantCitation{}
+	pv.citationHighlightAlt = nil
 	a.prefs.Translation.ReadingMode = translationModeEnglish
 	sv.contentSeq++
 	tt.Frame()
 	enOnlyText := strings.Join(tt.Texts(), "\n")
-	if !strings.Contains(enOnlyText, enComment) || !strings.Contains(enOnlyText, "The point is all about reading local files.") {
-		t.Fatalf("expected English-only mode to display English citation comment and English prose, texts=%v", tt.Texts())
+	if !strings.Contains(enOnlyText, "The user guide says it never deletes or changes any local file") || !strings.Contains(enOnlyText, enComment) || !strings.Contains(enOnlyText, "The point is all about reading local files.") {
+		t.Fatalf("expected English-only mode to display English citation quote, English comment, and English prose, texts=%v", tt.Texts())
+	}
+	if strings.Contains(enOnlyText, "示例工具") {
+		t.Fatalf("expected no Chinese prefix/suffix or quote leaked in English-only mode, got:\n%s", enOnlyText)
 	}
 	for _, forbidden := range []string{"kong-citation://", "[Assistant quote]", "<assistant_citations>", "<session_reference>"} {
 		if strings.Contains(enOnlyText, forbidden) {
 			t.Fatalf("expected no raw %q leaked in English-only mode, got:\n%s", forbidden, enOnlyText)
 		}
+	}
+	if err := tt.Click(a.msg().AgentCitationCardLabel()); err != nil {
+		t.Fatalf("click citation card in English-only mode: %v", err)
+	}
+	tt.Frame()
+	if pv.citationHighlight.MessageID != "msg_18eb5df707f99cb800000063" {
+		t.Fatalf("expected English-only citation click to reveal source message, got %+v", pv.citationHighlight)
+	}
+
+	// Even when the translation plugin is turned off globally, previously translated user
+	// bubbles must still display what the user originally wrote (Chinese), never English-only.
+	a.prefs.Translation.Enabled = false
+	sv.contentSeq++
+	tt.Frame()
+	disabledText := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(disabledText, "检查") || !strings.Contains(disabledText, "本质都是读取本地文件") {
+		t.Fatalf("expected historical translated user bubbles to retain original Chinese when plugin is disabled, texts=%v", tt.Texts())
 	}
 }
 

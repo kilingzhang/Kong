@@ -144,12 +144,44 @@ func TestShouldTranslateInputAndReply(t *testing.T) {
 	if !ShouldTranslateInput("帮我修复 main.go 里的空指针问题") {
 		t.Fatal("Chinese prompt must trigger translation")
 	}
+	for _, shortIn := range []string{"好", "在", "是", "“好”", "「在吗」"} {
+		if !ShouldTranslateInput(shortIn) {
+			t.Fatalf("expected 1-char or standalone-quoted Chinese input %q to trigger translation", shortIn)
+		}
+	}
+	if !ShouldTranslateQuote("使用说明写着“不删除、不改动任何本地文件”") {
+		t.Fatal("expected Chinese inside quotation marks in citation.text to trigger quote translation")
+	}
+	mq := maskProtectedWithOptions("使用说明写着“不删除、不改动任何本地文件”，参考 `GET /file/list/`", quoteMaskOptions)
+	if !strings.Contains(mq.Text, "“不删除、不改动任何本地文件”") || strings.Contains(mq.Text, "GET /file/list/") {
+		t.Fatalf("expected quote masking to keep Chinese quotes unmasked while masking inline code, got %q", mq.Text)
+	}
+	batch := PackBatchForEnglish([]BatchSegment{
+		{Text: "使用说明写着“不删除”", IsQuote: true},
+		{Text: "把按钮改成「设置」", IsQuote: false},
+		{Text: "检查 @main.go", IsQuote: false},
+	})
+	if !strings.Contains(batch.Masked.Text, "“不删除”") || strings.Contains(batch.Masked.Text, "「设置」") || strings.Contains(batch.Masked.Text, "@main.go") {
+		t.Fatalf("unexpected packed batch mask: %q", batch.Masked.Text)
+	}
+	simOut := strings.Replace(batch.Masked.Text, "使用说明写着“不删除”", "User guide says \"no access\"", 1)
+	simOut = strings.Replace(simOut, "把按钮改成", "Change the button to ", 1)
+	simOut = strings.Replace(simOut, "检查", "Check", 1)
+	unpacked, err := batch.Unpack(simOut)
+	if err != nil || len(unpacked) != 3 || unpacked[0] != "User guide says \"no access\"" || unpacked[1] != "Change the button to 「设置」" || unpacked[2] != "Check @main.go" {
+		t.Fatalf("unexpected batch unpack: %v err=%v", unpacked, err)
+	}
 
 	if ShouldTranslateReply("```go\nfmt.Println(\"hello\")\n```") {
 		t.Fatal("code-only reply should not trigger translation")
 	}
 	if ShouldTranslateReply("这里已经全部修复完成，没有任何剩余问题。") {
 		t.Fatal("already-Chinese reply should not trigger en->zh translation")
+	}
+	for _, shortReply := range []string{"OK", "Yes.", "No", "A", "Done!"} {
+		if !ShouldTranslateReply(shortReply) {
+			t.Fatalf("expected short English reply %q to trigger translation", shortReply)
+		}
 	}
 	if !ShouldTranslateReply("I fixed the nil pointer dereference in `main.go` by guarding the receiver.") {
 		t.Fatal("English prose reply should trigger translation")

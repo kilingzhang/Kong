@@ -56,9 +56,13 @@ func newFakeTranslationGateway(t *testing.T, modelID string) *httptest.Server {
 		replyText := `{"text":"Please fix the cache invalidation bug."}`
 		if strings.Contains(strings.ToLower(sysPrompt), "simplified chinese") || strings.Contains(strings.ToLower(lastUser), "fixed the cache") {
 			replyText = `{"translation":"我修复了缓存失效问题并验证了全部测试通过。","phrases":[{"expression":"cache invalidation","meaning":"缓存失效","example":"Cache invalidation is tricky."}]}`
-		} else if strings.Contains(lastUser, "本质都是读取本地文件") || strings.Contains(lastUser, "如果界面写着手动导入") {
-			out := strings.ReplaceAll(lastUser, "本质都是读取本地文件", "The point is reading local files.")
+		} else if strings.Contains(lastUser, "使用说明写着") || strings.Contains(lastUser, "本质都是读取本地文件") || strings.Contains(lastUser, "如果界面写着手动导入") || strings.Contains(lastUser, "好") {
+			out := strings.ReplaceAll(lastUser, "使用说明写着“不改动任何本地文件”", "The user guide says \"never changes any local file\"")
+			out = strings.ReplaceAll(out, "本质都是读取本地文件", "The point is reading local files.")
 			out = strings.ReplaceAll(out, "如果界面写着手动导入", "What if the screen says manual import")
+			if strings.TrimSpace(out) == "好" || strings.Contains(out, "\n好\n") {
+				out = strings.ReplaceAll(out, "好", "OK")
+			}
 			b, _ := json.Marshal(map[string]string{"text": out})
 			replyText = string(b)
 		}
@@ -499,15 +503,15 @@ func TestBeforeTurnSendTranslatesCitationCommentsAndPreservesQuoteAnchors(t *tes
 		EnvironmentID: "local",
 		ThreadID:      "sess-177a0de1b7e511e5",
 		MessageID:     "msg_18eb5df707f99cb800000063",
-		Text:          "使用说明写着不改动任何本地文件",
+		Text:          "使用说明写着“不改动任何本地文件”",
 		Comment:       &zhComment,
 		Start:         10,
-		End:           26,
+		End:           28,
 		Prefix:        "示例工具：",
 		Suffix:        "，如果属实",
 	}
 
-	// Case 1: Both citation comment and outer prose are in Chinese, plus a <session_reference> tag.
+	// Case 1: Chinese citation.text (with Chinese quotes), Chinese comment, Chinese prefix/suffix, and Chinese outer prose.
 	inlinePrompt := "[Assistant quote](" + citation.FormatHref(cit) + ") <session_reference>{\"session_id\":\"sess-ref-1\",\"title\":\"中文参考会话\"}</session_reference>\n本质都是读取本地文件"
 	expandedPrompt := citation.ExpandForProvider(inlinePrompt)
 	outPrompt, didTransform := srv.translator.BeforeTurnSend(ctx, "sess-cit-1", "claude", expandedPrompt, false)
@@ -521,15 +525,25 @@ func TestBeforeTurnSendTranslatesCitationCommentsAndPreservesQuoteAnchors(t *tes
 	if !strings.Contains(gotBody, "[assistant-quote-1]") || !strings.Contains(gotBody, "<session_reference>{\"session_id\":\"sess-ref-1\",\"title\":\"中文参考会话\"}</session_reference>") || !strings.Contains(gotBody, "The point is reading local files.") {
 		t.Fatalf("unexpected translated body: %q", gotBody)
 	}
-	if gotEntries[0].Citation.Text != cit.Text || gotEntries[0].Citation.Prefix != cit.Prefix || gotEntries[0].Citation.Suffix != cit.Suffix {
-		t.Fatalf("expected quote anchor fields preserved verbatim, got %+v", gotEntries[0].Citation)
+	if gotEntries[0].Citation.Text != "The user guide says \"never changes any local file\"" {
+		t.Fatalf("expected Chinese citation.text (including Chinese quotes) translated to English, got %q", gotEntries[0].Citation.Text)
+	}
+	if gotEntries[0].Citation.Prefix != "" || gotEntries[0].Citation.Suffix != "" {
+		t.Fatalf("expected Chinese prefix/suffix cleared in provider payload, got prefix=%q suffix=%q", gotEntries[0].Citation.Prefix, gotEntries[0].Citation.Suffix)
+	}
+	if gotEntries[0].Citation.Start != cit.Start || gotEntries[0].Citation.End != cit.End || gotEntries[0].Citation.MessageID != cit.MessageID {
+		t.Fatalf("expected citation ID and start/end preserved for UI matching, got %+v", gotEntries[0].Citation)
 	}
 	if citation.Comment(gotEntries[0].Citation) != "What if the screen says manual import" {
 		t.Fatalf("expected citation.comment translated to English, got %q", citation.Comment(gotEntries[0].Citation))
 	}
 
-	// Case 2: Only citation.comment has Chinese while outer body is just "1. [assistant-quote-1]".
-	commentOnlyExpanded := citation.ExpandForProvider("1. [Assistant quote](" + citation.FormatHref(cit) + ")")
+	// Case 2: Only citation.comment has Chinese while citation.text is already English and outer body is "1. [assistant-quote-1]".
+	enCit := cit
+	enCit.Text = "1. Platform side: server logs, IP, User-Agent, and device fingerprints."
+	enCit.Prefix = "More than you think. "
+	enCit.Suffix = " Honeypot checks."
+	commentOnlyExpanded := citation.ExpandForProvider("1. [Assistant quote](" + citation.FormatHref(enCit) + ")")
 	outCommentOnly, didTransformCommentOnly := srv.translator.BeforeTurnSend(ctx, "sess-cit-2", "claude", commentOnlyExpanded, false)
 	if !didTransformCommentOnly {
 		t.Fatalf("expected BeforeTurnSend to translate Chinese citation.comment even when outer body has no Chinese")
@@ -537,5 +551,62 @@ func TestBeforeTurnSendTranslatesCitationCommentsAndPreservesQuoteAnchors(t *tes
 	_, commentOnlyEntries, ok := citation.SplitProviderBlock(outCommentOnly)
 	if !ok || len(commentOnlyEntries) != 1 || citation.Comment(commentOnlyEntries[0].Citation) != "What if the screen says manual import" {
 		t.Fatalf("expected translated citation.comment in comment-only prompt, ok=%v entries=%+v", ok, commentOnlyEntries)
+	}
+	if commentOnlyEntries[0].Citation.Text != enCit.Text || commentOnlyEntries[0].Citation.Prefix != enCit.Prefix || commentOnlyEntries[0].Citation.Suffix != enCit.Suffix {
+		t.Fatalf("expected English citation text/prefix/suffix preserved intact, got %+v", commentOnlyEntries[0].Citation)
+	}
+
+	// Case 3: Single-character Chinese prompt ("好") must also translate.
+	oneCharOut, oneCharTransformed := srv.translator.BeforeTurnSend(ctx, "sess-cit-3", "claude", "好", false)
+	if !oneCharTransformed || oneCharOut != "OK" {
+		t.Fatalf("expected 1-char Chinese input to translate to OK, got transformed=%v out=%q", oneCharTransformed, oneCharOut)
+	}
+
+	// Case 4: Remote-qualified session override ("@<hostID>/<sid>") set from mobile/another gateway
+	// must match on the execution host even when engine override (e.g. codex=false) is disabled.
+	mpRemote := srv.MeshProfileSnapshot()
+	mpRemote.Translation.DefaultEnabled = false
+	mpRemote.Translation.AgentOverrides = map[string]bool{"codex": false}
+	mpRemote.Translation.SessionOverrides = map[string]bool{"@" + srv.hostID + "/sess-remote-cit": true}
+	if _, err := cli.Call(ctx, "config.mesh.set", MeshProfileSetInput{Profile: mpRemote}, nil); err != nil {
+		t.Fatalf("config.mesh.set remote session override: %v", err)
+	}
+	if !srv.translator.enabledFor("sess-remote-cit", "codex") {
+		t.Fatalf("expected @hostID/sid SessionOverrides entry to enable translation for codex session")
+	}
+}
+
+func TestMergeMeshProfilesPreservesConfiguredTranslationAgainstUnconfiguredPeer(t *testing.T) {
+	local := DefaultMeshProfile()
+	local.Revision = 12
+	local.Translation.Enabled = true
+	local.Translation.DefaultEnabled = false
+	local.Translation.LearningEnabled = true
+	local.Translation.AgentOverrides = map[string]bool{"claude": true, "codex": false}
+	local.Translation.SessionOverrides = map[string]bool{"sess-177a0de1b7e511e5": true}
+
+	// Peer has higher revision from unrelated window/theme edits, but never touched Translation.
+	incoming := DefaultMeshProfile()
+	incoming.Revision = 240
+	incoming.Interface.FontSize = 16
+
+	merged, changed := MergeMeshProfiles(local, incoming)
+	if !changed {
+		t.Fatal("expected MergeMeshProfiles to report changed")
+	}
+	if merged.Interface.FontSize != 16 {
+		t.Fatalf("expected incoming scalar preference applied, got FontSize=%v", merged.Interface.FontSize)
+	}
+	if !merged.Translation.Enabled || !merged.Translation.SessionOverrides["sess-177a0de1b7e511e5"] || !merged.Translation.AgentOverrides["claude"] {
+		t.Fatalf("expected configured Translation preserved against unconfigured peer default, got %+v", merged.Translation)
+	}
+
+	// Explicit user disable (Enabled=false with populated AgentOverrides) on higher revision MUST still win.
+	explicitOff := merged
+	explicitOff.Revision = 241
+	explicitOff.Translation.Enabled = false
+	merged2, _ := MergeMeshProfiles(merged, explicitOff)
+	if merged2.Translation.Enabled {
+		t.Fatal("expected explicit user disable (with populated AgentOverrides) to turn off Translation")
 	}
 }

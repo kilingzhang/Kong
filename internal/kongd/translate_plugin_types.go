@@ -1,6 +1,9 @@
 package kongd
 
-import "kong/internal/agentsvc"
+import (
+	"kong/internal/agentsvc"
+	"kong/internal/translate"
+)
 
 const TranslationPluginID = "translation"
 
@@ -39,18 +42,21 @@ type TranslationRetranslateInput struct {
 }
 
 type MeshTranslateInvokeInput struct {
-	Op       string `json:"op"` // "to_english" | "analyze_chinese"
-	Text     string `json:"text"`
-	Learning bool   `json:"learning,omitempty"`
+	Op          string                   `json:"op"` // "to_english" | "analyze_chinese"
+	Text        string                   `json:"text"`
+	Batch       []translate.BatchSegment `json:"batch,omitempty"`
+	ContextHint string                   `json:"context_hint,omitempty"`
+	Learning    bool                     `json:"learning,omitempty"`
 }
 
 type MeshTranslateInvokeOutput struct {
-	Translated     string                        `json:"translated,omitempty"`
-	ReadingText    string                        `json:"reading_text,omitempty"`
-	Phrases        []agentsvc.TranslationPhrase  `json:"phrases,omitempty"`
-	ProviderKey    string                        `json:"provider_key,omitempty"`
-	Model          string                        `json:"model,omitempty"`
-	ProviderNodeID string                        `json:"provider_node_id,omitempty"`
+	Translated      string                       `json:"translated,omitempty"`
+	BatchTranslated []string                     `json:"batch_translated,omitempty"`
+	ReadingText     string                       `json:"reading_text,omitempty"`
+	Phrases         []agentsvc.TranslationPhrase `json:"phrases,omitempty"`
+	ProviderKey     string                       `json:"provider_key,omitempty"`
+	Model           string                       `json:"model,omitempty"`
+	ProviderNodeID  string                       `json:"provider_node_id,omitempty"`
 }
 
 type SessionOverlayUpdatedEvent struct {

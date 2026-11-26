@@ -48,12 +48,51 @@ var (
 	reSessionRefBlock    = regexp.MustCompile(`(?s)<session_reference>.*?</session_reference>`)
 )
 
+type maskOptions struct {
+	ProtectPathsAndMentions bool
+	ProtectQuotedLiterals   bool
+}
+
+var (
+	promptMaskOptions = maskOptions{ProtectPathsAndMentions: true, ProtectQuotedLiterals: true}
+	quoteMaskOptions  = maskOptions{ProtectPathsAndMentions: true, ProtectQuotedLiterals: false}
+)
+
+func maskOptionsForSegment(isQuote bool) maskOptions {
+	if isQuote {
+		return quoteMaskOptions
+	}
+	return promptMaskOptions
+}
+
+// BatchSegment describes one text unit in a packed multi-segment translation call.
+type BatchSegment struct {
+	Text    string `json:"text"`
+	IsQuote bool   `json:"is_quote,omitempty"`
+}
+
+// PackedBatch holds a single MaskedText combining multiple segments separated by
+// indexed protected markers so a single LLM call translates all segments in context.
+type PackedBatch struct {
+	Masked     MaskedText
+	Separators []string
+	Count      int
+}
+
 // MaskProtected replaces fenced/indented code, inline code, URLs, Markdown link
 // destinations, file paths, @mentions, $skills/$ENV, and explicitly quoted Chinese
 // literals with unique opaque KONG_TR_<nonce>_<index>_END markers.
 func MaskProtected(text string) MaskedText {
+	return maskProtectedWithOptions(text, promptMaskOptions)
+}
+
+func maskProtectedWithOptions(text string, opts maskOptions) MaskedText {
 	prefix := newMarkerPrefix()
-	spans := collectProtectedSpans(text, true)
+	return maskIntoPrefix(prefix, 0, text, opts)
+}
+
+func maskIntoPrefix(prefix string, startIdx int, text string, opts maskOptions) MaskedText {
+	spans := collectProtectedSpans(text, opts)
 	if len(spans) == 0 {
 		return MaskedText{Prefix: prefix, Text: text}
 	}
@@ -64,7 +103,7 @@ func MaskProtected(text string) MaskedText {
 	cursor := 0
 	for _, sp := range merged {
 		b.WriteString(text[cursor:sp.start])
-		marker := fmt.Sprintf("%s%d_END", prefix, len(values))
+		marker := fmt.Sprintf("%s%d_END", prefix, startIdx+len(values))
 		values = append(values, MaskedSpan{
 			Marker: marker,
 			Value:  text[sp.start:sp.end],
@@ -78,6 +117,75 @@ func MaskProtected(text string) MaskedText {
 		Text:   b.String(),
 		Values: values,
 	}
+}
+
+// PackBatchForEnglish combines multiple segments into one MaskedText separated by
+// distinct protected markers so the translator sees all segments together in one request.
+func PackBatchForEnglish(segs []BatchSegment) PackedBatch {
+	prefix := newMarkerPrefix()
+	if len(segs) == 0 {
+		return PackedBatch{Masked: MaskedText{Prefix: prefix}}
+	}
+	var b strings.Builder
+	var allValues []MaskedSpan
+	seps := make([]string, 0, max(0, len(segs)-1))
+	nonce := strings.TrimPrefix(prefix, "KONG_TR_")
+	for i, seg := range segs {
+		if i > 0 {
+			sepVal := fmt.Sprintf("\x00KONG_BATCH_SEP_%s%d\x00", nonce, i-1)
+			sepMarker := fmt.Sprintf("%s%d_END", prefix, len(allValues))
+			allValues = append(allValues, MaskedSpan{
+				Marker: sepMarker,
+				Value:  sepVal,
+			})
+			seps = append(seps, sepVal)
+			b.WriteString("\n\n")
+			b.WriteString(sepMarker)
+			b.WriteString("\n\n")
+		}
+		sub := maskIntoPrefix(prefix, len(allValues), seg.Text, maskOptionsForSegment(seg.IsQuote))
+		allValues = append(allValues, sub.Values...)
+		b.WriteString(sub.Text)
+	}
+	return PackedBatch{
+		Masked: MaskedText{
+			Prefix: prefix,
+			Text:   b.String(),
+			Values: allValues,
+		},
+		Separators: seps,
+		Count:      len(segs),
+	}
+}
+
+// Unpack restores all protected markers and splits the translated output back into
+// its original segment order, failing closed if any marker or separator was altered.
+func (p PackedBatch) Unpack(output string) ([]string, error) {
+	if p.Count == 0 {
+		return nil, nil
+	}
+	restored, err := p.Masked.Restore(output)
+	if err != nil {
+		return nil, err
+	}
+	if p.Count == 1 {
+		return []string{restored}, nil
+	}
+	out := make([]string, 0, p.Count)
+	rem := restored
+	for _, sep := range p.Separators {
+		idx := strings.Index(rem, sep)
+		if idx < 0 {
+			return nil, errors.New("batch translation reordered or dropped section separator")
+		}
+		out = append(out, strings.TrimSpace(rem[:idx]))
+		rem = rem[idx+len(sep):]
+	}
+	out = append(out, strings.TrimSpace(rem))
+	if len(out) != p.Count {
+		return nil, errors.New("batch translation segment count mismatch")
+	}
+	return out, nil
 }
 
 // Restore replaces every marker with its exact original value, failing closed if
@@ -134,7 +242,26 @@ func newMarkerPrefix() string {
 	return "KONG_TR_" + strings.ToUpper(hex.EncodeToString(buf[:])) + "_"
 }
 
-func collectProtectedSpans(text string, includePathsAndQuotes bool) []byteSpan {
+func hasProseOutsideSpans(text string, merged []byteSpan) bool {
+	hasLetterOrHan := func(s string) bool {
+		for _, r := range s {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || unicode.Is(unicode.Han, r) {
+				return true
+			}
+		}
+		return false
+	}
+	cursor := 0
+	for _, sp := range merged {
+		if hasLetterOrHan(text[cursor:sp.start]) {
+			return true
+		}
+		cursor = sp.end
+	}
+	return hasLetterOrHan(text[cursor:])
+}
+
+func collectProtectedSpans(text string, opts maskOptions) []byteSpan {
 	var codeSpans []byteSpan
 	fenced := findFencedCodeBlocks(text)
 	codeSpans = append(codeSpans, fenced...)
@@ -159,7 +286,7 @@ func collectProtectedSpans(text string, includePathsAndQuotes bool) []byteSpan {
 	for _, loc := range reSessionRefBlock.FindAllStringIndex(text, -1) {
 		spans = append(spans, byteSpan{start: loc[0], end: loc[1]})
 	}
-	if includePathsAndQuotes {
+	if opts.ProtectPathsAndMentions {
 		for _, re := range []*regexp.Regexp{reAtMention, reDollarRef, reAbsRelPath, reRepoFilePath} {
 			for _, sub := range re.FindAllStringSubmatchIndex(text, -1) {
 				if len(sub) >= 4 && sub[2] >= 0 && sub[3] > sub[2] {
@@ -167,8 +294,13 @@ func collectProtectedSpans(text string, includePathsAndQuotes bool) []byteSpan {
 				}
 			}
 		}
+	}
+	if opts.ProtectQuotedLiterals {
 		// Match quoted Chinese literals strictly within prose gaps outside fenced/indented/inline code spans,
 		// so an unmatched quote inside a code span can never absorb prose across code boundaries.
+		// Only protect quoted Chinese literals when there is surrounding prose outside the quote; if the
+		// entire message is wrapped in quotes (e.g. “好”), translate it rather than masking 100% of the input.
+		var quoteSpans []byteSpan
 		cursor := 0
 		scanQuotes := func(segStart, segEnd int) {
 			if segEnd <= segStart {
@@ -177,7 +309,7 @@ func collectProtectedSpans(text string, includePathsAndQuotes bool) []byteSpan {
 			seg := text[segStart:segEnd]
 			for _, loc := range reQuotedLit.FindAllStringIndex(seg, -1) {
 				if HasHan(seg[loc[0]:loc[1]]) {
-					spans = append(spans, byteSpan{start: segStart + loc[0], end: segStart + loc[1]})
+					quoteSpans = append(quoteSpans, byteSpan{start: segStart + loc[0], end: segStart + loc[1]})
 				}
 			}
 		}
@@ -186,6 +318,12 @@ func collectProtectedSpans(text string, includePathsAndQuotes bool) []byteSpan {
 			cursor = cs.end
 		}
 		scanQuotes(cursor, len(text))
+		if len(quoteSpans) > 0 {
+			combined := mergeSpans(append(append([]byteSpan(nil), spans...), quoteSpans...))
+			if hasProseOutsideSpans(text, combined) {
+				spans = append(spans, quoteSpans...)
+			}
+		}
 	}
 	return spans
 }
@@ -406,6 +544,16 @@ func mergeSpans(spans []byteSpan) []byteSpan {
 func HasHan(s string) bool {
 	for _, r := range s {
 		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasLatinLetter reports whether s contains at least one ASCII Latin letter.
+func HasLatinLetter(s string) bool {
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
 			return true
 		}
 	}

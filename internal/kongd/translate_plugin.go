@@ -62,9 +62,24 @@ func (tp *translatePlugin) enabledFor(sessionID, engine string) bool {
 		return false
 	}
 	sid := strings.TrimSpace(sessionID)
+	if idx := strings.LastIndexByte(sid, '/'); idx >= 0 && idx < len(sid)-1 {
+		sid = sid[idx+1:]
+	}
 	if sid != "" && len(mp.SessionOverrides) > 0 {
-		for _, candidate := range []string{sid, "local/" + sid, tp.server.hostID + "/" + sid} {
+		for _, candidate := range []string{
+			sid,
+			"@" + tp.server.hostID + "/" + sid,
+			tp.server.hostID + "/" + sid,
+			"local/" + sid,
+			"@local/" + sid,
+		} {
 			if v, ok := mp.SessionOverrides[candidate]; ok {
+				return v
+			}
+		}
+		suffix := "/" + sid
+		for k, v := range mp.SessionOverrides {
+			if strings.HasSuffix(k, suffix) {
 				return v
 			}
 		}
@@ -142,77 +157,25 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 	mp := tp.server.MeshProfileSnapshot().Translation
 	nc := tp.server.RedactedNodeConfig().Translation
 
-	translateChunk := func(src string) (string, string, error) {
-		var outEN, pKey string
-		var tErr error
-		if nc.Enabled {
-			outEN, pKey, tErr = tp.translateInputLocal(ctx, mp.LearningEnabled, src)
-		}
-		if outEN == "" && tp.server.peerHub != nil {
-			if peerRes, bErr := tp.invokeBorrow(ctx, MeshTranslateInvokeInput{
-				Op:       "to_english",
-				Text:     src,
-				Learning: mp.LearningEnabled,
-			}); bErr == nil && strings.TrimSpace(peerRes.Translated) != "" {
-				outEN = peerRes.Translated
-				pKey = peerRes.ProviderKey
-				tErr = nil
-			}
-		}
-		if tErr != nil || strings.TrimSpace(outEN) == "" {
-			if tErr == nil {
-				tErr = errors.New("empty translation")
-			}
-			return "", "", tErr
-		}
-		return outEN, pKey, nil
+	body, entries, hasCitations := citation.SplitProviderBlock(prompt)
+	if !hasCitations && len(citation.Collect(prompt)) > 0 {
+		body, entries, hasCitations = citation.SplitProviderBlock(citation.ExpandForProvider(prompt))
 	}
 
 	var sentEN, provKey string
-	if body, entries, hasCitations := citation.SplitProviderBlock(prompt); hasCitations {
-		needBody := translate.ShouldTranslateInput(body)
-		needComments := false
-		for _, entry := range entries {
-			if entry.Citation.Comment != nil && translate.ShouldTranslateInput(*entry.Citation.Comment) {
-				needComments = true
-				break
-			}
-		}
-		if !needBody && !needComments {
+	if hasCitations {
+		var ok bool
+		sentEN, provKey, ok = tp.translateCitationPrompt(ctx, nc.Enabled, mp.LearningEnabled, body, entries)
+		if !ok {
 			return prompt, false
 		}
-		newBody := body
-		if needBody {
-			bEN, pk, err := translateChunk(body)
-			if err != nil {
-				return prompt, false
-			}
-			newBody = bEN
-			provKey = pk
-		}
-		if needComments {
-			for i := range entries {
-				if entries[i].Citation.Comment == nil || !translate.ShouldTranslateInput(*entries[i].Citation.Comment) {
-					continue
-				}
-				cEN, pk, err := translateChunk(*entries[i].Citation.Comment)
-				if err != nil {
-					return prompt, false
-				}
-				entries[i].Citation.Comment = &cEN
-				if provKey == "" {
-					provKey = pk
-				}
-			}
-		}
-		sentEN = citation.FormatProviderBlock(newBody, entries)
 	} else {
 		if !translate.ShouldTranslateInput(prompt) {
 			return prompt, false
 		}
 		var err error
-		sentEN, provKey, err = translateChunk(prompt)
-		if err != nil || strings.TrimSpace(sentEN) == "" {
+		sentEN, provKey, err = tp.translateSingleSegment(ctx, nc.Enabled, mp.LearningEnabled, translate.BatchSegment{Text: prompt}, "")
+		if err != nil {
 			// Graceful degradation: never block sending a user turn when all gateways are offline.
 			return prompt, false
 		}
@@ -234,19 +197,277 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 	return sentEN, true
 }
 
-func (tp *translatePlugin) translateInputLocal(ctx context.Context, learning bool, prompt string) (string, string, error) {
+func (tp *translatePlugin) translateCitationPrompt(
+	ctx context.Context,
+	localEnabled, learning bool,
+	body string,
+	entries []citation.ProviderEntry,
+) (string, string, bool) {
+	needBody := translate.ShouldTranslateInput(body)
+	needText := make([]bool, len(entries))
+	needComment := make([]bool, len(entries))
+	anyNeed := needBody
+	for i, entry := range entries {
+		if translate.ShouldTranslateQuote(entry.Citation.Text) {
+			needText[i] = true
+			anyNeed = true
+		}
+		if entry.Citation.Comment != nil && translate.ShouldTranslateComment(*entry.Citation.Comment) {
+			needComment[i] = true
+			anyNeed = true
+		}
+	}
+	if !anyNeed {
+		return "", "", false
+	}
+
+	// Collect read-only reference snippets from already-English quotes so comment/body
+	// translation understands what pronouns like “这个” refer to without re-translating the quote.
+	var hintParts []string
+	hintRunes := 0
+	for i, entry := range entries {
+		if needText[i] || (!needComment[i] && !needBody) {
+			continue
+		}
+		q := strings.TrimSpace(entry.Citation.Text)
+		if q == "" {
+			continue
+		}
+		r := []rune(q)
+		if len(r) > 600 {
+			q = string(r[:600]) + "…"
+			r = []rune(q)
+		}
+		if hintRunes+len(r) > 1800 {
+			break
+		}
+		hintParts = append(hintParts, "["+entry.ID+"]: "+q)
+		hintRunes += len(r)
+	}
+	contextHint := strings.Join(hintParts, "\n")
+
+	// Reserve budget for user comments + body first, then pack fitting citation.text excerpts
+	// into the same single batch call; any oversize citation.text runs separately.
+	const maxBatchBudgetRunes = 60_000
+	reservedRunes := 0
+	if needBody {
+		reservedRunes += len([]rune(body))
+	}
+	for i, entry := range entries {
+		if needComment[i] && entry.Citation.Comment != nil {
+			reservedRunes += len([]rune(*entry.Citation.Comment))
+		}
+	}
+
+	type batchTarget struct {
+		kind     string // "quote_text" | "quote_comment" | "body"
+		entryIdx int
+		seg      translate.BatchSegment
+	}
+	var primary []batchTarget
+	var overflowQuotes []int
+	usedQuoteRunes := 0
+	for i, entry := range entries {
+		if needText[i] {
+			qLen := len([]rune(entry.Citation.Text))
+			if reservedRunes+usedQuoteRunes+qLen <= maxBatchBudgetRunes {
+				primary = append(primary, batchTarget{
+					kind:     "quote_text",
+					entryIdx: i,
+					seg:      translate.BatchSegment{Text: entry.Citation.Text, IsQuote: true},
+				})
+				usedQuoteRunes += qLen
+			} else {
+				overflowQuotes = append(overflowQuotes, i)
+			}
+		}
+		if needComment[i] && entry.Citation.Comment != nil {
+			primary = append(primary, batchTarget{
+				kind:     "quote_comment",
+				entryIdx: i,
+				seg:      translate.BatchSegment{Text: *entry.Citation.Comment},
+			})
+		}
+	}
+	if needBody {
+		primary = append(primary, batchTarget{
+			kind: "body",
+			seg:  translate.BatchSegment{Text: body},
+		})
+	}
+
+	var provKey string
+	newBody := body
+	if len(primary) > 0 {
+		segs := make([]translate.BatchSegment, len(primary))
+		for i, t := range primary {
+			segs[i] = t.seg
+		}
+		outs, pk, err := tp.translateSegmentsWithFallback(ctx, localEnabled, learning, segs, contextHint)
+		if err != nil {
+			return "", "", false
+		}
+		provKey = pk
+		for i, t := range primary {
+			switch t.kind {
+			case "quote_text":
+				entries[t.entryIdx].Citation.Text = outs[i]
+			case "quote_comment":
+				val := outs[i]
+				entries[t.entryIdx].Citation.Comment = &val
+			case "body":
+				newBody = outs[i]
+			}
+		}
+	}
+	for _, idx := range overflowQuotes {
+		qEN, pk, err := tp.translateSingleSegment(ctx, localEnabled, learning, translate.BatchSegment{
+			Text:    entries[idx].Citation.Text,
+			IsQuote: true,
+		}, "")
+		if err != nil {
+			// Keep body/comment translations even if an oversize quote fails; only abort if nothing translated yet.
+			if provKey == "" {
+				return "", "", false
+			}
+			continue
+		}
+		entries[idx].Citation.Text = qEN
+		if provKey == "" {
+			provKey = pk
+		}
+	}
+
+	// Strip Chinese UI disambiguation anchors from the provider payload so residual
+	// Chinese context never nudges the assistant back into replying in Chinese.
+	for i := range entries {
+		if translate.HasHan(entries[i].Citation.Prefix) {
+			entries[i].Citation.Prefix = ""
+		}
+		if translate.HasHan(entries[i].Citation.Suffix) {
+			entries[i].Citation.Suffix = ""
+		}
+	}
+	return citation.FormatProviderBlock(newBody, entries), provKey, true
+}
+
+func (tp *translatePlugin) translateSingleSegment(
+	ctx context.Context,
+	localEnabled, learning bool,
+	seg translate.BatchSegment,
+	contextHint string,
+) (string, string, error) {
+	outs, pk, err := tp.translateSegments(ctx, localEnabled, learning, []translate.BatchSegment{seg}, contextHint)
+	if err != nil || len(outs) != 1 || strings.TrimSpace(outs[0]) == "" {
+		if err == nil {
+			err = errors.New("empty translation")
+		}
+		return "", "", err
+	}
+	return outs[0], pk, nil
+}
+
+func (tp *translatePlugin) translateSegmentsWithFallback(
+	ctx context.Context,
+	localEnabled, learning bool,
+	segs []translate.BatchSegment,
+	contextHint string,
+) ([]string, string, error) {
+	outs, pk, err := tp.translateSegments(ctx, localEnabled, learning, segs, contextHint)
+	if err == nil && len(outs) == len(segs) {
+		return outs, pk, nil
+	}
+	if len(segs) <= 1 {
+		return nil, "", err
+	}
+	// If a multi-segment batch failed due to section-marker formatting on a small model,
+	// automatically retry each segment individually before giving up.
+	fallbackOuts := make([]string, len(segs))
+	var provKey string
+	for i, seg := range segs {
+		out, spk, sErr := tp.translateSingleSegment(ctx, localEnabled, learning, seg, contextHint)
+		if sErr != nil {
+			return nil, "", sErr
+		}
+		fallbackOuts[i] = out
+		if provKey == "" {
+			provKey = spk
+		}
+	}
+	return fallbackOuts, provKey, nil
+}
+
+func (tp *translatePlugin) translateSegments(
+	ctx context.Context,
+	localEnabled, learning bool,
+	segs []translate.BatchSegment,
+	contextHint string,
+) ([]string, string, error) {
+	if len(segs) == 0 {
+		return nil, "", nil
+	}
+	var tErr error
+	if localEnabled {
+		outs, pk, err := tp.translateBatchLocal(ctx, learning, segs, contextHint)
+		if err == nil && len(outs) == len(segs) {
+			return outs, pk, nil
+		}
+		tErr = err
+	}
+	if tp.server.peerHub != nil {
+		fallbackText := segs[0].Text
+		var packed translate.PackedBatch
+		if len(segs) > 1 {
+			packed = translate.PackBatchForEnglish(segs)
+			fallbackText = packed.Masked.Text
+		}
+		peerRes, bErr := tp.invokeBorrow(ctx, MeshTranslateInvokeInput{
+			Op:          "to_english",
+			Text:        fallbackText,
+			Batch:       segs,
+			ContextHint: contextHint,
+			Learning:    learning,
+		})
+		if bErr == nil {
+			if len(peerRes.BatchTranslated) == len(segs) {
+				return peerRes.BatchTranslated, peerRes.ProviderKey, nil
+			}
+			if strings.TrimSpace(peerRes.Translated) != "" {
+				if len(segs) == 1 {
+					return []string{peerRes.Translated}, peerRes.ProviderKey, nil
+				}
+				if unpacked, uErr := packed.Unpack(peerRes.Translated); uErr == nil && len(unpacked) == len(segs) {
+					return unpacked, peerRes.ProviderKey, nil
+				}
+			}
+		} else if tErr == nil {
+			tErr = bErr
+		}
+	}
+	if tErr == nil {
+		tErr = errors.New("empty translation")
+	}
+	return nil, "", tErr
+}
+
+func (tp *translatePlugin) translateBatchLocal(
+	ctx context.Context,
+	learning bool,
+	segs []translate.BatchSegment,
+	contextHint string,
+) ([]string, string, error) {
 	nc := tp.server.RedactedNodeConfig().Translation
 	cl, base, _ := tp.localClient("", "", "")
 	resolvedModel, err := cl.ResolveModel(ctx)
 	if err != nil {
-		return "", "", err
+		return nil, "", err
 	}
 	tp.cacheResolvedModel(base, nc.Model, resolvedModel)
-	sentEN, err := cl.TranslateToEnglish(ctx, prompt)
+	outs, err := cl.TranslateBatchToEnglish(ctx, segs, contextHint)
 	if err != nil {
-		return "", "", err
+		return nil, "", err
 	}
-	return sentEN, translate.ProviderKey(base, resolvedModel, learning), nil
+	return outs, translate.ProviderKey(base, resolvedModel, learning), nil
 }
 
 func (tp *translatePlugin) invokeBorrow(ctx context.Context, in MeshTranslateInvokeInput) (MeshTranslateInvokeOutput, error) {
@@ -575,6 +796,23 @@ func (s *Server) registerTranslationMethods() {
 
 		switch in.Op {
 		case "to_english":
+			if len(in.Batch) > 0 {
+				outs, err := cl.TranslateBatchToEnglish(ctx, in.Batch, in.ContextHint)
+				if err != nil {
+					return nil, NewAPIError(ErrCodeClientUnavailable, 502, err.Error())
+				}
+				first := ""
+				if len(outs) > 0 {
+					first = outs[0]
+				}
+				return MeshTranslateInvokeOutput{
+					Translated:      first,
+					BatchTranslated: outs,
+					ProviderKey:     provKey,
+					Model:           resolvedModel,
+					ProviderNodeID:  s.hostID,
+				}, nil
+			}
 			sentEN, err := cl.TranslateToEnglish(ctx, in.Text)
 			if err != nil {
 				return nil, NewAPIError(ErrCodeClientUnavailable, 502, err.Error())

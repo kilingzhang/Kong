@@ -113,6 +113,8 @@ func (a *app) renderAgentCitationCard(
 	blockID string,
 	pv *agentPaneView,
 	cit assistantCitation,
+	altCit *assistantCitation,
+	translatedQuote string,
 	translatedComment string,
 	key string,
 	sidebarPreview bool,
@@ -154,15 +156,29 @@ func (a *app) renderAgentCitationCard(
 					view = a.agent.ensurePaneView(blk.ID)
 				}
 			}
-			a.agentRevealCitation(c, blk, view, cit)
+			a.agentRevealCitation(c, blk, view, cit, altCit)
 		})
 		card.Children(func() {
-			quote := ui.RichText(c, assistantCitationCardSpans(cit, p, tones)...).
-				FontSize(max(11.5, a.contentFontSize()-1.5)).LineHeight(1.35).
-				MaxLines(2).Ellipsis("…").MinWidth(0).Shrink(1)
-			if sidebarPreview {
-				quote.SingleLine()
+			cleanTransQuote := strings.TrimSpace(assistantCitationFlatText(translatedQuote))
+			cleanOrigQuote := strings.TrimSpace(assistantCitationFlatText(cit.Text))
+			showTransQuote := !sidebarPreview && cleanTransQuote != "" && cleanTransQuote != cleanOrigQuote
+			if !showTransQuote {
+				quote := ui.RichText(c, assistantCitationCardSpans(cit, p, tones)...).
+					FontSize(max(11.5, a.contentFontSize()-1.5)).LineHeight(1.35).
+					MaxLines(2).Ellipsis("…").MinWidth(0).Shrink(1)
+				if sidebarPreview {
+					quote.SingleLine()
+				}
+				return
 			}
+			ui.Column(c).MinWidth(0).Shrink(1).Gap(3).Children(func() {
+				ui.RichText(c, assistantCitationCardSpans(cit, p, tones)...).
+					FontSize(max(11.5, a.contentFontSize()-1.5)).LineHeight(1.35).
+					MaxLines(2).Ellipsis("…").MinWidth(0)
+				ui.Text(c, tx.ChatTransEnglishPrefix()+" · "+cleanTransQuote).
+					FontSize(11).LineHeight(1.35).MaxLines(2).Ellipsis("…").
+					TextColor(tones.Tertiary).MinWidth(0)
+			})
 		})
 		if comment := assistantCitationComment(cit); comment != "" {
 			ui.Text(c, comment).
@@ -179,10 +195,15 @@ func (a *app) renderAgentCitationCard(
 
 func (a *app) renderAgentUserCitationBody(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blockID, key, text string, refs []agentPromptReference, item *agentRenderItem, sidebarPreview bool) {
 	pv := a.agent.panes[blockID]
-	var sentCitations []assistantCitationMatch
-	if !sidebarPreview && item != nil && a.prefs.Translation.ReadingMode != translationModeEnglish {
+	var altCitations []assistantCitationMatch
+	enOnly := a.prefs.Translation.ReadingMode == translationModeEnglish
+	if !sidebarPreview && item != nil {
 		if ov := a.itemTranslationOverlay(item); ov != nil && ov.OriginalText != "" {
-			sentCitations = collectAssistantCitations(restoreAssistantCitationsInPrompt(item.Text))
+			altSource := item.Text
+			if enOnly {
+				altSource = ov.OriginalText
+			}
+			altCitations = collectAssistantCitations(restoreAssistantCitationsInPrompt(altSource))
 		}
 	}
 	renderText := func(part string) {
@@ -221,15 +242,21 @@ func (a *app) renderAgentUserCitationBody(c *ui.Context, p uiPalette, tones agen
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 		} else {
+			transQuote := ""
 			transComment := ""
-			if citIdx < len(sentCitations) {
-				sc := sentCitations[citIdx].citation
-				if sc.MessageID == match.citation.MessageID && sc.Start == match.citation.Start && sc.End == match.citation.End {
-					transComment = assistantCitationComment(sc)
+			var altCit *assistantCitation
+			if citIdx < len(altCitations) {
+				alt := altCitations[citIdx].citation
+				if alt.MessageID == match.citation.MessageID && alt.Start == match.citation.Start && alt.End == match.citation.End {
+					altCit = &alt
+					if !enOnly {
+						transQuote = alt.Text
+						transComment = assistantCitationComment(alt)
+					}
 				}
 			}
 			citIdx++
-			card := a.renderAgentCitationCard(c, c.Theme(), p, tones, tx, blockID, pv, match.citation, transComment, refKey, sidebarPreview)
+			card := a.renderAgentCitationCard(c, c.Theme(), p, tones, tx, blockID, pv, match.citation, altCit, transQuote, transComment, refKey, sidebarPreview)
 			keepAgentPreviewControlInView(card, sidebarPreview)
 		}
 		cursor = match.end
@@ -281,7 +308,7 @@ func (a *app) renderAgentAssistantBody(
 					workbench.RenderMarkdown(c, text, mdOpts, false)
 				}
 			}
-			a.renderAgentCitationCard(c, t, p, tones, tx, blockID, pv, match.citation, "",
+			a.renderAgentCitationCard(c, t, p, tones, tx, blockID, pv, match.citation, nil, "", "",
 				fmt.Sprintf("%s-%d", agentItemKey(item), i), false)
 			cursor = match.end
 		}
@@ -295,9 +322,14 @@ func (a *app) renderAgentAssistantBody(
 	return body, false
 }
 
-func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView, cit assistantCitation) {
+func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView, cit assistantCitation, altCit *assistantCitation) {
 	if pv == nil {
 		return
+	}
+	var altCopy *assistantCitation
+	if altCit != nil {
+		cp := *altCit
+		altCopy = &cp
 	}
 	if cit.ThreadID != "" && blk != nil && cit.ThreadID != blk.SessionID {
 		if citSess, ok := a.agentFindSession(cit.ThreadID); ok && citSess.IsHiddenChild() {
@@ -314,7 +346,9 @@ func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView
 				sideBlockID = a.agentOpenSideChatPane(citSess.ID, parentBlockID)
 			}
 			if sideBlockID != "" {
-				a.agent.ensurePaneView(sideBlockID).citationPendingReveal = &cit
+				spv := a.agent.ensurePaneView(sideBlockID)
+				spv.citationPendingReveal = &cit
+				spv.citationPendingRevealAlt = altCopy
 				c.Invalidate()
 			}
 			return
@@ -322,12 +356,15 @@ func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView
 		if current, ok := a.agentFindSession(blk.SessionID); ok && current.IsHiddenChild() {
 			a.agentFocusSessionBlock(cit.ThreadID)
 			if targetBlockID := a.agentSideChatBlockFor(cit.ThreadID); targetBlockID != "" {
-				a.agent.ensurePaneView(targetBlockID).citationPendingReveal = &cit
+				tpv := a.agent.ensurePaneView(targetBlockID)
+				tpv.citationPendingReveal = &cit
+				tpv.citationPendingRevealAlt = altCopy
 				c.Invalidate()
 			}
 			return
 		}
 		pv.citationPendingReveal = &cit
+		pv.citationPendingRevealAlt = altCopy
 		a.switchBlockSessionWithDraftProject(blk, cit.ThreadID, "")
 		c.Invalidate()
 		return
@@ -335,10 +372,11 @@ func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView
 	rect, ok := pv.itemBounds[cit.MessageID]
 	if !ok || rect.H <= 0 {
 		pv.citationPendingReveal = &cit
+		pv.citationPendingRevealAlt = altCopy
 		c.Invalidate()
 		return
 	}
-	a.agentScrollToCitation(c, pv, rect, cit)
+	a.agentScrollToCitation(c, pv, rect, cit, altCopy)
 	c.Invalidate()
 }
 
@@ -348,12 +386,34 @@ const (
 	citationHighlightTime = 3 * time.Second
 )
 
-func (a *app) agentScrollToCitation(c *ui.Context, pv *agentPaneView, rect ui.Rect, cit assistantCitation) {
+func (a *app) agentScrollToCitation(c *ui.Context, pv *agentPaneView, rect ui.Rect, cit assistantCitation, altCit *assistantCitation) {
+	cands := []assistantCitation{cit}
+	if altCit != nil && altCit.MessageID == cit.MessageID &&
+		(altCit.Text != cit.Text || altCit.Prefix != cit.Prefix || altCit.Suffix != cit.Suffix) {
+		cands = append(cands, *altCit)
+	}
+	matchedCit := cit
+	var fallbackAlt *assistantCitation
+	if len(cands) > 1 {
+		cp := cands[1]
+		fallbackAlt = &cp
+	}
 	if chat := c.Resolve(pv.chatColHandle); chat.Valid() {
-		root := pv.citationMessageElementIDs[cit.MessageID]
-		if start, end, ok := findAssistantCitationRange(chat.SubtreeText(root), cit); ok {
-			if bounds, ok := chat.SubtreeRangeBounds(root, start, end); ok {
-				rect = bounds
+		roots := pv.citationMessageElementIDs[cit.MessageID]
+	searchLoop:
+		for idx, cand := range cands {
+			for _, root := range roots {
+				if start, end, ok := findAssistantCitationRange(chat.SubtreeText(root), cand); ok {
+					if bounds, ok := chat.SubtreeRangeBounds(root, start, end); ok {
+						rect = bounds
+						matchedCit = cand
+						if idx == 1 {
+							cp := cit
+							fallbackAlt = &cp
+						}
+						break searchLoop
+					}
+				}
 			}
 		}
 	}
@@ -365,19 +425,22 @@ func (a *app) agentScrollToCitation(c *ui.Context, pv *agentPaneView, rect ui.Re
 		glide = a.agentScrollGlideAnim()
 	}
 	pv.scroll.ScrollTo(0, target, glide)
-	pv.citationHighlight = cit
+	pv.citationHighlight = matchedCit
+	pv.citationHighlightAlt = fallbackAlt
 	pv.citationHighlightUntil = c.Now().Add(citationHighlightTime)
 	pv.pinnedBottom = false
 }
 
 func (a *app) renderAgentCitationHighlight(c *ui.Context, p uiPalette, pv *agentPaneView, messageID string, root uint64, el ui.Element) {
 	cit := pv.citationHighlight
+	altCit := pv.citationHighlightAlt
 	until := pv.citationHighlightUntil
 	comment := pv.citationComment
 	commenting := comment != nil && comment.citation.MessageID == messageID &&
 		(comment.citation.ThreadID == "" || comment.citation.ThreadID == pv.lastSessionID)
 	if commenting {
 		cit = comment.citation
+		altCit = nil
 	} else if cit.MessageID != messageID || !c.Now().Before(until) {
 		return
 	}
@@ -394,6 +457,9 @@ func (a *app) renderAgentCitationHighlight(c *ui.Context, p uiPalette, pv *agent
 			resolved = true
 			source := chat.SubtreeText(root)
 			start, end, ok := findAssistantCitationRange(source, cit)
+			if !ok && !commenting && altCit != nil && altCit.MessageID == messageID {
+				start, end, ok = findAssistantCitationRange(source, *altCit)
+			}
 			if commenting && comment.removeOnCancel {
 				// The active selection identifies its occurrence even in repeated text.
 				runes := []rune(source)
