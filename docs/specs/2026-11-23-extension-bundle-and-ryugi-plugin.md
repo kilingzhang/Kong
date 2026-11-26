@@ -247,6 +247,9 @@ flowchart TB
   "ui": {
     "default_surface": "right_panel_webview",
     "timeline_card_types": ["artifact_ready", "artifact_review_submitted"],
+    "sidebar_actions": [
+      {"id": "home", "label": "Ryugi", "icon": "ryugi", "route_kind": "hub"}
+    ],
     "settings_schema": [
       {
         "key": "skills_profile",
@@ -287,6 +290,36 @@ flowchart TB
 ```
 
 > **Note on `network.npm_registry`**: Out of respect for the upstream license prohibiting bundling proprietary `ryugi-artifacts` binaries inside the archive, `ryugi.cjs` fetches the matching `ryugi-artifacts` version from npm into `<StateDir>/extensions-data/ryugi/cache/` during installation or first `ryugi` invocation (installation supports a warm-up `ryugi --version` fetch so offline use works immediately after setup, with clear progress and error reporting).
+
+### 4.3 Standalone sidebar action
+
+An enabled desktop extension can declare a sidebar footer action in `ui.sidebar_actions`. The action opens the extension's page in a standalone window. The initial path is relative to the declared `hub` or `board` route. Omit `subpath` to open the route's root page. If the optional `icon` is absent or unrecognized, Kong uses the standard extension icon.
+
+```json
+{
+  "schema_version": 1,
+  "mechanism": "plugin",
+  "runtime": "bundle",
+  "id": "example",
+  "name": "Example",
+  "version": "1.0.0",
+  "publisher": {"id": "example", "name": "Example"},
+  "permissions": ["service.local_http"],
+  "service": {
+    "mode": "managed_unix",
+    "proxy_routes": {"hub": "/ext/example/hub/"}
+  },
+  "ui": {
+    "sidebar_actions": [
+      {"id": "home", "label": "Example", "route_kind": "hub", "subpath": "library/"}
+    ]
+  }
+}
+```
+
+The extension serves HTTP on `hub.sock` or `board.sock` inside its private `KONG_EXT_RUNTIME_DIR`. The extension starts its own service. Kong connects to its socket when a window opens. The local Kong client requests a short-lived `plugin.view_ticket` using `plugin_id` and `sidebar_action_id`. Kong resolves the declared page and checks the granted local HTTP permission. The client can open the window with no project or session selected.
+
+Ryugi uses Kong's managed Ryugi Hub in place of a Unix HTTP socket. Kong starts the Hub on first use and opens the global library at its root. When Ryugi needs an empty workspace to serve the page, Kong keeps that workspace in the extension's private data and omits it from the library's project lists. A running Hub with a mounted workspace is reused. Previously installed official Ryugi manifests receive the same action in the catalog without a reinstall.
 
 ---
 
