@@ -833,6 +833,101 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 	batch1SessionEventWait(t, evCh, func(e SessionEvent) bool { return e.Type == "thread_goal_cleared" })
 }
 
+func TestCodexGoalNotificationsIgnoredWhenCrossEngineSchedulerActive(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := &mockTransport{}
+	client := protocol.NewClient(tr)
+	proc := appserver.NewProcessFromClient(client)
+	m2BaseTransportHandlers(repoDir, tr, nil)
+
+	evCh := make(chan SessionEvent, 64)
+	svc, err := New(Options{
+		StateDir: filepath.Join(tmp, "state"),
+		OnSessionEvent: func(ev SessionEvent) {
+			evCh <- ev
+		},
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "/opt/homebrew/bin/codex", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	svc.RegisterSlashCommandHandler(func(context.Context, string, string, bool) (SlashCommandResult, error) {
+		return SlashCommandResult{}, nil
+	})
+
+	proj, _, err := svc.AddProject("GoalIgnore", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "Goal Guard", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurn(ctx, sess.ID, "go", "gpt-5.4", "medium"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
+		st.Schedulers.Goal = &GoalState{
+			Status:    "active",
+			Objective: "Archive entire site",
+			CreatedAt: 100,
+			UpdatedAt: 100,
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tr.emitNotify(ctx, "thread/goal/cleared", map[string]any{"threadId": "thr-m2"})
+	tr.emitNotify(ctx, "thread/goal/updated", map[string]any{
+		"threadId": "thr-m2",
+		"goal": map[string]any{
+			"createdAt": 1,
+			"objective": "Stale Codex Goal",
+			"status":    "paused",
+			"threadId":  "thr-m2",
+			"updatedAt": 2,
+		},
+	})
+
+	// Flush notification goroutine via an unrelated notification that is still forwarded.
+	tr.emitNotify(ctx, "turn/diff/updated", map[string]any{
+		"diff":     "diff --git a/x b/x",
+		"threadId": "thr-m2",
+		"turnId":   "turn-check",
+	})
+	batch1SessionEventWait(t, evCh, func(e SessionEvent) bool {
+		if e.Type == "thread_goal_cleared" || e.Type == "thread_goal_updated" {
+			t.Fatalf("unexpected Codex native goal event while cross-engine scheduler is active: %+v", e)
+		}
+		return e.Type == "turn_diff_updated"
+	})
+
+	gotSess, _, ok := svc.store.FindSession(sess.ID)
+	if !ok {
+		t.Fatal("session missing")
+	}
+	if gotSess.Schedulers.Goal == nil || gotSess.Schedulers.Goal.Objective != "Archive entire site" || gotSess.Schedulers.Goal.Status != "active" {
+		t.Fatalf("cross-engine goal state was overwritten by Codex notification: %+v", gotSess.Schedulers.Goal)
+	}
+	gotGoal, err := svc.GetThreadGoal(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotGoal == nil || gotGoal.Objective != "Archive entire site" {
+		t.Fatalf("GetThreadGoal did not return Kong scheduler goal: %+v", gotGoal)
+	}
+}
+
 func TestBatch1RollbackUsesThreadRevertOnModernCodex0169(t *testing.T) {
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")

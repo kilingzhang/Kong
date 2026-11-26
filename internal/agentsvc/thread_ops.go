@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -658,16 +659,55 @@ func (s *Service) MarkSessionRead(sessionID string) (Session, IndexSnapshot, err
 	return sess, s.withPendingCounts(snap), nil
 }
 
-// SyncExternalThreads fetches upstream Codex threads and imports any matching tracked project workspaces.
-func (s *Service) SyncExternalThreads(ctx context.Context, projectID string, includeArchived bool) (int, IndexSnapshot, error) {
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return 0, IndexSnapshot{}, err
+func existingNativeThreadSet(snap IndexSnapshot, engine string) map[string]bool {
+	normEngine := NormalizeEngine(engine)
+	existing := make(map[string]bool)
+	record := func(sessions []Session) {
+		for _, sess := range sessions {
+			if sess.EffectiveEngine() != normEngine {
+				continue
+			}
+			for _, pt := range sess.ProviderThreads {
+				if tid := strings.TrimSpace(pt.NativeThreadID); tid != "" {
+					existing[tid] = true
+				}
+			}
+			if tid := strings.TrimSpace(sess.ActiveNativeThreadID()); tid != "" {
+				existing[tid] = true
+			}
+		}
 	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
+	record(snap.Sessions)
+	record(snap.ArchivedSessions)
+	return existing
+}
 
-	snap := s.store.Snapshot()
+func threadIDFilterSet(threadIDs []string) (map[string]bool, bool) {
+	if threadIDs == nil {
+		return nil, false
+	}
+	out := make(map[string]bool, len(threadIDs))
+	for _, raw := range threadIDs {
+		if tid := strings.TrimSpace(raw); tid != "" {
+			out[tid] = true
+		}
+	}
+	return out, true
+}
+
+func sortExternalThreadCandidates(candidates []ExternalThreadCandidate) {
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].UpdatedAtMs != candidates[j].UpdatedAtMs {
+			return candidates[i].UpdatedAtMs > candidates[j].UpdatedAtMs
+		}
+		if candidates[i].CreatedAtMs != candidates[j].CreatedAtMs {
+			return candidates[i].CreatedAtMs > candidates[j].CreatedAtMs
+		}
+		return candidates[i].ThreadID < candidates[j].ThreadID
+	})
+}
+
+func externalTargetProjectsByPath(snap IndexSnapshot, projectID string) (map[string]Project, []Project, error) {
 	projByPath := make(map[string]Project, len(snap.Projects))
 	var targetProjects []Project
 	for _, p := range snap.Projects {
@@ -675,15 +715,143 @@ func (s *Service) SyncExternalThreads(ctx context.Context, projectID string, inc
 			continue
 		}
 		clean := filepath.Clean(p.RootPath)
-		if eval, eErr := filepath.EvalSymlinks(clean); eErr == nil {
-			clean = filepath.Clean(eval)
-		}
 		projByPath[clean] = p
+		if eval, eErr := filepath.EvalSymlinks(clean); eErr == nil {
+			projByPath[filepath.Clean(eval)] = p
+		}
 		targetProjects = append(targetProjects, p)
 	}
 	if projectID != "" && len(targetProjects) == 0 {
-		return 0, IndexSnapshot{}, ErrProjectNotFound
+		return nil, nil, ErrProjectNotFound
 	}
+	return projByPath, targetProjects, nil
+}
+
+// ListExternalThreads lists upstream Codex threads matching tracked project workspaces without importing them.
+func (s *Service) ListExternalThreads(ctx context.Context, projectID string, includeArchived bool) ([]ExternalThreadCandidate, error) {
+	proc, _, err := s.ensureProcess(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	snap := s.store.Snapshot()
+	projByPath, targetProjects, err := externalTargetProjectsByPath(snap, projectID)
+	if err != nil {
+		return nil, err
+	}
+	existing := existingNativeThreadSet(snap, EngineCodex)
+	seen := make(map[string]int)
+	var out []ExternalThreadCandidate
+
+	fetchScope := func(cwd *string, archived bool) error {
+		var cursor *string
+		for page := 0; page < 20; page++ {
+			params := protocol.ThreadListParams{
+				Cursor:   cursor,
+				Limit:    protocol.Ptr(uint32(50)),
+				Archived: protocol.Ptr(archived),
+			}
+			if cwd != nil {
+				params.Cwd = cwd
+			}
+			resp, err := proc.Client.Thread.List(rpcCtx, params)
+			if err != nil {
+				return err
+			}
+			for _, th := range resp.Data {
+				if extractParentThreadFromThread(th) != "" || isSubagentThreadSource(th) {
+					continue
+				}
+				cleanCwd := filepath.Clean(th.Cwd)
+				if eval, eErr := filepath.EvalSymlinks(cleanCwd); eErr == nil {
+					cleanCwd = filepath.Clean(eval)
+				}
+				if _, matched := projByPath[cleanCwd]; !matched {
+					continue
+				}
+				tid := strings.TrimSpace(th.ID)
+				if tid == "" {
+					continue
+				}
+				name := strings.TrimSpace(derefString(th.Name))
+				cand := ExternalThreadCandidate{
+					ThreadID:        tid,
+					Title:           firstNonEmptyString(name, th.Preview),
+					Preview:         strings.TrimSpace(th.Preview),
+					Model:           strings.TrimSpace(derefString(th.Model)),
+					CreatedAtMs:     unixSecOrMsToMs(th.CreatedAt),
+					UpdatedAtMs:     unixSecOrMsToMs(th.UpdatedAt),
+					Archived:        archived,
+					AlreadyImported: existing[tid],
+				}
+				if idx, dup := seen[tid]; dup {
+					if out[idx].Archived && !cand.Archived {
+						out[idx] = cand
+					}
+					continue
+				}
+				seen[tid] = len(out)
+				out = append(out, cand)
+			}
+			if resp.NextCursor == nil || *resp.NextCursor == "" {
+				break
+			}
+			cursor = resp.NextCursor
+		}
+		return nil
+	}
+
+	if projectID != "" {
+		cwd := targetProjects[0].RootPath
+		if err := fetchScope(&cwd, false); err != nil {
+			return nil, err
+		}
+		if includeArchived {
+			if err := fetchScope(&cwd, true); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		if err := fetchScope(nil, false); err != nil {
+			return nil, err
+		}
+		if includeArchived {
+			if err := fetchScope(nil, true); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	sortExternalThreadCandidates(out)
+	return out, nil
+}
+
+// SyncExternalThreads fetches upstream Codex threads and imports any matching tracked project workspaces.
+func (s *Service) SyncExternalThreads(ctx context.Context, projectID string, includeArchived bool) (int, IndexSnapshot, error) {
+	return s.SyncExternalThreadsSelected(ctx, projectID, includeArchived, nil)
+}
+
+// SyncExternalThreadsSelected imports upstream Codex threads matching tracked project workspaces,
+// optionally restricted to threadIDs when threadIDs is non-nil.
+func (s *Service) SyncExternalThreadsSelected(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, IndexSnapshot, error) {
+	snap := s.store.Snapshot()
+	projByPath, targetProjects, err := externalTargetProjectsByPath(snap, projectID)
+	if err != nil {
+		return 0, IndexSnapshot{}, err
+	}
+	filterSet, filtered := threadIDFilterSet(threadIDs)
+	if filtered && len(filterSet) == 0 {
+		return 0, s.Index(), nil
+	}
+
+	proc, _, err := s.ensureProcess(ctx)
+	if err != nil {
+		return 0, IndexSnapshot{}, err
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 
 	imported := 0
 	fetchScope := func(cwd *string, archived bool) error {
@@ -711,6 +879,9 @@ func (s *Service) SyncExternalThreads(ctx context.Context, projectID string, inc
 				}
 			}
 			for _, th := range parents {
+				if filtered && !filterSet[strings.TrimSpace(th.ID)] {
+					continue
+				}
 				cleanCwd := filepath.Clean(th.Cwd)
 				if eval, eErr := filepath.EvalSymlinks(cleanCwd); eErr == nil {
 					cleanCwd = filepath.Clean(eval)
@@ -743,6 +914,9 @@ func (s *Service) SyncExternalThreads(ctx context.Context, projectID string, inc
 			for _, th := range subagents {
 				parentThreadID := extractParentThreadFromThread(th)
 				if parentThreadID == "" {
+					continue
+				}
+				if filtered && !filterSet[parentThreadID] {
 					continue
 				}
 				parentSess, _, ok := s.store.FindSessionByThreadIDAny(parentThreadID)
@@ -944,7 +1118,7 @@ func (s *Service) GetThreadGoal(ctx context.Context, sessionID string) (*GoalSta
 		return nil, ErrSessionNotFound
 	}
 	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" || sess.EffectiveEngine() != EngineCodex {
+	if threadID == "" || sess.EffectiveEngine() != EngineCodex || s.hasRegisteredSlashHandlers() {
 		return cloneGoal(sess.Schedulers.Goal), nil
 	}
 	proc, _, err := s.ensureProcess(ctx)
@@ -972,7 +1146,7 @@ func (s *Service) setThreadGoal(ctx context.Context, opts ThreadGoalSetOptions, 
 	if !ok {
 		return nil, ErrSessionNotFound
 	}
-	if sess.EffectiveEngine() != EngineCodex {
+	if sess.EffectiveEngine() != EngineCodex || s.hasRegisteredSlashHandlers() {
 		nowMs := time.Now().UnixMilli()
 		next := sess.Schedulers.Goal.Clone()
 		if next == nil {
@@ -1064,7 +1238,7 @@ func (s *Service) clearThreadGoal(ctx context.Context, sessionID string, emit bo
 		return ErrSessionNotFound
 	}
 	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" || sess.EffectiveEngine() != EngineCodex {
+	if threadID == "" || sess.EffectiveEngine() != EngineCodex || s.hasRegisteredSlashHandlers() {
 		s.applyGoalUpdate(sess.ID, threadID, nil, emit)
 		return nil
 	}

@@ -3500,10 +3500,6 @@ func (s *Service) runAntigravityPromptGoroutine(
 
 	finishCh := s.beginAntigravityTurnFinish(ts)
 	s.completeAntigravityTurn(ts, promptRes, promptErr, false, finishCh)
-	if ts.inactivityTimedOut.Load() && s.resourceTurnAllowed(ts.sessionID, "") {
-		// Recycle a wedged agy child process after an inactivity timeout so the next turn starts clean.
-		s.recycleAntigravityClientIf(client)
-	}
 }
 
 func antigravityAutoResumePrompt(outcome *usagesvc.AntigravityTurnErrorOutcome, isOutOfTurn bool) string {
@@ -4451,6 +4447,12 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 		return
 	}
 
+	if inactivityTimedOut && ts.client != nil {
+		// Recycle a wedged agy child process before scheduling post-turn continuations
+		// (such as Goal transient-fault recovery or Failover) so the next turn starts on a fresh client.
+		s.recycleAntigravityClientIf(ts.client)
+	}
+
 	if hasBgWork && turnStatus == "completed" && !superseded {
 		// Finite detached background tasks are still running and will wake this session up.
 		// Hold scheduler settlement and turn-cycle reset until the session truly finishes.
@@ -4575,9 +4577,6 @@ func (s *Service) runAntigravityOutOfTurnMonitor(
 					}
 					finishCh := s.beginAntigravityTurnFinish(ts)
 					s.completeAntigravityTurn(ts, agyPromptResult{}, errors.New("inactivity timeout"), false, finishCh)
-					if s.resourceTurnAllowed(ts.sessionID, "") {
-						s.recycleAntigravityClientIf(client)
-					}
 					return
 				}
 				resetTimer(agyOutOfTurnBusyRecheckInterval)

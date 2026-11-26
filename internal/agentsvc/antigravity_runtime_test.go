@@ -4662,6 +4662,131 @@ func TestAntigravityParityFixesWatchdogModeAndSubagentCorrelation(t *testing.T) 
 	}
 }
 
+func TestAntigravityInactivityTimeoutRecyclesClientBeforeGoalContinuation(t *testing.T) {
+	prevTimeout := agyPromptInactivityTimeout
+	prevInterval := agyPromptInactivityCheckInterval
+	agyPromptInactivityTimeout = 120 * time.Millisecond
+	agyPromptInactivityCheckInterval = 20 * time.Millisecond
+	defer func() {
+		agyPromptInactivityTimeout = prevTimeout
+		agyPromptInactivityCheckInterval = prevInterval
+	}()
+
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyWatchdogGoalContinueTest",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var conns []*mockACPPeerConn
+	var prompts []string
+	peer.mu.Lock()
+	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, blocks []map[string]any) (string, error) {
+		mu.Lock()
+		conns = append(conns, c)
+		turnIdx := len(conns)
+		var turnText strings.Builder
+		for _, b := range blocks {
+			if txt, ok := b["text"].(string); ok && txt != "" {
+				turnText.WriteString(txt)
+			}
+		}
+		prompts = append(prompts, turnText.String())
+		mu.Unlock()
+		if turnIdx == 1 {
+			// Wedge turn 1 so the inactivity watchdog cancels it.
+			time.Sleep(500 * time.Millisecond)
+			return "end_turn", nil
+		}
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Resumed and completed."},
+		})
+		return "end_turn", nil
+	}
+	peer.mu.Unlock()
+
+	goalMod := &stubSchedulerModule{
+		id:    "goal",
+		order: OrderGoal,
+		settledFn: func(_ context.Context, _ *Session, outcome TurnOutcome) (SettledAction, error) {
+			if outcome.Status == "failed" && outcome.IsTransientFault {
+				return SettledAction{
+					Kind:          SettledContinueTurn,
+					Tier:          TierStopGuard,
+					GuardPriority: GuardPriorityGoal,
+					GuardKey:      "goal",
+					StateSeq:      1,
+					NextPrompt:    "Resume after timeout",
+				}, nil
+			}
+			return SettledAction{Kind: SettledLetRest}, nil
+		},
+	}
+	hc := NewHookChain(svc.ProfileRegistry())
+	hc.Register(goalMod)
+	svc.SetHookChain(hc)
+
+	proj, _, err := svc.AddProject("WatchdogGoalRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    EngineAntigravity,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
+		st.Schedulers.Goal = &GoalState{Status: "active", Objective: "Finish archive"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start archive", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(conns)
+		mu.Unlock()
+		cur, _, _ := svc.store.FindSession(sess.ID)
+		if n >= 2 && cur.Status == "idle" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	cur, _, _ := svc.store.FindSession(sess.ID)
+	mu.Lock()
+	gotConns := append([]*mockACPPeerConn(nil), conns...)
+	gotPrompts := append([]string(nil), prompts...)
+	mu.Unlock()
+	if cur.Status != "idle" || cur.LastError != "" {
+		t.Fatalf("expected goal continuation to complete cleanly on fresh client, got status=%q err=%q turns=%d", cur.Status, cur.LastError, len(gotConns))
+	}
+	if len(gotConns) < 2 {
+		t.Fatalf("expected 2 turns (timed-out + auto-continued), got %d", len(gotConns))
+	}
+	if gotConns[0] == gotConns[1] {
+		t.Fatal("expected wedged ACP client to be recycled BEFORE continuation turn started")
+	}
+	if len(gotPrompts) < 2 || !strings.Contains(gotPrompts[1], "Resume after timeout") {
+		t.Fatalf("expected continuation prompt on turn 2, got %#v", gotPrompts)
+	}
+	if cur.Schedulers.Goal == nil || cur.Schedulers.Goal.Status != "active" {
+		t.Fatalf("expected goal to remain active, got %+v", cur.Schedulers.Goal)
+	}
+}
+
 func TestAntigravityQueuedTurnWaitsForBackgroundTaskAndDBBusyWakeup(t *testing.T) {
 	prevPost := agyOutOfTurnPostAnswerSettleDelay
 	prevNoAns := agyOutOfTurnNoAnswerSettleDelay

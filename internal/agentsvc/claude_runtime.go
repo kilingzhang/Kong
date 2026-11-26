@@ -1522,11 +1522,13 @@ func (s *Service) applyClaudeRewind(ctx context.Context, sess Session, hist pers
 	return s.hydrateClaudeSession(ctx, sess)
 }
 
-// SyncExternalClaudeThreads imports Claude Code CLI sessions from `<CLAUDE_CONFIG_DIR>/projects/`
-// that match tracked Kong project workspaces (or one specific projectID).
-func (s *Service) SyncExternalClaudeThreads(ctx context.Context, projectID string, _ bool) (int, IndexSnapshot, error) {
-	_ = ctx
-	snap := s.store.Snapshot()
+type externalClaudeScanEntry struct {
+	project Project
+	instID  string
+	summary ExternalClaudeThreadSummary
+}
+
+func (s *Service) collectExternalClaudeThreads(snap IndexSnapshot, projectID string) []externalClaudeScanEntry {
 	projects := snap.Projects
 	if pid := strings.TrimSpace(projectID); pid != "" {
 		var filtered []Project
@@ -1539,24 +1541,7 @@ func (s *Service) SyncExternalClaudeThreads(ctx context.Context, projectID strin
 		projects = filtered
 	}
 	if len(projects) == 0 {
-		return 0, s.withPendingCounts(snap), nil
-	}
-
-	// Check BOTH active and archived sessions so archived imported Claude sessions are never re-imported as duplicates.
-	existingByNative := make(map[string]bool)
-	for _, sess := range snap.Sessions {
-		if sess.EffectiveEngine() == EngineClaude {
-			if tid := strings.TrimSpace(sess.ActiveNativeThreadID()); tid != "" {
-				existingByNative[tid] = true
-			}
-		}
-	}
-	for _, sess := range snap.ArchivedSessions {
-		if sess.EffectiveEngine() == EngineClaude {
-			if tid := strings.TrimSpace(sess.ActiveNativeThreadID()); tid != "" {
-				existingByNative[tid] = true
-			}
-		}
+		return nil
 	}
 
 	cfgSnap := s.ClaudeConfigSnapshot()
@@ -1579,37 +1564,101 @@ func (s *Service) SyncExternalClaudeThreads(ctx context.Context, projectID strin
 		addHome(inst.ID, s.ResolveClaudeConfigDirForInstance(inst.ID))
 	}
 
-	imported := 0
+	seenIDs := make(map[string]bool)
+	var entries []externalClaudeScanEntry
 	for _, proj := range projects {
 		for _, home := range homes {
 			summaries := ListExternalClaudeTranscripts(home.dir, proj.RootPath)
 			for _, sum := range summaries {
-				if sum.SessionID == "" || existingByNative[sum.SessionID] {
+				sid := strings.TrimSpace(sum.SessionID)
+				if sid == "" || seenIDs[sid] {
 					continue
 				}
-				sess, _, err := s.store.CreateSessionWithOptions(CreateSessionOptions{
-					ProjectID:   proj.ID,
-					Title:       firstNonEmptyString(sum.Title, "Claude Code"),
-					Engine:      EngineClaude,
-					Model:       sum.Model,
-					RuntimeMode: RuntimeModeFullAccess,
+				seenIDs[sid] = true
+				entries = append(entries, externalClaudeScanEntry{
+					project: proj,
+					instID:  home.instID,
+					summary: sum,
 				})
-				if err != nil {
-					continue
-				}
-				nowMs := sum.UpdatedAtMs
-				if nowMs <= 0 {
-					nowMs = time.Now().UnixMilli()
-				}
-				_, _, _ = s.store.UpdateSession(sess.ID, func(st *Session) {
-					st.BindProviderThread(DriverClaude, home.instID, "", sum.SessionID, nowMs)
-					st.MessageCount = 1
-					st.UpdatedAt = nowMs
-				})
-				existingByNative[sum.SessionID] = true
-				imported++
 			}
 		}
+	}
+	return entries
+}
+
+// ListExternalClaudeThreads lists Claude Code CLI sessions matching tracked Kong project workspaces
+// without importing them.
+func (s *Service) ListExternalClaudeThreads(ctx context.Context, projectID string) ([]ExternalThreadCandidate, error) {
+	_ = ctx
+	snap := s.store.Snapshot()
+	existingByNative := existingNativeThreadSet(snap, EngineClaude)
+	entries := s.collectExternalClaudeThreads(snap, projectID)
+	out := make([]ExternalThreadCandidate, 0, len(entries))
+	for _, entry := range entries {
+		sum := entry.summary
+		out = append(out, ExternalThreadCandidate{
+			ThreadID:        strings.TrimSpace(sum.SessionID),
+			Title:           firstNonEmptyString(sum.Title, "Claude Code"),
+			Model:           strings.TrimSpace(sum.Model),
+			UpdatedAtMs:     sum.UpdatedAtMs,
+			AlreadyImported: existingByNative[strings.TrimSpace(sum.SessionID)],
+		})
+	}
+	sortExternalThreadCandidates(out)
+	return out, nil
+}
+
+// SyncExternalClaudeThreads imports Claude Code CLI sessions from `<CLAUDE_CONFIG_DIR>/projects/`
+// that match tracked Kong project workspaces (or one specific projectID).
+func (s *Service) SyncExternalClaudeThreads(ctx context.Context, projectID string, includeArchived bool) (int, IndexSnapshot, error) {
+	return s.SyncExternalClaudeThreadsSelected(ctx, projectID, includeArchived, nil)
+}
+
+// SyncExternalClaudeThreadsSelected imports Claude Code CLI sessions matching tracked project workspaces,
+// optionally restricted to threadIDs when threadIDs is non-nil.
+func (s *Service) SyncExternalClaudeThreadsSelected(ctx context.Context, projectID string, _ bool, threadIDs []string) (int, IndexSnapshot, error) {
+	_ = ctx
+	snap := s.store.Snapshot()
+	filterSet, filtered := threadIDFilterSet(threadIDs)
+	if filtered && len(filterSet) == 0 {
+		return 0, s.withPendingCounts(snap), nil
+	}
+
+	// Check BOTH active and archived sessions so archived imported Claude sessions are never re-imported as duplicates.
+	existingByNative := existingNativeThreadSet(snap, EngineClaude)
+	entries := s.collectExternalClaudeThreads(snap, projectID)
+
+	imported := 0
+	for _, entry := range entries {
+		sum := entry.summary
+		sid := strings.TrimSpace(sum.SessionID)
+		if sid == "" || existingByNative[sid] {
+			continue
+		}
+		if filtered && !filterSet[sid] {
+			continue
+		}
+		sess, _, err := s.store.CreateSessionWithOptions(CreateSessionOptions{
+			ProjectID:   entry.project.ID,
+			Title:       firstNonEmptyString(sum.Title, "Claude Code"),
+			Engine:      EngineClaude,
+			Model:       sum.Model,
+			RuntimeMode: RuntimeModeFullAccess,
+		})
+		if err != nil {
+			continue
+		}
+		nowMs := sum.UpdatedAtMs
+		if nowMs <= 0 {
+			nowMs = time.Now().UnixMilli()
+		}
+		_, _, _ = s.store.UpdateSession(sess.ID, func(st *Session) {
+			st.BindProviderThread(DriverClaude, entry.instID, "", sid, nowMs)
+			st.MessageCount = 1
+			st.UpdatedAt = nowMs
+		})
+		existingByNative[sid] = true
+		imported++
 	}
 	latest := s.store.Snapshot()
 	if imported > 0 {

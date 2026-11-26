@@ -1256,7 +1256,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		ok := s.agent.DismissSessionWarning(in.SessionID, in.Message)
 		return marshalResp(map[string]any{"ok": ok})
 
-	case "agent.threads.sync":
+	case "agent.threads.list_external":
 		var in struct {
 			ProjectID       string `json:"project_id"`
 			IncludeArchived bool   `json:"include_archived"`
@@ -1266,7 +1266,26 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 			}
 		}
-		imported, snap, err := s.agent.SyncExternalThreads(ctx, in.ProjectID, in.IncludeArchived)
+		threads, err := s.agent.ListExternalThreads(ctx, in.ProjectID, in.IncludeArchived)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"threads": threads,
+		})
+
+	case "agent.threads.sync":
+		var in struct {
+			ProjectID       string   `json:"project_id"`
+			IncludeArchived bool     `json:"include_archived"`
+			ThreadIDs       []string `json:"thread_ids"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		imported, snap, err := s.agent.SyncExternalThreadsSelected(ctx, in.ProjectID, in.IncludeArchived, in.ThreadIDs)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}

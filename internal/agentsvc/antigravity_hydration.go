@@ -844,27 +844,15 @@ func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist
 	return s.hydrateAntigravitySession(ctx, sess)
 }
 
-// SyncExternalAntigravityThreads discovers Antigravity conversations across ~/.gemini/antigravity* and imports matching workspaces.
-func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID string, includeArchived bool) (int, IndexSnapshot, error) {
-	_ = ctx
-	_ = includeArchived
+type matchedAntigravityParent struct {
+	project Project
+	summary usagesvc.AntigravityConversationSummary
+}
 
-	snap := s.store.Snapshot()
-	projByPath := make(map[string]Project, len(snap.Projects))
-	var targetProjects []Project
-	for _, p := range snap.Projects {
-		if projectID != "" && p.ID != projectID {
-			continue
-		}
-		clean := filepath.Clean(p.RootPath)
-		projByPath[clean] = p
-		if eval, eErr := filepath.EvalSymlinks(clean); eErr == nil {
-			projByPath[filepath.Clean(eval)] = p
-		}
-		targetProjects = append(targetProjects, p)
-	}
-	if projectID != "" && len(targetProjects) == 0 {
-		return 0, IndexSnapshot{}, ErrProjectNotFound
+func (s *Service) collectExternalAntigravityThreads(snap IndexSnapshot, projectID string) ([]matchedAntigravityParent, []usagesvc.AntigravityConversationSummary, error) {
+	projByPath, _, err := externalTargetProjectsByPath(snap, projectID)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	homeDir := s.kongCLIHomeDir
@@ -873,21 +861,16 @@ func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID 
 	}
 	summaries, err := usagesvc.ScanAntigravityConversationSummaries(s.stateDir, homeDir)
 	if err != nil {
-		return 0, s.Index(), err
+		return nil, nil, err
 	}
 
-	var parents []usagesvc.AntigravityConversationSummary
+	var parents []matchedAntigravityParent
 	var children []usagesvc.AntigravityConversationSummary
 	for _, sum := range summaries {
 		if sum.ParentConversationID != "" {
 			children = append(children, sum)
-		} else {
-			parents = append(parents, sum)
+			continue
 		}
-	}
-
-	imported := 0
-	for _, sum := range parents {
 		var matchedProj *Project
 		for _, wp := range sum.WorkspacePaths {
 			cleanWP := filepath.Clean(wp)
@@ -907,6 +890,83 @@ func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID 
 		if matchedProj == nil {
 			continue
 		}
+		parents = append(parents, matchedAntigravityParent{
+			project: *matchedProj,
+			summary: sum,
+		})
+	}
+	return parents, children, nil
+}
+
+// ListExternalAntigravityThreads lists Antigravity conversations matching tracked project workspaces without importing them.
+func (s *Service) ListExternalAntigravityThreads(ctx context.Context, projectID string, includeArchived bool) ([]ExternalThreadCandidate, error) {
+	_ = ctx
+	_ = includeArchived
+
+	snap := s.store.Snapshot()
+	parents, _, err := s.collectExternalAntigravityThreads(snap, projectID)
+	if err != nil {
+		return nil, err
+	}
+	existing := existingNativeThreadSet(snap, EngineAntigravity)
+	seen := make(map[string]bool, len(parents))
+	out := make([]ExternalThreadCandidate, 0, len(parents))
+	for _, item := range parents {
+		sum := item.summary
+		cid := strings.TrimSpace(sum.ConversationID)
+		if cid == "" || seen[cid] {
+			continue
+		}
+		seen[cid] = true
+		preview := strings.TrimSpace(unwrapAntigravityTranscriptUserText(sum.Preview))
+		title := firstNonEmptyString(sum.Title, deriveSessionTitle(preview), "Antigravity Session")
+		out = append(out, ExternalThreadCandidate{
+			ThreadID:        cid,
+			Title:           title,
+			Preview:         preview,
+			CreatedAtMs:     sum.CreatedAtMs,
+			UpdatedAtMs:     sum.LastModifiedMs,
+			AlreadyImported: existing[cid],
+		})
+	}
+	sortExternalThreadCandidates(out)
+	return out, nil
+}
+
+// SyncExternalAntigravityThreads discovers Antigravity conversations across ~/.gemini/antigravity* and imports matching workspaces.
+func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID string, includeArchived bool) (int, IndexSnapshot, error) {
+	return s.SyncExternalAntigravityThreadsSelected(ctx, projectID, includeArchived, nil)
+}
+
+// SyncExternalAntigravityThreadsSelected discovers Antigravity conversations across ~/.gemini/antigravity*
+// and imports matching workspaces, optionally restricted to threadIDs when threadIDs is non-nil.
+func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, IndexSnapshot, error) {
+	_ = ctx
+	_ = includeArchived
+
+	snap := s.store.Snapshot()
+	filterSet, filtered := threadIDFilterSet(threadIDs)
+	if filtered && len(filterSet) == 0 {
+		if _, _, err := externalTargetProjectsByPath(snap, projectID); err != nil {
+			return 0, IndexSnapshot{}, err
+		}
+		return 0, s.Index(), nil
+	}
+
+	parents, children, err := s.collectExternalAntigravityThreads(snap, projectID)
+	if err != nil {
+		if errors.Is(err, ErrProjectNotFound) {
+			return 0, IndexSnapshot{}, err
+		}
+		return 0, s.Index(), err
+	}
+
+	imported := 0
+	for _, item := range parents {
+		sum := item.summary
+		if filtered && !filterSet[strings.TrimSpace(sum.ConversationID)] {
+			continue
+		}
 		title := firstNonEmptyString(sum.Title, deriveSessionTitle(unwrapAntigravityTranscriptUserText(sum.Preview)), "Antigravity Session")
 		rec := ThreadImportRecord{
 			ThreadID:    sum.ConversationID,
@@ -916,7 +976,7 @@ func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID 
 			UpdatedAtMs: sum.LastModifiedMs,
 			Status:      "idle",
 		}
-		impSess, changed, iErr := s.store.ImportExternalThreadWithEngine(matchedProj.ID, rec, EngineAntigravity)
+		impSess, changed, iErr := s.store.ImportExternalThreadWithEngine(item.project.ID, rec, EngineAntigravity)
 		if iErr == nil {
 			if sum.AppDataDir != "" {
 				hist := s.loadAntigravitySessionData(impSess.ID)
@@ -933,6 +993,9 @@ func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID 
 	}
 
 	for _, ch := range children {
+		if filtered && !filterSet[strings.TrimSpace(ch.ParentConversationID)] {
+			continue
+		}
 		parentSess, _, ok := s.store.FindSessionByThreadIDAny(ch.ParentConversationID)
 		if !ok || parentSess.EffectiveEngine() != EngineAntigravity {
 			continue

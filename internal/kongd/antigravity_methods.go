@@ -74,7 +74,7 @@ func (s *Server) dispatchAntigravityMethod(ctx context.Context, _ *controlConn, 
 		}
 		return marshalResp(st)
 
-	case "antigravity.session.sync_external":
+	case "antigravity.session.list_external":
 		var in struct {
 			ProjectID       string `json:"project_id"`
 			IncludeArchived bool   `json:"include_archived"`
@@ -84,7 +84,26 @@ func (s *Server) dispatchAntigravityMethod(ctx context.Context, _ *controlConn, 
 				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 			}
 		}
-		imported, snap, err := s.agent.SyncExternalAntigravityThreads(ctx, in.ProjectID, in.IncludeArchived)
+		threads, err := s.agent.ListExternalAntigravityThreads(ctx, in.ProjectID, in.IncludeArchived)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"threads": threads,
+		})
+
+	case "antigravity.session.sync_external":
+		var in struct {
+			ProjectID       string   `json:"project_id"`
+			IncludeArchived bool     `json:"include_archived"`
+			ThreadIDs       []string `json:"thread_ids"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		imported, snap, err := s.agent.SyncExternalAntigravityThreadsSelected(ctx, in.ProjectID, in.IncludeArchived, in.ThreadIDs)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}

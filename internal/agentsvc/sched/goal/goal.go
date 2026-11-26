@@ -36,6 +36,11 @@ const (
 	EventKindGoalCompleted = "goal_completed"
 	EventKindPhaseHandoff  = "phase_handoff"
 
+	// MaxConsecutiveTransientFailures is the maximum number of consecutive non-rate-limit
+	// transient turn failures (e.g., inactivity timeout cancellation, transient upstream faults)
+	// that an active Goal automatically continues past before pausing.
+	MaxConsecutiveTransientFailures = 3
+
 	orchestratorPhaseExecute    = "execute"
 	orchestratorPhasePlanReview = "plan_review"
 )
@@ -119,10 +124,12 @@ type sessionTracker struct {
 	lastFingerprint string
 	hasEmitted      bool
 
-	activeTurnID        string
-	turnTokensAccounted int64
-	turnMaxTotalTokens  int64
-	lastReconciledKey   string
+	activeTurnID                 string
+	turnTokensAccounted          int64
+	turnMaxTotalTokens           int64
+	lastReconciledKey            string
+	consecutiveTransientFailures int
+	lastTransientFaultTurnID     string
 }
 
 // Module implements the built-in cross-engine Goal & budget SchedulerModule.
@@ -723,25 +730,49 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
 	}
 
-	// Pause cleanly if a turn failed without P1 failover recovery.
+	// Pause cleanly if a turn failed without P1 failover recovery, except for non-rate-limit
+	// transient faults (such as inactivity timeout cancellation) which keep the Goal active
+	// and automatically continue up to MaxConsecutiveTransientFailures times in a row.
+	transientFailureReason := ""
 	if strings.EqualFold(strings.TrimSpace(outcome.Status), "failed") {
 		reason := strings.TrimSpace(outcome.ErrorText)
 		if reason == "" {
 			reason = "turn failed"
 		}
-		targetStatus := StatusPaused
-		title := "Goal paused: turn failed"
 		if outcome.IsRateLimited {
-			targetStatus = StatusUsageLimited
-			title = "Goal paused: usage limit reached"
+			ev := m.pauseForReason(s, StatusUsageLimited, "Goal paused: usage limit reached", reason, now)
+			return agentsvc.SettledAction{
+				Kind:          agentsvc.SettledLetRest,
+				Tier:          agentsvc.TierStopGuard,
+				GuardPriority: agentsvc.GuardPriorityGoal,
+				TimelineEvent: &ev,
+			}, nil
 		}
-		ev := m.pauseForReason(s, targetStatus, title, reason, now)
-		return agentsvc.SettledAction{
-			Kind:          agentsvc.SettledLetRest,
-			Tier:          agentsvc.TierStopGuard,
-			GuardPriority: agentsvc.GuardPriorityGoal,
-			TimelineEvent: &ev,
-		}, nil
+		if outcome.IsTransientFault {
+			failures := m.recordTransientFailure(s.ID, outcome.TurnID)
+			if failures <= MaxConsecutiveTransientFailures {
+				transientFailureReason = reason
+			} else {
+				detail := fmt.Sprintf("%s (after %d consecutive transient failures)", reason, MaxConsecutiveTransientFailures)
+				ev := m.pauseForReason(s, StatusPaused, "Goal paused: turn failed", detail, now)
+				return agentsvc.SettledAction{
+					Kind:          agentsvc.SettledLetRest,
+					Tier:          agentsvc.TierStopGuard,
+					GuardPriority: agentsvc.GuardPriorityGoal,
+					TimelineEvent: &ev,
+				}, nil
+			}
+		} else {
+			ev := m.pauseForReason(s, StatusPaused, "Goal paused: turn failed", reason, now)
+			return agentsvc.SettledAction{
+				Kind:          agentsvc.SettledLetRest,
+				Tier:          agentsvc.TierStopGuard,
+				GuardPriority: agentsvc.GuardPriorityGoal,
+				TimelineEvent: &ev,
+			}, nil
+		}
+	} else {
+		m.resetTransientFailures(s.ID)
 	}
 
 	// Re-check budgets after turn settlement to avoid starting a turn that would immediately abort.
@@ -781,19 +812,24 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 
 	// When Orchestrator is active (and not in Swarm CoordinatorPassthrough), route into plan_review (planner profile)
 	// so Planner audits diffs/tests and calls goal_complete or starts the next plan wave.
+	// Skip routing an incomplete transient failure into plan_review so the current phase retries cleanly.
 	orcActive := s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled
 	coordPassthrough := s.Schedulers.Swarm != nil && s.Schedulers.Swarm.CoordinatorPassthrough
-	if orcActive && !coordPassthrough {
+	if orcActive && !coordPassthrough && transientFailureReason == "" {
 		return m.routeToOrchestratorReview(s, outcome, stateSeq, now)
 	}
 
+	nextPrompt := buildGoalContinuePrompt(s.Schedulers.Goal, now)
+	if transientFailureReason != "" {
+		nextPrompt = buildGoalTransientRetryPrompt(s.Schedulers.Goal, transientFailureReason, now)
+	}
 	return agentsvc.SettledAction{
 		Kind:          agentsvc.SettledContinueTurn,
 		Tier:          agentsvc.TierStopGuard,
 		GuardPriority: agentsvc.GuardPriorityGoal,
 		GuardKey:      GuardKeyGoal,
 		StateSeq:      stateSeq,
-		NextPrompt:    buildGoalContinuePrompt(s.Schedulers.Goal, now),
+		NextPrompt:    nextPrompt,
 	}, nil
 }
 
@@ -979,6 +1015,27 @@ func (m *Module) claimWatermark(sessionID, fingerprint string) (seq int64, dupli
 	st.lastFingerprint = fingerprint
 	st.hasEmitted = true
 	return st.stateSeq, false
+}
+
+func (m *Module) recordTransientFailure(sessionID, turnID string) int {
+	tid := strings.TrimSpace(turnID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.trackerLocked(sessionID)
+	if tid == "" || st.lastTransientFaultTurnID != tid {
+		st.consecutiveTransientFailures++
+		st.lastTransientFaultTurnID = tid
+	}
+	return st.consecutiveTransientFailures
+}
+
+func (m *Module) resetTransientFailures(sessionID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if st, ok := m.sessions[sessionID]; ok {
+		st.consecutiveTransientFailures = 0
+		st.lastTransientFaultTurnID = ""
+	}
 }
 
 func (m *Module) routeToOrchestratorReview(s *agentsvc.Session, outcome agentsvc.TurnOutcome, stateSeq int64, now time.Time) (agentsvc.SettledAction, error) {
@@ -1185,6 +1242,22 @@ func buildGoalContinuePrompt(g *agentsvc.GoalState, now time.Time) string {
 	}
 	return fmt.Sprintf(
 		"Continue working on the active goal (%s). Do not stop until the objective is verified, then call goal_complete({summary, evidence}).",
+		g.Objective,
+	)
+}
+
+func buildGoalTransientRetryPrompt(g *agentsvc.GoalState, reason string, now time.Time) string {
+	if goalHasBudgetLimit(g) {
+		return fmt.Sprintf(
+			"The previous turn ended due to a transient interruption (%s). Continue working on the active goal (%s) from where it left off — check existing progress or files first and avoid redoing completed work. Remaining budget: %s. Do not stop until the objective is verified, then call goal_complete({summary, evidence}).",
+			reason,
+			g.Objective,
+			formatRemainingBudget(g, now),
+		)
+	}
+	return fmt.Sprintf(
+		"The previous turn ended due to a transient interruption (%s). Continue working on the active goal (%s) from where it left off — check existing progress or files first and avoid redoing completed work. Do not stop until the objective is verified, then call goal_complete({summary, evidence}).",
+		reason,
 		g.Objective,
 	)
 }

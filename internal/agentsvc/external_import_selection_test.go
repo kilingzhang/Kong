@@ -1,0 +1,269 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/dominicnunez/codex-sdk-go/appserver"
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+)
+
+func TestCodexListAndSelectiveImportExternalThreads(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	otherDir := filepath.Join(tmp, "other-repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(otherDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := &mockTransport{}
+	client := protocol.NewClient(tr)
+	proc := appserver.NewProcessFromClient(client)
+
+	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		if req.Method != "thread/list" {
+			return protocol.Response{}, false, nil
+		}
+		var p struct {
+			Archived *bool `json:"archived"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		if p.Archived != nil && *p.Archived {
+			archThread := m2ThreadWire("thr-arch", repoDir, []any{})
+			archThread["name"] = "Archived Session"
+			archThread["updatedAt"] = int64(1730000100)
+			b, _ := json.Marshal(map[string]any{"data": []any{archThread}})
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		}
+		thr1 := m2ThreadWire("thr-one", repoDir, []any{})
+		thr1["name"] = "Alpha Thread"
+		thr1["updatedAt"] = int64(1730000300)
+		thr2 := m2ThreadWire("thr-two", repoDir, []any{})
+		thr2["name"] = "Beta Thread"
+		thr2["updatedAt"] = int64(1730000200)
+		other := m2ThreadWire("thr-other", otherDir, []any{})
+		other["name"] = "Unrelated Repo"
+		b, _ := json.Marshal(map[string]any{"data": []any{thr1, thr2, other}})
+		return protocol.Response{ID: req.ID, Result: b}, true, nil
+	})
+
+	svc, err := New(Options{
+		StateDir: filepath.Join(tmp, "state"),
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "/opt/homebrew/bin/codex", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	proj, _, err := svc.AddProject("Repo", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	candidates, err := svc.ListExternalThreads(ctx, proj.ID, true)
+	if err != nil {
+		t.Fatalf("ListExternalThreads: %v", err)
+	}
+	if len(candidates) != 3 {
+		t.Fatalf("expected 3 candidates (excluding unrelated cwd), got %+v", candidates)
+	}
+	if candidates[0].ThreadID != "thr-one" || candidates[1].ThreadID != "thr-two" || candidates[2].ThreadID != "thr-arch" {
+		t.Fatalf("expected descending UpdatedAtMs order, got %+v", candidates)
+	}
+	if !candidates[2].Archived || candidates[0].AlreadyImported {
+		t.Fatalf("unexpected candidate flags: %+v", candidates)
+	}
+
+	// Empty non-nil slice imports nothing.
+	imported, _, err := svc.SyncExternalThreadsSelected(ctx, proj.ID, true, []string{})
+	if err != nil || imported != 0 {
+		t.Fatalf("expected 0 imported for empty selection, got imported=%d err=%v", imported, err)
+	}
+
+	// Selective import of only thr-two.
+	imported, snap, err := svc.SyncExternalThreadsSelected(ctx, proj.ID, true, []string{"thr-two"})
+	if err != nil {
+		t.Fatalf("SyncExternalThreadsSelected: %v", err)
+	}
+	if imported != 1 {
+		t.Fatalf("expected 1 imported thread, got %d", imported)
+	}
+	if !slices.ContainsFunc(snap.Sessions, func(s Session) bool { return s.ActiveNativeThreadID() == "thr-two" }) {
+		t.Fatalf("expected thr-two in snapshot sessions: %+v", snap.Sessions)
+	}
+	if slices.ContainsFunc(snap.Sessions, func(s Session) bool { return s.ActiveNativeThreadID() == "thr-one" }) {
+		t.Fatalf("unselected thr-one should not be imported: %+v", snap.Sessions)
+	}
+	if slices.ContainsFunc(snap.ArchivedSessions, func(s Session) bool { return s.ActiveNativeThreadID() == "thr-arch" }) {
+		t.Fatalf("unselected thr-arch should not be imported: %+v", snap.ArchivedSessions)
+	}
+
+	// Re-listing now marks thr-two as AlreadyImported.
+	after, err := svc.ListExternalThreads(ctx, proj.ID, true)
+	if err != nil {
+		t.Fatalf("ListExternalThreads(after): %v", err)
+	}
+	for _, cand := range after {
+		wantImported := cand.ThreadID == "thr-two"
+		if cand.AlreadyImported != wantImported {
+			t.Fatalf("candidate %s AlreadyImported=%v, want %v", cand.ThreadID, cand.AlreadyImported, wantImported)
+		}
+	}
+}
+
+func TestClaudeListAndSelectiveImportExternalThreads(t *testing.T) {
+	stateDir := t.TempDir()
+	claudeCfgDir := t.TempDir()
+	repoDir := t.TempDir()
+
+	projSlug := filepath.Join(claudeCfgDir, "projects", "-selective-demo")
+	if err := os.MkdirAll(projSlug, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTranscript := func(id, prompt string) {
+		body := `{"type":"user","uuid":"u1","sessionId":"` + id + `","cwd":"` + filepath.ToSlash(repoDir) + `","message":{"role":"user","content":"` + prompt + `"}}` + "\n" +
+			`{"type":"assistant","uuid":"a1","sessionId":"` + id + `","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"Done."}]}}` + "\n"
+		if err := os.WriteFile(filepath.Join(projSlug, id+".jsonl"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id1 := "11111111-1111-4111-8111-111111111111"
+	id2 := "22222222-2222-4222-8222-222222222222"
+	writeTranscript(id1, "First Claude task")
+	writeTranscript(id2, "Second Claude task")
+
+	svc, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	ctx := context.Background()
+	if _, err := svc.ConfigureClaude(ctx, ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+		t.Fatalf("ConfigureClaude: %v", err)
+	}
+	proj, _, err := svc.AddProject("Claude Repo", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	candidates, err := svc.ListExternalClaudeThreads(ctx, proj.ID)
+	if err != nil {
+		t.Fatalf("ListExternalClaudeThreads: %v", err)
+	}
+	if len(candidates) != 2 {
+		t.Fatalf("expected 2 Claude candidates, got %+v", candidates)
+	}
+
+	imported, snap, err := svc.SyncExternalClaudeThreadsSelected(ctx, proj.ID, true, []string{id1})
+	if err != nil {
+		t.Fatalf("SyncExternalClaudeThreadsSelected: %v", err)
+	}
+	if imported != 1 {
+		t.Fatalf("expected 1 imported Claude session, got %d", imported)
+	}
+	if !slices.ContainsFunc(snap.Sessions, func(s Session) bool { return s.ActiveNativeThreadID() == id1 }) {
+		t.Fatalf("expected %s to be imported", id1)
+	}
+	if slices.ContainsFunc(snap.Sessions, func(s Session) bool { return s.ActiveNativeThreadID() == id2 }) {
+		t.Fatalf("expected unselected %s not to be imported", id2)
+	}
+
+	after, err := svc.ListExternalClaudeThreads(ctx, proj.ID)
+	if err != nil {
+		t.Fatalf("ListExternalClaudeThreads(after): %v", err)
+	}
+	for _, cand := range after {
+		want := cand.ThreadID == id1
+		if cand.AlreadyImported != want {
+			t.Fatalf("Claude candidate %s AlreadyImported=%v, want %v", cand.ThreadID, cand.AlreadyImported, want)
+		}
+	}
+}
+
+func TestAntigravityListAndSelectiveImportExternalThreads(t *testing.T) {
+	homeDir := t.TempDir()
+	stateDir := t.TempDir()
+	repoDir := t.TempDir()
+
+	extConvDir := filepath.Join(homeDir, ".gemini", "antigravity-cli", "conversations")
+	if err := os.MkdirAll(extConvDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeMeta := func(id, title, updatedAt string) {
+		raw, _ := json.Marshal(map[string]any{
+			"cwd":       repoDir,
+			"title":     title,
+			"createdAt": "2026-11-19T01:00:00Z",
+			"updatedAt": updatedAt,
+		})
+		if err := os.WriteFile(filepath.Join(extConvDir, id+".meta"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeMeta("agy-conv-1", "Antigravity One", "2026-11-19T02:00:00Z")
+	writeMeta("agy-conv-2", "Antigravity Two", "2026-11-19T03:00:00Z")
+
+	svc, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.kongCLIHomeDir = homeDir
+	t.Cleanup(func() { _ = svc.Close() })
+
+	proj, _, err := svc.AddProject("Agy Repo", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	candidates, err := svc.ListExternalAntigravityThreads(ctx, proj.ID, true)
+	if err != nil {
+		t.Fatalf("ListExternalAntigravityThreads: %v", err)
+	}
+	if len(candidates) != 2 {
+		t.Fatalf("expected 2 Antigravity candidates, got %+v", candidates)
+	}
+	if candidates[0].ThreadID != "agy-conv-2" || candidates[1].ThreadID != "agy-conv-1" {
+		t.Fatalf("expected newest Antigravity conversation first, got %+v", candidates)
+	}
+
+	imported, snap, err := svc.SyncExternalAntigravityThreadsSelected(ctx, proj.ID, true, []string{"agy-conv-1"})
+	if err != nil {
+		t.Fatalf("SyncExternalAntigravityThreadsSelected: %v", err)
+	}
+	if imported != 1 {
+		t.Fatalf("expected 1 imported Antigravity session, got %d", imported)
+	}
+	if !slices.ContainsFunc(snap.Sessions, func(s Session) bool { return s.ActiveNativeThreadID() == "agy-conv-1" }) {
+		t.Fatalf("expected agy-conv-1 to be imported")
+	}
+	if slices.ContainsFunc(snap.Sessions, func(s Session) bool { return strings.TrimSpace(s.ActiveNativeThreadID()) == "agy-conv-2" }) {
+		t.Fatalf("expected unselected agy-conv-2 not to be imported")
+	}
+
+	after, err := svc.ListExternalAntigravityThreads(ctx, proj.ID, true)
+	if err != nil {
+		t.Fatalf("ListExternalAntigravityThreads(after): %v", err)
+	}
+	for _, cand := range after {
+		want := cand.ThreadID == "agy-conv-1"
+		if cand.AlreadyImported != want {
+			t.Fatalf("Antigravity candidate %s AlreadyImported=%v, want %v", cand.ThreadID, cand.AlreadyImported, want)
+		}
+	}
+}

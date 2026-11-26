@@ -1025,3 +1025,152 @@ func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *
 		}
 	})
 }
+
+func TestGoalTransientFailureAutoContinueAndCap(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 11, 26, 5, 34, 0, 0, time.UTC)
+
+	t.Run("continues active goal on transient timeout failure up to cap, resets after completed turn", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host, WithClock(func() time.Time { return now }))
+		sess := newRootSession("s-transient")
+		host.putSession(sess)
+		if _, err := mod.SetGoal(ctx, sess.ID, SetOptions{Objective: "Archive site"}); err != nil {
+			t.Fatalf("SetGoal: %v", err)
+		}
+
+		// 3 consecutive transient failures keep the Goal active and return SettledContinueTurn.
+		for i := 1; i <= MaxConsecutiveTransientFailures; i++ {
+			cur := host.getSession(sess.ID)
+			if err := mod.BeforeTurnStart(ctx, &cur, &agentsvc.TurnPlan{}); err != nil {
+				t.Fatalf("BeforeTurnStart %d: %v", i, err)
+			}
+			turnID := fmt.Sprintf("t-timeout-%d", i)
+			out := agentsvc.TurnOutcome{
+				TurnID:           turnID,
+				Status:           "failed",
+				IsTransientFault: true,
+				ErrorText:        "Antigravity turn timed out after 15m0s of inactivity.",
+			}
+			act, err := mod.OnTurnSettled(ctx, &cur, out)
+			if err != nil || act.Kind != agentsvc.SettledContinueTurn {
+				t.Fatalf("transient failure %d should continue goal, got act=%+v err=%v", i, act, err)
+			}
+			if !strings.Contains(act.NextPrompt, "Antigravity turn timed out after 15m0s of inactivity.") ||
+				!strings.Contains(act.NextPrompt, "Archive site") {
+				t.Fatalf("expected retry prompt with failure reason and objective, got %q", act.NextPrompt)
+			}
+			if got := host.getSession(sess.ID).Schedulers.Goal.Status; got != StatusActive {
+				t.Fatalf("goal must remain active after transient failure %d, got %q", i, got)
+			}
+
+			// Replaying the exact same TurnID must rest via watermark without incrementing the failure streak.
+			dup, err := mod.OnTurnSettled(ctx, &cur, out)
+			if err != nil || dup.Kind != agentsvc.SettledLetRest {
+				t.Fatalf("duplicate transient failure %d should rest, got %+v err=%v", i, dup, err)
+			}
+		}
+
+		// A completed turn resets the consecutive transient failure counter back to 0.
+		cur := host.getSession(sess.ID)
+		_ = mod.BeforeTurnStart(ctx, &cur, &agentsvc.TurnPlan{})
+		actOK, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{TurnID: "t-ok", Status: "completed"})
+		if err != nil || actOK.Kind != agentsvc.SettledContinueTurn {
+			t.Fatalf("completed turn should continue normally, got %+v err=%v", actOK, err)
+		}
+
+		// Now MaxConsecutiveTransientFailures transient failures succeed again, and the (cap+1)th pauses the Goal.
+		for i := 1; i <= MaxConsecutiveTransientFailures; i++ {
+			cur = host.getSession(sess.ID)
+			_ = mod.BeforeTurnStart(ctx, &cur, &agentsvc.TurnPlan{})
+			act, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{
+				TurnID:           fmt.Sprintf("t-streak2-%d", i),
+				Status:           "failed",
+				IsTransientFault: true,
+				ErrorText:        "Antigravity turn timed out after 15m0s of inactivity.",
+			})
+			if err != nil || act.Kind != agentsvc.SettledContinueTurn {
+				t.Fatalf("post-reset transient failure %d should continue, got %+v err=%v", i, act, err)
+			}
+		}
+
+		cur = host.getSession(sess.ID)
+		_ = mod.BeforeTurnStart(ctx, &cur, &agentsvc.TurnPlan{})
+		actCap, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{
+			TurnID:           "t-streak2-cap",
+			Status:           "failed",
+			IsTransientFault: true,
+			ErrorText:        "Antigravity turn timed out after 15m0s of inactivity.",
+		})
+		if err != nil || actCap.Kind != agentsvc.SettledLetRest {
+			t.Fatalf("transient failure above cap must pause, got %+v err=%v", actCap, err)
+		}
+		if got := host.getSession(sess.ID).Schedulers.Goal.Status; got != StatusPaused {
+			t.Fatalf("expected paused after exceeding transient failure cap, got %q", got)
+		}
+		if actCap.TimelineEvent == nil || !strings.Contains(actCap.TimelineEvent.Detail, "consecutive transient failures") {
+			t.Fatalf("expected pause event detail mentioning consecutive transient failures, got %+v", actCap.TimelineEvent)
+		}
+	})
+
+	t.Run("rate limit still pauses even when IsTransientFault is true, and budget limit still applies", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host, WithClock(func() time.Time { return now }))
+
+		sessRL := newRootSession("s-rl-transient")
+		host.putSession(sessRL)
+		_, _ = mod.SetGoal(ctx, sessRL.ID, SetOptions{Objective: "Rate limited"})
+		cur := host.getSession(sessRL.ID)
+		_ = mod.BeforeTurnStart(ctx, &cur, &agentsvc.TurnPlan{})
+		actRL, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{
+			TurnID:           "t-rl",
+			Status:           "failed",
+			IsRateLimited:    true,
+			IsTransientFault: true,
+			ErrorText:        "quota exhausted",
+		})
+		if err != nil || actRL.Kind != agentsvc.SettledLetRest || host.getSession(sessRL.ID).Schedulers.Goal.Status != StatusUsageLimited {
+			t.Fatalf("expected usage_limited pause on rate-limited transient failure, got act=%+v status=%q err=%v", actRL, host.getSession(sessRL.ID).Schedulers.Goal.Status, err)
+		}
+
+		sessBudget := newRootSession("s-budget-transient")
+		host.putSession(sessBudget)
+		_, _ = mod.SetGoal(ctx, sessBudget.ID, SetOptions{Objective: "One turn", MaxTurns: 1})
+		curB := host.getSession(sessBudget.ID)
+		_ = mod.BeforeTurnStart(ctx, &curB, &agentsvc.TurnPlan{})
+		actB, err := mod.OnTurnSettled(ctx, &curB, agentsvc.TurnOutcome{
+			TurnID:           "t-budget",
+			Status:           "failed",
+			IsTransientFault: true,
+			ErrorText:        "Antigravity turn timed out after 15m0s of inactivity.",
+		})
+		if err != nil || actB.Kind != agentsvc.SettledLetRest || host.getSession(sessBudget.ID).Schedulers.Goal.Status != StatusBudgetLimited {
+			t.Fatalf("expected budget_limited pause when turn budget exhausted on transient failure, got act=%+v status=%q err=%v", actB, host.getSession(sessBudget.ID).Schedulers.Goal.Status, err)
+		}
+	})
+
+	t.Run("orchestrator execute phase retries in place on transient failure instead of routing to plan_review", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host, WithClock(func() time.Time { return now }))
+		sess := newRootSession("s-orc-transient")
+		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Execute cleanly", UsedTurns: 1}
+		sess.Schedulers.Orchestrator = &agentsvc.OrchestratorState{Enabled: true, Phase: "execute"}
+		host.putSession(sess)
+
+		act, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+			TurnID:           "t-orc-timeout",
+			Status:           "failed",
+			IsTransientFault: true,
+			ErrorText:        "Antigravity turn timed out after 15m0s of inactivity.",
+		})
+		if err != nil || act.Kind != agentsvc.SettledContinueTurn {
+			t.Fatalf("expected SettledContinueTurn in execute phase, got %+v err=%v", act, err)
+		}
+		if act.ProfileOverride != nil {
+			t.Fatalf("expected in-place retry without planner ProfileOverride, got %+v", act.ProfileOverride)
+		}
+		if got := host.getSession(sess.ID).Schedulers.Orchestrator.Phase; got != "execute" {
+			t.Fatalf("expected orchestrator to stay in execute phase, got %q", got)
+		}
+	})
+}

@@ -734,6 +734,9 @@ func (s *Service) registerBatch1Listeners(client *protocol.Client) []func() {
 			}
 		}),
 		client.AddThreadGoalUpdatedListener(func(n protocol.ThreadGoalUpdatedNotification) {
+			if s.hasRegisteredSlashHandlers() {
+				return
+			}
 			sess, _, ok := s.store.FindSessionByThreadID(n.ThreadID)
 			if !ok {
 				return
@@ -742,6 +745,9 @@ func (s *Service) registerBatch1Listeners(client *protocol.Client) []func() {
 			s.applyGoalUpdate(sess.ID, n.ThreadID, convertProtocolGoal(&g), true)
 		}),
 		client.AddThreadGoalClearedListener(func(n protocol.ThreadGoalClearedNotification) {
+			if s.hasRegisteredSlashHandlers() {
+				return
+			}
 			sess, _, ok := s.store.FindSessionByThreadID(n.ThreadID)
 			if !ok {
 				return

@@ -1173,6 +1173,18 @@ type ThreadImportRecord struct {
 	Status          string
 }
 
+// ExternalThreadCandidate describes one upstream provider conversation available to import into Kong.
+type ExternalThreadCandidate struct {
+	ThreadID        string `json:"thread_id"`
+	Title           string `json:"title"`
+	Preview         string `json:"preview,omitempty"`
+	Model           string `json:"model,omitempty"`
+	CreatedAtMs     int64  `json:"created_at_ms,omitempty"`
+	UpdatedAtMs     int64  `json:"updated_at_ms,omitempty"`
+	Archived        bool   `json:"archived,omitempty"`
+	AlreadyImported bool   `json:"already_imported,omitempty"`
+}
+
 // IndexSnapshot is the project/session index synchronized across daemon clients.
 type IndexSnapshot struct {
 	Projects         []Project          `json:"projects"`

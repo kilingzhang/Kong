@@ -149,7 +149,7 @@ func (s *Server) dispatchClaudeMethod(ctx context.Context, _ *controlConn, metho
 		}
 		return marshalResp(map[string]any{"skills": skills})
 
-	case "claude.session.sync_external":
+	case "claude.session.list_external":
 		var in struct {
 			ProjectID       string `json:"project_id"`
 			IncludeArchived bool   `json:"include_archived"`
@@ -159,7 +159,26 @@ func (s *Server) dispatchClaudeMethod(ctx context.Context, _ *controlConn, metho
 				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 			}
 		}
-		imported, snap, err := s.agent.SyncExternalClaudeThreads(ctx, in.ProjectID, in.IncludeArchived)
+		threads, err := s.agent.ListExternalClaudeThreads(ctx, in.ProjectID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"threads": threads,
+		})
+
+	case "claude.session.sync_external":
+		var in struct {
+			ProjectID       string   `json:"project_id"`
+			IncludeArchived bool     `json:"include_archived"`
+			ThreadIDs       []string `json:"thread_ids"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		imported, snap, err := s.agent.SyncExternalClaudeThreadsSelected(ctx, in.ProjectID, in.IncludeArchived, in.ThreadIDs)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
