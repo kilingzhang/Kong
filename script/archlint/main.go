@@ -20,6 +20,7 @@ func main() {
 	waveFlag := flag.Int("wave", 0, "Filter --next to a specific cleanup wave (1=dead/wrapper, 2=test-only/ps/tcc/maps, 3=layer/naming, 4=structs/size)")
 	skipDirtyFlag := flag.Bool("skip-dirty", false, "With --next or --prune-dead, skip files currently modified in git working tree to avoid concurrent conflicts")
 	pruneDeadFlag := flag.Bool("prune-dead", false, "Automatically delete 0-caller ARCH-DEAD symbols (cascading across passes) and strip unused imports")
+	relocateTestOnlyFlag := flag.Bool("relocate-test-only", false, "Automatically move ARCH-TEST-ONLY symbols from production .go files into *_test.go files")
 	touchedFlag := flag.Bool("strict-touched", false, "Check modified git files without Wave 1 & Wave 2 legacy exemptions (Boy Scout cleanup)")
 	initFlag := flag.Bool("init-baseline", false, "Initialize .arch-baseline.json from current repository state")
 	forceFlag := flag.Bool("force-rebaseline", false, "Overwrite .arch-baseline.json with current repository state (human-authorized reset only)")
@@ -72,7 +73,7 @@ func main() {
 
 	if *summaryFlag {
 		fmt.Println(archlint.FormatSummary(base))
-		if *nextFlag <= 0 && !*updateFlag && !*touchedFlag && !*pruneDeadFlag {
+		if *nextFlag <= 0 && !*updateFlag && !*touchedFlag && !*pruneDeadFlag && !*relocateTestOnlyFlag {
 			return
 		}
 		fmt.Println()
@@ -86,6 +87,16 @@ func main() {
 		}
 		fmt.Printf("archlint: pruned %d ARCH-DEAD symbols across %d files (%d passes)\n",
 			res.RemovedSymbols, res.TouchedFiles, res.Passes)
+	}
+
+	if *relocateTestOnlyFlag {
+		res, rErr := archlint.RelocateTestOnlySymbols(absRoot, filters)
+		if rErr != nil {
+			fmt.Fprintf(os.Stderr, "archlint: relocate-test-only failed: %v\n", rErr)
+			os.Exit(2)
+		}
+		fmt.Printf("archlint: relocated %d ARCH-TEST-ONLY symbols, kept %d OS helpers, pruned %d dead (%d passes)\n",
+			res.MovedSymbols, res.KeptOSHelpers, res.PrunedDead, res.Passes)
 	}
 
 	if *nextFlag > 0 {

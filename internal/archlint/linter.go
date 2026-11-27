@@ -38,6 +38,7 @@ var (
 
 	patchFileRe = regexp.MustCompile(`(?i)(batch\d+|(?:^|_)m[1-9](?:_|\.go$)|phase\d+|^group\d+_|_fix(es)?_test\.go$|_v[2-9](?:_test)?\.go$|workaround|(?:^|_)(?:legacy|compat|shim|deprecated)(?:_|\.go$))`)
 	patchSymRe  = regexp.MustCompile(`(?:M[1-9]$|M[1-9][A-Z_]|^batch\d+|Batch\d+|^group\d+|Group\d+|Phase\d+|V[2-9]$|Compat$|Shim$|Workaround$)`)
+	twinSufRe   = regexp.MustCompile(`^(.*)(V[2-9]|M[1-9]|Legacy|Old|Compat|Shim)$`)
 
 	generatedCommentRe = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
 	osFileSuffixes     = []string{
@@ -84,11 +85,11 @@ var (
 )
 
 // Package layer tiers enforce strict unidirectional dependencies:
-// Tier 0 (Protocol / Leaf) -> Tier 1 (Foundation) -> Tier 2 (Domain Services) -> Tier 3 (Daemon / CLI / Workshop) -> Tier 4 (Root UI).
+// Tier 0 (Protocol / Leaf) -> Tier 1 (Shared Infra & Kernels) -> Tier 2 (Domain Services) -> Tier 3 (Daemon kongd) -> Tier 4 (Host / CLI / Client Bridges) -> Tier 5 (Root UI).
 func packageTier(pkgRel string) (tier int, tierName string, known bool) {
 	switch {
 	case pkgRel == ".":
-		return 4, "Tier-4 Root UI (main)", true
+		return 5, "Tier-5 Root UI (main)", true
 	case pkgRel == "internal/kongproto":
 		return 0, "Tier-0 Wire Protocol (kongproto)", true
 	case pkgRel == "internal/redact" ||
@@ -98,6 +99,7 @@ func packageTier(pkgRel string) (tier int, tierName string, known bool) {
 		pkgRel == "internal/configmeta" ||
 		pkgRel == "internal/fdlimit" ||
 		pkgRel == "internal/labelmotion" ||
+		pkgRel == "internal/cosmos" ||
 		pkgRel == "internal/pixelart" ||
 		pkgRel == "internal/imageeditor" ||
 		pkgRel == "internal/archlint":
@@ -105,10 +107,9 @@ func packageTier(pkgRel string) (tier int, tierName string, known bool) {
 	case pkgRel == "internal/kongdb" ||
 		pkgRel == "internal/resourcediag" ||
 		pkgRel == "internal/binmgr" ||
+		pkgRel == "internal/creation" || strings.HasPrefix(pkgRel, "internal/creation/") ||
 		pkgRel == "internal/applecloud" ||
 		pkgRel == "internal/irohp2p" ||
-		pkgRel == "internal/nodebridge" ||
-		pkgRel == "internal/extbridge" ||
 		pkgRel == "internal/translate" ||
 		pkgRel == "internal/customizations" ||
 		pkgRel == "internal/mobilekeepalive" ||
@@ -120,18 +121,21 @@ func packageTier(pkgRel string) (tier int, tierName string, known bool) {
 		pkgRel == "internal/termsvc" || strings.HasPrefix(pkgRel, "internal/termsvc/") ||
 		pkgRel == "internal/usagesvc" || strings.HasPrefix(pkgRel, "internal/usagesvc/") ||
 		pkgRel == "internal/remotehost" || strings.HasPrefix(pkgRel, "internal/remotehost/") ||
-		pkgRel == "internal/remotehostsvc" || strings.HasPrefix(pkgRel, "internal/remotehostsvc/") ||
-		pkgRel == "internal/remoteview" || strings.HasPrefix(pkgRel, "internal/remoteview/") ||
-		pkgRel == "internal/agentinspect" || strings.HasPrefix(pkgRel, "internal/agentinspect/") ||
-		pkgRel == "internal/workbench" || strings.HasPrefix(pkgRel, "internal/workbench/") ||
-		pkgRel == "internal/windowchrome" || strings.HasPrefix(pkgRel, "internal/windowchrome/") ||
-		pkgRel == "internal/notices" || strings.HasPrefix(pkgRel, "internal/notices/"):
+		pkgRel == "internal/workbench" || strings.HasPrefix(pkgRel, "internal/workbench/"):
 		return 2, "Tier-2 Domain Service", true
-	case pkgRel == "internal/kongd" || strings.HasPrefix(pkgRel, "internal/kongd/") ||
-		pkgRel == "internal/servercli" || strings.HasPrefix(pkgRel, "internal/servercli/") ||
+	case pkgRel == "internal/kongd" || strings.HasPrefix(pkgRel, "internal/kongd/"):
+		return 3, "Tier-3 Daemon Server (kongd)", true
+	case pkgRel == "internal/servercli" || strings.HasPrefix(pkgRel, "internal/servercli/") ||
+		pkgRel == "internal/agentinspect" || strings.HasPrefix(pkgRel, "internal/agentinspect/") ||
 		pkgRel == "internal/serverui" || strings.HasPrefix(pkgRel, "internal/serverui/") ||
-		pkgRel == "internal/creation" || strings.HasPrefix(pkgRel, "internal/creation/"):
-		return 3, "Tier-3 Daemon / CLI / Creation", true
+		pkgRel == "internal/remotehostsvc" || strings.HasPrefix(pkgRel, "internal/remotehostsvc/") ||
+		pkgRel == "internal/extbridge" || strings.HasPrefix(pkgRel, "internal/extbridge/") ||
+		pkgRel == "internal/nodebridge" || strings.HasPrefix(pkgRel, "internal/nodebridge/") ||
+		pkgRel == "internal/remoteview" || strings.HasPrefix(pkgRel, "internal/remoteview/") ||
+		pkgRel == "internal/windowchrome" || strings.HasPrefix(pkgRel, "internal/windowchrome/") ||
+		pkgRel == "internal/notices" || strings.HasPrefix(pkgRel, "internal/notices/") ||
+		strings.HasPrefix(pkgRel, "cmd/"):
+		return 4, "Tier-4 Host / CLI / Client Adapter", true
 	default:
 		return -1, "", false
 	}
@@ -603,6 +607,7 @@ func evaluate(pkgs []*parsedPkg, base *Baseline, pkgFilter map[string]bool, reco
 		// 6. Dead & test-only production symbol check (skip cmd/* and script/* tiny CLI entry wrappers).
 		if !strings.HasPrefix(pp.relDir, "cmd/") && !strings.HasPrefix(pp.relDir, "script/") && pp.relDir != "internal/archlint" {
 			checkPkgDeadSymbols(pp, snap, deadSymSet, testOnlySet, recordOnly, &violations)
+			checkPkgTwinCollisions(pp, snap, patchSymSet, recordOnly, &violations)
 		}
 	}
 
@@ -1490,4 +1495,76 @@ func sortViolations(vs []Violation) {
 		}
 		return vs[i].Code < vs[j].Code
 	})
+}
+
+func checkPkgTwinCollisions(
+	pp *parsedPkg,
+	snap *Baseline,
+	patchSymSet map[string]bool,
+	recordOnly bool,
+	violations *[]Violation,
+) {
+	baseDecls := make(map[string]string) // "recv.name" -> file
+	for _, pf := range pp.files {
+		if pf.isTest || pf.generated {
+			continue
+		}
+		for _, decl := range pf.astFile.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Name != nil {
+					baseDecls[qualifySym("", recvTypeName(d.Recv), d.Name.Name)] = pf.relPath
+				}
+			case *ast.GenDecl:
+				if d.Tok == token.TYPE {
+					for _, sp := range d.Specs {
+						if ts, ok := sp.(*ast.TypeSpec); ok && ts.Name != nil {
+							baseDecls[qualifySym("", "", ts.Name.Name)] = pf.relPath
+						}
+					}
+				}
+			}
+		}
+	}
+	for _, pf := range pp.files {
+		if pf.isTest || pf.generated {
+			continue
+		}
+		for _, decl := range pf.astFile.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Name == nil {
+				continue
+			}
+			m := twinSufRe.FindStringSubmatch(fn.Name.Name)
+			if m == nil || m[1] == "" {
+				continue
+			}
+			recv := recvTypeName(fn.Recv)
+			baseKey := qualifySym("", recv, m[1])
+			origFile, hasBase := baseDecls[baseKey]
+			if !hasBase {
+				continue
+			}
+			pos := pf.fset.Position(fn.Pos())
+			if pf.isAllowed(pos.Line, CodeNaming) {
+				continue
+			}
+			symKey := qualifySym(pp.relDir, recv, fn.Name.Name)
+			snap.LegacyPatchSymbols = append(snap.LegacyPatchSymbols, symKey)
+			if !recordOnly && !patchSymSet[symKey] {
+				*violations = append(*violations, Violation{
+					File:    pf.relPath,
+					Line:    pos.Line,
+					Col:     pos.Column,
+					Code:    CodeNaming,
+					Summary: fmt.Sprintf("同包内同时存在 %s 与新旧并存变体 %s（原定义位于 %s）", displaySym(recv, m[1]), displaySym(recv, fn.Name.Name), origFile),
+					Rule:    "禁止在同包内并存 foo 与 fooNew/fooNext/fooV2/fooLegacy 双套实现（AGENTS.md: Clean replacement on requirement pivots）。",
+					Remediation: fmt.Sprintf(
+						"请直接原地更新 %s 的实现并删除过渡变体 %s，统一所有调用点。",
+						displaySym(recv, m[1]), displaySym(recv, fn.Name.Name),
+					),
+				})
+			}
+		}
+	}
 }
