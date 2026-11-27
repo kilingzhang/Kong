@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 )
 
 func TestAgentSessionReferenceKeepsRemoteIdentity(t *testing.T) {
@@ -87,7 +88,7 @@ func TestAgentSessionCardDragReferencesSourceInQueuedTurn(t *testing.T) {
 	}
 	x, y = startDrag()
 	tt.Release(x, y)
-	ref := newAgentSessionReference(source, proj.Name)
+	ref := a.buildAgentSessionReference(source, proj.Name)
 	want := "Check 中文 " + ref.promptText() + " "
 	if pv.draft != want || a.ensureLayout().Blocks[blockID].SessionID != target.ID {
 		t.Fatalf("drop changed target session or inserted the wrong draft: %q", pv.draft)
@@ -136,5 +137,154 @@ func TestAgentSessionCardDragReferencesSourceInQueuedTurn(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("queued message did not reach the provider")
+	}
+}
+
+func TestAgentSessionReferenceCanonicalHostIDAndCrossHostResolve(t *testing.T) {
+	const (
+		localHostID = "hostid:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		peerBHostID = "hostid:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		userCHostID = "hostid:cccccccccccccccccccccccccccccccc"
+	)
+	a := newApp()
+	a.server.status.HostID = localHostID
+	a.gw.nodes = map[string]*meshNodeState{
+		"host:peer-b": {
+			Summary: kongd.MeshNodeSummary{
+				ID:     "host:peer-b",
+				HostID: peerBHostID,
+			},
+			inMesh: true,
+		},
+	}
+	a.gw.hosts = []kongd.HostRecord{
+		{
+			ID:     "host:user-c",
+			HostID: userCHostID,
+			Label:  "User C",
+		},
+	}
+	a.applyAgentIndex(agentsvc.IndexSnapshot{
+		Sessions: []agentsvc.Session{
+			{ID: "sess-local", ProjectID: "proj-local", Title: "Local"},
+			{ID: "@host:peer-b/sess-remote", ProjectID: "@host:peer-b/proj-remote", Title: "Remote B"},
+			{ID: "@host:user-c/sess-c", ProjectID: "@host:user-c/proj-c", Title: "Remote C"},
+		},
+	})
+
+	localRef := a.buildAgentSessionReference(agentsvc.Session{
+		ID:            "sess-local",
+		UserSelection: agentsvc.ExecutionProfile{Driver: agentsvc.DriverClaude},
+		Title:         "Local",
+	}, "Kong")
+	if localRef.ServerID != localHostID {
+		t.Fatalf("local reference server_id = %q, want %q", localRef.ServerID, localHostID)
+	}
+
+	peerBRef := a.buildAgentSessionReference(agentsvc.Session{
+		ID:            "@host:peer-b/sess-remote",
+		UserSelection: agentsvc.ExecutionProfile{Driver: agentsvc.DriverCodex},
+		Title:         "Remote B",
+	}, "Kong")
+	if peerBRef.ServerID != peerBHostID {
+		t.Fatalf("peer B reference server_id = %q, want %q", peerBRef.ServerID, peerBHostID)
+	}
+
+	userCRef := a.buildAgentSessionReference(agentsvc.Session{
+		ID:            "@host:user-c/sess-c",
+		UserSelection: agentsvc.ExecutionProfile{Driver: agentsvc.DriverACP, ProviderInstanceID: "acp:antigravity"},
+		Title:         "Remote C",
+	}, "Kong")
+	if userCRef.ServerID != userCHostID {
+		t.Fatalf("user C reference server_id = %q, want %q", userCRef.ServerID, userCHostID)
+	}
+
+	rawDraft := "Check " +
+		`<session_reference>{"session_id":"sess-local","agent_type":"claude","server_id":"local","title":"Local"}</session_reference>` +
+		" and " +
+		`<session_reference>{"session_id":"sess-remote","agent_type":"codex","server_id":"host:peer-b","title":"Remote B"}</session_reference>` +
+		" and " + userCRef.promptText() + " done"
+	canon := a.canonicalizeSessionReferences(rawDraft)
+	refs := collectAgentPromptReferences(canon)
+	if len(refs) != 3 {
+		t.Fatalf("expected 3 canonical references, got %d (%q)", len(refs), canon)
+	}
+	if refs[0].session.ServerID != localHostID || refs[1].session.ServerID != peerBHostID || refs[2].session.ServerID != userCHostID {
+		t.Fatalf("canonicalized server_ids = [%q %q %q], want [%q %q %q]",
+			refs[0].session.ServerID, refs[1].session.ServerID, refs[2].session.ServerID,
+			localHostID, peerBHostID, userCHostID)
+	}
+	if got := a.canonicalizeSessionReferences(canon); got != canon {
+		t.Fatalf("canonicalizing already-canonical text changed output: %q", got)
+	}
+	if unchanged := "plain prose without refs"; a.canonicalizeSessionReferences(unchanged) != unchanged {
+		t.Fatalf("plain text changed unexpectedly")
+	}
+
+	if got := a.resolveAgentSessionReferenceTarget(&agentSessionReference{SessionID: "sess-local", ServerID: localHostID}); got != "sess-local" {
+		t.Fatalf("resolve local HostID = %q, want sess-local", got)
+	}
+	if got := a.resolveAgentSessionReferenceTarget(&agentSessionReference{SessionID: "sess-remote", ServerID: peerBHostID}); got != "@host:peer-b/sess-remote" {
+		t.Fatalf("resolve peer B HostID = %q, want @host:peer-b/sess-remote", got)
+	}
+	if got := a.resolveAgentSessionReferenceTarget(&agentSessionReference{SessionID: "sess-c", ServerID: userCHostID}); got != "@host:user-c/sess-c" {
+		t.Fatalf("resolve user C HostID = %q, want @host:user-c/sess-c", got)
+	}
+	// Legacy prompt created with relative "local" referencing a session now indexed under a peer.
+	if got := a.resolveAgentSessionReferenceTarget(&agentSessionReference{SessionID: "sess-remote", ServerID: localServerID}); got != "@host:peer-b/sess-remote" {
+		t.Fatalf("legacy local fallback = %q, want @host:peer-b/sess-remote", got)
+	}
+}
+
+func TestAgentSessionCardDragEmitsCanonicalHostIDAndClickFocuses(t *testing.T) {
+	const localHostID = "hostid:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	h, a, tt, proj, _, blockID := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, _ protocol.Request) (protocol.Response, bool, error) {
+		return protocol.Response{}, false, nil
+	})
+	a.server.status.HostID = localHostID
+
+	source, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Canonical Host Source",
+		Engine:    agentsvc.EngineClaude,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	h.pump(a, tt)
+
+	tx := a.msg()
+	from := requireButtonByAccessOrText(t, tt, source.Title)
+	to, ok := tt.AccessByRole(ui.RoleTextField, tx.AgentComposerPlaceholder())
+	if !ok {
+		t.Fatal("missing target composer")
+	}
+	x, y := to.Bounds.X+to.Bounds.W/2, to.Bounds.Y+to.Bounds.H/2
+	tt.Press(from.X+from.W/2, from.Y+from.H/2)
+	tt.Move(x, y)
+	tt.Release(x, y)
+
+	pv := a.agent.ensurePaneView(blockID)
+	refs := collectAgentPromptReferences(pv.draft)
+	if len(refs) != 1 || refs[0].session == nil {
+		t.Fatalf("expected 1 dropped reference in draft, got %q", pv.draft)
+	}
+	if refs[0].session.ServerID != localHostID {
+		t.Fatalf("dropped reference server_id = %q, want %q", refs[0].session.ServerID, localHostID)
+	}
+
+	tt.Frame()
+	label := a.engineDisplayLabel(tx, source.EffectiveEngine()) + " · " + source.Title
+	link, ok := tt.AccessByRole(ui.RoleLink, label)
+	if !ok || link.Offscreen {
+		t.Fatalf("expected rendered session reference chip %q, got %+v", label, link)
+	}
+	cx, cy := link.Bounds.X+link.Bounds.W/2, link.Bounds.Y+link.Bounds.H/2
+	tt.Press(cx, cy)
+	tt.Release(cx, cy)
+	tt.Frame()
+	if got := a.ensureLayout().Blocks[blockID].SessionID; got != source.ID {
+		t.Fatalf("clicking chip focused session %q, want %q", got, source.ID)
 	}
 }

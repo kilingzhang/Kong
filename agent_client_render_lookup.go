@@ -382,7 +382,6 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 				}
 				s.SettledAt = nil
 				s.HasUnread = false
-				s.ManualUnreadAt = 0
 			} else {
 				pendingBg := status == "idle" && (s.BackgroundTaskCount > 0 || s.BackgroundWakeupPending)
 				if track {
@@ -393,16 +392,17 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 				}
 				if status == "interrupted" || visibleActive || pendingBg {
 					s.HasUnread = false
-					s.ManualUnreadAt = 0
 				} else if (wasRunning || status == "error") && !s.IsHiddenChild() {
 					s.HasUnread = true
-					s.ManualUnreadAt = 0
 				}
 			}
 			break
 		}
 	}
 	updateStatus(a.agent.index.Sessions, true)
+	if (status == "running" || status == "interrupted") && a.agent.sidebarShelves.keepActiveUnreadSessionID == sessionID {
+		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
+	}
 	ownerSID, _ := splitServerEntityID(sessionID)
 	a.gw.mu.Lock()
 	if ownerSID == localServerID {

@@ -27,7 +27,30 @@ func (hc *HostConnector[T]) probeLANUpgrade(in HostDialInput, snap LocalNetSnaps
 }
 
 // DialOnce runs a single Pre-Dial Filter + staggered intra-host dial pass.
-func (hc *HostConnector[T]) DialOnce(ctx context.Context) (outcome HostDialOutcome[T], authHardFailure bool, err error) {
+type hostDialAttemptTarget struct {
+	channel  string
+	endpoint string
+}
+
+type hostDialAttemptResult[T any] struct {
+	target hostDialAttemptTarget
+	conn   T
+	rttMs  int
+	err    error
+}
+
+type hostDialRaceResult[T any] struct {
+	won          bool
+	winRes       hostDialAttemptResult[T]
+	lanAttempted bool
+	lanFailed    bool
+	hardAuthErr  error
+	firstSoftErr error
+	chanErrs     map[string]string
+	statuses     []ChannelStatus
+}
+
+func (hc *HostConnector[T]) prepareDialTargets(ctx context.Context) (LocalNetSnapshot, HostDialInput, HostDialPlan, []hostDialAttemptTarget, error) {
 	snap := hc.currentLocalNet(ctx)
 	hc.mu.Lock()
 	if hc.lanCooldownSig != "" && snap.PathSignature != "" && hc.lanCooldownSig != snap.PathSignature {
@@ -44,49 +67,88 @@ func (hc *HostConnector[T]) DialOnce(ctx context.Context) (outcome HostDialOutco
 		hc.statuses = slices.Clone(statuses)
 		hc.mu.Unlock()
 		if !snap.HasAnyNetwork {
-			return outcome, false, errors.New("local network unavailable")
+			return snap, in, plan, nil, errors.New("local network unavailable")
 		}
-		return outcome, false, errors.New("no eligible channels enabled for target host")
+		return snap, in, plan, nil, errors.New("no eligible channels enabled for target host")
 	}
 
-	type attemptTarget struct {
-		channel  string
-		endpoint string
-	}
-	var targets []attemptTarget
+	var targets []hostDialAttemptTarget
 	hc.mu.Lock()
 	for _, cand := range plan.Candidates {
 		for _, ep := range hc.routing.prioritizeEndpoints(cand.Channel, cand.Endpoints) {
-			targets = append(targets, attemptTarget{channel: cand.Channel, endpoint: ep})
+			targets = append(targets, hostDialAttemptTarget{channel: cand.Channel, endpoint: ep})
 		}
 	}
 	hc.mu.Unlock()
+	return snap, in, plan, targets, nil
+}
+
+func (hc *HostConnector[T]) finishDialOutcome(snap LocalNetSnapshot, in HostDialInput, plan HostDialPlan, r hostDialRaceResult[T]) (HostDialOutcome[T], bool, error) {
+	var outcome HostDialOutcome[T]
+	for i := range r.statuses {
+		ch := r.statuses[i].Channel
+		if r.won && ch == r.winRes.target.channel {
+			r.statuses[i].Active = true
+			r.statuses[i].RTTMs = r.winRes.rttMs
+			r.statuses[i].LastError = ""
+		} else if errMsg, ok := r.chanErrs[ch]; ok {
+			r.statuses[i].LastError = errMsg
+		}
+	}
+
+	// Cool down LAN on this PathSignature if LAN timed out or lost to a remote channel on a non-loopback network.
+	allLANLoopback := !in.RespectSnapshotForLoopback && allEndpointsLoopback(in.Card.Channels.LAN.Endpoints)
+	if r.lanAttempted && ((r.won && r.winRes.target.channel != ChannelLAN) || (!r.won && r.lanFailed)) && snap.PathSignature != "" && !allLANLoopback {
+		hc.mu.Lock()
+		hc.lanCooldownSig = snap.PathSignature
+		hc.mu.Unlock()
+	}
+
+	hc.mu.Lock()
+	hc.statuses = slices.Clone(r.statuses)
+	if r.won {
+		hc.connectedSnap = snap
+		hc.routing.recordGoodEndpoint(r.winRes.target.channel, r.winRes.target.endpoint)
+	}
+	hc.mu.Unlock()
+
+	if r.won {
+		return HostDialOutcome[T]{
+			Conn:     r.winRes.conn,
+			Channel:  r.winRes.target.channel,
+			Endpoint: r.winRes.target.endpoint,
+			RTTMs:    r.winRes.rttMs,
+			Statuses: r.statuses,
+		}, false, nil
+	}
+	if r.hardAuthErr != nil {
+		return outcome, true, r.hardAuthErr
+	}
+	if r.firstSoftErr == nil {
+		return outcome, false, errors.New("all eligible channels failed")
+	}
+	return outcome, false, r.firstSoftErr
+}
+
+func (hc *HostConnector[T]) DialOnce(ctx context.Context) (outcome HostDialOutcome[T], authHardFailure bool, err error) {
+	snap, in, plan, targets, prepErr := hc.prepareDialTargets(ctx)
+	if prepErr != nil {
+		return outcome, false, prepErr
+	}
 
 	raceCtx, cancelRace := context.WithCancel(ctx)
 	defer cancelRace()
 
-	type attemptResult struct {
-		target attemptTarget
-		conn   T
-		rttMs  int
-		err    error
-	}
-	results := make(chan attemptResult, len(targets))
+	results := make(chan hostDialAttemptResult[T], len(targets))
 	var wg sync.WaitGroup
+	r := hostDialRaceResult[T]{
+		chanErrs: make(map[string]string, len(plan.Candidates)),
+		statuses: slices.Clone(plan.Statuses),
+	}
 
-	var (
-		won          bool
-		winRes       attemptResult
-		lanAttempted bool
-		lanFailed    bool
-		hardAuthErr  error
-		firstSoftErr error
-		chanErrs     = make(map[string]string, len(plan.Candidates))
-	)
-
-	launch := func(t attemptTarget) {
+	launch := func(t hostDialAttemptTarget) {
 		if t.channel == ChannelLAN {
-			lanAttempted = true
+			r.lanAttempted = true
 		}
 		wg.Add(1)
 		go func() {
@@ -96,7 +158,7 @@ func (hc *HostConnector[T]) DialOnce(ctx context.Context) (outcome HostDialOutco
 			started := time.Now()
 			conn, dErr := hc.cfg.DialEndpoint(attemptCtx, t.channel, t.endpoint)
 			if dErr != nil {
-				results <- attemptResult{target: t, err: dErr}
+				results <- hostDialAttemptResult[T]{target: t, err: dErr}
 				return
 			}
 			rttMs := hc.resolveConnRTT(conn, int(time.Since(started).Milliseconds()))
@@ -105,9 +167,9 @@ func (hc *HostConnector[T]) DialOnce(ctx context.Context) (outcome HostDialOutco
 				if hc.cfg.CloseConn != nil {
 					hc.cfg.CloseConn(conn)
 				}
-				results <- attemptResult{target: t, err: raceCtx.Err()}
+				results <- hostDialAttemptResult[T]{target: t, err: raceCtx.Err()}
 			default:
-				results <- attemptResult{
+				results <- hostDialAttemptResult[T]{
 					target: t,
 					conn:   conn,
 					rttMs:  rttMs,
@@ -163,30 +225,30 @@ func (hc *HostConnector[T]) DialOnce(ctx context.Context) (outcome HostDialOutco
 		case res := <-results:
 			completed++
 			if res.target.channel == ChannelLAN {
-				lanAttempted = true
+				r.lanAttempted = true
 			}
 			if res.err == nil {
-				won = true
-				winRes = res
+				r.won = true
+				r.winRes = res
 				cancelRace()
 				goto drain
 			}
 			if res.target.channel == ChannelLAN {
-				lanFailed = true
+				r.lanFailed = true
 			}
-			chanErrs[res.target.channel] = res.err.Error()
+			r.chanErrs[res.target.channel] = res.err.Error()
 			// An SPKI mismatch on a foreign private LAN IP might be a different host on port 8421;
 			// only treat LAN auth/pin errors as host-level AuthFailed if LAN was the only candidate or HTTP 401/403 came from the server.
 			if IsAuthOrPinHardError(res.err) {
 				isForeignLANCollision := res.target.channel == ChannelLAN &&
 					strings.Contains(res.err.Error(), "SPKI fingerprint mismatch") &&
 					len(plan.Candidates) > 1
-				if !isForeignLANCollision && hardAuthErr == nil {
-					hardAuthErr = fmt.Errorf("%s (%s): %w", res.target.channel, res.target.endpoint, res.err)
+				if !isForeignLANCollision && r.hardAuthErr == nil {
+					r.hardAuthErr = fmt.Errorf("%s (%s): %w", res.target.channel, res.target.endpoint, res.err)
 				}
 			}
-			if firstSoftErr == nil {
-				firstSoftErr = fmt.Errorf("%s (%s): %w", res.target.channel, res.target.endpoint, res.err)
+			if r.firstSoftErr == nil {
+				r.firstSoftErr = fmt.Errorf("%s (%s): %w", res.target.channel, res.target.endpoint, res.err)
 			}
 			// Advance next staggered channel immediately upon fast failure.
 			if nextIdx < len(targets) {
@@ -208,49 +270,7 @@ drain:
 		}
 	}()
 
-	for i := range statuses {
-		ch := statuses[i].Channel
-		if won && ch == winRes.target.channel {
-			statuses[i].Active = true
-			statuses[i].RTTMs = winRes.rttMs
-			statuses[i].LastError = ""
-		} else if errMsg, ok := chanErrs[ch]; ok {
-			statuses[i].LastError = errMsg
-		}
-	}
-
-	// Cool down LAN on this PathSignature if LAN timed out or lost to a remote channel on a non-loopback network.
-	allLANLoopback := !in.RespectSnapshotForLoopback && allEndpointsLoopback(in.Card.Channels.LAN.Endpoints)
-	if lanAttempted && ((won && winRes.target.channel != ChannelLAN) || (!won && lanFailed)) && snap.PathSignature != "" && !allLANLoopback {
-		hc.mu.Lock()
-		hc.lanCooldownSig = snap.PathSignature
-		hc.mu.Unlock()
-	}
-
-	hc.mu.Lock()
-	hc.statuses = slices.Clone(statuses)
-	if won {
-		hc.connectedSnap = snap
-		hc.routing.recordGoodEndpoint(winRes.target.channel, winRes.target.endpoint)
-	}
-	hc.mu.Unlock()
-
-	if won {
-		return HostDialOutcome[T]{
-			Conn:     winRes.conn,
-			Channel:  winRes.target.channel,
-			Endpoint: winRes.target.endpoint,
-			RTTMs:    winRes.rttMs,
-			Statuses: statuses,
-		}, false, nil
-	}
-	if hardAuthErr != nil {
-		return outcome, true, hardAuthErr
-	}
-	if firstSoftErr == nil {
-		firstSoftErr = errors.New("all eligible channels failed")
-	}
-	return outcome, false, firstSoftErr
+	return hc.finishDialOutcome(snap, in, plan, r)
 }
 
 // Start launches the background state machine for this host.

@@ -482,9 +482,9 @@ func (a *app) renderSettingsDetailHeader(c *ui.Context, sc *settingsNavRenderCtx
 					Background(card).Border(1, p.Text.Alpha(.10)).Shrink(0)
 				history.Children(func() {
 					disableMotion := a.pillMotionDisabled(c)
-					settingsHistoryButton(c, "history-back", tx.SettingsBack(), backIcon, s.position == 0, func() { s.moveHistory(-1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, p, disableMotion)
+					settingsHistoryButton(c, settingsHistoryBtnOpts{key: "history-back", label: tx.SettingsBack(), icon: backIcon, disabled: s.position == 0, action: func() { s.moveHistory(-1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, p: p, disableMotion: disableMotion})
 					ui.Box(c).Width(1).Height(12).AlignSelf(ui.Center).Background(p.Text.Alpha(.10))
-					settingsHistoryButton(c, "history-forward", tx.SettingsForward(), forwardIcon, s.position+1 >= len(s.history), func() { s.moveHistory(1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, p, disableMotion)
+					settingsHistoryButton(c, settingsHistoryBtnOpts{key: "history-forward", label: tx.SettingsForward(), icon: forwardIcon, disabled: s.position+1 >= len(s.history), action: func() { s.moveHistory(1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, p: p, disableMotion: disableMotion})
 				})
 			}
 			if s.subpage != "" {

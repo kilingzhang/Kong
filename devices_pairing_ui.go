@@ -91,8 +91,8 @@ func (a *app) serverConfirmation(c *ui.Context, p uiPalette) {
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 348)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, "server-confirmation", sheet, &s.confirmModal.confirmOpen, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 10, topPad: 18, horizPad: 18, bottomPad: 18})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "server-confirmation", sheet: sheet, open: &s.confirmModal.confirmOpen, onDismiss: cancel, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		btnH := a.touchControlSize(c, 30)
@@ -435,8 +435,8 @@ func (a *app) serverPairingDialog(c *ui.Context, p uiPalette) {
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 420)
 		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 14, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, "server-pairing-modal", sheet, &s.pairModal.pairOpen, dismiss, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 14, topPad: 18, horizPad: 18, bottomPad: 18})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "server-pairing-modal", sheet: sheet, open: &s.pairModal.pairOpen, onDismiss: dismiss, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		panel.Children(func() {

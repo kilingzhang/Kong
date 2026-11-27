@@ -6,10 +6,16 @@ import (
 	"time"
 )
 
-// TurnItem is one rendered message, thought, tool step, or scheduler_event card inside a hydrated turn.
+// Canonical TurnItem kind and source identifiers emitted across streaming and hydration.
+const (
+	TurnItemKindNotification   = "notification"
+	TurnItemSourceSubagentWake = "subagent_wake"
+)
+
+// TurnItem is one rendered message, thought, tool step, notification, or scheduler_event card inside a hydrated turn.
 type TurnItem struct {
 	ID                  string                      `json:"id"`
-	Kind                string                      `json:"kind"` // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction", "scheduler_event"
+	Kind                string                      `json:"kind"` // "user", "notification", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction", "scheduler_event"
 	Phase               string                      `json:"phase,omitempty"`
 	Source              string                      `json:"source,omitempty"`
 	ProcessID           string                      `json:"process_id,omitempty"`

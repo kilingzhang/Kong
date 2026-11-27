@@ -191,7 +191,7 @@ func agentMinimalTurnElapsedMs(c *ui.Context, args agentMinimalTraceArgs) int64 
 func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTraceArgs) {
 	t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, seg, groups :=
 		args.t, args.p, args.tones, args.tx, args.pv, args.blockID, args.sv, args.projectRoot, args.traceKey, args.seg, args.groups
-	mdOpts := a.agentTraceMarkdownOptions(c, t, p, tones, pv, blockID, projectRoot, tx)
+	mdOpts := a.agentTraceMarkdownOptions(c, agentMarkdownOptsArgs{t: t, p: p, tones: tones, pv: pv, blockID: blockID, projectRoot: projectRoot, tx: tx})
 
 	lastTextIdx := -1
 	for i, g := range groups {
@@ -300,12 +300,12 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 	if !ephExpanded && ephProg <= 0.005 {
 		if bg := agentBackgroundRunningItems(seg.traceItems); len(bg) > 0 {
 			for _, it := range bg {
-				a.renderAgentTraceToolStep(c, t, p, tones, tx, mdOpts, pv, blockID, sv, projectRoot, it, 0, true)
+				a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: t, p: p, tones: tones, tx: tx, traceMdOpts: mdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: it, showStepTimer: true})
 			}
 		}
 	}
 	for _, sg := range liveSubagentGroups {
-		a.renderAgentSubagentGroup(c, t, p, tones, tx, pv, blockID, sv, traceKey, sg, false)
+		a.renderAgentSubagentGroup(c, agentSubagentGroupArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, traceKey: traceKey, g: sg})
 	}
 }
 

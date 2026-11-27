@@ -402,9 +402,9 @@ func (st *agentImageEditor) hitTestTextAnnotation(c *ui.Context, x, y float32, i
 	return -1
 }
 
-func imageEditorToolbarButton(
-	c *ui.Context, key, label string, size float32, active, enabled bool, accent ui.Color, action func(),
-) ui.Element {
+func imageEditorToolbarButton(c *ui.Context, opts imageEditorToolbarBtnOpts) ui.Element {
+	key, label, size, active, enabled, accent, action :=
+		opts.key, opts.label, opts.size, opts.active, opts.enabled, opts.accent, opts.action
 	btn := ui.ButtonBase(c.Key(key)).Size(size, size).Radius(8).Center().Shrink(0).
 		Label(label).Tooltip(label).Disabled(!enabled).OnClick(func() {
 		playTouchHapticSelection(c)
@@ -486,11 +486,14 @@ func (a *app) beginEditSelectedImageAnnotation(ec *imageEditorFrameCtx, idx int)
 func (a *app) renderImageEditorHistoryButtons(c *ui.Context, ec *imageEditorFrameCtx, sz float32) {
 	tx, p, st := ec.tx, ec.p, ec.st
 	canUndo := len(st.undoStack) > 0 && !st.saving
-	undoBtn := imageEditorToolbarButton(c, "img-editor-undo", tx.AgentImageEditorUndo(), sz, false, canUndo, p.Accent, func() {
-		st.commitInlineText()
-		if st.undo() {
-			a.invalidateAllWindows()
-		}
+	undoBtn := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
+		key: "img-editor-undo", label: tx.AgentImageEditorUndo(), size: sz, enabled: canUndo, accent: p.Accent,
+		action: func() {
+			st.commitInlineText()
+			if st.undo() {
+				a.invalidateAllWindows()
+			}
+		},
 	})
 	undoBtn.Children(func() {
 		col := ec.whiteDim
@@ -501,11 +504,14 @@ func (a *app) renderImageEditorHistoryButtons(c *ui.Context, ec *imageEditorFram
 	})
 
 	canRedo := len(st.redoStack) > 0 && !st.saving
-	redoBtn := imageEditorToolbarButton(c, "img-editor-redo", tx.AgentImageEditorRedo(), sz, false, canRedo, p.Accent, func() {
-		st.commitInlineText()
-		if st.redo() {
-			a.invalidateAllWindows()
-		}
+	redoBtn := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
+		key: "img-editor-redo", label: tx.AgentImageEditorRedo(), size: sz, enabled: canRedo, accent: p.Accent,
+		action: func() {
+			st.commitInlineText()
+			if st.redo() {
+				a.invalidateAllWindows()
+			}
+		},
 	})
 	redoBtn.Children(func() {
 		col := ec.whiteDim
@@ -516,10 +522,13 @@ func (a *app) renderImageEditorHistoryButtons(c *ui.Context, ec *imageEditorFram
 	})
 
 	canReset := st.hasEdits() && !st.saving
-	resetBtn := imageEditorToolbarButton(c, "img-editor-reset", tx.AgentImageEditorReset(), sz, false, canReset, p.Accent, func() {
-		if st.resetAll() {
-			a.invalidateAllWindows()
-		}
+	resetBtn := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
+		key: "img-editor-reset", label: tx.AgentImageEditorReset(), size: sz, enabled: canReset, accent: p.Accent,
+		action: func() {
+			if st.resetAll() {
+				a.invalidateAllWindows()
+			}
+		},
 	})
 	resetBtn.Children(func() {
 		col := ec.whiteDim
@@ -541,13 +550,16 @@ func (a *app) renderImageEditorStyleControls(c *ui.Context, ec *imageEditorFrame
 	for idx := range 3 {
 		sIdx := idx
 		active := st.sizeIdx == sIdx
-		b := imageEditorToolbarButton(c, "img-editor-size-"+strconv.Itoa(sIdx), sizeLabels[sIdx], ctrlSize, active, true, p.Accent, func() {
-			st.sizeIdx = sIdx
-			if st.textEdit.selectedTextIdx >= 0 && st.textEdit.selectedTextIdx < len(st.annotations) && isSelectableAnnotationKind(st.annotations[st.textEdit.selectedTextIdx].Kind) && !st.textEdit.editingText {
-				st.pushUndo()
-				st.annotations[st.textEdit.selectedTextIdx].SizeIdx = sIdx
-			}
-			a.invalidateAllWindows()
+		b := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
+			key: "img-editor-size-" + strconv.Itoa(sIdx), label: sizeLabels[sIdx], size: ctrlSize, active: active, enabled: true, accent: p.Accent,
+			action: func() {
+				st.sizeIdx = sIdx
+				if st.textEdit.selectedTextIdx >= 0 && st.textEdit.selectedTextIdx < len(st.annotations) && isSelectableAnnotationKind(st.annotations[st.textEdit.selectedTextIdx].Kind) && !st.textEdit.editingText {
+					st.pushUndo()
+					st.annotations[st.textEdit.selectedTextIdx].SizeIdx = sIdx
+				}
+				a.invalidateAllWindows()
+			},
 		})
 		if keepFocus {
 			b.KeepFocus()
@@ -575,13 +587,16 @@ func (a *app) renderImageEditorStyleControls(c *ui.Context, ec *imageEditorFrame
 	showTextBg := (includeContextual && st.tool == imgToolText) || (!includeContextual && st.textEdit.editingTextKind == imgToolText)
 	if showTextBg {
 		ui.Box(c).Size(1, 14).Background(ec.sepCol).Shrink(0)
-		bgBtn := imageEditorToolbarButton(c, "img-editor-text-bg", tx.AgentImageEditorTextBgToggle(), ctrlSize, st.textFillBg, true, p.Accent, func() {
-			st.textFillBg = !st.textFillBg
-			if st.textEdit.selectedTextIdx >= 0 && st.textEdit.selectedTextIdx < len(st.annotations) && st.annotations[st.textEdit.selectedTextIdx].Kind == imgToolText && !st.textEdit.editingText {
-				st.pushUndo()
-				st.annotations[st.textEdit.selectedTextIdx].TextFillBg = st.textFillBg
-			}
-			a.invalidateAllWindows()
+		bgBtn := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
+			key: "img-editor-text-bg", label: tx.AgentImageEditorTextBgToggle(), size: ctrlSize, active: st.textFillBg, enabled: true, accent: p.Accent,
+			action: func() {
+				st.textFillBg = !st.textFillBg
+				if st.textEdit.selectedTextIdx >= 0 && st.textEdit.selectedTextIdx < len(st.annotations) && st.annotations[st.textEdit.selectedTextIdx].Kind == imgToolText && !st.textEdit.editingText {
+					st.pushUndo()
+					st.annotations[st.textEdit.selectedTextIdx].TextFillBg = st.textFillBg
+				}
+				a.invalidateAllWindows()
+			},
 		})
 		if keepFocus {
 			bgBtn.KeepFocus()
@@ -598,15 +613,19 @@ func (a *app) renderImageEditorStyleControls(c *ui.Context, ec *imageEditorFrame
 	if includeContextual && (st.tool == imgToolText || st.tool == imgToolStep || st.tool == imgToolCallout) && st.textEdit.selectedTextIdx >= 0 && st.textEdit.selectedTextIdx < len(st.annotations) && !st.textEdit.editingText {
 		selKind := st.annotations[st.textEdit.selectedTextIdx].Kind
 		if selKind == imgToolText || selKind == imgToolCallout {
-			editBtn := imageEditorToolbarButton(c, "img-editor-text-edit", tx.AgentImageEdit(), ctrlSize, false, true, p.Accent, func() {
-				a.beginEditSelectedImageAnnotation(ec, st.textEdit.selectedTextIdx)
+			editBtn := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
+				key: "img-editor-text-edit", label: tx.AgentImageEdit(), size: ctrlSize, enabled: true, accent: p.Accent,
+				action: func() { a.beginEditSelectedImageAnnotation(ec, st.textEdit.selectedTextIdx) },
 			})
 			editBtn.Children(func() { wsEditIcon.standardView(c, ec.white) })
 		}
-		delBtn := imageEditorToolbarButton(c, "img-editor-text-del", tx.AgentImageEditorTextDelete(), ctrlSize, false, true, p.Accent, func() {
-			if st.deleteSelectedText() {
-				a.invalidateAllWindows()
-			}
+		delBtn := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
+			key: "img-editor-text-del", label: tx.AgentImageEditorTextDelete(), size: ctrlSize, enabled: true, accent: p.Accent,
+			action: func() {
+				if st.deleteSelectedText() {
+					a.invalidateAllWindows()
+				}
+			},
 		})
 		delBtn.Children(func() { wsTrashIcon.standardView(c, ui.RGB(255, 110, 100)) })
 	}

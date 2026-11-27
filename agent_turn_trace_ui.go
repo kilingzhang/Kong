@@ -415,12 +415,12 @@ func (a *app) renderWorkedForDisclosure(
 			bg := agentBackgroundRunningItems(seg.traceItems)
 			deliv := agentCollapsedDeliverableItems(sv, seg)
 			if len(bg) > 0 || len(deliv) > 0 {
-				mdOpts := a.agentTraceMarkdownOptions(c, t, p, tones, pv, blockID, projectRoot, tx)
+				mdOpts := a.agentTraceMarkdownOptions(c, agentMarkdownOptsArgs{t: t, p: p, tones: tones, pv: pv, blockID: blockID, projectRoot: projectRoot, tx: tx})
 				for _, it := range bg {
-					a.renderAgentTraceToolStep(c, t, p, tones, tx, mdOpts, pv, blockID, sv, projectRoot, it, 0, true)
+					a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: t, p: p, tones: tones, tx: tx, traceMdOpts: mdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: it, showStepTimer: true})
 				}
 				for _, it := range deliv {
-					a.renderAgentTraceToolStep(c, t, p, tones, tx, mdOpts, pv, blockID, sv, projectRoot, it, 0, true)
+					a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: t, p: p, tones: tones, tx: tx, traceMdOpts: mdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: it, showStepTimer: true})
 				}
 			}
 		}

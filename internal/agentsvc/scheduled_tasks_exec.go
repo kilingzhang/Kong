@@ -390,7 +390,13 @@ func (s *Service) RecordScheduledTurnAttribution(sessionID, turnID, taskID strin
 
 // DecorateTurnItemAttribution stamps scheduled-task and fresh-context metadata onto a user TurnItem.
 func (s *Service) DecorateTurnItemAttribution(sessionID, turnID string, item *TurnItem) {
-	if s == nil || s.schedTasks == nil || item == nil || item.Kind != "user" {
+	if s == nil || item == nil || item.Kind != "user" {
+		return
+	}
+	if item.Phase != "steer" && s.normalizeSubagentWakeTurnItem(sessionID, turnID, item) {
+		return
+	}
+	if s.schedTasks == nil {
 		return
 	}
 	sessionID = strings.TrimSpace(sessionID)

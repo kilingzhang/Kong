@@ -144,79 +144,19 @@ func MergeModelSummary(envs []EnvSummaryInput, provider ProviderKind, model stri
 	return mergeSummariesFiltered(envs, nil, provider, model)
 }
 
+type mergedModelKey struct {
+	provider ProviderKind
+	model    string
+}
+
 func mergeSummariesFiltered(envs []EnvSummaryInput, hiddenProviders map[ProviderKind]bool, onlyProvider ProviderKind, onlyModel string) MergedUsage {
 	out := MergedUsage{
 		Providers: make(map[ProviderKind]MergedProviderTotal),
 		Periods:   make(map[string]MergedPeriodTotal),
 	}
 
-	var compatible []EnvSummaryInput
-	for _, env := range envs {
-		v := env.Summary.ContractVersion
-		if v < MergeCompatibleSince {
-			out.ContractMismatches = append(out.ContractMismatches, ContractMismatch{
-				ServerID:        env.ServerID,
-				ServerLabel:     env.ServerLabel,
-				ContractVersion: v,
-				Reason:          "serverBehind",
-			})
-			continue
-		}
-		if v > ContractVersion {
-			out.ContractMismatches = append(out.ContractMismatches, ContractMismatch{
-				ServerID:        env.ServerID,
-				ServerLabel:     env.ServerLabel,
-				ContractVersion: v,
-				Reason:          "clientBehind",
-			})
-			continue
-		}
-		compatible = append(compatible, env)
-	}
-
-	// Sort freshest ReadAt first, tie-break by ServerID so source claims are deterministic.
-	sort.SliceStable(compatible, func(i, j int) bool {
-		if compatible[i].Summary.ReadAt != compatible[j].Summary.ReadAt {
-			return compatible[i].Summary.ReadAt > compatible[j].Summary.ReadAt
-		}
-		return compatible[i].ServerID < compatible[j].ServerID
-	})
-
-	// Claim each (hostId, provider, resolvedHomePath, volumeId) source once across priorities ok -> partial -> failed.
-	ownedSources := make(map[string]string) // fingerprintKey -> owner ServerID
-	ownedProvidersByEnv := make(map[string]map[ProviderKind]bool)
-	var dupSet = make(map[string]bool)
-	for _, status := range []SourceStatus{SourceStatusOK, SourceStatusPartial, SourceStatusFailed} {
-		for _, env := range compatible {
-			for _, src := range env.Summary.Sources {
-				if src.Status != status {
-					continue
-				}
-				if onlyProvider != "" && src.Fingerprint.Provider != onlyProvider {
-					continue
-				}
-				if hiddenProviders[src.Fingerprint.Provider] {
-					continue
-				}
-				fk := sourceFingerprintKey(src.Fingerprint)
-				if owner, taken := ownedSources[fk]; taken {
-					if owner != env.ServerID {
-						dupLabel := fmt.Sprintf("%s: %s", env.ServerLabel, src.Fingerprint.ResolvedHomePath)
-						if !dupSet[dupLabel] {
-							dupSet[dupLabel] = true
-							out.DuplicateSources = append(out.DuplicateSources, dupLabel)
-						}
-					}
-					continue
-				}
-				ownedSources[fk] = env.ServerID
-				if ownedProvidersByEnv[env.ServerID] == nil {
-					ownedProvidersByEnv[env.ServerID] = make(map[ProviderKind]bool)
-				}
-				ownedProvidersByEnv[env.ServerID][src.Fingerprint.Provider] = true
-			}
-		}
-	}
+	compatible := filterAndSortCompatibleMergeEnvs(envs, &out)
+	ownedProvidersByEnv := claimOwnedUsageSources(compatible, hiddenProviders, onlyProvider, &out)
 
 	// Collect owned source diagnostics and distinct sessions.
 	for _, env := range compatible {
@@ -241,11 +181,7 @@ func mergeSummariesFiltered(envs []EnvSummaryInput, hiddenProviders map[Provider
 		}
 	}
 
-	type modelKey struct {
-		provider ProviderKind
-		model    string
-	}
-	modelMap := make(map[modelKey]*MergedModelTotal)
+	modelMap := make(map[mergedModelKey]*MergedModelTotal)
 	seenProvider := make(map[ProviderKind]bool)
 
 	for _, env := range compatible {
@@ -264,90 +200,7 @@ func mergeSummariesFiltered(envs []EnvSummaryInput, hiddenProviders map[Provider
 			if onlyModel != "" && b.Model != onlyModel {
 				continue
 			}
-
-			out.Buckets = append(out.Buckets, b)
-			out.Totals.Add(b.Totals)
-			out.CostUSD += b.CostUSD
-			out.CacheSavingsUSD += b.CacheSavingsUSD
-			out.Records += b.Records
-			out.UnpricedRecords += b.UnpricedRecords
-			out.UnpricedTokens += b.UnpricedTokens
-
-			var catIn, catCR, catCW, catOut float64
-			if b.CategoryCostUSD != nil {
-				catIn = b.CategoryCostUSD.Input
-				catCR = b.CategoryCostUSD.CacheRead
-				catCW = b.CategoryCostUSD.CacheWrite
-				catOut = b.CategoryCostUSD.Output
-			}
-			unsplit := max(0, b.CostUSD-catIn-catCR-catCW-catOut)
-			out.CategoryCost.Input += catIn
-			out.CategoryCost.CacheRead += catCR
-			out.CategoryCost.CacheWrite += catCW
-			out.CategoryCost.Output += catOut
-			out.CategoryCost.Unsplit += unsplit
-
-			fast := b.FastCostUSD
-			ultra := b.UltrafastCostUSD
-			stdCost := max(0, b.CostUSD-fast-ultra)
-			out.SpeedCost.Standard += stdCost
-			out.SpeedCost.Fast += fast
-			out.SpeedCost.Ultrafast += ultra
-			out.SpeedCost.Premium += b.SpeedPremiumUSD
-
-			pt := out.Providers[b.Provider]
-			pt.Provider = b.Provider
-			pt.Totals.Add(b.Totals)
-			pt.CostUSD += b.CostUSD
-			pt.CacheSavingsUSD += b.CacheSavingsUSD
-			pt.Records += b.Records
-			pt.UnpricedRecords += b.UnpricedRecords
-			pt.UnpricedTokens += b.UnpricedTokens
-			out.Providers[b.Provider] = pt
-			seenProvider[b.Provider] = true
-
-			mk := modelKey{provider: b.Provider, model: b.Model}
-			mm := modelMap[mk]
-			if mm == nil {
-				mm = &MergedModelTotal{Provider: b.Provider, Model: b.Model}
-				modelMap[mk] = mm
-			}
-			mm.Totals.Add(b.Totals)
-			mm.CostUSD += b.CostUSD
-			mm.CacheSavingsUSD += b.CacheSavingsUSD
-			mm.CategoryCost.Input += catIn
-			mm.CategoryCost.CacheRead += catCR
-			mm.CategoryCost.CacheWrite += catCW
-			mm.CategoryCost.Output += catOut
-			mm.CategoryCost.Unsplit += unsplit
-			mm.SpeedCost.Standard += stdCost
-			mm.SpeedCost.Fast += fast
-			mm.SpeedCost.Ultrafast += ultra
-			mm.SpeedCost.Premium += b.SpeedPremiumUSD
-			mm.Records += b.Records
-			mm.UnpricedRecords += b.UnpricedRecords
-			mm.UnpricedTokens += b.UnpricedTokens
-
-			pk := b.Day
-			if b.HourStart != "" {
-				pk = b.HourStart
-			}
-			per, ok := out.Periods[pk]
-			if !ok {
-				per = MergedPeriodTotal{
-					PeriodKey:  pk,
-					Day:        b.Day,
-					HourStart:  b.HourStart,
-					ByProvider: make(map[ProviderKind]MergedPeriodProvider),
-				}
-			}
-			per.Totals.Add(b.Totals)
-			per.CostUSD += b.CostUSD
-			pp := per.ByProvider[b.Provider]
-			pp.Totals.Add(b.Totals)
-			pp.CostUSD += b.CostUSD
-			per.ByProvider[b.Provider] = pp
-			out.Periods[pk] = per
+			accumulateMergedSummaryBucket(b, modelMap, seenProvider, &out)
 		}
 	}
 
@@ -380,6 +233,176 @@ func mergeSummariesFiltered(envs []EnvSummaryInput, hiddenProviders map[Provider
 	}
 
 	return out
+}
+
+func filterAndSortCompatibleMergeEnvs(envs []EnvSummaryInput, out *MergedUsage) []EnvSummaryInput {
+	var compatible []EnvSummaryInput
+	for _, env := range envs {
+		v := env.Summary.ContractVersion
+		if v < MergeCompatibleSince {
+			out.ContractMismatches = append(out.ContractMismatches, ContractMismatch{
+				ServerID:        env.ServerID,
+				ServerLabel:     env.ServerLabel,
+				ContractVersion: v,
+				Reason:          "serverBehind",
+			})
+			continue
+		}
+		if v > ContractVersion {
+			out.ContractMismatches = append(out.ContractMismatches, ContractMismatch{
+				ServerID:        env.ServerID,
+				ServerLabel:     env.ServerLabel,
+				ContractVersion: v,
+				Reason:          "clientBehind",
+			})
+			continue
+		}
+		compatible = append(compatible, env)
+	}
+
+	// Sort freshest ReadAt first, tie-break by ServerID so source claims are deterministic.
+	sort.SliceStable(compatible, func(i, j int) bool {
+		if compatible[i].Summary.ReadAt != compatible[j].Summary.ReadAt {
+			return compatible[i].Summary.ReadAt > compatible[j].Summary.ReadAt
+		}
+		return compatible[i].ServerID < compatible[j].ServerID
+	})
+	return compatible
+}
+
+func claimOwnedUsageSources(
+	compatible []EnvSummaryInput,
+	hiddenProviders map[ProviderKind]bool,
+	onlyProvider ProviderKind,
+	out *MergedUsage,
+) map[string]map[ProviderKind]bool {
+	// Claim each (hostId, provider, resolvedHomePath, volumeId) source once across priorities ok -> partial -> failed.
+	ownedSources := make(map[string]string) // fingerprintKey -> owner ServerID
+	ownedProvidersByEnv := make(map[string]map[ProviderKind]bool)
+	dupSet := make(map[string]bool)
+	for _, status := range []SourceStatus{SourceStatusOK, SourceStatusPartial, SourceStatusFailed} {
+		for _, env := range compatible {
+			for _, src := range env.Summary.Sources {
+				if src.Status != status {
+					continue
+				}
+				if onlyProvider != "" && src.Fingerprint.Provider != onlyProvider {
+					continue
+				}
+				if hiddenProviders[src.Fingerprint.Provider] {
+					continue
+				}
+				fk := sourceFingerprintKey(src.Fingerprint)
+				if owner, taken := ownedSources[fk]; taken {
+					if owner != env.ServerID {
+						dupLabel := fmt.Sprintf("%s: %s", env.ServerLabel, src.Fingerprint.ResolvedHomePath)
+						if !dupSet[dupLabel] {
+							dupSet[dupLabel] = true
+							out.DuplicateSources = append(out.DuplicateSources, dupLabel)
+						}
+					}
+					continue
+				}
+				ownedSources[fk] = env.ServerID
+				if ownedProvidersByEnv[env.ServerID] == nil {
+					ownedProvidersByEnv[env.ServerID] = make(map[ProviderKind]bool)
+				}
+				ownedProvidersByEnv[env.ServerID][src.Fingerprint.Provider] = true
+			}
+		}
+	}
+	return ownedProvidersByEnv
+}
+
+func accumulateMergedSummaryBucket(
+	b UsageBucket,
+	modelMap map[mergedModelKey]*MergedModelTotal,
+	seenProvider map[ProviderKind]bool,
+	out *MergedUsage,
+) {
+	out.Buckets = append(out.Buckets, b)
+	out.Totals.Add(b.Totals)
+	out.CostUSD += b.CostUSD
+	out.CacheSavingsUSD += b.CacheSavingsUSD
+	out.Records += b.Records
+	out.UnpricedRecords += b.UnpricedRecords
+	out.UnpricedTokens += b.UnpricedTokens
+
+	var catIn, catCR, catCW, catOut float64
+	if b.CategoryCostUSD != nil {
+		catIn = b.CategoryCostUSD.Input
+		catCR = b.CategoryCostUSD.CacheRead
+		catCW = b.CategoryCostUSD.CacheWrite
+		catOut = b.CategoryCostUSD.Output
+	}
+	unsplit := max(0, b.CostUSD-catIn-catCR-catCW-catOut)
+	out.CategoryCost.Input += catIn
+	out.CategoryCost.CacheRead += catCR
+	out.CategoryCost.CacheWrite += catCW
+	out.CategoryCost.Output += catOut
+	out.CategoryCost.Unsplit += unsplit
+
+	fast := b.FastCostUSD
+	ultra := b.UltrafastCostUSD
+	stdCost := max(0, b.CostUSD-fast-ultra)
+	out.SpeedCost.Standard += stdCost
+	out.SpeedCost.Fast += fast
+	out.SpeedCost.Ultrafast += ultra
+	out.SpeedCost.Premium += b.SpeedPremiumUSD
+
+	pt := out.Providers[b.Provider]
+	pt.Provider = b.Provider
+	pt.Totals.Add(b.Totals)
+	pt.CostUSD += b.CostUSD
+	pt.CacheSavingsUSD += b.CacheSavingsUSD
+	pt.Records += b.Records
+	pt.UnpricedRecords += b.UnpricedRecords
+	pt.UnpricedTokens += b.UnpricedTokens
+	out.Providers[b.Provider] = pt
+	seenProvider[b.Provider] = true
+
+	mk := mergedModelKey{provider: b.Provider, model: b.Model}
+	mm := modelMap[mk]
+	if mm == nil {
+		mm = &MergedModelTotal{Provider: b.Provider, Model: b.Model}
+		modelMap[mk] = mm
+	}
+	mm.Totals.Add(b.Totals)
+	mm.CostUSD += b.CostUSD
+	mm.CacheSavingsUSD += b.CacheSavingsUSD
+	mm.CategoryCost.Input += catIn
+	mm.CategoryCost.CacheRead += catCR
+	mm.CategoryCost.CacheWrite += catCW
+	mm.CategoryCost.Output += catOut
+	mm.CategoryCost.Unsplit += unsplit
+	mm.SpeedCost.Standard += stdCost
+	mm.SpeedCost.Fast += fast
+	mm.SpeedCost.Ultrafast += ultra
+	mm.SpeedCost.Premium += b.SpeedPremiumUSD
+	mm.Records += b.Records
+	mm.UnpricedRecords += b.UnpricedRecords
+	mm.UnpricedTokens += b.UnpricedTokens
+
+	pk := b.Day
+	if b.HourStart != "" {
+		pk = b.HourStart
+	}
+	per, ok := out.Periods[pk]
+	if !ok {
+		per = MergedPeriodTotal{
+			PeriodKey:  pk,
+			Day:        b.Day,
+			HourStart:  b.HourStart,
+			ByProvider: make(map[ProviderKind]MergedPeriodProvider),
+		}
+	}
+	per.Totals.Add(b.Totals)
+	per.CostUSD += b.CostUSD
+	pp := per.ByProvider[b.Provider]
+	pp.Totals.Add(b.Totals)
+	pp.CostUSD += b.CostUSD
+	per.ByProvider[b.Provider] = pp
+	out.Periods[pk] = per
 }
 
 // RankProvidersByMetric sorts active providers descending by cost or tokens, keeping AllProviders order on ties.

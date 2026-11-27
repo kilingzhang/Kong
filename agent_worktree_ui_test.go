@@ -179,7 +179,7 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
-			a.renderWorktreeSetupCard(c, theme, p, tones, surf, tx, blk, pv, sess, activeSnap)
+			a.renderWorktreeSetupCard(c, worktreeSetupCardArgs{t: theme, p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv, sess: sess, snap: activeSnap})
 		})
 	}, 640, 420)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})

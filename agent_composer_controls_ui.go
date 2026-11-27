@@ -167,8 +167,8 @@ func (a *app) renderComposerTouchPlusButton(c *ui.Context, fc *composerRenderCtx
 			a.touchHapticSelection(c)
 			*plusOpen = !*plusOpen
 		})
-		phonePopoverOrSheet(c, "composer-plus-sheet-"+blk.ID, plusBtn, plusOpen, tx.AgentComposerActionsLabel(),
-			surf.PopoverBg, surf.PopoverBorder, nil, func(_ ui.Element, _ bool) {
+		phonePopoverOrSheet(c, plusBtn, phonePopoverSheetOpts{key: "composer-plus-sheet-" + blk.ID, open: plusOpen, title: tx.AgentComposerActionsLabel(),
+			sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(_ ui.Element, _ bool) {
 				type plusSheetAction struct {
 					key   string
 					badge string

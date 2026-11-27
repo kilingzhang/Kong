@@ -99,3 +99,26 @@ func isValidHostID(id string) bool {
 	}
 	return true
 }
+
+// LocalHostID reads the persisted local node HostID from <stateDir>/kong.db
+// without creating a new database or mutating state.
+func LocalHostID(stateDir string) (string, bool) {
+	if strings.TrimSpace(stateDir) == "" {
+		resolved, err := DefaultStateDir()
+		if err != nil {
+			return "", false
+		}
+		stateDir = resolved
+	}
+	db, exists, err := kongdb.OpenExistingStateDir(stateDir)
+	if err != nil || !exists {
+		return "", false
+	}
+	defer func() { _ = db.Close() }()
+	row, ok, err := db.GetNodeIdentity()
+	if err != nil || !ok {
+		return "", false
+	}
+	hid := strings.TrimSpace(row.HostID)
+	return hid, hid != ""
+}

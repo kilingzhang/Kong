@@ -341,216 +341,19 @@ func (s *Service) computeSummary(ctx context.Context, in SummaryInput, settings 
 		modelFilter:    effectiveFilter,
 	})
 
-	type fileJob struct {
-		idx      int
-		cand     transcriptFileCandidate
-		provider ProviderKind
-		prev     *cachedTranscriptFile
-	}
-	type fileOut struct {
-		idx      int
-		path     string
-		provider ProviderKind
-		size     int64
-		mtime    int64
-		res      transcriptReadOutput
-		cached   *cachedTranscriptFile
-		err      error
-	}
-
 	var retentionCutoffMs int64
 	if settings.RetentionDays > 0 {
 		retentionCutoffMs = startedAt.Add(-time.Duration(settings.RetentionDays) * 24 * time.Hour).UnixMilli()
 	}
 
+	scanIn := summaryProviderScanInput{
+		scanCtx:           scanCtx,
+		agg:               agg,
+		mtimeSinceMs:      mtimeSinceMs,
+		retentionCutoffMs: retentionCutoffMs,
+	}
 	for _, spec := range specs {
-		cands, volID, status, statusMsg := collectProviderFiles(spec, mtimeSinceMs)
-		src := UsageSource{
-			Fingerprint: SourceFingerprint{
-				HostID:           s.hostID,
-				Provider:         spec.provider,
-				ResolvedHomePath: spec.homePath,
-				VolumeID:         volID,
-			},
-			Status:  status,
-			Message: statusMsg,
-		}
-		if status == SourceStatusMissing || status == SourceStatusFailed {
-			sources = append(sources, src)
-			continue
-		}
-
-		// Collect live paths so retained deleted files within retentionDays remain counted.
-		livePaths := make(map[string]bool, len(cands))
-		for _, c := range cands {
-			livePaths[c.path] = true
-		}
-
-		var jobs []fileJob
-		cachedResults := make([]*cachedTranscriptFile, len(cands))
-
-		s.mu.Lock()
-		for i, c := range cands {
-			prev := s.caches.fileCache[c.path]
-			if prev != nil && prev.Provider == spec.provider && prev.Size == c.size && prev.MtimeNano == c.mtimeNano {
-				cachedResults[i] = prev
-			} else {
-				jobs = append(jobs, fileJob{
-					idx:      i,
-					cand:     c,
-					provider: spec.provider,
-					prev:     prev,
-				})
-			}
-		}
-		// Include deleted files still within retention window.
-		var retainedFiles []*cachedTranscriptFile
-		for path, entry := range s.caches.fileCache {
-			if entry == nil || entry.Provider != spec.provider || livePaths[path] {
-				continue
-			}
-			// If .jsonl was compressed into .jsonl.zst, evict the .jsonl cache entry.
-			if strings.HasSuffix(strings.ToLower(path), ".jsonl") && livePaths[path+".zst"] {
-				delete(s.caches.fileCache, path)
-				s.caches.cacheDirty = true
-				continue
-			}
-			mtimeMs := entry.MtimeNano / int64(time.Millisecond)
-			if retentionCutoffMs > 0 && mtimeMs < retentionCutoffMs {
-				delete(s.caches.fileCache, path)
-				s.caches.cacheDirty = true
-				continue
-			}
-			if mtimeSinceMs == 0 || mtimeMs >= mtimeSinceMs {
-				retainedFiles = append(retainedFiles, entry)
-			}
-		}
-		s.mu.Unlock()
-
-		outputs := make([]fileOut, len(jobs))
-		if len(jobs) > 0 {
-			jobCh := make(chan int, len(jobs))
-			for j := range jobs {
-				jobCh <- j
-			}
-			close(jobCh)
-
-			var wg sync.WaitGroup
-			workers := min(defaultScanWorkers(), len(jobs))
-			for w := 0; w < workers; w++ {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					for j := range jobCh {
-						if scanCtx.Err() != nil {
-							outputs[j] = fileOut{idx: jobs[j].idx, err: scanCtx.Err()}
-							continue
-						}
-						job := jobs[j]
-						prevArg := job.prev
-						res, rErr := readTranscriptFile(job.cand.path, job.provider, job.cand.size, prevArg)
-						outputs[j] = fileOut{
-							idx:      job.idx,
-							path:     job.cand.path,
-							provider: job.provider,
-							size:     job.cand.size,
-							mtime:    job.cand.mtimeNano,
-							res:      res,
-							cached:   job.prev,
-							err:      rErr,
-						}
-					}
-				}()
-			}
-			wg.Wait()
-		}
-
-		// Merge new file reads back into s.fileCache cleanly and feed aggregator in deterministic path order.
-		s.mu.Lock()
-		for _, out := range outputs {
-			if out.err != nil {
-				src.SkippedFiles++
-				continue
-			}
-			var combined []UsageRecord
-			if out.res.resumed && out.cached != nil && len(out.cached.Records) > 0 {
-				combined = make([]UsageRecord, 0, len(out.cached.Records)+len(out.res.records))
-				combined = append(combined, out.cached.Records...)
-				combined = append(combined, out.res.records...)
-			} else {
-				combined = out.res.records
-			}
-			combined = compactUsageRecords(combined)
-			if s.tierResolver != nil && out.provider == ProviderCodex {
-				for k := range combined {
-					if combined[k].UnresolvedServiceTierTurnID != "" {
-						sp := s.tierResolver(combined[k].SessionID, combined[k].UnresolvedServiceTierTurnID, combined[k].Model)
-						if sp != "" {
-							combined[k].Speed = sp
-						}
-					}
-				}
-				for k := range out.res.tailRecords {
-					if out.res.tailRecords[k].UnresolvedServiceTierTurnID != "" {
-						sp := s.tierResolver(out.res.tailRecords[k].SessionID, out.res.tailRecords[k].UnresolvedServiceTierTurnID, out.res.tailRecords[k].Model)
-						if sp != "" {
-							out.res.tailRecords[k].Speed = sp
-						}
-					}
-				}
-			}
-			entry := &cachedTranscriptFile{
-				Provider:     out.provider,
-				Size:         out.size,
-				MtimeNano:    out.mtime,
-				ResumeOffset: out.res.resumeOffset,
-				GuardLen:     out.res.guardLen,
-				GuardHash:    out.res.guardHash,
-				AgentState:   out.res.agentState,
-				PiState:      out.res.piState,
-				Records:      combined,
-				TailRecords:  out.res.tailRecords,
-			}
-			s.caches.fileCache[out.path] = entry
-			s.caches.cacheDirty = true
-			cachedResults[out.idx] = entry
-		}
-		s.mu.Unlock()
-
-		providerSessions := make(map[string]struct{})
-		feedRecords := func(recs []UsageRecord) {
-			for _, rec := range recs {
-				if s.tierResolver != nil && rec.Provider == ProviderCodex && rec.Speed == "" && rec.UnresolvedServiceTierTurnID != "" {
-					if sp := s.tierResolver(rec.SessionID, rec.UnresolvedServiceTierTurnID, rec.Model); sp != "" {
-						rec.Speed = sp
-					}
-				}
-				if agg.add(rec) && rec.SessionID != "" {
-					providerSessions[rec.SessionID] = struct{}{}
-				}
-			}
-		}
-		for _, entry := range cachedResults {
-			if entry == nil {
-				continue
-			}
-			src.ScannedFiles++
-			if entry.AgentState != nil {
-				src.MalformedRecords += entry.AgentState.MalformedRecords
-			}
-			feedRecords(entry.Records)
-			feedRecords(entry.TailRecords)
-		}
-		for _, entry := range retainedFiles {
-			src.ScannedFiles++
-			feedRecords(entry.Records)
-			feedRecords(entry.TailRecords)
-		}
-		src.DistinctSessions = len(providerSessions)
-		if src.SkippedFiles > 0 && src.Status == SourceStatusOK {
-			src.Status = SourceStatusPartial
-		}
-		sources = append(sources, src)
+		sources = append(sources, s.scanProviderTranscriptSource(spec, scanIn))
 	}
 
 	if ocSources := s.scanOpenCode(scanCtx, agg, mtimeSinceMs, retentionCutoffMs, in.ForceRefresh); len(ocSources) > 0 {
@@ -598,6 +401,229 @@ func (s *Service) computeSummary(ctx context.Context, in SummaryInput, settings 
 		ScanDurationMs:  elapsedMs,
 		Settings:        settings.Redacted(),
 	}, nil
+}
+
+type transcriptScanJob struct {
+	idx      int
+	cand     transcriptFileCandidate
+	provider ProviderKind
+	prev     *cachedTranscriptFile
+}
+
+type transcriptScanOutput struct {
+	idx      int
+	path     string
+	provider ProviderKind
+	size     int64
+	mtime    int64
+	res      transcriptReadOutput
+	cached   *cachedTranscriptFile
+	err      error
+}
+
+type summaryProviderScanInput struct {
+	scanCtx           context.Context
+	agg               *aggregator
+	mtimeSinceMs      int64
+	retentionCutoffMs int64
+}
+
+func (s *Service) scanProviderTranscriptSource(spec providerDirSpec, in summaryProviderScanInput) UsageSource {
+	cands, volID, status, statusMsg := collectProviderFiles(spec, in.mtimeSinceMs)
+	src := UsageSource{
+		Fingerprint: SourceFingerprint{
+			HostID:           s.hostID,
+			Provider:         spec.provider,
+			ResolvedHomePath: spec.homePath,
+			VolumeID:         volID,
+		},
+		Status:  status,
+		Message: statusMsg,
+	}
+	if status == SourceStatusMissing || status == SourceStatusFailed {
+		return src
+	}
+
+	// Collect live paths so retained deleted files within retentionDays remain counted.
+	livePaths := make(map[string]bool, len(cands))
+	for _, c := range cands {
+		livePaths[c.path] = true
+	}
+
+	var jobs []transcriptScanJob
+	cachedResults := make([]*cachedTranscriptFile, len(cands))
+
+	s.mu.Lock()
+	for i, c := range cands {
+		prev := s.caches.fileCache[c.path]
+		if prev != nil && prev.Provider == spec.provider && prev.Size == c.size && prev.MtimeNano == c.mtimeNano {
+			cachedResults[i] = prev
+		} else {
+			jobs = append(jobs, transcriptScanJob{
+				idx:      i,
+				cand:     c,
+				provider: spec.provider,
+				prev:     prev,
+			})
+		}
+	}
+	// Include deleted files still within retention window.
+	var retainedFiles []*cachedTranscriptFile
+	for path, entry := range s.caches.fileCache {
+		if entry == nil || entry.Provider != spec.provider || livePaths[path] {
+			continue
+		}
+		// If .jsonl was compressed into .jsonl.zst, evict the .jsonl cache entry.
+		if strings.HasSuffix(strings.ToLower(path), ".jsonl") && livePaths[path+".zst"] {
+			delete(s.caches.fileCache, path)
+			s.caches.cacheDirty = true
+			continue
+		}
+		mtimeMs := entry.MtimeNano / int64(time.Millisecond)
+		if in.retentionCutoffMs > 0 && mtimeMs < in.retentionCutoffMs {
+			delete(s.caches.fileCache, path)
+			s.caches.cacheDirty = true
+			continue
+		}
+		if in.mtimeSinceMs == 0 || mtimeMs >= in.mtimeSinceMs {
+			retainedFiles = append(retainedFiles, entry)
+		}
+	}
+	s.mu.Unlock()
+
+	outputs := runTranscriptScanWorkers(in.scanCtx, jobs)
+	src.SkippedFiles += s.commitScannedTranscriptOutputs(outputs, cachedResults)
+
+	providerSessions := make(map[string]struct{})
+	feedRecords := func(recs []UsageRecord) {
+		for _, rec := range recs {
+			if s.tierResolver != nil && rec.Provider == ProviderCodex && rec.Speed == "" && rec.UnresolvedServiceTierTurnID != "" {
+				if sp := s.tierResolver(rec.SessionID, rec.UnresolvedServiceTierTurnID, rec.Model); sp != "" {
+					rec.Speed = sp
+				}
+			}
+			if in.agg.add(rec) && rec.SessionID != "" {
+				providerSessions[rec.SessionID] = struct{}{}
+			}
+		}
+	}
+	for _, entry := range cachedResults {
+		if entry == nil {
+			continue
+		}
+		src.ScannedFiles++
+		if entry.AgentState != nil {
+			src.MalformedRecords += entry.AgentState.MalformedRecords
+		}
+		feedRecords(entry.Records)
+		feedRecords(entry.TailRecords)
+	}
+	for _, entry := range retainedFiles {
+		src.ScannedFiles++
+		feedRecords(entry.Records)
+		feedRecords(entry.TailRecords)
+	}
+	src.DistinctSessions = len(providerSessions)
+	if src.SkippedFiles > 0 && src.Status == SourceStatusOK {
+		src.Status = SourceStatusPartial
+	}
+	return src
+}
+
+func runTranscriptScanWorkers(scanCtx context.Context, jobs []transcriptScanJob) []transcriptScanOutput {
+	outputs := make([]transcriptScanOutput, len(jobs))
+	if len(jobs) == 0 {
+		return outputs
+	}
+	jobCh := make(chan int, len(jobs))
+	for j := range jobs {
+		jobCh <- j
+	}
+	close(jobCh)
+
+	var wg sync.WaitGroup
+	workers := min(defaultScanWorkers(), len(jobs))
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobCh {
+				if scanCtx.Err() != nil {
+					outputs[j] = transcriptScanOutput{idx: jobs[j].idx, err: scanCtx.Err()}
+					continue
+				}
+				job := jobs[j]
+				res, rErr := readTranscriptFile(job.cand.path, job.provider, job.cand.size, job.prev)
+				outputs[j] = transcriptScanOutput{
+					idx:      job.idx,
+					path:     job.cand.path,
+					provider: job.provider,
+					size:     job.cand.size,
+					mtime:    job.cand.mtimeNano,
+					res:      res,
+					cached:   job.prev,
+					err:      rErr,
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return outputs
+}
+
+func (s *Service) commitScannedTranscriptOutputs(outputs []transcriptScanOutput, cachedResults []*cachedTranscriptFile) int {
+	skipped := 0
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, out := range outputs {
+		if out.err != nil {
+			skipped++
+			continue
+		}
+		var combined []UsageRecord
+		if out.res.resumed && out.cached != nil && len(out.cached.Records) > 0 {
+			combined = make([]UsageRecord, 0, len(out.cached.Records)+len(out.res.records))
+			combined = append(combined, out.cached.Records...)
+			combined = append(combined, out.res.records...)
+		} else {
+			combined = out.res.records
+		}
+		combined = compactUsageRecords(combined)
+		if s.tierResolver != nil && out.provider == ProviderCodex {
+			for k := range combined {
+				if combined[k].UnresolvedServiceTierTurnID != "" {
+					sp := s.tierResolver(combined[k].SessionID, combined[k].UnresolvedServiceTierTurnID, combined[k].Model)
+					if sp != "" {
+						combined[k].Speed = sp
+					}
+				}
+			}
+			for k := range out.res.tailRecords {
+				if out.res.tailRecords[k].UnresolvedServiceTierTurnID != "" {
+					sp := s.tierResolver(out.res.tailRecords[k].SessionID, out.res.tailRecords[k].UnresolvedServiceTierTurnID, out.res.tailRecords[k].Model)
+					if sp != "" {
+						out.res.tailRecords[k].Speed = sp
+					}
+				}
+			}
+		}
+		entry := &cachedTranscriptFile{
+			Provider:     out.provider,
+			Size:         out.size,
+			MtimeNano:    out.mtime,
+			ResumeOffset: out.res.resumeOffset,
+			GuardLen:     out.res.guardLen,
+			GuardHash:    out.res.guardHash,
+			AgentState:   out.res.agentState,
+			PiState:      out.res.piState,
+			Records:      combined,
+			TailRecords:  out.res.tailRecords,
+		}
+		s.caches.fileCache[out.path] = entry
+		s.caches.cacheDirty = true
+		cachedResults[out.idx] = entry
+	}
+	return skipped
 }
 
 // Limits returns live quota limits for all configured providers and CLIProxyAPI hubs on this host.

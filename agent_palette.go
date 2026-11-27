@@ -578,7 +578,7 @@ func (a *app) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildCtx) []p
 			accent:        activeWork,
 			active:        hasActiveSess && sess.ID == activeSess.ID,
 			running:       activeWork,
-			danger:        sess.Status == "error" && sess.HasUnread && !sess.IsManuallyUnread(),
+			danger:        sess.Status == "error" && sess.HasUnread,
 			run: func() {
 				a.bindActivePaneToSession(sessID)
 			},

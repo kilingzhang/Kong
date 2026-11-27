@@ -691,7 +691,7 @@ func (a *app) restoreHiddenRightPanel(win *WorkspaceWindow, anchorBlk *UIBlock) 
 		if layer == nil {
 			continue
 		}
-		if next, ok := splitTreeLeafDirectional(layer.Layout, anchorBlk.ID, hidden.Block.ID, "horizontal", false, wl.allocID("split"), wl.allocID("leaf"), wl.allocID("leaf"), pct); ok {
+		if next, ok := splitTreeLeafDirectional(layer.Layout, splitTreeLeafOpts{targetBlockID: anchorBlk.ID, newBlockID: hidden.Block.ID, direction: "horizontal", splitID: wl.allocID("split"), firstLeafID: wl.allocID("leaf"), secondLeafID: wl.allocID("leaf"), percent: pct}); ok {
 			layer.Layout = next
 			layer.Minimized = false
 			placed = true

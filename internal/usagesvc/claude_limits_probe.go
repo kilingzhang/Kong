@@ -23,47 +23,7 @@ func (s *Service) claudeCLIUsageProbeDetailed(ctx context.Context) (usageRaw map
 	if s.getenv("CLAUDE_CLI_PROBE_DISABLE") == "1" {
 		return nil, "", "", claudeCLIProbeUnsupported
 	}
-	bin := s.claudeBin
-	if bin == "" && s.claudeBinResolver != nil {
-		bin = strings.TrimSpace(s.claudeBinResolver(ctx))
-	}
-	if bin == "" {
-		bin = s.getenv("CLAUDE_BINARY_PATH")
-	}
-	if bin == "" {
-		var err error
-		bin, err = exec.LookPath("claude")
-		if err != nil {
-			var candidates []string
-			if runtime.GOOS == "windows" {
-				if appData := strings.TrimSpace(s.getenv("APPDATA")); appData != "" {
-					candidates = append(candidates,
-						filepath.Join(appData, "npm", "claude.cmd"),
-						filepath.Join(appData, "npm", "claude.exe"),
-					)
-				}
-				if s.homeDir != "" {
-					candidates = append(candidates,
-						filepath.Join(s.homeDir, ".local", "bin", "claude.exe"),
-						filepath.Join(s.homeDir, ".local", "bin", "claude.cmd"),
-						filepath.Join(s.homeDir, "AppData", "Roaming", "npm", "claude.cmd"),
-					)
-				}
-			} else {
-				candidates = []string{
-					filepath.Join(s.homeDir, ".local", "bin", "claude"),
-					"/usr/local/bin/claude",
-					"/opt/homebrew/bin/claude",
-				}
-			}
-			for _, candidate := range candidates {
-				if fi, stErr := os.Stat(candidate); stErr == nil && !fi.IsDir() {
-					bin = candidate
-					break
-				}
-			}
-		}
-	}
+	bin := s.resolveClaudeProbeBinaryPath(ctx)
 	if bin == "" {
 		return nil, "", "", claudeCLIProbeUnsupported
 	}
@@ -71,6 +31,92 @@ func (s *Service) claudeCLIUsageProbeDetailed(ctx context.Context) (usageRaw map
 	probeCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
+	args := []string{
+		"--output-format", "stream-json",
+		"--input-format", "stream-json",
+		"--verbose",
+		"--no-session-persistence",
+		"--allowedTools", "",
+		"--setting-sources", "user,project,local",
+		"--settings", `{"disableAllHooks":true}`,
+		"--mcp-config", `{"mcpServers":{}}`,
+	}
+	if !claudeUsageHasManagedMCPConfig() {
+		args = append(args, "--strict-mcp-config")
+	}
+	cmd := exec.CommandContext(probeCtx, bin, args...)
+	hideCmdWindow(cmd)
+	cmd.Env = s.buildClaudeProbeCommandEnv()
+	cmd.Stderr = io.Discard
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, "", "", claudeCLIProbeFailed
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, "", "", claudeCLIProbeFailed
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, "", "", claudeCLIProbeFailed
+	}
+	defer func() {
+		_ = stdin.Close()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+	}()
+
+	return readClaudeProbeControlStream(stdin, stdout)
+}
+
+func (s *Service) resolveClaudeProbeBinaryPath(ctx context.Context) string {
+	bin := s.claudeBin
+	if bin == "" && s.claudeBinResolver != nil {
+		bin = strings.TrimSpace(s.claudeBinResolver(ctx))
+	}
+	if bin == "" {
+		bin = s.getenv("CLAUDE_BINARY_PATH")
+	}
+	if bin != "" {
+		return bin
+	}
+	looked, err := exec.LookPath("claude")
+	if err == nil {
+		return looked
+	}
+	var candidates []string
+	if runtime.GOOS == "windows" {
+		if appData := strings.TrimSpace(s.getenv("APPDATA")); appData != "" {
+			candidates = append(candidates,
+				filepath.Join(appData, "npm", "claude.cmd"),
+				filepath.Join(appData, "npm", "claude.exe"),
+			)
+		}
+		if s.homeDir != "" {
+			candidates = append(candidates,
+				filepath.Join(s.homeDir, ".local", "bin", "claude.exe"),
+				filepath.Join(s.homeDir, ".local", "bin", "claude.cmd"),
+				filepath.Join(s.homeDir, "AppData", "Roaming", "npm", "claude.cmd"),
+			)
+		}
+	} else {
+		candidates = []string{
+			filepath.Join(s.homeDir, ".local", "bin", "claude"),
+			"/usr/local/bin/claude",
+			"/opt/homebrew/bin/claude",
+		}
+	}
+	for _, candidate := range candidates {
+		if fi, stErr := os.Stat(candidate); stErr == nil && !fi.IsDir() {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func (s *Service) buildClaudeProbeCommandEnv() []string {
 	// Check ~/.claude/settings.json before scrubbing inherited proxy vars.
 	cfgDir := s.claudeConfigDir()
 	explicitCfgDir := strings.TrimSpace(s.getenv("CLAUDE_CONFIG_DIR"))
@@ -90,21 +136,6 @@ func (s *Service) claudeCLIUsageProbeDetailed(ctx context.Context) (usageRaw map
 		}
 	}
 
-	args := []string{
-		"--output-format", "stream-json",
-		"--input-format", "stream-json",
-		"--verbose",
-		"--no-session-persistence",
-		"--allowedTools", "",
-		"--setting-sources", "user,project,local",
-		"--settings", `{"disableAllHooks":true}`,
-		"--mcp-config", `{"mcpServers":{}}`,
-	}
-	if !claudeUsageHasManagedMCPConfig() {
-		args = append(args, "--strict-mcp-config")
-	}
-	cmd := exec.CommandContext(probeCtx, bin, args...)
-	hideCmdWindow(cmd)
 	baseEnv := os.Environ()
 	stripKeys := map[string]bool{
 		"CLAUDECODE":                    true,
@@ -153,28 +184,10 @@ func (s *Service) claudeCLIUsageProbeDetailed(ctx context.Context) (usageRaw map
 			filteredEnv = append(filteredEnv, "CLAUDE_CONFIG_DIR="+resolvedCfg)
 		}
 	}
-	cmd.Env = filteredEnv
-	cmd.Stderr = io.Discard
+	return filteredEnv
+}
 
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, "", "", claudeCLIProbeFailed
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, "", "", claudeCLIProbeFailed
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, "", "", claudeCLIProbeFailed
-	}
-	defer func() {
-		_ = stdin.Close()
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-		_ = cmd.Wait()
-	}()
-
+func readClaudeProbeControlStream(stdin io.Writer, stdout io.Reader) (usageRaw map[string]any, subType string, email string, status claudeCLIProbeStatus) {
 	reqInit := `{"type":"control_request","request_id":"kong-init-1","request":{"subtype":"initialize"}}` + "\n"
 	if _, err := io.WriteString(stdin, reqInit); err != nil {
 		return nil, "", "", claudeCLIProbeFailed

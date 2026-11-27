@@ -38,6 +38,207 @@ func remoteDesktopMobileDockMode(viewW, viewH, safeTop, safeLeft float32, frameW
 	return rdDockOverlay, lx, ly
 }
 
+type rdMobileStageBodyOpts struct {
+	p             uiPalette
+	ch            rdChromePalette
+	tx            locales.Messages
+	top           float32
+	right         float32
+	bottom        float32
+	left          float32
+	controlling   bool
+	isAppMode     bool
+	imeOpen       bool
+	nativeIOSLift bool
+	closePanel    func()
+}
+
+func (a *app) renderRDMobileStageCanvasAndKB(c *ui.Context, st *remoteDesktopState, opts rdMobileStageBodyOpts) {
+	p, ch, tx := opts.p, opts.ch, opts.tx
+	appWindowActive := opts.isAppMode && !st.appLib.appModeHome && (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady)
+	ui.Column(c).Fill().Children(func() {
+		// In App Mode viewing a placed window, keep the Mac app cleanly below
+		// the Dynamic Island / notch and above the docked Home Bar so neither
+		// the window titlebar nor bottom input bars are ever occluded.
+		if appWindowActive && opts.top > 0 {
+			ui.Box(c.Key("rd-app-top-safe")).FillWidth().Height(opts.top).Shrink(0).Background(ch.stageBg)
+		}
+		if st.phase != remoteDesktopStreaming && st.phase != remoteDesktopReady {
+			a.renderDesktopMainStage(c, p, ch, tx, opts.closePanel)
+		} else {
+			ui.Box(c.Key("rd-mobile-canvas-slot")).Grow(1).FillWidth().MinHeight(0).
+				Padding(0, opts.right, 0, opts.left).Children(func() {
+				a.renderRDVideoCanvas(c, p, ch, tx, true)
+			})
+		}
+		if appWindowActive && !st.softKB.keyboardOpen && !st.menusA.mobileSheetOpen && !st.appShot.appShotCropping {
+			a.renderRDAppModeHomeBar(c, p, ch, tx, true)
+		}
+
+		// Hidden native iOS soft-keyboard text bridge + 4-capsule Mac accessory bar.
+		if opts.controlling && st.softKB.keyboardOpen && st.target.Kind == "display" && !opts.nativeIOSLift {
+			kbIn := ui.TextInputBase(c.Key("rd-mobile-kb-input"), &st.softKB.kbInput).
+				Bind(&st.softKB.kbHandle).FocusBind(&st.softKB.kbFocusBind, true).
+				FillWidth().Height(2).Padding(0).Opacity(0).
+				FontSize(14).TextColor(ch.fgPrimary).
+				Label(tx.RemoteDesktopKeyboardInput()).
+				ReturnKey(ui.ReturnSend).
+				OnPaste(func(text string) bool {
+					if text != "" {
+						a.remoteDesktopDispatchVirtualText(text)
+					}
+					return true
+				}).
+				OnTextKey(func(k ui.TextKey) bool {
+					name := remoteDesktopKeyName(k.Key)
+					if name == "" {
+						return false
+					}
+					a.remoteDesktopSendKeyTap(name, remoteDesktopModifierList(k.Mods)...)
+					return true
+				}).
+				OnChange(func() {
+					txt := st.softKB.kbInput
+					st.softKB.kbInput = ""
+					if txt != "" {
+						a.remoteDesktopDispatchVirtualText(txt)
+					}
+				}).
+				OnSubmit(func() {
+					a.remoteDesktopSendKeyTap("return")
+				})
+			_ = kbIn
+			if st.softKB.kbPendingFocus {
+				st.softKB.kbPendingFocus = false
+				st.softKB.kbFocusBind = true
+				st.softKB.kbHandle.Focus(c)
+			}
+			a.remoteDesktopMobileShortcutBar(c, ch, tx)
+		}
+	})
+
+	// On iOS native surface, float the 4-capsule Mac accessory bar directly
+	// above the keyboard without shrinking the video frame.
+	if opts.controlling && st.softKB.keyboardOpen && st.target.Kind == "display" && opts.nativeIOSLift {
+		kbBot := float32(0)
+		if opts.imeOpen {
+			kbBot = opts.bottom
+		}
+		ui.Box(c.Key("rd-mobile-kb-float")).Absolute().Left(0).Right(0).Bottom(kbBot).Children(func() {
+			a.remoteDesktopMobileShortcutBar(c, ch, tx)
+		})
+	}
+}
+
+func (a *app) renderRDMobileFloatingThumbControls(c *ui.Context, st *remoteDesktopState, opts rdMobileStageBodyOpts) {
+	ch, tx := opts.ch, opts.tx
+	safeBot := max(float32(16), opts.bottom+10)
+	if opts.isAppMode {
+		// Clear the docked Snug Home Bar cleanly.
+		safeBot = max(float32(52), opts.bottom+46)
+	}
+	if st.target.Kind == "display" && st.leaseID == "" {
+		// Floating primary "Take control" pill at bottom center.
+		ui.Row(c).Absolute().Bottom(safeBot).Left(16).Right(16).Justify(ui.Center).Children(func() {
+			acq := ui.ButtonBase(c.Key("remote-desktop-acquire")).
+				Height(44).Padding(0, 22).Radius(22).Center().
+				Background(ch.accent).Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).
+				Label(tx.RemoteDesktopAcquire()).Disabled(st.busy || st.sessionID == "")
+			acq.Children(func() {
+				ui.Text(c, tx.RemoteDesktopAcquire()).FontSize(14).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+			})
+			acq.OnClick(func() {
+				playTouchHapticLight(c)
+				a.remoteDesktopAcquireControl()
+			})
+		})
+		return
+	}
+	if !opts.controlling || st.target.Kind != "display" {
+		return
+	}
+	// Bottom-left compact zoom pill ONLY when zoomed.
+	if st.zoom > 1.01 {
+		pct := strconv.Itoa(int(st.zoom*100 + 0.5))
+		ui.Row(c.Key("rd-mobile-zoom-pill")).Absolute().Bottom(safeBot).Left(max(12, opts.left+12)).
+			Height(40).Padding(0, 4).Radius(20).AlignItems(ui.Center).
+			Background(ui.RGBA(17, 19, 27, 0.84)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
+			Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
+			zOut := ui.ButtonBase(c.Key("rd-mobile-zoom-out")).Size(34, 34).Radius(17).Center().Label(tx.RemoteDesktopZoomOut())
+			zOut.Children(func() { rdZoomOutIcon.standardView(c, ch.fgPrimary) })
+			zOut.OnClick(func() { a.remoteDesktopStepZoom(-0.5) })
+
+			zReset := ui.ButtonBase(c.Key("remote-desktop-reset-zoom")).Height(34).Padding(0, 6).Center().Label(tx.RemoteDesktopResetZoom(pct))
+			zReset.Children(func() {
+				ui.Text(c, pct+"%").FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
+			})
+			zReset.OnClick(func() { a.remoteDesktopToggleScale() })
+
+			zIn := ui.ButtonBase(c.Key("rd-mobile-zoom-in")).Size(34, 34).Radius(17).Center().Label(tx.RemoteDesktopZoomIn()).Disabled(st.zoom >= 3.99)
+			zIn.Children(func() { rdZoomInIcon.standardView(c, ch.fgPrimary) })
+			zIn.OnClick(func() { a.remoteDesktopStepZoom(0.5) })
+		})
+	}
+
+	// Bottom-right sleek floating thumb capsule: Desktop Mode only
+	// (Snug App Mode has native single-finger scroll & long-press right-click).
+	if !opts.isAppMode {
+		ui.Row(c.Key("rd-mobile-thumb-capsule")).Absolute().Bottom(safeBot).Right(max(12, opts.right+12)).
+			Height(44).Padding(4, 5).Gap(5).Radius(22).AlignItems(ui.Center).
+			Background(ui.RGBA(17, 19, 27, 0.86)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
+			Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
+			rcBtn := ui.ButtonBase(c.Key("rd-mobile-right-click")).
+				Height(36).Padding(0, 12).Radius(18).Center().KeepFocus().
+				Background(ch.pillBg).Label(tx.RemoteDesktopRightClick())
+			rcBtn.Children(func() {
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					rdRightClickIcon.standardView(c, ch.fgPrimary)
+					ui.Text(c, tx.RemoteDesktopRightClick()).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+				})
+			})
+			rcBtn.OnClick(func() {
+				playTouchHapticLight(c)
+				a.remoteDesktopSendRightClickAtCursor()
+			})
+
+			// Unambiguous 2-segment mode pill: active icon is clearly highlighted.
+			ui.Row(c).Height(36).Padding(2).Gap(2).Radius(18).Background(ch.pillBg).AlignItems(ui.Center).Children(func() {
+				tpBtn := ui.ButtonBase(c.Key("rd-thumb-trackpad")).
+					Size(34, 32).Radius(16).Center().KeepFocus().
+					Label(tx.RemoteDesktopTrackpad()).AccessSelected(st.cursorClip.trackpadMode)
+				tpFg := ch.fgMuted
+				if st.cursorClip.trackpadMode {
+					tpBtn.Background(ch.accent)
+					tpFg = ui.Hex("#FFFFFF")
+				}
+				tpBtn.Children(func() { rdCursorIcon.standardView(c, tpFg) })
+				tpBtn.OnClick(func() {
+					playTouchHapticSelection(c)
+					st.cursorClip.trackpadMode = true
+					st.leaseInput.trackpadDrag = false
+					a.invalidateAllWindows()
+				})
+
+				dirBtn := ui.ButtonBase(c.Key("rd-thumb-direct")).
+					Size(34, 32).Radius(16).Center().KeepFocus().
+					Label(tx.RemoteDesktopDirectTouch()).AccessSelected(!st.cursorClip.trackpadMode)
+				dirFg := ch.fgMuted
+				if !st.cursorClip.trackpadMode {
+					dirBtn.Background(ch.accent)
+					dirFg = ui.Hex("#FFFFFF")
+				}
+				dirBtn.Children(func() { rdTouchIcon.standardView(c, dirFg) })
+				dirBtn.OnClick(func() {
+					playTouchHapticSelection(c)
+					st.cursorClip.trackpadMode = false
+					st.leaseInput.trackpadDrag = false
+					a.invalidateAllWindows()
+				})
+			})
+		})
+	}
+}
+
 func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Messages, closePanel func()) {
 	st := a.remoteDesktopState()
 	a.ensureRemoteDesktopDefaultViewMode(c)
@@ -90,81 +291,15 @@ func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Me
 			if imeOpen && !nativeIOSLift {
 				stageBottomPad = bottom
 			}
-			appWindowActive := isAppMode && !st.appLib.appModeHome && (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady)
+			bodyOpts := rdMobileStageBodyOpts{
+				p: p, ch: ch, tx: tx,
+				top: top, right: right, bottom: bottom, left: left,
+				controlling: controlling, isAppMode: isAppMode, imeOpen: imeOpen, nativeIOSLift: nativeIOSLift,
+				closePanel: closePanel,
+			}
 			ui.Box(c.Key("rd-mobile-stage-wrap")).Grow(1).FillWidth().MinHeight(0).
 				Padding(stageTopPad, 0, stageBottomPad, 0).Children(func() {
-				ui.Column(c).Fill().Children(func() {
-					// In App Mode viewing a placed window, keep the Mac app cleanly below
-					// the Dynamic Island / notch and above the docked Home Bar so neither
-					// the window titlebar nor bottom input bars are ever occluded.
-					if appWindowActive && top > 0 {
-						ui.Box(c.Key("rd-app-top-safe")).FillWidth().Height(top).Shrink(0).Background(ch.stageBg)
-					}
-					if st.phase != remoteDesktopStreaming && st.phase != remoteDesktopReady {
-						a.renderDesktopMainStage(c, p, ch, tx, closePanel)
-					} else {
-						ui.Box(c.Key("rd-mobile-canvas-slot")).Grow(1).FillWidth().MinHeight(0).
-							Padding(0, right, 0, left).Children(func() {
-							a.renderRDVideoCanvas(c, p, ch, tx, true)
-						})
-					}
-					if appWindowActive && !st.softKB.keyboardOpen && !st.menusA.mobileSheetOpen && !st.appShot.appShotCropping {
-						a.renderRDAppModeHomeBar(c, p, ch, tx, true)
-					}
-
-					// Hidden native iOS soft-keyboard text bridge + 4-capsule Mac accessory bar.
-					if controlling && st.softKB.keyboardOpen && st.target.Kind == "display" && !nativeIOSLift {
-						kbIn := ui.TextInputBase(c.Key("rd-mobile-kb-input"), &st.softKB.kbInput).
-							Bind(&st.softKB.kbHandle).FocusBind(&st.softKB.kbFocusBind, true).
-							FillWidth().Height(2).Padding(0).Opacity(0).
-							FontSize(14).TextColor(ch.fgPrimary).
-							Label(tx.RemoteDesktopKeyboardInput()).
-							ReturnKey(ui.ReturnSend).
-							OnPaste(func(text string) bool {
-								if text != "" {
-									a.remoteDesktopDispatchVirtualText(text)
-								}
-								return true
-							}).
-							OnTextKey(func(k ui.TextKey) bool {
-								name := remoteDesktopKeyName(k.Key)
-								if name == "" {
-									return false
-								}
-								a.remoteDesktopSendKeyTap(name, remoteDesktopModifierList(k.Mods)...)
-								return true
-							}).
-							OnChange(func() {
-								txt := st.softKB.kbInput
-								st.softKB.kbInput = ""
-								if txt != "" {
-									a.remoteDesktopDispatchVirtualText(txt)
-								}
-							}).
-							OnSubmit(func() {
-								a.remoteDesktopSendKeyTap("return")
-							})
-						_ = kbIn
-						if st.softKB.kbPendingFocus {
-							st.softKB.kbPendingFocus = false
-							st.softKB.kbFocusBind = true
-							st.softKB.kbHandle.Focus(c)
-						}
-						a.remoteDesktopMobileShortcutBar(c, ch, tx)
-					}
-				})
-
-				// On iOS native surface, float the 4-capsule Mac accessory bar directly
-				// above the keyboard without shrinking the video frame.
-				if controlling && st.softKB.keyboardOpen && st.target.Kind == "display" && nativeIOSLift {
-					kbBot := float32(0)
-					if imeOpen {
-						kbBot = bottom
-					}
-					ui.Box(c.Key("rd-mobile-kb-float")).Absolute().Left(0).Right(0).Bottom(kbBot).Children(func() {
-						a.remoteDesktopMobileShortcutBar(c, ch, tx)
-					})
-				}
+				a.renderRDMobileStageCanvasAndKB(c, st, bodyOpts)
 
 				// 2. Letterbox-Aware Smart Glass Capsule Toolbar (Desktop Mode only;
 				// Snug App Mode keeps the screen clean and places navigation in the bottom Home Bar).
@@ -194,108 +329,7 @@ func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Me
 
 				// 3. Floating Ergonomic Thumb Controls (hidden while keyboard, sheet, or App Library home is up).
 				if st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen && !st.menusA.mobileSheetOpen && !(isAppMode && st.appLib.appModeHome) {
-					safeBot := max(float32(16), bottom+10)
-					if isAppMode {
-						// Clear the docked Snug Home Bar cleanly.
-						safeBot = max(float32(52), bottom+46)
-					}
-					if st.target.Kind == "display" && st.leaseID == "" {
-						// Floating primary "Take control" pill at bottom center.
-						ui.Row(c).Absolute().Bottom(safeBot).Left(16).Right(16).Justify(ui.Center).Children(func() {
-							acq := ui.ButtonBase(c.Key("remote-desktop-acquire")).
-								Height(44).Padding(0, 22).Radius(22).Center().
-								Background(ch.accent).Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).
-								Label(tx.RemoteDesktopAcquire()).Disabled(st.busy || st.sessionID == "")
-							acq.Children(func() {
-								ui.Text(c, tx.RemoteDesktopAcquire()).FontSize(14).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-							})
-							acq.OnClick(func() {
-								playTouchHapticLight(c)
-								a.remoteDesktopAcquireControl()
-							})
-						})
-					} else if controlling && st.target.Kind == "display" {
-						// Bottom-left compact zoom pill ONLY when zoomed.
-						if st.zoom > 1.01 {
-							pct := strconv.Itoa(int(st.zoom*100 + 0.5))
-							ui.Row(c.Key("rd-mobile-zoom-pill")).Absolute().Bottom(safeBot).Left(max(12, left+12)).
-								Height(40).Padding(0, 4).Radius(20).AlignItems(ui.Center).
-								Background(ui.RGBA(17, 19, 27, 0.84)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
-								Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
-								zOut := ui.ButtonBase(c.Key("rd-mobile-zoom-out")).Size(34, 34).Radius(17).Center().Label(tx.RemoteDesktopZoomOut())
-								zOut.Children(func() { rdZoomOutIcon.standardView(c, ch.fgPrimary) })
-								zOut.OnClick(func() { a.remoteDesktopStepZoom(-0.5) })
-
-								zReset := ui.ButtonBase(c.Key("remote-desktop-reset-zoom")).Height(34).Padding(0, 6).Center().Label(tx.RemoteDesktopResetZoom(pct))
-								zReset.Children(func() {
-									ui.Text(c, pct+"%").FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
-								})
-								zReset.OnClick(func() { a.remoteDesktopToggleScale() })
-
-								zIn := ui.ButtonBase(c.Key("rd-mobile-zoom-in")).Size(34, 34).Radius(17).Center().Label(tx.RemoteDesktopZoomIn()).Disabled(st.zoom >= 3.99)
-								zIn.Children(func() { rdZoomInIcon.standardView(c, ch.fgPrimary) })
-								zIn.OnClick(func() { a.remoteDesktopStepZoom(0.5) })
-							})
-						}
-
-						// Bottom-right sleek floating thumb capsule: Desktop Mode only
-						// (Snug App Mode has native single-finger scroll & long-press right-click).
-						if !isAppMode {
-							ui.Row(c.Key("rd-mobile-thumb-capsule")).Absolute().Bottom(safeBot).Right(max(12, right+12)).
-								Height(44).Padding(4, 5).Gap(5).Radius(22).AlignItems(ui.Center).
-								Background(ui.RGBA(17, 19, 27, 0.86)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
-								Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-								rcBtn := ui.ButtonBase(c.Key("rd-mobile-right-click")).
-									Height(36).Padding(0, 12).Radius(18).Center().KeepFocus().
-									Background(ch.pillBg).Label(tx.RemoteDesktopRightClick())
-								rcBtn.Children(func() {
-									ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-										rdRightClickIcon.standardView(c, ch.fgPrimary)
-										ui.Text(c, tx.RemoteDesktopRightClick()).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
-									})
-								})
-								rcBtn.OnClick(func() {
-									playTouchHapticLight(c)
-									a.remoteDesktopSendRightClickAtCursor()
-								})
-
-								// Unambiguous 2-segment mode pill: active icon is clearly highlighted.
-								ui.Row(c).Height(36).Padding(2).Gap(2).Radius(18).Background(ch.pillBg).AlignItems(ui.Center).Children(func() {
-									tpBtn := ui.ButtonBase(c.Key("rd-thumb-trackpad")).
-										Size(34, 32).Radius(16).Center().KeepFocus().
-										Label(tx.RemoteDesktopTrackpad()).AccessSelected(st.cursorClip.trackpadMode)
-									tpFg := ch.fgMuted
-									if st.cursorClip.trackpadMode {
-										tpBtn.Background(ch.accent)
-										tpFg = ui.Hex("#FFFFFF")
-									}
-									tpBtn.Children(func() { rdCursorIcon.standardView(c, tpFg) })
-									tpBtn.OnClick(func() {
-										playTouchHapticSelection(c)
-										st.cursorClip.trackpadMode = true
-										st.leaseInput.trackpadDrag = false
-										a.invalidateAllWindows()
-									})
-
-									dirBtn := ui.ButtonBase(c.Key("rd-thumb-direct")).
-										Size(34, 32).Radius(16).Center().KeepFocus().
-										Label(tx.RemoteDesktopDirectTouch()).AccessSelected(!st.cursorClip.trackpadMode)
-									dirFg := ch.fgMuted
-									if !st.cursorClip.trackpadMode {
-										dirBtn.Background(ch.accent)
-										dirFg = ui.Hex("#FFFFFF")
-									}
-									dirBtn.Children(func() { rdTouchIcon.standardView(c, dirFg) })
-									dirBtn.OnClick(func() {
-										playTouchHapticSelection(c)
-										st.cursorClip.trackpadMode = false
-										st.leaseInput.trackpadDrag = false
-										a.invalidateAllWindows()
-									})
-								})
-							})
-						}
-					}
+					a.renderRDMobileFloatingThumbControls(c, st, bodyOpts)
 				}
 			})
 

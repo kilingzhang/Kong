@@ -772,9 +772,6 @@ func (a *app) sidebarBucketsSignature() uint64 {
 			flags |= 64
 			mix(uint64(*s.TurnStartedAt))
 		}
-		if s.ManualUnreadAt > 0 {
-			flags |= 128
-		}
 		mix(flags)
 		if sv := a.agent.sessions[s.ID]; sv != nil {
 			mix(uint64(len(sv.pendingRequests)))

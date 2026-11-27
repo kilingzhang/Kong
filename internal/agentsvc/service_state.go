@@ -117,6 +117,9 @@ type subagentRuntimeState struct {
 	interruptedNativeTurns    map[string]int64
 	wokenSubagents            map[string]int64
 	subagentBackfillInFlight  map[string]bool
+	wakeAttrByTurn            map[string]SubagentStateMeta
+	pendingWakes              map[string][]pendingSubagentWake
+	wakeSeq                   uint64
 	disableSubagentParentWake bool
 }
 

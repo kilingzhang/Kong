@@ -311,8 +311,8 @@ func (a *app) serverUpdateOverlay(c *ui.Context, p uiPalette) {
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 396)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, "server-update-prompt", sheet, &s.domainUpd.updatePromptOpen, a.deferServerUpdate, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 10, topPad: 18, horizPad: 18, bottomPad: 18})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "server-update-prompt", sheet: sheet, open: &s.domainUpd.updatePromptOpen, onDismiss: a.deferServerUpdate, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		btnH := a.touchControlSize(c, 30)

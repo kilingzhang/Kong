@@ -128,7 +128,7 @@ func (a *app) renderUsageHostFilterControl(c *ui.Context, uc usageTopbarCtx) {
 
 func (a *app) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element, hostSheetOpen *bool, allHosts []string, uc usageTopbarCtx) {
 	p, tx, popupColor := uc.p, uc.tx, uc.popupColor
-	phonePopoverOrSheet(c, "usage-host-sheet", hostBtn, hostSheetOpen, tx.UsageAllHosts(), popupColor, p.BorderStrong, nil, func(_ ui.Element, _ bool) {
+	phonePopoverOrSheet(c, hostBtn, phonePopoverSheetOpts{key: "usage-host-sheet", open: hostSheetOpen, title: tx.UsageAllHosts(), sheetBg: popupColor, borderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
 		ui.Scroll(c.Key("usage-host-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
 				allSelected := a.usage.hostData.selectedHosts == nil
@@ -282,7 +282,7 @@ func (a *app) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx)
 			a.touchHapticSelection(c)
 			*provSheetOpen = !*provSheetOpen
 		})
-		phonePopoverOrSheet(c, "usage-prov-sheet", provBtn, provSheetOpen, tx.UsageAllProviders(), popupColor, p.BorderStrong, nil, func(_ ui.Element, _ bool) {
+		phonePopoverOrSheet(c, provBtn, phonePopoverSheetOpts{key: "usage-prov-sheet", open: provSheetOpen, title: tx.UsageAllProviders(), sheetBg: popupColor, borderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
 			ui.Scroll(c.Key("usage-prov-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
 					allVis := visCount == len(usagesvc.AllProviders)
@@ -393,7 +393,7 @@ func (a *app) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) {
 					a.touchHapticSelection(c)
 					*periodSheetOpen = !*periodSheetOpen
 				})
-				phonePopoverOrSheet(c, "usage-period-sheet", pBtn, periodSheetOpen, dayLabels[curIdx], popupColor, p.BorderStrong, nil, func(_ ui.Element, _ bool) {
+				phonePopoverOrSheet(c, pBtn, phonePopoverSheetOpts{key: "usage-period-sheet", open: periodSheetOpen, title: dayLabels[curIdx], sheetBg: popupColor, borderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
 					ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
 						for i, d := range daysOpts {
 							d, lbl := d, dayLabels[i]

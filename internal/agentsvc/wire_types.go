@@ -34,6 +34,7 @@ type TurnOptions struct {
 
 	extensionInboxPrompt bool
 	resourceDiagnosticID string
+	subagentWake         *SubagentStateMeta
 }
 
 // OlderTurnsResult is one page of history older than the caller's oldest

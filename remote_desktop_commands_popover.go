@@ -1,0 +1,337 @@
+package main
+
+import (
+	"fmt"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/kongd"
+	"kong/locales"
+)
+
+func (a *app) renderDesktopCommandModifiersAndFnKeys(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
+	ui.Row(c).FillWidth().Wrap().Gap(4).Children(func() {
+		if st.softKB.modifiers == nil {
+			st.softKB.modifiers = map[string]bool{}
+		}
+		for _, m := range []struct{ id, key, label string }{
+			{"cmd", "command", tx.RemoteDesktopKeyCmd()},
+			{"ctrl", "control", tx.RemoteDesktopKeyCtrl()},
+			{"alt", "alt", tx.RemoteDesktopKeyOpt()},
+			{"shift", "shift", tx.RemoteDesktopKeyShift()},
+		} {
+			mod := m
+			active := st.softKB.modifiers[mod.id]
+			locked := st.softKB.modLocked[mod.id]
+			btn := ui.ButtonBase(c.Key("remote-desktop-mod-"+mod.id)).Height(24).Padding(0, 8).Radius(6).Center().
+				Background(ch.pillBg).Label(mod.label).AccessSelected(active)
+			fg := ch.fgPrimary
+			if active {
+				btn.Background(ch.accent)
+				fg = ui.Hex("#FFFFFF")
+			} else if btn.Hovered() {
+				btn.Background(ch.pillHover)
+			}
+			btn.Children(func() {
+				ui.Column(c).AlignItems(ui.Center).Gap(1).Children(func() {
+					ui.Text(c, mod.label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+					if locked {
+						ui.Box(c).Size(12, 1.5).Radius(1).Background(ui.Hex("#FFFFFF"))
+					}
+				})
+			})
+			btn.OnClick(func() {
+				a.remoteDesktopTapModifier(mod.id, mod.key, time.Now())
+				a.invalidateAllWindows()
+			})
+		}
+		for _, tap := range []struct{ id, key, label string }{
+			{"esc", "escape", tx.RemoteDesktopKeyEsc()},
+			{"tab", "tab", tx.RemoteDesktopKeyTab()},
+		} {
+			entry := tap
+			btn := ui.ButtonBase(c.Key("remote-desktop-tap-"+entry.id)).Height(24).Padding(0, 8).Radius(6).Center().
+				Background(ch.pillBg).Label(entry.label)
+			if btn.Hovered() {
+				btn.Background(ch.pillHover)
+			}
+			btn.Children(func() {
+				ui.Text(c, entry.label).FontSize(11).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+			})
+			btn.OnClick(func() {
+				st.menusA.cmdMenuOpen = false
+				a.remoteDesktopSendKeyTap(entry.key)
+			})
+		}
+	})
+
+	// Compact F1–F12 function keys grid.
+	ui.Text(c, tx.RemoteDesktopFunctionKeys()).Padding(2, 4, 0, 4).FontSize(10).FontWeight(600).TextColor(ch.fgFaint)
+	ui.Row(c).FillWidth().Wrap().Gap(4).Children(func() {
+		for i := 1; i <= 12; i++ {
+			fnIdx := i
+			lbl := fmt.Sprintf("F%d", fnIdx)
+			key := fmt.Sprintf("f%d", fnIdx)
+			btn := ui.ButtonBase(c.Key("rd-cmd-fn-" + lbl)).Width(40).Height(22).Radius(5).Center().
+				Background(ch.pillBg).Label(lbl)
+			if btn.Hovered() {
+				btn.Background(ch.pillHover)
+			}
+			btn.Children(func() {
+				ui.Text(c, lbl).FontSize(10.5).FontWeight(500).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
+			})
+			btn.OnClick(func() {
+				st.menusA.cmdMenuOpen = false
+				a.remoteDesktopSendKeyTap(key)
+			})
+		}
+	})
+}
+
+func (a *app) renderDesktopCommandQuickInputs(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, controlling bool) {
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, tx.RemoteDesktopQuickInput()).Padding(0, 4).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
+		if len(a.prefs.RemoteDesktop.QuickInputs) == 0 {
+			ui.Text(c, tx.RemoteDesktopQuickInputEmpty()).Padding(0, 4).FontSize(10.5).TextColor(ch.fgFaint)
+		} else {
+			for _, qi := range a.prefs.RemoteDesktop.QuickInputs {
+				item := qi
+				lbl := item.Label
+				if lbl == "" {
+					lbl = item.Text
+				}
+				ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+					sendBtn := ui.ButtonBase(c.Key("rd-qi-send-"+item.ID)).Grow(1).Height(26).Padding(0, 8).Radius(6).
+						Background(ch.pillBg).AlignItems(ui.Center).Justify(ui.Start).Disabled(!controlling).Label(lbl)
+					if sendBtn.Hovered() {
+						sendBtn.Background(ch.pillHover)
+					}
+					sendBtn.Children(func() {
+						ui.Text(c, lbl).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+					})
+					sendBtn.OnClick(func() {
+						st.menusA.cmdMenuOpen = false
+						a.remoteDesktopDispatchVirtualText(item.Text)
+					})
+					delBtn := ui.ButtonBase(c.Key("rd-qi-del-"+item.ID)).Size(24, 24).Radius(6).Center().Shrink(0).Label(tx.RemoteDesktopClose())
+					if delBtn.Hovered() {
+						delBtn.Background(ch.dangerBg)
+					}
+					delBtn.Children(func() { closeIcon.standardView(c, ch.fgMuted) })
+					delBtn.OnClick(func() {
+						a.removeRDQuickInput(item.ID)
+						a.invalidateAllWindows()
+					})
+				})
+			}
+		}
+		ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.TextInputBase(c.Key("rd-qi-text"), &st.softKB.quickInputText).
+				Grow(1).Height(26).Padding(0, 8).Radius(6).
+				Background(ch.pillBg).Border(0.5, ch.pillBorder).
+				FontSize(11).TextColor(ch.fgPrimary).PlaceholderColor(ch.fgFaint).
+				Placeholder(tx.RemoteDesktopQuickInputTextPlaceholder()).
+				OnSubmit(func() {
+					if strings.TrimSpace(st.softKB.quickInputText) != "" {
+						a.addRDQuickInput(st.softKB.quickInputLabel, st.softKB.quickInputText)
+						st.softKB.quickInputLabel = ""
+						st.softKB.quickInputText = ""
+						a.invalidateAllWindows()
+					}
+				})
+			addBtn := ui.ButtonBase(c.Key("rd-qi-add")).Height(26).Padding(0, 10).Radius(6).Center().Shrink(0).
+				Background(ch.accent).Label(tx.RemoteDesktopQuickInputAdd()).
+				Disabled(strings.TrimSpace(st.softKB.quickInputText) == "")
+			addBtn.Children(func() {
+				ui.Text(c, tx.RemoteDesktopQuickInputAdd()).FontSize(11).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+			})
+			addBtn.OnClick(func() {
+				if strings.TrimSpace(st.softKB.quickInputText) != "" {
+					a.addRDQuickInput(st.softKB.quickInputLabel, st.softKB.quickInputText)
+					st.softKB.quickInputLabel = ""
+					st.softKB.quickInputText = ""
+					a.invalidateAllWindows()
+				}
+			})
+		})
+	})
+}
+
+func (a *app) renderDesktopCommandHostSecurity(c *ui.Context, ch rdChromePalette, st *remoteDesktopState) {
+	rhText := func(key string) string {
+		return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
+	}
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, rhText("SecuritySection")).FontSize(10.5).FontWeight(600).TextColor(ch.fgMuted)
+		// 1. Auto-Unlock button (Enable -> password modal; when ON -> Password / Disable).
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, rhText("AutoUnlock")).Grow(1).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+			if !st.status.AutoUnlockEnabled {
+				a.rdPopActionBtn(c, "rd-sec-autounlock-enable", ch, rhText("AutoUnlockEnable"), st.unlockUI.unlockBusy, func() {
+					st.menusA.cmdMenuOpen = false
+					a.remoteDesktopOpenUnlockModal("configure")
+				})
+			} else {
+				a.rdPopActionBtn(c, "rd-sec-autounlock-pw", ch, rhText("UnlockPasswordEdit"), st.unlockUI.unlockBusy, func() {
+					st.menusA.cmdMenuOpen = false
+					a.remoteDesktopOpenUnlockModal("configure")
+				})
+				a.rdPopActionBtn(c, "rd-sec-autounlock-off", ch, rhText("AutoUnlockDisable"), st.unlockUI.unlockBusy, func() {
+					off := false
+					a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{AutoUnlockEnabled: &off})
+				})
+			}
+		})
+		// 2. Auto-Lock after disconnect toggle.
+		autoLock := st.status.AutoLockOnDisconnect
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, rhText("AutoLockOnDisconnect")).Grow(1).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+			settingsSwitchKeyed(c.Key("rd-sec-autolock"), &autoLock).
+				Disabled(st.unlockUI.unlockBusy).
+				OnChange(func() {
+					v := autoLock
+					a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
+				})
+		})
+		// 3. Keep Mac awake toggle.
+		keepAwake := st.status.KeepAwake
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, rhText("KeepAwake")).Grow(1).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+			settingsSwitchKeyed(c.Key("rd-sec-keepawake"), &keepAwake).
+				Disabled(st.unlockUI.unlockBusy).
+				OnChange(func() {
+					v := keepAwake
+					a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{KeepAwake: &v})
+				})
+		})
+	})
+}
+
+func (a *app) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
+	st := a.remoteDesktopState()
+	controlling := st.leaseID != "" && st.target.Kind == "display"
+	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "rd-cmd-sheet", open: &st.menusA.cmdMenuOpen, title: tx.RemoteDesktopCommands(), sheetBg: ch.popBg, borderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
+		renderContent := func() {
+			ui.Text(c, tx.RemoteDesktopCommands()).Padding(0, 4).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
+			for _, cmd := range []struct {
+				id, label, badge, key string
+				mods                  []string
+			}{
+				{"spotlight", tx.RemoteDesktopCmdSpotlight(), "⌘Space", "space", []string{"cmd"}},
+				{"switch-app", tx.RemoteDesktopCmdSwitchApp(), "⌘Tab", "tab", []string{"cmd"}},
+				{"mission", tx.RemoteDesktopCmdMissionControl(), "⌃↑", "arrowup", []string{"ctrl"}},
+				{"app-windows", tx.RemoteDesktopCmdAppWindows(), "⌃↓", "arrowdown", []string{"ctrl"}},
+				{"show-desktop", tx.RemoteDesktopCmdShowDesktop(), "F11", "f11", nil},
+				{"lock", tx.RemoteDesktopCmdLockScreen(), "⌃⌘Q", "q", []string{"ctrl", "cmd"}},
+				{"force-quit", tx.RemoteDesktopCmdForceQuit(), "⌘⌥Esc", "escape", []string{"cmd", "alt"}},
+			} {
+				item := cmd
+				row := ui.ButtonBase(c.Key("rd-cmd-"+item.id)).FillWidth().Height(28).Padding(0, 8).Radius(7).
+					AlignItems(ui.Center).Disabled(!controlling).Label(item.label)
+				if row.Hovered() {
+					row.Background(ch.pillHover)
+				}
+				row.Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+						fg := ch.fgPrimary
+						if !controlling {
+							fg = ch.fgFaint
+						}
+						ui.Text(c, item.label).Grow(1).FontSize(12).TextColor(fg).SingleLine()
+						ui.Box(c).Padding(2, 6).Radius(5).Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
+							ui.Text(c, item.badge).FontSize(10.5).FontWeight(500).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
+						})
+					})
+				})
+				row.OnClick(func() {
+					st.menusA.cmdMenuOpen = false
+					a.remoteDesktopSendKeyTap(item.key, item.mods...)
+				})
+			}
+
+			// 3-state Sticky/Locked modifiers + Esc/Tab + F1–F12.
+			if controlling {
+				ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
+				a.renderDesktopCommandModifiersAndFnKeys(c, ch, tx, st)
+			}
+
+			ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
+
+			// Local Input Method (IME) toggle so macOS Pinyin/Japanese candidate
+			// window pops up locally and commits text to the remote Mac.
+			if runtime.GOOS == "darwin" {
+				imeRow := ui.ButtonBase(c.Key("rd-cmd-local-ime")).FillWidth().Height(28).Padding(0, 8).Radius(7).
+					AlignItems(ui.Center).Label(tx.RemoteDesktopLocalIME()).AccessSelected(st.cursorClip.localIME)
+				if imeRow.Hovered() {
+					imeRow.Background(ch.pillHover)
+				}
+				imeRow.Children(func() {
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						rdIMEIcon.standardView(c, ch.fgMuted).Shrink(0)
+						ui.Text(c, tx.RemoteDesktopLocalIME()).Grow(1).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+						trackCol := ch.pillBg
+						knobAlign := ui.Start
+						if st.cursorClip.localIME {
+							trackCol = ch.emerald
+							knobAlign = ui.End
+						}
+						ui.Row(c).Size(28, 16).Padding(2).Radius(8).Background(trackCol).AlignItems(ui.Center).Justify(knobAlign).Shrink(0).Children(func() {
+							ui.Box(c).Size(12, 12).Radius(6).Background(ui.Hex("#FFFFFF"))
+						})
+					})
+				})
+				imeRow.OnClick(func() {
+					st.cursorClip.localIME = !st.cursorClip.localIME
+					a.syncRemoteDesktopNativeInteraction()
+					a.invalidateAllWindows()
+				})
+				ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
+			}
+
+			// Quick Input custom macros (1-tap typing, persisted in preferences).
+			a.renderDesktopCommandQuickInputs(c, ch, tx, st, controlling)
+
+			ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
+
+			// UU-aligned Security section: Auto-Unlock, Auto-Lock on disconnect, Keep Awake.
+			if st.status.RemoteDesktopControl {
+				a.renderDesktopCommandHostSecurity(c, ch, st)
+				ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
+			}
+
+			// Clipboard push/pull + snapshot.
+			ui.Row(c).FillWidth().Gap(6).Children(func() {
+				a.rdPopActionBtn(c, "remote-desktop-sync-clipboard", ch, tx.RemoteDesktopSyncClipboard(), !controlling, func() {
+					st.menusA.cmdMenuOpen = false
+					a.remoteDesktopSyncClipboardToHost()
+				})
+				a.rdPopActionBtn(c, "remote-desktop-pull-clipboard", ch, tx.RemoteDesktopPullClipboard(), st.stream == nil, func() {
+					st.menusA.cmdMenuOpen = false
+					a.remoteDesktopPullClipboardFromHost()
+				})
+			})
+			ui.Row(c).FillWidth().Gap(6).Children(func() {
+				a.rdPopActionBtn(c, "remote-desktop-snapshot", ch, tx.RemoteDesktopSnapshot(), st.busy, func() {
+					st.menusA.cmdMenuOpen = false
+					a.startRemoteDesktopTarget(st.target, true)
+				})
+				a.rdPopActionBtn(c, "rd-cmd-scale", ch, tx.RemoteDesktopScaleToggle(), false, func() {
+					st.menusA.cmdMenuOpen = false
+					a.remoteDesktopToggleScale()
+				})
+			})
+		}
+		if sheet {
+			ui.Scroll(c.Key("rd-cmd-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Gap(7).Children(renderContent)
+			})
+			return
+		}
+		panel.Margin(6, 0, 0, 0).Width(284).Padding(10).Gap(7).Radius(13).
+			Background(ch.popBg).Border(1, ch.popBorder).
+			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(renderContent)
+	})
+}

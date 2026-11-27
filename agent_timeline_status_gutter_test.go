@@ -32,14 +32,14 @@ func TestAgentTimelineStatusGutter(t *testing.T) {
 		tones := a.agentChatTones(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(12, 16, 12, textX).Children(func() {
 			for _, item := range []*agentRenderItem{ok, failed, background, liveTool} {
-				a.renderAgentTraceToolStep(c, theme, p, tones, tx, nil, nil, "", sv, "", item, 0, false)
+				a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: theme, p: p, tones: tones, tx: tx, sv: sv, item: item})
 			}
 			a.renderAgentTimelineGroup(c, agentTimelineTraceCtx{t: theme, p: p, tones: tones, tx: tx, sv: sv, traceKey: "test"}, agentTimelineGroup{
 				kind: agentTimelineTools, key: "tools", items: []*agentRenderItem{ok, failed},
 			}, false, false, 0)
-			a.renderAgentSubagentGroup(c, theme, p, tones, tx, nil, "", sv, "test", agentTimelineGroup{
+			a.renderAgentSubagentGroup(c, agentSubagentGroupArgs{t: theme, p: p, tones: tones, tx: tx, sv: sv, traceKey: "test", g: agentTimelineGroup{
 				key: "workers", items: workers,
-			}, true)
+			}, forceOpen: true})
 		})
 	}, 520, 300)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})

@@ -19,10 +19,10 @@ func (a *app) prepareAgentToolCardStep(
 	var cardMdOpts *markdown.Options
 	switch item.Kind {
 	case "mcp_tool", "web_search", "plan", "collab":
-		cardMdOpts = a.agentCardMarkdownOptions(c, t, p, tones, ct, pv, blockID, projectRoot, tx)
+		cardMdOpts = a.agentCardMarkdownOptions(c, agentMarkdownOptsArgs{t: t, p: p, tones: tones, ct: ct, pv: pv, blockID: blockID, projectRoot: projectRoot, tx: tx})
 	case "command", "file_change", "image_view":
 	default:
-		cardMdOpts = a.agentCardMarkdownOptions(c, t, p, tones, ct, pv, blockID, projectRoot, tx)
+		cardMdOpts = a.agentCardMarkdownOptions(c, agentMarkdownOptsArgs{t: t, p: p, tones: tones, ct: ct, pv: pv, blockID: blockID, projectRoot: projectRoot, tx: tx})
 	}
 	_ = traceMdOpts
 	prepArgs.cardMdOpts = cardMdOpts

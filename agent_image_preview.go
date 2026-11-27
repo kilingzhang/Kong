@@ -14,6 +14,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/locales"
 )
 
 // openImagePreview shows an already loaded image over the workspace.
@@ -274,6 +275,279 @@ func imagePreviewControl(c *ui.Context, key, label string, width, height float32
 	return btn
 }
 
+type imagePreviewDragState struct {
+	offset      ui.Point
+	prevOpen    bool
+	enterPrimed bool
+}
+
+type imagePreviewMotionInput struct {
+	zoom          float32
+	winH          float32
+	disableMotion bool
+}
+
+type imagePreviewToolbarArgs struct {
+	tx            locales.Messages
+	panelW        float32
+	btnSize       float32
+	fitBtnW       float32
+	fit           float32
+	zoom          float32
+	minZoom       float32
+	maxZoom       float32
+	step          float32
+	white         ui.Color
+	whiteMuted    ui.Color
+	disableMotion bool
+}
+
+type imagePreviewBodyArgs struct {
+	tx         locales.Messages
+	g          imagePreviewGeometry
+	panelW     float32
+	zoom       float32
+	maxZoom    float32
+	white      ui.Color
+	whiteMuted ui.Color
+}
+
+func (a *app) applyImagePreviewPanelMotion(c *ui.Context, backdrop, panel ui.Element, dragSt *imagePreviewDragState, in imagePreviewMotionInput) bool {
+	st := &a.agent.mediaModals.imagePreview
+	if !st.open {
+		dragSt.offset = ui.Point{}
+		dragSt.prevOpen = false
+		dragSt.enterPrimed = false
+		if st.src == nil && st.gifPlayer == nil {
+			backdrop.Background(ui.RGBA(0, 0, 0, 0))
+			panel.Opacity(0)
+			return true
+		}
+		if !in.disableMotion {
+			backdrop.Transition(ui.ElementTransition{
+				ExitDuration: 130 * time.Millisecond,
+				ExitEase:     motionEaseOut,
+				Exit:         &ui.Motion{Opacity: 0},
+			})
+			panel.Transition(ui.ElementTransition{
+				ExitDuration: 130 * time.Millisecond,
+				ExitEase:     motionEaseOut,
+				Exit:         &ui.Motion{Scale: 0.94, Opacity: 0},
+			})
+		}
+		return false
+	}
+
+	panelMounted := ui.Local(panel, "img-panel-mounted", func() bool { return false })
+	if !*panelMounted {
+		*panelMounted = true
+		dragSt.prevOpen = false
+		dragSt.enterPrimed = false
+	}
+	if !dragSt.prevOpen {
+		dragSt.prevOpen = true
+		dragSt.offset = ui.Point{}
+		dragSt.enterPrimed = in.disableMotion
+		if !in.disableMotion {
+			panel.Jump("img-enter", 0)
+			c.AnimationFrame()
+		} else {
+			panel.Jump("img-enter", 1)
+		}
+	}
+	var enterProg float32 = 1
+	if in.disableMotion {
+		enterProg = panel.Jump("img-enter", 1)
+		dragSt.enterPrimed = true
+	} else if !dragSt.enterPrimed {
+		enterProg = 0
+		dragSt.enterPrimed = true
+		c.AnimationFrame()
+	} else {
+		enterProg = panel.AnimateTo("img-enter", 1, a.gestureSheetAnim(c))
+	}
+	enterProg = max(0, min(1, enterProg))
+
+	const dismissDist = float32(120)
+	dismissTarget := max(float32(180), min(float32(340), in.winH*0.38))
+	var dragFrac float32
+	if in.zoom <= 1.02 {
+		dragOpts := ui.DraggableOptions{
+			Axis:   ui.Vertical,
+			Bounds: &ui.Rect{Y: -dismissTarget * 1.2, H: dismissTarget * 2.4},
+			Snap: func(pt ui.Point) ui.Point {
+				if pt.Y <= -dismissDist*0.5 {
+					return ui.Point{Y: -dismissTarget}
+				}
+				if pt.Y >= dismissDist*0.5 {
+					return ui.Point{Y: dismissTarget}
+				}
+				return ui.Point{}
+			},
+			Animation: a.gestureSheetAnim(c),
+		}
+		panel.Draggable(&dragSt.offset, dragOpts)
+		shownY := panel.DragOffset().Y
+		absShownY := max(shownY, -shownY)
+		absOffY := max(dragSt.offset.Y, -dragSt.offset.Y)
+		if !panel.Dragging() && absOffY >= dismissTarget*0.5 &&
+			(in.disableMotion || !panel.Transitioning() || absShownY >= dismissTarget*0.86) {
+			dragSt.offset = ui.Point{}
+			dragSt.prevOpen = false
+			dragSt.enterPrimed = false
+			backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
+			panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
+			a.touchHapticLight(c)
+			a.closeImagePreview()
+			return true
+		}
+		dragFrac = max(float32(0), min(float32(1), absShownY/dismissTarget))
+	} else {
+		dragSt.offset = ui.Point{}
+	}
+	backdrop.Background(ui.RGBA(0, 0, 0, 0.80*enterProg*(1-dragFrac*0.85)))
+	if !in.disableMotion {
+		backdrop.Transition(ui.ElementTransition{
+			ExitDuration: 130 * time.Millisecond,
+			ExitEase:     motionEaseOut,
+			Exit:         &ui.Motion{Opacity: 0},
+		})
+		panel.Transition(ui.ElementTransition{
+			ExitDuration: 130 * time.Millisecond,
+			ExitEase:     motionEaseOut,
+			Exit:         &ui.Motion{Scale: 0.94, Opacity: 0},
+		})
+		enterScale := 0.92 + 0.08*enterProg
+		dragScale := 1 - 0.14*dragFrac
+		totalScale := enterScale * dragScale
+		if totalScale < 0.999 {
+			panel.Scale(totalScale, totalScale)
+		}
+		if enterProg < 0.999 {
+			panel.Opacity(enterProg)
+		}
+	}
+	return false
+}
+
+func (a *app) renderImagePreviewToolbar(c *ui.Context, args imagePreviewToolbarArgs, setZoom func(float32)) {
+	st := &a.agent.mediaModals.imagePreview
+	tx := args.tx
+	ui.Row(c.Key("codex-image-preview-head")).Width(args.panelW).Justify(ui.End).Children(func() {
+		ui.Row(c).Padding(3).Radius(10).Gap(2).AlignItems(ui.Center).
+			Background(ui.RGBA(18, 18, 22, 0.72)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
+			if st.editTarget != nil {
+				tgt := *st.editTarget
+				lbl := st.label
+				editBtn := ui.ButtonBase(c.Key("codex-image-preview-edit")).
+					Height(args.btnSize).Padding(0, 8).Radius(8).Gap(5).AlignItems(ui.Center).
+					Label(tx.AgentImageEdit()).Tooltip(tx.AgentImageEdit()).OnClick(func() {
+					playTouchHapticSelection(c)
+					a.closeImagePreview()
+					if tgt.feedbackAttID != "" {
+						a.openImageEditorForFeedbackAttachment(tgt.feedbackAttID)
+					} else {
+						a.openImageEditorForComposer(tgt.blockID, tgt.mediaIdx, tgt.media, lbl)
+					}
+				})
+				if editBtn.Pressed() {
+					editBtn.Background(ui.RGBA(255, 255, 255, 0.22))
+				} else if touchHover(c, editBtn) {
+					editBtn.Background(ui.RGBA(255, 255, 255, 0.12))
+				}
+				applyTouchPressScale(c, editBtn, 0.94, args.disableMotion)
+				editBtn.Children(func() {
+					wsEditIcon.standardView(c, args.white)
+					ui.Text(c, tx.AgentImageEditAction()).FontSize(11.5).FontWeight(500).TextColor(args.white).SingleLine()
+				})
+				ui.Box(c).Size(1, max(12, args.btnSize-10)).Background(ui.RGBA(255, 255, 255, 0.14)).Shrink(0)
+			}
+			imagePreviewControl(c, "codex-image-preview-zoom-out", tx.AgentImagePreviewZoomOut(), args.btnSize, args.btnSize, args.zoom > args.minZoom,
+				func() { setZoom(args.zoom / args.step) }).Children(func() { minimizeIcon.standardView(c, args.white) })
+			imagePreviewControl(c, "codex-image-preview-fit", tx.AgentImagePreviewFit(), args.fitBtnW, args.btnSize, args.zoom != 1,
+				func() { setZoom(1) }).Children(func() {
+				applyNumericRollTransition(c, ui.Text(c, strconv.Itoa(max(1, int(math.Round(float64(args.fit*args.zoom*100)))))+"%").
+					FontSize(11).TextColor(args.white).FontFeatures("tnum").SingleLine(), false)
+			})
+			imagePreviewControl(c, "codex-image-preview-zoom-in", tx.AgentImagePreviewZoomIn(), args.btnSize, args.btnSize, args.zoom < args.maxZoom,
+				func() { setZoom(args.zoom * args.step) }).Children(func() { newTabIcon.standardView(c, args.white) })
+			imagePreviewControl(c, "codex-image-preview-close", tx.AgentImagePreviewClose(), args.btnSize, args.btnSize, true,
+				a.closeImagePreview).Children(func() { closeIcon.standardView(c, args.whiteMuted) })
+		})
+	})
+}
+
+func (a *app) renderImagePreviewViewportAndCaption(c *ui.Context, args imagePreviewBodyArgs, setZoomAt func(float32, float32, float32, bool)) {
+	st := &a.agent.mediaModals.imagePreview
+	g, tx := args.g, args.tx
+	picture := func() {
+		var img ui.Element
+		if st.gifPlayer != nil {
+			img = ui.Video(c, st.gifPlayer)
+		} else {
+			img = ui.Image(c, st.src)
+		}
+		img.Size(g.width, g.height).Shrink(0).Fit(ui.Contain).Radius(10).Label(st.label).
+			Border(0.5, ui.RGBA(255, 255, 255, 0.10)).Shadow(0, 22, 60, 0, ui.RGBA(0, 0, 0, 0.50))
+	}
+	var viewWrap ui.Element
+	if g.width > g.viewWidth || g.height > g.viewHeight {
+		viewWrap = ui.ScrollBoth(c.Key("codex-image-preview-scroll")).Size(g.viewWidth, g.viewHeight).
+			Radius(10).Clip().TrackScroll(&st.scroll).Children(func() {
+			ui.Box(c).Size(max(g.width, g.viewWidth), max(g.height, g.viewHeight)).Center().Children(picture)
+		})
+	} else {
+		viewWrap = ui.Box(c.Key("codex-image-preview-frame")).Size(g.viewWidth, g.viewHeight).Center().Children(picture)
+	}
+	viewWrap.HandleInput(func(ev ui.InputEvent) bool {
+		switch ev.Kind {
+		case ui.InputZoom:
+			scale := ev.Scale
+			if scale > 0 {
+				setZoomAt(args.zoom*scale, ev.X, ev.Y, true)
+			}
+			return true
+		case ui.InputPointerDown:
+			if ev.Button == 0 && ev.Clicks == 2 {
+				a.touchHapticSelection(c)
+				if args.zoom > 1.05 {
+					setZoomAt(1, ev.X, ev.Y, true)
+				} else {
+					setZoomAt(min(args.maxZoom, 2.0), ev.X, ev.Y, true)
+				}
+				return true
+			}
+		}
+		return false
+	})
+	if viewWrap.DoubleClicked() {
+		px, py, ok := viewWrap.PointerPosition()
+		a.touchHapticSelection(c)
+		if args.zoom > 1.05 {
+			setZoomAt(1, px, py, ok)
+		} else {
+			setZoomAt(min(args.maxZoom, 2.0), px, py, ok)
+		}
+	}
+
+	ui.Row(c.Key("codex-image-preview-caption")).Gap(7).AlignItems(ui.Center).
+		MaxWidth(args.panelW).Padding(4, 10).Radius(8).
+		Background(ui.RGBA(0, 0, 0, 0.46)).
+		Border(0.5, ui.RGBA(255, 255, 255, 0.08)).Children(func() {
+		ui.Text(c, st.label).FontSize(11.5).FontWeight(500).TextColor(args.white).
+			MaxWidth(max(float32(120), args.panelW-170)).SingleLine().Ellipsis("…")
+		if st.width > 0 && st.height > 0 {
+			ui.Text(c, tx.AgentImagePreviewSize(strconv.Itoa(st.width), strconv.Itoa(st.height))).
+				FontSize(11).TextColor(args.whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
+		}
+		if st.size > 0 {
+			ui.Text(c, "·").FontSize(11).TextColor(args.whiteMuted).Shrink(0)
+			ui.Text(c, formatByteSize(st.size)).FontSize(11).TextColor(args.whiteMuted).
+				FontFeatures("tnum").SingleLine().Shrink(0)
+		}
+	})
+}
+
 func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p uiPalette, inSettingsWindow bool) {
 	st := &a.agent.mediaModals.imagePreview
 	if !st.open || st.src == nil {
@@ -288,9 +562,6 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ui
 	}
 	tx := a.tx(c)
 
-	winW, winH := c.Size()
-	maxW := max(float32(200), float32(math.Floor(float64(winW-96))))
-	maxH := max(float32(160), float32(math.Floor(float64(winH-140))))
 	iw, ih := float32(st.width), float32(st.height)
 	if iw <= 0 || ih <= 0 {
 		iw, ih = ui.ImageSize(st.src)
@@ -302,10 +573,10 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ui
 	if vp.WindowW == 0 {
 		vp = a.updateViewportProfile(c)
 	}
-	winW, winH = vp.WindowW, vp.WindowH
+	winW, winH := vp.WindowW, vp.WindowH
 	safeTop, safeRight, hwBottom, safeLeft := vp.SafeTop, vp.SafeRight, vp.HWBottom, vp.SafeLeft
-	maxW = max(float32(220), winW-safeLeft-safeRight-32)
-	maxH = max(float32(200), winH-safeTop-hwBottom-96)
+	maxW := max(float32(220), winW-safeLeft-safeRight-32)
+	maxH := max(float32(200), winH-safeTop-hwBottom-96)
 	fit := min(1, maxW/iw, maxH/ih)
 	const minZoom, step = 0.25, 1.25
 	maxZoom := max(4, 2/fit)
@@ -318,8 +589,7 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ui
 			return
 		}
 		target := sizeImagePreview(iw, ih, maxW, maxH, fit, next)
-		x := float32(0.5)
-		y := float32(0.5)
+		x, y := float32(0.5), float32(0.5)
 		if hasAnchor && g.width > 0 && g.height > 0 {
 			offX := max(float32(0), (g.viewWidth-g.width)/2)
 			offY := max(float32(0), (g.viewHeight-g.height)/2)
@@ -346,12 +616,7 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ui
 	whiteMuted := ui.RGBA(255, 255, 255, 0.62)
 	btnSize := a.touchControlSize(c, 24)
 	fitBtnW := max(float32(48), btnSize)
-	type imgDragState struct {
-		offset      ui.Point
-		prevOpen    bool
-		enterPrimed bool
-	}
-	dragSt := ui.Local(c.Root(), "codex-img-drag", func() imgDragState { return imgDragState{} })
+	dragSt := ui.Local(c.Root(), "codex-img-drag", func() imagePreviewDragState { return imagePreviewDragState{} })
 	disableMotion := a.agentMotionDisabled(c) || c.Instant()
 
 	dialog := ui.DialogBase(c.Key("codex-image-preview"), &st.open, func(backdrop, panel ui.Element) {
@@ -359,229 +624,19 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ui
 			Padding(max(16, safeTop+8), max(16, safeRight+8), max(16, hwBottom+8), max(16, safeLeft+8))
 		panel.Column().Width(panelW).MaxWidthPercent(96).Gap(10).AlignItems(ui.Center).
 			Label(tx.AgentImagePreviewTitle())
-		if !st.open {
-			dragSt.offset = ui.Point{}
-			dragSt.prevOpen = false
-			dragSt.enterPrimed = false
-			if st.src == nil && st.gifPlayer == nil {
-				backdrop.Background(ui.RGBA(0, 0, 0, 0))
-				panel.Opacity(0)
-				return
-			}
-			if !disableMotion {
-				backdrop.Transition(ui.ElementTransition{
-					ExitDuration: 130 * time.Millisecond,
-					ExitEase:     motionEaseOut,
-					Exit:         &ui.Motion{Opacity: 0},
-				})
-				panel.Transition(ui.ElementTransition{
-					ExitDuration: 130 * time.Millisecond,
-					ExitEase:     motionEaseOut,
-					Exit:         &ui.Motion{Scale: 0.94, Opacity: 0},
-				})
-			}
-		} else {
-			panelMounted := ui.Local(panel, "img-panel-mounted", func() bool { return false })
-			if !*panelMounted {
-				*panelMounted = true
-				dragSt.prevOpen = false
-				dragSt.enterPrimed = false
-			}
-			if !dragSt.prevOpen {
-				dragSt.prevOpen = true
-				dragSt.offset = ui.Point{}
-				dragSt.enterPrimed = disableMotion
-				if !disableMotion {
-					panel.Jump("img-enter", 0)
-					c.AnimationFrame()
-				} else {
-					panel.Jump("img-enter", 1)
-				}
-			}
-			var enterProg float32 = 1
-			if disableMotion {
-				enterProg = panel.Jump("img-enter", 1)
-				dragSt.enterPrimed = true
-			} else if !dragSt.enterPrimed {
-				enterProg = 0
-				dragSt.enterPrimed = true
-				c.AnimationFrame()
-			} else {
-				enterProg = panel.AnimateTo("img-enter", 1, a.gestureSheetAnim(c))
-			}
-			enterProg = max(0, min(1, enterProg))
-
-			const dismissDist = float32(120)
-			dismissTarget := max(float32(180), min(float32(340), winH*0.38))
-			var dragFrac float32
-			if zoom <= 1.02 {
-				dragOpts := ui.DraggableOptions{
-					Axis:   ui.Vertical,
-					Bounds: &ui.Rect{Y: -dismissTarget * 1.2, H: dismissTarget * 2.4},
-					Snap: func(pt ui.Point) ui.Point {
-						if pt.Y <= -dismissDist*0.5 {
-							return ui.Point{Y: -dismissTarget}
-						}
-						if pt.Y >= dismissDist*0.5 {
-							return ui.Point{Y: dismissTarget}
-						}
-						return ui.Point{}
-					},
-					Animation: a.gestureSheetAnim(c),
-				}
-				panel.Draggable(&dragSt.offset, dragOpts)
-				shownY := panel.DragOffset().Y
-				absShownY := max(shownY, -shownY)
-				absOffY := max(dragSt.offset.Y, -dragSt.offset.Y)
-				if !panel.Dragging() && absOffY >= dismissTarget*0.5 &&
-					(disableMotion || !panel.Transitioning() || absShownY >= dismissTarget*0.86) {
-					dragSt.offset = ui.Point{}
-					dragSt.prevOpen = false
-					dragSt.enterPrimed = false
-					backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
-					panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
-					a.touchHapticLight(c)
-					a.closeImagePreview()
-					return
-				}
-				dragFrac = max(float32(0), min(float32(1), absShownY/dismissTarget))
-			} else {
-				dragSt.offset = ui.Point{}
-			}
-			backdrop.Background(ui.RGBA(0, 0, 0, 0.80*enterProg*(1-dragFrac*0.85)))
-			if !disableMotion {
-				backdrop.Transition(ui.ElementTransition{
-					ExitDuration: 130 * time.Millisecond,
-					ExitEase:     motionEaseOut,
-					Exit:         &ui.Motion{Opacity: 0},
-				})
-				panel.Transition(ui.ElementTransition{
-					ExitDuration: 130 * time.Millisecond,
-					ExitEase:     motionEaseOut,
-					Exit:         &ui.Motion{Scale: 0.94, Opacity: 0},
-				})
-				enterScale := 0.92 + 0.08*enterProg
-				dragScale := 1 - 0.14*dragFrac
-				totalScale := enterScale * dragScale
-				if totalScale < 0.999 {
-					panel.Scale(totalScale, totalScale)
-				}
-				if enterProg < 0.999 {
-					panel.Opacity(enterProg)
-				}
-			}
+		if a.applyImagePreviewPanelMotion(c, backdrop, panel, dragSt, imagePreviewMotionInput{zoom: zoom, winH: winH, disableMotion: disableMotion}) {
+			return
 		}
-
 		panel.Children(func() {
-			ui.Row(c.Key("codex-image-preview-head")).Width(panelW).Justify(ui.End).Children(func() {
-				ui.Row(c).Padding(3).Radius(10).Gap(2).AlignItems(ui.Center).
-					Background(ui.RGBA(18, 18, 22, 0.72)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
-					if st.editTarget != nil {
-						tgt := *st.editTarget
-						lbl := st.label
-						editBtn := ui.ButtonBase(c.Key("codex-image-preview-edit")).
-							Height(btnSize).Padding(0, 8).Radius(8).Gap(5).AlignItems(ui.Center).
-							Label(tx.AgentImageEdit()).Tooltip(tx.AgentImageEdit()).OnClick(func() {
-							playTouchHapticSelection(c)
-							a.closeImagePreview()
-							if tgt.feedbackAttID != "" {
-								a.openImageEditorForFeedbackAttachment(tgt.feedbackAttID)
-							} else {
-								a.openImageEditorForComposer(tgt.blockID, tgt.mediaIdx, tgt.media, lbl)
-							}
-						})
-						if editBtn.Pressed() {
-							editBtn.Background(ui.RGBA(255, 255, 255, 0.22))
-						} else if touchHover(c, editBtn) {
-							editBtn.Background(ui.RGBA(255, 255, 255, 0.12))
-						}
-						applyTouchPressScale(c, editBtn, 0.94, disableMotion)
-						editBtn.Children(func() {
-							wsEditIcon.standardView(c, white)
-							ui.Text(c, tx.AgentImageEditAction()).FontSize(11.5).FontWeight(500).TextColor(white).SingleLine()
-						})
-						ui.Box(c).Size(1, max(12, btnSize-10)).Background(ui.RGBA(255, 255, 255, 0.14)).Shrink(0)
-					}
-					imagePreviewControl(c, "codex-image-preview-zoom-out", tx.AgentImagePreviewZoomOut(), btnSize, btnSize, zoom > minZoom,
-						func() { setZoom(zoom / step) }).Children(func() { minimizeIcon.standardView(c, white) })
-					imagePreviewControl(c, "codex-image-preview-fit", tx.AgentImagePreviewFit(), fitBtnW, btnSize, zoom != 1,
-						func() { setZoom(1) }).Children(func() {
-						applyNumericRollTransition(c, ui.Text(c, strconv.Itoa(max(1, int(math.Round(float64(fit*zoom*100)))))+"%").
-							FontSize(11).TextColor(white).FontFeatures("tnum").SingleLine(), false)
-					})
-					imagePreviewControl(c, "codex-image-preview-zoom-in", tx.AgentImagePreviewZoomIn(), btnSize, btnSize, zoom < maxZoom,
-						func() { setZoom(zoom * step) }).Children(func() { newTabIcon.standardView(c, white) })
-					imagePreviewControl(c, "codex-image-preview-close", tx.AgentImagePreviewClose(), btnSize, btnSize, true,
-						a.closeImagePreview).Children(func() { closeIcon.standardView(c, whiteMuted) })
-				})
-			})
-
-			picture := func() {
-				var img ui.Element
-				if st.gifPlayer != nil {
-					img = ui.Video(c, st.gifPlayer)
-				} else {
-					img = ui.Image(c, st.src)
-				}
-				img.Size(g.width, g.height).Shrink(0).Fit(ui.Contain).Radius(10).Label(st.label).
-					Border(0.5, ui.RGBA(255, 255, 255, 0.10)).Shadow(0, 22, 60, 0, ui.RGBA(0, 0, 0, 0.50))
-			}
-			var viewWrap ui.Element
-			if g.width > g.viewWidth || g.height > g.viewHeight {
-				viewWrap = ui.ScrollBoth(c.Key("codex-image-preview-scroll")).Size(g.viewWidth, g.viewHeight).
-					Radius(10).Clip().TrackScroll(&st.scroll).Children(func() {
-					ui.Box(c).Size(max(g.width, g.viewWidth), max(g.height, g.viewHeight)).Center().Children(picture)
-				})
-			} else {
-				viewWrap = ui.Box(c.Key("codex-image-preview-frame")).Size(g.viewWidth, g.viewHeight).Center().Children(picture)
-			}
-			viewWrap.HandleInput(func(ev ui.InputEvent) bool {
-				switch ev.Kind {
-				case ui.InputZoom:
-					scale := ev.Scale
-					if scale > 0 {
-						setZoomAt(zoom*scale, ev.X, ev.Y, true)
-					}
-					return true
-				case ui.InputPointerDown:
-					if ev.Button == 0 && ev.Clicks == 2 {
-						a.touchHapticSelection(c)
-						if zoom > 1.05 {
-							setZoomAt(1, ev.X, ev.Y, true)
-						} else {
-							setZoomAt(min(maxZoom, 2.0), ev.X, ev.Y, true)
-						}
-						return true
-					}
-				}
-				return false
-			})
-			if viewWrap.DoubleClicked() {
-				px, py, ok := viewWrap.PointerPosition()
-				a.touchHapticSelection(c)
-				if zoom > 1.05 {
-					setZoomAt(1, px, py, ok)
-				} else {
-					setZoomAt(min(maxZoom, 2.0), px, py, ok)
-				}
-			}
-
-			ui.Row(c.Key("codex-image-preview-caption")).Gap(7).AlignItems(ui.Center).
-				MaxWidth(panelW).Padding(4, 10).Radius(8).
-				Background(ui.RGBA(0, 0, 0, 0.46)).
-				Border(0.5, ui.RGBA(255, 255, 255, 0.08)).Children(func() {
-				ui.Text(c, st.label).FontSize(11.5).FontWeight(500).TextColor(white).
-					MaxWidth(max(float32(120), panelW-170)).SingleLine().Ellipsis("…")
-				if st.width > 0 && st.height > 0 {
-					ui.Text(c, tx.AgentImagePreviewSize(strconv.Itoa(st.width), strconv.Itoa(st.height))).
-						FontSize(11).TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				if st.size > 0 {
-					ui.Text(c, "·").FontSize(11).TextColor(whiteMuted).Shrink(0)
-					ui.Text(c, formatByteSize(st.size)).FontSize(11).TextColor(whiteMuted).
-						FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-			})
+			a.renderImagePreviewToolbar(c, imagePreviewToolbarArgs{
+				tx: tx, panelW: panelW, btnSize: btnSize, fitBtnW: fitBtnW,
+				fit: fit, zoom: zoom, minZoom: minZoom, maxZoom: maxZoom, step: step,
+				white: white, whiteMuted: whiteMuted, disableMotion: disableMotion,
+			}, setZoom)
+			a.renderImagePreviewViewportAndCaption(c, imagePreviewBodyArgs{
+				tx: tx, g: g, panelW: panelW, zoom: zoom, maxZoom: maxZoom,
+				white: white, whiteMuted: whiteMuted,
+			}, setZoomAt)
 		})
 	})
 	if dialog.Dismissed() {

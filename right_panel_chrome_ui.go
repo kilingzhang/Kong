@@ -4,10 +4,11 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
-	"kong/locales"
 )
 
-func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool, contentPaneW float32, reserveTitleBarRight bool) {
+func (a *app) renderRightPanelBlock(c *ui.Context, blk *UIBlock, opts rightPanelBlockOpts) {
+	t, p, m, fadeContent, contentPaneW, reserveTitleBarRight :=
+		opts.t, opts.p, opts.m, opts.fadeContent, opts.contentPaneW, opts.reserveTitleBarRgt
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
 	surf := a.agentSurfaces(t, p)
@@ -111,11 +112,9 @@ func (a *app) resolveRightPanelPhoneBack(win *WorkspaceWindow, blkID string) (bo
 	return false, ""
 }
 
-func (a *app) renderRightPanelSideChatSurface(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, m UIMetrics, wl *workspaceLayout, subBlk *UIBlock,
-	headerActionTone ui.Color, fadeContent bool, contentPaneW float32,
-) {
+func (a *app) renderRightPanelSideChatSurface(c *ui.Context, rc *rightPanelRenderCtx, subBlk *UIBlock) {
+	t, p, tones, surf, tx, m, wl, headerActionTone, fadeContent, contentPaneW :=
+		rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.m, rc.wl, rc.headerActionTone, rc.flags.fadeContent, rc.contentPaneW
 	if subBlk == nil {
 		return
 	}
@@ -132,7 +131,7 @@ func (a *app) renderRightPanelSideChatSurface(
 		barH := a.touchControlSize(c, 32)
 		ui.Row(c.Key("rp-sidechat-bar-"+subBlk.ID)).FillWidth().Height(barH).Shrink(0).
 			Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-			a.renderAgentSideChatHeader(c, p, tones, tx, wl, subBlk, sideSess, contentPaneW, headerActionTone, false, false)
+			a.renderAgentSideChatHeader(c, agentCompanionHeaderArgs{p: p, tones: tones, tx: tx, wl: wl, blk: subBlk, sess: sideSess, leafW: contentPaneW, headerActionTone: headerActionTone})
 		})
 		if surf.HeaderHairline.A > 0 {
 			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)

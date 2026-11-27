@@ -209,19 +209,36 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 
 	mcpServers := s.currentMCPServersLocked()
 
-	var res sessionResult
 	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
 	defer cancel()
 
+	res, err := d.openACPThread(rpcCtx, cfg, s, client, mcpServers)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.configureOpenedACPSession(ctx, rpcCtx, cfg, s, client, res); err != nil {
+		return nil, err
+	}
+
+	d.mu.Lock()
+	d.sessions[s] = struct{}{}
+	d.mu.Unlock()
+	s.armIdleTimer()
+	return s, nil
+}
+
+func (d *Driver) openACPThread(rpcCtx context.Context, cfg agentsvc.ProviderSessionConfig, s *Session, client *rpcClient, mcpServers []any) (sessionResult, error) {
+	var res sessionResult
+	var err error
 	switch {
 	case strings.TrimSpace(cfg.ForkFromNativeThreadID) != "":
 		if !client.SupportsFork() {
 			_ = client.Close()
-			return nil, fmt.Errorf("ACP (%s) did not negotiate session/fork: %w", backend, agentsvc.ErrUnsupportedCapability)
+			return sessionResult{}, fmt.Errorf("ACP (%s) did not negotiate session/fork: %w", s.backend, agentsvc.ErrUnsupportedCapability)
 		}
 		if strings.TrimSpace(cfg.ResumeAtTurnID) != "" {
 			_ = client.Close()
-			return nil, fmt.Errorf("ACP (%s) session/fork can only fork the current session head: %w", backend, agentsvc.ErrUnsupportedCapability)
+			return sessionResult{}, fmt.Errorf("ACP (%s) session/fork can only fork the current session head: %w", s.backend, agentsvc.ErrUnsupportedCapability)
 		}
 		params := map[string]any{
 			"sessionId":  strings.TrimSpace(cfg.ForkFromNativeThreadID),
@@ -230,7 +247,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		}
 		err = client.Call(rpcCtx, "session/fork", params, &res)
 		if err != nil && isMethodNotFound(err) {
-			err = fmt.Errorf("ACP (%s) session/fork unsupported: %w", backend, agentsvc.ErrUnsupportedCapability)
+			err = fmt.Errorf("ACP (%s) session/fork unsupported: %w", s.backend, agentsvc.ErrUnsupportedCapability)
 		}
 
 	case strings.TrimSpace(cfg.ResumeNativeThreadID) != "":
@@ -257,13 +274,16 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	}
 	if err != nil {
 		_ = client.Close()
-		return nil, fmt.Errorf("ACP (%s) open session failed: %w", backend, err)
+		return sessionResult{}, fmt.Errorf("ACP (%s) open session failed: %w", s.backend, err)
 	}
 	if strings.TrimSpace(res.SessionID) == "" {
 		_ = client.Close()
-		return nil, fmt.Errorf("ACP (%s) returned empty sessionId", backend)
+		return sessionResult{}, fmt.Errorf("ACP (%s) returned empty sessionId", s.backend)
 	}
+	return res, nil
+}
 
+func (d *Driver) configureOpenedACPSession(ctx, rpcCtx context.Context, cfg agentsvc.ProviderSessionConfig, s *Session, client *rpcClient, res sessionResult) error {
 	reqModel := strings.TrimSpace(cfg.Profile.Model)
 	reqEffort := strings.TrimSpace(cfg.Profile.Effort)
 
@@ -292,8 +312,8 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	// Cache any advertised models from session metadata for subsequent ListModels queries.
 	if models := extractModelsFromSessionResult(res); len(models) > 0 {
 		d.mu.Lock()
-		d.discoveredModel[instID] = models
-		d.discoveredModel["acp:"+backend] = models
+		d.discoveredModel[s.providerInstanceID] = models
+		d.discoveredModel["acp:"+s.backend] = models
 		d.mu.Unlock()
 	}
 
@@ -323,15 +343,10 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		}
 		if err := s.SwitchModelInSession(ctx, applyModel, applyEffort, s.serviceTier); err != nil && !isMethodNotFound(err) {
 			_ = s.Close()
-			return nil, err
+			return err
 		}
 	}
-
-	d.mu.Lock()
-	d.sessions[s] = struct{}{}
-	d.mu.Unlock()
-	s.armIdleTimer()
-	return s, nil
+	return nil
 }
 
 // ListModels returns discovered models for providerInstanceID or agentsvc.ErrUnsupportedCapability

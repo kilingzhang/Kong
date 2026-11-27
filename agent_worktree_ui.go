@@ -202,7 +202,7 @@ func (a *app) renderOrphanWorktreeDeleteModal(
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 420)
 		panel.Column().Gap(12).Background(surf.PopoverBg).
 			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.32)).Clip().Label(tx.WtOrphanDeleteTitle())
-		a.styleAdaptiveDialogPanel(c, panel, sheet, surf.PopoverBorder, 16, 18, 18, 18)
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: surf.PopoverBorder, desktopRadius: 16, topPad: 18, horizPad: 18, bottomPad: 18})
 		panel.Children(func() {
 			ui.Text(c, tx.WtOrphanDeleteTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
 			ui.Text(c, tx.WtOrphanDeleteBodyFmt(displayHomeText(st.worktreePath))).
@@ -515,7 +515,7 @@ type composerWorktreeControlsArgs struct {
 func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktreeControlsArgs) {
 	p, tones, surf, tx := args.p, args.tones, args.surf, args.tx
 	blk, pv, proj, currentBranch := args.blk, args.pv, args.proj, args.currentBranch
-	metaCtrlH, compactDocked, sideChatRow, iconOnlyBranch, availableWidth := args.metaCtrlH, args.compactDocked, args.sideChatRow, args.iconOnlyBranch, args.availableWidth
+	metaCtrlH, compactDocked, iconOnlyBranch, availableWidth := args.metaCtrlH, args.compactDocked, args.iconOnlyBranch, args.availableWidth
 	if pv == nil || blk == nil {
 		return
 	}
@@ -537,67 +537,13 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 
 	// Already-started session bound to a worktree: render locked worktree pill with path tooltip + copy action.
 	if isLocked && hasBound && strings.TrimSpace(boundSess.WorktreePath) != "" {
-		wtBranch := strings.TrimSpace(boundSess.Branch)
-		if wtBranch == "" {
-			wtBranch = currentBranch
-		}
-		if wtBranch == "" {
-			wtBranch = filepath.Base(boundSess.WorktreePath)
-		}
-		pillLabel := tx.WtModeExistingFmt(wtBranch)
-		lockedBtn := ui.ButtonBase(c.Key("composer-wt-locked-"+blk.ID)).
-			Height(metaCtrlH).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).
-			Label(pillLabel).Tooltip(tx.WtModeLockedTooltipFmt(boundSess.WorktreePath))
-		if lockedBtn.Pressed() {
-			lockedBtn.Background(p.Pressed)
-		} else if lockedBtn.Hovered() {
-			lockedBtn.Background(p.Hover)
-		}
-		lockedBtn.Children(func() {
-			agentBranchIcon.standardView(c, p.Accent).Shrink(0)
-			if !iconOnlyBranch {
-				ui.Text(c, pillLabel).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(170).MinWidth(0)
-			}
-		})
-		lockedBtn.OnClick(func() {
-			c.Services().WriteClipboard(boundSess.WorktreePath)
-			a.queueToast("info", tx.WtCopyPath(), "")
-		})
+		a.renderComposerLockedWorktreeChip(c, args, boundSess)
 		return
 	}
 
 	// Already-started local session: keep classic branch chip (upgraded in M3 Smart Branch Picker).
 	if isLocked {
-		branchMaxW := float32(150)
-		branchPadX := float32(4)
-		branchGap := float32(3)
-		if compactDocked || sideChatRow {
-			branchMaxW = 62
-			branchPadX = 3
-			branchGap = 2
-		}
-		btn := ui.ButtonBase(c.Key("composer-branch-" + blk.ID)).Height(metaCtrlH).AlignItems(ui.Center).MinWidth(0).
-			Label(currentBranch).Tooltip(tx.AgentGitBranchTooltip(currentBranch))
-		if btn.Pressed() {
-			btn.Background(p.Pressed)
-		} else if btn.Hovered() {
-			btn.Background(p.Hover)
-		}
-		btn.OnClick(func() {
-			a.touchHapticSelection(c)
-			a.openAgentWorkspacePopover(c, blk.ID, "branches")
-		})
-		if compactDocked || sideChatRow {
-			btn.Shrink(0)
-		} else {
-			btn.Shrink(1)
-		}
-		btn.Padding(0, branchPadX).Radius(6).Gap(branchGap).Children(func() {
-			agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
-			if !iconOnlyBranch {
-				ui.Text(c, currentBranch).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(branchMaxW).MinWidth(0)
-			}
-		})
+		a.renderComposerLockedBranchChip(c, args)
 		return
 	}
 
@@ -642,7 +588,6 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 	var modeBtn, baseBtn ui.Element
 	hasBaseBtn := false
 	ui.Row(c.Key("composer-wt-strip-" + blk.ID)).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
-		// Workspace mode button
 		modeBtn = ui.ButtonBase(c.Key("composer-wt-mode-"+blk.ID)).
 			Height(metaCtrlH).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).
 			Label(modeLabel).AccessSelected(pv.wtPicker.wtModeMenuOpen || modeAccent)
@@ -655,11 +600,9 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 		} else if modeAccent {
 			modeBtn.Background(p.Accent.Alpha(0.10))
 		}
-		iconColor := tones.Secondary
-		textColor := tones.Secondary
+		iconColor, textColor := tones.Secondary, tones.Secondary
 		if modeAccent {
-			iconColor = p.Accent
-			textColor = p.Text
+			iconColor, textColor = p.Accent, p.Text
 		}
 		modeBtn.Children(func() {
 			agentBranchIcon.standardView(c, iconColor).Shrink(0)
@@ -676,7 +619,6 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 			}
 		})
 
-		// Base branch chip (shown beside mode button when in New worktree mode and not collapsed narrow)
 		if strat.Type == agentsvc.WorkspaceStrategyWorktree && !pv.wtPicker.wtCompactNarrow && !compactDocked {
 			baseLabel := tx.WtBaseFromFmt(baseBranch)
 			if strat.StartFromOrigin {
@@ -716,125 +658,10 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 		}
 	})
 
-	// Floating anchored workspace mode popover
 	if pv.wtPicker.wtModeMenuOpen {
-		prevWT, hasPrev := a.lastWorktreeForProject(proj.ID)
-		renderTDAnchoredPopover(c, "composer-wt-mode-menu-"+blk.ID, modeBtn, &pv.wtPicker.wtModeMenuOpen, 260, surf, func() {
-			ui.Text(c, tx.WtModeMenuTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 8, 4, 8)
-			renderOpt := func(key, label string, selected bool, onPick func()) {
-				row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(6, 8).Radius(7).Gap(6).
-					AlignItems(ui.Center).Label(label).AccessSelected(selected)
-				if row.Pressed() {
-					row.Background(p.Pressed)
-				} else if selected {
-					row.Background(surf.RowSelected)
-				} else if row.Hovered() {
-					row.Background(surf.RowHover)
-				}
-				row.Children(func() {
-					ui.Text(c, label).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
-					if selected {
-						checkIcon.standardView(c, p.Accent).Shrink(0)
-					}
-				})
-				row.OnClick(onPick)
-			}
-			renderOpt("wt-opt-local-"+blk.ID, tx.WtModeLocal(), strat.Type == agentsvc.WorkspaceStrategyLocal, func() {
-				pv.wtPicker.wtMode = agentsvc.WorkspaceStrategyLocal
-				pv.wtPicker.wtModeMenuOpen = false
-			})
-			renderOpt("wt-opt-new-"+blk.ID, tx.WtModeNew(), strat.Type == agentsvc.WorkspaceStrategyWorktree, func() {
-				pv.wtPicker.wtMode = agentsvc.WorkspaceStrategyWorktree
-				if pv.wtPicker.wtBaseBranch == "" && currentBranch != "" {
-					pv.wtPicker.wtBaseBranch = currentBranch
-				}
-				pv.wtPicker.wtModeMenuOpen = false
-			})
-			if hasPrev {
-				br := prevWT.Branch
-				if br == "" {
-					br = filepath.Base(prevWT.Path)
-				}
-				renderOpt("wt-opt-prev-"+blk.ID, tx.WtModePreviousFmt(br), strat.Type == agentsvc.WorkspaceStrategyExistingWorktree && strat.WorktreePath == prevWT.Path, func() {
-					pv.wtPicker.wtMode = agentsvc.WorkspaceStrategyExistingWorktree
-					pv.wtPicker.wtExistingPath = prevWT.Path
-					pv.wtPicker.wtExistingBranch = prevWT.Branch
-					pv.wtPicker.wtModeMenuOpen = false
-				})
-			}
-		})
+		a.renderComposerWorktreeModePopover(c, modeBtn, args, strat)
 	}
-
-	// Floating anchored base branch + Start from remote popover
 	if pv.wtPicker.wtBaseMenuOpen && hasBaseBtn {
-		renderTDAnchoredPopover(c, "composer-wt-base-menu-"+blk.ID, baseBtn, &pv.wtPicker.wtBaseMenuOpen, 270, surf, func() {
-			// Inline Start from remote toggle
-			remoteRow := ui.ButtonBase(c.Key("wt-base-remote-toggle-"+blk.ID)).
-				FillWidth().Padding(6, 8).Radius(7).Gap(8).AlignItems(ui.Center).
-				Label(tx.WtStartFromRemote()).AccessSelected(strat.StartFromOrigin)
-			if remoteRow.Hovered() {
-				remoteRow.Background(surf.RowHover)
-			}
-			remoteRow.Children(func() {
-				ui.Column(c).Grow(1).Gap(1).Children(func() {
-					ui.Text(c, tx.WtStartFromRemote()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-					ui.Text(c, tx.WtStartFromRemoteDesc()).FontSize(11).TextColor(tones.Tertiary).SingleLine()
-				})
-				toggleColor := surf.SegmentTrackBg
-				if strat.StartFromOrigin {
-					toggleColor = p.Accent
-				}
-				ui.Box(c).Size(28, 16).Radius(8).Background(toggleColor).Padding(2).AlignItems(ui.Center).Children(func() {
-					knob := ui.Box(c).Size(12, 12).Radius(6).Background(ui.RGB(255, 255, 255))
-					if strat.StartFromOrigin {
-						knob.Margin(0, 0, 0, 12)
-					}
-				})
-			})
-			remoteRow.OnClick(func() {
-				next := !strat.StartFromOrigin
-				pv.wtPicker.wtStartFromRemote = &next
-			})
-
-			ui.Box(c).FillWidth().Height(1).Background(surf.PopoverBorder.Alpha(0.6))
-
-			// Local branch candidates
-			branches := make([]string, 0, len(pv.wsGitA.wsBranches)+1)
-			seen := map[string]bool{}
-			if currentBranch != "" {
-				branches = append(branches, currentBranch)
-				seen[currentBranch] = true
-			}
-			for _, b := range pv.wsGitA.wsBranches {
-				if b.Remote || strings.TrimSpace(b.Name) == "" || seen[b.Name] {
-					continue
-				}
-				seen[b.Name] = true
-				branches = append(branches, b.Name)
-			}
-			for _, br := range branches {
-				name := br
-				sel := name == baseBranch
-				row := ui.ButtonBase(c.Key("wt-base-opt-"+blk.ID+"-"+name)).
-					FillWidth().Padding(5, 8).Radius(6).Gap(6).AlignItems(ui.Center).
-					Label(name).AccessSelected(sel)
-				if sel {
-					row.Background(surf.RowSelected)
-				} else if row.Hovered() {
-					row.Background(surf.RowHover)
-				}
-				row.Children(func() {
-					agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, name).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
-					if sel {
-						checkIcon.standardView(c, p.Accent).Shrink(0)
-					}
-				})
-				row.OnClick(func() {
-					pv.wtPicker.wtBaseBranch = name
-					pv.wtPicker.wtBaseMenuOpen = false
-				})
-			}
-		})
+		a.renderComposerWorktreeBasePopover(c, baseBtn, args, strat, baseBranch)
 	}
 }

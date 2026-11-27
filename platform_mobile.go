@@ -131,8 +131,8 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p uiPalette) {
 		if !sheet {
 			panel.Height(min(max(240, vp.UsableH-32), 480))
 		}
-		a.styleAdaptiveDialogPanel(c, panel, sheet, p.BorderStrong, 16, 16, 16, 16)
-		if a.bindAdaptiveSheetGesture(c, "mobile-qr-scanner", sheet, &a.subsystems.qrScanner.open, a.closeMobileQRScanner, backdrop, panel, 0.56, p.BorderStrong) {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: p.BorderStrong, desktopRadius: 16, topPad: 16, horizPad: 16, bottomPad: 16})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "mobile-qr-scanner", sheet: sheet, open: &a.subsystems.qrScanner.open, onDismiss: a.closeMobileQRScanner, baseAlpha: 0.56, borderColor: p.BorderStrong}) {
 			return
 		}
 		camH := max(float32(180), min(float32(320), bodyMaxH))

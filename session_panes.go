@@ -450,40 +450,42 @@ func (a *app) stashSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *UIBlo
 	a.stashOwnedSessionPanesForChatBlock(win, chatBlk, chatSessionID, ownerKey, false)
 }
 
-// Closing a parent parks only its companion panes; independent panes keep their
-// current position and backend even when the parent was the last tiled chat.
-func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *UIBlock, chatSessionID, ownerKey string, companionsOnly bool) {
-	if a.layout == nil || win == nil || chatBlk == nil || ownerKey == "" {
-		return
+type ownedSessionPaneSet struct {
+	tiledLayer    *WindowLayer
+	tiledIDs      []string
+	ownedIDs      map[string]bool
+	ownedTiled    map[string]bool
+	singleChatTab bool
+}
+
+func (a *app) hasSiblingChatInWindowForSession(win *WorkspaceWindow, chatBlk *UIBlock, chatSessionID string) bool {
+	if chatSessionID == "" {
+		return false
 	}
-	if a.term.sessionLayouts == nil {
-		a.term.sessionLayouts = make(map[string]*sessionPaneLayout)
-	}
-	wl := a.layout
-	// Do not stash if a sibling chat block inside the same window shares this live session.
-	if chatSessionID != "" {
-		for _, id := range leafBlockIDsInWindow(win) {
-			if id == chatBlk.ID {
-				continue
-			}
-			if b := wl.Blocks[id]; b != nil && b.Kind == blockKindAgentChat && b.SessionID == chatSessionID {
-				return
-			}
+	for _, id := range leafBlockIDsInWindow(win) {
+		if id == chatBlk.ID {
+			continue
+		}
+		if b := a.layout.Blocks[id]; b != nil && b.Kind == blockKindAgentChat && b.SessionID == chatSessionID {
+			return true
 		}
 	}
+	return false
+}
 
-	singleChatTab := a.countPrimaryChatBlocksInWindow(win) <= 1
-
-	var tiledLayer *WindowLayer
-	var tiledIDs []string
-	ownedIDs := make(map[string]bool)
-	ownedTiled := make(map[string]bool)
+func (a *app) collectOwnedSessionPanes(win *WorkspaceWindow, chatBlk *UIBlock, chatSessionID string, companionsOnly bool) ownedSessionPaneSet {
+	wl := a.layout
+	res := ownedSessionPaneSet{
+		ownedIDs:      make(map[string]bool),
+		ownedTiled:    make(map[string]bool),
+		singleChatTab: a.countPrimaryChatBlocksInWindow(win) <= 1,
+	}
 	for _, l := range win.Layers {
 		var ids []string
 		collectLeafBlockIDs(l.Layout, &ids)
 		if l.Kind == layerKindTiled {
-			tiledLayer = l
-			tiledIDs = ids
+			res.tiledLayer = l
+			res.tiledIDs = ids
 		}
 		for _, id := range ids {
 			if id == chatBlk.ID {
@@ -493,30 +495,25 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 			if b == nil {
 				continue
 			}
-			owned, isComp := a.blockBelongsToChatSlot(win, b, chatBlk, chatSessionID, singleChatTab)
-			if !owned || (companionsOnly && !isComp && !(b.Kind == blockKindRightPanel && (singleChatTab || a.rightPanelHasSideChat(b.ID)))) {
+			owned, isComp := a.blockBelongsToChatSlot(win, b, chatBlk, chatSessionID, res.singleChatTab)
+			if !owned || (companionsOnly && !isComp && !(b.Kind == blockKindRightPanel && (res.singleChatTab || a.rightPanelHasSideChat(b.ID)))) {
 				continue
 			}
-			ownedIDs[id] = true
+			res.ownedIDs[id] = true
 			if l.Kind == layerKindTiled {
-				ownedTiled[id] = true
+				res.ownedTiled[id] = true
 			}
 		}
 	}
-	if len(ownedIDs) == 0 {
-		if !companionsOnly {
-			delete(a.term.sessionLayouts, ownerKey)
-		}
-		return
-	}
+	return res
+}
 
-	stash := &sessionPaneLayout{
-		Blocks: make(map[string]*UIBlock, len(ownedIDs)),
-	}
-	if tiledLayer != nil && len(ownedTiled) > 0 {
-		treeClone := cloneSplitTree(tiledLayer.Layout)
-		for _, id := range tiledIDs {
-			if id != chatBlk.ID && !ownedTiled[id] {
+func (a *app) stashOwnedPaneLayoutTrees(win *WorkspaceWindow, chatBlk *UIBlock, companionsOnly bool, stash *sessionPaneLayout, owned ownedSessionPaneSet) {
+	wl := a.layout
+	if owned.tiledLayer != nil && len(owned.ownedTiled) > 0 {
+		treeClone := cloneSplitTree(owned.tiledLayer.Layout)
+		for _, id := range owned.tiledIDs {
+			if id != chatBlk.ID && !owned.ownedTiled[id] {
 				treeClone, _ = removeTreeLeaf(treeClone, id)
 			}
 		}
@@ -531,15 +528,15 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 		}
 		stash.TiledTree = treeClone
 
-		for tid := range ownedTiled {
-			tiledLayer.Layout, _ = removeTreeLeaf(tiledLayer.Layout, tid)
+		for tid := range owned.ownedTiled {
+			owned.tiledLayer.Layout, _ = removeTreeLeaf(owned.tiledLayer.Layout, tid)
 		}
-		if tiledLayer.Layout == nil {
+		if owned.tiledLayer.Layout == nil {
 			baseID := chatBlk.ID
 			if companionsOnly {
 				baseID = wl.createBlock(blockKindAgentChat).ID
 			}
-			tiledLayer.Layout = &SplitNode{ID: wl.allocID("leaf"), BlockID: baseID}
+			owned.tiledLayer.Layout = &SplitNode{ID: wl.allocID("leaf"), BlockID: baseID}
 		}
 	}
 
@@ -553,7 +550,7 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 		collectLeafBlockIDs(l.Layout, &fIDs)
 		ownedInLayer := 0
 		for _, id := range fIDs {
-			if ownedIDs[id] {
+			if owned.ownedIDs[id] {
 				ownedInLayer++
 			}
 		}
@@ -565,7 +562,7 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 		default:
 			ownedTree := cloneSplitTree(l.Layout)
 			for _, id := range fIDs {
-				if !ownedIDs[id] {
+				if !owned.ownedIDs[id] {
 					ownedTree, _ = removeTreeLeaf(ownedTree, id)
 				} else {
 					l.Layout, _ = removeTreeLeaf(l.Layout, id)
@@ -586,80 +583,107 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 		}
 	}
 	win.Layers = keptLayers
+}
 
-	for oid := range ownedIDs {
+func (a *app) detachAndParkSessionBlock(b *UIBlock) {
+	switch b.Kind {
+	case blockKindAgentChat:
+		if pv := a.agent.panes[b.ID]; pv != nil {
+			if b.SessionID != "" {
+				applyAgentPaneDraftToSession(a.agent.ensureSessionView(b.SessionID), pv)
+			}
+			a.savePersistedPaneDraft(b, pv, "")
+		}
+	case blockKindTerminal:
+		// Park the client stream but leave the PTY running in the
+		// background, as terminal panes always have.
+		a.detachTerminalBlockView(b.ID)
+	case blockKindFilePreview:
+		// A hidden preview gives up its native video player and web
+		// view; rendering the pane again opens them back up.
+		if fp := a.paneMaps.filePreviews[b.ID]; fp != nil {
+			fp.closeVideoPlayer()
+			fp.closeDocView()
+		}
+	}
+}
+
+func (a *app) detachAndParkRightPanelOwnedBlocks(oid string, stash *sessionPaneLayout) {
+	wl := a.layout
+	rp := a.paneMaps.rightPanels[oid]
+	if rp == nil {
+		return
+	}
+	for _, s := range rp.surfaces {
+		if s.Kind == rpKindRemoteDesktop {
+			st := a.remoteDesktopState()
+			if st.open && st.connMeta.embeddedRPBlockID == oid && st.connMeta.embeddedSurfaceID == s.ID {
+				if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
+					releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
+				}
+				a.pauseRemoteDesktop(true)
+				a.syncRemoteDesktopNativeInteraction()
+			}
+		}
+		if s.SubBlockID == "" {
+			continue
+		}
+		sub := wl.Blocks[s.SubBlockID]
+		if sub == nil {
+			continue
+		}
+		a.detachAndParkSessionBlock(sub)
+		stash.Blocks[sub.ID] = sub
+		delete(wl.Blocks, sub.ID)
+	}
+}
+
+// Closing a parent parks only its companion panes; independent panes keep their
+// current position and backend even when the parent was the last tiled chat.
+func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *UIBlock, chatSessionID, ownerKey string, companionsOnly bool) {
+	if a.layout == nil || win == nil || chatBlk == nil || ownerKey == "" {
+		return
+	}
+	if a.term.sessionLayouts == nil {
+		a.term.sessionLayouts = make(map[string]*sessionPaneLayout)
+	}
+	wl := a.layout
+	// Do not stash if a sibling chat block inside the same window shares this live session.
+	if a.hasSiblingChatInWindowForSession(win, chatBlk, chatSessionID) {
+		return
+	}
+
+	owned := a.collectOwnedSessionPanes(win, chatBlk, chatSessionID, companionsOnly)
+	if len(owned.ownedIDs) == 0 {
+		if !companionsOnly {
+			delete(a.term.sessionLayouts, ownerKey)
+		}
+		return
+	}
+
+	stash := &sessionPaneLayout{
+		Blocks: make(map[string]*UIBlock, len(owned.ownedIDs)),
+	}
+	a.stashOwnedPaneLayoutTrees(win, chatBlk, companionsOnly, stash, owned)
+
+	for oid := range owned.ownedIDs {
 		if win.ZoomedBlockID == oid {
 			win.ZoomedBlockID = ""
 		}
 		if b := wl.Blocks[oid]; b != nil {
-			switch b.Kind {
-			case blockKindAgentChat:
-				if pv := a.agent.panes[oid]; pv != nil {
-					if b.SessionID != "" {
-						applyAgentPaneDraftToSession(a.agent.ensureSessionView(b.SessionID), pv)
-					}
-					a.savePersistedPaneDraft(b, pv, "")
-				}
-			case blockKindTerminal:
-				// Park the client stream but leave the PTY running in the
-				// background, as terminal panes always have.
-				a.detachTerminalBlockView(oid)
-			case blockKindFilePreview:
-				// A hidden preview gives up its native video player and web
-				// view; rendering the pane again opens them back up.
-				if fp := a.paneMaps.filePreviews[oid]; fp != nil {
-					fp.closeVideoPlayer()
-					fp.closeDocView()
-				}
-			case blockKindRightPanel:
-				if rp := a.paneMaps.rightPanels[oid]; rp != nil {
-					for _, s := range rp.surfaces {
-						if s.Kind == rpKindRemoteDesktop {
-							st := a.remoteDesktopState()
-							if st.open && st.connMeta.embeddedRPBlockID == oid && st.connMeta.embeddedSurfaceID == s.ID {
-								if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
-									releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
-								}
-								a.pauseRemoteDesktop(true)
-								a.syncRemoteDesktopNativeInteraction()
-							}
-						}
-						if s.SubBlockID == "" {
-							continue
-						}
-						sub := wl.Blocks[s.SubBlockID]
-						if sub == nil {
-							continue
-						}
-						switch sub.Kind {
-						case blockKindAgentChat:
-							if pv := a.agent.panes[sub.ID]; pv != nil {
-								if sub.SessionID != "" {
-									applyAgentPaneDraftToSession(a.agent.ensureSessionView(sub.SessionID), pv)
-								}
-								a.savePersistedPaneDraft(sub, pv, "")
-							}
-						case blockKindTerminal:
-							a.detachTerminalBlockView(sub.ID)
-						case blockKindFilePreview:
-							if fp := a.paneMaps.filePreviews[sub.ID]; fp != nil {
-								fp.closeVideoPlayer()
-								fp.closeDocView()
-							}
-						}
-						stash.Blocks[sub.ID] = sub
-						delete(wl.Blocks, sub.ID)
-					}
-				}
+			if b.Kind == blockKindRightPanel {
+				a.detachAndParkRightPanelOwnedBlocks(oid, stash)
+			} else {
+				a.detachAndParkSessionBlock(b)
 			}
 			stash.Blocks[oid] = b
 			delete(wl.Blocks, oid)
 		}
 	}
-	if tiledLayer != nil && tiledLayer.Layout != nil && tiledLayer.Layout.BlockID == chatBlk.ID && win.ZoomedBlockID == chatBlk.ID {
+	if owned.tiledLayer != nil && owned.tiledLayer.Layout != nil && owned.tiledLayer.Layout.BlockID == chatBlk.ID && win.ZoomedBlockID == chatBlk.ID {
 		win.ZoomedBlockID = ""
 	}
-	if ownedIDs[win.FocusedBlockID] {
+	if owned.ownedIDs[win.FocusedBlockID] {
 		win.FocusedBlockID = chatBlk.ID
 	}
 	a.term.sessionLayouts[ownerKey] = stash

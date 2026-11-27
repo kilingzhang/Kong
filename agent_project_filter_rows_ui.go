@@ -422,7 +422,7 @@ func (a *app) renderProjectFilterSingleProjectRow(
 		applyTouchPressScale(c, rowBtn, 0.98, disableMotion)
 		rowBtn.Children(func() {
 			ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
-				renderProjectMonogram(c, t.Dark, p, proj.Name, 18, 4.5, 9.5, false)
+				renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: proj.Name, size: 18, radius: 4.5, fontSize: 9.5})
 			})
 			lbl := ui.Text(c, projLabel).FontSize(max(12, m.FontSize-0.5)).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)

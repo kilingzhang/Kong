@@ -280,7 +280,13 @@ func (a *app) markVisibleActiveSessionRead() {
 	if activeID == "" {
 		return
 	}
-	if sess, ok := a.agentFindSession(activeID); ok && sess.HasUnread && !sess.IsManuallyUnread() && !sess.HasActiveWork() {
+	if a.agent.sidebarShelves.keepActiveUnreadSessionID != "" && activeID != a.agent.sidebarShelves.keepActiveUnreadSessionID {
+		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
+	}
+	if activeID == a.agent.sidebarShelves.keepActiveUnreadSessionID {
+		return
+	}
+	if sess, ok := a.agentFindSession(activeID); ok && sess.HasUnread && !sess.HasActiveWork() {
 		a.agentMarkSessionRead(activeID)
 	}
 }
@@ -414,6 +420,9 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 	}
 	if prevSessionID != sessionID && !slices.Contains(blk.SideChatTabs, sessionID) {
 		blk.SideChatTabs = nil
+	}
+	if a.agent.sidebarShelves.keepActiveUnreadSessionID != "" && a.agent.sidebarShelves.keepActiveUnreadSessionID != sessionID {
+		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
 	}
 	blk.SessionID = sessionID
 	if sessionID != "" {

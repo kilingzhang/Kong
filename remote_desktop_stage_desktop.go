@@ -190,9 +190,151 @@ func (a *app) rdChromeIconBtn(c *ui.Context, o rdChromeIconBtnOpts) ui.Element {
 	return btn
 }
 
+func (a *app) renderDesktopInfoTelemetryCard(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
+	ui.Column(c).FillWidth().Padding(8, 10).Gap(5).Radius(9).Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
+		renderMetricRow := func(label, val string) {
+			if val == "" {
+				return
+			}
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, label).Grow(1).FontSize(11).TextColor(ch.fgMuted).SingleLine()
+				ui.Text(c, val).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
+			})
+		}
+		renderMetricRow(tx.RemoteDesktopMetricRoute(), a.remoteDesktopRouteSummary(tx))
+		fps := st.decoder.measuredFPS
+		if fps <= 0 {
+			fps = st.decoder.streamFPS
+		}
+		videoVal := strings.ToUpper(string(st.codec))
+		if fps > 0 {
+			if videoVal != "" {
+				videoVal += fmt.Sprintf(" · %d fps", fps)
+			} else {
+				videoVal = fmt.Sprintf("%d fps", fps)
+			}
+		}
+		renderMetricRow(tx.RemoteDesktopMetricVideo(), videoVal)
+		if st.decoder.frameW > 0 && st.decoder.frameH > 0 {
+			renderMetricRow(tx.RemoteDesktopMetricResolution(), fmt.Sprintf("%d × %d", st.decoder.frameW, st.decoder.frameH))
+		}
+	})
+}
+
+func (a *app) renderDesktopInfoQualityAndFPS(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
+	// Quality tier segmented selector.
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, tx.RemoteDesktopQualityLabel()).FontSize(11).FontWeight(500).TextColor(ch.fgMuted)
+		ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(9).Background(ch.pillBg).Children(func() {
+			for _, q := range []struct{ id, label string }{
+				{rdQualityHigh, tx.RemoteDesktopQualityHigh()},
+				{rdQualityBalanced, tx.RemoteDesktopQualityBalanced()},
+				{rdQualityLow, tx.RemoteDesktopQualityLow()},
+			} {
+				opt := q
+				sel := st.quality == opt.id || (st.quality == "" && opt.id == rdQualityHigh)
+				btn := ui.ButtonBase(c.Key("rd-qual-" + opt.id)).Grow(1).Height(26).Radius(6).Center().Label(opt.label).AccessSelected(sel)
+				fg := ch.fgMuted
+				if sel {
+					btn.Background(ch.accent)
+					fg = ui.Hex("#FFFFFF")
+				} else if btn.Hovered() {
+					btn.Background(ch.pillHover)
+					fg = ch.fgPrimary
+				}
+				btn.Children(func() {
+					ui.Text(c, opt.label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+				})
+				btn.OnClick(func() {
+					st.menusA.infoMenuOpen = false
+					a.remoteDesktopSetQuality(opt.id)
+				})
+			}
+		})
+	})
+
+	// Frame rate cap segmented selector (60 / 120 / 144 fps).
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, tx.RemoteDesktopFrameRateLabel()).FontSize(11).FontWeight(500).TextColor(ch.fgMuted)
+		curFPS := remoteDesktopEffectiveMaxFPS(st.decoder.targetFPS)
+		ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(9).Background(ch.pillBg).Children(func() {
+			for _, opt := range []struct {
+				fps   int
+				label string
+			}{
+				{rdFPS60, "60 fps"},
+				{rdFPS120, "120 fps"},
+				{rdFPS144, "144 fps"},
+			} {
+				f := opt
+				sel := curFPS == f.fps
+				btn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-fps-%d", f.fps))).Grow(1).Height(26).Radius(6).Center().Label(f.label).AccessSelected(sel)
+				fg := ch.fgMuted
+				if sel {
+					btn.Background(ch.accent)
+					fg = ui.Hex("#FFFFFF")
+				} else if btn.Hovered() {
+					btn.Background(ch.pillHover)
+					fg = ch.fgPrimary
+				}
+				btn.Children(func() {
+					ui.Text(c, f.label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+				})
+				btn.OnClick(func() {
+					st.menusA.infoMenuOpen = false
+					a.remoteDesktopSetFPS(f.fps)
+				})
+			}
+		})
+	})
+}
+
+func (a *app) renderDesktopInfoToolbarCustomize(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, renderPopSwitch func(string, string, bool, func())) {
+	custBtn := ui.ButtonBase(c.Key("rd-info-customize-toggle")).FillWidth().Height(26).Padding(0, 6).Radius(7).
+		AlignItems(ui.Center).Label(tx.RemoteDesktopCustomizeToolbar())
+	if custBtn.Hovered() {
+		custBtn.Background(ch.pillHover)
+	}
+	custBtn.Children(func() {
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			rdSlidersIcon.standardView(c, ch.fgMuted).Shrink(0)
+			ui.Text(c, tx.RemoteDesktopCustomizeToolbar()).Grow(1).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+			if st.appShot.toolbarCustomOpen {
+				rdChevronUpIcon.standardView(c, ch.fgMuted)
+			} else {
+				rdChevronDownIcon.standardView(c, ch.fgMuted)
+			}
+		})
+	})
+	custBtn.OnClick(func() {
+		st.appShot.toolbarCustomOpen = !st.appShot.toolbarCustomOpen
+		a.invalidateAllWindows()
+	})
+	if st.appShot.toolbarCustomOpen {
+		ui.Column(c).FillWidth().Padding(4, 6).Gap(2).Radius(8).Background(ch.pillBg).Children(func() {
+			for _, item := range []struct{ id, lbl string }{
+				{"scale", tx.RemoteDesktopToolbarScale()},
+				{"zoom_mode", tx.RemoteDesktopToolbarZoomMode()},
+				{"pointer_lock", tx.RemoteDesktopToolbarPointerLock()},
+				{"audio", tx.RemoteDesktopToolbarAudio()},
+				{"clipboard", tx.RemoteDesktopToolbarClipboard()},
+				{"commands", tx.RemoteDesktopToolbarCommands()},
+				{"debug", tx.RemoteDesktopToolbarDebug()},
+			} {
+				it := item
+				vis := !a.isRDToolbarItemHidden(it.id)
+				renderPopSwitch("rd-tb-vis-"+it.id, it.lbl, vis, func() {
+					a.toggleRDToolbarItemHidden(it.id)
+					a.invalidateAllWindows()
+				})
+			}
+		})
+	}
+}
+
 func (a *app) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
 	st := a.remoteDesktopState()
-	phonePopoverOrSheet(c, "rd-info-sheet", anchor, &st.menusA.infoMenuOpen, st.label, ch.popBg, ch.popBorder, nil, func(panel ui.Element, sheet bool) {
+	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "rd-info-sheet", open: &st.menusA.infoMenuOpen, title: st.label, sheetBg: ch.popBg, borderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
 		renderContent := func() {
 			// Header & status.
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -211,100 +353,10 @@ func (a *app) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette, tx loc
 			})
 
 			// Structured 2-column telemetry card.
-			ui.Column(c).FillWidth().Padding(8, 10).Gap(5).Radius(9).Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
-				renderMetricRow := func(label, val string) {
-					if val == "" {
-						return
-					}
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, label).Grow(1).FontSize(11).TextColor(ch.fgMuted).SingleLine()
-						ui.Text(c, val).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
-					})
-				}
-				renderMetricRow(tx.RemoteDesktopMetricRoute(), a.remoteDesktopRouteSummary(tx))
-				fps := st.decoder.measuredFPS
-				if fps <= 0 {
-					fps = st.decoder.streamFPS
-				}
-				videoVal := strings.ToUpper(string(st.codec))
-				if fps > 0 {
-					if videoVal != "" {
-						videoVal += fmt.Sprintf(" · %d fps", fps)
-					} else {
-						videoVal = fmt.Sprintf("%d fps", fps)
-					}
-				}
-				renderMetricRow(tx.RemoteDesktopMetricVideo(), videoVal)
-				if st.decoder.frameW > 0 && st.decoder.frameH > 0 {
-					renderMetricRow(tx.RemoteDesktopMetricResolution(), fmt.Sprintf("%d × %d", st.decoder.frameW, st.decoder.frameH))
-				}
-			})
+			a.renderDesktopInfoTelemetryCard(c, ch, tx, st)
 
-			// Quality tier segmented selector.
-			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, tx.RemoteDesktopQualityLabel()).FontSize(11).FontWeight(500).TextColor(ch.fgMuted)
-				ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(9).Background(ch.pillBg).Children(func() {
-					for _, q := range []struct{ id, label string }{
-						{rdQualityHigh, tx.RemoteDesktopQualityHigh()},
-						{rdQualityBalanced, tx.RemoteDesktopQualityBalanced()},
-						{rdQualityLow, tx.RemoteDesktopQualityLow()},
-					} {
-						opt := q
-						sel := st.quality == opt.id || (st.quality == "" && opt.id == rdQualityHigh)
-						btn := ui.ButtonBase(c.Key("rd-qual-" + opt.id)).Grow(1).Height(26).Radius(6).Center().Label(opt.label).AccessSelected(sel)
-						fg := ch.fgMuted
-						if sel {
-							btn.Background(ch.accent)
-							fg = ui.Hex("#FFFFFF")
-						} else if btn.Hovered() {
-							btn.Background(ch.pillHover)
-							fg = ch.fgPrimary
-						}
-						btn.Children(func() {
-							ui.Text(c, opt.label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
-						})
-						btn.OnClick(func() {
-							st.menusA.infoMenuOpen = false
-							a.remoteDesktopSetQuality(opt.id)
-						})
-					}
-				})
-			})
-
-			// Frame rate cap segmented selector (60 / 120 / 144 fps).
-			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, tx.RemoteDesktopFrameRateLabel()).FontSize(11).FontWeight(500).TextColor(ch.fgMuted)
-				curFPS := remoteDesktopEffectiveMaxFPS(st.decoder.targetFPS)
-				ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(9).Background(ch.pillBg).Children(func() {
-					for _, opt := range []struct {
-						fps   int
-						label string
-					}{
-						{rdFPS60, "60 fps"},
-						{rdFPS120, "120 fps"},
-						{rdFPS144, "144 fps"},
-					} {
-						f := opt
-						sel := curFPS == f.fps
-						btn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-fps-%d", f.fps))).Grow(1).Height(26).Radius(6).Center().Label(f.label).AccessSelected(sel)
-						fg := ch.fgMuted
-						if sel {
-							btn.Background(ch.accent)
-							fg = ui.Hex("#FFFFFF")
-						} else if btn.Hovered() {
-							btn.Background(ch.pillHover)
-							fg = ch.fgPrimary
-						}
-						btn.Children(func() {
-							ui.Text(c, f.label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
-						})
-						btn.OnClick(func() {
-							st.menusA.infoMenuOpen = false
-							a.remoteDesktopSetFPS(f.fps)
-						})
-					}
-				})
-			})
+			// Quality & FPS selectors.
+			a.renderDesktopInfoQualityAndFPS(c, ch, tx, st)
 
 			ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
 
@@ -346,46 +398,7 @@ func (a *app) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette, tx loc
 			}
 
 			// Collapsible Customize Toolbar section.
-			custBtn := ui.ButtonBase(c.Key("rd-info-customize-toggle")).FillWidth().Height(26).Padding(0, 6).Radius(7).
-				AlignItems(ui.Center).Label(tx.RemoteDesktopCustomizeToolbar())
-			if custBtn.Hovered() {
-				custBtn.Background(ch.pillHover)
-			}
-			custBtn.Children(func() {
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					rdSlidersIcon.standardView(c, ch.fgMuted).Shrink(0)
-					ui.Text(c, tx.RemoteDesktopCustomizeToolbar()).Grow(1).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
-					if st.appShot.toolbarCustomOpen {
-						rdChevronUpIcon.standardView(c, ch.fgMuted)
-					} else {
-						rdChevronDownIcon.standardView(c, ch.fgMuted)
-					}
-				})
-			})
-			custBtn.OnClick(func() {
-				st.appShot.toolbarCustomOpen = !st.appShot.toolbarCustomOpen
-				a.invalidateAllWindows()
-			})
-			if st.appShot.toolbarCustomOpen {
-				ui.Column(c).FillWidth().Padding(4, 6).Gap(2).Radius(8).Background(ch.pillBg).Children(func() {
-					for _, item := range []struct{ id, lbl string }{
-						{"scale", tx.RemoteDesktopToolbarScale()},
-						{"zoom_mode", tx.RemoteDesktopToolbarZoomMode()},
-						{"pointer_lock", tx.RemoteDesktopToolbarPointerLock()},
-						{"audio", tx.RemoteDesktopToolbarAudio()},
-						{"clipboard", tx.RemoteDesktopToolbarClipboard()},
-						{"commands", tx.RemoteDesktopToolbarCommands()},
-						{"debug", tx.RemoteDesktopToolbarDebug()},
-					} {
-						it := item
-						vis := !a.isRDToolbarItemHidden(it.id)
-						renderPopSwitch("rd-tb-vis-"+it.id, it.lbl, vis, func() {
-							a.toggleRDToolbarItemHidden(it.id)
-							a.invalidateAllWindows()
-						})
-					}
-				})
-			}
+			a.renderDesktopInfoToolbarCustomize(c, ch, tx, st, renderPopSwitch)
 
 			ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
 
@@ -418,7 +431,7 @@ func (a *app) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette, tx loc
 
 func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
 	st := a.remoteDesktopState()
-	phonePopoverOrSheet(c, "rd-target-sheet", anchor, &st.menusA.targetMenuOpen, tx.RemoteDesktopDisplays(), ch.popBg, ch.popBorder, nil, func(panel ui.Element, sheet bool) {
+	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "rd-target-sheet", open: &st.menusA.targetMenuOpen, title: tx.RemoteDesktopDisplays(), sheetBg: ch.popBg, borderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
 		renderList := func() {
 			sc := ui.Scroll(c.Key("rd-target-pop-scroll")).FillWidth()
 			if sheet {

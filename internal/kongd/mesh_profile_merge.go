@@ -21,6 +21,12 @@ func NormalizeMeshProfile(p *MeshProfile) {
 	}
 	p.OriginHostID = strings.TrimSpace(p.OriginHostID)
 
+	normalizeMeshProfileInterfaceAndThemes(p)
+	normalizeMeshProfileTerminalAndUpdates(p)
+	normalizeMeshProfileUsageAndNetwork(p)
+}
+
+func normalizeMeshProfileInterfaceAndThemes(p *MeshProfile) {
 	// Interface
 	iface := &p.Interface
 	iface.Scheme = max(0, min(2, iface.Scheme))
@@ -109,7 +115,9 @@ func NormalizeMeshProfile(p *MeshProfile) {
 		sort.Slice(clean, func(i, j int) bool { return clean[i].ID < clean[j].ID })
 		p.Themes.Custom = clean
 	}
+}
 
+func normalizeMeshProfileTerminalAndUpdates(p *MeshProfile) {
 	// Terminal display
 	term := &p.Terminal
 	switch strings.ToLower(strings.TrimSpace(term.ExitBehavior)) {
@@ -174,7 +182,9 @@ func NormalizeMeshProfile(p *MeshProfile) {
 		p.Updates.IntervalHours = 4
 	}
 	p.Updates.IntervalHours = max(1, min(24, math.Round(p.Updates.IntervalHours)))
+}
 
+func normalizeMeshProfileUsageAndNetwork(p *MeshProfile) {
 	// Usage
 	switch strings.ToLower(strings.TrimSpace(p.Usage.Metric)) {
 	case "cost", "tokens":

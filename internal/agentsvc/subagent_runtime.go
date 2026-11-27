@@ -3,6 +3,8 @@
 package agentsvc
 
 import (
+	"bytes"
+	"encoding/json"
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"strings"
 	"time"
@@ -52,6 +54,109 @@ func isSubagentThreadSource(th protocol.Thread) bool {
 	default:
 		return false
 	}
+}
+
+func localHistoryTurnsEqual(a, b []HydrateTurn) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	ra, ea := json.Marshal(a)
+	rb, eb := json.Marshal(b)
+	return ea == nil && eb == nil && bytes.Equal(ra, rb)
+}
+
+// SyncSubagentChildTranscript persists a Claude subagent or workflow member's projected turns
+// to local SQLite history when changed and emits live SessionEvents for open panes.
+func (s *Service) SyncSubagentChildTranscript(childSessionID string, turns []HydrateTurn, liveEvents []SessionEvent) {
+	sid := strings.TrimSpace(childSessionID)
+	if s == nil || sid == "" {
+		return
+	}
+	doc := s.loadLocalHistory(localHistoryNamespaceClaude, sid)
+	if !localHistoryTurnsEqual(doc.Turns, turns) {
+		cloned := make([]HydrateTurn, len(turns))
+		for i, t := range turns {
+			cloned[i] = cloneTurnForBudget(t)
+		}
+		doc.Turns = cloned
+		s.saveLocalHistory(localHistoryNamespaceClaude, sid, doc)
+	}
+	for _, ev := range liveEvents {
+		ev.SessionID = sid
+		s.emitEvent(ev)
+	}
+}
+
+func (s *Service) persistUpdatedSubagentTurnItem(sessionID, turnID string, item TurnItem) {
+	sid := strings.TrimSpace(sessionID)
+	if s == nil || sid == "" || item.ID == "" {
+		return
+	}
+	sess, _, ok := s.store.FindSessionAny(sid)
+	if !ok {
+		return
+	}
+	ns, ok := s.localHistoryNamespaceForSession(sess)
+	if !ok || ns == localHistoryNamespaceAntigravity {
+		return
+	}
+	doc := s.loadLocalHistory(ns, sid)
+	if len(doc.Turns) == 0 {
+		return
+	}
+	turnIdx := -1
+	tid := strings.TrimSpace(turnID)
+	if tid != "" {
+		for i := len(doc.Turns) - 1; i >= 0; i-- {
+			if doc.Turns[i].TurnID == tid {
+				turnIdx = i
+				break
+			}
+		}
+	}
+	if turnIdx < 0 {
+		for i := len(doc.Turns) - 1; i >= 0; i-- {
+			for j := range doc.Turns[i].Items {
+				if doc.Turns[i].Items[j].ID == item.ID {
+					turnIdx = i
+					break
+				}
+			}
+			if turnIdx >= 0 {
+				break
+			}
+		}
+	}
+	if turnIdx < 0 {
+		return
+	}
+	items := doc.Turns[turnIdx].Items
+	itemIdx := -1
+	for i := range items {
+		if items[i].ID == item.ID {
+			itemIdx = i
+			break
+		}
+	}
+	incoming := cloneTurnItem(item)
+	if itemIdx >= 0 {
+		existing := items[itemIdx]
+		if IsSubagentSettledStatus(existing.Status) && IsSubagentActiveStatus(incoming.Status) && incoming.StartedAtMs <= existing.StartedAtMs {
+			return
+		}
+		prevRaw, pErr := json.Marshal(existing)
+		nextRaw, nErr := json.Marshal(incoming)
+		if pErr == nil && nErr == nil && bytes.Equal(prevRaw, nextRaw) {
+			return
+		}
+		items[itemIdx] = incoming
+	} else if tid != "" && doc.Turns[turnIdx].TurnID == tid {
+		items = append(items, incoming)
+	} else {
+		return
+	}
+	doc.Turns[turnIdx].Items = items
+	s.saveLocalHistory(ns, sid, doc)
 }
 
 func extractSubagentMetaFromThread(th protocol.Thread) (agentPath, role, nickname string) {

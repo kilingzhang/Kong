@@ -148,28 +148,21 @@ func (s *Service) registerCodexThreadLifecycleListeners(client *protocol.Client)
 			key := threadUnreadPositionKey(n.ReadState.FirstUnread)
 			if _, snap, changed, err := s.store.UpdateSessionAny(sess.ID, false, func(st *Session) bool {
 				prevUnread := st.HasUnread
-				prevManual := st.ManualUnreadAt
 				prevLast := st.LastUnreadKey
 				prevAcked := st.AckedUnreadKey
 				if key == "" {
-					if st.ManualUnreadAt == 0 {
-						st.HasUnread = false
-					}
+					st.HasUnread = false
 					st.LastUnreadKey = ""
 					st.AckedUnreadKey = ""
 				} else {
 					st.LastUnreadKey = key
-					if st.Status == "running" || st.Status == "interrupted" || s.hasBackgroundWorkForSession(sess.ID, time.Now()) {
+					if st.Status == "running" || st.Status == "interrupted" || s.hasBackgroundWorkForSession(sess.ID, time.Now()) || key == st.AckedUnreadKey {
 						st.HasUnread = false
-						st.ManualUnreadAt = 0
-					} else if key == st.AckedUnreadKey {
-						st.HasUnread = st.ManualUnreadAt > 0
 					} else {
 						st.HasUnread = true
-						st.ManualUnreadAt = 0
 					}
 				}
-				return st.HasUnread != prevUnread || st.ManualUnreadAt != prevManual || st.LastUnreadKey != prevLast || st.AckedUnreadKey != prevAcked
+				return st.HasUnread != prevUnread || st.LastUnreadKey != prevLast || st.AckedUnreadKey != prevAcked
 			}); err == nil && changed {
 				s.notifyIndexChanged(snap)
 			}

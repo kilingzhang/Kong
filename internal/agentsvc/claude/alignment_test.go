@@ -206,27 +206,28 @@ func TestComputeLedgerDeltaNonNilBaseline(t *testing.T) {
 }
 
 func TestMergeWorkflowProgressRegressionGuard(t *testing.T) {
-	st := &WorkflowProgressState{}
 	now := int64(1700000000000)
-	out1 := MergeWorkflowProgress(st, []WorkflowProgressEntry{
+	wf1 := MergeStructuredWorkflowProgress(nil, "", nil, []WorkflowProgressEntry{
 		{Type: "workflow_phase", Title: "Audit"},
 		{Type: "workflow_agent", ID: "a1", Label: "Scanner", State: "start"},
-	})
-	if !strings.Contains(out1, "Phase: Audit") || !strings.Contains(out1, "- Scanner [queued]") {
-		t.Fatalf("expected queued state when startedAt is nil, got %q", out1)
+	}, nil)
+	if wf1 == nil || len(wf1.Phases) != 1 || wf1.Phases[0].Title != "Audit" ||
+		len(wf1.Agents) != 1 || wf1.Agents[0].Label != "Scanner" || wf1.Agents[0].State != "queued" {
+		t.Fatalf("expected queued state when startedAt is nil, got %+v", wf1)
 	}
-	out2 := MergeWorkflowProgress(st, []WorkflowProgressEntry{
+	wf2 := MergeStructuredWorkflowProgress(wf1, "", nil, []WorkflowProgressEntry{
 		{Type: "workflow_agent", ID: "a1", Label: "Scanner", State: "completed", StartedAt: &now, ToolCalls: 3, TotalTokens: 1200},
-	})
-	if !strings.Contains(out2, "- Scanner [completed] (3 tools, 1200 tok)") {
-		t.Fatalf("unexpected completed progress line: %q", out2)
+	}, nil)
+	if wf2 == nil || len(wf2.Agents) != 1 || wf2.Agents[0].State != "completed" ||
+		wf2.Agents[0].ToolCalls != 3 || wf2.Agents[0].TotalTokens != 1200 {
+		t.Fatalf("unexpected completed workflow progress: %+v", wf2)
 	}
 	// Out-of-order regression back to running must be ignored.
-	out3 := MergeWorkflowProgress(st, []WorkflowProgressEntry{
+	wf3 := MergeStructuredWorkflowProgress(wf2, "", nil, []WorkflowProgressEntry{
 		{Type: "workflow_agent", ID: "a1", Label: "Scanner", State: "running", StartedAt: &now},
-	})
-	if out3 != "" {
-		t.Fatalf("expected regression to be ignored, got %q", out3)
+	}, nil)
+	if !wf3.Equal(wf2) {
+		t.Fatalf("expected regression to be ignored, got %+v", wf3)
 	}
 }
 

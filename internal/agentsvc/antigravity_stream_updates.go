@@ -343,24 +343,7 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 		return
 	}
 
-	// Sanitize unbounded tool payloads (strip base64 images, duplicate formatted_output, bound text/nodes).
-	if u.Title != nil {
-		bounded := boundAntigravityToolText(*u.Title, agyToolTextLimit)
-		u.Title = &bounded
-	}
-	if len(u.RawInput) > 0 {
-		rawInOrig := u.RawInput
-		u.RawInput = preserveAntigravityRawInputPaths(rawInOrig, sanitizeAntigravityJSONPayload(rawInOrig, agyPayloadTextBudget))
-	}
-	if len(u.RawOutput) > 0 {
-		u.RawOutput = sanitizeAntigravityJSONPayload(u.RawOutput, agyPayloadTextBudget)
-	}
-	if len(u.Content) > 0 {
-		u.Content = sanitizeAntigravityContentWithPathSentinel(u.Content, 32_000)
-	}
-	if len(u.Meta) > 0 {
-		u.Meta = sanitizeAntigravityMetaMap(u.Meta)
-	}
+	sanitizeAntigravityToolUpdatePayload(&u)
 
 	if s.handleAntigravityUpdateStepsPlanUpdate(ts, u) {
 		return
@@ -444,7 +427,47 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 	if merged.Kind == "file_change" && len(merged.Changes) > 0 {
 		s.setLiveFileChanges(ts.sessionID, ts.turnID, merged.ID, merged.Changes)
 	}
-	if merged.Kind == "subagent" && merged.Status == "completed" && !hasAntigravityAsyncChildThreads(merged) && ts.dbPath != "" {
+	s.reconcileAntigravityLiveSubagentUpdate(ts, idx, &merged, &settled)
+
+	cp := cloneTurnItem(merged)
+	s.emitAntigravityToolUpdateEvents(ts, prev, cp, exists, settled)
+
+	if cumDiffAll != "" {
+		if capped, changed := s.setSessionTurnDiff(ts.sessionID, cumDiffAll); changed {
+			s.emitEvent(SessionEvent{
+				Type:      "turn_diff_updated",
+				SessionID: ts.sessionID,
+				ThreadID:  ts.threadID,
+				TurnID:    ts.turnID,
+				Text:      capped,
+			})
+		}
+	}
+}
+
+func sanitizeAntigravityToolUpdatePayload(u *agyRawToolUpdate) {
+	// Sanitize unbounded tool payloads (strip base64 images, duplicate formatted_output, bound text/nodes).
+	if u.Title != nil {
+		bounded := boundAntigravityToolText(*u.Title, agyToolTextLimit)
+		u.Title = &bounded
+	}
+	if len(u.RawInput) > 0 {
+		rawInOrig := u.RawInput
+		u.RawInput = preserveAntigravityRawInputPaths(rawInOrig, sanitizeAntigravityJSONPayload(rawInOrig, agyPayloadTextBudget))
+	}
+	if len(u.RawOutput) > 0 {
+		u.RawOutput = sanitizeAntigravityJSONPayload(u.RawOutput, agyPayloadTextBudget)
+	}
+	if len(u.Content) > 0 {
+		u.Content = sanitizeAntigravityContentWithPathSentinel(u.Content, 32_000)
+	}
+	if len(u.Meta) > 0 {
+		u.Meta = sanitizeAntigravityMetaMap(u.Meta)
+	}
+}
+
+func (s *Service) reconcileAntigravityLiveSubagentUpdate(ts *agyActiveTurnState, idx int, merged *TurnItem, settled *bool) {
+	if merged.Kind == "subagent" && merged.Status == "completed" && !hasAntigravityAsyncChildThreads(*merged) && ts.dbPath != "" {
 		// Real agy 1.5+ ACP tool_call_update for Run invoke_subagent omits rawOutput/content
 		// and reports status="completed" immediately after launching the async child conversation.
 		// Resolve the launched child conversation from the trajectory DB right away so the card
@@ -460,24 +483,24 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 		}
 		ts.mu.Unlock()
 		if launches := inspectAntigravityAllSubagentLaunches(ts.dbPath, ts.preStepIdx, []string{merged.ID}); len(launches) > 0 {
-			if s.reconcileAntigravitySubagentFromDB(ts.dbPath, ts.startedAtMs, &merged, launches, used) {
-				settled = false
+			if s.reconcileAntigravitySubagentFromDB(ts.dbPath, ts.startedAtMs, merged, launches, used) {
+				*settled = false
 			}
-			if hasAntigravityAsyncChildThreads(merged) {
+			if hasAntigravityAsyncChildThreads(*merged) {
 				ts.mu.Lock()
 				if idx >= 0 && idx < len(ts.items) && ts.items[idx].ID == merged.ID {
-					ts.items[idx] = cloneTurnItem(merged)
+					ts.items[idx] = cloneTurnItem(*merged)
 				}
 				ts.mu.Unlock()
 			}
 		}
 	}
-	if merged.Kind == "subagent" && hasAntigravityAsyncChildThreads(merged) {
-		created, changed := s.syncAntigravitySubagentSessions(ts.sessionID, ts.threadID, ts.turnID, ts.startedAtMs, &merged)
+	if merged.Kind == "subagent" && hasAntigravityAsyncChildThreads(*merged) {
+		created, changed := s.syncAntigravitySubagentSessions(ts.sessionID, ts.threadID, ts.turnID, ts.startedAtMs, merged)
 		if changed {
 			ts.mu.Lock()
 			if idx >= 0 && idx < len(ts.items) && ts.items[idx].ID == merged.ID {
-				ts.items[idx] = cloneTurnItem(merged)
+				ts.items[idx] = cloneTurnItem(*merged)
 			}
 			ts.mu.Unlock()
 		}
@@ -485,8 +508,9 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 			s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 		}
 	}
+}
 
-	cp := cloneTurnItem(merged)
+func (s *Service) emitAntigravityToolUpdateEvents(ts *agyActiveTurnState, prev, cp TurnItem, exists, settled bool) {
 	if !exists {
 		s.recordResourceSessionEvent(EngineAntigravity, SessionEvent{
 			Type: "item_started", SessionID: ts.sessionID, TurnID: ts.turnID, Item: &cp,
@@ -498,7 +522,7 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 		})
 	}
 	switch {
-	case merged.Kind == "subagent":
+	case cp.Kind == "subagent":
 		s.emitEvent(SessionEvent{
 			Type:       "subagent_updated",
 			SessionID:  ts.sessionID,
@@ -523,7 +547,7 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 			Item:       &cp,
 		})
 		if settled {
-			cpDone := cloneTurnItem(merged)
+			cpDone := cloneTurnItem(cp)
 			s.emitEvent(SessionEvent{
 				Type:       "item_completed",
 				SessionID:  ts.sessionID,
@@ -537,8 +561,8 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 			})
 		}
 	case settled:
-		if merged.Kind == "file_change" {
-			s.deleteLiveFileChanges(ts.sessionID, ts.turnID, merged.ID)
+		if cp.Kind == "file_change" {
+			s.deleteLiveFileChanges(ts.sessionID, ts.turnID, cp.ID)
 		}
 		s.emitEvent(SessionEvent{
 			Type:       "item_completed",
@@ -552,7 +576,7 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 			Item:       &cp,
 		})
 	default:
-		if merged.Kind == "file_change" {
+		if cp.Kind == "file_change" {
 			s.emitEvent(SessionEvent{
 				Type:      "file_change_updated",
 				SessionID: ts.sessionID,
@@ -561,16 +585,16 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 				ItemID:    cp.ID,
 				Item:      &cp,
 			})
-		} else if merged.Kind == "command" && len(merged.Output) > len(prev.Output) && strings.HasPrefix(merged.Output, prev.Output) {
+		} else if cp.Kind == "command" && len(cp.Output) > len(prev.Output) && strings.HasPrefix(cp.Output, prev.Output) {
 			s.emitEvent(SessionEvent{
 				Type:      "command_output_delta",
 				SessionID: ts.sessionID,
 				ThreadID:  ts.threadID,
 				TurnID:    ts.turnID,
 				ItemID:    cp.ID,
-				Delta:     merged.Output[len(prev.Output):],
+				Delta:     cp.Output[len(prev.Output):],
 			})
-		} else if merged.Kind == "mcp_tool" && merged.Text != "" && merged.Text != prev.Text {
+		} else if cp.Kind == "mcp_tool" && cp.Text != "" && cp.Text != prev.Text {
 			s.emitEvent(SessionEvent{
 				Type:      "mcp_progress",
 				SessionID: ts.sessionID,
@@ -594,55 +618,43 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 	}
 
 	if settled {
-		switch merged.Kind {
+		switch cp.Kind {
 		case "command":
 			s.observeStep(context.Background(), ts.sessionID, StepEvent{
 				TurnID:     ts.turnID,
-				ItemID:     merged.ID,
+				ItemID:     cp.ID,
 				Kind:       StepKindCommand,
-				Command:    merged.Command,
-				Cwd:        merged.Cwd,
-				ExitCode:   merged.ExitCode,
-				Output:     merged.Output,
-				DurationMs: merged.DurationMs,
+				Command:    cp.Command,
+				Cwd:        cp.Cwd,
+				ExitCode:   cp.ExitCode,
+				Output:     cp.Output,
+				DurationMs: cp.DurationMs,
 			})
 		case "file_change":
 			s.observeStep(context.Background(), ts.sessionID, StepEvent{
 				TurnID:  ts.turnID,
-				ItemID:  merged.ID,
+				ItemID:  cp.ID,
 				Kind:    StepKindFileChange,
-				Changes: slices.Clone(merged.Changes),
+				Changes: slices.Clone(cp.Changes),
 			})
 		case "mcp_tool":
 			s.observeStep(context.Background(), ts.sessionID, StepEvent{
 				TurnID:   ts.turnID,
-				ItemID:   merged.ID,
+				ItemID:   cp.ID,
 				Kind:     StepKindToolCall,
-				ToolName: merged.ToolName,
-				Output:   merged.Output,
+				ToolName: cp.ToolName,
+				Output:   cp.Output,
 			})
 		default:
-			if merged.Kind != "" && merged.Kind != "reasoning" && merged.Kind != "assistant" && merged.Kind != "user" {
+			if cp.Kind != "" && cp.Kind != "reasoning" && cp.Kind != "assistant" && cp.Kind != "user" {
 				s.observeStep(context.Background(), ts.sessionID, StepEvent{
 					TurnID:   ts.turnID,
-					ItemID:   merged.ID,
+					ItemID:   cp.ID,
 					Kind:     StepKindToolCall,
-					ToolName: firstNonEmptyString(merged.ToolName, merged.Kind),
-					Output:   merged.Output,
+					ToolName: firstNonEmptyString(cp.ToolName, cp.Kind),
+					Output:   cp.Output,
 				})
 			}
-		}
-	}
-
-	if cumDiffAll != "" {
-		if capped, changed := s.setSessionTurnDiff(ts.sessionID, cumDiffAll); changed {
-			s.emitEvent(SessionEvent{
-				Type:      "turn_diff_updated",
-				SessionID: ts.sessionID,
-				ThreadID:  ts.threadID,
-				TurnID:    ts.turnID,
-				Text:      capped,
-			})
 		}
 	}
 }

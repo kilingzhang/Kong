@@ -368,9 +368,17 @@ func (a *app) renderAgentApproveDeclineFooter(c *ui.Context, rc agentReqRenderCt
 	})
 }
 
+type agentFileChangeDiffPreview struct {
+	ch        agentsvc.FileChangeSummary
+	target    filePreviewTarget
+	canOpen   bool
+	rootFound string
+	rel       string
+}
+
 func (a *app) renderAgentFileChangeApprovalBody(c *ui.Context, rc agentReqRenderCtx) {
-	dark, p, tones, surf, tx, blk, st, req, disableMotion :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Block, rc.Deck, rc.Req, rc.DisableMotion
+	dark, p, tones, tx, blk, req :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Block, rc.Req
 	proj, _ := a.agentPaneProject(blk)
 	previewRoot := proj.RootPath
 	if previewRoot == "" {
@@ -378,8 +386,6 @@ func (a *app) renderAgentFileChangeApprovalBody(c *ui.Context, rc agentReqRender
 	}
 
 	monoFont := a.monoFontFamily()
-	monoTiny := a.scaledCardMonoFont(10)
-	monoSmall := a.scaledCardMonoFont(10.5)
 	monoMedium := a.scaledCardMonoFont(11.5)
 	ui.Column(c.Key("req-fc-body")).FillWidth().Padding(5, 14, 10, 14).Gap(7).MinWidth(0).Children(func() {
 		if reason := strings.TrimSpace(req.Reason); reason != "" {
@@ -392,218 +398,10 @@ func (a *app) renderAgentFileChangeApprovalBody(c *ui.Context, rc agentReqRender
 			}
 		}
 
-		var (
-			hasDiffPreview   bool
-			previewCh        agentsvc.FileChangeSummary
-			previewTarget    filePreviewTarget
-			previewCanOpen   bool
-			previewRootFound string
-			previewRel       string
-		)
-
 		if len(req.Changes) > 0 {
-			sc := ui.Scroll(c.Key("fc-scroll-"+req.ID)).FillWidth().MaxHeight(132).
-				TrackScroll(st.scrollForChanges(req.ID)).ScrollbarAxes(false, true).
-				ScrollbarStyle(agentReqScrollbarStyle(tones)).MinWidth(0)
-			sc.Children(func() {
-				ui.Column(c.Key("req-fc-list")).FillWidth().MinWidth(0).Children(func() {
-					for i, ch := range req.Changes {
-						idx := i
-						rawPath := firstNonEmpty(ch.Path, ch.MovePath)
-						targetRoot := previewRoot
-						tgt, canOpen := makeFileChangePreviewTarget(ch, targetRoot)
-						if !canOpen {
-							if altRoot := firstNonEmpty(req.GrantRoot, req.Cwd); altRoot != "" && altRoot != targetRoot {
-								if altTgt, altOK := makeFileChangePreviewTarget(ch, altRoot); altOK {
-									tgt = altTgt
-									targetRoot = altRoot
-									canOpen = true
-								}
-							}
-						}
-						rel := firstNonEmpty(agentRelPath(targetRoot, rawPath), rawPath)
-						if !hasDiffPreview && strings.TrimSpace(ch.Diff) != "" {
-							hasDiffPreview = true
-							previewCh = ch
-							previewTarget = tgt
-							previewCanOpen = canOpen
-							previewRootFound = targetRoot
-							previewRel = rel
-						}
-						effAdd, effDel := effectiveFileChangeCounts(ch)
-						if idx > 0 {
-							ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder.Alpha(0.6))
-						}
-						row := ui.Row(c.Key("req-fc-row-"+strconv.Itoa(idx))).FillWidth().Padding(2, 0).Gap(6).
-							Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(0)
-						row.Children(func() {
-							openBtn := ui.ButtonBase(c.Key("fc-file-"+strconv.Itoa(idx))).Height(a.touchControlSize(c, 24)).Padding(0, 6).Margin(0, 0, 0, -6).Radius(6).
-								Gap(6).AlignItems(ui.Center).Justify(ui.Start).MinWidth(130).Grow(1).Shrink(1).
-								Label(rel)
-							if canOpen {
-								if openBtn.Pressed() {
-									openBtn.Background(p.Pressed)
-								} else if touchHover(c, openBtn) {
-									openBtn.Background(surf.RowHover)
-								}
-								applyTouchPressScale(c, openBtn, 0.98, disableMotion)
-							}
-							openBtn.OnClick(func() {
-								a.touchHapticSelection(c)
-								if canOpen {
-									a.openFilePreviewFromBlock(blk.ID, targetRoot, tgt)
-								} else {
-									a.actionBlockedToast(tx.AgentOpenFileAction(), tx.AgentOpenFileBlocked())
-								}
-							})
-							openBtn.Children(func() {
-								switch ch.Kind {
-								case "add":
-									agentReqPillBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
-								case "delete":
-									agentReqPillBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
-								default:
-									if ch.MovePath != "" {
-										agentReqPillBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
-									} else {
-										agentDiffIcon.standardView(c, p.Info).Shrink(0)
-									}
-								}
-								agentToolFileIcon(rawPath).standardView(c, tones.Secondary).Shrink(0)
-								ui.Text(c, rel).Font(monoFont).FontSize(monoMedium).FontWeight(500).TextColor(p.Text).
-									SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-								if effAdd > 0 {
-									ui.Text(c, "+"+strconv.Itoa(effAdd)).Font(monoFont).FontSize(monoSmall).
-										TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-								}
-								if effDel > 0 {
-									ui.Text(c, "-"+strconv.Itoa(effDel)).Font(monoFont).FontSize(monoSmall).
-										TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-								}
-							})
-
-							if canOpen {
-								diffBtn := ui.ButtonBase(c.Key("fc-view-diff-"+strconv.Itoa(idx))).Height(a.touchControlSize(c, 22)).Padding(0, 9).Margin(0, -7, 0, 0).Radius(7).
-									Gap(4).Center().Shrink(0).Label(tx.AgentReqViewDiff())
-								if diffBtn.Pressed() {
-									diffBtn.Background(p.Pressed)
-								} else if touchHover(c, diffBtn) {
-									diffBtn.Background(surf.RowHover)
-								}
-								applyTouchPressScale(c, diffBtn, 0.95, disableMotion)
-								diffBtn.Children(func() {
-									ui.Text(c, tx.AgentReqViewDiff()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-									externalOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
-								})
-								diffBtn.OnClick(func() {
-									a.touchHapticSelection(c)
-									a.openFilePreviewFromBlock(blk.ID, targetRoot, tgt)
-								})
-							}
-						})
-					}
-				})
-			})
-
+			diffPrev, hasDiffPreview := a.renderAgentFileChangeList(c, rc, previewRoot)
 			if hasDiffPreview && len(req.Changes) <= 3 {
-				rows, _, _, _ := parseFileChangeDiffRows(agentsvc.FileChangeMeta{
-					Path:     previewCh.Path,
-					Kind:     previewCh.Kind,
-					MovePath: previewCh.MovePath,
-					Diff:     previewCh.Diff,
-				})
-				var microRows []agentDiffRow
-				totalChanged := 0
-				for _, r := range rows {
-					if r.kind == "add" || r.kind == "del" {
-						totalChanged++
-						if len(microRows) < 4 {
-							microRows = append(microRows, r)
-						}
-					}
-				}
-				if len(microRows) == 0 {
-					for _, r := range rows {
-						if r.kind == "ctx" {
-							microRows = append(microRows, r)
-							if len(microRows) >= 4 {
-								break
-							}
-						}
-					}
-				}
-				if len(microRows) > 0 {
-					previewBox := ui.ButtonBase(c.Key("fc-micro-preview-"+req.ID)).FillWidth().Padding(6, 7).
-						Column().Gap(3).AlignItems(ui.Stretch).Justify(ui.Start).MinWidth(0).
-						Label(previewRel + " — " + tx.AgentReqViewDiff())
-					hovered := previewBox.Hovered()
-					agentPixelBracketSurface(previewBox, dark, p, tones, hovered)
-					previewBox.OnClick(func() {
-						if previewCanOpen {
-							a.openFilePreviewFromBlock(blk.ID, previewRootFound, previewTarget)
-						} else {
-							a.actionBlockedToast(tx.AgentReqViewDiff(), tx.AgentOpenFileBlocked())
-						}
-					})
-					previewBox.Children(func() {
-						ui.Column(c.Key("fc-micro-hunk-" + req.ID)).FillWidth().Gap(0).Clip().Radius(4).MinWidth(0).Children(func() {
-							for idx, r := range microRows {
-								ln := r.newLine
-								sign := " "
-								signCol := tones.Tertiary
-								codeCol := tones.Secondary
-								rowTint := ui.Color{}
-								code := strings.TrimPrefix(r.raw, " ")
-								switch r.kind {
-								case "add":
-									sign = "+"
-									signCol = p.Success
-									codeCol = p.Text
-									rowTint = p.Success.Alpha(0.068)
-									code = strings.TrimPrefix(r.raw, "+")
-								case "del":
-									ln = r.oldLine
-									sign = "-"
-									signCol = p.Danger
-									codeCol = p.Text.Mix(p.Danger, 0.25)
-									rowTint = p.Danger.Alpha(0.068)
-									code = strings.TrimPrefix(r.raw, "-")
-								}
-								if code == "" {
-									code = " "
-								}
-								lnText := ""
-								if ln > 0 {
-									lnText = strconv.Itoa(ln)
-								}
-								lineRow := ui.Row(c.Key("fc-micro-line-"+strconv.Itoa(idx))).FillWidth().Padding(2.2, 6).Gap(5).
-									AlignItems(ui.Center).MinWidth(0)
-								if rowTint.A > 0 {
-									lineRow.Background(rowTint)
-								}
-								lineRow.Children(func() {
-									ui.Row(c).Width(16).Shrink(0).Justify(ui.End).Children(func() {
-										ui.Text(c, lnText).Font(monoFont).FontSize(monoTiny).
-											TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine()
-									})
-									ui.Row(c).Width(10).Shrink(0).Justify(ui.Center).Children(func() {
-										ui.Text(c, sign).Font(monoFont).FontSize(monoMedium).FontWeight(600).
-											TextColor(signCol).SingleLine()
-									})
-									ui.Text(c, code).Font(monoFont).FontSize(monoMedium).
-										TextColor(codeCol).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-								})
-							}
-						})
-						if overflow := totalChanged - len(microRows); overflow > 0 {
-							ui.Row(c.Key("fc-micro-more")).FillWidth().Padding(0, 6).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
-								ui.Box(c).Width(31).Height(1).Shrink(0)
-								ui.Text(c, "… +"+strconv.Itoa(overflow)).Font(monoFont).FontSize(monoSmall).
-									TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine()
-							})
-						}
-					})
-				}
+				a.renderAgentFileChangeMicroPreview(c, rc, diffPrev)
 			}
 		} else if strings.TrimSpace(req.GrantRoot) != "" {
 			rootRow := ui.Row(c.Key("req-fc-grant-root")).FillWidth().Padding(6, 9).Radius(7).Gap(6).AlignItems(ui.Center).
@@ -627,6 +425,228 @@ func (a *app) renderAgentFileChangeApprovalBody(c *ui.Context, rc agentReqRender
 			AllowSession:   allowSession,
 			SessionWarning: req.SessionScopeWarning,
 		})
+	})
+}
+
+func (a *app) renderAgentFileChangeList(c *ui.Context, rc agentReqRenderCtx, previewRoot string) (agentFileChangeDiffPreview, bool) {
+	p, tones, surf, tx, blk, st, req, disableMotion :=
+		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Block, rc.Deck, rc.Req, rc.DisableMotion
+	monoFont := a.monoFontFamily()
+	monoSmall := a.scaledCardMonoFont(10.5)
+	monoMedium := a.scaledCardMonoFont(11.5)
+	var diffPrev agentFileChangeDiffPreview
+	hasDiffPreview := false
+	sc := ui.Scroll(c.Key("fc-scroll-"+req.ID)).FillWidth().MaxHeight(132).
+		TrackScroll(st.scrollForChanges(req.ID)).ScrollbarAxes(false, true).
+		ScrollbarStyle(agentReqScrollbarStyle(tones)).MinWidth(0)
+	sc.Children(func() {
+		ui.Column(c.Key("req-fc-list")).FillWidth().MinWidth(0).Children(func() {
+			for i, ch := range req.Changes {
+				idx := i
+				rawPath := firstNonEmpty(ch.Path, ch.MovePath)
+				targetRoot := previewRoot
+				tgt, canOpen := makeFileChangePreviewTarget(ch, targetRoot)
+				if !canOpen {
+					if altRoot := firstNonEmpty(req.GrantRoot, req.Cwd); altRoot != "" && altRoot != targetRoot {
+						if altTgt, altOK := makeFileChangePreviewTarget(ch, altRoot); altOK {
+							tgt = altTgt
+							targetRoot = altRoot
+							canOpen = true
+						}
+					}
+				}
+				rel := firstNonEmpty(agentRelPath(targetRoot, rawPath), rawPath)
+				if !hasDiffPreview && strings.TrimSpace(ch.Diff) != "" {
+					hasDiffPreview = true
+					diffPrev = agentFileChangeDiffPreview{
+						ch:        ch,
+						target:    tgt,
+						canOpen:   canOpen,
+						rootFound: targetRoot,
+						rel:       rel,
+					}
+				}
+				effAdd, effDel := effectiveFileChangeCounts(ch)
+				if idx > 0 {
+					ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder.Alpha(0.6))
+				}
+				row := ui.Row(c.Key("req-fc-row-"+strconv.Itoa(idx))).FillWidth().Padding(2, 0).Gap(6).
+					Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(0)
+				row.Children(func() {
+					openBtn := ui.ButtonBase(c.Key("fc-file-"+strconv.Itoa(idx))).Height(a.touchControlSize(c, 24)).Padding(0, 6).Margin(0, 0, 0, -6).Radius(6).
+						Gap(6).AlignItems(ui.Center).Justify(ui.Start).MinWidth(130).Grow(1).Shrink(1).
+						Label(rel)
+					if canOpen {
+						if openBtn.Pressed() {
+							openBtn.Background(p.Pressed)
+						} else if touchHover(c, openBtn) {
+							openBtn.Background(surf.RowHover)
+						}
+						applyTouchPressScale(c, openBtn, 0.98, disableMotion)
+					}
+					openBtn.OnClick(func() {
+						a.touchHapticSelection(c)
+						if canOpen {
+							a.openFilePreviewFromBlock(blk.ID, targetRoot, tgt)
+						} else {
+							a.actionBlockedToast(tx.AgentOpenFileAction(), tx.AgentOpenFileBlocked())
+						}
+					})
+					openBtn.Children(func() {
+						switch ch.Kind {
+						case "add":
+							agentReqPillBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
+						case "delete":
+							agentReqPillBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
+						default:
+							if ch.MovePath != "" {
+								agentReqPillBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
+							} else {
+								agentDiffIcon.standardView(c, p.Info).Shrink(0)
+							}
+						}
+						agentToolFileIcon(rawPath).standardView(c, tones.Secondary).Shrink(0)
+						ui.Text(c, rel).Font(monoFont).FontSize(monoMedium).FontWeight(500).TextColor(p.Text).
+							SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+						if effAdd > 0 {
+							ui.Text(c, "+"+strconv.Itoa(effAdd)).Font(monoFont).FontSize(monoSmall).
+								TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
+						}
+						if effDel > 0 {
+							ui.Text(c, "-"+strconv.Itoa(effDel)).Font(monoFont).FontSize(monoSmall).
+								TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
+						}
+					})
+
+					if canOpen {
+						diffBtn := ui.ButtonBase(c.Key("fc-view-diff-"+strconv.Itoa(idx))).Height(a.touchControlSize(c, 22)).Padding(0, 9).Margin(0, -7, 0, 0).Radius(7).
+							Gap(4).Center().Shrink(0).Label(tx.AgentReqViewDiff())
+						if diffBtn.Pressed() {
+							diffBtn.Background(p.Pressed)
+						} else if touchHover(c, diffBtn) {
+							diffBtn.Background(surf.RowHover)
+						}
+						applyTouchPressScale(c, diffBtn, 0.95, disableMotion)
+						diffBtn.Children(func() {
+							ui.Text(c, tx.AgentReqViewDiff()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+							externalOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+						})
+						diffBtn.OnClick(func() {
+							a.touchHapticSelection(c)
+							a.openFilePreviewFromBlock(blk.ID, targetRoot, tgt)
+						})
+					}
+				})
+			}
+		})
+	})
+	return diffPrev, hasDiffPreview
+}
+
+func (a *app) renderAgentFileChangeMicroPreview(c *ui.Context, rc agentReqRenderCtx, prev agentFileChangeDiffPreview) {
+	dark, p, tones, tx, blk, req := rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Block, rc.Req
+	monoFont := a.monoFontFamily()
+	monoTiny := a.scaledCardMonoFont(10)
+	monoSmall := a.scaledCardMonoFont(10.5)
+	monoMedium := a.scaledCardMonoFont(11.5)
+	rows, _, _, _ := parseFileChangeDiffRows(agentsvc.FileChangeMeta{
+		Path:     prev.ch.Path,
+		Kind:     prev.ch.Kind,
+		MovePath: prev.ch.MovePath,
+		Diff:     prev.ch.Diff,
+	})
+	var microRows []agentDiffRow
+	totalChanged := 0
+	for _, r := range rows {
+		if r.kind == "add" || r.kind == "del" {
+			totalChanged++
+			if len(microRows) < 4 {
+				microRows = append(microRows, r)
+			}
+		}
+	}
+	if len(microRows) == 0 {
+		for _, r := range rows {
+			if r.kind == "ctx" {
+				microRows = append(microRows, r)
+				if len(microRows) >= 4 {
+					break
+				}
+			}
+		}
+	}
+	if len(microRows) == 0 {
+		return
+	}
+	previewBox := ui.ButtonBase(c.Key("fc-micro-preview-"+req.ID)).FillWidth().Padding(6, 7).
+		Column().Gap(3).AlignItems(ui.Stretch).Justify(ui.Start).MinWidth(0).
+		Label(prev.rel + " — " + tx.AgentReqViewDiff())
+	hovered := previewBox.Hovered()
+	agentPixelBracketSurface(previewBox, dark, p, tones, hovered)
+	previewBox.OnClick(func() {
+		if prev.canOpen {
+			a.openFilePreviewFromBlock(blk.ID, prev.rootFound, prev.target)
+		} else {
+			a.actionBlockedToast(tx.AgentReqViewDiff(), tx.AgentOpenFileBlocked())
+		}
+	})
+	previewBox.Children(func() {
+		ui.Column(c.Key("fc-micro-hunk-" + req.ID)).FillWidth().Gap(0).Clip().Radius(4).MinWidth(0).Children(func() {
+			for idx, r := range microRows {
+				ln := r.newLine
+				sign := " "
+				signCol := tones.Tertiary
+				codeCol := tones.Secondary
+				rowTint := ui.Color{}
+				code := strings.TrimPrefix(r.raw, " ")
+				switch r.kind {
+				case "add":
+					sign = "+"
+					signCol = p.Success
+					codeCol = p.Text
+					rowTint = p.Success.Alpha(0.068)
+					code = strings.TrimPrefix(r.raw, "+")
+				case "del":
+					ln = r.oldLine
+					sign = "-"
+					signCol = p.Danger
+					codeCol = p.Text.Mix(p.Danger, 0.25)
+					rowTint = p.Danger.Alpha(0.068)
+					code = strings.TrimPrefix(r.raw, "-")
+				}
+				if code == "" {
+					code = " "
+				}
+				lnText := ""
+				if ln > 0 {
+					lnText = strconv.Itoa(ln)
+				}
+				lineRow := ui.Row(c.Key("fc-micro-line-"+strconv.Itoa(idx))).FillWidth().Padding(2.2, 6).Gap(5).
+					AlignItems(ui.Center).MinWidth(0)
+				if rowTint.A > 0 {
+					lineRow.Background(rowTint)
+				}
+				lineRow.Children(func() {
+					ui.Row(c).Width(16).Shrink(0).Justify(ui.End).Children(func() {
+						ui.Text(c, lnText).Font(monoFont).FontSize(monoTiny).
+							TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine()
+					})
+					ui.Row(c).Width(10).Shrink(0).Justify(ui.Center).Children(func() {
+						ui.Text(c, sign).Font(monoFont).FontSize(monoMedium).FontWeight(600).
+							TextColor(signCol).SingleLine()
+					})
+					ui.Text(c, code).Font(monoFont).FontSize(monoMedium).
+						TextColor(codeCol).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+				})
+			}
+		})
+		if overflow := totalChanged - len(microRows); overflow > 0 {
+			ui.Row(c.Key("fc-micro-more")).FillWidth().Padding(0, 6).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
+				ui.Box(c).Width(31).Height(1).Shrink(0)
+				ui.Text(c, "… +"+strconv.Itoa(overflow)).Font(monoFont).FontSize(monoSmall).
+					TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine()
+			})
+		}
 	})
 }
 

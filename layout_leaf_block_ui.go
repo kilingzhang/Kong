@@ -151,7 +151,7 @@ func (a *app) renderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk *UIBlo
 		case blockKindGitChanges:
 			a.renderGitChangesBlock(c, t, p, m, blk, fadeContent, contentPaneW)
 		case blockKindRightPanel:
-			a.renderRightPanelBlock(c, t, p, m, blk, fadeContent, contentPaneW, isTiled && isTopRow && isTopRight)
+			a.renderRightPanelBlock(c, blk, rightPanelBlockOpts{t: t, p: p, m: m, fadeContent: fadeContent, contentPaneW: contentPaneW, reserveTitleBarRgt: isTiled && isTopRow && isTopRight})
 		default:
 			a.renderAgentChatBlock(c, t, p, m, blk, fadeContent, contentPaneW)
 		}

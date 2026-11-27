@@ -50,10 +50,8 @@ func (a *app) renderPhoneSessionListPage(c *ui.Context, t *ui.Theme, p uiPalette
 	return page
 }
 
-func (a *app) renderPhoneRootNavigationStack(
-	c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics,
-	bar ui.TitleBar, shell ui.Element, vp ViewportProfile, windowW, h float32,
-) {
+func (a *app) renderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, shell ui.Element, args phoneRootNavArgs) {
+	t, p, m, vp, windowW, h := args.t, args.p, args.m, args.vp, args.windowW, args.h
 	disableMotion := a.agentMotionDisabled(c) || c.Instant()
 	nav := ui.Local(shell, "phone-root-nav", func() phoneRootNavState {
 		return phoneRootNavState{
@@ -312,13 +310,9 @@ func (a *app) configureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element,
 // styleAdaptiveDialogPanel applies surface framing for centered dialogs versus
 // flush mobile bottom sheets after configureAdaptiveDialog, keeping controls above
 // the Home Indicator when no software keyboard is open.
-func (a *app) styleAdaptiveDialogPanel(
-	c *ui.Context,
-	panel ui.Element,
-	sheet bool,
-	borderColor ui.Color,
-	desktopRadius, topPad, horizPad, bottomPad float32,
-) {
+func (a *app) styleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts adaptiveDialogPanelOpts) {
+	sheet, borderColor, desktopRadius, topPad, horizPad, bottomPad :=
+		opts.sheet, opts.borderColor, opts.desktopRadius, opts.topPad, opts.horizPad, opts.bottomPad
 	if !sheet {
 		if desktopRadius > 0 {
 			panel.Radius(desktopRadius)
@@ -367,10 +361,14 @@ func phoneSheetActive(c *ui.Context, key string) bool {
 // screens and as a true iOS-grade spring bottom sheet with velocity-preserving
 // drag-to-dismiss, detent expansion, and synchronized scrim fade on compact or
 // short screens.
-func phonePopoverOrSheet(
-	c *ui.Context, key string, anchor ui.Element, open *bool, title string,
-	sheetBg, borderCol ui.Color, onOpenSheet func(), build func(panel ui.Element, sheet bool),
-) {
+type phoneSheetOverlayFrame struct {
+	born     bool
+	closedY  float32
+	dragOpts ui.DraggableOptions
+}
+
+func phonePopoverOrSheet(c *ui.Context, anchor ui.Element, opts phonePopoverSheetOpts, build func(panel ui.Element, sheet bool)) {
+	key, open, onOpenSheet := opts.key, opts.open, opts.onOpenSheet
 	if !isPhoneWorkspace(c) {
 		winW, winH := c.Size()
 		top, right, bottom, left := c.SafeArea()
@@ -404,7 +402,6 @@ func phonePopoverOrSheet(
 		}
 	}
 	_, winH := c.Size()
-	top, right, bottom, left := c.SafeArea()
 	panelH := st.lastPanelH
 	if panelH < 180 {
 		panelH = min(max(float32(240), winH*0.52), 420)
@@ -438,10 +435,6 @@ func phonePopoverOrSheet(
 		st.offset = ui.Point{Y: closedY}
 	}
 
-	maxPct := float32(82)
-	if st.expanded || bottom >= keyboardIMEThreshold {
-		maxPct = 92
-	}
 	bounds := ui.Rect{Y: -72, H: closedY + 72}
 	if st.expanded {
 		bounds = ui.Rect{Y: -20, H: closedY + 20}
@@ -462,6 +455,20 @@ func phonePopoverOrSheet(
 			}
 			return ui.Point{}
 		},
+	}
+
+	renderPhoneSheetOverlay(c, opts, st, phoneSheetOverlayFrame{born: born, closedY: closedY, dragOpts: dragOpts}, build)
+}
+
+func renderPhoneSheetOverlay(c *ui.Context, opts phonePopoverSheetOpts, st *adaptiveSheetDragState, frame phoneSheetOverlayFrame, build func(panel ui.Element, sheet bool)) {
+	key, open, title, sheetBg, borderCol := opts.key, opts.open, opts.title, opts.sheetBg, opts.borderCol
+	born, closedY, dragOpts := frame.born, frame.closedY, frame.dragOpts
+	isOpen := open != nil && *open
+	disableMotion := motionContextDisabled(c)
+	top, right, bottom, left := c.SafeArea()
+	maxPct := float32(82)
+	if st.expanded || bottom >= keyboardIMEThreshold {
+		maxPct = 92
 	}
 
 	ui.Overlay(c, func() {

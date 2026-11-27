@@ -319,6 +319,205 @@ func (a *app) navigateToVoiceBlock(voiceBlockID string) {
 // dictation, recording, or a voice error is active while the user is away from
 // the target thread's composer (Session List, Diff, Settings, Usage, iPad split).
 // Zero overhead and zero timers when idle.
+type mobileVoicePillRenderSpec struct {
+	t              *ui.Theme
+	p              uiPalette
+	tones          agentTones
+	tx             locales.Messages
+	voiceBlockID   string
+	clockText      string
+	phase          agentVoicePhase
+	clockCol       ui.Color
+	audioRecording bool
+	disableMotion  bool
+}
+
+func (a *app) renderMobileVoicePillCollapsed(c *ui.Context, spec mobileVoicePillRenderSpec, morphProg, collapsedH float32) {
+	p, tx := spec.p, spec.tx
+	isBusy := spec.phase == voicePhasePreparing || spec.phase == voicePhaseTranscribing
+	isError := spec.phase == voicePhaseError
+	expandBtn := ui.ButtonBase(c.Key("mobile-global-voice-expand")).
+		Height(collapsedH - 4).Radius((collapsedH - 4) / 2).Gap(7).
+		AlignItems(ui.Center).Center().
+		Opacity(max(0, 1-morphProg/0.45)).
+		Label(tx.MobileVoiceExpandPill()).Tooltip(tx.MobileVoiceExpandPill())
+	applyTouchPressScale(c, expandBtn, 0.94, spec.disableMotion)
+	expandBtn.Children(func() {
+		switch {
+		case isError:
+			ui.Box(c).Size(8, 8).Radius(4).Background(p.Danger).Shrink(0)
+			ui.Text(c, tx.AgentRetryAction()).FontSize(12).FontWeight(600).TextColor(p.Danger).SingleLine().Shrink(0)
+		case isBusy:
+			renderVoiceBusySpinner(c, 13, p.Accent, spec.disableMotion)
+			ui.Text(c, tx.AgentVoiceTranscribing()).FontSize(11.5).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
+		default:
+			dotAlpha := float32(1)
+			if !spec.disableMotion && !c.Instant() {
+				phase := math.Mod(float64(c.Now().UnixMilli())/1000.0, 1.4) / 1.4
+				dotAlpha = float32(0.55 + 0.45*0.5*(1+math.Cos(phase*2*math.Pi)))
+			}
+			ui.Box(c.Key("mobile-global-voice-dot")).Size(8, 8).Radius(4).
+				Background(p.Danger.Alpha(dotAlpha)).Shrink(0)
+			ui.Text(c, spec.clockText).FontSize(12.5).FontWeight(600).
+				FontFeatures("tnum").TextColor(spec.clockCol).SingleLine().Shrink(0)
+		}
+	})
+	expandBtn.OnClick(func() {
+		a.touchHapticSelection(c)
+		a.agent.mediaModals.voice.floatingExpanded = true
+		c.Invalidate()
+	})
+}
+
+func (a *app) renderMobileVoicePillErrorRow(c *ui.Context, spec mobileVoicePillRenderSpec) {
+	p, tx, voiceBlockID, disableMotion := spec.p, spec.tx, spec.voiceBlockID, spec.disableMotion
+	msg := a.agentVoiceErrorMessage(tx, a.agent.mediaModals.voice.errorCode)
+	ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.Danger).
+		Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Selectable()
+
+	if a.agent.mediaModals.voice.errorAction == voiceErrActionRetry {
+		retryBtn := ui.ButtonBase(c.Key("mobile-global-voice-retry")).
+			Height(30).Padding(0, 10).Radius(15).Center().Shrink(0).
+			Background(p.Accent).Label(tx.AgentRetryAction()).Tooltip(tx.AgentRetryAction())
+		applyTouchPressScale(c, retryBtn, 0.92, disableMotion)
+		retryBtn.Children(func() {
+			ui.Text(c, tx.AgentRetryAction()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+		})
+		retryBtn.OnClick(func() {
+			a.touchHapticSelection(c)
+			a.agentStartVoiceDictation(voiceBlockID)
+		})
+	} else if a.agent.mediaModals.voice.errorAction == voiceErrActionSettings {
+		errCode := a.agent.mediaModals.voice.errorCode
+		setBtn := ui.ButtonBase(c.Key("mobile-global-voice-settings")).
+			Height(30).Padding(0, 10).Radius(15).Center().Shrink(0).
+			Background(p.Accent).Label(tx.AgentVoiceOpenSettings()).Tooltip(tx.AgentVoiceOpenSettings())
+		applyTouchPressScale(c, setBtn, 0.92, disableMotion)
+		setBtn.Children(func() {
+			ui.Text(c, tx.AgentVoiceOpenSettings()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+		})
+		setBtn.OnClick(func() {
+			a.touchHapticSelection(c)
+			a.agentOpenVoiceSettings(errCode)
+		})
+	}
+}
+
+func (a *app) renderMobileVoicePillExpanded(c *ui.Context, spec mobileVoicePillRenderSpec, morphProg float32) {
+	t, p, tones, tx := spec.t, spec.p, spec.tones, spec.tx
+	voiceBlockID, phase, disableMotion, audioRecording := spec.voiceBlockID, spec.phase, spec.disableMotion, spec.audioRecording
+	isRecording := phase == voicePhaseRecording || audioRecording
+	isBusy := phase == voicePhasePreparing || phase == voicePhaseTranscribing
+	isError := phase == voicePhaseError
+
+	threadTitle := a.voiceThreadTitle(tx, voiceBlockID)
+	expandedAlpha := float32(1)
+	if morphProg < 0.999 {
+		expandedAlpha = max(0, min(1, (morphProg-0.45)/0.55))
+	}
+	inner := ui.Row(c.Key("mobile-global-voice-expanded-inner")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(8)
+	if expandedAlpha < 0.999 {
+		inner.Opacity(expandedAlpha)
+	}
+	inner.Children(func() {
+		cancelLabel := tx.AgentVoiceCancelDictation()
+		if isError {
+			cancelLabel = tx.NotifDismiss()
+		} else if audioRecording {
+			cancelLabel = tx.AgentVoiceCancel()
+		}
+		cancelBtn := ui.ButtonBase(c.Key("mobile-global-voice-cancel")).
+			Size(38, 38).Radius(19).Center().Shrink(0).
+			Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
+			Label(cancelLabel).Tooltip(cancelLabel)
+		applyTouchPressScale(c, cancelBtn, 0.92, disableMotion)
+		cancelBtn.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+		cancelBtn.OnClick(func() {
+			a.touchHapticLight(c)
+			switch {
+			case isError:
+				a.agentDismissVoiceError(voiceBlockID)
+			case audioRecording:
+				a.agentCancelVoiceRecord(voiceBlockID)
+			default:
+				a.agentCancelVoiceDictation(voiceBlockID)
+			}
+		})
+
+		if isError {
+			a.renderMobileVoicePillErrorRow(c, spec)
+			return
+		}
+
+		returnBtn := ui.ButtonBase(c.Key("mobile-global-voice-return")).
+			Height(40).Padding(0, 4).Radius(8).Grow(1).MinWidth(0).
+			AlignItems(ui.Center).Justify(ui.Start).Gap(6).
+			Label(tx.MobileVoiceReturnToThread()).Tooltip(tx.MobileVoiceReturnToThread())
+		applyTouchPressScale(c, returnBtn, 0.96, disableMotion)
+		returnBtn.Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, threadTitle).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+				statusText := tx.AgentVoiceDictating()
+				if audioRecording {
+					statusText = tx.AgentVoiceRecording()
+				} else if phase == voicePhasePreparing {
+					statusText = tx.AgentVoicePreparing()
+				} else if phase == voicePhaseTranscribing {
+					statusText = tx.AgentVoiceTranscribing()
+				}
+				ui.Text(c, statusText).FontSize(10.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+			})
+			if isRecording {
+				levels := a.agentVoiceLevelsAt(voiceBlockID, c.Now())
+				wave := ui.Box(c.Key("mobile-global-voice-wave")).Size(38, 18).Shrink(0)
+				activeCol := p.Danger
+				idleCol := p.Text.Alpha(mapBoolFloat(t.Dark, 0.24, 0.18))
+				wave.Draw(func(pt *ui.Painter, r ui.Rect) {
+					drawSmoothVoiceWaveform(pt, r, levels, activeCol, idleCol, 8, disableMotion)
+				})
+				ui.Text(c, spec.clockText).FontSize(12).FontWeight(600).
+					FontFeatures("tnum").TextColor(spec.clockCol).SingleLine().Shrink(0)
+			}
+		})
+		returnBtn.OnClick(func() {
+			a.touchHapticSelection(c)
+			a.navigateToVoiceBlock(voiceBlockID)
+		})
+
+		confirmLabel := tx.AgentVoiceConfirmDictation()
+		if audioRecording {
+			confirmLabel = tx.AgentVoiceDone()
+		}
+		confirmBtn := ui.ButtonBase(c.Key("mobile-global-voice-stop")).
+			Size(38, 38).Radius(19).Center().Shrink(0).
+			Background(p.Accent).Label(confirmLabel).Tooltip(confirmLabel).
+			Disabled(isBusy)
+		if isBusy {
+			confirmBtn.Background(p.Accent.Alpha(0.88))
+		} else {
+			applyTouchPressScale(c, confirmBtn, 0.92, disableMotion)
+		}
+		confirmBtn.Children(func() {
+			if isBusy {
+				renderVoiceBusySpinner(c, 13, p.AccentOnSolid, disableMotion)
+			} else {
+				checkIcon.standardView(c, p.AccentOnSolid)
+			}
+		})
+		confirmBtn.OnClick(func() {
+			if isBusy {
+				return
+			}
+			a.touchHapticMedium(c)
+			if audioRecording {
+				a.agentFinishVoiceRecord(voiceBlockID)
+			} else {
+				a.agentFinishVoiceDictationAt(voiceBlockID, c.Now())
+			}
+		})
+	})
+}
+
 func (a *app) renderMobileFloatingVoicePill(
 	c *ui.Context, t *ui.Theme, p uiPalette, _ UIMetrics, _ float32,
 ) {
@@ -354,11 +553,8 @@ func (a *app) renderMobileFloatingVoicePill(
 	elapsed := a.agentVoiceElapsed(voiceBlockID, c.Now())
 	winW, _ := c.Size()
 	expanded := a.agent.mediaModals.voice.floatingExpanded
-	// Position cleanly 8pt above the 56pt Session List bottom toolbar / docked
-	// composer safe area so the right-edge tab never overlaps footer actions.
 	bottomY := a.viewport.HWBottom + 64
 
-	// Tap-outside backdrop collapses the expanded right-edge pill cleanly.
 	if expanded {
 		scrim := ui.Box(c.Key("mobile-global-voice-backdrop")).Absolute().Fill().ZIndex(27).
 			Label(tx.MobileVoiceCollapsePill())
@@ -369,9 +565,7 @@ func (a *app) renderMobileFloatingVoicePill(
 		})
 	}
 
-	const collapsedW = float32(82)
-	const collapsedH = float32(44)
-	const expandedH = float32(50)
+	const collapsedW, collapsedH, expandedH = float32(82), float32(44), float32(50)
 	expandedW := min(float32(332), max(float32(236), winW-16))
 
 	borderCol := p.BorderStrong
@@ -404,13 +598,10 @@ func (a *app) renderMobileFloatingVoicePill(
 		pill.MinWidth(collapsedW).Height(curH).Padding(0, 12, 0, 12).Gap(7)
 	} else {
 		curW := collapsedW + (expandedW-collapsedW)*morphProg
-		padL := 12 - 6*morphProg
-		padR := 12 - 6*morphProg
-		pill.Width(curW).Height(curH).Padding(0, padR, 0, padL).Gap(7 + morphProg)
+		pad := 12 - 6*morphProg
+		pill.Width(curW).Height(curH).Padding(0, pad, 0, pad).Gap(7 + morphProg)
 	}
 	a.applyMobileFloatingPillGlass(c, pill, p, curH/2, true, false, false)
-	// Re-apply left-only rounded corners & open right border AFTER glass helper so
-	// the control docks razor-flush to the right screen edge (rounded-l-full).
 	pill.Radius(curH/2, 0, 0, curH/2).BorderWidth(0.75, 0, 0.75, 0.75).BorderColor(borderCol)
 
 	clockText, clockUrgency := formatVoiceRecordingClock(elapsed)
@@ -421,184 +612,16 @@ func (a *app) renderMobileFloatingVoicePill(
 		clockCol = p.Warning
 	}
 
-	if morphProg < 0.45 {
-		pill.Children(func() {
-			expandBtn := ui.ButtonBase(c.Key("mobile-global-voice-expand")).
-				Height(collapsedH - 4).Radius((collapsedH - 4) / 2).Gap(7).
-				AlignItems(ui.Center).Center().
-				Opacity(max(0, 1-morphProg/0.45)).
-				Label(tx.MobileVoiceExpandPill()).Tooltip(tx.MobileVoiceExpandPill())
-			applyTouchPressScale(c, expandBtn, 0.94, disableMotion)
-			expandBtn.Children(func() {
-				switch {
-				case isError:
-					ui.Box(c).Size(8, 8).Radius(4).Background(p.Danger).Shrink(0)
-					ui.Text(c, tx.AgentRetryAction()).FontSize(12).FontWeight(600).TextColor(p.Danger).SingleLine().Shrink(0)
-				case isBusy:
-					renderVoiceBusySpinner(c, 13, p.Accent, disableMotion)
-					ui.Text(c, tx.AgentVoiceTranscribing()).FontSize(11.5).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
-				default:
-					dotAlpha := float32(1)
-					if !disableMotion && !c.Instant() {
-						phase := math.Mod(float64(c.Now().UnixMilli())/1000.0, 1.4) / 1.4
-						dotAlpha = float32(0.55 + 0.45*0.5*(1+math.Cos(phase*2*math.Pi)))
-					}
-					ui.Box(c.Key("mobile-global-voice-dot")).Size(8, 8).Radius(4).
-						Background(p.Danger.Alpha(dotAlpha)).Shrink(0)
-					ui.Text(c, clockText).FontSize(12.5).FontWeight(600).
-						FontFeatures("tnum").TextColor(clockCol).SingleLine().Shrink(0)
-				}
-			})
-			expandBtn.OnClick(func() {
-				a.touchHapticSelection(c)
-				a.agent.mediaModals.voice.floatingExpanded = true
-				c.Invalidate()
-			})
-		})
-		return
-	}
-
-	// Expanded right-edge panel: [✕] [Destination thread title] [8-bar waveform / status] [0:00] [✓ / Spinner / Retry]
-	threadTitle := a.voiceThreadTitle(tx, voiceBlockID)
-	expandedAlpha := float32(1)
-	if morphProg < 0.999 {
-		expandedAlpha = max(0, min(1, (morphProg-0.45)/0.55))
+	spec := mobileVoicePillRenderSpec{
+		t: t, p: p, tones: tones, tx: tx, voiceBlockID: voiceBlockID,
+		clockText: clockText, phase: phase, clockCol: clockCol,
+		audioRecording: audioRecording, disableMotion: disableMotion,
 	}
 	pill.Children(func() {
-		inner := ui.Row(c.Key("mobile-global-voice-expanded-inner")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(8)
-		if expandedAlpha < 0.999 {
-			inner.Opacity(expandedAlpha)
+		if morphProg < 0.45 {
+			a.renderMobileVoicePillCollapsed(c, spec, morphProg, collapsedH)
+			return
 		}
-		inner.Children(func() {
-			// 1. Cancel / Dismiss (✕)
-			cancelLabel := tx.AgentVoiceCancelDictation()
-			if isError {
-				cancelLabel = tx.NotifDismiss()
-			} else if audioRecording {
-				cancelLabel = tx.AgentVoiceCancel()
-			}
-			cancelBtn := ui.ButtonBase(c.Key("mobile-global-voice-cancel")).
-				Size(38, 38).Radius(19).Center().Shrink(0).
-				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
-				Label(cancelLabel).Tooltip(cancelLabel)
-			applyTouchPressScale(c, cancelBtn, 0.92, disableMotion)
-			cancelBtn.Children(func() {
-				closeIcon.standardView(c, tones.Secondary)
-			})
-			cancelBtn.OnClick(func() {
-				a.touchHapticLight(c)
-				switch {
-				case isError:
-					a.agentDismissVoiceError(voiceBlockID)
-				case audioRecording:
-					a.agentCancelVoiceRecord(voiceBlockID)
-				default:
-					a.agentCancelVoiceDictation(voiceBlockID)
-				}
-			})
-
-			// 2. Center body: jump-to-thread label + compact live waveform or error/status
-			if isError {
-				msg := a.agentVoiceErrorMessage(tx, a.agent.mediaModals.voice.errorCode)
-				ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.Danger).
-					Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Selectable()
-
-				if a.agent.mediaModals.voice.errorAction == voiceErrActionRetry {
-					retryBtn := ui.ButtonBase(c.Key("mobile-global-voice-retry")).
-						Height(30).Padding(0, 10).Radius(15).Center().Shrink(0).
-						Background(p.Accent).Label(tx.AgentRetryAction()).Tooltip(tx.AgentRetryAction())
-					applyTouchPressScale(c, retryBtn, 0.92, disableMotion)
-					retryBtn.Children(func() {
-						ui.Text(c, tx.AgentRetryAction()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-					})
-					retryBtn.OnClick(func() {
-						a.touchHapticSelection(c)
-						a.agentStartVoiceDictation(voiceBlockID)
-					})
-				} else if a.agent.mediaModals.voice.errorAction == voiceErrActionSettings {
-					errCode := a.agent.mediaModals.voice.errorCode
-					setBtn := ui.ButtonBase(c.Key("mobile-global-voice-settings")).
-						Height(30).Padding(0, 10).Radius(15).Center().Shrink(0).
-						Background(p.Accent).Label(tx.AgentVoiceOpenSettings()).Tooltip(tx.AgentVoiceOpenSettings())
-					applyTouchPressScale(c, setBtn, 0.92, disableMotion)
-					setBtn.Children(func() {
-						ui.Text(c, tx.AgentVoiceOpenSettings()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-					})
-					setBtn.OnClick(func() {
-						a.touchHapticSelection(c)
-						a.agentOpenVoiceSettings(errCode)
-					})
-				}
-				return
-			}
-
-			returnBtn := ui.ButtonBase(c.Key("mobile-global-voice-return")).
-				Height(40).Padding(0, 4).Radius(8).Grow(1).MinWidth(0).
-				AlignItems(ui.Center).Justify(ui.Start).Gap(6).
-				Label(tx.MobileVoiceReturnToThread()).Tooltip(tx.MobileVoiceReturnToThread())
-			applyTouchPressScale(c, returnBtn, 0.96, disableMotion)
-			returnBtn.Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, threadTitle).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
-					statusText := tx.AgentVoiceDictating()
-					if audioRecording {
-						statusText = tx.AgentVoiceRecording()
-					} else if phase == voicePhasePreparing {
-						statusText = tx.AgentVoicePreparing()
-					} else if phase == voicePhaseTranscribing {
-						statusText = tx.AgentVoiceTranscribing()
-					}
-					ui.Text(c, statusText).FontSize(10.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-				})
-				if isRecording {
-					levels := a.agentVoiceLevelsAt(voiceBlockID, c.Now())
-					wave := ui.Box(c.Key("mobile-global-voice-wave")).Size(38, 18).Shrink(0)
-					activeCol := p.Danger
-					idleCol := p.Text.Alpha(mapBoolFloat(t.Dark, 0.24, 0.18))
-					wave.Draw(func(pt *ui.Painter, r ui.Rect) {
-						drawSmoothVoiceWaveform(pt, r, levels, activeCol, idleCol, 8, disableMotion)
-					})
-					ui.Text(c, clockText).FontSize(12).FontWeight(600).
-						FontFeatures("tnum").TextColor(clockCol).SingleLine().Shrink(0)
-				}
-			})
-			returnBtn.OnClick(func() {
-				a.touchHapticSelection(c)
-				a.navigateToVoiceBlock(voiceBlockID)
-			})
-
-			// 3. Trailing Confirm (✓) or high-contrast Spinner
-			confirmLabel := tx.AgentVoiceConfirmDictation()
-			if audioRecording {
-				confirmLabel = tx.AgentVoiceDone()
-			}
-			confirmBtn := ui.ButtonBase(c.Key("mobile-global-voice-stop")).
-				Size(38, 38).Radius(19).Center().Shrink(0).
-				Background(p.Accent).Label(confirmLabel).Tooltip(confirmLabel).
-				Disabled(isBusy)
-			if isBusy {
-				confirmBtn.Background(p.Accent.Alpha(0.88))
-			} else {
-				applyTouchPressScale(c, confirmBtn, 0.92, disableMotion)
-			}
-			confirmBtn.Children(func() {
-				if isBusy {
-					renderVoiceBusySpinner(c, 13, p.AccentOnSolid, disableMotion)
-				} else {
-					checkIcon.standardView(c, p.AccentOnSolid)
-				}
-			})
-			confirmBtn.OnClick(func() {
-				if isBusy {
-					return
-				}
-				a.touchHapticMedium(c)
-				if audioRecording {
-					a.agentFinishVoiceRecord(voiceBlockID)
-				} else {
-					a.agentFinishVoiceDictationAt(voiceBlockID, c.Now())
-				}
-			})
-		})
+		a.renderMobileVoicePillExpanded(c, spec, morphProg)
 	})
 }

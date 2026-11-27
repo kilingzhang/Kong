@@ -309,6 +309,176 @@ func (a *app) settingsView(c *ui.Context) {
 	a.renderWindowPillToasts(c, p)
 }
 
+type inWindowSettingsHeaderOpts struct {
+	p          uiPalette
+	tx         locales.Messages
+	vp         ViewportProfile
+	panelW     float32
+	stacked    bool
+	phoneStack bool
+}
+
+func (a *app) bindInWindowSettingsSwipeDismiss(c *ui.Context, backdrop, panel ui.Element, opts inWindowSettingsHeaderOpts) bool {
+	s := &a.settings
+	if !opts.stacked || !s.showCategories || !a.useTouchUI(c) {
+		if !opts.stacked || !a.useTouchUI(c) {
+			a.compactNavB.settingsBackOffset = ui.Point{}
+		}
+		return false
+	}
+	swipeW := max(float32(280), opts.vp.UsableW)
+	if !opts.phoneStack && opts.panelW > 0 {
+		swipeW = opts.panelW
+	}
+	panel.Draggable(&a.compactNavB.settingsBackOffset, ui.DraggableOptions{
+		Axis:      ui.Horizontal,
+		Bounds:    &ui.Rect{W: swipeW},
+		Rigid:     true,
+		Snap:      ui.Nearest(ui.Point{}, ui.Point{X: swipeW}),
+		Animation: a.gestureNavAnim(c),
+	})
+	dragX := panel.DragOffset().X
+	if !panel.Dragging() && a.compactNavB.settingsBackOffset.X >= swipeW*0.5 &&
+		(!panel.Transitioning() || dragX >= swipeW*0.92) {
+		a.compactNavB.settingsBackOffset = ui.Point{}
+		s.inWindowOpen = false
+		a.cancelShortcutRecording()
+		backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
+		panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
+		a.touchHapticLight(c)
+		c.Invalidate()
+		return true
+	}
+	if dragX > 0.5 {
+		scrimMax := float32(0.48)
+		if opts.phoneStack {
+			scrimMax = 0.36
+		}
+		backdrop.Background(ui.RGBA(0, 0, 0, scrimMax*max(0, 1-dragX/max(1, swipeW))))
+		panel.Shadow(-8, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24))
+	}
+	return false
+}
+
+func (a *app) renderInWindowSettingsHeader(c *ui.Context, col ui.Element, opts inWindowSettingsHeaderOpts) {
+	s := &a.settings
+	p, tx := opts.p, opts.tx
+	headerH := a.touchControlSize(c, 44)
+	if opts.phoneStack {
+		headerH = max(headerH, 54)
+	} else if a.useTouchUI(c) {
+		headerH = max(headerH, 52)
+	}
+	hdrPadL, hdrPadR := float32(16), float32(16)
+	if opts.stacked && !s.showCategories {
+		hdrPadL = 10
+	}
+	hdr := ui.Row(c.Key("settings-in-window-hdr")).FillWidth().Height(headerH).Shrink(0).
+		Padding(0, hdrPadR, 0, hdrPadL).AlignItems(ui.Center).Gap(8)
+	if opts.stacked && !s.showCategories && a.useTouchUI(c) && settingsCategoryHasSliders(settingsCategories[s.selected].id) {
+		hdrDragSt := ui.Local(c.Root(), "settings-hdr-back-drag", func() ui.Point { return ui.Point{} })
+		swipeW := max(float32(280), opts.vp.UsableW)
+		if !opts.phoneStack && opts.panelW > 0 {
+			swipeW = opts.panelW
+		}
+		hdr.Draggable(hdrDragSt, ui.DraggableOptions{
+			Axis:      ui.Horizontal,
+			Bounds:    &ui.Rect{W: swipeW},
+			Rigid:     true,
+			Snap:      ui.Nearest(ui.Point{}, ui.Point{X: swipeW}),
+			Animation: a.gestureNavAnim(c),
+		})
+		hdrDragX := hdr.DragOffset().X
+		if !hdr.Dragging() && hdrDragSt.X >= swipeW*0.5 &&
+			(!hdr.Transitioning() || hdrDragX >= swipeW*0.92) {
+			*hdrDragSt = ui.Point{}
+			s.navigateUp()
+			a.shortcutSettingsDidNavigate()
+			a.touchHapticLight(c)
+			c.Invalidate()
+		} else if hdrDragX > 0 {
+			col.Translate(hdrDragX, 0)
+			hdr.Translate(-hdrDragX, 0)
+		}
+	}
+	hdr.Children(func() {
+		if opts.stacked && !s.showCategories {
+			backLabel := tx.SettingsTitle()
+			if parentSub := settingsSubpageParent(s.subpage); parentSub != "" {
+				backLabel = s.subpageTitle(tx, parentSub)
+			} else if s.subpage != "" {
+				backLabel = settingsCategoryTitle(tx, settingsCategories[s.selected].id)
+			}
+			backBtn := ui.ButtonBase(c.Key("settings-stack-back")).
+				MinHeight(a.touchControlSize(c, 36)).AlignItems(ui.Center).Shrink(0).Label(tx.NavBack())
+			applyTouchPressScale(c, backBtn, 0.94, a.agentMotionDisabled(c))
+			backBtn.Children(func() {
+				pill := ui.Row(c).Height(32).Padding(0, 10, 0, 6).Radius(16).Gap(4).AlignItems(ui.Center)
+				if backBtn.Pressed() {
+					pill.Background(p.Pressed)
+				} else if touchHover(c, backBtn) {
+					pill.Background(p.Hover)
+				}
+				pill.Children(func() {
+					navBackIcon.standardView(c, p.Accent)
+					ui.Text(c, backLabel).FontSize(14).FontWeight(500).TextColor(p.Accent).SingleLine().MaxWidth(110).Ellipsis("…")
+				})
+			})
+			backBtn.OnClick(func() {
+				a.touchHapticLight(c)
+				s.navigateUp()
+				a.shortcutSettingsDidNavigate()
+			})
+		}
+		titleText := tx.SettingsTitle()
+		if opts.stacked && !s.showCategories {
+			titleText = s.pageTitle(tx)
+		}
+		if opts.stacked && !s.showCategories {
+			titleBtn := ui.ButtonBase(c.Key("settings-stack-title-top")).Grow(1).MinWidth(0).Height(headerH).
+				Center().TabStop(false).FocusRing(false).Label(titleText)
+			applyTouchPressScale(c, titleBtn, 0.97, a.agentMotionDisabled(c))
+			titleBtn.Children(func() {
+				ui.Text(c, titleText).FontSize(17).FontWeight(600).
+					TextColor(p.Text).SingleLine().Ellipsis("…").TextAlign(ui.Center)
+			})
+			titleBtn.OnClick(func() {
+				var target *ui.ScrollState
+				switch settingsCategories[s.selected].id {
+				case "devices":
+					target = &a.server.scroll
+				case "agents":
+					target = &a.agent.binCodex.binarySettingsScroll
+				case "advanced", "creation":
+					target = &a.creation.settingsScroll
+				default:
+					target = &s.detailScroll
+				}
+				if target != nil && target.Y > 1 {
+					a.touchHapticLight(c)
+					if a.agentMotionDisabled(c) {
+						target.Y = 0
+					} else {
+						target.ScrollTo(0, 0, a.agentScrollGlideAnim())
+					}
+					c.Invalidate()
+				}
+			})
+		} else {
+			ui.Text(c, titleText).Grow(1).MinWidth(0).FontSize(17).FontWeight(600).
+				TextColor(p.Text).SingleLine().Ellipsis("…")
+		}
+		if opts.stacked && !s.showCategories && isNodeScopedSettingsPage(settingsCategories[s.selected].id, s.subpage) && len(a.settingsDeviceTargets(tx)) > 1 {
+			a.renderSettingsTargetHeaderPill(c, p, tx)
+		} else {
+			settingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {
+				s.inWindowOpen = false
+				a.cancelShortcutRecording()
+			})
+		}
+	})
+}
+
 func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 	s := &a.settings
 	if !s.inWindowOpen {
@@ -341,40 +511,9 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 			panel.Width(panelW).Height(panelH).Radius(m.WindowRadius).Clip().Background(content).
 				Border(1, p.Border).Shadow(0, 20, 52, 0, ui.RGBA(0, 0, 0, 0.30))
 		}
-		if stacked && s.showCategories && a.useTouchUI(c) {
-			swipeW := max(float32(280), vp.UsableW)
-			if !phoneStack && panelW > 0 {
-				swipeW = panelW
-			}
-			panel.Draggable(&a.compactNavB.settingsBackOffset, ui.DraggableOptions{
-				Axis:      ui.Horizontal,
-				Bounds:    &ui.Rect{W: swipeW},
-				Rigid:     true,
-				Snap:      ui.Nearest(ui.Point{}, ui.Point{X: swipeW}),
-				Animation: a.gestureNavAnim(c),
-			})
-			dragX := panel.DragOffset().X
-			if !panel.Dragging() && a.compactNavB.settingsBackOffset.X >= swipeW*0.5 &&
-				(!panel.Transitioning() || dragX >= swipeW*0.92) {
-				a.compactNavB.settingsBackOffset = ui.Point{}
-				s.inWindowOpen = false
-				a.cancelShortcutRecording()
-				backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
-				panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
-				a.touchHapticLight(c)
-				c.Invalidate()
-				return
-			}
-			if dragX > 0.5 {
-				scrimMax := float32(0.48)
-				if phoneStack {
-					scrimMax = 0.36
-				}
-				backdrop.Background(ui.RGBA(0, 0, 0, scrimMax*max(0, 1-dragX/max(1, swipeW))))
-				panel.Shadow(-8, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24))
-			}
-		} else if !stacked || !a.useTouchUI(c) {
-			a.compactNavB.settingsBackOffset = ui.Point{}
+		hdrOpts := inWindowSettingsHeaderOpts{p: p, tx: tx, vp: vp, panelW: panelW, stacked: stacked, phoneStack: phoneStack}
+		if a.bindInWindowSettingsSwipeDismiss(c, backdrop, panel, hdrOpts) {
+			return
 		}
 		panel.Children(func() {
 			col := ui.Column(c).Fill()
@@ -382,120 +521,7 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 				col.Padding(vp.SafeTop, vp.SafeRight, 0, vp.SafeLeft)
 			}
 			col.Children(func() {
-				headerH := a.touchControlSize(c, 44)
-				if phoneStack {
-					headerH = max(headerH, 54)
-				} else if a.useTouchUI(c) {
-					headerH = max(headerH, 52)
-				}
-				hdrPadL, hdrPadR := float32(16), float32(16)
-				if stacked && !s.showCategories {
-					hdrPadL = 10
-				}
-				hdr := ui.Row(c.Key("settings-in-window-hdr")).FillWidth().Height(headerH).Shrink(0).
-					Padding(0, hdrPadR, 0, hdrPadL).AlignItems(ui.Center).Gap(8)
-				if stacked && !s.showCategories && a.useTouchUI(c) && settingsCategoryHasSliders(settingsCategories[s.selected].id) {
-					hdrDragSt := ui.Local(c.Root(), "settings-hdr-back-drag", func() ui.Point { return ui.Point{} })
-					swipeW := max(float32(280), vp.UsableW)
-					if !phoneStack && panelW > 0 {
-						swipeW = panelW
-					}
-					hdr.Draggable(hdrDragSt, ui.DraggableOptions{
-						Axis:      ui.Horizontal,
-						Bounds:    &ui.Rect{W: swipeW},
-						Rigid:     true,
-						Snap:      ui.Nearest(ui.Point{}, ui.Point{X: swipeW}),
-						Animation: a.gestureNavAnim(c),
-					})
-					hdrDragX := hdr.DragOffset().X
-					if !hdr.Dragging() && hdrDragSt.X >= swipeW*0.5 &&
-						(!hdr.Transitioning() || hdrDragX >= swipeW*0.92) {
-						*hdrDragSt = ui.Point{}
-						s.navigateUp()
-						a.shortcutSettingsDidNavigate()
-						a.touchHapticLight(c)
-						c.Invalidate()
-					} else if hdrDragX > 0 {
-						col.Translate(hdrDragX, 0)
-						hdr.Translate(-hdrDragX, 0)
-					}
-				}
-				hdr.Children(func() {
-					if stacked && !s.showCategories {
-						backLabel := tx.SettingsTitle()
-						if parentSub := settingsSubpageParent(s.subpage); parentSub != "" {
-							backLabel = s.subpageTitle(tx, parentSub)
-						} else if s.subpage != "" {
-							backLabel = settingsCategoryTitle(tx, settingsCategories[s.selected].id)
-						}
-						backBtn := ui.ButtonBase(c.Key("settings-stack-back")).
-							MinHeight(a.touchControlSize(c, 36)).AlignItems(ui.Center).Shrink(0).Label(tx.NavBack())
-						applyTouchPressScale(c, backBtn, 0.94, a.agentMotionDisabled(c))
-						backBtn.Children(func() {
-							pill := ui.Row(c).Height(32).Padding(0, 10, 0, 6).Radius(16).Gap(4).AlignItems(ui.Center)
-							if backBtn.Pressed() {
-								pill.Background(p.Pressed)
-							} else if touchHover(c, backBtn) {
-								pill.Background(p.Hover)
-							}
-							pill.Children(func() {
-								navBackIcon.standardView(c, p.Accent)
-								ui.Text(c, backLabel).FontSize(14).FontWeight(500).TextColor(p.Accent).SingleLine().MaxWidth(110).Ellipsis("…")
-							})
-						})
-						backBtn.OnClick(func() {
-							a.touchHapticLight(c)
-							s.navigateUp()
-							a.shortcutSettingsDidNavigate()
-						})
-					}
-					titleText := tx.SettingsTitle()
-					if stacked && !s.showCategories {
-						titleText = s.pageTitle(tx)
-					}
-					if stacked && !s.showCategories {
-						titleBtn := ui.ButtonBase(c.Key("settings-stack-title-top")).Grow(1).MinWidth(0).Height(headerH).
-							Center().TabStop(false).FocusRing(false).Label(titleText)
-						applyTouchPressScale(c, titleBtn, 0.97, a.agentMotionDisabled(c))
-						titleBtn.Children(func() {
-							ui.Text(c, titleText).FontSize(17).FontWeight(600).
-								TextColor(p.Text).SingleLine().Ellipsis("…").TextAlign(ui.Center)
-						})
-						titleBtn.OnClick(func() {
-							var target *ui.ScrollState
-							switch settingsCategories[s.selected].id {
-							case "devices":
-								target = &a.server.scroll
-							case "agents":
-								target = &a.agent.binCodex.binarySettingsScroll
-							case "advanced", "creation":
-								target = &a.creation.settingsScroll
-							default:
-								target = &s.detailScroll
-							}
-							if target != nil && target.Y > 1 {
-								a.touchHapticLight(c)
-								if a.agentMotionDisabled(c) {
-									target.Y = 0
-								} else {
-									target.ScrollTo(0, 0, a.agentScrollGlideAnim())
-								}
-								c.Invalidate()
-							}
-						})
-					} else {
-						ui.Text(c, titleText).Grow(1).MinWidth(0).FontSize(17).FontWeight(600).
-							TextColor(p.Text).SingleLine().Ellipsis("…")
-					}
-					if stacked && !s.showCategories && isNodeScopedSettingsPage(settingsCategories[s.selected].id, s.subpage) && len(a.settingsDeviceTargets(tx)) > 1 {
-						a.renderSettingsTargetHeaderPill(c, p, tx)
-					} else {
-						settingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {
-							s.inWindowOpen = false
-							a.cancelShortcutRecording()
-						})
-					}
-				})
+				a.renderInWindowSettingsHeader(c, col, hdrOpts)
 				ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
 				ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 					a.renderSettingsContent(c, p, m, true, stacked)

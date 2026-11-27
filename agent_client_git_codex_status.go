@@ -632,6 +632,9 @@ findVisible:
 	} else {
 		wl.focusWorkspaceBlock(win, blk.ID)
 	}
+	if a.agent.sidebarShelves.keepActiveUnreadSessionID != "" && a.agent.sidebarShelves.keepActiveUnreadSessionID != sessionID {
+		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
+	}
 	if sess, ok := a.agentFindSession(sessionID); ok {
 		if switched {
 			a.recordDiag("session", "selected", map[string]any{

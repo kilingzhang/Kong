@@ -4,7 +4,6 @@ import (
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
@@ -344,11 +343,9 @@ func renderToolCardFloatingActions(c *ui.Context, o toolCardFloatActionsOpts) {
 	})
 }
 
-func (a *app) renderAgentToolCard(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	traceMdOpts *markdown.Options, pv *agentPaneView, blockID string, sv *agentSessionView,
-	projectRoot string, item *agentRenderItem, image *agentImageView,
-) {
+func (a *app) renderAgentToolCard(c *ui.Context, args agentToolCardArgs) {
+	t, p, tones, tx, traceMdOpts, pv, blockID, sv, projectRoot, item, image :=
+		args.t, args.p, args.tones, args.tx, args.traceMdOpts, args.pv, args.blockID, args.sv, args.projectRoot, args.item, args.image
 	ct := a.agentCardColors(t, p, tones)
 	services := c.Services()
 	failed := item.Status != "interrupted" && (item.Status == "failed" || (item.ExitCode != nil && *item.ExitCode != 0))
@@ -427,7 +424,7 @@ func (a *app) renderAgentToolCard(
 			})
 		} else if item.detailMeta.DetailTruncated {
 			ui.Box(c.Key("tool-pull-empty-"+itemKey)).Padding(6, 10).FillWidth().MinWidth(0).Children(func() {
-				a.renderAgentItemPullStatus(c, t, p, tones, tx, sessID, sv, item, "tool-empty-"+itemKey)
+				a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sessID, sv: sv, item: item, key: "tool-empty-" + itemKey})
 			})
 		}
 
@@ -440,7 +437,7 @@ func (a *app) renderAgentToolCard(
 		if item.detailMeta.DetailTruncated && prep.renderBody != nil {
 			ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
 			ui.Box(c.Key("tool-pull-foot-"+itemKey)).Padding(3, 10).FillWidth().Background(ct.FooterBg).MinWidth(0).Children(func() {
-				a.renderAgentItemPullStatus(c, t, p, tones, tx, sessID, sv, item, "tool-foot-"+itemKey)
+				a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sessID, sv: sv, item: item, key: "tool-foot-" + itemKey})
 			})
 		}
 

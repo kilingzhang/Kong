@@ -138,6 +138,26 @@ trap cleanup EXIT
 
 if [ "$SKIP_BASE_BUILD" -eq 0 ]; then
   GOWORK=off go mod tidy
+  if [ "${KONG_SKIP_ARCHLINT:-0}" != "1" ]; then
+    ARCHLINT_BIN="$REPO_ROOT/.build/archlint"
+    REBUILD_ARCHLINT=0
+    if [ ! -x "$ARCHLINT_BIN" ]; then
+      REBUILD_ARCHLINT=1
+    else
+      for archlint_src in "$REPO_ROOT"/script/archlint/main.go "$REPO_ROOT"/internal/archlint/*.go; do
+        if [ "$archlint_src" -nt "$ARCHLINT_BIN" ]; then
+          REBUILD_ARCHLINT=1
+          break
+        fi
+      done
+    fi
+    if [ "$REBUILD_ARCHLINT" -eq 1 ]; then
+      mkdir -p "$REPO_ROOT/.build"
+      GOWORK=off go build -o "${ARCHLINT_BIN}.$$" ./script/archlint
+      mv -f "${ARCHLINT_BIN}.$$" "$ARCHLINT_BIN"
+    fi
+    "$ARCHLINT_BIN" --root "$REPO_ROOT"
+  fi
 fi
 REMOTEHOST_DYLIB=""
 if [ -d "$REPO_ROOT/internal/remotehost/swift" ]; then

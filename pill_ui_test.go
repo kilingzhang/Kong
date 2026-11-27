@@ -830,7 +830,7 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 		m := uiMetrics(aEmpty.density == 1)
 		tx := aEmpty.tx(c)
 		ui.Column(c).Fill().Background(p.Pane).Children(func() {
-			aEmpty.renderAgentEmptyPane(c, th, tones, p, m, tx, emptyBlk, emptyPV)
+			aEmpty.renderAgentEmptyPane(c, agentEmptyPaneArgs{t: th, tones: tones, p: p, m: m, tx: tx, blk: emptyBlk, pv: emptyPV})
 		})
 	}, 640, 320)
 	ttEmpty.SetDark(false)

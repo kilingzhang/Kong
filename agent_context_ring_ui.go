@@ -22,23 +22,7 @@ type agentContextRingArgs struct {
 	disableMotion bool
 }
 
-func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRingArgs) {
-	t, p, tones, tx := args.t, args.p, args.tones, args.tx
-	blk, pv, sv, disableMotion := args.blk, args.pv, args.sv, args.disableMotion
-	if sv == nil || sv.tokenUsage == nil || (sv.tokenUsage.TotalTokens <= 0 && agentContextUsedTokens(sv.tokenUsage) <= 0) {
-		if pv != nil && pv.reqDeck.contextPopoverOpen {
-			pv.reqDeck.contextPopoverOpen = false
-		}
-		return
-	}
-
-	tu := sv.tokenUsage
-	used := agentContextUsedTokens(tu)
-	var limit int64
-	if tu.ModelContextWindow != nil && *tu.ModelContextWindow > 0 {
-		limit = *tu.ModelContextWindow
-	}
-
+func computeAgentContextRingMetrics(tx locales.Messages, p uiPalette, used, limit int64) (float32, int, ui.Color, string) {
 	frac := float32(0)
 	if used > 0 {
 		frac = 0.35
@@ -65,8 +49,10 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 		}
 		tooltip = tx.AgentContextUsedPct(pct)
 	}
+	return frac, pct, ringCol, tooltip
+}
 
-	surf := a.agentSurfaces(t, p)
+func agentContextPopoverSurfaceColors(t *ui.Theme, p uiPalette, surf agentSurfaceSpec) (ui.Color, ui.Color) {
 	cardBg := surf.PopoverBg
 	cardBorder := surf.PopoverBorder
 	if t.Dark {
@@ -81,6 +67,64 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 		cardBorder = p.Text.Alpha(0.11)
 	}
 	cardBg.A = 255
+	return cardBg, cardBorder
+}
+
+func styleAgentContextPopoverPanel(t *ui.Theme, panel, ctxBtn ui.Element, cardBg, cardBorder ui.Color, title string) {
+	shadowCol := ui.RGBA(0, 0, 0, 0.16)
+	if t.Dark {
+		shadowCol = ui.RGBA(0, 0, 0, 0.34)
+	}
+	panel.Column().
+		Width(404).MaxWidthPercent(94).
+		Margin(0, 0, 6, 0).Radius(16).Clip().
+		Background(cardBg).Border(1, cardBorder).
+		Shadow(0, 12, 34, 0, shadowCol).AttachEdgeMargin(10).
+		AttachTo(ctxBtn, ui.AnchorTopEnd, ui.AnchorBottomEnd).
+		Label(title)
+	// Subtle instrument surface depth gradient and 1px top specular bevel rim.
+	panel.Draw(func(pt *ui.Painter, r ui.Rect) {
+		if t.Dark {
+			pt.FillGradient(r, ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: ui.RGBA(255, 255, 255, 0.04), At: 0},
+					{Color: ui.RGBA(0, 0, 0, 0.05), At: 1},
+				},
+			}, 16)
+			pt.Fill(ui.Rect{X: r.X + 12, Y: r.Y + 0.5, W: max(r.W-24, 0), H: 0.9}, ui.RGBA(255, 255, 255, 0.16), 0.45)
+		} else {
+			pt.FillGradient(r, ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: ui.RGBA(255, 255, 255, 0.42), At: 0},
+					{Color: ui.RGBA(0, 0, 0, 0.02), At: 1},
+				},
+			}, 16)
+			pt.Fill(ui.Rect{X: r.X + 12, Y: r.Y + 0.5, W: max(r.W-24, 0), H: 0.9}, ui.RGBA(255, 255, 255, 0.90), 0.45)
+		}
+	})
+}
+
+func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRingArgs) {
+	t, p, tones, tx := args.t, args.p, args.tones, args.tx
+	blk, pv, sv, disableMotion := args.blk, args.pv, args.sv, args.disableMotion
+	if sv == nil || sv.tokenUsage == nil || (sv.tokenUsage.TotalTokens <= 0 && agentContextUsedTokens(sv.tokenUsage) <= 0) {
+		if pv != nil && pv.reqDeck.contextPopoverOpen {
+			pv.reqDeck.contextPopoverOpen = false
+		}
+		return
+	}
+
+	tu := sv.tokenUsage
+	used := agentContextUsedTokens(tu)
+	var limit int64
+	if tu.ModelContextWindow != nil && *tu.ModelContextWindow > 0 {
+		limit = *tu.ModelContextWindow
+	}
+	frac, pct, ringCol, tooltip := computeAgentContextRingMetrics(tx, p, used, limit)
+	surf := a.agentSurfaces(t, p)
+	cardBg, cardBorder := agentContextPopoverSurfaceColors(t, p, surf)
 
 	ctxBtn := ui.ButtonBase(c.Key("composer-context-"+blk.ID)).
 		Height(a.composerMetaControlHeight(c)).MinWidth(workspaceControlSize(c, 0)).Padding(0, 7).Radius(6).Gap(5).AlignItems(ui.Center).Shrink(0).
@@ -106,7 +150,6 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 	}
 
 	effEngine := a.effectivePaneEngine(blk, pv)
-
 	if ctxBtn.Pressed() {
 		ctxBtn.Background(p.Pressed)
 		if !disableMotion {
@@ -149,50 +192,15 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 		}
 	})
 
-	phonePopoverOrSheet(c, "context-ring-sheet-"+blk.ID, ctxBtn, &pv.reqDeck.contextPopoverOpen, tx.AgentContextTitle(),
-		cardBg, cardBorder, func() { pv.compFocus.composerFocused = false }, func(panel ui.Element, sheet bool) {
+	phonePopoverOrSheet(c, ctxBtn, phonePopoverSheetOpts{key: "context-ring-sheet-" + blk.ID, open: &pv.reqDeck.contextPopoverOpen, title: tx.AgentContextTitle(),
+		sheetBg: cardBg, borderCol: cardBorder, onOpenSheet: func() { pv.compFocus.composerFocused = false }}, func(panel ui.Element, sheet bool) {
 			c.OnWindowShortcut(0, ui.KeyEscape, func() {
 				pv.reqDeck.contextPopoverOpen = false
 			})
 			now := c.Now()
 			snapNow := disableMotion || c.Instant()
-
 			if !sheet {
-				shadowCol := ui.RGBA(0, 0, 0, 0.16)
-				if t.Dark {
-					shadowCol = ui.RGBA(0, 0, 0, 0.34)
-				}
-
-				panel.Column().
-					Width(404).MaxWidthPercent(94).
-					Margin(0, 0, 6, 0).Radius(16).Clip().
-					Background(cardBg).Border(1, cardBorder).
-					Shadow(0, 12, 34, 0, shadowCol).AttachEdgeMargin(10).
-					AttachTo(ctxBtn, ui.AnchorTopEnd, ui.AnchorBottomEnd).
-					Label(tx.AgentContextTitle())
-
-				// Subtle instrument surface depth gradient and 1px top specular bevel rim.
-				panel.Draw(func(pt *ui.Painter, r ui.Rect) {
-					if t.Dark {
-						pt.FillGradient(r, ui.LinearGradient{
-							Angle: 180,
-							Stops: []ui.GradientStop{
-								{Color: ui.RGBA(255, 255, 255, 0.04), At: 0},
-								{Color: ui.RGBA(0, 0, 0, 0.05), At: 1},
-							},
-						}, 16)
-						pt.Fill(ui.Rect{X: r.X + 12, Y: r.Y + 0.5, W: max(r.W-24, 0), H: 0.9}, ui.RGBA(255, 255, 255, 0.16), 0.45)
-					} else {
-						pt.FillGradient(r, ui.LinearGradient{
-							Angle: 180,
-							Stops: []ui.GradientStop{
-								{Color: ui.RGBA(255, 255, 255, 0.42), At: 0},
-								{Color: ui.RGBA(0, 0, 0, 0.02), At: 1},
-							},
-						}, 16)
-						pt.Fill(ui.Rect{X: r.X + 12, Y: r.Y + 0.5, W: max(r.W-24, 0), H: 0.9}, ui.RGBA(255, 255, 255, 0.90), 0.45)
-					}
-				})
+				styleAgentContextPopoverPanel(t, panel, ctxBtn, cardBg, cardBorder, tx.AgentContextTitle())
 			}
 
 			hasBreakdown := agentContextHasBreakdown(tu)
@@ -218,7 +226,6 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 				sheet:         sheet,
 			})
 			renderAgentContextTelemetryStrip(c, args, tu, sheet)
-			// Footer bar separated by 1px hairline
 			ui.Box(c).FillWidth().Height(1).Background(tones.CardBorder)
 			if supportsWireInspector(effEngine) && blk.SessionID != "" {
 				if sv.schedUI.wireInspectorUI == nil || (!sv.schedUI.wireInspectorUI.loadedOnce && !sv.schedUI.wireInspectorUI.loading) {

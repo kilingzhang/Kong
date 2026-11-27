@@ -543,7 +543,10 @@ func (a *app) agentSubmitPrompt(blockID, prompt string) {
 	}
 	if blk.SessionID == "" {
 		if isDraftSideChatBlock(blk) {
-			a.agentCreateSideChatAndStartTurn(blockID, prompt, model, effort, sandbox, serviceTier, atts, media, skills, mentions)
+			a.agentCreateSideChatAndStartTurn(agentSideChatTurnReq{
+				blockID: blockID, prompt: prompt, model: model, effort: effort,
+				sandboxMode: sandbox, serviceTier: serviceTier, atts: atts, media: media, skills: skills, mentions: mentions,
+			})
 			return
 		}
 		hasNonText := len(atts) > 0 || len(media) > 0 || len(skills) > 0

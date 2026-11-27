@@ -114,7 +114,7 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		tTheme := c.Theme()
 		p := uiColors(tTheme.Dark)
-		a.renderRightPanelBlock(c, tTheme, p, uiMetrics(false), rpBlk, false, 900, false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: tTheme, p: p, m: uiMetrics(false), contentPaneW: 900})
 	}, 900, 560)
 
 	tt.Frame()

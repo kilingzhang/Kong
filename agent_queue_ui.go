@@ -279,7 +279,7 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 	queueExtraCtx := a.consumePendingExtraContext(sessionID, blockID)
 	opts := agentsvc.StartTurnOptions{
 		SessionID:       sessionID,
-		Prompt:          prompt,
+		Prompt:          a.canonicalizeSessionReferences(prompt),
 		Engine:          engine,
 		Model:           model,
 		ReasoningEffort: effort,

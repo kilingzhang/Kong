@@ -216,27 +216,7 @@ func (s *Service) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagent
 }
 
 func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes agyPromptResult, promptErr error, preserveBackground bool) ([]*agyDetachedToolRef, []string, bool) {
-	// Enrich any invoke_subagent / swarm items from the trajectory DB & brain state before closing items.
-	var subagentLaunches []usagesvc.AntigravitySubagentLaunch
-	var swarmMembers map[string]usagesvc.AntigravitySwarmMember
-	var runningBgTools map[string]bool
-	convBusy, convBusyKnown := false, false
-	if ts.dbPath != "" {
-		var subIDs []string
-		ts.mu.Lock()
-		for _, it := range ts.items {
-			if it.Kind == "subagent" || it.Kind == "collab" {
-				subIDs = append(subIDs, it.ID)
-			}
-		}
-		ts.mu.Unlock()
-		subagentLaunches = inspectAntigravityAllSubagentLaunches(ts.dbPath, ts.preStepIdx, subIDs)
-		swarmMembers, _ = usagesvc.InspectAntigravitySwarmMembers(ts.dbPath)
-		if preserveBackground {
-			convBusy, convBusyKnown = inspectAntigravityConversationBusyFn(ts.dbPath, ts.preStepIdx)
-			runningBgTools = inspectAntigravityRunningBackgroundToolsFn(ts.dbPath, ts.preStepIdx)
-		}
-	}
+	subagentLaunches, swarmMembers, runningBgTools, convBusy, convBusyKnown := s.inspectAntigravityTurnFinalizeState(ts, preserveBackground)
 
 	ts.mu.Lock()
 	var eventsToEmit []SessionEvent
@@ -271,8 +251,6 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 	nowMs := now.UnixMilli()
 	for i := range ts.items {
 		it := &ts.items[i]
-		isToolItem := it.Kind != "user" && it.Kind != "thought" && it.Kind != "assistant" && it.Kind != "commentary" && it.Kind != "plan"
-
 		subagentBound := false
 		if (it.Kind == "subagent" || it.Kind == "collab") && len(subagentLaunches) > 0 {
 			defaultSubStatus := terminalToolStatus
@@ -304,114 +282,10 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 			canDetach = false
 		}
 		if canDetach {
-			it.Status = "running"
-			if it.StartedAtMs <= 0 {
-				it.StartedAtMs = ts.startedAtMs
-			}
-			var cachedEdit *agyCachedEditDiff
-			if ts.editPatchCache != nil {
-				if ce, ok := ts.editPatchCache[it.ID]; ok {
-					cp := ce
-					cachedEdit = &cp
-				}
-			}
-			startedAt := now
-			if it.StartedAtMs > 0 {
-				startedAt = time.UnixMilli(it.StartedAtMs)
-			}
-			detached = append(detached, &agyDetachedToolRef{
-				client:       ts.client,
-				sessionID:    ts.sessionID,
-				threadID:     ts.threadID,
-				turnID:       ts.turnID,
-				toolCallID:   it.ID,
-				projectRoot:  ts.projectRoot,
-				dbPath:       ts.dbPath,
-				preStepIdx:   ts.preStepIdx,
-				isDaemon:     ts.toolIsDaemonByID[it.ID],
-				startedAt:    startedAt,
-				lastOutputAt: now,
-				item:         cloneTurnItem(*it),
-				cachedEdit:   cachedEdit,
-			})
+			detached = append(detached, buildAntigravityDetachedToolRefLocked(ts, it, now))
 			continue
 		}
-		subagentEnriched := subagentBound
-		if subagentBound {
-			for j := range it.Subagents {
-				if convID := strings.TrimSpace(it.Subagents[j].ThreadID); convID != "" {
-					it.Subagents[j].Status = terminalToolStatus
-					if it.Subagents[j].CompletedAtMs <= 0 {
-						it.Subagents[j].CompletedAtMs = nowMs
-					}
-					if it.Subagents[j].Result == "" {
-						if resText := s.summarizeAntigravitySubagentTranscript(convID); resText != "" {
-							it.Subagents[j].Result = resText
-						}
-					}
-					s.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, ts.startedAtMs, &it.Subagents[j])
-				}
-			}
-		}
-		if it.Kind == "subagent" {
-			wasRunning := it.Status == "running" || it.Status == "inProgress" || it.Status == "pending"
-			if wasRunning {
-				it.Status = terminalToolStatus
-				if it.CompletedAtMs <= 0 {
-					it.CompletedAtMs = nowMs
-				}
-				if it.DurationMs <= 0 {
-					it.DurationMs = s.takeThoughtDurationMs(ts.sessionID, ts.turnID, it.ID)
-				}
-				for j := range it.Subagents {
-					if IsSubagentActiveStatus(it.Subagents[j].Status) || it.Subagents[j].Status == "" {
-						it.Subagents[j].Status = terminalToolStatus
-						if it.Subagents[j].CompletedAtMs <= 0 {
-							it.Subagents[j].CompletedAtMs = nowMs
-						}
-					}
-				}
-			}
-			if wasRunning || subagentEnriched {
-				cp := cloneTurnItem(*it)
-				eventsToEmit = append(eventsToEmit, SessionEvent{
-					Type:       "subagent_updated",
-					SessionID:  ts.sessionID,
-					ThreadID:   ts.threadID,
-					TurnID:     ts.turnID,
-					ItemID:     cp.ID,
-					Status:     cp.Status,
-					Text:       cp.Text,
-					DurationMs: cp.DurationMs,
-					Item:       &cp,
-				})
-			}
-			if it.ID != "" {
-				settledToolIDs = append(settledToolIDs, it.ID)
-			}
-			continue
-		}
-		if it.Status == "running" || it.Status == "inProgress" || it.Status == "pending" {
-			it.Status = terminalToolStatus
-			if it.DurationMs <= 0 {
-				it.DurationMs = s.takeThoughtDurationMs(ts.sessionID, ts.turnID, it.ID)
-			}
-			cp := cloneTurnItem(*it)
-			eventsToEmit = append(eventsToEmit, SessionEvent{
-				Type:       "item_completed",
-				SessionID:  ts.sessionID,
-				ThreadID:   ts.threadID,
-				TurnID:     ts.turnID,
-				ItemID:     cp.ID,
-				Status:     cp.Kind,
-				Text:       cp.Text,
-				DurationMs: cp.DurationMs,
-				Item:       &cp,
-			})
-		}
-		if isToolItem && it.ID != "" {
-			settledToolIDs = append(settledToolIDs, it.ID)
-		}
+		s.finalizeSettledTurnItemLocked(ts, it, terminalToolStatus, subagentBound, nowMs, &eventsToEmit, &settledToolIDs)
 	}
 	ts.mu.Unlock()
 
@@ -422,6 +296,147 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 		s.emitEvent(ev)
 	}
 	return detached, settledToolIDs, convBusyKnown && convBusy
+}
+
+func (s *Service) inspectAntigravityTurnFinalizeState(ts *agyActiveTurnState, preserveBackground bool) (
+	subagentLaunches []usagesvc.AntigravitySubagentLaunch,
+	swarmMembers map[string]usagesvc.AntigravitySwarmMember,
+	runningBgTools map[string]bool,
+	convBusy bool,
+	convBusyKnown bool,
+) {
+	// Enrich any invoke_subagent / swarm items from the trajectory DB & brain state before closing items.
+	if ts.dbPath == "" {
+		return nil, nil, nil, false, false
+	}
+	var subIDs []string
+	ts.mu.Lock()
+	for _, it := range ts.items {
+		if it.Kind == "subagent" || it.Kind == "collab" {
+			subIDs = append(subIDs, it.ID)
+		}
+	}
+	ts.mu.Unlock()
+	subagentLaunches = inspectAntigravityAllSubagentLaunches(ts.dbPath, ts.preStepIdx, subIDs)
+	swarmMembers, _ = usagesvc.InspectAntigravitySwarmMembers(ts.dbPath)
+	if preserveBackground {
+		convBusy, convBusyKnown = inspectAntigravityConversationBusyFn(ts.dbPath, ts.preStepIdx)
+		runningBgTools = inspectAntigravityRunningBackgroundToolsFn(ts.dbPath, ts.preStepIdx)
+	}
+	return subagentLaunches, swarmMembers, runningBgTools, convBusy, convBusyKnown
+}
+
+func buildAntigravityDetachedToolRefLocked(ts *agyActiveTurnState, it *TurnItem, now time.Time) *agyDetachedToolRef {
+	it.Status = "running"
+	if it.StartedAtMs <= 0 {
+		it.StartedAtMs = ts.startedAtMs
+	}
+	var cachedEdit *agyCachedEditDiff
+	if ts.editPatchCache != nil {
+		if ce, ok := ts.editPatchCache[it.ID]; ok {
+			cp := ce
+			cachedEdit = &cp
+		}
+	}
+	startedAt := now
+	if it.StartedAtMs > 0 {
+		startedAt = time.UnixMilli(it.StartedAtMs)
+	}
+	return &agyDetachedToolRef{
+		client:       ts.client,
+		sessionID:    ts.sessionID,
+		threadID:     ts.threadID,
+		turnID:       ts.turnID,
+		toolCallID:   it.ID,
+		projectRoot:  ts.projectRoot,
+		dbPath:       ts.dbPath,
+		preStepIdx:   ts.preStepIdx,
+		isDaemon:     ts.toolIsDaemonByID[it.ID],
+		startedAt:    startedAt,
+		lastOutputAt: now,
+		item:         cloneTurnItem(*it),
+		cachedEdit:   cachedEdit,
+	}
+}
+
+func (s *Service) finalizeSettledTurnItemLocked(ts *agyActiveTurnState, it *TurnItem, terminalToolStatus string, subagentBound bool, nowMs int64, eventsToEmit *[]SessionEvent, settledToolIDs *[]string) {
+	isToolItem := it.Kind != "user" && it.Kind != "thought" && it.Kind != "assistant" && it.Kind != "commentary" && it.Kind != "plan"
+	subagentEnriched := subagentBound
+	if subagentBound {
+		for j := range it.Subagents {
+			if convID := strings.TrimSpace(it.Subagents[j].ThreadID); convID != "" {
+				it.Subagents[j].Status = terminalToolStatus
+				if it.Subagents[j].CompletedAtMs <= 0 {
+					it.Subagents[j].CompletedAtMs = nowMs
+				}
+				if it.Subagents[j].Result == "" {
+					if resText := s.summarizeAntigravitySubagentTranscript(convID); resText != "" {
+						it.Subagents[j].Result = resText
+					}
+				}
+				s.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, ts.startedAtMs, &it.Subagents[j])
+			}
+		}
+	}
+	if it.Kind == "subagent" {
+		wasRunning := it.Status == "running" || it.Status == "inProgress" || it.Status == "pending"
+		if wasRunning {
+			it.Status = terminalToolStatus
+			if it.CompletedAtMs <= 0 {
+				it.CompletedAtMs = nowMs
+			}
+			if it.DurationMs <= 0 {
+				it.DurationMs = s.takeThoughtDurationMs(ts.sessionID, ts.turnID, it.ID)
+			}
+			for j := range it.Subagents {
+				if IsSubagentActiveStatus(it.Subagents[j].Status) || it.Subagents[j].Status == "" {
+					it.Subagents[j].Status = terminalToolStatus
+					if it.Subagents[j].CompletedAtMs <= 0 {
+						it.Subagents[j].CompletedAtMs = nowMs
+					}
+				}
+			}
+		}
+		if wasRunning || subagentEnriched {
+			cp := cloneTurnItem(*it)
+			*eventsToEmit = append(*eventsToEmit, SessionEvent{
+				Type:       "subagent_updated",
+				SessionID:  ts.sessionID,
+				ThreadID:   ts.threadID,
+				TurnID:     ts.turnID,
+				ItemID:     cp.ID,
+				Status:     cp.Status,
+				Text:       cp.Text,
+				DurationMs: cp.DurationMs,
+				Item:       &cp,
+			})
+		}
+		if it.ID != "" {
+			*settledToolIDs = append(*settledToolIDs, it.ID)
+		}
+		return
+	}
+	if it.Status == "running" || it.Status == "inProgress" || it.Status == "pending" {
+		it.Status = terminalToolStatus
+		if it.DurationMs <= 0 {
+			it.DurationMs = s.takeThoughtDurationMs(ts.sessionID, ts.turnID, it.ID)
+		}
+		cp := cloneTurnItem(*it)
+		*eventsToEmit = append(*eventsToEmit, SessionEvent{
+			Type:       "item_completed",
+			SessionID:  ts.sessionID,
+			ThreadID:   ts.threadID,
+			TurnID:     ts.turnID,
+			ItemID:     cp.ID,
+			Status:     cp.Kind,
+			Text:       cp.Text,
+			DurationMs: cp.DurationMs,
+			Item:       &cp,
+		})
+	}
+	if isToolItem && it.ID != "" {
+		*settledToolIDs = append(*settledToolIDs, it.ID)
+	}
 }
 
 func (s *Service) closeOpenAntigravityStreamItemLocked(ts *agyActiveTurnState) (SessionEvent, bool) {

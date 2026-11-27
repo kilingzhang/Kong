@@ -416,6 +416,16 @@ func persistGrokAuthCredential(authPath, scopeKey, accessToken, refreshToken str
 	return nil
 }
 
+type grokOIDCRefreshInput struct {
+	client       *http.Client
+	cred         grokCredential
+	fp           string
+	staleToken   string
+	refreshToken string
+	now          time.Time
+	margin       time.Duration
+}
+
 // refreshGrokOIDCToken safely refreshes a Grok OIDC access token under ~/.grok/auth.json.lock,
 // adopting sibling-refreshed tokens to avoid rotating refresh-token reuse races with Grok CLI.
 func (s *Service) refreshGrokOIDCToken(
@@ -475,112 +485,34 @@ func (s *Service) refreshGrokOIDCToken(
 	}
 
 	fp := cred.fingerprint()
-	s.mu.Lock()
-	if s.quotas.grokFailedRefreshFP == fp {
-		s.mu.Unlock()
+
+	adopted, memRT, ok, blocked := s.tryAdoptGrokMemToken(cred, fp, staleToken, now, margin)
+	if blocked {
 		return grokCredential{}, errGrokAuthExpired
 	}
-	// If auth.json was read-only or loaded from GROK_AUTH, reuse a valid in-memory refreshed token.
-	if s.quotas.grokMemToken != nil && s.quotas.grokMemToken.SourceFP == fp &&
-		s.quotas.grokMemToken.AccessToken != "" && s.quotas.grokMemToken.AccessToken != staleToken &&
-		!s.quotas.grokMemToken.isExpired(now, margin) {
-		adopted := cred
-		adopted.Key = s.quotas.grokMemToken.AccessToken
-		if s.quotas.grokMemToken.RefreshToken != "" {
-			adopted.RefreshToken = s.quotas.grokMemToken.RefreshToken
-		}
-		adopted.ExpiresAt = s.quotas.grokMemToken.ExpiresAt
-		adopted.HasExpiresAt = s.quotas.grokMemToken.HasExpiresAt
-		s.mu.Unlock()
+	if ok {
 		return adopted, nil
 	}
-	memRT := ""
-	if s.quotas.grokMemToken != nil && s.quotas.grokMemToken.SourceFP == fp && s.quotas.grokMemToken.RefreshToken != "" {
-		memRT = s.quotas.grokMemToken.RefreshToken
-	}
-	s.mu.Unlock()
 
 	refreshToken := cred.RefreshToken
 	if memRT != "" {
 		refreshToken = memRT
 	}
 
-	tokenEndpoint, err := s.resolveGrokOIDCTokenEndpoint(ctx, client, cred.OIDCIssuer)
+	newAccess, newRefresh, newExpires, hasExpires, siblingCred, err := s.exchangeGrokOIDCToken(ctx, grokOIDCRefreshInput{
+		client:       client,
+		cred:         cred,
+		fp:           fp,
+		staleToken:   staleToken,
+		refreshToken: refreshToken,
+		now:          now,
+		margin:       margin,
+	})
 	if err != nil {
 		return grokCredential{}, err
 	}
-	clientID := cred.OIDCClientID
-	if clientID == "" {
-		clientID = defaultGrokOIDCClientID
-	}
-
-	form := url.Values{
-		"grant_type":    {"refresh_token"},
-		"client_id":     {clientID},
-		"refresh_token": {refreshToken},
-	}
-	if cred.PrincipalType != "" {
-		form.Set("principal_type", cred.PrincipalType)
-	}
-	if cred.PrincipalID != "" {
-		form.Set("principal_id", cred.PrincipalID)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return grokCredential{}, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return grokCredential{}, err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if isPermanentOIDCRefreshError(resp.StatusCode, raw) {
-			// Check whether disk changed concurrently before declaring permanent failure.
-			if cred.AuthFilePath != "" {
-				if diskRaw, rErr := os.ReadFile(cred.AuthFilePath); rErr == nil {
-					if diskCred, okDisk := parseGrokAuthBytes(diskRaw, cred.AuthFilePath); okDisk && diskCred.RefreshToken != refreshToken {
-						if diskCred.Key != "" && diskCred.Key != staleToken && !diskCred.isExpired(now, margin) {
-							return diskCred, nil
-						}
-						return grokCredential{}, errors.New("grok oidc sibling rotation detected")
-					}
-				}
-			}
-			s.mu.Lock()
-			s.quotas.grokFailedRefreshFP = fp
-			s.quotas.grokMemToken = nil
-			s.mu.Unlock()
-			return grokCredential{}, errGrokAuthExpired
-		}
-		return grokCredential{}, errors.New("grok oidc refresh http error")
-	}
-
-	var tokResp struct {
-		AccessToken  string  `json:"access_token"`
-		RefreshToken string  `json:"refresh_token"`
-		ExpiresIn    float64 `json:"expires_in"`
-	}
-	if err := json.Unmarshal(raw, &tokResp); err != nil || strings.TrimSpace(tokResp.AccessToken) == "" {
-		return grokCredential{}, errors.New("invalid grok oidc token response")
-	}
-
-	newAccess := strings.TrimSpace(tokResp.AccessToken)
-	newRefresh := strings.TrimSpace(tokResp.RefreshToken)
-	if newRefresh == "" {
-		newRefresh = refreshToken
-	}
-	var newExpires time.Time
-	hasExpires := false
-	if tokResp.ExpiresIn > 0 && !math.IsNaN(tokResp.ExpiresIn) && !math.IsInf(tokResp.ExpiresIn, 0) {
-		newExpires = now.Add(time.Duration(tokResp.ExpiresIn * float64(time.Second))).UTC()
-		hasExpires = true
+	if siblingCred != nil {
+		return *siblingCred, nil
 	}
 
 	persisted := false
@@ -612,6 +544,121 @@ func (s *Service) refreshGrokOIDCToken(
 	s.mu.Unlock()
 
 	return updated, nil
+}
+
+func (s *Service) tryAdoptGrokMemToken(
+	cred grokCredential,
+	fp, staleToken string,
+	now time.Time,
+	margin time.Duration,
+) (adopted grokCredential, memRT string, ok bool, blocked bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.quotas.grokFailedRefreshFP == fp {
+		return grokCredential{}, "", false, true
+	}
+	// If auth.json was read-only or loaded from GROK_AUTH, reuse a valid in-memory refreshed token.
+	if s.quotas.grokMemToken != nil && s.quotas.grokMemToken.SourceFP == fp &&
+		s.quotas.grokMemToken.AccessToken != "" && s.quotas.grokMemToken.AccessToken != staleToken &&
+		!s.quotas.grokMemToken.isExpired(now, margin) {
+		adopted = cred
+		adopted.Key = s.quotas.grokMemToken.AccessToken
+		if s.quotas.grokMemToken.RefreshToken != "" {
+			adopted.RefreshToken = s.quotas.grokMemToken.RefreshToken
+		}
+		adopted.ExpiresAt = s.quotas.grokMemToken.ExpiresAt
+		adopted.HasExpiresAt = s.quotas.grokMemToken.HasExpiresAt
+		return adopted, "", true, false
+	}
+	if s.quotas.grokMemToken != nil && s.quotas.grokMemToken.SourceFP == fp && s.quotas.grokMemToken.RefreshToken != "" {
+		memRT = s.quotas.grokMemToken.RefreshToken
+	}
+	return grokCredential{}, memRT, false, false
+}
+
+func (s *Service) exchangeGrokOIDCToken(ctx context.Context, in grokOIDCRefreshInput) (
+	newAccess, newRefresh string,
+	newExpires time.Time,
+	hasExpires bool,
+	siblingCred *grokCredential,
+	err error,
+) {
+	tokenEndpoint, err := s.resolveGrokOIDCTokenEndpoint(ctx, in.client, in.cred.OIDCIssuer)
+	if err != nil {
+		return "", "", time.Time{}, false, nil, err
+	}
+	clientID := in.cred.OIDCClientID
+	if clientID == "" {
+		clientID = defaultGrokOIDCClientID
+	}
+
+	form := url.Values{
+		"grant_type":    {"refresh_token"},
+		"client_id":     {clientID},
+		"refresh_token": {in.refreshToken},
+	}
+	if in.cred.PrincipalType != "" {
+		form.Set("principal_type", in.cred.PrincipalType)
+	}
+	if in.cred.PrincipalID != "" {
+		form.Set("principal_id", in.cred.PrincipalID)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", "", time.Time{}, false, nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := in.client.Do(req)
+	if err != nil {
+		return "", "", time.Time{}, false, nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if isPermanentOIDCRefreshError(resp.StatusCode, raw) {
+			// Check whether disk changed concurrently before declaring permanent failure.
+			if in.cred.AuthFilePath != "" {
+				if diskRaw, rErr := os.ReadFile(in.cred.AuthFilePath); rErr == nil {
+					if diskCred, okDisk := parseGrokAuthBytes(diskRaw, in.cred.AuthFilePath); okDisk && diskCred.RefreshToken != in.refreshToken {
+						if diskCred.Key != "" && diskCred.Key != in.staleToken && !diskCred.isExpired(in.now, in.margin) {
+							return "", "", time.Time{}, false, &diskCred, nil
+						}
+						return "", "", time.Time{}, false, nil, errors.New("grok oidc sibling rotation detected")
+					}
+				}
+			}
+			s.mu.Lock()
+			s.quotas.grokFailedRefreshFP = in.fp
+			s.quotas.grokMemToken = nil
+			s.mu.Unlock()
+			return "", "", time.Time{}, false, nil, errGrokAuthExpired
+		}
+		return "", "", time.Time{}, false, nil, errors.New("grok oidc refresh http error")
+	}
+
+	var tokResp struct {
+		AccessToken  string  `json:"access_token"`
+		RefreshToken string  `json:"refresh_token"`
+		ExpiresIn    float64 `json:"expires_in"`
+	}
+	if err := json.Unmarshal(raw, &tokResp); err != nil || strings.TrimSpace(tokResp.AccessToken) == "" {
+		return "", "", time.Time{}, false, nil, errors.New("invalid grok oidc token response")
+	}
+
+	newAccess = strings.TrimSpace(tokResp.AccessToken)
+	newRefresh = strings.TrimSpace(tokResp.RefreshToken)
+	if newRefresh == "" {
+		newRefresh = in.refreshToken
+	}
+	if tokResp.ExpiresIn > 0 && !math.IsNaN(tokResp.ExpiresIn) && !math.IsInf(tokResp.ExpiresIn, 0) {
+		newExpires = in.now.Add(time.Duration(tokResp.ExpiresIn * float64(time.Second))).UTC()
+		hasExpires = true
+	}
+	return newAccess, newRefresh, newExpires, hasExpires, nil, nil
 }
 
 func (s *Service) doGrokBillingRequest(ctx context.Context, client *http.Client, usageURL string, cred grokCredential) (int, []byte, error) {

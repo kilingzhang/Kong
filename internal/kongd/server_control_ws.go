@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -18,6 +19,7 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	setIrohStreamPriorityFromContext(r.Context(), irohStreamPriorityControl)
 
 	ws, err := upgradeWebSocketWithOptions(w, r, wsUpgradeOptions{
 		AllowedSubprotocols: []string{ControlProtocol},
@@ -160,6 +162,15 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.maybeWakeTailscaleAutoMeshForInboundPeer(p, hello.ClientInfo)
+
+	if hello.ClientInfo != nil &&
+		strings.EqualFold(strings.TrimSpace(hello.ClientInfo.Kind), "mesh_peer") &&
+		cc.supportsFeature(FeatureP2PBidirectional) &&
+		s.transports.p2p != nil {
+		if remoteID, promoted := s.transports.p2p.PromoteInboundPeer(r.Context()); promoted && s.transports.peerHub != nil {
+			s.transports.peerHub.NotifyPeerP2PReady(remoteID)
+		}
+	}
 
 	s.serveControlConn(cc)
 }

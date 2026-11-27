@@ -720,18 +720,18 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	if _, err := c1.Call(ctx, "agent.session.unread", map[string]any{"session_id": sessB, "unread": true}, &unreadResp); err != nil {
 		t.Fatalf("agent.session.unread true: %v", err)
 	}
-	if unreadResp.Session.SettledAt != nil || !unreadResp.Session.HasUnread || !unreadResp.Session.IsManuallyUnread() {
-		t.Fatalf("expected unread true to reopen sessB with ManualUnreadAt, got %+v", unreadResp.Session)
+	if unreadResp.Session.SettledAt != nil || !unreadResp.Session.HasUnread {
+		t.Fatalf("expected unread true to reopen sessB with HasUnread=true, got %+v", unreadResp.Session)
 	}
 	if !slices.ContainsFunc(unreadResp.Index.Sessions, func(s agentsvc.Session) bool {
-		return s.ID == sessB && s.HasUnread && s.IsManuallyUnread() && s.SettledAt == nil
+		return s.ID == sessB && s.HasUnread && s.SettledAt == nil
 	}) {
-		t.Fatalf("expected index snapshot to include manually unread reopened sessB")
+		t.Fatalf("expected index snapshot to include unread reopened sessB")
 	}
 	if _, err := c1.Call(ctx, "agent.session.unread", map[string]any{"session_id": sessB, "unread": false}, &unreadResp); err != nil {
 		t.Fatalf("agent.session.unread false: %v", err)
 	}
-	if unreadResp.Session.HasUnread || unreadResp.Session.ManualUnreadAt != 0 {
+	if unreadResp.Session.HasUnread {
 		t.Fatalf("expected unread false to clear unread state, got %+v", unreadResp.Session)
 	}
 }

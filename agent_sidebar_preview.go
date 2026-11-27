@@ -127,7 +127,7 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 			ui.Column(c).Gap(6).MinWidth(0).Children(func() {
 				if hasProj {
 					ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-						renderProjectMonogram(c, t.Dark, p, projectBadge, 14, 4, 7.5, false)
+						renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: projectBadge, size: 14, radius: 4, fontSize: 7.5})
 						ui.Text(c, projectName).FontSize(12).TextColor(sideTones.TitleRecede).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})

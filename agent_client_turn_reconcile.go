@@ -247,7 +247,11 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 			}
 		}
 	}
-	if ti.Kind != "subagent" && !isBackgroundCmd && (status == "" || status == "running") {
+	if ti.Kind == agentsvc.TurnItemKindNotification {
+		if status == "" || status == "running" {
+			status = agentsvc.SubagentStatusCompleted
+		}
+	} else if ti.Kind != "subagent" && !isBackgroundCmd && (status == "" || status == "running") {
 		switch {
 		case rc.ev.Status == "interrupted":
 			status = "interrupted"

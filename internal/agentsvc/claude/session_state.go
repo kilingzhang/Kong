@@ -5,6 +5,7 @@ package claude
 import (
 	"context"
 	"kong/internal/agentsvc"
+	"sync"
 	"time"
 )
 
@@ -74,23 +75,24 @@ type claudeStreamDecodeState struct {
 }
 
 type claudeTaskTrackerState struct {
-	inFlightTools     map[string]inFlightClaudeTool
-	taskTails         map[string]*activeTaskTail
-	workflowStates    map[string]*WorkflowProgressState
-	taskList          map[string]*claudeTaskItem
-	taskListOrder     []string
-	inFlightSubagents map[string]string                // taskID -> toolUseID (foreground + background subagents)
-	toolUseToTaskID   map[string]string                // toolUseID -> taskID (subagents + background tasks)
-	subagents         map[string]*claudeSubagentRecord // taskID -> active subagent card metadata
-	recentForkParents map[string]*claudeSubagentRecord // forked-command-<skill> -> settled subagent card until turn end
-	foregroundTasks   map[string]bool                  // taskID -> true (reconciled on turn end)
-	activeBgTasks     map[string]string                // taskID -> description (ONLY genuinely backgrounded commands/subagents/monitors/wakeups)
-	monitorTasks      map[string]bool
-	scheduledWakeups  map[string]bool
-	stopTaskWaiters   map[string]chan struct{}
-	turnStepCount     int
-	turnHasSubagents  bool
-	turnRootModels    map[string]bool
+	wfProjectMu             sync.Mutex
+	inFlightTools           map[string]inFlightClaudeTool
+	pendingSubagentLaunches map[string]pendingClaudeSubagentLaunch
+	taskTails               map[string]*activeTaskTail
+	taskList                map[string]*claudeTaskItem
+	taskListOrder           []string
+	inFlightSubagents       map[string]string                // taskID -> toolUseID (foreground + background subagents)
+	toolUseToTaskID         map[string]string                // toolUseID -> taskID (subagents + background tasks)
+	subagents               map[string]*claudeSubagentRecord // taskID -> session-scoped subagent card metadata
+	recentForkParents       map[string]*claudeSubagentRecord // forked-command-<skill> -> settled subagent card until turn end
+	foregroundTasks         map[string]bool                  // taskID -> true (reconciled on turn end)
+	activeBgTasks           map[string]string                // taskID -> description (ONLY genuinely backgrounded commands/subagents/monitors/wakeups)
+	monitorTasks            map[string]bool
+	scheduledWakeups        map[string]bool
+	stopTaskWaiters         map[string]chan struct{}
+	turnStepCount           int
+	turnHasSubagents        bool
+	turnRootModels          map[string]bool
 }
 
 type claudeUsageLedgerState struct {

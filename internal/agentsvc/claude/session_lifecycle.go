@@ -688,6 +688,7 @@ func (s *Session) handleProcessExit(proc *liveClaudeProcess, exitErr error) {
 	s.turn.heldResult = nil
 	s.turn.retryBudgetErr = ""
 	s.tasks.inFlightTools = nil
+	s.tasks.pendingSubagentLaunches = nil
 	s.tasks.inFlightSubagents = nil
 	s.tasks.toolUseToTaskID = nil
 	s.tasks.foregroundTasks = nil
@@ -698,7 +699,6 @@ func (s *Session) handleProcessExit(proc *liveClaudeProcess, exitErr error) {
 	s.turn.announcedLimits = nil
 	s.turn.rejectedRateLimits = nil
 	s.stream.streamBlocks = nil
-	s.tasks.workflowStates = nil
 	s.stopRetryBudgetTimerLocked()
 	s.stopUnansweredTimerLocked()
 	tails := s.detachAllTaskTailsLocked()
@@ -721,6 +721,7 @@ func (s *Session) handleProcessExit(proc *liveClaudeProcess, exitErr error) {
 	s.mu.Unlock()
 
 	drainDetachedTaskTails(tails)
+	s.finalizeRunningSubagentsOnExit(nativeID, closed || idleExited)
 
 	if hadBgTasks && activeTurn == "" {
 		s.emitEvent(agentsvc.SessionEvent{

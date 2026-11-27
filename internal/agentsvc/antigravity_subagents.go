@@ -11,6 +11,21 @@ import (
 	"time"
 )
 
+type agyDetachedUpdateCommitArgs struct {
+	threadID      string
+	sessionID     string
+	turnID        string
+	dbPath        string
+	preStepIdx    int64
+	toolCallID    string
+	ref           *agyDetachedToolRef
+	prev          TurnItem
+	merged        TurnItem
+	newCachedEdit *agyCachedEditDiff
+	settled       bool
+	isDaemon      bool
+}
+
 func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.RawMessage) bool {
 	var u agyRawToolUpdate
 	if json.Unmarshal(raw, &u) != nil || strings.TrimSpace(u.ToolCallID) == "" {
@@ -38,24 +53,8 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 	isDaemon := ref.isDaemon
 	s.agy.rt.mu.Unlock()
 
-	if u.Title != nil {
-		bounded := boundAntigravityToolText(*u.Title, agyToolTextLimit)
-		u.Title = &bounded
-	}
-	if len(u.RawInput) > 0 {
-		if extractAntigravityToolIsDaemon(u.RawInput) {
-			isDaemon = true
-		}
-		u.RawInput = sanitizeAntigravityJSONPayload(u.RawInput, agyPayloadTextBudget)
-	}
-	if len(u.RawOutput) > 0 {
-		u.RawOutput = sanitizeAntigravityJSONPayload(u.RawOutput, agyPayloadTextBudget)
-	}
-	if len(u.Content) > 0 {
-		u.Content = sanitizeAntigravityJSONPayload(u.Content, 32_000)
-	}
-	if len(u.Meta) > 0 {
-		u.Meta = sanitizeAntigravityMetaMap(u.Meta)
+	if sanitizeAntigravityDetachedUpdate(&u) {
+		isDaemon = true
 	}
 
 	merged, _, newCachedEdit := mergeAntigravityToolItemWithEditCache(prev, u, projectRoot, cachedEdit)
@@ -86,6 +85,49 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 		}
 	}
 
+	s.commitAntigravityDetachedUpdate(agyDetachedUpdateCommitArgs{
+		threadID:      threadID,
+		sessionID:     sessionID,
+		turnID:        turnID,
+		dbPath:        dbPath,
+		preStepIdx:    preStepIdx,
+		toolCallID:    u.ToolCallID,
+		ref:           ref,
+		prev:          prev,
+		merged:        merged,
+		newCachedEdit: newCachedEdit,
+		settled:       settled,
+		isDaemon:      isDaemon,
+	})
+	s.emitAntigravityDetachedToolEvents(ref, sessionID, threadID, turnID, prev, merged, settled)
+	return true
+}
+
+func sanitizeAntigravityDetachedUpdate(u *agyRawToolUpdate) bool {
+	isDaemon := false
+	if u.Title != nil {
+		bounded := boundAntigravityToolText(*u.Title, agyToolTextLimit)
+		u.Title = &bounded
+	}
+	if len(u.RawInput) > 0 {
+		if extractAntigravityToolIsDaemon(u.RawInput) {
+			isDaemon = true
+		}
+		u.RawInput = sanitizeAntigravityJSONPayload(u.RawInput, agyPayloadTextBudget)
+	}
+	if len(u.RawOutput) > 0 {
+		u.RawOutput = sanitizeAntigravityJSONPayload(u.RawOutput, agyPayloadTextBudget)
+	}
+	if len(u.Content) > 0 {
+		u.Content = sanitizeAntigravityJSONPayload(u.Content, 32_000)
+	}
+	if len(u.Meta) > 0 {
+		u.Meta = sanitizeAntigravityMetaMap(u.Meta)
+	}
+	return isDaemon
+}
+
+func (s *Service) commitAntigravityDetachedUpdate(in agyDetachedUpdateCommitArgs) {
 	var activeOutOfTurn *agyActiveTurnState
 	var tailCancel context.CancelFunc
 	var watchSubagentRef *agyDetachedToolRef
@@ -93,37 +135,37 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 	hasRemainingNonDaemonBg := false
 	wakeupDBPath := ""
 	wakeupStepIdx := int64(-1)
-	if !settled && merged.Kind == "subagent" && hasAntigravityAsyncChildThreads(merged) {
-		if created, _ := s.syncAntigravitySubagentSessions(sessionID, threadID, turnID, merged.StartedAtMs, &merged); created {
+	if !in.settled && in.merged.Kind == "subagent" && hasAntigravityAsyncChildThreads(in.merged) {
+		if created, _ := s.syncAntigravitySubagentSessions(in.sessionID, in.threadID, in.turnID, in.merged.StartedAtMs, &in.merged); created {
 			bgCountChanged = true
 		}
 	}
 	s.agy.rt.mu.Lock()
-	if curByTool := s.agy.rt.detachedTools[threadID]; curByTool != nil {
-		if settled {
-			if curRef := curByTool[u.ToolCallID]; curRef != nil {
+	if curByTool := s.agy.rt.detachedTools[in.threadID]; curByTool != nil {
+		if in.settled {
+			if curRef := curByTool[in.toolCallID]; curRef != nil {
 				tailCancel = curRef.tailCancel
 				if !curRef.isDaemon {
 					bgCountChanged = true
 				}
-				if merged.Output == "" && curRef.item.Output != "" {
-					merged.Output = curRef.item.Output
+				if in.merged.Output == "" && curRef.item.Output != "" {
+					in.merged.Output = curRef.item.Output
 				}
 			}
-			delete(curByTool, u.ToolCallID)
+			delete(curByTool, in.toolCallID)
 			if len(curByTool) == 0 {
-				delete(s.agy.rt.detachedTools, threadID)
+				delete(s.agy.rt.detachedTools, in.threadID)
 			}
-			s.recordAntigravitySettledToolsLocked(threadID, []string{u.ToolCallID})
-		} else if curRef := curByTool[u.ToolCallID]; curRef != nil {
+			s.recordAntigravitySettledToolsLocked(in.threadID, []string{in.toolCallID})
+		} else if curRef := curByTool[in.toolCallID]; curRef != nil {
 			wasDaemon := curRef.isDaemon
-			if merged.Output == prev.Output && len(curRef.item.Output) > len(prev.Output) {
-				merged.Output = curRef.item.Output
+			if in.merged.Output == in.prev.Output && len(curRef.item.Output) > len(in.prev.Output) {
+				in.merged.Output = curRef.item.Output
 			}
-			hadProgress := merged.Output != curRef.item.Output || merged.Text != curRef.item.Text
-			curRef.item = cloneTurnItem(merged)
-			curRef.isDaemon = curRef.isDaemon || isDaemon
-			if merged.Kind == "subagent" && hasAntigravityAsyncChildThreads(merged) {
+			hadProgress := in.merged.Output != curRef.item.Output || in.merged.Text != curRef.item.Text
+			curRef.item = cloneTurnItem(in.merged)
+			curRef.isDaemon = curRef.isDaemon || in.isDaemon
+			if in.merged.Kind == "subagent" && hasAntigravityAsyncChildThreads(in.merged) {
 				curRef.asyncSubagent = true
 				if curRef.tailCancel == nil {
 					watchSubagentRef = curRef
@@ -140,15 +182,15 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 				curRef.stalledSinceMs = 0
 				bgCountChanged = true
 			}
-			if newCachedEdit != nil {
-				cp := *newCachedEdit
+			if in.newCachedEdit != nil {
+				cp := *in.newCachedEdit
 				curRef.cachedEdit = &cp
 			}
 		}
 	}
 	for _, byTool := range s.agy.rt.detachedTools {
 		for _, r := range byTool {
-			if r != nil && !r.isDaemon && r.sessionID == sessionID {
+			if r != nil && !r.isDaemon && r.sessionID == in.sessionID {
 				hasRemainingNonDaemonBg = true
 				break
 			}
@@ -158,33 +200,33 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 		}
 	}
 	armedPendingWakeup := false
-	if settled {
-		curTS := s.agy.rt.activeTurns[threadID]
+	if in.settled {
+		curTS := s.agy.rt.activeTurns[in.threadID]
 		if curTS != nil && curTS.isOutOfTurn {
 			activeOutOfTurn = curTS
-		} else if curTS == nil && !isDaemon && sessionID != "" && agyOutOfTurnWakeupGrace > 0 {
+		} else if curTS == nil && !in.isDaemon && in.sessionID != "" && agyOutOfTurnWakeupGrace > 0 {
 			if s.agy.rt.loadedSessions == nil {
 				s.agy.rt.loadedSessions = make(map[string]agyLoadedSessionMeta)
 			}
-			meta, hasMeta := s.agy.rt.loadedSessions[threadID]
+			meta, hasMeta := s.agy.rt.loadedSessions[in.threadID]
 			if !hasMeta {
 				meta.lastKnownStepIdx = -1
 			}
 			now := time.Now()
 			if !now.Before(meta.suppressOutOfTurnUntil) {
-				meta.pendingWakeupSessionID = sessionID
+				meta.pendingWakeupSessionID = in.sessionID
 				meta.pendingWakeupUntil = now.Add(agyOutOfTurnWakeupGrace)
 				if agyPromptInactivityTimeout > 0 {
 					meta.pendingWakeupMaxUntil = now.Add(agyPromptInactivityTimeout)
 				} else {
 					meta.pendingWakeupMaxUntil = time.Time{}
 				}
-				meta.pendingWakeupDBPath = dbPath
-				stepIdx := max(meta.lastKnownStepIdx, preStepIdx)
+				meta.pendingWakeupDBPath = in.dbPath
+				stepIdx := max(meta.lastKnownStepIdx, in.preStepIdx)
 				meta.pendingWakeupStepIdx = stepIdx
-				s.agy.rt.loadedSessions[threadID] = meta
+				s.agy.rt.loadedSessions[in.threadID] = meta
 				armedPendingWakeup = true
-				wakeupDBPath = dbPath
+				wakeupDBPath = in.dbPath
 				wakeupStepIdx = stepIdx
 			}
 		}
@@ -202,16 +244,16 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 	promotedOutOfTurn := false
 	if armedPendingWakeup && !hasRemainingNonDaemonBg && wakeupDBPath != "" {
 		if busy, known := inspectAntigravityConversationBusyFn(wakeupDBPath, wakeupStepIdx); known && busy {
-			if s.ensureAntigravityOutOfTurnState(threadID) != nil {
+			if s.ensureAntigravityOutOfTurnState(in.threadID) != nil {
 				promotedOutOfTurn = true
 			}
 		}
 	}
 	if armedPendingWakeup && !promotedOutOfTurn {
-		s.ensureAntigravityPendingWakeupWatcher(sessionID)
+		s.ensureAntigravityPendingWakeupWatcher(in.sessionID)
 	}
 	if !armedPendingWakeup && !hasRemainingNonDaemonBg && activeOutOfTurn == nil && bgCountChanged {
-		s.clearIdleAntigravityCycles([]string{sessionID})
+		s.clearIdleAntigravityCycles([]string{in.sessionID})
 	}
 	if bgCountChanged && !promotedOutOfTurn {
 		s.notifyBackgroundWorkChanged()
@@ -225,8 +267,10 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 		activeOutOfTurn.signalOutOfTurn()
 	}
 
-	s.updatePersistedAntigravityTurnItem(sessionID, turnID, merged)
+	s.updatePersistedAntigravityTurnItem(in.sessionID, in.turnID, in.merged)
+}
 
+func (s *Service) emitAntigravityDetachedToolEvents(ref *agyDetachedToolRef, sessionID, threadID, turnID string, prev, merged TurnItem, settled bool) {
 	cp := cloneTurnItem(merged)
 	if settled {
 		ref.emitMu.Lock()
@@ -257,7 +301,7 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 			})
 		}
 		ref.emitMu.Unlock()
-		return true
+		return
 	}
 	switch {
 	case merged.Kind == "subagent":
@@ -286,7 +330,6 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 		}
 		ref.emitMu.Unlock()
 	}
-	return true
 }
 
 func (s *Service) settleAntigravityDetachedTools(threadID, status string) {
@@ -487,6 +530,20 @@ func (s *Service) timeoutAntigravityDetachedTool(ref *agyDetachedToolRef, reason
 	}
 }
 
+type agyDetachedLogTailState struct {
+	ref            *agyDetachedToolRef
+	sessionID      string
+	threadID       string
+	turnID         string
+	toolCallID     string
+	dbPath         string
+	preStepIdx     int64
+	interval       time.Duration
+	logPath        string
+	offset         int64
+	initializedLog bool
+}
+
 func (s *Service) startAntigravityDetachedLogTailer(ref *agyDetachedToolRef) {
 	if ref == nil || ref.toolCallID == "" {
 		return
@@ -507,197 +564,21 @@ func (s *Service) startAntigravityDetachedLogTailer(ref *agyDetachedToolRef) {
 		return
 	}
 	ref.tailCancel = cancel
-	sessionID := ref.sessionID
-	threadID := ref.threadID
-	turnID := ref.turnID
-	toolCallID := ref.toolCallID
-	dbPath := ref.dbPath
-	preStepIdx := ref.preStepIdx
+	st := &agyDetachedLogTailState{
+		ref:        ref,
+		sessionID:  ref.sessionID,
+		threadID:   ref.threadID,
+		turnID:     ref.turnID,
+		toolCallID: ref.toolCallID,
+		dbPath:     ref.dbPath,
+		preStepIdx: ref.preStepIdx,
+		interval:   interval,
+	}
 	s.agy.rt.mu.Unlock()
 
 	go func() {
 		defer cancel()
-		var logPath string
-		var offset int64
-		var initializedLog bool
-		const maxChunkBytes = 32 * 1024
-
-		pollOnce := func() (bool, time.Duration) {
-			wantInterval := interval
-			s.agy.rt.mu.Lock()
-			stillActive := s.agy.rt.detachedTools[threadID] != nil && s.agy.rt.detachedTools[threadID][toolCallID] == ref
-			isDaemon := false
-			if stillActive {
-				isDaemon = ref.isDaemon
-			}
-			s.agy.rt.mu.Unlock()
-			if !stillActive {
-				return false, wantInterval
-			}
-
-			readNewBytes := false
-			if dbPath != "" {
-				if logPath == "" {
-					if logs, err := inspectAntigravityBackgroundTaskLogsFn(dbPath, preStepIdx); err == nil {
-						logPath = logs[toolCallID]
-					}
-				}
-				if logPath != "" {
-					if fi, err := os.Stat(logPath); err == nil {
-						size := fi.Size()
-						modTime := fi.ModTime()
-						if size < offset {
-							offset = 0
-						}
-						if !initializedLog && size == 0 {
-							initializedLog = true
-						}
-						if size > offset {
-							if f, err := os.Open(logPath); err == nil {
-								isInitialRead := !initializedLog
-								initializedLog = true
-								toRead := size - offset
-								if toRead > maxChunkBytes {
-									// Skip ahead if a burst wrote far more than one chunk so we stay near the live tail.
-									offset = size - maxChunkBytes
-									toRead = maxChunkBytes
-								}
-								buf := make([]byte, toRead)
-								n, rErr := f.ReadAt(buf, offset)
-								_ = f.Close()
-								if n > 0 || rErr == nil {
-									offset += int64(n)
-									if n > 0 {
-										now := time.Now()
-										// On the initial read of a pre-existing task log, seed lastOutputAt from
-										// the file's real ModTime instead of resetting the stall clock to now.
-										outputAt := now
-										if isInitialRead && !modTime.IsZero() && modTime.Before(now) {
-											outputAt = modTime
-										} else {
-											readNewBytes = true
-										}
-										delta := sanitizeAntigravityTaskLogDelta(buf[:n])
-										clearedStall := false
-										ref.emitMu.Lock()
-										if ref.settled {
-											ref.emitMu.Unlock()
-											return false, wantInterval
-										}
-										s.agy.rt.mu.Lock()
-										if s.agy.rt.detachedTools[threadID] == nil || s.agy.rt.detachedTools[threadID][toolCallID] != ref {
-											s.agy.rt.mu.Unlock()
-											ref.emitMu.Unlock()
-											return false, wantInterval
-										}
-										if isInitialRead {
-											if !ref.startedAt.IsZero() && outputAt.Before(ref.startedAt) {
-												outputAt = ref.startedAt
-											}
-											ref.lastOutputAt = outputAt
-										} else {
-											ref.lastOutputAt = now
-											if ref.stalledSinceMs != 0 {
-												ref.stalledSinceMs = 0
-												clearedStall = true
-											}
-										}
-										if delta != "" {
-											ref.item.Output = truncateHeadTailUTF8Bytes(ref.item.Output+delta, maxItemOutputBytes)
-										}
-										s.agy.rt.mu.Unlock()
-										if delta != "" {
-											s.emitEvent(SessionEvent{
-												Type:      "command_output_delta",
-												SessionID: sessionID,
-												ThreadID:  threadID,
-												TurnID:    turnID,
-												ItemID:    toolCallID,
-												Delta:     delta,
-											})
-										}
-										ref.emitMu.Unlock()
-										if clearedStall {
-											s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
-										}
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-
-			if isDaemon {
-				return true, wantInterval
-			}
-
-			now := time.Now()
-			var startedAt, lastOutputAt time.Time
-			var wasStalled bool
-			s.agy.rt.mu.Lock()
-			if s.agy.rt.detachedTools[threadID] == nil || s.agy.rt.detachedTools[threadID][toolCallID] != ref {
-				s.agy.rt.mu.Unlock()
-				return false, wantInterval
-			}
-			if ref.isDaemon {
-				s.agy.rt.mu.Unlock()
-				return true, wantInterval
-			}
-			if ref.startedAt.IsZero() {
-				ref.startedAt = now
-			}
-			if ref.lastOutputAt.IsZero() {
-				ref.lastOutputAt = now
-			}
-			startedAt = ref.startedAt
-			lastOutputAt = ref.lastOutputAt
-			wasStalled = ref.stalledSinceMs != 0
-			s.agy.rt.mu.Unlock()
-
-			silentFor := now.Sub(lastOutputAt)
-			totalElapsed := now.Sub(startedAt)
-
-			if stallTimeout := agyDetachedCommandStallTimeout; stallTimeout > 0 && silentFor >= stallTimeout {
-				s.timeoutAntigravityDetachedTool(ref, fmt.Sprintf("Background command timed out after %v without output.", stallTimeout))
-				return false, wantInterval
-			}
-			if maxDur := agyDetachedCommandMaxDuration; maxDur > 0 && totalElapsed >= maxDur {
-				s.timeoutAntigravityDetachedTool(ref, fmt.Sprintf("Background command timed out after %v.", maxDur))
-				return false, wantInterval
-			}
-
-			if warnAfter := agyDetachedCommandStallWarnAfter; warnAfter > 0 && silentFor >= warnAfter && !readNewBytes {
-				becameStalled := false
-				if !wasStalled {
-					s.agy.rt.mu.Lock()
-					if s.agy.rt.detachedTools[threadID] != nil && s.agy.rt.detachedTools[threadID][toolCallID] == ref && !ref.isDaemon && ref.stalledSinceMs == 0 {
-						ref.stalledSinceMs = lastOutputAt.UnixMilli()
-						becameStalled = true
-					}
-					s.agy.rt.mu.Unlock()
-				}
-				if becameStalled {
-					s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
-				}
-				if backoff := agyDetachedLogTailBackoffInterval; backoff > interval {
-					wantInterval = backoff
-				}
-			}
-			if stallTimeout := agyDetachedCommandStallTimeout; stallTimeout > 0 {
-				if rem := stallTimeout - silentFor; rem > 0 && rem < wantInterval {
-					wantInterval = max(rem, 10*time.Millisecond)
-				}
-			}
-			if maxDur := agyDetachedCommandMaxDuration; maxDur > 0 {
-				if rem := maxDur - totalElapsed; rem > 0 && rem < wantInterval {
-					wantInterval = max(rem, 10*time.Millisecond)
-				}
-			}
-			return true, wantInterval
-		}
-
-		keepGoing, currentInterval := pollOnce()
+		keepGoing, currentInterval := s.pollAntigravityDetachedLogOnce(st)
 		if !keepGoing {
 			return
 		}
@@ -708,7 +589,7 @@ func (s *Service) startAntigravityDetachedLogTailer(ref *agyDetachedToolRef) {
 			case <-tailCtx.Done():
 				return
 			case <-ticker.C:
-				ok, nextInterval := pollOnce()
+				ok, nextInterval := s.pollAntigravityDetachedLogOnce(st)
 				if !ok {
 					return
 				}
@@ -719,6 +600,198 @@ func (s *Service) startAntigravityDetachedLogTailer(ref *agyDetachedToolRef) {
 			}
 		}
 	}()
+}
+
+func (s *Service) readAntigravityDetachedLogChunk(st *agyDetachedLogTailState) (readNewBytes, keepGoing bool) {
+	const maxChunkBytes = 32 * 1024
+	if st.dbPath == "" {
+		return false, true
+	}
+	if st.logPath == "" {
+		if logs, err := inspectAntigravityBackgroundTaskLogsFn(st.dbPath, st.preStepIdx); err == nil {
+			st.logPath = logs[st.toolCallID]
+		}
+	}
+	if st.logPath == "" {
+		return false, true
+	}
+	fi, err := os.Stat(st.logPath)
+	if err != nil {
+		return false, true
+	}
+	size := fi.Size()
+	modTime := fi.ModTime()
+	if size < st.offset {
+		st.offset = 0
+	}
+	if !st.initializedLog && size == 0 {
+		st.initializedLog = true
+	}
+	if size <= st.offset {
+		return false, true
+	}
+	f, err := os.Open(st.logPath)
+	if err != nil {
+		return false, true
+	}
+	isInitialRead := !st.initializedLog
+	st.initializedLog = true
+	toRead := size - st.offset
+	if toRead > maxChunkBytes {
+		// Skip ahead if a burst wrote far more than one chunk so we stay near the live tail.
+		st.offset = size - maxChunkBytes
+		toRead = maxChunkBytes
+	}
+	buf := make([]byte, toRead)
+	n, rErr := f.ReadAt(buf, st.offset)
+	_ = f.Close()
+	if n <= 0 && rErr != nil {
+		return false, true
+	}
+	st.offset += int64(n)
+	if n <= 0 {
+		return false, true
+	}
+
+	now := time.Now()
+	// On the initial read of a pre-existing task log, seed lastOutputAt from
+	// the file's real ModTime instead of resetting the stall clock to now.
+	outputAt := now
+	if isInitialRead && !modTime.IsZero() && modTime.Before(now) {
+		outputAt = modTime
+	} else {
+		readNewBytes = true
+	}
+	delta := sanitizeAntigravityTaskLogDelta(buf[:n])
+	clearedStall := false
+	st.ref.emitMu.Lock()
+	if st.ref.settled {
+		st.ref.emitMu.Unlock()
+		return false, false
+	}
+	s.agy.rt.mu.Lock()
+	if s.agy.rt.detachedTools[st.threadID] == nil || s.agy.rt.detachedTools[st.threadID][st.toolCallID] != st.ref {
+		s.agy.rt.mu.Unlock()
+		st.ref.emitMu.Unlock()
+		return false, false
+	}
+	if isInitialRead {
+		if !st.ref.startedAt.IsZero() && outputAt.Before(st.ref.startedAt) {
+			outputAt = st.ref.startedAt
+		}
+		st.ref.lastOutputAt = outputAt
+	} else {
+		st.ref.lastOutputAt = now
+		if st.ref.stalledSinceMs != 0 {
+			st.ref.stalledSinceMs = 0
+			clearedStall = true
+		}
+	}
+	if delta != "" {
+		st.ref.item.Output = truncateHeadTailUTF8Bytes(st.ref.item.Output+delta, maxItemOutputBytes)
+	}
+	s.agy.rt.mu.Unlock()
+	if delta != "" {
+		s.emitEvent(SessionEvent{
+			Type:      "command_output_delta",
+			SessionID: st.sessionID,
+			ThreadID:  st.threadID,
+			TurnID:    st.turnID,
+			ItemID:    st.toolCallID,
+			Delta:     delta,
+		})
+	}
+	st.ref.emitMu.Unlock()
+	if clearedStall {
+		s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
+	}
+	return readNewBytes, true
+}
+
+func (s *Service) pollAntigravityDetachedLogOnce(st *agyDetachedLogTailState) (bool, time.Duration) {
+	wantInterval := st.interval
+	s.agy.rt.mu.Lock()
+	stillActive := s.agy.rt.detachedTools[st.threadID] != nil && s.agy.rt.detachedTools[st.threadID][st.toolCallID] == st.ref
+	isDaemon := false
+	if stillActive {
+		isDaemon = st.ref.isDaemon
+	}
+	s.agy.rt.mu.Unlock()
+	if !stillActive {
+		return false, wantInterval
+	}
+
+	readNewBytes, keepGoing := s.readAntigravityDetachedLogChunk(st)
+	if !keepGoing {
+		return false, wantInterval
+	}
+	if isDaemon {
+		return true, wantInterval
+	}
+
+	now := time.Now()
+	var startedAt, lastOutputAt time.Time
+	var wasStalled bool
+	s.agy.rt.mu.Lock()
+	if s.agy.rt.detachedTools[st.threadID] == nil || s.agy.rt.detachedTools[st.threadID][st.toolCallID] != st.ref {
+		s.agy.rt.mu.Unlock()
+		return false, wantInterval
+	}
+	if st.ref.isDaemon {
+		s.agy.rt.mu.Unlock()
+		return true, wantInterval
+	}
+	if st.ref.startedAt.IsZero() {
+		st.ref.startedAt = now
+	}
+	if st.ref.lastOutputAt.IsZero() {
+		st.ref.lastOutputAt = now
+	}
+	startedAt = st.ref.startedAt
+	lastOutputAt = st.ref.lastOutputAt
+	wasStalled = st.ref.stalledSinceMs != 0
+	s.agy.rt.mu.Unlock()
+
+	silentFor := now.Sub(lastOutputAt)
+	totalElapsed := now.Sub(startedAt)
+
+	if stallTimeout := agyDetachedCommandStallTimeout; stallTimeout > 0 && silentFor >= stallTimeout {
+		s.timeoutAntigravityDetachedTool(st.ref, fmt.Sprintf("Background command timed out after %v without output.", stallTimeout))
+		return false, wantInterval
+	}
+	if maxDur := agyDetachedCommandMaxDuration; maxDur > 0 && totalElapsed >= maxDur {
+		s.timeoutAntigravityDetachedTool(st.ref, fmt.Sprintf("Background command timed out after %v.", maxDur))
+		return false, wantInterval
+	}
+
+	if warnAfter := agyDetachedCommandStallWarnAfter; warnAfter > 0 && silentFor >= warnAfter && !readNewBytes {
+		becameStalled := false
+		if !wasStalled {
+			s.agy.rt.mu.Lock()
+			if s.agy.rt.detachedTools[st.threadID] != nil && s.agy.rt.detachedTools[st.threadID][st.toolCallID] == st.ref && !st.ref.isDaemon && st.ref.stalledSinceMs == 0 {
+				st.ref.stalledSinceMs = lastOutputAt.UnixMilli()
+				becameStalled = true
+			}
+			s.agy.rt.mu.Unlock()
+		}
+		if becameStalled {
+			s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
+		}
+		if backoff := agyDetachedLogTailBackoffInterval; backoff > st.interval {
+			wantInterval = backoff
+		}
+	}
+	if stallTimeout := agyDetachedCommandStallTimeout; stallTimeout > 0 {
+		if rem := stallTimeout - silentFor; rem > 0 && rem < wantInterval {
+			wantInterval = max(rem, 10*time.Millisecond)
+		}
+	}
+	if maxDur := agyDetachedCommandMaxDuration; maxDur > 0 {
+		if rem := maxDur - totalElapsed; rem > 0 && rem < wantInterval {
+			wantInterval = max(rem, 10*time.Millisecond)
+		}
+	}
+	return true, wantInterval
 }
 
 // sanitizeAntigravityTaskLogDelta normalizes raw PTY task logs into clean UTF-8 lines,

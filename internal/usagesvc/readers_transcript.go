@@ -674,48 +674,7 @@ func readTranscriptFile(path string, provider ProviderKind, size int64, prev *ca
 	}
 	defer f.Close()
 
-	var agentSt AgentScanState
-	var piSt PiScanState
-	if provider == ProviderCodex {
-		agentSt = initialAgentScanState()
-	}
-
-	var startOffset int64
-	resumed := false
-	if !isZst && prev != nil && prev.ResumeOffset > 0 && size >= prev.ResumeOffset {
-		canResume := false
-		switch provider {
-		case ProviderCodex:
-			canResume = prev.AgentState != nil
-		case ProviderPi:
-			canResume = prev.PiState != nil
-		default:
-			canResume = true
-		}
-		if canResume && prev.GuardLen > 0 {
-			glen, ghash, gErr := readGuardWindow(f, prev.ResumeOffset)
-			if gErr == nil && glen == prev.GuardLen && ghash == prev.GuardHash {
-				startOffset = prev.ResumeOffset
-				resumed = true
-				if provider == ProviderCodex && prev.AgentState != nil {
-					agentSt = *prev.AgentState
-					if len(prev.AgentState.UnreportedRequests) > 0 {
-						agentSt.UnreportedRequests = append([]agentUnreportedRequest(nil), prev.AgentState.UnreportedRequests...)
-					}
-					if prev.AgentState.LastCumulativeUsage != nil {
-						cp := *prev.AgentState.LastCumulativeUsage
-						agentSt.LastCumulativeUsage = &cp
-					}
-					if prev.AgentState.LatestCumulativeAtMs != nil {
-						cp := *prev.AgentState.LatestCumulativeAtMs
-						agentSt.LatestCumulativeAtMs = &cp
-					}
-				} else if provider == ProviderPi && prev.PiState != nil {
-					piSt = *prev.PiState
-				}
-			}
-		}
-	}
+	startOffset, resumed, agentSt, piSt := tryResumeTranscriptState(f, provider, size, isZst, prev)
 
 	var r io.Reader = f
 	var zr *zstd.Decoder
@@ -737,19 +696,99 @@ func readTranscriptFile(path string, provider ProviderKind, size int64, prev *ca
 	}
 
 	br := bufio.NewReaderSize(r, transcriptReadBufSize)
-	var records []UsageRecord
-	var tailRecords []UsageRecord
+	records, tailRecords, lastNewlineOffset, scanErr := scanTranscriptReaderLines(br, provider, startOffset, &agentSt, &piSt)
+	if scanErr != nil {
+		return transcriptReadOutput{}, scanErr
+	}
 
+	out := transcriptReadOutput{
+		records:     compactUsageRecords(records),
+		tailRecords: compactUsageRecords(tailRecords),
+		resumed:     resumed,
+	}
+	if !isZst {
+		out.resumeOffset = lastNewlineOffset
+		if lastNewlineOffset > 0 {
+			glen, ghash, gErr := readGuardWindow(f, lastNewlineOffset)
+			if gErr == nil {
+				out.guardLen = glen
+				out.guardHash = ghash
+			}
+		}
+		switch provider {
+		case ProviderCodex:
+			cp := agentSt
+			out.agentState = &cp
+		case ProviderPi:
+			cp := piSt
+			out.piState = &cp
+		}
+	}
+	return out, nil
+}
+
+func tryResumeTranscriptState(
+	f *os.File,
+	provider ProviderKind,
+	size int64,
+	isZst bool,
+	prev *cachedTranscriptFile,
+) (startOffset int64, resumed bool, agentSt AgentScanState, piSt PiScanState) {
+	if provider == ProviderCodex {
+		agentSt = initialAgentScanState()
+	}
+	if isZst || prev == nil || prev.ResumeOffset <= 0 || size < prev.ResumeOffset {
+		return 0, false, agentSt, piSt
+	}
+	canResume := false
+	switch provider {
+	case ProviderCodex:
+		canResume = prev.AgentState != nil
+	case ProviderPi:
+		canResume = prev.PiState != nil
+	default:
+		canResume = true
+	}
+	if !canResume || prev.GuardLen <= 0 {
+		return 0, false, agentSt, piSt
+	}
+	glen, ghash, gErr := readGuardWindow(f, prev.ResumeOffset)
+	if gErr != nil || glen != prev.GuardLen || ghash != prev.GuardHash {
+		return 0, false, agentSt, piSt
+	}
+	if provider == ProviderCodex && prev.AgentState != nil {
+		agentSt = *prev.AgentState
+		if len(prev.AgentState.UnreportedRequests) > 0 {
+			agentSt.UnreportedRequests = append([]agentUnreportedRequest(nil), prev.AgentState.UnreportedRequests...)
+		}
+		if prev.AgentState.LastCumulativeUsage != nil {
+			cp := *prev.AgentState.LastCumulativeUsage
+			agentSt.LastCumulativeUsage = &cp
+		}
+		if prev.AgentState.LatestCumulativeAtMs != nil {
+			cp := *prev.AgentState.LatestCumulativeAtMs
+			agentSt.LatestCumulativeAtMs = &cp
+		}
+	} else if provider == ProviderPi && prev.PiState != nil {
+		piSt = *prev.PiState
+	}
+	return prev.ResumeOffset, true, agentSt, piSt
+}
+
+func scanTranscriptReaderLines(
+	br *bufio.Reader,
+	provider ProviderKind,
+	startOffset int64,
+	agentSt *AgentScanState,
+	piSt *PiScanState,
+) (records, tailRecords []UsageRecord, lastNewlineOffset int64, err error) {
 	var bytesRead int64
-	var lastNewlineOffset int64 = startOffset
+	lastNewlineOffset = startOffset
 	var scratch []byte
 
 	parseAndAppend := func(line []byte, terminated bool) {
 		trimmed := bytes.TrimSpace(line)
-		if len(trimmed) == 0 {
-			return
-		}
-		if !lineMatchesProvider(trimmed, provider) {
+		if len(trimmed) == 0 || !lineMatchesProvider(trimmed, provider) {
 			return
 		}
 		var recs []UsageRecord
@@ -757,9 +796,9 @@ func readTranscriptFile(path string, provider ProviderKind, size int64, prev *ca
 		case ProviderClaude:
 			recs = parseClaudeLine(trimmed)
 		case ProviderCodex:
-			recs = parseAgentLine(trimmed, &agentSt)
+			recs = parseAgentLine(trimmed, agentSt)
 		case ProviderPi:
-			recs = parsePiLine(trimmed, &piSt)
+			recs = parsePiLine(trimmed, piSt)
 		case ProviderGrok:
 			recs = parseGrokLine(trimmed)
 		case ProviderMuse:
@@ -808,7 +847,7 @@ func readTranscriptFile(path string, provider ProviderKind, size int64, prev *ca
 				break
 			}
 			if rErr != nil {
-				return transcriptReadOutput{}, rErr
+				return nil, nil, 0, rErr
 			}
 			continue
 		}
@@ -825,32 +864,8 @@ func readTranscriptFile(path string, provider ProviderKind, size int64, prev *ca
 			break
 		}
 		if rErr != nil {
-			return transcriptReadOutput{}, rErr
+			return nil, nil, 0, rErr
 		}
 	}
-
-	out := transcriptReadOutput{
-		records:     compactUsageRecords(records),
-		tailRecords: compactUsageRecords(tailRecords),
-		resumed:     resumed,
-	}
-	if !isZst {
-		out.resumeOffset = lastNewlineOffset
-		if lastNewlineOffset > 0 {
-			glen, ghash, gErr := readGuardWindow(f, lastNewlineOffset)
-			if gErr == nil {
-				out.guardLen = glen
-				out.guardHash = ghash
-			}
-		}
-		switch provider {
-		case ProviderCodex:
-			cp := agentSt
-			out.agentState = &cp
-		case ProviderPi:
-			cp := piSt
-			out.piState = &cp
-		}
-	}
-	return out, nil
+	return records, tailRecords, lastNewlineOffset, nil
 }

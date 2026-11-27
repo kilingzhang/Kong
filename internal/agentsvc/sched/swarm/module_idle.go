@@ -86,33 +86,8 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentsvc.Session, outcome
 	// First check the just-idled session itself for a sleep-boundary race mention or mentions_only=false
 	// wait post (arrived between P3 ParkGuard returning SettledLetRest and Status flipping to idle)
 	// even if siblings are still running.
-	if outcome.Status != "interrupted" && outcome.Status != "failed" {
-		if selfMember, found, mErr := m.board.FindMemberBySession(swarmID, s.ID); mErr == nil && found && !selfMember.Killed {
-			selfDerived := derivedByName[strings.ToLower(selfMember.Name)].DerivedStatus
-			selfRT := m.memberRuntimeLookup(selfMember)
-			if selfDerived != StatusDone && (!selfRT.Found || (selfRT.Status != "running" && selfRT.PendingCount == 0 && selfRT.Status != "error" && selfRT.Status != "archived")) {
-				if unread, uErr := m.unreadWakeMessagesFor(swarmID, selfMember, selfRT.LastReadSeq); uErr == nil && len(unread) > 0 {
-					maxSeq := unread[len(unread)-1].Seq
-					if prevSeq, ok := m.tryClaimP4Wake(swarmID, selfMember.Name, maxSeq); ok {
-						wakePrompt, _ := formatUnreadMentionWake(selfMember.Name, unread)
-						if err := m.host.WakeSession(ctx, selfMember.SessionID, wakePrompt, nil, nil); err == nil {
-							m.clearWaiter(swarmID, selfMember.Name)
-							m.host.EmitSchedulerEvent(selfMember.SessionID, agentsvc.SchedulerEventMeta{
-								Module:      ModuleID,
-								EventKind:   "deadlock_wake",
-								Title:       fmt.Sprintf("Sleep-boundary recovery woke @%s", selfMember.Name),
-								Detail:      fmt.Sprintf("Delivered missed board message through #%d", maxSeq),
-								TargetSeq:   maxSeq,
-								CreatedAtMs: m.nowFn().UnixMilli(),
-							})
-							return nil
-						} else {
-							m.rollbackP4Wake(swarmID, selfMember.Name, maxSeq, prevSeq)
-						}
-					}
-				}
-			}
-		}
+	if m.tryWakeJustIdledMember(ctx, swarmID, s.ID, outcome, derivedByName) {
+		return nil
 	}
 
 	var coord *MemberRecord
@@ -164,72 +139,16 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentsvc.Session, outcome
 		return nil
 	}
 
-	// 1. Recoverable deadlock: wake any healthy non-killed, non-done member that has missed unread messages.
-	for _, rec := range members {
-		if rec.Killed {
-			continue
-		}
-		if derivedByName[strings.ToLower(rec.Name)].DerivedStatus == StatusDone {
-			continue
-		}
-		rt := m.memberRuntimeLookup(rec)
-		if rt.Found && (rt.Status == "error" || rt.Status == "archived") {
-			continue
-		}
-		unread, err := m.unreadWakeMessagesFor(swarmID, rec, rt.LastReadSeq)
-		if err != nil || len(unread) == 0 {
-			continue
-		}
-		maxSeq := unread[len(unread)-1].Seq
-		prevSeq, ok := m.tryClaimP4Wake(swarmID, rec.Name, maxSeq)
-		if !ok {
-			continue
-		}
-		wakePrompt, _ := formatUnreadMentionWake(rec.Name, unread)
-		if err := m.host.WakeSession(ctx, rec.SessionID, wakePrompt, nil, nil); err == nil {
-			m.clearWaiter(swarmID, rec.Name)
-			m.host.EmitSchedulerEvent(rec.SessionID, agentsvc.SchedulerEventMeta{
-				Module:      ModuleID,
-				EventKind:   "deadlock_wake",
-				Title:       fmt.Sprintf("Deadlock recovery woke @%s", rec.Name),
-				Detail:      fmt.Sprintf("Delivered missed board message through #%d", maxSeq),
-				TargetSeq:   maxSeq,
-				CreatedAtMs: m.nowFn().UnixMilli(),
-			})
-			return nil
-		}
-		m.rollbackP4Wake(swarmID, rec.Name, maxSeq, prevSeq)
-	}
-
-	// 2. Recoverable deadlock: all workers finished [done] without tagging @coordinator, and Coordinator is idle.
-	if allWorkersDone && coord != nil && !coordDone {
-		coordRT := m.memberRuntimeLookup(*coord)
-		if !coordRT.Found || (coordRT.Status != "error" && coordRT.Status != "archived") {
-			var maxDoneSeq int64
-			for _, w := range activeWorkers {
-				if ms := derivedByName[strings.ToLower(w.Name)]; ms.LastSeq > maxDoneSeq {
-					maxDoneSeq = ms.LastSeq
-				}
-			}
-			if maxDoneSeq > coordRT.LastReadSeq {
-				if prevSeq, ok := m.tryClaimP4Wake(swarmID, coord.Name, maxDoneSeq); ok {
-					wakePrompt := fmt.Sprintf("All Swarm workers have posted [done] (latest #%d). Review the board results and complete or conclude the Swarm.", maxDoneSeq)
-					if err := m.host.WakeSession(ctx, coord.SessionID, wakePrompt, nil, nil); err == nil {
-						m.clearWaiter(swarmID, coord.Name)
-						m.host.EmitSchedulerEvent(coord.SessionID, agentsvc.SchedulerEventMeta{
-							Module:      ModuleID,
-							EventKind:   "deadlock_wake",
-							Title:       "Deadlock recovery woke @coordinator",
-							Detail:      fmt.Sprintf("All workers completed through #%d", maxDoneSeq),
-							TargetSeq:   maxDoneSeq,
-							CreatedAtMs: m.nowFn().UnixMilli(),
-						})
-						return nil
-					}
-					m.rollbackP4Wake(swarmID, coord.Name, maxDoneSeq, prevSeq)
-				}
-			}
-		}
+	if m.tryRecoverStalledSwarmMembers(ctx, swarmIdleRecoveryInput{
+		swarmID:        swarmID,
+		members:        members,
+		derivedByName:  derivedByName,
+		activeWorkers:  activeWorkers,
+		coord:          coord,
+		allWorkersDone: allWorkersDone,
+		coordDone:      coordDone,
+	}) {
+		return nil
 	}
 
 	// Do not raise a deadlock alert if no workers exist yet and there are no crashed members.
@@ -271,6 +190,123 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentsvc.Session, outcome
 	})
 	m.emitDeltaToCoordinator(swarmID, targetSessID, snap.HeadSeq)
 	return nil
+}
+
+type swarmIdleRecoveryInput struct {
+	swarmID        string
+	members        []MemberRecord
+	derivedByName  map[string]agentsvc.SwarmMemberStatus
+	activeWorkers  []MemberRecord
+	coord          *MemberRecord
+	allWorkersDone bool
+	coordDone      bool
+}
+
+func (m *Module) tryWakeJustIdledMember(ctx context.Context, swarmID, sessionID string, outcome agentsvc.TurnOutcome, derivedByName map[string]agentsvc.SwarmMemberStatus) bool {
+	if outcome.Status == "interrupted" || outcome.Status == "failed" {
+		return false
+	}
+	selfMember, found, mErr := m.board.FindMemberBySession(swarmID, sessionID)
+	if mErr != nil || !found || selfMember.Killed {
+		return false
+	}
+	selfDerived := derivedByName[strings.ToLower(selfMember.Name)].DerivedStatus
+	selfRT := m.memberRuntimeLookup(selfMember)
+	if selfDerived == StatusDone || (selfRT.Found && (selfRT.Status == "running" || selfRT.PendingCount != 0 || selfRT.Status == "error" || selfRT.Status == "archived")) {
+		return false
+	}
+	unread, uErr := m.unreadWakeMessagesFor(swarmID, selfMember, selfRT.LastReadSeq)
+	if uErr != nil || len(unread) == 0 {
+		return false
+	}
+	maxSeq := unread[len(unread)-1].Seq
+	prevSeq, ok := m.tryClaimP4Wake(swarmID, selfMember.Name, maxSeq)
+	if !ok {
+		return false
+	}
+	wakePrompt, _ := formatUnreadMentionWake(selfMember.Name, unread)
+	if err := m.host.WakeSession(ctx, selfMember.SessionID, wakePrompt, nil, nil); err == nil {
+		m.clearWaiter(swarmID, selfMember.Name)
+		m.host.EmitSchedulerEvent(selfMember.SessionID, agentsvc.SchedulerEventMeta{
+			Module:      ModuleID,
+			EventKind:   "deadlock_wake",
+			Title:       fmt.Sprintf("Sleep-boundary recovery woke @%s", selfMember.Name),
+			Detail:      fmt.Sprintf("Delivered missed board message through #%d", maxSeq),
+			TargetSeq:   maxSeq,
+			CreatedAtMs: m.nowFn().UnixMilli(),
+		})
+		return true
+	}
+	m.rollbackP4Wake(swarmID, selfMember.Name, maxSeq, prevSeq)
+	return false
+}
+
+func (m *Module) tryRecoverStalledSwarmMembers(ctx context.Context, in swarmIdleRecoveryInput) bool {
+	// 1. Recoverable deadlock: wake any healthy non-killed, non-done member that has missed unread messages.
+	for _, rec := range in.members {
+		if rec.Killed || in.derivedByName[strings.ToLower(rec.Name)].DerivedStatus == StatusDone {
+			continue
+		}
+		rt := m.memberRuntimeLookup(rec)
+		if rt.Found && (rt.Status == "error" || rt.Status == "archived") {
+			continue
+		}
+		unread, err := m.unreadWakeMessagesFor(in.swarmID, rec, rt.LastReadSeq)
+		if err != nil || len(unread) == 0 {
+			continue
+		}
+		maxSeq := unread[len(unread)-1].Seq
+		prevSeq, ok := m.tryClaimP4Wake(in.swarmID, rec.Name, maxSeq)
+		if !ok {
+			continue
+		}
+		wakePrompt, _ := formatUnreadMentionWake(rec.Name, unread)
+		if err := m.host.WakeSession(ctx, rec.SessionID, wakePrompt, nil, nil); err == nil {
+			m.clearWaiter(in.swarmID, rec.Name)
+			m.host.EmitSchedulerEvent(rec.SessionID, agentsvc.SchedulerEventMeta{
+				Module:      ModuleID,
+				EventKind:   "deadlock_wake",
+				Title:       fmt.Sprintf("Deadlock recovery woke @%s", rec.Name),
+				Detail:      fmt.Sprintf("Delivered missed board message through #%d", maxSeq),
+				TargetSeq:   maxSeq,
+				CreatedAtMs: m.nowFn().UnixMilli(),
+			})
+			return true
+		}
+		m.rollbackP4Wake(in.swarmID, rec.Name, maxSeq, prevSeq)
+	}
+
+	// 2. Recoverable deadlock: all workers finished [done] without tagging @coordinator, and Coordinator is idle.
+	if in.allWorkersDone && in.coord != nil && !in.coordDone {
+		coordRT := m.memberRuntimeLookup(*in.coord)
+		if !coordRT.Found || (coordRT.Status != "error" && coordRT.Status != "archived") {
+			var maxDoneSeq int64
+			for _, w := range in.activeWorkers {
+				if ms := in.derivedByName[strings.ToLower(w.Name)]; ms.LastSeq > maxDoneSeq {
+					maxDoneSeq = ms.LastSeq
+				}
+			}
+			if maxDoneSeq > coordRT.LastReadSeq {
+				if prevSeq, ok := m.tryClaimP4Wake(in.swarmID, in.coord.Name, maxDoneSeq); ok {
+					wakePrompt := fmt.Sprintf("All Swarm workers have posted [done] (latest #%d). Review the board results and complete or conclude the Swarm.", maxDoneSeq)
+					if err := m.host.WakeSession(ctx, in.coord.SessionID, wakePrompt, nil, nil); err == nil {
+						m.clearWaiter(in.swarmID, in.coord.Name)
+						m.host.EmitSchedulerEvent(in.coord.SessionID, agentsvc.SchedulerEventMeta{
+							Module:      ModuleID,
+							EventKind:   "deadlock_wake",
+							Title:       "Deadlock recovery woke @coordinator",
+							Detail:      fmt.Sprintf("All workers completed through #%d", maxDoneSeq),
+							TargetSeq:   maxDoneSeq,
+							CreatedAtMs: m.nowFn().UnixMilli(),
+						})
+						return true
+					}
+					m.rollbackP4Wake(in.swarmID, in.coord.Name, maxDoneSeq, prevSeq)
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (m *Module) memberRuntimeLookup(rec MemberRecord) MemberRuntimeState {

@@ -273,21 +273,13 @@ func (a *app) agentCiteSelection(c *ui.Context, pv *agentPaneView) {
 	c.Invalidate()
 }
 
-func (a *app) renderCitationToolbar(
-	c *ui.Context,
-	t *ui.Theme,
-	p uiPalette,
-	tones agentTones,
-	tx locales.Messages,
-	blk *UIBlock,
-	pv *agentPaneView,
-	host ui.Element,
-) {
+func (a *app) renderCitationToolbar(c *ui.Context, host ui.Element, args citationToolbarArgs) {
+	t, p, tones, tx, blk, pv := args.t, args.p, args.tones, args.tx, args.blk, args.pv
 	if pv == nil {
 		return
 	}
 	if pv.transUI.transSelectionPopup != nil {
-		a.renderSelectionTranslationPopup(c, t, p, tones, tx, blk, pv, host)
+		a.renderSelectionTranslationPopup(c, host, selectionTranslationPopupArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv})
 	}
 	sel := citationSelectionFor(pv)
 	selText := strings.TrimSpace(pv.mdLayout.chatSelectionText)
@@ -664,17 +656,9 @@ func (a *app) citePanelSelectionToChat(c *ui.Context, targetChat *UIBlock, sel c
 	c.Invalidate()
 }
 
-func (a *app) renderPanelSelectionOverlay(
-	c *ui.Context,
-	t *ui.Theme,
-	p uiPalette,
-	tones agentTones,
-	tx locales.Messages,
-	blk *UIBlock,
-	ownerChat *UIBlock,
-	host ui.Element,
-	surfaceKey string,
-) {
+func (a *app) renderPanelSelectionOverlay(c *ui.Context, host ui.Element, args panelSelectionOverlayArgs) {
+	t, p, tones, tx, blk, ownerChat, surfaceKey :=
+		args.t, args.p, args.tones, args.tx, args.blk, args.ownerChat, args.surfaceKey
 	if a == nil || blk == nil || !host.Valid() {
 		return
 	}
@@ -693,21 +677,17 @@ func (a *app) renderPanelSelectionOverlay(
 	}
 	if st.transPopup != nil {
 		pop := st.transPopup
-		a.renderSelectionTranslationPopupWith(
-			c, t, p, tones, tx, "panel-"+hostID, pop, host,
-			func() {
-				pop.cancelStream()
-				st.transPopup = nil
-				c.Invalidate()
-			},
-			func() {
+		a.renderSelectionTranslationPopupWith(c, host, selectionTranslationPopupWithArgs{
+			t: t, p: p, tones: tones, tx: tx, keyID: "panel-" + hostID, pop: pop,
+			dismiss: func() { pop.cancelStream(); st.transPopup = nil; c.Invalidate() },
+			retry: func() {
 				targetNodeID := pop.targetNodeID
 				if targetNodeID == "" {
 					targetNodeID = a.selectionTranslationTargetNode(blk, nil, "")
 				}
 				a.startPanelSelectionTranslationForNode(targetNodeID, hostID, pop.sourceText, pop.anchor)
 			},
-		)
+		})
 	}
 	selText := strings.TrimSpace(st.text)
 	if selText == "" {

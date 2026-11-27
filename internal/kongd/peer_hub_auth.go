@@ -26,6 +26,21 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, channel, en
 	if channel == ChannelTailscale && h.server != nil {
 		tailnetDial = h.server.embeddedTailnetDialFunc()
 	}
+	directAddrs := FilterDialableIrohDirectAddrs(curRec.IrohDirectAddrs)
+	var p2pDial func(ctx context.Context) (P2PDialResult, error)
+	if channel == ChannelP2P && h.server != nil && h.server.transports.p2p != nil {
+		if irohID, _, ok := ParseP2PTarget(endpoint); ok && irohID != "" {
+			relayHint := strings.TrimSpace(curRec.IrohRelayURL)
+			p2pSvc := h.server.transports.p2p
+			p2pDial = func(dCtx context.Context) (P2PDialResult, error) {
+				return p2pSvc.DialPeer(dCtx, IrohDialOptions{
+					EndpointID:  irohID,
+					RelayURL:    relayHint,
+					DirectAddrs: directAddrs,
+				})
+			}
+		}
+	}
 	var sessCli *Client
 	cli, err := ConnectControl(ctx, ClientOptions{
 		Endpoint:        endpoint,
@@ -35,8 +50,9 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, channel, en
 		RelayURL:        curRec.RelayURL,
 		TLSFingerprint:  curRec.TLSFingerprint,
 		IrohRelayURL:    curRec.IrohRelayURL,
-		IrohDirectAddrs: FilterPublishableIrohDirectAddrs(curRec.IrohDirectAddrs),
+		IrohDirectAddrs: directAddrs,
 		TailnetDial:     tailnetDial,
+		P2PDial:         p2pDial,
 		ClientLabel:     "kongd-peer:" + h.server.hostID,
 		ClientKind:      "mesh_peer",
 		AgentIndexDelta: true,
@@ -204,4 +220,43 @@ func (h *peerHub) handlePeerAuthFailed(p *peerEntry, authErr string) {
 		}
 	}
 	h.broadcastMeshNodesChanged()
+}
+
+// NotifyPeerP2PReady wakes any disconnected peer connector whose configured P2P
+// target matches remoteEndpointID so it immediately reuses the freshly promoted
+// bidirectional QUIC connection without waiting for backoff.
+func (h *peerHub) NotifyPeerP2PReady(remoteEndpointID string) {
+	if h == nil {
+		return
+	}
+	wantID := strings.ToLower(strings.TrimSpace(remoteEndpointID))
+	if !IsIrohEndpointID(wantID) {
+		return
+	}
+	h.mu.RLock()
+	var wake []*HostConnector[*peerConnectedSession]
+	for _, p := range h.peers {
+		p.mu.RLock()
+		match := false
+		if p.caps.card != nil && strings.EqualFold(strings.TrimSpace(p.caps.card.Channels.P2P.EndpointID), wantID) {
+			match = true
+		}
+		if !match {
+			for _, ep := range p.record.Endpoints {
+				if id, _, ok := ParseP2PTarget(ep); ok && strings.EqualFold(id, wantID) {
+					match = true
+					break
+				}
+			}
+		}
+		conn := p.connector
+		p.mu.RUnlock()
+		if match && conn != nil {
+			wake = append(wake, conn)
+		}
+	}
+	h.mu.RUnlock()
+	for _, conn := range wake {
+		conn.WakeIfDisconnected()
+	}
 }

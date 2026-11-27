@@ -70,6 +70,11 @@ type ThreadReadResult struct {
 	HasMore         bool              `json:"hasMore"`
 }
 
+type threadReadIndexedMsg struct {
+	pos int
+	msg HistoricalMessage
+}
+
 // ReadThreadHistory implements T3 Code-aligned `kong_thread_read` for recovering omitted handoff
 // items by itemId/textOffset or paginating conversation history within a strict MCP response budget.
 func (s *Service) ReadThreadHistory(ctx context.Context, callerSessionID string, req ThreadReadRequest) (ThreadReadResult, error) {
@@ -98,44 +103,18 @@ func (s *Service) ReadThreadHistory(ctx context.Context, callerSessionID string,
 		return ThreadReadResult{}, err
 	}
 
-	view := strings.ToLower(strings.TrimSpace(req.View))
-	if view == "" {
-		view = "messages"
-	}
-	if view != "messages" && view != "activity" {
-		return ThreadReadResult{}, fmt.Errorf("invalid view %q: want \"messages\" or \"activity\"", req.View)
-	}
-
-	limit := req.Limit
-	if limit <= 0 {
-		limit = defaultThreadReadLimit
-	}
-	if limit > maxThreadReadLimit {
-		limit = maxThreadReadLimit
-	}
-	maxChars := req.MaxCharsPerItem
-	if maxChars <= 0 {
-		maxChars = defaultThreadReadMaxChars
-	}
-	if maxChars > maxThreadReadMaxChars {
-		maxChars = maxThreadReadMaxChars
-	}
-	textOffset := req.TextOffset
-	if textOffset < 0 {
-		textOffset = 0
+	view, limit, maxChars, textOffset, err := normalizeThreadReadQuery(req)
+	if err != nil {
+		return ThreadReadResult{}, err
 	}
 
 	allMsgs := HistoricalMessagesFromTurns(target.ID, turns)
-	type indexedMsg struct {
-		pos int
-		msg HistoricalMessage
-	}
-	filtered := make([]indexedMsg, 0, len(allMsgs))
+	filtered := make([]threadReadIndexedMsg, 0, len(allMsgs))
 	for i, m := range allMsgs {
 		if view == "messages" && !isMessageViewKind(m.Kind) {
 			continue
 		}
-		filtered = append(filtered, indexedMsg{pos: i, msg: m})
+		filtered = append(filtered, threadReadIndexedMsg{pos: i, msg: m})
 	}
 
 	summary := ThreadReadSummary{
@@ -151,55 +130,107 @@ func (s *Service) ReadThreadHistory(ctx context.Context, callerSessionID string,
 	}
 
 	// Direct itemId lookup (used to recover omitted handoff items or page long text with textOffset).
-	wantItemID := strings.TrimSpace(req.ItemID)
-	if wantItemID != "" {
-		var matched *indexedMsg
-		for i := range filtered {
-			if filtered[i].msg.ItemID == wantItemID {
-				matched = &filtered[i]
+	if wantItemID := strings.TrimSpace(req.ItemID); wantItemID != "" {
+		return lookupThreadReadItemByID(wantItemID, view, allMsgs, filtered, summary, textOffset, maxChars), nil
+	}
+
+	candidates, newestFirst, hasEarlier, hasMore := selectThreadReadCandidates(len(allMsgs), filtered, limit, req.BeforePosition, req.AfterPosition)
+	selected, hasEarlier, hasMore := packThreadReadItemsWithinBudget(candidates, summary, maxChars, newestFirst, hasEarlier, hasMore)
+
+	var nextPos, earlierPos *int
+	if len(selected) > 0 {
+		last := selected[len(selected)-1].Position
+		nextPos = &last
+		if hasEarlier {
+			first := selected[0].Position
+			earlierPos = &first
+		}
+	}
+
+	return ThreadReadResult{
+		Thread:          summary,
+		Items:           selected,
+		NextPosition:    nextPos,
+		EarlierPosition: earlierPos,
+		HasMore:         hasMore,
+	}, nil
+}
+
+func normalizeThreadReadQuery(req ThreadReadRequest) (view string, limit, maxChars, textOffset int, err error) {
+	view = strings.ToLower(strings.TrimSpace(req.View))
+	if view == "" {
+		view = "messages"
+	}
+	if view != "messages" && view != "activity" {
+		return "", 0, 0, 0, fmt.Errorf("invalid view %q: want \"messages\" or \"activity\"", req.View)
+	}
+	limit = req.Limit
+	if limit <= 0 {
+		limit = defaultThreadReadLimit
+	}
+	if limit > maxThreadReadLimit {
+		limit = maxThreadReadLimit
+	}
+	maxChars = req.MaxCharsPerItem
+	if maxChars <= 0 {
+		maxChars = defaultThreadReadMaxChars
+	}
+	if maxChars > maxThreadReadMaxChars {
+		maxChars = maxThreadReadMaxChars
+	}
+	textOffset = req.TextOffset
+	if textOffset < 0 {
+		textOffset = 0
+	}
+	return view, limit, maxChars, textOffset, nil
+}
+
+func lookupThreadReadItemByID(wantItemID, view string, allMsgs []HistoricalMessage, filtered []threadReadIndexedMsg, summary ThreadReadSummary, textOffset, maxChars int) ThreadReadResult {
+	var matched *threadReadIndexedMsg
+	for i := range filtered {
+		if filtered[i].msg.ItemID == wantItemID {
+			matched = &filtered[i]
+			break
+		}
+	}
+	// Fallback: if caller queried view="messages" for an activity itemId, search full activity list.
+	if matched == nil && view == "messages" {
+		for i, m := range allMsgs {
+			if m.ItemID == wantItemID {
+				matched = &threadReadIndexedMsg{pos: i, msg: m}
 				break
 			}
 		}
-		// Fallback: if caller queried view="messages" for an activity itemId, search full activity list.
-		if matched == nil && view == "messages" {
-			for i, m := range allMsgs {
-				if m.ItemID == wantItemID {
-					matched = &indexedMsg{pos: i, msg: m}
-					break
-				}
-			}
-		}
-		if matched == nil {
-			return ThreadReadResult{
-				Thread: summary,
-				Items:  []ThreadReadItem{},
-			}, nil
-		}
-		item := buildThreadReadItem(matched.pos, matched.msg, textOffset, maxChars)
-		pos := matched.pos
-		return ThreadReadResult{
-			Thread:       summary,
-			Items:        []ThreadReadItem{item},
-			NextPosition: &pos,
-			HasMore:      false,
-		}, nil
 	}
+	if matched == nil {
+		return ThreadReadResult{
+			Thread: summary,
+			Items:  []ThreadReadItem{},
+		}
+	}
+	item := buildThreadReadItem(matched.pos, matched.msg, textOffset, maxChars)
+	pos := matched.pos
+	return ThreadReadResult{
+		Thread:       summary,
+		Items:        []ThreadReadItem{item},
+		NextPosition: &pos,
+		HasMore:      false,
+	}
+}
 
+func selectThreadReadCandidates(totalMsgs int, filtered []threadReadIndexedMsg, limit int, beforePos, afterPos *int) (candidates []threadReadIndexedMsg, newestFirst, hasEarlier, hasMore bool) {
 	// Positional pagination aligned with T3 Code:
 	// - newestFirst when beforePosition is set OR neither cursor is provided.
 	// - oldestFirst when afterPosition is set (e.g. afterPosition=-1 to start from position 0).
-	newestFirst := req.BeforePosition != nil || req.AfterPosition == nil
-
-	var candidates []indexedMsg
-	var hasEarlier, hasMore bool
+	newestFirst = beforePos != nil || afterPos == nil
 	if newestFirst {
-		upper := len(allMsgs)
-		if req.BeforePosition != nil && *req.BeforePosition < upper {
-			upper = *req.BeforePosition
+		upper := totalMsgs
+		if beforePos != nil && *beforePos < upper {
+			upper = *beforePos
 		}
 		lower := -1
-		if req.AfterPosition != nil {
-			lower = *req.AfterPosition
+		if afterPos != nil {
+			lower = *afterPos
 		}
 		for _, entry := range filtered {
 			if entry.pos > lower && entry.pos < upper {
@@ -218,27 +249,31 @@ func (s *Service) ReadThreadHistory(ctx context.Context, callerSessionID string,
 				}
 			}
 		}
-	} else {
-		lower := *req.AfterPosition
+		return candidates, true, hasEarlier, false
+	}
+
+	lower := *afterPos
+	for _, entry := range filtered {
+		if entry.pos > lower {
+			candidates = append(candidates, entry)
+		}
+	}
+	if len(candidates) > limit {
+		hasMore = true
+		candidates = candidates[:limit]
+	}
+	if len(candidates) > 0 {
 		for _, entry := range filtered {
-			if entry.pos > lower {
-				candidates = append(candidates, entry)
-			}
-		}
-		if len(candidates) > limit {
-			hasMore = true
-			candidates = candidates[:limit]
-		}
-		if len(candidates) > 0 {
-			for _, entry := range filtered {
-				if entry.pos < candidates[0].pos {
-					hasEarlier = true
-					break
-				}
+			if entry.pos < candidates[0].pos {
+				hasEarlier = true
+				break
 			}
 		}
 	}
+	return candidates, false, hasEarlier, hasMore
+}
 
+func packThreadReadItemsWithinBudget(candidates []threadReadIndexedMsg, summary ThreadReadSummary, maxChars int, newestFirst, hasEarlier, hasMore bool) ([]ThreadReadItem, bool, bool) {
 	// Enforce hard MCP response byte budget (matching T3 Code timelineItemsWithinBudget).
 	baseCost := jsonByteLength(ThreadReadResult{Thread: summary, Items: []ThreadReadItem{}}) + threadReadResponseOverheadPad
 	budget := maxThreadReadResponseBytes - baseCost
@@ -264,37 +299,21 @@ func (s *Service) ReadThreadHistory(ctx context.Context, callerSessionID string,
 		for i := len(rev) - 1; i >= 0; i-- {
 			selected = append(selected, rev[i])
 		}
-	} else {
-		used := 0
-		for _, cand := range candidates {
-			item := buildThreadReadItem(cand.pos, cand.msg, 0, maxChars)
-			cost := jsonByteLength(item) + 4
-			if len(selected) > 0 && used+cost > budget {
-				hasMore = true
-				break
-			}
-			selected = append(selected, item)
-			used += cost
-		}
+		return selected, hasEarlier, hasMore
 	}
 
-	var nextPos, earlierPos *int
-	if len(selected) > 0 {
-		last := selected[len(selected)-1].Position
-		nextPos = &last
-		if hasEarlier {
-			first := selected[0].Position
-			earlierPos = &first
+	used := 0
+	for _, cand := range candidates {
+		item := buildThreadReadItem(cand.pos, cand.msg, 0, maxChars)
+		cost := jsonByteLength(item) + 4
+		if len(selected) > 0 && used+cost > budget {
+			hasMore = true
+			break
 		}
+		selected = append(selected, item)
+		used += cost
 	}
-
-	return ThreadReadResult{
-		Thread:          summary,
-		Items:           selected,
-		NextPosition:    nextPos,
-		EarlierPosition: earlierPos,
-		HasMore:         hasMore,
-	}, nil
+	return selected, hasEarlier, hasMore
 }
 
 func isMessageViewKind(kind string) bool {

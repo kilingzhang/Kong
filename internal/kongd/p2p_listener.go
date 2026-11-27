@@ -86,8 +86,10 @@ type p2pListenerService struct {
 
 	// Iroh hybrid P2P endpoint (Ed25519-authenticated QUIC + instant relay + automatic UDP hole punching).
 	irohEP                   irohp2p.Endpoint
+	irohCtx                  context.Context
 	irohCancel               context.CancelFunc
 	irohInfo                 irohp2p.EndpointInfo
+	irohPool                 *irohConnPool
 	irohCustomRelayURL       string
 	irohActiveProxyURL       string
 	irohDisableDiscovery     bool
@@ -255,12 +257,14 @@ func (p *p2pListenerService) ensureIrohWithProxyLocked(customRelayURL string, di
 
 	acceptCtx, acceptCancel := context.WithCancel(context.Background())
 	streamLn := newStreamListener(&net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	pool := newIrohConnPool(info.EndpointID)
 	httpSrv := &http.Server{
 		Handler:           p.owner.remoteServeHandler(p.owner.authorizeP2PRequest),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			if sc, ok := c.(*irohStreamConn); ok {
+				ctx = withIrohStreamConn(ctx, sc)
 				if sc.hub != nil {
 					ctx = withIrohDatagramHub(ctx, sc.hub)
 				}
@@ -275,8 +279,10 @@ func (p *p2pListenerService) ensureIrohWithProxyLocked(customRelayURL string, di
 	}
 
 	p.irohEP = ep
+	p.irohCtx = acceptCtx
 	p.irohCancel = acceptCancel
 	p.irohInfo = info
+	p.irohPool = pool
 	p.irohCustomRelayURL = trimmedRelay
 	p.irohActiveProxyURL = chosenProxy
 	p.irohDisableDiscovery = disablePublicDiscovery
@@ -347,6 +353,19 @@ func (p *p2pListenerService) acceptIrohLoop(ctx context.Context, ep irohp2p.Endp
 		case sem <- struct{}{}:
 		default:
 			_ = conn.Close()
+			continue
+		}
+		p.mu.Lock()
+		pool := p.irohPool
+		p.mu.Unlock()
+		if pool != nil {
+			ci, _ := conn.Info()
+			entry := pool.TrackInbound(conn, ci.RemoteID)
+			if entry == nil {
+				<-sem
+				continue
+			}
+			go pool.serveEntry(ctx, entry, streamLn, func() { <-sem })
 			continue
 		}
 		go func(c irohp2p.Conn) {
@@ -531,11 +550,65 @@ func (p *p2pListenerService) Probe(ctx context.Context, force bool) p2p.ProbeRes
 	return res
 }
 
+// DialPeer connects to a remote Kong mesh peer over this server's persistent
+// Iroh listening endpoint and bidirectional connection pool, reusing an existing
+// inbound or outbound QUIC connection to opts.EndpointID when available. When
+// this server's P2P listener is disabled, it falls back to the one-way shared
+// client Iroh endpoint.
+func (p *p2pListenerService) DialPeer(ctx context.Context, opts IrohDialOptions) (P2PDialResult, error) {
+	if p == nil {
+		return DialIrohP2P(ctx, nil, opts)
+	}
+	p.mu.Lock()
+	ep := p.irohEP
+	pool := p.irohPool
+	streamLn := p.irohStreamLn
+	acceptCtx := p.irohCtx
+	closed := p.closed
+	p.mu.Unlock()
+	if closed || ep == nil || pool == nil || streamLn == nil {
+		return DialIrohP2P(ctx, nil, opts)
+	}
+	return pool.DialOrReuse(ctx, ep, acceptCtx, streamLn, opts)
+}
+
+// PromoteInboundPeer promotes an authenticated inbound mesh_peer connection
+// into this server's bidirectional connection pool so outbound PeerHub dials
+// reuse the same QUIC connection instead of opening a second reverse tunnel.
+func (p *p2pListenerService) PromoteInboundPeer(ctx context.Context) (remoteID string, promoted bool) {
+	if p == nil {
+		return "", false
+	}
+	sc := irohStreamConnFromContext(ctx)
+	if sc == nil {
+		return "", false
+	}
+	entry, ok := sc.pooled.(*pooledIrohConn)
+	if !ok || entry == nil || entry.pool == nil {
+		return "", false
+	}
+	p.mu.Lock()
+	activePool := p.irohPool
+	p.mu.Unlock()
+	if activePool == nil || entry.pool != activePool {
+		return "", false
+	}
+	if activePool.PromoteInbound(entry) {
+		return entry.remoteID, true
+	}
+	return entry.remoteID, false
+}
+
 func (p *p2pListenerService) stopLocked() {
+	if p.irohPool != nil {
+		p.irohPool.CloseAll()
+		p.irohPool = nil
+	}
 	if p.irohCancel != nil {
 		p.irohCancel()
 		p.irohCancel = nil
 	}
+	p.irohCtx = nil
 	if p.irohHTTP != nil {
 		_ = p.irohHTTP.Close()
 		p.irohHTTP = nil

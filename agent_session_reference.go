@@ -42,6 +42,178 @@ func newAgentSessionReference(sess agentsvc.Session, project string) agentSessio
 	}
 }
 
+func matchesHostID(target string, candidates ...string) bool {
+	t := strings.TrimSpace(target)
+	if t == "" {
+		return false
+	}
+	for _, c := range candidates {
+		if trimmed := strings.TrimSpace(c); trimmed != "" && strings.EqualFold(trimmed, t) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) sessionReferenceHostID(serverID string) string {
+	if a == nil {
+		return ""
+	}
+	sid := normalizeServerID(serverID)
+	if sid == localServerID {
+		if hid := strings.TrimSpace(a.server.status.HostID); hid != "" {
+			return hid
+		}
+		if gw := a.gateway(); gw != nil {
+			if hid := strings.TrimSpace(gw.HostID()); hid != "" {
+				return hid
+			}
+		}
+		a.gw.mu.RLock()
+		defer a.gw.mu.RUnlock()
+		for _, st := range a.gw.nodes {
+			if st != nil && st.Summary.IsIngress {
+				if hid := firstNonEmptyString(st.Summary.HostID, st.status.HostID, st.record.HostID); hid != "" {
+					return hid
+				}
+			}
+		}
+		return ""
+	}
+	a.gw.mu.RLock()
+	defer a.gw.mu.RUnlock()
+	if st := a.gw.nodes[sid]; st != nil {
+		if hid := firstNonEmptyString(st.Summary.HostID, st.status.HostID, st.record.HostID); hid != "" {
+			return hid
+		}
+	}
+	for _, h := range a.gw.hosts {
+		if h.ID == sid || matchesHostID(sid, h.HostID) {
+			if hid := strings.TrimSpace(h.HostID); hid != "" {
+				return hid
+			}
+		}
+	}
+	for _, st := range a.gw.nodes {
+		if st != nil && matchesHostID(sid, st.Summary.HostID, st.status.HostID, st.record.HostID) {
+			return firstNonEmptyString(st.Summary.HostID, st.status.HostID, st.record.HostID)
+		}
+	}
+	return ""
+}
+
+func (a *app) buildAgentSessionReference(sess agentsvc.Session, project string) agentSessionReference {
+	ref := newAgentSessionReference(sess, project)
+	if hostID := a.sessionReferenceHostID(ref.ServerID); hostID != "" {
+		ref.ServerID = hostID
+	}
+	return ref
+}
+
+func (a *app) canonicalizeSessionReferences(text string) string {
+	if a == nil || !strings.Contains(text, sessionReferenceOpen) {
+		return text
+	}
+	matches := sessionReferencePattern.FindAllStringSubmatchIndex(text, -1)
+	if len(matches) == 0 {
+		return text
+	}
+	var out strings.Builder
+	cursor := 0
+	changed := false
+	for _, match := range matches {
+		var ref agentSessionReference
+		if err := json.Unmarshal([]byte(text[match[2]:match[3]]), &ref); err != nil ||
+			ref.SessionID == "" || ref.AgentType == "" || ref.ServerID == "" {
+			continue
+		}
+		hostID := a.sessionReferenceHostID(ref.ServerID)
+		if hostID == "" || strings.EqualFold(hostID, ref.ServerID) {
+			continue
+		}
+		if !changed {
+			out.Grow(len(text))
+			changed = true
+		}
+		ref.ServerID = hostID
+		out.WriteString(text[cursor:match[0]])
+		out.WriteString(ref.promptText())
+		cursor = match[1]
+	}
+	if !changed {
+		return text
+	}
+	out.WriteString(text[cursor:])
+	return out.String()
+}
+
+func (a *app) resolveSessionReferenceServerID(serverID string) string {
+	raw := strings.TrimSpace(serverID)
+	if raw == "" || strings.EqualFold(raw, localServerID) {
+		return localServerID
+	}
+	if a == nil {
+		return normalizeServerID(raw)
+	}
+	if localHID := a.sessionReferenceHostID(localServerID); localHID != "" && strings.EqualFold(localHID, raw) {
+		return localServerID
+	}
+	a.gw.mu.RLock()
+	defer a.gw.mu.RUnlock()
+	if st := a.gw.nodes[raw]; st != nil {
+		if st.Summary.IsIngress {
+			return localServerID
+		}
+		return raw
+	}
+	bestID := ""
+	bestOnline := false
+	for sid, st := range a.gw.nodes {
+		if st == nil || !matchesHostID(raw, st.Summary.HostID, st.status.HostID, st.record.HostID) {
+			continue
+		}
+		if st.Summary.IsIngress {
+			return localServerID
+		}
+		online := st.connected || st.inMesh
+		if bestID == "" || (online && !bestOnline) || (online == bestOnline && sid < bestID) {
+			bestID = sid
+			bestOnline = online
+		}
+	}
+	if bestID != "" {
+		return normalizeServerID(bestID)
+	}
+	for _, h := range a.gw.hosts {
+		if h.ID == raw || matchesHostID(raw, h.HostID) {
+			return normalizeServerID(h.ID)
+		}
+	}
+	return normalizeServerID(raw)
+}
+
+func (a *app) resolveAgentSessionReferenceTarget(ref *agentSessionReference) string {
+	if ref == nil {
+		return ""
+	}
+	resolvedSID := a.resolveSessionReferenceServerID(ref.ServerID)
+	id := qualifyServerEntityID(resolvedSID, ref.SessionID)
+	if a != nil {
+		if _, ok := a.agentFindSession(id); ok {
+			return id
+		}
+		// Legacy prompts created before canonical HostIDs carried relative "local".
+		if strings.EqualFold(strings.TrimSpace(ref.ServerID), localServerID) {
+			for _, s := range a.agent.index.Sessions {
+				if _, rawID := splitServerEntityID(s.ID); rawID == ref.SessionID {
+					return s.ID
+				}
+			}
+		}
+	}
+	return id
+}
+
 func (ref agentSessionReference) promptText() string {
 	data, _ := json.Marshal(ref) // All fields are strings.
 	// Prevent the assistant-quote parser from interpreting a link in a title.
@@ -111,7 +283,7 @@ func (ref agentSessionReference) displayTitle(tx locales.Messages) string {
 }
 
 func (a *app) configureAgentSessionReferenceLink(link ui.Element, ref *agentSessionReference, label string) {
-	id := qualifyServerEntityID(ref.ServerID, ref.SessionID)
+	id := a.resolveAgentSessionReferenceTarget(ref)
 	details := label + "\n" + id
 	if ref.ThreadID != "" && ref.ThreadID != ref.SessionID {
 		details += "\n" + ref.ThreadID

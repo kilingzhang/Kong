@@ -505,8 +505,8 @@ func LoadEffectiveHostRecords(stateDir string, includeSecrets bool) ([]HostRecor
 	return out.Hosts, nil
 }
 
-// LookupHostRecord finds a configured remote host by ID or case-insensitive
-// label in <StateDir>/kong.db. Explicit URL selectors and
+// LookupHostRecord finds a configured remote host by ID, HostID, or
+// case-insensitive label in <StateDir>/kong.db. Explicit URL selectors and
 // "local" return found=false without error.
 func LookupHostRecord(stateDir, selector string) (HostRecord, bool, error) {
 	selector = strings.TrimSpace(selector)
@@ -531,7 +531,8 @@ func LookupHostRecord(stateDir, selector string) (HostRecord, bool, error) {
 		return HostRecord{}, false, err
 	}
 	for _, h := range out.Hosts {
-		if h.ID == selector || strings.EqualFold(h.Label, selector) {
+		if h.ID == selector || strings.EqualFold(h.Label, selector) ||
+			(strings.TrimSpace(h.HostID) != "" && strings.EqualFold(strings.TrimSpace(h.HostID), selector)) {
 			return h, true, nil
 		}
 	}
@@ -550,7 +551,7 @@ type HostCandidate struct {
 	IrohDirectAddrs []string
 }
 
-// ResolveHostCandidates resolves a CLI `-S <label|endpoint>` or `KONG_SERVER` selector
+// ResolveHostCandidates resolves a CLI `-S <label|host_id|endpoint>` or `KONG_SERVER` selector
 // into an ordered list of candidate endpoints (preferred transport first) so CLI commands
 // can automatically fall back from unreachable LAN endpoints to P2P/Tailscale/Relay/SSH.
 func ResolveHostCandidates(stateDir, selector string) ([]HostCandidate, error) {

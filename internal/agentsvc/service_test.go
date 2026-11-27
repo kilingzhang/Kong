@@ -2211,15 +2211,15 @@ func TestServiceSetSessionUnreadLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Mark read session unread preserves UpdatedAt and persists across Store reload.
+	// 1. Mark read session unread preserves UpdatedAt, clears matching AckedUnreadKey, and persists across Store reload.
 	marked, _, err := svc.SetSessionUnread(sess.ID, true)
 	if err != nil {
 		svc.Close()
 		t.Fatal(err)
 	}
-	if !marked.HasUnread || marked.ManualUnreadAt == 0 || !marked.IsManuallyUnread() || marked.UpdatedAt != oldUpdatedAt {
+	if !marked.HasUnread || marked.AckedUnreadKey != "" || marked.UpdatedAt != oldUpdatedAt {
 		svc.Close()
-		t.Fatalf("unexpected manual unread session: %+v (want UpdatedAt=%d)", marked, oldUpdatedAt)
+		t.Fatalf("unexpected unread session: %+v (want UpdatedAt=%d)", marked, oldUpdatedAt)
 	}
 	if err := svc.Close(); err != nil {
 		t.Fatal(err)
@@ -2239,17 +2239,17 @@ func TestServiceSetSessionUnreadLifecycle(t *testing.T) {
 	defer svc2.Close()
 
 	reloaded, _, ok := svc2.FindSession(sess.ID)
-	if !ok || !reloaded.HasUnread || reloaded.ManualUnreadAt == 0 || !reloaded.IsManuallyUnread() {
-		t.Fatalf("expected manual unread state to survive store reload, got ok=%v sess=%+v", ok, reloaded)
+	if !ok || !reloaded.HasUnread {
+		t.Fatalf("expected unread state to survive store reload, got ok=%v sess=%+v", ok, reloaded)
 	}
 
-	// 2. Mark unread session read clears HasUnread & ManualUnreadAt and keeps AckedUnreadKey.
+	// 2. Mark unread session read clears HasUnread and restores AckedUnreadKey from LastUnreadKey.
 	cleared, _, err := svc2.SetSessionUnread(sess.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cleared.HasUnread || cleared.ManualUnreadAt != 0 || cleared.IsManuallyUnread() || cleared.AckedUnreadKey != "turn:old" {
-		t.Fatalf("expected SetSessionUnread(false) to clear unread and keep AckedUnreadKey, got %+v", cleared)
+	if cleared.HasUnread || cleared.AckedUnreadKey != "turn:old" {
+		t.Fatalf("expected SetSessionUnread(false) to clear unread and ack LastUnreadKey, got %+v", cleared)
 	}
 	if _, _, err := svc2.SetSessionUnread(sess.ID, true); err != nil {
 		t.Fatal(err)
@@ -2258,11 +2258,11 @@ func TestServiceSetSessionUnreadLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cleared2.HasUnread || cleared2.ManualUnreadAt != 0 || cleared2.AckedUnreadKey != "turn:old" {
-		t.Fatalf("expected MarkSessionRead to clear manual unread, got %+v", cleared2)
+	if cleared2.HasUnread || cleared2.AckedUnreadKey != "turn:old" {
+		t.Fatalf("expected MarkSessionRead to clear unread, got %+v", cleared2)
 	}
 
-	// 3. Settling clears manual unread; marking a settled session unread reopens it while keeping UpdatedAt.
+	// 3. Settling clears unread; marking a settled session unread reopens it while keeping UpdatedAt.
 	if _, _, err := svc2.SetSessionUnread(sess.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -2270,35 +2270,36 @@ func TestServiceSetSessionUnreadLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settled.SettledAt == nil || settled.HasUnread || settled.ManualUnreadAt != 0 {
-		t.Fatalf("expected SetSessionSettled to clear manual unread, got %+v", settled)
+	if settled.SettledAt == nil || settled.HasUnread {
+		t.Fatalf("expected SetSessionSettled to clear unread, got %+v", settled)
 	}
 	settledUpdatedAt := settled.UpdatedAt
 	reopened, _, err := svc2.SetSessionUnread(sess.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reopened.SettledAt != nil || !reopened.HasUnread || reopened.ManualUnreadAt == 0 || reopened.UpdatedAt != settledUpdatedAt {
+	if reopened.SettledAt != nil || !reopened.HasUnread || reopened.UpdatedAt != settledUpdatedAt {
 		t.Fatalf("expected SetSessionUnread(true) on settled session to reopen without touching UpdatedAt, got %+v", reopened)
 	}
 
-	// 4. Starting a turn marks session running and clears manual unread; marking a running session unread is a no-op.
+	// 4. Starting a turn marks session running and clears unread; marking a running session unread is a no-op.
 	running, _, err := svc2.StartTurn(context.Background(), sess.ID, "work", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if running.Status != "running" || running.HasUnread || running.ManualUnreadAt != 0 {
-		t.Fatalf("expected StartTurn to clear manual unread, got %+v", running)
+	if running.Status != "running" || running.HasUnread {
+		t.Fatalf("expected StartTurn to clear unread, got %+v", running)
 	}
 	stillRunning, _, err := svc2.SetSessionUnread(sess.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stillRunning.HasUnread || stillRunning.ManualUnreadAt != 0 {
+	if stillRunning.HasUnread {
 		t.Fatalf("expected SetSessionUnread(true) on running session to be a no-op, got %+v", stillRunning)
 	}
 
-	// Complete the turn, mark read, then verify stale thread/readState/changed does not clear manual unread.
+	// Complete the turn, mark read, mark unread again -> re-broadcasting the same firstUnread keeps HasUnread=true;
+	// marking read again re-acks it so another re-broadcast keeps HasUnread=false.
 	tr.emitNotify(context.Background(), "turn/completed", map[string]any{
 		"threadId": "thr-unread",
 		"turn":     map[string]any{"id": "turn-unread-run", "status": "completed", "items": []any{}},
@@ -2314,48 +2315,39 @@ func TestServiceSetSessionUnreadLifecycle(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if _, _, err := svc2.MarkSessionRead(sess.ID); err != nil {
-		t.Fatal(err)
+	readAfterTurn, _, err := svc2.MarkSessionRead(sess.ID)
+	if err != nil || readAfterTurn.HasUnread || readAfterTurn.AckedUnreadKey != "turn:turn-unread-run" {
+		t.Fatalf("expected MarkSessionRead after turn to ack turn-unread-run, got %+v err=%v", readAfterTurn, err)
 	}
-	if _, _, err := svc2.SetSessionUnread(sess.ID, true); err != nil {
-		t.Fatal(err)
+	reUnread, _, err := svc2.SetSessionUnread(sess.ID, true)
+	if err != nil || !reUnread.HasUnread || reUnread.AckedUnreadKey != "" {
+		t.Fatalf("expected SetSessionUnread(true) to un-ack turn-unread-run, got %+v err=%v", reUnread, err)
 	}
 	tr.emitNotify(context.Background(), "thread/readState/changed", map[string]any{
 		"threadId": "thr-unread",
 		"readState": map[string]any{
-			"revision":    "r-acked",
+			"revision":    "r-rebroadcast-unread",
 			"firstUnread": map[string]any{"type": "turn", "turnId": "turn-unread-run"},
 		},
 	})
 	time.Sleep(30 * time.Millisecond)
-	if cur, _, ok := svc2.FindSession(sess.ID); !ok || !cur.HasUnread || !cur.IsManuallyUnread() {
-		t.Fatalf("expected acked thread/readState/changed to preserve manual unread, got %+v", cur)
+	if cur, _, ok := svc2.FindSession(sess.ID); !ok || !cur.HasUnread {
+		t.Fatalf("expected thread/readState/changed for un-acked turn to keep HasUnread=true, got %+v", cur)
 	}
-	tr.emitNotify(context.Background(), "thread/readState/changed", map[string]any{
-		"threadId":  "thr-unread",
-		"readState": map[string]any{"revision": "r-empty"},
-	})
-	time.Sleep(30 * time.Millisecond)
-	if cur, _, ok := svc2.FindSession(sess.ID); !ok || !cur.HasUnread || !cur.IsManuallyUnread() {
-		t.Fatalf("expected empty thread/readState/changed to preserve manual unread, got %+v", cur)
-	}
-	if _, _, _, err := svc2.store.UpdateSessionAny(sess.ID, false, func(st *Session) bool {
-		st.AckedUnreadKey = "turn:turn-stale-ack"
-		return true
-	}); err != nil {
-		t.Fatal(err)
+	reAcked, _, err := svc2.MarkSessionRead(sess.ID)
+	if err != nil || reAcked.HasUnread || reAcked.AckedUnreadKey != "turn:turn-unread-run" {
+		t.Fatalf("expected second MarkSessionRead to re-ack turn-unread-run, got %+v err=%v", reAcked, err)
 	}
 	tr.emitNotify(context.Background(), "thread/readState/changed", map[string]any{
 		"threadId": "thr-unread",
 		"readState": map[string]any{
-			"revision":    "r-stale-ack",
-			"firstUnread": map[string]any{"type": "turn", "turnId": "turn-stale-ack"},
+			"revision":    "r-rebroadcast-read",
+			"firstUnread": map[string]any{"type": "turn", "turnId": "turn-unread-run"},
 		},
 	})
 	time.Sleep(30 * time.Millisecond)
-	cur, _, ok := svc2.FindSession(sess.ID)
-	if !ok || !cur.HasUnread || !cur.IsManuallyUnread() {
-		t.Fatalf("expected stale thread/readState/changed to preserve manual unread, got %+v", cur)
+	if cur, _, ok := svc2.FindSession(sess.ID); !ok || cur.HasUnread {
+		t.Fatalf("expected re-broadcast after MarkSessionRead to keep HasUnread=false, got %+v", cur)
 	}
 
 	// 5. Archived session returns ErrSessionNotFound on SetSessionUnread(true).

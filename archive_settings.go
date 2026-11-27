@@ -450,7 +450,7 @@ func (a *app) archiveSettingsGroupVirtual(c *ui.Context, args archiveSettingsGro
 	t := c.Theme()
 	ui.Row(c.Key("archive-settings-project-"+group.key)).FillWidth().MinHeight(30).Gap(8).
 		AlignItems(ui.Center).Padding(0, 0, 8, 0).Children(func() {
-		renderProjectMonogram(c, t.Dark, p, group.name, 20, 5, 9, false)
+		renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: group.name, size: 20, radius: 5, fontSize: 9})
 		ui.Text(c, group.name).FontSize(13).FontWeight(600).TextColor(p.Text).
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		ui.Text(c, tx.ArchiveThreadCount(len(group.sessions))).FontSize(11).TextColor(p.Muted).Shrink(0)
@@ -767,8 +767,8 @@ func (a *app) archiveDeleteConfirmation(c *ui.Context, p uiPalette) {
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 360)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, "archive-delete-confirm", sheet, &s.archiveFilter.archiveDeleteOpen, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 10, topPad: 18, horizPad: 18, bottomPad: 18})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "archive-delete-confirm", sheet: sheet, open: &s.archiveFilter.archiveDeleteOpen, onDismiss: cancel, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		btnH := a.touchControlSize(c, 30)

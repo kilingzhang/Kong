@@ -462,8 +462,6 @@ func (s *Service) UpsertScheduledTask(ctx context.Context, input ScheduledTaskUp
 	}
 
 	now := s.currentTime()
-	nowISO := FormatScheduledISO(now)
-
 	taskID := strings.TrimSpace(input.ID)
 	if taskID == "" {
 		if cmdID := strings.TrimSpace(input.CommandID); cmdID != "" {
@@ -473,19 +471,113 @@ func (s *Service) UpsertScheduledTask(ctx context.Context, input ScheduledTaskUp
 		}
 	}
 
+	out, err := s.applyScheduledTaskUpsertLocked(now, scheduledTaskBuildOpts{
+		taskID:    taskID,
+		title:     title,
+		prompt:    prompt,
+		projectID: projectID,
+		input:     input,
+	})
+	if err != nil {
+		return ScheduledTask{}, err
+	}
+
+	s.notifyScheduledTasksChanged()
+	return out, nil
+}
+
+type scheduledTaskBuildOpts struct {
+	taskID     string
+	title      string
+	prompt     string
+	projectID  string
+	threadMode string
+	sessionID  string
+	nowISO     string
+	nextRunISO string
+	schedule   ScheduledTaskSchedule
+	ws         ScheduledTaskWorkspaceStrategy
+	input      ScheduledTaskUpsertInput
+	existing   *ScheduledTask
+}
+
+func (s *Service) applyScheduledTaskUpsertLocked(now time.Time, opts scheduledTaskBuildOpts) (ScheduledTask, error) {
 	m := s.schedTasks
 	m.mu.Lock()
-	existingRec := m.tasks[taskID]
+	defer m.mu.Unlock()
+
+	existingRec := m.tasks[opts.taskID]
 	var existing *ScheduledTask
 	if existingRec != nil {
 		cp := existingRec.Task.Clone()
 		existing = &cp
 	}
-	if input.RequireExisting && existing == nil {
-		m.mu.Unlock()
+	if opts.input.RequireExisting && existing == nil {
 		return ScheduledTask{}, ErrScheduledTaskNotFound
 	}
 
+	threadMode, sessionID, err := s.resolveScheduledTaskUpsertBindingLocked(opts.projectID, opts.input, existing)
+	if err != nil {
+		return ScheduledTask{}, err
+	}
+
+	// Validate and normalize schedule.
+	schedule, webhookToken, webhookSecret, err := buildScheduleForUpsert(opts.input.Schedule, existingRec)
+	if err != nil {
+		return ScheduledTask{}, err
+	}
+
+	scheduleUnchanged := existing != nil && existing.Enabled == opts.input.Enabled && IsSameSchedule(existing.Schedule, schedule)
+	if !scheduleUnchanged && opts.input.Enabled && schedule.Type == ScheduleTypeOnce {
+		if NextScheduledRunAt(schedule, now) == nil {
+			return ScheduledTask{}, errors.New("the run time has passed; pick a time in the future")
+		}
+	}
+
+	ws := NormalizeScheduledTaskWorkspaceStrategy(opts.input.WorkspaceStrategy)
+	if ws.Type == ScheduledWorkspaceWorktree && s.isNonGitOrSystemProject(opts.projectID) {
+		ws = ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceRoot}
+	}
+	if ws.Type == ScheduledWorkspaceExistingWorktree && strings.TrimSpace(ws.WorktreePath) == "" {
+		return ScheduledTask{}, errors.New("checkout path is required for existing_worktree workspace strategy")
+	}
+
+	var nextRunISO string
+	if scheduleUnchanged {
+		nextRunISO = existing.NextRunAt
+	} else if opts.input.Enabled {
+		if next := NextScheduledRunAt(schedule, now); next != nil {
+			nextRunISO = FormatScheduledISO(*next)
+		}
+	}
+
+	opts.threadMode = threadMode
+	opts.sessionID = sessionID
+	opts.nowISO = FormatScheduledISO(now)
+	opts.nextRunISO = nextRunISO
+	opts.schedule = schedule
+	opts.ws = ws
+	opts.existing = existing
+
+	rec := &persistedScheduledTaskRecord{
+		Task:          buildScheduledTaskFromUpsert(opts),
+		WebhookToken:  webhookToken,
+		WebhookSecret: webhookSecret,
+	}
+	prevRec := m.tasks[opts.taskID]
+	m.tasks[opts.taskID] = rec
+	if err := s.saveScheduledTasksLocked(); err != nil {
+		if prevRec != nil {
+			m.tasks[opts.taskID] = prevRec
+		} else {
+			delete(m.tasks, opts.taskID)
+		}
+		return ScheduledTask{}, err
+	}
+	return s.decorateTaskLocked(rec), nil
+}
+
+func (s *Service) resolveScheduledTaskUpsertBindingLocked(projectID string, input ScheduledTaskUpsertInput, existing *ScheduledTask) (string, string, error) {
 	// Resolve thread mode and bound session.
 	threadMode := strings.TrimSpace(input.ThreadMode)
 	if threadMode == "" {
@@ -498,8 +590,7 @@ func (s *Service) UpsertScheduledTask(ctx context.Context, input ScheduledTaskUp
 		}
 	}
 	if threadMode != ScheduledThreadModeNewThread && threadMode != ScheduledThreadModeContinue && threadMode != ScheduledThreadModeFreshSession {
-		m.mu.Unlock()
-		return ScheduledTask{}, fmt.Errorf("invalid thread_mode %q", threadMode)
+		return "", "", fmt.Errorf("invalid thread_mode %q", threadMode)
 	}
 
 	keptSessionID := strings.TrimSpace(input.SessionID)
@@ -514,117 +605,64 @@ func (s *Service) UpsertScheduledTask(ctx context.Context, input ScheduledTaskUp
 	if sessionID != "" && (existing == nil || sessionID != existing.SessionID) {
 		sess, _, ok := s.store.FindSession(sessionID)
 		if !ok {
-			m.mu.Unlock()
-			return ScheduledTask{}, errors.New("that thread no longer exists or is archived")
+			return "", "", errors.New("that thread no longer exists or is archived")
 		}
 		if sess.ProjectID != projectID {
-			m.mu.Unlock()
-			return ScheduledTask{}, errors.New("that thread belongs to a different project")
+			return "", "", errors.New("that thread belongs to a different project")
 		}
 	}
+	return threadMode, sessionID, nil
+}
 
-	// Validate and normalize schedule.
-	schedule, webhookToken, webhookSecret, err := buildScheduleForUpsert(input.Schedule, existingRec)
-	if err != nil {
-		m.mu.Unlock()
-		return ScheduledTask{}, err
-	}
-
-	scheduleUnchanged := existing != nil && existing.Enabled == input.Enabled && IsSameSchedule(existing.Schedule, schedule)
-	if !scheduleUnchanged && input.Enabled && schedule.Type == ScheduleTypeOnce {
-		if NextScheduledRunAt(schedule, now) == nil {
-			m.mu.Unlock()
-			return ScheduledTask{}, errors.New("the run time has passed; pick a time in the future")
-		}
-	}
-
-	ws := NormalizeScheduledTaskWorkspaceStrategy(input.WorkspaceStrategy)
-	if ws.Type == ScheduledWorkspaceWorktree && s.isNonGitOrSystemProject(projectID) {
-		ws = ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceRoot}
-	}
-	if ws.Type == ScheduledWorkspaceExistingWorktree && strings.TrimSpace(ws.WorktreePath) == "" {
-		m.mu.Unlock()
-		return ScheduledTask{}, errors.New("checkout path is required for existing_worktree workspace strategy")
-	}
-
-	var nextRunISO string
-	if scheduleUnchanged {
-		nextRunISO = existing.NextRunAt
-	} else if input.Enabled {
-		if next := NextScheduledRunAt(schedule, now); next != nil {
-			nextRunISO = FormatScheduledISO(*next)
-		}
-	}
-
-	createdBy := strings.TrimSpace(input.CreatedBy)
-	if existing != nil && existing.CreatedBy != "" {
-		createdBy = existing.CreatedBy
+func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) ScheduledTask {
+	createdBy := strings.TrimSpace(opts.input.CreatedBy)
+	if opts.existing != nil && opts.existing.CreatedBy != "" {
+		createdBy = opts.existing.CreatedBy
 	} else if createdBy == "" {
 		createdBy = "user"
 	}
-	creationSource := strings.TrimSpace(input.CreationSource)
+	creationSource := strings.TrimSpace(opts.input.CreationSource)
 	if creationSource == "" {
-		if existing != nil && existing.CreationSource != "" {
-			creationSource = existing.CreationSource
+		if opts.existing != nil && opts.existing.CreationSource != "" {
+			creationSource = opts.existing.CreationSource
 		} else {
 			creationSource = "desktop"
 		}
 	}
 
 	task := ScheduledTask{
-		ID:                taskID,
-		Title:             title,
-		Prompt:            prompt,
-		Enabled:           input.Enabled,
-		Schedule:          schedule,
-		ProjectID:         projectID,
-		SessionID:         sessionID,
-		ThreadMode:        threadMode,
-		WorkspaceStrategy: ws,
-		Engine:            strings.TrimSpace(input.Engine),
-		Model:             strings.TrimSpace(input.Model),
-		ReasoningEffort:   strings.TrimSpace(input.ReasoningEffort),
-		ServiceTier:       strings.TrimSpace(input.ServiceTier),
-		RuntimeMode:       NormalizeRuntimeMode(input.RuntimeMode),
+		ID:                opts.taskID,
+		Title:             opts.title,
+		Prompt:            opts.prompt,
+		Enabled:           opts.input.Enabled,
+		Schedule:          opts.schedule,
+		ProjectID:         opts.projectID,
+		SessionID:         opts.sessionID,
+		ThreadMode:        opts.threadMode,
+		WorkspaceStrategy: opts.ws,
+		Engine:            strings.TrimSpace(opts.input.Engine),
+		Model:             strings.TrimSpace(opts.input.Model),
+		ReasoningEffort:   strings.TrimSpace(opts.input.ReasoningEffort),
+		ServiceTier:       strings.TrimSpace(opts.input.ServiceTier),
+		RuntimeMode:       NormalizeRuntimeMode(opts.input.RuntimeMode),
 		CreatedBy:         createdBy,
 		CreationSource:    creationSource,
-		CreatedAt:         nowISO,
-		UpdatedAt:         nowISO,
-		NextRunAt:         nextRunISO,
+		CreatedAt:         opts.nowISO,
+		UpdatedAt:         opts.nowISO,
+		NextRunAt:         opts.nextRunISO,
 		LastRunStatus:     ScheduledRunStatusNever,
 	}
-	if existing != nil {
-		task.CreatedAt = existing.CreatedAt
-		task.LastRunAt = existing.LastRunAt
-		task.LastRunStatus = existing.LastRunStatus
-		task.LastRunError = existing.LastRunError
-		task.RunCount = existing.RunCount
+	if opts.existing != nil {
+		task.CreatedAt = opts.existing.CreatedAt
+		task.LastRunAt = opts.existing.LastRunAt
+		task.LastRunStatus = opts.existing.LastRunStatus
+		task.LastRunError = opts.existing.LastRunError
+		task.RunCount = opts.existing.RunCount
 		if task.Engine == "" {
-			task.Engine = existing.Engine
+			task.Engine = opts.existing.Engine
 		}
 	}
-
-	rec := &persistedScheduledTaskRecord{
-		Task:          task,
-		WebhookToken:  webhookToken,
-		WebhookSecret: webhookSecret,
-	}
-	prevRec := m.tasks[taskID]
-	m.tasks[taskID] = rec
-	if err := s.saveScheduledTasksLocked(); err != nil {
-		if prevRec != nil {
-			m.tasks[taskID] = prevRec
-		} else {
-			delete(m.tasks, taskID)
-		}
-		m.mu.Unlock()
-		return ScheduledTask{}, err
-	}
-	out := s.decorateTaskLocked(rec)
-	m.mu.Unlock()
-
-	s.notifyScheduledTasksChanged()
-	return out, nil
+	return task
 }
 
 func buildScheduleForUpsert(in ScheduledTaskUpsertSchedule, existing *persistedScheduledTaskRecord) (ScheduledTaskSchedule, string, string, error) {

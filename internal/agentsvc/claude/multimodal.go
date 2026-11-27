@@ -525,6 +525,91 @@ func (b *AttachmentBudget) OnFullCompaction() {
 // and binary streams) and validates %%EOF, /Encrypt, /ObjStm, /XRef, /Prev, #-escaped names,
 // /Catalog, /Pages, and /Count === page count (matching T3 Code ClaudeAdapterV2:3203-3289).
 // Returns (0, false) on any ambiguity so the caller falls back to path-only references.
+func isPDFDelimiterByte(b byte) bool {
+	switch b {
+	case ' ', '\t', '\r', '\n', '\f', 0, '(', ')', '<', '>', '[', ']', '{', '}', '/', '%':
+		return true
+	}
+	return false
+}
+
+func skipPDFWhitespaceAndComments(data []byte, i int) int {
+	for i < len(data) {
+		c := data[i]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == 0 {
+			i++
+			continue
+		}
+		if c == '%' {
+			for i < len(data) && data[i] != '\n' && data[i] != '\r' {
+				i++
+			}
+			continue
+		}
+		break
+	}
+	return i
+}
+
+func readPDFToken(data []byte, i int) (tok string, next int, ok bool) {
+	i = skipPDFWhitespaceAndComments(data, i)
+	if i >= len(data) {
+		return "", i, false
+	}
+	c := data[i]
+	if c == '(' {
+		// Skip nested literal string `(...)`.
+		depth := 1
+		i++
+		for i < len(data) && depth > 0 {
+			if data[i] == '\\' && i+1 < len(data) {
+				i += 2
+				continue
+			}
+			if data[i] == '(' {
+				depth++
+			} else if data[i] == ')' {
+				depth--
+			}
+			i++
+		}
+		return "()", i, true
+	}
+	if c == '<' {
+		if i+1 < len(data) && data[i+1] == '<' {
+			return "<<", i + 2, true
+		}
+		// Hex string `<...>`.
+		i++
+		for i < len(data) && data[i] != '>' {
+			i++
+		}
+		if i < len(data) {
+			i++
+		}
+		return "<>", i, true
+	}
+	if c == '>' && i+1 < len(data) && data[i+1] == '>' {
+		return ">>", i + 2, true
+	}
+	if c == '[' || c == ']' || c == '{' || c == '}' {
+		return string(c), i + 1, true
+	}
+	if c == '/' {
+		start := i
+		i++
+		for i < len(data) && !isPDFDelimiterByte(data[i]) {
+			i++
+		}
+		return string(data[start:i]), i, true
+	}
+	start := i
+	for i < len(data) && !isPDFDelimiterByte(data[i]) {
+		i++
+	}
+	return string(data[start:i]), i, true
+}
+
 func EstimateClaudePDFPages(data []byte) (int, bool) {
 	if len(data) < 8 || !bytes.HasPrefix(data, []byte("%PDF-")) {
 		return 0, false
@@ -538,89 +623,6 @@ func EstimateClaudePDFPages(data []byte) (int, bool) {
 		return 0, false
 	}
 
-	isDelim := func(b byte) bool {
-		switch b {
-		case ' ', '\t', '\r', '\n', '\f', 0, '(', ')', '<', '>', '[', ']', '{', '}', '/', '%':
-			return true
-		}
-		return false
-	}
-	skipWSAndComments := func(i int) int {
-		for i < len(data) {
-			c := data[i]
-			if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == 0 {
-				i++
-				continue
-			}
-			if c == '%' {
-				for i < len(data) && data[i] != '\n' && data[i] != '\r' {
-					i++
-				}
-				continue
-			}
-			break
-		}
-		return i
-	}
-	readToken := func(i int) (tok string, next int, ok bool) {
-		i = skipWSAndComments(i)
-		if i >= len(data) {
-			return "", i, false
-		}
-		c := data[i]
-		if c == '(' {
-			// Skip nested literal string `(...)`.
-			depth := 1
-			i++
-			for i < len(data) && depth > 0 {
-				if data[i] == '\\' && i+1 < len(data) {
-					i += 2
-					continue
-				}
-				if data[i] == '(' {
-					depth++
-				} else if data[i] == ')' {
-					depth--
-				}
-				i++
-			}
-			return "()", i, true
-		}
-		if c == '<' {
-			if i+1 < len(data) && data[i+1] == '<' {
-				return "<<", i + 2, true
-			}
-			// Hex string `<...>`.
-			i++
-			for i < len(data) && data[i] != '>' {
-				i++
-			}
-			if i < len(data) {
-				i++
-			}
-			return "<>", i, true
-		}
-		if c == '>' && i+1 < len(data) && data[i+1] == '>' {
-			return ">>", i + 2, true
-		}
-		if c == '[' || c == ']' || c == '{' || c == '}' {
-			return string(c), i + 1, true
-		}
-		if c == '/' {
-			start := i
-			i++
-			for i < len(data) && !isDelim(data[i]) {
-				i++
-			}
-			return string(data[start:i]), i, true
-		}
-		start := i
-		for i < len(data) && !isDelim(data[i]) {
-			i++
-		}
-		return string(data[start:i]), i, true
-	}
-
 	pageCount := 0
 	declaredRootCount := -1
 	hasCatalog := false
@@ -628,7 +630,7 @@ func EstimateClaudePDFPages(data []byte) (int, bool) {
 	prevTok := ""
 	i := 0
 	for i < len(data) {
-		tok, next, ok := readToken(i)
+		tok, next, ok := readPDFToken(data, i)
 		if !ok {
 			break
 		}
@@ -682,10 +684,10 @@ func EstimateClaudePDFPages(data []byte) (int, bool) {
 			if err != nil || n < 0 {
 				return 0, false
 			}
-			peek1, p1Next, ok1 := readToken(i)
+			peek1, p1Next, ok1 := readPDFToken(data, i)
 			if ok1 {
 				if _, errGen := strconv.Atoi(peek1); errGen == nil {
-					if peek2, _, ok2 := readToken(p1Next); ok2 && peek2 == "R" {
+					if peek2, _, ok2 := readPDFToken(data, p1Next); ok2 && peek2 == "R" {
 						return 0, false
 					}
 				}

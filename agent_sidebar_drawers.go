@@ -254,7 +254,6 @@ const (
 	sidebarNeedsInput sidebarSessionPriority = iota
 	sidebarUnreadFailure
 	sidebarUnreadResult
-	sidebarUnreadManual
 	sidebarOrdinarySession
 )
 
@@ -269,12 +268,10 @@ func sidebarPriority(sess agentsvc.Session, pending int) sidebarSessionPriority 
 	switch {
 	case pending > 0:
 		return sidebarNeedsInput
-	case sess.HasUnread && !sess.IsManuallyUnread() && sess.Status == "error":
+	case !sess.HasActiveWork() && sess.HasUnread && sess.Status == "error":
 		return sidebarUnreadFailure
-	case sess.HasUnread && !sess.IsManuallyUnread() && sess.Status != "running" && sess.Status != "interrupted":
+	case !sess.HasActiveWork() && sess.HasUnread:
 		return sidebarUnreadResult
-	case sess.IsManuallyUnread() && !sess.HasActiveWork():
-		return sidebarUnreadManual
 	default:
 		return sidebarOrdinarySession
 	}

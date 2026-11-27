@@ -94,6 +94,19 @@ func (s *Service) resolveExternalCLICandidate(
 	return extResolvedCandidate{}
 }
 
+type extCLIOwnershipCtx struct {
+	spec               externalCLISpec
+	absPath            string
+	realPath           string
+	normResolved       string
+	normReal           string
+	npmPkg             string
+	npmPrefix          string
+	baseEnv            []string
+	mergedPath         string
+	miseUpgradeAllowed bool
+}
+
 func (s *Service) populateExternalCLIOwnership(
 	spec externalCLISpec,
 	absPath, realPath string,
@@ -118,124 +131,147 @@ func (s *Service) populateExternalCLIOwnership(
 		NPMPackage:     npmPkg,
 	}
 
-	normResolved := filepath.ToSlash(strings.ToLower(absPath))
-	normReal := filepath.ToSlash(strings.ToLower(realPath))
+	in := extCLIOwnershipCtx{
+		spec:               spec,
+		absPath:            absPath,
+		realPath:           realPath,
+		normResolved:       filepath.ToSlash(strings.ToLower(absPath)),
+		normReal:           filepath.ToSlash(strings.ToLower(realPath)),
+		npmPkg:             npmPkg,
+		npmPrefix:          detectExactNPMGlobalPrefix(realPath, npmPkg),
+		baseEnv:            baseEnv,
+		mergedPath:         mergedPath,
+		miseUpgradeAllowed: miseUpgradeAllowed,
+	}
 
+	if classifyExternalCLIMiseNixOrWindows(&cand, in) {
+		return cand
+	}
+	if classifyExternalCLINativeOrGrok(&cand, in) {
+		return cand
+	}
+	_ = classifyExternalCLIPkgManagerOrBrew(&cand, in)
+	return cand
+}
+
+func classifyExternalCLIMiseNixOrWindows(cand *extResolvedCandidate, in extCLIOwnershipCtx) bool {
 	// 1. mise ownership (including custom MISE_DATA_DIR / MISE_INSTALLS_DIR roots)
-	isMiseShim := strings.TrimSuffix(filepath.Base(normReal), ".exe") == "mise"
+	isMiseShim := strings.TrimSuffix(filepath.Base(in.normReal), ".exe") == "mise"
 	customMiseMatch := false
 	for _, envKey := range []string{"MISE_DATA_DIR", "MISE_INSTALLS_DIR"} {
 		if root := strings.TrimSpace(os.Getenv(envKey)); root != "" {
 			normRoot := strings.ToLower(strings.TrimRight(filepath.ToSlash(filepath.Clean(root)), "/")) + "/"
-			if strings.HasPrefix(normReal, normRoot) || strings.HasPrefix(normResolved, normRoot) {
+			if strings.HasPrefix(in.normReal, normRoot) || strings.HasPrefix(in.normResolved, normRoot) {
 				customMiseMatch = true
 				break
 			}
 		}
 	}
 	looksMise := isMiseShim || customMiseMatch ||
-		(strings.Contains(normReal, "/mise/installs/") && !strings.Contains(normReal, "/mise/installs/node/")) ||
-		strings.Contains(normResolved, "/mise/shims/") ||
-		strings.Contains(normResolved, "/mise/command-wrappers/")
+		(strings.Contains(in.normReal, "/mise/installs/") && !strings.Contains(in.normReal, "/mise/installs/node/")) ||
+		strings.Contains(in.normResolved, "/mise/shims/") ||
+		strings.Contains(in.normResolved, "/mise/command-wrappers/")
 	if looksMise {
 		cand.Source = BinarySourceMise
-		if miseUpgradeAllowed && spec.MiseTool != "" {
-			miseBin := findCommandNearOrPath("", "mise", mergedPath)
+		if in.miseUpgradeAllowed && in.spec.MiseTool != "" {
+			miseBin := findCommandNearOrPath("", "mise", in.mergedPath)
 			cand.MiseBin = miseBin
-			cand.MiseTool = spec.MiseTool
+			cand.MiseTool = in.spec.MiseTool
 			cand.UpdateBin = miseBin
-			cand.UpdateArgs = []string{"upgrade", spec.MiseTool}
-			cand.UpdateCommand = "mise upgrade " + spec.MiseTool
+			cand.UpdateArgs = []string{"upgrade", in.spec.MiseTool}
+			cand.UpdateCommand = "mise upgrade " + in.spec.MiseTool
 		}
-		return cand
+		return true
 	}
 
 	// 2. Read-only Nix store -> manual only
-	if strings.HasPrefix(normResolved, "/nix/store/") || strings.HasPrefix(normReal, "/nix/store/") {
-		return cand
+	if strings.HasPrefix(in.normResolved, "/nix/store/") || strings.HasPrefix(in.normReal, "/nix/store/") {
+		return true
 	}
 
 	// 2b. Windows WinGet & Chocolatey ownership for Claude Code (matching T3 Code maintenanceResolver).
-	if spec.Driver == EngineClaude {
-		if strings.Contains(normReal, "/winget/packages/anthropic.claudecode") ||
-			strings.Contains(normResolved, "/winget/links/claude") ||
-			strings.Contains(normReal, "anthropic.claudecode_microsoft.winget") {
-			wingetBin := findCommandNearOrPath("", "winget", mergedPath)
+	if in.spec.Driver == EngineClaude {
+		if strings.Contains(in.normReal, "/winget/packages/anthropic.claudecode") ||
+			strings.Contains(in.normResolved, "/winget/links/claude") ||
+			strings.Contains(in.normReal, "anthropic.claudecode_microsoft.winget") {
+			wingetBin := findCommandNearOrPath("", "winget", in.mergedPath)
 			cand.Source = BinarySourceNative
 			cand.UpdateBin = wingetBin
 			cand.UpdateArgs = []string{"upgrade", "--id", "Anthropic.ClaudeCode", "-e"}
 			cand.UpdateCommand = "winget upgrade --id Anthropic.ClaudeCode -e"
-			return cand
+			return true
 		}
-		if strings.Contains(normResolved, "/chocolatey/bin/claude") || strings.Contains(normReal, "/chocolatey/lib/claude") {
-			chocoBin := findCommandNearOrPath("", "choco", mergedPath)
+		if strings.Contains(in.normResolved, "/chocolatey/bin/claude") || strings.Contains(in.normReal, "/chocolatey/lib/claude") {
+			chocoBin := findCommandNearOrPath("", "choco", in.mergedPath)
 			cand.Source = BinarySourceNative
 			cand.UpdateBin = chocoBin
 			cand.UpdateArgs = []string{"upgrade", "claude-code", "-y"}
 			cand.UpdateCommand = "choco upgrade claude-code -y"
-			return cand
+			return true
 		}
 	}
+	return false
+}
 
+func classifyExternalCLINativeOrGrok(cand *extResolvedCandidate, in extCLIOwnershipCtx) bool {
 	// 3. Official native installer paths for Claude Code and OpenCode (checked before node_modules fallback,
 	//    but yielding to proven npm global installs)
-	npmPrefix := detectExactNPMGlobalPrefix(realPath, npmPkg)
-	if npmPrefix == "" {
-		switch spec.Driver {
+	if in.npmPrefix == "" {
+		switch in.spec.Driver {
 		case EngineClaude:
 			// Match T3 Code ClaudeMaintenance.ts: only classify as official native installer when the
 			// real target lives in Claude's native directories (never misclassify ~/.local/bin/claude
 			// symlinks pointing to Homebrew/nvm/etc. or custom wrapper scripts).
-			if strings.HasSuffix(normResolved, "/.local/bin/claude.exe") ||
-				strings.Contains(normReal, "/.local/share/claude/") ||
-				strings.Contains(normReal, "/claude/versions/") {
+			if strings.HasSuffix(in.normResolved, "/.local/bin/claude.exe") ||
+				strings.Contains(in.normReal, "/.local/share/claude/") ||
+				strings.Contains(in.normReal, "/claude/versions/") {
 				cand.Source = BinarySourceNative
-				cand.UpdateBin = absPath
+				cand.UpdateBin = in.absPath
 				cand.UpdateArgs = []string{"update"}
 				cand.UpdateCommand = "claude update"
-				return cand
+				return true
 			}
 		case EngineOpenCode:
-			if strings.HasSuffix(normResolved, "/.opencode/bin/opencode") ||
-				strings.HasSuffix(normResolved, "/.opencode/bin/opencode.exe") ||
-				strings.HasSuffix(normReal, "/.opencode/bin/opencode") ||
-				strings.HasSuffix(normReal, "/.opencode/bin/opencode.exe") {
+			if strings.HasSuffix(in.normResolved, "/.opencode/bin/opencode") ||
+				strings.HasSuffix(in.normResolved, "/.opencode/bin/opencode.exe") ||
+				strings.HasSuffix(in.normReal, "/.opencode/bin/opencode") ||
+				strings.HasSuffix(in.normReal, "/.opencode/bin/opencode.exe") {
 				cand.Source = BinarySourceNative
-				cand.UpdateBin = absPath
+				cand.UpdateBin = in.absPath
 				cand.UpdateArgs = []string{"upgrade", "--method", "curl"}
 				cand.UpdateCommand = "opencode upgrade --method curl"
-				if home := extractOpenCodeNativeHome(realPath, absPath); home != "" {
-					cand.UpdateEnv = replaceOrSetEnv(baseEnv, "HOME", home)
+				if home := extractOpenCodeNativeHome(in.realPath, in.absPath); home != "" {
+					cand.UpdateEnv = replaceOrSetEnv(in.baseEnv, "HOME", home)
 				}
-				return cand
+				return true
 			}
 		case EngineCursor:
-			if strings.HasSuffix(normResolved, "/.local/bin/cursor-agent") ||
-				strings.HasSuffix(normResolved, "/.local/bin/cursor-agent.exe") ||
-				strings.Contains(normReal, "/.local/share/cursor-agent/") ||
-				strings.Contains(normReal, "/cursor-agent/") {
+			if strings.HasSuffix(in.normResolved, "/.local/bin/cursor-agent") ||
+				strings.HasSuffix(in.normResolved, "/.local/bin/cursor-agent.exe") ||
+				strings.Contains(in.normReal, "/.local/share/cursor-agent/") ||
+				strings.Contains(in.normReal, "/cursor-agent/") {
 				cand.Source = BinarySourceNative
-				cand.UpdateBin = absPath
+				cand.UpdateBin = in.absPath
 				cand.UpdateArgs = []string{"update"}
 				cand.UpdateCommand = "cursor-agent update"
-				return cand
+				return true
 			}
 		case EngineKimi:
-			if strings.Contains(normReal, "/uv/tools/kimi-cli/") || strings.HasSuffix(normResolved, "/.local/bin/kimi") {
+			if strings.Contains(in.normReal, "/uv/tools/kimi-cli/") || strings.HasSuffix(in.normResolved, "/.local/bin/kimi") {
 				cand.Source = BinarySourceNative
-				if uvBin := findCommandNearOrPath("", "uv", mergedPath); uvBin != "" {
+				if uvBin := findCommandNearOrPath("", "uv", in.mergedPath); uvBin != "" {
 					cand.UpdateBin = uvBin
 					cand.UpdateArgs = []string{"tool", "upgrade", "kimi-cli"}
 					cand.UpdateCommand = "uv tool upgrade kimi-cli"
 				}
-				return cand
+				return true
 			}
 		}
 	}
 
 	// 4. Grok special handling: Homebrew cask or Grok's own `grok update`
-	if spec.Driver == EngineGrok {
-		if hb, ok := detectHomebrewOwnership(realPath, mergedPath); ok && hb.Kind == "cask" {
+	if in.spec.Driver == EngineGrok {
+		if hb, ok := detectHomebrewOwnership(in.realPath, in.mergedPath); ok && hb.Kind == "cask" {
 			cand.Source = BinarySourceHomebrew
 			cand.HomebrewKind = hb.Kind
 			cand.HomebrewName = hb.PackageName
@@ -243,87 +279,90 @@ func (s *Service) populateExternalCLIOwnership(
 			cand.UpdateBin = hb.BrewBin
 			cand.UpdateArgs = hb.UpdateArgs
 			cand.UpdateCommand = hb.UpdateCommand
-			return cand
+			return true
 		}
-		if npmPrefix != "" {
+		if in.npmPrefix != "" {
 			cand.Source = BinarySourceNpm
 		} else {
 			cand.Source = BinarySourceNative
 		}
-		cand.UpdateBin = absPath
+		cand.UpdateBin = in.absPath
 		cand.UpdateArgs = []string{"update"}
 		cand.UpdateCommand = "grok update"
-		grokEnv := removeEnvKey(baseEnv, "npm_config_user_agent")
-		grokEnv = replaceOrSetEnv(grokEnv, "npm_config_allow_scripts", npmPkg)
-		if grokHome := detectGrokScriptHome(realPath); grokHome != "" {
+		grokEnv := removeEnvKey(in.baseEnv, "npm_config_user_agent")
+		grokEnv = replaceOrSetEnv(grokEnv, "npm_config_allow_scripts", in.npmPkg)
+		if grokHome := detectGrokScriptHome(in.realPath); grokHome != "" {
 			grokEnv = replaceOrSetEnv(grokEnv, "GROK_HOME", grokHome)
 		}
 		cand.UpdateEnv = grokEnv
-		return cand
+		return true
 	}
+	return false
+}
 
+func classifyExternalCLIPkgManagerOrBrew(cand *extResolvedCandidate, in extCLIOwnershipCtx) bool {
 	// 5. Vite+ global
-	if strings.Contains(normResolved, "/.vite-plus/bin/") || strings.Contains(normResolved, "/.local/share/vite-plus/bin/") {
-		vpBin := findCommandNearOrPath("", "vp", mergedPath)
+	if strings.Contains(in.normResolved, "/.vite-plus/bin/") || strings.Contains(in.normResolved, "/.local/share/vite-plus/bin/") {
+		vpBin := findCommandNearOrPath("", "vp", in.mergedPath)
 		cand.Source = BinarySourceVitePlus
 		cand.UpdateBin = vpBin
-		cand.UpdateArgs = []string{"i", "-g", npmPkg}
-		cand.UpdateCommand = "vp i -g " + npmPkg
-		return cand
+		cand.UpdateArgs = []string{"i", "-g", in.npmPkg}
+		cand.UpdateCommand = "vp i -g " + in.npmPkg
+		return true
 	}
 
 	// 6. Bun global
-	if strings.Contains(normResolved, "/.bun/bin/") || strings.Contains(normReal, "/.bun/bin/") {
-		bunBin := findCommandNearOrPath("", "bun", mergedPath)
+	if strings.Contains(in.normResolved, "/.bun/bin/") || strings.Contains(in.normReal, "/.bun/bin/") {
+		bunBin := findCommandNearOrPath("", "bun", in.mergedPath)
 		cand.Source = BinarySourceBun
 		cand.UpdateBin = bunBin
-		cand.UpdateArgs = []string{"i", "-g", npmPkg + "@latest"}
-		cand.UpdateCommand = "bun i -g " + npmPkg + "@latest"
-		return cand
+		cand.UpdateArgs = []string{"i", "-g", in.npmPkg + "@latest"}
+		cand.UpdateCommand = "bun i -g " + in.npmPkg + "@latest"
+		return true
 	}
 
 	// 7. pnpm global
-	if strings.Contains(normResolved, "/pnpm/") || strings.Contains(normReal, "/pnpm/") {
-		pnpmBin := findCommandNearOrPath("", "pnpm", mergedPath)
+	if strings.Contains(in.normResolved, "/pnpm/") || strings.Contains(in.normReal, "/pnpm/") {
+		pnpmBin := findCommandNearOrPath("", "pnpm", in.mergedPath)
 		cand.Source = BinarySourcePnpm
 		cand.UpdateBin = pnpmBin
-		cand.UpdateArgs = []string{"add", "-g", npmPkg + "@latest"}
-		cand.UpdateCommand = "pnpm add -g " + npmPkg + "@latest"
-		return cand
+		cand.UpdateArgs = []string{"add", "-g", in.npmPkg + "@latest"}
+		cand.UpdateCommand = "pnpm add -g " + in.npmPkg + "@latest"
+		return true
 	}
 
 	// 8. Yarn global
-	if strings.Contains(normReal, "/yarn/") && strings.Contains(normReal, "/global/node_modules/") {
-		yarnBin := findCommandNearOrPath("", "yarn", mergedPath)
+	if strings.Contains(in.normReal, "/yarn/") && strings.Contains(in.normReal, "/global/node_modules/") {
+		yarnBin := findCommandNearOrPath("", "yarn", in.mergedPath)
 		cand.Source = BinarySourceYarn
 		cand.UpdateBin = yarnBin
-		cand.UpdateArgs = []string{"global", "add", npmPkg + "@latest"}
-		cand.UpdateCommand = "yarn global add " + npmPkg + "@latest"
-		return cand
+		cand.UpdateArgs = []string{"global", "add", in.npmPkg + "@latest"}
+		cand.UpdateCommand = "yarn global add " + in.npmPkg + "@latest"
+		return true
 	}
 
 	// 9. Volta shim
-	if strings.TrimSuffix(filepath.Base(normReal), ".exe") == "volta-shim" {
-		voltaBin := findCommandNearOrPath("", "volta", mergedPath)
+	if strings.TrimSuffix(filepath.Base(in.normReal), ".exe") == "volta-shim" {
+		voltaBin := findCommandNearOrPath("", "volta", in.mergedPath)
 		cand.Source = BinarySourceVolta
 		cand.UpdateBin = voltaBin
-		cand.UpdateArgs = []string{"install", npmPkg + "@latest"}
-		cand.UpdateCommand = "volta install " + npmPkg + "@latest"
-		return cand
+		cand.UpdateArgs = []string{"install", in.npmPkg + "@latest"}
+		cand.UpdateCommand = "volta install " + in.npmPkg + "@latest"
+		return true
 	}
 
 	// 10. npm global (`<prefix>/lib/node_modules/<pkg>/...`)
-	if npmPrefix != "" {
-		npmBin := findCommandNearOrPath(filepath.Join(npmPrefix, "bin", "npm"), "npm", mergedPath)
+	if in.npmPrefix != "" {
+		npmBin := findCommandNearOrPath(filepath.Join(in.npmPrefix, "bin", "npm"), "npm", in.mergedPath)
 		cand.Source = BinarySourceNpm
 		cand.UpdateBin = npmBin
-		cand.UpdateArgs = []string{"install", "-g", "--prefix", npmPrefix, "--allow-scripts=" + npmPkg, npmPkg + "@latest"}
-		cand.UpdateCommand = "npm install -g " + npmPkg + "@latest"
-		return cand
+		cand.UpdateArgs = []string{"install", "-g", "--prefix", in.npmPrefix, "--allow-scripts=" + in.npmPkg, in.npmPkg + "@latest"}
+		cand.UpdateCommand = "npm install -g " + in.npmPkg + "@latest"
+		return true
 	}
 
 	// 11. Homebrew formula or cask
-	if hb, ok := detectHomebrewOwnership(realPath, mergedPath); ok {
+	if hb, ok := detectHomebrewOwnership(in.realPath, in.mergedPath); ok {
 		cand.Source = BinarySourceHomebrew
 		cand.HomebrewBin = hb.BrewBin
 		cand.HomebrewName = hb.PackageName
@@ -331,19 +370,18 @@ func (s *Service) populateExternalCLIOwnership(
 		cand.UpdateArgs = hb.UpdateArgs
 		cand.UpdateBin = hb.BrewBin
 		cand.UpdateCommand = hb.UpdateCommand
-		return cand
+		return true
 	}
 
 	// 12. Standalone Pi binary supports `pi update --self` outside foreign node_modules
-	if spec.Driver == EnginePi && !strings.Contains(normReal, "/node_modules/") && !strings.Contains(normResolved, "/node_modules/") {
+	if in.spec.Driver == EnginePi && !strings.Contains(in.normReal, "/node_modules/") && !strings.Contains(in.normResolved, "/node_modules/") {
 		cand.Source = BinarySourceNative
-		cand.UpdateBin = absPath
+		cand.UpdateBin = in.absPath
 		cand.UpdateArgs = []string{"update", "--self"}
 		cand.UpdateCommand = "pi update --self"
-		return cand
+		return true
 	}
-
-	return cand
+	return false
 }
 
 func detectExactNPMGlobalPrefix(realPath, packageName string) string {

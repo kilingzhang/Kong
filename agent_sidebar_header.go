@@ -109,7 +109,9 @@ func projectBadgeColors(dark bool, p uiPalette, name string) (bg, fg ui.Color) {
 	return bg, fg
 }
 
-func renderProjectMonogram(c *ui.Context, dark bool, p uiPalette, name string, size, radius, fontSize float32, errState bool) {
+func renderProjectMonogram(c *ui.Context, opts projectMonogramOpts) {
+	dark, p, name, size, radius, fontSize, errState :=
+		opts.dark, opts.p, opts.name, opts.size, opts.radius, opts.fontSize, opts.errState
 	bg, fg := projectBadgeColors(dark, p, name)
 	if errState {
 		bg = p.DangerContainer
@@ -192,310 +194,356 @@ const agentSidebarHeaderHeight float32 = 30
 // Two-line session cards size themselves via agentSessionCardHeight.
 const agentSidebarRowHeight float32 = 26
 
+type sidebarHeaderLayoutSpec struct {
+	searchH       float32
+	btnSize       float32
+	fieldRadius   float32
+	headerPadH    float32
+	headerGap     float32
+	phoneRoot     bool
+	disableMotion bool
+}
+
+type sidebarHeaderActionsArgs struct {
+	t              *ui.Theme
+	p              uiPalette
+	tones          agentTones
+	sideTones      agentSidebarTones
+	surf           agentSurfaceSpec
+	m              UIMetrics
+	tx             locales.Messages
+	scopedProjects []agentsvc.Project
+	spec           sidebarHeaderLayoutSpec
+}
+
+func (a *app) sidebarHeaderIconButtonTone(t *ui.Theme, p uiPalette, surf agentSurfaceSpec, btn ui.Element, spec sidebarHeaderLayoutSpec, active bool) ui.Color {
+	if btn.Pressed() {
+		btn.Background(p.Pressed)
+		if !spec.disableMotion {
+			btn.Scale(0.95, 0.95)
+		}
+	} else if btn.Hovered() || active {
+		btn.Background(surf.RowHover)
+	} else if spec.phoneRoot {
+		btn.Background(surf.RowHover.Alpha(0.75))
+	}
+	return a.sidebarChromeIconTone(t, p, btn.Hovered() || btn.Pressed() || active)
+}
+
+func (a *app) renderSidebarSearchInputBox(c *ui.Context, args sidebarHeaderActionsArgs) {
+	t, p, surf, m, tx, sideTones, spec :=
+		args.t, args.p, args.surf, args.m, args.tx, args.sideTones, args.spec
+	searchFocused := a.agent.sidebarSearch.searchHandle.Focused(c)
+	padX := float32(7)
+	if spec.phoneRoot {
+		padX = 11
+	}
+	searchBox := ui.Row(c.Key("sidebar-search-box")).
+		Grow(1).MinWidth(0).Height(spec.searchH).Radius(spec.fieldRadius).
+		Padding(0, padX).Gap(7).AlignItems(ui.Center)
+	searchHovered := searchBox.Hovered()
+	if searchFocused {
+		focusBg := surf.RowHover
+		if !t.Dark {
+			if a.material == 0 {
+				focusBg = ui.RGBA(255, 255, 255, 0.78)
+			} else {
+				focusBg = p.SurfaceRaised
+			}
+		}
+		searchBox.Background(focusBg).Border(1, p.Accent.Alpha(0.55))
+	} else if spec.phoneRoot {
+		bg := surf.RowHover
+		if !t.Dark {
+			bg = p.SurfaceSubtle
+		}
+		searchBox.Background(bg).Border(0.5, p.Border.Alpha(0.65))
+	} else if searchHovered || usesTouchControls(c) {
+		searchBox.Background(surf.RowHover)
+	}
+	searchBox.Children(func() {
+		iconTone := sideTones.Meta
+		if searchFocused || searchHovered {
+			iconTone = p.Text
+		}
+		agentSearchIcon.standardView(c, iconTone).Shrink(0)
+		searchFont := m.FontSize + 1
+		if spec.phoneRoot {
+			searchFont = max(15, m.FontSize+1.5)
+		}
+		in := ui.TextInputBase(c.Key("sidebar-search-in"), &a.agent.searchQuery).
+			Bind(&a.agent.sidebarSearch.searchHandle).
+			Grow(1).FillHeight().MinWidth(0).
+			FontSize(searchFont).FontWeight(500).
+			TextColor(p.Text).PlaceholderColor(sideTones.Meta).
+			Placeholder(tx.SidebarSearchPlaceholder()).
+			Label(tx.SidebarSearchLabel())
+		if a.agent.sidebarSearch.searchPendingFocus {
+			a.agent.sidebarSearch.searchPendingFocus = false
+			a.agent.sidebarSearch.searchHandle.Focus()
+		}
+		in.OnChange(func() {
+			a.agent.sidebarSearch.searchHighlightIdx = 0
+		})
+		in.OnTextKey(func(k ui.TextKey) bool {
+			matches := a.agentMatchingSessions(a.agent.searchQuery)
+			switch k.Key {
+			case ui.KeyDown:
+				if len(matches) > 0 {
+					a.agent.sidebarSearch.searchHighlightIdx = (a.agent.sidebarSearch.searchHighlightIdx + 1) % len(matches)
+					return true
+				}
+			case ui.KeyUp:
+				if len(matches) > 0 {
+					a.agent.sidebarSearch.searchHighlightIdx = (a.agent.sidebarSearch.searchHighlightIdx - 1 + len(matches)) % len(matches)
+					return true
+				}
+			case ui.KeyEnter:
+				if k.Mods == 0 && len(matches) > 0 {
+					idx := a.agent.sidebarSearch.searchHighlightIdx
+					if idx < 0 || idx >= len(matches) {
+						idx = 0
+					}
+					a.compactNavA.compactSidebarOpen = false
+					a.bindActivePaneToSession(matches[idx].ID)
+					return true
+				}
+			case ui.KeyEscape:
+				if a.agent.searchQuery != "" {
+					a.agent.searchQuery = ""
+					a.agent.sidebarSearch.searchHighlightIdx = 0
+					return true
+				}
+			}
+			return false
+		})
+
+		if a.agent.searchQuery != "" {
+			clearSize := workspaceControlSize(c, 18)
+			clr := ui.ButtonBase(c.Key("sidebar-search-clear")).Size(clearSize, clearSize).Radius(4).Center().Shrink(0).
+				KeepFocus().Label(tx.SidebarSearchClear()).Tooltip(tx.SidebarSearchClear())
+			if clr.Pressed() {
+				clr.Background(p.Pressed)
+			} else if clr.Hovered() {
+				clr.Background(p.Hover)
+			}
+			clr.Children(func() {
+				closeIcon.standardView(c, a.sidebarChromeIconTone(t, p, clr.Hovered() || clr.Pressed()))
+			})
+			clr.OnClick(func() {
+				a.agent.searchQuery = ""
+				a.agent.sidebarSearch.searchHighlightIdx = 0
+				a.agent.sidebarSearch.searchHandle.Focus()
+			})
+		}
+	})
+}
+
+func (a *app) renderSidebarFilterButtonContent(c *ui.Context, args sidebarHeaderActionsArgs, filterIconTone ui.Color, machineFiltered bool) {
+	t, p, scopedProjects, spec := args.t, args.p, args.scopedProjects, args.spec
+	syncPending := a.agentPendingOpActive(c, agentPendingOpKey(agentPendingSync, a.agent.sidebarSearch.selectedProjectID))
+	switch {
+	case syncPending:
+		renderPixelOrbitSpinner(c, 13, t.Dark, p, spec.disableMotion)
+	case len(scopedProjects) == 1:
+		renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: scopedProjects[0].Name, size: 16, radius: 4, fontSize: 8.5})
+	case len(scopedProjects) >= 2:
+		cutoutBg := p.SurfaceSubtle
+		if a.material == 0 {
+			if t.Dark {
+				cutoutBg = p.Canvas
+			} else {
+				cutoutBg = p.Canvas.Mix(ui.Hex("#ffffff"), 0.55)
+			}
+			cutoutBg.A = 255
+		}
+		ui.Box(c).Size(22, 16).Shrink(0).Children(func() {
+			ui.Box(c).Absolute().Left(0).Top(1).Size(14, 14).Children(func() {
+				renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: scopedProjects[0].Name, size: 14, radius: 3.5, fontSize: 7.5})
+			})
+			ui.Box(c).Absolute().Left(6).Top(0).Size(16, 16).Radius(4.5).
+				Background(cutoutBg).Center().Children(func() {
+				renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: scopedProjects[1].Name, size: 14, radius: 3.5, fontSize: 7.5})
+			})
+		})
+	case machineFiltered:
+		sidebarMachineIcon.standardView(c, p.Accent)
+	default:
+		agentListFilterIcon.standardView(c, filterIconTone)
+	}
+}
+
+func (a *app) renderSidebarHeaderActionButtons(c *ui.Context, headerRow ui.Element, args sidebarHeaderActionsArgs) {
+	t, p, tones, surf, m, tx := args.t, args.p, args.tones, args.surf, args.m, args.tx
+	scopedProjects, spec := args.scopedProjects, args.spec
+	btnSize, fieldRadius, disableMotion := spec.btnSize, spec.fieldRadius, spec.disableMotion
+	hasProjects := len(a.agent.index.Projects) > 0 || a.hasRemoteHosts()
+	actionGap := float32(2)
+	if spec.phoneRoot {
+		actionGap = 6
+	}
+	ui.Row(c.Key("sidebar-header-actions")).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
+		if usesTouchControls(c) {
+			palBtn := ui.ButtonBase(c.Key("sidebar-quick-palette")).
+				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
+				Label(tx.PaletteTitle()).Tooltip(tx.PaletteTitle())
+			palTone := a.sidebarHeaderIconButtonTone(t, p, surf, palBtn, spec, false)
+			palBtn.Children(func() {
+				agentBoltOutlineIcon.standardView(c, palTone)
+			})
+			palBtn.OnClick(func() {
+				a.compactNavA.compactSidebarOpen = false
+				a.openQuickPalette(false)
+			})
+		}
+		if hasProjects {
+			filterLabel := tx.SidebarProjectFilter()
+			if len(scopedProjects) == 1 {
+				filterLabel = tx.SidebarProjectFilterActive(a.projectDisplayName(tx, scopedProjects[0]))
+			} else if len(scopedProjects) > 1 {
+				filterLabel = tx.SidebarProjectFilterMulti(strconv.Itoa(len(scopedProjects)))
+			} else if len(a.agent.sidebarSearch.projectFilterIDs) > 0 {
+				filterLabel = tx.SidebarProjectFilterMulti(strconv.Itoa(len(a.agent.sidebarSearch.projectFilterIDs)))
+			}
+			machineFiltered := a.agent.sidebarSearch.machineFilterID != ""
+			if machineFiltered {
+				machine := a.serverLabel(a.agent.sidebarSearch.machineFilterID)
+				if len(a.agent.sidebarSearch.projectFilterIDs) == 0 {
+					filterLabel = tx.SidebarMachineFilterActive(machine)
+				} else {
+					filterLabel += " · " + machine
+				}
+			}
+
+			filterBtn := ui.ButtonBase(c.Key("sidebar-project-filter")).
+				Bind(&a.agent.sidebarSearch.projectFilterBtnHandle).
+				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
+				Label(filterLabel).Tooltip(filterLabel)
+			filterIconTone := a.sidebarHeaderIconButtonTone(t, p, surf, filterBtn, spec, a.agent.sidebarSearch.projectFilterOpen)
+			filterBtn.Children(func() {
+				a.renderSidebarFilterButtonContent(c, args, filterIconTone, machineFiltered)
+			})
+			filterBtn.OnClick(func() {
+				next := !a.agent.sidebarSearch.projectFilterOpen
+				a.agent.sidebarSearch.projectFilterOpen = next
+				if next {
+					a.agent.sidebarSearch.machineFilterPicking = false
+					a.agent.resetProjectFilterSearch()
+					a.agent.sidebarSearch.projectFilterPendingFocus = true
+					a.agent.sidebarSearch.projectFilterOpenedAt = c.Now()
+				}
+			})
+			a.renderAgentProjectFilterPopover(c, agentProjectFilterPopoverArgs{t: t, p: p, tones: tones, m: m, tx: tx}, filterBtn, headerRow)
+
+			addBtn := ui.ButtonBase(c.Key("sidebar-add-project")).
+				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
+				Label(tx.AgentAddProject()).Tooltip(tx.AgentAddProject())
+			addTone := a.sidebarHeaderIconButtonTone(t, p, surf, addBtn, spec, false)
+			applyTouchPressScale(c, addBtn, 0.92, disableMotion)
+			addBtn.Children(func() {
+				agentFolderPlusIcon.standardView(c, addTone)
+			})
+			addBtn.OnClick(func() {
+				a.touchHapticSelection(c)
+				a.agent.sidebarSearch.projectFilterOpen = false
+				a.agentOpenProjectPicker("")
+			})
+			if a.hasRemoteHosts() {
+				folderIc := agentFolderPlusIcon
+				remoteIc := sidebarMachineIcon
+				addItems := []phoneActionSheetItem{{
+					label: tx.AgentAddProject(),
+					icon:  &folderIc,
+					run: func() {
+						a.agent.sidebarSearch.projectFilterOpen = false
+						a.agentOpenProjectPicker("")
+					},
+				}}
+				for _, rec := range a.remoteHostsSnapshot() {
+					hostRec := rec
+					if hostRec.Disabled {
+						continue
+					}
+					conn, ok := a.remoteConnSnapshot(hostRec.ID)
+					if !ok || !conn.connected {
+						continue
+					}
+					addItems = append(addItems, phoneActionSheetItem{
+						label: tx.RemoteOpenFolderOnHost(displayHostLabel(hostRec.Label)),
+						icon:  &remoteIc,
+						run: func() {
+							a.agent.sidebarSearch.projectFilterOpen = false
+							a.openRemoteProjectPicker(hostRec.ID, "")
+						},
+					})
+				}
+				a.attachAdaptiveContextMenu(c, p, addBtn, "sidebar-add-project-actions", tx.AgentAddProject(), addItems)
+			}
+		}
+
+		if !a.useTouchUI(c) {
+			newTip := tx.AgentNewSession()
+			sc := a.shortcutDisplayFor("session.new")
+			if usesTouchControls(c) {
+				sc = ""
+			}
+			if sc != "" {
+				newTip += "  " + sc
+			}
+			newBtn := ui.ButtonBase(c.Key("sidebar-new-session")).
+				Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
+				Label(tx.SidebarNewChat()).Tooltip(newTip)
+			newTone := a.sidebarHeaderIconButtonTone(t, p, surf, newBtn, spec, false)
+			newBtn.Children(func() {
+				agentSquarePenIcon.standardView(c, newTone)
+			})
+			newBtn.OnClick(func() {
+				a.compactNavA.compactSidebarOpen = false
+				a.agent.sidebarSearch.projectFilterOpen = false
+				a.triggerShortcutNewSession()
+			})
+		}
+	})
+}
+
 func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages) {
 	phoneRoot := a.usesPhoneSessionRoot()
-	searchH := workspaceControlSize(c, agentSidebarHeaderHeight)
-	btnSize := workspaceControlSize(c, 28)
-	fieldRadius := float32(6)
-	headerPadH := float32(2)
-	headerGap := float32(4)
-	if phoneRoot {
-		searchH = max(searchH, 44)
-		btnSize = max(btnSize, 44)
-		fieldRadius = 11
-		headerPadH = 0
-		headerGap = 6
+	spec := sidebarHeaderLayoutSpec{
+		searchH:       workspaceControlSize(c, agentSidebarHeaderHeight),
+		btnSize:       workspaceControlSize(c, 28),
+		fieldRadius:   6,
+		headerPadH:    2,
+		headerGap:     4,
+		phoneRoot:     phoneRoot,
+		disableMotion: a.agentMotionDisabled(c),
 	}
-	surf := a.agentSurfaces(t, p)
-	disableMotion := a.agentMotionDisabled(c)
-	tones := a.agentChatTones(t, p)
-	sideTones := a.agentSidebarTextTones(t, p)
-	scopedProjects := a.agentScopedFilterProjects()
-
-	styleIconBtn := func(btn ui.Element, active bool) ui.Color {
-		if btn.Pressed() {
-			btn.Background(p.Pressed)
-			if !disableMotion {
-				btn.Scale(0.95, 0.95)
-			}
-		} else if btn.Hovered() || active {
-			btn.Background(surf.RowHover)
-		} else if phoneRoot {
-			btn.Background(surf.RowHover.Alpha(0.75))
-		}
-		return a.sidebarChromeIconTone(t, p, btn.Hovered() || btn.Pressed() || active)
+	if phoneRoot {
+		spec.searchH = max(spec.searchH, 44)
+		spec.btnSize = max(spec.btnSize, 44)
+		spec.fieldRadius = 11
+		spec.headerPadH = 0
+		spec.headerGap = 6
+	}
+	args := sidebarHeaderActionsArgs{
+		t:              t,
+		p:              p,
+		tones:          a.agentChatTones(t, p),
+		sideTones:      a.agentSidebarTextTones(t, p),
+		surf:           a.agentSurfaces(t, p),
+		m:              m,
+		tx:             tx,
+		scopedProjects: a.agentScopedFilterProjects(),
+		spec:           spec,
 	}
 
 	headerRow := ui.Row(c.Key("sidebar-header")).
 		Bind(&a.agent.sidebarSearch.sidebarHeaderHandle).
-		FillWidth().Shrink(0).Padding(0, headerPadH, 0, headerPadH).Gap(headerGap).
+		FillWidth().Shrink(0).Padding(0, spec.headerPadH, 0, spec.headerPadH).Gap(spec.headerGap).
 		AlignItems(ui.Center).MinWidth(0)
 	headerRow.Children(func() {
-		searchFocused := a.agent.sidebarSearch.searchHandle.Focused(c)
-		searchBox := ui.Row(c.Key("sidebar-search-box")).
-			Grow(1).MinWidth(0).Height(searchH).Radius(fieldRadius).
-			Padding(0, func() float32 {
-				if phoneRoot {
-					return 11
-				}
-				return 7
-			}()).Gap(7).AlignItems(ui.Center)
-		searchHovered := searchBox.Hovered()
-		if searchFocused {
-			focusBg := surf.RowHover
-			if !t.Dark {
-				if a.material == 0 {
-					focusBg = ui.RGBA(255, 255, 255, 0.78)
-				} else {
-					focusBg = p.SurfaceRaised
-				}
-			}
-			searchBox.Background(focusBg).Border(1, p.Accent.Alpha(0.55))
-		} else if phoneRoot {
-			bg := surf.RowHover
-			if !t.Dark {
-				bg = p.SurfaceSubtle
-			}
-			searchBox.Background(bg).Border(0.5, p.Border.Alpha(0.65))
-		} else if searchHovered || usesTouchControls(c) {
-			searchBox.Background(surf.RowHover)
-		}
-		searchBox.Children(func() {
-			iconTone := sideTones.Meta
-			if searchFocused || searchHovered {
-				iconTone = p.Text
-			}
-			agentSearchIcon.standardView(c, iconTone).Shrink(0)
-			searchFont := m.FontSize + 1
-			if phoneRoot {
-				searchFont = max(15, m.FontSize+1.5)
-			}
-			in := ui.TextInputBase(c.Key("sidebar-search-in"), &a.agent.searchQuery).
-				Bind(&a.agent.sidebarSearch.searchHandle).
-				Grow(1).FillHeight().MinWidth(0).
-				FontSize(searchFont).FontWeight(500).
-				TextColor(p.Text).PlaceholderColor(sideTones.Meta).
-				Placeholder(tx.SidebarSearchPlaceholder()).
-				Label(tx.SidebarSearchLabel())
-			if a.agent.sidebarSearch.searchPendingFocus {
-				a.agent.sidebarSearch.searchPendingFocus = false
-				a.agent.sidebarSearch.searchHandle.Focus()
-			}
-			in.OnChange(func() {
-				a.agent.sidebarSearch.searchHighlightIdx = 0
-			})
-			in.OnTextKey(func(k ui.TextKey) bool {
-				matches := a.agentMatchingSessions(a.agent.searchQuery)
-				switch k.Key {
-				case ui.KeyDown:
-					if len(matches) > 0 {
-						a.agent.sidebarSearch.searchHighlightIdx = (a.agent.sidebarSearch.searchHighlightIdx + 1) % len(matches)
-						return true
-					}
-				case ui.KeyUp:
-					if len(matches) > 0 {
-						a.agent.sidebarSearch.searchHighlightIdx = (a.agent.sidebarSearch.searchHighlightIdx - 1 + len(matches)) % len(matches)
-						return true
-					}
-				case ui.KeyEnter:
-					if k.Mods == 0 && len(matches) > 0 {
-						idx := a.agent.sidebarSearch.searchHighlightIdx
-						if idx < 0 || idx >= len(matches) {
-							idx = 0
-						}
-						a.compactNavA.compactSidebarOpen = false
-						a.bindActivePaneToSession(matches[idx].ID)
-						return true
-					}
-				case ui.KeyEscape:
-					if a.agent.searchQuery != "" {
-						a.agent.searchQuery = ""
-						a.agent.sidebarSearch.searchHighlightIdx = 0
-						return true
-					}
-				}
-				return false
-			})
-
-			if a.agent.searchQuery != "" {
-				clearSize := workspaceControlSize(c, 18)
-				clr := ui.ButtonBase(c.Key("sidebar-search-clear")).Size(clearSize, clearSize).Radius(4).Center().Shrink(0).
-					KeepFocus().Label(tx.SidebarSearchClear()).Tooltip(tx.SidebarSearchClear())
-				if clr.Pressed() {
-					clr.Background(p.Pressed)
-				} else if clr.Hovered() {
-					clr.Background(p.Hover)
-				}
-				clr.Children(func() {
-					closeIcon.standardView(c, a.sidebarChromeIconTone(t, p, clr.Hovered() || clr.Pressed()))
-				})
-				clr.OnClick(func() {
-					a.agent.searchQuery = ""
-					a.agent.sidebarSearch.searchHighlightIdx = 0
-					a.agent.sidebarSearch.searchHandle.Focus()
-				})
-			}
-		})
-
-		a.renderSidebarFilterScopeChip(c, p, sideTones, m, tx, scopedProjects)
-
-		hasProjects := len(a.agent.index.Projects) > 0 || a.hasRemoteHosts()
-		ui.Row(c.Key("sidebar-header-actions")).Shrink(0).Gap(func() float32 {
-			if phoneRoot {
-				return 6
-			}
-			return 2
-		}()).AlignItems(ui.Center).Children(func() {
-			if usesTouchControls(c) {
-				palBtn := ui.ButtonBase(c.Key("sidebar-quick-palette")).
-					Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
-					Label(tx.PaletteTitle()).Tooltip(tx.PaletteTitle())
-				palTone := styleIconBtn(palBtn, false)
-				palBtn.Children(func() {
-					agentBoltOutlineIcon.standardView(c, palTone)
-				})
-				palBtn.OnClick(func() {
-					a.compactNavA.compactSidebarOpen = false
-					a.openQuickPalette(false)
-				})
-			}
-			if hasProjects {
-				filterLabel := tx.SidebarProjectFilter()
-				if len(scopedProjects) == 1 {
-					filterLabel = tx.SidebarProjectFilterActive(a.projectDisplayName(tx, scopedProjects[0]))
-				} else if len(scopedProjects) > 1 {
-					filterLabel = tx.SidebarProjectFilterMulti(strconv.Itoa(len(scopedProjects)))
-				} else if len(a.agent.sidebarSearch.projectFilterIDs) > 0 {
-					filterLabel = tx.SidebarProjectFilterMulti(strconv.Itoa(len(a.agent.sidebarSearch.projectFilterIDs)))
-				}
-				machineFiltered := a.agent.sidebarSearch.machineFilterID != ""
-				if machineFiltered {
-					machine := a.serverLabel(a.agent.sidebarSearch.machineFilterID)
-					if len(a.agent.sidebarSearch.projectFilterIDs) == 0 {
-						filterLabel = tx.SidebarMachineFilterActive(machine)
-					} else {
-						filterLabel += " · " + machine
-					}
-				}
-
-				filterBtn := ui.ButtonBase(c.Key("sidebar-project-filter")).
-					Bind(&a.agent.sidebarSearch.projectFilterBtnHandle).
-					Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
-					Label(filterLabel).Tooltip(filterLabel)
-				filterIconTone := styleIconBtn(filterBtn, a.agent.sidebarSearch.projectFilterOpen)
-				filterBtn.Children(func() {
-					syncPending := a.agentPendingOpActive(c, agentPendingOpKey(agentPendingSync, a.agent.sidebarSearch.selectedProjectID))
-					switch {
-					case syncPending:
-						renderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
-					case len(scopedProjects) == 1:
-						renderProjectMonogram(c, t.Dark, p, scopedProjects[0].Name, 16, 4, 8.5, false)
-					case len(scopedProjects) >= 2:
-						cutoutBg := p.SurfaceSubtle
-						if a.material == 0 {
-							if t.Dark {
-								cutoutBg = p.Canvas
-							} else {
-								cutoutBg = p.Canvas.Mix(ui.Hex("#ffffff"), 0.55)
-							}
-							cutoutBg.A = 255
-						}
-						ui.Box(c).Size(22, 16).Shrink(0).Children(func() {
-							ui.Box(c).Absolute().Left(0).Top(1).Size(14, 14).Children(func() {
-								renderProjectMonogram(c, t.Dark, p, scopedProjects[0].Name, 14, 3.5, 7.5, false)
-							})
-							ui.Box(c).Absolute().Left(6).Top(0).Size(16, 16).Radius(4.5).
-								Background(cutoutBg).Center().Children(func() {
-								renderProjectMonogram(c, t.Dark, p, scopedProjects[1].Name, 14, 3.5, 7.5, false)
-							})
-						})
-					case machineFiltered:
-						sidebarMachineIcon.standardView(c, p.Accent)
-					default:
-						agentListFilterIcon.standardView(c, filterIconTone)
-					}
-				})
-				filterBtn.OnClick(func() {
-					next := !a.agent.sidebarSearch.projectFilterOpen
-					a.agent.sidebarSearch.projectFilterOpen = next
-					if next {
-						a.agent.sidebarSearch.machineFilterPicking = false
-						a.agent.resetProjectFilterSearch()
-						a.agent.sidebarSearch.projectFilterPendingFocus = true
-						a.agent.sidebarSearch.projectFilterOpenedAt = c.Now()
-					}
-				})
-				a.renderAgentProjectFilterPopover(c, agentProjectFilterPopoverArgs{t: t, p: p, tones: tones, m: m, tx: tx}, filterBtn, headerRow)
-
-				addBtn := ui.ButtonBase(c.Key("sidebar-add-project")).
-					Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
-					Label(tx.AgentAddProject()).Tooltip(tx.AgentAddProject())
-				addTone := styleIconBtn(addBtn, false)
-				applyTouchPressScale(c, addBtn, 0.92, disableMotion)
-				addBtn.Children(func() {
-					agentFolderPlusIcon.standardView(c, addTone)
-				})
-				addBtn.OnClick(func() {
-					a.touchHapticSelection(c)
-					a.agent.sidebarSearch.projectFilterOpen = false
-					a.agentOpenProjectPicker("")
-				})
-				if a.hasRemoteHosts() {
-					folderIc := agentFolderPlusIcon
-					remoteIc := sidebarMachineIcon
-					addItems := []phoneActionSheetItem{{
-						label: tx.AgentAddProject(),
-						icon:  &folderIc,
-						run: func() {
-							a.agent.sidebarSearch.projectFilterOpen = false
-							a.agentOpenProjectPicker("")
-						},
-					}}
-					for _, rec := range a.remoteHostsSnapshot() {
-						hostRec := rec
-						if hostRec.Disabled {
-							continue
-						}
-						conn, ok := a.remoteConnSnapshot(hostRec.ID)
-						if !ok || !conn.connected {
-							continue
-						}
-						addItems = append(addItems, phoneActionSheetItem{
-							label: tx.RemoteOpenFolderOnHost(displayHostLabel(hostRec.Label)),
-							icon:  &remoteIc,
-							run: func() {
-								a.agent.sidebarSearch.projectFilterOpen = false
-								a.openRemoteProjectPicker(hostRec.ID, "")
-							},
-						})
-					}
-					a.attachAdaptiveContextMenu(c, p, addBtn, "sidebar-add-project-actions", tx.AgentAddProject(), addItems)
-				}
-			}
-
-			if !a.useTouchUI(c) {
-				newTip := tx.AgentNewSession()
-				sc := a.shortcutDisplayFor("session.new")
-				if usesTouchControls(c) {
-					sc = ""
-				}
-				if sc != "" {
-					newTip += "  " + sc
-				}
-				newBtn := ui.ButtonBase(c.Key("sidebar-new-session")).
-					Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
-					Label(tx.SidebarNewChat()).Tooltip(newTip)
-				newTone := styleIconBtn(newBtn, false)
-				newBtn.Children(func() {
-					agentSquarePenIcon.standardView(c, newTone)
-				})
-				newBtn.OnClick(func() {
-					a.compactNavA.compactSidebarOpen = false
-					a.agent.sidebarSearch.projectFilterOpen = false
-					a.triggerShortcutNewSession()
-				})
-			}
-		})
+		a.renderSidebarSearchInputBox(c, args)
+		a.renderSidebarFilterScopeChip(c, p, args.sideTones, m, tx, args.scopedProjects)
+		a.renderSidebarHeaderActionButtons(c, headerRow, args)
 	})
 }
 

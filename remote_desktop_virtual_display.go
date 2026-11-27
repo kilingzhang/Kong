@@ -830,8 +830,8 @@ func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p uiPalette) {
 			st.pickerOpen = false
 			a.invalidateAllWindows()
 		}
-		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 13, 14, 16, 14)
-		if a.bindAdaptiveSheetGesture(c, "remote-desktop-picker", sheet, &st.pickerOpen, closePicker, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 13, topPad: 14, horizPad: 16, bottomPad: 14})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "remote-desktop-picker", sheet: sheet, open: &st.pickerOpen, onDismiss: closePicker, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		panel.Children(func() {

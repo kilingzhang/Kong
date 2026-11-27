@@ -26,6 +26,7 @@ const (
 	FeatureAgentIndexDelta   = kongproto.FeatureAgentIndexDelta
 	FeatureOmitMutationIndex = kongproto.FeatureOmitMutationIndex
 	FeatureMeshRouting       = kongproto.FeatureMeshRouting
+	FeatureP2PBidirectional  = kongproto.FeatureP2PBidirectional
 
 	MaxChunkedMessageBytes       = kongproto.MaxChunkedMessageBytes
 	chunkRawSliceBytes           = kongproto.ChunkRawSliceBytes

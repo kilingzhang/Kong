@@ -9,6 +9,19 @@ import (
 )
 
 func (a *app) executeShortcut(id string) bool {
+	if handled, ok := a.executeClientControlShortcut(id); ok {
+		return handled
+	}
+	if handled, ok := a.executeWorkspaceTabShortcut(id); ok {
+		return handled
+	}
+	if handled, ok := a.executePaneShortcut(id); ok {
+		return handled
+	}
+	return false
+}
+
+func (a *app) executeClientControlShortcut(id string) (bool, bool) {
 	switch id {
 	case "client.settings":
 		a.openSettings()
@@ -21,15 +34,15 @@ func (a *app) executeShortcut(id string) bool {
 	case "client.sidebar.toggle":
 		a.toggleSidebar()
 	case "client.sidebar.filter.focus":
-		return a.focusSidebarSearch()
+		return a.focusSidebarSearch(), true
 	case "client.navigation.back":
-		return a.navigateHistory(-1)
+		return a.navigateHistory(-1), true
 	case "client.navigation.forward":
-		return a.navigateHistory(1)
+		return a.navigateHistory(1), true
 	case "session.new":
 		a.triggerShortcutNewSession()
 	case "session.pin":
-		return a.toggleActiveOrSelectedPin()
+		return a.toggleActiveOrSelectedPin(), true
 	case "session.switch":
 		a.toggleQuickPalette(false)
 	case "client.palette.toggle":
@@ -39,20 +52,20 @@ func (a *app) executeShortcut(id string) bool {
 		// a shortcut from Settings must never close the main window.
 		target := mygo.FocusedWindow()
 		if target == nil {
-			return false
+			return false, true
 		}
-		return a.performCloseShortcut(target)
+		return a.performCloseShortcut(target), true
 	case "client.window.close", "client.window.fullscreen.toggle":
 		// Window commands target the window that received the keyboard. In
 		// particular, a shortcut from Settings must never close the main window.
 		target := mygo.FocusedWindow()
 		if target == nil {
-			return false
+			return false, true
 		}
 		if id == "client.window.fullscreen.toggle" && !a.windowSupportsFullScreen(target) {
-			return false
+			return false, true
 		}
-		return performShortcutWindowAction(id, target)
+		return performShortcutWindowAction(id, target), true
 	case "client.tab_style.toggle":
 		a.prefs.Interface.Layout = (a.prefs.Interface.Layout + 1) % 3
 		a.preferencesChanged()
@@ -73,205 +86,22 @@ func (a *app) executeShortcut(id string) bool {
 		a.openUpdateSettings()
 	case "client.creation.open":
 		if runtime.GOOS != "darwin" {
-			return false
+			return false, true
 		}
 		a.openCreationSession(false)
 	case "client.creation.workshop":
 		if runtime.GOOS != "darwin" {
-			return false
+			return false, true
 		}
 		a.openCreativeWorkshop()
 	case "client.usage.open":
 		a.toggleUsage()
-	case "client.tab.new":
-		if wl := a.ensureLayout(); wl != nil {
-			if win := wl.activeWindow(); win != nil {
-				if blk := wl.Blocks[win.FocusedBlockID]; blk != nil && blk.Kind == blockKindRightPanel {
-					rp := a.ensureRightPanelPane(blk.ID)
-					if len(rp.surfaces) > 0 {
-						rp.addMenuOpen = !rp.addMenuOpen
-						rp.addMenuHighlightIdx = -1
-					} else {
-						rp.addMenuOpen = false
-					}
-					a.invalidateAllWindows()
-					return true
-				}
-			}
-		}
-		kind := blockKindAgentChat
-		if blk, _ := a.activeTerminalBlock(); blk != nil {
-			kind = blockKindTerminal
-		}
-		if kind == blockKindTerminal {
-			a.openNewTerminalInWorkspace("tab", "")
-		} else {
-			a.ensureLayout().addWindow(blockKindAgentChat)
-			a.recordWorkspaceNav()
-		}
-	case "client.tab.close":
-		wl := a.ensureLayout()
-		if len(wl.Windows) <= 1 {
-			return false
-		}
-		if win := wl.activeWindow(); win != nil {
-			wl.closeWindow(win.ID)
-			a.syncAgentAttachments()
-			a.recordWorkspaceNav()
-		}
-	case "client.tab.close_others":
-		wl := a.ensureLayout()
-		win := wl.activeWindow()
-		if win == nil || len(wl.Windows) <= 1 {
-			return false
-		}
-		var closeIDs []string
-		for _, w := range wl.Windows {
-			if w.ID != win.ID {
-				closeIDs = append(closeIDs, w.ID)
-			}
-		}
-		for _, wid := range closeIDs {
-			wl.closeWindow(wid)
-		}
-		a.syncAgentAttachments()
-		a.recordWorkspaceNav()
-	case "client.tab.next":
-		if a.cycleFocusedRightPanelSurface(1) {
-			return true
-		}
-		return a.cycleWorkspaceTab(1)
-	case "client.tab.previous":
-		if a.cycleFocusedRightPanelSurface(-1) {
-			return true
-		}
-		return a.cycleWorkspaceTab(-1)
-	case "pane.split.left":
-		return a.executeSplitShortcut("left")
-	case "pane.split.right":
-		return a.executeSplitShortcut("right")
-	case "pane.split.up":
-		return a.executeSplitShortcut("up")
-	case "pane.split.down":
-		return a.executeSplitShortcut("down")
-	case "pane.split.auto":
-		return a.executeSplitShortcut("auto")
-	case "pane.focus.left":
-		return a.executeFocusShortcut("left")
-	case "pane.focus.right":
-		return a.executeFocusShortcut("right")
-	case "pane.focus.up":
-		return a.executeFocusShortcut("up")
-	case "pane.focus.down":
-		return a.executeFocusShortcut("down")
-	case "pane.float":
-		wl := a.ensureLayout()
-		win := wl.activeWindow()
-		var anchor *UIBlock
-		if win != nil {
-			anchor = wl.Blocks[win.FocusedBlockID]
-		}
-		newID, copiedSrc := wl.toggleFloatFocusedPane()
-		if newID == "" {
-			return false
-		}
-		if copiedSrc != nil {
-			a.initFloatedBlockCopy(newID, copiedSrc)
-		} else if blk := wl.Blocks[newID]; blk != nil && blk.Kind == blockKindTerminal {
-			a.initTerminalBlockDefaults(blk, anchor)
-			v := a.ensureTerminalViewStruct(blk.ID)
-			v.unreadBell = false
-			v.pendingFocus = true
-		}
-		a.recordWorkspaceNav()
-	case "pane.new_floating":
-		wl := a.ensureLayout()
-		win := wl.activeWindow()
-		var anchor *UIBlock
-		kind := blockKindAgentChat
-		if win != nil {
-			anchor = wl.Blocks[win.FocusedBlockID]
-			if anchor != nil && anchor.Kind == blockKindTerminal {
-				kind = blockKindTerminal
-			}
-		}
-		if kind == blockKindTerminal {
-			a.openNewTerminalInWorkspace("float", "")
-		} else {
-			wl.addFloatingLayer(kind)
-			a.recordWorkspaceNav()
-		}
-	case "pane.minimize_floating":
-		return a.ensureLayout().minimizeFocusedFloating()
-	case "pane.minimize_all_floating":
-		return a.ensureLayout().minimizeAllFloating()
-	case "pane.zoom":
-		wl := a.ensureLayout()
-		win := wl.activeWindow()
-		if win == nil || win.FocusedBlockID == "" {
-			return false
-		}
-		wl.toggleZoom(win.FocusedBlockID)
-	case "pane.toggle_terminal":
-		wl := a.ensureLayout()
-		win := wl.activeWindow()
-		if win == nil {
-			return false
-		}
-		return a.toggleWorkspaceTerminalSplit(win.FocusedBlockID)
-	case "pane.toggle_changes":
-		wl := a.ensureLayout()
-		win := wl.activeWindow()
-		if win == nil {
-			return false
-		}
-		a.toggleWorkspaceRightPanel(win.FocusedBlockID)
-		return true
-	case "pane.close":
-		return a.closeFocusedPane()
-	case "pane.close_others":
-		wl := a.ensureLayout()
-		win := wl.activeWindow()
-		if win == nil {
-			return false
-		}
-		keepParentID := ""
-		if blk := wl.Blocks[win.FocusedBlockID]; blk != nil {
-			childSessID := ""
-			if blk.Kind == blockKindAgentChat {
-				if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsHiddenChild() {
-					childSessID = sess.ID
-				}
-			} else if blk.Kind == blockKindRightPanel {
-				if scBlk := a.activeRightPanelSideChatBlock(blk); scBlk != nil && scBlk.SessionID != "" {
-					childSessID = scBlk.SessionID
-				}
-			}
-			if childSessID != "" {
-				rootID := a.agentRootCompanionParentID(childSessID)
-				if parent := a.chatBlockForSessionInWindow(win, rootID); parent != nil {
-					keepParentID = parent.ID
-				}
-			}
-		}
-		return wl.closeOtherBlocks(win.FocusedBlockID, keepParentID) > 0
-	case "pane.balance":
-		return a.ensureLayout().balanceActiveWindow()
-	case "pane.golden_ratio":
-		ok := a.ensureLayout().applyGoldenRatioActive()
-		if ok {
-			a.refreshMain()
-		}
-		return ok
-	case "pane.copy_id", "pane.paste", "pane.copy", "pane.select_all":
-		blk, _ := a.activeTerminalBlock()
-		return blk != nil
 	case "client.find.open":
-		return a.executeFindShortcut("open")
+		return a.executeFindShortcut("open"), true
 	case "client.find.next":
-		return a.executeFindShortcut("next")
+		return a.executeFindShortcut("next"), true
 	case "client.find.previous":
-		return a.executeFindShortcut("prev")
+		return a.executeFindShortcut("prev"), true
 	case "client.font.increase":
 		a.runFontShortcutAction(func() {
 			if a.fontShortcutTargetsTerminal() {
@@ -300,11 +130,209 @@ func (a *app) executeShortcut(id string) bool {
 			}
 			a.preferencesChanged()
 		})
-
 	default:
-		return false
+		return false, false
 	}
-	return true
+	return true, true
+}
+
+func (a *app) executeWorkspaceTabShortcut(id string) (bool, bool) {
+	switch id {
+	case "client.tab.new":
+		if wl := a.ensureLayout(); wl != nil {
+			if win := wl.activeWindow(); win != nil {
+				if blk := wl.Blocks[win.FocusedBlockID]; blk != nil && blk.Kind == blockKindRightPanel {
+					rp := a.ensureRightPanelPane(blk.ID)
+					if len(rp.surfaces) > 0 {
+						rp.addMenuOpen = !rp.addMenuOpen
+						rp.addMenuHighlightIdx = -1
+					} else {
+						rp.addMenuOpen = false
+					}
+					a.invalidateAllWindows()
+					return true, true
+				}
+			}
+		}
+		kind := blockKindAgentChat
+		if blk, _ := a.activeTerminalBlock(); blk != nil {
+			kind = blockKindTerminal
+		}
+		if kind == blockKindTerminal {
+			a.openNewTerminalInWorkspace("tab", "")
+		} else {
+			a.ensureLayout().addWindow(blockKindAgentChat)
+			a.recordWorkspaceNav()
+		}
+	case "client.tab.close":
+		wl := a.ensureLayout()
+		if len(wl.Windows) <= 1 {
+			return false, true
+		}
+		if win := wl.activeWindow(); win != nil {
+			wl.closeWindow(win.ID)
+			a.syncAgentAttachments()
+			a.recordWorkspaceNav()
+		}
+	case "client.tab.close_others":
+		wl := a.ensureLayout()
+		win := wl.activeWindow()
+		if win == nil || len(wl.Windows) <= 1 {
+			return false, true
+		}
+		var closeIDs []string
+		for _, w := range wl.Windows {
+			if w.ID != win.ID {
+				closeIDs = append(closeIDs, w.ID)
+			}
+		}
+		for _, wid := range closeIDs {
+			wl.closeWindow(wid)
+		}
+		a.syncAgentAttachments()
+		a.recordWorkspaceNav()
+	case "client.tab.next":
+		if a.cycleFocusedRightPanelSurface(1) {
+			return true, true
+		}
+		return a.cycleWorkspaceTab(1), true
+	case "client.tab.previous":
+		if a.cycleFocusedRightPanelSurface(-1) {
+			return true, true
+		}
+		return a.cycleWorkspaceTab(-1), true
+	default:
+		return false, false
+	}
+	return true, true
+}
+
+func (a *app) executePaneShortcut(id string) (bool, bool) {
+	switch id {
+	case "pane.split.left":
+		return a.executeSplitShortcut("left"), true
+	case "pane.split.right":
+		return a.executeSplitShortcut("right"), true
+	case "pane.split.up":
+		return a.executeSplitShortcut("up"), true
+	case "pane.split.down":
+		return a.executeSplitShortcut("down"), true
+	case "pane.split.auto":
+		return a.executeSplitShortcut("auto"), true
+	case "pane.focus.left":
+		return a.executeFocusShortcut("left"), true
+	case "pane.focus.right":
+		return a.executeFocusShortcut("right"), true
+	case "pane.focus.up":
+		return a.executeFocusShortcut("up"), true
+	case "pane.focus.down":
+		return a.executeFocusShortcut("down"), true
+	case "pane.float":
+		wl := a.ensureLayout()
+		win := wl.activeWindow()
+		var anchor *UIBlock
+		if win != nil {
+			anchor = wl.Blocks[win.FocusedBlockID]
+		}
+		newID, copiedSrc := wl.toggleFloatFocusedPane()
+		if newID == "" {
+			return false, true
+		}
+		if copiedSrc != nil {
+			a.initFloatedBlockCopy(newID, copiedSrc)
+		} else if blk := wl.Blocks[newID]; blk != nil && blk.Kind == blockKindTerminal {
+			a.initTerminalBlockDefaults(blk, anchor)
+			v := a.ensureTerminalViewStruct(blk.ID)
+			v.unreadBell = false
+			v.pendingFocus = true
+		}
+		a.recordWorkspaceNav()
+	case "pane.new_floating":
+		wl := a.ensureLayout()
+		win := wl.activeWindow()
+		var anchor *UIBlock
+		kind := blockKindAgentChat
+		if win != nil {
+			anchor = wl.Blocks[win.FocusedBlockID]
+			if anchor != nil && anchor.Kind == blockKindTerminal {
+				kind = blockKindTerminal
+			}
+		}
+		if kind == blockKindTerminal {
+			a.openNewTerminalInWorkspace("float", "")
+		} else {
+			wl.addFloatingLayer(kind)
+			a.recordWorkspaceNav()
+		}
+	case "pane.minimize_floating":
+		return a.ensureLayout().minimizeFocusedFloating(), true
+	case "pane.minimize_all_floating":
+		return a.ensureLayout().minimizeAllFloating(), true
+	case "pane.zoom":
+		wl := a.ensureLayout()
+		win := wl.activeWindow()
+		if win == nil || win.FocusedBlockID == "" {
+			return false, true
+		}
+		wl.toggleZoom(win.FocusedBlockID)
+	case "pane.toggle_terminal":
+		wl := a.ensureLayout()
+		win := wl.activeWindow()
+		if win == nil {
+			return false, true
+		}
+		return a.toggleWorkspaceTerminalSplit(win.FocusedBlockID), true
+	case "pane.toggle_changes":
+		wl := a.ensureLayout()
+		win := wl.activeWindow()
+		if win == nil {
+			return false, true
+		}
+		a.toggleWorkspaceRightPanel(win.FocusedBlockID)
+		return true, true
+	case "pane.close":
+		return a.closeFocusedPane(), true
+	case "pane.close_others":
+		wl := a.ensureLayout()
+		win := wl.activeWindow()
+		if win == nil {
+			return false, true
+		}
+		keepParentID := ""
+		if blk := wl.Blocks[win.FocusedBlockID]; blk != nil {
+			childSessID := ""
+			if blk.Kind == blockKindAgentChat {
+				if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsHiddenChild() {
+					childSessID = sess.ID
+				}
+			} else if blk.Kind == blockKindRightPanel {
+				if scBlk := a.activeRightPanelSideChatBlock(blk); scBlk != nil && scBlk.SessionID != "" {
+					childSessID = scBlk.SessionID
+				}
+			}
+			if childSessID != "" {
+				rootID := a.agentRootCompanionParentID(childSessID)
+				if parent := a.chatBlockForSessionInWindow(win, rootID); parent != nil {
+					keepParentID = parent.ID
+				}
+			}
+		}
+		return wl.closeOtherBlocks(win.FocusedBlockID, keepParentID) > 0, true
+	case "pane.balance":
+		return a.ensureLayout().balanceActiveWindow(), true
+	case "pane.golden_ratio":
+		ok := a.ensureLayout().applyGoldenRatioActive()
+		if ok {
+			a.refreshMain()
+		}
+		return ok, true
+	case "pane.copy_id", "pane.paste", "pane.copy", "pane.select_all":
+		blk, _ := a.activeTerminalBlock()
+		return blk != nil, true
+	default:
+		return false, false
+	}
+	return true, true
 }
 
 func (a *app) runFontShortcutAction(fn func()) {

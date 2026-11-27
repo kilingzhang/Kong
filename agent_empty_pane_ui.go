@@ -11,7 +11,9 @@ import (
 	"strings"
 )
 
-func (a *app) renderAgentTurnMinimap(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blockID string, pv *agentPaneView, colMaxW float32, lane chatCanvasLane) {
+func (a *app) renderAgentTurnMinimap(c *ui.Context, args agentTurnMinimapArgs) {
+	p, tx, blockID, pv, colMaxW, lane :=
+		args.p, args.tx, args.blockID, args.pv, args.colMaxW, args.lane
 	if pv == nil || a.useTouchUI(c) {
 		return
 	}
@@ -110,7 +112,9 @@ func (a *app) renderAgentTurnMinimap(c *ui.Context, p uiPalette, tones agentTone
 	})
 }
 
-func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages, blk *UIBlock, pv *agentPaneView, proj agentsvc.Project, sess agentsvc.Session, hasSession bool, paneW float32) {
+func (a *app) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneArgs) {
+	t, p, tones, tx, blk, pv, proj, sess, hasSession, paneW :=
+		args.t, args.p, args.tones, args.tx, args.blk, args.pv, args.proj, args.sess, args.hasSession, args.paneW
 	if !hasSession {
 		a.ensurePaneComposerDraftRestored(blk, pv, proj.ID)
 		a.syncDraftComposerSelection(blk, pv, proj.ID)
@@ -225,7 +229,7 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 			bottomSpacerMinH = max(bottomSpacerMinH, orbBottom+translationSideOrbSize(c)+12-20)
 		}
 		ui.Box(c).Grow(goldenInv).MinHeight(bottomSpacerMinH)
-		a.renderTranslationSideOrb(c, t, p, tones, tx, blk, pv, effEngine, orbBottom)
+		a.renderTranslationSideOrb(c, translationSideOrbArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, effEngine: effEngine, bottomOffset: orbBottom})
 	})
 }
 
@@ -326,7 +330,8 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, 
 	return b
 }
 
-func (a *app) renderAgentEmptyPane(c *ui.Context, t *ui.Theme, tones agentTones, p uiPalette, m UIMetrics, tx locales.Messages, blk *UIBlock, pv *agentPaneView) {
+func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
+	t, tones, p, m, tx, blk, pv := args.t, args.tones, args.p, args.m, args.tx, args.blk, args.pv
 	if len(a.agentUserProjects()) == 0 {
 		disableMotion := a.agentMotionDisabled(c)
 		surfaceHidden := a.isMainSurfaceHidden(c)

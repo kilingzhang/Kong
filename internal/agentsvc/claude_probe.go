@@ -325,6 +325,45 @@ func ProbeClaudeWorkspaceSnapshot(
 	return probeClaudeCapabilitiesWithOptions(ctx, binaryPath, configDir, cwd, baseEnv, configuredEnv, nil)
 }
 
+type claudeProbeProcHandle struct {
+	cmd                *exec.Cmd
+	stdin              io.WriteCloser
+	stdout             io.ReadCloser
+	effCwd             string
+	effectiveBaseURL   string
+	gatewayDiscEnabled bool
+	gatewayGrace       time.Duration
+}
+
+func (h *claudeProbeProcHandle) cleanup(grace time.Duration) {
+	if grace > 0 {
+		go func() {
+			time.Sleep(grace)
+			_ = h.stdin.Close()
+			if h.cmd.Process != nil {
+				_ = h.cmd.Process.Kill()
+			}
+			_ = h.cmd.Wait()
+		}()
+		return
+	}
+	_ = h.stdin.Close()
+	if h.cmd.Process != nil {
+		_ = h.cmd.Process.Kill()
+	}
+	_ = h.cmd.Wait()
+}
+
+type claudeProbeControlResponse struct {
+	Type     string `json:"type"`
+	Response struct {
+		Subtype   string          `json:"subtype"`
+		RequestID string          `json:"request_id"`
+		Response  json.RawMessage `json:"response"`
+		Error     string          `json:"error"`
+	} `json:"response"`
+}
+
 func probeClaudeCapabilitiesWithOptions(
 	ctx context.Context,
 	binaryPath, configDir, probeCwd string,
@@ -339,6 +378,49 @@ func probeClaudeCapabilitiesWithOptions(
 	probeCtx, cancel := context.WithTimeout(ctx, claudeProbeTimeout)
 	defer cancel()
 
+	proc, err := startClaudeProbeProcess(probeCtx, bin, configDir, probeCwd, baseEnv, configuredEnv, pluginDirs)
+	if err != nil {
+		return ClaudeCapabilitiesProbe{}, err
+	}
+
+	initReq := `{"type":"control_request","request_id":"kong-probe-init","request":{"subtype":"initialize"}}` + "\n"
+	if _, err := io.WriteString(proc.stdin, initReq); err != nil {
+		proc.cleanup(0)
+		return ClaudeCapabilitiesProbe{}, err
+	}
+
+	out, gotInit, err := collectClaudeProbeResponses(probeCtx, proc.stdin, proc.stdout)
+	if err != nil {
+		proc.cleanup(0)
+		return ClaudeCapabilitiesProbe{}, err
+	}
+	if !gotInit {
+		proc.cleanup(0)
+		if probeCtx.Err() != nil {
+			return ClaudeCapabilitiesProbe{}, probeCtx.Err()
+		}
+		return ClaudeCapabilitiesProbe{}, errors.New("claude capability probe ended before initialize completed")
+	}
+
+	// Match T3 Code ClaudeProvider: when gateway model discovery is enabled with a custom endpoint,
+	// give the probe process a brief detached grace period so Claude Code finishes refreshing its gateway cache.
+	if proc.gatewayDiscEnabled && proc.effectiveBaseURL != "" {
+		proc.cleanup(proc.gatewayGrace)
+	} else {
+		proc.cleanup(0)
+	}
+
+	populateClaudeProbeFooterMetadata(&out, configDir, proc.effCwd, proc.effectiveBaseURL)
+	return out, nil
+}
+
+func startClaudeProbeProcess(
+	probeCtx context.Context,
+	bin, configDir, probeCwd string,
+	baseEnv []string,
+	configuredEnv map[string]string,
+	pluginDirs []string,
+) (*claudeProbeProcHandle, error) {
 	effCwd := resolveClaudeProbeCwd(probeCwd)
 	args := []string{
 		"--input-format", "stream-json",
@@ -372,17 +454,17 @@ func probeClaudeCapabilitiesWithOptions(
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return ClaudeCapabilitiesProbe{}, err
+		return nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = stdin.Close()
-		return ClaudeCapabilitiesProbe{}, err
+		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
-		return ClaudeCapabilitiesProbe{}, err
+		return nil, err
 	}
 
 	settingsEnv := readClaudeSettingsEnvMap(configDir, "")
@@ -405,45 +487,21 @@ func probeClaudeCapabilitiesWithOptions(
 			gatewayGrace = time.Duration(ms) * time.Millisecond
 		}
 	}
+	return &claudeProbeProcHandle{
+		cmd:                cmd,
+		stdin:              stdin,
+		stdout:             stdout,
+		effCwd:             effCwd,
+		effectiveBaseURL:   effectiveBaseURL,
+		gatewayDiscEnabled: gatewayDiscEnabled,
+		gatewayGrace:       gatewayGrace,
+	}, nil
+}
 
-	cleanupProc := func(grace time.Duration) {
-		if grace > 0 {
-			go func() {
-				time.Sleep(grace)
-				_ = stdin.Close()
-				if cmd.Process != nil {
-					_ = cmd.Process.Kill()
-				}
-				_ = cmd.Wait()
-			}()
-			return
-		}
-		_ = stdin.Close()
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-		_ = cmd.Wait()
-	}
-
-	initReq := `{"type":"control_request","request_id":"kong-probe-init","request":{"subtype":"initialize"}}` + "\n"
-	if _, err := io.WriteString(stdin, initReq); err != nil {
-		cleanupProc(0)
-		return ClaudeCapabilitiesProbe{}, err
-	}
-
-	type ctlResp struct {
-		Type     string `json:"type"`
-		Response struct {
-			Subtype   string          `json:"subtype"`
-			RequestID string          `json:"request_id"`
-			Response  json.RawMessage `json:"response"`
-			Error     string          `json:"error"`
-		} `json:"response"`
-	}
-
+func collectClaudeProbeResponses(probeCtx context.Context, stdin io.Writer, stdout io.Reader) (ClaudeCapabilitiesProbe, bool, error) {
 	// Read stdout on a goroutine so a 4s sub-request deadline for get_settings/get_usage can stop
 	// waiting WITHOUT killing the CLI process before gatewayGrace runs (matching T3 Code ClaudeProvider:553-612).
-	respCh := make(chan ctlResp, 16)
+	respCh := make(chan claudeProbeControlResponse, 16)
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
@@ -454,7 +512,7 @@ func probeClaudeCapabilitiesWithOptions(
 			if len(line) == 0 || line[0] != '{' {
 				continue
 			}
-			var msg ctlResp
+			var msg claudeProbeControlResponse
 			if json.Unmarshal(line, &msg) == nil && msg.Type == "control_response" {
 				select {
 				case respCh <- msg:
@@ -489,8 +547,7 @@ func probeClaudeCapabilitiesWithOptions(
 					if errMsg == "" {
 						errMsg = "claude initialize probe failed"
 					}
-					cleanupProc(0)
-					return ClaudeCapabilitiesProbe{}, errors.New(errMsg)
+					return ClaudeCapabilitiesProbe{}, false, errors.New(errMsg)
 				}
 				gotInit = true
 				parseClaudeInitProbeResponse(msg.Response.Response, &out)
@@ -526,28 +583,15 @@ func probeClaudeCapabilitiesWithOptions(
 			gotSettings = true
 			gotUsage = true
 		case <-readDone:
-			goto doneLoop
+			return out, gotInit, nil
 		case <-probeCtx.Done():
-			goto doneLoop
+			return out, gotInit, nil
 		}
 	}
-doneLoop:
-	if !gotInit {
-		cleanupProc(0)
-		if probeCtx.Err() != nil {
-			return ClaudeCapabilitiesProbe{}, probeCtx.Err()
-		}
-		return ClaudeCapabilitiesProbe{}, errors.New("claude capability probe ended before initialize completed")
-	}
+	return out, gotInit, nil
+}
 
-	// Match T3 Code ClaudeProvider: when gateway model discovery is enabled with a custom endpoint,
-	// give the probe process a brief detached grace period so Claude Code finishes refreshing its gateway cache.
-	if gatewayDiscEnabled && effectiveBaseURL != "" {
-		cleanupProc(gatewayGrace)
-	} else {
-		cleanupProc(0)
-	}
-
+func populateClaudeProbeFooterMetadata(out *ClaudeCapabilitiesProbe, configDir, effCwd, effectiveBaseURL string) {
 	out.WorkspaceID = readClaudeOrgIDFromConfig(configDir)
 	out.ProbeCwd = effCwd
 	out.SettingsFingerprint = claudeModelSettingsFingerprint(configDir, effCwd)
@@ -572,8 +616,6 @@ doneLoop:
 			}
 		}
 	}
-
-	return out, nil
 }
 
 var claudeDatedIDSuffixRE = regexp.MustCompile(`-\d{8}$`)
@@ -581,6 +623,22 @@ var claudeDatedIDSuffixRE = regexp.MustCompile(`-\d{8}$`)
 func normalizeClaudeReportedSlug(slug string) string {
 	clean := stripClaudeContextWindowSuffix(strings.TrimSpace(slug))
 	return claudeDatedIDSuffixRE.ReplaceAllString(clean, "")
+}
+
+type claudeInitProbeModel struct {
+	Value                 string   `json:"value"`
+	ResolvedModel         string   `json:"resolvedModel"`
+	DisplayName           string   `json:"displayName"`
+	Description           string   `json:"description"`
+	SupportsEffort        bool     `json:"supportsEffort"`
+	SupportedEffortLevels []string `json:"supportedEffortLevels"`
+	SupportsFastMode      *bool    `json:"supportsFastMode"`
+}
+
+type claudeInitProbeCommand struct {
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	ArgumentHint string `json:"argumentHint"`
 }
 
 func parseClaudeInitProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesProbe) {
@@ -594,20 +652,8 @@ func parseClaudeInitProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesPr
 			APIKeySource     string `json:"apiKeySource"`
 			APIProvider      string `json:"apiProvider"`
 		} `json:"account"`
-		Models []struct {
-			Value                 string   `json:"value"`
-			ResolvedModel         string   `json:"resolvedModel"`
-			DisplayName           string   `json:"displayName"`
-			Description           string   `json:"description"`
-			SupportsEffort        bool     `json:"supportsEffort"`
-			SupportedEffortLevels []string `json:"supportedEffortLevels"`
-			SupportsFastMode      *bool    `json:"supportsFastMode"`
-		} `json:"models"`
-		Commands []struct {
-			Name         string `json:"name"`
-			Description  string `json:"description"`
-			ArgumentHint string `json:"argumentHint"`
-		} `json:"commands"`
+		Models   []claudeInitProbeModel   `json:"models"`
+		Commands []claudeInitProbeCommand `json:"commands"`
 	}
 	if json.Unmarshal(raw, &init) != nil {
 		return
@@ -622,8 +668,13 @@ func parseClaudeInitProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesPr
 		out.APIProvider = strings.TrimSpace(init.Account.APIProvider)
 	}
 
+	parseClaudeInitModels(init.Models, out)
+	mergeClaudeInitSlashCommands(init.Commands, out)
+}
+
+func parseClaudeInitModels(models []claudeInitProbeModel, out *ClaudeCapabilitiesProbe) {
 	defaultResolved := ""
-	for _, m := range init.Models {
+	for _, m := range models {
 		if strings.TrimSpace(m.Value) == "default" {
 			defaultResolved = strings.TrimSpace(m.ResolvedModel)
 			break
@@ -636,7 +687,7 @@ func parseClaudeInitProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesPr
 	}
 
 	seenModels := make(map[string]bool)
-	for _, m := range init.Models {
+	for _, m := range models {
 		slug := strings.TrimSpace(m.Value)
 		if slug == "" || slug == "default" {
 			continue
@@ -661,105 +712,7 @@ func parseClaudeInitProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesPr
 			continue
 		}
 		seenModels[key] = true
-		display := strings.TrimSpace(m.DisplayName)
-		if display == "" {
-			display = slug
-		}
-		var efforts []string
-		hasUltracode := false
-		if m.SupportsEffort && len(m.SupportedEffortLevels) > 0 {
-			seenEff := make(map[string]bool)
-			for _, lvl := range m.SupportedEffortLevels {
-				clean := strings.ToLower(strings.TrimSpace(lvl))
-				if clean == "" {
-					continue
-				}
-				if clean == "ultracode" {
-					hasUltracode = true
-					clean = "xhigh"
-				}
-				if seenEff[clean] {
-					continue
-				}
-				seenEff[clean] = true
-				efforts = append(efforts, clean)
-			}
-		}
-		tiers := []string{"standard"}
-		lowSlug := strings.ToLower(slug)
-		bm, hasBuiltIn := ResolveClaudeCatalogModel(BuiltInClaudeModels(), slug)
-		if !hasBuiltIn && strings.TrimSpace(m.ResolvedModel) != "" {
-			bm, hasBuiltIn = ResolveClaudeCatalogModel(BuiltInClaudeModels(), m.ResolvedModel)
-		}
-		supportsFast := false
-		if m.SupportsFastMode != nil {
-			supportsFast = *m.SupportsFastMode
-		} else if hasBuiltIn {
-			supportsFast = bm.SupportsFast()
-		} else {
-			supportsFast = strings.Contains(lowSlug, "opus-") || strings.Contains(lowSlug, "fable-5-2")
-		}
-		if supportsFast {
-			tiers = append(tiers, "fast")
-		}
-		isDef := defaultResolved != "" && (strings.EqualFold(slug, defaultResolved) || strings.EqualFold(strings.TrimSpace(m.ResolvedModel), defaultResolved))
-		defEff := ""
-		if hasBuiltIn && bm.DefaultReasoningEffort != "" {
-			defEff = bm.DefaultReasoningEffort
-		} else if len(efforts) > 0 {
-			for _, pref := range []string{"high", "medium", "low"} {
-				for _, e := range efforts {
-					if e == pref {
-						defEff = e
-						break
-					}
-				}
-				if defEff != "" {
-					break
-				}
-			}
-			if defEff == "" {
-				defEff = efforts[0]
-			}
-		}
-
-		opt := ModelOption{
-			ID:                     slug,
-			Model:                  slug,
-			DisplayName:            display,
-			IsDefault:              isDef,
-			DefaultReasoningEffort: defEff,
-			SupportedEfforts:       efforts,
-			InputModalities:        []string{"text", "image"},
-			ServiceTiers:           tiers,
-			SupportsUltracode:      hasUltracode,
-		}
-		// Inherit full catalog capabilities from built-in manifest profile when known (never mis-guessing
-		// Haiku 5.5 as 200k or Opus 5.5 as selectable 200k/1m!).
-		if hasBuiltIn {
-			opt.Status = bm.Status
-			opt.Badge = bm.Badge
-			opt.ReleasedAt = bm.ReleasedAt
-			opt.ContextWindows = append([]string(nil), bm.ContextWindows...)
-			opt.DefaultContextWindow = bm.DefaultContextWindow
-			opt.ModelSuffixes = maps.Clone(bm.ModelSuffixes)
-			opt.FixedContextTokens = bm.FixedContextTokens
-			opt.SupportsThinkingToggle = bm.SupportsThinkingToggle
-			opt.SupportsUltracode = opt.SupportsUltracode || bm.SupportsUltracode
-			opt.EffortMap = maps.Clone(bm.EffortMap)
-			opt.MinCLIVersion = bm.MinCLIVersion
-			opt.MaxCLIVersionExclusive = bm.MaxCLIVersionExclusive
-			opt.Aliases = append([]string(nil), bm.Aliases...)
-			if len(opt.SupportedEfforts) == 0 && len(bm.SupportedEfforts) > 0 {
-				opt.SupportedEfforts = append([]string(nil), bm.SupportedEfforts...)
-			}
-		} else if strings.Contains(lowSlug, "opus") || strings.Contains(lowSlug, "sonnet") {
-			opt.ContextWindows = []string{"200k", "1m"}
-		} else if strings.Contains(lowSlug, "haiku") {
-			opt.FixedContextTokens = 200_000
-			opt.SupportsThinkingToggle = true
-		}
-		out.Models = append(out.Models, opt)
+		out.Models = append(out.Models, buildClaudeInitModelOption(m, slug, defaultResolved))
 	}
 	if len(out.Models) > 0 {
 		hasDefault := false
@@ -773,12 +726,116 @@ func parseClaudeInitProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesPr
 			out.Models[0].IsDefault = true
 		}
 	}
+}
 
+func buildClaudeInitModelOption(m claudeInitProbeModel, slug, defaultResolved string) ModelOption {
+	display := strings.TrimSpace(m.DisplayName)
+	if display == "" {
+		display = slug
+	}
+	var efforts []string
+	hasUltracode := false
+	if m.SupportsEffort && len(m.SupportedEffortLevels) > 0 {
+		seenEff := make(map[string]bool)
+		for _, lvl := range m.SupportedEffortLevels {
+			clean := strings.ToLower(strings.TrimSpace(lvl))
+			if clean == "" {
+				continue
+			}
+			if clean == "ultracode" {
+				hasUltracode = true
+				clean = "xhigh"
+			}
+			if seenEff[clean] {
+				continue
+			}
+			seenEff[clean] = true
+			efforts = append(efforts, clean)
+		}
+	}
+	tiers := []string{"standard"}
+	lowSlug := strings.ToLower(slug)
+	bm, hasBuiltIn := ResolveClaudeCatalogModel(BuiltInClaudeModels(), slug)
+	if !hasBuiltIn && strings.TrimSpace(m.ResolvedModel) != "" {
+		bm, hasBuiltIn = ResolveClaudeCatalogModel(BuiltInClaudeModels(), m.ResolvedModel)
+	}
+	supportsFast := false
+	if m.SupportsFastMode != nil {
+		supportsFast = *m.SupportsFastMode
+	} else if hasBuiltIn {
+		supportsFast = bm.SupportsFast()
+	} else {
+		supportsFast = strings.Contains(lowSlug, "opus-") || strings.Contains(lowSlug, "fable-5-2")
+	}
+	if supportsFast {
+		tiers = append(tiers, "fast")
+	}
+	isDef := defaultResolved != "" && (strings.EqualFold(slug, defaultResolved) || strings.EqualFold(strings.TrimSpace(m.ResolvedModel), defaultResolved))
+	defEff := ""
+	if hasBuiltIn && bm.DefaultReasoningEffort != "" {
+		defEff = bm.DefaultReasoningEffort
+	} else if len(efforts) > 0 {
+		for _, pref := range []string{"high", "medium", "low"} {
+			for _, e := range efforts {
+				if e == pref {
+					defEff = e
+					break
+				}
+			}
+			if defEff != "" {
+				break
+			}
+		}
+		if defEff == "" {
+			defEff = efforts[0]
+		}
+	}
+
+	opt := ModelOption{
+		ID:                     slug,
+		Model:                  slug,
+		DisplayName:            display,
+		IsDefault:              isDef,
+		DefaultReasoningEffort: defEff,
+		SupportedEfforts:       efforts,
+		InputModalities:        []string{"text", "image"},
+		ServiceTiers:           tiers,
+		SupportsUltracode:      hasUltracode,
+	}
+	// Inherit full catalog capabilities from built-in manifest profile when known (never mis-guessing
+	// Haiku 5.5 as 200k or Opus 5.5 as selectable 200k/1m!).
+	if hasBuiltIn {
+		opt.Status = bm.Status
+		opt.Badge = bm.Badge
+		opt.ReleasedAt = bm.ReleasedAt
+		opt.ContextWindows = append([]string(nil), bm.ContextWindows...)
+		opt.DefaultContextWindow = bm.DefaultContextWindow
+		opt.ModelSuffixes = maps.Clone(bm.ModelSuffixes)
+		opt.FixedContextTokens = bm.FixedContextTokens
+		opt.SupportsThinkingToggle = bm.SupportsThinkingToggle
+		opt.SupportsUltracode = opt.SupportsUltracode || bm.SupportsUltracode
+		opt.EffortMap = maps.Clone(bm.EffortMap)
+		opt.MinCLIVersion = bm.MinCLIVersion
+		opt.MaxCLIVersionExclusive = bm.MaxCLIVersionExclusive
+		opt.Aliases = append([]string(nil), bm.Aliases...)
+		if len(opt.SupportedEfforts) == 0 && len(bm.SupportedEfforts) > 0 {
+			opt.SupportedEfforts = append([]string(nil), bm.SupportedEfforts...)
+		}
+	} else if strings.Contains(lowSlug, "opus") || strings.Contains(lowSlug, "sonnet") {
+		opt.ContextWindows = []string{"200k", "1m"}
+	} else if strings.Contains(lowSlug, "haiku") {
+		opt.FixedContextTokens = 200_000
+		opt.SupportsThinkingToggle = true
+	}
+	return opt
+}
+
+func mergeClaudeInitSlashCommands(commands []claudeInitProbeCommand, out *ClaudeCapabilitiesProbe) {
 	// Merge slash commands preserving richer CLI descriptions/hints (including for `compact`) and inject `/usage-limits`.
 	cmdIndex := map[string]int{"compact": 0}
 	out.SlashCommands = []string{"compact"}
 	out.SlashCommandDetails = []ClaudeSlashCommand{{Name: "compact", Description: "Summarize conversation history to free context"}}
-	for _, cmd := range init.Commands {
+	for _, cmd := range commands {
 		name := strings.TrimLeft(strings.TrimSpace(cmd.Name), "/")
 		if name == "" {
 			continue

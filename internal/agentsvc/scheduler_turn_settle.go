@@ -157,6 +157,13 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
 		}
 		return
 
+	case "subagent_updated":
+		if ev.Item != nil && ev.Item.ID != "" {
+			s.persistUpdatedSubagentTurnItem(sessionID, ev.TurnID, *ev.Item)
+		}
+		s.emitEvent(ev)
+		return
+
 	case "turn_completed":
 		s.finishDriverTurn(sessionID, ev)
 		return

@@ -529,8 +529,11 @@ func (a *app) agentDeleteSessions(sessionIDs []string) {
 }
 
 func (a *app) agentMarkSessionRead(sessionID string) {
+	if a.agent.sidebarShelves.keepActiveUnreadSessionID == sessionID {
+		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
+	}
 	sess, ok := a.agentFindSession(sessionID)
-	if !ok || (!sess.HasUnread && sess.ManualUnreadAt == 0) {
+	if !ok || !sess.HasUnread {
 		return
 	}
 	mark := func(sessions []agentsvc.Session) {
@@ -584,14 +587,10 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	nowMs := time.Now().UnixMilli()
-	if nowMs <= 0 {
-		nowMs = 1
-	}
+	prevKeepActiveUnread := a.agent.sidebarShelves.keepActiveUnreadSessionID
 	var (
 		found        bool
 		prevUnread   bool
-		prevManualAt int64
 		prevAckedKey string
 		prevSettled  *int64
 	)
@@ -604,14 +603,13 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 			if recordPrev {
 				found = true
 				prevUnread = s.HasUnread
-				prevManualAt = s.ManualUnreadAt
 				prevAckedKey = s.AckedUnreadKey
 				prevSettled = s.SettledAt
 			}
 			if unread {
 				s.HasUnread = true
-				if s.ManualUnreadAt == 0 {
-					s.ManualUnreadAt = nowMs
+				if s.LastUnreadKey != "" && s.AckedUnreadKey == s.LastUnreadKey {
+					s.AckedUnreadKey = ""
 				}
 				s.SettledAt = nil
 			} else {
@@ -628,6 +626,13 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 		applyOne(st.agentIndex.Sessions, false)
 	}
 	a.gw.mu.Unlock()
+	if unread {
+		if a.activeSidebarSessionID(nil) == sessionID {
+			a.agent.sidebarShelves.keepActiveUnreadSessionID = sessionID
+		}
+	} else if a.agent.sidebarShelves.keepActiveUnreadSessionID == sessionID {
+		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
+	}
 	if found {
 		a.syncMobileLiveActivity()
 		a.invalidateAllWindows()
@@ -648,6 +653,7 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 				return
 			}
 			if err != nil {
+				a.agent.sidebarShelves.keepActiveUnreadSessionID = prevKeepActiveUnread
 				if found {
 					restore := func(sessions []agentsvc.Session) {
 						for i := range sessions {
@@ -655,7 +661,6 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 								continue
 							}
 							sessions[i].HasUnread = prevUnread
-							sessions[i].ManualUnreadAt = prevManualAt
 							sessions[i].AckedUnreadKey = prevAckedKey
 							sessions[i].SettledAt = prevSettled
 							break

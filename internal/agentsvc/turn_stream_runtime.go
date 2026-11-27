@@ -69,7 +69,11 @@ func cloneTurnItem(it TurnItem) TurnItem {
 		cp.Citations = &cit
 	}
 	if len(it.Subagents) > 0 {
-		cp.Subagents = append([]SubagentStateMeta(nil), it.Subagents...)
+		cp.Subagents = make([]SubagentStateMeta, len(it.Subagents))
+		for i, sub := range it.Subagents {
+			sub.Workflow = sub.Workflow.Clone()
+			cp.Subagents[i] = sub
+		}
 	}
 	if it.ExitCode != nil {
 		v := *it.ExitCode
@@ -224,38 +228,7 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 			st.activeTurnID = ev.TurnID
 		}
 	case "item_started", "subagent_updated":
-		if ev.TurnID != "" && st.activeTurnID == "" && !(ev.Type == "subagent_updated" && IsSubagentSettledStatus(ev.Status)) {
-			st.activeTurnID = ev.TurnID
-		}
-		if ev.Type == "subagent_updated" && IsSubagentSettledStatus(ev.Status) && (st.activeTurnID == "" || (ev.TurnID != "" && ev.TurnID != st.activeTurnID)) {
-			break
-		}
-		if ev.Item != nil && ev.Item.ID != "" {
-			li := st.upsertLiveItemLocked(turnID, ev.Item.ID)
-			if li != nil {
-				prev := li.item
-				li.item = cloneTurnItem(*ev.Item)
-				if li.item.StartedAtMs <= 0 {
-					if prev.StartedAtMs > 0 {
-						li.item.StartedAtMs = prev.StartedAtMs
-					} else {
-						li.item.StartedAtMs = time.Now().UnixMilli()
-					}
-				}
-				if li.item.Text == "" && prev.Text != "" {
-					li.item.Text = prev.Text
-				}
-				if li.item.ThoughtSummary == "" && prev.ThoughtSummary != "" {
-					li.item.ThoughtSummary = prev.ThoughtSummary
-				}
-				if li.item.ThoughtText == "" && prev.ThoughtText != "" {
-					li.item.ThoughtText = prev.ThoughtText
-				}
-				if li.item.Output == "" && prev.Output != "" {
-					li.item.Output = prev.Output
-				}
-			}
-		}
+		st.noteLiveItemStartedLocked(ev, turnID)
 	case "agent_delta":
 		if li := st.upsertLiveItemLocked(turnID, ev.ItemID); li != nil {
 			if ev.Phase != "" {
@@ -344,78 +317,128 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 			}
 		}
 	case "item_completed":
-		if st.activeTurnID == "" || (ev.TurnID != "" && ev.TurnID != st.activeTurnID) {
-			break
-		}
-		if ev.Item != nil && ev.Item.ID != "" {
-			li := st.upsertLiveItemLocked(turnID, ev.Item.ID)
-			if li != nil {
-				prev := li.item
-				next := cloneTurnItem(*ev.Item)
-				if next.StartedAtMs <= 0 && prev.StartedAtMs > 0 {
-					next.StartedAtMs = prev.StartedAtMs
-				}
-				if next.CompletedAtMs <= 0 {
-					next.CompletedAtMs = time.Now().UnixMilli()
-				}
-				if next.DurationMs <= 0 {
-					if ev.DurationMs > 0 {
-						next.DurationMs = ev.DurationMs
-					} else if next.StartedAtMs > 0 && next.CompletedAtMs > next.StartedAtMs {
-						next.DurationMs = next.CompletedAtMs - next.StartedAtMs
-					}
-				}
-				if next.Status != "failed" {
-					if len(prev.Text) > len(next.Text) && (next.Text == "" || strings.HasSuffix(next.Text, "\n…")) {
-						next.Text = prev.Text
-					}
-					if len(prev.ThoughtSummary) > len(next.ThoughtSummary) && (next.ThoughtSummary == "" || strings.HasSuffix(next.ThoughtSummary, "\n…")) {
-						next.ThoughtSummary = prev.ThoughtSummary
-					}
-					if len(prev.ThoughtText) > len(next.ThoughtText) && (next.ThoughtText == "" || strings.HasSuffix(next.ThoughtText, "\n…")) {
-						next.ThoughtText = prev.ThoughtText
-					}
-					if next.Output == "" && prev.Output != "" {
-						next.Output = prev.Output
-					}
-				}
-				li.item = next
-			}
-		}
+		st.noteLiveItemCompletedLocked(ev, turnID)
 	case "turn_completed":
-		if ev.TurnID != "" {
-			if st.activeTurnID == ev.TurnID {
-				st.activeTurnID = ""
-				st.activeTurnStartMs = 0
-			}
-			prefix := ev.TurnID + "\x00"
-			kept := st.liveOrder[:0]
-			for _, k := range st.liveOrder {
-				if strings.HasPrefix(k, prefix) {
-					delete(st.liveItems, k)
-					continue
-				}
-				kept = append(kept, k)
-			}
-			st.liveOrder = kept
-			for k := range st.reasoningPartIdx {
-				if strings.HasPrefix(k, prefix) {
-					delete(st.reasoningPartIdx, k)
-				}
-			}
-		} else {
-			st.activeTurnID = ""
-			st.activeTurnStartMs = 0
-			clear(st.liveItems)
-			st.liveOrder = nil
-			clear(st.reasoningPartIdx)
-		}
+		st.noteLiveTurnCompletedLocked(ev)
 	case "thread_reverted":
 		st.activeTurnID = ""
 		clear(st.liveItems)
 		st.liveOrder = nil
 		clear(st.turnPlans)
 		clear(st.reasoningPartIdx)
+	}
+}
+
+func (st *sessionStreamState) noteLiveItemStartedLocked(ev SessionEvent, turnID string) {
+	if ev.Type == "subagent_updated" && (st.activeTurnID == "" || (ev.TurnID != "" && ev.TurnID != st.activeTurnID)) {
+		return
+	}
+	if ev.TurnID != "" && st.activeTurnID == "" && ev.Type != "subagent_updated" {
+		st.activeTurnID = ev.TurnID
+	}
+	if ev.Item == nil || ev.Item.ID == "" {
+		return
+	}
+	li := st.upsertLiveItemLocked(turnID, ev.Item.ID)
+	if li == nil {
+		return
+	}
+	prev := li.item
+	if ev.Type == "subagent_updated" && IsSubagentSettledStatus(prev.Status) && IsSubagentActiveStatus(ev.Item.Status) && ev.Item.StartedAtMs <= prev.StartedAtMs {
+		return
+	}
+	li.item = cloneTurnItem(*ev.Item)
+	if li.item.StartedAtMs <= 0 {
+		if prev.StartedAtMs > 0 {
+			li.item.StartedAtMs = prev.StartedAtMs
+		} else {
+			li.item.StartedAtMs = time.Now().UnixMilli()
+		}
+	}
+	if li.item.Text == "" && prev.Text != "" {
+		li.item.Text = prev.Text
+	}
+	if li.item.ThoughtSummary == "" && prev.ThoughtSummary != "" {
+		li.item.ThoughtSummary = prev.ThoughtSummary
+	}
+	if li.item.ThoughtText == "" && prev.ThoughtText != "" {
+		li.item.ThoughtText = prev.ThoughtText
+	}
+	if li.item.Output == "" && prev.Output != "" {
+		li.item.Output = prev.Output
+	}
+}
+
+func (st *sessionStreamState) noteLiveItemCompletedLocked(ev SessionEvent, turnID string) {
+	if st.activeTurnID == "" || (ev.TurnID != "" && ev.TurnID != st.activeTurnID) {
+		return
+	}
+	if ev.Item == nil || ev.Item.ID == "" {
+		return
+	}
+	li := st.upsertLiveItemLocked(turnID, ev.Item.ID)
+	if li == nil {
+		return
+	}
+	prev := li.item
+	next := cloneTurnItem(*ev.Item)
+	if next.StartedAtMs <= 0 && prev.StartedAtMs > 0 {
+		next.StartedAtMs = prev.StartedAtMs
+	}
+	if next.CompletedAtMs <= 0 {
+		next.CompletedAtMs = time.Now().UnixMilli()
+	}
+	if next.DurationMs <= 0 {
+		if ev.DurationMs > 0 {
+			next.DurationMs = ev.DurationMs
+		} else if next.StartedAtMs > 0 && next.CompletedAtMs > next.StartedAtMs {
+			next.DurationMs = next.CompletedAtMs - next.StartedAtMs
+		}
+	}
+	if next.Status != "failed" {
+		if len(prev.Text) > len(next.Text) && (next.Text == "" || strings.HasSuffix(next.Text, "\n…")) {
+			next.Text = prev.Text
+		}
+		if len(prev.ThoughtSummary) > len(next.ThoughtSummary) && (next.ThoughtSummary == "" || strings.HasSuffix(next.ThoughtSummary, "\n…")) {
+			next.ThoughtSummary = prev.ThoughtSummary
+		}
+		if len(prev.ThoughtText) > len(next.ThoughtText) && (next.ThoughtText == "" || strings.HasSuffix(next.ThoughtText, "\n…")) {
+			next.ThoughtText = prev.ThoughtText
+		}
+		if next.Output == "" && prev.Output != "" {
+			next.Output = prev.Output
+		}
+	}
+	li.item = next
+}
+
+func (st *sessionStreamState) noteLiveTurnCompletedLocked(ev SessionEvent) {
+	if ev.TurnID == "" {
+		st.activeTurnID = ""
+		st.activeTurnStartMs = 0
+		clear(st.liveItems)
+		st.liveOrder = nil
+		clear(st.reasoningPartIdx)
+		return
+	}
+	if st.activeTurnID == ev.TurnID {
+		st.activeTurnID = ""
+		st.activeTurnStartMs = 0
+	}
+	prefix := ev.TurnID + "\x00"
+	kept := st.liveOrder[:0]
+	for _, k := range st.liveOrder {
+		if strings.HasPrefix(k, prefix) {
+			delete(st.liveItems, k)
+			continue
+		}
+		kept = append(kept, k)
+	}
+	st.liveOrder = kept
+	for k := range st.reasoningPartIdx {
+		if strings.HasPrefix(k, prefix) {
+			delete(st.reasoningPartIdx, k)
+		}
 	}
 }
 
@@ -431,6 +454,10 @@ func (s *Service) deliverSessionEvent(ev SessionEvent) {
 	}
 	if ev.Item != nil && ev.Item.Kind == "user" {
 		s.DecorateTurnItemAttribution(ev.SessionID, ev.TurnID, ev.Item)
+		if ev.Item.Kind == TurnItemKindNotification {
+			ev.Status = ev.Item.Kind
+			ev.Text = ev.Item.Text
+		}
 	}
 	if len(ev.Text) > maxHydrateItemTextBytes {
 		if ev.Type == "turn_diff_updated" {

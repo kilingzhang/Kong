@@ -59,7 +59,9 @@ func (a *app) renderAgentHistoryEarlierControl(c *ui.Context, sessionID string, 
 	})
 }
 
-func (a *app) renderAgentTurnOmittedControl(c *ui.Context, sessionID, turnID string, om *agentTurnOmittedState, sv *agentSessionView, tones agentTones, p uiPalette, tx locales.Messages) {
+func (a *app) renderAgentTurnOmittedControl(c *ui.Context, args agentTurnOmittedArgs) {
+	sessionID, turnID, om, sv, tones, p, tx :=
+		args.sessionID, args.turnID, args.om, args.sv, args.tones, args.p, args.tx
 	if om == nil || om.Count <= 0 {
 		return
 	}
@@ -96,7 +98,9 @@ func (a *app) renderAgentTurnOmittedControl(c *ui.Context, sessionID, turnID str
 	})
 }
 
-func (a *app) renderAgentItemPullStatus(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, sessionID string, sv *agentSessionView, item *agentRenderItem, key string) {
+func (a *app) renderAgentItemPullStatus(c *ui.Context, args agentItemPullStatusArgs) {
+	t, p, tones, tx, sessionID, sv, item, key :=
+		args.t, args.p, args.tones, args.tx, args.sessionID, args.sv, args.item, args.key
 	if item == nil || !item.detailMeta.DetailTruncated {
 		return
 	}
@@ -509,6 +513,7 @@ type agentTurnSegment struct {
 	turnID           string
 	userItem         *agentRenderItem
 	compactionItem   *agentRenderItem
+	notificationItem *agentRenderItem
 	traceItems       []*agentRenderItem
 	answerItem       *agentRenderItem
 	isActive         bool

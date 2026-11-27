@@ -70,30 +70,55 @@ func unlockViaLocalRFB(
 	}
 	_ = conn.SetDeadline(deadline)
 
+	genVal, primeBytes, serverPubBytes, err := negotiateRFBARDHandshake(conn)
+	if err != nil {
+		return err
+	}
+	width, height, err := authenticateRFBAppleARD(conn, username, password, genVal, primeBytes, serverPubBytes)
+	if err != nil {
+		return err
+	}
+
+	// Give ARD authentication a brief moment in case it already unlocked the console.
+	if waitUnlocked(ctx, screenLocked, 500*time.Millisecond) {
+		return nil
+	}
+
+	// Wake loginwindow with a pointer wiggle, then type password + Return via RFB KeyEvents.
+	if err := typePasswordViaRFB(ctx, conn, password, width, height); err != nil {
+		return err
+	}
+	if waitUnlocked(ctx, screenLocked, 3500*time.Millisecond) {
+		return nil
+	}
+	return errors.New("macOS remained locked after Screen Sharing unlock attempt")
+}
+
+func negotiateRFBARDHandshake(conn net.Conn) (uint16, []byte, []byte, error) {
 	// 1. RFB protocol version handshake (12 bytes each way).
 	var serverVer [12]byte
 	if _, err := io.ReadFull(conn, serverVer[:]); err != nil {
-		return fmt.Errorf("read RFB version: %w", err)
+		return 0, nil, nil, fmt.Errorf("read RFB version: %w", err)
 	}
 	if !strings.HasPrefix(string(serverVer[:]), "RFB ") {
-		return fmt.Errorf("unexpected RFB banner: %q", string(serverVer[:]))
+		return 0, nil, nil, fmt.Errorf("unexpected RFB banner: %q", string(serverVer[:]))
 	}
 	if _, err := conn.Write([]byte("RFB 003.008\n")); err != nil {
-		return fmt.Errorf("write RFB version: %w", err)
+		return 0, nil, nil, fmt.Errorf("write RFB version: %w", err)
 	}
 
 	// 2. Security types negotiation — select Apple ARD (30).
 	var countBuf [1]byte
 	if _, err := io.ReadFull(conn, countBuf[:]); err != nil {
-		return fmt.Errorf("read RFB security count: %w", err)
+		return 0, nil, nil, fmt.Errorf("read RFB security count: %w", err)
 	}
 	secCount := int(countBuf[0])
 	if secCount == 0 {
-		return errors.New("RFB server offered no security types")
+		return 0, nil, nil, errors.New("RFB server offered no security types")
 	}
 	secTypes := make([]byte, secCount)
 	if _, err := io.ReadFull(conn, secTypes); err != nil {
-		return fmt.Errorf("read RFB security types: %w", err)
+		return 0, nil, nil, fmt.Errorf("read RFB security types: %w", err)
 	}
 	hasARD := false
 	for _, st := range secTypes {
@@ -103,41 +128,45 @@ func unlockViaLocalRFB(
 		}
 	}
 	if !hasARD {
-		return fmt.Errorf("macOS ARD authentication (type 30) not advertised: %v", secTypes)
+		return 0, nil, nil, fmt.Errorf("macOS ARD authentication (type 30) not advertised: %v", secTypes)
 	}
 	if _, err := conn.Write([]byte{rfbSecTypeAppleARD}); err != nil {
-		return fmt.Errorf("select ARD auth: %w", err)
+		return 0, nil, nil, fmt.Errorf("select ARD auth: %w", err)
 	}
 
 	// 3. Apple ARD Diffie-Hellman parameters: generator(2) + keyLen(2) + prime(L) + serverPub(L).
 	var dhHdr [4]byte
 	if _, err := io.ReadFull(conn, dhHdr[:]); err != nil {
-		return fmt.Errorf("read ARD DH header: %w", err)
+		return 0, nil, nil, fmt.Errorf("read ARD DH header: %w", err)
 	}
 	genVal := binary.BigEndian.Uint16(dhHdr[0:2])
 	keyLen := int(binary.BigEndian.Uint16(dhHdr[2:4]))
 	if keyLen < 64 || keyLen > 1024 {
-		return fmt.Errorf("invalid ARD DH key length: %d", keyLen)
+		return 0, nil, nil, fmt.Errorf("invalid ARD DH key length: %d", keyLen)
 	}
 	primeBytes := make([]byte, keyLen)
 	serverPubBytes := make([]byte, keyLen)
 	if _, err := io.ReadFull(conn, primeBytes); err != nil {
-		return fmt.Errorf("read ARD DH prime: %w", err)
+		return 0, nil, nil, fmt.Errorf("read ARD DH prime: %w", err)
 	}
 	if _, err := io.ReadFull(conn, serverPubBytes); err != nil {
-		return fmt.Errorf("read ARD DH server public key: %w", err)
+		return 0, nil, nil, fmt.Errorf("read ARD DH server public key: %w", err)
 	}
+	return genVal, primeBytes, serverPubBytes, nil
+}
 
+func authenticateRFBAppleARD(conn net.Conn, username, password string, genVal uint16, primeBytes, serverPubBytes []byte) (uint16, uint16, error) {
+	keyLen := len(primeBytes)
 	g := big.NewInt(int64(genVal))
 	p := new(big.Int).SetBytes(primeBytes)
 	serverPub := new(big.Int).SetBytes(serverPubBytes)
 	privBytes := make([]byte, keyLen)
 	if _, err := rand.Read(privBytes); err != nil {
-		return fmt.Errorf("generate ARD DH private key: %w", err)
+		return 0, 0, fmt.Errorf("generate ARD DH private key: %w", err)
 	}
 	priv := new(big.Int).SetBytes(privBytes)
 	if p.Sign() <= 0 {
-		return errors.New("invalid ARD DH prime")
+		return 0, 0, errors.New("invalid ARD DH prime")
 	}
 	clientPub := new(big.Int).Exp(g, priv, p)
 	shared := new(big.Int).Exp(serverPub, priv, p)
@@ -154,7 +183,7 @@ func unlockViaLocalRFB(
 
 	block, err := aes.NewCipher(aesKey[:])
 	if err != nil {
-		return fmt.Errorf("init ARD AES cipher: %w", err)
+		return 0, 0, fmt.Errorf("init ARD AES cipher: %w", err)
 	}
 	encrypted := make([]byte, 128)
 	for off := 0; off < 128; off += aes.BlockSize {
@@ -169,13 +198,13 @@ func unlockViaLocalRFB(
 	reply = append(reply, encrypted...)
 	reply = append(reply, clientPubPadded...)
 	if _, err := conn.Write(reply); err != nil {
-		return fmt.Errorf("send ARD auth response: %w", err)
+		return 0, 0, fmt.Errorf("send ARD auth response: %w", err)
 	}
 
 	// 5. Read SecurityResult (uint32, 0 == OK).
 	var secRes [4]byte
 	if _, err := io.ReadFull(conn, secRes[:]); err != nil {
-		return fmt.Errorf("read RFB security result: %w", err)
+		return 0, 0, fmt.Errorf("read RFB security result: %w", err)
 	}
 	if code := binary.BigEndian.Uint32(secRes[:]); code != 0 {
 		var reasonLenBuf [4]byte
@@ -184,36 +213,31 @@ func unlockViaLocalRFB(
 			if rLen > 0 && rLen <= 1024 {
 				reason := make([]byte, rLen)
 				if _, rErr2 := io.ReadFull(conn, reason); rErr2 == nil {
-					return fmt.Errorf("macOS Screen Sharing rejected credentials: %s", strings.TrimSpace(string(reason)))
+					return 0, 0, fmt.Errorf("macOS Screen Sharing rejected credentials: %s", strings.TrimSpace(string(reason)))
 				}
 			}
 		}
-		return fmt.Errorf("macOS Screen Sharing rejected credentials (status=%d)", code)
+		return 0, 0, fmt.Errorf("macOS Screen Sharing rejected credentials (status=%d)", code)
 	}
 
 	// 6. ClientInit (shared=1) + ServerInit.
 	if _, err := conn.Write([]byte{1}); err != nil {
-		return fmt.Errorf("send RFB ClientInit: %w", err)
+		return 0, 0, fmt.Errorf("send RFB ClientInit: %w", err)
 	}
 	var initHdr [24]byte
 	if _, err := io.ReadFull(conn, initHdr[:]); err != nil {
-		return fmt.Errorf("read RFB ServerInit: %w", err)
+		return 0, 0, fmt.Errorf("read RFB ServerInit: %w", err)
 	}
 	nameLen := binary.BigEndian.Uint32(initHdr[20:24])
 	if nameLen > 0 && nameLen <= 4096 {
 		if _, err := io.CopyN(io.Discard, conn, int64(nameLen)); err != nil {
-			return fmt.Errorf("drain RFB ServerInit name: %w", err)
+			return 0, 0, fmt.Errorf("drain RFB ServerInit name: %w", err)
 		}
 	}
+	return binary.BigEndian.Uint16(initHdr[0:2]), binary.BigEndian.Uint16(initHdr[2:4]), nil
+}
 
-	// Give ARD authentication a brief moment in case it already unlocked the console.
-	if waitUnlocked(ctx, screenLocked, 500*time.Millisecond) {
-		return nil
-	}
-
-	// 7. Wake loginwindow with a pointer wiggle, then type password + Return via RFB KeyEvents.
-	width := binary.BigEndian.Uint16(initHdr[0:2])
-	height := binary.BigEndian.Uint16(initHdr[2:4])
+func typePasswordViaRFB(ctx context.Context, conn net.Conn, password string, width, height uint16) error {
 	cx, cy := width/2, height/2
 	if cx == 0 {
 		cx = 320
@@ -248,11 +272,7 @@ func unlockViaLocalRFB(
 	if err := writeRFBKeyEvent(conn, false, rfbKeySymReturn); err != nil {
 		return fmt.Errorf("write RFB return up: %w", err)
 	}
-
-	if waitUnlocked(ctx, screenLocked, 3500*time.Millisecond) {
-		return nil
-	}
-	return errors.New("macOS remained locked after Screen Sharing unlock attempt")
+	return nil
 }
 
 func padBigEndian(v *big.Int, size int) []byte {

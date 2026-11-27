@@ -13,6 +13,18 @@ import (
 	"time"
 )
 
+type agyLoginWorkerInput struct {
+	flow        *activeAntigravityLoginFlow
+	loginCtx    context.Context
+	loginCancel context.CancelFunc
+	urlReadyCh  chan struct{}
+	authCfg     persistedAntigravityAuth
+	method      string
+	exePath     string
+	baseEnv     []string
+	release     func()
+}
+
 // StartAntigravityLogin begins an interactive Antigravity sign-in flow and captures the OAuth URL.
 func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus, error) {
 	if ctx == nil {
@@ -67,154 +79,17 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 	s.recycleAntigravityClient()
 
 	urlReadyCh := make(chan struct{}, 1)
-
-	go func() {
-		defer close(flow.done)
-		defer loginCancel()
-
-		setupCwd, cwdErr := os.MkdirTemp("", "kong-agy-setup-*")
-		if cwdErr != nil {
-			release()
-			s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseFailed, cwdErr.Error())
-			return
-		}
-		defer os.RemoveAll(setupCwd)
-
-		spec, cleanupTmp, prepErr := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, setupCwd, false)
-		if prepErr != nil {
-			release()
-			s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseFailed, prepErr.Error())
-			return
-		}
-		captureFile, shimErr := installAntigravityLoginBrowserLauncher(&spec)
-		if shimErr != nil {
-			release()
-			if cleanupTmp != nil {
-				cleanupTmp()
-			}
-			s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseFailed, shimErr.Error())
-			return
-		}
-		releaseAll := func() {
-			release()
-			if cleanupTmp != nil {
-				cleanupTmp()
-			}
-		}
-
-		binVer := s.AntigravityBinaryStatus(loginCtx).InstalledVersion
-		client, startErr := startAntigravityACPClient(loginCtx, agyACPClientOptions{
-			Spec:            spec,
-			ClientVersion:   s.version,
-			RuntimeVersion:  binVer,
-			ClientFileReads: false,
-			ReleaseLease:    releaseAll,
-			ConnFactory:     s.agy.rt.connFactory,
-			OnAuthURL: func(authURL, redirectURI, state string) {
-				s.agy.rt.mu.Lock()
-				if s.agy.auth.loginFlow == flow {
-					flow.authURL = authURL
-					flow.redirectURI = redirectURI
-					flow.oauthState = state
-					s.agy.auth.state = AntigravityAuthState{
-						Phase:            AntigravityAuthPhaseWaiting,
-						FlowID:           flow.flowID,
-						AuthorizationURL: authURL,
-						ExpiresAt:        flow.expiresAt,
-					}
-				}
-				s.agy.rt.mu.Unlock()
-				select {
-				case urlReadyCh <- struct{}{}:
-				default:
-				}
-				s.maybeBroadcastAntigravityStatus(context.Background())
-			},
-			OnSessionUpdate: s.handleAntigravitySessionUpdate,
-		})
-		if startErr != nil {
-			s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseFailed, startErr.Error())
-			return
-		}
-
-		watchCtx, watchCancel := context.WithCancel(loginCtx)
-		defer watchCancel()
-		if captureFile != "" {
-			go func() {
-				ticker := time.NewTicker(50 * time.Millisecond)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-watchCtx.Done():
-						return
-					case <-ticker.C:
-						if rawBytes, rErr := os.ReadFile(captureFile); rErr == nil {
-							if line := strings.TrimSpace(string(rawBytes)); line != "" {
-								client.maybeEmitAuthURL(line)
-								return
-							}
-						}
-					}
-				}
-			}()
-		}
-
-		authRes, authErr := client.AuthenticateWithInfo(loginCtx, method)
-		watchCancel()
-		if authErr != nil {
-			_ = client.Close()
-			if errors.Is(loginCtx.Err(), context.Canceled) {
-				s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseCancelled, "")
-			} else {
-				s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseFailed, authErr.Error())
-			}
-			return
-		}
-
-		s.agy.rt.mu.Lock()
-		if s.agy.auth.loginFlow == flow {
-			s.agy.auth.state = AntigravityAuthState{
-				Phase:  AntigravityAuthPhaseVerifying,
-				FlowID: flow.flowID,
-			}
-		}
-		s.agy.rt.mu.Unlock()
-		s.maybeBroadcastAntigravityStatus(context.Background())
-
-		// Discover live models immediately on the authenticated disposable client, then close before deleting temp session files.
-		models, slash, probeSessID := s.discoverModelsOnDisposableClient(loginCtx, client, setupCwd)
-		runtimeVer := client.runtimeVersion
-		_ = client.Close()
-		removeAntigravityTempSessionFiles(spec.ACPDir, probeSessID, setupCwd)
-
-		s.agy.rt.mu.Lock()
-		if s.agy.auth.loginFlow == flow {
-			s.agy.auth.loginFlow = nil
-		}
-		s.agy.auth.persisted.ExplicitLoggedOut = false
-		s.agy.auth.persisted.SignedIn = true
-		if tierName := authRes.TierName(); tierName != "" && strings.TrimSpace(s.agy.auth.persisted.AccountLabel) == "" {
-			s.agy.auth.persisted.AccountLabel = tierName
-		}
-		s.agy.auth.signedInMem = true
-		s.agy.auth.lastErr = ""
-		if len(models) > 0 {
-			s.agy.rt.cachedModels = mergeAntigravityModelCatalog(s.agy.rt.cachedModels, models, nil, true)
-		}
-		if len(slash) > 0 {
-			s.agy.rt.slashCommands = slash
-		}
-		s.agy.auth.state = AntigravityAuthState{
-			Phase:  AntigravityAuthPhaseSucceeded,
-			FlowID: flow.flowID,
-		}
-		_ = s.saveAntigravityAuthLocked()
-		s.saveAntigravityModelsCacheLocked(runtimeVer)
-		s.agy.rt.mu.Unlock()
-
-		s.recycleAntigravityClient()
-		s.maybeBroadcastAntigravityStatus(context.Background())
-	}()
+	go s.runAntigravityLoginFlowWorker(agyLoginWorkerInput{
+		flow:        flow,
+		loginCtx:    loginCtx,
+		loginCancel: loginCancel,
+		urlReadyCh:  urlReadyCh,
+		authCfg:     authCfg,
+		method:      method,
+		exePath:     exePath,
+		baseEnv:     baseEnv,
+		release:     release,
+	})
 
 	// Wait briefly (up to 6s, safely under CLI 8s RPC timeout) so cached keyring/API-key sign-in + model
 	// discovery complete in one RPC when fast, while interactive browser OAuth returns immediately on urlReadyCh.
@@ -227,6 +102,164 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 	case <-ctx.Done():
 	}
 	return s.maybeBroadcastAntigravityStatus(ctx), nil
+}
+
+func (s *Service) runAntigravityLoginFlowWorker(in agyLoginWorkerInput) {
+	defer close(in.flow.done)
+	defer in.loginCancel()
+
+	setupCwd, cwdErr := os.MkdirTemp("", "kong-agy-setup-*")
+	if cwdErr != nil {
+		in.release()
+		s.finishAntigravityLoginFlow(in.flow, AntigravityAuthPhaseFailed, cwdErr.Error())
+		return
+	}
+	defer os.RemoveAll(setupCwd)
+
+	client, spec, captureFile, err := s.startAntigravityLoginClient(in, setupCwd)
+	if err != nil {
+		s.finishAntigravityLoginFlow(in.flow, AntigravityAuthPhaseFailed, err.Error())
+		return
+	}
+
+	watchCtx, watchCancel := context.WithCancel(in.loginCtx)
+	defer watchCancel()
+	if captureFile != "" {
+		go func() {
+			ticker := time.NewTicker(50 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-watchCtx.Done():
+					return
+				case <-ticker.C:
+					if rawBytes, rErr := os.ReadFile(captureFile); rErr == nil {
+						if line := strings.TrimSpace(string(rawBytes)); line != "" {
+							client.maybeEmitAuthURL(line)
+							return
+						}
+					}
+				}
+			}
+		}()
+	}
+
+	authRes, authErr := client.AuthenticateWithInfo(in.loginCtx, in.method)
+	watchCancel()
+	if authErr != nil {
+		_ = client.Close()
+		if errors.Is(in.loginCtx.Err(), context.Canceled) {
+			s.finishAntigravityLoginFlow(in.flow, AntigravityAuthPhaseCancelled, "")
+		} else {
+			s.finishAntigravityLoginFlow(in.flow, AntigravityAuthPhaseFailed, authErr.Error())
+		}
+		return
+	}
+
+	s.finalizeAntigravityLoginSuccess(in.loginCtx, in.flow, client, spec, setupCwd, authRes)
+}
+
+func (s *Service) startAntigravityLoginClient(in agyLoginWorkerInput, setupCwd string) (*agyACPClient, AntigravitySpawnSpec, string, error) {
+	spec, cleanupTmp, prepErr := s.prepareAntigravitySpawnSpec(in.exePath, in.baseEnv, in.authCfg, setupCwd, false)
+	if prepErr != nil {
+		in.release()
+		return nil, AntigravitySpawnSpec{}, "", prepErr
+	}
+	captureFile, shimErr := installAntigravityLoginBrowserLauncher(&spec)
+	if shimErr != nil {
+		in.release()
+		if cleanupTmp != nil {
+			cleanupTmp()
+		}
+		return nil, AntigravitySpawnSpec{}, "", shimErr
+	}
+	releaseAll := func() {
+		in.release()
+		if cleanupTmp != nil {
+			cleanupTmp()
+		}
+	}
+
+	binVer := s.AntigravityBinaryStatus(in.loginCtx).InstalledVersion
+	client, startErr := startAntigravityACPClient(in.loginCtx, agyACPClientOptions{
+		Spec:            spec,
+		ClientVersion:   s.version,
+		RuntimeVersion:  binVer,
+		ClientFileReads: false,
+		ReleaseLease:    releaseAll,
+		ConnFactory:     s.agy.rt.connFactory,
+		OnAuthURL: func(authURL, redirectURI, state string) {
+			s.agy.rt.mu.Lock()
+			if s.agy.auth.loginFlow == in.flow {
+				in.flow.authURL = authURL
+				in.flow.redirectURI = redirectURI
+				in.flow.oauthState = state
+				s.agy.auth.state = AntigravityAuthState{
+					Phase:            AntigravityAuthPhaseWaiting,
+					FlowID:           in.flow.flowID,
+					AuthorizationURL: authURL,
+					ExpiresAt:        in.flow.expiresAt,
+				}
+			}
+			s.agy.rt.mu.Unlock()
+			select {
+			case in.urlReadyCh <- struct{}{}:
+			default:
+			}
+			s.maybeBroadcastAntigravityStatus(context.Background())
+		},
+		OnSessionUpdate: s.handleAntigravitySessionUpdate,
+	})
+	if startErr != nil {
+		return nil, AntigravitySpawnSpec{}, "", startErr
+	}
+	return client, spec, captureFile, nil
+}
+
+func (s *Service) finalizeAntigravityLoginSuccess(loginCtx context.Context, flow *activeAntigravityLoginFlow, client *agyACPClient, spec AntigravitySpawnSpec, setupCwd string, authRes agyAuthenticateResult) {
+	s.agy.rt.mu.Lock()
+	if s.agy.auth.loginFlow == flow {
+		s.agy.auth.state = AntigravityAuthState{
+			Phase:  AntigravityAuthPhaseVerifying,
+			FlowID: flow.flowID,
+		}
+	}
+	s.agy.rt.mu.Unlock()
+	s.maybeBroadcastAntigravityStatus(context.Background())
+
+	// Discover live models immediately on the authenticated disposable client, then close before deleting temp session files.
+	models, slash, probeSessID := s.discoverModelsOnDisposableClient(loginCtx, client, setupCwd)
+	runtimeVer := client.runtimeVersion
+	_ = client.Close()
+	removeAntigravityTempSessionFiles(spec.ACPDir, probeSessID, setupCwd)
+
+	s.agy.rt.mu.Lock()
+	if s.agy.auth.loginFlow == flow {
+		s.agy.auth.loginFlow = nil
+	}
+	s.agy.auth.persisted.ExplicitLoggedOut = false
+	s.agy.auth.persisted.SignedIn = true
+	if tierName := authRes.TierName(); tierName != "" && strings.TrimSpace(s.agy.auth.persisted.AccountLabel) == "" {
+		s.agy.auth.persisted.AccountLabel = tierName
+	}
+	s.agy.auth.signedInMem = true
+	s.agy.auth.lastErr = ""
+	if len(models) > 0 {
+		s.agy.rt.cachedModels = mergeAntigravityModelCatalog(s.agy.rt.cachedModels, models, nil, true)
+	}
+	if len(slash) > 0 {
+		s.agy.rt.slashCommands = slash
+	}
+	s.agy.auth.state = AntigravityAuthState{
+		Phase:  AntigravityAuthPhaseSucceeded,
+		FlowID: flow.flowID,
+	}
+	_ = s.saveAntigravityAuthLocked()
+	s.saveAntigravityModelsCacheLocked(runtimeVer)
+	s.agy.rt.mu.Unlock()
+
+	s.recycleAntigravityClient()
+	s.maybeBroadcastAntigravityStatus(context.Background())
 }
 
 func (s *Service) finishAntigravityLoginFlow(flow *activeAntigravityLoginFlow, phase, errMsg string) {

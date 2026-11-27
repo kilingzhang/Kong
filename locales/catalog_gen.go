@@ -13746,16 +13746,6 @@ func (msgs Messages) AgentUnreadErrorBadgeTooltip() string {
 	return Catalog.Format(msgs.locale, "agentUnreadErrorBadgeTooltip", nil)
 }
 
-// AgentUnreadManualBadgeTooltip says "Marked as unread"
-// in the language the app shows.
-func AgentUnreadManualBadgeTooltip() string { return In(i18n.Locale()).AgentUnreadManualBadgeTooltip() }
-
-// AgentUnreadManualBadgeTooltip says "Marked as unread"
-// in the language of msgs.
-func (msgs Messages) AgentUnreadManualBadgeTooltip() string {
-	return Catalog.Format(msgs.locale, "agentUnreadManualBadgeTooltip", nil)
-}
-
 // AgentReqDynamicToolTitle says "Dynamic tool request"
 // in the language the app shows.
 func AgentReqDynamicToolTitle() string { return In(i18n.Locale()).AgentReqDynamicToolTitle() }
@@ -19668,6 +19658,180 @@ func (msgs Messages) AgentSubagentAttributionBadge(title string) string {
 	return Catalog.Format(msgs.locale, "agentSubagentAttributionBadge", map[string]any{"title": title})
 }
 
+// AgentWorkflowLabel says "Workflow"
+// in the language the app shows.
+func AgentWorkflowLabel() string { return In(i18n.Locale()).AgentWorkflowLabel() }
+
+// AgentWorkflowLabel says "Workflow"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowLabel() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowLabel", nil)
+}
+
+// AgentWorkflowStopHint says "Stop this workflow"
+// in the language the app shows.
+func AgentWorkflowStopHint() string { return In(i18n.Locale()).AgentWorkflowStopHint() }
+
+// AgentWorkflowStopHint says "Stop this workflow"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowStopHint() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowStopHint", nil)
+}
+
+// AgentWorkflowOpenHint says "Open workflow details"
+// in the language the app shows.
+func AgentWorkflowOpenHint() string { return In(i18n.Locale()).AgentWorkflowOpenHint() }
+
+// AgentWorkflowOpenHint says "Open workflow details"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowOpenHint() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowOpenHint", nil)
+}
+
+// AgentWorkflowMemberOpenHint says "Open agent transcript"
+// in the language the app shows.
+func AgentWorkflowMemberOpenHint() string { return In(i18n.Locale()).AgentWorkflowMemberOpenHint() }
+
+// AgentWorkflowMemberOpenHint says "Open agent transcript"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowMemberOpenHint() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowMemberOpenHint", nil)
+}
+
+// AgentWorkflowProgressCount says "{done}/{total}"
+// in the language the app shows.
+func AgentWorkflowProgressCount(done int, total int) string {
+	return In(i18n.Locale()).AgentWorkflowProgressCount(done, total)
+}
+
+// AgentWorkflowProgressCount says "{done}/{total}"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowProgressCount(done int, total int) string {
+	return Catalog.Format(msgs.locale, "agentWorkflowProgressCount", map[string]any{"done": done, "total": total})
+}
+
+// AgentWorkflowScriptShow says "Show workflow script"
+// in the language the app shows.
+func AgentWorkflowScriptShow() string { return In(i18n.Locale()).AgentWorkflowScriptShow() }
+
+// AgentWorkflowScriptShow says "Show workflow script"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowScriptShow() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowScriptShow", nil)
+}
+
+// AgentWorkflowScriptHide says "Hide workflow script"
+// in the language the app shows.
+func AgentWorkflowScriptHide() string { return In(i18n.Locale()).AgentWorkflowScriptHide() }
+
+// AgentWorkflowScriptHide says "Hide workflow script"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowScriptHide() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowScriptHide", nil)
+}
+
+// AgentWorkflowScriptLabel says "Workflow script"
+// in the language the app shows.
+func AgentWorkflowScriptLabel() string { return In(i18n.Locale()).AgentWorkflowScriptLabel() }
+
+// AgentWorkflowScriptLabel says "Workflow script"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowScriptLabel() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowScriptLabel", nil)
+}
+
+// AgentWorkflowMembersEmpty says "Waiting for workflow agents"
+// in the language the app shows.
+func AgentWorkflowMembersEmpty() string { return In(i18n.Locale()).AgentWorkflowMembersEmpty() }
+
+// AgentWorkflowMembersEmpty says "Waiting for workflow agents"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowMembersEmpty() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowMembersEmpty", nil)
+}
+
+// AgentWorkflowUnphasedLabel says "Agents"
+// in the language the app shows.
+func AgentWorkflowUnphasedLabel() string { return In(i18n.Locale()).AgentWorkflowUnphasedLabel() }
+
+// AgentWorkflowUnphasedLabel says "Agents"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowUnphasedLabel() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowUnphasedLabel", nil)
+}
+
+// AgentWorkflowStatusQueued says "Queued"
+// in the language the app shows.
+func AgentWorkflowStatusQueued() string { return In(i18n.Locale()).AgentWorkflowStatusQueued() }
+
+// AgentWorkflowStatusQueued says "Queued"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowStatusQueued() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowStatusQueued", nil)
+}
+
+// AgentWorkflowStatusRunning says "Running"
+// in the language the app shows.
+func AgentWorkflowStatusRunning() string { return In(i18n.Locale()).AgentWorkflowStatusRunning() }
+
+// AgentWorkflowStatusRunning says "Running"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowStatusRunning() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowStatusRunning", nil)
+}
+
+// AgentWorkflowStatusCompleted says "Done"
+// in the language the app shows.
+func AgentWorkflowStatusCompleted() string { return In(i18n.Locale()).AgentWorkflowStatusCompleted() }
+
+// AgentWorkflowStatusCompleted says "Done"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowStatusCompleted() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowStatusCompleted", nil)
+}
+
+// AgentWorkflowStatusFailed says "Failed"
+// in the language the app shows.
+func AgentWorkflowStatusFailed() string { return In(i18n.Locale()).AgentWorkflowStatusFailed() }
+
+// AgentWorkflowStatusFailed says "Failed"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowStatusFailed() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowStatusFailed", nil)
+}
+
+// AgentWorkflowStatusCancelled says "Stopped"
+// in the language the app shows.
+func AgentWorkflowStatusCancelled() string { return In(i18n.Locale()).AgentWorkflowStatusCancelled() }
+
+// AgentWorkflowStatusCancelled says "Stopped"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowStatusCancelled() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowStatusCancelled", nil)
+}
+
+// AgentWorkflowToolCallsCount says "{count} tools"
+// in the language the app shows.
+func AgentWorkflowToolCallsCount(count int) string {
+	return In(i18n.Locale()).AgentWorkflowToolCallsCount(count)
+}
+
+// AgentWorkflowToolCallsCount says "{count} tools"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowToolCallsCount(count int) string {
+	return Catalog.Format(msgs.locale, "agentWorkflowToolCallsCount", map[string]any{"count": count})
+}
+
+// AgentWorkflowExpandHint says "Toggle workflow members"
+// in the language the app shows.
+func AgentWorkflowExpandHint() string { return In(i18n.Locale()).AgentWorkflowExpandHint() }
+
+// AgentWorkflowExpandHint says "Toggle workflow members"
+// in the language of msgs.
+func (msgs Messages) AgentWorkflowExpandHint() string {
+	return Catalog.Format(msgs.locale, "agentWorkflowExpandHint", nil)
+}
+
 // KongCliTitle says "Kong CLI"
 // in the language the app shows.
 func KongCliTitle() string { return In(i18n.Locale()).KongCliTitle() }
@@ -21968,16 +22132,6 @@ func SidebarUnreadResult() string { return In(i18n.Locale()).SidebarUnreadResult
 // in the language of msgs.
 func (msgs Messages) SidebarUnreadResult() string {
 	return Catalog.Format(msgs.locale, "sidebarUnreadResult", nil)
-}
-
-// SidebarUnreadManual says "Unread"
-// in the language the app shows.
-func SidebarUnreadManual() string { return In(i18n.Locale()).SidebarUnreadManual() }
-
-// SidebarUnreadManual says "Unread"
-// in the language of msgs.
-func (msgs Messages) SidebarUnreadManual() string {
-	return Catalog.Format(msgs.locale, "sidebarUnreadManual", nil)
 }
 
 // SidebarClearFilters says "Clear Filters"

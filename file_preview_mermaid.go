@@ -55,6 +55,106 @@ func renderMermaidSVG(c *ui.Context, code string, dark bool, p uiPalette, uiFont
 	return previewfmt.RenderMermaidSVG(c, code, mermaidThemeKeyFor(dark, p, uiFont, monoFont))
 }
 
+type mermaidDiagramBodyOpts struct {
+	keyPrefix    string
+	previewTitle string
+	availW       float32
+	openLightbox func()
+}
+
+func (a *app) renderMermaidDiagramBody(c *ui.Context, res *mermaidRendered, opts mermaidDiagramBodyOpts) {
+	tx := a.tx(c)
+	innerW := max(opts.availW-20, 0)
+	fitScale := float32(1)
+	if innerW > 0 && res.Width > innerW {
+		fitScale = innerW / res.Width
+	}
+	fitH := res.Height * fitScale
+	needsHScroll := innerW > 0 && fitScale < mermaidMinFitScale
+	needsVScroll := fitH > mermaidBlockMaxHeight
+
+	// Snap display DIPs to whole integers and rasterize into a stable cached *ui.Bitmap
+	// so scrolling past subpixel offsets never triggers +/-1px SVG re-rasterization.
+	rasterScale := float32(2)
+	if !a.isDesktopPlatform() {
+		rasterScale = 3
+	}
+	diagramSource := func(dispW, dispH float32) ui.ImageSource {
+		pw := max(1, min(4096, int(math.Round(float64(dispW*rasterScale)))))
+		ph := max(1, min(4096, int(math.Round(float64(dispH*rasterScale)))))
+		if bm := res.RasterizedBitmap(pw, ph); bm != nil {
+			return bm
+		}
+		return res.SVG
+	}
+
+	switch {
+	case needsVScroll:
+		scale := float32(1)
+		if innerW > 0 && res.Width > innerW {
+			scale = max(mermaidScrollScale, min(float32(1), innerW/res.Width))
+		}
+		dispW := max(float32(1), float32(math.Round(float64(res.Width*scale))))
+		dispH := max(float32(1), float32(math.Round(float64(res.Height*scale))))
+		imgSrc := diagramSource(dispW, dispH)
+		scroll := ui.ScrollBoth(c.Key(opts.keyPrefix + "-scroll")).
+			FillWidth().MaxHeight(mermaidBlockMaxHeight).MinHeight(80)
+		scroll.Children(func() {
+			wrap := ui.Box(c.Key(opts.keyPrefix+"-canvas-wrap")).
+				Size(dispW, dispH).Shrink(0).Margin(0, ui.Auto).
+				Cursor(ui.CursorZoomIn).Tooltip(tx.AgentImagePreviewZoomIn())
+			wrap.Children(func() {
+				ui.Image(c.Key(opts.keyPrefix+"-svg"), imgSrc).
+					Size(dispW, dispH).Fit(ui.Contain).
+					Role(ui.RoleImage).Label(opts.previewTitle)
+			})
+			if wrap.Clicked() {
+				opts.openLightbox()
+			}
+		})
+	case needsHScroll:
+		scale := min(float32(1), max(mermaidScrollScale, fitScale))
+		dispW := max(float32(1), float32(math.Round(float64(res.Width*scale))))
+		dispH := max(float32(1), float32(math.Round(float64(res.Height*scale))))
+		imgSrc := diagramSource(dispW, dispH)
+		scroll := ui.ScrollHorizontal(c.Key(opts.keyPrefix+"-hscroll")).
+			FillWidth().Padding(6, 10)
+		scroll.Children(func() {
+			wrap := ui.Box(c.Key(opts.keyPrefix+"-canvas-wrap")).
+				Size(dispW, dispH).Shrink(0).
+				Cursor(ui.CursorZoomIn).Tooltip(tx.AgentImagePreviewZoomIn())
+			wrap.Children(func() {
+				ui.Image(c.Key(opts.keyPrefix+"-svg"), imgSrc).
+					Size(dispW, dispH).Fit(ui.Contain).
+					Role(ui.RoleImage).Label(opts.previewTitle)
+			})
+			if wrap.Clicked() {
+				opts.openLightbox()
+			}
+		})
+	default:
+		dispW := max(float32(1), float32(math.Round(float64(res.Width*fitScale))))
+		dispH := max(float32(1), float32(math.Round(float64(res.Height*fitScale))))
+		if dispH > mermaidBlockMaxHeight {
+			s := mermaidBlockMaxHeight / dispH
+			dispW = max(float32(1), float32(math.Round(float64(dispW*s))))
+			dispH = mermaidBlockMaxHeight
+		}
+		imgSrc := diagramSource(dispW, dispH)
+		stage := ui.Column(c.Key(opts.keyPrefix+"-stage")).FillWidth().
+			Padding(6, 10).AlignItems(ui.Center)
+		stage.Children(func() {
+			img := ui.Image(c.Key(opts.keyPrefix+"-svg"), imgSrc).
+				Size(dispW, dispH).MaxWidthPercent(100).Fit(ui.Contain).
+				Cursor(ui.CursorZoomIn).Tooltip(tx.AgentImagePreviewZoomIn()).
+				Role(ui.RoleImage).Label(opts.previewTitle)
+			if img.Clicked() {
+				opts.openLightbox()
+			}
+		})
+	}
+}
+
 func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlockView) {
 	tx := a.tx(c)
 	if b.Open {
@@ -62,8 +162,7 @@ func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlo
 		return
 	}
 	dark := c.Theme().Dark
-	code := b.Code()
-	res := renderMermaidSVG(c, code, dark, p, a.uiFontFamily(), a.monoFontFamily())
+	res := renderMermaidSVG(c, b.Code(), dark, p, a.uiFontFamily(), a.monoFontFamily())
 	if res == nil || res.SVG == nil {
 		col := ui.Column(c.Key("fp-mermaid-unsupported-" + strconv.Itoa(b.Index))).FillWidth().Gap(4)
 		col.Children(func() {
@@ -102,12 +201,10 @@ func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlo
 	}
 	openLightbox := func() {
 		a.openImagePreview(
-			previewTitle,
-			res.SVG,
+			previewTitle, res.SVG,
 			max(1, int(math.Ceil(float64(res.Width)))),
 			max(1, int(math.Ceil(float64(res.Height)))),
-			0,
-			nil,
+			0, nil,
 		)
 	}
 
@@ -139,9 +236,7 @@ func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlo
 			if !showSource {
 				zoomTip := tx.AgentImagePreviewZoomIn()
 				zoomBtn := mermaidHeaderActionButton(c, keyPrefix+"-zoom", zoomTip, zoomTip, p, openLightbox)
-				zoomBtn.Children(func() {
-					zoomIcon.standardView(c, p.Muted)
-				})
+				zoomBtn.Children(func() { zoomIcon.standardView(c, p.Muted) })
 			}
 
 			b.CopyButton(c)
@@ -155,97 +250,9 @@ func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlo
 			})
 			return
 		}
-
-		innerW := max(availW-20, 0)
-		fitScale := float32(1)
-		if innerW > 0 && res.Width > innerW {
-			fitScale = innerW / res.Width
-		}
-		fitH := res.Height * fitScale
-		needsHScroll := innerW > 0 && fitScale < mermaidMinFitScale
-		needsVScroll := fitH > mermaidBlockMaxHeight
-
-		// Snap display DIPs to whole integers and rasterize into a stable
-		// cached *ui.Bitmap so scrolling past subpixel offsets never triggers
-		// ±1px SVG re-rasterization or MyGo's 30-frame picture cache eviction.
-		rasterScale := float32(2)
-		if !a.isDesktopPlatform() {
-			rasterScale = 3
-		}
-		diagramSource := func(dispW, dispH float32) ui.ImageSource {
-			pw := max(1, min(4096, int(math.Round(float64(dispW*rasterScale)))))
-			ph := max(1, min(4096, int(math.Round(float64(dispH*rasterScale)))))
-			if bm := res.RasterizedBitmap(pw, ph); bm != nil {
-				return bm
-			}
-			return res.SVG
-		}
-
-		switch {
-		case needsVScroll:
-			scale := float32(1)
-			if innerW > 0 && res.Width > innerW {
-				scale = max(mermaidScrollScale, min(float32(1), innerW/res.Width))
-			}
-			dispW := max(float32(1), float32(math.Round(float64(res.Width*scale))))
-			dispH := max(float32(1), float32(math.Round(float64(res.Height*scale))))
-			imgSrc := diagramSource(dispW, dispH)
-			scroll := ui.ScrollBoth(c.Key(keyPrefix + "-scroll")).
-				FillWidth().MaxHeight(mermaidBlockMaxHeight).MinHeight(80)
-			scroll.Children(func() {
-				wrap := ui.Box(c.Key(keyPrefix+"-canvas-wrap")).
-					Size(dispW, dispH).Shrink(0).Margin(0, ui.Auto).
-					Cursor(ui.CursorZoomIn).Tooltip(tx.AgentImagePreviewZoomIn())
-				wrap.Children(func() {
-					ui.Image(c.Key(keyPrefix+"-svg"), imgSrc).
-						Size(dispW, dispH).Fit(ui.Contain).
-						Role(ui.RoleImage).Label(previewTitle)
-				})
-				if wrap.Clicked() {
-					openLightbox()
-				}
-			})
-		case needsHScroll:
-			scale := min(float32(1), max(mermaidScrollScale, fitScale))
-			dispW := max(float32(1), float32(math.Round(float64(res.Width*scale))))
-			dispH := max(float32(1), float32(math.Round(float64(res.Height*scale))))
-			imgSrc := diagramSource(dispW, dispH)
-			scroll := ui.ScrollHorizontal(c.Key(keyPrefix+"-hscroll")).
-				FillWidth().Padding(6, 10)
-			scroll.Children(func() {
-				wrap := ui.Box(c.Key(keyPrefix+"-canvas-wrap")).
-					Size(dispW, dispH).Shrink(0).
-					Cursor(ui.CursorZoomIn).Tooltip(tx.AgentImagePreviewZoomIn())
-				wrap.Children(func() {
-					ui.Image(c.Key(keyPrefix+"-svg"), imgSrc).
-						Size(dispW, dispH).Fit(ui.Contain).
-						Role(ui.RoleImage).Label(previewTitle)
-				})
-				if wrap.Clicked() {
-					openLightbox()
-				}
-			})
-		default:
-			dispW := max(float32(1), float32(math.Round(float64(res.Width*fitScale))))
-			dispH := max(float32(1), float32(math.Round(float64(res.Height*fitScale))))
-			if dispH > mermaidBlockMaxHeight {
-				s := mermaidBlockMaxHeight / dispH
-				dispW = max(float32(1), float32(math.Round(float64(dispW*s))))
-				dispH = mermaidBlockMaxHeight
-			}
-			imgSrc := diagramSource(dispW, dispH)
-			stage := ui.Column(c.Key(keyPrefix+"-stage")).FillWidth().
-				Padding(6, 10).AlignItems(ui.Center)
-			stage.Children(func() {
-				img := ui.Image(c.Key(keyPrefix+"-svg"), imgSrc).
-					Size(dispW, dispH).MaxWidthPercent(100).Fit(ui.Contain).
-					Cursor(ui.CursorZoomIn).Tooltip(tx.AgentImagePreviewZoomIn()).
-					Role(ui.RoleImage).Label(previewTitle)
-				if img.Clicked() {
-					openLightbox()
-				}
-			})
-		}
+		a.renderMermaidDiagramBody(c, res, mermaidDiagramBodyOpts{
+			keyPrefix: keyPrefix, previewTitle: previewTitle, availW: availW, openLightbox: openLightbox,
+		})
 	})
 }
 

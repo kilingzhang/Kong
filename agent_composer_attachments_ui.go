@@ -763,7 +763,9 @@ func agentMentionChipDisplay(projectRoot string, m agentsvc.MentionInput) (label
 	return label, tooltip, target, canOpen
 }
 
-func (a *app) renderAgentUserBubbleBox(c *ui.Context, tones agentTones, p uiPalette, tx locales.Messages, sv *agentSessionView, blockID, projectRoot string, item *agentRenderItem, paneW float32) {
+func (a *app) renderAgentUserBubbleBox(c *ui.Context, args agentUserBubbleBoxArgs) {
+	tones, p, tx, sv, blockID, projectRoot, item, paneW :=
+		args.tones, args.p, args.tx, args.sv, args.blockID, args.projectRoot, args.item, args.paneW
 	dark := c.Theme().Dark
 	bubbleBg := tones.UserBubbleBg
 	bubbleBorder := p.Text.Alpha(0.08)

@@ -397,6 +397,11 @@ func (s *Service) applyTrackedItemMeta(sessionID, turnID, clientID string, ti *T
 	if sessionID == "" || ti == nil {
 		return
 	}
+	if ti.Kind == "user" && ti.Phase != "steer" {
+		if s.normalizeSubagentWakeTurnItem(sessionID, turnID, ti) {
+			return
+		}
+	}
 	s.streams.itemMetaMu.Lock()
 	defer s.streams.itemMetaMu.Unlock()
 	byItem := s.streams.itemMetaBySess[sessionID]

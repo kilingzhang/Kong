@@ -13,6 +13,196 @@ import (
 	"time"
 )
 
+func (a *app) bindFilePreviewDiffContextMenu(c *ui.Context, sc ui.Element, tx locales.Messages, services ui.Services, fp *filePreviewPane, onDisk bool) {
+	if a.useTouchUI(c) {
+		return
+	}
+	sc.ContextMenu(func(menu *ui.Menu) {
+		if fp.diffView.diffCopyText != "" && menu.Item(tx.AgentCopyDiff()).Chosen() {
+			services.WriteClipboard(fp.diffView.diffCopyText)
+			fp.diffView.diffCopiedAt = c.Now()
+		}
+		if menu.Item(tx.FilePreviewToggleWrap()).Chosen() {
+			fp.softWrap = !fp.softWrap
+			fp.edState.SoftWrap = fp.softWrap
+		}
+		if menu.Item(tx.AgentCopyPath()).Chosen() {
+			services.WriteClipboard(fp.path)
+			fp.copiedAt = c.Now()
+			a.queueToast("success", tx.FilePreviewCopiedPath(), "")
+		}
+		if filePreviewCanCopyContext(fp) {
+			if menu.Item(tx.FilePreviewCopyAsContext()).Chosen() {
+				a.filePreviewCopyContext(c, services, fp)
+				a.queueToast("success", tx.FilePreviewCopiedPath(), "")
+			}
+		}
+		if onDisk && a.canOpenInLocalHostShell(fp.serverID) {
+			if menu.Item(tx.FilePreviewRevealInFinder()).Chosen() && a.winLifecycle.runtimeReady {
+				go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
+			}
+			if menu.Item(tx.FilePreviewOpenExternal()).Chosen() && a.winLifecycle.runtimeReady {
+				go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.path)
+			}
+		}
+	})
+}
+
+func (a *app) ensureFilePreviewDiffSpans(t *ui.Theme, p uiPalette, tones agentTones, fp *filePreviewPane) {
+	if fp.diffView.diffSpansCache != nil &&
+		fp.diffView.diffSpansDark == t.Dark &&
+		fp.diffView.diffSpansRows == len(fp.diffView.diffRows) &&
+		fp.diffView.diffSpansRaw == fp.diffView.diffRaw &&
+		fp.diffView.diffSpansPath == fp.path {
+		return
+	}
+	edTheme := appEditorTheme(t, p)
+	lang := editor.LanguageFor(filepath.Base(fp.path))
+	cache := make([][]ui.Span, len(fp.diffView.diffRows))
+	var lexState uint64
+	var lastKind string
+	for idx, r := range fp.diffView.diffRows {
+		if r.kind == "hunk" {
+			lexState = 0
+			lastKind = "hunk"
+			continue
+		}
+		var prefixCol, baseTextCol ui.Color
+		switch r.kind {
+		case "add":
+			prefixCol = p.Success
+			baseTextCol = p.Text
+			if lastKind == "del" {
+				lexState = 0
+			}
+		case "del":
+			prefixCol = p.Danger
+			baseTextCol = p.Text.Mix(p.Danger, 0.2)
+			lexState = 0
+		default:
+			baseTextCol = tones.Secondary
+		}
+		lastKind = r.kind
+		if len(r.raw) > 0 && (r.kind == "add" || r.kind == "del" || r.raw[0] == ' ') {
+			prefix := r.raw[:1]
+			code := r.raw[1:]
+			var codeSpans []ui.Span
+			if r.kind == "del" {
+				codeSpans, _ = agentTokenizeLine(lang, edTheme, 0, code, baseTextCol)
+			} else {
+				codeSpans, lexState = agentTokenizeLine(lang, edTheme, lexState, code, baseTextCol)
+			}
+			if len(codeSpans) == 1 && code == "" {
+				codeSpans = nil
+			}
+			allSpans := make([]ui.Span, 1+len(codeSpans))
+			allSpans[0] = ui.Span{Text: prefix, Color: prefixCol, Weight: 600}
+			copy(allSpans[1:], codeSpans)
+			cache[idx] = allSpans
+		}
+	}
+	fp.diffView.diffSpansCache = cache
+	fp.diffView.diffSpansDark = t.Dark
+	fp.diffView.diffSpansRows = len(fp.diffView.diffRows)
+	fp.diffView.diffSpansRaw = fp.diffView.diffRaw
+	fp.diffView.diffSpansPath = fp.path
+}
+
+type filePreviewDiffRowSpec struct {
+	p            uiPalette
+	tones        agentTones
+	ct           agentCardPalette
+	fp           *filePreviewPane
+	monoFont     string
+	diffTextFont float32
+	diffMetaFont float32
+	gutterW      float32
+	gutterColW   float32
+}
+
+func renderFilePreviewDiffRow(c *ui.Context, spec filePreviewDiffRowSpec, rowIdx int) ui.Element {
+	fp, p, tones, ct := spec.fp, spec.p, spec.tones, spec.ct
+	r := fp.diffView.diffRows[rowIdx]
+	if r.kind == "hunk" {
+		return ui.Row(c).Padding(4, 12).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
+			ui.Text(c, r.raw).Font(spec.monoFont).FontSize(spec.diffMetaFont).TextColor(tones.Tertiary).
+				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+		})
+	}
+
+	var rowBg, barCol, baseTextCol ui.Color
+	switch r.kind {
+	case "add":
+		rowBg = ct.AddBg
+		barCol = ct.AddBar
+		baseTextCol = p.Text
+	case "del":
+		rowBg = ct.DelBg
+		barCol = ct.DelBar
+		baseTextCol = p.Text.Mix(p.Danger, 0.2)
+	default:
+		baseTextCol = tones.Secondary
+	}
+
+	rowEl := ui.Row(c).FillWidth().AlignItems(ui.Stretch)
+	if fp.softWrap {
+		rowEl.MinWidth(0)
+	}
+	if rowBg.A > 0 {
+		rowEl.Background(rowBg)
+	}
+	rowEl.Children(func() {
+		if barCol.A > 0 {
+			ui.Box(c).Width(2.5).Shrink(0).Background(barCol)
+		} else {
+			ui.Box(c).Width(2.5).Shrink(0)
+		}
+
+		inner := ui.Row(c).Padding(1.5, 14, 1.5, 8).Gap(8).AlignItems(ui.Start).Grow(1)
+		if fp.softWrap {
+			inner.MinWidth(0)
+		}
+		inner.Children(func() {
+			if fp.diffView.diffHasHunks {
+				oldStr, newStr := "", ""
+				if r.oldLine > 0 {
+					oldStr = strconv.Itoa(r.oldLine)
+				}
+				if r.newLine > 0 {
+					newStr = strconv.Itoa(r.newLine)
+				}
+				ui.Row(c).Width(spec.gutterW).Gap(4).Shrink(0).Children(func() {
+					ui.Text(c, oldStr).Font(spec.monoFont).FontSize(spec.diffMetaFont).TextColor(tones.Tertiary).
+						FontFeatures("tnum").TextAlign(ui.End).SingleLine().Width(spec.gutterColW).Unselectable()
+					ui.Text(c, newStr).Font(spec.monoFont).FontSize(spec.diffMetaFont).TextColor(tones.Tertiary).
+						FontFeatures("tnum").TextAlign(ui.End).SingleLine().Width(spec.gutterColW).Unselectable()
+				})
+			}
+
+			if rowIdx < len(fp.diffView.diffSpansCache) && len(fp.diffView.diffSpansCache[rowIdx]) > 0 {
+				rt := ui.RichText(c, fp.diffView.diffSpansCache[rowIdx]...).Font(spec.monoFont).FontSize(spec.diffTextFont)
+				if fp.softWrap {
+					rt.MinWidth(0).Grow(1)
+				} else {
+					rt.SingleLine().Shrink(0)
+				}
+			} else {
+				display := r.raw
+				if display == "" {
+					display = " "
+				}
+				txt := ui.Text(c, display).Font(spec.monoFont).FontSize(spec.diffTextFont).TextColor(baseTextCol)
+				if fp.softWrap {
+					txt.MinWidth(0).Grow(1)
+				} else {
+					txt.SingleLine().Shrink(0)
+				}
+			}
+		})
+	})
+	return rowEl
+}
+
 func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, services ui.Services, blockID string, fp *filePreviewPane) {
 	if len(fp.diffView.diffRows) == 0 {
 		body := tx.FilePreviewEmptyDiffBody()
@@ -26,8 +216,6 @@ func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette,
 
 	tones := a.agentChatTones(t, p)
 	ct := a.agentCardColors(t, p, tones)
-	edTheme := appEditorTheme(t, p)
-	lang := editor.LanguageFor(filepath.Base(fp.path))
 	onDisk := !fp.loading && fp.kind != fileKindNotFound && fp.kind != fileKindEmpty
 
 	digits := max(2, len(strconv.Itoa(fp.diffView.diffMaxLine)))
@@ -42,104 +230,14 @@ func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette,
 		} else {
 			sc = ui.ScrollBoth(c.Key("fp-diff-scroll-" + blockID))
 		}
-		sc.Fill().
-			TrackScroll(&fp.diffView.diffScroll).
-			ScrollbarAxes(!fp.softWrap, true).
-			KeepScrollbars(true).
-			MinWidth(0)
-		if !a.useTouchUI(c) {
-			sc.ContextMenu(func(menu *ui.Menu) {
-				if fp.diffView.diffCopyText != "" && menu.Item(tx.AgentCopyDiff()).Chosen() {
-					services.WriteClipboard(fp.diffView.diffCopyText)
-					fp.diffView.diffCopiedAt = c.Now()
-				}
-				if menu.Item(tx.FilePreviewToggleWrap()).Chosen() {
-					fp.softWrap = !fp.softWrap
-					fp.edState.SoftWrap = fp.softWrap
-				}
-				if menu.Item(tx.AgentCopyPath()).Chosen() {
-					services.WriteClipboard(fp.path)
-					fp.copiedAt = c.Now()
-					a.queueToast("success", tx.FilePreviewCopiedPath(), "")
-				}
-				if filePreviewCanCopyContext(fp) {
-					if menu.Item(tx.FilePreviewCopyAsContext()).Chosen() {
-						a.filePreviewCopyContext(c, services, fp)
-						// The context menu closes on click, so the toolbar icon swap is
-						// out of sight; confirm at the pointer instead.
-						a.queueToast("success", tx.FilePreviewCopiedPath(), "")
-					}
-				}
-				if onDisk && a.canOpenInLocalHostShell(fp.serverID) {
-					if menu.Item(tx.FilePreviewRevealInFinder()).Chosen() && a.winLifecycle.runtimeReady {
-						go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
-					}
-					if menu.Item(tx.FilePreviewOpenExternal()).Chosen() && a.winLifecycle.runtimeReady {
-						go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.path)
-					}
-				}
-			})
-		}
+		sc.Fill().TrackScroll(&fp.diffView.diffScroll).ScrollbarAxes(!fp.softWrap, true).KeepScrollbars(true).MinWidth(0)
+		a.bindFilePreviewDiffContextMenu(c, sc, tx, services, fp, onDisk)
 		sc.Children(func() {
 			monoFont := a.monoFontFamily()
 			diffTextFont := a.scaledCardMonoFont(12)
 			diffMetaFont := a.scaledCardMonoFont(11)
-			// Pre-tokenize syntax-highlighted diff spans once per (diffRaw, path, dark theme)
-			// so scrolling never re-lexes every line on every frame.
-			if fp.diffView.diffSpansCache == nil ||
-				fp.diffView.diffSpansDark != t.Dark ||
-				fp.diffView.diffSpansRows != len(fp.diffView.diffRows) ||
-				fp.diffView.diffSpansRaw != fp.diffView.diffRaw ||
-				fp.diffView.diffSpansPath != fp.path {
-				cache := make([][]ui.Span, len(fp.diffView.diffRows))
-				var lexState uint64
-				var lastKind string
-				for idx, r := range fp.diffView.diffRows {
-					if r.kind == "hunk" {
-						lexState = 0
-						lastKind = "hunk"
-						continue
-					}
-					var prefixCol, baseTextCol ui.Color
-					switch r.kind {
-					case "add":
-						prefixCol = p.Success
-						baseTextCol = p.Text
-						if lastKind == "del" {
-							lexState = 0
-						}
-					case "del":
-						prefixCol = p.Danger
-						baseTextCol = p.Text.Mix(p.Danger, 0.2)
-						lexState = 0
-					default:
-						baseTextCol = tones.Secondary
-					}
-					lastKind = r.kind
-					if len(r.raw) > 0 && (r.kind == "add" || r.kind == "del" || r.raw[0] == ' ') {
-						prefix := r.raw[:1]
-						code := r.raw[1:]
-						var codeSpans []ui.Span
-						if r.kind == "del" {
-							codeSpans, _ = agentTokenizeLine(lang, edTheme, 0, code, baseTextCol)
-						} else {
-							codeSpans, lexState = agentTokenizeLine(lang, edTheme, lexState, code, baseTextCol)
-						}
-						if len(codeSpans) == 1 && code == "" {
-							codeSpans = nil
-						}
-						allSpans := make([]ui.Span, 1+len(codeSpans))
-						allSpans[0] = ui.Span{Text: prefix, Color: prefixCol, Weight: 600}
-						copy(allSpans[1:], codeSpans)
-						cache[idx] = allSpans
-					}
-				}
-				fp.diffView.diffSpansCache = cache
-				fp.diffView.diffSpansDark = t.Dark
-				fp.diffView.diffSpansRows = len(fp.diffView.diffRows)
-				fp.diffView.diffSpansRaw = fp.diffView.diffRaw
-				fp.diffView.diffSpansPath = fp.path
-			}
+			a.ensureFilePreviewDiffSpans(t, p, tones, fp)
+
 			listCol := ui.Column(c.Key("fp-diff-list-"+blockID)).Padding(6, 0).MinWidthPercent(100).Selectable()
 			a.attachPanelSelectable(c, blockID, textSelectionSource{Kind: "diff", FilePath: fp.path}, listCol)
 			if fp.softWrap {
@@ -152,6 +250,11 @@ func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette,
 			rowH := fp.diffView.diffRowH
 			if rowH < 16 {
 				rowH = max(float32(20), diffTextFont*1.45+3)
+			}
+			spec := filePreviewDiffRowSpec{
+				p: p, tones: tones, ct: ct, fp: fp,
+				monoFont: monoFont, diffTextFont: diffTextFont, diffMetaFont: diffMetaFont,
+				gutterW: gutterW, gutterColW: gutterColW,
 			}
 			listCol.Children(func() {
 				sectionY := float32(6)
@@ -183,86 +286,8 @@ func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette,
 				}
 				measured := false
 				for rowIdx := firstRow; rowIdx < lastRow; rowIdx++ {
-					r := fp.diffView.diffRows[rowIdx]
-					if r.kind == "hunk" {
-						ui.Row(c).Padding(4, 12).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
-							ui.Text(c, r.raw).Font(monoFont).FontSize(diffMetaFont).TextColor(tones.Tertiary).
-								SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-						})
-						continue
-					}
-
-					var rowBg, barCol, baseTextCol ui.Color
-					switch r.kind {
-					case "add":
-						rowBg = ct.AddBg
-						barCol = ct.AddBar
-						baseTextCol = p.Text
-					case "del":
-						rowBg = ct.DelBg
-						barCol = ct.DelBar
-						baseTextCol = p.Text.Mix(p.Danger, 0.2)
-					default:
-						baseTextCol = tones.Secondary
-					}
-
-					rowEl := ui.Row(c).FillWidth().AlignItems(ui.Stretch)
-					if fp.softWrap {
-						rowEl.MinWidth(0)
-					}
-					if rowBg.A > 0 {
-						rowEl.Background(rowBg)
-					}
-					rowEl.Children(func() {
-						if barCol.A > 0 {
-							ui.Box(c).Width(2.5).Shrink(0).Background(barCol)
-						} else {
-							ui.Box(c).Width(2.5).Shrink(0)
-						}
-
-						inner := ui.Row(c).Padding(1.5, 14, 1.5, 8).Gap(8).AlignItems(ui.Start).Grow(1)
-						if fp.softWrap {
-							inner.MinWidth(0)
-						}
-						inner.Children(func() {
-							if fp.diffView.diffHasHunks {
-								oldStr, newStr := "", ""
-								if r.oldLine > 0 {
-									oldStr = strconv.Itoa(r.oldLine)
-								}
-								if r.newLine > 0 {
-									newStr = strconv.Itoa(r.newLine)
-								}
-								ui.Row(c).Width(gutterW).Gap(4).Shrink(0).Children(func() {
-									ui.Text(c, oldStr).Font(monoFont).FontSize(diffMetaFont).TextColor(tones.Tertiary).
-										FontFeatures("tnum").TextAlign(ui.End).SingleLine().Width(gutterColW).Unselectable()
-									ui.Text(c, newStr).Font(monoFont).FontSize(diffMetaFont).TextColor(tones.Tertiary).
-										FontFeatures("tnum").TextAlign(ui.End).SingleLine().Width(gutterColW).Unselectable()
-								})
-							}
-
-							if rowIdx < len(fp.diffView.diffSpansCache) && len(fp.diffView.diffSpansCache[rowIdx]) > 0 {
-								rt := ui.RichText(c, fp.diffView.diffSpansCache[rowIdx]...).Font(monoFont).FontSize(diffTextFont)
-								if fp.softWrap {
-									rt.MinWidth(0).Grow(1)
-								} else {
-									rt.SingleLine().Shrink(0)
-								}
-							} else {
-								display := r.raw
-								if display == "" {
-									display = " "
-								}
-								txt := ui.Text(c, display).Font(monoFont).FontSize(diffTextFont).TextColor(baseTextCol)
-								if fp.softWrap {
-									txt.MinWidth(0).Grow(1)
-								} else {
-									txt.SingleLine().Shrink(0)
-								}
-							}
-						})
-					})
-					if !measured && !fp.softWrap {
+					rowEl := renderFilePreviewDiffRow(c, spec, rowIdx)
+					if !measured && !fp.softWrap && fp.diffView.diffRows[rowIdx].kind != "hunk" {
 						if h := rowEl.LayoutBounds().H; h >= 16 && h <= 48 {
 							fp.diffView.diffRowH = h
 							measured = true

@@ -350,7 +350,14 @@ func (s *Service) resolveTurnHandoffAndMCP(
 
 func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, sessionID, prompt string, opts TurnOptions, slotEpoch uint64) (retSess Session, retTurnID string, retErr error) {
 	var finishExtensionInbox func(bool)
+	var clearPendingWake func()
+	if opts.subagentWake != nil {
+		clearPendingWake = s.registerPendingSubagentWake(sessionID, prompt, *opts.subagentWake)
+	}
 	defer func() {
+		if clearPendingWake != nil {
+			clearPendingWake()
+		}
 		started := retErr == nil && strings.TrimSpace(retTurnID) != ""
 		if finishExtensionInbox != nil {
 			finishExtensionInbox(started)
@@ -358,6 +365,9 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		if !started {
 			s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
 			return
+		}
+		if opts.subagentWake != nil {
+			s.recordSubagentWakeTurn(sessionID, retTurnID, *opts.subagentWake)
 		}
 		if strings.TrimSpace(opts.ScheduledTaskID) != "" || opts.FreshContext {
 			s.RecordScheduledTurnAttribution(sessionID, retTurnID, opts.ScheduledTaskID, opts.FreshContext)

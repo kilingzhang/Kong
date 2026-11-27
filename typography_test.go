@@ -372,8 +372,8 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 		tones := a.agentChatTones(tObj, pal)
 		ct := a.agentCardColors(tObj, pal, tones)
 		mdOpts := a.agentMarkdownOptions(c, tObj, nil, blkID, repoDir, a.tx(c), agentMarkdownChatStyle)
-		traceOpts := a.agentTraceMarkdownOptions(c, tObj, pal, tones, nil, blkID, repoDir, a.tx(c))
-		cardOpts := a.agentCardMarkdownOptions(c, tObj, pal, tones, ct, nil, blkID, repoDir, a.tx(c))
+		traceOpts := a.agentTraceMarkdownOptions(c, agentMarkdownOptsArgs{t: tObj, p: pal, tones: tones, blockID: blkID, projectRoot: repoDir, tx: a.tx(c)})
+		cardOpts := a.agentCardMarkdownOptions(c, agentMarkdownOptsArgs{t: tObj, p: pal, tones: tones, ct: ct, blockID: blkID, projectRoot: repoDir, tx: a.tx(c)})
 		upOpts := a.updaterMarkdownOptions(c, pal)
 		fpPane := &filePreviewPane{path: sampleFile, projectRoot: repoDir}
 		fpOpts := fpPane.markdownViewOptions(c, tObj, a, blkID)

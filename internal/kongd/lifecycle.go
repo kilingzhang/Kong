@@ -187,50 +187,12 @@ func Start(ctx context.Context, cfg Config) (StartResult, error) {
 		_ = os.Remove(resolved.SocketPath)
 	}
 
-	exePath := resolved.Executable
-	if exePath == "" {
-		return StartResult{}, errors.New("server executable path is empty")
+	exePath, activation, adopted, err := stageDaemonHelperExecutable(ctx, resolved, expectedHID)
+	if err != nil {
+		return StartResult{}, err
 	}
-	var activation *helperActivationPlan
-	if resolved.StageBin {
-		staged, stageErr := stageServerHelperBundle(resolved, exePath)
-		if stageErr != nil {
-			// A broken update must not take the endpoint down. The version
-			// this endpoint committed last keeps serving until a candidate
-			// passes staging and the trial start.
-			fallback := activatedHelperExe(resolved)
-			if fallback == "" {
-				return StartResult{}, fmt.Errorf("stage server helper: %w", stageErr)
-			}
-			fmt.Fprintf(os.Stderr, "stage server helper failed, keeping the activated version: %v\n", stageErr)
-			staged = fallback
-		}
-		exePath = staged
-		// Re-probe before touching <ServerDir>/Kong Server.app: staging runs
-		// codesign/ditto and can take several seconds, during which launchd
-		// KeepAlive may have already respawned the healthy permanent daemon.
-		// Adopting it avoids swapping the bundle or launching a .trial job
-		// concurrently against a live daemon.
-		probeCtx3, cancelProbe3 := context.WithTimeout(ctx, 300*time.Millisecond)
-		stAfterStage, stageProbeErr := ProbeStatus(probeCtx3, resolved.SocketPath)
-		cancelProbe3()
-		if stageProbeErr == nil && stAfterStage.Running && statusMatchesExpectedHostID(expectedHID, stAfterStage) {
-			return StartResult{Started: false, Adopted: true, Status: stAfterStage}, nil
-		}
-		// Per-endpoint activation: the fixed real <ServerDir>/Kong Server.app
-		// bundle is what macOS Local Network Privacy and TCC anchor on, so a
-		// version change is atomically swapped in, trial-started from that
-		// fixed path, and only committed after it proves healthy.
-		if runtime.GOOS == "darwin" {
-			if tag, ok := helperTagFromExePath(staged); ok {
-				plan, aErr := prepareHelperActivation(ctx, resolved, tag)
-				if aErr != nil {
-					return StartResult{}, aErr
-				}
-				activation = plan
-				exePath = plan.StableExe
-			}
-		}
+	if adopted != nil {
+		return *adopted, nil
 	}
 
 	readyFIFO := resolved.ReadyFIFOPath()
@@ -314,6 +276,71 @@ func Start(ctx context.Context, cfg Config) (StartResult, error) {
 		}
 	}
 
+	ready, err := waitDaemonSocketReady(ctx, resolved.SocketPath, readyCh)
+	if err != nil {
+		if activation != nil {
+			return StartResult{}, activation.Rollback(err)
+		}
+		return StartResult{}, err
+	}
+
+	if err := verifyAndCommitDaemonActivation(ctx, activation); err != nil {
+		return StartResult{}, err
+	}
+	go sweepHelperVersions(resolved.StateDir)
+	return StartResult{Started: true, Adopted: false, Status: *ready}, nil
+}
+
+func stageDaemonHelperExecutable(ctx context.Context, resolved Config, expectedHID string) (string, *helperActivationPlan, *StartResult, error) {
+	exePath := resolved.Executable
+	if exePath == "" {
+		return "", nil, nil, errors.New("server executable path is empty")
+	}
+	if !resolved.StageBin {
+		return exePath, nil, nil, nil
+	}
+	staged, stageErr := stageServerHelperBundle(resolved, exePath)
+	if stageErr != nil {
+		// A broken update must not take the endpoint down. The version
+		// this endpoint committed last keeps serving until a candidate
+		// passes staging and the trial start.
+		fallback := activatedHelperExe(resolved)
+		if fallback == "" {
+			return "", nil, nil, fmt.Errorf("stage server helper: %w", stageErr)
+		}
+		fmt.Fprintf(os.Stderr, "stage server helper failed, keeping the activated version: %v\n", stageErr)
+		staged = fallback
+	}
+	exePath = staged
+	// Re-probe before touching <ServerDir>/Kong Server.app: staging runs
+	// codesign/ditto and can take several seconds, during which launchd
+	// KeepAlive may have already respawned the healthy permanent daemon.
+	// Adopting it avoids swapping the bundle or launching a .trial job
+	// concurrently against a live daemon.
+	probeCtx3, cancelProbe3 := context.WithTimeout(ctx, 300*time.Millisecond)
+	stAfterStage, stageProbeErr := ProbeStatus(probeCtx3, resolved.SocketPath)
+	cancelProbe3()
+	if stageProbeErr == nil && stAfterStage.Running && statusMatchesExpectedHostID(expectedHID, stAfterStage) {
+		adopted := StartResult{Started: false, Adopted: true, Status: stAfterStage}
+		return "", nil, &adopted, nil
+	}
+	// Per-endpoint activation: the fixed real <ServerDir>/Kong Server.app
+	// bundle is what macOS Local Network Privacy and TCC anchor on, so a
+	// version change is atomically swapped in, trial-started from that
+	// fixed path, and only committed after it proves healthy.
+	if runtime.GOOS == "darwin" {
+		if tag, ok := helperTagFromExePath(staged); ok {
+			plan, aErr := prepareHelperActivation(ctx, resolved, tag)
+			if aErr != nil {
+				return "", nil, nil, aErr
+			}
+			return plan.StableExe, plan, nil, nil
+		}
+	}
+	return exePath, nil, nil, nil
+}
+
+func waitDaemonSocketReady(ctx context.Context, socketPath string, readyCh <-chan struct{}) (*ServerStatus, error) {
 	// A first start on a busy machine can load a large agent store and many
 	// sessions before the socket answers. Keep this above the app's connect
 	// deadline instead of rolling a healthy candidate back early.
@@ -323,34 +350,29 @@ func Start(ctx context.Context, cfg Config) (StartResult, error) {
 	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
 
-	var ready *ServerStatus
 	for {
-		if ready != nil {
-			break
-		}
 		select {
 		case <-waitCtx.Done():
-			if activation != nil {
-				return StartResult{}, activation.Rollback(fmt.Errorf("timed out waiting for kong server at %s: %w", resolved.SocketPath, waitCtx.Err()))
-			}
-			return StartResult{}, fmt.Errorf("timed out waiting for kong server at %s: %w", resolved.SocketPath, waitCtx.Err())
+			return nil, fmt.Errorf("timed out waiting for kong server at %s: %w", socketPath, waitCtx.Err())
 		case <-readyCh:
 			pCtx, pCancel := context.WithTimeout(waitCtx, time.Second)
-			st, err := ProbeStatus(pCtx, resolved.SocketPath)
+			st, err := ProbeStatus(pCtx, socketPath)
 			pCancel()
 			if err == nil && st.Running {
-				ready = &st
+				return &st, nil
 			}
 		case <-ticker.C:
 			pCtx, pCancel := context.WithTimeout(waitCtx, 300*time.Millisecond)
-			st, err := ProbeStatus(pCtx, resolved.SocketPath)
+			st, err := ProbeStatus(pCtx, socketPath)
 			pCancel()
 			if err == nil && st.Running {
-				ready = &st
+				return &st, nil
 			}
 		}
 	}
+}
 
+func verifyAndCommitDaemonActivation(ctx context.Context, activation *helperActivationPlan) error {
 	// The candidate is only committed once the permanent KeepAlive instance —
 	// not just the trial — proves it loaded the native desktop backend. A
 	// failure here restores the previous version instead of leaving the
@@ -358,23 +380,23 @@ func Start(ctx context.Context, cfg Config) (StartResult, error) {
 	// and answering, give verification its own bounded 8s window unless the
 	// caller explicitly canceled, so a tight outer connect deadline never
 	// rolls back a healthy freshly-started daemon.
-	if activation != nil {
-		verifyParent := ctx
-		if !errors.Is(ctx.Err(), context.Canceled) {
-			verifyParent = context.WithoutCancel(ctx)
-		}
-		verifyCtx, cancelVerify := context.WithTimeout(verifyParent, 8*time.Second)
-		verifyErr := activation.Verify(verifyCtx)
-		cancelVerify()
-		if verifyErr != nil {
-			return StartResult{}, activation.Rollback(verifyErr)
-		}
-		if err := activation.Commit(); err != nil {
-			return StartResult{}, activation.Rollback(err)
-		}
+	if activation == nil {
+		return nil
 	}
-	go sweepHelperVersions(resolved.StateDir)
-	return StartResult{Started: true, Adopted: false, Status: *ready}, nil
+	verifyParent := ctx
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		verifyParent = context.WithoutCancel(ctx)
+	}
+	verifyCtx, cancelVerify := context.WithTimeout(verifyParent, 8*time.Second)
+	verifyErr := activation.Verify(verifyCtx)
+	cancelVerify()
+	if verifyErr != nil {
+		return activation.Rollback(verifyErr)
+	}
+	if err := activation.Commit(); err != nil {
+		return activation.Rollback(err)
+	}
+	return nil
 }
 
 func waitReadyFIFO(path string, readyCh chan<- struct{}) {

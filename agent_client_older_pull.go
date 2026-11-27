@@ -605,7 +605,13 @@ func cloneAgentSubagents(in []agentsvc.SubagentStateMeta) []agentsvc.SubagentSta
 	if len(in) == 0 {
 		return nil
 	}
-	return append([]agentsvc.SubagentStateMeta(nil), in...)
+	out := append([]agentsvc.SubagentStateMeta(nil), in...)
+	for i := range out {
+		if out[i].Workflow != nil {
+			out[i].Workflow = out[i].Workflow.Clone()
+		}
+	}
+	return out
 }
 
 func agentResolveEventItemKind(sv *agentSessionView, ev agentsvc.SessionEvent) string {

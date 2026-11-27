@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/locales"
 )
 
 const (
@@ -322,11 +321,9 @@ func agentOpenSkillPreview(a *app, blk *UIBlock, proj agentsvc.Project, path str
 // renderCodexComposerSkillPreview styles $skill tokens in the composer, shows a
 // card over the token the pointer rests on or clicks, and opens the skill's
 // SKILL.md from that card.
-func (a *app) renderAgentComposerSkillPreview(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, proj agentsvc.Project, hasProj bool,
-	in ui.Element, inputBody ui.Element, popupOpen bool, local *agentComposerSmartLocal,
-) {
+func (a *app) renderAgentComposerSkillPreview(c *ui.Context, in, inputBody ui.Element, args agentComposerSkillPreviewArgs) {
+	p, blk, pv, proj, hasProj := args.p, args.blk, args.pv, args.proj, args.hasProj
+	local := args.local
 	if c == nil || blk == nil || pv == nil || local == nil {
 		return
 	}
@@ -364,6 +361,13 @@ func (a *app) renderAgentComposerSkillPreview(
 		}
 	}
 
+	a.syncAgentSkillPreviewPointer(c, in, inputBody, args, tokens)
+}
+
+func (a *app) syncAgentSkillPreviewPointer(c *ui.Context, in, inputBody ui.Element, args agentComposerSkillPreviewArgs, tokens []agentSkillToken) {
+	blk, pv, popupOpen, local := args.blk, args.pv, args.popupOpen, args.local
+	st := &pv.skillCard
+	_ = blk
 	now := c.Now()
 	var pointerX, pointerY float32
 	pointerOver := false
@@ -473,6 +477,12 @@ func (a *app) renderAgentComposerSkillPreview(
 		local.skillCardHovered = false
 		return
 	}
+	a.renderAgentSkillPreviewCard(c, in, args)
+}
+
+func (a *app) renderAgentSkillPreviewCard(c *ui.Context, in ui.Element, args agentComposerSkillPreviewArgs) {
+	t, p, tx, blk, pv, proj, local := args.t, args.p, args.tx, args.blk, args.pv, args.proj, args.local
+	st := &pv.skillCard
 
 	surf := a.agentSurfaces(t, p)
 	bg := surf.PopoverBg
@@ -480,7 +490,7 @@ func (a *app) renderAgentComposerSkillPreview(
 	if isPhoneWorkspace(c) {
 		local.skillCardHovered = false
 		sheetOpen := st.open
-		phonePopoverOrSheet(c, "composer-skill-sheet-"+blk.ID, in, &sheetOpen, "$"+st.name, bg, surf.PopoverBorder, func() { a.blurFocusedInputs(c) }, func(_ ui.Element, _ bool) {
+		phonePopoverOrSheet(c, in, phonePopoverSheetOpts{key: "composer-skill-sheet-" + blk.ID, open: &sheetOpen, title: "$" + st.name, sheetBg: bg, borderCol: surf.PopoverBorder, onOpenSheet: func() { a.blurFocusedInputs(c) }}, func(_ ui.Element, _ bool) {
 			ui.Column(c).FillWidth().Padding(4, 2, 10, 2).Gap(10).Children(func() {
 				ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).

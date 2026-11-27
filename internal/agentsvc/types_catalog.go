@@ -198,6 +198,7 @@ type UpsertSubagentSessionOptions struct {
 	ParentTurnID           string
 	ThreadID               string
 	SubagentID             string
+	TaskType               string
 	AgentPath              string
 	Role                   string
 	Title                  string
@@ -214,6 +215,8 @@ type UpsertSubagentSessionOptions struct {
 	RemoteEnvironmentID    string
 	RemoteEnvironmentLabel string
 	RemoteThreadID         string
+	Workflow               *SubagentWorkflowMeta
+	AllowReopen            bool
 }
 
 // ReviewStartOptions configures starting a native Codex code review on a session thread.
@@ -716,26 +719,28 @@ type MemoryCitationMeta struct {
 
 // SubagentStateMeta captures structured per-subagent identity, progress, and status.
 type SubagentStateMeta struct {
-	SubagentID             string `json:"subagent_id,omitempty"`
-	SessionID              string `json:"session_id,omitempty"`
-	ThreadID               string `json:"thread_id,omitempty"`
-	AgentPath              string `json:"agent_path,omitempty"`
-	Role                   string `json:"role,omitempty"`
-	Title                  string `json:"title,omitempty"`
-	Origin                 string `json:"origin,omitempty"`
-	Model                  string `json:"model,omitempty"`
-	ReasoningEffort        string `json:"reasoning_effort,omitempty"`
-	Status                 string `json:"status,omitempty"`
-	Message                string `json:"message,omitempty"`
-	Result                 string `json:"result,omitempty"`
-	Progress               string `json:"progress,omitempty"`
-	StartedAtMs            int64  `json:"started_at_ms,omitempty"`
-	CompletedAtMs          int64  `json:"completed_at_ms,omitempty"`
-	WorktreePath           string `json:"worktree_path,omitempty"`
-	Branch                 string `json:"branch,omitempty"`
-	RemoteEnvironmentID    string `json:"remote_environment_id,omitempty"`
-	RemoteEnvironmentLabel string `json:"remote_environment_label,omitempty"`
-	RemoteThreadID         string `json:"remote_thread_id,omitempty"`
+	SubagentID             string                `json:"subagent_id,omitempty"`
+	TaskType               string                `json:"task_type,omitempty"`
+	SessionID              string                `json:"session_id,omitempty"`
+	ThreadID               string                `json:"thread_id,omitempty"`
+	AgentPath              string                `json:"agent_path,omitempty"`
+	Role                   string                `json:"role,omitempty"`
+	Title                  string                `json:"title,omitempty"`
+	Origin                 string                `json:"origin,omitempty"`
+	Model                  string                `json:"model,omitempty"`
+	ReasoningEffort        string                `json:"reasoning_effort,omitempty"`
+	Status                 string                `json:"status,omitempty"`
+	Message                string                `json:"message,omitempty"`
+	Result                 string                `json:"result,omitempty"`
+	Progress               string                `json:"progress,omitempty"`
+	StartedAtMs            int64                 `json:"started_at_ms,omitempty"`
+	CompletedAtMs          int64                 `json:"completed_at_ms,omitempty"`
+	WorktreePath           string                `json:"worktree_path,omitempty"`
+	Branch                 string                `json:"branch,omitempty"`
+	RemoteEnvironmentID    string                `json:"remote_environment_id,omitempty"`
+	RemoteEnvironmentLabel string                `json:"remote_environment_label,omitempty"`
+	RemoteThreadID         string                `json:"remote_thread_id,omitempty"`
+	Workflow               *SubagentWorkflowMeta `json:"workflow,omitempty"`
 }
 
 // AnsweredInputRecord persists a completed request_user_input Q&A card across session re-hydration.

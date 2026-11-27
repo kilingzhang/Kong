@@ -473,48 +473,7 @@ func (st *DirectorState) buildEvent(kind PhenomenonKind, zone int) cosmosEvent {
 		dir = -1
 	}
 
-	var p0x, p0y, cx, cy, p1x, p1y float32
-	switch zone {
-	case 0: // Upper open sky (clear of hero title)
-		if dir > 0 {
-			p0x, p1x = -0.10, 1.10
-		} else {
-			p0x, p1x = 1.10, -0.10
-		}
-		p0y = st.rng.Range32(0.11, 0.22)
-		p1y = st.rng.Range32(0.11, 0.22)
-		cx = st.rng.Range32(0.30, 0.70)
-		cy = Clamp(0.5*(p0y+p1y)+st.rng.Range32(-0.07, 0.05), 0.07, 0.24)
-	case 1: // Lower open abyss (clear of bottom context strip)
-		if dir > 0 {
-			p0x, p1x = -0.10, 1.10
-		} else {
-			p0x, p1x = 1.10, -0.10
-		}
-		p0y = st.rng.Range32(0.75, 0.89)
-		p1y = st.rng.Range32(0.75, 0.89)
-		cx = st.rng.Range32(0.30, 0.70)
-		cy = Clamp(0.5*(p0y+p1y)+st.rng.Range32(-0.05, 0.07), 0.72, 0.93)
-	default: // Peripheral sweep skirting outer corners around composer
-		if st.rng.Intn(2) == 0 {
-			// Left edge sweep
-			p0x = st.rng.Range32(0.06, 0.18)
-			p1x = st.rng.Range32(0.08, 0.24)
-			cx = st.rng.Range32(0.04, 0.15)
-		} else {
-			// Right edge sweep
-			p0x = st.rng.Range32(0.82, 0.94)
-			p1x = st.rng.Range32(0.76, 0.92)
-			cx = st.rng.Range32(0.85, 0.96)
-		}
-		if dir > 0 {
-			p0y, p1y = -0.06, 1.06
-		} else {
-			p0y, p1y = 1.06, -0.06
-		}
-		cy = st.rng.Range32(0.34, 0.66)
-	}
-
+	p0x, p0y, cx, cy, p1x, p1y := st.buildEventBezierTrajectory(zone, dir)
 	ev := cosmosEvent{
 		active:   true,
 		kind:     kind,
@@ -567,107 +526,155 @@ func (st *DirectorState) buildEvent(kind PhenomenonKind, zone int) cosmosEvent {
 	case KindBinarySpiral:
 		ev.dur = st.rng.Range64(15.0, 21.0)
 	case KindMeteorTrio, KindStarfury:
-		w, h := st.lastBoxW, st.lastBoxH
-		if w <= 0 {
-			w = 1024
+		st.populateStarfallStrikeEvent(&ev, kind, zone)
+	}
+	return ev
+}
+
+func (st *DirectorState) buildEventBezierTrajectory(zone int, dir float32) (p0x, p0y, cx, cy, p1x, p1y float32) {
+	switch zone {
+	case 0: // Upper open sky (clear of hero title)
+		if dir > 0 {
+			p0x, p1x = -0.10, 1.10
+		} else {
+			p0x, p1x = 1.10, -0.10
 		}
-		if h <= 0 {
-			h = 680
+		p0y = st.rng.Range32(0.11, 0.22)
+		p1y = st.rng.Range32(0.11, 0.22)
+		cx = st.rng.Range32(0.30, 0.70)
+		cy = Clamp(0.5*(p0y+p1y)+st.rng.Range32(-0.07, 0.05), 0.07, 0.24)
+	case 1: // Lower open abyss (clear of bottom context strip)
+		if dir > 0 {
+			p0x, p1x = -0.10, 1.10
+		} else {
+			p0x, p1x = 1.10, -0.10
 		}
-		// Keep ambient starfall in the sky the UI actually leaves open:
-		// above the hero title, below the composer, or along the two side gutters.
-		cy := h * 0.435
-		hy := min(h*0.18, float32(104))
-		hx := min(w*0.43, float32(334))
-		topSafe := Clamp((cy-hy-40)/h, 0.08, 0.32)
-		bottomSafe := Clamp((cy+hy+40)/h, 0.60, 0.93)
-		leftSafe := Clamp((w*0.5-hx-40)/w, 0.06, 0.28)
-		rightSafe := 1 - leftSafe
-		narrowGutter := leftSafe < 0.095
-		var sx, sy, tx, ty float32
-		switch zone {
-		case 0: // Upper open sky, entirely above the hero title.
-			tx = st.rng.Range32(0.10, 0.90)
-			ty = st.rng.Range32(0.06, max(float32(0.10), topSafe-0.015))
-			travel := st.rng.Range32(0.16, 0.46)
+		p0y = st.rng.Range32(0.75, 0.89)
+		p1y = st.rng.Range32(0.75, 0.89)
+		cx = st.rng.Range32(0.30, 0.70)
+		cy = Clamp(0.5*(p0y+p1y)+st.rng.Range32(-0.05, 0.07), 0.72, 0.93)
+	default: // Peripheral sweep skirting outer corners around composer
+		if st.rng.Intn(2) == 0 {
+			// Left edge sweep
+			p0x = st.rng.Range32(0.06, 0.18)
+			p1x = st.rng.Range32(0.08, 0.24)
+			cx = st.rng.Range32(0.04, 0.15)
+		} else {
+			// Right edge sweep
+			p0x = st.rng.Range32(0.82, 0.94)
+			p1x = st.rng.Range32(0.76, 0.92)
+			cx = st.rng.Range32(0.85, 0.96)
+		}
+		if dir > 0 {
+			p0y, p1y = -0.06, 1.06
+		} else {
+			p0y, p1y = 1.06, -0.06
+		}
+		cy = st.rng.Range32(0.34, 0.66)
+	}
+	return p0x, p0y, cx, cy, p1x, p1y
+}
+
+func (st *DirectorState) populateStarfallStrikeEvent(ev *cosmosEvent, kind PhenomenonKind, zone int) {
+	w, h := st.lastBoxW, st.lastBoxH
+	if w <= 0 {
+		w = 1024
+	}
+	if h <= 0 {
+		h = 680
+	}
+	// Keep ambient starfall in the sky the UI actually leaves open:
+	// above the hero title, below the composer, or along the two side gutters.
+	cy := h * 0.435
+	hy := min(h*0.18, float32(104))
+	hx := min(w*0.43, float32(334))
+	topSafe := Clamp((cy-hy-40)/h, 0.08, 0.32)
+	bottomSafe := Clamp((cy+hy+40)/h, 0.60, 0.93)
+	leftSafe := Clamp((w*0.5-hx-40)/w, 0.06, 0.28)
+	rightSafe := 1 - leftSafe
+	narrowGutter := leftSafe < 0.095
+	var sx, sy, tx, ty float32
+	switch zone {
+	case 0: // Upper open sky, entirely above the hero title.
+		tx = st.rng.Range32(0.10, 0.90)
+		ty = st.rng.Range32(0.06, max(float32(0.10), topSafe-0.015))
+		travel := st.rng.Range32(0.16, 0.46)
+		sign := float32(1)
+		if st.rng.Intn(2) == 1 {
+			sign = -1
+		}
+		sx = Clamp(tx-sign*travel, -0.16, 1.16)
+		sy = -st.rng.Range32(0.03, 0.10)
+	case 1: // Lower sky, either below the composer or down the outer edges.
+		style := 0
+		if !narrowGutter && st.rng.F32() < 0.42 {
+			style = 1 + st.rng.Intn(2)
+		}
+		switch style {
+		case 0:
+			sy = st.rng.Range32(bottomSafe+0.01, bottomSafe+0.06)
+			sx = st.rng.Range32(0.14, 0.86)
 			sign := float32(1)
 			if st.rng.Intn(2) == 1 {
 				sign = -1
 			}
-			sx = Clamp(tx-sign*travel, -0.16, 1.16)
-			sy = -st.rng.Range32(0.03, 0.10)
-		case 1: // Lower sky, either below the composer or down the outer edges.
-			style := 0
-			if !narrowGutter && st.rng.F32() < 0.42 {
-				style = 1 + st.rng.Intn(2)
-			}
-			switch style {
-			case 0:
-				sy = st.rng.Range32(bottomSafe+0.01, bottomSafe+0.06)
-				sx = st.rng.Range32(0.14, 0.86)
-				sign := float32(1)
-				if st.rng.Intn(2) == 1 {
-					sign = -1
-				}
-				tx = Clamp(sx+sign*st.rng.Range32(0.06, 0.20), 0.10, 0.90)
-				ty = st.rng.Range32(min(float32(0.92), sy+0.16), 0.97)
-			case 1:
-				sx = st.rng.Range32(-0.10, 0.01)
-				sy = st.rng.Range32(0.20, 0.44)
-				tx = st.rng.Range32(0.02, leftSafe)
-				ty = st.rng.Range32(0.74, 0.94)
-			default:
-				sx = st.rng.Range32(0.99, 1.10)
-				sy = st.rng.Range32(0.20, 0.44)
-				tx = st.rng.Range32(rightSafe, 0.98)
-				ty = st.rng.Range32(0.74, 0.94)
-			}
-		default: // Narrow diagonal fall down one peripheral flank.
-			if narrowGutter {
-				sy = st.rng.Range32(bottomSafe+0.01, bottomSafe+0.06)
-				sx = st.rng.Range32(0.16, 0.84)
-				sign := float32(1)
-				if st.rng.Intn(2) == 1 {
-					sign = -1
-				}
-				tx = Clamp(sx+sign*st.rng.Range32(0.06, 0.20), 0.10, 0.90)
-				ty = st.rng.Range32(min(float32(0.92), sy+0.16), 0.97)
-			} else if st.rng.Intn(2) == 0 {
-				sx = st.rng.Range32(-0.08, 0.02)
-				tx = st.rng.Range32(0.02, leftSafe)
-			} else {
-				sx = st.rng.Range32(0.98, 1.08)
-				tx = st.rng.Range32(rightSafe, 0.98)
-			}
-			if !narrowGutter {
-				sy = -st.rng.Range32(0.02, 0.10)
-				ty = st.rng.Range32(0.36, 0.74)
-			}
+			tx = Clamp(sx+sign*st.rng.Range32(0.06, 0.20), 0.10, 0.90)
+			ty = st.rng.Range32(min(float32(0.92), sy+0.16), 0.97)
+		case 1:
+			sx = st.rng.Range32(-0.10, 0.01)
+			sy = st.rng.Range32(0.20, 0.44)
+			tx = st.rng.Range32(0.02, leftSafe)
+			ty = st.rng.Range32(0.74, 0.94)
+		default:
+			sx = st.rng.Range32(0.99, 1.10)
+			sy = st.rng.Range32(0.20, 0.44)
+			tx = st.rng.Range32(rightSafe, 0.98)
+			ty = st.rng.Range32(0.74, 0.94)
 		}
-		ev.p0x, ev.p0y = sx, sy
-		ev.p1x, ev.p1y = tx, ty
-		ev.cx, ev.cy = (sx+tx)*0.5, (sy+ty)*0.5
-		ev.scale = st.rng.Range32(0.74, 1.30)
-
-		dist := float32(math.Hypot(float64((tx-sx)*w), float64((ty-sy)*h)))
-		speed := st.rng.Range32(128, 196)
-		minFlight, maxFlight := float64(1.15), float64(5.6)
-		if kind == KindMeteorTrio {
-			speed = st.rng.Range32(150, 220)
-			minFlight, maxFlight = 1.05, 4.6
-		}
-		flight := min(max(float64(dist/speed), minFlight), maxFlight)
-		if kind == KindStarfury {
-			ev.dur = flight / float64(cosmosAmbientStrikeFrac)
-			ev.count = 1
+	default: // Narrow diagonal fall down one peripheral flank.
+		if narrowGutter {
+			sy = st.rng.Range32(bottomSafe+0.01, bottomSafe+0.06)
+			sx = st.rng.Range32(0.16, 0.84)
+			sign := float32(1)
+			if st.rng.Intn(2) == 1 {
+				sign = -1
+			}
+			tx = Clamp(sx+sign*st.rng.Range32(0.06, 0.20), 0.10, 0.90)
+			ty = st.rng.Range32(min(float32(0.92), sy+0.16), 0.97)
+		} else if st.rng.Intn(2) == 0 {
+			sx = st.rng.Range32(-0.08, 0.02)
+			tx = st.rng.Range32(0.02, leftSafe)
 		} else {
-			ev.stagger = st.rng.Range32(0.11, 0.14)
-			span := float64(cosmosMeteorSpan(&ev))
-			ev.dur = flight / (span * float64(cosmosAmbientStrikeFrac))
-			ev.count = 3
+			sx = st.rng.Range32(0.98, 1.08)
+			tx = st.rng.Range32(rightSafe, 0.98)
+		}
+		if !narrowGutter {
+			sy = -st.rng.Range32(0.02, 0.10)
+			ty = st.rng.Range32(0.36, 0.74)
 		}
 	}
-	return ev
+	ev.p0x, ev.p0y = sx, sy
+	ev.p1x, ev.p1y = tx, ty
+	ev.cx, ev.cy = (sx+tx)*0.5, (sy+ty)*0.5
+	ev.scale = st.rng.Range32(0.74, 1.30)
+
+	dist := float32(math.Hypot(float64((tx-sx)*w), float64((ty-sy)*h)))
+	speed := st.rng.Range32(128, 196)
+	minFlight, maxFlight := float64(1.15), float64(5.6)
+	if kind == KindMeteorTrio {
+		speed = st.rng.Range32(150, 220)
+		minFlight, maxFlight = 1.05, 4.6
+	}
+	flight := min(max(float64(dist/speed), minFlight), maxFlight)
+	if kind == KindStarfury {
+		ev.dur = flight / float64(cosmosAmbientStrikeFrac)
+		ev.count = 1
+	} else {
+		ev.stagger = st.rng.Range32(0.11, 0.14)
+		span := float64(cosmosMeteorSpan(ev))
+		ev.dur = flight / (span * float64(cosmosAmbientStrikeFrac))
+		ev.count = 3
+	}
 }
 
 func cosmosMeteorStagger(ev *cosmosEvent) float32 {

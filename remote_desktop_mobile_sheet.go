@@ -548,6 +548,91 @@ func (a *app) rdMobileActionTile(c *ui.Context, key string, ch rdChromePalette, 
 	btn.OnClick(onClick)
 }
 
+func (a *app) renderRDMobileFnKeyRow(c *ui.Context, ch rdChromePalette, glassBg, glassBorder ui.Color, refocusKB func()) {
+	ui.ScrollHorizontal(c.Key("rd-mobile-fn-bar")).FillWidth().Height(36).Children(func() {
+		ui.Row(c).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Height(34).Padding(2, 5).Gap(2).Radius(17).AlignItems(ui.Center).
+				Background(glassBg).Border(0.5, glassBorder).Children(func() {
+				for i := 1; i <= 12; i++ {
+					fnIdx := i
+					lbl := fmt.Sprintf("F%d", fnIdx)
+					key := fmt.Sprintf("f%d", fnIdx)
+					btn := ui.ButtonBase(c.Key("rd-kb-fn-"+lbl)).MinWidth(34).Height(28).Padding(0, 8).Radius(14).
+						Center().Shrink(0).KeepFocus().Label(lbl)
+					if btn.Pressed() {
+						btn.Background(ch.pillHover)
+					}
+					btn.Children(func() {
+						ui.Text(c, lbl).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
+					})
+					btn.OnClick(func() {
+						playTouchHapticLight(c)
+						a.remoteDesktopSendKeyTap(key)
+						refocusKB()
+					})
+				}
+			})
+		})
+	})
+}
+
+func (a *app) renderRDMobileModifierKeys(c *ui.Context, ch rdChromePalette, st *remoteDesktopState, refocusKB func()) {
+	for _, m := range []struct{ id, key, symbol string }{
+		{"ctrl", "control", "⌃"},
+		{"alt", "alt", "⌥"},
+		{"shift", "shift", "⇧"},
+		{"cmd", "command", "⌘"},
+	} {
+		mod := m
+		active := st.softKB.modifiers[mod.id]
+		locked := st.softKB.modLocked[mod.id]
+		btn := ui.ButtonBase(c.Key("remote-desktop-mod-"+mod.id)).MinWidth(34).Height(34).Padding(0, 9).Radius(17).
+			Center().Shrink(0).KeepFocus().Label(mod.symbol).AccessSelected(active)
+		fg := ch.fgPrimary
+		if active {
+			btn.Background(ch.accent)
+			fg = ui.Hex("#FFFFFF")
+		} else if btn.Pressed() {
+			btn.Background(ch.pillHover)
+		}
+		btn.Children(func() {
+			ui.Column(c).AlignItems(ui.Center).Gap(1.5).Children(func() {
+				ui.Text(c, mod.symbol).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
+				if locked {
+					// Crisp white underline indicator bar for double-tap locked modifier!
+					ui.Box(c).Size(12, 2).Radius(1).Background(ui.Hex("#FFFFFF"))
+				}
+			})
+		})
+		btn.HandleInput(func(ev ui.InputEvent) bool {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				playTouchHapticSelection(c)
+				a.remoteDesktopModifierPressDown(mod.id, mod.key, ev.Time)
+				refocusKB()
+				a.invalidateAllWindows()
+				return true
+			case ui.InputPointerUp:
+				a.remoteDesktopModifierPressUp(mod.id, mod.key, ev.Time)
+				refocusKB()
+				a.invalidateAllWindows()
+				return true
+			}
+			return false
+		})
+		// Keep OnClick wired for keyboard/accessibility/ui.Tester activation.
+		btn.OnClick(func() {
+			if _, pending := st.softKB.modHoldStart[mod.id]; pending {
+				return
+			}
+			playTouchHapticSelection(c)
+			a.remoteDesktopTapModifier(mod.id, mod.key, time.Now())
+			refocusKB()
+			a.invalidateAllWindows()
+		})
+	}
+}
+
 func (a *app) remoteDesktopMobileShortcutBar(c *ui.Context, ch rdChromePalette, tx locales.Messages) {
 	st := a.remoteDesktopState()
 	if st.softKB.modifiers == nil {
@@ -567,31 +652,7 @@ func (a *app) remoteDesktopMobileShortcutBar(c *ui.Context, ch rdChromePalette, 
 		Padding(5, 0, 5, 0).Gap(5).Children(func() {
 		// Optional expandable F1–F12 glass capsule row.
 		if st.unlockUI.fnKeysOpen {
-			ui.ScrollHorizontal(c.Key("rd-mobile-fn-bar")).FillWidth().Height(36).Children(func() {
-				ui.Row(c).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Row(c).Height(34).Padding(2, 5).Gap(2).Radius(17).AlignItems(ui.Center).
-						Background(glassBg).Border(0.5, glassBorder).Children(func() {
-						for i := 1; i <= 12; i++ {
-							fnIdx := i
-							lbl := fmt.Sprintf("F%d", fnIdx)
-							key := fmt.Sprintf("f%d", fnIdx)
-							btn := ui.ButtonBase(c.Key("rd-kb-fn-"+lbl)).MinWidth(34).Height(28).Padding(0, 8).Radius(14).
-								Center().Shrink(0).KeepFocus().Label(lbl)
-							if btn.Pressed() {
-								btn.Background(ch.pillHover)
-							}
-							btn.Children(func() {
-								ui.Text(c, lbl).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
-							})
-							btn.OnClick(func() {
-								playTouchHapticLight(c)
-								a.remoteDesktopSendKeyTap(key)
-								refocusKB()
-							})
-						}
-					})
-				})
-			})
+			a.renderRDMobileFnKeyRow(c, ch, glassBg, glassBorder, refocusKB)
 		}
 
 		// Main 4-group frosted glass-capsule Keyboard Accessory Bar (open-screen-sharing style).
@@ -632,59 +693,7 @@ func (a *app) remoteDesktopMobileShortcutBar(c *ui.Context, ch rdChromePalette, 
 						a.remoteDesktopSendKeyTap("tab")
 						refocusKB()
 					})
-					for _, m := range []struct{ id, key, symbol string }{
-						{"ctrl", "control", "⌃"},
-						{"alt", "alt", "⌥"},
-						{"shift", "shift", "⇧"},
-						{"cmd", "command", "⌘"},
-					} {
-						mod := m
-						active := st.softKB.modifiers[mod.id]
-						locked := st.softKB.modLocked[mod.id]
-						btn := ui.ButtonBase(c.Key("remote-desktop-mod-"+mod.id)).MinWidth(34).Height(34).Padding(0, 9).Radius(17).
-							Center().Shrink(0).KeepFocus().Label(mod.symbol).AccessSelected(active)
-						fg := ch.fgPrimary
-						if active {
-							btn.Background(ch.accent)
-							fg = ui.Hex("#FFFFFF")
-						} else if btn.Pressed() {
-							btn.Background(ch.pillHover)
-						}
-						btn.Children(func() {
-							ui.Column(c).AlignItems(ui.Center).Gap(1.5).Children(func() {
-								ui.Text(c, mod.symbol).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
-								if locked {
-									ui.Box(c).Size(12, 2).Radius(1).Background(ui.Hex("#FFFFFF"))
-								}
-							})
-						})
-						btn.HandleInput(func(ev ui.InputEvent) bool {
-							switch ev.Kind {
-							case ui.InputPointerDown:
-								playTouchHapticSelection(c)
-								a.remoteDesktopModifierPressDown(mod.id, mod.key, ev.Time)
-								refocusKB()
-								a.invalidateAllWindows()
-								return true
-							case ui.InputPointerUp:
-								a.remoteDesktopModifierPressUp(mod.id, mod.key, ev.Time)
-								refocusKB()
-								a.invalidateAllWindows()
-								return true
-							}
-							return false
-						})
-						// Keep OnClick wired for keyboard/accessibility/ui.Tester activation.
-						btn.OnClick(func() {
-							if _, pending := st.softKB.modHoldStart[mod.id]; pending {
-								return
-							}
-							playTouchHapticSelection(c)
-							a.remoteDesktopTapModifier(mod.id, mod.key, time.Now())
-							refocusKB()
-							a.invalidateAllWindows()
-						})
-					}
+					a.renderRDMobileModifierKeys(c, ch, st, refocusKB)
 				})
 
 				// Capsule 2: Arrow keys (◀ ▲ ▼ ▶).

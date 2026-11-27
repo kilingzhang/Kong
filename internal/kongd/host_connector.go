@@ -569,6 +569,17 @@ func (hc *HostConnector[T]) TriggerReconnect() {
 	hc.signalWake()
 }
 
+// WakeIfDisconnected wakes a backoff or idle connector immediately without
+// clearing latched auth failures or interrupting an already-connected session.
+func (hc *HostConnector[T]) WakeIfDisconnected() {
+	hc.mu.Lock()
+	shouldWake := hc.state != HostStateConnected && !hc.paused && !hc.authFailed
+	hc.mu.Unlock()
+	if shouldWake {
+		hc.signalWake()
+	}
+}
+
 // NotifySessionLost informs the connector that the active control session dropped.
 func (hc *HostConnector[T]) NotifySessionLost(err error) {
 	select {

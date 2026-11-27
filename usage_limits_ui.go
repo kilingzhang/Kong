@@ -383,8 +383,256 @@ func (a *app) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, winCoun
 	})
 }
 
-func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg usagesvc.PoolSegment, segKey string, multi bool) {
+func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, barColor ui.Color, fillAlpha, animRemFrac float32, seg usagesvc.PoolSegment, paceLineCol ui.Color) {
+	if r.W <= 2 || r.H <= 2 {
+		return
+	}
+	remFrac := max(float32(0), min(float32(1), animRemFrac))
+	fillW := r.W * remFrac
+
+	pacePct := -1
+	if seg.Pace.Valid && r.W >= 24 {
+		pacePct = seg.Pace.PaceRemainingPercent
+	}
+	paceX := float32(-1)
+	if pacePct >= 0 {
+		paceX = r.X + r.W*(float32(pacePct)/100.0)
+		paceX = max(r.X+4, min(r.X+r.W-4, paceX))
+	}
+
+	// Clip fill around a 6pt transparent notch centered at paceX (T3 Code pace gap)
+	paintFillRect := func(rect ui.Rect, col ui.Color) {
+		if rect.W <= 0 {
+			return
+		}
+		if paceX < 0 {
+			pt.Fill(rect, col, 0)
+			return
+		}
+		gapLeft := paceX - 3
+		gapRight := paceX + 3
+		if rect.X < gapLeft {
+			w := min(rect.X+rect.W, gapLeft) - rect.X
+			if w > 0 {
+				pt.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: w, H: rect.H}, col, 0)
+			}
+		}
+		if rect.X+rect.W > gapRight {
+			sx := max(rect.X, gapRight)
+			w := rect.X + rect.W - sx
+			if w > 0 {
+				pt.Fill(ui.Rect{X: sx, Y: rect.Y, W: w, H: rect.H}, col, 0)
+			}
+		}
+	}
+
+	// Weekly-exhausted session refill hatch preview
+	if seg.RemainingPercent == 0 && seg.RefillPercent > 0 {
+		hatchCol := barColor.Alpha(0.14)
+		pt.Clip(r, 8, func() {
+			for hx := r.X - r.H; hx < r.X+r.W+r.H; hx += 8 {
+				path := (&ui.Path{}).MoveTo(hx, r.Y+r.H).LineTo(hx+r.H, r.Y)
+				pt.StrokePath(path, 2.5, hatchCol)
+			}
+		})
+	}
+
+	if fillW > 0 {
+		paintFillRect(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor.Alpha(fillAlpha))
+	}
+
+	if paceX >= 0 {
+		pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + 3, W: 2, H: r.H - 6}, paceLineCol, 1)
+	}
+}
+
+func (a *app) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePoolRenderCtx, seg usagesvc.PoolSegment, creditsBadgeTxt string, trackBg ui.Color, multi, stackedSeg bool) {
+	p, now := pc.p, pc.now
+	nameText := seg.ServerLabel
+	if seg.Email != "" {
+		if a.usage.revealedEmails[seg.Email] {
+			nameText = seg.Email
+		} else {
+			nameText = usagesvc.MaskEmail(seg.Email)
+		}
+	}
+	renderBadges := func() {
+		if creditsBadgeTxt != "" {
+			bg, fg := usageCreditsBadgeColors(p, usagesvc.IsDepletedCredits(seg.Credits))
+			ui.Box(c).Padding(2, 6).Radius(4).Background(bg).Children(func() {
+				ui.Text(c, creditsBadgeTxt).
+					FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(fg).SingleLine()
+			})
+		}
+		if seg.ResetCredits != nil && seg.ResetCredits.AvailableCount > 0 {
+			ui.Box(c).Padding(2, 5).Radius(4).Background(p.AccentContainer).Children(func() {
+				ui.Text(c, fmt.Sprintf("↻%d", seg.ResetCredits.AvailableCount)).
+					FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(p.AccentOnContainer).SingleLine()
+			})
+		}
+		if seg.ResetsAt != "" {
+			if rt, err := time.Parse(time.RFC3339, seg.ResetsAt); err == nil {
+				rem := rt.Sub(now)
+				durTxt := usagesvc.FormatCompactDuration(rem)
+				if rem <= 0 {
+					durTxt = "0m"
+				}
+				ui.Box(c).Padding(2, 5).Radius(4).Background(trackBg.Alpha(0.88)).Children(func() {
+					ui.Text(c, "↻ "+durTxt).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+				})
+			}
+		}
+	}
+	if stackedSeg {
+		ui.Column(c).Fill().Padding(6, 10).Gap(4).Justify(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				ui.Text(c, nameText).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if multi {
+					ui.Text(c, fmt.Sprintf("%d%%", seg.RemainingPercent)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+				}
+			})
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(renderBadges)
+		})
+		return
+	}
+	ui.Row(c).Fill().Padding(0, 10).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
+			ui.Text(c, nameText).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(1)
+			if multi {
+				ui.Text(c, fmt.Sprintf("%d%%", seg.RemainingPercent)).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+			}
+		})
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(renderBadges)
+	})
+}
+
+func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePoolRenderCtx, seg usagesvc.PoolSegment, segKey string) {
 	t, p, tx, prov, win, now := pc.t, pc.p, pc.tx, pc.prov, pc.win, pc.now
+	specs := a.agentSurfaces(t, p)
+	phonePopoverOrSheet(c, btn, phonePopoverSheetOpts{key: "usage-limit-sheet-" + segKey, open: &a.usage.limitPopoverOpen, title: usageWindowTitle(win, tx),
+		sheetBg: specs.PopoverBg, borderCol: specs.PopoverBorder}, func(panel ui.Element, sheet bool) {
+		if !sheet {
+			panel.Width(286).Padding(12, 14).Gap(8).Radius(10).
+				Background(specs.PopoverBg).Border(1, specs.PopoverBorder).
+				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.24))
+		}
+		ui.Column(c).FillWidth().Gap(7).Children(func() {
+			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, usageWindowTitle(win, tx)).FontSize(12.5).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, tx.UsageLimitsRemaining(fmt.Sprintf("%d", seg.RemainingPercent))).
+					FontSize(12.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Text)
+			})
+			detailRow := func(label, value string) {
+				ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).Children(func() {
+					ui.Text(c, label).FontSize(11.5).TextColor(p.Muted)
+					ui.Text(c, value).FontSize(11.5).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+				})
+			}
+			if seg.Email != "" {
+				shownEmail := usagesvc.MaskEmail(seg.Email)
+				if a.usage.revealedEmails[seg.Email] {
+					shownEmail = seg.Email
+				}
+				emailBtn := ui.ButtonBase(c.Key("reveal-email-"+segKey)).FillWidth().Padding(4, 6).Radius(6).
+					Tooltip(tx.UsageLimitsRevealEmail()).Label(tx.UsageLimitsAccountLabel())
+				if emailBtn.Hovered() {
+					emailBtn.Background(p.Hover)
+				}
+				emailBtn.Children(func() {
+					ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).Children(func() {
+						ui.Text(c, tx.UsageLimitsAccountLabel()).FontSize(11.5).TextColor(p.Muted)
+						ui.Text(c, shownEmail).FontSize(11.5).TextColor(p.Text).SingleLine()
+					})
+				})
+				emailBtn.OnClick(func() {
+					a.usage.revealedEmails[seg.Email] = !a.usage.revealedEmails[seg.Email]
+				})
+			}
+			hostVal := seg.ServerLabel
+			if len(seg.ServerLabels) > 0 {
+				hostVal = strings.Join(seg.ServerLabels, ", ")
+			}
+			detailRow(tx.UsageLimitsHostLabel(), hostVal)
+			if seg.SourceLabel != "" {
+				detailRow(tx.UsageLimitsViaLabel(), seg.SourceLabel)
+			}
+			planVal := seg.PlanType
+			if planVal == "" {
+				planVal = seg.AuthMode
+			}
+			detailRow(tx.UsageLimitsPlanLabel(), usageFormatPlanLabel(planVal))
+			if seg.ResetsAt != "" {
+				countdown := usageResetCountdownText(seg.ResetsAt, now, tx)
+				exact := usageFormatDateTimeShort(seg.ResetsAt, tx)
+				val := exact
+				if countdown != "" {
+					val = countdown + " · " + exact
+				}
+				detailRow(tx.UsageLimitsResetsLabel(), val)
+			}
+			if seg.Pace.Valid {
+				paceTxt, _ := usagePaceTextAndColor(seg.Pace, p, tx)
+				detailRow(tx.UsageLimitsEvenPaceLabel(), fmt.Sprintf("%d%% · %s", seg.Pace.PaceRemainingPercent, paceTxt))
+			}
+			if usagesvc.HasDisplayableCredits(seg.Credits) {
+				val := usagesvc.FormatCreditsBalance(seg.Credits.Balance)
+				if seg.Credits.Unlimited {
+					val = tx.UsageLimitsCreditsUnlimited()
+				}
+				detailRow(tx.UsageLimitsCreditsLabel(), val)
+			}
+			if seg.ResetCredits != nil {
+				detailRow(tx.UsageLimitsResetCredits(), fmt.Sprintf("%d", seg.ResetCredits.AvailableCount))
+				if seg.ResetCredits.AvailableCount > 0 && seg.Redeemable {
+					renderedOpt := false
+					if len(seg.ResetCredits.Options) > 0 {
+						ui.Column(c).FillWidth().Gap(6).Margin(2, 0, 0, 0).Children(func() {
+							for _, opt := range seg.ResetCredits.Options {
+								if opt.AvailableCount <= 0 {
+									continue
+								}
+								renderedOpt = true
+								optCopy := opt
+								segCopy := seg
+								lbl := optCopy.Label
+								if lbl == "" {
+									lbl = optCopy.CreditID
+								}
+								redeemHost := segCopy.RedeemServerID
+								if redeemHost == "" {
+									redeemHost = segCopy.ServerID
+								}
+								btnLabel := tx.UsageLimitsRedeemLeft(lbl, optCopy.AvailableCount)
+								settingsButton(c, "usage-redeem-"+segKey+"-"+optCopy.CreditID, p, btnLabel).
+									FillWidth().Disabled(a.usage.hostData.redeemBusy).OnClick(func() {
+									a.usage.limitPopoverOpen = false
+									a.openUsageRedeemDialog(redeemHost, prov, segCopy, &optCopy)
+								})
+							}
+						})
+					}
+					if !renderedOpt {
+						segCopy := seg
+						redeemHost := segCopy.RedeemServerID
+						if redeemHost == "" {
+							redeemHost = segCopy.ServerID
+						}
+						ui.Box(c).FillWidth().Margin(2, 0, 0, 0).Children(func() {
+							settingsButton(c, "usage-redeem-"+segKey, p, tx.UsageLimitsUseReset()).
+								FillWidth().Disabled(a.usage.hostData.redeemBusy).OnClick(func() {
+								a.usage.limitPopoverOpen = false
+								a.openUsageRedeemDialog(redeemHost, prov, segCopy, nil)
+							})
+						})
+					}
+				}
+			}
+		})
+	})
+}
+
+func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg usagesvc.PoolSegment, segKey string, multi bool) {
+	t, p, tx, prov := pc.t, pc.p, pc.tx, pc.prov
 	if seg.ZeroSpendCap {
 		ui.Box(c.Key("seg-"+segKey)).Grow(1).MinWidth(0).Height(32).Radius(8).
 			Border(1, p.BorderStrong).Center().Children(func() {
@@ -447,125 +695,11 @@ func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg usages
 	}
 
 	btn.Draw(func(pt *ui.Painter, r ui.Rect) {
-		if r.W <= 2 || r.H <= 2 {
-			return
-		}
-		remFrac := max(float32(0), min(float32(1), animRemFrac))
-		fillW := r.W * remFrac
-
-		pacePct := -1
-		if seg.Pace.Valid && r.W >= 24 {
-			pacePct = seg.Pace.PaceRemainingPercent
-		}
-		paceX := float32(-1)
-		if pacePct >= 0 {
-			paceX = r.X + r.W*(float32(pacePct)/100.0)
-			paceX = max(r.X+4, min(r.X+r.W-4, paceX))
-		}
-
-		// Clip fill around a 6pt transparent notch centered at paceX (T3 Code pace gap)
-		paintFillRect := func(rect ui.Rect, col ui.Color) {
-			if rect.W <= 0 {
-				return
-			}
-			if paceX < 0 {
-				pt.Fill(rect, col, 0)
-				return
-			}
-			gapLeft := paceX - 3
-			gapRight := paceX + 3
-			if rect.X < gapLeft {
-				w := min(rect.X+rect.W, gapLeft) - rect.X
-				if w > 0 {
-					pt.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: w, H: rect.H}, col, 0)
-				}
-			}
-			if rect.X+rect.W > gapRight {
-				sx := max(rect.X, gapRight)
-				w := rect.X + rect.W - sx
-				if w > 0 {
-					pt.Fill(ui.Rect{X: sx, Y: rect.Y, W: w, H: rect.H}, col, 0)
-				}
-			}
-		}
-
-		// Weekly-exhausted session refill hatch preview
-		if seg.RemainingPercent == 0 && seg.RefillPercent > 0 {
-			hatchCol := barColor.Alpha(0.14)
-			pt.Clip(r, 8, func() {
-				for hx := r.X - r.H; hx < r.X+r.W+r.H; hx += 8 {
-					path := (&ui.Path{}).MoveTo(hx, r.Y+r.H).LineTo(hx+r.H, r.Y)
-					pt.StrokePath(path, 2.5, hatchCol)
-				}
-			})
-		}
-
-		if fillW > 0 {
-			paintFillRect(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor.Alpha(fillAlpha))
-		}
-
-		if paceX >= 0 {
-			pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + 3, W: 2, H: r.H - 6}, p.Text.Alpha(0.85), 1)
-		}
+		paintPoolSegmentFill(pt, r, barColor, fillAlpha, animRemFrac, seg, p.Text.Alpha(0.85))
 	})
 
 	btn.Children(func() {
-		nameText := seg.ServerLabel
-		if seg.Email != "" {
-			if a.usage.revealedEmails[seg.Email] {
-				nameText = seg.Email
-			} else {
-				nameText = usagesvc.MaskEmail(seg.Email)
-			}
-		}
-		renderBadges := func() {
-			if creditsBadgeTxt != "" {
-				bg, fg := usageCreditsBadgeColors(p, usagesvc.IsDepletedCredits(seg.Credits))
-				ui.Box(c).Padding(2, 6).Radius(4).Background(bg).Children(func() {
-					ui.Text(c, creditsBadgeTxt).
-						FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(fg).SingleLine()
-				})
-			}
-			if seg.ResetCredits != nil && seg.ResetCredits.AvailableCount > 0 {
-				ui.Box(c).Padding(2, 5).Radius(4).Background(p.AccentContainer).Children(func() {
-					ui.Text(c, fmt.Sprintf("↻%d", seg.ResetCredits.AvailableCount)).
-						FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(p.AccentOnContainer).SingleLine()
-				})
-			}
-			if seg.ResetsAt != "" {
-				if rt, err := time.Parse(time.RFC3339, seg.ResetsAt); err == nil {
-					rem := rt.Sub(now)
-					durTxt := usagesvc.FormatCompactDuration(rem)
-					if rem <= 0 {
-						durTxt = "0m"
-					}
-					ui.Box(c).Padding(2, 5).Radius(4).Background(trackBg.Alpha(0.88)).Children(func() {
-						ui.Text(c, "↻ "+durTxt).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
-					})
-				}
-			}
-		}
-		if stackedSeg {
-			ui.Column(c).Fill().Padding(6, 10).Gap(4).Justify(ui.Center).Children(func() {
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-					ui.Text(c, nameText).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-					if multi {
-						ui.Text(c, fmt.Sprintf("%d%%", seg.RemainingPercent)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
-					}
-				})
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(renderBadges)
-			})
-			return
-		}
-		ui.Row(c).Fill().Padding(0, 10).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
-				ui.Text(c, nameText).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(1)
-				if multi {
-					ui.Text(c, fmt.Sprintf("%d%%", seg.RemainingPercent)).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
-				}
-			})
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(renderBadges)
-		})
+		a.renderPoolSegmentBadgesAndContent(c, pc, seg, creditsBadgeTxt, trackBg, multi, stackedSeg)
 	})
 
 	btn.OnClick(func() {
@@ -579,126 +713,6 @@ func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg usages
 	})
 
 	if isActive {
-		specs := a.agentSurfaces(t, p)
-		phonePopoverOrSheet(c, "usage-limit-sheet-"+segKey, btn, &a.usage.limitPopoverOpen, usageWindowTitle(win, tx),
-			specs.PopoverBg, specs.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
-				if !sheet {
-					panel.Width(286).Padding(12, 14).Gap(8).Radius(10).
-						Background(specs.PopoverBg).Border(1, specs.PopoverBorder).
-						Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.24))
-				}
-				ui.Column(c).FillWidth().Gap(7).Children(func() {
-					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, usageWindowTitle(win, tx)).FontSize(12.5).FontWeight(600).TextColor(p.Text)
-						ui.Text(c, tx.UsageLimitsRemaining(fmt.Sprintf("%d", seg.RemainingPercent))).
-							FontSize(12.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Text)
-					})
-					detailRow := func(label, value string) {
-						ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).Children(func() {
-							ui.Text(c, label).FontSize(11.5).TextColor(p.Muted)
-							ui.Text(c, value).FontSize(11.5).FontFeatures("tnum").TextColor(p.Text).SingleLine()
-						})
-					}
-					if seg.Email != "" {
-						shownEmail := usagesvc.MaskEmail(seg.Email)
-						if a.usage.revealedEmails[seg.Email] {
-							shownEmail = seg.Email
-						}
-						emailBtn := ui.ButtonBase(c.Key("reveal-email-"+segKey)).FillWidth().Padding(4, 6).Radius(6).
-							Tooltip(tx.UsageLimitsRevealEmail()).Label(tx.UsageLimitsAccountLabel())
-						if emailBtn.Hovered() {
-							emailBtn.Background(p.Hover)
-						}
-						emailBtn.Children(func() {
-							ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).Children(func() {
-								ui.Text(c, tx.UsageLimitsAccountLabel()).FontSize(11.5).TextColor(p.Muted)
-								ui.Text(c, shownEmail).FontSize(11.5).TextColor(p.Text).SingleLine()
-							})
-						})
-						emailBtn.OnClick(func() {
-							a.usage.revealedEmails[seg.Email] = !a.usage.revealedEmails[seg.Email]
-						})
-					}
-					hostVal := seg.ServerLabel
-					if len(seg.ServerLabels) > 0 {
-						hostVal = strings.Join(seg.ServerLabels, ", ")
-					}
-					detailRow(tx.UsageLimitsHostLabel(), hostVal)
-					if seg.SourceLabel != "" {
-						detailRow(tx.UsageLimitsViaLabel(), seg.SourceLabel)
-					}
-					planVal := seg.PlanType
-					if planVal == "" {
-						planVal = seg.AuthMode
-					}
-					detailRow(tx.UsageLimitsPlanLabel(), usageFormatPlanLabel(planVal))
-					if seg.ResetsAt != "" {
-						countdown := usageResetCountdownText(seg.ResetsAt, now, tx)
-						exact := usageFormatDateTimeShort(seg.ResetsAt, tx)
-						val := exact
-						if countdown != "" {
-							val = countdown + " · " + exact
-						}
-						detailRow(tx.UsageLimitsResetsLabel(), val)
-					}
-					if seg.Pace.Valid {
-						paceTxt, _ := usagePaceTextAndColor(seg.Pace, p, tx)
-						detailRow(tx.UsageLimitsEvenPaceLabel(), fmt.Sprintf("%d%% · %s", seg.Pace.PaceRemainingPercent, paceTxt))
-					}
-					if usagesvc.HasDisplayableCredits(seg.Credits) {
-						val := usagesvc.FormatCreditsBalance(seg.Credits.Balance)
-						if seg.Credits.Unlimited {
-							val = tx.UsageLimitsCreditsUnlimited()
-						}
-						detailRow(tx.UsageLimitsCreditsLabel(), val)
-					}
-					if seg.ResetCredits != nil {
-						detailRow(tx.UsageLimitsResetCredits(), fmt.Sprintf("%d", seg.ResetCredits.AvailableCount))
-						if seg.ResetCredits.AvailableCount > 0 && seg.Redeemable {
-							renderedOpt := false
-							if len(seg.ResetCredits.Options) > 0 {
-								ui.Column(c).FillWidth().Gap(6).Margin(2, 0, 0, 0).Children(func() {
-									for _, opt := range seg.ResetCredits.Options {
-										if opt.AvailableCount <= 0 {
-											continue
-										}
-										renderedOpt = true
-										optCopy := opt
-										segCopy := seg
-										lbl := optCopy.Label
-										if lbl == "" {
-											lbl = optCopy.CreditID
-										}
-										redeemHost := segCopy.RedeemServerID
-										if redeemHost == "" {
-											redeemHost = segCopy.ServerID
-										}
-										btnLabel := tx.UsageLimitsRedeemLeft(lbl, optCopy.AvailableCount)
-										settingsButton(c, "usage-redeem-"+segKey+"-"+optCopy.CreditID, p, btnLabel).
-											FillWidth().Disabled(a.usage.hostData.redeemBusy).OnClick(func() {
-											a.usage.limitPopoverOpen = false
-											a.openUsageRedeemDialog(redeemHost, prov, segCopy, &optCopy)
-										})
-									}
-								})
-							}
-							if !renderedOpt {
-								segCopy := seg
-								redeemHost := segCopy.RedeemServerID
-								if redeemHost == "" {
-									redeemHost = segCopy.ServerID
-								}
-								ui.Box(c).FillWidth().Margin(2, 0, 0, 0).Children(func() {
-									settingsButton(c, "usage-redeem-"+segKey, p, tx.UsageLimitsUseReset()).
-										FillWidth().Disabled(a.usage.hostData.redeemBusy).OnClick(func() {
-										a.usage.limitPopoverOpen = false
-										a.openUsageRedeemDialog(redeemHost, prov, segCopy, nil)
-									})
-								})
-							}
-						}
-					}
-				})
-			})
+		a.renderPoolSegmentPopover(c, btn, pc, seg, segKey)
 	}
 }

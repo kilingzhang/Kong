@@ -537,10 +537,10 @@ func (a *app) renderAgentCitationCommentEditor(
 			} else {
 				card.Background(bg)
 			}
-			a.styleAdaptiveDialogPanel(c, card, sheet, surf.PopoverBorder, 13, 24, 16, 14)
-			if a.bindAdaptiveSheetGesture(c, "citation-comment-dialog-"+blk.ID, sheet, nil, func() {
+			a.styleAdaptiveDialogPanel(c, card, adaptiveDialogPanelOpts{sheet: sheet, borderColor: surf.PopoverBorder, desktopRadius: 13, topPad: 24, horizPad: 16, bottomPad: 14})
+			if a.bindAdaptiveSheetGesture(c, backdrop, card, adaptiveSheetGestureArgs{key: "citation-comment-dialog-" + blk.ID, sheet: sheet, onDismiss: func() {
 				a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
-			}, backdrop, card, 0.36, surf.PopoverBorder) {
+			}, baseAlpha: 0.36, borderColor: surf.PopoverBorder}) {
 				return
 			}
 			card.Children(func() {

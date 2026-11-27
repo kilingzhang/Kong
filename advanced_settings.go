@@ -225,8 +225,8 @@ func (a *app) settingsResetConfirmation(c *ui.Context, p uiPalette) {
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 360)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, "settings-reset-confirmation", sheet, &s.resetConfirm.resetConfirmOpen, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 10, topPad: 18, horizPad: 18, bottomPad: 18})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "settings-reset-confirmation", sheet: sheet, open: &s.resetConfirm.resetConfirmOpen, onDismiss: cancel, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		btnH := a.touchControlSize(c, 30)

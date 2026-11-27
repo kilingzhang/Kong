@@ -386,7 +386,7 @@ func (a *app) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRenderCtx
 			if chipName == "" {
 				chipName = entry.title
 			}
-			renderProjectMonogram(c, t.Dark, p, chipName, 20, 5, 9.5, entry.danger)
+			renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: chipName, size: 20, radius: 5, fontSize: 9.5, errState: entry.danger})
 		case paletteEntryTerminal:
 			ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
 				terminalIcon.standardView(c, tones.Secondary)
@@ -395,7 +395,7 @@ func (a *app) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRenderCtx
 			if entry.key == "proj-add" {
 				agentFolderPlusIcon.standardView(c, tones.Secondary).Shrink(0)
 			} else {
-				renderProjectMonogram(c, t.Dark, p, entry.title, 20, 5, 9.5, false)
+				renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: entry.title, size: 20, radius: 5, fontSize: 9.5})
 			}
 		default:
 			agentSquarePenIcon.standardView(c, tones.Secondary).Shrink(0)
@@ -474,12 +474,12 @@ func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 			Background(surf.PopoverBg).
 			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.32)).
 			Label(tx.PaletteTitle())
-		a.styleAdaptiveDialogPanel(c, panel, sheet, surf.PopoverBorder, 14, 0, 0, 0)
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: surf.PopoverBorder, desktopRadius: 14})
 
 		if !a.agent.paletteNav.paletteOpen {
 			return
 		}
-		if a.bindAdaptiveSheetGesture(c, "quick-palette", sheet, &a.agent.paletteNav.paletteOpen, a.closeQuickPalette, backdrop, panel, 0.36, surf.PopoverBorder) {
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "quick-palette", sheet: sheet, open: &a.agent.paletteNav.paletteOpen, onDismiss: a.closeQuickPalette, baseAlpha: 0.36, borderColor: surf.PopoverBorder}) {
 			return
 		}
 

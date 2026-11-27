@@ -167,16 +167,9 @@ type adaptiveDialogDragState struct {
 // fading, haptic feedback, and a dynamic top grabber pill to compact
 // bottom-sheet dialogs. It returns true when the sheet dismissed this frame so
 // callers can return before building panel children.
-func (a *app) bindAdaptiveSheetGesture(
-	c *ui.Context,
-	key string,
-	sheet bool,
-	open *bool,
-	onDismiss func(),
-	backdrop, panel ui.Element,
-	baseAlpha float32,
-	borderColor ui.Color,
-) bool {
+func (a *app) bindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, args adaptiveSheetGestureArgs) bool {
+	key, sheet, open, onDismiss, baseAlpha, borderColor :=
+		args.key, args.sheet, args.open, args.onDismiss, args.baseAlpha, args.borderColor
 	st := ui.Local(c.Root(), adaptiveSheetDragKey{"dlg:" + key}, func() adaptiveDialogDragState {
 		return adaptiveDialogDragState{}
 	})

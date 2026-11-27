@@ -341,124 +341,160 @@ func (s *Service) ensureThreadForSession(
 }
 
 func (s *Service) ensureThreadForSessionWithMCP(ctx context.Context, p codexThreadEnsureParams) (threadID string, resolvedModel string, resolvedEffort string, err error) {
-	proc, sess, proj, model, effort, runtimeMode := p.proc, p.sess, p.proj, p.model, p.effort, p.runtimeMode
-	mcpEndpoint, mcpToken, toolsSig, devInstr, keepExistingDevInstr := p.mcpEndpoint, p.mcpToken, p.toolsSig, p.devInstr, p.keepExistingDevInstr
-	sandbox, _, approval := protocolSandboxConfig(runtimeMode)
-	devInstr = strings.TrimSpace(devInstr)
+	// The session tool environment (Kong session, project, and server endpoint)
+	// is applied per thread, because one codex app-server process serves every
+	// Agent session.
+	shellEnv, toolSig := s.sessionToolConfig(p.sess.ID)
+	curThreadID := p.sess.NativeThreadIDForEngine(EngineCodex)
+	if curThreadID == "" {
+		if id, m, e, ok, fErr := s.tryForkCodexSideChatThread(ctx, p, shellEnv, toolSig); fErr != nil || ok {
+			return id, m, e, fErr
+		}
+		return s.startFreshCodexThread(ctx, p, shellEnv, toolSig)
+	}
+	return s.resumeOrReloadCodexThread(ctx, curThreadID, p, shellEnv, toolSig)
+}
+
+func (s *Service) tryForkCodexSideChatThread(ctx context.Context, p codexThreadEnsureParams, shellEnv map[string]string, toolSig string) (threadID, resolvedModel, resolvedEffort string, ok bool, err error) {
+	sess := p.sess
+	if !sess.IsSideChat() || sess.SideChat == nil || !sess.SideChat.ForkPending || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
+		return "", "", "", false, nil
+	}
+	parent, _, found := s.store.FindSession(sess.Lineage.ParentSessionID)
+	if !found || parent.ActiveNativeThreadID() == "" || parent.Status == "running" || s.hasBackgroundWorkForSession(parent.ID, time.Now()) || len(s.QueuedTurns(parent.ID)) > 0 {
+		return "", "", "", false, nil
+	}
+
+	sandbox, _, approval := protocolSandboxConfig(p.runtimeMode)
+	devInstr := strings.TrimSpace(p.devInstr)
 	var developerInstructions *string
 	if devInstr != "" {
 		developerInstructions = protocol.Ptr(devInstr)
 	}
-	// The session tool environment (Kong session, project, and server endpoint)
-	// is applied per thread, because one codex app-server process serves every
-	// Agent session.
-	shellEnv, toolSig := s.sessionToolConfig(sess.ID)
+	model := p.model
+	effort := p.effort
 
-	curThreadID := sess.NativeThreadIDForEngine(EngineCodex)
-	if curThreadID == "" {
-		if sess.IsSideChat() && sess.SideChat != nil && sess.SideChat.ForkPending && strings.TrimSpace(sess.Lineage.ParentSessionID) != "" {
-			if parent, _, ok := s.store.FindSession(sess.Lineage.ParentSessionID); ok && parent.ActiveNativeThreadID() != "" && parent.Status != "running" && !s.hasBackgroundWorkForSession(parent.ID, time.Now()) && len(s.QueuedTurns(parent.ID)) == 0 {
-				forkParams := protocol.ThreadForkParams{
-					ThreadID:              parent.ActiveNativeThreadID(),
-					Cwd:                   protocol.Ptr(proj.RootPath),
-					DeveloperInstructions: developerInstructions,
-					ApprovalPolicy:        &approval,
-					Sandbox:               &sandbox,
-				}
-				if s.ProtocolProfile().UsePaginatedHydration {
-					forkParams.ExcludeTurns = protocol.Ptr(true)
-				}
-				if model != "" {
-					forkParams.Model = protocol.Ptr(model)
-				}
-				if cfg := buildCodexThreadConfigWithShellEnv("", "", "", shellEnv); len(cfg) > 0 {
-					forkParams.Config = cfg
-				}
-				resp, forkErr := proc.Client.Thread.Fork(ctx, forkParams)
-				if forkErr == nil {
-					s.markThreadLoaded(resp.Thread.ID)
-					if resp.Thread.Path != nil {
-						recordCodexRolloutPath(resp.Thread.ID, *resp.Thread.Path)
-					}
-					s.recordToolConfig(sess.ID, resp.Thread.ID, toolSig)
-					s.recordCodexDevInstr(sess.ID, resp.Thread.ID, devInstr)
-					s.recordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/fork", firstNonEmptyString(resp.Model, model), effort, "thread/fork (developerInstructions)", devInstr)
-					if _, _, updateErr := s.store.UpdateSession(sess.ID, func(st *Session) {
-						st.BindProviderThread(DriverCodex, "codex:default", st.UserSelection.ServerID, resp.Thread.ID, 0)
-						sc := st.EnsureSideChatState()
-						sc.ForkPending = false
-						sc.ForkedFromParent = true
-						sc.ContextFraming = sideChatFraming
-					}); updateErr != nil {
-						s.diagOperationFailure("thread.prepare_failed", "persist_fork", sess, updateErr)
-						return "", "", "", updateErr
-					}
-					if resp.ReasoningEffort != nil && effort == "" {
-						effort = string(*resp.ReasoningEffort)
-					}
-					if resp.Model != "" && model == "" {
-						model = resp.Model
-					}
-					return resp.Thread.ID, model, effort, nil
-				}
-				s.diagOperationFailure("sidechat.fork_fallback", "thread/fork", sess, forkErr)
-			}
-		}
-		if sess.IsSideChat() && (sess.SideChat == nil || (!sess.SideChat.ContextDelivered && sess.SideChat.ContextDigest == "")) {
-			framing, digest := s.buildSideChatContext(ctx, sess)
-			if _, _, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-				sc := st.EnsureSideChatState()
-				sc.ContextFraming = framing
-				sc.ContextDigest = digest
-			}); err != nil {
-				s.diagOperationFailure("thread.prepare_failed", "persist_sidechat_context", sess, err)
-				return "", "", "", err
-			}
-		}
-		params := protocol.ThreadStartParams{
-			Cwd:                   protocol.Ptr(proj.RootPath),
-			DeveloperInstructions: developerInstructions,
-			ApprovalPolicy:        &approval,
-			Sandbox:               &sandbox,
-		}
-		if model != "" {
-			params.Model = protocol.Ptr(model)
-		}
-		if cfg := buildCodexThreadConfigWithShellEnv("", mcpEndpoint, mcpToken, shellEnv); len(cfg) > 0 {
-			params.Config = cfg
-		}
-		resp, err := proc.Client.Thread.Start(ctx, params)
-		if err != nil {
-			s.diagOperationFailure("thread.prepare_failed", "thread/start", sess, err)
-			return "", "", "", err
-		}
-		s.markThreadLoaded(resp.Thread.ID)
-		if resp.Thread.Path != nil {
-			recordCodexRolloutPath(resp.Thread.ID, *resp.Thread.Path)
-		}
-		s.recordToolConfig(sess.ID, resp.Thread.ID, toolSig)
-		s.recordCodexDevInstr(sess.ID, resp.Thread.ID, devInstr)
-		s.recordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/start", firstNonEmptyString(resp.Model, model), effort, "thread/start (developerInstructions)", devInstr)
-		if mcpEndpoint != "" && mcpToken != "" {
-			s.recordSharedMCPAttachment(sess.ID, resp.Thread.ID, mcpEndpoint, mcpToken, toolsSig)
-		}
-		if resp.ReasoningEffort != nil && effort == "" {
-			effort = string(*resp.ReasoningEffort)
-		}
-		if resp.Model != "" && model == "" {
-			model = resp.Model
-		}
-		return resp.Thread.ID, model, effort, nil
+	forkParams := protocol.ThreadForkParams{
+		ThreadID:              parent.ActiveNativeThreadID(),
+		Cwd:                   protocol.Ptr(p.proj.RootPath),
+		DeveloperInstructions: developerInstructions,
+		ApprovalPolicy:        &approval,
+		Sandbox:               &sandbox,
+	}
+	if s.ProtocolProfile().UsePaginatedHydration {
+		forkParams.ExcludeTurns = protocol.Ptr(true)
+	}
+	if model != "" {
+		forkParams.Model = protocol.Ptr(model)
+	}
+	if cfg := buildCodexThreadConfigWithShellEnv("", "", "", shellEnv); len(cfg) > 0 {
+		forkParams.Config = cfg
+	}
+	resp, forkErr := p.proc.Client.Thread.Fork(ctx, forkParams)
+	if forkErr != nil {
+		s.diagOperationFailure("sidechat.fork_fallback", "thread/fork", sess, forkErr)
+		return "", "", "", false, nil
 	}
 
+	s.markThreadLoaded(resp.Thread.ID)
+	if resp.Thread.Path != nil {
+		recordCodexRolloutPath(resp.Thread.ID, *resp.Thread.Path)
+	}
+	s.recordToolConfig(sess.ID, resp.Thread.ID, toolSig)
+	s.recordCodexDevInstr(sess.ID, resp.Thread.ID, devInstr)
+	s.recordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/fork", firstNonEmptyString(resp.Model, model), effort, "thread/fork (developerInstructions)", devInstr)
+	if _, _, updateErr := s.store.UpdateSession(sess.ID, func(st *Session) {
+		st.BindProviderThread(DriverCodex, "codex:default", st.UserSelection.ServerID, resp.Thread.ID, 0)
+		sc := st.EnsureSideChatState()
+		sc.ForkPending = false
+		sc.ForkedFromParent = true
+		sc.ContextFraming = sideChatFraming
+	}); updateErr != nil {
+		s.diagOperationFailure("thread.prepare_failed", "persist_fork", sess, updateErr)
+		return "", "", "", true, updateErr
+	}
+	if resp.ReasoningEffort != nil && effort == "" {
+		effort = string(*resp.ReasoningEffort)
+	}
+	if resp.Model != "" && model == "" {
+		model = resp.Model
+	}
+	return resp.Thread.ID, model, effort, true, nil
+}
+
+func (s *Service) startFreshCodexThread(ctx context.Context, p codexThreadEnsureParams, shellEnv map[string]string, toolSig string) (string, string, string, error) {
+	sess := p.sess
+	if sess.IsSideChat() && (sess.SideChat == nil || (!sess.SideChat.ContextDelivered && sess.SideChat.ContextDigest == "")) {
+		framing, digest := s.buildSideChatContext(ctx, sess)
+		if _, _, err := s.store.UpdateSession(sess.ID, func(st *Session) {
+			sc := st.EnsureSideChatState()
+			sc.ContextFraming = framing
+			sc.ContextDigest = digest
+		}); err != nil {
+			s.diagOperationFailure("thread.prepare_failed", "persist_sidechat_context", sess, err)
+			return "", "", "", err
+		}
+	}
+
+	sandbox, _, approval := protocolSandboxConfig(p.runtimeMode)
+	devInstr := strings.TrimSpace(p.devInstr)
+	var developerInstructions *string
+	if devInstr != "" {
+		developerInstructions = protocol.Ptr(devInstr)
+	}
+	model := p.model
+	effort := p.effort
+
+	params := protocol.ThreadStartParams{
+		Cwd:                   protocol.Ptr(p.proj.RootPath),
+		DeveloperInstructions: developerInstructions,
+		ApprovalPolicy:        &approval,
+		Sandbox:               &sandbox,
+	}
+	if model != "" {
+		params.Model = protocol.Ptr(model)
+	}
+	if cfg := buildCodexThreadConfigWithShellEnv("", p.mcpEndpoint, p.mcpToken, shellEnv); len(cfg) > 0 {
+		params.Config = cfg
+	}
+	resp, err := p.proc.Client.Thread.Start(ctx, params)
+	if err != nil {
+		s.diagOperationFailure("thread.prepare_failed", "thread/start", sess, err)
+		return "", "", "", err
+	}
+	s.markThreadLoaded(resp.Thread.ID)
+	if resp.Thread.Path != nil {
+		recordCodexRolloutPath(resp.Thread.ID, *resp.Thread.Path)
+	}
+	s.recordToolConfig(sess.ID, resp.Thread.ID, toolSig)
+	s.recordCodexDevInstr(sess.ID, resp.Thread.ID, devInstr)
+	s.recordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/start", firstNonEmptyString(resp.Model, model), effort, "thread/start (developerInstructions)", devInstr)
+	if p.mcpEndpoint != "" && p.mcpToken != "" {
+		s.recordSharedMCPAttachment(sess.ID, resp.Thread.ID, p.mcpEndpoint, p.mcpToken, p.toolsSig)
+	}
+	if resp.ReasoningEffort != nil && effort == "" {
+		effort = string(*resp.ReasoningEffort)
+	}
+	if resp.Model != "" && model == "" {
+		model = resp.Model
+	}
+	return resp.Thread.ID, model, effort, nil
+}
+
+func (s *Service) resumeOrReloadCodexThread(ctx context.Context, curThreadID string, p codexThreadEnsureParams, shellEnv map[string]string, toolSig string) (string, string, string, error) {
+	sess := p.sess
+	devInstr := strings.TrimSpace(p.devInstr)
+	model := p.model
+	effort := p.effort
+
 	loaded := s.isThreadLoaded(curThreadID)
-	mcpCurrent := s.isSharedMCPAttached(sess.ID, curThreadID, mcpEndpoint, mcpToken, toolsSig)
+	mcpCurrent := s.isSharedMCPAttached(sess.ID, curThreadID, p.mcpEndpoint, p.mcpToken, p.toolsSig)
 	toolCfgCurrent := s.toolConfigCurrent(sess.ID, curThreadID, toolSig, shellEnv)
 	prevDevInstr, hasPrevDevInstr := s.codexDevInstrFor(sess.ID, curThreadID)
 	effectiveDevInstr := devInstr
 	devInstrCurrent := true
 	if loaded {
-		if keepExistingDevInstr && hasPrevDevInstr && prevDevInstr != "" {
+		if p.keepExistingDevInstr && hasPrevDevInstr && prevDevInstr != "" {
 			effectiveDevInstr = prevDevInstr
 			devInstrCurrent = true
 		} else {
@@ -484,13 +520,15 @@ func (s *Service) ensureThreadForSessionWithMCP(ctx context.Context, p codexThre
 			reasons = append(reasons, "developer_instructions_changed")
 		}
 		s.recordCodexWireRPC(sess.ID, curThreadID, "thread/unsubscribe", model, effort, "thread/unsubscribe ("+strings.Join(reasons, ", ")+")", "Reload thread before thread/resume: "+strings.Join(reasons, ", "))
-		if _, uErr := proc.Client.Thread.Unsubscribe(ctx, protocol.ThreadUnsubscribeParams{
+		if _, uErr := p.proc.Client.Thread.Unsubscribe(ctx, protocol.ThreadUnsubscribeParams{
 			ThreadID: curThreadID,
 		}); uErr != nil {
 			s.diagOperationFailure("thread.unsubscribe_before_resume", "thread/unsubscribe", sess, uErr)
 		}
 		s.unmarkThreadLoaded(curThreadID)
 	}
+
+	sandbox, _, approval := protocolSandboxConfig(p.runtimeMode)
 	var resumeDevInstr *string
 	if effectiveDevInstr != "" {
 		resumeDevInstr = protocol.Ptr(effectiveDevInstr)
@@ -500,7 +538,7 @@ func (s *Service) ensureThreadForSessionWithMCP(ctx context.Context, p codexThre
 	}
 	resumeParams := protocol.ThreadResumeParams{
 		ThreadID:              curThreadID,
-		Cwd:                   protocol.Ptr(proj.RootPath),
+		Cwd:                   protocol.Ptr(p.proj.RootPath),
 		DeveloperInstructions: resumeDevInstr,
 		ApprovalPolicy:        &approval,
 		Sandbox:               &sandbox,
@@ -511,10 +549,10 @@ func (s *Service) ensureThreadForSessionWithMCP(ctx context.Context, p codexThre
 	if model != "" {
 		resumeParams.Model = protocol.Ptr(model)
 	}
-	if cfg := buildCodexThreadConfigWithShellEnv(effort, mcpEndpoint, mcpToken, shellEnv); len(cfg) > 0 {
+	if cfg := buildCodexThreadConfigWithShellEnv(effort, p.mcpEndpoint, p.mcpToken, shellEnv); len(cfg) > 0 {
 		resumeParams.Config = cfg
 	}
-	resp, err := proc.Client.Thread.Resume(ctx, resumeParams)
+	resp, err := p.proc.Client.Thread.Resume(ctx, resumeParams)
 	if err != nil {
 		s.diagOperationFailure("thread.prepare_failed", "thread/resume", sess, err)
 		return "", "", "", err
@@ -533,8 +571,8 @@ func (s *Service) ensureThreadForSessionWithMCP(ctx context.Context, p codexThre
 		resumeRPCBody = "(developerInstructions cleared)"
 	}
 	s.recordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/resume", firstNonEmptyString(resp.Model, model), effort, "thread/resume (developerInstructions)", resumeRPCBody)
-	if mcpEndpoint != "" && mcpToken != "" {
-		s.recordSharedMCPAttachment(sess.ID, resp.Thread.ID, mcpEndpoint, mcpToken, toolsSig)
+	if p.mcpEndpoint != "" && p.mcpToken != "" {
+		s.recordSharedMCPAttachment(sess.ID, resp.Thread.ID, p.mcpEndpoint, p.mcpToken, p.toolsSig)
 	} else {
 		s.clearSharedMCPAttachment(sess.ID)
 	}

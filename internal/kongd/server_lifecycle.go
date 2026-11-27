@@ -65,6 +65,13 @@ func (s *Server) validateSocketOwnership() error {
 	return fmt.Errorf("refusing to listen on %s: %w (state dir %q)", sock, ErrForeignServer, dir)
 }
 
+type serverBoundListener struct {
+	ln          net.Listener
+	connKind    string
+	handler     http.Handler
+	cleanupPath string
+}
+
 func (s *Server) Run(ctx context.Context) error {
 	// Catch termination signals before binding the Unix socket so a SIGTERM
 	// arriving during startup (for example right after a helper activation
@@ -77,160 +84,11 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := s.validateSocketOwnership(); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(s.cfg.ServerDir(), 0700); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(s.cfg.SocketPath), 0700); err != nil {
-		return err
-	}
-	if _, err := os.Lstat(s.cfg.SocketPath); err == nil {
-		probeCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
-		_, probeErr := ProbeStatus(probeCtx, s.cfg.SocketPath)
-		cancel()
-		if probeErr == nil {
-			return fmt.Errorf("server already running at %s", s.cfg.SocketPath)
-		}
-		_ = os.Remove(s.cfg.SocketPath)
-	}
-
-	unixLn, err := net.Listen("unix", s.cfg.SocketPath)
+	wrappedMux := s.buildServerHTTPHandler()
+	bound, err := s.bindServerListeners(ctx, wrappedMux)
 	if err != nil {
-		return fmt.Errorf("listen %s: %w", s.cfg.SocketPath, err)
+		return err
 	}
-	if runtime.GOOS != "windows" {
-		_ = os.Chmod(s.cfg.SocketPath, 0600)
-	}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/control", s.handleControlWS)
-	mux.HandleFunc("/api/data", s.handleDataWS)
-	mux.HandleFunc("/api/host/stream", s.handleHostStream)
-	mux.HandleFunc("/api/status", s.handleHTTPStatus)
-	mux.HandleFunc("/api/help", s.handleHTTPHelp)
-	mux.HandleFunc("/llms.txt", s.handleHTTPLLMsTxt)
-	mux.HandleFunc("/api/pair/exchange", s.handlePairExchange)
-	mux.HandleFunc("/api/fs/upload", s.handleFSUploadBinary)
-	mux.HandleFunc("/api/fs/download", s.handleFSDownloadBinary)
-	mux.HandleFunc("/api/fs/image", s.handleFSImagePreview)
-	mux.HandleFunc("/api/hooks/", s.handleScheduledTaskWebhook)
-	mux.HandleFunc("/api/device-hub/", s.handleDeviceHubHTTP)
-	mux.HandleFunc("/api/node/loopback/", s.handleNodeLoopbackHTTP)
-	mux.HandleFunc("/api/mesh/node/", s.handleMeshNodeProxyHTTP)
-	mux.HandleFunc("/ext/", s.handleExtHTTP)
-	mux.HandleFunc("/", http.NotFound)
-	s.registerManagementRoutes(mux)
-	wrappedMux := s.withBearerUpgrade(mux)
-
-	type boundListener struct {
-		ln          net.Listener
-		connKind    string
-		handler     http.Handler
-		cleanupPath string
-	}
-	bound := []boundListener{{
-		ln:       unixLn,
-		connKind: "unix",
-		handler:  wrappedMux,
-	}}
-	closeBound := func() {
-		for _, b := range bound {
-			_ = b.ln.Close()
-			if b.cleanupPath != "" {
-				_ = os.Remove(b.cleanupPath)
-			}
-		}
-	}
-
-	s.mu.Lock()
-	s.listeners = []ListenerInfo{{
-		Endpoint:  s.cfg.Endpoint,
-		Addresses: []string{s.cfg.SocketPath},
-		Transport: "unix",
-		Admission: AdmissionPeerCredentials,
-		Primary:   true,
-	}}
-	for _, rawExtra := range s.cfg.ExtraListeners {
-		extra := strings.TrimSpace(rawExtra)
-		if extra == "" {
-			continue
-		}
-		switch {
-		case strings.HasPrefix(extra, "tailnet-serve://"):
-			sockPath, pErr := parseExtraUnixPath(strings.TrimPrefix(extra, "tailnet-serve://"))
-			if pErr != nil {
-				s.mu.Unlock()
-				closeBound()
-				return fmt.Errorf("extra-listen %s: %w", extra, pErr)
-			}
-			uLn, lErr := listenPrivateUnixSocket(sockPath)
-			if lErr != nil {
-				s.mu.Unlock()
-				closeBound()
-				return fmt.Errorf("extra-listen %s: %w", extra, lErr)
-			}
-			bound = append(bound, boundListener{
-				ln:          uLn,
-				connKind:    "unix",
-				cleanupPath: sockPath,
-				handler: s.remoteServeHandler(func(r *http.Request) (Principal, error) {
-					return AuthorizeTailnetServeUnix(r.Context(), s, r, principalFromContext(r.Context()))
-				}),
-			})
-			s.listeners = append(s.listeners, ListenerInfo{
-				Endpoint:  "tailnet-serve://unix" + sockPath,
-				Addresses: []string{sockPath},
-				Transport: "tailnet-serve",
-				Admission: AdmissionTailscale,
-			})
-
-		case strings.HasPrefix(extra, "tailnet://"):
-			addr := strings.TrimPrefix(extra, "tailnet://")
-			tLn, lErr := net.Listen("tcp", addr)
-			if lErr != nil {
-				s.mu.Unlock()
-				closeBound()
-				return fmt.Errorf("extra-listen %s: %w", extra, lErr)
-			}
-			bound = append(bound, boundListener{
-				ln:       tLn,
-				connKind: "tcp",
-				handler: s.remoteServeHandler(func(r *http.Request) (Principal, error) {
-					return AuthorizeHostTailscaledTCP(r.Context(), s, r.RemoteAddr)
-				}),
-			})
-			s.listeners = append(s.listeners, ListenerInfo{
-				Endpoint:  "tailnet://" + tLn.Addr().String(),
-				Addresses: []string{tLn.Addr().String()},
-				Transport: "tailnet",
-				Admission: AdmissionTailscale,
-			})
-
-		default:
-			addr := strings.TrimPrefix(extra, "tcp://")
-			tLn, lErr := net.Listen("tcp", addr)
-			if lErr != nil {
-				s.mu.Unlock()
-				closeBound()
-				return fmt.Errorf("extra-listen %s: %w", extra, lErr)
-			}
-			bound = append(bound, boundListener{
-				ln:       tLn,
-				connKind: "tcp",
-				handler:  wrappedMux,
-			})
-			adm := "none"
-			if s.cfg.AllowAnonymous {
-				adm = AdmissionAnonymous
-			}
-			s.listeners = append(s.listeners, ListenerInfo{
-				Endpoint:  "tcp://" + tLn.Addr().String(),
-				Addresses: []string{tLn.Addr().String()},
-				Transport: "tcp",
-				Admission: adm,
-			})
-		}
-	}
-	s.mu.Unlock()
 
 	rec := RuntimeRecord{
 		Endpoint:   s.cfg.Endpoint,
@@ -315,6 +173,170 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}
 
+	s.shutdownServerSubsystems(bound, httpServers, artideckUpdateDone, stopResourceProtection)
+	return exitErr
+}
+
+func (s *Server) buildServerHTTPHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/control", s.handleControlWS)
+	mux.HandleFunc("/api/data", s.handleDataWS)
+	mux.HandleFunc("/api/host/stream", s.handleHostStream)
+	mux.HandleFunc("/api/status", s.handleHTTPStatus)
+	mux.HandleFunc("/api/help", s.handleHTTPHelp)
+	mux.HandleFunc("/llms.txt", s.handleHTTPLLMsTxt)
+	mux.HandleFunc("/api/pair/exchange", s.handlePairExchange)
+	mux.HandleFunc("/api/fs/upload", s.handleFSUploadBinary)
+	mux.HandleFunc("/api/fs/download", s.handleFSDownloadBinary)
+	mux.HandleFunc("/api/fs/image", s.handleFSImagePreview)
+	mux.HandleFunc("/api/hooks/", s.handleScheduledTaskWebhook)
+	mux.HandleFunc("/api/device-hub/", s.handleDeviceHubHTTP)
+	mux.HandleFunc("/api/node/loopback/", s.handleNodeLoopbackHTTP)
+	mux.HandleFunc("/api/mesh/node/", s.handleMeshNodeProxyHTTP)
+	mux.HandleFunc("/ext/", s.handleExtHTTP)
+	mux.HandleFunc("/", http.NotFound)
+	s.registerManagementRoutes(mux)
+	return s.withBearerUpgrade(mux)
+}
+
+func (s *Server) bindServerListeners(ctx context.Context, wrappedMux http.Handler) ([]serverBoundListener, error) {
+	if err := os.MkdirAll(s.cfg.ServerDir(), 0700); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.cfg.SocketPath), 0700); err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(s.cfg.SocketPath); err == nil {
+		probeCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+		_, probeErr := ProbeStatus(probeCtx, s.cfg.SocketPath)
+		cancel()
+		if probeErr == nil {
+			return nil, fmt.Errorf("server already running at %s", s.cfg.SocketPath)
+		}
+		_ = os.Remove(s.cfg.SocketPath)
+	}
+
+	unixLn, err := net.Listen("unix", s.cfg.SocketPath)
+	if err != nil {
+		return nil, fmt.Errorf("listen %s: %w", s.cfg.SocketPath, err)
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(s.cfg.SocketPath, 0600)
+	}
+
+	bound := []serverBoundListener{{
+		ln:       unixLn,
+		connKind: "unix",
+		handler:  wrappedMux,
+	}}
+	closeBound := func() {
+		for _, b := range bound {
+			_ = b.ln.Close()
+			if b.cleanupPath != "" {
+				_ = os.Remove(b.cleanupPath)
+			}
+		}
+	}
+
+	s.mu.Lock()
+	s.listeners = []ListenerInfo{{
+		Endpoint:  s.cfg.Endpoint,
+		Addresses: []string{s.cfg.SocketPath},
+		Transport: "unix",
+		Admission: AdmissionPeerCredentials,
+		Primary:   true,
+	}}
+	for _, rawExtra := range s.cfg.ExtraListeners {
+		extra := strings.TrimSpace(rawExtra)
+		if extra == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(extra, "tailnet-serve://"):
+			sockPath, pErr := parseExtraUnixPath(strings.TrimPrefix(extra, "tailnet-serve://"))
+			if pErr != nil {
+				s.mu.Unlock()
+				closeBound()
+				return nil, fmt.Errorf("extra-listen %s: %w", extra, pErr)
+			}
+			uLn, lErr := listenPrivateUnixSocket(sockPath)
+			if lErr != nil {
+				s.mu.Unlock()
+				closeBound()
+				return nil, fmt.Errorf("extra-listen %s: %w", extra, lErr)
+			}
+			bound = append(bound, serverBoundListener{
+				ln:          uLn,
+				connKind:    "unix",
+				cleanupPath: sockPath,
+				handler: s.remoteServeHandler(func(r *http.Request) (Principal, error) {
+					return AuthorizeTailnetServeUnix(r.Context(), s, r, principalFromContext(r.Context()))
+				}),
+			})
+			s.listeners = append(s.listeners, ListenerInfo{
+				Endpoint:  "tailnet-serve://unix" + sockPath,
+				Addresses: []string{sockPath},
+				Transport: "tailnet-serve",
+				Admission: AdmissionTailscale,
+			})
+
+		case strings.HasPrefix(extra, "tailnet://"):
+			addr := strings.TrimPrefix(extra, "tailnet://")
+			tLn, lErr := net.Listen("tcp", addr)
+			if lErr != nil {
+				s.mu.Unlock()
+				closeBound()
+				return nil, fmt.Errorf("extra-listen %s: %w", extra, lErr)
+			}
+			bound = append(bound, serverBoundListener{
+				ln:       tLn,
+				connKind: "tcp",
+				handler: s.remoteServeHandler(func(r *http.Request) (Principal, error) {
+					return AuthorizeHostTailscaledTCP(r.Context(), s, r.RemoteAddr)
+				}),
+			})
+			s.listeners = append(s.listeners, ListenerInfo{
+				Endpoint:  "tailnet://" + tLn.Addr().String(),
+				Addresses: []string{tLn.Addr().String()},
+				Transport: "tailnet",
+				Admission: AdmissionTailscale,
+			})
+
+		default:
+			addr := strings.TrimPrefix(extra, "tcp://")
+			tLn, lErr := net.Listen("tcp", addr)
+			if lErr != nil {
+				s.mu.Unlock()
+				closeBound()
+				return nil, fmt.Errorf("extra-listen %s: %w", extra, lErr)
+			}
+			bound = append(bound, serverBoundListener{
+				ln:       tLn,
+				connKind: "tcp",
+				handler:  wrappedMux,
+			})
+			adm := "none"
+			if s.cfg.AllowAnonymous {
+				adm = AdmissionAnonymous
+			}
+			s.listeners = append(s.listeners, ListenerInfo{
+				Endpoint:  "tcp://" + tLn.Addr().String(),
+				Addresses: []string{tLn.Addr().String()},
+				Transport: "tcp",
+				Admission: adm,
+			})
+		}
+	}
+	s.mu.Unlock()
+	return bound, nil
+}
+
+func (s *Server) shutdownServerSubsystems(
+	bound []serverBoundListener,
+	httpServers []*http.Server,
+	artideckUpdateDone <-chan struct{},
+	stopResourceProtection func(),
+) {
 	s.triggerShutdown()
 	s.lifecycle.artideckUpdateCancel()
 	<-artideckUpdateDone
@@ -355,7 +377,6 @@ func (s *Server) Run(ctx context.Context) error {
 		_ = s.db.Close()
 	}
 	s.cleanupRuntimeFiles()
-	return exitErr
 }
 
 func parseExtraUnixPath(raw string) (string, error) {

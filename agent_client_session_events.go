@@ -116,6 +116,9 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentsvc.
 		return true
 	case "session_history_refreshed":
 		sv.promptSuggestion = nil
+		if !sv.hydration.hydrated && !a.isSessionBoundInWorkspace(ev.SessionID) {
+			return true
+		}
 		a.agentRehydrateSessionWithReset(ev.SessionID, true)
 		return true
 	case "thread_goal_updated":
@@ -361,6 +364,16 @@ func (a *app) applyAgentItemStartedEvent(sv *agentSessionView, ev agentsvc.Sessi
 	if ri.Kind == "subagent" && ev.Item != nil && ev.Item.Status != "" {
 		ri.Status = ev.Item.Status
 		ri.Completed = agentsvc.IsSubagentSettledStatus(ri.Status)
+	} else if ri.Kind == agentsvc.TurnItemKindNotification {
+		if ev.Item != nil && ev.Item.Status != "" && ev.Item.Status != "running" {
+			ri.Status = ev.Item.Status
+		} else {
+			ri.Status = agentsvc.SubagentStatusCompleted
+		}
+		ri.Completed = true
+		if ri.StartedAtMs <= 0 {
+			ri.StartedAtMs = time.Now().UnixMilli()
+		}
 	} else {
 		ri.Status = "running"
 		ri.Completed = false
@@ -369,7 +382,7 @@ func (a *app) applyAgentItemStartedEvent(sv *agentSessionView, ev agentsvc.Sessi
 		sv.compacting = false
 		noteAgentClientCompactionStarted(sv, ri)
 	}
-	if wasCompleted && ri.Kind != "subagent" {
+	if wasCompleted && ri.Kind != "subagent" && ri.Kind != agentsvc.TurnItemKindNotification {
 		// Item events arriving out of order would leave a row spinning with
 		// no further completion coming, so record the inversion itself.
 		a.recordAgentItemRestartedDiag(sv, ev, ri)
@@ -520,7 +533,7 @@ func (a *app) applyAgentItemCompletedEvent(sv *agentSessionView, ev agentsvc.Ses
 		} else {
 			ri.Status = "completed"
 		}
-	} else {
+	} else if ri.Kind != agentsvc.TurnItemKindNotification || ri.Status == "" || ri.Status == "running" {
 		ri.Status = "completed"
 	}
 	if ri.Kind == "compaction" {

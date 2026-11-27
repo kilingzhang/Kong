@@ -350,161 +350,13 @@ func (h *peerHub) startPeerConnector(parent context.Context, p *peerEntry) {
 			}
 		},
 		OnConnected: func(out HostDialOutcome[*peerConnectedSession], upgraded bool) {
-			sess := out.Conn
-			if sess == nil || sess.cli == nil {
-				return
-			}
-			boot := sess.boot
-
-			// Refuse accidental self-loop back to this same kongd host and prune the stale record.
-			if boot.ServerStatus.HostID != "" && strings.EqualFold(strings.TrimSpace(boot.ServerStatus.HostID), strings.TrimSpace(h.server.hostID)) {
-				sess.cli.Close(context.Background())
-				p.mu.Lock()
-				p.caps.selfLoop = true
-				p.online = false
-				p.connecting = false
-				recID := p.record.ID
-				p.mu.Unlock()
-				h.mu.Lock()
-				if h.peers[recID] == p {
-					delete(h.peers, recID)
-				}
-				h.mu.Unlock()
-				go func() {
-					connector.Stop()
-					h.pruneSelfHostRecords([]string{recID})
-					h.broadcastMeshNodesChanged()
-				}()
-				return
-			}
-
-			var prevCli *Client
-			p.mu.Lock()
-			if p.closed {
-				p.mu.Unlock()
-				sess.cli.Close(context.Background())
-				return
-			}
-			prevCli = p.client
-			p.client = sess.cli
-			p.online = true
-			p.connecting = false
-			p.activeRoute = out.Channel
-			if p.activeRoute == "" {
-				p.activeRoute = TransportForEndpoint(out.Endpoint)
-			}
-			p.activeEndpoint = out.Endpoint
-			p.irohPathKind = ""
-			if sess.cli != nil {
-				if pi, ok := sess.cli.IrohPathInfo(); ok {
-					p.irohPathKind = strings.TrimSpace(pi.PathKind)
-				}
-			}
-			p.rttMs = out.RTTMs
-			p.authFailed = false
-			p.authError = ""
-			p.lastError = ""
-			p.channelStatuses = slices.Clone(out.Statuses)
-			if boot.ServerStatus.HostID != "" {
-				p.hostID = boot.ServerStatus.HostID
-			}
-			if boot.ServerStatus.HostLabel != "" {
-				p.label = boot.ServerStatus.HostLabel
-			}
-			var bootCard *NodeCard
-			if boot.ServerStatus.NodeCard != nil {
-				nc := boot.ServerStatus.NodeCard.Normalized()
-				p.caps.card = &nc
-				bootCard = &nc
-			}
-			p.caps.capabilities = boot.ServerStatus.Capabilities
-			needsResync := p.applyBootstrapIndexLocked(boot)
-			p.terminals = slices.Clone(boot.Terminals)
-			p.drafts = boot.Drafts
-			p.nodeConfig = boot.NodeConfig
-			p.extensions = slices.Clone(boot.Extensions)
-			if boot.NodeConfig != nil {
-				p.caps.translateReady = boot.NodeConfig.Translation.Enabled
-				p.caps.allowBorrow = boot.NodeConfig.Translation.AllowMeshBorrow
-			}
-			recID := p.record.ID
-			wasAuthFailed := p.record.AuthFailed
-			p.record.AuthFailed = false
-			p.record.AuthError = ""
-			p.mu.Unlock()
-
-			if prevCli != nil && prevCli != sess.cli {
-				go prevCli.Close(context.Background())
-			}
-			if wasAuthFailed && h.server.transports.hosts != nil {
-				if listOut, changed, err := h.server.transports.hosts.setAuthFailure(recID, false, ""); err == nil && changed {
-					h.server.broadcastHostsChanged(listOut)
-				}
-			}
-			if !upgraded {
-				go h.syncMeshProfileWithPeer(parent, sess.cli)
-			}
-			if bootCard != nil && h.server != nil && h.server.transports.hosts != nil {
-				cardCopy := *bootCard
-				go func() {
-					if changed, listOut := h.server.transports.hosts.applyNodeCard(cardCopy); changed {
-						h.server.broadcastHostsChanged(listOut)
-					}
-				}()
-			}
-			h.reattachPeerSubscriptions(parent, p, sess.cli, upgraded)
-			if needsResync {
-				go h.resyncPeerAgentIndex(p, sess.cli)
-			} else {
-				h.schedulePeerIndexCacheSave(p)
-				h.broadcastPeerConnectedSnapshot(recID, boot)
-			}
-			h.broadcastMeshNodesChanged()
+			h.handlePeerConnectedOutcome(parent, p, connector, out, upgraded)
 		},
 		OnDisconnected: func(dErr error, statuses []ChannelStatus) {
-			var staleCli *Client
-			p.mu.Lock()
-			staleCli = p.client
-			p.client = nil
-			p.online = false
-			p.connecting = false
-			p.disconnectCount++
-			if dErr != nil {
-				p.lastError = dErr.Error()
-				p.lastDisconnectReason = dErr.Error()
-			}
-			if len(statuses) > 0 {
-				p.channelStatuses = slices.Clone(statuses)
-			}
-			p.mu.Unlock()
-			if staleCli != nil {
-				go staleCli.Close(context.Background())
-			}
-			p.proxyTransport.Close()
-			h.broadcastMeshNodesChanged()
+			h.handlePeerDisconnectedOutcome(p, dErr, statuses)
 		},
 		OnStateChanged: func(state HostState, statuses []ChannelStatus, lastErr string) {
-			p.mu.Lock()
-			p.connecting = state == HostStateDialing
-			if state != HostStateConnected {
-				p.online = false
-			}
-			if lastErr != "" {
-				p.lastError = lastErr
-			}
-			if len(statuses) > 0 {
-				if state == HostStateConnected {
-					for _, st := range statuses {
-						if st.Active && st.RTTMs > 0 {
-							p.rttMs = st.RTTMs
-							break
-						}
-					}
-				}
-				p.channelStatuses = slices.Clone(statuses)
-			}
-			p.mu.Unlock()
-			h.scheduleMeshNodesChanged()
+			h.handlePeerStateChanged(p, state, statuses, lastErr)
 		},
 		OnRefreshAuth: func(ctx context.Context) (HostDialInput, bool) {
 			return h.refreshPeerAuth(ctx, p)
@@ -530,6 +382,166 @@ func (h *peerHub) startPeerConnector(parent context.Context, p *peerEntry) {
 	p.mu.Unlock()
 
 	connector.Start(parent)
+}
+
+func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntry, connector *HostConnector[*peerConnectedSession], out HostDialOutcome[*peerConnectedSession], upgraded bool) {
+	sess := out.Conn
+	if sess == nil || sess.cli == nil {
+		return
+	}
+	boot := sess.boot
+
+	// Refuse accidental self-loop back to this same kongd host and prune the stale record.
+	if boot.ServerStatus.HostID != "" && strings.EqualFold(strings.TrimSpace(boot.ServerStatus.HostID), strings.TrimSpace(h.server.hostID)) {
+		sess.cli.Close(context.Background())
+		p.mu.Lock()
+		p.caps.selfLoop = true
+		p.online = false
+		p.connecting = false
+		recID := p.record.ID
+		p.mu.Unlock()
+		h.mu.Lock()
+		if h.peers[recID] == p {
+			delete(h.peers, recID)
+		}
+		h.mu.Unlock()
+		go func() {
+			connector.Stop()
+			h.pruneSelfHostRecords([]string{recID})
+			h.broadcastMeshNodesChanged()
+		}()
+		return
+	}
+
+	var prevCli *Client
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		sess.cli.Close(context.Background())
+		return
+	}
+	prevCli = p.client
+	p.client = sess.cli
+	p.online = true
+	p.connecting = false
+	p.activeRoute = out.Channel
+	if p.activeRoute == "" {
+		p.activeRoute = TransportForEndpoint(out.Endpoint)
+	}
+	p.activeEndpoint = out.Endpoint
+	p.irohPathKind = ""
+	if sess.cli != nil {
+		if pi, ok := sess.cli.IrohPathInfo(); ok {
+			p.irohPathKind = strings.TrimSpace(pi.PathKind)
+		}
+	}
+	p.rttMs = out.RTTMs
+	p.authFailed = false
+	p.authError = ""
+	p.lastError = ""
+	p.channelStatuses = slices.Clone(out.Statuses)
+	if boot.ServerStatus.HostID != "" {
+		p.hostID = boot.ServerStatus.HostID
+	}
+	if boot.ServerStatus.HostLabel != "" {
+		p.label = boot.ServerStatus.HostLabel
+	}
+	var bootCard *NodeCard
+	if boot.ServerStatus.NodeCard != nil {
+		nc := boot.ServerStatus.NodeCard.Normalized()
+		p.caps.card = &nc
+		bootCard = &nc
+	}
+	p.caps.capabilities = boot.ServerStatus.Capabilities
+	needsResync := p.applyBootstrapIndexLocked(boot)
+	p.terminals = slices.Clone(boot.Terminals)
+	p.drafts = boot.Drafts
+	p.nodeConfig = boot.NodeConfig
+	p.extensions = slices.Clone(boot.Extensions)
+	if boot.NodeConfig != nil {
+		p.caps.translateReady = boot.NodeConfig.Translation.Enabled
+		p.caps.allowBorrow = boot.NodeConfig.Translation.AllowMeshBorrow
+	}
+	recID := p.record.ID
+	wasAuthFailed := p.record.AuthFailed
+	p.record.AuthFailed = false
+	p.record.AuthError = ""
+	p.mu.Unlock()
+
+	if prevCli != nil && prevCli != sess.cli {
+		go prevCli.Close(context.Background())
+	}
+	if wasAuthFailed && h.server.transports.hosts != nil {
+		if listOut, changed, err := h.server.transports.hosts.setAuthFailure(recID, false, ""); err == nil && changed {
+			h.server.broadcastHostsChanged(listOut)
+		}
+	}
+	if !upgraded {
+		go h.syncMeshProfileWithPeer(parent, sess.cli)
+	}
+	if bootCard != nil && h.server != nil && h.server.transports.hosts != nil {
+		cardCopy := *bootCard
+		go func() {
+			if changed, listOut := h.server.transports.hosts.applyNodeCard(cardCopy); changed {
+				h.server.broadcastHostsChanged(listOut)
+			}
+		}()
+	}
+	h.reattachPeerSubscriptions(parent, p, sess.cli, upgraded)
+	if needsResync {
+		go h.resyncPeerAgentIndex(p, sess.cli)
+	} else {
+		h.schedulePeerIndexCacheSave(p)
+		h.broadcastPeerConnectedSnapshot(recID, boot)
+	}
+	h.broadcastMeshNodesChanged()
+}
+
+func (h *peerHub) handlePeerDisconnectedOutcome(p *peerEntry, dErr error, statuses []ChannelStatus) {
+	var staleCli *Client
+	p.mu.Lock()
+	staleCli = p.client
+	p.client = nil
+	p.online = false
+	p.connecting = false
+	p.disconnectCount++
+	if dErr != nil {
+		p.lastError = dErr.Error()
+		p.lastDisconnectReason = dErr.Error()
+	}
+	if len(statuses) > 0 {
+		p.channelStatuses = slices.Clone(statuses)
+	}
+	p.mu.Unlock()
+	if staleCli != nil {
+		go staleCli.Close(context.Background())
+	}
+	p.proxyTransport.Close()
+	h.broadcastMeshNodesChanged()
+}
+
+func (h *peerHub) handlePeerStateChanged(p *peerEntry, state HostState, statuses []ChannelStatus, lastErr string) {
+	p.mu.Lock()
+	p.connecting = state == HostStateDialing
+	if state != HostStateConnected {
+		p.online = false
+	}
+	if lastErr != "" {
+		p.lastError = lastErr
+	}
+	if len(statuses) > 0 {
+		if state == HostStateConnected {
+			for _, st := range statuses {
+				if st.Active && st.RTTMs > 0 {
+					p.rttMs = st.RTTMs
+					break
+				}
+			}
+		}
+		p.channelStatuses = slices.Clone(statuses)
+	}
+	p.mu.Unlock()
+	h.scheduleMeshNodesChanged()
 }
 
 func (h *peerHub) syncMeshProfileWithPeer(ctx context.Context, cli *Client) {

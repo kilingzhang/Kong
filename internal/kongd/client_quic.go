@@ -12,15 +12,33 @@ import (
 	"kong/internal/kongd/relay"
 )
 
+const (
+	// QUIC send-stream priorities on multiplexed Iroh P2P connections (higher sends first).
+	// Control RPCs and interactive terminal/desktop streams preempt bulk file/media transfers.
+	irohStreamPriorityControl     = 100
+	irohStreamPriorityInteractive = 80
+	irohStreamPriorityBulk        = 0
+)
+
+func setIrohStreamPriority(conn net.Conn, priority int) {
+	if conn == nil || priority == irohStreamPriorityBulk {
+		return
+	}
+	if p, ok := conn.(interface{ SetPriority(int) error }); ok {
+		_ = p.SetPriority(priority)
+	}
+}
+
 // P2PDialResult holds an established multiplexed Iroh connection or a stream
 // dialer (e.g. end-to-end TLS over kong-relay) returned by ClientOptions.P2PDial.
 type P2PDialResult struct {
-	IrohConn     irohp2p.Conn
-	IrohLocalID  string
-	IrohRemoteID string
-	RawDial      func(ctx context.Context) (net.Conn, error)
-	PathKind     string // "p2p" or "relay"
-	CloseFn      func()
+	IrohConn      irohp2p.Conn
+	IrohLocalID   string
+	IrohRemoteID  string
+	Bidirectional bool
+	RawDial       func(ctx context.Context) (net.Conn, error)
+	PathKind      string // "p2p" or "relay"
+	CloseFn       func()
 }
 
 type clientP2PState struct {
@@ -29,6 +47,7 @@ type clientP2PState struct {
 	irohHub           *irohDatagramHub
 	irohLocalID       string
 	irohRemoteID      string
+	irohBidirectional bool
 	p2pRawDial        func(ctx context.Context) (net.Conn, error)
 	p2pCloseFn        func()
 	resolvedTransport string
@@ -192,6 +211,7 @@ func (c *Client) dialP2PEndpoint(ctx context.Context) (net.Conn, error) {
 	c.irohHub = nil
 	c.irohLocalID = res.IrohLocalID
 	c.irohRemoteID = res.IrohRemoteID
+	c.irohBidirectional = res.Bidirectional
 	c.p2pRawDial = res.RawDial
 	c.p2pCloseFn = res.CloseFn
 	c.resolvedTransport = pathKind
@@ -226,6 +246,7 @@ func (c *Client) closeP2P() {
 	c.irohHub = nil
 	c.irohLocalID = ""
 	c.irohRemoteID = ""
+	c.irohBidirectional = false
 	c.p2pRawDial = nil
 	c.p2pCloseFn = nil
 	c.mu.Unlock()

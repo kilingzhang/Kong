@@ -89,14 +89,14 @@ func (a *app) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRenderCtx
 	}
 	if !ok {
 		if len(a.agentUserProjects()) == 0 {
-			a.renderAgentEmptyPane(c, t, tones, p, m, tx, blk, pv)
+			a.renderAgentEmptyPane(c, agentEmptyPaneArgs{t: t, tones: tones, p: p, m: m, tx: tx, blk: blk, pv: pv})
 			return agentsvc.Session{}, nil, false
 		}
 		if proj, hasProj := a.agentPaneProject(blk); hasProj {
-			a.renderAgentNewSessionPane(c, t, p, tones, m, tx, blk, pv, proj, agentsvc.Session{}, false, paneW)
+			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{t: t, p: p, tones: tones, m: m, tx: tx, blk: blk, pv: pv, proj: proj, paneW: paneW})
 			return agentsvc.Session{}, nil, false
 		}
-		a.renderAgentEmptyPane(c, t, tones, p, m, tx, blk, pv)
+		a.renderAgentEmptyPane(c, agentEmptyPaneArgs{t: t, tones: tones, p: p, m: m, tx: tx, blk: blk, pv: pv})
 		return agentsvc.Session{}, nil, false
 	}
 
@@ -185,7 +185,7 @@ func (a *app) renderChatPaneTopStrips(c *ui.Context, rc *chatPaneRenderCtx) {
 		ui.Row(c.Key("chat-orc-strip-wrap-"+blk.ID)).FillWidth().Justify(ui.Center).
 			Padding(8, sidePad+lane.InsetEnd, 2, sidePad+lane.InsetStart).Children(func() {
 			ui.Box(c.Key("chat-orc-strip-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Children(func() {
-				a.renderAgentOrchestratorTopStrip(c, p, tones, tx, blk, sv, sess, orc)
+				a.renderAgentOrchestratorTopStrip(c, orchestratorTopStripArgs{p: p, tones: tones, tx: tx, blk: blk, sv: sv, sess: sess, orc: orc})
 			})
 		})
 	}
@@ -360,19 +360,25 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 	hasMobileOutbox := rc.flags.hasMobileOutbox
 	surf := a.agentSurfaces(t, p)
 
-	if sess.IsSubagent() && len(sv.items) > 0 {
+	isWfSess := isAgentWorkflowSession(sess)
+	if sess.IsSubagent() && (len(sv.items) > 0 || isWfSess) {
 		a.renderAgentSubagentContextBanner(c, p, tones, tx, blk, sess)
 	} else if sess.IsSideChat() && len(sv.items) > 0 {
 		a.renderAgentSideChatContextBanner(c, p, tones, tx, blk, sess)
+	}
+	if isWfSess && !agentSessionHasWorkflowScriptItem(sv.items) {
+		a.renderAgentWorkflowOpeningBlock(c, agentWorkflowOpeningBlockArgs{
+			t: t, p: p, tones: tones, tx: tx, blk: blk, sv: sv, sess: sess, paneW: rc.paneW,
+		})
 	}
 	if sv.truncated {
 		a.renderAgentHistoryEarlierControl(c, sess.ID, sv, tones, p, tx)
 	}
 	wtSetupSnap := a.agentWorktreeSetupSnapshot(sess.ID)
 	if wtSetupSnap != nil {
-		a.renderWorktreeSetupCard(c, t, p, tones, surf, tx, blk, pv, sess, wtSetupSnap)
+		a.renderWorktreeSetupCard(c, worktreeSetupCardArgs{t: t, p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv, sess: sess, snap: wtSetupSnap})
 	}
-	if wtSetupSnap == nil && len(sv.items) == 0 && sv.turnError == "" && sv.hydration.retryNotice == "" && !sv.truncated && !hasMobileOutbox {
+	if wtSetupSnap == nil && len(sv.items) == 0 && !isWfSess && sv.turnError == "" && sv.hydration.retryNotice == "" && !sv.truncated && !hasMobileOutbox {
 		if sv.hydration.hydrating && !sv.hydration.hydrated {
 			a.renderAgentSessionLoading(c, p, tones, tx, sess.ID, sv)
 		} else {
@@ -603,6 +609,14 @@ func (a *app) renderChatPaneTurnSegments(
 		curIdx := segIdx
 		segIdx++
 		if seg.userItem != nil {
+			if seg.userItem.Source == "workflow_script" {
+				userKey := agentItemKey(seg.userItem)
+				a.renderAgentWorkflowOpeningBlock(c, agentWorkflowOpeningBlockArgs{
+					t: t, p: p, tones: tones, tx: tx, blk: blk, sv: sv, sess: sess,
+					scriptKey: "wf-script:" + userKey, scriptText: seg.userItem.Text, paneW: paneW,
+				})
+				continue
+			}
 			if !isInternalSchedulerHandoffPrompt(seg.userItem.Text) {
 				userKey := agentItemKey(seg.userItem)
 				if seg.userItem.detailMeta.FreshContext {
@@ -613,14 +627,14 @@ func (a *app) renderChatPaneTurnSegments(
 				ui.Column(c.Key("user-turn-" + userKey)).FillWidth().MinWidth(0).
 					AlignItems(ui.End).Gap(2).ZIndex(2).PassThrough().Children(func() {
 					if strings.TrimSpace(seg.userItem.detailMeta.ScheduledTaskID) != "" {
-						a.renderAgentScheduledPromptCard(c, tones, p, tx, sv, blk.ID, sess.ID, proj.RootPath, seg.userItem, paneW)
+						a.renderAgentScheduledPromptCard(c, scheduledPromptCardArgs{tones: tones, p: p, tx: tx, sv: sv, blockID: blk.ID, sessionID: sess.ID, projectRoot: proj.RootPath, item: seg.userItem, paneW: paneW})
 					} else {
-						a.renderAgentUserBubbleBox(c, tones, p, tx, sv, blk.ID, proj.RootPath, seg.userItem, paneW)
+						a.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{tones: tones, p: p, tx: tx, sv: sv, blockID: blk.ID, projectRoot: proj.RootPath, item: seg.userItem, paneW: paneW})
 					}
 					if seg.userItem.detailMeta.DetailTruncated {
-						a.renderAgentItemPullStatus(c, t, p, tones, tx, sess.ID, sv, seg.userItem, "user-pull-"+userKey)
+						a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sess.ID, sv: sv, item: seg.userItem, key: "user-pull-" + userKey})
 					}
-					a.renderAgentUserMetaRow(c, tones, p, tx, blk.ID, seg.userItem, sv, turnHovered)
+					a.renderAgentUserMetaRow(c, agentUserMetaRowArgs{tones: tones, p: p, tx: tx, blockID: blk.ID, item: seg.userItem, sv: sv, turnHovered: turnHovered})
 				})
 			} else if seg.turnID != "" && len(sv.olderPull.turnOmitted) > 0 && !seenOmittedTurns[seg.turnID] {
 				if seenOmittedTurns == nil {
@@ -628,7 +642,7 @@ func (a *app) renderChatPaneTurnSegments(
 				}
 				seenOmittedTurns[seg.turnID] = true
 				if om := sv.olderPull.turnOmitted[seg.turnID]; om != nil && om.Count > 0 {
-					a.renderAgentTurnOmittedControl(c, sess.ID, seg.turnID, om, sv, tones, p, tx)
+					a.renderAgentTurnOmittedControl(c, agentTurnOmittedArgs{sessionID: sess.ID, turnID: seg.turnID, om: om, sv: sv, tones: tones, p: p, tx: tx})
 				}
 			}
 			continue
@@ -639,11 +653,15 @@ func (a *app) renderChatPaneTurnSegments(
 			}
 			seenOmittedTurns[seg.turnID] = true
 			if om := sv.olderPull.turnOmitted[seg.turnID]; om != nil && om.Count > 0 {
-				a.renderAgentTurnOmittedControl(c, sess.ID, seg.turnID, om, sv, tones, p, tx)
+				a.renderAgentTurnOmittedControl(c, agentTurnOmittedArgs{sessionID: sess.ID, turnID: seg.turnID, om: om, sv: sv, tones: tones, p: p, tx: tx})
 			}
 		}
 		if seg.compactionItem != nil {
 			a.renderAgentCompactionNotice(c, t, p, tones, tx, pv, seg.compactionItem)
+			continue
+		}
+		if seg.notificationItem != nil {
+			a.renderAgentNotificationRow(c, t, p, tones, tx, blk.ID, seg.notificationItem)
 			continue
 		}
 		traceKey := agentAllocateTraceKey(seg, curIdx, seenTraceKeys)
@@ -685,7 +703,7 @@ func (a *app) renderChatPaneTurnSegments(
 	}
 	if len(turn) > 0 && turn[0].turnID != "" && len(sv.olderPull.turnOmitted) > 0 && !seenOmittedTurns[turn[0].turnID] {
 		if om := sv.olderPull.turnOmitted[turn[0].turnID]; om != nil && om.Count > 0 {
-			a.renderAgentTurnOmittedControl(c, sess.ID, turn[0].turnID, om, sv, tones, p, tx)
+			a.renderAgentTurnOmittedControl(c, agentTurnOmittedArgs{sessionID: sess.ID, turnID: turn[0].turnID, om: om, sv: sv, tones: tones, p: p, tx: tx})
 		}
 	}
 	*st.segIdx = segIdx
@@ -858,7 +876,7 @@ func (a *app) renderChatPaneViewportOverlays(c *ui.Context, timelineWrap ui.Elem
 					{Color: scrimCol, At: 1},
 				}})
 		}
-		a.renderAgentTurnMinimap(c, p, tones, tx, blk.ID, pv, colMaxW, lane)
+		a.renderAgentTurnMinimap(c, agentTurnMinimapArgs{p: p, tones: tones, tx: tx, blockID: blk.ID, pv: pv, colMaxW: colMaxW, lane: lane})
 		if pv.citations.citationPendingReveal != nil {
 			cit := *pv.citations.citationPendingReveal
 			alt := pv.citations.citationPendingRevealAlt
@@ -869,9 +887,9 @@ func (a *app) renderChatPaneViewportOverlays(c *ui.Context, timelineWrap ui.Elem
 				c.Invalidate()
 			}
 		}
-		a.renderCitationToolbar(c, t, p, tones, tx, blk, pv, timelineWrap)
+		a.renderCitationToolbar(c, timelineWrap, citationToolbarArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv})
 		if a.viewport.DockedComposer {
-			a.renderTranslationSideOrb(c, t, p, tones, tx, blk, pv, a.effectivePaneEngine(blk, pv), a.mobileFloatingBottomInset())
+			a.renderTranslationSideOrb(c, translationSideOrbArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, effEngine: a.effectivePaneEngine(blk, pv), bottomOffset: a.mobileFloatingBottomInset()})
 		}
 	}
 }

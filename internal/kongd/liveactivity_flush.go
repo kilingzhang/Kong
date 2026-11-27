@@ -435,6 +435,13 @@ func stringsForLiveActivityLocale(locale string) liveActivityStrings {
 	}
 }
 
+type liveActivityCandidate struct {
+	sess      agentsvc.Session
+	priority  int // 4=approval, 3=input, 2=failed, 1=running
+	phase     string
+	startedAt int64
+}
+
 func (p *liveActivityPusher) computeContentState(
 	snap agentsvc.IndexSnapshot,
 	rec *liveActivityDeviceRecord,
@@ -446,94 +453,9 @@ func (p *liveActivityPusher) computeContentState(
 		projNames[pr.ID] = strings.TrimSpace(pr.Name)
 	}
 
-	type candidate struct {
-		sess      agentsvc.Session
-		priority  int // 4=approval, 3=input, 2=failed, 1=running
-		phase     string
-		startedAt int64
-	}
-
-	var (
-		activeCount    int
-		attentionCount int
-		cands          []candidate
-	)
-
-	for _, sess := range snap.Sessions {
-		if sess.ArchivedAt != nil || sess.IsHiddenChild() {
-			continue
-		}
-		hasApproval := sess.PendingApprovalCount > 0
-		hasInput := false
-		if p.server.agent != nil && (sess.PendingCount > 0 || sess.PendingApprovalCount > 0) {
-			for _, req := range p.server.agent.PendingRequests(sess.ID) {
-				if req.Kind == "user_input" || req.Kind == "ask_user" {
-					hasInput = true
-				} else {
-					hasApproval = true
-				}
-			}
-		} else if sess.PendingCount > 0 && !hasApproval {
-			hasInput = true
-		}
-
-		isRunning := sess.Status == "running" || sess.HasActiveWork()
-		isFailed := !isRunning && sess.SettledAt == nil && sess.HasUnread && !sess.IsManuallyUnread() && sess.Status == "error"
-
-		if isRunning {
-			activeCount++
-		}
-		if hasApproval || hasInput || isFailed {
-			attentionCount++
-		}
-
-		var prio int
-		var phase string
-		switch {
-		case hasApproval:
-			prio, phase = 4, "waiting_for_approval"
-		case hasInput:
-			prio, phase = 3, "waiting_for_input"
-		case isFailed:
-			prio, phase = 2, "failed"
-		case isRunning:
-			prio, phase = 1, "running"
-		default:
-			continue
-		}
-
-		startSec := int64(0)
-		if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
-			startSec = *sess.TurnStartedAt / 1000
-		} else if sess.UpdatedAt > 0 {
-			startSec = sess.UpdatedAt / 1000
-		}
-		cands = append(cands, candidate{sess: sess, priority: prio, phase: phase, startedAt: startSec})
-	}
-
+	cands, activeCount, attentionCount := p.collectLiveActivityCandidates(snap)
 	if len(cands) == 0 {
-		headline := rec.lastHeadline
-		if headline == "" {
-			headline = str.completed
-		}
-		completedHeader := str.completed
-		if rec.MultiHost && rec.HostLabel != "" {
-			completedHeader = completedHeader + " · " + rec.HostLabel
-		}
-		return relay.APNSLiveActivityContentState{
-			ActiveCount:    0,
-			AttentionCount: 0,
-			Phase:          "completed",
-			Headline:       headline,
-			Subtitle:       str.completed,
-			SessionID:      rec.lastSessionID,
-			DeepLink:       rec.lastDeepLink,
-			UpdatedAtUnix:  now.Unix(),
-			HeaderTitle:    completedHeader,
-			StaleLabel:     str.outOfDate,
-			DoneLabel:      str.doneShort,
-			Rows:           []relay.APNSLiveActivityRow{},
-		}, false
+		return buildCompletedLiveActivityState(rec, str, now), false
 	}
 
 	sort.SliceStable(cands, func(i, j int) bool {
@@ -637,4 +559,84 @@ func (p *liveActivityPusher) computeContentState(
 		DoneLabel:      str.doneShort,
 		Rows:           rows,
 	}, true
+}
+
+func (p *liveActivityPusher) collectLiveActivityCandidates(snap agentsvc.IndexSnapshot) (cands []liveActivityCandidate, activeCount, attentionCount int) {
+	for _, sess := range snap.Sessions {
+		if sess.ArchivedAt != nil || sess.IsHiddenChild() {
+			continue
+		}
+		hasApproval := sess.PendingApprovalCount > 0
+		hasInput := false
+		if p.server.agent != nil && (sess.PendingCount > 0 || sess.PendingApprovalCount > 0) {
+			for _, req := range p.server.agent.PendingRequests(sess.ID) {
+				if req.Kind == "user_input" || req.Kind == "ask_user" {
+					hasInput = true
+				} else {
+					hasApproval = true
+				}
+			}
+		} else if sess.PendingCount > 0 && !hasApproval {
+			hasInput = true
+		}
+
+		isRunning := sess.Status == "running" || sess.HasActiveWork()
+		isFailed := !isRunning && sess.SettledAt == nil && sess.HasUnread && sess.Status == "error"
+
+		if isRunning {
+			activeCount++
+		}
+		if hasApproval || hasInput || isFailed {
+			attentionCount++
+		}
+
+		var prio int
+		var phase string
+		switch {
+		case hasApproval:
+			prio, phase = 4, "waiting_for_approval"
+		case hasInput:
+			prio, phase = 3, "waiting_for_input"
+		case isFailed:
+			prio, phase = 2, "failed"
+		case isRunning:
+			prio, phase = 1, "running"
+		default:
+			continue
+		}
+
+		startSec := int64(0)
+		if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
+			startSec = *sess.TurnStartedAt / 1000
+		} else if sess.UpdatedAt > 0 {
+			startSec = sess.UpdatedAt / 1000
+		}
+		cands = append(cands, liveActivityCandidate{sess: sess, priority: prio, phase: phase, startedAt: startSec})
+	}
+	return cands, activeCount, attentionCount
+}
+
+func buildCompletedLiveActivityState(rec *liveActivityDeviceRecord, str liveActivityStrings, now time.Time) relay.APNSLiveActivityContentState {
+	headline := rec.lastHeadline
+	if headline == "" {
+		headline = str.completed
+	}
+	completedHeader := str.completed
+	if rec.MultiHost && rec.HostLabel != "" {
+		completedHeader = completedHeader + " · " + rec.HostLabel
+	}
+	return relay.APNSLiveActivityContentState{
+		ActiveCount:    0,
+		AttentionCount: 0,
+		Phase:          "completed",
+		Headline:       headline,
+		Subtitle:       str.completed,
+		SessionID:      rec.lastSessionID,
+		DeepLink:       rec.lastDeepLink,
+		UpdatedAtUnix:  now.Unix(),
+		HeaderTitle:    completedHeader,
+		StaleLabel:     str.outOfDate,
+		DoneLabel:      str.doneShort,
+		Rows:           []relay.APNSLiveActivityRow{},
+	}
 }

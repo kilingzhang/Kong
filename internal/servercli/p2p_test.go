@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"kong/internal/kongd"
+	"kong/internal/kongdb"
 )
 
 func TestConfigureP2PClientOptionsWiresIrohEndpointAndCredentials(t *testing.T) {
@@ -137,5 +138,57 @@ func TestResolveClientCandidatesOrdersPreferredTransportsAndWiresP2P(t *testing.
 	}
 	if candidates[2].P2PDial == nil {
 		t.Fatal("expected Iroh P2PDial attached to p2p:// fallback candidate")
+	}
+}
+
+func TestResolveClientCandidatesMatchesRemoteAndLocalHostID(t *testing.T) {
+	stateDir := t.TempDir()
+	localHostID := "hostid:fedcba9876543210fedcba9876543210"
+	db, err := kongdb.OpenStateDir(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertNodeIdentity(kongdb.NodeIdentity{HostID: localHostID}); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	remoteHostID := "hostid:0123456789abcdef0123456789abcdef"
+	lanEP := "https://192.168.1.99:8421"
+	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongd.HostRecord{
+		ID:        "host:peer",
+		Label:     "peer",
+		HostID:    remoteHostID,
+		Endpoints: []string{lanEP},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resolvedLocal, err := kongd.ResolveConfig(kongd.Config{StateDir: stateDir, StageBin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, sel := range []string{localHostID, strings.ToUpper(localHostID)} {
+		cands, err := resolveClientCandidates(stateDir, sel)
+		if err != nil {
+			t.Fatalf("resolveClientCandidates(local %q): %v", sel, err)
+		}
+		if len(cands) != 1 || cands[0].Endpoint != resolvedLocal.Endpoint || !cands[0].AutoStart {
+			t.Fatalf("local HostID candidates = %+v, want Endpoint=%q AutoStart=true", cands, resolvedLocal.Endpoint)
+		}
+	}
+
+	byLabel, err := resolveClientCandidates(stateDir, "peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byHostID, err := resolveClientCandidates(stateDir, remoteHostID)
+	if err != nil {
+		t.Fatalf("resolveClientCandidates(remote %q): %v", remoteHostID, err)
+	}
+	if len(byHostID) != len(byLabel) || byHostID[0].Endpoint != lanEP || byHostID[0].Endpoint != byLabel[0].Endpoint {
+		t.Fatalf("remote HostID candidates = %+v, want match with %+v", byHostID, byLabel)
 	}
 }

@@ -600,6 +600,18 @@ func (s *Service) runClaudeStatusRefresh(ctx context.Context, instID string, ref
 	s.claude.mu.Unlock()
 }
 
+type claudeProbeFailureContext struct {
+	instID     string
+	cacheKey   string
+	cfgDir     string
+	binPath    string
+	version    string
+	cfg        ClaudeConfig
+	binSt      CodexBinaryState
+	pluginDirs []string
+	refresh    *claudeStatusRefresh
+}
+
 func (s *Service) refreshClaudeStatusOnce(ctx context.Context, instID string, refresh *claudeStatusRefresh) (ClaudeStatus, error) {
 	baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
 	s.extCLI.mu.Lock()
@@ -659,48 +671,60 @@ func (s *Service) refreshClaudeStatusOnce(ctx context.Context, instID string, re
 	}
 	now := time.Now()
 	if err != nil {
-		s.claude.mu.Lock()
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			s.claude.mu.Unlock()
-			return ClaudeStatus{}, ctxErr
-		}
-		active := instID == normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
-		entry := s.claude.probesByInstance[instID]
-		s.markClaudeFirstProbeSettledLocked()
-		if active {
-			s.claude.lastErr = err.Error()
-		}
-		// Match T3 Code ClaudeDriver: on transient failure, reuse lastGood once (stripped of usage)
-		// ONLY when organizationUuid matches exactly (prevents serving stale auth after sign-out).
-		if entry != nil && entry.key == cacheKey && maps.Equal(entry.status.Config.Env, cfg.Env) && !entry.fallbackUsed && entry.status.AuthStatus == ClaudeAuthStatusAuthenticated {
-			curOrg := readClaudeOrgIDFromConfig(cfgDir)
-			if curOrg == entry.status.WorkspaceID {
-				entry.fallbackUsed = true
-				fallback := cloneClaudeStatus(entry.status)
-				fallback.UsageLimits = nil
-				fallback.Error = err.Error()
-				entry.status = fallback
-				if active {
-					cp := cloneClaudeStatus(fallback)
-					s.claude.cachedProbe = &cp
-				}
-			} else if active {
-				s.claude.cachedProbe = nil
-			}
-		} else if entry != nil && entry.fallbackUsed && active {
-			// On 2nd consecutive failure, drop the stale authenticated fallback.
-			s.claude.cachedProbe = nil
-		}
-		if active {
-			st := s.claudeStatusForInstanceLocked(instID, binSt, pluginDirs)
-			s.claude.mu.Unlock()
-			s.broadcastClaudeStatus(st, refresh)
-			return st, err
-		}
-		s.claude.mu.Unlock()
-		return ClaudeStatus{Installed: true, BinaryPath: binPath, Version: version, Error: err.Error()}, err
+		return s.handleClaudeProbeFailure(ctx, claudeProbeFailureContext{
+			instID: instID, cacheKey: cacheKey, cfgDir: cfgDir, binPath: binPath,
+			version: version, cfg: cfg, binSt: binSt, pluginDirs: pluginDirs, refresh: refresh,
+		}, err)
 	}
 
+	status := buildClaudeStatusFromProbe(probe, binSt, cfg, binPath, version, now)
+	return s.commitAndBroadcastClaudeStatus(ctx, instID, cacheKey, status, now, refresh)
+}
+
+func (s *Service) handleClaudeProbeFailure(ctx context.Context, fail claudeProbeFailureContext, err error) (ClaudeStatus, error) {
+	s.claude.mu.Lock()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		s.claude.mu.Unlock()
+		return ClaudeStatus{}, ctxErr
+	}
+	active := fail.instID == normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
+	entry := s.claude.probesByInstance[fail.instID]
+	s.markClaudeFirstProbeSettledLocked()
+	if active {
+		s.claude.lastErr = err.Error()
+	}
+	// Match T3 Code ClaudeDriver: on transient failure, reuse lastGood once (stripped of usage)
+	// ONLY when organizationUuid matches exactly (prevents serving stale auth after sign-out).
+	if entry != nil && entry.key == fail.cacheKey && maps.Equal(entry.status.Config.Env, fail.cfg.Env) && !entry.fallbackUsed && entry.status.AuthStatus == ClaudeAuthStatusAuthenticated {
+		curOrg := readClaudeOrgIDFromConfig(fail.cfgDir)
+		if curOrg == entry.status.WorkspaceID {
+			entry.fallbackUsed = true
+			fallback := cloneClaudeStatus(entry.status)
+			fallback.UsageLimits = nil
+			fallback.Error = err.Error()
+			entry.status = fallback
+			if active {
+				cp := cloneClaudeStatus(fallback)
+				s.claude.cachedProbe = &cp
+			}
+		} else if active {
+			s.claude.cachedProbe = nil
+		}
+	} else if entry != nil && entry.fallbackUsed && active {
+		// On 2nd consecutive failure, drop the stale authenticated fallback.
+		s.claude.cachedProbe = nil
+	}
+	if active {
+		st := s.claudeStatusForInstanceLocked(fail.instID, fail.binSt, fail.pluginDirs)
+		s.claude.mu.Unlock()
+		s.broadcastClaudeStatus(st, fail.refresh)
+		return st, err
+	}
+	s.claude.mu.Unlock()
+	return ClaudeStatus{Installed: true, BinaryPath: fail.binPath, Version: fail.version, Error: err.Error()}, err
+}
+
+func buildClaudeStatusFromProbe(probe ClaudeCapabilitiesProbe, binSt CodexBinaryState, cfg ClaudeConfig, binPath, version string, now time.Time) ClaudeStatus {
 	authStatus, acct, planLabel := classifyClaudeAuth(probe)
 	effVersion := firstNonEmptyString(probe.Version, version)
 	models := mergeClaudeModelsForVersion(probe.Models, cfg.CustomModels, effVersion, probe.GlobalMaxEffort, probe.EffortCaps, probe.EffortCapSources...)
@@ -746,20 +770,23 @@ func (s *Service) refreshClaudeStatusOnce(ctx context.Context, instID string, re
 	if authStatus == ClaudeAuthStatusUnauthenticated {
 		status.Error = "Claude Code is not authenticated. Run `claude auth login` and refresh."
 	}
+	return status
+}
 
+func (s *Service) commitAndBroadcastClaudeStatus(ctx context.Context, instID, cacheKey string, status ClaudeStatus, now time.Time, refresh *claudeStatusRefresh) (ClaudeStatus, error) {
 	s.claude.mu.Lock()
 	if err := ctx.Err(); err != nil {
 		s.claude.mu.Unlock()
 		return ClaudeStatus{}, err
 	}
-	active = instID == normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
+	active := instID == normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
 	status.Config = cloneClaudeConfig(claudeConfigForInstance(s.claude.cfg, instID))
 	status.AuthState = s.claude.authState
 	cp := cloneClaudeStatus(status)
 	if s.claude.probesByInstance == nil {
 		s.claude.probesByInstance = make(map[string]*claudeInstanceProbeEntry)
 	}
-	if authStatus == ClaudeAuthStatusUnauthenticated {
+	if status.AuthStatus == ClaudeAuthStatusUnauthenticated {
 		delete(s.claude.probesByInstance, instID)
 	} else {
 		s.claude.probesByInstance[instID] = &claudeInstanceProbeEntry{
@@ -784,7 +811,6 @@ func (s *Service) refreshClaudeStatusOnce(ctx context.Context, instID string, re
 	if status.UsageLimits != nil && rateLimitCb != nil {
 		rateLimitCb(*status.UsageLimits)
 	}
-
 	if active {
 		s.broadcastClaudeStatus(status, refresh)
 	}

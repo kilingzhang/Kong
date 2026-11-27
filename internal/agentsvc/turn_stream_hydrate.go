@@ -181,6 +181,25 @@ func (s *Service) overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID stri
 			if cur.Source == "" && live.Source != "" {
 				cur.Source = live.Source
 			}
+			if cur.Kind == "subagent" {
+				if len(live.Subagents) > 0 {
+					cloned := make([]SubagentStateMeta, len(live.Subagents))
+					for i, sub := range live.Subagents {
+						sub.Workflow = sub.Workflow.Clone()
+						cloned[i] = sub
+					}
+					cur.Subagents = cloned
+				}
+				if live.Status != "" {
+					cur.Status = live.Status
+				}
+				if live.CompletedAtMs > 0 {
+					cur.CompletedAtMs = live.CompletedAtMs
+				}
+				if live.DurationMs > 0 {
+					cur.DurationMs = live.DurationMs
+				}
+			}
 			if ht.Status == string(protocol.TurnStatusInProgress) && live.Status == "running" {
 				cur.Status = "running"
 			}

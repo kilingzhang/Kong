@@ -7,7 +7,6 @@ import (
 	"kong/internal/remoteview"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -298,65 +297,14 @@ func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec 
 		})
 		return
 	}
-	// Fetch status and displays in parallel (1 RTT instead of 2), and defer
-	// expensive SCShareableContent window enumeration to the background once
-	// the primary display stream is already launching.
-	var (
-		status    kongd.RemoteHostStatus
-		statusErr error
-		displays  struct {
-			Displays []kongd.RemoteHostDisplay `json:"displays"`
-		}
-		displaysErr error
-		bootWG      sync.WaitGroup
-	)
-	bootWG.Add(2)
-	go func() {
-		defer bootWG.Done()
-		_, statusErr = client.Call(ctx, "remotehost.status", map[string]any{}, &status)
-	}()
-	go func() {
-		defer bootWG.Done()
-		_, displaysErr = client.Call(ctx, "remotehost.displays", map[string]any{}, &displays)
-	}()
-	bootWG.Wait()
-	if statusErr != nil {
-		client.Close(context.Background())
-		phase, detail := remoteDesktopPhaseForError(statusErr)
-		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-			st.phase = phase
-			st.detail = detail
-		})
-		return
-	}
-	if status.DesktopDeviceID == "" && !status.RemoteScreenView {
-		if displaysErr != nil {
-			client.Close(context.Background())
-			phase, detail := remoteDesktopPhaseForError(displaysErr)
-			a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-				st.phase = phase
-				st.detail = detail
-			})
-			return
-		}
-	} else if !status.RemoteScreenView {
+	status, displays, failPhase, failDetail, ok := remoteDesktopProbeHostCapabilities(ctx, client)
+	if !ok {
 		client.Close(context.Background())
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-			st.phase = remoteDesktopRemoteDisabled
-		})
-		return
-	}
-	if status.NeedsRestart {
-		client.Close(context.Background())
-		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-			st.phase = remoteDesktopNeedsRestart
-		})
-		return
-	}
-	if status.ScreenRecording != kongd.RemoteHostPermissionGranted {
-		client.Close(context.Background())
-		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-			st.phase = remoteDesktopPermissionNeeded
+			st.phase = failPhase
+			if failDetail != "" {
+				st.detail = failDetail
+			}
 		})
 		return
 	}
@@ -364,8 +312,8 @@ func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec 
 		Windows []kongd.RemoteHostWindow `json:"windows"`
 	}
 	var defaultTarget kongd.RemoteHostTarget
-	if len(displays.Displays) > 0 {
-		defaultTarget = kongd.RemoteHostTarget{Kind: "display", DisplayID: displays.Displays[0].ID}
+	if len(displays) > 0 {
+		defaultTarget = kongd.RemoteHostTarget{Kind: "display", DisplayID: displays[0].ID}
 	} else {
 		_, _ = client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &windows)
 		if len(windows.Windows) > 0 {
@@ -373,71 +321,7 @@ func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec 
 			defaultTarget = kongd.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}
 		}
 	}
-	a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-		st.client = client
-		st.status = status
-		st.displays = displays.Displays
-		st.windows = windows.Windows
-		st.phase = remoteDesktopReady
-		st.detail = ""
-		if status.ScreenLocked && status.AutoUnlockEnabled && status.AutoUnlockPasswordSet && !st.unlockUI.autoUnlocking {
-			st.unlockUI.autoUnlocking = true
-			go a.remoteDesktopAutoUnlockAsync(gen, client)
-		}
-		wantAppMode := !a.isDesktopPlatform() && (st.appLib.viewMode == rdViewModeApp || (st.appLib.viewMode == "" && a.remoteDesktopDefaultViewMode(nil) == rdViewModeApp))
-		if wantAppMode {
-			if st.appLib.viewMode == "" {
-				st.appLib.viewMode = rdViewModeApp
-				st.cursorClip.trackpadMode = false
-				if st.appLib.appTab == "" {
-					st.appLib.appTab = "running"
-				}
-				st.appLib.appModeHome = true
-			}
-			// In mobile App Mode, immediately create and stream the mobile-proportioned
-			// virtual display (Snug ScreenPlan) instead of starting on the Mac's 16:9 monitor.
-			if status.RemoteDesktopControl && status.AccessibilityReady && !st.avDisplay.virtualDisplayOn && !st.appStage.appVirtualEnsuring {
-				if !st.targetValid() && defaultTarget.Kind != "" {
-					st.target = defaultTarget
-				}
-				a.remoteDesktopEnsureAppModeVirtualDisplayAsync(gen)
-			} else {
-				if !st.targetValid() && defaultTarget.Kind != "" {
-					st.target = defaultTarget
-				}
-				if st.targetValid() && st.stream == nil && !st.busy {
-					a.startRemoteDesktopTarget(st.target, false)
-				}
-			}
-			a.remoteDesktopOpenAppLibrary(st)
-			return
-		}
-		if !st.targetValid() && defaultTarget.Kind != "" {
-			st.target = defaultTarget
-		}
-		if st.targetValid() && st.stream == nil && !st.busy {
-			a.startRemoteDesktopTarget(st.target, false)
-		}
-		if !a.isDesktopPlatform() {
-			a.remoteDesktopRefreshAppLibrary()
-		}
-	})
-	if len(displays.Displays) > 0 {
-		go func() {
-			wCtx, wCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			defer wCancel()
-			var bgWins struct {
-				Windows []kongd.RemoteHostWindow `json:"windows"`
-			}
-			if _, wErr := client.Call(wCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &bgWins); wErr == nil {
-				a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-					if st.client == client && !a.remoteDesktopIsAppMode(st) {
-						st.windows = bgWins.Windows
-					}
-				})
-			}
-		}()
-	}
+	a.remoteDesktopApplyConnectedHostState(gen, client, status, displays, windows.Windows, defaultTarget)
 }
 
 func remoteDesktopLooksUnauthorized(err error) bool {

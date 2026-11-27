@@ -406,8 +406,7 @@ func (a *app) applyMainRootBackdrop(c *ui.Context, root ui.Element, t *ui.Theme,
 		opaque := t.Surface
 		if !desktopPlatform {
 			opaque = p.Canvas
-		}
-		if f.Tint && p.ShellTint.A > 0 {
+		} else if f.Tint && p.ShellTint.A > 0 {
 			opaque = opaque.Mix(p.ShellTint, float32(p.ShellTint.A)/255*0.88)
 		}
 		opaque.A = 255
@@ -417,9 +416,6 @@ func (a *app) applyMainRootBackdrop(c *ui.Context, root ui.Element, t *ui.Theme,
 	case !desktopPlatform:
 		_, activeSurface, _, _ := a.mainSurfaces(t, p)
 		canvas := p.Canvas
-		if f.Tint && p.ShellTint.A > 0 {
-			canvas = canvas.Mix(p.ShellTint, float32(p.ShellTint.A)/255*0.88)
-		}
 		if activeSurface.A == 255 {
 			canvas = activeSurface
 		}
@@ -487,27 +483,6 @@ func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p uiPalette, 
 			}
 		}
 	}
-	if !a.isDesktopPlatform() && !c.Vibrancy() && a.material == 0 && f.GlassPanes {
-		_, activeSurface, _, _ := a.mainSurfaces(t, p)
-		if activeSurface.A > 0 && activeSurface.A < 255 {
-			if safeTop > 0 {
-				ui.Box(c.Key("mobile-safe-top")).Absolute().Top(0).Left(0).Right(0).Height(safeTop).
-					Background(activeSurface).IgnoreInput(true)
-			}
-			if safeBottom > 0 {
-				ui.Box(c.Key("mobile-safe-bottom")).Absolute().Bottom(0).Left(0).Right(0).Height(safeBottom).
-					Background(activeSurface).IgnoreInput(true)
-			}
-			if safeLeft > 0 {
-				ui.Box(c.Key("mobile-safe-left")).Absolute().Top(safeTop).Bottom(safeBottom).Left(0).Width(safeLeft).
-					Background(activeSurface).IgnoreInput(true)
-			}
-			if safeRight > 0 {
-				ui.Box(c.Key("mobile-safe-right")).Absolute().Top(safeTop).Bottom(safeBottom).Right(0).Width(safeRight).
-					Background(activeSurface).IgnoreInput(true)
-			}
-		}
-	}
 }
 
 func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW float32) {
@@ -569,7 +544,7 @@ func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Them
 	}
 	a.compactNavA.compactTogglePane = a.compactSidebarTogglePane()
 	if a.usesPhoneSessionRoot() {
-		a.renderPhoneRootNavigationStack(c, t, p, m, bar, shell, vp, vp.WindowW, h)
+		a.renderPhoneRootNavigationStack(c, bar, shell, phoneRootNavArgs{t: t, p: p, m: m, vp: vp, windowW: vp.WindowW, h: h})
 		return
 	}
 	shell.Children(func() {
@@ -733,7 +708,7 @@ func (a *app) view(c *ui.Context) {
 	if a.compactNavA.compactWorkspace {
 		a.renderCompactMainShell(c, shell, t, p, m)
 	} else {
-		a.renderDesktopWorkspace(c, t, p, m, bar, shell, vp.WindowW, h)
+		a.renderDesktopWorkspace(c, bar, shell, desktopWorkspaceArgs{t: t, p: p, m: m, windowW: vp.WindowW, h: h})
 	}
 	a.usageOverlay(c, t, p, m)
 	a.quickPaletteOverlay(c, t, p, m)

@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/locales"
 	"math"
 	"strconv"
 	"strings"
@@ -68,7 +67,9 @@ func renderTurnCopyButton(c *ui.Context, o agentTurnCopyOpts) {
 	})
 }
 
-func (a *app) renderAgentUserMetaRow(c *ui.Context, tones agentTones, p uiPalette, tx locales.Messages, blockID string, item *agentRenderItem, sv *agentSessionView, turnHovered bool) {
+func (a *app) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRowArgs) {
+	tones, p, tx, blockID, item, sv, turnHovered :=
+		args.tones, args.p, args.tx, args.blockID, args.item, args.sv, args.turnHovered
 	if item == nil {
 		return
 	}
@@ -382,11 +383,11 @@ func (a *app) agentRollbackOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
 			Background(surf.PopoverBg).
 			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.30)).
 			Gap(12).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, sheet, surf.PopoverBorder, 14, 18, 18, 18)
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: surf.PopoverBorder, desktopRadius: 14, topPad: 18, horizPad: 18, bottomPad: 18})
 		if !st.open {
 			return
 		}
-		if a.bindAdaptiveSheetGesture(c, "codex-rollback-confirm", sheet, &st.open, closeDialog, backdrop, panel, 0.36, surf.PopoverBorder) {
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "codex-rollback-confirm", sheet: sheet, open: &st.open, onDismiss: closeDialog, baseAlpha: 0.36, borderColor: surf.PopoverBorder}) {
 			return
 		}
 		c.OnWindowShortcut(0, ui.KeyEscape, closeDialog)

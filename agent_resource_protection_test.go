@@ -94,7 +94,7 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		theme, palette, _ := a.applyTheme(c)
 		width, _ := c.Size()
-		a.renderAgentComposer(c, theme, palette, a.agentChatTones(theme, palette), a.tx(c), blk, pv, sess, width)
+		a.renderAgentComposer(c, agentComposerPaneArgs{t: theme, p: palette, tones: a.agentChatTones(theme, palette), tx: a.tx(c), blk: blk, pv: pv, sess: sess, paneW: width})
 	}, 960, 430)
 	label := a.msg().AgentContinue()
 	if button, ok := tt.AccessByRole(ui.RoleButton, label); !ok || button.Disabled {

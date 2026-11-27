@@ -241,7 +241,7 @@ func (wl *workspaceLayout) splitBlockWithPercent(targetBlockID, direction, newKi
 
 	placed := false
 	for _, layer := range win.Layers {
-		if next, ok := splitTreeLeafWithPercent(layer.Layout, targetBlockID, newBlk.ID, direction, splitID, firstLeafID, secondLeafID, percent); ok {
+		if next, ok := splitTreeLeafWithPercent(layer.Layout, splitTreeLeafOpts{targetBlockID: targetBlockID, newBlockID: newBlk.ID, direction: direction, splitID: splitID, firstLeafID: firstLeafID, secondLeafID: secondLeafID, percent: percent}); ok {
 			layer.Layout = next
 			placed = true
 			break
@@ -611,7 +611,9 @@ func balanceSplitTree(root *SplitNode) {
 	}
 }
 
-func splitTreeLeafDirectional(root *SplitNode, targetBlockID, newBlockID, direction string, newFirst bool, splitID, firstLeafID, secondLeafID string, percent float32) (*SplitNode, bool) {
+func splitTreeLeafDirectional(root *SplitNode, opts splitTreeLeafOpts) (*SplitNode, bool) {
+	targetBlockID, newBlockID, direction, newFirst, splitID, firstLeafID, secondLeafID, percent :=
+		opts.targetBlockID, opts.newBlockID, opts.direction, opts.newFirst, opts.splitID, opts.firstLeafID, opts.secondLeafID, opts.percent
 	if root == nil {
 		return nil, false
 	}
@@ -633,11 +635,11 @@ func splitTreeLeafDirectional(root *SplitNode, targetBlockID, newBlockID, direct
 			Second:    second,
 		}, true
 	}
-	if next, ok := splitTreeLeafDirectional(root.First, targetBlockID, newBlockID, direction, newFirst, splitID, firstLeafID, secondLeafID, percent); ok {
+	if next, ok := splitTreeLeafDirectional(root.First, opts); ok {
 		root.First = next
 		return root, true
 	}
-	if next, ok := splitTreeLeafDirectional(root.Second, targetBlockID, newBlockID, direction, newFirst, splitID, firstLeafID, secondLeafID, percent); ok {
+	if next, ok := splitTreeLeafDirectional(root.Second, opts); ok {
 		root.Second = next
 		return root, true
 	}
@@ -690,7 +692,7 @@ func (wl *workspaceLayout) splitBlockSideWithPercent(targetBlockID, side, newKin
 	secondLeafID := wl.allocID("leaf")
 	placed := false
 	for _, layer := range win.Layers {
-		if next, ok := splitTreeLeafDirectional(layer.Layout, targetBlockID, newBlk.ID, dir, newFirst, splitID, firstLeafID, secondLeafID, firstPct); ok {
+		if next, ok := splitTreeLeafDirectional(layer.Layout, splitTreeLeafOpts{targetBlockID: targetBlockID, newBlockID: newBlk.ID, direction: dir, newFirst: newFirst, splitID: splitID, firstLeafID: firstLeafID, secondLeafID: secondLeafID, percent: firstPct}); ok {
 			layer.Layout = next
 			placed = true
 			break

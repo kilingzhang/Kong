@@ -618,7 +618,7 @@ func TestRightPanelTabBarHorizontalScroll(t *testing.T) {
 	var scrollRect ui.Rect
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := uiColors(false)
-		a.renderRightPanelBlock(c, c.Theme(), p, uiMetrics(false), rpBlk, false, 460, false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 460})
 		scrollRect = rp.tabScroll.Bounds(c)
 	}, 460, 560)
 	tt.Frame()

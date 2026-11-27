@@ -697,6 +697,7 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	setIrohStreamPriorityFromContext(r.Context(), irohStreamPriorityInteractive)
 	ws, err := upgradeWebSocketWithOptions(w, r, wsUpgradeOptions{
 		AllowedSubprotocols: []string{RemoteHostProtocol},
 		AllowedOrigins:      s.cfg.WebSocketOriginPatterns,

@@ -30,65 +30,16 @@ func (a *app) renderClaudeComposerBanner(
 	}
 
 	if !installed && sid == localServerID {
-		tone := resolvePillTone("warning", p)
-		active := codexBinaryPhaseActive(binSt.Phase)
-		msg := tx.ClaudeStatusMissingBinary()
-		if active && strings.TrimSpace(binSt.ProgressLine) != "" {
-			msg = msg + " · " + strings.TrimSpace(binSt.ProgressLine)
-		}
-		banner := ui.Row(c.Key("claude-missing-bin-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
-		a.applyPillSurface(banner, c, p, 18, false)
-		banner.Children(func() {
-			renderPillStatusGlyph(c, "claude-missing-bin-glyph-"+blkKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-			ui.Text(c, displayHomeText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
-			if !active {
-				instBtn := ui.ButtonBase(c.Key("claude-banner-install-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-					Background(p.Accent).Label(tx.ClaudeBannerInstallAction())
-				instBtn.Children(func() {
-					ui.Text(c, tx.ClaudeBannerInstallAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-				})
-				instBtn.OnClick(func() {
-					a.installExternalCLIBinaryAsync(agentsvc.EngineClaude)
-				})
-			}
-		})
+		a.renderClaudeMissingBinaryBanner(c, p, tx, blkKey, binSt)
 		return
 	}
-
 	if !loaded {
 		return
 	}
 
 	phase := st.AuthState.Phase
 	if phase == agentsvc.ClaudeAuthPhaseStarting || phase == agentsvc.ClaudeAuthPhaseWaiting {
-		tone := resolvePillTone("info", p)
-		services := c.Services()
-		msg := tx.ClaudeStatusStartingAuth()
-		if phase == agentsvc.ClaudeAuthPhaseWaiting {
-			msg = tx.ClaudeStatusWaitingAuth()
-		}
-		banner := ui.Row(c.Key("claude-wait-auth-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-		a.applyPillSurface(banner, c, p, 18, false)
-		banner.Children(func() {
-			renderPillStatusGlyph(c, "claude-wait-auth-glyph-"+blkKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-			ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
-			if authURL := strings.TrimSpace(st.AuthState.AuthorizationURL); authURL != "" {
-				openBtn := ui.ButtonBase(c.Key("claude-wait-open-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-					Background(p.Accent).Label(tx.AgyBannerOpenLinkAction())
-				openBtn.Children(func() {
-					ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-				})
-				openBtn.OnClick(func() { services.OpenURL(authURL) })
-			}
-			cancelBtn := ui.ButtonBase(c.Key("claude-wait-cancel-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-				Background(p.Hover).Border(0.5, p.Border).Label(tx.CodexBinCancelAction())
-			cancelBtn.Children(func() {
-				ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-			})
-			cancelBtn.OnClick(func() {
-				a.runClaudeRPCForServer(sid, "provider.auth.cancel", map[string]any{"driver": agentsvc.EngineClaude}, 10*time.Second)
-			})
-		})
+		a.renderClaudeWaitingAuthBanner(c, p, tx, sid, blkKey, st)
 		return
 	}
 
@@ -126,135 +77,201 @@ func (a *app) renderClaudeComposerBanner(
 			a.renderAgentNoticeBanner(c, p, "warning", reason)
 			return
 		}
-		// External MCP server OAuth banners (keyed per session+server so concurrent servers never collide).
-		if blk.SessionID != "" {
-			prompts := a.claudeMCPAuthPromptsForSession(blk.SessionID)
-			if len(prompts) > 0 {
-				for _, mcpPrompt := range prompts {
-					prompt := mcpPrompt
-					pKey := blkKey + "-" + prompt.serverName
-					tone := resolvePillTone("info", p)
-					services := c.Services()
-					banner := ui.Row(c.Key("claude-mcp-auth-banner-"+pKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-					a.applyPillSurface(banner, c, p, 18, false)
-					banner.Children(func() {
-						renderPillStatusGlyph(c, "claude-mcp-auth-glyph-"+pKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-						msg := tx.ClaudeBannerMCPAuthFmt(prompt.serverName)
-						if prompt.errMsg != "" {
-							msg = msg + " · " + prompt.errMsg
-						}
-						ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
-						if prompt.authURL == "" {
-							signBtn := ui.ButtonBase(c.Key("claude-mcp-signin-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-								Background(p.Accent).Disabled(prompt.busy).Label(tx.ClaudeBannerMCPAuthSignIn())
-							signBtn.Children(func() {
-								ui.Text(c, tx.ClaudeBannerMCPAuthSignIn()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-							})
-							signBtn.OnClick(func() {
-								a.startClaudeMCPAuthForServer(sid, blk.SessionID, prompt.serverName, services)
-							})
-
-							recBtn := ui.ButtonBase(c.Key("claude-mcp-reconnect-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-								Background(p.Hover).Border(0.5, p.Border).Disabled(prompt.busy).Label(tx.ClaudeBannerMCPReconnectAction())
-							recBtn.Children(func() {
-								ui.Text(c, tx.ClaudeBannerMCPReconnectAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-							})
-							recBtn.OnClick(func() {
-								a.reconnectClaudeMCPServerForServer(sid, blk.SessionID, prompt.serverName)
-							})
-						} else {
-							openBtn := ui.ButtonBase(c.Key("claude-mcp-open-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-								Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerOpenLinkAction())
-							openBtn.Children(func() {
-								ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-							})
-							openBtn.OnClick(func() { services.OpenURL(prompt.authURL) })
-
-							cbIn := ui.TextInputBase(c.Key("claude-mcp-cb-"+pKey), &prompt.callbackURL).
-								Width(180).Height(24).Padding(0, 8).Radius(12).
-								FontSize(11.5).TextColor(p.Text).PlaceholderColor(p.Muted).
-								Background(p.SurfaceSubtle).Border(0.5, p.Border).
-								Placeholder(tx.ClaudeBannerMCPAuthCallbackPlaceholder()).
-								Label(tx.ClaudeBannerMCPAuthFinish())
-							submitCB := func() {
-								a.submitClaudeMCPOAuthCallbackForServer(sid, blk.SessionID, prompt.serverName, prompt.callbackURL)
-							}
-							cbIn.OnSubmit(submitCB)
-
-							finBtn := ui.ButtonBase(c.Key("claude-mcp-finish-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-								Background(p.Accent).Disabled(prompt.busy || strings.TrimSpace(prompt.callbackURL) == "").Label(tx.ClaudeBannerMCPAuthFinish())
-							finBtn.Children(func() {
-								ui.Text(c, tx.ClaudeBannerMCPAuthFinish()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-							})
-							finBtn.OnClick(submitCB)
-						}
-						disBtn := ui.ButtonBase(c.Key("claude-mcp-dismiss-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-							Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerDismissAction())
-						disBtn.Children(func() {
-							ui.Text(c, tx.ClaudeBannerDismissAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-						})
-						disBtn.OnClick(func() {
-							delete(a.agent.providerStat.claudeSettings.mcpAuthPrompts, claudeMCPAuthPromptKey(blk.SessionID, prompt.serverName))
-							a.invalidateAllWindows()
-						})
-					})
-				}
-				return
-			}
+		if blk.SessionID != "" && a.renderClaudeMCPAuthBanners(c, p, tx, sid, blkKey, blk.SessionID) {
+			return
 		}
-		// Stale >200K prompt-cache compaction banner (aligns with T3 Code claudeCompaction.ts).
 		if blk.SessionID != "" && st.Config.IdleCompactionMode != agentsvc.ClaudeIdleCompactionNever {
-			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == agentsvc.EngineClaude && !sess.HasActiveWork() {
-				sv := a.agent.sessions[blk.SessionID]
-				var ctxTok int64
-				if sv != nil && sv.tokenUsage != nil {
-					ctxTok = sv.tokenUsage.LastInputTokens
-					if ctxTok <= 0 {
-						ctxTok = sv.tokenUsage.InputTokens
-					}
-				}
-				if ctxTok >= agentsvc.ClaudeCompactionSuggestionMinTokens && sess.UpdatedAt > 0 {
-					dismissedAt := a.agent.providerStat.claudeSettings.dismissedCompact[blk.SessionID]
-					age := time.Since(time.UnixMilli(sess.UpdatedAt))
-					if dismissedAt != sess.UpdatedAt && age >= claudePromptCacheTTL(st) {
-						tone := resolvePillTone("info", p)
-						msg := tx.ClaudeBannerStaleCompactFmt(formatClaudeCompactTokenCount(ctxTok))
-						banner := ui.Row(c.Key("claude-stale-compact-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-						a.applyPillSurface(banner, c, p, 18, false)
-						banner.Children(func() {
-							renderPillStatusGlyph(c, "claude-stale-compact-glyph-"+blkKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-							ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
-							cmpBtn := ui.ButtonBase(c.Key("claude-banner-compact-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-								Background(p.Accent).Label(tx.ClaudeBannerCompactAction())
-							cmpBtn.Children(func() {
-								ui.Text(c, tx.ClaudeBannerCompactAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-							})
-							cmpBtn.OnClick(func() {
-								if a.agent.providerStat.claudeSettings.dismissedCompact == nil {
-									a.agent.providerStat.claudeSettings.dismissedCompact = make(map[string]int64)
-								}
-								a.agent.providerStat.claudeSettings.dismissedCompact[blk.SessionID] = sess.UpdatedAt
-								a.agentCompactSession(blk.SessionID)
-							})
-							keepBtn := ui.ButtonBase(c.Key("claude-banner-keep-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-								Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerKeepAction())
-							keepBtn.Children(func() {
-								ui.Text(c, tx.ClaudeBannerKeepAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-							})
-							keepBtn.OnClick(func() {
-								if a.agent.providerStat.claudeSettings.dismissedCompact == nil {
-									a.agent.providerStat.claudeSettings.dismissedCompact = make(map[string]int64)
-								}
-								a.agent.providerStat.claudeSettings.dismissedCompact[blk.SessionID] = sess.UpdatedAt
-								a.invalidateAllWindows()
-							})
-						})
-					}
-				}
-			}
+			a.renderClaudeStaleCompactionBanner(c, p, tx, blkKey, blk.SessionID, st)
 		}
 	}
 	_ = tones
+}
+
+func (a *app) renderClaudeMissingBinaryBanner(c *ui.Context, p uiPalette, tx locales.Messages, blkKey string, binSt agentsvc.CodexBinaryState) {
+	tone := resolvePillTone("warning", p)
+	active := codexBinaryPhaseActive(binSt.Phase)
+	msg := tx.ClaudeStatusMissingBinary()
+	if active && strings.TrimSpace(binSt.ProgressLine) != "" {
+		msg = msg + " · " + strings.TrimSpace(binSt.ProgressLine)
+	}
+	banner := ui.Row(c.Key("claude-missing-bin-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
+	a.applyPillSurface(banner, c, p, 18, false)
+	banner.Children(func() {
+		renderPillStatusGlyph(c, "claude-missing-bin-glyph-"+blkKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, displayHomeText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		if !active {
+			instBtn := ui.ButtonBase(c.Key("claude-banner-install-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+				Background(p.Accent).Label(tx.ClaudeBannerInstallAction())
+			instBtn.Children(func() {
+				ui.Text(c, tx.ClaudeBannerInstallAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+			})
+			instBtn.OnClick(func() {
+				a.installExternalCLIBinaryAsync(agentsvc.EngineClaude)
+			})
+		}
+	})
+}
+
+func (a *app) renderClaudeWaitingAuthBanner(c *ui.Context, p uiPalette, tx locales.Messages, sid, blkKey string, st agentsvc.ClaudeStatus) {
+	tone := resolvePillTone("info", p)
+	services := c.Services()
+	msg := tx.ClaudeStatusStartingAuth()
+	if st.AuthState.Phase == agentsvc.ClaudeAuthPhaseWaiting {
+		msg = tx.ClaudeStatusWaitingAuth()
+	}
+	banner := ui.Row(c.Key("claude-wait-auth-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
+	a.applyPillSurface(banner, c, p, 18, false)
+	banner.Children(func() {
+		renderPillStatusGlyph(c, "claude-wait-auth-glyph-"+blkKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		if authURL := strings.TrimSpace(st.AuthState.AuthorizationURL); authURL != "" {
+			openBtn := ui.ButtonBase(c.Key("claude-wait-open-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+				Background(p.Accent).Label(tx.AgyBannerOpenLinkAction())
+			openBtn.Children(func() {
+				ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+			})
+			openBtn.OnClick(func() { services.OpenURL(authURL) })
+		}
+		cancelBtn := ui.ButtonBase(c.Key("claude-wait-cancel-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+			Background(p.Hover).Border(0.5, p.Border).Label(tx.CodexBinCancelAction())
+		cancelBtn.Children(func() {
+			ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+		})
+		cancelBtn.OnClick(func() {
+			a.runClaudeRPCForServer(sid, "provider.auth.cancel", map[string]any{"driver": agentsvc.EngineClaude}, 10*time.Second)
+		})
+	})
+}
+
+func (a *app) renderClaudeMCPAuthBanners(c *ui.Context, p uiPalette, tx locales.Messages, sid, blkKey, sessionID string) bool {
+	prompts := a.claudeMCPAuthPromptsForSession(sessionID)
+	if len(prompts) == 0 {
+		return false
+	}
+	for _, mcpPrompt := range prompts {
+		prompt := mcpPrompt
+		pKey := blkKey + "-" + prompt.serverName
+		tone := resolvePillTone("info", p)
+		services := c.Services()
+		banner := ui.Row(c.Key("claude-mcp-auth-banner-"+pKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
+		a.applyPillSurface(banner, c, p, 18, false)
+		banner.Children(func() {
+			renderPillStatusGlyph(c, "claude-mcp-auth-glyph-"+pKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+			msg := tx.ClaudeBannerMCPAuthFmt(prompt.serverName)
+			if prompt.errMsg != "" {
+				msg = msg + " · " + prompt.errMsg
+			}
+			ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+			if prompt.authURL == "" {
+				signBtn := ui.ButtonBase(c.Key("claude-mcp-signin-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+					Background(p.Accent).Disabled(prompt.busy).Label(tx.ClaudeBannerMCPAuthSignIn())
+				signBtn.Children(func() {
+					ui.Text(c, tx.ClaudeBannerMCPAuthSignIn()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+				})
+				signBtn.OnClick(func() {
+					a.startClaudeMCPAuthForServer(sid, sessionID, prompt.serverName, services)
+				})
+
+				recBtn := ui.ButtonBase(c.Key("claude-mcp-reconnect-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+					Background(p.Hover).Border(0.5, p.Border).Disabled(prompt.busy).Label(tx.ClaudeBannerMCPReconnectAction())
+				recBtn.Children(func() {
+					ui.Text(c, tx.ClaudeBannerMCPReconnectAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				})
+				recBtn.OnClick(func() {
+					a.reconnectClaudeMCPServerForServer(sid, sessionID, prompt.serverName)
+				})
+			} else {
+				openBtn := ui.ButtonBase(c.Key("claude-mcp-open-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+					Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerOpenLinkAction())
+				openBtn.Children(func() {
+					ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				})
+				openBtn.OnClick(func() { services.OpenURL(prompt.authURL) })
+
+				cbIn := ui.TextInputBase(c.Key("claude-mcp-cb-"+pKey), &prompt.callbackURL).
+					Width(180).Height(24).Padding(0, 8).Radius(12).
+					FontSize(11.5).TextColor(p.Text).PlaceholderColor(p.Muted).
+					Background(p.SurfaceSubtle).Border(0.5, p.Border).
+					Placeholder(tx.ClaudeBannerMCPAuthCallbackPlaceholder()).
+					Label(tx.ClaudeBannerMCPAuthFinish())
+				submitCB := func() {
+					a.submitClaudeMCPOAuthCallbackForServer(sid, sessionID, prompt.serverName, prompt.callbackURL)
+				}
+				cbIn.OnSubmit(submitCB)
+
+				finBtn := ui.ButtonBase(c.Key("claude-mcp-finish-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+					Background(p.Accent).Disabled(prompt.busy || strings.TrimSpace(prompt.callbackURL) == "").Label(tx.ClaudeBannerMCPAuthFinish())
+				finBtn.Children(func() {
+					ui.Text(c, tx.ClaudeBannerMCPAuthFinish()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+				})
+				finBtn.OnClick(submitCB)
+			}
+			disBtn := ui.ButtonBase(c.Key("claude-mcp-dismiss-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+				Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerDismissAction())
+			disBtn.Children(func() {
+				ui.Text(c, tx.ClaudeBannerDismissAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+			})
+			disBtn.OnClick(func() {
+				delete(a.agent.providerStat.claudeSettings.mcpAuthPrompts, claudeMCPAuthPromptKey(sessionID, prompt.serverName))
+				a.invalidateAllWindows()
+			})
+		})
+	}
+	return true
+}
+
+func (a *app) renderClaudeStaleCompactionBanner(c *ui.Context, p uiPalette, tx locales.Messages, blkKey, sessionID string, st agentsvc.ClaudeStatus) {
+	sess, ok := a.agentFindSession(sessionID)
+	if !ok || sess.EffectiveEngine() != agentsvc.EngineClaude || sess.HasActiveWork() {
+		return
+	}
+	sv := a.agent.sessions[sessionID]
+	var ctxTok int64
+	if sv != nil && sv.tokenUsage != nil {
+		ctxTok = sv.tokenUsage.LastInputTokens
+		if ctxTok <= 0 {
+			ctxTok = sv.tokenUsage.InputTokens
+		}
+	}
+	if ctxTok < agentsvc.ClaudeCompactionSuggestionMinTokens || sess.UpdatedAt <= 0 {
+		return
+	}
+	dismissedAt := a.agent.providerStat.claudeSettings.dismissedCompact[sessionID]
+	if dismissedAt == sess.UpdatedAt || time.Since(time.UnixMilli(sess.UpdatedAt)) < claudePromptCacheTTL(st) {
+		return
+	}
+	tone := resolvePillTone("info", p)
+	msg := tx.ClaudeBannerStaleCompactFmt(formatClaudeCompactTokenCount(ctxTok))
+	banner := ui.Row(c.Key("claude-stale-compact-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
+	a.applyPillSurface(banner, c, p, 18, false)
+	banner.Children(func() {
+		renderPillStatusGlyph(c, "claude-stale-compact-glyph-"+blkKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		cmpBtn := ui.ButtonBase(c.Key("claude-banner-compact-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+			Background(p.Accent).Label(tx.ClaudeBannerCompactAction())
+		cmpBtn.Children(func() {
+			ui.Text(c, tx.ClaudeBannerCompactAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+		})
+		cmpBtn.OnClick(func() {
+			if a.agent.providerStat.claudeSettings.dismissedCompact == nil {
+				a.agent.providerStat.claudeSettings.dismissedCompact = make(map[string]int64)
+			}
+			a.agent.providerStat.claudeSettings.dismissedCompact[sessionID] = sess.UpdatedAt
+			a.agentCompactSession(sessionID)
+		})
+		keepBtn := ui.ButtonBase(c.Key("claude-banner-keep-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+			Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerKeepAction())
+		keepBtn.Children(func() {
+			ui.Text(c, tx.ClaudeBannerKeepAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+		})
+		keepBtn.OnClick(func() {
+			if a.agent.providerStat.claudeSettings.dismissedCompact == nil {
+				a.agent.providerStat.claudeSettings.dismissedCompact = make(map[string]int64)
+			}
+			a.agent.providerStat.claudeSettings.dismissedCompact[sessionID] = sess.UpdatedAt
+			a.invalidateAllWindows()
+		})
+	})
 }
 
 func (a *app) syncClaudeSettingsForm(previewSID string) (agentsvc.ClaudeStatus, bool, *claudeSettingsFormState, bool, bool, *claudeStatusQuery) {
@@ -297,67 +314,194 @@ func (a *app) syncClaudeSettingsForm(previewSID string) (agentsvc.ClaudeStatus, 
 	return st, loaded, form, hasControlBackend, busy, query
 }
 
+type claudeAccountSectionProps struct {
+	p                 uiPalette
+	tx                locales.Messages
+	previewSID        string
+	form              *claudeSettingsFormState
+	busy              bool
+	hasControlBackend bool
+}
+
+func claudeInstanceSelectOptions(tx locales.Messages, st agentsvc.ClaudeStatus) []selectOption {
+	opts := make([]selectOption, 0, max(1, len(st.Config.Instances)))
+	if len(st.Config.Instances) == 0 {
+		return append(opts, selectOption{
+			Value: agentsvc.DefaultClaudeInstanceID,
+			Label: tx.ClaudeAccountProfileDefaultName(),
+		})
+	}
+	for _, inst := range st.Config.Instances {
+		label := strings.TrimSpace(inst.Name)
+		if label == "" || (inst.ID == agentsvc.DefaultClaudeInstanceID && strings.EqualFold(label, "Default")) {
+			label = tx.ClaudeAccountProfileDefaultName()
+		}
+		opts = append(opts, selectOption{Value: inst.ID, Label: label})
+	}
+	return opts
+}
+
+func claudeAccountStatusSummary(tx locales.Messages, st agentsvc.ClaudeStatus, loaded bool) string {
+	if !st.Installed {
+		if loaded {
+			return tx.ClaudeStatusMissingBinary()
+		}
+		return tx.ClaudeAccountStatusUnknown()
+	}
+	switch st.AuthStatus {
+	case agentsvc.ClaudeAuthStatusAuthenticated:
+		parts := []string{tx.ClaudeAccountStatusSignedIn()}
+		if st.Account.AccountLabel != "" {
+			parts = append(parts, st.Account.AccountLabel)
+		}
+		if st.PlanLabel != "" {
+			parts = append(parts, st.PlanLabel)
+		}
+		if st.APIProvider != "" && st.APIProvider != "firstParty" {
+			parts = append(parts, tx.ClaudeAccountProviderMetaFmt(st.APIProvider))
+		}
+		if st.CustomEndpoint != "" {
+			parts = append(parts, tx.ClaudeAccountEndpointMetaFmt(st.CustomEndpoint))
+		}
+		if st.TokenSource != "" && st.TokenSource != "none" {
+			parts = append(parts, tx.ClaudeAccountTokenSourceMetaFmt(st.TokenSource))
+		}
+		if len(st.Models) > 0 {
+			parts = append(parts, tx.ClaudeAccountModelsFmt(strconv.Itoa(len(st.Models))))
+		}
+		return strings.Join(parts, " · ")
+	case agentsvc.ClaudeAuthStatusUnauthenticated:
+		return tx.ClaudeAccountStatusSignedOut()
+	default:
+		return tx.ClaudeAccountStatusUnknown()
+	}
+}
+
+func (a *app) renderClaudeAddInstanceRow(c *ui.Context, props claudeAccountSectionProps) {
+	p, tx, form := props.p, props.tx, props.form
+	t := c.Theme()
+	settingsRule(c, p)
+	createInstance := func() {
+		name := strings.TrimSpace(form.newInstanceName)
+		dir := strings.TrimSpace(form.newInstanceDir)
+		if name == "" && dir == "" {
+			return
+		}
+		form.addingInstance = false
+		form.newInstanceName = ""
+		form.newInstanceDir = ""
+		a.runClaudeRPCForServer(props.previewSID, "provider.instances.upsert", map[string]any{
+			"driver":   agentsvc.EngineClaude,
+			"instance": agentsvc.ClaudeAccountInstance{Name: name, ConfigDir: dir},
+		}, 25*time.Second)
+	}
+	ui.Row(c).Padding(8, 0).Gap(6).AlignItems(ui.Center).Children(func() {
+		nameIn := ui.TextInputBase(c.Key("claude-settings-instance-new-name"), &form.newInstanceName).
+			Width(180).Height(28).Padding(0, 8).Radius(7).
+			FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
+			Background(p.SurfaceSubtle).Border(0.5, p.Border).
+			Placeholder(tx.ClaudeAccountProfileNamePlaceholder()).
+			Label(tx.ClaudeAccountProfileNamePlaceholder())
+		nameIn.OnSubmit(createInstance)
+
+		dirIn := ui.TextInputBase(c.Key("claude-settings-instance-new-dir"), &form.newInstanceDir).
+			Grow(1).MinWidth(160).Height(28).Padding(0, 8).Radius(7).
+			FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
+			Background(p.SurfaceSubtle).Border(0.5, p.Border).
+			Placeholder(tx.ClaudeAccountProfileDirPlaceholder()).
+			Label(tx.ClaudeAccountProfileDirPlaceholder())
+		dirIn.OnSubmit(createInstance)
+
+		createBtn := ui.ButtonBase(c.Key("claude-settings-instance-create")).
+			Height(28).Padding(0, 10).Radius(7).Center().
+			Background(p.Accent).
+			Disabled(props.busy || !props.hasControlBackend || (strings.TrimSpace(form.newInstanceName) == "" && strings.TrimSpace(form.newInstanceDir) == "")).
+			Label(tx.ClaudeAccountProfileCreateAction())
+		createBtn.Children(func() {
+			ui.Text(c, tx.ClaudeAccountProfileCreateAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+		})
+		createBtn.OnClick(createInstance)
+
+		cancelBtn := ui.ButtonBase(c.Key("claude-settings-instance-cancel")).
+			Height(28).Padding(0, 10).Radius(7).Center().
+			Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
+			Label(tx.ClaudeAccountProfileCancelAction())
+		cancelBtn.Children(func() {
+			ui.Text(c, tx.ClaudeAccountProfileCancelAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+		})
+		cancelBtn.OnClick(func() {
+			form.addingInstance = false
+			a.invalidateAllWindows()
+		})
+	})
+}
+
+func (a *app) renderClaudeAccountStatusRow(c *ui.Context, props claudeAccountSectionProps, st agentsvc.ClaudeStatus, loaded bool, query *claudeStatusQuery) {
+	p, tx := props.p, props.tx
+	t := c.Theme()
+	statusSummary := claudeAccountStatusSummary(tx, st, loaded)
+	settingsRow(c, p, tx.ClaudeAccountStatusTitle(), statusSummary, func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			if st.Installed && st.AuthStatus != agentsvc.ClaudeAuthStatusAuthenticated {
+				signBtn := ui.ButtonBase(c.Key("claude-settings-signin")).
+					Height(28).Padding(0, 10).Radius(7).Center().
+					Background(p.Accent).Disabled(props.busy || !props.hasControlBackend).
+					Label(tx.ClaudeBannerSignInAction())
+				signBtn.Children(func() {
+					ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+				})
+				signBtn.OnClick(func() {
+					a.runClaudeRPCForServer(props.previewSID, "provider.auth.login", map[string]any{"driver": agentsvc.EngineClaude}, 20*time.Second)
+				})
+			}
+			retryInitial := !loaded && query != nil && query.err != nil
+			if st.Installed || retryInitial {
+				refBtn := ui.ButtonBase(c.Key("claude-settings-refresh")).
+					Height(28).Padding(0, 10).Radius(7).Center().
+					Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
+					Disabled(props.busy || !props.hasControlBackend).
+					Label(tx.ClaudeAccountRefreshAction())
+				refBtn.Children(func() {
+					ui.Text(c, tx.ClaudeAccountRefreshAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+				})
+				refBtn.OnClick(func() {
+					if retryInitial {
+						a.refreshClaudeStatusForServerAsync(props.previewSID, true)
+						return
+					}
+					a.runClaudeRPCForServer(props.previewSID, "provider.refresh", map[string]any{"driver": agentsvc.EngineClaude, "refresh_models": true}, 25*time.Second)
+				})
+			}
+			if st.Installed && st.AuthStatus == agentsvc.ClaudeAuthStatusAuthenticated && st.CustomEndpoint == "" && (st.APIProvider == "" || st.APIProvider == "firstParty") {
+				outBtn := ui.ButtonBase(c.Key("claude-settings-signout")).
+					Height(28).Padding(0, 10).Radius(7).Center().
+					Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
+					Disabled(props.busy || !props.hasControlBackend).
+					Label(tx.ClaudeAccountSignOutAction())
+				outBtn.Children(func() {
+					ui.Text(c, tx.ClaudeAccountSignOutAction()).FontSize(12).FontWeight(500).TextColor(p.Danger).SingleLine()
+				})
+				outBtn.OnClick(func() {
+					a.runClaudeRPCForServer(props.previewSID, "provider.auth.logout", map[string]any{"driver": agentsvc.EngineClaude}, 20*time.Second)
+				})
+			}
+		})
+	})
+}
+
 func (a *app) claudeAccountMainSection(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	t := c.Theme()
 	previewSID := a.settingsPreviewServerID()
 	st, loaded, form, hasControlBackend, busy, query := a.syncClaudeSettingsForm(previewSID)
-	runTargetClaude := func(method string, payload any, timeout time.Duration, _ bool) {
-		a.runClaudeRPCForServer(previewSID, method, payload, timeout)
+	props := claudeAccountSectionProps{
+		p: p, tx: tx, previewSID: previewSID, form: form,
+		busy: busy, hasControlBackend: hasControlBackend,
 	}
-
-	instanceOpts := make([]selectOption, 0, max(1, len(st.Config.Instances)))
-	if len(st.Config.Instances) == 0 {
-		instanceOpts = append(instanceOpts, selectOption{
-			Value: agentsvc.DefaultClaudeInstanceID,
-			Label: tx.ClaudeAccountProfileDefaultName(),
-		})
-	} else {
-		for _, inst := range st.Config.Instances {
-			label := strings.TrimSpace(inst.Name)
-			if label == "" || (inst.ID == agentsvc.DefaultClaudeInstanceID && strings.EqualFold(label, "Default")) {
-				label = tx.ClaudeAccountProfileDefaultName()
-			}
-			instanceOpts = append(instanceOpts, selectOption{
-				Value: inst.ID,
-				Label: label,
-			})
-		}
-	}
+	instanceOpts := claudeInstanceSelectOptions(tx, st)
 	activeInstID := strings.TrimSpace(form.activeInstanceID)
 	if activeInstID == "" {
 		activeInstID = agentsvc.DefaultClaudeInstanceID
-	}
-
-	statusSummary := tx.ClaudeAccountStatusUnknown()
-	if st.Installed {
-		switch st.AuthStatus {
-		case agentsvc.ClaudeAuthStatusAuthenticated:
-			parts := []string{tx.ClaudeAccountStatusSignedIn()}
-			if st.Account.AccountLabel != "" {
-				parts = append(parts, st.Account.AccountLabel)
-			}
-			if st.PlanLabel != "" {
-				parts = append(parts, st.PlanLabel)
-			}
-			if st.APIProvider != "" && st.APIProvider != "firstParty" {
-				parts = append(parts, tx.ClaudeAccountProviderMetaFmt(st.APIProvider))
-			}
-			if st.CustomEndpoint != "" {
-				parts = append(parts, tx.ClaudeAccountEndpointMetaFmt(st.CustomEndpoint))
-			}
-			if st.TokenSource != "" && st.TokenSource != "none" {
-				parts = append(parts, tx.ClaudeAccountTokenSourceMetaFmt(st.TokenSource))
-			}
-			if len(st.Models) > 0 {
-				parts = append(parts, tx.ClaudeAccountModelsFmt(strconv.Itoa(len(st.Models))))
-			}
-			statusSummary = strings.Join(parts, " · ")
-		case agentsvc.ClaudeAuthStatusUnauthenticated:
-			statusSummary = tx.ClaudeAccountStatusSignedOut()
-		}
-	} else if loaded {
-		statusSummary = tx.ClaudeStatusMissingBinary()
 	}
 
 	settingsHeading(c, p, tx.ClaudeAccountHeading())
@@ -368,10 +512,10 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p uiPalette, card ui.Color
 					MinWidth(160).Label(tx.ClaudeAccountProfileTitle()).
 					Disabled(busy || !hasControlBackend).
 					OnChange(func() {
-						runTargetClaude("provider.instances.select", map[string]any{
+						a.runClaudeRPCForServer(previewSID, "provider.instances.select", map[string]any{
 							"driver": agentsvc.EngineClaude,
 							"id":     form.activeInstanceID,
-						}, 25*time.Second, true)
+						}, 25*time.Second)
 					})
 				addBtn := ui.ButtonBase(c.Key("claude-settings-instance-add")).
 					Height(28).Padding(0, 10).Radius(7).Center().
@@ -395,123 +539,21 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p uiPalette, card ui.Color
 						ui.Text(c, tx.ClaudeAccountProfileRemoveAction()).FontSize(12).FontWeight(500).TextColor(p.Danger).SingleLine()
 					})
 					remBtn.OnClick(func() {
-						runTargetClaude("provider.instances.remove", map[string]any{
+						a.runClaudeRPCForServer(previewSID, "provider.instances.remove", map[string]any{
 							"driver": agentsvc.EngineClaude,
 							"id":     activeInstID,
-						}, 25*time.Second, false)
+						}, 25*time.Second)
 					})
 				}
 			})
 		})
 
 		if form.addingInstance {
-			settingsRule(c, p)
-			createInstance := func() {
-				name := strings.TrimSpace(form.newInstanceName)
-				dir := strings.TrimSpace(form.newInstanceDir)
-				if name == "" && dir == "" {
-					return
-				}
-				form.addingInstance = false
-				form.newInstanceName = ""
-				form.newInstanceDir = ""
-				runTargetClaude("provider.instances.upsert", map[string]any{
-					"driver": agentsvc.EngineClaude,
-					"instance": agentsvc.ClaudeAccountInstance{
-						Name:      name,
-						ConfigDir: dir,
-					},
-				}, 25*time.Second, true)
-			}
-			ui.Row(c).Padding(8, 0).Gap(6).AlignItems(ui.Center).Children(func() {
-				nameIn := ui.TextInputBase(c.Key("claude-settings-instance-new-name"), &form.newInstanceName).
-					Width(180).Height(28).Padding(0, 8).Radius(7).
-					FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
-					Background(p.SurfaceSubtle).Border(0.5, p.Border).
-					Placeholder(tx.ClaudeAccountProfileNamePlaceholder()).
-					Label(tx.ClaudeAccountProfileNamePlaceholder())
-				nameIn.OnSubmit(createInstance)
-
-				dirIn := ui.TextInputBase(c.Key("claude-settings-instance-new-dir"), &form.newInstanceDir).
-					Grow(1).MinWidth(160).Height(28).Padding(0, 8).Radius(7).
-					FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
-					Background(p.SurfaceSubtle).Border(0.5, p.Border).
-					Placeholder(tx.ClaudeAccountProfileDirPlaceholder()).
-					Label(tx.ClaudeAccountProfileDirPlaceholder())
-				dirIn.OnSubmit(createInstance)
-
-				createBtn := ui.ButtonBase(c.Key("claude-settings-instance-create")).
-					Height(28).Padding(0, 10).Radius(7).Center().
-					Background(p.Accent).
-					Disabled(busy || !hasControlBackend || (strings.TrimSpace(form.newInstanceName) == "" && strings.TrimSpace(form.newInstanceDir) == "")).
-					Label(tx.ClaudeAccountProfileCreateAction())
-				createBtn.Children(func() {
-					ui.Text(c, tx.ClaudeAccountProfileCreateAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-				})
-				createBtn.OnClick(createInstance)
-
-				cancelBtn := ui.ButtonBase(c.Key("claude-settings-instance-cancel")).
-					Height(28).Padding(0, 10).Radius(7).Center().
-					Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
-					Label(tx.ClaudeAccountProfileCancelAction())
-				cancelBtn.Children(func() {
-					ui.Text(c, tx.ClaudeAccountProfileCancelAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
-				})
-				cancelBtn.OnClick(func() {
-					form.addingInstance = false
-					a.invalidateAllWindows()
-				})
-			})
+			a.renderClaudeAddInstanceRow(c, props)
 		}
 
 		settingsRule(c, p)
-		settingsRow(c, p, tx.ClaudeAccountStatusTitle(), statusSummary, func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				if st.Installed && st.AuthStatus != agentsvc.ClaudeAuthStatusAuthenticated {
-					signBtn := ui.ButtonBase(c.Key("claude-settings-signin")).
-						Height(28).Padding(0, 10).Radius(7).Center().
-						Background(p.Accent).Disabled(busy || !hasControlBackend).
-						Label(tx.ClaudeBannerSignInAction())
-					signBtn.Children(func() {
-						ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-					})
-					signBtn.OnClick(func() {
-						runTargetClaude("provider.auth.login", map[string]any{"driver": agentsvc.EngineClaude}, 20*time.Second, false)
-					})
-				}
-				retryInitial := !loaded && query != nil && query.err != nil
-				if st.Installed || retryInitial {
-					refBtn := ui.ButtonBase(c.Key("claude-settings-refresh")).
-						Height(28).Padding(0, 10).Radius(7).Center().
-						Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
-						Disabled(busy || !hasControlBackend).
-						Label(tx.ClaudeAccountRefreshAction())
-					refBtn.Children(func() {
-						ui.Text(c, tx.ClaudeAccountRefreshAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
-					})
-					refBtn.OnClick(func() {
-						if retryInitial {
-							a.refreshClaudeStatusForServerAsync(previewSID, true)
-							return
-						}
-						runTargetClaude("provider.refresh", map[string]any{"driver": agentsvc.EngineClaude, "refresh_models": true}, 25*time.Second, true)
-					})
-				}
-				if st.Installed && st.AuthStatus == agentsvc.ClaudeAuthStatusAuthenticated && st.CustomEndpoint == "" && (st.APIProvider == "" || st.APIProvider == "firstParty") {
-					outBtn := ui.ButtonBase(c.Key("claude-settings-signout")).
-						Height(28).Padding(0, 10).Radius(7).Center().
-						Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
-						Disabled(busy || !hasControlBackend).
-						Label(tx.ClaudeAccountSignOutAction())
-					outBtn.Children(func() {
-						ui.Text(c, tx.ClaudeAccountSignOutAction()).FontSize(12).FontWeight(500).TextColor(p.Danger).SingleLine()
-					})
-					outBtn.OnClick(func() {
-						runTargetClaude("provider.auth.logout", map[string]any{"driver": agentsvc.EngineClaude}, 20*time.Second, false)
-					})
-				}
-			})
-		})
+		a.renderClaudeAccountStatusRow(c, props, st, loaded, query)
 
 		if msg := strings.TrimSpace(st.VersionUpgradeMessage); msg != "" {
 			settingsRule(c, p)

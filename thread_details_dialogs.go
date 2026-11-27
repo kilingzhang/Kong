@@ -181,9 +181,278 @@ func (a *app) renderThreadDetailsModals(c *ui.Context, args threadDetailsCtrlArg
 	}
 }
 
+func (a *app) saveThreadDetailsScript(args threadDetailsCtrlArgs, isEdit bool) {
+	tx, blk, pv, proj := args.tx, args.blk, args.pv, args.proj
+	if pv.wsGitA.wsScriptBusy {
+		return
+	}
+	name := strings.TrimSpace(pv.wsGitA.wsScriptName)
+	cmd := strings.TrimSpace(pv.wsGitA.wsScriptCmd)
+	if name == "" || cmd == "" {
+		pv.wsGitA.wsScriptErr = tx.WorkspaceScriptValidationErr()
+		return
+	}
+	icon := agentsvc.NormalizeProjectScriptIcon(pv.tdMenusB.tdScriptIcon)
+	next := append([]agentsvc.ProjectScript(nil), proj.Scripts...)
+	if isEdit {
+		replaced := false
+		for i := range next {
+			if next[i].ID == pv.wsGitA.wsScriptEditID {
+				next[i].Name = name
+				next[i].Command = cmd
+				next[i].Icon = icon
+				next[i].RunOnWorktreeCreate = pv.tdMenusB.tdScriptRunOnWorktreeCreate
+				next[i].Async = pv.tdMenusB.tdScriptRunOnWorktreeCreate && pv.tdMenusB.tdScriptAsync
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			next = append(next, agentsvc.ProjectScript{
+				ID:                  pv.wsGitA.wsScriptEditID,
+				Name:                name,
+				Command:             cmd,
+				Icon:                icon,
+				RunOnWorktreeCreate: pv.tdMenusB.tdScriptRunOnWorktreeCreate,
+				Async:               pv.tdMenusB.tdScriptRunOnWorktreeCreate && pv.tdMenusB.tdScriptAsync,
+			})
+		}
+	} else {
+		next = append(next, agentsvc.ProjectScript{
+			Name:                name,
+			Command:             cmd,
+			Icon:                icon,
+			RunOnWorktreeCreate: pv.tdMenusB.tdScriptRunOnWorktreeCreate,
+			Async:               pv.tdMenusB.tdScriptRunOnWorktreeCreate && pv.tdMenusB.tdScriptAsync,
+		})
+	}
+	pv.wsGitA.wsScriptBusy = true
+	pv.wsGitA.wsScriptErr = ""
+	a.agentSetProjectScripts(proj.ID, next, func(err error) {
+		cur := a.agent.panes[blk.ID]
+		if cur == nil {
+			return
+		}
+		cur.wsGitA.wsScriptBusy = false
+		if err != nil {
+			cur.wsGitA.wsScriptErr = err.Error()
+		} else {
+			cur.wsGitA.wsScriptErr = ""
+			cur.tdMenusB.tdScriptModalOpen = false
+			cur.tdMenusB.tdScriptDeleteConfirm = false
+		}
+		a.invalidateAllWindows()
+	})
+}
+
+func renderThreadDetailsScriptIconPicker(c *ui.Context, args threadDetailsCtrlArgs) {
+	p, tones, surf, tx, blk, pv := args.p, args.tones, args.surf, args.tx, args.blk, args.pv
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, tx.TdScriptIconLabel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
+		iconChoices := []struct {
+			id    string
+			label string
+		}{
+			{"play", tx.TdScriptIconPlay()},
+			{"test", tx.TdScriptIconTest()},
+			{"lint", tx.TdScriptIconLint()},
+			{"configure", tx.TdScriptIconConfigure()},
+			{"build", tx.TdScriptIconBuild()},
+			{"debug", tx.TdScriptIconDebug()},
+		}
+		curIcon := agentsvc.NormalizeProjectScriptIcon(pv.tdMenusB.tdScriptIcon)
+		ui.Row(c).FillWidth().Gap(6).Children(func() {
+			for _, ch := range iconChoices {
+				choice := ch
+				sel := curIcon == choice.id
+				icBtn := ui.ButtonBase(c.Key("td-scr-icon-"+blk.ID+"-"+choice.id)).
+					Size(34, 34).Radius(8).Center().Label(choice.label).Tooltip(choice.label).AccessSelected(sel)
+				if sel {
+					icBtn.Background(p.AccentContainer).Border(1, p.Accent)
+				} else if icBtn.Hovered() {
+					icBtn.Background(surf.RowHover).Border(0.5, surf.PopoverBorder)
+				} else {
+					icBtn.Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder.Alpha(0.6))
+				}
+				fg := tones.Secondary
+				if sel {
+					fg = p.Accent
+				}
+				icBtn.Children(func() {
+					projectScriptIconRef(choice.id).standardView(c, fg)
+				})
+				icBtn.OnClick(func() {
+					pv.tdMenusB.tdScriptIcon = choice.id
+				})
+			}
+		})
+	})
+}
+
+func (a *app) renderThreadDetailsScriptFields(c *ui.Context, args threadDetailsCtrlArgs, saveScript func()) {
+	t, p, tones, surf, tx, blk, pv := args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.pv
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, tx.WorkspaceScriptNameLabel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
+		nameBox := ui.Row(c.Key("ws-script-name-box-"+blk.ID)).FillWidth().Padding(7, 10).Radius(8).AlignItems(ui.Center)
+		agentTrayFieldSurface(nameBox, t.Dark, p, tones, false, false)
+		nameBox.Children(func() {
+			in := ui.TextInputBase(c.Key("ws-script-name-in-"+blk.ID), &pv.wsGitA.wsScriptName).FillWidth().MinWidth(0).
+				FontSize(13).TextColor(p.Text).Placeholder(tx.WorkspaceScriptNamePlaceholder()).
+				PlaceholderColor(tones.Tertiary).Label(tx.WorkspaceScriptNameLabel())
+			if in.Focused() {
+				nameBox.Border(1, surf.ComposerFocusEdge)
+			}
+			in.OnSubmit(saveScript)
+		})
+	})
+
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, tx.WorkspaceScriptCommandLabel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
+		cmdBox := ui.Row(c.Key("ws-script-cmd-box-"+blk.ID)).FillWidth().Padding(7, 10).Radius(8).AlignItems(ui.Center)
+		agentTrayFieldSurface(cmdBox, t.Dark, p, tones, false, false)
+		cmdBox.Children(func() {
+			in := ui.TextInputBase(c.Key("ws-script-cmd-in-"+blk.ID), &pv.wsGitA.wsScriptCmd).FillWidth().MinWidth(0).
+				Font(a.monoFontFamily()).FontSize(12.5).TextColor(p.Text).
+				Placeholder(tx.WorkspaceScriptCommandPlaceholder()).PlaceholderColor(tones.Tertiary).
+				Label(tx.WorkspaceScriptCommandLabel())
+			if in.Focused() {
+				cmdBox.Border(1, surf.ComposerFocusEdge)
+			}
+			in.OnSubmit(saveScript)
+		})
+	})
+
+	// Worktree lifecycle script toggles
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		renderToggleRow := func(key, label string, checked bool, onToggle func()) {
+			row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(5, 8).Radius(7).Gap(8).
+				AlignItems(ui.Center).Label(label).AccessSelected(checked)
+			if row.Hovered() {
+				row.Background(surf.RowHover)
+			}
+			row.Children(func() {
+				ui.Text(c, label).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine()
+				trackCol := surf.SegmentTrackBg
+				if checked {
+					trackCol = p.Accent
+				}
+				ui.Box(c).Size(28, 16).Radius(8).Background(trackCol).Padding(2).AlignItems(ui.Center).Children(func() {
+					knob := ui.Box(c).Size(12, 12).Radius(6).Background(ui.RGB(255, 255, 255))
+					if checked {
+						knob.Margin(0, 0, 0, 12)
+					}
+				})
+			})
+			row.OnClick(onToggle)
+		}
+		renderToggleRow("ws-script-wt-create-"+blk.ID, tx.WtScriptRunOnCreate(), pv.tdMenusB.tdScriptRunOnWorktreeCreate, func() {
+			pv.tdMenusB.tdScriptRunOnWorktreeCreate = !pv.tdMenusB.tdScriptRunOnWorktreeCreate
+			if !pv.tdMenusB.tdScriptRunOnWorktreeCreate {
+				pv.tdMenusB.tdScriptAsync = false
+			}
+		})
+		if pv.tdMenusB.tdScriptRunOnWorktreeCreate {
+			renderToggleRow("ws-script-wt-async-"+blk.ID, tx.WtScriptRunAsync(), pv.tdMenusB.tdScriptAsync, func() {
+				pv.tdMenusB.tdScriptAsync = !pv.tdMenusB.tdScriptAsync
+			})
+		}
+	})
+
+	if pv.wsGitA.wsScriptErr != "" {
+		ui.Row(c).FillWidth().Padding(6, 8).Radius(8).Gap(6).AlignItems(ui.Center).
+			Background(p.DangerContainer.Alpha(0.75)).Children(func() {
+			statusErrorIcon.standardView(c, p.Danger).Shrink(0)
+			ui.Text(c, displayHomeText(pv.wsGitA.wsScriptErr)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+		})
+	}
+}
+
+func (a *app) renderThreadDetailsScriptFooter(c *ui.Context, args threadDetailsCtrlArgs, isEdit, disableMotion bool, saveScript func()) {
+	t, p, tones, surf, tx, blk, pv, proj := args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.proj
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		if isEdit {
+			delLbl := tx.WorkspaceDeleteScript()
+			if pv.tdMenusB.tdScriptDeleteConfirm {
+				delLbl = tx.TdScriptDeleteConfirm(pv.wsGitA.wsScriptName)
+			}
+			delBtn := agentReqActionButton(c, agentReqButtonOpts{
+				Palette: p, Tones: tones, Surface: surf,
+				Key: "ws-script-del-" + blk.ID, Label: delLbl,
+				Danger: true, Disabled: pv.wsGitA.wsScriptBusy, DisableMotion: disableMotion,
+				OnClick: func() {
+					if pv.wsGitA.wsScriptBusy {
+						return
+					}
+					if !pv.tdMenusB.tdScriptDeleteConfirm {
+						pv.tdMenusB.tdScriptDeleteConfirm = true
+						return
+					}
+					next := make([]agentsvc.ProjectScript, 0, len(proj.Scripts))
+					for _, sc := range proj.Scripts {
+						if sc.ID != pv.wsGitA.wsScriptEditID {
+							next = append(next, sc)
+						}
+					}
+					pv.wsGitA.wsScriptBusy = true
+					pv.wsGitA.wsScriptErr = ""
+					a.agentSetProjectScripts(proj.ID, next, func(err error) {
+						cur := a.agent.panes[blk.ID]
+						if cur == nil {
+							return
+						}
+						cur.wsGitA.wsScriptBusy = false
+						if err != nil {
+							cur.wsGitA.wsScriptErr = err.Error()
+						} else {
+							cur.tdMenusB.tdScriptModalOpen = false
+							cur.tdMenusB.tdScriptDeleteConfirm = false
+						}
+						a.invalidateAllWindows()
+					})
+				},
+			})
+			delBtn.Children(func() {
+				wsTrashIcon.standardView(c, p.Danger)
+				if pv.tdMenusB.tdScriptDeleteConfirm {
+					ui.Text(c, delLbl).FontSize(11.5).FontWeight(500).TextColor(p.Danger).SingleLine().MaxWidth(150).Ellipsis("…")
+				}
+			})
+		}
+		ui.Box(c).Grow(1)
+		cancelBtn := agentReqGhostButton(c, agentReqButtonOpts{
+			Palette: p, Surface: surf,
+			Key: "ws-script-cancel-" + blk.ID, Label: tx.AgentReqCancel(),
+			Disabled: pv.wsGitA.wsScriptBusy, DisableMotion: disableMotion,
+			OnClick: func() {
+				pv.wsGitA.wsScriptErr = ""
+				pv.tdMenusB.tdScriptModalOpen = false
+				pv.tdMenusB.tdScriptDeleteConfirm = false
+			},
+		})
+		cancelBtn.Children(func() {
+			ui.Text(c, tx.AgentReqCancel()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+		})
+		canSave := strings.TrimSpace(pv.wsGitA.wsScriptName) != "" && strings.TrimSpace(pv.wsGitA.wsScriptCmd) != "" && !pv.wsGitA.wsScriptBusy
+		saveLbl := tx.ServerRelaySave()
+		if isEdit {
+			saveLbl = tx.TdScriptSave()
+		}
+		saveBtn := agentReqActionButton(c, agentReqButtonOpts{
+			Palette: p, Tones: tones, Surface: surf,
+			Key: "ws-script-save-" + blk.ID, Label: saveLbl,
+			Primary: true, Disabled: !canSave, DisableMotion: disableMotion, OnClick: saveScript,
+		})
+		saveBtn.Children(func() {
+			if pv.wsGitA.wsScriptBusy {
+				renderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
+			}
+			ui.Text(c, saveLbl).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+		})
+	})
+}
+
 func (a *app) renderThreadDetailsScriptModal(c *ui.Context, args threadDetailsCtrlArgs) {
-	t, p, tones, surf, tx, blk, pv, proj :=
-		args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.proj
+	p, tones, surf, tx, blk, pv := args.p, args.tones, args.surf, args.tx, args.blk, args.pv
 	disableMotion := a.agentMotionDisabled(c)
 	isEdit := pv.wsGitA.wsScriptEditID != ""
 	title := tx.WorkspaceAddProjectScript()
@@ -200,66 +469,7 @@ func (a *app) renderThreadDetailsScriptModal(c *ui.Context, args threadDetailsCt
 	})
 
 	saveScript := func() {
-		if pv.wsGitA.wsScriptBusy {
-			return
-		}
-		name := strings.TrimSpace(pv.wsGitA.wsScriptName)
-		cmd := strings.TrimSpace(pv.wsGitA.wsScriptCmd)
-		if name == "" || cmd == "" {
-			pv.wsGitA.wsScriptErr = tx.WorkspaceScriptValidationErr()
-			return
-		}
-		icon := agentsvc.NormalizeProjectScriptIcon(pv.tdMenusB.tdScriptIcon)
-		next := append([]agentsvc.ProjectScript(nil), proj.Scripts...)
-		if isEdit {
-			replaced := false
-			for i := range next {
-				if next[i].ID == pv.wsGitA.wsScriptEditID {
-					next[i].Name = name
-					next[i].Command = cmd
-					next[i].Icon = icon
-					next[i].RunOnWorktreeCreate = pv.tdMenusB.tdScriptRunOnWorktreeCreate
-					next[i].Async = pv.tdMenusB.tdScriptRunOnWorktreeCreate && pv.tdMenusB.tdScriptAsync
-					replaced = true
-					break
-				}
-			}
-			if !replaced {
-				next = append(next, agentsvc.ProjectScript{
-					ID:                  pv.wsGitA.wsScriptEditID,
-					Name:                name,
-					Command:             cmd,
-					Icon:                icon,
-					RunOnWorktreeCreate: pv.tdMenusB.tdScriptRunOnWorktreeCreate,
-					Async:               pv.tdMenusB.tdScriptRunOnWorktreeCreate && pv.tdMenusB.tdScriptAsync,
-				})
-			}
-		} else {
-			next = append(next, agentsvc.ProjectScript{
-				Name:                name,
-				Command:             cmd,
-				Icon:                icon,
-				RunOnWorktreeCreate: pv.tdMenusB.tdScriptRunOnWorktreeCreate,
-				Async:               pv.tdMenusB.tdScriptRunOnWorktreeCreate && pv.tdMenusB.tdScriptAsync,
-			})
-		}
-		pv.wsGitA.wsScriptBusy = true
-		pv.wsGitA.wsScriptErr = ""
-		a.agentSetProjectScripts(proj.ID, next, func(err error) {
-			cur := a.agent.panes[blk.ID]
-			if cur == nil {
-				return
-			}
-			cur.wsGitA.wsScriptBusy = false
-			if err != nil {
-				cur.wsGitA.wsScriptErr = err.Error()
-			} else {
-				cur.wsGitA.wsScriptErr = ""
-				cur.tdMenusB.tdScriptModalOpen = false
-				cur.tdMenusB.tdScriptDeleteConfirm = false
-			}
-			a.invalidateAllWindows()
-		})
+		a.saveThreadDetailsScript(args, isEdit)
 	}
 
 	ui.DialogBase(c.Key("td-script-modal-bg-"+blk.ID), &pv.tdMenusB.tdScriptModalOpen, func(backdrop, panel ui.Element) {
@@ -268,7 +478,7 @@ func (a *app) renderThreadDetailsScriptModal(c *ui.Context, args threadDetailsCt
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 388)
 		panel.Column().Gap(12).Background(surf.PopoverBg).
 			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.32)).Clip().Label(title)
-		a.styleAdaptiveDialogPanel(c, panel, sheet, surf.PopoverBorder, 16, 18, 18, 18)
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: surf.PopoverBorder, desktopRadius: 16, topPad: 18, horizPad: 18, bottomPad: 18})
 		dismissScript := func() {
 			if !pv.wsGitA.wsScriptBusy {
 				pv.tdMenusB.tdScriptModalOpen = false
@@ -276,7 +486,7 @@ func (a *app) renderThreadDetailsScriptModal(c *ui.Context, args threadDetailsCt
 				pv.wsGitA.wsScriptErr = ""
 			}
 		}
-		if a.bindAdaptiveSheetGesture(c, "td-script-modal-"+blk.ID, sheet, &pv.tdMenusB.tdScriptModalOpen, dismissScript, backdrop, panel, scrimAlpha, surf.PopoverBorder) {
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "td-script-modal-" + blk.ID, sheet: sheet, open: &pv.tdMenusB.tdScriptModalOpen, onDismiss: dismissScript, baseAlpha: scrimAlpha, borderColor: surf.PopoverBorder}) {
 			return
 		}
 		panel.Children(func() {
@@ -301,202 +511,9 @@ func (a *app) renderThreadDetailsScriptModal(c *ui.Context, args threadDetailsCt
 					})
 
 					// 6-Icon Picker (play, test, lint, configure, build, debug)
-					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tx.TdScriptIconLabel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
-						iconChoices := []struct {
-							id    string
-							label string
-						}{
-							{"play", tx.TdScriptIconPlay()},
-							{"test", tx.TdScriptIconTest()},
-							{"lint", tx.TdScriptIconLint()},
-							{"configure", tx.TdScriptIconConfigure()},
-							{"build", tx.TdScriptIconBuild()},
-							{"debug", tx.TdScriptIconDebug()},
-						}
-						curIcon := agentsvc.NormalizeProjectScriptIcon(pv.tdMenusB.tdScriptIcon)
-						ui.Row(c).FillWidth().Gap(6).Children(func() {
-							for _, ch := range iconChoices {
-								choice := ch
-								sel := curIcon == choice.id
-								icBtn := ui.ButtonBase(c.Key("td-scr-icon-"+blk.ID+"-"+choice.id)).
-									Size(34, 34).Radius(8).Center().Label(choice.label).Tooltip(choice.label).AccessSelected(sel)
-								if sel {
-									icBtn.Background(p.AccentContainer).Border(1, p.Accent)
-								} else if icBtn.Hovered() {
-									icBtn.Background(surf.RowHover).Border(0.5, surf.PopoverBorder)
-								} else {
-									icBtn.Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder.Alpha(0.6))
-								}
-								fg := tones.Secondary
-								if sel {
-									fg = p.Accent
-								}
-								icBtn.Children(func() {
-									projectScriptIconRef(choice.id).standardView(c, fg)
-								})
-								icBtn.OnClick(func() {
-									pv.tdMenusB.tdScriptIcon = choice.id
-								})
-							}
-						})
-					})
-
-					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tx.WorkspaceScriptNameLabel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
-						nameBox := ui.Row(c.Key("ws-script-name-box-"+blk.ID)).FillWidth().Padding(7, 10).Radius(8).AlignItems(ui.Center)
-						agentTrayFieldSurface(nameBox, t.Dark, p, tones, false, false)
-						nameBox.Children(func() {
-							in := ui.TextInputBase(c.Key("ws-script-name-in-"+blk.ID), &pv.wsGitA.wsScriptName).FillWidth().MinWidth(0).
-								FontSize(13).TextColor(p.Text).Placeholder(tx.WorkspaceScriptNamePlaceholder()).
-								PlaceholderColor(tones.Tertiary).Label(tx.WorkspaceScriptNameLabel())
-							if in.Focused() {
-								nameBox.Border(1, surf.ComposerFocusEdge)
-							}
-							in.OnSubmit(saveScript)
-						})
-					})
-
-					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tx.WorkspaceScriptCommandLabel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
-						cmdBox := ui.Row(c.Key("ws-script-cmd-box-"+blk.ID)).FillWidth().Padding(7, 10).Radius(8).AlignItems(ui.Center)
-						agentTrayFieldSurface(cmdBox, t.Dark, p, tones, false, false)
-						cmdBox.Children(func() {
-							in := ui.TextInputBase(c.Key("ws-script-cmd-in-"+blk.ID), &pv.wsGitA.wsScriptCmd).FillWidth().MinWidth(0).
-								Font(a.monoFontFamily()).FontSize(12.5).TextColor(p.Text).
-								Placeholder(tx.WorkspaceScriptCommandPlaceholder()).PlaceholderColor(tones.Tertiary).
-								Label(tx.WorkspaceScriptCommandLabel())
-							if in.Focused() {
-								cmdBox.Border(1, surf.ComposerFocusEdge)
-							}
-							in.OnSubmit(saveScript)
-						})
-					})
-
-					// Worktree lifecycle script toggles
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
-						renderToggleRow := func(key, label string, checked bool, onToggle func()) {
-							row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(5, 8).Radius(7).Gap(8).
-								AlignItems(ui.Center).Label(label).AccessSelected(checked)
-							if row.Hovered() {
-								row.Background(surf.RowHover)
-							}
-							row.Children(func() {
-								ui.Text(c, label).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine()
-								trackCol := surf.SegmentTrackBg
-								if checked {
-									trackCol = p.Accent
-								}
-								ui.Box(c).Size(28, 16).Radius(8).Background(trackCol).Padding(2).AlignItems(ui.Center).Children(func() {
-									knob := ui.Box(c).Size(12, 12).Radius(6).Background(ui.RGB(255, 255, 255))
-									if checked {
-										knob.Margin(0, 0, 0, 12)
-									}
-								})
-							})
-							row.OnClick(onToggle)
-						}
-						renderToggleRow("ws-script-wt-create-"+blk.ID, tx.WtScriptRunOnCreate(), pv.tdMenusB.tdScriptRunOnWorktreeCreate, func() {
-							pv.tdMenusB.tdScriptRunOnWorktreeCreate = !pv.tdMenusB.tdScriptRunOnWorktreeCreate
-							if !pv.tdMenusB.tdScriptRunOnWorktreeCreate {
-								pv.tdMenusB.tdScriptAsync = false
-							}
-						})
-						if pv.tdMenusB.tdScriptRunOnWorktreeCreate {
-							renderToggleRow("ws-script-wt-async-"+blk.ID, tx.WtScriptRunAsync(), pv.tdMenusB.tdScriptAsync, func() {
-								pv.tdMenusB.tdScriptAsync = !pv.tdMenusB.tdScriptAsync
-							})
-						}
-					})
-
-					if pv.wsGitA.wsScriptErr != "" {
-						ui.Row(c).FillWidth().Padding(6, 8).Radius(8).Gap(6).AlignItems(ui.Center).
-							Background(p.DangerContainer.Alpha(0.75)).Children(func() {
-							statusErrorIcon.standardView(c, p.Danger).Shrink(0)
-							ui.Text(c, displayHomeText(pv.wsGitA.wsScriptErr)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
-						})
-					}
-
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						if isEdit {
-							delLbl := tx.WorkspaceDeleteScript()
-							if pv.tdMenusB.tdScriptDeleteConfirm {
-								delLbl = tx.TdScriptDeleteConfirm(pv.wsGitA.wsScriptName)
-							}
-							delBtn := agentReqActionButton(c, agentReqButtonOpts{
-								Palette: p, Tones: tones, Surface: surf,
-								Key: "ws-script-del-" + blk.ID, Label: delLbl,
-								Danger: true, Disabled: pv.wsGitA.wsScriptBusy, DisableMotion: disableMotion,
-								OnClick: func() {
-									if pv.wsGitA.wsScriptBusy {
-										return
-									}
-									if !pv.tdMenusB.tdScriptDeleteConfirm {
-										pv.tdMenusB.tdScriptDeleteConfirm = true
-										return
-									}
-									next := make([]agentsvc.ProjectScript, 0, len(proj.Scripts))
-									for _, sc := range proj.Scripts {
-										if sc.ID != pv.wsGitA.wsScriptEditID {
-											next = append(next, sc)
-										}
-									}
-									pv.wsGitA.wsScriptBusy = true
-									pv.wsGitA.wsScriptErr = ""
-									a.agentSetProjectScripts(proj.ID, next, func(err error) {
-										cur := a.agent.panes[blk.ID]
-										if cur == nil {
-											return
-										}
-										cur.wsGitA.wsScriptBusy = false
-										if err != nil {
-											cur.wsGitA.wsScriptErr = err.Error()
-										} else {
-											cur.tdMenusB.tdScriptModalOpen = false
-											cur.tdMenusB.tdScriptDeleteConfirm = false
-										}
-										a.invalidateAllWindows()
-									})
-								},
-							})
-							delBtn.Children(func() {
-								wsTrashIcon.standardView(c, p.Danger)
-								if pv.tdMenusB.tdScriptDeleteConfirm {
-									ui.Text(c, delLbl).FontSize(11.5).FontWeight(500).TextColor(p.Danger).SingleLine().MaxWidth(150).Ellipsis("…")
-								}
-							})
-						}
-						ui.Box(c).Grow(1)
-						cancelBtn := agentReqGhostButton(c, agentReqButtonOpts{
-							Palette: p, Surface: surf,
-							Key: "ws-script-cancel-" + blk.ID, Label: tx.AgentReqCancel(),
-							Disabled: pv.wsGitA.wsScriptBusy, DisableMotion: disableMotion,
-							OnClick: func() {
-								pv.wsGitA.wsScriptErr = ""
-								pv.tdMenusB.tdScriptModalOpen = false
-								pv.tdMenusB.tdScriptDeleteConfirm = false
-							},
-						})
-						cancelBtn.Children(func() {
-							ui.Text(c, tx.AgentReqCancel()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-						})
-						canSave := strings.TrimSpace(pv.wsGitA.wsScriptName) != "" && strings.TrimSpace(pv.wsGitA.wsScriptCmd) != "" && !pv.wsGitA.wsScriptBusy
-						saveLbl := tx.ServerRelaySave()
-						if isEdit {
-							saveLbl = tx.TdScriptSave()
-						}
-						saveBtn := agentReqActionButton(c, agentReqButtonOpts{
-							Palette: p, Tones: tones, Surface: surf,
-							Key: "ws-script-save-" + blk.ID, Label: saveLbl,
-							Primary: true, Disabled: !canSave, DisableMotion: disableMotion, OnClick: saveScript,
-						})
-						saveBtn.Children(func() {
-							if pv.wsGitA.wsScriptBusy {
-								renderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
-							}
-							ui.Text(c, saveLbl).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-						})
-					})
+					renderThreadDetailsScriptIconPicker(c, args)
+					a.renderThreadDetailsScriptFields(c, args, saveScript)
+					a.renderThreadDetailsScriptFooter(c, args, isEdit, disableMotion, saveScript)
 				})
 			}
 			if sheet {
@@ -543,14 +560,14 @@ func (a *app) renderThreadDetailsCommitModal(c *ui.Context, args threadDetailsCo
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 432)
 		panel.Column().Gap(12).Background(surf.PopoverBg).
 			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.32)).Clip().Label(dialogTitle)
-		a.styleAdaptiveDialogPanel(c, panel, sheet, surf.PopoverBorder, 16, 18, 18, 18)
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: surf.PopoverBorder, desktopRadius: 16, topPad: 18, horizPad: 18, bottomPad: 18})
 		dismissCommit := func() {
 			if !pv.wsGitB.wsGitBusy {
 				pv.tdLayout.tdCommitDialogOpen = false
 				pv.wsGitB.wsGitErr = ""
 			}
 		}
-		if a.bindAdaptiveSheetGesture(c, "td-commit-modal-"+blk.ID, sheet, &pv.tdLayout.tdCommitDialogOpen, dismissCommit, backdrop, panel, scrimAlpha, surf.PopoverBorder) {
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "td-commit-modal-" + blk.ID, sheet: sheet, open: &pv.tdLayout.tdCommitDialogOpen, onDismiss: dismissCommit, baseAlpha: scrimAlpha, borderColor: surf.PopoverBorder}) {
 			return
 		}
 		panel.Children(func() {

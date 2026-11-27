@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/archlint"
 )
 
 type verifyBuildRunner struct {
@@ -138,7 +140,7 @@ func (r *verifyBuildRunner) runGate0Boundary() ([]string, bool, GateStepStatus, 
 
 func (r *verifyBuildRunner) runGate1StaticAndTests(ctx context.Context, tc ResolvedToolchain, changedFiles []string) (GateStepStatus, error) {
 	cfg, repo := r.cfg, r.repo
-	// Gate 1: Static checks (mygo i18n check, generate, vet) & incremental tests.
+	// Gate 1: Static checks (mygo i18n check, generate, vet, archlint) & incremental tests.
 	r.emitProgress("gate1_static", 0.12, "mygo", "== Gate 1: i18n, generate & static checks ==")
 	t1 := time.Now()
 	mygoBin := ensureMygoBin(ctx, cfg.StateDir, repo, cfg.HelpersDir, tc, r.legacyEmit)
@@ -200,6 +202,16 @@ func (r *verifyBuildRunner) runGate1StaticAndTests(ctx context.Context, tc Resol
 			}
 			return GateStepStatus{}, fmt.Errorf("gate 1 (go vet): %w", err)
 		}
+	}
+
+	r.emitProgress("gate1_static", 0.35, "archlint", "")
+	archViols, archErr := archlint.CheckRepo(archlint.Options{RootDir: repo})
+	if archErr != nil {
+		return GateStepStatus{}, fmt.Errorf("gate 1 (archlint): %w", archErr)
+	}
+	if len(archViols) > 0 {
+		r.emitProgress("gate1_static", 0.35, "archlint", archlint.FormatViolations(archViols))
+		return GateStepStatus{}, fmt.Errorf("gate 1 (archlint): %d architectural violation(s)", len(archViols))
 	}
 
 	if !cfg.SkipGate1Test {

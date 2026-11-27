@@ -188,8 +188,8 @@ func (s *Service) handleChildTurnCompleted(sess Session, status protocol.TurnSta
 	}
 	s.emitParentSubagentSnapshot(sess)
 
-	if subStatus == SubagentStatusCompleted {
-		s.maybeWakeIdleParentForSubagent(sess, rawResult)
+	if subStatus == SubagentStatusCompleted || subStatus == SubagentStatusFailed {
+		s.maybeWakeIdleParentForSubagent(sess, subStatus, rawResult)
 	}
 }
 
@@ -322,6 +322,25 @@ func (s *Service) interruptSubagentChild(ctx context.Context, child Session) err
 	if !child.IsSubagent() {
 		return nil
 	}
+	if child.EffectiveEngine() == EngineClaude {
+		childSM := subMetaVal(child)
+		taskID := ""
+		if strings.HasPrefix(childSM.SubagentID, "claude:") {
+			taskID = strings.TrimSpace(strings.TrimPrefix(childSM.SubagentID, "claude:"))
+		} else if childSM.TaskType == "workflow_member" || strings.HasPrefix(childSM.SubagentID, "claude-wf-member:") {
+			if coord, _, ok := s.store.FindSessionAny(child.Lineage.ParentSessionID); ok && coord.ProviderSubagent != nil {
+				coordSubID := strings.TrimSpace(coord.ProviderSubagent.SubagentID)
+				if strings.HasPrefix(coordSubID, "claude:") {
+					taskID = strings.TrimSpace(strings.TrimPrefix(coordSubID, "claude:"))
+				}
+			}
+		}
+		if rootSess, ok := s.resolveRootParentSession(child); ok && rootSess.ID != "" && taskID != "" {
+			if err := s.StopClaudeTask(ctx, rootSess.ID, taskID); err == nil {
+				return nil
+			}
+		}
+	}
 	s.cancelPendingRequestsForSession(child.ID, "cancelled")
 	turnID, _ := s.activeOrRequestInterrupt(child.ID)
 	nowMs := time.Now().UnixMilli()
@@ -332,6 +351,7 @@ func (s *Service) interruptSubagentChild(ctx context.Context, child Session) err
 		ParentThreadID:  childSM.ParentThreadID,
 		ParentTurnID:    childSM.ParentTurn,
 		ThreadID:        childTID,
+		SubagentID:      childSM.SubagentID,
 		Status:          SubagentStatusInterrupted,
 		CompletedAtMs:   nowMs,
 	})
@@ -340,7 +360,30 @@ func (s *Service) interruptSubagentChild(ctx context.Context, child Session) err
 		childTID = child.ActiveNativeThreadID()
 		s.notifyIndexChanged(snap)
 	}
-	s.emitParentSubagentSnapshot(child)
+	if childTID != "" {
+		s.emitParentSubagentSnapshot(child)
+	} else if strings.HasPrefix(childSM.SubagentID, "claude:") && child.Lineage.ParentSessionID != "" {
+		tid := strings.TrimSpace(strings.TrimPrefix(childSM.SubagentID, "claude:"))
+		if tid != "" {
+			it := buildSubagentMetaAndItem(child, nil, "", "")
+			it.ID = "subagent:" + tid
+			if len(it.Subagents) > 0 {
+				it.Subagents[0].ThreadID = tid
+			}
+			s.persistUpdatedSubagentTurnItem(child.Lineage.ParentSessionID, childSM.ParentTurn, it)
+			s.emitEvent(SessionEvent{
+				Type:       "subagent_updated",
+				SessionID:  child.Lineage.ParentSessionID,
+				ThreadID:   childSM.ParentThreadID,
+				TurnID:     childSM.ParentTurn,
+				ItemID:     it.ID,
+				Status:     it.Status,
+				DurationMs: it.DurationMs,
+				Text:       it.Text,
+				Item:       &it,
+			})
+		}
+	}
 	if childTID == "" || turnID == "" {
 		return nil
 	}
@@ -357,7 +400,7 @@ func (s *Service) interruptSubagentChild(ctx context.Context, child Session) err
 	return err
 }
 
-func (s *Service) maybeWakeIdleParentForSubagent(childSess Session, rawResult string) {
+func (s *Service) maybeWakeIdleParentForSubagent(childSess Session, outcome, rawResult string) {
 	childTID := childSess.ActiveNativeThreadID()
 	if s.subagents.disableSubagentParentWake || !childSess.IsSubagent() || childTID == "" {
 		return
@@ -365,6 +408,9 @@ func (s *Service) maybeWakeIdleParentForSubagent(childSess Session, rawResult st
 	childSM := subMetaVal(childSess)
 	rootParent, ok := s.resolveRootParentSession(childSess)
 	if !ok || rootParent.ArchivedAt != nil {
+		return
+	}
+	if strings.TrimSpace(childSess.Lineage.ParentSessionID) != rootParent.ID {
 		return
 	}
 	if rootParent.Status == "interrupted" || rootParent.Status == "error" {
@@ -394,13 +440,21 @@ func (s *Service) maybeWakeIdleParentForSubagent(childSess Session, rawResult st
 	s.subagents.subagentMu.Unlock()
 
 	title := FormatSubagentDisplayTitle(childSM.AgentPath, childSM.Role, childSess.Title, childTID)
-	preview := CleanSubagentResultPreview(firstNonEmptyString(rawResult, childSM.Result), 1200)
-	if preview == "" {
-		preview = "Completed."
-	}
-	wakePrompt := fmt.Sprintf("Subagent %s completed while idle:\n\n%s\n\nReview this output and continue if further work is needed.", title, preview)
+	rawBody := firstNonEmptyString(rawResult, childSM.Result)
+	promptPreview := CleanSubagentResultPreview(rawBody, 1200)
+	wakePrompt := formatSubagentIdleWakePrompt(title, outcome, promptPreview)
 
-	go func(parentID, prompt string) {
+	var wakeMeta SubagentStateMeta
+	if built := buildSubagentMetaAndItem(childSess, nil, "", ""); len(built.Subagents) > 0 {
+		wakeMeta = built.Subagents[0]
+	}
+	wakeMeta.Title = title
+	wakeMeta.Status = firstNonEmptyString(outcome, wakeMeta.Status, SubagentStatusCompleted)
+	if resPreview := CleanSubagentResultPreview(rawBody, subagentPreviewMaxRunes); resPreview != "" {
+		wakeMeta.Result = resPreview
+	}
+
+	go func(parentID, prompt string, meta SubagentStateMeta) {
 		// Brief yield lets turn_completed bookkeeping finish settling before checking idle again.
 		time.Sleep(150 * time.Millisecond)
 		latest, _, ok := s.store.FindSession(parentID)
@@ -412,11 +466,14 @@ func (s *Service) maybeWakeIdleParentForSubagent(childSess Session, rawResult st
 		}
 		wakeCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, _ = s.EnqueueTurn(wakeCtx, StartTurnOptions{
-			SessionID: parentID,
-			Prompt:    prompt,
+		metaCopy := cloneWakeSubagentMeta(meta)
+		_, _, _ = s.StartTurnWithOptions(wakeCtx, parentID, prompt, TurnOptions{
+			RuntimeMode:     latest.RuntimeMode,
+			IsSchedulerTurn: true,
+			SkipTranslation: true,
+			subagentWake:    &metaCopy,
 		})
-	}(rootParent.ID, wakePrompt)
+	}(rootParent.ID, wakePrompt, wakeMeta)
 }
 
 func (s *Service) clearSubagentRuntimeForSession(sessionID string) {
@@ -430,6 +487,13 @@ func (s *Service) clearSubagentRuntimeForSession(sessionID string) {
 			delete(s.subagents.subagentEntries, tid)
 		}
 	}
+	prefix := sessionID + "\x00"
+	for k := range s.subagents.wakeAttrByTurn {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.subagents.wakeAttrByTurn, k)
+		}
+	}
+	delete(s.subagents.pendingWakes, sessionID)
 }
 
 // foldHydratedSubagentItems normalizes raw collabAgentToolCall and subAgentActivity
@@ -439,25 +503,66 @@ func (s *Service) foldHydratedSubagentItems(parentSess Session, rawTurns []proto
 	s.foldHydratedSubagentItemsWithRollout(parentSess, "", rawTurns, turns)
 }
 
+type foldedSubagentEntry struct {
+	slot   int
+	thread string
+	status string
+	model  string
+	effort string
+	path   string
+	prompt string
+	result string
+	start  int64
+	end    int64
+}
+
+type foldedSubagentTurnState struct {
+	parentTID          string
+	rolloutPath        string
+	spawnPromptsLoaded bool
+	byCallID           map[string]string
+	byAgentPath        map[string]string
+	byChild            map[string]*foldedSubagentEntry
+	slotOrder          []string
+	drop               map[int]bool
+}
+
+func (f *foldedSubagentTurnState) loadSpawnPrompts() {
+	if f.spawnPromptsLoaded || strings.TrimSpace(f.rolloutPath) == "" {
+		return
+	}
+	f.spawnPromptsLoaded = true
+	f.byCallID, f.byAgentPath = readRolloutParentSpawnPrompts(f.rolloutPath)
+}
+
+func (f *foldedSubagentTurnState) mergeChild(slot int, childTID string, apply func(e *foldedSubagentEntry)) bool {
+	tid := strings.TrimSpace(childTID)
+	if tid == "" || tid == f.parentTID {
+		return false
+	}
+	entry, exists := f.byChild[tid]
+	if !exists {
+		entry = &foldedSubagentEntry{slot: slot, thread: tid}
+		f.byChild[tid] = entry
+		f.slotOrder = append(f.slotOrder, tid)
+	}
+	apply(entry)
+	return !exists
+}
+
 func (s *Service) foldHydratedSubagentItemsWithRollout(parentSess Session, rolloutPath string, rawTurns []protocol.Turn, turns []HydrateTurn) {
 	if parentSess.IsSubagent() || len(turns) == 0 {
 		return
 	}
 	parentTID := parentSess.ActiveNativeThreadID()
-	var (
-		spawnPromptsLoaded bool
-		byCallID           map[string]string
-		byAgentPath        map[string]string
-		latestSnap         IndexSnapshot
-		indexChanged       bool
-	)
-	loadSpawnPrompts := func() {
-		if spawnPromptsLoaded || strings.TrimSpace(rolloutPath) == "" {
-			return
-		}
-		spawnPromptsLoaded = true
-		byCallID, byAgentPath = readRolloutParentSpawnPrompts(rolloutPath)
+	st := &foldedSubagentTurnState{
+		parentTID:   parentTID,
+		rolloutPath: rolloutPath,
 	}
+	var (
+		latestSnap   IndexSnapshot
+		indexChanged bool
+	)
 	for tIdx := range turns {
 		turn := &turns[tIdx]
 		rawByID := make(map[string]protocol.ThreadItem)
@@ -472,254 +577,233 @@ func (s *Service) foldHydratedSubagentItemsWithRollout(parentSess Session, rollo
 			}
 		}
 
-		type foldedEntry struct {
-			slot   int
-			thread string
-			status string
-			model  string
-			effort string
-			path   string
-			prompt string
-			result string
-			start  int64
-			end    int64
-		}
-		byChild := make(map[string]*foldedEntry)
-		var slotOrder []string
-		drop := make(map[int]bool)
+		st.byChild = make(map[string]*foldedSubagentEntry)
+		st.slotOrder = nil
+		st.drop = make(map[int]bool)
 
-		mergeChild := func(slot int, childTID string, apply func(f *foldedEntry)) bool {
-			tid := strings.TrimSpace(childTID)
-			if tid == "" || tid == parentTID {
-				return false
-			}
-			f, exists := byChild[tid]
-			if !exists {
-				f = &foldedEntry{slot: slot, thread: tid}
-				byChild[tid] = f
-				slotOrder = append(slotOrder, tid)
-			}
-			apply(f)
-			return !exists
-		}
-
-		for idx, it := range turn.Items {
-			raw := rawByID[it.ID]
-			switch r := raw.(type) {
-			case *protocol.SubAgentActivityThreadItem:
-				drop[idx] = true
-				if r == nil || r.Kind == protocol.SubAgentActivityKindInteracted || isRootAgentPath(r.AgentPath) {
-					continue
-				}
-				childTID := strings.TrimSpace(r.AgentThreadID)
-				if childTID == "" || childTID == parentTID {
-					continue
-				}
-				create := r.Kind == protocol.SubAgentActivityKindStarted
-				if !create && byChild[childTID] == nil {
-					if _, _, found := s.store.FindSessionByThreadIDAny(childTID); !found {
-						continue
-					}
-				}
-				loadSpawnPrompts()
-				actPrompt := firstNonEmptyString(byCallID[strings.TrimSpace(r.ID)], byAgentPath[strings.TrimSpace(r.AgentPath)])
-				mergeChild(idx, childTID, func(f *foldedEntry) {
-					f.path = firstNonEmptyString(strings.TrimSpace(r.AgentPath), f.path)
-					f.model = firstNonEmptyString(strings.TrimSpace(derefString(r.Model)), f.model)
-					f.prompt = firstNonEmptyString(actPrompt, f.prompt)
-					if r.ReasoningEffort != nil && f.effort == "" {
-						f.effort = string(*r.ReasoningEffort)
-					}
-					if sMs := derefInt64Ptr(r.StartedAtMs); sMs > 0 && (f.start == 0 || sMs < f.start) {
-						f.start = sMs
-					}
-					if eMs := derefInt64Ptr(r.CompletedAtMs); eMs > 0 && r.Kind != protocol.SubAgentActivityKindStarted {
-						f.end = eMs
-					}
-					switch r.Kind {
-					case protocol.SubAgentActivityKindStarted:
-						if f.status == "" {
-							f.status = SubagentStatusRunning
-						}
-					case protocol.SubAgentActivityKindCompleted:
-						if f.status == "" || !IsSubagentSettledStatus(f.status) {
-							f.status = SubagentStatusCompleted
-						}
-					case protocol.SubAgentActivityKindInterrupted:
-						f.status = SubagentStatusInterrupted
-					}
-				})
-
-			case *protocol.CollabAgentToolCallThreadItem:
-				drop[idx] = true
-				if r == nil {
-					continue
-				}
-				senderTID := firstNonEmptyString(strings.TrimSpace(r.SenderThreadId), parentTID)
-				childIDs := collectCollabChildIDs(r, senderTID, parentTID)
-				if len(childIDs) == 0 {
-					continue
-				}
-				isSpawn := r.Tool == protocol.CollabAgentToolSpawnAgent
-				for _, childTID := range childIDs {
-					if !isSpawn && byChild[childTID] == nil {
-						if _, _, found := s.store.FindSessionByThreadIDAny(childTID); !found {
-							continue
-						}
-					}
-					state, hasState := r.AgentsStates[childTID]
-					mergeChild(idx, childTID, func(f *foldedEntry) {
-						f.model = firstNonEmptyString(strings.TrimSpace(derefString(r.Model)), f.model)
-						if r.ReasoningEffort != nil && f.effort == "" {
-							f.effort = string(*r.ReasoningEffort)
-						}
-						f.prompt = firstNonEmptyString(strings.TrimSpace(derefString(r.Prompt)), f.prompt)
-						if sMs := derefInt64Ptr(r.StartedAtMs); sMs > 0 && (f.start == 0 || sMs < f.start) {
-							f.start = sMs
-						}
-						if hasState {
-							if mapped := mapCollabAgentStatusToSubagent(state.Status, f.status); mapped != "" {
-								if !IsSubagentSettledStatus(f.status) || IsSubagentSettledStatus(mapped) {
-									f.status = mapped
-								}
-							}
-							if state.Message != nil && strings.TrimSpace(*state.Message) != "" {
-								f.result = strings.TrimSpace(*state.Message)
-							}
-						} else if isSpawn && f.status == "" {
-							switch r.Status {
-							case protocol.CollabAgentToolCallStatusFailed:
-								f.status = SubagentStatusFailed
-							case protocol.CollabAgentToolCallStatusInterrupted:
-								f.status = SubagentStatusInterrupted
-							default:
-								f.status = SubagentStatusSpawning
-							}
-						}
-						if IsSubagentSettledStatus(f.status) {
-							if eMs := derefInt64Ptr(r.CompletedAtMs); eMs > 0 && f.end == 0 {
-								f.end = eMs
-							}
-						}
-					})
-				}
-
-			default:
-				if it.Kind == "subagent" && len(it.Subagents) > 0 && it.Subagents[0].ThreadID != "" {
-					childTID := it.Subagents[0].ThreadID
-					drop[idx] = true
-					mergeChild(idx, childTID, func(f *foldedEntry) {
-						f.path = firstNonEmptyString(it.Subagents[0].AgentPath, f.path)
-						f.model = firstNonEmptyString(it.Subagents[0].Model, f.model)
-						f.effort = firstNonEmptyString(it.Subagents[0].ReasoningEffort, f.effort)
-						f.prompt = firstNonEmptyString(it.Subagents[0].Message, f.prompt)
-						f.status = firstNonEmptyString(it.Status, f.status)
-						f.result = firstNonEmptyString(it.Subagents[0].Result, f.result)
-						if it.StartedAtMs > 0 && f.start == 0 {
-							f.start = it.StartedAtMs
-						}
-						if it.CompletedAtMs > 0 {
-							f.end = it.CompletedAtMs
-						}
-					})
-				}
-			}
-		}
-
-		if len(byChild) == 0 && len(drop) == 0 {
+		s.collectFoldedTurnSubagents(st, turn, rawByID)
+		if len(st.byChild) == 0 && len(st.drop) == 0 {
 			continue
 		}
-
-		insertAtSlot := make(map[int][]TurnItem)
-		for _, childTID := range slotOrder {
-			f := byChild[childTID]
-			s.registerChildThread(parentTID, childTID)
-			childSess, _, found := s.store.FindSessionByThreadIDAny(childTID)
-			childSM := subMetaVal(childSess)
-			cleanPrompt := cleanSubagentPromptText(f.prompt)
-			if (!found || f.path != "" || f.model != "" || cleanPrompt != "" || f.result != "") && parentSess.ID != "" {
-				status := f.status
-				if status == "" {
-					if IsSubagentSettledStatus(childSM.Status) {
-						status = childSM.Status
-					} else if turn.Status != "inProgress" && turn.Status != "running" {
-						status = SubagentStatusCompleted
-					} else {
-						status = SubagentStatusRunning
-					}
-				}
-				title := FormatSubagentDisplayTitle(f.path, childSM.Role, childSess.Title, childTID)
-				upserted, snap, changed, err := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
-					ParentSessionID: parentSess.ID,
-					ParentThreadID:  parentTID,
-					ParentTurnID:    turn.TurnID,
-					ThreadID:        childTID,
-					SubagentID:      "codex:" + childTID,
-					AgentPath:       f.path,
-					Title:           title,
-					Origin:          SubagentOriginProviderNative,
-					Status:          status,
-					Model:           f.model,
-					ReasoningEffort: f.effort,
-					Prompt:          cleanPrompt,
-					Result:          CleanSubagentResultPreview(f.result, subagentResultMaxChars),
-					StartedAtMs:     f.start,
-					CompletedAtMs:   f.end,
-				})
-				if err == nil {
-					childSess = upserted
-					if changed {
-						latestSnap = snap
-						indexChanged = true
-					}
-				}
-			}
-			if childSess.ActiveNativeThreadID() == "" {
-				childSess = Session{
-					Lineage: SessionLineage{Kind: LineageKindSubagent},
-					ProviderSubagent: &ProviderSubagentMeta{
-						Origin:     SubagentOriginProviderNative,
-						SubagentID: "codex:" + childTID,
-						AgentPath:  f.path,
-						Status:     firstNonEmptyString(f.status, SubagentStatusCompleted),
-						Prompt:     cleanPrompt,
-						Result:     f.result,
-					},
-					UserSelection: ExecutionProfile{
-						Driver:             DriverCodex,
-						ProviderInstanceID: "codex:default",
-						Model:              firstNonEmptyString(f.model, parentSess.UserSelection.Model),
-						Effort:             firstNonEmptyString(f.effort, parentSess.UserSelection.Effort),
-					},
-				}
-				childSess.BindProviderThread(DriverCodex, "codex:default", "", childTID, f.start)
-			}
-			item := buildSubagentMetaAndItem(childSess, nil, f.prompt, "")
-			if item.StartedAtMs == 0 && f.start > 0 {
-				item.StartedAtMs = f.start
-			}
-			if item.CompletedAtMs == 0 && f.end > 0 {
-				item.CompletedAtMs = f.end
-			}
-			if item.DurationMs == 0 && item.StartedAtMs > 0 && item.CompletedAtMs > item.StartedAtMs {
-				item.DurationMs = item.CompletedAtMs - item.StartedAtMs
-			}
-			insertAtSlot[f.slot] = append(insertAtSlot[f.slot], item)
-		}
-
-		rebuilt := make([]TurnItem, 0, len(turn.Items))
-		for idx, it := range turn.Items {
-			if inserted := insertAtSlot[idx]; len(inserted) > 0 {
-				rebuilt = append(rebuilt, inserted...)
-			}
-			if drop[idx] {
-				continue
-			}
-			rebuilt = append(rebuilt, it)
-		}
-		turn.Items = rebuilt
+		s.applyFoldedSubagentsToTurn(parentSess, turn, st, &latestSnap, &indexChanged)
 	}
 	if indexChanged {
 		s.notifyIndexChanged(latestSnap)
 	}
+}
+
+func (s *Service) collectFoldedTurnSubagents(st *foldedSubagentTurnState, turn *HydrateTurn, rawByID map[string]protocol.ThreadItem) {
+	for idx, it := range turn.Items {
+		raw := rawByID[it.ID]
+		switch r := raw.(type) {
+		case *protocol.SubAgentActivityThreadItem:
+			st.drop[idx] = true
+			if r == nil || r.Kind == protocol.SubAgentActivityKindInteracted || isRootAgentPath(r.AgentPath) {
+				continue
+			}
+			childTID := strings.TrimSpace(r.AgentThreadID)
+			if childTID == "" || childTID == st.parentTID {
+				continue
+			}
+			create := r.Kind == protocol.SubAgentActivityKindStarted
+			if !create && st.byChild[childTID] == nil {
+				if _, _, found := s.store.FindSessionByThreadIDAny(childTID); !found {
+					continue
+				}
+			}
+			st.loadSpawnPrompts()
+			actPrompt := firstNonEmptyString(st.byCallID[strings.TrimSpace(r.ID)], st.byAgentPath[strings.TrimSpace(r.AgentPath)])
+			st.mergeChild(idx, childTID, func(f *foldedSubagentEntry) {
+				f.path = firstNonEmptyString(strings.TrimSpace(r.AgentPath), f.path)
+				f.model = firstNonEmptyString(strings.TrimSpace(derefString(r.Model)), f.model)
+				f.prompt = firstNonEmptyString(actPrompt, f.prompt)
+				if r.ReasoningEffort != nil && f.effort == "" {
+					f.effort = string(*r.ReasoningEffort)
+				}
+				if sMs := derefInt64Ptr(r.StartedAtMs); sMs > 0 && (f.start == 0 || sMs < f.start) {
+					f.start = sMs
+				}
+				if eMs := derefInt64Ptr(r.CompletedAtMs); eMs > 0 && r.Kind != protocol.SubAgentActivityKindStarted {
+					f.end = eMs
+				}
+				switch r.Kind {
+				case protocol.SubAgentActivityKindStarted:
+					if f.status == "" {
+						f.status = SubagentStatusRunning
+					}
+				case protocol.SubAgentActivityKindCompleted:
+					if f.status == "" || !IsSubagentSettledStatus(f.status) {
+						f.status = SubagentStatusCompleted
+					}
+				case protocol.SubAgentActivityKindInterrupted:
+					f.status = SubagentStatusInterrupted
+				}
+			})
+
+		case *protocol.CollabAgentToolCallThreadItem:
+			st.drop[idx] = true
+			if r == nil {
+				continue
+			}
+			senderTID := firstNonEmptyString(strings.TrimSpace(r.SenderThreadId), st.parentTID)
+			childIDs := collectCollabChildIDs(r, senderTID, st.parentTID)
+			if len(childIDs) == 0 {
+				continue
+			}
+			isSpawn := r.Tool == protocol.CollabAgentToolSpawnAgent
+			for _, childTID := range childIDs {
+				if !isSpawn && st.byChild[childTID] == nil {
+					if _, _, found := s.store.FindSessionByThreadIDAny(childTID); !found {
+						continue
+					}
+				}
+				state, hasState := r.AgentsStates[childTID]
+				st.mergeChild(idx, childTID, func(f *foldedSubagentEntry) {
+					f.model = firstNonEmptyString(strings.TrimSpace(derefString(r.Model)), f.model)
+					if r.ReasoningEffort != nil && f.effort == "" {
+						f.effort = string(*r.ReasoningEffort)
+					}
+					f.prompt = firstNonEmptyString(strings.TrimSpace(derefString(r.Prompt)), f.prompt)
+					if sMs := derefInt64Ptr(r.StartedAtMs); sMs > 0 && (f.start == 0 || sMs < f.start) {
+						f.start = sMs
+					}
+					if hasState {
+						if mapped := mapCollabAgentStatusToSubagent(state.Status, f.status); mapped != "" {
+							if !IsSubagentSettledStatus(f.status) || IsSubagentSettledStatus(mapped) {
+								f.status = mapped
+							}
+						}
+						if state.Message != nil && strings.TrimSpace(*state.Message) != "" {
+							f.result = strings.TrimSpace(*state.Message)
+						}
+					} else if isSpawn && f.status == "" {
+						switch r.Status {
+						case protocol.CollabAgentToolCallStatusFailed:
+							f.status = SubagentStatusFailed
+						case protocol.CollabAgentToolCallStatusInterrupted:
+							f.status = SubagentStatusInterrupted
+						default:
+							f.status = SubagentStatusSpawning
+						}
+					}
+					if IsSubagentSettledStatus(f.status) {
+						if eMs := derefInt64Ptr(r.CompletedAtMs); eMs > 0 && f.end == 0 {
+							f.end = eMs
+						}
+					}
+				})
+			}
+
+		default:
+			if it.Kind == "subagent" && len(it.Subagents) > 0 && it.Subagents[0].ThreadID != "" {
+				childTID := it.Subagents[0].ThreadID
+				st.drop[idx] = true
+				st.mergeChild(idx, childTID, func(f *foldedSubagentEntry) {
+					f.path = firstNonEmptyString(it.Subagents[0].AgentPath, f.path)
+					f.model = firstNonEmptyString(it.Subagents[0].Model, f.model)
+					f.effort = firstNonEmptyString(it.Subagents[0].ReasoningEffort, f.effort)
+					f.prompt = firstNonEmptyString(it.Subagents[0].Message, f.prompt)
+					f.status = firstNonEmptyString(it.Status, f.status)
+					f.result = firstNonEmptyString(it.Subagents[0].Result, f.result)
+					if it.StartedAtMs > 0 && f.start == 0 {
+						f.start = it.StartedAtMs
+					}
+					if it.CompletedAtMs > 0 {
+						f.end = it.CompletedAtMs
+					}
+				})
+			}
+		}
+	}
+}
+
+func (s *Service) applyFoldedSubagentsToTurn(parentSess Session, turn *HydrateTurn, st *foldedSubagentTurnState, latestSnap *IndexSnapshot, indexChanged *bool) {
+	insertAtSlot := make(map[int][]TurnItem)
+	for _, childTID := range st.slotOrder {
+		f := st.byChild[childTID]
+		s.registerChildThread(st.parentTID, childTID)
+		childSess, _, found := s.store.FindSessionByThreadIDAny(childTID)
+		childSM := subMetaVal(childSess)
+		cleanPrompt := cleanSubagentPromptText(f.prompt)
+		if (!found || f.path != "" || f.model != "" || cleanPrompt != "" || f.result != "") && parentSess.ID != "" {
+			status := f.status
+			if status == "" {
+				if IsSubagentSettledStatus(childSM.Status) {
+					status = childSM.Status
+				} else if turn.Status != "inProgress" && turn.Status != "running" {
+					status = SubagentStatusCompleted
+				} else {
+					status = SubagentStatusRunning
+				}
+			}
+			title := FormatSubagentDisplayTitle(f.path, childSM.Role, childSess.Title, childTID)
+			upserted, snap, changed, err := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+				ParentSessionID: parentSess.ID,
+				ParentThreadID:  st.parentTID,
+				ParentTurnID:    turn.TurnID,
+				ThreadID:        childTID,
+				SubagentID:      "codex:" + childTID,
+				AgentPath:       f.path,
+				Title:           title,
+				Origin:          SubagentOriginProviderNative,
+				Status:          status,
+				Model:           f.model,
+				ReasoningEffort: f.effort,
+				Prompt:          cleanPrompt,
+				Result:          CleanSubagentResultPreview(f.result, subagentResultMaxChars),
+				StartedAtMs:     f.start,
+				CompletedAtMs:   f.end,
+			})
+			if err == nil {
+				childSess = upserted
+				if changed {
+					*latestSnap = snap
+					*indexChanged = true
+				}
+			}
+		}
+		if childSess.ActiveNativeThreadID() == "" {
+			childSess = Session{
+				Lineage: SessionLineage{Kind: LineageKindSubagent},
+				ProviderSubagent: &ProviderSubagentMeta{
+					Origin:     SubagentOriginProviderNative,
+					SubagentID: "codex:" + childTID,
+					AgentPath:  f.path,
+					Status:     firstNonEmptyString(f.status, SubagentStatusCompleted),
+					Prompt:     cleanPrompt,
+					Result:     f.result,
+				},
+				UserSelection: ExecutionProfile{
+					Driver:             DriverCodex,
+					ProviderInstanceID: "codex:default",
+					Model:              firstNonEmptyString(f.model, parentSess.UserSelection.Model),
+					Effort:             firstNonEmptyString(f.effort, parentSess.UserSelection.Effort),
+				},
+			}
+			childSess.BindProviderThread(DriverCodex, "codex:default", "", childTID, f.start)
+		}
+		item := buildSubagentMetaAndItem(childSess, nil, f.prompt, "")
+		if item.StartedAtMs == 0 && f.start > 0 {
+			item.StartedAtMs = f.start
+		}
+		if item.CompletedAtMs == 0 && f.end > 0 {
+			item.CompletedAtMs = f.end
+		}
+		if item.DurationMs == 0 && item.StartedAtMs > 0 && item.CompletedAtMs > item.StartedAtMs {
+			item.DurationMs = item.CompletedAtMs - item.StartedAtMs
+		}
+		insertAtSlot[f.slot] = append(insertAtSlot[f.slot], item)
+	}
+
+	rebuilt := make([]TurnItem, 0, len(turn.Items))
+	for idx, it := range turn.Items {
+		if inserted := insertAtSlot[idx]; len(inserted) > 0 {
+			rebuilt = append(rebuilt, inserted...)
+		}
+		if st.drop[idx] {
+			continue
+		}
+		rebuilt = append(rebuilt, it)
+	}
+	turn.Items = rebuilt
 }

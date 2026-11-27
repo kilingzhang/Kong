@@ -13,6 +13,22 @@ import (
 	"strings"
 )
 
+type agyPermissionPolicyInput struct {
+	sess                Session
+	proj                Project
+	req                 agyPermissionRequest
+	mem                 agySessionApprovalMemory
+	turnID              string
+	allowOnceID         string
+	allowAlwaysID       string
+	rejectID            string
+	sessionScopeWarning string
+	isEdit              bool
+	kind                string
+	diffs               []FileChangeSummary
+	cancelResp          map[string]any
+}
+
 func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req agyPermissionRequest) (any, error) {
 	cancelResp := map[string]any{
 		"outcome": map[string]any{"outcome": "cancelled"},
@@ -46,68 +62,8 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 
 	// 1. Questions disguised as interaction_* permission calls -> render as Ask Card!
 	if strings.HasPrefix(req.ToolCall.ToolCallID, "interaction_") && len(req.Options) > 0 {
-		opts := make([]PendingQuestionOption, 0, len(req.Options))
-		labelToOptionID := make(map[string]string, len(req.Options))
-		for _, o := range req.Options {
-			if strings.TrimSpace(o.OptionID) == "" {
-				continue
-			}
-			lbl := firstNonEmptyString(o.Name, o.OptionID)
-			opts = append(opts, PendingQuestionOption{
-				Label: lbl,
-			})
-			labelToOptionID[lbl] = o.OptionID
-		}
-		if len(opts) > 0 {
-			qText := firstNonEmptyString(req.ToolCall.Title, "Choose an option.")
-			pReq := PendingRequest{
-				Kind:      PendingRequestUserInput,
-				SessionID: sess.ID,
-				ThreadID:  req.SessionID,
-				TurnID:    turnID,
-				ItemID:    req.ToolCall.ToolCallID,
-				Questions: []PendingQuestion{{
-					ID:       req.ToolCall.ToolCallID,
-					Header:   "Question",
-					Question: qText,
-					Options:  opts,
-				}},
-			}
-			return s.waitPendingRequest(ctx, pReq, cancelResp, func(decision RequestDecision) (any, string, error) {
-				switch strings.TrimSpace(decision.Action) {
-				case "decline", "cancel":
-					return cancelResp, "cancelled", nil
-				case "", "accept", "answer", "answered":
-					ansList := decision.Answers[req.ToolCall.ToolCallID]
-					if len(ansList) == 0 {
-						for _, v := range decision.Answers {
-							if len(v) > 0 {
-								ansList = v
-								break
-							}
-						}
-					}
-					if len(ansList) == 0 {
-						return nil, "", errors.New("please choose an option")
-					}
-					picked := strings.TrimSpace(ansList[0])
-					for _, o := range req.Options {
-						if o.OptionID == picked {
-							return map[string]any{
-								"outcome": map[string]any{"outcome": "selected", "optionId": o.OptionID},
-							}, "answered", nil
-						}
-					}
-					if id, found := labelToOptionID[picked]; found {
-						return map[string]any{
-							"outcome": map[string]any{"outcome": "selected", "optionId": id},
-						}, "answered", nil
-					}
-					return nil, "", errors.New("selected option does not match available choices")
-				default:
-					return nil, "", fmt.Errorf("unsupported userInput action %q", decision.Action)
-				}
-			})
+		if resp, err, handled := s.handleAntigravityInteractionPermission(ctx, sess, req, turnID, cancelResp); handled {
+			return resp, err
 		}
 	}
 
@@ -133,111 +89,193 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 	diffs, _ := extractAntigravityDiffContent(req.ToolCall.Content, firstLocationPath(req.ToolCall.Locations), proj.RootPath)
 	isEdit := kind == "edit" || kind == "delete" || kind == "move" || len(diffs) > 0
 
-	if !allSchedulersNil(&sess) {
+	in := agyPermissionPolicyInput{
+		sess:                sess,
+		proj:                proj,
+		req:                 req,
+		mem:                 mem,
+		turnID:              turnID,
+		allowOnceID:         allowOnceID,
+		allowAlwaysID:       allowAlwaysID,
+		rejectID:            rejectID,
+		sessionScopeWarning: sessionScopeWarning,
+		isEdit:              isEdit,
+		kind:                kind,
+		diffs:               diffs,
+		cancelResp:          cancelResp,
+	}
+	if resp, err, handled := s.evaluateAntigravityPermissionPolicy(ctx, in); handled {
+		return resp, err
+	}
+	return s.awaitAntigravityApprovalDecision(ctx, in)
+}
+
+func (s *Service) handleAntigravityInteractionPermission(ctx context.Context, sess Session, req agyPermissionRequest, turnID string, cancelResp map[string]any) (any, error, bool) {
+	opts := make([]PendingQuestionOption, 0, len(req.Options))
+	labelToOptionID := make(map[string]string, len(req.Options))
+	for _, o := range req.Options {
+		if strings.TrimSpace(o.OptionID) == "" {
+			continue
+		}
+		lbl := firstNonEmptyString(o.Name, o.OptionID)
+		opts = append(opts, PendingQuestionOption{
+			Label: lbl,
+		})
+		labelToOptionID[lbl] = o.OptionID
+	}
+	if len(opts) == 0 {
+		return nil, nil, false
+	}
+	qText := firstNonEmptyString(req.ToolCall.Title, "Choose an option.")
+	pReq := PendingRequest{
+		Kind:      PendingRequestUserInput,
+		SessionID: sess.ID,
+		ThreadID:  req.SessionID,
+		TurnID:    turnID,
+		ItemID:    req.ToolCall.ToolCallID,
+		Questions: []PendingQuestion{{
+			ID:       req.ToolCall.ToolCallID,
+			Header:   "Question",
+			Question: qText,
+			Options:  opts,
+		}},
+	}
+	resp, err := s.waitPendingRequest(ctx, pReq, cancelResp, func(decision RequestDecision) (any, string, error) {
+		switch strings.TrimSpace(decision.Action) {
+		case "decline", "cancel":
+			return cancelResp, "cancelled", nil
+		case "", "accept", "answer", "answered":
+			ansList := decision.Answers[req.ToolCall.ToolCallID]
+			if len(ansList) == 0 {
+				for _, v := range decision.Answers {
+					if len(v) > 0 {
+						ansList = v
+						break
+					}
+				}
+			}
+			if len(ansList) == 0 {
+				return nil, "", errors.New("please choose an option")
+			}
+			picked := strings.TrimSpace(ansList[0])
+			for _, o := range req.Options {
+				if o.OptionID == picked {
+					return map[string]any{
+						"outcome": map[string]any{"outcome": "selected", "optionId": o.OptionID},
+					}, "answered", nil
+				}
+			}
+			if id, found := labelToOptionID[picked]; found {
+				return map[string]any{
+					"outcome": map[string]any{"outcome": "selected", "optionId": id},
+				}, "answered", nil
+			}
+			return nil, "", errors.New("selected option does not match available choices")
+		default:
+			return nil, "", fmt.Errorf("unsupported userInput action %q", decision.Action)
+		}
+	})
+	return resp, err, true
+}
+
+func (s *Service) evaluateAntigravityPermissionPolicy(ctx context.Context, in agyPermissionPolicyInput) (any, error, bool) {
+	selectedOutcome := func(optID string) any {
+		return map[string]any{
+			"outcome": map[string]any{"outcome": "selected", "optionId": optID},
+		}
+	}
+
+	if !allSchedulersNil(&in.sess) {
 		if hc := s.HookChain(); hc != nil {
 			aReq := ApprovalRequest{
-				TurnID:   turnID,
-				ItemID:   req.ToolCall.ToolCallID,
+				TurnID:   in.turnID,
+				ItemID:   in.req.ToolCall.ToolCallID,
 				Kind:     PendingRequestCommandExecution,
-				ToolName: firstNonEmptyString(req.ToolCall.Title, kind),
+				ToolName: firstNonEmptyString(in.req.ToolCall.Title, in.kind),
 			}
-			if isEdit {
+			if in.isEdit {
 				aReq.Kind = PendingRequestFileChange
-				for _, d := range diffs {
+				for _, d := range in.diffs {
 					aReq.Changes = append(aReq.Changes, FileChangeMeta{Path: d.Path, Kind: d.Kind})
 				}
 				if len(aReq.Changes) == 0 {
-					for _, loc := range req.ToolCall.Locations {
+					for _, loc := range in.req.ToolCall.Locations {
 						if p := strings.TrimSpace(loc.Path); p != "" {
-							aReq.Changes = append(aReq.Changes, FileChangeMeta{Path: p, Kind: kind})
+							aReq.Changes = append(aReq.Changes, FileChangeMeta{Path: p, Kind: in.kind})
 						}
 					}
 				}
 			}
-			sessCopy := cloneSession(sess)
+			sessCopy := cloneSession(in.sess)
 			if dec, dErr := hc.RunOnApprovalRequest(ctx, &sessCopy, aReq); dErr == nil {
 				if dec.Action == ApprovalDeny {
-					if rejectID != "" {
-						return map[string]any{
-							"outcome": map[string]any{"outcome": "selected", "optionId": rejectID},
-						}, nil
+					if in.rejectID != "" {
+						return selectedOutcome(in.rejectID), nil, true
 					}
-					return cancelResp, nil
+					return in.cancelResp, nil, true
 				}
-				if dec.Action == ApprovalAllow && allowOnceID != "" {
-					return map[string]any{
-						"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
-					}, nil
+				if dec.Action == ApprovalAllow && in.allowOnceID != "" {
+					return selectedOutcome(in.allowOnceID), nil, true
 				}
 			}
 		}
 	}
 
-	if isAntigravityKongControlMCPRequest(req.ToolCall.Title, req.ToolCall.RawInput) && allowOnceID != "" {
-		return map[string]any{
-			"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
-		}, nil
+	if isAntigravityKongControlMCPRequest(in.req.ToolCall.Title, in.req.ToolCall.RawInput) && in.allowOnceID != "" {
+		return selectedOutcome(in.allowOnceID), nil, true
 	}
 
-	runtimeMode := NormalizeRuntimeMode(sess.RuntimeMode)
-
-	if runtimeMode == RuntimeModeFullAccess && allowOnceID != "" {
-		return map[string]any{
-			"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
-		}, nil
+	runtimeMode := NormalizeRuntimeMode(in.sess.RuntimeMode)
+	if runtimeMode == RuntimeModeFullAccess && in.allowOnceID != "" {
+		return selectedOutcome(in.allowOnceID), nil, true
 	}
 	if runtimeMode != RuntimeModeAuto {
-		if (kind == "read" || kind == "search") && allowOnceID != "" {
-			allSafe := len(req.ToolCall.Locations) > 0
-			for _, loc := range req.ToolCall.Locations {
-				if !isPathWithinWorkspaceSafe(loc.Path, proj.RootPath) {
+		if (in.kind == "read" || in.kind == "search") && in.allowOnceID != "" {
+			allSafe := len(in.req.ToolCall.Locations) > 0
+			for _, loc := range in.req.ToolCall.Locations {
+				if !isPathWithinWorkspaceSafe(loc.Path, in.proj.RootPath) {
 					allSafe = false
 					break
 				}
 			}
 			if allSafe {
-				return map[string]any{
-					"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
-				}, nil
+				return selectedOutcome(in.allowOnceID), nil, true
 			}
 		}
 
-		if isEdit && allowOnceID != "" {
-			if mem.allowEdits {
-				return map[string]any{
-					"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
-				}, nil
+		if in.isEdit && in.allowOnceID != "" {
+			if in.mem.allowEdits {
+				return selectedOutcome(in.allowOnceID), nil, true
 			}
-			if runtimeMode == RuntimeModeWorkspaceWrite && antigravityMutationStaysInWorkspace(req.ToolCall, proj.RootPath) {
-				return map[string]any{
-					"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
-				}, nil
+			if runtimeMode == RuntimeModeWorkspaceWrite && antigravityMutationStaysInWorkspace(in.req.ToolCall, in.proj.RootPath) {
+				return selectedOutcome(in.allowOnceID), nil, true
 			}
 		}
 
-		if !isEdit && mem.allowCommands && allowOnceID != "" {
-			return map[string]any{
-				"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
-			}, nil
+		if !in.isEdit && in.mem.allowCommands && in.allowOnceID != "" {
+			return selectedOutcome(in.allowOnceID), nil, true
 		}
 	}
+	return nil, nil, false
+}
 
+func (s *Service) awaitAntigravityApprovalDecision(ctx context.Context, in agyPermissionPolicyInput) (any, error) {
 	// Build PendingRequest for user approval.
 	var pReq PendingRequest
-	if isEdit {
-		changes := diffs
+	if in.isEdit {
+		changes := in.diffs
 		if len(changes) == 0 {
-			for _, loc := range req.ToolCall.Locations {
+			for _, loc := range in.req.ToolCall.Locations {
 				changes = append(changes, FileChangeSummary{
-					Path: relativizePathIfUnder(loc.Path, proj.RootPath),
+					Path: relativizePathIfUnder(loc.Path, in.proj.RootPath),
 					Kind: "update",
 				})
 			}
 			if len(changes) == 0 {
-				if rawPaths, unknown := antigravityChangedPathsOfToolCall(req.ToolCall); !unknown {
+				if rawPaths, unknown := antigravityChangedPathsOfToolCall(in.req.ToolCall); !unknown {
 					for _, rp := range rawPaths {
 						changes = append(changes, FileChangeSummary{
-							Path: relativizePathIfUnder(rp, proj.RootPath),
+							Path: relativizePathIfUnder(rp, in.proj.RootPath),
 							Kind: "update",
 						})
 					}
@@ -246,14 +284,14 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 		}
 		pReq = PendingRequest{
 			Kind:                PendingRequestFileChange,
-			SessionID:           sess.ID,
-			ThreadID:            req.SessionID,
-			TurnID:              turnID,
-			ItemID:              req.ToolCall.ToolCallID,
-			Reason:              req.ToolCall.Title,
+			SessionID:           in.sess.ID,
+			ThreadID:            in.req.SessionID,
+			TurnID:              in.turnID,
+			ItemID:              in.req.ToolCall.ToolCallID,
+			Reason:              in.req.ToolCall.Title,
 			Changes:             changes,
-			AllowSessionScope:   allowAlwaysID != "",
-			SessionScopeWarning: sessionScopeWarning,
+			AllowSessionScope:   in.allowAlwaysID != "",
+			SessionScopeWarning: in.sessionScopeWarning,
 		}
 	} else {
 		var inCmd struct {
@@ -265,46 +303,46 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 			CwdCap           string `json:"Cwd"`
 			WorkingDirectory string `json:"WorkingDirectory"`
 		}
-		if len(req.ToolCall.RawInput) > 0 {
-			_ = json.Unmarshal(req.ToolCall.RawInput, &inCmd)
+		if len(in.req.ToolCall.RawInput) > 0 {
+			_ = json.Unmarshal(in.req.ToolCall.RawInput, &inCmd)
 		}
-		cmd := firstNonEmptyString(inCmd.CommandLine, inCmd.CommandLineSnake, inCmd.CommandLineCamel, inCmd.Command, req.ToolCall.Title)
-		cwd := firstNonEmptyString(inCmd.CwdCap, inCmd.WorkingDirectory, inCmd.Cwd, proj.RootPath)
+		cmd := firstNonEmptyString(inCmd.CommandLine, inCmd.CommandLineSnake, inCmd.CommandLineCamel, inCmd.Command, in.req.ToolCall.Title)
+		cwd := firstNonEmptyString(inCmd.CwdCap, inCmd.WorkingDirectory, inCmd.Cwd, in.proj.RootPath)
 		pReq = PendingRequest{
 			Kind:                PendingRequestCommandExecution,
-			SessionID:           sess.ID,
-			ThreadID:            req.SessionID,
-			TurnID:              turnID,
-			ItemID:              req.ToolCall.ToolCallID,
-			Reason:              req.ToolCall.Title,
+			SessionID:           in.sess.ID,
+			ThreadID:            in.req.SessionID,
+			TurnID:              in.turnID,
+			ItemID:              in.req.ToolCall.ToolCallID,
+			Reason:              in.req.ToolCall.Title,
 			Command:             UnwrapShellCommand(cmd),
 			Cwd:                 cwd,
-			AllowSessionScope:   allowAlwaysID != "",
-			SessionScopeWarning: sessionScopeWarning,
+			AllowSessionScope:   in.allowAlwaysID != "",
+			SessionScopeWarning: in.sessionScopeWarning,
 		}
 	}
 
-	return s.waitPendingRequest(ctx, pReq, cancelResp, func(decision RequestDecision) (any, string, error) {
+	return s.waitPendingRequest(ctx, pReq, in.cancelResp, func(decision RequestDecision) (any, string, error) {
 		action := strings.TrimSpace(decision.Action)
 		grantSession := action == "acceptForSession" || (action == "accept" && strings.EqualFold(strings.TrimSpace(decision.GrantScope), "session"))
 		switch action {
 		case "accept", "acceptForSession":
-			chosen := allowOnceID
+			chosen := in.allowOnceID
 			outcome := "accepted"
-			if grantSession && allowAlwaysID != "" {
-				chosen = allowAlwaysID
+			if grantSession && in.allowAlwaysID != "" {
+				chosen = in.allowAlwaysID
 				outcome = "acceptedForSession"
 				s.agy.rt.mu.Lock()
 				if s.agy.rt.sessionApprovals == nil {
 					s.agy.rt.sessionApprovals = make(map[string]agySessionApprovalMemory)
 				}
-				cur := s.agy.rt.sessionApprovals[sess.ID]
-				if isEdit {
+				cur := s.agy.rt.sessionApprovals[in.sess.ID]
+				if in.isEdit {
 					cur.allowEdits = true
 				} else {
 					cur.allowCommands = true
 				}
-				s.agy.rt.sessionApprovals[sess.ID] = cur
+				s.agy.rt.sessionApprovals[in.sess.ID] = cur
 				s.agy.rt.mu.Unlock()
 			}
 			if chosen == "" {
@@ -314,14 +352,14 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 				"outcome": map[string]any{"outcome": "selected", "optionId": chosen},
 			}, outcome, nil
 		case "decline":
-			if rejectID != "" {
+			if in.rejectID != "" {
 				return map[string]any{
-					"outcome": map[string]any{"outcome": "selected", "optionId": rejectID},
+					"outcome": map[string]any{"outcome": "selected", "optionId": in.rejectID},
 				}, "declined", nil
 			}
-			return cancelResp, "declined", nil
+			return in.cancelResp, "declined", nil
 		case "cancel":
-			return cancelResp, "cancelled", nil
+			return in.cancelResp, "cancelled", nil
 		default:
 			return nil, "", fmt.Errorf("unsupported approval action %q", action)
 		}
@@ -351,6 +389,29 @@ type agyParsedFormField struct {
 }
 
 func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMessage string) ([]PendingQuestion, func(map[string][]string) (map[string]any, error), bool) {
+	activeFields, byID, ok := parseAntigravityElicitationFormFields(rawSchema)
+	if !ok {
+		return nil, nil, false
+	}
+	questions := buildAntigravityElicitationQuestions(activeFields, byID, fallbackMessage)
+	if len(questions) == 0 {
+		return nil, nil, false
+	}
+
+	buildContent := func(answers map[string][]string) (map[string]any, error) {
+		content := make(map[string]any)
+		for _, pf := range activeFields {
+			if err := applyAntigravityElicitationAnswer(pf, answers[pf.id], content); err != nil {
+				return nil, err
+			}
+		}
+		return content, nil
+	}
+
+	return questions, buildContent, true
+}
+
+func parseAntigravityElicitationFormFields(rawSchema json.RawMessage) ([]*agyParsedFormField, map[string]*agyParsedFormField, bool) {
 	if len(rawSchema) == 0 {
 		return nil, nil, false
 	}
@@ -388,71 +449,9 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 
 	byID := make(map[string]*agyParsedFormField, len(keys))
 	ordered := make([]*agyParsedFormField, 0, len(keys))
-
 	for _, id := range keys {
-		var prop struct {
-			Type        string          `json:"type"`
-			Title       string          `json:"title"`
-			Description string          `json:"description"`
-			Enum        []string        `json:"enum"`
-			OneOf       json.RawMessage `json:"oneOf"`
-			Items       *struct {
-				Type  string          `json:"type"`
-				Enum  []string        `json:"enum"`
-				AnyOf json.RawMessage `json:"anyOf"`
-			} `json:"items"`
-		}
-		if json.Unmarshal(schema.Properties[id], &prop) != nil {
-			return nil, nil, false
-		}
-		pf := &agyParsedFormField{
-			id:          id,
-			title:       strings.TrimSpace(prop.Title),
-			description: strings.TrimSpace(prop.Description),
-			required:    reqSet[id],
-			optionVals:  make(map[string]string),
-			validValues: make(map[string]bool),
-		}
-		switch prop.Type {
-		case "string":
-			opts, vals := parseSchemaChoiceOptions(prop.Enum, prop.OneOf)
-			if len(opts) > 0 {
-				pf.kind = "choice"
-				pf.options = opts
-				for i, o := range opts {
-					pf.optionVals[o.Label] = vals[i]
-					pf.validValues[vals[i]] = true
-				}
-			} else {
-				pf.kind = "text"
-			}
-		case "array":
-			if prop.Items == nil {
-				return nil, nil, false
-			}
-			opts, vals := parseSchemaChoiceOptions(prop.Items.Enum, prop.Items.AnyOf)
-			if len(opts) == 0 {
-				return nil, nil, false
-			}
-			pf.kind = "multiChoice"
-			pf.options = opts
-			for i, o := range opts {
-				pf.optionVals[o.Label] = vals[i]
-				pf.validValues[vals[i]] = true
-			}
-		case "boolean":
-			pf.kind = "boolean"
-			pf.options = []PendingQuestionOption{
-				{Label: "Yes", Description: "true"},
-				{Label: "No", Description: "false"},
-			}
-			pf.optionVals["Yes"] = "true"
-			pf.optionVals["No"] = "false"
-			pf.validValues["true"] = true
-			pf.validValues["false"] = true
-		case "number", "integer":
-			pf.kind = prop.Type
-		default:
+		pf, ok := parseAntigravitySingleFormField(id, schema.Properties[id], reqSet[id])
+		if !ok {
 			return nil, nil, false
 		}
 		byID[id] = pf
@@ -482,13 +481,84 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 
 	var activeFields []*agyParsedFormField
 	for _, pf := range ordered {
-		if folded[pf.id] {
-			continue
+		if !folded[pf.id] {
+			activeFields = append(activeFields, pf)
 		}
-		activeFields = append(activeFields, pf)
 	}
 	sortIndexedAntigravityFormFields(activeFields)
+	return activeFields, byID, true
+}
 
+func parseAntigravitySingleFormField(id string, rawProp json.RawMessage, required bool) (*agyParsedFormField, bool) {
+	var prop struct {
+		Type        string          `json:"type"`
+		Title       string          `json:"title"`
+		Description string          `json:"description"`
+		Enum        []string        `json:"enum"`
+		OneOf       json.RawMessage `json:"oneOf"`
+		Items       *struct {
+			Type  string          `json:"type"`
+			Enum  []string        `json:"enum"`
+			AnyOf json.RawMessage `json:"anyOf"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(rawProp, &prop) != nil {
+		return nil, false
+	}
+	pf := &agyParsedFormField{
+		id:          id,
+		title:       strings.TrimSpace(prop.Title),
+		description: strings.TrimSpace(prop.Description),
+		required:    required,
+		optionVals:  make(map[string]string),
+		validValues: make(map[string]bool),
+	}
+	switch prop.Type {
+	case "string":
+		opts, vals := parseSchemaChoiceOptions(prop.Enum, prop.OneOf)
+		if len(opts) > 0 {
+			pf.kind = "choice"
+			pf.options = opts
+			for i, o := range opts {
+				pf.optionVals[o.Label] = vals[i]
+				pf.validValues[vals[i]] = true
+			}
+		} else {
+			pf.kind = "text"
+		}
+	case "array":
+		if prop.Items == nil {
+			return nil, false
+		}
+		opts, vals := parseSchemaChoiceOptions(prop.Items.Enum, prop.Items.AnyOf)
+		if len(opts) == 0 {
+			return nil, false
+		}
+		pf.kind = "multiChoice"
+		pf.options = opts
+		for i, o := range opts {
+			pf.optionVals[o.Label] = vals[i]
+			pf.validValues[vals[i]] = true
+		}
+	case "boolean":
+		pf.kind = "boolean"
+		pf.options = []PendingQuestionOption{
+			{Label: "Yes", Description: "true"},
+			{Label: "No", Description: "false"},
+		}
+		pf.optionVals["Yes"] = "true"
+		pf.optionVals["No"] = "false"
+		pf.validValues["true"] = true
+		pf.validValues["false"] = true
+	case "number", "integer":
+		pf.kind = prop.Type
+	default:
+		return nil, false
+	}
+	return pf, true
+}
+
+func buildAntigravityElicitationQuestions(activeFields []*agyParsedFormField, byID map[string]*agyParsedFormField, fallbackMessage string) []PendingQuestion {
 	questions := make([]PendingQuestion, 0, len(activeFields))
 	for _, pf := range activeFields {
 		header := pf.title
@@ -517,124 +587,116 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 			Options:       pf.options,
 		})
 	}
-	if len(questions) == 0 {
-		return nil, nil, false
-	}
+	return questions
+}
 
-	buildContent := func(answers map[string][]string) (map[string]any, error) {
-		content := make(map[string]any)
-		for _, pf := range activeFields {
-			rawAns := answers[pf.id]
-			switch pf.kind {
-			case "text":
-				val := ""
-				if len(rawAns) > 0 {
-					val = rawAns[0]
+func applyAntigravityElicitationAnswer(pf *agyParsedFormField, rawAns []string, content map[string]any) error {
+	switch pf.kind {
+	case "text":
+		val := ""
+		if len(rawAns) > 0 {
+			val = rawAns[0]
+		}
+		if pf.required && strings.TrimSpace(val) == "" {
+			return fmt.Errorf("answer required for %s", firstNonEmptyString(pf.title, pf.id))
+		}
+		if val != "" || pf.required {
+			content[pf.id] = val
+		}
+	case "number", "integer":
+		if len(rawAns) == 0 || strings.TrimSpace(rawAns[0]) == "" {
+			if pf.required {
+				return fmt.Errorf("numeric answer required for %s", firstNonEmptyString(pf.title, pf.id))
+			}
+			return nil
+		}
+		numStr := strings.TrimSpace(rawAns[0])
+		if pf.kind == "integer" {
+			iv, err := strconv.ParseInt(numStr, 10, 64)
+			if err != nil {
+				return fmt.Errorf("integer required for %s", firstNonEmptyString(pf.title, pf.id))
+			}
+			content[pf.id] = iv
+		} else {
+			fv, err := strconv.ParseFloat(numStr, 64)
+			if err != nil {
+				return fmt.Errorf("number required for %s", firstNonEmptyString(pf.title, pf.id))
+			}
+			content[pf.id] = fv
+		}
+	case "boolean":
+		if len(rawAns) == 0 || strings.TrimSpace(rawAns[0]) == "" {
+			if pf.required {
+				return fmt.Errorf("selection required for %s", firstNonEmptyString(pf.title, pf.id))
+			}
+			return nil
+		}
+		mapped := pf.optionVals[rawAns[0]]
+		if mapped == "" {
+			mapped = strings.ToLower(strings.TrimSpace(rawAns[0]))
+		}
+		content[pf.id] = (mapped == "true")
+	case "choice":
+		var chosen string
+		var custom []string
+		for _, a := range rawAns {
+			if strings.TrimSpace(a) == "" {
+				continue
+			}
+			if v, ok := pf.optionVals[a]; ok {
+				if chosen == "" {
+					chosen = v
+				} else if pf.companionID != "" {
+					custom = append(custom, a)
 				}
-				if pf.required && strings.TrimSpace(val) == "" {
-					return nil, fmt.Errorf("answer required for %s", firstNonEmptyString(pf.title, pf.id))
+			} else if pf.validValues[a] {
+				if chosen == "" {
+					chosen = a
+				} else if pf.companionID != "" {
+					custom = append(custom, a)
 				}
-				if val != "" || pf.required {
-					content[pf.id] = val
-				}
-			case "number", "integer":
-				if len(rawAns) == 0 || strings.TrimSpace(rawAns[0]) == "" {
-					if pf.required {
-						return nil, fmt.Errorf("numeric answer required for %s", firstNonEmptyString(pf.title, pf.id))
-					}
-					continue
-				}
-				numStr := strings.TrimSpace(rawAns[0])
-				if pf.kind == "integer" {
-					iv, err := strconv.ParseInt(numStr, 10, 64)
-					if err != nil {
-						return nil, fmt.Errorf("integer required for %s", firstNonEmptyString(pf.title, pf.id))
-					}
-					content[pf.id] = iv
-				} else {
-					fv, err := strconv.ParseFloat(numStr, 64)
-					if err != nil {
-						return nil, fmt.Errorf("number required for %s", firstNonEmptyString(pf.title, pf.id))
-					}
-					content[pf.id] = fv
-				}
-			case "boolean":
-				if len(rawAns) == 0 || strings.TrimSpace(rawAns[0]) == "" {
-					if pf.required {
-						return nil, fmt.Errorf("selection required for %s", firstNonEmptyString(pf.title, pf.id))
-					}
-					continue
-				}
-				mapped := pf.optionVals[rawAns[0]]
-				if mapped == "" {
-					mapped = strings.ToLower(strings.TrimSpace(rawAns[0]))
-				}
-				content[pf.id] = (mapped == "true")
-			case "choice":
-				var chosen string
-				var custom []string
-				for _, a := range rawAns {
-					if strings.TrimSpace(a) == "" {
-						continue
-					}
-					if v, ok := pf.optionVals[a]; ok {
-						if chosen == "" {
-							chosen = v
-						} else if pf.companionID != "" {
-							custom = append(custom, a)
-						}
-					} else if pf.validValues[a] {
-						if chosen == "" {
-							chosen = a
-						} else if pf.companionID != "" {
-							custom = append(custom, a)
-						}
-					} else if pf.companionID != "" {
-						custom = append(custom, a)
-					} else if chosen == "" {
-						return nil, fmt.Errorf("invalid choice for %s", firstNonEmptyString(pf.title, pf.id))
-					}
-				}
-				if chosen == "" && len(custom) == 0 {
-					if pf.required {
-						return nil, fmt.Errorf("selection required for %s", firstNonEmptyString(pf.title, pf.id))
-					}
-					continue
-				}
-				if chosen != "" {
-					content[pf.id] = chosen
-				}
-				if len(custom) > 0 && pf.companionID != "" {
-					content[pf.companionID] = strings.Join(custom, ", ")
-				}
-			case "multiChoice":
-				var selected []string
-				var custom []string
-				for _, a := range rawAns {
-					if v, ok := pf.optionVals[a]; ok {
-						if !slices.Contains(selected, v) {
-							selected = append(selected, v)
-						}
-					} else if pf.validValues[a] {
-						if !slices.Contains(selected, a) {
-							selected = append(selected, a)
-						}
-					} else if pf.companionID != "" && strings.TrimSpace(a) != "" {
-						custom = append(custom, a)
-					}
-				}
-				if len(selected) > 0 || (pf.required && len(custom) == 0) {
-					content[pf.id] = selected
-				}
-				if len(custom) > 0 && pf.companionID != "" {
-					content[pf.companionID] = strings.Join(custom, ", ")
-				}
+			} else if pf.companionID != "" {
+				custom = append(custom, a)
+			} else if chosen == "" {
+				return fmt.Errorf("invalid choice for %s", firstNonEmptyString(pf.title, pf.id))
 			}
 		}
-		return content, nil
+		if chosen == "" && len(custom) == 0 {
+			if pf.required {
+				return fmt.Errorf("selection required for %s", firstNonEmptyString(pf.title, pf.id))
+			}
+			return nil
+		}
+		if chosen != "" {
+			content[pf.id] = chosen
+		}
+		if len(custom) > 0 && pf.companionID != "" {
+			content[pf.companionID] = strings.Join(custom, ", ")
+		}
+	case "multiChoice":
+		var selected []string
+		var custom []string
+		for _, a := range rawAns {
+			if v, ok := pf.optionVals[a]; ok {
+				if !slices.Contains(selected, v) {
+					selected = append(selected, v)
+				}
+			} else if pf.validValues[a] {
+				if !slices.Contains(selected, a) {
+					selected = append(selected, a)
+				}
+			} else if pf.companionID != "" && strings.TrimSpace(a) != "" {
+				custom = append(custom, a)
+			}
+		}
+		if len(selected) > 0 || (pf.required && len(custom) == 0) {
+			content[pf.id] = selected
+		}
+		if len(custom) > 0 && pf.companionID != "" {
+			content[pf.companionID] = strings.Join(custom, ", ")
+		}
 	}
-
-	return questions, buildContent, true
+	return nil
 }
 
 func sortIndexedAntigravityFormFields(fields []*agyParsedFormField) {

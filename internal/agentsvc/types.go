@@ -358,22 +358,25 @@ func (sc *SideChatState) Clone() *SideChatState {
 
 // ProviderSubagentMeta holds structured metadata for provider-native or app-owned subagent sessions.
 type ProviderSubagentMeta struct {
-	Origin                 string `json:"origin,omitempty"` // "provider_native" | "app_owned"
-	Status                 string `json:"status,omitempty"`
-	SubagentID             string `json:"subagent_id,omitempty"`
-	AgentPath              string `json:"agent_path,omitempty"`
-	Role                   string `json:"role,omitempty"`
-	ParentThreadID         string `json:"parent_thread_id,omitempty"`
-	ParentTurn             string `json:"parent_turn_id,omitempty"`
-	Prompt                 string `json:"prompt,omitempty"`
-	Result                 string `json:"result,omitempty"`
-	StartedAt              *int64 `json:"started_at,omitempty"`
-	CompletedAt            *int64 `json:"completed_at,omitempty"`
-	WorktreePath           string `json:"worktree_path,omitempty"`
-	Branch                 string `json:"branch,omitempty"`
-	RemoteEnvironmentID    string `json:"remote_environment_id,omitempty"`
-	RemoteEnvironmentLabel string `json:"remote_environment_label,omitempty"`
-	RemoteThreadID         string `json:"remote_thread_id,omitempty"`
+	Origin                 string                `json:"origin,omitempty"` // "provider_native" | "app_owned"
+	Status                 string                `json:"status,omitempty"`
+	SubagentID             string                `json:"subagent_id,omitempty"`
+	TaskType               string                `json:"task_type,omitempty"`
+	AgentPath              string                `json:"agent_path,omitempty"`
+	Role                   string                `json:"role,omitempty"`
+	ParentThreadID         string                `json:"parent_thread_id,omitempty"`
+	ParentTurn             string                `json:"parent_turn_id,omitempty"`
+	Prompt                 string                `json:"prompt,omitempty"`
+	Result                 string                `json:"result,omitempty"`
+	StartedAt              *int64                `json:"started_at,omitempty"`
+	CompletedAt            *int64                `json:"completed_at,omitempty"`
+	WorktreePath           string                `json:"worktree_path,omitempty"`
+	Branch                 string                `json:"branch,omitempty"`
+	RemoteEnvironmentID    string                `json:"remote_environment_id,omitempty"`
+	RemoteEnvironmentLabel string                `json:"remote_environment_label,omitempty"`
+	RemoteThreadID         string                `json:"remote_thread_id,omitempty"`
+	WakeTurnID             string                `json:"wake_turn_id,omitempty"`
+	Workflow               *SubagentWorkflowMeta `json:"workflow,omitempty"`
 }
 
 // Clone returns a deep copy of ProviderSubagentMeta.
@@ -390,6 +393,7 @@ func (m *ProviderSubagentMeta) Clone() *ProviderSubagentMeta {
 		v := *m.CompletedAt
 		cp.CompletedAt = &v
 	}
+	cp.Workflow = m.Workflow.Clone()
 	return &cp
 }
 
@@ -571,7 +575,6 @@ type Session struct {
 	InterruptedByRestart         bool                    `json:"interrupted_by_restart,omitempty"`
 	AwaitingInput                bool                    `json:"awaiting_input,omitempty"`
 	HasUnread                    bool                    `json:"has_unread,omitempty"`
-	ManualUnreadAt               int64                   `json:"manual_unread_at,omitempty"`
 	LastUnreadKey                string                  `json:"last_unread_key,omitempty"`
 	AckedUnreadKey               string                  `json:"acked_unread_key,omitempty"`
 	MessageCount                 int                     `json:"message_count,omitempty"`
@@ -598,22 +601,16 @@ func (s Session) HasActiveWork() bool {
 	return s.Status == "running" || s.BackgroundTaskCount > 0 || s.BackgroundWakeupPending
 }
 
-// IsManuallyUnread reports whether the user explicitly marked this session unread.
-func (s Session) IsManuallyUnread() bool {
-	return s.HasUnread && s.ManualUnreadAt > 0
-}
-
-// ClearUnread clears automatic and manual unread markers and acknowledges LastUnreadKey.
+// ClearUnread clears unread state and acknowledges LastUnreadKey.
 func (s *Session) ClearUnread() bool {
 	nextAcked := s.AckedUnreadKey
 	if s.LastUnreadKey != "" {
 		nextAcked = s.LastUnreadKey
 	}
-	if !s.HasUnread && s.ManualUnreadAt == 0 && nextAcked == s.AckedUnreadKey {
+	if !s.HasUnread && nextAcked == s.AckedUnreadKey {
 		return false
 	}
 	s.HasUnread = false
-	s.ManualUnreadAt = 0
 	s.AckedUnreadKey = nextAcked
 	return true
 }

@@ -277,10 +277,12 @@ func collectLeafBlockIDs(n *SplitNode, out *[]string) {
 }
 
 func splitTreeLeaf(root *SplitNode, targetBlockID, newBlockID, direction, splitID, firstLeafID, secondLeafID string) (*SplitNode, bool) {
-	return splitTreeLeafWithPercent(root, targetBlockID, newBlockID, direction, splitID, firstLeafID, secondLeafID, 50)
+	return splitTreeLeafWithPercent(root, splitTreeLeafOpts{targetBlockID: targetBlockID, newBlockID: newBlockID, direction: direction, splitID: splitID, firstLeafID: firstLeafID, secondLeafID: secondLeafID, percent: 50})
 }
 
-func splitTreeLeafWithPercent(root *SplitNode, targetBlockID, newBlockID, direction, splitID, firstLeafID, secondLeafID string, percent float32) (*SplitNode, bool) {
+func splitTreeLeafWithPercent(root *SplitNode, opts splitTreeLeafOpts) (*SplitNode, bool) {
+	targetBlockID, newBlockID, direction, splitID, firstLeafID, secondLeafID, percent :=
+		opts.targetBlockID, opts.newBlockID, opts.direction, opts.splitID, opts.firstLeafID, opts.secondLeafID, opts.percent
 	if root == nil {
 		return nil, false
 	}
@@ -293,11 +295,11 @@ func splitTreeLeafWithPercent(root *SplitNode, targetBlockID, newBlockID, direct
 			Second:    &SplitNode{ID: secondLeafID, BlockID: newBlockID},
 		}, true
 	}
-	if next, ok := splitTreeLeafWithPercent(root.First, targetBlockID, newBlockID, direction, splitID, firstLeafID, secondLeafID, percent); ok {
+	if next, ok := splitTreeLeafWithPercent(root.First, opts); ok {
 		root.First = next
 		return root, true
 	}
-	if next, ok := splitTreeLeafWithPercent(root.Second, targetBlockID, newBlockID, direction, splitID, firstLeafID, secondLeafID, percent); ok {
+	if next, ok := splitTreeLeafWithPercent(root.Second, opts); ok {
 		root.Second = next
 		return root, true
 	}

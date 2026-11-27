@@ -55,7 +55,7 @@ func TestDevicePanelSetupWizardFlow(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := uiColors(false)
-		a.renderRightPanelBlock(c, c.Theme(), p, uiMetrics(false), rpBlk, false, 520, false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 520})
 	}, 520, 680)
 	tt.Frame()
 
@@ -144,7 +144,7 @@ func TestDevicePanelPickerGroupedAndWarnings(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := uiColors(false)
-		a.renderRightPanelBlock(c, c.Theme(), p, uiMetrics(false), rpBlk, false, 500, false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 500})
 	}, 500, 680)
 	tt.Frame()
 
@@ -221,7 +221,7 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := uiColors(false)
-		a.renderRightPanelBlock(c, c.Theme(), p, uiMetrics(false), rpBlk, false, 760, false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 760})
 		a.renderFloatingDeviceMiniPlayer(c, c.Theme(), p)
 	}, 760, 720)
 	tt.Frame()
@@ -424,7 +424,7 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := uiColors(false)
-		a.renderRightPanelBlock(c, c.Theme(), p, uiMetrics(false), rpBlk, false, 760, false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 760})
 	}, 760, 1200)
 	tt.Frame()
 

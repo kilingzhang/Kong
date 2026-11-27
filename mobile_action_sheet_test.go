@@ -86,8 +86,8 @@ func TestMobileSessionLongPressOpensUnifiedBottomActionSheet(t *testing.T) {
 	if _, stillOpen := tt.AccessByRole(ui.RoleDialog, sess.Title); stillOpen {
 		t.Fatal("expected bottom action sheet to dismiss after choosing Mark as Unread")
 	}
-	if updated, ok := a.agentFindSession(sess.ID); !ok || !updated.HasUnread || !updated.IsManuallyUnread() {
-		t.Fatalf("expected session %q to be manually unread after tapping %q, got %+v", sess.ID, tx.AgentMarkSessionUnread(), updated)
+	if updated, ok := a.agentFindSession(sess.ID); !ok || !updated.HasUnread {
+		t.Fatalf("expected session %q to be unread after tapping %q, got %+v", sess.ID, tx.AgentMarkSessionUnread(), updated)
 	}
 
 	// Re-open via long-press -> shows Mark as Read -> tap to clear unread.
@@ -106,7 +106,7 @@ func TestMobileSessionLongPressOpensUnifiedBottomActionSheet(t *testing.T) {
 	}
 	tt.ClickAt(readBtn.Bounds.X+readBtn.Bounds.W/2, readBtn.Bounds.Y+readBtn.Bounds.H/2)
 	advanceAndFrame(tt, 24*time.Millisecond, 24)
-	if updated, ok := a.agentFindSession(sess.ID); !ok || updated.HasUnread || updated.IsManuallyUnread() {
+	if updated, ok := a.agentFindSession(sess.ID); !ok || updated.HasUnread {
 		t.Fatalf("expected session %q unread cleared after tapping %q, got %+v", sess.ID, tx.AgentMarkSessionRead(), updated)
 	}
 

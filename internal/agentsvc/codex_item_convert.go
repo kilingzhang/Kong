@@ -109,6 +109,19 @@ func convertThreadItem(raw protocol.ThreadItem) (TurnItem, bool) {
 }
 
 func convertThreadItemWithLimits(raw protocol.ThreadItem, textCap, outputCap int) (TurnItem, bool) {
+	switch raw.(type) {
+	case *protocol.UserMessageThreadItem, *protocol.ReasoningThreadItem, *protocol.AgentMessageThreadItem, *protocol.PlanThreadItem:
+		return convertCodexTextualThreadItem(raw, textCap)
+	case *protocol.CommandExecutionThreadItem, *protocol.FileChangeThreadItem:
+		return convertCodexExecOrPatchThreadItem(raw, outputCap)
+	case *protocol.McpToolCallThreadItem, *protocol.DynamicToolCallThreadItem, *protocol.WebSearchThreadItem, *protocol.ImageViewThreadItem:
+		return convertCodexToolThreadItem(raw, outputCap)
+	default:
+		return convertCodexCollabOrMetaThreadItem(raw, outputCap)
+	}
+}
+
+func convertCodexTextualThreadItem(raw protocol.ThreadItem, textCap int) (TurnItem, bool) {
 	switch it := raw.(type) {
 	case *protocol.UserMessageThreadItem:
 		media, attachments, skills := userInputsMediaAndSkills(it.Content)
@@ -160,6 +173,25 @@ func convertThreadItemWithLimits(raw protocol.ThreadItem, textCap, outputCap int
 			Status:          "completed",
 			DetailTruncated: textCap > 0 && len(it.Text) > textCap,
 		}, true
+	case *protocol.PlanThreadItem:
+		return TurnItem{
+			ID:              it.ID,
+			Kind:            "plan",
+			Source:          "proposed",
+			Text:            truncateUTF8Bytes(it.Text, textCap),
+			StartedAtMs:     derefInt64Ptr(it.StartedAtMs),
+			CompletedAtMs:   derefInt64Ptr(it.CompletedAtMs),
+			DurationMs:      durationFromMsPtrs(it.StartedAtMs, it.CompletedAtMs),
+			Status:          "completed",
+			DetailTruncated: textCap > 0 && len(it.Text) > textCap,
+			HasDetail:       strings.TrimSpace(it.Text) != "",
+		}, true
+	}
+	return TurnItem{}, false
+}
+
+func convertCodexExecOrPatchThreadItem(raw protocol.ThreadItem, outputCap int) (TurnItem, bool) {
+	switch it := raw.(type) {
 	case *protocol.CommandExecutionThreadItem:
 		durMs := durationFromMsPtrs(it.StartedAtMs, it.CompletedAtMs)
 		if it.DurationMs != nil && *it.DurationMs > 0 {
@@ -219,19 +251,12 @@ func convertThreadItemWithLimits(raw protocol.ThreadItem, textCap, outputCap int
 			DetailTruncated: diffTrunc,
 			HasDetail:       hasDiff,
 		}, true
-	case *protocol.PlanThreadItem:
-		return TurnItem{
-			ID:              it.ID,
-			Kind:            "plan",
-			Source:          "proposed",
-			Text:            truncateUTF8Bytes(it.Text, textCap),
-			StartedAtMs:     derefInt64Ptr(it.StartedAtMs),
-			CompletedAtMs:   derefInt64Ptr(it.CompletedAtMs),
-			DurationMs:      durationFromMsPtrs(it.StartedAtMs, it.CompletedAtMs),
-			Status:          "completed",
-			DetailTruncated: textCap > 0 && len(it.Text) > textCap,
-			HasDetail:       strings.TrimSpace(it.Text) != "",
-		}, true
+	}
+	return TurnItem{}, false
+}
+
+func convertCodexToolThreadItem(raw protocol.ThreadItem, outputCap int) (TurnItem, bool) {
+	switch it := raw.(type) {
 	case *protocol.McpToolCallThreadItem:
 		durMs := durationFromMsPtrs(it.StartedAtMs, it.CompletedAtMs)
 		if it.DurationMs != nil && *it.DurationMs > 0 {
@@ -319,6 +344,12 @@ func convertThreadItemWithLimits(raw protocol.ThreadItem, textCap, outputCap int
 			Status:        "completed",
 			HasDetail:     strings.TrimSpace(it.Path) != "",
 		}, true
+	}
+	return TurnItem{}, false
+}
+
+func convertCodexCollabOrMetaThreadItem(raw protocol.ThreadItem, outputCap int) (TurnItem, bool) {
+	switch it := raw.(type) {
 	case *protocol.CollabAgentToolCallThreadItem:
 		prompt := ""
 		if it.Prompt != nil {

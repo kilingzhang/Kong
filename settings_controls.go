@@ -261,7 +261,7 @@ func settingsSelect(c *ui.Context, selected *string, options []selectOption) ui.
 			st.sheetOpen = sel.Open()
 		}
 		sheetKey := fmt.Sprintf("settings-select-sheet-%d", b.ID())
-		phonePopoverOrSheet(c, sheetKey, b, &st.sheetOpen, shownLabel, popupColor, t.Text.Alpha(.14), nil, func(_ ui.Element, _ bool) {
+		phonePopoverOrSheet(c, b, phonePopoverSheetOpts{key: sheetKey, open: &st.sheetOpen, title: shownLabel, sheetBg: popupColor, borderCol: t.Text.Alpha(.14)}, func(_ ui.Element, _ bool) {
 			ui.Scroll(c.Key("settings-select-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Role(ui.RoleListBox).Children(func() {
 					for _, opt := range options {

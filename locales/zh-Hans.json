@@ -1490,7 +1490,6 @@
   "archiveDeleteConfirmAction": "永久删除",
   "agentUnreadBadgeTooltip": "有未读更新",
   "agentUnreadErrorBadgeTooltip": "有未读报错",
-  "agentUnreadManualBadgeTooltip": "已标为未读",
   "agentReqDynamicToolTitle": "动态工具调用请求",
   "agentReqDynamicToolOutputPlaceholder": "工具返回文本（可选）…",
   "agentReqDynamicToolRunAllow": "返回结果",
@@ -2352,6 +2351,40 @@
   "agentSubagentBranchLabel": "分支",
   "agentSubagentWorktreeLabel": "工作树",
   "agentSubagentAttributionBadge": "子代理 · {title}",
+  "agentWorkflowLabel": "工作流",
+  "agentWorkflowStopHint": "停止该工作流",
+  "agentWorkflowOpenHint": "打开工作流详情",
+  "agentWorkflowMemberOpenHint": "打开成员记录",
+  "agentWorkflowProgressCount": "{done}/{total}",
+  "@agentWorkflowProgressCount": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "agentWorkflowScriptShow": "查看工作流脚本",
+  "agentWorkflowScriptHide": "收起工作流脚本",
+  "agentWorkflowScriptLabel": "工作流脚本",
+  "agentWorkflowMembersEmpty": "等待工作流成员启动",
+  "agentWorkflowUnphasedLabel": "成员",
+  "agentWorkflowStatusQueued": "排队中",
+  "agentWorkflowStatusRunning": "运行中",
+  "agentWorkflowStatusCompleted": "已完成",
+  "agentWorkflowStatusFailed": "失败",
+  "agentWorkflowStatusCancelled": "已停止",
+  "agentWorkflowToolCallsCount": "{count} 次工具",
+  "@agentWorkflowToolCallsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentWorkflowExpandHint": "展开或收起工作流成员",
   "kongCliTitle": "Kong CLI",
   "kongCliInstallAction": "安装",
   "kongCliRemoveAction": "移除",
@@ -2849,7 +2882,6 @@
   "sidebarClearFilterScope": "清除筛选（{scope}）",
   "sidebarUnreadFailure": "失败",
   "sidebarUnreadResult": "新结果",
-  "sidebarUnreadManual": "未读",
   "sidebarClearFilters": "清除筛选",
   "agentDropSessionHint": "松开以引用会话",
   "extCliStatusRemovingFmt": "正在卸载 {name}…",

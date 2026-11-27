@@ -1,3 +1,4 @@
+// Active spec: docs/specs/architecture-harness.md
 package archlint
 
 import (
@@ -100,7 +101,7 @@ const Orphan = 1
 `,
 	})
 
-	vs, err := CheckRepo(Options{RootDir: tmp, Baseline: NewEmptyBaseline()})
+	vs, err := CheckRepo(Options{RootDir: tmp})
 	if err != nil {
 		t.Fatalf("CheckRepo error: %v", err)
 	}
@@ -131,102 +132,92 @@ const Orphan = 1
 	}
 }
 
-func TestBaselineRatchetFreezesLegacyAndBlocksWorsening(t *testing.T) {
+func TestStructuralDirectivesCannotBypassInvariants(t *testing.T) {
 	tmp := t.TempDir()
+	var longBody strings.Builder
+	longBody.WriteString("//archlint:allow ARCH-SIZE pretend big func is fine\n")
+	longBody.WriteString("func tooLongFunc() {\n")
+	for i := 0; i < 185; i++ {
+		longBody.WriteString("\t_ = 1\n")
+	}
+	longBody.WriteString("}\n")
+
 	writeFiles(t, tmp, map[string]string{
+		"go.mod": "module kong\n\ngo 1.24\n",
 		"main.go": `package main
 
-type legacyPane struct {
-	b1, b2, b3, b4, b5, b6, b7, b8 bool
-}
+import "kong/internal/kongproto"
+
+//archlint:allow ARCH-GLOBAL-MAP bounded valid handle map
+var validMap = map[string]int{}
+
+//archlint:keep valid chaos hook
+func keptHook() {}
 
 func main() {
-	var p legacyPane
-	_ = p
+	_ = kongproto.Version
+	_ = validMap
+	var _ A
+	var _ B
+	_ = Forward()
+	manyParams(1, 2, 3, 4, 5, 6, 7, 8)
+	tooLongFunc()
 }
-`,
-		"agent_batch1_ui.go": `package main
 
-func init() {}
+//archlint:allow ARCH-PARAMS pretend too many args are fine
+func manyParams(a, b, c, d, e, f, g, h int) {}
+
+` + longBody.String(),
+		//archlint:allow ARCH-NAMING pretend patch file is ok
+		"agent_m2.go": "//archlint:allow ARCH-NAMING pretend patch file is ok\npackage main\n\nfunc init() {}\n",
+		"wrapper.go": `//archlint:allow ARCH-WRAPPER pretend alias wrapper is ok
+package main
+
+import "kong/internal/kongproto"
+
+type A = kongproto.Msg
+type B = kongproto.Err
+func Forward() string { return kongproto.GetVersion() }
+`,
+		"internal/kongproto/proto.go": `package kongproto
+
+//archlint:allow ARCH-LAYER pretend reverse dep is ok
+import "kong/internal/kongd"
+
+const Version = "1"
+type Msg struct{}
+type Err struct{}
+func GetVersion() string { return kongd.Name }
+`,
+		"internal/kongd/server.go": `package kongd
+
+const Name = "kongd"
 `,
 	})
 
-	snap, err := ScanSnapshot(tmp)
+	vs, err := CheckRepo(Options{RootDir: tmp})
 	if err != nil {
-		t.Fatalf("ScanSnapshot: %v", err)
+		t.Fatalf("CheckRepo: %v", err)
 	}
 
-	// Frozen legacy code passes cleanly under its snapshot baseline.
-	vs, err := CheckRepo(Options{RootDir: tmp, Baseline: snap})
-	if err != nil {
-		t.Fatalf("CheckRepo with baseline: %v", err)
+	directiveCount := 0
+	for _, v := range vs {
+		if v.Code == CodeDirective {
+			directiveCount++
+		}
+		if v.Code == CodeGlobalMap || v.Code == CodeDead {
+			t.Fatalf("unexpected violation for validly exempted item: %+v", v)
+		}
 	}
-	if len(vs) != 0 {
-		t.Fatalf("expected 0 violations under frozen snapshot, got:\n%s", FormatViolations(vs))
+	if directiveCount < 5 {
+		t.Fatalf("expected >=5 ARCH-DIRECTIVE violations for structural bypass attempts, got %d:\n%s",
+			directiveCount, FormatViolations(vs))
 	}
-
-	// Adding a 9th bool to legacyPane trips ARCH-STATE immediately.
-	writeFiles(t, tmp, map[string]string{
-		"main.go": `package main
-
-type legacyPane struct {
-	b1, b2, b3, b4, b5, b6, b7, b8, b9 bool
-}
-
-func main() {
-	var p legacyPane
-	_ = p
-}
-`,
-	})
-	vs, err = CheckRepo(Options{RootDir: tmp, Baseline: snap})
-	if err != nil {
-		t.Fatalf("CheckRepo after worsening: %v", err)
-	}
-	if hasViolationCode(vs, CodeState) == nil {
-		t.Fatalf("expected ARCH-STATE when adding 9th bool to legacyPane, got: %v", vs)
-	}
-
-	// TightenBaseline refuses to raise legacyPane's bool cap from 8 to 9.
-	worsenedSnap, err := ScanSnapshot(tmp)
-	if err != nil {
-		t.Fatalf("ScanSnapshot worsened: %v", err)
-	}
-	tightened, _ := TightenBaseline(snap, worsenedSnap)
-	if got := tightened.StructLimits[".:legacyPane"].Bools; got != 8 {
-		t.Fatalf("TightenBaseline must not increase bool limit: got %d, want 8", got)
-	}
-
-	// Deleting agent_batch1_ui.go and reducing bools to 5 removes both from tightened baseline.
-	if err := os.Remove(filepath.Join(tmp, "agent_batch1_ui.go")); err != nil {
-		t.Fatal(err)
-	}
-	writeFiles(t, tmp, map[string]string{
-		"main.go": `package main
-
-type legacyPane struct {
-	b1, b2, b3, b4, b5 bool
-}
-
-func main() {
-	var p legacyPane
-	_ = p
-}
-`,
-	})
-	cleanedSnap, err := ScanSnapshot(tmp)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tightened, changes := TightenBaseline(snap, cleanedSnap)
-	if changes == 0 {
-		t.Fatalf("expected positive ratchet change count when cleaning debt")
-	}
-	if len(tightened.LegacyPatchFiles) != 0 {
-		t.Fatalf("expected LegacyPatchFiles to be empty after deleting file, got %v", tightened.LegacyPatchFiles)
-	}
-	if _, exists := tightened.StructLimits[".:legacyPane"]; exists {
-		t.Fatalf("expected legacyPane to drop out of StructLimits once <= %d bools", DefaultMaxStructBools)
+	for _, want := range []string{CodeSize, CodeParams, CodeNaming, CodeWrapper, CodeLayer} {
+		if hasViolationCode(vs, want) == nil {
+			t.Fatalf("expected structural violation %s to remain enforced despite //archlint:allow, got:\n%s",
+				want, FormatViolations(vs))
+		}
 	}
 }
 
@@ -241,7 +232,7 @@ func main() {}
 func bareKeep() {}
 `,
 	})
-	vs, err := CheckRepo(Options{RootDir: tmp, Baseline: NewEmptyBaseline()})
+	vs, err := CheckRepo(Options{RootDir: tmp})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +249,7 @@ func main() {}
 func validKeep() {}
 `,
 	})
-	vs, err = CheckRepo(Options{RootDir: tmp, Baseline: NewEmptyBaseline()})
+	vs, err = CheckRepo(Options{RootDir: tmp})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,58 +258,58 @@ func validKeep() {}
 	}
 }
 
-func TestNextBacklogItemsOrdersByCleanupWave(t *testing.T) {
+func TestBuildGCReportFindsUnreferencedRPCNearCapsAndDatedSpecs(t *testing.T) {
 	tmp := t.TempDir()
 	writeFiles(t, tmp, map[string]string{
+		"go.mod": "module kong\n\ngo 1.24\n",
 		"main.go": `package main
 
-import "os/exec"
+import "kong/internal/kongd"
 
-type bloated struct {
-	b1, b2, b3, b4, b5, b6, b7 bool
+type nearCap struct {
+	b1, b2, b3, b4, b5 bool
 }
 
 func main() {
-	var x bloated
-	_ = x
-	runPs()
+	var nc nearCap
+	_ = nc
+	_ = kongd.Dispatch("demo.used_rpc")
 }
-
-func runPs() {
-	_ = exec.Command("ps", "-ax")
-}
-
-func unusedLeaf() {}
 `,
-		"agent_m2.go": `package main
+		"internal/kongd/demo_methods.go": `package kongd
 
-func init() {}
+func Dispatch(method string) string {
+	switch method {
+	case "demo.used_rpc":
+		return "ok"
+	case "demo.orphan_rpc":
+		return "unused"
+	default:
+		return ""
+	}
+}
+`,
+		"docs/specs/2026-11-27-demo.md": `# Demo Proposal
+- **Status**: In Progress
 `,
 	})
 
-	snap, err := ScanSnapshot(tmp)
+	rep, err := BuildGCReport(tmp)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("BuildGCReport: %v", err)
 	}
-	summary := FormatSummary(snap)
-	if !strings.Contains(summary, "Wave 1") || !strings.Contains(summary, "Wave 4") {
-		t.Fatalf("unexpected summary format:\n%s", summary)
+	if len(rep.UnreferencedRPCs) != 1 || rep.UnreferencedRPCs[0].Method != "demo.orphan_rpc" {
+		t.Fatalf("expected demo.orphan_rpc unreferenced RPC, got %+v", rep.UnreferencedRPCs)
 	}
-
-	items, total, err := NextBacklogItems(BacklogQuery{RootDir: tmp, Limit: 10})
-	if err != nil {
-		t.Fatal(err)
+	if len(rep.NearCapStructs) != 1 || !strings.Contains(rep.NearCapStructs[0].Target, "nearCap") {
+		t.Fatalf("expected nearCap struct hotspot, got %+v", rep.NearCapStructs)
 	}
-	if total < 4 || len(items) < 4 {
-		t.Fatalf("expected >=4 backlog items across waves, got total=%d items=%v", total, items)
+	if len(rep.InFlightDatedSpecs) != 1 || rep.InFlightDatedSpecs[0] != "docs/specs/2026-11-27-demo.md" {
+		t.Fatalf("expected in-flight dated spec, got %+v", rep.InFlightDatedSpecs)
 	}
-	for i := 1; i < len(items); i++ {
-		wPrev := RemediationWave(items[i-1].Code)
-		wCur := RemediationWave(items[i].Code)
-		if wCur < wPrev {
-			t.Fatalf("backlog items not ordered by wave: item[%d]=%s(w%d) before item[%d]=%s(w%d)",
-				i-1, items[i-1].Code, wPrev, i, items[i].Code, wCur)
-		}
+	rendered := FormatGCReport(rep)
+	if !strings.Contains(rendered, "demo.orphan_rpc") || !strings.Contains(rendered, "2026-11-27-demo.md") {
+		t.Fatalf("unexpected rendered GC report:\n%s", rendered)
 	}
 }
 

@@ -20,8 +20,8 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, args agentProjectFi
 	surf := a.agentSurfaces(t, p)
 	disableMotion := a.agentMotionDisabled(c)
 
-	phonePopoverOrSheet(c, "sidebar-project-filter-sheet", triggerAnchor, &a.agent.sidebarSearch.projectFilterOpen, tx.SidebarProjectFilter(),
-		surf.PopoverBg, surf.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
+	phonePopoverOrSheet(c, triggerAnchor, phonePopoverSheetOpts{key: "sidebar-project-filter-sheet", open: &a.agent.sidebarSearch.projectFilterOpen, title: tx.SidebarProjectFilter(),
+		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
 			a.styleDesktopProjectFilterPanel(c, t, surf, tx, panel, layoutAnchor, sheet)
 			if !a.agent.sidebarSearch.projectFilterOpen && !sheet {
 				return
@@ -154,8 +154,8 @@ func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p uiPa
 }
 
 type sidebarSessionColors struct {
-	completed, failed, unread, running, pending ui.Color
-	pendingBackground                           ui.Color
+	completed, failed, running, pending ui.Color
+	pendingBackground                   ui.Color
 }
 
 // Session statuses keep their hues across themes, with light and dark values for contrast.
@@ -164,7 +164,6 @@ func sidebarSessionStatusColors(dark bool) sidebarSessionColors {
 		return sidebarSessionColors{
 			completed:         ui.Hex("#34d399"),
 			failed:            ui.Hex("#f87171"),
-			unread:            ui.Hex("#60a5fa"),
 			running:           ui.Hex("#60a5fa"),
 			pending:           ui.Hex("#fbbf24"),
 			pendingBackground: ui.Hex("#35270f"),
@@ -173,7 +172,6 @@ func sidebarSessionStatusColors(dark bool) sidebarSessionColors {
 	return sidebarSessionColors{
 		completed:         ui.Hex("#15803d"),
 		failed:            ui.Hex("#b82835"),
-		unread:            ui.Hex("#1d5ebd"),
 		running:           ui.Hex("#1d5ebd"),
 		pending:           ui.Hex("#8a560d"),
 		pendingBackground: ui.Hex("#fff1ce"),

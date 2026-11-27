@@ -18,7 +18,7 @@ export GOMEMLIMIT="${GOMEMLIMIT:-1200MiB}"
 build_p="${KONG_TEST_BUILD_P:-2}"
 slim_root_tags="kong_no_tailscale"
 
-if [ "${KONG_SKIP_ARCHLINT:-0}" != "1" ] && [ -f .arch-baseline.json ]; then
+if [ "${KONG_SKIP_ARCHLINT:-0}" != "1" ]; then
   archlint_bin=".build/archlint"
   rebuild_archlint=0
   if [ ! -x "$archlint_bin" ]; then

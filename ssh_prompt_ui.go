@@ -289,8 +289,8 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
 		sheet, bodyMaxH := a.configureAdaptiveDialog(c, backdrop, panel, 420)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, sheet, borderCol, 12, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, "ssh-prompt-"+entry.id, sheet, &entry.dialogOpen, cancelPrompt, backdrop, panel, scrimAlpha, borderCol) {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: borderCol, desktopRadius: 12, topPad: 18, horizPad: 18, bottomPad: 18})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "ssh-prompt-" + entry.id, sheet: sheet, open: &entry.dialogOpen, onDismiss: cancelPrompt, baseAlpha: scrimAlpha, borderColor: borderCol}) {
 			return
 		}
 		btnH := a.touchControlSize(c, 30)

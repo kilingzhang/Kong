@@ -121,7 +121,7 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, args agentMemoryCiteArgs
 
 	surf := a.agentSurfaces(t, p)
 	title := tx.AgentMemoryCitationsTitle()
-	phonePopoverOrSheet(c, "memory-citations-sheet-"+blockID+"-"+itemKey, btn, &card.open, title, surf.PopoverBg, surf.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
+	phonePopoverOrSheet(c, btn, phonePopoverSheetOpts{key: "memory-citations-sheet-" + blockID + "-" + itemKey, open: &card.open, title: title, sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
 		if !sheet {
 			renderSessionActionPopoverFrame(c, t, surf, panel, 344, title, btn)
 			panel.Padding(8).Gap(4).Radius(10).NoShadow().Shadow(0, 8, 24, -2, ui.RGBA(0, 0, 0, 0.20))

@@ -37,43 +37,44 @@ func DiscoverClaudeSkills(configDir, cwd string) []SkillMeta {
 // DiscoverClaudeSkillsWithOptions performs full T3-Code-aligned skill discovery with precedence:
 // Managed -> User -> Project -> --add-dir -> Inline plugins (--plugin-dir / CLAUDE_CODE_PLUGIN_DIRS) ->
 // Installed plugins (installed_plugins.json) -> Synced plugins (plugins/synced),
-// applying settings.json `skillOverrides`, `enabledPlugins`, and `syncClaudeAiPlugins`.
+type claudeSkillRootSpec struct {
+	dir       string
+	scope     string
+	namespace string
+	isPlugin  bool
+}
+
+// DiscoverClaudeSkillsWithOptions collects Claude skills with overrides from config and project dirs.
 func DiscoverClaudeSkillsWithOptions(opts ClaudeSkillDiscoveryOptions) []SkillMeta {
 	configDir := strings.TrimSpace(opts.ConfigDir)
 	cwd := strings.TrimSpace(opts.Cwd)
 	settings := readClaudeSkillSettings(configDir, cwd)
 
-	type rootSpec struct {
-		dir       string
-		scope     string
-		namespace string
-		isPlugin  bool
-	}
-	var roots []rootSpec
+	var roots []claudeSkillRootSpec
 	claimedPluginNS := make(map[string]bool)
 
 	// 1. Enterprise managed skills (highest precedence, matching T3 Code ClaudeSkills.ts).
 	for _, mDir := range claudeManagedSkillsDirs() {
-		roots = append(roots, rootSpec{dir: filepath.Join(mDir, ".claude", "skills"), scope: "managed"})
+		roots = append(roots, claudeSkillRootSpec{dir: filepath.Join(mDir, ".claude", "skills"), scope: "managed"})
 	}
 	// 2. User skills & commands (<configDir>/skills, <configDir>/commands).
 	if configDir != "" {
 		roots = append(roots,
-			rootSpec{dir: filepath.Join(configDir, "skills"), scope: "user"},
-			rootSpec{dir: filepath.Join(configDir, "commands"), scope: "user"},
+			claudeSkillRootSpec{dir: filepath.Join(configDir, "skills"), scope: "user"},
+			claudeSkillRootSpec{dir: filepath.Join(configDir, "commands"), scope: "user"},
 		)
 	}
 	// 3. Project skills & commands (<cwd>/.claude/skills, <cwd>/.claude/commands).
 	if cwd != "" {
 		roots = append(roots,
-			rootSpec{dir: filepath.Join(cwd, ".claude", "skills"), scope: "project"},
-			rootSpec{dir: filepath.Join(cwd, ".claude", "commands"), scope: "project"},
+			claudeSkillRootSpec{dir: filepath.Join(cwd, ".claude", "skills"), scope: "project"},
+			claudeSkillRootSpec{dir: filepath.Join(cwd, ".claude", "commands"), scope: "project"},
 		)
 	}
 	// 4. --add-dir directories from launch args (variadic).
 	addDirs, pluginDirs := parseClaudeSkillLaunchDirs(opts.LaunchArgs, cwd)
 	for _, ad := range addDirs {
-		roots = append(roots, rootSpec{dir: filepath.Join(ad, ".claude", "skills"), scope: "project"})
+		roots = append(roots, claudeSkillRootSpec{dir: filepath.Join(ad, ".claude", "skills"), scope: "project"})
 	}
 	// 5. Inline plugins from --plugin-dir and CLAUDE_CODE_PLUGIN_DIRS (matching #39896).
 	inlineDirs := append([]string(nil), pluginDirs...)
@@ -89,136 +90,30 @@ func DiscoverClaudeSkillsWithOptions(opts ClaudeSkillDiscoveryOptions) []SkillMe
 			}
 			claimedPluginNS[strings.ToLower(ns)] = true
 			for _, sr := range skillRoots {
-				roots = append(roots, rootSpec{dir: sr, scope: "plugin", namespace: ns, isPlugin: true})
+				roots = append(roots, claudeSkillRootSpec{dir: sr, scope: "plugin", namespace: ns, isPlugin: true})
 			}
 		}
 	}
 	// 6. Installed plugins (`installed_plugins.json`, requiring explicit enabledPlugins opt-in).
 	for _, pr := range discoverInstalledPluginSkillRoots(configDir, cwd, settings, opts.Env) {
 		claimedPluginNS[strings.ToLower(pr.namespace)] = true
-		roots = append(roots, rootSpec{dir: pr.dir, scope: "plugin", namespace: pr.namespace, isPlugin: true})
+		roots = append(roots, claudeSkillRootSpec{dir: pr.dir, scope: "plugin", namespace: pr.namespace, isPlugin: true})
 	}
 	// 7. Synced claude.ai plugins (`plugins/synced/`, honoring account bucket, ~gN generation, and claimed namespaces).
 	if !settings.syncClaudeAiPluginsDisabled {
 		for _, pr := range discoverSyncedPluginSkillRoots(configDir, settings, claimedPluginNS) {
-			roots = append(roots, rootSpec{dir: pr.dir, scope: "plugin", namespace: pr.namespace, isPlugin: true})
+			roots = append(roots, claudeSkillRootSpec{dir: pr.dir, scope: "plugin", namespace: pr.namespace, isPlugin: true})
 		}
 	}
 
 	seen := make(map[string]bool)
 	var out []SkillMeta
-
-	addSkill := func(filePath, defaultName string, r rootSpec, singleSkill bool) {
-		raw, err := os.ReadFile(filePath)
-		if err != nil {
-			return
-		}
-		fm := parseClaudeSkillFrontmatter(string(raw))
-		if fm.malformed {
-			return
-		}
-		// Match T3 Code ClaudeSkills.ts naming precedence:
-		// - singleSkill root (`<plugin>/SKILL.md`): frontmatter.name takes precedence over folder basename.
-		// - non-plugin skills & folder plugin skills (`skills/<folder>/SKILL.md`): folder/file name takes precedence over frontmatter.name.
-		var baseName string
-		if singleSkill {
-			baseName = firstNonEmptyString(strings.TrimSpace(fm.name), strings.TrimSpace(defaultName))
-		} else {
-			baseName = firstNonEmptyString(strings.TrimSpace(defaultName), strings.TrimSpace(fm.name))
-		}
-		if baseName == "" {
-			return
-		}
-		name := baseName
-		if r.namespace != "" {
-			// Strip duplicate `${ns}:` prefix if already present in baseName.
-			if strings.HasPrefix(strings.ToLower(baseName), strings.ToLower(r.namespace)+":") {
-				baseName = baseName[len(r.namespace)+1:]
-			}
-			name = r.namespace + ":" + baseName
-		}
-		name = sanitizeClaudeSkillMentionName(name)
-		if name == "" || !claudeSkillMentionNameRE.MatchString(name) {
-			return
-		}
-
-		key := strings.ToLower(name)
-		if seen[key] {
-			return
-		}
-		// Mark seen BEFORE checking `user-invocable: false` or `skillOverrides == "off"` so higher-precedence
-		// definitions always shadow lower-precedence ones (matching T3 Code ClaudeSkills.ts).
-		seen[key] = true
-
-		if fm.userInvocableFalse {
-			return
-		}
-
-		// Apply settings.json skillOverrides ONLY to non-plugin skills (`off` | `user-invocable-only` | `on` | `name-only`).
-		userInvOnly := fm.userInvocationOnly
-		if !r.isPlugin {
-			if ov, ok := settings.skillOverrides[name]; ok {
-				switch strings.ToLower(strings.TrimSpace(ov)) {
-				case "off":
-					return
-				case "user-invocable-only":
-					userInvOnly = true
-				}
-			} else if ov, ok := settings.skillOverrides[key]; ok {
-				switch strings.ToLower(strings.TrimSpace(ov)) {
-				case "off":
-					return
-				case "user-invocable-only":
-					userInvOnly = true
-				}
-			}
-		}
-
-		desc := strings.TrimSpace(fm.description)
-		shortDesc := truncateUTF8Runes(desc, 120)
-		userInv := true
-		out = append(out, SkillMeta{
-			Name:               name,
-			Description:        desc,
-			ShortDescription:   shortDesc,
-			Path:               filePath,
-			Scope:              r.scope,
-			Enabled:            true,
-			UserInvocationOnly: userInvOnly,
-			UserInvocable:      &userInv,
-		})
-	}
-
 	for _, r := range roots {
-		// Plugin skill root can itself contain a single SKILL.md.
-		if r.isPlugin {
-			rootSkill := filepath.Join(r.dir, "SKILL.md")
-			if info, stErr := os.Stat(rootSkill); stErr == nil && !info.IsDir() {
-				addSkill(rootSkill, filepath.Base(r.dir), r, true)
+		scanClaudeSkillRoot(r, func(filePath, defaultName string, r claudeSkillRootSpec, singleSkill bool) {
+			if meta, ok := parseClaudeSkillEntry(filePath, defaultName, r, singleSkill, seen, settings.skillOverrides); ok {
+				out = append(out, meta)
 			}
-		}
-		entries, err := os.ReadDir(r.dir)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			entryName := entry.Name()
-			if strings.HasPrefix(entryName, ".") {
-				continue
-			}
-			full := filepath.Join(r.dir, entryName)
-			if entry.IsDir() {
-				skillFile := filepath.Join(full, "SKILL.md")
-				if info, stErr := os.Stat(skillFile); stErr == nil && !info.IsDir() {
-					addSkill(skillFile, entryName, r, false)
-				}
-				continue
-			}
-			if !r.isPlugin && strings.HasSuffix(strings.ToLower(entryName), ".md") {
-				base := strings.TrimSuffix(entryName, filepath.Ext(entryName))
-				addSkill(full, base, r, false)
-			}
-		}
+		})
 	}
 
 	sort.Slice(out, func(i, j int) bool {
@@ -228,6 +123,119 @@ func DiscoverClaudeSkillsWithOptions(opts ClaudeSkillDiscoveryOptions) []SkillMe
 		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 	})
 	return out
+}
+
+func scanClaudeSkillRoot(r claudeSkillRootSpec, addSkill func(filePath, defaultName string, r claudeSkillRootSpec, singleSkill bool)) {
+	// Plugin skill root can itself contain a single SKILL.md.
+	if r.isPlugin {
+		rootSkill := filepath.Join(r.dir, "SKILL.md")
+		if info, stErr := os.Stat(rootSkill); stErr == nil && !info.IsDir() {
+			addSkill(rootSkill, filepath.Base(r.dir), r, true)
+		}
+	}
+	entries, err := os.ReadDir(r.dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		entryName := entry.Name()
+		if strings.HasPrefix(entryName, ".") {
+			continue
+		}
+		full := filepath.Join(r.dir, entryName)
+		if entry.IsDir() {
+			skillFile := filepath.Join(full, "SKILL.md")
+			if info, stErr := os.Stat(skillFile); stErr == nil && !info.IsDir() {
+				addSkill(skillFile, entryName, r, false)
+			}
+			continue
+		}
+		if !r.isPlugin && strings.HasSuffix(strings.ToLower(entryName), ".md") {
+			base := strings.TrimSuffix(entryName, filepath.Ext(entryName))
+			addSkill(full, base, r, false)
+		}
+	}
+}
+
+func parseClaudeSkillEntry(filePath, defaultName string, r claudeSkillRootSpec, singleSkill bool, seen map[string]bool, skillOverrides map[string]string) (SkillMeta, bool) {
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		return SkillMeta{}, false
+	}
+	fm := parseClaudeSkillFrontmatter(string(raw))
+	if fm.malformed {
+		return SkillMeta{}, false
+	}
+	// Match T3 Code ClaudeSkills.ts naming precedence:
+	// - singleSkill root (`<plugin>/SKILL.md`): frontmatter.name takes precedence over folder basename.
+	// - non-plugin skills & folder plugin skills (`skills/<folder>/SKILL.md`): folder/file name takes precedence over frontmatter.name.
+	var baseName string
+	if singleSkill {
+		baseName = firstNonEmptyString(strings.TrimSpace(fm.name), strings.TrimSpace(defaultName))
+	} else {
+		baseName = firstNonEmptyString(strings.TrimSpace(defaultName), strings.TrimSpace(fm.name))
+	}
+	if baseName == "" {
+		return SkillMeta{}, false
+	}
+	name := baseName
+	if r.namespace != "" {
+		// Strip duplicate `${ns}:` prefix if already present in baseName.
+		if strings.HasPrefix(strings.ToLower(baseName), strings.ToLower(r.namespace)+":") {
+			baseName = baseName[len(r.namespace)+1:]
+		}
+		name = r.namespace + ":" + baseName
+	}
+	name = sanitizeClaudeSkillMentionName(name)
+	if name == "" || !claudeSkillMentionNameRE.MatchString(name) {
+		return SkillMeta{}, false
+	}
+
+	key := strings.ToLower(name)
+	if seen[key] {
+		return SkillMeta{}, false
+	}
+	// Mark seen BEFORE checking `user-invocable: false` or `skillOverrides == "off"` so higher-precedence
+	// definitions always shadow lower-precedence ones (matching T3 Code ClaudeSkills.ts).
+	seen[key] = true
+
+	if fm.userInvocableFalse {
+		return SkillMeta{}, false
+	}
+
+	// Apply settings.json skillOverrides ONLY to non-plugin skills (`off` | `user-invocable-only` | `on` | `name-only`).
+	userInvOnly := fm.userInvocationOnly
+	if !r.isPlugin {
+		if ov, ok := skillOverrides[name]; ok {
+			switch strings.ToLower(strings.TrimSpace(ov)) {
+			case "off":
+				return SkillMeta{}, false
+			case "user-invocable-only":
+				userInvOnly = true
+			}
+		} else if ov, ok := skillOverrides[key]; ok {
+			switch strings.ToLower(strings.TrimSpace(ov)) {
+			case "off":
+				return SkillMeta{}, false
+			case "user-invocable-only":
+				userInvOnly = true
+			}
+		}
+	}
+
+	desc := strings.TrimSpace(fm.description)
+	shortDesc := truncateUTF8Runes(desc, 120)
+	userInv := true
+	return SkillMeta{
+		Name:               name,
+		Description:        desc,
+		ShortDescription:   shortDesc,
+		Path:               filePath,
+		Scope:              r.scope,
+		Enabled:            true,
+		UserInvocationOnly: userInvOnly,
+		UserInvocable:      &userInv,
+	}, true
 }
 
 func sanitizeClaudeSkillMentionName(raw string) string {

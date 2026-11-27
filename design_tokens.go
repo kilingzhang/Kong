@@ -182,7 +182,7 @@ func (a *app) sidebarEdgeColor(dark bool, p uiPalette) (ui.Color, float32) {
 // When Glass is active without glass panes, the sidebar retains its frosted
 // glass step while panes fall back to opaque theme fills.
 func (a *app) mainSurfaces(t *ui.Theme, p uiPalette) (sidebar, active, inactive, selected ui.Color) {
-	if a.material == 0 {
+	if a.material == 0 && a.isDesktopPlatform() {
 		gSide, gActive, gInactive, gSelected := glassMainSurfaces(t.Dark, p, a.prefs.Interface.Tint)
 		if a.prefs.Interface.GlassPanes {
 			return gSide, gActive, gInactive, gSelected

@@ -99,6 +99,45 @@ type openCodeForkRule struct {
 	Created       int64
 }
 
+type openCodeRootAcc struct {
+	agg        *aggregator
+	seenDedupe map[string]bool
+	sessions   map[string]struct{}
+	src        *UsageSource
+	found      bool
+	hadErr     bool
+}
+
+func collectOpenCodeDBNames(root string) ([]string, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var dbNames []string
+	for _, d := range entries {
+		name := d.Name()
+		if !openCodeDBNameRE.MatchString(name) {
+			continue
+		}
+		p := filepath.Join(root, name)
+		li, lErr := os.Lstat(p)
+		if lErr != nil || !li.Mode().IsRegular() {
+			continue
+		}
+		dbNames = append(dbNames, name)
+	}
+	sort.Slice(dbNames, func(i, j int) bool {
+		if dbNames[i] == "opencode.db" {
+			return true
+		}
+		if dbNames[j] == "opencode.db" {
+			return false
+		}
+		return dbNames[i] < dbNames[j]
+	})
+	return dbNames, nil
+}
+
 func (s *Service) scanOpenCodeRoot(
 	ctx context.Context,
 	root string,
@@ -130,54 +169,33 @@ func (s *Service) scanOpenCodeRoot(
 	}
 	src.Fingerprint.VolumeID = statVolumeID(root, info)
 
-	entries, err := os.ReadDir(root)
+	dbNames, err := collectOpenCodeDBNames(root)
 	if err != nil {
 		src.Status = SourceStatusPartial
 		src.Message = err.Error()
 		return src
 	}
 
-	var dbNames []string
-	for _, d := range entries {
-		name := d.Name()
-		if !openCodeDBNameRE.MatchString(name) {
-			continue
-		}
-		p := filepath.Join(root, name)
-		li, lErr := os.Lstat(p)
-		if lErr != nil || !li.Mode().IsRegular() {
-			continue
-		}
-		dbNames = append(dbNames, name)
-	}
-	sort.Slice(dbNames, func(i, j int) bool {
-		if dbNames[i] == "opencode.db" {
-			return true
-		}
-		if dbNames[j] == "opencode.db" {
-			return false
-		}
-		return dbNames[i] < dbNames[j]
-	})
-
 	effectiveSince := mtimeSinceMs
 	if retentionCutoffMs > 0 && (effectiveSince == 0 || retentionCutoffMs < effectiveSince) {
 		effectiveSince = retentionCutoffMs
 	}
 
-	found := false
-	hadErr := false
-	seenDedupe := make(map[string]bool)
-	sessions := make(map[string]struct{})
+	acc := openCodeRootAcc{
+		agg:        agg,
+		seenDedupe: make(map[string]bool),
+		sessions:   make(map[string]struct{}),
+		src:        &src,
+	}
 	var msgErr string
 
 	for _, name := range dbNames {
 		if ctx.Err() != nil {
-			hadErr = true
+			acc.hadErr = true
 			break
 		}
 		dbPath := filepath.Join(root, name)
-		found = true
+		acc.found = true
 
 		_, _, mainStat, mErr := statDBFingerprintPart(dbPath)
 		if mErr != nil {
@@ -201,7 +219,7 @@ func (s *Service) scanOpenCodeRoot(
 			recs, rErr = s.readOpenCodeDB(ctx, dbPath, mainStat, walStat, effectiveSince, retentionCutoffMs, forceRefresh)
 			if rErr != nil {
 				src.SkippedFiles++
-				hadErr = true
+				acc.hadErr = true
 				if msgErr == "" {
 					msgErr = rErr.Error()
 				}
@@ -223,99 +241,104 @@ func (s *Service) scanOpenCodeRoot(
 		src.ScannedFiles++
 		for _, rec := range recs {
 			if rec.DedupeKey != "" {
-				if seenDedupe[rec.DedupeKey] {
+				if acc.seenDedupe[rec.DedupeKey] {
 					continue
 				}
-				seenDedupe[rec.DedupeKey] = true
+				acc.seenDedupe[rec.DedupeKey] = true
 			}
 			if mtimeSinceMs > 0 && rec.TimestampMs < mtimeSinceMs {
 				continue
 			}
 			if agg.add(rec) && rec.SessionID != "" {
-				sessions[rec.SessionID] = struct{}{}
+				acc.sessions[rec.SessionID] = struct{}{}
 			}
 		}
 	}
 
-	// Legacy storage/message/**/*.json files (deduped against DB messages by opencode:<id>).
-	legacyDir := filepath.Join(root, "storage", "message")
-	if lfi, lErr := os.Lstat(legacyDir); lErr == nil && lfi.IsDir() {
-		found = true
-		var legacyFiles []string
-		_ = filepath.WalkDir(legacyDir, func(path string, d fs.DirEntry, wErr error) error {
-			if wErr != nil {
-				hadErr = true
-				return nil
-			}
-			if d.Type()&os.ModeSymlink != 0 {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".json") {
-				return nil
-			}
-			id := strings.TrimSuffix(d.Name(), filepath.Ext(d.Name()))
-			if seenDedupe["opencode:"+id] {
-				return nil
-			}
-			fi, iErr := d.Info()
-			if iErr != nil {
-				hadErr = true
-				return nil
-			}
-			if mtimeSinceMs > 0 && fi.ModTime().UnixMilli() < mtimeSinceMs {
-				return nil
-			}
-			legacyFiles = append(legacyFiles, path)
-			return nil
-		})
-		sort.Strings(legacyFiles)
-		for _, path := range legacyFiles {
-			if ctx.Err() != nil {
-				hadErr = true
-				break
-			}
-			raw, rErr := os.ReadFile(path)
-			if rErr != nil {
-				src.SkippedFiles++
-				hadErr = true
-				continue
-			}
-			src.ScannedFiles++
-			base := filepath.Base(path)
-			id := strings.TrimSuffix(base, filepath.Ext(base))
-			rec := parseOpenCodeMessageWithFallback(raw, openCodeMessageFallback{ID: id})
-			if rec == nil {
-				continue
-			}
-			if rec.DedupeKey != "" {
-				if seenDedupe[rec.DedupeKey] {
-					continue
-				}
-				seenDedupe[rec.DedupeKey] = true
-			}
-			if mtimeSinceMs > 0 && rec.TimestampMs < mtimeSinceMs {
-				continue
-			}
-			if agg.add(*rec) && rec.SessionID != "" {
-				sessions[rec.SessionID] = struct{}{}
-			}
-		}
-	}
+	scanLegacyOpenCodeMessages(ctx, filepath.Join(root, "storage", "message"), mtimeSinceMs, &acc)
 
-	if !found && !hadErr {
+	if !acc.found && !acc.hadErr {
 		return src
 	}
-	src.DistinctSessions = len(sessions)
-	if hadErr {
+	src.DistinctSessions = len(acc.sessions)
+	if acc.hadErr {
 		src.Status = SourceStatusPartial
 		src.Message = msgErr
 	} else {
 		src.Status = SourceStatusOK
 	}
 	return src
+}
+
+func scanLegacyOpenCodeMessages(ctx context.Context, legacyDir string, mtimeSinceMs int64, acc *openCodeRootAcc) {
+	// Legacy storage/message/**/*.json files (deduped against DB messages by opencode:<id>).
+	lfi, lErr := os.Lstat(legacyDir)
+	if lErr != nil || !lfi.IsDir() {
+		return
+	}
+	acc.found = true
+	var legacyFiles []string
+	_ = filepath.WalkDir(legacyDir, func(path string, d fs.DirEntry, wErr error) error {
+		if wErr != nil {
+			acc.hadErr = true
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".json") {
+			return nil
+		}
+		id := strings.TrimSuffix(d.Name(), filepath.Ext(d.Name()))
+		if acc.seenDedupe["opencode:"+id] {
+			return nil
+		}
+		fi, iErr := d.Info()
+		if iErr != nil {
+			acc.hadErr = true
+			return nil
+		}
+		if mtimeSinceMs > 0 && fi.ModTime().UnixMilli() < mtimeSinceMs {
+			return nil
+		}
+		legacyFiles = append(legacyFiles, path)
+		return nil
+	})
+	sort.Strings(legacyFiles)
+	for _, path := range legacyFiles {
+		if ctx.Err() != nil {
+			acc.hadErr = true
+			break
+		}
+		raw, rErr := os.ReadFile(path)
+		if rErr != nil {
+			acc.src.SkippedFiles++
+			acc.hadErr = true
+			continue
+		}
+		acc.src.ScannedFiles++
+		base := filepath.Base(path)
+		id := strings.TrimSuffix(base, filepath.Ext(base))
+		rec := parseOpenCodeMessageWithFallback(raw, openCodeMessageFallback{ID: id})
+		if rec == nil {
+			continue
+		}
+		if rec.DedupeKey != "" {
+			if acc.seenDedupe[rec.DedupeKey] {
+				continue
+			}
+			acc.seenDedupe[rec.DedupeKey] = true
+		}
+		if mtimeSinceMs > 0 && rec.TimestampMs < mtimeSinceMs {
+			continue
+		}
+		if acc.agg.add(*rec) && rec.SessionID != "" {
+			acc.sessions[rec.SessionID] = struct{}{}
+		}
+	}
 }
 
 type openCodeTableSpec struct {

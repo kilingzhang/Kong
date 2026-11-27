@@ -212,6 +212,8 @@ type paneDetailsLayoutState struct {
 	tdActiveScroll          ui.ScrollState
 	tdPrevScroll            ui.ScrollState
 	tdSideChatsScroll       ui.ScrollState
+	tdWorkflowExpanded      map[string]bool
+	tdWorkflowPhaseOpen     map[string]bool
 }
 
 type paneMarkdownLayoutCache struct {

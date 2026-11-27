@@ -490,8 +490,8 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 		c.Services().Invalidate()
 	})
 	if rp.addMenuOpen || isPhoneWorkspace(c) {
-		phonePopoverOrSheet(c, "rp-add-pop-"+blk.ID, addBtn, &rp.addMenuOpen, tx.RpOpenASurface(),
-			surf.PopoverBg, surf.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
+		phonePopoverOrSheet(c, addBtn, phonePopoverSheetOpts{key: "rp-add-pop-" + blk.ID, open: &rp.addMenuOpen, title: tx.RpOpenASurface(),
+			sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
 				renderMenuRows := func() {
 					if sheet {
 						ui.Box(c).FillWidth().Padding(2, 4, 8, 4).Children(func() {
@@ -793,8 +793,8 @@ func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderC
 func (a *app) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderCtx) {
 	t, p, m, tx, tones, surf := rc.t, rc.p, rc.m, rc.tx, rc.tones, rc.surf
 	wl, blk, ownerChat, rp := rc.wl, rc.blk, rc.ownerChat, rc.rp
-	sid, root := rc.sid, rc.root
-	headerActionTone, contentPaneW := rc.headerActionTone, rc.contentPaneW
+	sid := rc.sid
+	contentPaneW := rc.contentPaneW
 	fadeContent := rc.flags.fadeContent
 	// Render active surface body
 	var activeSurf *rightPanelSurface
@@ -826,14 +826,14 @@ func (a *app) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderC
 	bodyHost.Children(func() {
 		switch activeSurf.Kind {
 		case rpKindBrowser:
-			a.renderRightPanelBrowserSurface(c, t, p, tones, surf, tx, blk.ID, activeSurf, ownerChat)
+			a.renderRightPanelBrowserSurface(c, rc, activeSurf)
 		case rpKindTerminal:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
 				a.renderTerminalBlock(c, t, p, m, subBlk, fadeContent)
 			}
 		case rpKindFiles:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				a.renderRightPanelFilesSurface(c, t, p, tones, surf, tx, subBlk, fadeContent)
+				a.renderRightPanelFilesSurface(c, rc, subBlk)
 			}
 		case rpKindFile:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
@@ -844,19 +844,19 @@ func (a *app) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderC
 				a.renderGitChangesBlock(c, t, p, m, subBlk, fadeContent, contentPaneW)
 			}
 		case rpKindPR:
-			a.renderRightPanelSinglePRSurface(c, t, p, tones, surf, tx, blk.ID, rp, activeSurf, sid, root)
+			a.renderRightPanelSinglePRSurface(c, rc, activeSurf)
 		case rpKindPRs:
-			a.renderRightPanelLinkedPRsSurface(c, t, p, tones, surf, tx, blk.ID, rp, ownerChat, sid, root)
+			a.renderRightPanelLinkedPRsSurface(c, rc)
 		case rpKindDevice:
 			a.renderRightPanelDeviceSurface(c, rightPanelDeviceSurfaceCtx{
 				theme: t, palette: p, tones: tones, surfaces: surf, tx: tx,
 				rpID: blk.ID, pane: rp, activeSurf: activeSurf, ownerChat: ownerChat, serverID: sid,
 			})
 		case rpKindRemoteDesktop:
-			a.renderRightPanelRemoteDesktopSurface(c, p, tones, tx, blk.ID, rp, activeSurf, ownerChat, contentPaneW)
+			a.renderRightPanelRemoteDesktopSurface(c, rc, activeSurf)
 		case rpKindSideChat:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				a.renderRightPanelSideChatSurface(c, t, p, tones, surf, tx, m, wl, subBlk, headerActionTone, fadeContent, contentPaneW)
+				a.renderRightPanelSideChatSurface(c, rc, subBlk)
 			}
 		case rpKindWire:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
@@ -868,7 +868,7 @@ func (a *app) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderC
 			}
 		}
 		if activeSurf.Kind != rpKindSideChat {
-			a.renderPanelSelectionOverlay(c, t, p, tones, tx, blk, ownerChat, bodyHost, activeSurf.ID)
+			a.renderPanelSelectionOverlay(c, bodyHost, panelSelectionOverlayArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, ownerChat: ownerChat, surfaceKey: activeSurf.ID})
 		}
 	})
 }

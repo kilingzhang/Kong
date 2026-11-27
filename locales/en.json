@@ -2795,7 +2795,6 @@
   "archiveDeleteConfirmAction": "Delete permanently",
   "agentUnreadBadgeTooltip": "Unread updates",
   "agentUnreadErrorBadgeTooltip": "Unread error",
-  "agentUnreadManualBadgeTooltip": "Marked as unread",
   "agentReqDynamicToolTitle": "Dynamic tool request",
   "agentReqDynamicToolOutputPlaceholder": "Tool result text (optional)…",
   "agentReqDynamicToolRunAllow": "Return output",
@@ -4024,6 +4023,40 @@
   "agentSubagentBranchLabel": "Branch",
   "agentSubagentWorktreeLabel": "Worktree",
   "agentSubagentAttributionBadge": "Subagent · {title}",
+  "agentWorkflowLabel": "Workflow",
+  "agentWorkflowStopHint": "Stop this workflow",
+  "agentWorkflowOpenHint": "Open workflow details",
+  "agentWorkflowMemberOpenHint": "Open agent transcript",
+  "agentWorkflowProgressCount": "{done}/{total}",
+  "@agentWorkflowProgressCount": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "agentWorkflowScriptShow": "Show workflow script",
+  "agentWorkflowScriptHide": "Hide workflow script",
+  "agentWorkflowScriptLabel": "Workflow script",
+  "agentWorkflowMembersEmpty": "Waiting for workflow agents",
+  "agentWorkflowUnphasedLabel": "Agents",
+  "agentWorkflowStatusQueued": "Queued",
+  "agentWorkflowStatusRunning": "Running",
+  "agentWorkflowStatusCompleted": "Done",
+  "agentWorkflowStatusFailed": "Failed",
+  "agentWorkflowStatusCancelled": "Stopped",
+  "agentWorkflowToolCallsCount": "{count} tools",
+  "@agentWorkflowToolCallsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentWorkflowExpandHint": "Toggle workflow members",
   "kongCliTitle": "Kong CLI",
   "kongCliInstallAction": "Install",
   "kongCliRemoveAction": "Remove",
@@ -4549,7 +4582,6 @@
   },
   "sidebarUnreadFailure": "Failed",
   "sidebarUnreadResult": "New result",
-  "sidebarUnreadManual": "Unread",
   "sidebarClearFilters": "Clear Filters",
   "agentDropSessionHint": "Drop to reference session",
   "extCliStatusRemovingFmt": "Uninstalling {name}…",

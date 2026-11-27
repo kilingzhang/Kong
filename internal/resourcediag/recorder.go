@@ -301,15 +301,72 @@ func (r *Recorder) report(err error) {
 	}
 }
 
+type recorderTimer struct {
+	timer *time.Timer
+	tick  <-chan time.Time
+	due   time.Time
+}
+
+func (t *recorderTimer) arm(at time.Time) {
+	if t.tick != nil && !at.Before(t.due) {
+		return
+	}
+	t.due = at
+	if t.timer == nil {
+		t.timer = time.NewTimer(time.Until(at))
+	} else {
+		t.timer.Reset(time.Until(at))
+	}
+	t.tick = t.timer.C
+}
+
+func (t *recorderTimer) fired() {
+	if t.timer != nil {
+		t.timer.Stop()
+	}
+	t.tick = nil
+}
+
+func (t *recorderTimer) stop() {
+	if t.timer != nil {
+		t.timer.Stop()
+	}
+}
+
+type recorderRunState struct {
+	history          sampleHistory
+	monitor          protectionMonitor
+	swap             hostSwapHistory
+	retained         map[int]Process
+	requests         []recheckRequest
+	lastAttempt      time.Time
+	nextSample       time.Time
+	lastError        time.Time
+	nextPressureScan time.Time
+	pressured        bool
+	baseline         bool
+}
+
+type recorderSamplePassInput struct {
+	now              time.Time
+	roots            map[int]Event
+	ended            map[turnKey]bool
+	turns            map[turnKey]bool
+	rebindings       map[Identity]bool
+	pressureEvents   pressureBatch
+	details          *bytes.Buffer
+	essential        *json.Encoder
+	getLimits        func(string) Limits
+	baseDiag         bool
+	activeOrSettling bool
+	finishDiscovery  bool
+	noticeDue        bool
+	recheck          bool
+}
+
 func (r *Recorder) run(done <-chan struct{}) {
-	var history sampleHistory
-	var monitor protectionMonitor
-	var swap hostSwapHistory
-	var lastAttempt, nextSample, lastError time.Time
-	var retained map[int]Process
-	var requests []recheckRequest
-	prefsPath := strings.TrimSpace(os.Getenv("KONG_PREFERENCES_PATH"))
-	prefs := loggingPreference{path: prefsPath}
+	st := recorderRunState{baseline: true}
+	prefs := loggingPreference{path: strings.TrimSpace(os.Getenv("KONG_PREFERENCES_PATH"))}
 	isEnabled := func() bool {
 		if prefs.path != "" {
 			return prefs.enabled()
@@ -319,32 +376,12 @@ func (r *Recorder) run(done <-chan struct{}) {
 		}
 		return true
 	}
-	var timer *time.Timer
-	var tick <-chan time.Time
-	var due time.Time
-	arm := func(at time.Time) {
-		if tick != nil && !at.Before(due) {
-			return
-		}
-		due = at
-		if timer == nil {
-			timer = time.NewTimer(time.Until(at))
-		} else {
-			timer.Reset(time.Until(at))
-		}
-		tick = timer.C
-	}
-	defer func() {
-		if timer != nil {
-			timer.Stop()
-		}
-	}()
+	var rt recorderTimer
+	defer rt.stop()
 	// Capture the host level once, even if it was already critical when
 	// kongd started. A host with no work has no periodic process scan.
-	arm(time.Now())
-	pressured, baseline := false, true
+	rt.arm(time.Now())
 	notices := r.pressure
-	var nextPressureScan time.Time
 	getLimits := r.protection.Limits
 	for {
 		stop := false
@@ -352,28 +389,25 @@ func (r *Recorder) run(done <-chan struct{}) {
 		case <-done:
 			stop = true
 		case <-r.wake:
-			arm(time.Now().Add(eventBatchDelay))
+			rt.arm(time.Now().Add(eventBatchDelay))
 			continue
 		case <-notices:
 			notices = nil
-			arm(nextPressureScan)
+			rt.arm(st.nextPressureScan)
 			continue
 		case request := <-r.requests:
 			if request.ctx.Err() == nil {
-				if len(requests) == cap(r.requests) {
+				if len(st.requests) == cap(r.requests) {
 					request.result <- recheckResult{err: errors.New("resource sampler is busy")}
 				} else {
-					requests = append(requests, request)
-					arm(lastAttempt.Add(eventBatchDelay))
+					st.requests = append(st.requests, request)
+					rt.arm(st.lastAttempt.Add(eventBatchDelay))
 				}
 			}
 			continue
-		case <-tick:
+		case <-rt.tick:
 		}
-		if timer != nil {
-			timer.Stop()
-		}
-		tick = nil
+		rt.fired()
 		now := time.Now()
 		enabled := isEnabled()
 
@@ -384,12 +418,12 @@ func (r *Recorder) run(done <-chan struct{}) {
 		r.protectionLog, r.lostProtection = nil, 0
 		active := len(r.turns) > 0
 		settling := now.Before(r.settleUntil)
-		early := r.wantSample && (lastAttempt.IsZero() || now.Sub(lastAttempt) >= pressureInterval)
+		early := r.wantSample && (st.lastAttempt.IsZero() || now.Sub(st.lastAttempt) >= pressureInterval)
 		noticePending := notices == nil
-		noticeDue := noticePending && !now.Before(nextPressureScan)
-		periodic := !nextSample.IsZero() && !now.Before(nextSample)
-		recheck := len(requests) > 0 && !now.Before(lastAttempt.Add(eventBatchDelay))
-		sampleNow := !stop && (baseline || noticeDue || early || periodic || recheck)
+		noticeDue := noticePending && !now.Before(st.nextPressureScan)
+		periodic := !st.nextSample.IsZero() && !now.Before(st.nextSample)
+		recheck := len(st.requests) > 0 && !now.Before(st.lastAttempt.Add(eventBatchDelay))
+		sampleNow := !stop && (st.baseline || noticeDue || early || periodic || recheck)
 		var roots map[int]Event
 		var ended, turns map[turnKey]bool
 		var rebindings map[Identity]bool
@@ -402,7 +436,7 @@ func (r *Recorder) run(done <-chan struct{}) {
 			default:
 			}
 			notices = r.pressure
-			nextPressureScan = now.Add(pressureInterval)
+			st.nextPressureScan = now.Add(pressureInterval)
 		}
 		if sampleNow {
 			finishDiscovery = r.discoveryPasses > 0
@@ -440,133 +474,29 @@ func (r *Recorder) run(done <-chan struct{}) {
 				_ = enc.Encode(map[string]any{"ts": now.UTC(), "kind": "events_dropped", "count": lost})
 			}
 		} else {
-			history = sampleHistory{}
+			st.history = sampleHistory{}
 		}
 		if sampleNow {
-			// Measure from the actual sample, not the time its timer fired.
-			now = time.Now()
-			lastAttempt = now
-			nextSample = time.Time{}
-			for pid, process := range retained {
-				if rebindings[Identity{PID: process.RootPID, Started: process.RootStarted}] {
-					delete(retained, pid)
-				}
+			var detailsPtr *bytes.Buffer
+			if enabled {
+				detailsPtr = &details
 			}
-			protected := finishDiscovery || (getLimits != nil && protectionActive(roots, turns, retained, getLimits))
-			diagnostic := enabled && (baseline || active || settling || early || protected || noticeDue)
-			request := samplingRequest{
-				roots: roots, retained: retained, diagnostic: diagnostic,
-				withTable: diagnostic || recheck || (protected && (len(roots) > 0 || len(retained) > 0)),
-			}
-			if protected || recheck {
-				request.discover = r.discover
-			}
-			if recheck {
-				request.discover = newRecoveryDiscovery(request.discover, requests)
-			}
-			if diagnostic {
-				if r.uiPIDs != nil {
-					for _, pid := range r.uiPIDs() {
-						addDiagnosticRoot(roots, pid, "ui")
-					}
-				}
-				addDiagnosticRoot(roots, os.Getpid(), "server")
-			}
-			data, err := r.sampleOwned(request)
-			r.mu.Lock()
-			liveRoots := maps.Clone(r.roots)
-			moreDiscovery := r.discoveryPasses > 0
-			if err != nil {
-				r.ownership = ownershipSnapshot{}
-			} else if request.withTable && getLimits != nil {
-				discardChangedOwnership(data.Processes, roots, liveRoots, r.rebindings)
-				r.ownership = newOwnershipSnapshot(now, data.Processes)
-			}
-			r.mu.Unlock()
-			pressured = data.Pressure == PressureWarning || data.Pressure == PressureCritical
-			swapIn, swapOut := swap.update(now, data)
-			if noticeDue || (baseline && pressured) {
-				_ = essential.Encode(pressureRecord{
-					At: now.UTC(), Kind: "host_pressure", HostID: r.protection.HostID, Pressure: data.Pressure,
-					Highest: pressureEvents.highest(), Recovery: pressureEvents.Flags&PressureFlagNormal != 0,
-					SwapInPerSecond: swapIn, SwapOutPerSecond: swapOut, pressureBatch: pressureEvents,
-				})
-			}
-			baseline = false
-			if err == nil {
-				if request.withTable {
-					retained = retainProcesses(data, enabled)
-					r.forgetExitedRoots(liveRoots, data.Live, roots)
-				}
-				var readings map[string]sessionReading
-				if getLimits != nil && request.withTable {
-					var exceeded []Exceedance
-					readings, exceeded = monitor.evaluate(now, data, turns, getLimits)
-					for _, e := range exceeded {
-						record := e
-						record.Processes = record.Processes[:min(32, len(record.Processes))]
-						_ = essential.Encode(struct {
-							Kind   string `json:"kind"`
-							HostID string `json:"host_id,omitempty"`
-							Exceedance
-						}{"session_resource_exceeded", r.protection.HostID, record})
-						if e.Mode == ModeEnforce && r.protection.OnExceeded != nil {
-							r.protection.OnExceeded(e)
-						}
-					}
-				}
-				if enabled {
-					row := history.summarize(now, data, roots, ended)
-					row.PressureNotification = noticeDue
-					row.SwapInPerSecond, row.SwapOutPerSecond = swapIn, swapOut
-					row.setActiveTurns(turns)
-					row.setSessionReadings(readings)
-					_ = json.NewEncoder(&details).Encode(row)
-				}
-				if recheck {
-					for _, request := range requests {
-						event := request.event
-						limits := getLimits(event.SessionID)
-						if limits.cpuEnabled() || limits.MemoryBytes > 0 {
-							event.Limits = limits
-						}
-						request.result <- checkReading(event, data.Live, readings[event.SessionID])
-					}
-				}
-			} else {
-				monitor.invalidate()
-				swap = hostSwapHistory{}
-				if enabled {
-					// A failed table read cannot show that a child exited.
-					r.mu.Lock()
-					maps.Copy(r.ended, ended)
-					r.mu.Unlock()
-					_ = json.NewEncoder(&details).Encode(map[string]any{"ts": now.UTC(), "kind": "sample_unavailable", "pressure": data.Pressure})
-				}
-				if lastError.IsZero() || now.Sub(lastError) >= time.Minute {
-					r.report(err)
-					lastError = now
-				}
-				if recheck {
-					for _, request := range requests {
-						request.result <- recheckResult{err: err}
-					}
-				}
-			}
-			if recheck {
-				requests = nil
-			}
-			// Check the post-sample set so the protection timer stops as
-			// soon as the last confirmed background or terminal job exits.
-			stillProtected := getLimits != nil && protectionActive(liveRoots, turns, retained, getLimits)
-			switch {
-			case monitor.needsMemoryConfirmation() && stillProtected:
-				nextSample = now.Add(memoryConfirmInterval)
-			case stillProtected || moreDiscovery, enabled && pressured && (active || settling):
-				nextSample = now.Add(pressureInterval)
-			case enabled && (active || settling):
-				nextSample = now.Add(activeInterval)
-			}
+			r.executeRecorderSamplePass(&st, recorderSamplePassInput{
+				now:              now,
+				roots:            roots,
+				ended:            ended,
+				turns:            turns,
+				rebindings:       rebindings,
+				pressureEvents:   pressureEvents,
+				details:          detailsPtr,
+				essential:        essential,
+				getLimits:        getLimits,
+				baseDiag:         st.baseline || active || settling || early || noticeDue,
+				activeOrSettling: active || settling,
+				finishDiscovery:  finishDiscovery,
+				noticeDue:        noticeDue,
+				recheck:          recheck,
+			})
 		}
 		if stop && pressureEvents.Count > 0 {
 			_ = essential.Encode(pressureRecord{
@@ -585,17 +515,145 @@ func (r *Recorder) run(done <-chan struct{}) {
 			return
 		}
 		if deferredSample {
-			arm(lastAttempt.Add(pressureInterval))
+			rt.arm(st.lastAttempt.Add(pressureInterval))
 		}
-		if !nextSample.IsZero() {
-			arm(nextSample)
+		if !st.nextSample.IsZero() {
+			rt.arm(st.nextSample)
 		}
 		if notices == nil {
-			arm(nextPressureScan)
+			rt.arm(st.nextPressureScan)
 		}
-		if len(requests) > 0 {
-			arm(lastAttempt.Add(eventBatchDelay))
+		if len(st.requests) > 0 {
+			rt.arm(st.lastAttempt.Add(eventBatchDelay))
 		}
+	}
+}
+
+func (r *Recorder) executeRecorderSamplePass(st *recorderRunState, in recorderSamplePassInput) {
+	// Measure from the actual sample, not the time its timer fired.
+	now := time.Now()
+	st.lastAttempt = now
+	st.nextSample = time.Time{}
+	enabled := in.details != nil
+	for pid, process := range st.retained {
+		if in.rebindings[Identity{PID: process.RootPID, Started: process.RootStarted}] {
+			delete(st.retained, pid)
+		}
+	}
+	protected := in.finishDiscovery || (in.getLimits != nil && protectionActive(in.roots, in.turns, st.retained, in.getLimits))
+	diagnostic := enabled && (in.baseDiag || protected)
+	request := samplingRequest{
+		roots: in.roots, retained: st.retained, diagnostic: diagnostic,
+		withTable: diagnostic || in.recheck || (protected && (len(in.roots) > 0 || len(st.retained) > 0)),
+	}
+	if protected || in.recheck {
+		request.discover = r.discover
+	}
+	if in.recheck {
+		request.discover = newRecoveryDiscovery(request.discover, st.requests)
+	}
+	if diagnostic {
+		if r.uiPIDs != nil {
+			for _, pid := range r.uiPIDs() {
+				addDiagnosticRoot(in.roots, pid, "ui")
+			}
+		}
+		addDiagnosticRoot(in.roots, os.Getpid(), "server")
+	}
+	data, err := r.sampleOwned(request)
+	r.mu.Lock()
+	liveRoots := maps.Clone(r.roots)
+	moreDiscovery := r.discoveryPasses > 0
+	if err != nil {
+		r.ownership = ownershipSnapshot{}
+	} else if request.withTable && in.getLimits != nil {
+		discardChangedOwnership(data.Processes, in.roots, liveRoots, r.rebindings)
+		r.ownership = newOwnershipSnapshot(now, data.Processes)
+	}
+	r.mu.Unlock()
+	st.pressured = data.Pressure == PressureWarning || data.Pressure == PressureCritical
+	swapIn, swapOut := st.swap.update(now, data)
+	if in.noticeDue || (st.baseline && st.pressured) {
+		_ = in.essential.Encode(pressureRecord{
+			At: now.UTC(), Kind: "host_pressure", HostID: r.protection.HostID, Pressure: data.Pressure,
+			Highest: in.pressureEvents.highest(), Recovery: in.pressureEvents.Flags&PressureFlagNormal != 0,
+			SwapInPerSecond: swapIn, SwapOutPerSecond: swapOut, pressureBatch: in.pressureEvents,
+		})
+	}
+	st.baseline = false
+	if err == nil {
+		if request.withTable {
+			st.retained = retainProcesses(data, enabled)
+			r.forgetExitedRoots(liveRoots, data.Live, in.roots)
+		}
+		var readings map[string]sessionReading
+		if in.getLimits != nil && request.withTable {
+			var exceeded []Exceedance
+			readings, exceeded = st.monitor.evaluate(now, data, in.turns, in.getLimits)
+			for _, e := range exceeded {
+				record := e
+				record.Processes = record.Processes[:min(32, len(record.Processes))]
+				_ = in.essential.Encode(struct {
+					Kind   string `json:"kind"`
+					HostID string `json:"host_id,omitempty"`
+					Exceedance
+				}{"session_resource_exceeded", r.protection.HostID, record})
+				if e.Mode == ModeEnforce && r.protection.OnExceeded != nil {
+					r.protection.OnExceeded(e)
+				}
+			}
+		}
+		if enabled {
+			row := st.history.summarize(now, data, in.roots, in.ended)
+			row.PressureNotification = in.noticeDue
+			row.SwapInPerSecond, row.SwapOutPerSecond = swapIn, swapOut
+			row.setActiveTurns(in.turns)
+			row.setSessionReadings(readings)
+			_ = json.NewEncoder(in.details).Encode(row)
+		}
+		if in.recheck {
+			for _, request := range st.requests {
+				event := request.event
+				limits := in.getLimits(event.SessionID)
+				if limits.cpuEnabled() || limits.MemoryBytes > 0 {
+					event.Limits = limits
+				}
+				request.result <- checkReading(event, data.Live, readings[event.SessionID])
+			}
+		}
+	} else {
+		st.monitor.invalidate()
+		st.swap = hostSwapHistory{}
+		if enabled {
+			// A failed table read cannot show that a child exited.
+			r.mu.Lock()
+			maps.Copy(r.ended, in.ended)
+			r.mu.Unlock()
+			_ = json.NewEncoder(in.details).Encode(map[string]any{"ts": now.UTC(), "kind": "sample_unavailable", "pressure": data.Pressure})
+		}
+		if st.lastError.IsZero() || now.Sub(st.lastError) >= time.Minute {
+			r.report(err)
+			st.lastError = now
+		}
+		if in.recheck {
+			for _, request := range st.requests {
+				request.result <- recheckResult{err: err}
+			}
+		}
+	}
+	if in.recheck {
+		st.requests = nil
+	}
+	// Check the post-sample set so the protection timer stops as
+	// soon as the last confirmed background or terminal job exits.
+	stillProtected := in.getLimits != nil && protectionActive(liveRoots, in.turns, st.retained, in.getLimits)
+	switch {
+	case st.monitor.needsMemoryConfirmation() && stillProtected:
+		st.nextSample = now.Add(memoryConfirmInterval)
+	case stillProtected || moreDiscovery, enabled && st.pressured && in.activeOrSettling:
+		st.nextSample = now.Add(pressureInterval)
+	case enabled && in.activeOrSettling:
+		st.nextSample = now.Add(activeInterval)
 	}
 }
 

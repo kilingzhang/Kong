@@ -217,12 +217,56 @@ func irohDatagramHubFromContext(ctx context.Context) *irohDatagramHub {
 	return hub
 }
 
+type irohStreamConnCtxKey struct{}
+
+func withIrohStreamConn(ctx context.Context, sc *irohStreamConn) context.Context {
+	if sc == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, irohStreamConnCtxKey{}, sc)
+}
+
+func irohStreamConnFromContext(ctx context.Context) *irohStreamConn {
+	if ctx == nil {
+		return nil
+	}
+	sc, _ := ctx.Value(irohStreamConnCtxKey{}).(*irohStreamConn)
+	return sc
+}
+
+func setIrohStreamPriorityFromContext(ctx context.Context, priority int) {
+	if sc := irohStreamConnFromContext(ctx); sc != nil {
+		_ = sc.SetPriority(priority)
+	}
+}
+
 // irohStreamConn binds an accepted Iroh BiStream net.Conn to its parent
-// connection's datagram hub so http.Server.ConnContext can expose the exact
-// Ed25519-authenticated QUIC connection to /api/host/stream.
+// connection's datagram hub and optional pooled connection entry so
+// http.Server.ConnContext can expose the exact Ed25519-authenticated QUIC
+// connection to /api/control, /api/data, and /api/host/stream.
 type irohStreamConn struct {
 	net.Conn
-	hub *irohDatagramHub
+	hub       *irohDatagramHub
+	pooled    any
+	onClose   func()
+	closeOnce sync.Once
+}
+
+func (c *irohStreamConn) Close() error {
+	err := c.Conn.Close()
+	c.closeOnce.Do(func() {
+		if c.onClose != nil {
+			c.onClose()
+		}
+	})
+	return err
+}
+
+func (c *irohStreamConn) SetPriority(priority int) error {
+	if p, ok := c.Conn.(interface{ SetPriority(int) error }); ok {
+		return p.SetPriority(priority)
+	}
+	return nil
 }
 
 var _ irohDgramConn = (irohp2p.Conn)(nil)

@@ -340,6 +340,9 @@ func mergePrevIntoHydratedRenderItem(ri, prev *agentRenderItem, itemKind string)
 			ri.ExtensionOverlays = nil
 		}
 	}
+	if ri.Kind == agentsvc.TurnItemKindNotification && len(ri.Subagents) == 0 && len(prev.Subagents) > 0 {
+		ri.Subagents = cloneAgentSubagents(prev.Subagents)
+	}
 	if ri.Kind == "compaction" {
 		if ri.detailMeta.CompactedFromTokens <= 0 && prev.detailMeta.CompactedFromTokens > 0 {
 			ri.detailMeta.CompactedFromTokens = prev.detailMeta.CompactedFromTokens
@@ -568,7 +571,12 @@ func agentRenderItemFromHydrate(t agentsvc.HydrateTurn, it agentsvc.TurnItem, te
 	}
 	status := it.Status
 	completed := status != "running"
-	if t.Status == "interrupted" && (status == "" || status == "running" || status == "inProgress") {
+	if it.Kind == agentsvc.TurnItemKindNotification {
+		if status == "" || status == "running" || status == "inProgress" {
+			status = agentsvc.SubagentStatusCompleted
+		}
+		completed = true
+	} else if t.Status == "interrupted" && (status == "" || status == "running" || status == "inProgress") {
 		status = "interrupted"
 		completed = true
 	}

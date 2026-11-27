@@ -177,7 +177,7 @@ func (a *app) buildSidebarSessionRowElement(
 			a.enterPhoneThreadView()
 			a.bindActivePaneToSession(sess.ID)
 		}
-		hasUnread := (!active || rc.sess.IsManuallyUnread()) && rc.statusLabel != ""
+		hasUnread := rc.statusLabel != ""
 		isError := sess.Status == "error"
 		shouldRecede := !phoneRoot && !active && !searchHighlighted && rc.pendingCount == 0 && !hasUnread && !isError
 		titleWeight := 500
@@ -479,7 +479,7 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 	rowHovered := rc.frame.rowHovered
 	effEngine := sess.EffectiveEngine()
 	engineLabel := a.engineDisplayLabel(tx, effEngine)
-	ref := newAgentSessionReference(sess, strings.TrimSpace(proj.Name))
+	ref := a.buildAgentSessionReference(sess, strings.TrimSpace(proj.Name))
 	var btn, content ui.Element
 	sessionButton := func() ui.Element {
 		b := ui.ButtonBase(c.Key(keyPrefix + "btn-" + sess.ID)).Label(title).AccessSelected(active).OnClick(openSession)
@@ -488,7 +488,7 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 		return b
 	}
 	monogram := func(size, radius, fontSize float32) {
-		renderProjectMonogram(c, t.Dark, p, projLabel, size, radius, fontSize, false)
+		renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: projLabel, size: size, radius: radius, fontSize: fontSize})
 	}
 	styleSidebarRowSurface := func(el ui.Element, pressed bool) {
 		a.styleSidebarRowSurface(c, el, rc, pressed)
@@ -602,7 +602,7 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 	rowHovered, showAction := rc.frame.rowHovered, rc.frame.showAction
 	effEngine := sess.EffectiveEngine()
 	engineLabel := a.engineDisplayLabel(tx, effEngine)
-	ref := newAgentSessionReference(sess, strings.TrimSpace(proj.Name))
+	ref := a.buildAgentSessionReference(sess, strings.TrimSpace(proj.Name))
 	var btn, content ui.Element
 	sessionButton := func() ui.Element {
 		b := ui.ButtonBase(c.Key(keyPrefix + "btn-" + sess.ID)).Label(title).AccessSelected(active).OnClick(openSession)
@@ -611,7 +611,7 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 		return b
 	}
 	monogram := func(size, radius, fontSize float32) {
-		renderProjectMonogram(c, t.Dark, p, projLabel, size, radius, fontSize, false)
+		renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: projLabel, size: size, radius: radius, fontSize: fontSize})
 	}
 	styleSidebarRowSurface := func(el ui.Element, pressed bool) {
 		a.styleSidebarRowSurface(c, el, rc, pressed)

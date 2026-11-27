@@ -16,6 +16,27 @@ import (
 	"time"
 )
 
+type cursorScopeQuery struct {
+	client  *http.Client
+	sess    *cursorSession
+	sinceMs int64
+	untilMs int64
+	teamID  *int64
+}
+
+type cursorPageSpan struct {
+	start   int
+	end     int
+	overlap int
+}
+
+type cursorPageResult struct {
+	cnt    int
+	hasCnt bool
+	evs    []map[string]any
+	err    error
+}
+
 func fetchCursorAccountUsage(ctx context.Context, client *http.Client, sess *cursorSession, sinceMs, untilMs int64) ([]UsageRecord, error) {
 	if sinceMs < 0 || sinceMs > untilMs {
 		return nil, errors.New("invalid cursor date window")
@@ -28,256 +49,259 @@ func fetchCursorAccountUsage(ctx context.Context, client *http.Client, sess *cur
 		scopes = append(scopes, &t)
 	}
 
-	readScope := func(teamID *int64) ([]UsageRecord, error) {
-		type pageSpan struct {
-			start   int
-			end     int
-			overlap int
-		}
-		var normalized []*UsageRecord
-		var pages []pageSpan
-		var prevEvents []map[string]any
-		var total *int
-
-		fetchPage := func(pageNum int) (int, []map[string]any, bool, error) {
-			reqMap := map[string]any{
-				"page":      pageNum,
-				"pageSize":  cursorPageSize,
-				"startDate": strconv.FormatInt(sinceMs, 10),
-				"endDate":   strconv.FormatInt(untilMs, 10),
-			}
-			if teamID != nil {
-				reqMap["teamId"] = *teamID
-				reqMap["userId"] = sess.UserID
-			}
-			reqBytes, _ := json.Marshal(reqMap)
-			pCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			raw, code, err := cursorDashboardPost(pCtx, client, sess.Endpoint, "GetFilteredUsageEvents", sess.AccessToken, reqBytes)
-			cancel()
-			if code == http.StatusUnauthorized || code == http.StatusForbidden {
-				return 0, nil, false, errors.New("Sign in to Cursor again to read account usage.")
-			}
-			if err != nil || code < 200 || code >= 300 {
-				return 0, nil, false, errors.New("Account usage request failed")
-			}
-			var body map[string]any
-			if json.Unmarshal(raw, &body) != nil || body == nil {
-				return 0, nil, false, errors.New("Invalid account usage page")
-			}
-			if _, hasErr := body["error"]; hasErr {
-				return 0, nil, false, errors.New("Account usage error response")
-			}
-			if _, hasMsg := body["message"]; hasMsg {
-				return 0, nil, false, errors.New("Account usage error response")
-			}
-			if _, hasCode := body["code"]; hasCode {
-				return 0, nil, false, errors.New("Account usage error response")
-			}
-			count := -1
-			if rawCnt, hasCnt := body["totalUsageEventsCount"]; hasCnt && rawCnt != nil {
-				c, okC := strictInt64(rawCnt)
-				if !okC {
-					return 0, nil, false, errors.New("Inconsistent account usage page")
-				}
-				count = int(c)
-			}
-			var rawEvs []any
-			if len(body) == 0 || (len(body) == 1 && count >= 0) {
-				rawEvs = nil
-			} else {
-				arr, okArr := body["usageEventsDisplay"].([]any)
-				if !okArr || len(arr) > cursorPageSize {
-					return 0, nil, false, errors.New("Inconsistent account usage page")
-				}
-				rawEvs = arr
-			}
-			evs := make([]map[string]any, 0, len(rawEvs))
-			for _, item := range rawEvs {
-				if m, okM := item.(map[string]any); okM {
-					evs = append(evs, m)
-				} else {
-					evs = append(evs, map[string]any{})
-				}
-			}
-			return count, evs, count >= 0, nil
-		}
-
-		// Fetch page 1 first to learn total count, then prefetch in batches of up to 6 pages.
-		type pageRes struct {
-			cnt    int
-			hasCnt bool
-			evs    []map[string]any
-			err    error
-		}
-		prefetch := make(map[int]chan pageRes)
-		sem := make(chan struct{}, cursorPagePrefetch)
-		startPrefetch := func(p int) {
-			if _, exists := prefetch[p]; exists {
-				return
-			}
-			ch := make(chan pageRes, 1)
-			prefetch[p] = ch
-			go func() {
-				sem <- struct{}{}
-				cnt, evs, hasCnt, err := fetchPage(p)
-				<-sem
-				ch <- pageRes{cnt: cnt, hasCnt: hasCnt, evs: evs, err: err}
-			}()
-		}
-
-		for pageNum := 1; ; pageNum++ {
-			maxPages := 1000
-			if total != nil {
-				maxPages = int(math.Ceil(float64(*total)/cursorPageSize))*2 + 1
-			}
-			if pageNum > maxPages {
-				return nil, errors.New("Account usage page limit exceeded")
-			}
-			var pr pageRes
-			if ch, ok := prefetch[pageNum]; ok {
-				pr = <-ch
-				delete(prefetch, pageNum)
-			} else {
-				pr.cnt, pr.evs, pr.hasCnt, pr.err = fetchPage(pageNum)
-			}
-			if pr.err != nil {
-				return nil, pr.err
-			}
-			if pr.hasCnt {
-				if total != nil && *total != pr.cnt {
-					return nil, errors.New("Inconsistent account usage page")
-				}
-				c := pr.cnt
-				total = &c
-			}
-			if total != nil && len(pr.evs) == cursorPageSize {
-				estTotalPages := int(math.Ceil(float64(*total) / cursorPageSize))
-				for p := pageNum + 1; p <= estTotalPages && p <= pageNum+cursorPagePrefetch; p++ {
-					startPrefetch(p)
-				}
-			}
-
-			start := len(normalized)
-			mayOverlap := len(pr.evs) > 0 && len(prevEvents) > 0
-			if mayOverlap {
-				firstTS := pr.evs[0]["timestamp"]
-				match := false
-				for _, pe := range prevEvents {
-					if fmt.Sprint(pe["timestamp"]) == fmt.Sprint(firstTS) {
-						match = true
-						break
-					}
-				}
-				mayOverlap = match
-			}
-			overlap := 0
-			if mayOverlap {
-				prevCanon := make([]string, len(prevEvents))
-				for i, pe := range prevEvents {
-					prevCanon[i] = canonicalCursorJSON(pe)
-				}
-				curCanon := make([]string, len(pr.evs))
-				for i, ce := range pr.evs {
-					curCanon[i] = canonicalCursorJSON(ce)
-				}
-				overlap = cursorBoundaryOverlap(prevCanon, curCanon)
-			}
-			prevEvents = pr.evs
-
-			for _, ev := range pr.evs {
-				tu, hasTU := ev["tokenUsage"].(map[string]any)
-				if !hasTU || tu == nil {
-					normalized = append(normalized, nil)
-					continue
-				}
-				tsMs, okTS := parseCursorEventTS(ev["timestamp"])
-				model, _ := ev["model"].(string)
-				if !okTS || model == "" {
-					return nil, errors.New("Invalid account usage event")
-				}
-				if tsMs < sinceMs || tsMs > untilMs {
-					normalized = append(normalized, nil)
-					continue
-				}
-				inTok := nonNegInt64(tu["inputTokens"])
-				cachedTok := nonNegInt64(tu["cacheReadTokens"])
-				cwTok := nonNegInt64(tu["cacheWriteTokens"])
-				outTok := nonNegInt64(tu["outputTokens"])
-				totals := TokenTotals{
-					UncachedInputTokens: inTok,
-					CachedInputTokens:   cachedTok,
-					CacheCreationTokens: cwTok,
-					OutputTokens:        outTok,
-				}
-				var repCost *float64
-				if cents := optFloat64(tu["totalCents"]); cents != nil && *cents >= 0 {
-					v := *cents / 100.0
-					repCost = &v
-				}
-				sid, _ := ev["conversationId"].(string)
-				ident, _ := json.Marshal([]any{teamID, tsMs, model, sid, totals, repCost})
-				normalized = append(normalized, &UsageRecord{
-					Provider:        ProviderCursor,
-					TimestampMs:     tsMs,
-					Model:           model,
-					RateModel:       cursorRateModel(model),
-					SessionID:       sid,
-					Totals:          totals,
-					ReportedCostUSD: repCost,
-					Speed:           SpeedStandard,
-					DedupeKey:       sha256HexString(string(ident)),
-				})
-			}
-			pages = append(pages, pageSpan{start: start, end: len(normalized), overlap: overlap})
-			if len(pr.evs) < cursorPageSize {
-				break
-			}
-		}
-
-		rawCount := len(normalized)
-		if total != nil && rawCount < *total {
-			return nil, errors.New("Incomplete account usage pages")
-		}
-		removalsRemaining := 0
-		if total != nil {
-			removalsRemaining = rawCount - *total
-		}
-		occurrences := make(map[string]int)
-		var records []UsageRecord
-		for _, pg := range pages {
-			rem := pg.overlap
-			if removalsRemaining < rem {
-				rem = removalsRemaining
-			}
-			removalsRemaining -= rem
-			for idx := pg.start; idx < pg.end; idx++ {
-				rec := normalized[idx]
-				normalized[idx] = nil
-				if idx < pg.start+rem || rec == nil {
-					continue
-				}
-				occ := occurrences[rec.DedupeKey]
-				occurrences[rec.DedupeKey] = occ + 1
-				cp := *rec
-				cp.DedupeKey = fmt.Sprintf("cursor-account:%s:%s:%d", sess.AccountKey, rec.DedupeKey, occ)
-				records = append(records, cp)
-			}
-		}
-		if removalsRemaining != 0 {
-			return nil, errors.New("Inconsistent account usage boundaries")
-		}
-		return records, nil
-	}
-
 	var allRecords []UsageRecord
 	for _, tid := range scopes {
-		recs, err := readScope(tid)
+		recs, err := fetchCursorScopeUsage(ctx, cursorScopeQuery{
+			client: client, sess: sess, sinceMs: sinceMs, untilMs: untilMs, teamID: tid,
+		})
 		if err != nil {
 			return nil, err
 		}
 		allRecords = append(allRecords, recs...)
 	}
 	return allRecords, nil
+}
+
+func fetchCursorScopeUsage(ctx context.Context, q cursorScopeQuery) ([]UsageRecord, error) {
+	var normalized []*UsageRecord
+	var pages []cursorPageSpan
+	var prevEvents []map[string]any
+	var total *int
+
+	// Fetch page 1 first to learn total count, then prefetch in batches of up to 6 pages.
+	prefetch := make(map[int]chan cursorPageResult)
+	sem := make(chan struct{}, cursorPagePrefetch)
+	startPrefetch := func(p int) {
+		if _, exists := prefetch[p]; exists {
+			return
+		}
+		ch := make(chan cursorPageResult, 1)
+		prefetch[p] = ch
+		go func() {
+			sem <- struct{}{}
+			res := fetchCursorFilteredUsagePage(ctx, q, p)
+			<-sem
+			ch <- res
+		}()
+	}
+
+	for pageNum := 1; ; pageNum++ {
+		maxPages := 1000
+		if total != nil {
+			maxPages = int(math.Ceil(float64(*total)/cursorPageSize))*2 + 1
+		}
+		if pageNum > maxPages {
+			return nil, errors.New("Account usage page limit exceeded")
+		}
+		var pr cursorPageResult
+		if ch, ok := prefetch[pageNum]; ok {
+			pr = <-ch
+			delete(prefetch, pageNum)
+		} else {
+			pr = fetchCursorFilteredUsagePage(ctx, q, pageNum)
+		}
+		if pr.err != nil {
+			return nil, pr.err
+		}
+		if pr.hasCnt {
+			if total != nil && *total != pr.cnt {
+				return nil, errors.New("Inconsistent account usage page")
+			}
+			c := pr.cnt
+			total = &c
+		}
+		if total != nil && len(pr.evs) == cursorPageSize {
+			estTotalPages := int(math.Ceil(float64(*total) / cursorPageSize))
+			for p := pageNum + 1; p <= estTotalPages && p <= pageNum+cursorPagePrefetch; p++ {
+				startPrefetch(p)
+			}
+		}
+
+		start := len(normalized)
+		overlap := computeCursorPageOverlap(prevEvents, pr.evs)
+		prevEvents = pr.evs
+		recs, normErr := normalizeCursorPageEvents(q, pr.evs)
+		if normErr != nil {
+			return nil, normErr
+		}
+		normalized = append(normalized, recs...)
+		pages = append(pages, cursorPageSpan{start: start, end: len(normalized), overlap: overlap})
+		if len(pr.evs) < cursorPageSize {
+			break
+		}
+	}
+
+	return reconcileCursorPagedRecords(q.sess.AccountKey, total, pages, normalized)
+}
+
+func fetchCursorFilteredUsagePage(ctx context.Context, q cursorScopeQuery, pageNum int) cursorPageResult {
+	reqMap := map[string]any{
+		"page":      pageNum,
+		"pageSize":  cursorPageSize,
+		"startDate": strconv.FormatInt(q.sinceMs, 10),
+		"endDate":   strconv.FormatInt(q.untilMs, 10),
+	}
+	if q.teamID != nil {
+		reqMap["teamId"] = *q.teamID
+		reqMap["userId"] = q.sess.UserID
+	}
+	reqBytes, _ := json.Marshal(reqMap)
+	pCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	raw, code, err := cursorDashboardPost(pCtx, q.client, q.sess.Endpoint, "GetFilteredUsageEvents", q.sess.AccessToken, reqBytes)
+	cancel()
+	if code == http.StatusUnauthorized || code == http.StatusForbidden {
+		return cursorPageResult{err: errors.New("Sign in to Cursor again to read account usage.")}
+	}
+	if err != nil || code < 200 || code >= 300 {
+		return cursorPageResult{err: errors.New("Account usage request failed")}
+	}
+	var body map[string]any
+	if json.Unmarshal(raw, &body) != nil || body == nil {
+		return cursorPageResult{err: errors.New("Invalid account usage page")}
+	}
+	if _, hasErr := body["error"]; hasErr {
+		return cursorPageResult{err: errors.New("Account usage error response")}
+	}
+	if _, hasMsg := body["message"]; hasMsg {
+		return cursorPageResult{err: errors.New("Account usage error response")}
+	}
+	if _, hasCode := body["code"]; hasCode {
+		return cursorPageResult{err: errors.New("Account usage error response")}
+	}
+	count := -1
+	if rawCnt, hasCnt := body["totalUsageEventsCount"]; hasCnt && rawCnt != nil {
+		c, okC := strictInt64(rawCnt)
+		if !okC {
+			return cursorPageResult{err: errors.New("Inconsistent account usage page")}
+		}
+		count = int(c)
+	}
+	var rawEvs []any
+	if len(body) == 0 || (len(body) == 1 && count >= 0) {
+		rawEvs = nil
+	} else {
+		arr, okArr := body["usageEventsDisplay"].([]any)
+		if !okArr || len(arr) > cursorPageSize {
+			return cursorPageResult{err: errors.New("Inconsistent account usage page")}
+		}
+		rawEvs = arr
+	}
+	evs := make([]map[string]any, 0, len(rawEvs))
+	for _, item := range rawEvs {
+		if m, okM := item.(map[string]any); okM {
+			evs = append(evs, m)
+		} else {
+			evs = append(evs, map[string]any{})
+		}
+	}
+	return cursorPageResult{cnt: count, evs: evs, hasCnt: count >= 0}
+}
+
+func computeCursorPageOverlap(prevEvents, curEvents []map[string]any) int {
+	if len(curEvents) == 0 || len(prevEvents) == 0 {
+		return 0
+	}
+	firstTS := curEvents[0]["timestamp"]
+	match := false
+	for _, pe := range prevEvents {
+		if fmt.Sprint(pe["timestamp"]) == fmt.Sprint(firstTS) {
+			match = true
+			break
+		}
+	}
+	if !match {
+		return 0
+	}
+	prevCanon := make([]string, len(prevEvents))
+	for i, pe := range prevEvents {
+		prevCanon[i] = canonicalCursorJSON(pe)
+	}
+	curCanon := make([]string, len(curEvents))
+	for i, ce := range curEvents {
+		curCanon[i] = canonicalCursorJSON(ce)
+	}
+	return cursorBoundaryOverlap(prevCanon, curCanon)
+}
+
+func normalizeCursorPageEvents(q cursorScopeQuery, evs []map[string]any) ([]*UsageRecord, error) {
+	out := make([]*UsageRecord, 0, len(evs))
+	for _, ev := range evs {
+		tu, hasTU := ev["tokenUsage"].(map[string]any)
+		if !hasTU || tu == nil {
+			out = append(out, nil)
+			continue
+		}
+		tsMs, okTS := parseCursorEventTS(ev["timestamp"])
+		model, _ := ev["model"].(string)
+		if !okTS || model == "" {
+			return nil, errors.New("Invalid account usage event")
+		}
+		if tsMs < q.sinceMs || tsMs > q.untilMs {
+			out = append(out, nil)
+			continue
+		}
+		totals := TokenTotals{
+			UncachedInputTokens: nonNegInt64(tu["inputTokens"]),
+			CachedInputTokens:   nonNegInt64(tu["cacheReadTokens"]),
+			CacheCreationTokens: nonNegInt64(tu["cacheWriteTokens"]),
+			OutputTokens:        nonNegInt64(tu["outputTokens"]),
+		}
+		var repCost *float64
+		if cents := optFloat64(tu["totalCents"]); cents != nil && *cents >= 0 {
+			v := *cents / 100.0
+			repCost = &v
+		}
+		sid, _ := ev["conversationId"].(string)
+		ident, _ := json.Marshal([]any{q.teamID, tsMs, model, sid, totals, repCost})
+		out = append(out, &UsageRecord{
+			Provider:        ProviderCursor,
+			TimestampMs:     tsMs,
+			Model:           model,
+			RateModel:       cursorRateModel(model),
+			SessionID:       sid,
+			Totals:          totals,
+			ReportedCostUSD: repCost,
+			Speed:           SpeedStandard,
+			DedupeKey:       sha256HexString(string(ident)),
+		})
+	}
+	return out, nil
+}
+
+func reconcileCursorPagedRecords(accountKey string, total *int, pages []cursorPageSpan, normalized []*UsageRecord) ([]UsageRecord, error) {
+	rawCount := len(normalized)
+	if total != nil && rawCount < *total {
+		return nil, errors.New("Incomplete account usage pages")
+	}
+	removalsRemaining := 0
+	if total != nil {
+		removalsRemaining = rawCount - *total
+	}
+	occurrences := make(map[string]int)
+	var records []UsageRecord
+	for _, pg := range pages {
+		rem := pg.overlap
+		if removalsRemaining < rem {
+			rem = removalsRemaining
+		}
+		removalsRemaining -= rem
+		for idx := pg.start; idx < pg.end; idx++ {
+			rec := normalized[idx]
+			normalized[idx] = nil
+			if idx < pg.start+rem || rec == nil {
+				continue
+			}
+			occ := occurrences[rec.DedupeKey]
+			occurrences[rec.DedupeKey] = occ + 1
+			cp := *rec
+			cp.DedupeKey = fmt.Sprintf("cursor-account:%s:%s:%d", accountKey, rec.DedupeKey, occ)
+			records = append(records, cp)
+		}
+	}
+	if removalsRemaining != 0 {
+		return nil, errors.New("Inconsistent account usage boundaries")
+	}
+	return records, nil
 }
 
 func parseCursorEventTS(raw any) (int64, bool) {

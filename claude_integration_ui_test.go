@@ -729,7 +729,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 		p := uiColors(c.Theme().Dark)
 		tones := a.agentChatTones(c.Theme(), p)
 		tx := a.tx(c)
-		a.renderAgentSubagentRow(c, c.Theme(), p, tones, tx, blk.ID, activeItem, false)
+		a.renderAgentSubagentRow(c, agentSubagentRowArgs{t: c.Theme(), p: p, tones: tones, tx: tx, blockID: blk.ID, it: activeItem})
 	}, 720, 200)
 	ttSubActive.Frame()
 	if _, ok := ttSubActive.AccessByRole(ui.RoleButton, "Stop"); !ok {
@@ -740,7 +740,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 		p := uiColors(c.Theme().Dark)
 		tones := a.agentChatTones(c.Theme(), p)
 		tx := a.tx(c)
-		a.renderAgentSubagentRow(c, c.Theme(), p, tones, tx, blk.ID, doneItem, false)
+		a.renderAgentSubagentRow(c, agentSubagentRowArgs{t: c.Theme(), p: p, tones: tones, tx: tx, blockID: blk.ID, it: doneItem})
 	}, 720, 200)
 	ttSubDone.Frame()
 	if _, ok := ttSubDone.AccessByRole(ui.RoleButton, "Stop"); ok {

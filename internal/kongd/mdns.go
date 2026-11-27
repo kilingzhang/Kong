@@ -385,6 +385,16 @@ func DiscoverLANHosts(ctx context.Context, customAddr string) ([]DiscoveredHost,
 		}
 	}
 
+	return aggregateDiscoveredLANHosts(ptrs, srvs, txts, aMap, srcIPByInstance), nil
+}
+
+func aggregateDiscoveredLANHosts(
+	ptrs map[string]struct{},
+	srvs map[string]mdnsSRVData,
+	txts map[string]map[string]string,
+	aMap map[string][]string,
+	srcIPByInstance map[string]string,
+) []DiscoveredHost {
 	byKey := make(map[string]*DiscoveredHost)
 	for inst := range ptrs {
 		kv := txts[inst]
@@ -475,7 +485,7 @@ func DiscoverLANHosts(ctx context.Context, customAddr string) ([]DiscoveredHost,
 		}
 		return out[i].HostID < out[j].HostID
 	})
-	return out, nil
+	return out
 }
 
 type mdnsSRVData struct {

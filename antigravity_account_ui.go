@@ -605,6 +605,83 @@ func renderAntigravityAuthCredentialFields(
 	}
 }
 
+type antigravityAccountActionProps struct {
+	st                agentsvc.AntigravityStatus
+	authURL           string
+	waiting           bool
+	needsKey          bool
+	busy              bool
+	hasControlBackend bool
+	runTargetAgy      func(method string, payload any, timeout time.Duration, invalidate bool)
+}
+
+func antigravityAccountStatusDisplay(tx locales.Messages, p uiPalette, st agentsvc.AntigravityStatus) (string, ui.Color, bool) {
+	phase := st.AuthState.Phase
+	waiting := phase == agentsvc.AntigravityAuthPhaseStarting || phase == agentsvc.AntigravityAuthPhaseWaiting || phase == agentsvc.AntigravityAuthPhaseVerifying
+	switch {
+	case waiting:
+		statusText := tx.AgyStatusWaitingAuth()
+		switch phase {
+		case agentsvc.AntigravityAuthPhaseStarting:
+			statusText = tx.AgyStatusStartingAuth()
+		case agentsvc.AntigravityAuthPhaseVerifying:
+			statusText = tx.AgyStatusVerifyingAuth()
+		}
+		return statusText, p.Info, true
+	case st.Account.SignedIn:
+		lbl := strings.TrimSpace(st.Account.AccountLabel)
+		if lbl == "" {
+			lbl = "Antigravity"
+		}
+		return tx.AgyAccountSignedInFmt(lbl), p.Success, false
+	default:
+		return tx.AgyAccountSignedOut(), p.Muted.Alpha(0.55), false
+	}
+}
+
+func renderAntigravityAccountStatusActions(c *ui.Context, p uiPalette, tx locales.Messages, props antigravityAccountActionProps) {
+	services := c.Services()
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+		if props.waiting {
+			if props.authURL != "" {
+				settingsPrimaryButton(c, "agy-acct-open-url", p, tx.AgyBannerOpenLinkAction()).
+					OnClick(func() { services.OpenURL(props.authURL) })
+				settingsButton(c, "agy-acct-copy-url", p, tx.AgyBannerCopyLinkAction()).
+					OnClick(func() { services.WriteClipboard(props.authURL) })
+			}
+			settingsButton(c, "agy-acct-cancel-login", p, tx.CodexBinCancelAction()).
+				OnClick(func() {
+					props.runTargetAgy("provider.auth.cancel", map[string]any{"driver": agentsvc.EngineAntigravity}, 10*time.Second, false)
+				})
+			return
+		}
+
+		if props.st.Account.SignedIn {
+			settingsButton(c, "agy-acct-refresh-models", p, tx.AgyAccountRefreshModelsAction()).
+				Disabled(props.busy || !props.hasControlBackend || !props.st.Installed).
+				OnClick(func() {
+					props.runTargetAgy("provider.refresh", map[string]any{"driver": agentsvc.EngineAntigravity, "refresh_models": true}, 30*time.Second, true)
+				})
+			settingsButton(c, "agy-acct-signout", p, tx.AgyAccountSignOutAction()).
+				Disabled(props.busy || !props.hasControlBackend).
+				OnClick(func() {
+					props.runTargetAgy("provider.auth.logout", map[string]any{"driver": agentsvc.EngineAntigravity}, 10*time.Second, false)
+				})
+			return
+		}
+
+		signInLbl := tx.AgyAccountSignInAction()
+		if props.needsKey {
+			signInLbl = tx.AgyAccountVerifyAction()
+		}
+		settingsPrimaryButton(c, "agy-acct-signin", p, signInLbl).
+			Disabled(props.busy || !props.hasControlBackend || !props.st.Installed).
+			OnClick(func() {
+				props.runTargetAgy("provider.auth.login", map[string]any{"driver": agentsvc.EngineAntigravity}, 20*time.Second, false)
+			})
+	})
+}
+
 func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	services := c.Services()
@@ -665,13 +742,12 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 
 		needsKey := form.authMethod == agentsvc.AntigravityAuthGeminiAPIKey || form.authMethod == agentsvc.AntigravityAuthAgentPlatform
 		needsGCP := form.authMethod == agentsvc.AntigravityAuthOAuthBusiness || form.authMethod == agentsvc.AntigravityAuthAgentPlatform
-		needsLoc := needsGCP
 		renderAntigravityAuthCredentialFields(c, p, tx, antigravityAuthFieldsProps{
 			st:                st,
 			form:              form,
 			needsKey:          needsKey,
 			needsGCP:          needsGCP,
-			needsLoc:          needsLoc,
+			needsLoc:          needsGCP,
 			busy:              busy,
 			hasControlBackend: hasControlBackend,
 			runTargetAgy:      runTargetAgy,
@@ -679,35 +755,11 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 
 		settingsRule(c, p)
 		phase := st.AuthState.Phase
-		waiting := phase == agentsvc.AntigravityAuthPhaseStarting || phase == agentsvc.AntigravityAuthPhaseWaiting || phase == agentsvc.AntigravityAuthPhaseVerifying
+		statusText, dotColor, waiting := antigravityAccountStatusDisplay(tx, p, st)
 		authURL := strings.TrimSpace(st.AuthState.AuthorizationURL)
 		if waiting && authURL != "" && a.winLifecycle.runtimeReady && a.agent.providerStat.antigravityAutoOpened != authURL {
 			a.agent.providerStat.antigravityAutoOpened = authURL
 			services.OpenURL(authURL)
-		}
-
-		var statusText string
-		var dotColor ui.Color
-		switch {
-		case waiting:
-			statusText = tx.AgyStatusWaitingAuth()
-			switch phase {
-			case agentsvc.AntigravityAuthPhaseStarting:
-				statusText = tx.AgyStatusStartingAuth()
-			case agentsvc.AntigravityAuthPhaseVerifying:
-				statusText = tx.AgyStatusVerifyingAuth()
-			}
-			dotColor = p.Info
-		case st.Account.SignedIn:
-			lbl := strings.TrimSpace(st.Account.AccountLabel)
-			if lbl == "" {
-				lbl = "Antigravity"
-			}
-			statusText = tx.AgyAccountSignedInFmt(lbl)
-			dotColor = p.Success
-		default:
-			statusText = tx.AgyAccountSignedOut()
-			dotColor = p.Muted.Alpha(0.55)
 		}
 
 		ui.Row(c.Key("agy-account-status-row")).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -722,44 +774,9 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 					ui.Text(c, statusText).FontSize(11.5).TextColor(p.Muted).SingleLine().Shrink(1)
 				})
 			})
-
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if waiting {
-					if authURL != "" {
-						settingsPrimaryButton(c, "agy-acct-open-url", p, tx.AgyBannerOpenLinkAction()).
-							OnClick(func() { services.OpenURL(authURL) })
-						settingsButton(c, "agy-acct-copy-url", p, tx.AgyBannerCopyLinkAction()).
-							OnClick(func() { services.WriteClipboard(authURL) })
-					}
-					settingsButton(c, "agy-acct-cancel-login", p, tx.CodexBinCancelAction()).
-						OnClick(func() {
-							runTargetAgy("provider.auth.cancel", map[string]any{"driver": agentsvc.EngineAntigravity}, 10*time.Second, false)
-						})
-					return
-				}
-
-				if st.Account.SignedIn {
-					settingsButton(c, "agy-acct-refresh-models", p, tx.AgyAccountRefreshModelsAction()).
-						Disabled(busy || !hasControlBackend || !st.Installed).
-						OnClick(func() {
-							runTargetAgy("provider.refresh", map[string]any{"driver": agentsvc.EngineAntigravity, "refresh_models": true}, 30*time.Second, true)
-						})
-					settingsButton(c, "agy-acct-signout", p, tx.AgyAccountSignOutAction()).
-						Disabled(busy || !hasControlBackend).
-						OnClick(func() {
-							runTargetAgy("provider.auth.logout", map[string]any{"driver": agentsvc.EngineAntigravity}, 10*time.Second, false)
-						})
-				} else {
-					signInLbl := tx.AgyAccountSignInAction()
-					if needsKey {
-						signInLbl = tx.AgyAccountVerifyAction()
-					}
-					settingsPrimaryButton(c, "agy-acct-signin", p, signInLbl).
-						Disabled(busy || !hasControlBackend || !st.Installed).
-						OnClick(func() {
-							runTargetAgy("provider.auth.login", map[string]any{"driver": agentsvc.EngineAntigravity}, 20*time.Second, false)
-						})
-				}
+			renderAntigravityAccountStatusActions(c, p, tx, antigravityAccountActionProps{
+				st: st, authURL: authURL, waiting: waiting, needsKey: needsKey,
+				busy: busy, hasControlBackend: hasControlBackend, runTargetAgy: runTargetAgy,
 			})
 		})
 

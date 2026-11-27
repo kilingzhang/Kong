@@ -303,13 +303,13 @@ func (a *app) renderThemeEditorDialog(c *ui.Context) {
 		panel.Height(min(float32(520), max(float32(280), a.viewport.WindowH-a.viewport.SafeTop-a.viewport.SafeBottom-16))).
 			Clip().Background(contentBg)
 		if sheet {
-			a.styleAdaptiveDialogPanel(c, panel, true, p.Border, m.WindowRadius, 0, 0, 0)
-			if a.bindAdaptiveSheetGesture(c, "theme-editor-in-window", true, &a.subsystems.themes.inWindowOpen, func() {
+			a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: true, borderColor: p.Border, desktopRadius: m.WindowRadius})
+			if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "theme-editor-in-window", sheet: true, open: &a.subsystems.themes.inWindowOpen, onDismiss: func() {
 				a.subsystems.themes.inWindowOpen = false
 				a.subsystems.themes.defaultName = false
 				a.subsystems.themes.preview = false
 				a.invalidateAllWindows()
-			}, backdrop, panel, 0.48, p.Border) {
+			}, baseAlpha: 0.48, borderColor: p.Border}) {
 				return
 			}
 		} else {

@@ -181,8 +181,8 @@ func (a *app) scheduledTaskDeleteConfirmDialog(c *ui.Context, p uiPalette) {
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 360)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, "sched-task-delete-confirm", sheet, &st.deleteOpen, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 10, topPad: 18, horizPad: 18, bottomPad: 18})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "sched-task-delete-confirm", sheet: sheet, open: &st.deleteOpen, onDismiss: cancel, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		btnH := a.touchControlSize(c, 30)
@@ -228,8 +228,8 @@ func (a *app) scheduledTaskRotateConfirmDialog(c *ui.Context, p uiPalette) {
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 360)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, "sched-task-rotate-confirm", sheet, &st.rotateOpen, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 10, topPad: 18, horizPad: 18, bottomPad: 18})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "sched-task-rotate-confirm", sheet: sheet, open: &st.rotateOpen, onDismiss: cancel, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		btnH := a.touchControlSize(c, 30)
@@ -274,11 +274,9 @@ func (a *app) renderAgentFreshSessionDivider(c *ui.Context, tones agentTones, tx
 
 // renderAgentScheduledPromptCard renders a compact collapsible prompt card for turns triggered by
 // a scheduled task or webhook (aligned with T3 Code's AutomationMessageRow).
-func (a *app) renderAgentScheduledPromptCard(
-	c *ui.Context, tones agentTones, p uiPalette, tx locales.Messages,
-	sv *agentSessionView, blockID, sessionID, projectRoot string,
-	item *agentRenderItem, paneW float32,
-) {
+func (a *app) renderAgentScheduledPromptCard(c *ui.Context, args scheduledPromptCardArgs) {
+	tones, p, tx, sv, blockID, sessionID, projectRoot, item, paneW :=
+		args.tones, args.p, args.tx, args.sv, args.blockID, args.sessionID, args.projectRoot, args.item, args.paneW
 	userKey := agentItemKey(item)
 	expanded := sv != nil && sv.disclosures.schedPromptExpanded != nil && sv.disclosures.schedPromptExpanded[userKey]
 

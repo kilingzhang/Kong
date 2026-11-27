@@ -748,11 +748,11 @@ func (a *app) renderModelEffortPopoverCore(
 	if !*st.open {
 		*searchFocused = false
 	}
-	phonePopoverOrSheet(c, "model-effort-sheet-"+keyID, anchor, st.open, tx.AgentModelPickerLabel(),
-		surf.PopoverBg, surf.PopoverBorder, func() {
+	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "model-effort-sheet-" + keyID, open: st.open, title: tx.AgentModelPickerLabel(),
+		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder, onOpenSheet: func() {
 			*searchFocused = false
 			a.blurFocusedInputs(c)
-		}, func(panel ui.Element, sheet bool) {
+		}}, func(panel ui.Element, sheet bool) {
 			if !*st.open {
 				*searchFocused = false
 			}

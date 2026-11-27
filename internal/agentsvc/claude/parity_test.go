@@ -873,20 +873,26 @@ func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t 
 
 	mu.Lock()
 	defer mu.Unlock()
-	var sawRateLimitWarning, sawWorkflowDelta, sawWebSearchErr bool
+	var sawRateLimitWarning, sawStructuredWorkflow, sawWebSearchErr bool
 	for _, ev := range events {
 		if ev.Type == "warning" && strings.Contains(ev.Text, "5-hour session limit") {
 			sawRateLimitWarning = true
 		}
-		if ev.Type == "command_output_delta" && ev.ItemID == "toolu_wf_1" && strings.Contains(ev.Delta, "Explorer [completed]") {
-			sawWorkflowDelta = true
+		if ev.Type == "subagent_updated" && ev.ItemID == "subagent:wf-1" && ev.Item != nil && len(ev.Item.Subagents) == 1 {
+			sub := ev.Item.Subagents[0]
+			if sub.TaskType == "local_workflow" && sub.Workflow != nil &&
+				len(sub.Workflow.Phases) == 1 && sub.Workflow.Phases[0].Title == "Research" &&
+				len(sub.Workflow.Agents) == 1 && sub.Workflow.Agents[0].Label == "Explorer" &&
+				sub.Workflow.Agents[0].State == "completed" {
+				sawStructuredWorkflow = true
+			}
 		}
 		if ev.Type == "item_completed" && ev.ItemID == "toolu_ws_1" && ev.Status == "failed" {
 			sawWebSearchErr = true
 		}
 	}
-	if !sawRateLimitWarning || !sawWorkflowDelta || !sawWebSearchErr {
-		t.Fatalf("missing P0/P1 events: rateLimitWarn=%v workflow=%v webSearchErr=%v", sawRateLimitWarning, sawWorkflowDelta, sawWebSearchErr)
+	if !sawRateLimitWarning || !sawStructuredWorkflow || !sawWebSearchErr {
+		t.Fatalf("missing P0/P1 events: rateLimitWarn=%v workflow=%v webSearchErr=%v", sawRateLimitWarning, sawStructuredWorkflow, sawWebSearchErr)
 	}
 	if len(unreadSteers) != 1 || unreadSteers[0].Prompt != "Unread follow-up" {
 		t.Fatalf("expected unread steer recovery, got %+v", unreadSteers)

@@ -86,7 +86,7 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 								row.Background(surf.RowHover)
 							}
 							row.Children(func() {
-								renderProjectMonogram(c, t.Dark, p, pItem.Name, 17, 4, 9.5, false)
+								renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: pItem.Name, size: 17, radius: 4, fontSize: 9.5})
 								ui.Text(c, itemLabel).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 								if isActive {
 									checkIcon.standardView(c, p.Accent).Shrink(0)

@@ -280,7 +280,6 @@ func (s *Service) ensureAntigravityClientForMode(ctx context.Context, projectRoo
 	if staleClient != nil {
 		_ = staleClient.Close()
 	}
-
 	if issue := antigravityAuthConfigIssue(authCfg); issue != "" {
 		return nil, errors.New(issue)
 	}
@@ -288,87 +287,7 @@ func (s *Service) ensureAntigravityClientForMode(ctx context.Context, projectRoo
 		return nil, errors.New("Antigravity authentication required. Sign in to Google Antigravity first.")
 	}
 
-	spawnWithSkipPerms := func(skipPerms bool) (*agyACPClient, error) {
-		var (
-			exePath string
-			baseEnv []string
-			release func()
-			err     error
-		)
-		if s.agy.rt.connFactory != nil {
-			exePath = "agy"
-			baseEnv, _ = s.buildBaseEnvironment(ctx)
-			release = func() {}
-		} else {
-			exePath, baseEnv, release, err = s.AcquireAntigravityBinary(ctx)
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		spec, cleanupTmp, err := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, wantDir, skipPerms)
-		if err != nil {
-			release()
-			return nil, err
-		}
-		s.configureAntigravityResourceHook(&spec)
-		var releaseOnce sync.Once
-		releaseAll := func() {
-			releaseOnce.Do(func() {
-				if cleanupTmp != nil {
-					cleanupTmp()
-				}
-				if release != nil {
-					release()
-				}
-			})
-		}
-
-		var spawned *agyACPClient
-		client, err := startAntigravityACPClient(ctx, agyACPClientOptions{
-			Spec:            spec,
-			ResourceEvent:   s.resourceEvent,
-			ClientVersion:   s.version,
-			RuntimeVersion:  binVer,
-			ClientFileReads: true,
-			ReleaseLease:    releaseAll,
-			ConnFactory:     s.agy.rt.connFactory,
-			OnSessionUpdate: s.handleAntigravitySessionUpdate,
-			OnPermission:    s.handleAntigravityPermissionRequest,
-			OnElicitation:   s.handleAntigravityElicitationRequest,
-			OnReadTextFile:  s.handleAntigravityReadTextFile,
-			OnDisconnected: func(discErr error) {
-				var abortOutOfTurn []*agyActiveTurnState
-				var detachedThreads []string
-				s.agy.rt.mu.Lock()
-				isClosed := s.agy.rt.closing
-				if s.agy.rt.client == spawned || s.agy.rt.restrictedClient == spawned {
-					abortOutOfTurn, detachedThreads = s.detachAntigravityClientLocked(spawned)
-					if discErr != nil && !isClosed {
-						s.agy.auth.lastErr = discErr.Error()
-					}
-				}
-				s.agy.rt.mu.Unlock()
-				for _, ts := range abortOutOfTurn {
-					ts.requestOutOfTurnFinish("disconnected")
-				}
-				for _, tid := range detachedThreads {
-					s.settleAntigravityDetachedTools(tid, "failed")
-				}
-				if !isClosed {
-					s.checkpointBackgroundWork(false)
-					s.maybeBroadcastAntigravityStatus(context.Background())
-				}
-			},
-		})
-		if err != nil {
-			return nil, err
-		}
-		spawned = client
-		return client, nil
-	}
-
-	client, err := spawnWithSkipPerms(useSkipPerms)
+	client, err := s.spawnAntigravityClientForSlot(ctx, authCfg, wantDir, binVer, useSkipPerms)
 	if err != nil && useSkipPerms && isAntigravityUnsupportedSkipPermissionsErr(err) {
 		s.agy.rt.mu.Lock()
 		s.agy.rt.skipPermsUnsupported = true
@@ -378,7 +297,7 @@ func (s *Service) ensureAntigravityClientForMode(ctx context.Context, projectRoo
 			return existingRestricted, nil
 		}
 		useSkipPerms = false
-		client, err = spawnWithSkipPerms(false)
+		client, err = s.spawnAntigravityClientForSlot(ctx, authCfg, wantDir, binVer, false)
 	}
 	if err != nil {
 		s.agy.rt.mu.Lock()
@@ -387,6 +306,90 @@ func (s *Service) ensureAntigravityClientForMode(ctx context.Context, projectRoo
 		return nil, err
 	}
 
+	return s.authenticateAndCommitAntigravityClient(ctx, client, authCfg, useSkipPerms)
+}
+
+func (s *Service) spawnAntigravityClientForSlot(ctx context.Context, authCfg persistedAntigravityAuth, wantDir, binVer string, skipPerms bool) (*agyACPClient, error) {
+	var (
+		exePath string
+		baseEnv []string
+		release func()
+		err     error
+	)
+	if s.agy.rt.connFactory != nil {
+		exePath = "agy"
+		baseEnv, _ = s.buildBaseEnvironment(ctx)
+		release = func() {}
+	} else {
+		exePath, baseEnv, release, err = s.AcquireAntigravityBinary(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	spec, cleanupTmp, err := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, wantDir, skipPerms)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	s.configureAntigravityResourceHook(&spec)
+	var releaseOnce sync.Once
+	releaseAll := func() {
+		releaseOnce.Do(func() {
+			if cleanupTmp != nil {
+				cleanupTmp()
+			}
+			if release != nil {
+				release()
+			}
+		})
+	}
+
+	var spawned *agyACPClient
+	client, err := startAntigravityACPClient(ctx, agyACPClientOptions{
+		Spec:            spec,
+		ResourceEvent:   s.resourceEvent,
+		ClientVersion:   s.version,
+		RuntimeVersion:  binVer,
+		ClientFileReads: true,
+		ReleaseLease:    releaseAll,
+		ConnFactory:     s.agy.rt.connFactory,
+		OnSessionUpdate: s.handleAntigravitySessionUpdate,
+		OnPermission:    s.handleAntigravityPermissionRequest,
+		OnElicitation:   s.handleAntigravityElicitationRequest,
+		OnReadTextFile:  s.handleAntigravityReadTextFile,
+		OnDisconnected: func(discErr error) {
+			var abortOutOfTurn []*agyActiveTurnState
+			var detachedThreads []string
+			s.agy.rt.mu.Lock()
+			isClosed := s.agy.rt.closing
+			if s.agy.rt.client == spawned || s.agy.rt.restrictedClient == spawned {
+				abortOutOfTurn, detachedThreads = s.detachAntigravityClientLocked(spawned)
+				if discErr != nil && !isClosed {
+					s.agy.auth.lastErr = discErr.Error()
+				}
+			}
+			s.agy.rt.mu.Unlock()
+			for _, ts := range abortOutOfTurn {
+				ts.requestOutOfTurnFinish("disconnected")
+			}
+			for _, tid := range detachedThreads {
+				s.settleAntigravityDetachedTools(tid, "failed")
+			}
+			if !isClosed {
+				s.checkpointBackgroundWork(false)
+				s.maybeBroadcastAntigravityStatus(context.Background())
+			}
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	spawned = client
+	return client, nil
+}
+
+func (s *Service) authenticateAndCommitAntigravityClient(ctx context.Context, client *agyACPClient, authCfg persistedAntigravityAuth, useSkipPerms bool) (*agyACPClient, error) {
 	authCtx, authCancel := context.WithTimeout(ctx, 20*time.Second)
 	authRes, authErr := client.AuthenticateWithInfo(authCtx, authCfg.Method)
 	authCancel()
@@ -683,7 +686,27 @@ func (s *Service) handleAntigravityReadTextFile(_ context.Context, req agyReadTe
 		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: "limit must be >= 0"}
 	}
 
-	threadID := strings.TrimSpace(req.SessionID)
+	activeTurn, canonTarget, err := s.resolveAntigravityReadTarget(req.SessionID, rawPath)
+	if err != nil {
+		return agyReadTextFileResponse{}, err
+	}
+
+	raw, err := s.readVerifiedAntigravityUTF8File(activeTurn, rawPath, canonTarget)
+	if err != nil {
+		return agyReadTextFileResponse{}, err
+	}
+
+	if activeTurn != nil {
+		s.completeMatchedAntigravityClientRead(activeTurn, rawPath, canonTarget)
+	}
+
+	return agyReadTextFileResponse{
+		Content: sliceAntigravityReadLines(string(raw), req.Line, req.Limit),
+	}, nil
+}
+
+func (s *Service) resolveAntigravityReadTarget(sessionID, rawPath string) (*agyActiveTurnState, string, error) {
+	threadID := strings.TrimSpace(sessionID)
 	s.agy.rt.mu.Lock()
 	activeTurn := s.agy.rt.activeTurns[threadID]
 	var fallbackDir string
@@ -722,12 +745,12 @@ func (s *Service) handleAntigravityReadTextFile(_ context.Context, req agyReadTe
 		roots = append(roots, mediaDir)
 	}
 	if len(roots) == 0 {
-		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: "Path is outside the session workspace"}
+		return nil, "", &agyRPCError{Code: -32602, Message: "Path is outside the session workspace"}
 	}
 
 	canonTarget, err := canonicalizeAntigravityClientReadPath(rawPath)
 	if err != nil {
-		return agyReadTextFileResponse{}, err
+		return nil, "", err
 	}
 	allowed := false
 	for _, r := range roots {
@@ -739,116 +762,116 @@ func (s *Service) handleAntigravityReadTextFile(_ context.Context, req agyReadTe
 	}
 	if !allowed {
 		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
-		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: "Path is outside the session workspace"}
+		return nil, "", &agyRPCError{Code: -32602, Message: "Path is outside the session workspace"}
 	}
+	return activeTurn, canonTarget, nil
+}
 
+func (s *Service) readVerifiedAntigravityUTF8File(activeTurn *agyActiveTurnState, rawPath, canonTarget string) ([]byte, error) {
 	info, statErr := os.Stat(canonTarget)
 	if statErr != nil {
 		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
 		if errors.Is(statErr, os.ErrNotExist) {
-			return agyReadTextFileResponse{}, &agyRPCError{Code: -32002, Message: "File not found"}
+			return nil, &agyRPCError{Code: -32002, Message: "File not found"}
 		}
-		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: statErr.Error()}
+		return nil, &agyRPCError{Code: -32602, Message: statErr.Error()}
 	}
 	if !info.Mode().IsRegular() {
 		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
-		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: "Path is not a regular file"}
+		return nil, &agyRPCError{Code: -32602, Message: "Path is not a regular file"}
 	}
 	if info.Size() > agyMaxClientReadBytes {
 		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
-		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: "File exceeds maximum readable size (8 MiB)"}
+		return nil, &agyRPCError{Code: -32602, Message: "File exceeds maximum readable size (8 MiB)"}
 	}
 
 	f, openErr := os.Open(canonTarget)
 	if openErr != nil {
 		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
 		if errors.Is(openErr, os.ErrNotExist) {
-			return agyReadTextFileResponse{}, &agyRPCError{Code: -32002, Message: "File not found"}
+			return nil, &agyRPCError{Code: -32002, Message: "File not found"}
 		}
-		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: openErr.Error()}
+		return nil, &agyRPCError{Code: -32602, Message: openErr.Error()}
 	}
 	raw, readErr := io.ReadAll(io.LimitReader(f, agyMaxClientReadBytes+1))
 	_ = f.Close()
 	if readErr != nil {
 		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
-		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: readErr.Error()}
+		return nil, &agyRPCError{Code: -32602, Message: readErr.Error()}
 	}
 	if int64(len(raw)) > agyMaxClientReadBytes {
 		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
-		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: "File exceeds maximum readable size (8 MiB)"}
+		return nil, &agyRPCError{Code: -32602, Message: "File exceeds maximum readable size (8 MiB)"}
 	}
 	if bytes.IndexByte(raw, 0) >= 0 || !utf8.Valid(raw) {
 		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
-		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: "Binary or non-UTF-8 file cannot be read as text"}
+		return nil, &agyRPCError{Code: -32602, Message: "Binary or non-UTF-8 file cannot be read as text"}
 	}
+	return raw, nil
+}
 
-	if activeTurn != nil {
-		activeTurn.touchActivity()
-		cleanRaw := filepath.Clean(rawPath)
-		cleanCanon := filepath.Clean(canonTarget)
+func (s *Service) completeMatchedAntigravityClientRead(activeTurn *agyActiveTurnState, rawPath, canonTarget string) {
+	activeTurn.touchActivity()
+	cleanRaw := filepath.Clean(rawPath)
+	cleanCanon := filepath.Clean(canonTarget)
 
-		var completedItem *TurnItem
-		activeTurn.mu.Lock()
-		matchedIdx := -1
-		for i, open := range activeTurn.openClientReads {
-			if open.cleanPath == cleanRaw || open.cleanPath == cleanCanon {
-				matchedIdx = i
-				break
-			}
+	var completedItem *TurnItem
+	activeTurn.mu.Lock()
+	matchedIdx := -1
+	for i, open := range activeTurn.openClientReads {
+		if open.cleanPath == cleanRaw || open.cleanPath == cleanCanon {
+			matchedIdx = i
+			break
 		}
-		if matchedIdx >= 0 {
-			matched := activeTurn.openClientReads[matchedIdx]
-			activeTurn.openClientReads = append(activeTurn.openClientReads[:matchedIdx], activeTurn.openClientReads[matchedIdx+1:]...)
-			if activeTurn.repairedClientReadIDs == nil {
-				activeTurn.repairedClientReadIDs = make(map[string]bool)
-			}
-			activeTurn.repairedClientReadIDs[matched.toolCallID] = true
-			if idx, ok := activeTurn.toolIdxByID[matched.toolCallID]; ok && idx >= 0 && idx < len(activeTurn.items) {
-				it := &activeTurn.items[idx]
-				if it.Status != "completed" {
-					it.Status = "completed"
-					if it.DurationMs <= 0 {
-						it.DurationMs = s.takeThoughtDurationMs(activeTurn.sessionID, activeTurn.turnID, it.ID)
-					}
-					cp := cloneTurnItem(*it)
-					completedItem = &cp
+	}
+	if matchedIdx >= 0 {
+		matched := activeTurn.openClientReads[matchedIdx]
+		activeTurn.openClientReads = append(activeTurn.openClientReads[:matchedIdx], activeTurn.openClientReads[matchedIdx+1:]...)
+		if activeTurn.repairedClientReadIDs == nil {
+			activeTurn.repairedClientReadIDs = make(map[string]bool)
+		}
+		activeTurn.repairedClientReadIDs[matched.toolCallID] = true
+		if idx, ok := activeTurn.toolIdxByID[matched.toolCallID]; ok && idx >= 0 && idx < len(activeTurn.items) {
+			it := &activeTurn.items[idx]
+			if it.Status != "completed" {
+				it.Status = "completed"
+				if it.DurationMs <= 0 {
+					it.DurationMs = s.takeThoughtDurationMs(activeTurn.sessionID, activeTurn.turnID, it.ID)
 				}
-			}
-		} else {
-			if activeTurn.servedReadPaths == nil {
-				activeTurn.servedReadPaths = make(map[string]int)
-			}
-			activeTurn.servedReadPaths[cleanRaw]++
-			if cleanCanon != cleanRaw {
-				activeTurn.servedReadPaths[cleanCanon]++
+				cp := cloneTurnItem(*it)
+				completedItem = &cp
 			}
 		}
-		activeTurn.mu.Unlock()
-
-		if completedItem != nil {
-			cp := cloneTurnItem(*completedItem)
-			s.emitEvent(SessionEvent{
-				Type:       "item_completed",
-				SessionID:  activeTurn.sessionID,
-				ThreadID:   activeTurn.threadID,
-				TurnID:     activeTurn.turnID,
-				ItemID:     cp.ID,
-				Status:     cp.Kind,
-				Text:       cp.Text,
-				DurationMs: cp.DurationMs,
-				Item:       &cp,
-			})
-			s.observeStep(context.Background(), activeTurn.sessionID, StepEvent{
-				TurnID:   activeTurn.turnID,
-				ItemID:   cp.ID,
-				Kind:     StepKindToolCall,
-				ToolName: firstNonEmptyString(cp.ToolName, cp.Kind),
-				Output:   cp.Output,
-			})
+	} else {
+		if activeTurn.servedReadPaths == nil {
+			activeTurn.servedReadPaths = make(map[string]int)
+		}
+		activeTurn.servedReadPaths[cleanRaw]++
+		if cleanCanon != cleanRaw {
+			activeTurn.servedReadPaths[cleanCanon]++
 		}
 	}
+	activeTurn.mu.Unlock()
 
-	return agyReadTextFileResponse{
-		Content: sliceAntigravityReadLines(string(raw), req.Line, req.Limit),
-	}, nil
+	if completedItem != nil {
+		cp := cloneTurnItem(*completedItem)
+		s.emitEvent(SessionEvent{
+			Type:       "item_completed",
+			SessionID:  activeTurn.sessionID,
+			ThreadID:   activeTurn.threadID,
+			TurnID:     activeTurn.turnID,
+			ItemID:     cp.ID,
+			Status:     cp.Kind,
+			Text:       cp.Text,
+			DurationMs: cp.DurationMs,
+			Item:       &cp,
+		})
+		s.observeStep(context.Background(), activeTurn.sessionID, StepEvent{
+			TurnID:   activeTurn.turnID,
+			ItemID:   cp.ID,
+			Kind:     StepKindToolCall,
+			ToolName: firstNonEmptyString(cp.ToolName, cp.Kind),
+			Output:   cp.Output,
+		})
+	}
 }

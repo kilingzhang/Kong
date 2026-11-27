@@ -150,13 +150,19 @@ func (a *app) applyMobileComposerCardChrome(
 	// during chat scrolling while preserving the pill radius and elevation.
 	bg := surf.PopoverBg
 	bg.A = 255
-	card.Background(bg)
+	card.Background(bg).NoShadow()
 	if a.mobileLiquidGlassActive(c) {
-		shadowAlpha := float32(0.08)
+		shadowAlpha := float32(0.06)
 		if t.Dark {
-			shadowAlpha = 0.24
+			shadowAlpha = 0.22
 		}
-		card.Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+		card.Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+	} else {
+		shadowAlpha := float32(0.05)
+		if t.Dark {
+			shadowAlpha = 0.16
+		}
+		card.Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, shadowAlpha))
 	}
 	card.Border(0.75, tones.CardBorder)
 	return radius

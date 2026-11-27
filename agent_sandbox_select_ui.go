@@ -317,8 +317,8 @@ func (a *app) renderAgentSandboxPhoneButton(
 			a.ensureRuntimeModeLimitsAsync(props.ServerID, props.Engine, props.Cwd)
 		}
 	})
-	phonePopoverOrSheet(c, fmt.Sprintf("sandbox-sheet-%p", props.Selected), b, sheetOpen, shownLabel,
-		surf.PopoverBg, surf.PopoverBorder, func() { a.blurFocusedInputs(c) }, func(panel ui.Element, _ bool) {
+	phonePopoverOrSheet(c, b, phonePopoverSheetOpts{key: fmt.Sprintf("sandbox-sheet-%p", props.Selected), open: sheetOpen, title: shownLabel,
+		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder, onOpenSheet: func() { a.blurFocusedInputs(c) }}, func(panel ui.Element, _ bool) {
 			a.ensureRuntimeModeLimitsAsync(props.ServerID, props.Engine, props.Cwd)
 			ui.Column(c).FillWidth().Gap(4).Padding(4, 0, 8, 0).Children(func() {
 				for _, opt := range options {

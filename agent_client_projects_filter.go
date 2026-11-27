@@ -301,7 +301,7 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	applyLocal := func() (found bool, prevSettled, prevPinned *int64, prevPinOrder string, prevUnread bool, prevManualAt int64, prevAckedKey string) {
+	applyLocal := func() (found bool, prevSettled, prevPinned *int64, prevPinOrder string, prevUnread bool, prevAckedKey string) {
 		nowMs := time.Now().UnixMilli()
 		a.mutateAgentIndexSession(sessionID, func(s *agentsvc.Session) bool {
 			if !found {
@@ -310,7 +310,6 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 				prevPinned = s.PinnedAt
 				prevPinOrder = s.PinOrderKey
 				prevUnread = s.HasUnread
-				prevManualAt = s.ManualUnreadAt
 				prevAckedKey = s.AckedUnreadKey
 			}
 			if settled {
@@ -324,9 +323,12 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 			}
 			return true
 		})
-		return found, prevSettled, prevPinned, prevPinOrder, prevUnread, prevManualAt, prevAckedKey
+		return found, prevSettled, prevPinned, prevPinOrder, prevUnread, prevAckedKey
 	}
-	found, prevSettled, prevPinned, prevPinOrder, prevUnread, prevManualAt, prevAckedKey := applyLocal()
+	found, prevSettled, prevPinned, prevPinOrder, prevUnread, prevAckedKey := applyLocal()
+	if settled && a.agent.sidebarShelves.keepActiveUnreadSessionID == sessionID {
+		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
+	}
 	if found {
 		a.syncMobileLiveActivity()
 		a.invalidateAllWindows()
@@ -353,7 +355,6 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 						s.PinnedAt = prevPinned
 						s.PinOrderKey = prevPinOrder
 						s.HasUnread = prevUnread
-						s.ManualUnreadAt = prevManualAt
 						s.AckedUnreadKey = prevAckedKey
 						return true
 					})

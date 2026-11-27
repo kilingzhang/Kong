@@ -484,16 +484,7 @@ type ipsBodyJSON struct {
 // parseAndSummarizeIPSCrash parses macOS v2 JSON .ips crash files so large reports
 // never lose their top-level version/exception/termination headers and always produce
 // a deterministic crash signature from the exception + faulting thread frames.
-func parseAndSummarizeIPSCrash(raw []byte) (parsedIPSCrash, bool) {
-	hdr, bodyRaw, ok := splitIPSCrashParts(raw)
-	if !ok {
-		return parsedIPSCrash{}, false
-	}
-	var body ipsBodyJSON
-	if err := json.Unmarshal(bodyRaw, &body); err != nil {
-		return parsedIPSCrash{}, false
-	}
-
+func appendIPSCrashHeaderMetadata(b *strings.Builder, hdr ipsHeaderJSON, body ipsBodyJSON) (string, string) {
 	appVer := strings.TrimSpace(hdr.AppVersion)
 	if appVer == "" {
 		appVer = strings.TrimSpace(body.BundleInfo.ShortVersion)
@@ -509,62 +500,61 @@ func parseAndSummarizeIPSCrash(raw []byte) (parsedIPSCrash, bool) {
 		bundleID = strings.TrimSpace(body.UsedImages[0].BundleID)
 	}
 
-	var b strings.Builder
 	b.WriteString("=== macOS Crash Report (.ips) ===\n")
 	appName := ipsFirstNonEmpty(hdr.AppName, body.ProcName, "Kong")
-	fmt.Fprintf(&b, "App: %s", appName)
+	fmt.Fprintf(b, "App: %s", appName)
 	if appVer != "" {
-		fmt.Fprintf(&b, " %s", appVer)
+		fmt.Fprintf(b, " %s", appVer)
 	}
 	if bv := ipsFirstNonEmpty(hdr.BuildVersion, body.BundleInfo.Version); bv != "" && bv != appVer {
-		fmt.Fprintf(&b, " (%s)", bv)
+		fmt.Fprintf(b, " (%s)", bv)
 	}
 	if bundleID != "" {
-		fmt.Fprintf(&b, " [%s]", bundleID)
+		fmt.Fprintf(b, " [%s]", bundleID)
 	}
 	b.WriteByte('\n')
 	if body.ProcName != "" || body.PID > 0 {
-		fmt.Fprintf(&b, "Process: %s (pid %d", ipsFirstNonEmpty(body.ProcName, appName), body.PID)
+		fmt.Fprintf(b, "Process: %s (pid %d", ipsFirstNonEmpty(body.ProcName, appName), body.PID)
 		if body.ParentProc != "" {
-			fmt.Fprintf(&b, ", parent %s", body.ParentProc)
+			fmt.Fprintf(b, ", parent %s", body.ParentProc)
 		}
 		if body.CoalitionName != "" {
-			fmt.Fprintf(&b, ", coalition %s", body.CoalitionName)
+			fmt.Fprintf(b, ", coalition %s", body.CoalitionName)
 		}
 		b.WriteString(")\n")
 	}
 	if ts := ipsFirstNonEmpty(body.CaptureTime, hdr.Timestamp); ts != "" {
-		fmt.Fprintf(&b, "Captured: %s\n", ts)
+		fmt.Fprintf(b, "Captured: %s\n", ts)
 	}
 	if hdr.OSVersion != "" {
-		fmt.Fprintf(&b, "OS: %s\n", hdr.OSVersion)
+		fmt.Fprintf(b, "OS: %s\n", hdr.OSVersion)
 	}
 	if hdr.IncidentID != "" {
-		fmt.Fprintf(&b, "Incident: %s\n", hdr.IncidentID)
+		fmt.Fprintf(b, "Incident: %s\n", hdr.IncidentID)
 	}
 	if body.ProcPath != "" {
-		fmt.Fprintf(&b, "Path: %s\n", body.ProcPath)
+		fmt.Fprintf(b, "Path: %s\n", body.ProcPath)
 	}
 	if body.CodeSigningID != "" || body.CodeSigningTeamID != "" || body.CodeSigningFlags != 0 {
-		fmt.Fprintf(&b, "CodeSigning: id=%q team=%q flags=0x%x\n", body.CodeSigningID, body.CodeSigningTeamID, body.CodeSigningFlags)
+		fmt.Fprintf(b, "CodeSigning: id=%q team=%q flags=0x%x\n", body.CodeSigningID, body.CodeSigningTeamID, body.CodeSigningFlags)
 	}
 	if body.Exception.Type != "" || body.Exception.Signal != "" {
-		fmt.Fprintf(&b, "Exception: %s", ipsFirstNonEmpty(body.Exception.Type, "UNKNOWN"))
+		fmt.Fprintf(b, "Exception: %s", ipsFirstNonEmpty(body.Exception.Type, "UNKNOWN"))
 		if body.Exception.Signal != "" {
-			fmt.Fprintf(&b, " / %s", body.Exception.Signal)
+			fmt.Fprintf(b, " / %s", body.Exception.Signal)
 		}
 		if body.Exception.Codes != "" {
-			fmt.Fprintf(&b, " [%s]", body.Exception.Codes)
+			fmt.Fprintf(b, " [%s]", body.Exception.Codes)
 		}
 		b.WriteByte('\n')
 	}
 	if body.Termination.Namespace != "" || body.Termination.Indicator != "" || body.Termination.ByProc != "" {
-		fmt.Fprintf(&b, "Termination: %s %d (%s)", body.Termination.Namespace, body.Termination.Code, body.Termination.Indicator)
+		fmt.Fprintf(b, "Termination: %s %d (%s)", body.Termination.Namespace, body.Termination.Code, body.Termination.Indicator)
 		if body.Termination.ByProc != "" {
-			fmt.Fprintf(&b, " by %s", body.Termination.ByProc)
+			fmt.Fprintf(b, " by %s", body.Termination.ByProc)
 		}
 		if len(body.Termination.Reasons) > 0 {
-			fmt.Fprintf(&b, " — %s", strings.Join(body.Termination.Reasons, "; "))
+			fmt.Fprintf(b, " — %s", strings.Join(body.Termination.Reasons, "; "))
 		}
 		b.WriteByte('\n')
 	}
@@ -576,10 +566,112 @@ func parseAndSummarizeIPSCrash(raw []byte) (parsedIPSCrash, bool) {
 		slices.Sort(keys)
 		for _, k := range keys {
 			if vals := body.ASI[k]; len(vals) > 0 {
-				fmt.Fprintf(&b, "ASI[%s]: %s\n", k, strings.Join(vals, " | "))
+				fmt.Fprintf(b, "ASI[%s]: %s\n", k, strings.Join(vals, " | "))
 			}
 		}
 	}
+	return appVer, bundleID
+}
+
+func ipsUsedImageName(body ipsBodyJSON, idx int) string {
+	if idx >= 0 && idx < len(body.UsedImages) {
+		if n := strings.TrimSpace(body.UsedImages[idx].Name); n != "" {
+			return n
+		}
+		if p := strings.TrimSpace(body.UsedImages[idx].Path); p != "" {
+			return filepath.Base(p)
+		}
+	}
+	return fmt.Sprintf("image#%d", idx)
+}
+
+func appendIPSCrashThread(b *strings.Builder, body ipsBodyJSON, title string, idx, maxFrames int, referencedImages map[int]bool, collectSig bool) []string {
+	if idx < 0 || idx >= len(body.Threads) {
+		return nil
+	}
+	th := body.Threads[idx]
+	fmt.Fprintf(b, "\n--- %s (thread %d", title, idx)
+	if th.Name != "" {
+		fmt.Fprintf(b, ", %s", th.Name)
+	} else if th.Queue != "" {
+		fmt.Fprintf(b, ", queue=%s", th.Queue)
+	}
+	b.WriteString(") ---\n")
+	if len(th.Frames) == 0 {
+		b.WriteString("(no stack frames)\n")
+		return nil
+	}
+	var sig []string
+	limit := min(len(th.Frames), maxFrames)
+	for fi := 0; fi < limit; fi++ {
+		fr := th.Frames[fi]
+		referencedImages[fr.ImageIndex] = true
+		img := ipsUsedImageName(body, fr.ImageIndex)
+		if fr.Symbol != "" {
+			fmt.Fprintf(b, "%2d  %-28s %s + %d (offset 0x%x)\n", fi, img, fr.Symbol, fr.SymbolLocation, fr.ImageOffset)
+			if collectSig && len(sig) < 6 {
+				sig = append(sig, img+":"+fr.Symbol)
+			}
+		} else {
+			fmt.Fprintf(b, "%2d  %-28s +0x%x\n", fi, img, fr.ImageOffset)
+			if collectSig && len(sig) < 6 {
+				sig = append(sig, fmt.Sprintf("%s:+0x%x", img, fr.ImageOffset))
+			}
+		}
+	}
+	if len(th.Frames) > limit {
+		fmt.Fprintf(b, "... (%d more frames omitted)\n", len(th.Frames)-limit)
+	}
+	return sig
+}
+
+func appendIPSCrashImagesAndNotes(b *strings.Builder, body ipsBodyJSON, referencedImages map[int]bool) {
+	if len(referencedImages) > 0 {
+		imgIndices := make([]int, 0, len(referencedImages))
+		for idx := range referencedImages {
+			if idx >= 0 && idx < len(body.UsedImages) {
+				imgIndices = append(imgIndices, idx)
+			}
+		}
+		slices.Sort(imgIndices)
+		b.WriteString("\n--- Referenced Binary Images ---\n")
+		for _, idx := range imgIndices {
+			img := body.UsedImages[idx]
+			fmt.Fprintf(b, "[%d] %s", idx, ipsFirstNonEmpty(img.Name, "<unnamed>"))
+			if img.ShortVersion != "" {
+				fmt.Fprintf(b, " %s", img.ShortVersion)
+			}
+			if img.UUID != "" {
+				fmt.Fprintf(b, " <%s>", img.UUID)
+			}
+			if img.Path != "" {
+				fmt.Fprintf(b, " %s", img.Path)
+			}
+			b.WriteByte('\n')
+		}
+	}
+	if len(body.ReportNotes) > 0 {
+		b.WriteString("\n--- Report Notes ---\n")
+		for _, note := range body.ReportNotes {
+			if s := strings.TrimSpace(note); s != "" {
+				fmt.Fprintf(b, "- %s\n", s)
+			}
+		}
+	}
+}
+
+func parseAndSummarizeIPSCrash(raw []byte) (parsedIPSCrash, bool) {
+	hdr, bodyRaw, ok := splitIPSCrashParts(raw)
+	if !ok {
+		return parsedIPSCrash{}, false
+	}
+	var body ipsBodyJSON
+	if err := json.Unmarshal(bodyRaw, &body); err != nil {
+		return parsedIPSCrash{}, false
+	}
+
+	var b strings.Builder
+	appVer, bundleID := appendIPSCrashHeaderMetadata(&b, hdr, body)
 
 	faultIdx := -1
 	if body.FaultingThread != nil && *body.FaultingThread >= 0 && *body.FaultingThread < len(body.Threads) {
@@ -598,56 +690,6 @@ func parseAndSummarizeIPSCrash(raw []byte) (parsedIPSCrash, bool) {
 		referencedImages[0] = true
 	}
 
-	imageName := func(idx int) string {
-		if idx >= 0 && idx < len(body.UsedImages) {
-			if n := strings.TrimSpace(body.UsedImages[idx].Name); n != "" {
-				return n
-			}
-			if p := strings.TrimSpace(body.UsedImages[idx].Path); p != "" {
-				return filepath.Base(p)
-			}
-		}
-		return fmt.Sprintf("image#%d", idx)
-	}
-
-	writeThread := func(title string, idx, maxFrames int, collectSig *[]string) {
-		if idx < 0 || idx >= len(body.Threads) {
-			return
-		}
-		th := body.Threads[idx]
-		fmt.Fprintf(&b, "\n--- %s (thread %d", title, idx)
-		if th.Name != "" {
-			fmt.Fprintf(&b, ", %s", th.Name)
-		} else if th.Queue != "" {
-			fmt.Fprintf(&b, ", queue=%s", th.Queue)
-		}
-		b.WriteString(") ---\n")
-		if len(th.Frames) == 0 {
-			b.WriteString("(no stack frames)\n")
-			return
-		}
-		limit := min(len(th.Frames), maxFrames)
-		for fi := 0; fi < limit; fi++ {
-			fr := th.Frames[fi]
-			referencedImages[fr.ImageIndex] = true
-			img := imageName(fr.ImageIndex)
-			if fr.Symbol != "" {
-				fmt.Fprintf(&b, "%2d  %-28s %s + %d (offset 0x%x)\n", fi, img, fr.Symbol, fr.SymbolLocation, fr.ImageOffset)
-				if collectSig != nil && len(*collectSig) < 6 {
-					*collectSig = append(*collectSig, img+":"+fr.Symbol)
-				}
-			} else {
-				fmt.Fprintf(&b, "%2d  %-28s +0x%x\n", fi, img, fr.ImageOffset)
-				if collectSig != nil && len(*collectSig) < 6 {
-					*collectSig = append(*collectSig, fmt.Sprintf("%s:+0x%x", img, fr.ImageOffset))
-				}
-			}
-		}
-		if len(th.Frames) > limit {
-			fmt.Fprintf(&b, "... (%d more frames omitted)\n", len(th.Frames)-limit)
-		}
-	}
-
 	var sigParts []string
 	if bundleID != "" {
 		sigParts = append(sigParts, "bundle:"+bundleID)
@@ -659,47 +701,13 @@ func parseAndSummarizeIPSCrash(raw []byte) (parsedIPSCrash, bool) {
 		sigParts = append(sigParts, "term:"+body.Termination.Namespace+"/"+body.Termination.Indicator)
 	}
 
-	var frameSig []string
 	if faultIdx >= 0 {
-		writeThread("Faulting Thread", faultIdx, 40, &frameSig)
+		sigParts = append(sigParts, appendIPSCrashThread(&b, body, "Faulting Thread", faultIdx, 40, referencedImages, true)...)
 	}
 	if faultIdx != 0 && len(body.Threads) > 0 {
-		writeThread("Main Thread", 0, 25, nil)
+		appendIPSCrashThread(&b, body, "Main Thread", 0, 25, referencedImages, false)
 	}
-	sigParts = append(sigParts, frameSig...)
-
-	if len(referencedImages) > 0 {
-		imgIndices := make([]int, 0, len(referencedImages))
-		for idx := range referencedImages {
-			if idx >= 0 && idx < len(body.UsedImages) {
-				imgIndices = append(imgIndices, idx)
-			}
-		}
-		slices.Sort(imgIndices)
-		b.WriteString("\n--- Referenced Binary Images ---\n")
-		for _, idx := range imgIndices {
-			img := body.UsedImages[idx]
-			fmt.Fprintf(&b, "[%d] %s", idx, ipsFirstNonEmpty(img.Name, "<unnamed>"))
-			if img.ShortVersion != "" {
-				fmt.Fprintf(&b, " %s", img.ShortVersion)
-			}
-			if img.UUID != "" {
-				fmt.Fprintf(&b, " <%s>", img.UUID)
-			}
-			if img.Path != "" {
-				fmt.Fprintf(&b, " %s", img.Path)
-			}
-			b.WriteByte('\n')
-		}
-	}
-	if len(body.ReportNotes) > 0 {
-		b.WriteString("\n--- Report Notes ---\n")
-		for _, note := range body.ReportNotes {
-			if s := strings.TrimSpace(note); s != "" {
-				fmt.Fprintf(&b, "- %s\n", s)
-			}
-		}
-	}
+	appendIPSCrashImagesAndNotes(&b, body, referencedImages)
 
 	sig := ""
 	if len(sigParts) > 0 {

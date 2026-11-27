@@ -6,7 +6,8 @@ import (
 	"log"
 )
 
-func (a *app) renderDesktopWorkspace(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, bar ui.TitleBar, shell ui.Element, windowW, h float32) {
+func (a *app) renderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shell ui.Element, args desktopWorkspaceArgs) {
+	t, p, m, windowW, h := args.t, args.p, args.m, args.windowW, args.h
 	f := &a.prefs.Interface
 	tx := a.tx(c)
 	shown := !a.collapsed

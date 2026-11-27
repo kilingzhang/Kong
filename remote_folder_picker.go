@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongd"
+	"kong/locales"
 )
 
 type remoteFolderPickerState struct {
@@ -196,6 +197,170 @@ func (st *remoteFolderPickerState) effectiveSelection() string {
 	return st.currentPath
 }
 
+type remotePickerListOpts struct {
+	p             uiPalette
+	tx            locales.Messages
+	cardColor     ui.Color
+	selectedColor ui.Color
+	borderColor   ui.Color
+	iconSize      float32
+	compact       bool
+}
+
+func (a *app) renderRemotePickerToolbar(c *ui.Context, p uiPalette, tx locales.Messages, st *remoteFolderPickerState, controlH float32, compact bool) {
+	renderPath := func() {
+		settingsTextField(c, "remote-picker-path", &st.pathInput, tx.RemotePickerPathLabel(), "/path/to/project", 0).
+			Grow(1).MinWidth(0).Height(controlH).Font(a.monoFontFamily()).
+			OnSubmit(func() { a.loadRemoteFolderPickerDir(st.pathInput) })
+	}
+	if compact {
+		ui.Row(c).FillWidth().Shrink(0).Children(renderPath)
+	}
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+		canUp := st.parentPath != "" && st.parentPath != st.currentPath && !st.loading
+		settingsIconButton(c, "remote-picker-up", p, tx.RemotePickerUp(), backIcon).
+			MinWidth(workspaceControlSize(c, 0)).MinHeight(workspaceControlSize(c, 0)).
+			Tooltip(tx.RemotePickerUp()).Disabled(!canUp).
+			OnClick(func() { a.loadRemoteFolderPickerDir(st.parentPath) })
+
+		settingsButton(c, "remote-picker-home", p, "~").Height(controlH).MinWidth(workspaceControlSize(c, 0)).Disabled(st.loading).
+			Tooltip(tx.RemotePickerHome()).
+			OnClick(func() {
+				target := "~"
+				if st.homeDir != "" {
+					target = st.homeDir
+				}
+				a.loadRemoteFolderPickerDir(target)
+			})
+
+		if !compact {
+			renderPath()
+		}
+
+		hiddenIcon := eyeSlashIcon
+		if st.showHidden {
+			hiddenIcon = eyeIcon
+		}
+		settingsIconButton(c, "remote-picker-hidden", p, tx.RemotePickerToggleHidden(), hiddenIcon).
+			MinWidth(workspaceControlSize(c, 0)).MinHeight(workspaceControlSize(c, 0)).
+			Tooltip(tx.RemotePickerToggleHidden()).Disabled(st.loading).
+			OnClick(func() {
+				st.showHidden = !st.showHidden
+				a.loadRemoteFolderPickerDir(firstNonEmptyString(st.currentPath, st.pathInput, "~"))
+			})
+
+		settingsIconButton(c, "remote-picker-refresh", p, tx.RemotePickerRefresh(), refreshIcon).
+			MinWidth(workspaceControlSize(c, 0)).MinHeight(workspaceControlSize(c, 0)).
+			Tooltip(tx.RemotePickerRefresh()).Disabled(st.loading).
+			OnClick(func() {
+				a.loadRemoteFolderPickerDir(firstNonEmptyString(st.currentPath, st.pathInput, "~"))
+			})
+
+		settingsIconButton(c, "remote-picker-mkdir-toggle", p, tx.RemotePickerNewFolder(), newTabIcon).
+			MinWidth(workspaceControlSize(c, 0)).MinHeight(workspaceControlSize(c, 0)).
+			Tooltip(tx.RemotePickerNewFolder()).Disabled(st.loading || st.currentPath == "").
+			OnClick(func() {
+				st.newFolderOpen = !st.newFolderOpen
+				st.errText = ""
+			})
+	})
+}
+
+func (a *app) renderRemotePickerDirectoryList(c *ui.Context, st *remoteFolderPickerState, opts remotePickerListOpts) {
+	p, tx := opts.p, opts.tx
+	filterLower := strings.ToLower(strings.TrimSpace(st.filterQuery))
+	list := ui.Box(c).FillWidth().Radius(8).Background(opts.cardColor).Border(1, opts.borderColor).Clip()
+	if opts.compact {
+		list.Grow(1).MinHeight(0)
+	} else {
+		list.Height(260)
+	}
+	list.Children(func() {
+		if st.loading {
+			ui.Box(c).Fill().Center().Children(func() {
+				ui.Text(c, tx.RemotePickerLoading()).FontSize(12.5).TextColor(p.Muted)
+			})
+			return
+		}
+		var visible []kongd.FSEntry
+		for _, e := range st.entries {
+			if !e.IsDir {
+				continue
+			}
+			if filterLower != "" && !strings.Contains(strings.ToLower(e.Name), filterLower) {
+				continue
+			}
+			visible = append(visible, e)
+		}
+		if len(visible) == 0 {
+			ui.Box(c).Fill().Center().Children(func() {
+				ui.Text(c, tx.RemotePickerEmpty()).FontSize(12.5).TextColor(p.Muted)
+			})
+			return
+		}
+		sc := ui.Scroll(c.Key("remote-picker-scroll")).Fill().TrackScroll(&st.scroll)
+		scViewH := sc.LayoutBounds().H
+		rowH := workspaceControlSize(c, 28)
+		sc.Children(func() {
+			ui.Column(c).FillWidth().Padding(4).Gap(2).Children(func() {
+				first, last, topH, botH, virtual := virtualRowRange(st.scroll.Y, scViewH, 4, rowH, 2, len(visible), max(220, scViewH*0.6))
+				if virtual && first == last {
+					if topH > 0 {
+						ui.Box(c.Key("remote-dir-vpad-all")).FillWidth().Height(topH).Shrink(0)
+					}
+					return
+				}
+				if topH > 0 {
+					ui.Box(c.Key("remote-dir-vpad-top")).FillWidth().Height(topH).Shrink(0)
+				}
+				for _, entry := range visible[first:last] {
+					ent := entry
+					isSel := st.selectedPath == ent.Path
+					row := ui.Row(c.Key("remote-dir-"+ent.Path)).FillWidth().Height(rowH).Padding(0, 8).Gap(8).
+						Radius(6).AlignItems(ui.Center)
+					if isSel {
+						row.Background(opts.selectedColor)
+					} else if row.Hovered() {
+						row.Background(p.Hover)
+					}
+					row.Children(func() {
+						pickBtn := ui.ButtonBase(c.Key("remote-dir-pick-" + ent.Path)).Grow(1).MinWidth(0).FillHeight().
+							Gap(7).AlignItems(ui.Center).Justify(ui.Start).Label(ent.Name)
+						pickBtn.Children(func() {
+							folderIcon.standardView(c, p.Accent)
+							ui.Text(c, ent.Name).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…")
+						})
+						pickBtn.OnClick(func() {
+							now := time.Now()
+							if st.lastClickPath == ent.Path && now.Sub(st.lastClickAt) < 400*time.Millisecond {
+								st.lastClickPath = ""
+								a.loadRemoteFolderPickerDir(ent.Path)
+								return
+							}
+							st.selectedPath = ent.Path
+							st.lastClickPath = ent.Path
+							st.lastClickAt = now
+						})
+
+						openBtn := ui.ButtonBase(c.Key("remote-dir-open-"+ent.Path)).Size(opts.iconSize, opts.iconSize).Radius(5).Center().
+							Shrink(0).Label(tx.RemotePickerOpenDir()).Tooltip(tx.RemotePickerOpenDir())
+						if openBtn.Hovered() {
+							openBtn.Background(p.Hover)
+						}
+						openBtn.Children(func() { forwardIcon.standardView(c, p.Muted) })
+						openBtn.OnClick(func() {
+							a.loadRemoteFolderPickerDir(ent.Path)
+						})
+					})
+				}
+				if botH > 0 {
+					ui.Box(c.Key("remote-dir-vpad-bot")).FillWidth().Height(botH).Shrink(0)
+				}
+			})
+		})
+	})
+}
+
 func (a *app) remoteFolderPickerOverlay(c *ui.Context, p uiPalette) {
 	st := &a.subsystems.remotePicker
 	if !st.open {
@@ -242,11 +407,11 @@ func (a *app) remoteFolderPickerOverlay(c *ui.Context, p uiPalette) {
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 540)
 		if compact || sheet {
 			panel.Gap(6)
-			a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 12, 10, 10, 10)
+			a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 12, topPad: 10, horizPad: 10, bottomPad: 10})
 		} else {
-			a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 12, 18, 18, 18)
+			a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 12, topPad: 18, horizPad: 18, bottomPad: 18})
 		}
-		if a.bindAdaptiveSheetGesture(c, "remote-folder-picker", sheet, &st.open, closeModal, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "remote-folder-picker", sheet: sheet, open: &st.open, onDismiss: closeModal, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		panel.Children(func() {
@@ -272,62 +437,7 @@ func (a *app) remoteFolderPickerOverlay(c *ui.Context, p uiPalette) {
 			})
 
 			// Navigation + Path bar
-			renderPath := func() {
-				settingsTextField(c, "remote-picker-path", &st.pathInput, tx.RemotePickerPathLabel(), "/path/to/project", 0).
-					Grow(1).MinWidth(0).Height(controlH).Font(a.monoFontFamily()).
-					OnSubmit(func() { a.loadRemoteFolderPickerDir(st.pathInput) })
-			}
-			if compact {
-				ui.Row(c).FillWidth().Shrink(0).Children(renderPath)
-			}
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				canUp := st.parentPath != "" && st.parentPath != st.currentPath && !st.loading
-				settingsIconButton(c, "remote-picker-up", p, tx.RemotePickerUp(), backIcon).
-					MinWidth(workspaceControlSize(c, 0)).MinHeight(workspaceControlSize(c, 0)).
-					Tooltip(tx.RemotePickerUp()).Disabled(!canUp).
-					OnClick(func() { a.loadRemoteFolderPickerDir(st.parentPath) })
-
-				settingsButton(c, "remote-picker-home", p, "~").Height(controlH).MinWidth(workspaceControlSize(c, 0)).Disabled(st.loading).
-					Tooltip(tx.RemotePickerHome()).
-					OnClick(func() {
-						target := "~"
-						if st.homeDir != "" {
-							target = st.homeDir
-						}
-						a.loadRemoteFolderPickerDir(target)
-					})
-
-				if !compact {
-					renderPath()
-				}
-
-				hiddenIcon := eyeSlashIcon
-				if st.showHidden {
-					hiddenIcon = eyeIcon
-				}
-				settingsIconButton(c, "remote-picker-hidden", p, tx.RemotePickerToggleHidden(), hiddenIcon).
-					MinWidth(workspaceControlSize(c, 0)).MinHeight(workspaceControlSize(c, 0)).
-					Tooltip(tx.RemotePickerToggleHidden()).Disabled(st.loading).
-					OnClick(func() {
-						st.showHidden = !st.showHidden
-						a.loadRemoteFolderPickerDir(firstNonEmptyString(st.currentPath, st.pathInput, "~"))
-					})
-
-				settingsIconButton(c, "remote-picker-refresh", p, tx.RemotePickerRefresh(), refreshIcon).
-					MinWidth(workspaceControlSize(c, 0)).MinHeight(workspaceControlSize(c, 0)).
-					Tooltip(tx.RemotePickerRefresh()).Disabled(st.loading).
-					OnClick(func() {
-						a.loadRemoteFolderPickerDir(firstNonEmptyString(st.currentPath, st.pathInput, "~"))
-					})
-
-				settingsIconButton(c, "remote-picker-mkdir-toggle", p, tx.RemotePickerNewFolder(), newTabIcon).
-					MinWidth(workspaceControlSize(c, 0)).MinHeight(workspaceControlSize(c, 0)).
-					Tooltip(tx.RemotePickerNewFolder()).Disabled(st.loading || st.currentPath == "").
-					OnClick(func() {
-						st.newFolderOpen = !st.newFolderOpen
-						st.errText = ""
-					})
-			})
+			a.renderRemotePickerToolbar(c, p, tx, st, controlH, compact)
 
 			// Optional New Folder inline bar
 			if st.newFolderOpen {
@@ -361,96 +471,9 @@ func (a *app) remoteFolderPickerOverlay(c *ui.Context, p uiPalette) {
 			})
 
 			// Directory entries list
-			filterLower := strings.ToLower(strings.TrimSpace(st.filterQuery))
-			list := ui.Box(c).FillWidth().Radius(8).Background(cardColor).Border(1, t.Text.Alpha(.09)).Clip()
-			if compact {
-				list.Grow(1).MinHeight(0)
-			} else {
-				list.Height(260)
-			}
-			list.Children(func() {
-				if st.loading {
-					ui.Box(c).Fill().Center().Children(func() {
-						ui.Text(c, tx.RemotePickerLoading()).FontSize(12.5).TextColor(p.Muted)
-					})
-					return
-				}
-				var visible []kongd.FSEntry
-				for _, e := range st.entries {
-					if !e.IsDir {
-						continue
-					}
-					if filterLower != "" && !strings.Contains(strings.ToLower(e.Name), filterLower) {
-						continue
-					}
-					visible = append(visible, e)
-				}
-				if len(visible) == 0 {
-					ui.Box(c).Fill().Center().Children(func() {
-						ui.Text(c, tx.RemotePickerEmpty()).FontSize(12.5).TextColor(p.Muted)
-					})
-					return
-				}
-				sc := ui.Scroll(c.Key("remote-picker-scroll")).Fill().TrackScroll(&st.scroll)
-				scViewH := sc.LayoutBounds().H
-				rowH := workspaceControlSize(c, 28)
-				sc.Children(func() {
-					ui.Column(c).FillWidth().Padding(4).Gap(2).Children(func() {
-						first, last, topH, botH, virtual := virtualRowRange(st.scroll.Y, scViewH, 4, rowH, 2, len(visible), max(220, scViewH*0.6))
-						if virtual && first == last {
-							if topH > 0 {
-								ui.Box(c.Key("remote-dir-vpad-all")).FillWidth().Height(topH).Shrink(0)
-							}
-							return
-						}
-						if topH > 0 {
-							ui.Box(c.Key("remote-dir-vpad-top")).FillWidth().Height(topH).Shrink(0)
-						}
-						for _, entry := range visible[first:last] {
-							ent := entry
-							isSel := st.selectedPath == ent.Path
-							row := ui.Row(c.Key("remote-dir-"+ent.Path)).FillWidth().Height(rowH).Padding(0, 8).Gap(8).
-								Radius(6).AlignItems(ui.Center)
-							if isSel {
-								row.Background(selectedColor)
-							} else if row.Hovered() {
-								row.Background(p.Hover)
-							}
-							row.Children(func() {
-								pickBtn := ui.ButtonBase(c.Key("remote-dir-pick-" + ent.Path)).Grow(1).MinWidth(0).FillHeight().
-									Gap(7).AlignItems(ui.Center).Justify(ui.Start).Label(ent.Name)
-								pickBtn.Children(func() {
-									folderIcon.standardView(c, p.Accent)
-									ui.Text(c, ent.Name).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…")
-								})
-								pickBtn.OnClick(func() {
-									now := time.Now()
-									if st.lastClickPath == ent.Path && now.Sub(st.lastClickAt) < 400*time.Millisecond {
-										st.lastClickPath = ""
-										a.loadRemoteFolderPickerDir(ent.Path)
-										return
-									}
-									st.selectedPath = ent.Path
-									st.lastClickPath = ent.Path
-									st.lastClickAt = now
-								})
-
-								openBtn := ui.ButtonBase(c.Key("remote-dir-open-"+ent.Path)).Size(iconSize, iconSize).Radius(5).Center().
-									Shrink(0).Label(tx.RemotePickerOpenDir()).Tooltip(tx.RemotePickerOpenDir())
-								if openBtn.Hovered() {
-									openBtn.Background(p.Hover)
-								}
-								openBtn.Children(func() { forwardIcon.standardView(c, p.Muted) })
-								openBtn.OnClick(func() {
-									a.loadRemoteFolderPickerDir(ent.Path)
-								})
-							})
-						}
-						if botH > 0 {
-							ui.Box(c.Key("remote-dir-vpad-bot")).FillWidth().Height(botH).Shrink(0)
-						}
-					})
-				})
+			a.renderRemotePickerDirectoryList(c, st, remotePickerListOpts{
+				p: p, tx: tx, cardColor: cardColor, selectedColor: selectedColor,
+				borderColor: t.Text.Alpha(.09), iconSize: iconSize, compact: compact,
 			})
 
 			if st.errText != "" {

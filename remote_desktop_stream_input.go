@@ -284,255 +284,276 @@ func (a *app) syncRemoteDesktopNativeInteraction() {
 	_ = st.svc.SetInteraction(next)
 }
 
+func (a *app) handleRemoteDesktopViewportAction(st *remoteDesktopState, gen uint64, act remoteview.InputAction) {
+	changed := false
+	if act.Zoom >= 0.99 && absF(float32(st.zoom-act.Zoom)) > 0.005 {
+		st.zoom = act.Zoom
+		changed = true
+	}
+	if st.viewportHUD.scaleActual != act.ScaleActual {
+		st.viewportHUD.scaleActual = act.ScaleActual
+		changed = true
+	}
+	ll, lt := float32(act.LetterLeft), float32(act.LetterTop)
+	if absF(st.viewportHUD.nativeLetterLeft-ll) > 0.5 || absF(st.viewportHUD.nativeLetterTop-lt) > 0.5 {
+		st.viewportHUD.nativeLetterLeft, st.viewportHUD.nativeLetterTop = ll, lt
+		changed = true
+	}
+	if act.ViewWidth > 0 && act.ViewHeight > 0 {
+		st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = float32(act.ViewWidth), float32(act.ViewHeight)
+		if a.remoteDesktopIsAppMode(st) {
+			st.appStage.appStageW, st.appStage.appStageH = float32(act.ViewWidth), float32(act.ViewHeight)
+		}
+		if st.avDisplay.virtualDisplayOn && st.avDisplay.virtualDisplayID != 0 && st.client != nil {
+			var desiredW, desiredH int
+			if a.remoteDesktopIsAppMode(st) {
+				desiredW, desiredH = rdAppModeVirtualSize(act.ViewWidth, act.ViewHeight, a.compactNavA.phoneWorkspace)
+			} else {
+				desiredW, desiredH = remoteDesktopVirtualDisplayLogicalSize(act.ViewWidth, act.ViewHeight)
+			}
+			orientChanged := (desiredW > desiredH) != (st.avDisplay.virtualBaseW > st.avDisplay.virtualBaseH)
+			baseChanged := orientChanged || absInt(desiredW-st.avDisplay.virtualBaseW) >= 48 || absInt(desiredH-st.avDisplay.virtualBaseH) >= 48
+			if baseChanged {
+				st.avDisplay.virtualBaseW, st.avDisplay.virtualBaseH = desiredW, desiredH
+			}
+			// Keep stepped-up min-width sizes intact while viewing an active wide window
+			// unless the client's base viewport itself changed significantly (e.g. phone rotation).
+			if (baseChanged || st.appLib.appModeHome || st.appLib.activeAppWindow == nil) &&
+				(orientChanged || absInt(desiredW-st.avDisplay.virtualDisplayW) >= 48 || absInt(desiredH-st.avDisplay.virtualDisplayH) >= 48) {
+				st.avDisplay.virtualResizeGen++
+				resizeGen := st.avDisplay.virtualResizeGen
+				refitAfter := a.remoteDesktopIsAppMode(st) && baseChanged && !st.appLib.appModeHome && st.appLib.activeAppWindow != nil
+				var refitWin kongd.RemoteHostWindow
+				if refitAfter {
+					refitWin = *st.appLib.activeAppWindow
+				}
+				if st.avDisplay.virtualResizeTimer != nil {
+					st.avDisplay.virtualResizeTimer.Stop()
+				}
+				targetW, targetH := desiredW, desiredH
+				st.avDisplay.virtualResizeTimer = time.AfterFunc(450*time.Millisecond, func() {
+					a.remoteDesktopResizeVirtualDisplay(gen, resizeGen, targetW, targetH)
+					if refitAfter {
+						time.Sleep(450 * time.Millisecond)
+						a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+							if cur.avDisplay.virtualResizeGen == resizeGen && !cur.appLib.appModeHome && cur.appLib.activeAppWindow != nil && cur.appLib.activeAppWindow.ID == refitWin.ID {
+								cur.appStage.activeAppWidth = 0
+								a.remoteDesktopFocusAppWindow(refitWin)
+							}
+						})
+					}
+				})
+			}
+		}
+	}
+	if changed {
+		a.invalidateRemoteDesktopWindow()
+	}
+}
+
+func (a *app) handleRemoteDesktopStateAction(st *remoteDesktopState, gen uint64, act remoteview.InputAction) bool {
+	switch act.Kind {
+	case "pip":
+		if st.appShot.pipActive != act.Active {
+			st.appShot.pipActive = act.Active
+			a.invalidateRemoteDesktopWindow()
+		}
+	case "pointer_lock":
+		if st.viewportHUD.pointerLocked != act.Active {
+			st.viewportHUD.pointerLocked = act.Active
+			if act.Active {
+				until := time.Now().Add(3 * time.Second)
+				st.viewportHUD.pointerLockHintUntil = until
+				go func() {
+					time.Sleep(3050 * time.Millisecond)
+					a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+						if cur.viewportHUD.pointerLockHintUntil.Equal(until) {
+							cur.viewportHUD.pointerLockHintUntil = time.Time{}
+						}
+					})
+				}()
+			} else {
+				st.viewportHUD.pointerLockHintUntil = time.Time{}
+			}
+			a.invalidateRemoteDesktopWindow()
+		}
+	case "keyboard":
+		if st.softKB.keyboardOpen != act.Active {
+			st.softKB.keyboardOpen = act.Active
+			a.invalidateRemoteDesktopWindow()
+		}
+	case "occlusion":
+		st.appShot.occlusionGen++
+		occGen := st.appShot.occlusionGen
+		if act.Active {
+			st.appShot.occluded = true
+			go func() {
+				time.Sleep(1500 * time.Millisecond)
+				a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+					if cur.appShot.occluded && cur.appShot.occlusionGen == occGen {
+						a.pauseRemoteDesktop(true)
+					}
+				})
+			}()
+		} else {
+			st.appShot.occluded = false
+			a.resumeRemoteDesktop()
+		}
+	case "aspect_size":
+		if !st.appShot.aspectSized && act.ViewWidth > 0 && act.ViewHeight > 0 {
+			st.appShot.aspectSized = true
+			a.resizeRemoteDesktopWindowToAspect(int(act.ViewWidth), int(act.ViewHeight))
+		}
+	case "drop_hover":
+		if st.cursorClip.dropHover != act.Active {
+			st.cursorClip.dropHover = act.Active
+			a.invalidateAllWindows()
+		}
+	case "drop_files":
+		st.cursorClip.dropHover = false
+		a.invalidateAllWindows()
+		var paths []string
+		if err := json.Unmarshal([]byte(act.Text), &paths); err == nil && len(paths) > 0 {
+			a.remoteDesktopUploadDroppedFiles(paths)
+		}
+	case "dismiss_chrome":
+		changed := false
+		if st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen {
+			st.closeMenus()
+			changed = true
+		}
+		if st.menusA.mobileToolbarExpanded {
+			st.menusA.mobileToolbarExpanded = false
+			changed = true
+		}
+		if a.isEmbeddedRemoteDesktop() {
+			a.focusEmbeddedRemoteDesktop()
+		}
+		if changed {
+			a.syncRemoteDesktopNativeInteraction()
+			a.invalidateAllWindows()
+		}
+	case "app_home":
+		if a.remoteDesktopIsAppMode(st) && !st.appLib.appModeHome {
+			a.remoteDesktopOpenAppLibrary(st)
+			a.syncRemoteDesktopNativeInteraction()
+			a.invalidateAllWindows()
+		}
+	case "focus_request":
+		if a.isEmbeddedRemoteDesktop() {
+			a.focusEmbeddedRemoteDesktop()
+		}
+		if st.leaseID == "" {
+			a.remoteDesktopQueuePendingInput(st, nil)
+		}
+	case "clipboard_paste":
+		if !st.cursorClip.clipboardSyncDisabled {
+			if st.leaseID == "" {
+				if a.remoteDesktopQueuePendingInput(st, nil) {
+					st.leaseInput.pendingClipboardSync = true
+				}
+			} else {
+				a.remoteDesktopSyncClipboardToHost()
+			}
+		}
+	case "clipboard_copy":
+		if !st.cursorClip.clipboardSyncDisabled {
+			go func() {
+				time.Sleep(150 * time.Millisecond)
+				a.remoteDesktopPullClipboardFromHost()
+			}()
+		}
+	case "release_keys":
+		if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
+			releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (a *app) handleRemoteDesktopPointerOrKeyAction(st *remoteDesktopState, act remoteview.InputAction) {
+	switch act.Kind {
+	case "mouse_move", "mouse_down", "mouse_up", "scroll":
+		if st.target.Kind != "display" {
+			return
+		}
+		st.cursorClip.cursorNX, st.cursorClip.cursorNY = act.X, act.Y
+		if act.Kind == "mouse_down" {
+			st.leaseInput.lastClickAt = time.Now()
+		}
+		ev := []kongd.RemoteHostInputEvent{{
+			Kind:        act.Kind,
+			DisplayID:   st.target.DisplayID,
+			X:           act.X,
+			Y:           act.Y,
+			Button:      act.Button,
+			Clicks:      act.Clicks,
+			DeltaX:      act.DeltaX,
+			DeltaY:      act.DeltaY,
+			Modifiers:   remoteDesktopMergeModifiers(st, act.Modifiers),
+			Precise:     act.Precise,
+			ScrollPhase: act.ScrollPhase,
+		}}
+		if st.leaseID == "" {
+			a.remoteDesktopQueuePendingInput(st, ev)
+			return
+		}
+		a.sendRemoteDesktopInput(ev)
+		if act.Kind == "mouse_up" {
+			a.remoteDesktopConsumeStickyModifiers()
+		}
+	case "key_down", "key_up":
+		if st.target.Kind != "display" {
+			return
+		}
+		ev := []kongd.RemoteHostInputEvent{{
+			Kind:       act.Kind,
+			DisplayID:  st.target.DisplayID,
+			Key:        act.Key,
+			HasKeyCode: act.HasKeyCode,
+			KeyCode:    act.KeyCode,
+			Modifiers:  remoteDesktopMergeModifiers(st, act.Modifiers),
+		}}
+		if st.leaseID == "" {
+			a.remoteDesktopQueuePendingInput(st, ev)
+			return
+		}
+		a.sendRemoteDesktopInput(ev)
+		if act.Kind == "key_up" {
+			a.remoteDesktopConsumeStickyModifiers()
+		}
+	case "text":
+		if st.target.Kind != "display" || act.Text == "" {
+			return
+		}
+		if st.leaseID == "" {
+			a.remoteDesktopQueuePendingInput(st, []kongd.RemoteHostInputEvent{{
+				Kind:      "text",
+				DisplayID: st.target.DisplayID,
+				Text:      act.Text,
+			}})
+			return
+		}
+		a.remoteDesktopDispatchVirtualText(act.Text)
+	}
+}
+
 func (a *app) bindRemoteDesktopNativeInput(gen uint64, svc remoteview.Service) {
 	_ = svc.OnInput(func(act remoteview.InputAction) {
 		st := a.remoteDesktopState()
 		if !st.open || st.gen != gen || st.svc != svc {
 			return
 		}
-		switch act.Kind {
-		case "viewport":
-			changed := false
-			if act.Zoom >= 0.99 && absF(float32(st.zoom-act.Zoom)) > 0.005 {
-				st.zoom = act.Zoom
-				changed = true
-			}
-			if st.viewportHUD.scaleActual != act.ScaleActual {
-				st.viewportHUD.scaleActual = act.ScaleActual
-				changed = true
-			}
-			ll, lt := float32(act.LetterLeft), float32(act.LetterTop)
-			if absF(st.viewportHUD.nativeLetterLeft-ll) > 0.5 || absF(st.viewportHUD.nativeLetterTop-lt) > 0.5 {
-				st.viewportHUD.nativeLetterLeft, st.viewportHUD.nativeLetterTop = ll, lt
-				changed = true
-			}
-			if act.ViewWidth > 0 && act.ViewHeight > 0 {
-				st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = float32(act.ViewWidth), float32(act.ViewHeight)
-				if a.remoteDesktopIsAppMode(st) {
-					st.appStage.appStageW, st.appStage.appStageH = float32(act.ViewWidth), float32(act.ViewHeight)
-				}
-				if st.avDisplay.virtualDisplayOn && st.avDisplay.virtualDisplayID != 0 && st.client != nil {
-					var desiredW, desiredH int
-					if a.remoteDesktopIsAppMode(st) {
-						desiredW, desiredH = rdAppModeVirtualSize(act.ViewWidth, act.ViewHeight, a.compactNavA.phoneWorkspace)
-					} else {
-						desiredW, desiredH = remoteDesktopVirtualDisplayLogicalSize(act.ViewWidth, act.ViewHeight)
-					}
-					orientChanged := (desiredW > desiredH) != (st.avDisplay.virtualBaseW > st.avDisplay.virtualBaseH)
-					baseChanged := orientChanged || absInt(desiredW-st.avDisplay.virtualBaseW) >= 48 || absInt(desiredH-st.avDisplay.virtualBaseH) >= 48
-					if baseChanged {
-						st.avDisplay.virtualBaseW, st.avDisplay.virtualBaseH = desiredW, desiredH
-					}
-					// Keep stepped-up min-width sizes intact while viewing an active wide window
-					// unless the client's base viewport itself changed significantly (e.g. phone rotation).
-					if (baseChanged || st.appLib.appModeHome || st.appLib.activeAppWindow == nil) &&
-						(orientChanged || absInt(desiredW-st.avDisplay.virtualDisplayW) >= 48 || absInt(desiredH-st.avDisplay.virtualDisplayH) >= 48) {
-						st.avDisplay.virtualResizeGen++
-						resizeGen := st.avDisplay.virtualResizeGen
-						refitAfter := a.remoteDesktopIsAppMode(st) && baseChanged && !st.appLib.appModeHome && st.appLib.activeAppWindow != nil
-						var refitWin kongd.RemoteHostWindow
-						if refitAfter {
-							refitWin = *st.appLib.activeAppWindow
-						}
-						if st.avDisplay.virtualResizeTimer != nil {
-							st.avDisplay.virtualResizeTimer.Stop()
-						}
-						targetW, targetH := desiredW, desiredH
-						st.avDisplay.virtualResizeTimer = time.AfterFunc(450*time.Millisecond, func() {
-							a.remoteDesktopResizeVirtualDisplay(gen, resizeGen, targetW, targetH)
-							if refitAfter {
-								time.Sleep(450 * time.Millisecond)
-								a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-									if cur.avDisplay.virtualResizeGen == resizeGen && !cur.appLib.appModeHome && cur.appLib.activeAppWindow != nil && cur.appLib.activeAppWindow.ID == refitWin.ID {
-										cur.appStage.activeAppWidth = 0
-										a.remoteDesktopFocusAppWindow(refitWin)
-									}
-								})
-							}
-						})
-					}
-				}
-			}
-			if changed {
-				a.invalidateRemoteDesktopWindow()
-			}
-		case "pip":
-			if st.appShot.pipActive != act.Active {
-				st.appShot.pipActive = act.Active
-				a.invalidateRemoteDesktopWindow()
-			}
-		case "pointer_lock":
-			if st.viewportHUD.pointerLocked != act.Active {
-				st.viewportHUD.pointerLocked = act.Active
-				if act.Active {
-					until := time.Now().Add(3 * time.Second)
-					st.viewportHUD.pointerLockHintUntil = until
-					go func() {
-						time.Sleep(3050 * time.Millisecond)
-						a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-							if cur.viewportHUD.pointerLockHintUntil.Equal(until) {
-								cur.viewportHUD.pointerLockHintUntil = time.Time{}
-							}
-						})
-					}()
-				} else {
-					st.viewportHUD.pointerLockHintUntil = time.Time{}
-				}
-				a.invalidateRemoteDesktopWindow()
-			}
-		case "keyboard":
-			if st.softKB.keyboardOpen != act.Active {
-				st.softKB.keyboardOpen = act.Active
-				a.invalidateRemoteDesktopWindow()
-			}
-		case "occlusion":
-			st.appShot.occlusionGen++
-			occGen := st.appShot.occlusionGen
-			if act.Active {
-				st.appShot.occluded = true
-				go func() {
-					time.Sleep(1500 * time.Millisecond)
-					a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-						if cur.appShot.occluded && cur.appShot.occlusionGen == occGen {
-							a.pauseRemoteDesktop(true)
-						}
-					})
-				}()
-			} else {
-				st.appShot.occluded = false
-				a.resumeRemoteDesktop()
-			}
-		case "aspect_size":
-			if !st.appShot.aspectSized && act.ViewWidth > 0 && act.ViewHeight > 0 {
-				st.appShot.aspectSized = true
-				a.resizeRemoteDesktopWindowToAspect(int(act.ViewWidth), int(act.ViewHeight))
-			}
-		case "drop_hover":
-			if st.cursorClip.dropHover != act.Active {
-				st.cursorClip.dropHover = act.Active
-				a.invalidateAllWindows()
-			}
-		case "drop_files":
-			st.cursorClip.dropHover = false
-			a.invalidateAllWindows()
-			var paths []string
-			if err := json.Unmarshal([]byte(act.Text), &paths); err == nil && len(paths) > 0 {
-				a.remoteDesktopUploadDroppedFiles(paths)
-			}
-		case "dismiss_chrome":
-			changed := false
-			if st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen {
-				st.closeMenus()
-				changed = true
-			}
-			if st.menusA.mobileToolbarExpanded {
-				st.menusA.mobileToolbarExpanded = false
-				changed = true
-			}
-			if a.isEmbeddedRemoteDesktop() {
-				a.focusEmbeddedRemoteDesktop()
-			}
-			if changed {
-				a.syncRemoteDesktopNativeInteraction()
-				a.invalidateAllWindows()
-			}
-		case "app_home":
-			if a.remoteDesktopIsAppMode(st) && !st.appLib.appModeHome {
-				a.remoteDesktopOpenAppLibrary(st)
-				a.syncRemoteDesktopNativeInteraction()
-				a.invalidateAllWindows()
-			}
-		case "focus_request":
-			if a.isEmbeddedRemoteDesktop() {
-				a.focusEmbeddedRemoteDesktop()
-			}
-			if st.leaseID == "" {
-				a.remoteDesktopQueuePendingInput(st, nil)
-			}
-		case "clipboard_paste":
-			if !st.cursorClip.clipboardSyncDisabled {
-				if st.leaseID == "" {
-					if a.remoteDesktopQueuePendingInput(st, nil) {
-						st.leaseInput.pendingClipboardSync = true
-					}
-				} else {
-					a.remoteDesktopSyncClipboardToHost()
-				}
-			}
-		case "clipboard_copy":
-			if !st.cursorClip.clipboardSyncDisabled {
-				go func() {
-					time.Sleep(150 * time.Millisecond)
-					a.remoteDesktopPullClipboardFromHost()
-				}()
-			}
-		case "release_keys":
-			if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
-				releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
-			}
-		case "mouse_move", "mouse_down", "mouse_up", "scroll":
-			if st.target.Kind != "display" {
-				return
-			}
-			st.cursorClip.cursorNX, st.cursorClip.cursorNY = act.X, act.Y
-			if act.Kind == "mouse_down" {
-				st.leaseInput.lastClickAt = time.Now()
-			}
-			ev := []kongd.RemoteHostInputEvent{{
-				Kind:        act.Kind,
-				DisplayID:   st.target.DisplayID,
-				X:           act.X,
-				Y:           act.Y,
-				Button:      act.Button,
-				Clicks:      act.Clicks,
-				DeltaX:      act.DeltaX,
-				DeltaY:      act.DeltaY,
-				Modifiers:   remoteDesktopMergeModifiers(st, act.Modifiers),
-				Precise:     act.Precise,
-				ScrollPhase: act.ScrollPhase,
-			}}
-			if st.leaseID == "" {
-				a.remoteDesktopQueuePendingInput(st, ev)
-				return
-			}
-			a.sendRemoteDesktopInput(ev)
-			if act.Kind == "mouse_up" {
-				a.remoteDesktopConsumeStickyModifiers()
-			}
-		case "key_down", "key_up":
-			if st.target.Kind != "display" {
-				return
-			}
-			ev := []kongd.RemoteHostInputEvent{{
-				Kind:       act.Kind,
-				DisplayID:  st.target.DisplayID,
-				Key:        act.Key,
-				HasKeyCode: act.HasKeyCode,
-				KeyCode:    act.KeyCode,
-				Modifiers:  remoteDesktopMergeModifiers(st, act.Modifiers),
-			}}
-			if st.leaseID == "" {
-				a.remoteDesktopQueuePendingInput(st, ev)
-				return
-			}
-			a.sendRemoteDesktopInput(ev)
-			if act.Kind == "key_up" {
-				a.remoteDesktopConsumeStickyModifiers()
-			}
-		case "text":
-			if st.target.Kind != "display" || act.Text == "" {
-				return
-			}
-			if st.leaseID == "" {
-				a.remoteDesktopQueuePendingInput(st, []kongd.RemoteHostInputEvent{{
-					Kind:      "text",
-					DisplayID: st.target.DisplayID,
-					Text:      act.Text,
-				}})
-				return
-			}
-			a.remoteDesktopDispatchVirtualText(act.Text)
+		if act.Kind == "viewport" {
+			a.handleRemoteDesktopViewportAction(st, gen, act)
+			return
 		}
+		if a.handleRemoteDesktopStateAction(st, gen, act) {
+			return
+		}
+		a.handleRemoteDesktopPointerOrKeyAction(st, act)
 	})
 }
 

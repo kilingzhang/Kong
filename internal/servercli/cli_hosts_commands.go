@@ -243,7 +243,8 @@ func hostsRemoveCommand(target cliTarget, args []string) int {
 	removeLabel := selector
 	if list, lErr := c.ListHosts(ctx); lErr == nil {
 		for _, h := range list.Hosts {
-			if h.ID == selector || strings.EqualFold(h.Label, selector) || slices.Contains(h.Endpoints, selector) {
+			if h.ID == selector || strings.EqualFold(h.Label, selector) || slices.Contains(h.Endpoints, selector) ||
+				(strings.TrimSpace(h.HostID) != "" && strings.EqualFold(strings.TrimSpace(h.HostID), selector)) {
 				removeID = h.ID
 				removeLabel = ""
 				break
@@ -299,7 +300,8 @@ func hostsCheckCommand(target cliTarget, args []string) int {
 		sel := strings.TrimSpace(fs.Arg(0))
 		matched := false
 		for _, r := range records {
-			if r.ID == sel || strings.EqualFold(r.Label, sel) || slices.Contains(r.Endpoints, sel) {
+			if r.ID == sel || strings.EqualFold(r.Label, sel) || slices.Contains(r.Endpoints, sel) ||
+				(strings.TrimSpace(r.HostID) != "" && strings.EqualFold(strings.TrimSpace(r.HostID), sel)) {
 				targets = append(targets, r)
 				matched = true
 				break

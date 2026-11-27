@@ -245,78 +245,136 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p uiPal
 	})
 }
 
+type onboardingReadyRenderOpts struct {
+	t             *ui.Theme
+	p             uiPalette
+	tones         agentTones
+	tx            locales.Messages
+	usableW       float32
+	disableMotion bool
+	compact       bool
+}
+
+func (a *app) renderOnboardingMobileReadyStep(c *ui.Context, opts onboardingReadyRenderOpts) {
+	t, p, tones, tx, disableMotion, compact :=
+		opts.t, opts.p, opts.tones, opts.tx, opts.disableMotion, opts.compact
+	hosts := a.remoteHostsSnapshot()
+	connectedCount := len(hosts)
+	if a.server.connected && connectedCount == 0 {
+		connectedCount = 1
+	}
+	a.gw.mu.RLock()
+	gwStore := a.gw.bootstrapStore
+	a.gw.mu.RUnlock()
+	if gwStore != nil {
+		if n := len(gwStore.List()); n > connectedCount {
+			connectedCount = n
+		}
+	}
+	services := c.Services()
+	a.renderOnboardingCard(c, "onboard-card-ready", t, p, compact, func() {
+		ui.Column(c).Gap(4).Children(func() {
+			ui.Text(c, tx.OnboardingMobileReadyTitle()).Role(ui.RoleHeading).Level(1).
+				FontSize(22).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, tx.OnboardingMobileReadySubtitle()).FontSize(12.5).TextColor(tones.Secondary)
+		})
+
+		ui.Column(c).FillWidth().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
+			Padding(12).Gap(8).Children(func() {
+			statusLabel := tx.OnboardingMobileStatusNone()
+			statusCol := p.Info
+			if connectedCount > 0 {
+				statusLabel = tx.OnboardingMobileStatusSaved(connectedCount)
+				statusCol = p.Success
+			}
+			a.renderOnboardingStatusRow(c, p, statusCol, statusLabel, false, disableMotion)
+			ui.Text(c, tx.OnboardingMobilePairHowTo()).FontSize(12).TextColor(tones.Secondary)
+		})
+
+		actionH := a.touchControlSize(c, 40)
+		narrowBtn := opts.usableW < 520
+		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+			var scanBtn ui.Element
+			if connectedCount == 0 {
+				scanBtn = settingsPrimaryButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
+			} else {
+				scanBtn = settingsButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
+			}
+			pasteBtn := settingsButton(c, "onboard-paste-pair", p, tx.RemotePastePairing()).MinHeight(actionH)
+			addBtn := settingsButton(c, "onboard-add-host", p, tx.RemoteAddHost()).MinHeight(actionH)
+			if narrowBtn {
+				scanBtn.FillWidth()
+				pasteBtn.FillWidth()
+				addBtn.FillWidth()
+			}
+			scanBtn.OnClick(a.openMobileQRScanner)
+			pasteBtn.OnClick(func() { a.pairRemoteHostFromInput(services.ReadClipboard()) })
+			addBtn.OnClick(a.openAddRemoteHostModal)
+		})
+
+		ui.Box(c).Height(1).FillWidth().Background(p.Border)
+
+		ui.Row(c).FillWidth().Wrap().Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+			a.renderOnboardingSecondaryBtn(c, p, tones, "onboard-back-2", tx.OnboardingBack(), func() {
+				a.setOnboardingStep(onboardStepAppearance, c.Now())
+			})
+			if connectedCount == 0 {
+				a.renderOnboardingSecondaryBtn(c, p, tones, "onboard-enter-kong", tx.OnboardingEnterKong(), a.completeOnboarding)
+			} else {
+				a.renderOnboardingPrimaryCTA(c, p, "onboard-enter-kong", tx.OnboardingEnterKong(), disableMotion, a.completeOnboarding)
+			}
+		})
+	})
+}
+
+func (a *app) renderOnboardingDesktopEnvCard(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, disableMotion bool) {
+	ui.Column(c).FillWidth().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
+		Padding(10, 12).Gap(7).Children(func() {
+		ui.Text(c, tx.OnboardingEnvHeading()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
+
+		agentLabel, agentColor := tx.OnboardingCodexChecking(), tones.Tertiary
+		if a.agent.providerStat.daemonLoaded {
+			switch {
+			case a.agent.providerStat.daemon.CodexPath == "":
+				agentLabel, agentColor = tx.OnboardingCodexMissing(), p.Warning
+			case a.agent.providerStat.daemon.Account.RequiresOpenaiAuth && !a.agent.providerStat.daemon.Account.SignedIn:
+				agentLabel, agentColor = tx.OnboardingCodexAuthNeeded(), p.Warning
+			default:
+				agentLabel, agentColor = tx.OnboardingCodexReady(), p.Success
+			}
+		}
+		a.renderOnboardingStatusRow(c, p, agentColor, agentLabel, !a.agent.providerStat.daemonLoaded, disableMotion)
+
+		agyLabel, agyColor := tx.OnboardingAgyOptional(), tones.Tertiary
+		if a.agent.providerStat.antigravityLoaded {
+			switch {
+			case !a.agent.providerStat.antigravity.Installed:
+				agyLabel, agyColor = tx.OnboardingAgyOptional(), tones.Tertiary
+			case !a.agent.providerStat.antigravity.Account.SignedIn:
+				agyLabel, agyColor = tx.OnboardingAgyAuthNeeded(), p.Info
+			default:
+				agyLabel, agyColor = tx.OnboardingAgyReady(), p.Success
+			}
+		}
+		a.renderOnboardingStatusRow(c, p, agyColor, agyLabel, false, disableMotion)
+
+		srvLabel, srvColor := tx.OnboardingServerLocal(), p.Info
+		if a.server.connected {
+			srvLabel, srvColor = tx.OnboardingServerConnected(), p.Success
+		}
+		a.renderOnboardingStatusRow(c, p, srvColor, srvLabel, false, disableMotion)
+	})
+}
+
 func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, disableMotion, compact bool) {
 	vp := a.viewport
 	if vp.WindowW == 0 {
 		vp = a.updateViewportProfile(c)
 	}
 	if !a.isDesktopPlatform() {
-		hosts := a.remoteHostsSnapshot()
-		connectedCount := len(hosts)
-		if a.server.connected && connectedCount == 0 {
-			connectedCount = 1
-		}
-		a.gw.mu.RLock()
-		gwStore := a.gw.bootstrapStore
-		a.gw.mu.RUnlock()
-		if gwStore != nil {
-			if n := len(gwStore.List()); n > connectedCount {
-				connectedCount = n
-			}
-		}
-		services := c.Services()
-		a.renderOnboardingCard(c, "onboard-card-ready", t, p, compact, func() {
-			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, tx.OnboardingMobileReadyTitle()).Role(ui.RoleHeading).Level(1).
-					FontSize(22).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.OnboardingMobileReadySubtitle()).FontSize(12.5).TextColor(tones.Secondary)
-			})
-
-			ui.Column(c).FillWidth().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
-				Padding(12).Gap(8).Children(func() {
-				statusLabel := tx.OnboardingMobileStatusNone()
-				statusCol := p.Info
-				if connectedCount > 0 {
-					statusLabel = tx.OnboardingMobileStatusSaved(connectedCount)
-					statusCol = p.Success
-				}
-				a.renderOnboardingStatusRow(c, p, statusCol, statusLabel, false, disableMotion)
-				ui.Text(c, tx.OnboardingMobilePairHowTo()).FontSize(12).TextColor(tones.Secondary)
-			})
-
-			actionH := a.touchControlSize(c, 40)
-			narrowBtn := vp.UsableW < 520
-			ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-				var scanBtn ui.Element
-				if connectedCount == 0 {
-					scanBtn = settingsPrimaryButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
-				} else {
-					scanBtn = settingsButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
-				}
-				pasteBtn := settingsButton(c, "onboard-paste-pair", p, tx.RemotePastePairing()).MinHeight(actionH)
-				addBtn := settingsButton(c, "onboard-add-host", p, tx.RemoteAddHost()).MinHeight(actionH)
-				if narrowBtn {
-					scanBtn.FillWidth()
-					pasteBtn.FillWidth()
-					addBtn.FillWidth()
-				}
-				scanBtn.OnClick(a.openMobileQRScanner)
-				pasteBtn.OnClick(func() { a.pairRemoteHostFromInput(services.ReadClipboard()) })
-				addBtn.OnClick(a.openAddRemoteHostModal)
-			})
-
-			ui.Box(c).Height(1).FillWidth().Background(p.Border)
-
-			ui.Row(c).FillWidth().Wrap().Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-				a.renderOnboardingSecondaryBtn(c, p, tones, "onboard-back-2", tx.OnboardingBack(), func() {
-					a.setOnboardingStep(onboardStepAppearance, c.Now())
-				})
-				if connectedCount == 0 {
-					a.renderOnboardingSecondaryBtn(c, p, tones, "onboard-enter-kong", tx.OnboardingEnterKong(), a.completeOnboarding)
-				} else {
-					a.renderOnboardingPrimaryCTA(c, p, "onboard-enter-kong", tx.OnboardingEnterKong(), disableMotion, a.completeOnboarding)
-				}
-			})
+		a.renderOnboardingMobileReadyStep(c, onboardingReadyRenderOpts{
+			t: t, p: p, tones: tones, tx: tx,
+			usableW: vp.UsableW, disableMotion: disableMotion, compact: compact,
 		})
 		return
 	}
@@ -327,55 +385,8 @@ func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p uiPalette,
 			ui.Text(c, tx.OnboardingReadySubtitle()).FontSize(12.5).TextColor(tones.Secondary)
 		})
 
-		// 1. Environment status summary
-		ui.Column(c).FillWidth().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
-			Padding(10, 12).Gap(7).Children(func() {
-			ui.Text(c, tx.OnboardingEnvHeading()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
+		a.renderOnboardingDesktopEnvCard(c, p, tones, tx, disableMotion)
 
-			agentLabel := tx.OnboardingCodexChecking()
-			agentColor := tones.Tertiary
-			if a.agent.providerStat.daemonLoaded {
-				switch {
-				case a.agent.providerStat.daemon.CodexPath == "":
-					agentLabel = tx.OnboardingCodexMissing()
-					agentColor = p.Warning
-				case a.agent.providerStat.daemon.Account.RequiresOpenaiAuth && !a.agent.providerStat.daemon.Account.SignedIn:
-					agentLabel = tx.OnboardingCodexAuthNeeded()
-					agentColor = p.Warning
-				default:
-					agentLabel = tx.OnboardingCodexReady()
-					agentColor = p.Success
-				}
-			}
-			a.renderOnboardingStatusRow(c, p, agentColor, agentLabel, !a.agent.providerStat.daemonLoaded, disableMotion)
-
-			agyLabel := tx.OnboardingAgyOptional()
-			agyColor := tones.Tertiary
-			if a.agent.providerStat.antigravityLoaded {
-				switch {
-				case !a.agent.providerStat.antigravity.Installed:
-					agyLabel = tx.OnboardingAgyOptional()
-					agyColor = tones.Tertiary
-				case !a.agent.providerStat.antigravity.Account.SignedIn:
-					agyLabel = tx.OnboardingAgyAuthNeeded()
-					agyColor = p.Info
-				default:
-					agyLabel = tx.OnboardingAgyReady()
-					agyColor = p.Success
-				}
-			}
-			a.renderOnboardingStatusRow(c, p, agyColor, agyLabel, false, disableMotion)
-
-			srvLabel := tx.OnboardingServerLocal()
-			srvColor := p.Info
-			if a.server.connected {
-				srvLabel = tx.OnboardingServerConnected()
-				srvColor = p.Success
-			}
-			a.renderOnboardingStatusRow(c, p, srvColor, srvLabel, false, disableMotion)
-		})
-
-		// 2. Project folder linking
 		ui.Row(c).FillWidth().Wrap().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
 			Padding(10, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 			agentFolderIcon.standardView(c, p.Accent).Shrink(0)
@@ -403,21 +414,11 @@ func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p uiPalette,
 			})
 		})
 
-		// 3. Key shortcuts strip
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			ui.Text(c, tx.OnboardingShortcutsHeading()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
-			newChatKey := a.shortcutDisplayFor("session.new")
-			if newChatKey == "" {
-				newChatKey = platformCmdKeyText("⇧⌘N", "Ctrl+Shift+N")
-			}
-			paletteKey := a.shortcutDisplayFor("session.switch")
-			if paletteKey == "" {
-				paletteKey = platformCmdKeyText("⌘K", "Ctrl+K")
-			}
-			sidebarKey := a.shortcutDisplayFor("client.sidebar.toggle")
-			if sidebarKey == "" {
-				sidebarKey = platformCmdKeyText("⌘/", "Ctrl+/")
-			}
+			newChatKey := firstNonEmptyString(a.shortcutDisplayFor("session.new"), platformCmdKeyText("⇧⌘N", "Ctrl+Shift+N"))
+			paletteKey := firstNonEmptyString(a.shortcutDisplayFor("session.switch"), platformCmdKeyText("⌘K", "Ctrl+K"))
+			sidebarKey := firstNonEmptyString(a.shortcutDisplayFor("client.sidebar.toggle"), platformCmdKeyText("⌘/", "Ctrl+/"))
 			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 				a.renderOnboardingShortcutChip(c, p, tones, tx.OnboardingShortcutNewChat(), newChatKey)
 				a.renderOnboardingShortcutChip(c, p, tones, tx.OnboardingShortcutPalette(), paletteKey)

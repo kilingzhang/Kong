@@ -47,7 +47,6 @@ func PruneDeadSymbols(rootDir string, pkgFilters []string, skipDirty bool) (Prun
 	for pass := 1; pass <= 6; pass++ {
 		allViolations, cErr := CheckRepo(Options{
 			RootDir:    absRoot,
-			Baseline:   NewEmptyBaseline(),
 			PkgFilters: pkgFilters,
 		})
 		if cErr != nil {
@@ -332,4 +331,25 @@ func pruneDroppedImports(absRoot, fullPath string, src []byte, beforeUses map[st
 		out = append(out[:sp.start], out[end:]...)
 	}
 	return out, nil
+}
+
+func gitDirtyFiles(rootDir string) map[string]bool {
+	out, err := exec.Command("git", "-C", rootDir, "status", "--porcelain").Output()
+	if err != nil {
+		return nil
+	}
+	dirty := make(map[string]bool)
+	for _, line := range strings.Split(string(out), "\n") {
+		if len(line) < 4 {
+			continue
+		}
+		pathPart := strings.TrimSpace(line[3:])
+		if idx := strings.Index(pathPart, " -> "); idx >= 0 {
+			pathPart = strings.TrimSpace(pathPart[idx+4:])
+		}
+		if pathPart != "" {
+			dirty[filepath.ToSlash(pathPart)] = true
+		}
+	}
+	return dirty
 }

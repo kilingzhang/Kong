@@ -192,8 +192,8 @@ func (a *app) renderUsageModelDialog(
 		panel.Clip().
 			Background(specs.PopoverBg).
 			Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, 0.35))
-		a.styleAdaptiveDialogPanel(c, panel, sheet, specs.PopoverBorder, 13, 0, 0, 0)
-		if a.bindAdaptiveSheetGesture(c, "usage-model-dialog", sheet, &a.usage.dialogs.modelDialogOpen, nil, backdrop, panel, 0.45, specs.PopoverBorder) {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: specs.PopoverBorder, desktopRadius: 13})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "usage-model-dialog", sheet: sheet, open: &a.usage.dialogs.modelDialogOpen, baseAlpha: 0.45, borderColor: specs.PopoverBorder}) {
 			return
 		}
 		closeSize := a.touchControlSize(c, 28)
@@ -293,12 +293,12 @@ func (a *app) renderUsagePriceOverridesDialog(
 		panel.Clip().
 			Background(specs.PopoverBg).
 			Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, 0.35))
-		a.styleAdaptiveDialogPanel(c, panel, sheet, specs.PopoverBorder, 13, 0, 0, 0)
-		if a.bindAdaptiveSheetGesture(c, "usage-price-dialog", sheet && !a.usage.dialogs.priceDialogSaving, &a.usage.dialogs.priceDialogOpen, func() {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: specs.PopoverBorder, desktopRadius: 13})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "usage-price-dialog", sheet: sheet && !a.usage.dialogs.priceDialogSaving, open: &a.usage.dialogs.priceDialogOpen, onDismiss: func() {
 			if !a.usage.dialogs.priceDialogSaving {
 				a.usage.dialogs.priceDialogOpen = false
 			}
-		}, backdrop, panel, 0.45, specs.PopoverBorder) {
+		}, baseAlpha: 0.45, borderColor: specs.PopoverBorder}) {
 			return
 		}
 		closeSize := a.touchControlSize(c, 28)

@@ -110,7 +110,7 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		}
 		a.renderDiffReviewEditorModal(c, p, tones, tx, blk)
 		if a.rightPanelOwningSubBlock(blk.ID) == "" {
-			a.renderPanelSelectionOverlay(c, t, p, tones, tx, blk, nil, col, "changes-"+gp.selectedPath)
+			a.renderPanelSelectionOverlay(c, col, panelSelectionOverlayArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, surfaceKey: "changes-" + gp.selectedPath})
 		}
 	})
 	_ = time.Now // keep import cleanly aligned if future timestamps are shown
@@ -292,8 +292,8 @@ func (a *app) renderGitChangesBaseSelector(c *ui.Context, rc *gitChangesRenderCt
 			a.touchHapticSelection(c)
 			gp.baseSheetOpen = true
 		})
-		phonePopoverOrSheet(c, "changes-base-sheet-"+blk.ID, baseBtn, &gp.baseSheetOpen, tx.GitChangesBasePrefix(baseDisplay),
-			surf.PopoverBg, surf.PopoverBorder, nil, func(panel ui.Element, _ bool) {
+		phonePopoverOrSheet(c, baseBtn, phonePopoverSheetOpts{key: "changes-base-sheet-" + blk.ID, open: &gp.baseSheetOpen, title: tx.GitChangesBasePrefix(baseDisplay),
+			sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, _ bool) {
 				ui.Scroll(c.Key("changes-base-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
 					ui.Column(c).FillWidth().Gap(3).Padding(4, 0, 8, 0).Children(func() {
 						seen := map[string]bool{}

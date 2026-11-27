@@ -10,7 +10,10 @@ import (
 	"testing"
 )
 
-const maxLivingDomainSpecLines = 160
+const (
+	maxLivingDomainSpecLines = 160
+	maxAgentsMapLines        = 120
+)
 
 var (
 	docMarkdownLinkRe  = regexp.MustCompile(`\[[^\]]+\]\(([^)#\s]+)(?:#[^)]*)?\)`)
@@ -23,10 +26,6 @@ var (
 	activeSpecComment  = regexp.MustCompile(`(?m)^//\s*Active (?:spec|design doc):\s*(\S+)\s*$`)
 	patchFileNameRe    = regexp.MustCompile(`(?i)(batch\d+|(?:^|_)m[1-9](?:_|\.go$)|phase\d+|^group\d+_|_fix(es)?_test\.go$|_v[2-9](?:_test)?\.go$|workaround)`)
 )
-
-// legacyPatchNamedFiles has been burned down to zero; adding entries is forbidden
-// (place all production and test code in domain-named files).
-var legacyPatchNamedFiles = map[string]bool{}
 
 func checkMarkdownRelativeLinks(t *testing.T, docRelPath, content string) {
 	t.Helper()
@@ -77,7 +76,14 @@ func TestDocHygieneLivingDocsLinksAndSpecIndex(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read living doc %s: %v", doc, err)
 		}
-		checkMarkdownRelativeLinks(t, doc, string(raw))
+		txt := string(raw)
+		if doc == "AGENTS.md" {
+			lineCount := len(strings.Split(strings.TrimRight(txt, "\n"), "\n"))
+			if lineCount > maxAgentsMapLines {
+				t.Errorf("AGENTS.md has %d lines (max %d): keep AGENTS.md as a concise navigation map and move domain details into docs/specs/<domain>.md or .agents/skills/ references", lineCount, maxAgentsMapLines)
+			}
+		}
+		checkMarkdownRelativeLinks(t, doc, txt)
 	}
 
 	// When local .agents tooling is present, ensure AGENTS.md playbook paths stay valid.
@@ -283,7 +289,7 @@ func TestDocHygieneNoNewMilestoneOrPatchFilenames(t *testing.T) {
 			return nil
 		}
 		rel := filepath.ToSlash(filepath.Clean(path))
-		if patchFileNameRe.MatchString(filepath.Base(rel)) && !legacyPatchNamedFiles[rel] {
+		if patchFileNameRe.MatchString(filepath.Base(rel)) {
 			t.Errorf("forbidden milestone/batch/group/patch Go filename %q: place code in domain-named files instead (see AGENTS.md)", rel)
 		}
 		return nil

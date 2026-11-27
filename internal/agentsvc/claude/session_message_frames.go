@@ -43,12 +43,15 @@ type claudeAssistantContentBlock struct {
 	Thinking  string          `json:"thinking,omitempty"`
 }
 
-func (s *Session) handleSubagentAssistantFrame(parentID, model string, content []claudeAssistantContentBlock) {
+func (s *Session) handleSubagentAssistantFrame(parentID, msgUUID, model string, content []claudeAssistantContentBlock) {
 	s.mu.Lock()
 	turnID := s.turn.activeTurnID
 	nativeID := s.nativeThreadID
 	s.tasks.turnHasSubagents = true
 	s.mu.Unlock()
+	if _, handled := s.onClaudeSubagentAssistantFrame(parentID, msgUUID, model, content, turnID); handled {
+		return
+	}
 	var subLines []string
 	var rawTexts []string
 	for _, blk := range content {
@@ -64,7 +67,7 @@ func (s *Session) handleSubagentAssistantFrame(parentID, model string, content [
 			}
 		}
 	}
-	effTurn := s.onClaudeSubagentParentFrame(parentID, model, rawTexts, turnID)
+	effTurn := turnID
 	if len(subLines) > 0 {
 		s.emitEvent(agentsvc.SessionEvent{
 			Type:      "command_output_delta",
@@ -124,28 +127,111 @@ func (s *Session) prepareAssistantStepUsageLocked(msgID, model string, u *claude
 	return nil, false, ""
 }
 
+type claudeAssistantFrame struct {
+	UUID               string `json:"uuid,omitempty"`
+	ParentToolUseID    string `json:"parent_tool_use_id,omitempty"`
+	LocalCommandSource string `json:"local_command_source,omitempty"`
+	LocalCommand       string `json:"local_command,omitempty"`
+	Error              string `json:"error,omitempty"`
+	Message            struct {
+		ID      string                         `json:"id,omitempty"`
+		Model   string                         `json:"model,omitempty"`
+		Usage   *claudeStreamMessageUsageFrame `json:"usage,omitempty"`
+		Content []claudeAssistantContentBlock  `json:"content"`
+	} `json:"message"`
+	ToolUseResult  json.RawMessage `json:"tool_use_result,omitempty"`
+	ToolResultMeta json.RawMessage `json:"tool_result_meta,omitempty"`
+	APIErrorParams *struct {
+		RateLimitInfo json.RawMessage `json:"rate_limit_info,omitempty"`
+	} `json:"api_error_params,omitempty"`
+}
+
+type claudeAssistantFrameState struct {
+	turnID                  string
+	nativeID                string
+	hadStreamedThinking     bool
+	hadStreamedText         bool
+	writesUpdatesAsThinking bool
+	streamedBlocks          map[int]*claudeStreamBlockState
+}
+
 func (s *Session) handleAssistantFrame(line []byte) {
-	var frame struct {
-		UUID               string `json:"uuid,omitempty"`
-		ParentToolUseID    string `json:"parent_tool_use_id,omitempty"`
-		LocalCommandSource string `json:"local_command_source,omitempty"`
-		LocalCommand       string `json:"local_command,omitempty"`
-		Error              string `json:"error,omitempty"`
-		Message            struct {
-			ID      string                         `json:"id,omitempty"`
-			Model   string                         `json:"model,omitempty"`
-			Usage   *claudeStreamMessageUsageFrame `json:"usage,omitempty"`
-			Content []claudeAssistantContentBlock  `json:"content"`
-		} `json:"message"`
-		ToolUseResult  json.RawMessage `json:"tool_use_result,omitempty"`
-		ToolResultMeta json.RawMessage `json:"tool_result_meta,omitempty"`
-		APIErrorParams *struct {
-			RateLimitInfo json.RawMessage `json:"rate_limit_info,omitempty"`
-		} `json:"api_error_params,omitempty"`
-	}
+	var frame claudeAssistantFrame
 	if json.Unmarshal(line, &frame) != nil {
 		return
 	}
+	prep, ok := s.prepareClaudeAssistantFrame(frame)
+	if !ok {
+		return
+	}
+
+	for blkIdx, blk := range frame.Message.Content {
+		blockWasStreamed := false
+		if sb := prep.streamedBlocks[blkIdx]; sb != nil && sb.streamed {
+			blockWasStreamed = true
+		}
+		switch blk.Type {
+		case "thinking":
+			s.mu.Lock()
+			s.stream.lastThinkingCount++
+			s.stream.lastThinkingText = blk.Thinking
+			s.stream.lastThinkingPromoted = false
+			count := s.stream.lastThinkingCount
+			s.mu.Unlock()
+			nextIsToolUse := blkIdx+1 < len(frame.Message.Content) && frame.Message.Content[blkIdx+1].Type == "tool_use"
+			// Match T3 Code #41085: on Claude 5.1+, promote a 2nd+ thinking block immediately preceding
+			// a tool_use as visible commentary progress even when it already streamed as thinking.
+			if prep.writesUpdatesAsThinking && count >= 2 && nextIsToolUse && strings.TrimSpace(blk.Thinking) != "" {
+				s.mu.Lock()
+				s.stream.lastThinkingPromoted = true
+				s.mu.Unlock()
+				s.emitPromotedClaudeThinking(prep.nativeID, prep.turnID, blk.Thinking)
+				continue
+			}
+			if !blockWasStreamed && !prep.hadStreamedThinking && blk.Thinking != "" {
+				s.streamTextChunk(prep.nativeID, prep.turnID, "thought", "reasoning_text_delta", blk.Thinking)
+			}
+			s.mu.Lock()
+			s.stream.streamedThinking = false
+			s.mu.Unlock()
+
+		case "text":
+			if strings.TrimSpace(blk.Text) != "" {
+				s.mu.Lock()
+				s.stream.emittedAssistantText = true
+				s.mu.Unlock()
+			}
+			if !blockWasStreamed && !prep.hadStreamedText && blk.Text != "" {
+				s.streamTextChunk(prep.nativeID, prep.turnID, "assistant", "agent_delta", blk.Text)
+			}
+			s.mu.Lock()
+			s.stream.streamedText = false
+			s.mu.Unlock()
+
+		case "tool_use":
+			s.handleClaudeAssistantToolUseBlock(prep.nativeID, prep.turnID, prep.writesUpdatesAsThinking, blk)
+
+		default:
+			if isClaudeToolResultBlockType(blk.Type) {
+				id := strings.TrimSpace(blk.ToolUseID)
+				if id == "" {
+					id = strings.TrimSpace(blk.ID)
+				}
+				isErr := blk.IsError || isClaudeToolResultContentError(blk.Content)
+				s.emitToolResult(prep.nativeID, prep.turnID, id, blk.Content, isErr, frame.ToolUseResult, frame.ToolResultMeta)
+			}
+		}
+	}
+	// Clear per-message streamed block indices after consuming the full assistant frame so a
+	// subsequent non-streamed step in the same turn is never masked by an earlier step's indices.
+	s.mu.Lock()
+	s.stream.streamBlocks = nil
+	s.stream.streamedThinking = false
+	s.stream.streamedText = false
+	s.mu.Unlock()
+}
+
+func (s *Session) prepareClaudeAssistantFrame(frame claudeAssistantFrame) (claudeAssistantFrameState, bool) {
 	if frame.APIErrorParams != nil && len(frame.APIErrorParams.RateLimitInfo) > 0 {
 		wrapped, _ := json.Marshal(map[string]json.RawMessage{"rate_limit_info": frame.APIErrorParams.RateLimitInfo})
 		s.handleRateLimitEvent(wrapped)
@@ -163,14 +249,14 @@ func (s *Session) handleAssistantFrame(line []byte) {
 	// Route subagent assistant frames to the parent tool card's output delta instead of leaking
 	// onto the root conversation timeline (matching T3 Code ClaudeAdapterV2:12237-12287).
 	if parentID := strings.TrimSpace(frame.ParentToolUseID); parentID != "" {
-		s.handleSubagentAssistantFrame(parentID, frame.Message.Model, frame.Message.Content)
-		return
+		s.handleSubagentAssistantFrame(parentID, frame.UUID, frame.Message.Model, frame.Message.Content)
+		return claudeAssistantFrameState{}, false
 	}
 
 	// Suppress synthetic `/compact` local command echo frames (matching T3 Code ClaudeAdapterV2).
 	if strings.EqualFold(strings.TrimSpace(frame.LocalCommand), "compact") ||
 		strings.EqualFold(strings.TrimSpace(frame.LocalCommandSource), "compact") {
-		return
+		return claudeAssistantFrameState{}, false
 	}
 	isSynthetic := strings.EqualFold(strings.TrimSpace(frame.Message.Model), "<synthetic>")
 
@@ -181,7 +267,7 @@ func (s *Session) handleAssistantFrame(line []byte) {
 		}
 		if _, dup := s.stream.seenAssistantUUIDs[frame.UUID]; dup {
 			s.mu.Unlock()
-			return
+			return claudeAssistantFrameState{}, false
 		}
 		s.stream.seenAssistantUUIDs[frame.UUID] = struct{}{}
 	}
@@ -205,13 +291,18 @@ func (s *Session) handleAssistantFrame(line []byte) {
 		s.stream.lastThinkingText = ""
 		s.stream.lastThinkingPromoted = false
 	}
-	hadStreamedThinking := s.stream.streamedThinking
-	hadStreamedText := s.stream.streamedText
-	streamedBlocks := s.stream.streamBlocks
+	prep := claudeAssistantFrameState{
+		turnID:              turnID,
+		nativeID:            nativeID,
+		hadStreamedThinking: s.stream.streamedThinking,
+		hadStreamedText:     s.stream.streamedText,
+		streamedBlocks:      s.stream.streamBlocks,
+	}
 	effModel := frame.Message.Model
 	if effModel == "" {
 		effModel = s.model
 	}
+	prep.writesUpdatesAsThinking = claudeWritesUpdatesAsThinking(effModel)
 	var callUsage *claudeStreamMessageUsage
 	var callNewStep bool
 	var callStatus string
@@ -223,226 +314,170 @@ func (s *Session) handleAssistantFrame(line []byte) {
 	if callUsage != nil {
 		s.recordClaudeStepUsage(nativeID, turnID, *callUsage, callNewStep, callStatus)
 	}
+	return prep, true
+}
 
-	writesUpdatesAsThinking := claudeWritesUpdatesAsThinking(effModel)
-	emitPromotedThinking := func(txt string) {
-		clean := strings.TrimSpace(txt)
-		if clean == "" {
-			return
-		}
-		s.flushOpenStreamItem(nativeID, turnID)
-		s.mu.Lock()
-		s.stream.itemSeq++
-		itemID := fmt.Sprintf("%s-progress-%d", turnID, s.stream.itemSeq)
-		s.mu.Unlock()
-		nowMs := time.Now().UnixMilli()
-		s.emitEvent(agentsvc.SessionEvent{
-			Type:      "item_completed",
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    turnID,
-			ItemID:    itemID,
-			Status:    "completed",
-			Item: &agentsvc.TurnItem{
-				ID:            itemID,
-				Kind:          "assistant",
-				Phase:         "commentary",
-				Text:          clean,
-				Status:        "completed",
-				StartedAtMs:   nowMs,
-				CompletedAtMs: nowMs,
-			},
-		})
+func (s *Session) emitPromotedClaudeThinking(nativeID, turnID, txt string) {
+	clean := strings.TrimSpace(txt)
+	if clean == "" {
+		return
 	}
+	s.flushOpenStreamItem(nativeID, turnID)
+	s.mu.Lock()
+	s.stream.itemSeq++
+	itemID := fmt.Sprintf("%s-progress-%d", turnID, s.stream.itemSeq)
+	s.mu.Unlock()
+	nowMs := time.Now().UnixMilli()
+	s.emitEvent(agentsvc.SessionEvent{
+		Type:      "item_completed",
+		SessionID: s.sessionID,
+		ThreadID:  nativeID,
+		TurnID:    turnID,
+		ItemID:    itemID,
+		Status:    "completed",
+		Item: &agentsvc.TurnItem{
+			ID:            itemID,
+			Kind:          "assistant",
+			Phase:         "commentary",
+			Text:          clean,
+			Status:        "completed",
+			StartedAtMs:   nowMs,
+			CompletedAtMs: nowMs,
+		},
+	})
+}
 
-	for blkIdx, blk := range frame.Message.Content {
-		blockWasStreamed := false
-		if sb := streamedBlocks[blkIdx]; sb != nil && sb.streamed {
-			blockWasStreamed = true
+func (s *Session) handleClaudeAssistantToolUseBlock(nativeID, turnID string, writesUpdatesAsThinking bool, blk claudeAssistantContentBlock) {
+	// Cross-frame Claude 5.1+ promotion: Claude SDK often sends one content block per assistant
+	// frame, so check if the immediately preceding thinking block of this message was 2nd+!
+	if writesUpdatesAsThinking {
+		s.mu.Lock()
+		promoteText := ""
+		if s.stream.lastThinkingCount >= 2 && !s.stream.lastThinkingPromoted && strings.TrimSpace(s.stream.lastThinkingText) != "" {
+			promoteText = s.stream.lastThinkingText
+			s.stream.lastThinkingPromoted = true
 		}
-		switch blk.Type {
-		case "thinking":
-			s.mu.Lock()
-			s.stream.lastThinkingCount++
-			s.stream.lastThinkingText = blk.Thinking
-			s.stream.lastThinkingPromoted = false
-			count := s.stream.lastThinkingCount
-			s.mu.Unlock()
-			nextIsToolUse := blkIdx+1 < len(frame.Message.Content) && frame.Message.Content[blkIdx+1].Type == "tool_use"
-			// Match T3 Code #41085: on Claude 5.1+, promote a 2nd+ thinking block immediately preceding
-			// a tool_use as visible commentary progress even when it already streamed as thinking.
-			if writesUpdatesAsThinking && count >= 2 && nextIsToolUse && strings.TrimSpace(blk.Thinking) != "" {
-				s.mu.Lock()
-				s.stream.lastThinkingPromoted = true
-				s.mu.Unlock()
-				emitPromotedThinking(blk.Thinking)
-				continue
+		s.mu.Unlock()
+		if promoteText != "" {
+			s.emitPromotedClaudeThinking(nativeID, turnID, promoteText)
+		}
+	}
+	s.flushOpenStreamItem(nativeID, turnID)
+	itemKind := "mcp_tool"
+	stepKind := agentsvc.StepKindToolCall
+	cmdStr := ""
+	queryStr := ""
+	toolCwd := s.cwd
+	var changes []agentsvc.FileChangeMeta
+	switch strings.ToLower(blk.Name) {
+	case "bash":
+		itemKind = "command"
+		stepKind = agentsvc.StepKindCommand
+		var inObj struct {
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
+		}
+		if json.Unmarshal(blk.Input, &inObj) == nil {
+			cmdStr = inObj.Command
+			if strings.TrimSpace(inObj.Cwd) != "" {
+				toolCwd = strings.TrimSpace(inObj.Cwd)
 			}
-			if !blockWasStreamed && !hadStreamedThinking && blk.Thinking != "" {
-				s.streamTextChunk(nativeID, turnID, "thought", "reasoning_text_delta", blk.Thinking)
+		}
+	case "edit", "write", "multiedit", "notebookedit":
+		itemKind = "file_change"
+		stepKind = agentsvc.StepKindFileChange
+		changes = extractFileChangesFromClaudeTool(blk.Name, blk.Input)
+	case "websearch", "webfetch":
+		itemKind = "web_search"
+		var inObj struct {
+			Query string `json:"query"`
+			URL   string `json:"url"`
+		}
+		if json.Unmarshal(blk.Input, &inObj) == nil {
+			queryStr = strings.TrimSpace(inObj.Query)
+			if queryStr == "" {
+				queryStr = strings.TrimSpace(inObj.URL)
 			}
-			s.mu.Lock()
-			s.stream.streamedThinking = false
-			s.mu.Unlock()
-
-		case "text":
-			if strings.TrimSpace(blk.Text) != "" {
-				s.mu.Lock()
-				s.stream.emittedAssistantText = true
-				s.mu.Unlock()
-			}
-			if !blockWasStreamed && !hadStreamedText && blk.Text != "" {
-				s.streamTextChunk(nativeID, turnID, "assistant", "agent_delta", blk.Text)
-			}
-			s.mu.Lock()
-			s.stream.streamedText = false
-			s.mu.Unlock()
-
-		case "tool_use":
-			// Cross-frame Claude 5.1+ promotion: Claude SDK often sends one content block per assistant
-			// frame, so check if the immediately preceding thinking block of this message was 2nd+!
-			if writesUpdatesAsThinking {
-				s.mu.Lock()
-				promoteText := ""
-				if s.stream.lastThinkingCount >= 2 && !s.stream.lastThinkingPromoted && strings.TrimSpace(s.stream.lastThinkingText) != "" {
-					promoteText = s.stream.lastThinkingText
-					s.stream.lastThinkingPromoted = true
-				}
-				s.mu.Unlock()
-				if promoteText != "" {
-					emitPromotedThinking(promoteText)
-				}
-			}
-			s.flushOpenStreamItem(nativeID, turnID)
-			itemKind := "mcp_tool"
-			stepKind := agentsvc.StepKindToolCall
-			cmdStr := ""
-			queryStr := ""
-			toolCwd := s.cwd
-			var changes []agentsvc.FileChangeMeta
-			switch strings.ToLower(blk.Name) {
-			case "bash":
-				itemKind = "command"
-				stepKind = agentsvc.StepKindCommand
-				var inObj struct {
-					Command string `json:"command"`
-					Cwd     string `json:"cwd"`
-				}
-				if json.Unmarshal(blk.Input, &inObj) == nil {
-					cmdStr = inObj.Command
-					if strings.TrimSpace(inObj.Cwd) != "" {
-						toolCwd = strings.TrimSpace(inObj.Cwd)
-					}
-				}
-			case "edit", "write", "multiedit", "notebookedit":
-				itemKind = "file_change"
-				stepKind = agentsvc.StepKindFileChange
-				changes = extractFileChangesFromClaudeTool(blk.Name, blk.Input)
-			case "websearch", "webfetch":
-				itemKind = "web_search"
-				var inObj struct {
-					Query string `json:"query"`
-					URL   string `json:"url"`
-				}
-				if json.Unmarshal(blk.Input, &inObj) == nil {
-					queryStr = strings.TrimSpace(inObj.Query)
-					if queryStr == "" {
-						queryStr = strings.TrimSpace(inObj.URL)
-					}
-				}
-			case "todowrite":
-				if md := extractTodosMarkdown(blk.Input); md != "" {
-					s.emitEvent(agentsvc.SessionEvent{
-						Type:      "item_completed",
-						SessionID: s.sessionID,
-						ThreadID:  nativeID,
-						TurnID:    turnID,
-						ItemID:    blk.ID + "-plan",
-						Status:    "completed",
-						Item: &agentsvc.TurnItem{
-							ID:     blk.ID + "-plan",
-							Kind:   "plan",
-							Text:   md,
-							Status: "completed",
-						},
-					})
-				}
-			}
-
-			nowMs := time.Now().UnixMilli()
-			if strings.TrimSpace(blk.ID) != "" {
-				s.mu.Lock()
-				if s.tasks.inFlightTools == nil {
-					s.tasks.inFlightTools = make(map[string]inFlightClaudeTool)
-				}
-				s.tasks.inFlightTools[blk.ID] = inFlightClaudeTool{
-					ItemKind:    itemKind,
-					StepKind:    stepKind,
-					ToolName:    blk.Name,
-					Command:     cmdStr,
-					Cwd:         toolCwd,
-					Changes:     changes,
-					StartedAtMs: nowMs,
-					RawInput:    append(json.RawMessage(nil), blk.Input...),
-				}
-				s.mu.Unlock()
-			}
-
-			// Suppress separate mcp_tool card for TaskCreate/TaskUpdate/TaskList; they update the cumulative
-			// task checklist card upon successful tool_result (matching T3 Code ClaudeAdapterV2:5778-5889).
-			lowerTool := strings.ToLower(strings.TrimSpace(blk.Name))
-			if lowerTool == "taskcreate" || lowerTool == "taskupdate" || lowerTool == "tasklist" {
-				continue
-			}
-
-			item := &agentsvc.TurnItem{
-				ID:          blk.ID,
-				Kind:        itemKind,
-				ToolName:    blk.Name,
-				Command:     cmdStr,
-				Query:       queryStr,
-				Cwd:         toolCwd,
-				Changes:     changes,
-				Status:      "running",
-				StartedAtMs: nowMs,
-			}
+		}
+	case "todowrite":
+		if md := extractTodosMarkdown(blk.Input); md != "" {
 			s.emitEvent(agentsvc.SessionEvent{
-				Type:      "item_started",
+				Type:      "item_completed",
 				SessionID: s.sessionID,
 				ThreadID:  nativeID,
 				TurnID:    turnID,
-				ItemID:    blk.ID,
-				Status:    "running",
-				Item:      item,
+				ItemID:    blk.ID + "-plan",
+				Status:    "completed",
+				Item: &agentsvc.TurnItem{
+					ID:     blk.ID + "-plan",
+					Kind:   "plan",
+					Text:   md,
+					Status: "completed",
+				},
 			})
-			s.emitStep(agentsvc.StepEvent{
-				TurnID:   turnID,
-				ItemID:   blk.ID,
-				Kind:     stepKind,
-				ToolName: blk.Name,
-				Command:  cmdStr,
-				Cwd:      toolCwd,
-				Changes:  changes,
-			})
-
-		default:
-			if isClaudeToolResultBlockType(blk.Type) {
-				id := strings.TrimSpace(blk.ToolUseID)
-				if id == "" {
-					id = strings.TrimSpace(blk.ID)
-				}
-				isErr := blk.IsError || isClaudeToolResultContentError(blk.Content)
-				s.emitToolResult(nativeID, turnID, id, blk.Content, isErr, frame.ToolUseResult, frame.ToolResultMeta)
-			}
 		}
 	}
-	// Clear per-message streamed block indices after consuming the full assistant frame so a
-	// subsequent non-streamed step in the same turn is never masked by an earlier step's indices.
-	s.mu.Lock()
-	s.stream.streamBlocks = nil
-	s.stream.streamedThinking = false
-	s.stream.streamedText = false
-	s.mu.Unlock()
+
+	if strings.EqualFold(strings.TrimSpace(blk.Name), "Agent") {
+		s.recordPendingClaudeSubagentLaunch(turnID, blk)
+		return
+	}
+
+	nowMs := time.Now().UnixMilli()
+	if strings.TrimSpace(blk.ID) != "" {
+		s.mu.Lock()
+		if s.tasks.inFlightTools == nil {
+			s.tasks.inFlightTools = make(map[string]inFlightClaudeTool)
+		}
+		s.tasks.inFlightTools[blk.ID] = inFlightClaudeTool{
+			ItemKind:    itemKind,
+			StepKind:    stepKind,
+			ToolName:    blk.Name,
+			Command:     cmdStr,
+			Cwd:         toolCwd,
+			Changes:     changes,
+			StartedAtMs: nowMs,
+			RawInput:    append(json.RawMessage(nil), blk.Input...),
+		}
+		s.mu.Unlock()
+	}
+
+	// Suppress separate mcp_tool card for TaskCreate/TaskUpdate/TaskList; they update the cumulative
+	// task checklist card upon successful tool_result (matching T3 Code ClaudeAdapterV2:5778-5889).
+	lowerTool := strings.ToLower(strings.TrimSpace(blk.Name))
+	if lowerTool == "taskcreate" || lowerTool == "taskupdate" || lowerTool == "tasklist" {
+		return
+	}
+
+	item := &agentsvc.TurnItem{
+		ID:          blk.ID,
+		Kind:        itemKind,
+		ToolName:    blk.Name,
+		Command:     cmdStr,
+		Query:       queryStr,
+		Cwd:         toolCwd,
+		Changes:     changes,
+		Status:      "running",
+		StartedAtMs: nowMs,
+	}
+	s.emitEvent(agentsvc.SessionEvent{
+		Type:      "item_started",
+		SessionID: s.sessionID,
+		ThreadID:  nativeID,
+		TurnID:    turnID,
+		ItemID:    blk.ID,
+		Status:    "running",
+		Item:      item,
+	})
+	s.emitStep(agentsvc.StepEvent{
+		TurnID:   turnID,
+		ItemID:   blk.ID,
+		Kind:     stepKind,
+		ToolName: blk.Name,
+		Command:  cmdStr,
+		Cwd:      toolCwd,
+		Changes:  changes,
+	})
 }
 
 func (s *Session) handleUserFrame(line []byte) {
@@ -457,7 +492,8 @@ func (s *Session) handleUserFrame(line []byte) {
 	if json.Unmarshal(line, &frame) != nil || len(frame.Message.Content) == 0 {
 		return
 	}
-	if strings.TrimSpace(frame.ParentToolUseID) != "" {
+	if parentID := strings.TrimSpace(frame.ParentToolUseID); parentID != "" {
+		s.onClaudeSubagentUserToolResultFrame(parentID, frame.Message.Content, frame.ToolUseResult, frame.ToolResultMeta)
 		return
 	}
 	trimmed := bytes.TrimSpace(frame.Message.Content)
@@ -541,6 +577,23 @@ func (s *Session) emitToolResult(nativeID, turnID, toolUseID string, rawContent 
 			}
 		}
 		return
+	}
+
+	if handles := ParseWorkflowRunHandles(rawToolUseResult); handles != nil {
+		s.onClaudeWorkflowRunHandles(toolUseID, handles)
+	}
+	if knownSubagent, pendingSubagent := s.isClaudeSubagentToolUse(toolUseID); knownSubagent {
+		if ClaudeToolResultSettlesSubagent(isError, rawToolUseResult, rawContent) {
+			s.onClaudeSubagentToolResultSettle(toolUseID, isError, rawToolUseResult, rawContent)
+		}
+		return
+	} else if pendingSubagent {
+		s.mu.Lock()
+		delete(s.tasks.pendingSubagentLaunches, toolUseID)
+		s.mu.Unlock()
+		if !isError && !ClaudeToolResultSettlesSubagent(false, rawToolUseResult, rawContent) {
+			return
+		}
 	}
 
 	// Attach unified diff hunks from `tool_use_result.structuredPatch` and compute line stats when absent.

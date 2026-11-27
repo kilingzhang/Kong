@@ -54,6 +54,148 @@ func prefStatusNotifToMesh(p statusNotificationPreferences) kongd.MeshStatusNoti
 	}
 }
 
+func applyMeshInterfaceToPrefs(dst *Preferences, src kongd.MeshInterfaceConfig) {
+	onboardingCompleted := dst.Interface.OnboardingCompleted
+	favoriteModels := append([]string(nil), dst.Interface.FavoriteModels...)
+
+	dst.Interface = interfacePreferences{
+		Language:                      src.Language,
+		Scheme:                        src.Scheme,
+		Material:                      src.Material,
+		Density:                       src.Density,
+		Motion:                        src.Motion,
+		StreamHaptics:                 src.StreamHaptics,
+		Tint:                          src.Tint,
+		GlassPanes:                    src.GlassPanes,
+		Layout:                        src.Layout,
+		ToolbarBehavior:               src.ToolbarBehavior,
+		HeaderBehavior:                src.HeaderBehavior,
+		FontFamily:                    src.FontFamily,
+		MonoFontFamily:                src.MonoFontFamily,
+		FontSize:                      src.FontSize,
+		LineHeight:                    src.LineHeight,
+		UIScale:                       src.UIScale,
+		ContentMaxWidth:               src.ContentMaxWidth,
+		SidebarText:                   src.SidebarText,
+		SidebarWidth:                  src.SidebarWidth,
+		PreserveWidth:                 src.PreserveWidth,
+		Gesture:                       src.Gesture,
+		Trackpad:                      src.Trackpad,
+		IconLocation:                  src.IconLocation,
+		ShowOnLaunch:                  src.ShowOnLaunch,
+		TabIcons:                      src.TabIcons,
+		TabColor:                      src.TabColor,
+		ShellTheme:                    src.ShellTheme,
+		PaddingX:                      src.PaddingX,
+		PaddingY:                      src.PaddingY,
+		FillProgram:                   src.FillProgram,
+		IncludeHeader:                 src.IncludeHeader,
+		HighlightActive:               src.HighlightActive,
+		FadeInactive:                  src.FadeInactive,
+		AutoBalance:                   src.AutoBalance,
+		GoldenSplits:                  src.GoldenSplits,
+		FocusMouse:                    src.FocusMouse,
+		FavoriteModels:                favoriteModels,
+		FastMode:                      src.FastMode,
+		OnboardingCompleted:           onboardingCompleted,
+		ScreensaverIdle:               src.ScreensaverIdle,
+		ScreensaverShowHUD:            src.ScreensaverShowHUD,
+		HideModelServiceTierWarnings:  src.HideModelServiceTierWarnings,
+		AutoContinueRestartedSessions: src.AutoContinueRestartedSessions,
+		AutoShowFloatingDevicePreview: cloneBoolPtr(src.AutoShowFloatingDevicePreview),
+		DefaultOpenInApp:              src.DefaultOpenInApp,
+		DefaultGitAction:              src.DefaultGitAction,
+		FollowUpBehavior:              src.FollowUpBehavior,
+		VoicePreferBuiltInMic:         src.VoicePreferBuiltInMic,
+		ThreadDetailsOpen:             src.ThreadDetailsOpen,
+		ThreadDetailsItems:            maps.Clone(src.ThreadDetailsItems),
+		PreferredScriptByProject:      maps.Clone(src.PreferredScriptByProject),
+	}
+}
+
+func applyMeshAuxiliaryToPrefs(dst *Preferences, mp kongd.MeshProfile) {
+	// Preserve machine-local ShellMode/CustomShell (sourced from NodeConfig).
+	dst.Terminal.ExitBehavior = mp.Terminal.ExitBehavior
+	dst.Terminal.FontFamily = mp.Terminal.FontFamily
+	dst.Terminal.FontSize = mp.Terminal.FontSize
+	dst.Terminal.LineHeight = mp.Terminal.LineHeight
+	dst.Terminal.CellWidth = mp.Terminal.CellWidth
+	dst.Terminal.FontThicken = mp.Terminal.FontThicken
+	dst.Terminal.CursorStyle = mp.Terminal.CursorStyle
+	dst.Terminal.CursorBlink = mp.Terminal.CursorBlink
+	dst.Terminal.OptionAsAlt = mp.Terminal.OptionAsAlt
+	dst.Terminal.CopyOnSelect = mp.Terminal.CopyOnSelect
+	dst.Terminal.RightClick = mp.Terminal.RightClick
+	dst.Terminal.ScrollbackMB = mp.Terminal.ScrollbackMB
+	dst.Terminal.ScrollSpeed = mp.Terminal.ScrollSpeed
+	dst.Terminal.MinContrast = mp.Terminal.MinContrast
+
+	dst.Updates.Automation = mp.Updates.Automation
+	dst.Updates.Channel = mp.Updates.Channel
+	dst.Updates.IntervalHours = mp.Updates.IntervalHours
+
+	dst.Developer.Enabled = mp.Developer.Enabled
+	dst.Developer.PromptSuggestions = mp.Developer.PromptSuggestions
+	dst.Developer.MinimalStream = mp.Developer.MinimalStream
+	dst.Developer.LayoutGuides = mp.Developer.LayoutGuides
+	dst.Developer.MetalHUD = mp.Developer.MetalHUD
+	dst.Developer.MetalHUDLayout = mp.Developer.MetalHUDLayout
+	dst.Developer.MetalHUDScale = mp.Developer.MetalHUDScale
+
+	dst.Usage = usagePreferences{
+		Metric:          mp.Usage.Metric,
+		WindowDays:      mp.Usage.WindowDays,
+		BreakdownTab:    mp.Usage.BreakdownTab,
+		HiddenProviders: append([]string(nil), mp.Usage.HiddenProviders...),
+	}
+
+	qis := make([]RDQuickInput, 0, len(mp.RemoteDesktop.QuickInputs))
+	for _, qi := range mp.RemoteDesktop.QuickInputs {
+		qis = append(qis, RDQuickInput{ID: qi.ID, Label: qi.Label, Text: qi.Text})
+	}
+	dst.RemoteDesktop = remoteDesktopPreferences{
+		QuickInputs:   qis,
+		HiddenToolbar: append([]string(nil), mp.RemoteDesktop.HiddenToolbar...),
+		MaxFPS:        mp.RemoteDesktop.MaxFPS,
+	}
+
+	dst.Archive.AutoArchiveSettledAfter = mp.Archive.AutoArchiveSettledAfter
+
+	dst.Translation.Enabled = mp.Translation.Enabled
+	dst.Translation.DefaultEnabled = mp.Translation.DefaultEnabled
+	dst.Translation.SourceLang = mp.Translation.SourceLang
+	dst.Translation.TargetLang = mp.Translation.TargetLang
+	dst.Translation.ReadingMode = mp.Translation.ReadingMode
+	dst.Translation.LearningEnabled = mp.Translation.LearningEnabled
+	dst.Translation.LearningExpanded = mp.Translation.LearningExpanded
+	dst.Translation.AgentOverrides = maps.Clone(mp.Translation.AgentOverrides)
+	dst.Translation.SessionOverrides = maps.Clone(mp.Translation.SessionOverrides)
+
+	dst.Composer.LastProjectID = mp.Composer.LastProjectID
+	if len(mp.Composer.Projects) > 0 {
+		dst.Composer.Projects = make(map[string]composerProjectSelection, len(mp.Composer.Projects))
+		for pid, sel := range mp.Composer.Projects {
+			dst.Composer.Projects[pid] = composerProjectSelection{
+				Engine:             sel.Engine,
+				Model:              sel.Model,
+				Effort:             sel.Effort,
+				ContextWindow:      sel.ContextWindow,
+				AlwaysThinking:     cloneBoolPtr(sel.AlwaysThinking),
+				Ultracode:          sel.Ultracode,
+				ProviderInstanceID: sel.ProviderInstanceID,
+			}
+		}
+	} else {
+		dst.Composer.Projects = nil
+	}
+
+	if mp.Network.IrohRelaysUpdatedAtUnix > 0 || len(mp.Network.IrohRelays) > 0 || mp.Network.IrohDisableDefaultRelays {
+		dst.Network.IrohRelays = append([]kongd.CustomIrohRelay(nil), mp.Network.IrohRelays...)
+		dst.Network.IrohDisableDefaultRelays = mp.Network.IrohDisableDefaultRelays
+		dst.Network.IrohRelaysUpdatedAtUnix = mp.Network.IrohRelaysUpdatedAtUnix
+	}
+}
+
 // applyMeshProfileToPrefs projects the authoritative server-owned MeshProfile
 // onto Kong's in-memory UI Preferences struct without touching local disk.
 func applyMeshProfileToPrefs(dst *Preferences, mp kongd.MeshProfile) {
@@ -61,65 +203,7 @@ func applyMeshProfileToPrefs(dst *Preferences, mp kongd.MeshProfile) {
 		return
 	}
 	kongd.NormalizeMeshProfile(&mp)
-
-	// Preserve per-device OnboardingCompleted and FavoriteModels (sourced from
-	// local NodeConfig; never overwritten by replicated MeshProfile).
-	onboardingCompleted := dst.Interface.OnboardingCompleted
-	favoriteModels := append([]string(nil), dst.Interface.FavoriteModels...)
-
-	dst.Interface = interfacePreferences{
-		Language:                      mp.Interface.Language,
-		Scheme:                        mp.Interface.Scheme,
-		Material:                      mp.Interface.Material,
-		Density:                       mp.Interface.Density,
-		Motion:                        mp.Interface.Motion,
-		StreamHaptics:                 mp.Interface.StreamHaptics,
-		Tint:                          mp.Interface.Tint,
-		GlassPanes:                    mp.Interface.GlassPanes,
-		Layout:                        mp.Interface.Layout,
-		ToolbarBehavior:               mp.Interface.ToolbarBehavior,
-		HeaderBehavior:                mp.Interface.HeaderBehavior,
-		FontFamily:                    mp.Interface.FontFamily,
-		MonoFontFamily:                mp.Interface.MonoFontFamily,
-		FontSize:                      mp.Interface.FontSize,
-		LineHeight:                    mp.Interface.LineHeight,
-		UIScale:                       mp.Interface.UIScale,
-		ContentMaxWidth:               mp.Interface.ContentMaxWidth,
-		SidebarText:                   mp.Interface.SidebarText,
-		SidebarWidth:                  mp.Interface.SidebarWidth,
-		PreserveWidth:                 mp.Interface.PreserveWidth,
-		Gesture:                       mp.Interface.Gesture,
-		Trackpad:                      mp.Interface.Trackpad,
-		IconLocation:                  mp.Interface.IconLocation,
-		ShowOnLaunch:                  mp.Interface.ShowOnLaunch,
-		TabIcons:                      mp.Interface.TabIcons,
-		TabColor:                      mp.Interface.TabColor,
-		ShellTheme:                    mp.Interface.ShellTheme,
-		PaddingX:                      mp.Interface.PaddingX,
-		PaddingY:                      mp.Interface.PaddingY,
-		FillProgram:                   mp.Interface.FillProgram,
-		IncludeHeader:                 mp.Interface.IncludeHeader,
-		HighlightActive:               mp.Interface.HighlightActive,
-		FadeInactive:                  mp.Interface.FadeInactive,
-		AutoBalance:                   mp.Interface.AutoBalance,
-		GoldenSplits:                  mp.Interface.GoldenSplits,
-		FocusMouse:                    mp.Interface.FocusMouse,
-		FavoriteModels:                favoriteModels,
-		FastMode:                      mp.Interface.FastMode,
-		OnboardingCompleted:           onboardingCompleted,
-		ScreensaverIdle:               mp.Interface.ScreensaverIdle,
-		ScreensaverShowHUD:            mp.Interface.ScreensaverShowHUD,
-		HideModelServiceTierWarnings:  mp.Interface.HideModelServiceTierWarnings,
-		AutoContinueRestartedSessions: mp.Interface.AutoContinueRestartedSessions,
-		AutoShowFloatingDevicePreview: cloneBoolPtr(mp.Interface.AutoShowFloatingDevicePreview),
-		DefaultOpenInApp:              mp.Interface.DefaultOpenInApp,
-		DefaultGitAction:              mp.Interface.DefaultGitAction,
-		FollowUpBehavior:              mp.Interface.FollowUpBehavior,
-		VoicePreferBuiltInMic:         mp.Interface.VoicePreferBuiltInMic,
-		ThreadDetailsOpen:             mp.Interface.ThreadDetailsOpen,
-		ThreadDetailsItems:            maps.Clone(mp.Interface.ThreadDetailsItems),
-		PreferredScriptByProject:      maps.Clone(mp.Interface.PreferredScriptByProject),
-	}
+	applyMeshInterfaceToPrefs(dst, mp.Interface)
 
 	customThemes := make([]AppTheme, 0, len(mp.Themes.Custom))
 	for _, ct := range mp.Themes.Custom {
@@ -173,69 +257,131 @@ func applyMeshProfileToPrefs(dst *Preferences, mp kongd.MeshProfile) {
 		Done:              meshStatusNotifToPref(mp.Notifications.Done),
 	}
 
-	// Preserve machine-local ShellMode/CustomShell (sourced from NodeConfig).
-	dst.Terminal.ExitBehavior = mp.Terminal.ExitBehavior
-	dst.Terminal.FontFamily = mp.Terminal.FontFamily
-	dst.Terminal.FontSize = mp.Terminal.FontSize
-	dst.Terminal.LineHeight = mp.Terminal.LineHeight
-	dst.Terminal.CellWidth = mp.Terminal.CellWidth
-	dst.Terminal.FontThicken = mp.Terminal.FontThicken
-	dst.Terminal.CursorStyle = mp.Terminal.CursorStyle
-	dst.Terminal.CursorBlink = mp.Terminal.CursorBlink
-	dst.Terminal.OptionAsAlt = mp.Terminal.OptionAsAlt
-	dst.Terminal.CopyOnSelect = mp.Terminal.CopyOnSelect
-	dst.Terminal.RightClick = mp.Terminal.RightClick
-	dst.Terminal.ScrollbackMB = mp.Terminal.ScrollbackMB
-	dst.Terminal.ScrollSpeed = mp.Terminal.ScrollSpeed
-	dst.Terminal.MinContrast = mp.Terminal.MinContrast
+	applyMeshAuxiliaryToPrefs(dst, mp)
+	normalizeAllPreferences(dst)
+}
 
-	dst.Updates.Automation = mp.Updates.Automation
-	dst.Updates.Channel = mp.Updates.Channel
-	dst.Updates.IntervalHours = mp.Updates.IntervalHours
-
-	dst.Developer.Enabled = mp.Developer.Enabled
-	dst.Developer.PromptSuggestions = mp.Developer.PromptSuggestions
-	dst.Developer.MinimalStream = mp.Developer.MinimalStream
-	dst.Developer.LayoutGuides = mp.Developer.LayoutGuides
-	dst.Developer.MetalHUD = mp.Developer.MetalHUD
-	dst.Developer.MetalHUDLayout = mp.Developer.MetalHUDLayout
-	dst.Developer.MetalHUDScale = mp.Developer.MetalHUDScale
-
-	dst.Usage = usagePreferences{
-		Metric:          mp.Usage.Metric,
-		WindowDays:      mp.Usage.WindowDays,
-		BreakdownTab:    mp.Usage.BreakdownTab,
-		HiddenProviders: append([]string(nil), mp.Usage.HiddenProviders...),
+func interfacePrefsToMeshConfig(src interfacePreferences) kongd.MeshInterfaceConfig {
+	return kongd.MeshInterfaceConfig{
+		Language:                      src.Language,
+		Scheme:                        src.Scheme,
+		Material:                      src.Material,
+		Density:                       src.Density,
+		Motion:                        src.Motion,
+		StreamHaptics:                 src.StreamHaptics,
+		Tint:                          src.Tint,
+		GlassPanes:                    src.GlassPanes,
+		Layout:                        src.Layout,
+		ToolbarBehavior:               src.ToolbarBehavior,
+		HeaderBehavior:                src.HeaderBehavior,
+		FontFamily:                    src.FontFamily,
+		MonoFontFamily:                src.MonoFontFamily,
+		FontSize:                      src.FontSize,
+		LineHeight:                    src.LineHeight,
+		UIScale:                       src.UIScale,
+		ContentMaxWidth:               src.ContentMaxWidth,
+		SidebarText:                   src.SidebarText,
+		SidebarWidth:                  src.SidebarWidth,
+		PreserveWidth:                 src.PreserveWidth,
+		Gesture:                       src.Gesture,
+		Trackpad:                      src.Trackpad,
+		IconLocation:                  src.IconLocation,
+		ShowOnLaunch:                  src.ShowOnLaunch,
+		TabIcons:                      src.TabIcons,
+		TabColor:                      src.TabColor,
+		ShellTheme:                    src.ShellTheme,
+		PaddingX:                      src.PaddingX,
+		PaddingY:                      src.PaddingY,
+		FillProgram:                   src.FillProgram,
+		IncludeHeader:                 src.IncludeHeader,
+		HighlightActive:               src.HighlightActive,
+		FadeInactive:                  src.FadeInactive,
+		AutoBalance:                   src.AutoBalance,
+		GoldenSplits:                  src.GoldenSplits,
+		FocusMouse:                    src.FocusMouse,
+		FastMode:                      src.FastMode,
+		ScreensaverIdle:               src.ScreensaverIdle,
+		ScreensaverShowHUD:            src.ScreensaverShowHUD,
+		HideModelServiceTierWarnings:  src.HideModelServiceTierWarnings,
+		AutoContinueRestartedSessions: src.AutoContinueRestartedSessions,
+		AutoShowFloatingDevicePreview: cloneBoolPtr(src.AutoShowFloatingDevicePreview),
+		DefaultOpenInApp:              src.DefaultOpenInApp,
+		DefaultGitAction:              src.DefaultGitAction,
+		FollowUpBehavior:              src.FollowUpBehavior,
+		VoicePreferBuiltInMic:         src.VoicePreferBuiltInMic,
+		ThreadDetailsOpen:             src.ThreadDetailsOpen,
+		ThreadDetailsItems:            maps.Clone(src.ThreadDetailsItems),
+		PreferredScriptByProject:      maps.Clone(src.PreferredScriptByProject),
 	}
+}
 
-	qis := make([]RDQuickInput, 0, len(mp.RemoteDesktop.QuickInputs))
-	for _, qi := range mp.RemoteDesktop.QuickInputs {
-		qis = append(qis, RDQuickInput{ID: qi.ID, Label: qi.Label, Text: qi.Text})
+func auxiliaryPrefsToMeshProfile(p Preferences, out *kongd.MeshProfile) {
+	out.Terminal = kongd.MeshTerminalConfig{
+		ExitBehavior: p.Terminal.ExitBehavior,
+		FontFamily:   p.Terminal.FontFamily,
+		FontSize:     p.Terminal.FontSize,
+		LineHeight:   p.Terminal.LineHeight,
+		CellWidth:    p.Terminal.CellWidth,
+		FontThicken:  p.Terminal.FontThicken,
+		CursorStyle:  p.Terminal.CursorStyle,
+		CursorBlink:  p.Terminal.CursorBlink,
+		OptionAsAlt:  p.Terminal.OptionAsAlt,
+		CopyOnSelect: p.Terminal.CopyOnSelect,
+		RightClick:   p.Terminal.RightClick,
+		ScrollbackMB: p.Terminal.ScrollbackMB,
+		ScrollSpeed:  p.Terminal.ScrollSpeed,
+		MinContrast:  p.Terminal.MinContrast,
 	}
-	dst.RemoteDesktop = remoteDesktopPreferences{
+	out.Updates = kongd.MeshUpdatesConfig{
+		Automation:    p.Updates.Automation,
+		Channel:       p.Updates.Channel,
+		IntervalHours: p.Updates.IntervalHours,
+	}
+	out.Developer = kongd.MeshDeveloperConfig{
+		Enabled:           p.Developer.Enabled,
+		PromptSuggestions: p.Developer.PromptSuggestions,
+		MinimalStream:     p.Developer.MinimalStream,
+		LayoutGuides:      p.Developer.LayoutGuides,
+		MetalHUD:          p.Developer.MetalHUD,
+		MetalHUDLayout:    p.Developer.MetalHUDLayout,
+		MetalHUDScale:     p.Developer.MetalHUDScale,
+	}
+	out.Usage = kongd.MeshUsageConfig{
+		Metric:          p.Usage.Metric,
+		WindowDays:      p.Usage.WindowDays,
+		BreakdownTab:    p.Usage.BreakdownTab,
+		HiddenProviders: append([]string(nil), p.Usage.HiddenProviders...),
+	}
+	qis := make([]kongd.MeshRDQuickInput, 0, len(p.RemoteDesktop.QuickInputs))
+	for _, qi := range p.RemoteDesktop.QuickInputs {
+		qis = append(qis, kongd.MeshRDQuickInput{ID: qi.ID, Label: qi.Label, Text: qi.Text})
+	}
+	out.RemoteDesktop = kongd.MeshRemoteDesktopConfig{
 		QuickInputs:   qis,
-		HiddenToolbar: append([]string(nil), mp.RemoteDesktop.HiddenToolbar...),
-		MaxFPS:        mp.RemoteDesktop.MaxFPS,
+		HiddenToolbar: append([]string(nil), p.RemoteDesktop.HiddenToolbar...),
+		MaxFPS:        p.RemoteDesktop.MaxFPS,
 	}
-
-	dst.Archive.AutoArchiveSettledAfter = mp.Archive.AutoArchiveSettledAfter
-
-	// Preserve machine-local BaseURL/Model (sourced from NodeConfig).
-	dst.Translation.Enabled = mp.Translation.Enabled
-	dst.Translation.DefaultEnabled = mp.Translation.DefaultEnabled
-	dst.Translation.SourceLang = mp.Translation.SourceLang
-	dst.Translation.TargetLang = mp.Translation.TargetLang
-	dst.Translation.ReadingMode = mp.Translation.ReadingMode
-	dst.Translation.LearningEnabled = mp.Translation.LearningEnabled
-	dst.Translation.LearningExpanded = mp.Translation.LearningExpanded
-	dst.Translation.AgentOverrides = maps.Clone(mp.Translation.AgentOverrides)
-	dst.Translation.SessionOverrides = maps.Clone(mp.Translation.SessionOverrides)
-
-	dst.Composer.LastProjectID = mp.Composer.LastProjectID
-	if len(mp.Composer.Projects) > 0 {
-		dst.Composer.Projects = make(map[string]composerProjectSelection, len(mp.Composer.Projects))
-		for pid, sel := range mp.Composer.Projects {
-			dst.Composer.Projects[pid] = composerProjectSelection{
+	out.Archive = kongd.MeshArchiveConfig{
+		AutoArchiveSettledAfter: p.Archive.AutoArchiveSettledAfter,
+	}
+	out.Translation = kongd.MeshTranslationPrefs{
+		Enabled:          p.Translation.Enabled,
+		DefaultEnabled:   p.Translation.DefaultEnabled,
+		SourceLang:       p.Translation.SourceLang,
+		TargetLang:       p.Translation.TargetLang,
+		ReadingMode:      p.Translation.ReadingMode,
+		LearningEnabled:  p.Translation.LearningEnabled,
+		LearningExpanded: p.Translation.LearningExpanded,
+		AgentOverrides:   maps.Clone(p.Translation.AgentOverrides),
+		SessionOverrides: maps.Clone(p.Translation.SessionOverrides),
+	}
+	out.Composer = kongd.MeshComposerPrefs{
+		LastProjectID: p.Composer.LastProjectID,
+	}
+	if len(p.Composer.Projects) > 0 {
+		out.Composer.Projects = make(map[string]kongd.MeshComposerProjectSelection, len(p.Composer.Projects))
+		for pid, sel := range p.Composer.Projects {
+			out.Composer.Projects[pid] = kongd.MeshComposerProjectSelection{
 				Engine:             sel.Engine,
 				Model:              sel.Model,
 				Effort:             sel.Effort,
@@ -245,17 +391,12 @@ func applyMeshProfileToPrefs(dst *Preferences, mp kongd.MeshProfile) {
 				ProviderInstanceID: sel.ProviderInstanceID,
 			}
 		}
-	} else {
-		dst.Composer.Projects = nil
 	}
-
-	if mp.Network.IrohRelaysUpdatedAtUnix > 0 || len(mp.Network.IrohRelays) > 0 || mp.Network.IrohDisableDefaultRelays {
-		dst.Network.IrohRelays = append([]kongd.CustomIrohRelay(nil), mp.Network.IrohRelays...)
-		dst.Network.IrohDisableDefaultRelays = mp.Network.IrohDisableDefaultRelays
-		dst.Network.IrohRelaysUpdatedAtUnix = mp.Network.IrohRelaysUpdatedAtUnix
+	out.Network = kongd.MeshNetworkConfig{
+		IrohRelays:               append([]kongd.CustomIrohRelay(nil), p.Network.IrohRelays...),
+		IrohDisableDefaultRelays: p.Network.IrohDisableDefaultRelays,
+		IrohRelaysUpdatedAtUnix:  p.Network.IrohRelaysUpdatedAtUnix,
 	}
-
-	normalizeAllPreferences(dst)
 }
 
 // prefsToMeshProfile extracts ONLY personal, machine-independent fields from
@@ -266,58 +407,7 @@ func prefsToMeshProfile(p Preferences, base kongd.MeshProfile) kongd.MeshProfile
 	if out.Version == 0 {
 		out.Version = 2
 	}
-
-	out.Interface = kongd.MeshInterfaceConfig{
-		Language:                      p.Interface.Language,
-		Scheme:                        p.Interface.Scheme,
-		Material:                      p.Interface.Material,
-		Density:                       p.Interface.Density,
-		Motion:                        p.Interface.Motion,
-		StreamHaptics:                 p.Interface.StreamHaptics,
-		Tint:                          p.Interface.Tint,
-		GlassPanes:                    p.Interface.GlassPanes,
-		Layout:                        p.Interface.Layout,
-		ToolbarBehavior:               p.Interface.ToolbarBehavior,
-		HeaderBehavior:                p.Interface.HeaderBehavior,
-		FontFamily:                    p.Interface.FontFamily,
-		MonoFontFamily:                p.Interface.MonoFontFamily,
-		FontSize:                      p.Interface.FontSize,
-		LineHeight:                    p.Interface.LineHeight,
-		UIScale:                       p.Interface.UIScale,
-		ContentMaxWidth:               p.Interface.ContentMaxWidth,
-		SidebarText:                   p.Interface.SidebarText,
-		SidebarWidth:                  p.Interface.SidebarWidth,
-		PreserveWidth:                 p.Interface.PreserveWidth,
-		Gesture:                       p.Interface.Gesture,
-		Trackpad:                      p.Interface.Trackpad,
-		IconLocation:                  p.Interface.IconLocation,
-		ShowOnLaunch:                  p.Interface.ShowOnLaunch,
-		TabIcons:                      p.Interface.TabIcons,
-		TabColor:                      p.Interface.TabColor,
-		ShellTheme:                    p.Interface.ShellTheme,
-		PaddingX:                      p.Interface.PaddingX,
-		PaddingY:                      p.Interface.PaddingY,
-		FillProgram:                   p.Interface.FillProgram,
-		IncludeHeader:                 p.Interface.IncludeHeader,
-		HighlightActive:               p.Interface.HighlightActive,
-		FadeInactive:                  p.Interface.FadeInactive,
-		AutoBalance:                   p.Interface.AutoBalance,
-		GoldenSplits:                  p.Interface.GoldenSplits,
-		FocusMouse:                    p.Interface.FocusMouse,
-		FastMode:                      p.Interface.FastMode,
-		ScreensaverIdle:               p.Interface.ScreensaverIdle,
-		ScreensaverShowHUD:            p.Interface.ScreensaverShowHUD,
-		HideModelServiceTierWarnings:  p.Interface.HideModelServiceTierWarnings,
-		AutoContinueRestartedSessions: p.Interface.AutoContinueRestartedSessions,
-		AutoShowFloatingDevicePreview: cloneBoolPtr(p.Interface.AutoShowFloatingDevicePreview),
-		DefaultOpenInApp:              p.Interface.DefaultOpenInApp,
-		DefaultGitAction:              p.Interface.DefaultGitAction,
-		FollowUpBehavior:              p.Interface.FollowUpBehavior,
-		VoicePreferBuiltInMic:         p.Interface.VoicePreferBuiltInMic,
-		ThreadDetailsOpen:             p.Interface.ThreadDetailsOpen,
-		ThreadDetailsItems:            maps.Clone(p.Interface.ThreadDetailsItems),
-		PreferredScriptByProject:      maps.Clone(p.Interface.PreferredScriptByProject),
-	}
+	out.Interface = interfacePrefsToMeshConfig(p.Interface)
 
 	custom := make([]kongd.MeshCustomTheme, 0, len(p.Themes.Custom))
 	for _, th := range p.Themes.Custom {
@@ -361,94 +451,7 @@ func prefsToMeshProfile(p Preferences, base kongd.MeshProfile) kongd.MeshProfile
 		Done:              prefStatusNotifToMesh(p.Notifications.Done),
 	}
 
-	out.Terminal = kongd.MeshTerminalConfig{
-		ExitBehavior: p.Terminal.ExitBehavior,
-		FontFamily:   p.Terminal.FontFamily,
-		FontSize:     p.Terminal.FontSize,
-		LineHeight:   p.Terminal.LineHeight,
-		CellWidth:    p.Terminal.CellWidth,
-		FontThicken:  p.Terminal.FontThicken,
-		CursorStyle:  p.Terminal.CursorStyle,
-		CursorBlink:  p.Terminal.CursorBlink,
-		OptionAsAlt:  p.Terminal.OptionAsAlt,
-		CopyOnSelect: p.Terminal.CopyOnSelect,
-		RightClick:   p.Terminal.RightClick,
-		ScrollbackMB: p.Terminal.ScrollbackMB,
-		ScrollSpeed:  p.Terminal.ScrollSpeed,
-		MinContrast:  p.Terminal.MinContrast,
-	}
-
-	out.Updates = kongd.MeshUpdatesConfig{
-		Automation:    p.Updates.Automation,
-		Channel:       p.Updates.Channel,
-		IntervalHours: p.Updates.IntervalHours,
-	}
-
-	out.Developer = kongd.MeshDeveloperConfig{
-		Enabled:           p.Developer.Enabled,
-		PromptSuggestions: p.Developer.PromptSuggestions,
-		MinimalStream:     p.Developer.MinimalStream,
-		LayoutGuides:      p.Developer.LayoutGuides,
-		MetalHUD:          p.Developer.MetalHUD,
-		MetalHUDLayout:    p.Developer.MetalHUDLayout,
-		MetalHUDScale:     p.Developer.MetalHUDScale,
-	}
-
-	out.Usage = kongd.MeshUsageConfig{
-		Metric:          p.Usage.Metric,
-		WindowDays:      p.Usage.WindowDays,
-		BreakdownTab:    p.Usage.BreakdownTab,
-		HiddenProviders: append([]string(nil), p.Usage.HiddenProviders...),
-	}
-
-	qis := make([]kongd.MeshRDQuickInput, 0, len(p.RemoteDesktop.QuickInputs))
-	for _, qi := range p.RemoteDesktop.QuickInputs {
-		qis = append(qis, kongd.MeshRDQuickInput{ID: qi.ID, Label: qi.Label, Text: qi.Text})
-	}
-	out.RemoteDesktop = kongd.MeshRemoteDesktopConfig{
-		QuickInputs:   qis,
-		HiddenToolbar: append([]string(nil), p.RemoteDesktop.HiddenToolbar...),
-		MaxFPS:        p.RemoteDesktop.MaxFPS,
-	}
-
-	out.Archive = kongd.MeshArchiveConfig{
-		AutoArchiveSettledAfter: p.Archive.AutoArchiveSettledAfter,
-	}
-
-	out.Translation = kongd.MeshTranslationPrefs{
-		Enabled:          p.Translation.Enabled,
-		DefaultEnabled:   p.Translation.DefaultEnabled,
-		SourceLang:       p.Translation.SourceLang,
-		TargetLang:       p.Translation.TargetLang,
-		ReadingMode:      p.Translation.ReadingMode,
-		LearningEnabled:  p.Translation.LearningEnabled,
-		LearningExpanded: p.Translation.LearningExpanded,
-		AgentOverrides:   maps.Clone(p.Translation.AgentOverrides),
-		SessionOverrides: maps.Clone(p.Translation.SessionOverrides),
-	}
-
-	out.Composer = kongd.MeshComposerPrefs{
-		LastProjectID: p.Composer.LastProjectID,
-	}
-	if len(p.Composer.Projects) > 0 {
-		out.Composer.Projects = make(map[string]kongd.MeshComposerProjectSelection, len(p.Composer.Projects))
-		for pid, sel := range p.Composer.Projects {
-			out.Composer.Projects[pid] = kongd.MeshComposerProjectSelection{
-				Engine:             sel.Engine,
-				Model:              sel.Model,
-				Effort:             sel.Effort,
-				ContextWindow:      sel.ContextWindow,
-				AlwaysThinking:     cloneBoolPtr(sel.AlwaysThinking),
-				Ultracode:          sel.Ultracode,
-				ProviderInstanceID: sel.ProviderInstanceID,
-			}
-		}
-	}
-	out.Network = kongd.MeshNetworkConfig{
-		IrohRelays:               append([]kongd.CustomIrohRelay(nil), p.Network.IrohRelays...),
-		IrohDisableDefaultRelays: p.Network.IrohDisableDefaultRelays,
-		IrohRelaysUpdatedAtUnix:  p.Network.IrohRelaysUpdatedAtUnix,
-	}
+	auxiliaryPrefsToMeshProfile(p, &out)
 	kongd.NormalizeMeshProfile(&out)
 	return out
 }

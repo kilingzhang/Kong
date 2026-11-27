@@ -159,6 +159,16 @@ func (m *Module) OnApprovalRequest(ctx context.Context, s *agentsvc.Session, req
 //   - 1st failure: executor may self-fix.
 //   - 2nd consecutive failure of the same command: enforces mandatory handback via GateToolsUntil(["orc_enter_plan_mode"]).
 //   - Reaching ReviewCadence: engages [plan review due] soft gate without killing running subprocesses.
+type executeStepEscalationOpts struct {
+	triggerTwoFailure   bool
+	triggerCadence      bool
+	updatedFailures     int
+	newInvocationsCount int
+	twoFailureDetail    string
+	twoFailureNotice    string
+	cadenceNotice       string
+}
+
 func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step agentsvc.StepEvent) error {
 	_ = ctx
 	if !isOrchestratorActive(s) {
@@ -167,63 +177,23 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 	orc := s.Schedulers.Orchestrator
 	phase := normalizePhase(orc.Phase)
 
-	// Handle context compaction across any active Orchestrator phase:
-	// - Always clear cached plan-role delivery signature so the next plan turn re-anchors its role.
-	// - During execute (when not already soft-gated), only re-anchor the active <plan> via hidden
-	//   internal steer on engines where <plan> does not already survive compaction in thread-level
-	//   DeveloperInstructions (on Codex, ThreadStart/ThreadResume DeveloperInstructions persists across
-	//   compaction while older developer messages are dropped; injecting a role:user steer on every
-	//   compaction accumulates permanently in Codex replacement_history).
 	if step.Kind == agentsvc.StepKindCompaction {
-		var reanchorNotice string
-		isCodexExec := m.isCodexExecutorProfile(*s, orc)
-		m.mu.Lock()
-		st := m.runtimeLocked(s.ID)
-		st.lastDeliveredPlanRoleKey = ""
-		alreadySeen := false
-		if cid := strings.TrimSpace(step.ItemID); cid != "" {
-			if st.seenCompactionItemIDs == nil {
-				st.seenCompactionItemIDs = make(map[string]struct{})
-			}
-			if _, exists := st.seenCompactionItemIDs[cid]; exists {
-				alreadySeen = true
-			} else {
-				st.seenCompactionItemIDs[cid] = struct{}{}
-			}
-		}
-		if !alreadySeen && !isCodexExec && phase == PhaseExecute && !st.softGateActive && strings.TrimSpace(orc.ActivePlan) != "" {
-			reanchorNotice = "Context was compacted during execution. Continue carrying out the active plan below without re-planning it:\n<plan>\n" +
-				strings.TrimSpace(orc.ActivePlan) + "\n</plan>\n" + PlanNonEscalationNotice
-		}
-		m.mu.Unlock()
-		if reanchorNotice != "" {
-			m.injectInternalSteer(s.ID, reanchorNotice)
-		}
+		m.handleCompactionStepObserved(s, orc, phase, step)
 		return nil
 	}
-
 	if phase != PhaseExecute {
 		return nil
 	}
-
 	// Control tool steps do not count as executor work invocations.
-	if step.Kind == agentsvc.StepKindControlTool {
-		return nil
-	}
-	if step.ToolName == ToolEnterPlanMode || step.ToolName == ToolExitPlanMode {
+	if step.Kind == agentsvc.StepKindControlTool || step.ToolName == ToolEnterPlanMode || step.ToolName == ToolExitPlanMode {
 		return nil
 	}
 
 	var (
-		invocationsDelta    int
-		updatedFailures     = -1
-		triggerTwoFailure   bool
-		triggerCadence      bool
-		twoFailureNotice    string
-		twoFailureDetail    string
-		cadenceNotice       string
-		newInvocationsCount int
+		invocationsDelta int
+		esc              executeStepEscalationOpts
 	)
+	esc.updatedFailures = -1
 
 	m.mu.Lock()
 	st := m.runtimeLocked(s.ID)
@@ -259,112 +229,154 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 	}
 
 	// Evaluate completed command exit codes for the 2-failure mandatory handback rule.
-	// Deduplicate finished command results by non-empty ItemID so start (ExitCode==nil) + finish (ExitCode!=nil)
-	// works normally while duplicate/replayed finish events never double-increment consecutiveFailures.
 	if step.Kind == agentsvc.StepKindCommand && step.ExitCode != nil {
-		cmdAlreadyProcessed := false
-		if itemID := strings.TrimSpace(step.ItemID); itemID != "" {
-			if st.seenCmdResultItemIDs == nil {
-				st.seenCmdResultItemIDs = make(map[string]struct{})
-			}
-			if _, exists := st.seenCmdResultItemIDs[itemID]; exists {
-				cmdAlreadyProcessed = true
-			} else {
-				st.seenCmdResultItemIDs[itemID] = struct{}{}
-			}
-		}
-		if !cmdAlreadyProcessed {
-			normCmd := normalizeCommand(step.Command)
-			exitCode := *step.ExitCode
-			stderrTail := agentsvc.CapUTF8BytesTail(firstNonEmpty(step.StderrTail, step.Output), agentsvc.MaxHandoffCommandTailBytes)
-			if normCmd != "" {
-				st.recentCommands = appendCommandSummary(st.recentCommands, agentsvc.CommandSummary{
-					Command:    strings.TrimSpace(step.Command),
-					Cwd:        strings.TrimSpace(step.Cwd),
-					ExitCode:   int(exitCode),
-					DurationMs: step.DurationMs,
-					StderrTail: stderrTail,
-				})
-				if exitCode == 0 {
-					if normCmd == st.lastFailedCmd {
-						st.lastFailedCmd = ""
-						st.consecutiveFailures = 0
-						st.lastFailedExitCode = 0
-						st.lastStderrTail = ""
-						updatedFailures = 0
-					}
-				} else if exitCode == 1 && isReadOnlyNonMatchProbeCommand(normCmd) {
-					// Exit code 1 from search/diff probes (rg, grep, diff, cmp) means "no match" or
-					// "files differ", not a build/test failure; do not count toward 2-failure handback.
-				} else {
-					if normCmd == st.lastFailedCmd {
-						st.consecutiveFailures++
-					} else {
-						st.lastFailedCmd = normCmd
-						st.consecutiveFailures = 1
-					}
-					st.lastFailedExitCode = exitCode
-					st.lastStderrTail = stderrTail
-					updatedFailures = st.consecutiveFailures
-
-					if st.consecutiveFailures >= m.maxConsecutiveFailures {
-						alreadyTwoFailure := st.softGateActive && st.softGateReason == SoftGateTwoFailures
-						twoFailureDetail = fmt.Sprintf(
-							"Command %q failed %d consecutive times (exit %d). Do not attempt a 3rd fix; call %s immediately to hand back to planner with unified diff and stderr.",
-							normCmd,
-							st.consecutiveFailures,
-							exitCode,
-							ToolEnterPlanMode,
-						)
-						twoFailureNotice = fmt.Sprintf("%s %s", PlanReviewDueMarker, twoFailureDetail)
-						st.softGateActive = true
-						st.softGateReason = SoftGateTwoFailures
-						st.softGateNotice = twoFailureNotice
-						if !alreadyTwoFailure {
-							triggerTwoFailure = true
-						}
-					}
-				}
-			}
-		}
+		m.recordCommandStepOutcomeLocked(st, step, &esc)
 	}
 
-	newInvocationsCount = st.invocationsSinceHandoff
-	if m.reviewCadence > 0 && newInvocationsCount >= m.reviewCadence && !st.softGateActive {
-		cadenceNotice = fmt.Sprintf(
+	esc.newInvocationsCount = st.invocationsSinceHandoff
+	if m.reviewCadence > 0 && esc.newInvocationsCount >= m.reviewCadence && !st.softGateActive {
+		esc.cadenceNotice = fmt.Sprintf(
 			"%s %d invocations of the executor have run since the plan was handed off (cadence: %d), and the planner reviews execution on that cadence. Call %s now, with a status report as its reason: which plan steps are done, what verifications ran and what they showed, any repeated failures, any work outside the plan, and what remains. Do not call any other tool first.",
 			PlanReviewDueMarker,
-			newInvocationsCount,
+			esc.newInvocationsCount,
 			m.reviewCadence,
 			ToolEnterPlanMode,
 		)
 		st.softGateActive = true
 		st.softGateReason = SoftGateCadence
-		st.softGateNotice = cadenceNotice
-		triggerCadence = true
+		st.softGateNotice = esc.cadenceNotice
+		esc.triggerCadence = true
 	}
 	m.mu.Unlock()
 
 	if invocationsDelta > 0 {
-		orc.InvocationsSinceHandoff = newInvocationsCount
+		orc.InvocationsSinceHandoff = esc.newInvocationsCount
 	}
-	if updatedFailures >= 0 {
-		orc.ConsecutiveCmdFailures = updatedFailures
+	if esc.updatedFailures >= 0 {
+		orc.ConsecutiveCmdFailures = esc.updatedFailures
 	}
-	if (invocationsDelta > 0 || updatedFailures >= 0) && m.host != nil {
+	if (invocationsDelta > 0 || esc.updatedFailures >= 0) && m.host != nil {
 		_, _ = m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
 			if cur.Schedulers.Orchestrator != nil && cur.Schedulers.Orchestrator.Enabled && normalizePhase(cur.Schedulers.Orchestrator.Phase) == PhaseExecute {
-				if invocationsDelta > 0 && newInvocationsCount > cur.Schedulers.Orchestrator.InvocationsSinceHandoff {
-					cur.Schedulers.Orchestrator.InvocationsSinceHandoff = newInvocationsCount
+				if invocationsDelta > 0 && esc.newInvocationsCount > cur.Schedulers.Orchestrator.InvocationsSinceHandoff {
+					cur.Schedulers.Orchestrator.InvocationsSinceHandoff = esc.newInvocationsCount
 				}
-				if updatedFailures >= 0 {
-					cur.Schedulers.Orchestrator.ConsecutiveCmdFailures = updatedFailures
+				if esc.updatedFailures >= 0 {
+					cur.Schedulers.Orchestrator.ConsecutiveCmdFailures = esc.updatedFailures
 				}
 			}
 		})
 	}
 
-	if triggerTwoFailure {
+	m.emitExecuteStepEscalation(s, orc, step, esc)
+	return nil
+}
+
+func (m *Module) handleCompactionStepObserved(s *agentsvc.Session, orc *agentsvc.OrchestratorState, phase string, step agentsvc.StepEvent) {
+	// Handle context compaction across any active Orchestrator phase:
+	// - Always clear cached plan-role delivery signature so the next plan turn re-anchors its role.
+	// - During execute (when not already soft-gated), only re-anchor the active <plan> via hidden
+	//   internal steer on engines where <plan> does not already survive compaction in thread-level
+	//   DeveloperInstructions (on Codex, ThreadStart/ThreadResume DeveloperInstructions persists across
+	//   compaction while older developer messages are dropped; injecting a role:user steer on every
+	//   compaction accumulates permanently in Codex replacement_history).
+	var reanchorNotice string
+	isCodexExec := m.isCodexExecutorProfile(*s, orc)
+	m.mu.Lock()
+	st := m.runtimeLocked(s.ID)
+	st.lastDeliveredPlanRoleKey = ""
+	alreadySeen := false
+	if cid := strings.TrimSpace(step.ItemID); cid != "" {
+		if st.seenCompactionItemIDs == nil {
+			st.seenCompactionItemIDs = make(map[string]struct{})
+		}
+		if _, exists := st.seenCompactionItemIDs[cid]; exists {
+			alreadySeen = true
+		} else {
+			st.seenCompactionItemIDs[cid] = struct{}{}
+		}
+	}
+	if !alreadySeen && !isCodexExec && phase == PhaseExecute && !st.softGateActive && strings.TrimSpace(orc.ActivePlan) != "" {
+		reanchorNotice = "Context was compacted during execution. Continue carrying out the active plan below without re-planning it:\n<plan>\n" +
+			strings.TrimSpace(orc.ActivePlan) + "\n</plan>\n" + PlanNonEscalationNotice
+	}
+	m.mu.Unlock()
+	if reanchorNotice != "" {
+		m.injectInternalSteer(s.ID, reanchorNotice)
+	}
+}
+
+func (m *Module) recordCommandStepOutcomeLocked(st *sessionRuntime, step agentsvc.StepEvent, esc *executeStepEscalationOpts) {
+	// Deduplicate finished command results by non-empty ItemID so start (ExitCode==nil) + finish (ExitCode!=nil)
+	// works normally while duplicate/replayed finish events never double-increment consecutiveFailures.
+	if itemID := strings.TrimSpace(step.ItemID); itemID != "" {
+		if st.seenCmdResultItemIDs == nil {
+			st.seenCmdResultItemIDs = make(map[string]struct{})
+		}
+		if _, exists := st.seenCmdResultItemIDs[itemID]; exists {
+			return
+		}
+		st.seenCmdResultItemIDs[itemID] = struct{}{}
+	}
+	normCmd := normalizeCommand(step.Command)
+	if normCmd == "" {
+		return
+	}
+	exitCode := *step.ExitCode
+	stderrTail := agentsvc.CapUTF8BytesTail(firstNonEmpty(step.StderrTail, step.Output), agentsvc.MaxHandoffCommandTailBytes)
+	st.recentCommands = appendCommandSummary(st.recentCommands, agentsvc.CommandSummary{
+		Command:    strings.TrimSpace(step.Command),
+		Cwd:        strings.TrimSpace(step.Cwd),
+		ExitCode:   int(exitCode),
+		DurationMs: step.DurationMs,
+		StderrTail: stderrTail,
+	})
+	if exitCode == 0 {
+		if normCmd == st.lastFailedCmd {
+			st.lastFailedCmd = ""
+			st.consecutiveFailures = 0
+			st.lastFailedExitCode = 0
+			st.lastStderrTail = ""
+			esc.updatedFailures = 0
+		}
+		return
+	}
+	if exitCode == 1 && isReadOnlyNonMatchProbeCommand(normCmd) {
+		// Exit code 1 from search/diff probes (rg, grep, diff, cmp) means "no match" or
+		// "files differ", not a build/test failure; do not count toward 2-failure handback.
+		return
+	}
+	if normCmd == st.lastFailedCmd {
+		st.consecutiveFailures++
+	} else {
+		st.lastFailedCmd = normCmd
+		st.consecutiveFailures = 1
+	}
+	st.lastFailedExitCode = exitCode
+	st.lastStderrTail = stderrTail
+	esc.updatedFailures = st.consecutiveFailures
+
+	if st.consecutiveFailures >= m.maxConsecutiveFailures {
+		alreadyTwoFailure := st.softGateActive && st.softGateReason == SoftGateTwoFailures
+		esc.twoFailureDetail = fmt.Sprintf(
+			"Command %q failed %d consecutive times (exit %d). Do not attempt a 3rd fix; call %s immediately to hand back to planner with unified diff and stderr.",
+			normCmd,
+			st.consecutiveFailures,
+			exitCode,
+			ToolEnterPlanMode,
+		)
+		esc.twoFailureNotice = fmt.Sprintf("%s %s", PlanReviewDueMarker, esc.twoFailureDetail)
+		st.softGateActive = true
+		st.softGateReason = SoftGateTwoFailures
+		st.softGateNotice = esc.twoFailureNotice
+		if !alreadyTwoFailure {
+			esc.triggerTwoFailure = true
+		}
+	}
+}
+
+func (m *Module) emitExecuteStepEscalation(s *agentsvc.Session, orc *agentsvc.OrchestratorState, step agentsvc.StepEvent, esc executeStepEscalationOpts) {
+	if esc.triggerTwoFailure {
 		if gw := m.gateway(); gw != nil {
 			gw.GateToolsUntil(s.ID, []string{ToolEnterPlanMode})
 			gw.NotifyToolsChanged(s.ID)
@@ -378,15 +390,15 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 				ToPhase:      PhasePlanReview,
 				FromSlot:     slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor),
 				ToSlot:       slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner),
-				FailureCount: updatedFailures,
+				FailureCount: esc.updatedFailures,
 				Title:        "Two consecutive command failures: planner handback required",
-				Detail:       twoFailureDetail,
+				Detail:       esc.twoFailureDetail,
 				TargetTurnID: step.TurnID,
 				CreatedAtMs:  m.now().UnixMilli(),
 			})
 		}
-		m.injectInternalSteer(s.ID, twoFailureNotice)
-	} else if triggerCadence {
+		m.injectInternalSteer(s.ID, esc.twoFailureNotice)
+	} else if esc.triggerCadence {
 		if gw := m.gateway(); gw != nil {
 			gw.GateToolsUntil(s.ID, []string{ToolEnterPlanMode})
 			gw.NotifyToolsChanged(s.ID)
@@ -399,17 +411,15 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 				FromPhase:    PhaseExecute,
 				FromSlot:     slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor),
 				ToSlot:       slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner),
-				StepCount:    newInvocationsCount,
+				StepCount:    esc.newInvocationsCount,
 				StepCadence:  m.reviewCadence,
 				Title:        "Plan review check-in reached",
 				TargetTurnID: step.TurnID,
 				CreatedAtMs:  m.now().UnixMilli(),
 			})
 		}
-		m.injectInternalSteer(s.ID, cadenceNotice)
+		m.injectInternalSteer(s.ID, esc.cadenceNotice)
 	}
-
-	return nil
 }
 
 // OnTurnSettled implements P2 TierIntraTurnPhase handoffs:

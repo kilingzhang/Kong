@@ -166,7 +166,7 @@ func (a *app) renderAgentThoughtDisclosure(
 					}
 				}
 				if truncItem != nil {
-					a.renderAgentItemPullStatus(c, t, p, tones, tx, sessID, sv, truncItem, "thought-pull-"+stateKey)
+					a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sessID, sv: sv, item: truncItem, key: "thought-pull-" + stateKey})
 				}
 			})
 		}
@@ -218,7 +218,7 @@ func (a *app) renderAgentWorkItemsChronological(
 			i = j
 			continue
 		}
-		a.renderAgentTraceToolStep(c, t, p, tones, tx, mdOpts, pv, blockID, sv, projectRoot, it, gp, false)
+		a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: t, p: p, tones: tones, tx: tx, traceMdOpts: mdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: it, glintProg: gp})
 		i++
 	}
 }
@@ -226,10 +226,7 @@ func (a *app) renderAgentWorkItemsChronological(
 func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, g agentTimelineGroup, forceOpen, flattenTools bool, glintProg float32) {
 	t, p, tones, tx := tc.t, tc.p, tc.tones, tc.tx
 	pv, blockID, sv, projectRoot, traceKey := tc.pv, tc.blockID, tc.sv, tc.projectRoot, tc.traceKey
-	mdOpts := a.agentTraceMarkdownOptions(c, t, p, tones, pv, blockID, projectRoot, tx)
-	disableMotion := a.agentMotionDisabled(c)
-	traceFont := a.scaledDocFont(13.5)
-
+	mdOpts := a.agentTraceMarkdownOptions(c, agentMarkdownOptsArgs{t: t, p: p, tones: tones, pv: pv, blockID: blockID, projectRoot: projectRoot, tx: tx})
 	switch g.kind {
 	case agentTimelineText:
 		var first *agentRenderItem
@@ -249,17 +246,18 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 		}
 		commCol := ui.Column(c.Key("timeline-text-"+g.key)).FillWidth().MinWidth(0).Padding(3, 6, 3, 2).Gap(4)
 		commHovered := commCol.Hovered() || usesTouchControls(c)
+		disableMotion := a.agentMotionDisabled(c)
 		commCol.Children(func() {
 			if body != "" {
 				workbench.RenderMarkdown(c, body, mdOpts, false)
 			}
 			if first != nil && first.detailMeta.DetailTruncated {
-				a.renderAgentItemPullStatus(c, t, p, tones, tx, sessID, sv, first, "commentary-pull-"+g.key)
+				a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sessID, sv: sv, item: first, key: "commentary-pull-" + g.key})
 			}
 			if first != nil {
-				a.renderAssistantTranslationOverlay(c, t, p, tones, tx, pv, blockID, sv, first, mdOpts)
+				a.renderAssistantTranslationOverlay(c, assistantTranslationOverlayArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, item: first, mdOpts: mdOpts})
 				if commHovered {
-					a.renderHoverTranslateActionButton(c, tones, p, tx, sessID, engine, sv, first, disableMotion)
+					a.renderHoverTranslateActionButton(c, hoverTranslateBtnArgs{tones: tones, p: p, tx: tx, sessID: sessID, engine: engine, sv: sv, item: first, disableMotion: disableMotion})
 				}
 			}
 		})
@@ -268,26 +266,36 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 		a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":think:" + g.key, items: g.items, running: g.running, durationMs: g.durationMs, forceOpen: forceOpen, glintProg: glintProg})
 		return
 	case agentTimelineSubagents:
-		a.renderAgentSubagentGroup(c, t, p, tones, tx, pv, blockID, sv, traceKey, g, forceOpen)
+		a.renderAgentSubagentGroup(c, agentSubagentGroupArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, traceKey: traceKey, g: g, forceOpen: forceOpen})
 		return
 	case agentTimelineSchedulerEvent:
 		if len(g.items) > 0 && g.items[0] != nil {
 			switch g.items[0].Kind {
 			case agentsvc.TurnItemKindExtensionArtifact:
-				a.renderAgentExtensionArtifactCard(c, t, p, tones, tx, blockID, g.items[0], g.items[0] == sv.latestArtideckReview, artideckReviewStatus(g.items[0].ArtifactCard, tx))
+				a.renderAgentExtensionArtifactCard(c, extensionArtifactCardArgs{t: t, p: p, tones: tones, tx: tx, blockID: blockID, item: g.items[0], autoOpen: g.items[0] == sv.latestArtideckReview, statusLabel: artideckReviewStatus(g.items[0].ArtifactCard, tx)})
 			case agentsvc.TurnItemKindExtensionEvent:
 				a.renderAgentExtensionEventCard(c, t, p, tones, tx, blockID, g.items[0])
 			default:
-				a.renderAgentSchedulerEventCard(c, t, p, tones, tx, sv, blockID, g.items[0])
+				a.renderAgentSchedulerEventCard(c, agentSchedulerEventCardArgs{t: t, p: p, tones: tones, tx: tx, sv: sv, blockID: blockID, item: g.items[0]})
 			}
 		}
 		return
 	case agentTimelineTools:
 		if len(g.items) == 1 {
-			a.renderAgentTraceToolStep(c, t, p, tones, tx, mdOpts, pv, blockID, sv, projectRoot, g.items[0], glintProg, true)
+			a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: t, p: p, tones: tones, tx: tx, traceMdOpts: mdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: g.items[0], glintProg: glintProg, showStepTimer: true})
 			return
 		}
-		st := inspectAgentWorkGroup(g.items)
+		a.renderAgentTimelineToolsGroup(c, tc, mdOpts, g, forceOpen, flattenTools, glintProg)
+		return
+	}
+}
+
+func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTraceCtx, mdOpts *markdown.Options, g agentTimelineGroup, forceOpen, flattenTools bool, glintProg float32) {
+	t, p, tx := tc.t, tc.p, tc.tx
+	pv, blockID, sv, projectRoot, traceKey := tc.pv, tc.blockID, tc.sv, tc.projectRoot, tc.traceKey
+	disableMotion := a.agentMotionDisabled(c)
+	traceFont := a.scaledDocFont(13.5)
+	st := inspectAgentWorkGroup(g.items)
 		if (flattenTools || st.toolCount == 1) && !g.running {
 			a.renderAgentWorkItemsChronological(c, tc, mdOpts, g.items, forceOpen, glintProg)
 			return
@@ -409,8 +417,6 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 				})
 			}
 		})
-		return
-	}
 }
 
 func (a *app) renderAgentTimelineBody(c *ui.Context, tc agentTimelineTraceCtx, spec agentTimelineBodySpec, body func()) {
@@ -609,17 +615,31 @@ func (a *app) attachAgentStepContextMenu(el ui.Element, c *ui.Context, tx locale
 	})
 }
 
-func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, traceMdOpts *markdown.Options, pv *agentPaneView, blockID string, sv *agentSessionView, projectRoot string, item *agentRenderItem, glintProg float32, showStepTimer bool) {
+type agentTraceStepView struct {
+	itemKey      string
+	label        string
+	totalAdd     int
+	totalDel     int
+	stepLiveMs   int64
+	stepProg     float32
+	hasDetail    bool
+	running      bool
+	background   bool
+	failed       bool
+	stepExpanded bool
+}
+
+func (a *app) renderAgentTraceToolStep(c *ui.Context, args agentTraceToolStepArgs) {
+	t, p, tones, tx, traceMdOpts, pv, blockID, sv, projectRoot, item, showStepTimer :=
+		args.t, args.p, args.tones, args.tx, args.traceMdOpts, args.pv, args.blockID, args.sv, args.projectRoot, args.item, args.showStepTimer
 	if item != nil && item.Kind == "subagent" {
-		a.renderAgentSubagentRow(c, t, p, tones, tx, blockID, item, false)
+		a.renderAgentSubagentRow(c, agentSubagentRowArgs{t: t, p: p, tones: tones, tx: tx, blockID: blockID, it: item})
 		return
 	}
-	label, monoTarget := agentToolStepLabelParts(tx, projectRoot, item)
+	label, _ := agentToolStepLabelParts(tx, projectRoot, item)
 	hasDetail := agentToolStepHasDetail(item)
 	running := !item.Completed || item.Status == "running"
 	background := running && item.Kind == "command" && item.Background
-	disableMotion := a.agentMotionDisabled(c)
-	declined := item.Status == "declined" || item.Status == "interrupted"
 	failed := item.Status != "interrupted" && (item.Status == "failed" || (item.ExitCode != nil && *item.ExitCode != 0))
 
 	totalAdd, totalDel := 0, 0
@@ -650,129 +670,16 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 	a.attachAgentStepContextMenu(stepCol, c, tx, blockID, projectRoot, item)
 
 	stepCol.Children(func() {
-		stepFont := a.scaledDocFont(13.5)
 		var stepLiveMs int64
 		if showStepTimer && running {
 			stepGs := sv.timelineGroupState("step-clock:" + itemKey)
 			stepLiveMs = agentLiveGroupElapsedMs(c, stepGs, itemKey, []*agentRenderItem{item})
 		}
-		ui.Row(c.Key("trace-step-hdr-" + itemKey)).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
-			btn := ui.ButtonBase(c.Key("trace-step-toggle-"+itemKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).
-				Gap(4).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Shrink(1).Label(label)
-			if hasDetail {
-				if btn.Pressed() {
-					btn.Background(p.Pressed)
-				} else if touchHover(c, btn) {
-					btn.Background(p.Hover)
-				}
-				applyTouchPressScale(c, btn, 0.985, disableMotion)
-			}
-			btn.Children(func() {
-				if background {
-					agentTraceStatusGutter(c).Children(func() {
-						ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent)
-					})
-				} else if !running && (failed || declined) {
-					dotColor := tones.Tertiary
-					if failed {
-						dotColor = p.Danger
-					} else {
-						dotColor = p.Warning
-					}
-					agentTraceStatusGutter(c).Children(func() {
-						ui.Box(c).Size(4.5, 4.5).Radius(2.25).Background(dotColor)
-					})
-				}
-
-				activeRow := (touchHover(c, btn) || btn.Pressed()) && hasDetail
-				labelColor := agentTraceLabelColor(t.Dark, p, activeRow)
-				metaColor := agentTraceMetaColor(t.Dark, p, activeRow)
-				_ = monoTarget
-				if running && !background {
-					renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), stepFont, t.Dark, p, disableMotion)
-				}
-				renderAgentMorphLabel(c, "step-label-"+itemKey, label, stepFont, labelColor,
-					agentShimmerStyle(t.Dark, p, labelColor, running, disableMotion)).MinWidth(0).Shrink(1)
-
-				if stepLiveMs >= 1000 {
-					ui.Text(c, formatAgentWorkDuration(stepLiveMs)).FontSize(stepFont).
-						TextColor(metaColor).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 0, 0, 3)
-				}
-				if totalAdd > 0 {
-					ui.Text(c, "+"+strconv.Itoa(totalAdd)).FontSize(11.5).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				if totalDel > 0 {
-					ui.Text(c, "-"+strconv.Itoa(totalDel)).FontSize(11.5).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				a.renderStepInlineMetaSummary(c, t, p, tones, tx, projectRoot, item)
-				if item.Status == "interrupted" {
-					ui.Box(c).Padding(1, 5).Radius(4).Background(p.WarningContainer).Shrink(0).Children(func() {
-						ui.Text(c, tx.AgentToolInterrupted()).FontSize(10).TextColor(p.WarningOnContainer).SingleLine()
-					})
-				} else if item.ExitCode != nil && *item.ExitCode != 0 {
-					ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
-						ui.Text(c, tx.AgentToolExitCode(strconv.Itoa(int(*item.ExitCode)))).FontSize(10).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
-					})
-				} else if item.Status == "failed" {
-					ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
-						ui.Text(c, tx.AgentToolFailed()).FontSize(10).TextColor(p.DangerOnContainer).SingleLine()
-					})
-				} else if item.Status == "declined" {
-					ui.Box(c).Padding(1, 5).Radius(4).Background(p.WarningContainer).Shrink(0).Children(func() {
-						ui.Text(c, tx.AgentToolDeclined()).FontSize(10).TextColor(p.WarningOnContainer).SingleLine()
-					})
-				}
-				if hasDetail {
-					chevColor := metaColor
-					if failed {
-						chevColor = p.Danger
-					} else if declined {
-						chevColor = p.Warning
-					}
-					renderAgentTraceChevron(c, stepProg*90, chevColor)
-				}
-			})
-			if background && item.ID != "" && a.agentCanStopBackgroundTask(blockID) {
-				a.renderAgentStopTaskButton(
-					c, p, tones, tx,
-					"trace-step-stop-"+itemKey,
-					blockID+":cmd:"+item.ID,
-					tx.AgentStopCommandHint(),
-					7, 4, disableMotion,
-					func() {
-						a.stopClaudeTaskForSession(blockID, item.ID)
-					},
-				)
-			}
-			if hasDetail {
-				trackAgentDisclosureAnchor(pv, "step:"+itemKey, btn)
-				btn.OnClick(func() {
-					a.touchHapticSelection(c)
-					next := !stepExpanded
-					armAgentDisclosureAnchor(pv, "step:"+itemKey, btn, disableMotion)
-					sv.setToolExpanded(item, next)
-					sv.closeToolNavsForItem(itemKey)
-					if item.ID != "" && item.ID != itemKey {
-						sv.closeToolNavsForItem(item.ID)
-					}
-					if next {
-						sv.setToolFullExpanded(item, false)
-						delete(sv.disclosures.toolScrolls, itemKey)
-						if item.ID != "" {
-							delete(sv.disclosures.toolScrolls, item.ID)
-						}
-						sv.disclosures.disclosureExpandSeq++
-						if item.detailMeta.DetailTruncated {
-							if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
-								item.detailMeta.DetailError = false
-								a.agentPullItemDetail(blk.SessionID, item.TurnID, item.ID)
-							}
-						}
-					} else if pv != nil && pv.scrollAnchor.holdScrollFrames < 2 {
-						pv.scrollAnchor.holdScrollFrames = 2
-					}
-				})
-			}
+		a.renderAgentTraceToolStepHeader(c, args, agentTraceStepView{
+			itemKey: itemKey, label: label, totalAdd: totalAdd, totalDel: totalDel,
+			stepLiveMs: stepLiveMs, stepProg: stepProg,
+			hasDetail: hasDetail, running: running, background: background,
+			failed: failed, stepExpanded: stepExpanded,
 		})
 
 		if stepExpanded && item.detailMeta.DetailTruncated && !item.detailMeta.DetailLoading && !item.detailMeta.DetailError {
@@ -787,12 +694,137 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 			clip.Children(func() {
 				inner = ui.Column(c.Key("tool-inner-"+itemKey)).Padding(4, 0, 6, 0).FillWidth().MinWidth(0).Shrink(0)
 				inner.Children(func() {
-					a.renderAgentToolCard(c, t, p, tones, tx, traceMdOpts, pv, blockID, sv, projectRoot, item, image)
+					a.renderAgentToolCard(c, agentToolCardArgs{t: t, p: p, tones: tones, tx: tx, traceMdOpts: traceMdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: item, image: image})
 				})
 			})
 			if stepProg < 0.999 {
 				clip.ClipY().Height(max(0, stepProg) * inner.LayoutBounds().H).Opacity(max(0, min(1, stepProg))).IgnoreInput(!stepExpanded)
 			}
+		}
+	})
+}
+
+func (a *app) renderAgentTraceToolStepHeader(c *ui.Context, args agentTraceToolStepArgs, step agentTraceStepView) {
+	t, p, tones, tx, pv, blockID, sv, projectRoot, item :=
+		args.t, args.p, args.tones, args.tx, args.pv, args.blockID, args.sv, args.projectRoot, args.item
+	itemKey, label, totalAdd, totalDel, stepLiveMs, stepProg :=
+		step.itemKey, step.label, step.totalAdd, step.totalDel, step.stepLiveMs, step.stepProg
+	hasDetail, running, background, failed, stepExpanded :=
+		step.hasDetail, step.running, step.background, step.failed, step.stepExpanded
+	declined := item.Status == "declined" || item.Status == "interrupted"
+	disableMotion := a.agentMotionDisabled(c)
+	stepFont := a.scaledDocFont(13.5)
+	ui.Row(c.Key("trace-step-hdr-" + itemKey)).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
+		btn := ui.ButtonBase(c.Key("trace-step-toggle-"+itemKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).
+			Gap(4).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Shrink(1).Label(label)
+		if hasDetail {
+			if btn.Pressed() {
+				btn.Background(p.Pressed)
+			} else if touchHover(c, btn) {
+				btn.Background(p.Hover)
+			}
+			applyTouchPressScale(c, btn, 0.985, disableMotion)
+		}
+		btn.Children(func() {
+			if background {
+				agentTraceStatusGutter(c).Children(func() {
+					ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent)
+				})
+			} else if !running && (failed || declined) {
+				dotColor := tones.Tertiary
+				if failed {
+					dotColor = p.Danger
+				} else {
+					dotColor = p.Warning
+				}
+				agentTraceStatusGutter(c).Children(func() {
+					ui.Box(c).Size(4.5, 4.5).Radius(2.25).Background(dotColor)
+				})
+			}
+
+			activeRow := (touchHover(c, btn) || btn.Pressed()) && hasDetail
+			labelColor := agentTraceLabelColor(t.Dark, p, activeRow)
+			metaColor := agentTraceMetaColor(t.Dark, p, activeRow)
+			if running && !background {
+				renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), stepFont, t.Dark, p, disableMotion)
+			}
+			renderAgentMorphLabel(c, "step-label-"+itemKey, label, stepFont, labelColor,
+				agentShimmerStyle(t.Dark, p, labelColor, running, disableMotion)).MinWidth(0).Shrink(1)
+
+			if stepLiveMs >= 1000 {
+				ui.Text(c, formatAgentWorkDuration(stepLiveMs)).FontSize(stepFont).
+					TextColor(metaColor).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 0, 0, 3)
+			}
+			if totalAdd > 0 {
+				ui.Text(c, "+"+strconv.Itoa(totalAdd)).FontSize(11.5).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
+			}
+			if totalDel > 0 {
+				ui.Text(c, "-"+strconv.Itoa(totalDel)).FontSize(11.5).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
+			}
+			a.renderStepInlineMetaSummary(c, t, p, tones, tx, projectRoot, item)
+			if item.Status == "interrupted" {
+				ui.Box(c).Padding(1, 5).Radius(4).Background(p.WarningContainer).Shrink(0).Children(func() {
+					ui.Text(c, tx.AgentToolInterrupted()).FontSize(10).TextColor(p.WarningOnContainer).SingleLine()
+				})
+			} else if item.ExitCode != nil && *item.ExitCode != 0 {
+				ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
+					ui.Text(c, tx.AgentToolExitCode(strconv.Itoa(int(*item.ExitCode)))).FontSize(10).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
+				})
+			} else if item.Status == "failed" {
+				ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
+					ui.Text(c, tx.AgentToolFailed()).FontSize(10).TextColor(p.DangerOnContainer).SingleLine()
+				})
+			} else if item.Status == "declined" {
+				ui.Box(c).Padding(1, 5).Radius(4).Background(p.WarningContainer).Shrink(0).Children(func() {
+					ui.Text(c, tx.AgentToolDeclined()).FontSize(10).TextColor(p.WarningOnContainer).SingleLine()
+				})
+			}
+			if hasDetail {
+				chevColor := metaColor
+				if failed {
+					chevColor = p.Danger
+				} else if declined {
+					chevColor = p.Warning
+				}
+				renderAgentTraceChevron(c, stepProg*90, chevColor)
+			}
+		})
+		if background && item.ID != "" && a.agentCanStopBackgroundTask(blockID) {
+			a.renderAgentStopTaskButton(c, agentStopTaskButtonOpts{
+				p: p, tones: tones, tx: tx,
+				keyPrefix: "trace-step-stop-" + itemKey, confirmKey: blockID + ":cmd:" + item.ID, hint: tx.AgentStopCommandHint(),
+				padX: 7, marginLeft: 4, disableMotion: disableMotion,
+				onConfirm: func() { a.stopClaudeTaskForSession(blockID, item.ID) },
+			})
+		}
+		if hasDetail {
+			trackAgentDisclosureAnchor(pv, "step:"+itemKey, btn)
+			btn.OnClick(func() {
+				a.touchHapticSelection(c)
+				next := !stepExpanded
+				armAgentDisclosureAnchor(pv, "step:"+itemKey, btn, disableMotion)
+				sv.setToolExpanded(item, next)
+				sv.closeToolNavsForItem(itemKey)
+				if item.ID != "" && item.ID != itemKey {
+					sv.closeToolNavsForItem(item.ID)
+				}
+				if next {
+					sv.setToolFullExpanded(item, false)
+					delete(sv.disclosures.toolScrolls, itemKey)
+					if item.ID != "" {
+						delete(sv.disclosures.toolScrolls, item.ID)
+					}
+					sv.disclosures.disclosureExpandSeq++
+					if item.detailMeta.DetailTruncated {
+						if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+							item.detailMeta.DetailError = false
+							a.agentPullItemDetail(blk.SessionID, item.TurnID, item.ID)
+						}
+					}
+				} else if pv != nil && pv.scrollAnchor.holdScrollFrames < 2 {
+					pv.scrollAnchor.holdScrollFrames = 2
+				}
+			})
 		}
 	})
 }

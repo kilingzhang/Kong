@@ -21,6 +21,14 @@ import (
 	"time"
 )
 
+type agyInstallStageSpec struct {
+	opID        string
+	asset       *AntigravityReleaseAsset
+	stageParent string
+	stagingDir  string
+	baseEnv     []string
+}
+
 func (s *Service) runAntigravityInstallWorker(
 	opCtx context.Context,
 	opID string,
@@ -38,47 +46,111 @@ func (s *Service) runAntigravityInstallWorker(
 		s.agy.bin.mu.Unlock()
 	}()
 
-	failOrCancel := func(err error) {
-		ctxErr := opCtx.Err()
-		s.agy.bin.mu.Lock()
-		if s.agy.bin.operationID != opID {
-			s.agy.bin.mu.Unlock()
-			return
-		}
-		if ctxErr != nil || errors.Is(err, context.Canceled) {
-			s.agy.bin.phase = BinaryPhaseCancelled
-			s.agy.bin.errorKind = "cancelled"
-			s.agy.bin.errorDetail = "Installation cancelled. The previous runtime is unchanged."
-		} else {
-			s.agy.bin.phase = BinaryPhaseFailed
-			var opErr *BinaryOpError
-			if errors.As(err, &opErr) {
-				s.agy.bin.errorKind = opErr.Kind
-				s.agy.bin.errorDetail = opErr.Detail
-			} else {
-				s.agy.bin.errorKind = "install_failed"
-				s.agy.bin.errorDetail = err.Error()
-			}
-		}
-		s.agy.bin.progressLine = ""
-		st := s.buildAntigravityBinaryStateLocked(context.Background())
-		s.agy.bin.mu.Unlock()
-		s.maybeBroadcastAntigravityBinaryState(st)
+	asset, err := s.prepareAntigravityInstallAsset(opCtx, opID, opts, preAsset)
+	if err != nil {
+		s.failAntigravityInstallWorker(opCtx, opID, err)
+		return
 	}
 
+	baseEnv, _ := s.buildBaseEnvironment(opCtx)
+
+	// Fast path for managed install when exact release already exists on disk.
+	if inPlaceRealPath == "" && !opts.Reinstall {
+		activated, fastErr := s.tryActivateExistingAntigravityRelease(opCtx, opID, asset, managedRoot, baseEnv)
+		if fastErr != nil {
+			s.failAntigravityInstallWorker(opCtx, opID, fastErr)
+			return
+		}
+		if activated {
+			return
+		}
+	}
+
+	stageParent := managedRoot
+	if inPlaceRealPath != "" {
+		stageParent = antigravityStagingRootDir(s.stateDir)
+	}
+	if err := os.MkdirAll(stageParent, 0700); err != nil {
+		s.failAntigravityInstallWorker(opCtx, opID, newBinaryOpError("install_failed", fmt.Sprintf("Create staging root: %v", err), err))
+		return
+	}
+	if inPlaceRealPath != "" {
+		defer func() {
+			_ = os.Remove(stageParent)
+		}()
+	}
+
+	stagingDir, err := os.MkdirTemp(stageParent, ".install-*")
+	if err != nil {
+		s.failAntigravityInstallWorker(opCtx, opID, newBinaryOpError("install_failed", fmt.Sprintf("Create staging directory: %v", err), err))
+		return
+	}
+	defer os.RemoveAll(stagingDir)
+
+	extractedExe, runtimeDir, exeBytes, err := s.stageAndVerifyAntigravityRelease(opCtx, agyInstallStageSpec{
+		opID:        opID,
+		asset:       asset,
+		stageParent: stageParent,
+		stagingDir:  stagingDir,
+		baseEnv:     baseEnv,
+	})
+	if err != nil {
+		s.failAntigravityInstallWorker(opCtx, opID, err)
+		return
+	}
+
+	// Single-copy in-place update over an adopted standalone PATH binary (such as ~/.local/bin/agy).
+	if inPlaceRealPath != "" {
+		if err := s.commitInPlaceAntigravityInstall(opID, asset, extractedExe, inPlaceRealPath, inPlaceExecPath); err != nil {
+			s.failAntigravityInstallWorker(opCtx, opID, err)
+		}
+		return
+	}
+
+	if err := s.promoteManagedAntigravityRelease(opID, asset, extractedExe, runtimeDir, managedRoot, exeBytes); err != nil {
+		s.failAntigravityInstallWorker(opCtx, opID, err)
+	}
+}
+
+func (s *Service) failAntigravityInstallWorker(opCtx context.Context, opID string, err error) {
+	ctxErr := opCtx.Err()
+	s.agy.bin.mu.Lock()
+	if s.agy.bin.operationID != opID {
+		s.agy.bin.mu.Unlock()
+		return
+	}
+	if ctxErr != nil || errors.Is(err, context.Canceled) {
+		s.agy.bin.phase = BinaryPhaseCancelled
+		s.agy.bin.errorKind = "cancelled"
+		s.agy.bin.errorDetail = "Installation cancelled. The previous runtime is unchanged."
+	} else {
+		s.agy.bin.phase = BinaryPhaseFailed
+		var opErr *BinaryOpError
+		if errors.As(err, &opErr) {
+			s.agy.bin.errorKind = opErr.Kind
+			s.agy.bin.errorDetail = opErr.Detail
+		} else {
+			s.agy.bin.errorKind = "install_failed"
+			s.agy.bin.errorDetail = err.Error()
+		}
+	}
+	s.agy.bin.progressLine = ""
+	st := s.buildAntigravityBinaryStateLocked(context.Background())
+	s.agy.bin.mu.Unlock()
+	s.maybeBroadcastAntigravityBinaryState(st)
+}
+
+func (s *Service) prepareAntigravityInstallAsset(opCtx context.Context, opID string, opts CodexInstallOptions, preAsset *AntigravityReleaseAsset) (*AntigravityReleaseAsset, error) {
 	asset := preAsset
 	if asset == nil || (opts.Version != "" && asset.Version != opts.Version) {
 		fetched, err := s.fetchLatestAntigravityRelease(opCtx)
 		if err != nil {
-			failOrCancel(err)
-			return
+			return nil, err
 		}
 		asset = fetched
 	}
-
 	if err := validateVersionString(asset.Version); err != nil {
-		failOrCancel(newBinaryOpError("verify_failed", fmt.Sprintf("Invalid Antigravity release version %q.", asset.Version), err))
-		return
+		return nil, newBinaryOpError("verify_failed", fmt.Sprintf("Invalid Antigravity release version %q.", asset.Version), err)
 	}
 
 	s.agy.bin.mu.Lock()
@@ -91,73 +163,51 @@ func (s *Service) runAntigravityInstallWorker(
 	}
 	s.agy.bin.mu.Unlock()
 	s.broadcastCurrentAntigravityBinaryState(context.Background())
+	return asset, nil
+}
 
-	baseEnv, _ := s.buildBaseEnvironment(opCtx)
+func (s *Service) tryActivateExistingAntigravityRelease(opCtx context.Context, opID string, asset *AntigravityReleaseAsset, managedRoot string, baseEnv []string) (bool, error) {
+	destDir := filepath.Join(managedRoot, asset.Version)
+	if _, statErr := os.Stat(destDir); statErr != nil {
+		return false, nil
+	}
+	existing, err := s.verifyCompleteAntigravityManagedRelease(opCtx, destDir, asset.Version, asset.SHA512, asset.SHA256, baseEnv)
+	if err != nil || !existing.Valid {
+		return false, nil
+	}
+	if err := atomicWriteActiveVersion(managedRoot, asset.Version); err != nil {
+		return false, newBinaryOpError("install_failed", fmt.Sprintf("Activate Antigravity %s: %v", asset.Version, err), err)
+	}
+	s.pruneSupersededAntigravityVersions(managedRoot, asset.Version)
+	s.finishAntigravityInstallSuccess(opID, asset, managedRoot)
+	return true, nil
+}
 
-	// Fast path for managed install when exact release already exists on disk.
-	if inPlaceRealPath == "" && !opts.Reinstall {
-		destDir := filepath.Join(managedRoot, asset.Version)
-		if _, statErr := os.Stat(destDir); statErr == nil {
-			if existing, err := s.verifyCompleteAntigravityManagedRelease(opCtx, destDir, asset.Version, asset.SHA512, asset.SHA256, baseEnv); err == nil && existing.Valid {
-				if err := atomicWriteActiveVersion(managedRoot, asset.Version); err != nil {
-					failOrCancel(newBinaryOpError("install_failed", fmt.Sprintf("Activate Antigravity %s: %v", asset.Version, err), err))
-					return
-				}
-				s.pruneSupersededAntigravityVersions(managedRoot, asset.Version)
-				s.finishAntigravityInstallSuccess(opID, asset, managedRoot)
-				return
-			}
-		}
-	}
-
-	stageParent := managedRoot
-	if inPlaceRealPath != "" {
-		stageParent = antigravityStagingRootDir(s.stateDir)
-	}
-	if err := os.MkdirAll(stageParent, 0700); err != nil {
-		failOrCancel(newBinaryOpError("install_failed", fmt.Sprintf("Create staging root: %v", err), err))
-		return
-	}
-	if inPlaceRealPath != "" {
-		defer func() {
-			_ = os.Remove(stageParent)
-		}()
-	}
-
+func (s *Service) stageAndVerifyAntigravityRelease(opCtx context.Context, in agyInstallStageSpec) (extractedExe, runtimeDir string, exeBytes int64, err error) {
 	// Disk free-space check (1.25 GiB for full production CLI, scaled down for small test fixtures).
 	requiredBytes := uint64(antigravityDefaultRequiredDiskBytes)
-	if asset.ArchiveBytes > 0 && asset.ArchiveBytes < 64*1024*1024 {
-		requiredBytes = uint64(asset.ArchiveBytes)*2 + 16*1024*1024
+	if in.asset.ArchiveBytes > 0 && in.asset.ArchiveBytes < 64*1024*1024 {
+		requiredBytes = uint64(in.asset.ArchiveBytes)*2 + 16*1024*1024
 	}
 	if os.Getenv("KONG_SKIP_DISK_SPACE_CHECK") != "1" {
-		if avail, ok := availableDiskBytes(stageParent); ok && avail < requiredBytes {
+		if avail, ok := availableDiskBytes(in.stageParent); ok && avail < requiredBytes {
 			needMiB := (requiredBytes + 1024*1024 - 1) / (1024 * 1024)
-			failOrCancel(newBinaryOpError("download_failed", fmt.Sprintf("Antigravity needs at least %d MiB of free disk space to install.", needMiB), nil))
-			return
+			return "", "", 0, newBinaryOpError("download_failed", fmt.Sprintf("Antigravity needs at least %d MiB of free disk space to install.", needMiB), nil)
 		}
 	}
 
-	stagingDir, err := os.MkdirTemp(stageParent, ".install-*")
-	if err != nil {
-		failOrCancel(newBinaryOpError("install_failed", fmt.Sprintf("Create staging directory: %v", err), err))
-		return
-	}
-	defer os.RemoveAll(stagingDir)
-
-	archivePath := filepath.Join(stagingDir, "download.pkg")
-	runtimeDir := filepath.Join(stagingDir, "runtime")
+	archivePath := filepath.Join(in.stagingDir, "download.pkg")
+	runtimeDir = filepath.Join(in.stagingDir, "runtime")
 	if err := os.MkdirAll(runtimeDir, 0755); err != nil {
-		failOrCancel(newBinaryOpError("install_failed", fmt.Sprintf("Create runtime directory: %v", err), err))
-		return
+		return "", "", 0, newBinaryOpError("install_failed", fmt.Sprintf("Create runtime directory: %v", err), err)
 	}
 
-	if err := s.downloadAndVerifyAntigravityAsset(opCtx, opID, asset, archivePath); err != nil {
-		failOrCancel(err)
-		return
+	if err := s.downloadAndVerifyAntigravityAsset(opCtx, in.opID, in.asset, archivePath); err != nil {
+		return "", "", 0, err
 	}
 
-	s.setAntigravityBinaryPhase(opID, BinaryPhaseExtracting, "")
-	exeName := asset.ExecutableName
+	s.setAntigravityBinaryPhase(in.opID, BinaryPhaseExtracting, "")
+	exeName := in.asset.ExecutableName
 	if exeName == "" {
 		if runtime.GOOS == "windows" {
 			exeName = "agy.exe"
@@ -165,38 +215,37 @@ func (s *Service) runAntigravityInstallWorker(
 			exeName = "antigravity"
 		}
 	}
-	extractedExe, exeBytes, err := extractAntigravityArchive(opCtx, archivePath, runtimeDir, asset.Format, exeName)
+	extractedExe, exeBytes, err = extractAntigravityArchive(opCtx, archivePath, runtimeDir, in.asset.Format, exeName)
 	if err != nil {
-		failOrCancel(err)
-		return
+		return "", "", 0, err
 	}
 	_ = os.Remove(archivePath)
 
-	s.setAntigravityBinaryPhase(opID, BinaryPhaseVerifying, "")
-	if err := verifyAntigravityACP(opCtx, extractedExe, "", asset.Version, s.version, baseEnv); err != nil {
-		failOrCancel(err)
-		return
+	s.setAntigravityBinaryPhase(in.opID, BinaryPhaseVerifying, "")
+	if err := verifyAntigravityACP(opCtx, extractedExe, "", in.asset.Version, s.version, in.baseEnv); err != nil {
+		return "", "", 0, err
 	}
+	return extractedExe, runtimeDir, exeBytes, nil
+}
 
-	// Single-copy in-place update over an adopted standalone PATH binary (such as ~/.local/bin/agy).
-	if inPlaceRealPath != "" {
-		if err := atomicReplaceExecutableFile(extractedExe, inPlaceRealPath); err != nil {
-			failOrCancel(newBinaryOpError("install_failed", fmt.Sprintf("Update %s in place: %v", inPlaceRealPath, err), err))
-			return
-		}
-		s.invalidateAgyProbeCacheUnder(inPlaceRealPath)
-		if inPlaceExecPath != "" {
-			s.invalidateAgyProbeCacheUnder(inPlaceExecPath)
-		}
-		probeTarget := inPlaceExecPath
-		if probeTarget == "" {
-			probeTarget = inPlaceRealPath
-		}
-		s.recordVerifiedAgyProbe(probeTarget, inPlaceRealPath, asset.Version)
-		s.finishAntigravityInstallSuccess(opID, asset, "")
-		return
+func (s *Service) commitInPlaceAntigravityInstall(opID string, asset *AntigravityReleaseAsset, extractedExe, inPlaceRealPath, inPlaceExecPath string) error {
+	if err := atomicReplaceExecutableFile(extractedExe, inPlaceRealPath); err != nil {
+		return newBinaryOpError("install_failed", fmt.Sprintf("Update %s in place: %v", inPlaceRealPath, err), err)
 	}
+	s.invalidateAgyProbeCacheUnder(inPlaceRealPath)
+	if inPlaceExecPath != "" {
+		s.invalidateAgyProbeCacheUnder(inPlaceExecPath)
+	}
+	probeTarget := inPlaceExecPath
+	if probeTarget == "" {
+		probeTarget = inPlaceRealPath
+	}
+	s.recordVerifiedAgyProbe(probeTarget, inPlaceRealPath, asset.Version)
+	s.finishAntigravityInstallSuccess(opID, asset, "")
+	return nil
+}
 
+func (s *Service) promoteManagedAntigravityRelease(opID string, asset *AntigravityReleaseAsset, extractedExe, runtimeDir, managedRoot string, exeBytes int64) error {
 	completeData, err := json.MarshalIndent(agyManagedCompleteRecord{
 		Version:         asset.Version,
 		Target:          asset.Target,
@@ -206,12 +255,10 @@ func (s *Service) runAntigravityInstallWorker(
 		ExecutableBytes: exeBytes,
 	}, "", "  ")
 	if err != nil {
-		failOrCancel(err)
-		return
+		return err
 	}
 	if err := os.WriteFile(filepath.Join(runtimeDir, antigravityManagedCompleteFile), append(completeData, '\n'), 0600); err != nil {
-		failOrCancel(newBinaryOpError("install_failed", fmt.Sprintf("Write install marker: %v", err), err))
-		return
+		return newBinaryOpError("install_failed", fmt.Sprintf("Write install marker: %v", err), err)
 	}
 
 	destDir := filepath.Join(managedRoot, asset.Version)
@@ -219,13 +266,11 @@ func (s *Service) runAntigravityInstallWorker(
 	if _, statErr := os.Stat(destDir); statErr == nil {
 		tmpBackup, bErr := os.MkdirTemp(managedRoot, ".backup-*")
 		if bErr != nil {
-			failOrCancel(bErr)
-			return
+			return bErr
 		}
 		_ = os.RemoveAll(tmpBackup)
 		if rErr := os.Rename(destDir, tmpBackup); rErr != nil {
-			failOrCancel(newBinaryOpError("install_failed", fmt.Sprintf("Replace existing version %s: %v", asset.Version, rErr), rErr))
-			return
+			return newBinaryOpError("install_failed", fmt.Sprintf("Replace existing version %s: %v", asset.Version, rErr), rErr)
 		}
 		backupDir = tmpBackup
 	}
@@ -234,20 +279,19 @@ func (s *Service) runAntigravityInstallWorker(
 		if backupDir != "" {
 			_ = os.Rename(backupDir, destDir)
 		}
-		failOrCancel(newBinaryOpError("install_failed", fmt.Sprintf("Promote version %s: %v", asset.Version, err), err))
-		return
+		return newBinaryOpError("install_failed", fmt.Sprintf("Promote version %s: %v", asset.Version, err), err)
 	}
 	if backupDir != "" {
 		_ = os.RemoveAll(backupDir)
 	}
 
 	if err := atomicWriteActiveVersion(managedRoot, asset.Version); err != nil {
-		failOrCancel(newBinaryOpError("install_failed", fmt.Sprintf("Activate Antigravity %s: %v", asset.Version, err), err))
-		return
+		return newBinaryOpError("install_failed", fmt.Sprintf("Activate Antigravity %s: %v", asset.Version, err), err)
 	}
 
 	s.pruneSupersededAntigravityVersions(managedRoot, asset.Version)
 	s.finishAntigravityInstallSuccess(opID, asset, managedRoot)
+	return nil
 }
 
 func atomicReplaceExecutableFile(srcExe, dstPath string) error {

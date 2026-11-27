@@ -459,9 +459,9 @@ func (a *app) renderDiffReviewEditorModal(c *ui.Context, p uiPalette, tones agen
 				Background(p.SurfaceRaised).Border(1, p.Border).Padding(16).Gap(10).
 				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.28))
 		}
-		if a.bindAdaptiveSheetGesture(c, "diff-review-"+blk.ID, sheet, &st.editorOpen, func() {
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "diff-review-" + blk.ID, sheet: sheet, open: &st.editorOpen, onDismiss: func() {
 			st.editorOpen = false
-		}, backdrop, panel, 0.36, p.Border) {
+		}, baseAlpha: 0.36, borderColor: p.Border}) {
 			return
 		}
 		panel.Children(func() {

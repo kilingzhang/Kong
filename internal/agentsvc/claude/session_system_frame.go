@@ -537,43 +537,19 @@ func (s *Session) startForegroundBashTaskTail(turnID, taskID, toolUseID, rawSess
 }
 
 func (s *Session) handleTaskProgressFrame(turnID, nativeID string, line []byte) {
-	var tp struct {
-		TaskID           string                  `json:"task_id"`
-		ToolUseID        string                  `json:"tool_use_id"`
-		Description      string                  `json:"description"`
-		WorkflowProgress []WorkflowProgressEntry `json:"workflow_progress"`
-	}
+	var tp taskProgressFramePayload
 	if json.Unmarshal(line, &tp) != nil {
 		return
 	}
-	effTurn := s.onClaudeTaskProgressSubagent(tp.TaskID, tp.ToolUseID, tp.Description, turnID)
+	effTurn, handled := s.onClaudeTaskProgressSubagent(tp, nativeID, turnID)
+	if handled {
+		return
+	}
 	itemID := strings.TrimSpace(tp.ToolUseID)
 	if itemID == "" {
 		itemID = strings.TrimSpace(tp.TaskID)
 	}
-	if itemID != "" && len(tp.WorkflowProgress) > 0 {
-		s.mu.Lock()
-		if s.tasks.workflowStates == nil {
-			s.tasks.workflowStates = make(map[string]*WorkflowProgressState)
-		}
-		st := s.tasks.workflowStates[itemID]
-		if st == nil {
-			st = &WorkflowProgressState{}
-			s.tasks.workflowStates[itemID] = st
-		}
-		delta := MergeWorkflowProgress(st, tp.WorkflowProgress)
-		s.mu.Unlock()
-		if delta != "" {
-			s.emitEvent(agentsvc.SessionEvent{
-				Type:      "command_output_delta",
-				SessionID: s.sessionID,
-				ThreadID:  nativeID,
-				TurnID:    effTurn,
-				ItemID:    itemID,
-				Delta:     delta,
-			})
-		}
-	} else if itemID != "" && strings.TrimSpace(tp.Description) != "" {
+	if itemID != "" && strings.TrimSpace(tp.Description) != "" {
 		s.emitEvent(agentsvc.SessionEvent{
 			Type:      "command_output_delta",
 			SessionID: s.sessionID,
@@ -587,11 +563,12 @@ func (s *Session) handleTaskProgressFrame(turnID, nativeID string, line []byte) 
 
 func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, line []byte) {
 	var tn struct {
-		TaskID     string `json:"task_id"`
-		ToolUseID  string `json:"tool_use_id"`
-		Status     string `json:"status"`
-		Summary    string `json:"summary"`
-		OutputFile string `json:"output_file"`
+		TaskID     string                `json:"task_id"`
+		ToolUseID  string                `json:"tool_use_id"`
+		Status     string                `json:"status"`
+		Summary    string                `json:"summary"`
+		OutputFile string                `json:"output_file"`
+		Usage      *claudeTaskUsageFrame `json:"usage,omitempty"`
 	}
 	if json.Unmarshal(line, &tn) != nil {
 		return
@@ -602,7 +579,16 @@ func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, line []by
 		return
 	}
 	s.stopTaskTail("task:" + tid)
-	effTurn := s.onClaudeTaskNotificationSubagent(tid, tn.ToolUseID, tn.Status, tn.Summary, tn.OutputFile, nativeID, turnID)
+	effTurn := s.onClaudeTaskNotificationSubagent(claudeTaskNotificationInput{
+		TaskID:         tid,
+		ToolUseID:      tn.ToolUseID,
+		RawStatus:      tn.Status,
+		Summary:        tn.Summary,
+		OutputFile:     tn.OutputFile,
+		NativeID:       nativeID,
+		FallbackTurnID: turnID,
+		Usage:          tn.Usage,
+	})
 	s.mu.Lock()
 	prevBgCount := s.runningBackgroundTaskCountLocked()
 	delete(s.tasks.inFlightSubagents, tid)

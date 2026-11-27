@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"image/color"
 	"image/png"
@@ -8,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -2054,54 +2058,104 @@ func TestSidebarPinAndForkIconsRightAligned(t *testing.T) {
 	}
 }
 
-func TestSidebarManualUnreadToggleAndLifecycle(t *testing.T) {
-	env := setupSidebarTestWorkspace(t, "zh-Hans")
-	a, tt := env.a, env.tt
-	m := a.msg()
-	nowMs := tt.Now().UnixMilli()
-	oldMs := tt.Now().Add(-36 * time.Hour).UnixMilli()
-
-	olderSess, snap, err := env.svc.CreateSession(env.proj1.ID, "两天前的会话", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	settledSess, snap, err := env.svc.CreateSession(env.proj2.ID, "已完结待跟进", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	settledSess, snap, err = env.svc.SetSessionSettled(settledSess.ID, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	autoUnreadSess, snap, err := env.svc.CreateSession(env.proj2.ID, "自动完成结果", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	autoErrSess, snap, err := env.svc.CreateSession(env.proj2.ID, "自动失败结果", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range snap.Sessions {
-		s := &snap.Sessions[i]
-		switch s.ID {
-		case olderSess.ID:
-			s.UpdatedAt = oldMs
-			s.CreatedAt = oldMs
-		case env.s1.ID, env.s2.ID, env.s3.ID:
-			s.UpdatedAt = nowMs
-			s.CreatedAt = nowMs
-		case autoUnreadSess.ID:
-			s.Status = "idle"
-			s.HasUnread = true
-			s.UpdatedAt = nowMs - 1000
-		case autoErrSess.ID:
-			s.Status = "error"
-			s.HasUnread = true
-			s.UpdatedAt = nowMs - 2000
+func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
+	var threadSeq atomic.Int64
+	var turnSeq atomic.Int64
+	var h *agentTestHarness
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/start":
+			tid := fmt.Sprintf("thr-unread-%d", threadSeq.Add(1))
+			b, _ := json.Marshal(map[string]any{
+				"approvalPolicy":    "on-request",
+				"approvalsReviewer": "user",
+				"cwd":               h.repoDir,
+				"model":             "gpt-5.4",
+				"modelProvider":     "openai",
+				"sandbox":           map[string]any{"type": "workspaceWrite"},
+				"thread": map[string]any{
+					"id": tid, "projectId": nil, "sessionId": "sess-" + tid, "cliVersion": "1.0.0",
+					"createdAt": 1700000000, "cwd": h.repoDir, "modelProvider": "openai", "preview": "",
+					"source": "exec", "status": map[string]any{"type": "idle"}, "turns": []any{},
+					"updatedAt": 1700000000, "ephemeral": false,
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			turnID := fmt.Sprintf("turn-unread-%d", turnSeq.Add(1))
+			b, _ := json.Marshal(map[string]any{
+				"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		default:
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
+	})
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+	tt := newTester(t, a)
+	m := a.msg()
+
+	proj1, _, err := h.svc.AddProject("Alpha Repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj2Dir := filepath.Join(t.TempDir(), "beta-docs")
+	if err := os.MkdirAll(proj2Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	proj2, _, err := h.svc.AddProject("Beta Docs", proj2Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runTurnAndComplete := func(projID, title, turnStatus string) agentsvc.Session {
+		t.Helper()
+		sess, _, err := h.svc.CreateSession(projID, title, "gpt-5.4", "medium")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, turnID, err := h.svc.StartTurn(context.Background(), sess.ID, "run", "gpt-5.4", "medium")
+		if err != nil {
+			t.Fatal(err)
+		}
+		started, _, ok := h.svc.FindSession(sess.ID)
+		if !ok || started.ActiveNativeThreadID() == "" {
+			t.Fatalf("expected started session %q to own a thread, got %+v", title, started)
+		}
+		h.tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+			"threadId": started.ActiveNativeThreadID(),
+			"turn":     map[string]any{"id": turnID, "status": turnStatus, "items": []any{}},
+		})
+		h.waitForEvent(t, a, tt, "turn_completed")
+		doneSess, _, _ := h.svc.FindSession(sess.ID)
+		return doneSess
+	}
+
+	autoErrSess := runTurnAndComplete(proj2.ID, "自动失败结果", "failed")
+	time.Sleep(2 * time.Millisecond)
+	autoUnreadSess := runTurnAndComplete(proj2.ID, "自动完成结果", "completed")
+	time.Sleep(2 * time.Millisecond)
+	interruptedSess := runTurnAndComplete(proj2.ID, "已中断会话", "interrupted")
+	time.Sleep(2 * time.Millisecond)
+	s1, _, err := h.svc.CreateSession(proj1.ID, "Fix Sidebar Search", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, _, err := h.svc.CreateSession(proj1.ID, "Refactor Pin Storage", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	s3, snap, err := h.svc.CreateSession(proj2.ID, "Update Navigation Spec", "", "")
+	if err != nil {
+		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(env.s1.ID)
+	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	rowRect := func(title string) ui.Rect {
@@ -2112,103 +2166,166 @@ func TestSidebarManualUnreadToggleAndLifecycle(t *testing.T) {
 		}
 		return r
 	}
+	titleLine := func(r ui.Rect) ui.Rect {
+		r.Y += 4
+		r.H = 18
+		return r
+	}
+	assertRowHasColor := func(name string, bounds ui.Rect, want ui.Color) {
+		t.Helper()
+		img := tt.Image()
+		rgba := color.RGBA{R: want.R, G: want.G, B: want.B, A: want.A}
+		for y := int(bounds.Y); y < int(bounds.Y+bounds.H); y++ {
+			for x := int(bounds.X); x < int(bounds.X+bounds.W); x++ {
+				if img.RGBAAt(x, y) == rgba {
+					return
+				}
+			}
+		}
+		t.Fatalf("%s has no pixels with color %v in bounds %+v", name, rgba, bounds)
+	}
+	assertRowNoColor := func(name string, bounds ui.Rect, forbidden ui.Color) {
+		t.Helper()
+		img := tt.Image()
+		rgba := color.RGBA{R: forbidden.R, G: forbidden.G, B: forbidden.B, A: forbidden.A}
+		for y := int(bounds.Y); y < int(bounds.Y+bounds.H); y++ {
+			for x := int(bounds.X); x < int(bounds.X+bounds.W); x++ {
+				if img.RGBAAt(x, y) == rgba {
+					t.Fatalf("%s unexpectedly contains color %v at (%d,%d)", name, rgba, x, y)
+				}
+			}
+		}
+	}
 
-	// 1. Right-click idle inactive s2 -> Mark as Unread -> blue dot + badge + sorts above ordinary s3.
-	s2Rect := rowRect(env.s2.Title)
+	// 1. Right-click idle inactive s2 -> Mark as Unread -> standard green dot + "新结果" label + sorts in unread tier above s3.
+	s2Rect := rowRect(s2.Title)
 	tt.RightClickAt(s2Rect.X+s2Rect.W/2, s2Rect.Y+s2Rect.H/2)
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentMarkSessionUnread()); err != nil {
 		t.Fatalf("choose Mark as Unread on s2: %v", err)
 	}
-	tt.Frame()
+	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
 
-	cur2, ok := a.agentFindSession(env.s2.ID)
-	if !ok || !cur2.HasUnread || !cur2.IsManuallyUnread() {
-		t.Fatalf("expected s2 manually unread, got ok=%v sess=%+v", ok, cur2)
+	cur2, ok := a.agentFindSession(s2.ID)
+	if !ok || !cur2.HasUnread {
+		t.Fatalf("expected s2 unread, got ok=%v sess=%+v", ok, cur2)
 	}
-	manualDot, ok := tt.Find(m.AgentUnreadManualBadgeTooltip())
-	if !ok {
-		t.Fatalf("missing manual unread dot tooltip %q, texts=%v", m.AgentUnreadManualBadgeTooltip(), tt.Texts())
+	s2After := rowRect(s2.Title)
+	assertRowHasColor("s2 unread green light", titleLine(s2After), sidebarSessionStatusColors(false).completed)
+	if !tt.HasText(m.SidebarUnreadResult()) {
+		t.Fatalf("expected %q label for unread row", m.SidebarUnreadResult())
 	}
-	assertDotColor(t, tt, manualDot, sidebarSessionStatusColors(false).unread)
-	if !tt.HasText(m.SidebarUnreadManual()) {
-		t.Fatalf("expected %q label for manual unread row", m.SidebarUnreadManual())
-	}
-	s2After := rowRect(env.s2.Title)
-	s3After := rowRect(env.s3.Title)
-	if s2After.Y >= s3After.Y {
-		t.Fatalf("expected manually unread s2 above ordinary s3: s2=%+v s3=%+v", s2After, s3After)
+	s3After := rowRect(s3.Title)
+	autoUnreadAfter := rowRect(autoUnreadSess.Title)
+	autoErrAfter := rowRect(autoErrSess.Title)
+	if !(autoErrAfter.Y < s2After.Y && s2After.Y < autoUnreadAfter.Y && autoUnreadAfter.Y < s3After.Y) {
+		t.Fatalf("unexpected unread sort order: err=%v s2=%v autoUnread=%v s3=%v", autoErrAfter, s2After, autoUnreadAfter, s3After)
 	}
 
-	// Save zh-Hans light & dark and en light snapshots showing manual unread alongside auto-unread.
-	saveSnapshot(t, tt, "sidebar-manual-unread-light-zh")
+	// Save zh-Hans light & dark and en light snapshots showing unified unread alongside auto-unread.
+	saveSnapshot(t, tt, "sidebar-unread-light-zh")
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
 	tt.Frame()
-	if dotDark, ok := tt.Find(m.AgentUnreadManualBadgeTooltip()); !ok {
-		t.Fatal("missing manual unread dot in dark mode")
-	} else {
-		assertDotColor(t, tt, dotDark, sidebarSessionStatusColors(true).unread)
-	}
-	saveSnapshot(t, tt, "sidebar-manual-unread-dark-zh")
+	assertRowHasColor("s2 unread green dark", titleLine(rowRect(s2.Title)), sidebarSessionStatusColors(true).completed)
+	saveSnapshot(t, tt, "sidebar-unread-dark-zh")
 
 	a.prefs.Interface.Scheme = 1
 	tt.SetDark(false)
 	a.setLanguage("en")
 	tt.Frame()
 	enM := a.msg()
-	if !tt.HasText(enM.SidebarUnreadManual()) {
-		t.Fatalf("expected English %q label", enM.SidebarUnreadManual())
+	if !tt.HasText(enM.SidebarUnreadResult()) {
+		t.Fatalf("expected English %q label", enM.SidebarUnreadResult())
 	}
-	saveSnapshot(t, tt, "sidebar-manual-unread-light-en")
+	saveSnapshot(t, tt, "sidebar-unread-light-en")
 	a.setLanguage("zh-Hans")
 	tt.Frame()
 	m = a.msg()
 
-	// 2. Right-click now-unread s2 -> shows Mark as Read -> choosing it clears unread.
-	s2After = rowRect(env.s2.Title)
+	// 2. Right-click now-unread s2 -> shows Mark as Read -> choosing it clears unread and removes green indicator.
+	s2After = rowRect(s2.Title)
 	tt.RightClickAt(s2After.X+s2After.W/2, s2After.Y+s2After.H/2)
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentMarkSessionRead()); err != nil {
 		t.Fatalf("choose Mark as Read on s2: %v", err)
 	}
-	tt.Frame()
-	if cur, ok := a.agentFindSession(env.s2.ID); !ok || cur.HasUnread || cur.ManualUnreadAt != 0 {
+	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
+	if cur, ok := a.agentFindSession(s2.ID); !ok || cur.HasUnread {
 		t.Fatalf("expected s2 unread cleared after Mark as Read, got %+v", cur)
 	}
+	assertRowNoColor("s2 read clears green", titleLine(rowRect(s2.Title)), sidebarSessionStatusColors(false).completed)
 
-	// 3. Right-click ACTIVE session s1 -> Mark as Unread -> stays bound, shows dot + label,
-	//    survives applyAgentIndex, and clears when clicking the s1 row.
-	s1Rect := rowRect(env.s1.Title)
+	// 3. Marking an interrupted session unread renders the same standard green dot + "新结果".
+	intRect := rowRect(interruptedSess.Title)
+	tt.RightClickAt(intRect.X+intRect.W/2, intRect.Y+intRect.H/2)
+	tt.Frame()
+	if err := tt.ChooseMenuItem(m.AgentMarkSessionUnread()); err != nil {
+		t.Fatalf("choose Mark as Unread on interrupted session: %v", err)
+	}
+	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
+	if curInt, ok := a.agentFindSession(interruptedSess.ID); !ok || !curInt.HasUnread {
+		t.Fatalf("expected interrupted session unread, got %+v", curInt)
+	}
+	assertRowHasColor("interrupted unread green", titleLine(rowRect(interruptedSess.Title)), sidebarSessionStatusColors(false).completed)
+	intAfter := rowRect(interruptedSess.Title)
+	tt.RightClickAt(intAfter.X+intAfter.W/2, intAfter.Y+intAfter.H/2)
+	tt.Frame()
+	if err := tt.ChooseMenuItem(m.AgentMarkSessionRead()); err != nil {
+		t.Fatalf("choose Mark as Read on interrupted session: %v", err)
+	}
+	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
+
+	// 4. Right-click ACTIVE session s1 -> Mark as Unread -> stays bound, shows green dot + "新结果",
+	//    survives applyAgentIndex, stays unread when switching away, and clears when clicking the s1 row.
+	s1Rect := rowRect(s1.Title)
 	tt.RightClickAt(s1Rect.X+s1Rect.W/2, s1Rect.Y+s1Rect.H/2)
 	tt.Frame()
 	if err := tt.ChooseMenuItem(m.AgentMarkSessionUnread()); err != nil {
 		t.Fatalf("choose Mark as Unread on active s1: %v", err)
 	}
+	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
+	if a.activeSidebarSessionID(nil) != s1.ID {
+		t.Fatalf("marking active session unread must keep pane bound to %q, got %q", s1.ID, a.activeSidebarSessionID(nil))
+	}
+	assertRowHasColor("active unread s1 green", titleLine(rowRect(s1.Title)), sidebarSessionStatusColors(false).completed)
+	// Trigger index sync -> markVisibleActiveSessionRead must preserve unread while s1 remains marked unread.
+	a.applyAgentIndex(h.svc.Index())
 	tt.Frame()
-	if a.activeSidebarSessionID(nil) != env.s1.ID {
-		t.Fatalf("marking active session unread must keep pane bound to %q, got %q", env.s1.ID, a.activeSidebarSessionID(nil))
+	if cur, ok := a.agentFindSession(s1.ID); !ok || !cur.HasUnread {
+		t.Fatalf("expected applyAgentIndex not to auto-clear unread on active s1, got %+v", cur)
 	}
-	if _, ok := tt.Find(m.AgentUnreadManualBadgeTooltip()); !ok || !tt.HasText(m.SidebarUnreadManual()) {
-		t.Fatalf("expected active manually-unread row to show dot & label, texts=%v", tt.Texts())
-	}
-	// Trigger index sync -> markVisibleActiveSessionRead must preserve manual unread on active session.
-	a.applyAgentIndex(env.svc.Index())
-	tt.Frame()
-	if cur, ok := a.agentFindSession(env.s1.ID); !ok || !cur.HasUnread || !cur.IsManuallyUnread() {
-		t.Fatalf("expected applyAgentIndex not to auto-clear manual unread on active session, got %+v", cur)
-	}
-	// Clicking the active row explicitly clears manual unread.
-	s1Rect = rowRect(env.s1.Title)
+	// Clicking the active row explicitly clears unread.
+	s1Rect = rowRect(s1.Title)
 	tt.ClickAt(s1Rect.X+s1Rect.W/2, s1Rect.Y+s1Rect.H/2)
+	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
+	if cur, ok := a.agentFindSession(s1.ID); !ok || cur.HasUnread {
+		t.Fatalf("expected clicking active row to clear unread, got %+v", cur)
+	}
+	// Mark active s1 unread again, switch away to s3 -> s1 remains unread until clicked again.
+	s1Rect = rowRect(s1.Title)
+	tt.RightClickAt(s1Rect.X+s1Rect.W/2, s1Rect.Y+s1Rect.H/2)
 	tt.Frame()
-	if cur, ok := a.agentFindSession(env.s1.ID); !ok || cur.HasUnread || cur.ManualUnreadAt != 0 {
-		t.Fatalf("expected clicking active row to clear manual unread, got %+v", cur)
+	if err := tt.ChooseMenuItem(m.AgentMarkSessionUnread()); err != nil {
+		t.Fatalf("re-choose Mark as Unread on active s1: %v", err)
+	}
+	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
+	s3Click := rowRect(s3.Title)
+	tt.ClickAt(s3Click.X+s3Click.W/2, s3Click.Y+s3Click.H/2)
+	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
+	if cur, ok := a.agentFindSession(s1.ID); !ok || !cur.HasUnread {
+		t.Fatalf("expected s1 to stay unread after switching to s3, got %+v", cur)
+	}
+	s1Reclick := rowRect(s1.Title)
+	tt.ClickAt(s1Reclick.X+s1Reclick.W/2, s1Reclick.Y+s1Reclick.H/2)
+	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
+	if cur, ok := a.agentFindSession(s1.ID); !ok || cur.HasUnread {
+		t.Fatalf("expected clicking s1 to clear unread, got %+v", cur)
 	}
 
-	// 4. Right-click inactive >24h session -> Mark as Unread -> surfaces to Recents without mutating UpdatedAt;
+	// 5. Right-click inactive >24h session -> Mark as Unread -> surfaces to Recents without mutating UpdatedAt;
 	//    Mark as Read returns it to Older.
-	// 5. Right-click settled session -> Mark as Unread -> reopens into Recents as unread.
+	// 6. Right-click settled session -> Mark as Unread -> reopens into Recents as unread.
 	clk := tt.Now().Add(-36 * time.Hour)
 	svcOld, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(t.TempDir(), "state"),
@@ -2275,10 +2392,10 @@ func TestSidebarManualUnreadToggleAndLifecycle(t *testing.T) {
 	ttOld.Frame()
 	surfacedRect, ok := findSidebarButton(ttOld, oldSess.Title)
 	if !ok || surfacedRect.H == 0 {
-		t.Fatalf("expected manually unread >24h session surfaced in Recents, texts=%v", ttOld.Texts())
+		t.Fatalf("expected unread >24h session surfaced in Recents, texts=%v", ttOld.Texts())
 	}
-	if gotOld, ok := aOld.agentFindSession(oldSess.ID); !ok || gotOld.UpdatedAt != oldUpdatedAt || !gotOld.HasUnread || !gotOld.IsManuallyUnread() {
-		t.Fatalf("expected UpdatedAt preserved (%d) and manual unread set, got %+v", oldUpdatedAt, gotOld)
+	if gotOld, ok := aOld.agentFindSession(oldSess.ID); !ok || gotOld.UpdatedAt != oldUpdatedAt || !gotOld.HasUnread {
+		t.Fatalf("expected UpdatedAt preserved (%d) and HasUnread=true, got %+v", oldUpdatedAt, gotOld)
 	}
 	// Mark as Read returns oldSess back into collapsed Older drawer.
 	ttOld.RightClickAt(surfacedRect.X+surfacedRect.W/2, surfacedRect.Y+surfacedRect.H/2)
@@ -2304,8 +2421,8 @@ func TestSidebarManualUnreadToggleAndLifecycle(t *testing.T) {
 		t.Fatalf("choose Mark as Unread on settled session: %v", err)
 	}
 	ttOld.Frame()
-	if gotSettled, ok := aOld.agentFindSession(settledOld.ID); !ok || gotSettled.SettledAt != nil || !gotSettled.HasUnread || !gotSettled.IsManuallyUnread() {
-		t.Fatalf("expected marking settled session unread to reopen it, got %+v", gotSettled)
+	if gotSettled, ok := aOld.agentFindSession(settledOld.ID); !ok || gotSettled.SettledAt != nil || !gotSettled.HasUnread {
+		t.Fatalf("expected marking settled session unread to reopen it with HasUnread=true, got %+v", gotSettled)
 	}
 	if btn, ok := findSidebarButton(ttOld, settledOld.Title); !ok || btn.H == 0 {
 		t.Fatalf("expected reopened unread session visible in Recents, texts=%v", ttOld.Texts())

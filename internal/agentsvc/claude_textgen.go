@@ -105,6 +105,21 @@ func buildClaudeTextGenImageBlocks(paths []string) []map[string]any {
 // Uses stdin transport (no ARG_MAX), clean env preserving configured ANTHROPIC_*, empty temp-dir isolation
 // for titles, `--disable-slash-commands`, catalog routing, image attachments with automatic text-only
 // retry + per-model text-only cache (#39684, #40087), and fallback without `--no-session-persistence`.
+type claudeTextGenRunSpec struct {
+	binPath           string
+	cfgDir            string
+	effCwd            string
+	model             string
+	cliEffort         string
+	schemaJSON        string
+	prompt            string
+	cfg               ClaudeConfig
+	settingsJSONBytes []byte
+	imgBlocks         []map[string]any
+	allowGitInspect   bool
+	hasManagedMCP     bool
+}
+
 func (s *Service) GenerateClaudeText(ctx context.Context, req ClaudeTextGenRequest) (ClaudeTextGenResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -157,6 +172,58 @@ func (s *Service) GenerateClaudeText(ctx context.Context, req ClaudeTextGenReque
 		}
 	}
 
+	settingsJSONBytes := buildClaudeTextGenSettingsJSON(cfg, effCwd, req)
+	cliEffort, promptEffort := NormalizeClaudeEffortForModel(model, req.Effort)
+	if promptEffort != "" {
+		prompt = promptEffort + "\n\n" + prompt
+	}
+
+	// Skip images immediately if this model was previously recorded as rejecting images (#40087).
+	s.claude.mu.Lock()
+	modelIsTextOnly := s.claude.textOnlyModels != nil && s.claude.textOnlyModels[strings.ToLower(model)]
+	s.claude.mu.Unlock()
+
+	var imgBlocks []map[string]any
+	if !modelIsTextOnly && len(req.Attachments) > 0 {
+		imgBlocks = buildClaudeTextGenImageBlocks(req.Attachments)
+	}
+
+	totalTimeout := claudeTextGenTimeout
+	if req.AllowGitInspect {
+		totalTimeout = 15 * time.Minute
+	}
+	chainCtx, chainCancel := context.WithTimeout(ctx, totalTimeout)
+	defer chainCancel()
+
+	spec := claudeTextGenRunSpec{
+		binPath:           binPath,
+		cfgDir:            cfgDir,
+		effCwd:            effCwd,
+		model:             model,
+		cliEffort:         cliEffort,
+		schemaJSON:        schemaJSON,
+		prompt:            prompt,
+		cfg:               cfg,
+		settingsJSONBytes: settingsJSONBytes,
+		imgBlocks:         imgBlocks,
+		allowGitInspect:   req.AllowGitInspect,
+		hasManagedMCP:     claudeHasManagedMCPConfig(),
+	}
+	stdout, stderr, err := s.runClaudeTextGenWithRetry(chainCtx, spec, baseEnv)
+	if err != nil {
+		if msg := extractClaudeTextGenError(stdout); msg != "" {
+			return ClaudeTextGenResult{}, errors.New(msg)
+		}
+		if sErr := strings.TrimSpace(string(stderr)); sErr != "" {
+			return ClaudeTextGenResult{}, errors.New(sErr)
+		}
+		return ClaudeTextGenResult{}, err
+	}
+
+	return parseClaudeTextGenOutput(kind, stdout)
+}
+
+func buildClaudeTextGenSettingsJSON(cfg ClaudeConfig, effCwd string, req ClaudeTextGenRequest) []byte {
 	// Build merged --settings JSON (merging launchArgs --settings beneath disableAllHooks + options).
 	settingsObj := map[string]any{}
 	if strings.TrimSpace(cfg.LaunchArgs) != "" {
@@ -203,111 +270,91 @@ func (s *Service) GenerateClaudeText(ctx context.Context, req ClaudeTextGenReque
 		settingsObj["ultracode"] = true
 	}
 	settingsJSONBytes, _ := json.Marshal(settingsObj)
-	cliEffort, promptEffort := NormalizeClaudeEffortForModel(model, req.Effort)
-	if promptEffort != "" {
-		prompt = promptEffort + "\n\n" + prompt
+	return settingsJSONBytes
+}
+
+func executeClaudeTextGenAttempt(chainCtx context.Context, spec claudeTextGenRunSpec, baseEnv []string, withNoPersist, useImages bool) ([]byte, []byte, error) {
+	args := []string{"--print"}
+	if withNoPersist {
+		args = append(args, claudeNoPersistenceFlag)
 	}
-
-	// Skip images immediately if this model was previously recorded as rejecting images (#40087).
-	s.claude.mu.Lock()
-	modelIsTextOnly := s.claude.textOnlyModels != nil && s.claude.textOnlyModels[strings.ToLower(model)]
-	s.claude.mu.Unlock()
-
-	var imgBlocks []map[string]any
-	if !modelIsTextOnly && len(req.Attachments) > 0 {
-		imgBlocks = buildClaudeTextGenImageBlocks(req.Attachments)
+	if useImages && len(spec.imgBlocks) > 0 {
+		args = append(args, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
+	} else {
+		args = append(args, "--output-format", "json")
 	}
-
-	totalTimeout := claudeTextGenTimeout
-	if req.AllowGitInspect {
-		totalTimeout = 15 * time.Minute
+	args = append(args,
+		"--permission-mode", "dontAsk",
+		"--disable-slash-commands",
+		"--settings", string(spec.settingsJSONBytes),
+		"--model", spec.model,
+	)
+	if !spec.hasManagedMCP {
+		args = append(args, "--mcp-config", `{"mcpServers":{}}`, "--strict-mcp-config")
 	}
-	chainCtx, chainCancel := context.WithTimeout(ctx, totalTimeout)
-	defer chainCancel()
-
-	hasManagedMCP := claudeHasManagedMCPConfig()
-
-	runOnce := func(withNoPersist bool, useImages bool) ([]byte, []byte, error) {
-		args := []string{"--print"}
-		if withNoPersist {
-			args = append(args, claudeNoPersistenceFlag)
-		}
-		if useImages && len(imgBlocks) > 0 {
-			args = append(args, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
-		} else {
-			args = append(args, "--output-format", "json")
-		}
+	if spec.cliEffort != "" {
+		args = append(args, "--effort", spec.cliEffort)
+	}
+	if spec.allowGitInspect {
 		args = append(args,
-			"--permission-mode", "dontAsk",
-			"--disable-slash-commands",
-			"--settings", string(settingsJSONBytes),
-			"--model", model,
+			"--setting-sources", "user",
+			"--tools", claudeInvestigationTools,
+			"--allowedTools", claudeInvestigationAllowed,
+			"--disallowedTools", claudeInvestigationDisallowed,
 		)
-		if !hasManagedMCP {
-			args = append(args, "--mcp-config", `{"mcpServers":{}}`, "--strict-mcp-config")
-		}
-		if cliEffort != "" {
-			args = append(args, "--effort", cliEffort)
-		}
-		if req.AllowGitInspect {
-			args = append(args,
-				"--setting-sources", "user",
-				"--tools", claudeInvestigationTools,
-				"--allowedTools", claudeInvestigationAllowed,
-				"--disallowedTools", claudeInvestigationDisallowed,
-			)
-		} else {
-			args = append(args, "--tools", "")
-		}
-		if schemaJSON != "" {
-			args = append(args, "--json-schema", schemaJSON)
-		}
-
-		spawnCmd, spawnArgs, usedTrampoline := buildEnvChdirTrampoline(binPath, args, effCwd)
-		cmd := exec.CommandContext(chainCtx, spawnCmd, spawnArgs...)
-		hideCmdWindow(cmd)
-		if !usedTrampoline && effCwd != "" {
-			cmd.Dir = effCwd
-		}
-		cmd.Env = buildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, "")
-
-		if useImages && len(imgBlocks) > 0 {
-			content := make([]map[string]any, 0, len(imgBlocks)+1)
-			content = append(content, imgBlocks...)
-			content = append(content, map[string]any{"type": "text", "text": prompt})
-			frame, _ := json.Marshal(map[string]any{
-				"type": "user",
-				"message": map[string]any{
-					"role":    "user",
-					"content": content,
-				},
-			})
-			cmd.Stdin = bytes.NewReader(append(frame, '\n'))
-		} else {
-			cmd.Stdin = strings.NewReader(prompt)
-		}
-
-		var stdoutBuf, stderrBuf bytes.Buffer
-		cmd.Stdout = &stdoutBuf
-		cmd.Stderr = &stderrBuf
-		err := cmd.Run()
-		return stdoutBuf.Bytes(), stderrBuf.Bytes(), err
+	} else {
+		args = append(args, "--tools", "")
+	}
+	if spec.schemaJSON != "" {
+		args = append(args, "--json-schema", spec.schemaJSON)
 	}
 
+	spawnCmd, spawnArgs, usedTrampoline := buildEnvChdirTrampoline(spec.binPath, args, spec.effCwd)
+	cmd := exec.CommandContext(chainCtx, spawnCmd, spawnArgs...)
+	hideCmdWindow(cmd)
+	if !usedTrampoline && spec.effCwd != "" {
+		cmd.Dir = spec.effCwd
+	}
+	cmd.Env = buildClaudeProbeEnvWithConfigured(baseEnv, spec.cfg.Env, spec.cfgDir, "")
+
+	if useImages && len(spec.imgBlocks) > 0 {
+		content := make([]map[string]any, 0, len(spec.imgBlocks)+1)
+		content = append(content, spec.imgBlocks...)
+		content = append(content, map[string]any{"type": "text", "text": spec.prompt})
+		frame, _ := json.Marshal(map[string]any{
+			"type": "user",
+			"message": map[string]any{
+				"role":    "user",
+				"content": content,
+			},
+		})
+		cmd.Stdin = bytes.NewReader(append(frame, '\n'))
+	} else {
+		cmd.Stdin = strings.NewReader(spec.prompt)
+	}
+
+	var stdoutBuf, stderrBuf bytes.Buffer
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+	err := cmd.Run()
+	return stdoutBuf.Bytes(), stderrBuf.Bytes(), err
+}
+
+func (s *Service) runClaudeTextGenWithRetry(chainCtx context.Context, spec claudeTextGenRunSpec, baseEnv []string) ([]byte, []byte, error) {
 	withNoPersist := true
-	useImages := len(imgBlocks) > 0
-	stdout, stderr, err := runOnce(withNoPersist, useImages)
+	useImages := len(spec.imgBlocks) > 0
+	stdout, stderr, err := executeClaudeTextGenAttempt(chainCtx, spec, baseEnv, withNoPersist, useImages)
 	if err != nil && strings.Contains(string(stderr), claudeNoPersistenceRejected) {
 		withNoPersist = false
-		stdout, stderr, err = runOnce(withNoPersist, useImages)
+		stdout, stderr, err = executeClaudeTextGenAttempt(chainCtx, spec, baseEnv, withNoPersist, useImages)
 	}
 	if err != nil && useImages {
 		// Retry without images (#39684); inspect BOTH raw stdout and stderr so non-envelope errors match.
 		origDetail := string(stdout) + "\n" + string(stderr)
-		retryOut, retryErrOut, retryErr := runOnce(withNoPersist, false)
+		retryOut, retryErrOut, retryErr := executeClaudeTextGenAttempt(chainCtx, spec, baseEnv, withNoPersist, false)
 		if retryErr != nil && withNoPersist && strings.Contains(string(retryErrOut), claudeNoPersistenceRejected) {
 			withNoPersist = false
-			retryOut, retryErrOut, retryErr = runOnce(withNoPersist, false)
+			retryOut, retryErrOut, retryErr = executeClaudeTextGenAttempt(chainCtx, spec, baseEnv, withNoPersist, false)
 		}
 		if retryErr == nil {
 			if claudeImagesUnsupportedRE.MatchString(origDetail) {
@@ -315,23 +362,13 @@ func (s *Service) GenerateClaudeText(ctx context.Context, req ClaudeTextGenReque
 				if s.claude.textOnlyModels == nil {
 					s.claude.textOnlyModels = make(map[string]bool)
 				}
-				s.claude.textOnlyModels[strings.ToLower(model)] = true
+				s.claude.textOnlyModels[strings.ToLower(spec.model)] = true
 				s.claude.mu.Unlock()
 			}
-			stdout, stderr, err = retryOut, retryErrOut, nil
+			return retryOut, retryErrOut, nil
 		}
 	}
-	if err != nil {
-		if msg := extractClaudeTextGenError(stdout); msg != "" {
-			return ClaudeTextGenResult{}, errors.New(msg)
-		}
-		if sErr := strings.TrimSpace(string(stderr)); sErr != "" {
-			return ClaudeTextGenResult{}, errors.New(sErr)
-		}
-		return ClaudeTextGenResult{}, err
-	}
-
-	return parseClaudeTextGenOutput(kind, stdout)
+	return stdout, stderr, err
 }
 
 type claudeTextGenEnvelope struct {

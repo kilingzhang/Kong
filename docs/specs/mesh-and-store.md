@@ -21,6 +21,7 @@
    - The client renders state and dispatches actions over `kong.control.v1` without maintaining parallel local-vs-remote settings state tables or holding provider/translation secrets in client preferences.
 3. **Server-Mediated Peer Mesh Across Five Transports**:
    - Each `kongd` node connects to peer nodes over five transport paths while preserving native transport security: local Unix domain socket, LAN mDNS, Tailscale (`tsnet` / `tailscaled`), managed SSH tunnels (`sshtunnel`), and Iroh QUIC P2P (`internal/irohp2p`) with optional end-to-end TLS 1.3 relay fallback (`kong relay serve` / TURN).
+   - Mutual `kongd` peers over Iroh P2P share one persistent listening/dialing `irohp2p.Endpoint` per daemon and coalesce `A <-> B` traffic onto a single bidirectional QUIC connection per remote EndpointID (authenticated via `mesh_peer` + `p2p_bidirectional`, with deterministic EndpointID glare resolution and stream send-priority isolation).
    - Remote node operations route through the ingress `kongd`'s `PeerHub` (`node_id` targeting) so mobile clients can reach SSH-connected Linux hosts and peer Macs through one connection.
 4. **Two-Tier Admission Boundary**:
    - Control-plane authorization distinguishes local kernel-verified same-UID Unix peers from authenticated external paired/mesh peers, with explicit capability checks for device management and desktop control.

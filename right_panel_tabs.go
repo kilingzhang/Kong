@@ -56,96 +56,81 @@ func (a *app) openRightPanelBrowserSurface(anchorBlockID string, browser *rightP
 	return rpID
 }
 
-func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string, preview *extensionArtifactPreview, browser *rightPanelSurface) string {
-	if rpID == "" {
-		return ""
-	}
-	wl := a.ensureLayout()
-	rpBlk := wl.Blocks[rpID]
-	if rpBlk == nil {
-		return ""
-	}
-	ownerChat := a.resolveRightPanelOwnerChat(wl, rpBlk)
-	rp := a.ensureRightPanelPane(rpID)
-	tx := a.msg()
+type rightPanelOpenArgs struct {
+	rpID          string
+	anchorBlockID string
+	kind          string
+	arg           string
+	preview       *extensionArtifactPreview
+	browser       *rightPanelSurface
+}
 
-	if kind == rpKindRemoteDesktop {
-		if hostID := strings.TrimSpace(arg); hostID != "" {
-			for _, rec := range a.enabledRemoteHosts() {
-				if rec.ID == hostID || rec.HostID == hostID {
-					return a.openRemoteDesktopHostEmbedded(rec, anchorBlockID)
-				}
-			}
-		}
-		if ownerChat != nil {
-			if rec, ok := a.sessionRemoteDesktopHost(ownerChat); ok {
+func (a *app) openRightPanelRemoteDesktop(anchorBlockID, arg string, ownerChat *UIBlock) string {
+	if hostID := strings.TrimSpace(arg); hostID != "" {
+		for _, rec := range a.enabledRemoteHosts() {
+			if rec.ID == hostID || rec.HostID == hostID {
 				return a.openRemoteDesktopHostEmbedded(rec, anchorBlockID)
 			}
 		}
-		hosts := a.enabledRemoteHosts()
-		switch len(hosts) {
-		case 0:
-			a.openSettingsCategory("devices")
-			return ""
-		case 1:
-			return a.openRemoteDesktopHostEmbedded(hosts[0], anchorBlockID)
-		default:
-			st := a.remoteDesktopState()
-			st.connMeta.openInSettings = false
-			st.connMeta.pickerTargetBlockID = anchorBlockID
-			st.pickerOpen = true
-			a.invalidateAllWindows()
-			return ""
+	}
+	if ownerChat != nil {
+		if rec, ok := a.sessionRemoteDesktopHost(ownerChat); ok {
+			return a.openRemoteDesktopHostEmbedded(rec, anchorBlockID)
 		}
 	}
-
-	if kind == rpKindFile {
-		path := strings.TrimSpace(arg)
-		if path == "" {
-			return ""
-		}
-		_, root, _, _ := a.agentBlockEffectiveServerAndRoot(ownerChat)
-		if a.openFileInRightPanel(rpID, root, filePreviewTarget{Path: path}) {
-			return rp.activeSurfaceID
-		}
+	hosts := a.enabledRemoteHosts()
+	switch len(hosts) {
+	case 0:
+		a.openSettingsCategory("devices")
+		return ""
+	case 1:
+		return a.openRemoteDesktopHostEmbedded(hosts[0], anchorBlockID)
+	default:
+		st := a.remoteDesktopState()
+		st.connMeta.openInSettings = false
+		st.connMeta.pickerTargetBlockID = anchorBlockID
+		st.pickerOpen = true
+		a.invalidateAllWindows()
 		return ""
 	}
+}
 
-	// Singleton surfaces reuse an existing tab unless kind allows multiple (terminal, browser, side-chat, file).
-	switch kind {
+func (a *app) tryReuseRightPanelSurface(wl *workspaceLayout, rp *rightPanelPane, ownerChat *UIBlock, args rightPanelOpenArgs) (string, bool) {
+	tx := a.msg()
+	switch args.kind {
 	case rpKindBrowser:
 		for i, existing := range rp.surfaces {
-			if existing.Kind != rpKindBrowser || !existing.ExtensionPreview.sameArtifact(preview) {
+			if existing.Kind != rpKindBrowser || !existing.ExtensionPreview.sameArtifact(args.preview) {
 				continue
 			}
 			rp.activeSurfaceID = existing.ID
 			rp.revealSurfaceID = existing.ID
-			if browser != nil && existing != browser {
-				browser.ID = existing.ID
-				rp.surfaces[i] = browser
-				a.destroyRightPanelSurfaceResources(rpID, existing)
-			} else if browser == nil && existing.InlineArtideck == nil && !existing.BrowserRefreshing {
-				existing.ExtensionPreview = preview
-				a.navigateRightPanelBrowser(existing, arg)
+			if args.browser != nil && existing != args.browser {
+				args.browser.ID = existing.ID
+				rp.surfaces[i] = args.browser
+				a.destroyRightPanelSurfaceResources(args.rpID, existing)
+			} else if args.browser == nil && existing.InlineArtideck == nil && !existing.BrowserRefreshing {
+				existing.ExtensionPreview = args.preview
+				a.navigateRightPanelBrowser(existing, args.arg)
 			}
 			a.invalidateAllWindows()
-			return existing.ID
+			return existing.ID, true
 		}
 	case rpKindFiles, rpKindDiff, rpKindPRs, rpKindWire:
 		for _, existing := range rp.surfaces {
-			if existing.Kind == kind {
+			if existing.Kind == args.kind {
 				rp.activeSurfaceID = existing.ID
 				rp.revealSurfaceID = existing.ID
-				if kind == rpKindDiff && existing.SubBlockID != "" {
+				if args.kind == rpKindDiff && existing.SubBlockID != "" {
 					if subBlk := wl.Blocks[existing.SubBlockID]; subBlk != nil {
-						if strings.TrimSpace(arg) != "" {
-							subBlk.GitChangesBaseRef = strings.TrimSpace(arg)
+						if strings.TrimSpace(args.arg) != "" {
+							subBlk.GitChangesBaseRef = strings.TrimSpace(args.arg)
 						}
 						a.refreshGitChangesPane(subBlk.ID, true)
 					}
-				} else if kind == rpKindWire && existing.SubBlockID != "" {
+				} else if args.kind == rpKindWire && existing.SubBlockID != "" {
 					if subBlk := wl.Blocks[existing.SubBlockID]; subBlk != nil {
-						wireSessID := strings.TrimSpace(arg)
+						wireSessID := strings.TrimSpace(args.arg)
 						if wireSessID == "" && ownerChat != nil {
 							wireSessID = strings.TrimSpace(ownerChat.SessionID)
 						}
@@ -157,24 +142,24 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 					}
 				}
 				a.invalidateAllWindows()
-				return existing.ID
+				return existing.ID, true
 			}
 		}
 	case rpKindDevice:
 		// Reuse an open unassigned Device picker tab (preserves TestRightPanelTabBarHorizontalScroll),
 		// while allowing multiple independent Device tabs once existing tabs have attached devices.
-		if strings.TrimSpace(arg) == "" {
+		if strings.TrimSpace(args.arg) == "" {
 			for _, existing := range rp.surfaces {
 				if existing.Kind == rpKindDevice && existing.devView.DeviceTarget == nil {
 					rp.activeSurfaceID = existing.ID
 					rp.revealSurfaceID = existing.ID
 					a.invalidateAllWindows()
-					return existing.ID
+					return existing.ID, true
 				}
 			}
 		}
 	case rpKindPR:
-		wantNum, _ := strconv.Atoi(strings.TrimSpace(arg))
+		wantNum, _ := strconv.Atoi(strings.TrimSpace(args.arg))
 		if wantNum == 0 && rp.prOut.CurrentPR != nil {
 			wantNum = rp.prOut.CurrentPR.Number
 		}
@@ -183,20 +168,20 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 				rp.activeSurfaceID = existing.ID
 				rp.revealSurfaceID = existing.ID
 				a.invalidateAllWindows()
-				return existing.ID
+				return existing.ID, true
 			}
 		}
 	case rpKindSideChat:
-		if strings.TrimSpace(arg) != "" {
+		if strings.TrimSpace(args.arg) != "" {
 			for _, existing := range rp.surfaces {
 				if existing.Kind == rpKindSideChat && existing.SubBlockID != "" {
-					if subBlk := wl.Blocks[existing.SubBlockID]; subBlk != nil && subBlk.SessionID == arg {
+					if subBlk := wl.Blocks[existing.SubBlockID]; subBlk != nil && subBlk.SessionID == args.arg {
 						rp.activeSurfaceID = existing.ID
 						rp.revealSurfaceID = existing.ID
 						a.agent.ensurePaneView(subBlk.ID).compFocus.composerHandle.Focus()
 						a.recordWorkspaceNav()
 						a.invalidateAllWindows()
-						return existing.ID
+						return existing.ID, true
 					}
 				}
 			}
@@ -204,13 +189,13 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 			if reason := a.agentSideChatDisabledReason(tx, ownerChat); reason != "" {
 				a.actionBlockedToast(tx.RpSurfaceSideChat(), reason)
 				a.invalidateAllWindows()
-				return ""
+				return "", true
 			}
 			if ownerChat == nil {
-				return ""
+				return "", true
 			}
 			if _, ok := a.agentFindSession(ownerChat.SessionID); !ok {
-				return ""
+				return "", true
 			}
 			for _, existing := range rp.surfaces {
 				if existing.Kind == rpKindSideChat && existing.SubBlockID != "" {
@@ -220,36 +205,29 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 						a.agent.ensurePaneView(subBlk.ID).compFocus.composerHandle.Focus()
 						a.recordWorkspaceNav()
 						a.invalidateAllWindows()
-						return existing.ID
+						return existing.ID, true
 					}
 				}
 			}
 		}
 	}
+	return "", false
+}
 
-	rp.nextSurfSeq++
-	surfID := fmt.Sprintf("rps-%d", rp.nextSurfSeq)
-	surf := &rightPanelSurface{
-		ID:   surfID,
-		Kind: kind,
-	}
-	if browser != nil {
-		surf = browser
-		surf.ID = surfID
-	}
-
-	switch kind {
+func (a *app) initNewRightPanelSurface(rp *rightPanelPane, ownerChat *UIBlock, surf *rightPanelSurface, args rightPanelOpenArgs) {
+	tx := a.msg()
+	switch args.kind {
 	case rpKindBrowser:
-		if browser != nil {
+		if args.browser != nil {
 			break
 		}
 		surf.Title = tx.RpSurfaceBrowser()
-		surf.ExtensionPreview = preview
-		if preview != nil {
-			surf.RelPath = "ext:" + preview.card.PluginID
+		surf.ExtensionPreview = args.preview
+		if args.preview != nil {
+			surf.RelPath = "ext:" + args.preview.card.PluginID
 		}
-		initURL := strings.TrimSpace(arg)
-		if anchorBlk := a.findBlockIncludingHidden(anchorBlockID); anchorBlk != nil {
+		initURL := strings.TrimSpace(args.arg)
+		if anchorBlk := a.findBlockIncludingHidden(args.anchorBlockID); anchorBlk != nil {
 			surf.BrowserNodeID = serverIDForBlock(anchorBlk)
 		}
 		surf.BrowserURL = initURL
@@ -259,7 +237,7 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 		}
 	case rpKindTerminal:
 		surf.Title = tx.RpSurfaceTerminal()
-		subBlk := a.registerRightPanelSubBlock(rpID, blockKindTerminal, ownerChat)
+		subBlk := a.registerRightPanelSubBlock(args.rpID, blockKindTerminal, ownerChat)
 		a.initTerminalBlockDefaults(subBlk, ownerChat)
 		v := a.ensureTerminalViewStruct(subBlk.ID)
 		v.unreadBell = false
@@ -267,7 +245,7 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 		surf.SubBlockID = subBlk.ID
 	case rpKindFiles:
 		surf.Title = tx.RpSurfaceFiles()
-		subBlk := a.registerRightPanelSubBlock(rpID, blockKindExplorer, ownerChat)
+		subBlk := a.registerRightPanelSubBlock(args.rpID, blockKindExplorer, ownerChat)
 		_, root, _, _ := a.agentBlockEffectiveServerAndRoot(ownerChat)
 		subBlk.ExplorerRoot = root
 		subBlk.ExplorerExpanded = map[string]bool{}
@@ -277,9 +255,9 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 		surf.SubBlockID = subBlk.ID
 	case rpKindDiff:
 		surf.Title = tx.RpSurfaceDiff()
-		subBlk := a.registerRightPanelSubBlock(rpID, blockKindGitChanges, ownerChat)
+		subBlk := a.registerRightPanelSubBlock(args.rpID, blockKindGitChanges, ownerChat)
 		sid, root, _, _ := a.agentBlockEffectiveServerAndRoot(ownerChat)
-		base := strings.TrimSpace(arg)
+		base := strings.TrimSpace(args.arg)
 		if base == "" {
 			base = "HEAD"
 		}
@@ -291,7 +269,7 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 		surf.SubBlockID = subBlk.ID
 		a.refreshGitChangesPane(subBlk.ID, true)
 	case rpKindPR:
-		num, _ := strconv.Atoi(strings.TrimSpace(arg))
+		num, _ := strconv.Atoi(strings.TrimSpace(args.arg))
 		if num == 0 && rp.prOut.CurrentPR != nil {
 			num = rp.prOut.CurrentPR.Number
 		}
@@ -302,11 +280,11 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 			surf.Title = tx.RpSurfacePR()
 		}
 		sid, root, _, _ := a.agentBlockEffectiveServerAndRoot(ownerChat)
-		a.ensureRightPanelPRs(rpID, rp, sid, root, false)
+		a.ensureRightPanelPRs(args.rpID, rp, sid, root, false)
 	case rpKindPRs:
 		surf.Title = tx.RpSurfaceLinkedPRs()
 		sid, root, _, _ := a.agentBlockEffectiveServerAndRoot(ownerChat)
-		a.ensureRightPanelPRs(rpID, rp, sid, root, true)
+		a.ensureRightPanelPRs(args.rpID, rp, sid, root, true)
 	case rpKindDevice:
 		surf.Title = tx.RpSurfaceDevice()
 		surf.devView.DevicePresentation = "phone"
@@ -314,10 +292,10 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 		a.ensureDeviceStateLoaded(sid, false)
 	case rpKindSideChat:
 		surf.Title = tx.RpSurfaceSideChat()
-		subBlk := a.registerRightPanelSubBlock(rpID, blockKindAgentChat, ownerChat)
+		subBlk := a.registerRightPanelSubBlock(args.rpID, blockKindAgentChat, ownerChat)
 		subBlk.Companion = true
 		surf.SubBlockID = subBlk.ID
-		if existingSessID := strings.TrimSpace(arg); existingSessID != "" {
+		if existingSessID := strings.TrimSpace(args.arg); existingSessID != "" {
 			a.switchBlockSession(subBlk, existingSessID)
 			if sess, ok := a.agentFindSession(existingSessID); ok && strings.TrimSpace(sess.Title) != "" {
 				surf.Title = strings.TrimSpace(sess.Title)
@@ -328,9 +306,9 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 		}
 	case rpKindWire:
 		surf.Title = tx.RpSurfaceWireInspector()
-		subBlk := a.registerRightPanelSubBlock(rpID, blockKindWireInspector, ownerChat)
+		subBlk := a.registerRightPanelSubBlock(args.rpID, blockKindWireInspector, ownerChat)
 		subBlk.Companion = true
-		wireSessID := strings.TrimSpace(arg)
+		wireSessID := strings.TrimSpace(args.arg)
 		if wireSessID == "" && ownerChat != nil {
 			wireSessID = strings.TrimSpace(ownerChat.SessionID)
 		}
@@ -344,6 +322,60 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 			a.fetchCodexWireTrace(wireSessID, true)
 		}
 	}
+}
+
+func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string, preview *extensionArtifactPreview, browser *rightPanelSurface) string {
+	if rpID == "" {
+		return ""
+	}
+	wl := a.ensureLayout()
+	rpBlk := wl.Blocks[rpID]
+	if rpBlk == nil {
+		return ""
+	}
+	ownerChat := a.resolveRightPanelOwnerChat(wl, rpBlk)
+	rp := a.ensureRightPanelPane(rpID)
+
+	if kind == rpKindRemoteDesktop {
+		return a.openRightPanelRemoteDesktop(anchorBlockID, arg, ownerChat)
+	}
+	if kind == rpKindFile {
+		path := strings.TrimSpace(arg)
+		if path == "" {
+			return ""
+		}
+		_, root, _, _ := a.agentBlockEffectiveServerAndRoot(ownerChat)
+		if a.openFileInRightPanel(rpID, root, filePreviewTarget{Path: path}) {
+			return rp.activeSurfaceID
+		}
+		return ""
+	}
+
+	args := rightPanelOpenArgs{
+		rpID:          rpID,
+		anchorBlockID: anchorBlockID,
+		kind:          kind,
+		arg:           arg,
+		preview:       preview,
+		browser:       browser,
+	}
+	// Singleton surfaces reuse an existing tab unless kind allows multiple (terminal, browser, side-chat, file).
+	if reusedID, handled := a.tryReuseRightPanelSurface(wl, rp, ownerChat, args); handled {
+		return reusedID
+	}
+
+	rp.nextSurfSeq++
+	surfID := fmt.Sprintf("rps-%d", rp.nextSurfSeq)
+	surf := &rightPanelSurface{
+		ID:   surfID,
+		Kind: kind,
+	}
+	if browser != nil {
+		surf = browser
+		surf.ID = surfID
+	}
+
+	a.initNewRightPanelSurface(rp, ownerChat, surf, args)
 
 	rp.surfaces = append(rp.surfaces, surf)
 	rp.activeSurfaceID = surf.ID

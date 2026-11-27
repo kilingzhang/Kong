@@ -460,10 +460,31 @@ func providerSwitchEngineDisplayLabel(tx locales.Messages, raw string) string {
 // for phase handoffs, soft-gate escalations, scoped_edit hot promotions,
 // failover switches, and goal lifecycle milestones. Zero animation timers are
 // armed when Animation Style is Off.
-func (a *app) renderAgentSchedulerEventCard(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	sv *agentSessionView, blockID string, item *agentRenderItem,
-) {
+type schedCardRenderState struct {
+	itemKey               string
+	title                 string
+	detail                string
+	transition            string
+	kindLower             string
+	switchToEngine        string
+	preview               string
+	compSummary           string
+	compEvidence          string
+	targetSeq             int64
+	accentColor           ui.Color
+	cardBg                ui.Color
+	cardBorder            ui.Color
+	titleColor            ui.Color
+	goalIcon              iconRef
+	isProviderSwitch      bool
+	isGoalEvent           bool
+	hasStructuredComplete bool
+	expanded              bool
+	hasDetails            bool
+}
+
+func (a *app) renderAgentSchedulerEventCard(c *ui.Context, args agentSchedulerEventCardArgs) {
+	t, p, tones, tx, sv, blockID, item := args.t, args.p, args.tones, args.tx, args.sv, args.blockID, args.item
 	if item == nil || isSuppressedGoalTimelineEvent(item) {
 		return
 	}
@@ -604,6 +625,23 @@ func (a *app) renderAgentSchedulerEventCard(
 		hasDetails = false
 	}
 
+	a.renderAgentSchedulerEventCardBody(c, args, schedCardRenderState{
+		itemKey: itemKey, title: title, detail: detail, transition: transition,
+		kindLower: kindLower, switchToEngine: switchToEngine, preview: preview,
+		compSummary: compSummary, compEvidence: compEvidence, targetSeq: targetSeq,
+		accentColor: accentColor, cardBg: cardBg, cardBorder: cardBorder, titleColor: titleColor,
+		goalIcon: goalIcon, isProviderSwitch: isProviderSwitch, isGoalEvent: isGoalEvent,
+		hasStructuredComplete: hasStructuredComplete, expanded: expanded, hasDetails: hasDetails,
+	})
+}
+
+func (a *app) renderAgentSchedulerEventCardBody(c *ui.Context, args agentSchedulerEventCardArgs, st schedCardRenderState) {
+	t, p, tones, tx, sv, blockID, item := args.t, args.p, args.tones, args.tx, args.sv, args.blockID, args.item
+	itemKey, title, detail, transition := st.itemKey, st.title, st.detail, st.transition
+	switchToEngine, preview, compSummary, compEvidence := st.switchToEngine, st.preview, st.compSummary, st.compEvidence
+	targetSeq, accentColor, cardBg, cardBorder, titleColor := st.targetSeq, st.accentColor, st.cardBg, st.cardBorder, st.titleColor
+	goalIcon, isProviderSwitch, isGoalEvent := st.goalIcon, st.isProviderSwitch, st.isGoalEvent
+	hasStructuredComplete, expanded, hasDetails := st.hasStructuredComplete, st.expanded, st.hasDetails
 	ui.Box(c.Key("sched-event-wrap-"+itemKey)).FillWidth().MinWidth(0).Shrink(0).Padding(2, 0).Children(func() {
 		card := ui.Column(c.Key("sched-event-card-"+itemKey)).FillWidth().MinWidth(0).Shrink(0).Gap(0).
 			Radius(8).Clip().Background(cardBg).Border(0.5, cardBorder)

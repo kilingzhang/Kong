@@ -400,6 +400,10 @@ func (a *app) renderTDLineageSection(
 }
 
 func (a *app) renderTDSubagentListRow(c *ui.Context, tc *tdCardRenderCtx, sub agentsvc.Session) {
+	if isAgentWorkflowSession(sub) {
+		a.renderTDWorkflowLineageRow(c, tc, sub)
+		return
+	}
 	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
 	blk, pv := tc.blk, tc.pv
 	subSess := sub

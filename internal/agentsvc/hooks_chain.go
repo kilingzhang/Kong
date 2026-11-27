@@ -203,6 +203,13 @@ func (hc *HookChainRunner) RunOnStepObserved(ctx context.Context, s *Session, st
 	return errors.Join(errs...)
 }
 
+type settledP3Candidate struct {
+	mod       SchedulerModule
+	priority  int
+	evaluated bool
+	action    SettledAction
+}
+
 // RunOnTurnSettled evaluates the strict P1 FaultRecovery -> P2 IntraTurnPhase -> P3 StopGuard -> P4 IdleObserver cascade.
 func (hc *HookChainRunner) RunOnTurnSettled(ctx context.Context, s *Session, outcome TurnOutcome) (SettledAction, error) {
 	if s == nil {
@@ -239,9 +246,7 @@ func (hc *HookChainRunner) RunOnTurnSettled(ctx context.Context, s *Session, out
 		return SettledAction{Kind: SettledLetRest}, nil
 	}
 
-	var p2Mods []SchedulerModule
-	var p3Mods []SchedulerModule
-	var dynamicMods []SchedulerModule
+	var p2Mods, p3Mods, dynamicMods []SchedulerModule
 	for _, mod := range activeMods {
 		switch classifySettledTier(mod) {
 		case TierIntraTurnPhase:
@@ -253,52 +258,58 @@ func (hc *HookChainRunner) RunOnTurnSettled(ctx context.Context, s *Session, out
 		}
 	}
 
+	if action, dynamicP3, handled, err := hc.evaluateSettledP2AndDynamic(ctx, s, outcome, p2Mods, dynamicMods); err != nil || handled {
+		return action, err
+	} else {
+		if action, deferredAction, handled, err := hc.evaluateSettledP3Guards(ctx, s, outcome, activeMods, p3Mods, dynamicP3); err != nil || handled {
+			return action, err
+		} else {
+			return hc.runSettledP4IdleObservers(ctx, s, outcome, activeMods, deferredAction)
+		}
+	}
+}
+
+func (hc *HookChainRunner) evaluateSettledP2AndDynamic(ctx context.Context, s *Session, outcome TurnOutcome, p2Mods, dynamicMods []SchedulerModule) (SettledAction, []settledP3Candidate, bool, error) {
 	// P2: IntraTurnPhase (Orchestrator plan <-> execute handoff).
 	// If any P2 module returns SettledContinueTurn, return immediately and SKIP P3 and P4.
 	for _, mod := range p2Mods {
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
-				return SettledAction{}, err
+				return SettledAction{}, nil, true, err
 			}
 		}
 		action, err := mod.OnTurnSettled(ctx, s, outcome)
 		if err != nil {
-			return SettledAction{}, err
+			return SettledAction{}, nil, true, err
 		}
 		if action.Kind == SettledContinueTurn || action.Kind == SettledRetryWithFailover {
 			if action.Tier == 0 {
 				action.Tier = TierIntraTurnPhase
 			}
-			return action, nil
+			return action, nil, true, nil
 		}
 	}
 
 	// Evaluate any custom/unclassified modules to honor their returned Tier before running P3 guards.
-	type p3Candidate struct {
-		mod       SchedulerModule
-		priority  int
-		evaluated bool
-		action    SettledAction
-	}
-	var dynamicP3 []p3Candidate
+	var dynamicP3 []settledP3Candidate
 	for _, mod := range dynamicMods {
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
-				return SettledAction{}, err
+				return SettledAction{}, nil, true, err
 			}
 		}
 		action, err := mod.OnTurnSettled(ctx, s, outcome)
 		if err != nil {
-			return SettledAction{}, err
+			return SettledAction{}, nil, true, err
 		}
 		if action.Kind == SettledLetRest {
 			continue
 		}
 		if action.Tier == TierFaultRecovery && action.Kind == SettledRetryWithFailover {
-			return action, nil
+			return action, nil, true, nil
 		}
 		if action.Tier == TierIntraTurnPhase && action.Kind == SettledContinueTurn {
-			return action, nil
+			return action, nil, true, nil
 		}
 		if action.Tier == 0 {
 			action.Tier = TierStopGuard
@@ -307,14 +318,17 @@ func (hc *HookChainRunner) RunOnTurnSettled(ctx context.Context, s *Session, out
 		if prio == 0 {
 			prio = defaultGuardPriority(mod)
 		}
-		dynamicP3 = append(dynamicP3, p3Candidate{
+		dynamicP3 = append(dynamicP3, settledP3Candidate{
 			mod:       mod,
 			priority:  prio,
 			evaluated: true,
 			action:    action,
 		})
 	}
+	return SettledAction{}, dynamicP3, false, nil
+}
 
+func (hc *HookChainRunner) evaluateSettledP3Guards(ctx context.Context, s *Session, outcome TurnOutcome, activeMods, p3Mods []SchedulerModule, dynamicP3 []settledP3Candidate) (SettledAction, *SettledAction, bool, error) {
 	// Populate SwarmHasPending from any active SwarmPendingInspector before P3 guards run
 	// so Goal Guard [32] sees live Swarm pending state (DeferredToSwarmWake).
 	if !outcome.SwarmHasPending {
@@ -327,9 +341,9 @@ func (hc *HookChainRunner) RunOnTurnSettled(ctx context.Context, s *Session, out
 	}
 
 	// P3: StopGuard ordered strictly by GuardPriority (31 Swarm ParkGuard -> 32 Goal Guard).
-	p3Entries := make([]p3Candidate, 0, len(p3Mods)+len(dynamicP3))
+	p3Entries := make([]settledP3Candidate, 0, len(p3Mods)+len(dynamicP3))
 	for _, mod := range p3Mods {
-		p3Entries = append(p3Entries, p3Candidate{
+		p3Entries = append(p3Entries, settledP3Candidate{
 			mod:      mod,
 			priority: defaultGuardPriority(mod),
 		})
@@ -349,7 +363,7 @@ func (hc *HookChainRunner) RunOnTurnSettled(ctx context.Context, s *Session, out
 	for _, entry := range p3Entries {
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
-				return SettledAction{}, err
+				return SettledAction{}, nil, true, err
 			}
 		}
 		action := entry.action
@@ -357,7 +371,7 @@ func (hc *HookChainRunner) RunOnTurnSettled(ctx context.Context, s *Session, out
 			var err error
 			action, err = entry.mod.OnTurnSettled(ctx, s, outcome)
 			if err != nil {
-				return SettledAction{}, err
+				return SettledAction{}, nil, true, err
 			}
 		}
 		if action.Kind == SettledLetRest {
@@ -383,9 +397,12 @@ func (hc *HookChainRunner) RunOnTurnSettled(ctx context.Context, s *Session, out
 		if !hc.claimGuardWatermark(s.ID, entry.mod.ID(), action.GuardKey, action.StateSeq) {
 			continue
 		}
-		return action, nil
+		return action, nil, true, nil
 	}
+	return SettledAction{}, deferredAction, false, nil
+}
 
+func (hc *HookChainRunner) runSettledP4IdleObservers(ctx context.Context, s *Session, outcome TurnOutcome, activeMods []SchedulerModule, deferredAction *SettledAction) (SettledAction, error) {
 	// P4: IdleObserver runs ONLY when P1..P3 let the turn rest (SettledLetRest or SettledDeferredToSwarm).
 	var idleErrs []error
 	for _, mod := range activeMods {

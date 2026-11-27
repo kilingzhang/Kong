@@ -136,7 +136,6 @@ func (s *Service) handleSynchronousStartError(
 		st.LastError = startErr.Error()
 		if !st.IsSideChat() {
 			st.HasUnread = true
-			st.ManualUnreadAt = 0
 		}
 	})
 	s.notifyIndexChanged(s.withPendingCounts(failSnap))

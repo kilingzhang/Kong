@@ -478,10 +478,9 @@ func orchestratorShortPhaseName(tx locales.Messages, phase string) string {
 
 // renderAgentOrchestratorTopStrip renders a compact, always-visible status bar at the top of
 // an Orchestrator-enabled chat pane with one-click access to the dedicated Orchestrator split pane.
-func (a *app) renderAgentOrchestratorTopStrip(
-	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, sv *agentSessionView, sess agentsvc.Session, orc *agentsvc.OrchestratorState,
-) {
+func (a *app) renderAgentOrchestratorTopStrip(c *ui.Context, args orchestratorTopStripArgs) {
+	p, tones, tx, blk, sv, sess, orc := args.p, args.tones, args.tx, args.blk, args.sv, args.sess, args.orc
+	_ = tones
 	if orc == nil || !orc.Enabled {
 		return
 	}
@@ -564,6 +563,223 @@ func (a *app) renderAgentOrchestratorTopStrip(
 // renderOrchestratorPaneBlock renders the dedicated right-hand Orchestrator split pane.
 // It keeps the live 3-step relay header pinned at top and reuses the shared chat Markdown
 // renderer for both the active plan and handoff event details.
+type orchestratorPaneHeaderArgs struct {
+	p     uiPalette
+	blkID string
+	sv    *agentSessionView
+	sess  agentsvc.Session
+	orc   *agentsvc.OrchestratorState
+	st    *orchestratorPaneUIState
+}
+
+func (a *app) renderOrchestratorDisabledCard(c *ui.Context, p uiPalette, blkID, sessID string, sv *agentSessionView) {
+	tx := a.msg()
+	ui.Column(c.Key("orc-pane-off-wrap-" + blkID)).Fill().Padding(16).Children(func() {
+		ui.Column(c.Key("orc-pane-off-"+blkID)).FillWidth().Padding(16).Radius(10).Gap(10).
+			Background(p.SurfaceSubtle).Border(0.5, p.Border).AlignItems(ui.Start).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				agentPlanRunIcon.standardView(c, p.Muted)
+				ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(13.5).FontWeight(600).TextColor(p.Text)
+			})
+			ui.Text(c, tx.SchedOrcInactiveNotice()).FontSize(12).TextColor(p.Muted)
+			enableBtn := ui.ButtonBase(c.Key("orc-pane-enable-"+blkID)).
+				Height(28).Padding(0, 12).Radius(6).Center().Label(tx.SchedOrcEnableAction())
+			if enableBtn.Pressed() {
+				enableBtn.Background(p.Accent.Alpha(0.85))
+			} else if enableBtn.Hovered() {
+				enableBtn.Background(p.Accent.Alpha(0.92))
+			} else {
+				enableBtn.Background(p.Accent)
+			}
+			enableBtn.Children(func() {
+				ui.Text(c, tx.SchedOrcEnableAction()).FontSize(12).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+			})
+			enableBtn.OnClick(func() {
+				a.triggerOrchestratorEnable(sessID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
+				c.Services().Invalidate()
+			})
+		})
+	})
+}
+
+func (a *app) renderOrchestratorPaneHeader(c *ui.Context, args orchestratorPaneHeaderArgs) {
+	p, blkID, sv, sess, orc, st := args.p, args.blkID, args.sv, args.sess, args.orc, args.st
+	tx := a.msg()
+	running := isOrchestratorSessionRunning(sv, sess)
+	completedRound := !running && orchestratorHasCompletedRound(sv, sess, orc)
+	phase := strings.ToLower(strings.TrimSpace(orc.Phase))
+	phaseTone := orchestratorPhaseTone(p, phase)
+	statusBadgeBg := phaseTone.Alpha(0.14)
+	if !running {
+		phaseTone = p.Muted
+		statusBadgeBg = p.Text.Alpha(0.06)
+	}
+	stageIdx := orchestratorPhaseStageIndex(phase)
+	plannerModel, _ := a.orchestratorSlotProfileDetail(tx, orc.PlannerSlot)
+	executorModel, _ := a.orchestratorSlotProfileDetail(tx, orc.ExecutorSlot)
+
+	ui.Column(c.Key("orc-pane-header-"+blkID)).FillWidth().Padding(12, 14, 10, 14).Gap(10).Shrink(0).Children(func() {
+		// Status row: phase/idle badge + one-line plain summary
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c).Padding(2, 8).Radius(5).Gap(5).Shrink(0).
+				Background(statusBadgeBg).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(6, 6).Radius(3).Background(phaseTone).Shrink(0)
+				ui.Text(c, orchestratorSessionStatusLabel(tx, sv, sess, orc)).FontSize(11).FontWeight(600).TextColor(phaseTone).SingleLine()
+			})
+			ui.Text(c, orchestratorSessionStatusSummary(tx, sv, sess, orc)).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0)
+		})
+
+		// Unified 3-step relay cards: each step directly displays its stage, role, and model
+		stages := []struct {
+			num   string
+			stage string
+			role  string
+			model string
+		}{
+			{"1", tx.SchedOrcStagePlanShort(), tx.SchedOrcPlannerLabel(), plannerModel},
+			{"2", tx.SchedOrcStageExecuteShort(), tx.SchedOrcExecutorLabel(), executorModel},
+			{"3", tx.SchedOrcStageReviewShort(), tx.SchedOrcPlannerLabel(), plannerModel},
+		}
+		ui.Row(c.Key("orc-pane-steps-rail-" + blkID)).FillWidth().Gap(6).AlignItems(ui.Stretch).Children(func() {
+			for i, stg := range stages {
+				isActive := running && i == stageIdx
+				isDone := (running && i < stageIdx) || (completedRound && (i == 0 || strings.TrimSpace(orc.ActivePlan) != ""))
+				chipBg := p.SurfaceSubtle
+				chipBorder := p.Border
+				badgeBg := p.Hover
+				badgeFg := p.Muted
+				titleFg := p.Muted
+				weight := 500
+				if isActive {
+					chipBg = phaseTone.Alpha(0.10)
+					chipBorder = phaseTone.Alpha(0.48)
+					badgeBg = phaseTone
+					badgeFg = ui.RGB(255, 255, 255)
+					titleFg = p.Text
+					weight = 600
+				} else if isDone {
+					chipBg = p.Success.Alpha(0.06)
+					chipBorder = p.Success.Alpha(0.28)
+					badgeBg = p.Success.Alpha(0.18)
+					badgeFg = p.Success
+					titleFg = p.Text
+				}
+				ui.Column(c.Key(fmt.Sprintf("orc-stage-%s-%d", blkID, i))).
+					Grow(1).MinWidth(0).Padding(7, 8).Radius(8).Gap(3).
+					Background(chipBg).Border(0.5, chipBorder).Children(func() {
+					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(15, 15).Radius(7.5).Background(badgeBg).Center().Shrink(0).Children(func() {
+							ui.Text(c, stg.num).FontSize(9.5).FontWeight(600).TextColor(badgeFg).SingleLine()
+						})
+						ui.Text(c, stg.stage).FontSize(11.5).FontWeight(weight).TextColor(titleFg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					})
+					ui.Text(c, stg.role+" · "+stg.model).FontSize(10).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				})
+			}
+		})
+
+		// Optional failure counter / soft-gate warning
+		if running && orc.ConsecutiveCmdFailures > 0 {
+			ui.Box(c).Padding(3, 8).Radius(5).Background(p.Warning.Alpha(0.14)).Children(func() {
+				ui.Text(c, tx.SchedOrcFailuresFmt(orc.ConsecutiveCmdFailures)).
+					FontSize(11).FontWeight(500).TextColor(p.Warning).SingleLine()
+			})
+		}
+		if running {
+			if notice := humanizeOrchestratorSoftGateNotice(tx, sv.schedUI.orchestratorSoftGateNotice); notice != "" {
+				ui.Row(c.Key("orc-pane-softgate-"+blkID)).FillWidth().Padding(6, 8).Radius(6).Gap(6).
+					Background(p.Warning.Alpha(0.10)).Border(0.5, p.Warning.Alpha(0.32)).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(6, 6).Radius(3).Background(p.Warning).Shrink(0)
+					ui.Text(c, notice).FontSize(11).TextColor(p.Text).Grow(1).MinWidth(0)
+				})
+			}
+		}
+
+		// 2-Tab Switcher: Active Plan | Handoff Log (N)
+		eventsTabLabel := tx.SchedOrcEventsSection()
+		if len(sv.schedUI.schedulerEvents) > 0 {
+			eventsTabLabel = tx.SchedOrcEventsTabCountFmt(len(sv.schedUI.schedulerEvents))
+		}
+		tabs := []string{tx.SchedOrcPlanSection(), eventsTabLabel}
+		ui.Row(c.Key("orc-pane-tabs-"+blkID)).FillWidth().Padding(2).Radius(7).Gap(2).
+			Background(p.Text.Alpha(0.04)).Border(0.5, p.Border).Children(func() {
+			for idx, tabLabel := range tabs {
+				tabIdx := idx
+				selected := st.activeTab == tabIdx
+				btn := ui.ButtonBase(c.Key(fmt.Sprintf("orc-tab-%s-%d", blkID, tabIdx))).
+					Grow(1).MinWidth(0).Height(25).Radius(5).Center().Label(tabLabel)
+				fg := p.Muted
+				weight := 500
+				if selected {
+					btn.Background(p.SurfaceSubtle).Border(0.5, p.Border)
+					fg = p.Text
+					weight = 600
+				} else if btn.Hovered() {
+					btn.Background(p.Hover)
+					fg = p.Text
+				}
+				btn.Children(func() {
+					ui.Text(c, tabLabel).FontSize(11.5).FontWeight(weight).TextColor(fg).SingleLine().Ellipsis("…")
+				})
+				btn.OnClick(func() {
+					st.activeTab = tabIdx
+					st.scroll.Y = 0
+					c.Services().Invalidate()
+				})
+			}
+		})
+	})
+}
+
+func (a *app) renderOrchestratorHandoffLog(c *ui.Context, p uiPalette, blkID string, sv *agentSessionView) {
+	tx := a.msg()
+	if len(sv.schedUI.schedulerEvents) == 0 {
+		ui.Box(c.Key("orc-pane-events-empty-"+blkID)).FillWidth().Padding(16).Radius(8).
+			Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
+			ui.Text(c, tx.SchedOrcEventsEmpty()).FontSize(12).TextColor(p.Muted)
+		})
+		return
+	}
+	for i := len(sv.schedUI.schedulerEvents) - 1; i >= 0; i-- {
+		ev := sv.schedUI.schedulerEvents[i]
+		evTone := orchestratorPhaseTone(p, ev.ToPhase)
+		if strings.EqualFold(ev.EventKind, "soft_gate") || strings.EqualFold(ev.EventKind, "two_failure_escalation") {
+			evTone = p.Warning
+		}
+		transition := ""
+		if !strings.EqualFold(ev.EventKind, "soft_gate") && strings.TrimSpace(ev.FromPhase) != "" && strings.TrimSpace(ev.ToPhase) != "" {
+			transition = orchestratorShortPhaseName(tx, ev.FromPhase) + " → " + orchestratorShortPhaseName(tx, ev.ToPhase)
+		}
+		evCopy := ev
+		evTitle, evDetail := resolveSchedulerEventCopy(tx, &evCopy, ev.Title, ev.Detail)
+		if evTitle == "" {
+			evTitle = orchestratorEventKindLabel(tx, ev.EventKind)
+		}
+		ts := ""
+		if ev.CreatedAtMs > 0 {
+			ts = time.UnixMilli(ev.CreatedAtMs).Format("15:04:05")
+		}
+		ui.Column(c.Key(fmt.Sprintf("orc-ev-%s-%d", blkID, i))).FillWidth().Padding(9, 12).Radius(8).Gap(4).
+			Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(6, 6).Radius(3).Background(evTone).Shrink(0)
+				ui.Text(c, evTitle).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if transition != "" {
+					ui.Box(c).Padding(1, 6).Radius(4).Background(evTone.Alpha(0.12)).Shrink(0).Children(func() {
+						ui.Text(c, transition).FontSize(10.5).FontWeight(500).TextColor(evTone).SingleLine()
+					})
+				}
+				if ts != "" {
+					ui.Text(c, ts).FontSize(10.5).TextColor(p.Muted).SingleLine().Shrink(0)
+				}
+			})
+			if evDetail != "" {
+				ui.Text(c, evDetail).FontSize(11.5).TextColor(p.Muted).Padding(0, 0, 0, 12)
+			}
+		})
+	}
+}
+
 func (a *app) renderOrchestratorPaneBlock(
 	c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool, paneW float32,
 ) {
@@ -591,160 +807,14 @@ func (a *app) renderOrchestratorPaneBlock(
 	mdOpts := a.agentMarkdownOptions(c, t, pv, blk.ID, projectRoot, tx, agentMarkdownChatStyle)
 
 	if orc == nil || !orc.Enabled {
-		ui.Column(c.Key("orc-pane-off-wrap-" + blk.ID)).Fill().Padding(16).Children(func() {
-			ui.Column(c.Key("orc-pane-off-"+blk.ID)).FillWidth().Padding(16).Radius(10).Gap(10).
-				Background(p.SurfaceSubtle).Border(0.5, p.Border).AlignItems(ui.Start).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					agentPlanRunIcon.standardView(c, p.Muted)
-					ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(13.5).FontWeight(600).TextColor(p.Text)
-				})
-				ui.Text(c, tx.SchedOrcInactiveNotice()).FontSize(12).TextColor(p.Muted)
-				enableBtn := ui.ButtonBase(c.Key("orc-pane-enable-"+blk.ID)).
-					Height(28).Padding(0, 12).Radius(6).Center().Label(tx.SchedOrcEnableAction())
-				if enableBtn.Pressed() {
-					enableBtn.Background(p.Accent.Alpha(0.85))
-				} else if enableBtn.Hovered() {
-					enableBtn.Background(p.Accent.Alpha(0.92))
-				} else {
-					enableBtn.Background(p.Accent)
-				}
-				enableBtn.Children(func() {
-					ui.Text(c, tx.SchedOrcEnableAction()).FontSize(12).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-				})
-				enableBtn.OnClick(func() {
-					a.triggerOrchestratorEnable(sessID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
-					c.Services().Invalidate()
-				})
-			})
-		})
+		a.renderOrchestratorDisabledCard(c, p, blk.ID, sessID, sv)
 		return
 	}
 
-	running := isOrchestratorSessionRunning(sv, sess)
-	completedRound := !running && orchestratorHasCompletedRound(sv, sess, orc)
-	phase := strings.ToLower(strings.TrimSpace(orc.Phase))
-	phaseTone := orchestratorPhaseTone(p, phase)
-	statusBadgeBg := phaseTone.Alpha(0.14)
-	if !running {
-		phaseTone = p.Muted
-		statusBadgeBg = p.Text.Alpha(0.06)
-	}
-	stageIdx := orchestratorPhaseStageIndex(phase)
-	plannerModel, _ := a.orchestratorSlotProfileDetail(tx, orc.PlannerSlot)
-	executorModel, _ := a.orchestratorSlotProfileDetail(tx, orc.ExecutorSlot)
-
 	ui.Column(c.Key("orc-pane-root-" + blk.ID)).Fill().MinHeight(0).Children(func() {
 		// Pinned Top Header: plain-language status + unified 3-step relay (step + owner + model) + tab bar
-		ui.Column(c.Key("orc-pane-header-"+blk.ID)).FillWidth().Padding(12, 14, 10, 14).Gap(10).Shrink(0).Children(func() {
-			// Status row: phase/idle badge + one-line plain summary
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Row(c).Padding(2, 8).Radius(5).Gap(5).Shrink(0).
-					Background(statusBadgeBg).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(phaseTone).Shrink(0)
-					ui.Text(c, orchestratorSessionStatusLabel(tx, sv, sess, orc)).FontSize(11).FontWeight(600).TextColor(phaseTone).SingleLine()
-				})
-				ui.Text(c, orchestratorSessionStatusSummary(tx, sv, sess, orc)).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0)
-			})
-
-			// Unified 3-step relay cards: each step directly displays its stage, role, and model
-			stages := []struct {
-				num   string
-				stage string
-				role  string
-				model string
-			}{
-				{"1", tx.SchedOrcStagePlanShort(), tx.SchedOrcPlannerLabel(), plannerModel},
-				{"2", tx.SchedOrcStageExecuteShort(), tx.SchedOrcExecutorLabel(), executorModel},
-				{"3", tx.SchedOrcStageReviewShort(), tx.SchedOrcPlannerLabel(), plannerModel},
-			}
-			ui.Row(c.Key("orc-pane-steps-rail-" + blk.ID)).FillWidth().Gap(6).AlignItems(ui.Stretch).Children(func() {
-				for i, stg := range stages {
-					isActive := running && i == stageIdx
-					isDone := (running && i < stageIdx) || (completedRound && (i == 0 || strings.TrimSpace(orc.ActivePlan) != ""))
-					chipBg := p.SurfaceSubtle
-					chipBorder := p.Border
-					badgeBg := p.Hover
-					badgeFg := p.Muted
-					titleFg := p.Muted
-					weight := 500
-					if isActive {
-						chipBg = phaseTone.Alpha(0.10)
-						chipBorder = phaseTone.Alpha(0.48)
-						badgeBg = phaseTone
-						badgeFg = ui.RGB(255, 255, 255)
-						titleFg = p.Text
-						weight = 600
-					} else if isDone {
-						chipBg = p.Success.Alpha(0.06)
-						chipBorder = p.Success.Alpha(0.28)
-						badgeBg = p.Success.Alpha(0.18)
-						badgeFg = p.Success
-						titleFg = p.Text
-					}
-					ui.Column(c.Key(fmt.Sprintf("orc-stage-%s-%d", blk.ID, i))).
-						Grow(1).MinWidth(0).Padding(7, 8).Radius(8).Gap(3).
-						Background(chipBg).Border(0.5, chipBorder).Children(func() {
-						ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(15, 15).Radius(7.5).Background(badgeBg).Center().Shrink(0).Children(func() {
-								ui.Text(c, stg.num).FontSize(9.5).FontWeight(600).TextColor(badgeFg).SingleLine()
-							})
-							ui.Text(c, stg.stage).FontSize(11.5).FontWeight(weight).TextColor(titleFg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						})
-						ui.Text(c, stg.role+" · "+stg.model).FontSize(10).TextColor(p.Muted).SingleLine().Ellipsis("…")
-					})
-				}
-			})
-
-			// Optional failure counter / soft-gate warning
-			if running && orc.ConsecutiveCmdFailures > 0 {
-				ui.Box(c).Padding(3, 8).Radius(5).Background(p.Warning.Alpha(0.14)).Children(func() {
-					ui.Text(c, tx.SchedOrcFailuresFmt(orc.ConsecutiveCmdFailures)).
-						FontSize(11).FontWeight(500).TextColor(p.Warning).SingleLine()
-				})
-			}
-			if running {
-				if notice := humanizeOrchestratorSoftGateNotice(tx, sv.schedUI.orchestratorSoftGateNotice); notice != "" {
-					ui.Row(c.Key("orc-pane-softgate-"+blk.ID)).FillWidth().Padding(6, 8).Radius(6).Gap(6).
-						Background(p.Warning.Alpha(0.10)).Border(0.5, p.Warning.Alpha(0.32)).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(p.Warning).Shrink(0)
-						ui.Text(c, notice).FontSize(11).TextColor(p.Text).Grow(1).MinWidth(0)
-					})
-				}
-			}
-
-			// 2-Tab Switcher: Active Plan | Handoff Log (N)
-			eventsTabLabel := tx.SchedOrcEventsSection()
-			if len(sv.schedUI.schedulerEvents) > 0 {
-				eventsTabLabel = tx.SchedOrcEventsTabCountFmt(len(sv.schedUI.schedulerEvents))
-			}
-			tabs := []string{tx.SchedOrcPlanSection(), eventsTabLabel}
-			ui.Row(c.Key("orc-pane-tabs-"+blk.ID)).FillWidth().Padding(2).Radius(7).Gap(2).
-				Background(p.Text.Alpha(0.04)).Border(0.5, p.Border).Children(func() {
-				for idx, tabLabel := range tabs {
-					tabIdx := idx
-					selected := st.activeTab == tabIdx
-					btn := ui.ButtonBase(c.Key(fmt.Sprintf("orc-tab-%s-%d", blk.ID, tabIdx))).
-						Grow(1).MinWidth(0).Height(25).Radius(5).Center().Label(tabLabel)
-					fg := p.Muted
-					weight := 500
-					if selected {
-						btn.Background(p.SurfaceSubtle).Border(0.5, p.Border)
-						fg = p.Text
-						weight = 600
-					} else if btn.Hovered() {
-						btn.Background(p.Hover)
-						fg = p.Text
-					}
-					btn.Children(func() {
-						ui.Text(c, tabLabel).FontSize(11.5).FontWeight(weight).TextColor(fg).SingleLine().Ellipsis("…")
-					})
-					btn.OnClick(func() {
-						st.activeTab = tabIdx
-						st.scroll.Y = 0
-						c.Services().Invalidate()
-					})
-				}
-			})
+		a.renderOrchestratorPaneHeader(c, orchestratorPaneHeaderArgs{
+			p: p, blkID: blk.ID, sv: sv, sess: sess, orc: orc, st: st,
 		})
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
 
@@ -767,51 +837,7 @@ func (a *app) renderOrchestratorPaneBlock(
 				}
 
 				// Tab 1: Handoff Log
-				if len(sv.schedUI.schedulerEvents) == 0 {
-					ui.Box(c.Key("orc-pane-events-empty-"+blk.ID)).FillWidth().Padding(16).Radius(8).
-						Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
-						ui.Text(c, tx.SchedOrcEventsEmpty()).FontSize(12).TextColor(p.Muted)
-					})
-					return
-				}
-				for i := len(sv.schedUI.schedulerEvents) - 1; i >= 0; i-- {
-					ev := sv.schedUI.schedulerEvents[i]
-					evTone := orchestratorPhaseTone(p, ev.ToPhase)
-					if strings.EqualFold(ev.EventKind, "soft_gate") || strings.EqualFold(ev.EventKind, "two_failure_escalation") {
-						evTone = p.Warning
-					}
-					transition := ""
-					if !strings.EqualFold(ev.EventKind, "soft_gate") && strings.TrimSpace(ev.FromPhase) != "" && strings.TrimSpace(ev.ToPhase) != "" {
-						transition = orchestratorShortPhaseName(tx, ev.FromPhase) + " → " + orchestratorShortPhaseName(tx, ev.ToPhase)
-					}
-					evCopy := ev
-					evTitle, evDetail := resolveSchedulerEventCopy(tx, &evCopy, ev.Title, ev.Detail)
-					if evTitle == "" {
-						evTitle = orchestratorEventKindLabel(tx, ev.EventKind)
-					}
-					ts := ""
-					if ev.CreatedAtMs > 0 {
-						ts = time.UnixMilli(ev.CreatedAtMs).Format("15:04:05")
-					}
-					ui.Column(c.Key(fmt.Sprintf("orc-ev-%s-%d", blk.ID, i))).FillWidth().Padding(9, 12).Radius(8).Gap(4).
-						Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
-						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(6, 6).Radius(3).Background(evTone).Shrink(0)
-							ui.Text(c, evTitle).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							if transition != "" {
-								ui.Box(c).Padding(1, 6).Radius(4).Background(evTone.Alpha(0.12)).Shrink(0).Children(func() {
-									ui.Text(c, transition).FontSize(10.5).FontWeight(500).TextColor(evTone).SingleLine()
-								})
-							}
-							if ts != "" {
-								ui.Text(c, ts).FontSize(10.5).TextColor(p.Muted).SingleLine().Shrink(0)
-							}
-						})
-						if evDetail != "" {
-							ui.Text(c, evDetail).FontSize(11.5).TextColor(p.Muted).Padding(0, 0, 0, 12)
-						}
-					})
-				}
+				a.renderOrchestratorHandoffLog(c, p, blk.ID, sv)
 			})
 		})
 	})

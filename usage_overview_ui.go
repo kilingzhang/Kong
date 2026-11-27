@@ -71,7 +71,7 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 						infoBtn.Children(func() { infoIcon.standardView(c, p.Muted) })
 						infoBtn.OnClick(func() { a.usage.hostData.unpricedInfoOpen = !a.usage.hostData.unpricedInfoOpen })
 						specs := a.agentSurfaces(t, p)
-						phonePopoverOrSheet(c, "usage-unpriced-info-sheet", infoBtn, &a.usage.hostData.unpricedInfoOpen, tx.UsageUnpriced(), specs.PopoverBg, specs.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
+						phonePopoverOrSheet(c, infoBtn, phonePopoverSheetOpts{key: "usage-unpriced-info-sheet", open: &a.usage.hostData.unpricedInfoOpen, title: tx.UsageUnpriced(), sheetBg: specs.PopoverBg, borderCol: specs.PopoverBorder}, func(panel ui.Element, sheet bool) {
 							if sheet {
 								ui.Column(c).FillWidth().Padding(4, 4, 10, 4).Gap(6).Children(func() {
 									ui.Text(c, tx.UsageUnpriced()).FontSize(14).FontWeight(600).TextColor(p.Text)

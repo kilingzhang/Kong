@@ -44,8 +44,8 @@ func (a *app) renderAgentReviewPopover(
 		return
 	}
 	surf := a.agentSurfaces(t, p)
-	phonePopoverOrSheet(c, "review-sheet-"+sess.ID, anchor, &pv.reqDeck.reviewPopoverOpen, tx.AgentReviewTitle(),
-		surf.PopoverBg, surf.PopoverBorder, func() { pv.compFocus.composerFocused = false }, func(panel ui.Element, sheet bool) {
+	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "review-sheet-" + sess.ID, open: &pv.reqDeck.reviewPopoverOpen, title: tx.AgentReviewTitle(),
+		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder, onOpenSheet: func() { pv.compFocus.composerFocused = false }}, func(panel ui.Element, sheet bool) {
 			c.OnWindowShortcut(0, ui.KeyEscape, func() {
 				pv.reqDeck.reviewPopoverOpen = false
 			})

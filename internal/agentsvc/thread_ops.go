@@ -677,17 +677,13 @@ func (s *Service) SetSessionUnread(sessionID string, unread bool) (Session, Inde
 		if st.HasActiveWork() || s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 			return false
 		}
-		nowMs := time.Now().UnixMilli()
-		if nowMs <= 0 {
-			nowMs = 1
-		}
 		changedAny := false
 		if !st.HasUnread {
 			st.HasUnread = true
 			changedAny = true
 		}
-		if st.ManualUnreadAt == 0 {
-			st.ManualUnreadAt = nowMs
+		if st.LastUnreadKey != "" && st.AckedUnreadKey == st.LastUnreadKey {
+			st.AckedUnreadKey = ""
 			changedAny = true
 		}
 		if st.SettledAt != nil {

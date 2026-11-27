@@ -38,33 +38,151 @@ func readBoundedFile(path string, maxBytes int64) ([]byte, error) {
 // user frames: reserves text + images BEFORE PDFs against the session-wide 28 MiB / 100-page budget,
 // extracts Office/Notebook .txt sidecars, always includes saved path references, appends file refs
 // before skill dispatch, and places media blocks before text (matching T3 Code ClaudeAdapterV2).
+type claudeImageCandidate struct {
+	path string
+	mime string
+}
+
+type claudeAttachmentCollector struct {
+	budget           *AttachmentBudget
+	reservationKey   string
+	totalBase64Bytes int64
+	mediaBlocks      []map[string]any
+	fileRefs         []string
+}
+
+func (c *claudeAttachmentCollector) appendImage(path, explicitMime string) bool {
+	clean := strings.TrimSpace(path)
+	if clean == "" {
+		return false
+	}
+	info, err := os.Stat(clean)
+	if err != nil || info.IsDir() || info.Size() <= 0 {
+		return false
+	}
+	estB64 := base64EncodedBlockBytes(info.Size())
+	if c.totalBase64Bytes+estB64 > claudeMaxAttachmentBase64Bytes {
+		return false
+	}
+	mt := normalizeClaudeImageMime(explicitMime, clean)
+	if mt == "" {
+		return false
+	}
+	data, err := readBoundedFile(clean, claudeMaxAttachmentBase64Bytes)
+	if err != nil || len(data) == 0 {
+		return false
+	}
+	actualB64 := base64EncodedBlockBytes(int64(len(data)))
+	if c.totalBase64Bytes+actualB64 > claudeMaxAttachmentBase64Bytes {
+		return false
+	}
+	if c.budget != nil && !c.budget.ReserveBytes(c.reservationKey, actualB64) {
+		return false
+	}
+	c.totalBase64Bytes += actualB64
+	c.mediaBlocks = append(c.mediaBlocks, map[string]any{
+		"type": "image",
+		"source": map[string]any{
+			"type":       "base64",
+			"media_type": mt,
+			"data":       base64.StdEncoding.EncodeToString(data),
+		},
+	})
+	return true
+}
+
+func (c *claudeAttachmentCollector) appendPDF(path string) bool {
+	clean := strings.TrimSpace(path)
+	if clean == "" {
+		return false
+	}
+	info, err := os.Stat(clean)
+	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > claudeMaxPDFBytes {
+		return false
+	}
+	estB64 := base64EncodedBlockBytes(info.Size())
+	if c.totalBase64Bytes+estB64 > claudeMaxAttachmentBase64Bytes {
+		return false
+	}
+	data, err := readBoundedFile(clean, claudeMaxPDFBytes)
+	if err != nil || len(data) == 0 {
+		return false
+	}
+	pages, okPages := EstimateClaudePDFPages(data)
+	if !okPages || pages <= 0 {
+		return false
+	}
+	actualB64 := base64EncodedBlockBytes(int64(len(data)))
+	if c.totalBase64Bytes+actualB64 > claudeMaxAttachmentBase64Bytes {
+		return false
+	}
+	if c.budget != nil && !c.budget.ReservePDF(c.reservationKey, pages, actualB64) {
+		return false
+	}
+	if c.budget == nil && pages > claudeMaxSessionPDFPages {
+		return false
+	}
+	c.totalBase64Bytes += actualB64
+	c.mediaBlocks = append(c.mediaBlocks, map[string]any{
+		"type": "document",
+		"source": map[string]any{
+			"type":       "base64",
+			"media_type": "application/pdf",
+			"data":       base64.StdEncoding.EncodeToString(data),
+		},
+	})
+	return true
+}
+
 func buildClaudeUserContentWithBudget(req agentsvc.ProviderTurnRequest, skillTargets map[string]SkillTarget, budget *AttachmentBudget, reservationKey string) any {
 	baseText, mentionsFrom := buildClaudePromptTextWithOffset(req)
-
-	var (
-		mediaBlocks      []map[string]any
-		fileRefs         []string
-		totalBase64Bytes int64
-	)
+	collector := claudeAttachmentCollector{
+		budget:         budget,
+		reservationKey: reservationKey,
+	}
 
 	// Reserve prompt text bytes in session budget first.
 	textBytes := int64(len(baseText))
 	if textBytes > 0 {
-		totalBase64Bytes += textBytes
+		collector.totalBase64Bytes += textBytes
 		if budget != nil {
 			_ = budget.ReserveBytes(reservationKey, textBytes)
 		}
 	}
 
-	type imageCandidate struct {
-		path string
-		mime string
-	}
-	var imageCandidates []imageCandidate
-	var pdfCandidates []string
-	var otherFileCandidates []string
-	seenPaths := make(map[string]bool)
+	imageCandidates, pdfCandidates, otherFileCandidates, urlRefs := collectClaudeAttachmentCandidates(req)
+	collector.fileRefs = append(collector.fileRefs, urlRefs...)
 
+	// Pass 1: Process all images before PDFs so PDFs never crowd out images.
+	for _, img := range imageCandidates {
+		if collector.appendImage(img.path, img.mime) {
+			collector.fileRefs = append(collector.fileRefs, fmt.Sprintf("[Attached image is saved at: %s]", img.path))
+		} else {
+			collector.fileRefs = append(collector.fileRefs, img.path)
+		}
+	}
+	// Pass 2: Process PDFs with remaining budget.
+	for _, pdfPath := range pdfCandidates {
+		if collector.appendPDF(pdfPath) {
+			collector.fileRefs = append(collector.fileRefs, fmt.Sprintf("[Attached PDF is saved at: %s]", pdfPath))
+		} else {
+			collector.fileRefs = append(collector.fileRefs, pdfPath)
+		}
+	}
+	// Pass 3: Process other files + extract Office/Notebook .txt sidecars when supported.
+	for _, fp := range otherFileCandidates {
+		if sidecar := ExtractDocumentTextSidecar(fp); sidecar != "" {
+			collector.fileRefs = append(collector.fileRefs, fmt.Sprintf("%s (extracted text saved at: %s)", fp, sidecar))
+		} else {
+			collector.fileRefs = append(collector.fileRefs, fp)
+		}
+	}
+
+	return assembleClaudeUserContent(baseText, mentionsFrom, req.Skills, skillTargets, collector.mediaBlocks, collector.fileRefs)
+}
+
+func collectClaudeAttachmentCandidates(req agentsvc.ProviderTurnRequest) (imageCandidates []claudeImageCandidate, pdfCandidates, otherFileCandidates, fileRefs []string) {
+	seenPaths := make(map[string]bool)
 	for _, m := range req.Media {
 		p := strings.TrimSpace(m.Path)
 		if p != "" {
@@ -73,7 +191,7 @@ func buildClaudeUserContentWithBudget(req agentsvc.ProviderTurnRequest, skillTar
 		switch m.Kind {
 		case agentsvc.MediaKindLocalImage:
 			if p != "" {
-				imageCandidates = append(imageCandidates, imageCandidate{path: p, mime: m.MimeType})
+				imageCandidates = append(imageCandidates, claudeImageCandidate{path: p, mime: m.MimeType})
 			}
 		case agentsvc.MediaKindFile:
 			if strings.EqualFold(filepath.Ext(p), ".pdf") || strings.EqualFold(m.MimeType, "application/pdf") {
@@ -98,122 +216,55 @@ func buildClaudeUserContentWithBudget(req agentsvc.ProviderTurnRequest, skillTar
 		}
 		seenPaths[p] = true
 		if normalizeClaudeImageMime("", p) != "" {
-			imageCandidates = append(imageCandidates, imageCandidate{path: p})
+			imageCandidates = append(imageCandidates, claudeImageCandidate{path: p})
 		} else if strings.EqualFold(filepath.Ext(p), ".pdf") {
 			pdfCandidates = append(pdfCandidates, p)
 		} else {
 			otherFileCandidates = append(otherFileCandidates, p)
 		}
 	}
+	return imageCandidates, pdfCandidates, otherFileCandidates, fileRefs
+}
 
-	appendImage := func(path, explicitMime string) bool {
-		clean := strings.TrimSpace(path)
-		if clean == "" {
-			return false
-		}
-		info, err := os.Stat(clean)
-		if err != nil || info.IsDir() || info.Size() <= 0 {
-			return false
-		}
-		estB64 := base64EncodedBlockBytes(info.Size())
-		if totalBase64Bytes+estB64 > claudeMaxAttachmentBase64Bytes {
-			return false
-		}
-		mt := normalizeClaudeImageMime(explicitMime, clean)
-		if mt == "" {
-			return false
-		}
-		data, err := readBoundedFile(clean, claudeMaxAttachmentBase64Bytes)
-		if err != nil || len(data) == 0 {
-			return false
-		}
-		actualB64 := base64EncodedBlockBytes(int64(len(data)))
-		if totalBase64Bytes+actualB64 > claudeMaxAttachmentBase64Bytes {
-			return false
-		}
-		if budget != nil && !budget.ReserveBytes(reservationKey, actualB64) {
-			return false
-		}
-		totalBase64Bytes += actualB64
-		mediaBlocks = append(mediaBlocks, map[string]any{
-			"type": "image",
-			"source": map[string]any{
-				"type":       "base64",
-				"media_type": mt,
-				"data":       base64.StdEncoding.EncodeToString(data),
-			},
-		})
-		return true
+func mergeClaudeSkillTargetsForTurn(skillTargets map[string]SkillTarget, reqSkills []agentsvc.SkillInput, baseText string, mentionsFrom int) (map[string]SkillTarget, string) {
+	if len(reqSkills) == 0 {
+		return skillTargets, baseText
 	}
-
-	appendPDF := func(path string) bool {
-		clean := strings.TrimSpace(path)
-		if clean == "" {
-			return false
-		}
-		info, err := os.Stat(clean)
-		if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > claudeMaxPDFBytes {
-			return false
-		}
-		estB64 := base64EncodedBlockBytes(info.Size())
-		if totalBase64Bytes+estB64 > claudeMaxAttachmentBase64Bytes {
-			return false
-		}
-		data, err := readBoundedFile(clean, claudeMaxPDFBytes)
-		if err != nil || len(data) == 0 {
-			return false
-		}
-		pages, okPages := EstimateClaudePDFPages(data)
-		if !okPages || pages <= 0 {
-			return false
-		}
-		actualB64 := base64EncodedBlockBytes(int64(len(data)))
-		if totalBase64Bytes+actualB64 > claudeMaxAttachmentBase64Bytes {
-			return false
-		}
-		if budget != nil && !budget.ReservePDF(reservationKey, pages, actualB64) {
-			return false
-		}
-		if budget == nil && pages > claudeMaxSessionPDFPages {
-			return false
-		}
-		totalBase64Bytes += actualB64
-		mediaBlocks = append(mediaBlocks, map[string]any{
-			"type": "document",
-			"source": map[string]any{
-				"type":       "base64",
-				"media_type": "application/pdf",
-				"data":       base64.StdEncoding.EncodeToString(data),
-			},
-		})
-		return true
+	merged := make(map[string]SkillTarget, len(skillTargets)+len(reqSkills))
+	for k, v := range skillTargets {
+		merged[k] = v
 	}
-
-	// Pass 1: Process all images before PDFs so PDFs never crowd out images.
-	for _, img := range imageCandidates {
-		if appendImage(img.path, img.mime) {
-			fileRefs = append(fileRefs, fmt.Sprintf("[Attached image is saved at: %s]", img.path))
+	var chipNames []string
+	for _, sk := range reqSkills {
+		name := strings.TrimSpace(sk.Name)
+		if name == "" {
+			continue
+		}
+		pth := strings.TrimSpace(sk.Path)
+		if existing, exists := merged[name]; !exists {
+			merged[name] = SkillTarget{
+				Path:               pth,
+				UserInvocationOnly: sk.UserInvocationOnly,
+				CommandName:        inferClaudePluginCommandName(name, pth),
+			}
 		} else {
-			fileRefs = append(fileRefs, img.path)
+			if sk.UserInvocationOnly && !existing.UserInvocationOnly {
+				existing.UserInvocationOnly = true
+			}
+			if existing.Path == "" && pth != "" {
+				existing.Path = pth
+			}
+			if existing.CommandName == "" {
+				existing.CommandName = inferClaudePluginCommandName(name, existing.Path)
+			}
+			merged[name] = existing
 		}
+		chipNames = append(chipNames, name)
 	}
-	// Pass 2: Process PDFs with remaining budget.
-	for _, pdfPath := range pdfCandidates {
-		if appendPDF(pdfPath) {
-			fileRefs = append(fileRefs, fmt.Sprintf("[Attached PDF is saved at: %s]", pdfPath))
-		} else {
-			fileRefs = append(fileRefs, pdfPath)
-		}
-	}
-	// Pass 3: Process other files + extract Office/Notebook .txt sidecars when supported.
-	for _, fp := range otherFileCandidates {
-		if sidecar := ExtractDocumentTextSidecar(fp); sidecar != "" {
-			fileRefs = append(fileRefs, fmt.Sprintf("%s (extracted text saved at: %s)", fp, sidecar))
-		} else {
-			fileRefs = append(fileRefs, fp)
-		}
-	}
+	return merged, injectUnmentionedClaudeChipSkills(baseText, mentionsFrom, chipNames, merged)
+}
 
+func assembleClaudeUserContent(baseText string, mentionsFrom int, reqSkills []agentsvc.SkillInput, skillTargets map[string]SkillTarget, mediaBlocks []map[string]any, fileRefs []string) any {
 	var fileRefBlock string
 	if len(fileRefs) > 0 {
 		var refBuf strings.Builder
@@ -226,41 +277,7 @@ func buildClaudeUserContentWithBudget(req agentsvc.ProviderTurnRequest, skillTar
 		fileRefBlock = strings.TrimRight(refBuf.String(), "\n")
 	}
 
-	if len(req.Skills) > 0 {
-		merged := make(map[string]SkillTarget, len(skillTargets)+len(req.Skills))
-		for k, v := range skillTargets {
-			merged[k] = v
-		}
-		var chipNames []string
-		for _, sk := range req.Skills {
-			name := strings.TrimSpace(sk.Name)
-			if name == "" {
-				continue
-			}
-			pth := strings.TrimSpace(sk.Path)
-			if existing, exists := merged[name]; !exists {
-				merged[name] = SkillTarget{
-					Path:               pth,
-					UserInvocationOnly: sk.UserInvocationOnly,
-					CommandName:        inferClaudePluginCommandName(name, pth),
-				}
-			} else {
-				if sk.UserInvocationOnly && !existing.UserInvocationOnly {
-					existing.UserInvocationOnly = true
-				}
-				if existing.Path == "" && pth != "" {
-					existing.Path = pth
-				}
-				if existing.CommandName == "" {
-					existing.CommandName = inferClaudePluginCommandName(name, existing.Path)
-				}
-				merged[name] = existing
-			}
-			chipNames = append(chipNames, name)
-		}
-		skillTargets = merged
-		baseText = injectUnmentionedClaudeChipSkills(baseText, mentionsFrom, chipNames, skillTargets)
-	}
+	skillTargets, baseText = mergeClaudeSkillTargetsForTurn(skillTargets, reqSkills, baseText, mentionsFrom)
 
 	dispatch := PlanSkillDispatchFrom(baseText, mentionsFrom, skillTargets)
 	if fileRefBlock != "" {
@@ -598,6 +615,7 @@ type WorkflowProgressEntry struct {
 	ID             string `json:"id,omitempty"`
 	AgentID        string `json:"agentId,omitempty"`
 	Index          *int   `json:"index,omitempty"`
+	PhaseIndex     *int   `json:"phaseIndex,omitempty"`
 	Title          string `json:"title,omitempty"`
 	Label          string `json:"label,omitempty"`
 	State          string `json:"state,omitempty"`
@@ -608,6 +626,7 @@ type WorkflowProgressEntry struct {
 	Tokens         int64  `json:"tokens,omitempty"`
 	TotalTokens    int64  `json:"totalTokens,omitempty"`
 	DurationMs     int64  `json:"durationMs,omitempty"`
+	QueuedAt       *int64 `json:"queuedAt,omitempty"`
 	StartedAt      *int64 `json:"startedAt,omitempty"`
 	LastProgressAt *int64 `json:"lastProgressAt,omitempty"`
 	CompletedAt    *int64 `json:"completedAt,omitempty"`
@@ -615,153 +634,9 @@ type WorkflowProgressEntry struct {
 	ResultPreview  string `json:"resultPreview,omitempty"`
 }
 
-func (e WorkflowProgressEntry) effectiveKey() string {
-	if k := strings.TrimSpace(e.AgentID); k != "" {
-		return k
-	}
-	if k := strings.TrimSpace(e.ID); k != "" {
-		return k
-	}
-	if e.Index != nil {
-		return fmt.Sprintf("agent-%d", *e.Index)
-	}
-	return strings.TrimSpace(e.Label)
-}
-
 func (e WorkflowProgressEntry) effectiveTokens() int64 {
 	if e.Tokens > 0 {
 		return e.Tokens
 	}
 	return e.TotalTokens
-}
-
-type WorkflowProgressState struct {
-	Phases []string
-	Agents map[string]WorkflowProgressEntry
-	Order  []string
-}
-
-func normalizeWorkflowState(st string, startedAt *int64) string {
-	switch strings.ToLower(strings.TrimSpace(st)) {
-	case "queued":
-		return "queued"
-	case "start":
-		if startedAt == nil {
-			return "queued"
-		}
-		return "running"
-	case "", "running":
-		return "running"
-	case "done", "completed":
-		return "completed"
-	case "error", "failed":
-		return "failed"
-	case "cancelled", "canceled":
-		return "cancelled"
-	default:
-		return strings.ToLower(strings.TrimSpace(st))
-	}
-}
-
-func workflowStateRank(st string) int {
-	switch st {
-	case "queued":
-		return 1
-	case "running":
-		return 2
-	case "completed", "failed", "cancelled":
-		return 3
-	default:
-		return 0
-	}
-}
-
-// MergeWorkflowProgress merges incoming workflow_progress frames with regression guards
-// (preventing out-of-order attempt/state rollbacks) and returns formatted delta lines.
-func MergeWorkflowProgress(state *WorkflowProgressState, entries []WorkflowProgressEntry) string {
-	if state == nil || len(entries) == 0 {
-		return ""
-	}
-	if state.Agents == nil {
-		state.Agents = make(map[string]WorkflowProgressEntry)
-	}
-	var lines []string
-	for _, e := range entries {
-		switch e.Type {
-		case "workflow_phase":
-			title := strings.TrimSpace(e.Title)
-			if title == "" {
-				continue
-			}
-			dup := false
-			for _, p := range state.Phases {
-				if p == title {
-					dup = true
-					break
-				}
-			}
-			if !dup {
-				state.Phases = append(state.Phases, title)
-				lines = append(lines, "Phase: "+title)
-			}
-		case "workflow_agent":
-			key := e.effectiveKey()
-			if key == "" {
-				continue
-			}
-			e.State = normalizeWorkflowState(e.State, e.StartedAt)
-			e.TotalTokens = e.effectiveTokens()
-			if prev, exists := state.Agents[key]; exists {
-				// Guard against attempt or state regression (including attempt=0 against prev.Attempt>0 and terminal flip).
-				if prev.Attempt > 0 && e.Attempt < prev.Attempt {
-					continue
-				}
-				if e.Attempt == prev.Attempt {
-					curRank := workflowStateRank(e.State)
-					prevRank := workflowStateRank(prev.State)
-					if curRank < prevRank {
-						continue
-					}
-					if curRank == 3 && prevRank == 3 && e.State != prev.State {
-						continue
-					}
-				}
-				if prev.State == e.State &&
-					prev.ToolCalls == e.ToolCalls &&
-					prev.TotalTokens == e.TotalTokens &&
-					prev.DurationMs == e.DurationMs &&
-					prev.ResultPreview == e.ResultPreview &&
-					prev.Model == e.Model &&
-					prev.PhaseTitle == e.PhaseTitle {
-					continue
-				}
-			} else {
-				state.Order = append(state.Order, key)
-			}
-			state.Agents[key] = e
-			lbl := strings.TrimSpace(e.Label)
-			if lbl == "" {
-				lbl = key
-			}
-			var meta []string
-			if e.ToolCalls > 0 {
-				meta = append(meta, fmt.Sprintf("%d tools", e.ToolCalls))
-			}
-			if e.TotalTokens > 0 {
-				meta = append(meta, fmt.Sprintf("%d tok", e.TotalTokens))
-			}
-			if e.DurationMs > 0 {
-				meta = append(meta, fmt.Sprintf("%.1fs", float64(e.DurationMs)/1000.0))
-			}
-			if len(meta) > 0 {
-				lines = append(lines, fmt.Sprintf("- %s [%s] (%s)", lbl, e.State, strings.Join(meta, ", ")))
-			} else {
-				lines = append(lines, fmt.Sprintf("- %s [%s]", lbl, e.State))
-			}
-		}
-	}
-	if len(lines) == 0 {
-		return ""
-	}
-	return strings.Join(lines, "\n") + "\n"
 }

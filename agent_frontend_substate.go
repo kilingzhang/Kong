@@ -61,22 +61,23 @@ type agentSidebarSearchState struct {
 }
 
 type agentSidebarShelfState struct {
-	workingExpanded        bool
-	scheduledExpanded      bool
-	olderExpanded          bool
-	settledExpanded        bool
-	sidebarRecentSessionID string
-	sidebarRecentPosition  int
-	sidebarListScroll      ui.ScrollState
-	sidebarSearchScroll    ui.ScrollState
-	sidebarBucketsCache    sidebarBucketsCacheState
-	hoveredSessionID       string
-	hoveredProjectID       string
-	sidebarHoverCardID     string
-	sidebarHoverCardSince  time.Time
-	sidebarHoverCardAnchor ui.Handle
-	sidebarRefresh         ui.RefreshState
-	sidebarRefreshSeq      uint64
+	workingExpanded           bool
+	scheduledExpanded         bool
+	olderExpanded             bool
+	settledExpanded           bool
+	sidebarRecentSessionID    string
+	sidebarRecentPosition     int
+	keepActiveUnreadSessionID string
+	sidebarListScroll         ui.ScrollState
+	sidebarSearchScroll       ui.ScrollState
+	sidebarBucketsCache       sidebarBucketsCacheState
+	hoveredSessionID          string
+	hoveredProjectID          string
+	sidebarHoverCardID        string
+	sidebarHoverCardSince     time.Time
+	sidebarHoverCardAnchor    ui.Handle
+	sidebarRefresh            ui.RefreshState
+	sidebarRefreshSeq         uint64
 }
 
 type agentPaletteNavState struct {

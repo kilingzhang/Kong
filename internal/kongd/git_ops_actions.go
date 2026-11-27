@@ -177,33 +177,7 @@ func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessage
 
 	switch action {
 	case "generate_message":
-		var statB strings.Builder
-		for i, f := range summary.Files {
-			if i >= 40 {
-				fmt.Fprintf(&statB, "...and %d more files\n", len(summary.Files)-i)
-				break
-			}
-			fmt.Fprintf(&statB, "%s %s (+%d -%d)\n", f.Status, f.Path, f.Additions, f.Deletions)
-		}
-		var diffSample string
-		if raw, _, dErr := runBoundedGit(ctx, root, "diff", "--no-color", "--no-ext-diff", "HEAD"); dErr == nil {
-			diffSample = string(raw)
-			if len(diffSample) > gitMsgDiffSampleMaxBytes {
-				diffSample = diffSample[:gitMsgDiffSampleMaxBytes]
-			}
-		}
-		msg := ""
-		if msgGen != nil {
-			msg = strings.TrimSpace(msgGen(ctx, root, statB.String(), diffSample))
-		}
-		if msg == "" {
-			msg = BuildDeterministicCommitMessage(summary, diffSample)
-		}
-		return FSGitActionOutput{
-			Action:           action,
-			Branch:           summary.Branch,
-			GeneratedMessage: msg,
-		}, nil
+		return gitActionGenerateMessage(ctx, root, action, summary, msgGen)
 
 	case "commit":
 		sha, branch, usedMsg, err := executeGitCommitExt(ctx, gitCommitExecInput{
@@ -222,40 +196,7 @@ func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessage
 		}, nil
 
 	case "commit_push":
-		var sha, usedMsg string
-		branch := summary.Branch
-		if len(summary.Files) > 0 {
-			sha, branch, usedMsg, err = executeGitCommitExt(ctx, gitCommitExecInput{
-				Root: root, Summary: summary, RawMsg: in.Message, StageAll: in.StageAll || !summary.HasStaged,
-				RawFiles: in.Files, FeatureBranch: in.FeatureBranch, MsgGen: msgGen,
-			})
-			if err != nil {
-				return FSGitActionOutput{}, err
-			}
-			if branch != summary.Branch {
-				summary.Branch = branch
-				summary.Upstream = ""
-				summary.Detached = false
-			}
-		} else if summary.Ahead == 0 && summary.Upstream != "" {
-			return FSGitActionOutput{}, errors.New("working tree is clean and branch is up to date")
-		}
-		pushOut, err := executeGitPush(ctx, root, summary)
-		if err != nil {
-			return FSGitActionOutput{}, err
-		}
-		sumText := "Pushed to remote"
-		if sha != "" {
-			sumText = fmt.Sprintf("Committed %s and pushed", sha)
-		}
-		return FSGitActionOutput{
-			Action:           action,
-			Branch:           branch,
-			CommitSHA:        sha,
-			GeneratedMessage: usedMsg,
-			Summary:          sumText,
-			Output:           pushOut,
-		}, nil
+		return gitActionCommitAndPush(ctx, action, root, in, summary, msgGen)
 
 	case "push":
 		pushOut, err := executeGitPush(ctx, root, summary)
@@ -294,95 +235,168 @@ func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessage
 		}, nil
 
 	case "create_pr":
-		ghBin, ghErr := exec.LookPath("gh")
-		if ghErr != nil {
-			return FSGitActionOutput{}, errors.New("GitHub CLI (gh) is not installed")
-		}
-		var sha string
-		if len(summary.Files) > 0 && strings.TrimSpace(in.Message) != "" {
-			sha, err = executeGitCommit(ctx, root, summary, in.Message, in.StageAll || !summary.HasStaged)
-			if err != nil {
-				return FSGitActionOutput{}, err
-			}
-			if updated, sErr := GitSummary(ctx, root, "HEAD"); sErr == nil {
-				summary = updated
-			}
-		}
-		if _, err := executeGitPush(ctx, root, summary); err != nil {
-			return FSGitActionOutput{}, err
-		}
-		title := strings.TrimSpace(in.PRTitle)
-		if title == "" {
-			if msgLine, _, _ := strings.Cut(strings.TrimSpace(in.Message), "\n"); msgLine != "" {
-				title = strings.TrimSpace(msgLine)
-			} else if subj, _, sErr := runGitWithTimeout(ctx, 2*time.Second, root, "", "log", "-1", "--format=%s"); sErr == nil {
-				title = strings.TrimSpace(subj)
-			}
-		}
-		if title == "" {
-			title = summary.Branch
-		}
-		body := strings.TrimSpace(in.PRBody)
-		ghArgs := []string{"pr", "create", "--title", title, "--body", body}
-		if base := strings.TrimSpace(in.PRBase); base != "" {
-			ghArgs = append(ghArgs, "--base", base)
-		}
-		if in.PRDraft {
-			ghArgs = append(ghArgs, "--draft")
-		}
-		ghCtx, cancel := context.WithTimeout(ctx, gitActionTimeout)
-		defer cancel()
-		cmd := exec.CommandContext(ghCtx, ghBin, ghArgs...)
-		hideCmdWindow(cmd)
-		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		var outB, errB bytes.Buffer
-		cmd.Stdout = &outB
-		cmd.Stderr = &errB
-		if err := cmd.Run(); err != nil {
-			errMsg := strings.TrimSpace(errB.String())
-			if errMsg == "" {
-				errMsg = strings.TrimSpace(outB.String())
-			}
-			// If a PR already exists for this branch, surface its URL if readable.
-			if strings.Contains(strings.ToLower(errMsg), "already exists") {
-				viewCmd := exec.CommandContext(ghCtx, ghBin, "pr", "view", "--json", "url", "-q", ".url")
-				hideCmdWindow(viewCmd)
-				viewCmd.Dir = root
-				viewCmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-				if viewOut, vErr := viewCmd.Output(); vErr == nil {
-					if u := strings.TrimSpace(string(viewOut)); u != "" {
-						return FSGitActionOutput{
-							Action:    action,
-							Branch:    summary.Branch,
-							CommitSHA: sha,
-							PRURL:     u,
-							Summary:   "Opened existing pull request",
-						}, nil
-					}
-				}
-			}
-			if errMsg == "" {
-				errMsg = err.Error()
-			}
-			return FSGitActionOutput{}, errors.New(errMsg)
-		}
-		prURL := extractFirstURL(outB.String())
-		if prURL == "" {
-			prURL = extractFirstURL(errB.String())
-		}
-		return FSGitActionOutput{
-			Action:    action,
-			Branch:    summary.Branch,
-			CommitSHA: sha,
-			PRURL:     prURL,
-			Summary:   "Created pull request",
-			Output:    strings.TrimSpace(outB.String()),
-		}, nil
+		return gitActionCreatePR(ctx, action, root, in, summary)
 
 	default:
 		return FSGitActionOutput{}, fmt.Errorf("unsupported git action: %s", action)
 	}
+}
+
+func gitActionGenerateMessage(ctx context.Context, root, action string, summary FSGitSummaryOutput, msgGen GitCommitMessageGenerator) (FSGitActionOutput, error) {
+	var statB strings.Builder
+	for i, f := range summary.Files {
+		if i >= 40 {
+			fmt.Fprintf(&statB, "...and %d more files\n", len(summary.Files)-i)
+			break
+		}
+		fmt.Fprintf(&statB, "%s %s (+%d -%d)\n", f.Status, f.Path, f.Additions, f.Deletions)
+	}
+	var diffSample string
+	if raw, _, dErr := runBoundedGit(ctx, root, "diff", "--no-color", "--no-ext-diff", "HEAD"); dErr == nil {
+		diffSample = string(raw)
+		if len(diffSample) > gitMsgDiffSampleMaxBytes {
+			diffSample = diffSample[:gitMsgDiffSampleMaxBytes]
+		}
+	}
+	msg := ""
+	if msgGen != nil {
+		msg = strings.TrimSpace(msgGen(ctx, root, statB.String(), diffSample))
+	}
+	if msg == "" {
+		msg = BuildDeterministicCommitMessage(summary, diffSample)
+	}
+	return FSGitActionOutput{
+		Action:           action,
+		Branch:           summary.Branch,
+		GeneratedMessage: msg,
+	}, nil
+}
+
+func gitActionCommitAndPush(ctx context.Context, action, root string, in FSGitActionInput, summary FSGitSummaryOutput, msgGen GitCommitMessageGenerator) (FSGitActionOutput, error) {
+	var sha, usedMsg string
+	branch := summary.Branch
+	if len(summary.Files) > 0 {
+		var err error
+		sha, branch, usedMsg, err = executeGitCommitExt(ctx, gitCommitExecInput{
+			Root: root, Summary: summary, RawMsg: in.Message, StageAll: in.StageAll || !summary.HasStaged,
+			RawFiles: in.Files, FeatureBranch: in.FeatureBranch, MsgGen: msgGen,
+		})
+		if err != nil {
+			return FSGitActionOutput{}, err
+		}
+		if branch != summary.Branch {
+			summary.Branch = branch
+			summary.Upstream = ""
+			summary.Detached = false
+		}
+	} else if summary.Ahead == 0 && summary.Upstream != "" {
+		return FSGitActionOutput{}, errors.New("working tree is clean and branch is up to date")
+	}
+	pushOut, err := executeGitPush(ctx, root, summary)
+	if err != nil {
+		return FSGitActionOutput{}, err
+	}
+	sumText := "Pushed to remote"
+	if sha != "" {
+		sumText = fmt.Sprintf("Committed %s and pushed", sha)
+	}
+	return FSGitActionOutput{
+		Action:           action,
+		Branch:           branch,
+		CommitSHA:        sha,
+		GeneratedMessage: usedMsg,
+		Summary:          sumText,
+		Output:           pushOut,
+	}, nil
+}
+
+func gitActionCreatePR(ctx context.Context, action, root string, in FSGitActionInput, summary FSGitSummaryOutput) (FSGitActionOutput, error) {
+	ghBin, ghErr := exec.LookPath("gh")
+	if ghErr != nil {
+		return FSGitActionOutput{}, errors.New("GitHub CLI (gh) is not installed")
+	}
+	var sha string
+	if len(summary.Files) > 0 && strings.TrimSpace(in.Message) != "" {
+		var err error
+		sha, err = executeGitCommit(ctx, root, summary, in.Message, in.StageAll || !summary.HasStaged)
+		if err != nil {
+			return FSGitActionOutput{}, err
+		}
+		if updated, sErr := GitSummary(ctx, root, "HEAD"); sErr == nil {
+			summary = updated
+		}
+	}
+	if _, err := executeGitPush(ctx, root, summary); err != nil {
+		return FSGitActionOutput{}, err
+	}
+	title := strings.TrimSpace(in.PRTitle)
+	if title == "" {
+		if msgLine, _, _ := strings.Cut(strings.TrimSpace(in.Message), "\n"); msgLine != "" {
+			title = strings.TrimSpace(msgLine)
+		} else if subj, _, sErr := runGitWithTimeout(ctx, 2*time.Second, root, "", "log", "-1", "--format=%s"); sErr == nil {
+			title = strings.TrimSpace(subj)
+		}
+	}
+	if title == "" {
+		title = summary.Branch
+	}
+	body := strings.TrimSpace(in.PRBody)
+	ghArgs := []string{"pr", "create", "--title", title, "--body", body}
+	if base := strings.TrimSpace(in.PRBase); base != "" {
+		ghArgs = append(ghArgs, "--base", base)
+	}
+	if in.PRDraft {
+		ghArgs = append(ghArgs, "--draft")
+	}
+	ghCtx, cancel := context.WithTimeout(ctx, gitActionTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ghCtx, ghBin, ghArgs...)
+	hideCmdWindow(cmd)
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	var outB, errB bytes.Buffer
+	cmd.Stdout = &outB
+	cmd.Stderr = &errB
+	if err := cmd.Run(); err != nil {
+		errMsg := strings.TrimSpace(errB.String())
+		if errMsg == "" {
+			errMsg = strings.TrimSpace(outB.String())
+		}
+		// If a PR already exists for this branch, surface its URL if readable.
+		if strings.Contains(strings.ToLower(errMsg), "already exists") {
+			viewCmd := exec.CommandContext(ghCtx, ghBin, "pr", "view", "--json", "url", "-q", ".url")
+			hideCmdWindow(viewCmd)
+			viewCmd.Dir = root
+			viewCmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+			if viewOut, vErr := viewCmd.Output(); vErr == nil {
+				if u := strings.TrimSpace(string(viewOut)); u != "" {
+					return FSGitActionOutput{
+						Action:    action,
+						Branch:    summary.Branch,
+						CommitSHA: sha,
+						PRURL:     u,
+						Summary:   "Opened existing pull request",
+					}, nil
+				}
+			}
+		}
+		if errMsg == "" {
+			errMsg = err.Error()
+		}
+		return FSGitActionOutput{}, errors.New(errMsg)
+	}
+	prURL := extractFirstURL(outB.String())
+	if prURL == "" {
+		prURL = extractFirstURL(errB.String())
+	}
+	return FSGitActionOutput{
+		Action:    action,
+		Branch:    summary.Branch,
+		CommitSHA: sha,
+		PRURL:     prURL,
+		Summary:   "Created pull request",
+		Output:    strings.TrimSpace(outB.String()),
+	}, nil
 }
 
 func executeGitCommit(ctx context.Context, root string, summary FSGitSummaryOutput, rawMsg string, stageAll bool) (string, error) {

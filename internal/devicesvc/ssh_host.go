@@ -66,7 +66,11 @@ if [ -n "$JAVA_HOME" ]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
 func buildRemoteDeviceScript(owner, mode string) string {
 	header := fmt.Sprintf("const owner = %q;\nconst mode = %q;\nconst hubVersion = %q;\nconst agentVersion = %q;\n",
 		owner, mode, DeviceHubVersion, AgentDeviceVersion)
-	return header + `
+	return header + remoteDeviceScriptHelpersJS() + remoteDeviceScriptMainJS()
+}
+
+func remoteDeviceScriptHelpersJS() string {
+	return `
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -178,7 +182,11 @@ async function install(name, version, entry) {
     if (staging) fs.rmSync(staging, { recursive: true, force: true });
     release();
   }
+}`
 }
+
+func remoteDeviceScriptMainJS() string {
+	return `
 (async () => {
   const ios = process.platform === 'darwin' && run('xcrun', ['simctl', 'help']).status === 0;
   const sdk = process.env.ANDROID_HOME;

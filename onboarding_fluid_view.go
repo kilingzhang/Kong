@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/locales"
 	"math"
 	"strconv"
 	"time"
@@ -366,6 +367,205 @@ func (a *app) onboardingTransitionLayer(c *ui.Context, t *ui.Theme, p uiPalette,
 	})
 }
 
+type onboardingTopBarOpts struct {
+	headerH       float32
+	leftInset     float32
+	rightInset    float32
+	winW          float32
+	usableW       float32
+	step          int
+	disableMotion bool
+}
+
+type onboardingBodyOpts struct {
+	headerH       float32
+	usableH       float32
+	step          int
+	isShort       bool
+	compactLayout bool
+	disableMotion bool
+}
+
+func (a *app) bindOnboardingShortcuts(c *ui.Context) {
+	c.OnShortcut(0, ui.KeyRight, func() {
+		if a.subsystems.onboarding.step < onboardStepReady {
+			a.setOnboardingStep(a.subsystems.onboarding.step+1, c.Now())
+		}
+	})
+	c.OnShortcut(0, ui.KeyLeft, func() {
+		if a.subsystems.onboarding.step > onboardStepWelcome {
+			a.setOnboardingStep(a.subsystems.onboarding.step-1, c.Now())
+		}
+	})
+	c.OnShortcut(0, ui.KeyEnter, func() {
+		if a.subsystems.onboarding.step < onboardStepReady {
+			a.setOnboardingStep(a.subsystems.onboarding.step+1, c.Now())
+		} else {
+			a.completeOnboarding()
+		}
+	})
+	c.OnShortcut(0, ui.KeyEscape, func() {
+		a.completeOnboarding()
+	})
+}
+
+func (a *app) renderOnboardingTopBar(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, opts onboardingTopBarOpts) {
+	topbar := ui.Row(c.Key("onboarding-topbar")).Height(opts.headerH).Shrink(0).AlignItems(ui.Center).
+		Padding(0, opts.rightInset, 0, opts.leftInset).Gap(10)
+	if a.isDesktopPlatform() {
+		topbar.DragWindow()
+	}
+	topbar.Children(func() {
+		if a.isDesktopPlatform() && (opts.winW == 0 || opts.winW >= 680) {
+			ui.Box(c).Width(96).Shrink(0)
+		}
+		dotJustify, dotGap := ui.Center, float32(8)
+		compactDots := !a.isDesktopPlatform() || (opts.winW > 0 && opts.winW < 680)
+		if compactDots {
+			dotJustify, dotGap = ui.Start, 0
+		}
+		wrap := ui.Row(c.Key("onboarding-progress-wrap")).Grow(1).MinWidth(0).Justify(dotJustify).AlignItems(ui.Center).Gap(dotGap)
+		pos := a.onboardingStepProgress(wrap, c)
+		wrap.Children(func() {
+			hitH := a.touchControlSize(c, 16)
+			for i := 0; i < onboardStepCount; i++ {
+				idx := i
+				weight := max(float32(0), 1-float32(math.Abs(float64(pos-float32(idx)))))
+				pillW := 8 + 16*weight
+				baseCol := p.Text.Alpha(0.22)
+				if idx < opts.step {
+					baseCol = p.Accent.Alpha(0.55)
+				}
+				pillCol := baseCol.Mix(p.Accent, weight)
+				dotW := max(pillW+6, a.touchControlSize(c, 14))
+				if compactDots {
+					dotW = pillW + 10
+				}
+				dot := ui.ButtonBase(c.Key("onboard-step-dot-" + strconv.Itoa(idx))).
+					Width(dotW).Height(hitH).Center().
+					Label(tx.OnboardingStepProgress(idx+1, onboardStepCount))
+				dot.Children(func() { ui.Box(c).Size(pillW, 8).Radius(4).Background(pillCol) })
+				dot.OnClick(func() {
+					a.touchHapticSelection(c)
+					a.setOnboardingStep(idx, c.Now())
+				})
+			}
+			if opts.winW == 0 || opts.winW >= 680 {
+				ui.Text(c, tx.OnboardingStepProgress(opts.step+1, onboardStepCount)).
+					FontSize(11.5).TextColor(tones.Secondary).SingleLine()
+			}
+		})
+
+		ui.Row(c.Key("onboarding-top-actions")).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
+			langSel := settingsSelect(c.Key("onboarding-language"), &a.prefs.Interface.Language, languageSelectOptions(tx)).
+				MinWidth(min(132, max(92, opts.usableW*0.30))).Label(tx.LanguageLabel()).OnChange(func() {
+				a.setLanguage(a.prefs.Interface.Language)
+			})
+			if !a.isDesktopPlatform() || a.useTouchUI(c) {
+				langSel.Height(34).Radius(17).Padding(0, 8, 0, 13)
+			}
+
+			skipLabel := tx.OnboardingSkip()
+			if a.subsystems.onboarding.replay {
+				skipLabel = tx.OnboardingClose()
+			}
+			skipBtn := ui.ButtonBase(c.Key("onboarding-skip")).Height(a.touchControlSize(c, 26)).Center().Label(skipLabel)
+			applyTouchPressScale(c, skipBtn, 0.94, opts.disableMotion)
+			if a.useTouchUI(c) {
+				skipBtn.Children(func() {
+					pill := ui.Row(c).Height(34).MinWidth(minTouchTarget).Padding(0, 14).Radius(17).Center()
+					if skipBtn.Pressed() {
+						pill.Background(p.Pressed).Border(0.75, t.Text.Alpha(.16))
+					} else {
+						pill.Background(p.SurfaceSubtle.Alpha(0.72)).Border(0.75, t.Text.Alpha(.12))
+					}
+					pill.Children(func() {
+						ui.Text(c, skipLabel).FontSize(14).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+					})
+				})
+			} else {
+				skipBtn.Padding(0, 10).Radius(8)
+				if skipBtn.Pressed() {
+					skipBtn.Background(p.Pressed)
+				} else if touchHover(c, skipBtn) {
+					skipBtn.Background(p.Hover)
+				}
+				skipBtn.Children(func() {
+					ui.Text(c, skipLabel).FontSize(12.5).TextColor(tones.Secondary).SingleLine()
+				})
+			}
+			skipBtn.OnClick(func() {
+				a.touchHapticLight(c)
+				a.completeOnboarding()
+			})
+		})
+	})
+}
+
+func (a *app) renderOnboardingBodyStage(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, opts onboardingBodyOpts) {
+	stageOpacity, stageOffsetX, stageOffsetY := a.onboardingStageMotion(c, opts.disableMotion)
+	renderStage := func() {
+		stage := ui.Column(c.Key("onboard-stage")).FillWidth().AlignItems(ui.Center).
+			Opacity(stageOpacity).Translate(stageOffsetX, stageOffsetY)
+		stage.Children(func() {
+			switch opts.step {
+			case onboardStepWelcome:
+				a.renderOnboardingWelcomeStep(c, t, p, tones, tx, opts.disableMotion, opts.compactLayout)
+			case onboardStepAppearance:
+				a.renderOnboardingAppearanceStep(c, t, p, tones, tx, opts.disableMotion, opts.compactLayout)
+			case onboardStepReady:
+				a.renderOnboardingReadyStep(c, t, p, tones, tx, opts.disableMotion, opts.compactLayout)
+			}
+		})
+	}
+
+	bodyWrap := ui.Column(c.Key("onboarding-swipe-body")).Grow(1).FillWidth().MinHeight(0)
+	if a.useTouchUI(c) {
+		bodyWrap.Draggable(&a.compactNavB.onboardingSwipeOffset, ui.DraggableOptions{
+			Axis:   ui.Horizontal,
+			Bounds: &ui.Rect{X: -140, W: 280},
+			Snap: func(pt ui.Point) ui.Point {
+				if pt.X <= -56 && opts.step < onboardStepReady {
+					a.compactNavB.onboardingSwipeOffset = ui.Point{}
+					a.setOnboardingStep(opts.step+1, c.Now())
+					a.touchHapticSelection(c)
+				} else if pt.X >= 56 && opts.step > onboardStepWelcome {
+					a.compactNavB.onboardingSwipeOffset = ui.Point{}
+					a.setOnboardingStep(opts.step-1, c.Now())
+					a.touchHapticSelection(c)
+				}
+				return ui.Point{}
+			},
+			Animation: a.gestureNavAnim(c),
+		})
+		bodyWrap.Translate(-bodyWrap.DragOffset().X*0.72, 0)
+	} else {
+		a.compactNavB.onboardingSwipeOffset = ui.Point{}
+	}
+	bodyWrap.Children(func() {
+		if opts.compactLayout {
+			ui.Scroll(c.Key("onboarding-scroll")).Grow(1).FillWidth().MinHeight(0).Children(func() {
+				col := ui.Column(c).FillWidth().Padding(8, 20, 20, 20).AlignItems(ui.Center)
+				if !opts.isShort && opts.usableH > opts.headerH+240 {
+					col.MinHeight(opts.usableH - opts.headerH).Children(func() {
+						ui.Box(c).Grow(goldenMinor).MinHeight(8)
+						renderStage()
+						ui.Box(c).Grow(goldenInv).MinHeight(12)
+					})
+				} else {
+					col.Children(renderStage)
+				}
+			})
+		} else {
+			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Padding(13, 21, 29, 21).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Grow(goldenMinor).MinHeight(6)
+				renderStage()
+				ui.Box(c).Grow(goldenInv).MinHeight(8)
+			})
+		}
+	})
+}
+
 func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH float32, bar ui.TitleBar) {
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
@@ -402,27 +602,7 @@ func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetric
 		a.drawOnboardingFluid(pt, box, darkTheme, p, disableMotion, surfaceHidden, step)
 	})
 
-	// Keyboard navigation across onboarding steps.
-	c.OnShortcut(0, ui.KeyRight, func() {
-		if a.subsystems.onboarding.step < onboardStepReady {
-			a.setOnboardingStep(a.subsystems.onboarding.step+1, c.Now())
-		}
-	})
-	c.OnShortcut(0, ui.KeyLeft, func() {
-		if a.subsystems.onboarding.step > onboardStepWelcome {
-			a.setOnboardingStep(a.subsystems.onboarding.step-1, c.Now())
-		}
-	})
-	c.OnShortcut(0, ui.KeyEnter, func() {
-		if a.subsystems.onboarding.step < onboardStepReady {
-			a.setOnboardingStep(a.subsystems.onboarding.step+1, c.Now())
-		} else {
-			a.completeOnboarding()
-		}
-	})
-	c.OnShortcut(0, ui.KeyEscape, func() {
-		a.completeOnboarding()
-	})
+	a.bindOnboardingShortcuts(c)
 
 	leftInset := max(float32(bar.Left)+14, 92)
 	if !a.isDesktopPlatform() || a.winLifecycle.fullScreen || bar.Left == 0 {
@@ -443,165 +623,13 @@ func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetric
 			inner.Padding(vp.SafeTop, vp.SafeRight, max(vp.HWBottom, vp.SafeBottom), vp.SafeLeft)
 		}
 		inner.Children(func() {
-			// Top bar: traffic-light clear drag region, slim step indicator, language selector & skip/close.
-			topbar := ui.Row(c.Key("onboarding-topbar")).Height(headerH).Shrink(0).AlignItems(ui.Center).
-				Padding(0, rightInset, 0, leftInset).Gap(10)
-			if a.isDesktopPlatform() {
-				topbar.DragWindow()
-			}
-			topbar.Children(func() {
-				if a.isDesktopPlatform() && (winW == 0 || winW >= 680) {
-					ui.Box(c).Width(96).Shrink(0)
-				}
-				dotJustify := ui.Center
-				dotGap := float32(8)
-				compactDots := !a.isDesktopPlatform() || (winW > 0 && winW < 680)
-				if compactDots {
-					dotJustify = ui.Start
-					dotGap = 0
-				}
-				wrap := ui.Row(c.Key("onboarding-progress-wrap")).Grow(1).MinWidth(0).Justify(dotJustify).AlignItems(ui.Center).Gap(dotGap)
-				pos := a.onboardingStepProgress(wrap, c)
-				wrap.Children(func() {
-					hitH := a.touchControlSize(c, 16)
-					for i := 0; i < onboardStepCount; i++ {
-						idx := i
-						passed := idx < step
-						weight := max(float32(0), 1-float32(math.Abs(float64(pos-float32(idx)))))
-						pillW := 8 + 16*weight
-						baseCol := p.Text.Alpha(0.22)
-						if passed {
-							baseCol = p.Accent.Alpha(0.55)
-						}
-						pillCol := baseCol.Mix(p.Accent, weight)
-						dotW := max(pillW+6, a.touchControlSize(c, 14))
-						if compactDots {
-							dotW = pillW + 10
-						}
-						dot := ui.ButtonBase(c.Key("onboard-step-dot-" + strconv.Itoa(idx))).
-							Width(dotW).Height(hitH).Center().
-							Label(tx.OnboardingStepProgress(idx+1, onboardStepCount))
-						dot.Children(func() {
-							ui.Box(c).Size(pillW, 8).Radius(4).Background(pillCol)
-						})
-						dot.OnClick(func() {
-							a.touchHapticSelection(c)
-							a.setOnboardingStep(idx, c.Now())
-						})
-					}
-
-					if winW == 0 || winW >= 680 {
-						ui.Text(c, tx.OnboardingStepProgress(step+1, onboardStepCount)).
-							FontSize(11.5).TextColor(tones.Secondary).SingleLine()
-					}
-				})
-
-				ui.Row(c.Key("onboarding-top-actions")).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
-					langSel := settingsSelect(c.Key("onboarding-language"), &a.prefs.Interface.Language, languageSelectOptions(tx)).
-						MinWidth(min(132, max(92, vp.UsableW*0.30))).Label(tx.LanguageLabel()).OnChange(func() {
-						a.setLanguage(a.prefs.Interface.Language)
-					})
-					if !a.isDesktopPlatform() || a.useTouchUI(c) {
-						langSel.Height(34).Radius(17).Padding(0, 8, 0, 13)
-					}
-
-					skipLabel := tx.OnboardingSkip()
-					if a.subsystems.onboarding.replay {
-						skipLabel = tx.OnboardingClose()
-					}
-					skipBtn := ui.ButtonBase(c.Key("onboarding-skip")).Height(a.touchControlSize(c, 26)).
-						Center().Label(skipLabel)
-					applyTouchPressScale(c, skipBtn, 0.94, disableMotion)
-					if a.useTouchUI(c) {
-						skipBtn.Children(func() {
-							pill := ui.Row(c).Height(34).MinWidth(minTouchTarget).Padding(0, 14).Radius(17).Center()
-							if skipBtn.Pressed() {
-								pill.Background(p.Pressed).Border(0.75, t.Text.Alpha(.16))
-							} else {
-								pill.Background(p.SurfaceSubtle.Alpha(0.72)).Border(0.75, t.Text.Alpha(.12))
-							}
-							pill.Children(func() {
-								ui.Text(c, skipLabel).FontSize(14).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-							})
-						})
-					} else {
-						skipBtn.Padding(0, 10).Radius(8)
-						if skipBtn.Pressed() {
-							skipBtn.Background(p.Pressed)
-						} else if touchHover(c, skipBtn) {
-							skipBtn.Background(p.Hover)
-						}
-						skipBtn.Children(func() {
-							ui.Text(c, skipLabel).FontSize(12.5).TextColor(tones.Secondary).SingleLine()
-						})
-					}
-					skipBtn.OnClick(func() {
-						a.touchHapticLight(c)
-						a.completeOnboarding()
-					})
-				})
+			a.renderOnboardingTopBar(c, t, p, tones, tx, onboardingTopBarOpts{
+				headerH: headerH, leftInset: leftInset, rightInset: rightInset,
+				winW: winW, usableW: vp.UsableW, step: step, disableMotion: disableMotion,
 			})
-
-			stageOpacity, stageOffsetX, stageOffsetY := a.onboardingStageMotion(c, disableMotion)
-			renderStage := func() {
-				stage := ui.Column(c.Key("onboard-stage")).FillWidth().AlignItems(ui.Center).
-					Opacity(stageOpacity).Translate(stageOffsetX, stageOffsetY)
-				stage.Children(func() {
-					switch step {
-					case onboardStepWelcome:
-						a.renderOnboardingWelcomeStep(c, t, p, tones, tx, disableMotion, compactLayout)
-					case onboardStepAppearance:
-						a.renderOnboardingAppearanceStep(c, t, p, tones, tx, disableMotion, compactLayout)
-					case onboardStepReady:
-						a.renderOnboardingReadyStep(c, t, p, tones, tx, disableMotion, compactLayout)
-					}
-				})
-			}
-
-			bodyWrap := ui.Column(c.Key("onboarding-swipe-body")).Grow(1).FillWidth().MinHeight(0)
-			if a.useTouchUI(c) {
-				bodyWrap.Draggable(&a.compactNavB.onboardingSwipeOffset, ui.DraggableOptions{
-					Axis:   ui.Horizontal,
-					Bounds: &ui.Rect{X: -140, W: 280},
-					Snap: func(pt ui.Point) ui.Point {
-						if pt.X <= -56 && step < onboardStepReady {
-							a.compactNavB.onboardingSwipeOffset = ui.Point{}
-							a.setOnboardingStep(step+1, c.Now())
-							a.touchHapticSelection(c)
-						} else if pt.X >= 56 && step > onboardStepWelcome {
-							a.compactNavB.onboardingSwipeOffset = ui.Point{}
-							a.setOnboardingStep(step-1, c.Now())
-							a.touchHapticSelection(c)
-						}
-						return ui.Point{}
-					},
-					Animation: a.gestureNavAnim(c),
-				})
-				bodyWrap.Translate(-bodyWrap.DragOffset().X*0.72, 0)
-			} else {
-				a.compactNavB.onboardingSwipeOffset = ui.Point{}
-			}
-			bodyWrap.Children(func() {
-				if compactLayout {
-					ui.Scroll(c.Key("onboarding-scroll")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-						col := ui.Column(c).FillWidth().Padding(8, 20, 20, 20).AlignItems(ui.Center)
-						if !vp.IsShort() && vp.UsableH > headerH+240 {
-							col.MinHeight(vp.UsableH - headerH).Children(func() {
-								ui.Box(c).Grow(goldenMinor).MinHeight(8)
-								renderStage()
-								ui.Box(c).Grow(goldenInv).MinHeight(12)
-							})
-						} else {
-							col.Children(renderStage)
-						}
-					})
-				} else {
-					ui.Column(c).Grow(1).FillWidth().MinHeight(0).Padding(13, 21, 29, 21).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Grow(goldenMinor).MinHeight(6)
-						renderStage()
-						ui.Box(c).Grow(goldenInv).MinHeight(8)
-					})
-				}
+			a.renderOnboardingBodyStage(c, t, p, tones, tx, onboardingBodyOpts{
+				headerH: headerH, usableH: vp.UsableH, step: step,
+				isShort: vp.IsShort(), compactLayout: compactLayout, disableMotion: disableMotion,
 			})
 		})
 	})

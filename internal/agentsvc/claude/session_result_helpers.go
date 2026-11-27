@@ -164,7 +164,6 @@ func (s *Session) snapshotAndResetTurnResultStateLocked(reportedWindows map[stri
 	}
 	s.reconcileTurnSubagentMetaLocked()
 	s.tasks.foregroundTasks = nil
-	s.tasks.workflowStates = nil
 	s.stream.streamBlocks = nil
 	s.tasks.turnHasSubagents = false
 	s.tasks.turnRootModels = nil

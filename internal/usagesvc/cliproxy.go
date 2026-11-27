@@ -337,146 +337,7 @@ func cliproxyReadHubAccount(ctx context.Context, in cliproxyHubAccountInput) (Pr
 
 	switch acct.Provider {
 	case "codex":
-		base.Driver = ProviderCodex
-		hdr := cliproxyCodexHeaders(acct)
-		body, err := cliproxyAPICall(ctx, client, hub, acct, hdr, cliproxyCodexBase+"/usage", nil)
-		if err != nil {
-			return failReading(ProviderCodex, err), true
-		}
-		var usage struct {
-			PlanType  string `json:"plan_type"`
-			RateLimit *struct {
-				PrimaryWindow *struct {
-					UsedPercent        float64 `json:"used_percent"`
-					ResetAt            *int64  `json:"reset_at"`
-					LimitWindowSeconds *int64  `json:"limit_window_seconds"`
-				} `json:"primary_window"`
-				SecondaryWindow *struct {
-					UsedPercent        float64 `json:"used_percent"`
-					ResetAt            *int64  `json:"reset_at"`
-					LimitWindowSeconds *int64  `json:"limit_window_seconds"`
-				} `json:"secondary_window"`
-			} `json:"rate_limit"`
-			Credits *struct {
-				HasCredits bool   `json:"has_credits"`
-				Unlimited  bool   `json:"unlimited"`
-				Balance    string `json:"balance"`
-			} `json:"credits"`
-		}
-		if json.Unmarshal([]byte(body), &usage) != nil {
-			return failReading(ProviderCodex, nil), true
-		}
-		planType := strings.TrimSpace(usage.PlanType)
-		if planType == "" && acct.IDToken != nil {
-			if acct.IDToken.PlanType != "" {
-				planType = acct.IDToken.PlanType
-			} else {
-				planType = acct.IDToken.ChatGPTPlanType
-			}
-		}
-		base.PlanType = planType
-
-		var windows []LimitWindow
-		isMonthlyFallback := strings.EqualFold(planType, "free") || strings.EqualFold(planType, "go")
-		if usage.RateLimit != nil {
-			if pw := usage.RateLimit.PrimaryWindow; pw != nil {
-				kind := LimitWindowSession
-				label := "Session"
-				var mins int64 = 5 * 60
-				if pw.LimitWindowSeconds != nil && *pw.LimitWindowSeconds > 0 {
-					mins = *pw.LimitWindowSeconds / 60
-				} else if isMonthlyFallback {
-					kind = LimitWindowMonthly
-					label = "Monthly"
-					mins = 30 * 24 * 60
-				}
-				res := ""
-				if pw.ResetAt != nil && *pw.ResetAt > 0 {
-					res = time.Unix(*pw.ResetAt, 0).UTC().Format(time.RFC3339)
-				}
-				windows = append(windows, LimitWindow{
-					ID:                 "primary",
-					Kind:               kind,
-					Label:              label,
-					UsedPercent:        ClampPercent(pw.UsedPercent),
-					WindowDurationMins: mins,
-					ResetsAt:           res,
-				})
-			}
-			if sw := usage.RateLimit.SecondaryWindow; sw != nil {
-				var mins int64 = 7 * 24 * 60
-				if sw.LimitWindowSeconds != nil && *sw.LimitWindowSeconds > 0 {
-					mins = *sw.LimitWindowSeconds / 60
-				}
-				res := ""
-				if sw.ResetAt != nil && *sw.ResetAt > 0 {
-					res = time.Unix(*sw.ResetAt, 0).UTC().Format(time.RFC3339)
-				}
-				windows = append(windows, LimitWindow{
-					ID:                 "secondary",
-					Kind:               LimitWindowWeekly,
-					Label:              "Weekly",
-					UsedPercent:        ClampPercent(sw.UsedPercent),
-					WindowDurationMins: mins,
-					ResetsAt:           res,
-				})
-			}
-		}
-		base.Windows = windows
-		if usage.Credits != nil {
-			cand := &AccountCredits{
-				HasCredits: usage.Credits.HasCredits,
-				Unlimited:  usage.Credits.Unlimited,
-				Balance:    NormalizeCreditsBalance(usage.Credits.Balance),
-			}
-			if HasDisplayableCredits(cand) {
-				base.Credits = cand
-			}
-		}
-
-		// Query available reset credits.
-		if cBody, cErr := cliproxyAPICall(ctx, client, hub, acct, hdr, cliproxyCreditURL, nil); cErr == nil {
-			var cl struct {
-				Credits []struct {
-					ID        string `json:"id"`
-					Status    string `json:"status"`
-					ResetType string `json:"reset_type"`
-					ExpiresAt string `json:"expires_at"`
-				} `json:"credits"`
-			}
-			if json.Unmarshal([]byte(cBody), &cl) == nil {
-				type credItem struct {
-					id  string
-					exp time.Time
-					iso string
-				}
-				var avail []credItem
-				for _, cr := range cl.Credits {
-					if cr.ResetType == "codex_rate_limits" && cr.Status == "available" {
-						if expT, okT := parseISO8601Strict(cr.ExpiresAt); okT && expT.After(now) {
-							avail = append(avail, credItem{id: cr.ID, exp: expT, iso: expT.UTC().Format(time.RFC3339)})
-						}
-					}
-				}
-				if len(avail) > 0 {
-					// Sort earliest expiry first.
-					for i := 0; i < len(avail); i++ {
-						for j := i + 1; j < len(avail); j++ {
-							if avail[j].exp.Before(avail[i].exp) {
-								avail[i], avail[j] = avail[j], avail[i]
-							}
-						}
-					}
-					base.ResetCredits = &ResetCredits{
-						AvailableCount: len(avail),
-						NextCreditID:   avail[0].id,
-						NextExpiresAt:  avail[0].iso,
-					}
-					base.Redeemable = true
-				}
-			}
-		}
-		return base, true
+		return cliproxyReadCodexHubAccount(ctx, in, base, failReading)
 
 	case "claude":
 		base.Driver = ProviderClaude
@@ -521,6 +382,155 @@ func cliproxyReadHubAccount(ctx context.Context, in cliproxyHubAccountInput) (Pr
 	default:
 		return ProviderAccountLimits{}, false
 	}
+}
+
+func cliproxyReadCodexHubAccount(
+	ctx context.Context,
+	in cliproxyHubAccountInput,
+	base ProviderAccountLimits,
+	failReading func(ProviderKind, error) ProviderAccountLimits,
+) (ProviderAccountLimits, bool) {
+	client, hub, acct, now := in.Client, in.Hub, in.Acct, in.Now
+	base.Driver = ProviderCodex
+	hdr := cliproxyCodexHeaders(acct)
+	body, err := cliproxyAPICall(ctx, client, hub, acct, hdr, cliproxyCodexBase+"/usage", nil)
+	if err != nil {
+		return failReading(ProviderCodex, err), true
+	}
+	var usage struct {
+		PlanType  string `json:"plan_type"`
+		RateLimit *struct {
+			PrimaryWindow *struct {
+				UsedPercent        float64 `json:"used_percent"`
+				ResetAt            *int64  `json:"reset_at"`
+				LimitWindowSeconds *int64  `json:"limit_window_seconds"`
+			} `json:"primary_window"`
+			SecondaryWindow *struct {
+				UsedPercent        float64 `json:"used_percent"`
+				ResetAt            *int64  `json:"reset_at"`
+				LimitWindowSeconds *int64  `json:"limit_window_seconds"`
+			} `json:"secondary_window"`
+		} `json:"rate_limit"`
+		Credits *struct {
+			HasCredits bool   `json:"has_credits"`
+			Unlimited  bool   `json:"unlimited"`
+			Balance    string `json:"balance"`
+		} `json:"credits"`
+	}
+	if json.Unmarshal([]byte(body), &usage) != nil {
+		return failReading(ProviderCodex, nil), true
+	}
+	planType := strings.TrimSpace(usage.PlanType)
+	if planType == "" && acct.IDToken != nil {
+		if acct.IDToken.PlanType != "" {
+			planType = acct.IDToken.PlanType
+		} else {
+			planType = acct.IDToken.ChatGPTPlanType
+		}
+	}
+	base.PlanType = planType
+
+	var windows []LimitWindow
+	isMonthlyFallback := strings.EqualFold(planType, "free") || strings.EqualFold(planType, "go")
+	if usage.RateLimit != nil {
+		if pw := usage.RateLimit.PrimaryWindow; pw != nil {
+			kind := LimitWindowSession
+			label := "Session"
+			var mins int64 = 5 * 60
+			if pw.LimitWindowSeconds != nil && *pw.LimitWindowSeconds > 0 {
+				mins = *pw.LimitWindowSeconds / 60
+			} else if isMonthlyFallback {
+				kind = LimitWindowMonthly
+				label = "Monthly"
+				mins = 30 * 24 * 60
+			}
+			res := ""
+			if pw.ResetAt != nil && *pw.ResetAt > 0 {
+				res = time.Unix(*pw.ResetAt, 0).UTC().Format(time.RFC3339)
+			}
+			windows = append(windows, LimitWindow{
+				ID:                 "primary",
+				Kind:               kind,
+				Label:              label,
+				UsedPercent:        ClampPercent(pw.UsedPercent),
+				WindowDurationMins: mins,
+				ResetsAt:           res,
+			})
+		}
+		if sw := usage.RateLimit.SecondaryWindow; sw != nil {
+			var mins int64 = 7 * 24 * 60
+			if sw.LimitWindowSeconds != nil && *sw.LimitWindowSeconds > 0 {
+				mins = *sw.LimitWindowSeconds / 60
+			}
+			res := ""
+			if sw.ResetAt != nil && *sw.ResetAt > 0 {
+				res = time.Unix(*sw.ResetAt, 0).UTC().Format(time.RFC3339)
+			}
+			windows = append(windows, LimitWindow{
+				ID:                 "secondary",
+				Kind:               LimitWindowWeekly,
+				Label:              "Weekly",
+				UsedPercent:        ClampPercent(sw.UsedPercent),
+				WindowDurationMins: mins,
+				ResetsAt:           res,
+			})
+		}
+	}
+	base.Windows = windows
+	if usage.Credits != nil {
+		cand := &AccountCredits{
+			HasCredits: usage.Credits.HasCredits,
+			Unlimited:  usage.Credits.Unlimited,
+			Balance:    NormalizeCreditsBalance(usage.Credits.Balance),
+		}
+		if HasDisplayableCredits(cand) {
+			base.Credits = cand
+		}
+	}
+
+	// Query available reset credits.
+	if cBody, cErr := cliproxyAPICall(ctx, client, hub, acct, hdr, cliproxyCreditURL, nil); cErr == nil {
+		var cl struct {
+			Credits []struct {
+				ID        string `json:"id"`
+				Status    string `json:"status"`
+				ResetType string `json:"reset_type"`
+				ExpiresAt string `json:"expires_at"`
+			} `json:"credits"`
+		}
+		if json.Unmarshal([]byte(cBody), &cl) == nil {
+			type credItem struct {
+				id  string
+				exp time.Time
+				iso string
+			}
+			var avail []credItem
+			for _, cr := range cl.Credits {
+				if cr.ResetType == "codex_rate_limits" && cr.Status == "available" {
+					if expT, okT := parseISO8601Strict(cr.ExpiresAt); okT && expT.After(now) {
+						avail = append(avail, credItem{id: cr.ID, exp: expT, iso: expT.UTC().Format(time.RFC3339)})
+					}
+				}
+			}
+			if len(avail) > 0 {
+				// Sort earliest expiry first.
+				for i := 0; i < len(avail); i++ {
+					for j := i + 1; j < len(avail); j++ {
+						if avail[j].exp.Before(avail[i].exp) {
+							avail[i], avail[j] = avail[j], avail[i]
+						}
+					}
+				}
+				base.ResetCredits = &ResetCredits{
+					AvailableCount: len(avail),
+					NextCreditID:   avail[0].id,
+					NextExpiresAt:  avail[0].iso,
+				}
+				base.Redeemable = true
+			}
+		}
+	}
+	return base, true
 }
 
 func keepLastGoodHubReadings(prev []ProviderAccountLimits, next []ProviderAccountLimits) []ProviderAccountLimits {

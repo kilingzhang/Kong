@@ -318,6 +318,17 @@ func (c *Client) dialTransport(ctx context.Context) (net.Conn, error) {
 	}
 }
 
+// dialTransportWithPriority opens one transport connection and applies a QUIC
+// stream send priority when the underlying transport supports it.
+func (c *Client) dialTransportWithPriority(ctx context.Context, priority int) (net.Conn, error) {
+	conn, err := c.dialTransport(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setIrohStreamPriority(conn, priority)
+	return conn, nil
+}
+
 // DialRaw opens one raw transport connection (Unix socket, SSH mux, P2P, Relay, or TLS/TCP)
 // to the target kongd instance for client-side loopback HTTP/WebSocket bridging.
 func (c *Client) DialRaw(ctx context.Context) (net.Conn, error) {

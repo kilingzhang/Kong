@@ -58,7 +58,7 @@ type submittedTurnOutcome struct {
 func (a *app) submitAgentTurn(req agentTurnSubmitRequest) {
 	sessionID, blockID, prompt := req.SessionID, req.BlockID, req.Prompt
 	trimmed := strings.TrimSpace(prompt)
-	providerPrompt := expandAssistantCitationsForProvider(prompt)
+	providerPrompt := expandAssistantCitationsForProvider(a.canonicalizeSessionReferences(prompt))
 	cleanMedia, atts := agentNormalizeMediaAndAttachments(req.Media, req.Attachments)
 	cleanSkills := agentCleanSkills(req.Skills)
 	cleanMentions := agentPruneMentions(prompt, req.Mentions)
@@ -392,7 +392,7 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 	a.ensureServerReadyForAction(sid)
 	plan := createSessionTurnPlan{
 		req: req, sid: sid, gen: a.serverGenFor(sid), effEngine: effEngine, initTitle: initTitle,
-		providerPrompt: expandAssistantCitationsForProvider(prompt),
+		providerPrompt: expandAssistantCitationsForProvider(a.canonicalizeSessionReferences(prompt)),
 		ctxWindow:      ctxWindow, alwaysThinking: alwaysThinking, ultracode: ultracode,
 		atomicInitialTurn: pendingOrch != orchestrationIDOrchestrator, launchStrategy: launchStrategy,
 		atts: atts, cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
@@ -538,7 +538,7 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 	blockID, sessionID, prompt, model, effort, sandboxMode, serviceTier, attachments, media, skills, mentions :=
 		req.blockID, req.sessionID, req.prompt, req.model, req.effort, req.sandboxMode, req.serviceTier, req.attachments, req.media, req.skills, req.mentions
 	trimmed := strings.TrimSpace(prompt)
-	providerPrompt := expandAssistantCitationsForProvider(prompt)
+	providerPrompt := expandAssistantCitationsForProvider(a.canonicalizeSessionReferences(prompt))
 	cleanMedia, atts := agentNormalizeMediaAndAttachments(media, attachments)
 	cleanSkills := agentCleanSkills(skills)
 	cleanMentions := agentPruneMentions(prompt, mentions)

@@ -123,7 +123,9 @@ func settingsCategoryIcon(c *ui.Context, category settingsCategory, size float32
 	ui.Image(c, kubaiIcon(category.id)).Size(size, size).Shrink(0)
 }
 
-func settingsHistoryButton(c *ui.Context, key, label string, icon iconRef, disabled bool, action func(), p uiPalette, disableMotion bool) {
+func settingsHistoryButton(c *ui.Context, opts settingsHistoryBtnOpts) {
+	key, label, icon, disabled, action, p, disableMotion :=
+		opts.key, opts.label, opts.icon, opts.disabled, opts.action, opts.p, opts.disableMotion
 	b := ui.ButtonBase(c.Key(key)).Size(27, 26).Shrink(0).Center().Radius(6).Label(label).Disabled(disabled)
 	if b.Hovered() && !disabled {
 		b.Background(p.Hover)

@@ -228,10 +228,9 @@ func worktreeSetupStageLabel(tx locales.Messages, stageID string) string {
 	}
 }
 
-func (a *app) renderWorktreeSetupCard(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, sess agentsvc.Session, snap *agentsvc.WorktreeSetupSnapshot,
-) {
+func (a *app) renderWorktreeSetupCard(c *ui.Context, args worktreeSetupCardArgs) {
+	p, tones, surf, tx, blk, pv, sess, snap :=
+		args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.sess, args.snap
 	if snap == nil {
 		return
 	}
@@ -297,111 +296,8 @@ func (a *app) renderWorktreeSetupCard(
 		})
 	}
 
-	// T3 Code WorkLog-style borderless timeline block (quiet, calm, no heavy outer box).
 	ui.Column(c.Key("wt-setup-card-"+sess.ID)).FillWidth().Padding(4, 2).Gap(5).Children(func() {
-		if done {
-			// Auto-collapsed single quiet WorkLog summary row (exact T3 Code CollapsedSummaryRow pattern).
-			br := strings.TrimSpace(snap.Branch)
-			if br == "" {
-				br = strings.TrimSpace(sess.Branch)
-			}
-			summary := tx.WtSetupDoneSummaryFmt(br, elapsed)
-			ui.Row(c.Key("wt-setup-done-bar-" + sess.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				checkIcon.standardView(c, tones.Tertiary).Shrink(0)
-				ui.Text(c, summary).FontSize(13).TextColor(tones.Secondary).Grow(1).SingleLine().Ellipsis("…")
-			})
-		} else {
-			// Quiet status header when failed/cancelled, or subtle preparing status while running.
-			headerTitle := tx.WtSetupTitlePreparing()
-			headerColor := tones.Secondary
-			if failed {
-				headerTitle = tx.WtSetupTitleFailed()
-				headerColor = p.Danger
-			} else if snap.Phase == agentsvc.WorktreeSetupPhaseCancelled {
-				headerTitle = tx.WtSetupTitleCancelled()
-				headerColor = tones.Tertiary
-			}
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, headerTitle).FontSize(13).FontWeight(500).TextColor(headerColor).Grow(1).SingleLine()
-				ui.Text(c, elapsed).Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
-			})
-
-			// 5-stage quiet WorkLog rows
-			ui.Column(c).FillWidth().Gap(3).Children(func() {
-				for _, st := range snap.Stages {
-					stage := st
-					isPending := stage.Status == agentsvc.WorktreeSetupStatusPending
-					isSkipped := stage.Status == agentsvc.WorktreeSetupStatusSkipped
-					stageLabel := worktreeSetupStageLabel(tx, stage.ID)
-					if stage.ID == agentsvc.WorktreeSetupStageSetupScript && scriptName != "" {
-						stageLabel = scriptName
-					}
-					labelCol := tones.Secondary
-					if stage.Status == agentsvc.WorktreeSetupStatusFailed {
-						labelCol = p.Danger
-					} else if isPending {
-						labelCol = tones.Tertiary.Alpha(0.45)
-					} else if stage.Status == agentsvc.WorktreeSetupStatusRunning {
-						labelCol = p.Text
-					}
-
-					ui.Row(c.Key("wt-stage-" + sess.ID + "-" + stage.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(14, 14).Center().Shrink(0).Children(func() {
-							switch stage.Status {
-							case agentsvc.WorktreeSetupStatusDone:
-								checkIcon.standardView(c, tones.Tertiary)
-							case agentsvc.WorktreeSetupStatusFailed:
-								statusErrorIcon.standardView(c, p.Danger)
-							case agentsvc.WorktreeSetupStatusRunning:
-								ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent)
-							case agentsvc.WorktreeSetupStatusSkipped:
-								ui.Box(c).Size(6, 1.5).Radius(1).Background(tones.Tertiary.Alpha(0.5))
-							default:
-								ui.Box(c).Size(5, 5).Radius(3).Border(1, tones.Tertiary.Alpha(0.35))
-							}
-						})
-						ui.Text(c, stageLabel).FontSize(12.5).TextColor(labelCol).Grow(1).SingleLine().Ellipsis("…")
-						if stage.ID == agentsvc.WorktreeSetupStageCheckout && stage.Status == agentsvc.WorktreeSetupStatusRunning && stage.Percent != nil && *stage.Percent > 0 {
-							ui.Text(c, tx.WtSetupPercentFmt(strconv.Itoa(*stage.Percent))).
-								Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
-						} else if stage.Detail != "" {
-							ui.Text(c, stage.Detail).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
-						}
-						if !isPending && !isSkipped && stage.StartedAtMs > 0 {
-							endMs := stage.EndedAtMs
-							if endMs <= 0 && !running {
-								endMs = snap.EndedAtMs
-							}
-							ui.Text(c, formatWorktreeElapsed(stage.StartedAtMs, endMs, c.Now())).
-								Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
-						}
-					})
-
-					// Indented compact 4-line monospace tail right under setup-script row (only while running with output or failed)
-					if stage.ID == agentsvc.WorktreeSetupStageSetupScript && len(stage.Tail) > 0 &&
-						(stage.Status == agentsvc.WorktreeSetupStatusFailed || stage.Status == agentsvc.WorktreeSetupStatusRunning) {
-						tailBorder := tones.CardBorder
-						tailText := tones.Secondary
-						if stage.Status == agentsvc.WorktreeSetupStatusFailed {
-							tailBorder = p.Danger.Alpha(0.28)
-							tailText = p.Danger
-						}
-						ui.Column(c.Key("wt-setup-tail-"+sess.ID)).FillWidth().Margin(2, 0, 2, 22).
-							Padding(6, 10).Radius(7).Gap(2).Background(p.SurfaceSubtle).Border(0.5, tailBorder).
-							Children(func() {
-								for i, line := range stage.Tail {
-									ui.Text(c.Key(fmt.Sprintf("wt-tail-%s-%d", sess.ID, i)), line).
-										Font(a.monoFontFamily()).FontSize(11.5).TextColor(tailText).SingleLine().Ellipsis("…")
-								}
-							})
-					}
-				}
-			})
-
-			if snap.Error != "" {
-				ui.Text(c, displayHomeText(snap.Error)).FontSize(12).TextColor(p.Danger).Padding(2, 0, 0, 22).Selectable()
-			}
-		}
+		a.renderWorktreeSetupTimelineBody(c, args, elapsed, scriptName)
 
 		// Quiet ghost-muted inline action bar (matches T3 Code WorktreeSetupCard footer)
 		ui.Row(c).FillWidth().Padding(0, 0, 0, 15).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
@@ -445,6 +341,112 @@ func (a *app) renderWorktreeSetupCard(
 
 		renderDetailsDL()
 	})
+}
+
+func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupCardArgs, elapsed, scriptName string) {
+	p, tones, tx, sess, snap := args.p, args.tones, args.tx, args.sess, args.snap
+	running := snap.Phase == agentsvc.WorktreeSetupPhaseRunning
+	failed := snap.Phase == agentsvc.WorktreeSetupPhaseFailed
+	done := snap.Phase == agentsvc.WorktreeSetupPhaseDone
+	if done {
+		br := strings.TrimSpace(snap.Branch)
+		if br == "" {
+			br = strings.TrimSpace(sess.Branch)
+		}
+		summary := tx.WtSetupDoneSummaryFmt(br, elapsed)
+		ui.Row(c.Key("wt-setup-done-bar-" + sess.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			checkIcon.standardView(c, tones.Tertiary).Shrink(0)
+			ui.Text(c, summary).FontSize(13).TextColor(tones.Secondary).Grow(1).SingleLine().Ellipsis("…")
+		})
+		return
+	}
+	headerTitle := tx.WtSetupTitlePreparing()
+	headerColor := tones.Secondary
+	if failed {
+		headerTitle = tx.WtSetupTitleFailed()
+		headerColor = p.Danger
+	} else if snap.Phase == agentsvc.WorktreeSetupPhaseCancelled {
+		headerTitle = tx.WtSetupTitleCancelled()
+		headerColor = tones.Tertiary
+	}
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, headerTitle).FontSize(13).FontWeight(500).TextColor(headerColor).Grow(1).SingleLine()
+		ui.Text(c, elapsed).Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+	})
+
+	ui.Column(c).FillWidth().Gap(3).Children(func() {
+		for _, st := range snap.Stages {
+			stage := st
+			isPending := stage.Status == agentsvc.WorktreeSetupStatusPending
+			isSkipped := stage.Status == agentsvc.WorktreeSetupStatusSkipped
+			stageLabel := worktreeSetupStageLabel(tx, stage.ID)
+			if stage.ID == agentsvc.WorktreeSetupStageSetupScript && scriptName != "" {
+				stageLabel = scriptName
+			}
+			labelCol := tones.Secondary
+			if stage.Status == agentsvc.WorktreeSetupStatusFailed {
+				labelCol = p.Danger
+			} else if isPending {
+				labelCol = tones.Tertiary.Alpha(0.45)
+			} else if stage.Status == agentsvc.WorktreeSetupStatusRunning {
+				labelCol = p.Text
+			}
+
+			ui.Row(c.Key("wt-stage-" + sess.ID + "-" + stage.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(14, 14).Center().Shrink(0).Children(func() {
+					switch stage.Status {
+					case agentsvc.WorktreeSetupStatusDone:
+						checkIcon.standardView(c, tones.Tertiary)
+					case agentsvc.WorktreeSetupStatusFailed:
+						statusErrorIcon.standardView(c, p.Danger)
+					case agentsvc.WorktreeSetupStatusRunning:
+						ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent)
+					case agentsvc.WorktreeSetupStatusSkipped:
+						ui.Box(c).Size(6, 1.5).Radius(1).Background(tones.Tertiary.Alpha(0.5))
+					default:
+						ui.Box(c).Size(5, 5).Radius(3).Border(1, tones.Tertiary.Alpha(0.35))
+					}
+				})
+				ui.Text(c, stageLabel).FontSize(12.5).TextColor(labelCol).Grow(1).SingleLine().Ellipsis("…")
+				if stage.ID == agentsvc.WorktreeSetupStageCheckout && stage.Status == agentsvc.WorktreeSetupStatusRunning && stage.Percent != nil && *stage.Percent > 0 {
+					ui.Text(c, tx.WtSetupPercentFmt(strconv.Itoa(*stage.Percent))).
+						Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+				} else if stage.Detail != "" {
+					ui.Text(c, stage.Detail).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+				}
+				if !isPending && !isSkipped && stage.StartedAtMs > 0 {
+					endMs := stage.EndedAtMs
+					if endMs <= 0 && !running {
+						endMs = snap.EndedAtMs
+					}
+					ui.Text(c, formatWorktreeElapsed(stage.StartedAtMs, endMs, c.Now())).
+						Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+				}
+			})
+
+			if stage.ID == agentsvc.WorktreeSetupStageSetupScript && len(stage.Tail) > 0 &&
+				(stage.Status == agentsvc.WorktreeSetupStatusFailed || stage.Status == agentsvc.WorktreeSetupStatusRunning) {
+				tailBorder := tones.CardBorder
+				tailText := tones.Secondary
+				if stage.Status == agentsvc.WorktreeSetupStatusFailed {
+					tailBorder = p.Danger.Alpha(0.28)
+					tailText = p.Danger
+				}
+				ui.Column(c.Key("wt-setup-tail-"+sess.ID)).FillWidth().Margin(2, 0, 2, 22).
+					Padding(6, 10).Radius(7).Gap(2).Background(p.SurfaceSubtle).Border(0.5, tailBorder).
+					Children(func() {
+						for i, line := range stage.Tail {
+							ui.Text(c.Key(fmt.Sprintf("wt-tail-%s-%d", sess.ID, i)), line).
+								Font(a.monoFontFamily()).FontSize(11.5).TextColor(tailText).SingleLine().Ellipsis("…")
+						}
+					})
+			}
+		}
+	})
+
+	if snap.Error != "" {
+		ui.Text(c, displayHomeText(snap.Error)).FontSize(12).TextColor(p.Danger).Padding(2, 0, 0, 22).Selectable()
+	}
 }
 
 func (a *app) agentOpenSetupTerminal(terminalID string) {

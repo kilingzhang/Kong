@@ -63,6 +63,51 @@ type codexTurnStartInput struct {
 	isScheduledOverride bool
 }
 
+type codexTurnStartPersistOpts struct {
+	sessionID           string
+	threadID            string
+	autoTitle           string
+	resolvedModel       string
+	resolvedEffort      string
+	effModel            string
+	effReasoning        string
+	effRuntime          string
+	effProfile          ExecutionProfile
+	prompt              string
+	isScheduledOverride bool
+	persistRuntimeMode  bool
+	isSchedulerTurn     bool
+	handoff             *HandoffBundle
+}
+
+type codexTurnParamsBuildInput struct {
+	proc          *appserver.Process
+	updated       Session
+	threadID      string
+	cwd           string
+	prompt        string
+	effModel      string
+	effReasoning  string
+	effRuntime    string
+	effProfile    ExecutionProfile
+	plan          TurnPlan
+	handoff       *HandoffBundle
+	opts          TurnOptions
+	cleanMedia    []MediaInput
+	cleanSkills   []SkillInput
+	cleanMentions []MentionInput
+}
+
+type codexTurnFinalizeInput struct {
+	sessionID       string
+	threadID        string
+	turnID          string
+	mergeBackPrefix string
+	updated         Session
+	appliedFast     bool
+	tierPresent     bool
+}
+
 func (s *Service) startCodexTurn(ctx context.Context, in codexTurnStartInput) (Session, string, error) {
 	sess, proj, cwd, prompt := in.sess, in.proj, in.cwd, in.prompt
 	opts, plan, effProfile, effRuntime := in.opts, in.plan, in.effProfile, in.effRuntime
@@ -140,135 +185,50 @@ func (s *Service) startCodexTurn(ctx context.Context, in codexTurnStartInput) (S
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
 	_ = cleanAttachments
 
-	autoTitle := sess.Title
-	if strings.TrimSpace(autoTitle) == "" {
-		titleSeed := firstNonEmptyString(opts.TitleSeed, opts.titleSeed)
-		if titleSeed == "" {
-			titleSeed = trimmedPrompt
-		}
-		if titleSeed == "" && len(cleanMedia) > 0 {
-			basePath := ""
-			if cleanMedia[0].Path != "" {
-				basePath = filepath.Base(cleanMedia[0].Path)
-			}
-			titleSeed = firstNonEmptyString(cleanMedia[0].Name, basePath, cleanMedia[0].URL, cleanMedia[0].FileID)
-		} else if titleSeed == "" && len(cleanMentions) > 0 {
-			titleSeed = cleanMentions[0].Name
-		} else if titleSeed == "" && len(cleanSkills) > 0 {
-			titleSeed = cleanSkills[0].Name
-		}
-		autoTitle = deriveSessionTitle(titleSeed)
-	}
-
-	nowMs := time.Now().UnixMilli()
-	turnStartedAt := s.resolveTurnStartedAt(sessionID, opts.IsSchedulerTurn, nowMs)
-	persistUserModel := !isScheduledOverride
-	persistRuntimeMode := strings.TrimSpace(plan.RuntimeModeOverride) == ""
-	updated, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
-		st.BindProviderThread(DriverCodex, firstNonEmptyString(effProfile.ProviderInstanceID, "codex:default"), effProfile.ServerID, threadID, nowMs)
-		st.Status = "running"
-		st.InterruptedByRestart = false
-		st.AwaitingInput = false
-		st.ClearUnread()
-		st.TurnStartedAt = &turnStartedAt
-		st.SettledAt = nil
-		st.LastError = ""
-		st.LastErrorActionURL = ""
-		if persistRuntimeMode {
-			st.RuntimeMode = effRuntime
-		}
-		if persistUserModel {
-			engineChanged := st.EffectiveEngine() != EngineCodex
-			st.UserSelection.Driver = DriverCodex
-			st.UserSelection.ProviderInstanceID = firstNonEmptyString(effProfile.ProviderInstanceID, "codex:default")
-			if resolvedModel != "" {
-				st.UserSelection.Model = resolvedModel
-			} else if effModel != "" || engineChanged {
-				st.UserSelection.Model = effModel
-			}
-			if resolvedEffort != "" {
-				st.UserSelection.Effort = resolvedEffort
-			} else if effReasoning != "" || engineChanged {
-				st.UserSelection.Effort = effReasoning
-			}
-			if strings.TrimSpace(effProfile.ServiceTier) != "" || engineChanged {
-				st.UserSelection.ServiceTier = strings.TrimSpace(effProfile.ServiceTier)
-			}
-		}
-		if st.Title == "" && autoTitle != "" {
-			st.Title = autoTitle
-			st.TitleAuto = true
-		}
-		if handoff != nil && !isNativeSlashCommandPrompt(prompt) {
-			st.PendingHandoff = nil
-		}
+	autoTitle := deriveCodexTurnAutoTitle(sess, trimmedPrompt, cleanMedia, cleanMentions, cleanSkills, opts)
+	updated, err := s.persistCodexTurnStart(sess, codexTurnStartPersistOpts{
+		sessionID:           sessionID,
+		threadID:            threadID,
+		autoTitle:           autoTitle,
+		resolvedModel:       resolvedModel,
+		resolvedEffort:      resolvedEffort,
+		effModel:            effModel,
+		effReasoning:        effReasoning,
+		effRuntime:          effRuntime,
+		effProfile:          effProfile,
+		prompt:              prompt,
+		isScheduledOverride: isScheduledOverride,
+		persistRuntimeMode:  strings.TrimSpace(plan.RuntimeModeOverride) == "",
+		isSchedulerTurn:     opts.IsSchedulerTurn,
+		handoff:             handoff,
 	})
 	if err != nil {
-		s.diagOperationFailure("turn.start_failed", "persist_start", sess, err)
 		return Session{}, "", err
 	}
-	updated.PendingCount = s.pendingCountForSession(sessionID)
-	s.notifyIndexChanged(snap)
 
-	// Persistent scheduler context (plan.AppendContext) and effProfile.AppendPrompt were already
-	// delivered via ThreadStart/ThreadResume DeveloperInstructions (role: developer). Single-turn
-	// guidance (plan.UserTurnContext, e.g. plan_review) stays in the user turn input so Codex keeps
-	// its thread-level DeveloperInstructions stable across plan <-> plan_review cycles (matching
-	// Claude/Antigravity and preserving prompt KV cache).
-	promptPlan := plan
-	promptPlan.AppendContext = slices.Clone(plan.UserTurnContext)
-	providerPrompt := buildScheduledPrompt(prompt, promptPlan, handoff)
-	mergeBackPrefix := ""
-	if updated.SideChat != nil && updated.SideChat.MergeBackPending && strings.TrimSpace(updated.SideChat.MergeBackDigest) != "" {
-		mergeBackPrefix = makeMergeBackPrefix(updated.SideChat.MergeBackDigest)
-		providerPrompt = mergeBackPrefix + conversationContextSeparator + providerPrompt
-	}
-	if updated.IsSideChat() && (updated.SideChat == nil || !updated.SideChat.ContextDelivered) {
-		if sideContext := sideChatInlineContext(updated); sideContext != "" {
-			providerPrompt = sideContext + conversationContextSeparator + providerPrompt
-		}
-	}
-
-	_, sandboxPolicy, approvalPolicy := protocolSandboxConfig(effRuntime)
-	summaryMode := protocol.ReasoningSummaryModeAuto
-	inputs := buildTurnInputs(providerPrompt, cleanMedia, cleanSkills, cleanMentions)
-	params := protocol.TurnStartParams{
-		ThreadID:       threadID,
-		Cwd:            protocol.Ptr(cwd),
-		ApprovalPolicy: &approvalPolicy,
-		SandboxPolicy:  &sandboxPolicy,
-		Summary:        &protocol.ReasoningSummaryWrapper{Value: summaryMode},
-		Input:          inputs,
-	}
-	turnModel := firstNonEmptyString(effModel, updated.UserSelection.Model)
-	turnEffort := firstNonEmptyString(effReasoning, updated.UserSelection.Effort)
-	if turnModel != "" {
-		params.Model = protocol.Ptr(turnModel)
-	}
-	if turnEffort != "" {
-		re := protocol.ReasoningEffort(turnEffort)
-		params.Effort = &re
-	}
-	appliedFast := false
-	effTier := firstNonEmptyString(effProfile.ServiceTier, opts.ServiceTier)
-	switch strings.ToLower(strings.TrimSpace(effTier)) {
-	case string(protocol.ServiceTierFast), "priority":
-		if s.agentModelSupportsFast(rpcCtx, proc, turnModel) {
-			st := protocol.ServiceTierFast
-			params.ServiceTier = protocol.OptionalNullable[protocol.ServiceTier]{Present: true, Value: &st}
-			appliedFast = true
-		} else {
-			params.ServiceTier = protocol.OptionalNullable[protocol.ServiceTier]{Present: true}
-		}
-	case "default", "standard", "none":
-		params.ServiceTier = protocol.OptionalNullable[protocol.ServiceTier]{Present: true}
-	}
+	params, mergeBackPrefix, providerPrompt, appliedFast := s.buildCodexTurnStartParams(rpcCtx, codexTurnParamsBuildInput{
+		proc:          proc,
+		updated:       updated,
+		threadID:      threadID,
+		cwd:           cwd,
+		prompt:        prompt,
+		effModel:      effModel,
+		effReasoning:  effReasoning,
+		effRuntime:    effRuntime,
+		effProfile:    effProfile,
+		plan:          plan,
+		handoff:       handoff,
+		opts:          opts,
+		cleanMedia:    cleanMedia,
+		cleanSkills:   cleanSkills,
+		cleanMentions: cleanMentions,
+	})
 
 	pending := s.beginTurnStart(sessionID, opts.resourceDiagnosticID)
 	if pending == nil {
 		return Session{}, "", ErrResourcePaused
 	}
-	s.recordCodexWireRPC(sessionID, threadID, "turn/start", turnModel, turnEffort, "turn/start", providerPrompt)
+	s.recordCodexWireRPC(sessionID, threadID, "turn/start", firstNonEmptyString(effModel, updated.UserSelection.Model), firstNonEmptyString(effReasoning, updated.UserSelection.Effort), "turn/start", providerPrompt)
 	turnResp, err := proc.Client.Turn.Start(rpcCtx, params)
 	if err != nil {
 		s.diagOperationFailure("turn.start_failed", "turn/start", updated, err)
@@ -291,16 +251,161 @@ func (s *Service) startCodexTurn(ctx context.Context, in codexTurnStartInput) (S
 		})
 		intCancel()
 	}
-	if appliedFast {
-		s.recordTurnSpeed(sessionID, turnResp.Turn.ID, usagesvc.SpeedFast)
-	} else if params.ServiceTier.Present {
-		s.recordTurnSpeed(sessionID, turnResp.Turn.ID, usagesvc.SpeedStandard)
+	s.finalizeStartedCodexTurn(codexTurnFinalizeInput{
+		sessionID:       sessionID,
+		threadID:        threadID,
+		turnID:          turnResp.Turn.ID,
+		mergeBackPrefix: mergeBackPrefix,
+		updated:         updated,
+		appliedFast:     appliedFast,
+		tierPresent:     params.ServiceTier.Present,
+	})
+	return updated, turnResp.Turn.ID, nil
+}
+
+func deriveCodexTurnAutoTitle(sess Session, trimmedPrompt string, cleanMedia []MediaInput, cleanMentions []MentionInput, cleanSkills []SkillInput, opts TurnOptions) string {
+	autoTitle := sess.Title
+	if strings.TrimSpace(autoTitle) != "" {
+		return autoTitle
 	}
-	_, turnSnap, turnSnapErr := s.store.UpdateSession(sessionID, func(st *Session) {
+	titleSeed := firstNonEmptyString(opts.TitleSeed, opts.titleSeed)
+	if titleSeed == "" {
+		titleSeed = trimmedPrompt
+	}
+	if titleSeed == "" && len(cleanMedia) > 0 {
+		basePath := ""
+		if cleanMedia[0].Path != "" {
+			basePath = filepath.Base(cleanMedia[0].Path)
+		}
+		titleSeed = firstNonEmptyString(cleanMedia[0].Name, basePath, cleanMedia[0].URL, cleanMedia[0].FileID)
+	} else if titleSeed == "" && len(cleanMentions) > 0 {
+		titleSeed = cleanMentions[0].Name
+	} else if titleSeed == "" && len(cleanSkills) > 0 {
+		titleSeed = cleanSkills[0].Name
+	}
+	return deriveSessionTitle(titleSeed)
+}
+
+func (s *Service) persistCodexTurnStart(sess Session, o codexTurnStartPersistOpts) (Session, error) {
+	nowMs := time.Now().UnixMilli()
+	turnStartedAt := s.resolveTurnStartedAt(o.sessionID, o.isSchedulerTurn, nowMs)
+	persistUserModel := !o.isScheduledOverride
+	updated, snap, err := s.store.UpdateSession(o.sessionID, func(st *Session) {
+		st.BindProviderThread(DriverCodex, firstNonEmptyString(o.effProfile.ProviderInstanceID, "codex:default"), o.effProfile.ServerID, o.threadID, nowMs)
+		st.Status = "running"
+		st.InterruptedByRestart = false
+		st.AwaitingInput = false
+		st.ClearUnread()
+		st.TurnStartedAt = &turnStartedAt
+		st.SettledAt = nil
+		st.LastError = ""
+		st.LastErrorActionURL = ""
+		if o.persistRuntimeMode {
+			st.RuntimeMode = o.effRuntime
+		}
+		if persistUserModel {
+			engineChanged := st.EffectiveEngine() != EngineCodex
+			st.UserSelection.Driver = DriverCodex
+			st.UserSelection.ProviderInstanceID = firstNonEmptyString(o.effProfile.ProviderInstanceID, "codex:default")
+			if o.resolvedModel != "" {
+				st.UserSelection.Model = o.resolvedModel
+			} else if o.effModel != "" || engineChanged {
+				st.UserSelection.Model = o.effModel
+			}
+			if o.resolvedEffort != "" {
+				st.UserSelection.Effort = o.resolvedEffort
+			} else if o.effReasoning != "" || engineChanged {
+				st.UserSelection.Effort = o.effReasoning
+			}
+			if strings.TrimSpace(o.effProfile.ServiceTier) != "" || engineChanged {
+				st.UserSelection.ServiceTier = strings.TrimSpace(o.effProfile.ServiceTier)
+			}
+		}
+		if st.Title == "" && o.autoTitle != "" {
+			st.Title = o.autoTitle
+			st.TitleAuto = true
+		}
+		if o.handoff != nil && !isNativeSlashCommandPrompt(o.prompt) {
+			st.PendingHandoff = nil
+		}
+	})
+	if err != nil {
+		s.diagOperationFailure("turn.start_failed", "persist_start", sess, err)
+		return Session{}, err
+	}
+	updated.PendingCount = s.pendingCountForSession(o.sessionID)
+	s.notifyIndexChanged(snap)
+	return updated, nil
+}
+
+func (s *Service) buildCodexTurnStartParams(rpcCtx context.Context, in codexTurnParamsBuildInput) (protocol.TurnStartParams, string, string, bool) {
+	// Persistent scheduler context (plan.AppendContext) and effProfile.AppendPrompt were already
+	// delivered via ThreadStart/ThreadResume DeveloperInstructions (role: developer). Single-turn
+	// guidance (plan.UserTurnContext, e.g. plan_review) stays in the user turn input so Codex keeps
+	// its thread-level DeveloperInstructions stable across plan <-> plan_review cycles (matching
+	// Claude/Antigravity and preserving prompt KV cache).
+	promptPlan := in.plan
+	promptPlan.AppendContext = slices.Clone(in.plan.UserTurnContext)
+	providerPrompt := buildScheduledPrompt(in.prompt, promptPlan, in.handoff)
+	mergeBackPrefix := ""
+	if in.updated.SideChat != nil && in.updated.SideChat.MergeBackPending && strings.TrimSpace(in.updated.SideChat.MergeBackDigest) != "" {
+		mergeBackPrefix = makeMergeBackPrefix(in.updated.SideChat.MergeBackDigest)
+		providerPrompt = mergeBackPrefix + conversationContextSeparator + providerPrompt
+	}
+	if in.updated.IsSideChat() && (in.updated.SideChat == nil || !in.updated.SideChat.ContextDelivered) {
+		if sideContext := sideChatInlineContext(in.updated); sideContext != "" {
+			providerPrompt = sideContext + conversationContextSeparator + providerPrompt
+		}
+	}
+
+	_, sandboxPolicy, approvalPolicy := protocolSandboxConfig(in.effRuntime)
+	summaryMode := protocol.ReasoningSummaryModeAuto
+	inputs := buildTurnInputs(providerPrompt, in.cleanMedia, in.cleanSkills, in.cleanMentions)
+	params := protocol.TurnStartParams{
+		ThreadID:       in.threadID,
+		Cwd:            protocol.Ptr(in.cwd),
+		ApprovalPolicy: &approvalPolicy,
+		SandboxPolicy:  &sandboxPolicy,
+		Summary:        &protocol.ReasoningSummaryWrapper{Value: summaryMode},
+		Input:          inputs,
+	}
+	turnModel := firstNonEmptyString(in.effModel, in.updated.UserSelection.Model)
+	turnEffort := firstNonEmptyString(in.effReasoning, in.updated.UserSelection.Effort)
+	if turnModel != "" {
+		params.Model = protocol.Ptr(turnModel)
+	}
+	if turnEffort != "" {
+		re := protocol.ReasoningEffort(turnEffort)
+		params.Effort = &re
+	}
+	appliedFast := false
+	effTier := firstNonEmptyString(in.effProfile.ServiceTier, in.opts.ServiceTier)
+	switch strings.ToLower(strings.TrimSpace(effTier)) {
+	case string(protocol.ServiceTierFast), "priority":
+		if s.agentModelSupportsFast(rpcCtx, in.proc, turnModel) {
+			st := protocol.ServiceTierFast
+			params.ServiceTier = protocol.OptionalNullable[protocol.ServiceTier]{Present: true, Value: &st}
+			appliedFast = true
+		} else {
+			params.ServiceTier = protocol.OptionalNullable[protocol.ServiceTier]{Present: true}
+		}
+	case "default", "standard", "none":
+		params.ServiceTier = protocol.OptionalNullable[protocol.ServiceTier]{Present: true}
+	}
+	return params, mergeBackPrefix, providerPrompt, appliedFast
+}
+
+func (s *Service) finalizeStartedCodexTurn(in codexTurnFinalizeInput) {
+	if in.appliedFast {
+		s.recordTurnSpeed(in.sessionID, in.turnID, usagesvc.SpeedFast)
+	} else if in.tierPresent {
+		s.recordTurnSpeed(in.sessionID, in.turnID, usagesvc.SpeedStandard)
+	}
+	_, turnSnap, turnSnapErr := s.store.UpdateSession(in.sessionID, func(st *Session) {
 		st.MessageCount++
-		if mergeBackPrefix != "" {
+		if in.mergeBackPrefix != "" {
 			sc := st.EnsureSideChatState()
-			if updated.SideChat != nil && sc.MergeBackSourceSessionID == updated.SideChat.MergeBackSourceSessionID && sc.MergeBackDigest == updated.SideChat.MergeBackDigest {
+			if in.updated.SideChat != nil && sc.MergeBackSourceSessionID == in.updated.SideChat.MergeBackSourceSessionID && sc.MergeBackDigest == in.updated.SideChat.MergeBackDigest {
 				sc.MergeBackPending = false
 				sc.MergeBackDigest = ""
 				sc.MergeBackSourceSessionID = ""
@@ -308,15 +413,15 @@ func (s *Service) startCodexTurn(ctx context.Context, in codexTurnStartInput) (S
 			if sc.MergeBackPrefix != "" && !slices.Contains(sc.MergeBackPrefixes, sc.MergeBackPrefix) {
 				sc.MergeBackPrefixes = append(sc.MergeBackPrefixes, sc.MergeBackPrefix)
 			}
-			sc.MergeBackPrefix = mergeBackPrefix
-			if !slices.Contains(sc.MergeBackPrefixes, mergeBackPrefix) {
-				sc.MergeBackPrefixes = append(sc.MergeBackPrefixes, mergeBackPrefix)
+			sc.MergeBackPrefix = in.mergeBackPrefix
+			if !slices.Contains(sc.MergeBackPrefixes, in.mergeBackPrefix) {
+				sc.MergeBackPrefixes = append(sc.MergeBackPrefixes, in.mergeBackPrefix)
 			}
 		}
 		if st.IsSideChat() {
 			sc := st.EnsureSideChatState()
-			if turnID := turnResp.Turn.ID; turnID != "" && !slices.Contains(sc.OwnTurnIDs, turnID) {
-				sc.OwnTurnIDs = append(sc.OwnTurnIDs, turnID)
+			if in.turnID != "" && !slices.Contains(sc.OwnTurnIDs, in.turnID) {
+				sc.OwnTurnIDs = append(sc.OwnTurnIDs, in.turnID)
 			}
 			sc.ContextDelivered = true
 			sc.ForkPending = false
@@ -325,9 +430,8 @@ func (s *Service) startCodexTurn(ctx context.Context, in codexTurnStartInput) (S
 	if turnSnapErr == nil {
 		s.notifyIndexChanged(turnSnap)
 	} else {
-		s.diagOperationFailure("turn.persistence_failed", "commit_started_turn", updated, turnSnapErr)
+		s.diagOperationFailure("turn.persistence_failed", "commit_started_turn", in.updated, turnSnapErr)
 	}
-	return updated, turnResp.Turn.ID, nil
 }
 
 // InterruptTurn cancels the currently running turn and any open blocking requests for sessionID, if any.

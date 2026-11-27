@@ -23,7 +23,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 		if fadeContent {
 			defer a.renderInactivePaneFadeScrim(c, t, p)
 		}
-		defer a.renderResidentThreadDetailsOverlay(c, t, p, m, tx, blk, pv, paneW)
+		defer a.renderResidentThreadDetailsOverlay(c, t, p, tx, blk, pv, paneW)
 		a.reconcilePaneProjectPicker(blk)
 		rc := &chatPaneRenderCtx{
 			t: t, p: p, m: m, tx: tx, tones: tones,
@@ -55,7 +55,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.items) == 0 && len(sv.schedUI.queuedTurns) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.turnError == "" && sv.hydration.retryNotice == "" && !sv.truncated && sess.Status != "running" && a.agentWorktreeSetupSnapshot(sess.ID) == nil {
 			pv.scrollAnchor.lastSessionID = sess.ID
 			pv.scrollAnchor.lastContentSeq = sv.contentSeq
-			a.renderAgentNewSessionPane(c, t, p, tones, m, tx, blk, pv, proj, sess, true, paneW)
+			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{t: t, p: p, tones: tones, m: m, tx: tx, blk: blk, pv: pv, proj: proj, sess: sess, hasSession: true, paneW: paneW})
 			return
 		}
 
@@ -74,13 +74,13 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 		a.renderChatPaneTopStrips(c, rc)
 		a.renderChatPaneTimelineViewport(c, rc)
 
-		a.renderAgentComposer(c, t, p, tones, tx, blk, pv, sess, paneW)
+		a.renderAgentComposer(c, agentComposerPaneArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, sess: sess, paneW: paneW})
 		if pv != nil && !a.viewport.DockedComposer {
 			orbH := pv.composerH
 			if orbH <= 0 {
 				orbH = 112
 			}
-			a.renderTranslationSideOrb(c, t, p, tones, tx, blk, pv, a.effectivePaneEngine(blk, pv), max(float32(158), orbH+14))
+			a.renderTranslationSideOrb(c, translationSideOrbArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, effEngine: a.effectivePaneEngine(blk, pv), bottomOffset: max(float32(158), orbH+14)})
 		}
 	})
 }

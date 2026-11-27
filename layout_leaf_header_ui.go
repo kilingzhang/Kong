@@ -171,7 +171,7 @@ func (a *app) renderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 	surf := a.agentSurfaces(t, p)
 	hdr := ui.Row(c.Key("leaf-hdr-"+blk.ID)).Height(hdrHeight).Shrink(0).Padding(0, right, 0, left).Gap(6).AlignItems(ui.Center).Clip()
 	if isRegularAgentChat {
-		a.attachAgentHeaderContextMenu(c, p, hdr, tx, wl, win, layer, blk, isTiled, isSingleInLayer)
+		a.attachAgentHeaderContextMenu(c, hdr, agentHeaderContextMenuArgs{p: p, tx: tx, wl: wl, win: win, layer: layer, blk: blk, isTiled: isTiled, isSingleInLayer: isSingleInLayer})
 	}
 	if isTiled && a.isDesktopPlatform() {
 		hdr.DragWindow()
@@ -215,9 +215,9 @@ func (a *app) renderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 			showClose := isTiled || !isSingleInLayer
 			showUnzoom := win.ZoomedBlockID == blk.ID && (leafW <= 0 || leafW >= 110)
 			if companionSess.IsSubagent() {
-				a.renderAgentSubagentHeader(c, p, tones, tx, wl, blk, companionSess, leafW, headerActionTone, showUnzoom, showClose)
+				a.renderAgentSubagentHeader(c, agentCompanionHeaderArgs{p: p, tones: tones, tx: tx, wl: wl, blk: blk, sess: companionSess, leafW: leafW, headerActionTone: headerActionTone, showUnzoom: showUnzoom, showClose: showClose})
 			} else {
-				a.renderAgentSideChatHeader(c, p, tones, tx, wl, blk, companionSess, leafW, headerActionTone, showUnzoom, showClose)
+				a.renderAgentSideChatHeader(c, agentCompanionHeaderArgs{p: p, tones: tones, tx: tx, wl: wl, blk: blk, sess: companionSess, leafW: leafW, headerActionTone: headerActionTone, showUnzoom: showUnzoom, showClose: showClose})
 			}
 			return
 		}
@@ -415,7 +415,7 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 			ui.Text(c, a.blockTitle(tx, blk)).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		}
 		if isCreationPane && creationHdr.showStatusPill {
-			a.renderCreationHeaderStatusPill(c, t, p, m, tx, blk, creationPV, creationHdr)
+			a.renderCreationHeaderStatusPill(c, creationHeaderStatusPillArgs{t: t, p: p, m: m, tx: tx, blk: blk, pv: creationPV, hdrLayout: creationHdr})
 		}
 		if blk.Kind == blockKindFilePreview {
 			if fp := a.paneMaps.filePreviews[blk.ID]; fp != nil && fp.targetLine > 0 {
@@ -484,7 +484,7 @@ func (a *app) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, hc *lea
 				hdrPaneW = a.estimatedCanvasWidth(c)
 			}
 		}
-		a.renderAgentWorkspaceHeaderActions(c, t, p, m, tx, wl, win, blk, headerActionTone, actionGap, canClosePane, hdrPaneW)
+		a.renderAgentWorkspaceHeaderActions(c, workspaceHeaderActionsArgs{t: t, p: p, tx: tx, wl: wl, win: win, blk: blk, headerActionTone: headerActionTone, actionGap: actionGap, canClosePane: canClosePane, leafW: hdrPaneW})
 		return
 	}
 

@@ -284,22 +284,79 @@ func (s *Session) Close() error {
 	return nil
 }
 
+type claudeStreamLineHead struct {
+	Type             string   `json:"type"`
+	Subtype          string   `json:"subtype,omitempty"`
+	State            string   `json:"state,omitempty"`
+	SessionID        string   `json:"session_id,omitempty"`
+	UUID             string   `json:"uuid,omitempty"`
+	ParentToolUseID  string   `json:"parent_tool_use_id,omitempty"`
+	CommandUUID      string   `json:"command_uuid,omitempty"`
+	UserMessageUUID  string   `json:"user_message_uuid,omitempty"`
+	UserMessageUUIDs []string `json:"user_message_uuids,omitempty"`
+}
+
 func (s *Session) handleStreamLine(line []byte) {
-	var head struct {
-		Type             string   `json:"type"`
-		Subtype          string   `json:"subtype,omitempty"`
-		State            string   `json:"state,omitempty"`
-		SessionID        string   `json:"session_id,omitempty"`
-		UUID             string   `json:"uuid,omitempty"`
-		ParentToolUseID  string   `json:"parent_tool_use_id,omitempty"`
-		CommandUUID      string   `json:"command_uuid,omitempty"`
-		UserMessageUUID  string   `json:"user_message_uuid,omitempty"`
-		UserMessageUUIDs []string `json:"user_message_uuids,omitempty"`
-	}
+	var head claudeStreamLineHead
 	if json.Unmarshal(line, &head) != nil {
 		return
 	}
 
+	s.trackClaudeStreamLineHead(head)
+
+	// Match T3 Code ClaudeAdapterV2: only command_lifecycle state="started" acknowledges a steer;
+	// cancelled/discarded/refused removes that steer, refunds its PDF budget, and releases heldResult
+	// ONLY when no other steers remain pending. Also detects completed-without-started for activePromptUUID.
+	if head.Type == "command_lifecycle" {
+		s.handleClaudeCommandLifecycle(strings.TrimSpace(head.CommandUUID), strings.ToLower(strings.TrimSpace(head.State)))
+		return
+	}
+
+	// Cancel unanswered watchdog on first substantive root frame.
+	if strings.TrimSpace(head.ParentToolUseID) == "" &&
+		(head.Type == "stream_event" || head.Type == "assistant" || head.Type == "result" || head.Type == "control_request") {
+		s.mu.Lock()
+		s.stopUnansweredTimerLocked()
+		s.mu.Unlock()
+	}
+
+	switch head.Type {
+	case "control_request":
+		var env controlRequestEnvelope
+		if json.Unmarshal(line, &env) == nil {
+			go s.handleInboundControlRequest(env)
+		}
+
+	case "control_cancel_request":
+		s.handleClaudeControlCancelRequest(line)
+
+	case "conversation_reset":
+		s.handleConversationReset()
+
+	case "system":
+		s.handleSystemFrame(head.Subtype, line)
+
+	case "rate_limit_event":
+		s.handleRateLimitEvent(line)
+
+	case "prompt_suggestion":
+		s.handleClaudePromptSuggestion(line)
+
+	case "stream_event":
+		s.handleStreamEvent(line)
+
+	case "assistant":
+		s.handleAssistantFrame(line)
+
+	case "user":
+		s.handleUserFrame(line)
+
+	case "result":
+		s.handleResultFrame(line)
+	}
+}
+
+func (s *Session) trackClaudeStreamLineHead(head claudeStreamLineHead) {
 	if sid := strings.TrimSpace(head.SessionID); sid != "" {
 		s.mu.Lock()
 		if s.nativeThreadID == "" || head.Type == "system" {
@@ -343,179 +400,140 @@ func (s *Session) handleStreamLine(line []byte) {
 	if len(head.UserMessageUUIDs) > 0 {
 		s.acknowledgeSteerUUIDs(head.UserMessageUUIDs...)
 	}
+}
 
-	// Match T3 Code ClaudeAdapterV2: only command_lifecycle state="started" acknowledges a steer;
-	// cancelled/discarded/refused removes that steer, refunds its PDF budget, and releases heldResult
-	// ONLY when no other steers remain pending. Also detects completed-without-started for activePromptUUID.
-	if head.Type == "command_lifecycle" {
-		cmdUUID := strings.TrimSpace(head.CommandUUID)
-		state := strings.ToLower(strings.TrimSpace(head.State))
-		switch state {
-		case "started":
-			s.mu.Lock()
-			if s.turn.promptEchoMode == "" {
-				s.turn.promptEchoMode = "acknowledged"
-			}
-			isPrompt := cmdUUID != "" && cmdUUID == s.turn.activePromptUUID
-			if isPrompt {
-				s.turn.promptStartedSeen = true
-				s.armUnansweredTimerLocked(s.turn.activeTurnID)
-			}
-			held := s.turn.heldResult
-			s.turn.heldResult = nil
-			s.mu.Unlock()
-			if cmdUUID != "" && !isPrompt {
-				s.acknowledgeSteerUUIDs(cmdUUID)
-			}
-			if len(held) > 0 {
-				s.absorbHeldResultSegment(held)
-			}
-		case "completed":
-			s.mu.Lock()
-			isUnstartedPrompt := cmdUUID != "" && cmdUUID == s.turn.activePromptUUID && !s.turn.promptStartedSeen && s.turn.activeTurnID != ""
-			turnID := s.turn.activeTurnID
-			nativeID := s.nativeThreadID
-			doneCh := s.turn.activeTurnDone
-			if isUnstartedPrompt {
-				s.turn.activeTurnID = ""
-				s.turn.activeTurnDone = nil
-				s.turn.activePromptUUID = ""
-				s.turn.steersClosed = true
-				s.stopRetryBudgetTimerLocked()
-				s.stopUnansweredTimerLocked()
-			}
-			s.mu.Unlock()
-			if isUnstartedPrompt {
-				s.emitEvent(agentsvc.SessionEvent{
-					Type:      "turn_completed",
-					SessionID: s.sessionID,
-					ThreadID:  nativeID,
-					TurnID:    turnID,
-					Status:    "failed",
-					Error:     "Claude acknowledged the message but never started a turn for it.",
-				})
-				if doneCh != nil {
-					close(doneCh)
-				}
-				s.armIdleTimer()
-			}
-		case "cancelled", "discarded", "refused":
-			s.mu.Lock()
-			budget := s.usage.attachmentBudget
-			var rejectedSteer *pendingClaudeSteer
-			if cmdUUID != "" {
-				if budget != nil {
-					budget.Refund(cmdUUID)
-				}
-				kept := s.turn.pendingSteers[:0]
-				for _, st := range s.turn.pendingSteers {
-					if st.uuid == cmdUUID {
-						cp := st
-						rejectedSteer = &cp
-					} else {
-						kept = append(kept, st)
-					}
-				}
-				s.turn.pendingSteers = kept
-			}
-			var releaseHeld []byte
-			if len(s.turn.heldResult) > 0 && len(s.turn.pendingSteers) == 0 {
-				releaseHeld = s.turn.heldResult
-				s.turn.heldResult = nil
-			}
-			s.mu.Unlock()
-			if rejectedSteer != nil && s.driver.onUnreadSteer != nil {
-				s.driver.onUnreadSteer(s.sessionID, rejectedSteer.req)
-			}
-			if len(releaseHeld) > 0 {
-				s.finalizeResultFrame(releaseHeld, true)
-			}
+func (s *Session) handleClaudeCommandLifecycle(cmdUUID, state string) {
+	switch state {
+	case "started":
+		s.mu.Lock()
+		if s.turn.promptEchoMode == "" {
+			s.turn.promptEchoMode = "acknowledged"
 		}
+		isPrompt := cmdUUID != "" && cmdUUID == s.turn.activePromptUUID
+		if isPrompt {
+			s.turn.promptStartedSeen = true
+			s.armUnansweredTimerLocked(s.turn.activeTurnID)
+		}
+		held := s.turn.heldResult
+		s.turn.heldResult = nil
+		s.mu.Unlock()
+		if cmdUUID != "" && !isPrompt {
+			s.acknowledgeSteerUUIDs(cmdUUID)
+		}
+		if len(held) > 0 {
+			s.absorbHeldResultSegment(held)
+		}
+	case "completed":
+		s.mu.Lock()
+		isUnstartedPrompt := cmdUUID != "" && cmdUUID == s.turn.activePromptUUID && !s.turn.promptStartedSeen && s.turn.activeTurnID != ""
+		turnID := s.turn.activeTurnID
+		nativeID := s.nativeThreadID
+		doneCh := s.turn.activeTurnDone
+		if isUnstartedPrompt {
+			s.turn.activeTurnID = ""
+			s.turn.activeTurnDone = nil
+			s.turn.activePromptUUID = ""
+			s.turn.steersClosed = true
+			s.stopRetryBudgetTimerLocked()
+			s.stopUnansweredTimerLocked()
+		}
+		s.mu.Unlock()
+		if isUnstartedPrompt {
+			s.emitEvent(agentsvc.SessionEvent{
+				Type:      "turn_completed",
+				SessionID: s.sessionID,
+				ThreadID:  nativeID,
+				TurnID:    turnID,
+				Status:    "failed",
+				Error:     "Claude acknowledged the message but never started a turn for it.",
+			})
+			if doneCh != nil {
+				close(doneCh)
+			}
+			s.armIdleTimer()
+		}
+	case "cancelled", "discarded", "refused":
+		s.mu.Lock()
+		budget := s.usage.attachmentBudget
+		var rejectedSteer *pendingClaudeSteer
+		if cmdUUID != "" {
+			if budget != nil {
+				budget.Refund(cmdUUID)
+			}
+			kept := s.turn.pendingSteers[:0]
+			for _, st := range s.turn.pendingSteers {
+				if st.uuid == cmdUUID {
+					cp := st
+					rejectedSteer = &cp
+				} else {
+					kept = append(kept, st)
+				}
+			}
+			s.turn.pendingSteers = kept
+		}
+		var releaseHeld []byte
+		if len(s.turn.heldResult) > 0 && len(s.turn.pendingSteers) == 0 {
+			releaseHeld = s.turn.heldResult
+			s.turn.heldResult = nil
+		}
+		s.mu.Unlock()
+		if rejectedSteer != nil && s.driver.onUnreadSteer != nil {
+			s.driver.onUnreadSteer(s.sessionID, rejectedSteer.req)
+		}
+		if len(releaseHeld) > 0 {
+			s.finalizeResultFrame(releaseHeld, true)
+		}
+	}
+}
+
+func (s *Session) handleClaudeControlCancelRequest(line []byte) {
+	var cancelReq struct {
+		RequestID string `json:"request_id"`
+	}
+	if json.Unmarshal(line, &cancelReq) == nil && strings.TrimSpace(cancelReq.RequestID) != "" {
+		reqID := strings.TrimSpace(cancelReq.RequestID)
+		s.mu.Lock()
+		cancelFn := s.turn.pendingCancelMap[reqID]
+		delete(s.turn.pendingCancelMap, reqID)
+		s.mu.Unlock()
+		if cancelFn != nil {
+			cancelFn()
+		}
+		if s.driver.onControlCancelRequest != nil {
+			s.driver.onControlCancelRequest(s.sessionID, reqID)
+		}
+	}
+}
+
+func (s *Session) handleClaudePromptSuggestion(line []byte) {
+	var ps struct {
+		Suggestion string `json:"suggestion"`
+		Text       string `json:"text"`
+	}
+	if json.Unmarshal(line, &ps) != nil {
 		return
 	}
-
-	// Cancel unanswered watchdog on first substantive root frame.
-	if strings.TrimSpace(head.ParentToolUseID) == "" &&
-		(head.Type == "stream_event" || head.Type == "assistant" || head.Type == "result" || head.Type == "control_request") {
-		s.mu.Lock()
-		s.stopUnansweredTimerLocked()
-		s.mu.Unlock()
+	txt := strings.TrimSpace(ps.Suggestion)
+	if txt == "" {
+		txt = strings.TrimSpace(ps.Text)
 	}
-
-	switch head.Type {
-	case "control_request":
-		var env controlRequestEnvelope
-		if json.Unmarshal(line, &env) == nil {
-			go s.handleInboundControlRequest(env)
-		}
-
-	case "control_cancel_request":
-		var cancelReq struct {
-			RequestID string `json:"request_id"`
-		}
-		if json.Unmarshal(line, &cancelReq) == nil && strings.TrimSpace(cancelReq.RequestID) != "" {
-			reqID := strings.TrimSpace(cancelReq.RequestID)
-			s.mu.Lock()
-			cancelFn := s.turn.pendingCancelMap[reqID]
-			delete(s.turn.pendingCancelMap, reqID)
-			s.mu.Unlock()
-			if cancelFn != nil {
-				cancelFn()
-			}
-			if s.driver.onControlCancelRequest != nil {
-				s.driver.onControlCancelRequest(s.sessionID, reqID)
-			}
-		}
-
-	case "conversation_reset":
-		s.handleConversationReset()
-
-	case "system":
-		s.handleSystemFrame(head.Subtype, line)
-
-	case "rate_limit_event":
-		s.handleRateLimitEvent(line)
-
-	case "prompt_suggestion":
-		var ps struct {
-			Suggestion string `json:"suggestion"`
-			Text       string `json:"text"`
-		}
-		if json.Unmarshal(line, &ps) == nil {
-			txt := strings.TrimSpace(ps.Suggestion)
-			if txt == "" {
-				txt = strings.TrimSpace(ps.Text)
-			}
-			if txt != "" {
-				s.mu.Lock()
-				turnID := s.turn.activeTurnID
-				if turnID == "" {
-					turnID = s.turn.lastTurnID
-				}
-				nativeID := s.nativeThreadID
-				s.mu.Unlock()
-				s.emitEvent(agentsvc.SessionEvent{
-					Type:      "prompt_suggestion",
-					SessionID: s.sessionID,
-					ThreadID:  nativeID,
-					TurnID:    turnID,
-					Text:      txt,
-				})
-			}
-		}
-
-	case "stream_event":
-		s.handleStreamEvent(line)
-
-	case "assistant":
-		s.handleAssistantFrame(line)
-
-	case "user":
-		s.handleUserFrame(line)
-
-	case "result":
-		s.handleResultFrame(line)
+	if txt == "" {
+		return
 	}
+	s.mu.Lock()
+	turnID := s.turn.activeTurnID
+	if turnID == "" {
+		turnID = s.turn.lastTurnID
+	}
+	nativeID := s.nativeThreadID
+	s.mu.Unlock()
+	s.emitEvent(agentsvc.SessionEvent{
+		Type:      "prompt_suggestion",
+		SessionID: s.sessionID,
+		ThreadID:  nativeID,
+		TurnID:    turnID,
+		Text:      txt,
+	})
 }
 
 func (s *Session) handleConversationReset() {

@@ -205,6 +205,9 @@ func (s *Session) StopTask(ctx context.Context, taskID string) error {
 		s.tasks.stopTaskWaiters = make(map[string]chan struct{})
 	}
 	s.tasks.stopTaskWaiters[tid] = waiter
+	if sub := s.tasks.subagents[tid]; sub != nil {
+		sub.stopRequestedAtMs = time.Now().UnixMilli()
+	}
 	s.mu.Unlock()
 
 	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
@@ -217,6 +220,9 @@ func (s *Session) StopTask(ctx context.Context, taskID string) error {
 		s.mu.Lock()
 		if s.tasks.stopTaskWaiters[tid] == waiter {
 			delete(s.tasks.stopTaskWaiters, tid)
+		}
+		if sub := s.tasks.subagents[tid]; sub != nil {
+			sub.stopRequestedAtMs = 0
 		}
 		s.mu.Unlock()
 		return err
@@ -243,7 +249,15 @@ func (s *Session) StopTask(ctx context.Context, taskID string) error {
 	delete(s.tasks.monitorTasks, tid)
 	delete(s.tasks.scheduledWakeups, tid)
 	nextBgCount := s.runningBackgroundTaskCountLocked()
+	hasActiveSub := s.tasks.subagents[tid] != nil && agentsvc.IsSubagentActiveStatus(s.tasks.subagents[tid].status)
 	s.mu.Unlock()
+	if hasActiveSub {
+		s.onClaudeTaskNotificationSubagent(claudeTaskNotificationInput{
+			TaskID:    tid,
+			RawStatus: "stopped",
+			NativeID:  nativeID,
+		})
+	}
 	if nextBgCount != prevBgCount {
 		s.emitEvent(agentsvc.SessionEvent{
 			Type:                "background_tasks_changed",

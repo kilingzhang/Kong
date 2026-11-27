@@ -217,7 +217,7 @@ func (a *app) renderAgentProjectPickerPopover(
 	}
 
 	surf := a.agentSurfaces(t, p)
-	phonePopoverOrSheet(c, props.keyID, anchor, props.open, props.sheetTitle, surf.PopoverBg, surf.PopoverBorder, props.onOpenSheet, func(panel ui.Element, sheet bool) {
+	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: props.keyID, open: props.open, title: props.sheetTitle, sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder, onOpenSheet: props.onOpenSheet}, func(panel ui.Element, sheet bool) {
 		c.OnWindowShortcut(0, ui.KeyEscape, func() { *props.open = false })
 		hosts, total := a.collectProjectPickerHosts()
 		if st.scopeServerID != "" {
@@ -881,7 +881,7 @@ func (a *app) renderProjectPickerListBody(c *ui.Context, fc *projectPickerRender
 			}
 			applyTouchPressScale(c, row, 0.985, fc.disableMotion)
 			row.Children(func() {
-				renderProjectMonogram(c, t.Dark, p, proj.Name, monogramSz, monogramRad, monogramFont, false)
+				renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: proj.Name, size: monogramSz, radius: monogramRad, fontSize: monogramFont})
 				lbl := ui.Text(c, projLabel).FontSize(labelFont).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(p.Text)
 				if isActive {
 					lbl.FontWeight(600)

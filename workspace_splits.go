@@ -664,11 +664,9 @@ func (a *app) fetchGitDiffForServer(serverID string, in kongd.FSGitDiffInput, do
 	})
 }
 
-func (a *app) attachAgentHeaderContextMenu(
-	c *ui.Context, p uiPalette, hdr ui.Element, tx locales.Messages,
-	wl *workspaceLayout, win *WorkspaceWindow, layer *WindowLayer, blk *UIBlock,
-	isTiled, isSingleInLayer bool,
-) {
+func (a *app) attachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element, args agentHeaderContextMenuArgs) {
+	p, tx, wl, win, layer, blk, isTiled, isSingleInLayer :=
+		args.p, args.tx, args.wl, args.win, args.layer, args.blk, args.isTiled, args.isSingleInLayer
 	if wl == nil || win == nil || layer == nil || blk == nil {
 		return
 	}

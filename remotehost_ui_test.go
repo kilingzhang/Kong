@@ -429,7 +429,7 @@ func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 	ttDesktop := ui.NewTester(func(c *ui.Context) {
 		p := uiColors(false)
 		tx := a.tx(c)
-		a.renderAgentWorkspaceHeaderActions(c, c.Theme(), p, uiMetrics(false), tx, wl, win, remoteBlk, p.Muted, 6, false, 420)
+		a.renderAgentWorkspaceHeaderActions(c, workspaceHeaderActionsArgs{t: c.Theme(), p: p, tx: tx, wl: wl, win: win, blk: remoteBlk, headerActionTone: p.Muted, actionGap: 6, leafW: 420})
 	}, 420, 44)
 	ttDesktop.Frame()
 	if _, found := ttDesktop.AccessByRole(ui.RoleButton, "Open Studio Mac desktop"); found {
@@ -442,7 +442,7 @@ func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 	rpBlk := wl.Blocks[rpID]
 	ttRightPanel := ui.NewTester(func(c *ui.Context) {
 		p := uiColors(false)
-		a.renderRightPanelBlock(c, c.Theme(), p, uiMetrics(false), rpBlk, false, 420, false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 420})
 	}, 420, 640)
 	ttRightPanel.Frame()
 	rdBtn, found := ttRightPanel.AccessByRole(ui.RoleButton, a.msg().RpSurfaceRemoteDesktop())
@@ -1042,7 +1042,7 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	//    - Embedded toolbar and pop-out button render cleanly inside the Right Panel.
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := uiColors(false)
-		a.renderRightPanelBlock(c, c.Theme(), p, uiMetrics(false), rpBlk, false, 520, false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 520})
 		a.renderGlobalRemoteModals(c, p, false)
 	}, 520, 680)
 	tt.Frame()

@@ -25,6 +25,11 @@ func (in terminalIDInput) resolvedID() string {
 }
 
 func (s *Server) registerTerminalMethods() {
+	s.registerTerminalLifecycleMethods()
+	s.registerTerminalIOMethods()
+}
+
+func (s *Server) registerTerminalLifecycleMethods() {
 	s.RegisterMethod("terminal.create", "Create a persistent PTY terminal session.", false, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
 		if s.terms == nil {
 			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
@@ -77,6 +82,20 @@ func (s *Server) registerTerminalMethods() {
 		return info, nil
 	})
 
+	s.RegisterMethod("terminal.close", "Terminate and remove a persistent terminal session.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		if s.terms == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
+		}
+		var in terminalIDInput
+		if err := json.Unmarshal(payload, &in); err != nil || in.resolvedID() == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "terminal_id is required")
+		}
+		closed := s.terms.CloseSession(in.resolvedID())
+		return map[string]any{"closed": closed}, nil
+	})
+}
+
+func (s *Server) registerTerminalIOMethods() {
 	s.RegisterMethod("terminal.resize", "Resize a terminal session grid and cell pixel metrics.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
 		if s.terms == nil {
 			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
@@ -143,18 +162,6 @@ func (s *Server) registerTerminalMethods() {
 			return nil, mapTerminalError(err)
 		}
 		return info, nil
-	})
-
-	s.RegisterMethod("terminal.close", "Terminate and remove a persistent terminal session.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		if s.terms == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
-		}
-		var in terminalIDInput
-		if err := json.Unmarshal(payload, &in); err != nil || in.resolvedID() == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "terminal_id is required")
-		}
-		closed := s.terms.CloseSession(in.resolvedID())
-		return map[string]any{"closed": closed}, nil
 	})
 
 	s.RegisterMethod("terminal.bind_session", "Bind a persistent terminal session to an owning Agent Session.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
@@ -266,6 +273,7 @@ func (s *Server) handleDataWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	setIrohStreamPriorityFromContext(r.Context(), irohStreamPriorityInteractive)
 	if terminalID == "" {
 		http.Error(w, "terminal_id is required", http.StatusBadRequest)
 		return

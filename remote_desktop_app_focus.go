@@ -9,6 +9,197 @@ import (
 	"time"
 )
 
+type rdFocusWindowPlan struct {
+	win            kongd.RemoteHostWindow
+	client         *kongd.Client
+	gen            uint64
+	opGen          uint64
+	canUseVirtual  bool
+	desiredBaseW   int
+	desiredBaseH   int
+	prevVDOn       bool
+	prevVDID       uint32
+	prevVDW        int
+	prevVDH        int
+	prevBaseW      int
+	prevBaseH      int
+	samePlaced     bool
+	prevPlacedW    int
+	fallbackDispID uint32
+}
+
+func (a *app) remoteDesktopEnsureFocusVirtualDisplay(
+	ctx context.Context, plan rdFocusWindowPlan, isCurrent func() bool,
+) (uint32, int, int, int, bool) {
+	tx := a.msg()
+	vdID, curW, curH := plan.prevVDID, plan.prevVDW, plan.prevVDH
+	baseW, baseH := plan.prevBaseW, plan.prevBaseH
+	if baseW <= 0 || baseH <= 0 {
+		baseW, baseH = plan.desiredBaseW, plan.desiredBaseH
+	}
+
+	needEnsure := !plan.prevVDOn || vdID == 0 || curW <= 0 || curH <= 0
+	wantW, wantH := baseW, baseH
+	if plan.samePlaced && plan.prevPlacedW > baseW && baseW > 0 && baseH > 0 {
+		wantW = plan.prevPlacedW
+		wantH = int(math.Round(float64(wantW)*float64(baseH)/float64(baseW))) &^ 1
+	}
+	if !needEnsure && (absInt(curW-wantW) > 6 || absInt(curH-wantH) > 6) {
+		needEnsure = true
+	}
+
+	if needEnsure {
+		var vdOut struct {
+			Display kongd.RemoteHostDisplay `json:"display"`
+		}
+		_, vdErr := plan.client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
+			"width": wantW, "height": wantH, "hidpi": true,
+		}, &vdOut)
+		if vdErr != nil || vdOut.Display.ID == 0 {
+			a.remoteDesktopApply(plan.gen, func(cur *remoteDesktopState) {
+				if cur.appStage.appOpGen != plan.opGen {
+					return
+				}
+				remoteDesktopClearAppBusy(cur)
+				head, det := tx.RemoteDesktopAppNoticeVirtualDisplayFailed(), ""
+				if vdErr != nil {
+					det = vdErr.Error()
+				}
+				remoteDesktopSetAppNotice(cur, "error", head, det, 0, "")
+			})
+			return 0, 0, 0, 0, false
+		}
+		vdID = vdOut.Display.ID
+		curW = vdOut.Display.Width
+		curH = vdOut.Display.Height
+		if curW <= 0 || curH <= 0 {
+			curW, curH = wantW, wantH
+		}
+		a.remoteDesktopApply(plan.gen, func(cur *remoteDesktopState) {
+			if cur.appStage.appOpGen != plan.opGen {
+				return
+			}
+			cur.avDisplay.virtualDisplayOn = true
+			cur.avDisplay.virtualDisplayID = vdID
+			cur.avDisplay.virtualDisplayW = curW
+			cur.avDisplay.virtualDisplayH = curH
+			cur.avDisplay.virtualBaseW = baseW
+			cur.avDisplay.virtualBaseH = baseH
+			replaced := false
+			for i := range cur.displays {
+				if cur.displays[i].ID == vdID {
+					cur.displays[i] = vdOut.Display
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				cur.displays = append(cur.displays, vdOut.Display)
+			}
+			if cur.target.Kind != "display" || cur.target.DisplayID != vdID || cur.stream == nil {
+				a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
+			} else if cur.stream != nil {
+				stream := cur.stream
+				go func() {
+					time.Sleep(120 * time.Millisecond)
+					_ = stream.RequestKeyframe()
+				}()
+			}
+		})
+		// Short beat for macOS NSScreen to observe the newly active virtual display dimensions.
+		time.Sleep(150 * time.Millisecond)
+	} else if vdID == 0 {
+		vdID = plan.fallbackDispID
+	} else {
+		a.remoteDesktopApply(plan.gen, func(cur *remoteDesktopState) {
+			if cur.appStage.appOpGen != plan.opGen {
+				return
+			}
+			if cur.target.Kind != "display" || cur.target.DisplayID != vdID || cur.stream == nil {
+				a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
+			}
+		})
+	}
+	if !isCurrent() {
+		return 0, 0, 0, 0, false
+	}
+	return vdID, curW, curH, baseW, true
+}
+
+func (a *app) remoteDesktopStepFocusMinWidth(
+	ctx context.Context, plan rdFocusWindowPlan, vdID uint32, curW, curH int,
+	placement kongd.RemoteHostWindowPlacement, isCurrent func() bool,
+) (int, kongd.RemoteHostWindowPlacement, bool) {
+	tx := a.msg()
+	finalW := curW
+	if !placement.MinWidthExceeded || placement.ActualWidth <= 0 || curW <= 0 || curH <= 0 {
+		return finalW, placement, true
+	}
+	areaW, areaH := placement.AreaWidth, placement.AreaHeight
+	if areaW <= 0 || areaH <= 0 {
+		areaW, areaH = curW, curH
+	}
+	targetW := rdScreenFitWidth(placement.ActualWidth, placement.ActualHeight, areaW, areaH, curW)
+	if targetW <= curW+2 {
+		return finalW, placement, true
+	}
+	aspect := float64(curH) / float64(curW)
+	targetH := int(math.Round(float64(targetW)*aspect)) &^ 1
+	if targetH < 526 {
+		targetH = 526
+	}
+	a.remoteDesktopApply(plan.gen, func(cur *remoteDesktopState) {
+		if cur.appStage.appOpGen == plan.opGen {
+			cur.appStage.appBusyStatus = tx.RemoteDesktopAppAdjustingScreen()
+		}
+	})
+	var stepOut struct {
+		Display kongd.RemoteHostDisplay `json:"display"`
+	}
+	if _, stepErr := plan.client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
+		"width": targetW, "height": targetH, "hidpi": true,
+	}, &stepOut); stepErr == nil && stepOut.Display.ID != 0 {
+		oldVD := vdID
+		vdID = stepOut.Display.ID
+		finalW = targetW
+		a.remoteDesktopApply(plan.gen, func(cur *remoteDesktopState) {
+			if cur.appStage.appOpGen != plan.opGen {
+				return
+			}
+			cur.avDisplay.virtualDisplayID = vdID
+			cur.avDisplay.virtualDisplayW = targetW
+			cur.avDisplay.virtualDisplayH = targetH
+			for i := range cur.displays {
+				if cur.displays[i].ID == vdID {
+					cur.displays[i] = stepOut.Display
+				}
+			}
+			if vdID != oldVD {
+				a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
+			} else if cur.stream != nil {
+				stream := cur.stream
+				go func() {
+					time.Sleep(120 * time.Millisecond)
+					_ = stream.RequestKeyframe()
+				}()
+			}
+		})
+		time.Sleep(260 * time.Millisecond)
+		if !isCurrent() {
+			return 0, placement, false
+		}
+		var refitOut struct {
+			Placement kongd.RemoteHostWindowPlacement `json:"placement"`
+		}
+		if _, rErr := plan.client.Call(ctx, "remotehost.window.focus", map[string]any{
+			"pid": plan.win.PID, "window_id": plan.win.ID, "display_id": vdID, "fit": true,
+		}, &refitOut); rErr == nil && refitOut.Placement.Fitted {
+			placement = refitOut.Placement
+		}
+	}
+	return finalW, placement, true
+}
+
 func (a *app) remoteDesktopFocusAppWindow(win kongd.RemoteHostWindow) {
 	st := a.remoteDesktopState()
 	st.appLib.appConfirmKind = ""
@@ -19,7 +210,6 @@ func (a *app) remoteDesktopFocusAppWindow(win kongd.RemoteHostWindow) {
 	st.appStage.appReplaceUntil = time.Time{}
 	remoteDesktopClearAppNotice(st)
 	if st.client == nil || win.PID <= 0 {
-		// Allow local UI focus transitions in headless tests without a live host.
 		winCopy := win
 		st.appLib.activeAppWindow = &winCopy
 		st.appStage.activeAppZoomable = rdIsZoomableApp(win.BundleID)
@@ -31,10 +221,7 @@ func (a *app) remoteDesktopFocusAppWindow(win kongd.RemoteHostWindow) {
 	}
 
 	tx := a.msg()
-	client := st.client
-	gen := st.gen
 	st.appStage.appOpGen++
-	opGen := st.appStage.appOpGen
 	iconKey := strings.ToLower(strings.TrimSpace(win.BundleID))
 	if iconKey == "" {
 		iconKey = fmt.Sprintf("pid:%d", win.PID)
@@ -43,21 +230,18 @@ func (a *app) remoteDesktopFocusAppWindow(win kongd.RemoteHostWindow) {
 	if strings.EqualFold(title, strings.TrimSpace(win.AppName)) {
 		title = ""
 	}
-	// Snug Desk.place: keep App Library covered with BusyView ("Opening…") while
-	// ensuring virtual display, restoring previous window, fitting, min-width stepping,
-	// and applying ZoomBook auto-zoom. Reveal ONLY once the window is ready on screen!
 	remoteDesktopSetAppBusy(st, win.AppName, title, tx.RemoteDesktopAppOpening(), iconKey)
 	desiredBaseW, desiredBaseH := a.remoteDesktopAppModeDesiredVirtualSize(st)
-	prevVDOn := st.avDisplay.virtualDisplayOn
-	prevVDID := st.avDisplay.virtualDisplayID
-	prevVDW := st.avDisplay.virtualDisplayW
-	prevVDH := st.avDisplay.virtualDisplayH
-	prevBaseW := st.avDisplay.virtualBaseW
-	prevBaseH := st.avDisplay.virtualBaseH
-	samePlaced := st.appLib.activeAppWindow != nil && st.appLib.activeAppWindow.ID == win.ID
-	prevPlacedW := st.appStage.activeAppWidth
-	canUseVirtual := st.status.RemoteDesktopControl && st.status.AccessibilityReady
-	fallbackDispID := st.target.DisplayID
+	plan := rdFocusWindowPlan{
+		win: win, client: st.client, gen: st.gen, opGen: st.appStage.appOpGen,
+		canUseVirtual: st.status.RemoteDesktopControl && st.status.AccessibilityReady,
+		desiredBaseW:  desiredBaseW, desiredBaseH: desiredBaseH,
+		prevVDOn: st.avDisplay.virtualDisplayOn, prevVDID: st.avDisplay.virtualDisplayID,
+		prevVDW: st.avDisplay.virtualDisplayW, prevVDH: st.avDisplay.virtualDisplayH,
+		prevBaseW: st.avDisplay.virtualBaseW, prevBaseH: st.avDisplay.virtualBaseH,
+		samePlaced:  st.appLib.activeAppWindow != nil && st.appLib.activeAppWindow.ID == win.ID,
+		prevPlacedW: st.appStage.activeAppWidth, fallbackDispID: st.target.DisplayID,
+	}
 	a.invalidateAllWindows()
 
 	go func() {
@@ -68,14 +252,14 @@ func (a *app) remoteDesktopFocusAppWindow(win kongd.RemoteHostWindow) {
 			ok := false
 			a.runHubUIUpdate(func() {
 				cur := a.remoteDesktopState()
-				ok = cur.open && cur.gen == gen && cur.appStage.appOpGen == opGen && cur.client == client
+				ok = cur.open && cur.gen == plan.gen && cur.appStage.appOpGen == plan.opGen && cur.client == plan.client
 			})
 			return ok
 		}
 
-		if !canUseVirtual {
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-				if cur.appStage.appOpGen != opGen {
+		if !plan.canUseVirtual {
+			a.remoteDesktopApply(plan.gen, func(cur *remoteDesktopState) {
+				if cur.appStage.appOpGen != plan.opGen {
 					return
 				}
 				remoteDesktopClearAppBusy(cur)
@@ -84,117 +268,20 @@ func (a *app) remoteDesktopFocusAppWindow(win kongd.RemoteHostWindow) {
 			return
 		}
 
-		// Step 1: Ensure mobile virtual display exists BEFORE moving/fitting any window.
-		vdID := prevVDID
-		curW := prevVDW
-		curH := prevVDH
-		baseW := prevBaseW
-		baseH := prevBaseH
-		if baseW <= 0 || baseH <= 0 {
-			baseW, baseH = desiredBaseW, desiredBaseH
-		}
-
-		needEnsure := !prevVDOn || vdID == 0 || curW <= 0 || curH <= 0
-		wantW, wantH := baseW, baseH
-		if samePlaced && prevPlacedW > baseW && baseW > 0 && baseH > 0 {
-			wantW = prevPlacedW
-			wantH = int(math.Round(float64(wantW)*float64(baseH)/float64(baseW))) &^ 1
-		}
-		if !needEnsure && (absInt(curW-wantW) > 6 || absInt(curH-wantH) > 6) {
-			needEnsure = true
-		}
-
-		if needEnsure {
-			var vdOut struct {
-				Display kongd.RemoteHostDisplay `json:"display"`
-			}
-			_, vdErr := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
-				"width": wantW, "height": wantH, "hidpi": true,
-			}, &vdOut)
-			if vdErr != nil || vdOut.Display.ID == 0 {
-				a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-					if cur.appStage.appOpGen != opGen {
-						return
-					}
-					remoteDesktopClearAppBusy(cur)
-					head, det := tx.RemoteDesktopAppNoticeVirtualDisplayFailed(), ""
-					if vdErr != nil {
-						det = vdErr.Error()
-					}
-					remoteDesktopSetAppNotice(cur, "error", head, det, 0, "")
-				})
-				return
-			}
-			vdID = vdOut.Display.ID
-			curW = vdOut.Display.Width
-			curH = vdOut.Display.Height
-			if curW <= 0 || curH <= 0 {
-				curW, curH = wantW, wantH
-			}
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-				if cur.appStage.appOpGen != opGen {
-					return
-				}
-				cur.avDisplay.virtualDisplayOn = true
-				cur.avDisplay.virtualDisplayID = vdID
-				cur.avDisplay.virtualDisplayW = curW
-				cur.avDisplay.virtualDisplayH = curH
-				cur.avDisplay.virtualBaseW = baseW
-				cur.avDisplay.virtualBaseH = baseH
-				replaced := false
-				for i := range cur.displays {
-					if cur.displays[i].ID == vdID {
-						cur.displays[i] = vdOut.Display
-						replaced = true
-						break
-					}
-				}
-				if !replaced {
-					cur.displays = append(cur.displays, vdOut.Display)
-				}
-				if cur.target.Kind != "display" || cur.target.DisplayID != vdID || cur.stream == nil {
-					a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
-				} else if cur.stream != nil {
-					stream := cur.stream
-					go func() {
-						time.Sleep(120 * time.Millisecond)
-						_ = stream.RequestKeyframe()
-					}()
-				}
-			})
-			// Short beat for macOS NSScreen to observe the newly active virtual display dimensions.
-			time.Sleep(150 * time.Millisecond)
-		} else if vdID == 0 {
-			vdID = fallbackDispID
-		} else {
-			// Ensure live stream is attached to the virtual display.
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-				if cur.appStage.appOpGen != opGen {
-					return
-				}
-				if cur.target.Kind != "display" || cur.target.DisplayID != vdID || cur.stream == nil {
-					a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
-				}
-			})
-		}
-
-		if !isCurrent() {
+		vdID, curW, curH, baseW, ok := a.remoteDesktopEnsureFocusVirtualDisplay(ctx, plan, isCurrent)
+		if !ok {
 			return
 		}
 
-		// Step 2: Move, fit, unminimize/exit-fullscreen, and apply ZoomBook on the virtual display.
 		var out struct {
 			Placement kongd.RemoteHostWindowPlacement `json:"placement"`
 		}
-		_, err := client.Call(ctx, "remotehost.window.focus", map[string]any{
-			"pid":        win.PID,
-			"window_id":  win.ID,
-			"display_id": vdID,
-			"fit":        true,
+		_, err := plan.client.Call(ctx, "remotehost.window.focus", map[string]any{
+			"pid": win.PID, "window_id": win.ID, "display_id": vdID, "fit": true,
 		}, &out)
 		if err != nil || !out.Placement.Fitted {
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-				if cur.appStage.appOpGen != opGen {
+			a.remoteDesktopApply(plan.gen, func(cur *remoteDesktopState) {
+				if cur.appStage.appOpGen != plan.opGen {
 					return
 				}
 				remoteDesktopClearAppBusy(cur)
@@ -204,84 +291,13 @@ func (a *app) remoteDesktopFocusAppWindow(win kongd.RemoteHostWindow) {
 			return
 		}
 
-		finalW := curW
-		finalPlacement := out.Placement
-
-		// Step 3: Snug ScreenFit — if the macOS app enforces a minimum width or height
-		// larger than our mobile virtual display's usable area, step up the virtual
-		// display width in-place (preserving exact aspect ratio) and refit cleanly
-		// BEFORE revealing the window!
-		if out.Placement.MinWidthExceeded && out.Placement.ActualWidth > 0 && curW > 0 && curH > 0 {
-			areaW := out.Placement.AreaWidth
-			areaH := out.Placement.AreaHeight
-			if areaW <= 0 || areaH <= 0 {
-				areaW, areaH = curW, curH
-			}
-			targetW := rdScreenFitWidth(out.Placement.ActualWidth, out.Placement.ActualHeight, areaW, areaH, curW)
-			if targetW > curW+2 {
-				aspect := float64(curH) / float64(curW)
-				targetH := int(math.Round(float64(targetW)*aspect)) &^ 1
-				if targetH < 526 {
-					targetH = 526
-				}
-				a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-					if cur.appStage.appOpGen == opGen {
-						cur.appStage.appBusyStatus = tx.RemoteDesktopAppAdjustingScreen()
-					}
-				})
-				var stepOut struct {
-					Display kongd.RemoteHostDisplay `json:"display"`
-				}
-				if _, stepErr := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
-					"width": targetW, "height": targetH, "hidpi": true,
-				}, &stepOut); stepErr == nil && stepOut.Display.ID != 0 {
-					oldVD := vdID
-					vdID = stepOut.Display.ID
-					finalW = targetW
-					a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-						if cur.appStage.appOpGen != opGen {
-							return
-						}
-						cur.avDisplay.virtualDisplayID = vdID
-						cur.avDisplay.virtualDisplayW = targetW
-						cur.avDisplay.virtualDisplayH = targetH
-						for i := range cur.displays {
-							if cur.displays[i].ID == vdID {
-								cur.displays[i] = stepOut.Display
-							}
-						}
-						if vdID != oldVD {
-							a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
-						} else if cur.stream != nil {
-							stream := cur.stream
-							go func() {
-								time.Sleep(120 * time.Millisecond)
-								_ = stream.RequestKeyframe()
-							}()
-						}
-					})
-					time.Sleep(260 * time.Millisecond)
-					if !isCurrent() {
-						return
-					}
-					var refitOut struct {
-						Placement kongd.RemoteHostWindowPlacement `json:"placement"`
-					}
-					if _, rErr := client.Call(ctx, "remotehost.window.focus", map[string]any{
-						"pid":        win.PID,
-						"window_id":  win.ID,
-						"display_id": vdID,
-						"fit":        true,
-					}, &refitOut); rErr == nil && refitOut.Placement.Fitted {
-						finalPlacement = refitOut.Placement
-					}
-				}
-			}
+		finalW, finalPlacement, keepGoing := a.remoteDesktopStepFocusMinWidth(ctx, plan, vdID, curW, curH, out.Placement, isCurrent)
+		if !keepGoing {
+			return
 		}
 
-		// Step 4: Reveal the crisp, mobile-adapted window on screen!
-		a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-			if cur.appStage.appOpGen != opGen {
+		a.remoteDesktopApply(plan.gen, func(cur *remoteDesktopState) {
+			if cur.appStage.appOpGen != plan.opGen {
 				return
 			}
 			winCopy := win

@@ -59,7 +59,7 @@ func (a *app) renderWireInspectorBlock(
 			dark: dark, p: p, hairline: hairline, tx: tx, blk: blk, st: st, mono: mono, paneW: paneW,
 		}, turns)
 		if a.rightPanelOwningSubBlock(blk.ID) == "" {
-			a.renderPanelSelectionOverlay(c, t, p, a.agentChatTones(t, p), tx, blk, nil, root, "wire-"+blk.ID)
+			a.renderPanelSelectionOverlay(c, root, panelSelectionOverlayArgs{t: t, p: p, tones: a.agentChatTones(t, p), tx: tx, blk: blk, surfaceKey: "wire-" + blk.ID})
 		}
 	})
 }

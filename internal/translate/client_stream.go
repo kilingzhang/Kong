@@ -329,6 +329,16 @@ func (c *Client) chatStream(ctx context.Context, p chatCallParams) (string, erro
 	})
 }
 
+type chatSSEStreamSpec struct {
+	op             string
+	model          string
+	endpoint       string
+	allSecrets     []string
+	resetIdle      func()
+	isIdleTimedOut func() bool
+	onAccumulated  func(string)
+}
+
 func (c *Client) chatStreamOnce(ctx context.Context, p chatCallParams) (string, error) {
 	base, model, effort, op := p.Base, p.Model, p.Effort, p.Op
 	system, user, idleTimeout, totalTimeout := p.System, p.User, p.IdleTimeout, p.TotalTimeout
@@ -355,6 +365,12 @@ func (c *Client) chatStreamOnce(ctx context.Context, p chatCallParams) (string, 
 	resetIdle := func() {
 		idleTimer.Reset(idleTimeout)
 	}
+	isIdleTimedOut := func() bool {
+		idleMu.Lock()
+		wasIdle := idleTimedOut
+		idleMu.Unlock()
+		return wasIdle
+	}
 
 	req, endpoint, err := c.newChatHTTPRequest(reqCtx, base, model, effort, system, user, true)
 	if err != nil {
@@ -364,10 +380,7 @@ func (c *Client) chatStreamOnce(ctx context.Context, p chatCallParams) (string, 
 	allSecrets := append([]string{strings.TrimSpace(c.cfg.APIKey)}, secrets...)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		idleMu.Lock()
-		wasIdle := idleTimedOut
-		idleMu.Unlock()
-		if wasIdle {
+		if isIdleTimedOut() {
 			msg := "translation stream timed out waiting for gateway response"
 			c.logFailure(op, model, endpoint, msg, allSecrets)
 			return "", errors.New(msg)
@@ -390,39 +403,60 @@ func (c *Client) chatStreamOnce(ctx context.Context, p chatCallParams) (string, 
 	// Graceful fallback if the gateway ignored stream:true and returned standard JSON.
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(ct, "application/json") && !strings.Contains(ct, "text/event-stream") {
-		respBytes, rErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-		if rErr != nil {
-			msg := safeDetail(rErr.Error(), allSecrets, 400)
-			c.logFailure(op, model, endpoint, msg, allSecrets)
-			return "", fmt.Errorf("translation gateway read failed: %s", msg)
-		}
-		var completion struct {
-			Choices []struct {
-				Message struct {
-					Content string `json:"content"`
-				} `json:"message"`
-			} `json:"choices"`
-		}
-		if err := json.Unmarshal(respBytes, &completion); err != nil {
-			msg := safeDetail("invalid gateway JSON response: "+err.Error(), allSecrets, 400)
-			c.logFailure(op, model, endpoint, msg, allSecrets)
-			return "", errors.New(msg)
-		}
-		if len(completion.Choices) == 0 || strings.TrimSpace(completion.Choices[0].Message.Content) == "" {
-			msg := "translation gateway returned empty completion"
-			c.logFailure(op, model, endpoint, msg, allSecrets)
-			return "", errors.New(msg)
-		}
-		full := completion.Choices[0].Message.Content
-		if onAccumulated != nil {
-			onAccumulated(full)
-		}
-		return full, nil
+		return c.decodeNonStreamingJSONCompletion(op, model, endpoint, allSecrets, resp.Body, onAccumulated)
 	}
 
+	return c.consumeChatSSEStream(ctx, resp.Body, chatSSEStreamSpec{
+		op:             op,
+		model:          model,
+		endpoint:       endpoint,
+		allSecrets:     allSecrets,
+		resetIdle:      resetIdle,
+		isIdleTimedOut: isIdleTimedOut,
+		onAccumulated:  onAccumulated,
+	})
+}
+
+func (c *Client) decodeNonStreamingJSONCompletion(
+	op, model, endpoint string,
+	allSecrets []string,
+	respBody io.Reader,
+	onAccumulated func(string),
+) (string, error) {
+	respBytes, rErr := io.ReadAll(io.LimitReader(respBody, 4<<20))
+	if rErr != nil {
+		msg := safeDetail(rErr.Error(), allSecrets, 400)
+		c.logFailure(op, model, endpoint, msg, allSecrets)
+		return "", fmt.Errorf("translation gateway read failed: %s", msg)
+	}
+	var completion struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBytes, &completion); err != nil {
+		msg := safeDetail("invalid gateway JSON response: "+err.Error(), allSecrets, 400)
+		c.logFailure(op, model, endpoint, msg, allSecrets)
+		return "", errors.New(msg)
+	}
+	if len(completion.Choices) == 0 || strings.TrimSpace(completion.Choices[0].Message.Content) == "" {
+		msg := "translation gateway returned empty completion"
+		c.logFailure(op, model, endpoint, msg, allSecrets)
+		return "", errors.New(msg)
+	}
+	full := completion.Choices[0].Message.Content
+	if onAccumulated != nil {
+		onAccumulated(full)
+	}
+	return full, nil
+}
+
+func (c *Client) consumeChatSSEStream(ctx context.Context, body io.Reader, spec chatSSEStreamSpec) (string, error) {
 	// Parse OpenAI SSE stream (`data: {...}` lines), also handling gateways that omit
 	// Content-Type: application/json and emit a single raw JSON object directly.
-	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 8<<20))
+	scanner := bufio.NewScanner(io.LimitReader(body, 8<<20))
 	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
 
 	var acc strings.Builder
@@ -430,7 +464,7 @@ func (c *Client) chatStreamOnce(ctx context.Context, p chatCallParams) (string, 
 	sawSSE := false
 
 	for scanner.Scan() {
-		resetIdle()
+		spec.resetIdle()
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, ":") {
 			continue
@@ -460,8 +494,8 @@ func (c *Client) chatStreamOnce(ctx context.Context, p chatCallParams) (string, 
 			}
 			if chunk.Error != nil {
 				detail := extractProviderError([]byte(payload))
-				msg := safeDetail(detail, allSecrets, 400)
-				c.logFailure(op, model, endpoint, msg, allSecrets)
+				msg := safeDetail(detail, spec.allSecrets, 400)
+				c.logFailure(spec.op, spec.model, spec.endpoint, msg, spec.allSecrets)
 				return "", errors.New(msg)
 			}
 			if len(chunk.Choices) == 0 {
@@ -473,8 +507,8 @@ func (c *Client) chatStreamOnce(ctx context.Context, p chatCallParams) (string, 
 			}
 			if delta != "" {
 				acc.WriteString(delta)
-				if onAccumulated != nil {
-					onAccumulated(acc.String())
+				if spec.onAccumulated != nil {
+					spec.onAccumulated(acc.String())
 				}
 			}
 			continue
@@ -485,19 +519,16 @@ func (c *Client) chatStreamOnce(ctx context.Context, p chatCallParams) (string, 
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		idleMu.Lock()
-		wasIdle := idleTimedOut
-		idleMu.Unlock()
-		if wasIdle {
+		if spec.isIdleTimedOut() {
 			msg := "translation stream timed out waiting for tokens"
-			c.logFailure(op, model, endpoint, msg, allSecrets)
+			c.logFailure(spec.op, spec.model, spec.endpoint, msg, spec.allSecrets)
 			return "", errors.New(msg)
 		}
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return "", ctx.Err()
 		}
-		msg := safeDetail(err.Error(), allSecrets, 400)
-		c.logFailure(op, model, endpoint, msg, allSecrets)
+		msg := safeDetail(err.Error(), spec.allSecrets, 400)
+		c.logFailure(spec.op, spec.model, spec.endpoint, msg, spec.allSecrets)
 		return "", fmt.Errorf("translation stream failed: %s", msg)
 	}
 	if !sawSSE && rawNonSSE.Len() > 0 {
@@ -511,8 +542,8 @@ func (c *Client) chatStreamOnce(ctx context.Context, p chatCallParams) (string, 
 		if err := json.Unmarshal([]byte(rawNonSSE.String()), &completion); err == nil &&
 			len(completion.Choices) > 0 && strings.TrimSpace(completion.Choices[0].Message.Content) != "" {
 			full := completion.Choices[0].Message.Content
-			if onAccumulated != nil {
-				onAccumulated(full)
+			if spec.onAccumulated != nil {
+				spec.onAccumulated(full)
 			}
 			return full, nil
 		}
@@ -520,7 +551,7 @@ func (c *Client) chatStreamOnce(ctx context.Context, p chatCallParams) (string, 
 	full := acc.String()
 	if strings.TrimSpace(full) == "" {
 		msg := "translation gateway returned empty completion"
-		c.logFailure(op, model, endpoint, msg, allSecrets)
+		c.logFailure(spec.op, spec.model, spec.endpoint, msg, spec.allSecrets)
 		return "", errors.New(msg)
 	}
 	return full, nil

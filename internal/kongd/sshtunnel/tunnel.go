@@ -144,90 +144,13 @@ func Open(ctx context.Context, opts Options) (*Tunnel, error) {
 		helperExe = resolveHelperBinary()
 	}
 
-	shortHash := shortHexHash(opts.Endpoint + "|" + strconv.FormatInt(time.Now().UnixNano(), 10))[:10]
-	tmpBase := "/tmp"
-	if runtime.GOOS == "windows" {
-		tmpBase = os.TempDir()
-	}
-	dir := filepath.Join(tmpBase, "kong-ssh-"+shortHash)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	dir, muxSock, localSock, broker, env, agentSock, err := prepareSSHTunnelWorkEnv(target, opts, helperExe)
+	if err != nil {
 		return nil, err
 	}
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(dir, 0700); err != nil {
-			_ = os.RemoveAll(dir)
-			return nil, err
-		}
-	}
 
-	var broker *sshaskpass.Broker
-	if opts.AskpassHandler != nil {
-		label := strings.TrimSpace(opts.HostLabel)
-		if label == "" {
-			label = target.Destination()
-		}
-		broker, err = sshaskpass.NewBroker(helperExe, opts.AskpassHandler)
-		if err != nil {
-			_ = os.RemoveAll(dir)
-			return nil, err
-		}
-	}
-
-	muxSock := filepath.Join(dir, "m.sock")
-	localSock := filepath.Join(dir, "f.sock")
-
-	agentSock := strings.TrimSpace(opts.SSHAgent)
-	if agentSock == "" {
-		agentSock = target.IdentityAgent
-	}
-	agentSock = sshagent.ExpandPath(agentSock)
-
-	env := os.Environ()
-	if agentSock != "" {
-		env = replaceEnv(env, "SSH_AUTH_SOCK", agentSock)
-	}
-	if broker != nil {
-		label := opts.HostLabel
-		if label == "" {
-			label = target.Destination()
-		}
-		env = broker.Env(env, label)
-	}
-
-	var commonArgs []string
-	if opts.SSHConfigFile != "" {
-		commonArgs = append(commonArgs, "-F", opts.SSHConfigFile)
-	}
-	if target.Port > 0 {
-		commonArgs = append(commonArgs, "-p", strconv.Itoa(target.Port))
-	}
-	if opts.IdentityFile != "" {
-		commonArgs = append(commonArgs, "-i", opts.IdentityFile)
-	}
-	if opts.KnownHostsFile != "" {
-		commonArgs = append(commonArgs, "-o", "UserKnownHostsFile="+opts.KnownHostsFile)
-	}
-	if agentSock != "" {
-		commonArgs = append(commonArgs, "-o", "IdentityAgent="+agentSock)
-	}
-	if broker == nil {
-		commonArgs = append(commonArgs, "-o", "BatchMode=yes")
-	} else {
-		commonArgs = append(commonArgs, "-o", "BatchMode=no")
-	}
 	useControlMaster := runtime.GOOS != "windows"
-	commonArgs = append(commonArgs,
-		"-o", "ServerAliveInterval=15",
-		"-o", "ServerAliveCountMax=3",
-	)
-	if useControlMaster {
-		commonArgs = append(commonArgs,
-			"-o", "ControlPersist=60s",
-			"-o", "StreamLocalBindMask=0177",
-			"-o", "StreamLocalBindUnlink=yes",
-		)
-	}
-
+	commonArgs := buildSSHTunnelCommonArgs(target, opts, agentSock, broker != nil, useControlMaster)
 	t := &Tunnel{
 		target:      target,
 		dir:         dir,
@@ -248,36 +171,131 @@ func Open(ctx context.Context, opts Options) (*Tunnel, error) {
 		remotePathPrefix = extraPath + ":" + remotePathPrefix
 	}
 
-	// Step 1: Establish ControlMaster (`-M -S muxSock`) AND run `kong server start --json` in a single round-trip!
-	muxLog := filepath.Join(dir, "mux.log")
-	remoteCmd := "sh -c " + shellSingleQuote(fmt.Sprintf(`PATH="%s:$PATH"; export PATH; unset KONG_SERVER_SOCK KONG_SERVER; if ! command -v kong >/dev/null 2>&1; then echo "KONG_ERR_MISSING_BINARY" >&2; exit 127; fi; kong server start --json`, remotePathPrefix))
-	masterArgs := append([]string{}, commonArgs...)
-	if useControlMaster {
-		masterArgs = append(masterArgs, "-M", "-S", muxSock, "-E", muxLog, target.Destination(), remoteCmd)
+	if err := t.startControlMasterAndServer(ctx, remotePathPrefix, useControlMaster); err != nil {
+		_ = t.Close()
+		return nil, err
+	}
+	if err := t.attachForwardOrStdio(ctx, opts, remotePathPrefix, useControlMaster); err != nil {
+		_ = t.Close()
+		return nil, err
+	}
+	return t, nil
+}
+
+func prepareSSHTunnelWorkEnv(target Target, opts Options, helperExe string) (dir, muxSock, localSock string, broker *sshaskpass.Broker, env []string, agentSock string, err error) {
+	shortHash := shortHexHash(opts.Endpoint + "|" + strconv.FormatInt(time.Now().UnixNano(), 10))[:10]
+	tmpBase := "/tmp"
+	if runtime.GOOS == "windows" {
+		tmpBase = os.TempDir()
+	}
+	dir = filepath.Join(tmpBase, "kong-ssh-"+shortHash)
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return "", "", "", nil, nil, "", err
+	}
+	if runtime.GOOS != "windows" {
+		if err = os.Chmod(dir, 0700); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", "", "", nil, nil, "", err
+		}
+	}
+
+	if opts.AskpassHandler != nil {
+		broker, err = sshaskpass.NewBroker(helperExe, opts.AskpassHandler)
+		if err != nil {
+			_ = os.RemoveAll(dir)
+			return "", "", "", nil, nil, "", err
+		}
+	}
+
+	muxSock = filepath.Join(dir, "m.sock")
+	localSock = filepath.Join(dir, "f.sock")
+
+	agentSock = strings.TrimSpace(opts.SSHAgent)
+	if agentSock == "" {
+		agentSock = target.IdentityAgent
+	}
+	agentSock = sshagent.ExpandPath(agentSock)
+
+	env = os.Environ()
+	if agentSock != "" {
+		env = replaceEnv(env, "SSH_AUTH_SOCK", agentSock)
+	}
+	if broker != nil {
+		label := opts.HostLabel
+		if label == "" {
+			label = target.Destination()
+		}
+		env = broker.Env(env, label)
+	}
+	return dir, muxSock, localSock, broker, env, agentSock, nil
+}
+
+func buildSSHTunnelCommonArgs(target Target, opts Options, agentSock string, hasBroker, useControlMaster bool) []string {
+	var commonArgs []string
+	if opts.SSHConfigFile != "" {
+		commonArgs = append(commonArgs, "-F", opts.SSHConfigFile)
+	}
+	if target.Port > 0 {
+		commonArgs = append(commonArgs, "-p", strconv.Itoa(target.Port))
+	}
+	if opts.IdentityFile != "" {
+		commonArgs = append(commonArgs, "-i", opts.IdentityFile)
+	}
+	if opts.KnownHostsFile != "" {
+		commonArgs = append(commonArgs, "-o", "UserKnownHostsFile="+opts.KnownHostsFile)
+	}
+	if agentSock != "" {
+		commonArgs = append(commonArgs, "-o", "IdentityAgent="+agentSock)
+	}
+	if !hasBroker {
+		commonArgs = append(commonArgs, "-o", "BatchMode=yes")
 	} else {
-		masterArgs = append(masterArgs, "-E", muxLog, target.Destination(), remoteCmd)
+		commonArgs = append(commonArgs, "-o", "BatchMode=no")
+	}
+	commonArgs = append(commonArgs,
+		"-o", "ServerAliveInterval=15",
+		"-o", "ServerAliveCountMax=3",
+	)
+	if useControlMaster {
+		commonArgs = append(commonArgs,
+			"-o", "ControlPersist=60s",
+			"-o", "StreamLocalBindMask=0177",
+			"-o", "StreamLocalBindUnlink=yes",
+		)
+	}
+	return commonArgs
+}
+
+func (t *Tunnel) startControlMasterAndServer(ctx context.Context, remotePathPrefix string, useControlMaster bool) error {
+	// Step 1: Establish ControlMaster (`-M -S muxSock`) AND run `kong server start --json` in a single round-trip!
+	muxLog := filepath.Join(t.dir, "mux.log")
+	remoteCmd := "sh -c " + shellSingleQuote(fmt.Sprintf(`PATH="%s:$PATH"; export PATH; unset KONG_SERVER_SOCK KONG_SERVER; if ! command -v kong >/dev/null 2>&1; then echo "KONG_ERR_MISSING_BINARY" >&2; exit 127; fi; kong server start --json`, remotePathPrefix))
+	masterArgs := append([]string{}, t.baseSSHArgs...)
+	if useControlMaster {
+		masterArgs = append(masterArgs, "-M", "-S", t.muxSock, "-E", muxLog, t.target.Destination(), remoteCmd)
+	} else {
+		masterArgs = append(masterArgs, "-E", muxLog, t.target.Destination(), remoteCmd)
 	}
 
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, sshBin, masterArgs...)
+	cmd := exec.CommandContext(ctx, t.sshBin, masterArgs...)
 	hideCmdWindow(cmd)
-	cmd.Env = env
+	cmd.Env = t.env
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if runErr := cmd.Run(); runErr != nil {
 		muxLogBytes, _ := os.ReadFile(muxLog)
-		_ = t.Close()
 		errText := strings.TrimSpace(stderr.String() + "\n" + string(muxLogBytes))
 		if strings.Contains(errText, "KONG_ERR_MISSING_BINARY") {
-			return nil, fmt.Errorf("%w (%s)", ErrRemoteKongMissing, target.Destination())
+			return fmt.Errorf("%w (%s)", ErrRemoteKongMissing, t.target.Destination())
 		}
 		if errText != "" {
-			return nil, fmt.Errorf("ssh %s: %s", target.Destination(), errText)
+			return fmt.Errorf("ssh %s: %s", t.target.Destination(), errText)
 		}
-		return nil, fmt.Errorf("ssh %s: %w", target.Destination(), runErr)
+		return fmt.Errorf("ssh %s: %w", t.target.Destination(), runErr)
 	}
 
-	remoteSock := target.RemoteSocket
+	remoteSock := t.target.RemoteSocket
 	var parsedStart remoteStartResult
 	if err := json.Unmarshal(extractLastJSONLine(stdout.Bytes()), &parsedStart); err == nil {
 		if remoteSock == "" {
@@ -286,44 +304,40 @@ func Open(ctx context.Context, opts Options) (*Tunnel, error) {
 		t.remoteHostID = strings.TrimSpace(parsedStart.Status.HostID)
 	}
 	if remoteSock == "" {
-		_ = t.Close()
-		return nil, fmt.Errorf("remote kong server on %s did not report a socket_path (output: %s)", target.Destination(), strings.TrimSpace(stdout.String()))
+		return fmt.Errorf("remote kong server on %s did not report a socket_path (output: %s)", t.target.Destination(), strings.TrimSpace(stdout.String()))
 	}
 	t.remoteSock = remoteSock
+	return nil
+}
 
+func (t *Tunnel) attachForwardOrStdio(ctx context.Context, opts Options, remotePathPrefix string, useControlMaster bool) error {
 	// Step 2: Request local Unix stream forwarding (`-O forward -L localSock:remoteSock`), falling back to `dial-stdio` if disabled!
-	forwardOK := false
 	if useControlMaster && !opts.ForceStdioMode {
-		fwdArgs := append([]string{}, commonArgs...)
+		fwdArgs := append([]string{}, t.baseSSHArgs...)
 		fwdArgs = append(fwdArgs,
-			"-S", muxSock,
+			"-S", t.muxSock,
 			"-O", "forward",
 			"-o", "ExitOnForwardFailure=yes",
-			"-L", localSock+":"+remoteSock,
-			target.Destination(),
+			"-L", t.localSock+":"+t.remoteSock,
+			t.target.Destination(),
 		)
-		fwdCmd := exec.CommandContext(ctx, sshBin, fwdArgs...)
+		fwdCmd := exec.CommandContext(ctx, t.sshBin, fwdArgs...)
 		hideCmdWindow(fwdCmd)
-		fwdCmd.Env = env
+		fwdCmd.Env = t.env
 		if fwdErr := fwdCmd.Run(); fwdErr == nil {
-			if probeForwardedSocket(ctx, localSock) == nil {
-				forwardOK = true
+			if probeForwardedSocket(ctx, t.localSock) == nil {
 				t.mode = "forward"
-			} else {
-				_ = os.Remove(localSock)
+				return nil
 			}
+			_ = os.Remove(t.localSock)
 		}
 	}
 
-	if !forwardOK {
-		if err := t.startStdioBridge(remotePathPrefix); err != nil {
-			_ = t.Close()
-			return nil, err
-		}
-		t.mode = "dial-stdio"
+	if err := t.startStdioBridge(remotePathPrefix); err != nil {
+		return err
 	}
-
-	return t, nil
+	t.mode = "dial-stdio"
+	return nil
 }
 
 // LocalSocketPath returns the local `0600` Unix socket bridged to the remote `kongd` socket.

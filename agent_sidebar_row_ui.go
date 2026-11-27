@@ -63,20 +63,14 @@ func (a *app) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSp
 	priority := sidebarPriority(sess, pendingCount)
 	statusLabel, statusTip := "", ""
 	statusTone := statusColors.completed
-	if !active || priority == sidebarUnreadManual {
-		switch priority {
-		case sidebarUnreadFailure:
-			statusLabel = tx.SidebarUnreadFailure()
-			statusTip = tx.AgentUnreadErrorBadgeTooltip()
-			statusTone = statusColors.failed
-		case sidebarUnreadResult:
-			statusLabel = tx.SidebarUnreadResult()
-			statusTip = tx.AgentUnreadBadgeTooltip()
-		case sidebarUnreadManual:
-			statusLabel = tx.SidebarUnreadManual()
-			statusTip = tx.AgentUnreadManualBadgeTooltip()
-			statusTone = statusColors.unread
-		}
+	switch priority {
+	case sidebarUnreadFailure:
+		statusLabel = tx.SidebarUnreadFailure()
+		statusTip = tx.AgentUnreadErrorBadgeTooltip()
+		statusTone = statusColors.failed
+	case sidebarUnreadResult:
+		statusLabel = tx.SidebarUnreadResult()
+		statusTip = tx.AgentUnreadBadgeTooltip()
 	}
 	proj, hasProj := a.agentFindProject(sess.ProjectID)
 	projLabel := tx.AgentProjectFolder()

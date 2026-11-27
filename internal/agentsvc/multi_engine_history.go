@@ -455,6 +455,16 @@ func (s *Service) revertMultiEngineSession(ctx context.Context, sess Session, pr
 	return s.applyMultiEngineRewind(ctx, sess, proj, allTurns, cutIdx)
 }
 
+type multiEngineRewindState struct {
+	droppedTurnIDs     map[string]bool
+	cutTsMs            int64
+	dropEngineBindings map[string]bool
+	keptTurnsByEngine  map[string]int
+	engineByTurnID     map[string]string
+	engines            []string
+	trimmedACP         bool
+}
+
 func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj Project, allTurns []HydrateTurn, cutIdx int) (HydrateResult, error) {
 	_ = s.interruptAntigravityTurn(ctx, sess)
 	s.closeLiveProviderSession(sess.ID)
@@ -468,210 +478,229 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 
 	keptTurns := allTurns[:cutIdx]
 	droppedTurns := allTurns[cutIdx:]
-	droppedTurnIDs := make(map[string]bool, len(droppedTurns))
-	var cutTsMs int64
+	rw := &multiEngineRewindState{
+		droppedTurnIDs:     make(map[string]bool, len(droppedTurns)),
+		dropEngineBindings: make(map[string]bool),
+		keptTurnsByEngine:  make(map[string]int),
+		engineByTurnID:     make(map[string]string, len(allTurns)),
+		engines:            sess.DistinctProviderEngines(),
+	}
 	for i, t := range droppedTurns {
 		if tid := strings.TrimSpace(t.TurnID); tid != "" {
-			droppedTurnIDs[tid] = true
+			rw.droppedTurnIDs[tid] = true
 		}
 		if i == 0 {
-			cutTsMs = turnChronologicalTimestampMs(t, 0)
+			rw.cutTsMs = turnChronologicalTimestampMs(t, 0)
 		}
 	}
 
-	dropEngineBindings := make(map[string]bool)
-	keptTurnsByEngine := make(map[string]int)
-	engineByTurnID := make(map[string]string, len(allTurns))
-	engines := sess.DistinctProviderEngines()
-	trimmedACP := false
-
-	for _, eng := range engines {
+	for _, eng := range rw.engines {
 		switch {
 		case eng == EngineAntigravity:
-			hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
-			kept := make([]HydrateTurn, 0, len(hist.Turns))
-			droppedAny := false
-			for _, t := range hist.Turns {
-				ts := turnChronologicalTimestampMs(t, 0)
-				if droppedTurnIDs[strings.TrimSpace(t.TurnID)] || (cutTsMs > 0 && ts >= cutTsMs) {
-					droppedAny = true
-					continue
-				}
-				kept = append(kept, t)
-				engineByTurnID[strings.TrimSpace(t.TurnID)] = EngineAntigravity
-			}
-			keptTurnsByEngine[EngineAntigravity] = len(kept)
-			if droppedAny {
-				oldAgyTID := sess.NativeThreadIDForEngine(EngineAntigravity)
-				hist.Turns = kept
-				hist.ThreadID = ""
-				hist.TurnDiff = ""
-				if len(kept) == 0 {
-					hist.TokenUsage = nil
-				}
-				s.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, hist)
-				dropEngineBindings[EngineAntigravity] = true
-				if oldAgyTID != "" {
-					var cancels []context.CancelFunc
-					s.agy.rt.mu.Lock()
-					curClient := s.antigravityClientForThreadLocked(oldAgyTID)
-					delete(s.agy.rt.loadedSessions, oldAgyTID)
-					for _, ref := range s.agy.rt.detachedTools[oldAgyTID] {
-						if ref != nil && ref.tailCancel != nil {
-							cancels = append(cancels, ref.tailCancel)
-						}
-					}
-					delete(s.agy.rt.detachedTools, oldAgyTID)
-					s.agy.rt.mu.Unlock()
-					for _, cancel := range cancels {
-						cancel()
-					}
-					if curClient != nil {
-						closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-						_ = curClient.SessionClose(closeCtx, oldAgyTID)
-						cancel()
-					}
-				}
-			}
-
+			s.rewindAntigravityHistoryForCut(sess, rw)
 		case eng == EngineClaude:
-			hist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
-			kept := make([]HydrateTurn, 0, len(hist.Turns))
-			droppedAny := false
-			for _, t := range hist.Turns {
-				ts := turnChronologicalTimestampMs(t, 0)
-				if droppedTurnIDs[strings.TrimSpace(t.TurnID)] || (cutTsMs > 0 && ts >= cutTsMs) {
-					droppedAny = true
-					continue
-				}
-				kept = append(kept, t)
-				engineByTurnID[strings.TrimSpace(t.TurnID)] = EngineClaude
-			}
-			keptTurnsByEngine[EngineClaude] = len(kept)
-			if droppedAny {
-				hist.Turns = kept
-				hist.TurnDiff = ""
-				if len(kept) == 0 {
-					if strings.TrimSpace(hist.ForkHeadUUID) != "" && sess.NativeThreadIDForEngine(EngineClaude) != "" {
-						hist.ResumeSessionAt = strings.TrimSpace(hist.ForkHeadUUID)
-					} else {
-						hist.ThreadID = ""
-						hist.ResumeSessionAt = ""
-						hist.TokenUsage = nil
-						dropEngineBindings[EngineClaude] = true
-					}
-				} else if claudeTID := sess.NativeThreadIDForEngine(EngineClaude); claudeTID != "" {
-					cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-					if resumeAt := ResolveClaudeResumeSessionAt(cfgDir, claudeTID, len(kept)); resumeAt != "" {
-						hist.ResumeSessionAt = resumeAt
-					} else {
-						hist.ThreadID = ""
-						hist.ResumeSessionAt = ""
-						dropEngineBindings[EngineClaude] = true
-					}
-				}
-				s.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, hist)
-			}
-
+			s.rewindClaudeHistoryForCut(sess, rw)
 		case isNonAntigravityACPEngine(eng):
-			if trimmedACP {
-				continue
-			}
-			trimmedACP = true
-			hist := s.loadLocalHistory(localHistoryNamespaceACP, sess.ID)
-			kept := make([]HydrateTurn, 0, len(hist.Turns))
-			droppedAny := false
-			for _, t := range hist.Turns {
-				ts := turnChronologicalTimestampMs(t, 0)
-				if droppedTurnIDs[strings.TrimSpace(t.TurnID)] || (cutTsMs > 0 && ts >= cutTsMs) {
-					droppedAny = true
-					continue
-				}
-				kept = append(kept, t)
-				engineByTurnID[strings.TrimSpace(t.TurnID)] = eng
-			}
-			keptTurnsByEngine[eng] = len(kept)
-			if droppedAny {
-				hist.Turns = kept
-				hist.ThreadID = ""
-				hist.TurnDiff = ""
-				if len(kept) == 0 {
-					hist.TokenUsage = nil
-				}
-				s.saveLocalHistory(localHistoryNamespaceACP, sess.ID, hist)
-				for _, e2 := range engines {
-					if isNonAntigravityACPEngine(e2) {
-						dropEngineBindings[e2] = true
-					}
-				}
-			}
-
+			s.rewindACPHistoryForCut(sess, eng, rw)
 		case eng == EngineCodex:
-			codexTID := sess.NativeThreadIDForEngine(EngineCodex)
-			if codexTID == "" {
-				continue
-			}
-			codexTurns := s.loadCodexTurnsBestEffort(ctx, sess, proj, false)
-			firstDroppedCodexTurn := ""
-			droppedCodexCount := uint32(0)
-			keptCodex := 0
-			for _, t := range codexTurns {
-				ts := turnChronologicalTimestampMs(t, 0)
-				if droppedTurnIDs[strings.TrimSpace(t.TurnID)] || (cutTsMs > 0 && ts >= cutTsMs) {
-					if firstDroppedCodexTurn == "" {
-						firstDroppedCodexTurn = strings.TrimSpace(t.TurnID)
-					}
-					droppedCodexCount++
-				} else {
-					keptCodex++
-					engineByTurnID[strings.TrimSpace(t.TurnID)] = EngineCodex
-				}
-			}
-			keptTurnsByEngine[EngineCodex] = keptCodex
-			if droppedCodexCount > 0 {
-				revertedNative := false
-				if proc, _, ok := s.currentProc(); ok && proc != nil && proc.Client != nil {
-					rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-					if s.ProtocolProfile().UseThreadRevert && firstDroppedCodexTurn != "" {
-						if revResp, rErr := proc.Client.Thread.Revert(rpcCtx, protocol.ThreadRevertParams{
-							ThreadID:     codexTID,
-							BeforeTurnID: firstDroppedCodexTurn,
-						}); rErr == nil {
-							s.markThreadLoaded(revResp.Thread.ID)
-							revertedNative = true
-						}
-					} else if rbResp, rbErr := proc.Client.Thread.Rollback(rpcCtx, protocol.ThreadRollbackParams{
-						ThreadID: codexTID,
-						NumTurns: droppedCodexCount,
-					}); rbErr == nil {
-						s.markThreadLoaded(rbResp.Thread.ID)
-						revertedNative = true
-					}
-					cancel()
-				}
-				if !revertedNative || int(droppedCodexCount) >= len(codexTurns) {
-					s.unmarkThreadLoaded(codexTID)
-					dropEngineBindings[EngineCodex] = true
-				}
-			}
+			s.rewindCodexHistoryForCut(ctx, sess, proj, rw)
 		}
 	}
 
-	s.prunePersistedSchedulerEvents(sess.ID, droppedTurnIDs, cutTsMs)
+	s.prunePersistedSchedulerEvents(sess.ID, rw.droppedTurnIDs, rw.cutTsMs)
+	return s.commitMultiEngineRewindState(ctx, sess, keptTurns, rw)
+}
 
+func (s *Service) rewindAntigravityHistoryForCut(sess Session, rw *multiEngineRewindState) {
+	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	kept := make([]HydrateTurn, 0, len(hist.Turns))
+	droppedAny := false
+	for _, t := range hist.Turns {
+		ts := turnChronologicalTimestampMs(t, 0)
+		if rw.droppedTurnIDs[strings.TrimSpace(t.TurnID)] || (rw.cutTsMs > 0 && ts >= rw.cutTsMs) {
+			droppedAny = true
+			continue
+		}
+		kept = append(kept, t)
+		rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = EngineAntigravity
+	}
+	rw.keptTurnsByEngine[EngineAntigravity] = len(kept)
+	if !droppedAny {
+		return
+	}
+	oldAgyTID := sess.NativeThreadIDForEngine(EngineAntigravity)
+	hist.Turns = kept
+	hist.ThreadID = ""
+	hist.TurnDiff = ""
+	if len(kept) == 0 {
+		hist.TokenUsage = nil
+	}
+	s.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, hist)
+	rw.dropEngineBindings[EngineAntigravity] = true
+	if oldAgyTID != "" {
+		var cancels []context.CancelFunc
+		s.agy.rt.mu.Lock()
+		curClient := s.antigravityClientForThreadLocked(oldAgyTID)
+		delete(s.agy.rt.loadedSessions, oldAgyTID)
+		for _, ref := range s.agy.rt.detachedTools[oldAgyTID] {
+			if ref != nil && ref.tailCancel != nil {
+				cancels = append(cancels, ref.tailCancel)
+			}
+		}
+		delete(s.agy.rt.detachedTools, oldAgyTID)
+		s.agy.rt.mu.Unlock()
+		for _, cancel := range cancels {
+			cancel()
+		}
+		if curClient != nil {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = curClient.SessionClose(closeCtx, oldAgyTID)
+			cancel()
+		}
+	}
+}
+
+func (s *Service) rewindClaudeHistoryForCut(sess Session, rw *multiEngineRewindState) {
+	hist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
+	kept := make([]HydrateTurn, 0, len(hist.Turns))
+	droppedAny := false
+	for _, t := range hist.Turns {
+		ts := turnChronologicalTimestampMs(t, 0)
+		if rw.droppedTurnIDs[strings.TrimSpace(t.TurnID)] || (rw.cutTsMs > 0 && ts >= rw.cutTsMs) {
+			droppedAny = true
+			continue
+		}
+		kept = append(kept, t)
+		rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = EngineClaude
+	}
+	rw.keptTurnsByEngine[EngineClaude] = len(kept)
+	if !droppedAny {
+		return
+	}
+	hist.Turns = kept
+	hist.TurnDiff = ""
+	if len(kept) == 0 {
+		if strings.TrimSpace(hist.ForkHeadUUID) != "" && sess.NativeThreadIDForEngine(EngineClaude) != "" {
+			hist.ResumeSessionAt = strings.TrimSpace(hist.ForkHeadUUID)
+		} else {
+			hist.ThreadID = ""
+			hist.ResumeSessionAt = ""
+			hist.TokenUsage = nil
+			rw.dropEngineBindings[EngineClaude] = true
+		}
+	} else if claudeTID := sess.NativeThreadIDForEngine(EngineClaude); claudeTID != "" {
+		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
+		if resumeAt := ResolveClaudeResumeSessionAt(cfgDir, claudeTID, len(kept)); resumeAt != "" {
+			hist.ResumeSessionAt = resumeAt
+		} else {
+			hist.ThreadID = ""
+			hist.ResumeSessionAt = ""
+			rw.dropEngineBindings[EngineClaude] = true
+		}
+	}
+	s.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, hist)
+}
+
+func (s *Service) rewindACPHistoryForCut(sess Session, eng string, rw *multiEngineRewindState) {
+	if rw.trimmedACP {
+		return
+	}
+	rw.trimmedACP = true
+	hist := s.loadLocalHistory(localHistoryNamespaceACP, sess.ID)
+	kept := make([]HydrateTurn, 0, len(hist.Turns))
+	droppedAny := false
+	for _, t := range hist.Turns {
+		ts := turnChronologicalTimestampMs(t, 0)
+		if rw.droppedTurnIDs[strings.TrimSpace(t.TurnID)] || (rw.cutTsMs > 0 && ts >= rw.cutTsMs) {
+			droppedAny = true
+			continue
+		}
+		kept = append(kept, t)
+		rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = eng
+	}
+	rw.keptTurnsByEngine[eng] = len(kept)
+	if !droppedAny {
+		return
+	}
+	hist.Turns = kept
+	hist.ThreadID = ""
+	hist.TurnDiff = ""
+	if len(kept) == 0 {
+		hist.TokenUsage = nil
+	}
+	s.saveLocalHistory(localHistoryNamespaceACP, sess.ID, hist)
+	for _, e2 := range rw.engines {
+		if isNonAntigravityACPEngine(e2) {
+			rw.dropEngineBindings[e2] = true
+		}
+	}
+}
+
+func (s *Service) rewindCodexHistoryForCut(ctx context.Context, sess Session, proj Project, rw *multiEngineRewindState) {
+	codexTID := sess.NativeThreadIDForEngine(EngineCodex)
+	if codexTID == "" {
+		return
+	}
+	codexTurns := s.loadCodexTurnsBestEffort(ctx, sess, proj, false)
+	firstDroppedCodexTurn := ""
+	droppedCodexCount := uint32(0)
+	keptCodex := 0
+	for _, t := range codexTurns {
+		ts := turnChronologicalTimestampMs(t, 0)
+		if rw.droppedTurnIDs[strings.TrimSpace(t.TurnID)] || (rw.cutTsMs > 0 && ts >= rw.cutTsMs) {
+			if firstDroppedCodexTurn == "" {
+				firstDroppedCodexTurn = strings.TrimSpace(t.TurnID)
+			}
+			droppedCodexCount++
+		} else {
+			keptCodex++
+			rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = EngineCodex
+		}
+	}
+	rw.keptTurnsByEngine[EngineCodex] = keptCodex
+	if droppedCodexCount == 0 {
+		return
+	}
+	revertedNative := false
+	if proc, _, ok := s.currentProc(); ok && proc != nil && proc.Client != nil {
+		rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		if s.ProtocolProfile().UseThreadRevert && firstDroppedCodexTurn != "" {
+			if revResp, rErr := proc.Client.Thread.Revert(rpcCtx, protocol.ThreadRevertParams{
+				ThreadID:     codexTID,
+				BeforeTurnID: firstDroppedCodexTurn,
+			}); rErr == nil {
+				s.markThreadLoaded(revResp.Thread.ID)
+				revertedNative = true
+			}
+		} else if rbResp, rbErr := proc.Client.Thread.Rollback(rpcCtx, protocol.ThreadRollbackParams{
+			ThreadID: codexTID,
+			NumTurns: droppedCodexCount,
+		}); rbErr == nil {
+			s.markThreadLoaded(rbResp.Thread.ID)
+			revertedNative = true
+		}
+		cancel()
+	}
+	if !revertedNative || int(droppedCodexCount) >= len(codexTurns) {
+		s.unmarkThreadLoaded(codexTID)
+		rw.dropEngineBindings[EngineCodex] = true
+	}
+}
+
+func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess Session, keptTurns []HydrateTurn, rw *multiEngineRewindState) (HydrateResult, error) {
 	// Determine the engine at the new timeline tip after rewind.
 	lastKeptEngine := ""
 	for i := len(keptTurns) - 1; i >= 0; i-- {
-		if eng := engineByTurnID[strings.TrimSpace(keptTurns[i].TurnID)]; eng != "" {
+		if eng := rw.engineByTurnID[strings.TrimSpace(keptTurns[i].TurnID)]; eng != "" {
 			lastKeptEngine = eng
 			break
 		}
 	}
 	nextActiveEngine := sess.EffectiveEngine()
-	if lastKeptEngine != "" && keptTurnsByEngine[nextActiveEngine] == 0 {
+	if lastKeptEngine != "" && rw.keptTurnsByEngine[nextActiveEngine] == 0 {
 		nextActiveEngine = lastKeptEngine
 	}
-	activeEngineDropped := dropEngineBindings[nextActiveEngine]
+	activeEngineDropped := rw.dropEngineBindings[nextActiveEngine]
 	var rewindDigest string
 	if activeEngineDropped && len(keptTurns) > 0 {
 		rewindDigest = BuildPortableHistoryHandoff(
@@ -686,7 +715,7 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 	}
 
 	updated, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *Session) bool {
-		if len(dropEngineBindings) > 0 {
+		if len(rw.dropEngineBindings) > 0 {
 			filtered := make([]ProviderThreadBinding, 0, len(st.ProviderThreads))
 			for _, pt := range st.ProviderThreads {
 				ptEng := EngineForProfile(ExecutionProfile{
@@ -694,8 +723,8 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 					ProviderInstanceID: pt.ProviderInstanceID,
 					ServerID:           pt.ServerID,
 				})
-				if dropEngineBindings[ptEng] {
-					if keptTurnsByEngine[ptEng] > 0 {
+				if rw.dropEngineBindings[ptEng] {
+					if rw.keptTurnsByEngine[ptEng] > 0 {
 						// Keep an unbound provenance marker so hydrateMultiEngineSession still
 						// merges this engine's retained turns while next turn opens a fresh thread.
 						pt.NativeThreadID = ""

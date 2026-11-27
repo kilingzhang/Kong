@@ -50,11 +50,9 @@ func (a *app) agentStopTaskConfirming(c *ui.Context, confirmKey string) bool {
 
 // renderAgentStopTaskButton renders the inline Stop pill with a two-step
 // confirmation step before invoking onConfirm.
-func (a *app) renderAgentStopTaskButton(
-	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
-	keyPrefix, confirmKey, hint string,
-	padX, marginLeft float32, disableMotion bool, onConfirm func(),
-) {
+func (a *app) renderAgentStopTaskButton(c *ui.Context, opts agentStopTaskButtonOpts) {
+	p, tones, tx, keyPrefix, confirmKey, hint, padX, marginLeft, disableMotion, onConfirm :=
+		opts.p, opts.tones, opts.tx, opts.keyPrefix, opts.confirmKey, opts.hint, opts.padX, opts.marginLeft, opts.disableMotion, opts.onConfirm
 	btnH := float32(20)
 	btnR := float32(6)
 	fontSize := float32(10.5)
@@ -185,9 +183,9 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 			if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
 				sessID = blk.SessionID
 			}
-			a.renderAgentItemPullStatus(c, t, p, tones, tx, sessID, sv, item, "assistant-pull-"+itemKey)
+			a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sessID, sv: sv, item: item, key: "assistant-pull-" + itemKey})
 		}
-		a.renderAssistantTranslationOverlay(c, t, p, tones, tx, pv, blockID, sv, item, mdOpts)
+		a.renderAssistantTranslationOverlay(c, assistantTranslationOverlayArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, item: item, mdOpts: mdOpts})
 
 		// Only the terminal assistant message of a turn owns the footer. When
 		// one turn includes several final answers, repeating Copy/Fork/Ended
@@ -283,7 +281,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 						})
 					}
 				}
-				a.renderHoverTranslateActionButton(c, tones, p, tx, sessID, engine, sv, item, disableMotion)
+				a.renderHoverTranslateActionButton(c, hoverTranslateBtnArgs{tones: tones, p: p, tx: tx, sessID: sessID, engine: engine, sv: sv, item: item, disableMotion: disableMotion})
 			})
 
 			if endMs := agentTurnEndMsFor(sv, item); endMs > 0 {
@@ -328,7 +326,9 @@ func agentTurnCanFork(sv *agentSessionView, item *agentRenderItem) bool {
 	return activeTurnID == "" || turnID != activeTurnID
 }
 
-func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, pv *agentPaneView, sess agentsvc.Session, paneW float32) {
+func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
+	t, p, tones, tx, blk, pv, sess, paneW :=
+		args.t, args.p, args.tones, args.tx, args.blk, args.pv, args.sess, args.paneW
 	if sess.IsProviderNativeSubagent() {
 		a.renderAgentProviderSubagentBar(c, p, tones, tx, blk, sess, paneW)
 		return
@@ -370,7 +370,7 @@ func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones
 	padBot := float32(12)
 	if a.viewport.DockedComposer {
 		padTop = 6
-		padBot = 8
+		padBot = 12
 		if a.viewport.IsCompact() {
 			sidePad = 12
 		}

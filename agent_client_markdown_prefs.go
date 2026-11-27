@@ -12,7 +12,8 @@ import (
 	"time"
 )
 
-func (a *app) configureAgentMarkdownLinks(opts *markdown.Options, pv *agentPaneView, c *ui.Context, blockID, serverID, projectRoot string, remoteFS bool, tx locales.Messages) {
+func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options, args agentMarkdownLinkArgs) {
+	pv, blockID, serverID, projectRoot, remoteFS, tx := args.pv, args.blockID, args.serverID, args.projectRoot, args.remoteFS, args.tx
 	services := c.Services()
 	dark := c.Theme().Dark
 	p := a.themePalette(dark, uiColors(dark))
@@ -314,14 +315,17 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 			},
 		}
 	}
-	a.configureAgentMarkdownLinks(opts, pv, c, blockID, serverID, projectRoot, remoteFS, tx)
+	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
+		pv: pv, blockID: blockID, serverID: serverID, projectRoot: projectRoot, remoteFS: remoteFS, tx: tx,
+	})
 	if cachedKey != nil {
 		*cachedKey = key
 	}
 	return opts
 }
 
-func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, pv *agentPaneView, blockID, projectRoot string, tx locales.Messages) *markdown.Options {
+func (a *app) agentTraceMarkdownOptions(c *ui.Context, args agentMarkdownOptsArgs) *markdown.Options {
+	t, p, tones, pv, blockID, projectRoot, tx := args.t, args.p, args.tones, args.pv, args.blockID, args.projectRoot, args.tx
 	serverID := normalizeServerID(a.blockWorkspaceServerIDByID(blockID))
 	remoteFS := a.usesGatewayFS(serverID)
 	compactViewport := a.viewport.IsCompact()
@@ -390,7 +394,9 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette,
 		QuoteText:           tones.Secondary,
 	}
 	applyMarkdownTableTheme(opts.Theme, t.Dark, p.Text, tones.CardBorder, compactViewport, false)
-	a.configureAgentMarkdownLinks(opts, pv, c, blockID, serverID, projectRoot, remoteFS, tx)
+	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
+		pv: pv, blockID: blockID, serverID: serverID, projectRoot: projectRoot, remoteFS: remoteFS, tx: tx,
+	})
 	a.configureMarkdownCodeBlock(opts, blockID)
 	if cachedKey != nil {
 		*cachedKey = key
@@ -398,7 +404,8 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette,
 	return opts
 }
 
-func (a *app) agentCardMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, ct agentCardPalette, pv *agentPaneView, blockID, projectRoot string, tx locales.Messages) *markdown.Options {
+func (a *app) agentCardMarkdownOptions(c *ui.Context, args agentMarkdownOptsArgs) *markdown.Options {
+	t, p, tones, ct, pv, blockID, projectRoot, tx := args.t, args.p, args.tones, args.ct, args.pv, args.blockID, args.projectRoot, args.tx
 	serverID := normalizeServerID(a.blockWorkspaceServerIDByID(blockID))
 	remoteFS := a.usesGatewayFS(serverID)
 	compactViewport := a.viewport.IsCompact()
@@ -489,7 +496,9 @@ func (a *app) agentCardMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, 
 		opts.Theme.TableCellPadding = [2]float32{0.56, 0.38}
 		opts.Theme.TableMaxColumn = 13.5
 	}
-	a.configureAgentMarkdownLinks(opts, pv, c, blockID, serverID, projectRoot, remoteFS, tx)
+	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
+		pv: pv, blockID: blockID, serverID: serverID, projectRoot: projectRoot, remoteFS: remoteFS, tx: tx,
+	})
 	a.configureMarkdownCodeBlock(opts, blockID)
 	if cachedKey != nil {
 		*cachedKey = key

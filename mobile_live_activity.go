@@ -664,7 +664,7 @@ func (a *app) computeMobileLiveActivitySnapshot(now time.Time) liveactivity.Snap
 		}
 
 		isRunning := sess.Status == "running" || (sv != nil && sv.status == "running") || sess.HasActiveWork()
-		isFailed := !isRunning && sess.SettledAt == nil && sess.HasUnread && !sess.IsManuallyUnread() && (sess.Status == "error" || (sv != nil && sv.status == "error"))
+		isFailed := !isRunning && sess.SettledAt == nil && sess.HasUnread && (sess.Status == "error" || (sv != nil && sv.status == "error"))
 
 		if isRunning {
 			activeCount++

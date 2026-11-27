@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"runtime"
 	"strings"
@@ -35,7 +36,9 @@ func (c *Client) DialNodeTerminalStream(ctx context.Context, nodeID, terminalID 
 		path = "/api/mesh/node/" + url.PathEscape(nodeID) + path
 	}
 	dialOpts := c.buildWSDialOptions(TerminalDataSubprotocol)
-	ws, err := dialWebSocketWithOptions(ctx, c.dialTransport, path, dialOpts)
+	ws, err := dialWebSocketWithOptions(ctx, func(dCtx context.Context) (net.Conn, error) {
+		return c.dialTransportWithPriority(dCtx, irohStreamPriorityInteractive)
+	}, path, dialOpts)
 	if err != nil {
 		return nil, err
 	}

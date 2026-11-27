@@ -18,6 +18,145 @@ import (
 	"unicode/utf8"
 )
 
+func (a *app) attachRemoteFilePreviewGit(serverID, path string, modTime time.Time, res fileLoadResult) fileLoadResult {
+	if !modTime.IsZero() {
+		res.git = a.loadGitFileInfoForServer(serverID, path, modTime)
+	}
+	return res
+}
+
+func (a *app) loadRemoteMediaPreviewData(parentCtx context.Context, serverID, path string, st kongd.FSStatOutput, modTime time.Time) (fileLoadResult, bool) {
+	if isVideoPreviewExt(path) {
+		if a.winLifecycle.runtimeReady {
+			if streamURL := a.remoteMediaStreamURL(serverID, path); streamURL != "" {
+				return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+					kind: fileKindVideo, size: st.Size, modTime: modTime, localMediaPath: streamURL,
+				}), true
+			}
+		}
+		if st.Size > filePreviewMaxRemoteVideoSize {
+			return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+		}
+		localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemoteVideoSize, ".mp4")
+		if dlErr != nil {
+			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}, true
+		}
+		return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+			kind: fileKindVideo, size: st.Size, modTime: modTime, localMediaPath: localPath,
+		}), true
+	}
+
+	if isAudioPreviewExt(path) {
+		if a.canOpenInLocalHostShell(serverID) && fileExistsOnDisk(path) {
+			return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+				kind: fileKindAudio, size: st.Size, modTime: modTime,
+			}), true
+		}
+		if st.Size > filePreviewMaxRemoteAudioSize {
+			return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+		}
+		localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemoteAudioSize, ".wav")
+		if dlErr != nil {
+			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}, true
+		}
+		key := qualifyServerEntityID(normalizeServerID(serverID), path)
+		a.agent.statCaches.remoteAudioMu.Lock()
+		if a.agent.statCaches.remoteAudioCache == nil {
+			a.agent.statCaches.remoteAudioCache = make(map[string]string)
+		}
+		a.agent.statCaches.remoteAudioCache[key] = localPath
+		a.agent.statCaches.remoteAudioMu.Unlock()
+		return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+			kind: fileKindAudio, size: st.Size, modTime: modTime, localMediaPath: localPath,
+		}), true
+	}
+
+	if isPDFPreviewExt(path) || st.Kind == "pdf" {
+		if st.Size > filePreviewMaxRemotePDFSize {
+			return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+		}
+		localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemotePDFSize, ".pdf")
+		if dlErr != nil {
+			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}, true
+		}
+		return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+			kind: fileKindPDF, size: st.Size, modTime: modTime, localMediaPath: localPath,
+		}), true
+	}
+
+	if previewfmt.IsSQLitePath(path) || st.Kind == "sqlite" {
+		if platformDesktop && st.Size <= filePreviewMaxRemoteSQLiteSize {
+			localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemoteSQLiteSize, ".sqlite")
+			if dlErr != nil {
+				return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}, true
+			}
+			return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+				kind: fileKindSQLite, size: st.Size, modTime: modTime,
+				localMediaPath: localPath, sqlite: loadSQLitePreview(parentCtx, localPath),
+			}), true
+		}
+		return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+	}
+
+	if isImageFileExt(path) || st.Kind == "image" {
+		if st.Size > filePreviewMaxImageSize {
+			return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+		}
+		data, rErr := a.readNodeFileBytesFast(parentCtx, serverID, path, st.Size, filePreviewMaxImageSize)
+		if rErr != nil {
+			return fileLoadResult{kind: fileKindError, errText: rErr.Error()}, true
+		}
+		var src ui.ImageSource
+		var err error
+		if strings.EqualFold(filepath.Ext(path), ".svg") {
+			src, err = ui.ParseSVG(data)
+		} else {
+			src, err = ui.DecodeBitmap(data)
+		}
+		if err != nil || src == nil {
+			return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+		}
+		w, h := ui.ImageSize(src)
+		return a.attachRemoteFilePreviewGit(serverID, path, modTime, fileLoadResult{
+			kind: fileKindImage, size: st.Size, modTime: modTime, imgSrc: src,
+			imgGIF: imagePreviewGIFData(data), imgW: int(w + 0.5), imgH: int(h + 0.5),
+			imgHash: sha256.Sum256(data), hasImgHash: true,
+		}), true
+	}
+	return fileLoadResult{}, false
+}
+
+func (a *app) loadRemotePlistPreviewData(parentCtx context.Context, serverID, path string, st kongd.FSStatOutput, modTime time.Time) (fileLoadResult, bool) {
+	if !(previewfmt.IsPlistPath(path) && st.Size <= filePreviewMaxBytes && platformDesktop) {
+		return fileLoadResult{}, false
+	}
+	localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxBytes, ".plist")
+	if dlErr != nil {
+		return fileLoadResult{}, false
+	}
+	data := loadPlistPreview(localPath)
+	text := ""
+	if raw, rErr := os.ReadFile(localPath); rErr == nil {
+		sample := raw
+		if len(sample) > 8192 {
+			sample = sample[:8192]
+		}
+		if bytes.IndexByte(sample, 0) < 0 && utf8.Valid(raw) {
+			text = string(raw)
+		} else if data != nil {
+			text = data.Raw
+		}
+	}
+	res := fileLoadResult{
+		kind: fileKindConfig, size: st.Size, modTime: modTime,
+		localMediaPath: localPath, text: text, config: data,
+	}
+	if res.text != "" {
+		res.tokens = estimateTextTokens(res.text)
+	}
+	return a.attachRemoteFilePreviewGit(serverID, path, modTime, res), true
+}
+
 func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, path string, targetLine int) fileLoadResult {
 	if parentCtx == nil {
 		parentCtx = context.Background()
@@ -45,166 +184,11 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 	if st.IsDir || st.Kind == "directory" {
 		return fileLoadResult{kind: fileKindDirectory, size: st.Size, modTime: modTime}
 	}
-
-	attachGit := func(res fileLoadResult) fileLoadResult {
-		if !modTime.IsZero() {
-			res.git = a.loadGitFileInfoForServer(serverID, path, modTime)
-		}
+	if res, ok := a.loadRemoteMediaPreviewData(parentCtx, serverID, path, st, modTime); ok {
 		return res
 	}
-
-	if isVideoPreviewExt(path) {
-		// On live runtime, stream remote videos directly over our loopback HTTP Range
-		// proxy so AVPlayer starts immediately and seeks smoothly on weak links without
-		// blocking to download the entire video file first.
-		if a.winLifecycle.runtimeReady {
-			if streamURL := a.remoteMediaStreamURL(serverID, path); streamURL != "" {
-				return attachGit(fileLoadResult{
-					kind:           fileKindVideo,
-					size:           st.Size,
-					modTime:        modTime,
-					localMediaPath: streamURL,
-				})
-			}
-		}
-		if st.Size > filePreviewMaxRemoteVideoSize {
-			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
-		}
-		localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemoteVideoSize, ".mp4")
-		if dlErr != nil {
-			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}
-		}
-		return attachGit(fileLoadResult{
-			kind:           fileKindVideo,
-			size:           st.Size,
-			modTime:        modTime,
-			localMediaPath: localPath,
-		})
-	}
-
-	if isAudioPreviewExt(path) {
-		if a.canOpenInLocalHostShell(serverID) && fileExistsOnDisk(path) {
-			return attachGit(fileLoadResult{
-				kind:    fileKindAudio,
-				size:    st.Size,
-				modTime: modTime,
-			})
-		}
-		if st.Size > filePreviewMaxRemoteAudioSize {
-			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
-		}
-		localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemoteAudioSize, ".wav")
-		if dlErr != nil {
-			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}
-		}
-		key := qualifyServerEntityID(normalizeServerID(serverID), path)
-		a.agent.statCaches.remoteAudioMu.Lock()
-		if a.agent.statCaches.remoteAudioCache == nil {
-			a.agent.statCaches.remoteAudioCache = make(map[string]string)
-		}
-		a.agent.statCaches.remoteAudioCache[key] = localPath
-		a.agent.statCaches.remoteAudioMu.Unlock()
-		return attachGit(fileLoadResult{
-			kind:           fileKindAudio,
-			size:           st.Size,
-			modTime:        modTime,
-			localMediaPath: localPath,
-		})
-	}
-
-	if isPDFPreviewExt(path) || st.Kind == "pdf" {
-		if st.Size > filePreviewMaxRemotePDFSize {
-			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
-		}
-		localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemotePDFSize, ".pdf")
-		if dlErr != nil {
-			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}
-		}
-		return attachGit(fileLoadResult{
-			kind:           fileKindPDF,
-			size:           st.Size,
-			modTime:        modTime,
-			localMediaPath: localPath,
-		})
-	}
-
-	if previewfmt.IsSQLitePath(path) || st.Kind == "sqlite" {
-		if platformDesktop && st.Size <= filePreviewMaxRemoteSQLiteSize {
-			localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemoteSQLiteSize, ".sqlite")
-			if dlErr != nil {
-				return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}
-			}
-			return attachGit(fileLoadResult{
-				kind:           fileKindSQLite,
-				size:           st.Size,
-				modTime:        modTime,
-				localMediaPath: localPath,
-				sqlite:         loadSQLitePreview(parentCtx, localPath),
-			})
-		}
-		return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
-	}
-
-	if isImageFileExt(path) || st.Kind == "image" {
-		if st.Size > filePreviewMaxImageSize {
-			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
-		}
-		data, rErr := a.readNodeFileBytesFast(parentCtx, serverID, path, st.Size, filePreviewMaxImageSize)
-		if rErr != nil {
-			return fileLoadResult{kind: fileKindError, errText: rErr.Error()}
-		}
-		var src ui.ImageSource
-		if strings.EqualFold(filepath.Ext(path), ".svg") {
-			src, err = ui.ParseSVG(data)
-		} else {
-			src, err = ui.DecodeBitmap(data)
-		}
-		if err != nil || src == nil {
-			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
-		}
-		w, h := ui.ImageSize(src)
-		return attachGit(fileLoadResult{
-			kind:       fileKindImage,
-			size:       st.Size,
-			modTime:    modTime,
-			imgSrc:     src,
-			imgGIF:     imagePreviewGIFData(data),
-			imgW:       int(w + 0.5),
-			imgH:       int(h + 0.5),
-			imgHash:    sha256.Sum256(data),
-			hasImgHash: true,
-		})
-	}
-
-	if previewfmt.IsPlistPath(path) && st.Size <= filePreviewMaxBytes && platformDesktop {
-		localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxBytes, ".plist")
-		if dlErr == nil {
-			data := loadPlistPreview(localPath)
-			text := ""
-			if raw, rErr := os.ReadFile(localPath); rErr == nil {
-				sample := raw
-				if len(sample) > 8192 {
-					sample = sample[:8192]
-				}
-				if bytes.IndexByte(sample, 0) < 0 && utf8.Valid(raw) {
-					text = string(raw)
-				} else if data != nil {
-					text = data.Raw
-				}
-			}
-			res := fileLoadResult{
-				kind:           fileKindConfig,
-				size:           st.Size,
-				modTime:        modTime,
-				localMediaPath: localPath,
-				text:           text,
-				config:         data,
-			}
-			if res.text != "" {
-				res.tokens = estimateTextTokens(res.text)
-			}
-			return attachGit(res)
-		}
+	if res, ok := a.loadRemotePlistPreviewData(parentCtx, serverID, path, st, modTime); ok {
+		return res
 	}
 
 	limit := int64(filePreviewMaxBytes)
@@ -222,7 +206,7 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 	if res.text != "" {
 		res.tokens = estimateTextTokens(res.text)
 	}
-	return attachGit(res)
+	return a.attachRemoteFilePreviewGit(serverID, path, modTime, res)
 }
 
 func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {

@@ -130,6 +130,8 @@ func (a *app) prepareThreadDetailsCardLayout(args threadDetailsCardArgs) threadD
 		pv.tdLayout.tdActiveScroll.Y = 0
 		pv.tdLayout.tdPrevScroll.Y = 0
 		pv.tdLayout.tdSideChatsScroll.Y = 0
+		pv.tdLayout.tdWorkflowExpanded = nil
+		pv.tdLayout.tdWorkflowPhaseOpen = nil
 	}
 
 	rawRunContext := a.isThreadDetailsItemVisible("runContext")

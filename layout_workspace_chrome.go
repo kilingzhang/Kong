@@ -395,7 +395,7 @@ func (a *app) workspaceLayoutView(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 				minimized = append(minimized, fl)
 				continue
 			}
-			a.renderFloatingLayer(c, t, p, m, wl, win, fl, 20+z)
+			a.renderFloatingLayer(c, floatingLayerRenderArgs{t: t, p: p, m: m, wl: wl, win: win, fl: fl, z: 20 + z})
 		}
 		a.renderMinimizedFloatDock(c, tx, p, wl, minimized)
 	})
@@ -467,7 +467,8 @@ func (a *app) renderSplitNode(c *ui.Context, spec leafPaneRenderSpec, node *Spli
 	})
 }
 
-func (a *app) renderFloatingLayer(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, wl *workspaceLayout, win *WorkspaceWindow, fl *WindowLayer, z int) {
+func (a *app) renderFloatingLayer(c *ui.Context, args floatingLayerRenderArgs) {
+	t, p, m, wl, win, fl, z := args.t, args.p, args.m, args.wl, args.win, args.fl, args.z
 	tx := a.tx(c)
 	canvas := win.canvasHandle.Bounds(c)
 

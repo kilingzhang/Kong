@@ -130,7 +130,8 @@ func ProjectSessionForWire(sess Session) Session {
 
 	if sess.ProviderSubagent != nil {
 		sm := sess.ProviderSubagent.Clone()
-		if IsSubagentSettledStatus(sm.Status) {
+		settled := IsSubagentSettledStatus(sm.Status)
+		if settled {
 			// Settled subagents' full prompt/result live in the parent turn item
 			// and child session history; omitting Prompt and keeping a 120-rune
 			// Result preview avoids bloating IndexSnapshot across hundreds of
@@ -140,6 +141,9 @@ func ProjectSessionForWire(sess Session) Session {
 		} else {
 			sm.Prompt = CleanSubagentResultPreview(sm.Prompt, wireSubagentPromptMaxRunes)
 			sm.Result = CleanSubagentResultPreview(sm.Result, wireSubagentResultMaxRunes)
+		}
+		if sm.Workflow != nil {
+			sm.Workflow = sm.Workflow.ProjectForWire(settled)
 		}
 		out.ProviderSubagent = sm
 	}

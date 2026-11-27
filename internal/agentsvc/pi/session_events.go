@@ -452,56 +452,7 @@ func (s *Session) handleRPCEvent(raw json.RawMessage) {
 		}
 
 	case "tool_execution_start":
-		var ev struct {
-			ToolCallID string          `json:"toolCallId"`
-			ToolName   string          `json:"toolName"`
-			Args       json.RawMessage `json:"args"`
-		}
-		if json.Unmarshal(raw, &ev) != nil || strings.TrimSpace(ev.ToolCallID) == "" {
-			return
-		}
-		// Flush any open thought/assistant block before starting the tool card to preserve chronological order.
-		s.flushOpenStreamItem(nativeID, turnID)
-
-		callID := strings.TrimSpace(ev.ToolCallID)
-		toolName := strings.TrimSpace(ev.ToolName)
-		itemKind, stepKind := piToolClassification(toolName)
-		cmd := extractPiToolCommand(ev.Args)
-		if stepKind == agentsvc.StepKindCommand && cmd == "" {
-			cmd = toolName
-		}
-		nowMs := time.Now().UnixMilli()
-		meta := inFlightPiTool{
-			ItemKind:    itemKind,
-			StepKind:    stepKind,
-			ToolName:    toolName,
-			Command:     cmd,
-			Cwd:         s.cwd,
-			StartedAtMs: nowMs,
-		}
-		s.mu.Lock()
-		if s.inFlightTools == nil {
-			s.inFlightTools = make(map[string]inFlightPiTool)
-		}
-		s.inFlightTools[callID] = meta
-		s.mu.Unlock()
-
-		s.emitEvent(agentsvc.SessionEvent{
-			Type:      "item_started",
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    turnID,
-			ItemID:    callID,
-			Item: &agentsvc.TurnItem{
-				ID:          callID,
-				Kind:        meta.ItemKind,
-				ToolName:    meta.ToolName,
-				Command:     meta.Command,
-				Cwd:         meta.Cwd,
-				Status:      "running",
-				StartedAtMs: nowMs,
-			},
-		})
+		s.handlePiToolExecutionStart(raw, nativeID, turnID)
 
 	case "tool_execution_update":
 		var ev struct {
@@ -525,82 +476,7 @@ func (s *Session) handleRPCEvent(raw json.RawMessage) {
 		})
 
 	case "tool_execution_end":
-		var ev struct {
-			ToolCallID string          `json:"toolCallId"`
-			ToolName   string          `json:"toolName"`
-			Result     json.RawMessage `json:"result"`
-			IsError    bool            `json:"isError"`
-		}
-		if json.Unmarshal(raw, &ev) != nil || strings.TrimSpace(ev.ToolCallID) == "" {
-			return
-		}
-		callID := strings.TrimSpace(ev.ToolCallID)
-		s.mu.Lock()
-		meta, hasMeta := s.inFlightTools[callID]
-		delete(s.inFlightTools, callID)
-		s.mu.Unlock()
-		if !hasMeta {
-			ik, sk := piToolClassification(ev.ToolName)
-			meta = inFlightPiTool{
-				ItemKind:    ik,
-				StepKind:    sk,
-				ToolName:    strings.TrimSpace(ev.ToolName),
-				Cwd:         s.cwd,
-				StartedAtMs: time.Now().UnixMilli(),
-			}
-		}
-
-		nowMs := time.Now().UnixMilli()
-		durMs := max(int64(0), nowMs-meta.StartedAtMs)
-		output := extractPiToolOutput(ev.Result)
-		status := "completed"
-		var exitCode *int32
-		var stderrTail string
-		if meta.StepKind == agentsvc.StepKindCommand {
-			code := int32(0)
-			if ev.IsError {
-				code = 1
-			}
-			exitCode = &code
-		}
-		if ev.IsError {
-			status = "failed"
-			stderrTail = agentsvc.CapUTF8BytesTail(output, agentsvc.MaxHandoffCommandTailBytes)
-		}
-
-		s.emitEvent(agentsvc.SessionEvent{
-			Type:      "item_completed",
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    turnID,
-			ItemID:    callID,
-			Item: &agentsvc.TurnItem{
-				ID:            callID,
-				Kind:          meta.ItemKind,
-				ToolName:      meta.ToolName,
-				Command:       meta.Command,
-				Cwd:           meta.Cwd,
-				Output:        output,
-				ExitCode:      exitCode,
-				Status:        status,
-				StartedAtMs:   meta.StartedAtMs,
-				CompletedAtMs: nowMs,
-				DurationMs:    durMs,
-			},
-		})
-		s.emitStep(agentsvc.StepEvent{
-			TurnID:      turnID,
-			ItemID:      callID,
-			Kind:        meta.StepKind,
-			ToolName:    meta.ToolName,
-			Command:     meta.Command,
-			Cwd:         meta.Cwd,
-			ExitCode:    exitCode,
-			StderrTail:  stderrTail,
-			Output:      output,
-			StartedAtMs: meta.StartedAtMs,
-			DurationMs:  durMs,
-		})
+		s.handlePiToolExecutionEnd(raw, nativeID, turnID)
 
 	case "agent_end":
 		var ev struct {
@@ -622,6 +498,138 @@ func (s *Session) handleRPCEvent(raw json.RawMessage) {
 		}
 		s.finishActiveTurn(status, turnErr)
 	}
+}
+
+func (s *Session) handlePiToolExecutionStart(raw json.RawMessage, nativeID, turnID string) {
+	var ev struct {
+		ToolCallID string          `json:"toolCallId"`
+		ToolName   string          `json:"toolName"`
+		Args       json.RawMessage `json:"args"`
+	}
+	if json.Unmarshal(raw, &ev) != nil || strings.TrimSpace(ev.ToolCallID) == "" {
+		return
+	}
+	// Flush any open thought/assistant block before starting the tool card to preserve chronological order.
+	s.flushOpenStreamItem(nativeID, turnID)
+
+	callID := strings.TrimSpace(ev.ToolCallID)
+	toolName := strings.TrimSpace(ev.ToolName)
+	itemKind, stepKind := piToolClassification(toolName)
+	cmd := extractPiToolCommand(ev.Args)
+	if stepKind == agentsvc.StepKindCommand && cmd == "" {
+		cmd = toolName
+	}
+	nowMs := time.Now().UnixMilli()
+	meta := inFlightPiTool{
+		ItemKind:    itemKind,
+		StepKind:    stepKind,
+		ToolName:    toolName,
+		Command:     cmd,
+		Cwd:         s.cwd,
+		StartedAtMs: nowMs,
+	}
+	s.mu.Lock()
+	if s.inFlightTools == nil {
+		s.inFlightTools = make(map[string]inFlightPiTool)
+	}
+	s.inFlightTools[callID] = meta
+	s.mu.Unlock()
+
+	s.emitEvent(agentsvc.SessionEvent{
+		Type:      "item_started",
+		SessionID: s.sessionID,
+		ThreadID:  nativeID,
+		TurnID:    turnID,
+		ItemID:    callID,
+		Item: &agentsvc.TurnItem{
+			ID:          callID,
+			Kind:        meta.ItemKind,
+			ToolName:    meta.ToolName,
+			Command:     meta.Command,
+			Cwd:         meta.Cwd,
+			Status:      "running",
+			StartedAtMs: nowMs,
+		},
+	})
+}
+
+func (s *Session) handlePiToolExecutionEnd(raw json.RawMessage, nativeID, turnID string) {
+	var ev struct {
+		ToolCallID string          `json:"toolCallId"`
+		ToolName   string          `json:"toolName"`
+		Result     json.RawMessage `json:"result"`
+		IsError    bool            `json:"isError"`
+	}
+	if json.Unmarshal(raw, &ev) != nil || strings.TrimSpace(ev.ToolCallID) == "" {
+		return
+	}
+	callID := strings.TrimSpace(ev.ToolCallID)
+	s.mu.Lock()
+	meta, hasMeta := s.inFlightTools[callID]
+	delete(s.inFlightTools, callID)
+	s.mu.Unlock()
+	if !hasMeta {
+		ik, sk := piToolClassification(ev.ToolName)
+		meta = inFlightPiTool{
+			ItemKind:    ik,
+			StepKind:    sk,
+			ToolName:    strings.TrimSpace(ev.ToolName),
+			Cwd:         s.cwd,
+			StartedAtMs: time.Now().UnixMilli(),
+		}
+	}
+
+	nowMs := time.Now().UnixMilli()
+	durMs := max(int64(0), nowMs-meta.StartedAtMs)
+	output := extractPiToolOutput(ev.Result)
+	status := "completed"
+	var exitCode *int32
+	var stderrTail string
+	if meta.StepKind == agentsvc.StepKindCommand {
+		code := int32(0)
+		if ev.IsError {
+			code = 1
+		}
+		exitCode = &code
+	}
+	if ev.IsError {
+		status = "failed"
+		stderrTail = agentsvc.CapUTF8BytesTail(output, agentsvc.MaxHandoffCommandTailBytes)
+	}
+
+	s.emitEvent(agentsvc.SessionEvent{
+		Type:      "item_completed",
+		SessionID: s.sessionID,
+		ThreadID:  nativeID,
+		TurnID:    turnID,
+		ItemID:    callID,
+		Item: &agentsvc.TurnItem{
+			ID:            callID,
+			Kind:          meta.ItemKind,
+			ToolName:      meta.ToolName,
+			Command:       meta.Command,
+			Cwd:           meta.Cwd,
+			Output:        output,
+			ExitCode:      exitCode,
+			Status:        status,
+			StartedAtMs:   meta.StartedAtMs,
+			CompletedAtMs: nowMs,
+			DurationMs:    durMs,
+		},
+	})
+	s.emitStep(agentsvc.StepEvent{
+		TurnID:      turnID,
+		ItemID:      callID,
+		Kind:        meta.StepKind,
+		ToolName:    meta.ToolName,
+		Command:     meta.Command,
+		Cwd:         meta.Cwd,
+		ExitCode:    exitCode,
+		StderrTail:  stderrTail,
+		Output:      output,
+		StartedAtMs: meta.StartedAtMs,
+		DurationMs:  durMs,
+	})
 }
 
 func (s *Session) handleExtensionUIRequest(raw json.RawMessage, turnID string) {

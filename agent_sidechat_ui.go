@@ -12,11 +12,8 @@ import (
 
 // renderCodexSideChatHeader renders a side chat pane's badge, title, parent
 // link, and actions inside renderLeafBlock's shared header row.
-func (a *app) renderAgentSideChatHeader(
-	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
-	wl *workspaceLayout, blk *UIBlock, sess agentsvc.Session,
-	leafW float32, headerActionTone ui.Color, showUnzoom, showClose bool,
-) {
+func (a *app) renderAgentSideChatHeader(c *ui.Context, args agentCompanionHeaderArgs) {
+	p, tx, blk, sess := args.p, args.tx, args.blk, args.sess
 	parent, hasParent := a.agentFindSessionAny(sess.Lineage.ParentSessionID)
 	parentTitle := tx.AgentSideChatParentMissing()
 	if hasParent {
@@ -25,17 +22,7 @@ func (a *app) renderAgentSideChatHeader(
 			parentTitle = parent.Title
 		}
 	}
-	narrow := leafW > 0 && leafW < 360
 	disableMotion := a.agentMotionDisabled(c)
-	btnSize := float32(24)
-	if usesTouchControls(c) {
-		btnSize = 38
-	}
-	actionGap := float32(4)
-	if leafW > 0 && leafW < 280 {
-		actionGap = 2
-	}
-
 	inRightPanel := a.rightPanelOwningSubBlock(blk.ID) != ""
 	ui.Row(c.Key("sidechat-hdr-title-" + blk.ID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
 		badge := ui.Box(c.Key("sidechat-badge-"+blk.ID)).Padding(2, 7).Radius(99).
@@ -64,6 +51,23 @@ func (a *app) renderAgentSideChatHeader(
 				SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(title)
 		}
 	})
+
+	a.renderAgentSideChatHeaderActions(c, args, parent, hasParent, parentTitle)
+}
+
+func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanionHeaderArgs, parent agentsvc.Session, hasParent bool, parentTitle string) {
+	p, tones, tx, wl, blk, sess, leafW, headerActionTone, showUnzoom, showClose :=
+		args.p, args.tones, args.tx, args.wl, args.blk, args.sess, args.leafW, args.headerActionTone, args.showUnzoom, args.showClose
+	narrow := leafW > 0 && leafW < 360
+	disableMotion := a.agentMotionDisabled(c)
+	btnSize := float32(24)
+	if usesTouchControls(c) {
+		btnSize = 38
+	}
+	actionGap := float32(4)
+	if leafW > 0 && leafW < 280 {
+		actionGap = 2
+	}
 
 	ui.Row(c.Key("sidechat-hdr-actions-" + blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
 		if hasParent && !narrow {
@@ -388,11 +392,11 @@ func (a *app) agentSideChatDeleteOverlay(c *ui.Context, t *ui.Theme, p uiPalette
 			Background(surf.PopoverBg).
 			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.30)).
 			Gap(12).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, sheet, surf.PopoverBorder, 14, 18, 18, 18)
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: surf.PopoverBorder, desktopRadius: 14, topPad: 18, horizPad: 18, bottomPad: 18})
 		if !state.open {
 			return
 		}
-		if a.bindAdaptiveSheetGesture(c, "sidechat-delete-confirm", sheet, &state.open, closeDialog, backdrop, panel, 0.36, surf.PopoverBorder) {
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "sidechat-delete-confirm", sheet: sheet, open: &state.open, onDismiss: closeDialog, baseAlpha: 0.36, borderColor: surf.PopoverBorder}) {
 			return
 		}
 		c.OnWindowShortcut(0, ui.KeyEscape, closeDialog)

@@ -1,0 +1,292 @@
+package main
+
+import (
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
+	"strconv"
+	"strings"
+)
+
+func (a *app) renderAgentMcpURLRow(c *ui.Context, rc agentReqRenderCtx) {
+	dark, p, tones, tx, req, disableMotion :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Req, rc.DisableMotion
+	rawURL := strings.TrimSpace(req.ElicitationURL)
+	if rawURL == "" {
+		return
+	}
+	urlRow := ui.Row(c.Key("req-mcp-url-row")).FillWidth().Padding(6, 9).Gap(8).AlignItems(ui.Center).MinWidth(0)
+	agentPixelBracketSurface(urlRow, dark, p, tones, false)
+	urlRow.Children(func() {
+		globeIcon.standardView(c, tones.Secondary).Shrink(0)
+		ui.Text(c, rawURL).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(11)).TextColor(p.Text).
+			SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+		openBtn := ui.ButtonBase(c.Key("mcp-open-url")).Height(24).Padding(0, 8).Radius(6).
+			Gap(4).Center().Shrink(0).Label(tx.AgentReqOpenURL())
+		agentTrayFieldSurface(openBtn, dark, p, tones, openBtn.Hovered(), openBtn.Pressed())
+		if openBtn.Pressed() && !disableMotion {
+			openBtn.Scale(0.96, 0.96)
+		}
+		openBtn.Children(func() {
+			ui.Text(c, tx.AgentReqOpenURL()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
+			externalOpenIcon.standardView(c, tones.Secondary).Shrink(0)
+		})
+		openBtn.OnClick(func() {
+			a.agentOpenExternalURL(rawURL)
+		})
+	})
+}
+
+func (a *app) renderAgentMcpField(c *ui.Context, rc agentReqRenderCtx, field agentsvc.ElicitationField) {
+	p, tones, tx, pv, req := rc.Palette, rc.Tones, rc.Tx, rc.Pane, rc.Req
+	fieldLabel := firstNonEmpty(strings.TrimSpace(field.Title), field.Name)
+	vals := pv.reqDeck.reqDraftAnswers[field.Name]
+	valid, errMsg := validateAgentMcpField(tx, field, vals)
+
+	ui.Column(c.Key("mcp-field-" + req.ID + "-" + field.Name)).FillWidth().Gap(4).MinWidth(0).Children(func() {
+		ui.Row(c.Key("mcp-field-hdr-" + req.ID + "-" + field.Name)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
+			ui.Text(c, fieldLabel).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			if field.Required {
+				agentReqPillBadge(c, p.AccentContainer, p.Accent.Alpha(0.24), p.AccentOnContainer, tx.AgentReqRequiredBadge(), false)
+			}
+			if hint := formatMcpRangeFloatHint(tx, field.MinValue, field.MaxValue); hint != "" {
+				ui.Text(c, hint).FontSize(10.5).TextColor(tones.Secondary.Alpha(0.82)).SingleLine().Shrink(0)
+			} else if hint := formatMcpRangeIntHint(tx, field.MinItems, field.MaxItems); hint != "" {
+				ui.Text(c, hint).FontSize(10.5).TextColor(tones.Secondary.Alpha(0.82)).SingleLine().Shrink(0)
+			}
+		})
+
+		if strings.TrimSpace(field.Description) != "" {
+			ui.Text(c, strings.TrimSpace(field.Description)).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+		}
+
+		switch {
+		case field.Type == "boolean":
+			a.renderAgentMcpBooleanField(c, rc, field, fieldLabel, vals)
+		case field.Type == "string" && len(field.Options) > 0:
+			a.renderAgentMcpOptionField(c, rc, field, vals)
+		case field.Type == "array" && len(field.Options) > 0:
+			a.renderAgentMcpArrayField(c, rc, field, vals)
+		default:
+			a.renderAgentMcpTextField(c, rc, field, fieldLabel, vals, valid, errMsg)
+		}
+	})
+}
+
+func (a *app) renderAgentMcpBooleanField(c *ui.Context, rc agentReqRenderCtx, field agentsvc.ElicitationField, fieldLabel string, vals []string) {
+	dark, p, tones, surf, tx, pv, req, submitting, disableMotion :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Req, rc.Submitting, rc.DisableMotion
+	checked := len(vals) > 0 && (strings.EqualFold(strings.TrimSpace(vals[0]), "true") || vals[0] == "1")
+	stateText := tx.AgentReqBoolFalse()
+	trackBg := tones.Tertiary.Alpha(0.32)
+	knobJustify := ui.Start
+	if checked {
+		stateText = tx.AgentReqBoolTrue()
+		trackBg = p.Accent
+		knobJustify = ui.End
+	}
+	toggleBtn := ui.ButtonBase(c.Key("mcp-bool-"+req.ID+"-"+field.Name)).FillWidth().MinHeight(30).
+		Padding(5, 9).Radius(8).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(0).
+		Disabled(submitting).Label(fieldLabel + ": " + stateText).AccessSelected(checked)
+	if checked {
+		toggleBtn.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.55))
+	} else {
+		agentTrayFieldSurface(toggleBtn, dark, p, tones, toggleBtn.Hovered(), toggleBtn.Pressed())
+	}
+	if !submitting && toggleBtn.Pressed() && !disableMotion {
+		toggleBtn.Scale(0.985, 0.985)
+	}
+	toggleBtn.Children(func() {
+		ui.Text(c, stateText).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+		ui.Row(c.Key("mcp-bool-track-"+req.ID+"-"+field.Name)).Size(28, 16).Radius(8).Padding(2).
+			Background(trackBg).AlignItems(ui.Center).Justify(knobJustify).Shrink(0).Children(func() {
+			ui.Box(c).Size(12, 12).Radius(6).Background(p.AccentOnSolid)
+		})
+	})
+	toggleBtn.OnClick(func() {
+		if pv.reqDeck.reqDraftAnswers == nil {
+			pv.reqDeck.reqDraftAnswers = make(map[string][]string)
+		}
+		if checked {
+			pv.reqDeck.reqDraftAnswers[field.Name] = []string{"false"}
+		} else {
+			pv.reqDeck.reqDraftAnswers[field.Name] = []string{"true"}
+		}
+	})
+}
+
+func (a *app) renderAgentMcpOptionField(c *ui.Context, rc agentReqRenderCtx, field agentsvc.ElicitationField, vals []string) {
+	dark, p, tones, surf, pv, req, submitting, disableMotion :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Pane, rc.Req, rc.Submitting, rc.DisableMotion
+	cur := ""
+	if len(vals) > 0 {
+		cur = vals[0]
+	}
+	ui.Row(c.Key("mcp-opts-" + req.ID + "-" + field.Name)).FillWidth().Wrap().Gap(6).MinWidth(0).Children(func() {
+		for idx, opt := range field.Options {
+			choice := opt
+			selected := cur == choice.Value
+			optBtn := ui.ButtonBase(c.Key("mcp-opt-"+req.ID+"-"+field.Name+"-"+strconv.Itoa(idx))).
+				MinHeight(28).Padding(4, 10).Radius(8).Gap(5).AlignItems(ui.Center).
+				Label(choice.Label).AccessSelected(selected).Disabled(submitting)
+			if selected {
+				optBtn.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.58))
+			} else {
+				agentTrayFieldSurface(optBtn, dark, p, tones, optBtn.Hovered(), optBtn.Pressed())
+			}
+			if !submitting && optBtn.Pressed() && !disableMotion {
+				optBtn.Scale(0.96, 0.96)
+			}
+			optBtn.Children(func() {
+				if selected {
+					checkIcon.standardView(c, p.Accent).Shrink(0)
+				}
+				ui.Text(c, choice.Label).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+			})
+			optBtn.OnClick(func() {
+				if pv.reqDeck.reqDraftAnswers == nil {
+					pv.reqDeck.reqDraftAnswers = make(map[string][]string)
+				}
+				if selected && !field.Required {
+					delete(pv.reqDeck.reqDraftAnswers, field.Name)
+				} else {
+					pv.reqDeck.reqDraftAnswers[field.Name] = []string{choice.Value}
+				}
+			})
+		}
+	})
+}
+
+func (a *app) renderAgentMcpArrayField(c *ui.Context, rc agentReqRenderCtx, field agentsvc.ElicitationField, vals []string) {
+	dark, p, tones, surf, pv, req, submitting, disableMotion :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Pane, rc.Req, rc.Submitting, rc.DisableMotion
+	ui.Row(c.Key("mcp-arr-" + req.ID + "-" + field.Name)).FillWidth().Wrap().Gap(6).MinWidth(0).Children(func() {
+		for idx, opt := range field.Options {
+			choice := opt
+			selected := false
+			for _, curVal := range vals {
+				if curVal == choice.Value {
+					selected = true
+					break
+				}
+			}
+			optBtn := ui.ButtonBase(c.Key("mcp-arr-opt-"+req.ID+"-"+field.Name+"-"+strconv.Itoa(idx))).
+				MinHeight(28).Padding(4, 10).Radius(8).Gap(6).AlignItems(ui.Center).
+				Label(choice.Label).AccessSelected(selected).Disabled(submitting)
+			if selected {
+				optBtn.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.58))
+			} else {
+				agentTrayFieldSurface(optBtn, dark, p, tones, optBtn.Hovered(), optBtn.Pressed())
+			}
+			if !submitting && optBtn.Pressed() && !disableMotion {
+				optBtn.Scale(0.96, 0.96)
+			}
+			optBtn.Children(func() {
+				box := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
+				if selected {
+					box.Background(p.Accent)
+					box.Children(func() {
+						checkIcon.standardView(c, p.AccentOnSolid)
+					})
+				} else {
+					box.Border(1, tones.Tertiary.Alpha(0.55))
+				}
+				ui.Text(c, choice.Label).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+			})
+			optBtn.OnClick(func() {
+				if pv.reqDeck.reqDraftAnswers == nil {
+					pv.reqDeck.reqDraftAnswers = make(map[string][]string)
+				}
+				selSet := make(map[string]bool, len(vals))
+				for _, v := range vals {
+					selSet[v] = true
+				}
+				if selected {
+					delete(selSet, choice.Value)
+				} else {
+					selSet[choice.Value] = true
+				}
+				next := make([]string, 0, len(selSet))
+				for _, o := range field.Options {
+					if selSet[o.Value] {
+						next = append(next, o.Value)
+					}
+				}
+				pv.reqDeck.reqDraftAnswers[field.Name] = next
+			})
+		}
+	})
+}
+
+func (a *app) renderAgentMcpTextField(c *ui.Context, rc agentReqRenderCtx, field agentsvc.ElicitationField, fieldLabel string, vals []string, valid bool, errMsg string) {
+	dark, p, tones, surf, tx, pv, st, req, sessionID, submitting, disableMotion :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
+	ph := tx.AgentReqOtherPlaceholder()
+	if field.IsSecret {
+		ph = tx.AgentReqSecretPlaceholder()
+	} else if hint := formatMcpRangeFloatHint(tx, field.MinValue, field.MaxValue); hint != "" {
+		ph = hint
+	} else if strings.TrimSpace(field.Format) != "" {
+		ph = strings.TrimSpace(field.Format)
+	}
+	val := ""
+	if len(vals) > 0 {
+		val = vals[0]
+	}
+	inputBox := ui.Row(c.Key("mcp-in-box-"+req.ID+"-"+field.Name)).FillWidth().Padding(6, 9).Radius(8).
+		AlignItems(ui.Center).MinWidth(0)
+	agentTrayFieldSurface(inputBox, dark, p, tones, false, false)
+	inputBox.Children(func() {
+		in := ui.TextInputBase(c.Key("mcp-in-"+req.ID+"-"+field.Name), &val).
+			FillWidth().MinWidth(0).
+			FontSize(13).TextColor(p.Text).
+			Placeholder(ph).PlaceholderColor(tones.Tertiary).
+			Label(fieldLabel)
+		if field.IsSecret {
+			in.Password()
+		}
+		if !valid && errMsg != "" {
+			inputBox.Border(1, p.Danger.Alpha(0.75))
+		} else if in.Focused() {
+			inputBox.Border(1, surf.ComposerFocusEdge)
+		}
+		in.OnChange(func() {
+			if pv.reqDeck.reqDraftAnswers == nil {
+				pv.reqDeck.reqDraftAnswers = make(map[string][]string)
+			}
+			if val == "" {
+				delete(pv.reqDeck.reqDraftAnswers, field.Name)
+			} else {
+				pv.reqDeck.reqDraftAnswers[field.Name] = []string{val}
+			}
+		})
+		in.OnSubmit(func() {
+			if pv.reqDeck.reqDraftAnswers == nil {
+				pv.reqDeck.reqDraftAnswers = make(map[string][]string)
+			}
+			if val == "" {
+				delete(pv.reqDeck.reqDraftAnswers, field.Name)
+			} else {
+				pv.reqDeck.reqDraftAnswers[field.Name] = []string{val}
+			}
+			if submitting || !isAgentMcpFormValid(tx, req, pv) {
+				return
+			}
+			st.triggerBurst(c, disableMotion)
+			a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+				Action:             "accept",
+				Answers:            buildAgentMcpFormAnswers(req, pv),
+				HandlerAttribution: "user",
+			})
+		})
+		in.OnTextKey(func(k ui.TextKey) bool {
+			if k.Key == ui.KeyEscape {
+				pv.compFocus.composerHandle.Focus(c)
+				return true
+			}
+			return false
+		})
+	})
+	if !valid && errMsg != "" {
+		ui.Text(c, errMsg).FontSize(11).TextColor(p.Danger).FillWidth().MinWidth(0).Selectable()
+	}
+}

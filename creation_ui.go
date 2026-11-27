@@ -345,7 +345,8 @@ func creationBuildStageLabel(tx locales.Messages, stage string) string {
 	}
 }
 
-func (a *app) renderCreationHeaderStatusPill(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages, blk *UIBlock, pv *agentPaneView, hdrLayout creationHeaderLayout) {
+func (a *app) renderCreationHeaderStatusPill(c *ui.Context, args creationHeaderStatusPillArgs) {
+	t, p, m, tx, blk, pv, hdrLayout := args.t, args.p, args.m, args.tx, args.blk, args.pv, args.hdrLayout
 	if pv == nil || !hdrLayout.showStatusPill {
 		return
 	}
@@ -467,7 +468,7 @@ func (a *app) renderCreationHeaderStatusPill(c *ui.Context, t *ui.Theme, p uiPal
 	popoverBg.A = 255
 	setupPrompt, setupBtn, sourceOnly := creationSetupPromptAndAction(tx, st)
 
-	phonePopoverOrSheet(c, "creation-popover-sheet-"+blk.ID, btn, &pv.reqDeck.creationPopoverOpen, tx.CreationBannerTitle(), popoverBg, surf.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
+	phonePopoverOrSheet(c, btn, phonePopoverSheetOpts{key: "creation-popover-sheet-" + blk.ID, open: &pv.reqDeck.creationPopoverOpen, title: tx.CreationBannerTitle(), sheetBg: popoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
 		c.OnWindowShortcut(0, ui.KeyEscape, func() {
 			pv.reqDeck.creationPopoverOpen = false
 		})

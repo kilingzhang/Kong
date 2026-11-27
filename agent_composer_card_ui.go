@@ -219,7 +219,7 @@ func (a *app) renderComposerInputRow(
 					effModel: fc.effModel, shownEffort: fc.shownEffort, tx: tx, local: fc.local,
 				})
 				popupOpen = trig.kind != ""
-				a.renderAgentComposerSkillPreview(c, t, p, tones, tx, blk, pv, fc.proj, fc.hasProj, in, inSlot, popupOpen, fc.local)
+				a.renderAgentComposerSkillPreview(c, in, inSlot, agentComposerSkillPreviewArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, proj: fc.proj, hasProj: fc.hasProj, popupOpen: popupOpen, local: fc.local})
 			}
 
 			in.OnTextKey(func(k ui.TextKey) bool {

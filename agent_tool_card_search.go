@@ -26,7 +26,7 @@ type agentStickySectionHeaderArgs struct {
 }
 
 func (a *app) renderAgentStickySectionHeader(c *ui.Context, args agentStickySectionHeaderArgs) {
-	t, p, tones, ct, tx := args.t, args.p, args.tones, args.ct, args.tx
+	p, tones, ct, tx := args.p, args.tones, args.ct, args.tx
 	blockID, sv, projectRoot, itemID, secKeyPrefix := args.blockID, args.sv, args.projectRoot, args.itemID, args.secKeyPrefix
 	secIdx, navEntries, extraRight := args.secIdx, args.navEntries, args.extraRight
 	if secIdx < 0 || secIdx >= len(navEntries) {
@@ -102,128 +102,7 @@ func (a *app) renderAgentStickySectionHeader(c *ui.Context, args agentStickySect
 
 			if len(navEntries) > 1 {
 				navKey := itemID + ":" + secKeyPrefix + ":" + strconv.Itoa(secIdx)
-				openPtr := sv.toolNavOpenPtr(navKey)
-				countLabel := strconv.Itoa(secIdx+1) + "/" + strconv.Itoa(len(navEntries))
-				navBtn := ui.ButtonBase(c.Key(secKeyPrefix+"-nav-"+strconv.Itoa(secIdx))).Height(20).Padding(0, 6).Radius(5).
-					Gap(3).AlignItems(ui.Center).Shrink(0).Border(0.5, ct.BadgeBorder).
-					Label(tx.AgentToolJumpToFile() + " " + countLabel).Tooltip(tx.AgentToolJumpToFile())
-				if navBtn.Pressed() {
-					navBtn.Background(p.Pressed)
-				} else if navBtn.Hovered() || *openPtr {
-					navBtn.Background(p.Hover)
-				} else {
-					navBtn.Background(ct.BadgeBg)
-				}
-				navBtn.Children(func() {
-					ui.Text(c, countLabel).Font(monoFont).FontSize(badgeFont).
-						FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
-					agentMoreChevDn.standardView(c, tones.Tertiary).Shrink(0)
-				})
-				navBtn.OnClick(func() {
-					sv.toggleToolNav(navKey)
-					services.Invalidate()
-				})
-
-				_, _, _, _, selectedColor, _, _, popupColor := settingsSurfacesFor(t)
-				phonePopoverOrSheet(c, navKey+"-sheet", navBtn, openPtr, tx.AgentToolJumpToFile(), popupColor, t.Border, nil, func(panel ui.Element, sheet bool) {
-					if !sheet {
-						panel.Column().Width(272).MaxHeight(240).Margin(4, 0, 0, 0).Padding(5).Gap(2).Radius(9).
-							Background(popupColor).Border(1, t.Border).
-							Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.22)).
-							AttachEdgeMargin(8).
-							AttachTo(navBtn, ui.AnchorBottomEnd, ui.AnchorTopEnd).
-							Label(tx.AgentToolJumpToFile())
-					} else {
-						ui.Row(c).FillWidth().Padding(2, 4, 4, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
-							ui.Text(c, tx.AgentToolJumpToFile()).FontSize(14).FontWeight(600).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						})
-					}
-					sc := ui.Scroll(c.Key(navKey + "-pop-sc")).FillWidth()
-					if sheet {
-						sc.Grow(1).MinHeight(0)
-					} else {
-						sc.MaxHeight(228)
-					}
-					sc.Children(func() {
-						rowGap := float32(2)
-						if sheet {
-							rowGap = 5
-						}
-						ui.Column(c).Gap(rowGap).FillWidth().MinWidth(0).Padding(0, 0, func() float32 {
-							if sheet {
-								return 8
-							}
-							return 0
-						}(), 0).Children(func() {
-							for j, opt := range navEntries {
-								targetIdx := j
-								isCur := j == secIdx
-								optBtn := ui.ButtonBase(c.Key(navKey + "-opt-" + strconv.Itoa(j))).FillWidth().
-									AlignItems(ui.Center).Justify(ui.Start).
-									MinWidth(0).Label(opt.rel).AccessSelected(isCur)
-								if sheet {
-									optBtn.MinHeight(46).Radius(12).Padding(8, 12).Gap(10).
-										Background(p.SurfaceSubtle).Border(0.5, p.Border)
-									if isCur {
-										optBtn.Background(selectedColor).Border(0.5, p.Accent.Alpha(0.35))
-									}
-									applyTouchPressScale(c, optBtn, 0.98, a.agentMotionDisabled(c))
-								} else {
-									optBtn.Height(26).Radius(6).Padding(0, 7).Gap(6)
-								}
-								if optBtn.Pressed() {
-									optBtn.Background(p.Pressed)
-								} else if !sheet && (optBtn.Hovered() || isCur) {
-									optBtn.Background(selectedColor)
-								}
-								optBtn.Children(func() {
-									agentToolFileIcon(opt.rawPath).standardView(c, tones.Secondary).Shrink(0)
-									lblSize := labelFont
-									if sheet {
-										lblSize = max(float32(13), labelFont)
-									}
-									lbl := ui.Text(c, opt.rel).Font(monoFont).FontSize(lblSize).TextColor(p.Text).
-										SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
-									if isCur {
-										lbl.FontWeight(600)
-									}
-									if opt.matches > 0 {
-										ui.Text(c, strconv.Itoa(opt.matches)).Font(monoFont).FontSize(badgeFont).
-											TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
-									}
-									if opt.adds > 0 {
-										ui.Text(c, "+"+strconv.Itoa(opt.adds)).Font(monoFont).FontSize(badgeFont).
-											TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-									}
-									if opt.dels > 0 {
-										ui.Text(c, "-"+strconv.Itoa(opt.dels)).Font(monoFont).FontSize(badgeFont).
-											TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-									}
-									if isCur {
-										agentCheckIcon.standardView(c, p.Accent).Shrink(0)
-									}
-								})
-								optBtn.OnClick(func() {
-									if sheet {
-										a.touchHapticSelection(c)
-									}
-									*openPtr = false
-									targetY := sv.getToolSectionOffset(itemID, targetIdx)
-									st := sv.toolScrollState(itemID)
-									if st.MaxY > 0 && targetY > st.MaxY {
-										targetY = st.MaxY
-									}
-									if a.agentMotionDisabled(c) {
-										st.Y = targetY
-									} else {
-										st.ScrollTo(0, targetY, a.agentScrollGlideAnim())
-									}
-									services.Invalidate()
-								})
-							}
-						})
-					})
-				})
+				a.renderAgentSectionNavControl(c, args, navKey, sv.toolNavOpenPtr(navKey))
 			}
 
 			if extraRight != nil {
@@ -231,6 +110,137 @@ func (a *app) renderAgentStickySectionHeader(c *ui.Context, args agentStickySect
 			}
 		})
 		ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
+	})
+}
+
+func (a *app) renderAgentSectionNavControl(c *ui.Context, args agentStickySectionHeaderArgs, navKey string, openPtr *bool) {
+	t, p, tones, ct, tx := args.t, args.p, args.tones, args.ct, args.tx
+	sv, itemID, secIdx, navEntries := args.sv, args.itemID, args.secIdx, args.navEntries
+	services := c.Services()
+	monoFont := a.monoFontFamily()
+	badgeFont := a.scaledCardMonoFont(10)
+	labelFont := a.scaledCardMonoFont(10.5)
+
+	countLabel := strconv.Itoa(secIdx+1) + "/" + strconv.Itoa(len(navEntries))
+	navBtn := ui.ButtonBase(c.Key(args.secKeyPrefix+"-nav-"+strconv.Itoa(secIdx))).Height(20).Padding(0, 6).Radius(5).
+		Gap(3).AlignItems(ui.Center).Shrink(0).Border(0.5, ct.BadgeBorder).
+		Label(tx.AgentToolJumpToFile() + " " + countLabel).Tooltip(tx.AgentToolJumpToFile())
+	if navBtn.Pressed() {
+		navBtn.Background(p.Pressed)
+	} else if navBtn.Hovered() || *openPtr {
+		navBtn.Background(p.Hover)
+	} else {
+		navBtn.Background(ct.BadgeBg)
+	}
+	navBtn.Children(func() {
+		ui.Text(c, countLabel).Font(monoFont).FontSize(badgeFont).
+			FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
+		agentMoreChevDn.standardView(c, tones.Tertiary).Shrink(0)
+	})
+	navBtn.OnClick(func() {
+		sv.toggleToolNav(navKey)
+		services.Invalidate()
+	})
+
+	_, _, _, _, selectedColor, _, _, popupColor := settingsSurfacesFor(t)
+	phonePopoverOrSheet(c, navBtn, phonePopoverSheetOpts{key: navKey + "-sheet", open: openPtr, title: tx.AgentToolJumpToFile(), sheetBg: popupColor, borderCol: t.Border}, func(panel ui.Element, sheet bool) {
+		if !sheet {
+			panel.Column().Width(272).MaxHeight(240).Margin(4, 0, 0, 0).Padding(5).Gap(2).Radius(9).
+				Background(popupColor).Border(1, t.Border).
+				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.22)).
+				AttachEdgeMargin(8).
+				AttachTo(navBtn, ui.AnchorBottomEnd, ui.AnchorTopEnd).
+				Label(tx.AgentToolJumpToFile())
+		} else {
+			ui.Row(c).FillWidth().Padding(2, 4, 4, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(c, tx.AgentToolJumpToFile()).FontSize(14).FontWeight(600).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			})
+		}
+		sc := ui.Scroll(c.Key(navKey + "-pop-sc")).FillWidth()
+		if sheet {
+			sc.Grow(1).MinHeight(0)
+		} else {
+			sc.MaxHeight(228)
+		}
+		sc.Children(func() {
+			rowGap := float32(2)
+			if sheet {
+				rowGap = 5
+			}
+			ui.Column(c).Gap(rowGap).FillWidth().MinWidth(0).Padding(0, 0, func() float32 {
+				if sheet {
+					return 8
+				}
+				return 0
+			}(), 0).Children(func() {
+				for j, opt := range navEntries {
+					targetIdx := j
+					isCur := j == secIdx
+					optBtn := ui.ButtonBase(c.Key(navKey + "-opt-" + strconv.Itoa(j))).FillWidth().
+						AlignItems(ui.Center).Justify(ui.Start).
+						MinWidth(0).Label(opt.rel).AccessSelected(isCur)
+					if sheet {
+						optBtn.MinHeight(46).Radius(12).Padding(8, 12).Gap(10).
+							Background(p.SurfaceSubtle).Border(0.5, p.Border)
+						if isCur {
+							optBtn.Background(selectedColor).Border(0.5, p.Accent.Alpha(0.35))
+						}
+						applyTouchPressScale(c, optBtn, 0.98, a.agentMotionDisabled(c))
+					} else {
+						optBtn.Height(26).Radius(6).Padding(0, 7).Gap(6)
+					}
+					if optBtn.Pressed() {
+						optBtn.Background(p.Pressed)
+					} else if !sheet && (optBtn.Hovered() || isCur) {
+						optBtn.Background(selectedColor)
+					}
+					optBtn.Children(func() {
+						agentToolFileIcon(opt.rawPath).standardView(c, tones.Secondary).Shrink(0)
+						lblSize := labelFont
+						if sheet {
+							lblSize = max(float32(13), labelFont)
+						}
+						lbl := ui.Text(c, opt.rel).Font(monoFont).FontSize(lblSize).TextColor(p.Text).
+							SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
+						if isCur {
+							lbl.FontWeight(600)
+						}
+						if opt.matches > 0 {
+							ui.Text(c, strconv.Itoa(opt.matches)).Font(monoFont).FontSize(badgeFont).
+								TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
+						}
+						if opt.adds > 0 {
+							ui.Text(c, "+"+strconv.Itoa(opt.adds)).Font(monoFont).FontSize(badgeFont).
+								TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
+						}
+						if opt.dels > 0 {
+							ui.Text(c, "-"+strconv.Itoa(opt.dels)).Font(monoFont).FontSize(badgeFont).
+								TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
+						}
+						if isCur {
+							agentCheckIcon.standardView(c, p.Accent).Shrink(0)
+						}
+					})
+					optBtn.OnClick(func() {
+						if sheet {
+							a.touchHapticSelection(c)
+						}
+						*openPtr = false
+						targetY := sv.getToolSectionOffset(itemID, targetIdx)
+						st := sv.toolScrollState(itemID)
+						if st.MaxY > 0 && targetY > st.MaxY {
+							targetY = st.MaxY
+						}
+						if a.agentMotionDisabled(c) {
+							st.Y = targetY
+						} else {
+							st.ScrollTo(0, targetY, a.agentScrollGlideAnim())
+						}
+						services.Invalidate()
+					})
+				}
+			})
+		})
 	})
 }
 

@@ -213,10 +213,8 @@ func (a *app) reloadRightPanelBrowser(s *rightPanelSurface) {
 	a.navigateRightPanelBrowser(s, s.BrowserURL)
 }
 
-func (a *app) renderRightPanelBrowserSurface(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, rpID string, s *rightPanelSurface, ownerChat *UIBlock,
-) {
+func (a *app) renderRightPanelBrowserSurface(c *ui.Context, rc *rightPanelRenderCtx, s *rightPanelSurface) {
+	t, p, tones, surf, tx, ownerChat := rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.ownerChat
 	if s.InlineArtideck != nil {
 		ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 			a.renderExtensionPage(c, t, p, tx, s, true)
@@ -326,10 +324,8 @@ func (a *app) renderRightPanelBrowserSurface(
 	})
 }
 
-func (a *app) renderRightPanelFilesSurface(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, subBlk *UIBlock, fadeContent bool,
-) {
+func (a *app) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelRenderCtx, subBlk *UIBlock) {
+	t, p, tones, surf, tx, fadeContent := rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.flags.fadeContent
 	root := a.explorerRoot(subBlk)
 	rootLabel := displayHomePath(root)
 	if a.useTouchUI(c) {
@@ -396,10 +392,8 @@ func prStateBadgeColors(p uiPalette, tx locales.Messages, pr kongd.FSGitPullRequ
 	}
 }
 
-func (a *app) renderRightPanelSinglePRSurface(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, rpID string, rp *rightPanelPane, s *rightPanelSurface, sid, root string,
-) {
+func (a *app) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPanelRenderCtx, s *rightPanelSurface) {
+	t, p, tones, surf, tx, rpID, rp, sid, root := rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.blk.ID, rc.rp, rc.sid, rc.root
 	a.ensureRightPanelPRs(rpID, rp, sid, root, false)
 	if rp.prLoading && !rp.prLoaded {
 		ui.Column(c).Fill().Center().Gap(8).Children(func() {
@@ -463,10 +457,9 @@ func (a *app) renderRightPanelSinglePRSurface(
 	})
 }
 
-func (a *app) renderRightPanelLinkedPRsSurface(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, rpID string, rp *rightPanelPane, ownerChat *UIBlock, sid, root string,
-) {
+func (a *app) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPanelRenderCtx) {
+	t, p, tones, surf, tx, rpID, rp, ownerChat, sid, root :=
+		rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.blk.ID, rc.rp, rc.ownerChat, rc.sid, rc.root
 	a.ensureRightPanelPRs(rpID, rp, sid, root, false)
 	if rp.prLoading && !rp.prLoaded {
 		ui.Column(c).Fill().Center().Gap(8).Children(func() {
@@ -510,10 +503,8 @@ func (a *app) renderRightPanelLinkedPRsSurface(
 	})
 }
 
-func (a *app) renderRightPanelRemoteDesktopSurface(
-	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
-	rpID string, rp *rightPanelPane, s *rightPanelSurface, ownerChat *UIBlock, contentPaneW float32,
-) {
+func (a *app) renderRightPanelRemoteDesktopSurface(c *ui.Context, rc *rightPanelRenderCtx, s *rightPanelSurface) {
+	p, tx, rpID, rp, ownerChat, contentPaneW := rc.p, rc.tx, rc.blk.ID, rc.rp, rc.ownerChat, rc.contentPaneW
 	st := a.remoteDesktopState()
 	services := c.Services()
 	st.cursorClip.readClipboard = services.ReadClipboard

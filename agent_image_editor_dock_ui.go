@@ -88,9 +88,9 @@ func (a *app) renderImageEditorOptionsContent(c *ui.Context, ec *imageEditorFram
 		for idx := range 3 {
 			sIdx := idx
 			active := st.sizeIdx == sIdx
-			b := imageEditorToolbarButton(c, "img-editor-mosaic-size-"+strconv.Itoa(sIdx), sizeLabels[sIdx], optBtnH, active, true, p.Accent, func() {
-				st.sizeIdx = sIdx
-				a.invalidateAllWindows()
+			b := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
+				key: "img-editor-mosaic-size-" + strconv.Itoa(sIdx), label: sizeLabels[sIdx], size: optBtnH, active: active, enabled: true, accent: p.Accent,
+				action: func() { st.sizeIdx = sIdx; a.invalidateAllWindows() },
 			})
 			b.Children(func() {
 				ds := dotSizes[sIdx]
@@ -263,13 +263,16 @@ func (a *app) renderImageEditorBottomToolbars(c *ui.Context, ec *imageEditorFram
 		Background(ec.pillBg).Border(0.5, ec.pillBorder).Children(func() {
 		for _, td := range tools {
 			tl, ic, active := td.tool, td.icon, st.tool == td.tool
-			b := imageEditorToolbarButton(c, "img-editor-tool-"+td.key, td.label, toolBtnSize, active, !st.saving, p.Accent, func() {
-				st.commitInlineText()
-				st.tool = tl
-				if !isSelectableAnnotationKind(tl) {
-					st.textEdit.selectedTextIdx = -1
-				}
-				a.invalidateAllWindows()
+			b := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
+				key: "img-editor-tool-" + td.key, label: td.label, size: toolBtnSize, active: active, enabled: !st.saving, accent: p.Accent,
+				action: func() {
+					st.commitInlineText()
+					st.tool = tl
+					if !isSelectableAnnotationKind(tl) {
+						st.textEdit.selectedTextIdx = -1
+					}
+					a.invalidateAllWindows()
+				},
 			})
 			b.Children(func() {
 				col := ec.whiteMuted
@@ -281,9 +284,9 @@ func (a *app) renderImageEditorBottomToolbars(c *ui.Context, ec *imageEditorFram
 		}
 		ui.Box(c).Size(1, 18).Background(ec.sepCol).Shrink(0)
 		rotEnabled := !st.loading && !st.saving && st.workingRGBA != nil
-		rotBtn := imageEditorToolbarButton(c, "img-editor-rotate", tx.AgentImageEditorRotate(), toolBtnSize, false, rotEnabled, p.Accent, func() {
-			st.rotate90CW()
-			a.invalidateAllWindows()
+		rotBtn := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
+			key: "img-editor-rotate", label: tx.AgentImageEditorRotate(), size: toolBtnSize, enabled: rotEnabled, accent: p.Accent,
+			action: func() { st.rotate90CW(); a.invalidateAllWindows() },
 		})
 		rotBtn.Children(func() {
 			col := ec.whiteDim

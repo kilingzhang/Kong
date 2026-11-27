@@ -63,7 +63,7 @@ func FormatViolations(vs []Violation) string {
 		parts = append(parts, v.Format())
 	}
 	parts = append(parts, fmt.Sprintf(
-		"archlint: 共检测到 %d 处架构约束违规。请按上述每条【修复指令】就地修正代码；若本次清理消除了历史遗留项，可运行 `go run ./script/archlint --update-baseline` 下调棘轮基线（该命令仅允许单向收紧，不会放行新增违规）。",
+		"archlint: 共检测到 %d 处架构约束违规。全仓实行零豁免静态检查，请按上述每条【修复指令】直接修正代码。",
 		len(vs),
 	))
 	return strings.Join(parts, "\n\n")

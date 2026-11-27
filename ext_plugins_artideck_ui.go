@@ -494,10 +494,9 @@ func (a *app) artideckUpdateSettingsRow(c *ui.Context, p uiPalette, installed ko
 
 // renderAgentExtensionArtifactCard renders a review inline when supported by
 // its extension and otherwise offers the existing larger preview.
-func (a *app) renderAgentExtensionArtifactCard(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	blockID string, item *agentRenderItem, autoOpen bool, statusLabel string,
-) {
+func (a *app) renderAgentExtensionArtifactCard(c *ui.Context, args extensionArtifactCardArgs) {
+	t, p, tones, tx, blockID, item, autoOpen, statusLabel :=
+		args.t, args.p, args.tones, args.tx, args.blockID, args.item, args.autoOpen, args.statusLabel
 	if item == nil || item.ArtifactCard == nil {
 		return
 	}

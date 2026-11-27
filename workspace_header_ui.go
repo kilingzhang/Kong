@@ -30,7 +30,7 @@ func (pv *agentPaneView) anyTDMenuOpen() bool {
 }
 
 func renderTDAnchoredPopover(c *ui.Context, key string, anchor ui.Element, open *bool, width float32, surf agentSurfaceSpec, build func()) {
-	phonePopoverOrSheet(c, key, anchor, open, "", surf.PopoverBg, surf.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
+	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: key, open: open, sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
 		if sheet {
 			ui.Scroll(c.Key(key + "-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 8, 0).Gap(4).Children(build)
@@ -317,11 +317,9 @@ func (a *app) attachThreadDetailsVisibilityContextMenu(c *ui.Context, p uiPalett
 	a.attachAdaptiveContextMenu(c, p, el, key, tx.TdShowInThreadDetails(), items)
 }
 
-func (a *app) renderAgentWorkspaceHeaderActions(
-	c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages,
-	wl *workspaceLayout, win *WorkspaceWindow, blk *UIBlock,
-	headerActionTone ui.Color, actionGap float32, canClosePane bool, leafW float32,
-) {
+func (a *app) renderAgentWorkspaceHeaderActions(c *ui.Context, args workspaceHeaderActionsArgs) {
+	t, p, tx, wl, win, blk, headerActionTone, actionGap, canClosePane, leafW :=
+		args.t, args.p, args.tx, args.wl, args.win, args.blk, args.headerActionTone, args.actionGap, args.canClosePane, args.leafW
 	pv := a.agent.ensurePaneView(blk.ID)
 	disableMotion := a.agentMotionDisabled(c)
 	termOpen := a.findOwnedTerminalBlock(win, blk) != nil
@@ -462,8 +460,8 @@ func (a *app) renderNarrowThreadDetailsPopover(c *ui.Context, args threadDetails
 	surf := a.agentSurfaces(t, p)
 	disableMotion := a.agentMotionDisabled(c)
 
-	phonePopoverOrSheet(c, "ws-pop-sheet-"+blk.ID, anchor, &pv.wsGitA.workspacePopoverOpen, tx.WorkspaceMenuTooltip(),
-		surf.PopoverBg, surf.PopoverBorder, func() { pv.compFocus.composerFocused = false }, func(panel ui.Element, sheet bool) {
+	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "ws-pop-sheet-" + blk.ID, open: &pv.wsGitA.workspacePopoverOpen, title: tx.WorkspaceMenuTooltip(),
+		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder, onOpenSheet: func() { pv.compFocus.composerFocused = false }}, func(panel ui.Element, sheet bool) {
 			c.OnWindowShortcut(0, ui.KeyEscape, func() {
 				if pv.anyTDMenuOpen() {
 					pv.closeAllTDMenus()
@@ -581,7 +579,7 @@ func (a *app) renderNarrowThreadDetailsPopover(c *ui.Context, args threadDetails
 // renderResidentThreadDetailsOverlay renders the resident T3 Code ThreadDetailsCard
 // inside regular Agent Chat panes (plus any active script/commit modal dialogs).
 func (a *app) renderResidentThreadDetailsOverlay(
-	c *ui.Context, t *ui.Theme, p uiPalette, _ UIMetrics, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages,
 	blk *UIBlock, pv *agentPaneView, paneW float32,
 ) {
 	if !a.canShowThreadDetailsForBlock(blk) || pv == nil {

@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
-	"time"
 )
+
+const claudeSubagentPruneLimit = 256
 
 var claudeProjectSlugUnsafeRE = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
@@ -24,27 +26,73 @@ type taskStartedFramePayload struct {
 	Description    string `json:"description"`
 	Prompt         string `json:"prompt"`
 	SubagentType   string `json:"subagent_type"`
+	WorkflowName   string `json:"workflow_name,omitempty"`
+	RunID          string `json:"run_id,omitempty"`
 	SpawnDepth     *int   `json:"spawn_depth,omitempty"`
 	IsBackgrounded bool   `json:"is_backgrounded"`
 	OutputFile     string `json:"output_file"`
 }
 
+type taskProgressFramePayload struct {
+	TaskID           string                `json:"task_id"`
+	ToolUseID        string                `json:"tool_use_id"`
+	Description      string                `json:"description"`
+	WorkflowProgress []WorkflowProgressEntry `json:"workflow_progress,omitempty"`
+	Usage            *claudeTaskUsageFrame `json:"usage,omitempty"`
+}
+
+type claudeTaskNotificationInput struct {
+	TaskID         string
+	ToolUseID      string
+	RawStatus      string
+	Summary        string
+	OutputFile     string
+	NativeID       string
+	FallbackTurnID string
+	Usage          *claudeTaskUsageFrame
+}
+
+type pendingClaudeSubagentLaunch struct {
+	toolUseID          string
+	launchTurnID       string
+	description        string
+	prompt             string
+	subagentType       string
+	model              string
+	effort             string
+	startedAtMs        int64
+	suppressedToolCard bool
+	runHandles         *agentsvc.SubagentWorkflowRunHandles
+}
+
 type claudeSubagentRecord struct {
-	taskID            string
-	toolUseID         string
-	launchTurnID      string
-	nativeSessionID   string
-	title             string
-	role              string
-	model             string
-	prompt            string
-	progress          string
-	result            string
-	lastAssistantText string
-	lastMessageID     string
-	startedAtMs       int64
-	completedAtMs     int64
-	isForkedSkill     bool
+	taskID             string
+	toolUseID          string
+	launchTurnID       string
+	nativeSessionID    string
+	taskType           string
+	workflowName       string
+	childSessionID     string
+	title              string
+	role               string
+	model              string
+	effort             string
+	status             string
+	prompt             string
+	progress           string
+	result             string
+	lastAssistantText  string
+	lastMessageID      string
+	outputFile         string
+	startedAtMs        int64
+	completedAtMs      int64
+	stopRequestedAtMs  int64
+	isForkedSkill      bool
+	isBackgrounded     bool
+	transcriptFinished bool
+	workflow           *agentsvc.SubagentWorkflowMeta
+	members            map[int]*claudeWorkflowMemberState
+	projector          *claudeTranscriptProjector
 }
 
 func detectForkedSkillToolUseID(taskType, toolUseID, description string, spawnDepth *int) (string, bool) {
@@ -202,28 +250,68 @@ func firstNonEmptyString(vals ...string) string {
 	return ""
 }
 
-func cloneClaudeSubagentSnapshot(sub *claudeSubagentRecord, status string) (turnID, nativeID string, item *agentsvc.TurnItem) {
+func normalizeClaudeTaskNotificationStatus(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "completed", "done":
+		return agentsvc.SubagentStatusCompleted
+	case "failed", "error":
+		return agentsvc.SubagentStatusFailed
+	case "stopped", "cancelled", "canceled", "interrupted":
+		return agentsvc.SubagentStatusInterrupted
+	default:
+		return agentsvc.SubagentStatusCompleted
+	}
+}
+
+func formatClaudeWorkflowTitle(workflowName, rawTitle, role string, wf *agentsvc.SubagentWorkflowMeta) string {
+	wfMetaName := ""
+	if wf != nil {
+		wfMetaName = wf.Name
+	}
+	base := strings.TrimSpace(firstNonEmptyString(workflowName, wfMetaName, rawTitle, role))
+	if base == "" {
+		return "Workflow"
+	}
+	if strings.HasPrefix(base, "Workflow · ") {
+		return base
+	}
+	return "Workflow · " + base
+}
+
+func cloneClaudeSubagentSnapshot(sub *claudeSubagentRecord, overrideStatus string) (turnID, nativeID string, item *agentsvc.TurnItem) {
 	if sub == nil {
 		return "", "", nil
 	}
+	status := firstNonEmptyString(overrideStatus, sub.status, agentsvc.SubagentStatusRunning)
 	summaryText := firstNonEmptyString(sub.result, sub.progress)
 	title := strings.TrimSpace(sub.title)
-	if title == "" {
-		title = sub.role
+	if sub.taskType == "local_workflow" {
+		title = formatClaudeWorkflowTitle(sub.workflowName, title, sub.role, sub.workflow)
+	} else if title == "" {
+		title = strings.TrimSpace(sub.role)
+	}
+	var durMs int64
+	if sub.completedAtMs > 0 && sub.startedAtMs > 0 && sub.completedAtMs > sub.startedAtMs {
+		durMs = sub.completedAtMs - sub.startedAtMs
+	} else if sub.workflow != nil && sub.workflow.DurationMs > 0 && agentsvc.IsSubagentSettledStatus(status) {
+		durMs = sub.workflow.DurationMs
 	}
 	meta := agentsvc.SubagentStateMeta{
-		SubagentID:    "claude:" + sub.taskID,
-		ThreadID:      sub.taskID,
-		Role:          sub.role,
-		Title:         title,
-		Origin:        agentsvc.SubagentOriginProviderNative,
-		Model:         sub.model,
-		Status:        status,
-		Message:       sub.prompt,
-		Result:        sub.result,
-		Progress:      sub.progress,
-		StartedAtMs:   sub.startedAtMs,
-		CompletedAtMs: sub.completedAtMs,
+		SessionID:       sub.childSessionID,
+		SubagentID:      "claude:" + sub.taskID,
+		TaskType:        sub.taskType,
+		Role:            sub.role,
+		Title:           title,
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Model:           sub.model,
+		ReasoningEffort: sub.effort,
+		Status:          status,
+		Message:         sub.prompt,
+		Result:          sub.result,
+		Progress:        sub.progress,
+		StartedAtMs:     sub.startedAtMs,
+		CompletedAtMs:   sub.completedAtMs,
+		Workflow:        sub.workflow.Clone(),
 	}
 	it := &agentsvc.TurnItem{
 		ID:            "subagent:" + sub.taskID,
@@ -231,6 +319,7 @@ func cloneClaudeSubagentSnapshot(sub *claudeSubagentRecord, status string) (turn
 		Status:        status,
 		StartedAtMs:   sub.startedAtMs,
 		CompletedAtMs: sub.completedAtMs,
+		DurationMs:    durMs,
 		Text:          summaryText,
 		Subagents:     []agentsvc.SubagentStateMeta{meta},
 	}
@@ -247,65 +336,78 @@ func (s *Session) emitClaudeSubagentSnapshot(turnID, nativeID string, item *agen
 		s.mu.Unlock()
 	}
 	s.emitEvent(agentsvc.SessionEvent{
-		Type:      "subagent_updated",
-		SessionID: s.sessionID,
-		ThreadID:  nativeID,
-		TurnID:    turnID,
-		ItemID:    item.ID,
-		Status:    item.Status,
-		Text:      item.Text,
-		Item:      item,
+		Type:       "subagent_updated",
+		SessionID:  s.sessionID,
+		ThreadID:   nativeID,
+		TurnID:     turnID,
+		ItemID:     item.ID,
+		Status:     item.Status,
+		DurationMs: item.DurationMs,
+		Text:       item.Text,
+		Item:       item,
 	})
 }
 
-func (s *Session) registerClaudeSubagentStart(turnID, nativeID, effToolUseID string, isForked bool, ts taskStartedFramePayload) {
-	taskID := strings.TrimSpace(ts.TaskID)
-	if taskID == "" {
+func (s *Session) upsertClaudeSubagentChildSession(taskID, launchTurnID, nativeID string, meta agentsvc.SubagentStateMeta, allowReopen bool) string {
+	if s.driver == nil || s.driver.svc == nil || s.sessionID == "" || taskID == "" {
+		return meta.SessionID
+	}
+	if strings.TrimSpace(nativeID) == "" {
+		s.mu.Lock()
+		nativeID = s.nativeThreadID
+		s.mu.Unlock()
+	}
+	childSess, _, _, err := s.driver.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+		ParentSessionID: s.sessionID,
+		ParentThreadID:  nativeID,
+		ParentTurnID:    launchTurnID,
+		SubagentID:      meta.SubagentID,
+		TaskType:        meta.TaskType,
+		Role:            meta.Role,
+		Title:           meta.Title,
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          meta.Status,
+		Model:           meta.Model,
+		ReasoningEffort: meta.ReasoningEffort,
+		Prompt:          meta.Message,
+		Result:          meta.Result,
+		StartedAtMs:     meta.StartedAtMs,
+		CompletedAtMs:   meta.CompletedAtMs,
+		Workflow:        meta.Workflow.Clone(),
+		AllowReopen:     allowReopen,
+	})
+	if err == nil && childSess.ID != "" {
+		s.mu.Lock()
+		if cur := s.tasks.subagents[taskID]; cur != nil && cur.childSessionID == "" {
+			cur.childSessionID = childSess.ID
+		}
+		s.mu.Unlock()
+		return childSess.ID
+	}
+	return meta.SessionID
+}
+
+func (s *Session) syncClaudeSubagentChildSessionTranscript(taskID, childSessionID string, changed []agentsvc.TurnItem, status string, startedAtMs, completedAtMs int64, reset bool) {
+	if s.driver == nil || s.driver.svc == nil || childSessionID == "" {
 		return
 	}
 	s.mu.Lock()
-	if s.tasks.subagents == nil {
-		s.tasks.subagents = make(map[string]*claudeSubagentRecord)
-	}
-	nowMs := time.Now().UnixMilli()
 	sub := s.tasks.subagents[taskID]
-	if sub == nil {
-		sub = &claudeSubagentRecord{
-			taskID:          taskID,
-			toolUseID:       effToolUseID,
-			launchTurnID:    turnID,
-			nativeSessionID: firstNonEmptyString(strings.TrimSpace(ts.SessionID), nativeID),
-			title:           strings.TrimSpace(ts.Description),
-			role:            strings.TrimSpace(ts.SubagentType),
-			prompt:          strings.TrimSpace(ts.Prompt),
-			startedAtMs:     nowMs,
-			isForkedSkill:   isForked,
-		}
-		s.tasks.subagents[taskID] = sub
-	} else {
-		if sub.launchTurnID == "" || sub.completedAtMs > 0 {
-			sub.launchTurnID = turnID
-		}
-		if effToolUseID != "" {
-			sub.toolUseID = effToolUseID
-		}
-		if isForked {
-			sub.isForkedSkill = true
-		}
-		if sub.title == "" {
-			sub.title = strings.TrimSpace(ts.Description)
-		}
-		if sub.role == "" {
-			sub.role = strings.TrimSpace(ts.SubagentType)
-		}
-		if sub.prompt == "" {
-			sub.prompt = strings.TrimSpace(ts.Prompt)
-		}
-		sub.completedAtMs = 0
+	if sub == nil || sub.projector == nil {
+		s.mu.Unlock()
+		return
 	}
-	snapTurn, snapNative, snapItem := cloneClaudeSubagentSnapshot(sub, agentsvc.SubagentStatusRunning)
+	turnID := "sub-turn-" + taskID
+	settled := agentsvc.IsSubagentSettledStatus(status)
+	turnStatus := "inProgress"
+	if settled {
+		turnStatus = status
+	}
+	turns := sub.projector.buildHydrateTurns(turnID, turnStatus, startedAtMs, completedAtMs)
 	s.mu.Unlock()
-	s.emitClaudeSubagentSnapshot(snapTurn, snapNative, snapItem)
+
+	liveEvents := buildChildTranscriptEvents(turnID, changed, settled, status, reset)
+	s.driver.svc.SyncSubagentChildTranscript(childSessionID, turns, liveEvents)
 }
 
 func (s *Session) resolveClaudeSubagentTurnLocked(taskID, toolUseID, fallbackTurnID string) (*claudeSubagentRecord, string) {
@@ -315,187 +417,46 @@ func (s *Session) resolveClaudeSubagentTurnLocked(taskID, toolUseID, fallbackTur
 	}
 	if tid != "" {
 		if sub := s.tasks.subagents[tid]; sub != nil {
-			t := sub.launchTurnID
-			if t == "" {
-				t = fallbackTurnID
-			}
-			return sub, t
+			return sub, firstNonEmptyString(sub.launchTurnID, fallbackTurnID)
 		}
 	}
-	if strings.TrimSpace(toolUseID) != "" {
-		if sub := s.tasks.recentForkParents[strings.TrimSpace(toolUseID)]; sub != nil {
-			t := sub.launchTurnID
-			if t == "" {
-				t = fallbackTurnID
+	if tuID := strings.TrimSpace(toolUseID); tuID != "" {
+		if sub := s.tasks.recentForkParents[tuID]; sub != nil {
+			return sub, firstNonEmptyString(sub.launchTurnID, fallbackTurnID)
+		}
+		for _, sub := range s.tasks.subagents {
+			if sub != nil && sub.toolUseID == tuID {
+				return sub, firstNonEmptyString(sub.launchTurnID, fallbackTurnID)
 			}
-			return sub, t
 		}
 	}
 	return nil, fallbackTurnID
 }
 
-func (s *Session) onClaudeSubagentParentFrame(parentID, msgModel string, texts []string, fallbackTurnID string) string {
-	pid := strings.TrimSpace(parentID)
-	if pid == "" {
-		return fallbackTurnID
+func (s *Session) pruneSettledSubagentsLocked() {
+	if len(s.tasks.subagents) <= claudeSubagentPruneLimit {
+		return
 	}
-	cleanModel := strings.TrimSpace(msgModel)
-	if strings.EqualFold(cleanModel, "<synthetic>") {
-		cleanModel = ""
+	type settledRec struct {
+		taskID        string
+		completedAtMs int64
 	}
-	joinedText := strings.TrimSpace(strings.Join(texts, "\n"))
-
-	s.mu.Lock()
-	sub, effTurn := s.resolveClaudeSubagentTurnLocked("", pid, fallbackTurnID)
-	if sub == nil && strings.HasPrefix(pid, "forked-command-") {
-		for _, cand := range s.tasks.subagents {
-			if cand != nil && cand.toolUseID == pid {
-				sub = cand
-				if cand.launchTurnID != "" {
-					effTurn = cand.launchTurnID
-				}
-				break
-			}
+	var settled []settledRec
+	for tid, sub := range s.tasks.subagents {
+		if sub != nil && agentsvc.IsSubagentSettledStatus(sub.status) {
+			settled = append(settled, settledRec{taskID: tid, completedAtMs: sub.completedAtMs})
 		}
 	}
-	if sub == nil {
-		s.mu.Unlock()
-		return effTurn
+	if len(settled) == 0 {
+		return
 	}
-	changed := false
-	if cleanModel != "" && sub.model == "" {
-		sub.model = cleanModel
-		changed = true
-	}
-	if joinedText != "" {
-		sub.lastAssistantText = joinedText
-		if sub.completedAtMs > 0 {
-			sub.result = joinedText
-		}
-		changed = true
-	}
-	status := agentsvc.SubagentStatusRunning
-	if sub.completedAtMs > 0 {
-		status = agentsvc.SubagentStatusCompleted
-	}
-	var snapTurn, snapNative string
-	var snapItem *agentsvc.TurnItem
-	if changed {
-		snapTurn, snapNative, snapItem = cloneClaudeSubagentSnapshot(sub, status)
-	}
-	s.mu.Unlock()
-	if snapItem != nil {
-		s.emitClaudeSubagentSnapshot(snapTurn, snapNative, snapItem)
-	}
-	return effTurn
-}
-
-func (s *Session) onClaudeTaskProgressSubagent(taskID, toolUseID, desc, fallbackTurnID string) string {
-	cleanDesc := strings.TrimSpace(desc)
-	s.mu.Lock()
-	sub, effTurn := s.resolveClaudeSubagentTurnLocked(taskID, toolUseID, fallbackTurnID)
-	var snapTurn, snapNative string
-	var snapItem *agentsvc.TurnItem
-	if sub != nil && cleanDesc != "" {
-		sub.progress = cleanDesc
-		snapTurn, snapNative, snapItem = cloneClaudeSubagentSnapshot(sub, agentsvc.SubagentStatusRunning)
-	}
-	s.mu.Unlock()
-	if snapItem != nil {
-		s.emitClaudeSubagentSnapshot(snapTurn, snapNative, snapItem)
-	}
-	return effTurn
-}
-
-func normalizeClaudeTaskNotificationStatus(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "completed", "done":
-		return agentsvc.SubagentStatusCompleted
-	case "failed", "error":
-		return agentsvc.SubagentStatusFailed
-	case "stopped", "cancelled", "canceled", "interrupted":
-		return agentsvc.SubagentStatusInterrupted
-	default:
-		return agentsvc.SubagentStatusCompleted
-	}
-}
-
-func (s *Session) onClaudeTaskNotificationSubagent(taskID, toolUseID, rawStatus, summary, outputFile, nativeID, fallbackTurnID string) string {
-	tid := strings.TrimSpace(taskID)
-	s.mu.Lock()
-	sub, effTurn := s.resolveClaudeSubagentTurnLocked(tid, toolUseID, fallbackTurnID)
-	if sub == nil {
-		s.mu.Unlock()
-		return effTurn
-	}
-	procEnv := s.procState.procEnv
-	fallbackCfgDir := ""
-	if s.driver != nil {
-		fallbackCfgDir = s.driver.configDirForInstance(s.providerInstanceID)
-	}
-	cwd := s.cwd
-	sessNative := firstNonEmptyString(sub.nativeSessionID, nativeID, s.nativeThreadID)
-	subToolID := sub.toolUseID
-	subIsForked := sub.isForkedSkill
-	subTitle := sub.title
-	subModel := sub.model
-	subLastReply := sub.lastAssistantText
-	s.mu.Unlock()
-
-	var txModel, txReply string
-	if subModel == "" || (subIsForked && subLastReply == "") {
-		if txPath := locateClaudeSubagentTranscriptPath(procEnv, fallbackCfgDir, cwd, sessNative, tid, outputFile); txPath != "" {
-			txModel, txReply = readClaudeSubagentTranscriptMeta(txPath)
-		}
-	}
-
-	normStatus := normalizeClaudeTaskNotificationStatus(rawStatus)
-	nowMs := time.Now().UnixMilli()
-	cleanSummary := strings.TrimSpace(summary)
-
-	s.mu.Lock()
-	if sub := s.tasks.subagents[tid]; sub != nil {
-		if sub.model == "" && txModel != "" {
-			sub.model = txModel
-		}
-		if sub.lastAssistantText == "" && txReply != "" {
-			sub.lastAssistantText = txReply
-		}
-		if subIsForked {
-			// A forked skill's task_notification summary is just its command name (`/skill`);
-			// prefer its transcript/stream reply over repeating the command name (#43023).
-			if reply := firstNonEmptyString(sub.lastAssistantText, txReply); reply != "" {
-				sub.result = reply
-			} else if cleanSummary != "" && cleanSummary != strings.TrimSpace(subTitle) {
-				sub.result = cleanSummary
-			} else {
-				sub.result = ""
-			}
-		} else {
-			sub.result = firstNonEmptyString(cleanSummary, sub.lastAssistantText, txReply)
-		}
-		sub.completedAtMs = nowMs
-		if sub.isForkedSkill && strings.HasPrefix(subToolID, "forked-command-") {
-			if s.tasks.recentForkParents == nil {
-				s.tasks.recentForkParents = make(map[string]*claudeSubagentRecord)
-			}
-			s.tasks.recentForkParents[subToolID] = sub
+	sort.Slice(settled, func(i, j int) bool { return settled[i].completedAtMs < settled[j].completedAtMs })
+	excess := len(s.tasks.subagents) - claudeSubagentPruneLimit
+	for i := 0; i < len(settled) && i < excess; i++ {
+		tid := settled[i].taskID
+		if sub := s.tasks.subagents[tid]; sub != nil && sub.toolUseID != "" && s.tasks.toolUseToTaskID[sub.toolUseID] == tid {
+			delete(s.tasks.toolUseToTaskID, sub.toolUseID)
 		}
 		delete(s.tasks.subagents, tid)
-		snapTurn, snapNative, snapItem := cloneClaudeSubagentSnapshot(sub, normStatus)
-		s.mu.Unlock()
-		s.emitClaudeSubagentSnapshot(snapTurn, snapNative, snapItem)
-		return effTurn
-	}
-	s.mu.Unlock()
-	return effTurn
-}
-
-func (s *Session) reconcileTurnSubagentMetaLocked() {
-	s.tasks.recentForkParents = nil
-	for tid := range s.tasks.subagents {
-		if _, isBg := s.tasks.activeBgTasks[tid]; !isBg {
-			delete(s.tasks.subagents, tid)
-		}
 	}
 }

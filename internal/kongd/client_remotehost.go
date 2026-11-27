@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/url"
 	"strconv"
 	"sync"
@@ -102,7 +103,9 @@ func (c *Client) DialHostStream(ctx context.Context, sessionID, ticket string) (
 		q.Set("tag", strconv.FormatUint(uint64(preTag), 16))
 	}
 
-	ws, err := dialWebSocketWithOptions(ctx, c.dialTransport, "/api/host/stream?"+q.Encode(), opts)
+	ws, err := dialWebSocketWithOptions(ctx, func(dCtx context.Context) (net.Conn, error) {
+		return c.dialTransportWithPriority(dCtx, irohStreamPriorityInteractive)
+	}, "/api/host/stream?"+q.Encode(), opts)
 	if err != nil {
 		if preUnreg != nil {
 			preUnreg()

@@ -160,6 +160,18 @@ func (a *app) renderTranslationSummaryRow(c *ui.Context, p uiPalette) {
 // controls for Kong's built-in Phrase Translate plugin inside Plugins & Tools.
 // Master enablement writes to MeshProfile; local gateway URL, model, API key,
 // and AllowMeshBorrow bind directly to the selected mesh node's NodeConfig.
+type translationSettingsCardState struct {
+	target        string
+	nodeTrans     kongd.NodeTranslationServiceConfig
+	hasKey        bool
+	keyErr        string
+	models        []string
+	modelsLoading bool
+	modelsErr     string
+	autoModel     string
+	nodeOnline    bool
+}
+
 func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui.Color) {
 	tx := a.tx(c)
 	t := c.Theme()
@@ -168,23 +180,24 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 	tp := &prefs.Translation
 	nc, _ := a.nodeConfigFor(target)
 	nodeTrans := nc.Translation
-	commitMeshTrans := func() {
-		a.preferencesChanged()
-	}
 	a.ensureTranslationSettingsDrafts(target, prefs)
 
 	a.subsystems.translation.mu.Lock()
-	hasKey := a.subsystems.translation.hasAPIKey || nodeTrans.HasAPIKey
-	keyErr := a.subsystems.translation.apiKeyErr
-	models := append([]string(nil), a.subsystems.translation.testProbe.models...)
-	modelsLoading := a.subsystems.translation.testProbe.modelsLoading
-	modelsErr := a.subsystems.translation.testProbe.modelsErr
-	autoModel := a.subsystems.translation.autoResolvedModel
+	st := translationSettingsCardState{
+		target:        target,
+		nodeTrans:     nodeTrans,
+		hasKey:        a.subsystems.translation.hasAPIKey || nodeTrans.HasAPIKey,
+		keyErr:        a.subsystems.translation.apiKeyErr,
+		models:        append([]string(nil), a.subsystems.translation.testProbe.models...),
+		modelsLoading: a.subsystems.translation.testProbe.modelsLoading,
+		modelsErr:     a.subsystems.translation.testProbe.modelsErr,
+		autoModel:     a.subsystems.translation.autoResolvedModel,
+		nodeOnline:    a.hasControlBackendFor(target),
+	}
 	testBusy := a.subsystems.translation.testProbe.testBusy
 	testOK := a.subsystems.translation.testProbe.testOK
 	testMsg := a.subsystems.translation.testProbe.testMsg
 	a.subsystems.translation.mu.Unlock()
-	nodeOnline := a.hasControlBackendFor(target)
 
 	ui.Column(c.Key("ext-bundle-card-translation")).FillWidth().Padding(12, 16).Gap(10).Children(func() {
 		ui.Row(c.Key("ext-bundle-hdr-translation")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
@@ -203,8 +216,8 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 			sw.OnChange(func() {
 				tp.Enabled = enabledVal
 				tp.normalize()
-				commitMeshTrans()
-				if enabledVal && len(models) == 0 && a.winLifecycle.runtimeReady && nodeOnline {
+				a.preferencesChanged()
+				if enabledVal && len(st.models) == 0 && a.winLifecycle.runtimeReady && st.nodeOnline {
 					a.refreshTranslationModelsAsync()
 				}
 				a.invalidateAllWindows()
@@ -219,7 +232,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 
 		ui.Row(c.Key("ext-trans-node-hdr")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.ExtTransNodeBackendHeadingFmt(a.settingsTargetLabel(tx, target))).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
-			if strings.TrimSpace(nodeTrans.BaseURL) != "" && (testOK || hasKey) {
+			if strings.TrimSpace(nodeTrans.BaseURL) != "" && (testOK || st.hasKey) {
 				ui.Box(c).Padding(1, 6).Radius(5).Background(p.Success.Alpha(.14)).Shrink(0).Children(func() {
 					ui.Text(c, tx.ExtTransNodeReadyBadge()).FontSize(10.5).FontWeight(500).TextColor(p.Success).SingleLine()
 				})
@@ -252,88 +265,8 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 			})
 		})
 
-		ui.Column(c.Key("ext-trans-model-sec")).FillWidth().Gap(6).Children(func() {
-			ui.Row(c).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
-				ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
-					ui.Text(c, tx.ExtTransModelLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-					ui.Text(c, tx.ExtTransModelDesc()).FontSize(11.5).TextColor(p.Muted)
-				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					autoLabel := tx.ExtTransModelAutoOption()
-					if autoModel != "" {
-						autoLabel = tx.ExtTransModelAutoResolvedFmt(autoModel)
-					}
-					opts := []selectOption{{Value: "", Label: autoLabel}}
-					curModel := nodeTrans.Model
-					inList := curModel == ""
-					for _, m := range models {
-						opts = append(opts, selectOption{Value: m, Label: m})
-						if m == curModel {
-							inList = true
-						}
-					}
-					if !inList && curModel != "" {
-						opts = append(opts, selectOption{Value: curModel, Label: curModel})
-					}
-					selVal := curModel
-					sel := settingsSelect(c.Key("ext-trans-model-sel"), &selVal, opts)
-					sel.OnChange(func() {
-						chosen := strings.TrimSpace(selVal)
-						a.subsystems.translation.modelDraft = chosen
-						a.commitNodeTranslationConfig(target, func(nt *kongd.NodeTranslationServiceConfig) {
-							nt.Model = chosen
-							nt.Enabled = true
-						})
-						a.invalidateAllWindows()
-					})
-
-					refBtn := settingsButton(c, "ext-trans-model-refresh", p, tx.ExtTransModelRefresh()).Disabled(modelsLoading || !nodeOnline)
-					refBtn.OnClick(func() {
-						a.refreshTranslationModelsAsync()
-					})
-				})
-			})
-			if modelsErr != "" {
-				ui.Text(c, modelsErr).FontSize(11.5).TextColor(p.Danger).Selectable()
-			}
-		})
-
-		ui.Column(c.Key("ext-trans-apikey-sec")).FillWidth().Gap(6).Children(func() {
-			ui.Row(c).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
-				ui.Column(c).Grow(1).MinWidth(160).Gap(2).Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tx.ExtTransAPIKeyLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-						if hasKey {
-							ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.12)).Shrink(0).Children(func() {
-								ui.Text(c, tx.ExtTransAPIKeySaved()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
-							})
-						}
-					})
-					ui.Text(c, tx.ExtTransAPIKeyDesc()).FontSize(11.5).TextColor(p.Muted)
-				})
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-					placeholder := "sk-..."
-					if hasKey {
-						placeholder = "••••••••"
-					}
-					keyIn := settingsTextField(c, "ext-trans-apikey-in", &a.subsystems.translation.apiKeyDraft, tx.ExtTransAPIKeyLabel(), placeholder, 180).Password()
-					_ = keyIn
-					saveBtn := settingsButton(c, "ext-trans-apikey-save", p, tx.ExtTransAPIKeySave()).Disabled(strings.TrimSpace(a.subsystems.translation.apiKeyDraft) == "" || !nodeOnline)
-					saveBtn.OnClick(func() {
-						a.saveTranslationAPIKeyAsync(a.subsystems.translation.apiKeyDraft)
-					})
-					if hasKey {
-						clrBtn := settingsButton(c, "ext-trans-apikey-clear", p, tx.ExtTransAPIKeyClear()).Disabled(!nodeOnline)
-						clrBtn.OnClick(func() {
-							a.saveTranslationAPIKeyAsync("")
-						})
-					}
-				})
-			})
-			if keyErr != "" {
-				ui.Text(c, keyErr).FontSize(11.5).TextColor(p.Danger).Selectable()
-			}
-		})
+		a.renderTranslationSettingsModelRow(c, p, tx, st)
+		a.renderTranslationSettingsAPIKeyRow(c, p, tx, st)
 
 		ui.Row(c.Key("ext-trans-allow-borrow-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -355,7 +288,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 			if testBusy {
 				testLabel = tx.ExtTransTesting()
 			}
-			testBtn := settingsButton(c, "ext-trans-test-btn", p, testLabel).Disabled(testBusy || !nodeOnline)
+			testBtn := settingsButton(c, "ext-trans-test-btn", p, testLabel).Disabled(testBusy || !st.nodeOnline)
 			testBtn.OnClick(func() {
 				a.testTranslationConnectionAsync()
 			})
@@ -367,6 +300,92 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 				}
 			}
 		})
+	})
+}
+
+func (a *app) renderTranslationSettingsModelRow(c *ui.Context, p uiPalette, tx locales.Messages, st translationSettingsCardState) {
+	ui.Column(c.Key("ext-trans-model-sec")).FillWidth().Gap(6).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
+				ui.Text(c, tx.ExtTransModelLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.ExtTransModelDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				autoLabel := tx.ExtTransModelAutoOption()
+				if st.autoModel != "" {
+					autoLabel = tx.ExtTransModelAutoResolvedFmt(st.autoModel)
+				}
+				opts := []selectOption{{Value: "", Label: autoLabel}}
+				curModel := st.nodeTrans.Model
+				inList := curModel == ""
+				for _, m := range st.models {
+					opts = append(opts, selectOption{Value: m, Label: m})
+					if m == curModel {
+						inList = true
+					}
+				}
+				if !inList && curModel != "" {
+					opts = append(opts, selectOption{Value: curModel, Label: curModel})
+				}
+				selVal := curModel
+				sel := settingsSelect(c.Key("ext-trans-model-sel"), &selVal, opts)
+				sel.OnChange(func() {
+					chosen := strings.TrimSpace(selVal)
+					a.subsystems.translation.modelDraft = chosen
+					a.commitNodeTranslationConfig(st.target, func(nt *kongd.NodeTranslationServiceConfig) {
+						nt.Model = chosen
+						nt.Enabled = true
+					})
+					a.invalidateAllWindows()
+				})
+
+				refBtn := settingsButton(c, "ext-trans-model-refresh", p, tx.ExtTransModelRefresh()).Disabled(st.modelsLoading || !st.nodeOnline)
+				refBtn.OnClick(func() {
+					a.refreshTranslationModelsAsync()
+				})
+			})
+		})
+		if st.modelsErr != "" {
+			ui.Text(c, st.modelsErr).FontSize(11.5).TextColor(p.Danger).Selectable()
+		}
+	})
+}
+
+func (a *app) renderTranslationSettingsAPIKeyRow(c *ui.Context, p uiPalette, tx locales.Messages, st translationSettingsCardState) {
+	ui.Column(c.Key("ext-trans-apikey-sec")).FillWidth().Gap(6).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+			ui.Column(c).Grow(1).MinWidth(160).Gap(2).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, tx.ExtTransAPIKeyLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+					if st.hasKey {
+						ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.12)).Shrink(0).Children(func() {
+							ui.Text(c, tx.ExtTransAPIKeySaved()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+						})
+					}
+				})
+				ui.Text(c, tx.ExtTransAPIKeyDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+				placeholder := "sk-..."
+				if st.hasKey {
+					placeholder = "••••••••"
+				}
+				_ = settingsTextField(c, "ext-trans-apikey-in", &a.subsystems.translation.apiKeyDraft, tx.ExtTransAPIKeyLabel(), placeholder, 180).Password()
+				saveBtn := settingsButton(c, "ext-trans-apikey-save", p, tx.ExtTransAPIKeySave()).Disabled(strings.TrimSpace(a.subsystems.translation.apiKeyDraft) == "" || !st.nodeOnline)
+				saveBtn.OnClick(func() {
+					a.saveTranslationAPIKeyAsync(a.subsystems.translation.apiKeyDraft)
+				})
+				if st.hasKey {
+					clrBtn := settingsButton(c, "ext-trans-apikey-clear", p, tx.ExtTransAPIKeyClear()).Disabled(!st.nodeOnline)
+					clrBtn.OnClick(func() {
+						a.saveTranslationAPIKeyAsync("")
+					})
+				}
+			})
+		})
+		if st.keyErr != "" {
+			ui.Text(c, st.keyErr).FontSize(11.5).TextColor(p.Danger).Selectable()
+		}
 	})
 }
 
@@ -710,7 +729,7 @@ func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p u
 	}
 
 	if isPhoneWorkspace(c) {
-		phonePopoverOrSheet(c, "ext-trans-agents-sheet", trigger, &a.subsystems.translation.agentsMenuOpen, tx.ExtTransAgentsLabel(), popupColor, t.Text.Alpha(.14), nil, func(_ ui.Element, _ bool) {
+		phonePopoverOrSheet(c, trigger, phonePopoverSheetOpts{key: "ext-trans-agents-sheet", open: &a.subsystems.translation.agentsMenuOpen, title: tx.ExtTransAgentsLabel(), sheetBg: popupColor, borderCol: t.Text.Alpha(.14)}, func(_ ui.Element, _ bool) {
 			ui.Scroll(c.Key("ext-trans-agents-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(2).Children(func() {
 					renderItems(true)

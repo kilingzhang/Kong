@@ -205,95 +205,99 @@ func (a *app) mobileDeviceSourcesSection(c *ui.Context, p uiPalette, card ui.Col
 		}
 
 		if st.sshEditorOpen {
-			settingsRule(c, p)
-			ui.Column(c.Key("dev-ssh-editor-"+previewSID)).FillWidth().Padding(10, 0).Gap(8).Children(func() {
-				ui.Text(c, func() string {
-					if st.sshEditingID != "" {
-						return tx.DevEditSSHHost()
-					}
-					return tx.DevAddSSHHost()
-				}()).FontSize(12.5).FontWeight(600).TextColor(p.Text)
+			a.renderDeviceSSHEditorForm(c, p, tx, previewSID, st)
+		}
+	})
+}
 
-				fieldRow := func(key, lbl, placeholder string, val *string) {
-					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, lbl).FontSize(12).TextColor(p.Muted).Width(100)
-						ui.TextInputBase(c.Key("dev-ssh-f-"+key), val).
-							Placeholder(placeholder).PlaceholderColor(p.Muted).
-							Grow(1).MinWidth(0).Height(28).Padding(0, 8).Radius(6).
-							FontSize(12.5).TextColor(p.Text).Background(p.SurfaceSubtle).Border(0.5, p.Border)
-					})
-				}
+func (a *app) renderDeviceSSHEditorForm(c *ui.Context, p uiPalette, tx locales.Messages, previewSID string, st *serverDeviceClientState) {
+	settingsRule(c, p)
+	ui.Column(c.Key("dev-ssh-editor-"+previewSID)).FillWidth().Padding(10, 0).Gap(8).Children(func() {
+		ui.Text(c, func() string {
+			if st.sshEditingID != "" {
+				return tx.DevEditSSHHost()
+			}
+			return tx.DevAddSSHHost()
+		}()).FontSize(12.5).FontWeight(600).TextColor(p.Text)
 
-				fieldRow("label", tx.DevSSHLabelField(), tx.DevSSHLabelPlaceholder(), &st.sshDraftLabel)
-				fieldRow("target", tx.DevSSHTargetField(), tx.DevSSHTargetPlaceholder(), &st.sshDraftTarget)
-				fieldRow("identity", tx.DevSSHIdentityField(), tx.DevSSHIdentityPlaceholder(), &st.sshDraftIdentity)
-				fieldRow("port", tx.DevSSHPortField(), "22", &st.sshDraftPort)
-
-				if st.sshDraftErr != "" {
-					ui.Text(c, st.sshDraftErr).FontSize(11.5).TextColor(p.Danger)
-				}
-
-				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-					cancelBtn := settingsButton(c, "dev-ssh-cancel", p, tx.DevCancel())
-					cancelBtn.OnClick(func() {
-						st.sshEditorOpen = false
-						st.sshEditingID = ""
-						st.sshDraftErr = ""
-						a.invalidateAllWindows()
-					})
-					saveBtn := settingsPrimaryButton(c, "dev-ssh-save", p, tx.DevSave()).Disabled(st.sshSaveBusy)
-					saveBtn.OnClick(func() {
-						target := strings.TrimSpace(st.sshDraftTarget)
-						if target == "" {
-							st.sshDraftErr = tx.DevSSHTargetRequired()
-							a.invalidateAllWindows()
-							return
-						}
-						port := 0
-						if pStr := strings.TrimSpace(st.sshDraftPort); pStr != "" {
-							parsed, err := strconv.Atoi(pStr)
-							if err != nil || parsed < 1 || parsed > 65535 {
-								st.sshDraftErr = tx.DevSSHPortInvalid()
-								a.invalidateAllWindows()
-								return
-							}
-							port = parsed
-						}
-						label := strings.TrimSpace(st.sshDraftLabel)
-						if label == "" {
-							label = target
-						}
-						id := st.sshEditingID
-						if id == "" {
-							id = fmt.Sprintf("ssh-%d", time.Now().UnixNano())
-						}
-						entry := devicesvc.SSHHostConfig{
-							Kind:         "ssh",
-							ID:           id,
-							Label:        label,
-							Target:       target,
-							IdentityFile: strings.TrimSpace(st.sshDraftIdentity),
-							Port:         port,
-						}
-						next := make([]devicesvc.SSHHostConfig, 0, len(st.state.SSHHosts)+1)
-						replaced := false
-						for _, cur := range st.state.SSHHosts {
-							if cur.ID == id {
-								next = append(next, entry)
-								replaced = true
-							} else {
-								next = append(next, cur)
-							}
-						}
-						if !replaced {
-							next = append(next, entry)
-						}
-						st.sshDraftErr = ""
-						a.saveDeviceSSHHostsAsync(previewSID, next)
-					})
-				})
+		fieldRow := func(key, lbl, placeholder string, val *string) {
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, lbl).FontSize(12).TextColor(p.Muted).Width(100)
+				ui.TextInputBase(c.Key("dev-ssh-f-"+key), val).
+					Placeholder(placeholder).PlaceholderColor(p.Muted).
+					Grow(1).MinWidth(0).Height(28).Padding(0, 8).Radius(6).
+					FontSize(12.5).TextColor(p.Text).Background(p.SurfaceSubtle).Border(0.5, p.Border)
 			})
 		}
+
+		fieldRow("label", tx.DevSSHLabelField(), tx.DevSSHLabelPlaceholder(), &st.sshDraftLabel)
+		fieldRow("target", tx.DevSSHTargetField(), tx.DevSSHTargetPlaceholder(), &st.sshDraftTarget)
+		fieldRow("identity", tx.DevSSHIdentityField(), tx.DevSSHIdentityPlaceholder(), &st.sshDraftIdentity)
+		fieldRow("port", tx.DevSSHPortField(), "22", &st.sshDraftPort)
+
+		if st.sshDraftErr != "" {
+			ui.Text(c, st.sshDraftErr).FontSize(11.5).TextColor(p.Danger)
+		}
+
+		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+			cancelBtn := settingsButton(c, "dev-ssh-cancel", p, tx.DevCancel())
+			cancelBtn.OnClick(func() {
+				st.sshEditorOpen = false
+				st.sshEditingID = ""
+				st.sshDraftErr = ""
+				a.invalidateAllWindows()
+			})
+			saveBtn := settingsPrimaryButton(c, "dev-ssh-save", p, tx.DevSave()).Disabled(st.sshSaveBusy)
+			saveBtn.OnClick(func() {
+				target := strings.TrimSpace(st.sshDraftTarget)
+				if target == "" {
+					st.sshDraftErr = tx.DevSSHTargetRequired()
+					a.invalidateAllWindows()
+					return
+				}
+				port := 0
+				if pStr := strings.TrimSpace(st.sshDraftPort); pStr != "" {
+					parsed, err := strconv.Atoi(pStr)
+					if err != nil || parsed < 1 || parsed > 65535 {
+						st.sshDraftErr = tx.DevSSHPortInvalid()
+						a.invalidateAllWindows()
+						return
+					}
+					port = parsed
+				}
+				label := strings.TrimSpace(st.sshDraftLabel)
+				if label == "" {
+					label = target
+				}
+				id := st.sshEditingID
+				if id == "" {
+					id = fmt.Sprintf("ssh-%d", time.Now().UnixNano())
+				}
+				entry := devicesvc.SSHHostConfig{
+					Kind:         "ssh",
+					ID:           id,
+					Label:        label,
+					Target:       target,
+					IdentityFile: strings.TrimSpace(st.sshDraftIdentity),
+					Port:         port,
+				}
+				next := make([]devicesvc.SSHHostConfig, 0, len(st.state.SSHHosts)+1)
+				replaced := false
+				for _, cur := range st.state.SSHHosts {
+					if cur.ID == id {
+						next = append(next, entry)
+						replaced = true
+					} else {
+						next = append(next, cur)
+					}
+				}
+				if !replaced {
+					next = append(next, entry)
+				}
+				st.sshDraftErr = ""
+				a.saveDeviceSSHHostsAsync(previewSID, next)
+			})
+		})
 	})
 }
 

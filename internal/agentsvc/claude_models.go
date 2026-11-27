@@ -119,6 +119,11 @@ func bundledClaudeCatalogModels() []ModelOption {
 	modalities := []string{"text", "image"}
 	cw200k1m := []string{"200k", "1m"}
 
+	out := bundledClaudeOpusAndFableModels(effortsWithUltracode, effortsOpus47, efforts46, efforts45, modalities, cw200k1m)
+	return append(out, bundledClaudeSonnetAndHaikuModels(effortsWithUltracode, effortsSonnet5, efforts46, modalities, cw200k1m)...)
+}
+
+func bundledClaudeOpusAndFableModels(effortsWithUltracode, effortsOpus47, efforts46, efforts45, modalities, cw200k1m []string) []ModelOption {
 	return []ModelOption{
 		{
 			ID:                     "claude-opus-5-5",
@@ -265,6 +270,11 @@ func bundledClaudeCatalogModels() []ModelOption {
 			ServiceTiers:           []string{"standard", "fast"},
 			FixedContextTokens:     200_000,
 		},
+	}
+}
+
+func bundledClaudeSonnetAndHaikuModels(effortsWithUltracode, effortsSonnet5, efforts46, modalities, cw200k1m []string) []ModelOption {
+	return []ModelOption{
 		{
 			ID:                     "claude-sonnet-5",
 			Model:                  "claude-sonnet-5",

@@ -30,7 +30,9 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 			})
 		}()
 	}
-	ws, err := dialWebSocketWithOptions(ctx, c.dialTransport, "/api/control", c.buildWSDialOptions(ControlProtocol))
+	ws, err := dialWebSocketWithOptions(ctx, func(dCtx context.Context) (net.Conn, error) {
+		return c.dialTransportWithPriority(dCtx, irohStreamPriorityControl)
+	}, "/api/control", c.buildWSDialOptions(ControlProtocol))
 	if err != nil {
 		return err
 	}
@@ -43,6 +45,9 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 	if opts.APIRevision != nil {
 		rev = *opts.APIRevision
 	}
+	c.mu.Lock()
+	irohBidi := c.irohBidirectional
+	c.mu.Unlock()
 	var helloFeatures []string
 	if !opts.DisableChunkedMessages {
 		helloFeatures = append(helloFeatures, FeatureChunkedMessages)
@@ -52,6 +57,9 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 	}
 	if opts.Bootstrap.OmitMutationIndex {
 		helloFeatures = append(helloFeatures, FeatureOmitMutationIndex)
+	}
+	if irohBidi && kind == "mesh_peer" {
+		helloFeatures = append(helloFeatures, FeatureP2PBidirectional)
 	}
 	hello := HelloMessage{
 		Type:           "hello",

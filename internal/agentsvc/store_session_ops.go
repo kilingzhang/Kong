@@ -255,7 +255,7 @@ func (s *Store) SetSessionSettled(sessionID string, settled bool) (Session, Inde
 	prevSessions := cloneSessions(s.sessions)
 	nowMs := s.now().UnixMilli()
 	if settled {
-		if s.sessions[idx].SettledAt != nil && s.sessions[idx].PinnedAt == nil && !s.sessions[idx].HasUnread && s.sessions[idx].ManualUnreadAt == 0 {
+		if s.sessions[idx].SettledAt != nil && s.sessions[idx].PinnedAt == nil && !s.sessions[idx].HasUnread {
 			return cloneSession(s.sessions[idx]), s.snapshotLocked(), nil
 		}
 		s.sessions[idx].SettledAt = &nowMs
@@ -471,7 +471,6 @@ func (s *Store) FailRunningSessions(errText string) (IndexSnapshot, []Session) {
 		}
 		if !s.sessions[i].IsHiddenChild() {
 			s.sessions[i].HasUnread = true
-			s.sessions[i].ManualUnreadAt = 0
 		}
 		s.sessions[i].UpdatedAt = nowMs
 		changed = append(changed, cloneSession(s.sessions[i]))
@@ -519,7 +518,6 @@ func (s *Store) RecoverRunningSessions() ([]Session, IndexSnapshot) {
 		sess.InterruptedByRestart = !sess.AwaitingInput
 		sess.AwaitingInput = false
 		sess.HasUnread = false
-		sess.ManualUnreadAt = 0
 		sess.TurnStartedAt = nil
 		sess.SettledAt = nil
 		if sub := sess.ProviderSubagent; sub != nil && IsSubagentActiveStatus(sub.Status) {

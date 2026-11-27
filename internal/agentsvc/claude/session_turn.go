@@ -28,6 +28,18 @@ func (s *Session) SwitchModelInSession(ctx context.Context, model, effort, servi
 	return s.SwitchSelectionInSession(ctx, model, effort, serviceTier, cw, at, uc)
 }
 
+type claudeSelectionSwitchSpec struct {
+	reqModel       string
+	routedModel    string
+	wireModel      string
+	reqEffort      string
+	cliEffort      string
+	reqTier        string
+	reqCW          string
+	alwaysThinking *bool
+	ultracode      bool
+}
+
 // SwitchSelectionInSession applies model, effort, fastMode, ultracode, contextWindow, and alwaysThinking
 // changes live when safe (matching T3 Code canApplyClaudeSelectionLive), or cleanly restarts the warm CLI
 // when required (binary upgrade, pinned custom alias change, clearing effort to default, or permission mismatch).
@@ -49,6 +61,17 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 	reqEffort := strings.TrimSpace(effort)
 	cliEffort, _ := agentsvc.NormalizeClaudeEffortForModel(reqModel, reqEffort)
 	reqTier := strings.TrimSpace(serviceTier)
+	sel := claudeSelectionSwitchSpec{
+		reqModel:       reqModel,
+		routedModel:    routedModel,
+		wireModel:      wireModel,
+		reqEffort:      reqEffort,
+		cliEffort:      cliEffort,
+		reqTier:        reqTier,
+		reqCW:          reqCW,
+		alwaysThinking: alwaysThinking,
+		ultracode:      ultracode,
+	}
 
 	s.mu.Lock()
 	prevBinReal := s.procState.startedBinaryRealPath
@@ -59,9 +82,10 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 	prevOpenedPerm := s.mcp.openedPermissionMode
 	hasBg := s.runningBackgroundTaskCountLocked() > 0
 	activeTurn := s.turn.activeTurnID
+	procEnv := s.procState.procEnv
 	s.mu.Unlock()
 
-	cfgDir := ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), s.procState.procEnv)
+	cfgDir := ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), procEnv)
 	bypassAvail := ResolveBypassAvailability(cfgDir, s.cwd, parsedExtra.settingsMap)
 	wantPerm, _ := RuntimeModeToClaudePermissionModeWithPolicy(s.runtimeMode, bypassAvail)
 
@@ -73,74 +97,108 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 	permMismatch := prevOpenedPerm != "" && wantPerm != "" && prevOpenedPerm != wantPerm
 	cwChanged := reqCW != "" && reqCW != prevCW && wireModel == ""
 
-	needsRestart := binaryUpgraded || pinnedChanged || clearingEffort || permMismatch || cwChanged
-	if needsRestart {
+	if binaryUpgraded || pinnedChanged || clearingEffort || permMismatch || cwChanged {
 		if hasBg {
 			return errors.New("cannot restart Claude Code to apply model/settings change while background tasks are running")
 		}
 		if activeTurn == "" {
-			s.mu.Lock()
-			if reqModel != "" {
-				s.model = reqModel
-			}
-			if reqEffort != "" {
-				if strings.EqualFold(reqEffort, "default") {
-					s.effort = ""
-				} else {
-					s.effort = reqEffort
-				}
-			}
-			if reqTier != "" {
-				s.serviceTier = reqTier
-			}
-			if reqCW != "" {
-				s.contextWindow = reqCW
-			}
-			if alwaysThinking != nil {
-				v := *alwaysThinking
-				s.alwaysThinking = &v
-			}
-			s.ultracode = ultracode
-			oldProc := s.proc
-			s.proc = nil
-			s.procState.idleExited = true
-			s.mu.Unlock()
-			if oldProc != nil {
-				_ = oldProc.Close()
-			}
-			if _, err := s.ensureWarmProcess(ctx); err != nil {
-				return err
-			}
-			s.armIdleTimer()
-			return nil
+			return s.restartClaudeSessionForSelection(ctx, sel)
 		}
 	}
 
 	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
 	defer cancel()
 
-	invalidateOnErr := func() {
-		s.mu.Lock()
-		s.procState.startedWithModel = ""
-		s.mu.Unlock()
+	if err := s.applyClaudeLiveSelectionControls(ctlCtx, proc, sel); err != nil {
+		return err
+	}
+	if err := s.verifyClaudeSettingsReadback(ctlCtx, proc, sel); err != nil {
+		return err
 	}
 
-	if wireModel != "" {
+	s.commitClaudeSelectionState(sel, false)
+	s.armIdleTimer()
+	return nil
+}
+
+func (s *Session) invalidateStartedModel() {
+	s.mu.Lock()
+	s.procState.startedWithModel = ""
+	s.mu.Unlock()
+}
+
+func (s *Session) commitClaudeSelectionState(sel claudeSelectionSwitchSpec, restarting bool) {
+	s.mu.Lock()
+	prevModel := s.model
+	prevCW := s.procState.startedContextWindow
+	if sel.reqModel != "" {
+		s.model = sel.reqModel
+	}
+	if sel.reqEffort != "" {
+		if strings.EqualFold(sel.reqEffort, "default") {
+			s.effort = ""
+		} else {
+			s.effort = sel.reqEffort
+		}
+	}
+	if sel.reqTier != "" {
+		s.serviceTier = sel.reqTier
+	}
+	if sel.reqCW != "" {
+		s.contextWindow = sel.reqCW
+		if !restarting {
+			s.procState.startedContextWindow = sel.reqCW
+		}
+	}
+	if !restarting && ((sel.reqCW != "" && !strings.EqualFold(sel.reqCW, prevCW)) || (sel.reqModel != "" && !strings.EqualFold(sel.reqModel, prevModel))) {
+		s.usage.contextWindows = nil
+	}
+	if sel.alwaysThinking != nil {
+		v := *sel.alwaysThinking
+		s.alwaysThinking = &v
+	}
+	s.ultracode = sel.ultracode
+	s.mu.Unlock()
+}
+
+func (s *Session) restartClaudeSessionForSelection(ctx context.Context, sel claudeSelectionSwitchSpec) error {
+	s.commitClaudeSelectionState(sel, true)
+	s.mu.Lock()
+	oldProc := s.proc
+	s.proc = nil
+	s.procState.idleExited = true
+	s.mu.Unlock()
+	if oldProc != nil {
+		_ = oldProc.Close()
+	}
+	if _, err := s.ensureWarmProcess(ctx); err != nil {
+		return err
+	}
+	s.armIdleTimer()
+	return nil
+}
+
+func (s *Session) applyClaudeLiveSelectionControls(ctlCtx context.Context, proc *liveClaudeProcess, sel claudeSelectionSwitchSpec) error {
+	if sel.wireModel != "" {
 		if _, err := proc.sendControlRequest(ctlCtx, map[string]any{
 			"subtype": ControlSubtypeSetModel,
-			"model":   wireModel,
+			"model":   sel.wireModel,
 		}); err != nil {
-			invalidateOnErr()
+			s.invalidateStartedModel()
 			return fmt.Errorf("claude set_model failed: %w", err)
 		}
 	}
 
+	s.mu.Lock()
+	curUltracode := s.ultracode
+	s.mu.Unlock()
+
 	flagSettings := map[string]any{}
-	if cliEffort != "" {
-		flagSettings["effortLevel"] = cliEffort
+	if sel.cliEffort != "" {
+		flagSettings["effortLevel"] = sel.cliEffort
 	}
-	if reqTier != "" {
-		switch strings.ToLower(reqTier) {
+	if sel.reqTier != "" {
+		switch strings.ToLower(sel.reqTier) {
 		case "fast":
 			flagSettings["fastMode"] = true
 		case "standard", "default":
@@ -148,89 +206,67 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 		}
 	}
 	// Keep ultracode orthogonal to fastMode (matching T3 Code ClaudeModelCatalog withUltracodeToggle).
-	if ultracode {
+	if sel.ultracode {
 		flagSettings["ultracode"] = true
-	} else if s.ultracode {
+	} else if curUltracode {
 		flagSettings["ultracode"] = nil
 	}
-	if alwaysThinking != nil {
-		flagSettings["alwaysThinkingEnabled"] = *alwaysThinking
+	if sel.alwaysThinking != nil {
+		flagSettings["alwaysThinkingEnabled"] = *sel.alwaysThinking
 	}
 	if len(flagSettings) > 0 {
 		if _, err := proc.sendControlRequest(ctlCtx, map[string]any{
 			"subtype":  ControlSubtypeApplyFlagSettings,
 			"settings": flagSettings,
 		}); err != nil {
-			invalidateOnErr()
+			s.invalidateStartedModel()
 			return fmt.Errorf("claude apply_flag_settings failed: %w", err)
 		}
 	}
+	return nil
+}
 
-	if reqModel != "" || cliEffort != "" {
-		rawReadback, err := proc.sendControlRequest(ctlCtx, map[string]any{
-			"subtype": ControlSubtypeGetSettings,
-		})
-		if err != nil {
-			if !isUnsupportedControlSubtypeErr(err) {
-				invalidateOnErr()
-				return fmt.Errorf("claude get_settings readback failed: %w", err)
-			}
-		} else if len(rawReadback) > 0 {
-			var rb settingsReadback
-			if json.Unmarshal(rawReadback, &rb) == nil {
-				if reqModel != "" && strings.TrimSpace(rb.Effective.Model) != "" &&
-					!strings.EqualFold(strings.TrimSpace(rb.Effective.Model), reqModel) &&
-					!strings.EqualFold(strings.TrimSpace(rb.Effective.Model), routedModel) &&
-					!strings.EqualFold(strings.TrimSpace(rb.Effective.Model), wireModel) {
-					invalidateOnErr()
-					return &SettingsReadbackMismatchError{
-						Field:    "model",
-						Expected: reqModel,
-						Actual:   strings.TrimSpace(rb.Effective.Model),
-					}
-				}
-				if cliEffort != "" && strings.TrimSpace(rb.Effective.EffortLevel) != "" &&
-					!strings.EqualFold(strings.TrimSpace(rb.Effective.EffortLevel), cliEffort) {
-					invalidateOnErr()
-					return &SettingsReadbackMismatchError{
-						Field:    "effortLevel",
-						Expected: cliEffort,
-						Actual:   strings.TrimSpace(rb.Effective.EffortLevel),
-					}
-				}
-			}
+func (s *Session) verifyClaudeSettingsReadback(ctlCtx context.Context, proc *liveClaudeProcess, sel claudeSelectionSwitchSpec) error {
+	if sel.reqModel == "" && sel.cliEffort == "" {
+		return nil
+	}
+	rawReadback, err := proc.sendControlRequest(ctlCtx, map[string]any{
+		"subtype": ControlSubtypeGetSettings,
+	})
+	if err != nil {
+		if !isUnsupportedControlSubtypeErr(err) {
+			s.invalidateStartedModel()
+			return fmt.Errorf("claude get_settings readback failed: %w", err)
+		}
+		return nil
+	}
+	if len(rawReadback) == 0 {
+		return nil
+	}
+	var rb settingsReadback
+	if json.Unmarshal(rawReadback, &rb) != nil {
+		return nil
+	}
+	if sel.reqModel != "" && strings.TrimSpace(rb.Effective.Model) != "" &&
+		!strings.EqualFold(strings.TrimSpace(rb.Effective.Model), sel.reqModel) &&
+		!strings.EqualFold(strings.TrimSpace(rb.Effective.Model), sel.routedModel) &&
+		!strings.EqualFold(strings.TrimSpace(rb.Effective.Model), sel.wireModel) {
+		s.invalidateStartedModel()
+		return &SettingsReadbackMismatchError{
+			Field:    "model",
+			Expected: sel.reqModel,
+			Actual:   strings.TrimSpace(rb.Effective.Model),
 		}
 	}
-
-	s.mu.Lock()
-	prevModel := s.model
-	if reqModel != "" {
-		s.model = reqModel
-	}
-	if reqEffort != "" {
-		if strings.EqualFold(reqEffort, "default") {
-			s.effort = ""
-		} else {
-			s.effort = reqEffort
+	if sel.cliEffort != "" && strings.TrimSpace(rb.Effective.EffortLevel) != "" &&
+		!strings.EqualFold(strings.TrimSpace(rb.Effective.EffortLevel), sel.cliEffort) {
+		s.invalidateStartedModel()
+		return &SettingsReadbackMismatchError{
+			Field:    "effortLevel",
+			Expected: sel.cliEffort,
+			Actual:   strings.TrimSpace(rb.Effective.EffortLevel),
 		}
 	}
-	if reqTier != "" {
-		s.serviceTier = reqTier
-	}
-	if reqCW != "" {
-		s.contextWindow = reqCW
-		s.procState.startedContextWindow = reqCW
-	}
-	if (reqCW != "" && !strings.EqualFold(reqCW, prevCW)) || (reqModel != "" && !strings.EqualFold(reqModel, prevModel)) {
-		s.usage.contextWindows = nil
-	}
-	if alwaysThinking != nil {
-		v := *alwaysThinking
-		s.alwaysThinking = &v
-	}
-	s.ultracode = ultracode
-	s.mu.Unlock()
-	s.armIdleTimer()
 	return nil
 }
 
@@ -267,134 +303,18 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		ctx = context.Background()
 	}
 
-	// Match T3 Code #38528: before reusing a warm process, check if an external `claude --resume`
-	// terminal session appended unseen messages to the `.jsonl` transcript. Skip if resuming at a
-	// specific message anchor or if scheduled wakeups / background work are active.
-	s.mu.Lock()
-	hasLiveProc := s.proc != nil && s.proc.Alive()
-	existingNativeID := s.nativeThreadID
-	hasBgWork := s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.scheduledWakeups) > 0
-	hasResumeAnchor := s.resumeAtTurnID != ""
-	var emittedCopy map[string]struct{}
-	if hasLiveProc && existingNativeID != "" && !hasBgWork && !hasResumeAnchor && len(s.stream.emittedMessageUUIDs) > 0 {
-		emittedCopy = make(map[string]struct{}, len(s.stream.emittedMessageUUIDs))
-		for k := range s.stream.emittedMessageUUIDs {
-			emittedCopy[k] = struct{}{}
-		}
-	}
-	procEnvCopy := s.procState.procEnv
-	if len(req.AllowedTools) > 0 {
-		s.mcp.allowedTools = append([]string(nil), req.AllowedTools...)
-	}
-	if len(req.DisallowedTools) > 0 {
-		s.mcp.disallowedTools = append([]string(nil), req.DisallowedTools...)
-	}
-	s.mu.Unlock()
-
-	if len(emittedCopy) > 0 {
-		cfgDir := ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), procEnvCopy)
-		if agentsvc.TranscriptHasUnseenMessages(cfgDir, existingNativeID, emittedCopy) {
-			s.mu.Lock()
-			if s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 {
-				stale := s.proc
-				s.proc = nil
-				s.procState.idleExited = true
-				s.mu.Unlock()
-				_ = stale.Close()
-			} else {
-				s.mu.Unlock()
-			}
-		}
-	}
-
-	if hasLiveProc && !hasBgWork {
-		var wantPluginDirs []string
-		if s.driver.pluginDirs != nil {
-			wantPluginDirs = s.driver.pluginDirs(s.cwd)
-		}
-		var staleProc *liveClaudeProcess
-		s.mu.Lock()
-		if s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 &&
-			(s.procState.recycleForExtensionChange || !slices.Equal(s.procState.startedPluginDirs, wantPluginDirs)) {
-			s.stopIdleTimerLocked()
-			staleProc = s.proc
-			s.proc = nil
-			s.procState.idleExited = true
-			s.procState.idlePinStartedAt = time.Time{}
-			s.procState.recycleForExtensionChange = false
-		}
-		s.mu.Unlock()
-		if staleProc != nil {
-			_ = staleProc.Close()
-		}
-	}
+	s.recycleStaleClaudeProcBeforeTurn(req.AllowedTools, req.DisallowedTools)
 
 	proc, err := s.ensureWarmProcess(ctx)
 	if err != nil {
 		return "", err
 	}
 
-	// Apply per-turn model/effort/fastMode/ultracode/contextWindow/alwaysThinking hot-switch if requested.
-	s.mu.Lock()
-	curModel := s.model
-	curEffort := s.effort
-	curTier := s.serviceTier
-	curCW := s.contextWindow
-	curAT := s.alwaysThinking
-	curUC := s.ultracode
-	s.mu.Unlock()
 	wantModel := strings.TrimSpace(req.Model)
 	wantEffort := strings.TrimSpace(req.Effort)
-	wantTier := strings.TrimSpace(req.ServiceTier)
-	wantCW := strings.TrimSpace(req.ContextWindow)
-	wantUC := req.Ultracode || strings.EqualFold(wantTier, "ultracode")
-	atChanged := req.AlwaysThinking != nil && (curAT == nil || *req.AlwaysThinking != *curAT)
-	if (wantModel != "" && wantModel != curModel) ||
-		(wantEffort != "" && wantEffort != curEffort) ||
-		(wantTier != "" && wantTier != curTier) ||
-		(wantCW != "" && wantCW != curCW) ||
-		atChanged ||
-		(wantUC != curUC) {
-		if err := s.SwitchSelectionInSession(ctx, wantModel, wantEffort, wantTier, wantCW, req.AlwaysThinking, wantUC); err != nil {
-			return "", err
-		}
-		proc, err = s.ensureWarmProcess(ctx)
-		if err != nil {
-			return "", err
-		}
-	}
-
-	// Read active/opened permission modes AFTER SwitchSelectionInSession (which may have restarted the process).
-	s.mu.Lock()
-	activePerm := s.mcp.activePermissionMode
-	openedPerm := s.mcp.openedPermissionMode
-	effModel := s.model
-	effEffort := s.effort
-	s.mu.Unlock()
-
-	// Restore permission mode if a previous denied ExitPlanMode left Claude in plan mode.
-	if activePerm == "plan" && openedPerm != "" && openedPerm != "plan" {
-		ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
-		_, permErr := proc.sendControlRequest(ctlCtx, map[string]any{
-			"subtype": ControlSubtypeSetPermissionMode,
-			"mode":    openedPerm,
-		})
-		if permErr != nil && openedPerm == "bypassPermissions" {
-			_, permErr = proc.sendControlRequest(ctlCtx, map[string]any{
-				"subtype": ControlSubtypeSetPermissionMode,
-				"mode":    "default",
-			})
-			if permErr == nil {
-				openedPerm = "default"
-			}
-		}
-		cancel()
-		if permErr != nil {
-			return "", fmt.Errorf("failed to restore Claude permission mode %q after plan mode: %w", openedPerm, permErr)
-		}
-		s.mu.Lock()
-		s.mcp.activePermissionMode = openedPerm
-		s.mu.Unlock()
+	proc, effModel, effEffort, err := s.applyClaudeTurnSelectionAndPerm(ctx, proc, req, wantModel, wantEffort)
+	if err != nil {
+		return "", err
 	}
 
 	s.mu.Lock()
@@ -406,59 +326,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		s.mu.Unlock()
 		return "", errors.New("claude session already has an active turn")
 	}
-	s.stopIdleTimerLocked()
-	s.stopRetryBudgetTimerLocked()
-	s.stopUnansweredTimerLocked()
-	tails := s.detachAllTaskTailsLocked()
-	turnID := strings.TrimSpace(req.TurnIDHint)
-	if turnID == "" {
-		turnID = agentsvc.NewProviderTurnID("claude-turn")
-	}
-	nativeID := s.nativeThreadID
-	promptUUID := GenerateUUIDv4()
-	s.turn.activeTurnID = turnID
-	s.turn.lastTurnID = ""
-	s.turn.activeTurnDone = make(chan struct{})
-	s.turn.activePromptUUID = promptUUID
-	s.turn.promptStartedSeen = false
-	s.turn.steersClosed = false
-	s.turn.userInterrupted = false
-	s.turn.wasSteered = false
-	s.turn.heldResult = nil
-	s.usage.steeredSegmentUsage = claudeTurnUsageAccum{}
-	s.usage.steeredLedgerUsage = LedgerDeltaUsage{}
-	s.usage.steeredLedgerValid = true
-	s.usage.steeredFallbackText = ""
-	s.stream.emittedAssistantText = false
-	s.turn.rejectedRateLimits = nil
-	s.turn.retryBudgetErr = ""
-	s.stream.textStream.Reset()
-	s.stream.curMessageID = ""
-	s.stream.lastThinkingMsgID = ""
-	s.stream.lastThinkingCount = 0
-	s.stream.lastThinkingText = ""
-	s.stream.lastThinkingPromoted = false
-	s.stream.seenAssistantUUIDs = make(map[string]struct{})
-	s.stream.streamBlocks = make(map[int]*claudeStreamBlockState)
-	s.stream.streamedThinking = false
-	s.stream.streamedText = false
-	s.tasks.inFlightTools = make(map[string]inFlightClaudeTool)
-	s.tasks.foregroundTasks = make(map[string]bool)
-	s.tasks.workflowStates = make(map[string]*WorkflowProgressState)
-	s.stream.compactionItemID = ""
-	s.tasks.turnHasSubagents = false
-	s.tasks.turnRootModels = make(map[string]bool)
-	s.usage.curMsgID = ""
-	s.usage.curMsgStepCounted = false
-	s.usage.curMsgUsage = nil
-	s.usage.lastStepUsage = nil
-	s.usage.turnStepCum = agentsvc.TokenUsageSnapshot{}
-	s.usage.compactionTokens = 0
-	s.usage.hasCompactionTokens = false
-	s.usage.stepStartedAt = time.Time{}
-	s.usage.stepMeasured = false
-	s.usage.turnMeasuredSteps = 0
-	budget := s.usage.attachmentBudget
+	turnID, nativeID, promptUUID, tails, budget := s.resetClaudeTurnStateLocked(req.TurnIDHint)
 	s.mu.Unlock()
 
 	drainDetachedTaskTails(tails)
@@ -523,6 +391,191 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		budget.Commit(promptUUID)
 	}
 	return turnID, nil
+}
+
+func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools []string) {
+	// Match T3 Code #38528: before reusing a warm process, check if an external `claude --resume`
+	// terminal session appended unseen messages to the `.jsonl` transcript. Skip if resuming at a
+	// specific message anchor or if scheduled wakeups / background work are active.
+	s.mu.Lock()
+	hasLiveProc := s.proc != nil && s.proc.Alive()
+	existingNativeID := s.nativeThreadID
+	hasBgWork := s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.scheduledWakeups) > 0
+	hasResumeAnchor := s.resumeAtTurnID != ""
+	var emittedCopy map[string]struct{}
+	if hasLiveProc && existingNativeID != "" && !hasBgWork && !hasResumeAnchor && len(s.stream.emittedMessageUUIDs) > 0 {
+		emittedCopy = make(map[string]struct{}, len(s.stream.emittedMessageUUIDs))
+		for k := range s.stream.emittedMessageUUIDs {
+			emittedCopy[k] = struct{}{}
+		}
+	}
+	procEnvCopy := s.procState.procEnv
+	if len(allowedTools) > 0 {
+		s.mcp.allowedTools = append([]string(nil), allowedTools...)
+	}
+	if len(disallowedTools) > 0 {
+		s.mcp.disallowedTools = append([]string(nil), disallowedTools...)
+	}
+	s.mu.Unlock()
+
+	if len(emittedCopy) > 0 {
+		cfgDir := ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), procEnvCopy)
+		if agentsvc.TranscriptHasUnseenMessages(cfgDir, existingNativeID, emittedCopy) {
+			s.mu.Lock()
+			if s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 {
+				stale := s.proc
+				s.proc = nil
+				s.procState.idleExited = true
+				s.mu.Unlock()
+				_ = stale.Close()
+			} else {
+				s.mu.Unlock()
+			}
+		}
+	}
+
+	if hasLiveProc && !hasBgWork {
+		var wantPluginDirs []string
+		if s.driver.pluginDirs != nil {
+			wantPluginDirs = s.driver.pluginDirs(s.cwd)
+		}
+		var staleProc *liveClaudeProcess
+		s.mu.Lock()
+		if s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 &&
+			(s.procState.recycleForExtensionChange || !slices.Equal(s.procState.startedPluginDirs, wantPluginDirs)) {
+			s.stopIdleTimerLocked()
+			staleProc = s.proc
+			s.proc = nil
+			s.procState.idleExited = true
+			s.procState.idlePinStartedAt = time.Time{}
+			s.procState.recycleForExtensionChange = false
+		}
+		s.mu.Unlock()
+		if staleProc != nil {
+			_ = staleProc.Close()
+		}
+	}
+}
+
+func (s *Session) applyClaudeTurnSelectionAndPerm(ctx context.Context, proc *liveClaudeProcess, req agentsvc.ProviderTurnRequest, wantModel, wantEffort string) (*liveClaudeProcess, string, string, error) {
+	// Apply per-turn model/effort/fastMode/ultracode/contextWindow/alwaysThinking hot-switch if requested.
+	s.mu.Lock()
+	curModel := s.model
+	curEffort := s.effort
+	curTier := s.serviceTier
+	curCW := s.contextWindow
+	curAT := s.alwaysThinking
+	curUC := s.ultracode
+	s.mu.Unlock()
+	wantTier := strings.TrimSpace(req.ServiceTier)
+	wantCW := strings.TrimSpace(req.ContextWindow)
+	wantUC := req.Ultracode || strings.EqualFold(wantTier, "ultracode")
+	atChanged := req.AlwaysThinking != nil && (curAT == nil || *req.AlwaysThinking != *curAT)
+	if (wantModel != "" && wantModel != curModel) ||
+		(wantEffort != "" && wantEffort != curEffort) ||
+		(wantTier != "" && wantTier != curTier) ||
+		(wantCW != "" && wantCW != curCW) ||
+		atChanged ||
+		(wantUC != curUC) {
+		if err := s.SwitchSelectionInSession(ctx, wantModel, wantEffort, wantTier, wantCW, req.AlwaysThinking, wantUC); err != nil {
+			return nil, "", "", err
+		}
+		var err error
+		proc, err = s.ensureWarmProcess(ctx)
+		if err != nil {
+			return nil, "", "", err
+		}
+	}
+
+	// Read active/opened permission modes AFTER SwitchSelectionInSession (which may have restarted the process).
+	s.mu.Lock()
+	activePerm := s.mcp.activePermissionMode
+	openedPerm := s.mcp.openedPermissionMode
+	effModel := s.model
+	effEffort := s.effort
+	s.mu.Unlock()
+
+	// Restore permission mode if a previous denied ExitPlanMode left Claude in plan mode.
+	if activePerm == "plan" && openedPerm != "" && openedPerm != "plan" {
+		ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
+		_, permErr := proc.sendControlRequest(ctlCtx, map[string]any{
+			"subtype": ControlSubtypeSetPermissionMode,
+			"mode":    openedPerm,
+		})
+		if permErr != nil && openedPerm == "bypassPermissions" {
+			_, permErr = proc.sendControlRequest(ctlCtx, map[string]any{
+				"subtype": ControlSubtypeSetPermissionMode,
+				"mode":    "default",
+			})
+			if permErr == nil {
+				openedPerm = "default"
+			}
+		}
+		cancel()
+		if permErr != nil {
+			return nil, "", "", fmt.Errorf("failed to restore Claude permission mode %q after plan mode: %w", openedPerm, permErr)
+		}
+		s.mu.Lock()
+		s.mcp.activePermissionMode = openedPerm
+		s.mu.Unlock()
+	}
+	return proc, effModel, effEffort, nil
+}
+
+func (s *Session) resetClaudeTurnStateLocked(reqTurnIDHint string) (turnID, nativeID, promptUUID string, tails []*activeTaskTail, budget *AttachmentBudget) {
+	s.stopIdleTimerLocked()
+	s.stopRetryBudgetTimerLocked()
+	s.stopUnansweredTimerLocked()
+	tails = s.detachAllTaskTailsLocked()
+	turnID = strings.TrimSpace(reqTurnIDHint)
+	if turnID == "" {
+		turnID = agentsvc.NewProviderTurnID("claude-turn")
+	}
+	nativeID = s.nativeThreadID
+	promptUUID = GenerateUUIDv4()
+	s.turn.activeTurnID = turnID
+	s.turn.lastTurnID = ""
+	s.turn.activeTurnDone = make(chan struct{})
+	s.turn.activePromptUUID = promptUUID
+	s.turn.promptStartedSeen = false
+	s.turn.steersClosed = false
+	s.turn.userInterrupted = false
+	s.turn.wasSteered = false
+	s.turn.heldResult = nil
+	s.usage.steeredSegmentUsage = claudeTurnUsageAccum{}
+	s.usage.steeredLedgerUsage = LedgerDeltaUsage{}
+	s.usage.steeredLedgerValid = true
+	s.usage.steeredFallbackText = ""
+	s.stream.emittedAssistantText = false
+	s.turn.rejectedRateLimits = nil
+	s.turn.retryBudgetErr = ""
+	s.stream.textStream.Reset()
+	s.stream.curMessageID = ""
+	s.stream.lastThinkingMsgID = ""
+	s.stream.lastThinkingCount = 0
+	s.stream.lastThinkingText = ""
+	s.stream.lastThinkingPromoted = false
+	s.stream.seenAssistantUUIDs = make(map[string]struct{})
+	s.stream.streamBlocks = make(map[int]*claudeStreamBlockState)
+	s.stream.streamedThinking = false
+	s.stream.streamedText = false
+	s.tasks.inFlightTools = make(map[string]inFlightClaudeTool)
+	s.tasks.foregroundTasks = make(map[string]bool)
+	s.stream.compactionItemID = ""
+	s.tasks.turnHasSubagents = false
+	s.tasks.turnRootModels = make(map[string]bool)
+	s.usage.curMsgID = ""
+	s.usage.curMsgStepCounted = false
+	s.usage.curMsgUsage = nil
+	s.usage.lastStepUsage = nil
+	s.usage.turnStepCum = agentsvc.TokenUsageSnapshot{}
+	s.usage.compactionTokens = 0
+	s.usage.hasCompactionTokens = false
+	s.usage.stepStartedAt = time.Time{}
+	s.usage.stepMeasured = false
+	s.usage.turnMeasuredSteps = 0
+	budget = s.usage.attachmentBudget
+	return turnID, nativeID, promptUUID, tails, budget
 }
 
 func injectClaudePromptEffort(prompt *string, model, effort string) {

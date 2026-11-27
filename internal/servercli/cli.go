@@ -177,13 +177,22 @@ func buildClientOptionsForCandidate(resolvedLocal kongd.Config, selector string,
 	return configureP2PClientOptions(opts, resolvedLocal, selector, defaultP2PClientDependencies())
 }
 
+func isLocalServerSelector(stateDir, selector string) bool {
+	s := strings.TrimSpace(selector)
+	if s == "" || strings.EqualFold(s, "local") {
+		return true
+	}
+	localHID, ok := kongd.LocalHostID(stateDir)
+	return ok && strings.EqualFold(localHID, s)
+}
+
 func resolveClientCandidates(stateDir, serverSelector string) ([]kongd.ClientOptions, error) {
 	resolvedLocal, err := kongd.ResolveConfig(kongd.Config{StateDir: stateDir, StageBin: true})
 	if err != nil {
 		return nil, err
 	}
 	selector := effectiveServerSelector(stateDir, serverSelector)
-	if selector == "" || strings.EqualFold(selector, "local") {
+	if isLocalServerSelector(resolvedLocal.StateDir, selector) {
 		return []kongd.ClientOptions{{
 			Config:      resolvedLocal,
 			Endpoint:    resolvedLocal.Endpoint,
@@ -476,7 +485,7 @@ func statusServerCommand(target cliTarget, args []string) int {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if sel := effectiveServerSelector(*stateDir, *serverFlag); sel != "" && !strings.EqualFold(sel, "local") && !strings.HasPrefix(sel, "unix://") {
+	if sel := effectiveServerSelector(*stateDir, *serverFlag); !isLocalServerSelector(*stateDir, sel) && !strings.HasPrefix(sel, "unix://") {
 		candidates, err := resolveClientCandidates(*stateDir, sel)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "resolve target: %v\n", err)
@@ -648,123 +657,14 @@ func p2pRelaysCommand(target cliTarget, args []string) int {
 		return 1
 	}
 
-	switch action {
-	case "list":
-		if *jsonOut {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			_ = enc.Encode(map[string]any{
-				"relays":                 relays,
-				"disable_default_relays": st.Settings.IrohDisableDefaultRelays,
-			})
-			return 0
-		}
-		if len(relays) == 0 {
-			fmt.Println("No personal Iroh relays configured (using default global relays).")
-			return 0
-		}
-		for _, r := range relays {
-			state := "on"
-			if !r.Enabled {
-				state = "off"
-			}
-			label := r.Name
-			if label == "" {
-				label = kongd.FormatIrohRelayHost(r.URL)
-			}
-			tokBadge := ""
-			if strings.TrimSpace(r.Token) != "" {
-				tokBadge = " [token]"
-			}
-			fmt.Printf("  [%s] %s  %s%s  (id=%s)\n", state, label, r.URL, tokBadge, r.ID)
-		}
-		fmt.Printf("  merge_global: %t\n", !st.Settings.IrohDisableDefaultRelays)
-		return 0
-	case "add":
-		if len(pos) == 0 {
-			fmt.Fprintln(os.Stderr, "usage: kong server p2p relays add [--name <alias>] [--token <secret>] <https://relay:port/>")
-			return 2
-		}
-		normURL, vErr := kongd.ValidateIrohRelayURL(pos[0])
-		if vErr != nil {
-			fmt.Fprintf(os.Stderr, "invalid relay URL: %v\n", vErr)
-			return 2
-		}
-		name := strings.TrimSpace(*nameFlag)
-		token := strings.TrimSpace(*tokenFlag)
-		updated := false
-		for i := range relays {
-			if kongd.FormatIrohRelayHost(relays[i].URL) == kongd.FormatIrohRelayHost(normURL) {
-				relays[i].URL = normURL
-				if name != "" {
-					relays[i].Name = name
-				}
-				if token != "" {
-					relays[i].Token = token
-				}
-				relays[i].Enabled = true
-				updated = true
-				break
-			}
-		}
-		if !updated {
-			relays = append(relays, kongd.CustomIrohRelay{Name: name, URL: normURL, Token: token, Enabled: true})
-		}
-	case "remove", "rm", "delete":
-		if len(pos) == 0 {
-			fmt.Fprintln(os.Stderr, "usage: kong server p2p relays remove <id|url|name>")
-			return 2
-		}
-		targetKey := strings.TrimSpace(pos[0])
-		next := make([]kongd.CustomIrohRelay, 0, len(relays))
-		for _, r := range relays {
-			if r.ID == targetKey || strings.EqualFold(r.Name, targetKey) || r.URL == targetKey ||
-				kongd.FormatIrohRelayHost(r.URL) == kongd.FormatIrohRelayHost(targetKey) {
-				continue
-			}
-			next = append(next, r)
-		}
-		relays = next
-		if len(relays) == 0 {
-			st.Settings.IrohDisableDefaultRelays = false
-		}
-	case "enable", "disable":
-		if len(pos) == 0 {
-			fmt.Fprintf(os.Stderr, "usage: kong server p2p relays %s <id|url|name>\n", action)
-			return 2
-		}
-		targetKey := strings.TrimSpace(pos[0])
-		want := action == "enable"
-		found := false
-		for i := range relays {
-			if relays[i].ID == targetKey || strings.EqualFold(relays[i].Name, targetKey) || relays[i].URL == targetKey ||
-				kongd.FormatIrohRelayHost(relays[i].URL) == kongd.FormatIrohRelayHost(targetKey) {
-				relays[i].Enabled = want
-				found = true
-			}
-		}
-		if !found {
-			fmt.Fprintf(os.Stderr, "relay %q not found\n", targetKey)
-			return 1
-		}
-	case "merge-global":
-		if len(pos) == 0 {
-			fmt.Fprintln(os.Stderr, "usage: kong server p2p relays merge-global <true|false>")
-			return 2
-		}
-		switch strings.ToLower(strings.TrimSpace(pos[0])) {
-		case "true", "on", "1", "yes":
-			st.Settings.IrohDisableDefaultRelays = false
-		case "false", "off", "0", "no":
-			st.Settings.IrohDisableDefaultRelays = true
-		default:
-			fmt.Fprintf(os.Stderr, "invalid boolean %q\n", pos[0])
-			return 2
-		}
-	default:
-		fmt.Fprintf(os.Stderr, "unknown relays action %q (expected list|add|remove|enable|disable|merge-global)\n", action)
-		return 2
+	if action == "list" {
+		return printP2PRelaysList(relays, st.Settings.IrohDisableDefaultRelays, *jsonOut)
 	}
+	nextRelays, exitCode := applyP2PRelayAction(action, pos, *nameFlag, *tokenFlag, relays, &st)
+	if exitCode != 0 {
+		return exitCode
+	}
+	relays = nextRelays
 
 	norm, csv, nErr := kongd.NormalizeCustomIrohRelays(relays, "")
 	if nErr != nil {
@@ -792,4 +692,127 @@ func p2pRelaysCommand(target cliTarget, args []string) int {
 	fmt.Printf("Updated personal Iroh relays (%d configured, active=%q, merge_global=%t)\n",
 		len(updatedSt.Settings.IrohRelays), updatedSt.Settings.IrohRelayURL, !updatedSt.Settings.IrohDisableDefaultRelays)
 	return 0
+}
+
+func printP2PRelaysList(relays []kongd.CustomIrohRelay, disableDefaultRelays, jsonOut bool) int {
+	if jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(map[string]any{
+			"relays":                 relays,
+			"disable_default_relays": disableDefaultRelays,
+		})
+		return 0
+	}
+	if len(relays) == 0 {
+		fmt.Println("No personal Iroh relays configured (using default global relays).")
+		return 0
+	}
+	for _, r := range relays {
+		state := "on"
+		if !r.Enabled {
+			state = "off"
+		}
+		label := r.Name
+		if label == "" {
+			label = kongd.FormatIrohRelayHost(r.URL)
+		}
+		tokBadge := ""
+		if strings.TrimSpace(r.Token) != "" {
+			tokBadge = " [token]"
+		}
+		fmt.Printf("  [%s] %s  %s%s  (id=%s)\n", state, label, r.URL, tokBadge, r.ID)
+	}
+	fmt.Printf("  merge_global: %t\n", !disableDefaultRelays)
+	return 0
+}
+
+func applyP2PRelayAction(action string, pos []string, nameFlag, tokenFlag string, relays []kongd.CustomIrohRelay, st *kongd.ServerStatus) ([]kongd.CustomIrohRelay, int) {
+	switch action {
+	case "add":
+		if len(pos) == 0 {
+			fmt.Fprintln(os.Stderr, "usage: kong server p2p relays add [--name <alias>] [--token <secret>] <https://relay:port/>")
+			return nil, 2
+		}
+		normURL, vErr := kongd.ValidateIrohRelayURL(pos[0])
+		if vErr != nil {
+			fmt.Fprintf(os.Stderr, "invalid relay URL: %v\n", vErr)
+			return nil, 2
+		}
+		name := strings.TrimSpace(nameFlag)
+		token := strings.TrimSpace(tokenFlag)
+		updated := false
+		for i := range relays {
+			if kongd.FormatIrohRelayHost(relays[i].URL) == kongd.FormatIrohRelayHost(normURL) {
+				relays[i].URL = normURL
+				if name != "" {
+					relays[i].Name = name
+				}
+				if token != "" {
+					relays[i].Token = token
+				}
+				relays[i].Enabled = true
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			relays = append(relays, kongd.CustomIrohRelay{Name: name, URL: normURL, Token: token, Enabled: true})
+		}
+	case "remove", "rm", "delete":
+		if len(pos) == 0 {
+			fmt.Fprintln(os.Stderr, "usage: kong server p2p relays remove <id|url|name>")
+			return nil, 2
+		}
+		targetKey := strings.TrimSpace(pos[0])
+		next := make([]kongd.CustomIrohRelay, 0, len(relays))
+		for _, r := range relays {
+			if r.ID == targetKey || strings.EqualFold(r.Name, targetKey) || r.URL == targetKey ||
+				kongd.FormatIrohRelayHost(r.URL) == kongd.FormatIrohRelayHost(targetKey) {
+				continue
+			}
+			next = append(next, r)
+		}
+		relays = next
+		if len(relays) == 0 {
+			st.Settings.IrohDisableDefaultRelays = false
+		}
+	case "enable", "disable":
+		if len(pos) == 0 {
+			fmt.Fprintf(os.Stderr, "usage: kong server p2p relays %s <id|url|name>\n", action)
+			return nil, 2
+		}
+		targetKey := strings.TrimSpace(pos[0])
+		want := action == "enable"
+		found := false
+		for i := range relays {
+			if relays[i].ID == targetKey || strings.EqualFold(relays[i].Name, targetKey) || relays[i].URL == targetKey ||
+				kongd.FormatIrohRelayHost(relays[i].URL) == kongd.FormatIrohRelayHost(targetKey) {
+				relays[i].Enabled = want
+				found = true
+			}
+		}
+		if !found {
+			fmt.Fprintf(os.Stderr, "relay %q not found\n", targetKey)
+			return nil, 1
+		}
+	case "merge-global":
+		if len(pos) == 0 {
+			fmt.Fprintln(os.Stderr, "usage: kong server p2p relays merge-global <true|false>")
+			return nil, 2
+		}
+		switch strings.ToLower(strings.TrimSpace(pos[0])) {
+		case "true", "on", "1", "yes":
+			st.Settings.IrohDisableDefaultRelays = false
+		case "false", "off", "0", "no":
+			st.Settings.IrohDisableDefaultRelays = true
+		default:
+			fmt.Fprintf(os.Stderr, "invalid boolean %q\n", pos[0])
+			return nil, 2
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "unknown relays action %q (expected list|add|remove|enable|disable|merge-global)\n", action)
+		return nil, 2
+	}
+	return relays, 0
 }

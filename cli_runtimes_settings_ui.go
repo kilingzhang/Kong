@@ -566,18 +566,24 @@ func (a *app) renderCLIRuntimeRow(c *ui.Context, p uiPalette, spec cliRuntimeRow
 
 func (a *app) codexBinaryConfirmation(c *ui.Context, p uiPalette) {
 	tx := a.tx(c)
-	a.renderRuntimeUninstallDialog(c, p, "codex-bin", &a.agent.binCodex.binaryConfirmOpen, &a.agent.binCodex.binaryConfirmCancel,
-		tx.CodexBinUninstallConfirmTitle(), tx.CodexBinUninstallConfirmDetail(), "", tx.CodexBinUninstallConfirmBtn(), "", func() {
+	a.renderRuntimeUninstallDialog(c, p, &a.agent.binCodex.binaryConfirmCancel, runtimeUninstallDialogArgs{
+		keyPrefix: "codex-bin", open: &a.agent.binCodex.binaryConfirmOpen,
+		title: tx.CodexBinUninstallConfirmTitle(), detail: tx.CodexBinUninstallConfirmDetail(), confirmLabel: tx.CodexBinUninstallConfirmBtn(),
+		onConfirm: func() {
 			a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.uninstall", map[string]any{"driver": agentsvc.EngineCodex}, 2*time.Minute)
-		})
+		},
+	})
 }
 
 func (a *app) antigravityBinaryConfirmation(c *ui.Context, p uiPalette) {
 	tx := a.tx(c)
-	a.renderRuntimeUninstallDialog(c, p, "agy-bin", &a.agent.binExtA.agyConfirmOpen, &a.agent.binExtA.agyConfirmCancel,
-		tx.AgyBinUninstallConfirmTitle(), tx.AgyBinUninstallConfirmDetail(), "", tx.CodexBinUninstallConfirmBtn(), "", func() {
+	a.renderRuntimeUninstallDialog(c, p, &a.agent.binExtA.agyConfirmCancel, runtimeUninstallDialogArgs{
+		keyPrefix: "agy-bin", open: &a.agent.binExtA.agyConfirmOpen,
+		title: tx.AgyBinUninstallConfirmTitle(), detail: tx.AgyBinUninstallConfirmDetail(), confirmLabel: tx.CodexBinUninstallConfirmBtn(),
+		onConfirm: func() {
 			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "provider.binary.uninstall", map[string]any{"driver": agentsvc.EngineAntigravity}, 2*time.Minute)
-		})
+		},
+	})
 }
 
 func (a *app) externalCLIUninstallConfirmation(c *ui.Context, p uiPalette) {
@@ -612,11 +618,14 @@ func (a *app) externalCLIUninstallConfirmation(c *ui.Context, p uiPalette) {
 		}
 	}
 	name := externalCLIRuntimeName(tx, driver)
-	a.renderRuntimeUninstallDialog(c, p, "ext-cli-"+driver, &a.agent.binExtA.extConfirmOpen, &a.agent.binExtA.extConfirmCancel,
-		tx.ExtCliUninstallConfirmTitleFmt(name), tx.ExtCliUninstallConfirmDetailFmt(name), st.RemoveCommand,
-		tx.ExtCliUninstallConfirmBtn(), tx.ExtCliUninstallConfirmActionAriaFmt(name), func() {
+	a.renderRuntimeUninstallDialog(c, p, &a.agent.binExtA.extConfirmCancel, runtimeUninstallDialogArgs{
+		keyPrefix: "ext-cli-" + driver, open: &a.agent.binExtA.extConfirmOpen,
+		title: tx.ExtCliUninstallConfirmTitleFmt(name), detail: tx.ExtCliUninstallConfirmDetailFmt(name), command: st.RemoveCommand,
+		confirmLabel: tx.ExtCliUninstallConfirmBtn(), confirmAriaLabel: tx.ExtCliUninstallConfirmActionAriaFmt(name),
+		onConfirm: func() {
 			a.runTargetBinaryRPC(driver, "provider.binary.uninstall", map[string]any{"driver": driver}, 2*time.Minute)
-		})
+		},
+	})
 }
 
 func externalCLIRuntimeName(tx locales.Messages, driver string) string {
@@ -642,19 +651,9 @@ func externalCLIRuntimeName(tx locales.Messages, driver string) string {
 	}
 }
 
-func (a *app) renderRuntimeUninstallDialog(
-	c *ui.Context,
-	p uiPalette,
-	keyPrefix string,
-	open *bool,
-	cancelHandle *ui.Handle,
-	title string,
-	detail string,
-	command string,
-	confirmLabel string,
-	confirmAriaLabel string,
-	onConfirm func(),
-) {
+func (a *app) renderRuntimeUninstallDialog(c *ui.Context, p uiPalette, cancelHandle *ui.Handle, args runtimeUninstallDialogArgs) {
+	keyPrefix, open, title, detail, command, confirmLabel, confirmAriaLabel, onConfirm :=
+		args.keyPrefix, args.open, args.title, args.detail, args.command, args.confirmLabel, args.confirmAriaLabel, args.onConfirm
 	tx := a.tx(c)
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, popupColor := settingsSurfacesFor(t)
@@ -671,8 +670,8 @@ func (a *app) renderRuntimeUninstallDialog(
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 360)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, keyPrefix+"-uninstall-confirm", sheet, open, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 10, topPad: 18, horizPad: 18, bottomPad: 18})
+		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: keyPrefix + "-uninstall-confirm", sheet: sheet, open: open, onDismiss: cancel, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		btnH := a.touchControlSize(c, 30)

@@ -43,8 +43,8 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 		p := a.themePalette(theme.Dark, uiColors(theme.Dark))
 		tx := a.tx(c)
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			a.renderAgentExtensionArtifactCard(c, theme, p, agentTones{}, tx, blk.ID, history, false, "Approved")
-			a.renderAgentExtensionArtifactCard(c, theme, p, agentTones{}, tx, blk.ID, latest, autoOpen, "Awaiting review")
+			a.renderAgentExtensionArtifactCard(c, extensionArtifactCardArgs{t: theme, p: p, tx: tx, blockID: blk.ID, item: history, statusLabel: "Approved"})
+			a.renderAgentExtensionArtifactCard(c, extensionArtifactCardArgs{t: theme, p: p, tx: tx, blockID: blk.ID, item: latest, autoOpen: autoOpen, statusLabel: "Awaiting review"})
 		})
 	}, 460, 760)
 	clickButton := func(label string) {

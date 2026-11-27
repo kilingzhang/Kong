@@ -466,7 +466,7 @@ func TestSubagentIdleParentWake(t *testing.T) {
 	ctx := context.Background()
 	var mu sync.Mutex
 	var wakePrompts []string
-	svc, _, parent, tr, _ := setupSubagentTestService(t, func(req protocol.Request) (protocol.Response, error) {
+	svc, _, parent, tr, events := setupSubagentTestService(t, func(req protocol.Request) (protocol.Response, error) {
 		if req.Method == "turn/start" {
 			var p struct {
 				Input []struct {
@@ -532,9 +532,51 @@ func TestSubagentIdleParentWake(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	mu.Lock()
-	defer mu.Unlock()
-	if len(wakePrompts) != 1 || !strings.Contains(wakePrompts[0], "Wake Worker") || !strings.Contains(wakePrompts[0], "Finished auditing tokens.") {
-		t.Fatalf("expected 1 wake turn on idle parent, got %v", wakePrompts)
+	gotPrompts := append([]string(nil), wakePrompts...)
+	mu.Unlock()
+	if len(gotPrompts) != 1 || !strings.Contains(gotPrompts[0], "Wake Worker") || !strings.Contains(gotPrompts[0], "Finished auditing tokens.") {
+		t.Fatalf("expected 1 wake turn on idle parent, got %v", gotPrompts)
+	}
+	// WakeTurnID must be persisted on the child session.
+	updatedChild, _, ok := svc.store.FindSessionAny(child.ID)
+	if !ok || updatedChild.ProviderSubagent == nil || updatedChild.ProviderSubagent.WakeTurnID != "turn-wake" {
+		t.Fatalf("expected WakeTurnID=turn-wake persisted on child, got %+v", updatedChild.ProviderSubagent)
+	}
+
+	// Emitting the echoed userMessage for turn-wake must normalize into a subagent notification item.
+	tr.emitNotify(ctx, "item/started", map[string]any{
+		"threadId":    parent.ActiveNativeThreadID(),
+		"turnId":      "turn-wake",
+		"startedAtMs": 1795027799000,
+		"item": map[string]any{
+			"type": "userMessage",
+			"id":   "um-wake-1",
+			"content": []any{
+				map[string]any{"type": "text", "text": gotPrompts[0]},
+			},
+		},
+	})
+	evList := collectEventsUntil(events, 500*time.Millisecond, func(ev SessionEvent) bool {
+		return ev.SessionID == parent.ID && ev.Type == "item_started" && ev.ItemID == "um-wake-1"
+	})
+	var startNotif *SessionEvent
+	for i := range evList {
+		if evList[i].SessionID == parent.ID && evList[i].Type == "item_started" && evList[i].ItemID == "um-wake-1" {
+			startNotif = &evList[i]
+			break
+		}
+	}
+	if startNotif == nil || startNotif.Item == nil {
+		t.Fatalf("expected item_started event for wake item, got %+v", evList)
+	}
+	if startNotif.Item.Kind != TurnItemKindNotification || startNotif.Item.Source != TurnItemSourceSubagentWake || startNotif.Item.Status != SubagentStatusCompleted {
+		t.Fatalf("expected notification turn item, got %+v", startNotif.Item)
+	}
+	if len(startNotif.Item.Subagents) != 1 || startNotif.Item.Subagents[0].SessionID != child.ID {
+		t.Fatalf("expected linked child session %q in notification, got %+v", child.ID, startNotif.Item.Subagents)
+	}
+	if strings.Contains(startNotif.Item.Text, "completed while idle:") {
+		t.Fatalf("expected stripped summary text without raw prompt wrapper, got %q", startNotif.Item.Text)
 	}
 }
 

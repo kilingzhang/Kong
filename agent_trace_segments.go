@@ -49,55 +49,165 @@ type agentAnsweredUserInput struct {
 	TurnID    string
 }
 
+func agentTurnItemRunning(it *agentRenderItem) bool {
+	return it != nil && (!it.Completed || it.Status == "running")
+}
+
+func agentTurnSliceHasVisibleItems(slice []*agentRenderItem) bool {
+	for _, it := range slice {
+		if it != nil && (agentTurnItemRunning(it) || agentTraceItemHasBody(it)) {
+			return true
+		}
+	}
+	return false
+}
+
+func flushAgentTurnSegmentItems(curItems []*agentRenderItem, curTurnID string) []agentTurnSegment {
+	if len(curItems) == 0 {
+		return nil
+	}
+	var out []agentTurnSegment
+	var prefix []*agentRenderItem
+	emittedAnswer := false
+	for idx, it := range curItems {
+		isAns := it != nil && it.Kind == "assistant" && it.Phase != "commentary" &&
+			(strings.TrimSpace(it.Text) != "" || agentTurnItemRunning(it) || (!emittedAnswer && idx == len(curItems)-1))
+		if isAns {
+			out = append(out, agentTurnSegment{
+				turnID:     curTurnID,
+				traceItems: prefix,
+				answerItem: it,
+			})
+			prefix = nil
+			emittedAnswer = true
+			continue
+		}
+		prefix = append(prefix, it)
+	}
+	if !emittedAnswer {
+		out = append(out, agentTurnSegment{
+			turnID:     curTurnID,
+			traceItems: curItems,
+		})
+	} else if agentTurnSliceHasVisibleItems(prefix) {
+		out = append(out, agentTurnSegment{
+			turnID:           curTurnID,
+			traceItems:       prefix,
+			isPostAnswerTail: true,
+		})
+	}
+	return out
+}
+
+func markActiveAgentTurnSegment(segs []agentTurnSegment, activeTurnID string) []agentTurnSegment {
+	if activeTurnID == "" {
+		return segs
+	}
+	lastActiveIdx := -1
+	for i := len(segs) - 1; i >= 0; i-- {
+		if segs[i].turnID == activeTurnID {
+			lastActiveIdx = i
+			break
+		}
+	}
+	switch {
+	case lastActiveIdx == -1:
+		segs = append(segs, agentTurnSegment{turnID: activeTurnID, isActive: true})
+	case segs[lastActiveIdx].userItem != nil:
+		segs = slices.Insert(segs, lastActiveIdx+1, agentTurnSegment{turnID: activeTurnID, isActive: true})
+	case segs[lastActiveIdx].compactionItem != nil:
+		if !agentTurnItemRunning(segs[lastActiveIdx].compactionItem) {
+			segs = slices.Insert(segs, lastActiveIdx+1, agentTurnSegment{turnID: activeTurnID, isActive: true})
+		} else {
+			segs[lastActiveIdx].isActive = true
+		}
+	case segs[lastActiveIdx].notificationItem != nil:
+		segs = slices.Insert(segs, lastActiveIdx+1, agentTurnSegment{turnID: activeTurnID, isActive: true})
+	default:
+		segs[lastActiveIdx].isActive = true
+	}
+	return segs
+}
+
+func promoteTrailingCommentaryReplies(segs []agentTurnSegment, activeTurnID string) []agentTurnSegment {
+	// OpenAI-compatible / Responses adapters (e.g. DeepSeek) do not always emit
+	// phase="final_answer" and can label the final reply as phase="commentary".
+	// Once a turn is settled and has no final_answer item, promote a trailing
+	// commentary reply out of the collapsed tool trace so the turn does not
+	// render as "Worked for …" with blank output below (or lack Copy/Fork on a
+	// single-message commentary reply).
+	for i := 0; i < len(segs); i++ {
+		seg := &segs[i]
+		if seg.userItem != nil || seg.compactionItem != nil || seg.notificationItem != nil || seg.answerItem != nil || seg.isActive || seg.isPostAnswerTail {
+			continue
+		}
+		if seg.turnID != "" && seg.turnID == activeTurnID {
+			continue
+		}
+		if seg.turnID != "" {
+			skipTurn := false
+			for j := range segs {
+				if j == i || segs[j].compactionItem != nil || segs[j].notificationItem != nil || segs[j].turnID != seg.turnID {
+					continue
+				}
+				if segs[j].answerItem != nil || j > i {
+					skipTurn = true
+					break
+				}
+			}
+			if skipTurn {
+				continue
+			}
+		}
+		anyRunning := false
+		for _, it := range seg.traceItems {
+			if it != nil && agentTurnItemRunning(it) && !agentItemBackgroundRunning(it) {
+				anyRunning = true
+				break
+			}
+		}
+		if anyRunning {
+			continue
+		}
+		commIdx := -1
+		for k := len(seg.traceItems) - 1; k >= 0; k-- {
+			it := seg.traceItems[k]
+			if it == nil || !agentTraceItemHasBody(it) || it.Kind == "compaction" {
+				continue
+			}
+			if (it.Kind == "commentary" || (it.Kind == "assistant" && it.Phase == "commentary")) &&
+				strings.TrimSpace(it.Text) != "" {
+				commIdx = k
+			}
+			break
+		}
+		if commIdx < 0 {
+			continue
+		}
+		tail := seg.traceItems[commIdx+1:]
+		seg.answerItem = seg.traceItems[commIdx]
+		seg.traceItems = seg.traceItems[:commIdx]
+		if agentTurnSliceHasVisibleItems(tail) {
+			trailing := agentTurnSegment{
+				turnID:           seg.turnID,
+				traceItems:       tail,
+				isPostAnswerTail: true,
+			}
+			segs = slices.Insert(segs, i+1, trailing)
+			i++
+		}
+	}
+	return segs
+}
+
 func groupAgentTurnSegments(items []*agentRenderItem, activeTurnID string) []agentTurnSegment {
 	var segs []agentTurnSegment
 	var curItems []*agentRenderItem
 	curTurnID := ""
 
-	itemRunning := func(it *agentRenderItem) bool {
-		return it != nil && (!it.Completed || it.Status == "running")
-	}
-	hasVisibleItems := func(slice []*agentRenderItem) bool {
-		for _, it := range slice {
-			if it != nil && (itemRunning(it) || agentTraceItemHasBody(it)) {
-				return true
-			}
-		}
-		return false
-	}
-
 	flush := func() {
-		if len(curItems) == 0 {
-			return
-		}
-		var prefix []*agentRenderItem
-		emittedAnswer := false
-		for idx, it := range curItems {
-			isAns := it != nil && it.Kind == "assistant" && it.Phase != "commentary" &&
-				(strings.TrimSpace(it.Text) != "" || itemRunning(it) || (!emittedAnswer && idx == len(curItems)-1))
-			if isAns {
-				segs = append(segs, agentTurnSegment{
-					turnID:     curTurnID,
-					traceItems: prefix,
-					answerItem: it,
-				})
-				prefix = nil
-				emittedAnswer = true
-				continue
-			}
-			prefix = append(prefix, it)
-		}
-		if !emittedAnswer {
-			segs = append(segs, agentTurnSegment{
-				turnID:     curTurnID,
-				traceItems: curItems,
-			})
-		} else if hasVisibleItems(prefix) {
-			segs = append(segs, agentTurnSegment{
-				turnID:           curTurnID,
-				traceItems:       prefix,
-				isPostAnswerTail: true,
-			})
+		if flushed := flushAgentTurnSegmentItems(curItems, curTurnID); len(flushed) > 0 {
+			segs = append(segs, flushed...)
 		}
 		curItems = nil
 		curTurnID = ""
@@ -115,12 +225,20 @@ func groupAgentTurnSegments(items []*agentRenderItem, activeTurnID string) []age
 			})
 			continue
 		}
+		if it.Kind == agentsvc.TurnItemKindNotification {
+			flush()
+			segs = append(segs, agentTurnSegment{
+				turnID:           it.TurnID,
+				notificationItem: it,
+			})
+			continue
+		}
 		if it.Kind == "compaction" {
 			flush()
 			if len(segs) > 0 {
 				prev := &segs[len(segs)-1]
 				if prev.compactionItem != nil &&
-					!itemRunning(prev.compactionItem) && !itemRunning(it) &&
+					!agentTurnItemRunning(prev.compactionItem) && !agentTurnItemRunning(it) &&
 					(prev.turnID == it.TurnID || prev.turnID == "" || it.TurnID == "") {
 					if (prev.compactionItem.detailMeta.CompactedFromTokens == 0 && it.detailMeta.CompactedFromTokens > 0) ||
 						(prev.compactionItem.DurationMs == 0 && it.DurationMs > 0) {
@@ -148,100 +266,8 @@ func groupAgentTurnSegments(items []*agentRenderItem, activeTurnID string) []age
 	}
 	flush()
 
-	if activeTurnID != "" {
-		lastActiveIdx := -1
-		for i := len(segs) - 1; i >= 0; i-- {
-			if segs[i].turnID == activeTurnID {
-				lastActiveIdx = i
-				break
-			}
-		}
-		switch {
-		case lastActiveIdx == -1:
-			segs = append(segs, agentTurnSegment{turnID: activeTurnID, isActive: true})
-		case segs[lastActiveIdx].userItem != nil:
-			trailing := agentTurnSegment{turnID: activeTurnID, isActive: true}
-			segs = slices.Insert(segs, lastActiveIdx+1, trailing)
-		case segs[lastActiveIdx].compactionItem != nil:
-			if !itemRunning(segs[lastActiveIdx].compactionItem) {
-				trailing := agentTurnSegment{turnID: activeTurnID, isActive: true}
-				segs = slices.Insert(segs, lastActiveIdx+1, trailing)
-			} else {
-				segs[lastActiveIdx].isActive = true
-			}
-		default:
-			segs[lastActiveIdx].isActive = true
-		}
-	}
-
-	// OpenAI-compatible / Responses adapters (e.g. DeepSeek) do not always emit
-	// phase="final_answer" and can label the final reply as phase="commentary".
-	// Once a turn is settled and has no final_answer item, promote a trailing
-	// commentary reply out of the collapsed tool trace so the turn does not
-	// render as "Worked for …" with blank output below (or lack Copy/Fork on a
-	// single-message commentary reply).
-	for i := 0; i < len(segs); i++ {
-		seg := &segs[i]
-		if seg.userItem != nil || seg.compactionItem != nil || seg.answerItem != nil || seg.isActive || seg.isPostAnswerTail {
-			continue
-		}
-		if seg.turnID != "" && seg.turnID == activeTurnID {
-			continue
-		}
-		if seg.turnID != "" {
-			skipTurn := false
-			for j := range segs {
-				if j == i || segs[j].compactionItem != nil || segs[j].turnID != seg.turnID {
-					continue
-				}
-				if segs[j].answerItem != nil || j > i {
-					skipTurn = true
-					break
-				}
-			}
-			if skipTurn {
-				continue
-			}
-		}
-		anyRunning := false
-		for _, it := range seg.traceItems {
-			if it != nil && itemRunning(it) && !agentItemBackgroundRunning(it) {
-				anyRunning = true
-				break
-			}
-		}
-		if anyRunning {
-			continue
-		}
-		commIdx := -1
-		for k := len(seg.traceItems) - 1; k >= 0; k-- {
-			it := seg.traceItems[k]
-			if it == nil || !agentTraceItemHasBody(it) || it.Kind == "compaction" {
-				continue
-			}
-			if (it.Kind == "commentary" || (it.Kind == "assistant" && it.Phase == "commentary")) &&
-				strings.TrimSpace(it.Text) != "" {
-				commIdx = k
-			}
-			break
-		}
-		if commIdx < 0 {
-			continue
-		}
-		tail := seg.traceItems[commIdx+1:]
-		seg.answerItem = seg.traceItems[commIdx]
-		seg.traceItems = seg.traceItems[:commIdx]
-		if hasVisibleItems(tail) {
-			trailing := agentTurnSegment{
-				turnID:           seg.turnID,
-				traceItems:       tail,
-				isPostAnswerTail: true,
-			}
-			segs = slices.Insert(segs, i+1, trailing)
-			i++
-		}
-	}
-	return segs
+	segs = markActiveAgentTurnSegment(segs, activeTurnID)
+	return promoteTrailingCommentaryReplies(segs, activeTurnID)
 }
 
 func agentTraceItemHasBody(it *agentRenderItem) bool {
@@ -720,6 +746,11 @@ func agentDisplayTurnKey(turn []agentTurnSegment, turnIdx int) string {
 				return "c-" + k
 			}
 		}
+		if seg.notificationItem != nil {
+			if k := agentItemKey(seg.notificationItem); k != "" {
+				return "n-" + k
+			}
+		}
 		if len(seg.traceItems) > 0 {
 			if k := agentItemKey(seg.traceItems[0]); k != "" {
 				return "i-" + k
@@ -791,6 +822,9 @@ func agentDisplayTurnSettled(sv *agentSessionView, turn []agentTurnSegment) bool
 		if seg.compactionItem != nil && (!seg.compactionItem.Completed || seg.compactionItem.Status == "running") {
 			return false
 		}
+		if seg.notificationItem != nil && (!seg.notificationItem.Completed || seg.notificationItem.Status == "running") {
+			return false
+		}
 		if seg.answerItem != nil && (!seg.answerItem.Completed || seg.answerItem.Status == "running") {
 			return false
 		}
@@ -807,7 +841,7 @@ func agentAdvanceCollapsedTurnBookkeeping(sv *agentSessionView, turn []agentTurn
 	for _, seg := range turn {
 		curIdx := *segIdx
 		*segIdx = curIdx + 1
-		if seg.userItem != nil || seg.compactionItem != nil {
+		if seg.userItem != nil || seg.compactionItem != nil || seg.notificationItem != nil {
 			continue
 		}
 		_ = agentAllocateTraceKey(seg, curIdx, seenTraceKeys)

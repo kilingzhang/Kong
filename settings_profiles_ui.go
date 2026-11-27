@@ -438,17 +438,15 @@ func (a *app) renderProfileModelEffortPill(
 	})
 
 	if isOpen {
-		a.renderProfileModelEffortPopover(c, t, p, tones, tx, keyID, prof, pill)
+		a.renderProfileModelEffortPopover(c, pill, profileModelEffortPopoverArgs{t: t, p: p, tones: tones, tx: tx, keyID: keyID, prof: prof})
 	}
 }
 
 // renderProfileModelEffortPopover directly reuses Kong's shared composer Model·Effort·Agent
 // popover component (vertical agent rail, Favorites, search, Cmd+1..9 shortcuts, pixel-art
 // effort slider, and Fast toggle) so Settings and Composer share one exact UI and linked behavior.
-func (a *app) renderProfileModelEffortPopover(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	keyID string, prof agentsvc.ExecutionProfile, anchor ui.Element,
-) {
+func (a *app) renderProfileModelEffortPopover(c *ui.Context, anchor ui.Element, args profileModelEffortPopoverArgs) {
+	t, p, tones, tx, keyID, prof := args.t, args.p, args.tones, args.tx, args.keyID, args.prof
 	ps := &a.settings.profiles
 	open := ps.pickerOpenID == keyID
 	if !open {

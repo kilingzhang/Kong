@@ -247,3 +247,239 @@ type swarmBoardPanelArgs struct {
 	shots         []swarmScreenshotEntry
 	disableMotion bool
 }
+
+type citationToolbarArgs struct {
+	t     *ui.Theme
+	p     uiPalette
+	tones agentTones
+	tx    locales.Messages
+	blk   *UIBlock
+	pv    *agentPaneView
+}
+
+type panelSelectionOverlayArgs struct {
+	t          *ui.Theme
+	p          uiPalette
+	tones      agentTones
+	tx         locales.Messages
+	blk        *UIBlock
+	ownerChat  *UIBlock
+	surfaceKey string
+}
+
+type agentMarkdownLinkArgs struct {
+	pv          *agentPaneView
+	blockID     string
+	serverID    string
+	projectRoot string
+	remoteFS    bool
+	tx          locales.Messages
+}
+
+type agentMarkdownOptsArgs struct {
+	t           *ui.Theme
+	p           uiPalette
+	tones       agentTones
+	ct          agentCardPalette
+	pv          *agentPaneView
+	blockID     string
+	projectRoot string
+	tx          locales.Messages
+}
+
+type agentUserBubbleBoxArgs struct {
+	tones       agentTones
+	p           uiPalette
+	tx          locales.Messages
+	sv          *agentSessionView
+	blockID     string
+	projectRoot string
+	item        *agentRenderItem
+	paneW       float32
+}
+
+type agentTurnMinimapArgs struct {
+	p       uiPalette
+	tones   agentTones
+	tx      locales.Messages
+	blockID string
+	pv      *agentPaneView
+	colMaxW float32
+	lane    chatCanvasLane
+}
+
+type agentNewSessionPaneArgs struct {
+	t          *ui.Theme
+	p          uiPalette
+	tones      agentTones
+	m          UIMetrics
+	tx         locales.Messages
+	blk        *UIBlock
+	pv         *agentPaneView
+	proj       agentsvc.Project
+	sess       agentsvc.Session
+	hasSession bool
+	paneW      float32
+}
+
+type agentEmptyPaneArgs struct {
+	t     *ui.Theme
+	tones agentTones
+	p     uiPalette
+	m     UIMetrics
+	tx    locales.Messages
+	blk   *UIBlock
+	pv    *agentPaneView
+}
+
+type imageEditorToolbarBtnOpts struct {
+	key     string
+	label   string
+	size    float32
+	active  bool
+	enabled bool
+	accent  ui.Color
+	action  func()
+}
+
+type agentUserMetaRowArgs struct {
+	tones       agentTones
+	p           uiPalette
+	tx          locales.Messages
+	blockID     string
+	item        *agentRenderItem
+	sv          *agentSessionView
+	turnHovered bool
+}
+
+type projectMonogramOpts struct {
+	dark     bool
+	p        uiPalette
+	name     string
+	size     float32
+	radius   float32
+	fontSize float32
+	errState bool
+}
+
+type agentCompanionHeaderArgs struct {
+	p                uiPalette
+	tones            agentTones
+	tx               locales.Messages
+	wl               *workspaceLayout
+	blk              *UIBlock
+	sess             agentsvc.Session
+	leafW            float32
+	headerActionTone ui.Color
+	showUnzoom       bool
+	showClose        bool
+}
+
+type agentComposerSkillPreviewArgs struct {
+	t         *ui.Theme
+	p         uiPalette
+	tones     agentTones
+	tx        locales.Messages
+	blk       *UIBlock
+	pv        *agentPaneView
+	proj      agentsvc.Project
+	hasProj   bool
+	popupOpen bool
+	local     *agentComposerSmartLocal
+}
+
+type agentStopTaskButtonOpts struct {
+	p             uiPalette
+	tones         agentTones
+	tx            locales.Messages
+	keyPrefix     string
+	confirmKey    string
+	hint          string
+	padX          float32
+	marginLeft    float32
+	disableMotion bool
+	onConfirm     func()
+}
+
+type agentComposerPaneArgs struct {
+	t     *ui.Theme
+	p     uiPalette
+	tones agentTones
+	tx    locales.Messages
+	blk   *UIBlock
+	pv    *agentPaneView
+	sess  agentsvc.Session
+	paneW float32
+}
+
+type agentSchedulerEventCardArgs struct {
+	t       *ui.Theme
+	p       uiPalette
+	tones   agentTones
+	tx      locales.Messages
+	sv      *agentSessionView
+	blockID string
+	item    *agentRenderItem
+}
+
+type agentToolCardArgs struct {
+	t           *ui.Theme
+	p           uiPalette
+	tones       agentTones
+	tx          locales.Messages
+	traceMdOpts *markdown.Options
+	pv          *agentPaneView
+	blockID     string
+	sv          *agentSessionView
+	projectRoot string
+	item        *agentRenderItem
+	image       *agentImageView
+}
+
+type agentTraceToolStepArgs struct {
+	t             *ui.Theme
+	p             uiPalette
+	tones         agentTones
+	tx            locales.Messages
+	traceMdOpts   *markdown.Options
+	pv            *agentPaneView
+	blockID       string
+	sv            *agentSessionView
+	projectRoot   string
+	item          *agentRenderItem
+	glintProg     float32
+	showStepTimer bool
+}
+
+type agentTurnOmittedArgs struct {
+	sessionID string
+	turnID    string
+	om        *agentTurnOmittedState
+	sv        *agentSessionView
+	tones     agentTones
+	p         uiPalette
+	tx        locales.Messages
+}
+
+type agentItemPullStatusArgs struct {
+	t         *ui.Theme
+	p         uiPalette
+	tones     agentTones
+	tx        locales.Messages
+	sessionID string
+	sv        *agentSessionView
+	item      *agentRenderItem
+	key       string
+}
+
+type worktreeSetupCardArgs struct {
+	t     *ui.Theme
+	p     uiPalette
+	tones agentTones
+	surf  agentSurfaceSpec
+	tx    locales.Messages
+	blk   *UIBlock
+	pv    *agentPaneView
+	sess  agentsvc.Session
+	snap  *agentsvc.WorktreeSetupSnapshot
+}
