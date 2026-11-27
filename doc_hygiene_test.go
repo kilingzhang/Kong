@@ -24,27 +24,9 @@ var (
 	patchFileNameRe    = regexp.MustCompile(`(?i)(batch\d+|(?:^|_)m[1-9](?:_|\.go$)|phase\d+|^group\d+_|_fix(es)?_test\.go$|_v[2-9](?:_test)?\.go$|workaround)`)
 )
 
-// legacyPatchNamedFiles lists pre-existing milestone/batch/patch-named Go files
-// scheduled for domain decomposition. Removing entries as files are split is
-// encouraged; adding new entries is forbidden (place code in domain-named files).
-var legacyPatchNamedFiles = map[string]bool{
-	"agent_batch1_test.go":                     true,
-	"agent_batch1_ui.go":                       true,
-	"agent_client_m2.go":                       true,
-	"agent_m2_test.go":                         true,
-	"agent_turn_ui_fixes_test.go":              true,
-	"agent_worktree_m3_ui_test.go":             true,
-	"agent_worktree_m4_ui_test.go":             true,
-	"group6_settings_ui_test.go":               true,
-	"internal/agentsvc/batch1_runtime.go":      true,
-	"internal/agentsvc/batch1_test.go":         true,
-	"internal/agentsvc/m2_test.go":             true,
-	"internal/kongd/batch1_test.go":            true,
-	"internal/kongd/config_v2_test.go":         true,
-	"internal/kongd/multihost_phase1_test.go":  true,
-	"internal/kongd/multihost_phase2_test.go":  true,
-	"internal/kongd/multihost_phase3_test.go":  true,
-}
+// legacyPatchNamedFiles has been burned down to zero; adding entries is forbidden
+// (place all production and test code in domain-named files).
+var legacyPatchNamedFiles = map[string]bool{}
 
 func checkMarkdownRelativeLinks(t *testing.T, docRelPath, content string) {
 	t.Helper()

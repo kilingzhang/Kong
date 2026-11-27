@@ -12,8 +12,9 @@
 
 ## 2. Architecture & State Boundaries
 
-1. **Single SQLite Store per Node**:
-   - Every persistent daemon and session record on a host lives in `<StateDir>/kong.db` (`internal/kongdb`), covering node identity, `MeshProfile`, `NodeConfig`, encrypted `NodeSecrets`, `WorkspaceLayout`, `peer_nodes`, projects, sessions, engine history caches, composer drafts, and extension overlays.
+1. **Single SQLite Store per Node & Disposable Client Mirror Cache**:
+   - Every persistent daemon and session record on a host lives in `<StateDir>/kong.db` (`internal/kongdb`), covering node identity, `MeshProfile`, `NodeConfig`, encrypted `NodeSecrets`, `WorkspaceLayout`, `peer_nodes` (plus debounced peer `AgentIndex` snapshots for instant offline display and incremental reconnect), projects, sessions, engine history caches, composer drafts, and extension overlays.
+   - Desktop and mobile clients maintain only one disposable, one-way SQLite mirror cache (`<UserDataDir>/client-cache.db`, `internal/clientcache`, zstd-compressed, LRU-bounded) storing server-delivered node `AgentIndex` snapshots and settled session `HydrateResult`s so cold starts render immediately and bootstrap/attach requests fetch only incremental deltas. Business state, preferences, drafts, and credentials never live in `client-cache.db` and deleting it never loses user data.
    - Do not introduce standalone `.json` or `.toml` state files under `<StateDir>` or client user-data directories.
 2. **One Stateless Rendering Client Across Desktop and Mobile**:
    - Desktop (`macOS`) and mobile (`iOS` / `iPadOS`) share one `GatewayClient` implementation. Platform differences are limited to OS window/lifecycle shells and how the initial ingress `kongd` connection is established (local Unix socket on macOS; paired remote gateway on mobile).

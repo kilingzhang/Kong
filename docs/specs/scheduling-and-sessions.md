@@ -13,8 +13,9 @@
 ## 2. Architecture & State Boundaries
 
 1. **Schema v2 Multi-Engine Session Model**:
-   - A Kong `Session` decouples Kong's persistent timeline and metadata from underlying vendor thread IDs via `UserSelection` (`ExecutionProfile`), `RuntimeMode`, and `ProviderThreads` (`ActiveThreadRef`).
+   - A Kong `Session` decouples Kong's persistent timeline and metadata from underlying vendor thread IDs via `UserSelection` (`ExecutionProfile`), `RuntimeMode` (4-mode `auto` verified per directory via `provider.runtime_mode_limits`), `LastErrorActionURL` (account verification links), and `ProviderThreads` (`ActiveThreadRef`).
    - Switching engines or migrating working directories (`TransitionCreateWithHandoff`) binds a new provider thread onto the same Kong `Session` with a deterministic portable handoff bundle rather than splitting the user's timeline.
+   - Steering across engines (`SteerTurnDetailed` / `SteerQueuedTurn`) interrupts the active provider turn while holding `running` status, waits for turn persistence and settlement without letting queued items or post-turn hooks steal the slot, and immediately switches to the target engine via `TransitionCreateWithHandoff`.
 2. **Unified Sidechat Lifecycle (`闪念` & `支线`)**:
    - Fleeting (`闪念`) and branch (`支线`) sidechats use one `sidechat` session model with full tool, approval, media, and composer capabilities.
    - Promoting `闪念` to `支线` mutates retention state in place on the same session ID without recreating the session or copying messages.
