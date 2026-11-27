@@ -33,7 +33,7 @@ while [ "$#" -gt 0 ]; do
       cat <<'EOF'
 Usage: script/build-windows.sh [--arch amd64|arm64|amd64,arm64] [--out DIR] [--skip-installer] [--skip-server]
 
-Builds the Windows Kong desktop app (Kong.exe + ghostty-vt.dll + Irohp2p.dll),
+Builds the Windows Kong desktop app (Kong.exe + ghostty-vt.dll + Irohp2p.dll + Mfdec.dll + Winhost.dll),
 NSIS installer (kong-setup-<version>-<arch>.exe), signed update archive &
 manifest (when MYGO_UPDATER_PRIVATE_KEY or the default key file is available),
 and standalone Windows server tarball (kong-server-<version>-windows-<arch>.tar.gz).

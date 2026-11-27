@@ -1,4 +1,4 @@
-//go:build !darwin && !ios && !android
+//go:build !darwin && !windows && !ios && !android
 
 package kongd
 

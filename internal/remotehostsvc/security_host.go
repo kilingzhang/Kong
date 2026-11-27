@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !android
+//go:build (darwin || windows) && !ios && !android
 
 package remotehostsvc
 
@@ -44,7 +44,7 @@ func clearActiveSecurityService(svc remotehost.Service) {
 func securityService() (remotehost.Service, error) {
 	if !securityTried {
 		securityTried = true
-		securitySvc, securitySvcErr = remotehost.New()
+		securitySvc, securitySvcErr = newPlatformService()
 	}
 	return securitySvc, securitySvcErr
 }

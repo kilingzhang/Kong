@@ -7,6 +7,7 @@ import (
 	"kong/locales"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -571,11 +572,15 @@ func (a *app) remoteDesktopLockScreen() {
 	}
 	gen := st.gen
 	client := st.client
+	isWindowsHost := strings.EqualFold(st.status.Platform, "windows")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if _, err := client.Call(ctx, "remotehost.lock", map[string]any{}, nil); err != nil {
-			// Fallback for older servers without remotehost.lock.
+			if isWindowsHost {
+				return
+			}
+			// Fallback for older macOS servers without remotehost.lock.
 			a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 				a.remoteDesktopSendKeyTap("q", "ctrl", "cmd")
 			})
@@ -607,7 +612,7 @@ func (a *app) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette, tx loc
 				ui.Text(c, rhText("AutoUnlockingBanner")).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
 			} else {
 				ui.Text(c, rhText("ScreenLockedBanner")).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
-				if st.status.RemoteDesktopControl {
+				if st.status.RemoteDesktopControl && !strings.EqualFold(st.status.Platform, "windows") {
 					btn := ui.ButtonBase(c.Key("rd-banner-unlock-btn")).Height(26).Padding(0, 12).Radius(13).Center().Shrink(0).
 						Background(ch.accent).Label(rhText("UnlockNow"))
 					btn.Children(func() {

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -204,6 +206,11 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 	isLocalShell := a.canOpenInLocalHostShell(localServerID)
 	s := &a.server
 	st := &a.remoteHost
+	platform := strings.TrimSpace(st.status.Platform)
+	if platform == "" && isLocalShell {
+		platform = runtime.GOOS
+	}
+	isWindowsHost := strings.EqualFold(platform, "windows")
 	disabled := !a.hasControlBackendFor(localServerID) || s.confirmModal.busy || s.confirmModal.stopping
 	permDisabled := disabled || st.busyPerm != ""
 
@@ -228,6 +235,9 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 				detail = text("Unsupported")
 			}
 			settingsRow(c, p, title, detail, func() {
+				if isWindowsHost && state == kongd.RemoteHostPermissionGranted {
+					return
+				}
 				if !isLocalShell {
 					if state != kongd.RemoteHostPermissionGranted {
 						devLabel := firstNonEmptyString(a.ingressGatewayDisplayLabel(), a.localDeviceName())
@@ -273,50 +283,52 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 					a.remoteHostConfigureUnlock(kongd.RemoteHostUnlockConfig{KeepAwake: &v}, false)
 				})
 		})
-		settingsRule(c, p)
-		unlockReady := st.status.ScreenSharingEnabled || st.status.PreLoginInstalled
-		autoUnlockDetail := text("AutoUnlockDetail")
-		if st.status.AutoUnlockEnabled && st.status.AutoUnlockPasswordSet {
-			if unlockReady {
-				autoUnlockDetail = text("AutoUnlockReady")
-			} else {
-				autoUnlockDetail = text("AutoUnlockNeedSharing")
-			}
-		}
-		settingsRow(c, p, text("AutoUnlock"), autoUnlockDetail, func() {
-			if !st.status.AutoUnlockEnabled {
-				settingsPrimaryButton(c, "remotehost-auto-unlock-enable", p, text("AutoUnlockEnable")).
-					Disabled(unlockDisabled).
-					OnClick(func() {
-						st.unlockEditing = true
-						st.unlockPassDraft = ""
-						a.invalidateAllWindows()
-					})
-				return
-			}
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				if st.status.AutoUnlockPasswordSet && !unlockReady {
-					settingsButton(c, "remotehost-screen-sharing-open", p, text("EnableSharing")).
-						Disabled(disabled).
-						OnClick(a.remoteHostOpenScreenSharingSettings)
+		if !isWindowsHost {
+			settingsRule(c, p)
+			unlockReady := st.status.ScreenSharingEnabled || st.status.PreLoginInstalled
+			autoUnlockDetail := text("AutoUnlockDetail")
+			if st.status.AutoUnlockEnabled && st.status.AutoUnlockPasswordSet {
+				if unlockReady {
+					autoUnlockDetail = text("AutoUnlockReady")
+				} else {
+					autoUnlockDetail = text("AutoUnlockNeedSharing")
 				}
-				settingsButton(c, "remotehost-unlock-password-edit", p, text("UnlockPasswordEdit")).
-					Disabled(unlockDisabled).
-					OnClick(func() {
-						st.unlockEditing = true
-						st.unlockPassDraft = ""
-						a.invalidateAllWindows()
-					})
-				settingsButton(c, "remotehost-auto-unlock-disable", p, text("AutoUnlockDisable")).
-					Disabled(unlockDisabled).
-					OnClick(func() {
-						off := false
-						st.unlockEditing = false
-						st.unlockPassDraft = ""
-						a.remoteHostConfigureUnlock(kongd.RemoteHostUnlockConfig{AutoUnlockEnabled: &off}, false)
-					})
+			}
+			settingsRow(c, p, text("AutoUnlock"), autoUnlockDetail, func() {
+				if !st.status.AutoUnlockEnabled {
+					settingsPrimaryButton(c, "remotehost-auto-unlock-enable", p, text("AutoUnlockEnable")).
+						Disabled(unlockDisabled).
+						OnClick(func() {
+							st.unlockEditing = true
+							st.unlockPassDraft = ""
+							a.invalidateAllWindows()
+						})
+					return
+				}
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					if st.status.AutoUnlockPasswordSet && !unlockReady {
+						settingsButton(c, "remotehost-screen-sharing-open", p, text("EnableSharing")).
+							Disabled(disabled).
+							OnClick(a.remoteHostOpenScreenSharingSettings)
+					}
+					settingsButton(c, "remotehost-unlock-password-edit", p, text("UnlockPasswordEdit")).
+						Disabled(unlockDisabled).
+						OnClick(func() {
+							st.unlockEditing = true
+							st.unlockPassDraft = ""
+							a.invalidateAllWindows()
+						})
+					settingsButton(c, "remotehost-auto-unlock-disable", p, text("AutoUnlockDisable")).
+						Disabled(unlockDisabled).
+						OnClick(func() {
+							off := false
+							st.unlockEditing = false
+							st.unlockPassDraft = ""
+							a.remoteHostConfigureUnlock(kongd.RemoteHostUnlockConfig{AutoUnlockEnabled: &off}, false)
+						})
+				})
 			})
-		})
+		}
 		settingsRule(c, p)
 		autoLock := st.status.AutoLockOnDisconnect
 		settingsRow(c, p, text("AutoLockOnDisconnect"), text("AutoLockOnDisconnectDetail"), func() {

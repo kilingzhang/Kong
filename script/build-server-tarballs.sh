@@ -409,6 +409,36 @@ PY
       go build -trimpath -ldflags "-s -w" -o "$stage_dir/bin/$bin_name" ./cmd/kong
     chmod 0755 "$stage_dir/bin/$bin_name"
     lib_name="$(fetch_ghostty_lib "${goos}-${goarch}" "$stage_dir/lib")"
+    if [ "$goos" = "windows" ]; then
+      for win_mod_spec in "Irohp2p.dll:internal/irohp2p" "Winhost.dll:internal/remotehost/winhost"; do
+        dll_name="${win_mod_spec%%:*}"
+        mod_pkg="${win_mod_spec#*:}"
+        dll_src=""
+        for cand in \
+          "$OUT_DIR/$dll_name" \
+          "$REPO_ROOT/build/windows-${goarch}/$dll_name" \
+          "$REPO_ROOT/.mygo/native/windows-${goarch}/$dll_name"
+        do
+          if [ -f "$cand" ]; then
+            dll_src="$cand"
+            break
+          fi
+        done
+        if [ -z "$dll_src" ]; then
+          GOWORK=off go tool mygo native build -target "windows-${goarch}" -lang rust "$mod_pkg"
+          cand="$REPO_ROOT/.mygo/native/windows-${goarch}/$dll_name"
+          if [ -f "$cand" ]; then
+            dll_src="$cand"
+          fi
+        fi
+        if [ -z "$dll_src" ]; then
+          echo "error: required Windows server library $dll_name is missing for windows-${goarch}" >&2
+          exit 1
+        fi
+        cp -L "$dll_src" "$stage_dir/lib/$dll_name"
+        chmod 0644 "$stage_dir/lib/$dll_name"
+      done
+    fi
   fi
 
   rm -f "$OUT_DIR/$archive_name"

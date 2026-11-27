@@ -700,7 +700,7 @@ func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx l
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
 					if len(st.displays) > 0 {
 						ui.Text(c, tx.RemoteDesktopDisplays()).Padding(2, 6).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
-						if st.status.RemoteDesktopControl && st.status.AccessibilityReady {
+						if st.status.RemoteDesktopControl && st.status.AccessibilityReady && !strings.EqualFold(st.status.Platform, "windows") {
 							vdLabel := tx.RemoteDesktopVirtualDisplay()
 							vdSub := ""
 							if st.avDisplay.virtualDisplayOn {

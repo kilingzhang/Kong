@@ -319,6 +319,7 @@ func runServerCommand(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	ensureBundledWinHostLib()
 
 	cfg := kongd.Config{
 		StateDir:                *stateDir,
