@@ -76,3 +76,12 @@ func (db *DB) ListLiveActivityDevices() ([]LiveActivityDeviceRow, error) { retur
 func (db *DB) ReplaceLiveActivityDevices(_ []LiveActivityDeviceRow) error {
 	return ErrUnsupported
 }
+func (db *DB) GetTranslationCache(_ string) (TranslationCacheRow, bool, error) {
+	return TranslationCacheRow{}, false, ErrUnsupported
+}
+func (db *DB) TouchTranslationCache(_ string, _ int64) error { return ErrUnsupported }
+func (db *DB) PutTranslationCache(_ TranslationCacheRow, _ int) error {
+	return ErrUnsupported
+}
+func (db *DB) CountTranslationCache() (int64, error) { return 0, ErrUnsupported }
+func (db *DB) ClearTranslationCache() (int64, error) { return 0, ErrUnsupported }

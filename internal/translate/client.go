@@ -441,18 +441,22 @@ func (c *Client) analyzeToChinese(ctx context.Context, text string, includePhras
 	)
 	if stream {
 		var lastEmitted string
-		content, err = c.chatStream(ctx, "analyze", system, wrappedUser, streamIdleTimeout, streamTotalTimeout, []string{text, masked.Text}, func(raw string) {
-			if onPartial == nil {
-				return
-			}
-			if partial, _, ok := extractJSONStringFieldPartial(raw, "translation"); ok {
-				cleaned := stripSourceBoundaryTags(partial, openTag, closeTag)
-				restored := masked.RestorePartial(cleaned)
-				if restored != "" && restored != lastEmitted {
-					lastEmitted = restored
-					onPartial(restored)
+		content, err = c.chatStream(ctx, chatCallParams{
+			Op: "analyze", System: system, User: wrappedUser,
+			IdleTimeout: streamIdleTimeout, TotalTimeout: streamTotalTimeout, Secrets: []string{text, masked.Text},
+			OnAccumulated: func(raw string) {
+				if onPartial == nil {
+					return
 				}
-			}
+				if partial, _, ok := extractJSONStringFieldPartial(raw, "translation"); ok {
+					cleaned := stripSourceBoundaryTags(partial, openTag, closeTag)
+					restored := masked.RestorePartial(cleaned)
+					if restored != "" && restored != lastEmitted {
+						lastEmitted = restored
+						onPartial(restored)
+					}
+				}
+			},
 		})
 	} else {
 		content, err = c.chatJSON(ctx, "analyze", system, wrappedUser, analyzeTimeout, []string{text, masked.Text})
@@ -504,18 +508,22 @@ func (c *Client) TranslateToEnglishStream(ctx context.Context, text string, onPa
 	}, "\n")
 
 	var lastEmitted string
-	content, err := c.chatStream(ctx, "translate", system, wrappedUser, streamIdleTimeout, streamTotalTimeout, []string{text, masked.Text}, func(raw string) {
-		if onPartial == nil {
-			return
-		}
-		if partial, _, ok := extractJSONStringFieldPartial(raw, "text"); ok {
-			cleaned := stripSourceBoundaryTags(partial, openTag, closeTag)
-			restored := masked.RestorePartial(cleaned)
-			if restored != "" && restored != lastEmitted {
-				lastEmitted = restored
-				onPartial(restored)
+	content, err := c.chatStream(ctx, chatCallParams{
+		Op: "translate", System: system, User: wrappedUser,
+		IdleTimeout: streamIdleTimeout, TotalTimeout: streamTotalTimeout, Secrets: []string{text, masked.Text},
+		OnAccumulated: func(raw string) {
+			if onPartial == nil {
+				return
 			}
-		}
+			if partial, _, ok := extractJSONStringFieldPartial(raw, "text"); ok {
+				cleaned := stripSourceBoundaryTags(partial, openTag, closeTag)
+				restored := masked.RestorePartial(cleaned)
+				if restored != "" && restored != lastEmitted {
+					lastEmitted = restored
+					onPartial(restored)
+				}
+			}
+		},
 	})
 	if err != nil {
 		return "", err

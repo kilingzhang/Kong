@@ -251,13 +251,31 @@ func (c *Client) newChatHTTPRequest(ctx context.Context, base, model, effort, sy
 	return req, endpoint, nil
 }
 
+type chatCallParams struct {
+	Base          string
+	Model         string
+	Effort        string
+	Op            string
+	System        string
+	User          string
+	Timeout       time.Duration
+	IdleTimeout   time.Duration
+	TotalTimeout  time.Duration
+	Secrets       []string
+	OnAccumulated func(string)
+}
+
 func (c *Client) chatJSON(ctx context.Context, op, system, user string, timeout time.Duration, secrets []string) (string, error) {
 	return c.runChatWithEffortFallback(ctx, func(base, model, effort string) (string, error) {
-		return c.chatJSONOnce(ctx, base, model, effort, op, system, user, timeout, secrets)
+		return c.chatJSONOnce(ctx, chatCallParams{
+			Base: base, Model: model, Effort: effort, Op: op, System: system, User: user, Timeout: timeout, Secrets: secrets,
+		})
 	})
 }
 
-func (c *Client) chatJSONOnce(ctx context.Context, base, model, effort, op, system, user string, timeout time.Duration, secrets []string) (string, error) {
+func (c *Client) chatJSONOnce(ctx context.Context, p chatCallParams) (string, error) {
+	base, model, effort, op := p.Base, p.Model, p.Effort, p.Op
+	system, user, timeout, secrets := p.System, p.User, p.Timeout, p.Secrets
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -303,26 +321,18 @@ func (c *Client) chatJSONOnce(ctx context.Context, base, model, effort, op, syst
 	return completion.Choices[0].Message.Content, nil
 }
 
-func (c *Client) chatStream(
-	ctx context.Context,
-	op, system, user string,
-	idleTimeout, totalTimeout time.Duration,
-	secrets []string,
-	onAccumulated func(string),
-) (string, error) {
+func (c *Client) chatStream(ctx context.Context, p chatCallParams) (string, error) {
 	return c.runChatWithEffortFallback(ctx, func(base, model, effort string) (string, error) {
-		return c.chatStreamOnce(ctx, base, model, effort, op, system, user, idleTimeout, totalTimeout, secrets, onAccumulated)
+		once := p
+		once.Base, once.Model, once.Effort = base, model, effort
+		return c.chatStreamOnce(ctx, once)
 	})
 }
 
-func (c *Client) chatStreamOnce(
-	ctx context.Context,
-	base, model, effort string,
-	op, system, user string,
-	idleTimeout, totalTimeout time.Duration,
-	secrets []string,
-	onAccumulated func(string),
-) (string, error) {
+func (c *Client) chatStreamOnce(ctx context.Context, p chatCallParams) (string, error) {
+	base, model, effort, op := p.Base, p.Model, p.Effort, p.Op
+	system, user, idleTimeout, totalTimeout := p.System, p.User, p.IdleTimeout, p.TotalTimeout
+	secrets, onAccumulated := p.Secrets, p.OnAccumulated
 	if totalTimeout <= 0 {
 		totalTimeout = streamTotalTimeout
 	}

@@ -130,6 +130,21 @@ type TurnOverlayRow struct {
 	UpdatedAtMs int64
 }
 
+// TranslationCacheRow mirrors one row in translation_cache.
+type TranslationCacheRow struct {
+	CacheKey     string
+	Op           string
+	Learning     bool
+	Translated   string
+	ReadingText  string
+	PhrasesJSON  string
+	BatchJSON    string
+	ProviderKey  string
+	Model        string
+	CreatedAtMs  int64
+	LastUsedAtMs int64
+}
+
 // ScheduledTaskRow mirrors one row in scheduled_tasks.
 type ScheduledTaskRow struct {
 	ID          string

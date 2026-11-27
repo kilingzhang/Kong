@@ -139,4 +139,20 @@ CREATE TABLE IF NOT EXISTS liveactivity_devices (
     data_json     TEXT NOT NULL,
     updated_at_ms INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS translation_cache (
+    cache_key       TEXT PRIMARY KEY,
+    op              TEXT NOT NULL,
+    learning        INTEGER NOT NULL DEFAULT 0,
+    translated      TEXT NOT NULL,
+    reading_text    TEXT NOT NULL DEFAULT '',
+    phrases_json    TEXT NOT NULL DEFAULT '[]',
+    batch_json      TEXT NOT NULL DEFAULT '[]',
+    provider_key    TEXT NOT NULL DEFAULT '',
+    model           TEXT NOT NULL DEFAULT '',
+    created_at_ms   INTEGER NOT NULL,
+    last_used_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_translation_cache_last_used
+    ON translation_cache(last_used_at_ms ASC);
 `
