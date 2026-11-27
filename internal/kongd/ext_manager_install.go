@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
+	"kong/internal/agentsvc"
 	"net/http"
 	"os"
 	"os/exec"
@@ -30,7 +30,7 @@ func (m *ExtensionManager) Install(ctx context.Context, in PluginInstallInput) (
 		return PluginInstallOutput{}, err
 	}
 	source := strings.TrimSpace(in.Source)
-	targetID := strings.TrimSpace(in.ID)
+	targetID := agentsvc.CanonicalArtideckPluginID(strings.TrimSpace(in.ID))
 	if source == "" {
 		source = targetID
 	}
@@ -52,13 +52,6 @@ func (m *ExtensionManager) Install(ctx context.Context, in PluginInstallInput) (
 		return PluginInstallOutput{}, err
 	}
 
-	var (
-		mf         ExtensionManifest
-		sourceKind string
-		sourceURL  string
-		trustTier  string
-	)
-
 	// Determine existing version if already installed (for downgrade check & permission diff).
 	m.mu.RLock()
 	var prevRec *ExtensionRecord
@@ -69,358 +62,35 @@ func (m *ExtensionManager) Install(ctx context.Context, in PluginInstallInput) (
 		}
 	}
 	m.mu.RUnlock()
-	if old := in.ryugi.ryugiPrevious; old != nil && (prevRec == nil || !prevRec.Enabled ||
+	if old := in.artideck.artideckPrevious; old != nil && (prevRec == nil || !prevRec.Enabled ||
 		prevRec.Source != "official_catalog" || prevRec.CurrentVersion != old.CurrentVersion ||
 		prevRec.RuntimeVersion != old.RuntimeVersion || !prevRec.UpdatedAt.Equal(old.UpdatedAt)) {
-		return PluginInstallOutput{}, errRyugiUpdateSuperseded
+		return PluginInstallOutput{}, errArtideckUpdateSuperseded
 	}
 
-	switch {
-	case source == "ryugi" || (targetID == "ryugi" && source == "ryugi"):
-		bundleURL := strings.TrimSpace(os.Getenv("KONG_RYUGI_BUNDLE_URL"))
-		if bundleURL != "" && !in.ryugi.automatic {
-			mf, err = m.stageSignedArchiveSource(ctx, bundleURL, "ryugi", stageDir, unpackDir, prevRec, in.AllowDowngrade)
-			if err != nil {
-				return PluginInstallOutput{}, err
-			}
-			sourceKind = "release_url"
-			sourceURL = bundleURL
-			trustTier = ExtTrustOfficial
-		} else {
-			release := in.ryugi.ryugiRelease
-			if release == nil {
-				resolved, resolveErr := m.resolveRyugiRelease(ctx, strings.TrimSpace(in.Version))
-				if resolveErr != nil {
-					return PluginInstallOutput{}, resolveErr
-				}
-				release = &resolved
-			}
-			mf, sourceURL, err = m.stageOfficialRyugiFromGitHub(ctx, *release, stageDir, unpackDir)
-			if err != nil {
-				return PluginInstallOutput{}, err
-			}
-			sourceKind = "official_catalog"
-			trustTier = ExtTrustOfficial
-		}
-
-	case strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://"):
-		mf, err = m.stageSignedArchiveSource(ctx, source, targetID, stageDir, unpackDir, prevRec, in.AllowDowngrade)
-		if err != nil {
-			return PluginInstallOutput{}, err
-		}
-		sourceKind = "release_url"
-		sourceURL = source
-		trustTier = mf.Publisher.TrustTier
-		if trustTier == "" {
-			trustTier = ExtTrustThirdPartySigned
-		}
-
-	default:
-		// Local file (.tar.gz) or local directory: check if signed .attestation.json exists alongside archive;
-		// otherwise require AllowLocal.
-		cleanSrc := filepath.Clean(source)
-		info, stErr := os.Stat(cleanSrc)
-		if stErr != nil {
-			return PluginInstallOutput{}, fmt.Errorf("unknown catalog id or missing path %q: %w", source, stErr)
-		}
-		if !info.IsDir() && fileExists(cleanSrc+".attestation.json") && !in.AllowLocal {
-			mf, err = m.stageLocalSignedArchive(cleanSrc, cleanSrc+".attestation.json", targetID, unpackDir, prevRec, in.AllowDowngrade)
-			if err != nil {
-				return PluginInstallOutput{}, err
-			}
-			sourceKind = "release_archive"
-			sourceURL = cleanSrc
-			trustTier = mf.Publisher.TrustTier
-			if trustTier == "" {
-				trustTier = ExtTrustOfficial
-			}
-		} else {
-			if !in.AllowLocal {
-				return PluginInstallOutput{}, errors.New("installing unsigned local bundles requires --allow-local")
-			}
-			if info.IsDir() {
-				if err := copyBundleDirectorySafe(cleanSrc, unpackDir); err != nil {
-					return PluginInstallOutput{}, err
-				}
-			} else {
-				f, oErr := os.Open(cleanSrc)
-				if oErr != nil {
-					return PluginInstallOutput{}, oErr
-				}
-				err = extractTarGzSafe(f, unpackDir, false)
-				_ = f.Close()
-				if err != nil {
-					return PluginInstallOutput{}, err
-				}
-			}
-			// If installing a raw upstream ryugi checkout locally without plugin.json, apply the official overlay automatically.
-			if !fileExists(filepath.Join(unpackDir, "plugin.json")) && fileExists(filepath.Join(unpackDir, "skills", "using-ryugi", "SKILL.md")) {
-				if _, oErr := ApplyRyugiOverlay(unpackDir, in.Version); oErr != nil {
-					return PluginInstallOutput{}, oErr
-				}
-			}
-			mf, err = readAndValidateManifest(unpackDir)
-			if err != nil {
-				return PluginInstallOutput{}, err
-			}
-			sourceKind = "local_dev"
-			sourceURL = cleanSrc
-			trustTier = ExtTrustLocalDev
-		}
+	req := extInstallStageReq{
+		targetID: targetID, source: source, stageDir: stageDir, unpackDir: unpackDir, in: in, prevRec: prevRec,
 	}
-
-	if prevRec == nil {
-		m.mu.RLock()
-		if existing, ok := m.index.Items[mf.ID]; ok {
-			cp := existing
-			prevRec = &cp
-		}
-		m.mu.RUnlock()
-	}
-	if prevRec != nil && !in.AllowDowngrade && trustTier != ExtTrustLocalDev {
-		if cmp, cErr := CompareExtensionVersions(mf.Version, prevRec.CurrentVersion); cErr == nil && cmp < 0 {
-			return PluginInstallOutput{}, fmt.Errorf("refusing downgrade of %s from %s to %s without --allow-downgrade", mf.ID, prevRec.CurrentVersion, mf.Version)
-		}
-	}
-
-	// Verify CLI command non-collision with other installed extensions.
-	if err := m.checkCommandCollisions(mf); err != nil {
+	staged, err := m.stageInstallSource(ctx, req)
+	if err != nil {
 		return PluginInstallOutput{}, err
 	}
+	req.prevRec = staged.prevRec
 
-	// Check runtime requirements (e.g. node >= 20.0.0).
-	nodeBin, nodeVer, nodeOK := m.ProbeNodeRuntime(ctx)
-	if reqNode, needsNode := mf.Compatibility.RuntimeRequirements["node"]; needsNode && reqNode != "" {
-		if !nodeOK {
-			return PluginInstallOutput{}, fmt.Errorf("%s requires Node.js (%s), which was not found on PATH", mf.Name, reqNode)
-		}
+	prep, early, release, err := m.prepareAndLockExtensionInstall(ctx, req, &staged)
+	if release != nil {
+		defer release()
 	}
-
-	// Check permission grants: on upgrade, if new permissions are added without AutoGrant/GrantPermissions, reject cleanly.
-	grantedPerms := slices.Clone(mf.Permissions)
-	if !in.AutoGrant && len(in.GrantPermissions) > 0 {
-		for _, reqP := range mf.Permissions {
-			if !slices.Contains(in.GrantPermissions, reqP) {
-				return PluginInstallOutput{}, fmt.Errorf("required permission %q was not granted", reqP)
-			}
-		}
-	} else if !in.AutoGrant && prevRec != nil {
-		for _, reqP := range mf.Permissions {
-			if !slices.Contains(prevRec.GrantedPermissions, reqP) {
-				return PluginInstallOutput{}, fmt.Errorf("upgrade of %s requests new permission %q; re-confirm permissions to proceed", mf.ID, reqP)
-			}
-		}
-	}
-
-	managedRyugi := sourceKind == "official_catalog" && !in.SkipPrewarm
-	prewarmed := false
-	runtimeVersion := ""
-	if managedRyugi {
-		var installed bool
-		mf, runtimeVersion, installed, err = m.prepareRyugiPair(ctx, mf, unpackDir, stageDir, nodeBin, prevRec, in)
-		if err != nil {
-			return PluginInstallOutput{}, err
-		}
-		if installed {
-			status, err := m.Status(ctx, mf.ID)
-			return PluginInstallOutput{Extension: status, Prewarmed: true}, err
-		}
-		if err := atomicWriteFile(filepath.Join(unpackDir, "kong", "upstream-source"), []byte(sourceURL+"\n"), 0600); err != nil {
-			return PluginInstallOutput{}, err
-		}
-		prewarmed = true
-	}
-	if err := ctx.Err(); err != nil {
+	if err != nil {
 		return PluginInstallOutput{}, err
 	}
-	if managedRyugi && prevRec != nil {
-		var acquired bool
-		switch {
-		case in.ryugi.ryugiForce:
-			// Revoke active Ryugi view tickets so open previews stop re-acquiring
-			// ryugiUseMu while we force-restart the runtime.
-			m.revokeViewTicketsForPlugin(mf.ID)
-			acquired = m.tryAcquireRyugiWriteLease(ctx, 3*time.Second)
-			if !acquired && ctx.Err() == nil {
-				// A wedged Ryugi Hub can keep a reverse-proxy reader holding ryugiUseMu;
-				// force-stop managed Ryugi processes to unblock readers, then retry.
-				m.mu.RLock()
-				prevMF := m.manifests[mf.ID]
-				m.mu.RUnlock()
-				_, _ = m.stopExtensionProcessesMode(ctx, mf.ID, prevMF, true)
-				acquired = m.tryAcquireRyugiWriteLease(ctx, 5*time.Second)
-			}
-		case in.ryugi.ryugiManual || !in.ryugi.automatic:
-			acquired = m.tryAcquireRyugiWriteLease(ctx, 2*time.Second)
-		default:
-			acquired = m.tryAcquireIdleRyugi(m.agent)
-		}
-		if !acquired {
-			return PluginInstallOutput{}, errRyugiUpdateBusy
-		}
-		defer m.ryugi.useMu.Unlock()
-		if prevRec.RuntimeVersion == "" && prevRec.Source == "official_catalog" {
-			if err := m.pinLegacyRyugi(*prevRec); err != nil {
-				return PluginInstallOutput{}, err
-			}
-			prevRec.RuntimeVersion = ryugiBundleRuntimeVersion(m.currentBundleDir(mf.ID))
-		}
+	if early != nil {
+		return *early, nil
 	}
-
-	// Commit the staged directory before stopping services or changing the active pointer.
-	verDest := m.versionBundleDir(mf.ID, mf.Version)
-	if err := os.MkdirAll(filepath.Dir(verDest), 0700); err != nil {
-		return PluginInstallOutput{}, err
-	}
-	var savedDir string
-	if _, err := os.Lstat(verDest); err == nil {
-		savedDir = filepath.Join(stageDir, "replaced-bundle")
-		if err := os.Rename(verDest, savedDir); err != nil {
-			return PluginInstallOutput{}, err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return PluginInstallOutput{}, err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = os.RemoveAll(verDest)
-			if savedDir != "" {
-				_ = os.Rename(savedDir, verDest)
-			}
-		}
-	}()
-	if err := os.Rename(unpackDir, verDest); err != nil {
-		return PluginInstallOutput{}, fmt.Errorf("commit version directory: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return PluginInstallOutput{}, err
-	}
-	if prevRec != nil {
-		m.mu.RLock()
-		previousManifest := m.manifests[mf.ID]
-		m.mu.RUnlock()
-		if _, stopErr := m.stopExtensionProcessesMode(ctx, mf.ID, previousManifest, in.ryugi.ryugiForce); stopErr != nil && managedRyugi {
-			return PluginInstallOutput{}, stopErr
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return PluginInstallOutput{}, err
-	}
-
-	// Flip extensions/<id>/current -> versions/<version>.
-	curLink := m.currentBundleDir(mf.ID)
-	if err := atomicSymlink(filepath.Join("versions", mf.Version), curLink); err != nil {
-		return PluginInstallOutput{}, fmt.Errorf("activate current symlink: %w", err)
-	}
-
-	now := time.Now().UTC()
-	m.mu.Lock()
-	settings := mf.DefaultSettingsMap()
-	var projOverrides map[string]ExtensionProjectOverride
-	installedAt := now
-	var versions []string
-	if prevRec != nil {
-		installedAt = prevRec.InstalledAt
-		for k, v := range prevRec.Settings {
-			settings[k] = v
-		}
-		projOverrides = maps.Clone(prevRec.ProjectOverrides)
-		versions = slices.Clone(prevRec.InstalledVersions)
-	}
-	if !slices.Contains(versions, mf.Version) {
-		versions = append(versions, mf.Version)
-	}
-	retainedVersions := []string{mf.Version}
-
-	rec := ExtensionRecord{
-		ID:                 mf.ID,
-		Mechanism:          "plugin",
-		Runtime:            "bundle",
-		Surfaces:           slices.Clone(mf.Surfaces),
-		Name:               mf.Name,
-		Description:        mf.Description,
-		CurrentVersion:     mf.Version,
-		UpstreamVersion:    mf.UpstreamVersion,
-		RuntimeVersion:     runtimeVersion,
-		InstalledVersions:  retainedVersions,
-		Enabled:            true,
-		State:              ExtStateActive,
-		Source:             sourceKind,
-		SourceURL:          sourceURL,
-		TrustTier:          trustTier,
-		Publisher:          mf.Publisher,
-		GrantedPermissions: grantedPerms,
-		Settings:           settings,
-		ProjectOverrides:   projOverrides,
-		InstalledAt:        installedAt,
-		UpdatedAt:          now,
-	}
-	if prevRec != nil {
-		rec.Enabled = prevRec.Enabled
-		if !rec.Enabled {
-			rec.State = ExtStateInstalledDisabled
-		}
-	}
-	previousManifest := m.manifests[mf.ID]
-	restore := func() {
-		if prevRec == nil {
-			delete(m.index.Items, mf.ID)
-			delete(m.manifests, mf.ID)
-			_ = os.Remove(curLink)
-			m.removePluginShimsLocked(mf.ID, &mf)
-		} else {
-			m.index.Items[mf.ID] = *prevRec
-			m.manifests[mf.ID] = previousManifest
-			_ = atomicSymlink(filepath.Join("versions", prevRec.CurrentVersion), curLink)
-			if prevRec.Enabled && previousManifest != nil {
-				_ = m.materializeExtensionRuntimeLocked(mf.ID, *prevRec, *previousManifest)
-			}
-		}
-		m.refreshActiveFlagLocked()
-		_ = m.rebuildClaudeViewsLocked()
-	}
-	if err := m.materializeExtensionRuntimeLocked(mf.ID, rec, mf); err != nil {
-		restore()
-		m.mu.Unlock()
-		return PluginInstallOutput{}, err
-	}
-	if !rec.Enabled {
-		m.removePluginShimsLocked(mf.ID, &mf)
-	}
-	mfCopy := mf
-	m.manifests[mf.ID] = &mfCopy
-	m.index.Items[mf.ID] = rec
-	m.refreshActiveFlagLocked()
-	_ = m.rebuildClaudeViewsLocked()
-	if err := m.saveIndexLocked(); err != nil {
-		restore()
-		m.mu.Unlock()
-		return PluginInstallOutput{}, err
-	}
-	committed = true
-	m.pruneOldVersionsLocked(mf.ID, retainedVersions, versions)
-	statusInfo := m.statusInfoLocked(mf.ID, rec, nodeOK, nodeVer)
-	m.mu.Unlock()
-
-	// Optional prewarm: for Ryugi, run `ryugi.cjs --version --format json` inside isolated cache
-	// so ryugi-artifacts is cached inside <StateDir>/extensions-data/ryugi/cache immediately.
-	if !managedRyugi && !in.SkipPrewarm && mf.ID == "ryugi" && nodeBin != "" {
-		if err := m.prewarmRyugiArtifacts(ctx, verDest, nodeBin); err == nil {
-			prewarmed = true
-		} else {
-			m.logger.Printf("extmgr: ryugi prewarm note (will retry on first invocation): %v", err)
-		}
-	}
-
-	m.notifyChanged(true)
-	return PluginInstallOutput{
-		Extension: statusInfo,
-		Prewarmed: prewarmed,
-	}, nil
+	return m.commitAndPersistExtensionInstall(ctx, req, staged, prep)
 }
 
-func (m *ExtensionManager) prewarmRyugiArtifacts(ctx context.Context, bundleDir, nodeBin string) error {
+func (m *ExtensionManager) prewarmArtideckArtifacts(ctx context.Context, bundleDir, nodeBin string) error {
 	launcher := filepath.Join(bundleDir, "skills", "artifacts", "app", "ryugi.cjs")
 	if !fileExists(launcher) {
 		return nil
@@ -429,7 +99,7 @@ func (m *ExtensionManager) prewarmRyugiArtifacts(ctx context.Context, bundleDir,
 	defer cancel()
 	cmd := exec.CommandContext(pCtx, nodeBin, launcher, "--version", "--format", "json")
 	hideCmdWindow(cmd)
-	cmd.Env = m.isolatedExtensionEnv("ryugi", bundleDir, nodeBin, "", "", "timeline_card_only")
+	cmd.Env = m.isolatedExtensionEnv("artideck", bundleDir, nodeBin, "", "", "timeline_card_only")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
@@ -512,7 +182,17 @@ func (m *ExtensionManager) stageLocalSignedArchive(
 	if prevRec != nil {
 		curVer = prevRec.CurrentVersion
 	}
-	if err := VerifyReleaseAttestation(att, m.trustPolicy, wantID, runtime.GOOS, runtime.GOARCH, sumHex, st.Size(), curVer, allowDowngrade); err != nil {
+	if err := VerifyReleaseAttestation(ReleaseAttestationVerifyInput{
+		Attestation:    att,
+		Policy:         m.trustPolicy,
+		WantPluginID:   wantID,
+		WantOS:         runtime.GOOS,
+		WantArch:       runtime.GOARCH,
+		ActualSHA256:   sumHex,
+		ActualSize:     st.Size(),
+		CurrentVersion: curVer,
+		AllowDowngrade: allowDowngrade,
+	}); err != nil {
 		return ExtensionManifest{}, err
 	}
 	f, err := os.Open(archPath)
@@ -534,10 +214,10 @@ func (m *ExtensionManager) stageLocalSignedArchive(
 	return mf, nil
 }
 
-func (m *ExtensionManager) resolveRyugiRelease(ctx context.Context, wantVersion string) (ryugiRelease, error) {
-	apiBase := strings.TrimRight(strings.TrimSpace(os.Getenv("KONG_RYUGI_UPSTREAM_API_URL")), "/")
+func (m *ExtensionManager) resolveArtideckRelease(ctx context.Context, wantVersion string) (artideckRelease, error) {
+	apiBase := strings.TrimRight(strings.TrimSpace(os.Getenv("KONG_ARTIDECK_UPSTREAM_API_URL")), "/")
 	if apiBase == "" {
-		apiBase = "https://api.github.com/repos/Innei/ryugi"
+		apiBase = artideckOfficialGitHubAPIBase
 	}
 	relEndpoint := apiBase + "/releases/latest"
 	if wantVersion != "" {
@@ -550,21 +230,21 @@ func (m *ExtensionManager) resolveRyugiRelease(ctx context.Context, wantVersion 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, relEndpoint, nil)
 	if err != nil {
-		return ryugiRelease{}, err
+		return artideckRelease{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "Kong-ExtensionManager/1.0")
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
-		return ryugiRelease{}, fmt.Errorf("fetch upstream Innei/ryugi release metadata: %w", err)
+		return artideckRelease{}, fmt.Errorf("fetch upstream Innei/artideck release metadata: %w", err)
 	}
 	body, rErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	_ = resp.Body.Close()
 	if rErr != nil {
-		return ryugiRelease{}, rErr
+		return artideckRelease{}, rErr
 	}
 	if resp.StatusCode != http.StatusOK {
-		return ryugiRelease{}, fmt.Errorf("upstream GitHub release lookup returned HTTP %d", resp.StatusCode)
+		return artideckRelease{}, fmt.Errorf("upstream GitHub release lookup returned HTTP %d", resp.StatusCode)
 	}
 	var ghRel struct {
 		TagName    string `json:"tag_name"`
@@ -576,21 +256,21 @@ func (m *ExtensionManager) resolveRyugiRelease(ctx context.Context, wantVersion 
 		} `json:"assets"`
 	}
 	if err := json.Unmarshal(body, &ghRel); err != nil || strings.TrimSpace(ghRel.TarballURL) == "" {
-		return ryugiRelease{}, errors.New("invalid GitHub release metadata for Innei/ryugi")
+		return artideckRelease{}, errors.New("invalid GitHub release metadata for Innei/artideck")
 	}
 
 	upVer := strings.TrimPrefix(strings.TrimSpace(ghRel.TagName), "v")
-	if !stableRyugiVersion.MatchString(upVer) {
-		return ryugiRelease{}, fmt.Errorf("invalid upstream Ryugi stable version %q", upVer)
+	if !stableArtideckVersion.MatchString(upVer) {
+		return artideckRelease{}, fmt.Errorf("invalid upstream Artideck stable version %q", upVer)
 	}
 	if wantVersion != "" && strings.TrimPrefix(wantVersion, "v") != upVer {
-		return ryugiRelease{}, errors.New("upstream Ryugi release does not match requested version")
+		return artideckRelease{}, errors.New("upstream Artideck release does not match requested version")
 	}
-	if apiBase == "https://api.github.com/repos/Innei/ryugi" &&
-		ghRel.TarballURL != apiBase+"/tarball/v"+upVer {
-		return ryugiRelease{}, errors.New("unexpected Ryugi tarball source")
+	if isOfficialArtideckGitHubAPIBase(apiBase) &&
+		!isAllowedOfficialArtideckTarballURL(ghRel.TarballURL, upVer) {
+		return artideckRelease{}, errors.New("unexpected Artideck tarball source")
 	}
-	release := ryugiRelease{Version: upVer, TarballURL: ghRel.TarballURL}
+	release := artideckRelease{Version: upVer, TarballURL: ghRel.TarballURL}
 	arch := runtime.GOARCH
 	if arch == "amd64" {
 		arch = "x64"
@@ -598,9 +278,9 @@ func (m *ExtensionManager) resolveRyugiRelease(ctx context.Context, wantVersion 
 	hookName := "ryugi-hook-" + runtime.GOOS + "-" + arch
 	for _, asset := range ghRel.Assets {
 		if asset.Name == hookName {
-			if apiBase == "https://api.github.com/repos/Innei/ryugi" &&
-				asset.URL != "https://github.com/Innei/ryugi/releases/download/v"+upVer+"/"+hookName {
-				return ryugiRelease{}, errors.New("unexpected Ryugi hook source")
+			if isOfficialArtideckGitHubAPIBase(apiBase) &&
+				!isAllowedOfficialArtideckHookURL(asset.URL, upVer, hookName) {
+				return artideckRelease{}, errors.New("unexpected Artideck hook source")
 			}
 			release.HookURL, release.HookSHA256 = asset.URL, asset.Digest
 			break
@@ -609,19 +289,19 @@ func (m *ExtensionManager) resolveRyugiRelease(ctx context.Context, wantVersion 
 	return release, nil
 }
 
-func (m *ExtensionManager) stageOfficialRyugiFromGitHub(
-	ctx context.Context, release ryugiRelease, stageDir, unpackDir string,
+func (m *ExtensionManager) stageOfficialArtideckFromGitHub(
+	ctx context.Context, release artideckRelease, stageDir, unpackDir string,
 ) (ExtensionManifest, string, error) {
 	upVer := release.Version
-	if minSafe := m.trustPolicy.MinSafeVersions["ryugi"]; minSafe != "" && upVer != "" {
+	if minSafe := m.trustPolicy.MinSafeVersions["artideck"]; minSafe != "" && upVer != "" {
 		if cmp, cErr := CompareExtensionVersions(upVer, minSafe); cErr == nil && cmp < 0 {
-			return ExtensionManifest{}, "", fmt.Errorf("upstream ryugi %s is below minimum safe version %s", upVer, minSafe)
+			return ExtensionManifest{}, "", fmt.Errorf("upstream artideck %s is below minimum safe version %s", upVer, minSafe)
 		}
 	}
 
-	tarPath := filepath.Join(stageDir, "ryugi-upstream.tar.gz")
+	tarPath := filepath.Join(stageDir, "artideck-upstream.tar.gz")
 	if err := m.downloadBoundedFile(ctx, release.TarballURL, tarPath, maxExtensionArchiveBytes); err != nil {
-		return ExtensionManifest{}, "", fmt.Errorf("download upstream Innei/ryugi tarball: %w", err)
+		return ExtensionManifest{}, "", fmt.Errorf("download upstream Innei/artideck tarball: %w", err)
 	}
 	tf, err := os.Open(tarPath)
 	if err != nil {
@@ -633,25 +313,25 @@ func (m *ExtensionManager) stageOfficialRyugiFromGitHub(
 	if err != nil {
 		return ExtensionManifest{}, "", err
 	}
-	if upstreamRyugiBundleVersion(unpackDir) != upVer {
-		return ExtensionManifest{}, "", errors.New("Ryugi source archive version does not match the release")
+	if upstreamArtideckBundleVersion(unpackDir) != upVer {
+		return ExtensionManifest{}, "", errors.New("Artideck source archive version does not match the release")
 	}
 
-	mf, err := ApplyRyugiOverlay(unpackDir, upVer)
+	mf, err := ApplyArtideckOverlay(unpackDir, upVer)
 	if err != nil {
 		return ExtensionManifest{}, "", err
 	}
 	if fileExists(filepath.Join(unpackDir, "skills", "artifacts", "app", "hook-bin.sh")) {
-		if err := m.stageRyugiNativeHook(ctx, release, unpackDir); err != nil {
+		if err := m.stageArtideckNativeHook(ctx, release, unpackDir); err != nil {
 			return ExtensionManifest{}, "", err
 		}
 		for i := range mf.Hooks.Subscriptions {
 			sub := &mf.Hooks.Subscriptions[i]
 			if sub.Event == "before_turn_start" {
-				sub.Command = []string{ryugiNativeHookPath, "context"}
+				sub.Command = []string{artideckNativeHookPath, "context"}
 			}
 		}
-		if err := writeRyugiPairManifest(unpackDir, mf); err != nil {
+		if err := writeArtideckPairManifest(unpackDir, mf); err != nil {
 			return ExtensionManifest{}, "", err
 		}
 	}

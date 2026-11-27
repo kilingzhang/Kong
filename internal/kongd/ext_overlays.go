@@ -271,6 +271,22 @@ func (s *OverlayStore) LookupByContentHash(pluginID, contentHash string) (agents
 	return *ent.Overlay.Clone(), true
 }
 
+func userOverlayMatchesItemText(ov agentsvc.TurnItemOverlay, itemText string) bool {
+	if ov.Kind != "user_translation" {
+		return true
+	}
+	itemTrim := strings.TrimSpace(itemText)
+	trTrim := strings.TrimSpace(ov.Translated)
+	if itemTrim == "" || trTrim == "" {
+		return true
+	}
+	if trTrim == itemTrim {
+		return true
+	}
+	origTrim := strings.TrimSpace(ov.OriginalText)
+	return origTrim != "" && origTrim == itemTrim
+}
+
 // HydrateTurnItems attaches stored display overlays onto TurnItems in place without
 // mutating item text or native provider history, updating LRU timestamps on hits.
 func (s *OverlayStore) HydrateTurnItems(sessionID string, items []agentsvc.TurnItem) {
@@ -301,16 +317,30 @@ func (s *OverlayStore) HydrateTurnItems(sessionID string, items []agentsvc.TurnI
 		for i := range items {
 			it := &items[i]
 			hashKey := ""
+			var (
+				ent overlayContentEntry
+				ok  bool
+			)
 			if it.ID != "" && len(sessMap) > 0 {
-				hashKey = sessMap[it.ID]
+				if idHash := sessMap[it.ID]; idHash != "" {
+					if cand, found := ps.Contents[idHash]; found {
+						if it.Kind != "user" || userOverlayMatchesItemText(cand.Overlay, it.Text) {
+							hashKey = idHash
+							ent = cand
+							ok = true
+						}
+					}
+				}
 			}
-			if hashKey == "" && it.Kind == "user" && len(userTextMap) > 0 && strings.TrimSpace(it.Text) != "" {
-				hashKey = userTextMap[overlayTextHash(it.Text)]
+			if !ok && it.Kind == "user" && len(userTextMap) > 0 && strings.TrimSpace(it.Text) != "" {
+				if txtHash := userTextMap[overlayTextHash(it.Text)]; txtHash != "" {
+					if cand, found := ps.Contents[txtHash]; found {
+						hashKey = txtHash
+						ent = cand
+						ok = true
+					}
+				}
 			}
-			if hashKey == "" {
-				continue
-			}
-			ent, ok := ps.Contents[hashKey]
 			if !ok {
 				continue
 			}
@@ -346,6 +376,49 @@ func (s *OverlayStore) HydrateTurns(sessionID string, turns []agentsvc.HydrateTu
 	for i := range turns {
 		s.HydrateTurnItems(sessionID, turns[i].Items)
 	}
+}
+
+// SessionMaxOverlayUpdatedAtMs returns the latest non-transient overlay
+// timestamp stored for sessionID, or 0 when no overlays exist.
+func (s *OverlayStore) SessionMaxOverlayUpdatedAtMs(sessionID string) int64 {
+	if s == nil {
+		return 0
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return 0
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var maxMs int64
+	observeHash := func(ps *pluginOverlayDiskState, hash string) {
+		if hash == "" {
+			return
+		}
+		ent, ok := ps.Contents[hash]
+		if !ok || strings.EqualFold(strings.TrimSpace(ent.Overlay.Status), "translating") {
+			return
+		}
+		v := ent.Overlay.UpdatedAtMs
+		if v <= 0 {
+			v = 1
+		}
+		if v > maxMs {
+			maxMs = v
+		}
+	}
+	for _, ps := range s.byPlugin {
+		if ps == nil {
+			continue
+		}
+		for _, hash := range ps.Sessions[sid] {
+			observeHash(ps, hash)
+		}
+		for _, hash := range ps.UserTexts[sid] {
+			observeHash(ps, hash)
+		}
+	}
+	return maxMs
 }
 
 // CopySession clones session-to-overlay index mappings when a session is forked.

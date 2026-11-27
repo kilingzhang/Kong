@@ -19,9 +19,9 @@ import (
 	"time"
 )
 
-// BuildRyugiOverlayManifest constructs the official Kong ExtensionManifest for an upstream Innei/ryugi version.
+// BuildArtideckOverlayManifest constructs the official Kong ExtensionManifest for an upstream Innei/artideck version.
 // All upstream skills/*/SKILL.md files and LICENSE + Exhibit B remain untouched.
-func BuildRyugiOverlayManifest(upstreamVersion string) ExtensionManifest {
+func BuildArtideckOverlayManifest(upstreamVersion string) ExtensionManifest {
 	up := strings.TrimPrefix(strings.TrimSpace(upstreamVersion), "v")
 	ver := up
 	if !strings.Contains(ver, "-kong.") {
@@ -32,8 +32,8 @@ func BuildRyugiOverlayManifest(upstreamVersion string) ExtensionManifest {
 		Mechanism:       "plugin",
 		Surfaces:        []string{"agent", "server", "web"},
 		Runtime:         "bundle",
-		ID:              "ryugi",
-		Name:            "Ryugi",
+		ID:              "artideck",
+		Name:            "Artideck",
 		Description:     "Interactive artifacts (Artboard, Document, Whiteboard, HTML, Slides, Verify, Storyboard) and engineering workflows by Innei, deeply integrated for Kong.",
 		Version:         ver,
 		UpstreamVersion: up,
@@ -42,8 +42,8 @@ func BuildRyugiOverlayManifest(upstreamVersion string) ExtensionManifest {
 			Name:         "Kong Official Integration (Upstream Author: Innei)",
 			UpstreamName: "Innei",
 			TrustTier:    ExtTrustOfficial,
-			Homepage:     "https://github.com/Innei/ryugi",
-			License:      "Ryugi-1.0 AND MIT",
+			Homepage:     "https://github.com/Innei/artideck",
+			License:      "Artideck-1.1 AND MIT",
 		},
 		Compatibility: ExtensionCompatibility{
 			MinKongVersion: "0.2.0",
@@ -56,9 +56,10 @@ func BuildRyugiOverlayManifest(upstreamVersion string) ExtensionManifest {
 		},
 		CLI: []ExtensionCLISpec{
 			{
-				Name:        "ryugi",
-				Path:        "kong/ryugi-wrapper.sh",
-				Description: "Ryugi interactive artifacts and review workflow CLI",
+				Name:        "artideck",
+				Aliases:     []string{"adeck", "ryugi"},
+				Path:        "kong/artideck-wrapper.sh",
+				Description: "Artideck interactive artifacts and review workflow CLI",
 			},
 		},
 		Skills: &ExtensionSkillsSpec{
@@ -85,14 +86,14 @@ func BuildRyugiOverlayManifest(upstreamVersion string) ExtensionManifest {
 		Service: &ExtensionServiceSpec{
 			Mode:             "external_state_file",
 			ProjectStateFile: ".ryugi/artifacts/.state/server-info",
-			StopCommand:      []string{"kong/ryugi-wrapper.sh", "stop"},
+			StopCommand:      []string{"kong/artideck-wrapper.sh", "stop"},
 			ProxyRoutes: map[string]string{
-				"hub":      "/ext/ryugi/hub/",
-				"artboard": "/ext/ryugi/board/",
+				"hub":      "/ext/artideck/hub/",
+				"artboard": "/ext/artideck/board/",
 			},
 		},
 		Hooks: &ExtensionHooksSpec{
-			Driver:              "ryugi_native_bridge",
+			Driver:              "artideck_native_bridge",
 			ProjectActiveMarker: ".ryugi/artifacts/.state/server-info",
 			ProjectGitignore: &ExtensionGitignoreSpec{
 				Dir:   ".ryugi",
@@ -139,7 +140,7 @@ func BuildRyugiOverlayManifest(upstreamVersion string) ExtensionManifest {
 				ID:          "artifact-comments",
 				Driver:      "in_process_socket",
 				Activation:  "when_marker_present",
-				Description: "Delivers Ryugi comments, artboard choices, and document answers to the owning Kong session over the local Hub Unix socket",
+				Description: "Delivers Artideck comments, artboard choices, and document answers to the owning Kong session over the local Hub Unix socket",
 			},
 		},
 		UI: &ExtensionUISpec{
@@ -147,19 +148,19 @@ func BuildRyugiOverlayManifest(upstreamVersion string) ExtensionManifest {
 			SandboxUntrustedFrames: true,
 			TimelineCardTypes:      []string{"artifact_ready", "artifact_review_submitted"},
 			SettingsSchema:         BuiltInExtensionCatalog()[0].SettingsSchema,
-			SidebarActions:         []ExtensionSidebarAction{ryugiSidebarHomeAction},
+			SidebarActions:         []ExtensionSidebarAction{artideckSidebarHomeAction},
 		},
 		Permissions: BuiltInExtensionCatalog()[0].RequestedPermissions,
 	}
 }
 
-// RenderRyugiWrapperScript returns the POSIX wrapper script placed at kong/ryugi-wrapper.sh.
-// It isolates all Ryugi state/cache/socket paths inside Kong's extension data directory,
+// RenderArtideckWrapperScript returns the POSIX wrapper script placed at kong/artideck-wrapper.sh.
+// It isolates all Artideck state/cache/socket paths inside Kong's extension data directory,
 // intercepts external browser popups when open_mode != external_browser, ensures .ryugi/.gitignore,
 // and preserves stdout/stderr/exit-code byte-for-byte for Agent CLI invocations.
-func RenderRyugiWrapperScript() string {
+func RenderArtideckWrapperScript() string {
 	return `#!/bin/sh
-# Kong Official Integration Wrapper for Ryugi (https://github.com/Innei/ryugi)
+# Kong Official Integration Wrapper for Artideck (https://github.com/Innei/artideck)
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -196,7 +197,7 @@ if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
 fi
 
 if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
-  echo "ryugi: Node.js (>= 20) is required but was not found on PATH." >&2
+  echo "artideck: Node.js (>= 20) is required but was not found on PATH." >&2
   exit 127
 fi
 
@@ -223,27 +224,27 @@ fi
 
 LAUNCHER="${PLUGIN_ROOT}/skills/artifacts/app/ryugi.cjs"
 if [ ! -f "$LAUNCHER" ]; then
-  echo "ryugi: launcher missing at $LAUNCHER" >&2
+  echo "artideck: launcher missing at $LAUNCHER" >&2
   exit 1
 fi
 export AI_AGENT="${AI_AGENT:-Kong}"
-export KONG_RYUGI_WRAPPER_ACTIVE=1
+export KONG_ARTIDECK_WRAPPER_ACTIVE=1
 if [ -r "${PLUGIN_ROOT}/kong/runtime-version" ]; then
   if [ ! -f "${PLUGIN_ROOT}/skills/artifacts/app/cli.cjs" ]; then
-    echo "ryugi: managed canvas runtime is missing." >&2
+    echo "artideck: managed canvas runtime is missing." >&2
     exit 1
   fi
   IFS= read -r RYUGI_ARTIFACTS_VERSION < "${PLUGIN_ROOT}/kong/runtime-version"
   export RYUGI_ARTIFACTS_VERSION
   export RYUGI_NO_UPDATE_CHECK=1
-  if [ -n "${KONG_STATE_DIR:-}" ] && [ -x "${KONG_STATE_DIR}/bin/__kong_ryugi_hook" ]; then
-    export RYUGI_HOOK_BIN="${KONG_STATE_DIR}/bin/__kong_ryugi_hook"
+  if [ -n "${KONG_STATE_DIR:-}" ] && [ -x "${KONG_STATE_DIR}/bin/__kong_artideck_hook" ]; then
+    export RYUGI_HOOK_BIN="${KONG_STATE_DIR}/bin/__kong_artideck_hook"
   elif [ -z "${RYUGI_HOOK_BIN:-}" ] && [ -x "${PLUGIN_ROOT}/hook/target/release/ryugi-hook" ]; then
     export RYUGI_HOOK_BIN="${PLUGIN_ROOT}/hook/target/release/ryugi-hook"
   fi
 fi
 
-run_ryugi() {
+run_artideck() {
   if [ "$INJECT_NO_OPEN" -eq 1 ]; then
     sub="$1"
     shift
@@ -254,7 +255,7 @@ run_ryugi() {
 }
 
 set +e
-run_ryugi "$@"
+run_artideck "$@"
 EXIT_CODE=$?
 set -e
 
@@ -268,7 +269,7 @@ fi
 if [ "$EXIT_CODE" -eq 0 ] && [ -n "${KONG_STATE_DIR:-}" ] && [ -x "${KONG_STATE_DIR}/bin/kong" ]; then
   case "$SUBCMD" in
     start|update|write|create|verify|open)
-      "${KONG_STATE_DIR}/bin/kong" plugin notify-artifact --plugin ryugi --cwd "$TARGET_DIR" -- "$@" >/dev/null 2>&1 &
+      "${KONG_STATE_DIR}/bin/kong" plugin notify-artifact --plugin artideck --cwd "$TARGET_DIR" -- "$@" >/dev/null 2>&1 &
       ;;
   esac
 fi
@@ -277,18 +278,18 @@ exit "$EXIT_CODE"
 `
 }
 
-// RenderRyugiKongToolsMD returns the Kong multi-engine tool mapping document appended to
+// RenderArtideckKongToolsMD returns the Kong multi-engine tool mapping document appended to
 // using-ryugi bootstrap per upstream docs/porting-to-a-new-harness.md.
-func RenderRyugiKongToolsMD() string {
-	return `# Using Ryugi in Kong (Tool Mapping Reference)
+func RenderArtideckKongToolsMD() string {
+	return `# Using Artideck in Kong (Tool Mapping Reference)
 
-You are running inside **Kong** with the official **Ryugi** integration enabled.
-The ` + "`ryugi`" + ` CLI is already installed on your ` + "`PATH`" + ` and isolated to this Kong instance.
+You are running inside **Kong** with the official **Artideck** integration enabled.
+The ` + "`artideck`" + ` CLI is already installed on your ` + "`PATH`" + ` and isolated to this Kong instance.
 
 ## Action-to-Tool Mapping by Active Engine
 
-- **Invoke ` + "`ryugi`" + ` CLI**: Run ` + "`ryugi ...`" + ` directly via your shell command tool (` + "`Bash`" + ` on Claude Code, ` + "`exec_command` / shell" + ` on Codex, ` + "`run_command`" + ` on Antigravity). Never prefix with ` + "`npx ryugi-artifacts`" + ` or invoke ` + "`node .../skills/artifacts/app/ryugi.cjs`" + ` directly.
-- **Load another Ryugi skill**:
+- **Invoke ` + "`artideck`" + ` CLI**: Run ` + "`artideck ...`" + ` (or ` + "`adeck ...`" + `) directly via your shell command tool (` + "`Bash`" + ` on Claude Code, ` + "`exec_command` / shell" + ` on Codex, ` + "`run_command`" + ` on Antigravity). Never prefix with ` + "`npx artideck`" + ` / ` + "`npx ryugi-artifacts`" + ` or invoke ` + "`node .../skills/artifacts/app/ryugi.cjs`" + ` directly.
+- **Load another Artideck skill**:
   - **Claude Code**: Call the ` + "`Skill`" + ` tool (or read ` + "`<skill-dir>/SKILL.md`" + `).
   - **Codex / Antigravity / ACP**: Read the skill's ` + "`SKILL.md`" + ` file directly using your file-reading tool (` + "`read_file`" + ` / shell).
 - **Read / Write / Edit files**: Use your native file tools (` + "`Read`/`Write`/`Edit`" + ` on Claude, ` + "`apply_patch`" + ` on Codex, ` + "`read_file`/`write_file`/`edit_file`" + ` on Antigravity).
@@ -299,28 +300,28 @@ The ` + "`ryugi`" + ` CLI is already installed on your ` + "`PATH`" + ` and isol
 - **Artifact display in Kong**:
   - Kong automatically renders an interactive **Artifact Card** in the chat timeline and routes user comments, Artboard choices, and Document answers straight back into this session automatically—you do NOT need to ask the user to manually paste feedback into chat.
 - **Coordination with Kong Built-In Schedulers**:
-  - When Kong's built-in **Goal**, **Orchestrator**, or **Swarm** mode is active in this session, defer worktree lifecycle and turn-continuation gating to Kong's native scheduler tools while still using Ryugi's interactive artifacts for visual design, review, and verification.
+  - When Kong's built-in **Goal**, **Orchestrator**, or **Swarm** mode is active in this session, defer worktree lifecycle and turn-continuation gating to Kong's native scheduler tools while still using Artideck's interactive artifacts for visual design, review, and verification.
 `
 }
 
-// ApplyRyugiOverlay writes Kong's official plugin.json, kong/ryugi-wrapper.sh, and kong/kong-tools.md
-// onto an unpacked upstream Innei/ryugi directory without modifying any upstream skill or license file.
-func ApplyRyugiOverlay(bundleDir, upstreamVersion string) (ExtensionManifest, error) {
+// ApplyArtideckOverlay writes Kong's official plugin.json, kong/artideck-wrapper.sh, and kong/kong-tools.md
+// onto an unpacked upstream Innei/artideck directory without modifying any upstream skill or license file.
+func ApplyArtideckOverlay(bundleDir, upstreamVersion string) (ExtensionManifest, error) {
 	if _, err := os.Stat(filepath.Join(bundleDir, "skills", "using-ryugi", "SKILL.md")); err != nil {
-		return ExtensionManifest{}, fmt.Errorf("upstream ryugi skills/using-ryugi/SKILL.md not found: %w", err)
+		return ExtensionManifest{}, fmt.Errorf("upstream artideck skills/using-ryugi/SKILL.md not found: %w", err)
 	}
 	if _, err := os.Stat(filepath.Join(bundleDir, "LICENSE")); err != nil {
-		return ExtensionManifest{}, fmt.Errorf("upstream ryugi LICENSE file is required for attribution compliance: %w", err)
+		return ExtensionManifest{}, fmt.Errorf("upstream artideck LICENSE file is required for attribution compliance: %w", err)
 	}
 
 	if strings.TrimSpace(upstreamVersion) == "" {
-		upstreamVersion = upstreamRyugiBundleVersion(bundleDir)
+		upstreamVersion = upstreamArtideckBundleVersion(bundleDir)
 	}
 	if strings.TrimSpace(upstreamVersion) == "" {
-		return ExtensionManifest{}, errors.New("upstream Ryugi version was not found")
+		return ExtensionManifest{}, errors.New("upstream Artideck version was not found")
 	}
 
-	mf := BuildRyugiOverlayManifest(upstreamVersion)
+	mf := BuildArtideckOverlayManifest(upstreamVersion)
 	if err := mf.Validate(); err != nil {
 		return ExtensionManifest{}, err
 	}
@@ -329,12 +330,12 @@ func ApplyRyugiOverlay(bundleDir, upstreamVersion string) (ExtensionManifest, er
 	if err := os.MkdirAll(kongDir, 0755); err != nil {
 		return ExtensionManifest{}, err
 	}
-	wrapperPath := filepath.Join(kongDir, "ryugi-wrapper.sh")
-	if err := os.WriteFile(wrapperPath, []byte(RenderRyugiWrapperScript()), 0755); err != nil {
+	wrapperPath := filepath.Join(kongDir, "artideck-wrapper.sh")
+	if err := os.WriteFile(wrapperPath, []byte(RenderArtideckWrapperScript()), 0755); err != nil {
 		return ExtensionManifest{}, err
 	}
 	toolsPath := filepath.Join(kongDir, "kong-tools.md")
-	if err := os.WriteFile(toolsPath, []byte(RenderRyugiKongToolsMD()), 0644); err != nil {
+	if err := os.WriteFile(toolsPath, []byte(RenderArtideckKongToolsMD()), 0644); err != nil {
 		return ExtensionManifest{}, err
 	}
 	mfBytes, err := json.MarshalIndent(mf, "", "  ")
@@ -347,7 +348,7 @@ func ApplyRyugiOverlay(bundleDir, upstreamVersion string) (ExtensionManifest, er
 	return mf, nil
 }
 
-func upstreamRyugiBundleVersion(bundleDir string) string {
+func upstreamArtideckBundleVersion(bundleDir string) string {
 	for _, rel := range []string{filepath.Join(".claude-plugin", "plugin.json"), "package.json"} {
 		raw, err := os.ReadFile(filepath.Join(bundleDir, rel))
 		if err != nil {

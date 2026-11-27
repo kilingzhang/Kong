@@ -26,9 +26,9 @@ import (
 	"kong/internal/agentsvc"
 )
 
-// ryugiRuntimeState encapsulates Ryugi-specific concurrency locks, update status,
+// artideckRuntimeState encapsulates Artideck-specific concurrency locks, update status,
 // and in-process Hub socket watchers so ExtensionManager stays clean and readable.
-type ryugiRuntimeState struct {
+type artideckRuntimeState struct {
 	useMu          sync.RWMutex
 	previewMu      sync.Mutex
 	manualUpdate   atomic.Bool
@@ -36,63 +36,70 @@ type ryugiRuntimeState struct {
 	waitingForIdle atomic.Bool
 	updateState    string // guarded by ExtensionManager.mu
 	updateError    string // guarded by ExtensionManager.mu
-	watch          *ryugiWatchHub
+	watch          *artideckWatchHub
 }
 
-type ryugiExtensionDriver struct {
+type artideckExtensionDriver struct {
 	mgr               *ExtensionManager
 	cloudStartMu      sync.Mutex
 	cloudStartAttempt map[string]time.Time
 }
 
-func newRyugiExtensionDriver(mgr *ExtensionManager) *ryugiExtensionDriver {
-	return &ryugiExtensionDriver{
+func newArtideckExtensionDriver(mgr *ExtensionManager) *artideckExtensionDriver {
+	return &artideckExtensionDriver{
 		mgr:               mgr,
 		cloudStartAttempt: make(map[string]time.Time),
 	}
 }
 
-func (d *ryugiExtensionDriver) ID() string { return "ryugi" }
+func (d *artideckExtensionDriver) ID() string { return "artideck" }
 
-func (d *ryugiExtensionDriver) AgentEnv(rec ExtensionRecord) map[string]string {
+func (d *artideckExtensionDriver) AgentEnv(rec ExtensionRecord) map[string]string {
 	if !rec.Enabled || rec.State != ExtStateActive {
 		return nil
 	}
-	dataDir := d.mgr.pluginDataDir("ryugi")
-	rtDir := d.mgr.pluginRuntimeSocketDir("ryugi")
+	dataDir := d.mgr.pluginDataDir("artideck")
+	rtDir := d.mgr.pluginRuntimeSocketDir("artideck")
 	return map[string]string{
 		"RYUGI_SERVER_HOME":     filepath.Join(dataDir, "server"),
 		"RYUGI_RUNTIME_DIR":     rtDir,
 		"RYUGI_HOSTS_CONFIG":    filepath.Join(dataDir, "hosts.json"),
-		"RYUGI_HOOK_BIN":        filepath.Join(d.mgr.cfg.StateDir, "bin", extRyugiHookHelperName),
+		"RYUGI_HOOK_BIN":        filepath.Join(d.mgr.cfg.StateDir, "bin", extArtideckHookHelperName),
 		"RYUGI_NO_UPDATE_CHECK": "1",
 		"AI_AGENT":              "Kong",
 	}
 }
 
-func (d *ryugiExtensionDriver) OnReconcile(curDir string, rec *ExtensionRecord, mf *ExtensionManifest) bool {
-	mutated := upgradeLegacyRyugiArtifactsProfile(curDir, mf)
-	if ryugiBundleRuntimeVersion(curDir) == "" && rec.CurrentVersion != "" {
-		_ = d.mgr.pinLegacyRyugi(*rec)
+func (d *artideckExtensionDriver) OnReconcile(curDir string, rec *ExtensionRecord, mf *ExtensionManifest) bool {
+	mutated := upgradeLegacyArtideckArtifactsProfile(curDir, mf)
+	if artideckBundleRuntimeVersion(curDir) == "" && rec.CurrentVersion != "" {
+		_ = d.mgr.pinLegacyArtideck(*rec)
 	}
-	wrapperPath := filepath.Join(curDir, "kong", "ryugi-wrapper.sh")
-	if existing, err := os.ReadFile(wrapperPath); err == nil &&
-		strings.HasPrefix(string(existing), "#!/bin/sh\n# Kong Official Integration Wrapper for Ryugi") {
-		want := RenderRyugiWrapperScript()
-		if string(existing) != want {
-			_ = atomicWriteFile(wrapperPath, []byte(want), 0755)
+	wrapperPath := filepath.Join(curDir, "kong", "artideck-wrapper.sh")
+	legacyWrapperPath := filepath.Join(curDir, "kong", "ryugi-wrapper.sh")
+	want := RenderArtideckWrapperScript()
+	if existing, err := os.ReadFile(wrapperPath); err == nil {
+		if strings.HasPrefix(string(existing), "#!/bin/sh\n# Kong Official Integration Wrapper for Artideck") ||
+			strings.HasPrefix(string(existing), "#!/bin/sh\n# Kong Official Integration Wrapper for Ryugi") {
+			if string(existing) != want {
+				_ = atomicWriteFile(wrapperPath, []byte(want), 0755)
+			}
 		}
+	} else if legacy, err := os.ReadFile(legacyWrapperPath); err == nil &&
+		strings.HasPrefix(string(legacy), "#!/bin/sh\n# Kong Official Integration Wrapper for Ryugi") {
+		_ = atomicWriteFile(wrapperPath, []byte(want), 0755)
 	}
-	rec.RuntimeVersion = ryugiBundleRuntimeVersion(curDir)
-	d.mgr.reapLegacyRyugiWatchWorkers()
+	_ = os.Remove(legacyWrapperPath)
+	rec.RuntimeVersion = artideckBundleRuntimeVersion(curDir)
+	d.mgr.reapLegacyArtideckWatchWorkers()
 	return mutated
 }
 
-func (d *ryugiExtensionDriver) OnBeforeTurn(_ context.Context, rec ExtensionRecord, _ ExtensionManifest, bundleDir, projRoot string, in agentsvc.ExtensionBeforeTurnInput) {
+func (d *artideckExtensionDriver) OnBeforeTurn(_ context.Context, rec ExtensionRecord, _ ExtensionManifest, bundleDir, projRoot string, in agentsvc.ExtensionBeforeTurnInput) {
 	if projRoot == "" {
 		return
 	}
-	ownedRefs := d.mgr.sessionArtifactRefs(in.SessionID, "ryugi")
+	ownedRefs := d.mgr.sessionArtifactRefs(in.SessionID, "artideck")
 	// Upstream hooks/session-start starts the local Hub silently when a project has
 	// published cloud docs (.ryugi/config.json) so cloud comments can reach the session.
 	if slices.Contains(rec.GrantedPermissions, ExtPermServiceLocalHTTP) &&
@@ -100,11 +107,11 @@ func (d *ryugiExtensionDriver) OnBeforeTurn(_ context.Context, rec ExtensionReco
 		!fileExists(filepath.Join(projRoot, ".ryugi", "artifacts", ".state", "server-info")) {
 		d.maybeStartCloudProject(projRoot, bundleDir, rec, in.SessionID)
 	}
-	// Report turn start to an already-active Ryugi Hub for sessions owning artifacts (0 subprocesses).
+	// Report turn start to an already-active Artideck Hub for sessions owning artifacts (0 subprocesses).
 	if len(ownedRefs) > 0 &&
 		slices.Contains(rec.GrantedPermissions, ExtPermHookObserveSteps) &&
 		fileExists(filepath.Join(projRoot, ".ryugi", "artifacts", ".state", "server-info")) {
-		go d.mgr.postRyugiAgentEvent(projRoot, map[string]any{
+		go d.mgr.postArtideckAgentEvent(projRoot, map[string]any{
 			"host":    "kong",
 			"session": in.SessionID,
 			"event":   "UserPromptSubmit",
@@ -113,25 +120,25 @@ func (d *ryugiExtensionDriver) OnBeforeTurn(_ context.Context, rec ExtensionReco
 	}
 }
 
-func (d *ryugiExtensionDriver) ShouldRunBeforeTurnHook(projRoot, bundleDir, sessionID string) bool {
-	ownedRefs := d.mgr.sessionArtifactRefs(sessionID, "ryugi")
-	return hasRyugiSelectionOrOwnedReminders(projRoot, bundleDir, ownedRefs)
+func (d *artideckExtensionDriver) ShouldRunBeforeTurnHook(projRoot, bundleDir, sessionID string) bool {
+	ownedRefs := d.mgr.sessionArtifactRefs(sessionID, "artideck")
+	return hasArtideckSelectionOrOwnedReminders(projRoot, bundleDir, ownedRefs)
 }
 
-func (d *ryugiExtensionDriver) FilterBeforeTurnOutput(outText, projRoot, _, sessionID string) string {
-	ownedRefs := d.mgr.sessionArtifactRefs(sessionID, "ryugi")
-	return filterRyugiSelectionContextForSession(outText, projRoot, ownedRefs)
+func (d *artideckExtensionDriver) FilterBeforeTurnOutput(outText, projRoot, _, sessionID string) string {
+	ownedRefs := d.mgr.sessionArtifactRefs(sessionID, "artideck")
+	return filterArtideckSelectionContextForSession(outText, projRoot, ownedRefs)
 }
 
-func (d *ryugiExtensionDriver) RewriteOutputText(text, bundleDir string) string {
-	return rewriteRyugiLauncherCommand(text, bundleDir)
+func (d *artideckExtensionDriver) RewriteOutputText(text, bundleDir string) string {
+	return rewriteArtideckLauncherCommand(text, bundleDir)
 }
 
-func (d *ryugiExtensionDriver) OnStepObserved(rec ExtensionRecord, projRoot string, in agentsvc.ExtensionStepInput) {
+func (d *artideckExtensionDriver) OnStepObserved(rec ExtensionRecord, projRoot string, in agentsvc.ExtensionStepInput) {
 	if !slices.Contains(rec.GrantedPermissions, ExtPermHookObserveSteps) {
 		return
 	}
-	if len(in.Step.Changes) == 0 && len(d.mgr.sessionArtifactRefs(in.SessionID, "ryugi")) == 0 {
+	if len(in.Step.Changes) == 0 && len(d.mgr.sessionArtifactRefs(in.SessionID, "artideck")) == 0 {
 		return
 	}
 	var files []string
@@ -143,7 +150,7 @@ func (d *ryugiExtensionDriver) OnStepObserved(rec ExtensionRecord, projRoot stri
 			files = append(files, p)
 		}
 	}
-	go d.mgr.postRyugiAgentEvent(projRoot, map[string]any{
+	go d.mgr.postArtideckAgentEvent(projRoot, map[string]any{
 		"host":    "kong",
 		"session": in.SessionID,
 		"event":   "PostToolUse",
@@ -153,11 +160,11 @@ func (d *ryugiExtensionDriver) OnStepObserved(rec ExtensionRecord, projRoot stri
 	})
 }
 
-func (d *ryugiExtensionDriver) OnApprovalRequest(_ ExtensionRecord, projRoot string, in agentsvc.ExtensionApprovalInput) {
-	if len(d.mgr.sessionArtifactRefs(in.SessionID, "ryugi")) == 0 {
+func (d *artideckExtensionDriver) OnApprovalRequest(_ ExtensionRecord, projRoot string, in agentsvc.ExtensionApprovalInput) {
+	if len(d.mgr.sessionArtifactRefs(in.SessionID, "artideck")) == 0 {
 		return
 	}
-	go d.mgr.postRyugiAgentEvent(projRoot, map[string]any{
+	go d.mgr.postArtideckAgentEvent(projRoot, map[string]any{
 		"host":    "kong",
 		"session": in.SessionID,
 		"event":   "PermissionRequest",
@@ -166,8 +173,8 @@ func (d *ryugiExtensionDriver) OnApprovalRequest(_ ExtensionRecord, projRoot str
 	})
 }
 
-func (d *ryugiExtensionDriver) OnTurnSettled(_ ExtensionRecord, mf *ExtensionManifest, projRoot string, in agentsvc.ExtensionSettledInput) {
-	if mf == nil || len(d.mgr.sessionArtifactRefs(in.SessionID, "ryugi")) == 0 {
+func (d *artideckExtensionDriver) OnTurnSettled(_ ExtensionRecord, mf *ExtensionManifest, projRoot string, in agentsvc.ExtensionSettledInput) {
+	if mf == nil || len(d.mgr.sessionArtifactRefs(in.SessionID, "artideck")) == 0 {
 		return
 	}
 	infoFile := filepath.Join(projRoot, ".ryugi", "artifacts", ".state", "server-info")
@@ -179,24 +186,24 @@ func (d *ryugiExtensionDriver) OnTurnSettled(_ ExtensionRecord, mf *ExtensionMan
 		turnEvent = "Interrupt"
 	}
 	go func() {
-		release := d.mgr.acquirePluginUseRLock("ryugi")
+		release := d.mgr.acquirePluginUseRLock("artideck")
 		defer release()
-		d.mgr.postRyugiAgentEvent(projRoot, map[string]any{
+		d.mgr.postArtideckAgentEvent(projRoot, map[string]any{
 			"host":    "kong",
 			"session": in.SessionID,
 			"event":   turnEvent,
 			"at":      time.Now().UnixMilli(),
 		})
-		d.mgr.postRyugiEndpoint(projRoot, "/api/cloud/flush", map[string]any{})
+		d.mgr.postArtideckEndpoint(projRoot, "/api/cloud/flush", map[string]any{})
 	}()
 }
 
-func (d *ryugiExtensionDriver) maybeStartCloudProject(projRoot, bundleDir string, rec ExtensionRecord, sessionID string) {
+func (d *artideckExtensionDriver) maybeStartCloudProject(projRoot, bundleDir string, rec ExtensionRecord, sessionID string) {
 	cleanRoot := filepath.Clean(strings.TrimSpace(projRoot))
 	if cleanRoot == "" || cleanRoot == "." {
 		return
 	}
-	hookBin := filepath.Join(bundleDir, filepath.FromSlash(ryugiNativeHookPath))
+	hookBin := filepath.Join(bundleDir, filepath.FromSlash(artideckNativeHookPath))
 	if st, err := os.Stat(hookBin); err != nil || st.IsDir() || st.Mode()&0o111 == 0 {
 		return
 	}
@@ -213,7 +220,7 @@ func (d *ryugiExtensionDriver) maybeStartCloudProject(projRoot, bundleDir string
 	d.cloudStartMu.Unlock()
 
 	go func() {
-		release := d.mgr.acquirePluginUseRLock("ryugi")
+		release := d.mgr.acquirePluginUseRLock("artideck")
 		defer release()
 		if !d.mgr.hasActive.Load() || fileExists(filepath.Join(cleanRoot, ".ryugi", "artifacts", ".state", "server-info")) {
 			return
@@ -225,20 +232,20 @@ func (d *ryugiExtensionDriver) maybeStartCloudProject(projRoot, bundleDir string
 		hideCmdWindow(cmd)
 		cmd.Dir = cleanRoot
 		openMode := rec.EffectiveSetting("", "open_mode", "timeline_card_only")
-		env := d.mgr.isolatedExtensionEnv("ryugi", bundleDir, nodeBin, sessionID, cleanRoot, openMode)
+		env := d.mgr.isolatedExtensionEnv("artideck", bundleDir, nodeBin, sessionID, cleanRoot, openMode)
 		env = append(env, "RYUGI_PLUGIN_ROOT="+bundleDir)
 		cmd.Env = env
 		_ = cmd.Run()
 	}()
 }
 
-func hasRyugiSelectionOrOwnedReminders(projRoot, bundleDir string, ownedRefs []string) bool {
+func hasArtideckSelectionOrOwnedReminders(projRoot, bundleDir string, ownedRefs []string) bool {
 	if len(ownedRefs) > 0 || projRoot == "" {
 		return true
 	}
-	// Synthetic test bundles without upstream Ryugi modules may use custom hook scripts.
+	// Synthetic test bundles without upstream Artideck modules may use custom hook scripts.
 	if bundleDir != "" && !fileExists(filepath.Join(bundleDir, "skills", "artifacts", "app", "comment-threads.cjs")) &&
-		!fileExists(filepath.Join(bundleDir, ryugiNativeHookPath)) {
+		!fileExists(filepath.Join(bundleDir, artideckNativeHookPath)) {
 		return true
 	}
 	stateRoot := filepath.Join(projRoot, ".ryugi", "artifacts", ".state")
@@ -267,10 +274,10 @@ func hasRyugiSelectionOrOwnedReminders(projRoot, bundleDir string, ownedRefs []s
 	return false
 }
 
-// filterRyugiSelectionContextForSession retains active canvas/document selections and
+// filterArtideckSelectionContextForSession retains active canvas/document selections and
 // auto-publish notices, while scoping unread comment reminders strictly to artifacts
 // created or opened by this session so unrelated sessions never receive cross-session spam.
-func filterRyugiSelectionContextForSession(text, projRoot string, ownedRefs []string) string {
+func filterArtideckSelectionContextForSession(text, projRoot string, ownedRefs []string) string {
 	owned := make(map[string]struct{}, len(ownedRefs))
 	for _, ref := range ownedRefs {
 		if r := strings.TrimSpace(ref); r != "" {
@@ -336,7 +343,7 @@ func filterUnreadArtifactReminder(sec, projRoot string, owned map[string]struct{
 		}
 	}
 	return fmt.Sprintf(
-		"Unread comment evidence: %s.\nList them with `ryugi comment list --section threads --detail --format brief --project-dir %q --artifact %s`.",
+		"Unread comment evidence: %s.\nList them with `artideck comment list --section threads --detail --format brief --project-dir %q --artifact %s`.",
 		strings.Join(matched, ", "),
 		projRoot,
 		target,
@@ -370,18 +377,21 @@ func filterUnreadPreviewReminder(sec, projRoot string, owned map[string]struct{}
 		idArg = " --id " + matchedIDs[0]
 	}
 	return fmt.Sprintf(
-		"Unread local preview comments: %s.\nList them with `ryugi preview comments%s --project-dir %q`.",
+		"Unread local preview comments: %s.\nList them with `artideck preview comments%s --project-dir %q`.",
 		strings.Join(matched, ", "),
 		idArg,
 		projRoot,
 	)
 }
 
-func rewriteRyugiLauncherCommand(text, bundleDir string) string {
+func rewriteArtideckLauncherCommand(text, bundleDir string) string {
 	if text == "" || strings.TrimSpace(bundleDir) == "" {
 		return text
 	}
-	rel := filepath.Join("skills", "artifacts", "app", "ryugi.cjs")
+	rels := []string{
+		filepath.Join("skills", "artifacts", "app", "ryugi.cjs"),
+		filepath.Join("skills", "artifacts", "app", "adeck.cjs"),
+	}
 	seen := map[string]struct{}{}
 	var candidates []string
 	addCandidate := func(dir string) {
@@ -389,12 +399,14 @@ func rewriteRyugiLauncherCommand(text, bundleDir string) string {
 		if dir == "" {
 			return
 		}
-		p := filepath.Join(dir, rel)
-		if _, ok := seen[p]; ok {
-			return
+		for _, rel := range rels {
+			p := filepath.Join(dir, rel)
+			if _, ok := seen[p]; ok {
+				continue
+			}
+			seen[p] = struct{}{}
+			candidates = append(candidates, p)
 		}
-		seen[p] = struct{}{}
-		candidates = append(candidates, p)
 	}
 	addCandidate(bundleDir)
 	if linkTarget, err := os.Readlink(bundleDir); err == nil && linkTarget != "" {
@@ -410,13 +422,13 @@ func rewriteRyugiLauncherCommand(text, bundleDir string) string {
 		}
 	}
 	for _, launcher := range candidates {
-		text = strings.ReplaceAll(text, fmt.Sprintf(`node "%s"`, launcher), "ryugi")
-		text = strings.ReplaceAll(text, fmt.Sprintf(`node '%s'`, launcher), "ryugi")
+		text = strings.ReplaceAll(text, fmt.Sprintf(`node "%s"`, launcher), "artideck")
+		text = strings.ReplaceAll(text, fmt.Sprintf(`node '%s'`, launcher), "artideck")
 	}
 	return text
 }
 
-type ryugiServerInfo struct {
+type artideckServerInfo struct {
 	URL      string `json:"url"`
 	BoardURL string `json:"boardUrl"`
 	Port     int    `json:"port"`
@@ -424,19 +436,19 @@ type ryugiServerInfo struct {
 	PID      int    `json:"pid"`
 }
 
-func parseRyugiServerInfoFile(path string) (hubURL *url.URL, boardURL *url.URL, key string, pid int, err error) {
+func parseArtideckServerInfoFile(path string) (hubURL *url.URL, boardURL *url.URL, key string, pid int, err error) {
 	st, stErr := os.Lstat(path)
 	if stErr != nil || !st.Mode().IsRegular() {
-		return nil, nil, "", 0, errors.New("ryugi server-info not found or inactive")
+		return nil, nil, "", 0, errors.New("artideck server-info not found or inactive")
 	}
-	var info ryugiServerInfo
+	var info artideckServerInfo
 	raw, rErr := os.ReadFile(path)
 	if rErr != nil || json.Unmarshal(raw, &info) != nil || strings.TrimSpace(info.URL) == "" {
-		return nil, nil, "", 0, errors.New("ryugi server-info invalid")
+		return nil, nil, "", 0, errors.New("artideck server-info invalid")
 	}
 	u, uErr := url.Parse(strings.TrimSpace(info.URL))
 	if uErr != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") {
-		return nil, nil, "", 0, errors.New("ryugi server-info host must be loopback")
+		return nil, nil, "", 0, errors.New("artideck server-info host must be loopback")
 	}
 	key = u.Query().Get("key")
 	var bu *url.URL
@@ -456,7 +468,7 @@ func parseRyugiServerInfoFile(path string) (hubURL *url.URL, boardURL *url.URL, 
 	return u, bu, key, info.PID, nil
 }
 
-func ryugiManagedProjectDirs(serverDir string) []string {
+func artideckManagedProjectDirs(serverDir string) []string {
 	raw, err := os.ReadFile(filepath.Join(serverDir, "projects.json"))
 	if err != nil {
 		return nil
@@ -478,14 +490,14 @@ func ryugiManagedProjectDirs(serverDir string) []string {
 	return dirs
 }
 
-func ryugiManagedProjectRegistered(serverDir, projectRoot string) bool {
+func artideckManagedProjectRegistered(serverDir, projectRoot string) bool {
 	want := strings.TrimSpace(projectRoot)
 	if want == "" {
 		return true
 	}
 	wantClean := filepath.Clean(want)
 	wantReal, _ := filepath.EvalSymlinks(wantClean)
-	for _, dir := range ryugiManagedProjectDirs(serverDir) {
+	for _, dir := range artideckManagedProjectDirs(serverDir) {
 		gotClean := filepath.Clean(dir)
 		if gotClean == wantClean {
 			return true
@@ -499,30 +511,30 @@ func ryugiManagedProjectRegistered(serverDir, projectRoot string) bool {
 	return false
 }
 
-// readRyugiServerInfo prefers Kong's own managed Ryugi Hub (under RYUGI_SERVER_HOME)
-// when it is alive and owns projectRoot, preventing external Ryugi CLIs of a different
+// readArtideckServerInfo prefers Kong's own managed Artideck Hub (under RYUGI_SERVER_HOME)
+// when it is alive and owns projectRoot, preventing external Artideck CLIs of a different
 // version from overwriting <projectRoot>/.ryugi/artifacts/.state/server-info mid-session.
-func (m *ExtensionManager) readRyugiServerInfo(projectRoot string) (hubURL *url.URL, boardURL *url.URL, key string, err error) {
+func (m *ExtensionManager) readArtideckServerInfo(projectRoot string) (hubURL *url.URL, boardURL *url.URL, key string, err error) {
 	if m != nil {
-		serverDir := filepath.Join(m.pluginDataDir("ryugi"), "server")
-		if hu, bu, k, pid, mErr := parseRyugiServerInfoFile(filepath.Join(serverDir, "server-info")); mErr == nil &&
-			pid > 0 && isPIDAlive(pid) && ryugiManagedProjectRegistered(serverDir, projectRoot) {
+		serverDir := filepath.Join(m.pluginDataDir("artideck"), "server")
+		if hu, bu, k, pid, mErr := parseArtideckServerInfoFile(filepath.Join(serverDir, "server-info")); mErr == nil &&
+			pid > 0 && isPIDAlive(pid) && artideckManagedProjectRegistered(serverDir, projectRoot) {
 			return hu, bu, k, nil
 		}
 	}
-	return readRyugiServerInfoVerified(projectRoot)
+	return readArtideckServerInfoVerified(projectRoot)
 }
 
-func readRyugiServerInfoVerified(projectRoot string) (hubURL *url.URL, boardURL *url.URL, key string, err error) {
+func readArtideckServerInfoVerified(projectRoot string) (hubURL *url.URL, boardURL *url.URL, key string, err error) {
 	if strings.TrimSpace(projectRoot) != "" {
-		if hu, bu, k, _, pErr := parseRyugiServerInfoFile(filepath.Join(projectRoot, ".ryugi", "artifacts", ".state", "server-info")); pErr == nil {
+		if hu, bu, k, _, pErr := parseArtideckServerInfoFile(filepath.Join(projectRoot, ".ryugi", "artifacts", ".state", "server-info")); pErr == nil {
 			return hu, bu, k, nil
 		}
 	}
-	return nil, nil, "", errors.New("ryugi server-info not found or inactive")
+	return nil, nil, "", errors.New("artideck server-info not found or inactive")
 }
 
-func (m *ExtensionManager) resolveRyugiPreview(in PluginIssueViewTicketInput, allowUnregistered bool) (agentsvc.Session, agentsvc.Project, string, bool) {
+func (m *ExtensionManager) resolveArtideckPreview(in PluginIssueViewTicketInput, allowUnregistered bool) (agentsvc.Session, agentsvc.Project, string, bool) {
 	sessionID := strings.TrimSpace(in.SessionID)
 	projectRoot := strings.TrimSpace(in.ProjectRoot)
 	if m.agent != nil {
@@ -541,12 +553,12 @@ func (m *ExtensionManager) resolveRyugiPreview(in PluginIssueViewTicketInput, al
 				return session, project, worktree, true
 			case projectRoot == "" || filepath.Clean(projectRoot) == filepath.Clean(project.RootPath):
 				if worktree != "" {
-					if (ryugiArtifactExists(worktree, in.Subpath) || agentsvc.ResolveRyugiReviewRef(worktree, in.Subpath) != "") &&
-						!(ryugiArtifactExists(project.RootPath, in.Subpath) || agentsvc.ResolveRyugiReviewRef(project.RootPath, in.Subpath) != "") {
+					if (artideckArtifactExists(worktree, in.Subpath) || agentsvc.ResolveArtideckReviewRef(worktree, in.Subpath) != "") &&
+						!(artideckArtifactExists(project.RootPath, in.Subpath) || agentsvc.ResolveArtideckReviewRef(project.RootPath, in.Subpath) != "") {
 						return session, project, worktree, true
 					}
-					if _, _, _, err := m.readRyugiServerInfo(project.RootPath); err != nil {
-						if _, _, _, err := m.readRyugiServerInfo(worktree); err == nil {
+					if _, _, _, err := m.readArtideckServerInfo(project.RootPath); err != nil {
+						if _, _, _, err := m.readArtideckServerInfo(worktree); err == nil {
 							return session, project, worktree, true
 						}
 					}
@@ -558,7 +570,7 @@ func (m *ExtensionManager) resolveRyugiPreview(in PluginIssueViewTicketInput, al
 	return agentsvc.Session{}, agentsvc.Project{}, projectRoot, allowUnregistered
 }
 
-func ryugiArtifactExists(projectRoot, subpath string) bool {
+func artideckArtifactExists(projectRoot, subpath string) bool {
 	subpath = strings.Trim(strings.TrimSpace(subpath), "/")
 	if strings.Count(subpath, "/") != 1 || !fs.ValidPath(subpath) || !filepath.IsLocal(filepath.FromSlash(subpath)) {
 		return false
@@ -567,48 +579,48 @@ func ryugiArtifactExists(projectRoot, subpath string) bool {
 	return err == nil && info.IsDir()
 }
 
-func (m *ExtensionManager) prepareRyugiPreview(ctx context.Context, session agentsvc.Session, project agentsvc.Project, projectRoot, subpath string) error {
-	release := m.acquirePluginUseRLock("ryugi")
+func (m *ExtensionManager) prepareArtideckPreview(ctx context.Context, session agentsvc.Session, project agentsvc.Project, projectRoot, subpath string) error {
+	release := m.acquirePluginUseRLock("artideck")
 	defer release()
 	m.mu.RLock()
-	rec := m.index.Items["ryugi"]
+	rec := m.index.Items["artideck"]
 	m.mu.RUnlock()
 	if !rec.EffectiveEnabledForProject(project.ID) ||
 		!slices.Contains(rec.GrantedPermissions, ExtPermServiceLocalHTTP) ||
 		!slices.Contains(rec.GrantedPermissions, ExtPermFSProjectDotDirPfx+".ryugi") {
 		return nil
 	}
-	m.ryugi.previewMu.Lock()
-	defer m.ryugi.previewMu.Unlock()
+	m.artideck.previewMu.Lock()
+	defer m.artideck.previewMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !m.ryugiPreviewRunning(ctx, projectRoot) {
+	if !m.artideckPreviewRunning(ctx, projectRoot) {
 		node, _, available := m.ProbeNodeRuntime(ctx)
 		if !available {
-			return errors.New("Node.js is unavailable for the Ryugi preview")
+			return errors.New("Node.js is unavailable for the Artideck preview")
 		}
-		bundleDir := m.currentBundleDir("ryugi")
+		bundleDir := m.currentBundleDir("artideck")
 		appDir := filepath.Join(bundleDir, "skills", "artifacts", "app")
 		if !fileExists(filepath.Join(appDir, "cli.cjs")) && !slices.Contains(rec.GrantedPermissions, ExtPermNetworkNPMRegistry) {
-			return errors.New("the Ryugi launcher requires permission to access the npm registry")
+			return errors.New("the Artideck launcher requires permission to access the npm registry")
 		}
 		launcher := filepath.Join(appDir, "ryugi.cjs")
 		cmd := exec.CommandContext(ctx, node, launcher, "start", "--background", "--no-open")
 		hideCmdWindow(cmd)
 		cmd.Dir = projectRoot
-		cmd.Env = m.isolatedExtensionEnv("ryugi", bundleDir, node, session.ID, projectRoot, "timeline_card_only")
+		cmd.Env = m.isolatedExtensionEnv("artideck", bundleDir, node, session.ID, projectRoot, "timeline_card_only")
 		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("restore Ryugi preview: %w", err)
+			return fmt.Errorf("restore Artideck preview: %w", err)
 		}
-		if !m.ryugiPreviewRunning(ctx, projectRoot) {
-			return errors.New("the Ryugi preview did not become available")
+		if !m.artideckPreviewRunning(ctx, projectRoot) {
+			return errors.New("the Artideck preview did not become available")
 		}
 	}
 	if session.ArchivedAt == nil && session.Status != "archived" {
 		if slices.Contains(rec.GrantedPermissions, ExtPermSessionReviewWake) {
-			if artifact := agentsvc.ResolveRyugiReviewRef(projectRoot, subpath); artifact != "" {
-				if err := m.subscribeRyugiReview(ctx, session.ID, projectRoot, artifact); err != nil {
+			if artifact := agentsvc.ResolveArtideckReviewRef(projectRoot, subpath); artifact != "" {
+				if err := m.subscribeArtideckReview(ctx, session.ID, projectRoot, artifact); err != nil {
 					return err
 				}
 			}
@@ -618,8 +630,8 @@ func (m *ExtensionManager) prepareRyugiPreview(ctx context.Context, session agen
 	return nil
 }
 
-func (m *ExtensionManager) ryugiPreviewRunning(ctx context.Context, projectRoot string) bool {
-	hub, _, _, err := m.readRyugiServerInfo(projectRoot)
+func (m *ExtensionManager) artideckPreviewRunning(ctx context.Context, projectRoot string) bool {
+	hub, _, _, err := m.readArtideckServerInfo(projectRoot)
 	if err != nil {
 		return false
 	}
@@ -641,8 +653,8 @@ func (m *ExtensionManager) ryugiPreviewRunning(ctx context.Context, projectRoot 
 	return res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&status) == nil && status.PID > 0
 }
 
-func (m *ExtensionManager) subscribeRyugiReview(ctx context.Context, sid, projectRoot, artifact string) error {
-	hub, _, key, err := m.readRyugiServerInfo(projectRoot)
+func (m *ExtensionManager) subscribeArtideckReview(ctx context.Context, sid, projectRoot, artifact string) error {
+	hub, _, key, err := m.readArtideckServerInfo(projectRoot)
 	if err != nil {
 		return err
 	}
@@ -661,27 +673,27 @@ func (m *ExtensionManager) subscribeRyugiReview(ctx context.Context, sid, projec
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("subscribe to Ryugi review: %w", err)
+		return fmt.Errorf("subscribe to Artideck review: %w", err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("subscribe to Ryugi review: HTTP %d", res.StatusCode)
+		return fmt.Errorf("subscribe to Artideck review: HTTP %d", res.StatusCode)
 	}
 	var receipt struct {
 		Subscribed bool `json:"subscribed"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&receipt); err != nil || !receipt.Subscribed {
-		return errors.New("Ryugi did not confirm the review subscription")
+		return errors.New("Artideck did not confirm the review subscription")
 	}
 	return nil
 }
 
-func (m *ExtensionManager) postRyugiAgentEvent(projectRoot string, payload map[string]any) {
-	m.postRyugiEndpoint(projectRoot, "/api/agent-event", payload)
+func (m *ExtensionManager) postArtideckAgentEvent(projectRoot string, payload map[string]any) {
+	m.postArtideckEndpoint(projectRoot, "/api/agent-event", payload)
 }
 
-func (m *ExtensionManager) postRyugiEndpoint(projectRoot, endpointPath string, payload map[string]any) {
-	u, _, key, err := m.readRyugiServerInfo(projectRoot)
+func (m *ExtensionManager) postArtideckEndpoint(projectRoot, endpointPath string, payload map[string]any) {
+	u, _, key, err := m.readArtideckServerInfo(projectRoot)
 	if err != nil || u == nil {
 		return
 	}

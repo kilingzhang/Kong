@@ -81,8 +81,8 @@ func dispatchPluginSubcommands(target cliTarget, args []string) int {
 			AutoGrant:      *yes,
 			SkipPrewarm:    *skipPrewarm,
 		}
-		if fs.Arg(0) == "ryugi" {
-			in.ID = "ryugi"
+		if arg := strings.TrimSpace(fs.Arg(0)); arg == "artideck" || arg == "ryugi" {
+			in.ID = "artideck"
 		}
 		raw, _ := json.Marshal(in)
 		return callControlWithTargetLong(*stateDir, *serverFlag, method, raw, 120*time.Second)
@@ -198,13 +198,13 @@ func callControlWithTargetLong(stateDir, serverSel, method string, payload json.
 }
 
 // runPluginDeliverEventCLI implements `Kong plugin deliver-event --plugin <id>`.
-// It reads Ryugi cmd-comment-watch.cjs Protocol v1 JSON from stdin and returns exit code 10
+// It reads Artideck cmd-comment-watch.cjs Protocol v1 JSON from stdin and returns exit code 10
 // when the owning session has closed/archived so the watcher unsubscribes cleanly.
 func runPluginDeliverEventCLI(target cliTarget, args []string) int {
 	fs := flag.NewFlagSet("plugin deliver-event", flag.ContinueOnError)
 	stateDir := fs.String("state-dir", "", "state dir")
 	serverFlag := fs.String("server", target.serverSelector, "target host")
-	pluginID := fs.String("plugin", "ryugi", "plugin ID")
+	pluginID := fs.String("plugin", "artideck", "plugin ID")
 	sessionID := fs.String("session", "", "optional explicit session ID")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -281,7 +281,7 @@ func detectProviderThreadEnv() string {
 	return ""
 }
 
-type ryugiHookPreparePayload struct {
+type artideckHookPreparePayload struct {
 	Kong             int      `json:"kong"`
 	Cwd              string   `json:"cwd,omitempty"`
 	SessionID        string   `json:"session_id,omitempty"`
@@ -289,7 +289,7 @@ type ryugiHookPreparePayload struct {
 	Argv             []string `json:"argv,omitempty"`
 }
 
-func parseRyugiNotifyArgv(defaultCwd string, argv []string) (cwd, kind, slug string) {
+func parseArtideckNotifyArgv(defaultCwd string, argv []string) (cwd, kind, slug string) {
 	cwd = strings.TrimSpace(defaultCwd)
 	applyArtifactVal := func(val string) {
 		val = strings.Trim(strings.TrimSpace(val), "/")
@@ -357,7 +357,7 @@ func runPluginNotifyArtifactCLI(target cliTarget, args []string) int {
 	fs := flag.NewFlagSet("plugin notify-artifact", flag.ContinueOnError)
 	stateDir := fs.String("state-dir", "", "state dir")
 	serverFlag := fs.String("server", target.serverSelector, "target host")
-	pluginID := fs.String("plugin", "ryugi", "plugin ID")
+	pluginID := fs.String("plugin", "artideck", "plugin ID")
 	cwd := fs.String("cwd", "", "project cwd")
 	rawArgs := fs.String("args", "", "cli args")
 	prepare := fs.Bool("prepare", false, "emit hook subscription JSON for ryugi.cjs launch-prepare")
@@ -366,7 +366,7 @@ func runPluginNotifyArtifactCLI(target cliTarget, args []string) int {
 		return 0
 	}
 	if *prepare {
-		payload := ryugiHookPreparePayload{
+		payload := artideckHookPreparePayload{
 			Kong:             1,
 			Cwd:              strings.TrimSpace(*cwd),
 			SessionID:        strings.TrimSpace(os.Getenv("KONG_SESSION_ID")),
@@ -383,7 +383,7 @@ func runPluginNotifyArtifactCLI(target cliTarget, args []string) int {
 	var argv []string
 	baseCwd := strings.TrimSpace(*cwd)
 	if strings.TrimSpace(*hookJSON) != "" {
-		var hp ryugiHookPreparePayload
+		var hp artideckHookPreparePayload
 		if json.Unmarshal([]byte(*hookJSON), &hp) == nil {
 			if hp.Cwd != "" {
 				baseCwd = hp.Cwd
@@ -403,7 +403,7 @@ func runPluginNotifyArtifactCLI(target cliTarget, args []string) int {
 	if len(argv) == 0 && strings.TrimSpace(*rawArgs) != "" {
 		argv = strings.Fields(*rawArgs)
 	}
-	resolvedCwd, kind, slug := parseRyugiNotifyArgv(baseCwd, argv)
+	resolvedCwd, kind, slug := parseArtideckNotifyArgv(baseCwd, argv)
 	in := agentsvc.NotifyArtifactInput{
 		PluginID:         *pluginID,
 		SessionID:        sessionID,
@@ -470,14 +470,14 @@ func runPluginPackCLI(args []string) int {
 	privHex := fs.String("signing-key-hex", "", "optional 64-byte hex Ed25519 private key (generates ephemeral if omitted)")
 	targetOS := fs.String("os", "any", "target OS")
 	targetArch := fs.String("arch", "any", "target arch")
-	applyRyugi := fs.Bool("ryugi-overlay", false, "apply official Kong Ryugi overlay before packing")
+	applyArtideck := fs.Bool("artideck-overlay", false, "apply official Kong Artideck overlay before packing")
 	if err := fs.Parse(args); err != nil || fs.NArg() < 1 {
-		fmt.Fprintln(os.Stderr, "Usage: Kong plugin pack [--ryugi-overlay] [--out DIR] [--key-id ID] [--signing-key-hex HEX] <src-dir>")
+		fmt.Fprintln(os.Stderr, "Usage: Kong plugin pack [--artideck-overlay] [--out DIR] [--key-id ID] [--signing-key-hex HEX] <src-dir>")
 		return 2
 	}
 	srcDir := fs.Arg(0)
-	if *applyRyugi {
-		if _, err := kongd.ApplyRyugiOverlay(srcDir, ""); err != nil {
+	if *applyArtideck {
+		if _, err := kongd.ApplyArtideckOverlay(srcDir, ""); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}

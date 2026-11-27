@@ -252,3 +252,80 @@ func TestOverlayStoreLRUTouchOnReadAndContentHashLookup(t *testing.T) {
 		t.Fatal("expected untouched hash-2 to be evicted as LRU")
 	}
 }
+
+func TestOverlayStoreUserItemIDCollisionGuard(t *testing.T) {
+	store, err := NewOverlayStore(filepath.Join(t.TempDir(), "overlays"), 16)
+	if err != nil {
+		t.Fatalf("NewOverlayStore: %v", err)
+	}
+	defer store.Close()
+
+	// Turn 1 stored under legacy item ID "item-u1".
+	if err := store.Put("translation", "sess-u", "item-u1", "hash-u1", agentsvc.TurnItemOverlay{
+		PluginID:     "translation",
+		Kind:         "user_translation",
+		Status:       "ready",
+		OriginalText: "拉取下最新代码",
+		Translated:   "Pull latest code",
+		UpdatedAtMs:  1000,
+	}); err != nil {
+		t.Fatalf("Put turn 1: %v", err)
+	}
+	// Turn 2 recorded only in user_texts (or without overwriting item-u1), e.g. from another turn.
+	if err := store.Put("translation", "sess-u", "", "hash-u2", agentsvc.TurnItemOverlay{
+		PluginID:     "translation",
+		Kind:         "user_translation",
+		Status:       "ready",
+		OriginalText: "啥意思",
+		Translated:   "What does it mean?",
+		UpdatedAtMs:  2000,
+	}); err != nil {
+		t.Fatalf("Put turn 2: %v", err)
+	}
+
+	// Colliding item-u1 with Turn 2's English text must reject Turn 1's overlay and match "啥意思" via userTextMap.
+	items := []agentsvc.TurnItem{
+		{ID: "item-u1", Kind: "user", Text: "What does it mean?"},
+		{ID: "item-u1", Kind: "user", Text: "Something completely different"},
+	}
+	store.HydrateTurnItems("sess-u", items)
+	if ov := items[0].ExtensionOverlays["translation"]; ov == nil || ov.OriginalText != "啥意思" {
+		t.Fatalf("expected mismatched item-u1 to fall back to matching text hash (啥意思), got %+v", ov)
+	}
+	if ov := items[1].ExtensionOverlays["translation"]; ov != nil {
+		t.Fatalf("expected unmatched text on colliding item-u1 to leave overlay nil, got %+v", ov)
+	}
+
+	// Two distinct Chinese prompts that translate to identical English must keep per-ID accuracy.
+	if err := store.Put("translation", "sess-dup", "t1-user", "hash-c1", agentsvc.TurnItemOverlay{
+		PluginID:     "translation",
+		Kind:         "user_translation",
+		Status:       "ready",
+		OriginalText: "继续",
+		Translated:   "Continue",
+		UpdatedAtMs:  3000,
+	}); err != nil {
+		t.Fatalf("Put c1: %v", err)
+	}
+	if err := store.Put("translation", "sess-dup", "t2-user", "hash-c2", agentsvc.TurnItemOverlay{
+		PluginID:     "translation",
+		Kind:         "user_translation",
+		Status:       "ready",
+		OriginalText: "接着往下做",
+		Translated:   "Continue",
+		UpdatedAtMs:  3001,
+	}); err != nil {
+		t.Fatalf("Put c2: %v", err)
+	}
+	dupItems := []agentsvc.TurnItem{
+		{ID: "t1-user", Kind: "user", Text: "Continue"},
+		{ID: "t2-user", Kind: "user", Text: "Continue"},
+	}
+	store.HydrateTurnItems("sess-dup", dupItems)
+	if ov := dupItems[0].ExtensionOverlays["translation"]; ov == nil || ov.OriginalText != "继续" {
+		t.Fatalf("expected t1-user to keep 继续, got %+v", ov)
+	}
+	if ov := dupItems[1].ExtensionOverlays["translation"]; ov == nil || ov.OriginalText != "接着往下做" {
+		t.Fatalf("expected t2-user to keep 接着往下做, got %+v", ov)
+	}
+}

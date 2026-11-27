@@ -12,87 +12,87 @@ import (
 )
 
 const (
-	ryugiUpdateInitialDelay = 5 * time.Minute
-	ryugiUpdateInterval     = 12 * time.Hour
-	ryugiUpdateRetryDelay   = 15 * time.Minute
-	ryugiUpdateRetryLimit   = 3
-	ryugiUpdateTimeout      = 4 * time.Minute
+	artideckUpdateInitialDelay = 5 * time.Minute
+	artideckUpdateInterval     = 12 * time.Hour
+	artideckUpdateRetryDelay   = 15 * time.Minute
+	artideckUpdateRetryLimit   = 3
+	artideckUpdateTimeout      = 4 * time.Minute
 )
 
-func isManagedRyugi(rec ExtensionRecord) bool {
-	return rec.ID == "ryugi" && rec.Enabled && rec.State == ExtStateActive && rec.Source == "official_catalog"
+func isManagedArtideck(rec ExtensionRecord) bool {
+	return rec.ID == "artideck" && rec.Enabled && rec.State == ExtStateActive && rec.Source == "official_catalog"
 }
 
-// RequestManualRyugiUpdate elevates the next or in-flight Ryugi update check to manual
+// RequestManualArtideckUpdate elevates the next or in-flight Artideck update check to manual
 // so user-triggered updates proceed without waiting for unrelated sessions.
-func (m *ExtensionManager) RequestManualRyugiUpdate() {
-	m.ryugi.manualUpdate.Store(true)
+func (m *ExtensionManager) RequestManualArtideckUpdate() {
+	m.artideck.manualUpdate.Store(true)
 }
 
-// RequestForceRyugiUpdate elevates the next or in-flight Ryugi update check to a forced
-// restart-and-update, revoking active preview tickets and force-stopping managed Ryugi
+// RequestForceArtideckUpdate elevates the next or in-flight Artideck update check to a forced
+// restart-and-update, revoking active preview tickets and force-stopping managed Artideck
 // processes if graceful shutdown fails.
-func (m *ExtensionManager) RequestForceRyugiUpdate() {
-	m.ryugi.forceUpdate.Store(true)
-	m.ryugi.manualUpdate.Store(true)
+func (m *ExtensionManager) RequestForceArtideckUpdate() {
+	m.artideck.forceUpdate.Store(true)
+	m.artideck.manualUpdate.Store(true)
 }
 
-func (m *ExtensionManager) consumeManualRyugiUpdate() bool {
-	return m.ryugi.manualUpdate.Swap(false)
+func (m *ExtensionManager) consumeManualArtideckUpdate() bool {
+	return m.artideck.manualUpdate.Swap(false)
 }
 
-func (m *ExtensionManager) consumeForceRyugiUpdate() bool {
-	return m.ryugi.forceUpdate.Swap(false)
+func (m *ExtensionManager) consumeForceArtideckUpdate() bool {
+	return m.artideck.forceUpdate.Swap(false)
 }
 
-func (m *ExtensionManager) hasPendingRyugiRequest() bool {
-	return m.ryugi.manualUpdate.Load() || m.ryugi.forceUpdate.Load()
+func (m *ExtensionManager) hasPendingArtideckRequest() bool {
+	return m.artideck.manualUpdate.Load() || m.artideck.forceUpdate.Load()
 }
 
-// beginRyugiUpdateRequest records an explicit check/force update request and
+// beginArtideckUpdateRequest records an explicit check/force update request and
 // transitions status to "checking" synchronously unless an install is already applying.
-func (m *ExtensionManager) beginRyugiUpdateRequest(force bool) (state, detail string, trigger bool) {
+func (m *ExtensionManager) beginArtideckUpdateRequest(force bool) (state, detail string, trigger bool) {
 	m.mu.Lock()
-	if !isManagedRyugi(m.index.Items["ryugi"]) {
+	if !isManagedArtideck(m.index.Items["artideck"]) {
 		m.mu.Unlock()
 		return "", "", false
 	}
-	if m.ryugi.updateState == "applying" {
-		st, errStr := m.ryugi.updateState, m.ryugi.updateError
+	if m.artideck.updateState == "applying" {
+		st, errStr := m.artideck.updateState, m.artideck.updateError
 		m.mu.Unlock()
 		return st, errStr, false
 	}
 	if force {
-		m.ryugi.forceUpdate.Store(true)
+		m.artideck.forceUpdate.Store(true)
 	}
-	m.ryugi.manualUpdate.Store(true)
-	changed := m.ryugi.updateState != "checking" || m.ryugi.updateError != ""
-	m.ryugi.updateState, m.ryugi.updateError = "checking", ""
+	m.artideck.manualUpdate.Store(true)
+	changed := m.artideck.updateState != "checking" || m.artideck.updateError != ""
+	m.artideck.updateState, m.artideck.updateError = "checking", ""
 	m.mu.Unlock()
-	m.ryugi.waitingForIdle.Store(false)
+	m.artideck.waitingForIdle.Store(false)
 	if changed {
 		m.notifyChanged(false)
 	}
 	return "checking", "", true
 }
 
-// IsWaitingForRyugiUpdate reports whether background Ryugi auto-update is waiting for idle.
-func (m *ExtensionManager) IsWaitingForRyugiUpdate() bool {
-	return m.ryugi.waitingForIdle.Load()
+// IsWaitingForArtideckUpdate reports whether background Artideck auto-update is waiting for idle.
+func (m *ExtensionManager) IsWaitingForArtideckUpdate() bool {
+	return m.artideck.waitingForIdle.Load()
 }
 
-func (s *Server) signalRyugiIdle() {
-	if s == nil || s.lifecycle.ryugiIdleSignals == nil {
+func (s *Server) signalArtideckIdle() {
+	if s == nil || s.lifecycle.artideckIdleSignals == nil {
 		return
 	}
 	select {
-	case s.lifecycle.ryugiIdleSignals <- struct{}{}:
+	case s.lifecycle.artideckIdleSignals <- struct{}{}:
 	default:
 	}
 }
 
-func (s *Server) runRyugiUpdates(ctx context.Context) {
-	timer := time.NewTimer(ryugiUpdateInitialDelay)
+func (s *Server) runArtideckUpdates(ctx context.Context) {
+	timer := time.NewTimer(artideckUpdateInitialDelay)
 	defer timer.Stop()
 
 	manual, retries := false, 0
@@ -101,9 +101,9 @@ func (s *Server) runRyugiUpdates(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-		case <-s.lifecycle.ryugiIdleSignals:
+		case <-s.lifecycle.artideckIdleSignals:
 			manual, retries = false, 0
-		case <-s.lifecycle.ryugiUpdateRequests:
+		case <-s.lifecycle.artideckUpdateRequests:
 			manual, retries = true, 0
 		}
 		if !timer.Stop() {
@@ -115,8 +115,8 @@ func (s *Server) runRyugiUpdates(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		checkCtx, cancel := context.WithTimeout(ctx, ryugiUpdateTimeout)
-		waiting := s.extMgr.checkRyugiUpdate(checkCtx, s.agent, manual)
+		checkCtx, cancel := context.WithTimeout(ctx, artideckUpdateTimeout)
+		waiting := s.extMgr.checkArtideckUpdate(checkCtx, s.agent, manual)
 		cancel()
 		manual = false
 		if ctx.Err() != nil {
@@ -124,21 +124,21 @@ func (s *Server) runRyugiUpdates(ctx context.Context) {
 		}
 		if !waiting {
 			select {
-			case <-s.lifecycle.ryugiIdleSignals:
+			case <-s.lifecycle.artideckIdleSignals:
 			default:
 			}
-			if !s.extMgr.hasPendingRyugiRequest() {
+			if !s.extMgr.hasPendingArtideckRequest() {
 				select {
-				case <-s.lifecycle.ryugiUpdateRequests:
+				case <-s.lifecycle.artideckUpdateRequests:
 				default:
 				}
 			}
 		}
 
-		delay := ryugiUpdateInterval
-		if waiting && retries < ryugiUpdateRetryLimit {
+		delay := artideckUpdateInterval
+		if waiting && retries < artideckUpdateRetryLimit {
 			retries++
-			delay = s.extMgr.nextRyugiRetryDelay(s.agent, ryugiUpdateRetryDelay)
+			delay = s.extMgr.nextArtideckRetryDelay(s.agent, artideckUpdateRetryDelay)
 		} else {
 			retries = 0
 		}
@@ -146,91 +146,91 @@ func (s *Server) runRyugiUpdates(ctx context.Context) {
 	}
 }
 
-func (m *ExtensionManager) setRyugiUpdateStatus(state, detail string) {
+func (m *ExtensionManager) setArtideckUpdateStatus(state, detail string) {
 	m.mu.Lock()
-	if !isManagedRyugi(m.index.Items["ryugi"]) {
+	if !isManagedArtideck(m.index.Items["artideck"]) {
 		state, detail = "", ""
 	}
-	changed := m.ryugi.updateState != state || m.ryugi.updateError != detail
-	m.ryugi.updateState, m.ryugi.updateError = state, detail
+	changed := m.artideck.updateState != state || m.artideck.updateError != detail
+	m.artideck.updateState, m.artideck.updateError = state, detail
 	m.mu.Unlock()
-	m.ryugi.waitingForIdle.Store(state == "waiting_for_idle")
+	m.artideck.waitingForIdle.Store(state == "waiting_for_idle")
 	if changed {
 		m.notifyChanged(false)
 	}
 }
 
-// checkRyugiUpdate returns true when a later idle check is needed. Only the daemon
+// checkArtideckUpdate returns true when a later idle check is needed. Only the daemon
 // worker calls it, so scheduled and requested checks share one queue.
-func (m *ExtensionManager) checkRyugiUpdate(ctx context.Context, agent *agentsvc.Service, manual bool) bool {
-	force := m.consumeForceRyugiUpdate()
-	if m.consumeManualRyugiUpdate() || force {
+func (m *ExtensionManager) checkArtideckUpdate(ctx context.Context, agent *agentsvc.Service, manual bool) bool {
+	force := m.consumeForceArtideckUpdate()
+	if m.consumeManualArtideckUpdate() || force {
 		manual = true
 	}
 	m.mu.RLock()
-	rec := m.index.Items["ryugi"]
+	rec := m.index.Items["artideck"]
 	m.mu.RUnlock()
-	if !isManagedRyugi(rec) {
+	if !isManagedArtideck(rec) {
 		return false
 	}
-	m.setRyugiUpdateStatus("checking", "")
+	m.setArtideckUpdateStatus("checking", "")
 
-	release, runtime, update, err := m.ryugiUpdateCandidate(ctx, rec, manual)
+	release, runtime, update, err := m.artideckUpdateCandidate(ctx, rec, manual)
 	if err != nil {
-		m.setRyugiUpdateStatus("failed", err.Error())
+		m.setArtideckUpdateStatus("failed", err.Error())
 		return false
 	}
 	if !update {
-		m.setRyugiUpdateStatus("current", "")
+		m.setArtideckUpdateStatus("current", "")
 		return false
 	}
-	if m.consumeForceRyugiUpdate() {
+	if m.consumeForceArtideckUpdate() {
 		force = true
 		manual = true
 	}
-	if m.consumeManualRyugiUpdate() {
+	if m.consumeManualArtideckUpdate() {
 		manual = true
 	}
 	if !manual {
-		if !m.tryAcquireIdleRyugi(agent) {
-			m.setRyugiUpdateStatus("waiting_for_idle", "")
+		if !m.tryAcquireIdleArtideck(agent) {
+			m.setArtideckUpdateStatus("waiting_for_idle", "")
 			// Re-check once after publishing waiting_for_idle so a concurrent turn
 			// completion before this store cannot lose its wakeup signal.
-			if !m.tryAcquireIdleRyugi(agent) {
+			if !m.tryAcquireIdleArtideck(agent) {
 				return true
 			}
 		}
-		m.ryugi.useMu.Unlock()
+		m.artideck.useMu.Unlock()
 	}
 
-	m.setRyugiUpdateStatus("applying", "")
+	m.setArtideckUpdateStatus("applying", "")
 	_, err = m.Install(ctx, PluginInstallInput{
-		ID: "ryugi",
-		ryugi: pluginRyugiInstallCtx{
-			automatic:     true,
-			ryugiManual:   manual,
-			ryugiForce:    force,
-			ryugiRelease:  &release,
-			ryugiRuntime:  &runtime,
-			ryugiPrevious: &rec,
+		ID: "artideck",
+		artideck: pluginArtideckInstallCtx{
+			automatic:        true,
+			artideckManual:   manual,
+			artideckForce:    force,
+			artideckRelease:  &release,
+			artideckRuntime:  &runtime,
+			artideckPrevious: &rec,
 		},
 	})
 	switch {
-	case errors.Is(err, errRyugiUpdateBusy):
-		m.setRyugiUpdateStatus("waiting_for_idle", "")
+	case errors.Is(err, errArtideckUpdateBusy):
+		m.setArtideckUpdateStatus("waiting_for_idle", "")
 		return true
-	case errors.Is(err, errRyugiUpdateSuperseded):
-		m.setRyugiUpdateStatus("", "")
+	case errors.Is(err, errArtideckUpdateSuperseded):
+		m.setArtideckUpdateStatus("", "")
 	case err != nil:
-		m.setRyugiUpdateStatus("failed", err.Error())
+		m.setArtideckUpdateStatus("failed", err.Error())
 	default:
-		m.setRyugiUpdateStatus("updated", "")
+		m.setArtideckUpdateStatus("updated", "")
 	}
 	return false
 }
 
-func (m *ExtensionManager) tryAcquireRyugiWriteLease(ctx context.Context, wait time.Duration) bool {
-	if m.ryugi.useMu.TryLock() {
+func (m *ExtensionManager) tryAcquireArtideckWriteLease(ctx context.Context, wait time.Duration) bool {
+	if m.artideck.useMu.TryLock() {
 		return true
 	}
 	if wait <= 0 {
@@ -247,22 +247,22 @@ func (m *ExtensionManager) tryAcquireRyugiWriteLease(ctx context.Context, wait t
 		case <-timer.C:
 			return false
 		case <-ticker.C:
-			if m.ryugi.useMu.TryLock() {
+			if m.artideck.useMu.TryLock() {
 				return true
 			}
 		}
 	}
 }
 
-func (m *ExtensionManager) nextRyugiRetryDelay(agent *agentsvc.Service, fallback time.Duration) time.Duration {
-	if agent != nil && (agent.ActiveTurnCount() > 0 || agent.HasPendingExtensionFeedback("ryugi")) {
+func (m *ExtensionManager) nextArtideckRetryDelay(agent *agentsvc.Service, fallback time.Duration) time.Duration {
+	if agent != nil && (agent.ActiveTurnCount() > 0 || agent.HasPendingExtensionFeedback("artideck")) {
 		return fallback
 	}
 	now := time.Now()
 	var earliest time.Time
 	m.ticketMu.Lock()
 	for _, entry := range m.tickets {
-		if entry.pluginID == "ryugi" && now.Before(entry.expiresAt) {
+		if entry.pluginID == "artideck" && now.Before(entry.expiresAt) {
 			if earliest.IsZero() || entry.expiresAt.Before(earliest) {
 				earliest = entry.expiresAt
 			}
@@ -285,60 +285,60 @@ func (m *ExtensionManager) nextRyugiRetryDelay(agent *agentsvc.Service, fallback
 	return fallback
 }
 
-func (m *ExtensionManager) tryAcquireIdleRyugi(agent *agentsvc.Service) bool {
-	if !m.ryugi.useMu.TryLock() {
+func (m *ExtensionManager) tryAcquireIdleArtideck(agent *agentsvc.Service) bool {
+	if !m.artideck.useMu.TryLock() {
 		return false
 	}
-	if !m.ryugiIdle(agent) {
-		m.ryugi.useMu.Unlock()
+	if !m.artideckIdle(agent) {
+		m.artideck.useMu.Unlock()
 		return false
 	}
 	return true
 }
 
-func (m *ExtensionManager) ryugiUpdateCandidate(ctx context.Context, rec ExtensionRecord, _ bool) (ryugiRelease, ryugiRuntimeRelease, bool, error) {
-	release, err := m.resolveRyugiRelease(ctx, "")
+func (m *ExtensionManager) artideckUpdateCandidate(ctx context.Context, rec ExtensionRecord, _ bool) (artideckRelease, artideckRuntimeRelease, bool, error) {
+	release, err := m.resolveArtideckRelease(ctx, "")
 	if err != nil {
-		return ryugiRelease{}, ryugiRuntimeRelease{}, false, err
+		return artideckRelease{}, artideckRuntimeRelease{}, false, err
 	}
-	runtime, err := m.latestRyugiRuntime(ctx)
+	runtime, err := m.latestArtideckRuntime(ctx)
 	if err != nil {
-		return ryugiRelease{}, ryugiRuntimeRelease{}, false, err
+		return artideckRelease{}, artideckRuntimeRelease{}, false, err
 	}
-	update, err := shouldUpdateRyugi(rec, release.Version, runtime.Version)
+	update, err := shouldUpdateArtideck(rec, release.Version, runtime.Version)
 	return release, runtime, update, err
 }
 
-func shouldUpdateRyugi(rec ExtensionRecord, bundleVersion, runtimeVersion string) (bool, error) {
+func shouldUpdateArtideck(rec ExtensionRecord, bundleVersion, runtimeVersion string) (bool, error) {
 	installed := rec.UpstreamVersion
 	if installed == "" {
 		installed = rec.CurrentVersion
 	}
 	bundleOrder, err := CompareExtensionVersions(bundleVersion, installed)
 	if err != nil {
-		return false, fmt.Errorf("compare Ryugi bundle versions: %w", err)
+		return false, fmt.Errorf("compare Artideck bundle versions: %w", err)
 	}
 	runtimeOrder := 1 // Migrate previously installed versions with no pinned runtime.
 	if rec.RuntimeVersion != "" {
 		runtimeOrder, err = CompareExtensionVersions(runtimeVersion, rec.RuntimeVersion)
 		if err != nil {
-			return false, fmt.Errorf("compare Ryugi runtime versions: %w", err)
+			return false, fmt.Errorf("compare Artideck runtime versions: %w", err)
 		}
 	}
 	return bundleOrder >= 0 && runtimeOrder >= 0 && (bundleOrder > 0 || runtimeOrder > 0), nil
 }
 
-// ryugiIdle is checked with the write lease held, excluding new view tickets,
+// artideckIdle is checked with the write lease held, excluding new view tickets,
 // proxy requests, and watcher deliveries from entering during the swap.
-func (m *ExtensionManager) ryugiIdle(agent *agentsvc.Service) bool {
+func (m *ExtensionManager) artideckIdle(agent *agentsvc.Service) bool {
 	m.ticketMu.Lock()
 	now := time.Now()
 	for _, entry := range m.tickets {
-		if entry.pluginID == "ryugi" && now.Before(entry.expiresAt) {
+		if entry.pluginID == "artideck" && now.Before(entry.expiresAt) {
 			m.ticketMu.Unlock()
 			return false
 		}
 	}
 	m.ticketMu.Unlock()
-	return agent == nil || (agent.ActiveTurnCount() == 0 && !agent.HasPendingExtensionFeedback("ryugi"))
+	return agent == nil || (agent.ActiveTurnCount() == 0 && !agent.HasPendingExtensionFeedback("artideck"))
 }

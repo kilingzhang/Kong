@@ -85,8 +85,10 @@ func NormalizeMeshProfile(p *MeshProfile) {
 	default:
 		iface.FollowUpBehavior = "queue"
 	}
-	// Onboarding completion is strictly per-device and must never replicate via MeshProfile.
+	// Onboarding completion and model favorites are strictly per-device and must
+	// never replicate via MeshProfile.
 	iface.OnboardingCompleted = false
+	iface.FavoriteModels = nil
 
 	// Themes
 	if len(p.Themes.Custom) > 0 {
@@ -313,6 +315,29 @@ func NormalizeNodeConfig(c *NodeConfig) {
 	integ.GrokBinaryPath = strings.TrimSpace(integ.GrokBinaryPath)
 	integ.PiBinaryPath = strings.TrimSpace(integ.PiBinaryPath)
 	integ.KimiBinaryPath = strings.TrimSpace(integ.KimiBinaryPath)
+	if len(integ.FavoriteModels) > 0 {
+		clean := make([]string, 0, len(integ.FavoriteModels))
+		seen := make(map[string]bool, len(integ.FavoriteModels))
+		for _, raw := range integ.FavoriteModels {
+			v := strings.TrimSpace(raw)
+			if v == "" {
+				continue
+			}
+			k := strings.ToLower(v)
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			clean = append(clean, v)
+		}
+		if len(clean) == 0 {
+			integ.FavoriteModels = nil
+		} else {
+			integ.FavoriteModels = clean
+		}
+	} else {
+		integ.FavoriteModels = nil
+	}
 
 	switch strings.ToLower(strings.TrimSpace(c.Terminal.ShellMode)) {
 	case "zsh", "bash", "powershell", "cmd", "custom":

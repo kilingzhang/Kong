@@ -86,8 +86,8 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	t.Setenv("KONG_SERVER_SOCK", "")
 	t.Setenv("KONG_SERVER", "")
 
-	// 1. Prepare a minimal upstream-shaped Ryugi directory and test `kong plugin pack`.
-	srcDir := filepath.Join(t.TempDir(), "ryugi-src")
+	// 1. Prepare a minimal upstream-shaped Artideck directory and test `kong plugin pack`.
+	srcDir := filepath.Join(t.TempDir(), "artideck-src")
 	mustWrite := func(rel string, mode os.FileMode, content string) {
 		p := filepath.Join(srcDir, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -97,7 +97,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mustWrite("LICENSE", 0o644, "Ryugi License 1.0\nCopyright (c) 2026 Innei\n")
+	mustWrite("LICENSE", 0o644, "Artideck License 1.1\nCopyright (c) 2026 Innei\n")
 	mustWrite(".claude-plugin/plugin.json", 0o644, `{"name":"ryugi","version":"1.102.9"}`)
 	for _, sk := range []string{"using-ryugi", "artifacts", "artboard"} {
 		mustWrite(filepath.Join("skills", sk, "SKILL.md"), 0o644, "---\nname: "+sk+"\ndescription: test\n---\n")
@@ -116,7 +116,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	outDir := t.TempDir()
 	code, packOut, packErr := runServerCLIWithIO(t, "",
 		"plugin", "pack",
-		"--ryugi-overlay",
+		"--artideck-overlay",
 		"--out", outDir,
 		"--key-id", "cli-test-key",
 		"--signing-key-hex", hex.EncodeToString(priv),
@@ -176,7 +176,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	}
 
 	// 3. Catalog
-	if rc, out, errStr := runServerCLIWithIO(t, "", "plugin", "catalog", "--state-dir", stateDir); rc != 0 || !strings.Contains(out, `"id": "ryugi"`) {
+	if rc, out, errStr := runServerCLIWithIO(t, "", "plugin", "catalog", "--state-dir", stateDir); rc != 0 || !strings.Contains(out, `"id": "artideck"`) {
 		t.Fatalf("plugin catalog failed (rc=%d): out=%s err=%s", rc, out, errStr)
 	}
 
@@ -186,12 +186,12 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	}
 
 	// 5. Configure workflow mode
-	if rc, out, errStr := runServerCLIWithIO(t, "", "plugin", "configure", "--state-dir", stateDir, "--profile", "artifacts_only", "ryugi"); rc != 0 || !strings.Contains(out, "artifacts_only") {
+	if rc, out, errStr := runServerCLIWithIO(t, "", "plugin", "configure", "--state-dir", stateDir, "--profile", "artifacts_only", "artideck"); rc != 0 || !strings.Contains(out, "artifacts_only") {
 		t.Fatalf("plugin configure failed (rc=%d): out=%s err=%s", rc, out, errStr)
 	}
 
 	// 6. Doctor
-	rc, docOut, docErr := runServerCLIWithIO(t, "", "plugin", "doctor", "--state-dir", stateDir, "ryugi")
+	rc, docOut, docErr := runServerCLIWithIO(t, "", "plugin", "doctor", "--state-dir", stateDir, "artideck")
 	if rc != 0 {
 		t.Fatalf("plugin doctor failed (rc=%d): out=%s err=%s", rc, docOut, docErr)
 	}
@@ -203,15 +203,15 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 		t.Fatalf("expected >=4 doctor checks, got %+v", docParsed)
 	}
 
-	// 7. Deliver-event for closed/nonexistent session -> MUST return exit code 10 (Unsubscribe) for Ryugi cmd-comment-watch.cjs!
+	// 7. Deliver-event for closed/nonexistent session -> MUST return exit code 10 (Unsubscribe) for Artideck cmd-comment-watch.cjs!
 	protoV1 := `{"protocol":1,"host":"kong","session":"sess-nonexistent-closed","project":"/tmp/demo","artifact":"document/spec","type":"comment_batch","wakeMessage":"LGTM"}`
-	rcUnsub, _, _ := runServerCLIWithIO(t, protoV1, "plugin", "deliver-event", "--state-dir", stateDir, "--plugin", "ryugi")
+	rcUnsub, _, _ := runServerCLIWithIO(t, protoV1, "plugin", "deliver-event", "--state-dir", stateDir, "--plugin", "artideck")
 	if rcUnsub != agentsvc.ExitCodeExtensionUnsubscribe {
 		t.Fatalf("expected exit code %d (Unsubscribe) for closed session, got %d", agentsvc.ExitCodeExtensionUnsubscribe, rcUnsub)
 	}
 
 	// Use the managed monitor's command and pin delivery to its owning daemon.
-	hosts, err := os.ReadFile(filepath.Join(stateDir, "extensions-data", "ryugi", "hosts.json"))
+	hosts, err := os.ReadFile(filepath.Join(stateDir, "extensions-data", "artideck", "hosts.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,17 +226,17 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 		t.Fatalf("missing delivery command in %s", hosts)
 	}
 	root := t.TempDir()
-	project, _, err := srv.AgentService().AddProject("Ryugi CLI", root)
+	project, _, err := srv.AgentService().AddProject("Artideck CLI", root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, _, err := srv.AgentService().CreateSession(project.ID, "Ryugi CLI", "", "")
+	session, _, err := srv.AgentService().CreateSession(project.ID, "Artideck CLI", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("KONG_SERVER", "tcp://127.0.0.1:1")
 	t.Setenv("KONG_SERVER_SOCK", filepath.Join(t.TempDir(), "wrong.sock"))
-	submitted := fmt.Sprintf(`{"protocol":1,"host":"kong","session":%q,"project":%q,"artifact":"document/review","type":"ryugi-answers","delivery_mode":"notify_only","wakeMessage":"Ryugi answers submitted.\nTheme → Dark","event":{"type":"ryugi-answers","project":%q,"artifact":"document/review","submit":"answers-1","questions":1}}`, session.ID, root, root)
+	submitted := fmt.Sprintf(`{"protocol":1,"host":"kong","session":%q,"project":%q,"artifact":"document/review","type":"ryugi-answers","delivery_mode":"notify_only","wakeMessage":"Artideck answers submitted.\nTheme → Dark","event":{"type":"ryugi-answers","project":%q,"artifact":"document/review","submit":"answers-1","questions":1}}`, session.ID, root, root)
 	rc, receipt, detail := runServerCLIWithIO(t, submitted, command[1:]...)
 	if rc != 0 || !strings.Contains(receipt, `"delivered":true`) {
 		t.Fatalf("managed watcher delivery failed (rc=%d): %s %s", rc, receipt, detail)
@@ -269,11 +269,11 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	if rcPrep != 0 || strings.TrimSpace(prepJSON) == "" {
 		t.Fatalf("notify-artifact --prepare failed (rc=%d): %s %s", rcPrep, prepJSON, prepErr)
 	}
-	rcHook, _, hookErr := runServerCLIWithIO(t, "", "plugin", "notify-artifact", "--state-dir", stateDir, "--server", "local", "--plugin", "ryugi", "--hook-json", strings.TrimSpace(prepJSON))
+	rcHook, _, hookErr := runServerCLIWithIO(t, "", "plugin", "notify-artifact", "--state-dir", stateDir, "--server", "local", "--plugin", "artideck", "--hook-json", strings.TrimSpace(prepJSON))
 	if rcHook != 0 {
 		t.Fatalf("notify-artifact --hook-json failed (rc=%d): %s", rcHook, hookErr)
 	}
-	refs := srv.AgentService().SessionExtensionArtifactRefs(session.ID, "ryugi")
+	refs := srv.AgentService().SessionExtensionArtifactRefs(session.ID, "artideck")
 	if len(refs) == 0 || refs[len(refs)-1] != "document/hook-doc" {
 		t.Fatalf("expected document/hook-doc recorded on Antigravity session %s, got %v", session.ID, refs)
 	}
@@ -298,11 +298,11 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	}
 	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "spaced-conv-id-123")
 	t.Setenv("KONG_PROJECT_ROOT", "")
-	rcPos, _, posErr := runServerCLIWithIO(t, "", "plugin", "notify-artifact", "--state-dir", stateDir, "--server", "local", "--plugin", "ryugi", "--cwd", t.TempDir(), "--", "start", "--project-dir", spacedRoot, "--artifact", "document/spaced-doc")
+	rcPos, _, posErr := runServerCLIWithIO(t, "", "plugin", "notify-artifact", "--state-dir", stateDir, "--server", "local", "--plugin", "artideck", "--cwd", t.TempDir(), "--", "start", "--project-dir", spacedRoot, "--artifact", "document/spaced-doc")
 	if rcPos != 0 {
 		t.Fatalf("notify-artifact positional argv failed (rc=%d): %s", rcPos, posErr)
 	}
-	if gotRefs := srv.AgentService().SessionExtensionArtifactRefs(spacedSess.ID, "ryugi"); len(gotRefs) == 0 || gotRefs[len(gotRefs)-1] != "document/spaced-doc" {
+	if gotRefs := srv.AgentService().SessionExtensionArtifactRefs(spacedSess.ID, "artideck"); len(gotRefs) == 0 || gotRefs[len(gotRefs)-1] != "document/spaced-doc" {
 		t.Fatalf("expected document/spaced-doc recorded with spaced path, got %v", gotRefs)
 	}
 
@@ -315,15 +315,15 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	if rcURL != 0 {
 		t.Fatalf("notify-url failed (rc=%d): %s", rcURL, urlErr)
 	}
-	if gotRefs := srv.AgentService().SessionExtensionArtifactRefs(spacedSess.ID, "ryugi"); len(gotRefs) < 2 || gotRefs[len(gotRefs)-1] != "artboard/url-board" {
+	if gotRefs := srv.AgentService().SessionExtensionArtifactRefs(spacedSess.ID, "artideck"); len(gotRefs) < 2 || gotRefs[len(gotRefs)-1] != "artboard/url-board" {
 		t.Fatalf("expected artboard/url-board recorded via notify-url cwd fallback, got %v", gotRefs)
 	}
 
 	// 8. Full zero-residue uninstall
-	if rc, out, errStr := runServerCLIWithIO(t, "", "plugin", "uninstall", "--state-dir", stateDir, "--purge=true", "ryugi"); rc != 0 {
+	if rc, out, errStr := runServerCLIWithIO(t, "", "plugin", "uninstall", "--state-dir", stateDir, "--purge=true", "artideck"); rc != 0 {
 		t.Fatalf("plugin uninstall failed (rc=%d): out=%s err=%s", rc, out, errStr)
 	}
-	if _, err := os.Stat(filepath.Join(stateDir, "extensions", "ryugi")); !os.IsNotExist(err) {
-		t.Fatalf("expected extensions/ryugi removed after uninstall, err=%v", err)
+	if _, err := os.Stat(filepath.Join(stateDir, "extensions", "artideck")); !os.IsNotExist(err) {
+		t.Fatalf("expected extensions/artideck removed after uninstall, err=%v", err)
 	}
 }

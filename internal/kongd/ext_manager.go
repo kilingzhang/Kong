@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
@@ -26,9 +27,9 @@ import (
 )
 
 const (
-	extShimMarkerPrefix      = "# Written by Kong Extension Manager: plugin="
-	extOpenHelperName        = "__kong_ext_open"
-	extRyugiHookHelperName   = "__kong_ryugi_hook"
+	extShimMarkerPrefix       = "# Written by Kong Extension Manager: plugin="
+	extOpenHelperName         = "__kong_ext_open"
+	extArtideckHookHelperName = "__kong_artideck_hook"
 	maxExtensionArchiveBytes = 256 << 20 // 256 MiB max download/archive size
 	maxExtractedBundleBytes  = 512 << 20 // 512 MiB max extracted bundle size
 	maxExtractedBundleFiles  = 12000
@@ -71,7 +72,7 @@ type ExtensionManager struct {
 	agent                    *agentsvc.Service
 	hasActive                atomic.Bool
 	nodeProbe                extLifecycleProbeState
-	ryugi                    ryugiRuntimeState
+	artideck                 artideckRuntimeState
 	mu                       sync.RWMutex
 	index                    ExtensionsIndex
 	manifests                map[string]*ExtensionManifest
@@ -130,7 +131,7 @@ func NewExtensionManager(opts ExtensionManagerOptions) (*ExtensionManager, error
 		manifests: make(map[string]*ExtensionManifest),
 		tracked:   make(map[string][]int),
 		tickets:   make(map[string]extViewTicketEntry),
-		ryugi:     ryugiRuntimeState{watch: newRyugiWatchHub()},
+		artideck:  artideckRuntimeState{watch: newArtideckWatchHub()},
 		rtHooks: extRuntimeHooksState{
 			bootstrapped:   make(map[string]map[string]string),
 			selectionDedup: make(map[string]map[string]string),
@@ -138,7 +139,7 @@ func NewExtensionManager(opts ExtensionManagerOptions) (*ExtensionManager, error
 		},
 	}
 	m.extensionSocketTransport = m.newExtensionSocketTransport()
-	m.RegisterDriver(newRyugiExtensionDriver(m))
+	m.RegisterDriver(newArtideckExtensionDriver(m))
 	if err := m.ReconcileOnStartup(); err != nil {
 		return nil, err
 	}
@@ -146,14 +147,14 @@ func NewExtensionManager(opts ExtensionManagerOptions) (*ExtensionManager, error
 }
 
 // acquirePluginUseRLock acquires a shared runtime use lock for plugins that support
-// in-place hot upgrades (currently Ryugi) and returns an idempotent release func.
+// in-place hot upgrades (currently Artideck) and returns an idempotent release func.
 func (m *ExtensionManager) acquirePluginUseRLock(pluginID string) func() {
-	if m == nil || strings.TrimSpace(pluginID) != "ryugi" {
+	if m == nil || strings.TrimSpace(pluginID) != "artideck" {
 		return func() {}
 	}
-	m.ryugi.useMu.RLock()
+	m.artideck.useMu.RLock()
 	var once sync.Once
-	return func() { once.Do(m.ryugi.useMu.RUnlock) }
+	return func() { once.Do(m.artideck.useMu.RUnlock) }
 }
 
 // HasActiveExtensions provides a lock-free fast path for agentsvc hot loops.
@@ -184,6 +185,7 @@ func (m *ExtensionManager) ReconcileOnStartup() error {
 	if m.index.Items == nil {
 		m.index.Items = make(map[string]ExtensionRecord)
 	}
+	m.migrateLegacyRyugiInstallLocked()
 
 	for id, rec := range m.index.Items {
 		curDir := m.currentBundleDir(id)
@@ -226,10 +228,102 @@ func (m *ExtensionManager) ReconcileOnStartup() error {
 	return m.saveIndexLocked()
 }
 
-// upgradeLegacyRyugiArtifactsProfile aligns previously installed Ryugi manifests whose
+// migrateLegacyRyugiInstallLocked moves an existing local "ryugi" plugin record
+// and directories to "artideck" in place while preserving user settings and data.
+func (m *ExtensionManager) migrateLegacyRyugiInstallLocked() {
+	old, hasOld := m.index.Items["ryugi"]
+	if !hasOld {
+		return
+	}
+	binDir := filepath.Join(m.cfg.StateDir, "bin")
+	oldMarker := extShimMarkerPrefix + "ryugi"
+	if entries, err := os.ReadDir(binDir); err == nil {
+		for _, ent := range entries {
+			if ent.IsDir() {
+				continue
+			}
+			p := filepath.Join(binDir, ent.Name())
+			if raw, rErr := os.ReadFile(p); rErr == nil && strings.Contains(string(raw), oldMarker) {
+				_ = os.Remove(p)
+			}
+		}
+	}
+	_ = os.Remove(filepath.Join(binDir, "__kong_ryugi_hook"))
+
+	if _, hasNew := m.index.Items["artideck"]; hasNew {
+		delete(m.index.Items, "ryugi")
+		return
+	}
+
+	oldExtDir := filepath.Join(m.cfg.ExtensionsDir(), "ryugi")
+	newExtDir := filepath.Join(m.cfg.ExtensionsDir(), "artideck")
+	if _, err := os.Stat(oldExtDir); err == nil {
+		if _, newErr := os.Stat(newExtDir); errors.Is(newErr, os.ErrNotExist) {
+			if err := os.Rename(oldExtDir, newExtDir); err != nil {
+				m.logger.Printf("extmgr: failed to migrate extensions/ryugi -> extensions/artideck: %v", err)
+				return
+			}
+		}
+	}
+
+	oldDataDir := filepath.Join(m.cfg.ExtensionsDataDir(), "ryugi")
+	newDataDir := filepath.Join(m.cfg.ExtensionsDataDir(), "artideck")
+	if _, err := os.Stat(oldDataDir); err == nil {
+		if _, newErr := os.Stat(newDataDir); errors.Is(newErr, os.ErrNotExist) {
+			if err := os.Rename(oldDataDir, newDataDir); err != nil {
+				m.logger.Printf("extmgr: failed to migrate extensions-data/ryugi -> extensions-data/artideck: %v", err)
+			}
+		}
+	}
+
+	curDir := m.currentBundleDir("artideck")
+	if old.CurrentVersion != "" && fileExists(filepath.Join(m.versionBundleDir("artideck", old.CurrentVersion), "plugin.json")) {
+		_ = atomicSymlink(filepath.Join("versions", old.CurrentVersion), curDir)
+	}
+	upVer := firstNonEmptyExt(old.UpstreamVersion, upstreamArtideckBundleVersion(curDir))
+	if upVer != "" && fileExists(filepath.Join(curDir, "skills", "using-ryugi", "SKILL.md")) && fileExists(filepath.Join(curDir, "LICENSE")) {
+		mf := BuildArtideckOverlayManifest(upVer)
+		if old.CurrentVersion != "" {
+			mf.Version = old.CurrentVersion
+		}
+		if fileExists(filepath.Join(curDir, artideckNativeHookPath)) && mf.Hooks != nil {
+			for i := range mf.Hooks.Subscriptions {
+				if mf.Hooks.Subscriptions[i].Event == "before_turn_start" {
+					mf.Hooks.Subscriptions[i].Command = []string{artideckNativeHookPath, "context"}
+				}
+			}
+		}
+		kongDir := filepath.Join(curDir, "kong")
+		if err := os.MkdirAll(kongDir, 0755); err == nil {
+			_ = atomicWriteFile(filepath.Join(kongDir, "artideck-wrapper.sh"), []byte(RenderArtideckWrapperScript()), 0755)
+			_ = atomicWriteFile(filepath.Join(kongDir, "kong-tools.md"), []byte(RenderArtideckKongToolsMD()), 0644)
+			_ = os.Remove(filepath.Join(kongDir, "ryugi-wrapper.sh"))
+		}
+		if mfBytes, err := json.MarshalIndent(mf, "", "  "); err == nil {
+			_ = atomicWriteFile(filepath.Join(curDir, "plugin.json"), append(mfBytes, '\n'), 0644)
+		}
+		old.Description = mf.Description
+		old.Publisher = mf.Publisher
+	} else if mf, err := readAndValidateManifest(curDir); err == nil {
+		mf.ID = "artideck"
+		if strings.EqualFold(mf.Name, "Ryugi") || mf.Name == "" {
+			mf.Name = "Artideck"
+		}
+		if mfBytes, err := json.MarshalIndent(mf, "", "  "); err == nil {
+			_ = atomicWriteFile(filepath.Join(curDir, "plugin.json"), append(mfBytes, '\n'), 0644)
+		}
+	}
+
+	old.ID = "artideck"
+	old.Name = "Artideck"
+	m.index.Items["artideck"] = old
+	delete(m.index.Items, "ryugi")
+}
+
+// upgradeLegacyArtideckArtifactsProfile aligns previously installed Artideck manifests whose
 // artifacts_only profile only included ["artifacts"] with upstream's ["artifacts", "interface-craft"]
 // whenever the installed bundle contains skills/interface-craft/SKILL.md.
-func upgradeLegacyRyugiArtifactsProfile(bundleDir string, mf *ExtensionManifest) bool {
+func upgradeLegacyArtideckArtifactsProfile(bundleDir string, mf *ExtensionManifest) bool {
 	if mf == nil || mf.Skills == nil || len(mf.Skills.Profiles) == 0 {
 		return false
 	}
@@ -271,7 +365,16 @@ func (m *ExtensionManager) pluginDataDir(id string) string {
 func (m *ExtensionManager) pluginRuntimeSocketDir(id string) string {
 	sum := sha256.Sum256([]byte(filepath.Clean(m.cfg.StateDir) + "\x00" + id))
 	shortHash := hex.EncodeToString(sum[:4])
-	return filepath.Join(os.TempDir(), fmt.Sprintf("kong-%s-%d-%s", id, os.Getuid(), shortHash))
+	sub := fmt.Sprintf("kong-%s-%d-%s", id, os.Getuid(), shortHash)
+	cand := filepath.Join(os.TempDir(), sub)
+	if runtime.GOOS == "windows" || len(cand)+len("/artboard.sock") <= 100 {
+		return cand
+	}
+	tmpCand := filepath.Join("/tmp", sub)
+	if len(tmpCand)+len("/artboard.sock") <= 100 {
+		return tmpCand
+	}
+	return filepath.Join("/tmp", fmt.Sprintf("ke-%d-%s", os.Getuid(), shortHash))
 }
 
 func (m *ExtensionManager) saveIndexLocked() error {
@@ -537,18 +640,18 @@ func (m *ExtensionManager) statusInfoLocked(id string, rec ExtensionRecord, node
 		NodeVersion:    nodeVer,
 		SettingsSchema: schema,
 	}
-	if id == "ryugi" {
+	if id == "artideck" {
 		out.RuntimeVersion = rec.RuntimeVersion
-		out.UpdateState = m.ryugi.updateState
-		out.UpdateError = m.ryugi.updateError
+		out.UpdateState = m.artideck.updateState
+		out.UpdateError = m.artideck.updateError
 	}
 	return out
 }
 
 func (m *ExtensionManager) countActiveWatchersLocked(id string) int {
 	aliveCount := 0
-	if id == "ryugi" && m.ryugi.watch != nil {
-		aliveCount += m.ryugi.watch.activeCount()
+	if id == "artideck" && m.artideck.watch != nil {
+		aliveCount += m.artideck.watch.activeCount()
 	}
 	workersDir := filepath.Join(m.pluginDataDir(id), "data", "cmd-comment-watch", "workers", "kong")
 	if aliveCount == 0 {

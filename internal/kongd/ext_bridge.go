@@ -145,7 +145,7 @@ func (m *ExtensionManager) RunBeforeTurnStart(ctx context.Context, in agentsvc.E
 	if m == nil || !m.hasActive.Load() {
 		return nil, nil
 	}
-	release := m.acquirePluginUseRLock("ryugi")
+	release := m.acquirePluginUseRLock("artideck")
 	defer release()
 
 	type activeItem struct {
@@ -544,9 +544,9 @@ func (m *ExtensionManager) DeliverEvent(
 	if agentSvc == nil {
 		return agentsvc.DeliverExtensionEventOutput{}, errors.New("agent service unavailable")
 	}
-	pid := strings.TrimSpace(in.PluginID)
+	pid := agentsvc.CanonicalArtideckPluginID(in.PluginID)
 	if pid == "" {
-		pid = "ryugi"
+		pid = agentsvc.ArtideckPluginID
 	}
 	m.mu.RLock()
 	rec, ok := m.index.Items[pid]
@@ -586,9 +586,9 @@ func (m *ExtensionManager) NotifyArtifact(
 	if agentSvc == nil {
 		return agentsvc.NotifyArtifactOutput{}, nil
 	}
-	pid := strings.TrimSpace(in.PluginID)
+	pid := agentsvc.CanonicalArtideckPluginID(in.PluginID)
 	if pid == "" {
-		pid = "ryugi"
+		pid = agentsvc.ArtideckPluginID
 	}
 	m.mu.RLock()
 	rec, ok := m.index.Items[pid]
@@ -620,9 +620,9 @@ func (m *ExtensionManager) NotifyArtifact(
 	openMode := rec.EffectiveSetting(projectID, "open_mode", "timeline_card_only")
 	out, err := agentSvc.NotifyExtensionArtifact(ctx, in, openMode)
 	if err == nil && out.SessionID != "" && out.Artifact.ProjectRoot != "" {
-		if pid == "ryugi" && slices.Contains(rec.GrantedPermissions, ExtPermSessionReviewWake) {
-			if ref := agentsvc.ResolveRyugiReviewRef(out.Artifact.ProjectRoot, out.Artifact.Kind+"/"+out.Artifact.Slug); ref != "" {
-				_ = m.subscribeRyugiReview(ctx, out.SessionID, out.Artifact.ProjectRoot, ref)
+		if pid == "artideck" && slices.Contains(rec.GrantedPermissions, ExtPermSessionReviewWake) {
+			if ref := agentsvc.ResolveArtideckReviewRef(out.Artifact.ProjectRoot, out.Artifact.Kind+"/"+out.Artifact.Slug); ref != "" {
+				_ = m.subscribeArtideckReview(ctx, out.SessionID, out.Artifact.ProjectRoot, ref)
 			}
 		}
 		m.EnsureSessionMonitors(out.SessionID, out.Artifact.ProjectID, out.Artifact.ProjectRoot)
@@ -687,7 +687,7 @@ func (s *Server) handleExtHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	if pluginID != "ryugi" {
+	if pluginID != "artideck" {
 		if !entry.sidebarAction {
 			http.NotFound(w, r)
 			return
@@ -707,15 +707,15 @@ func (s *Server) handleExtHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	hubURL, boardURL, key, err := s.extMgr.readRyugiServerInfo(projRoot)
+	hubURL, boardURL, key, err := s.extMgr.readArtideckServerInfo(projRoot)
 	if err != nil || hubURL == nil {
-		http.Error(w, "Ryugi local hub is not running for this project yet.", http.StatusBadGateway)
+		http.Error(w, "Artideck local hub is not running for this project yet.", http.StatusBadGateway)
 		return
 	}
 	upstream := hubURL
 	if routeKind == "board" {
 		if boardURL == nil {
-			http.Error(w, "Ryugi board origin is unavailable", http.StatusBadGateway)
+			http.Error(w, "Artideck board origin is unavailable", http.StatusBadGateway)
 			return
 		}
 		upstream = boardURL
@@ -785,12 +785,12 @@ func (s *Server) handleExtHTTP(w http.ResponseWriter, r *http.Request) {
 				releaseUseLock()
 			}
 			if filterHomeProjects {
-				if err := s.extMgr.filterRyugiHomeProjects(resp); err != nil {
+				if err := s.extMgr.filterArtideckHomeProjects(resp); err != nil {
 					return err
 				}
 			}
 			if viewHub != "" && viewBoard != "" && boardURL != nil {
-				if err := rewriteRyugiViewResponse(resp, hubURL.Port(), boardURL.Port(), viewHub, viewBoard); err != nil {
+				if err := rewriteArtideckViewResponse(resp, hubURL.Port(), boardURL.Port(), viewHub, viewBoard); err != nil {
 					return err
 				}
 			}
@@ -815,7 +815,7 @@ func extLoopbackOrigin(raw string) string {
 	return raw
 }
 
-func rewriteRyugiViewResponse(resp *http.Response, hubPort, boardPort, viewHub, viewBoard string) error {
+func rewriteArtideckViewResponse(resp *http.Response, hubPort, boardPort, viewHub, viewBoard string) error {
 	replace := strings.NewReplacer(
 		"http://localhost:"+hubPort, viewHub, "http://127.0.0.1:"+hubPort, viewHub,
 		"http://localhost:"+boardPort, viewBoard, "http://127.0.0.1:"+boardPort, viewBoard,
@@ -838,7 +838,7 @@ func rewriteRyugiViewResponse(resp *http.Response, hubPort, boardPort, viewHub, 
 		return err
 	}
 	if len(raw) > maxMetadataSize {
-		return errors.New("Ryugi artboard metadata is too large")
+		return errors.New("Artideck artboard metadata is too large")
 	}
 	if json.Unmarshal(raw, &meta) == nil && len(meta["boardPort"]) != 0 {
 		_, port, _ := net.SplitHostPort(strings.TrimPrefix(viewBoard, "http://"))

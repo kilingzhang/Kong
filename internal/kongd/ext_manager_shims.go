@@ -97,10 +97,10 @@ func (m *ExtensionManager) materializeExtensionRuntimeLocked(id string, rec Exte
 	)
 	_ = atomicWriteFile(openHelperPath, []byte(openScript), 0755)
 
-	if id == "ryugi" {
-		hookHelperPath := filepath.Join(binDir, extRyugiHookHelperName)
+	if id == "artideck" {
+		hookHelperPath := filepath.Join(binDir, extArtideckHookHelperName)
 		hookVersion := firstNonEmptyExt(rec.RuntimeVersion, rec.UpstreamVersion, mf.UpstreamVersion, "1.111.1")
-		hookScript := renderRyugiHookHelperScript(deliveryCommand[0], m.cfg.StateDir, m.extensionLocalServer(), hookVersion)
+		hookScript := renderArtideckHookHelperScript(deliveryCommand[0], m.cfg.StateDir, m.extensionLocalServer(), hookVersion)
 		_ = atomicWriteFile(hookHelperPath, []byte(hookScript), 0755)
 	}
 
@@ -151,18 +151,18 @@ func renderExtensionCLILauncher(pluginID, targetBin, stateDir, sockPath, dataDir
 	}, "\n")
 }
 
-func renderRyugiHookHelperScript(kongLauncher, stateDir, serverEndpoint, hookVersion string) string {
+func renderArtideckHookHelperScript(kongLauncher, stateDir, serverEndpoint, hookVersion string) string {
 	quotedKong := shellQuoteSingle(kongLauncher)
 	quotedState := shellQuoteSingle(stateDir)
 	quotedServer := shellQuoteSingle(serverEndpoint)
 	version := strings.TrimSpace(hookVersion)
-	if !stableRyugiVersion.MatchString(version) {
+	if !stableArtideckVersion.MatchString(version) {
 		version = "1.111.1"
 	}
 	return strings.Join([]string{
 		"#!/bin/sh",
-		extShimMarkerPrefix + "ryugi",
-		`if [ "${KONG_RYUGI_WRAPPER_ACTIVE:-}" = "1" ]; then`,
+		extShimMarkerPrefix + "artideck",
+		`if [ "${KONG_ARTIDECK_WRAPPER_ACTIVE:-}" = "1" ]; then`,
 		`  exit 0`,
 		`fi`,
 		`case "${1:-}" in`,
@@ -184,7 +184,7 @@ func renderRyugiHookHelperScript(kongLauncher, stateDir, serverEndpoint, hookVer
 		`  subscribe)`,
 		`    PAYLOAD="$(cat)"`,
 		`    if [ -n "$PAYLOAD" ]; then`,
-		`      ` + quotedKong + ` plugin notify-artifact --state-dir ` + quotedState + ` --server ` + quotedServer + ` --plugin ryugi --hook-json "$PAYLOAD" >/dev/null 2>&1 &`,
+		`      ` + quotedKong + ` plugin notify-artifact --state-dir ` + quotedState + ` --server ` + quotedServer + ` --plugin artideck --hook-json "$PAYLOAD" >/dev/null 2>&1 &`,
 		`    fi`,
 		`    exit 0`,
 		`    ;;`,

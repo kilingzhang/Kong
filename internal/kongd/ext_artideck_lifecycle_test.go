@@ -18,13 +18,13 @@ import (
 	"kong/internal/agentsvc"
 )
 
-func TestRyugiArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t *testing.T) {
+func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t *testing.T) {
 	stateDir := t.TempDir()
 	projRoot := t.TempDir()
 
-	// Build a minimal Ryugi bundle containing artifacts, interface-craft, brainstorming, and using-ryugi.
+	// Build a minimal Artideck bundle containing artifacts, interface-craft, brainstorming, and using-ryugi.
 	bundleVer := "1.108.7-kong.1"
-	bundleDir := filepath.Join(stateDir, "extensions", "ryugi", "versions", bundleVer)
+	bundleDir := filepath.Join(stateDir, "extensions", "artideck", "versions", bundleVer)
 	for _, sk := range []string{"artifacts", "interface-craft", "brainstorming", "using-ryugi"} {
 		skDir := filepath.Join(bundleDir, "skills", sk)
 		if err := os.MkdirAll(skDir, 0o755); err != nil {
@@ -40,14 +40,14 @@ func TestRyugiArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t *te
 	if err := os.WriteFile(filepath.Join(bundleDir, "kong", "kong-tools.md"), []byte("# Kong Tools\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bundleDir, "kong", "ryugi-wrapper.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bundleDir, "kong", "artideck-wrapper.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bundleDir, "LICENSE"), []byte("Ryugi License 1.1\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(bundleDir, "LICENSE"), []byte("Artideck License 1.1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Intentionally write a legacy manifest whose artifacts_only profile only had ["artifacts"].
-	legacyMF := BuildRyugiOverlayManifest("1.108.7")
+	legacyMF := BuildArtideckOverlayManifest("1.108.7")
 	artProf := legacyMF.Skills.Profiles["artifacts_only"]
 	artProf.Include = []string{"artifacts"}
 	legacyMF.Skills.Profiles["artifacts_only"] = artProf
@@ -55,7 +55,7 @@ func TestRyugiArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t *te
 	if err := os.WriteFile(filepath.Join(bundleDir, "plugin.json"), mfRaw, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join("versions", bundleVer), filepath.Join(stateDir, "extensions", "ryugi", "current")); err != nil {
+	if err := os.Symlink(filepath.Join("versions", bundleVer), filepath.Join(stateDir, "extensions", "artideck", "current")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -66,11 +66,11 @@ func TestRyugiArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t *te
 	idx := ExtensionsIndex{
 		SchemaVersion: ExtensionSchemaVersion,
 		Items: map[string]ExtensionRecord{
-			"ryugi": {
-				ID:                 "ryugi",
+			"artideck": {
+				ID:                 "artideck",
 				Mechanism:          "plugin",
 				Runtime:            "bundle",
-				Name:               "Ryugi",
+				Name:               "Artideck",
 				CurrentVersion:     bundleVer,
 				Enabled:            true,
 				State:              ExtStateActive,
@@ -115,7 +115,7 @@ func TestRyugiArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t *te
 		t.Fatalf("expected upgraded artifacts_only skills [artifacts interface-craft], got %v", names)
 	}
 	viewDirs := srv.extMgr.SkillViewDirs(proj.ID, projRoot)
-	if len(viewDirs) != 1 || !strings.HasSuffix(viewDirs[0], filepath.Join("ryugi-artifacts_only", "skills")) {
+	if len(viewDirs) != 1 || !strings.HasSuffix(viewDirs[0], filepath.Join("artideck-artifacts_only", "skills")) {
 		t.Fatalf("unexpected SkillViewDirs: %v", viewDirs)
 	}
 	if _, err := os.Stat(filepath.Join(viewDirs[0], "interface-craft", "SKILL.md")); err != nil {
@@ -124,7 +124,7 @@ func TestRyugiArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t *te
 
 	// 2. Compaction must clear bootstrap state so full_workflow re-injects using-ryugi after compaction.
 	if _, err := srv.extMgr.Configure(context.Background(), PluginConfigureInput{
-		ID:       "ryugi",
+		ID:       "artideck",
 		Settings: map[string]string{"skills_profile": "full_workflow"},
 	}); err != nil {
 		t.Fatalf("Configure full_workflow: %v", err)
@@ -195,11 +195,11 @@ func TestRyugiArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t *te
 		t.Fatal(err)
 	}
 	if _, err := srv.agent.NotifyExtensionArtifact(context.Background(), agentsvc.NotifyArtifactInput{
-		PluginID:    "ryugi",
+		PluginID:    "artideck",
 		SessionID:   sess.ID,
 		ProjectRoot: projRoot,
 		Artifact: agentsvc.ArtifactCardMeta{
-			PluginID:    "ryugi",
+			PluginID:    "artideck",
 			Kind:        "document",
 			Slug:        "spec",
 			Title:       "Spec",
@@ -240,4 +240,118 @@ func TestRyugiArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t *te
 	mu.Lock()
 	defer mu.Unlock()
 	t.Fatalf("expected UserPromptSubmit, Interrupt, and SessionEnd events, got %v", events)
+}
+
+func TestArtideckReconcileMigratesLegacyRyugiInstall(t *testing.T) {
+	stateDir := t.TempDir()
+	upVer := "1.111.4"
+	bundleVer := "1.111.4-kong.1+artifacts.1.111.4"
+	bundleDir := filepath.Join(stateDir, "extensions", "ryugi", "versions", bundleVer)
+	for _, sk := range []string{"using-ryugi", "artifacts"} {
+		skDir := filepath.Join(bundleDir, "skills", sk)
+		if err := os.MkdirAll(skDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skDir, "SKILL.md"), []byte("---\nname: "+sk+"\ndescription: test\n---\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(bundleDir, "kong"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundleDir, "kong", "ryugi-wrapper.sh"), []byte("#!/bin/sh\n# Kong Official Integration Wrapper for Ryugi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundleDir, "LICENSE"), []byte("Ryugi License 1.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacyMF := BuildArtideckOverlayManifest(upVer)
+	legacyMF.ID = "ryugi"
+	legacyMF.Name = "Ryugi"
+	legacyMF.Version = bundleVer
+	mfRaw, _ := json.MarshalIndent(legacyMF, "", "  ")
+	if err := os.WriteFile(filepath.Join(bundleDir, "plugin.json"), mfRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("versions", bundleVer), filepath.Join(stateDir, "extensions", "ryugi", "current")); err != nil {
+		t.Fatal(err)
+	}
+
+	oldDataFile := filepath.Join(stateDir, "extensions-data", "ryugi", "server", "projects.json")
+	if err := os.MkdirAll(filepath.Dir(oldDataFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldDataFile, []byte(`{"projects":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(stateDir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "__kong_ryugi_hook"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "ryugi"), []byte("#!/bin/sh\n"+extShimMarkerPrefix+"ryugi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	idxPath := filepath.Join(stateDir, "workshop", "extensions_index.json")
+	if err := os.MkdirAll(filepath.Dir(idxPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	idx := ExtensionsIndex{
+		SchemaVersion: ExtensionSchemaVersion,
+		Items: map[string]ExtensionRecord{
+			"ryugi": {
+				ID:                 "ryugi",
+				Mechanism:          "plugin",
+				Runtime:            "bundle",
+				Name:               "Ryugi",
+				CurrentVersion:     bundleVer,
+				UpstreamVersion:    upVer,
+				RuntimeVersion:     upVer,
+				Source:             "official_catalog",
+				Enabled:            true,
+				State:              ExtStateActive,
+				GrantedPermissions: BuiltInExtensionCatalog()[0].RequestedPermissions,
+				Settings: map[string]string{
+					"open_mode":      "right_panel",
+					"skills_profile": "artifacts_only",
+				},
+			},
+		},
+	}
+	idxRaw, _ := json.MarshalIndent(idx, "", "  ")
+	if err := os.WriteFile(idxPath, idxRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := NewServer(Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	t.Cleanup(srv.Shutdown)
+
+	if _, err := srv.extMgr.Status(context.Background(), "ryugi"); err == nil {
+		t.Fatal("expected legacy 'ryugi' extension record to be removed after migration")
+	}
+	st, err := srv.extMgr.Status(context.Background(), "artideck")
+	if err != nil {
+		t.Fatalf("expected migrated 'artideck' status, got %v", err)
+	}
+	if st.Record.Name != "Artideck" || st.Record.Settings["open_mode"] != "right_panel" || st.Record.Settings["skills_profile"] != "artifacts_only" {
+		t.Fatalf("unexpected migrated record: %+v", st.Record)
+	}
+	if !fileExists(filepath.Join(stateDir, "extensions-data", "artideck", "server", "projects.json")) {
+		t.Fatal("expected extensions-data/ryugi migrated to extensions-data/artideck")
+	}
+	if fileExists(filepath.Join(binDir, "__kong_ryugi_hook")) || !fileExists(filepath.Join(binDir, "__kong_artideck_hook")) {
+		t.Fatal("expected hook helper migrated from __kong_ryugi_hook to __kong_artideck_hook")
+	}
+	for _, shimName := range []string{"artideck", "adeck", "ryugi"} {
+		raw, err := os.ReadFile(filepath.Join(binDir, shimName))
+		if err != nil || !strings.Contains(string(raw), extShimMarkerPrefix+"artideck") {
+			t.Fatalf("expected %s shim owned by artideck, got %q (err=%v)", shimName, string(raw), err)
+		}
+	}
 }

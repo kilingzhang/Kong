@@ -56,6 +56,7 @@ type MeshTranslateInvokeInput struct {
 	Batch       []translate.BatchSegment `json:"batch,omitempty"`
 	ContextHint string                   `json:"context_hint,omitempty"`
 	Learning    bool                     `json:"learning,omitempty"`
+	Force       bool                     `json:"force,omitempty"`
 }
 
 type MeshTranslateInvokeOutput struct {
@@ -66,6 +67,15 @@ type MeshTranslateInvokeOutput struct {
 	ProviderKey     string                       `json:"provider_key,omitempty"`
 	Model           string                       `json:"model,omitempty"`
 	ProviderNodeID  string                       `json:"provider_node_id,omitempty"`
+	Cached          bool                         `json:"cached,omitempty"`
+}
+
+type TranslationCacheStatsOutput struct {
+	Entries int64 `json:"entries"`
+}
+
+type TranslationCacheClearOutput struct {
+	Cleared int64 `json:"cleared"`
 }
 
 type SessionOverlayUpdatedEvent struct {

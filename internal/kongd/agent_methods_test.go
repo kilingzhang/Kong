@@ -708,6 +708,32 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	if unsettleResp.Session.SettledAt != nil {
 		t.Fatalf("expected unsettled sessB, got %+v", unsettleResp.Session)
 	}
+
+	// Verify agent.session.unread (including reopening a settled session) and clearing unread.
+	if _, err := c1.Call(ctx, "agent.session.settle", map[string]any{"session_id": sessB, "settled": true}, &settleResp); err != nil {
+		t.Fatalf("agent.session.settle true before unread: %v", err)
+	}
+	var unreadResp struct {
+		Session agentsvc.Session       `json:"session"`
+		Index   agentsvc.IndexSnapshot `json:"index"`
+	}
+	if _, err := c1.Call(ctx, "agent.session.unread", map[string]any{"session_id": sessB, "unread": true}, &unreadResp); err != nil {
+		t.Fatalf("agent.session.unread true: %v", err)
+	}
+	if unreadResp.Session.SettledAt != nil || !unreadResp.Session.HasUnread || !unreadResp.Session.IsManuallyUnread() {
+		t.Fatalf("expected unread true to reopen sessB with ManualUnreadAt, got %+v", unreadResp.Session)
+	}
+	if !slices.ContainsFunc(unreadResp.Index.Sessions, func(s agentsvc.Session) bool {
+		return s.ID == sessB && s.HasUnread && s.IsManuallyUnread() && s.SettledAt == nil
+	}) {
+		t.Fatalf("expected index snapshot to include manually unread reopened sessB")
+	}
+	if _, err := c1.Call(ctx, "agent.session.unread", map[string]any{"session_id": sessB, "unread": false}, &unreadResp); err != nil {
+		t.Fatalf("agent.session.unread false: %v", err)
+	}
+	if unreadResp.Session.HasUnread || unreadResp.Session.ManualUnreadAt != 0 {
+		t.Fatalf("expected unread false to clear unread state, got %+v", unreadResp.Session)
+	}
 }
 
 func TestAgentM2WebSocketRPCs(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,12 +24,12 @@ import (
 	"testing"
 )
 
-func TestRyugiAtomicUpgradeAndIntegrityFailureRecovery(t *testing.T) {
+func TestArtideckAtomicUpgradeAndIntegrityFailureRecovery(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("requires Node.js")
 	}
-	upstream := buildMockUpstreamRyugiTarball(t, "1.105.3")
-	nativeUpstream := buildMockUpstreamRyugiTarball(t, "1.105.5", true)
+	upstream := buildMockUpstreamArtideckTarball(t, "1.105.3")
+	nativeUpstream := buildMockUpstreamArtideckTarball(t, "1.105.5", true)
 	hook := []byte("#!/bin/sh\nprintf 'ryugi-hook 1.105.5\\n'\n")
 	arch := runtime.GOARCH
 	if arch == "amd64" {
@@ -36,9 +37,9 @@ func TestRyugiAtomicUpgradeAndIntegrityFailureRecovery(t *testing.T) {
 	}
 	hookName := "ryugi-hook-" + runtime.GOOS + "-" + arch
 	packages := map[string][]byte{
-		"1.105.2": buildRyugiRuntimeFixture(t, "1.105.2"),
-		"1.105.4": buildRyugiRuntimeFixture(t, "1.105.4"),
-		"1.105.5": buildRyugiRuntimeFixture(t, "1.105.5"),
+		"1.105.2": buildArtideckRuntimeFixture(t, "1.105.2"),
+		"1.105.4": buildArtideckRuntimeFixture(t, "1.105.4"),
+		"1.105.5": buildArtideckRuntimeFixture(t, "1.105.5"),
 	}
 	var runtimeVersion atomic.Value
 	runtimeVersion.Store("1.105.2")
@@ -64,10 +65,10 @@ func TestRyugiAtomicUpgradeAndIntegrityFailureRecovery(t *testing.T) {
 			if corruptHook.Load() {
 				_, _ = fmt.Fprint(w, "!")
 			}
-		case "/ryugi-artifacts/latest":
+		case "/artideck/latest":
 			version := runtimeVersion.Load().(string)
-			fmt.Fprintf(w, `{"name":"ryugi-artifacts","version":%q,"dist":{"tarball":%q,"integrity":%q}}`,
-				version, registry.URL+"/runtime/"+version, ryugiFixtureIntegrity(packages[version]))
+			fmt.Fprintf(w, `{"name":"artideck","version":%q,"dist":{"tarball":%q,"integrity":%q}}`,
+				version, registry.URL+"/runtime/"+version, artideckFixtureIntegrity(packages[version]))
 		default:
 			data := packages[strings.TrimPrefix(r.URL.Path, "/runtime/")]
 			if data == nil {
@@ -81,22 +82,22 @@ func TestRyugiAtomicUpgradeAndIntegrityFailureRecovery(t *testing.T) {
 		}
 	}))
 	t.Cleanup(registry.Close)
-	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", registry.URL)
-	t.Setenv("KONG_RYUGI_NPM_REGISTRY_URL", registry.URL)
-	t.Setenv("KONG_RYUGI_BUNDLE_URL", "")
+	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", registry.URL)
+	t.Setenv("KONG_ARTIDECK_NPM_REGISTRY_URL", registry.URL)
+	t.Setenv("KONG_ARTIDECK_BUNDLE_URL", "")
 	manager, err := NewExtensionManager(ExtensionManagerOptions{Config: Config{StateDir: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	install := PluginInstallInput{ID: "ryugi", AutoGrant: true}
+	install := PluginInstallInput{ID: "artideck", AutoGrant: true}
 	assertVersion := func(want string) {
 		t.Helper()
-		cmd := exec.Command(filepath.Join(manager.cfg.StateDir, "bin", "ryugi"), "--version", "--format", "json")
+		cmd := exec.Command(filepath.Join(manager.cfg.StateDir, "bin", "artideck"), "--version", "--format", "json")
 		cmd.Dir = t.TempDir()
 		raw, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("run active Ryugi: %v\n%s", err, raw)
+			t.Fatalf("run active Artideck: %v\n%s", err, raw)
 		}
 		var envelope struct {
 			Data struct{ Version string }
@@ -124,7 +125,7 @@ func TestRyugiAtomicUpgradeAndIntegrityFailureRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertVersion("1.105.4")
-	stopped, err := os.ReadFile(filepath.Join(manager.pluginDataDir("ryugi"), "test-stopped-version"))
+	stopped, err := os.ReadFile(filepath.Join(manager.pluginDataDir("artideck"), "test-stopped-version"))
 	if err != nil || string(stopped) != "1.105.2" {
 		t.Fatalf("previous runtime was not stopped before activation: %q, %v", stopped, err)
 	}
@@ -141,18 +142,18 @@ func TestRyugiAtomicUpgradeAndIntegrityFailureRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertVersion("1.105.5")
-	hookPath := filepath.Join(manager.currentBundleDir("ryugi"), ryugiNativeHookPath)
+	hookPath := filepath.Join(manager.currentBundleDir("artideck"), artideckNativeHookPath)
 	if !fileExists(hookPath) {
 		t.Fatal("the active version is missing the native hook")
 	}
 }
 
-func TestRyugiReusedNativeHookVersion(t *testing.T) {
+func TestArtideckReusedNativeHookVersion(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("requires Node.js")
 	}
-	upstream := buildMockUpstreamRyugiTarball(t, "1.108.5", true)
-	runtimePkg := buildRyugiRuntimeFixture(t, "1.108.5")
+	upstream := buildMockUpstreamArtideckTarball(t, "1.108.5", true)
+	runtimePkg := buildArtideckRuntimeFixture(t, "1.108.5")
 	arch := runtime.GOARCH
 	if arch == "amd64" {
 		arch = "x64"
@@ -175,9 +176,9 @@ func TestRyugiReusedNativeHookVersion(t *testing.T) {
 			_, _ = w.Write(upstream)
 		case "/hook":
 			_, _ = w.Write(hookBody.Load().([]byte))
-		case "/ryugi-artifacts/latest":
-			fmt.Fprintf(w, `{"name":"ryugi-artifacts","version":"1.108.5","dist":{"tarball":%q,"integrity":%q}}`,
-				registry.URL+"/runtime/1.108.5", ryugiFixtureIntegrity(runtimePkg))
+		case "/artideck/latest":
+			fmt.Fprintf(w, `{"name":"artideck","version":"1.108.5","dist":{"tarball":%q,"integrity":%q}}`,
+				registry.URL+"/runtime/1.108.5", artideckFixtureIntegrity(runtimePkg))
 		case "/runtime/1.108.5":
 			_, _ = w.Write(runtimePkg)
 		default:
@@ -185,12 +186,12 @@ func TestRyugiReusedNativeHookVersion(t *testing.T) {
 		}
 	}))
 	t.Cleanup(registry.Close)
-	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", registry.URL)
-	t.Setenv("KONG_RYUGI_NPM_REGISTRY_URL", registry.URL)
-	t.Setenv("KONG_RYUGI_BUNDLE_URL", "")
+	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", registry.URL)
+	t.Setenv("KONG_ARTIDECK_NPM_REGISTRY_URL", registry.URL)
+	t.Setenv("KONG_ARTIDECK_BUNDLE_URL", "")
 
 	ctx := context.Background()
-	install := PluginInstallInput{ID: "ryugi", AutoGrant: true}
+	install := PluginInstallInput{ID: "artideck", AutoGrant: true}
 
 	for _, bad := range []struct {
 		name   string
@@ -227,18 +228,23 @@ func TestRyugiReusedNativeHookVersion(t *testing.T) {
 	}
 }
 
-func ryugiFixtureIntegrity(data []byte) string {
+func artideckFixtureIntegrity(data []byte) string {
 	digest := sha512.Sum512(data)
 	return "sha512-" + base64.StdEncoding.EncodeToString(digest[:])
 }
 
-func buildRyugiRuntimeFixture(t *testing.T, version string) []byte {
+func buildArtideckRuntimeFixture(t *testing.T, version string) []byte {
+	t.Helper()
+	return buildArtideckRuntimeFixtureNamed(t, "artideck", version)
+}
+
+func buildArtideckRuntimeFixtureNamed(t *testing.T, pkgName, version string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gzipWriter := gzip.NewWriter(&buf)
 	writer := tar.NewWriter(gzipWriter)
 	files := map[string]string{
-		"package.json": fmt.Sprintf(`{"name":"ryugi-artifacts","version":%q}`, version),
+		"package.json": fmt.Sprintf(`{"name":%q,"version":%q}`, pkgName, version),
 		"dist/cli.cjs": fmt.Sprintf(`
 const args = process.argv.slice(2);
 const fs = require("node:fs");
@@ -275,4 +281,245 @@ console.log(JSON.stringify({schema:"ryugi.cli/v1",command,outcome:"success",data
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func artideckJSONResponse(status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+func TestResolveArtideckReleaseOfficialRepoRename(t *testing.T) {
+	arch := runtime.GOARCH
+	if arch == "amd64" {
+		arch = "x64"
+	}
+	hookName := "ryugi-hook-" + runtime.GOOS + "-" + arch
+	const ver = "1.114.0"
+	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	tests := []struct {
+		name       string
+		apiBase    string
+		wantReqURL string
+		tarballURL string
+		hookURL    string
+		wantErr    string
+	}{
+		{
+			name:       "default artideck repo",
+			apiBase:    "",
+			wantReqURL: "https://api.github.com/repos/Innei/artideck/releases/latest",
+			tarballURL: "https://api.github.com/repos/Innei/artideck/tarball/v" + ver,
+			hookURL:    "https://github.com/Innei/artideck/releases/download/v" + ver + "/" + hookName,
+		},
+		{
+			name:       "legacy api base redirecting to artideck",
+			apiBase:    "https://api.github.com/repos/Innei/ryugi",
+			wantReqURL: "https://api.github.com/repos/Innei/ryugi/releases/latest",
+			tarballURL: "https://api.github.com/repos/Innei/artideck/tarball/v" + ver,
+			hookURL:    "https://github.com/Innei/artideck/releases/download/v" + ver + "/" + hookName,
+		},
+		{
+			name:       "legacy api base with legacy tarball and hook urls",
+			apiBase:    "https://api.github.com/repos/Innei/ryugi",
+			wantReqURL: "https://api.github.com/repos/Innei/ryugi/releases/latest",
+			tarballURL: "https://api.github.com/repos/Innei/ryugi/tarball/v" + ver,
+			hookURL:    "https://github.com/Innei/ryugi/releases/download/v" + ver + "/" + hookName,
+		},
+		{
+			name:       "spoofed tarball url",
+			apiBase:    "",
+			wantReqURL: "https://api.github.com/repos/Innei/artideck/releases/latest",
+			tarballURL: "https://api.github.com/repos/evil/artideck/tarball/v" + ver,
+			hookURL:    "https://github.com/Innei/artideck/releases/download/v" + ver + "/" + hookName,
+			wantErr:    "unexpected Artideck tarball source",
+		},
+		{
+			name:       "spoofed hook url",
+			apiBase:    "",
+			wantReqURL: "https://api.github.com/repos/Innei/artideck/releases/latest",
+			tarballURL: "https://api.github.com/repos/Innei/artideck/tarball/v" + ver,
+			hookURL:    "https://github.com/evil/artideck/releases/download/v" + ver + "/" + hookName,
+			wantErr:    "unexpected Artideck hook source",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", tc.apiBase)
+			var seenURL string
+			m := &ExtensionManager{
+				httpClient: &http.Client{
+					Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						seenURL = req.URL.String()
+						payload := fmt.Sprintf(`{"tag_name":"v%s","tarball_url":%q,"assets":[{"name":%q,"browser_download_url":%q,"digest":%q}]}`,
+							ver, tc.tarballURL, hookName, tc.hookURL, digest)
+						return artideckJSONResponse(http.StatusOK, payload), nil
+					}),
+				},
+			}
+			rel, err := m.resolveArtideckRelease(context.Background(), "")
+			if seenURL != tc.wantReqURL {
+				t.Fatalf("requested URL = %q, want %q", seenURL, tc.wantReqURL)
+			}
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("resolveArtideckRelease error = %v, want substring %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveArtideckRelease unexpected error: %v", err)
+			}
+			if rel.Version != ver || rel.TarballURL != tc.tarballURL || rel.HookURL != tc.hookURL {
+				t.Fatalf("unexpected release = %+v", rel)
+			}
+		})
+	}
+}
+
+func TestLatestArtideckRuntimeAndFallback(t *testing.T) {
+	integrity := artideckFixtureIntegrity([]byte("dummy"))
+
+	t.Run("prefers artideck package", func(t *testing.T) {
+		t.Setenv("KONG_ARTIDECK_NPM_REGISTRY_URL", "")
+		var paths []string
+		m := &ExtensionManager{
+			httpClient: &http.Client{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					paths = append(paths, req.URL.String())
+					return artideckJSONResponse(http.StatusOK, fmt.Sprintf(
+						`{"name":"artideck","version":"1.114.0","dist":{"tarball":"https://registry.npmjs.org/artideck/-/artideck-1.114.0.tgz","integrity":%q}}`,
+						integrity)), nil
+				}),
+			},
+		}
+		rel, err := m.latestArtideckRuntime(context.Background())
+		if err != nil {
+			t.Fatalf("latestArtideckRuntime error: %v", err)
+		}
+		if rel.PackageName != "artideck" || rel.Version != "1.114.0" {
+			t.Fatalf("unexpected runtime release: %+v", rel)
+		}
+		if len(paths) != 1 || paths[0] != "https://registry.npmjs.org/artideck/latest" {
+			t.Fatalf("unexpected registry requests: %v", paths)
+		}
+	})
+
+	t.Run("falls back to ryugi-artifacts on 404", func(t *testing.T) {
+		t.Setenv("KONG_ARTIDECK_NPM_REGISTRY_URL", "")
+		var paths []string
+		m := &ExtensionManager{
+			httpClient: &http.Client{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					paths = append(paths, req.URL.Path)
+					switch req.URL.Path {
+					case "/artideck/latest":
+						return artideckJSONResponse(http.StatusNotFound, `{"error":"Not found"}`), nil
+					case "/ryugi-artifacts/latest":
+						return artideckJSONResponse(http.StatusOK, fmt.Sprintf(
+							`{"name":"ryugi-artifacts","version":"1.114.0","dist":{"tarball":"https://registry.npmjs.org/ryugi-artifacts/-/ryugi-artifacts-1.114.0.tgz","integrity":%q}}`,
+							integrity)), nil
+					default:
+						return artideckJSONResponse(http.StatusNotFound, `{}`), nil
+					}
+				}),
+			},
+		}
+		rel, err := m.latestArtideckRuntime(context.Background())
+		if err != nil {
+			t.Fatalf("latestArtideckRuntime fallback error: %v", err)
+		}
+		if rel.PackageName != "ryugi-artifacts" || rel.Version != "1.114.0" {
+			t.Fatalf("unexpected fallback runtime release: %+v", rel)
+		}
+		if len(paths) != 2 || paths[0] != "/artideck/latest" || paths[1] != "/ryugi-artifacts/latest" {
+			t.Fatalf("unexpected registry request sequence: %v", paths)
+		}
+	})
+
+	t.Run("rejects spoofed artideck tarball url", func(t *testing.T) {
+		t.Setenv("KONG_ARTIDECK_NPM_REGISTRY_URL", "")
+		m := &ExtensionManager{
+			httpClient: &http.Client{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					return artideckJSONResponse(http.StatusOK, fmt.Sprintf(
+						`{"name":"artideck","version":"1.114.0","dist":{"tarball":"https://evil.example/artideck-1.114.0.tgz","integrity":%q}}`,
+						integrity)), nil
+				}),
+			},
+		}
+		if _, err := m.latestArtideckRuntime(context.Background()); err == nil || !strings.Contains(err.Error(), "unexpected artideck tarball source") {
+			t.Fatalf("expected unexpected artideck tarball source error, got %v", err)
+		}
+	})
+}
+
+func TestStageArtideckRuntimePackageNameValidation(t *testing.T) {
+	goodPkg := buildArtideckRuntimeFixtureNamed(t, "artideck", "1.114.0")
+	badPkg := buildArtideckRuntimeFixtureNamed(t, "other-pkg", "1.114.0")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/artideck.tgz":
+			_, _ = w.Write(goodPkg)
+		case "/other.tgz":
+			_, _ = w.Write(badPkg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	m := &ExtensionManager{httpClient: srv.Client()}
+
+	bundleDir := t.TempDir()
+	launcherDir := filepath.Join(bundleDir, "skills", "artifacts", "app")
+	if err := os.MkdirAll(launcherDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(launcherDir, "ryugi.cjs"), []byte("// launcher\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(bundleDir, "kong"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	err := m.stageArtideckRuntime(context.Background(), artideckRuntimeRelease{
+		PackageName: "artideck",
+		Version:     "1.114.0",
+		Integrity:   artideckFixtureIntegrity(goodPkg),
+		TarballURL:  srv.URL + "/artideck.tgz",
+	}, bundleDir, t.TempDir())
+	if err != nil {
+		t.Fatalf("stageArtideckRuntime artideck failed: %v", err)
+	}
+	if !fileExists(filepath.Join(bundleDir, "kong", "runtime", "package.json")) || !fileExists(filepath.Join(launcherDir, "cli.cjs")) {
+		t.Fatal("expected artideck runtime and cli.cjs symlink to be materialized")
+	}
+
+	badBundle := t.TempDir()
+	badLauncher := filepath.Join(badBundle, "skills", "artifacts", "app")
+	if err := os.MkdirAll(badLauncher, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badLauncher, "ryugi.cjs"), []byte("// launcher\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	err = m.stageArtideckRuntime(context.Background(), artideckRuntimeRelease{
+		PackageName: "artideck",
+		Version:     "1.114.0",
+		Integrity:   artideckFixtureIntegrity(badPkg),
+		TarballURL:  srv.URL + "/other.tgz",
+	}, badBundle, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "metadata does not match") {
+		t.Fatalf("expected package metadata mismatch error, got %v", err)
+	}
 }

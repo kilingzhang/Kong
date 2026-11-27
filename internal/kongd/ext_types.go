@@ -12,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 // ExtensionSchemaVersion is the current schema version for plugin.json, release-attestation.json,
@@ -178,7 +176,7 @@ type ExtensionServiceSpec struct {
 	IdleTimeoutSec   int               `json:"idle_timeout_sec,omitempty"`
 	HealthPath       string            `json:"health_path,omitempty"`
 	ProxyPrefix      string            `json:"proxy_prefix,omitempty"`
-	ProxyRoutes      map[string]string `json:"proxy_routes,omitempty"` // e.g. {"hub": "/ext/ryugi/hub/", "artboard": "/ext/ryugi/board/"}
+	ProxyRoutes      map[string]string `json:"proxy_routes,omitempty"` // e.g. {"hub": "/ext/artideck/hub/", "artboard": "/ext/artideck/board/"}
 	ProjectStateFile string            `json:"project_state_file,omitempty"`
 	StopCommand      []string          `json:"stop_command,omitempty"`
 	MaxMemoryMB      int               `json:"max_memory_mb,omitempty"`
@@ -205,7 +203,7 @@ type ExtensionHookSub struct {
 
 // ExtensionHooksSpec configures lifecycle hook dispatch for an extension bundle.
 type ExtensionHooksSpec struct {
-	Driver              string                  `json:"driver,omitempty"` // "service_http" | "stdio_command" | "ryugi_native_bridge"
+	Driver              string                  `json:"driver,omitempty"` // "service_http" | "stdio_command" | "artideck_native_bridge"
 	Transport           string                  `json:"transport,omitempty"`
 	ProjectActiveMarker string                  `json:"project_active_marker,omitempty"`
 	ProjectGitignore    *ExtensionGitignoreSpec `json:"project_gitignore,omitempty"`
@@ -215,7 +213,7 @@ type ExtensionHooksSpec struct {
 // ExtensionMonitorSpec declares an event monitor that delivers review/comment events to Kong sessions.
 type ExtensionMonitorSpec struct {
 	ID          string   `json:"id"`
-	Driver      string   `json:"driver,omitempty"` // "service_push" | "ryugi_cmd_comment_watch" | "command"
+	Driver      string   `json:"driver,omitempty"` // "service_push" | "artideck_cmd_comment_watch" | "command"
 	Transport   string   `json:"transport,omitempty"`
 	Entry       []string `json:"entry,omitempty"`
 	Activation  string   `json:"activation,omitempty"`
@@ -492,21 +490,30 @@ func DefaultExtensionTrustPolicy() ExtensionTrustPolicy {
 	return ExtensionTrustPolicy{
 		TrustedKeys: keys,
 		MinSafeVersions: map[string]string{
-			"ryugi": "1.100.0",
+			"artideck": "1.100.0",
 		},
 	}
 }
 
+// ReleaseAttestationVerifyInput bundles verification constraints for VerifyReleaseAttestation.
+type ReleaseAttestationVerifyInput struct {
+	Attestation    ReleaseAttestation
+	Policy         ExtensionTrustPolicy
+	WantPluginID   string
+	WantOS         string
+	WantArch       string
+	ActualSHA256   string
+	ActualSize     int64
+	CurrentVersion string
+	AllowDowngrade bool
+}
+
 // VerifyReleaseAttestation validates signature, target OS/arch, digest, size, revocation floor,
 // and monotonic version progression (unless allowDowngrade is true).
-func VerifyReleaseAttestation(
-	a ReleaseAttestation,
-	policy ExtensionTrustPolicy,
-	wantPluginID, wantOS, wantArch, actualSHA256 string,
-	actualSize int64,
-	currentVersion string,
-	allowDowngrade bool,
-) error {
+func VerifyReleaseAttestation(in ReleaseAttestationVerifyInput) error {
+	a, policy := in.Attestation, in.Policy
+	wantPluginID, wantOS, wantArch, actualSHA256 := in.WantPluginID, in.WantOS, in.WantArch, in.ActualSHA256
+	actualSize, currentVersion, allowDowngrade := in.ActualSize, in.CurrentVersion, in.AllowDowngrade
 	if a.SchemaVersion != ExtensionSchemaVersion {
 		return fmt.Errorf("unsupported attestation schema_version %d", a.SchemaVersion)
 	}
@@ -777,19 +784,19 @@ type OfficialCatalogEntry struct {
 }
 
 // BuiltInExtensionCatalog returns Kong's built-in official extension integrations directory.
-// Keeps Ryugi's original name, attribution to Innei, and full workflow defaults intact.
+// Keeps Artideck's attribution to Innei and full workflow defaults intact.
 func BuiltInExtensionCatalog() []OfficialCatalogEntry {
 	return []OfficialCatalogEntry{
 		{
-			ID:               "ryugi",
-			Name:             "Ryugi",
+			ID:               "artideck",
+			Name:             "Artideck",
 			Summary:          "Interactive artifacts (Artboard, Document, Whiteboard, HTML, Slides, Verify, Storyboard) and 10 engineering workflow skills.",
 			UpstreamAuthor:   "Innei",
-			UpstreamHomepage: "https://ryugi.innei.dev",
-			UpstreamRepo:     "https://github.com/Innei/ryugi",
-			AdapterRepo:      "https://github.com/kong-app/kong-plugin-ryugi",
-			License:          "Ryugi License 1.0 & MIT",
-			LicenseURL:       "https://github.com/Innei/ryugi/blob/main/LICENSE",
+			UpstreamHomepage: "https://artideck.dev",
+			UpstreamRepo:     "https://github.com/Innei/artideck",
+			AdapterRepo:      "https://github.com/kong-app/kong-plugin-artideck",
+			License:          "Artideck License 1.1 & MIT",
+			LicenseURL:       "https://github.com/Innei/artideck/blob/main/LICENSE",
 			RuntimeRequirements: map[string]string{
 				"node": ">=20.0.0",
 			},
@@ -848,147 +855,4 @@ func BuiltInExtensionCatalog() []OfficialCatalogEntry {
 			},
 		},
 	}
-}
-
-// ExtensionStatusInfo combines persisted record, manifest metadata, and live process status for UI/CLI.
-type ExtensionStatusInfo struct {
-	Record         ExtensionRecord         `json:"record"`
-	Manifest       *ExtensionManifest      `json:"manifest,omitempty"`
-	ServiceRunning bool                    `json:"service_running,omitempty"`
-	ActiveWatchers int                     `json:"active_watchers,omitempty"`
-	RuntimeVersion string                  `json:"runtime_version,omitempty"`
-	UpdateState    string                  `json:"update_state,omitempty"`
-	UpdateError    string                  `json:"update_error,omitempty"`
-	NodeAvailable  bool                    `json:"node_available,omitempty"`
-	NodeVersion    string                  `json:"node_version,omitempty"`
-	SettingsSchema []ExtensionSettingField `json:"settings_schema,omitempty"`
-}
-
-// --- Plugin / Extension Control RPC Models ---
-
-type PluginCatalogOutput struct {
-	Extensions []ExtensionStatusInfo  `json:"extensions"`
-	Catalog    []OfficialCatalogEntry `json:"catalog"`
-	Plugins    []PluginInfo           `json:"plugins,omitempty"`
-}
-
-type ryugiRelease struct {
-	Version    string
-	TarballURL string
-	HookURL    string
-	HookSHA256 string
-}
-
-type ryugiRuntimeRelease struct {
-	Version    string
-	Integrity  string
-	TarballURL string
-}
-
-type PluginCheckUpdateInput struct {
-	ID    string `json:"id"`
-	Force bool   `json:"force,omitempty"`
-}
-
-type PluginInstallInput struct {
-	ID               string   `json:"id,omitempty"`
-	Source           string   `json:"source,omitempty"` // catalog ID, release URL, archive path, or local dir
-	Version          string   `json:"version,omitempty"`
-	AllowLocal       bool     `json:"allow_local,omitempty"`
-	AllowDowngrade   bool     `json:"allow_downgrade,omitempty"`
-	GrantPermissions []string `json:"grant_permissions,omitempty"`
-	AutoGrant        bool     `json:"auto_grant,omitempty"`
-	SkipPrewarm      bool     `json:"skip_prewarm,omitempty"`
-	ryugi            pluginRyugiInstallCtx
-}
-
-type pluginRyugiInstallCtx struct {
-	automatic     bool
-	ryugiManual   bool
-	ryugiForce    bool
-	ryugiRelease  *ryugiRelease
-	ryugiRuntime  *ryugiRuntimeRelease
-	ryugiPrevious *ExtensionRecord
-}
-
-type PluginInstallOutput struct {
-	Extension ExtensionStatusInfo `json:"extension"`
-	Prewarmed bool                `json:"prewarmed,omitempty"`
-}
-
-type PluginUninstallInput struct {
-	ID    string `json:"id"`
-	Purge bool   `json:"purge,omitempty"`
-}
-
-type PluginUninstallOutput struct {
-	ID                string `json:"id"`
-	Removed           bool   `json:"removed"`
-	PurgedData        bool   `json:"purged_data,omitempty"`
-	StoppedProcesses  int    `json:"stopped_processes,omitempty"`
-	ProjectDotDirNote string `json:"project_dotdir_note,omitempty"`
-}
-
-type PluginSetEnabledInput struct {
-	ID      string `json:"id"`
-	Enabled bool   `json:"enabled"`
-}
-
-type PluginConfigureInput struct {
-	ID              string                    `json:"id"`
-	Settings        map[string]string         `json:"settings,omitempty"`
-	ProjectID       string                    `json:"project_id,omitempty"`
-	ProjectOverride *ExtensionProjectOverride `json:"project_override,omitempty"`
-	ClearProject    bool                      `json:"clear_project,omitempty"`
-}
-
-type PluginDoctorInput struct {
-	ID string `json:"id,omitempty"`
-}
-
-type PluginDoctorCheck struct {
-	PluginID string `json:"plugin_id"`
-	Name     string `json:"name"`
-	OK       bool   `json:"ok"`
-	Detail   string `json:"detail,omitempty"`
-}
-
-type PluginDoctorOutput struct {
-	Healthy bool                `json:"healthy"`
-	Checks  []PluginDoctorCheck `json:"checks"`
-}
-
-type PluginLogsInput struct {
-	ID       string `json:"id"`
-	MaxBytes int    `json:"max_bytes,omitempty"`
-}
-
-type PluginLogsOutput struct {
-	ID      string `json:"id"`
-	Content string `json:"content"`
-}
-
-type PluginIssueViewTicketInput struct {
-	PluginID        string `json:"plugin_id"`
-	ProjectRoot     string `json:"project_root,omitempty"`
-	SessionID       string `json:"session_id,omitempty"`
-	RouteKind       string `json:"route_kind,omitempty"` // "hub" | "board"
-	Subpath         string `json:"subpath,omitempty"`
-	SidebarActionID string `json:"sidebar_action_id,omitempty"`
-}
-
-type PluginIssueViewTicketOutput struct {
-	PluginID    string `json:"plugin_id"`
-	ProjectRoot string `json:"project_root,omitempty"`
-	Ticket      string `json:"ticket"`
-	HubPrefix   string `json:"hub_prefix"`
-	BoardPrefix string `json:"board_prefix,omitempty"`
-	TargetPath  string `json:"target_path"`
-	ExpiresAtMs int64  `json:"expires_at_ms"`
-}
-
-// PluginDeliverEventRPCInput wraps agentsvc.DeliverExtensionEventInput with plugin identification.
-type PluginDeliverEventRPCInput struct {
-	PluginID string                              `json:"plugin_id"`
-	Event    agentsvc.DeliverExtensionEventInput `json:"event"`
 }

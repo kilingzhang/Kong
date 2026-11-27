@@ -478,7 +478,7 @@ func (p *liveActivityPusher) computeContentState(
 		}
 
 		isRunning := sess.Status == "running" || sess.HasActiveWork()
-		isFailed := !isRunning && sess.SettledAt == nil && sess.HasUnread && sess.Status == "error"
+		isFailed := !isRunning && sess.SettledAt == nil && sess.HasUnread && !sess.IsManuallyUnread() && sess.Status == "error"
 
 		if isRunning {
 			activeCount++

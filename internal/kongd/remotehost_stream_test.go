@@ -91,7 +91,9 @@ func TestRemoteHostEncoderRefsSurvivePendingSessionClose(t *testing.T) {
 
 func TestRemoteHostAudioFrameWireRoundTrip(t *testing.T) {
 	payload := []byte{0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c, 0xaa, 0xbb}
-	chunks, err := SplitRemoteHostFrame("rhs_audio", 7, RemoteHostCodecAAC, false, 0, 0, 123456, payload)
+	chunks, err := SplitRemoteHostFrame(RemoteHostFrameSpec{
+		SessionID: "rhs_audio", FrameID: 7, Codec: RemoteHostCodecAAC, PTSMicros: 123456,
+	}, payload)
 	if err != nil {
 		t.Fatalf("split audio frame: %v", err)
 	}

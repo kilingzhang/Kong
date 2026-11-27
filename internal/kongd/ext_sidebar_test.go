@@ -93,7 +93,7 @@ func TestExtensionSidebarActionUsesOwnUnixService(t *testing.T) {
 	if got := get(ticket.TargetPath, ticket.Ticket); got.Code != http.StatusOK || got.Body.String() != "The extension homepage" {
 		t.Fatalf("unexpected proxy response: HTTP %d %s", got.Code, got.Body)
 	}
-	if got := get("/ext/ryugi/hub/", ticket.Ticket); got.Code != http.StatusForbidden {
+	if got := get("/ext/artideck/hub/", ticket.Ticket); got.Code != http.StatusForbidden {
 		t.Fatalf("cross-extension ticket succeeded: HTTP %d", got.Code)
 	}
 	artifact, err := m.IssueViewTicket(PluginIssueViewTicketInput{PluginID: pluginID}, owner)
@@ -115,7 +115,7 @@ func TestExtensionSidebarActionUsesOwnUnixService(t *testing.T) {
 	}
 }
 
-func TestRyugiSidebarActionStartsManagedHubWithoutProject(t *testing.T) {
+func TestArtideckSidebarActionStartsManagedHubWithoutProject(t *testing.T) {
 	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -123,24 +123,24 @@ func TestRyugiSidebarActionStartsManagedHubWithoutProject(t *testing.T) {
 	t.Cleanup(srv.Shutdown)
 	m := srv.extMgr
 	if _, _, found := m.ProbeNodeRuntime(context.Background()); !found {
-		t.Skip("Node.js is required to run the Ryugi launcher test fixture")
+		t.Skip("Node.js is required to run the Artideck launcher test fixture")
 	}
-	manifest := BuildRyugiOverlayManifest("1.105.3")
-	if actions := manifest.UI.SidebarActions; len(actions) != 1 || actions[0] != ryugiSidebarHomeAction {
-		t.Fatalf("unexpected Ryugi manifest actions: %+v", actions)
+	manifest := BuildArtideckOverlayManifest("1.105.3")
+	if actions := manifest.UI.SidebarActions; len(actions) != 1 || actions[0] != artideckSidebarHomeAction {
+		t.Fatalf("unexpected Artideck manifest actions: %+v", actions)
 	}
 	manifest.UI.SidebarActions = nil // Previously installed official bundle.
 	m.mu.Lock()
-	m.index.Items["ryugi"] = ExtensionRecord{ID: "ryugi", Source: "official_catalog", Enabled: true, State: ExtStateActive, GrantedPermissions: []string{ExtPermServiceLocalHTTP}}
-	m.manifests["ryugi"] = &manifest
+	m.index.Items["artideck"] = ExtensionRecord{ID: "artideck", Source: "official_catalog", Enabled: true, State: ExtStateActive, GrantedPermissions: []string{ExtPermServiceLocalHTTP}}
+	m.manifests["artideck"] = &manifest
 	m.mu.Unlock()
 
-	status, err := m.Status(context.Background(), "ryugi")
-	if err != nil || len(status.Manifest.UI.SidebarActions) != 1 || status.Manifest.UI.SidebarActions[0] != ryugiSidebarHomeAction {
+	status, err := m.Status(context.Background(), "artideck")
+	if err != nil || len(status.Manifest.UI.SidebarActions) != 1 || status.Manifest.UI.SidebarActions[0] != artideckSidebarHomeAction {
 		t.Fatalf("legacy official manifest did not surface the home action: %+v %v", status.Manifest, err)
 	}
 
-	dataDir := m.pluginDataDir("ryugi")
+	dataDir := m.pluginDataDir("artideck")
 	projectsFile := filepath.Join(dataDir, "server", "projects.json")
 	startCount := filepath.Join(dataDir, "start-count")
 	var registerCalls atomic.Int32
@@ -178,14 +178,14 @@ func TestRyugiSidebarActionStartsManagedHubWithoutProject(t *testing.T) {
 			}
 			_, _ = w.Write(raw)
 		case "/":
-			fmt.Fprint(w, "Ryugi home")
+			fmt.Fprint(w, "Artideck home")
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(hub.Close)
 
-	appDir := filepath.Join(m.currentBundleDir("ryugi"), "skills", "artifacts", "app")
+	appDir := filepath.Join(m.currentBundleDir("artideck"), "skills", "artifacts", "app")
 	if err := os.MkdirAll(appDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -212,19 +212,19 @@ fs.writeFileSync(path.join(process.env.RYUGI_SERVER_HOME, 'projects.json'), JSON
 			}
 		}
 		ticket, apiErr := issueSidebarTicketForTest(t, srv, Principal{Kind: "internal", Transport: "internal"}, PluginIssueViewTicketInput{
-			PluginID: "ryugi", SidebarActionID: "home",
+			PluginID: "artideck", SidebarActionID: "home",
 		})
-		if apiErr != nil || ticket.ProjectRoot != "" || ticket.TargetPath != "/ext/ryugi/hub/" || ticket.Ticket == "" {
-			t.Fatalf("unexpected Ryugi home ticket: %+v, %v", ticket, apiErr)
+		if apiErr != nil || ticket.ProjectRoot != "" || ticket.TargetPath != "/ext/artideck/hub/" || ticket.Ticket == "" {
+			t.Fatalf("unexpected Artideck home ticket: %+v, %v", ticket, apiErr)
 		}
 		r := httptest.NewRequest(http.MethodGet, ticket.TargetPath, nil)
 		r.Header.Set("X-Kong-Ext-Ticket", ticket.Ticket)
 		w := httptest.NewRecorder()
 		srv.handleExtHTTP(w, r)
-		if w.Code != http.StatusOK || w.Body.String() != "Ryugi home" {
-			t.Fatalf("unexpected Ryugi home response: HTTP %d %s", w.Code, w.Body)
+		if w.Code != http.StatusOK || w.Body.String() != "Artideck home" {
+			t.Fatalf("unexpected Artideck home response: HTTP %d %s", w.Code, w.Body)
 		}
-		r = httptest.NewRequest(http.MethodGet, "/ext/ryugi/hub/api/hub/artifacts", nil)
+		r = httptest.NewRequest(http.MethodGet, "/ext/artideck/hub/api/hub/artifacts", nil)
 		r.Header.Set("X-Kong-Ext-Ticket", ticket.Ticket)
 		w = httptest.NewRecorder()
 		srv.handleExtHTTP(w, r)
@@ -241,7 +241,7 @@ fs.writeFileSync(path.join(process.env.RYUGI_SERVER_HOME, 'projects.json'), JSON
 }
 
 func TestExtensionSidebarActionRejectsUnsafeSubpaths(t *testing.T) {
-	manifest := BuildRyugiOverlayManifest("1.105.3")
+	manifest := BuildArtideckOverlayManifest("1.105.3")
 	for _, subpath := range []string{"/", "//example.com/", "../files", "library/../files", "library/%2e%2e/", "https://example.com", "page?key=1", "page#fragment", "board\\canvas"} {
 		t.Run(subpath, func(t *testing.T) {
 			manifest.UI.SidebarActions[0].Subpath = subpath

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentsvc"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -22,8 +23,8 @@ import (
 	"time"
 )
 
-var ryugiSidebarHomeAction = ExtensionSidebarAction{
-	ID: "home", Label: "Ryugi", Icon: "ryugi", RouteKind: "hub",
+var artideckSidebarHomeAction = ExtensionSidebarAction{
+	ID: "home", Label: "Artideck", Icon: "artideck", RouteKind: "hub",
 }
 
 func extensionSidebarActions(rec ExtensionRecord, manifest *ExtensionManifest) []ExtensionSidebarAction {
@@ -33,9 +34,9 @@ func extensionSidebarActions(rec ExtensionRecord, manifest *ExtensionManifest) [
 	if manifest.UI != nil && len(manifest.UI.SidebarActions) > 0 {
 		return manifest.UI.SidebarActions
 	}
-	// Older official Ryugi bundles did not declare the home action.
-	if rec.ID == "ryugi" && rec.Source == "official_catalog" {
-		return []ExtensionSidebarAction{ryugiSidebarHomeAction}
+	// Older official Artideck bundles did not declare the home action.
+	if rec.ID == "artideck" && rec.Source == "official_catalog" {
+		return []ExtensionSidebarAction{artideckSidebarHomeAction}
 	}
 	return nil
 }
@@ -48,8 +49,8 @@ func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in Plugin
 	if in.ProjectRoot != "" || in.SessionID != "" || in.RouteKind != "" || in.Subpath != "" {
 		return empty, NewAPIError(ErrCodeBadRequest, 400, "A sidebar action cannot override the declared page or workspace.")
 	}
-	id := strings.TrimSpace(in.PluginID)
-	if id == "ryugi" {
+	id := agentsvc.CanonicalArtideckPluginID(in.PluginID)
+	if id == "artideck" {
 		m.nodeProbe.lifecycleMu.Lock()
 		defer m.nodeProbe.lifecycleMu.Unlock()
 		release := m.acquirePluginUseRLock(id)
@@ -63,7 +64,7 @@ func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in Plugin
 		}
 		for _, action := range extensionSidebarActions(rec, manifest) {
 			if action.ID == in.SidebarActionID {
-				if id != "ryugi" && !hasExtensionSocketRoute(manifest, id, action.RouteKind) {
+				if id != "artideck" && !hasExtensionSocketRoute(manifest, id, action.RouteKind) {
 					return ExtensionSidebarAction{}, rec, NewAPIError(ErrCodeBadRequest, 400, "The extension has no local service for this sidebar action.")
 				}
 				return action, rec, nil
@@ -71,14 +72,14 @@ func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in Plugin
 		}
 		return ExtensionSidebarAction{}, rec, NewAPIError(ErrCodeNotFound, 404, "The extension has not registered this sidebar action.")
 	}
-	if id == "ryugi" {
+	if id == "artideck" {
 		m.mu.RLock()
 		_, rec, apiErr := resolve()
 		m.mu.RUnlock()
 		if apiErr != nil {
 			return empty, apiErr
 		}
-		if err := m.prepareRyugiSidebarHome(ctx, rec); err != nil {
+		if err := m.prepareArtideckSidebarHome(ctx, rec); err != nil {
 			return empty, NewAPIError(ErrCodeClientUnavailable, 503, err.Error())
 		}
 	}
@@ -92,56 +93,56 @@ func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in Plugin
 	return m.issueViewTicket(id, in, principal), nil
 }
 
-func (m *ExtensionManager) prepareRyugiSidebarHome(ctx context.Context, rec ExtensionRecord) error {
-	m.ryugi.previewMu.Lock()
-	defer m.ryugi.previewMu.Unlock()
+func (m *ExtensionManager) prepareArtideckSidebarHome(ctx context.Context, rec ExtensionRecord) error {
+	m.artideck.previewMu.Lock()
+	defer m.artideck.previewMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	running := m.ryugiPreviewRunning(ctx, "")
-	serverDir := filepath.Join(m.pluginDataDir("ryugi"), "server")
-	if running && len(ryugiManagedProjectDirs(serverDir)) > 0 {
+	running := m.artideckPreviewRunning(ctx, "")
+	serverDir := filepath.Join(m.pluginDataDir("artideck"), "server")
+	if running && len(artideckManagedProjectDirs(serverDir)) > 0 {
 		return nil
 	}
-	// Ryugi serves its global library from a mounted project. Supply a private
+	// Artideck serves its global library from a mounted project. Supply a private
 	// empty workspace when there is no mount and omit it from the library lists.
-	bootstrap := m.ryugiHomepageBootstrapDir()
+	bootstrap := m.artideckHomepageBootstrapDir()
 	if err := os.MkdirAll(filepath.Join(bootstrap, ".ryugi", "artifacts"), 0700); err != nil {
-		return fmt.Errorf("create the Ryugi homepage bootstrap directory: %w", err)
+		return fmt.Errorf("create the Artideck homepage bootstrap directory: %w", err)
 	}
 	if running {
-		return m.registerRyugiHomepageBootstrap(ctx, bootstrap)
+		return m.registerArtideckHomepageBootstrap(ctx, bootstrap)
 	}
 	node, _, available := m.ProbeNodeRuntime(ctx)
 	if !available {
-		return errors.New("Node.js is unavailable for the Ryugi homepage")
+		return errors.New("Node.js is unavailable for the Artideck homepage")
 	}
-	bundle := m.currentBundleDir("ryugi")
+	bundle := m.currentBundleDir("artideck")
 	appDir := filepath.Join(bundle, "skills", "artifacts", "app")
 	if !fileExists(filepath.Join(appDir, "cli.cjs")) && !slices.Contains(rec.GrantedPermissions, ExtPermNetworkNPMRegistry) {
-		return errors.New("the Ryugi launcher requires permission to access the npm registry")
+		return errors.New("the Artideck launcher requires permission to access the npm registry")
 	}
 	cmd := exec.CommandContext(ctx, node, filepath.Join(appDir, "ryugi.cjs"), "start", "--background", "--no-open", "--host", "127.0.0.1")
 	hideCmdWindow(cmd)
 	cmd.Dir = bootstrap
-	cmd.Env = slices.DeleteFunc(m.isolatedExtensionEnv("ryugi", bundle, node, "", bootstrap, "timeline_card_only"), func(entry string) bool {
+	cmd.Env = slices.DeleteFunc(m.isolatedExtensionEnv("artideck", bundle, node, "", bootstrap, "timeline_card_only"), func(entry string) bool {
 		return strings.HasPrefix(entry, "KONG_SESSION_ID=")
 	})
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("start the Ryugi homepage: %w", err)
+		return fmt.Errorf("start the Artideck homepage: %w", err)
 	}
-	if !m.ryugiPreviewRunning(ctx, "") {
-		return errors.New("the Ryugi homepage hub did not become available")
+	if !m.artideckPreviewRunning(ctx, "") {
+		return errors.New("the Artideck homepage hub did not become available")
 	}
 	return nil
 }
 
-func (m *ExtensionManager) ryugiHomepageBootstrapDir() string {
-	return filepath.Join(m.pluginDataDir("ryugi"), "homepage-bootstrap")
+func (m *ExtensionManager) artideckHomepageBootstrapDir() string {
+	return filepath.Join(m.pluginDataDir("artideck"), "homepage-bootstrap")
 }
 
-func (m *ExtensionManager) registerRyugiHomepageBootstrap(ctx context.Context, project string) error {
-	hub, _, _, err := m.readRyugiServerInfo("")
+func (m *ExtensionManager) registerArtideckHomepageBootstrap(ctx context.Context, project string) error {
+	hub, _, _, err := m.readArtideckServerInfo("")
 	if err != nil {
 		return err
 	}
@@ -156,21 +157,21 @@ func (m *ExtensionManager) registerRyugiHomepageBootstrap(ctx context.Context, p
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("register the Ryugi homepage bootstrap project: %w", err)
+		return fmt.Errorf("register the Artideck homepage bootstrap project: %w", err)
 	}
 	defer response.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("register the Ryugi homepage bootstrap project: HTTP %d", response.StatusCode)
+		return fmt.Errorf("register the Artideck homepage bootstrap project: HTTP %d", response.StatusCode)
 	}
 	return nil
 }
 
-func (m *ExtensionManager) filterRyugiHomeProjects(resp *http.Response) error {
+func (m *ExtensionManager) filterArtideckHomeProjects(resp *http.Response) error {
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
 		return nil
 	}
-	bootstrap, err := filepath.EvalSymlinks(m.ryugiHomepageBootstrapDir())
+	bootstrap, err := filepath.EvalSymlinks(m.artideckHomepageBootstrapDir())
 	if err != nil {
 		return nil
 	}
@@ -181,7 +182,7 @@ func (m *ExtensionManager) filterRyugiHomeProjects(resp *http.Response) error {
 		return err
 	}
 	if len(raw) > maxResponseBytes {
-		return errors.New("Ryugi homepage response is too large")
+		return errors.New("Artideck homepage response is too large")
 	}
 	var doc map[string]json.RawMessage
 	var projects []json.RawMessage

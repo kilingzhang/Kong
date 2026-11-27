@@ -22,8 +22,8 @@ func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id st
 	var gracefulErr error
 
 	// 1. Stop in-process watchers first, then run graceful stop_command if configured.
-	if id == "ryugi" {
-		m.stopAllRyugiWatchers(true)
+	if id == "artideck" {
+		m.stopAllArtideckWatchers(true)
 	}
 	if mf != nil && mf.Service != nil && len(mf.Service.StopCommand) > 0 {
 		stopBin := filepath.Join(curBundle, filepath.FromSlash(mf.Service.StopCommand[0]))
@@ -34,13 +34,13 @@ func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id st
 			cmd.Env = m.isolatedExtensionEnv(id, curBundle, nodeBin, "", "", "timeline_card_only")
 			stopErr := cmd.Run()
 			cancel()
-			if stopErr != nil && id == "ryugi" && ryugiBundleRuntimeVersion(curBundle) != "" && ctx.Err() == nil {
-				gracefulErr = fmt.Errorf("stop active Ryugi runtime: %w", stopErr)
+			if stopErr != nil && id == "artideck" && artideckBundleRuntimeVersion(curBundle) != "" && ctx.Err() == nil {
+				gracefulErr = fmt.Errorf("stop active Artideck runtime: %w", stopErr)
 			}
 		}
 	}
 
-	// 2. Collect all tracked PIDs, watcher worker PIDs, and managed Ryugi Hub PIDs.
+	// 2. Collect all tracked PIDs, watcher worker PIDs, and managed Artideck Hub PIDs.
 	selfPID, parentPID := os.Getpid(), os.Getppid()
 	pidSet := make(map[int]struct{})
 	addPID := func(pid int) {
@@ -72,14 +72,14 @@ func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id st
 	}
 
 	var managedServerDir string
-	if id == "ryugi" {
+	if id == "artideck" {
 		managedServerDir = filepath.Join(m.pluginDataDir(id), "server")
 		if raw, err := os.ReadFile(filepath.Join(managedServerDir, "server.pid")); err == nil {
 			if pid, pErr := strconv.Atoi(strings.TrimSpace(string(raw))); pErr == nil {
 				addPID(pid)
 			}
 		}
-		if _, _, _, pid, err := parseRyugiServerInfoFile(filepath.Join(managedServerDir, "server-info")); err == nil {
+		if _, _, _, pid, err := parseArtideckServerInfoFile(filepath.Join(managedServerDir, "server-info")); err == nil {
 			addPID(pid)
 		}
 	}
@@ -132,7 +132,7 @@ func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id st
 		}
 	}
 
-	if force && id == "ryugi" {
+	if force && id == "artideck" {
 		survivors := 0
 		for _, pid := range livePIDs {
 			if isPIDAlive(pid) {
@@ -141,7 +141,7 @@ func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id st
 		}
 		if survivors == 0 {
 			if gracefulErr != nil {
-				m.logger.Printf("extmgr: forced Ryugi runtime stop after graceful stop error: %v", gracefulErr)
+				m.logger.Printf("extmgr: forced Artideck runtime stop after graceful stop error: %v", gracefulErr)
 				gracefulErr = nil
 			}
 			if managedServerDir != "" {
@@ -195,14 +195,14 @@ func (m *ExtensionManager) isolatedExtensionEnv(id, bundleDir, nodeBin, sessionI
 	set("RYUGI_RUNTIME_DIR", rtDir)
 	set("RYUGI_HOSTS_CONFIG", filepath.Join(dataDir, "hosts.json"))
 	set("RYUGI_NO_UPDATE_CHECK", "1")
-	if id == "ryugi" {
+	if id == "artideck" {
 		set("AI_AGENT", "Kong")
-		set("KONG_RYUGI_WRAPPER_ACTIVE", "1")
-		set("RYUGI_ARTIFACTS_VERSION", ryugiBundleRuntimeVersion(bundleDir))
-		if hookHelper := filepath.Join(m.cfg.StateDir, "bin", extRyugiHookHelperName); fileExists(hookHelper) {
+		set("KONG_ARTIDECK_WRAPPER_ACTIVE", "1")
+		set("RYUGI_ARTIFACTS_VERSION", artideckBundleRuntimeVersion(bundleDir))
+		if hookHelper := filepath.Join(m.cfg.StateDir, "bin", extArtideckHookHelperName); fileExists(hookHelper) {
 			set("RYUGI_HOOK_BIN", hookHelper)
 			set("RYUGI_PLUGIN_ROOT", bundleDir)
-		} else if hook := filepath.Join(bundleDir, ryugiNativeHookPath); fileExists(hook) {
+		} else if hook := filepath.Join(bundleDir, artideckNativeHookPath); fileExists(hook) {
 			set("RYUGI_HOOK_BIN", hook)
 			set("RYUGI_PLUGIN_ROOT", bundleDir)
 		}

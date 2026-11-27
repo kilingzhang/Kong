@@ -25,6 +25,7 @@ const serverTranslationMaxWorkers = 2
 // local translation backend configured.
 type translatePlugin struct {
 	server *Server
+	cache  *translationCache
 
 	mu                sync.Mutex
 	httpClient        *http.Client
@@ -44,6 +45,7 @@ type translationFlight struct {
 func newTranslatePlugin(s *Server) *translatePlugin {
 	return &translatePlugin{
 		server:     s,
+		cache:      newTranslationCache(),
 		httpClient: &http.Client{},
 		sem:        make(chan struct{}, serverTranslationMaxWorkers),
 		inFlight:   make(map[string]*translationFlight),
@@ -227,82 +229,32 @@ func (tp *translatePlugin) translateCitationPrompt(
 		return "", "", false
 	}
 
-	// Collect read-only reference snippets from already-English quotes so comment/body
-	// translation understands what pronouns like “这个” refer to without re-translating the quote.
-	var hintParts []string
-	hintRunes := 0
-	for i, entry := range entries {
-		if needText[i] || (!needComment[i] && !needBody) {
-			continue
-		}
-		q := strings.TrimSpace(entry.Citation.Text)
-		if q == "" {
-			continue
-		}
-		r := []rune(q)
-		if len(r) > 600 {
-			q = string(r[:600]) + "…"
-			r = []rune(q)
-		}
-		if hintRunes+len(r) > 1800 {
-			break
-		}
-		hintParts = append(hintParts, "["+entry.ID+"]: "+q)
-		hintRunes += len(r)
-	}
-	contextHint := strings.Join(hintParts, "\n")
-
-	// Reserve budget for user comments + body first, then pack fitting citation.text excerpts
-	// into the same single batch call; any oversize citation.text runs separately.
-	const maxBatchBudgetRunes = 60_000
-	reservedRunes := 0
-	if needBody {
-		reservedRunes += len([]rune(body))
-	}
-	for i, entry := range entries {
-		if needComment[i] && entry.Citation.Comment != nil {
-			reservedRunes += len([]rune(*entry.Citation.Comment))
-		}
-	}
-
-	type batchTarget struct {
-		kind     string // "quote_text" | "quote_comment" | "body"
-		entryIdx int
-		seg      translate.BatchSegment
-	}
-	var primary []batchTarget
-	var overflowQuotes []int
-	usedQuoteRunes := 0
-	for i, entry := range entries {
-		if needText[i] {
-			qLen := len([]rune(entry.Citation.Text))
-			if reservedRunes+usedQuoteRunes+qLen <= maxBatchBudgetRunes {
-				primary = append(primary, batchTarget{
-					kind:     "quote_text",
-					entryIdx: i,
-					seg:      translate.BatchSegment{Text: entry.Citation.Text, IsQuote: true},
-				})
-				usedQuoteRunes += qLen
-			} else {
-				overflowQuotes = append(overflowQuotes, i)
-			}
-		}
-		if needComment[i] && entry.Citation.Comment != nil {
-			primary = append(primary, batchTarget{
-				kind:     "quote_comment",
-				entryIdx: i,
-				seg:      translate.BatchSegment{Text: *entry.Citation.Comment},
-			})
-		}
-	}
-	if needBody {
-		primary = append(primary, batchTarget{
-			kind: "body",
-			seg:  translate.BatchSegment{Text: body},
-		})
+	if cachedOut, cachedPK, ok := tp.tryFullCachedCitationPrompt(body, entries, needBody, needText, needComment); ok {
+		return cachedOut, cachedPK, true
 	}
 
 	var provKey string
+	for i, entry := range entries {
+		if !needText[i] {
+			continue
+		}
+		if outs, pk, _, ok := tp.lookupSegmentsToEnglish([]translate.BatchSegment{{
+			Text:    entry.Citation.Text,
+			IsQuote: true,
+		}}, ""); ok && len(outs) == 1 && strings.TrimSpace(outs[0]) != "" {
+			entries[i].Citation.Text = outs[0]
+			needText[i] = false
+			if provKey == "" {
+				provKey = pk
+			}
+		}
+	}
+
+	// Collect read-only reference snippets from already-English quotes so comment/body
+	// translation understands what pronouns like “这个” refer to without re-translating the quote.
+	contextHint := buildCitationContextHint(entries, needBody, needText, needComment)
+	primary, overflowQuotes := buildCitationBatchPlan(body, entries, needBody, needText, needComment)
+
 	newBody := body
 	if len(primary) > 0 {
 		segs := make([]translate.BatchSegment, len(primary))
@@ -313,18 +265,10 @@ func (tp *translatePlugin) translateCitationPrompt(
 		if err != nil {
 			return "", "", false
 		}
-		provKey = pk
-		for i, t := range primary {
-			switch t.kind {
-			case "quote_text":
-				entries[t.entryIdx].Citation.Text = outs[i]
-			case "quote_comment":
-				val := outs[i]
-				entries[t.entryIdx].Citation.Comment = &val
-			case "body":
-				newBody = outs[i]
-			}
+		if pk != "" {
+			provKey = pk
 		}
+		newBody = applyCitationBatchOutputs(body, entries, primary, outs)
 	}
 	for _, idx := range overflowQuotes {
 		qEN, pk, err := tp.translateSingleSegment(ctx, localEnabled, learning, translate.BatchSegment{
@@ -344,17 +288,7 @@ func (tp *translatePlugin) translateCitationPrompt(
 		}
 	}
 
-	// Strip Chinese UI disambiguation anchors from the provider payload so residual
-	// Chinese context never nudges the assistant back into replying in Chinese.
-	for i := range entries {
-		if translate.HasHan(entries[i].Citation.Prefix) {
-			entries[i].Citation.Prefix = ""
-		}
-		if translate.HasHan(entries[i].Citation.Suffix) {
-			entries[i].Citation.Suffix = ""
-		}
-	}
-	return citation.FormatProviderBlock(newBody, entries), provKey, true
+	return finalizeCitationProviderPayload(newBody, entries), provKey, true
 }
 
 func (tp *translatePlugin) translateSingleSegment(
@@ -412,10 +346,14 @@ func (tp *translatePlugin) translateSegments(
 	if len(segs) == 0 {
 		return nil, "", nil
 	}
+	if outs, pk, _, ok := tp.lookupSegmentsToEnglish(segs, contextHint); ok {
+		return outs, pk, nil
+	}
 	var tErr error
 	if localEnabled {
-		outs, pk, err := tp.translateBatchLocal(ctx, learning, segs, contextHint)
+		outs, pk, model, err := tp.translateBatchLocal(ctx, learning, segs, contextHint)
 		if err == nil && len(outs) == len(segs) {
+			tp.storeSegmentsToEnglish(segs, contextHint, outs, pk, model)
 			return outs, pk, nil
 		}
 		tErr = err
@@ -436,13 +374,17 @@ func (tp *translatePlugin) translateSegments(
 		})
 		if bErr == nil {
 			if len(peerRes.BatchTranslated) == len(segs) {
+				tp.storeSegmentsToEnglish(segs, contextHint, peerRes.BatchTranslated, peerRes.ProviderKey, peerRes.Model)
 				return peerRes.BatchTranslated, peerRes.ProviderKey, nil
 			}
 			if strings.TrimSpace(peerRes.Translated) != "" {
 				if len(segs) == 1 {
-					return []string{peerRes.Translated}, peerRes.ProviderKey, nil
+					outs := []string{peerRes.Translated}
+					tp.storeSegmentsToEnglish(segs, contextHint, outs, peerRes.ProviderKey, peerRes.Model)
+					return outs, peerRes.ProviderKey, nil
 				}
 				if unpacked, uErr := packed.Unpack(peerRes.Translated); uErr == nil && len(unpacked) == len(segs) {
+					tp.storeSegmentsToEnglish(segs, contextHint, unpacked, peerRes.ProviderKey, peerRes.Model)
 					return unpacked, peerRes.ProviderKey, nil
 				}
 			}
@@ -461,19 +403,19 @@ func (tp *translatePlugin) translateBatchLocal(
 	learning bool,
 	segs []translate.BatchSegment,
 	contextHint string,
-) ([]string, string, error) {
+) ([]string, string, string, error) {
 	nc := tp.server.RedactedNodeConfig().Translation
 	cl, base, _ := tp.localClient("", "", "")
 	resolvedModel, err := cl.ResolveModel(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	tp.cacheResolvedModel(base, nc.Model, resolvedModel)
 	outs, err := cl.TranslateBatchToEnglish(ctx, segs, contextHint)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
-	return outs, translate.ProviderKey(base, resolvedModel, learning), nil
+	return outs, translate.ProviderKey(base, resolvedModel, learning), resolvedModel, nil
 }
 
 func (tp *translatePlugin) invokeBorrow(ctx context.Context, in MeshTranslateInvokeInput) (MeshTranslateInvokeOutput, error) {
@@ -529,12 +471,37 @@ func (tp *translatePlugin) ObserveSessionEvent(ev agentsvc.SessionEvent) {
 // TranslateAssistantItemAsync runs asynchronous server-side reply translation
 // and phrase analysis with deduplication and bounded concurrency.
 func (tp *translatePlugin) TranslateAssistantItemAsync(sessionID, itemID, text string, force bool) {
+	_, _ = tp.translateAssistantItem(sessionID, itemID, text, force)
+}
+
+func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string, force bool) (*agentsvc.TurnItemOverlay, bool) {
 	sid := strings.TrimSpace(sessionID)
 	iid := strings.TrimSpace(itemID)
 	srcText := strings.TrimSpace(text)
 	if tp == nil || tp.server == nil || sid == "" || srcText == "" {
-		return
+		return nil, false
 	}
+	mp := tp.server.MeshProfileSnapshot().Translation
+	if !force {
+		if cached, ok := tp.lookupAnalyzeChinese(srcText, mp.LearningEnabled); ok {
+			ov := agentsvc.TurnItemOverlay{
+				PluginID:    TranslationPluginID,
+				Kind:        "assistant_translation",
+				Status:      "ready",
+				SourceLang:  mp.TargetLang,
+				TargetLang:  mp.SourceLang,
+				Translated:  cached.Translated,
+				ReadingText: cached.ReadingText,
+				Phrases:     cached.Phrases,
+				ProviderKey: cached.ProviderKey,
+				UpdatedAtMs: time.Now().UnixMilli(),
+			}
+			contentHash := translate.ContentHash(cached.ProviderKey, "en->zh", srcText)
+			tp.persistAndBroadcastOverlay(sid, iid, contentHash, ov)
+			return ov.Clone(), true
+		}
+	}
+
 	flightKey := sid + "\x00" + iid
 	parentCtx, cancelFlight := context.WithCancel(context.Background())
 	flight := &translationFlight{cancel: cancelFlight}
@@ -542,7 +509,7 @@ func (tp *translatePlugin) TranslateAssistantItemAsync(sessionID, itemID, text s
 	if existing := tp.inFlight[flightKey]; existing != nil && !existing.canceled {
 		tp.mu.Unlock()
 		cancelFlight()
-		return
+		return nil, false
 	}
 	// A canceled flight may still be unwinding; its cleanup only deletes the map
 	// entry when the pointer matches, so installing a fresh flight here is safe
@@ -584,13 +551,15 @@ func (tp *translatePlugin) TranslateAssistantItemAsync(sessionID, itemID, text s
 
 		var ov agentsvc.TurnItemOverlay
 		var contentHash string
+		var resolvedModel string
 		var done bool
 		stopRequested := func() bool { return tp.flightCanceled(flight) }
 
 		if nc.Enabled {
-			if localOv, hash, err := tp.analyzeAssistantLocal(ctx, sid, iid, srcText, mp, force, flight); err == nil {
+			if localOv, hash, model, err := tp.analyzeAssistantLocal(ctx, sid, iid, srcText, mp, force, flight); err == nil {
 				ov = localOv
 				contentHash = hash
+				resolvedModel = model
 				done = true
 			}
 		}
@@ -599,6 +568,7 @@ func (tp *translatePlugin) TranslateAssistantItemAsync(sessionID, itemID, text s
 				Op:       "analyze_chinese",
 				Text:     srcText,
 				Learning: mp.LearningEnabled,
+				Force:    force,
 			}); err == nil && strings.TrimSpace(peerRes.Translated) != "" {
 				ov = agentsvc.TurnItemOverlay{
 					PluginID:    TranslationPluginID,
@@ -613,6 +583,7 @@ func (tp *translatePlugin) TranslateAssistantItemAsync(sessionID, itemID, text s
 					UpdatedAtMs: time.Now().UnixMilli(),
 				}
 				contentHash = translate.ContentHash(peerRes.ProviderKey, "en->zh", srcText)
+				resolvedModel = peerRes.Model
 				done = true
 			}
 		}
@@ -631,8 +602,10 @@ func (tp *translatePlugin) TranslateAssistantItemAsync(sessionID, itemID, text s
 			})
 			return
 		}
+		tp.storeAnalyzeChinese(srcText, mp.LearningEnabled, ov.Translated, ov.ReadingText, ov.Phrases, ov.ProviderKey, resolvedModel)
 		tp.finishFlight(flight, sid, iid, contentHash, ov)
 	}()
+	return nil, false
 }
 
 // emitFlightOverlay broadcasts a transient overlay frame only while its flight
@@ -715,12 +688,12 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 	mp MeshTranslationPrefs,
 	force bool,
 	flight *translationFlight,
-) (agentsvc.TurnItemOverlay, string, error) {
+) (agentsvc.TurnItemOverlay, string, string, error) {
 	nc := tp.server.RedactedNodeConfig().Translation
 	cl, base, _ := tp.localClient("", "", "")
 	resolvedModel, err := cl.ResolveModel(ctx)
 	if err != nil {
-		return agentsvc.TurnItemOverlay{}, "", err
+		return agentsvc.TurnItemOverlay{}, "", "", err
 	}
 	tp.cacheResolvedModel(base, nc.Model, resolvedModel)
 	provKey := translate.ProviderKey(base, resolvedModel, mp.LearningEnabled)
@@ -729,7 +702,8 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 	if !force && tp.server.overlays != nil {
 		if cached, ok := tp.server.overlays.LookupByContentHash(TranslationPluginID, contentHash); ok && cached.Status == "ready" {
 			cached.UpdatedAtMs = time.Now().UnixMilli()
-			return cached, contentHash, nil
+			tp.storeAnalyzeChinese(srcText, mp.LearningEnabled, cached.Translated, cached.ReadingText, cached.Phrases, cached.ProviderKey, resolvedModel)
+			return cached, contentHash, resolvedModel, nil
 		}
 	}
 
@@ -753,7 +727,7 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 		})
 	})
 	if err != nil {
-		return agentsvc.TurnItemOverlay{}, "", err
+		return agentsvc.TurnItemOverlay{}, "", "", err
 	}
 
 	phrases := make([]agentsvc.TranslationPhrase, 0, len(res.Phrases))
@@ -775,7 +749,7 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 		Phrases:     phrases,
 		ProviderKey: provKey,
 		UpdatedAtMs: time.Now().UnixMilli(),
-	}, contentHash, nil
+	}, contentHash, resolvedModel, nil
 }
 
 func (tp *translatePlugin) broadcastOverlayOnly(sessionID, itemID string, ov agentsvc.TurnItemOverlay) {

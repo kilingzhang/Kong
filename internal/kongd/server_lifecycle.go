@@ -288,7 +288,7 @@ func (s *Server) Run(ctx context.Context) error {
 		s.cfg.Endpoint, os.Getpid(), s.instanceID)
 	s.signalReady()
 
-	ryugiUpdateDone, stopPeerHub := s.startBackgroundServices(ctx, sigCh)
+	artideckUpdateDone, stopPeerHub := s.startBackgroundServices(ctx, sigCh)
 	defer stopPeerHub()
 
 	reapInterval := 10 * time.Second
@@ -316,8 +316,8 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	s.triggerShutdown()
-	s.lifecycle.ryugiUpdateCancel()
-	<-ryugiUpdateDone
+	s.lifecycle.artideckUpdateCancel()
+	<-artideckUpdateDone
 	s.closeAllConnections()
 	s.stopTailscaleAutoMesh()
 	s.stopMeshRegistrar()
@@ -426,8 +426,8 @@ func (s *Server) withBearerUpgrade(next http.Handler) http.Handler {
 
 func (s *Server) triggerShutdown() {
 	s.lifecycle.stopOnce.Do(func() {
-		if s.lifecycle.ryugiUpdateCancel != nil {
-			s.lifecycle.ryugiUpdateCancel()
+		if s.lifecycle.artideckUpdateCancel != nil {
+			s.lifecycle.artideckUpdateCancel()
 		}
 		if s.transports.liveActivity != nil {
 			s.transports.liveActivity.Close()

@@ -184,8 +184,9 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	}
 
 	// 5. All-engine slash commands (/goal, /orchestrator / /orc, /swarm) & Orchestrator user interjection.
+	sc := schedulingSlashCtx{Svc: svc, GoalMod: goalMod, OrcMod: orcMod, SwarmMod: swarmMod}
 	svc.RegisterSlashCommandHandler(func(ctx context.Context, sessionID, prompt string, hasNonText bool) (agentsvc.SlashCommandResult, error) {
-		return handleSchedulingSlashCommand(ctx, svc, goalMod, orcMod, swarmMod, sessionID, prompt, hasNonText)
+		return handleSchedulingSlashCommand(ctx, sc, sessionID, prompt, hasNonText)
 	})
 	svc.RegisterUserInterjectionHandler(orcMod.NotifyUserInterjection)
 
@@ -409,16 +410,21 @@ func (a swarmAuthAdapter) memberInfoFromRecord(swarmID string, rec swarm.MemberR
 	}
 }
 
+type schedulingSlashCtx struct {
+	Svc      *agentsvc.Service
+	GoalMod  *goal.Module
+	OrcMod   *orchestrator.Module
+	SwarmMod *swarm.Module
+}
+
 func handleSchedulingSlashCommand(
 	ctx context.Context,
-	svc *agentsvc.Service,
-	goalMod *goal.Module,
-	orcMod *orchestrator.Module,
-	swarmMod *swarm.Module,
+	sc schedulingSlashCtx,
 	sessionID string,
 	prompt string,
 	hasNonText bool,
 ) (agentsvc.SlashCommandResult, error) {
+	svc, goalMod, orcMod, swarmMod := sc.Svc, sc.GoalMod, sc.OrcMod, sc.SwarmMod
 	// 1. All-engine /goal command routing.
 	if gCmd, err := goal.ParseCommand(prompt, hasNonText); err != nil {
 		return agentsvc.SlashCommandResult{Handled: true}, err

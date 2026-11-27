@@ -59,6 +59,7 @@ func requestOwnsClient(r *http.Request, c *clientState) bool {
 type pairedCredential struct {
 	ID         string    `json:"id"`
 	Label      string    `json:"label"`
+	Kind       string    `json:"kind,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	LastSeenAt time.Time `json:"last_seen_at,omitempty"`
 	// PendingFirstUse is true for newly auto-minted iCloud peer credentials
@@ -79,6 +80,10 @@ type pairedCredential struct {
 	// AuthzVersion increments on every permission change and invalidates
 	// outstanding host-stream tickets.
 	AuthzVersion int `json:"authz_version,omitempty"`
+}
+
+func (c pairedCredential) isSharedICloud() bool {
+	return strings.EqualFold(strings.TrimSpace(c.Kind), "icloud") && strings.TrimSpace(c.ICloudPeerID) == ""
 }
 
 type pairingService struct {
@@ -109,26 +114,53 @@ func newPairingService(dir string) *pairingService {
 		p.loadErr = lErr
 		return p
 	}
+	hasSharedICloud := false
 	for _, r := range rows {
+		if strings.EqualFold(strings.TrimSpace(r.Kind), "icloud") &&
+			strings.TrimSpace(r.DeviceID) == "" &&
+			strings.TrimSpace(r.TokenPlaintext) != "" {
+			hasSharedICloud = true
+			break
+		}
+	}
+	needsPersist := false
+	for _, r := range rows {
+		kind := "paired"
+		if strings.EqualFold(strings.TrimSpace(r.Kind), "icloud") {
+			kind = "icloud"
+		}
+		if hasSharedICloud && kind == "icloud" && strings.TrimSpace(r.DeviceID) != "" {
+			needsPersist = true
+			continue
+		}
 		var lastSeen time.Time
 		if r.LastSeenAtMs > 0 {
 			lastSeen = time.UnixMilli(r.LastSeenAtMs)
 		}
+		label := r.Label
+		if kind == "icloud" && strings.TrimSpace(r.DeviceID) == "" && label != "iCloud Mesh" {
+			label = "iCloud Mesh"
+			needsPersist = true
+		}
 		cred := pairedCredential{
 			ID:                 r.ID,
-			Label:              r.Label,
+			Label:              label,
+			Kind:               kind,
 			CreatedAt:          time.UnixMilli(r.CreatedAtMs),
 			LastSeenAt:         lastSeen,
 			HostScreenView:     r.ScreenView,
 			HostDesktopControl: r.DesktopControl,
 			AuthzVersion:       max(1, r.AuthzVersion),
 		}
-		if r.Kind == "icloud" {
+		if kind == "icloud" {
 			cred.ICloudPeerID = r.DeviceID
 		} else {
 			cred.DesktopDeviceID = r.DeviceID
 		}
 		p.credentials[r.TokenSHA256] = cred
+	}
+	if needsPersist {
+		_ = p.persistCredentialsLocked(nil)
 	}
 	return p
 }
@@ -154,7 +186,7 @@ func (p *pairingService) persistCredentialsLocked(icloudPlaintext map[string]str
 		kind := "paired"
 		deviceID := c.DesktopDeviceID
 		plain := ""
-		if c.ICloudPeerID != "" || existingPlain[c.ID] != "" {
+		if strings.EqualFold(strings.TrimSpace(c.Kind), "icloud") || c.ICloudPeerID != "" || existingPlain[c.ID] != "" {
 			kind = "icloud"
 			deviceID = c.ICloudPeerID
 			plain = existingPlain[c.ID]
@@ -289,10 +321,14 @@ func (p *pairingService) exchange(secret, label string) (string, error) {
 	return tok, err
 }
 
+func isInternalPeerLabel(label string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(label)), "kongd-peer:")
+}
+
 func isGenericPairedClientLabel(label string) bool {
 	switch strings.ToLower(strings.TrimSpace(label)) {
 	case "", "kong", "kong.app", "kong desktop", "kong mobile", "icloud mesh",
-		"kong-cli", "kong-update", "kong-stop", "kongd-remote-driver":
+		"kong-cli", "kong-update", "kong-stop", "kong-activation", "kongd-remote-driver":
 		return true
 	default:
 		return false
@@ -316,11 +352,11 @@ func truncatePairedLabel(raw string) string {
 }
 
 func observedPairedDeviceLabel(info *ClientSelfInfo) string {
-	if info == nil {
+	if info == nil || strings.EqualFold(strings.TrimSpace(info.Kind), "mesh_peer") {
 		return ""
 	}
 	lbl := truncatePairedLabel(info.Label)
-	if isGenericPairedClientLabel(lbl) {
+	if isGenericPairedClientLabel(lbl) || isInternalPeerLabel(lbl) {
 		return ""
 	}
 	return lbl
@@ -335,9 +371,14 @@ func (p *pairingService) issueCredentialLocked(label, purpose, desktopDeviceID, 
 	if len(p.credentials) >= 128 {
 		return "", PairedClientSummary{}, errors.New("Too many paired clients.")
 	}
+	kind := "paired"
+	if strings.TrimSpace(icloudPeerID) != "" || defaultRemoteView {
+		kind = "icloud"
+	}
 	cred := pairedCredential{
 		ID:                 randomHex(16),
 		Label:              strings.TrimSpace(label),
+		Kind:               kind,
 		CreatedAt:          time.Now(),
 		Purpose:            purpose,
 		HostScreenView:     defaultRemoteView,
@@ -366,7 +407,9 @@ func summaryFromCredential(c pairedCredential) PairedClientSummary {
 	return PairedClientSummary{
 		ID:                 c.ID,
 		Label:              c.Label,
+		Kind:               c.Kind,
 		CreatedAt:          c.CreatedAt,
+		LastSeenAt:         c.LastSeenAt,
 		Purpose:            c.Purpose,
 		DesktopDeviceID:    c.DesktopDeviceID,
 		ICloudPeerID:       c.ICloudPeerID,
@@ -383,6 +426,17 @@ func (p *pairingService) mint(label string) (string, PairedClientSummary, error)
 		return "", PairedClientSummary{}, p.loadErr
 	}
 	return p.issueCredentialLocked(label, "", "", "", false)
+}
+
+func (p *pairingService) pruneLegacyICloudPeersLocked() bool {
+	pruned := false
+	for h, c := range p.credentials {
+		if strings.EqualFold(strings.TrimSpace(c.Kind), "icloud") && strings.TrimSpace(c.ICloudPeerID) != "" {
+			delete(p.credentials, h)
+			pruned = true
+		}
+	}
+	return pruned
 }
 
 // ensureSharedICloudToken returns or mints the shared kind='icloud' credential for same-account CloudKit peers,
@@ -406,6 +460,15 @@ func (p *pairingService) ensureSharedICloudToken(label, existingID string) (stri
 			for _, r := range rows {
 				if r.ID == existingID && r.Kind == "icloud" && r.TokenPlaintext != "" {
 					if c, ok := p.credentials[r.TokenSHA256]; ok && c.ID == existingID {
+						dirty := p.pruneLegacyICloudPeersLocked()
+						if c.Label != "iCloud Mesh" {
+							c.Label = "iCloud Mesh"
+							dirty = true
+						}
+						if dirty {
+							p.credentials[r.TokenSHA256] = c
+							_ = p.persistCredentialsLocked(nil)
+						}
 						return r.TokenPlaintext, summaryFromCredential(c), false, nil
 					}
 				}
@@ -413,6 +476,9 @@ func (p *pairingService) ensureSharedICloudToken(label, existingID string) (stri
 		}
 	}
 	token, summary, err := p.issueCredentialLocked(label, PairingPurposeGeneral, "", "", true)
+	if err == nil && p.pruneLegacyICloudPeersLocked() {
+		_ = p.persistCredentialsLocked(map[string]string{summary.ID: token})
+	}
 	return token, summary, true, err
 }
 
@@ -456,7 +522,7 @@ func (p *pairingService) ensureICloudMesh(label, existingID string) (string, Pai
 func (p *pairingService) updateLabelIfGeneric(id, label string) (PairedClientSummary, bool, error) {
 	id = strings.TrimSpace(id)
 	label = truncatePairedLabel(label)
-	if id == "" || isGenericPairedClientLabel(label) {
+	if id == "" || isGenericPairedClientLabel(label) || isInternalPeerLabel(label) {
 		return PairedClientSummary{}, false, nil
 	}
 	p.mu.Lock()
@@ -468,7 +534,10 @@ func (p *pairingService) updateLabelIfGeneric(id, label string) (PairedClientSum
 		if c.ID != id {
 			continue
 		}
-		if !isGenericPairedClientLabel(c.Label) && c.ICloudPeerID == "" {
+		if c.isSharedICloud() {
+			return summaryFromCredential(c), false, nil
+		}
+		if !isGenericPairedClientLabel(c.Label) && !isInternalPeerLabel(c.Label) && c.ICloudPeerID == "" {
 			return summaryFromCredential(c), false, nil
 		}
 		if c.Label == label {
@@ -484,6 +553,33 @@ func (p *pairingService) updateLabelIfGeneric(id, label string) (PairedClientSum
 		return summaryFromCredential(c), true, nil
 	}
 	return PairedClientSummary{}, false, nil
+}
+
+func (p *pairingService) revokeAllICloud() ([]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.loadErr != nil {
+		return nil, p.loadErr
+	}
+	removed := make(map[string]pairedCredential)
+	var ids []string
+	for h, c := range p.credentials {
+		if strings.EqualFold(strings.TrimSpace(c.Kind), "icloud") || strings.TrimSpace(c.ICloudPeerID) != "" {
+			removed[h] = c
+			ids = append(ids, c.ID)
+			delete(p.credentials, h)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if err := p.persistCredentialsLocked(nil); err != nil {
+		for h, c := range removed {
+			p.credentials[h] = c
+		}
+		return nil, err
+	}
+	return ids, nil
 }
 
 func (p *pairingService) exchangeSummary(secret, label, purpose string) (string, PairedClientSummary, error) {
@@ -580,6 +676,10 @@ func (p *pairingService) list() ([]PairedClientSummary, error) {
 		out = append(out, summaryFromCredential(c))
 	}
 	sort.Slice(out, func(i, j int) bool {
+		si, sj := out[i].IsSharedICloud(), out[j].IsSharedICloud()
+		if si != sj {
+			return si
+		}
 		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
 			return out[i].CreatedAt.After(out[j].CreatedAt)
 		}

@@ -2,7 +2,7 @@ package kongd
 
 import "testing"
 
-func TestParseRyugiArtifactURL(t *testing.T) {
+func TestParseArtideckArtifactURL(t *testing.T) {
 	for _, tc := range []struct{ raw, kind, slug string }{
 		{"http://localhost:27320/document/mobile-proposal?key=private", "document", "mobile-proposal"},
 		{"http://127.0.0.1:27319/artboard/canvas_1/", "artboard", "canvas_1"},
@@ -15,9 +15,9 @@ func TestParseRyugiArtifactURL(t *testing.T) {
 		{"http://example.com:27320/document/mobile-proposal", "", ""},
 		{"http://user@localhost:27320/document/mobile-proposal", "", ""},
 	} {
-		kind, slug, ok := ParseRyugiArtifactURL(tc.raw)
+		kind, slug, ok := ParseArtideckArtifactURL(tc.raw)
 		if kind != tc.kind || slug != tc.slug || ok != (tc.kind != "") {
-			t.Errorf("ParseRyugiArtifactURL(%q) = %q, %q, %t", tc.raw, kind, slug, ok)
+			t.Errorf("ParseArtideckArtifactURL(%q) = %q, %q, %t", tc.raw, kind, slug, ok)
 		}
 	}
 }

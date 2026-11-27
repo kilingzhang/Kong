@@ -154,16 +154,23 @@ func (s *Server) broadcastAgentIndexLocked(wireSnap agentsvc.IndexSnapshot) {
 			s.agentSubState.deltaRing.advanceNoOp(wireSnap.Revision)
 			return
 		}
-		if s.agentSubState.lastWireMaxRev > delta.BaseRevision {
-			delta.BaseMaxRevision = s.agentSubState.lastWireMaxRev
+		if wireSnap.Revision <= s.agentSubState.lastWireMaxRev {
+			s.agentSubState.deltaRing.reset(0)
+			hasDelta = false
+		} else {
+			if s.agentSubState.lastWireMaxRev > delta.BaseRevision {
+				delta.BaseMaxRevision = s.agentSubState.lastWireMaxRev
+			}
+			hasDelta = true
+			s.agentSubState.deltaRing.record(delta)
 		}
-		hasDelta = true
-		s.agentSubState.deltaRing.record(delta)
 	} else {
 		s.agentSubState.deltaRing.reset(wireSnap.Revision)
 	}
 	s.agentSubState.lastWireIndex = wireSnap
-	s.agentSubState.lastWireMaxRev = wireSnap.Revision
+	if wireSnap.Revision >= s.agentSubState.lastWireMaxRev {
+		s.agentSubState.lastWireMaxRev = wireSnap.Revision
+	}
 	s.agentSubState.hasLastWireIndex = true
 
 	var rawDelta json.RawMessage

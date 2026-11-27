@@ -279,7 +279,15 @@ func (v *remoteHostViewer) writeLoop(cfg RemoteHostStreamConfigMessage) {
 			}
 			return true
 		}
-		chunks, err := SplitRemoteHostFrame(v.sessionID, frameID, frame.Codec, frame.Keyframe, frame.Width, frame.Height, frame.PTSMicros, frame.Data)
+		chunks, err := SplitRemoteHostFrame(RemoteHostFrameSpec{
+			SessionID: v.sessionID,
+			FrameID:   frameID,
+			Codec:     frame.Codec,
+			Keyframe:  frame.Keyframe,
+			Width:     frame.Width,
+			Height:    frame.Height,
+			PTSMicros: frame.PTSMicros,
+		}, frame.Data)
 		if err != nil {
 			v.SendError(RemoteHostAPIError(ErrCodeTargetNotFound, "The frame could not be encoded for this connection."))
 			return false
@@ -326,7 +334,15 @@ func (v *remoteHostViewer) writeLoop(cfg RemoteHostStreamConfigMessage) {
 			v.frameID++
 			frameID := v.frameID
 			v.mu.Unlock()
-			chunks, err := SplitRemoteHostFrame(v.sessionID, frameID, aFrame.Codec, true, aFrame.Width, aFrame.Height, aFrame.PTSMicros, aFrame.Data)
+			chunks, err := SplitRemoteHostFrame(RemoteHostFrameSpec{
+				SessionID: v.sessionID,
+				FrameID:   frameID,
+				Codec:     aFrame.Codec,
+				Keyframe:  true,
+				Width:     aFrame.Width,
+				Height:    aFrame.Height,
+				PTSMicros: aFrame.PTSMicros,
+			}, aFrame.Data)
 			if err != nil {
 				continue
 			}

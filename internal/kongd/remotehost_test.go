@@ -603,7 +603,9 @@ func TestRemoteHostWireRoundTripAndReassembly(t *testing.T) {
 	for i := range payload {
 		payload[i] = byte(i)
 	}
-	chunks, err := SplitRemoteHostFrame("rhs_1", 7, RemoteHostCodecH264, true, 1280, 720, 123, payload)
+	chunks, err := SplitRemoteHostFrame(RemoteHostFrameSpec{
+		SessionID: "rhs_1", FrameID: 7, Codec: RemoteHostCodecH264, Keyframe: true, Width: 1280, Height: 720, PTSMicros: 123,
+	}, payload)
 	if err != nil {
 		t.Fatal(err)
 	}

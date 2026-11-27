@@ -61,7 +61,10 @@ func (r *indexDeltaRing) catchUp(knownRev, currentRev uint64, omitArchived bool)
 		return nil, false, false
 	}
 	if knownRev == currentRev {
-		return nil, true, true
+		if r != nil && r.latestRev == currentRev {
+			return nil, true, true
+		}
+		return nil, false, false
 	}
 	if r == nil || knownRev > currentRev || len(r.entries) == 0 {
 		return nil, false, false

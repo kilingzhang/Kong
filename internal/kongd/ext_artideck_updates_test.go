@@ -18,7 +18,7 @@ import (
 	"kong/internal/agentsvc"
 )
 
-func TestRyugiUpdatePairSelection(t *testing.T) {
+func TestArtideckUpdatePairSelection(t *testing.T) {
 	t.Parallel()
 	rec := ExtensionRecord{
 		UpstreamVersion: "1.102.9",
@@ -39,38 +39,38 @@ func TestRyugiUpdatePairSelection(t *testing.T) {
 		{name: "both upgrade", bundle: "1.103.0", runtime: "1.26.0", want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := shouldUpdateRyugi(rec, tc.bundle, tc.runtime)
+			got, err := shouldUpdateArtideck(rec, tc.bundle, tc.runtime)
 			if err != nil || got != tc.want {
-				t.Fatalf("shouldUpdateRyugi = %t, %v, want %t", got, err, tc.want)
+				t.Fatalf("shouldUpdateArtideck = %t, %v, want %t", got, err, tc.want)
 			}
 		})
 	}
 	rec.RuntimeVersion = ""
-	if update, err := shouldUpdateRyugi(rec, "1.102.9", "1.25.0"); err != nil || !update {
-		t.Fatalf("unpinned Ryugi runtime update = %t, %v", update, err)
+	if update, err := shouldUpdateArtideck(rec, "1.102.9", "1.25.0"); err != nil || !update {
+		t.Fatalf("unpinned Artideck runtime update = %t, %v", update, err)
 	}
 }
 
-func TestRyugiUpdateSkipsIneligibleInstallations(t *testing.T) {
+func TestArtideckUpdateSkipsIneligibleInstallations(t *testing.T) {
 	var requests atomic.Int32
 	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		http.Error(w, "unexpected request", http.StatusBadRequest)
 	}))
 	t.Cleanup(metadata.Close)
-	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", metadata.URL)
+	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", metadata.URL)
 	for _, rec := range []ExtensionRecord{
 		{},
-		{ID: "ryugi", State: ExtStateActive, Source: "official_catalog"},
-		{ID: "ryugi", State: ExtStateFailed, Enabled: true, Source: "official_catalog"},
-		{ID: "ryugi", State: ExtStateActive, Enabled: true, Source: "local_dev"},
-		{ID: "ryugi", State: ExtStateActive, Enabled: true, Source: "release_url"},
+		{ID: "artideck", State: ExtStateActive, Source: "official_catalog"},
+		{ID: "artideck", State: ExtStateFailed, Enabled: true, Source: "official_catalog"},
+		{ID: "artideck", State: ExtStateActive, Enabled: true, Source: "local_dev"},
+		{ID: "artideck", State: ExtStateActive, Enabled: true, Source: "release_url"},
 	} {
 		m := &ExtensionManager{
-			index:      ExtensionsIndex{Items: map[string]ExtensionRecord{"ryugi": rec}},
+			index:      ExtensionsIndex{Items: map[string]ExtensionRecord{"artideck": rec}},
 			httpClient: metadata.Client(),
 		}
-		if m.checkRyugiUpdate(context.Background(), nil, false) {
+		if m.checkArtideckUpdate(context.Background(), nil, false) {
 			t.Fatalf("ineligible record scheduled idle retry: %+v", rec)
 		}
 	}
@@ -79,11 +79,11 @@ func TestRyugiUpdateSkipsIneligibleInstallations(t *testing.T) {
 	}
 }
 
-func startMockRyugiUpdateRegistry(t *testing.T, initialVersion, nextVersion string) (*atomic.Bool, *atomic.Int32) {
+func startMockArtideckUpdateRegistry(t *testing.T, initialVersion, nextVersion string) (*atomic.Bool, *atomic.Int32) {
 	t.Helper()
-	source := buildMockUpstreamRyugiTarball(t, "1.105.3")
-	initial := buildRyugiRuntimeFixture(t, initialVersion)
-	next := buildRyugiRuntimeFixture(t, nextVersion)
+	source := buildMockUpstreamArtideckTarball(t, "1.105.3")
+	initial := buildArtideckRuntimeFixture(t, initialVersion)
+	next := buildArtideckRuntimeFixture(t, nextVersion)
 	var nextRelease atomic.Bool
 	var sourceDownloads atomic.Int32
 	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -94,13 +94,13 @@ func startMockRyugiUpdateRegistry(t *testing.T, initialVersion, nextVersion stri
 		case "/source":
 			sourceDownloads.Add(1)
 			_, _ = w.Write(source)
-		case "/ryugi-artifacts/latest":
+		case "/artideck/latest":
 			version, data := initialVersion, initial
 			if nextRelease.Load() {
 				version, data = nextVersion, next
 			}
-			fmt.Fprintf(w, `{"name":"ryugi-artifacts","version":%q,"dist":{"tarball":%q,"integrity":%q}}`,
-				version, base+"/runtime/"+version, ryugiFixtureIntegrity(data))
+			fmt.Fprintf(w, `{"name":"artideck","version":%q,"dist":{"tarball":%q,"integrity":%q}}`,
+				version, base+"/runtime/"+version, artideckFixtureIntegrity(data))
 		case "/runtime/" + initialVersion:
 			_, _ = w.Write(initial)
 		case "/runtime/" + nextVersion:
@@ -110,43 +110,43 @@ func startMockRyugiUpdateRegistry(t *testing.T, initialVersion, nextVersion stri
 		}
 	}))
 	t.Cleanup(registry.Close)
-	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", registry.URL)
-	t.Setenv("KONG_RYUGI_NPM_REGISTRY_URL", registry.URL)
-	t.Setenv("KONG_RYUGI_BUNDLE_URL", "")
+	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", registry.URL)
+	t.Setenv("KONG_ARTIDECK_NPM_REGISTRY_URL", registry.URL)
+	t.Setenv("KONG_ARTIDECK_BUNDLE_URL", "")
 	return &nextRelease, &sourceDownloads
 }
 
-func TestRyugiUpdateDefersForLiveView(t *testing.T) {
+func TestArtideckUpdateDefersForLiveView(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("requires Node.js")
 	}
 	const initialVersion = "1.105.2"
 	const nextVersion = "1.105.4"
-	nextRelease, sourceDownloads := startMockRyugiUpdateRegistry(t, initialVersion, nextVersion)
+	nextRelease, sourceDownloads := startMockArtideckUpdateRegistry(t, initialVersion, nextVersion)
 	m, err := NewExtensionManager(ExtensionManagerOptions{Config: Config{StateDir: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := m.Install(ctx, PluginInstallInput{ID: "ryugi", AutoGrant: true}); err != nil {
+	if _, err := m.Install(ctx, PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
 		t.Fatal(err)
 	}
-	ticket, err := m.IssueViewTicket(PluginIssueViewTicketInput{PluginID: "ryugi"}, Principal{})
+	ticket, err := m.IssueViewTicket(PluginIssueViewTicketInput{PluginID: "artideck"}, Principal{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	nextRelease.Store(true)
-	if !m.checkRyugiUpdate(ctx, nil, false) {
+	if !m.checkArtideckUpdate(ctx, nil, false) {
 		t.Fatal("live preview should schedule an idle retry")
 	}
 	assertUpdateStatus := func(state, runtime string) {
 		t.Helper()
-		status, err := m.Status(ctx, "ryugi")
+		status, err := m.Status(ctx, "artideck")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if status.UpdateState != state || status.RuntimeVersion != runtime {
-			t.Fatalf("Ryugi state %q, runtime %q, detail %q, want %q and %q", status.UpdateState, status.RuntimeVersion, status.UpdateError, state, runtime)
+			t.Fatalf("Artideck state %q, runtime %q, detail %q, want %q and %q", status.UpdateState, status.RuntimeVersion, status.UpdateError, state, runtime)
 		}
 	}
 	assertUpdateStatus("waiting_for_idle", initialVersion)
@@ -158,13 +158,13 @@ func TestRyugiUpdateDefersForLiveView(t *testing.T) {
 	entry.expiresAt = time.Now().Add(-time.Minute)
 	m.tickets[ticket.Ticket] = entry
 	m.ticketMu.Unlock()
-	if m.checkRyugiUpdate(ctx, nil, false) {
+	if m.checkArtideckUpdate(ctx, nil, false) {
 		t.Fatal("expired preview should permit activation")
 	}
 	assertUpdateStatus("updated", nextVersion)
 }
 
-func startRyugiUpdateTestServer(t *testing.T) (*Server, *Client, string, chan struct{}) {
+func startArtideckUpdateTestServer(t *testing.T) (*Server, *Client, string, chan struct{}) {
 	t.Helper()
 	t.Setenv("CLAUDE_USAGE_LIMITS_DISABLE", "1")
 	scrubLiveKongEnv(t)
@@ -202,21 +202,21 @@ func startRyugiUpdateTestServer(t *testing.T) (*Server, *Client, string, chan st
 	return srv, cli, stateDir, releaseTurn
 }
 
-func TestRyugiManualUpdateAppliesWithActiveTurnAndPreviewWS(t *testing.T) {
+func TestArtideckManualUpdateAppliesWithActiveTurnAndPreviewWS(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("requires Node.js")
 	}
 	const initialVersion = "1.105.2"
 	const nextVersion = "1.105.4"
-	nextRelease, _ := startMockRyugiUpdateRegistry(t, initialVersion, nextVersion)
-	srv, cli, _, releaseTurn := startRyugiUpdateTestServer(t)
+	nextRelease, _ := startMockArtideckUpdateRegistry(t, initialVersion, nextVersion)
+	srv, cli, _, releaseTurn := startArtideckUpdateTestServer(t)
 
 	ctx := t.Context()
-	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "ryugi", AutoGrant: true}); err != nil {
+	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
 		t.Fatal(err)
 	}
 	projDir := t.TempDir()
-	proj, _, err := srv.agent.AddProject("Ryugi manual update", projDir)
+	proj, _, err := srv.agent.AddProject("Artideck manual update", projDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestRyugiManualUpdateAppliesWithActiveTurnAndPreviewWS(t *testing.T) {
 		return srv.agent.ActiveTurnCount() == 1
 	})
 
-	// Open a live Ryugi preview ticket and WebSocket while the unrelated turn is active.
+	// Open a live Artideck preview ticket and WebSocket while the unrelated turn is active.
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/status":
@@ -264,7 +264,7 @@ func TestRyugiManualUpdateAppliesWithActiveTurnAndPreviewWS(t *testing.T) {
 	}
 	var ticket PluginIssueViewTicketOutput
 	if _, err := cli.Call(ctx, "plugin.view_ticket", PluginIssueViewTicketInput{
-		PluginID: "ryugi", ProjectRoot: projDir, SessionID: sess.ID, RouteKind: "hub",
+		PluginID: "artideck", ProjectRoot: projDir, SessionID: sess.ID, RouteKind: "hub",
 	}, &ticket); err != nil {
 		t.Fatal(err)
 	}
@@ -282,40 +282,40 @@ func TestRyugiManualUpdateAppliesWithActiveTurnAndPreviewWS(t *testing.T) {
 	t.Cleanup(func() { _ = ws.ForceClose() })
 
 	nextRelease.Store(true)
-	if !srv.extMgr.checkRyugiUpdate(ctx, srv.agent, false) {
+	if !srv.extMgr.checkArtideckUpdate(ctx, srv.agent, false) {
 		t.Fatal("automatic background update should defer while turn and live preview are active")
 	}
-	st, err := srv.extMgr.Status(ctx, "ryugi")
+	st, err := srv.extMgr.Status(ctx, "artideck")
 	if err != nil || st.UpdateState != "waiting_for_idle" {
 		t.Fatalf("expected waiting_for_idle before manual check, got %+v (%v)", st, err)
 	}
 
 	// Explicit manual check_update must apply without stalling on unrelated active turns or open preview WS.
 	var checkOut ExtensionStatusInfo
-	if _, err := cli.Call(ctx, "plugin.check_update", json.RawMessage(`{"id":"ryugi"}`), &checkOut); err != nil {
+	if _, err := cli.Call(ctx, "plugin.check_update", json.RawMessage(`{"id":"artideck"}`), &checkOut); err != nil {
 		t.Fatalf("plugin.check_update: %v", err)
 	}
-	waitForCondition(t, 10*time.Second, "manual Ryugi update to finish while turn and WS remain open", func() bool {
-		cur, sErr := srv.extMgr.Status(ctx, "ryugi")
+	waitForCondition(t, 10*time.Second, "manual Artideck update to finish while turn and WS remain open", func() bool {
+		cur, sErr := srv.extMgr.Status(ctx, "artideck")
 		return sErr == nil && cur.UpdateState == "updated" && cur.RuntimeVersion == nextVersion
 	})
 	close(releaseTurn)
 }
 
-func TestRyugiWaitingForIdleWakesOnTurnCompletion(t *testing.T) {
+func TestArtideckWaitingForIdleWakesOnTurnCompletion(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("requires Node.js")
 	}
 	const initialVersion = "1.105.2"
 	const nextVersion = "1.105.4"
-	nextRelease, _ := startMockRyugiUpdateRegistry(t, initialVersion, nextVersion)
-	srv, _, _, releaseTurn := startRyugiUpdateTestServer(t)
+	nextRelease, _ := startMockArtideckUpdateRegistry(t, initialVersion, nextVersion)
+	srv, _, _, releaseTurn := startArtideckUpdateTestServer(t)
 
 	ctx := t.Context()
-	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "ryugi", AutoGrant: true}); err != nil {
+	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
 		t.Fatal(err)
 	}
-	proj, _, err := srv.agent.AddProject("Ryugi idle wake", t.TempDir())
+	proj, _, err := srv.agent.AddProject("Artideck idle wake", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,53 +335,53 @@ func TestRyugiWaitingForIdleWakesOnTurnCompletion(t *testing.T) {
 	})
 
 	nextRelease.Store(true)
-	if !srv.extMgr.checkRyugiUpdate(ctx, srv.agent, false) {
+	if !srv.extMgr.checkArtideckUpdate(ctx, srv.agent, false) {
 		t.Fatal("background check should enter waiting_for_idle while turn is running")
 	}
 
-	// Completing the active turn must wake runRyugiUpdates immediately instead of sleeping 15 minutes.
+	// Completing the active turn must wake runArtideckUpdates immediately instead of sleeping 15 minutes.
 	close(releaseTurn)
-	waitForCondition(t, 10*time.Second, "automatic Ryugi update to wake and apply on turn completion", func() bool {
-		cur, sErr := srv.extMgr.Status(ctx, "ryugi")
+	waitForCondition(t, 10*time.Second, "automatic Artideck update to wake and apply on turn completion", func() bool {
+		cur, sErr := srv.extMgr.Status(ctx, "artideck")
 		return sErr == nil && cur.UpdateState == "updated" && cur.RuntimeVersion == nextVersion
 	})
 }
 
-func TestRyugiTicketExpiryWakesPromptly(t *testing.T) {
+func TestArtideckTicketExpiryWakesPromptly(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("requires Node.js")
 	}
 	const initialVersion = "1.105.2"
 	const nextVersion = "1.105.4"
-	nextRelease, _ := startMockRyugiUpdateRegistry(t, initialVersion, nextVersion)
-	srv, _, _, _ := startRyugiUpdateTestServer(t)
+	nextRelease, _ := startMockArtideckUpdateRegistry(t, initialVersion, nextVersion)
+	srv, _, _, _ := startArtideckUpdateTestServer(t)
 
 	ctx := t.Context()
-	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "ryugi", AutoGrant: true}); err != nil {
+	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
 		t.Fatal(err)
 	}
 
-	// Bound the retry timer by the earliest Ryugi ticket expiration instead of sleeping 15 minutes.
+	// Bound the retry timer by the earliest Artideck ticket expiration instead of sleeping 15 minutes.
 	srv.extMgr.ticketMu.Lock()
 	srv.extMgr.tickets["short-lived-ticket"] = extViewTicketEntry{
-		pluginID:  "ryugi",
+		pluginID:  "artideck",
 		expiresAt: time.Now().Add(600 * time.Millisecond),
 	}
 	srv.extMgr.ticketMu.Unlock()
 
-	if delay := srv.extMgr.nextRyugiRetryDelay(srv.agent, ryugiUpdateRetryDelay); delay <= 0 || delay > 2*time.Second {
+	if delay := srv.extMgr.nextArtideckRetryDelay(srv.agent, artideckUpdateRetryDelay); delay <= 0 || delay > 2*time.Second {
 		t.Fatalf("expected ticket-bounded retry delay <= 2s, got %s", delay)
 	}
 
 	nextRelease.Store(true)
-	srv.signalRyugiIdle()
-	waitForCondition(t, 10*time.Second, "automatic Ryugi update to wake after short ticket expires", func() bool {
-		cur, sErr := srv.extMgr.Status(ctx, "ryugi")
+	srv.signalArtideckIdle()
+	waitForCondition(t, 10*time.Second, "automatic Artideck update to wake after short ticket expires", func() bool {
+		cur, sErr := srv.extMgr.Status(ctx, "artideck")
 		return sErr == nil && cur.UpdateState == "updated" && cur.RuntimeVersion == nextVersion
 	})
 }
 
-func TestRyugiForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing.T) {
+func TestArtideckForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("requires Node.js")
 	}
@@ -390,15 +390,15 @@ func TestRyugiForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing.T)
 	}
 	const initialVersion = "1.105.2"
 	const nextVersion = "1.105.4"
-	nextRelease, _ := startMockRyugiUpdateRegistry(t, initialVersion, nextVersion)
-	srv, cli, _, releaseTurn := startRyugiUpdateTestServer(t)
+	nextRelease, _ := startMockArtideckUpdateRegistry(t, initialVersion, nextVersion)
+	srv, cli, _, releaseTurn := startArtideckUpdateTestServer(t)
 
 	ctx := t.Context()
-	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "ryugi", AutoGrant: true}); err != nil {
+	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
 		t.Fatal(err)
 	}
 	projDir := t.TempDir()
-	proj, _, err := srv.agent.AddProject("Ryugi force update", projDir)
+	proj, _, err := srv.agent.AddProject("Artideck force update", projDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +417,7 @@ func TestRyugiForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing.T)
 		return srv.agent.ActiveTurnCount() == 1
 	})
 
-	// Simulate a stuck managed Ryugi Hub process whose graceful stop command fails.
+	// Simulate a stuck managed Artideck Hub process whose graceful stop command fails.
 	stuckCmd := exec.Command("sleep", "60")
 	setExtProcessGroup(stuckCmd)
 	if err := stuckCmd.Start(); err != nil {
@@ -427,7 +427,7 @@ func TestRyugiForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing.T)
 	go func() { _ = stuckCmd.Wait() }()
 	t.Cleanup(func() { killExtProcessGroup(stuckPID) })
 
-	serverDir := filepath.Join(srv.extMgr.pluginDataDir("ryugi"), "server")
+	serverDir := filepath.Join(srv.extMgr.pluginDataDir("artideck"), "server")
 	if err := os.MkdirAll(serverDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -439,48 +439,48 @@ func TestRyugiForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing.T)
 	if err := os.WriteFile(infoFile, []byte(fmt.Sprintf(`{"url":"http://127.0.0.1:27399/?key=test","pid":%d}`, stuckPID)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	wrapperPath := filepath.Join(srv.extMgr.currentBundleDir("ryugi"), "kong", "ryugi-wrapper.sh")
+	wrapperPath := filepath.Join(srv.extMgr.currentBundleDir("artideck"), "kong", "artideck-wrapper.sh")
 	if err := os.WriteFile(wrapperPath, []byte("#!/bin/sh\nif [ \"${1:-}\" = \"stop\" ]; then exit 1; fi\nexit 0\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 
 	ticket, err := srv.extMgr.IssueViewTicket(PluginIssueViewTicketInput{
-		PluginID: "ryugi", ProjectRoot: projDir, SessionID: sess.ID, RouteKind: "hub",
+		PluginID: "artideck", ProjectRoot: projDir, SessionID: sess.ID, RouteKind: "hub",
 	}, Principal{})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	nextRelease.Store(true)
-	if !srv.extMgr.checkRyugiUpdate(ctx, srv.agent, false) {
+	if !srv.extMgr.checkArtideckUpdate(ctx, srv.agent, false) {
 		t.Fatal("automatic background update should defer while turn and preview ticket are active")
 	}
 
 	// Non-forced manual update must fail when graceful stop fails.
 	var manualOut ExtensionStatusInfo
-	if _, err := cli.Call(ctx, "plugin.check_update", PluginCheckUpdateInput{ID: "ryugi"}, &manualOut); err != nil {
+	if _, err := cli.Call(ctx, "plugin.check_update", PluginCheckUpdateInput{ID: "artideck"}, &manualOut); err != nil {
 		t.Fatalf("manual plugin.check_update: %v", err)
 	}
 	waitForCondition(t, 10*time.Second, "non-forced update to report failed stop", func() bool {
-		cur, sErr := srv.extMgr.Status(ctx, "ryugi")
+		cur, sErr := srv.extMgr.Status(ctx, "artideck")
 		return sErr == nil && cur.UpdateState == "failed" && cur.RuntimeVersion == initialVersion
 	})
 
 	// Forced restart update must kill the stuck managed Hub PID, revoke old tickets,
 	// install the new runtime, and leave the unrelated active turn running.
 	var forceOut ExtensionStatusInfo
-	if _, err := cli.Call(ctx, "plugin.check_update", PluginCheckUpdateInput{ID: "ryugi", Force: true}, &forceOut); err != nil {
+	if _, err := cli.Call(ctx, "plugin.check_update", PluginCheckUpdateInput{ID: "artideck", Force: true}, &forceOut); err != nil {
 		t.Fatalf("forced plugin.check_update: %v", err)
 	}
 	if forceOut.UpdateState != "checking" && forceOut.UpdateState != "applying" {
 		t.Fatalf("expected immediate checking/applying status from forced check_update, got %q", forceOut.UpdateState)
 	}
-	waitForCondition(t, 10*time.Second, "forced Ryugi update to finish", func() bool {
-		cur, sErr := srv.extMgr.Status(ctx, "ryugi")
+	waitForCondition(t, 10*time.Second, "forced Artideck update to finish", func() bool {
+		cur, sErr := srv.extMgr.Status(ctx, "artideck")
 		return sErr == nil && cur.UpdateState == "updated" && cur.RuntimeVersion == nextVersion
 	})
 	if isPIDAlive(stuckPID) {
-		t.Fatalf("stuck managed Ryugi Hub PID %d survived forced restart update", stuckPID)
+		t.Fatalf("stuck managed Artideck Hub PID %d survived forced restart update", stuckPID)
 	}
 	if _, err := os.Stat(pidFile); !os.IsNotExist(err) {
 		t.Fatalf("expected stale server.pid to be removed, stat err=%v", err)
@@ -488,8 +488,8 @@ func TestRyugiForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing.T)
 	if _, err := os.Stat(infoFile); !os.IsNotExist(err) {
 		t.Fatalf("expected stale server-info to be removed, stat err=%v", err)
 	}
-	if _, ok := srv.extMgr.validateViewTicket(ticket.Ticket, "ryugi"); ok {
-		t.Fatal("expected forced restart update to revoke old Ryugi view tickets")
+	if _, ok := srv.extMgr.validateViewTicket(ticket.Ticket, "artideck"); ok {
+		t.Fatal("expected forced restart update to revoke old Artideck view tickets")
 	}
 	if got := srv.agent.ActiveTurnCount(); got != 1 {
 		t.Fatalf("expected unrelated active turn to remain running, got ActiveTurnCount=%d", got)

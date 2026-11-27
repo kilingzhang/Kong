@@ -75,8 +75,8 @@ type serverLifecycleState struct {
 	emptySince          time.Time
 	listenStartedAt     time.Time
 	exitEmptyOverrides  exitEmptyTiming
-	ryugiUpdateRequests chan struct{}
-	ryugiIdleSignals    chan struct{}
-	ryugiUpdateContext  context.Context
-	ryugiUpdateCancel   context.CancelFunc
+	artideckUpdateRequests chan struct{}
+	artideckIdleSignals    chan struct{}
+	artideckUpdateContext  context.Context
+	artideckUpdateCancel   context.CancelFunc
 }

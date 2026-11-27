@@ -704,6 +704,9 @@ func (s *Server) ensureICloudMeshCredential(
 		if err := s.revokeStoredICloudTokenLocked(idRow.ICloudTokenID); err != nil {
 			return "", PairedClientSummary{}, false, err
 		}
+		if err := s.revokeAllICloudTokensLocked(); err != nil {
+			return "", PairedClientSummary{}, false, err
+		}
 		idRow.ICloudAccountScope = ""
 		idRow.ICloudTokenID = ""
 		s.resetICloudOptOuts()
@@ -767,6 +770,26 @@ func (s *Server) revokeStoredICloudTokenLocked(tokenID string) error {
 	return nil
 }
 
+func (s *Server) revokeAllICloudTokensLocked() error {
+	if s == nil || s.transports.pairing == nil {
+		return nil
+	}
+	ids, err := s.transports.pairing.revokeAllICloud()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if s.remoteHost != nil {
+			s.remoteHost.RevokePairedClient(id)
+		}
+		s.disconnectPairedClient(id)
+		s.mu.Lock()
+		s.broadcastAllLocked("pairing_changed", map[string]any{"revoked_id": id})
+		s.mu.Unlock()
+	}
+	return nil
+}
+
 func (s *Server) revokeMeshCredentialForAccount(_ context.Context, nextAccountScope string) error {
 	s.meshSync.meshSecretMu.Lock()
 	idRow, ok := s.loadNodeIdentityRow()
@@ -778,6 +801,9 @@ func (s *Server) revokeMeshCredentialForAccount(_ context.Context, nextAccountSc
 	var revokeErr error
 	if ok && strings.TrimSpace(idRow.ICloudTokenID) != "" {
 		revokeErr = s.revokeStoredICloudTokenLocked(idRow.ICloudTokenID)
+	}
+	if revokeErr == nil {
+		revokeErr = s.revokeAllICloudTokensLocked()
 	}
 	if revokeErr == nil && ok && (idRow.ICloudAccountScope != "" || idRow.ICloudTokenID != "") {
 		idRow.ICloudAccountScope = ""

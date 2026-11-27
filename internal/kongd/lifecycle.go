@@ -644,14 +644,14 @@ func (s *Server) startBackgroundServices(ctx context.Context, sigCh <-chan os.Si
 		s.transports.peerHub.Start(ctx)
 		stopPeerHub = s.transports.peerHub.Stop
 	}
-	ryugiDone := make(chan struct{})
+	artideckDone := make(chan struct{})
 	if !stopping() {
 		go func() {
-			defer close(ryugiDone)
-			s.runRyugiUpdates(s.lifecycle.ryugiUpdateContext)
+			defer close(artideckDone)
+			s.runArtideckUpdates(s.lifecycle.artideckUpdateContext)
 		}()
 	} else {
-		close(ryugiDone)
+		close(artideckDone)
 	}
-	return ryugiDone, stopPeerHub
+	return artideckDone, stopPeerHub
 }

@@ -76,6 +76,9 @@ type MeshInterfaceConfig struct {
 	AutoBalance     bool     `json:"auto_balance"`
 	GoldenSplits    bool     `json:"golden_splits,omitempty"`
 	FocusMouse      bool     `json:"focus_mouse"`
+	// FavoriteModels is deprecated on MeshProfile (model favorites are now strictly
+	// per-device in NodeConfig.Integrations.FavoriteModels). Retained only for
+	// legacy JSON decoding during one-time origin-host adoption and cleared during normalization.
 	FavoriteModels  []string `json:"favorite_models,omitempty"`
 	FastMode        bool     `json:"fast_mode,omitempty"`
 	// OnboardingCompleted is deprecated on MeshProfile (onboarding state is now
@@ -264,8 +267,9 @@ type NodeIntegrationsConfig struct {
 	CursorBinaryPath          string  `json:"cursor_binary_path,omitempty"`
 	OpenCodeBinaryPath        string  `json:"open_code_binary_path,omitempty"`
 	GrokBinaryPath            string  `json:"grok_binary_path,omitempty"`
-	PiBinaryPath              string  `json:"pi_binary_path,omitempty"`
-	KimiBinaryPath            string  `json:"kimi_binary_path,omitempty"`
+	PiBinaryPath              string   `json:"pi_binary_path,omitempty"`
+	KimiBinaryPath            string   `json:"kimi_binary_path,omitempty"`
+	FavoriteModels            []string `json:"favorite_models,omitempty"`
 }
 
 type NodeTerminalConfig struct {

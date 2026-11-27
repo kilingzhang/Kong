@@ -1,6 +1,9 @@
 package kongd
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // HostCard describes a Kong host's identity, reachable endpoints, and pinned TLS SPKI fingerprint.
 type HostCard struct {
@@ -72,11 +75,26 @@ const (
 type PairedClientSummary struct {
 	ID                 string    `json:"id"`
 	Label              string    `json:"label"`
+	Kind               string    `json:"kind,omitempty"`
 	CreatedAt          time.Time `json:"created_at"`
+	LastSeenAt         time.Time `json:"last_seen_at,omitempty"`
 	Purpose            string    `json:"purpose,omitempty"`
 	DesktopDeviceID    string    `json:"desktop_device_id,omitempty"`
 	ICloudPeerID       string    `json:"icloud_peer_id,omitempty"`
 	HostScreenView     bool      `json:"host_screen_view"`
 	HostDesktopControl bool      `json:"host_desktop_control"`
 	AuthzVersion       int       `json:"authz_version,omitempty"`
+}
+
+// IsSharedICloud reports whether this entry is the host's single shared
+// same-account iCloud Mesh credential rather than a manually paired client
+// or a legacy per-device iCloud credential.
+func (s PairedClientSummary) IsSharedICloud() bool {
+	if strings.TrimSpace(s.ICloudPeerID) != "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(s.Kind), "icloud") {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(s.Label), "iCloud Mesh")
 }

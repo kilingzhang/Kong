@@ -518,6 +518,27 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 			"index":   snap,
 		})
 
+	case "agent.session.unread":
+		var in struct {
+			SessionID string `json:"session_id"`
+			Unread    bool   `json:"unread"`
+			OmitIndex bool   `json:"omit_index,omitempty"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.SetSessionUnread(in.SessionID, in.Unread)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		if in.OmitIndex {
+			return marshalResp(map[string]any{"session": sess})
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
 	case "agent.session.pin_move":
 		var in struct {
 			SessionID string `json:"session_id"`
@@ -539,6 +560,43 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 	}
 }
 
+func overlayStoreHasNewerThanKnown(overlays *OverlayStore, sessionID string, known []agentsvc.KnownTurnFingerprint) bool {
+	if overlays == nil || len(known) == 0 {
+		return false
+	}
+	serverMax := overlays.SessionMaxOverlayUpdatedAtMs(sessionID)
+	if serverMax <= 0 {
+		return false
+	}
+	var clientMax int64
+	hasVersion := false
+	for _, kt := range known {
+		if kt.OverlayVersion == nil {
+			continue
+		}
+		hasVersion = true
+		if *kt.OverlayVersion > clientMax {
+			clientMax = *kt.OverlayVersion
+		}
+	}
+	return hasVersion && serverMax > clientMax
+}
+
+func (s *Server) hydrateSessionWithOverlaysAndKnownTurns(
+	ctx context.Context,
+	sessionID string,
+	known []agentsvc.KnownTurnFingerprint,
+) (agentsvc.HydrateResult, error) {
+	skipPaginatedPrefix := overlayStoreHasNewerThanKnown(s.overlays, sessionID, known)
+	var hydrateOverlays func([]agentsvc.HydrateTurn)
+	if s.overlays != nil {
+		hydrateOverlays = func(turns []agentsvc.HydrateTurn) {
+			s.overlays.HydrateTurns(sessionID, turns)
+		}
+	}
+	return s.agent.HydrateSessionWithKnownTurnsAndOverlays(ctx, sessionID, known, skipPaginatedPrefix, hydrateOverlays)
+}
+
 func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
 	switch method {
 	case "agent.session.attach":
@@ -557,6 +615,13 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 			return nil, NewAPIError(ErrCodeNotFound, 404, agentsvc.ErrSessionNotFound.Error())
 		}
 		if !in.Hydrate {
+			var goalCopy *agentsvc.GoalState
+			if sess.Schedulers.Goal != nil {
+				goalCopy = sess.Schedulers.Goal.Clone()
+			}
+			turnDiff := s.agent.TurnDiffForSession(in.SessionID)
+			warnings := s.agent.WarningsForSession(in.SessionID)
+			modelReroute := s.agent.ModelRerouteForSession(in.SessionID)
 			if in.AfterSeq != nil {
 				replayed, lastSeq, ok := s.attachAndReplayAgentSession(cc, in.SessionID, *in.AfterSeq, in.BatchReplay)
 				if ok {
@@ -573,6 +638,10 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 						AnsweredInputs:   s.agent.AnsweredInputsForSession(in.SessionID),
 						QueuedTurns:      s.agent.QueuedTurns(in.SessionID),
 						TokenUsage:       s.agent.TokenUsageForSession(in.SessionID),
+						TurnDiff:         turnDiff,
+						Goal:             goalCopy,
+						Warnings:         warnings,
+						ModelReroute:     modelReroute,
 						LastSeq:          lastSeq,
 						PromptSuggestion: s.agent.PromptSuggestionForAttach(in.SessionID),
 					})
@@ -589,6 +658,10 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 					AnsweredInputs:   s.agent.AnsweredInputsForSession(in.SessionID),
 					QueuedTurns:      s.agent.QueuedTurns(in.SessionID),
 					TokenUsage:       s.agent.TokenUsageForSession(in.SessionID),
+					TurnDiff:         turnDiff,
+					Goal:             goalCopy,
+					Warnings:         warnings,
+					ModelReroute:     modelReroute,
 					LastSeq:          s.agent.SessionLastSeq(in.SessionID),
 					PromptSuggestion: s.agent.PromptSuggestionForAttach(in.SessionID),
 				})
@@ -596,12 +669,9 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 		} else if cc != nil {
 			s.attachAgentSession(cc, in.SessionID)
 		}
-		hyd, err := s.agent.HydrateSessionWithKnownTurns(ctx, in.SessionID, in.KnownTurns)
+		hyd, err := s.hydrateSessionWithOverlaysAndKnownTurns(ctx, in.SessionID, in.KnownTurns)
 		if err != nil {
 			return nil, mapAgentError(err)
-		}
-		if s.overlays != nil {
-			s.overlays.HydrateTurns(in.SessionID, hyd.Turns)
 		}
 		return marshalResp(hyd)
 
@@ -619,12 +689,9 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 		if cc != nil {
 			s.attachAgentSession(cc, in.SessionID)
 		}
-		hyd, err := s.agent.HydrateSessionWithKnownTurns(ctx, in.SessionID, in.KnownTurns)
+		hyd, err := s.hydrateSessionWithOverlaysAndKnownTurns(ctx, in.SessionID, in.KnownTurns)
 		if err != nil {
 			return nil, mapAgentError(err)
-		}
-		if s.overlays != nil {
-			s.overlays.HydrateTurns(in.SessionID, hyd.Turns)
 		}
 		return marshalResp(hyd)
 

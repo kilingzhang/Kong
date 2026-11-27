@@ -23,13 +23,13 @@ import (
 	"kong/internal/agentsvc"
 )
 
-func buildMockUpstreamRyugiTarball(t *testing.T, version string, nativeHook ...bool) []byte {
+func buildMockUpstreamArtideckTarball(t *testing.T, version string, nativeHook ...bool) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gzw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gzw)
 
-	prefix := "Innei-ryugi-abc1234/"
+	prefix := "Innei-artideck-abc1234/"
 	type fixtureFile struct {
 		mode int64
 		body string
@@ -37,7 +37,7 @@ func buildMockUpstreamRyugiTarball(t *testing.T, version string, nativeHook ...b
 	files := map[string]fixtureFile{
 		"LICENSE": {
 			mode: 0644,
-			body: "Ryugi License 1.0\nCopyright (c) 2026 Innei\nExhibit B: MIT upstream.\n",
+			body: "Artideck License 1.1\nCopyright (c) 2026 Innei\nExhibit B: MIT upstream.\n",
 		},
 		".claude-plugin/plugin.json": {
 			mode: 0644,
@@ -126,8 +126,8 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	t.Setenv("KONG_SERVER", "")
 
 	// Mock upstream GitHub Releases server serving v1.102.9 and v1.103.0 tarballs.
-	tar102 := buildMockUpstreamRyugiTarball(t, "1.102.9")
-	tar103 := buildMockUpstreamRyugiTarball(t, "1.103.0")
+	tar102 := buildMockUpstreamArtideckTarball(t, "1.102.9")
+	tar103 := buildMockUpstreamArtideckTarball(t, "1.103.0")
 	var ghSrv *httptest.Server
 	ghSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -152,7 +152,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		}
 	}))
 	defer ghSrv.Close()
-	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", ghSrv.URL)
+	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", ghSrv.URL)
 
 	// Short temp path on macOS so server.sock fits sun_path <= 104 bytes.
 	stateDir, err := os.MkdirTemp("/tmp", "kong-ext-e2e-*")
@@ -196,18 +196,18 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	}
 	defer cl.Close(ctx)
 
-	// 1. Install Ryugi from official catalog.
+	// 1. Install Artideck from official catalog.
 	var installOut PluginInstallOutput
 	if _, err := cl.Call(ctx, "plugin.install", PluginInstallInput{
-		ID:          "ryugi",
-		Source:      "ryugi",
+		ID:          "artideck",
+		Source:      "artideck",
 		Version:     "1.102.9",
 		AutoGrant:   true,
 		SkipPrewarm: true,
 	}, &installOut); err != nil {
-		t.Fatalf("plugin.install ryugi: %v", err)
+		t.Fatalf("plugin.install artideck: %v", err)
 	}
-	if installOut.Extension.Record.ID != "ryugi" || !installOut.Extension.Record.Enabled {
+	if installOut.Extension.Record.ID != "artideck" || !installOut.Extension.Record.Enabled {
 		t.Fatalf("unexpected install output: %+v", installOut)
 	}
 	if got := installOut.Extension.Record.Settings["skills_profile"]; got != "full_workflow" {
@@ -217,17 +217,17 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		t.Fatalf("expected default open_mode=timeline_card_only, got %q", got)
 	}
 
-	// Verify <StateDir>/bin/ryugi shim exists, preserves upstream SKILL.md verbatim, and creates .ryugi/.gitignore!
-	ryugiShim := filepath.Join(stateDir, "bin", "ryugi")
-	if !fileExists(ryugiShim) {
-		t.Fatalf("expected managed shim at %s", ryugiShim)
+	// Verify <StateDir>/bin/artideck (and aliases adeck, ryugi) exist, preserve upstream SKILL.md verbatim, and create .ryugi/.gitignore!
+	artideckShim := filepath.Join(stateDir, "bin", "artideck")
+	if !fileExists(artideckShim) || !fileExists(filepath.Join(stateDir, "bin", "adeck")) || !fileExists(filepath.Join(stateDir, "bin", "ryugi")) {
+		t.Fatalf("expected managed shims under %s/bin/{artideck,adeck,ryugi}", stateDir)
 	}
 	projDir := t.TempDir()
-	runCmd := exec.CommandContext(ctx, ryugiShim, "start", "artboard", "todo-v1")
+	runCmd := exec.CommandContext(ctx, artideckShim, "start", "artboard", "todo-v1")
 	runCmd.Dir = projDir
 	outBytes, err := runCmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("invoke ryugi shim: %v (%s)", err, string(outBytes))
+		t.Fatalf("invoke artideck shim: %v (%s)", err, string(outBytes))
 	}
 	if !strings.Contains(string(outBytes), "no-open=true") {
 		t.Fatalf("expected --no-open injected in timeline_card_only mode, got: %s", string(outBytes))
@@ -243,7 +243,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	}
 	sess, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Title:     "Ryugi Integration Test",
+		Title:     "Artideck Integration Test",
 		Engine:    agentsvc.EngineClaude,
 	})
 	if err != nil {
@@ -273,7 +273,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	// Switch project override to artifacts_only -> brainstorming & using-ryugi must hide immediately!
 	var cfgOut ExtensionStatusInfo
 	if _, err := cl.Call(ctx, "plugin.configure", PluginConfigureInput{
-		ID:        "ryugi",
+		ID:        "artideck",
 		ProjectID: proj.ID,
 		ProjectOverride: &ExtensionProjectOverride{
 			Settings: map[string]string{"skills_profile": "artifacts_only"},
@@ -291,7 +291,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	}
 	// Clear project override back to full_workflow.
 	_, _ = cl.Call(ctx, "plugin.configure", PluginConfigureInput{
-		ID:           "ryugi",
+		ID:           "artideck",
 		ProjectID:    proj.ID,
 		ClearProject: true,
 	}, &cfgOut)
@@ -311,7 +311,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		t.Fatalf("expected single session_bootstrap block without marker, got: %+v (err=%v)", blocks1, err)
 	}
 
-	// Start a mock local Ryugi Hub + Artboard server and write .ryugi/artifacts/.state/server-info!
+	// Start a mock local Artideck Hub + Artboard server and write .ryugi/artifacts/.state/server-info!
 	hubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("key") != "secret123" {
 			http.Error(w, "missing key", http.StatusForbidden)
@@ -349,13 +349,13 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	// Switching workflow mode mid-session (full_workflow -> artifacts_only -> full_workflow) must take effect
 	// immediately on the very next turn of the existing session (and emit each transition notice once).
 	if _, err := cl.Call(ctx, "plugin.configure", PluginConfigureInput{
-		ID:       "ryugi",
+		ID:       "artideck",
 		Settings: map[string]string{"skills_profile": "artifacts_only"},
 	}, &cfgOut); err != nil {
 		t.Fatalf("plugin.configure artifacts_only: %v", err)
 	}
-	if dirs := srv.agent.ClaudeExtensionPluginDirs(projDir); len(dirs) != 1 || !strings.HasSuffix(dirs[0], "ryugi-artifacts_only") {
-		t.Fatalf("expected ClaudeExtensionPluginDirs to switch to ryugi-artifacts_only immediately, got %v", dirs)
+	if dirs := srv.agent.ClaudeExtensionPluginDirs(projDir); len(dirs) != 1 || !strings.HasSuffix(dirs[0], "artideck-artifacts_only") {
+		t.Fatalf("expected ClaudeExtensionPluginDirs to switch to artideck-artifacts_only immediately, got %v", dirs)
 	}
 	blocksSwitchOff, err := srv.extMgr.RunBeforeTurnStart(ctx, agentsvc.ExtensionBeforeTurnInput{
 		SessionID:   sess.ID,
@@ -384,13 +384,13 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	}
 	// Switching back to full_workflow must immediately re-inject using-ryugi bootstrap on the next turn.
 	if _, err := cl.Call(ctx, "plugin.configure", PluginConfigureInput{
-		ID:       "ryugi",
+		ID:       "artideck",
 		Settings: map[string]string{"skills_profile": "full_workflow"},
 	}, &cfgOut); err != nil {
 		t.Fatalf("plugin.configure full_workflow: %v", err)
 	}
-	if dirs := srv.agent.ClaudeExtensionPluginDirs(projDir); len(dirs) != 1 || !strings.HasSuffix(dirs[0], "ryugi-full_workflow") {
-		t.Fatalf("expected ClaudeExtensionPluginDirs to switch back to ryugi-full_workflow immediately, got %v", dirs)
+	if dirs := srv.agent.ClaudeExtensionPluginDirs(projDir); len(dirs) != 1 || !strings.HasSuffix(dirs[0], "artideck-full_workflow") {
+		t.Fatalf("expected ClaudeExtensionPluginDirs to switch back to artideck-full_workflow immediately, got %v", dirs)
 	}
 	blocksSwitchBack, err := srv.extMgr.RunBeforeTurnStart(ctx, agentsvc.ExtensionBeforeTurnInput{
 		SessionID:   sess.ID,
@@ -405,10 +405,10 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		t.Fatalf("expected using-ryugi bootstrap to re-inject when switching back to full_workflow, got: %+v (err=%v)", blocksSwitchBack, err)
 	}
 
-	// 4. Test /ext/ryugi/{hub,board}/* proxy security:
+	// 4. Test /ext/artideck/{hub,board}/* proxy security:
 	// Request without view ticket MUST fail 403; request with issued view ticket MUST succeed!
 	hc, baseURL := cl.HTTPClient(5 * time.Second)
-	unauthResp, err := hc.Get(baseURL + "/ext/ryugi/hub/artboard/todo-v1")
+	unauthResp, err := hc.Get(baseURL + "/ext/artideck/hub/artboard/todo-v1")
 	if err != nil {
 		t.Fatalf("GET /ext unauthenticated: %v", err)
 	}
@@ -419,7 +419,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 
 	var ticketOut PluginIssueViewTicketOutput
 	if _, err := cl.Call(ctx, "plugin.view_ticket", PluginIssueViewTicketInput{
-		PluginID:    "ryugi",
+		PluginID:    "artideck",
 		ProjectRoot: projDir,
 		RouteKind:   "hub",
 		Subpath:     "artboard/todo-v1",
@@ -439,7 +439,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	// 5. Test Protocol v1 deliver_event + exit-code-10 unsubscribe contract on archived sessions!
 	var delivOut agentsvc.DeliverExtensionEventOutput
 	if _, err := cl.Call(ctx, "plugin.deliver_event", PluginDeliverEventRPCInput{
-		PluginID: "ryugi",
+		PluginID: "artideck",
 		Event: agentsvc.DeliverExtensionEventInput{
 			Protocol:    1,
 			Host:        "kong",
@@ -447,7 +447,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 			Project:     projDir,
 			Artifact:    "artboard/todo-v1",
 			Type:        "ryugi-choices",
-			WakeMessage: "Ryugi choices artboard/todo-v1 round 1 submitted",
+			WakeMessage: "Artideck choices artboard/todo-v1 round 1 submitted",
 		},
 	}, &delivOut); err != nil {
 		t.Fatalf("plugin.deliver_event closed session: %v", err)
@@ -459,8 +459,8 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	// 6. Test Upgrade to 1.103.0 and verify previous version directory is pruned cleanly.
 	var upgOut PluginInstallOutput
 	if _, err := cl.Call(ctx, "plugin.upgrade", PluginInstallInput{
-		ID:          "ryugi",
-		Source:      "ryugi",
+		ID:          "artideck",
+		Source:      "artideck",
 		Version:     "1.103.0",
 		AutoGrant:   true,
 		SkipPrewarm: true,
@@ -486,13 +486,13 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	watcherPID := sleepCmd.Process.Pid
 	go func() { _ = sleepCmd.Wait() }()
 
-	workerLockDir := filepath.Join(stateDir, "extensions-data", "ryugi", "data", "cmd-comment-watch", "workers", "kong")
+	workerLockDir := filepath.Join(stateDir, "extensions-data", "artideck", "data", "cmd-comment-watch", "workers", "kong")
 	_ = os.MkdirAll(workerLockDir, 0700)
 	_ = os.WriteFile(filepath.Join(workerLockDir, sess.ID+".json"), []byte(fmt.Sprintf(`{"pid":%d}`, watcherPID)), 0600)
 
 	var uninstOut PluginUninstallOutput
 	if _, err := cl.Call(ctx, "plugin.uninstall", PluginUninstallInput{
-		ID:    "ryugi",
+		ID:    "artideck",
 		Purge: true,
 	}, &uninstOut); err != nil {
 		t.Fatalf("plugin.uninstall: %v", err)
@@ -504,14 +504,14 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		killExtProcessGroup(watcherPID)
 		t.Fatalf("expected watcher PID %d to be terminated on uninstall", watcherPID)
 	}
-	if fileExists(ryugiShim) {
-		t.Fatal("expected <StateDir>/bin/ryugi shim removed on uninstall")
+	if fileExists(artideckShim) || fileExists(filepath.Join(stateDir, "bin", "adeck")) || fileExists(filepath.Join(stateDir, "bin", "ryugi")) {
+		t.Fatal("expected <StateDir>/bin/{artideck,adeck,ryugi} shims removed on uninstall")
 	}
-	if _, err := os.Stat(filepath.Join(stateDir, "extensions", "ryugi")); !os.IsNotExist(err) {
-		t.Fatal("expected extensions/ryugi directory removed on uninstall")
+	if _, err := os.Stat(filepath.Join(stateDir, "extensions", "artideck")); !os.IsNotExist(err) {
+		t.Fatal("expected extensions/artideck directory removed on uninstall")
 	}
-	if _, err := os.Stat(filepath.Join(stateDir, "extensions-data", "ryugi")); !os.IsNotExist(err) {
-		t.Fatal("expected extensions-data/ryugi directory removed on uninstall --purge")
+	if _, err := os.Stat(filepath.Join(stateDir, "extensions-data", "artideck")); !os.IsNotExist(err) {
+		t.Fatal("expected extensions-data/artideck directory removed on uninstall --purge")
 	}
 	if srv.extMgr.HasActiveExtensions() {
 		t.Fatal("expected HasActiveExtensions() == false after uninstall")

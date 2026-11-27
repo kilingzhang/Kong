@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/kongdb"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -447,5 +448,155 @@ func TestDefaultServerSettingsClampsLongHostname(t *testing.T) {
 		if len(cfg.Hostname) == 0 || len(cfg.Hostname) > 63 {
 			t.Fatalf("hostname %q length out of [1,63]: %d", cfg.Hostname, len(cfg.Hostname))
 		}
+	}
+}
+
+func TestPairedCredentialLabelProtectionAndRepair(t *testing.T) {
+	if got := observedPairedDeviceLabel(&ClientSelfInfo{Kind: "mesh_peer", Label: "Mac Studio"}); got != "" {
+		t.Fatalf("expected mesh_peer label to be ignored, got %q", got)
+	}
+	if got := observedPairedDeviceLabel(&ClientSelfInfo{Kind: "app", Label: "kongd-peer:hostid:1234"}); got != "" {
+		t.Fatalf("expected kongd-peer label to be ignored, got %q", got)
+	}
+	if got := observedPairedDeviceLabel(&ClientSelfInfo{Kind: "app", Label: "iPhone 17"}); got != "iPhone 17" {
+		t.Fatalf("expected iPhone 17 label, got %q", got)
+	}
+
+	p := newPairingService(t.TempDir())
+	_, shared, _, err := p.ensureSharedICloudToken("iCloud Mesh", "")
+	if err != nil {
+		t.Fatalf("ensureSharedICloudToken: %v", err)
+	}
+	if !shared.IsSharedICloud() || shared.Kind != "icloud" {
+		t.Fatalf("unexpected shared iCloud summary: %+v", shared)
+	}
+	if updated, changed, err := p.updateLabelIfGeneric(shared.ID, "iPhone 17"); err != nil || changed || updated.Label != "iCloud Mesh" {
+		t.Fatalf("shared iCloud credential must not be renamed: updated=%+v changed=%v err=%v", updated, changed, err)
+	}
+
+	_, manual, err := p.mint("Kong Mobile")
+	if err != nil {
+		t.Fatalf("mint manual: %v", err)
+	}
+	if manual.IsSharedICloud() || manual.Kind != "paired" {
+		t.Fatalf("unexpected manual summary: %+v", manual)
+	}
+	if updated, changed, err := p.updateLabelIfGeneric(manual.ID, "kongd-peer:hostid:abc"); err != nil || changed || updated.ID != "" {
+		t.Fatalf("internal peer label must be ignored: updated=%+v changed=%v err=%v", updated, changed, err)
+	}
+	if cur, ok := p.pairedCredentialByID(manual.ID); !ok || cur.Label != "Kong Mobile" {
+		t.Fatalf("expected manual credential label to remain Kong Mobile, got %+v (ok=%v)", cur, ok)
+	}
+	if updated, changed, err := p.updateLabelIfGeneric(manual.ID, "iPhone 17"); err != nil || !changed || updated.Label != "iPhone 17" {
+		t.Fatalf("real client label must update generic manual credential: updated=%+v changed=%v err=%v", updated, changed, err)
+	}
+
+	// Pre-seed corrupted shared iCloud label + legacy per-device iCloud rows + manual row.
+	dir := t.TempDir()
+	db, err := kongdb.OpenStateDir(dir)
+	if err != nil {
+		t.Fatalf("OpenStateDir: %v", err)
+	}
+	sharedToken := randomHex(32)
+	sharedHash := secretHash(sharedToken)
+	manualToken := randomHex(32)
+	if err := db.ReplacePairedDevices([]kongdb.PairedDeviceRow{
+		{
+			ID:             "shared-1",
+			TokenSHA256:    sharedHash,
+			TokenPlaintext: sharedToken,
+			Kind:           "icloud",
+			DeviceID:       "",
+			Label:          "kongd-peer:hostid:294ce8dcb5ea37356201ba9b13882535",
+			ScreenView:     true,
+			DesktopControl: true,
+			AuthzVersion:   1,
+			CreatedAtMs:    2000,
+			LastSeenAtMs:   3000,
+		},
+		{
+			ID:             "legacy-1",
+			TokenSHA256:    secretHash(randomHex(32)),
+			Kind:           "icloud",
+			DeviceID:       "client:abc",
+			Label:          "kongd-peer:hostid:294ce8dcb5ea37356201ba9b13882535",
+			ScreenView:     true,
+			DesktopControl: true,
+			AuthzVersion:   1,
+			CreatedAtMs:    1500,
+		},
+		{
+			ID:             "legacy-2",
+			TokenSHA256:    secretHash(randomHex(32)),
+			Kind:           "icloud",
+			DeviceID:       "client:def",
+			Label:          "kong-game",
+			ScreenView:     true,
+			DesktopControl: false,
+			AuthzVersion:   3,
+			CreatedAtMs:    1200,
+		},
+		{
+			ID:             "manual-1",
+			TokenSHA256:    secretHash(manualToken),
+			Kind:           "paired",
+			DeviceID:       "",
+			Label:          "Kong Mobile",
+			ScreenView:     true,
+			DesktopControl: true,
+			AuthzVersion:   3,
+			CreatedAtMs:    2500,
+		},
+	}); err != nil {
+		t.Fatalf("ReplacePairedDevices: %v", err)
+	}
+
+	reloaded := newPairingService(dir)
+	list, err := reloaded.list()
+	if err != nil {
+		t.Fatalf("list reloaded: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("expected 2 credentials after pruning legacy iCloud rows, got %d: %+v", len(list), list)
+	}
+	if list[0].ID != "shared-1" || !list[0].IsSharedICloud() || list[0].Label != "iCloud Mesh" || list[0].LastSeenAt.UnixMilli() != 3000 {
+		t.Fatalf("expected repaired shared iCloud entry first, got %+v", list[0])
+	}
+	if list[1].ID != "manual-1" || list[1].Label != "Kong Mobile" || list[1].IsSharedICloud() {
+		t.Fatalf("expected manual credential second, got %+v", list[1])
+	}
+	if reloaded.authenticate(sharedToken) != "shared-1" {
+		t.Fatalf("shared iCloud token stopped authenticating after repair")
+	}
+
+	rows, err := db.ListPairedDevices()
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("persisted rows after repair = %+v (err=%v)", rows, err)
+	}
+	var foundPlain bool
+	for _, r := range rows {
+		if r.ID == "shared-1" {
+			foundPlain = r.TokenPlaintext == sharedToken && r.TokenSHA256 == sharedHash && r.Label == "iCloud Mesh"
+		}
+	}
+	if !foundPlain {
+		t.Fatalf("shared-1 did not preserve token_plaintext/label in SQLite: %+v", rows)
+	}
+
+	if _, ok := reloaded.markAuthenticated(manualToken); !ok {
+		t.Fatalf("markAuthenticated manualToken failed")
+	}
+	afterAuth, _ := reloaded.list()
+	if afterAuth[1].LastSeenAt.IsZero() {
+		t.Fatalf("expected LastSeenAt recorded after markAuthenticated, got %+v", afterAuth[1])
+	}
+
+	revokedIDs, err := reloaded.revokeAllICloud()
+	if err != nil || len(revokedIDs) != 1 || revokedIDs[0] != "shared-1" {
+		t.Fatalf("revokeAllICloud = (%v, %v), want [shared-1]", revokedIDs, err)
+	}
+	afterRevoke, _ := reloaded.list()
+	if len(afterRevoke) != 1 || afterRevoke[0].ID != "manual-1" {
+		t.Fatalf("expected only manual-1 after revokeAllICloud, got %+v", afterRevoke)
 	}
 }

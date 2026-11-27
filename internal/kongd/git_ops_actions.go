@@ -206,7 +206,10 @@ func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessage
 		}, nil
 
 	case "commit":
-		sha, branch, usedMsg, err := executeGitCommitExt(ctx, root, summary, in.Message, in.StageAll, in.Files, in.FeatureBranch, msgGen)
+		sha, branch, usedMsg, err := executeGitCommitExt(ctx, gitCommitExecInput{
+			Root: root, Summary: summary, RawMsg: in.Message, StageAll: in.StageAll,
+			RawFiles: in.Files, FeatureBranch: in.FeatureBranch, MsgGen: msgGen,
+		})
 		if err != nil {
 			return FSGitActionOutput{}, err
 		}
@@ -222,7 +225,10 @@ func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessage
 		var sha, usedMsg string
 		branch := summary.Branch
 		if len(summary.Files) > 0 {
-			sha, branch, usedMsg, err = executeGitCommitExt(ctx, root, summary, in.Message, in.StageAll || !summary.HasStaged, in.Files, in.FeatureBranch, msgGen)
+			sha, branch, usedMsg, err = executeGitCommitExt(ctx, gitCommitExecInput{
+				Root: root, Summary: summary, RawMsg: in.Message, StageAll: in.StageAll || !summary.HasStaged,
+				RawFiles: in.Files, FeatureBranch: in.FeatureBranch, MsgGen: msgGen,
+			})
 			if err != nil {
 				return FSGitActionOutput{}, err
 			}
@@ -504,16 +510,19 @@ func deriveFeatureBranchName(ctx context.Context, root, msg string) string {
 	return fmt.Sprintf("%s-%d", base, time.Now().Unix()%1000)
 }
 
-func executeGitCommitExt(
-	ctx context.Context,
-	root string,
-	summary FSGitSummaryOutput,
-	rawMsg string,
-	stageAll bool,
-	rawFiles []string,
-	featureBranch bool,
-	msgGen GitCommitMessageGenerator,
-) (sha, branch, usedMsg string, err error) {
+type gitCommitExecInput struct {
+	Root          string
+	Summary       FSGitSummaryOutput
+	RawMsg        string
+	StageAll      bool
+	RawFiles      []string
+	FeatureBranch bool
+	MsgGen        GitCommitMessageGenerator
+}
+
+func executeGitCommitExt(ctx context.Context, in gitCommitExecInput) (sha, branch, usedMsg string, err error) {
+	root, summary, rawMsg := in.Root, in.Summary, in.RawMsg
+	stageAll, rawFiles, featureBranch, msgGen := in.StageAll, in.RawFiles, in.FeatureBranch, in.MsgGen
 	selectedFiles, err := cleanCommitFileList(rawFiles)
 	if err != nil {
 		return "", "", "", err

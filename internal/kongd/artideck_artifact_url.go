@@ -5,13 +5,13 @@ import (
 	"strings"
 )
 
-// ParseRyugiArtifactURL recognizes legacy links to Ryugi's loopback Hub.
+// ParseArtideckArtifactURL recognizes legacy links to Artideck's loopback Hub.
 // The Hub key and any other query values stay out of the artifact route.
-func ParseRyugiArtifactURL(raw string) (kind, slug string, ok bool) {
-	return parseRyugiArtifactURL(raw, false)
+func ParseArtideckArtifactURL(raw string) (kind, slug string, ok bool) {
+	return parseArtideckArtifactURL(raw, false)
 }
 
-func parseRyugiArtifactURL(raw string, allowCustomPort bool) (kind, slug string, ok bool) {
+func parseArtideckArtifactURL(raw string, allowCustomPort bool) (kind, slug string, ok bool) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme != "http" || u.User != nil {
 		return "", "", false

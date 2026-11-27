@@ -171,3 +171,96 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 		t.Fatal("expected marshaled restored peer index")
 	}
 }
+
+func TestFastAttachMetadataAndSameRevisionDefensiveDelta(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	srvA, _, dirA := startPhase1TestServer(t, Config{})
+	cliA, err := ConnectControl(ctx, ClientOptions{
+		Config: Config{
+			StateDir:   dirA,
+			SocketPath: filepath.Join(dirA, "s.sock"),
+			Endpoint:   "unix://" + filepath.Join(dirA, "s.sock"),
+		},
+		ClientLabel:     "Fast Attach Test",
+		ClientKind:      "app",
+		AgentIndexDelta: true,
+		Bootstrap:       ClientBootstrapOptions{OmitArchived: true},
+	})
+	if err != nil {
+		t.Fatalf("ConnectControl A: %v", err)
+	}
+	defer cliA.Close(context.Background())
+
+	proj, _, err := srvA.agent.AddProject("FastProj", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := srvA.agent.CreateSession(proj.ID, "Fast Session", "", "")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if _, err := srvA.agent.SetThreadGoal(ctx, agentsvc.ThreadGoalSetOptions{
+		SessionID: sess.ID,
+		Objective: "Ship fast attach",
+		Status:    "active",
+	}); err != nil {
+		t.Fatalf("SetThreadGoal: %v", err)
+	}
+
+	// Fast attach (hydrate: false, after_seq: 0) must still return Goal.
+	var fastRes agentsvc.HydrateResult
+	afterZero := uint64(0)
+	if _, err := cliA.Call(ctx, "agent.session.attach", map[string]any{
+		"session_id": sess.ID,
+		"hydrate":    false,
+		"after_seq":  afterZero,
+	}, &fastRes); err != nil {
+		t.Fatalf("fast attach: %v", err)
+	}
+	if !fastRes.Replayed || fastRes.Goal == nil || fastRes.Goal.Objective != "Ship fast attach" {
+		t.Fatalf("expected fast attach to return Replayed=true and Goal, got %+v", fastRes)
+	}
+
+	// Same-revision mutated snapshot in broadcastAgentIndexLocked must reset deltaRing
+	// instead of leaving deltaRing stale with unchanged=true.
+	snap1 := agentsvc.ProjectIndexForWire(srvA.agent.Index())
+	srvA.mu.Lock()
+	srvA.broadcastAgentIndexLocked(snap1)
+	snap2 := agentsvc.ProjectIndexForWire(srvA.agent.Index())
+	snap2.Sessions[0].BackgroundTaskCount = 1
+	srvA.broadcastAgentIndexLocked(snap2)
+	_, unchanged, ok := srvA.agentSubState.deltaRing.catchUp(snap1.Revision, snap2.Revision, true)
+	srvA.mu.Unlock()
+	if ok && unchanged {
+		t.Fatal("same-revision changed index must not report unchanged in deltaRing")
+	}
+
+	// OverlayStore.SessionMaxOverlayUpdatedAtMs + refresh must hydrate overlays before known_turns trim.
+	ovStore, err := NewOverlayStore(dirA, 100)
+	if err != nil {
+		t.Fatalf("NewOverlayStore: %v", err)
+	}
+	defer ovStore.Close()
+	if err := ovStore.Put("translation", sess.ID, "item-1", "h1", agentsvc.TurnItemOverlay{
+		PluginID:    "translation",
+		Kind:        "assistant_translation",
+		Status:      "ready",
+		Translated:  "完成",
+		UpdatedAtMs: 777,
+	}); err != nil {
+		t.Fatalf("OverlayStore.Put: %v", err)
+	}
+	if got := ovStore.SessionMaxOverlayUpdatedAtMs(sess.ID); got != 777 {
+		t.Fatalf("SessionMaxOverlayUpdatedAtMs = %d, want 777", got)
+	}
+	ovZero := int64(0)
+	if !overlayStoreHasNewerThanKnown(ovStore, sess.ID, []agentsvc.KnownTurnFingerprint{{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ovZero}}) {
+		t.Fatal("expected overlayStoreHasNewerThanKnown=true when client OverlayVersion=0 and server=777")
+	}
+	ov777 := int64(777)
+	if overlayStoreHasNewerThanKnown(ovStore, sess.ID, []agentsvc.KnownTurnFingerprint{{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ov777}}) {
+		t.Fatal("expected overlayStoreHasNewerThanKnown=false when client matches server=777")
+	}
+}

@@ -19,7 +19,7 @@ import (
 	"kong/internal/agentsvc"
 )
 
-func TestRyugiInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *testing.T) {
+func TestArtideckInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *testing.T) {
 	ctx := t.Context()
 	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
@@ -28,7 +28,7 @@ func TestRyugiInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *test
 	t.Cleanup(srv.Shutdown)
 
 	projRoot := t.TempDir()
-	proj, _, err := srv.agent.AddProject("Ryugi Watch", projRoot)
+	proj, _, err := srv.agent.AddProject("Artideck Watch", projRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,9 +48,9 @@ func TestRyugiInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *test
 	}
 
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["ryugi"] = ExtensionRecord{
-		ID:                 "ryugi",
-		Name:               "Ryugi",
+	srv.extMgr.index.Items["artideck"] = ExtensionRecord{
+		ID:                 "artideck",
+		Name:               "Artideck",
 		Source:             "official_catalog",
 		Enabled:            true,
 		State:              ExtStateActive,
@@ -61,14 +61,14 @@ func TestRyugiInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *test
 	srv.extMgr.hasActive.Store(true)
 
 	// Short socket path under /tmp so macOS 104-byte sun_path limit is never exceeded even under long TMPDIR.
-	sockDir, err := os.MkdirTemp("/tmp", "kong-ryugi-test-")
+	sockDir, err := os.MkdirTemp("/tmp", "kong-artideck-test-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
 	_ = os.Chmod(sockDir, 0700)
 	sockPath := filepath.Join(sockDir, "hub.sock")
-	srv.extMgr.ryugi.watch.setSocketOverride(sockPath)
+	srv.extMgr.artideck.watch.setSocketOverride(sockPath)
 
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
@@ -143,13 +143,13 @@ func TestRyugiInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *test
 
 	// Ordinary coding session (sessB) never created an artifact -> must NOT register a monitor.
 	if srv.extMgr.HasSessionMonitor(sessB.ID) {
-		t.Fatal("unrelated session must not have a Ryugi monitor")
+		t.Fatal("unrelated session must not have an Artideck monitor")
 	}
 
 	// NotifyArtifact for sessA registers the in-process monitor (0 external OS processes),
 	// receives the comment event over the Unix socket, and ACKs delivery with numeric ID 1.
 	if _, err := srv.extMgr.NotifyArtifact(ctx, srv.agent, agentsvc.NotifyArtifactInput{
-		PluginID:    "ryugi",
+		PluginID:    "artideck",
 		SessionID:   sessA.ID,
 		ProjectRoot: projRoot,
 		Artifact: agentsvc.ArtifactCardMeta{
@@ -178,7 +178,7 @@ func TestRyugiInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *test
 	})
 }
 
-func TestRyugiSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T) {
+func TestArtideckSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T) {
 	ctx := t.Context()
 	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
@@ -196,10 +196,10 @@ func TestRyugiSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T) {
 
 	// Record document/session-resource-review ONLY on sessOwner.
 	_, err = srv.agent.NotifyExtensionArtifact(ctx, agentsvc.NotifyArtifactInput{
-		PluginID:    "ryugi",
+		PluginID:    "artideck",
 		SessionID:   sessOwner.ID,
 		ProjectRoot: projRoot,
-		Artifact:    agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "document", Slug: "session-resource-review"},
+		Artifact:    agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "session-resource-review"},
 	}, "timeline_card_only")
 	if err != nil {
 		t.Fatal(err)
@@ -211,32 +211,32 @@ func TestRyugiSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T) {
 	}, "\n\n")
 
 	// 1. Unrelated session (sessOther) keeps active canvas selection ONLY and strips ALL other sessions' unread comments!
-	gotOther := filterRyugiSelectionContextForSession(rawHookOut, projRoot, srv.extMgr.sessionArtifactRefs(sessOther.ID, "ryugi"))
+	gotOther := filterArtideckSelectionContextForSession(rawHookOut, projRoot, srv.extMgr.sessionArtifactRefs(sessOther.ID, "artideck"))
 	if !strings.Contains(gotOther, "Selected nodes:") || strings.Contains(gotOther, "Unread comment evidence") {
 		t.Fatalf("unrelated session leaked unread comment reminder:\n%s", gotOther)
 	}
 
 	// When there is NO canvas selection, unrelated session gets empty string (0 injection)!
 	onlyComments := `Unread comment evidence: document/session-resource-review (1).` + "\n" + `List them with ` + "`ryugi comment list`"
-	if got := filterRyugiSelectionContextForSession(onlyComments, projRoot, srv.extMgr.sessionArtifactRefs(sessOther.ID, "ryugi")); got != "" {
+	if got := filterArtideckSelectionContextForSession(onlyComments, projRoot, srv.extMgr.sessionArtifactRefs(sessOther.ID, "artideck")); got != "" {
 		t.Fatalf("expected empty context for unrelated session with no canvas selection, got %q", got)
 	}
 
 	// 2. Owning session (sessOwner) keeps ONLY its own artifact (document/session-resource-review), filtering out document/other-doc!
-	gotOwner := filterRyugiSelectionContextForSession(rawHookOut, projRoot, srv.extMgr.sessionArtifactRefs(sessOwner.ID, "ryugi"))
+	gotOwner := filterArtideckSelectionContextForSession(rawHookOut, projRoot, srv.extMgr.sessionArtifactRefs(sessOwner.ID, "artideck"))
 	if !strings.Contains(gotOwner, "document/session-resource-review (1)") || strings.Contains(gotOwner, "document/other-doc") {
 		t.Fatalf("owning session did not scope unread comments to owned artifacts:\n%s", gotOwner)
 	}
 
 	// 3. Per-session deduplication: identical selection_context fires once, skips repeat, and re-arms after compaction!
-	if !srv.extMgr.recordSelectionContextChanged(sessOwner.ID, "ryugi", gotOwner) {
+	if !srv.extMgr.recordSelectionContextChanged(sessOwner.ID, "artideck", gotOwner) {
 		t.Fatal("first delivery should report changed=true")
 	}
-	if srv.extMgr.recordSelectionContextChanged(sessOwner.ID, "ryugi", gotOwner) {
+	if srv.extMgr.recordSelectionContextChanged(sessOwner.ID, "artideck", gotOwner) {
 		t.Fatal("identical second delivery must be deduplicated (changed=false)")
 	}
 	srv.extMgr.resetSelectionDedupForSession(sessOwner.ID)
-	if !srv.extMgr.recordSelectionContextChanged(sessOwner.ID, "ryugi", gotOwner) {
+	if !srv.extMgr.recordSelectionContextChanged(sessOwner.ID, "artideck", gotOwner) {
 		t.Fatal("compaction reset must allow re-delivery")
 	}
 
@@ -258,8 +258,8 @@ func TestRyugiSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(stateDir, "server-info"), []byte(fmt.Sprintf(`{"url":%q}`, hubHTTP.URL+"/?key=k1")), 0600)
 
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["ryugi"] = ExtensionRecord{ID: "ryugi", Enabled: true, State: ExtStateActive}
-	srv.extMgr.manifests["ryugi"] = &ExtensionManifest{ID: "ryugi", Name: "Ryugi"}
+	srv.extMgr.index.Items["artideck"] = ExtensionRecord{ID: "artideck", Enabled: true, State: ExtStateActive}
+	srv.extMgr.manifests["artideck"] = &ExtensionManifest{ID: "artideck", Name: "Artideck"}
 	srv.extMgr.mu.Unlock()
 	srv.extMgr.hasActive.Store(true)
 
@@ -268,7 +268,7 @@ func TestRyugiSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T) {
 	httpMu.Lock()
 	if len(paths) != 0 {
 		httpMu.Unlock()
-		t.Fatalf("expected 0 HTTP calls for session without Ryugi artifacts, got %v", paths)
+		t.Fatalf("expected 0 HTTP calls for session without Artideck artifacts, got %v", paths)
 	}
 	httpMu.Unlock()
 
@@ -280,7 +280,7 @@ func TestRyugiSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T) {
 	})
 }
 
-func TestRyugiNotifyArtifactProviderThreadResolutionAndAutoSubscribe(t *testing.T) {
+func TestArtideckNotifyArtifactProviderThreadResolutionAndAutoSubscribe(t *testing.T) {
 	ctx := t.Context()
 	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
@@ -355,9 +355,9 @@ func TestRyugiNotifyArtifactProviderThreadResolutionAndAutoSubscribe(t *testing.
 	}
 
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["ryugi"] = ExtensionRecord{
-		ID:                 "ryugi",
-		Name:               "Ryugi",
+	srv.extMgr.index.Items["artideck"] = ExtensionRecord{
+		ID:                 "artideck",
+		Name:               "Artideck",
 		Enabled:            true,
 		State:              ExtStateActive,
 		GrantedPermissions: []string{ExtPermServiceLocalHTTP, ExtPermFSProjectDotDirPfx + ".ryugi", ExtPermSessionReviewWake},
@@ -366,9 +366,9 @@ func TestRyugiNotifyArtifactProviderThreadResolutionAndAutoSubscribe(t *testing.
 	srv.extMgr.hasActive.Store(true)
 
 	// NotifyArtifact without SessionID (as happens in Antigravity ACP) resolves sess1 via ProviderThreadID
-	// and immediately registers ("kong", sess1.ID, "document/unified-mesh") with the Ryugi Hub!
+	// and immediately registers ("kong", sess1.ID, "document/unified-mesh") with the Artideck Hub!
 	out, err := srv.extMgr.NotifyArtifact(ctx, srv.agent, agentsvc.NotifyArtifactInput{
-		PluginID:         "ryugi",
+		PluginID:         "artideck",
 		ProviderThreadID: "da7e1e87-2ba3-4ca7-b638-a0cf6239c28c",
 		ProjectRoot:      projRoot,
 		Artifact:         agentsvc.ArtifactCardMeta{Kind: "document", Slug: "unified-mesh"},
@@ -388,7 +388,7 @@ func TestRyugiNotifyArtifactProviderThreadResolutionAndAutoSubscribe(t *testing.
 	}
 }
 
-func TestRyugiFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
+func TestArtideckFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
 	ctx := t.Context()
 	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
@@ -451,8 +451,8 @@ func TestRyugiFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ws := &ryugiWatchSession{sessionID: sess.ID, projectID: proj.ID, projectRoot: projRoot}
-	wakeAns, sumAns := srv.extMgr.formatRyugiWakeMessage(ctx, ws, ryugiHubEventPayload{
+	ws := &artideckWatchSession{sessionID: sess.ID, projectID: proj.ID, projectRoot: projRoot}
+	wakeAns, sumAns := srv.extMgr.formatArtideckWakeMessage(ctx, ws, artideckHubEventPayload{
 		Type:      "ryugi-answers",
 		Project:   projRoot,
 		Artifact:  "document/spec-v1",
@@ -467,7 +467,7 @@ func TestRyugiFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
 		t.Fatalf("answers wake message polluted or missing summary:\n%s", wakeAns)
 	}
 
-	_, sumChoice := srv.extMgr.formatRyugiWakeMessage(ctx, ws, ryugiHubEventPayload{
+	_, sumChoice := srv.extMgr.formatArtideckWakeMessage(ctx, ws, artideckHubEventPayload{
 		Type:     "ryugi-choices",
 		Project:  projRoot,
 		Artifact: "artboard/nav-v1",
@@ -482,9 +482,9 @@ func TestRyugiFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
 
 	// Verify NotifyArtifact honors per-project open_mode overrides.
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["ryugi"] = ExtensionRecord{
-		ID:      "ryugi",
-		Name:    "Ryugi",
+	srv.extMgr.index.Items["artideck"] = ExtensionRecord{
+		ID:      "artideck",
+		Name:    "Artideck",
 		Enabled: true,
 		State:   ExtStateActive,
 		Settings: map[string]string{
@@ -500,7 +500,7 @@ func TestRyugiFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
 	srv.extMgr.hasActive.Store(true)
 
 	out, err := srv.extMgr.NotifyArtifact(ctx, srv.agent, agentsvc.NotifyArtifactInput{
-		PluginID:    "ryugi",
+		PluginID:    "artideck",
 		SessionID:   sess.ID,
 		ProjectRoot: projRoot,
 		Artifact:    agentsvc.ArtifactCardMeta{Kind: "document", Slug: "spec-v1"},
@@ -513,7 +513,7 @@ func TestRyugiFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
 	}
 }
 
-func (w *ryugiWatchHub) setSocketOverride(sockPath string) {
+func (w *artideckWatchHub) setSocketOverride(sockPath string) {
 	if w == nil {
 		return
 	}

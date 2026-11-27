@@ -80,6 +80,7 @@ func builtinMethodDocs() []MethodDoc {
 		{Name: "agent.session.regenerate_title", Description: "Generate a new title for a Codex session from its conversation."},
 		{Name: "agent.session.pin", Description: "Pin or unpin an active Codex session."},
 		{Name: "agent.session.settle", Description: "Mark or clear a Codex session's settled state."},
+		{Name: "agent.session.unread", Description: "Mark or clear an active session's unread state."},
 		{Name: "agent.session.pin_move", Description: "Reorder a pinned Codex session up or down within the pinned section."},
 		{Name: "agent.session.archive", Description: "Archive a Codex session and clear active subscriptions."},
 		{Name: "agent.session.attach", Description: "Subscribe this connection to live events for a session and optionally hydrate turn history."},

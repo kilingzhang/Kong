@@ -1,0 +1,408 @@
+//go:build !ios && !android
+
+package kongd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+type extInstallStageReq struct {
+	targetID  string
+	source    string
+	stageDir  string
+	unpackDir string
+	in        PluginInstallInput
+	prevRec   *ExtensionRecord
+}
+
+type extInstallStageResult struct {
+	mf         ExtensionManifest
+	sourceKind string
+	sourceURL  string
+	trustTier  string
+	prevRec    *ExtensionRecord
+}
+
+type extInstallPrepared struct {
+	grantedPerms    []string
+	managedArtideck bool
+	prewarmed       bool
+	runtimeVersion  string
+	nodeBin         string
+	nodeVer         string
+	nodeOK          bool
+}
+
+func (m *ExtensionManager) stageInstallSource(ctx context.Context, req extInstallStageReq) (extInstallStageResult, error) {
+	in, targetID, source := req.in, req.targetID, req.source
+	stageDir, unpackDir, prevRec := req.stageDir, req.unpackDir, req.prevRec
+	var (
+		mf         ExtensionManifest
+		sourceKind string
+		sourceURL  string
+		trustTier  string
+		err        error
+	)
+
+	switch {
+	case source == "artideck" || source == "ryugi" || (targetID == "artideck" && (source == "artideck" || source == "ryugi")):
+		bundleURL := strings.TrimSpace(os.Getenv("KONG_ARTIDECK_BUNDLE_URL"))
+		if bundleURL != "" && !in.artideck.automatic {
+			mf, err = m.stageSignedArchiveSource(ctx, bundleURL, "artideck", stageDir, unpackDir, prevRec, in.AllowDowngrade)
+			if err != nil {
+				return extInstallStageResult{}, err
+			}
+			sourceKind, sourceURL, trustTier = "release_url", bundleURL, ExtTrustOfficial
+		} else {
+			release := in.artideck.artideckRelease
+			if release == nil {
+				resolved, resolveErr := m.resolveArtideckRelease(ctx, strings.TrimSpace(in.Version))
+				if resolveErr != nil {
+					return extInstallStageResult{}, resolveErr
+				}
+				release = &resolved
+			}
+			mf, sourceURL, err = m.stageOfficialArtideckFromGitHub(ctx, *release, stageDir, unpackDir)
+			if err != nil {
+				return extInstallStageResult{}, err
+			}
+			sourceKind, trustTier = "official_catalog", ExtTrustOfficial
+		}
+
+	case strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://"):
+		mf, err = m.stageSignedArchiveSource(ctx, source, targetID, stageDir, unpackDir, prevRec, in.AllowDowngrade)
+		if err != nil {
+			return extInstallStageResult{}, err
+		}
+		sourceKind, sourceURL = "release_url", source
+		trustTier = mf.Publisher.TrustTier
+		if trustTier == "" {
+			trustTier = ExtTrustThirdPartySigned
+		}
+
+	default:
+		cleanSrc := filepath.Clean(source)
+		info, stErr := os.Stat(cleanSrc)
+		if stErr != nil {
+			return extInstallStageResult{}, fmt.Errorf("unknown catalog id or missing path %q: %w", source, stErr)
+		}
+		if !info.IsDir() && fileExists(cleanSrc+".attestation.json") && !in.AllowLocal {
+			mf, err = m.stageLocalSignedArchive(cleanSrc, cleanSrc+".attestation.json", targetID, unpackDir, prevRec, in.AllowDowngrade)
+			if err != nil {
+				return extInstallStageResult{}, err
+			}
+			sourceKind, sourceURL = "release_archive", cleanSrc
+			trustTier = mf.Publisher.TrustTier
+			if trustTier == "" {
+				trustTier = ExtTrustOfficial
+			}
+		} else {
+			if !in.AllowLocal {
+				return extInstallStageResult{}, errors.New("installing unsigned local bundles requires --allow-local")
+			}
+			if info.IsDir() {
+				if err := copyBundleDirectorySafe(cleanSrc, unpackDir); err != nil {
+					return extInstallStageResult{}, err
+				}
+			} else {
+				f, oErr := os.Open(cleanSrc)
+				if oErr != nil {
+					return extInstallStageResult{}, oErr
+				}
+				err = extractTarGzSafe(f, unpackDir, false)
+				_ = f.Close()
+				if err != nil {
+					return extInstallStageResult{}, err
+				}
+			}
+			if !fileExists(filepath.Join(unpackDir, "plugin.json")) && fileExists(filepath.Join(unpackDir, "skills", "using-ryugi", "SKILL.md")) {
+				if _, oErr := ApplyArtideckOverlay(unpackDir, in.Version); oErr != nil {
+					return extInstallStageResult{}, oErr
+				}
+			}
+			mf, err = readAndValidateManifest(unpackDir)
+			if err != nil {
+				return extInstallStageResult{}, err
+			}
+			sourceKind, sourceURL, trustTier = "local_dev", cleanSrc, ExtTrustLocalDev
+		}
+	}
+
+	if prevRec == nil {
+		m.mu.RLock()
+		if existing, ok := m.index.Items[mf.ID]; ok {
+			cp := existing
+			prevRec = &cp
+		}
+		m.mu.RUnlock()
+	}
+	if prevRec != nil && !in.AllowDowngrade && trustTier != ExtTrustLocalDev {
+		if cmp, cErr := CompareExtensionVersions(mf.Version, prevRec.CurrentVersion); cErr == nil && cmp < 0 {
+			return extInstallStageResult{}, fmt.Errorf("refusing downgrade of %s from %s to %s without --allow-downgrade", mf.ID, prevRec.CurrentVersion, mf.Version)
+		}
+	}
+	return extInstallStageResult{
+		mf: mf, sourceKind: sourceKind, sourceURL: sourceURL, trustTier: trustTier, prevRec: prevRec,
+	}, nil
+}
+
+func (m *ExtensionManager) prepareAndLockExtensionInstall(
+	ctx context.Context,
+	req extInstallStageReq,
+	st *extInstallStageResult,
+) (prep extInstallPrepared, early *PluginInstallOutput, release func(), err error) {
+	mf, prevRec := st.mf, st.prevRec
+	if err := m.checkCommandCollisions(mf); err != nil {
+		return prep, nil, nil, err
+	}
+
+	nodeBin, nodeVer, nodeOK := m.ProbeNodeRuntime(ctx)
+	if reqNode, needsNode := mf.Compatibility.RuntimeRequirements["node"]; needsNode && reqNode != "" {
+		if !nodeOK {
+			return prep, nil, nil, fmt.Errorf("%s requires Node.js (%s), which was not found on PATH", mf.Name, reqNode)
+		}
+	}
+
+	grantedPerms := slices.Clone(mf.Permissions)
+	if !req.in.AutoGrant && len(req.in.GrantPermissions) > 0 {
+		for _, reqP := range mf.Permissions {
+			if !slices.Contains(req.in.GrantPermissions, reqP) {
+				return prep, nil, nil, fmt.Errorf("required permission %q was not granted", reqP)
+			}
+		}
+	} else if !req.in.AutoGrant && prevRec != nil {
+		for _, reqP := range mf.Permissions {
+			if !slices.Contains(prevRec.GrantedPermissions, reqP) {
+				return prep, nil, nil, fmt.Errorf("upgrade of %s requests new permission %q; re-confirm permissions to proceed", mf.ID, reqP)
+			}
+		}
+	}
+
+	managedArtideck := st.sourceKind == "official_catalog" && !req.in.SkipPrewarm
+	prewarmed := false
+	runtimeVersion := ""
+	if managedArtideck {
+		var installed bool
+		mf, runtimeVersion, installed, err = m.prepareArtideckPair(ctx, mf, req.unpackDir, req.stageDir, nodeBin, prevRec, req.in)
+		if err != nil {
+			return prep, nil, nil, err
+		}
+		st.mf = mf
+		if installed {
+			status, stErr := m.Status(ctx, mf.ID)
+			return prep, &PluginInstallOutput{Extension: status, Prewarmed: true}, nil, stErr
+		}
+		if err := atomicWriteFile(filepath.Join(req.unpackDir, "kong", "upstream-source"), []byte(st.sourceURL+"\n"), 0600); err != nil {
+			return prep, nil, nil, err
+		}
+		prewarmed = true
+	}
+	if err := ctx.Err(); err != nil {
+		return prep, nil, nil, err
+	}
+
+	if managedArtideck && prevRec != nil {
+		var acquired bool
+		switch {
+		case req.in.artideck.artideckForce:
+			m.revokeViewTicketsForPlugin(mf.ID)
+			acquired = m.tryAcquireArtideckWriteLease(ctx, 3*time.Second)
+			if !acquired && ctx.Err() == nil {
+				m.mu.RLock()
+				prevMF := m.manifests[mf.ID]
+				m.mu.RUnlock()
+				_, _ = m.stopExtensionProcessesMode(ctx, mf.ID, prevMF, true)
+				acquired = m.tryAcquireArtideckWriteLease(ctx, 5*time.Second)
+			}
+		case req.in.artideck.artideckManual || !req.in.artideck.automatic:
+			acquired = m.tryAcquireArtideckWriteLease(ctx, 2*time.Second)
+		default:
+			acquired = m.tryAcquireIdleArtideck(m.agent)
+		}
+		if !acquired {
+			return prep, nil, nil, errArtideckUpdateBusy
+		}
+		release = func() { m.artideck.useMu.Unlock() }
+		if prevRec.RuntimeVersion == "" && prevRec.Source == "official_catalog" {
+			if err := m.pinLegacyArtideck(*prevRec); err != nil {
+				return prep, nil, release, err
+			}
+			prevRec.RuntimeVersion = artideckBundleRuntimeVersion(m.currentBundleDir(mf.ID))
+		}
+	}
+
+	return extInstallPrepared{
+		grantedPerms:    grantedPerms,
+		managedArtideck: managedArtideck,
+		prewarmed:       prewarmed,
+		runtimeVersion:  runtimeVersion,
+		nodeBin:         nodeBin,
+		nodeVer:         nodeVer,
+		nodeOK:          nodeOK,
+	}, nil, release, nil
+}
+
+func (m *ExtensionManager) commitAndPersistExtensionInstall(
+	ctx context.Context,
+	req extInstallStageReq,
+	st extInstallStageResult,
+	prep extInstallPrepared,
+) (PluginInstallOutput, error) {
+	mf, prevRec := st.mf, st.prevRec
+	verDest := m.versionBundleDir(mf.ID, mf.Version)
+	if err := os.MkdirAll(filepath.Dir(verDest), 0700); err != nil {
+		return PluginInstallOutput{}, err
+	}
+	var savedDir string
+	if _, err := os.Lstat(verDest); err == nil {
+		savedDir = filepath.Join(req.stageDir, "replaced-bundle")
+		if err := os.Rename(verDest, savedDir); err != nil {
+			return PluginInstallOutput{}, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return PluginInstallOutput{}, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(verDest)
+			if savedDir != "" {
+				_ = os.Rename(savedDir, verDest)
+			}
+		}
+	}()
+	if err := os.Rename(req.unpackDir, verDest); err != nil {
+		return PluginInstallOutput{}, fmt.Errorf("commit version directory: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return PluginInstallOutput{}, err
+	}
+	if prevRec != nil {
+		m.mu.RLock()
+		previousManifest := m.manifests[mf.ID]
+		m.mu.RUnlock()
+		if _, stopErr := m.stopExtensionProcessesMode(ctx, mf.ID, previousManifest, req.in.artideck.artideckForce); stopErr != nil && prep.managedArtideck {
+			return PluginInstallOutput{}, stopErr
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return PluginInstallOutput{}, err
+	}
+
+	curLink := m.currentBundleDir(mf.ID)
+	if err := atomicSymlink(filepath.Join("versions", mf.Version), curLink); err != nil {
+		return PluginInstallOutput{}, fmt.Errorf("activate current symlink: %w", err)
+	}
+
+	now := time.Now().UTC()
+	m.mu.Lock()
+	settings := mf.DefaultSettingsMap()
+	var projOverrides map[string]ExtensionProjectOverride
+	installedAt := now
+	var versions []string
+	if prevRec != nil {
+		installedAt = prevRec.InstalledAt
+		for k, v := range prevRec.Settings {
+			settings[k] = v
+		}
+		projOverrides = maps.Clone(prevRec.ProjectOverrides)
+		versions = slices.Clone(prevRec.InstalledVersions)
+	}
+	if !slices.Contains(versions, mf.Version) {
+		versions = append(versions, mf.Version)
+	}
+	retainedVersions := []string{mf.Version}
+
+	rec := ExtensionRecord{
+		ID:                 mf.ID,
+		Mechanism:          "plugin",
+		Runtime:            "bundle",
+		Surfaces:           slices.Clone(mf.Surfaces),
+		Name:               mf.Name,
+		Description:        mf.Description,
+		CurrentVersion:     mf.Version,
+		UpstreamVersion:    mf.UpstreamVersion,
+		RuntimeVersion:     prep.runtimeVersion,
+		InstalledVersions:  retainedVersions,
+		Enabled:            true,
+		State:              ExtStateActive,
+		Source:             st.sourceKind,
+		SourceURL:          st.sourceURL,
+		TrustTier:          st.trustTier,
+		Publisher:          mf.Publisher,
+		GrantedPermissions: prep.grantedPerms,
+		Settings:           settings,
+		ProjectOverrides:   projOverrides,
+		InstalledAt:        installedAt,
+		UpdatedAt:          now,
+	}
+	if prevRec != nil {
+		rec.Enabled = prevRec.Enabled
+		if !rec.Enabled {
+			rec.State = ExtStateInstalledDisabled
+		}
+	}
+	previousManifest := m.manifests[mf.ID]
+	restore := func() {
+		if prevRec == nil {
+			delete(m.index.Items, mf.ID)
+			delete(m.manifests, mf.ID)
+			_ = os.Remove(curLink)
+			m.removePluginShimsLocked(mf.ID, &mf)
+		} else {
+			m.index.Items[mf.ID] = *prevRec
+			m.manifests[mf.ID] = previousManifest
+			_ = atomicSymlink(filepath.Join("versions", prevRec.CurrentVersion), curLink)
+			if prevRec.Enabled && previousManifest != nil {
+				_ = m.materializeExtensionRuntimeLocked(mf.ID, *prevRec, *previousManifest)
+			}
+		}
+		m.refreshActiveFlagLocked()
+		_ = m.rebuildClaudeViewsLocked()
+	}
+	if err := m.materializeExtensionRuntimeLocked(mf.ID, rec, mf); err != nil {
+		restore()
+		m.mu.Unlock()
+		return PluginInstallOutput{}, err
+	}
+	if !rec.Enabled {
+		m.removePluginShimsLocked(mf.ID, &mf)
+	}
+	mfCopy := mf
+	m.manifests[mf.ID] = &mfCopy
+	m.index.Items[mf.ID] = rec
+	m.refreshActiveFlagLocked()
+	_ = m.rebuildClaudeViewsLocked()
+	if err := m.saveIndexLocked(); err != nil {
+		restore()
+		m.mu.Unlock()
+		return PluginInstallOutput{}, err
+	}
+	committed = true
+	m.pruneOldVersionsLocked(mf.ID, retainedVersions, versions)
+	statusInfo := m.statusInfoLocked(mf.ID, rec, prep.nodeOK, prep.nodeVer)
+	m.mu.Unlock()
+
+	prewarmed := prep.prewarmed
+	if !prep.managedArtideck && !req.in.SkipPrewarm && mf.ID == "artideck" && prep.nodeBin != "" {
+		if err := m.prewarmArtideckArtifacts(ctx, verDest, prep.nodeBin); err == nil {
+			prewarmed = true
+		} else {
+			m.logger.Printf("extmgr: artideck prewarm note (will retry on first invocation): %v", err)
+		}
+	}
+
+	m.notifyChanged(true)
+	return PluginInstallOutput{
+		Extension: statusInfo,
+		Prewarmed: prewarmed,
+	}, nil
+}

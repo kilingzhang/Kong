@@ -251,6 +251,24 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 		t.Fatalf("missing Server B row in Server A peer_nodes: %+v", rowsA)
 	}
 
+	// Verify shared iCloud credential keeps its "iCloud Mesh" label even after Server B connects as a mesh peer.
+	pairedClientsA, err := cliA.ListPairedClients(ctx)
+	if err != nil {
+		t.Fatalf("ListPairedClients A: %v", err)
+	}
+	var foundSharedICloud bool
+	for _, pc := range pairedClientsA {
+		if pc.Kind == "icloud" && pc.IsSharedICloud() {
+			foundSharedICloud = true
+			if pc.Label != "iCloud Mesh" {
+				t.Fatalf("shared iCloud credential label overwritten by mesh peer: got %q, want %q", pc.Label, "iCloud Mesh")
+			}
+		}
+	}
+	if !foundSharedICloud {
+		t.Fatalf("missing shared iCloud credential in ListPairedClients A: %+v", pairedClientsA)
+	}
+
 	// Record A's old iCloud token, then switch A to a different Apple Account ("apple-acct-2"):
 	// old token must be revoked and B must be purged from A's peer_nodes while linux-dev SSH host remains!
 	idRowBefore, ok, _ := srvA.db.GetNodeIdentity()

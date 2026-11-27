@@ -86,25 +86,54 @@ func (s *Server) loadNodeConfigLocked() NodeConfig {
 			cfg = DefaultNodeConfig(defNet)
 		}
 		// One-time adoption: if this host previously recorded onboarding completion
-		// in its own MeshProfile before onboarding moved to machine-local NodeConfig,
-		// preserve it locally without trusting another peer's MeshProfile.
-		if !cfg.OnboardingCompleted {
+		// or favorite models in its own MeshProfile before they moved to machine-local
+		// NodeConfig, preserve them locally without trusting another peer's MeshProfile.
+		if !cfg.OnboardingCompleted || len(cfg.Integrations.FavoriteModels) == 0 {
 			var rawMesh struct {
 				OriginHostID string `json:"origin_host_id"`
 				Interface    struct {
-					OnboardingCompleted bool `json:"onboarding_completed"`
+					OnboardingCompleted bool     `json:"onboarding_completed"`
+					FavoriteModels      []string `json:"favorite_models"`
 				} `json:"interface"`
 			}
 			if _, ok, err := s.db.GetConfigJSON(meshProfileConfigKey, &rawMesh); err == nil && ok {
-				if rawMesh.Interface.OnboardingCompleted && strings.TrimSpace(rawMesh.OriginHostID) != "" && strings.TrimSpace(rawMesh.OriginHostID) == strings.TrimSpace(s.hostID) {
-					cfg.OnboardingCompleted = true
-					if cfg.Revision == 0 {
-						cfg.Revision = 1
+				if strings.TrimSpace(rawMesh.OriginHostID) != "" && strings.TrimSpace(rawMesh.OriginHostID) == strings.TrimSpace(s.hostID) {
+					adopted := false
+					adoptedFavs := false
+					if !cfg.OnboardingCompleted && rawMesh.Interface.OnboardingCompleted {
+						cfg.OnboardingCompleted = true
+						adopted = true
 					}
-					if cfg.UpdatedAtUnixMs == 0 {
-						cfg.UpdatedAtUnixMs = time.Now().UnixMilli()
+					if len(cfg.Integrations.FavoriteModels) == 0 && len(rawMesh.Interface.FavoriteModels) > 0 {
+						cfg.Integrations.FavoriteModels = append([]string(nil), rawMesh.Interface.FavoriteModels...)
+						NormalizeNodeConfig(&cfg)
+						if len(cfg.Integrations.FavoriteModels) > 0 {
+							adopted = true
+							adoptedFavs = true
+						}
 					}
-					_ = s.saveNodeConfigLocked(cfg)
+					if adopted {
+						if cfg.Revision == 0 {
+							cfg.Revision = 1
+						}
+						if cfg.UpdatedAtUnixMs == 0 {
+							cfg.UpdatedAtUnixMs = time.Now().UnixMilli()
+						}
+						_ = s.saveNodeConfigLocked(cfg)
+						if adoptedFavs {
+							var rawMP MeshProfile
+							if _, mpOK, mpErr := s.db.GetConfigJSON(meshProfileConfigKey, &rawMP); mpErr == nil && mpOK {
+								rawMP.Interface.FavoriteModels = nil
+								NormalizeMeshProfile(&rawMP)
+								rev := rawMP.Revision
+								if rev == 0 {
+									rev = 1
+								}
+								_ = s.db.PutConfigJSON(meshProfileConfigKey, int64(rev), rawMP.OriginHostID, rawMP.UpdatedAtUnixMs, rawMP)
+								s.meshProfile.Interface.FavoriteModels = nil
+							}
+						}
+					}
 				}
 			}
 		}

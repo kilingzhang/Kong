@@ -18,6 +18,45 @@ import (
 	"time"
 )
 
+// handlePeerAgentIndexDelta applies one peer agent_index_delta event, resetting
+// the relay delta ring on same-revision runtime projections and returning true
+// when an asynchronous full resync was started.
+func (h *peerHub) handlePeerAgentIndexDelta(p *peerEntry, data json.RawMessage) bool {
+	var delta agentsvc.IndexDelta
+	if json.Unmarshal(data, &delta) != nil {
+		return false
+	}
+	var resyncCli *Client
+	var appliedDelta bool
+	p.mu.Lock()
+	if p.idx.hasIndex {
+		if applied, ok := agentsvc.ApplyIndexDelta(p.idx.agentIndex, delta); ok {
+			p.idx.agentIndex = applied
+			if delta.Revision <= p.idx.deltaRing.latestRev && agentsvc.IndexDeltaHasChanges(delta) {
+				p.idx.deltaRing.reset(0)
+			} else {
+				p.idx.deltaRing.record(delta)
+			}
+			appliedDelta = true
+		} else if !p.idx.resyncingIndex {
+			p.idx.resyncingIndex = true
+			resyncCli = p.client
+		}
+	} else if !p.idx.resyncingIndex {
+		p.idx.resyncingIndex = true
+		resyncCli = p.client
+	}
+	p.mu.Unlock()
+	if appliedDelta {
+		h.schedulePeerIndexCacheSave(p)
+	}
+	if resyncCli != nil {
+		go h.resyncPeerAgentIndex(p, resyncCli)
+		return true
+	}
+	return false
+}
+
 func (h *peerHub) handlePeerEvent(p *peerEntry, ev SequencedEvent) {
 	if h == nil || h.server == nil || p == nil {
 		return
@@ -40,32 +79,8 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev SequencedEvent) {
 			h.schedulePeerIndexCacheSave(p)
 		}
 	case "agent_index_delta":
-		var delta agentsvc.IndexDelta
-		if json.Unmarshal(ev.Data, &delta) == nil {
-			var resyncCli *Client
-			var appliedDelta bool
-			p.mu.Lock()
-			if p.idx.hasIndex {
-				if applied, ok := agentsvc.ApplyIndexDelta(p.idx.agentIndex, delta); ok {
-					p.idx.agentIndex = applied
-					p.idx.deltaRing.record(delta)
-					appliedDelta = true
-				} else if !p.idx.resyncingIndex {
-					p.idx.resyncingIndex = true
-					resyncCli = p.client
-				}
-			} else if !p.idx.resyncingIndex {
-				p.idx.resyncingIndex = true
-				resyncCli = p.client
-			}
-			p.mu.Unlock()
-			if appliedDelta {
-				h.schedulePeerIndexCacheSave(p)
-			}
-			if resyncCli != nil {
-				go h.resyncPeerAgentIndex(p, resyncCli)
-				return
-			}
+		if h.handlePeerAgentIndexDelta(p, ev.Data) {
+			return
 		}
 	case "terminal_index_changed":
 		var msg struct {

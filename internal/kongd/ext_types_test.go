@@ -12,8 +12,8 @@ func TestExtensionManifestValidation(t *testing.T) {
 		Mechanism:     "plugin",
 		Surfaces:      []string{"agent", "server", "web"},
 		Runtime:       "bundle",
-		ID:            "ryugi",
-		Name:          "Ryugi",
+		ID:            "artideck",
+		Name:          "Artideck",
 		Version:       "1.102.9-kong.1",
 		Publisher: ExtensionPublisher{
 			ID:           "kong-integrations",
@@ -22,7 +22,7 @@ func TestExtensionManifestValidation(t *testing.T) {
 			TrustTier:    ExtTrustOfficial,
 		},
 		CLI: []ExtensionCLISpec{
-			{Name: "ryugi", Path: "kong/ryugi-wrapper.sh"},
+			{Name: "artideck", Path: "kong/artideck-wrapper.sh"},
 		},
 		Skills: &ExtensionSkillsSpec{
 			Root:           "skills",
@@ -60,7 +60,7 @@ func TestExtensionManifestValidation(t *testing.T) {
 
 	// Reject path traversal in CLI or skill paths.
 	escape := valid
-	escape.CLI = []ExtensionCLISpec{{Name: "ryugi", Path: "../outside.sh"}}
+	escape.CLI = []ExtensionCLISpec{{Name: "artideck", Path: "../outside.sh"}}
 	if err := escape.Validate(); err == nil {
 		t.Fatal("expected path traversal in CLI path to be rejected")
 	}
@@ -83,18 +83,18 @@ func TestReleaseAttestationSignVerifyAndDowngradeGuard(t *testing.T) {
 			"test-key-1": pub,
 		},
 		MinSafeVersions: map[string]string{
-			"ryugi": "1.100.0",
+			"artideck": "1.100.0",
 		},
 	}
 
 	att := ReleaseAttestation{
 		SchemaVersion: 1,
 		KeyID:         "test-key-1",
-		PluginID:      "ryugi",
+		PluginID:      "artideck",
 		Version:       "1.102.9-kong.1",
 		OS:            "darwin",
 		Arch:          "arm64",
-		ArchiveName:   "ryugi-1.102.9-kong.1-darwin-arm64.tar.gz",
+		ArchiveName:   "artideck-1.102.9-kong.1-darwin-arm64.tar.gz",
 		ArchiveSHA256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
 		ArchiveSize:   4096,
 		PublishedAt:   "2026-11-23T00:00:00Z",
@@ -103,22 +103,34 @@ func TestReleaseAttestationSignVerifyAndDowngradeGuard(t *testing.T) {
 		t.Fatalf("sign attestation: %v", err)
 	}
 
-	if err := VerifyReleaseAttestation(att, policy, "ryugi", "darwin", "arm64", att.ArchiveSHA256, 4096, "1.102.8", false); err != nil {
+	if err := VerifyReleaseAttestation(ReleaseAttestationVerifyInput{
+		Attestation: att, Policy: policy, WantPluginID: "artideck", WantOS: "darwin", WantArch: "arm64",
+		ActualSHA256: att.ArchiveSHA256, ActualSize: 4096, CurrentVersion: "1.102.8",
+	}); err != nil {
 		t.Fatalf("verify valid upgrade attestation: %v", err)
 	}
 
 	// Reject downgrade when allowDowngrade=false.
-	if err := VerifyReleaseAttestation(att, policy, "ryugi", "darwin", "arm64", att.ArchiveSHA256, 4096, "1.103.0", false); err == nil {
+	if err := VerifyReleaseAttestation(ReleaseAttestationVerifyInput{
+		Attestation: att, Policy: policy, WantPluginID: "artideck", WantOS: "darwin", WantArch: "arm64",
+		ActualSHA256: att.ArchiveSHA256, ActualSize: 4096, CurrentVersion: "1.103.0",
+	}); err == nil {
 		t.Fatal("expected downgrade to be rejected without allowDowngrade")
 	}
-	if err := VerifyReleaseAttestation(att, policy, "ryugi", "darwin", "arm64", att.ArchiveSHA256, 4096, "1.103.0", true); err != nil {
+	if err := VerifyReleaseAttestation(ReleaseAttestationVerifyInput{
+		Attestation: att, Policy: policy, WantPluginID: "artideck", WantOS: "darwin", WantArch: "arm64",
+		ActualSHA256: att.ArchiveSHA256, ActualSize: 4096, CurrentVersion: "1.103.0", AllowDowngrade: true,
+	}); err != nil {
 		t.Fatalf("expected downgrade with allowDowngrade=true to pass, got: %v", err)
 	}
 
 	// Reject tampered version or OS.
 	tampered := att
 	tampered.OS = "linux"
-	if err := VerifyReleaseAttestation(tampered, policy, "ryugi", "linux", "arm64", att.ArchiveSHA256, 4096, "", false); err == nil {
+	if err := VerifyReleaseAttestation(ReleaseAttestationVerifyInput{
+		Attestation: tampered, Policy: policy, WantPluginID: "artideck", WantOS: "linux", WantArch: "arm64",
+		ActualSHA256: att.ArchiveSHA256, ActualSize: 4096,
+	}); err == nil {
 		t.Fatal("expected tampered OS to fail signature check")
 	}
 
@@ -128,20 +140,23 @@ func TestReleaseAttestationSignVerifyAndDowngradeGuard(t *testing.T) {
 	if err := SignAttestation(&revoked, priv); err != nil {
 		t.Fatalf("sign revoked: %v", err)
 	}
-	if err := VerifyReleaseAttestation(revoked, policy, "ryugi", "darwin", "arm64", att.ArchiveSHA256, 4096, "", false); err == nil {
+	if err := VerifyReleaseAttestation(ReleaseAttestationVerifyInput{
+		Attestation: revoked, Policy: policy, WantPluginID: "artideck", WantOS: "darwin", WantArch: "arm64",
+		ActualSHA256: att.ArchiveSHA256, ActualSize: 4096,
+	}); err == nil {
 		t.Fatal("expected version below MinSafeVersions to be rejected")
 	}
 }
 
 func TestBuiltInCatalogAndProjectOverrides(t *testing.T) {
 	cat := BuiltInExtensionCatalog()
-	if len(cat) == 0 || cat[0].ID != "ryugi" || cat[0].Name != "Ryugi" || cat[0].UpstreamAuthor != "Innei" {
+	if len(cat) == 0 || cat[0].ID != "artideck" || cat[0].Name != "Artideck" || cat[0].UpstreamAuthor != "Innei" {
 		t.Fatalf("unexpected built-in catalog: %+v", cat)
 	}
 
 	f := false
 	rec := ExtensionRecord{
-		ID:      "ryugi",
+		ID:      "artideck",
 		Enabled: true,
 		State:   ExtStateActive,
 		Settings: map[string]string{

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -749,5 +750,421 @@ func TestTranslationCancelFlightSuppressesLatePublish(t *testing.T) {
 	}
 	if tp.finishFlight(flight, "sess", "item", "hash", agentsvc.TurnItemOverlay{Status: "ready"}) {
 		t.Fatal("canceled flight must not publish a terminal overlay")
+	}
+}
+
+type countingTranslationGateway struct {
+	server      *httptest.Server
+	chatCalls   atomic.Int32
+	modelsCalls atomic.Int32
+	failNext    atomic.Bool
+}
+
+func newCountingTranslationGateway(t *testing.T, modelID string) *countingTranslationGateway {
+	t.Helper()
+	cg := &countingTranslationGateway{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, _ *http.Request) {
+		cg.modelsCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{{"id": modelID}},
+		})
+	})
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		cg.chatCalls.Add(1)
+		if cg.failNext.Swap(false) {
+			http.Error(w, `{"error":"temporary upstream error"}`, http.StatusInternalServerError)
+			return
+		}
+		var req struct {
+			Stream   bool `json:"stream"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		lastUser := ""
+		sysPrompt := ""
+		for _, m := range req.Messages {
+			if m.Role == "system" {
+				sysPrompt += m.Content
+			}
+			if m.Role == "user" {
+				lastUser = m.Content
+			}
+		}
+
+		replyText := `{"text":"Please fix the cache invalidation bug."}`
+		switch {
+		case strings.Contains(strings.ToLower(sysPrompt), "simplified chinese") || strings.Contains(strings.ToLower(lastUser), "fixed the cache"):
+			replyText = `{"translation":"我修复了缓存失效问题并验证了全部测试通过。","phrases":[{"expression":"cache invalidation","meaning":"缓存失效","example":"Cache invalidation is tricky."}]}`
+		case strings.Contains(lastUser, "不要缓存失败请求"):
+			replyText = `{"text":"Do not cache failed requests."}`
+		case strings.Contains(lastUser, "使用说明写着") || strings.Contains(lastUser, "本质都是读取本地文件") || strings.Contains(lastUser, "如果界面写着手动导入") || strings.Contains(lastUser, "新追问评论"):
+			out := strings.ReplaceAll(lastUser, "使用说明写着“不改动任何本地文件”", "The user guide says \"never changes any local file\"")
+			out = strings.ReplaceAll(out, "本质都是读取本地文件", "The point is reading local files.")
+			out = strings.ReplaceAll(out, "如果界面写着手动导入", "What if the screen says manual import")
+			out = strings.ReplaceAll(out, "新追问评论", "New follow-up comment")
+			b, _ := json.Marshal(map[string]string{"text": out})
+			replyText = string(b)
+		}
+
+		if req.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			chunk, _ := json.Marshal(map[string]any{
+				"choices": []map[string]any{
+					{"delta": map[string]any{"content": replyText}},
+				},
+			})
+			_, _ = w.Write([]byte("data: " + string(chunk) + "\n\ndata: [DONE]\n\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"role": "assistant", "content": replyText}},
+			},
+		})
+	})
+	cg.server = httptest.NewServer(mux)
+	t.Cleanup(cg.server.Close)
+	return cg
+}
+
+func startTestServerAtDir(t *testing.T, dir string, extra Config) (*Server, func()) {
+	t.Helper()
+	cfg := extra
+	cfg.StateDir = dir
+	cfg.SocketPath = filepath.Join(dir, "s.sock")
+	cfg.Endpoint = "unix://" + cfg.SocketPath
+	srv, err := NewServer(cfg, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatalf("NewServer(%s): %v", dir, err)
+	}
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Run(runCtx)
+	}()
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(cfg.SocketPath); err == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("timed out waiting for server at %s to stop", dir)
+			}
+		})
+	}
+	t.Cleanup(stop)
+	return srv, stop
+}
+
+func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	gw := newCountingTranslationGateway(t, "magpie-qwen-fast")
+	dirA, err := os.MkdirTemp("/tmp", "kong-tcache-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dirA) })
+
+	srvA, stopA := startTestServerAtDir(t, dirA, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	tcpA := findTCPListenerEndpoint(t, srvA)
+	connectDir := func(dir string) *Client {
+		cli, cErr := ConnectControl(ctx, ClientOptions{
+			Config: Config{
+				StateDir:   dir,
+				SocketPath: filepath.Join(dir, "s.sock"),
+				Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
+			},
+		})
+		if cErr != nil {
+			t.Fatalf("connect %s: %v", dir, cErr)
+		}
+		return cli
+	}
+	cliA := connectDir(dirA)
+
+	mp := srvA.MeshProfileSnapshot()
+	mp.Translation.Enabled = true
+	mp.Translation.DefaultEnabled = true
+	mp.Translation.LearningEnabled = true
+	if _, err := cliA.Call(ctx, "config.mesh.set", MeshProfileSetInput{Profile: mp}, nil); err != nil {
+		t.Fatalf("config.mesh.set: %v", err)
+	}
+	ncA := srvA.RedactedNodeConfig()
+	ncA.Translation.Enabled = true
+	ncA.Translation.BaseURL = gw.server.URL + "/v1"
+	ncA.Translation.AllowMeshBorrow = true
+	if _, err := cliA.Call(ctx, "config.node.set", NodeConfigSetInput{Config: ncA}, nil); err != nil {
+		t.Fatalf("config.node.set: %v", err)
+	}
+
+	// 1. BeforeTurnSend caches single prompt; second BeforeTurnSend + selection RPC reuse it with 0 LLM calls.
+	prompt1 := "请帮我修复缓存失效问题"
+	sent1, ok1 := srvA.translator.BeforeTurnSend(ctx, "sess-cache-1", "codex", prompt1, false)
+	if !ok1 || !strings.Contains(sent1, "cache invalidation") {
+		t.Fatalf("first BeforeTurnSend failed: ok=%v sent=%q", ok1, sent1)
+	}
+	if got := gw.chatCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 gateway chat call after first prompt, got %d", got)
+	}
+	sent2, ok2 := srvA.translator.BeforeTurnSend(ctx, "sess-cache-2", "codex", prompt1, false)
+	if !ok2 || sent2 != sent1 {
+		t.Fatalf("second BeforeTurnSend mismatch: ok=%v sent=%q", ok2, sent2)
+	}
+	if got := gw.chatCalls.Load(); got != 1 {
+		t.Fatalf("expected 0 extra gateway calls on repeated BeforeTurnSend, got %d", got)
+	}
+	var selToEN MeshTranslateInvokeOutput
+	if _, err := cliA.Call(ctx, "plugin.translation.translate", MeshTranslateInvokeInput{
+		Op:   "to_english",
+		Text: prompt1,
+	}, &selToEN); err != nil {
+		t.Fatalf("selection to_english from cache: %v", err)
+	}
+	if !selToEN.Cached || selToEN.Translated != sent1 || gw.chatCalls.Load() != 1 {
+		t.Fatalf("expected cached selection translation reusing BeforeTurnSend entry, got %+v calls=%d", selToEN, gw.chatCalls.Load())
+	}
+
+	// 2. Citation prompt caches full batch + standalone quote segment.
+	zhComment := "如果界面写着手动导入"
+	cit := citation.Citation{
+		Version:       1,
+		EnvironmentID: "local",
+		ThreadID:      "thr-c-1",
+		MessageID:     "msg-c-1",
+		Text:          "使用说明写着“不改动任何本地文件”",
+		Comment:       &zhComment,
+		Start:         1,
+		End:           5,
+	}
+	citPrompt1 := citation.ExpandForProvider("[Assistant quote](" + citation.FormatHref(cit) + ")\n本质都是读取本地文件")
+	outCit1, okCit1 := srvA.translator.BeforeTurnSend(ctx, "sess-cit-c1", "claude", citPrompt1, false)
+	if !okCit1 || !strings.Contains(outCit1, "The user guide says") {
+		t.Fatalf("first citation prompt failed: ok=%v out=%q", okCit1, outCit1)
+	}
+	callsAfterCit1 := gw.chatCalls.Load()
+	outCit2, okCit2 := srvA.translator.BeforeTurnSend(ctx, "sess-cit-c2", "claude", citPrompt1, false)
+	if !okCit2 || outCit2 != outCit1 || gw.chatCalls.Load() != callsAfterCit1 {
+		t.Fatalf("expected identical citation prompt to hit cache with 0 LLM calls, calls=%d->%d", callsAfterCit1, gw.chatCalls.Load())
+	}
+
+	// Re-quoting the same Chinese excerpt with a brand-new comment reuses the cached quote translation.
+	newComment := "新追问评论"
+	citReused := cit
+	citReused.Comment = &newComment
+	citPromptNewComment := citation.ExpandForProvider("[Assistant quote](" + citation.FormatHref(citReused) + ")")
+	outCitNew, okCitNew := srvA.translator.BeforeTurnSend(ctx, "sess-cit-c3", "claude", citPromptNewComment, false)
+	if !okCitNew {
+		t.Fatal("expected citation prompt with cached quote and new comment to succeed")
+	}
+	_, reusedEntries, okSplit := citation.SplitProviderBlock(outCitNew)
+	if !okSplit || len(reusedEntries) != 1 || !strings.Contains(reusedEntries[0].Citation.Text, "The user guide says") || citation.Comment(reusedEntries[0].Citation) != "New follow-up comment" {
+		t.Fatalf("unexpected reused-quote citation result: ok=%v entries=%+v", okSplit, reusedEntries)
+	}
+	if gw.chatCalls.Load() != callsAfterCit1+1 {
+		t.Fatalf("expected exactly 1 new gateway call for new comment only, got %d->%d", callsAfterCit1, gw.chatCalls.Load())
+	}
+
+	// 3. analyze_chinese caches across plugin.translation.translate (learning true/false), retranslate_item, and ObserveSessionEvent.
+	enReply := "I fixed the cache invalidation bug and verified all tests pass."
+	callsBeforeReply := gw.chatCalls.Load()
+	var anOut1 MeshTranslateInvokeOutput
+	if _, err := cliA.Call(ctx, "plugin.translation.translate", MeshTranslateInvokeInput{
+		Op:       "analyze_chinese",
+		Text:     enReply,
+		Learning: true,
+	}, &anOut1); err != nil {
+		t.Fatalf("analyze_chinese call 1: %v", err)
+	}
+	if anOut1.Cached || !strings.Contains(anOut1.Translated, "缓存失效") || len(anOut1.Phrases) == 0 {
+		t.Fatalf("unexpected analyze_chinese output 1: %+v", anOut1)
+	}
+	if gw.chatCalls.Load() != callsBeforeReply+1 {
+		t.Fatalf("expected 1 gateway call for analyze_chinese, got %d", gw.chatCalls.Load()-callsBeforeReply)
+	}
+
+	var anOut2 MeshTranslateInvokeOutput
+	if _, err := cliA.Call(ctx, "plugin.translation.translate", MeshTranslateInvokeInput{
+		Op:       "analyze_chinese",
+		Text:     enReply,
+		Learning: true,
+	}, &anOut2); err != nil {
+		t.Fatalf("analyze_chinese call 2: %v", err)
+	}
+	if !anOut2.Cached || anOut2.Translated != anOut1.Translated || gw.chatCalls.Load() != callsBeforeReply+1 {
+		t.Fatalf("expected learning=true cache hit, out=%+v calls=%d", anOut2, gw.chatCalls.Load())
+	}
+
+	var anOutNoLearn MeshTranslateInvokeOutput
+	if _, err := cliA.Call(ctx, "plugin.translation.translate", MeshTranslateInvokeInput{
+		Op:       "analyze_chinese",
+		Text:     enReply,
+		Learning: false,
+	}, &anOutNoLearn); err != nil {
+		t.Fatalf("analyze_chinese learning=false: %v", err)
+	}
+	if !anOutNoLearn.Cached || anOutNoLearn.Translated != anOut1.Translated || len(anOutNoLearn.Phrases) != 0 || gw.chatCalls.Load() != callsBeforeReply+1 {
+		t.Fatalf("expected learning=false to reuse cached translation without phrases, out=%+v calls=%d", anOutNoLearn, gw.chatCalls.Load())
+	}
+
+	// retranslate_item with Force=false returns ready overlay synchronously from cache with 0 LLM calls.
+	var retrOv agentsvc.TurnItemOverlay
+	if _, err := cliA.Call(ctx, "plugin.translation.retranslate_item", TranslationRetranslateInput{
+		SessionID: "sess-cache-1",
+		ItemID:    "item-cache-1",
+		Text:      enReply,
+		Force:     false,
+	}, &retrOv); err != nil {
+		t.Fatalf("retranslate_item Force=false: %v", err)
+	}
+	if retrOv.Status != "ready" || retrOv.Translated != anOut1.Translated || gw.chatCalls.Load() != callsBeforeReply+1 {
+		t.Fatalf("expected immediate cached overlay on Force=false, ov=%+v calls=%d", retrOv, gw.chatCalls.Load())
+	}
+
+	// ObserveSessionEvent in another session also hits cache with 0 LLM calls.
+	srvA.translator.ObserveSessionEvent(agentsvc.SessionEvent{
+		SessionID: "sess-cache-2",
+		ItemID:    "item-cache-2",
+		Type:      "item_completed",
+		Item: &agentsvc.TurnItem{
+			ID:     "item-cache-2",
+			Kind:   "assistant",
+			Status: "completed",
+			Text:   enReply,
+		},
+	})
+	itemsObs := []agentsvc.TurnItem{{ID: "item-cache-2", Kind: "assistant", Text: enReply}}
+	srvA.overlays.HydrateTurnItems("sess-cache-2", itemsObs)
+	if ov := itemsObs[0].ExtensionOverlays[TranslationPluginID]; ov == nil || ov.Status != "ready" || gw.chatCalls.Load() != callsBeforeReply+1 {
+		t.Fatalf("expected ObserveSessionEvent to hydrate from cache with 0 LLM calls, ov=%+v calls=%d", ov, gw.chatCalls.Load())
+	}
+
+	// retranslate_item with Force=true bypasses cache and calls gateway again.
+	if _, err := cliA.Call(ctx, "plugin.translation.retranslate_item", TranslationRetranslateInput{
+		SessionID: "sess-cache-1",
+		ItemID:    "item-cache-force",
+		Text:      enReply,
+		Force:     true,
+	}, nil); err != nil {
+		t.Fatalf("retranslate_item Force=true: %v", err)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) && gw.chatCalls.Load() == callsBeforeReply+1 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if gw.chatCalls.Load() != callsBeforeReply+2 {
+		t.Fatalf("expected Force=true to invoke gateway, calls=%d", gw.chatCalls.Load())
+	}
+
+	// 4. Failed gateway calls must never be cached.
+	gw.failNext.Store(true)
+	failPrompt := "请不要缓存失败请求"
+	if _, ok := srvA.translator.BeforeTurnSend(ctx, "sess-fail", "codex", failPrompt, false); ok {
+		t.Fatal("expected failed gateway call to degrade gracefully without transforming")
+	}
+	outRetry, okRetry := srvA.translator.BeforeTurnSend(ctx, "sess-fail", "codex", failPrompt, false)
+	if !okRetry || outRetry != "Do not cache failed requests." {
+		t.Fatalf("expected retry after failure to succeed cleanly, ok=%v out=%q", okRetry, outRetry)
+	}
+
+	// 5. Mesh borrow caches locally on Node B so B works even after Node A stops.
+	_, _, dirB := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	cliB := connectDir(dirB)
+	t.Cleanup(func() { cliB.Close(context.Background()) })
+	tokAforB, _, err := cliA.MintPairedClient(ctx, "Node B")
+	if err != nil {
+		t.Fatalf("mint token on A: %v", err)
+	}
+	if _, err := cliB.CallRaw(ctx, "hosts.put", HostsPutInput{
+		Host: HostRecord{
+			ID:        "host:mac-cache-a",
+			Label:     "Mac A",
+			Endpoints: []string{tcpA},
+			Token:     tokAforB,
+		},
+	}); err != nil {
+		t.Fatalf("B hosts.put A: %v", err)
+	}
+	waitForMeshNodeOnline(t, ctx, cliB, "host:mac-cache-a")
+
+	var borrowOut1 MeshTranslateInvokeOutput
+	if _, err := cliB.Call(ctx, "plugin.translation.translate", MeshTranslateInvokeInput{
+		Op:       "analyze_chinese",
+		Text:     enReply,
+		Learning: true,
+	}, &borrowOut1); err != nil {
+		t.Fatalf("Node B first borrow: %v", err)
+	}
+	if !strings.Contains(borrowOut1.Translated, "缓存失效") {
+		t.Fatalf("unexpected borrowed output on Node B: %+v", borrowOut1)
+	}
+
+	// Stop Node A and close the fake gateway completely!
+	cliA.Close(context.Background())
+	stopA()
+	gw.server.Close()
+
+	// Node B repeats the same request with A offline and gateway closed -> must hit Node B's own SQLite cache.
+	var borrowOut2 MeshTranslateInvokeOutput
+	if _, err := cliB.Call(ctx, "plugin.translation.translate", MeshTranslateInvokeInput{
+		Op:       "analyze_chinese",
+		Text:     enReply,
+		Learning: true,
+	}, &borrowOut2); err != nil {
+		t.Fatalf("Node B repeat offline cache hit failed: %v", err)
+	}
+	if !borrowOut2.Cached || borrowOut2.Translated != borrowOut1.Translated {
+		t.Fatalf("expected Node B cached hit after Node A offline, got %+v", borrowOut2)
+	}
+
+	// 6. Restart Node A on the same StateDir with fake gateway closed -> SQLite cache survives restart,
+	//    and cache.stats / cache.clear work as expected.
+	srvA2, stopA2 := startTestServerAtDir(t, dirA, Config{})
+	defer stopA2()
+	cliA2 := connectDir(dirA)
+	defer cliA2.Close(context.Background())
+
+	sentAfterRestart, okAfterRestart := srvA2.translator.BeforeTurnSend(ctx, "sess-restart", "codex", prompt1, false)
+	if !okAfterRestart || sentAfterRestart != sent1 {
+		t.Fatalf("expected BeforeTurnSend to hit persisted cache after restart, ok=%v sent=%q", okAfterRestart, sentAfterRestart)
+	}
+	var anAfterRestart MeshTranslateInvokeOutput
+	if _, err := cliA2.Call(ctx, "plugin.translation.translate", MeshTranslateInvokeInput{
+		Op:       "analyze_chinese",
+		Text:     enReply,
+		Learning: true,
+	}, &anAfterRestart); err != nil {
+		t.Fatalf("expected plugin.translation.translate to hit persisted cache after restart: %v", err)
+	}
+	if !anAfterRestart.Cached || anAfterRestart.Translated != anOut1.Translated {
+		t.Fatalf("unexpected post-restart cached result: %+v", anAfterRestart)
+	}
+
+	var statsOut TranslationCacheStatsOutput
+	if _, err := cliA2.Call(ctx, "plugin.translation.cache.stats", nil, &statsOut); err != nil || statsOut.Entries == 0 {
+		t.Fatalf("expected non-zero cache stats after restart, out=%+v err=%v", statsOut, err)
+	}
+	var clearOut TranslationCacheClearOutput
+	if _, err := cliA2.Call(ctx, "plugin.translation.cache.clear", nil, &clearOut); err != nil || clearOut.Cleared != statsOut.Entries {
+		t.Fatalf("expected cache clear to remove %d entries, out=%+v err=%v", statsOut.Entries, clearOut, err)
+	}
+	var statsAfterClear TranslationCacheStatsOutput
+	if _, err := cliA2.Call(ctx, "plugin.translation.cache.stats", nil, &statsAfterClear); err != nil || statsAfterClear.Entries != 0 {
+		t.Fatalf("expected 0 entries after cache clear, out=%+v err=%v", statsAfterClear, err)
 	}
 }

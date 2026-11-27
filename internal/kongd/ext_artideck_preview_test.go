@@ -15,7 +15,7 @@ import (
 	"kong/internal/agentsvc"
 )
 
-func TestRyugiViewTicketRestoresLegacyPreview(t *testing.T) {
+func TestArtideckViewTicketRestoresLegacyPreview(t *testing.T) {
 	ctx := t.Context()
 	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
@@ -23,9 +23,9 @@ func TestRyugiViewTicketRestoresLegacyPreview(t *testing.T) {
 	}
 	t.Cleanup(srv.Shutdown)
 	if _, _, found := srv.extMgr.ProbeNodeRuntime(ctx); !found {
-		t.Skip("Node.js is required for the legacy Ryugi launcher fixture")
+		t.Skip("Node.js is required for the legacy Artideck launcher fixture")
 	}
-	project, _, err := srv.agent.AddProject("Ryugi preview", t.TempDir())
+	project, _, err := srv.agent.AddProject("Artideck preview", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,8 +37,8 @@ func TestRyugiViewTicketRestoresLegacyPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["ryugi"] = ExtensionRecord{
-		ID: "ryugi", Source: "official_catalog", Enabled: true, State: ExtStateActive,
+	srv.extMgr.index.Items["artideck"] = ExtensionRecord{
+		ID: "artideck", Source: "official_catalog", Enabled: true, State: ExtStateActive,
 		GrantedPermissions: []string{ExtPermServiceLocalHTTP, ExtPermFSProjectDotDirPfx + ".ryugi", ExtPermNetworkNPMRegistry, ExtPermSessionReviewWake},
 	}
 	srv.extMgr.mu.Unlock()
@@ -70,7 +70,7 @@ func TestRyugiViewTicketRestoresLegacyPreview(t *testing.T) {
 		return fmt.Sprintf(`{"url":%q}`, hubURL+"/?key=test-preview-key")
 	}
 	writeFile(serverInfo, infoJSON(staleURL))
-	launcher := filepath.Join(srv.extMgr.currentBundleDir("ryugi"), "skills", "artifacts", "app", "ryugi.cjs")
+	launcher := filepath.Join(srv.extMgr.currentBundleDir("artideck"), "skills", "artifacts", "app", "ryugi.cjs")
 	watcher := filepath.Join(filepath.Dir(launcher), "cmd-comment-watch.cjs")
 	watched := filepath.Join(project.RootPath, "watched-session")
 	writeFile(watcher, fmt.Sprintf(`const fs = require('node:fs');
@@ -88,7 +88,7 @@ fs.writeFileSync(%q, %q);
 	issueTicket := func(projectRoot string) (PluginIssueViewTicketOutput, *APIError) {
 		t.Helper()
 		request, err := json.Marshal(PluginIssueViewTicketInput{
-			PluginID: "ryugi", ProjectRoot: projectRoot, SessionID: session.ID,
+			PluginID: "artideck", ProjectRoot: projectRoot, SessionID: session.ID,
 			RouteKind: "hub", Subpath: "artboard/settings-page",
 		})
 		if err != nil {
@@ -110,7 +110,7 @@ fs.writeFileSync(%q, %q);
 
 	for range 2 {
 		out, err := issueTicket(project.RootPath)
-		if err != nil || out.Ticket == "" || out.TargetPath != "/ext/ryugi/hub/artboard/settings-page" {
+		if err != nil || out.Ticket == "" || out.TargetPath != "/ext/artideck/hub/artboard/settings-page" {
 			t.Fatalf("issue view ticket: %+v, %v", out, err)
 		}
 	}
@@ -131,7 +131,7 @@ fs.writeFileSync(%q, %q);
 	}
 }
 
-func TestRyugiManagedHubIgnoresExternalProjectServerInfoFlip(t *testing.T) {
+func TestArtideckManagedHubIgnoresExternalProjectServerInfoFlip(t *testing.T) {
 	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestRyugiManagedHubIgnoresExternalProjectServerInfoFlip(t *testing.T) {
 	t.Cleanup(srv.Shutdown)
 
 	projRoot := t.TempDir()
-	managedDir := filepath.Join(srv.extMgr.pluginDataDir("ryugi"), "server")
+	managedDir := filepath.Join(srv.extMgr.pluginDataDir("artideck"), "server")
 	if err := os.MkdirAll(managedDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -164,9 +164,9 @@ func TestRyugiManagedHubIgnoresExternalProjectServerInfoFlip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hubURL, boardURL, _, err := srv.extMgr.readRyugiServerInfo(projRoot)
+	hubURL, boardURL, _, err := srv.extMgr.readArtideckServerInfo(projRoot)
 	if err != nil {
-		t.Fatalf("readRyugiServerInfo: %v", err)
+		t.Fatalf("readArtideckServerInfo: %v", err)
 	}
 	if hubURL.Port() != "27320" || boardURL.Port() != "27330" {
 		t.Fatalf("expected managed hub 27320/27330 even after external server-info flip, got %s/%s", hubURL.Port(), boardURL.Port())
@@ -181,9 +181,9 @@ func TestRyugiManagedHubIgnoresExternalProjectServerInfoFlip(t *testing.T) {
 	if err := os.WriteFile(otherInfo, []byte(`{"url":"http://localhost:27319/","port":27319,"boardPort":27329}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	hubURL, boardURL, _, err = srv.extMgr.readRyugiServerInfo(otherRoot)
+	hubURL, boardURL, _, err = srv.extMgr.readArtideckServerInfo(otherRoot)
 	if err != nil {
-		t.Fatalf("fallback readRyugiServerInfo: %v", err)
+		t.Fatalf("fallback readArtideckServerInfo: %v", err)
 	}
 	if hubURL.Port() != "27319" || boardURL.Port() != "27329" {
 		t.Fatalf("expected fallback to project server-info 27319/27329, got %s/%s", hubURL.Port(), boardURL.Port())
@@ -194,16 +194,16 @@ func TestRyugiManagedHubIgnoresExternalProjectServerInfoFlip(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(managedDir, "server-info"), []byte(deadInfo), 0600); err != nil {
 		t.Fatal(err)
 	}
-	hubURL, _, _, err = srv.extMgr.readRyugiServerInfo(projRoot)
+	hubURL, _, _, err = srv.extMgr.readArtideckServerInfo(projRoot)
 	if err != nil {
-		t.Fatalf("dead-managed fallback readRyugiServerInfo: %v", err)
+		t.Fatalf("dead-managed fallback readArtideckServerInfo: %v", err)
 	}
 	if hubURL.Port() != "27319" {
 		t.Fatalf("expected fallback to project server-info 27319 when managed PID is dead, got %s", hubURL.Port())
 	}
 }
 
-func TestRyugiAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
+func TestArtideckAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
 	stateDir := t.TempDir()
 	srv, err := NewServer(Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
 	if err != nil {
@@ -213,13 +213,13 @@ func TestRyugiAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
 
 	// Disabled / uninstalled returns nil env.
 	if env := srv.extMgr.ExtensionAgentEnv(); len(env) != 0 {
-		t.Fatalf("expected empty ExtensionAgentEnv when Ryugi is not installed, got %v", env)
+		t.Fatalf("expected empty ExtensionAgentEnv when Artideck is not installed, got %v", env)
 	}
 
-	// Simulate an already-installed legacy Ryugi bundle without pinned cli.cjs,
+	// Simulate an already-installed legacy Artideck bundle without pinned cli.cjs,
 	// plus a cached 1.105.2 runtime in Kong's extension data cache.
 	ver := "1.105.3-kong.1"
-	bundleDir := srv.extMgr.versionBundleDir("ryugi", ver)
+	bundleDir := srv.extMgr.versionBundleDir("artideck", ver)
 	writeFile := func(path, content string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -232,21 +232,21 @@ func TestRyugiAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
 	writeFile(filepath.Join(bundleDir, "skills", "using-ryugi", "SKILL.md"), "# using-ryugi\n")
 	writeFile(filepath.Join(bundleDir, "skills", "artifacts", "app", "ryugi.cjs"), "// launcher\n")
 	writeFile(filepath.Join(bundleDir, "LICENSE"), "MIT\n")
-	if _, err := ApplyRyugiOverlay(bundleDir, "1.105.3"); err != nil {
+	if _, err := ApplyArtideckOverlay(bundleDir, "1.105.3"); err != nil {
 		t.Fatal(err)
 	}
-	if err := atomicSymlink(filepath.Join("versions", ver), srv.extMgr.currentBundleDir("ryugi")); err != nil {
+	if err := atomicSymlink(filepath.Join("versions", ver), srv.extMgr.currentBundleDir("artideck")); err != nil {
 		t.Fatal(err)
 	}
-	cacheRoot := filepath.Join(srv.extMgr.pluginDataDir("ryugi"), "cache", "ryugi", "artifacts")
+	cacheRoot := filepath.Join(srv.extMgr.pluginDataDir("artideck"), "cache", "ryugi", "artifacts")
 	writeFile(filepath.Join(cacheRoot, "latest.json"), `{"version":"1.105.2","checkedAt":1}`)
 	writeFile(filepath.Join(cacheRoot, "1.105.2", "node_modules", "ryugi-artifacts", "package.json"), `{"name":"ryugi-artifacts","version":"1.105.2"}`)
 	writeFile(filepath.Join(cacheRoot, "1.105.2", "node_modules", "ryugi-artifacts", "dist", "cli.cjs"), "// cli\n")
 
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["ryugi"] = ExtensionRecord{
-		ID:             "ryugi",
-		Name:           "Ryugi",
+	srv.extMgr.index.Items["artideck"] = ExtensionRecord{
+		ID:             "artideck",
+		Name:           "Artideck",
 		Source:         "official_catalog",
 		CurrentVersion: ver,
 		Enabled:        true,
@@ -262,21 +262,21 @@ func TestRyugiAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
 		t.Fatalf("ReconcileOnStartup: %v", err)
 	}
 	if !fileExists(filepath.Join(bundleDir, "skills", "artifacts", "app", "cli.cjs")) {
-		t.Fatal("expected ReconcileOnStartup to pin legacy Ryugi cli.cjs so direct ryugi.cjs never hits ~/.cache")
+		t.Fatal("expected ReconcileOnStartup to pin legacy Artideck cli.cjs so direct ryugi.cjs never hits ~/.cache")
 	}
 
 	env := srv.extMgr.ExtensionAgentEnv()
-	if env["RYUGI_SERVER_HOME"] != filepath.Join(srv.extMgr.pluginDataDir("ryugi"), "server") {
+	if env["RYUGI_SERVER_HOME"] != filepath.Join(srv.extMgr.pluginDataDir("artideck"), "server") {
 		t.Fatalf("unexpected RYUGI_SERVER_HOME: %v", env)
 	}
-	if env["RYUGI_HOSTS_CONFIG"] != filepath.Join(srv.extMgr.pluginDataDir("ryugi"), "hosts.json") {
+	if env["RYUGI_HOSTS_CONFIG"] != filepath.Join(srv.extMgr.pluginDataDir("artideck"), "hosts.json") {
 		t.Fatalf("unexpected RYUGI_HOSTS_CONFIG: %v", env)
 	}
 	if env["RYUGI_NO_UPDATE_CHECK"] != "1" {
 		t.Fatalf("expected RYUGI_NO_UPDATE_CHECK=1, got %v", env)
 	}
 	if _, hasVer := env["RYUGI_ARTIFACTS_VERSION"]; hasVer {
-		t.Fatalf("ExtensionAgentEnv must stay version-invariant across Ryugi updates: %v", env)
+		t.Fatalf("ExtensionAgentEnv must stay version-invariant across Artideck updates: %v", env)
 	}
 	if _, hasXDG := env["XDG_CACHE_HOME"]; hasXDG {
 		t.Fatalf("ExtensionAgentEnv must not override global XDG_CACHE_HOME: %v", env)
@@ -284,9 +284,9 @@ func TestRyugiAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
 
 	launcher := filepath.Join(bundleDir, "skills", "artifacts", "app", "ryugi.cjs")
 	rawPrompt := fmt.Sprintf(`List them with node "%s" comment list --project-dir "/repo"`, launcher)
-	rewritten := rewriteRyugiLauncherCommand(rawPrompt, srv.extMgr.currentBundleDir("ryugi"))
-	wantPrompt := `List them with ryugi comment list --project-dir "/repo"`
+	rewritten := rewriteArtideckLauncherCommand(rawPrompt, srv.extMgr.currentBundleDir("artideck"))
+	wantPrompt := `List them with artideck comment list --project-dir "/repo"`
 	if rewritten != wantPrompt {
-		t.Fatalf("rewriteRyugiLauncherCommand = %q, want %q", rewritten, wantPrompt)
+		t.Fatalf("rewriteArtideckLauncherCommand = %q, want %q", rewritten, wantPrompt)
 	}
 }

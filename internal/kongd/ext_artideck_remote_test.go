@@ -18,13 +18,13 @@ import (
 	"kong/internal/agentsvc"
 )
 
-func TestRyugiPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
+func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 	t.Setenv("CLAUDE_USAGE_LIMITS_DISABLE", "1")
 	srv, _, stateDir := startPhase1TestServer(t, Config{
 		DisableMCPHTTP:   true,
 		DirectListenAddr: "127.0.0.1:0",
 	})
-	token, _, err := srv.transports.pairing.mint("Remote Ryugi Client")
+	token, _, err := srv.transports.pairing.mint("Remote Artideck Client")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,20 +40,20 @@ func TestRyugiPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["ryugi"] = ExtensionRecord{
-		ID: "ryugi", Enabled: true, State: ExtStateActive,
+	srv.extMgr.index.Items["artideck"] = ExtensionRecord{
+		ID: "artideck", Enabled: true, State: ExtStateActive,
 		GrantedPermissions: []string{ExtPermServiceLocalHTTP, ExtPermFSProjectDotDirPfx + ".ryugi", ExtPermSessionReviewWake},
 	}
 	srv.extMgr.mu.Unlock()
 
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("key") != "ryugi-key" {
-			http.Error(w, "missing Ryugi key", http.StatusUnauthorized)
+		if r.URL.Query().Get("key") != "artideck-key" {
+			http.Error(w, "missing Artideck key", http.StatusUnauthorized)
 			return
 		}
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" ||
 			r.Header.Get("X-Kong-Ext-Ticket") != "" {
-			http.Error(w, "Kong credentials forwarded to Ryugi", http.StatusBadRequest)
+			http.Error(w, "Kong credentials forwarded to Artideck", http.StatusBadRequest)
 			return
 		}
 		switch r.URL.Path {
@@ -64,7 +64,7 @@ func TestRyugiPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 			if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil ||
 				body["host"] != "kong" || body["session"] != session.ID || body["project"] != worktree ||
 				body["artifact"] != "document/remote-plan" {
-				http.Error(w, "incorrect Ryugi review subscription", http.StatusBadRequest)
+				http.Error(w, "incorrect Artideck review subscription", http.StatusBadRequest)
 				return
 			}
 			fmt.Fprint(w, `{"subscribed":true}`)
@@ -88,7 +88,7 @@ func TestRyugiPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(stateFile), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(stateFile, []byte(fmt.Sprintf(`{"url":%q}`, hub.URL+"/?key=ryugi-key")), 0600); err != nil {
+		if err := os.WriteFile(stateFile, []byte(fmt.Sprintf(`{"url":%q}`, hub.URL+"/?key=artideck-key")), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,7 +115,7 @@ func TestRyugiPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 	defer cli.Close(ctx)
 
 	input := PluginIssueViewTicketInput{
-		PluginID: "ryugi", SessionID: session.ID, ProjectRoot: t.TempDir(),
+		PluginID: "artideck", SessionID: session.ID, ProjectRoot: t.TempDir(),
 		RouteKind: "hub", Subpath: "document/aBcd249pX8",
 	}
 	var ticket PluginIssueViewTicketOutput

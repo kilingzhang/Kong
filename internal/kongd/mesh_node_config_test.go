@@ -55,6 +55,7 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	updated.Interface.Scheme = 2
 	updated.Interface.Language = "zh-Hans"
 	updated.Interface.OnboardingCompleted = true
+	updated.Interface.FavoriteModels = []string{"codex:should-not-replicate"}
 	updated.Archive.AutoArchiveSettledAfter = "7d"
 	updated.Translation.ReadingMode = "chinese"
 	updated.Themes.Custom = []MeshCustomTheme{
@@ -92,7 +93,7 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	if err != nil || !hasMesh {
 		t.Fatalf("read mesh_profile from kong.db: has=%v err=%v", hasMesh, err)
 	}
-	for _, forbidden := range []string{"base_url", "api_key", "codex_binary_path", "127.0.0.1:3425", "onboarding_completed"} {
+	for _, forbidden := range []string{"base_url", "api_key", "codex_binary_path", "127.0.0.1:3425", "onboarding_completed", "favorite_models"} {
 		if strings.Contains(meshDisk, forbidden) {
 			t.Fatalf("mesh_profile leaked node-local field %q", forbidden)
 		}
@@ -106,6 +107,7 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	nodeNext := nodeInit
 	nodeNext.OnboardingCompleted = true
 	nodeNext.Integrations.CodexBinaryPath = "/opt/homebrew/bin/codex"
+	nodeNext.Integrations.FavoriteModels = []string{"codex:gpt-5.4", " CODEX:GPT-5.4 ", ""}
 	nodeNext.Translation.Enabled = true
 	nodeNext.Translation.BaseURL = "http://127.0.0.1:3425/v1"
 	nodeNext.Translation.Model = "qwen-local"
@@ -115,6 +117,9 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	var nodeSaved NodeConfig
 	if _, err := cli.Call(ctx, "config.node.set", NodeConfigSetInput{Config: nodeNext}, &nodeSaved); err != nil {
 		t.Fatalf("config.node.set: %v", err)
+	}
+	if len(nodeSaved.Integrations.FavoriteModels) != 1 || nodeSaved.Integrations.FavoriteModels[0] != "codex:gpt-5.4" {
+		t.Fatalf("Integrations.FavoriteModels = %+v, want [codex:gpt-5.4]", nodeSaved.Integrations.FavoriteModels)
 	}
 	if nodeSaved.Translation.APIKey != "" {
 		t.Fatalf("APIKey leaked over wire: %q", nodeSaved.Translation.APIKey)
@@ -154,6 +159,9 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	}
 	if !nodeCleared.OnboardingCompleted {
 		t.Fatalf("expected local OnboardingCompleted to remain true across partial config.node.set updates")
+	}
+	if len(nodeCleared.Integrations.FavoriteModels) != 1 || nodeCleared.Integrations.FavoriteModels[0] != "codex:gpt-5.4" {
+		t.Fatalf("expected FavoriteModels preserved across partial config.node.set updates, got %v", nodeCleared.Integrations.FavoriteModels)
 	}
 
 	// 3. Server-side drafts + workspace layout + bootstrap delivery.
@@ -390,19 +398,24 @@ func TestNodeConfigOneTimeOnboardingMigrationRespectsHostOwnership(t *testing.T)
 	legacyOwn.Revision = 5
 	legacyOwn.OriginHostID = ownHostID
 	legacyOwn.Interface.OnboardingCompleted = true
+	legacyOwn.Interface.FavoriteModels = []string{"codex:local-owned-model"}
 	if err := srvOwn.db.PutConfigJSON(meshProfileConfigKey, 5, ownHostID, time.Now().UnixMilli(), legacyOwn); err != nil {
 		t.Fatalf("seed legacy own mesh_profile: %v", err)
 	}
 	srvOwn.docs.configMu.Lock()
 	srvOwn.docs.nodeConfigLoaded = false
 	srvOwn.docs.configMu.Unlock()
-	if !srvOwn.RedactedNodeConfig().OnboardingCompleted {
+	ownNC := srvOwn.RedactedNodeConfig()
+	if !ownNC.OnboardingCompleted {
 		t.Fatalf("expected local NodeConfig to adopt OnboardingCompleted from self-authored legacy mesh_profile")
+	}
+	if len(ownNC.Integrations.FavoriteModels) != 1 || ownNC.Integrations.FavoriteModels[0] != "codex:local-owned-model" {
+		t.Fatalf("expected local NodeConfig to adopt FavoriteModels from self-authored legacy mesh_profile, got %v", ownNC.Integrations.FavoriteModels)
 	}
 	_ = srvOwn.agent.Close()
 	_ = srvOwn.db.Close()
 
-	// 2. Legacy mesh_profile authored by ANOTHER peer must NOT mark this host onboarded.
+	// 2. Legacy mesh_profile authored by ANOTHER peer must NOT mark this host onboarded or adopt peer favorites.
 	statePeer := t.TempDir()
 	srvPeer, err := NewServer(Config{StateDir: statePeer, DisableMCPHTTP: true}, nil)
 	if err != nil {
@@ -412,14 +425,19 @@ func TestNodeConfigOneTimeOnboardingMigrationRespectsHostOwnership(t *testing.T)
 	legacyPeer.Revision = 9
 	legacyPeer.OriginHostID = "hostid:some-other-device"
 	legacyPeer.Interface.OnboardingCompleted = true
+	legacyPeer.Interface.FavoriteModels = []string{"antigravity:peer-only-model"}
 	if err := srvPeer.db.PutConfigJSON(meshProfileConfigKey, 9, legacyPeer.OriginHostID, time.Now().UnixMilli(), legacyPeer); err != nil {
 		t.Fatalf("seed legacy peer mesh_profile: %v", err)
 	}
 	srvPeer.docs.configMu.Lock()
 	srvPeer.docs.nodeConfigLoaded = false
 	srvPeer.docs.configMu.Unlock()
-	if srvPeer.RedactedNodeConfig().OnboardingCompleted {
+	peerNC := srvPeer.RedactedNodeConfig()
+	if peerNC.OnboardingCompleted {
 		t.Fatalf("local NodeConfig must NOT adopt OnboardingCompleted from another peer's legacy mesh_profile")
+	}
+	if len(peerNC.Integrations.FavoriteModels) != 0 {
+		t.Fatalf("local NodeConfig must NOT adopt FavoriteModels from another peer's legacy mesh_profile, got %v", peerNC.Integrations.FavoriteModels)
 	}
 	_ = srvPeer.agent.Close()
 	_ = srvPeer.db.Close()

@@ -79,7 +79,9 @@ func (s *Server) registerTranslationMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.Text) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id and text are required")
 		}
-		s.translator.TranslateAssistantItemAsync(in.SessionID, in.ItemID, in.Text, in.Force)
+		if ov, hit := s.translator.translateAssistantItem(in.SessionID, in.ItemID, in.Text, in.Force); hit && ov != nil {
+			return *ov, nil
+		}
 		return map[string]any{"queued": true}, nil
 	})
 
@@ -94,16 +96,35 @@ func (s *Server) registerTranslationMethods() {
 		return TranslationCancelOutput{Canceled: s.translator.CancelAssistantItem(in.SessionID, in.ItemID)}, nil
 	})
 
+	s.RegisterMethod("plugin.translation.cache.stats", "Return cached translation entry count for this node.", false, func(_ context.Context, p Principal, _ json.RawMessage) (any, *APIError) {
+		if !canManageDevice(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Reading translation cache stats requires an authenticated owner or paired device.")
+		}
+		return TranslationCacheStatsOutput{Entries: s.translator.cacheCount()}, nil
+	})
+
+	s.RegisterMethod("plugin.translation.cache.clear", "Clear persisted translation cache entries on this node.", true, func(_ context.Context, p Principal, _ json.RawMessage) (any, *APIError) {
+		if !canManageDevice(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Clearing translation cache requires an authenticated owner or paired device.")
+		}
+		return TranslationCacheClearOutput{Cleared: s.translator.clearCache()}, nil
+	})
+
 	s.RegisterMethod("plugin.translation.translate", "Translate or analyze text using this node's local backend, falling back to an online mesh peer.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
 		if !canManageDevice(p) {
 			return nil, NewAPIError(ErrCodeRefused, 403, "Translating text requires an authenticated owner or paired device.")
 		}
 		var in MeshTranslateInvokeInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Text) == "" {
+		if err := json.Unmarshal(payload, &in); err != nil || (strings.TrimSpace(in.Text) == "" && len(in.Batch) == 0) {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "op and text are required")
 		}
 		if in.Op != "to_english" && in.Op != "analyze_chinese" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "unsupported translation op")
+		}
+		if !in.Force {
+			if cached, ok := s.translator.lookupInvokeCache(in); ok {
+				return cached, nil
+			}
 		}
 		nc := s.RedactedNodeConfig().Translation
 		var localErr *APIError
@@ -117,6 +138,7 @@ func (s *Server) registerTranslationMethods() {
 		if s.transports.peerHub != nil {
 			peerRes, bErr := s.translator.invokeBorrow(ctx, in)
 			if bErr == nil {
+				s.translator.storeInvokeCache(in, peerRes)
 				return peerRes, nil
 			}
 			if localErr != nil {
@@ -142,7 +164,7 @@ func (s *Server) registerTranslationMethods() {
 			return nil, NewAPIError(ErrCodeNotSupported, 503, "this node does not offer mesh translation borrowing")
 		}
 		var in MeshTranslateInvokeInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Text) == "" {
+		if err := json.Unmarshal(payload, &in); err != nil || (strings.TrimSpace(in.Text) == "" && len(in.Batch) == 0) {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "op and text are required")
 		}
 		out, apiErr := s.translator.executeLocal(ctx, in, true)
@@ -154,6 +176,12 @@ func (s *Server) registerTranslationMethods() {
 }
 
 func (tp *translatePlugin) executeLocal(ctx context.Context, in MeshTranslateInvokeInput, meshBorrow bool) (MeshTranslateInvokeOutput, *APIError) {
+	if !in.Force {
+		if cached, ok := tp.lookupInvokeCache(in); ok {
+			cached.ProviderNodeID = tp.server.hostID
+			return cached, nil
+		}
+	}
 	nc := tp.server.RedactedNodeConfig().Translation
 	cl, base, _ := tp.localClient("", "", "")
 	resolvedModel, err := cl.ResolveModel(ctx)
@@ -178,24 +206,28 @@ func (tp *translatePlugin) executeLocal(ctx context.Context, in MeshTranslateInv
 			if len(outs) > 0 {
 				first = outs[0]
 			}
-			return MeshTranslateInvokeOutput{
+			out := MeshTranslateInvokeOutput{
 				Translated:      first,
 				BatchTranslated: outs,
 				ProviderKey:     provKey,
 				Model:           resolvedModel,
 				ProviderNodeID:  tp.server.hostID,
-			}, nil
+			}
+			tp.storeInvokeCache(in, out)
+			return out, nil
 		}
 		sentEN, err := cl.TranslateToEnglish(ctx, in.Text)
 		if err != nil {
 			return MeshTranslateInvokeOutput{}, NewAPIError(ErrCodeClientUnavailable, 502, err.Error())
 		}
-		return MeshTranslateInvokeOutput{
+		out := MeshTranslateInvokeOutput{
 			Translated:     sentEN,
 			ProviderKey:    provKey,
 			Model:          resolvedModel,
 			ProviderNodeID: tp.server.hostID,
-		}, nil
+		}
+		tp.storeInvokeCache(in, out)
+		return out, nil
 	case "analyze_chinese":
 		res, err := cl.AnalyzeToChineseStream(ctx, in.Text, in.Learning, nil)
 		if err != nil {
@@ -209,14 +241,16 @@ func (tp *translatePlugin) executeLocal(ctx context.Context, in MeshTranslateInv
 				Example:    ph.Example,
 			})
 		}
-		return MeshTranslateInvokeOutput{
+		out := MeshTranslateInvokeOutput{
 			Translated:     res.Translation,
 			ReadingText:    res.ReadingText,
 			Phrases:        phrases,
 			ProviderKey:    provKey,
 			Model:          resolvedModel,
 			ProviderNodeID: tp.server.hostID,
-		}, nil
+		}
+		tp.storeInvokeCache(in, out)
+		return out, nil
 	default:
 		return MeshTranslateInvokeOutput{}, NewAPIError(ErrCodeBadRequest, 400, "unsupported translation op")
 	}

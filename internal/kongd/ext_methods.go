@@ -16,6 +16,13 @@ func canManageExtensions(p Principal) bool {
 }
 
 func (s *Server) registerExtensionMethods() {
+	s.registerExtensionCatalogMethods()
+	s.registerExtensionLifecycleMethods()
+	s.registerExtensionRuntimeMethods()
+	s.registerExtensionOverlayMethods()
+}
+
+func (s *Server) registerExtensionCatalogMethods() {
 	s.RegisterMethod("plugin.catalog", "List installed extension bundles and the official integration catalog", false, func(ctx context.Context, _ Principal, _ json.RawMessage) (any, *APIError) {
 		if s.extMgr == nil {
 			return PluginCatalogOutput{Catalog: BuiltInExtensionCatalog()}, nil
@@ -41,28 +48,28 @@ func (s *Server) registerExtensionMethods() {
 		return st, nil
 	})
 
-	s.RegisterMethod("plugin.check_update", "Check for and apply an official Ryugi update (optionally forcing a runtime restart)", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.check_update", "Check for and apply an official Artideck update (optionally forcing a runtime restart)", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
 		if !canManageExtensions(p) {
 			return nil, NewAPIError(ErrCodeRefused, 403, "Checking for extension updates requires an owner or local peer session.")
 		}
 		var in PluginCheckUpdateInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) != "ryugi" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "id must be ryugi")
+		if err := json.Unmarshal(payload, &in); err != nil || agentsvc.CanonicalArtideckPluginID(in.ID) != "artideck" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "id must be artideck")
 		}
-		status, err := s.extMgr.Status(ctx, "ryugi")
+		status, err := s.extMgr.Status(ctx, "artideck")
 		if err != nil {
 			return nil, NewAPIError(ErrCodeNotFound, 404, err.Error())
 		}
-		if !isManagedRyugi(status.Record) {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "Update checks require enabled Ryugi from the official catalog.")
+		if !isManagedArtideck(status.Record) {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "Update checks require enabled Artideck from the official catalog.")
 		}
-		if s.lifecycle.ryugiUpdateContext.Err() != nil {
+		if s.lifecycle.artideckUpdateContext.Err() != nil {
 			return nil, NewAPIError(ErrCodeClientUnavailable, 503, "Extension update worker is shutting down.")
 		}
-		nextState, nextErr, trigger := s.extMgr.beginRyugiUpdateRequest(in.Force)
+		nextState, nextErr, trigger := s.extMgr.beginArtideckUpdateRequest(in.Force)
 		if trigger {
 			select {
-			case s.lifecycle.ryugiUpdateRequests <- struct{}{}:
+			case s.lifecycle.artideckUpdateRequests <- struct{}{}:
 			default:
 			}
 		}
@@ -73,6 +80,31 @@ func (s *Server) registerExtensionMethods() {
 		return status, nil
 	})
 
+	s.RegisterMethod("plugin.doctor", "Run diagnostic checks on installed extension bundles", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		var in PluginDoctorInput
+		if len(payload) > 0 {
+			_ = json.Unmarshal(payload, &in)
+		}
+		return s.extMgr.Doctor(ctx, strings.TrimSpace(in.ID)), nil
+	})
+
+	s.RegisterMethod("plugin.logs", "Read recent logs for an installed extension bundle", false, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+		if !canManageExtensions(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Reading extension logs requires an owner or local peer session.")
+		}
+		var in PluginLogsInput
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
+		}
+		out, err := s.extMgr.Logs(in.ID, in.MaxBytes)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		return out, nil
+	})
+}
+
+func (s *Server) registerExtensionLifecycleMethods() {
 	s.RegisterMethod("plugin.install", "Install an official or signed extension bundle", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
 		if !canManageExtensions(p) {
 			return nil, NewAPIError(ErrCodeRefused, 403, "Installing extensions requires an owner or local peer session.")
@@ -172,30 +204,9 @@ func (s *Server) registerExtensionMethods() {
 		}
 		return out, nil
 	})
+}
 
-	s.RegisterMethod("plugin.doctor", "Run diagnostic checks on installed extension bundles", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in PluginDoctorInput
-		if len(payload) > 0 {
-			_ = json.Unmarshal(payload, &in)
-		}
-		return s.extMgr.Doctor(ctx, strings.TrimSpace(in.ID)), nil
-	})
-
-	s.RegisterMethod("plugin.logs", "Read recent logs for an installed extension bundle", false, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		if !canManageExtensions(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Reading extension logs requires an owner or local peer session.")
-		}
-		var in PluginLogsInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
-		}
-		out, err := s.extMgr.Logs(in.ID, in.MaxBytes)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		return out, nil
-	})
-
+func (s *Server) registerExtensionRuntimeMethods() {
 	s.RegisterMethod("plugin.view_ticket", "Issue a short-lived isolated view ticket for /ext/<plugin-id>/*", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
 		if p.Kind == "anonymous" && !s.cfg.AllowAnonymous {
 			return nil, NewAPIError(ErrCodeRefused, 403, "Authentication required.")
@@ -204,6 +215,7 @@ func (s *Server) registerExtensionMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.PluginID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "plugin_id is required")
 		}
+		in.PluginID = agentsvc.CanonicalArtideckPluginID(in.PluginID)
 		if in.SidebarActionID != "" {
 			out, apiErr := s.extMgr.issueSidebarViewTicket(ctx, in, p)
 			if apiErr != nil {
@@ -211,14 +223,14 @@ func (s *Server) registerExtensionMethods() {
 			}
 			return out, nil
 		}
-		if strings.TrimSpace(in.PluginID) == "ryugi" && p.Kind != "anonymous" {
-			session, project, projectRoot, allowed := s.extMgr.resolveRyugiPreview(in, sameUserManagement(p) || p.Transport == "internal")
+		if in.PluginID == "artideck" && p.Kind != "anonymous" {
+			session, project, projectRoot, allowed := s.extMgr.resolveArtideckPreview(in, sameUserManagement(p) || p.Transport == "internal")
 			if !allowed {
 				return nil, NewAPIError(ErrCodeRefused, 403, "The artifact workspace must belong to the requested session or a registered project.")
 			}
 			in.ProjectRoot = projectRoot
 			if session.ID != "" {
-				if err := s.extMgr.prepareRyugiPreview(ctx, session, project, projectRoot, in.Subpath); err != nil {
+				if err := s.extMgr.prepareArtideckPreview(ctx, session, project, projectRoot, in.Subpath); err != nil {
 					return nil, NewAPIError(ErrCodeClientUnavailable, 503, err.Error())
 				}
 			}
@@ -238,12 +250,12 @@ func (s *Server) registerExtensionMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
-		pid := strings.TrimSpace(in.PluginID)
+		pid := agentsvc.CanonicalArtideckPluginID(in.PluginID)
 		if pid == "" {
-			pid = strings.TrimSpace(in.Event.PluginID)
+			pid = agentsvc.CanonicalArtideckPluginID(in.Event.PluginID)
 		}
 		if pid == "" {
-			pid = "ryugi"
+			pid = agentsvc.ArtideckPluginID
 		}
 		in.Event.PluginID = pid
 		if s.extMgr == nil {
@@ -289,18 +301,18 @@ func (s *Server) registerExtensionMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
-		kind, slug, ok := parseRyugiArtifactURL(in.URL, true)
+		kind, slug, ok := parseArtideckArtifactURL(in.URL, true)
 		if !ok {
 			return map[string]any{"captured": false}, nil
 		}
 		notifyIn := agentsvc.NotifyArtifactInput{
-			PluginID:         "ryugi",
+			PluginID:         "artideck",
 			SessionID:        strings.TrimSpace(in.SessionID),
 			ProviderThreadID: strings.TrimSpace(in.ProviderThreadID),
 			ProjectRoot:      strings.TrimSpace(in.ProjectRoot),
 			Artifact: agentsvc.ArtifactCardMeta{
-				PluginID:   "ryugi",
-				PluginName: "Ryugi",
+				PluginID:   "artideck",
+				PluginName: "Artideck",
 				Kind:       kind,
 				Slug:       slug,
 				Title:      fmt.Sprintf("%s/%s", kind, slug),
@@ -312,7 +324,9 @@ func (s *Server) registerExtensionMethods() {
 		}
 		return map[string]any{"captured": true}, nil
 	})
+}
 
+func (s *Server) registerExtensionOverlayMethods() {
 	s.RegisterMethod("plugin.overlay.put", "Store a non-polluting display overlay for a session TurnItem and broadcast to attached clients", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
 		if !canManageExtensions(p) {
 			return nil, NewAPIError(ErrCodeRefused, 403, "Storing plugin overlays requires an owner or paired client session.")

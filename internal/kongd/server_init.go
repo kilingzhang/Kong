@@ -46,8 +46,8 @@ func (s *Server) buildAgentServiceOptions(
 			if s.transports.liveActivity != nil {
 				s.transports.liveActivity.NotifyIndex(wireSnap)
 			}
-			if s.extMgr != nil && s.extMgr.IsWaitingForRyugiUpdate() && s.agent != nil && s.agent.ActiveTurnCount() == 0 {
-				s.signalRyugiIdle()
+			if s.extMgr != nil && s.extMgr.IsWaitingForArtideckUpdate() && s.agent != nil && s.agent.ActiveTurnCount() == 0 {
+				s.signalArtideckIdle()
 			}
 		},
 		OnSessionArchived: func(sessionID string) {
@@ -361,9 +361,9 @@ func (s *Server) initNetworkAndExtensions(resolved Config, logger *log.Logger) e
 	} else {
 		logger.Printf("warning: failed to initialize overlay store: %v", oErr)
 	}
-	s.lifecycle.ryugiUpdateRequests = make(chan struct{}, 1)
-	s.lifecycle.ryugiIdleSignals = make(chan struct{}, 1)
-	s.lifecycle.ryugiUpdateContext, s.lifecycle.ryugiUpdateCancel = context.WithCancel(context.Background())
+	s.lifecycle.artideckUpdateRequests = make(chan struct{}, 1)
+	s.lifecycle.artideckIdleSignals = make(chan struct{}, 1)
+	s.lifecycle.artideckUpdateContext, s.lifecycle.artideckUpdateCancel = context.WithCancel(context.Background())
 	agentSvc.SetExtensionBridge(extMgr)
 	s.registerExtensionMethods()
 	s.commandResults = make(map[string]CommandResult)

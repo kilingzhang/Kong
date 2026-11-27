@@ -222,7 +222,7 @@ func (s *Server) handleNodeLoopbackHTTP(w http.ResponseWriter, r *http.Request) 
 
 // handleMeshNodeProxyHTTP forwards `/api/mesh/node/<nodeID>/<innerPath...>`
 // from the ingress Server A to target direct peer Server B over PeerHub,
-// supporting HTTP, streaming Range downloads, and WebSocket upgrades (HMR, Ryugi, Device Hub).
+// supporting HTTP, streaming Range downloads, and WebSocket upgrades (HMR, Artideck, Device Hub).
 func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
 	if !s.checkAdmission(p) || !canManageDevice(p) {

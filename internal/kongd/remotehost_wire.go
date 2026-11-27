@@ -184,8 +184,19 @@ func DecodeRemoteHostFrame(raw []byte) (RemoteHostFrameHeader, RemoteHostCodec, 
 	return header, codec, keyframe, payload, nil
 }
 
+// RemoteHostFrameSpec describes the header metadata for SplitRemoteHostFrame.
+type RemoteHostFrameSpec struct {
+	SessionID string
+	FrameID   uint64
+	Codec     RemoteHostCodec
+	Keyframe  bool
+	Width     int
+	Height    int
+	PTSMicros int64
+}
+
 // SplitRemoteHostFrame chunks one encoded frame into protocol-sized envelopes.
-func SplitRemoteHostFrame(sessionID string, frameID uint64, codec RemoteHostCodec, keyframe bool, width, height int, ptsMicros int64, data []byte) ([][]byte, error) {
+func SplitRemoteHostFrame(spec RemoteHostFrameSpec, data []byte) ([][]byte, error) {
 	if len(data) > RemoteHostStreamMaxFrameBytes {
 		return nil, fmt.Errorf("%w: frame %d bytes", ErrRemoteHostFrameTooLarge, len(data))
 	}
@@ -201,15 +212,15 @@ func SplitRemoteHostFrame(sessionID string, frameID uint64, codec RemoteHostCode
 			end = len(data)
 		}
 		header := RemoteHostFrameHeader{
-			SessionID:  sessionID,
-			FrameID:    frameID,
+			SessionID:  spec.SessionID,
+			FrameID:    spec.FrameID,
 			ChunkIndex: i,
 			ChunkCount: chunkCount,
-			PTSMicros:  ptsMicros,
-			Width:      width,
-			Height:     height,
+			PTSMicros:  spec.PTSMicros,
+			Width:      spec.Width,
+			Height:     spec.Height,
 		}
-		chunk, err := EncodeRemoteHostFrame(codec, keyframe, header, data[start:end])
+		chunk, err := EncodeRemoteHostFrame(spec.Codec, spec.Keyframe, header, data[start:end])
 		if err != nil {
 			return nil, err
 		}
