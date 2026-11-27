@@ -1,7 +1,7 @@
 {
   "name": "Kong",
   "identifier": "app.kong",
-  "version": "0.2.36",
+  "version": "0.2.38",
   "out": "build",
   "urlSchemes": [
     "kong"
@@ -33,9 +33,9 @@
     "team": "SD58V5WA54",
     "distribution": "app-store",
     "provisioningProfile": "Kong TestFlight",
-    "buildNumber": "42",
+    "buildNumber": "44",
     "infoPlist": {
-      "CFBundleShortVersionString": "0.2.36",
+      "CFBundleShortVersionString": "0.2.38",
       "NSAppTransportSecurity": {
         "NSExceptionDomains": {
           "127.0.0.1": {
