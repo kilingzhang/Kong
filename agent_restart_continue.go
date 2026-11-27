@@ -15,31 +15,24 @@ func (a *app) agentAutoContinueRestartedSessions(serverID string) {
 	}
 	sessions := a.agentRestartContinueCandidates(serverID, a.agentServerProcessStartedAt(serverID))
 	for _, sess := range sessions {
-		if a.agent.restartContinueSent == nil {
-			a.agent.restartContinueSent = make(map[string]int64)
+		if a.agent.binCodex.restartContinueSent == nil {
+			a.agent.binCodex.restartContinueSent = make(map[string]int64)
 		}
-		if a.agent.restartContinueSent[sess.ID] == sess.UpdatedAt {
+		if a.agent.binCodex.restartContinueSent[sess.ID] == sess.UpdatedAt {
 			continue
 		}
-		a.agent.restartContinueSent[sess.ID] = sess.UpdatedAt
+		a.agent.binCodex.restartContinueSent[sess.ID] = sess.UpdatedAt
 		blk := &UIBlock{SessionID: sess.ID}
 		model, effort, sandbox, serviceTier := a.agentResolvePaneTurnOptions(blk, nil)
-		a.agentStartTurnM2Internal(
-			sess.ID,
-			"",
-			a.msg().AgentContinuePrompt(),
-			model,
-			effort,
-			sandbox,
-			serviceTier,
-			nil,
-			nil,
-			nil,
-			nil,
-			nil,
-			true,
-			nil,
-		)
+		a.submitAgentTurn(agentTurnSubmitRequest{
+			SessionID:     sess.ID,
+			Prompt:        a.msg().AgentContinuePrompt(),
+			Model:         model,
+			Effort:        effort,
+			SandboxMode:   sandbox,
+			ServiceTier:   serviceTier,
+			PreserveDraft: true,
+		})
 	}
 }
 

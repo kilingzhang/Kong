@@ -111,8 +111,8 @@ func (a *app) agentBlockEffectiveServerAndRoot(blk *UIBlock) (serverID, rootPath
 			rootPath = cwd
 		}
 	}
-	if rootPath == "" && a.agent.selectedProjectID != "" {
-		if p, ok := a.agentFindProject(a.agent.selectedProjectID); ok {
+	if rootPath == "" && a.agent.sidebarSearch.selectedProjectID != "" {
+		if p, ok := a.agentFindProject(a.agent.sidebarSearch.selectedProjectID); ok {
 			proj = p
 			hasProj = true
 			rootPath = strings.TrimSpace(p.RootPath)
@@ -254,22 +254,22 @@ func (a *app) runProjectScriptInWorkspaceTerminal(chatBlockID string, script age
 
 	if v.hasInfo && v.info.Exited {
 		if v.term != nil {
-			v.pendingStale = terminalCurrentText(v.term)
+			v.staging.pendingStale = terminalCurrentText(v.term)
 		}
-		v.pendingInput = cmd
-		v.pendingSubmit = true
-		v.surfaceSized = false
+		v.staging.pendingInput = cmd
+		v.staging.pendingSubmit = true
+		v.staging.surfaceSized = false
 		a.recordWorkspaceNav()
 		a.restartTerminalBlock(termBlk.ID)
 		return termBlk.ID
 	}
 
-	if v.term != nil && v.surfaceSized && v.pendingInput == "" {
+	if v.term != nil && v.staging.surfaceSized && v.staging.pendingInput == "" {
 		v.term.Paste(cmd)
 		v.term.Send([]byte("\r"))
 	} else {
-		v.pendingInput = cmd
-		v.pendingSubmit = true
+		v.staging.pendingInput = cmd
+		v.staging.pendingSubmit = true
 	}
 	a.recordWorkspaceNav()
 	a.invalidateAllWindows()
@@ -286,18 +286,18 @@ func gitSummaryCacheKey(serverID, rootPath, baseRef string) string {
 }
 
 func (a *app) invalidateGitSummaryCache(serverID, rootPath string) {
-	if a == nil || a.agent.gitSummaryCache == nil {
+	if a == nil || a.agent.statCaches.gitSummaryCache == nil {
 		return
 	}
 	clean := strings.TrimSpace(rootPath)
 	if clean == "" {
-		clear(a.agent.gitSummaryCache)
+		clear(a.agent.statCaches.gitSummaryCache)
 		return
 	}
 	prefix := qualifyServerEntityID(normalizeServerID(serverID), filepath.Clean(clean)) + "::"
-	for k := range a.agent.gitSummaryCache {
+	for k := range a.agent.statCaches.gitSummaryCache {
 		if strings.HasPrefix(k, prefix) {
-			delete(a.agent.gitSummaryCache, k)
+			delete(a.agent.statCaches.gitSummaryCache, k)
 		}
 	}
 }
@@ -308,11 +308,11 @@ func (a *app) invalidateGitStateForRepo(serverID, rootPath string) {
 	}
 	sid := normalizeServerID(serverID)
 	clean := strings.TrimSpace(rootPath)
-	if clean != "" && a.agent.gitBranchCache != nil {
-		delete(a.agent.gitBranchCache, qualifyServerEntityID(sid, filepath.Clean(clean)))
+	if clean != "" && a.agent.statCaches.gitBranchCache != nil {
+		delete(a.agent.statCaches.gitBranchCache, qualifyServerEntityID(sid, filepath.Clean(clean)))
 	}
 	a.invalidateGitSummaryCache(sid, clean)
-	for blockID, gp := range a.gitChanges {
+	for blockID, gp := range a.paneMaps.gitChanges {
 		if gp == nil {
 			continue
 		}
@@ -341,12 +341,12 @@ func (a *app) refreshGitStateAfterTurn(sessionID string) {
 	cleanRoot := filepath.Clean(proj.RootPath)
 
 	a.invalidateGitSummaryCache(sid, cleanRoot)
-	if a.agent.gitBranchCache != nil {
-		delete(a.agent.gitBranchCache, qualifyServerEntityID(sid, cleanRoot))
+	if a.agent.statCaches.gitBranchCache != nil {
+		delete(a.agent.statCaches.gitBranchCache, qualifyServerEntityID(sid, cleanRoot))
 	}
 
 	// Only trigger network/subprocess refreshes when an open Changes panel or open Workspace popover watches this repo.
-	for blockID, gp := range a.gitChanges {
+	for blockID, gp := range a.paneMaps.gitChanges {
 		if gp == nil {
 			continue
 		}
@@ -357,7 +357,7 @@ func (a *app) refreshGitStateAfterTurn(sessionID string) {
 	}
 	if a.layout != nil {
 		for blockID, pv := range a.agent.panes {
-			if pv == nil || (!pv.workspacePopoverOpen && !a.prefs.Interface.ThreadDetailsOpen) {
+			if pv == nil || (!pv.wsGitA.workspacePopoverOpen && !a.prefs.Interface.ThreadDetailsOpen) {
 				continue
 			}
 			blk := a.layout.Blocks[blockID]
@@ -383,11 +383,11 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 		base = "HEAD"
 	}
 	remoteFS := a.usesGatewayFS(sid)
-	if a.agent.gitSummaryCache == nil {
-		a.agent.gitSummaryCache = make(map[string]*agentGitSummaryEntry)
+	if a.agent.statCaches.gitSummaryCache == nil {
+		a.agent.statCaches.gitSummaryCache = make(map[string]*agentGitSummaryEntry)
 	}
 	key := gitSummaryCacheKey(sid, cleanRoot, base)
-	entry := a.agent.gitSummaryCache[key]
+	entry := a.agent.statCaches.gitSummaryCache[key]
 	now := time.Now()
 	if !force && entry != nil {
 		if !entry.nextCheckAt.IsZero() && now.Before(entry.nextCheckAt) {
@@ -401,13 +401,13 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 			return entry.summary, entry.loading, entry.err
 		}
 	}
-	if !a.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
+	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
 		out, err := kongd.GitSummary(context.Background(), cleanRoot, base)
 		errMsg := ""
 		if err != nil {
 			errMsg = err.Error()
 		}
-		a.agent.gitSummaryCache[key] = &agentGitSummaryEntry{
+		a.agent.statCaches.gitSummaryCache[key] = &agentGitSummaryEntry{
 			summary:     out,
 			checkedAt:   now,
 			nextCheckAt: now.Add(gitSummaryCacheTTL),
@@ -423,7 +423,7 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 	}
 	if entry == nil {
 		entry = &agentGitSummaryEntry{}
-		a.agent.gitSummaryCache[key] = entry
+		a.agent.statCaches.gitSummaryCache[key] = entry
 	}
 	if !entry.loading {
 		entry.loading = true
@@ -446,15 +446,15 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 			}
 			finish := func() {
 				if remoteFS && a.serverGenFor(sid) != srvGen {
-					if cur := a.agent.gitSummaryCache[key]; cur != nil && cur.gen == reqGen {
+					if cur := a.agent.statCaches.gitSummaryCache[key]; cur != nil && cur.gen == reqGen {
 						cur.loading = false
 					}
 					return
 				}
-				cur := a.agent.gitSummaryCache[key]
+				cur := a.agent.statCaches.gitSummaryCache[key]
 				if cur == nil {
 					cur = &agentGitSummaryEntry{}
-					a.agent.gitSummaryCache[key] = cur
+					a.agent.statCaches.gitSummaryCache[key] = cur
 				}
 				if cur.gen != 0 && cur.gen != reqGen {
 					return
@@ -489,10 +489,10 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 					}
 					cur.nextCheckAt = doneAt.Add(ttl)
 					// Also keep the branch cache fresh whenever a summary finishes.
-					if a.agent.gitBranchCache == nil {
-						a.agent.gitBranchCache = make(map[string]*agentGitBranchEntry)
+					if a.agent.statCaches.gitBranchCache == nil {
+						a.agent.statCaches.gitBranchCache = make(map[string]*agentGitBranchEntry)
 					}
-					a.agent.gitBranchCache[qualifyServerEntityID(sid, filepath.Clean(cleanRoot))] = &agentGitBranchEntry{
+					a.agent.statCaches.gitBranchCache[qualifyServerEntityID(sid, filepath.Clean(cleanRoot))] = &agentGitBranchEntry{
 						branch:      out.Branch,
 						isRepo:      out.IsRepo,
 						checkedAt:   doneAt,
@@ -501,13 +501,13 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 				}
 				a.invalidateAllWindows()
 			}
-			if a.runtimeReady {
+			if a.winLifecycle.runtimeReady {
 				mygo.RunOnMain(finish)
 			} else {
 				finish()
 			}
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			go run()
 		} else {
 			run()
@@ -526,7 +526,7 @@ func (a *app) fetchGitBranchesForServer(serverID, rootPath string, done func(kon
 	}
 	sid := normalizeServerID(serverID)
 	remoteFS := a.usesGatewayFS(sid)
-	if !a.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
+	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
 		out, err := kongd.GitBranches(context.Background(), cleanRoot)
 		if done != nil {
 			done(out, err)
@@ -558,7 +558,7 @@ func (a *app) fetchGitBranchesForServer(serverID, rootPath string, done func(kon
 func (a *app) checkoutGitBranchForServer(serverID string, in kongd.FSGitCheckoutInput, done func(kongd.FSGitCheckoutOutput, error)) {
 	sid := normalizeServerID(serverID)
 	remoteFS := a.usesGatewayFS(sid)
-	if !a.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
+	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
 		out, err := kongd.GitCheckout(context.Background(), in)
 		if err == nil {
 			a.invalidateGitStateForRepo(sid, in.Path)
@@ -597,7 +597,7 @@ func (a *app) execGitActionForServer(serverID string, in kongd.FSGitActionInput,
 	sid := normalizeServerID(serverID)
 	remoteFS := a.usesGatewayFS(sid)
 	shouldInvalidate := in.Action != "generate_message"
-	if !a.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
+	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
 		out, err := kongd.GitAction(context.Background(), in, nil)
 		if err == nil && shouldInvalidate {
 			a.invalidateGitStateForRepo(sid, in.Path)
@@ -635,7 +635,7 @@ func (a *app) execGitActionForServer(serverID string, in kongd.FSGitActionInput,
 func (a *app) fetchGitDiffForServer(serverID string, in kongd.FSGitDiffInput, done func(kongd.FSGitDiffOutput, error)) {
 	sid := normalizeServerID(serverID)
 	remoteFS := a.usesGatewayFS(sid)
-	if !a.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
+	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
 		out, err := kongd.GitDiff(context.Background(), in)
 		if done != nil {
 			done(out, err)
@@ -721,7 +721,7 @@ func (a *app) attachAgentHeaderContextMenu(
 				run:   func() { a.agentStartSideChat(blk.ID, "") },
 			})
 		}
-		if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.swarmBoard != nil {
+		if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.schedUI.swarmBoard != nil {
 			items = append(items, phoneActionSheetItem{
 				label: tx.SwarmBoardOpenTooltip(),
 				run:   func() { a.ensureSwarmBoardSplitOpen(blk.ID, blk.SessionID) },

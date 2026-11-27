@@ -126,8 +126,8 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 			appView.prefs.Themes.LightID = sh.themeID
 		}
 
-		// Render 4 time slices of the full showcase (all 3 loaders inline with glowing
-		// "Thinking" / "思考中", plus 40pt close-ups and Animation Style: Off).
+		// Render 4 time slices of the full showcase (all 11 loaders inline with glowing
+		// "Thinking" / "思考中", plus 38pt close-ups and Animation Style: Off).
 		times := []time.Duration{
 			0,
 			400 * time.Millisecond,
@@ -140,45 +140,67 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 			appView.applyTheme(c)
 			p := appView.themePalette(sh.dark, uiColors(sh.dark))
 			lblCol := agentTraceLabelColor(sh.dark, p, false)
-			ui.Column(c).Fill().Background(p.Canvas).Padding(20).Gap(14).Children(func() {
+			ui.Column(c).Fill().Background(p.Canvas).Padding(18).Gap(12).Children(func() {
 				ui.Text(c, sh.name+" @ "+curStep.String()).FontSize(11).TextColor(p.Text.Alpha(0.55))
-				// Inline session timeline rows for each loader kind.
+				// Inline session timeline rows in 2 balanced columns for every loader kind.
+				half := (len(wantKinds) + 1) / 2
+				ui.Row(c.Key("demo-inline-cols")).Gap(20).AlignItems(ui.Start).Children(func() {
+					ui.Column(c.Key("demo-col-l")).Gap(8).Children(func() {
+						for _, k := range wantKinds[:half] {
+							sid := sampleIDs[k]
+							ui.Row(c.Key("demo-row-"+k.String())).Gap(4).AlignItems(ui.Center).Children(func() {
+								renderAgentTimelineLoader(c, sid, 13.5, sh.dark, p, false)
+								renderAgentMorphLabel(c, "demo-lbl-"+k.String(), "Thinking", 13.5, lblCol,
+									agentShimmerStyle(sh.dark, p, lblCol, true, false))
+								ui.Text(c, " · "+k.String()).FontSize(10).TextColor(p.Text.Alpha(0.42))
+							})
+						}
+					})
+					ui.Column(c.Key("demo-col-r")).Gap(8).Children(func() {
+						for _, k := range wantKinds[half:] {
+							sid := sampleIDs[k]
+							ui.Row(c.Key("demo-row-"+k.String())).Gap(4).AlignItems(ui.Center).Children(func() {
+								renderAgentTimelineLoader(c, sid, 13.5, sh.dark, p, false)
+								renderAgentMorphLabel(c, "demo-lbl-"+k.String(), "Thinking", 13.5, lblCol,
+									agentShimmerStyle(sh.dark, p, lblCol, true, false))
+								ui.Text(c, " · "+k.String()).FontSize(10).TextColor(p.Text.Alpha(0.42))
+							})
+						}
+						// Chinese label row to verify CJK glow & alignment.
+						ui.Row(c.Key("demo-row-zh")).Gap(4).AlignItems(ui.Center).Children(func() {
+							renderAgentTimelineLoader(c, sampleIDs[pixelart.LoaderMatrixGlider], 13.5, sh.dark, p, false)
+							renderAgentMorphLabel(c, "demo-lbl-zh", "正在思考 4 秒", 13.5, lblCol,
+								agentShimmerStyle(sh.dark, p, lblCol, true, false))
+						})
+					})
+				})
+				// 38pt close-ups of all 11 loaders + static Reduce Motion tile (2 rows of 6).
+				type closeupItem struct {
+					label         string
+					kind          pixelart.LoaderKind
+					disableMotion bool
+				}
+				items := make([]closeupItem, 0, len(wantKinds)+1)
 				for _, k := range wantKinds {
-					sid := sampleIDs[k]
-					ui.Row(c.Key("demo-row-"+k.String())).Gap(4).AlignItems(ui.Center).Children(func() {
-						renderAgentTimelineLoader(c, sid, 13.5, sh.dark, p, false)
-						renderAgentMorphLabel(c, "demo-lbl-"+k.String(), "Thinking", 13.5, lblCol,
-							agentShimmerStyle(sh.dark, p, lblCol, true, false))
-						ui.Text(c, "  ·  "+k.String()).FontSize(11).TextColor(p.Text.Alpha(0.38))
+					items = append(items, closeupItem{label: k.String(), kind: k})
+				}
+				items = append(items, closeupItem{label: "motion-off", kind: pixelart.LoaderMatrixDiamond, disableMotion: true})
+				for rowStart := 0; rowStart < len(items); rowStart += 6 {
+					rowEnd := min(rowStart+6, len(items))
+					ui.Row(c.Key("demo-closeup-"+string(rune('0'+rowStart/6)))).Gap(12).Padding(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+						for _, item := range items[rowStart:rowEnd] {
+							ui.Column(c).Gap(4).AlignItems(ui.Center).Children(func() {
+								ui.Box(c).Size(52, 52).Radius(12).Center().
+									Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
+									renderPixelLoaderKind(c, item.kind, 38, sh.dark, p, item.disableMotion)
+								})
+								ui.Text(c, item.label).FontSize(9).TextColor(p.Text.Alpha(0.55))
+							})
+						}
 					})
 				}
-				// Chinese label row to verify CJK glow & alignment.
-				ui.Row(c.Key("demo-row-zh")).Gap(4).AlignItems(ui.Center).Children(func() {
-					renderAgentTimelineLoader(c, sampleIDs[pixelart.LoaderMatrixSynapse], 13.5, sh.dark, p, false)
-					renderAgentMorphLabel(c, "demo-lbl-zh", "正在思考 4 秒", 13.5, lblCol,
-						agentShimmerStyle(sh.dark, p, lblCol, true, false))
-				})
-				// 42pt close-up of all 3 loaders (active) + static Reduce Motion row.
-				ui.Row(c.Key("demo-closeup")).Gap(20).Padding(8, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-					for _, k := range wantKinds {
-						ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(52, 52).Radius(12).Center().
-								Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
-								renderPixelLoaderKind(c, k, 38, sh.dark, p, false)
-							})
-							ui.Text(c, k.String()).FontSize(10).TextColor(p.Text.Alpha(0.55))
-						})
-					}
-					ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(52, 52).Radius(12).Center().
-							Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
-							renderPixelLoaderKind(c, pixelart.LoaderMatrixRipple, 38, sh.dark, p, true)
-						})
-						ui.Text(c, "motion-off").FontSize(10).TextColor(p.Text.Alpha(0.55))
-					})
-				})
 			})
-		}, 340, 260)
+		}, 430, 392)
 		st.SetScale(2)
 
 		// Align to exact phase 0ms of ShimmerPeriod so the 4 stitched frames

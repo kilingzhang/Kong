@@ -28,18 +28,6 @@ func metalHUDSupported() bool {
 	return metalHUDSupportedHook()
 }
 
-// metalHUDSupportsModel reports whether a hardware model supports Kong's
-// self-rendered Metal performance HUD (all desktop models).
-func metalHUDSupportsModel(string) bool {
-	return true
-}
-
-// metalHUDLaunchEnabled always returns false: Kong no longer injects Apple's
-// MTL_HUD_ENABLED=1 system overlay library into launched processes.
-func metalHUDLaunchEnabled(bool) bool {
-	return false
-}
-
 const (
 	// metalHUDLayoutStandard draws the full performance card aligned with the
 	// remote desktop debug HUD (backend, Hz, resolution, FPS, GPU, CPU,
@@ -129,19 +117,13 @@ func (a *app) resolveMetalHUDMainState() (bool, string, float64) {
 	layout := normalizeMetalHUDLayout(a.prefs.Developer.MetalHUDLayout)
 	a.prefs.Developer.MetalHUDLayout = layout
 	if !a.metalHUDMainWindowWanted() {
-		a.metalHUDMainEnabled = false
-		a.metalHUDAppliedLayout = layout
+		a.metalPerf.metalHUDMainEnabled = false
+		a.metalPerf.metalHUDAppliedLayout = layout
 		return false, "", 0
 	}
-	a.metalHUDMainEnabled = true
-	a.metalHUDAppliedLayout = layout
+	a.metalPerf.metalHUDMainEnabled = true
+	a.metalPerf.metalHUDAppliedLayout = layout
 	return true, metalHUDElements(layout), metalHUDScaleValue(layout, a.prefs.Developer.MetalHUDScale)
-}
-
-// metalHUDLayoutRestartPending always returns false because layout transitions
-// apply live in Kong's own overlay without relaunching.
-func (a *app) metalHUDLayoutRestartPending() bool {
-	return false
 }
 
 // withMetalHUDLaunchEnv ensures child/relaunched Kong processes never inherit
@@ -169,15 +151,15 @@ func (a *app) metalHUDSettingChanged() {
 }
 
 func (a *app) ensureWindowChrome() windowchrome.Service {
-	if a.windowChrome == nil {
+	if a.winLifecycle.windowChrome == nil {
 		chrome, err := windowchrome.NewService()
 		if err != nil {
 			log.Printf("Initialize native window chrome: %v", err)
 			return nil
 		}
-		a.windowChrome = chrome
+		a.winLifecycle.windowChrome = chrome
 	}
-	return a.windowChrome
+	return a.winLifecycle.windowChrome
 }
 
 func (a *app) applyMetalHUDWindow(w *mygo.Window, enabled bool, elements string, scale float64) {
@@ -241,11 +223,11 @@ func (a *app) syncMetalHUDWindows() {
 	if a.win != nil && !a.win.IsDestroyed() {
 		a.applyMetalHUDWindow(a.win, false, "", 0)
 	}
-	if a.settingsWin != nil && !a.settingsWin.IsDestroyed() {
-		a.syncMetalHUDWindow(a.settingsWin, false)
+	if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
+		a.syncMetalHUDWindow(a.winLifecycle.settingsWin, false)
 	}
-	if a.themes.editor != nil && !a.themes.editor.IsDestroyed() {
-		a.syncMetalHUDWindow(a.themes.editor, false)
+	if a.subsystems.themes.editor != nil && !a.subsystems.themes.editor.IsDestroyed() {
+		a.syncMetalHUDWindow(a.subsystems.themes.editor, false)
 	}
 }
 
@@ -265,16 +247,16 @@ func (a *app) renderMetalDebugHUD(c *ui.Context, tx locales.Messages, topOff flo
 	layout := normalizeMetalHUDLayout(a.prefs.Developer.MetalHUDLayout)
 	now := c.Now()
 	const hudSampleInterval = 200 * time.Millisecond
-	if a.metalHUDSampledAt.IsZero() ||
-		a.metalHUDSampledLayout != layout ||
-		a.metalHUDSampled.Backend != rawPM.Backend ||
-		(a.metalHUDSampled.FPS == 0) != (rawPM.FPS == 0) ||
-		now.Sub(a.metalHUDSampledAt) >= hudSampleInterval {
-		a.metalHUDSampled = rawPM
-		a.metalHUDSampledAt = now
-		a.metalHUDSampledLayout = layout
+	if a.metalPerf.metalHUDSampledAt.IsZero() ||
+		a.metalPerf.metalHUDSampledLayout != layout ||
+		a.metalPerf.metalHUDSampled.Backend != rawPM.Backend ||
+		(a.metalPerf.metalHUDSampled.FPS == 0) != (rawPM.FPS == 0) ||
+		now.Sub(a.metalPerf.metalHUDSampledAt) >= hudSampleInterval {
+		a.metalPerf.metalHUDSampled = rawPM
+		a.metalPerf.metalHUDSampledAt = now
+		a.metalPerf.metalHUDSampledLayout = layout
 	}
-	pm := a.metalHUDSampled
+	pm := a.metalPerf.metalHUDSampled
 
 	fgPrimary := ui.RGBA(255, 255, 255, 0.94)
 	fgMuted := ui.RGBA(255, 255, 255, 0.58)

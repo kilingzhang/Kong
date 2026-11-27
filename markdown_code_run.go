@@ -380,7 +380,7 @@ func (a *app) renderCodeBlockRunButton(
 	em := func(v float32) float32 { return v * fontSize }
 	disabled := b.Open || strings.TrimSpace(cmd) == ""
 	tip := tx.CodeBlockRunInTerminal()
-	btn := ui.ButtonBase(c.Key("md-code-run-" + strconv.FormatInt(int64(b.Index), 10))).
+	btn := ui.ButtonBase(c.Key("md-code-run-"+strconv.FormatInt(int64(b.Index), 10))).
 		Padding(em(0.2), em(0.45)).
 		Radius(5).
 		Gap(em(0.3)).
@@ -561,31 +561,31 @@ func (a *app) stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) 
 	v.pendingFocus = true
 
 	now := time.Now()
-	if v.lastStagedCmd == cmd && now.Sub(v.lastStagedAt) < 350*time.Millisecond {
+	if v.staging.lastStagedCmd == cmd && now.Sub(v.staging.lastStagedAt) < 350*time.Millisecond {
 		a.recordWorkspaceNav()
 		a.invalidateAllWindows()
 		return termBlk.ID
 	}
-	v.lastStagedCmd = cmd
-	v.lastStagedAt = now
+	v.staging.lastStagedCmd = cmd
+	v.staging.lastStagedAt = now
 
 	if v.hasInfo && v.info.Exited {
 		if v.term != nil {
-			v.pendingStale = terminalCurrentText(v.term)
+			v.staging.pendingStale = terminalCurrentText(v.term)
 		}
-		v.pendingInput = cmd
-		v.pendingSubmit = false
-		v.surfaceSized = false
+		v.staging.pendingInput = cmd
+		v.staging.pendingSubmit = false
+		v.staging.surfaceSized = false
 		a.recordWorkspaceNav()
 		a.restartTerminalBlock(termBlk.ID)
 		return termBlk.ID
 	}
 
-	if v.term != nil && v.surfaceSized && v.pendingInput == "" {
+	if v.term != nil && v.staging.surfaceSized && v.staging.pendingInput == "" {
 		v.term.Paste(cmd)
 	} else {
-		v.pendingInput = cmd
-		v.pendingSubmit = false
+		v.staging.pendingInput = cmd
+		v.staging.pendingSubmit = false
 	}
 	a.recordWorkspaceNav()
 	a.invalidateAllWindows()

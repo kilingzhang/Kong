@@ -26,19 +26,19 @@ func (a *app) shouldAllowQuit(e *mygo.QuitEvent) bool {
 		return true
 	}
 	// With no tray recovery/quit surface, retain normal Cmd+Q semantics.
-	return a.allowQuit || a.runtimeReady && a.tray == nil
+	return a.allowQuit || a.winLifecycle.runtimeReady && a.subsystems.tray == nil
 }
 
 func (a *app) configureLifecycle() {
 	mygo.App.OnWindowAllClosed(func() {
 		a.flushComposerDraftsNow()
 		if !a.allowQuit {
-			a.backgrounded = a.tray != nil
+			a.backgrounded = a.subsystems.tray != nil
 			a.updateDockVisibility()
 		}
 	})
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {
-		if !hasVisibleWindows && !a.allowQuit && a.runtimeReady {
+		if !hasVisibleWindows && !a.allowQuit && a.winLifecycle.runtimeReady {
 			a.openMainWindow()
 		}
 	})
@@ -60,18 +60,19 @@ func (a *app) configureLifecycle() {
 		a.stopUpdaterRuntime()
 		a.stopAppleCloudRuntime()
 		a.shutdownRemoteHub()
+		a.closeClientCache()
 		a.stopIsolatedServerIfIdle()
 		a.disconnectServerClient()
-		if a.tray != nil {
+		if a.subsystems.tray != nil {
 			a.closeTrayPanel()
-			a.tray.Destroy()
-			a.tray = nil
+			a.subsystems.tray.Destroy()
+			a.subsystems.tray = nil
 		}
 	})
 }
 
 func (a *app) canPairServer() bool {
-	if a == nil || !a.server.connected || !a.server.status.Running || a.server.connecting || a.server.busy || a.server.stopping {
+	if a == nil || !a.server.connected || !a.server.status.Running || a.server.connecting || a.server.confirmModal.busy || a.server.confirmModal.stopping {
 		return false
 	}
 	n := a.server.status.Network
@@ -111,7 +112,7 @@ func (a *app) serverLocalEndpoint() string {
 
 func (a *app) trayMenu() *mygo.Menu {
 	m := a.msg()
-	busy := a.server.connecting || a.server.busy || a.server.stopping
+	busy := a.server.connecting || a.server.confirmModal.busy || a.server.confirmModal.stopping
 	running := a.server.connected && a.server.status.Running
 	subtitle := m.TrayServerDisconnected()
 	if busy {
@@ -139,7 +140,7 @@ func (a *app) trayMenu() *mygo.Menu {
 		mygo.Separator(),
 		action,
 	}
-	if a.server.updatePending {
+	if a.server.domainUpd.updatePending {
 		submenu = append(submenu, &mygo.MenuItem{
 			ID: "tray-server-update", Label: m.ServerUpdatePending(), Disabled: busy || !running,
 			Click: func(*mygo.MenuItem, *mygo.Window) { a.showServerUpdatePrompt() },
@@ -158,11 +159,11 @@ func (a *app) trayMenu() *mygo.Menu {
 	versionInfo := a.versionClipboardText(m.ServerNotStarted())
 	icon, _ := mygo.NewMenuIcon(a.currentAppIconDockData(), false)
 	updateLabel := m.MenuCheckUpdates()
-	if a.updater.phase == updatePhaseReady {
+	if a.subsystems.updater.phase == updatePhaseReady {
 		updateLabel = m.MenuRestartToUpdate()
 	}
 	screensaverLabel := m.MenuScreensaver()
-	if a.screensaver.open {
+	if a.subsystems.screensaver.open {
 		screensaverLabel = m.TrayExitScreensaver()
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
@@ -171,7 +172,7 @@ func (a *app) trayMenu() *mygo.Menu {
 		{ID: "tray-version", Label: "Kong " + a.appVersion(), Subtitle: "Kong Server " + version, ToolTip: m.ServerCopyVersions(), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(versionInfo) }},
 		mygo.Separator(),
 		{ID: "tray-open", Label: m.TrayOpenKong(), Click: func(*mygo.MenuItem, *mygo.Window) { a.openMainWindow() }},
-		{ID: "tray-screensaver", Label: screensaverLabel, Checked: a.screensaver.open, Accelerator: a.shortcutMenuAccelerator("client.screensaver"), Click: func(*mygo.MenuItem, *mygo.Window) { a.toggleScreensaver() }},
+		{ID: "tray-screensaver", Label: screensaverLabel, Checked: a.subsystems.screensaver.open, Accelerator: a.shortcutMenuAccelerator("client.screensaver"), Click: func(*mygo.MenuItem, *mygo.Window) { a.toggleScreensaver() }},
 		{ID: "tray-usage", Label: m.MenuUsage(), Accelerator: a.shortcutMenuAccelerator("client.usage.open"), Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.backgrounded = false
 			a.updateDockVisibility()
@@ -184,7 +185,7 @@ func (a *app) trayMenu() *mygo.Menu {
 			a.backgrounded = false
 			a.updateDockVisibility()
 			a.openMainWindow()
-			a.openFeedbackDialogWithTrigger(a.feedback.pendingCrash != nil, false, "tray")
+			a.openFeedbackDialogWithTrigger(a.subsystems.feedback.capture.pendingCrash != nil, false, "tray")
 		}},
 		{ID: "tray-settings", Label: m.SettingsEllipsis(), Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) { a.backgrounded = false; a.updateDockVisibility(); a.openSettings() }},
 		mygo.Separator(),
@@ -193,15 +194,15 @@ func (a *app) trayMenu() *mygo.Menu {
 }
 
 func (a *app) syncTrayMenu() {
-	if a.uiDispatch.deferTraySync() {
+	if a.subsystems.uiDispatch.deferTraySync() {
 		return
 	}
 	if runtime.GOOS == "darwin" {
 		a.refreshTrayPanel()
 		return
 	}
-	if a.tray != nil {
-		a.tray.SetMenu(a.trayMenu())
+	if a.subsystems.tray != nil {
+		a.subsystems.tray.SetMenu(a.trayMenu())
 	}
 }
 
@@ -222,7 +223,7 @@ var (
 
 // dockVisible retains a Dock recovery surface whenever no tray exists.
 func (a *app) dockVisible() bool {
-	if a.tray == nil {
+	if a.subsystems.tray == nil {
 		return true
 	}
 	return a.prefs.Interface.IconLocation != "Menu bar only" && !a.backgrounded

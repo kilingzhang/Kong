@@ -45,7 +45,7 @@ func TestResponsiveRenderArtifact(t *testing.T) {
 		block := workspace.Blocks[workspace.activeWindow().FocusedBlockID]
 		a.switchBlockSession(block, sess.ID)
 		sv := a.agent.ensureSessionView(sess.ID)
-		sv.hydrated = true
+		sv.hydration.hydrated = true
 		now := time.Now()
 		sv.items = []*agentRenderItem{
 			{ID: "user-1", TurnID: "turn-1", Kind: "user", Text: "Can you make scheduler retries easier to debug?", Completed: true, SentAtMs: now.Add(-time.Minute).UnixMilli()},
@@ -81,7 +81,7 @@ func TestResponsiveRenderArtifact(t *testing.T) {
 			}
 		}
 		write(size.name)
-		if size.coarse && a.compactWorkspace {
+		if size.coarse && a.compactNavA.compactWorkspace {
 			if err := tt.Click(a.msg().ShowSidebar()); err != nil {
 				t.Fatal(err)
 			}

@@ -33,8 +33,8 @@ func TestErrorAndFeedbackTextSelection(t *testing.T) {
 	// 1. Feedback modal: attachment hint + error banner are selectable & copyable.
 	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, true)
 	a.openFeedbackDialog(false, false)
-	a.feedback.errKind = "send_failed"
-	a.feedback.errDetail = "HTTP 502 Bad Gateway: upstream timeout"
+	a.subsystems.feedback.errKind = "send_failed"
+	a.subsystems.feedback.errDetail = "HTTP 502 Bad Gateway: upstream timeout"
 
 	tt := ui.NewTesterWith(a.view, 1200, 820, ui.TesterOptions{Dark: true})
 	tt.Frame()
@@ -54,13 +54,13 @@ func TestErrorAndFeedbackTextSelection(t *testing.T) {
 
 	// 2. Agent daemon error banner is selectable & copyable.
 	daemonErr := "daemon RPC disconnected: EOF on /tmp/kongd.sock"
-	a.agent.daemonErr = daemonErr
+	a.agent.providerStat.daemonErr = daemonErr
 	tt.Frame()
 	tt.Frame()
 	if got := selectAndCopy(tt, daemonErr, true); got != daemonErr {
 		t.Fatalf("expected daemon error banner copy=%q, got %q", daemonErr, got)
 	}
-	a.agent.daemonErr = ""
+	a.agent.providerStat.daemonErr = ""
 	tt.Frame()
 
 	// 3. Settings floating error banner is selectable & copyable.

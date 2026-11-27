@@ -127,7 +127,7 @@ func TestWorkspaceHistoryRestoresSideChatUnderParent(t *testing.T) {
 	side, sideID := openWorkspaceTestSideChat(t, env, main)
 	wl.addWindow(blockKindAgentChat)
 	a.bindActivePaneToSession(env.s3.ID)
-	if !a.cycleWorkspaceTab(-1) || wl.activeWindow() != win || a.agent.navHistory[a.agent.navIndex].SessionID != side.ID {
+	if !a.cycleWorkspaceTab(-1) || wl.activeWindow() != win || a.agent.paletteNav.navHistory[a.agent.paletteNav.navIndex].SessionID != side.ID {
 		t.Fatal("setup failed to record side chat in workspace history")
 	}
 	tt.SetSize(1440, 860)
@@ -285,7 +285,7 @@ func TestWorkspaceHistoryKeepsFileHost(t *testing.T) {
 	if restored.Kind != blockKindFilePreview || restored.ServerID != host {
 		t.Fatalf("Back reopened remote file using host %q, want %q", restored.ServerID, host)
 	}
-	fp := a.filePreviews[restored.ID]
+	fp := a.paneMaps.filePreviews[restored.ID]
 	if fp.serverID != host || fp.projectRoot != root || fp.targetCol != target.Col {
 		t.Fatalf("Back lost preview context: host=%q, root=%q, column=%d", fp.serverID, fp.projectRoot, fp.targetCol)
 	}

@@ -56,7 +56,7 @@ func TestMobileContentTouchSelection(t *testing.T) {
 	tt.Frame()
 
 	pv := a.agent.ensurePaneView(blk.ID)
-	if !pv.hasChatSelection {
+	if !pv.mdLayout.hasChatSelection {
 		t.Fatal("expected pv.hasChatSelection=true after mobile long-press hold-drag")
 	}
 	tt.Key(ui.Cmd, ui.KeyC)

@@ -20,14 +20,14 @@ func TestEditedThemeDerivedColorsAndDraftIsolation(t *testing.T) {
 	original.ID = "custom-existing"
 	a.prefs.Themes.Custom = []AppTheme{cloneTheme(original)}
 	before, _ := json.Marshal(a.prefs.Themes)
-	a.themes.draft = cloneTheme(a.prefs.Themes.Custom[0])
-	a.themes.original = cloneTheme(a.themes.draft)
-	a.themes.syncColors()
+	a.subsystems.themes.draft = cloneTheme(a.prefs.Themes.Custom[0])
+	a.subsystems.themes.original = cloneTheme(a.subsystems.themes.draft)
+	a.subsystems.themes.syncColors()
 	for index, hex := range map[int]string{0: "#112233", 1: "#ddeeff", 2: "#445566", 4: "#123456", 6: "#ff0000", 21: "#999999"} {
-		a.themes.colorText[index] = hex
+		a.subsystems.themes.colorText[index] = hex
 		a.themeColorChanged(index)
 	}
-	draft := a.themes.draft
+	draft := a.subsystems.themes.draft
 	if len(draft.Semantic) != 73 || len(draft.CSSVariables) != 73 || len(draft.DisplayP3Variables) != 73 || len(draft.Source.DisplayP3) != 7 || len(draft.Palette) != 256 {
 		t.Fatal("derived schema incomplete")
 	}
@@ -55,13 +55,13 @@ func TestEditedThemeDerivedColorsAndDraftIsolation(t *testing.T) {
 	if string(before) != string(after) {
 		t.Fatal("draft mutation leaked into preferences before Save")
 	}
-	originalJSON, _ := json.Marshal(a.themes.original)
+	originalJSON, _ := json.Marshal(a.subsystems.themes.original)
 	prefsJSON, _ := json.Marshal(a.prefs.Themes.Custom[0])
 	if string(originalJSON) != string(prefsJSON) {
 		t.Fatal("original changed")
 	}
-	a.themes.draft = cloneTheme(a.themes.original)
-	a.themes.syncColors()
+	a.subsystems.themes.draft = cloneTheme(a.subsystems.themes.original)
+	a.subsystems.themes.syncColors()
 	after, _ = json.Marshal(a.prefs.Themes)
 	if string(before) != string(after) {
 		t.Fatal("discarding draft changed preferences")
@@ -78,16 +78,16 @@ func TestManualPaletteRetainsExtendedColors(t *testing.T) {
 	t.Parallel()
 	a := newApp()
 	theme, _ := a.findTheme("sample-light")
-	a.themes.draft = cloneTheme(theme)
-	a.themes.draft.Source.PaletteGenerate = false
-	a.themes.syncColors()
-	extended := a.themes.draft.Palette[100]
-	a.themes.colorText[6] = "#abcdef"
+	a.subsystems.themes.draft = cloneTheme(theme)
+	a.subsystems.themes.draft.Source.PaletteGenerate = false
+	a.subsystems.themes.syncColors()
+	extended := a.subsystems.themes.draft.Palette[100]
+	a.subsystems.themes.colorText[6] = "#abcdef"
 	a.themeColorChanged(6)
-	if a.themes.draft.Palette[100] != extended {
+	if a.subsystems.themes.draft.Palette[100] != extended {
 		t.Fatal("disabled generation changed extended colors")
 	}
-	c := a.themes.draft.Palette[0]
+	c := a.subsystems.themes.draft.Palette[0]
 	if math.Abs(c.Red-float64(0xab)/255) > .000001 {
 		t.Fatal("standard ANSI palette was stale")
 	}

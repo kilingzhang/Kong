@@ -33,7 +33,7 @@ func TestAgentComposerCitationKeyboardEditing(t *testing.T) {
 		Version: assistantCitationVersion, EnvironmentID: "local", ThreadID: sess.ID,
 		MessageID: "a1", Text: "原文", Start: 0, End: 2,
 	})
-	pv.pendingTextReplace = &agentPendingReplace{Text: "前置 " + citation}
+	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Text: "前置 " + citation}
 	tt.Frame()
 	tt.Frame()
 

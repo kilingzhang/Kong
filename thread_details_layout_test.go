@@ -145,7 +145,7 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 	a.prefs.Interface.ThreadDetailsOpen = true
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(snap)
-	a.agent.selectedProjectID = proj.ID
+	a.agent.sidebarSearch.selectedProjectID = proj.ID
 
 	sv := a.agent.ensureSessionView(parent.ID)
 	sv.items = []*agentRenderItem{
@@ -290,14 +290,14 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	a := newApp()
 	defer a.shutdownTerminals()
 	desktopFalse := false
-	a.platformDesktopOverride = &desktopFalse
+	a.compactNavB.platformDesktopOverride = &desktopFalse
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.prefs.Interface.ThreadDetailsOpen = true
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(snap)
-	a.agent.selectedProjectID = proj.ID
+	a.agent.sidebarSearch.selectedProjectID = proj.ID
 
 	sv := a.agent.ensureSessionView(parent.ID)
 	sv.items = []*agentRenderItem{
@@ -319,8 +319,8 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	pv := a.agent.ensurePaneView(chatBlk.ID)
 
 	// 1. iPhone (390x844): inline card MUST NOT render even though ThreadDetailsOpen=true.
-	if !a.phoneWorkspace || !a.compactWorkspace {
-		t.Fatalf("expected phone compact mode on 390x844, got phone=%v compact=%v", a.phoneWorkspace, a.compactWorkspace)
+	if !a.compactNavA.phoneWorkspace || !a.compactNavA.compactWorkspace {
+		t.Fatalf("expected phone compact mode on 390x844, got phone=%v compact=%v", a.compactNavA.phoneWorkspace, a.compactNavA.compactWorkspace)
 	}
 	if tt.HasText("Mobile Verifier") {
 		t.Fatal("inline ThreadDetailsCard must never render on iPhone")
@@ -330,7 +330,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	a.openAgentWorkspacePopover(nil, chatBlk.ID, "")
 	tt.Frame()
 	tt.Frame()
-	if !pv.workspacePopoverOpen {
+	if !pv.wsGitA.workspacePopoverOpen {
 		t.Fatal("expected workspacePopoverOpen=true on iPhone")
 	}
 	if !tt.HasText("Mobile Verifier") || !tt.HasText(tx.TdLineagePreviousAgents()) {
@@ -381,13 +381,13 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	}
 	tt.ClickAt(commitBtn.Bounds.X+commitBtn.Bounds.W/2, commitBtn.Bounds.Y+commitBtn.Bounds.H/2)
 	tt.Frame()
-	if pv.workspacePopoverOpen {
+	if pv.wsGitA.workspacePopoverOpen {
 		t.Fatal("expected opening Commit modal from mobile sheet to dismiss the sheet")
 	}
-	if !pv.tdCommitDialogOpen || !tt.HasText(tx.TdCommitDialogTitle()) {
+	if !pv.tdLayout.tdCommitDialogOpen || !tt.HasText(tx.TdCommitDialogTitle()) {
 		t.Fatal("expected Commit modal to render on mobile compactWorkspace")
 	}
-	pv.tdCommitDialogOpen = false
+	pv.tdLayout.tdCommitDialogOpen = false
 	tt.Frame()
 
 	// Tapping a subagent row inside the mobile sheet dismisses the sheet and opens the subagent pane.
@@ -399,7 +399,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	}
 	tt.ClickAt(subBtn.Bounds.X+subBtn.Bounds.W/2, subBtn.Bounds.Y+subBtn.Bounds.H/2)
 	tt.Frame()
-	if pv.workspacePopoverOpen {
+	if pv.wsGitA.workspacePopoverOpen {
 		t.Fatal("expected tapping subagent row in mobile sheet to dismiss sheet")
 	}
 	if comp := a.findCompanionSplitInWindow(win, chatBlk.ID, parent.ID); comp == nil || comp.SessionID != "ses_mob_active" {
@@ -415,7 +415,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	tt.Frame()
-	if a.compactWorkspace {
+	if a.compactNavA.compactWorkspace {
 		t.Fatal("expected 1366x1024 iPad Pro landscape to use expanded workspace")
 	}
 	if !tt.HasText("Mobile Verifier") {

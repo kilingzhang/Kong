@@ -56,7 +56,7 @@ func (a *app) readAgentMemorySources(card *agentMemoryCitationCard, serverID str
 			if _, err := a.callServerNode(ctx, serverID, "agent.memory_citations.read", entries, &sources); err != nil {
 				sources = nil
 			}
-		} else if serverID == localServerID && !a.runtimeReady {
+		} else if serverID == localServerID && !a.winLifecycle.runtimeReady {
 			sources = agentsvc.ReadMemoryCitationSources(ctx, entries)
 		}
 		mygo.RunOnMain(func() {
@@ -121,7 +121,7 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, t *ui.Theme, p uiPalette
 	title := tx.AgentMemoryCitationsTitle()
 	phonePopoverOrSheet(c, "memory-citations-sheet-"+blockID+"-"+itemKey, btn, &card.open, title, surf.PopoverBg, surf.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
 		if !sheet {
-			renderBatch1PopoverFrame(c, t, surf, panel, 344, title, btn, card.openedAt, a.agentMotionDisabled(c))
+			renderSessionActionPopoverFrame(c, t, surf, panel, 344, title, btn)
 			panel.Padding(8).Gap(4).Radius(10).NoShadow().Shadow(0, 8, 24, -2, ui.RGBA(0, 0, 0, 0.20))
 			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.Text).Padding(1, 4)
 		} else {
@@ -153,8 +153,11 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, t *ui.Theme, p uiPalette
 					source = card.read.sources[i]
 				}
 				reading := card.read != nil && !card.read.done
-				a.renderAgentMemoryFile(c.Key("memory-file-"+strconv.Itoa(i)), t, p, surf, tones, tx,
-					blockID, projectRoot, serverID, card, entry, source, reading, sheet)
+				a.renderAgentMemoryFile(c.Key("memory-file-"+strconv.Itoa(i)), agentMemoryFileArgs{
+					t: t, p: p, surf: surf, tones: tones, tx: tx,
+					blockID: blockID, projectRoot: projectRoot, serverID: serverID,
+					card: card, entry: entry, source: source, reading: reading, sheet: sheet,
+				})
 			}
 			if len(cit.ThreadIDs) > 0 {
 				if len(cit.Entries) > 0 {
@@ -177,7 +180,26 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, t *ui.Theme, p uiPalette
 	})
 }
 
-func (a *app) renderAgentMemoryFile(c *ui.Context, t *ui.Theme, p uiPalette, surf agentSurfaceSpec, tones agentTones, tx locales.Messages, blockID, projectRoot, serverID string, card *agentMemoryCitationCard, entry agentsvc.MemoryCitationEntryMeta, source agentsvc.MemoryCitationSource, reading, sheet bool) {
+type agentMemoryFileArgs struct {
+	t           *ui.Theme
+	p           uiPalette
+	surf        agentSurfaceSpec
+	tones       agentTones
+	tx          locales.Messages
+	blockID     string
+	projectRoot string
+	serverID    string
+	card        *agentMemoryCitationCard
+	entry       agentsvc.MemoryCitationEntryMeta
+	source      agentsvc.MemoryCitationSource
+	reading     bool
+	sheet       bool
+}
+
+func (a *app) renderAgentMemoryFile(c *ui.Context, args agentMemoryFileArgs) {
+	t, p, surf, tones, tx := args.t, args.p, args.surf, args.tones, args.tx
+	blockID, projectRoot, serverID := args.blockID, args.projectRoot, args.serverID
+	card, entry, source, reading, sheet := args.card, args.entry, args.source, args.reading, args.sheet
 	excerptSize := a.scaledDocFont(11)
 	nameSize := float32(11.5)
 	metaSize := float32(10)

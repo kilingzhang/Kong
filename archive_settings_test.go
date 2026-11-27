@@ -37,7 +37,7 @@ func setupArchiveSettingsTestApp(t *testing.T) (*app, *agentsvc.Service, agentsv
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
+	a.agent.providerStat.daemonLoaded = true
 	a.applyAgentIndex(h.svc.Index())
 	a.agentArchiveSession(sessionA.ID)
 	a.agentArchiveSession(sessionB.ID)
@@ -92,22 +92,22 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 		t.Fatal("archived side chat appeared in archive settings")
 	}
 
-	a.settings.archiveQuery = "voice"
+	a.settings.archiveFilter.archiveQuery = "voice"
 	settings.Frame()
 	if settings.HasText("Release checklist") || !settings.HasText("Voice notes") {
 		t.Fatalf("archive search did not filter rows (texts=%v)", settings.Texts())
 	}
-	a.settings.archiveQuery = filepath.Base(projA.RootPath)
+	a.settings.archiveFilter.archiveQuery = filepath.Base(projA.RootPath)
 	settings.Frame()
 	if !settings.HasText("Release checklist") || settings.HasText("Voice notes") {
 		t.Fatalf("archive search did not match the project path (texts=%v)", settings.Texts())
 	}
-	a.settings.archiveQuery = ""
+	a.settings.archiveFilter.archiveQuery = ""
 	settings.Frame()
 
 	clickAccessLabel(t, settings, ui.RoleCheckBox, tx.ArchiveSelectAll())
-	if len(a.settings.archiveSelected) != 2 {
-		t.Fatalf("select all selected %d threads, want 2", len(a.settings.archiveSelected))
+	if len(a.settings.archiveFilter.archiveSelected) != 2 {
+		t.Fatalf("select all selected %d threads, want 2", len(a.settings.archiveFilter.archiveSelected))
 	}
 	clickAccessLabel(t, settings, ui.RoleButton, tx.ArchiveRestoreSelected(2))
 	if _, ok := a.agentFindSession(sessionA.ID); !ok {
@@ -122,7 +122,7 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 	settings.Frame()
 	clickAccessLabel(t, settings, ui.RoleCheckBox, tx.ArchiveSelectAll())
 	clickAccessLabel(t, settings, ui.RoleButton, tx.ArchiveDeleteSelected(2))
-	if !a.settings.archiveDeleteOpen {
+	if !a.settings.archiveFilter.archiveDeleteOpen {
 		t.Fatal("batch delete did not ask for confirmation")
 	}
 	clickAccessLabel(t, settings, ui.RoleButton, tx.ArchiveDeleteConfirmAction())
@@ -132,7 +132,7 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 	if _, ok := a.agentFindSessionAny(sessionB.ID); ok {
 		t.Fatal("batch delete kept the second archived thread")
 	}
-	if a.settings.archiveDeleteOpen {
+	if a.settings.archiveFilter.archiveDeleteOpen {
 		t.Fatal("delete confirmation stayed open")
 	}
 }
@@ -208,7 +208,7 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.setTestAgentService(svc)
-	a.agent.daemonLoaded = true
+	a.agent.providerStat.daemonLoaded = true
 
 	if a.prefs.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettled30d {
 		t.Fatalf("expected client to pull service policy 30d, got %q", a.prefs.Archive.AutoArchiveSettledAfter)
@@ -297,19 +297,19 @@ func TestArchiveSettingsRenderArtifacts(t *testing.T) {
 	}
 
 	save("en-light")
-	a.settings.archiveSelected[sessionA.ID] = true
+	a.settings.archiveFilter.archiveSelected[sessionA.ID] = true
 	save("en-selected")
-	a.settings.archiveQuery = "voice"
+	a.settings.archiveFilter.archiveQuery = "voice"
 	save("en-search")
-	a.settings.archiveQuery = "no-such-archive"
+	a.settings.archiveFilter.archiveQuery = "no-such-archive"
 	save("en-empty-search")
-	a.settings.archiveQuery = ""
-	a.settings.archiveSelected = map[string]bool{}
-	a.settings.archiveDeleteIDs = []string{sessionA.ID}
-	a.settings.archiveDeleteOpen = true
+	a.settings.archiveFilter.archiveQuery = ""
+	a.settings.archiveFilter.archiveSelected = map[string]bool{}
+	a.settings.archiveFilter.archiveDeleteIDs = []string{sessionA.ID}
+	a.settings.archiveFilter.archiveDeleteOpen = true
 	save("en-delete-confirm")
-	a.settings.archiveDeleteOpen = false
-	a.settings.archiveDeleteIDs = nil
+	a.settings.archiveFilter.archiveDeleteOpen = false
+	a.settings.archiveFilter.archiveDeleteIDs = nil
 
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 2

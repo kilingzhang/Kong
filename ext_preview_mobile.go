@@ -3,15 +3,15 @@ package main
 import "github.com/egoist/mygo/ui"
 
 func (a *app) closeMobileExtensionPreview() {
-	if tab := a.extUI.mobilePreview; tab != nil {
-		a.extUI.mobilePreview = nil
+	if tab := a.subsystems.extUI.mobilePreview; tab != nil {
+		a.subsystems.extUI.mobilePreview = nil
 		a.destroyRightPanelSurfaceResources("", tab)
 		a.invalidateAllWindows()
 	}
 }
 
 func (a *app) renderMobileExtensionPreview(c *ui.Context, t *ui.Theme, p uiPalette, vp ViewportProfile) {
-	tab := a.extUI.mobilePreview
+	tab := a.subsystems.extUI.mobilePreview
 	tx := a.tx(c)
 	// Render inside ui.Overlay so the WebView goes truly edge-to-edge on phones
 	// and tablets: only reserve vp.SafeTop for the status bar / Dynamic Island,

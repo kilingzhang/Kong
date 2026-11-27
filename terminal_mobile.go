@@ -373,7 +373,7 @@ func (a *app) renderTerminalSurface(c *ui.Context, p uiPalette, v *terminalBlock
 			})
 		}
 		if gridWrap.Pressed() {
-			v.focusBind = true
+			v.staging.focusBind = true
 			v.pendingFocus = true
 			v.viewHandle.Focus(c)
 		}
@@ -405,7 +405,7 @@ func (a *app) renderTerminalSurface(c *ui.Context, p uiPalette, v *terminalBlock
 		if touch {
 			a.renderTerminalTouchKeys(c, p, term, &v.viewHandle, v)
 		}
-		in := ui.TextInputBase(c.Key("term-input"), &term.input).Bind(&v.viewHandle).FocusBind(&v.focusBind, true).FillWidth().
+		in := ui.TextInputBase(c.Key("term-input"), &term.input).Bind(&v.viewHandle).FocusBind(&v.staging.focusBind, true).FillWidth().
 			Height(2).Padding(0).Opacity(0).Font(font.Family).FontSize(font.Size).
 			Label(tx.TerminalInput()).TextColor(th.Foreground).
 			ReturnKey(ui.ReturnGo).OnPaste(func(text string) bool {
@@ -419,7 +419,7 @@ func (a *app) renderTerminalSurface(c *ui.Context, p uiPalette, v *terminalBlock
 		_ = in
 		if v.pendingFocus {
 			v.pendingFocus = false
-			v.focusBind = true
+			v.staging.focusBind = true
 			v.viewHandle.Focus(c)
 		}
 	})
@@ -465,7 +465,7 @@ func (a *app) renderTerminalTouchKeys(c *ui.Context, p uiPalette, term *paneTerm
 		Paste:    term.Paste,
 		Focus: func() {
 			if v != nil {
-				v.focusBind = true
+				v.staging.focusBind = true
 			}
 			input.Focus(c)
 		},

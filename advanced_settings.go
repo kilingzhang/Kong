@@ -95,9 +95,9 @@ func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	}
 
 	now := c.Now()
-	done := !s.resetDoneUntil.IsZero() && now.Before(s.resetDoneUntil) && (s.resetDoneTarget == "" || s.resetDoneTarget == target)
+	done := !s.resetConfirm.resetDoneUntil.IsZero() && now.Before(s.resetConfirm.resetDoneUntil) && (s.resetConfirm.resetDoneTarget == "" || s.resetConfirm.resetDoneTarget == target)
 	if done {
-		c.After(s.resetDoneUntil.Sub(now))
+		c.After(s.resetConfirm.resetDoneUntil.Sub(now))
 	}
 
 	settingsHeading(c, p, tx.SystemLogsAndResetHeading(), firstSection)
@@ -118,8 +118,8 @@ func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			btn := settingsDangerButton(c, "advanced-reset-all", p, tx.AdvancedResetAction()).
 				Disabled(!custom).
 				OnClick(func() {
-					s.resetConfirmTarget = target
-					s.resetConfirmOpen = true
+					s.resetConfirm.resetConfirmTarget = target
+					s.resetConfirm.resetConfirmOpen = true
 				})
 			if !custom {
 				btn.Opacity(0.45)
@@ -129,14 +129,6 @@ func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	if done {
 		settingsFootnote(c, p, "✓ "+tx.AdvancedResetDone())
 	}
-}
-
-// resetAllSettings puts every preferences page back to its defaults and
-// applies the result to the running app. Custom themes are the user's own
-// content, and the welcome guide and update checks are one-time state rather
-// than settings, so they survive the reset.
-func (a *app) resetAllSettings(now time.Time) {
-	a.resetAllSettingsForTarget(localServerID, now)
 }
 
 func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
@@ -175,8 +167,8 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 	a.syncShortcutMenu()
 	if target != localServerID {
 		a.resetRemoteRuntimePolicies(target)
-		a.settings.resetDoneTarget = target
-		a.settings.resetDoneUntil = now.Add(2400 * time.Millisecond)
+		a.settings.resetConfirm.resetDoneTarget = target
+		a.settings.resetConfirm.resetDoneUntil = now.Add(2400 * time.Millisecond)
 		a.invalidateAllWindows()
 		return
 	}
@@ -200,8 +192,8 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 	a.syncAgentExperimentalSettings()
 	a.syncAgentArchivePolicySettings()
 	a.syncRelaySelectionIfNeeded()
-	a.settings.resetDoneTarget = localServerID
-	a.settings.resetDoneUntil = now.Add(2400 * time.Millisecond)
+	a.settings.resetConfirm.resetDoneTarget = localServerID
+	a.settings.resetConfirm.resetDoneUntil = now.Add(2400 * time.Millisecond)
 	a.invalidateAllWindows()
 }
 
@@ -211,10 +203,10 @@ func (a *app) settingsResetConfirmation(c *ui.Context, p uiPalette) {
 	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
 	s := &a.settings
 	cancel := func() {
-		s.resetConfirmOpen = false
-		s.resetConfirmTarget = ""
+		s.resetConfirm.resetConfirmOpen = false
+		s.resetConfirm.resetConfirmTarget = ""
 	}
-	ui.DialogBase(c.Key("settings-reset-confirmation"), &s.resetConfirmOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("settings-reset-confirmation"), &s.resetConfirm.resetConfirmOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.28)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)
@@ -227,7 +219,7 @@ func (a *app) settingsResetConfirmation(c *ui.Context, p uiPalette) {
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 360)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
 		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, "settings-reset-confirmation", sheet, &s.resetConfirmOpen, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		if a.bindAdaptiveSheetGesture(c, "settings-reset-confirmation", sheet, &s.resetConfirm.resetConfirmOpen, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
 			return
 		}
 		btnH := a.touchControlSize(c, 30)
@@ -239,10 +231,10 @@ func (a *app) settingsResetConfirmation(c *ui.Context, p uiPalette) {
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
 				settingsButton(c, "settings-reset-cancel", p, tx.AdvancedResetCancel()).
-					Bind(&s.resetConfirmCancel).Grow(1).MinHeight(btnH).OnClick(cancel)
+					Bind(&s.resetConfirm.resetConfirmCancel).Grow(1).MinHeight(btnH).OnClick(cancel)
 				settingsDangerButton(c, "settings-reset-confirm", p, tx.AdvancedResetConfirmAction()).
 					Grow(1).MinHeight(btnH).OnClick(func() {
-					target := s.resetConfirmTarget
+					target := s.resetConfirm.resetConfirmTarget
 					if target == "" {
 						target = a.effectiveSettingsTarget()
 					}

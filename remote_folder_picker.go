@@ -37,7 +37,7 @@ type remoteFolderPickerState struct {
 
 func (a *app) openRemoteFolderPicker(serverID string, onSelect func(serverID, chosenPath string)) {
 	sid := normalizeServerID(serverID)
-	st := &a.remotePicker
+	st := &a.subsystems.remotePicker
 	st.gen++
 	st.open = true
 	st.serverID = sid
@@ -60,7 +60,7 @@ func (a *app) openRemoteFolderPicker(serverID string, onSelect func(serverID, ch
 }
 
 func (a *app) closeRemoteFolderPicker() {
-	st := &a.remotePicker
+	st := &a.subsystems.remotePicker
 	st.gen++
 	st.open = false
 	st.loading = false
@@ -70,7 +70,7 @@ func (a *app) closeRemoteFolderPicker() {
 }
 
 func (a *app) loadRemoteFolderPickerDir(targetPath string) {
-	st := &a.remotePicker
+	st := &a.subsystems.remotePicker
 	if !st.open {
 		return
 	}
@@ -122,7 +122,7 @@ func (a *app) loadRemoteFolderPickerDir(targetPath string) {
 			st.errText = ""
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			mygo.RunOnMain(apply)
 		} else {
 			apply()
@@ -131,7 +131,7 @@ func (a *app) loadRemoteFolderPickerDir(targetPath string) {
 }
 
 func (a *app) createRemotePickerSubfolder() {
-	st := &a.remotePicker
+	st := &a.subsystems.remotePicker
 	if !st.open || st.creatingDir {
 		return
 	}
@@ -181,7 +181,7 @@ func (a *app) createRemotePickerSubfolder() {
 			}
 			a.loadRemoteFolderPickerDir(target)
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			mygo.RunOnMain(apply)
 		} else {
 			apply()
@@ -197,7 +197,7 @@ func (st *remoteFolderPickerState) effectiveSelection() string {
 }
 
 func (a *app) remoteFolderPickerOverlay(c *ui.Context, p uiPalette) {
-	st := &a.remotePicker
+	st := &a.subsystems.remotePicker
 	if !st.open {
 		return
 	}

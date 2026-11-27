@@ -101,7 +101,7 @@ func TestSessionResourceDiagnosticItemTextForTranslationStripsOnlyLinkedVerdict(
 	diagnosticZH := &agentRenderItem{ID: "diag-zh", TurnID: "diagnosis", Kind: "assistant", Text: zhBody, Completed: true}
 	sv.items = []*agentRenderItem{diagnosticZH}
 	a.observeCompletedTurnItemForTranslation(sessionID, agentsvc.EngineCodex, sv, diagnosticZH)
-	if len(a.translation.inFlightItems) != 0 || len(diagnosticZH.ExtensionOverlays) != 0 || diagnosticZH.Text != zhBody {
+	if len(a.subsystems.translation.inFlightItems) != 0 || len(diagnosticZH.ExtensionOverlays) != 0 || diagnosticZH.Text != zhBody {
 		t.Fatal("Chinese diagnostic reply should not trigger en->zh translation or mutate stored text")
 	}
 }

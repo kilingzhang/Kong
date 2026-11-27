@@ -13,12 +13,12 @@ import (
 
 func TestUIDispatchNonBlockingAndFIFOOrder(t *testing.T) {
 	a := newApp()
-	a.runtimeReady = true
+	a.winLifecycle.runtimeReady = true
 
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	var batchCalls atomic.Int32
-	a.uiDispatch.runOnMain = func(fn func()) {
+	a.subsystems.uiDispatch.runOnMain = func(fn func()) {
 		if batchCalls.Add(1) == 1 {
 			select {
 			case entered <- struct{}{}:
@@ -83,10 +83,10 @@ func TestUIDispatchNonBlockingAndFIFOOrder(t *testing.T) {
 	// Verify zero idle pump goroutine remains after queue drains.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		a.uiDispatch.mu.Lock()
-		pumping := a.uiDispatch.pumping
-		qlen := len(a.uiDispatch.queue)
-		a.uiDispatch.mu.Unlock()
+		a.subsystems.uiDispatch.mu.Lock()
+		pumping := a.subsystems.uiDispatch.pumping
+		qlen := len(a.subsystems.uiDispatch.queue)
+		a.subsystems.uiDispatch.mu.Unlock()
 		if !pumping && qlen == 0 {
 			return
 		}
@@ -102,36 +102,36 @@ func TestUIDispatchCoalescesInvalidationAndTraySync(t *testing.T) {
 	var traySyncsDuringBatch int
 	a.withUIUpdateBatch(func() {
 		for range 12 {
-			if a.uiDispatch.deferInvalidate() {
+			if a.subsystems.uiDispatch.deferInvalidate() {
 				invalidatesDuringBatch++
 			}
-			if a.uiDispatch.deferTraySync() {
+			if a.subsystems.uiDispatch.deferTraySync() {
 				traySyncsDuringBatch++
 			}
 		}
-		if !a.uiDispatch.batchInvalidated || !a.uiDispatch.batchTraySync {
+		if !a.subsystems.uiDispatch.batchInvalidated || !a.subsystems.uiDispatch.batchTraySync {
 			t.Fatalf("expected batch flags set during batch: inv=%v tray=%v",
-				a.uiDispatch.batchInvalidated, a.uiDispatch.batchTraySync)
+				a.subsystems.uiDispatch.batchInvalidated, a.subsystems.uiDispatch.batchTraySync)
 		}
 	})
 	if invalidatesDuringBatch != 12 || traySyncsDuringBatch != 12 {
 		t.Fatalf("expected 12 deferred invalidations and tray syncs, got inv=%d tray=%d",
 			invalidatesDuringBatch, traySyncsDuringBatch)
 	}
-	if a.uiDispatch.batchDepth != 0 || a.uiDispatch.batchInvalidated || a.uiDispatch.batchTraySync {
+	if a.subsystems.uiDispatch.batchDepth != 0 || a.subsystems.uiDispatch.batchInvalidated || a.subsystems.uiDispatch.batchTraySync {
 		t.Fatalf("batch flags not cleared after flush: depth=%d inv=%v tray=%v",
-			a.uiDispatch.batchDepth, a.uiDispatch.batchInvalidated, a.uiDispatch.batchTraySync)
+			a.subsystems.uiDispatch.batchDepth, a.subsystems.uiDispatch.batchInvalidated, a.subsystems.uiDispatch.batchTraySync)
 	}
 }
 
 func TestUIDispatchBoundedQueueDropsOldest(t *testing.T) {
 	a := newApp()
-	a.runtimeReady = true
+	a.winLifecycle.runtimeReady = true
 
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	var once sync.Once
-	a.uiDispatch.runOnMain = func(fn func()) {
+	a.subsystems.uiDispatch.runOnMain = func(fn func()) {
 		once.Do(func() {
 			entered <- struct{}{}
 			<-release
@@ -161,10 +161,10 @@ func TestUIDispatchBoundedQueueDropsOldest(t *testing.T) {
 		})
 	}
 
-	a.uiDispatch.mu.Lock()
-	dropped := a.uiDispatch.dropped
-	qlen := len(a.uiDispatch.queue)
-	a.uiDispatch.mu.Unlock()
+	a.subsystems.uiDispatch.mu.Lock()
+	dropped := a.subsystems.uiDispatch.dropped
+	qlen := len(a.subsystems.uiDispatch.queue)
+	a.subsystems.uiDispatch.mu.Unlock()
 	if dropped != overflow {
 		t.Fatalf("dropped = %d, want %d", dropped, overflow)
 	}
@@ -185,9 +185,9 @@ func TestUIDispatchBoundedQueueDropsOldest(t *testing.T) {
 
 func TestUIDispatchPersistsStallAndRecovery(t *testing.T) {
 	a := newApp()
-	a.runtimeReady = true
+	a.winLifecycle.runtimeReady = true
 	stateDir := t.TempDir()
-	a.uiDispatch.evidence.stateDir = stateDir
+	a.subsystems.uiDispatch.evidence.stateDir = stateDir
 	path := filepath.Join(stateDir, "resource-diagnostics", "ui.jsonl")
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -195,7 +195,7 @@ func TestUIDispatchPersistsStallAndRecovery(t *testing.T) {
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(unblock)
 	var stallOnce sync.Once
-	a.uiDispatch.runOnMain = func(fn func()) {
+	a.subsystems.uiDispatch.runOnMain = func(fn func()) {
 		stallOnce.Do(func() {
 			close(entered)
 			<-release
@@ -224,9 +224,9 @@ func TestUIDispatchPersistsStallAndRecovery(t *testing.T) {
 	if recovered.PendingUpdates != 0 || recovered.QueueDepth != 0 || recovered.MaxWaitMS < pending.PendingWaitMS || recovered.DroppedDelta != 0 || recovered.DroppedTotal != 3 {
 		t.Fatalf("unexpected recovered UI record: %+v", recovered)
 	}
-	a.uiDispatch.mu.Lock()
-	defer a.uiDispatch.mu.Unlock()
-	if a.uiDispatch.pumping || a.uiDispatch.evidence.alarm != nil {
+	a.subsystems.uiDispatch.mu.Lock()
+	defer a.subsystems.uiDispatch.mu.Unlock()
+	if a.subsystems.uiDispatch.pumping || a.subsystems.uiDispatch.evidence.alarm != nil {
 		t.Fatal("UI dispatcher retained an idle alarm or pump")
 	}
 }
@@ -236,7 +236,7 @@ func TestUIDispatchDiagnosticsFollowCollectionPreference(t *testing.T) {
 		t.Skip("UI resource collection is desktop-only")
 	}
 	a := newApp()
-	a.runtimeReady = true
+	a.winLifecycle.runtimeReady = true
 	stateDir := t.TempDir()
 	a.server.cfg.StateDir = stateDir
 	a.diag.hostProbed = true
@@ -245,7 +245,7 @@ func TestUIDispatchDiagnosticsFollowCollectionPreference(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	var once sync.Once
-	a.uiDispatch.runOnMain = func(fn func()) {
+	a.subsystems.uiDispatch.runOnMain = func(fn func()) {
 		once.Do(func() {
 			close(entered)
 			<-release
@@ -254,9 +254,9 @@ func TestUIDispatchDiagnosticsFollowCollectionPreference(t *testing.T) {
 	}
 	checkAlarm := func(want bool) {
 		t.Helper()
-		a.uiDispatch.mu.Lock()
-		defer a.uiDispatch.mu.Unlock()
-		e := &a.uiDispatch.evidence
+		a.subsystems.uiDispatch.mu.Lock()
+		defer a.subsystems.uiDispatch.mu.Unlock()
+		e := &a.subsystems.uiDispatch.evidence
 		if (e.stateDir != "") != want || (e.alarm != nil) != want {
 			t.Fatalf("unexpected UI collection state: directory %q, armed %t, want enabled %t", e.stateDir, e.alarm != nil, want)
 		}
@@ -274,10 +274,10 @@ func TestUIDispatchDiagnosticsFollowCollectionPreference(t *testing.T) {
 
 	a.prefs.Developer.Enabled = true
 	a.syncDiagnosticsCollection()
-	a.uiDispatch.mu.Lock()
+	a.subsystems.uiDispatch.mu.Lock()
 	// Keep this test's alarm pending until the preference is turned off.
-	a.uiDispatch.evidence.lastReport = time.Now()
-	a.uiDispatch.mu.Unlock()
+	a.subsystems.uiDispatch.evidence.lastReport = time.Now()
+	a.subsystems.uiDispatch.mu.Unlock()
 	a.postHubUIUpdate(func() {})
 	checkAlarm(true)
 
@@ -285,7 +285,7 @@ func TestUIDispatchDiagnosticsFollowCollectionPreference(t *testing.T) {
 	a.syncDiagnosticsCollection()
 	checkAlarm(false)
 
-	a.launchOpts.Canary = true
+	a.subsystems.launchOpts.Canary = true
 	a.prefs.Developer.Enabled = true
 	a.syncDiagnosticsCollection()
 	a.postHubUIUpdate(func() {})

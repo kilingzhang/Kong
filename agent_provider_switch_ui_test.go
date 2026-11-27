@@ -15,7 +15,7 @@ func TestAgentTimelineProviderSwitchCardRendersLocalized(t *testing.T) {
 	tt.SetSize(1100, 740)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{
 			ID: "u1", TurnID: "t1", Kind: "user", Text: "Plan the refactor", Completed: true, Status: "completed",

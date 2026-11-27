@@ -18,7 +18,7 @@ type mobileVideoPreviewState struct {
 }
 
 func (fp *filePreviewPane) hasPlatformVideoPlayer() bool {
-	return fp != nil && fp.mobileVideo.player != nil
+	return fp != nil && fp.mediaView.mobileVideo.player != nil
 }
 
 func (fp *filePreviewPane) ensurePlatformVideoPlayer(a *app) bool {
@@ -31,26 +31,26 @@ func (fp *filePreviewPane) ensurePlatformVideoPlayer(a *app) bool {
 	}
 	p, err := videoplayer.New(a.win, source, videoplayer.Options{
 		AutoPlay: false,
-		Loop:     fp.videoLoop,
-		Muted:    fp.videoMuted,
+		Loop:     fp.mediaView.videoLoop,
+		Muted:    fp.mediaView.videoMuted,
 	})
 	if err != nil {
-		fp.videoErr = err.Error()
-		fp.videoPath = source
-		fp.videoModTime = fp.modTime
+		fp.mediaView.videoErr = err.Error()
+		fp.mediaView.videoPath = source
+		fp.mediaView.videoModTime = fp.modTime
 		return true
 	}
-	fp.mobileVideo.player = p
-	fp.mobileVideo.lastState = p.State()
-	fp.videoPath = source
-	fp.videoModTime = fp.modTime
-	fp.videoErr = ""
+	fp.mediaView.mobileVideo.player = p
+	fp.mediaView.mobileVideo.lastState = p.State()
+	fp.mediaView.videoPath = source
+	fp.mediaView.videoModTime = fp.modTime
+	fp.mediaView.videoErr = ""
 
 	p.OnState(func(st videoplayer.State) {
-		if fp.mobileVideo.player != p {
+		if fp.mediaView.mobileVideo.player != p {
 			return
 		}
-		prev := fp.mobileVideo.lastState
+		prev := fp.mediaView.mobileVideo.lastState
 		changed := st.Ready != prev.Ready ||
 			st.Playing != prev.Playing ||
 			st.Ended != prev.Ended ||
@@ -63,7 +63,7 @@ func (fp *filePreviewPane) ensurePlatformVideoPlayer(a *app) bool {
 		if !changed {
 			return
 		}
-		fp.mobileVideo.lastState = st
+		fp.mediaView.mobileVideo.lastState = st
 		a.invalidateAllWindows()
 	})
 	return true
@@ -77,34 +77,34 @@ func absDuration(d time.Duration) time.Duration {
 }
 
 func (fp *filePreviewPane) closePlatformVideoPlayer() {
-	if fp == nil || fp.mobileVideo.player == nil {
+	if fp == nil || fp.mediaView.mobileVideo.player == nil {
 		return
 	}
-	fp.mobileVideo.player.Destroy()
-	fp.mobileVideo = mobileVideoPreviewState{}
+	fp.mediaView.mobileVideo.player.Destroy()
+	fp.mediaView.mobileVideo = mobileVideoPreviewState{}
 }
 
 func (fp *filePreviewPane) pausePlatformVideoPlayer() {
-	if fp == nil || fp.mobileVideo.player == nil {
+	if fp == nil || fp.mediaView.mobileVideo.player == nil {
 		return
 	}
-	if fp.mobileVideo.player.State().Playing {
-		fp.mobileVideo.player.Pause()
+	if fp.mediaView.mobileVideo.player.State().Playing {
+		fp.mediaView.mobileVideo.player.Pause()
 	}
 }
 
 func (fp *filePreviewPane) platformVideoFooterMetrics() (int, int, time.Duration) {
-	if fp == nil || fp.mobileVideo.player == nil {
+	if fp == nil || fp.mediaView.mobileVideo.player == nil {
 		return 0, 0, 0
 	}
-	st := fp.mobileVideo.player.State()
+	st := fp.mediaView.mobileVideo.player.State()
 	return st.Width, st.Height, st.Duration
 }
 
 func (fp *filePreviewPane) renderPlatformVideoView(
 	a *app, c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blockID string,
 ) bool {
-	player := fp.mobileVideo.player
+	player := fp.mediaView.mobileVideo.player
 	if player == nil {
 		return false
 	}
@@ -114,7 +114,7 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 		if a.canOpenInLocalHostShell(fp.serverID) {
 			errActions = func() {
 				a.renderPreviewShellButton(c, p, "fp-open-video-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
-					if a.runtimeReady {
+					if a.winLifecycle.runtimeReady {
 						go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.videoSourcePath())
 					}
 				})
@@ -129,7 +129,7 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 	playing := st.Playing
 	pos := st.Position
 	dur := st.Duration
-	muted := fp.videoMuted
+	muted := fp.mediaView.videoMuted
 
 	togglePlay := func() {
 		if !ready {
@@ -262,8 +262,8 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 				icon.standardView(c, p.Muted)
 			})
 			muteBtn.OnClick(func() {
-				fp.videoMuted = !fp.videoMuted
-				if fp.videoMuted {
+				fp.mediaView.videoMuted = !fp.mediaView.videoMuted
+				if fp.mediaView.videoMuted {
 					player.SetVolume(0)
 				} else {
 					player.SetVolume(1)

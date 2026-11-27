@@ -62,7 +62,7 @@ func (a *app) mobileOutboxEnabled() bool {
 	if a == nil {
 		return false
 	}
-	return !a.isDesktopPlatform() || a.runtimeReady || a.agent.outbox.forceEnabled
+	return !a.isDesktopPlatform() || a.winLifecycle.runtimeReady || a.agent.mediaModals.outbox.forceEnabled
 }
 
 func (a *app) mobileOutboxPath() string {
@@ -70,10 +70,10 @@ func (a *app) mobileOutboxPath() string {
 }
 
 func (a *app) ensureMobileOutboxLoaded() {
-	if a == nil || a.agent.outbox.loaded {
+	if a == nil || a.agent.mediaModals.outbox.loaded {
 		return
 	}
-	a.agent.outbox.loaded = true
+	a.agent.mediaModals.outbox.loaded = true
 	path := a.mobileOutboxPath()
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -100,7 +100,7 @@ func (a *app) ensureMobileOutboxLoaded() {
 		}
 		clean = append(clean, e)
 	}
-	a.agent.outbox.entries = clean
+	a.agent.mediaModals.outbox.entries = clean
 }
 
 func (a *app) saveMobileOutbox() {
@@ -108,7 +108,7 @@ func (a *app) saveMobileOutbox() {
 		return
 	}
 	path := a.mobileOutboxPath()
-	if len(a.agent.outbox.entries) == 0 {
+	if len(a.agent.mediaModals.outbox.entries) == 0 {
 		_ = os.Remove(path)
 		return
 	}
@@ -121,7 +121,7 @@ func (a *app) saveMobileOutbox() {
 		Entries []mobileOutboxEntry `json:"entries"`
 	}{
 		Version: 1,
-		Entries: a.agent.outbox.entries,
+		Entries: a.agent.mediaModals.outbox.entries,
 	}, "", "  ")
 	if err != nil {
 		return
@@ -179,8 +179,8 @@ func (a *app) enqueueMobileOutboxWithEngine(
 ) mobileOutboxEntry {
 	a.ensureMobileOutboxLoaded()
 	sid, _ := splitServerEntityID(sessionID)
-	a.agent.outbox.seq++
-	id := fmt.Sprintf("outbox-%d-%d", time.Now().UnixMilli(), a.agent.outbox.seq)
+	a.agent.mediaModals.outbox.seq++
+	id := fmt.Sprintf("outbox-%d-%d", time.Now().UnixMilli(), a.agent.mediaModals.outbox.seq)
 	entry := mobileOutboxEntry{
 		ID:          id,
 		SessionID:   sessionID,
@@ -199,7 +199,7 @@ func (a *app) enqueueMobileOutboxWithEngine(
 		CreatedAtMs: time.Now().UnixMilli(),
 		State:       mobileOutboxStateQueued,
 	}
-	a.agent.outbox.entries = append(a.agent.outbox.entries, entry)
+	a.agent.mediaModals.outbox.entries = append(a.agent.mediaModals.outbox.entries, entry)
 	a.saveMobileOutbox()
 	if sv := a.agent.sessions[sessionID]; sv != nil {
 		sv.contentSeq++
@@ -213,11 +213,11 @@ func (a *app) mobileOutboxEntriesForSession(sessionID string) []mobileOutboxEntr
 		return nil
 	}
 	a.ensureMobileOutboxLoaded()
-	if len(a.agent.outbox.entries) == 0 {
+	if len(a.agent.mediaModals.outbox.entries) == 0 {
 		return nil
 	}
 	var out []mobileOutboxEntry
-	for _, e := range a.agent.outbox.entries {
+	for _, e := range a.agent.mediaModals.outbox.entries {
 		if e.SessionID == sessionID {
 			out = append(out, e)
 		}
@@ -229,14 +229,14 @@ func (a *app) removeMobileOutboxEntry(id string) bool {
 	if a == nil || id == "" {
 		return false
 	}
-	for i, e := range a.agent.outbox.entries {
+	for i, e := range a.agent.mediaModals.outbox.entries {
 		if e.ID != id {
 			continue
 		}
 		sessID := e.SessionID
-		a.agent.outbox.entries = append(a.agent.outbox.entries[:i], a.agent.outbox.entries[i+1:]...)
-		if a.agent.outbox.inFlight != nil {
-			delete(a.agent.outbox.inFlight, id)
+		a.agent.mediaModals.outbox.entries = append(a.agent.mediaModals.outbox.entries[:i], a.agent.mediaModals.outbox.entries[i+1:]...)
+		if a.agent.mediaModals.outbox.inFlight != nil {
+			delete(a.agent.mediaModals.outbox.inFlight, id)
 		}
 		a.saveMobileOutbox()
 		if sv := a.agent.sessions[sessID]; sv != nil {
@@ -252,7 +252,7 @@ func (a *app) editMobileOutboxEntry(id, blockID string) bool {
 	if a == nil || id == "" {
 		return false
 	}
-	for _, e := range a.agent.outbox.entries {
+	for _, e := range a.agent.mediaModals.outbox.entries {
 		if e.ID != id {
 			continue
 		}
@@ -262,8 +262,8 @@ func (a *app) editMobileOutboxEntry(id, blockID string) bool {
 		}
 		if pv := a.agent.panes[targetBlock]; pv != nil {
 			restoreAgentFailedDraft(pv, e.Prompt, e.Attachments, e.Media, e.Skills, e.Mentions)
-			pv.composerFocused = true
-			pv.composerFocusBind = true
+			pv.compFocus.composerFocused = true
+			pv.compFocus.composerFocusBind = true
 		}
 		a.removeMobileOutboxEntry(id)
 		return true
@@ -276,11 +276,11 @@ func (a *app) retryMobileOutboxEntry(id string) {
 		return
 	}
 	var sid string
-	for i := range a.agent.outbox.entries {
-		if a.agent.outbox.entries[i].ID == id {
-			a.agent.outbox.entries[i].State = mobileOutboxStateQueued
-			a.agent.outbox.entries[i].LastError = ""
-			sid = a.agent.outbox.entries[i].ServerID
+	for i := range a.agent.mediaModals.outbox.entries {
+		if a.agent.mediaModals.outbox.entries[i].ID == id {
+			a.agent.mediaModals.outbox.entries[i].State = mobileOutboxStateQueued
+			a.agent.mediaModals.outbox.entries[i].LastError = ""
+			sid = a.agent.mediaModals.outbox.entries[i].ServerID
 			break
 		}
 	}
@@ -299,11 +299,11 @@ func (a *app) drainMobileOutboxForAllConnected() {
 		return
 	}
 	a.ensureMobileOutboxLoaded()
-	if len(a.agent.outbox.entries) == 0 {
+	if len(a.agent.mediaModals.outbox.entries) == 0 {
 		return
 	}
 	seen := make(map[string]bool)
-	for _, e := range a.agent.outbox.entries {
+	for _, e := range a.agent.mediaModals.outbox.entries {
 		sid := normalizeServerID(e.ServerID)
 		if seen[sid] {
 			continue
@@ -320,25 +320,25 @@ func (a *app) drainMobileOutboxForServer(sid string) {
 		return
 	}
 	a.ensureMobileOutboxLoaded()
-	if len(a.agent.outbox.entries) == 0 {
+	if len(a.agent.mediaModals.outbox.entries) == 0 {
 		return
 	}
 	sid = normalizeServerID(sid)
-	if a.agent.outbox.testSendHook == nil && a.isServerOfflineForOutbox(sid) {
+	if a.agent.mediaModals.outbox.testSendHook == nil && a.isServerOfflineForOutbox(sid) {
 		return
 	}
-	if a.agent.outbox.inFlight == nil {
-		a.agent.outbox.inFlight = make(map[string]bool)
+	if a.agent.mediaModals.outbox.inFlight == nil {
+		a.agent.mediaModals.outbox.inFlight = make(map[string]bool)
 	}
 	busySessions := make(map[string]bool)
-	for _, e := range a.agent.outbox.entries {
-		if e.State == mobileOutboxStateSending || a.agent.outbox.inFlight[e.ID] {
+	for _, e := range a.agent.mediaModals.outbox.entries {
+		if e.State == mobileOutboxStateSending || a.agent.mediaModals.outbox.inFlight[e.ID] {
 			busySessions[e.SessionID] = true
 		}
 	}
 
-	for i := range a.agent.outbox.entries {
-		entry := &a.agent.outbox.entries[i]
+	for i := range a.agent.mediaModals.outbox.entries {
+		entry := &a.agent.mediaModals.outbox.entries[i]
 		if normalizeServerID(entry.ServerID) != sid {
 			continue
 		}
@@ -351,7 +351,7 @@ func (a *app) drainMobileOutboxForServer(sid string) {
 		entry.State = mobileOutboxStateSending
 		entry.Attempts++
 		entry.LastError = ""
-		a.agent.outbox.inFlight[entry.ID] = true
+		a.agent.mediaModals.outbox.inFlight[entry.ID] = true
 		busySessions[entry.SessionID] = true
 		snapshot := *entry
 		a.saveMobileOutbox()
@@ -363,8 +363,8 @@ func (a *app) drainMobileOutboxForServer(sid string) {
 func (a *app) dispatchMobileOutboxEntry(entry mobileOutboxEntry) {
 	onResult := func(err error) {
 		finish := func() {
-			if a.agent.outbox.inFlight != nil {
-				delete(a.agent.outbox.inFlight, entry.ID)
+			if a.agent.mediaModals.outbox.inFlight != nil {
+				delete(a.agent.mediaModals.outbox.inFlight, entry.ID)
 			}
 			if err == nil {
 				a.removeMobileOutboxEntry(entry.ID)
@@ -372,53 +372,52 @@ func (a *app) dispatchMobileOutboxEntry(entry mobileOutboxEntry) {
 				a.drainMobileOutboxForServer(entry.ServerID)
 				return
 			}
-			for i := range a.agent.outbox.entries {
-				if a.agent.outbox.entries[i].ID != entry.ID {
+			for i := range a.agent.mediaModals.outbox.entries {
+				if a.agent.mediaModals.outbox.entries[i].ID != entry.ID {
 					continue
 				}
 				if !isTranslationSendError(err) && isMobileOutboxRetryableNetErr(err) {
-					a.agent.outbox.entries[i].State = mobileOutboxStateQueued
-					a.agent.outbox.entries[i].LastError = ""
+					a.agent.mediaModals.outbox.entries[i].State = mobileOutboxStateQueued
+					a.agent.mediaModals.outbox.entries[i].LastError = ""
 				} else {
-					a.agent.outbox.entries[i].State = mobileOutboxStateFailed
-					a.agent.outbox.entries[i].LastError = a.formatAppError(err)
+					a.agent.mediaModals.outbox.entries[i].State = mobileOutboxStateFailed
+					a.agent.mediaModals.outbox.entries[i].LastError = a.formatAppError(err)
 				}
 				break
 			}
 			a.saveMobileOutbox()
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			mygo.RunOnMain(finish)
 		} else {
 			finish()
 		}
 	}
 
-	if hook := a.agent.outbox.testSendHook; hook != nil {
+	if hook := a.agent.mediaModals.outbox.testSendHook; hook != nil {
 		err := hook(entry)
 		onResult(err)
 		return
 	}
 
 	dispatchOutbox := func(sendPrompt string) {
-		a.agentStartTurnM2InternalWithEngine(
-			entry.SessionID,
-			entry.BlockID,
-			sendPrompt,
-			entry.Engine,
-			entry.Model,
-			entry.Effort,
-			entry.SandboxMode,
-			entry.ServiceTier,
-			entry.Attachments,
-			entry.Media,
-			entry.Skills,
-			entry.Mentions,
-			nil,
-			true,
-			onResult,
-		)
+		a.submitAgentTurn(agentTurnSubmitRequest{
+			SessionID:     entry.SessionID,
+			BlockID:       entry.BlockID,
+			Prompt:        sendPrompt,
+			Engine:        entry.Engine,
+			Model:         entry.Model,
+			Effort:        entry.Effort,
+			SandboxMode:   entry.SandboxMode,
+			ServiceTier:   entry.ServiceTier,
+			Attachments:   entry.Attachments,
+			Media:         entry.Media,
+			Skills:        entry.Skills,
+			Mentions:      entry.Mentions,
+			PreserveDraft: true,
+			OnStart:       onResult,
+		})
 	}
 	if !entry.SkipTranslation && a.translationEnabledFor(entry.SessionID, entry.Engine) {
 		run := func() {
@@ -439,7 +438,7 @@ func (a *app) dispatchMobileOutboxEntry(entry mobileOutboxEntry) {
 				dispatchOutbox(res.SentPrompt)
 			})
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			go run()
 		} else {
 			run()
@@ -557,9 +556,9 @@ func (a *app) renderMobileOutboxItems(
 						})
 						skipBtn.OnClick(func() {
 							a.touchHapticLight(c)
-							for idx := range a.agent.outbox.entries {
-								if a.agent.outbox.entries[idx].ID == item.ID {
-									a.agent.outbox.entries[idx].SkipTranslation = true
+							for idx := range a.agent.mediaModals.outbox.entries {
+								if a.agent.mediaModals.outbox.entries[idx].ID == item.ID {
+									a.agent.mediaModals.outbox.entries[idx].SkipTranslation = true
 									break
 								}
 							}

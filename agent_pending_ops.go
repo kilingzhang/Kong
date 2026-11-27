@@ -137,14 +137,14 @@ func (a *app) agentPendingOverlayLabel(c *ui.Context, tx locales.Messages, pv *a
 	if a.agentPendingOpActive(c, agentPendingOpKey(agentPendingSideChat, sessionID)) {
 		return tx.AgentSideChatStarting()
 	}
-	if !a.agent.rollbackConfirm.open && a.agentPendingOpActive(c, agentPendingOpKey(agentPendingRewind, sessionID)) {
+	if !a.agent.mediaModals.rollbackConfirm.open && a.agentPendingOpActive(c, agentPendingOpKey(agentPendingRewind, sessionID)) {
 		return tx.AgentRollingBackAction()
 	}
-	if (pv == nil || !pv.reviewPopoverOpen) && a.agentPendingOpActive(c, agentPendingOpKey(agentPendingReview, sessionID)) {
+	if (pv == nil || !pv.reqDeck.reviewPopoverOpen) && a.agentPendingOpActive(c, agentPendingOpKey(agentPendingReview, sessionID)) {
 		return tx.AgentReviewStartingAction()
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if (pv == nil || !pv.contextPopoverOpen) && sv.compacting && !sv.hasRunningCompactionItem() {
+	if (pv == nil || !pv.reqDeck.contextPopoverOpen) && sv.compacting && !sv.hasRunningCompactionItem() {
 		return tx.AgentCompactingAction()
 	}
 	return ""

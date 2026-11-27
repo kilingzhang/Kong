@@ -188,7 +188,7 @@ func (a *app) agentToolVideoPoster(c *ui.Context, tile ui.Element, serverID, pat
 	if !state.started {
 		source := path
 		if a.usesGatewayFS(serverID) && !a.canOpenInLocalHostShell(serverID) {
-			if !a.runtimeReady {
+			if !a.winLifecycle.runtimeReady {
 				return nil
 			}
 			source = a.remoteMediaStreamURL(serverID, path)
@@ -197,7 +197,7 @@ func (a *app) agentToolVideoPoster(c *ui.Context, tile ui.Element, serverID, pat
 			}
 		}
 		state.started = true
-		if !a.runtimeReady {
+		if !a.winLifecycle.runtimeReady {
 			state.src = loadAgentToolVideoPoster(source)
 		} else {
 			services := c.Services()

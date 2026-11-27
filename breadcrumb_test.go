@@ -168,13 +168,13 @@ func TestChatHeaderBreadcrumbsNavigate(t *testing.T) {
 	}
 	tt.ClickAt(sessCrumb.Bounds.X+sessCrumb.Bounds.W/2, sessCrumb.Bounds.Y+sessCrumb.Bounds.H/2)
 	tt.Frame()
-	if !a.agent.paletteOpen {
+	if !a.agent.paletteNav.paletteOpen {
 		t.Fatal("session breadcrumb did not open the quick switcher")
 	}
 	saveBreadcrumbSnapshot(t, tt, "header-session-switcher")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.paletteOpen {
+	if a.agent.paletteNav.paletteOpen {
 		t.Fatal("quick switcher did not close")
 	}
 

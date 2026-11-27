@@ -23,10 +23,10 @@ type orchestratorPaneUIState struct {
 
 func (a *app) ensureOrchestratorPaneUIState(sessionID string) *orchestratorPaneUIState {
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.orchestratorPaneUI == nil {
-		sv.orchestratorPaneUI = &orchestratorPaneUIState{}
+	if sv.schedUI.orchestratorPaneUI == nil {
+		sv.schedUI.orchestratorPaneUI = &orchestratorPaneUIState{}
 	}
-	return sv.orchestratorPaneUI
+	return sv.schedUI.orchestratorPaneUI
 }
 
 // findOrchestratorBlockInWindow returns an existing blockKindOrchestrator owned by sessionID in win.
@@ -47,8 +47,14 @@ func (a *app) findOrchestratorBlockInWindow(win *WorkspaceWindow, sessionID stri
 	return nil
 }
 
-// ensureOrchestratorSplitOpen opens a blockKindOrchestrator beside chatBlockID at a 61.8% : 38.2% split.
-func (a *app) ensureOrchestratorSplitOpen(chatBlockID, sessionID string) string {
+func (a *app) ensureCompanionSplitOpen(
+	chatBlockID, sessionID string,
+	kind string,
+	splitPct float32,
+	findExisting func(*WorkspaceWindow, string) *UIBlock,
+	focusExisting bool,
+	onOpened func(),
+) string {
 	if strings.TrimSpace(sessionID) == "" {
 		return ""
 	}
@@ -71,10 +77,13 @@ func (a *app) ensureOrchestratorSplitOpen(chatBlockID, sessionID string) string 
 	if win == nil {
 		return ""
 	}
-	if existing := a.findOrchestratorBlockInWindow(win, sessionID); existing != nil {
-		st := a.ensureOrchestratorPaneUIState(sessionID)
-		st.dismissed = false
-		win.FocusedBlockID = existing.ID
+	if existing := findExisting(win, sessionID); existing != nil {
+		if onOpened != nil {
+			onOpened()
+		}
+		if focusExisting {
+			win.FocusedBlockID = existing.ID
+		}
 		a.invalidateAllWindows()
 		return existing.ID
 	}
@@ -94,7 +103,7 @@ func (a *app) ensureOrchestratorSplitOpen(chatBlockID, sessionID string) string 
 	if targetChatID == "" {
 		return ""
 	}
-	newID := wl.splitBlockSideWithPercent(targetChatID, "right", blockKindOrchestrator, orchestratorSplitPct)
+	newID := wl.splitBlockSideWithPercent(targetChatID, "right", kind, splitPct)
 	if newID == "" {
 		return ""
 	}
@@ -108,10 +117,19 @@ func (a *app) ensureOrchestratorSplitOpen(chatBlockID, sessionID string) string 
 			newBlk.ProjectID = chatBlk.ProjectID
 		}
 	}
-	st := a.ensureOrchestratorPaneUIState(sessionID)
-	st.dismissed = false
+	if onOpened != nil {
+		onOpened()
+	}
 	a.invalidateAllWindows()
 	return newID
+}
+
+// ensureOrchestratorSplitOpen opens a blockKindOrchestrator beside chatBlockID at a 61.8% : 38.2% split.
+func (a *app) ensureOrchestratorSplitOpen(chatBlockID, sessionID string) string {
+	return a.ensureCompanionSplitOpen(chatBlockID, sessionID, blockKindOrchestrator, orchestratorSplitPct, a.findOrchestratorBlockInWindow, true, func() {
+		st := a.ensureOrchestratorPaneUIState(sessionID)
+		st.dismissed = false
+	})
 }
 
 func (a *app) maybeAutoOpenOrchestratorSplit(sessionID string) {
@@ -555,7 +573,7 @@ func (a *app) renderOrchestratorPaneBlock(
 		sessID = blk.SessionID
 	}
 	if sessID == "" {
-		ui.Column(c.Key("orc-pane-empty-"+blk.ID)).Fill().Center().Padding(20).Children(func() {
+		ui.Column(c.Key("orc-pane-empty-" + blk.ID)).Fill().Center().Padding(20).Children(func() {
 			ui.Text(c, tx.SchedOrcInactiveNotice()).FontSize(12.5).TextColor(p.Muted)
 		})
 		return
@@ -573,7 +591,7 @@ func (a *app) renderOrchestratorPaneBlock(
 	mdOpts := a.agentMarkdownOptions(c, t, pv, blk.ID, projectRoot, tx, agentMarkdownChatStyle)
 
 	if orc == nil || !orc.Enabled {
-		ui.Column(c.Key("orc-pane-off-wrap-"+blk.ID)).Fill().Padding(16).Children(func() {
+		ui.Column(c.Key("orc-pane-off-wrap-" + blk.ID)).Fill().Padding(16).Children(func() {
 			ui.Column(c.Key("orc-pane-off-"+blk.ID)).FillWidth().Padding(16).Radius(10).Gap(10).
 				Background(p.SurfaceSubtle).Border(0.5, p.Border).AlignItems(ui.Start).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -615,7 +633,7 @@ func (a *app) renderOrchestratorPaneBlock(
 	plannerModel, _ := a.orchestratorSlotProfileDetail(tx, orc.PlannerSlot)
 	executorModel, _ := a.orchestratorSlotProfileDetail(tx, orc.ExecutorSlot)
 
-	ui.Column(c.Key("orc-pane-root-"+blk.ID)).Fill().MinHeight(0).Children(func() {
+	ui.Column(c.Key("orc-pane-root-" + blk.ID)).Fill().MinHeight(0).Children(func() {
 		// Pinned Top Header: plain-language status + unified 3-step relay (step + owner + model) + tab bar
 		ui.Column(c.Key("orc-pane-header-"+blk.ID)).FillWidth().Padding(12, 14, 10, 14).Gap(10).Shrink(0).Children(func() {
 			// Status row: phase/idle badge + one-line plain summary
@@ -639,7 +657,7 @@ func (a *app) renderOrchestratorPaneBlock(
 				{"2", tx.SchedOrcStageExecuteShort(), tx.SchedOrcExecutorLabel(), executorModel},
 				{"3", tx.SchedOrcStageReviewShort(), tx.SchedOrcPlannerLabel(), plannerModel},
 			}
-			ui.Row(c.Key("orc-pane-steps-rail-"+blk.ID)).FillWidth().Gap(6).AlignItems(ui.Stretch).Children(func() {
+			ui.Row(c.Key("orc-pane-steps-rail-" + blk.ID)).FillWidth().Gap(6).AlignItems(ui.Stretch).Children(func() {
 				for i, stg := range stages {
 					isActive := running && i == stageIdx
 					isDone := (running && i < stageIdx) || (completedRound && (i == 0 || strings.TrimSpace(orc.ActivePlan) != ""))
@@ -685,7 +703,7 @@ func (a *app) renderOrchestratorPaneBlock(
 				})
 			}
 			if running {
-				if notice := humanizeOrchestratorSoftGateNotice(tx, sv.orchestratorSoftGateNotice); notice != "" {
+				if notice := humanizeOrchestratorSoftGateNotice(tx, sv.schedUI.orchestratorSoftGateNotice); notice != "" {
 					ui.Row(c.Key("orc-pane-softgate-"+blk.ID)).FillWidth().Padding(6, 8).Radius(6).Gap(6).
 						Background(p.Warning.Alpha(0.10)).Border(0.5, p.Warning.Alpha(0.32)).AlignItems(ui.Center).Children(func() {
 						ui.Box(c).Size(6, 6).Radius(3).Background(p.Warning).Shrink(0)
@@ -696,8 +714,8 @@ func (a *app) renderOrchestratorPaneBlock(
 
 			// 2-Tab Switcher: Active Plan | Handoff Log (N)
 			eventsTabLabel := tx.SchedOrcEventsSection()
-			if len(sv.schedulerEvents) > 0 {
-				eventsTabLabel = tx.SchedOrcEventsTabCountFmt(len(sv.schedulerEvents))
+			if len(sv.schedUI.schedulerEvents) > 0 {
+				eventsTabLabel = tx.SchedOrcEventsTabCountFmt(len(sv.schedUI.schedulerEvents))
 			}
 			tabs := []string{tx.SchedOrcPlanSection(), eventsTabLabel}
 			ui.Row(c.Key("orc-pane-tabs-"+blk.ID)).FillWidth().Padding(2).Radius(7).Gap(2).
@@ -731,7 +749,7 @@ func (a *app) renderOrchestratorPaneBlock(
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
 
 		// Scrollable Body: either rich Markdown-rendered Active Plan OR Markdown-rendered Handoff Log
-		ui.Scroll(c.Key("orc-pane-scroll-"+blk.ID)).Grow(1).MinHeight(0).FillWidth().TrackScroll(&st.scroll).Children(func() {
+		ui.Scroll(c.Key("orc-pane-scroll-" + blk.ID)).Grow(1).MinHeight(0).FillWidth().TrackScroll(&st.scroll).Children(func() {
 			ui.Column(c.Key("orc-pane-body-"+blk.ID)).FillWidth().Padding(14, 16, 24, 16).Gap(10).Children(func() {
 				if st.activeTab == 0 {
 					planText := strings.TrimSpace(orc.ActivePlan)
@@ -741,7 +759,7 @@ func (a *app) renderOrchestratorPaneBlock(
 							ui.Text(c, tx.SchedOrcPlanEmpty()).FontSize(12).TextColor(p.Muted)
 						})
 					} else {
-						ui.Column(c.Key("orc-pane-plan-md-"+blk.ID)).FillWidth().MinWidth(0).Children(func() {
+						ui.Column(c.Key("orc-pane-plan-md-" + blk.ID)).FillWidth().MinWidth(0).Children(func() {
 							workbench.RenderMarkdown(c, planText, mdOpts, false)
 						})
 					}
@@ -749,15 +767,15 @@ func (a *app) renderOrchestratorPaneBlock(
 				}
 
 				// Tab 1: Handoff Log
-				if len(sv.schedulerEvents) == 0 {
+				if len(sv.schedUI.schedulerEvents) == 0 {
 					ui.Box(c.Key("orc-pane-events-empty-"+blk.ID)).FillWidth().Padding(16).Radius(8).
 						Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
 						ui.Text(c, tx.SchedOrcEventsEmpty()).FontSize(12).TextColor(p.Muted)
 					})
 					return
 				}
-				for i := len(sv.schedulerEvents) - 1; i >= 0; i-- {
-					ev := sv.schedulerEvents[i]
+				for i := len(sv.schedUI.schedulerEvents) - 1; i >= 0; i-- {
+					ev := sv.schedUI.schedulerEvents[i]
 					evTone := orchestratorPhaseTone(p, ev.ToPhase)
 					if strings.EqualFold(ev.EventKind, "soft_gate") || strings.EqualFold(ev.EventKind, "two_failure_escalation") {
 						evTone = p.Warning

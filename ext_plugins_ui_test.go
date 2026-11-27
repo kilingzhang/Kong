@@ -557,8 +557,8 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 			}
 		}
 	}
-	a.extUI.dispatchMain = enqueue
-	a.agent.binaryDispatchMain = enqueue
+	a.subsystems.extUI.dispatchMain = enqueue
+	a.agent.binCodex.binaryDispatchMain = enqueue
 
 	// Tall viewport so Extension Plugins + Advanced plugin diagnostics are visible without clipping.
 	tt := testpreview.NewTester(t, a.settingsView, 980, 1680)
@@ -609,7 +609,7 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 	// Run Diagnostics -> verifies manifest, cli_shim, claude_view, hosts_config checks appear.
 	click(t, tt, "Diagnostics")
 	pumpUntil(5*time.Second, func() bool {
-		return len(a.extUI.doctorChecks) >= 4
+		return len(a.subsystems.extUI.doctorChecks) >= 4
 	})
 
 	// Switch UI language to Simplified Chinese and verify bilingual strings render cleanly.
@@ -729,7 +729,7 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	a.server.client = cli
 	called := make(chan kongd.PluginCheckUpdateInput, 2)
 	completed := make(chan func(), 2)
-	a.extUI.dispatchMain = func(fn func()) { completed <- fn }
+	a.subsystems.extUI.dispatchMain = func(fn func()) { completed <- fn }
 	updated, _ := a.installedExtensionByID("ryugi")
 	updated.UpdateState = "updated"
 	srv.RegisterMethod("plugin.check_update", "Check for an update", true, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
@@ -798,7 +798,7 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 		serverID: localServerID,
 		card:     agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: "/tmp/demo"},
 	}
-	a.extUI.actionWindows = map[extensionActionWindowKey]*rightPanelSurface{
+	a.subsystems.extUI.actionWindows = map[extensionActionWindowKey]*rightPanelSurface{
 		{pluginID: "ryugi", actionID: "home"}: {
 			Kind:             rpKindBrowser,
 			Title:            "Ryugi",
@@ -830,7 +830,7 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("preview reload did not finish")
 	}
-	a.extUI.bridge.ClosePlugin("ryugi")
+	a.subsystems.extUI.bridge.ClosePlugin("ryugi")
 }
 
 func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
@@ -890,7 +890,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 	}
 
 	sv := a.agent.ensureSessionView(sessID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "idle"
 	sv.items = []*agentRenderItem{
 		{
@@ -965,7 +965,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 	if surfID == "" {
 		t.Fatalf("expected openRightPanelSurface to create a browser surface")
 	}
-	for _, rp := range a.rightPanels {
+	for _, rp := range a.paneMaps.rightPanels {
 		for _, s := range rp.surfaces {
 			if s.ID == surfID {
 				s.Title = artMeta.Title
@@ -974,7 +974,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 		}
 	}
 	a.applyExtensionsSnapshot(nil, kongd.BuiltInExtensionCatalog())
-	for _, rp := range a.rightPanels {
+	for _, rp := range a.paneMaps.rightPanels {
 		for _, s := range rp.surfaces {
 			if strings.Contains(s.RelPath, "ext:ryugi") {
 				t.Fatalf("expected disabling/uninstalling ryugi to close Right Panel tab %q", s.ID)
@@ -996,9 +996,9 @@ func TestRyugiPreviewReopensExistingTab(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.client = cli
-	t.Cleanup(func() { a.extUI.bridge.ClosePlugin("") })
+	t.Cleanup(func() { a.subsystems.extUI.bridge.ClosePlugin("") })
 	updates := make(chan func(), 4)
-	a.extUI.dispatchMain = func(fn func()) { updates <- fn }
+	a.subsystems.extUI.dispatchMain = func(fn func()) { updates <- fn }
 	anchor := a.ensureLayout().activeWindow().FocusedBlockID
 	card := agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "artboard", Slug: "settings-page", Title: "Settings artboard", ProjectRoot: t.TempDir()}
 	for range 2 {
@@ -1011,7 +1011,7 @@ func TestRyugiPreviewReopensExistingTab(t *testing.T) {
 		}
 	}
 	var tabs []*rightPanelSurface
-	for _, rp := range a.rightPanels {
+	for _, rp := range a.paneMaps.rightPanels {
 		tabs = append(tabs, rp.surfaces...)
 	}
 	if len(tabs) != 1 || tabs[0].Title != card.Title {
@@ -1019,7 +1019,7 @@ func TestRyugiPreviewReopensExistingTab(t *testing.T) {
 	}
 	tab := tabs[0]
 	bridgeKey := [3]string{localServerID, card.PluginID, card.ProjectRoot}
-	beforeTicket := a.extUI.bridge.TicketFor(bridgeKey)
+	beforeTicket := a.subsystems.extUI.bridge.TicketFor(bridgeKey)
 	beforeURL := tab.BrowserURL
 	tt := newTester(t, a)
 	tt.SetSize(1240, 780)
@@ -1031,7 +1031,7 @@ func TestRyugiPreviewReopensExistingTab(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("timed out reloading Ryugi preview")
 	}
-	afterTicket := a.extUI.bridge.TicketFor(bridgeKey)
+	afterTicket := a.subsystems.extUI.bridge.TicketFor(bridgeKey)
 	if afterTicket == beforeTicket || tab.BrowserURL != beforeURL || tab.BrowserErr != "" || tab.BrowserRefreshing {
 		t.Fatalf("reload did not renew the preview in its existing tab: %+v", tab)
 	}
@@ -1074,14 +1074,14 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			a := newApp()
-			a.platformDesktopOverride = &desktop
+			a.compactNavB.platformDesktopOverride = &desktop
 			a.prefs.Interface.Language = "en"
 			a.motion = int(motionOff)
 			const serverID = "ryugi-remote-test"
 			a.gw.nodes[serverID] = &meshNodeState{serverConnState: serverConnState{client: cli, connected: true}}
-			defer a.extUI.bridge.ClosePlugin("")
+			defer a.subsystems.extUI.bridge.ClosePlugin("")
 			updates := make(chan func(), 4)
-			a.extUI.dispatchMain = func(fn func()) { updates <- fn }
+			a.subsystems.extUI.dispatchMain = func(fn func()) { updates <- fn }
 
 			proj, sess := projectResult.Project, sessionResult.Session
 			proj.ID = qualifyServerEntityID(serverID, proj.ID)
@@ -1097,7 +1097,7 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			a.bindActivePaneToSession(sess.ID)
 			a.enterPhoneThreadView()
 			sv := a.agent.ensureSessionView(sess.ID)
-			sv.hydrated, sv.status = true, "idle"
+			sv.hydration.hydrated, sv.status = true, "idle"
 			const legacyURL = "http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX"
 			sv.items = []*agentRenderItem{
 				{ID: "u", TurnID: "turn", Kind: "user", Text: "Open this review", Completed: true},
@@ -1106,7 +1106,7 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			sv.contentSeq++
 			tt.SetWindowHidden(true)
 			tt.Frame()
-			for _, page := range a.extUI.inlineRyugi.previews {
+			for _, page := range a.subsystems.extUI.inlineRyugi.previews {
 				if page.surface.BrowserRefreshing || page.surface.BrowserURL != "" {
 					t.Fatal("hidden window automatically loaded the review")
 				}
@@ -1132,11 +1132,11 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 				tt.Frame()
 			}
 			waitForPreview()
-			if len(a.extUI.inlineRyugi.previews) != 1 {
-				t.Fatalf("expected one legacy inline preview, got %d", len(a.extUI.inlineRyugi.previews))
+			if len(a.subsystems.extUI.inlineRyugi.previews) != 1 {
+				t.Fatalf("expected one legacy inline preview, got %d", len(a.subsystems.extUI.inlineRyugi.previews))
 			}
 			var page *inlineRyugiPreview
-			for _, page = range a.extUI.inlineRyugi.previews {
+			for _, page = range a.subsystems.extUI.inlineRyugi.previews {
 			}
 			tab := page.surface
 			if page.hosted() || tab.ExtensionPreview.serverID != serverID || tab.BrowserErr != "" ||
@@ -1150,8 +1150,8 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			}
 			tt.ClickAt(link.Bounds.X+link.Bounds.W/2, link.Bounds.Y+link.Bounds.H/2)
 			click(t, tt, "Open Larger Preview")
-			if !page.hosted() || (desktop && (page.rightPanelID == "" || a.extUI.mobilePreview != nil)) ||
-				(!desktop && a.extUI.mobilePreview != tab) {
+			if !page.hosted() || (desktop && (page.rightPanelID == "" || a.subsystems.extUI.mobilePreview != nil)) ||
+				(!desktop && a.subsystems.extUI.mobilePreview != tab) {
 				t.Fatalf("larger preview did not reuse the inline page: %+v", page)
 			}
 			tab.BrowserDraft = "the loaded page must survive a failed ticket refresh"
@@ -1172,13 +1172,13 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 				t.Fatal("local extension snapshot closed the remote preview")
 			}
 			if desktop {
-				a.closeRightPanelSurface(page.rightPanelID, a.rightPanels[page.rightPanelID], tab.ID)
+				a.closeRightPanelSurface(page.rightPanelID, a.paneMaps.rightPanels[page.rightPanelID], tab.ID)
 			} else {
 				maybeSaveUISnapshot(t, tt, "ryugi-mobile-preview")
 				click(t, tt, "Back")
 			}
 			tt.Frame()
-			if page.hosted() || a.extUI.inlineRyugi.previews[page.key] != page || !tt.HasText("Open this review") {
+			if page.hosted() || a.subsystems.extUI.inlineRyugi.previews[page.key] != page || !tt.HasText("Open this review") {
 				t.Fatalf("closing the larger view did not return the page to the chat, texts=%v", tt.Texts())
 			}
 		})
@@ -1191,16 +1191,16 @@ func TestExtensionsChangedInvalidatesClientSkillsCache(t *testing.T) {
 	localProjID := "proj-local"
 	remoteProjID := qualifyServerEntityID(remoteServer, "proj-remote")
 
-	a.agent.skillsByProject[localProjID] = []agentsvc.SkillMeta{
+	a.agent.statCaches.skillsByProject[localProjID] = []agentsvc.SkillMeta{
 		{Name: "artifacts", Enabled: true},
 		{Name: "brainstorming", Enabled: true},
 	}
-	a.agent.skillsLoading[localProjID] = true
-	a.agent.skillsByProject[remoteProjID] = []agentsvc.SkillMeta{
+	a.agent.statCaches.skillsLoading[localProjID] = true
+	a.agent.statCaches.skillsByProject[remoteProjID] = []agentsvc.SkillMeta{
 		{Name: "artifacts", Enabled: true},
 		{Name: "brainstorming", Enabled: true},
 	}
-	a.agent.skillsLoading[remoteProjID] = true
+	a.agent.statCaches.skillsLoading[remoteProjID] = true
 
 	// Local extensions_changed clears only local project skill caches and bumps local generation.
 	snapBytes, err := json.Marshal(kongd.PluginCatalogOutput{
@@ -1218,29 +1218,29 @@ func TestExtensionsChangedInvalidatesClientSkillsCache(t *testing.T) {
 	}
 	a.handleExtensionsChangedEvent(snapBytes)
 
-	if _, ok := a.agent.skillsByProject[localProjID]; ok {
+	if _, ok := a.agent.statCaches.skillsByProject[localProjID]; ok {
 		t.Fatal("expected local skillsByProject entry to be invalidated on local extensions_changed")
 	}
-	if a.agent.skillsLoading[localProjID] {
+	if a.agent.statCaches.skillsLoading[localProjID] {
 		t.Fatal("expected local skillsLoading flag to be cleared on local extensions_changed")
 	}
-	if a.agent.skillsCacheGen[localServerID] != 1 {
-		t.Fatalf("expected local skillsCacheGen=1, got %d", a.agent.skillsCacheGen[localServerID])
+	if a.agent.statCaches.skillsCacheGen[localServerID] != 1 {
+		t.Fatalf("expected local skillsCacheGen=1, got %d", a.agent.statCaches.skillsCacheGen[localServerID])
 	}
-	if _, ok := a.agent.skillsByProject[remoteProjID]; !ok {
+	if _, ok := a.agent.statCaches.skillsByProject[remoteProjID]; !ok {
 		t.Fatal("expected remote skillsByProject entry to remain intact on local extensions_changed")
 	}
 
 	// Remote invalidation clears only that remote host's skill caches.
 	a.invalidateAgentSkillsForServer(remoteServer)
-	if _, ok := a.agent.skillsByProject[remoteProjID]; ok {
+	if _, ok := a.agent.statCaches.skillsByProject[remoteProjID]; ok {
 		t.Fatal("expected remote skillsByProject entry to be invalidated")
 	}
-	if a.agent.skillsLoading[remoteProjID] {
+	if a.agent.statCaches.skillsLoading[remoteProjID] {
 		t.Fatal("expected remote skillsLoading flag to be cleared")
 	}
-	if a.agent.skillsCacheGen[remoteServer] != 1 {
-		t.Fatalf("expected remote skillsCacheGen=1, got %d", a.agent.skillsCacheGen[remoteServer])
+	if a.agent.statCaches.skillsCacheGen[remoteServer] != 1 {
+		t.Fatalf("expected remote skillsCacheGen=1, got %d", a.agent.statCaches.skillsCacheGen[remoteServer])
 	}
 }
 
@@ -1252,7 +1252,7 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
 	a.server.client = cli
-	a.agent.skillsByProject["proj-local"] = []agentsvc.SkillMeta{
+	a.agent.statCaches.skillsByProject["proj-local"] = []agentsvc.SkillMeta{
 		{Name: "artifacts", Enabled: true},
 		{Name: "brainstorming", Enabled: true},
 	}
@@ -1271,7 +1271,7 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 
 	configured := make(chan kongd.PluginConfigureInput, 2)
 	completed := make(chan func(), 2)
-	a.extUI.dispatchMain = func(fn func()) { completed <- fn }
+	a.subsystems.extUI.dispatchMain = func(fn func()) { completed <- fn }
 	srv.RegisterMethod("plugin.configure", "Configure plugin", true, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
 		var in kongd.PluginConfigureInput
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -1293,10 +1293,10 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 	if !ok || gotExt.Record.Settings["skills_profile"] != "artifacts_only" {
 		t.Fatalf("expected optimistic skills_profile=artifacts_only, got %+v", gotExt.Record.Settings)
 	}
-	if a.extUI.busyID != "" {
-		t.Fatalf("workflow mode switch should not replace header toggle with busy spinner; busyID=%q", a.extUI.busyID)
+	if a.subsystems.extUI.busyID != "" {
+		t.Fatalf("workflow mode switch should not replace header toggle with busy spinner; busyID=%q", a.subsystems.extUI.busyID)
 	}
-	if _, stillCached := a.agent.skillsByProject["proj-local"]; stillCached {
+	if _, stillCached := a.agent.statCaches.skillsByProject["proj-local"]; stillCached {
 		t.Fatal("expected client skills cache to invalidate immediately upon switching workflow mode")
 	}
 

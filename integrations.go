@@ -304,8 +304,8 @@ func (a *app) sessionsBehaviorAdvancedSection(c *ui.Context, p uiPalette, card u
 	var codexSt agentsvc.CodexBinaryState
 	if target == localServerID {
 		codexSt = a.currentCodexBinaryState()
-	} else if r := a.remoteDeviceSettings(target); r != nil && r.codexBinaryLoaded {
-		codexSt = r.codexBinary
+	} else if r := a.remoteDeviceSettings(target); r != nil && r.codexAgyBins.codexBinaryLoaded {
+		codexSt = r.codexAgyBins.codexBinary
 	}
 	if codexSt.Installed && strings.TrimSpace(codexSt.InstalledVersion) != "" {
 		if sv := agentsvc.ParseCodexServerVersion("", codexSt.InstalledVersion); sv.Known && !sv.AtLeast(0, 165, 0) {

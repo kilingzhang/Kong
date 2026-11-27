@@ -73,7 +73,7 @@ func setupSidebarTestWorkspace(t *testing.T, lang string) *sidebarTestEnv {
 
 	// Hydrate message items on s2 to verify message content matching in sidebar search.
 	sv2 := a.agent.ensureSessionView(s2.ID)
-	sv2.hydrated = true
+	sv2.hydration.hydrated = true
 	sv2.items = append(sv2.items, &agentRenderItem{
 		ID:   "msg-hydrated-1",
 		Kind: "assistant",
@@ -190,13 +190,13 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	if len(matches) != 2 {
 		t.Fatalf("expected 2 matches for 'Alpha', got %d", len(matches))
 	}
-	if a.agent.searchHighlightIdx != 0 {
-		t.Fatalf("expected initial searchHighlightIdx=0, got %d", a.agent.searchHighlightIdx)
+	if a.agent.sidebarSearch.searchHighlightIdx != 0 {
+		t.Fatalf("expected initial searchHighlightIdx=0, got %d", a.agent.sidebarSearch.searchHighlightIdx)
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if a.agent.searchHighlightIdx != 1 {
-		t.Fatalf("expected searchHighlightIdx=1 after ArrowDown, got %d", a.agent.searchHighlightIdx)
+	if a.agent.sidebarSearch.searchHighlightIdx != 1 {
+		t.Fatalf("expected searchHighlightIdx=1 after ArrowDown, got %d", a.agent.sidebarSearch.searchHighlightIdx)
 	}
 	expectedTarget := matches[1].ID
 	tt.Key(0, ui.KeyEnter)
@@ -210,7 +210,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	// 4. Project Filter popover: search inside popover, single-project filter + monogram, empty-search widen button.
 	click(t, tt, m.SidebarProjectFilter())
 	tt.Frame()
-	if !a.agent.projectFilterOpen {
+	if !a.agent.sidebarSearch.projectFilterOpen {
 		t.Fatal("expected Project Filter popover open")
 	}
 	popSearch, ok := findInPopup(tt, ui.RoleTextField, m.SidebarProjectSearchPlaceholder())
@@ -231,11 +231,11 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	betaBtn, _ := findInPopup(tt, ui.RoleButton, "Beta Docs")
 	tt.ClickAt(betaBtn.X+betaBtn.W/2, betaBtn.Y+betaBtn.H/2)
 	tt.Frame()
-	if a.agent.projectFilterOpen {
+	if a.agent.sidebarSearch.projectFilterOpen {
 		t.Fatal("single-clicking project in filter popover should close popover")
 	}
-	if len(a.agent.projectFilterIDs) != 1 || !a.agent.projectFilterIDs[env.proj2.ID] {
-		t.Fatalf("expected filter scoped to proj2, got %+v", a.agent.projectFilterIDs)
+	if len(a.agent.sidebarSearch.projectFilterIDs) != 1 || !a.agent.sidebarSearch.projectFilterIDs[env.proj2.ID] {
+		t.Fatalf("expected filter scoped to proj2, got %+v", a.agent.sidebarSearch.projectFilterIDs)
 	}
 	if _, ok := tt.Find(m.SidebarProjectFilterActive("Beta Docs")); !ok {
 		t.Fatalf("expected active filter button tooltip/label for Beta Docs")
@@ -261,7 +261,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	}
 	click(t, tt, m.SidebarShowAllProjects())
 	tt.Frame()
-	if len(a.agent.projectFilterIDs) != 0 || !tt.HasText("Refactor Pin Storage") {
+	if len(a.agent.sidebarSearch.projectFilterIDs) != 0 || !tt.HasText("Refactor Pin Storage") {
 		t.Fatal("clicking Show All Projects should clear filter and immediately reveal matching sessions")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -276,14 +276,14 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	}
 	tt.ClickAtWith(ui.Shift, alphaPop.X+alphaPop.W/2, alphaPop.Y+alphaPop.H/2)
 	tt.Frame()
-	if !a.agent.projectFilterOpen {
+	if !a.agent.sidebarSearch.projectFilterOpen {
 		t.Fatal("Shift+click multi-select should keep filter popover open")
 	}
 	betaPop, _ := findInPopup(tt, ui.RoleButton, "Beta Docs")
 	tt.ClickAtWith(ui.Shift, betaPop.X+betaPop.W/2, betaPop.Y+betaPop.H/2)
 	tt.Frame()
-	if len(a.agent.projectFilterIDs) != 2 {
-		t.Fatalf("expected 2 selected projects in multi-filter, got %d", len(a.agent.projectFilterIDs))
+	if len(a.agent.sidebarSearch.projectFilterIDs) != 2 {
+		t.Fatalf("expected 2 selected projects in multi-filter, got %d", len(a.agent.sidebarSearch.projectFilterIDs))
 	}
 	if _, ok := tt.Find(m.SidebarProjectFilterMulti("2")); !ok {
 		t.Fatal("expected multi-project filter button label count=2")
@@ -294,8 +294,8 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	}
 	tt.ClickAt(allBtn.X+allBtn.W/2, allBtn.Y+allBtn.H/2)
 	tt.Frame()
-	if len(a.agent.projectFilterIDs) != 0 || a.agent.projectFilterOpen {
-		t.Fatalf("All Projects should clear filter and close popover, filter=%+v open=%v", a.agent.projectFilterIDs, a.agent.projectFilterOpen)
+	if len(a.agent.sidebarSearch.projectFilterIDs) != 0 || a.agent.sidebarSearch.projectFilterOpen {
+		t.Fatalf("All Projects should clear filter and close popover, filter=%+v open=%v", a.agent.sidebarSearch.projectFilterIDs, a.agent.sidebarSearch.projectFilterOpen)
 	}
 
 	// 6. Auto-widen scope when history Back navigates to an out-of-scope project session.
@@ -310,7 +310,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	}
 	tt.Key(ui.Super, ui.KeyBracketLeft)
 	tt.Frame()
-	if len(a.agent.projectFilterIDs) != 0 || !tt.HasText("Fix Sidebar Search") {
+	if len(a.agent.sidebarSearch.projectFilterIDs) != 0 || !tt.HasText("Fix Sidebar Search") {
 		t.Fatal("navigating back to an out-of-scope session must widen/clear project filter so the destination is visible")
 	}
 }
@@ -487,7 +487,7 @@ func TestSidebarShelfAndDrawerRowsShareHeight(t *testing.T) {
 			a.agent.index.Sessions[i].Status = "running"
 		}
 	}
-	a.agent.settledExpanded = true
+	a.agent.sidebarShelves.settledExpanded = true
 	tt.Frame()
 
 	findSidebar := func(role ui.Role, name string) ui.Rect {
@@ -1027,13 +1027,13 @@ func TestSidebarShelvesScrollTogetherInCompactWindow(t *testing.T) {
 	if len(working) != 9 || len(pinned) != 8 {
 		t.Fatalf("expected unpinned running sessions in Working and running pins in Pinned, working=%d pinned=%d", len(working), len(pinned))
 	}
-	a.agent.workingExpanded = true
-	a.agent.settledExpanded = true
+	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.settledExpanded = true
 	tt.SetSize(640, 556)
-	a.compactSidebarOpen = true
+	a.compactNavA.compactSidebarOpen = true
 	tt.Frame()
 
-	scroll := &a.agent.sidebarListScroll
+	scroll := &a.agent.sidebarShelves.sidebarListScroll
 	if scroll.MaxY <= 12 || scroll.Y != 0 {
 		t.Fatalf("expected the long list to start above its bottom, scroll=%+v", scroll)
 	}
@@ -1077,8 +1077,8 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	m := a.msg()
 
 	// Reset history to initial single entry anchored at s1.
-	a.agent.navHistory = nil
-	a.agent.navIndex = -1
+	a.agent.paletteNav.navHistory = nil
+	a.agent.paletteNav.navIndex = -1
 	a.recordWorkspaceNav()
 	tt.Frame()
 
@@ -1134,8 +1134,8 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	// Trackpad horizontal swipe mid-gesture indicator + completion on content pane.
 	tt.Scroll(650, 320, 45, 0)
 	tt.Frame()
-	if a.agent.swipeDir != 1 {
-		t.Fatalf("expected swipeDir=+1 during mid-forward swipe, got %d", a.agent.swipeDir)
+	if a.agent.paletteNav.swipeDir != 1 {
+		t.Fatalf("expected swipeDir=+1 during mid-forward swipe, got %d", a.agent.paletteNav.swipeDir)
 	}
 	tt.Scroll(650, 320, 45, 0) // exceeds +80 -> Forward -> File Preview
 	tt.Frame()
@@ -1160,8 +1160,8 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	tt.Frame()
 	click(t, tt, "Branched Thread")
 	tt.Frame()
-	if a.agent.navIndex != len(a.agent.navHistory)-1 {
-		t.Fatalf("expected forward history truncated after branching: idx=%d len=%d", a.agent.navIndex, len(a.agent.navHistory))
+	if a.agent.paletteNav.navIndex != len(a.agent.paletteNav.navHistory)-1 {
+		t.Fatalf("expected forward history truncated after branching: idx=%d len=%d", a.agent.paletteNav.navIndex, len(a.agent.paletteNav.navHistory))
 	}
 
 	// 6. Navigate back to s1 with ⌘[ and KeyForward restores s4.
@@ -1176,7 +1176,7 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	// 7. Archiving s2 prunes it from navHistory cleanly.
 	a.agentArchiveSession(env.s2.ID)
 	tt.Frame()
-	for _, e := range a.agent.navHistory {
+	for _, e := range a.agent.paletteNav.navHistory {
 		if e.SessionID == env.s2.ID {
 			t.Fatalf("archived session %s still in navHistory", env.s2.ID)
 		}
@@ -1368,11 +1368,11 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.agent.projectFilterOpen {
+	if a.agent.sidebarSearch.projectFilterOpen {
 		t.Fatal("expected Enter on matching filtered project to close popover")
 	}
-	if len(a.agent.projectFilterIDs) != 1 || !a.agent.projectFilterIDs[env.proj2.ID] {
-		t.Fatalf("expected typing 'Beta' + Enter to select Beta Docs (%s), got %+v", env.proj2.ID, a.agent.projectFilterIDs)
+	if len(a.agent.sidebarSearch.projectFilterIDs) != 1 || !a.agent.sidebarSearch.projectFilterIDs[env.proj2.ID] {
+		t.Fatalf("expected typing 'Beta' + Enter to select Beta Docs (%s), got %+v", env.proj2.ID, a.agent.sidebarSearch.projectFilterIDs)
 	}
 
 	// Reopen, ArrowDown highlights All Projects (0), ArrowDown highlights first project Alpha Repo (1), Enter switches filter.
@@ -1382,8 +1382,8 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 	tt.Key(0, ui.KeyDown) // idx 1: Alpha Repo
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.agent.projectFilterOpen || len(a.agent.projectFilterIDs) != 1 || !a.agent.projectFilterIDs[env.proj1.ID] {
-		t.Fatalf("expected ArrowDown x2 + Enter to select Alpha Repo (%s), open=%v ids=%+v", env.proj1.ID, a.agent.projectFilterOpen, a.agent.projectFilterIDs)
+	if a.agent.sidebarSearch.projectFilterOpen || len(a.agent.sidebarSearch.projectFilterIDs) != 1 || !a.agent.sidebarSearch.projectFilterIDs[env.proj1.ID] {
+		t.Fatalf("expected ArrowDown x2 + Enter to select Alpha Repo (%s), open=%v ids=%+v", env.proj1.ID, a.agent.sidebarSearch.projectFilterOpen, a.agent.sidebarSearch.projectFilterIDs)
 	}
 
 	// 5. Animation Off & ReduceMotion open in 1 frame with no pending entrance animation.
@@ -1404,7 +1404,7 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 		cm := a.msg()
 		click(t, tt, cm.SidebarProjectFilter())
 		tt.Frame()
-		if !a.agent.projectFilterOpen {
+		if !a.agent.sidebarSearch.projectFilterOpen {
 			t.Fatalf("tc=%+v expected 1-frame immediate popover open", tc)
 		}
 		if _, ok := findInPopup(tt, ui.RoleButton, "Beta Docs"); !ok {
@@ -1412,7 +1412,7 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 		}
 		tt.Key(0, ui.KeyEscape)
 		tt.Frame()
-		if a.agent.projectFilterOpen {
+		if a.agent.sidebarSearch.projectFilterOpen {
 			t.Fatalf("tc=%+v expected Escape to close popover immediately", tc)
 		}
 	}
@@ -1497,7 +1497,7 @@ func TestSidebarMovesUnpinnedRunningSessionsToWorking(t *testing.T) {
 func TestSidebarSessionStatusColorsAcrossThemes(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	a.agent.workingExpanded = true
+	a.agent.sidebarShelves.workingExpanded = true
 	s4, snap, err := env.svc.CreateSession(env.proj2.ID, "Completed Unread Session", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -1750,14 +1750,14 @@ func TestSidebarNavigationRenderSnapshots(t *testing.T) {
 	a.applyAgentIndex(env.svc.Index())
 	a.agentSetSessionSettled(settled.ID, true)
 	a.setAgentSessionStatus(env.s2.ID, "running", "")
-	a.agent.workingExpanded = true
-	a.agent.settledExpanded = true
+	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.settledExpanded = true
 	save(tt, "01a-shared-scroll-compact-settled.png")
-	a.agent.workingExpanded = false
-	a.agent.settledExpanded = false
-	a.agent.renamingSessionID = env.s1.ID
-	a.agent.renamingSessionSource = "pin-sess-"
-	a.agent.renameDraft = env.s1.Title
+	a.agent.sidebarShelves.workingExpanded = false
+	a.agent.sidebarShelves.settledExpanded = false
+	a.agent.sidebarSearch.renamingSessionID = env.s1.ID
+	a.agent.sidebarSearch.renamingSessionSource = "pin-sess-"
+	a.agent.sidebarSearch.renameDraft = env.s1.Title
 	save(tt, "01b-pinned-rename-light-glass-en.png")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()

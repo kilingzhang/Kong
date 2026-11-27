@@ -22,8 +22,8 @@ func newSkillPreviewHarness(t *testing.T) (*app, *testpreview.Tester, string) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Models: []agentsvc.ModelOption{
@@ -42,7 +42,7 @@ func newSkillPreviewHarness(t *testing.T) (*app, *testpreview.Tester, string) {
 	if err := os.WriteFile(skillPath, []byte("# Review\n\nReview the current changes and report correctness issues.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.agent.skillsByProject[proj.ID] = []agentsvc.SkillMeta{{
+	a.agent.statCaches.skillsByProject[proj.ID] = []agentsvc.SkillMeta{{
 		Name:        "review",
 		Description: "Review the current changes and report correctness issues before they ship.",
 		Path:        skillPath,
@@ -134,7 +134,7 @@ func TestRyugiExtensionSkillPopupAndInlineTokenRecognition(t *testing.T) {
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	blk := a.ensureLayout().Blocks[blkID]
 	proj, _ := a.agentPaneProject(blk)
-	a.agent.skillsByProject[proj.ID] = artifactsOnlySkills
+	a.agent.statCaches.skillsByProject[proj.ID] = artifactsOnlySkills
 	pv := a.agent.ensurePaneView(blkID)
 
 	click(t, tt, a.msg().AgentComposerPlaceholder())
@@ -215,7 +215,7 @@ func TestComposerSkillTokenHoverCardAndInstructions(t *testing.T) {
 	if previewBlk == nil || previewBlk.FilePath != skillPath {
 		t.Fatalf("expected the skill's SKILL.md in the file preview, blk=%+v", previewBlk)
 	}
-	if fp := a.filePreviews[previewBlk.ID]; fp == nil || fp.path != skillPath {
+	if fp := a.paneMaps.filePreviews[previewBlk.ID]; fp == nil || fp.path != skillPath {
 		t.Fatalf("expected the preview pane loaded %q, got %+v", skillPath, fp)
 	}
 }
@@ -267,8 +267,8 @@ func TestComposerSkillTokenClickPinsCard(t *testing.T) {
 	if !tt.HasText(a.msg().AgentSkillPreviewViewInstructions()) {
 		t.Fatalf("expected the card action after clicking the token, texts=%v", tt.Texts())
 	}
-	if pv.composerTriggerKind != "" {
-		t.Fatalf("expected no $ trigger from the click that pins the card, kind=%q", pv.composerTriggerKind)
+	if pv.triggerUI.composerTriggerKind != "" {
+		t.Fatalf("expected no $ trigger from the click that pins the card, kind=%q", pv.triggerUI.composerTriggerKind)
 	}
 
 	// A pinned card survives the pointer leaving it.

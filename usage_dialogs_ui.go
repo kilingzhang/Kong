@@ -3,37 +3,34 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/usagesvc"
+	"kong/locales"
 	"math"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/egoist/mygo/ui"
-
-	"kong/internal/usagesvc"
-	"kong/locales"
 )
 
 func (a *app) openUsageModelDialog(provider usagesvc.ProviderKind, model string) {
-	a.usage.activeModelProvider = provider
-	a.usage.activeModelID = model
-	a.usage.modelDialogOpen = true
+	a.usage.dialogs.activeModelProvider = provider
+	a.usage.dialogs.activeModelID = model
+	a.usage.dialogs.modelDialogOpen = true
 	a.invalidateAllWindows()
 }
 
 func (a *app) openUsagePriceOverridesDialog(initialModel string) {
-	a.usage.priceDialogOpen = true
-	a.usage.priceDialogInitialModel = strings.TrimSpace(initialModel)
-	a.usage.priceDialogErr = ""
-	a.usage.priceDialogSaving = false
+	a.usage.dialogs.priceDialogOpen = true
+	a.usage.dialogs.priceDialogInitialModel = strings.TrimSpace(initialModel)
+	a.usage.dialogs.priceDialogErr = ""
+	a.usage.dialogs.priceDialogSaving = false
 
 	// Default target: this device only. Prices and aliases are per-device
 	// settings; viewing several devices must not imply writing to all of them.
 	// Extra targets require an explicit user selection in the dialog.
 	targets := make(map[string]bool)
-	if conn, _, _ := a.usageHostReady(localServerID); conn && !a.usage.hostIncompatible[localServerID] {
+	if conn, _, _ := a.usageHostReady(localServerID); conn && !a.usage.hostData.hostIncompatible[localServerID] {
 		targets[localServerID] = true
 	} else {
 		for _, sid := range a.usageAllHostIDs() {
@@ -41,7 +38,7 @@ func (a *app) openUsagePriceOverridesDialog(initialModel string) {
 				continue
 			}
 			conn, _, _ := a.usageHostReady(sid)
-			if conn && !a.usage.hostIncompatible[sid] {
+			if conn && !a.usage.hostData.hostIncompatible[sid] {
 				targets[sid] = true
 				break
 			}
@@ -50,14 +47,14 @@ func (a *app) openUsagePriceOverridesDialog(initialModel string) {
 	if len(targets) == 0 {
 		targets[localServerID] = true
 	}
-	a.usage.priceDialogTargets = targets
+	a.usage.dialogs.priceDialogTargets = targets
 	a.rebuildPriceOverrideDraftRows()
 	a.invalidateAllWindows()
 }
 
 func (a *app) rebuildPriceOverrideDraftRows() {
 	var targetIDs []string
-	for sid, on := range a.usage.priceDialogTargets {
+	for sid, on := range a.usage.dialogs.priceDialogTargets {
 		if on {
 			targetIDs = append(targetIDs, sid)
 		}
@@ -66,7 +63,7 @@ func (a *app) rebuildPriceOverrideDraftRows() {
 
 	modelSet := make(map[string]bool)
 	for _, sid := range targetIDs {
-		st := a.usage.settingsByHost[sid]
+		st := a.usage.hostData.settingsByHost[sid]
 		for m := range st.PriceOverrides {
 			modelSet[m] = true
 		}
@@ -74,8 +71,8 @@ func (a *app) rebuildPriceOverrideDraftRows() {
 			modelSet[m] = true
 		}
 	}
-	if a.usage.priceDialogInitialModel != "" {
-		modelSet[a.usage.priceDialogInitialModel] = true
+	if a.usage.dialogs.priceDialogInitialModel != "" {
+		modelSet[a.usage.dialogs.priceDialogInitialModel] = true
 	}
 
 	models := make([]string, 0, len(modelSet))
@@ -90,22 +87,22 @@ func (a *app) rebuildPriceOverrideDraftRows() {
 
 	rows := make([]usagePriceDraftRow, 0, len(models)+1)
 	for _, m := range models {
-		a.usage.priceDialogRowSeq++
+		a.usage.dialogs.priceDialogRowSeq++
 		row := usagePriceDraftRow{
-			key:      fmt.Sprintf("pr-%d", a.usage.priceDialogRowSeq),
+			key:      fmt.Sprintf("pr-%d", a.usage.dialogs.priceDialogRowSeq),
 			model:    m,
 			mixed:    make(map[string]bool),
 			fromDisk: true,
 		}
 		if len(targetIDs) > 0 {
-			first := a.usage.settingsByHost[targetIDs[0]]
+			first := a.usage.hostData.settingsByHost[targetIDs[0]]
 			firstAlias := first.ModelAliases[m]
 			firstOv, firstHasOv := first.PriceOverrides[m]
 
 			aliasMixed := false
 			ovMixed := false
 			for _, sid := range targetIDs[1:] {
-				st := a.usage.settingsByHost[sid]
+				st := a.usage.hostData.settingsByHost[sid]
 				if st.ModelAliases[m] != firstAlias {
 					aliasMixed = true
 				}
@@ -138,13 +135,13 @@ func (a *app) rebuildPriceOverrideDraftRows() {
 		rows = append(rows, row)
 	}
 	if len(rows) == 0 {
-		a.usage.priceDialogRowSeq++
+		a.usage.dialogs.priceDialogRowSeq++
 		rows = append(rows, usagePriceDraftRow{
-			key:   fmt.Sprintf("pr-%d", a.usage.priceDialogRowSeq),
+			key:   fmt.Sprintf("pr-%d", a.usage.dialogs.priceDialogRowSeq),
 			mixed: make(map[string]bool),
 		})
 	}
-	a.usage.priceDialogRows = rows
+	a.usage.dialogs.priceDialogRows = rows
 }
 
 func (a *app) renderUsageModelDialog(
@@ -155,12 +152,12 @@ func (a *app) renderUsageModelDialog(
 	win usagesvc.Window,
 	mergedAll usagesvc.MergedUsage,
 ) {
-	if !a.usage.modelDialogOpen {
+	if !a.usage.dialogs.modelDialogOpen {
 		return
 	}
 	var envs []usagesvc.EnvSummaryInput
 	for _, sid := range a.usageSelectedHostIDs() {
-		if sum, ok := a.usage.summaries[sid]; ok {
+		if sum, ok := a.usage.hostData.summaries[sid]; ok {
 			envs = append(envs, usagesvc.EnvSummaryInput{
 				ServerID:    sid,
 				ServerLabel: a.serverLabel(sid),
@@ -168,9 +165,9 @@ func (a *app) renderUsageModelDialog(
 			})
 		}
 	}
-	modelMerged := usagesvc.MergeModelSummary(envs, a.usage.activeModelProvider, a.usage.activeModelID)
+	modelMerged := usagesvc.MergeModelSummary(envs, a.usage.dialogs.activeModelProvider, a.usage.dialogs.activeModelID)
 	if len(modelMerged.Models) == 0 {
-		a.usage.modelDialogOpen = false
+		a.usage.dialogs.modelDialogOpen = false
 		return
 	}
 	model := modelMerged.Models[0]
@@ -189,20 +186,20 @@ func (a *app) renderUsageModelDialog(
 
 	specs := a.agentSurfaces(t, p)
 
-	ui.DialogBase(c.Key("usage-model-dialog"), &a.usage.modelDialogOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("usage-model-dialog"), &a.usage.dialogs.modelDialogOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		sheet, bodyMaxH := a.configureAdaptiveDialog(c, backdrop, panel, 720)
 		panel.Clip().
 			Background(specs.PopoverBg).
 			Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, 0.35))
 		a.styleAdaptiveDialogPanel(c, panel, sheet, specs.PopoverBorder, 13, 0, 0, 0)
-		if a.bindAdaptiveSheetGesture(c, "usage-model-dialog", sheet, &a.usage.modelDialogOpen, nil, backdrop, panel, 0.45, specs.PopoverBorder) {
+		if a.bindAdaptiveSheetGesture(c, "usage-model-dialog", sheet, &a.usage.dialogs.modelDialogOpen, nil, backdrop, panel, 0.45, specs.PopoverBorder) {
 			return
 		}
 		closeSize := a.touchControlSize(c, 28)
 		btnH := a.touchControlSize(c, 30)
 		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, func() { a.usage.modelDialogOpen = false })
+			c.OnShortcut(0, ui.KeyEscape, func() { a.usage.dialogs.modelDialogOpen = false })
 			ui.Column(c).FillWidth().Padding(18, 20).Gap(14).Children(func() {
 				// Header
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -221,7 +218,7 @@ func (a *app) renderUsageModelDialog(
 						closeBtn.Background(p.Hover)
 					}
 					closeBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
-					closeBtn.OnClick(func() { a.usage.modelDialogOpen = false })
+					closeBtn.OnClick(func() { a.usage.dialogs.modelDialogOpen = false })
 				})
 
 				ui.Scroll(c.Key("usage-model-body-scroll")).FillWidth().MaxHeight(bodyMaxH).Shrink(1).Children(func() {
@@ -266,7 +263,7 @@ func (a *app) renderUsageModelDialog(
 							FontSize(12).TextColor(p.Muted).Grow(1).MinWidth(0)
 						settingsPrimaryButton(c, "usage-model-set-price", p, tx.UsageSetPrice()).MinHeight(btnH).OnClick(func() {
 							mID := model.Model
-							a.usage.modelDialogOpen = false
+							a.usage.dialogs.modelDialogOpen = false
 							a.openUsagePriceOverridesDialog(mID)
 						})
 					})
@@ -282,22 +279,22 @@ func (a *app) renderUsagePriceOverridesDialog(
 	p uiPalette,
 	tx locales.Messages,
 ) {
-	if !a.usage.priceDialogOpen {
+	if !a.usage.dialogs.priceDialogOpen {
 		return
 	}
 	specs := a.agentSurfaces(t, p)
 	compact := a.viewport.UsableW < 640
 
-	ui.DialogBase(c.Key("usage-price-dialog"), &a.usage.priceDialogOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("usage-price-dialog"), &a.usage.dialogs.priceDialogOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
 		sheet, bodyMaxH := a.configureAdaptiveDialog(c, backdrop, panel, 860)
 		panel.Clip().
 			Background(specs.PopoverBg).
 			Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, 0.35))
 		a.styleAdaptiveDialogPanel(c, panel, sheet, specs.PopoverBorder, 13, 0, 0, 0)
-		if a.bindAdaptiveSheetGesture(c, "usage-price-dialog", sheet && !a.usage.priceDialogSaving, &a.usage.priceDialogOpen, func() {
-			if !a.usage.priceDialogSaving {
-				a.usage.priceDialogOpen = false
+		if a.bindAdaptiveSheetGesture(c, "usage-price-dialog", sheet && !a.usage.dialogs.priceDialogSaving, &a.usage.dialogs.priceDialogOpen, func() {
+			if !a.usage.dialogs.priceDialogSaving {
+				a.usage.dialogs.priceDialogOpen = false
 			}
 		}, backdrop, panel, 0.45, specs.PopoverBorder) {
 			return
@@ -307,8 +304,8 @@ func (a *app) renderUsagePriceOverridesDialog(
 		rowsMaxH := min(float32(260), max(float32(120), bodyMaxH-84))
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, func() {
-				if !a.usage.priceDialogSaving {
-					a.usage.priceDialogOpen = false
+				if !a.usage.dialogs.priceDialogSaving {
+					a.usage.dialogs.priceDialogOpen = false
 				}
 			})
 			ui.Column(c).FillWidth().Padding(18, 20).Gap(14).Children(func() {
@@ -319,12 +316,12 @@ func (a *app) renderUsagePriceOverridesDialog(
 						ui.Text(c, tx.UsagePriceSubtitle()).FontSize(12).TextColor(p.Muted)
 					})
 					closeBtn := ui.ButtonBase(c.Key("usage-price-close")).Size(closeSize, closeSize).Radius(7).Center().
-						Label(tx.UsageClose()).Disabled(a.usage.priceDialogSaving)
+						Label(tx.UsageClose()).Disabled(a.usage.dialogs.priceDialogSaving)
 					if closeBtn.Hovered() {
 						closeBtn.Background(p.Hover)
 					}
 					closeBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
-					closeBtn.OnClick(func() { a.usage.priceDialogOpen = false })
+					closeBtn.OnClick(func() { a.usage.dialogs.priceDialogOpen = false })
 				})
 
 				// Apply-to host chips
@@ -334,9 +331,9 @@ func (a *app) renderUsagePriceOverridesDialog(
 						ui.Text(c, tx.UsagePriceApplyTo()).FontSize(12).FontWeight(500).TextColor(p.Muted)
 						for _, sid := range allHosts {
 							conn, _, _ := a.usageHostReady(sid)
-							selected := a.usage.priceDialogTargets[sid]
+							selected := a.usage.dialogs.priceDialogTargets[sid]
 							chip := ui.ButtonBase(c.Key("price-target-"+sid)).MinHeight(a.touchControlSize(c, 24)).Padding(0, 10).Radius(6).
-								Disabled(a.usage.priceDialogSaving || !conn).Label(a.serverLabel(sid))
+								Disabled(a.usage.dialogs.priceDialogSaving || !conn).Label(a.serverLabel(sid))
 							if selected {
 								chip.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.45))
 							} else {
@@ -352,17 +349,17 @@ func (a *app) renderUsagePriceOverridesDialog(
 								ui.Text(c, a.serverLabel(sid)).FontSize(11.5).TextColor(fg).SingleLine()
 							})
 							chip.OnClick(func() {
-								a.usage.priceDialogTargets[sid] = !a.usage.priceDialogTargets[sid]
+								a.usage.dialogs.priceDialogTargets[sid] = !a.usage.dialogs.priceDialogTargets[sid]
 								a.rebuildPriceOverrideDraftRows()
 							})
 						}
 					})
 				}
 
-				if a.usage.priceDialogErr != "" {
+				if a.usage.dialogs.priceDialogErr != "" {
 					ui.Box(c).FillWidth().Padding(8, 10).Radius(8).Shrink(0).
 						Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).Children(func() {
-						ui.Text(c, a.usage.priceDialogErr).FontSize(12).TextColor(p.DangerOnContainer).Selectable()
+						ui.Text(c, a.usage.dialogs.priceDialogErr).FontSize(12).TextColor(p.DangerOnContainer).Selectable()
 					})
 				}
 
@@ -382,8 +379,8 @@ func (a *app) renderUsagePriceOverridesDialog(
 				// Editable rows
 				ui.Scroll(c.Key("usage-price-rows-scroll")).FillWidth().MaxHeight(rowsMaxH).Shrink(1).Children(func() {
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
-						for i := range a.usage.priceDialogRows {
-							row := &a.usage.priceDialogRows[i]
+						for i := range a.usage.dialogs.priceDialogRows {
+							row := &a.usage.dialogs.priceDialogRows[i]
 							a.renderPriceOverrideRow(c, p, tx, i, row, compact)
 						}
 					})
@@ -393,20 +390,20 @@ func (a *app) renderUsagePriceOverridesDialog(
 				ui.Row(c).FillWidth().Padding(8, 0, 0, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(p.Border).
 					AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Wrap().Shrink(0).Children(func() {
 					settingsButton(c, "usage-price-add", p, "+ "+tx.UsagePriceAddRow()).MinHeight(btnH).
-						Disabled(a.usage.priceDialogSaving).OnClick(func() {
-						a.usage.priceDialogRowSeq++
-						a.usage.priceDialogRows = append(a.usage.priceDialogRows, usagePriceDraftRow{
-							key:   fmt.Sprintf("pr-%d", a.usage.priceDialogRowSeq),
+						Disabled(a.usage.dialogs.priceDialogSaving).OnClick(func() {
+						a.usage.dialogs.priceDialogRowSeq++
+						a.usage.dialogs.priceDialogRows = append(a.usage.dialogs.priceDialogRows, usagePriceDraftRow{
+							key:   fmt.Sprintf("pr-%d", a.usage.dialogs.priceDialogRowSeq),
 							mixed: make(map[string]bool),
 						})
 					})
 					ui.Row(c).Gap(8).Children(func() {
 						settingsButton(c, "usage-price-cancel", p, tx.UsagePriceCancel()).MinHeight(btnH).
-							Disabled(a.usage.priceDialogSaving).OnClick(func() {
-							a.usage.priceDialogOpen = false
+							Disabled(a.usage.dialogs.priceDialogSaving).OnClick(func() {
+							a.usage.dialogs.priceDialogOpen = false
 						})
 						settingsPrimaryButton(c, "usage-price-save", p, tx.UsagePriceSave()).MinHeight(btnH).
-							Disabled(a.usage.priceDialogSaving).OnClick(func() {
+							Disabled(a.usage.dialogs.priceDialogSaving).OnClick(func() {
 							a.savePriceOverrideDialog(tx)
 						})
 					})
@@ -438,13 +435,13 @@ func (a *app) renderPriceOverrideRow(
 
 	renderDelBtn := func() {
 		delBtn := ui.ButtonBase(c.Key("price-del-"+row.key)).Size(28, 28).Radius(7).Center().
-			Label(tx.UsagePriceReset()).Tooltip(tx.UsagePriceReset()).Disabled(a.usage.priceDialogSaving)
+			Label(tx.UsagePriceReset()).Tooltip(tx.UsagePriceReset()).Disabled(a.usage.dialogs.priceDialogSaving)
 		if delBtn.Hovered() {
 			delBtn.Background(p.Hover)
 		}
 		delBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
 		delBtn.OnClick(func() {
-			a.usage.priceDialogRows = append(a.usage.priceDialogRows[:idx], a.usage.priceDialogRows[idx+1:]...)
+			a.usage.dialogs.priceDialogRows = append(a.usage.dialogs.priceDialogRows[:idx], a.usage.dialogs.priceDialogRows[idx+1:]...)
 		})
 	}
 
@@ -507,16 +504,16 @@ func parseNonNegRate(raw string) (float64, bool) {
 }
 
 func (a *app) savePriceOverrideDialog(tx locales.Messages) {
-	a.usage.priceDialogErr = ""
+	a.usage.dialogs.priceDialogErr = ""
 
 	var targetIDs []string
-	for sid, on := range a.usage.priceDialogTargets {
+	for sid, on := range a.usage.dialogs.priceDialogTargets {
 		if on {
 			targetIDs = append(targetIDs, sid)
 		}
 	}
 	if len(targetIDs) == 0 {
-		a.usage.priceDialogErr = tx.UsageEmptyHosts()
+		a.usage.dialogs.priceDialogErr = tx.UsageEmptyHosts()
 		return
 	}
 
@@ -524,7 +521,7 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 	overridesOut := make(map[string]usagesvc.ModelPriceOverride)
 	mixedKept := make(map[string]bool)
 
-	for _, row := range a.usage.priceDialogRows {
+	for _, row := range a.usage.dialogs.priceDialogRows {
 		m := strings.TrimSpace(row.model)
 		al := strings.TrimSpace(row.alias)
 		inStr := strings.TrimSpace(row.input)
@@ -536,7 +533,7 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 			continue
 		}
 		if m == "" {
-			a.usage.priceDialogErr = tx.UsagePriceErrModelMissing()
+			a.usage.dialogs.priceDialogErr = tx.UsagePriceErrModelMissing()
 			return
 		}
 		if row.mixed["alias"] && al == "" {
@@ -545,7 +542,7 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 		}
 		if al != "" {
 			if al == m {
-				a.usage.priceDialogErr = tx.UsagePriceErrSelfAlias()
+				a.usage.dialogs.priceDialogErr = tx.UsagePriceErrSelfAlias()
 				return
 			}
 			aliasesOut[m] = al
@@ -558,7 +555,7 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 		inVal, okIn := parseNonNegRate(inStr)
 		outVal, okOut := parseNonNegRate(outStr)
 		if !okIn || !okOut {
-			a.usage.priceDialogErr = tx.UsagePriceErrNumber()
+			a.usage.dialogs.priceDialogErr = tx.UsagePriceErrNumber()
 			return
 		}
 		ov := usagesvc.ModelPriceOverride{
@@ -568,7 +565,7 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 		if crStr != "" {
 			crVal, okCR := parseNonNegRate(crStr)
 			if !okCR {
-				a.usage.priceDialogErr = tx.UsagePriceErrNumber()
+				a.usage.dialogs.priceDialogErr = tx.UsagePriceErrNumber()
 				return
 			}
 			ov.CacheReadCostPerMillionTokens = &crVal
@@ -576,7 +573,7 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 		if cwStr != "" {
 			cwVal, okCW := parseNonNegRate(cwStr)
 			if !okCW {
-				a.usage.priceDialogErr = tx.UsagePriceErrNumber()
+				a.usage.dialogs.priceDialogErr = tx.UsagePriceErrNumber()
 				return
 			}
 			ov.CacheWriteCostPerMillionTokens = &cwVal
@@ -590,7 +587,7 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 		cur := aliasesOut[start]
 		for cur != "" {
 			if seen[cur] {
-				a.usage.priceDialogErr = tx.UsagePriceErrAliasCycle()
+				a.usage.dialogs.priceDialogErr = tx.UsagePriceErrAliasCycle()
 				return
 			}
 			seen[cur] = true
@@ -598,14 +595,14 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 		}
 	}
 
-	a.usage.priceDialogSaving = true
+	a.usage.dialogs.priceDialogSaving = true
 	a.invalidateAllWindows()
 
 	remaining := len(targetIDs)
 	var firstErr string
 	for _, sid := range targetIDs {
 		hostID := sid
-		prev := a.usage.settingsByHost[hostID]
+		prev := a.usage.hostData.settingsByHost[hostID]
 		patch := usagesvc.UsageSettingsPatch{
 			PriceOverrides: make(map[string]*usagesvc.ModelPriceOverride),
 			ModelAliases:   make(map[string]*string),
@@ -645,7 +642,7 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 			a.publishUsage(func() {
 				if err != nil {
 					if isUsageMethodNotFound(err) {
-						a.usage.hostIncompatible[hostID] = true
+						a.usage.hostData.hostIncompatible[hostID] = true
 						if firstErr == "" {
 							firstErr = a.serverLabel(hostID) + ": " + tx.UsageHostNeedsUpdate()
 						}
@@ -653,17 +650,17 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 						firstErr = a.formatAppError(err)
 					}
 				} else {
-					delete(a.usage.hostIncompatible, hostID)
-					a.usage.settingsByHost[hostID] = updated.Clone()
+					delete(a.usage.hostData.hostIncompatible, hostID)
+					a.usage.hostData.settingsByHost[hostID] = updated.Clone()
 				}
 				remaining--
 				if remaining <= 0 {
-					a.usage.priceDialogSaving = false
+					a.usage.dialogs.priceDialogSaving = false
 					if firstErr != "" {
-						a.usage.priceDialogErr = firstErr
+						a.usage.dialogs.priceDialogErr = firstErr
 					} else {
-						a.usage.priceDialogOpen = false
-						a.usage.loadedWinID = ""
+						a.usage.dialogs.priceDialogOpen = false
+						a.usage.hostData.loadedWinID = ""
 						a.fetchUsageSummaries(false)
 					}
 					a.invalidateAllWindows()
@@ -672,528 +669,4 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 		}
 		a.runAgentRPC(run)
 	}
-}
-
-func usageSourceIDFromURL(rawURL string, existing map[string]usagesvc.LimitSourceConfig) string {
-	base := "cliproxy"
-	if u, err := url.Parse(strings.TrimSpace(rawURL)); err == nil {
-		host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-		var b strings.Builder
-		lastDash := false
-		for _, r := range host {
-			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-				b.WriteRune(r)
-				lastDash = false
-			} else if !lastDash && b.Len() > 0 {
-				b.WriteByte('-')
-				lastDash = true
-			}
-		}
-		if p := strings.TrimSpace(u.Port()); p != "" {
-			if b.Len() > 0 && !lastDash {
-				b.WriteByte('-')
-			}
-			b.WriteString(p)
-		}
-		if slug := strings.Trim(b.String(), "-"); slug != "" {
-			base = "cliproxy-" + slug
-		}
-	}
-	if _, ok := existing[base]; !ok {
-		return base
-	}
-	for i := 2; ; i++ {
-		cand := fmt.Sprintf("%s-%d", base, i)
-		if _, ok := existing[cand]; !ok {
-			return cand
-		}
-	}
-}
-
-func (a *app) openUsageLimitSourcesDialog(hostID string) {
-	target := strings.TrimSpace(hostID)
-	if target == "" {
-		candidates := a.usageSelectedHostIDs()
-		if len(candidates) == 0 {
-			candidates = a.usageAllHostIDs()
-		}
-		for _, sid := range candidates {
-			if sid == localServerID {
-				target = sid
-				break
-			}
-		}
-		if target == "" && len(candidates) > 0 {
-			target = candidates[0]
-		}
-		if target == "" {
-			target = localServerID
-		}
-	}
-	a.usage.hubsTargetHost = target
-	a.usage.hubsAddURL = ""
-	a.usage.hubsAddKey = ""
-	a.usage.hubsAddLabel = ""
-	a.usage.hubsErr = ""
-	a.usage.hubsConfirmRemoveID = ""
-	a.usage.hubsSaving = false
-	a.usage.hubsDialogOpen = true
-	a.invalidateAllWindows()
-}
-
-func (a *app) renderUsageLimitSourcesDialog(
-	c *ui.Context,
-	t *ui.Theme,
-	p uiPalette,
-	tx locales.Messages,
-) {
-	if !a.usage.hubsDialogOpen {
-		return
-	}
-	specs := a.agentSurfaces(t, p)
-
-	ui.DialogBase(c.Key("usage-hubs-dialog"), &a.usage.hubsDialogOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		sheet, bodyMaxH := a.configureAdaptiveDialog(c, backdrop, panel, 640)
-		panel.Clip().
-			Background(specs.PopoverBg).
-			Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, 0.35))
-		a.styleAdaptiveDialogPanel(c, panel, sheet, specs.PopoverBorder, 13, 0, 0, 0)
-		if a.bindAdaptiveSheetGesture(c, "usage-hubs-dialog", sheet && !a.usage.hubsSaving, &a.usage.hubsDialogOpen, func() {
-			if !a.usage.hubsSaving {
-				a.usage.hubsDialogOpen = false
-			}
-		}, backdrop, panel, 0.45, specs.PopoverBorder) {
-			return
-		}
-		closeSize := a.touchControlSize(c, 28)
-		btnH := a.touchControlSize(c, 30)
-
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, func() {
-				if !a.usage.hubsSaving {
-					a.usage.hubsDialogOpen = false
-				}
-			})
-			ui.Column(c).FillWidth().Padding(18, 20).Gap(14).Children(func() {
-				// Header
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, tx.UsageHubsTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
-						ui.Text(c, tx.UsageHubsSubtitle()).FontSize(12).TextColor(p.Muted)
-					})
-					closeBtn := ui.ButtonBase(c.Key("usage-hubs-close")).Size(closeSize, closeSize).Radius(7).Center().
-						Label(tx.UsageClose()).Disabled(a.usage.hubsSaving)
-					if closeBtn.Hovered() {
-						closeBtn.Background(p.Hover)
-					}
-					closeBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
-					closeBtn.OnClick(func() { a.usage.hubsDialogOpen = false })
-				})
-
-				allHosts := a.usageAllHostIDs()
-				if a.usage.hubsTargetHost == "" && len(allHosts) > 0 {
-					a.usage.hubsTargetHost = allHosts[0]
-				}
-				hostID := a.usage.hubsTargetHost
-				if len(allHosts) > 1 {
-					ui.Row(c).FillWidth().Gap(6).Wrap().Shrink(0).Children(func() {
-						for _, sid := range allHosts {
-							selected := sid == hostID
-							pill := ui.ButtonBase(c.Key("usage-hub-host-"+sid)).Padding(5, 11).Radius(999).
-								Label(a.serverLabel(sid))
-							if selected {
-								pill.Background(p.Accent).Border(1, p.Accent)
-							} else {
-								pill.Background(p.SurfaceRaised).Border(1, p.Border)
-							}
-							if !selected && pill.Hovered() {
-								pill.Background(p.Hover)
-							}
-							fg := p.Text
-							if selected {
-								fg = p.AccentOnSolid
-							}
-							pill.Children(func() {
-								ui.Text(c, a.serverLabel(sid)).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
-							})
-							sidCopy := sid
-							pill.OnClick(func() {
-								a.usage.hubsTargetHost = sidCopy
-								a.usage.hubsConfirmRemoveID = ""
-								a.usage.hubsErr = ""
-							})
-						}
-					})
-				}
-
-				settings := a.usage.settingsByHost[hostID]
-				sourceIDs := make([]string, 0, len(settings.LimitSources))
-				for id := range settings.LimitSources {
-					sourceIDs = append(sourceIDs, id)
-				}
-				sort.Slice(sourceIDs, func(i, j int) bool {
-					li := strings.ToLower(settings.LimitSources[sourceIDs[i]].Label + "|" + settings.LimitSources[sourceIDs[i]].URL + "|" + sourceIDs[i])
-					rj := strings.ToLower(settings.LimitSources[sourceIDs[j]].Label + "|" + settings.LimitSources[sourceIDs[j]].URL + "|" + sourceIDs[j])
-					return li < rj
-				})
-
-				ui.Scroll(c.Key("usage-hubs-body-scroll")).FillWidth().MaxHeight(bodyMaxH).Shrink(1).Children(func() {
-					ui.Column(c).FillWidth().Gap(12).Children(func() {
-						if len(sourceIDs) == 0 {
-							ui.Box(c).FillWidth().Padding(14, 16).Radius(10).
-								Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
-								ui.Text(c, tx.UsageHubsEmpty()).FontSize(12.5).TextColor(p.Muted)
-							})
-						} else {
-							for _, id := range sourceIDs {
-								src := settings.LimitSources[id]
-								dispLabel := strings.TrimSpace(src.Label)
-								if dispLabel == "" {
-									if u, err := url.Parse(src.URL); err == nil && u.Host != "" {
-										dispLabel = u.Host
-									} else {
-										dispLabel = src.URL
-									}
-								}
-								idCopy := id
-								srcCopy := src
-								dispCopy := dispLabel
-
-								ui.Column(c.Key("usage-hub-item-"+id)).FillWidth().Padding(11, 13).Radius(10).
-									Background(p.SurfaceRaised).Border(1, p.Border).Gap(8).Children(func() {
-									ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-										ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-											ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-												ui.Text(c, dispCopy).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
-												if srcCopy.HasKey || srcCopy.ManagementKey != "" {
-													ui.Box(c).Padding(2, 7).Radius(999).
-														Background(p.AccentContainer).Children(func() {
-														ui.Text(c, tx.UsageHubsSavedKey()).FontSize(10.5).FontWeight(500).
-															TextColor(p.AccentOnContainer).SingleLine()
-													})
-												}
-												if !srcCopy.Enabled {
-													ui.Box(c).Padding(2, 7).Radius(999).
-														Background(specs.PopoverBg).Border(1, p.Border).Children(func() {
-														ui.Text(c, tx.UsageHubsDisabledTag()).FontSize(10.5).FontWeight(500).
-															TextColor(p.Muted).SingleLine()
-													})
-												}
-											})
-											ui.Text(c, srcCopy.URL).FontSize(11.5).TextColor(p.Muted).SingleLine()
-										})
-
-										ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-											toggleLabel := tx.UsageHubsDisable()
-											if !srcCopy.Enabled {
-												toggleLabel = tx.UsageHubsEnable()
-											}
-											settingsButton(c, "usage-hub-toggle-"+idCopy, p, toggleLabel).
-												MinHeight(btnH).Disabled(a.usage.hubsSaving).OnClick(func() {
-												updated := srcCopy
-												updated.Enabled = !updated.Enabled
-												updated.ManagementKey = ""
-												a.saveLimitSourcesPatch(hostID, map[string]*usagesvc.LimitSourceConfig{
-													idCopy: &updated,
-												}, false)
-											})
-											settingsButton(c, "usage-hub-rm-"+idCopy, p, tx.UsageHubsRemoveBtn()).
-												MinHeight(btnH).Disabled(a.usage.hubsSaving).OnClick(func() {
-												a.usage.hubsErr = ""
-												if a.usage.hubsConfirmRemoveID == idCopy {
-													a.usage.hubsConfirmRemoveID = ""
-												} else {
-													a.usage.hubsConfirmRemoveID = idCopy
-												}
-											})
-										})
-									})
-
-									if a.usage.hubsConfirmRemoveID == idCopy {
-										ui.Column(c).FillWidth().Padding(10, 12).Radius(8).
-											Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).Gap(8).Children(func() {
-											ui.Text(c, tx.UsageHubsRemoveConfirm(dispCopy)).
-												FontSize(12.5).FontWeight(600).TextColor(p.DangerOnContainer)
-											ui.Text(c, tx.UsageHubsRemoveDesc()).
-												FontSize(11.5).TextColor(p.DangerOnContainer)
-											ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-												settingsButton(c, "usage-hub-rm-cancel-"+idCopy, p, tx.UsagePriceCancel()).
-													MinHeight(btnH).Disabled(a.usage.hubsSaving).OnClick(func() {
-													a.usage.hubsConfirmRemoveID = ""
-												})
-												settingsDangerButton(c, "usage-hub-rm-confirm-"+idCopy, p, tx.UsageHubsRemoveConfirmBtn()).
-													MinHeight(btnH).Disabled(a.usage.hubsSaving).OnClick(func() {
-													a.saveLimitSourcesPatch(hostID, map[string]*usagesvc.LimitSourceConfig{
-														idCopy: nil,
-													}, false)
-												})
-											})
-										})
-									}
-								})
-							}
-						}
-
-						if a.usage.hubsErr != "" {
-							ui.Box(c).FillWidth().Padding(8, 10).Radius(8).
-								Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).Children(func() {
-								ui.Text(c, a.usage.hubsErr).FontSize(12).TextColor(p.DangerOnContainer).Selectable()
-							})
-						}
-
-						// Add hub form
-						ui.Column(c).FillWidth().Padding(13, 14).Radius(10).
-							Background(p.SurfaceRaised).Border(1, p.Border).Gap(10).Children(func() {
-							ui.Text(c, tx.UsageHubsAddTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
-							ui.Column(c).FillWidth().Gap(4).Children(func() {
-								ui.Text(c, tx.UsageHubsAddURL()).FontSize(11.5).FontWeight(500).TextColor(p.Muted)
-								settingsTextField(c, "usage-hub-url", &a.usage.hubsAddURL, tx.UsageHubsAddURL(), "https://hub.example.com", 0).FillWidth()
-							})
-							ui.Column(c).FillWidth().Gap(4).Children(func() {
-								ui.Text(c, tx.UsageHubsAddKey()).FontSize(11.5).FontWeight(500).TextColor(p.Muted)
-								settingsTextField(c, "usage-hub-key", &a.usage.hubsAddKey, tx.UsageHubsAddKey(), "••••••••", 0).FillWidth().Password()
-							})
-							ui.Column(c).FillWidth().Gap(4).Children(func() {
-								ui.Text(c, tx.UsageHubsAddLabel()).FontSize(11.5).FontWeight(500).TextColor(p.Muted)
-								settingsTextField(c, "usage-hub-label", &a.usage.hubsAddLabel, tx.UsageHubsAddLabel(), tx.UsageHubsAddLabelHint(), 0).FillWidth()
-							})
-							ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-								settingsPrimaryButton(c, "usage-hub-add-btn", p, tx.UsageHubsAddBtn()).
-									MinHeight(btnH).Disabled(a.usage.hubsSaving).OnClick(func() {
-									rawURL := strings.TrimSpace(a.usage.hubsAddURL)
-									rawKey := strings.TrimSpace(a.usage.hubsAddKey)
-									u, err := url.Parse(rawURL)
-									if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || rawKey == "" {
-										a.usage.hubsErr = tx.UsageHubsErrInvalid()
-										return
-									}
-									normURL := strings.TrimRight(rawURL, "/")
-									lbl := strings.TrimSpace(a.usage.hubsAddLabel)
-									if lbl == "" {
-										lbl = u.Host
-									}
-									newID := usageSourceIDFromURL(normURL, settings.LimitSources)
-									cfg := usagesvc.LimitSourceConfig{
-										Kind:          "cliproxy",
-										Label:         lbl,
-										URL:           normURL,
-										ManagementKey: rawKey,
-										Enabled:       true,
-									}
-									a.saveLimitSourcesPatch(hostID, map[string]*usagesvc.LimitSourceConfig{
-										newID: &cfg,
-									}, true)
-								})
-							})
-						})
-					})
-				})
-
-				// Footer
-				ui.Row(c).FillWidth().Padding(8, 0, 0, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(p.Border).
-					AlignItems(ui.Center).Justify(ui.End).Shrink(0).Children(func() {
-					settingsButton(c, "usage-hubs-done", p, tx.UsageClose()).
-						MinHeight(btnH).Disabled(a.usage.hubsSaving).OnClick(func() {
-						a.usage.hubsDialogOpen = false
-					})
-				})
-			})
-		})
-	})
-}
-
-func (a *app) saveLimitSourcesPatch(
-	hostID string,
-	sources map[string]*usagesvc.LimitSourceConfig,
-	clearAddForm bool,
-) {
-	if hostID == "" {
-		a.usage.hubsErr = a.msg().UsageEmptyHosts()
-		return
-	}
-	a.usage.hubsSaving = true
-	a.usage.hubsErr = ""
-	patch := usagesvc.UsageSettingsPatch{LimitSources: sources}
-
-	run := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-
-		var updated usagesvc.UsageSettings
-		err := a.callUsageRPC(ctx, hostID, "usage.settings.update", patch, &updated)
-
-		a.publishUsage(func() {
-			a.usage.hubsSaving = false
-			if err != nil {
-				a.usage.hubsErr = a.formatAppError(err)
-			} else {
-				delete(a.usage.hostIncompatible, hostID)
-				a.usage.settingsByHost[hostID] = updated.Clone()
-				a.usage.hubsConfirmRemoveID = ""
-				if clearAddForm {
-					a.usage.hubsAddURL = ""
-					a.usage.hubsAddKey = ""
-					a.usage.hubsAddLabel = ""
-				}
-				a.fetchUsageLimits(true)
-			}
-			a.invalidateAllWindows()
-		})
-	}
-	a.runAgentRPC(run)
-}
-
-func (a *app) openUsageRedeemDialog(
-	hostID string,
-	prov usagesvc.ProviderKind,
-	seg usagesvc.PoolSegment,
-	opt *usagesvc.ResetCreditOption,
-) {
-	if hostID == "" {
-		hostID = localServerID
-	}
-	in := usagesvc.ConsumeResetCreditInput{
-		Driver:     prov,
-		AccountKey: seg.AccountKey,
-		SourceID:   seg.SourceID,
-		AccountID:  seg.HubAccountID,
-	}
-	tx := a.msg()
-	desc := tx.UsageLimitsRedeemGenericDesc()
-	if opt != nil {
-		in.CreditID = opt.CreditID
-		if opt.Description != "" {
-			lbl := opt.Label
-			if lbl == "" {
-				lbl = opt.CreditID
-			}
-			desc = tx.UsageLimitsRedeemOptionDesc(lbl, opt.Description)
-		}
-	} else if seg.ResetCredits != nil && seg.ResetCredits.NextCreditID != "" {
-		in.CreditID = seg.ResetCredits.NextCreditID
-	}
-
-	a.usage.redeemHostID = hostID
-	a.usage.redeemInput = in
-	a.usage.redeemConfirmDesc = desc
-	a.usage.redeemErr = ""
-	a.usage.redeemStatus = ""
-	a.usage.redeemBusy = false
-	a.usage.redeemDialogOpen = true
-	a.invalidateAllWindows()
-}
-
-func (a *app) renderUsageRedeemDialog(
-	c *ui.Context,
-	t *ui.Theme,
-	p uiPalette,
-	tx locales.Messages,
-) {
-	if !a.usage.redeemDialogOpen {
-		return
-	}
-	specs := a.agentSurfaces(t, p)
-
-	ui.DialogBase(c.Key("usage-redeem-dialog"), &a.usage.redeemDialogOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.45))
-		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 460)
-		panel.Clip().
-			Background(specs.PopoverBg).
-			Shadow(0, 20, 56, 0, ui.RGBA(0, 0, 0, 0.35))
-		a.styleAdaptiveDialogPanel(c, panel, sheet, specs.PopoverBorder, 13, 0, 0, 0)
-		if a.bindAdaptiveSheetGesture(c, "usage-redeem-dialog", sheet && !a.usage.redeemBusy, &a.usage.redeemDialogOpen, func() {
-			if !a.usage.redeemBusy {
-				a.usage.redeemDialogOpen = false
-			}
-		}, backdrop, panel, 0.45, specs.PopoverBorder) {
-			return
-		}
-		closeSize := a.touchControlSize(c, 28)
-		btnH := a.touchControlSize(c, 30)
-
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, func() {
-				if !a.usage.redeemBusy {
-					a.usage.redeemDialogOpen = false
-				}
-			})
-			ui.Column(c).FillWidth().Padding(18, 20).Gap(14).Children(func() {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.UsageLimitsRedeemTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
-					closeBtn := ui.ButtonBase(c.Key("usage-redeem-close")).Size(closeSize, closeSize).Radius(7).Center().
-						Label(tx.UsageClose()).Disabled(a.usage.redeemBusy)
-					if closeBtn.Hovered() {
-						closeBtn.Background(p.Hover)
-					}
-					closeBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
-					closeBtn.OnClick(func() { a.usage.redeemDialogOpen = false })
-				})
-
-				desc := a.usage.redeemConfirmDesc
-				if desc == "" {
-					desc = tx.UsageLimitsRedeemGenericDesc()
-				}
-				ui.Text(c, desc).FontSize(12.5).TextColor(p.Muted)
-
-				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-					settingsButton(c, "usage-redeem-cancel", p, tx.UsagePriceCancel()).
-						MinHeight(btnH).Disabled(a.usage.redeemBusy).OnClick(func() {
-						a.usage.redeemDialogOpen = false
-					})
-					settingsPrimaryButton(c, "usage-redeem-confirm", p, tx.UsageLimitsRedeemConfirmBtn()).
-						MinHeight(btnH).Disabled(a.usage.redeemBusy).OnClick(func() {
-						a.confirmUsageRedeem()
-					})
-				})
-			})
-		})
-	})
-}
-
-func (a *app) confirmUsageRedeem() {
-	if a.usage.redeemBusy {
-		return
-	}
-	hostID := a.usage.redeemHostID
-	in := a.usage.redeemInput
-	a.usage.redeemBusy = true
-	a.usage.redeemErr = ""
-	a.usage.redeemStatus = ""
-
-	run := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-
-		var res usagesvc.ConsumeResetCreditResult
-		err := a.callUsageRPC(ctx, hostID, "usage.limits.consumeResetCredit", in, &res)
-
-		a.publishUsage(func() {
-			a.usage.redeemBusy = false
-			a.usage.redeemDialogOpen = false
-			tx := a.msg()
-			if err != nil {
-				a.usage.redeemErr = a.formatAppError(err)
-			} else {
-				switch res.Outcome {
-				case "reset":
-					a.usage.redeemStatus = tx.UsageLimitsOutcomeReset()
-					a.fetchUsageLimits(true)
-				case "nothingToReset":
-					a.usage.redeemStatus = tx.UsageLimitsOutcomeNothing()
-				case "noCredit":
-					a.usage.redeemStatus = tx.UsageLimitsOutcomeNoCredit()
-				case "alreadyRedeemed":
-					a.usage.redeemStatus = tx.UsageLimitsOutcomeRedeemed()
-				default:
-					a.usage.redeemStatus = res.Outcome
-				}
-				if res.Warning != "" && a.usage.redeemStatus != "" {
-					a.usage.redeemStatus += " · " + res.Warning
-				}
-			}
-			a.invalidateAllWindows()
-		})
-	}
-	a.runAgentRPC(run)
 }

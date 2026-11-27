@@ -10,12 +10,6 @@ import (
 	"kong/locales"
 )
 
-// settingsSegmented keeps native keyboard and accessibility semantics with a
-// recessed control track and a raised spring-animated active pill.
-func settingsSegmented(c *ui.Context, value *int, labels ...string) ui.Element {
-	return settingsSegmentedAnim(c, ui.Animation{Spring: ui.SpringOptions{Duration: 250 * time.Millisecond}}, value, labels...)
-}
-
 func (a *app) segmented(c *ui.Context, value *int, labels ...string) ui.Element {
 	return a.keyedSegmented(c, value, value, labels...)
 }
@@ -35,7 +29,7 @@ func (a *app) motionSegmented(c *ui.Context, key, label string, minW float32) ui
 		_, right, _, left := c.SafeArea()
 		minW = min(minW, max(float32(180), w-left-right-88))
 	}
-	mMotion, mMotionSeg := &a.motion, &a.motionSeg
+	mMotion, mMotionSeg := &a.motion, &a.metalPerf.motionSeg
 	*mMotionSeg = motionToSegmentIndex(motionMode(*mMotion))
 	anim := motionControlAnim(motionMode(a.motion))
 	return settingsSegmentedCustom(c, key, anim, 5.5, mMotionSeg,
@@ -46,11 +40,11 @@ func (a *app) motionSegmented(c *ui.Context, key, label string, minW float32) ui
 	})
 }
 
-func settingsSegmentedAnim(c *ui.Context, anim ui.Animation, value *int, labels ...string) ui.Element {
-	return settingsSegmentedCustom(c, value, anim, 10, value, labels...)
+func settingsSegmentedCustom(c *ui.Context, key any, anim ui.Animation, padX float32, value *int, labels ...string) ui.Element {
+	return segmentedControlBase(c, key, anim, padX, true, value, labels...)
 }
 
-func settingsSegmentedCustom(c *ui.Context, key any, anim ui.Animation, padX float32, value *int, labels ...string) ui.Element {
+func segmentedControlBase(c *ui.Context, key any, anim ui.Animation, padX float32, growDesktop bool, value *int, labels ...string) ui.Element {
 	c.Key(key)
 	parts := ui.SegmentedBase(c, value, len(labels))
 	track := parts.Track
@@ -72,6 +66,9 @@ func settingsSegmentedCustom(c *ui.Context, key any, anim ui.Animation, padX flo
 		fontSize = 13
 	}
 	track.Height(trackH).Padding(trackPad).Gap(2).Radius(trackRadius).Background(trackColor).Border(1, t.Text.Alpha(.08))
+	if !growDesktop {
+		track.Shrink(0)
+	}
 	if track.Changed() {
 		playTouchHapticSelection(c)
 	}
@@ -89,7 +86,12 @@ func settingsSegmentedCustom(c *ui.Context, key any, anim ui.Animation, padX flo
 		for i, label := range labels {
 			c.Key(i)
 			b := parts.Segment(i).Bind(&(*handles)[i]).Label(label).
-				Height(segH).Padding(0, padX).Radius(segRadius).Center().Grow(1)
+				Height(segH).Padding(0, padX).Radius(segRadius).Center()
+			if growDesktop || touch {
+				b.Grow(1)
+			} else {
+				b.Shrink(0)
+			}
 			if i != *value && touchHover(c, b) {
 				b.Background(t.Text.Alpha(.045))
 			} else if i != *value && b.Pressed() {

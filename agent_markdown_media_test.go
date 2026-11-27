@@ -76,7 +76,7 @@ func TestVideoPreviewScrubberPaintsDuringExit(t *testing.T) {
 	}
 	t.Cleanup(player.Close)
 	player.Pause()
-	a.agent.videoPreview = agentVideoPreview{open: true, title: "Video", player: player}
+	a.agent.mediaModals.videoPreview = agentVideoPreview{open: true, title: "Video", player: player}
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.agentVideoPreviewOverlay(c, nil, uiPalette{})
@@ -100,8 +100,8 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	a.prefs.Interface.Scheme = 1 // Light theme matching reported screenshot
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -159,7 +159,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	// Scroll up so the embedded media cards sit in the middle and text sits behind the floating composer.
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(chatID)
-	pv.pinnedBottom = false
+	pv.creating.pinnedBottom = false
 	pv.scroll.Y = 40
 	tt.Frame()
 	tt.Frame()
@@ -201,7 +201,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	tt.Frame()
 
 	var fp *filePreviewPane
-	for _, p := range a.filePreviews {
+	for _, p := range a.paneMaps.filePreviews {
 		if p != nil && p.path == videoPath {
 			fp = p
 			break
@@ -211,7 +211,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 		t.Fatalf("expected right split file preview for %q", videoPath)
 	}
 	if fp.kind != fileKindVideo {
-		t.Fatalf("expected fileKindVideo, got %v (videoErr=%q)", fp.kind, fp.videoErr)
+		t.Fatalf("expected fileKindVideo, got %v (videoErr=%q)", fp.kind, fp.mediaView.videoErr)
 	}
 	for _, txt := range tt.Texts() {
 		if strings.Contains(txt, tx.FilePreviewNotFoundTitle()) {
@@ -230,7 +230,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.agent.inlineVideo = agentInlineVideoState{
+	a.agent.mediaModals.inlineVideo = agentInlineVideoState{
 		key:     chatID + "|2|0|" + videoPath,
 		path:    videoPath,
 		modTime: info.ModTime(),
@@ -250,10 +250,10 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	}
 	tt.ClickAt(fsBtn.Bounds.X+fsBtn.Bounds.W*0.5, fsBtn.Bounds.Y+fsBtn.Bounds.H*0.5)
 	tt.Frame()
-	if !a.agent.videoPreview.open || a.agent.videoPreview.player != mockPlayer || !a.agent.videoPreview.borrowedInline {
-		t.Fatalf("expected video lightbox open borrowing inline player, got %+v", a.agent.videoPreview)
+	if !a.agent.mediaModals.videoPreview.open || a.agent.mediaModals.videoPreview.player != mockPlayer || !a.agent.mediaModals.videoPreview.borrowedInline {
+		t.Fatalf("expected video lightbox open borrowing inline player, got %+v", a.agent.mediaModals.videoPreview)
 	}
-	if a.agent.videoPreview.fullscreen {
+	if a.agent.mediaModals.videoPreview.fullscreen {
 		t.Fatal("expected video lightbox to start in modal mode")
 	}
 	// Toggling full screen inside the video lightbox must only expand the overlay within the window, never altering main window fullscreen state.
@@ -263,7 +263,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	}
 	tt.ClickAt(overlayFS.Bounds.X+overlayFS.Bounds.W*0.5, overlayFS.Bounds.Y+overlayFS.Bounds.H*0.5)
 	tt.Frame()
-	if !a.agent.videoPreview.fullscreen {
+	if !a.agent.mediaModals.videoPreview.fullscreen {
 		t.Fatal("expected video lightbox fullscreen state to toggle on")
 	}
 	exitFS, ok := tt.AccessByRole(ui.RoleButton, tx.RemoteDesktopExitFullScreen())
@@ -272,12 +272,12 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	}
 	tt.ClickAt(exitFS.Bounds.X+exitFS.Bounds.W*0.5, exitFS.Bounds.Y+exitFS.Bounds.H*0.5)
 	tt.Frame()
-	if a.agent.videoPreview.fullscreen {
+	if a.agent.mediaModals.videoPreview.fullscreen {
 		t.Fatal("expected video lightbox fullscreen state to toggle off")
 	}
 	a.closeVideoPreview()
 	tt.Frame()
-	if a.agent.videoPreview.open || a.agent.inlineVideo.player != mockPlayer {
+	if a.agent.mediaModals.videoPreview.open || a.agent.mediaModals.inlineVideo.player != mockPlayer {
 		t.Fatalf("expected closing video lightbox to hand player back to inline video")
 	}
 	savePNG := func(name string) {
@@ -298,7 +298,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 		}
 	}
 	savePNG("markdown-inline-media-active-light.png")
-	a.agent.inlineVideo = agentInlineVideoState{}
+	a.agent.mediaModals.inlineVideo = agentInlineVideoState{}
 	tt.Frame()
 	savePNG("markdown-inline-media-idle-light.png")
 }
@@ -375,8 +375,8 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -410,7 +410,7 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	tt.SetSize(1280, 840)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 
 	const portraitAlt = "iPhone 竖屏截图"
 	const landscapeAlt = "桌面宽屏截图"
@@ -437,7 +437,7 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(chatID)
-	pv.pinnedBottom = false
+	pv.creating.pinnedBottom = false
 	pv.scroll.Y = 0
 	tt.Frame()
 
@@ -478,7 +478,7 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.agent.inlineVideo = agentInlineVideoState{
+	a.agent.mediaModals.inlineVideo = agentInlineVideoState{
 		key:     chatID + "|4|0|" + portraitVid,
 		path:    portraitVid,
 		modTime: vInfo.ModTime(),

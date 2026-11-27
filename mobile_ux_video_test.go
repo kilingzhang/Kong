@@ -412,7 +412,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		// 3. Focus composer & raise IME keyboard.
 		pv := a.agent.ensurePaneView(blk.ID)
 		rec.tapAccess(tx.AgentComposerPlaceholder(), 4)
-		pv.composerFocused = true
+		pv.compFocus.composerFocused = true
 		rec.animateIME(336, 10)
 		rec.hold(18)
 
@@ -422,7 +422,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.tapAt(196, 180, 12)
 
 		// 5. Open Model & Effort sheet above keyboard -> expand detent -> dismiss down.
-		pv.modelPickerOpen = true
+		pv.pickerUI.modelPickerOpen = true
 		rec.hold(18)
 		if grab, ok := tt.AccessByRole(ui.RoleButton, tx.AgentModelPickerLabel()); ok {
 			rec.drag(196, grab.Bounds.Y+10, 196, grab.Bounds.Y-72, 12, 14)
@@ -430,18 +430,18 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		if grab, ok := tt.AccessByRole(ui.RoleButton, tx.AgentModelPickerLabel()); ok {
 			rec.drag(196, grab.Bounds.Y+10, 196, grab.Bounds.Y+190, 14, 14)
 		} else {
-			pv.modelPickerOpen = false
+			pv.pickerUI.modelPickerOpen = false
 			rec.hold(10)
 		}
 
 		// 6. Dismiss IME keyboard.
-		pv.composerFocused = false
+		pv.compFocus.composerFocused = false
 		rec.animateIME(34, 10)
 
 		// 7. Open Thread Details sheet from header -> inspect!
 		a.openAgentWorkspacePopover(nil, blk.ID, "")
 		rec.hold(32)
-		pv.workspacePopoverOpen = false
+		pv.wsGitA.workspacePopoverOpen = false
 		rec.hold(10)
 
 		// 8. Open Quick Palette bottom sheet -> drag down to dismiss.
@@ -450,7 +450,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		if pal, ok := tt.Access(tx.PaletteTitle()); ok {
 			rec.drag(196, pal.Bounds.Y+16, 196, pal.Bounds.Y+190, 14, 12)
 		} else {
-			a.agent.paletteOpen = false
+			a.agent.paletteNav.paletteOpen = false
 			rec.hold(8)
 		}
 
@@ -483,7 +483,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		// 1. Open Right Panel empty launcher -> open Files & Diff tabs -> inspect top bar & tabs!
 		rpID := a.ensureWorkspaceRightPanelOpen(blk.ID)
 		rec.hold(22)
-		if rp := a.rightPanels[rpID]; rp != nil {
+		if rp := a.paneMaps.rightPanels[rpID]; rp != nil {
 			// Open "+" menu inside Right Panel
 			rp.addMenuOpen = true
 			rec.hold(20)
@@ -546,7 +546,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.hold(14)
 		rec.animateIME(336, 8)
 		rec.hold(16)
-		a.remoteHostsUI.editorOpen = false
+		a.subsystems.remoteHostsUI.editorOpen = false
 		rec.animateIME(34, 8)
 		// Swipe back to categories, then swipe right to close Settings.
 		rec.drag(12, 420, 290, 420, 14, 14)
@@ -563,11 +563,11 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.hold(20)
 		rec.drag(310, 420, 80, 420, 14, 18)
 		rec.drag(310, 420, 80, 420, 14, 22)
-		a.onboarding.open = false
+		a.subsystems.onboarding.open = false
 		rec.hold(8)
 
 		// 4. Screensaver -> hold resting state clearly, then swipe up to unlock.
-		a.screensaver.open = true
+		a.subsystems.screensaver.open = true
 		rec.hold(34)
 		rec.drag(196, 680, 196, 460, 14, 14)
 	})
@@ -588,9 +588,9 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.drag(280, 196, 40, 196, 14, 14)
 		// Open Model picker sheet in short landscape
 		pv := a.agent.ensurePaneView(blk.ID)
-		pv.modelPickerOpen = true
+		pv.pickerUI.modelPickerOpen = true
 		rec.hold(22)
-		pv.modelPickerOpen = false
+		pv.pickerUI.modelPickerOpen = false
 		rec.hold(10)
 		// Open Settings in short landscape
 		a.openSettings()
@@ -645,16 +645,16 @@ func TestRecordMobileUXVideos(t *testing.T) {
 
 		// Raise IME on smallest iPhone SE screen.
 		pv := a.agent.ensurePaneView(blk.ID)
-		pv.composerFocused = true
+		pv.compFocus.composerFocused = true
 		rec.animateIME(260, 8)
 		rec.hold(20)
-		pv.composerFocused = false
+		pv.compFocus.composerFocused = false
 		rec.animateIME(0, 8)
 
 		// Open Model & Effort sheet in Light Chinese on iPhone SE.
-		pv.modelPickerOpen = true
+		pv.pickerUI.modelPickerOpen = true
 		rec.hold(22)
-		pv.modelPickerOpen = false
+		pv.pickerUI.modelPickerOpen = false
 		rec.hold(8)
 
 		// Open Settings -> Interface in Light Chinese on iPhone SE.
@@ -773,7 +773,7 @@ func seedLongStreamingMobileApp(t *testing.T, lang string) (*app, agentsvc.Proje
 	sess.Status = "running"
 
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.pinnedBottom = true
+	pv.creating.pinnedBottom = true
 	pv.draft = ""
 	return a, proj, sess, blk, sv, streamAns
 }
@@ -834,7 +834,7 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 		// Phase 2: Tap composer -> IME rises (336pt) while streaming continues.
 		pv := a.agent.ensurePaneView(blk.ID)
 		rec.tapAccess(tx.AgentComposerPlaceholder(), 4)
-		pv.composerFocused = true
+		pv.compFocus.composerFocused = true
 		rec.animateIME(336, 10)
 		streamTick(12)
 
@@ -848,7 +848,7 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 		}
 		for _, txt := range draftSteps {
 			pv.draft = txt
-			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: len(txt) + 100, Text: txt}
+			pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: len(txt) + 100, Text: txt}
 			streamTick(10)
 		}
 		streamTick(14)
@@ -856,28 +856,28 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 		// Phase 4: Delete 3 lines from the draft -> check if focus/keyboard accidentally drops!
 		shorter := "Please also verify what happens when I write a shorter follow-up while streaming."
 		pv.draft = shorter
-		pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: shorter}
+		pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: shorter}
 		streamTick(14)
 		t.Logf("[07a] After deleting lines while streaming: composerFocused=%v pinnedBottom=%v composerH=%.1f scrollY=%.1f maxY=%.1f",
-			pv.composerFocused, pv.pinnedBottom, pv.composerH, pv.scroll.Y, pv.scroll.MaxY)
+			pv.compFocus.composerFocused, pv.creating.pinnedBottom, pv.composerH, pv.scroll.Y, pv.scroll.MaxY)
 
 		// Phase 5: Queue 2 multi-line follow-ups while streaming, then type a 3rd multi-line draft!
-		sv.queuedTurns = []agentsvc.QueuedTurn{
+		sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{
 			{ID: "q-1", Prompt: "Follow-up #1: After finishing the analysis, add focused regression tests for TrackScroll auto-follow and keyboard focus stability."},
 			{ID: "q-2", Prompt: "Follow-up #2: Double-check iPhone SE (375x667) and landscape safe areas in both Dark and Light mode."},
 		}
 		sv.contentSeq++
-		pv.composerFocused = true
+		pv.compFocus.composerFocused = true
 		pv.draft = "Follow-up #3: Also check how the composer behaves\nwhen two queued messages are already waiting\nand I am drafting another multi-line note."
-		pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
+		pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
 		streamTick(20)
 		t.Logf("[07a] With 2 queued turns (collapsed) + 3-line draft + IME: composerH=%.1f viewportH=%.1f focused=%v",
-			pv.composerH, pv.lastViewportH, pv.composerFocused)
+			pv.composerH, pv.scrollAnchor.lastViewportH, pv.compFocus.composerFocused)
 
 		// Phase 5b: Tap compact Queue bar to expand queue list while keeping focus, then tap collapse button back.
 		rec.tapAccess(tx.AgentQueueDeckTitle(2), 24)
 		t.Logf("[07a] Expanded queue with IME open: composerH=%.1f viewportH=%.1f focused=%v",
-			pv.composerH, pv.lastViewportH, pv.composerFocused)
+			pv.composerH, pv.scrollAnchor.lastViewportH, pv.compFocus.composerFocused)
 		if btn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentQueueDeckTitle(2)); ok {
 			rec.tapAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2, 12)
 		}
@@ -885,17 +885,17 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 		// Phase 5c: Tap Expand Editor (⤢) for long-form drafting, hold clearly to inspect, then collapse back (⤡).
 		rec.tapAccess(tx.AgentComposerExpandInput(), 28)
 		t.Logf("[07a] Expanded multiline editor: composerH=%.1f viewportH=%.1f focused=%v",
-			pv.composerH, pv.lastViewportH, pv.composerFocused)
+			pv.composerH, pv.scrollAnchor.lastViewportH, pv.compFocus.composerFocused)
 		rec.tapAccess(tx.AgentComposerCollapseInput(), 12)
 
 		// Phase 6: Scroll UP into earlier turns of the long conversation while streaming + draft active.
 		rec.drag(196, 150, 196, 280, 12, 10)
 		streamTick(16)
 		t.Logf("[07a] Scrolled up mid-stream: pinnedBottom=%v scrollY=%.1f maxY=%.1f composerFocused=%v",
-			pv.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY, pv.composerFocused)
+			pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY, pv.compFocus.composerFocused)
 
 		// Dismiss IME so user reads history & checks full queue deck + live-streaming Jump-to-Latest pill.
-		pv.composerFocused = false
+		pv.compFocus.composerFocused = false
 		rec.animateIME(34, 10)
 		streamTick(18)
 
@@ -931,22 +931,22 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 
 		streamTick(18)
 		pv := a.agent.ensurePaneView(blk.ID)
-		pv.composerFocused = true
+		pv.compFocus.composerFocused = true
 		rec.animateIME(260, 8)
 		pv.draft = "请帮我同时确认小屏手机（iPhone SE）在流式输出时的体验：\n1. 键盘弹起后上方还能清楚看到流式回复\n2. 队列里有多条追问时不会把对话区挤没\n3. 排队按钮和停止按钮不会误触"
-		pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
+		pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
 		streamTick(22)
 
-		sv.queuedTurns = []agentsvc.QueuedTurn{
+		sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{
 			{ID: "q-zh-1", Prompt: "追问 1：补齐移动端无障碍标签与触摸热区回归测试，确保所有按钮至少 44pt。"},
 			{ID: "q-zh-2", Prompt: "追问 2：检查深色与浅色模式下排队摘要条和跳转胶囊的对比度。"},
 		}
 		sv.contentSeq++
 		streamTick(26)
-		t.Logf("[07b-SE] With 2 queued turns + 4-line ZH draft + IME: composerH=%.1f viewportH=%.1f", pv.composerH, pv.lastViewportH)
+		t.Logf("[07b-SE] With 2 queued turns + 4-line ZH draft + IME: composerH=%.1f viewportH=%.1f", pv.composerH, pv.scrollAnchor.lastViewportH)
 
 		// Dismiss IME and scroll up to verify jump-to-latest pill during streaming.
-		pv.composerFocused = false
+		pv.compFocus.composerFocused = false
 		rec.animateIME(0, 8)
 		rec.drag(188, 260, 188, 480, 12, 12)
 		streamTick(18)
@@ -975,18 +975,18 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 
 		streamTick(16)
 		pv := a.agent.ensurePaneView(blk.ID)
-		pv.composerFocused = true
+		pv.compFocus.composerFocused = true
 		rec.animateIME(175, 8)
-		sv.queuedTurns = []agentsvc.QueuedTurn{
+		sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{
 			{ID: "q-land-1", Prompt: "Follow-up #1: Verify short landscape keyboard budget while streaming."},
 		}
 		pv.draft = "Drafting a follow-up in landscape mode\nwhile streaming output continues above\nand a queued turn is waiting."
-		pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
+		pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
 		sv.contentSeq++
 		streamTick(26)
-		t.Logf("[07c-Land] With 1 queued turn + 3-line draft + landscape IME: composerH=%.1f viewportH=%.1f", pv.composerH, pv.lastViewportH)
+		t.Logf("[07c-Land] With 1 queued turn + 3-line draft + landscape IME: composerH=%.1f viewportH=%.1f", pv.composerH, pv.scrollAnchor.lastViewportH)
 
-		pv.composerFocused = false
+		pv.compFocus.composerFocused = false
 		rec.animateIME(21, 8)
 		streamTick(16)
 	})

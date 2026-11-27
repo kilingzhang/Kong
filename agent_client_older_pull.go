@@ -1,0 +1,824 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"kong/internal/agentsvc"
+	"kong/internal/kongd"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// codexLoadOlderSession fetches one page of turns older than the oldest turn
+// currently rendered. The initial hydrate is capped by a transport budget, so
+// long sessions page the rest of their persisted history on demand.
+func (a *app) agentLoadOlderSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	sv := a.agent.ensureSessionView(sessionID)
+	if sv.olderPull.olderBusy || !sv.truncated || a.agentOlderUnsupported(sessionID, sv) {
+		return
+	}
+	before := sv.olderPull.oldestLoadedTurnID
+	if before == "" {
+		return
+	}
+	ownerSID, _ := splitServerEntityID(sessionID)
+	if !a.hasControlBackendFor(ownerSID) {
+		return
+	}
+	sv.olderPull.olderBusy = true
+	sv.olderPull.olderError = false
+	sv.contentSeq++
+	a.invalidateAllWindows()
+	gen := a.serverGenFor(ownerSID)
+	run := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		var res agentsvc.OlderTurnsResult
+		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.older_turns", map[string]any{
+			"session_id":     sessionID,
+			"before_turn_id": before,
+		}, &res)
+		finish := func() {
+			view := a.agent.ensureSessionView(sessionID)
+			view.olderPull.olderBusy = false
+			if a.serverGenFor(ownerSID) != gen {
+				a.invalidateAllWindows()
+				return
+			}
+			if err != nil {
+				if agentErrIsMethodNotFound(err) {
+					// The app updated before its server did: older-turn paging
+					// starts working once the server restarts on the new build.
+					// Recording the server generation lets the control recover
+					// by itself after that restart, without a stale error state.
+					view.olderPull.olderUnsupportedGen = a.serverGenFor(ownerSID)
+					view.contentSeq++
+					a.invalidateAllWindows()
+					a.queueToast("info", a.msg().AgentHistoryNeedsServerUpdate(), "")
+					return
+				}
+				view.olderPull.olderError = true
+				view.contentSeq++
+				a.invalidateAllWindows()
+				a.queueErrorToast(err)
+				return
+			}
+			a.applyAgentOlderTurns(sessionID, res)
+		}
+		a.postHubUIUpdate(finish)
+	}
+	if a.winLifecycle.runtimeReady {
+		go run()
+	} else {
+		run()
+	}
+}
+
+// applyCodexOlderTurns prepends a fetched page to the rendered timeline and
+// keeps the visible scroll position anchored on the previously visible turns.
+func (a *app) applyAgentOlderTurns(sessionID string, res agentsvc.OlderTurnsResult) {
+	sv := a.agent.ensureSessionView(sessionID)
+	sv.olderPull.olderBusy = false
+	sv.olderPull.olderError = false
+	sv.olderPull.olderDeferredActiveTurnID = ""
+	sess, _ := a.agentFindSession(sessionID)
+	seen := make(map[string]bool, len(sv.items))
+	for _, existing := range sv.items {
+		if existing != nil && existing.ID != "" {
+			seen[existing.ID] = true
+		}
+	}
+	added := make([]*agentRenderItem, 0, len(res.Turns)*2)
+	for _, t := range res.Turns {
+		sv.recordHydrateTurnMeta(t)
+		for _, it := range t.Items {
+			if it.ID != "" && seen[it.ID] {
+				continue
+			}
+			text := it.Text
+			if it.Kind == "user" {
+				text = agentUserMessageText(text, sess)
+			}
+			ri := agentRenderItemFromHydrate(t, it, text)
+			if ri.uiKey == "" && ri.ID != "" {
+				ri.uiKey = ri.ID
+			}
+			_ = agentItemKey(ri)
+			applyPendingItemApproval(sv, ri)
+			added = append(added, ri)
+			if it.ID != "" {
+				seen[it.ID] = true
+			}
+		}
+	}
+	if oldest := firstAgentTurnID(res.Turns); oldest != "" {
+		sv.olderPull.oldestLoadedTurnID = oldest
+	}
+	if len(added) == 0 {
+		if !res.HasMore && sv.activeTurnID != "" && sv.olderPull.oldestLoadedTurnID == sv.activeTurnID {
+			sv.olderPull.olderDeferredActiveTurnID = sv.activeTurnID
+		} else {
+			sv.truncated = res.HasMore
+			sv.olderPull.olderDeferredActiveTurnID = ""
+		}
+		sv.contentSeq++
+		a.invalidateAllWindows()
+		return
+	}
+	sv.truncated = res.HasMore
+	sv.olderPull.olderDeferredActiveTurnID = ""
+	sv.items = append(added, sv.items...)
+	sv.rebuildItemIndexes()
+	sv.contentSeq++
+	a.agentScheduleAutoItemPulls(sessionID, sv)
+	a.markAgentPanesPrependAnchor(sessionID)
+	a.invalidateAllWindows()
+}
+
+func (sv *agentSessionView) olderAutoDeferred() bool {
+	return sv != nil && sv.olderPull.olderDeferredActiveTurnID != "" && sv.activeTurnID != "" && sv.olderPull.olderDeferredActiveTurnID == sv.activeTurnID
+}
+
+func (sv *agentSessionView) setTurnOmittedFromHydrateTurn(t agentsvc.HydrateTurn) {
+	if sv == nil || t.TurnID == "" {
+		return
+	}
+	if t.ItemsTruncated && t.OmittedItems > 0 {
+		if sv.olderPull.turnOmitted == nil {
+			sv.olderPull.turnOmitted = make(map[string]*agentTurnOmittedState)
+		}
+		existing := sv.olderPull.turnOmitted[t.TurnID]
+		if existing != nil {
+			existing.Count = t.OmittedItems
+			existing.BeforeItemID = t.OmittedBefore
+			existing.Busy = false
+			existing.Error = false
+			return
+		}
+		sv.olderPull.turnOmitted[t.TurnID] = &agentTurnOmittedState{
+			Count:        t.OmittedItems,
+			BeforeItemID: t.OmittedBefore,
+		}
+		return
+	}
+	if sv.olderPull.turnOmitted != nil {
+		delete(sv.olderPull.turnOmitted, t.TurnID)
+	}
+}
+
+func agentHydrateHasEarlierTurns(res agentsvc.HydrateResult) bool {
+	if res.HasEarlierTurns != nil {
+		return *res.HasEarlierTurns
+	}
+	return res.Truncated
+}
+
+// codexErrIsMethodNotFound reports whether err is the server's structured
+// method_not_found response, which a newer app sees while the running server
+// predates the method it is calling.
+func agentErrIsMethodNotFound(err error) bool {
+	var apiErr *kongd.APIError
+	return errors.As(err, &apiErr) && apiErr.Code == kongd.ErrCodeMethodNotFound
+}
+
+// codexOlderUnsupported reports whether the server that owns sessionID answered
+// older-turn paging with method_not_found on the current connection. The check
+// is scoped to that server generation, so it clears by itself when the server
+// restarts or reconnects on a newer build.
+func (a *app) agentOlderUnsupported(sessionID string, sv *agentSessionView) bool {
+	if sv == nil || sv.olderPull.olderUnsupportedGen == 0 {
+		return false
+	}
+	ownerSID, _ := splitServerEntityID(sessionID)
+	return a.serverGenFor(ownerSID) == sv.olderPull.olderUnsupportedGen
+}
+
+func (a *app) agentPullUnsupported(sessionID string, sv *agentSessionView) bool {
+	if sv == nil || sv.olderPull.pullUnsupportedGen == 0 {
+		return false
+	}
+	ownerSID, _ := splitServerEntityID(sessionID)
+	return a.serverGenFor(ownerSID) == sv.olderPull.pullUnsupportedGen
+}
+
+// codexLoadTurnItems pulls one page of omitted intermediate steps inside turnID.
+func (a *app) agentLoadTurnItems(sessionID, turnID string) {
+	if sessionID == "" || turnID == "" {
+		return
+	}
+	sv := a.agent.ensureSessionView(sessionID)
+	om := sv.olderPull.turnOmitted[turnID]
+	if om == nil || om.Count <= 0 || om.Busy || a.agentPullUnsupported(sessionID, sv) {
+		return
+	}
+	ownerSID, _ := splitServerEntityID(sessionID)
+	if !a.hasControlBackendFor(ownerSID) {
+		return
+	}
+	beforeItemID := om.BeforeItemID
+	om.Busy = true
+	om.Error = false
+	sv.contentSeq++
+	a.invalidateAllWindows()
+	gen := a.serverGenFor(ownerSID)
+	run := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		var res agentsvc.TurnItemsPageResult
+		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.turn_items", map[string]any{
+			"session_id":     sessionID,
+			"turn_id":        turnID,
+			"before_item_id": beforeItemID,
+		}, &res)
+		finish := func() {
+			view := a.agent.ensureSessionView(sessionID)
+			curOm := view.olderPull.turnOmitted[turnID]
+			if curOm != nil {
+				curOm.Busy = false
+			}
+			if a.serverGenFor(ownerSID) != gen {
+				a.invalidateAllWindows()
+				return
+			}
+			if err != nil {
+				if agentErrIsMethodNotFound(err) {
+					view.olderPull.pullUnsupportedGen = a.serverGenFor(ownerSID)
+					view.contentSeq++
+					a.invalidateAllWindows()
+					a.queueToast("info", a.msg().AgentHistoryNeedsServerUpdate(), "")
+					return
+				}
+				if curOm != nil {
+					curOm.Error = true
+				}
+				view.contentSeq++
+				a.invalidateAllWindows()
+				a.queueErrorToast(err)
+				return
+			}
+			a.applyAgentTurnItems(sessionID, turnID, beforeItemID, res)
+		}
+		a.postHubUIUpdate(finish)
+	}
+	if a.winLifecycle.runtimeReady {
+		go run()
+	} else {
+		run()
+	}
+}
+
+func (a *app) applyAgentTurnItems(sessionID, turnID, requestedBeforeID string, res agentsvc.TurnItemsPageResult) {
+	sv := a.agent.ensureSessionView(sessionID)
+	sess, _ := a.agentFindSession(sessionID)
+	seen := make(map[string]bool, len(sv.items))
+	for _, existing := range sv.items {
+		if existing != nil && existing.ID != "" {
+			seen[existing.ID] = true
+		}
+	}
+	synthTurn := agentsvc.HydrateTurn{TurnID: turnID, Status: "completed"}
+	added := make([]*agentRenderItem, 0, len(res.Items))
+	for _, it := range res.Items {
+		if it.ID != "" && seen[it.ID] {
+			continue
+		}
+		text := it.Text
+		if it.Kind == "user" {
+			text = agentUserMessageText(text, sess)
+		}
+		ri := agentRenderItemFromHydrate(synthTurn, it, text)
+		if ri.uiKey == "" && ri.ID != "" {
+			ri.uiKey = ri.ID
+		}
+		_ = agentItemKey(ri)
+		applyPendingItemApproval(sv, ri)
+		added = append(added, ri)
+		if it.ID != "" {
+			seen[it.ID] = true
+		}
+	}
+	if res.HasMore && res.OmittedItems > 0 {
+		if sv.olderPull.turnOmitted == nil {
+			sv.olderPull.turnOmitted = make(map[string]*agentTurnOmittedState)
+		}
+		sv.olderPull.turnOmitted[turnID] = &agentTurnOmittedState{
+			Count:        res.OmittedItems,
+			BeforeItemID: res.OmittedBefore,
+		}
+	} else if sv.olderPull.turnOmitted != nil {
+		delete(sv.olderPull.turnOmitted, turnID)
+	}
+	if len(added) == 0 {
+		sv.contentSeq++
+		a.invalidateAllWindows()
+		return
+	}
+	if sv.turnServerItemCount != nil && sv.turnServerItemCount[turnID] > 0 {
+		sv.turnServerItemCount[turnID] += len(added)
+	}
+
+	insertIdx := -1
+	if requestedBeforeID != "" {
+		for idx, existing := range sv.items {
+			if existing != nil && existing.TurnID == turnID && existing.ID == requestedBeforeID {
+				insertIdx = idx
+				break
+			}
+		}
+	}
+	if insertIdx < 0 {
+		lastUserIdx := -1
+		firstNonUserIdx := -1
+		for idx, existing := range sv.items {
+			if existing == nil || existing.TurnID != turnID {
+				continue
+			}
+			if existing.Kind == "user" {
+				lastUserIdx = idx
+			} else if firstNonUserIdx < 0 {
+				firstNonUserIdx = idx
+			}
+		}
+		switch {
+		case firstNonUserIdx >= 0:
+			insertIdx = firstNonUserIdx
+		case lastUserIdx >= 0:
+			insertIdx = lastUserIdx + 1
+		default:
+			insertIdx = len(sv.items)
+		}
+	}
+	merged := make([]*agentRenderItem, 0, len(sv.items)+len(added))
+	merged = append(merged, sv.items[:insertIdx]...)
+	merged = append(merged, added...)
+	merged = append(merged, sv.items[insertIdx:]...)
+	sv.items = merged
+	sv.rebuildItemIndexes()
+	sv.contentSeq++
+	a.agentScheduleAutoItemPulls(sessionID, sv)
+	a.invalidateAllWindows()
+}
+
+// codexPullItemDetailDeferred starts an item detail pull without mutating
+// contentSeq synchronously inside a UI build pass.
+func (a *app) agentPullItemDetailDeferred(sessionID, turnID, itemID string) {
+	a.agentStartItemDetailPull(sessionID, turnID, itemID, false)
+}
+
+// codexPullItemDetail pulls the full untruncated TurnItem in bounded chunks.
+func (a *app) agentPullItemDetail(sessionID, turnID, itemID string) {
+	a.agentStartItemDetailPull(sessionID, turnID, itemID, true)
+}
+
+func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyImmediate bool) {
+	if sessionID == "" || itemID == "" {
+		return
+	}
+	sv := a.agent.ensureSessionView(sessionID)
+	if a.agentPullUnsupported(sessionID, sv) {
+		return
+	}
+	target := sv.lookupRenderItem(turnID, itemID)
+	if target == nil || !target.detailMeta.DetailTruncated || target.detailMeta.DetailLoading {
+		return
+	}
+	ownerSID, _ := splitServerEntityID(sessionID)
+	if !a.hasControlBackendFor(ownerSID) {
+		return
+	}
+	target.detailMeta.DetailLoading = true
+	target.detailMeta.DetailError = false
+	sv.olderPull.activeItemPulls++
+	if notifyImmediate {
+		sv.contentSeq++
+		a.invalidateAllWindows()
+	}
+	gen := a.serverGenFor(ownerSID)
+	effTurnID := firstNonEmpty(turnID, target.TurnID)
+	run := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		const chunkSize = 384 * 1024
+		const maxChunks = 32
+		var rawBuf []byte
+		offset := 0
+		var pullErr error
+		for chunkIdx := 0; chunkIdx < maxChunks; chunkIdx++ {
+			var chunkRes agentsvc.ItemDetailChunkResult
+			_, pullErr = a.callAgentRPC(ctx, ownerSID, "agent.session.item_detail", map[string]any{
+				"session_id": sessionID,
+				"turn_id":    effTurnID,
+				"item_id":    itemID,
+				"offset":     offset,
+				"max_bytes":  chunkSize,
+			}, &chunkRes)
+			if pullErr != nil {
+				break
+			}
+			if len(rawBuf) == 0 && chunkRes.TotalBytes > 0 && chunkRes.TotalBytes <= 12*1024*1024 {
+				rawBuf = make([]byte, 0, chunkRes.TotalBytes)
+			}
+			rawBuf = append(rawBuf, chunkRes.Chunk...)
+			if !chunkRes.HasMore || chunkRes.NextOffset <= offset {
+				break
+			}
+			offset = chunkRes.NextOffset
+		}
+		var fullItem agentsvc.TurnItem
+		if pullErr == nil {
+			if len(rawBuf) == 0 {
+				pullErr = errors.New("empty item payload")
+			} else {
+				pullErr = json.Unmarshal(rawBuf, &fullItem)
+			}
+		}
+		finish := func() {
+			view := a.agent.ensureSessionView(sessionID)
+			view.olderPull.activeItemPulls = max(0, view.olderPull.activeItemPulls-1)
+			cur := view.lookupRenderItem(effTurnID, itemID)
+			if cur != nil {
+				cur.detailMeta.DetailLoading = false
+			}
+			if a.serverGenFor(ownerSID) != gen {
+				a.invalidateAllWindows()
+				return
+			}
+			if pullErr != nil {
+				if agentErrIsMethodNotFound(pullErr) {
+					view.olderPull.pullUnsupportedGen = a.serverGenFor(ownerSID)
+					if cur != nil {
+						cur.detailMeta.DetailError = true
+					}
+					view.contentSeq++
+					a.invalidateAllWindows()
+					return
+				}
+				if cur != nil {
+					cur.detailMeta.DetailError = true
+				}
+				view.contentSeq++
+				a.invalidateAllWindows()
+				return
+			}
+			if cur != nil {
+				sess, _ := a.agentFindSession(sessionID)
+				applyPulledTurnItemDetail(cur, fullItem, sess)
+			}
+			view.contentSeq++
+			a.agentScheduleAutoItemPulls(sessionID, view)
+			a.invalidateAllWindows()
+		}
+		a.postHubUIUpdate(finish)
+	}
+	if a.winLifecycle.runtimeReady {
+		go run()
+	} else {
+		run()
+	}
+}
+
+func applyPulledTurnItemDetail(dst *agentRenderItem, full agentsvc.TurnItem, sess agentsvc.Session) {
+	if dst == nil {
+		return
+	}
+	text := full.Text
+	if dst.Kind == "user" {
+		text = agentUserMessageText(text, sess)
+	}
+	if text != "" || full.Text == "" {
+		dst.Text = text
+	}
+	if full.ThoughtSummary != "" || dst.ThoughtSummary == "" || agentTextLooksTruncated(dst.ThoughtSummary) {
+		dst.ThoughtSummary = full.ThoughtSummary
+	}
+	if full.ThoughtText != "" || dst.ThoughtText == "" || agentTextLooksTruncated(dst.ThoughtText) {
+		dst.ThoughtText = full.ThoughtText
+	}
+	if full.Command != "" {
+		dst.Command = agentsvc.UnwrapShellCommand(full.Command)
+	}
+	if full.Cwd != "" {
+		dst.Cwd = full.Cwd
+	}
+	if full.Output != "" || agentTextLooksTruncated(dst.Output) {
+		dst.Output = full.Output
+	}
+	if full.Query != "" {
+		dst.Query = full.Query
+	}
+	if len(full.Actions) > 0 {
+		acts := append([]agentsvc.CommandActionMeta(nil), full.Actions...)
+		for i := range acts {
+			if acts[i].Command != "" {
+				acts[i].Command = agentsvc.UnwrapShellCommand(acts[i].Command)
+			}
+		}
+		dst.Actions = acts
+	}
+	if len(full.Changes) > 0 {
+		dst.Changes = append([]agentsvc.FileChangeMeta(nil), full.Changes...)
+	}
+	if len(full.Attachments) > 0 {
+		dst.Attachments = cloneAgentStrings(full.Attachments)
+	}
+	if len(full.Media) > 0 {
+		dst.Media = cloneAgentMedia(full.Media)
+	}
+	if len(full.Skills) > 0 {
+		dst.Skills = cloneAgentSkills(full.Skills)
+	}
+	if len(full.Mentions) > 0 {
+		dst.Mentions = cloneAgentMentions(full.Mentions)
+	}
+	if full.Citations != nil {
+		dst.Citations = cloneAgentCitations(full.Citations)
+	}
+	if len(full.Subagents) > 0 {
+		dst.Subagents = cloneAgentSubagents(full.Subagents)
+	}
+	dst.detailMeta.HasDetail = dst.detailMeta.HasDetail || full.HasDetail
+	dst.detailMeta.DetailTruncated = false
+	dst.detailMeta.DetailError = false
+}
+
+func agentIsAutoPullProseKind(kind string) bool {
+	switch kind {
+	case "user", "assistant", "commentary", "plan":
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *app) agentScheduleAutoItemPulls(sessionID string, sv *agentSessionView) {
+	if sessionID == "" || sv == nil || a.agentPullUnsupported(sessionID, sv) {
+		return
+	}
+	const maxConcurrentAutoPulls = 2
+	for i := len(sv.items) - 1; i >= 0 && sv.olderPull.activeItemPulls < maxConcurrentAutoPulls; i-- {
+		it := sv.items[i]
+		if it == nil || it.ID == "" || !it.Completed || it.Status == "running" {
+			continue
+		}
+		if !agentIsAutoPullProseKind(it.Kind) {
+			continue
+		}
+		if !it.detailMeta.DetailTruncated || it.detailMeta.DetailLoading || it.detailMeta.DetailError {
+			continue
+		}
+		a.agentStartItemDetailPull(sessionID, it.TurnID, it.ID, false)
+	}
+}
+
+// markCodexPanesPrependAnchor remembers where each pane showing sessionID was
+// scrolled before older turns were inserted above its content.
+func (a *app) markAgentPanesPrependAnchor(sessionID string) {
+	for _, pv := range a.agent.panes {
+		if pv == nil || pv.scrollAnchor.lastSessionID != sessionID {
+			continue
+		}
+		pv.scrollAnchor.prependAnchor = true
+		pv.scrollAnchor.prependAnchorY = pv.scroll.Y
+		pv.scrollAnchor.prependAnchorMaxY = pv.scroll.MaxY
+	}
+}
+
+func cloneAgentCitations(c *agentsvc.MemoryCitationMeta) *agentsvc.MemoryCitationMeta {
+	if c == nil {
+		return nil
+	}
+	out := &agentsvc.MemoryCitationMeta{
+		ThreadIDs: append([]string(nil), c.ThreadIDs...),
+	}
+	if len(c.Entries) > 0 {
+		out.Entries = append([]agentsvc.MemoryCitationEntryMeta(nil), c.Entries...)
+	}
+	return out
+}
+
+func cloneAgentSubagents(in []agentsvc.SubagentStateMeta) []agentsvc.SubagentStateMeta {
+	if len(in) == 0 {
+		return nil
+	}
+	return append([]agentsvc.SubagentStateMeta(nil), in...)
+}
+
+func agentResolveEventItemKind(sv *agentSessionView, ev agentsvc.SessionEvent) string {
+	switch ev.Status {
+	case "", "running", "completed", "failed", "interrupted", "declined":
+		if ev.Item != nil && ev.Item.Kind != "" {
+			return ev.Item.Kind
+		}
+		if sv != nil && ev.ItemID != "" {
+			if existing := sv.lookupRenderItem(ev.TurnID, ev.ItemID); existing != nil && existing.Kind != "" {
+				return existing.Kind
+			}
+		}
+		return "assistant"
+	default:
+		return ev.Status
+	}
+}
+
+func agentTextLooksTruncated(s string) bool {
+	return strings.HasSuffix(s, "\n…") || strings.Contains(s, "\n…\n") || strings.Contains(s, "… [truncated]")
+}
+
+func agentShouldPreferIncomingText(cur, incoming string) bool {
+	if strings.TrimSpace(incoming) == "" {
+		return false
+	}
+	if strings.TrimSpace(cur) == "" {
+		return true
+	}
+	if agentTextLooksTruncated(incoming) && len(cur) > len(incoming) {
+		return false
+	}
+	return len(incoming) >= len(cur)
+}
+
+func copyTurnItemMeta(dst *agentRenderItem, src *agentsvc.TurnItem) {
+	if dst == nil || src == nil {
+		return
+	}
+	if src.Phase != "" {
+		dst.Phase = src.Phase
+	}
+	if src.Source != "" {
+		dst.Source = src.Source
+	}
+	if src.ProcessID != "" {
+		dst.ProcessID = src.ProcessID
+	}
+	if src.Command != "" {
+		dst.Command = agentsvc.UnwrapShellCommand(src.Command)
+	}
+	if src.Cwd != "" {
+		dst.Cwd = src.Cwd
+	}
+	if src.Output != "" {
+		if dst.Output == "" || !agentTextLooksTruncated(src.Output) || len(src.Output) >= len(dst.Output) {
+			dst.Output = src.Output
+		}
+	}
+	if src.ExitCode != nil {
+		v := *src.ExitCode
+		dst.ExitCode = &v
+	}
+	if len(src.Actions) > 0 {
+		acts := append([]agentsvc.CommandActionMeta(nil), src.Actions...)
+		for i := range acts {
+			if acts[i].Command != "" {
+				acts[i].Command = agentsvc.UnwrapShellCommand(acts[i].Command)
+			}
+		}
+		dst.Actions = acts
+	}
+	if len(src.Changes) > 0 {
+		dst.Changes = append([]agentsvc.FileChangeMeta(nil), src.Changes...)
+	}
+	if src.ToolServer != "" {
+		dst.ToolServer = src.ToolServer
+	}
+	if src.ToolName != "" {
+		dst.ToolName = src.ToolName
+	}
+	if src.Query != "" {
+		dst.Query = src.Query
+	}
+	preferText := agentShouldPreferIncomingText(dst.Text, src.Text)
+	if dst.Kind == "user" {
+		if strings.TrimSpace(src.Text) != "" && src.ExtensionOverlays != nil {
+			if ov := src.ExtensionOverlays[translationPluginID]; ov != nil && ov.Kind == "user_translation" {
+				preferText = !assistantCitationProviderForm(src.Text) || assistantCitationProviderForm(dst.Text)
+			} else {
+				preferText = agentPreferIncomingUserText(dst.Text, src.Text)
+			}
+		} else {
+			preferText = agentPreferIncomingUserText(dst.Text, src.Text)
+		}
+	}
+	if preferText {
+		dst.Text = src.Text
+	}
+	if agentShouldPreferIncomingText(dst.ThoughtSummary, src.ThoughtSummary) {
+		dst.ThoughtSummary = src.ThoughtSummary
+	}
+	if agentShouldPreferIncomingText(dst.ThoughtText, src.ThoughtText) {
+		dst.ThoughtText = src.ThoughtText
+	}
+	if src.DurationMs > 0 {
+		dst.DurationMs = src.DurationMs
+	}
+	if len(src.Attachments) > 0 {
+		dst.Attachments = cloneAgentStrings(src.Attachments)
+	}
+	if len(src.Media) > 0 {
+		dst.Media = cloneAgentMedia(src.Media)
+	}
+	if len(src.Skills) > 0 {
+		dst.Skills = cloneAgentSkills(src.Skills)
+	}
+	if len(src.Mentions) > 0 {
+		dst.Mentions = cloneAgentMentions(src.Mentions)
+	}
+	if src.Citations != nil {
+		dst.Citations = cloneAgentCitations(src.Citations)
+	}
+	if len(src.Subagents) > 0 {
+		dst.Subagents = cloneAgentSubagents(src.Subagents)
+	}
+	if len(src.ExtensionOverlays) > 0 {
+		if dst.ExtensionOverlays == nil {
+			dst.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, len(src.ExtensionOverlays))
+		}
+		for k, v := range src.ExtensionOverlays {
+			if v != nil {
+				dst.ExtensionOverlays[k] = v.Clone()
+			}
+		}
+	}
+	if src.StartedAtMs > 0 {
+		dst.StartedAtMs = src.StartedAtMs
+		if dst.Kind == "user" && dst.SentAtMs <= 0 {
+			dst.SentAtMs = src.StartedAtMs
+		}
+	}
+	if src.CompletedAtMs > 0 {
+		dst.CompletedAtMs = src.CompletedAtMs
+	}
+	if src.DurationMs > 0 {
+		dst.DurationMs = src.DurationMs
+	}
+	if src.ApprovalOutcome != "" {
+		dst.ApprovalOutcome = src.ApprovalOutcome
+	}
+	if src.HandlerAttribution != "" {
+		dst.HandlerAttribution = src.HandlerAttribution
+	}
+	if src.CompactedFromTokens > 0 {
+		dst.detailMeta.CompactedFromTokens = src.CompactedFromTokens
+	}
+	if src.CompactedToTokens > 0 {
+		dst.detailMeta.CompactedToTokens = src.CompactedToTokens
+	}
+	if src.ScheduledTaskID != "" {
+		dst.detailMeta.ScheduledTaskID = src.ScheduledTaskID
+	}
+	if src.ScheduledTaskTitle != "" {
+		dst.detailMeta.ScheduledTaskTitle = src.ScheduledTaskTitle
+	}
+	if src.FreshContext {
+		dst.detailMeta.FreshContext = true
+	}
+	if src.HasDetail {
+		dst.detailMeta.HasDetail = true
+	}
+	if !src.DetailTruncated && dst.detailMeta.DetailTruncated {
+		dst.detailMeta.DetailTruncated = false
+		dst.detailMeta.DetailLoading = false
+		dst.detailMeta.DetailError = false
+	}
+}
+
+func appendBoundedOutput(cur, delta string) string {
+	if delta == "" {
+		return cur
+	}
+	if len(cur)+len(delta) <= agentMaxClientOutputBytes {
+		return cur + delta
+	}
+	combined := cur + delta
+	const marker = "\n…\n"
+	if agentMaxClientOutputBytes <= len(marker)+16 {
+		cut := agentMaxClientOutputBytes
+		for cut > 0 && !utf8.RuneStart(combined[cut]) {
+			cut--
+		}
+		return combined[:cut]
+	}
+	budget := agentMaxClientOutputBytes - len(marker)
+	headLen := budget / 2
+	tailLen := budget - headLen
+	for headLen > 0 && !utf8.RuneStart(combined[headLen]) {
+		headLen--
+	}
+	tailStart := len(combined) - tailLen
+	for tailStart < len(combined) && !utf8.RuneStart(combined[tailStart]) {
+		tailStart++
+	}
+	return combined[:headLen] + marker + combined[tailStart:]
+}
+
+func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
+	a.applyAgentHydrateResultWithOptions(res, false, false)
+}
+
+func (a *app) applyAgentHydrateResultWithMode(res agentsvc.HydrateResult, force bool) {
+	a.applyAgentHydrateResultWithOptions(res, force, false)
+}

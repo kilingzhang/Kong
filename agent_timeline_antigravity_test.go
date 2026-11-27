@@ -44,7 +44,7 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
@@ -187,7 +187,7 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	//    - Duration MUST NOT regress from 8s back to 5s!
 	sv.status = "idle"
 	sv.activeTurnID = ""
-	sv.turnDurationMs["t1"] = 5000 // Backend reported shorter duration than live 8s clock
+	sv.disclosures.turnDurationMs["t1"] = 5000 // Backend reported shorter duration than live 8s clock
 	sv.items = append(sv.items, &agentRenderItem{
 		ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer",
 		Completed: true, Status: "completed",
@@ -238,8 +238,8 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	if !okDot {
 		t.Fatalf("expected left-edge minimap dot for turn 1, access=%v", tt.AccessAll())
 	}
-	if dot1.Bounds.X < pv.chatViewportBounds.X || dot1.Bounds.X > pv.chatViewportBounds.X+36 {
-		t.Fatalf("expected minimap dot near chat pane left edge [%.1f..%.1f], got X=%.1f", pv.chatViewportBounds.X, pv.chatViewportBounds.X+36, dot1.Bounds.X)
+	if dot1.Bounds.X < pv.mdLayout.chatViewportBounds.X || dot1.Bounds.X > pv.mdLayout.chatViewportBounds.X+36 {
+		t.Fatalf("expected minimap dot near chat pane left edge [%.1f..%.1f], got X=%.1f", pv.mdLayout.chatViewportBounds.X, pv.mdLayout.chatViewportBounds.X+36, dot1.Bounds.X)
 	}
 	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
 		writeRender(t, dir, "timeline-parity-settled-light.png", tt)
@@ -254,7 +254,7 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 
 	tt.ClickAt(dot1.Bounds.X+dot1.Bounds.W/2, dot1.Bounds.Y+dot1.Bounds.H/2)
 	tt.Frame()
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatal("expected clicking turn 1 minimap dot to unpin bottom")
 	}
 	if tt.FramePending() {
@@ -459,7 +459,7 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	defer rec.close()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 
 	findBtnContaining := func(substr string) (ui.AccessInfo, bool) {
 		for _, info := range tt.AccessAll() {
@@ -572,8 +572,8 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	ans1.Status = "completed"
 	sv.status = "idle"
 	sv.activeTurnID = ""
-	sv.turnDurationMs["t1"] = 4400 // intentionally lower than live clock to prove no backwards jump
-	sv.turnCompletedAtMs["t1"] = tt.Now().UnixMilli()
+	sv.disclosures.turnDurationMs["t1"] = 4400 // intentionally lower than live clock to prove no backwards jump
+	sv.disclosures.turnCompletedAtMs["t1"] = tt.Now().UnixMilli()
 	sv.contentSeq++
 	rec.step(26)
 
@@ -669,8 +669,8 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	ans2.Status = "completed"
 	sv.status = "idle"
 	sv.activeTurnID = ""
-	sv.turnDurationMs["t2"] = 2400
-	sv.turnCompletedAtMs["t2"] = tt.Now().UnixMilli()
+	sv.disclosures.turnDurationMs["t2"] = 2400
+	sv.disclosures.turnCompletedAtMs["t2"] = tt.Now().UnixMilli()
 	sv.contentSeq++
 	rec.step(30) // stays open cleanly on settle!
 

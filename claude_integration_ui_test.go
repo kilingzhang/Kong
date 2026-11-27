@@ -27,8 +27,8 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentsvc.AccountStatus{SignedIn: true},
@@ -173,7 +173,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	if pv == nil {
 		t.Fatal("missing chat pane view")
 	}
-	pv.modelPickerOpen = false
+	pv.pickerUI.modelPickerOpen = false
 
 	// State A: Missing binary banner.
 	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
@@ -263,7 +263,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	if !tt.HasText(tx.ClaudeBannerMCPAuthFmt("linear")) || !tt.HasText(tx.ClaudeBannerMCPAuthFmt("notion")) || !tt.HasText(tx.ClaudeBannerMCPAuthSignIn()) || !tt.HasText(tx.ClaudeBannerMCPReconnectAction()) {
 		t.Fatalf("expected concurrent Claude external MCP sign-in + reconnect banners, texts=%v", tt.Texts())
 	}
-	a.agent.claudeSettings.mcpAuthPrompts[claudeMCPAuthPromptKey(sess.ID, "linear")].authURL = "https://linear.app/oauth/authorize"
+	a.agent.providerStat.claudeSettings.mcpAuthPrompts[claudeMCPAuthPromptKey(sess.ID, "linear")].authURL = "https://linear.app/oauth/authorize"
 	tt.Frame()
 	if !tt.HasText(tx.ClaudeBannerMCPAuthFinish()) {
 		t.Fatalf("expected Claude external MCP callback finish banner, texts=%v", tt.Texts())
@@ -321,8 +321,8 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 		a.motion = int(motionOff)
 		a.prefs.Interface.Language = lang
 		a.setTestAgentService(h.svc)
-		a.agent.binaryLoaded = true
-		a.agent.antigravityLoaded = true
+		a.agent.binCodex.binaryLoaded = true
+		a.agent.providerStat.antigravityLoaded = true
 		for i, cat := range settingsCategories {
 			if cat.id == "agents" {
 				a.settings.navigate(i)
@@ -613,18 +613,18 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 
 	pv := &agentPaneView{}
 	b.applyComposerSelectionFromProject(pv, "proj-claude")
-	if pv.contextWindowOverride != "1m" || pv.alwaysThinkingOverride == nil || *pv.alwaysThinkingOverride ||
+	if pv.pickerUI.contextWindowOverride != "1m" || pv.alwaysThinkingOverride == nil || *pv.alwaysThinkingOverride ||
 		pv.ultracodeOverride == nil || !*pv.ultracodeOverride || pv.providerInstanceOverride != "claude:work" {
 		t.Fatalf("applyComposerSelectionFromProject did not restore Claude extras: ctx=%q think=%v ultra=%v inst=%q",
-			pv.contextWindowOverride, pv.alwaysThinkingOverride, pv.ultracodeOverride, pv.providerInstanceOverride)
+			pv.pickerUI.contextWindowOverride, pv.alwaysThinkingOverride, pv.ultracodeOverride, pv.providerInstanceOverride)
 	}
 
 	// Verify agentSessionView saved* + persistedComposerDraft round-trip.
 	pv.draft = "hello claude"
 	sv := &agentSessionView{}
 	applyAgentPaneDraftToSession(sv, pv)
-	if sv.savedContextWindowOverride != "1m" || sv.savedAlwaysThinkingOverride == nil || *sv.savedAlwaysThinkingOverride ||
-		sv.savedUltracodeOverride == nil || !*sv.savedUltracodeOverride || sv.savedProviderInstanceOverride != "claude:work" {
+	if sv.savedPane.savedContextWindowOverride != "1m" || sv.savedPane.savedAlwaysThinkingOverride == nil || *sv.savedPane.savedAlwaysThinkingOverride ||
+		sv.savedPane.savedUltracodeOverride == nil || !*sv.savedPane.savedUltracodeOverride || sv.savedPane.savedProviderInstanceOverride != "claude:work" {
 		t.Fatalf("applyAgentPaneDraftToSession did not save Claude extras")
 	}
 
@@ -636,7 +636,7 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 
 	pv2 := &agentPaneView{}
 	applyPersistedDraftToPane(pd, pv2)
-	if pv2.contextWindowOverride != "1m" || pv2.alwaysThinkingOverride == nil || *pv2.alwaysThinkingOverride ||
+	if pv2.pickerUI.contextWindowOverride != "1m" || pv2.alwaysThinkingOverride == nil || *pv2.alwaysThinkingOverride ||
 		pv2.ultracodeOverride == nil || !*pv2.ultracodeOverride || pv2.providerInstanceOverride != "claude:work" {
 		t.Fatalf("applyPersistedDraftToPane did not restore Claude extras")
 	}
@@ -668,8 +668,10 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 
 	blk := &UIBlock{ID: "blk-claude-cd", Kind: blockKindAgentChat}
 	pv := &agentPaneView{
-		engineOverride: agentsvc.EngineClaude,
-		modelOverride:  "claude-opus-4-6",
+		pickerUI: paneModelPickerState{
+			engineOverride: agentsvc.EngineClaude,
+			modelOverride:  "claude-opus-4-6",
+		},
 	}
 	sv := &agentSessionView{}
 
@@ -685,7 +687,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 		t.Fatalf("expected pool cooldown text for exhausted claude-opus-4-6, got %v", tt.Texts())
 	}
 	// Switch to Sonnet -> seven_day_opus does NOT limit Sonnet, so banner disappears.
-	pv.modelOverride = "claude-sonnet-4-6"
+	pv.pickerUI.modelOverride = "claude-sonnet-4-6"
 	tt.Frame()
 	if strings.Contains(strings.Join(tt.Texts(), "\n"), "All Claude accounts are cooling down") {
 		t.Fatalf("expected no pool cooldown banner for non-limited claude-sonnet-4-6, got %v", tt.Texts())

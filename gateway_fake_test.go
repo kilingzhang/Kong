@@ -293,8 +293,8 @@ func (f *FakeGateway) RawClient() *kongd.Client {
 	defer f.mu.Unlock()
 	return f.termClient
 }
-func (f *FakeGateway) HostID() string                            { return f.hostID }
-func (f *FakeGateway) Endpoint() string                          { return f.endpoint }
+func (f *FakeGateway) HostID() string   { return f.hostID }
+func (f *FakeGateway) Endpoint() string { return f.endpoint }
 func (f *FakeGateway) Connected() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -319,7 +319,7 @@ func (a *app) setTestGateway(gw *FakeGateway) {
 	a.setActiveGateway(gw, gw.HostID(), "Fake Gateway", "local", 0)
 	a.server.connected = gw.Connected()
 	if boot, err := gw.Bootstrap(context.Background()); err == nil {
-		a.applyBootstrapV2(boot)
+		a.applyBootstrapSnapshot(boot)
 	}
 }
 

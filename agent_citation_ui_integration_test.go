@@ -63,10 +63,10 @@ func TestAgentCitationCardRevealsSource(t *testing.T) {
 	tt.Frame()
 	blockID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.panes[blockID]
-	if pv == nil || pv.citationHighlight.MessageID != "a0" {
+	if pv == nil || pv.citations.citationHighlight.MessageID != "a0" {
 		t.Fatalf("citation did not reveal its source: %#v", pv)
 	}
-	if parts := tt.SelectedTexts(pv.chatColID); len(parts) != 0 {
+	if parts := tt.SelectedTexts(pv.mdLayout.chatColID); len(parts) != 0 {
 		t.Fatalf("revealing a citation changed text selection: %#v", parts)
 	}
 	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
@@ -256,13 +256,13 @@ func TestAgentSentCitationCard(t *testing.T) {
 	pv := a.agent.panes[blockID]
 	tt.ClickAt(commentText.Bounds.X+3, commentText.Bounds.Y+commentText.Bounds.H/2)
 	tt.Frame()
-	if pv.citationHighlight.MessageID != "" {
+	if pv.citations.citationHighlight.MessageID != "" {
 		t.Fatal("clicking the comment followed the citation")
 	}
 	tt.ClickAt(card.Bounds.X+card.Bounds.W/2, card.Bounds.Y+card.Bounds.H/2)
 	tt.Frame()
-	if pv.citationHighlight.MessageID != citation.MessageID {
-		t.Fatalf("sent citation did not reveal the source: %q", pv.citationHighlight.MessageID)
+	if pv.citations.citationHighlight.MessageID != citation.MessageID {
+		t.Fatalf("sent citation did not reveal the source: %q", pv.citations.citationHighlight.MessageID)
 	}
 	tt.Advance(325 * time.Millisecond)
 	saveCitationSnapshot(t, tt, "sent-en")

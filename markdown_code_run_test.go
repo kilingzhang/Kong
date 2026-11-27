@@ -140,7 +140,7 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "idle"
 	sv.items = []*agentRenderItem{
 		{
@@ -210,7 +210,7 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 	for time.Now().Before(deadline) {
 		tt.Advance(35 * time.Millisecond)
 		tt.Frame()
-		if v != nil && v.term != nil && v.pendingInput == "" && strings.Contains(v.term.Text(), "STAGE_ONE_") {
+		if v != nil && v.term != nil && v.staging.pendingInput == "" && strings.Contains(v.term.Text(), "STAGE_ONE_") {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -309,7 +309,7 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "idle"
 	sv.items = []*agentRenderItem{
 		{
@@ -354,7 +354,7 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 	for time.Now().Before(time.Now().Add(4 * time.Second)) {
 		tt.Advance(35 * time.Millisecond)
 		tt.Frame()
-		if v.pendingInput == "" && strings.Contains(v.term.Text(), "AFTER_RESTART_") {
+		if v.staging.pendingInput == "" && strings.Contains(v.term.Text(), "AFTER_RESTART_") {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)

@@ -154,8 +154,8 @@ func (a *app) chatPaneDimensions(c *ui.Context, blk *UIBlock, pv *agentPaneView,
 		w = a.estimatedCanvasWidth(c)
 	}
 	var h float32
-	if pv != nil && pv.chatPaneBounds.H > 0 {
-		h = pv.chatPaneBounds.H
+	if pv != nil && pv.tdLayout.chatPaneBounds.H > 0 {
+		h = pv.tdLayout.chatPaneBounds.H
 	} else if blk != nil && blk.lastBounds.H > 0 {
 		// Subtract approximate pane header height when only full leaf bounds are available.
 		h = max(0, blk.lastBounds.H-36)
@@ -188,7 +188,7 @@ func (a *app) canShowThreadDetailsForBlock(blk *UIBlock) bool {
 func (a *app) resolveInlineThreadDetailsPlacement(
 	c *ui.Context, blk *UIBlock, pv *agentPaneView, paneW float32,
 ) (threadDetailsCardPlacement, bool) {
-	if !a.canShowThreadDetailsForBlock(blk) || a.compactWorkspace || a.phoneWorkspace {
+	if !a.canShowThreadDetailsForBlock(blk) || a.compactNavA.compactWorkspace || a.compactNavA.phoneWorkspace {
 		return threadDetailsCardPlacement{}, false
 	}
 	if c != nil && isPhoneWorkspace(c) {

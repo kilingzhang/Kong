@@ -22,8 +22,8 @@ func (a *app) chatBlockOwnerKey(blk *UIBlock, overrideSessionID, overrideDraftPr
 	if projID == "" {
 		if pv := a.agent.panes[blk.ID]; pv != nil && pv.targetProjectID != "" {
 			projID = pv.targetProjectID
-		} else if a.agent.selectedProjectID != "" {
-			projID = a.agent.selectedProjectID
+		} else if a.agent.sidebarSearch.selectedProjectID != "" {
+			projID = a.agent.sidebarSearch.selectedProjectID
 		} else if defProj, ok := a.agentDefaultProject(); ok {
 			projID = defProj.ID
 		}
@@ -327,7 +327,7 @@ func (a *app) removeStashedPane(stashKey string, stash *sessionPaneLayout, block
 	stash.FloatingLayers = kept
 	// Delete while the block is still findable in the stash so a terminal can
 	// report its backend ID, then drop it from the parked layout.
-	if rp := a.rightPanels[blockID]; rp != nil {
+	if rp := a.paneMaps.rightPanels[blockID]; rp != nil {
 		for _, s := range rp.surfaces {
 			if s.SubBlockID != "" {
 				delete(stash.Blocks, s.SubBlockID)
@@ -356,7 +356,7 @@ func (a *app) pruneParkedSideChatPanes(ownerKey string, stash *sessionPaneLayout
 		}
 	}
 	for _, rpID := range rpIDs {
-		rp := a.rightPanels[rpID]
+		rp := a.paneMaps.rightPanels[rpID]
 		if rp == nil || len(rp.surfaces) == 0 {
 			continue
 		}
@@ -373,7 +373,7 @@ func (a *app) pruneParkedSideChatPanes(ownerKey string, stash *sessionPaneLayout
 			}
 			if sub == nil {
 				prunedAny = true
-				delete(a.rpSubBlockParents, s.SubBlockID)
+				delete(a.paneMaps.rpSubBlockParents, s.SubBlockID)
 				a.deletePaneBlock(s.SubBlockID)
 				continue
 			}
@@ -385,7 +385,7 @@ func (a *app) pruneParkedSideChatPanes(ownerKey string, stash *sessionPaneLayout
 					}
 				}
 				prunedAny = true
-				delete(a.rpSubBlockParents, s.SubBlockID)
+				delete(a.paneMaps.rpSubBlockParents, s.SubBlockID)
 				a.deletePaneBlock(s.SubBlockID)
 				delete(stash.Blocks, s.SubBlockID)
 				if a.layout != nil {
@@ -396,7 +396,7 @@ func (a *app) pruneParkedSideChatPanes(ownerKey string, stash *sessionPaneLayout
 			sess, found := a.agentFindSession(sub.SessionID)
 			if !found || !sess.IsHiddenChild() || a.agentRootCompanionParentID(sess.ID) != parentID || sess.ArchivedAt != nil {
 				prunedAny = true
-				delete(a.rpSubBlockParents, s.SubBlockID)
+				delete(a.paneMaps.rpSubBlockParents, s.SubBlockID)
 				a.deletePaneBlock(s.SubBlockID)
 				delete(stash.Blocks, s.SubBlockID)
 				if a.layout != nil {
@@ -607,18 +607,18 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 			case blockKindFilePreview:
 				// A hidden preview gives up its native video player and web
 				// view; rendering the pane again opens them back up.
-				if fp := a.filePreviews[oid]; fp != nil {
+				if fp := a.paneMaps.filePreviews[oid]; fp != nil {
 					fp.closeVideoPlayer()
 					fp.closeDocView()
 				}
 			case blockKindRightPanel:
-				if rp := a.rightPanels[oid]; rp != nil {
+				if rp := a.paneMaps.rightPanels[oid]; rp != nil {
 					for _, s := range rp.surfaces {
 						if s.Kind == rpKindRemoteDesktop {
 							st := a.remoteDesktopState()
-							if st.open && st.embeddedRPBlockID == oid && st.embeddedSurfaceID == s.ID {
-								if st.leaseID != "" && len(st.modifiers) > 0 {
-									releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.modifiers, st.target.DisplayID)
+							if st.open && st.connMeta.embeddedRPBlockID == oid && st.connMeta.embeddedSurfaceID == s.ID {
+								if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
+									releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
 								}
 								a.pauseRemoteDesktop(true)
 								a.syncRemoteDesktopNativeInteraction()
@@ -642,7 +642,7 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 						case blockKindTerminal:
 							a.detachTerminalBlockView(sub.ID)
 						case blockKindFilePreview:
-							if fp := a.filePreviews[sub.ID]; fp != nil {
+							if fp := a.paneMaps.filePreviews[sub.ID]; fp != nil {
 								fp.closeVideoPlayer()
 								fp.closeDocView()
 							}
@@ -770,7 +770,7 @@ func (a *app) promoteDraftPanesToSession(chatBlk *UIBlock, newSessionID string) 
 			a.setAuxiliaryBlockOwner(blk, newSessionID, "")
 			if blk.Kind == blockKindTerminal {
 				v := a.term.views[blk.ID]
-				remote := v != nil && v.attachedRemote
+				remote := v != nil && v.chrome.attachedRemote
 				if v != nil && v.hasInfo {
 					v.info.AgentSessionID = newSessionID
 				}
@@ -789,10 +789,10 @@ func (a *app) promoteDraftPanesToSession(chatBlk *UIBlock, newSessionID string) 
 			a.deletePaneBlock(bid)
 		}
 	}
-	if len(a.hiddenRightPanels) > 0 {
+	if len(a.paneMaps.hiddenRightPanels) > 0 {
 		sessKey := sessionPaneOwnerKey(newSessionID, "", "")
-		if activeHidden := a.hiddenRightPanels[activeDraftKey]; activeHidden != nil && activeHidden.Block != nil {
-			delete(a.hiddenRightPanels, activeDraftKey)
+		if activeHidden := a.paneMaps.hiddenRightPanels[activeDraftKey]; activeHidden != nil && activeHidden.Block != nil {
+			delete(a.paneMaps.hiddenRightPanels, activeDraftKey)
 			a.setAuxiliaryBlockOwner(activeHidden.Block, newSessionID, "")
 			for _, sub := range activeHidden.SubBlocks {
 				if sub == nil {
@@ -801,29 +801,29 @@ func (a *app) promoteDraftPanesToSession(chatBlk *UIBlock, newSessionID string) 
 				a.setAuxiliaryBlockOwner(sub, newSessionID, "")
 				if sub.Kind == blockKindTerminal {
 					v := a.term.views[sub.ID]
-					remote := v != nil && v.attachedRemote
+					remote := v != nil && v.chrome.attachedRemote
 					if v != nil && v.hasInfo {
 						v.info.AgentSessionID = newSessionID
 					}
 					a.bindTerminalAgentSession(sub.TerminalID, newSessionID, remote)
 				}
 			}
-			if prev := a.hiddenRightPanels[sessKey]; prev != nil && prev != activeHidden {
+			if prev := a.paneMaps.hiddenRightPanels[sessKey]; prev != nil && prev != activeHidden {
 				a.destroyHiddenRightPanel(sessKey)
 			}
-			a.hiddenRightPanels[sessKey] = activeHidden
+			a.paneMaps.hiddenRightPanels[sessKey] = activeHidden
 		}
 		a.destroyHiddenRightPanelsForDraftBlock(chatBlk.ID)
 	}
-	if len(a.closedRightPanelTabs) > 0 {
+	if len(a.paneMaps.closedRightPanelTabs) > 0 {
 		sessKey := sessionPaneOwnerKey(newSessionID, "", "")
-		if activeClosed := a.closedRightPanelTabs[activeDraftKey]; len(activeClosed) > 0 {
-			delete(a.closedRightPanelTabs, activeDraftKey)
-			merged := append(a.closedRightPanelTabs[sessKey], activeClosed...)
+		if activeClosed := a.paneMaps.closedRightPanelTabs[activeDraftKey]; len(activeClosed) > 0 {
+			delete(a.paneMaps.closedRightPanelTabs, activeDraftKey)
+			merged := append(a.paneMaps.closedRightPanelTabs[sessKey], activeClosed...)
 			if len(merged) > maxClosedRightPanelTabs {
 				merged = merged[len(merged)-maxClosedRightPanelTabs:]
 			}
-			a.closedRightPanelTabs[sessKey] = merged
+			a.paneMaps.closedRightPanelTabs[sessKey] = merged
 		}
 		a.destroyClosedRightPanelTabsForDraftBlock(chatBlk.ID)
 	}

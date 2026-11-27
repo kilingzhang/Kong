@@ -64,8 +64,8 @@ func (a *app) selectedOpenInApp() openInAppOption {
 }
 
 func (a *app) launchOpenInApp(appID, dirPath string) error {
-	if a != nil && a.openInAppHook != nil {
-		return a.openInAppHook(appID, dirPath)
+	if a != nil && a.paneMaps.openInAppHook != nil {
+		return a.paneMaps.openInAppHook(appID, dirPath)
 	}
 	return openPathInExternalApp(appID, dirPath)
 }

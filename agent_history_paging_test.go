@@ -34,9 +34,9 @@ func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.truncated = true
-	sv.oldestLoadedTurnID = "turn-new"
+	sv.olderPull.oldestLoadedTurnID = "turn-new"
 	sv.items = []*agentRenderItem{{
 		ID: "u-new", TurnID: "turn-new", Kind: "user", Text: "newest prompt",
 	}}
@@ -47,12 +47,12 @@ func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
 		t.Fatal("expected the load-earlier control for a truncated timeline")
 	}
 
-	sv.olderBusy = true
+	sv.olderPull.olderBusy = true
 	tt.Frame()
 	if !tt.HasText("Loading earlier turns…") {
 		t.Fatal("expected the busy label while older turns load")
 	}
-	sv.olderBusy = false
+	sv.olderPull.olderBusy = false
 
 	a.applyAgentOlderTurns(sess.ID, agentsvc.OlderTurnsResult{
 		Turns: []agentsvc.HydrateTurn{{
@@ -75,14 +75,14 @@ func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
 	if len(sv.items) != 3 || sv.items[0].ID != "u-old" || sv.items[2].ID != "u-new" {
 		t.Fatalf("unexpected item order after prepend: %+v", agentItemIDsForTest(sv.items))
 	}
-	if sv.oldestLoadedTurnID != "turn-old" {
-		t.Fatalf("expected oldest loaded turn to advance, got %q", sv.oldestLoadedTurnID)
+	if sv.olderPull.oldestLoadedTurnID != "turn-old" {
+		t.Fatalf("expected oldest loaded turn to advance, got %q", sv.olderPull.oldestLoadedTurnID)
 	}
 	if sv.truncated {
 		t.Fatal("expected the control to disappear once the oldest page is loaded")
 	}
-	if sv.turnDurationMs["turn-old"] != 61000 {
-		t.Fatalf("expected older turn duration preserved, got %d", sv.turnDurationMs["turn-old"])
+	if sv.disclosures.turnDurationMs["turn-old"] != 61000 {
+		t.Fatalf("expected older turn duration preserved, got %d", sv.disclosures.turnDurationMs["turn-old"])
 	}
 	if tt.HasText("Load earlier turns") {
 		t.Fatal("load-earlier control should be gone when no older history remains")
@@ -120,16 +120,16 @@ func TestAgentOlderTurnsUnsupportedServerShowsHintAndRecovers(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.truncated = true
-	sv.oldestLoadedTurnID = "turn-new"
+	sv.olderPull.oldestLoadedTurnID = "turn-new"
 	sv.items = []*agentRenderItem{{
 		ID: "u-new", TurnID: "turn-new", Kind: "user", Text: "newest prompt",
 	}}
 	sv.rebuildItemIndexes()
 	// Simulate a server build that predates codex.session.older_turns.
 	a.server.gen = 3
-	sv.olderUnsupportedGen = 3
+	sv.olderPull.olderUnsupportedGen = 3
 	tt.Frame()
 
 	a.pendingToasts = nil
@@ -140,7 +140,7 @@ func TestAgentOlderTurnsUnsupportedServerShowsHintAndRecovers(t *testing.T) {
 	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	tt.Frame()
 	tt.Frame()
-	if sv.olderBusy {
+	if sv.olderPull.olderBusy {
 		t.Fatal("clicking the control against an old server must not start a request")
 	}
 	if !tt.HasText("The Kong server needs to update before earlier turns can load.") {
@@ -249,9 +249,9 @@ func TestAgentPullFallbackAutoRecoversProseToolStepsAndOmittedSteps(t *testing.T
 
 	// Seed an already-loaded full older turn to verify contiguous preservation across re-hydrate.
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.truncated = false
-	sv.oldestLoadedTurnID = "turn-prev"
+	sv.olderPull.oldestLoadedTurnID = "turn-prev"
 	sv.items = []*agentRenderItem{
 		{ID: "u-prev", TurnID: "turn-prev", Kind: "user", Text: "Check the repository status first.", Completed: true, Status: "completed"},
 		{ID: "a-prev", TurnID: "turn-prev", Kind: "assistant", Text: "Remove the root instruction file, then move signing configuration to environment variables.", Completed: true, Status: "completed"},
@@ -290,13 +290,13 @@ func TestAgentPullFallbackAutoRecoversProseToolStepsAndOmittedSteps(t *testing.T
 	for time.Now().Before(deadline) {
 		tt.Frame()
 		ans := sv.lookupRenderItem("turn-pull", "a-pull")
-		if ans != nil && !ans.DetailTruncated && strings.Contains(ans.Text, "all checks passed") {
+		if ans != nil && !ans.detailMeta.DetailTruncated && strings.Contains(ans.Text, "all checks passed") {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 	ans := sv.lookupRenderItem("turn-pull", "a-pull")
-	if ans == nil || ans.DetailTruncated || ans.Text != fullAnswer {
+	if ans == nil || ans.detailMeta.DetailTruncated || ans.Text != fullAnswer {
 		t.Fatalf("expected assistant answer auto-pulled to full text, got %+v", ans)
 	}
 	if !tt.HasText("Remove the root instruction file, then move signing configuration to environment variables.") {
@@ -348,21 +348,21 @@ func TestAgentPullFallbackAutoRecoversProseToolStepsAndOmittedSteps(t *testing.T
 	for time.Now().Before(deadline) {
 		tt.Frame()
 		cmd2 := sv.lookupRenderItem("turn-pull", "cmd-02")
-		if cmd2 != nil && !cmd2.DetailTruncated && strings.Contains(cmd2.Output, "Verified Output Line 1") {
+		if cmd2 != nil && !cmd2.detailMeta.DetailTruncated && strings.Contains(cmd2.Output, "Verified Output Line 1") {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 	cmd2 := sv.lookupRenderItem("turn-pull", "cmd-02")
-	if cmd2 == nil || cmd2.DetailTruncated || cmd2.Output != fullCmdOutput {
+	if cmd2 == nil || cmd2.detailMeta.DetailTruncated || cmd2.Output != fullCmdOutput {
 		t.Fatalf("expected cmd-02 output pulled on expand, got %+v", cmd2)
 	}
 
 	// 5. Manual retry button recovers when an item previously failed auto-pull (tested in English too).
 	a.prefs.Interface.Language = "en"
 	ans.Text = "Truncated fallback\n…"
-	ans.DetailTruncated = true
-	ans.DetailError = true
+	ans.detailMeta.DetailTruncated = true
+	ans.detailMeta.DetailError = true
 	sv.contentSeq++
 	tt.Frame()
 
@@ -374,13 +374,13 @@ func TestAgentPullFallbackAutoRecoversProseToolStepsAndOmittedSteps(t *testing.T
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
-		if !ans.DetailTruncated && ans.Text == fullAnswer {
+		if !ans.detailMeta.DetailTruncated && ans.Text == fullAnswer {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if ans.DetailTruncated || ans.Text != fullAnswer {
-		t.Fatalf("expected manual retry click to pull full answer, got truncated=%v text=%q", ans.DetailTruncated, ans.Text)
+	if ans.detailMeta.DetailTruncated || ans.Text != fullAnswer {
+		t.Fatalf("expected manual retry click to pull full answer, got truncated=%v text=%q", ans.detailMeta.DetailTruncated, ans.Text)
 	}
 	if renderDir := os.Getenv("KONG_RENDER_DIR"); renderDir != "" {
 		writeRender(t, renderDir, "pull-fallback-recovered.png", tt)
@@ -406,10 +406,10 @@ func TestAgentOlderTurnsPreservesTruncatedWhenActiveBoundaryNotPersistedYet(t *t
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.truncated = true
 	sv.activeTurnID = "turn-live"
-	sv.oldestLoadedTurnID = "turn-live"
+	sv.olderPull.oldestLoadedTurnID = "turn-live"
 	sv.items = []*agentRenderItem{{
 		ID: "cmd-live", TurnID: "turn-live", Kind: "command", Command: "echo running", Status: "running",
 	}}

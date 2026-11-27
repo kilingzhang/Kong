@@ -71,7 +71,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 	}
 	save("machine-filter-choices.png")
 	clickPopup(host.Label)
-	if !a.agent.projectFilterOpen || a.agent.machineFilterID != host.ID {
+	if !a.agent.sidebarSearch.projectFilterOpen || a.agent.sidebarSearch.machineFilterID != host.ID {
 		t.Fatal("selecting a machine should return to its projects in the open filter")
 	}
 	if _, ok := findInPopup(tt, ui.RoleButton, env.proj1.Name); !ok {
@@ -89,8 +89,8 @@ func TestSidebarMachineFilter(t *testing.T) {
 
 	clickPopup(env.proj1.Name)
 	remoteProjectID := qualifyServerEntityID(host.ID, env.proj1.ID)
-	if a.agent.machineFilterID != host.ID || !a.agent.projectFilterIDs[remoteProjectID] {
-		t.Fatalf("machine and project should both be selected: %q, %v", a.agent.machineFilterID, a.agent.projectFilterIDs)
+	if a.agent.sidebarSearch.machineFilterID != host.ID || !a.agent.sidebarSearch.projectFilterIDs[remoteProjectID] {
+		t.Fatalf("machine and project should both be selected: %q, %v", a.agent.sidebarSearch.machineFilterID, a.agent.sidebarSearch.projectFilterIDs)
 	}
 	working, pinned, recents, settled, _ := a.agentSidebarShelfBuckets()
 	if len(working) != 1 || len(pinned) != 1 || len(recents) != 0 || len(settled) != 1 {
@@ -126,7 +126,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 	}
 	save("machine-filter-scope-chip.png")
 	click(t, tt, combined)
-	if a.agent.machineFilterID != "" || len(a.agent.projectFilterIDs) != 0 || !tt.HasText("Remote Recent") {
+	if a.agent.sidebarSearch.machineFilterID != "" || len(a.agent.sidebarSearch.projectFilterIDs) != 0 || !tt.HasText("Remote Recent") {
 		t.Fatal("clearing the scope chip should restore all machines and projects")
 	}
 	if _, ok := tt.Find(host.Label); !ok {
@@ -147,7 +147,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 	clickPopup(env.proj1.Name)
 	click(t, tt, m.SidebarProjectFilterActive(env.proj1.Name)+" · "+host.Label)
 	clickPopup(m.SidebarAllProjects())
-	if len(a.agent.projectFilterIDs) != 0 || a.agent.machineFilterID != host.ID || !tt.HasText("Remote Recent") {
+	if len(a.agent.sidebarSearch.projectFilterIDs) != 0 || a.agent.sidebarSearch.machineFilterID != host.ID || !tt.HasText("Remote Recent") {
 		t.Fatal("All Projects should restore all projects within the chosen machine")
 	}
 	if _, visible := findSidebarButton(tt, env.s1.Title); visible {
@@ -161,7 +161,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 		t.Fatal("sidebar search leaked a local result into remote scope")
 	}
 	click(t, tt, m.SidebarClearFilters())
-	if a.agent.machineFilterID != "" || len(a.agentMatchingSessions(env.s1.Title)) != 1 {
+	if a.agent.sidebarSearch.machineFilterID != "" || len(a.agentMatchingSessions(env.s1.Title)) != 1 {
 		t.Fatal("clearing filters should restore cross-machine search results")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -171,22 +171,22 @@ func TestSidebarMachineFilter(t *testing.T) {
 	clickPopup(m.SidebarMachineScope(m.SidebarAllMachines()))
 	clickPopup(m.HostLocalLabel())
 	_, localVisible := findSidebarButton(tt, env.s1.Title)
-	if a.agent.machineFilterID != localServerID || tt.HasText("Remote Recent") || !localVisible {
+	if a.agent.sidebarSearch.machineFilterID != localServerID || tt.HasText("Remote Recent") || !localVisible {
 		t.Fatal("local filter should show only local sessions")
 	}
 	clickPopup(m.SidebarMachineScope(m.HostLocalLabel()))
 	clickPopup(m.NavBack())
-	if a.agent.machineFilterPicking || !a.agent.projectFilterOpen || a.agent.machineFilterID != localServerID {
+	if a.agent.sidebarSearch.machineFilterPicking || !a.agent.sidebarSearch.projectFilterOpen || a.agent.sidebarSearch.machineFilterID != localServerID {
 		t.Fatal("Back should return to the current project selection")
 	}
 	clickPopup(m.SidebarMachineScope(m.HostLocalLabel()))
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.projectFilterOpen {
+	if a.agent.sidebarSearch.projectFilterOpen {
 		t.Fatal("Escape should dismiss the machine picker")
 	}
 	a.applyHostsListOutput(kongd.HostsListOutput{})
-	if a.agent.machineFilterID != "" {
+	if a.agent.sidebarSearch.machineFilterID != "" {
 		t.Fatal("removing all remote machines should restore an unfiltered sidebar")
 	}
 }

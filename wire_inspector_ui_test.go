@@ -1,6 +1,10 @@
 package main
 
 import (
+	"strings"
+)
+
+import (
 	"fmt"
 	"testing"
 
@@ -32,7 +36,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	// 1. Verify closed state: maybeScheduleWireInspectorRefresh must be a strict no-op when pane is closed.
 	a.maybeScheduleWireInspectorRefresh(sess.ID, "item_completed")
 	sv := a.agent.ensureSessionView(sess.ID)
-	if sv.wireInspectorUI != nil && sv.wireInspectorUI.loadedOnce {
+	if sv.schedUI.wireInspectorUI != nil && sv.schedUI.wireInspectorUI.loadedOnce {
 		t.Fatalf("expected wire inspector NOT to load when split pane is closed")
 	}
 
@@ -104,7 +108,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 				Index: 146, TurnID: "turn-146", StartedAt: "2026-11-21T03:20:00Z", EndedAt: "2026-11-21T03:26:14Z",
 				Model: "gpt-6.2-sol", Models: []string{"gpt-6.2-astra", "gpt-6.2-sol"}, Effort: "medium",
 				PromptPreview: "Execute the approved plan and verify your changes.",
-				Calls: 32, ToolCalls: 31, DeveloperCount: 2,
+				Calls:         32, ToolCalls: 31, DeveloperCount: 2,
 				InputTokens: 840000, CachedTokens: 831600, OutputTokens: 5400,
 				NetDeltaTokens: 61200, PeakDeltaTokens: 61200, CacheHitRate: 0.99, HasCacheRate: true, CostUSD: 0.944, CostSource: "builtin",
 			},
@@ -112,7 +116,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 				Index: 147, TurnID: "turn-147", StartedAt: "2026-11-21T03:27:00Z", EndedAt: "2026-11-21T03:28:22Z",
 				Model: "gpt-6.2-astra", Models: []string{"gpt-6.2-sol", "gpt-6.2-astra"}, Effort: "high",
 				PromptPreview: "uu远程",
-				Calls: 4, ToolCalls: 3, DeveloperCount: 2,
+				Calls:         4, ToolCalls: 3, DeveloperCount: 2,
 				InputTokens: 310000, CachedTokens: 282100, OutputTokens: 1900,
 				NetDeltaTokens: 16400, PeakDeltaTokens: 16400, CacheHitRate: 0.91, HasCacheRate: true, CostUSD: 1.000, CostSource: "builtin",
 			},
@@ -120,7 +124,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 				Index: 148, TurnID: "turn-148", StartedAt: "2026-11-21T03:29:00Z", EndedAt: "2026-11-21T03:30:15Z",
 				Model: "gpt-6.2-sol", Models: []string{"gpt-6.2-astra", "gpt-6.2-sol"}, Effort: "medium",
 				PromptPreview: "Execute the approved plan and verify your changes.",
-				Calls: 14, ToolCalls: 14, DeveloperCount: 2, CompactionCount: 1, CompactionPreTok: 245100, CompactionPostTok: 110000,
+				Calls:         14, ToolCalls: 14, DeveloperCount: 2, CompactionCount: 1, CompactionPreTok: 245100, CompactionPostTok: 110000,
 				InputTokens: 520000, CachedTokens: 478400, OutputTokens: 4200,
 				NetDeltaTokens: -121500, CacheHitRate: 0.92, HasCacheRate: true, CostUSD: 0.436, CostSource: "builtin",
 				Entries: []agentsvc.CodexWireTraceEntry{
@@ -142,7 +146,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 				Index: 149, TurnID: "turn-149", StartedAt: "2026-11-21T03:31:00Z", EndedAt: "2026-11-21T03:33:04Z",
 				Model: "gpt-6.2-astra", Models: []string{"gpt-6.2-sol", "gpt-6.2-astra"}, Effort: "high",
 				PromptPreview: "继续",
-				Calls: 22, ToolCalls: 21, DeveloperCount: 3, RPCCount: 2,
+				Calls:         22, ToolCalls: 21, DeveloperCount: 3, RPCCount: 2,
 				InputTokens: 910000, CachedTokens: 864500, OutputTokens: 3900,
 				NetDeltaTokens: 18800, PeakDeltaTokens: 18800, CacheHitRate: 0.95, HasCacheRate: true, CostUSD: 2.18, CostSource: "builtin",
 			},
@@ -150,7 +154,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 				Index: 150, TurnID: "turn-150", StartedAt: "2026-11-21T03:34:00Z", EndedAt: "2026-11-21T03:35:33Z",
 				Model: "gpt-6.2-astra", Effort: "high",
 				PromptPreview: "你给我命令 我帮你去执行吧",
-				Calls: 6, ToolCalls: 5, DeveloperCount: 1, RPCCount: 1,
+				Calls:         6, ToolCalls: 5, DeveloperCount: 1, RPCCount: 1,
 				InputTokens: 420000, CachedTokens: 415800, OutputTokens: 1200,
 				NetDeltaTokens: 12400, PeakDeltaTokens: 12400, CacheHitRate: 0.99, HasCacheRate: true, CostUSD: 0.427, CostSource: "builtin",
 			},
@@ -158,7 +162,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 				Index: 151, TurnID: "turn-151", StartedAt: "2026-11-21T03:36:00Z", EndedAt: "2026-11-21T03:36:50Z",
 				Model: "auto/deepseek-v4.1-flash", Effort: "medium",
 				PromptPreview: `{"host_id":"hostid:d3a49483b041a1963293253f83f9bd99","pid":38284,"version":"0.2.14"}`,
-				Calls: 4, ToolCalls: 3, RPCCount: 1,
+				Calls:         4, ToolCalls: 3, RPCCount: 1,
 				InputTokens: 340000, CachedTokens: 336600, OutputTokens: 900,
 				NetDeltaTokens: 3960, CacheHitRate: 0.99, HasCacheRate: true, CostUSD: 0, CostSource: "unpriced",
 			},
@@ -166,7 +170,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 				Index: 152, TurnID: "turn-152", StartedAt: "2026-11-21T03:38:00Z", EndedAt: "2026-11-21T03:41:38Z",
 				Model: "gpt-6.2-astra", Effort: "high",
 				PromptPreview: "example-user .../utility-x-cli develop v1.25.7 sudo /usr/sbin/tcpdump",
-				Calls: 32, ToolCalls: 31, RPCCount: 2,
+				Calls:         32, ToolCalls: 31, RPCCount: 2,
 				InputTokens: 1240000, CachedTokens: 1240000, OutputTokens: 4800,
 				NetDeltaTokens: 14000, PeakDeltaTokens: 14000, CacheHitRate: 1.0, HasCacheRate: true, CostUSD: 2.28, CostSource: "builtin",
 			},
@@ -174,7 +178,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 				Index: 153, TurnID: "turn-153", StartedAt: "2026-11-21T03:43:35Z", EndedAt: "2026-11-21T03:45:01Z",
 				Model: "gpt-6.2-astra", Effort: "high",
 				PromptPreview: "按截图里的设备 ID 查这条记录，核对本机是否收到了配对密钥",
-				Calls: 17, ToolCalls: 17, ReasoningCount: 2, DeveloperCount: 1, RPCCount: 1,
+				Calls:         17, ToolCalls: 17, ReasoningCount: 2, DeveloperCount: 1, RPCCount: 1,
 				InputTokens: 880000, CachedTokens: 871200, OutputTokens: 1850,
 				NetDeltaTokens: 29600, PeakDeltaTokens: 29600, CacheHitRate: 0.99, HasCacheRate: true, CostUSD: 1.70, CostSource: "builtin",
 				Entries: []agentsvc.CodexWireTraceEntry{
@@ -418,7 +422,7 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 	}
 
 	pv := a.agent.ensurePaneView(blkID)
-	pv.contextPopoverOpen = true
+	pv.reqDeck.contextPopoverOpen = true
 
 	// --- LIGHT MODE (zh-Hans) ---
 	a.prefs.Interface.Scheme = 1
@@ -630,7 +634,7 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 				Index: 22, TurnID: "t22", EndedAt: "2026-11-21T04:12:00Z",
 				Model: "gpt-6.2-astra", Models: []string{"gpt-6.2-sol", "gpt-6.2-astra"}, ModelSwitched: true,
 				PromptPreview: "重构多线路路由状态机并补充单元测试",
-				Calls: 14, ToolCalls: 12, InputTokens: 820_000, CachedTokens: 480_000, OutputTokens: 4_200,
+				Calls:         14, ToolCalls: 12, InputTokens: 820_000, CachedTokens: 480_000, OutputTokens: 4_200,
 				NetDeltaTokens: 18_400, CacheHitRate: 0.585, HasCacheRate: true, CostUSD: 4.85, CostSource: "builtin",
 			},
 			{
@@ -700,7 +704,7 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 		TotalCacheSaved: 0,
 		TotalTurns:      48,
 		Diagnostics: agentsvc.CodexWireDiagnostics{
-			PricedTokenShare: 0,
+			PricedTokenShare:  0,
 			HasUnpricedModels: true,
 			AllUnpriced:       true,
 			AvgCallsPerTurn:   7.8,
@@ -728,4 +732,103 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 		t.Fatalf("expected single-model unpriced session NOT to render unrelated benchmark models")
 	}
 	saveSchedulingRenderSnapshot(t, tt, "wire-eval-03-light-unpriced-zh")
+}
+
+// toggleWireInspectorSplit opens or closes the Codex Wire Inspector companion split pane beside chatBlockID.
+func (a *app) toggleWireInspectorSplit(chatBlockID, sessionID string) {
+	if strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	if chatBlockID != "" {
+		for _, w := range wl.Windows {
+			var wIDs []string
+			for _, l := range w.Layers {
+				collectLeafBlockIDs(l.Layout, &wIDs)
+			}
+			for _, id := range wIDs {
+				if id == chatBlockID {
+					win = w
+					break
+				}
+			}
+		}
+	}
+	if win != nil {
+		if existing := a.findWireInspectorBlockInWindow(win, sessionID); existing != nil {
+			a.closeWireInspectorBlock(existing)
+			wl.closeBlock(existing.ID)
+			a.syncAgentAttachments()
+			a.recordWorkspaceNav()
+			a.invalidateAllWindows()
+			return
+		}
+	}
+	a.ensureWireInspectorSplitOpen(chatBlockID, sessionID)
+}
+
+// ensureWireInspectorSplitOpen opens a blockKindWireInspector beside chatBlockID and triggers an immediate load.
+func (a *app) ensureWireInspectorSplitOpen(chatBlockID, sessionID string) string {
+	if strings.TrimSpace(sessionID) == "" {
+		return ""
+	}
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	if chatBlockID != "" {
+		for _, w := range wl.Windows {
+			var wIDs []string
+			for _, l := range w.Layers {
+				collectLeafBlockIDs(l.Layout, &wIDs)
+			}
+			for _, id := range wIDs {
+				if id == chatBlockID {
+					win = w
+					break
+				}
+			}
+		}
+	}
+	if win == nil {
+		return ""
+	}
+	if existing := a.findWireInspectorBlockInWindow(win, sessionID); existing != nil {
+		win.FocusedBlockID = existing.ID
+		a.fetchCodexWireTrace(sessionID, false)
+		a.invalidateAllWindows()
+		return existing.ID
+	}
+	targetChatID := chatBlockID
+	if targetChatID == "" {
+		var ids []string
+		for _, layer := range win.Layers {
+			collectLeafBlockIDs(layer.Layout, &ids)
+		}
+		for _, id := range ids {
+			if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID == sessionID {
+				targetChatID = blk.ID
+				break
+			}
+		}
+	}
+	if targetChatID == "" {
+		return ""
+	}
+	newID := wl.splitBlockSideWithPercent(targetChatID, "right", blockKindWireInspector, wireInspectorSplitPct)
+	if newID == "" {
+		return ""
+	}
+	if newBlk := wl.Blocks[newID]; newBlk != nil {
+		newBlk.Companion = true
+		newBlk.SessionID = sessionID
+		newBlk.OwnerSessionID = sessionID
+		newBlk.OwnerChatBlockID = targetChatID
+		if chatBlk := wl.Blocks[targetChatID]; chatBlk != nil {
+			newBlk.ServerID = chatBlk.ServerID
+			newBlk.ProjectID = chatBlk.ProjectID
+		}
+	}
+	a.fetchCodexWireTrace(sessionID, true)
+	a.invalidateAllWindows()
+	return newID
 }

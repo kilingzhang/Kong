@@ -18,10 +18,10 @@ func TestSidebarExtensionActions(t *testing.T) {
 	a.motion = int(motionOff)
 	a.prefs.Interface.Motion = int(motionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
+	a.agent.providerStat.daemonLoaded = true
 	a.sidebarWidth = 288
 	desktop := true
-	a.platformDesktopOverride = &desktop
+	a.compactNavB.platformDesktopOverride = &desktop
 
 	tt := newTester(t, a)
 	tt.SetScale(2)
@@ -72,12 +72,12 @@ func TestSidebarExtensionActions(t *testing.T) {
 		bounds := getButton(entry.action.Label).Bounds
 		tt.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
 		key := extensionActionWindowKey{pluginID: entry.pluginID, actionID: entry.action.ID}
-		surface := a.extUI.actionWindows[key]
+		surface := a.subsystems.extUI.actionWindows[key]
 		if surface == nil || surface.SidebarAction == nil || *surface.SidebarAction != entry.action {
 			t.Fatalf("clicking %q did not open its manifest action", entry.action.Label)
 		}
 	}
-	if len(a.extUI.actionWindows) != 2 {
+	if len(a.subsystems.extUI.actionWindows) != 2 {
 		t.Fatal("actions with the same ID in different plugins must open separate windows")
 	}
 
@@ -86,7 +86,7 @@ func TestSidebarExtensionActions(t *testing.T) {
 	tt.Frame()
 	assertAbsent(ryugi.Label)
 	getButton(other.Label)
-	if a.extUI.actionWindows[extensionActionWindowKey{pluginID: "ryugi", actionID: ryugi.ID}] != nil {
+	if a.subsystems.extUI.actionWindows[extensionActionWindowKey{pluginID: "ryugi", actionID: ryugi.ID}] != nil {
 		t.Fatal("Ryugi window remained open after disabling the plugin")
 	}
 
@@ -98,8 +98,8 @@ func TestSidebarExtensionActions(t *testing.T) {
 	// at the minimum sidebar width while an app update is available.
 	desktop = true
 	a.sidebarWidth = 220
-	a.updater.phase = updatePhaseAvailable
-	a.updater.availableVersion = "0.2.3"
+	a.subsystems.updater.phase = updatePhaseAvailable
+	a.subsystems.updater.availableVersion = "0.2.3"
 	moreActions := []kongd.ExtensionSidebarAction{other}
 	for _, label := range []string{"Builds", "Requests", "Reports", "History"} {
 		moreActions = append(moreActions, kongd.ExtensionSidebarAction{ID: label, Label: label, RouteKind: "hub"})

@@ -105,8 +105,8 @@ func TestAgentAssistantMarkdownImagesWithSpaces(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -136,7 +136,7 @@ func TestAgentAssistantMarkdownImagesWithSpaces(t *testing.T) {
 	tt.SetSize(960, 720)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 
 	alt1 := "浅色合并态（默认折叠摘要）"
 	alt2 := "深色合并态"
@@ -214,8 +214,8 @@ func TestAgentAssistantMarkdownImagesWithSpaces(t *testing.T) {
 	}
 	tt.ClickAt(imgInfo.Bounds.X+imgInfo.Bounds.W*0.5, imgInfo.Bounds.Y+imgInfo.Bounds.H*0.5)
 	tt.Frame()
-	if !a.agent.imagePreview.open || a.agent.imagePreview.label != alt1 || a.agent.imagePreview.width != 120 || a.agent.imagePreview.height != 48 {
-		t.Fatalf("expected clicking Markdown image to open lightbox preview, got %+v", a.agent.imagePreview)
+	if !a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.label != alt1 || a.agent.mediaModals.imagePreview.width != 120 || a.agent.mediaModals.imagePreview.height != 48 {
+		t.Fatalf("expected clicking Markdown image to open lightbox preview, got %+v", a.agent.mediaModals.imagePreview)
 	}
 	a.closeImagePreview()
 	tt.Frame()
@@ -229,8 +229,8 @@ func TestMarkdownImageCacheInvalidatesOnSamePathContentHashChange(t *testing.T) 
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -262,7 +262,7 @@ func TestMarkdownImageCacheInvalidatesOnSamePathContentHashChange(t *testing.T) 
 	tt.SetSize(960, 720)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 
 	alt := "同名截图"
 	sv.items = []*agentRenderItem{
@@ -400,10 +400,10 @@ func TestAgentImageThumbCacheContentHashAndDirtyCheck(t *testing.T) {
 	// 5. File preview openTarget also checks content hash for same-path + same-size + same-mtime images.
 	fp := &filePreviewPane{}
 	fp.openTarget(a, filePreviewTarget{Path: imgPath}, dir)
-	if fp.kind != fileKindImage || !fp.hasImgHash || fp.imgHash != sha256.Sum256(svgRed) {
-		t.Fatalf("expected filePreviewPane image loaded with red hash, got kind=%v hasHash=%v", fp.kind, fp.hasImgHash)
+	if fp.kind != fileKindImage || !fp.mediaView.hasImgHash || fp.mediaView.imgHash != sha256.Sum256(svgRed) {
+		t.Fatalf("expected filePreviewPane image loaded with red hash, got kind=%v hasHash=%v", fp.kind, fp.mediaView.hasImgHash)
 	}
-	fpFirstSrc := fp.imgSrc
+	fpFirstSrc := fp.mediaView.imgSrc
 	if err := os.WriteFile(imgPath, svgBlue, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestAgentImageThumbCacheContentHashAndDirtyCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	fp.openTarget(a, filePreviewTarget{Path: imgPath}, dir)
-	if fp.imgHash != sha256.Sum256(svgBlue) || fp.imgSrc == fpFirstSrc {
+	if fp.mediaView.imgHash != sha256.Sum256(svgBlue) || fp.mediaView.imgSrc == fpFirstSrc {
 		t.Fatalf("expected filePreviewPane.openTarget to reload image when content hash changes despite identical size/mtime")
 	}
 }
@@ -497,7 +497,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	// Render host-a first so pv.mdOptsLight / mdOptsKeyLight are cached for (blockID, sharedProjectRoot, remoteFS=true).
 	a.bindActivePaneToSession(qSessA)
 	svA := a.agent.ensureSessionView(qSessA)
-	svA.hydrated = true
+	svA.hydration.hydrated = true
 	svA.items = []*agentRenderItem{
 		{ID: "u-a", TurnID: "t-a", Kind: "user", Completed: true, Status: "completed", Text: "hi"},
 		{ID: "a-a", TurnID: "t-a", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Host A reply"},
@@ -510,7 +510,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	// host-b's Markdown images fell back to placeholder pills.
 	a.bindActivePaneToSession(qSessB)
 	svB := a.agent.ensureSessionView(qSessB)
-	svB.hydrated = true
+	svB.hydration.hydrated = true
 	alt := "Desktop App Library"
 	svB.items = []*agentRenderItem{
 		{ID: "u-b", TurnID: "t-b", Kind: "user", Completed: true, Status: "completed", Text: "看快照"},
@@ -549,7 +549,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	// remote session's cached image freshness (prevents remote FSRead storms / flicker
 	// while other sessions are working in the background).
 	cacheKey := qualifyServerEntityID(hostBID, remoteImgPath)
-	entry := a.agent.imageThumbCache[cacheKey]
+	entry := a.agent.statCaches.imageThumbCache[cacheKey]
 	if entry == nil {
 		t.Fatalf("expected thumb cache entry %q", cacheKey)
 	}

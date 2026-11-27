@@ -48,17 +48,17 @@ func (a *app) ensureMobileLiveActivityBackend() liveactivity.Service {
 	if a == nil {
 		return nil
 	}
-	a.mobileLiveActivity.mu.Lock()
-	b := a.mobileLiveActivity.backend
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	b := a.subsystems.mobileLiveActivity.backend
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 	if b != nil {
 		return b
 	}
-	a.mobileLiveActivity.initOnce.Do(func() {
+	a.subsystems.mobileLiveActivity.initOnce.Do(func() {
 		svc, err := liveactivity.NewService()
-		a.mobileLiveActivity.mu.Lock()
-		defer a.mobileLiveActivity.mu.Unlock()
-		if a.mobileLiveActivity.backend != nil {
+		a.subsystems.mobileLiveActivity.mu.Lock()
+		defer a.subsystems.mobileLiveActivity.mu.Unlock()
+		if a.subsystems.mobileLiveActivity.backend != nil {
 			if svc != nil {
 				_ = svc.Close()
 			}
@@ -70,21 +70,21 @@ func (a *app) ensureMobileLiveActivityBackend() liveactivity.Service {
 			}
 			return
 		}
-		a.mobileLiveActivity.backend = svc
+		a.subsystems.mobileLiveActivity.backend = svc
 	})
-	a.mobileLiveActivity.mu.Lock()
-	defer a.mobileLiveActivity.mu.Unlock()
-	return a.mobileLiveActivity.backend
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	defer a.subsystems.mobileLiveActivity.mu.Unlock()
+	return a.subsystems.mobileLiveActivity.backend
 }
 
 func (a *app) mobileLiveActivityDeviceID() string {
-	a.mobileLiveActivity.mu.Lock()
-	if a.mobileLiveActivity.deviceID != "" {
-		id := a.mobileLiveActivity.deviceID
-		a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	if a.subsystems.mobileLiveActivity.deviceID != "" {
+		id := a.subsystems.mobileLiveActivity.deviceID
+		a.subsystems.mobileLiveActivity.mu.Unlock()
 		return id
 	}
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 
 	path := filepath.Join(a.agentStateDir(), "mobile-liveactivity-device-id")
 	var id string
@@ -101,13 +101,13 @@ func (a *app) mobileLiveActivityDeviceID() string {
 		}
 	}
 
-	a.mobileLiveActivity.mu.Lock()
-	if a.mobileLiveActivity.deviceID == "" {
-		a.mobileLiveActivity.deviceID = id
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	if a.subsystems.mobileLiveActivity.deviceID == "" {
+		a.subsystems.mobileLiveActivity.deviceID = id
 	} else {
-		id = a.mobileLiveActivity.deviceID
+		id = a.subsystems.mobileLiveActivity.deviceID
 	}
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 	return id
 }
 
@@ -115,7 +115,7 @@ func (a *app) mobileLiveActivityLocaleTag() string {
 	if a == nil {
 		return "en"
 	}
-	lang := strings.ToLower(strings.TrimSpace(a.prefs.Interface.Language))
+	lang := strings.ToLower(strings.TrimSpace(a.currentLocale()))
 	if strings.HasPrefix(lang, "zh") {
 		return "zh-Hans"
 	}
@@ -126,13 +126,13 @@ func (a *app) startMobileLiveActivityRuntime() {
 	if a == nil {
 		return
 	}
-	a.mobileLiveActivity.mu.Lock()
-	if a.mobileLiveActivity.started {
-		a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	if a.subsystems.mobileLiveActivity.started {
+		a.subsystems.mobileLiveActivity.mu.Unlock()
 		return
 	}
-	a.mobileLiveActivity.started = true
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.started = true
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 
 	svc := a.ensureMobileLiveActivityBackend()
 	if svc == nil {
@@ -141,15 +141,15 @@ func (a *app) startMobileLiveActivityRuntime() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var activeOff func()
-	if a.runtimeReady {
+	if a.winLifecycle.runtimeReady {
 		activeOff = mygo.App.OnDidBecomeActive(func() {
 			a.refreshMobileLiveActivityOnForeground()
 		})
 	}
-	a.mobileLiveActivity.mu.Lock()
-	a.mobileLiveActivity.watchCancel = cancel
-	a.mobileLiveActivity.activeOff = activeOff
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	a.subsystems.mobileLiveActivity.watchCancel = cancel
+	a.subsystems.mobileLiveActivity.activeOff = activeOff
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 
 	go func() {
 		for ev, err := range svc.WatchPushTokens(ctx) {
@@ -170,9 +170,9 @@ func (a *app) refreshMobileLiveActivityOnForeground() {
 	if a == nil || a.allowQuit {
 		return
 	}
-	a.mobileLiveActivity.mu.Lock()
-	a.mobileLiveActivity.hasLastSnap = false
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	a.subsystems.mobileLiveActivity.hasLastSnap = false
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 	a.syncMobileLiveActivity()
 	a.syncLiveActivityTokensToAllServers()
 }
@@ -192,14 +192,14 @@ func (a *app) handleMobileLiveActivityPushTokenEvent(ev liveactivity.PushTokenEv
 	}
 	ev.Environment = env
 
-	a.mobileLiveActivity.mu.Lock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
 	if kind == "start" {
-		a.mobileLiveActivity.lastStartToken = ev
+		a.subsystems.mobileLiveActivity.lastStartToken = ev
 	} else {
-		a.mobileLiveActivity.lastPushToken = ev
+		a.subsystems.mobileLiveActivity.lastPushToken = ev
 	}
-	cb := a.mobileLiveActivity.onPushToken
-	a.mobileLiveActivity.mu.Unlock()
+	cb := a.subsystems.mobileLiveActivity.onPushToken
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 
 	a.recordDiag("mobile", "live_activity_push_token", map[string]any{
 		"kind":        ev.Kind,
@@ -325,10 +325,10 @@ func (a *app) mobileLiveActivityIsMultiHost() bool {
 }
 
 func (a *app) buildLiveActivityRegisterInputForServer(serverID string, multiHost bool) (kongd.LiveActivityRegisterInput, string, bool) {
-	a.mobileLiveActivity.mu.Lock()
-	upd := a.mobileLiveActivity.lastPushToken
-	start := a.mobileLiveActivity.lastStartToken
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	upd := a.subsystems.mobileLiveActivity.lastPushToken
+	start := a.subsystems.mobileLiveActivity.lastStartToken
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 
 	pushTok := ""
 	actID := ""
@@ -417,19 +417,19 @@ func (a *app) resetLiveActivitySyncState() {
 	if a == nil {
 		return
 	}
-	a.mobileLiveActivity.mu.Lock()
-	a.mobileLiveActivity.syncedByServer = make(map[string]string)
-	a.mobileLiveActivity.unsupportedClients = make(map[string]*kongd.Client)
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	a.subsystems.mobileLiveActivity.syncedByServer = make(map[string]string)
+	a.subsystems.mobileLiveActivity.unsupportedClients = make(map[string]*kongd.Client)
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 }
 
 func (a *app) syncLiveActivityTokensToAllServers() {
 	if a == nil || a.allowQuit {
 		return
 	}
-	a.mobileLiveActivity.mu.Lock()
-	hasHook := a.mobileLiveActivity.testRegisterHook != nil
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	hasHook := a.subsystems.mobileLiveActivity.testRegisterHook != nil
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 
 	for _, sid := range a.liveActivityTargetServers(hasHook) {
 		a.syncLiveActivityTokensToServer(sid)
@@ -452,47 +452,47 @@ func (a *app) syncLiveActivityTokensToServer(serverID string) {
 		return
 	}
 
-	a.mobileLiveActivity.mu.Lock()
-	if a.mobileLiveActivity.syncedByServer == nil {
-		a.mobileLiveActivity.syncedByServer = make(map[string]string)
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	if a.subsystems.mobileLiveActivity.syncedByServer == nil {
+		a.subsystems.mobileLiveActivity.syncedByServer = make(map[string]string)
 	}
-	if a.mobileLiveActivity.syncedByServer[sid] == sig {
-		a.mobileLiveActivity.mu.Unlock()
+	if a.subsystems.mobileLiveActivity.syncedByServer[sid] == sig {
+		a.subsystems.mobileLiveActivity.mu.Unlock()
 		return
 	}
-	hook := a.mobileLiveActivity.testRegisterHook
-	a.mobileLiveActivity.syncedByServer[sid] = sig
-	a.mobileLiveActivity.mu.Unlock()
+	hook := a.subsystems.mobileLiveActivity.testRegisterHook
+	a.subsystems.mobileLiveActivity.syncedByServer[sid] = sig
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 
 	if hook != nil {
 		if err := hook(sid, in); err != nil {
-			a.mobileLiveActivity.mu.Lock()
-			if a.mobileLiveActivity.syncedByServer[sid] == sig {
-				delete(a.mobileLiveActivity.syncedByServer, sid)
+			a.subsystems.mobileLiveActivity.mu.Lock()
+			if a.subsystems.mobileLiveActivity.syncedByServer[sid] == sig {
+				delete(a.subsystems.mobileLiveActivity.syncedByServer, sid)
 			}
-			a.mobileLiveActivity.mu.Unlock()
+			a.subsystems.mobileLiveActivity.mu.Unlock()
 		}
 		return
 	}
 
 	if !a.hasControlBackendFor(sid) {
-		a.mobileLiveActivity.mu.Lock()
-		if a.mobileLiveActivity.syncedByServer[sid] == sig {
-			delete(a.mobileLiveActivity.syncedByServer, sid)
+		a.subsystems.mobileLiveActivity.mu.Lock()
+		if a.subsystems.mobileLiveActivity.syncedByServer[sid] == sig {
+			delete(a.subsystems.mobileLiveActivity.syncedByServer, sid)
 		}
-		a.mobileLiveActivity.mu.Unlock()
+		a.subsystems.mobileLiveActivity.mu.Unlock()
 		return
 	}
 	cl := a.activeKongdClient()
 	if cl == nil {
 		cl = a.serverClientFor(sid)
 	}
-	a.mobileLiveActivity.mu.Lock()
-	if cl != nil && a.mobileLiveActivity.unsupportedClients[sid] == cl {
-		a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	if cl != nil && a.subsystems.mobileLiveActivity.unsupportedClients[sid] == cl {
+		a.subsystems.mobileLiveActivity.mu.Unlock()
 		return
 	}
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -500,16 +500,16 @@ func (a *app) syncLiveActivityTokensToServer(serverID string) {
 		_, err := a.callServerNode(ctx, sid, "liveactivity.register", in, nil)
 		if err != nil {
 			isUnsupported := strings.Contains(err.Error(), kongd.ErrCodeMethodNotFound) || strings.Contains(err.Error(), "(404)")
-			a.mobileLiveActivity.mu.Lock()
+			a.subsystems.mobileLiveActivity.mu.Lock()
 			if isUnsupported && cl != nil {
-				if a.mobileLiveActivity.unsupportedClients == nil {
-					a.mobileLiveActivity.unsupportedClients = make(map[string]*kongd.Client)
+				if a.subsystems.mobileLiveActivity.unsupportedClients == nil {
+					a.subsystems.mobileLiveActivity.unsupportedClients = make(map[string]*kongd.Client)
 				}
-				a.mobileLiveActivity.unsupportedClients[sid] = cl
-			} else if a.mobileLiveActivity.syncedByServer[sid] == sig {
-				delete(a.mobileLiveActivity.syncedByServer, sid)
+				a.subsystems.mobileLiveActivity.unsupportedClients[sid] = cl
+			} else if a.subsystems.mobileLiveActivity.syncedByServer[sid] == sig {
+				delete(a.subsystems.mobileLiveActivity.syncedByServer, sid)
 			}
-			a.mobileLiveActivity.mu.Unlock()
+			a.subsystems.mobileLiveActivity.mu.Unlock()
 			if !isUnsupported {
 				a.recordDiag("mobile", "live_activity_register_error", map[string]any{
 					"server_id": sid,
@@ -528,10 +528,10 @@ func (a *app) unregisterLiveActivityOnAllServers(activityID string) {
 		DeviceID:   a.mobileLiveActivityDeviceID(),
 		ActivityID: strings.TrimSpace(activityID),
 	}
-	a.mobileLiveActivity.mu.Lock()
-	a.mobileLiveActivity.syncedByServer = make(map[string]string)
-	hook := a.mobileLiveActivity.testUnregisterHook
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	a.subsystems.mobileLiveActivity.syncedByServer = make(map[string]string)
+	hook := a.subsystems.mobileLiveActivity.testUnregisterHook
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 
 	targets := a.liveActivityTargetServers(hook != nil)
 
@@ -553,14 +553,14 @@ func (a *app) stopMobileLiveActivityRuntime() {
 	if a == nil {
 		return
 	}
-	a.mobileLiveActivity.mu.Lock()
-	cancel := a.mobileLiveActivity.watchCancel
-	a.mobileLiveActivity.watchCancel = nil
-	activeOff := a.mobileLiveActivity.activeOff
-	a.mobileLiveActivity.activeOff = nil
-	a.mobileLiveActivity.started = false
-	svc := a.mobileLiveActivity.backend
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	cancel := a.subsystems.mobileLiveActivity.watchCancel
+	a.subsystems.mobileLiveActivity.watchCancel = nil
+	activeOff := a.subsystems.mobileLiveActivity.activeOff
+	a.subsystems.mobileLiveActivity.activeOff = nil
+	a.subsystems.mobileLiveActivity.started = false
+	svc := a.subsystems.mobileLiveActivity.backend
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 
 	if activeOff != nil {
 		activeOff()
@@ -664,7 +664,7 @@ func (a *app) computeMobileLiveActivitySnapshot(now time.Time) liveactivity.Snap
 		}
 
 		isRunning := sess.Status == "running" || (sv != nil && sv.status == "running") || sess.HasActiveWork()
-		isFailed := !isRunning && (sess.Status == "error" || (sv != nil && sv.status == "error"))
+		isFailed := !isRunning && sess.SettledAt == nil && sess.HasUnread && (sess.Status == "error" || (sv != nil && sv.status == "error"))
 
 		if isRunning {
 			activeCount++
@@ -698,11 +698,11 @@ func (a *app) computeMobileLiveActivitySnapshot(now time.Time) liveactivity.Snap
 	}
 
 	if len(cands) == 0 {
-		a.mobileLiveActivity.mu.Lock()
-		hadPrev := a.mobileLiveActivity.hadActiveOrAttention
-		prevSnap := a.mobileLiveActivity.lastSnap
-		a.mobileLiveActivity.mu.Unlock()
-		if hadPrev && prevSnap.SessionID != "" {
+		a.subsystems.mobileLiveActivity.mu.Lock()
+		hadPrev := a.subsystems.mobileLiveActivity.hadActiveOrAttention
+		prevSnap := a.subsystems.mobileLiveActivity.lastSnap
+		a.subsystems.mobileLiveActivity.mu.Unlock()
+		if hadPrev && prevSnap.SessionID != "" && prevSnap.Phase != "failed" {
 			return liveactivity.Snapshot{
 				ActiveCount:    0,
 				AttentionCount: 0,
@@ -801,11 +801,11 @@ func (a *app) syncMobileLiveActivity() {
 	if a == nil || a.allowQuit {
 		return
 	}
-	a.mobileLiveActivity.mu.Lock()
-	svc := a.mobileLiveActivity.backend
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	svc := a.subsystems.mobileLiveActivity.backend
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 	if svc == nil {
-		if a.isDesktopPlatform() || !a.runtimeReady {
+		if a.isDesktopPlatform() || !a.winLifecycle.runtimeReady {
 			return
 		}
 		svc = a.ensureMobileLiveActivityBackend()
@@ -816,15 +816,15 @@ func (a *app) syncMobileLiveActivity() {
 
 	snap := a.computeMobileLiveActivitySnapshot(time.Now())
 
-	a.mobileLiveActivity.mu.Lock()
-	if a.mobileLiveActivity.hasLastSnap && liveActivitySnapshotVisibleEqual(a.mobileLiveActivity.lastSnap, snap) {
-		a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	if a.subsystems.mobileLiveActivity.hasLastSnap && liveActivitySnapshotVisibleEqual(a.subsystems.mobileLiveActivity.lastSnap, snap) {
+		a.subsystems.mobileLiveActivity.mu.Unlock()
 		return
 	}
-	a.mobileLiveActivity.lastSnap = snap
-	a.mobileLiveActivity.hasLastSnap = true
-	a.mobileLiveActivity.hadActiveOrAttention = snap.ActiveCount > 0 || snap.AttentionCount > 0
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.lastSnap = snap
+	a.subsystems.mobileLiveActivity.hasLastSnap = true
+	a.subsystems.mobileLiveActivity.hadActiveOrAttention = snap.ActiveCount > 0 || snap.AttentionCount > 0
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 
 	if snap.Phase == "idle" {
 		_ = svc.End()
@@ -883,17 +883,17 @@ func (a *app) handleSessionDeepLink(rawURL string) bool {
 		return false
 	}
 	if resolved, exists := a.resolveMobileLiveActivitySessionID(sessID); exists {
-		a.mobileLiveActivity.mu.Lock()
-		a.mobileLiveActivity.pendingSessionDeepLink = ""
-		a.mobileLiveActivity.mu.Unlock()
+		a.subsystems.mobileLiveActivity.mu.Lock()
+		a.subsystems.mobileLiveActivity.pendingSessionDeepLink = ""
+		a.subsystems.mobileLiveActivity.mu.Unlock()
 		a.enterPhoneThreadView()
 		a.bindActivePaneToSession(resolved)
 		a.invalidateAllWindows()
 		return true
 	}
-	a.mobileLiveActivity.mu.Lock()
-	a.mobileLiveActivity.pendingSessionDeepLink = sessID
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	a.subsystems.mobileLiveActivity.pendingSessionDeepLink = sessID
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 	return true
 }
 
@@ -901,9 +901,9 @@ func (a *app) flushPendingSessionDeepLink() {
 	if a == nil {
 		return
 	}
-	a.mobileLiveActivity.mu.Lock()
-	pending := a.mobileLiveActivity.pendingSessionDeepLink
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	pending := a.subsystems.mobileLiveActivity.pendingSessionDeepLink
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 	if pending == "" {
 		return
 	}
@@ -911,9 +911,9 @@ func (a *app) flushPendingSessionDeepLink() {
 	if !exists {
 		return
 	}
-	a.mobileLiveActivity.mu.Lock()
-	a.mobileLiveActivity.pendingSessionDeepLink = ""
-	a.mobileLiveActivity.mu.Unlock()
+	a.subsystems.mobileLiveActivity.mu.Lock()
+	a.subsystems.mobileLiveActivity.pendingSessionDeepLink = ""
+	a.subsystems.mobileLiveActivity.mu.Unlock()
 	a.enterPhoneThreadView()
 	a.bindActivePaneToSession(resolved)
 	a.invalidateAllWindows()

@@ -37,29 +37,29 @@ func TestUpdateIntervalPreferenceNormalization(t *testing.T) {
 
 func TestAutoUpdateDelayHonorsStartupAndInterval(t *testing.T) {
 	a := newApp()
-	a.updater.startupCheck = false
+	a.subsystems.updater.startupCheck = false
 	a.prefs.Updates.IntervalHours = 4
-	a.updater.lastCheck = time.Now().Add(-time.Hour)
+	a.subsystems.updater.lastCheck = time.Now().Add(-time.Hour)
 	if d := a.autoUpdateDelay(); d < 2*time.Hour+55*time.Minute || d > 3*time.Hour+2*time.Minute {
 		t.Fatalf("4h interval after 1h = %v, want about 3h", d)
 	}
 
 	// A launch checks promptly even when the previous check was a minute ago.
-	a.updater.startupCheck = true
+	a.subsystems.updater.startupCheck = true
 	if d := a.autoUpdateDelay(); d != updateInitialCheckDelay {
 		t.Fatalf("startup delay = %v, want %v", d, updateInitialCheckDelay)
 	}
 
 	// A configured 1h interval waits about 30 minutes after a check 30m ago.
-	a.updater.startupCheck = false
+	a.subsystems.updater.startupCheck = false
 	a.prefs.Updates.IntervalHours = 1
-	a.updater.lastCheck = time.Now().Add(-30 * time.Minute)
+	a.subsystems.updater.lastCheck = time.Now().Add(-30 * time.Minute)
 	if d := a.autoUpdateDelay(); d < 28*time.Minute || d > 31*time.Minute {
 		t.Fatalf("1h interval after 30m = %v, want about 30m", d)
 	}
 
 	// An overdue check runs on the next short timer tick.
-	a.updater.lastCheck = time.Now().Add(-2 * time.Hour)
+	a.subsystems.updater.lastCheck = time.Now().Add(-2 * time.Hour)
 	if d := a.autoUpdateDelay(); d != updateInitialCheckDelay {
 		t.Fatalf("overdue delay = %v, want %v", d, updateInitialCheckDelay)
 	}

@@ -37,7 +37,7 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 
 	blk := &UIBlock{ID: "blk-wt-1", ProjectID: proj.ID}
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.wsBranches = []kongd.FSGitBranchItem{
+	pv.wsGitA.wsBranches = []kongd.FSGitBranchItem{
 		{Name: "main", Current: true},
 		{Name: "develop"},
 		{Name: "origin/main", Remote: true},
@@ -49,7 +49,7 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Gap(12).Children(func() {
-			a.renderComposerWorktreeControls(c, theme, p, tones, surf, tx, blk, pv, proj, "main", 26, false, false, false, 900)
+			a.renderComposerWorktreeControls(c, composerWorktreeControlsArgs{t: theme, p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv, proj: proj, currentBranch: "main", metaCtrlH: 26, availableWidth: 900})
 		})
 	}, 900, 340)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -64,7 +64,7 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 
 	// 2. Open workspace mode menu and pick "New worktree"
 	clickButtonLabel(t, tt, tx.WtModeLocal())
-	if !pv.wtModeMenuOpen {
+	if !pv.wtPicker.wtModeMenuOpen {
 		t.Fatalf("expected wtModeMenuOpen after clicking mode chip")
 	}
 	if !tt.HasText(tx.WtModeNew()) {
@@ -74,8 +74,8 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 		t.Fatalf("expected previous worktree option %q in mode menu", tx.WtModePreviousFmt("feat/prev"))
 	}
 	clickButtonLabel(t, tt, tx.WtModeNew())
-	if pv.wtMode != agentsvc.WorkspaceStrategyWorktree {
-		t.Fatalf("expected wtMode=%q, got %q", agentsvc.WorkspaceStrategyWorktree, pv.wtMode)
+	if pv.wtPicker.wtMode != agentsvc.WorkspaceStrategyWorktree {
+		t.Fatalf("expected wtMode=%q, got %q", agentsvc.WorkspaceStrategyWorktree, pv.wtPicker.wtMode)
 	}
 
 	// 3. Base branch chip appears with "From main"; opening base picker shows "Start from remote"
@@ -83,14 +83,14 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 		t.Fatalf("expected base chip %q", tx.WtBaseFromFmt("main"))
 	}
 	clickButtonLabel(t, tt, tx.WtBaseFromFmt("main"))
-	if !pv.wtBaseMenuOpen {
+	if !pv.wtPicker.wtBaseMenuOpen {
 		t.Fatalf("expected wtBaseMenuOpen after clicking base chip")
 	}
 	clickButtonLabel(t, tt, tx.WtStartFromRemote())
-	if pv.wtStartFromRemote == nil || !*pv.wtStartFromRemote {
+	if pv.wtPicker.wtStartFromRemote == nil || !*pv.wtPicker.wtStartFromRemote {
 		t.Fatalf("expected wtStartFromRemote toggled to true")
 	}
-	pv.wtBaseMenuOpen = false
+	pv.wtPicker.wtBaseMenuOpen = false
 	tt.Frame()
 	if !tt.HasText(tx.WtBaseFromRemoteFmt("main")) {
 		t.Fatalf("expected remote base chip %q", tx.WtBaseFromRemoteFmt("main"))
@@ -105,15 +105,15 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 	}
 
 	// 5. Narrow width collapses New worktree + Base into single summary chip
-	pv.wtMode = agentsvc.WorkspaceStrategyWorktree
-	pv.wtBaseBranch = "develop"
+	pv.wtPicker.wtMode = agentsvc.WorkspaceStrategyWorktree
+	pv.wtPicker.wtBaseBranch = "develop"
 	ttNarrow := ui.NewTester(func(c *ui.Context) {
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(12).Children(func() {
-			a.renderComposerWorktreeControls(c, theme, p, tones, surf, tx, blk, pv, proj, "main", 26, false, false, false, 520)
+			a.renderComposerWorktreeControls(c, composerWorktreeControlsArgs{t: theme, p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv, proj: proj, currentBranch: "main", metaCtrlH: 26, availableWidth: 520})
 		})
 	}, 520, 120)
 	ttNarrow.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -134,7 +134,7 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 		continueCalled    string
 		openTermCalled    string
 	)
-	a.agent.worktreeActionHooks = &worktreeUIActionHooks{
+	a.agent.wtPrefsA.worktreeActionHooks = &worktreeUIActionHooks{
 		onCancel:       func(sid string) { cancelCalled = sid },
 		onWorkLocally:  func(sid string) { workLocallyCalled = sid },
 		onRetry:        func(sid string) { retryCalled = sid },
@@ -251,13 +251,13 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 			{ID: agentsvc.WorktreeSetupStageAgent, Status: agentsvc.WorktreeSetupStatusDone},
 		},
 	}
-	pv.wtSetupDetailsOpen = false
+	pv.wtPicker.wtSetupDetailsOpen = false
 	tt.Frame()
 	if !tt.HasText(tx.WtSetupActionDetails()) {
 		t.Fatalf("expected collapsed done bar with Details toggle")
 	}
 	clickButtonLabel(t, tt, tx.WtSetupActionDetails())
-	if !pv.wtSetupDetailsOpen || !tt.HasText(tx.WtSetupDetailBranch()) || !tt.HasText("/tmp/wt/demo/feat-setup-ui") {
+	if !pv.wtPicker.wtSetupDetailsOpen || !tt.HasText(tx.WtSetupDetailBranch()) || !tt.HasText("/tmp/wt/demo/feat-setup-ui") {
 		t.Fatalf("expected expanded metadata details (texts=%v)", tt.Texts())
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {

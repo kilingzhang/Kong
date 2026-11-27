@@ -37,7 +37,7 @@ func (a *app) renderAgentSideChatHeader(
 	}
 
 	inRightPanel := a.rightPanelOwningSubBlock(blk.ID) != ""
-	ui.Row(c.Key("sidechat-hdr-title-"+blk.ID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
+	ui.Row(c.Key("sidechat-hdr-title-" + blk.ID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
 		badge := ui.Box(c.Key("sidechat-badge-"+blk.ID)).Padding(2, 7).Radius(99).
 			Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).Shrink(0)
 		if !disableMotion {
@@ -65,7 +65,7 @@ func (a *app) renderAgentSideChatHeader(
 		}
 	})
 
-	ui.Row(c.Key("sidechat-hdr-actions-"+blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("sidechat-hdr-actions-" + blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
 		if hasParent && !narrow {
 			parentBtn := ui.ButtonBase(c.Key("sidechat-parent-"+blk.ID)).Size(btnSize, btnSize).Radius(8).Center().Shrink(0).
 				Label(parentTitle).Tooltip(tx.AgentSideChatParentHint() + " · " + parentTitle)
@@ -118,7 +118,7 @@ func (a *app) renderAgentSideChatHeader(
 
 		bringBackReason := ""
 		sideSV := a.agent.sessions[sess.ID]
-		sideBusy := sess.HasActiveWork() || (sideSV != nil && (sideSV.status == "running" || len(sideSV.queuedTurns) > 0))
+		sideBusy := sess.HasActiveWork() || (sideSV != nil && (sideSV.status == "running" || len(sideSV.schedUI.queuedTurns) > 0))
 		completedTurnID := ""
 		if sess.SideChat != nil {
 			completedTurnID = sess.SideChat.CompletedTurnID
@@ -131,7 +131,7 @@ func (a *app) renderAgentSideChatHeader(
 		} else if sideBusy || !hasFinishedReply {
 			bringBackReason = tx.AgentSideChatBringBackEmpty()
 		}
-		bringBack := ui.ButtonBase(c.Key("sidechat-bringback-" + blk.ID)).
+		bringBack := ui.ButtonBase(c.Key("sidechat-bringback-"+blk.ID)).
 			Size(btnSize, btnSize).Radius(8).Center().Shrink(0).
 			Label(tx.AgentSideChatBringBack()).
 			Tooltip(firstNonEmptyString(bringBackReason, tx.AgentSideChatBringBackHint())).
@@ -179,7 +179,7 @@ func (a *app) renderAgentSideChatHeader(
 			a.touchHapticWarning(c)
 			if sess.ID == "" {
 				if rpID := a.rightPanelOwningSubBlock(blk.ID); rpID != "" {
-					if rp := a.rightPanels[rpID]; rp != nil {
+					if rp := a.paneMaps.rightPanels[rpID]; rp != nil {
 						for _, s := range rp.surfaces {
 							if s.SubBlockID == blk.ID {
 								a.closeRightPanelSurface(rpID, rp, s.ID)
@@ -339,7 +339,7 @@ func (a *app) renderAgentSideChatWaitingBanner(c *ui.Context, p uiPalette, tx lo
 			openBtnH = 36
 		}
 		openBtn := ui.ButtonBase(c.Key("sidechat-waiting-open-"+blk.ID)).
-			Height(openBtnH).Padding(0, 12).Radius(openBtnH/2).Center().Shrink(0).
+			Height(openBtnH).Padding(0, 12).Radius(openBtnH / 2).Center().Shrink(0).
 			Label(actionLabel)
 		if openBtn.Pressed() {
 			openBtn.Background(p.Pressed)
@@ -361,7 +361,7 @@ func (a *app) renderAgentSideChatWaitingBanner(c *ui.Context, p uiPalette, tx lo
 // codexSideChatDeleteOverlay confirms permanent side-chat deletion before
 // clearing its history, matching T3's confirmThreadDelete guard.
 func (a *app) agentSideChatDeleteOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
-	state := &a.agent.sideChatDeleteConfirm
+	state := &a.agent.mediaModals.sideChatDeleteConfirm
 	if !state.open {
 		return
 	}

@@ -98,14 +98,14 @@ func (a *app) draftSideChatPreviewSession(blk *UIBlock, pv *agentPaneView) (agen
 	sel.ID = agentsvc.ProfileSlotInherit
 	sandbox := parent.RuntimeMode
 	if pv != nil {
-		if pv.modelOverride != "" {
-			sel.Model = pv.modelOverride
+		if pv.pickerUI.modelOverride != "" {
+			sel.Model = pv.pickerUI.modelOverride
 		}
-		if pv.effortOverride != "" {
-			sel.Effort = pv.effortOverride
+		if pv.pickerUI.effortOverride != "" {
+			sel.Effort = pv.pickerUI.effortOverride
 		}
-		if pv.sandboxOverride != "" {
-			sandbox = pv.sandboxOverride
+		if pv.pickerUI.sandboxOverride != "" {
+			sandbox = pv.pickerUI.sandboxOverride
 		}
 	}
 	if sandbox == "" {
@@ -132,7 +132,7 @@ func (a *app) findBlockIncludingHidden(blockID string) *UIBlock {
 			return blk
 		}
 	}
-	for _, hidden := range a.hiddenRightPanels {
+	for _, hidden := range a.paneMaps.hiddenRightPanels {
 		if hidden == nil {
 			continue
 		}
@@ -193,7 +193,7 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 			return
 		}
 		pv.draft = rawCommand
-		pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: rawCommand}
+		pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: rawCommand}
 		a.syncComposerDraftForPane(wl.Blocks[parentBlockID], pv)
 		a.flushComposerDraftsNow()
 	}
@@ -243,8 +243,8 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 		}
 		if fromComposer && stillOnParent() && pv.draft == rawCommand {
 			pv.draft = ""
-			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			pv.resetComposerTransientM2()
+			pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+			pv.resetComposerTransientState()
 			a.syncComposerDraftForPane(wl.Blocks[parentBlockID], pv)
 			a.flushComposerDraftsNow()
 		}
@@ -296,7 +296,7 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 			}
 			if fromComposer && pv.draft == rawCommand {
 				pv.draft = ""
-				pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+				pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 				if slices.Equal(pv.attachments, atts) {
 					pv.attachments = nil
 				}
@@ -309,7 +309,7 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 				if slices.Equal(pv.mentions, origMentions) {
 					pv.mentions = nil
 				}
-				pv.resetComposerTransientM2()
+				pv.resetComposerTransientState()
 				a.syncComposerDraftForPane(wl.Blocks[parentBlockID], pv)
 				a.flushComposerDraftsNow()
 			}
@@ -319,8 +319,8 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 		}
 		a.invalidateAllWindows()
 	}
-	apply := func(sess agentsvc.Session, snap agentsvc.IndexSnapshot) {
-		a.recordServerAgentIndex(sid, snap)
+	apply := func(sess agentsvc.Session, snap *agentsvc.IndexSnapshot) {
+		a.recordMutationAgentIndex(sid, snap)
 		if sess.ID != "" {
 			a.inheritTranslationSessionOverride(parentSessionID, sess.ID)
 		}
@@ -329,8 +329,13 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 			return
 		}
 		startTurn := func(sendPrompt string) {
-			a.agentStartTurnM2Internal(sess.ID, "", sendPrompt, model, effort, sandbox, serviceTier, atts, media, skills, mentions, nil, false, func(err error) {
-				startFinished(sess, err)
+			a.submitAgentTurn(agentTurnSubmitRequest{
+				SessionID: sess.ID, Prompt: sendPrompt,
+				Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: serviceTier,
+				Attachments: atts, Media: media, Skills: skills, Mentions: mentions,
+				OnStart: func(err error) {
+					startFinished(sess, err)
+				},
 			})
 		}
 		if sess.ID != "" && a.translationEnabledFor(sess.ID, sess.EffectiveEngine()) {
@@ -353,7 +358,7 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 					startTurn(res.SentPrompt)
 				})
 			}
-			if a.runtimeReady {
+			if a.winLifecycle.runtimeReady {
 				go run()
 			} else {
 				run()
@@ -368,8 +373,8 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 		ctx, cancel := context.WithTimeout(context.Background(), agentSideChatOpTimeout)
 		defer cancel()
 		var out struct {
-			Session agentsvc.Session       `json:"session"`
-			Index   agentsvc.IndexSnapshot `json:"index"`
+			Session agentsvc.Session        `json:"session"`
+			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.sidechat.create", opts, &out)
 		a.agentRunMain(func() {
@@ -403,7 +408,7 @@ func (a *app) agentRequestDeleteSideChat(sess agentsvc.Session) {
 			title = a.msg().AgentSideChatFleeting()
 		}
 	}
-	a.agent.sideChatDeleteConfirm = agentSideChatDeleteConfirm{
+	a.agent.mediaModals.sideChatDeleteConfirm = agentSideChatDeleteConfirm{
 		open:      true,
 		sessionID: sess.ID,
 		title:     title,
@@ -539,7 +544,7 @@ func (a *app) agentOpenSideChatPane(sideChatID, parentBlockID string) string {
 		if win.ZoomedBlockID != "" && win.ZoomedBlockID != rpBlk.ID {
 			win.ZoomedBlockID = ""
 		}
-		a.agent.ensurePaneView(subBlk.ID).composerHandle.Focus()
+		a.agent.ensurePaneView(subBlk.ID).compFocus.composerHandle.Focus()
 		a.recordWorkspaceNav()
 		a.syncAgentAttachments()
 		a.invalidateAllWindows()
@@ -636,7 +641,7 @@ func (a *app) activateSideChatTab(win *WorkspaceWindow, blk *UIBlock, sessionID 
 	}
 	win.ZoomedBlockID = ""
 	if sess, ok := a.agentFindSession(sessionID); !ok || !sess.IsProviderNativeSubagent() {
-		a.agent.ensurePaneView(blk.ID).composerHandle.Focus()
+		a.agent.ensurePaneView(blk.ID).compFocus.composerHandle.Focus()
 	}
 	a.invalidateAllWindows()
 	return blk.ID
@@ -702,7 +707,7 @@ func (a *app) agentDiscardUnusedSideChat(sessionID string) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	apply := func(snap agentsvc.IndexSnapshot, deleted bool) {
+	apply := func(snap *agentsvc.IndexSnapshot, deleted bool) {
 		if !deleted {
 			return
 		}
@@ -710,7 +715,7 @@ func (a *app) agentDiscardUnusedSideChat(sessionID string) {
 		a.closeTerminalsForSession(sessionID)
 		a.closeInlineRyugiSession(sessionID)
 		delete(a.agent.sessions, sessionID)
-		a.recordServerAgentIndex(sid, snap)
+		a.recordMutationAgentIndex(sid, snap)
 		a.pruneStaleBlockSessions()
 		a.invalidateAllWindows()
 	}
@@ -719,8 +724,8 @@ func (a *app) agentDiscardUnusedSideChat(sessionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
-			Index   agentsvc.IndexSnapshot `json:"index"`
-			Deleted bool                   `json:"deleted"`
+			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Deleted bool                    `json:"deleted"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.sidechat.close", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
@@ -738,8 +743,8 @@ func (a *app) agentPromoteSideChat(sessionID string) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	apply := func(sess agentsvc.Session, snap agentsvc.IndexSnapshot) {
-		a.recordServerAgentIndex(sid, snap)
+	apply := func(sess agentsvc.Session, snap *agentsvc.IndexSnapshot) {
+		a.recordMutationAgentIndex(sid, snap)
 		a.invalidateAllWindows()
 		_ = sess
 	}
@@ -748,8 +753,8 @@ func (a *app) agentPromoteSideChat(sessionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
-			Session agentsvc.Session       `json:"session"`
-			Index   agentsvc.IndexSnapshot `json:"index"`
+			Session agentsvc.Session        `json:"session"`
+			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.sidechat.promote", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
@@ -772,8 +777,8 @@ func (a *app) agentMergeBackSideChat(sessionID string) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	apply := func(sess agentsvc.Session, snap agentsvc.IndexSnapshot) {
-		a.recordServerAgentIndex(sid, snap)
+	apply := func(sess agentsvc.Session, snap *agentsvc.IndexSnapshot) {
+		a.recordMutationAgentIndex(sid, snap)
 		a.invalidateAllWindows()
 		_ = sess
 		a.queueToast("success", a.msg().AgentSideChatBringBackDone(), "")
@@ -783,8 +788,8 @@ func (a *app) agentMergeBackSideChat(sessionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var out struct {
-			Session agentsvc.Session       `json:"session"`
-			Index   agentsvc.IndexSnapshot `json:"index"`
+			Session agentsvc.Session        `json:"session"`
+			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.sidechat.merge_back", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
@@ -823,7 +828,7 @@ func (a *app) agentCreateSideChatAndStartTurn(blockID, prompt, model, effort, sa
 		return
 	}
 	pv := a.agent.ensurePaneView(blockID)
-	if pv.creatingSession {
+	if pv.creating.creatingSession {
 		return
 	}
 	tx := a.msg()
@@ -848,19 +853,21 @@ func (a *app) agentCreateSideChatAndStartTurn(blockID, prompt, model, effort, sa
 	optItem := a.newOptimisticAgentUserItem(prompt, strings.TrimSpace(prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
 	a.attachAndPersistPendingUserOverlay("", blockID, prompt, optItem)
 
-	pv.creatingSession = true
-	pv.creatingProjectID = parent.ProjectID
-	pv.creatingModel = model
-	pv.creatingEffort = effort
-	pv.creatingSandbox = sandboxMode
-	pv.creatingSessionView = &agentSessionView{
-		hydrated: true,
-		status:   "running",
-		items:    []*agentRenderItem{optItem},
+	pv.creating.creatingSession = true
+	pv.creating.creatingProjectID = parent.ProjectID
+	pv.creating.creatingModel = model
+	pv.creating.creatingEffort = effort
+	pv.creating.creatingSandbox = sandboxMode
+	pv.creating.creatingSessionView = &agentSessionView{
+		status: "running",
+		items:  []*agentRenderItem{optItem},
+		hydration: agentSessionHydrateState{
+			hydrated: true,
+		},
 	}
-	pv.creatingSessionView.indexRenderItem(optItem)
-	pv.pinnedBottom = true
-	pv.holdScrollFrames = 0
+	pv.creating.creatingSessionView.indexRenderItem(optItem)
+	pv.creating.pinnedBottom = true
+	pv.scrollAnchor.holdScrollFrames = 0
 	pv.scroll.Y = math.MaxFloat32
 	a.invalidateAllWindows()
 
@@ -872,21 +879,21 @@ func (a *app) agentCreateSideChatAndStartTurn(blockID, prompt, model, effort, sa
 	}
 	sid, _ := splitServerEntityID(parent.ID)
 	failCreate := func(err error) {
-		pv.creatingSession = false
-		pv.creatingSessionView = nil
+		pv.creating.creatingSession = false
+		pv.creating.creatingSessionView = nil
 		restoreAgentFailedDraft(pv, a.userOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
 		if err != nil {
 			a.queueErrorToast(err)
 		}
 		a.invalidateAllWindows()
 	}
-	bindAndStart := func(sess agentsvc.Session, snap agentsvc.IndexSnapshot) {
-		a.recordServerAgentIndex(sid, snap)
+	bindAndStart := func(sess agentsvc.Session, snap *agentsvc.IndexSnapshot) {
+		a.recordMutationAgentIndex(sid, snap)
 		if sess.ID != "" {
 			a.inheritTranslationSessionOverride(parent.ID, sess.ID)
 		}
-		pv.creatingSession = false
-		pv.creatingSessionView = nil
+		pv.creating.creatingSession = false
+		pv.creating.creatingSessionView = nil
 		liveBlk := a.findBlockIncludingHidden(blockID)
 		if liveBlk == nil {
 			a.agentDiscardUnusedSideChat(sess.ID)
@@ -894,12 +901,12 @@ func (a *app) agentCreateSideChatAndStartTurn(blockID, prompt, model, effort, sa
 			return
 		}
 		sv := a.agent.ensureSessionView(sess.ID)
-		sv.hydrated = true
-		sv.needsHydrate = false
+		sv.hydration.hydrated = true
+		sv.hydration.needsHydrate = false
 		if liveBlk.SessionID == "" {
 			liveBlk.SessionID = sess.ID
 			if rpID := a.rightPanelOwningSubBlock(blockID); rpID != "" {
-				if rp := a.rightPanels[rpID]; rp != nil {
+				if rp := a.paneMaps.rightPanels[rpID]; rp != nil {
 					for _, s := range rp.surfaces {
 						if s.SubBlockID == blockID && strings.TrimSpace(sess.Title) != "" {
 							s.Title = strings.TrimSpace(sess.Title)
@@ -911,14 +918,19 @@ func (a *app) agentCreateSideChatAndStartTurn(blockID, prompt, model, effort, sa
 			a.syncAgentAttachments()
 			a.recordWorkspaceNav()
 		}
-		a.agentStartTurnM2Internal(sess.ID, blockID, prompt, model, effort, sandboxMode, serviceTier, atts, media, skills, mentions, optItem, false, func(err error) {
-			if err != nil && !errors.Is(err, context.Canceled) {
-				if curBlk := a.findBlockIncludingHidden(blockID); curBlk != nil && curBlk.SessionID == sess.ID {
-					curBlk.SessionID = ""
+		a.submitAgentTurn(agentTurnSubmitRequest{
+			SessionID: sess.ID, BlockID: blockID, Prompt: prompt,
+			Model: model, Effort: effort, SandboxMode: sandboxMode, ServiceTier: serviceTier,
+			Attachments: atts, Media: media, Skills: skills, Mentions: mentions, PrebuiltOpt: optItem,
+			OnStart: func(err error) {
+				if err != nil && !errors.Is(err, context.Canceled) {
+					if curBlk := a.findBlockIncludingHidden(blockID); curBlk != nil && curBlk.SessionID == sess.ID {
+						curBlk.SessionID = ""
+					}
+					a.agentDiscardUnusedSideChat(sess.ID)
+					a.invalidateAllWindows()
 				}
-				a.agentDiscardUnusedSideChat(sess.ID)
-				a.invalidateAllWindows()
-			}
+			},
 		})
 	}
 	a.ensureServerReadyForAction(sid)
@@ -927,8 +939,8 @@ func (a *app) agentCreateSideChatAndStartTurn(blockID, prompt, model, effort, sa
 		ctx, cancel := context.WithTimeout(context.Background(), agentSideChatOpTimeout)
 		defer cancel()
 		var out struct {
-			Session agentsvc.Session       `json:"session"`
-			Index   agentsvc.IndexSnapshot `json:"index"`
+			Session agentsvc.Session        `json:"session"`
+			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.sidechat.create", opts, &out)
 		a.agentRunMain(func() {

@@ -56,7 +56,7 @@ func TestFilePreviewRemoteSkillCardHeadless(t *testing.T) {
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
-	fp := a.filePreviews[blk.ID]
+	fp := a.paneMaps.filePreviews[blk.ID]
 	if fp == nil {
 		t.Fatal("missing preview state")
 	}

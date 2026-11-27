@@ -92,7 +92,7 @@ func diagAgentViewFields(sv *agentSessionView) map[string]any {
 		"items":       len(sv.items),
 		"item_kinds":  diagAgentItemKinds(sv.items),
 		"turn_count":  len(diagAgentTurnIDs(sv.items)),
-		"hydrated":    sv.hydrated,
+		"hydrated":    sv.hydration.hydrated,
 		"truncated":   sv.truncated,
 		"interrupted": sv.interrupted,
 		"active_turn": sv.activeTurnID,

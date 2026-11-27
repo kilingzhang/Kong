@@ -7,18 +7,6 @@ import (
 	"kong/internal/agentsvc"
 )
 
-// agentEffectiveSandboxMode defaults new drafts to full access. Bound sessions
-// use their stored runtime mode (also defaulting to full access).
-func agentEffectiveSandboxMode(override, stored string, isDraft bool) string {
-	if override != "" {
-		return agentsvc.NormalizeRuntimeMode(override)
-	}
-	if isDraft {
-		return agentsvc.RuntimeModeFullAccess
-	}
-	return agentsvc.NormalizeRuntimeMode(stored)
-}
-
 // syncDraftComposerSelection restores the new project's engine, model, and
 // effort while remembering the outgoing project's selection.
 func (a *app) syncDraftComposerSelection(blk *UIBlock, pv *agentPaneView, projectID string) {
@@ -36,10 +24,10 @@ func paneComposerProjectSelection(pv *agentPaneView) composerProjectSelection {
 		return composerProjectSelection{}
 	}
 	sel := composerProjectSelection{
-		Engine:             pv.engineOverride,
-		Model:              pv.modelOverride,
-		Effort:             pv.effortOverride,
-		ContextWindow:      pv.contextWindowOverride,
+		Engine:             pv.pickerUI.engineOverride,
+		Model:              pv.pickerUI.modelOverride,
+		Effort:             pv.pickerUI.effortOverride,
+		ContextWindow:      pv.pickerUI.contextWindowOverride,
 		AlwaysThinking:     cloneBoolPtr(pv.alwaysThinkingOverride),
 		ProviderInstanceID: pv.providerInstanceOverride,
 	}
@@ -61,8 +49,8 @@ func (a *app) syncComposerSelectionForProject(blk *UIBlock, pv *agentPaneView, p
 		return
 	}
 	if allowSession && pv.composerSelProject == "" &&
-		(pv.engineOverride != "" || pv.modelOverride != "" || pv.effortOverride != "" ||
-			pv.contextWindowOverride != "" || pv.alwaysThinkingOverride != nil ||
+		(pv.pickerUI.engineOverride != "" || pv.pickerUI.modelOverride != "" || pv.pickerUI.effortOverride != "" ||
+			pv.pickerUI.contextWindowOverride != "" || pv.alwaysThinkingOverride != nil ||
 			pv.ultracodeOverride != nil || pv.providerInstanceOverride != "") {
 		// An empty session that already carries an explicit selection keeps it;
 		// the project memory only fills a fresh New Session surface.
@@ -150,10 +138,10 @@ func composerSelectionSubsetOf(pane, stored composerProjectSelection) bool {
 func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID string) {
 	sel, ok := a.composerSelectionForProject(projectID)
 	if !ok {
-		pv.engineOverride = ""
-		pv.modelOverride = ""
-		pv.effortOverride = ""
-		pv.contextWindowOverride = ""
+		pv.pickerUI.engineOverride = ""
+		pv.pickerUI.modelOverride = ""
+		pv.pickerUI.effortOverride = ""
+		pv.pickerUI.contextWindowOverride = ""
 		pv.alwaysThinkingOverride = nil
 		pv.ultracodeOverride = nil
 		pv.providerInstanceOverride = ""
@@ -168,7 +156,7 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 			engine = ""
 		}
 	}
-	pv.engineOverride = engine
+	pv.pickerUI.engineOverride = engine
 	var model, effort string
 	var ctxWindow, providerInstanceID string
 	var alwaysThinking *bool
@@ -225,9 +213,9 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 		model = a.agentValidComposerModelForServer(sid, sel.Model)
 		effort = a.agentValidComposerEffortForServer(sid, model, sel.Effort)
 	}
-	pv.modelOverride = model
-	pv.effortOverride = effort
-	pv.contextWindowOverride = ctxWindow
+	pv.pickerUI.modelOverride = model
+	pv.pickerUI.effortOverride = effort
+	pv.pickerUI.contextWindowOverride = ctxWindow
 	pv.alwaysThinkingOverride = alwaysThinking
 	pv.ultracodeOverride = ultracode
 	pv.providerInstanceOverride = providerInstanceID
@@ -255,10 +243,10 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 		return
 	}
 	projectID := ""
-	engine := pv.engineOverride
-	model := pv.modelOverride
-	effort := pv.effortOverride
-	ctxWindow := pv.contextWindowOverride
+	engine := pv.pickerUI.engineOverride
+	model := pv.pickerUI.modelOverride
+	effort := pv.pickerUI.effortOverride
+	ctxWindow := pv.pickerUI.contextWindowOverride
 	alwaysThinking := cloneBoolPtr(pv.alwaysThinkingOverride)
 	ultracode := pv.ultracodeOverride != nil && *pv.ultracodeOverride
 	providerInstanceID := pv.providerInstanceOverride
@@ -323,12 +311,6 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 	a.setComposerSelectionForProjectFull(projectID, fullSel)
 }
 
-// codexValidComposerModel keeps a remembered model only while the daemon still
-// offers it. Before the model list loads, the remembered value passes through.
-func (a *app) agentValidComposerModel(model string) string {
-	return a.agentValidComposerModelForServer(localServerID, model)
-}
-
 func (a *app) agentValidComposerModelForServer(serverID, model string) string {
 	model = strings.TrimSpace(model)
 	if model == "" {
@@ -343,12 +325,6 @@ func (a *app) agentValidComposerModelForServer(serverID, model string) string {
 		return model
 	}
 	return ""
-}
-
-// codexValidComposerEffort keeps a remembered effort only while the model
-// supports it, and before the model list loads.
-func (a *app) agentValidComposerEffort(model, effort string) string {
-	return a.agentValidComposerEffortForServer(localServerID, model, effort)
 }
 
 func (a *app) agentValidComposerEffortForServer(serverID, model, effort string) string {

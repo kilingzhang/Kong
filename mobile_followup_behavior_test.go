@@ -60,7 +60,7 @@ func TestFollowUpBehaviorPreferenceAndKeyboardShortcuts(t *testing.T) {
 func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "en"
-	a.phoneOnSessionList = false
+	a.compactNavA.phoneOnSessionList = false
 	a.motion = int(motionSnappy)
 	tx := a.msg()
 
@@ -74,7 +74,7 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	}
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.draft = "Adjust the test assertion"
-	pv.composerFocused = true
+	pv.compFocus.composerFocused = true
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})

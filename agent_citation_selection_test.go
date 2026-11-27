@@ -100,7 +100,7 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	if !strings.Contains(pv.draft, "[Assistant quote](kong-citation://v1/") {
 		t.Fatalf("composer draft has no citation link: %q", pv.draft)
 	}
-	if citationSelectionFor(pv) != nil || len(tt.SelectedTexts(pv.chatColID)) != 0 {
+	if citationSelectionFor(pv) != nil || len(tt.SelectedTexts(pv.mdLayout.chatColID)) != 0 {
 		t.Fatal("citation selection remained after inserting it")
 	}
 	if _, ok := tt.AccessByRole(ui.RolePopup, a.msg().AgentCitationComment()); !ok {
@@ -115,7 +115,7 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	if !hasAccessContaining(tt, wantLabel) {
 		t.Fatalf("composer citation chip %q did not render", wantLabel)
 	}
-	if len(pv.composerCitationRects) == 0 {
+	if len(pv.citations.composerCitationRects) == 0 {
 		t.Fatal("inline citation chip did not render")
 	}
 	// composerCitationRects are input-local; click the accessible link itself
@@ -126,8 +126,8 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	}
 	tt.ClickAt(link.Bounds.X+min(link.Bounds.W/2, 40), link.Bounds.Y+link.Bounds.H/2)
 	tt.Frame()
-	if pv.citationHighlight.MessageID != "a1" {
-		t.Fatalf("inline citation chip did not reveal its source: %#v", pv.citationHighlight)
+	if pv.citations.citationHighlight.MessageID != "a1" {
+		t.Fatalf("inline citation chip did not reveal its source: %#v", pv.citations.citationHighlight)
 	}
 	tt.Advance(325 * time.Millisecond)
 	saveCitationSnapshot(t, tt, "inline-"+snapshot)
@@ -217,7 +217,7 @@ func TestAgentCitationCommentEditing(t *testing.T) {
 	click(t, tt, a.msg().AgentCitationEditComment())
 	tt.Type(" revised")
 	tt.Key(0, ui.KeyEscape)
-	if pv.citationComment != nil || !strings.Contains(pv.draft, "comment=Looks+good") || strings.Contains(pv.draft, "revised") {
+	if pv.citations.citationComment != nil || !strings.Contains(pv.draft, "comment=Looks+good") || strings.Contains(pv.draft, "revised") {
 		t.Fatalf("Escape did not discard the edit: %q", pv.draft)
 	}
 	before := pv.draft
@@ -226,13 +226,13 @@ func TestAgentCitationCommentEditing(t *testing.T) {
 	tt.Release(bounds.X+bounds.W*0.68, bounds.Y+bounds.H/2)
 	click(t, tt, a.msg().AgentCiteSelection())
 	tt.Key(0, ui.KeyEscape)
-	if pv.citationComment != nil || pv.draft != before {
+	if pv.citations.citationComment != nil || pv.draft != before {
 		t.Fatalf("Escape did not remove the new cite: %q, wanted %q", pv.draft, before)
 	}
 	click(t, tt, a.msg().AgentCitationEditComment())
 	blocks := len(a.ensureLayout().Blocks)
 	tt.Key(ui.Cmd, ui.KeyEnter)
-	if len(a.ensureLayout().Blocks) != blocks || pv.citationComment != nil {
+	if len(a.ensureLayout().Blocks) != blocks || pv.citations.citationComment != nil {
 		t.Fatal("Cmd+Enter in the comment editor must send without splitting the pane")
 	}
 }
@@ -316,9 +316,19 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 			tt.Frame()
 			click(t, tt, tx.AgentCitationSave())
 			tt.Frame()
-			if pv.citationComment != nil || !strings.Contains(pv.draft, "Needs+clarification") {
+			if pv.citations.citationComment != nil || !strings.Contains(pv.draft, "Needs+clarification") {
 				t.Fatalf("mobile sheet did not save comment: %q", pv.draft)
 			}
 		})
 	}
+}
+
+// registerChatSelectionAction registers a plugin or feature action provider into
+// the floating chat text-selection tool card.
+func (a *app) registerChatSelectionAction(provider chatSelectionActionProvider) {
+	if a == nil || provider == nil {
+		return
+	}
+	a.ensureDefaultChatSelectionActions()
+	a.subsystems.extUI.selectionActions.providers = append(a.subsystems.extUI.selectionActions.providers, provider)
 }

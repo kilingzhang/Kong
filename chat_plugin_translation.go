@@ -44,12 +44,7 @@ type translationPluginRuntime struct {
 	draftsPrefsLoaded   bool
 	draftsSyncedBaseURL string
 	draftsSyncedModel   string
-	models              []string
-	modelsLoading       bool
-	modelsErr           string
-	testBusy            bool
-	testOK              bool
-	testMsg             string
+	testProbe           translationTestProbeState
 	autoResolvedBase    string
 	autoResolvedModel   string
 	agentsMenuOpen      bool
@@ -57,6 +52,15 @@ type translationPluginRuntime struct {
 	pendingUserOrig     map[string]string
 	highlightCache      map[string]translationHighlightCacheEntry
 	dispatchMain        func(func())
+}
+
+type translationTestProbeState struct {
+	models        []string
+	modelsLoading bool
+	modelsErr     string
+	testBusy      bool
+	testOK        bool
+	testMsg       string
 }
 
 type translationHighlightCacheEntry struct {
@@ -104,8 +108,8 @@ func (a *app) postTranslationUIUpdate(fn func()) {
 	if a == nil || fn == nil {
 		return
 	}
-	if a.translation.dispatchMain != nil {
-		a.translation.dispatchMain(fn)
+	if a.subsystems.translation.dispatchMain != nil {
+		a.subsystems.translation.dispatchMain(fn)
 		return
 	}
 	a.postHubUIUpdate(fn)
@@ -311,19 +315,19 @@ func (a *app) loadTranslationAPIKeyAsync() {
 	}
 	target := a.effectiveSettingsTarget()
 	if nc, ok := a.nodeConfigFor(target); ok {
-		a.translation.mu.Lock()
-		a.translation.hasAPIKey = nc.Translation.HasAPIKey
-		a.translation.apiKeyErr = ""
-		a.translation.mu.Unlock()
+		a.subsystems.translation.mu.Lock()
+		a.subsystems.translation.hasAPIKey = nc.Translation.HasAPIKey
+		a.subsystems.translation.apiKeyErr = ""
+		a.subsystems.translation.mu.Unlock()
 		return
 	}
 	a.fetchNodeConfigAsync(target, func(nc kongd.NodeConfig, err error) {
-		a.translation.mu.Lock()
+		a.subsystems.translation.mu.Lock()
 		if err == nil {
-			a.translation.hasAPIKey = nc.Translation.HasAPIKey
-			a.translation.apiKeyErr = ""
+			a.subsystems.translation.hasAPIKey = nc.Translation.HasAPIKey
+			a.subsystems.translation.apiKeyErr = ""
 		}
-		a.translation.mu.Unlock()
+		a.subsystems.translation.mu.Unlock()
 		a.invalidateSettingsViews()
 	})
 }
@@ -337,14 +341,14 @@ func (a *app) saveTranslationAPIKeyAsync(raw string) {
 	target := a.effectiveSettingsTarget()
 	val := strings.TrimSpace(raw)
 	nc, _ := a.nodeConfigFor(target)
-	a.translation.mu.Lock()
-	if base := strings.TrimSpace(a.translation.baseURLDraft); base != "" {
+	a.subsystems.translation.mu.Lock()
+	if base := strings.TrimSpace(a.subsystems.translation.baseURLDraft); base != "" {
 		nc.Translation.BaseURL = base
 	}
-	if mod := strings.TrimSpace(a.translation.modelDraft); mod != "" {
+	if mod := strings.TrimSpace(a.subsystems.translation.modelDraft); mod != "" {
 		nc.Translation.Model = mod
 	}
-	a.translation.mu.Unlock()
+	a.subsystems.translation.mu.Unlock()
 
 	var keyPtr *string
 	clearKey := false
@@ -355,15 +359,15 @@ func (a *app) saveTranslationAPIKeyAsync(raw string) {
 		nc.Translation.Enabled = true
 	}
 	a.pushNodeConfigToGatewayAsync(target, nc, keyPtr, clearKey, func(out kongd.NodeConfig, err error) {
-		a.translation.mu.Lock()
+		a.subsystems.translation.mu.Lock()
 		if err != nil {
-			a.translation.apiKeyErr = err.Error()
+			a.subsystems.translation.apiKeyErr = err.Error()
 		} else {
-			a.translation.apiKeyErr = ""
-			a.translation.hasAPIKey = out.Translation.HasAPIKey
-			a.translation.apiKeyDraft = ""
+			a.subsystems.translation.apiKeyErr = ""
+			a.subsystems.translation.hasAPIKey = out.Translation.HasAPIKey
+			a.subsystems.translation.apiKeyDraft = ""
 		}
-		a.translation.mu.Unlock()
+		a.subsystems.translation.mu.Unlock()
 		a.invalidateSettingsViews()
 	})
 }
@@ -375,16 +379,16 @@ func (a *app) refreshTranslationModelsAsync() {
 		return
 	}
 	target := a.effectiveSettingsTarget()
-	a.translation.mu.Lock()
-	if a.translation.modelsLoading {
-		a.translation.mu.Unlock()
+	a.subsystems.translation.mu.Lock()
+	if a.subsystems.translation.testProbe.modelsLoading {
+		a.subsystems.translation.mu.Unlock()
 		return
 	}
-	a.translation.modelsLoading = true
-	a.translation.modelsErr = ""
-	overrideBase := strings.TrimSpace(a.translation.baseURLDraft)
-	overrideKey := strings.TrimSpace(a.translation.apiKeyDraft)
-	a.translation.mu.Unlock()
+	a.subsystems.translation.testProbe.modelsLoading = true
+	a.subsystems.translation.testProbe.modelsErr = ""
+	overrideBase := strings.TrimSpace(a.subsystems.translation.baseURLDraft)
+	overrideKey := strings.TrimSpace(a.subsystems.translation.apiKeyDraft)
+	a.subsystems.translation.mu.Unlock()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
@@ -395,19 +399,19 @@ func (a *app) refreshTranslationModelsAsync() {
 			APIKey:  overrideKey,
 		}, &out)
 		a.postTranslationUIUpdate(func() {
-			a.translation.mu.Lock()
-			a.translation.modelsLoading = false
+			a.subsystems.translation.mu.Lock()
+			a.subsystems.translation.testProbe.modelsLoading = false
 			if err != nil {
-				a.translation.modelsErr = err.Error()
+				a.subsystems.translation.testProbe.modelsErr = err.Error()
 			} else {
-				a.translation.models = append([]string(nil), out.Models...)
-				a.translation.modelsErr = ""
+				a.subsystems.translation.testProbe.models = append([]string(nil), out.Models...)
+				a.subsystems.translation.testProbe.modelsErr = ""
 				if out.AutoResolvedModel != "" {
-					a.translation.autoResolvedBase = overrideBase
-					a.translation.autoResolvedModel = out.AutoResolvedModel
+					a.subsystems.translation.autoResolvedBase = overrideBase
+					a.subsystems.translation.autoResolvedModel = out.AutoResolvedModel
 				}
 			}
-			a.translation.mu.Unlock()
+			a.subsystems.translation.mu.Unlock()
 			a.invalidateAllWindows()
 		})
 	}()
@@ -420,18 +424,18 @@ func (a *app) testTranslationConnectionAsync() {
 		return
 	}
 	target := a.effectiveSettingsTarget()
-	a.translation.mu.Lock()
-	if a.translation.testBusy {
-		a.translation.mu.Unlock()
+	a.subsystems.translation.mu.Lock()
+	if a.subsystems.translation.testProbe.testBusy {
+		a.subsystems.translation.mu.Unlock()
 		return
 	}
-	a.translation.testBusy = true
-	a.translation.testOK = false
-	a.translation.testMsg = ""
-	overrideBase := strings.TrimSpace(a.translation.baseURLDraft)
-	overrideModel := strings.TrimSpace(a.translation.modelDraft)
-	overrideKey := strings.TrimSpace(a.translation.apiKeyDraft)
-	a.translation.mu.Unlock()
+	a.subsystems.translation.testProbe.testBusy = true
+	a.subsystems.translation.testProbe.testOK = false
+	a.subsystems.translation.testProbe.testMsg = ""
+	overrideBase := strings.TrimSpace(a.subsystems.translation.baseURLDraft)
+	overrideModel := strings.TrimSpace(a.subsystems.translation.modelDraft)
+	overrideKey := strings.TrimSpace(a.subsystems.translation.apiKeyDraft)
+	a.subsystems.translation.mu.Unlock()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -443,24 +447,24 @@ func (a *app) testTranslationConnectionAsync() {
 			APIKey:  overrideKey,
 		}, &out)
 		a.postTranslationUIUpdate(func() {
-			a.translation.mu.Lock()
-			a.translation.testBusy = false
+			a.subsystems.translation.mu.Lock()
+			a.subsystems.translation.testProbe.testBusy = false
 			if err != nil {
-				a.translation.testOK = false
-				a.translation.testMsg = err.Error()
+				a.subsystems.translation.testProbe.testOK = false
+				a.subsystems.translation.testProbe.testMsg = err.Error()
 			} else {
-				a.translation.testOK = out.OK
+				a.subsystems.translation.testProbe.testOK = out.OK
 				if out.OK {
-					a.translation.testMsg = out.Model
+					a.subsystems.translation.testProbe.testMsg = out.Model
 					if out.Model != "" {
-						a.translation.autoResolvedBase = overrideBase
-						a.translation.autoResolvedModel = out.Model
+						a.subsystems.translation.autoResolvedBase = overrideBase
+						a.subsystems.translation.autoResolvedModel = out.Model
 					}
 				} else {
-					a.translation.testMsg = out.Error
+					a.subsystems.translation.testProbe.testMsg = out.Error
 				}
 			}
-			a.translation.mu.Unlock()
+			a.subsystems.translation.mu.Unlock()
 			a.invalidateAllWindows()
 		})
 	}()
@@ -484,52 +488,52 @@ func (a *app) recordPendingUserTranslation(sessionID, blockID, sentPrompt string
 	if orig == "" || sent == "" {
 		return
 	}
-	a.translation.mu.Lock()
-	if a.translation.pendingUserOrig == nil {
-		a.translation.pendingUserOrig = make(map[string]string, 8)
+	a.subsystems.translation.mu.Lock()
+	if a.subsystems.translation.pendingUserOrig == nil {
+		a.subsystems.translation.pendingUserOrig = make(map[string]string, 8)
 	}
 	if sessionID != "" {
-		a.translation.pendingUserOrig[sessionID+"\x00"+sent] = orig
+		a.subsystems.translation.pendingUserOrig[sessionID+"\x00"+sent] = orig
 	}
 	if blockID != "" {
-		a.translation.pendingUserOrig["blk:"+blockID+"\x00"+sent] = orig
+		a.subsystems.translation.pendingUserOrig["blk:"+blockID+"\x00"+sent] = orig
 	}
-	a.translation.pendingUserOrig[sent] = orig
-	a.translation.mu.Unlock()
+	a.subsystems.translation.pendingUserOrig[sent] = orig
+	a.subsystems.translation.mu.Unlock()
 }
-func (a *app) consumePendingExtraContext(string, string) string                                       { return "" }
-func (a *app) consumePendingUserOverlay(string, string, string) *agentsvc.TurnItemOverlay             { return nil }
-func (a *app) userOverlayContentHash(*agentsvc.TurnItemOverlay, string) string                        { return "" }
+func (a *app) consumePendingExtraContext(string, string) string                           { return "" }
+func (a *app) consumePendingUserOverlay(string, string, string) *agentsvc.TurnItemOverlay { return nil }
+func (a *app) userOverlayContentHash(*agentsvc.TurnItemOverlay, string) string            { return "" }
 func (a *app) attachAndPersistPendingUserOverlay(string, string, string, *agentRenderItem) *agentsvc.TurnItemOverlay {
 	return nil
 }
-func (a *app) recordQueuedUserOverlay(string, string, *agentsvc.TurnItemOverlay)      {}
-func (a *app) lookupQueuedUserOverlay(string, string) *agentsvc.TurnItemOverlay       { return nil }
+func (a *app) recordQueuedUserOverlay(string, string, *agentsvc.TurnItemOverlay) {}
+func (a *app) lookupQueuedUserOverlay(string, string) *agentsvc.TurnItemOverlay  { return nil }
 func (a *app) userOriginalPromptForSent(sessionID, blockID, sentPrompt string) string {
 	if a == nil || sentPrompt == "" {
 		return sentPrompt
 	}
 	sent := strings.TrimSpace(sentPrompt)
-	a.translation.mu.Lock()
-	if a.translation.pendingUserOrig != nil && sent != "" {
+	a.subsystems.translation.mu.Lock()
+	if a.subsystems.translation.pendingUserOrig != nil && sent != "" {
 		if sessionID != "" {
-			if orig, ok := a.translation.pendingUserOrig[sessionID+"\x00"+sent]; ok && orig != "" {
-				a.translation.mu.Unlock()
+			if orig, ok := a.subsystems.translation.pendingUserOrig[sessionID+"\x00"+sent]; ok && orig != "" {
+				a.subsystems.translation.mu.Unlock()
 				return orig
 			}
 		}
 		if blockID != "" {
-			if orig, ok := a.translation.pendingUserOrig["blk:"+blockID+"\x00"+sent]; ok && orig != "" {
-				a.translation.mu.Unlock()
+			if orig, ok := a.subsystems.translation.pendingUserOrig["blk:"+blockID+"\x00"+sent]; ok && orig != "" {
+				a.subsystems.translation.mu.Unlock()
 				return orig
 			}
 		}
-		if orig, ok := a.translation.pendingUserOrig[sent]; ok && orig != "" {
-			a.translation.mu.Unlock()
+		if orig, ok := a.subsystems.translation.pendingUserOrig[sent]; ok && orig != "" {
+			a.subsystems.translation.mu.Unlock()
 			return orig
 		}
 	}
-	a.translation.mu.Unlock()
+	a.subsystems.translation.mu.Unlock()
 	if sessionID != "" {
 		if sv := a.agent.sessions[sessionID]; sv != nil {
 			for i := len(sv.items) - 1; i >= 0; i-- {
@@ -544,7 +548,7 @@ func (a *app) userOriginalPromptForSent(sessionID, blockID, sentPrompt string) s
 	}
 	return sentPrompt
 }
-func (a *app) bindRealUserItemOverlay(string, *agentRenderItem)                       {}
+func (a *app) bindRealUserItemOverlay(string, *agentRenderItem)                                {}
 func (a *app) persistTranslationOverlayAsync(string, string, string, agentsvc.TurnItemOverlay) {}
 func (a *app) observeCompletedTurnItemForTranslation(string, string, *agentSessionView, *agentRenderItem) {
 }
@@ -616,6 +620,37 @@ func (a *app) requestItemTranslation(sessionID, _ string, sv *agentSessionView, 
 	}()
 }
 
+// stopItemTranslation removes a transient reply translation locally and asks the
+// owning node to cancel the in-flight server-side job so it never publishes a
+// late result.
+func (a *app) stopItemTranslation(sessionID string, item *agentRenderItem) {
+	if a == nil || item == nil {
+		return
+	}
+	if item.ExtensionOverlays != nil {
+		delete(item.ExtensionOverlays, translationPluginID)
+		if len(item.ExtensionOverlays) == 0 {
+			item.ExtensionOverlays = nil
+		}
+	}
+	if sv := a.agent.sessions[sessionID]; sv != nil {
+		sv.contentSeq++
+		a.scheduleClientCacheSaveSession(sessionID)
+	}
+	a.invalidateAllWindows()
+	ownerSID, rawSessionID := splitServerEntityID(sessionID)
+	itemID := item.ID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out kongd.TranslationCancelOutput
+		_, _ = a.callNode(ctx, ownerSID, "plugin.translation.cancel_item", kongd.TranslationCancelInput{
+			SessionID: rawSessionID,
+			ItemID:    itemID,
+		}, &out)
+	}()
+}
+
 func (a *app) applyAgentExtensionOverlayEvent(sv *agentSessionView, ev agentsvc.SessionEvent) {
 	if sv == nil || ev.Overlay == nil {
 		return
@@ -666,11 +701,35 @@ func (a *app) applyAgentExtensionOverlayEvent(sv *agentSessionView, ev agentsvc.
 	if target == nil {
 		return
 	}
+	if target.ExtensionOverlays != nil {
+		if cur := target.ExtensionOverlays[pid]; cur != nil &&
+			cur.UpdatedAtMs > 0 && ev.Overlay.UpdatedAtMs > 0 &&
+			cur.UpdatedAtMs > ev.Overlay.UpdatedAtMs {
+			// Ignore out-of-order replays: a late "translating" frame must never
+			// overwrite a newer ready/error overlay, and an older cancel must not
+			// discard a translation that finished first.
+			return
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(ev.Overlay.Status), "canceled") {
+		// The user stopped this translation: drop the transient overlay so the
+		// loading row disappears and the hover Translate action returns.
+		if target.ExtensionOverlays != nil {
+			delete(target.ExtensionOverlays, pid)
+			if len(target.ExtensionOverlays) == 0 {
+				target.ExtensionOverlays = nil
+			}
+		}
+		sv.contentSeq++
+		a.scheduleClientCacheSaveSession(ev.SessionID)
+		return
+	}
 	if target.ExtensionOverlays == nil {
 		target.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
 	}
 	target.ExtensionOverlays[pid] = ev.Overlay.Clone()
 	sv.contentSeq++
+	a.scheduleClientCacheSaveSession(ev.SessionID)
 }
 
 func (a *app) isTranslationBeforeSendCandidate(blk *UIBlock, pv *agentPaneView, _ string) bool {
@@ -771,39 +830,27 @@ func (a *app) selectionTranslationTargetNode(blk *UIBlock, pv *agentPaneView, se
 	return ""
 }
 
-// startSelectionTranslation delegates on-demand selection translation to the
-// session's owning server (or ingress server) via plugin.translation.translate,
-// which runs local-first with automatic mesh borrowing.
-func (a *app) startSelectionTranslation(pv *agentPaneView, rawText string, anchor ui.Rect) {
-	a.startSelectionTranslationForNode(a.selectionTranslationTargetNode(nil, pv, ""), pv, rawText, anchor)
-}
-
 func (a *app) startSelectionTranslationForNode(targetNodeID string, pv *agentPaneView, rawText string, anchor ui.Rect) {
 	if a == nil || pv == nil || !a.prefs.Translation.Enabled || strings.TrimSpace(rawText) == "" {
 		return
 	}
-	if pv.transSelectionPopup != nil {
-		pv.transSelectionPopup.cancelStream()
+	if pv.transUI.transSelectionPopup != nil {
+		pv.transUI.transSelectionPopup.cancelStream()
 	}
-	pv.transReqSeq++
-	reqID := pv.transReqSeq
+	pv.transUI.transReqSeq++
+	reqID := pv.transUI.transReqSeq
 	a.runSelectionTranslation(
 		targetNodeID,
 		rawText,
 		anchor,
 		reqID,
 		func(pop *agentTranslationSelectionPopup) {
-			pv.transSelectionPopup = pop
+			pv.transUI.transSelectionPopup = pop
 		},
 		func() *agentTranslationSelectionPopup {
-			return pv.transSelectionPopup
+			return pv.transUI.transSelectionPopup
 		},
 	)
-}
-
-func (a *app) startPanelSelectionTranslation(blockID string, rawText string, anchor ui.Rect) {
-	blk := a.ensureLayout().Blocks[blockID]
-	a.startPanelSelectionTranslationForNode(a.selectionTranslationTargetNode(blk, nil, ""), blockID, rawText, anchor)
 }
 
 func (a *app) startPanelSelectionTranslationForNode(targetNodeID string, blockID string, rawText string, anchor ui.Rect) {

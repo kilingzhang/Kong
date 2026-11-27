@@ -45,8 +45,8 @@ type swarmBoardUIState struct {
 
 func (a *app) ensureSwarmBoardUIState(sessionID string) *swarmBoardUIState {
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.swarmBoardUI == nil {
-		sv.swarmBoardUI = &swarmBoardUIState{
+	if sv.schedUI.swarmBoardUI == nil {
+		sv.schedUI.swarmBoardUI = &swarmBoardUIState{
 			pinnedBottom: true,
 			inited:       true,
 			sliderVal:    0.5,
@@ -54,7 +54,7 @@ func (a *app) ensureSwarmBoardUIState(sessionID string) *swarmBoardUIState {
 			seqHandles:   make(map[int64]ui.Handle),
 		}
 	}
-	return sv.swarmBoardUI
+	return sv.schedUI.swarmBoardUI
 }
 
 // findSwarmBoardBlockInWindow returns an existing blockKindSwarmBoard owned by sessionID in win.
@@ -77,68 +77,10 @@ func (a *app) findSwarmBoardBlockInWindow(win *WorkspaceWindow, sessionID string
 
 // ensureSwarmBoardSplitOpen opens a blockKindSwarmBoard beside chatBlockID at a 61.8% : 38.2% split.
 func (a *app) ensureSwarmBoardSplitOpen(chatBlockID, sessionID string) string {
-	if strings.TrimSpace(sessionID) == "" {
-		return ""
-	}
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	if chatBlockID != "" {
-		for _, w := range wl.Windows {
-			var wIDs []string
-			for _, l := range w.Layers {
-				collectLeafBlockIDs(l.Layout, &wIDs)
-			}
-			for _, id := range wIDs {
-				if id == chatBlockID {
-					win = w
-					break
-				}
-			}
-		}
-	}
-	if win == nil {
-		return ""
-	}
-	if existing := a.findSwarmBoardBlockInWindow(win, sessionID); existing != nil {
+	return a.ensureCompanionSplitOpen(chatBlockID, sessionID, blockKindSwarmBoard, swarmBoardGoldenSplitPct, a.findSwarmBoardBlockInWindow, false, func() {
 		st := a.ensureSwarmBoardUIState(sessionID)
 		st.dismissedSwarmID = ""
-		a.invalidateAllWindows()
-		return existing.ID
-	}
-	targetChatID := chatBlockID
-	if targetChatID == "" {
-		var ids []string
-		for _, layer := range win.Layers {
-			collectLeafBlockIDs(layer.Layout, &ids)
-		}
-		for _, id := range ids {
-			if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID == sessionID {
-				targetChatID = blk.ID
-				break
-			}
-		}
-	}
-	if targetChatID == "" {
-		return ""
-	}
-	newID := wl.splitBlockSideWithPercent(targetChatID, "right", blockKindSwarmBoard, swarmBoardGoldenSplitPct)
-	if newID == "" {
-		return ""
-	}
-	if newBlk := wl.Blocks[newID]; newBlk != nil {
-		newBlk.Companion = true
-		newBlk.SessionID = sessionID
-		newBlk.OwnerSessionID = sessionID
-		newBlk.OwnerChatBlockID = targetChatID
-		if chatBlk := wl.Blocks[targetChatID]; chatBlk != nil {
-			newBlk.ServerID = chatBlk.ServerID
-			newBlk.ProjectID = chatBlk.ProjectID
-		}
-	}
-	st := a.ensureSwarmBoardUIState(sessionID)
-	st.dismissedSwarmID = ""
-	a.invalidateAllWindows()
-	return newID
+	})
 }
 
 // maybeAutoOpenSwarmBoardSplit opens the 61.8% : 38.2% Swarm Board automatically
@@ -178,9 +120,9 @@ func (a *app) closeSwarmBoardBlock(blk *UIBlock) {
 		sessID = blk.SessionID
 	}
 	if sessID != "" {
-		if sv := a.agent.sessions[sessID]; sv != nil && sv.swarmBoard != nil {
+		if sv := a.agent.sessions[sessID]; sv != nil && sv.schedUI.swarmBoard != nil {
 			st := a.ensureSwarmBoardUIState(sessID)
-			st.dismissedSwarmID = sv.swarmBoard.SwarmID
+			st.dismissedSwarmID = sv.schedUI.swarmBoard.SwarmID
 		}
 	}
 }
@@ -247,11 +189,11 @@ func (a *app) triggerSwarmSetMode(sessionID, mode string) {
 		mode = "adaptive"
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.swarmBoard != nil {
-		if sv.swarmBoard.Plan == nil {
-			sv.swarmBoard.Plan = &agentsvc.SwarmPlan{}
+	if sv.schedUI.swarmBoard != nil {
+		if sv.schedUI.swarmBoard.Plan == nil {
+			sv.schedUI.swarmBoard.Plan = &agentsvc.SwarmPlan{}
 		}
-		sv.swarmBoard.Plan.Mode = mode
+		sv.schedUI.swarmBoard.Plan.Mode = mode
 		sv.contentSeq++
 		a.invalidateAllWindows()
 	}
@@ -262,8 +204,8 @@ func (a *app) triggerSwarmSetMode(sessionID, mode string) {
 
 func (a *app) triggerSwarmStop(sessionID string) {
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.swarmBoard != nil {
-		sv.swarmBoard = nil
+	if sv.schedUI.swarmBoard != nil {
+		sv.schedUI.swarmBoard = nil
 		sv.contentSeq++
 	}
 	wl := a.ensureLayout()
@@ -288,16 +230,16 @@ func (a *app) triggerSwarmPost(sessionID, text string) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.swarmBoard == nil {
+	if sv.schedUI.swarmBoard == nil {
 		return
 	}
-	nextSeq := sv.swarmBoard.LastSeq + 1
+	nextSeq := sv.schedUI.swarmBoard.LastSeq + 1
 	a.applyAgentSwarmBoardDelta(sessionID, agentsvc.SwarmBoardDelta{
-		SwarmID: sv.swarmBoard.SwarmID,
+		SwarmID: sv.schedUI.swarmBoard.SwarmID,
 		LastSeq: nextSeq,
 		Messages: []agentsvc.SwarmBoardMessage{{
 			Seq:         nextSeq,
-			SwarmID:     sv.swarmBoard.SwarmID,
+			SwarmID:     sv.schedUI.swarmBoard.SwarmID,
 			Sender:      "user",
 			Kind:        "message",
 			Text:        text,
@@ -309,10 +251,10 @@ func (a *app) triggerSwarmPost(sessionID, text string) {
 
 func (a *app) triggerSwarmMemberKill(sessionID, name string) {
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.swarmBoard != nil {
-		for i := range sv.swarmBoard.Members {
-			if sv.swarmBoard.Members[i].Name == name {
-				sv.swarmBoard.Members[i].DerivedStatus = "killed"
+	if sv.schedUI.swarmBoard != nil {
+		for i := range sv.schedUI.swarmBoard.Members {
+			if sv.schedUI.swarmBoard.Members[i].Name == name {
+				sv.schedUI.swarmBoard.Members[i].DerivedStatus = "killed"
 				break
 			}
 		}
@@ -333,10 +275,10 @@ func (a *app) triggerSwarmMemberModel(sessionID, name, profileID string) {
 			break
 		}
 	}
-	if sv.swarmBoard != nil && picked.ID != "" {
-		for i := range sv.swarmBoard.Members {
-			if sv.swarmBoard.Members[i].Name == name {
-				sv.swarmBoard.Members[i].Profile = picked.Clone()
+	if sv.schedUI.swarmBoard != nil && picked.ID != "" {
+		for i := range sv.schedUI.swarmBoard.Members {
+			if sv.schedUI.swarmBoard.Members[i].Name == name {
+				sv.schedUI.swarmBoard.Members[i].Profile = picked.Clone()
 				break
 			}
 		}
@@ -526,10 +468,10 @@ func (a *app) renderSwarmBoardBlock(
 		sessID = blk.SessionID
 	}
 	sv := a.agent.ensureSessionView(sessID)
-	vb := sv.swarmBoard
+	vb := sv.schedUI.swarmBoard
 	st := a.ensureSwarmBoardUIState(sessID)
 
-	root := ui.Column(c.Key("swarm-board-root-"+blk.ID)).Fill().MinWidth(0)
+	root := ui.Column(c.Key("swarm-board-root-" + blk.ID)).Fill().MinWidth(0)
 	if fadeContent {
 		root.Opacity(0.85)
 	}
@@ -569,7 +511,7 @@ func (a *app) renderSwarmBoardBlock(
 				})
 			})
 
-			ui.Row(c.Key("swarm-mode-row-"+blk.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Row(c.Key("swarm-mode-row-" + blk.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 				st.modeSeg = 0
 				if mode == "strict" {
 					st.modeSeg = 1
@@ -585,7 +527,7 @@ func (a *app) renderSwarmBoardBlock(
 					})
 
 				// #seq jump input.
-				ui.Row(c.Key("swarm-seq-jump-"+blk.ID)).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Row(c.Key("swarm-seq-jump-" + blk.ID)).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.TextInput(c.Key("swarm-seq-input-"+blk.ID), &st.jumpSeqInput).
 						Placeholder(tx.SwarmBoardJumpSeqPlaceholder()).
 						Width(64).Height(26).FontSize(11.5).Radius(6)
@@ -853,7 +795,7 @@ func (a *app) renderSwarmScreenshotsPanel(
 				}
 			})
 			// Clipped Before layer on the left up to sliderPos%.
-			ui.Box(c).Absolute().Left(0).Top(0).WidthPercent(st.sliderPos*100).FillHeight().
+			ui.Box(c).Absolute().Left(0).Top(0).WidthPercent(st.sliderPos * 100).FillHeight().
 				Background(beforeTint).Clip().IgnoreInput(true).Children(func() {
 				if beforeSrc != nil {
 					ui.Image(c, beforeSrc).Fill().Fit(ui.Cover).IgnoreInput(true)
@@ -902,7 +844,7 @@ func (a *app) renderSwarmMessageLog(
 		st.scroll.Y = math.MaxFloat32
 	}
 
-	wrap := ui.Box(c.Key("swarm-log-wrap-"+blk.ID)).Grow(1).FillWidth().MinHeight(0).Clip()
+	wrap := ui.Box(c.Key("swarm-log-wrap-" + blk.ID)).Grow(1).FillWidth().MinHeight(0).Clip()
 	wrap.Children(func() {
 		scroll := ui.Scroll(c.Key("swarm-board-scroll-" + blk.ID)).Fill().TrackScroll(&st.scroll)
 		scroll.Draw(func(_ *ui.Painter, _ ui.Rect) {

@@ -134,16 +134,6 @@ func (msgs Messages) ContentPaneLabel() string {
 	return Catalog.Format(msgs.locale, "contentPaneLabel", nil)
 }
 
-// WorkspaceActionCompleted says "Action completed"
-// in the language the app shows.
-func WorkspaceActionCompleted() string { return In(i18n.Locale()).WorkspaceActionCompleted() }
-
-// WorkspaceActionCompleted says "Action completed"
-// in the language of msgs.
-func (msgs Messages) WorkspaceActionCompleted() string {
-	return Catalog.Format(msgs.locale, "workspaceActionCompleted", nil)
-}
-
 // MaterialGlass says "Glass"
 // in the language the app shows.
 func MaterialGlass() string { return In(i18n.Locale()).MaterialGlass() }
@@ -562,26 +552,6 @@ func HistoryImportProjectDesc() string { return In(i18n.Locale()).HistoryImportP
 // in the language of msgs.
 func (msgs Messages) HistoryImportProjectDesc() string {
 	return Catalog.Format(msgs.locale, "historyImportProjectDesc", nil)
-}
-
-// HistoryImportTitle says "Import history"
-// in the language the app shows.
-func HistoryImportTitle() string { return In(i18n.Locale()).HistoryImportTitle() }
-
-// HistoryImportTitle says "Import history"
-// in the language of msgs.
-func (msgs Messages) HistoryImportTitle() string {
-	return Catalog.Format(msgs.locale, "historyImportTitle", nil)
-}
-
-// HistoryImportDesc says "Past conversations appear as sessions in the selected project."
-// in the language the app shows.
-func HistoryImportDesc() string { return In(i18n.Locale()).HistoryImportDesc() }
-
-// HistoryImportDesc says "Past conversations appear as sessions in the selected project."
-// in the language of msgs.
-func (msgs Messages) HistoryImportDesc() string {
-	return Catalog.Format(msgs.locale, "historyImportDesc", nil)
 }
 
 // HistoryImportAction says "Import"
@@ -1368,16 +1338,6 @@ func (msgs Messages) InterfaceAutoContinueRestartedSessionsDesc() string {
 	return Catalog.Format(msgs.locale, "interfaceAutoContinueRestartedSessionsDesc", nil)
 }
 
-// InterfaceTypographyHeading says "Typography"
-// in the language the app shows.
-func InterfaceTypographyHeading() string { return In(i18n.Locale()).InterfaceTypographyHeading() }
-
-// InterfaceTypographyHeading says "Typography"
-// in the language of msgs.
-func (msgs Messages) InterfaceTypographyHeading() string {
-	return Catalog.Format(msgs.locale, "interfaceTypographyHeading", nil)
-}
-
 // SubpageTypographyTitle says "Typography"
 // in the language the app shows.
 func SubpageTypographyTitle() string { return In(i18n.Locale()).SubpageTypographyTitle() }
@@ -1436,38 +1396,6 @@ func TypographyRestoreDefault() string { return In(i18n.Locale()).TypographyRest
 // in the language of msgs.
 func (msgs Messages) TypographyRestoreDefault() string {
 	return Catalog.Format(msgs.locale, "typographyRestoreDefault", nil)
-}
-
-// TypographyPreviewTitle says "Preview"
-// in the language the app shows.
-func TypographyPreviewTitle() string { return In(i18n.Locale()).TypographyPreviewTitle() }
-
-// TypographyPreviewTitle says "Preview"
-// in the language of msgs.
-func (msgs Messages) TypographyPreviewTitle() string {
-	return Catalog.Format(msgs.locale, "typographyPreviewTitle", nil)
-}
-
-// TypographyPreviewUserSample says "Can we adjust the overall font and reading size?"
-// in the language the app shows.
-func TypographyPreviewUserSample() string { return In(i18n.Locale()).TypographyPreviewUserSample() }
-
-// TypographyPreviewUserSample says "Can we adjust the overall font and reading size?"
-// in the language of msgs.
-func (msgs Messages) TypographyPreviewUserSample() string {
-	return Catalog.Format(msgs.locale, "typographyPreviewUserSample", nil)
-}
-
-// TypographyPreviewAssistantSample says "Updated interface font, monospace code font, text size, and line spacing."
-// in the language the app shows.
-func TypographyPreviewAssistantSample() string {
-	return In(i18n.Locale()).TypographyPreviewAssistantSample()
-}
-
-// TypographyPreviewAssistantSample says "Updated interface font, monospace code font, text size, and line spacing."
-// in the language of msgs.
-func (msgs Messages) TypographyPreviewAssistantSample() string {
-	return Catalog.Format(msgs.locale, "typographyPreviewAssistantSample", nil)
 }
 
 // TypographyFontsHeading says "Fonts"
@@ -1640,126 +1568,6 @@ func (msgs Messages) InterfaceShowOnLaunch() string {
 	return Catalog.Format(msgs.locale, "interfaceShowOnLaunch", nil)
 }
 
-// TabsHeading says "Tab icons"
-// in the language the app shows.
-func TabsHeading() string { return In(i18n.Locale()).TabsHeading() }
-
-// TabsHeading says "Tab icons"
-// in the language of msgs.
-func (msgs Messages) TabsHeading() string {
-	return Catalog.Format(msgs.locale, "tabsHeading", nil)
-}
-
-// TabsPreviewWork says "Feature work"
-// in the language the app shows.
-func TabsPreviewWork() string { return In(i18n.Locale()).TabsPreviewWork() }
-
-// TabsPreviewWork says "Feature work"
-// in the language of msgs.
-func (msgs Messages) TabsPreviewWork() string {
-	return Catalog.Format(msgs.locale, "tabsPreviewWork", nil)
-}
-
-// TabsPreviewReview says "Code review"
-// in the language the app shows.
-func TabsPreviewReview() string { return In(i18n.Locale()).TabsPreviewReview() }
-
-// TabsPreviewReview says "Code review"
-// in the language of msgs.
-func (msgs Messages) TabsPreviewReview() string {
-	return Catalog.Format(msgs.locale, "tabsPreviewReview", nil)
-}
-
-// TabsShowIcons says "Show tab icons"
-// in the language the app shows.
-func TabsShowIcons() string { return In(i18n.Locale()).TabsShowIcons() }
-
-// TabsShowIcons says "Show tab icons"
-// in the language of msgs.
-func (msgs Messages) TabsShowIcons() string {
-	return Catalog.Format(msgs.locale, "tabsShowIcons", nil)
-}
-
-// TabsShowIconsDesc says "Show up to three pane icons in vertical tabs."
-// in the language the app shows.
-func TabsShowIconsDesc() string { return In(i18n.Locale()).TabsShowIconsDesc() }
-
-// TabsShowIconsDesc says "Show up to three pane icons in vertical tabs."
-// in the language of msgs.
-func (msgs Messages) TabsShowIconsDesc() string {
-	return Catalog.Format(msgs.locale, "tabsShowIconsDesc", nil)
-}
-
-// TabsColorIcons says "Use color for tab icons"
-// in the language the app shows.
-func TabsColorIcons() string { return In(i18n.Locale()).TabsColorIcons() }
-
-// TabsColorIcons says "Use color for tab icons"
-// in the language of msgs.
-func (msgs Messages) TabsColorIcons() string {
-	return Catalog.Format(msgs.locale, "tabsColorIcons", nil)
-}
-
-// OptAlways says "Always"
-// in the language the app shows.
-func OptAlways() string { return In(i18n.Locale()).OptAlways() }
-
-// OptAlways says "Always"
-// in the language of msgs.
-func (msgs Messages) OptAlways() string {
-	return Catalog.Format(msgs.locale, "optAlways", nil)
-}
-
-// OptWhenActive says "When active"
-// in the language the app shows.
-func OptWhenActive() string { return In(i18n.Locale()).OptWhenActive() }
-
-// OptWhenActive says "When active"
-// in the language of msgs.
-func (msgs Messages) OptWhenActive() string {
-	return Catalog.Format(msgs.locale, "optWhenActive", nil)
-}
-
-// OptNever says "Never"
-// in the language the app shows.
-func OptNever() string { return In(i18n.Locale()).OptNever() }
-
-// OptNever says "Never"
-// in the language of msgs.
-func (msgs Messages) OptNever() string {
-	return Catalog.Format(msgs.locale, "optNever", nil)
-}
-
-// TabsShellIconTheme says "Shell icon theme"
-// in the language the app shows.
-func TabsShellIconTheme() string { return In(i18n.Locale()).TabsShellIconTheme() }
-
-// TabsShellIconTheme says "Shell icon theme"
-// in the language of msgs.
-func (msgs Messages) TabsShellIconTheme() string {
-	return Catalog.Format(msgs.locale, "tabsShellIconTheme", nil)
-}
-
-// TabsShellIconThemeDesc says "Choose whether terminal surfaces and tab badges use Light, Dark, or the window theme."
-// in the language the app shows.
-func TabsShellIconThemeDesc() string { return In(i18n.Locale()).TabsShellIconThemeDesc() }
-
-// TabsShellIconThemeDesc says "Choose whether terminal surfaces and tab badges use Light, Dark, or the window theme."
-// in the language of msgs.
-func (msgs Messages) TabsShellIconThemeDesc() string {
-	return Catalog.Format(msgs.locale, "tabsShellIconThemeDesc", nil)
-}
-
-// OptUseTheme says "Use theme"
-// in the language the app shows.
-func OptUseTheme() string { return In(i18n.Locale()).OptUseTheme() }
-
-// OptUseTheme says "Use theme"
-// in the language of msgs.
-func (msgs Messages) OptUseTheme() string {
-	return Catalog.Format(msgs.locale, "optUseTheme", nil)
-}
-
 // PanesPaddingHeading says "Padding"
 // in the language the app shows.
 func PanesPaddingHeading() string { return In(i18n.Locale()).PanesPaddingHeading() }
@@ -1768,246 +1576,6 @@ func PanesPaddingHeading() string { return In(i18n.Locale()).PanesPaddingHeading
 // in the language of msgs.
 func (msgs Messages) PanesPaddingHeading() string {
 	return Catalog.Format(msgs.locale, "panesPaddingHeading", nil)
-}
-
-// PanesMinSize says "Minimum size"
-// in the language the app shows.
-func PanesMinSize() string { return In(i18n.Locale()).PanesMinSize() }
-
-// PanesMinSize says "Minimum size"
-// in the language of msgs.
-func (msgs Messages) PanesMinSize() string {
-	return Catalog.Format(msgs.locale, "panesMinSize", nil)
-}
-
-// PanesPadXLabel says "Horizontal padding in points"
-// in the language the app shows.
-func PanesPadXLabel() string { return In(i18n.Locale()).PanesPadXLabel() }
-
-// PanesPadXLabel says "Horizontal padding in points"
-// in the language of msgs.
-func (msgs Messages) PanesPadXLabel() string {
-	return Catalog.Format(msgs.locale, "panesPadXLabel", nil)
-}
-
-// PanesPadYLabel says "Vertical padding in points"
-// in the language the app shows.
-func PanesPadYLabel() string { return In(i18n.Locale()).PanesPadYLabel() }
-
-// PanesPadYLabel says "Vertical padding in points"
-// in the language of msgs.
-func (msgs Messages) PanesPadYLabel() string {
-	return Catalog.Format(msgs.locale, "panesPadYLabel", nil)
-}
-
-// PanesFillProgram says "Fill with program colors"
-// in the language the app shows.
-func PanesFillProgram() string { return In(i18n.Locale()).PanesFillProgram() }
-
-// PanesFillProgram says "Fill with program colors"
-// in the language of msgs.
-func (msgs Messages) PanesFillProgram() string {
-	return Catalog.Format(msgs.locale, "panesFillProgram", nil)
-}
-
-// PanesFillProgramDesc says "Extend pane padding with adjacent terminal cell colors."
-// in the language the app shows.
-func PanesFillProgramDesc() string { return In(i18n.Locale()).PanesFillProgramDesc() }
-
-// PanesFillProgramDesc says "Extend pane padding with adjacent terminal cell colors."
-// in the language of msgs.
-func (msgs Messages) PanesFillProgramDesc() string {
-	return Catalog.Format(msgs.locale, "panesFillProgramDesc", nil)
-}
-
-// OptAutomatic says "Automatic"
-// in the language the app shows.
-func OptAutomatic() string { return In(i18n.Locale()).OptAutomatic() }
-
-// OptAutomatic says "Automatic"
-// in the language of msgs.
-func (msgs Messages) OptAutomatic() string {
-	return Catalog.Format(msgs.locale, "optAutomatic", nil)
-}
-
-// PanesActiveHeading says "Active Pane"
-// in the language the app shows.
-func PanesActiveHeading() string { return In(i18n.Locale()).PanesActiveHeading() }
-
-// PanesActiveHeading says "Active Pane"
-// in the language of msgs.
-func (msgs Messages) PanesActiveHeading() string {
-	return Catalog.Format(msgs.locale, "panesActiveHeading", nil)
-}
-
-// PanesHighlightActive says "Highlight active pane edges"
-// in the language the app shows.
-func PanesHighlightActive() string { return In(i18n.Locale()).PanesHighlightActive() }
-
-// PanesHighlightActive says "Highlight active pane edges"
-// in the language of msgs.
-func (msgs Messages) PanesHighlightActive() string {
-	return Catalog.Format(msgs.locale, "panesHighlightActive", nil)
-}
-
-// PanesHighlightActiveDesc says "Highlights the edges of the focused pane."
-// in the language the app shows.
-func PanesHighlightActiveDesc() string { return In(i18n.Locale()).PanesHighlightActiveDesc() }
-
-// PanesHighlightActiveDesc says "Highlights the edges of the focused pane."
-// in the language of msgs.
-func (msgs Messages) PanesHighlightActiveDesc() string {
-	return Catalog.Format(msgs.locale, "panesHighlightActiveDesc", nil)
-}
-
-// PanesFadeInactive says "Fade inactive panes"
-// in the language the app shows.
-func PanesFadeInactive() string { return In(i18n.Locale()).PanesFadeInactive() }
-
-// PanesFadeInactive says "Fade inactive panes"
-// in the language of msgs.
-func (msgs Messages) PanesFadeInactive() string {
-	return Catalog.Format(msgs.locale, "panesFadeInactive", nil)
-}
-
-// PanesFadeInactiveDesc says "Dim inactive split panes so the active pane stands out."
-// in the language the app shows.
-func PanesFadeInactiveDesc() string { return In(i18n.Locale()).PanesFadeInactiveDesc() }
-
-// PanesFadeInactiveDesc says "Dim inactive split panes so the active pane stands out."
-// in the language of msgs.
-func (msgs Messages) PanesFadeInactiveDesc() string {
-	return Catalog.Format(msgs.locale, "panesFadeInactiveDesc", nil)
-}
-
-// OptSurfaceAndContent says "Surface & Content"
-// in the language the app shows.
-func OptSurfaceAndContent() string { return In(i18n.Locale()).OptSurfaceAndContent() }
-
-// OptSurfaceAndContent says "Surface & Content"
-// in the language of msgs.
-func (msgs Messages) OptSurfaceAndContent() string {
-	return Catalog.Format(msgs.locale, "optSurfaceAndContent", nil)
-}
-
-// OptSurface says "Surface"
-// in the language the app shows.
-func OptSurface() string { return In(i18n.Locale()).OptSurface() }
-
-// OptSurface says "Surface"
-// in the language of msgs.
-func (msgs Messages) OptSurface() string {
-	return Catalog.Format(msgs.locale, "optSurface", nil)
-}
-
-// OptContent says "Content"
-// in the language the app shows.
-func OptContent() string { return In(i18n.Locale()).OptContent() }
-
-// OptContent says "Content"
-// in the language of msgs.
-func (msgs Messages) OptContent() string {
-	return Catalog.Format(msgs.locale, "optContent", nil)
-}
-
-// PanesSplitsHeading says "Splits & Focus"
-// in the language the app shows.
-func PanesSplitsHeading() string { return In(i18n.Locale()).PanesSplitsHeading() }
-
-// PanesSplitsHeading says "Splits & Focus"
-// in the language of msgs.
-func (msgs Messages) PanesSplitsHeading() string {
-	return Catalog.Format(msgs.locale, "panesSplitsHeading", nil)
-}
-
-// PanesAutobalance says "Autobalance splits"
-// in the language the app shows.
-func PanesAutobalance() string { return In(i18n.Locale()).PanesAutobalance() }
-
-// PanesAutobalance says "Autobalance splits"
-// in the language of msgs.
-func (msgs Messages) PanesAutobalance() string {
-	return Catalog.Format(msgs.locale, "panesAutobalance", nil)
-}
-
-// PanesAutobalanceDesc says "Keep split panes evenly sized when adding new splits."
-// in the language the app shows.
-func PanesAutobalanceDesc() string { return In(i18n.Locale()).PanesAutobalanceDesc() }
-
-// PanesAutobalanceDesc says "Keep split panes evenly sized when adding new splits."
-// in the language of msgs.
-func (msgs Messages) PanesAutobalanceDesc() string {
-	return Catalog.Format(msgs.locale, "panesAutobalanceDesc", nil)
-}
-
-// PanesGoldenSplits says "Use golden ratio (61.8 : 38.2) for new splits"
-// in the language the app shows.
-func PanesGoldenSplits() string { return In(i18n.Locale()).PanesGoldenSplits() }
-
-// PanesGoldenSplits says "Use golden ratio (61.8 : 38.2) for new splits"
-// in the language of msgs.
-func (msgs Messages) PanesGoldenSplits() string {
-	return Catalog.Format(msgs.locale, "panesGoldenSplits", nil)
-}
-
-// PanesGoldenSplitsDesc says "Give the primary pane 61.8% and the secondary pane 38.2% when splitting."
-// in the language the app shows.
-func PanesGoldenSplitsDesc() string { return In(i18n.Locale()).PanesGoldenSplitsDesc() }
-
-// PanesGoldenSplitsDesc says "Give the primary pane 61.8% and the secondary pane 38.2% when splitting."
-// in the language of msgs.
-func (msgs Messages) PanesGoldenSplitsDesc() string {
-	return Catalog.Format(msgs.locale, "panesGoldenSplitsDesc", nil)
-}
-
-// PanesApplyGoldenTitle says "Golden ratio split"
-// in the language the app shows.
-func PanesApplyGoldenTitle() string { return In(i18n.Locale()).PanesApplyGoldenTitle() }
-
-// PanesApplyGoldenTitle says "Golden ratio split"
-// in the language of msgs.
-func (msgs Messages) PanesApplyGoldenTitle() string {
-	return Catalog.Format(msgs.locale, "panesApplyGoldenTitle", nil)
-}
-
-// PanesApplyGoldenDesc says "Cycle the focused split between 61.8 : 38.2, 38.2 : 61.8, and 50 : 50."
-// in the language the app shows.
-func PanesApplyGoldenDesc() string { return In(i18n.Locale()).PanesApplyGoldenDesc() }
-
-// PanesApplyGoldenDesc says "Cycle the focused split between 61.8 : 38.2, 38.2 : 61.8, and 50 : 50."
-// in the language of msgs.
-func (msgs Messages) PanesApplyGoldenDesc() string {
-	return Catalog.Format(msgs.locale, "panesApplyGoldenDesc", nil)
-}
-
-// PanesApplyGoldenBtn says "Apply 61.8 : 38.2"
-// in the language the app shows.
-func PanesApplyGoldenBtn() string { return In(i18n.Locale()).PanesApplyGoldenBtn() }
-
-// PanesApplyGoldenBtn says "Apply 61.8 : 38.2"
-// in the language of msgs.
-func (msgs Messages) PanesApplyGoldenBtn() string {
-	return Catalog.Format(msgs.locale, "panesApplyGoldenBtn", nil)
-}
-
-// PanesFocusMouse says "Focus follows mouse"
-// in the language the app shows.
-func PanesFocusMouse() string { return In(i18n.Locale()).PanesFocusMouse() }
-
-// PanesFocusMouse says "Focus follows mouse"
-// in the language of msgs.
-func (msgs Messages) PanesFocusMouse() string {
-	return Catalog.Format(msgs.locale, "panesFocusMouse", nil)
-}
-
-// PanesFocusMouseDesc says "Focus a split pane automatically when moving the pointer over it."
-// in the language the app shows.
-func PanesFocusMouseDesc() string { return In(i18n.Locale()).PanesFocusMouseDesc() }
-
-// PanesFocusMouseDesc says "Focus a split pane automatically when moving the pointer over it."
-// in the language of msgs.
-func (msgs Messages) PanesFocusMouseDesc() string {
-	return Catalog.Format(msgs.locale, "panesFocusMouseDesc", nil)
 }
 
 // ThemesLightMode says "Light Mode"
@@ -25092,6 +24660,16 @@ func (msgs Messages) RemoteHostICloudDevices() string {
 	return Catalog.Format(msgs.locale, "remoteHostICloudDevices", nil)
 }
 
+// RemoteHostCurrentNodeBadge says "Current node"
+// in the language the app shows.
+func RemoteHostCurrentNodeBadge() string { return In(i18n.Locale()).RemoteHostCurrentNodeBadge() }
+
+// RemoteHostCurrentNodeBadge says "Current node"
+// in the language of msgs.
+func (msgs Messages) RemoteHostCurrentNodeBadge() string {
+	return Catalog.Format(msgs.locale, "remoteHostCurrentNodeBadge", nil)
+}
+
 // RemoteHostUnlockNow says "Unlock"
 // in the language the app shows.
 func RemoteHostUnlockNow() string { return In(i18n.Locale()).RemoteHostUnlockNow() }
@@ -33764,16 +33342,6 @@ func (msgs Messages) WtSetDirPlaceholder() string {
 	return Catalog.Format(msgs.locale, "wtSetDirPlaceholder", nil)
 }
 
-// WtSetFastCheckoutLabel says "Fast checkout (APFS CoW cache)"
-// in the language the app shows.
-func WtSetFastCheckoutLabel() string { return In(i18n.Locale()).WtSetFastCheckoutLabel() }
-
-// WtSetFastCheckoutLabel says "Fast checkout (APFS CoW cache)"
-// in the language of msgs.
-func (msgs Messages) WtSetFastCheckoutLabel() string {
-	return Catalog.Format(msgs.locale, "wtSetFastCheckoutLabel", nil)
-}
-
 // WtSetStartRemoteLabel says "Start new worktrees from remote"
 // in the language the app shows.
 func WtSetStartRemoteLabel() string { return In(i18n.Locale()).WtSetStartRemoteLabel() }
@@ -36574,16 +36142,6 @@ func (msgs Messages) SessionsBehaviorAdvancedHeading() string {
 	return Catalog.Format(msgs.locale, "sessionsBehaviorAdvancedHeading", nil)
 }
 
-// ToolsPluginsAdvancedHeading says "Plugin options"
-// in the language the app shows.
-func ToolsPluginsAdvancedHeading() string { return In(i18n.Locale()).ToolsPluginsAdvancedHeading() }
-
-// ToolsPluginsAdvancedHeading says "Plugin options"
-// in the language of msgs.
-func (msgs Messages) ToolsPluginsAdvancedHeading() string {
-	return Catalog.Format(msgs.locale, "toolsPluginsAdvancedHeading", nil)
-}
-
 // ToolsTerminalAdvancedHeading says "Terminal appearance & interaction"
 // in the language the app shows.
 func ToolsTerminalAdvancedHeading() string { return In(i18n.Locale()).ToolsTerminalAdvancedHeading() }
@@ -38998,4 +38556,70 @@ func ExtTransNodeReadyBadge() string { return In(i18n.Locale()).ExtTransNodeRead
 // in the language of msgs.
 func (msgs Messages) ExtTransNodeReadyBadge() string {
 	return Catalog.Format(msgs.locale, "extTransNodeReadyBadge", nil)
+}
+
+// AgentSandboxAuto says "Auto"
+// in the language the app shows.
+func AgentSandboxAuto() string { return In(i18n.Locale()).AgentSandboxAuto() }
+
+// AgentSandboxAuto says "Auto"
+// in the language of msgs.
+func (msgs Messages) AgentSandboxAuto() string {
+	return Catalog.Format(msgs.locale, "agentSandboxAuto", nil)
+}
+
+// AgentSandboxModeRestricted says "Restricted: {reason}"
+// in the language the app shows.
+func AgentSandboxModeRestricted(reason string) string {
+	return In(i18n.Locale()).AgentSandboxModeRestricted(reason)
+}
+
+// AgentSandboxModeRestricted says "Restricted: {reason}"
+// in the language of msgs.
+func (msgs Messages) AgentSandboxModeRestricted(reason string) string {
+	return Catalog.Format(msgs.locale, "agentSandboxModeRestricted", map[string]any{"reason": reason})
+}
+
+// AgentApprovalMiddleOmitted says "{count, plural, one {# character omitted in middle} other {# characters omitted in middle}}"
+// in the language the app shows.
+func AgentApprovalMiddleOmitted(count int) string {
+	return In(i18n.Locale()).AgentApprovalMiddleOmitted(count)
+}
+
+// AgentApprovalMiddleOmitted says "{count, plural, one {# character omitted in middle} other {# characters omitted in middle}}"
+// in the language of msgs.
+func (msgs Messages) AgentApprovalMiddleOmitted(count int) string {
+	return Catalog.Format(msgs.locale, "agentApprovalMiddleOmitted", map[string]any{"count": count})
+}
+
+// AgentReqOptionalBadge says "Optional"
+// in the language the app shows.
+func AgentReqOptionalBadge() string { return In(i18n.Locale()).AgentReqOptionalBadge() }
+
+// AgentReqOptionalBadge says "Optional"
+// in the language of msgs.
+func (msgs Messages) AgentReqOptionalBadge() string {
+	return Catalog.Format(msgs.locale, "agentReqOptionalBadge", nil)
+}
+
+// AgentVerifyGoogleAccount says "Verify Google account"
+// in the language the app shows.
+func AgentVerifyGoogleAccount() string { return In(i18n.Locale()).AgentVerifyGoogleAccount() }
+
+// AgentVerifyGoogleAccount says "Verify Google account"
+// in the language of msgs.
+func (msgs Messages) AgentVerifyGoogleAccount() string {
+	return Catalog.Format(msgs.locale, "agentVerifyGoogleAccount", nil)
+}
+
+// ClaudeEffortLockedByUltrathink says "Reasoning effort is locked to Ultrathink by prompt text"
+// in the language the app shows.
+func ClaudeEffortLockedByUltrathink() string {
+	return In(i18n.Locale()).ClaudeEffortLockedByUltrathink()
+}
+
+// ClaudeEffortLockedByUltrathink says "Reasoning effort is locked to Ultrathink by prompt text"
+// in the language of msgs.
+func (msgs Messages) ClaudeEffortLockedByUltrathink() string {
+	return Catalog.Format(msgs.locale, "claudeEffortLockedByUltrathink", nil)
 }

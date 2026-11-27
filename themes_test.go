@@ -128,9 +128,9 @@ func TestThemeEditorRenderArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.themes.draft = cloneTheme(themes[0])
-	a.themes.original = cloneTheme(themes[0])
-	a.themes.syncColors()
+	a.subsystems.themes.draft = cloneTheme(themes[0])
+	a.subsystems.themes.original = cloneTheme(themes[0])
+	a.subsystems.themes.syncColors()
 	for _, dark := range []bool{false, true} {
 		tt := ui.NewTester(a.themeEditorView, 614, 704)
 		tt.SetDark(dark)
@@ -160,9 +160,9 @@ func TestThemeEditorHexSaveAndRevert(t *testing.T) {
 	}
 	source.ID = ""
 	source.Name = "Edited Theme"
-	a.themes.draft = cloneTheme(source)
-	a.themes.original = cloneTheme(source)
-	a.themes.syncColors()
+	a.subsystems.themes.draft = cloneTheme(source)
+	a.subsystems.themes.original = cloneTheme(source)
+	a.subsystems.themes.syncColors()
 	tt := ui.NewTester(a.themeEditorView, 614, 704)
 	tt.Frame()
 	if err := tt.Click("Background Hex 0"); err != nil {
@@ -171,14 +171,14 @@ func TestThemeEditorHexSaveAndRevert(t *testing.T) {
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("#123456")
 	tt.Frame()
-	if a.themes.draft.Source.Background != "#123456" {
+	if a.subsystems.themes.draft.Source.Background != "#123456" {
 		t.Fatal("hex input did not update source")
 	}
 	if err := tt.Click("Revert"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.themes.draft.Source.Background != source.Source.Background {
+	if a.subsystems.themes.draft.Source.Background != source.Source.Background {
 		t.Fatal("revert did not restore original")
 	}
 	if err := tt.Click("Save & Apply"); err != nil {
@@ -219,4 +219,83 @@ func TestThemeSelectionPreservesGlassOptics(t *testing.T) {
 			}
 		}
 	}
+}
+
+func (a *app) themesSettings(c *ui.Context, p uiPalette, card ui.Color) {
+	a.themesSections(c, p, card, true)
+}
+
+func (a *app) themesSections(c *ui.Context, p uiPalette, card ui.Color, firstLight bool) {
+	t := c.Theme()
+	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
+	tx := a.tx(c)
+	prefs := &a.prefs
+	onChange := a.preferencesChanged
+	for _, dark := range []bool{false, true} {
+		appearance := "light"
+		title := tx.ThemesLightMode()
+		extended := &prefs.Themes.LightExtended
+		if dark {
+			appearance = "dark"
+			title = tx.ThemesDarkMode()
+			extended = &prefs.Themes.DarkExtended
+		}
+		newLabel := tx.ThemesNewLight()
+		if dark {
+			newLabel = tx.ThemesNewDark()
+		}
+		onNew := func() {
+			baseID := "starlight-mist"
+			if dark {
+				baseID = "obsidian-dusk"
+			}
+			th, ok := a.findTheme(baseID)
+			if !ok {
+				th = newImportedTheme(tx.ThemesUntitled())
+			}
+			th.ID = ""
+			th.Name = tx.ThemesUntitled()
+			th.Appearance = appearance
+			a.openThemeEditor(th)
+			a.subsystems.themes.defaultName = true
+		}
+		settingsHeadingRow(c, p, title, func() {
+			showActive := false
+			switch a.prefs.Interface.Scheme {
+			case 1:
+				showActive = !dark
+			case 2:
+				showActive = dark
+			default:
+				showActive = t.Dark == dark
+			}
+			if showActive {
+				ui.Box(c).Height(22).Radius(6).Padding(0, 8).Background(p.Accent.Alpha(.14)).Border(1, p.Accent.Alpha(.28)).Center().Children(func() {
+					ui.Text(c, tx.ThemesActiveBadge()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+				})
+			}
+			ui.Box(c).Grow(1)
+			settingsButton(c, "new-"+appearance, p, tx.ThemesNew()).Label(newLabel).Height(24).Radius(6).Padding(0, 10).OnClick(onNew)
+		}, firstLight && !dark)
+		settingsCard(c, card, func() {
+			ui.ScrollHorizontal(c.Key("themes-" + appearance)).Height(120).Children(func() {
+				ui.Row(c).Gap(10).Padding(10, 4, 10, 4).Children(func() {
+					for _, theme := range a.sortedThemesForAppearance(dark) {
+						a.themeTile(c, theme, p)
+					}
+				})
+			})
+			settingsRule(c, p)
+			settingsRow(c, p, tx.ThemesUseExtended(), "", func() {
+				settingsSwitch(c.Key("extended-"+appearance), extended).Label(tx.ThemesUseExtended()).OnChange(onChange)
+			})
+		})
+	}
+	settingsHeading(c, p, tx.ThemesImportHeading())
+	settingsCard(c, card, func() {
+		settingsRow(c, p, tx.ThemesImportRowTitle(), tx.ThemesImportRowDesc(), func() {
+			settingsButton(c, "themes-import", p, tx.ThemesImportButton()).OnClick(a.importThemeFile)
+		})
+	})
+	_ = trackColor
 }

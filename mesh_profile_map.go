@@ -673,10 +673,10 @@ func (a *app) applyServerMeshProfileLive(mp kongd.MeshProfile) {
 	a.density = a.prefs.Interface.Density
 	a.paneStyle = 1 - a.density
 	a.motion = a.prefs.Interface.Motion
-	a.motionSeg = motionToSegmentIndex(motionMode(a.motion))
+	a.metalPerf.motionSeg = motionToSegmentIndex(motionMode(a.motion))
 	a.sidebarWidth = a.prefs.Interface.SidebarWidth
 	a.invalidateThemeCache()
-	if a.runtimeReady && mygo.App.IsReady() {
+	if a.winLifecycle.runtimeReady && mygo.App.IsReady() {
 		a.syncNativeAppearance()
 	}
 	a.applyTerminalSettingsLive()
@@ -687,8 +687,8 @@ func (a *app) applyServerMeshProfileLive(mp kongd.MeshProfile) {
 }
 
 func (a *app) invalidateSettingsViews() {
-	if a.settingsWin != nil && !a.settingsWin.IsDestroyed() {
-		a.settingsWin.Invalidate()
+	if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
+		a.winLifecycle.settingsWin.Invalidate()
 	}
 	if a.win != nil && !a.win.IsDestroyed() {
 		a.win.Invalidate()
@@ -709,4 +709,3 @@ func (a *app) ensureNodeConfigLoadedAsync(serverID string, force bool) {
 		a.invalidateSettingsViews()
 	})
 }
-

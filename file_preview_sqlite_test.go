@@ -1,6 +1,10 @@
 package main
 
 import (
+	"kong/internal/previewfmt"
+)
+
+import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -39,3 +43,5 @@ func TestSQLiteRenderHeadless(t *testing.T) {
 		t.Fatal("missing empty state")
 	}
 }
+
+type sqliteTablePreview = previewfmt.SQLiteTable

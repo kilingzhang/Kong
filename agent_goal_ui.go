@@ -169,10 +169,10 @@ func agentMergedGoalCompletedEvent(sv *agentSessionView, goal *agentsvc.GoalStat
 			return it, it.SchedulerEvent
 		}
 	}
-	for i := len(sv.schedulerEvents) - 1; i >= 0; i-- {
-		if strings.EqualFold(strings.TrimSpace(sv.schedulerEvents[i].EventKind), "goal_completed") &&
-			matchesGoalWindow(&sv.schedulerEvents[i]) {
-			ev := sv.schedulerEvents[i]
+	for i := len(sv.schedUI.schedulerEvents) - 1; i >= 0; i-- {
+		if strings.EqualFold(strings.TrimSpace(sv.schedUI.schedulerEvents[i].EventKind), "goal_completed") &&
+			matchesGoalWindow(&sv.schedUI.schedulerEvents[i]) {
+			ev := sv.schedUI.schedulerEvents[i]
 			return nil, &ev
 		}
 	}
@@ -213,7 +213,7 @@ func (a *app) renderAgentSessionGoalLine(
 		}
 	}
 	compExpandKey := "session-goal-completion-" + sess.ID
-	compExpanded := !shortKB && sv != nil && sv.expandedTools != nil && sv.expandedTools[compExpandKey]
+	compExpanded := !shortKB && sv != nil && sv.disclosures.expandedTools != nil && sv.disclosures.expandedTools[compExpandKey]
 
 	btnHeight := float32(22)
 	if usesTouchControls(c) {
@@ -259,7 +259,7 @@ func (a *app) renderAgentSessionGoalLine(
 		}).OnClick(onClick)
 	}
 
-	card := ui.Column(c.Key("session-goal-now-"+sess.ID)).FillWidth().MinWidth(0).Shrink(0).
+	card := ui.Column(c.Key("session-goal-now-" + sess.ID)).FillWidth().MinWidth(0).Shrink(0).
 		Gap(0).Radius(13).Clip().Background(vis.cardBg)
 	if vis.tintedRim.A > 0 {
 		card.Border(0.75, vis.tintedRim)
@@ -280,8 +280,8 @@ func (a *app) renderAgentSessionGoalLine(
 	card.Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Padding(padTop, padX, padBot, padX).Gap(bodyGap).Children(func() {
 			// Eyebrow row: crisp unboxed semantic icon + status + tabular metrics | quiet ghost actions.
-			ui.Row(c.Key("session-goal-hdr-"+sess.ID)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Row(c.Key("session-goal-meta-"+sess.ID)).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("session-goal-hdr-" + sess.ID)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c.Key("session-goal-meta-" + sess.ID)).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 					if vis.isActive && working {
 						renderPixelOrbitSpinner(c, 11, t.Dark, sidebarStatusSpritePalette(vis.tone), disableMotion)
 					} else {
@@ -318,7 +318,7 @@ func (a *app) renderAgentSessionGoalLine(
 			// pasted spec never crowds the viewport while sticky at the bottom.
 			longObjective := strings.ContainsAny(presentation.objective, "\r\n") || utf8.RuneCountInString(presentation.objective) > 96
 			objExpandKey := "session-goal-objective-" + sess.ID
-			objExpanded := !shortKB && longObjective && sv != nil && sv.expandedTools != nil && sv.expandedTools[objExpandKey]
+			objExpanded := !shortKB && longObjective && sv != nil && sv.disclosures.expandedTools != nil && sv.disclosures.expandedTools[objExpandKey]
 			objFontSize := max(13.5, a.contentFontSize())
 			if !longObjective {
 				ui.Text(c, presentation.objective).
@@ -346,10 +346,10 @@ func (a *app) renderAgentSessionGoalLine(
 					if sv == nil {
 						return
 					}
-					if sv.expandedTools == nil {
-						sv.expandedTools = make(map[string]bool)
+					if sv.disclosures.expandedTools == nil {
+						sv.disclosures.expandedTools = make(map[string]bool)
 					}
-					sv.expandedTools[objExpandKey] = !objExpanded
+					sv.disclosures.expandedTools[objExpandKey] = !objExpanded
 					a.invalidateAllWindows()
 				})
 				if objExpanded {
@@ -409,10 +409,10 @@ func (a *app) renderAgentSessionGoalLine(
 					if sv == nil {
 						return
 					}
-					if sv.expandedTools == nil {
-						sv.expandedTools = make(map[string]bool)
+					if sv.disclosures.expandedTools == nil {
+						sv.disclosures.expandedTools = make(map[string]bool)
 					}
-					sv.expandedTools[compExpandKey] = !compExpanded
+					sv.disclosures.expandedTools[compExpandKey] = !compExpanded
 					a.invalidateAllWindows()
 				})
 

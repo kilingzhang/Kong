@@ -211,7 +211,7 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 
 	dir := t.TempDir()
 	a.agent.index.Projects = []agentsvc.Project{{ID: "proj-1", Name: "SampleProj", RootPath: dir}}
-	a.agent.selectedProjectID = "proj-1"
+	a.agent.sidebarSearch.selectedProjectID = "proj-1"
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 800)
@@ -305,7 +305,7 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	waitTerminalContains(t, tt, v, "beta needle two")
 
 	// Open find bar via Cmd+F / executeShortcut("client.find.open")
-	if !a.executeShortcut("client.find.open") || !v.findOpen {
+	if !a.executeShortcut("client.find.open") || !v.staging.findOpen {
 		t.Fatal("client.find.open did not open terminal find bar")
 	}
 	tt.Frame()
@@ -318,23 +318,23 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	for time.Now().Before(deadline) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
-		if v.findStatus.Total >= 2 && v.findStatus.Selected > 0 && !v.findStatus.Searching &&
+		if v.staging.findStatus.Total >= 2 && v.staging.findStatus.Selected > 0 && !v.staging.findStatus.Searching &&
 			(tt.HasText("1 / 2") || tt.HasText("2 / 2")) {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if v.findStatus.Total != 2 || (!tt.HasText("1 / 2") && !tt.HasText("2 / 2")) {
-		t.Fatalf("expected find counter for 2 matches; status=%+v", v.findStatus)
+	if v.staging.findStatus.Total != 2 || (!tt.HasText("1 / 2") && !tt.HasText("2 / 2")) {
+		t.Fatalf("expected find counter for 2 matches; status=%+v", v.staging.findStatus)
 	}
 
 	// Next/Previous navigation
-	prevSelected := v.findStatus.Selected
+	prevSelected := v.staging.findStatus.Selected
 	if !a.executeShortcut("client.find.next") {
 		t.Fatal("client.find.next failed")
 	}
 	tt.Frame()
-	if v.findStatus.Selected == prevSelected {
+	if v.staging.findStatus.Selected == prevSelected {
 		t.Fatalf("expected selected match to change on find next; stayed at %d", prevSelected)
 	}
 
@@ -356,7 +356,7 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	// Escape closes find bar and restores terminal focus
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if v.findOpen {
+	if v.staging.findOpen {
 		t.Fatal("Escape did not close terminal find bar")
 	}
 }
@@ -402,7 +402,7 @@ func TestTerminalOpenLinkOpensFilePreviewAndIgnoresWebURLs(t *testing.T) {
 	for _, b := range wl.Blocks {
 		if b.Kind == blockKindFilePreview && b.FilePath == samplePath {
 			foundPreview = true
-			fp := a.filePreviews[b.ID]
+			fp := a.paneMaps.filePreviews[b.ID]
 			if fp == nil || fp.targetLine != 3 {
 				t.Fatalf("expected file preview line 3, got fp=%+v", fp)
 			}
@@ -491,14 +491,14 @@ func TestTerminalNotificationsBellAndOSC(t *testing.T) {
 	if !v.unreadBell {
 		t.Fatal("expected unread bell dot state when terminal is unfocused")
 	}
-	if len(a.notices.events) != 0 {
+	if len(a.subsystems.notices.events) != 0 {
 		t.Fatal("bell should not emit Kong notification when Notifications.Terminal is disabled")
 	}
 
 	a.prefs.Notifications.Terminal = true
 	a.handleTerminalEvent(termsvc.Event{TerminalID: "term-bell-1", Kind: "notify", Title: "Build", Body: "All green"})
-	if a.notices.toast == nil || a.notices.toast.Title != "Build" || a.notices.toast.Body != "All green" {
-		t.Fatalf("expected OSC notification toast, got %+v", a.notices.toast)
+	if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.Title != "Build" || a.subsystems.notices.toast.Body != "All green" {
+		t.Fatalf("expected OSC notification toast, got %+v", a.subsystems.notices.toast)
 	}
 
 	// Focusing terminal clears unread bell indicator

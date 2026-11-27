@@ -106,14 +106,14 @@ func TestShouldAllowQuitGate(t *testing.T) {
 
 	// Automated or isolated test instances must exit cleanly instead of hiding to tray.
 	a = newApp()
-	a.tray = &mygo.Tray{}
+	a.subsystems.tray = &mygo.Tray{}
 	a.server.cfg.StateDir = t.TempDir()
 	if !a.shouldAllowQuit(&mygo.QuitEvent{}) {
 		t.Fatal("isolated state dir test instance must allow quit without hiding to tray")
 	}
 
 	a = newApp()
-	a.tray = &mygo.Tray{}
+	a.subsystems.tray = &mygo.Tray{}
 	t.Setenv("MYGO_AUTOMATION", filepath.Join(t.TempDir(), "auto.sock"))
 	if !a.shouldAllowQuit(&mygo.QuitEvent{}) {
 		t.Fatal("MYGO_AUTOMATION test instance must allow quit without hiding to tray")
@@ -122,7 +122,7 @@ func TestShouldAllowQuitGate(t *testing.T) {
 
 func TestTrayQuitAndDockRecoveryFollowConfiguredLocation(t *testing.T) {
 	a := newApp()
-	a.runtimeReady = true
+	a.winLifecycle.runtimeReady = true
 	a.prefs.Interface.IconLocation = "Dock only"
 	if !a.shouldAllowQuit(&mygo.QuitEvent{}) {
 		t.Fatal("Dock-only app cannot quit without a tray")
@@ -134,7 +134,7 @@ func TestTrayQuitAndDockRecoveryFollowConfiguredLocation(t *testing.T) {
 	if !a.dockVisible() || !a.shouldAllowQuit(&mygo.QuitEvent{}) {
 		t.Fatal("failed tray creation leaves no recovery or quit surface")
 	}
-	a.tray = &mygo.Tray{}
+	a.subsystems.tray = &mygo.Tray{}
 	if a.shouldAllowQuit(&mygo.QuitEvent{}) {
 		t.Fatal("Cmd+Q with a tray must keep the process alive")
 	}
@@ -214,7 +214,7 @@ func stubNativeTrayHooks(t *testing.T, ready bool) (
 	createTrayFn = func(a *app, _ *appIconArtwork) (*mygo.Tray, error) {
 		createN++
 		tr := &mygo.Tray{}
-		a.tray = tr
+		a.subsystems.tray = tr
 		return tr, nil
 	}
 	setTrayIconFn = func(*mygo.Tray, []byte) error {
@@ -223,8 +223,8 @@ func stubNativeTrayHooks(t *testing.T, ready bool) (
 	}
 	destroyTrayFn = func(a *app) {
 		destroyN++
-		a.tray = nil
-		a.appliedTrayIcon = nil
+		a.subsystems.tray = nil
+		a.winLifecycle.appliedTrayIcon = nil
 	}
 	dockPolicyFn = func() mygo.ActivationPolicy { return curPolicy }
 	setDockVisibleFn = func(show bool) {
@@ -257,17 +257,17 @@ func TestSetupTrayCreatesTrayBeforeMainWindowOpens(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			policy, dockIconCalls, createCalls, _, _, _, _, _ := stubNativeTrayHooks(t, true)
 			a := newApp()
-			a.runtimeReady = true
+			a.winLifecycle.runtimeReady = true
 			a.prefs.Interface.IconLocation = tc.iconLocation
 			a.prefs.Interface.ShowOnLaunch = tc.showOnLaunch
 			// Mirrors main.go WhenReady: setupTray runs before openMainWindow while a.win == nil.
 			a.setupTray()
 			if !tc.showOnLaunch {
-				a.backgrounded = a.tray != nil
+				a.backgrounded = a.subsystems.tray != nil
 				a.updateDockVisibility()
 			}
-			if (a.tray != nil) != tc.wantTray {
-				t.Fatalf("tray created=%t want %t (win=%v)", a.tray != nil, tc.wantTray, a.win)
+			if (a.subsystems.tray != nil) != tc.wantTray {
+				t.Fatalf("tray created=%t want %t (win=%v)", a.subsystems.tray != nil, tc.wantTray, a.win)
 			}
 			if tc.wantTray && *createCalls != 1 {
 				t.Fatalf("createTrayFn calls=%d want 1", *createCalls)
@@ -291,14 +291,14 @@ func TestSetupTrayCreatesTrayBeforeMainWindowOpens(t *testing.T) {
 func TestUpdateAppIconWorksWhileMainWindowClosedAndRestoresAppMenu(t *testing.T) {
 	policy, dockIconCalls, createCalls, setTrayCalls, destroyCalls, showCalls, hideCalls, menuCalls := stubNativeTrayHooks(t, true)
 	a := newApp()
-	a.runtimeReady = true
+	a.winLifecycle.runtimeReady = true
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.IconLocation = "Menu bar only"
 
 	// Startup with no main window yet: creates tray and enters Accessory mode.
 	a.setupTray()
-	if a.tray == nil || *createCalls != 1 || *policy != mygo.ActivationPolicyAccessory || *hideCalls != 1 {
-		t.Fatalf("startup menu-bar-only state wrong: tray=%v create=%d policy=%q hide=%d", a.tray != nil, *createCalls, *policy, *hideCalls)
+	if a.subsystems.tray == nil || *createCalls != 1 || *policy != mygo.ActivationPolicyAccessory || *hideCalls != 1 {
+		t.Fatalf("startup menu-bar-only state wrong: tray=%v create=%d policy=%q hide=%d", a.subsystems.tray != nil, *createCalls, *policy, *hideCalls)
 	}
 
 	// Scheme change while main window stays closed updates both Dock and tray icons without redundant policy flips.
@@ -325,13 +325,13 @@ func TestUpdateAppIconWorksWhileMainWindowClosedAndRestoresAppMenu(t *testing.T)
 	// Switching to Dock only while main window is closed destroys tray; switching back via preferencesChanged recreates it.
 	a.prefs.Interface.IconLocation = "Dock only"
 	a.preferencesChanged()
-	if a.tray != nil || *destroyCalls != 1 {
-		t.Fatalf("Dock only did not destroy tray: tray=%v destroy=%d", a.tray != nil, *destroyCalls)
+	if a.subsystems.tray != nil || *destroyCalls != 1 {
+		t.Fatalf("Dock only did not destroy tray: tray=%v destroy=%d", a.subsystems.tray != nil, *destroyCalls)
 	}
 	a.prefs.Interface.IconLocation = "Dock and menu bar"
 	a.preferencesChanged()
-	if a.tray == nil || *createCalls != 2 {
-		t.Fatalf("Dock only -> Dock and menu bar did not recreate tray: tray=%v create=%d", a.tray != nil, *createCalls)
+	if a.subsystems.tray == nil || *createCalls != 2 {
+		t.Fatalf("Dock only -> Dock and menu bar did not recreate tray: tray=%v create=%d", a.subsystems.tray != nil, *createCalls)
 	}
 }
 
@@ -341,11 +341,11 @@ func TestUpdateAppIconSkipsNativeCallsInHeadlessTests(t *testing.T) {
 	nativeRuntimeReady = func() bool { return mygo.App.IsReady() }
 
 	a := newApp()
-	a.runtimeReady = true
+	a.winLifecycle.runtimeReady = true
 	a.prefs.Interface.Scheme = 2
 	a.updateAppIcon()
-	if a.appIcon == nil || !a.appIcon.palette.dark {
-		t.Fatalf("headless updateAppIcon did not refresh themed app icon: %+v", a.appIcon)
+	if a.winLifecycle.appIcon == nil || !a.winLifecycle.appIcon.palette.dark {
+		t.Fatalf("headless updateAppIcon did not refresh themed app icon: %+v", a.winLifecycle.appIcon)
 	}
 	if *dockIconCalls != 0 || *createCalls != 0 || *setTrayCalls != 0 || *destroyCalls != 0 || *showCalls != 0 || *hideCalls != 0 || *menuCalls != 0 {
 		t.Fatalf("headless updateAppIcon invoked native hooks: dock=%d create=%d setTray=%d destroy=%d show=%d hide=%d menu=%d",

@@ -303,7 +303,7 @@ func (a *app) requestResourceProtectionSettings(host string, state *resourceProt
 				state.resetDraft()
 			}
 			if a.settings.subpage == resourceProtectionSettingsPage && host == a.effectiveSettingsTarget() {
-				if w := a.settingsWin; w != nil && !w.IsDestroyed() && w.IsVisible() {
+				if w := a.winLifecycle.settingsWin; w != nil && !w.IsDestroyed() && w.IsVisible() {
 					w.Invalidate()
 				}
 				if w := a.win; a.settings.inWindowOpen && w != nil && !w.IsDestroyed() && w.IsVisible() {

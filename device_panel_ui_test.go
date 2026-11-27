@@ -234,8 +234,8 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	}
 	tt.ClickAt(flatBtn.Bounds.X+flatBtn.Bounds.W/2, flatBtn.Bounds.Y+flatBtn.Bounds.H/2)
 	tt.Frame()
-	if devSurf.DevicePresentation != "flat" {
-		t.Fatalf("expected DevicePresentation=flat, got %q", devSurf.DevicePresentation)
+	if devSurf.devView.DevicePresentation != "flat" {
+		t.Fatalf("expected DevicePresentation=flat, got %q", devSurf.devView.DevicePresentation)
 	}
 
 	// 2. Open Device Tools Drawer
@@ -245,7 +245,7 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	}
 	tt.ClickAt(toolsBtn.Bounds.X+toolsBtn.Bounds.W/2, toolsBtn.Bounds.Y+toolsBtn.Bounds.H/2)
 	tt.Frame()
-	if !devSurf.DeviceToolsOpen {
+	if !devSurf.devView.DeviceToolsOpen {
 		t.Fatal("expected DeviceToolsOpen=true after clicking tools button")
 	}
 	texts := strings.Join(tt.Texts(), " | ")
@@ -272,7 +272,7 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	}
 	tt.ClickAt(floatBtn.Bounds.X+floatBtn.Bounds.W/2, floatBtn.Bounds.Y+floatBtn.Bounds.H/2)
 	tt.Frame()
-	if !a.deviceUI.floating.open {
+	if !a.subsystems.deviceUI.floating.open {
 		t.Fatal("expected floating device mini-player to open")
 	}
 
@@ -287,7 +287,7 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	}
 	tt.ClickAt(dockBtn.Bounds.X+dockBtn.Bounds.W/2, dockBtn.Bounds.Y+dockBtn.Bounds.H/2)
 	tt.Frame()
-	if a.deviceUI.floating.open {
+	if a.subsystems.deviceUI.floating.open {
 		t.Fatal("expected floating mini-player to close after docking back into right panel")
 	}
 }
@@ -419,8 +419,8 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 			break
 		}
 	}
-	devSurf.DeviceToolsOpen = true
-	devSurf.DeviceAxOverlay = true
+	devSurf.devView.DeviceToolsOpen = true
+	devSurf.devView.DeviceAxOverlay = true
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := uiColors(false)
@@ -456,14 +456,14 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 	}
 
 	// 2. Android Tools Drawer parity (Orientation shown; Clear location, Reset permission, Face ID, Push hidden)
-	devSurf.DeviceTarget = &deviceTargetRef{
+	devSurf.devView.DeviceTarget = &deviceTargetRef{
 		ServerID: localServerID,
 		HostID:   devicesvc.LocalHostID,
 		DeviceID: "AND-1",
 		Platform: devicesvc.PlatformAndroid,
 		Name:     "Pixel 9",
 	}
-	devSurf.DeviceAxOverlay = false
+	devSurf.devView.DeviceAxOverlay = false
 	tt.Frame()
 
 	andTexts := strings.Join(tt.Texts(), " | ")
@@ -489,7 +489,7 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 	}
 
 	// 3. External session close reconciles open workspace back to picker + renders failed host update banner
-	devSurf.DeviceTarget = &deviceTargetRef{
+	devSurf.devView.DeviceTarget = &deviceTargetRef{
 		ServerID: localServerID,
 		HostID:   devicesvc.LocalHostID,
 		DeviceID: "IOS-1",
@@ -509,7 +509,7 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 		Sessions: []devicesvc.DeviceSession{},
 		Revision: 3,
 	})
-	if devSurf.DeviceTarget != nil {
+	if devSurf.devView.DeviceTarget != nil {
 		t.Fatal("expected active workspace target to clear when its session ends externally")
 	}
 	tt.Frame()

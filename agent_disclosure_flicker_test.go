@@ -38,7 +38,7 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "running"
 	sv.activeTurnID = "turn-live"
 
@@ -132,14 +132,14 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 	sv.contentSeq++
 
 	pv := a.agent.ensurePaneView(blkID)
-	pv.pinnedBottom = true
+	pv.creating.pinnedBottom = true
 	pv.scroll.Y = 1e9
 	for i := 0; i < 6; i++ {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
 
-	turnHeightsBefore := len(pv.turnHeights)
+	turnHeightsBefore := len(pv.mdLayout.turnHeights)
 	if turnHeightsBefore < 8 {
 		t.Fatalf("expected turnHeights cache populated for long transcript, got %d", turnHeightsBefore)
 	}
@@ -166,8 +166,8 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 		}
 		tt.Frame()
 
-		if len(pv.turnHeights) < turnHeightsBefore {
-			t.Fatalf("frame %d: disclosure click wiped turnHeights (%d -> %d)", frame, turnHeightsBefore, len(pv.turnHeights))
+		if len(pv.mdLayout.turnHeights) < turnHeightsBefore {
+			t.Fatalf("frame %d: disclosure click wiped turnHeights (%d -> %d)", frame, turnHeightsBefore, len(pv.mdLayout.turnHeights))
 		}
 		curBtn, ok := findAccessContaining(tt, "2 updates")
 		if !ok {
@@ -219,7 +219,7 @@ func TestAgentToolCardShowMoreDoesNotFlashOnFirstFrame(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	var outLines []string
 	for i := 1; i <= 40; i++ {
 		outLines = append(outLines, fmt.Sprintf("agent_ui.go:%d: matching line %02d for tool card expand animation check", i*10, i))
@@ -358,12 +358,12 @@ func TestAgentQueueDeckCollapseDoesNotFlashFullHeightOnFinalFrame(t *testing.T) 
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "running"
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run task"},
 	}
-	sv.queuedTurns = []agentsvc.QueuedTurn{
+	sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{
 		{ID: "q1", Prompt: "Queued follow-up 1 verifying smooth collapse with zero final-frame flash."},
 		{ID: "q2", Prompt: "Queued follow-up 2 verifying smooth collapse with zero final-frame flash."},
 	}
@@ -381,7 +381,7 @@ func TestAgentQueueDeckCollapseDoesNotFlashFullHeightOnFinalFrame(t *testing.T) 
 
 	// Clear the queue to trigger the collapse animation and verify no final-frame
 	// full-height bounce occurs when prog reaches <= 0.005.
-	sv.queuedTurns = nil
+	sv.schedUI.queuedTurns = nil
 	sv.contentSeq++
 	prevDeckTop := openTopY
 	for frame := 1; frame <= 36; frame++ {

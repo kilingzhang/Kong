@@ -21,7 +21,7 @@ func seedLongScrollSession(t *testing.T, a *app, sessID, repoDir string, turns i
 	}
 	wideLine := strings.Repeat("segment_alpha_beta_gamma_1234567890_", 8)
 	sv := a.agent.ensureSessionView(sessID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "idle"
 	baseMs := time.Now().Add(-time.Hour).UnixMilli()
 	var items []*agentRenderItem
@@ -93,7 +93,7 @@ func TestScrollFeelShortcutRegisterZeroAlloc(t *testing.T) {
 	stTester.Frame()
 	stTester.Frame()
 
-	s := &a.shortcuts
+	s := &a.subsystems.shortcuts
 	if got := testing.AllocsPerRun(50, func() { a.ensureCompiledShortcuts(s) }); got > 0 {
 		t.Fatalf("expected 0 allocs in ensureCompiledShortcuts, got %.1f", got)
 	}
@@ -129,7 +129,7 @@ func TestScrollFeelSessionTimelineBudgetAndWindowing(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if !pv.pinnedBottom {
+	if !pv.creating.pinnedBottom {
 		t.Fatal("expected long session initially pinned at bottom")
 	}
 	if pv.scroll.MaxY <= 1500 {
@@ -141,7 +141,7 @@ func TestScrollFeelSessionTimelineBudgetAndWindowing(t *testing.T) {
 	}
 
 	// Unpin into middle of timeline, warm up, and measure steady-state frame allocations.
-	pv.pinnedBottom = false
+	pv.creating.pinnedBottom = false
 	pv.scroll.Y = max(200, pv.scroll.MaxY-500)
 	tt.Frame()
 	tt.Frame()
@@ -153,7 +153,7 @@ func TestScrollFeelSessionTimelineBudgetAndWindowing(t *testing.T) {
 		}
 		tt.Frame()
 	})
-	t.Logf("steady-state 40-turn session scroll frame allocs=%.1f (turns=%d, cachedHeights=%d)", allocs, len(sv.items)/4, len(pv.turnHeights))
+	t.Logf("steady-state 40-turn session scroll frame allocs=%.1f (turns=%d, cachedHeights=%d)", allocs, len(sv.items)/4, len(pv.mdLayout.turnHeights))
 	if allocs > 8000 {
 		t.Fatalf("expected steady-state scroll frame allocs <= 8000 (down from ~186000), got %.1f", allocs)
 	}
@@ -193,14 +193,14 @@ func TestScrollFeelThreeInputsAndReduceMotion(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 
-			vp := pv.chatViewportBounds
+			vp := pv.mdLayout.chatViewportBounds
 			cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
 
 			// 1. Mouse wheel upward unpins cleanly and stays unpinned when new tokens arrive.
 			tt.Move(cx, cy)
 			tt.Wheel(cx, cy, 0, -140)
 			tt.Advance(220 * time.Millisecond)
-			if pv.pinnedBottom {
+			if pv.creating.pinnedBottom {
 				t.Fatalf("%s: mouse wheel upward should unpin from bottom (Y=%v MaxY=%v)", motionName, pv.scroll.Y, pv.scroll.MaxY)
 			}
 			savedY := pv.scroll.Y
@@ -213,7 +213,7 @@ func TestScrollFeelThreeInputsAndReduceMotion(t *testing.T) {
 			// Re-pin at bottom with wheel down.
 			tt.Wheel(cx, cy, 0, 400)
 			tt.Advance(250 * time.Millisecond)
-			if !pv.pinnedBottom {
+			if !pv.creating.pinnedBottom {
 				t.Fatalf("%s: wheel back to bottom should re-pin (Y=%v MaxY=%v)", motionName, pv.scroll.Y, pv.scroll.MaxY)
 			}
 
@@ -225,15 +225,15 @@ func TestScrollFeelThreeInputsAndReduceMotion(t *testing.T) {
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
 			tt.Frame()
-			if pv.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-20 {
-				t.Fatalf("%s: phased trackpad swipe should unpin upward: Y=%v MaxY=%v pinned=%v", motionName, pv.scroll.Y, pv.scroll.MaxY, pv.pinnedBottom)
+			if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-20 {
+				t.Fatalf("%s: phased trackpad swipe should unpin upward: Y=%v MaxY=%v pinned=%v", motionName, pv.scroll.Y, pv.scroll.MaxY, pv.creating.pinnedBottom)
 			}
 			// Re-pin back to bottom with phased trackpad downward.
 			tt.ScrollPhase(cx, cy, 0, 200, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
 			tt.Frame()
-			if !pv.pinnedBottom {
+			if !pv.creating.pinnedBottom {
 				t.Fatalf("%s: phased trackpad down should re-pin (Y=%v MaxY=%v)", motionName, pv.scroll.Y, pv.scroll.MaxY)
 			}
 
@@ -252,8 +252,8 @@ func TestScrollFeelThreeInputsAndReduceMotion(t *testing.T) {
 			tt.Frame()
 			tt.Release(barX, thumbY-110)
 			tt.Frame()
-			if pv.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-50 {
-				t.Fatalf("%s: scrollbar thumb drag upward should unpin: Y=%v MaxY=%v pinned=%v", motionName, pv.scroll.Y, pv.scroll.MaxY, pv.pinnedBottom)
+			if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-50 {
+				t.Fatalf("%s: scrollbar thumb drag upward should unpin: Y=%v MaxY=%v pinned=%v", motionName, pv.scroll.Y, pv.scroll.MaxY, pv.creating.pinnedBottom)
 			}
 		})
 	}
@@ -335,8 +335,8 @@ func TestScrollFeelCodeBlockAxisAndHistoryDisambiguation(t *testing.T) {
 	if cur := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID].SessionID; cur != sess2.ID {
 		t.Fatalf("horizontal swipe over scrollable code block navigated away from %s to %s instead of scrolling code block", sess2.ID, cur)
 	}
-	if a.agent.swipeDir != 0 {
-		t.Fatalf("expected content history swipe inactive while scrolling wide code block, got swipeDir=%d", a.agent.swipeDir)
+	if a.agent.paletteNav.swipeDir != 0 {
+		t.Fatalf("expected content history swipe inactive while scrolling wide code block, got swipeDir=%d", a.agent.paletteNav.swipeDir)
 	}
 	if a.collapsed {
 		t.Fatal("horizontal swipe over scrollable code block collapsed the desktop sidebar")
@@ -445,20 +445,20 @@ func TestScrollFeelTraditionalDirectionGesturesAndTerminalMultiplier(t *testing.
 	}
 
 	// Compact drawer under Traditional Scrolling: physical swipe RIGHT opens, physical swipe LEFT closes.
-	a.compactWorkspace = true
-	a.compactSidebarOpen = false
-	a.gestureX = 0
+	a.compactNavA.compactWorkspace = true
+	a.compactNavA.compactSidebarOpen = false
+	a.winLifecycle.gestureX = 0
 	if !a.handleCompactSidebarTrackpadSwipe(ui.InputEvent{
 		Kind: ui.InputScroll, Precise: true, X: 20, DX: 80,
 		ScrollDirection: ui.ScrollDirectionTraditional, Time: now.Add(2 * time.Second),
-	}) || !a.compactSidebarOpen {
-		t.Fatalf("traditional physical swipe RIGHT should open compact sidebar (open=%v)", a.compactSidebarOpen)
+	}) || !a.compactNavA.compactSidebarOpen {
+		t.Fatalf("traditional physical swipe RIGHT should open compact sidebar (open=%v)", a.compactNavA.compactSidebarOpen)
 	}
 	if !a.handleCompactSidebarTrackpadCloseWithContext(nil, ui.InputEvent{
 		Kind: ui.InputScroll, Precise: true, X: 120, DX: -80,
 		ScrollDirection: ui.ScrollDirectionTraditional, Time: now.Add(2500 * time.Millisecond),
-	}) || a.compactSidebarOpen {
-		t.Fatalf("traditional physical swipe LEFT should close compact sidebar (open=%v)", a.compactSidebarOpen)
+	}) || a.compactNavA.compactSidebarOpen {
+		t.Fatalf("traditional physical swipe LEFT should close compact sidebar (open=%v)", a.compactNavA.compactSidebarOpen)
 	}
 }
 
@@ -489,7 +489,7 @@ func TestScrollFeelSystemScrollbarPreferences(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{TextScale: 1, AlwaysShowScrollbars: false})
 	tt.Frame()
 	tt.Advance(2 * time.Second)
-	vp := pv.chatViewportBounds
+	vp := pv.mdLayout.chatViewportBounds
 	if vp.W <= 0 || vp.H <= 0 {
 		t.Fatalf("invalid chat viewport bounds: %+v", vp)
 	}

@@ -1,0 +1,488 @@
+package main
+
+import (
+	"context"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/kongd"
+	"time"
+)
+
+func remoteDesktopKeyUpName(name string) string {
+	switch name {
+	case "cmd":
+		return "command"
+	case "ctrl":
+		return "control"
+	}
+	return name
+}
+
+func remoteDesktopReleaseEvents(mods map[string]bool, displayID uint32) []kongd.RemoteHostInputEvent {
+	events := make([]kongd.RemoteHostInputEvent, 0, len(mods))
+	for _, name := range []string{"cmd", "ctrl", "alt", "shift"} {
+		if mods[name] {
+			events = append(events, kongd.RemoteHostInputEvent{
+				Kind: "key_up", DisplayID: displayID, Key: remoteDesktopKeyUpName(name),
+			})
+		}
+	}
+	return events
+}
+
+func releaseRemoteKeys(client *kongd.Client, sessionID, leaseID string, mods map[string]bool, displayID uint32) {
+	events := remoteDesktopReleaseEvents(mods, displayID)
+	for name := range mods {
+		delete(mods, name)
+	}
+	if len(events) == 0 || client == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, _ = client.Call(ctx, "remotehost.input.send", map[string]any{
+			"session_id": sessionID, "lease_id": leaseID, "events": events,
+		}, nil)
+	}()
+}
+
+func (a *app) sendRemoteDesktopInput(events []kongd.RemoteHostInputEvent) {
+	st := a.remoteDesktopState()
+	if len(events) == 0 || st.leaseID == "" {
+		return
+	}
+	stream := st.stream
+	client := st.client
+	sessionID := st.sessionID
+	leaseID := st.leaseID
+	if stream != nil {
+		stream.SendInputAsync(leaseID, events)
+		return
+	}
+	if client == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		_, _ = client.Call(ctx, "remotehost.input.send", map[string]any{
+			"session_id": sessionID, "lease_id": leaseID, "events": events,
+		}, nil)
+	}()
+}
+
+func remoteDesktopNormalizedPointWithViewport(px, py float32, view ui.Rect, frameW, frameH int, zoom, panX, panY float64) (float64, float64, bool) {
+	ux, uy := px, py
+	if zoom > 1.001 && view.W > 0 && view.H > 0 {
+		cx := view.W / 2
+		cy := view.H / 2
+		ux = float32((float64(px)-float64(cx)-panX*float64(view.W))/zoom) + cx
+		uy = float32((float64(py)-float64(cy)-panY*float64(view.H))/zoom) + cy
+	}
+	x, y, w, h := remoteDesktopLetterbox(view.W, view.H, frameW, frameH)
+	if w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	nx := (ux - x) / w
+	ny := (uy - y) / h
+	if nx < 0 || nx > 1 || ny < 0 || ny > 1 {
+		return 0, 0, false
+	}
+	return float64(nx), float64(ny), true
+}
+
+// remoteDesktopNormalizedPointClamped maps any pointer coordinate (even in
+// letterbox margins during an active drag) into [0, 1] so drags and mouse_up
+// are never dropped at screen edges.
+func remoteDesktopNormalizedPointClamped(px, py float32, view ui.Rect, frameW, frameH int, zoom, panX, panY float64) (float64, float64, bool) {
+	ux, uy := px, py
+	if zoom > 1.001 && view.W > 0 && view.H > 0 {
+		cx := view.W / 2
+		cy := view.H / 2
+		ux = float32((float64(px)-float64(cx)-panX*float64(view.W))/zoom) + cx
+		uy = float32((float64(py)-float64(cy)-panY*float64(view.H))/zoom) + cy
+	}
+	x, y, w, h := remoteDesktopLetterbox(view.W, view.H, frameW, frameH)
+	if w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	return remoteDesktopClamp01(float64((ux - x) / w)), remoteDesktopClamp01(float64((uy - y) / h)), true
+}
+
+// remoteDesktopPointToView maps normalized 0..1 display coordinates back into
+// view pixel coordinates (accounting for letterbox and GPU zoom/pan) so the
+// mobile virtual cursor sits on the exact target pixel.
+func remoteDesktopPointToView(nx, ny float64, view ui.Rect, frameW, frameH int, zoom, panX, panY float64) (float32, float32, bool) {
+	if view.W <= 0 || view.H <= 0 {
+		return 0, 0, false
+	}
+	x, y, w, h := remoteDesktopLetterbox(view.W, view.H, frameW, frameH)
+	if w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	ux := x + float32(remoteDesktopClamp01(nx))*w
+	uy := y + float32(remoteDesktopClamp01(ny))*h
+	if zoom > 1.001 {
+		cx := view.W / 2
+		cy := view.H / 2
+		ux = float32(float64(ux-cx)*zoom+panX*float64(view.W)) + cx
+		uy = float32(float64(uy-cy)*zoom+panY*float64(view.H)) + cy
+	}
+	return ux, uy, true
+}
+
+func remoteDesktopUICursor(shape string) ui.Cursor {
+	switch shape {
+	case "pointer":
+		return ui.CursorPointer
+	case "text":
+		return ui.CursorText
+	case "crosshair":
+		return ui.CursorCrosshair
+	case "grab":
+		return ui.CursorGrab
+	case "grabbing":
+		return ui.CursorGrabbing
+	case "resize_ew":
+		return ui.CursorResizeEW
+	case "resize_ns":
+		return ui.CursorResizeNS
+	case "not_allowed":
+		return ui.CursorNotAllowed
+	default:
+		return ui.CursorDefault
+	}
+}
+
+func remoteDesktopClamp01(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+func (a *app) remoteDesktopSetViewport(zoom, panX, panY float64) {
+	st := a.remoteDesktopState()
+	if zoom <= 1.01 {
+		zoom, panX, panY = 1, 0, 0
+	} else if zoom > 4 {
+		zoom = 4
+	}
+	maxPan := (zoom - 1) / 2
+	if maxPan < 0 {
+		maxPan = 0
+	}
+	if panX < -maxPan {
+		panX = -maxPan
+	} else if panX > maxPan {
+		panX = maxPan
+	}
+	if panY < -maxPan {
+		panY = -maxPan
+	} else if panY > maxPan {
+		panY = maxPan
+	}
+	st.zoom, st.softKB.panX, st.softKB.panY = zoom, panX, panY
+	if st.svc != nil {
+		_ = st.svc.SetViewport(zoom, panX, panY)
+	}
+	if zoom <= 1.01 {
+		st.viewportHUD.scaleActual = false
+	}
+}
+
+// remoteDesktopActualScale computes the zoom factor that displays the remote
+// display at crisp 1:1 actual pixels relative to the current Fit-to-Window view.
+func remoteDesktopActualScale(st *remoteDesktopState) float64 {
+	if st == nil || st.decoder.frameW <= 0 || st.decoder.frameH <= 0 || st.viewportHUD.lastCanvasW <= 0 || st.viewportHUD.lastCanvasH <= 0 {
+		return 1.5
+	}
+	_, _, fitW, fitH := remoteDesktopLetterbox(st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH, st.decoder.frameW, st.decoder.frameH)
+	if fitW <= 0 || fitH <= 0 {
+		return 1.5
+	}
+	z := float64(st.decoder.frameW) / float64(fitW)
+	if z < 1.15 {
+		return 1.5
+	}
+	if z > 4 {
+		return 4
+	}
+	return z
+}
+
+func (a *app) remoteDesktopToggleScale() {
+	st := a.remoteDesktopState()
+	if st.svc != nil && st.codec.IsVideo() {
+		nextActual := st.zoom <= 1.01
+		st.viewportHUD.scaleActual = nextActual
+		_ = st.svc.SetScaleMode(nextActual)
+		a.invalidateAllWindows()
+		return
+	}
+	if st.zoom > 1.01 {
+		st.viewportHUD.scaleActual = false
+		a.remoteDesktopSetViewport(1, 0, 0)
+	} else {
+		st.viewportHUD.scaleActual = true
+		a.remoteDesktopSetViewport(remoteDesktopActualScale(st), 0, 0)
+	}
+	a.invalidateAllWindows()
+}
+
+// remoteDesktopTapModifier implements 3-state modifier ergonomics:
+// single tap -> one-shot sticky (accent circle, auto-releases after next key),
+// double tap within 420ms -> locked (accent circle + white underline bar),
+// tap while locked -> unlock & release.
+func (a *app) remoteDesktopTapModifier(id, keyName string, now time.Time) {
+	st := a.remoteDesktopState()
+	if st.softKB.modifiers == nil {
+		st.softKB.modifiers = map[string]bool{}
+	}
+	if st.softKB.modLocked == nil {
+		st.softKB.modLocked = map[string]bool{}
+	}
+	if st.softKB.modLastTap == nil {
+		st.softKB.modLastTap = map[string]time.Time{}
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if st.softKB.modLocked[id] {
+		delete(st.softKB.modLocked, id)
+		delete(st.softKB.modifiers, id)
+		delete(st.softKB.modLastTap, id)
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+			Kind: "key_up", DisplayID: st.target.DisplayID, Key: keyName,
+			Modifiers: remoteDesktopEventModifiers(st, 0),
+		}})
+		return
+	}
+	if st.softKB.modifiers[id] {
+		if prev := st.softKB.modLastTap[id]; !prev.IsZero() && now.Sub(prev) <= 420*time.Millisecond {
+			st.softKB.modLocked[id] = true
+			st.softKB.modLastTap[id] = now
+			return
+		}
+		delete(st.softKB.modifiers, id)
+		delete(st.softKB.modLastTap, id)
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+			Kind: "key_up", DisplayID: st.target.DisplayID, Key: keyName,
+			Modifiers: remoteDesktopEventModifiers(st, 0),
+		}})
+		return
+	}
+	st.softKB.modifiers[id] = true
+	st.softKB.modLastTap[id] = now
+	a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+		Kind: "key_down", DisplayID: st.target.DisplayID, Key: keyName,
+		Modifiers: remoteDesktopEventModifiers(st, 0),
+	}})
+}
+
+// remoteDesktopModifierPressDown handles pointer-down on a 4-state mobile
+// modifier key (hold >= 300ms -> active while held, released on lift;
+// quick tap -> one-shot sticky; double tap -> locked; tap while locked -> off).
+func (a *app) remoteDesktopModifierPressDown(id, keyName string, now time.Time) {
+	st := a.remoteDesktopState()
+	if st.softKB.modifiers == nil {
+		st.softKB.modifiers = map[string]bool{}
+	}
+	if st.softKB.modHoldStart == nil {
+		st.softKB.modHoldStart = map[string]time.Time{}
+	}
+	if st.softKB.modHolding == nil {
+		st.softKB.modHolding = map[string]bool{}
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	st.softKB.modHoldStart[id] = now
+	if !st.softKB.modifiers[id] {
+		st.softKB.modHolding[id] = true
+		st.softKB.modifiers[id] = true
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+			Kind: "key_down", DisplayID: st.target.DisplayID, Key: keyName,
+			Modifiers: remoteDesktopEventModifiers(st, 0),
+		}})
+	} else {
+		st.softKB.modHolding[id] = false
+	}
+}
+
+// remoteDesktopModifierPressUp resolves pointer-up for a 4-state modifier key.
+func (a *app) remoteDesktopModifierPressUp(id, keyName string, now time.Time) {
+	st := a.remoteDesktopState()
+	if now.IsZero() {
+		now = time.Now()
+	}
+	started := st.softKB.modHoldStart[id]
+	wasHolding := st.softKB.modHolding[id]
+	delete(st.softKB.modHoldStart, id)
+	delete(st.softKB.modHolding, id)
+	if !started.IsZero() && now.Sub(started) >= 300*time.Millisecond {
+		// Press-and-hold released: immediately lift the modifier.
+		delete(st.softKB.modLocked, id)
+		delete(st.softKB.modifiers, id)
+		delete(st.softKB.modLastTap, id)
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+			Kind: "key_up", DisplayID: st.target.DisplayID, Key: keyName,
+			Modifiers: remoteDesktopEventModifiers(st, 0),
+		}})
+		return
+	}
+	if wasHolding {
+		// Quick tap from Off: key_down already sent on down; mark sticky timestamp.
+		if st.softKB.modLastTap == nil {
+			st.softKB.modLastTap = map[string]time.Time{}
+		}
+		st.softKB.modLastTap[id] = now
+		return
+	}
+	// Quick tap while already sticky or locked: delegate to 3-state transition.
+	a.remoteDesktopTapModifier(id, keyName, now)
+}
+
+// remoteDesktopConsumeStickyModifiers releases one-shot sticky modifiers after
+// a key or click while preserving double-tap locked modifiers.
+func (a *app) remoteDesktopConsumeStickyModifiers() {
+	st := a.remoteDesktopState()
+	if len(st.softKB.modifiers) == 0 {
+		return
+	}
+	var ups []kongd.RemoteHostInputEvent
+	for _, name := range []string{"cmd", "ctrl", "alt", "shift"} {
+		if st.softKB.modifiers[name] && !st.softKB.modLocked[name] {
+			delete(st.softKB.modifiers, name)
+			delete(st.softKB.modLastTap, name)
+			ups = append(ups, kongd.RemoteHostInputEvent{
+				Kind: "key_up", DisplayID: st.target.DisplayID, Key: remoteDesktopKeyUpName(name),
+			})
+		}
+	}
+	if len(ups) > 0 {
+		a.sendRemoteDesktopInput(ups)
+	}
+}
+
+func (a *app) remoteDesktopShowToast(text string) {
+	if text == "" {
+		return
+	}
+	st := a.remoteDesktopState()
+	st.softKB.toastText = text
+	st.softKB.toastUntil = time.Now().Add(1800 * time.Millisecond)
+	gen := st.gen
+	until := st.softKB.toastUntil
+	a.invalidateAllWindows()
+	go func() {
+		time.Sleep(1850 * time.Millisecond)
+		a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			if cur.softKB.toastUntil.Equal(until) {
+				cur.softKB.toastText = ""
+				cur.softKB.toastUntil = time.Time{}
+			}
+		})
+	}()
+}
+
+func (a *app) remoteDesktopSyncClipboardToHost() {
+	st := a.remoteDesktopState()
+	if st.stream == nil || st.leaseID == "" {
+		return
+	}
+	stream := st.stream
+	leaseID := st.leaseID
+	text := ""
+	if st.cursorClip.readClipboard != nil {
+		text = st.cursorClip.readClipboard()
+	}
+	if text != "" {
+		st.cursorClip.lastClipboard = text
+		a.remoteDesktopShowToast(a.msg().RemoteDesktopToastClipboardSent())
+		stream.SendClipboardAsync(leaseID, &text, nil)
+		return
+	}
+	// Rich image clipboard fallback when pasteboard holds an image instead of text.
+	if st.svc != nil {
+		if png, err := st.svc.ReadClipboardImage(); err == nil && len(png) > 0 {
+			a.remoteDesktopShowToast(a.msg().RemoteDesktopToastClipboardImageSent())
+			stream.SendClipboardAsync(leaseID, nil, png)
+		}
+	}
+}
+
+func (a *app) remoteDesktopToggleAudio() {
+	st := a.remoteDesktopState()
+	st.avDisplay.audioEnabled = !st.avDisplay.audioEnabled
+	if st.svc != nil {
+		_ = st.svc.SetAudioEnabled(st.avDisplay.audioEnabled && st.phase == remoteDesktopStreaming)
+	}
+	// If audio is enabled now but the active stream didn't enable host audio capture,
+	// restart the capture so ScreenCaptureKit starts streaming AAC audio.
+	if st.avDisplay.audioEnabled && !st.avDisplay.audioCaptured && st.phase == remoteDesktopStreaming && st.target.Kind == "display" && st.client != nil {
+		a.startRemoteDesktopTarget(st.target, false)
+		return
+	}
+	a.invalidateAllWindows()
+}
+
+func (a *app) remoteDesktopToggleHDR() {
+	st := a.remoteDesktopState()
+	st.avDisplay.hdrEnabled = !st.avDisplay.hdrEnabled
+	if st.avDisplay.hdrEnabled {
+		st.avDisplay.chroma444Enabled = false
+	}
+	if st.targetValid() && st.client != nil && st.target.Kind == "display" {
+		a.startRemoteDesktopTarget(st.target, false)
+		return
+	}
+	a.invalidateAllWindows()
+}
+
+func (a *app) remoteDesktopToggleChroma444() {
+	st := a.remoteDesktopState()
+	st.avDisplay.chroma444Enabled = !st.avDisplay.chroma444Enabled
+	if st.avDisplay.chroma444Enabled {
+		st.avDisplay.hdrEnabled = false
+	}
+	if st.targetValid() && st.client != nil && st.target.Kind == "display" {
+		a.startRemoteDesktopTarget(st.target, false)
+		return
+	}
+	a.invalidateAllWindows()
+}
+
+func remoteDesktopEffectiveCursorScale(scale float64) float64 {
+	if scale <= 0 {
+		return 1.0
+	}
+	if scale < 0.75 {
+		return 0.75
+	}
+	if scale > 2.5 {
+		return 2.5
+	}
+	return scale
+}
+
+func (a *app) remoteDesktopSetCursorScale(scale float64) {
+	st := a.remoteDesktopState()
+	st.cursorClip.cursorScale = remoteDesktopEffectiveCursorScale(scale)
+	a.syncRemoteDesktopNativeInteraction()
+	a.invalidateAllWindows()
+}
+
+func (a *app) remoteDesktopStartPiP() {
+	st := a.remoteDesktopState()
+	if st.svc == nil || st.phase != remoteDesktopStreaming {
+		return
+	}
+	st.avDisplay.pipArmed = true
+	_ = st.svc.SetPiPEnabled(true)
+	_ = st.svc.StartPiP()
+	a.invalidateAllWindows()
+}

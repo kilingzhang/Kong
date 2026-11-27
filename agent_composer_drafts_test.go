@@ -25,8 +25,8 @@ func newComposerDraftPersistTestApp(t *testing.T, svc *agentsvc.Service, prefsPa
 	a.motion = int(motionOff)
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Models: []agentsvc.ModelOption{
@@ -81,7 +81,7 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 		}},
 	}
 	sv1 := a.agent.ensureSessionView(s1.ID)
-	sv1.hydrated = true
+	sv1.hydration.hydrated = true
 	sv1.pendingRequests = []agentsvc.PendingRequest{pendingReq}
 	a.switchBlockSession(blk, s1.ID)
 	tt.Frame()
@@ -95,8 +95,8 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	pv.attachments = []string{noteFile}
 	pv.selectedSkills = []agentsvc.SkillInput{{Name: "review", Path: "/tmp/review"}}
 	pv.mentions = []agentsvc.MentionInput{{Name: "note.txt", Path: noteFile}}
-	pv.reqActiveID = "req-1"
-	pv.reqDraftAnswers = map[string][]string{"q1": {"Allow"}}
+	pv.reqDeck.reqActiveID = "req-1"
+	pv.reqDeck.reqDraftAnswers = map[string][]string{"q1": {"Allow"}}
 	tt.Frame()
 	if pv.draft != "unsent draft in s1" {
 		t.Fatalf("expected typed s1 draft, got %q", pv.draft)
@@ -126,8 +126,8 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	if len(pv.mentions) != 1 || pv.mentions[0].Name != "note.txt" {
 		t.Fatalf("expected restored s1 mention, got %+v", pv.mentions)
 	}
-	if !slices.Equal(pv.reqDraftAnswers["q1"], []string{"Allow"}) {
-		t.Fatalf("expected restored s1 reqDraftAnswers, got %+v", pv.reqDraftAnswers)
+	if !slices.Equal(pv.reqDeck.reqDraftAnswers["q1"], []string{"Allow"}) {
+		t.Fatalf("expected restored s1 reqDraftAnswers, got %+v", pv.reqDeck.reqDraftAnswers)
 	}
 
 	// 4. Switch to unbound New Session draft, type text, switch away, then return via New chat.
@@ -138,7 +138,7 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	}
 	pv.draft = "unsent new session draft"
 	pv.attachments = []string{draftFile}
-	pv.sandboxOverride = agentsvc.RuntimeModeReadOnly
+	pv.pickerUI.sandboxOverride = agentsvc.RuntimeModeReadOnly
 	tt.Frame()
 
 	// Switch to s2, then back to New Session via agentCreateSession.
@@ -155,8 +155,8 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	if len(pv.attachments) != 1 || pv.attachments[0] != draftFile {
 		t.Fatalf("expected unbound draft attachment restored, got %v", pv.attachments)
 	}
-	if pv.sandboxOverride != agentsvc.RuntimeModeReadOnly {
-		t.Fatalf("expected unbound draft sandbox override restored, got %q", pv.sandboxOverride)
+	if pv.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+		t.Fatalf("expected unbound draft sandbox override restored, got %q", pv.pickerUI.sandboxOverride)
 	}
 
 	// 5. Simulate an unexpected crash/restart: construct a fresh app reading the same StateDir.
@@ -174,21 +174,21 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	if len(pvB.attachments) != 1 || pvB.attachments[0] != draftFile {
 		t.Fatalf("expected unbound draft attachment restored after restart, got %v", pvB.attachments)
 	}
-	if pvB.sandboxOverride != agentsvc.RuntimeModeReadOnly {
-		t.Fatalf("expected unbound draft sandbox override restored after restart, got %q", pvB.sandboxOverride)
+	if pvB.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+		t.Fatalf("expected unbound draft sandbox override restored after restart, got %q", pvB.pickerUI.sandboxOverride)
 	}
 
 	// Switching to s1 and s2 in the restarted app restores their persisted drafts too.
 	svB1 := b.agent.ensureSessionView(s1.ID)
-	svB1.hydrated = true
+	svB1.hydration.hydrated = true
 	svB1.pendingRequests = []agentsvc.PendingRequest{pendingReq}
 	b.switchBlockSession(blkB, s1.ID)
 	ttB.Frame()
 	if pvB.draft != "unsent draft in s1" || len(pvB.attachments) != 1 || pvB.attachments[0] != noteFile {
 		t.Fatalf("expected s1 draft+attachment after restart, got draft=%q atts=%v", pvB.draft, pvB.attachments)
 	}
-	if !slices.Equal(pvB.reqDraftAnswers["q1"], []string{"Allow"}) {
-		t.Fatalf("expected s1 reqDraftAnswers after restart, got %+v", pvB.reqDraftAnswers)
+	if !slices.Equal(pvB.reqDeck.reqDraftAnswers["q1"], []string{"Allow"}) {
+		t.Fatalf("expected s1 reqDraftAnswers after restart, got %+v", pvB.reqDeck.reqDraftAnswers)
 	}
 	if _, ok := ttB.AccessByRole(ui.RoleTextField, a.msg().AgentComposerPlaceholder()); !ok {
 		t.Fatalf("expected composer text field in restarted app")
@@ -397,7 +397,7 @@ func TestComposerDraftsFlushBeforeQuitAndCreationSnapshot(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	prefsPath := filepath.Join(t.TempDir(), "Kong", "preferences.json")
 	a := newComposerDraftPersistTestApp(t, h.svc, prefsPath)
-	a.runtimeReady = true // Simulate active desktop runtime using debounced timer.
+	a.winLifecycle.runtimeReady = true // Simulate active desktop runtime using debounced timer.
 	a.agent.composerDrafts.nowFn = func() time.Time { return time.Unix(1700000000, 0) }
 
 	proj, _, err := h.svc.AddProject("SnapRepo", h.repoDir)
@@ -513,7 +513,7 @@ func TestCrossNodeComposerDraftsBidirectionalKeyQualificationAndLiveSync(t *test
 	blk.Kind = blockKindAgentChat
 	blk.SessionID = remoteSID
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.lastSyncedDraft = captureComposerDraftSnapshot(qualifiedKey, pv)
+	pv.citations.lastSyncedDraft = captureComposerDraftSnapshot(qualifiedKey, pv)
 
 	rawPut, _ := json.Marshal(agentsvc.DraftEvent{
 		Action: "put",
@@ -590,7 +590,7 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 
 	blockID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.panes[blockID]
-	if pv == nil || pv.citationComment == nil {
+	if pv == nil || pv.citations.citationComment == nil {
 		t.Fatal("expected citation comment editor to open after clicking Cite")
 	}
 	if !tt.Focused(a.msg().AgentCitationComment()) {
@@ -612,7 +612,7 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 	a.handleServerDraftChangedEvent(localServerID, rawEcho)
 	tt.Frame()
 
-	if pv.citationComment == nil {
+	if pv.citations.citationComment == nil {
 		t.Fatal("self-echo draft_changed unexpectedly closed the citation comment popover")
 	}
 	if !tt.Focused(a.msg().AgentCitationComment()) {
@@ -621,28 +621,28 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 
 	// Also verify a stale server broadcast arriving while a newer local mutation is queued
 	// does not overwrite the newer draft or close active popups.
-	pv.citationComment.draft = "keep my note"
+	pv.citations.citationComment.draft = "keep my note"
 	pv.draft = echoDraft + "more"
 	a.setPersistedComposerDraft(key, persistedComposerDraft{
 		Key:       key,
 		SessionID: sess.ID,
 		Draft:     pv.draft,
 	}, true)
-	pv.lastSyncedDraft = captureComposerDraftSnapshot(key, pv)
+	pv.citations.lastSyncedDraft = captureComposerDraftSnapshot(key, pv)
 	a.handleServerDraftChangedEvent(localServerID, rawEcho)
 	tt.Frame()
 
 	if pv.draft != echoDraft+"more" {
 		t.Fatalf("stale draft_changed clobbered pending local draft: got %q", pv.draft)
 	}
-	if pv.citationComment == nil || pv.citationComment.draft != "keep my note" {
-		t.Fatalf("stale draft_changed clobbered citation comment state: %#v", pv.citationComment)
+	if pv.citations.citationComment == nil || pv.citations.citationComment.draft != "keep my note" {
+		t.Fatalf("stale draft_changed clobbered citation comment state: %#v", pv.citations.citationComment)
 	}
 }
 
 func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testing.T) {
 	a := newApp()
-	a.runtimeReady = true
+	a.winLifecycle.runtimeReady = true
 	nowMs := int64(1_700_000_000_000)
 	a.agent.composerDrafts.nowFn = func() time.Time { return time.UnixMilli(nowMs) }
 

@@ -8,8 +8,8 @@ import (
 )
 
 func (a *app) activeAppTheme(dark bool) (AppTheme, bool) {
-	if a.themeEditorOpen() && a.themes.preview && (a.themes.draft.Appearance == "dark") == dark {
-		return a.themes.draft, true
+	if a.themeEditorOpen() && a.subsystems.themes.preview && (a.subsystems.themes.draft.Appearance == "dark") == dark {
+		return a.subsystems.themes.draft, true
 	}
 	return a.findTheme(selectedThemeID(a.prefs.Themes, dark))
 }

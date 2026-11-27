@@ -1,0 +1,505 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/kongd"
+	"kong/locales"
+	"math"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// renderSnugAllAppsSpringBoard renders Snug's 4-column iOS SpringBoard icon grid
+// OR A-Z + # Mandarin Pinyin grouped list (Snug AppList.grouped / TouchSearchPage).
+func (a *app) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, availW float32, cols int) {
+	filtered := rdFilterAllApps(st.appLib.remoteApps, st.appLib.appSearch)
+	if len(filtered) == 0 {
+		msg := tx.RemoteDesktopAppEmptyAll()
+		if !st.appLib.appsLoaded && st.client != nil {
+			msg = tx.RemoteDesktopAppLoading()
+		}
+		ui.Box(c).Grow(1).FillWidth().Center().Children(func() {
+			ui.Text(c, msg).FontSize(13.5).TextColor(sp.secondary)
+		})
+		return
+	}
+	if cols < 3 {
+		cols = 4
+	}
+	const gap = float32(10)
+	tileW := (availW - gap*float32(cols-1)) / float32(cols)
+	if tileW < 64 {
+		tileW = 64
+	}
+	iconSize := min(float32(56), max(float32(44), tileW*0.66))
+
+	ui.Scroll(c.Key("rd-app-all-scroll")).TrackScroll(&st.appStage.appAllScroll).Grow(1).FillWidth().MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().Gap(12).Padding(2, 0, 16, 0).Children(func() {
+			// Compact Grid / A–Z toggle row at top of All Apps.
+			ui.Row(c.Key("rd-all-view-toggle")).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(6).Children(func() {
+				togglePill := func(key, lbl string, active bool, onClick func()) {
+					b := ui.ButtonBase(c.Key(key)).Height(24).Padding(0, 10).Radius(12).Center().
+						Label(lbl).AccessSelected(active)
+					fg := sp.secondary
+					if active {
+						b.Background(sp.tintBg).Border(0.5, sp.tintBorder)
+						fg = sp.tintOnBg
+					} else {
+						b.Background(sp.fieldBg).Border(0.5, sp.sep)
+					}
+					b.Children(func() {
+						ui.Text(c, lbl).FontSize(11).FontWeight(600).TextColor(fg).SingleLine()
+					})
+					b.OnClick(onClick)
+				}
+				togglePill("rd-all-mode-grid", tx.RemoteDesktopAppListGrid(), !st.appStage.appAllAZMode, func() {
+					playTouchHapticSelection(c)
+					st.appStage.appAllAZMode = false
+					a.invalidateAllWindows()
+				})
+				togglePill("rd-all-mode-az", tx.RemoteDesktopAppListAZ(), st.appStage.appAllAZMode, func() {
+					playTouchHapticSelection(c)
+					st.appStage.appAllAZMode = true
+					a.invalidateAllWindows()
+				})
+			})
+
+			if st.appStage.appAllAZMode {
+				// Snug TouchSearchPage empty-query A–Z + # Mandarin Pinyin grouped list.
+				winCountByBundle := map[string]int{}
+				for _, w := range st.windows {
+					if w.Width >= 80 && w.Height >= 60 && w.BundleID != "" {
+						winCountByBundle[strings.ToLower(w.BundleID)]++
+					}
+				}
+				letterGroups := rdGroupAppsByLetter(filtered)
+				for _, lg := range letterGroups {
+					ui.Text(c, lg.Letter).Padding(2, 4, 0, 4).FontSize(11.5).FontWeight(700).TextColor(sp.secondary)
+					ui.Column(c.Key("rd-az-card-"+lg.Letter)).FillWidth().Radius(13).Clip().
+						Background(sp.cardBg).Border(0.5, sp.sep).Children(func() {
+						for idx, item := range lg.Apps {
+							ap := item
+							if idx > 0 {
+								ui.Box(c).FillWidth().Height(0.5).Margin(0, 0, 0, 52).Background(sp.sep)
+							}
+							iconKey := ap.BundleID
+							if iconKey == "" {
+								iconKey = ap.Name
+							}
+							bmp := a.remoteDesktopAppIconBitmap(st, iconKey, ap.IconPNG)
+							_, isQuitting := st.appStage.appQuittingPIDs[ap.PID]
+							sub := tx.RemoteDesktopAppNotOpen()
+							if isQuitting {
+								sub = tx.RemoteDesktopAppQuitting()
+							} else if ap.Running {
+								sub = rdWindowCountSummary(tx, winCountByBundle[strings.ToLower(ap.BundleID)])
+							}
+							rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-az-app-%s-%d-%s", lg.Letter, idx, iconKey))).
+								FillWidth().Padding(9, 13).AlignItems(ui.Start).Label(ap.Name).Disabled(isQuitting)
+							rowBtn.Children(func() {
+								ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+									renderSnugAppIcon(c, sp, ap.Name, bmp, 30)
+									ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+										ui.Text(c, ap.Name).FontSize(14).FontWeight(500).TextColor(sp.label).SingleLine().Ellipsis("…")
+										ui.Text(c, sub).FontSize(11.5).TextColor(sp.secondary).SingleLine()
+									})
+									if ap.Running {
+										ui.Box(c).Size(6, 6).Radius(3).Background(sp.green).Shrink(0)
+									}
+								})
+							})
+							rowBtn.OnClick(func() {
+								playTouchHapticLight(c)
+								a.remoteDesktopOpenRemoteApp(ap)
+							})
+						}
+					})
+				}
+				return
+			}
+
+			for start := 0; start < len(filtered); start += cols {
+				end := min(len(filtered), start+cols)
+				ui.Row(c.Key(fmt.Sprintf("rd-sb-row-%d", start))).FillWidth().Gap(gap).AlignItems(ui.Start).Children(func() {
+					for idx := start; idx < end; idx++ {
+						appEntry := filtered[idx]
+						iconKey := appEntry.BundleID
+						if iconKey == "" {
+							iconKey = appEntry.Name
+						}
+						bmp := a.remoteDesktopAppIconBitmap(st, iconKey, appEntry.IconPNG)
+						_, isQuitting := st.appStage.appQuittingPIDs[appEntry.PID]
+						btn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-all-app-%d-%s", idx, iconKey))).
+							Width(tileW).Padding(4, 2).Radius(12).Label(appEntry.Name).Disabled(isQuitting)
+						if btn.Hovered() || btn.Pressed() {
+							btn.Background(sp.pillBg)
+						}
+						btn.Children(func() {
+							ui.Column(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+								renderSnugAppIcon(c, sp, appEntry.Name, bmp, iconSize)
+								ui.Text(c, appEntry.Name).FontSize(11.5).FontWeight(500).TextColor(sp.label).
+									SingleLine().MaxWidth(tileW - 4).Ellipsis("…")
+								if appEntry.Running {
+									ui.Box(c).Size(5, 5).Radius(2.5).Background(sp.green)
+								} else {
+									ui.Box(c).Size(5, 5)
+								}
+							})
+						})
+						btn.OnClick(func() {
+							playTouchHapticLight(c)
+							a.remoteDesktopOpenRemoteApp(appEntry)
+						})
+					}
+				})
+			}
+		})
+	})
+}
+
+// renderRDAppModeHomeBar renders the docked bottom HomeBarView when viewing
+// a placed Mac app window on iPhone / iPad, following Kong's active theme palette.
+func (a *app) renderRDAppModeHomeBar(c *ui.Context, p uiPalette, ch rdChromePalette, tx locales.Messages, isMobile bool) {
+	st := a.remoteDesktopState()
+	sp := rdAppModeColors(p, c.Theme().Dark)
+	_, right, bottom, left := c.SafeArea()
+	botPad := max(float32(6), bottom)
+	sideLeft := max(float32(12), left+8)
+	sideRight := max(float32(12), right+8)
+	controlling := st.phase == remoteDesktopStreaming && st.leaseID != ""
+
+	label := tx.RemoteDesktopAppBackToLibrary()
+	if st.appLib.activeAppWindow != nil && strings.TrimSpace(st.appLib.activeAppWindow.AppName) != "" {
+		label = strings.TrimSpace(st.appLib.activeAppWindow.AppName)
+	}
+
+	ui.Row(c.Key("rd-app-home-bar-wrap")).FillWidth().Shrink(0).
+		Height(40+botPad).Padding(4, sideRight, botPad, sideLeft).AlignItems(ui.Center).
+		Background(sp.homeBarBg).BorderWidth(0.5, 0, 0, 0).BorderColor(sp.sep).Children(func() {
+		// Left: Lossless Snapshot Camera button.
+		camBtn := ui.ButtonBase(c.Key("rd-snug-home-camera")).Size(34, 32).Radius(16).Center().
+			Label(tx.RemoteDesktopAppSnapshot()).Shrink(0)
+		if camBtn.Pressed() || camBtn.Hovered() {
+			camBtn.Background(sp.pillBg)
+		}
+		camBtn.Children(func() { rdCameraIcon.standardView(c, sp.secondary) })
+		camBtn.OnClick(func() {
+			playTouchHapticLight(c)
+			a.remoteDesktopTakeLosslessSnapshot()
+		})
+
+		// Center: Grabber + App Name (tap OR swipe up >= 12pt returns to App Library, Snug HomeBarView).
+		centerBtn := ui.ButtonBase(c.Key("rd-app-home-bar")).Grow(1).Height(34).Radius(13).Center().
+			Label(tx.RemoteDesktopAppLibraryTitle())
+		if centerBtn.Pressed() || centerBtn.Hovered() {
+			centerBtn.Background(sp.pillBg)
+		}
+		centerBtn.Children(func() {
+			ui.Column(c).Gap(2).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(36, 3.5).Radius(2).Background(sp.homeGrabber)
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					rdChevronUpIcon.standardView(c, sp.secondary).Shrink(0)
+					ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(sp.label).SingleLine().MaxWidth(170).Ellipsis("…")
+				})
+			})
+		})
+		centerBtn.HandleInput(func(ev ui.InputEvent) bool {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				st.appStage.homeBarSwipeActive = true
+				st.appStage.homeBarSwipeStartY = ev.Y
+				return true
+			case ui.InputPointerMove:
+				if st.appStage.homeBarSwipeActive && (st.appStage.homeBarSwipeStartY-ev.Y) >= 12 {
+					st.appStage.homeBarSwipeActive = false
+					playTouchHapticSelection(c)
+					a.remoteDesktopOpenAppLibrary(st)
+					a.syncRemoteDesktopNativeInteraction()
+					a.invalidateAllWindows()
+					return true
+				}
+				return st.appStage.homeBarSwipeActive
+			case ui.InputPointerUp:
+				if st.appStage.homeBarSwipeActive {
+					st.appStage.homeBarSwipeActive = false
+					playTouchHapticSelection(c)
+					a.remoteDesktopOpenAppLibrary(st)
+					a.syncRemoteDesktopNativeInteraction()
+					a.invalidateAllWindows()
+					return true
+				}
+				return false
+			}
+			return false
+		})
+		// Keep OnClick wired for keyboard/accessibility/ui.Tester activation.
+		centerBtn.OnClick(func() {
+			st.appStage.homeBarSwipeActive = false
+			playTouchHapticSelection(c)
+			a.remoteDesktopOpenAppLibrary(st)
+			a.syncRemoteDesktopNativeInteraction()
+			a.invalidateAllWindows()
+		})
+
+		// Right: Keyboard + More (⋯) buttons.
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+			kbBtn := ui.ButtonBase(c.Key("rd-snug-home-kb")).Size(34, 32).Radius(16).Center().
+				Label(tx.RemoteDesktopKeyboard()).Disabled(!controlling)
+			kbCol := sp.secondary
+			if !controlling {
+				kbCol = sp.tertiary
+			} else if kbBtn.Pressed() || kbBtn.Hovered() {
+				kbBtn.Background(sp.pillBg)
+			}
+			kbBtn.Children(func() { rdKeyboardIcon.standardView(c, kbCol) })
+			kbBtn.OnClick(func() {
+				playTouchHapticSelection(c)
+				st.softKB.keyboardOpen = !st.softKB.keyboardOpen
+				if st.softKB.keyboardOpen {
+					st.menusA.mobileSheetOpen = false
+					if runtime.GOOS == "ios" && st.svc != nil && st.codec.IsVideo() {
+						_ = st.svc.SetKeyboardVisible(true)
+					} else {
+						st.softKB.kbPendingFocus = true
+						st.softKB.kbFocusBind = true
+					}
+				} else {
+					st.softKB.kbFocusBind = false
+					if runtime.GOOS == "ios" && st.svc != nil && st.codec.IsVideo() {
+						_ = st.svc.SetKeyboardVisible(false)
+					} else {
+						a.blurFocusedInputs(c)
+					}
+				}
+				a.invalidateAllWindows()
+			})
+
+			moreBtn := ui.ButtonBase(c.Key("rd-snug-home-more")).Size(34, 32).Radius(16).Center().
+				Label(tx.RemoteDesktopMoreControls())
+			if moreBtn.Pressed() || moreBtn.Hovered() {
+				moreBtn.Background(sp.pillBg)
+			}
+			moreBtn.Children(func() { rdMoreIcon.standardView(c, sp.secondary) })
+			moreBtn.OnClick(func() {
+				playTouchHapticSelection(c)
+				st.menusA.mobileSheetOpen = !st.menusA.mobileSheetOpen
+				a.invalidateAllWindows()
+			})
+		})
+	})
+}
+
+// MARK: - Desktop Mode WindowSpot & Bring / Put Back (Snug WindowSpot + Desk.bring)
+
+type rdWindowSpotKind int
+
+const (
+	rdSpotHidden rdWindowSpotKind = iota
+	rdSpotOnThisDisplay
+	rdSpotOtherDisplay
+	rdSpotFullScreen
+)
+
+// rdWindowSpot implements Snug WindowSpot.init(frame:shown:displays:): classifies
+// where a window lives relative to the currently streamed display using its center
+// point in global display coordinates.
+func rdWindowSpot(w kongd.RemoteHostWindow, displays []kongd.RemoteHostDisplay, currentDisplayID uint32) (rdWindowSpotKind, string) {
+	if w.Minimized || w.Width <= 0 || w.Height <= 0 {
+		return rdSpotHidden, ""
+	}
+	cx := w.X + float64(w.Width)*0.5
+	cy := w.Y + float64(w.Height)*0.5
+	var host *kongd.RemoteHostDisplay
+	for i := range displays {
+		d := &displays[i]
+		if d.Width <= 0 || d.Height <= 0 {
+			continue
+		}
+		if cx >= d.X && cx < d.X+float64(d.Width) && cy >= d.Y && cy < d.Y+float64(d.Height) {
+			host = d
+			break
+		}
+	}
+	if host == nil {
+		return rdSpotHidden, ""
+	}
+	if w.IsOnScreen {
+		if currentDisplayID != 0 && host.ID == currentDisplayID {
+			return rdSpotOnThisDisplay, host.Name
+		}
+		return rdSpotOtherDisplay, host.Name
+	}
+	if math.Abs(w.X-host.X) <= 2 && math.Abs(w.Y-host.Y) <= 2 &&
+		math.Abs(float64(w.Width-host.Width)) <= 2 && math.Abs(float64(w.Height-host.Height)) <= 2 {
+		return rdSpotFullScreen, host.Name
+	}
+	return rdSpotHidden, ""
+}
+
+func rdWindowSpotLabel(tx locales.Messages, spot rdWindowSpotKind, displayName string) string {
+	switch spot {
+	case rdSpotOnThisDisplay:
+		return tx.RemoteDesktopWindowSpotHere()
+	case rdSpotFullScreen:
+		return tx.RemoteDesktopWindowSpotFullScreen()
+	case rdSpotOtherDisplay:
+		if strings.TrimSpace(displayName) != "" {
+			return strings.TrimSpace(displayName)
+		}
+		return tx.RemoteDesktopWindowSpotOther()
+	default:
+		return tx.RemoteDesktopWindowSpotHidden()
+	}
+}
+
+// rdDesktopWindowRow renders a Desktop Mode window picker item with Snug's
+// WindowSpot subtitle and one-tap "Bring here" / "Put Back" action button.
+func (a *app) rdDesktopWindowRow(
+	c *ui.Context,
+	key string,
+	ch rdChromePalette,
+	tx locales.Messages,
+	title, spotLabel string,
+	selected, disabled, canBring, brought, onThisDisplay bool,
+	onViewOnly func(),
+	onBringOrPutBack func(),
+) {
+	ui.Row(c.Key(key + "-wrap")).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+		btn := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).MinHeight(34).Padding(6, 8).Radius(8).
+			AlignItems(ui.Center).Label(title).Disabled(disabled).AccessSelected(selected)
+		if selected {
+			btn.Background(ch.pillHover)
+		} else if btn.Hovered() {
+			btn.Background(ch.pillBg)
+		}
+		btn.Children(func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+					ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+					if spotLabel != "" {
+						ui.Text(c, spotLabel).FontSize(10.5).TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
+					}
+				})
+				if selected {
+					ui.Box(c).Size(7, 7).Radius(3.5).Background(ch.emerald).Shrink(0)
+				}
+			})
+		})
+		btn.OnClick(onViewOnly)
+
+		if canBring && (brought || !onThisDisplay) {
+			actLbl := tx.RemoteDesktopWindowBring()
+			actKey := key + "-bring"
+			if brought {
+				actLbl = tx.RemoteDesktopAppPutBack()
+				actKey = key + "-putback"
+			}
+			act := ui.ButtonBase(c.Key(actKey)).Height(26).Padding(0, 9).Radius(7).Center().Shrink(0).
+				Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(actLbl).Disabled(disabled)
+			if act.Hovered() {
+				act.Background(ch.pillHover)
+			}
+			act.Children(func() {
+				col := ch.accent
+				if brought {
+					col = ch.fgPrimary
+				}
+				ui.Text(c, actLbl).FontSize(11).FontWeight(600).TextColor(col).SingleLine()
+			})
+			act.OnClick(onBringOrPutBack)
+		}
+	})
+}
+
+// remoteDesktopBringDesktopWindow implements Snug Desk.bring: centers a window
+// from another display/Space onto the currently streamed Desktop Mode display
+// without resizing or zooming, recording it for one-tap Put Back or disconnect restore.
+func (a *app) remoteDesktopBringDesktopWindow(win kongd.RemoteHostWindow, displayID uint32) {
+	st := a.remoteDesktopState()
+	if st.appStage.desktopBroughtWinIDs == nil {
+		st.appStage.desktopBroughtWinIDs = map[uint32]bool{}
+	}
+	st.appStage.desktopBroughtWinIDs[win.ID] = true
+	a.invalidateAllWindows()
+	if st.client == nil || win.PID <= 0 || win.ID == 0 {
+		return
+	}
+	client := st.client
+	gen := st.gen
+	action := "bring"
+	if displayID != 0 {
+		action = fmt.Sprintf("bring:%d", displayID)
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err := client.Call(ctx, "remotehost.window.action", map[string]any{
+			"pid":       win.PID,
+			"window_id": win.ID,
+			"action":    action,
+		}, nil)
+		cancel()
+		if err != nil {
+			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				delete(cur.appStage.desktopBroughtWinIDs, win.ID)
+			})
+			return
+		}
+		var winOut struct {
+			Windows []kongd.RemoteHostWindow `json:"windows"`
+		}
+		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
+		if _, wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
+			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				cur.windows = winOut.Windows
+			})
+		}
+		rCancel()
+	}()
+}
+
+// remoteDesktopPutBackDesktopWindow implements Snug Desk.putBackBrought: returns
+// a previously brought Desktop Mode window to its original display/position.
+func (a *app) remoteDesktopPutBackDesktopWindow(win kongd.RemoteHostWindow) {
+	st := a.remoteDesktopState()
+	delete(st.appStage.desktopBroughtWinIDs, win.ID)
+	a.invalidateAllWindows()
+	if st.client == nil || win.PID <= 0 || win.ID == 0 {
+		return
+	}
+	client := st.client
+	gen := st.gen
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err := client.Call(ctx, "remotehost.window.action", map[string]any{
+			"pid":       win.PID,
+			"window_id": win.ID,
+			"action":    "put_back",
+		}, nil)
+		cancel()
+		if err != nil {
+			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				if cur.appStage.desktopBroughtWinIDs == nil {
+					cur.appStage.desktopBroughtWinIDs = map[uint32]bool{}
+				}
+				cur.appStage.desktopBroughtWinIDs[win.ID] = true
+			})
+			return
+		}
+		a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			a.remoteDesktopShowToast(a.msg().RemoteDesktopAppToastRestored())
+		})
+		var winOut struct {
+			Windows []kongd.RemoteHostWindow `json:"windows"`
+		}
+		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
+		if _, wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
+			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				cur.windows = winOut.Windows
+			})
+		}
+		rCancel()
+	}()
+}

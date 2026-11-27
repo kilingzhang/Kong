@@ -438,7 +438,7 @@ func TestFullscreenChromeAndWindowedRestoration(t *testing.T) {
 			}
 			click(t, tt, "Show Sidebar")
 
-			a.fullScreen = true
+			a.winLifecycle.fullScreen = true
 			tt.SetTitleBar(ui.TitleBar{})
 			tt.Frame()
 			toggle, ok := tt.Find("Hide Sidebar")
@@ -466,7 +466,7 @@ func TestFullscreenChromeAndWindowedRestoration(t *testing.T) {
 			if pane != windowedCollapsed {
 				t.Fatalf("collapsed fullscreen pane: got %+v, want %+v", pane, windowedCollapsed)
 			}
-			a.fullScreen = false
+			a.winLifecycle.fullScreen = false
 			tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 			tt.Frame()
 			pane, _ = tt.Find("Content Pane")
@@ -761,4 +761,19 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 			}
 		}
 	})
+}
+
+func (a *app) setSettingsErrorForServer(serverID, msg string) {
+	a.settingsErrKind = errNone
+	a.settingsErr = nil
+	a.settingsError = strings.TrimSpace(msg)
+	if a.settingsError != "" {
+		a.settingsErrServerID = normalizeServerID(serverID)
+	} else {
+		a.settingsErrServerID = ""
+	}
+}
+
+func (a *app) handleSidebarGesture(ev ui.InputEvent) bool {
+	return a.handleSidebarGestureWithContext(nil, ev)
 }

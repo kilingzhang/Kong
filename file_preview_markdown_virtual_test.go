@@ -152,13 +152,13 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 		tt.Frame()
 	}
 
-	if !fp.mdVirtual.virtualize {
+	if !fp.mdView.mdVirtual.virtualize {
 		t.Fatalf("expected large_spec.md to use virtualized markdown rendering")
 	}
-	if fp.mdScroll.MaxY < 600 {
-		t.Fatalf("expected scrollable virtual markdown, got MaxY=%.1f", fp.mdScroll.MaxY)
+	if fp.mdView.mdScroll.MaxY < 600 {
+		t.Fatalf("expected scrollable virtual markdown, got MaxY=%.1f", fp.mdView.mdScroll.MaxY)
 	}
-	if len(fp.mdCodeLinkCache) == 0 {
+	if len(fp.mdView.mdCodeLinkCache) == 0 {
 		t.Fatalf("expected fp.mdCodeLinkCache to populate on first frame")
 	}
 	// Verify bottom-most heading is NOT mounted while scrolled at top.
@@ -178,10 +178,10 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if fp.mdScroll.Y < 400 {
-		t.Fatalf("expected mouse wheel scroll to advance mdScroll.Y, got %.1f", fp.mdScroll.Y)
+	if fp.mdView.mdScroll.Y < 400 {
+		t.Fatalf("expected mouse wheel scroll to advance mdScroll.Y, got %.1f", fp.mdView.mdScroll.Y)
 	}
-	midY := fp.mdScroll.Y
+	midY := fp.mdView.mdScroll.Y
 
 	// 2. Small-step trackpad-like scroll up and down.
 	for range 12 {
@@ -189,12 +189,12 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if fp.mdScroll.Y >= midY {
-		t.Fatalf("expected upward small-step scroll to decrease mdScroll.Y: before=%.1f after=%.1f", midY, fp.mdScroll.Y)
+	if fp.mdView.mdScroll.Y >= midY {
+		t.Fatalf("expected upward small-step scroll to decrease mdScroll.Y: before=%.1f after=%.1f", midY, fp.mdView.mdScroll.Y)
 	}
 
 	// 2b. Vertical scrollbar thumb drag down and back up.
-	vpH := fp.mdVirtual.lastViewportH
+	vpH := fp.mdView.mdVirtual.lastViewportH
 	if vpH <= 0 {
 		vpH = bounds.H - 110
 	}
@@ -203,8 +203,8 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 		vpTop = bounds.Y + 72
 	}
 	trackX := bounds.X + bounds.W - 5
-	dragStartY := vpTop + 20 + (fp.mdScroll.Y/max(float32(1), fp.mdScroll.MaxY))*(vpH-60)
-	beforeDragY := fp.mdScroll.Y
+	dragStartY := vpTop + 20 + (fp.mdView.mdScroll.Y/max(float32(1), fp.mdView.mdScroll.MaxY))*(vpH-60)
+	beforeDragY := fp.mdView.mdScroll.Y
 	dragEndY := min(vpTop+vpH-16, dragStartY+220)
 	tt.Move(trackX, dragStartY)
 	tt.Frame()
@@ -215,10 +215,10 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 	tt.Release(trackX, dragEndY)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if fp.mdScroll.Y <= beforeDragY+40 {
-		t.Fatalf("expected scrollbar thumb drag down to advance mdScroll.Y: before=%.1f after=%.1f (trackX=%.1f startY=%.1f endY=%.1f)", beforeDragY, fp.mdScroll.Y, trackX, dragStartY, dragEndY)
+	if fp.mdView.mdScroll.Y <= beforeDragY+40 {
+		t.Fatalf("expected scrollbar thumb drag down to advance mdScroll.Y: before=%.1f after=%.1f (trackX=%.1f startY=%.1f endY=%.1f)", beforeDragY, fp.mdView.mdScroll.Y, trackX, dragStartY, dragEndY)
 	}
-	afterDownY := fp.mdScroll.Y
+	afterDownY := fp.mdView.mdScroll.Y
 	tt.Move(trackX, dragEndY)
 	tt.Frame()
 	tt.Press(trackX, dragEndY)
@@ -228,13 +228,13 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 	tt.Release(trackX, vpTop+8)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if fp.mdScroll.Y >= afterDownY-40 {
-		t.Fatalf("expected scrollbar thumb drag up to reduce mdScroll.Y: before=%.1f after=%.1f", afterDownY, fp.mdScroll.Y)
+	if fp.mdView.mdScroll.Y >= afterDownY-40 {
+		t.Fatalf("expected scrollbar thumb drag up to reduce mdScroll.Y: before=%.1f after=%.1f", afterDownY, fp.mdView.mdScroll.Y)
 	}
 
 	// 3. Programmatic / anchor jump to Group 8.
-	fp.mdAnchor = "group-8-section-heading-8"
-	fp.mdAnchorVer++
+	fp.mdView.mdAnchor = "group-8-section-heading-8"
+	fp.mdView.mdAnchorVer++
 	for range 30 {
 		tt.Advance(24 * time.Millisecond)
 		tt.Frame()
@@ -247,7 +247,7 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 		}
 	}
 	if !foundGroup8 {
-		t.Fatalf("expected anchor jump to mount and reveal Group 8 heading (scrollY=%.1f/%.1f)", fp.mdScroll.Y, fp.mdScroll.MaxY)
+		t.Fatalf("expected anchor jump to mount and reveal Group 8 heading (scrollY=%.1f/%.1f)", fp.mdView.mdScroll.Y, fp.mdView.mdScroll.MaxY)
 	}
 
 	// 4. Scroll back to top via wheel events (canceling any active ScrollTo glide)
@@ -257,8 +257,8 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if fp.mdScroll.Y > 5 {
-		t.Fatalf("expected scrolling back to top to reach Y~0, got %.1f", fp.mdScroll.Y)
+	if fp.mdView.mdScroll.Y > 5 {
+		t.Fatalf("expected scrolling back to top to reach Y~0, got %.1f", fp.mdView.mdScroll.Y)
 	}
 	foundArch := false
 	for _, txt := range tt.Texts() {
@@ -268,7 +268,7 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 		}
 	}
 	if !foundArch {
-		t.Fatalf("expected scrolling back to top to mount Architecture Spec heading (scrollY=%.1f)", fp.mdScroll.Y)
+		t.Fatalf("expected scrolling back to top to mount Architecture Spec heading (scrollY=%.1f)", fp.mdView.mdScroll.Y)
 	}
 }
 
@@ -290,14 +290,14 @@ func BenchmarkDesktopFilePreviewMarkdownScrollGlass(b *testing.B) {
 	win.FocusedBlockID = chatBlk.ID // unfocused fade scrim active
 
 	tt := newDesktopFPSTester(a)
-	maxY := fp.mdScroll.MaxY
+	maxY := fp.mdView.mdScroll.MaxY
 	if maxY < 400 {
 		b.Fatalf("expected scrollable markdown preview, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		fp.mdScroll.Y = float32((i*73)%int(maxY-40)) + 20
+		fp.mdView.mdScroll.Y = float32((i*73)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}

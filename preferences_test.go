@@ -1,6 +1,11 @@
 package main
 
 import (
+	"fmt"
+	"strings"
+)
+
+import (
 	"context"
 	"encoding/json"
 	"errors"
@@ -442,12 +447,12 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		a.ensureExtCLIMaps()
-		if extListAttempts.Load() >= 1 && !a.agent.extBinariesServerLoading[remoteNodeID] {
+		if extListAttempts.Load() >= 1 && !a.agent.binExtB.extBinariesServerLoading[remoteNodeID] {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if a.agent.extBinariesServerLoaded[remoteNodeID] {
+	if a.agent.binExtB.extBinariesServerLoaded[remoteNodeID] {
 		t.Fatal("failed cli.runtime.list must NOT mark extBinariesServerLoaded=true")
 	}
 
@@ -469,13 +474,13 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		a.ensureExtCLIMaps()
-		if a.agent.extBinariesServerLoaded[remoteNodeID] {
+		if a.agent.binExtB.extBinariesServerLoaded[remoteNodeID] {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !a.agent.extBinariesServerLoaded[remoteNodeID] || !a.agent.extBinariesByServer[remoteNodeID][agentsvc.EngineCursor].Installed {
-		t.Fatalf("expected cli.runtime.list retry on project select to succeed, loaded=%v map=%+v", a.agent.extBinariesServerLoaded[remoteNodeID], a.agent.extBinariesByServer[remoteNodeID])
+	if !a.agent.binExtB.extBinariesServerLoaded[remoteNodeID] || !a.agent.binExtB.extBinariesByServer[remoteNodeID][agentsvc.EngineCursor].Installed {
+		t.Fatalf("expected cli.runtime.list retry on project select to succeed, loaded=%v map=%+v", a.agent.binExtB.extBinariesServerLoaded[remoteNodeID], a.agent.binExtB.extBinariesByServer[remoteNodeID])
 	}
 
 	// Retry Antigravity via scope switch -> second attempt succeeds!
@@ -483,4 +488,62 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	if agyMods := a.antigravityModelsForServer(remoteNodeID); len(agyMods) != 1 || agyMods[0].Model != "gemini-4-neon" {
 		t.Fatalf("expected Antigravity retry after transient refresh failure to populate models, got %+v (attempts=%d)", agyMods, agyRefreshAttempts.Load())
 	}
+}
+
+func (a *app) setComposerSelectionForProject(projectID, engine, model, effort string) {
+	a.setComposerSelectionForProjectFull(projectID, composerProjectSelection{
+		Engine: engine,
+		Model:  model,
+		Effort: effort,
+	})
+}
+
+func (a *app) isFavoriteModel(slug string) bool {
+	return a.isFavoriteEngineModel("codex", slug)
+}
+
+func (a *app) toggleFavoriteModel(slug string) {
+	a.toggleFavoriteEngineModel("codex", slug)
+}
+
+func preferencesPath() string {
+	dir := clientDataDir()
+	if dir == "" {
+		return ""
+	}
+	if path := strings.TrimSpace(os.Getenv("KONG_PREFERENCES_PATH")); path != "" {
+		return path
+	}
+	return filepath.Join(dir, "preferences.json")
+}
+
+func readPreferences(path string) (Preferences, error) {
+	p := defaultPreferences()
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return p, nil
+	}
+	if err != nil {
+		return p, err
+	}
+	if err = json.Unmarshal(data, &p); err != nil {
+		return defaultPreferences(), fmt.Errorf("read preferences: %w", err)
+	}
+	if p.Version != 1 {
+		return defaultPreferences(), fmt.Errorf("unsupported preferences version %d", p.Version)
+	}
+	if !strings.Contains(string(data), `"runtimeUpdatePolicy"`) && p.Integrations.AutoUpdateEngines {
+		p.Integrations.RuntimeUpdatePolicy = "auto"
+	}
+	p.Interface.normalize()
+	p.Network.normalize()
+	p.Integrations.normalize()
+	p.Updates.normalize()
+	p.Terminal.normalize()
+	p.Composer.normalize()
+	p.Usage.normalize()
+	p.Developer.normalize()
+	p.Archive.normalize()
+	p.Translation.normalize()
+	return p, nil
 }

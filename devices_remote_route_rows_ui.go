@@ -1,0 +1,488 @@
+package main
+
+import (
+	"fmt"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/kongd"
+	"kong/locales"
+	"slices"
+	"time"
+)
+
+type remoteRoutesToggleBarArgs struct {
+	t             *ui.Theme
+	p             uiPalette
+	tx            locales.Messages
+	hostID        string
+	toggleLbl     string
+	toggleH       float32
+	routeCount    int
+	expanded      bool
+	anyProbing    bool
+	allProbing    bool
+	disableMotion bool
+}
+
+type remoteHostRoutesCtx struct {
+	t             *ui.Theme
+	p             uiPalette
+	tx            locales.Messages
+	hostRec       kongd.HostRecord
+	segmentColor  ui.Color
+	activeRowWash ui.Color
+	routeDivider  ui.Color
+	actH          float32
+	routeCount    int
+	desktop       bool
+	canReorder    bool
+	disableMotion bool
+}
+
+func (a *app) mergeRemoteHostRouteList(hostRec kongd.HostRecord, conn serverConnState) ([]endpointRouteState, []kongd.ChannelStatus) {
+	routeList := slices.Clone(conn.routes)
+	if len(routeList) != len(hostRec.Endpoints) {
+		routeList = buildInitialRouteStates(hostRec.Endpoints, a.server.status.Network)
+	}
+	chByKey := make(map[string]kongd.ChannelStatus, len(conn.channelStatuses))
+	for _, cs := range conn.channelStatuses {
+		key := normalizeRouteChannelKey(cs.Channel)
+		if key != "" {
+			chByKey[key] = cs
+		}
+	}
+	coveredChannels := make(map[string]bool, len(routeList))
+	for i := range routeList {
+		key := normalizeRouteChannelKey(routeList[i].Transport)
+		if key != "" {
+			coveredChannels[key] = true
+		}
+		if cs, ok := chByKey[key]; ok {
+			if cs.Active {
+				routeList[i].Active = true
+				if cs.RTTMs > 0 && routeList[i].RTTMs == 0 {
+					routeList[i].RTTMs = int64(cs.RTTMs)
+				}
+			}
+			if cs.LastError != "" && routeList[i].LastErr == "" {
+				routeList[i].LastErr = cs.LastError
+			}
+			if cs.SkippedReason != "" && !routeList[i].Active {
+				routeList[i].SkippedReason = cs.SkippedReason
+			}
+		}
+	}
+	var extraChannels []kongd.ChannelStatus
+	for _, cs := range conn.channelStatuses {
+		key := normalizeRouteChannelKey(cs.Channel)
+		if key == "" || coveredChannels[key] {
+			continue
+		}
+		coveredChannels[key] = true
+		extraChannels = append(extraChannels, cs)
+	}
+
+	return routeList, extraChannels
+}
+
+func (a *app) renderRemoteRoutesToggleBar(c *ui.Context, args remoteRoutesToggleBarArgs) {
+	t, p, tx := args.t, args.p, args.tx
+	toggleLbl, toggleH := args.toggleLbl, args.toggleH
+	expanded, anyProbing, allProbing, disableMotion := args.expanded, args.anyProbing, args.allProbing, args.disableMotion
+	st := &a.subsystems.remoteHostsUI
+	hostRec := struct{ ID string }{ID: args.hostID}
+	routeList := make([]struct{}, args.routeCount)
+	ui.Row(c.Key("remote-routes-bar-" + hostRec.ID)).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		routeBtn := ui.ButtonBase(c.Key("remote-routes-toggle-"+hostRec.ID)).
+			Height(toggleH).Padding(0, 8, 0, 6).Margin(0, 0, 0, -6).Radius(6).Shrink(0).
+			AlignItems(ui.Center).Justify(ui.Start).
+			Label(toggleLbl).Expanded(expanded).
+			OnClick(func() {
+				playTouchHapticSelection(c)
+				if st.disc.routesExpanded == nil {
+					st.disc.routesExpanded = make(map[string]bool)
+				}
+				st.disc.routesExpanded[hostRec.ID] = !st.disc.routesExpanded[hostRec.ID]
+				a.invalidateAllWindows()
+			})
+		hovered := touchHover(c, routeBtn)
+		switch {
+		case routeBtn.Pressed():
+			routeBtn.Background(p.Pressed)
+		case hovered:
+			routeBtn.Background(p.Hover)
+		}
+		applyInteractivePressScale(c, routeBtn, 0.97, 0.95, disableMotion)
+
+		targetDeg := float32(0)
+		if expanded {
+			targetDeg = 90
+		}
+		var chevDeg float32
+		if disableMotion {
+			chevDeg = routeBtn.Jump("routes-chev-deg", targetDeg)
+		} else {
+			chevDeg = routeBtn.AnimateTo("routes-chev-deg", targetDeg, a.agentDisclosureAnim())
+		}
+		labelColor := p.Muted
+		if expanded || hovered {
+			labelColor = p.Text
+		}
+		routeBtn.Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				renderAgentDisclosureChevron(c, 11, 0.68, chevDeg, labelColor)
+				ui.Text(c, toggleLbl).FontSize(11.5).FontWeight(500).TextColor(labelColor).SingleLine()
+			})
+		})
+
+		if expanded && len(routeList) > 1 {
+			ui.Box(c).Grow(1)
+			allLbl := tx.RemoteRoutesTestAll()
+			if allProbing {
+				allLbl = tx.RemoteRouteTesting()
+			}
+			allBtn := ui.ButtonBase(c.Key("remote-routes-test-all-"+hostRec.ID)).
+				Height(toggleH).Padding(0, 8).Margin(0, -8, 0, 0).Radius(6).Shrink(0).Center().
+				Label(allLbl).Disabled(anyProbing).
+				OnClick(func() {
+					playTouchHapticSelection(c)
+					a.pingAllEndpointsAsync(hostRec.ID)
+				})
+			allHovered := !anyProbing && touchHover(c, allBtn)
+			if anyProbing {
+				if !allProbing {
+					allBtn.Opacity(0.45)
+				}
+			} else {
+				switch {
+				case allBtn.Pressed():
+					allBtn.Background(p.Pressed)
+				case allHovered:
+					allBtn.Background(p.Hover)
+				}
+				applyInteractivePressScale(c, allBtn, 0.96, 0.95, disableMotion)
+			}
+			allBtn.Children(func() {
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					if allProbing {
+						renderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
+					}
+					fg := p.Muted
+					if allHovered {
+						fg = p.Text
+					}
+					ui.Text(c, allLbl).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+				})
+			})
+		}
+	})
+
+}
+
+func (a *app) renderRemoteRouteReorderButtons(c *ui.Context, rc *remoteHostRoutesCtx, idxCopy int) {
+	p, tx, hostRec, actH, disableMotion := rc.p, rc.tx, rc.hostRec, rc.actH, rc.disableMotion
+	routeList := make([]struct{}, rc.routeCount)
+	renderMoveBtn := func(key, label string, deg float32, disabled bool, delta int) {
+		mb := ui.ButtonBase(c.Key(key)).Size(actH, actH).Radius(6).Center().Shrink(0).
+			Label(label).Tooltip(label).Disabled(disabled).
+			OnClick(func() {
+				playTouchHapticSelection(c)
+				a.moveHostEndpoint(hostRec, idxCopy, delta)
+			})
+		iconCol := p.Muted
+		if disabled {
+			iconCol = p.Muted.Alpha(.38)
+		} else {
+			switch {
+			case mb.Pressed():
+				mb.Background(p.Pressed)
+				iconCol = p.Text
+			case touchHover(c, mb):
+				mb.Background(p.Hover)
+				iconCol = p.Text
+			}
+			applyInteractivePressScale(c, mb, 0.94, 0.92, disableMotion)
+		}
+		mb.Children(func() {
+			renderAgentDisclosureChevron(c, 11, 0.78, deg, iconCol)
+		})
+	}
+	renderMoveBtn(fmt.Sprintf("remote-route-up-%s-%d", hostRec.ID, idxCopy), tx.RemoteRouteMoveUp(), -90, idxCopy == 0, -1)
+	renderMoveBtn(fmt.Sprintf("remote-route-down-%s-%d", hostRec.ID, idxCopy), tx.RemoteRouteMoveDown(), 90, idxCopy == len(routeList)-1, +1)
+}
+
+func (a *app) renderRemoteRouteCopyAndTestButtons(c *ui.Context, rc *remoteHostRoutesCtx, idxCopy int, route endpointRouteState) {
+	t, p, tx, hostRec := rc.t, rc.p, rc.tx, rc.hostRec
+	segmentColor, actH, disableMotion := rc.segmentColor, rc.actH, rc.disableMotion
+	services := c.Services()
+	now := c.Now()
+	copiedUntil := ui.Local(c.Root(), "remote-route-copied-"+hostRec.ID+"|"+route.Endpoint, func() time.Time { return time.Time{} })
+	isCopied := false
+	if rem := copiedUntil.Sub(now); rem > 0 {
+		isCopied = true
+		c.After(rem)
+	}
+	copyLbl := tx.RemoteRouteCopy()
+	if isCopied {
+		copyLbl = tx.RemoteRouteCopied()
+	}
+	copyBtn := ui.ButtonBase(c.Key(fmt.Sprintf("remote-route-copy-%s-%d", hostRec.ID, idxCopy))).
+		Size(actH, actH).Radius(6).Center().Shrink(0).
+		Label(copyLbl).Tooltip(copyLbl).
+		OnClick(func() {
+			playTouchHapticSelection(c)
+			services.WriteClipboard(route.Endpoint)
+			*copiedUntil = c.Now().Add(2 * time.Second)
+			a.invalidateAllWindows()
+		})
+	copyCol := p.Muted
+	if isCopied {
+		copyCol = p.Success
+	} else if copyBtn.Pressed() {
+		copyBtn.Background(p.Pressed)
+		copyCol = p.Text
+	} else if touchHover(c, copyBtn) {
+		copyBtn.Background(p.Hover)
+		copyCol = p.Text
+	}
+	applyInteractivePressScale(c, copyBtn, 0.94, 0.92, disableMotion)
+	copyBtn.Children(func() {
+		if isCopied {
+			copiedIcon.standardView(c, copyCol)
+		} else {
+			copyIcon.standardView(c, copyCol)
+		}
+	})
+
+	testLbl := tx.RemoteRouteTest()
+	if route.Probing {
+		testLbl = tx.RemoteRouteTesting()
+	}
+	testBtn := ui.ButtonBase(c.Key(fmt.Sprintf("remote-route-test-%s-%d", hostRec.ID, idxCopy))).
+		Height(actH).Padding(0, 9).Radius(6).Center().Shrink(0).
+		Label(testLbl).Disabled(route.Probing).
+		OnClick(func() {
+			playTouchHapticSelection(c)
+			a.pingSingleEndpointAsync(hostRec.ID, idxCopy)
+		})
+	testHovered := !route.Probing && touchHover(c, testBtn)
+	testPressed := !route.Probing && testBtn.Pressed()
+	testBtn.Background(settingsButtonFill(t, segmentColor, testHovered, testPressed)).
+		Border(1, t.Text.Alpha(.11))
+	if !route.Probing {
+		applyInteractivePressScale(c, testBtn, 0.96, 0.95, disableMotion)
+	}
+	testBtn.Children(func() {
+		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			if route.Probing {
+				renderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
+				ui.Text(c, testLbl).FontSize(11.5).TextColor(p.Muted).SingleLine()
+			} else {
+				ui.Text(c, testLbl).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+			}
+		})
+	})
+}
+
+func (a *app) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCtx, idxCopy int, route endpointRouteState) {
+	t, p, tx, hostRec := rc.t, rc.p, rc.tx, rc.hostRec
+	activeRowWash, desktop, canReorder := rc.activeRowWash, rc.desktop, rc.canReorder
+	routeList := make([]struct{}, rc.routeCount)
+	dotColor := p.Muted.Alpha(.38)
+	switch {
+	case route.Probing:
+		dotColor = p.Warning
+	case route.LastErr != "":
+		dotColor = p.Danger
+	case route.Active:
+		dotColor = p.Success
+	case route.SkippedReason == kongd.SkipLANPathCooldown || route.SkippedReason == kongd.SkipMissingRelaySecret:
+		dotColor = p.Warning
+	}
+	renderRouteDot := func() {
+		showHalo := route.Active && !route.Probing && route.LastErr == ""
+		ui.Box(c).Size(12, 12).Center().Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
+			dot := ui.Rect{X: r.X + 2.75, Y: r.Y + 2.75, W: 6.5, H: 6.5}
+			if showHalo {
+				halo := ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: 11, H: 11}
+				pt.Fill(halo, dotColor.Alpha(.18), halo.W/2)
+			}
+			pt.Fill(dot, dotColor, dot.W/2)
+		})
+	}
+
+	routeBadge := transportBadgeText(tx, route.Transport)
+	if route.Transport == "p2p" && route.IrohPathKind == "relay" {
+		routeBadge = tx.RemoteTransportP2PRelay()
+	}
+	renderRouteBadge := func() {
+		badge := ui.Box(c).Height(20).Padding(0, 7).Radius(5).Center().Shrink(0)
+		if desktop {
+			badge.MinWidth(70)
+		}
+		badgeTextColor := p.Text.Alpha(.82)
+		if route.Active {
+			badge.Background(p.SuccessContainer).Border(1, p.Success.Alpha(.24))
+			badgeTextColor = p.SuccessOnContainer
+		} else {
+			badge.Background(t.Text.Alpha(.055)).Border(1, t.Text.Alpha(.08))
+		}
+		badge.Children(func() {
+			ui.Text(c, routeBadge).FontSize(10.5).FontWeight(500).TextColor(badgeTextColor).SingleLine()
+		})
+	}
+
+	renderRouteStatus := func(singleLine bool) {
+		switch {
+		case route.Probing:
+			ui.Text(c, tx.RemoteRouteTesting()).FontSize(11).TextColor(p.Muted).SingleLine()
+		case route.LastErr != "":
+			errTxt := ui.Text(c, route.LastErr).FontSize(11).TextColor(p.Danger).Tooltip(route.LastErr).Selectable()
+			if singleLine {
+				errTxt.SingleLine().Ellipsis("…")
+			}
+		case route.Active && route.RTTMs > 0:
+			ui.Text(c, fmt.Sprintf("%s · %d ms", tx.RemoteRouteActive(), route.RTTMs)).
+				FontSize(11).FontFeatures("tnum").TextColor(p.Success).SingleLine()
+		case route.Active:
+			ui.Text(c, tx.RemoteRouteActive()).FontSize(11).TextColor(p.Success).SingleLine()
+		case route.RTTMs > 0:
+			ui.Text(c, fmt.Sprintf("%d ms", route.RTTMs)).
+				FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+		case route.SkippedReason != "":
+			skipCol := p.Muted.Alpha(.78)
+			if route.SkippedReason == kongd.SkipLANPathCooldown || route.SkippedReason == kongd.SkipMissingRelaySecret {
+				skipCol = p.Warning
+			}
+			skipTxt := ui.Text(c, remoteChannelSkipReasonText(tx, route.SkippedReason)).
+				FontSize(11).TextColor(skipCol)
+			if singleLine {
+				skipTxt.SingleLine().Ellipsis("…")
+			}
+		default:
+			ui.Text(c, tx.RemoteRouteStandby()).FontSize(11).TextColor(p.Muted.Alpha(.72)).SingleLine()
+		}
+	}
+
+	renderReorderButtons := func() { a.renderRemoteRouteReorderButtons(c, rc, idxCopy) }
+	renderCopyAndTestButtons := func() { a.renderRemoteRouteCopyAndTestButtons(c, rc, idxCopy, route) }
+
+	if desktop {
+		row := ui.Row(c.Key(fmt.Sprintf("remote-route-%s-%d", hostRec.ID, idxCopy))).
+			FillWidth().Padding(9, 12).Gap(10).AlignItems(ui.Center)
+		if route.Active {
+			row.Background(activeRowWash)
+		}
+		row.Children(func() {
+			if len(routeList) > 1 {
+				ui.Text(c, fmt.Sprintf("%d", idxCopy+1)).
+					FontSize(10.5).Font(a.monoFontFamily()).FontFeatures("tnum").
+					TextColor(p.Muted.Alpha(.72)).Width(12).TextAlign(ui.End).Shrink(0)
+			}
+			renderRouteDot()
+			renderRouteBadge()
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, route.Endpoint).FontSize(12).Font(a.monoFontFamily()).
+					TextColor(p.Text).SingleLine().Ellipsis("…").Tooltip(route.Endpoint)
+				renderRouteStatus(true)
+			})
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if canReorder {
+					renderReorderButtons()
+				}
+				renderCopyAndTestButtons()
+			})
+		})
+	} else {
+		row := ui.Column(c.Key(fmt.Sprintf("remote-route-%s-%d", hostRec.ID, idxCopy))).
+			FillWidth().Padding(10, 12).Gap(6)
+		if route.Active {
+			row.Background(activeRowWash)
+		}
+		row.Children(func() {
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				if len(routeList) > 1 {
+					ui.Text(c, fmt.Sprintf("%d", idxCopy+1)).
+						FontSize(10.5).Font(a.monoFontFamily()).FontFeatures("tnum").
+						TextColor(p.Muted.Alpha(.72)).Shrink(0)
+				}
+				renderRouteDot()
+				renderRouteBadge()
+				ui.Box(c).Grow(1)
+				if route.LastErr == "" {
+					renderRouteStatus(true)
+				}
+			})
+			if canReorder {
+				ui.Text(c, route.Endpoint).FontSize(12).Font(a.monoFontFamily()).
+					TextColor(p.Text).SingleLine().Ellipsis("…").Tooltip(route.Endpoint).FillWidth()
+				if route.LastErr != "" {
+					renderRouteStatus(false)
+				}
+				ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+					renderReorderButtons()
+					ui.Box(c).Grow(1)
+					renderCopyAndTestButtons()
+				})
+			} else {
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, route.Endpoint).FontSize(12).Font(a.monoFontFamily()).
+						TextColor(p.Text).SingleLine().Ellipsis("…").Tooltip(route.Endpoint).
+						Grow(1).MinWidth(0)
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(renderCopyAndTestButtons)
+				})
+				if route.LastErr != "" {
+					renderRouteStatus(false)
+				}
+			}
+		})
+	}
+}
+
+func (a *app) renderRemoteExtraChannelRow(c *ui.Context, rc *remoteHostRoutesCtx, ch kongd.ChannelStatus) {
+	t, p, tx, hostRec, activeRowWash, desktop := rc.t, rc.p, rc.tx, rc.hostRec, rc.activeRowWash, rc.desktop
+	dotCol := p.Muted.Alpha(.38)
+	statusTxt := tx.RemoteRouteStandby()
+	statusCol := p.Muted.Alpha(.72)
+	switch {
+	case ch.Active && ch.RTTMs > 0:
+		dotCol = p.Success
+		statusTxt = fmt.Sprintf("%s · %d ms", tx.RemoteRouteActive(), ch.RTTMs)
+		statusCol = p.Success
+	case ch.Active:
+		dotCol = p.Success
+		statusTxt = tx.RemoteRouteActive()
+		statusCol = p.Success
+	case ch.LastError != "":
+		dotCol = p.Danger
+		statusTxt = ch.LastError
+		statusCol = p.Danger
+	case ch.SkippedReason != "":
+		statusTxt = remoteChannelSkipReasonText(tx, ch.SkippedReason)
+		statusCol = p.Muted.Alpha(.78)
+		if ch.SkippedReason == kongd.SkipLANPathCooldown || ch.SkippedReason == kongd.SkipMissingRelaySecret {
+			dotCol = p.Warning
+			statusCol = p.Warning
+		}
+	}
+	badgeLbl := transportBadgeText(tx, normalizeRouteChannelKey(ch.Channel))
+	row := ui.Row(c.Key(fmt.Sprintf("remote-channel-%s-%s", hostRec.ID, ch.Channel))).
+		FillWidth().Padding(8, 12).Gap(10).AlignItems(ui.Center)
+	if ch.Active {
+		row.Background(activeRowWash)
+	}
+	row.Children(func() {
+		ui.Box(c).Size(12, 12).Center().Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
+			dot := ui.Rect{X: r.X + 2.75, Y: r.Y + 2.75, W: 6.5, H: 6.5}
+			pt.Fill(dot, dotCol, dot.W/2)
+		})
+		badge := ui.Box(c).Height(20).Padding(0, 7).Radius(5).Center().Shrink(0).
+			Background(t.Text.Alpha(.055)).Border(1, t.Text.Alpha(.08))
+		if desktop {
+			badge.MinWidth(70)
+		}
+		badge.Children(func() {
+			ui.Text(c, badgeLbl).FontSize(10.5).FontWeight(500).TextColor(p.Text.Alpha(.78)).SingleLine()
+		})
+		ui.Text(c, statusTxt).FontSize(11).TextColor(statusCol).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+	})
+}

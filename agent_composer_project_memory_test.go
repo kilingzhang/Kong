@@ -18,8 +18,8 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Models: []agentsvc.ModelOption{
@@ -73,8 +73,8 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Super, ui.Key3)
 	tt.Frame()
-	if pv.modelOverride != "gpt-6.1-sol" {
-		t.Fatalf("expected model gpt-6.1-sol after shortcut pick, got %q", pv.modelOverride)
+	if pv.pickerUI.modelOverride != "gpt-6.1-sol" {
+		t.Fatalf("expected model gpt-6.1-sol after shortcut pick, got %q", pv.pickerUI.modelOverride)
 	}
 
 	// Pick High effort on the slider.
@@ -92,8 +92,8 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	tt.ClickAt(highX, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
-	if pv.effortOverride != "high" {
-		t.Fatalf("expected effort high, got %q", pv.effortOverride)
+	if pv.pickerUI.effortOverride != "high" {
+		t.Fatalf("expected effort high, got %q", pv.pickerUI.effortOverride)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -102,8 +102,8 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	click(t, tt, a.msg().AgentSandboxFullAccess())
 	tt.Frame()
 	chooseOption(a.msg().AgentSandboxReadOnly())
-	if pv.sandboxOverride != agentsvc.RuntimeModeReadOnly {
-		t.Fatalf("expected read-only sandbox, got %q", pv.sandboxOverride)
+	if pv.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+		t.Fatalf("expected read-only sandbox, got %q", pv.pickerUI.sandboxOverride)
 	}
 
 	sel, ok := a.composerSelectionForProject(projA.ID)
@@ -122,8 +122,8 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	if pv.composerSelProject != projB.ID {
 		t.Fatalf("expected composer bound to project B %q, got %q", projB.ID, pv.composerSelProject)
 	}
-	if pv.modelOverride != "" || pv.effortOverride != "" || pv.sandboxOverride != agentsvc.RuntimeModeReadOnly {
-		t.Fatalf("project B must not inherit project A selection: model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
+	if pv.pickerUI.modelOverride != "" || pv.pickerUI.effortOverride != "" || pv.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+		t.Fatalf("project B must not inherit project A selection: model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Default Model · Low"); !ok {
 		t.Fatalf("expected project B default Model·Effort label: %v", tt.Texts())
@@ -143,8 +143,8 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	if pv.composerSelProject != projA.ID {
 		t.Fatalf("expected composer bound back to project A, got %q", pv.composerSelProject)
 	}
-	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeReadOnly {
-		t.Fatalf("expected project A selection restored, got model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
+	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+		t.Fatalf("expected project A selection restored, got model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High"); !ok {
 		t.Fatalf("expected restored GPT-6.1-Sol · High label: %v", tt.Texts())
@@ -152,8 +152,8 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	// A fresh New Session keeps the model and effort and defaults to Full access.
 	a.agentCreateSession(projA.ID, "")
 	tt.Frame()
-	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != "" {
-		t.Fatalf("expected new session command to restore project selection, got model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
+	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != "" {
+		t.Fatalf("expected new session command to restore project selection, got model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High"); !ok {
 		t.Fatalf("expected new session to show GPT-6.1-Sol · High: %v", tt.Texts())
@@ -207,8 +207,8 @@ func TestComposerBottomContextStripCompact(t *testing.T) {
 	a.prefs.Interface.Material = 1
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Models: []agentsvc.ModelOption{
@@ -221,7 +221,7 @@ func TestComposerBottomContextStripCompact(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	a.agent.gitBranchCache[qualifyServerEntityID(localServerID, filepath.Clean(proj.RootPath))] = &agentGitBranchEntry{
+	a.agent.statCaches.gitBranchCache[qualifyServerEntityID(localServerID, filepath.Clean(proj.RootPath))] = &agentGitBranchEntry{
 		branch:    "develop",
 		isRepo:    true,
 		checkedAt: time.Now(),
@@ -238,7 +238,7 @@ func TestComposerBottomContextStripCompact(t *testing.T) {
 	branchBtn, ok := tt.AccessByRole(ui.RoleButton, wtModeLabel)
 	if !ok {
 		branch, isRepo := a.agentGitBranchForProject(proj)
-		t.Fatalf("missing workspace mode button %q, proj=%+v branch=%q isRepo=%v cache=%+v texts=%v", wtModeLabel, proj, branch, isRepo, a.agent.gitBranchCache, tt.Texts())
+		t.Fatalf("missing workspace mode button %q, proj=%+v branch=%q isRepo=%v cache=%+v texts=%v", wtModeLabel, proj, branch, isRepo, a.agent.statCaches.gitBranchCache, tt.Texts())
 	}
 	dotR, ok := tt.Find("·")
 	if !ok {
@@ -295,12 +295,12 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 
 	// 1. Remote cache arrives before local index: default upgrades to local once local arrives.
 	a.recordServerAgentIndex(host.ID, remoteSnap)
-	if a.agent.selectedProjectID != remoteProjID {
-		t.Fatalf("expected temporary fallback to only available remote project %q, got %q", remoteProjID, a.agent.selectedProjectID)
+	if a.agent.sidebarSearch.selectedProjectID != remoteProjID {
+		t.Fatalf("expected temporary fallback to only available remote project %q, got %q", remoteProjID, a.agent.sidebarSearch.selectedProjectID)
 	}
 	a.recordLocalAgentIndex(localSnap)
-	if a.agent.selectedProjectID != "proj-kong" {
-		t.Fatalf("expected default project to upgrade to local proj-kong once local index arrives, got %q", a.agent.selectedProjectID)
+	if a.agent.sidebarSearch.selectedProjectID != "proj-kong" {
+		t.Fatalf("expected default project to upgrade to local proj-kong once local index arrives, got %q", a.agent.sidebarSearch.selectedProjectID)
 	}
 
 	// 2. Viewing a remote session with no remembered choice still defaults New Session to a local project.
@@ -344,12 +344,12 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	b.gw.hosts = []kongd.HostRecord{host}
 	b.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
 	b.recordLocalAgentIndex(localSnap)
-	if b.agent.selectedProjectID != "proj-kong" {
-		t.Fatalf("expected temporary local default before remembered remote host connects, got %q", b.agent.selectedProjectID)
+	if b.agent.sidebarSearch.selectedProjectID != "proj-kong" {
+		t.Fatalf("expected temporary local default before remembered remote host connects, got %q", b.agent.sidebarSearch.selectedProjectID)
 	}
 	b.recordServerAgentIndex(host.ID, remoteSnap)
-	if b.agent.selectedProjectID != remoteProjID {
-		t.Fatalf("expected remembered remote project %q restored once remote index arrives, got %q", remoteProjID, b.agent.selectedProjectID)
+	if b.agent.sidebarSearch.selectedProjectID != remoteProjID {
+		t.Fatalf("expected remembered remote project %q restored once remote index arrives, got %q", remoteProjID, b.agent.sidebarSearch.selectedProjectID)
 	}
 
 	// 5. If the remembered project disappears, New Session falls back to a local project.

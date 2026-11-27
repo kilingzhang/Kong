@@ -138,7 +138,7 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.settings.resetConfirmOpen || a.prefs.Interface.Scheme != 2 {
+	if a.settings.resetConfirm.resetConfirmOpen || a.prefs.Interface.Scheme != 2 {
 		t.Fatal("escape did not cancel the reset")
 	}
 
@@ -146,7 +146,7 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	tt.Frame()
 	click(t, tt, "Reset")
 	tt.Frame()
-	if a.settings.resetConfirmOpen {
+	if a.settings.resetConfirm.resetConfirmOpen {
 		t.Fatal("confirmation stayed open after reset")
 	}
 	if a.prefs.Interface.Scheme != 0 || a.prefs.Interface.Motion != 0 || a.prefs.Interface.SidebarText != 13 ||
@@ -309,9 +309,9 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	a.server.connected = true
 	a.server.status.Running = true
 	a.server.status.StartedAt = time.Now().Add(-2 * time.Minute)
-	a.server.draft.Serve = true
-	a.server.draft.ControlURL = "https://controlplane.tailscale.com"
-	a.server.draft.Hostname = "office-mac"
+	a.server.prefsSync.draft.Serve = true
+	a.server.prefsSync.draft.ControlURL = "https://controlplane.tailscale.com"
+	a.server.prefsSync.draft.Hostname = "office-mac"
 	for _, category := range settingsCategories {
 		a.settings.navigate(settingsCategoryIndexForTest(category.id))
 		save("purple-zh-" + category.id)
@@ -334,29 +334,29 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	// Recording shortcut state + confirmation modal + theme editor modal
 	a.settings.navigate(settingsCategoryIndexForTest("general"))
 	a.settings.navigateSubpage("shortcuts")
-	a.shortcuts.recording = "client.sidebar.toggle"
+	a.subsystems.shortcuts.recording = "client.sidebar.toggle"
 	save("purple-zh-shortcuts-recording")
-	a.shortcuts.recording = ""
+	a.subsystems.shortcuts.recording = ""
 
 	// Reset-all-settings confirmation modal
 	a.settings.navigate(settingsCategoryIndexForTest("advanced"))
-	a.settings.resetConfirmOpen = true
+	a.settings.resetConfirm.resetConfirmOpen = true
 	save("advanced-reset-confirm")
-	a.settings.resetConfirmOpen = false
+	a.settings.resetConfirm.resetConfirmOpen = false
 
 	a.settings.navigate(settingsCategoryIndexForTest("devices"))
-	a.server.confirmTitle = "停止 Kong Server？"
-	a.server.confirmDetail = "所有活动会话的远程访问将中断。"
-	a.server.confirmLabel = "停止服务器"
-	a.server.confirmAction = nil
-	a.server.confirmOpen = true
+	a.server.confirmModal.confirmTitle = "停止 Kong Server？"
+	a.server.confirmModal.confirmDetail = "所有活动会话的远程访问将中断。"
+	a.server.confirmModal.confirmLabel = "停止服务器"
+	a.server.confirmModal.confirmAction = nil
+	a.server.confirmModal.confirmOpen = true
 	save("purple-zh-confirm-modal")
-	a.server.confirmOpen = false
+	a.server.confirmModal.confirmOpen = false
 
 	// Theme editor modal
-	a.themes.draft = cloneTheme(purple)
-	a.themes.original = cloneTheme(purple)
-	a.themes.syncColors()
+	a.subsystems.themes.draft = cloneTheme(purple)
+	a.subsystems.themes.original = cloneTheme(purple)
+	a.subsystems.themes.syncColors()
 	edTester := testpreview.NewTester(t, a.themeEditorView, 614, 704)
 	edTester.SetDark(true)
 	saveView("purple-zh-theme-editor", edTester)
@@ -725,4 +725,12 @@ func TestSettingsDisclosureHoverBoundsAndToolsAlignment(t *testing.T) {
 			}
 		}
 	}
+}
+
+// settingsColors follows the measured the reference app surface ladder: the sidebar holds
+// the theme background, content steps away from it, and cards step further.
+func settingsColors(dark bool) (canvas, sidebar, card ui.Color) {
+	p := uiColors(dark)
+	sidebar, content, card, _, _, _, _, _ := appSettingsSurfaces(dark, p)
+	return content, sidebar, card
 }

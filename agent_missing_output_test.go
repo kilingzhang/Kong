@@ -35,10 +35,10 @@ func TestAgentSettledTurnRendersAnswerBeforeTrailingCompactionOrEmptyThought(t *
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "idle"
 	sv.activeTurnID = ""
-	sv.turnDurationMs = map[string]int64{
+	sv.disclosures.turnDurationMs = map[string]int64{
 		"turn-1": 191_000,
 		"turn-2": 12_000,
 	}
@@ -101,8 +101,8 @@ func TestAgentSettledTurnPromotesTrailingCommentaryWhenFinalAnswerPhaseOmitted(t
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
-	sv.turnDurationMs = map[string]int64{
+	sv.hydration.hydrated = true
+	sv.disclosures.turnDurationMs = map[string]int64{
 		"turn-std": 5_000,
 		"turn-ds":  191_000,
 	}

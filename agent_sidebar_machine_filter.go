@@ -19,7 +19,7 @@ func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p uiPalette,
 	surf := a.agentSurfaces(t, p)
 	value := tx.SidebarAllMachines()
 	tone := tones.Secondary
-	if sid := a.agent.machineFilterID; sid != "" {
+	if sid := a.agent.sidebarSearch.machineFilterID; sid != "" {
 		if sid == localServerID && a.isDesktopPlatform() {
 			value = tx.HostLocalLabel()
 		} else {
@@ -45,14 +45,14 @@ func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p uiPalette,
 			Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine().Ellipsis("…")
 		renderAgentDisclosureChevron(c, 10, 0.75, 0, tones.Tertiary)
 	})
-	btn.OnClick(func() { a.agent.machineFilterPicking = true })
+	btn.OnClick(func() { a.agent.sidebarSearch.machineFilterPicking = true })
 }
 
 func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages) {
 	surf := a.agentSurfaces(t, p)
 	returnToProjects := func() {
-		a.agent.machineFilterPicking = false
-		a.agent.projectFilterPendingFocus = true
+		a.agent.sidebarSearch.machineFilterPicking = false
+		a.agent.sidebarSearch.projectFilterPendingFocus = true
 	}
 	back := ui.ButtonBase(c.Key("sidebar-machine-back")).FillWidth().Height(workspaceControlSize(c, 30)).
 		Shrink(0).Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
@@ -72,7 +72,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 	ui.Scroll(c.Key("sidebar-machine-scroll")).Grow(1).MinHeight(0).Children(func() {
 		ui.Column(c).Gap(2).Children(func() {
 			option := func(id, name, status string) {
-				selected := a.agent.machineFilterID == id
+				selected := a.agent.sidebarSearch.machineFilterID == id
 				btn := ui.ButtonBase(c.Key("sidebar-machine-"+id)).FillWidth().Height(workspaceControlSize(c, 30)).
 					Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).Label(name).AccessSelected(selected)
 				switch {

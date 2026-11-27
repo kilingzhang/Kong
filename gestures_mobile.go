@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 )
 
 const (
@@ -49,31 +50,31 @@ func playTouchHapticWarning(c *ui.Context) {
 }
 
 func (a *app) touchHapticSelection(c *ui.Context) {
-	if a != nil && a.runtimeReady && a.useTouchUI(c) {
+	if a != nil && a.winLifecycle.runtimeReady && a.useTouchUI(c) {
 		mygo.Haptics.Selection()
 	}
 }
 
 func (a *app) touchHapticLight(c *ui.Context) {
-	if a != nil && a.runtimeReady && a.useTouchUI(c) {
+	if a != nil && a.winLifecycle.runtimeReady && a.useTouchUI(c) {
 		mygo.Haptics.Light()
 	}
 }
 
 func (a *app) touchHapticMedium(c *ui.Context) {
-	if a != nil && a.runtimeReady && a.useTouchUI(c) {
+	if a != nil && a.winLifecycle.runtimeReady && a.useTouchUI(c) {
 		mygo.Haptics.Medium()
 	}
 }
 
 func (a *app) touchHapticSuccess(c *ui.Context) {
-	if a != nil && a.runtimeReady && a.useTouchUI(c) {
+	if a != nil && a.winLifecycle.runtimeReady && a.useTouchUI(c) {
 		mygo.Haptics.Success()
 	}
 }
 
 func (a *app) touchHapticWarning(c *ui.Context) {
-	if a != nil && a.runtimeReady && a.useTouchUI(c) {
+	if a != nil && a.winLifecycle.runtimeReady && a.useTouchUI(c) {
 		mygo.Haptics.Warning()
 	}
 }
@@ -230,8 +231,8 @@ func (a *app) bindAdaptiveSheetGesture(
 	}
 
 	dragOpts := ui.DraggableOptions{
-		Axis:      ui.Vertical,
-		Bounds:    &ui.Rect{Y: -20, H: dismissTargetY + 20},
+		Axis:   ui.Vertical,
+		Bounds: &ui.Rect{Y: -20, H: dismissTargetY + 20},
 		Snap: func(pt ui.Point) ui.Point {
 			if pt.Y >= gestureSheetDismissDist*0.5 {
 				return ui.Point{Y: dismissTargetY}
@@ -299,10 +300,10 @@ func (a *app) triggerSidebarPullRefresh() {
 	if a == nil {
 		return
 	}
-	a.agent.sidebarRefreshSeq++
+	a.agent.sidebarShelves.sidebarRefreshSeq++
 	a.refreshServerStatus()
 	a.refreshCodexStatusAsync()
-	if a.runtimeReady {
+	if a.winLifecycle.runtimeReady {
 		a.triggerCloudMeshSync()
 	}
 
@@ -324,7 +325,7 @@ func (a *app) triggerSidebarPullRefresh() {
 	a.gw.mu.RUnlock()
 
 	if len(targets) == 0 {
-		a.agent.sidebarRefresh.Refreshing = false
+		a.agent.sidebarShelves.sidebarRefresh.Refreshing = false
 		a.invalidateAllWindows()
 		return
 	}
@@ -344,7 +345,7 @@ func (a *app) triggerSidebarPullRefresh() {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
 			var snap agentsvc.IndexSnapshot
-			if _, err := a.callAgentRPC(ctx, t.sid, "agent.index.list", nil, &snap); err == nil {
+			if _, err := a.callAgentRPC(ctx, t.sid, "agent.index.list", kongd.AgentIndexListInput{OmitArchived: true}, &snap); err == nil {
 				mu.Lock()
 				results = append(results, refreshResult{sid: t.sid, gen: t.gen, snap: snap})
 				mu.Unlock()
@@ -370,7 +371,7 @@ func (a *app) triggerSidebarPullRefresh() {
 					a.recordServerAgentIndex(res.sid, res.snap)
 				}
 			}
-			a.agent.sidebarRefresh.Refreshing = false
+			a.agent.sidebarShelves.sidebarRefresh.Refreshing = false
 			a.invalidateAllWindows()
 		})
 	})

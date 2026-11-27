@@ -56,9 +56,11 @@ func TestFormatAgentSentTime(t *testing.T) {
 func TestAgentTurnWorkedMsFor(t *testing.T) {
 	now := time.Now()
 	sv := &agentSessionView{
-		status:         "idle",
-		turnDurationMs: map[string]int64{"t1": 95_000},
-		activeTurnID:   "",
+		status:       "idle",
+		activeTurnID: "",
+		disclosures: agentSessionDisclosureState{
+			turnDurationMs: map[string]int64{"t1": 95_000},
+		},
 	}
 	item := &agentRenderItem{TurnID: "t1", SentAtMs: now.Add(-2 * time.Minute).UnixMilli()}
 	if got, live := agentTurnWorkedMsFor(sv, item, now); got != 95_000 || live {
@@ -118,11 +120,13 @@ func TestAgentTurnWorkedMsFor(t *testing.T) {
 	// Also keep ticking live across background-task / wakeup-pending windows while
 	// sv.status is idle but Session.HasActiveWork() is still true.
 	svBg := &agentSessionView{
-		status:         "idle",
-		activeTurnID:   "",
-		turnDurationMs: map[string]int64{"t-bg": 281_000},
+		status:       "idle",
+		activeTurnID: "",
 		items: []*agentRenderItem{
 			{ID: "u-bg", Kind: "user", TurnID: "t-bg", SentAtMs: 0},
+		},
+		disclosures: agentSessionDisclosureState{
+			turnDurationMs: map[string]int64{"t-bg": 281_000},
 		},
 	}
 	sessBg := agentsvc.Session{
@@ -173,8 +177,10 @@ func TestAnalyzeAgentTurnTraceSkipsTurnDurationForSteeredTurn(t *testing.T) {
 		{ID: "c2", Kind: "command", TurnID: "t1", Command: "pwd", Completed: true, Status: "completed"},
 	}
 	sv := &agentSessionView{
-		turnDurationMs: map[string]int64{"t1": 95_000},
-		items:          items,
+		items: items,
+		disclosures: agentSessionDisclosureState{
+			turnDurationMs: map[string]int64{"t1": 95_000},
+		},
 	}
 	for _, idx := range []int{1, 3} {
 		seg := agentTurnSegment{turnID: "t1", traceItems: []*agentRenderItem{items[idx]}}
@@ -232,11 +238,13 @@ func TestAgentIsMidTurnSteer(t *testing.T) {
 
 func TestAgentTurnEndMsFor(t *testing.T) {
 	sv := &agentSessionView{
-		turnCompletedAtMs: map[string]int64{"t1": 5_000},
-		turnDurationMs:    map[string]int64{"t2": 2_000},
 		items: []*agentRenderItem{
 			{ID: "u2", Kind: "user", TurnID: "t2", SentAtMs: 1_000},
 			{TurnID: "t2", DurationMs: 500},
+		},
+		disclosures: agentSessionDisclosureState{
+			turnCompletedAtMs: map[string]int64{"t1": 5_000},
+			turnDurationMs:    map[string]int64{"t2": 2_000},
 		},
 	}
 	if got := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: "t1"}); got != 5_000 {
@@ -245,7 +253,7 @@ func TestAgentTurnEndMsFor(t *testing.T) {
 	if got := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: "t2"}); got != 3_000 {
 		t.Fatalf("start plus duration = %d, want 3000", got)
 	}
-	sv.turnDurationMs = map[string]int64{}
+	sv.disclosures.turnDurationMs = map[string]int64{}
 	if got := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: "t2"}); got != 1_500 {
 		t.Fatalf("start plus summed item duration = %d, want 1500", got)
 	}
@@ -287,7 +295,7 @@ func TestAgentRollbackConfirmHandlesManyFilesLazily(t *testing.T) {
 	}
 	sv.status = "idle"
 	a.agentOpenRollbackConfirm(blkID, sv, user)
-	st := &a.agent.rollbackConfirm
+	st := &a.agent.mediaModals.rollbackConfirm
 	if !st.open || st.fileCount != 100 || len(st.files) != 100 {
 		t.Fatalf("expected all 100 changed files listed, got open=%v count=%d files=%d", st.open, st.fileCount, len(st.files))
 	}
@@ -404,11 +412,13 @@ func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
 	// 1) Immediately after t1 finishes and t2 starts (even before u2 enters sv.items),
 	//    u1's live timer keeps counting from u1.SentAtMs without resetting.
 	sv := &agentSessionView{
-		status:            "running",
-		activeTurnID:      "t2",
-		turnDurationMs:    map[string]int64{"t1": 60_000},
-		turnCompletedAtMs: map[string]int64{"t1": base.Add(60 * time.Second).UnixMilli()},
-		items:             []*agentRenderItem{u1, a1},
+		status:       "running",
+		activeTurnID: "t2",
+		items:        []*agentRenderItem{u1, a1},
+		disclosures: agentSessionDisclosureState{
+			turnDurationMs:    map[string]int64{"t1": 60_000},
+			turnCompletedAtMs: map[string]int64{"t1": base.Add(60 * time.Second).UnixMilli()},
+		},
 	}
 	nowDuringT2 := base.Add(95 * time.Second)
 	if got, live := agentUserMetaWorkedMsFor(sv, u1, nowDuringT2); got != 95_000 || !live {
@@ -431,10 +441,10 @@ func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
 	sv.status = "idle"
 	sv.activeTurnID = ""
 	sv.items = []*agentRenderItem{u1, a1, u2, uSteer, a2, u3, a3}
-	sv.turnDurationMs["t2"] = 180_000
-	sv.turnCompletedAtMs["t2"] = base.Add(242 * time.Second).UnixMilli()
-	sv.turnDurationMs["t3"] = 60_000
-	sv.turnCompletedAtMs["t3"] = base.Add(305 * time.Second).UnixMilli()
+	sv.disclosures.turnDurationMs["t2"] = 180_000
+	sv.disclosures.turnCompletedAtMs["t2"] = base.Add(242 * time.Second).UnixMilli()
+	sv.disclosures.turnDurationMs["t3"] = 60_000
+	sv.disclosures.turnCompletedAtMs["t3"] = base.Add(305 * time.Second).UnixMilli()
 
 	// Verify both uncached (contentSeq == 0, len <= 8) and cached (contentSeq > 0) paths.
 	for _, seq := range []uint64{0, 1} {
@@ -462,15 +472,17 @@ func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
 	// 5) When timestamps are missing (legacy history), fall back to summing all turn durations in the relay.
 	svNoTs := &agentSessionView{
 		status: "idle",
-		turnDurationMs: map[string]int64{
-			"t1": 60_000,
-			"t2": 180_000,
-			"t3": 45_000,
-		},
 		items: []*agentRenderItem{
 			{ID: "u1", Kind: "user", TurnID: "t1", Text: "Refactor auth"},
 			{ID: "u2", Kind: "user", TurnID: "t2", Text: "Execute the approved plan and verify your changes."},
 			{ID: "u3", Kind: "user", TurnID: "t3", Text: "Executor handed back for planner review. Reason: done"},
+		},
+		disclosures: agentSessionDisclosureState{
+			turnDurationMs: map[string]int64{
+				"t1": 60_000,
+				"t2": 180_000,
+				"t3": 45_000,
+			},
 		},
 	}
 	if got, live := agentUserMetaWorkedMsFor(svNoTs, svNoTs.items[0], base); got != 285_000 || live {
@@ -540,11 +552,13 @@ func TestAgentOutOfTurnEndMsAndMultiTurnWallClockWithoutUserItem(t *testing.T) {
 	a2 := &agentRenderItem{ID: "a2", TurnID: "t2", Kind: "assistant", Text: "All tests passed.", Completed: true, StartedAtMs: base.Add(240 * time.Second).UnixMilli(), CompletedAtMs: base.Add(300 * time.Second).UnixMilli()}
 
 	sv := &agentSessionView{
-		status:            "idle",
-		turnStartedAtMs:   map[string]int64{"t1": base.UnixMilli(), "t2": base.Add(240 * time.Second).UnixMilli()},
-		turnDurationMs:    map[string]int64{"t1": 60_000, "t2": 60_000},
-		turnCompletedAtMs: map[string]int64{"t1": base.Add(60 * time.Second).UnixMilli()},
-		items:             []*agentRenderItem{u1, a1, a2},
+		status: "idle",
+		items:  []*agentRenderItem{u1, a1, a2},
+		disclosures: agentSessionDisclosureState{
+			turnStartedAtMs:   map[string]int64{"t1": base.UnixMilli(), "t2": base.Add(240 * time.Second).UnixMilli()},
+			turnDurationMs:    map[string]int64{"t1": 60_000, "t2": 60_000},
+			turnCompletedAtMs: map[string]int64{"t1": base.Add(60 * time.Second).UnixMilli()},
+		},
 	}
 
 	if endMs := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: "t2"}); endMs != base.Add(300*time.Second).UnixMilli() {
@@ -574,6 +588,9 @@ func TestAgentOpenRollbackConfirmAndFooterDuringBackgroundWork(t *testing.T) {
 	now := time.Now()
 	startMs := now.Add(-4 * time.Minute).UnixMilli()
 	endMs := now.Add(-1 * time.Minute).UnixMilli()
+	tt := newTester(t, a)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.bindActivePaneToSession(sess.ID)
 	for i := range snap.Sessions {
 		if snap.Sessions[i].ID == sess.ID {
 			snap.Sessions[i].Status = "idle"
@@ -582,20 +599,17 @@ func TestAgentOpenRollbackConfirmAndFooterDuringBackgroundWork(t *testing.T) {
 		}
 	}
 	a.applyAgentIndex(snap)
-	tt := newTester(t, a)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
 	_, chatBlk := a.ensureChatTargetInActiveWindow()
 	if chatBlk == nil {
 		t.Fatal("missing active chat block")
 	}
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "idle"
-	sv.turnStartedAtMs["t1"] = startMs
-	sv.turnDurationMs["t1"] = 180_000
-	sv.turnCompletedAtMs["t1"] = endMs
+	sv.disclosures.turnStartedAtMs["t1"] = startMs
+	sv.disclosures.turnDurationMs["t1"] = 180_000
+	sv.disclosures.turnCompletedAtMs["t1"] = endMs
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Text: "Run full suite", Status: "completed", Completed: true, SentAtMs: startMs},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Command: "go test ./...", Status: "running", Completed: false, Background: true, StartedAtMs: startMs + 5000},
@@ -605,7 +619,7 @@ func TestAgentOpenRollbackConfirmAndFooterDuringBackgroundWork(t *testing.T) {
 
 	// 1. Rollback confirmation must stay blocked while BackgroundTaskCount > 0.
 	a.agentOpenRollbackConfirm(chatBlk.ID, sv, sv.items[0])
-	if a.agent.rollbackConfirm.open {
+	if a.agent.mediaModals.rollbackConfirm.open {
 		t.Fatal("expected agentOpenRollbackConfirm to refuse opening while session has active background work")
 	}
 
@@ -635,8 +649,23 @@ func TestAgentOpenRollbackConfirmAndFooterDuringBackgroundWork(t *testing.T) {
 		t.Fatalf("expected %q once background work settled; texts=%v", endedLabel, tt.Texts())
 	}
 	a.agentOpenRollbackConfirm(chatBlk.ID, sv, sv.items[0])
-	if !a.agent.rollbackConfirm.open {
+	if !a.agent.mediaModals.rollbackConfirm.open {
 		t.Fatal("expected agentOpenRollbackConfirm to open once background work settled")
 	}
-	a.agent.rollbackConfirm.open = false
+	a.agent.mediaModals.rollbackConfirm.open = false
+}
+
+// codexTurnWorkedMsFor reports the turn's working time: the live elapsed time
+// while the turn (or any automatic scheduler continuation of it) runs, the
+// total elapsed time across all turns in an automatic scheduler relay once
+// complete, or the turn's recorded/summed duration for ordinary single turns.
+func agentTurnWorkedMsFor(sv *agentSessionView, item *agentRenderItem, now time.Time) (int64, bool) {
+	return agentTurnWorkedMsWithSession(sv, agentsvc.Session{}, false, item, now)
+}
+
+// codexUserMetaWorkedMsFor reports the working time shown under a user bubble.
+// Mid-turn guidance belongs to a turn that already has its timer on the message
+// that started it, so guidance bubbles never run a second clock.
+func agentUserMetaWorkedMsFor(sv *agentSessionView, item *agentRenderItem, now time.Time) (int64, bool) {
+	return agentUserMetaWorkedMsWithSession(sv, agentsvc.Session{}, false, item, now)
 }

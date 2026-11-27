@@ -13,15 +13,15 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/internal/creation"
+	"kong/internal/kongd"
 	"kong/internal/testpreview"
 	"kong/locales"
 )
 
 func appendTestCreationTurn(a *app, sessID, turnID, userText, assistantText string) {
 	sv := a.agent.ensureSessionView(sessID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	uID := turnID + "-u"
 	aID := turnID + "-a"
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: sessID, TurnID: turnID})
@@ -118,7 +118,7 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 		if !tt.HasText(a.msg().CreationSessionTitle()) {
 			t.Fatal("expected Creation Mode in sidebar Projects popover before first creation open")
 		}
-		a.agent.projectFilterOpen = false
+		a.agent.sidebarSearch.projectFilterOpen = false
 		tt.Frame()
 
 		// Open the bottom composer project selector popup and verify Creation Mode is listed.
@@ -166,8 +166,8 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 	// [KO] Creation Mode header, and exposes interactive bottom project selector.
 	a.bindActivePaneToSession(sysSess.ID)
 	tt.Frame()
-	if a.agent.selectedProjectID != sysProj.ID {
-		t.Fatalf("selectedProjectID = %q, want %q", a.agent.selectedProjectID, sysProj.ID)
+	if a.agent.sidebarSearch.selectedProjectID != sysProj.ID {
+		t.Fatalf("selectedProjectID = %q, want %q", a.agent.sidebarSearch.selectedProjectID, sysProj.ID)
 	}
 	if !tt.HasText("KO") || !tt.HasText("Creation Mode") || !tt.HasText("Open Creative Workshop") || !tt.HasText("Vanilla") {
 		t.Fatal("expected [KO] Creation Mode header, Open Creative Workshop CTA, and Vanilla status pill inside active creation session")
@@ -278,7 +278,7 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 	// session's project and clears any filter), so the Creation Mode session row
 	// whose project sublabel now reads "Creation Mode" too stays out of the label
 	// list and the header crumb is the first match.
-	a.agent.projectFilterIDs = map[string]bool{otherProj.ID: true}
+	a.agent.sidebarSearch.projectFilterIDs = map[string]bool{otherProj.ID: true}
 	tt.Frame()
 
 	headerCrumb := func(label string) ui.Rect {
@@ -335,7 +335,7 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 	// Creating a session reveals its project and clears the filter; scope the
 	// sidebar back to the other project so the hidden session row keeps the
 	// header crumb the first "Creation Mode" label again.
-	a.agent.projectFilterIDs = map[string]bool{otherProj.ID: true}
+	a.agent.sidebarSearch.projectFilterIDs = map[string]bool{otherProj.ID: true}
 	tt.Frame()
 	if blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]; blk == nil || blk.SessionID != "" {
 		t.Fatalf("expected an unbound draft pane under Creation Mode")
@@ -411,7 +411,7 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	// Dismiss popover with Escape.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.ensurePaneView(blkID).creationPopoverOpen || tt.HasText("Preparing build tools (downloading) · 45%") {
+	if a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen || tt.HasText("Preparing build tools (downloading) · 45%") {
 		t.Fatal("expected Escape to close creation header popover")
 	}
 
@@ -754,7 +754,7 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	}
 	pv := a.agent.ensurePaneView(splitBlkID)
 	pv.draft = "keep my unsaved draft"
-	pv.modelOverride = "gpt-5"
+	pv.pickerUI.modelOverride = "gpt-5"
 
 	var plans []creationSwitchPlan
 	prevHook := creationSlotSwitchHook
@@ -793,7 +793,7 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	if restoredBlk == nil || restoredBlk.SessionID != "sess-self-1" {
 		t.Fatalf("expected restored block %s sessionID=sess-self-1, got %+v", splitBlkID, restoredBlk)
 	}
-	if b.agent.panes[splitBlkID] == nil || b.agent.panes[splitBlkID].draft != "keep my unsaved draft" || b.agent.panes[splitBlkID].modelOverride != "gpt-5" {
+	if b.agent.panes[splitBlkID] == nil || b.agent.panes[splitBlkID].draft != "keep my unsaved draft" || b.agent.panes[splitBlkID].pickerUI.modelOverride != "gpt-5" {
 		t.Fatalf("unsaved draft/model override not restored: %+v", b.agent.panes[splitBlkID])
 	}
 	if b.settings.selected != creationCategoryIndex() || b.settings.subpage != "creative_workshop" {
@@ -839,19 +839,19 @@ func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
-	if pv.scroll.MaxY <= 120 || !pv.pinnedBottom {
-		t.Fatalf("expected overflowing pinned creation chat timeline, maxY=%.1f pinned=%v", pv.scroll.MaxY, pv.pinnedBottom)
+	if pv.scroll.MaxY <= 120 || !pv.creating.pinnedBottom {
+		t.Fatalf("expected overflowing pinned creation chat timeline, maxY=%.1f pinned=%v", pv.scroll.MaxY, pv.creating.pinnedBottom)
 	}
 
 	// 1. Mouse wheel upward unpins, downward re-pins.
 	tt.Scroll(640, 320, 0, -240)
 	tt.Frame()
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatal("mouse wheel upward did not unpin Creation Mode chat TrackScroll")
 	}
 	tt.Scroll(640, 320, 0, 480)
 	tt.Frame()
-	if !pv.pinnedBottom {
+	if !pv.creating.pinnedBottom {
 		t.Fatal("mouse wheel back to bottom did not re-pin Creation Mode chat TrackScroll")
 	}
 
@@ -860,14 +860,14 @@ func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 		tt.Scroll(640, 320, 0, -12)
 		tt.Frame()
 	}
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatal("small-step trackpad swipe upward did not unpin Creation Mode chat TrackScroll")
 	}
 	for i := 0; i < 10; i++ {
 		tt.Scroll(640, 320, 0, 18)
 		tt.Frame()
 	}
-	if !pv.pinnedBottom {
+	if !pv.creating.pinnedBottom {
 		t.Fatal("small-step trackpad swipe back to bottom did not re-pin Creation Mode chat TrackScroll")
 	}
 
@@ -891,7 +891,7 @@ func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 	tt.Move(thumbX, scrollBox.Y+24)
 	tt.Release(thumbX, scrollBox.Y+24)
 	tt.Frame()
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatal("scrollbar thumb drag upward did not unpin Creation Mode chat TrackScroll")
 	}
 	thumbBar.Offset = pv.scroll.Y
@@ -900,7 +900,7 @@ func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 	tt.Move(thumbX, scrollBox.Y+scrollBox.H-8)
 	tt.Release(thumbX, scrollBox.Y+scrollBox.H-8)
 	tt.Frame()
-	if !pv.pinnedBottom {
+	if !pv.creating.pinnedBottom {
 		t.Fatal("scrollbar thumb drag back to bottom did not re-pin Creation Mode chat TrackScroll")
 	}
 }
@@ -988,10 +988,10 @@ func TestCreationRenderArtifacts(t *testing.T) {
 	a.creation.status.NeedsAdaptationCount = 1
 	a.creation.status.Features[0].Status = creation.FeatureStatusNeedsAdaptation
 	a.creation.bannerLogExpanded = true
-	a.agent.ensurePaneView(blkID).creationPopoverOpen = true
+	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = true
 	ttMain.Frame()
 	save(ttMain, "creation-02-banner-zh-dark")
-	a.agent.ensurePaneView(blkID).creationPopoverOpen = false
+	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = false
 
 	// 3. Settings -> Evolution Timeline EN Light with expanded diff.
 	a.setLanguage("en")
@@ -1064,8 +1064,8 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		if a.creation.lastErr == "" {
 			t.Fatal("expected lastErr when clicking Enter Creation Mode while disconnected")
 		}
-		if a.notices.toast == nil || a.notices.toast.ID != "creation-open-error" || a.notices.toast.Body != a.creation.lastErr {
-			t.Fatalf("expected creation-open-error toast, got %+v", a.notices.toast)
+		if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.ID != "creation-open-error" || a.subsystems.notices.toast.Body != a.creation.lastErr {
+			t.Fatalf("expected creation-open-error toast, got %+v", a.subsystems.notices.toast)
 		}
 		if a.settings.selected != creationCategoryIndex() {
 			t.Fatalf("expected navigation to Developer settings (%d), got %d", creationCategoryIndex(), a.settings.selected)
@@ -1105,8 +1105,8 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		if a.creation.opening || a.creation.lastErr == "" {
 			t.Fatalf("expected visible error after clicking Enter Creation Mode with missing archive; opening=%v err=%q", a.creation.opening, a.creation.lastErr)
 		}
-		if a.notices.toast == nil || a.notices.toast.ID != "creation-open-error" {
-			t.Fatalf("expected in-app error toast, got %+v", a.notices.toast)
+		if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.ID != "creation-open-error" {
+			t.Fatalf("expected in-app error toast, got %+v", a.subsystems.notices.toast)
 		}
 		if a.settings.selected != creationCategoryIndex() {
 			t.Fatalf("expected Developer settings selected (%d), got %d", creationCategoryIndex(), a.settings.selected)
@@ -1287,7 +1287,7 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 			}
 		}
 		a.setLanguage("en")
-		a.agent.ensurePaneView(blkID).creationPopoverOpen = false
+		a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = false
 		a.creation.status = creation.StatusSnapshot{
 			ActiveSlot:     creation.SlotFactory,
 			CoreBuildID:    "factory",
@@ -1310,7 +1310,7 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 		}
 		a.motion = int(motionOff)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		a.agent.ensurePaneView(blkID).creationPopoverOpen = true
+		a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = true
 		writePNG("creation-06-ondemand-downloading-zh-reduced")
 	}
 }
@@ -1406,7 +1406,7 @@ func TestCreationBuildProgressAndCopyLogsUI(t *testing.T) {
 	a.creation.status.BuildError = "gate 1 tests failed: exit status 1"
 	a.creation.status.BuildLog = "FAIL\tkong/internal/termsvc\t5.416s"
 	a.creation.bannerLogExpanded = true
-	a.agent.ensurePaneView(blkID).creationPopoverOpen = true
+	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = true
 	tt.SetDark(true)
 	tt.Frame()
 	if !tt.HasText("生成失败") || !tt.HasText("gate 1 tests failed: exit status 1") || !tt.HasText("复制日志") {
@@ -1572,14 +1572,14 @@ func TestCreationNamedVersionsHeaderPopoverAndTimelineUI(t *testing.T) {
 
 	click(t, tt, "重命名")
 	tt.Frame()
-	if a.creation.renamingVersionID != "ver-1" || !tt.HasText("保存") {
-		t.Fatalf("expected inline rename bar opened for active version, got renaming=%q texts=%v", a.creation.renamingVersionID, tt.Texts())
+	if a.creation.modals.renamingVersionID != "ver-1" || !tt.HasText("保存") {
+		t.Fatalf("expected inline rename bar opened for active version, got renaming=%q texts=%v", a.creation.modals.renamingVersionID, tt.Texts())
 	}
 	click(t, tt, "取消")
 	tt.Frame()
 
 	// 4. Open Creative Workshop subpage ("创意工坊") and inspect Overview -> Workshop Items -> Collections + Vanilla card + items + diff + ReduceMotion.
-	a.agent.ensurePaneView(blkID).creationPopoverOpen = false
+	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = false
 	a.settings.navigate(creationCategoryIndex())
 	a.settings.navigateSubpage("creative_workshop")
 	a.ensureCreationState().expandedVersionIDs["ver-1"] = true

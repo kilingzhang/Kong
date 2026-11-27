@@ -166,7 +166,7 @@ func TestSidebarHoverCardWidthAdaptsToContent(t *testing.T) {
 func TestSidebarHoverCardCoversRunningSessions(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	a.agent.workingExpanded = true
+	a.agent.sidebarShelves.workingExpanded = true
 	a.setAgentSessionStatus(env.s2.ID, "running", "")
 	tt.Frame()
 

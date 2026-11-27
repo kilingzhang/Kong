@@ -1,0 +1,498 @@
+package main
+
+import (
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
+	"kong/internal/kongd"
+	"kong/locales"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (a *app) renderThreadDetailsRunContextRow(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, sid, root string, proj agentsvc.Project, hasProj bool,
+) {
+	envLabel := a.serverLabel(localServerID)
+	if sid == localServerID {
+		if opts := a.workspaceEnvironmentOptions(tx); len(opts) > 0 {
+			envLabel = opts[0].Label
+		}
+	} else {
+		envLabel = a.serverLabel(sid)
+	}
+	menuOpen := pv.tdMenusA.tdEnvMenuOpen
+	envBtn := ui.ButtonBase(c.Key("ws-row-env-" + blk.ID)).FillWidth().Label(envLabel)
+	if hasProj && root != "" {
+		envBtn.Tooltip(displayHomePath(root))
+	}
+	a.styleThreadDetailsRow(c, envBtn, p, surf, menuOpen, false)
+	envBtn.Children(func() {
+		wsDeviceIcon.standardView(c, tones.Secondary).Shrink(0)
+		ui.Text(c, envLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		agentFolderIcon.standardView(c, tones.Tertiary).Shrink(0)
+		wsChevronDownIcon.standardView(c, tones.Tertiary).Shrink(0)
+	})
+	envBtn.OnClick(func() {
+		next := !pv.tdMenusA.tdEnvMenuOpen
+		pv.closeAllTDMenus()
+		pv.tdMenusA.tdEnvMenuOpen = next
+	})
+	if root != "" {
+		services := c.Services()
+		copyIc := copyIcon
+		a.attachAdaptiveContextMenu(c, p, envBtn, "td-env-actions-"+blk.ID, tx.TdRunOnLabel(), []phoneActionSheetItem{{
+			label: tx.TdCopyFullPath(),
+			icon:  &copyIc,
+			run: func() {
+				services.WriteClipboard(root)
+				a.queueToast("success", tx.TdPathCopied(), "")
+			},
+		}})
+	}
+
+	if menuOpen {
+		renderTDAnchoredPopover(c, "td-env-pop-"+blk.ID, envBtn, &pv.tdMenusA.tdEnvMenuOpen, 284, surf, func() {
+			ui.Column(c).FillWidth().Gap(3).Children(func() {
+				ui.Text(c, tx.TdRunOnLabel()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(4, 8, 2, 8)
+				userProjs := a.agentUserProjects()
+				if len(userProjs) > 6 {
+					inBox := ui.Row(c.Key("ws-env-search-box-"+blk.ID)).FillWidth().Padding(5, 8).Radius(8).
+						Margin(0, 4, 4, 4).AlignItems(ui.Center)
+					agentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
+					inBox.Children(func() {
+						ui.TextInputBase(c.Key("ws-env-search-"+blk.ID), &pv.wsGitA.wsEnvQuery).FillWidth().MinWidth(0).
+							FontSize(12).TextColor(p.Text).Placeholder(tx.SidebarSearchPlaceholder()).PlaceholderColor(tones.Tertiary)
+					})
+				}
+				multiHost := a.hasRemoteHosts()
+				ql := strings.ToLower(strings.TrimSpace(pv.wsGitA.wsEnvQuery))
+				ui.Scroll(c.Key("ws-env-list-"+blk.ID)).FillWidth().MaxHeight(200).ScrollbarAxes(false, true).Children(func() {
+					ui.Column(c).FillWidth().Gap(1).Children(func() {
+						for _, pItem := range userProjs {
+							pSID, _ := splitServerEntityID(pItem.ID)
+							itemLabel := a.projectDisplayName(tx, pItem)
+							if multiHost {
+								itemLabel = a.serverLabel(pSID) + " · " + itemLabel
+							}
+							if ql != "" && !strings.Contains(strings.ToLower(itemLabel), ql) && !strings.Contains(strings.ToLower(pItem.RootPath), ql) {
+								continue
+							}
+							isActive := pItem.ID == proj.ID
+							row := ui.ButtonBase(c.Key("ws-env-proj-"+blk.ID+"-"+pItem.ID)).
+								FillWidth().Height(29).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+								Label(itemLabel).Tooltip(displayHomePath(pItem.RootPath))
+							if isActive {
+								row.Background(surf.RowSelected)
+							} else if row.Hovered() {
+								row.Background(surf.RowHover)
+							}
+							row.Children(func() {
+								renderProjectMonogram(c, t.Dark, p, pItem.Name, 17, 4, 9.5, false)
+								ui.Text(c, itemLabel).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+								if isActive {
+									checkIcon.standardView(c, p.Accent).Shrink(0)
+								}
+							})
+							targetID := pItem.ID
+							row.OnClick(func() {
+								a.agentSelectProjectForPane(blk.ID, targetID)
+								pv.closeAllTDMenus()
+							})
+						}
+					})
+				})
+
+				addBtn := ui.ButtonBase(c.Key("ws-env-add-"+blk.ID)).
+					FillWidth().Height(29).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+					Label(tx.AgentAddProject())
+				if addBtn.Hovered() {
+					addBtn.Background(surf.RowHover)
+				}
+				addBtn.Children(func() {
+					newTabIcon.standardView(c, tones.Secondary).Shrink(0)
+					ui.Text(c, tx.AgentAddProject()).FontSize(12.5).TextColor(p.Text).SingleLine().Grow(1)
+				})
+				addBtn.OnClick(func() {
+					pv.closeAllTDMenus()
+					a.agentOpenProjectPicker(blk.ID)
+				})
+
+				if root != "" {
+					ui.Box(c).FillWidth().Height(0.5).Margin(4, 0).Background(surf.PopoverBorder)
+					ui.Text(c, tx.TdWorkspaceLabel()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 8)
+					ui.Row(c).FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+						Background(surf.RowSelected).Children(func() {
+						agentFolderIcon.standardView(c, tones.Secondary).Shrink(0)
+						ui.Text(c, tx.TdCurrentCheckout()).FontSize(12.5).TextColor(p.Text).SingleLine().Grow(1)
+						checkIcon.standardView(c, p.Accent).Shrink(0)
+					})
+
+					services := c.Services()
+					copyBtn := ui.ButtonBase(c.Key("td-env-copy-path-"+blk.ID)).
+						FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+						Label(tx.TdCopyFullPath())
+					if copyBtn.Hovered() {
+						copyBtn.Background(surf.RowHover)
+					}
+					copyBtn.Children(func() {
+						copyIcon.standardView(c, tones.Secondary).Shrink(0)
+						ui.Text(c, tx.TdCopyFullPath()).FontSize(12.5).TextColor(p.Text).SingleLine().Grow(1)
+					})
+					copyBtn.OnClick(func() {
+						services.WriteClipboard(root)
+						a.queueToast("success", tx.TdPathCopied(), "")
+						pv.closeAllTDMenus()
+					})
+				}
+			})
+		})
+	}
+}
+
+func (a *app) renderThreadDetailsOpenInRow(
+	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, root string,
+) {
+	defApp := a.selectedOpenInApp()
+	openLbl := tx.WorkspaceOpenInApp(defApp.Name)
+	menuOpen := pv.tdMenusA.tdOpenInMenuOpen
+
+	rowH := a.touchControlSize(c, 32)
+	moreW := a.touchControlSize(c, 28)
+	splitWrap := ui.Row(c.Key("ws-row-openin-wrap-" + blk.ID)).FillWidth().Height(rowH).Radius(8).AlignItems(ui.Center)
+	var moreBtn ui.Element
+	splitWrap.Children(func() {
+		openBtn := ui.ButtonBase(c.Key("ws-row-openin-"+blk.ID)).Grow(1).MinWidth(0).Height(rowH).
+			Padding(0, 6, 0, 10).Radius(8).Gap(10).AlignItems(ui.Center).Label(openLbl)
+		if openBtn.Pressed() {
+			openBtn.Background(p.Pressed)
+		} else if openBtn.Hovered() {
+			openBtn.Background(surf.RowHover)
+		}
+		openBtn.Children(func() {
+			defApp.Icon.standardView(c, tones.Secondary).Shrink(0)
+			ui.Text(c, openLbl).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		})
+		openBtn.OnClick(func() {
+			if err := a.launchOpenInApp(defApp.ID, root); err != nil {
+				a.queueErrorToast(err)
+			}
+		})
+
+		moreBtn = ui.ButtonBase(c.Key("ws-row-openin-more-"+blk.ID)).Size(moreW, rowH).Radius(8).Center().Shrink(0).
+			Label(tx.WorkspaceChooseOpenInApp()).Tooltip(tx.WorkspaceChooseOpenInApp())
+		if menuOpen {
+			moreBtn.Background(surf.RowSelected)
+		} else if moreBtn.Pressed() {
+			moreBtn.Background(p.Pressed)
+		} else if moreBtn.Hovered() {
+			moreBtn.Background(surf.RowHover)
+		}
+		moreBtn.Children(func() {
+			wsChevronDownIcon.standardView(c, tones.Tertiary)
+		})
+		moreBtn.OnClick(func() {
+			next := !pv.tdMenusA.tdOpenInMenuOpen
+			pv.closeAllTDMenus()
+			pv.tdMenusA.tdOpenInMenuOpen = next
+		})
+	})
+
+	if menuOpen {
+		renderTDAnchoredPopover(c, "td-openin-pop-"+blk.ID, splitWrap, &pv.tdMenusA.tdOpenInMenuOpen, 228, surf, func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				curDefault := a.selectedOpenInApp().ID
+				for _, appOpt := range a.resolvedOpenInApps() {
+					opt := appOpt
+					isSel := opt.ID == curDefault
+					row := ui.ButtonBase(c.Key("ws-openin-opt-"+blk.ID+"-"+opt.ID)).
+						FillWidth().Height(29).Padding(0, 9).Radius(7).Gap(9).AlignItems(ui.Center).
+						Label(opt.Name)
+					if isSel {
+						row.Background(surf.RowSelected)
+					} else if row.Hovered() {
+						row.Background(surf.RowHover)
+					}
+					row.Children(func() {
+						opt.Icon.standardView(c, tones.Secondary).Shrink(0)
+						ui.Text(c, opt.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
+						if isSel {
+							checkIcon.standardView(c, p.Accent).Shrink(0)
+						}
+					})
+					row.OnClick(func() {
+						a.prefs.Interface.DefaultOpenInApp = opt.ID
+						a.preferencesChanged()
+						pv.closeAllTDMenus()
+						if err := a.launchOpenInApp(opt.ID, root); err != nil {
+							a.queueErrorToast(err)
+						}
+					})
+				}
+				ui.Box(c).FillWidth().Height(0.5).Margin(3, 0).Background(surf.PopoverBorder)
+				filesRow := ui.ButtonBase(c.Key("ws-openin-files-"+blk.ID)).
+					FillWidth().Height(29).Padding(0, 9).Radius(7).Gap(9).AlignItems(ui.Center).
+					Label(tx.WorkspaceOpenInExplorer())
+				if filesRow.Hovered() {
+					filesRow.Background(surf.RowHover)
+				}
+				filesRow.Children(func() {
+					rpFilesIcon.standardView(c, tones.Secondary).Shrink(0)
+					ui.Text(c, tx.WorkspaceOpenInExplorer()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1)
+				})
+				filesRow.OnClick(func() {
+					dismissTransientThreadDetails(pv)
+					a.openRightPanelSurface(blk.ID, rpKindFiles, "")
+				})
+			})
+		})
+	}
+}
+
+type resolvedScriptChoice struct {
+	ID         string
+	Name       string
+	Command    string
+	Icon       string
+	Source     string // "" for saved project scripts, "t3.json" / "package.json" for file-discovered
+	Configured *agentsvc.ProjectScript
+}
+
+func (a *app) renderThreadDetailsScriptsRow(
+	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, proj agentsvc.Project, fileScripts []kongd.FSFileScriptItem,
+) {
+	var allScripts []resolvedScriptChoice
+	seenNames := make(map[string]bool)
+	for i := range proj.Scripts {
+		sc := proj.Scripts[i]
+		scCopy := sc
+		seenNames[strings.ToLower(sc.Name)] = true
+		allScripts = append(allScripts, resolvedScriptChoice{
+			ID:         sc.ID,
+			Name:       sc.Name,
+			Command:    sc.Command,
+			Icon:       agentsvc.NormalizeProjectScriptIcon(sc.Icon),
+			Configured: &scCopy,
+		})
+	}
+	for _, fs := range fileScripts {
+		if seenNames[strings.ToLower(fs.Name)] {
+			continue
+		}
+		allScripts = append(allScripts, resolvedScriptChoice{
+			ID:      "file:" + fs.Source + ":" + fs.Name,
+			Name:    fs.Name,
+			Command: fs.Command,
+			Icon:    agentsvc.NormalizeProjectScriptIcon(fs.Icon),
+			Source:  fs.Source,
+		})
+	}
+
+	if len(allScripts) == 0 {
+		addBtn := ui.ButtonBase(c.Key("ws-row-add-script-" + blk.ID)).FillWidth().Label(tx.WorkspaceAddProjectScript())
+		a.styleThreadDetailsRow(c, addBtn, p, surf, false, false)
+		addBtn.Children(func() {
+			newTabIcon.standardView(c, tones.Secondary).Shrink(0)
+			ui.Text(c, tx.WorkspaceAddProjectScript()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
+		})
+		addBtn.OnClick(func() {
+			a.openThreadDetailsScriptModal(pv, nil)
+		})
+		return
+	}
+
+	// Resolve primary script (preferred if still present, else first).
+	primary := allScripts[0]
+	prefID := a.preferredProjectScriptID(proj.ID)
+	if prefID != "" {
+		for _, cand := range allScripts {
+			if cand.ID == prefID {
+				primary = cand
+				break
+			}
+		}
+	}
+
+	menuOpen := pv.tdMenusA.tdScriptsMenuOpen
+	rowH := a.touchControlSize(c, 32)
+	moreW := a.touchControlSize(c, 28)
+	splitWrap := ui.Row(c.Key("ws-row-scripts-wrap-" + blk.ID)).FillWidth().Height(rowH).Radius(8).AlignItems(ui.Center)
+	splitWrap.Children(func() {
+		runBtn := ui.ButtonBase(c.Key("ws-script-primary-"+blk.ID)).Grow(1).MinWidth(0).Height(rowH).
+			Padding(0, 6, 0, 10).Radius(8).Gap(10).AlignItems(ui.Center).
+			Label(primary.Name).Tooltip(primary.Command)
+		if runBtn.Pressed() {
+			runBtn.Background(p.Pressed)
+		} else if runBtn.Hovered() {
+			runBtn.Background(surf.RowHover)
+		}
+		runBtn.Children(func() {
+			projectScriptIconRef(primary.Icon).standardView(c, tones.Secondary).Shrink(0)
+			ui.Text(c, primary.Name).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		})
+		runBtn.OnClick(func() {
+			dismissTransientThreadDetails(pv)
+			a.setPreferredProjectScriptID(proj.ID, primary.ID)
+			a.runProjectScriptInWorkspaceTerminal(blk.ID, agentsvc.ProjectScript{
+				ID:      primary.ID,
+				Name:    primary.Name,
+				Command: primary.Command,
+				Icon:    primary.Icon,
+			})
+		})
+
+		moreBtn := ui.ButtonBase(c.Key("ws-script-more-"+blk.ID)).Size(moreW, rowH).Radius(8).Center().Shrink(0).
+			Label(tx.TdItemScripts()).Tooltip(tx.TdItemScripts())
+		if menuOpen {
+			moreBtn.Background(surf.RowSelected)
+		} else if moreBtn.Pressed() {
+			moreBtn.Background(p.Pressed)
+		} else if moreBtn.Hovered() {
+			moreBtn.Background(surf.RowHover)
+		}
+		moreBtn.Children(func() {
+			wsChevronDownIcon.standardView(c, tones.Tertiary)
+		})
+		moreBtn.OnClick(func() {
+			next := !pv.tdMenusA.tdScriptsMenuOpen
+			pv.closeAllTDMenus()
+			pv.tdMenusA.tdScriptsMenuOpen = next
+		})
+	})
+
+	if menuOpen {
+		renderTDAnchoredPopover(c, "td-scripts-pop-"+blk.ID, splitWrap, &pv.tdMenusA.tdScriptsMenuOpen, 256, surf, func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				var lastSource string
+				for _, item := range allScripts {
+					sc := item
+					if sc.Source != lastSource {
+						lastSource = sc.Source
+						if sc.Source != "" {
+							if len(proj.Scripts) > 0 {
+								ui.Box(c).FillWidth().Height(0.5).Margin(3, 0).Background(surf.PopoverBorder)
+							}
+							ui.Text(c, tx.TdScriptFromSource(sc.Source)).FontSize(10.5).FontWeight(600).
+								TextColor(tones.Tertiary).Padding(3, 8, 1, 8)
+						}
+					}
+					ui.Row(c.Key("td-scr-menu-row-" + blk.ID + "-" + sc.ID)).FillWidth().Gap(2).AlignItems(ui.Center).Children(func() {
+						playRow := ui.ButtonBase(c.Key("ws-script-run-"+blk.ID+"-"+sc.ID)).
+							Grow(1).MinWidth(0).Height(29).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+							Label(sc.Name).Tooltip(sc.Command)
+						if playRow.Hovered() {
+							playRow.Background(surf.RowHover)
+						}
+						playRow.Children(func() {
+							projectScriptIconRef(sc.Icon).standardView(c, tones.Secondary).Shrink(0)
+							ui.Text(c, sc.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						})
+						playRow.OnClick(func() {
+							pv.closeAllTDMenus()
+							a.setPreferredProjectScriptID(proj.ID, sc.ID)
+							a.runProjectScriptInWorkspaceTerminal(blk.ID, agentsvc.ProjectScript{
+								ID:      sc.ID,
+								Name:    sc.Name,
+								Command: sc.Command,
+								Icon:    sc.Icon,
+							})
+						})
+
+						if sc.Configured != nil {
+							cfgCopy := *sc.Configured
+							editBtn := ui.ButtonBase(c.Key("ws-script-edit-"+blk.ID+"-"+sc.ID)).
+								Size(26, 26).Radius(6).Center().Shrink(0).
+								Label(tx.WorkspaceEditScript() + ": " + sc.Name).Tooltip(tx.WorkspaceEditScript())
+							if editBtn.Hovered() {
+								editBtn.Background(surf.RowHover)
+							}
+							editBtn.Children(func() {
+								wsEditIcon.standardView(c, tones.Secondary)
+							})
+							editBtn.OnClick(func() {
+								a.openThreadDetailsScriptModal(pv, &cfgCopy)
+							})
+						}
+					})
+				}
+
+				ui.Box(c).FillWidth().Height(0.5).Margin(3, 0).Background(surf.PopoverBorder)
+				addRow := ui.ButtonBase(c.Key("td-scr-menu-add-"+blk.ID)).
+					FillWidth().Height(29).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+					Label(tx.WorkspaceAddProjectScript())
+				if addRow.Hovered() {
+					addRow.Background(surf.RowHover)
+				}
+				addRow.Children(func() {
+					newTabIcon.standardView(c, tones.Secondary).Shrink(0)
+					ui.Text(c, tx.WorkspaceAddProjectScript()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1)
+				})
+				addRow.OnClick(func() {
+					a.openThreadDetailsScriptModal(pv, nil)
+				})
+			})
+		})
+	}
+}
+
+func (a *app) renderThreadDetailsBranchRow(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, sid, root string, sum kongd.FSGitSummaryOutput, sumLoading bool,
+) {
+	if !sum.IsRepo {
+		if sumLoading {
+			ui.Row(c).FillWidth().Height(32).Padding(0, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+				renderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
+				ui.Text(c, tx.GitChangesLoading()).FontSize(12.5).TextColor(tones.Secondary).SingleLine()
+			})
+			return
+		}
+		ui.Row(c).FillWidth().Height(32).Padding(0, 10).Gap(10).AlignItems(ui.Center).Children(func() {
+			agentBranchIcon.standardView(c, tones.Tertiary).Shrink(0)
+			ui.Text(c, tx.WorkspaceNotGitRepo()).FontSize(12.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+		})
+		return
+	}
+
+	branchText := sum.Branch
+	if pv != nil && strings.TrimSpace(pv.wsGitA.wsBranchHold) != "" && time.Now().Before(pv.wsGitA.wsBranchHoldUntil) {
+		branchText = strings.TrimSpace(pv.wsGitA.wsBranchHold)
+	}
+	if branchText == "" {
+		branchText = "HEAD"
+	}
+	if blk != nil && blk.ProjectID != "" {
+		if proj, ok := a.agentFindProject(blk.ProjectID); ok && len(proj.TrackedRepos) >= 2 {
+			a.renderWorktreeRepoSwitcher(c, t, p, tones, surf, tx, blk, pv, proj.TrackedRepos)
+		}
+	}
+	menuOpen := pv.tdMenusA.tdBranchMenuOpen
+	branchBtn := ui.ButtonBase(c.Key("ws-row-branch-" + blk.ID)).FillWidth().Label(branchText)
+	a.styleThreadDetailsRow(c, branchBtn, p, surf, menuOpen, false)
+	branchBtn.Children(func() {
+		agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+		ui.Text(c, branchText).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		if sum.Ahead > 0 {
+			ui.Text(c, "↑"+strconv.Itoa(sum.Ahead)).FontSize(11.5).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
+		}
+		if sum.Behind > 0 {
+			ui.Text(c, "↓"+strconv.Itoa(sum.Behind)).FontSize(11.5).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
+		}
+		wsChevronDownIcon.standardView(c, tones.Tertiary).Shrink(0)
+	})
+	branchBtn.OnClick(func() {
+		next := !pv.tdMenusA.tdBranchMenuOpen
+		pv.closeAllTDMenus()
+		pv.tdMenusA.tdBranchMenuOpen = next
+		if next {
+			a.loadWorkspacePopoverBranches(blk.ID, pv, sid, root)
+		}
+	})
+
+	if menuOpen {
+		a.renderThreadDetailsBranchPickerPopover(c, t, p, tones, surf, tx, blk, pv, sid, root, sum, branchBtn)
+	}
+}

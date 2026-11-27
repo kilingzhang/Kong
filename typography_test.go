@@ -253,8 +253,8 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 300, Command: "sed -n '1,4p' sample.go", Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: sampleFile, Name: "sample.go"}}, Output: "1: package demo\n2: func hello() {}"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1500, Text: "Assistant response paragraph one.\n\nAssistant response paragraph two with `inlineCode` and a prose line long enough to wrap naturally in the pane.\n\n```go\nfunc scaled() {}\n```"},
 	}
-	sv.expandedThoughts["t1"] = true
-	sv.expandedTools["cmd1"] = true
+	sv.disclosures.expandedThoughts["t1"] = true
+	sv.disclosures.expandedTools["cmd1"] = true
 	sv.contentSeq++
 
 	var mainZoom float32
@@ -295,7 +295,7 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 	a.openFilePreviewFromBlock(blkID, repoDir, filePreviewTarget{Path: sampleFile})
 	tt.Frame()
 	previewBlkID := a.ensureLayout().activeWindow().FocusedBlockID
-	fp := a.filePreviews[previewBlkID]
+	fp := a.paneMaps.filePreviews[previewBlkID]
 	if fp == nil || fp.edState.Font != (ui.Font{}) || fp.edState.LineHeight != 0 {
 		t.Fatalf("expected default FilePreview editor Font/LineHeight zero overrides, got font=%+v lh=%v", fp.edState.Font, fp.edState.LineHeight)
 	}
@@ -404,7 +404,7 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 	a.openFilePreviewFromBlock(blkID, repoDir, filePreviewTarget{Path: sampleFile})
 	tt.Frame()
 	previewBlkID = a.ensureLayout().activeWindow().FocusedBlockID
-	fp = a.filePreviews[previewBlkID]
+	fp = a.paneMaps.filePreviews[previewBlkID]
 	if fp == nil || !strings.HasPrefix(fp.edState.Font.Family, "Menlo, ") || fp.edState.Font.Size != 17 || math.Abs(float64(fp.edState.LineHeight-1.83)) > 0.02 {
 		t.Fatalf("expected FilePreview editor to reflect custom mono font/size/lineHeight, got font=%+v lh=%v", fp.edState.Font, fp.edState.LineHeight)
 	}
@@ -491,8 +491,8 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
-	if !pv.pinnedBottom || pv.scroll.MaxY <= 100 {
-		t.Fatalf("expected overflowing scaled timeline pinned to bottom: pinned=%v maxY=%.1f", pv.pinnedBottom, pv.scroll.MaxY)
+	if !pv.creating.pinnedBottom || pv.scroll.MaxY <= 100 {
+		t.Fatalf("expected overflowing scaled timeline pinned to bottom: pinned=%v maxY=%.1f", pv.creating.pinnedBottom, pv.scroll.MaxY)
 	}
 
 	// Test TrackScroll 3-input unpinning & re-pinning under Zoom=1.20 & FontSize=18.
@@ -506,7 +506,7 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatal("expected wheel up under zoom to unpin pinnedBottom")
 	}
 	for range 15 {
@@ -516,8 +516,8 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	}
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
-	if !pv.pinnedBottom || pv.scroll.Scrolling() {
-		t.Fatalf("expected wheel back to bottom under zoom to re-pin: pinned=%v dist=%.1f", pv.pinnedBottom, pv.scroll.MaxY-pv.scroll.Y)
+	if !pv.creating.pinnedBottom || pv.scroll.Scrolling() {
+		t.Fatalf("expected wheel back to bottom under zoom to re-pin: pinned=%v dist=%.1f", pv.creating.pinnedBottom, pv.scroll.MaxY-pv.scroll.Y)
 	}
 
 	// (b) Small-step trackpad swipe up unlocks; swipe down re-pins.
@@ -525,14 +525,14 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 		tt.Scroll(560, 260, 0, -24)
 		tt.Frame()
 	}
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatal("expected trackpad scroll up under zoom to unpin pinnedBottom")
 	}
 	for range 16 {
 		tt.Scroll(560, 260, 0, 30)
 		tt.Frame()
 	}
-	if !pv.pinnedBottom {
+	if !pv.creating.pinnedBottom {
 		t.Fatalf("expected trackpad scroll back to bottom under zoom to re-pin: dist=%.1f", pv.scroll.MaxY-pv.scroll.Y)
 	}
 
@@ -563,7 +563,7 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	tt.Release(barX, thumbUpY)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatalf("expected scrollbar drag upward under zoom to unpin pinnedBottom (bounds=%+v y=%.1f maxY=%.1f)", paneInfo.Bounds, pv.scroll.Y, pv.scroll.MaxY)
 	}
 	tt.Move(barX, thumbUpY)
@@ -575,7 +575,7 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	tt.Release(barX, thumbStartY+60)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if !pv.pinnedBottom {
+	if !pv.creating.pinnedBottom {
 		t.Fatalf("expected scrollbar drag back to bottom under zoom to re-pin: dist=%.1f", pv.scroll.MaxY-pv.scroll.Y)
 	}
 
@@ -630,8 +630,8 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 		{ID: "rw1", TurnID: "tw1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1100, ThoughtSummary: "检查文件", ThoughtText: "检查文件匹配内容"},
 		{ID: "aw1", TurnID: "tw1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1500, Text: scrollLines.String() + "\n" + sampleLine},
 	}
-	sv.expandedThoughts["tw0"] = true
-	sv.expandedTools["cw1"] = true
+	sv.disclosures.expandedThoughts["tw0"] = true
+	sv.disclosures.expandedTools["cw1"] = true
 	sv.contentSeq++
 
 	tt := testpreview.NewTester(t, a.view, 1600, 900)
@@ -735,8 +735,8 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
-	if !pv.pinnedBottom || pv.scroll.MaxY <= 60 {
-		t.Fatalf("expected overflowing wide timeline pinned to bottom: pinned=%v maxY=%.1f", pv.pinnedBottom, pv.scroll.MaxY)
+	if !pv.creating.pinnedBottom || pv.scroll.MaxY <= 60 {
+		t.Fatalf("expected overflowing wide timeline pinned to bottom: pinned=%v maxY=%.1f", pv.creating.pinnedBottom, pv.scroll.MaxY)
 	}
 	midX := proseRect.X + 200
 	tt.Wheel(midX, 300, 0, -140)
@@ -744,7 +744,7 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatal("expected wheel up under wide Adaptive layout to unpin")
 	}
 	for range 15 {
@@ -754,21 +754,21 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	}
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
-	if !pv.pinnedBottom {
+	if !pv.creating.pinnedBottom {
 		t.Fatalf("expected wheel back to bottom under wide Adaptive layout to re-pin: dist=%.1f", pv.scroll.MaxY-pv.scroll.Y)
 	}
 	for range 8 {
 		tt.Scroll(midX, 300, 0, -24)
 		tt.Frame()
 	}
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatal("expected trackpad swipe up under wide Adaptive layout to unpin")
 	}
 	for range 16 {
 		tt.Scroll(midX, 300, 0, 30)
 		tt.Frame()
 	}
-	if !pv.pinnedBottom {
+	if !pv.creating.pinnedBottom {
 		t.Fatalf("expected trackpad swipe down under wide Adaptive layout to re-pin: dist=%.1f", pv.scroll.MaxY-pv.scroll.Y)
 	}
 
@@ -797,7 +797,7 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	tt.Release(barX, thumbUpY)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatalf("expected scrollbar drag up under wide Adaptive layout to unpin")
 	}
 	tt.Move(barX, thumbUpY)
@@ -809,7 +809,7 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	tt.Release(barX, thumbStartY+60)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if !pv.pinnedBottom {
+	if !pv.creating.pinnedBottom {
 		t.Fatalf("expected scrollbar drag back to bottom under wide Adaptive layout to re-pin")
 	}
 

@@ -16,7 +16,7 @@ import (
 
 func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testing.T) {
 	a := newApp()
-	a.translation.dispatchMain = func(fn func()) { fn() }
+	a.subsystems.translation.dispatchMain = func(fn func()) { fn() }
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
 
@@ -78,20 +78,20 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		a.translation.mu.Lock()
-		done := len(a.translation.models) == 2 && a.translation.testOK && a.translation.hasAPIKey
-		a.translation.mu.Unlock()
+		a.subsystems.translation.mu.Lock()
+		done := len(a.subsystems.translation.testProbe.models) == 2 && a.subsystems.translation.testProbe.testOK && a.subsystems.translation.hasAPIKey
+		a.subsystems.translation.mu.Unlock()
 		if done {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	a.translation.mu.Lock()
-	if len(a.translation.models) != 2 || !a.translation.testOK || !a.translation.hasAPIKey {
+	a.subsystems.translation.mu.Lock()
+	if len(a.subsystems.translation.testProbe.models) != 2 || !a.subsystems.translation.testProbe.testOK || !a.subsystems.translation.hasAPIKey {
 		t.Fatalf("expected server-delegated models/test/key state, got models=%v testOK=%v hasKey=%v",
-			a.translation.models, a.translation.testOK, a.translation.hasAPIKey)
+			a.subsystems.translation.testProbe.models, a.subsystems.translation.testProbe.testOK, a.subsystems.translation.hasAPIKey)
 	}
-	a.translation.mu.Unlock()
+	a.subsystems.translation.mu.Unlock()
 	if savedAPIKey != "sk-node-only-key" {
 		t.Fatalf("expected API key sent to server config.node.set, got %q", savedAPIKey)
 	}
@@ -131,7 +131,7 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 
 func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing.T) {
 	a := newApp()
-	a.translation.dispatchMain = func(fn func()) { fn() }
+	a.subsystems.translation.dispatchMain = func(fn func()) { fn() }
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
 	a.prefs.Translation.ReadingMode = translationModeBilingual
@@ -298,7 +298,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 func TestSelectionTranslationRoutesToSessionOwnerAndFallsBackToIngress(t *testing.T) {
 	a := newApp()
 	doneCh := make(chan struct{}, 4)
-	a.translation.dispatchMain = func(fn func()) {
+	a.subsystems.translation.dispatchMain = func(fn func()) {
 		fn()
 		select {
 		case doneCh <- struct{}{}:
@@ -350,8 +350,8 @@ func TestSelectionTranslationRoutesToSessionOwnerAndFallsBackToIngress(t *testin
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for remote-owned selection translation")
 	}
-	if pv.transSelectionPopup == nil || pv.transSelectionPopup.errText != "" || pv.transSelectionPopup.translation != "架构（来自 dev）" {
-		t.Fatalf("expected translation from host:dev, got %+v", pv.transSelectionPopup)
+	if pv.transUI.transSelectionPopup == nil || pv.transUI.transSelectionPopup.errText != "" || pv.transUI.transSelectionPopup.translation != "架构（来自 dev）" {
+		t.Fatalf("expected translation from host:dev, got %+v", pv.transUI.transSelectionPopup)
 	}
 	mu.Lock()
 	if len(calledOn) != 1 || calledOn[0] != "host:dev" {
@@ -368,12 +368,107 @@ func TestSelectionTranslationRoutesToSessionOwnerAndFallsBackToIngress(t *testin
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for ingress fallback selection translation")
 	}
-	if pv.transSelectionPopup == nil || pv.transSelectionPopup.errText != "" || pv.transSelectionPopup.translation != "架构（来自入口回退）" {
-		t.Fatalf("expected fallback translation from ingress node, got %+v", pv.transSelectionPopup)
+	if pv.transUI.transSelectionPopup == nil || pv.transUI.transSelectionPopup.errText != "" || pv.transUI.transSelectionPopup.translation != "架构（来自入口回退）" {
+		t.Fatalf("expected fallback translation from ingress node, got %+v", pv.transUI.transSelectionPopup)
 	}
 	mu.Lock()
 	if len(calledOn) != 2 || calledOn[0] != "host:dev" || calledOn[1] != "" {
 		t.Fatalf("expected call order [host:dev, \"\"], got %v", calledOn)
 	}
 	mu.Unlock()
+}
+
+// startSelectionTranslation delegates on-demand selection translation to the
+// session's owning server (or ingress server) via plugin.translation.translate,
+// which runs local-first with automatic mesh borrowing.
+func (a *app) startSelectionTranslation(pv *agentPaneView, rawText string, anchor ui.Rect) {
+	a.startSelectionTranslationForNode(a.selectionTranslationTargetNode(nil, pv, ""), pv, rawText, anchor)
+}
+
+func TestTranslationOverlayOrderingAndStop(t *testing.T) {
+	a := newApp()
+	a.subsystems.translation.dispatchMain = func(fn func()) { fn() }
+	a.prefs.Translation.Enabled = true
+
+	var mu sync.Mutex
+	var cancelInputs []kongd.TranslationCancelInput
+	gw := newFakeGateway("host:mac-a")
+	gw.Handle("plugin.translation.cancel_item", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in kongd.TranslationCancelInput
+		_ = json.Unmarshal(params, &in)
+		mu.Lock()
+		cancelInputs = append(cancelInputs, in)
+		mu.Unlock()
+		return kongd.TranslationCancelOutput{Canceled: true}, nil
+	})
+	a.setTestGateway(gw)
+
+	sv := a.agent.ensureSessionView("sess-1")
+	sv.items = []*agentRenderItem{{ID: "item-1", Kind: "assistant", Text: "Build succeeded.", Completed: true, Status: "completed"}}
+	item := sv.items[0]
+
+	ev := func(status, translated string, ts int64) agentsvc.SessionEvent {
+		return agentsvc.SessionEvent{
+			SessionID: "sess-1",
+			ItemID:    "item-1",
+			Type:      agentsvc.SessionEventExtensionOverlay,
+			Overlay: &agentsvc.TurnItemOverlay{
+				PluginID:    translationPluginID,
+				Kind:        "assistant_translation",
+				Status:      status,
+				Translated:  translated,
+				UpdatedAtMs: ts,
+			},
+		}
+	}
+
+	// 1. A translating marker appears, then an OLDER ready frame must not apply.
+	a.applyAgentExtensionOverlayEvent(sv, ev("translating", "", 1000))
+	if ov := item.ExtensionOverlays[translationPluginID]; ov == nil || ov.Status != "translating" {
+		t.Fatalf("expected translating overlay, got %+v", ov)
+	}
+	a.applyAgentExtensionOverlayEvent(sv, ev("ready", "构建成功。", 990))
+	if ov := item.ExtensionOverlays[translationPluginID]; ov == nil || ov.Status != "translating" {
+		t.Fatalf("older ready frame must not overwrite translating, got %+v", ov)
+	}
+
+	// 2. A newer ready frame wins, and older translating/canceled frames are ignored.
+	a.applyAgentExtensionOverlayEvent(sv, ev("ready", "构建成功。", 1010))
+	a.applyAgentExtensionOverlayEvent(sv, ev("translating", "", 1005))
+	a.applyAgentExtensionOverlayEvent(sv, ev("canceled", "", 1001))
+	if ov := item.ExtensionOverlays[translationPluginID]; ov == nil || ov.Status != "ready" || ov.Translated != "构建成功。" {
+		t.Fatalf("expected ready overlay preserved against stale frames, got %+v", ov)
+	}
+
+	// 3. A newer canceled frame drops the overlay entirely.
+	a.applyAgentExtensionOverlayEvent(sv, ev("canceled", "", 1020))
+	if ov := item.ExtensionOverlays[translationPluginID]; ov != nil {
+		t.Fatalf("expected canceled overlay removed, got %+v", ov)
+	}
+	if item.ExtensionOverlays != nil {
+		t.Fatalf("expected empty overlay map collapsed, got %+v", item.ExtensionOverlays)
+	}
+
+	// 4. Stop removes the local spinner immediately and asks the owning node to cancel.
+	a.applyAgentExtensionOverlayEvent(sv, ev("translating", "", 1030))
+	a.stopItemTranslation("sess-1", item)
+	if ov := item.ExtensionOverlays[translationPluginID]; ov != nil {
+		t.Fatalf("expected local overlay removed on stop, got %+v", ov)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(cancelInputs)
+		mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	got := append([]kongd.TranslationCancelInput(nil), cancelInputs...)
+	mu.Unlock()
+	if len(got) != 1 || got[0].ItemID != "item-1" || got[0].SessionID != "sess-1" {
+		t.Fatalf("expected one cancel RPC for item-1, got %+v", got)
+	}
 }

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
+	"kong/internal/cosmos"
 	"kong/internal/pixelart"
 )
 
@@ -58,10 +61,6 @@ func renderSessionLoadingSprite(c *ui.Context, sessionID string, size float32, d
 	return pixelart.RenderSessionLoader(c, sessionID, size, dark, toPixelArtPalette(dark, p), disableMotion)
 }
 
-func renderPixelLoaderKind(c *ui.Context, kind pixelart.LoaderKind, size float32, dark bool, p uiPalette, disableMotion bool) ui.Element {
-	return pixelart.RenderLoader(c, kind, size, dark, toPixelArtPalette(dark, p), disableMotion)
-}
-
 func renderPixelPlanetBadge(c *ui.Context, size float32, dark bool, p uiPalette) ui.Element {
 	return pixelart.RenderPlanetBadge(c, size, toPixelArtPalette(dark, p))
 }
@@ -92,4 +91,37 @@ func renderPixelPendingBeacon(c *ui.Context, size float32, dark bool, p uiPalett
 
 func drawTrayPixelBackgroundAndHeader(pt *ui.Painter, cardRect ui.Rect, trayBg ui.Color, hdrH, rightReserve float32, dark bool, p uiPalette) {
 	pixelart.DrawTrayBackgroundAndHeader(pt, cardRect, trayBg, hdrH, rightReserve, dark, toPixelArtPalette(dark, p))
+}
+
+func drawHD2DGlow(pt *ui.Painter, cx, cy, r float32, c ui.Color, a float32) {
+	cosmos.DrawGlow(pt, cx, cy, r, c, a)
+}
+
+func applyHD2DCrystalRim(el ui.Element, dark, highContrast bool, p uiPalette, _ float32, focusStrength float32) {
+	pixelart.ApplyCrystalRim(el, dark, highContrast, toPixelArtPalette(dark, p), focusStrength)
+}
+
+func drawHD2DPixelLattice(pt *ui.Painter, r ui.Rect, pitch, alpha float32, dark bool, p uiPalette) {
+	pixelart.DrawPixelLattice(pt, r, pitch, alpha, dark, p.Text)
+}
+
+func renderHD2DDitherProgressBar(
+	c *ui.Context, key string, height, frac float32, dark bool, p uiPalette, overridePrimary ui.Color, disableMotion bool,
+) ui.Element {
+	return pixelart.RenderDitherProgressBar(c, key, height, frac, dark, toPixelArtPalette(dark, p), overridePrimary, disableMotion)
+}
+
+func hd2dMicroShakeOffset(now, at time.Time, amp float32, disableMotion bool) (dx, dy float32, active bool) {
+	return pixelart.MicroShakeOffset(now, at, amp, disableMotion)
+}
+
+func drawHD2DShockwaveBurst(pt *ui.Painter, ox, oy, raw, scale float32, dark bool, p uiPalette) {
+	pixelart.DrawShockwaveBurst(pt, ox, oy, raw, scale, dark, toPixelArtPalette(dark, p))
+}
+
+func renderHD2DStaggeredText(
+	c *ui.Context, key, prevText, text string, changedAt time.Time,
+	fontSize float32, weight int, col ui.Color, maxW float32, disableMotion bool,
+) {
+	pixelart.RenderStaggeredText(c, key, prevText, text, changedAt, fontSize, weight, col, maxW, disableMotion)
 }

@@ -125,13 +125,13 @@ func (a *app) openFilePreviewGitDiff(fp *filePreviewPane) {
 				DiffKind:   kind,
 				PreferDiff: true,
 			}, true)
-			fp.diffViewMode = true
+			fp.diffView.diffViewMode = true
 		}
 		a.invalidateAllWindows()
 	}
 	fp.gitDiffLoading = true
 	a.invalidateAllWindows()
-	if !a.runtimeReady {
+	if !a.winLifecycle.runtimeReady {
 		diff, kind, err := a.filePreviewGitDiffForServer(sid, info, path)
 		apply(diff, kind, err)
 		return

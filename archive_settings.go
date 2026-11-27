@@ -1,13 +1,125 @@
 package main
 
 import (
+	"context"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 	"kong/locales"
 )
+
+func (a *app) resolveBootstrapAgentIndex(boot kongd.BootstrapOutput) agentsvc.IndexSnapshot {
+	if boot.AgentIndexUnchanged {
+		a.gw.mu.RLock()
+		cached := a.gw.localAgentIndex
+		a.gw.mu.RUnlock()
+		return cached
+	}
+	if len(boot.AgentIndexDeltas) > 0 {
+		a.gw.mu.RLock()
+		cur := a.gw.localAgentIndex
+		a.gw.mu.RUnlock()
+		appliedAll := cur.Revision > 0
+		if appliedAll {
+			for _, d := range boot.AgentIndexDeltas {
+				next, ok := agentsvc.ApplyIndexDelta(cur, d)
+				if !ok {
+					appliedAll = false
+					break
+				}
+				cur = next
+			}
+		}
+		if appliedAll {
+			return cur
+		}
+		a.resyncAgentIndexAsync(localServerID)
+		return cur
+	}
+	a.markArchivedSessionsStale(localServerID, len(boot.AgentIndex.ArchivedSessions) > 0)
+	return boot.AgentIndex
+}
+
+func (a *app) markArchivedSessionsStale(serverID string, loaded bool) {
+	if a == nil {
+		return
+	}
+	sid := normalizeServerID(serverID)
+	a.gw.mu.Lock()
+	if a.gw.archivedLoaded == nil {
+		a.gw.archivedLoaded = make(map[string]bool)
+	}
+	if a.gw.archivedLoading == nil {
+		a.gw.archivedLoading = make(map[string]bool)
+	}
+	a.gw.archivedLoaded[sid] = loaded
+	a.gw.archivedLoading[sid] = false
+	a.gw.mu.Unlock()
+}
+
+func (a *app) ensureArchivedSessionsLoadedAsync(serverID string) {
+	if a == nil {
+		return
+	}
+	sid := normalizeServerID(serverID)
+	if !a.hasControlBackendFor(sid) {
+		return
+	}
+	a.gw.mu.Lock()
+	if a.gw.archivedLoaded == nil {
+		a.gw.archivedLoaded = make(map[string]bool)
+	}
+	if a.gw.archivedLoading == nil {
+		a.gw.archivedLoading = make(map[string]bool)
+	}
+	if a.gw.archivedLoaded[sid] || a.gw.archivedLoading[sid] {
+		a.gw.mu.Unlock()
+		return
+	}
+	a.gw.archivedLoading[sid] = true
+	a.gw.mu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out struct {
+			Revision         uint64             `json:"revision"`
+			ArchivedSessions []agentsvc.Session `json:"archived_sessions"`
+		}
+		_, err := a.callServerNode(ctx, sid, "agent.index.archived.list", nil, &out)
+		a.postHubUIUpdate(func() {
+			a.gw.mu.Lock()
+			if a.gw.archivedLoading != nil {
+				a.gw.archivedLoading[sid] = false
+			}
+			if err != nil {
+				a.gw.mu.Unlock()
+				return
+			}
+			if a.gw.archivedLoaded == nil {
+				a.gw.archivedLoaded = make(map[string]bool)
+			}
+			a.gw.archivedLoaded[sid] = true
+			if sid == localServerID {
+				a.gw.localAgentIndex.ArchivedSessions = out.ArchivedSessions
+			} else {
+				st := a.ensureGatewayNodeLocked(sid)
+				qualified := make([]agentsvc.Session, len(out.ArchivedSessions))
+				for i, s := range out.ArchivedSessions {
+					qualified[i] = qualifyAgentSessionStruct(sid, s)
+				}
+				st.agentIndex.ArchivedSessions = qualified
+			}
+			a.gw.mu.Unlock()
+			a.rebuildMergedAgentIndex()
+			a.invalidateAllWindows()
+		})
+	}()
+}
 
 type archivedThreadGroup struct {
 	key      string
@@ -152,13 +264,14 @@ func archiveSettingsSelectedIDs(
 func (a *app) archiveSettingsSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	s := &a.settings
-	if s.archiveSelected == nil {
-		s.archiveSelected = map[string]bool{}
+	if s.archiveFilter.archiveSelected == nil {
+		s.archiveFilter.archiveSelected = map[string]bool{}
 	}
-	all, filtered, groups := a.archiveSettingsCachedLists(c, tx, s.archiveQuery)
+	a.ensureArchivedSessionsLoadedAsync(a.effectiveSettingsTarget())
+	all, filtered, groups := a.archiveSettingsCachedLists(c, tx, s.archiveFilter.archiveQuery)
 	settingsHeading(c, p, tx.ArchiveHeading(), true)
 	if len(all) == 0 {
-		s.archiveSelected = map[string]bool{}
+		s.archiveFilter.archiveSelected = map[string]bool{}
 		a.archiveSettingsEmptyCard(c, p, card, tx, tx.ArchiveNoThreads(), tx.ArchiveEmptyHint())
 		return
 	}
@@ -166,26 +279,26 @@ func (a *app) archiveSettingsSubpage(c *ui.Context, p uiPalette, card ui.Color) 
 	ui.Row(c.Key("archive-settings-search-row")).FillWidth().Gap(8).AlignItems(ui.Center).
 		Margin(0, 0, 10, 0).Children(func() {
 		searchIcon.standardView(c, p.Muted).Shrink(0)
-		settingsTextField(c, "archive-settings-search", &s.archiveQuery,
+		settingsTextField(c, "archive-settings-search", &s.archiveFilter.archiveQuery,
 			tx.ArchiveSearchLabel(), tx.ArchiveSearchPlaceholder(), 0).Grow(1)
-		if s.archiveQuery != "" {
+		if s.archiveFilter.archiveQuery != "" {
 			clear := settingsIconButton(c, "archive-settings-search-clear", p, tx.ArchiveClearSearch(), closeIcon)
 			clear.OnClick(func() {
-				s.archiveQuery = ""
-				s.archiveSelected = map[string]bool{}
+				s.archiveFilter.archiveQuery = ""
+				s.archiveFilter.archiveSelected = map[string]bool{}
 				a.invalidateAllWindows()
 			})
 		}
 	})
 
-	if len(s.archiveSelected) > 0 {
+	if len(s.archiveFilter.archiveSelected) > 0 {
 		visible := make(map[string]bool, len(filtered))
 		for _, sess := range filtered {
 			visible[sess.ID] = true
 		}
-		for id := range s.archiveSelected {
+		for id := range s.archiveFilter.archiveSelected {
 			if !visible[id] {
-				delete(s.archiveSelected, id)
+				delete(s.archiveFilter.archiveSelected, id)
 			}
 		}
 	}
@@ -276,7 +389,7 @@ func (a *app) archiveSettingsActions(
 	visible []agentsvc.Session,
 ) {
 	s := &a.settings
-	selected := archiveSettingsSelectedIDs(visible, s.archiveSelected)
+	selected := archiveSettingsSelectedIDs(visible, s.archiveFilter.archiveSelected)
 	allSelected := len(visible) > 0 && len(selected) == len(visible)
 	checked := allSelected
 	ui.Row(c.Key("archive-settings-actions")).FillWidth().MinHeight(30).Gap(8).
@@ -286,11 +399,11 @@ func (a *app) archiveSettingsActions(
 		if selectAll.Changed() {
 			if checked {
 				for _, sess := range visible {
-					s.archiveSelected[sess.ID] = true
+					s.archiveFilter.archiveSelected[sess.ID] = true
 				}
 			} else {
 				for _, sess := range visible {
-					delete(s.archiveSelected, sess.ID)
+					delete(s.archiveFilter.archiveSelected, sess.ID)
 				}
 			}
 		}
@@ -302,18 +415,18 @@ func (a *app) archiveSettingsActions(
 		}
 		settingsButton(c, "archive-settings-clear-selection", p, tx.ArchiveClearSelection()).
 			OnClick(func() {
-				s.archiveSelected = map[string]bool{}
+				s.archiveFilter.archiveSelected = map[string]bool{}
 				a.invalidateAllWindows()
 			})
 		settingsButton(c, "archive-settings-restore-selected", p,
 			tx.ArchiveRestoreSelected(len(selected))).
 			OnClick(func() {
-				a.archiveRestoreIDs(archiveSettingsSelectedIDs(visible, s.archiveSelected))
+				a.archiveRestoreIDs(archiveSettingsSelectedIDs(visible, s.archiveFilter.archiveSelected))
 			})
 		settingsDangerButton(c, "archive-settings-delete-selected", p,
 			tx.ArchiveDeleteSelected(len(selected))).
 			OnClick(func() {
-				a.archiveRequestDelete(archiveSettingsSelectedIDs(visible, s.archiveSelected))
+				a.archiveRequestDelete(archiveSettingsSelectedIDs(visible, s.archiveFilter.archiveSelected))
 			})
 	})
 }
@@ -423,14 +536,14 @@ func (a *app) archiveSettingsRow(
 		return archiveItems
 	})
 	row.Children(func() {
-		checked := s.archiveSelected[sess.ID]
+		checked := s.archiveFilter.archiveSelected[sess.ID]
 		box := archiveSettingsCheckbox(c, "archive-settings-check-"+sess.ID, &checked,
 			tx.ArchiveSelectThread(title), p)
 		if box.Changed() {
 			if checked {
-				s.archiveSelected[sess.ID] = true
+				s.archiveFilter.archiveSelected[sess.ID] = true
 			} else {
-				delete(s.archiveSelected, sess.ID)
+				delete(s.archiveFilter.archiveSelected, sess.ID)
 			}
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -568,7 +681,7 @@ func (a *app) archiveRestoreIDs(sessionIDs []string) {
 		return
 	}
 	for _, id := range ids {
-		delete(a.settings.archiveSelected, id)
+		delete(a.settings.archiveFilter.archiveSelected, id)
 	}
 	a.agentUnarchiveSessions(ids)
 }
@@ -577,7 +690,7 @@ func (a *app) archiveOpenThread(sessionID string) {
 	if sessionID == "" {
 		return
 	}
-	delete(a.settings.archiveSelected, sessionID)
+	delete(a.settings.archiveFilter.archiveSelected, sessionID)
 	a.agentOpenArchivedSession(sessionID)
 }
 
@@ -585,8 +698,8 @@ func (a *app) agentOpenArchivedSession(sessionID string) {
 	a.agentUnarchiveSessionWithDone(sessionID, func() {
 		a.bindActivePaneToSession(sessionID)
 		a.settings.inWindowOpen = false
-		if a.settingsWin != nil && !a.settingsWin.IsDestroyed() {
-			a.settingsWin.Close()
+		if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
+			a.winLifecycle.settingsWin.Close()
 		}
 		if a.win != nil && !a.win.IsDestroyed() {
 			a.win.Show()
@@ -602,12 +715,12 @@ func (a *app) archiveRequestDelete(sessionIDs []string) {
 		return
 	}
 	if len(ids) == 1 && a.sessionNeedsOrphanWorktreeConfirm(ids[0]) {
-		delete(a.settings.archiveSelected, ids[0])
+		delete(a.settings.archiveFilter.archiveSelected, ids[0])
 		a.requestDeleteSessionWithWorktreeCheck(ids[0])
 		return
 	}
-	a.settings.archiveDeleteIDs = ids
-	a.settings.archiveDeleteOpen = true
+	a.settings.archiveFilter.archiveDeleteIDs = ids
+	a.settings.archiveFilter.archiveDeleteOpen = true
 	a.invalidateAllWindows()
 }
 
@@ -616,14 +729,14 @@ func (a *app) archiveDeleteConfirmation(c *ui.Context, p uiPalette) {
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
 	s := &a.settings
-	if len(s.archiveDeleteIDs) == 0 && s.archiveDeleteOpen {
-		s.archiveDeleteOpen = false
+	if len(s.archiveFilter.archiveDeleteIDs) == 0 && s.archiveFilter.archiveDeleteOpen {
+		s.archiveFilter.archiveDeleteOpen = false
 	}
 	cancel := func() {
-		s.archiveDeleteOpen = false
-		s.archiveDeleteIDs = nil
+		s.archiveFilter.archiveDeleteOpen = false
+		s.archiveFilter.archiveDeleteIDs = nil
 	}
-	ui.DialogBase(c.Key("archive-delete-confirmation"), &s.archiveDeleteOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("archive-delete-confirmation"), &s.archiveFilter.archiveDeleteOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.28)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)
@@ -632,10 +745,10 @@ func (a *app) archiveDeleteConfirmation(c *ui.Context, p uiPalette) {
 			shadowAlpha = .52
 			borderAlpha = .16
 		}
-		count := len(s.archiveDeleteIDs)
+		count := len(s.archiveFilter.archiveDeleteIDs)
 		confirmTitle := tx.ArchiveDeleteConfirmTitle(count)
 		if count == 1 {
-			if sess, ok := a.agentFindSessionAny(s.archiveDeleteIDs[0]); ok {
+			if sess, ok := a.agentFindSessionAny(s.archiveFilter.archiveDeleteIDs[0]); ok {
 				title := strings.TrimSpace(sess.Title)
 				if title == "" {
 					title = tx.AgentUntitledSession()
@@ -647,7 +760,7 @@ func (a *app) archiveDeleteConfirmation(c *ui.Context, p uiPalette) {
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 360)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
 		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, "archive-delete-confirm", sheet, &s.archiveDeleteOpen, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		if a.bindAdaptiveSheetGesture(c, "archive-delete-confirm", sheet, &s.archiveFilter.archiveDeleteOpen, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
 			return
 		}
 		btnH := a.touchControlSize(c, 30)
@@ -663,10 +776,10 @@ func (a *app) archiveDeleteConfirmation(c *ui.Context, p uiPalette) {
 					Grow(1).MinHeight(btnH).OnClick(cancel)
 				settingsDangerButton(c, "archive-delete-confirm", p, tx.ArchiveDeleteConfirmAction()).
 					Grow(1).MinHeight(btnH).OnClick(func() {
-					ids := append([]string(nil), s.archiveDeleteIDs...)
+					ids := append([]string(nil), s.archiveFilter.archiveDeleteIDs...)
 					cancel()
 					for _, id := range ids {
-						delete(s.archiveSelected, id)
+						delete(s.archiveFilter.archiveSelected, id)
 					}
 					a.agentDeleteSessions(ids)
 					a.invalidateAllWindows()

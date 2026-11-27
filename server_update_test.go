@@ -36,24 +36,24 @@ func TestServerUpdateActionPolicy(t *testing.T) {
 	if got := s.updateAction(0); got != serverUpdateHold {
 		t.Fatalf("no pending update must hold, got %v", got)
 	}
-	s.updatePending = true
+	s.domainUpd.updatePending = true
 	if got := s.updateAction(0); got != serverUpdateRestart {
 		t.Fatalf("idle pending update must restart, got %v", got)
 	}
 	if got := s.updateAction(3); got != serverUpdateAsk {
 		t.Fatalf("busy pending update must ask once, got %v", got)
 	}
-	s.updatePrompted = true
+	s.domainUpd.updatePrompted = true
 	if got := s.updateAction(3); got != serverUpdateHold {
 		t.Fatalf("an already asked update must not ask again, got %v", got)
 	}
-	s.updateManual = true
+	s.domainUpd.updateManual = true
 	if got := s.updateAction(0); got != serverUpdateHold {
 		t.Fatalf("Later must stop the automatic restart, got %v", got)
 	}
-	s.updateManual = false
-	s.updatePending = false
-	s.updatePrompted = false
+	s.domainUpd.updateManual = false
+	s.domainUpd.updatePending = false
+	s.domainUpd.updatePrompted = false
 	if got := s.updateAction(1); got != serverUpdateHold {
 		t.Fatalf("applied update must hold, got %v", got)
 	}
@@ -61,7 +61,7 @@ func TestServerUpdateActionPolicy(t *testing.T) {
 
 func TestServerUpdateWaitsForAgentIndexBeforeIdleRestart(t *testing.T) {
 	a := newApp()
-	a.server.updatePending = true
+	a.server.domainUpd.updatePending = true
 	a.server.connected = true
 	a.server.status.ActiveTurns = 0
 	a.agent.indexLoaded = false
@@ -71,7 +71,7 @@ func TestServerUpdateWaitsForAgentIndexBeforeIdleRestart(t *testing.T) {
 		t.Fatal("cold start without the codex index must not be treated as idle")
 	}
 	a.maybeAdvanceServerUpdate()
-	if a.server.updateRestarting || a.server.stopRequested {
+	if a.server.domainUpd.updateRestarting || a.server.connLife.stopRequested {
 		t.Fatal("must not restart a server before the codex index arrives")
 	}
 
@@ -117,40 +117,40 @@ func TestAgentIndexLoadedTracksLocalIndex(t *testing.T) {
 
 func TestServerUpdateDetectionComparesDomains(t *testing.T) {
 	a := newApp()
-	a.server.localDomain = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	a.server.localDomainReady = true
+	a.server.domainUpd.localDomain = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	a.server.domainUpd.localDomainReady = true
 	// Keep the connection down so detection never tries to restart a server.
 	a.server.connected = false
 
 	a.noteServerUpdateStatus(kongd.ServerStatus{ServerDomain: ""})
-	if !a.server.updatePending {
+	if !a.server.domainUpd.updatePending {
 		t.Fatal("a server without a build domain must be restarted once")
 	}
 	a.noteServerUpdateStatus(kongd.ServerStatus{ServerDomain: "bbbb"})
-	if !a.server.updatePending {
+	if !a.server.domainUpd.updatePending {
 		t.Fatal("a different server build must be pending")
 	}
-	if a.server.updatePrompted || a.server.updateManual {
+	if a.server.domainUpd.updatePrompted || a.server.domainUpd.updateManual {
 		t.Fatal("a new pending update must re-arm the prompt and the idle policy")
 	}
 
 	// An app that cannot identify its own server build must do nothing.
 	b := newApp()
-	b.server.localDomain = ""
-	b.server.localDomainReady = true
+	b.server.domainUpd.localDomain = ""
+	b.server.domainUpd.localDomainReady = true
 	b.server.connected = false
 	b.noteServerUpdateStatus(kongd.ServerStatus{ServerDomain: "bbbb"})
-	if b.server.updatePending {
+	if b.server.domainUpd.updatePending {
 		t.Fatal("an app without a build domain must not restart the server")
 	}
 
-	a.server.updatePrompted = true
-	a.server.updateManual = true
-	a.noteServerUpdateStatus(kongd.ServerStatus{ServerDomain: a.server.localDomain})
-	if a.server.updatePending {
+	a.server.domainUpd.updatePrompted = true
+	a.server.domainUpd.updateManual = true
+	a.noteServerUpdateStatus(kongd.ServerStatus{ServerDomain: a.server.domainUpd.localDomain})
+	if a.server.domainUpd.updatePending {
 		t.Fatal("matching domains must clear the pending update")
 	}
-	if a.server.updatePrompted || a.server.updateManual {
+	if a.server.domainUpd.updatePrompted || a.server.domainUpd.updateManual {
 		t.Fatal("clearing the update must reset its prompt state")
 	}
 }
@@ -158,8 +158,8 @@ func TestServerUpdateDetectionComparesDomains(t *testing.T) {
 func TestServerUpdatePromptOffersIdleAndLater(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.updatePending = true
-	a.server.updatePromptOpen = true
+	a.server.domainUpd.updatePending = true
+	a.server.domainUpd.updatePromptOpen = true
 	a.server.status.ActiveTurns = 2
 
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
@@ -183,10 +183,10 @@ func TestServerUpdatePromptOffersIdleAndLater(t *testing.T) {
 	if err := tt.Click("Later"); err != nil {
 		t.Fatalf("click Later: %v", err)
 	}
-	if a.server.updatePromptOpen {
+	if a.server.domainUpd.updatePromptOpen {
 		t.Fatal("Later must close the prompt")
 	}
-	if !a.server.updateManual {
+	if !a.server.domainUpd.updateManual {
 		t.Fatal("Later must keep the update manual")
 	}
 }
@@ -194,8 +194,8 @@ func TestServerUpdatePromptOffersIdleAndLater(t *testing.T) {
 func TestServerUpdatePromptRendersInChinese(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.server.updatePending = true
-	a.server.updatePromptOpen = true
+	a.server.domainUpd.updatePending = true
+	a.server.domainUpd.updatePromptOpen = true
 	a.server.status.ActiveTurns = 12
 
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
@@ -221,16 +221,16 @@ func TestServerSettingsShowsPendingUpdateRow(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.server.adopted = true
+	a.server.connLife.adopted = true
 	// A pending build-domain update also implies an older running version;
 	// the two conditions must collapse into one row instead of two buttons.
-	a.server.localDomain = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	a.server.localDomainReady = true
+	a.server.domainUpd.localDomain = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	a.server.domainUpd.localDomainReady = true
 	a.server.status = kongd.ServerStatus{
 		Running: true, PID: 4242, InstanceID: "inst-pending",
 		Version: "0.0.1", APIRevision: 0,
 	}
-	a.server.updatePending = true
+	a.server.domainUpd.updatePending = true
 	a.settings.navigate(settingsCategoryIndex("devices"))
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
@@ -243,7 +243,7 @@ func TestServerSettingsShowsPendingUpdateRow(t *testing.T) {
 	if err := tt.Click("Update Server…"); err != nil {
 		t.Fatalf("click Update Server…: %v", err)
 	}
-	if !a.server.updatePromptOpen {
+	if !a.server.domainUpd.updatePromptOpen {
 		t.Fatal("the pending row must open the update prompt")
 	}
 }
@@ -252,11 +252,11 @@ func TestServerSettingsFallsBackToVersionRowWithoutBuildDomain(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.server.adopted = true
+	a.server.connLife.adopted = true
 	// Source runs and bundles built without the build script cannot compare
 	// server domains, so the version comparison remains the only update signal.
-	a.server.localDomain = ""
-	a.server.localDomainReady = true
+	a.server.domainUpd.localDomain = ""
+	a.server.domainUpd.localDomainReady = true
 	a.server.status = kongd.ServerStatus{
 		Running: true, PID: 4242, InstanceID: "inst-version",
 		Version: "0.0.1", APIRevision: 0,
@@ -275,16 +275,16 @@ func TestServerSettingsFallsBackToVersionRowWithoutBuildDomain(t *testing.T) {
 func TestServerUpdateWhenIdleRearmsAutomaticRestart(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.updatePending = true
-	a.server.updateManual = true
-	a.server.updatePromptOpen = true
+	a.server.domainUpd.updatePending = true
+	a.server.domainUpd.updateManual = true
+	a.server.domainUpd.updatePromptOpen = true
 	a.server.connected = false
 
 	a.applyServerUpdateWhenIdle()
-	if a.server.updateManual {
+	if a.server.domainUpd.updateManual {
 		t.Fatal("When Idle must re-arm the automatic restart")
 	}
-	if a.server.updatePromptOpen {
+	if a.server.domainUpd.updatePromptOpen {
 		t.Fatal("When Idle must close the prompt")
 	}
 }
@@ -296,7 +296,7 @@ func TestServerUpdateAutomaticRestartDoesNotForce(t *testing.T) {
 	serverUpdateStop = func(_ *app, force bool) { forced = append(forced, force) }
 
 	a := newApp()
-	a.server.updatePending = true
+	a.server.domainUpd.updatePending = true
 	a.server.connected = true
 	a.applyServerUpdateAutomatically()
 	a.applyServerUpdateNow()
@@ -323,7 +323,7 @@ func TestServerUpdateIgnoresRemoteRunningSessions(t *testing.T) {
 	}
 
 	a := newApp()
-	a.server.updatePending = true
+	a.server.domainUpd.updatePending = true
 	a.server.connected = true
 	a.server.status.ActiveTurns = 0
 	a.agent.indexLoaded = true
@@ -344,16 +344,16 @@ func TestServerUpdateIgnoresRemoteRunningSessions(t *testing.T) {
 	}
 
 	a.maybeAdvanceServerUpdate()
-	if autoCalls != 1 || !a.server.updateRestarting {
-		t.Fatalf("expected automatic restart to fire when only remote sessions are active, got autoCalls=%d restarting=%v", autoCalls, a.server.updateRestarting)
+	if autoCalls != 1 || !a.server.domainUpd.updateRestarting {
+		t.Fatalf("expected automatic restart to fire when only remote sessions are active, got autoCalls=%d restarting=%v", autoCalls, a.server.domainUpd.updateRestarting)
 	}
 }
 
 func TestServerUpdatePromptMatchesLocalBusyCountAndSharing(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.server.updatePending = true
-	a.server.updatePromptOpen = true
+	a.server.domainUpd.updatePending = true
+	a.server.domainUpd.updatePromptOpen = true
 	a.server.status.ActiveTurns = 0
 	a.agent.indexLoaded = true
 	a.agent.index.Sessions = []agentsvc.Session{

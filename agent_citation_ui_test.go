@@ -146,7 +146,7 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 	fp.edState.Select(startOff, endOff)
 	tt.Frame()
 	tt.Frame()
-	if st := a.panelSelections[rpBlk.ID]; st == nil || !strings.Contains(st.text, "func hello() string") {
+	if st := a.paneMaps.panelSelections[rpBlk.ID]; st == nil || !strings.Contains(st.text, "func hello() string") {
 		t.Fatalf("expected active panel selection after re-select, got %+v", st)
 	}
 	rp.surfaces = append(rp.surfaces, &rightPanelSurface{
@@ -156,7 +156,7 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 	})
 	rp.activeSurfaceID = "surf-pr"
 	tt.Frame()
-	if st := a.panelSelections[rpBlk.ID]; st != nil && st.text != "" {
+	if st := a.paneMaps.panelSelections[rpBlk.ID]; st != nil && st.text != "" {
 		t.Fatalf("expected panel selection cleared after switching right-panel tab, got %q", st.text)
 	}
 }

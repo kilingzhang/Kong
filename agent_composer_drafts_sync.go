@@ -206,7 +206,7 @@ func (a *app) startComposerDraftFlushWorker() {
 		st.writeMu.Unlock()
 		return
 	}
-	if !a.runtimeReady || a.isInlineTestGateway() {
+	if !a.winLifecycle.runtimeReady || a.isInlineTestGateway() {
 		st.flushRequested = false
 		ops := a.drainComposerDraftRPCMutationsLocked(st)
 		st.writeMu.Unlock()
@@ -317,7 +317,7 @@ func (a *app) applyLiveComposerDraftToOpenPanes(key string, entry persistedCompo
 				applyPersistedDraftToSessionView(entry, sv)
 			} else {
 				applyPersistedDraftToSessionView(persistedComposerDraft{}, sv)
-				sv.hasSavedPaneState = false
+				sv.savedPane.hasSavedPaneState = false
 			}
 		}
 	}
@@ -343,21 +343,21 @@ func (a *app) applyLiveComposerDraftToOpenPanes(key string, entry persistedCompo
 		}
 		curSnap := captureComposerDraftSnapshot(paneKey, pv)
 		// Do not clobber unsaved local edits currently being typed in this pane.
-		if !composerDraftSnapshotsEqual(curSnap, pv.lastSyncedDraft) {
+		if !composerDraftSnapshotsEqual(curSnap, pv.citations.lastSyncedDraft) {
 			continue
 		}
 		// Skip self-echoes / identical server broadcasts so active transient UI
 		// (citation comment editor, trigger popups, selection highlights) is not reset.
 		if persistedDraftMatchesPane(paneKey, target, pv) {
-			pv.draftRestoredKey = key
+			pv.citations.draftRestoredKey = key
 			continue
 		}
-		if pv.citationComment != nil || pv.pendingTextReplace != nil {
+		if pv.citations.citationComment != nil || pv.triggerUI.pendingTextReplace != nil {
 			continue
 		}
 		applyPersistedDraftToPane(target, pv)
-		pv.draftRestoredKey = key
-		pv.lastSyncedDraft = captureComposerDraftSnapshot(key, pv)
+		pv.citations.draftRestoredKey = key
+		pv.citations.lastSyncedDraft = captureComposerDraftSnapshot(key, pv)
 		changed = true
 	}
 	if changed {

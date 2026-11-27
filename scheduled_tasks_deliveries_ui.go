@@ -1,0 +1,758 @@
+package main
+
+import (
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
+	"kong/locales"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func webhookDeliveryOutcomeLabel(tx locales.Messages, sum agentsvc.ScheduledTaskWebhookDeliverySummary) string {
+	if sum.PendingWindow {
+		return tx.SchedTaskOutcomePendingWindow()
+	}
+	switch sum.Outcome {
+	case agentsvc.WebhookOutcomeAccepted:
+		return tx.SchedTaskOutcomeAccepted()
+	case agentsvc.WebhookOutcomeDispatchFailed:
+		return tx.SchedTaskOutcomeDispatchFailed()
+	case agentsvc.WebhookOutcomeDuplicate:
+		return tx.SchedTaskOutcomeDuplicate()
+	case agentsvc.WebhookOutcomeCoalesced:
+		return tx.SchedTaskOutcomeCoalesced()
+	case agentsvc.WebhookOutcomeRejectedSignature:
+		return tx.SchedTaskOutcomeRejectedSig()
+	case agentsvc.WebhookOutcomeDisabled:
+		return tx.SchedTaskOutcomeDisabled()
+	case agentsvc.WebhookOutcomeRateLimited:
+		return tx.SchedTaskOutcomeRateLimited()
+	case agentsvc.WebhookOutcomeExpired:
+		return tx.SchedTaskOutcomeExpired()
+	case agentsvc.WebhookOutcomeFiltered:
+		return tx.SchedTaskOutcomeFiltered()
+	default:
+		return sum.Outcome
+	}
+}
+
+func webhookDeliveryOutcomeColors(p uiPalette, sum agentsvc.ScheduledTaskWebhookDeliverySummary) (fg, bg ui.Color) {
+	if sum.PendingWindow {
+		return p.Accent, p.Accent.Alpha(.12)
+	}
+	switch sum.Outcome {
+	case agentsvc.WebhookOutcomeAccepted:
+		return p.Success, p.Success.Alpha(.13)
+	case agentsvc.WebhookOutcomeDispatchFailed, agentsvc.WebhookOutcomeRejectedSignature, agentsvc.WebhookOutcomeRateLimited, agentsvc.WebhookOutcomeExpired:
+		return p.Danger, p.Danger.Alpha(.13)
+	default:
+		return p.Muted, p.Text.Alpha(.07)
+	}
+}
+
+var webhookDeliveryOutcomeOrder = []string{
+	"pending_window",
+	agentsvc.WebhookOutcomeAccepted,
+	agentsvc.WebhookOutcomeDispatchFailed,
+	agentsvc.WebhookOutcomeRejectedSignature,
+	agentsvc.WebhookOutcomeFiltered,
+	agentsvc.WebhookOutcomeCoalesced,
+	agentsvc.WebhookOutcomeDuplicate,
+	agentsvc.WebhookOutcomeDisabled,
+	agentsvc.WebhookOutcomeRateLimited,
+	agentsvc.WebhookOutcomeExpired,
+}
+
+func webhookDeliveryFilterKey(sum agentsvc.ScheduledTaskWebhookDeliverySummary) string {
+	if sum.PendingWindow {
+		return "pending_window"
+	}
+	return sum.Outcome
+}
+
+func webhookDeliveryOutcomeLabelByKey(tx locales.Messages, key string) string {
+	if key == "pending_window" {
+		return tx.SchedTaskOutcomePendingWindow()
+	}
+	return webhookDeliveryOutcomeLabel(tx, agentsvc.ScheduledTaskWebhookDeliverySummary{Outcome: key})
+}
+
+func webhookDeliveryOutcomeColorsByKey(p uiPalette, key string) (fg, bg ui.Color) {
+	if key == "pending_window" {
+		return p.Accent, p.Accent.Alpha(.12)
+	}
+	return webhookDeliveryOutcomeColors(p, agentsvc.ScheduledTaskWebhookDeliverySummary{Outcome: key})
+}
+
+func (st *scheduledTasksSettingsState) deliveriesFilterActive() bool {
+	return st.delivUI.deliveriesFilterOutcome != "" ||
+		st.delivUI.deliveriesFilterMethod != "" ||
+		strings.TrimSpace(st.delivUI.deliveriesQuery) != ""
+}
+
+func (st *scheduledTasksSettingsState) resetDeliveriesFilters() {
+	st.delivUI.deliveriesFilterOutcome = ""
+	st.delivUI.deliveriesFilterMethod = ""
+	st.delivUI.deliveriesQuery = ""
+	st.delivUI.deliveriesConfirmClear = false
+	st.delivUI.deliveriesConfirmDeleteID = ""
+	st.delivUI.deliveriesScroll.Y = 0
+}
+
+func webhookDeliveryMethodOptions(tx locales.Messages, deliveries []agentsvc.ScheduledTaskWebhookDeliverySummary, selected string) []selectOption {
+	seen := make(map[string]bool, 4)
+	for _, d := range deliveries {
+		if m := strings.ToUpper(strings.TrimSpace(d.Method)); m != "" {
+			seen[m] = true
+		}
+	}
+	if m := strings.ToUpper(strings.TrimSpace(selected)); m != "" {
+		seen[m] = true
+	}
+	preferred := []string{"POST", "GET", "PUT", "PATCH"}
+	opts := []selectOption{{Value: "", Label: tx.SchedTaskDeliveriesAllMethods()}}
+	for _, m := range preferred {
+		if seen[m] {
+			opts = append(opts, selectOption{Value: m, Label: m})
+			delete(seen, m)
+		}
+	}
+	if len(seen) > 0 {
+		extra := make([]string, 0, len(seen))
+		for m := range seen {
+			extra = append(extra, m)
+		}
+		slices.Sort(extra)
+		for _, m := range extra {
+			opts = append(opts, selectOption{Value: m, Label: m})
+		}
+	}
+	return opts
+}
+
+func webhookDeliveryMatchesQuery(
+	d agentsvc.ScheduledTaskWebhookDeliverySummary,
+	tokens []string,
+	tx, enTx, zhTx locales.Messages,
+) bool {
+	if len(tokens) == 0 {
+		return true
+	}
+	haystack := strings.ToLower(strings.Join([]string{
+		d.ID,
+		d.Method,
+		d.Outcome,
+		webhookDeliveryOutcomeLabel(tx, d),
+		webhookDeliveryOutcomeLabel(enTx, d),
+		webhookDeliveryOutcomeLabel(zhTx, d),
+		d.Error,
+		d.ContentType,
+		strings.Join(d.MissingFields, " "),
+		d.ReceivedAt,
+	}, " "))
+	for _, tok := range tokens {
+		if !strings.Contains(haystack, tok) {
+			return false
+		}
+	}
+	return true
+}
+
+func filterWebhookDeliveries(
+	deliveries []agentsvc.ScheduledTaskWebhookDeliverySummary,
+	methodFilter, outcomeFilter, query string,
+	tx locales.Messages,
+) (filtered []agentsvc.ScheduledTaskWebhookDeliverySummary, counts map[string]int, queryMatchCount int) {
+	counts = make(map[string]int, len(webhookDeliveryOutcomeOrder))
+	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+	var enTx, zhTx locales.Messages
+	if len(tokens) > 0 {
+		enTx = locales.In("en")
+		zhTx = locales.In("zh-Hans")
+	}
+	normMethod := strings.ToUpper(strings.TrimSpace(methodFilter))
+	for _, d := range deliveries {
+		if normMethod != "" && !strings.EqualFold(strings.TrimSpace(d.Method), normMethod) {
+			continue
+		}
+		if !webhookDeliveryMatchesQuery(d, tokens, tx, enTx, zhTx) {
+			continue
+		}
+		queryMatchCount++
+		fk := webhookDeliveryFilterKey(d)
+		counts[fk]++
+		if outcomeFilter == "" || fk == outcomeFilter {
+			filtered = append(filtered, d)
+		}
+	}
+	return filtered, counts, queryMatchCount
+}
+
+func (a *app) deleteDeliveriesFromDialog(in agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput) {
+	st := &a.settings.schedTasks
+	if st.delivUI.deliveriesDeleting || !st.delivUI.deliveriesOpen {
+		return
+	}
+	st.delivUI.deliveriesDeleting = true
+	st.delivUI.deliveriesActionErr = ""
+	st.delivUI.deliveriesConfirmClear = false
+	st.delivUI.deliveriesConfirmDeleteID = ""
+	st.delivUI.deliveriesReqSeq++
+	reqSID := st.delivUI.deliveriesServerID
+	reqTID := st.delivUI.deliveriesTaskID
+	a.deleteScheduledTaskWebhookDeliveriesAsync(reqSID, in, func(res agentsvc.ScheduledTaskDeleteWebhookDeliveriesResult, err error) {
+		if !st.delivUI.deliveriesOpen || st.delivUI.deliveriesServerID != reqSID || st.delivUI.deliveriesTaskID != reqTID {
+			return
+		}
+		st.delivUI.deliveriesDeleting = false
+		if err != nil {
+			st.delivUI.deliveriesActionErr = err.Error()
+			return
+		}
+		if in.All {
+			st.delivUI.deliveries = nil
+			st.delivUI.selectedDeliveryID = ""
+			st.delivUI.selectedDelivery = nil
+			st.delivUI.selectedDeliveryErr = ""
+			st.delivUI.selectedDeliveryLoad = false
+		} else {
+			delSet := make(map[string]bool, len(in.DeliveryIDs)+1)
+			if in.DeliveryID != "" {
+				delSet[in.DeliveryID] = true
+			}
+			for _, id := range in.DeliveryIDs {
+				if id != "" {
+					delSet[id] = true
+				}
+			}
+			kept := make([]agentsvc.ScheduledTaskWebhookDeliverySummary, 0, len(st.delivUI.deliveries))
+			for _, d := range st.delivUI.deliveries {
+				if !delSet[d.ID] {
+					kept = append(kept, d)
+				}
+			}
+			st.delivUI.deliveries = kept
+			if delSet[st.delivUI.selectedDeliveryID] {
+				st.delivUI.selectedDeliveryID = ""
+				st.delivUI.selectedDelivery = nil
+				st.delivUI.selectedDeliveryErr = ""
+				st.delivUI.selectedDeliveryLoad = false
+			}
+		}
+		if res.Remaining != len(st.delivUI.deliveries) {
+			syncSeq := st.delivUI.deliveriesReqSeq
+			a.listScheduledTaskWebhookDeliveriesAsync(reqSID, reqTID, func(listRes agentsvc.ScheduledTaskListWebhookDeliveriesResult, listErr error) {
+				if !st.delivUI.deliveriesOpen || st.delivUI.deliveriesReqSeq != syncSeq || st.delivUI.deliveriesServerID != reqSID || st.delivUI.deliveriesTaskID != reqTID {
+					return
+				}
+				if listErr == nil {
+					st.delivUI.deliveries = listRes.Deliveries
+				}
+			})
+		}
+	})
+}
+
+func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p uiPalette) {
+	tx := a.tx(c)
+	t := c.Theme()
+	_, _, cardColor, searchBg, _, _, _, popupColor := settingsSurfacesFor(t)
+	st := &a.settings.schedTasks
+
+	closeDialog := func() {
+		st.delivUI.deliveriesOpen = false
+		st.delivUI.selectedDeliveryID = ""
+		st.delivUI.selectedDelivery = nil
+		st.delivUI.selectedDeliveryErr = ""
+		st.delivUI.deliveriesConfirmClear = false
+		st.delivUI.deliveriesConfirmDeleteID = ""
+		st.delivUI.deliveriesActionErr = ""
+	}
+
+	ui.DialogBase(c.Key("sched-task-deliveries-dialog"), &st.delivUI.deliveriesOpen, func(backdrop, panel ui.Element) {
+		scrimAlpha := float32(.30)
+		shadowAlpha := float32(.26)
+		borderAlpha := float32(.12)
+		if t.Dark {
+			scrimAlpha = .58
+			shadowAlpha = .54
+			borderAlpha = .16
+		}
+		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
+		sheet, maxBodyH := a.configureAdaptiveDialog(c, backdrop, panel, 600)
+		panel.Column().Background(popupColor).
+			Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(0).Clip()
+		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 0, 0, 0, 0)
+
+		filtered, counts, queryMatchCount := filterWebhookDeliveries(
+			st.delivUI.deliveries,
+			st.delivUI.deliveriesFilterMethod,
+			st.delivUI.deliveriesFilterOutcome,
+			st.delivUI.deliveriesQuery,
+			tx,
+		)
+		showFilterBar := st.delivUI.selectedDeliveryID == "" && !st.delivUI.deliveriesLoading && st.delivUI.deliveriesErr == "" &&
+			(len(st.delivUI.deliveries) > 0 || st.deliveriesFilterActive())
+		showClearConfirm := st.delivUI.selectedDeliveryID == "" && st.delivUI.deliveriesConfirmClear && len(filtered) > 0
+		showDetailConfirm := st.delivUI.selectedDeliveryID != "" && st.delivUI.deliveriesConfirmDeleteID == st.delivUI.selectedDeliveryID
+
+		extraChrome := float32(0)
+		if showFilterBar {
+			extraChrome += 72
+		}
+		if showClearConfirm || showDetailConfirm {
+			extraChrome += 64
+		}
+		if !sheet {
+			_, winH := c.Size()
+			maxBodyH = max(float32(140), min(float32(380), winH-180-extraChrome))
+		} else {
+			maxBodyH = max(float32(120), maxBodyH-extraChrome)
+		}
+
+		panel.Children(func() {
+			c.OnShortcut(0, ui.KeyEscape, func() {
+				if st.delivUI.deliveriesConfirmClear || st.delivUI.deliveriesConfirmDeleteID != "" {
+					st.delivUI.deliveriesConfirmClear = false
+					st.delivUI.deliveriesConfirmDeleteID = ""
+					return
+				}
+				closeDialog()
+			})
+
+			ui.Column(c).FillWidth().Padding(14, 20, 10, 20).Gap(3).Shrink(0).Children(func() {
+				ui.Text(c, tx.SchedTaskDeliveriesTitleFmt(st.delivUI.deliveriesTaskTitle)).FontSize(15).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, tx.SchedTaskDeliveriesDesc()).FontSize(12).TextColor(p.Muted)
+			})
+			settingsRule(c, p)
+
+			if showFilterBar {
+				a.renderDeliveriesFilterBar(c, t, p, tx, cardColor, searchBg, counts, queryMatchCount, len(filtered))
+				settingsRule(c, p)
+			}
+
+			if st.delivUI.deliveriesActionErr != "" {
+				ui.Box(c.Key("sched-deliv-action-err")).FillWidth().Padding(8, 20).Shrink(0).
+					Background(p.DangerContainer).Children(func() {
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, st.delivUI.deliveriesActionErr).FontSize(12).TextColor(p.DangerOnContainer).Selectable().Grow(1).MinWidth(0)
+						dismiss := ui.ButtonBase(c.Key("sched-deliv-err-dismiss")).Size(20, 20).Radius(10).Center().
+							Label(tx.SchedTaskCancelAction()).OnClick(func() {
+							st.delivUI.deliveriesActionErr = ""
+						})
+						if touchHover(c, dismiss) {
+							dismiss.Background(p.Danger.Alpha(.16))
+						}
+						dismiss.Children(func() {
+							closeIcon.standardView(c, p.DangerOnContainer)
+						})
+					})
+				})
+				settingsRule(c, p)
+			}
+
+			now := time.Now()
+			if st.delivUI.selectedDeliveryID != "" {
+				ui.Scroll(c.Key("sched-task-delivery-detail-scroll")).TrackScroll(&st.delivUI.deliveriesDetailScroll).
+					MaxHeight(maxBodyH).Shrink(1).MinHeight(0).FillWidth().Children(func() {
+					ui.Column(c).FillWidth().Padding(14, 20, 16, 20).Gap(10).Children(func() {
+						a.renderDeliveryDetailView(c, p, tx, cardColor, now)
+					})
+				})
+			} else {
+				ui.Scroll(c.Key("sched-task-deliveries-scroll")).TrackScroll(&st.delivUI.deliveriesScroll).
+					MaxHeight(maxBodyH).Shrink(1).MinHeight(0).FillWidth().Children(func() {
+					ui.Column(c).FillWidth().Padding(14, 20, 16, 20).Gap(10).Children(func() {
+						a.renderDeliveriesListView(c, p, tx, filtered, now)
+					})
+				})
+			}
+
+			if showClearConfirm || showDetailConfirm {
+				settingsRule(c, p)
+				a.renderDeliveriesActionConfirmBar(c, p, tx, filtered, showDetailConfirm)
+			}
+
+			settingsRule(c, p)
+
+			a.renderDeliveriesDialogFooter(c, p, tx, filtered, closeDialog)
+		})
+	})
+}
+
+func (a *app) renderDeliveriesFilterBar(
+	c *ui.Context,
+	t *ui.Theme,
+	p uiPalette,
+	tx locales.Messages,
+	cardColor, searchBg ui.Color,
+	counts map[string]int,
+	queryMatchCount, filteredCount int,
+) {
+	st := &a.settings.schedTasks
+	fieldBg := searchBg
+	borderCol := t.Text.Alpha(.16)
+	if !t.Dark {
+		fieldBg = cardColor.Mix(t.Text, .028)
+		borderCol = t.Text.Alpha(.18)
+	}
+	ctrlH := workspaceControlSize(c, 28)
+	fontSize := float32(12)
+	if usesTouchControls(c) {
+		ctrlH = max(ctrlH, 38)
+		fontSize = 13
+	}
+
+	ui.Column(c.Key("sched-deliv-filter-bar")).FillWidth().Padding(10, 20, 10, 20).Gap(8).Shrink(0).Children(func() {
+		// Row 1: Search input + optional Method selector
+		methodOpts := webhookDeliveryMethodOptions(tx, st.delivUI.deliveries, st.delivUI.deliveriesFilterMethod)
+		ui.Row(c.Key("sched-deliv-search-row")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			searchBox := ui.Row(c.Key("sched-deliv-search-box")).Grow(1).MinWidth(0).Height(ctrlH).
+				Radius(7).Padding(0, 9).Gap(6).AlignItems(ui.Center).Background(fieldBg)
+			searchBox.Children(func() {
+				searchIcon.standardView(c, p.Muted).Shrink(0)
+				in := ui.TextInput(c.Key("sched-deliv-search"), &st.delivUI.deliveriesQuery).
+					Label(tx.SchedTaskDeliveriesSearchLabel()).
+					Placeholder(tx.SchedTaskDeliveriesSearchPlaceholder()).
+					FontSize(fontSize).Grow(1).MinWidth(0).
+					Background(ui.Color{}).Border(0, ui.Color{}).Padding(0, 2).
+					OnChange(func() {
+						st.delivUI.deliveriesConfirmClear = false
+						st.delivUI.deliveriesConfirmDeleteID = ""
+						st.delivUI.deliveriesScroll.Y = 0
+					})
+				if in.Focused() {
+					searchBox.Border(1.25, t.Accent.Alpha(.65))
+				} else {
+					searchBox.Border(1, borderCol)
+				}
+				if st.deliveriesFilterActive() && len(st.delivUI.deliveries) > 0 {
+					ui.Text(c, tx.SchedTaskDeliveriesMatchCountFmt(filteredCount, len(st.delivUI.deliveries))).
+						FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+				}
+				if st.delivUI.deliveriesQuery != "" {
+					clr := ui.ButtonBase(c.Key("sched-deliv-search-clear")).Size(18, 18).Radius(9).Center().
+						Label(tx.SchedTaskDeliveriesClearSearch()).Tooltip(tx.SchedTaskDeliveriesClearSearch()).
+						OnClick(func() {
+							st.delivUI.deliveriesQuery = ""
+							st.delivUI.deliveriesConfirmClear = false
+							st.delivUI.deliveriesConfirmDeleteID = ""
+							st.delivUI.deliveriesScroll.Y = 0
+						})
+					if touchHover(c, clr) {
+						clr.Background(t.Text.Alpha(.10))
+					}
+					clr.Children(func() {
+						closeIcon.standardView(c, p.Muted)
+					})
+				}
+			})
+
+			if len(methodOpts) > 2 {
+				settingsSelect(c.Key("sched-deliv-method-filter"), &st.delivUI.deliveriesFilterMethod, methodOpts).
+					Label(tx.SchedTaskDeliveriesMethodLabel()).MinWidth(106).OnChange(func() {
+					st.delivUI.deliveriesConfirmClear = false
+					st.delivUI.deliveriesConfirmDeleteID = ""
+					st.delivUI.deliveriesScroll.Y = 0
+				})
+			}
+		})
+
+		// Row 2: Outcome filter chips
+		presentKeys := make(map[string]bool, len(webhookDeliveryOutcomeOrder))
+		for _, d := range st.delivUI.deliveries {
+			presentKeys[webhookDeliveryFilterKey(d)] = true
+		}
+		if st.delivUI.deliveriesFilterOutcome != "" {
+			presentKeys[st.delivUI.deliveriesFilterOutcome] = true
+		}
+		chipKeys := make([]string, 0, len(presentKeys)+1)
+		chipKeys = append(chipKeys, "")
+		for _, k := range webhookDeliveryOutcomeOrder {
+			if presentKeys[k] {
+				chipKeys = append(chipKeys, k)
+				delete(presentKeys, k)
+			}
+		}
+		if len(presentKeys) > 0 {
+			extra := make([]string, 0, len(presentKeys))
+			for k := range presentKeys {
+				extra = append(extra, k)
+			}
+			slices.Sort(extra)
+			chipKeys = append(chipKeys, extra...)
+		}
+
+		chipH := float32(24)
+		chipFont := float32(11)
+		if usesTouchControls(c) {
+			chipH = 32
+			chipFont = 12
+		}
+		ui.Row(c.Key("sched-deliv-outcome-chips")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+			for _, k := range chipKeys {
+				key := k
+				active := st.delivUI.deliveriesFilterOutcome == key
+				label := tx.SchedTaskDeliveriesFilterAll()
+				cnt := queryMatchCount
+				chipKeyID := "all"
+				if key != "" {
+					label = webhookDeliveryOutcomeLabelByKey(tx, key)
+					cnt = counts[key]
+					chipKeyID = key
+				}
+				btn := ui.ButtonBase(c.Key("sched-deliv-chip-"+chipKeyID)).
+					Height(chipH).Padding(0, 8).Radius(6).Gap(5).Center().Shrink(0).
+					Label(label).AccessSelected(active)
+				fg := p.Muted
+				cntFg := p.Muted.Alpha(.75)
+				weight := 500
+				if active {
+					fg = p.Text
+					cntFg = p.Accent
+					weight = 600
+					btn.Background(p.Accent.Alpha(.14)).Border(1, p.Accent.Alpha(.45))
+				} else if btn.Pressed() {
+					btn.Background(p.Pressed).Border(1, t.Text.Alpha(.14))
+					fg = p.Text
+				} else if touchHover(c, btn) {
+					btn.Background(p.Hover).Border(1, t.Text.Alpha(.14))
+					fg = p.Text
+				} else {
+					btn.Background(t.Text.Alpha(.045)).Border(1, t.Text.Alpha(.10))
+				}
+				btn.Children(func() {
+					if key != "" {
+						dotFg, _ := webhookDeliveryOutcomeColorsByKey(p, key)
+						ui.Box(c).Size(6, 6).Radius(3).Background(dotFg).Shrink(0)
+					}
+					ui.Text(c, label).FontSize(chipFont).FontWeight(weight).TextColor(fg).SingleLine()
+					ui.Text(c, strconv.Itoa(cnt)).Font(a.monoFontFamily()).FontSize(chipFont - 0.5).
+						FontFeatures("tnum").FontWeight(weight).TextColor(cntFg).SingleLine()
+				})
+				btn.OnClick(func() {
+					if key == "" || st.delivUI.deliveriesFilterOutcome == key {
+						st.delivUI.deliveriesFilterOutcome = ""
+					} else {
+						st.delivUI.deliveriesFilterOutcome = key
+					}
+					st.delivUI.deliveriesConfirmClear = false
+					st.delivUI.deliveriesConfirmDeleteID = ""
+					st.delivUI.deliveriesScroll.Y = 0
+				})
+			}
+		})
+	})
+}
+
+func (a *app) renderDeliveryDetailView(c *ui.Context, p uiPalette, tx locales.Messages, cardColor ui.Color, now time.Time) {
+	st := &a.settings.schedTasks
+	if st.delivUI.selectedDeliveryErr != "" {
+		ui.Text(c, st.delivUI.selectedDeliveryErr).FontSize(12).TextColor(p.Danger).Selectable()
+		return
+	}
+	if st.delivUI.selectedDeliveryLoad || st.delivUI.selectedDelivery == nil {
+		ui.Text(c, tx.SchedTaskDeliveryLoading()).FontSize(12).TextColor(p.Muted)
+		return
+	}
+	deliv := st.delivUI.selectedDelivery
+	fg, bg := webhookDeliveryOutcomeColors(p, deliv.ScheduledTaskWebhookDeliverySummary)
+	ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Padding(2, 7).Radius(5).Background(bg).Children(func() {
+			ui.Text(c, webhookDeliveryOutcomeLabel(tx, deliv.ScheduledTaskWebhookDeliverySummary)).FontSize(11).FontWeight(500).TextColor(fg)
+		})
+		ui.Text(c, deliv.Method+" · "+formatScheduledRelativeTime(tx, deliv.ReceivedAt, now)).FontSize(12).TextColor(p.Text)
+		if deliv.SignatureVerified {
+			ui.Text(c, tx.SchedTaskDeliverySigVerified()).FontSize(11.5).TextColor(p.Success)
+		}
+	})
+	if deliv.Error != "" {
+		col := p.Danger
+		if deliv.Outcome == agentsvc.WebhookOutcomeFiltered {
+			col = p.Muted
+		}
+		ui.Text(c, deliv.Error).FontSize(12).TextColor(col).Selectable()
+	}
+	promptTitle := tx.SchedTaskDeliveryPromptTitle()
+	promptBody := deliv.RenderedPrompt
+	if deliv.PendingWindow {
+		promptTitle = tx.SchedTaskDeliveryPendingWindowTitle()
+		if promptBody == "" {
+			promptBody = tx.SchedTaskDeliveryPendingWindowNote()
+		}
+	} else if promptBody == "" {
+		promptBody = tx.SchedTaskDeliveryNoRunNote()
+	}
+	a.renderDeliveryMonoBlock(c, p, cardColor, promptTitle, promptBody)
+	if len(deliv.MissingFields) > 0 {
+		ui.Text(c, tx.SchedTaskDeliveryMissingFieldsFmt(strings.Join(deliv.MissingFields, ", "))).FontSize(11.5).TextColor(p.Muted)
+	}
+	if len(deliv.Headers) > 0 {
+		keys := make([]string, 0, len(deliv.Headers))
+		for k := range deliv.Headers {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		lines := make([]string, 0, len(keys))
+		for _, k := range keys {
+			lines = append(lines, k+": "+deliv.Headers[k])
+		}
+		a.renderDeliveryMonoBlock(c, p, cardColor, tx.SchedTaskDeliveryHeadersTitle(), strings.Join(lines, "\n"))
+	}
+	if deliv.Query != "" {
+		a.renderDeliveryMonoBlock(c, p, cardColor, tx.SchedTaskDeliveryQueryTitle(), deliv.Query)
+	}
+	bodyTitle := tx.SchedTaskDeliveryBodyTitle()
+	if deliv.BodyTruncated {
+		bodyTitle = tx.SchedTaskDeliveryBodyTruncatedTitle()
+	}
+	bodyText := deliv.Body
+	if bodyText == "" {
+		bodyText = tx.SchedTaskDeliveryEmptyBody()
+	}
+	a.renderDeliveryMonoBlock(c, p, cardColor, bodyTitle, bodyText)
+}
+
+func (a *app) renderDeliveriesListView(
+	c *ui.Context,
+	p uiPalette,
+	tx locales.Messages,
+	filtered []agentsvc.ScheduledTaskWebhookDeliverySummary,
+	now time.Time,
+) {
+	st := &a.settings.schedTasks
+	if st.delivUI.deliveriesErr != "" {
+		ui.Text(c, st.delivUI.deliveriesErr).FontSize(12).TextColor(p.Danger).Selectable()
+		return
+	}
+	if st.delivUI.deliveriesLoading {
+		ui.Text(c, tx.SchedTaskDeliveriesLoading()).FontSize(12).TextColor(p.Muted)
+		return
+	}
+	if len(st.delivUI.deliveries) == 0 {
+		ui.Text(c, tx.SchedTaskDeliveriesEmpty()).FontSize(12).TextColor(p.Muted)
+		return
+	}
+	if len(filtered) == 0 {
+		ui.Column(c.Key("sched-deliv-filtered-empty")).FillWidth().Padding(16, 8).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tx.SchedTaskDeliveriesFilteredEmpty()).FontSize(12.5).TextColor(p.Muted)
+			settingsButton(c, "sched-deliv-reset-filters", p, tx.SchedTaskDeliveriesResetFilters()).OnClick(func() {
+				st.resetDeliveriesFilters()
+			})
+		})
+		return
+	}
+
+	delSz := workspaceControlSize(c, 26)
+	delRadius := float32(7)
+	if usesTouchControls(c) {
+		delSz = max(delSz, 36)
+		delRadius = 9
+	}
+
+	for i, d := range filtered {
+		if i > 0 {
+			settingsRule(c, p)
+		}
+		d := d
+		fg, bg := webhookDeliveryOutcomeColors(p, d)
+		ui.Column(c.Key("sched-deliv-item-" + d.ID)).FillWidth().Gap(6).Children(func() {
+			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+				row := ui.ButtonBase(c.Key("sched-deliv-row-"+d.ID)).Label(d.ID).
+					Grow(1).MinWidth(0).Padding(8, 6).Radius(7).Gap(8).AlignItems(ui.Center).Justify(ui.Start)
+				if touchHover(c, row) {
+					row.Background(p.Hover)
+				}
+				row.Children(func() {
+					ui.Box(c).Padding(2, 7).Radius(5).Background(bg).Shrink(0).Children(func() {
+						ui.Text(c, webhookDeliveryOutcomeLabel(tx, d)).FontSize(11).FontWeight(500).TextColor(fg)
+					})
+					ui.Text(c, d.Method).FontSize(12).FontWeight(500).TextColor(p.Text).Shrink(0)
+					ui.Text(c, formatScheduledRelativeTime(tx, d.ReceivedAt, now)).FontSize(11.5).TextColor(p.Muted).Shrink(0)
+					if d.Error != "" {
+						ui.Text(c, d.Error).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					}
+				})
+				row.OnClick(func() {
+					st.delivUI.deliveriesConfirmClear = false
+					st.delivUI.deliveriesConfirmDeleteID = ""
+					st.delivUI.deliveriesActionErr = ""
+					st.delivUI.deliveriesDetailScroll = ui.ScrollState{}
+					st.delivUI.selectedDeliveryID = d.ID
+					st.delivUI.selectedDeliveryLoad = true
+					st.delivUI.selectedDeliveryErr = ""
+					st.delivUI.selectedDelivery = nil
+					a.getScheduledTaskWebhookDeliveryAsync(st.delivUI.deliveriesServerID, st.delivUI.deliveriesTaskID, d.ID, func(res agentsvc.ScheduledTaskGetWebhookDeliveryResult, err error) {
+						if st.delivUI.selectedDeliveryID != d.ID {
+							return
+						}
+						st.delivUI.selectedDeliveryLoad = false
+						if err != nil {
+							st.delivUI.selectedDeliveryErr = err.Error()
+						} else {
+							cp := res.Delivery
+							st.delivUI.selectedDelivery = &cp
+						}
+					})
+				})
+
+				delBtn := ui.ButtonBase(c.Key("sched-deliv-del-"+d.ID)).
+					Label(tx.SchedTaskDeliveryDeleteRowLabelFmt(webhookDeliveryOutcomeLabel(tx, d), d.Method)).
+					Tooltip(tx.SchedTaskDeliveryDeleteAction()).
+					Size(delSz, delSz).Radius(delRadius).Center().Shrink(0).
+					Disabled(st.delivUI.deliveriesDeleting)
+				iconColor := p.Muted
+				if delBtn.Pressed() {
+					delBtn.Background(p.Danger.Alpha(.20)).Border(1, p.Danger.Alpha(.36))
+					iconColor = p.Danger
+				} else if touchHover(c, delBtn) {
+					delBtn.Background(p.Danger.Alpha(.12)).Border(1, p.Danger.Alpha(.28))
+					iconColor = p.Danger
+				} else if usesTouchControls(c) {
+					delBtn.Background(p.Text.Alpha(.04))
+				}
+				applyTouchPressScale(c, delBtn, 0.93, motionContextDisabled(c))
+				delBtn.Children(func() {
+					wsTrashIcon.standardView(c, iconColor)
+				})
+				delBtn.OnClick(func() {
+					if d.PendingWindow {
+						st.delivUI.deliveriesConfirmClear = false
+						if st.delivUI.deliveriesConfirmDeleteID == d.ID {
+							st.delivUI.deliveriesConfirmDeleteID = ""
+						} else {
+							st.delivUI.deliveriesConfirmDeleteID = d.ID
+						}
+						return
+					}
+					a.deleteDeliveriesFromDialog(agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput{
+						ID:          st.delivUI.deliveriesTaskID,
+						DeliveryIDs: []string{d.ID},
+					})
+				})
+			})
+
+			if st.delivUI.deliveriesConfirmDeleteID == d.ID {
+				ui.Column(c.Key("sched-deliv-pending-confirm-"+d.ID)).FillWidth().Padding(10, 12).Radius(8).
+					Background(p.DangerContainer).Border(1, p.Danger.Alpha(.35)).Gap(8).Children(func() {
+					ui.Text(c, tx.SchedTaskDeliveryPendingDeleteConfirm()).FontSize(12).TextColor(p.DangerOnContainer)
+					ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+						settingsButton(c, "sched-deliv-pend-cancel-"+d.ID, p, tx.SchedTaskCancelAction()).
+							Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
+							st.delivUI.deliveriesConfirmDeleteID = ""
+						})
+						settingsDangerButton(c, "sched-deliv-pend-confirm-"+d.ID, p, tx.SchedTaskDeliveryPendingDeleteBtn()).
+							Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
+							a.deleteDeliveriesFromDialog(agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput{
+								ID:          st.delivUI.deliveriesTaskID,
+								DeliveryIDs: []string{d.ID},
+							})
+						})
+					})
+				})
+			}
+		})
+	}
+}

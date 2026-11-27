@@ -130,20 +130,20 @@ func (a *app) autoShowFloatingDevicePreview() bool {
 
 func (a *app) ensureDeviceUIState(serverID string) *serverDeviceClientState {
 	sid := normalizeServerID(serverID)
-	if a.deviceUI.servers == nil {
-		a.deviceUI.servers = make(map[string]*serverDeviceClientState)
+	if a.subsystems.deviceUI.servers == nil {
+		a.subsystems.deviceUI.servers = make(map[string]*serverDeviceClientState)
 	}
-	if a.deviceUI.viewerState == nil {
-		a.deviceUI.viewerState = make(map[string]deviceViewerLiveState)
+	if a.subsystems.deviceUI.viewerState == nil {
+		a.subsystems.deviceUI.viewerState = make(map[string]deviceViewerLiveState)
 	}
-	if a.deviceUI.viewerTargetByID == nil {
-		a.deviceUI.viewerTargetByID = make(map[string]deviceTargetRef)
+	if a.subsystems.deviceUI.viewerTargetByID == nil {
+		a.subsystems.deviceUI.viewerTargetByID = make(map[string]deviceTargetRef)
 	}
-	if a.deviceUI.knownAgentSessions == nil {
-		a.deviceUI.knownAgentSessions = make(map[string]bool)
+	if a.subsystems.deviceUI.knownAgentSessions == nil {
+		a.subsystems.deviceUI.knownAgentSessions = make(map[string]bool)
 	}
-	if !a.deviceUI.bridgeInited {
-		a.deviceUI.bridgeInited = true
+	if !a.subsystems.deviceUI.bridgeInited {
+		a.subsystems.deviceUI.bridgeInited = true
 		a.nodeBridge.ConfigureDeviceViewer(deviceViewerHTML, func(evNodeID string, ev deviceViewerEvent) {
 			evServerID := normalizeServerID(evNodeID)
 			a.postHubUIUpdate(func() {
@@ -151,7 +151,7 @@ func (a *app) ensureDeviceUIState(serverID string) *serverDeviceClientState {
 			})
 		})
 	}
-	st, ok := a.deviceUI.servers[sid]
+	st, ok := a.subsystems.deviceUI.servers[sid]
 	if !ok || st == nil {
 		st = &serverDeviceClientState{
 			dismissedWarn:  make(map[string]string),
@@ -164,7 +164,7 @@ func (a *app) ensureDeviceUIState(serverID string) *serverDeviceClientState {
 			sshTestResults: make(map[string]*devicesvc.HostSummary),
 			sshTestErrors:  make(map[string]string),
 		}
-		a.deviceUI.servers[sid] = st
+		a.subsystems.deviceUI.servers[sid] = st
 	}
 	return st
 }
@@ -174,8 +174,8 @@ func (a *app) handleDeviceViewerEvent(serverID string, ev deviceViewerEvent) {
 		return
 	}
 	st := a.ensureDeviceUIState(serverID)
-	cur := a.deviceUI.viewerState[ev.ViewID]
-	target, hasTarget := a.deviceUI.viewerTargetByID[ev.ViewID]
+	cur := a.subsystems.deviceUI.viewerState[ev.ViewID]
+	target, hasTarget := a.subsystems.deviceUI.viewerTargetByID[ev.ViewID]
 	devKey := target.HostID + "\x00" + target.DeviceID
 
 	switch ev.Type {
@@ -185,17 +185,17 @@ func (a *app) handleDeviceViewerEvent(serverID string, ev deviceViewerEvent) {
 		if ev.MjpegMode != nil {
 			cur.MjpegMode = *ev.MjpegMode
 		}
-		a.deviceUI.viewerState[ev.ViewID] = cur
+		a.subsystems.deviceUI.viewerState[ev.ViewID] = cur
 	case "input":
 		if ev.InputConnected != nil {
 			cur.InputConnected = *ev.InputConnected
 		}
-		a.deviceUI.viewerState[ev.ViewID] = cur
+		a.subsystems.deviceUI.viewerState[ev.ViewID] = cur
 	case "screen":
 		cur.ScreenWidth = ev.Width
 		cur.ScreenHeight = ev.Height
 		cur.Orientation = ev.Orientation
-		a.deviceUI.viewerState[ev.ViewID] = cur
+		a.subsystems.deviceUI.viewerState[ev.ViewID] = cur
 	case "foreground":
 		if hasTarget {
 			st.foregrounds[devKey] = ev.ForegroundApp
@@ -256,15 +256,15 @@ func (a *app) applyDeviceServiceState(serverID string, snap devicesvc.ServiceSta
 				continue
 			}
 			// Close floating preview if it matches the ended session.
-			f := &a.deviceUI.floating
+			f := &a.subsystems.deviceUI.floating
 			if f.open && normalizeServerID(f.serverID) == sid &&
 				f.target.HostID == prev.HostID && f.target.DeviceID == prev.DeviceID &&
 				(f.threadID == prev.ThreadID || !remainingByDevice[dk]) {
 				a.closeFloatingDevice()
 			}
 			// Return matching right-panel workspace surface cleanly to the picker.
-			if a.rightPanels != nil {
-				for rpID, rp := range a.rightPanels {
+			if a.paneMaps.rightPanels != nil {
+				for rpID, rp := range a.paneMaps.rightPanels {
 					if rp == nil {
 						continue
 					}
@@ -277,17 +277,17 @@ func (a *app) applyDeviceServiceState(serverID string, snap devicesvc.ServiceSta
 						}
 					}
 					for _, surf := range rp.surfaces {
-						if surf == nil || surf.Kind != rpKindDevice || surf.DeviceTarget == nil {
+						if surf == nil || surf.Kind != rpKindDevice || surf.devView.DeviceTarget == nil {
 							continue
 						}
-						if normalizeServerID(surf.DeviceTarget.ServerID) != sid ||
-							surf.DeviceTarget.HostID != prev.HostID ||
-							surf.DeviceTarget.DeviceID != prev.DeviceID {
+						if normalizeServerID(surf.devView.DeviceTarget.ServerID) != sid ||
+							surf.devView.DeviceTarget.HostID != prev.HostID ||
+							surf.devView.DeviceTarget.DeviceID != prev.DeviceID {
 							continue
 						}
 						if ownerThread == prev.ThreadID || !remainingByDevice[dk] {
 							a.detachSurfaceDeviceView(surf)
-							surf.DeviceTarget = nil
+							surf.devView.DeviceTarget = nil
 							surf.Title = a.msg().RpSurfaceDevice()
 						}
 					}
@@ -304,14 +304,14 @@ func (a *app) applyDeviceServiceState(serverID string, snap devicesvc.ServiceSta
 		}
 		k := sid + "\x00" + sess.ThreadID + "\x00" + sess.HostID + "\x00" + sess.DeviceID
 		activeAgentKeys[k] = true
-		if !a.deviceUI.knownAgentSessions[k] {
-			a.deviceUI.knownAgentSessions[k] = true
+		if !a.subsystems.deviceUI.knownAgentSessions[k] {
+			a.subsystems.deviceUI.knownAgentSessions[k] = true
 			a.onAgentOpenedDeviceSession(sid, sess, snap)
 		}
 	}
-	for k := range a.deviceUI.knownAgentSessions {
+	for k := range a.subsystems.deviceUI.knownAgentSessions {
 		if strings.HasPrefix(k, sid+"\x00") && !activeAgentKeys[k] {
-			delete(a.deviceUI.knownAgentSessions, k)
+			delete(a.subsystems.deviceUI.knownAgentSessions, k)
 		}
 	}
 }
@@ -500,7 +500,7 @@ func (a *app) openDeviceForSurfaceAsync(rpID string, surf *rightPanelSurface, se
 			if err != nil {
 				cur.opErr = err.Error()
 			} else if surf != nil {
-				surf.DeviceTarget = &deviceTargetRef{
+				surf.devView.DeviceTarget = &deviceTargetRef{
 					ServerID: sid,
 					HostID:   sess.HostID,
 					DeviceID: sess.DeviceID,
@@ -508,8 +508,8 @@ func (a *app) openDeviceForSurfaceAsync(rpID string, surf *rightPanelSurface, se
 					Name:     dev.Name,
 				}
 				surf.Title = dev.Name
-				surf.DeviceToolsOpen = false
-				surf.DeviceAxOverlay = false
+				surf.devView.DeviceToolsOpen = false
+				surf.devView.DeviceAxOverlay = false
 				a.refreshDeviceDetailAsync(sid, sess.HostID, sess.DeviceID, true)
 			}
 			a.invalidateAllWindows()
@@ -682,7 +682,7 @@ func (a *app) ensureDeviceWebView(
 	accentHex string,
 	floating bool,
 ) *mygo.WebView {
-	if !a.runtimeReady || win == nil || win.IsDestroyed() {
+	if !a.winLifecycle.runtimeReady || win == nil || win.IsDestroyed() {
 		return nil
 	}
 	themeStr := "light"
@@ -709,7 +709,7 @@ func (a *app) ensureDeviceWebView(
 	if err != nil {
 		return nil
 	}
-	a.deviceUI.viewerTargetByID[viewID] = target
+	a.subsystems.deviceUI.viewerTargetByID[viewID] = target
 	if *cur != nil && !(*cur).IsDestroyed() {
 		if *curURL != wantURL {
 			if *curTheme != themeStr && sameDeviceViewerIdentity(*curURL, wantURL) {

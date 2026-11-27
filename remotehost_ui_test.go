@@ -76,7 +76,7 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 			setup: func(st *remoteDesktopState) {
 				st.phase = remoteDesktopStreaming
 				st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
-				st.frameW, st.frameH = 1440, 900
+				st.decoder.frameW, st.decoder.frameH = 1440, 900
 				st.displays = []kongd.RemoteHostDisplay{{ID: 1, Name: "Built-in"}}
 			},
 			expect: []string{"Take control", "Built-in"},
@@ -106,7 +106,7 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 				st.phase = remoteDesktopStreaming
 				st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
 				st.leaseID = "lease_1"
-				st.cmdMenuOpen = true
+				st.menusA.cmdMenuOpen = true
 			},
 			expect: []string{"In control", "Spotlight", "Cmd", "Esc", "Tab", "Send clipboard", "Pull clipboard"},
 			absent: []string{"Take control"},
@@ -120,7 +120,7 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 			st.open = true
 			st.gen = 1
 			st.label = "Studio Mac"
-			st.modifiers = map[string]bool{}
+			st.softKB.modifiers = map[string]bool{}
 			tc.setup(st)
 			tt := ui.NewTester(func(c *ui.Context) {
 				a.remoteDesktopDialog(c, uiColors(false))
@@ -173,7 +173,11 @@ func TestRemoteHostDeviceControlsDesktopSwitches(t *testing.T) {
 }
 
 func TestRemoteDesktopEventModifiersMergeStickyAndHeld(t *testing.T) {
-	st := &remoteDesktopState{modifiers: map[string]bool{"cmd": true, "shift": false}}
+	st := &remoteDesktopState{
+		softKB: rdSoftKeyboardState{
+			modifiers: map[string]bool{"cmd": true, "shift": false},
+		},
+	}
 	got := remoteDesktopEventModifiers(st, ui.Ctrl|ui.Shift)
 	want := []string{"ctrl", "shift", "cmd"}
 	if !reflect.DeepEqual(got, want) {
@@ -226,7 +230,7 @@ func TestPauseRemoteDesktopClearsSessionSynchronously(t *testing.T) {
 	if st.phase != remoteDesktopReady {
 		t.Fatalf("phase = %v, want ready", st.phase)
 	}
-	if st.pausedAt.IsZero() || !st.pausedForBackground {
+	if st.softKB.pausedAt.IsZero() || !st.softKB.pausedForBackground {
 		t.Fatalf("pause was not recorded: %+v", st)
 	}
 }
@@ -237,13 +241,13 @@ func TestRemoteDesktopResetKeepsMonotonicGeneration(t *testing.T) {
 	st.gen = 5
 	st.sessionID = "session-old"
 	st.leaseID = "lease-old"
-	st.jpeg = &ui.Bitmap{}
+	st.decoder.jpeg = &ui.Bitmap{}
 	st.stream = nil
 	st.reset()
 	if st.gen != 6 {
 		t.Fatalf("gen = %d, want 6: a reopened dialog must not reuse an old generation", st.gen)
 	}
-	if st.sessionID != "" || st.leaseID != "" || st.jpeg != nil {
+	if st.sessionID != "" || st.leaseID != "" || st.decoder.jpeg != nil {
 		t.Fatalf("reset left stale session state: %+v", st)
 	}
 }
@@ -529,8 +533,8 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	stD.sessionID = "rhs_desk"
 	stD.leaseID = "lease_desk"
 	stD.codec = kongd.RemoteHostCodecHEVC
-	stD.measuredFPS = 60
-	stD.transportName = "iroh_rtp"
+	stD.decoder.measuredFPS = 60
+	stD.decoder.transportName = "iroh_rtp"
 	stD.quality = rdQualityHigh
 	stD.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
 	stD.displays = []kongd.RemoteHostDisplay{
@@ -541,9 +545,9 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 		{ID: 101, PID: 50, AppName: "Cursor", Title: "Kong — remote_desktop_ui.go"},
 		{ID: 102, PID: 51, AppName: "Safari", Title: "Apple Developer Documentation"},
 	}
-	stD.frameW, stD.frameH = 1280, 720
-	stD.jpeg = mockScreen
-	stD.modifiers = map[string]bool{}
+	stD.decoder.frameW, stD.decoder.frameH = 1280, 720
+	stD.decoder.jpeg = mockScreen
+	stD.softKB.modifiers = map[string]bool{}
 
 	ttDesk := ui.NewTester(func(c *ui.Context) {
 		aDesk.remoteDesktopDesktopStage(c, uiColors(true), aDesk.tx(c), true, func() {})
@@ -561,7 +565,7 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	}
 	saveRemoteHostSnapshot(t, ttDesk, "v4-desktop-native-zh")
 
-	stD.showDebugHUD = true
+	stD.unlockUI.showDebugHUD = true
 	ttDesk.Frame()
 	for _, want := range []string{"HEVC", "1280x720", "60 fps"} {
 		if !ttDesk.HasText(want) {
@@ -570,8 +574,8 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	}
 	saveRemoteHostSnapshot(t, ttDesk, "v4-desktop-debug-hud-zh")
 
-	stD.showDebugHUD = false
-	stD.clipMenuOpen = true
+	stD.unlockUI.showDebugHUD = false
+	stD.menusA.clipMenuOpen = true
 	ttDesk.Frame()
 	for _, want := range []string{"自动同步剪贴板", "发送剪贴板", "拉取剪贴板"} {
 		if !ttDesk.HasText(want) {
@@ -580,8 +584,8 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	}
 	saveRemoteHostSnapshot(t, ttDesk, "v4-desktop-clipboard-pop-zh")
 
-	stD.clipMenuOpen = false
-	stD.cmdMenuOpen = true
+	stD.menusA.clipMenuOpen = false
+	stD.menusA.cmdMenuOpen = true
 	ttDesk.Frame()
 	for _, want := range []string{"聚焦搜索", "显示桌面", "F1", "F12"} {
 		if !ttDesk.HasText(want) {
@@ -590,13 +594,13 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	}
 	saveRemoteHostSnapshot(t, ttDesk, "v4-desktop-cmd-fn-pop-zh")
 
-	stD.cmdMenuOpen = false
-	stD.targetMenuOpen = true
+	stD.menusA.cmdMenuOpen = false
+	stD.menusA.targetMenuOpen = true
 	ttDesk.Frame()
 	saveRemoteHostSnapshot(t, ttDesk, "v4-desktop-target-pop-zh")
 
-	stD.targetMenuOpen = false
-	stD.infoMenuOpen = true
+	stD.menusA.targetMenuOpen = false
+	stD.menusA.infoMenuOpen = true
 	ttDesk.Frame()
 	saveRemoteHostSnapshot(t, ttDesk, "v4-desktop-info-pop-zh")
 
@@ -604,7 +608,7 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.prefs.Interface.Language = "zh-Hans"
 	mobile := false
-	a.platformDesktopOverride = &mobile
+	a.compactNavB.platformDesktopOverride = &mobile
 	st := a.remoteDesktopState()
 	st.open = true
 	st.gen = 1
@@ -613,21 +617,21 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	st.sessionID = "rhs_mobile"
 	st.leaseID = "lease_mobile"
 	st.codec = kongd.RemoteHostCodecHEVC
-	st.measuredFPS = 60
-	st.transportName = "iroh_rtp"
+	st.decoder.measuredFPS = 60
+	st.decoder.transportName = "iroh_rtp"
 	st.quality = rdQualityHigh
-	st.viewMode = rdViewModeDesktop
+	st.appLib.viewMode = rdViewModeDesktop
 	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
 	st.displays = []kongd.RemoteHostDisplay{
 		{ID: 1, Name: "Kuycon P32U", Width: 1920, Height: 1080},
 		{ID: 2, Name: "Built-in Retina", Width: 1728, Height: 1117},
 	}
-	st.frameW, st.frameH = 1280, 720
-	st.jpeg = mockScreen
-	st.trackpadMode = true
-	st.cursorNX, st.cursorNY = 0.56, 0.44
-	st.modifiers = map[string]bool{}
-	st.modLocked = map[string]bool{}
+	st.decoder.frameW, st.decoder.frameH = 1280, 720
+	st.decoder.jpeg = mockScreen
+	st.cursorClip.trackpadMode = true
+	st.cursorClip.cursorNX, st.cursorClip.cursorNY = 0.56, 0.44
+	st.softKB.modifiers = map[string]bool{}
+	st.softKB.modLocked = map[string]bool{}
 
 	// 1. Mobile Portrait: Letterbox-docked glass capsule bar in top black area + Virtual Cursor + Portrait Trackpad Zone + Thumb Capsule.
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -643,11 +647,11 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	saveRemoteHostSnapshot(t, tt, "v4-mobile-portrait-docked-zh")
 
 	// 2. Mobile Portrait with 4-capsule Keyboard Accessory Bar + Locked Cmd + Sticky Shift + F1–F12 row open.
-	st.keyboardOpen = true
-	st.fnKeysOpen = true
-	st.modifiers["cmd"] = true
-	st.modLocked["cmd"] = true
-	st.modifiers["shift"] = true
+	st.softKB.keyboardOpen = true
+	st.unlockUI.fnKeysOpen = true
+	st.softKB.modifiers["cmd"] = true
+	st.softKB.modLocked["cmd"] = true
+	st.softKB.modifiers["shift"] = true
 	tt.Frame()
 	for _, want := range []string{"⌘C", "⌘V", "⌘Space", "Esc", "Tab", "Fn", "F1", "F12"} {
 		if !tt.HasText(want) {
@@ -657,9 +661,9 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	saveRemoteHostSnapshot(t, tt, "v4-mobile-portrait-kb-capsules-zh")
 
 	// 3. Mobile Portrait with Control-Center Quick Control Sheet open.
-	st.keyboardOpen = false
-	st.fnKeysOpen = false
-	st.mobileSheetOpen = true
+	st.softKB.keyboardOpen = false
+	st.unlockUI.fnKeysOpen = false
+	st.menusA.mobileSheetOpen = true
 	tt.Frame()
 	for _, want := range []string{"操作模式", "触控板", "直触", "仅观看", "画面质量", "高清", "帧率上限", "60 fps", "120 fps", "144 fps", "Kuycon P32U", "性能监控面板"} {
 		if !tt.HasText(want) {
@@ -669,10 +673,10 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	saveRemoteHostSnapshot(t, tt, "v4-mobile-portrait-sheet-zh")
 
 	// 4. Mobile Landscape (844x390) edge-to-edge with 34x14 chevron pull-handle + expanded glass capsule bar!
-	st.mobileSheetOpen = false
+	st.menusA.mobileSheetOpen = false
 	st.zoom = 1.5
-	st.mobileToolbarExpanded = false
-	st.lastCanvasW, st.lastCanvasH = 844, 390
+	st.menusA.mobileToolbarExpanded = false
+	st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = 844, 390
 	ttLand := ui.NewTester(func(c *ui.Context) {
 		a.updateViewportProfile(c)
 		a.remoteDesktopDialog(c, uiColors(true))
@@ -680,7 +684,7 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	ttLand.Frame()
 	saveRemoteHostSnapshot(t, ttLand, "v4-mobile-landscape-pullhandle-zh")
 
-	st.mobileToolbarExpanded = true
+	st.menusA.mobileToolbarExpanded = true
 	ttLand.Frame()
 	saveRemoteHostSnapshot(t, ttLand, "v4-mobile-landscape-expanded-zh")
 }
@@ -689,41 +693,41 @@ func TestRemoteDesktopScaleAndThreeStateModifiersAndDockMode(t *testing.T) {
 	// 1. Scale Fit <-> 1:1 Actual Size.
 	a := newRemoteHostUITestApp(t)
 	st := a.remoteDesktopState()
-	st.frameW, st.frameH = 1920, 1080
-	st.lastCanvasW, st.lastCanvasH = 960, 540
+	st.decoder.frameW, st.decoder.frameH = 1920, 1080
+	st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = 960, 540
 	st.zoom = 1
 	if got := remoteDesktopActualScale(st); got < 1.99 || got > 2.01 {
 		t.Fatalf("actual scale = %v, want 2.0", got)
 	}
 	a.remoteDesktopToggleScale()
-	if !st.scaleActual || st.zoom < 1.99 {
-		t.Fatalf("expected 1:1 scale ~2.0, got zoom=%v scaleActual=%v", st.zoom, st.scaleActual)
+	if !st.viewportHUD.scaleActual || st.zoom < 1.99 {
+		t.Fatalf("expected 1:1 scale ~2.0, got zoom=%v scaleActual=%v", st.zoom, st.viewportHUD.scaleActual)
 	}
 	a.remoteDesktopToggleScale()
-	if st.scaleActual || st.zoom != 1 {
-		t.Fatalf("expected reset to Fit (1.0), got zoom=%v scaleActual=%v", st.zoom, st.scaleActual)
+	if st.viewportHUD.scaleActual || st.zoom != 1 {
+		t.Fatalf("expected reset to Fit (1.0), got zoom=%v scaleActual=%v", st.zoom, st.viewportHUD.scaleActual)
 	}
 
 	// 2. 3-state modifier keys: single tap -> sticky, double tap -> locked, consume clears sticky only.
 	t0 := time.Now()
 	a.remoteDesktopTapModifier("cmd", "command", t0)
-	if !st.modifiers["cmd"] || st.modLocked["cmd"] {
-		t.Fatalf("first tap should set sticky only: mods=%v locked=%v", st.modifiers, st.modLocked)
+	if !st.softKB.modifiers["cmd"] || st.softKB.modLocked["cmd"] {
+		t.Fatalf("first tap should set sticky only: mods=%v locked=%v", st.softKB.modifiers, st.softKB.modLocked)
 	}
 	a.remoteDesktopTapModifier("cmd", "command", t0.Add(200*time.Millisecond))
-	if !st.modifiers["cmd"] || !st.modLocked["cmd"] {
-		t.Fatalf("double tap should lock modifier: mods=%v locked=%v", st.modifiers, st.modLocked)
+	if !st.softKB.modifiers["cmd"] || !st.softKB.modLocked["cmd"] {
+		t.Fatalf("double tap should lock modifier: mods=%v locked=%v", st.softKB.modifiers, st.softKB.modLocked)
 	}
 	a.remoteDesktopTapModifier("shift", "shift", t0.Add(250*time.Millisecond))
 	a.remoteDesktopConsumeStickyModifiers()
-	if st.modifiers["shift"] {
+	if st.softKB.modifiers["shift"] {
 		t.Fatalf("one-shot shift should clear after consume")
 	}
-	if !st.modifiers["cmd"] || !st.modLocked["cmd"] {
+	if !st.softKB.modifiers["cmd"] || !st.softKB.modLocked["cmd"] {
 		t.Fatalf("locked cmd must stay active after consume")
 	}
 	a.remoteDesktopTapModifier("cmd", "command", t0.Add(900*time.Millisecond))
-	if st.modifiers["cmd"] || st.modLocked["cmd"] {
+	if st.softKB.modifiers["cmd"] || st.softKB.modLocked["cmd"] {
 		t.Fatalf("tap while locked must unlock and release")
 	}
 
@@ -775,8 +779,8 @@ func TestRemoteDesktopCanvasInputDoesNotUseExpiredElement(t *testing.T) {
 	st.surface = fakeRemoteSurface{h: 1}
 	st.stream = &kongd.RemoteHostStream{}
 	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
-	st.frameW, st.frameH = 1920, 1080
-	st.modifiers = map[string]bool{}
+	st.decoder.frameW, st.decoder.frameH = 1920, 1080
+	st.softKB.modifiers = map[string]bool{}
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.remoteDesktopDesktopStage(c, uiColors(true), a.tx(c), true, func() {})
@@ -789,8 +793,8 @@ func TestRemoteDesktopCanvasInputDoesNotUseExpiredElement(t *testing.T) {
 	// directly on the video canvas across frames.
 	tt.Move(600, 400)
 	tt.ClickAt(600, 400)
-	if st.cursorNX <= 0.45 || st.cursorNX >= 0.55 || st.cursorNY <= 0.45 || st.cursorNY >= 0.55 {
-		t.Fatalf("expected click at canvas center to update cursorNX/Y near (0.5, 0.5), got (%v, %v)", st.cursorNX, st.cursorNY)
+	if st.cursorClip.cursorNX <= 0.45 || st.cursorClip.cursorNX >= 0.55 || st.cursorClip.cursorNY <= 0.45 || st.cursorClip.cursorNY >= 0.55 {
+		t.Fatalf("expected click at canvas center to update cursorNX/Y near (0.5, 0.5), got (%v, %v)", st.cursorClip.cursorNX, st.cursorClip.cursorNY)
 	}
 	tt.RightClickAt(620, 410)
 	tt.Press(500, 350)
@@ -811,25 +815,25 @@ func TestRemoteDesktopFullParityHUDAndFourStateModifiersAndPrefs(t *testing.T) {
 	// 1. 4-state modifier: press-and-hold >= 300ms releases immediately on lift.
 	t0 := time.Now()
 	a.remoteDesktopModifierPressDown("cmd", "command", t0)
-	if !st.modifiers["cmd"] || !st.modHolding["cmd"] {
-		t.Fatalf("expected holding cmd on down: mods=%v holding=%v", st.modifiers, st.modHolding)
+	if !st.softKB.modifiers["cmd"] || !st.softKB.modHolding["cmd"] {
+		t.Fatalf("expected holding cmd on down: mods=%v holding=%v", st.softKB.modifiers, st.softKB.modHolding)
 	}
 	a.remoteDesktopModifierPressUp("cmd", "command", t0.Add(350*time.Millisecond))
-	if st.modifiers["cmd"] || st.modLocked["cmd"] {
-		t.Fatalf("expected hold release on lift after 350ms: mods=%v locked=%v", st.modifiers, st.modLocked)
+	if st.softKB.modifiers["cmd"] || st.softKB.modLocked["cmd"] {
+		t.Fatalf("expected hold release on lift after 350ms: mods=%v locked=%v", st.softKB.modifiers, st.softKB.modLocked)
 	}
 
 	// Quick tap -> sticky, quick double-tap -> locked.
 	t1 := t0.Add(1 * time.Second)
 	a.remoteDesktopModifierPressDown("alt", "alt", t1)
 	a.remoteDesktopModifierPressUp("alt", "alt", t1.Add(80*time.Millisecond))
-	if !st.modifiers["alt"] || st.modLocked["alt"] {
-		t.Fatalf("quick tap should set sticky alt: mods=%v locked=%v", st.modifiers, st.modLocked)
+	if !st.softKB.modifiers["alt"] || st.softKB.modLocked["alt"] {
+		t.Fatalf("quick tap should set sticky alt: mods=%v locked=%v", st.softKB.modifiers, st.softKB.modLocked)
 	}
 	a.remoteDesktopModifierPressDown("alt", "alt", t1.Add(180*time.Millisecond))
 	a.remoteDesktopModifierPressUp("alt", "alt", t1.Add(240*time.Millisecond))
-	if !st.modifiers["alt"] || !st.modLocked["alt"] {
-		t.Fatalf("quick second tap should lock alt: mods=%v locked=%v", st.modifiers, st.modLocked)
+	if !st.softKB.modifiers["alt"] || !st.softKB.modLocked["alt"] {
+		t.Fatalf("quick second tap should lock alt: mods=%v locked=%v", st.softKB.modifiers, st.softKB.modLocked)
 	}
 
 	// 2. Customizable toolbar & Quick Input preferences.
@@ -851,7 +855,7 @@ func TestRemoteDesktopFullParityHUDAndFourStateModifiersAndPrefs(t *testing.T) {
 
 	// 3. Render full DebugInfoView (with RTT, Decode, Bitrate, Stutters, 40-bar StutterTimeline) + Drop overlay.
 	desktop := true
-	a.platformDesktopOverride = &desktop
+	a.compactNavB.platformDesktopOverride = &desktop
 	st.open = true
 	st.gen = 1
 	st.label = "Mac Studio"
@@ -859,25 +863,25 @@ func TestRemoteDesktopFullParityHUDAndFourStateModifiersAndPrefs(t *testing.T) {
 	st.sessionID = "rhs_full"
 	st.leaseID = "lease_full"
 	st.codec = kongd.RemoteHostCodecHEVC
-	st.hdrEnabled = true
-	st.audioEnabled = true
-	st.frameW, st.frameH = 2560, 1440
-	st.shownFPS = 60
-	st.rttMs = 14
-	st.decodeMs = 2.4
-	st.bitrateBps = 12_500_000
-	st.frameDecoded = 420
-	st.frameDrops = 1
-	st.stutters = 2
-	st.stutterTimeline = []float64{16, 16, 17, 65, 16, 18, 92, 16}
+	st.avDisplay.hdrEnabled = true
+	st.avDisplay.audioEnabled = true
+	st.decoder.frameW, st.decoder.frameH = 2560, 1440
+	st.viewportHUD.shownFPS = 60
+	st.viewportHUD.rttMs = 14
+	st.viewportHUD.decodeMs = 2.4
+	st.viewportHUD.bitrateBps = 12_500_000
+	st.viewportHUD.frameDecoded = 420
+	st.viewportHUD.frameDrops = 1
+	st.viewportHUD.stutters = 2
+	st.viewportHUD.stutterTimeline = []float64{16, 16, 17, 65, 16, 18, 92, 16}
 	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
 	st.displays = []kongd.RemoteHostDisplay{{ID: 1, Name: "Studio Display", Width: 2560, Height: 1440}}
 	st.displayModes = []kongd.RemoteHostDisplayMode{
 		{Width: 2560, Height: 1440, HiDPI: true, RefreshRate: 60, Current: true},
 		{Width: 1920, Height: 1080, HiDPI: true, RefreshRate: 60},
 	}
-	st.showDebugHUD = true
-	st.dropHover = true
+	st.unlockUI.showDebugHUD = true
+	st.cursorClip.dropHover = true
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.remoteDesktopWindowView(c)
@@ -888,16 +892,16 @@ func TestRemoteDesktopFullParityHUDAndFourStateModifiersAndPrefs(t *testing.T) {
 			t.Fatalf("full parity desktop view missing %q; texts=%v", want, tt.Texts())
 		}
 	}
-	st.dropHover = false
-	st.cmdMenuOpen = true
+	st.cursorClip.dropHover = false
+	st.menusA.cmdMenuOpen = true
 	tt.Frame()
 	for _, want := range []string{"快捷输入", "Deploy"} {
 		if !tt.HasText(want) {
 			t.Fatalf("commands popover missing %q; texts=%v", want, tt.Texts())
 		}
 	}
-	st.cmdMenuOpen = false
-	st.targetMenuOpen = true
+	st.menusA.cmdMenuOpen = false
+	st.menusA.targetMenuOpen = true
 	tt.Frame()
 	for _, want := range []string{"分辨率", "恢复默认分辨率", "1920 × 1080"} {
 		if !tt.HasText(want) {
@@ -930,16 +934,16 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 		t.Fatalf("default cursor scale = %v, want 1.0", got)
 	}
 	a.remoteDesktopSetCursorScale(1.5)
-	if st.cursorScale != 1.5 {
-		t.Fatalf("cursorScale = %v, want 1.5", st.cursorScale)
+	if st.cursorClip.cursorScale != 1.5 {
+		t.Fatalf("cursorScale = %v, want 1.5", st.cursorClip.cursorScale)
 	}
 	a.remoteDesktopToggleChroma444()
-	if !st.chroma444Enabled || st.hdrEnabled {
-		t.Fatalf("expected chroma444 on & hdr off: chroma444=%v hdr=%v", st.chroma444Enabled, st.hdrEnabled)
+	if !st.avDisplay.chroma444Enabled || st.avDisplay.hdrEnabled {
+		t.Fatalf("expected chroma444 on & hdr off: chroma444=%v hdr=%v", st.avDisplay.chroma444Enabled, st.avDisplay.hdrEnabled)
 	}
 	a.remoteDesktopToggleHDR()
-	if st.chroma444Enabled || !st.hdrEnabled {
-		t.Fatalf("enabling HDR must disable chroma444: chroma444=%v hdr=%v", st.chroma444Enabled, st.hdrEnabled)
+	if st.avDisplay.chroma444Enabled || !st.avDisplay.hdrEnabled {
+		t.Fatalf("enabling HDR must disable chroma444: chroma444=%v hdr=%v", st.avDisplay.chroma444Enabled, st.avDisplay.hdrEnabled)
 	}
 
 	// 3. Desktop Info Popover & Target Popover render HEVC 4:4:4 and Adaptive Virtual Display.
@@ -950,7 +954,7 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 	st.status.RemoteDesktopControl = true
 	st.status.AccessibilityReady = true
 	st.leaseID = "lease-1"
-	st.infoMenuOpen = true
+	st.menusA.infoMenuOpen = true
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.remoteDesktopWindowView(c)
 	}, 1240, 780)
@@ -959,8 +963,8 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 		t.Fatalf("info popover missing HEVC 4:4:4 switch; texts=%v", tt.Texts())
 	}
 	saveRemoteHostSnapshot(t, tt, "routea-desktop-info-zh")
-	st.infoMenuOpen = false
-	st.targetMenuOpen = true
+	st.menusA.infoMenuOpen = false
+	st.menusA.targetMenuOpen = true
 	tt.Frame()
 	if !tt.HasText("自适应虚拟屏") {
 		t.Fatalf("target popover missing Adaptive virtual display; texts=%v", tt.Texts())
@@ -969,11 +973,11 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 
 	// 4. Mobile sheet renders Pointer Size (1x/1.5x/2x), Adaptive Virtual Display, and HEVC 4:4:4.
 	mobile := false
-	a.platformDesktopOverride = &mobile
-	defer func() { a.platformDesktopOverride = nil }()
-	st.viewMode = rdViewModeDesktop
-	st.targetMenuOpen = false
-	st.mobileSheetOpen = true
+	a.compactNavB.platformDesktopOverride = &mobile
+	defer func() { a.compactNavB.platformDesktopOverride = nil }()
+	st.appLib.viewMode = rdViewModeDesktop
+	st.menusA.targetMenuOpen = false
+	st.menusA.mobileSheetOpen = true
 	ttMob := ui.NewTester(func(c *ui.Context) {
 		a.updateViewportProfile(c)
 		a.remoteDesktopDialog(c, uiColors(true))
@@ -1007,15 +1011,15 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	if rpBlk == nil {
 		t.Fatal("expected Right Panel split block to open for embedded Remote Desktop")
 	}
-	rp := a.rightPanels[rpBlk.ID]
+	rp := a.paneMaps.rightPanels[rpBlk.ID]
 	st := a.remoteDesktopState()
 	if !st.open || st.recordID != "host:studio" {
 		t.Fatalf("expected embedded remote desktop open for host:studio, got open=%v recordID=%q", st.open, st.recordID)
 	}
-	if st.embeddedRPBlockID != rpBlk.ID || st.embeddedSurfaceID == "" {
-		t.Fatalf("expected embeddedRPBlockID=%q and non-empty embeddedSurfaceID, got rp=%q surf=%q", rpBlk.ID, st.embeddedRPBlockID, st.embeddedSurfaceID)
+	if st.connMeta.embeddedRPBlockID != rpBlk.ID || st.connMeta.embeddedSurfaceID == "" {
+		t.Fatalf("expected embeddedRPBlockID=%q and non-empty embeddedSurfaceID, got rp=%q surf=%q", rpBlk.ID, st.connMeta.embeddedRPBlockID, st.connMeta.embeddedSurfaceID)
 	}
-	if rp == nil || len(rp.surfaces) != 1 || rp.surfaces[0].Kind != rpKindRemoteDesktop || rp.activeSurfaceID != st.embeddedSurfaceID {
+	if rp == nil || len(rp.surfaces) != 1 || rp.surfaces[0].Kind != rpKindRemoteDesktop || rp.activeSurfaceID != st.connMeta.embeddedSurfaceID {
 		t.Fatalf("expected active rpKindRemoteDesktop tab in Right Panel, got %+v", rp)
 	}
 
@@ -1023,10 +1027,10 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	st.gen++
 	st.phase = remoteDesktopStreaming
 	st.codec = kongd.RemoteHostCodecHEVC
-	st.streamFPS = 60
-	st.measuredFPS = 60
-	st.frameW, st.frameH = 1920, 1080
-	st.jpeg = makeMockRemoteMacScreen(960, 540)
+	st.decoder.streamFPS = 60
+	st.decoder.measuredFPS = 60
+	st.decoder.frameW, st.decoder.frameH = 1920, 1080
+	st.decoder.jpeg = makeMockRemoteMacScreen(960, 540)
 	st.displays = []kongd.RemoteHostDisplay{{ID: 1, Name: "Studio Display", Width: 1920, Height: 1080, IsMain: true}}
 	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
 	st.status.RemoteDesktopControl = true
@@ -1067,9 +1071,9 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	// 4. Pop-out transfers the live session out of the Right Panel tab without closing it,
 	//    and standalone window view exposes "Move to right panel" to dock back cleanly.
 	a.popOutRemoteDesktopToWindow()
-	if !st.open || st.embeddedRPBlockID != "" || st.embeddedSurfaceID != "" {
+	if !st.open || st.connMeta.embeddedRPBlockID != "" || st.connMeta.embeddedSurfaceID != "" {
 		t.Fatalf("expected pop-out to keep session open and clear embedded bindings, got open=%v rp=%q surf=%q",
-			st.open, st.embeddedRPBlockID, st.embeddedSurfaceID)
+			st.open, st.connMeta.embeddedRPBlockID, st.connMeta.embeddedSurfaceID)
 	}
 	if len(rp.surfaces) != 0 {
 		t.Fatalf("expected pop-out to remove embedded tab from Right Panel, got %d surfaces", len(rp.surfaces))
@@ -1089,10 +1093,10 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	if dockedRP == nil {
 		t.Fatal("expected dockRemoteDesktopToRightPanel to reopen Right Panel")
 	}
-	dockedPane := a.rightPanels[dockedRP.ID]
-	if !st.open || st.embeddedRPBlockID != dockedRP.ID || st.embeddedSurfaceID == "" || dockedPane == nil || len(dockedPane.surfaces) != 1 {
+	dockedPane := a.paneMaps.rightPanels[dockedRP.ID]
+	if !st.open || st.connMeta.embeddedRPBlockID != dockedRP.ID || st.connMeta.embeddedSurfaceID == "" || dockedPane == nil || len(dockedPane.surfaces) != 1 {
 		t.Fatalf("expected dockRemoteDesktopToRightPanel to re-embed live session in Right Panel, got open=%v rp=%q surf=%q pane=%+v",
-			st.open, st.embeddedRPBlockID, st.embeddedSurfaceID, dockedPane)
+			st.open, st.connMeta.embeddedRPBlockID, st.connMeta.embeddedSurfaceID, dockedPane)
 	}
 	a.closeRemoteDesktop(false)
 	if a.findOwnedRightPanelBlock(win, remoteBlk) != nil {
@@ -1118,14 +1122,14 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	}
 	ttPicker.ClickAt(miniBtn.Bounds.X+miniBtn.Bounds.W/2, miniBtn.Bounds.Y+miniBtn.Bounds.H/2)
 	ttPicker.Frame()
-	if !st.open || st.recordID != "host:mini" || st.embeddedRPBlockID == "" {
+	if !st.open || st.recordID != "host:mini" || st.connMeta.embeddedRPBlockID == "" {
 		t.Fatalf("expected host picker choice to open Mac mini embedded in Right Panel, got open=%v recordID=%q rp=%q",
-			st.open, st.recordID, st.embeddedRPBlockID)
+			st.open, st.recordID, st.connMeta.embeddedRPBlockID)
 	}
 
 	// 6. Closing the Right Panel Remote Desktop tab disconnects Remote Desktop cleanly and closes the Right Panel.
-	rp2 := a.rightPanels[st.embeddedRPBlockID]
-	a.closeRightPanelSurface(st.embeddedRPBlockID, rp2, st.embeddedSurfaceID)
+	rp2 := a.paneMaps.rightPanels[st.connMeta.embeddedRPBlockID]
+	a.closeRightPanelSurface(st.connMeta.embeddedRPBlockID, rp2, st.connMeta.embeddedSurfaceID)
 	if st.open {
 		t.Fatal("expected closing Right Panel Remote Desktop tab to close Remote Desktop session")
 	}
@@ -1144,7 +1148,7 @@ type fakeRemoteViewService struct {
 	interaction remoteview.InteractionState
 }
 
-func (f *fakeRemoteViewService) Surface() (remoteview.Surface, error) { return f.surf, nil }
+func (f *fakeRemoteViewService) Surface() (remoteview.Surface, error)       { return f.surf, nil }
 func (f *fakeRemoteViewService) OnInput(func(remoteview.InputAction)) error { return nil }
 func (f *fakeRemoteViewService) SetInteraction(st remoteview.InteractionState) error {
 	f.interaction = st
@@ -1198,14 +1202,14 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 	st.sessionID = "rhs_wait"
 	st.leaseID = "lease_wait"
 	st.codec = kongd.RemoteHostCodecHEVC
-	st.streamFPS = 60
+	st.decoder.streamFPS = 60
 	st.svc = svc
 	st.surface = svc.surf
-	st.svcVisible = true
+	st.decoder.svcVisible = true
 	st.stream = &kongd.RemoteHostStream{}
 	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
 	st.displays = []kongd.RemoteHostDisplay{{ID: 1, Name: "DELL P2422H", Width: 1920, Height: 1080}}
-	st.modifiers = map[string]bool{}
+	st.softKB.modifiers = map[string]bool{}
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.remoteDesktopDesktopStageMode(c, uiColors(true), a.tx(c), false, true, 760, nil, nil)
@@ -1225,9 +1229,9 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 	confOK, decOK := a.applyRemoteDesktopFrame(st, nil, nil, remoteDesktopFrame{
 		codec: kongd.RemoteHostCodecHEVC, configure: true, width: 1920, height: 1080, data: []byte{1, 2, 3}, keyframe: true,
 	})
-	if confOK || decOK || st.decoderConfigured || st.hasDecodedFrame || svc.configured != 0 {
+	if confOK || decOK || st.decoder.decoderConfigured || st.decoder.hasDecodedFrame || svc.configured != 0 {
 		t.Fatalf("pre-AVCC frame must not configure or decode: confOK=%v decOK=%v cfg=%v has=%v configured=%d",
-			confOK, decOK, st.decoderConfigured, st.hasDecodedFrame, svc.configured)
+			confOK, decOK, st.decoder.decoderConfigured, st.decoder.hasDecodedFrame, svc.configured)
 	}
 
 	// Valid AVCC with ErrKeyframeRequired configures decoder but keeps hasDecodedFrame=false.
@@ -1235,9 +1239,9 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 	confOK, decOK = a.applyRemoteDesktopFrame(st, nil, nil, remoteDesktopFrame{
 		codec: kongd.RemoteHostCodecHEVC, configure: true, width: 1920, height: 1080, avcc: []byte{1, 2, 3, 4}, data: []byte{9}, keyframe: false,
 	})
-	if !confOK || decOK || !st.decoderConfigured || st.hasDecodedFrame {
+	if !confOK || decOK || !st.decoder.decoderConfigured || st.decoder.hasDecodedFrame {
 		t.Fatalf("keyframe-required decode must keep hasDecodedFrame=false: confOK=%v decOK=%v cfg=%v has=%v",
-			confOK, decOK, st.decoderConfigured, st.hasDecodedFrame)
+			confOK, decOK, st.decoder.decoderConfigured, st.decoder.hasDecodedFrame)
 	}
 
 	// First decoded IDR clears awaiting overlay and allows FPS display.
@@ -1245,9 +1249,9 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 	confOK, decOK = a.applyRemoteDesktopFrame(st, nil, nil, remoteDesktopFrame{
 		codec: kongd.RemoteHostCodecHEVC, data: []byte{10, 20}, keyframe: true, pts: 1000,
 	})
-	if !confOK || !decOK || !st.hasDecodedFrame || svc.decoded != 1 {
+	if !confOK || !decOK || !st.decoder.hasDecodedFrame || svc.decoded != 1 {
 		t.Fatalf("first decoded IDR should mark hasDecodedFrame=true: confOK=%v decOK=%v has=%v decoded=%d",
-			confOK, decOK, st.hasDecodedFrame, svc.decoded)
+			confOK, decOK, st.decoder.hasDecodedFrame, svc.decoded)
 	}
 	tt.Frame()
 	if tt.HasText(a.msg().RemoteDesktopStageStarting()) {
@@ -1262,8 +1266,8 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 	if svc.closed != 1 {
 		t.Fatalf("pauseRemoteDesktop closed = %d, want 1", svc.closed)
 	}
-	if st.hasDecodedFrame || st.decoderConfigured {
-		t.Fatalf("pauseRemoteDesktop left decode state set: has=%v cfg=%v", st.hasDecodedFrame, st.decoderConfigured)
+	if st.decoder.hasDecodedFrame || st.decoder.decoderConfigured {
+		t.Fatalf("pauseRemoteDesktop left decode state set: has=%v cfg=%v", st.decoder.hasDecodedFrame, st.decoder.decoderConfigured)
 	}
 }
 
@@ -1383,12 +1387,12 @@ func TestRemoteDesktopHighRefreshRateOptionsAndPrefs(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.remoteDesktopSetFPS(144)
-	if a.remoteDesktopState().targetFPS != 144 || a.prefs.RemoteDesktop.MaxFPS != 144 {
-		t.Fatalf("after SetFPS(144): state=%d pref=%d", a.remoteDesktopState().targetFPS, a.prefs.RemoteDesktop.MaxFPS)
+	if a.remoteDesktopState().decoder.targetFPS != 144 || a.prefs.RemoteDesktop.MaxFPS != 144 {
+		t.Fatalf("after SetFPS(144): state=%d pref=%d", a.remoteDesktopState().decoder.targetFPS, a.prefs.RemoteDesktop.MaxFPS)
 	}
 	a.remoteDesktopSetFPS(60)
-	if a.remoteDesktopState().targetFPS != 60 || a.prefs.RemoteDesktop.MaxFPS != 60 {
-		t.Fatalf("after SetFPS(60): state=%d pref=%d", a.remoteDesktopState().targetFPS, a.prefs.RemoteDesktop.MaxFPS)
+	if a.remoteDesktopState().decoder.targetFPS != 60 || a.prefs.RemoteDesktop.MaxFPS != 60 {
+		t.Fatalf("after SetFPS(60): state=%d pref=%d", a.remoteDesktopState().decoder.targetFPS, a.prefs.RemoteDesktop.MaxFPS)
 	}
 }
 
@@ -1400,7 +1404,7 @@ func TestRemoteDesktopMobilePairingStageClosableAndNoTextInputAutoFocus(t *testi
 	st.gen = 1
 	st.label = "Mac Studio"
 	st.phase = remoteDesktopNeedsPairing
-	st.modifiers = map[string]bool{}
+	st.softKB.modifiers = map[string]bool{}
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(func(c *ui.Context) {
@@ -1412,7 +1416,7 @@ func TestRemoteDesktopMobilePairingStageClosableAndNoTextInputAutoFocus(t *testi
 	// Phone defaults to App Mode where the top desktop toolbar is hidden;
 	// the pairing card must stay non-input focused initially and remain closable.
 	if !a.remoteDesktopIsAppMode(st) {
-		t.Fatalf("expected phone viewport to default to App Mode, got viewMode=%q", st.viewMode)
+		t.Fatalf("expected phone viewport to default to App Mode, got viewMode=%q", st.appLib.viewMode)
 	}
 	if tt.Focused("桌面配对码") || tt.Focused("配对码") {
 		t.Fatal("pairing modal auto-focused a TextInput on open, which triggers iOS keyboard bounce loops")

@@ -22,7 +22,7 @@ func (a *app) openFloatingDevice(target deviceTargetRef, threadID, anchorBlockID
 	if a == nil {
 		return
 	}
-	f := &a.deviceUI.floating
+	f := &a.subsystems.deviceUI.floating
 	sameTarget := f.open && f.target.key() == target.key()
 	if !sameTarget && f.webView != nil && !f.webView.IsDestroyed() {
 		f.webView.Destroy()
@@ -30,8 +30,8 @@ func (a *app) openFloatingDevice(target deviceTargetRef, threadID, anchorBlockID
 		f.webViewURL = ""
 	}
 	if !sameTarget && f.viewID != "" {
-		delete(a.deviceUI.viewerState, f.viewID)
-		delete(a.deviceUI.viewerTargetByID, f.viewID)
+		delete(a.subsystems.deviceUI.viewerState, f.viewID)
+		delete(a.subsystems.deviceUI.viewerTargetByID, f.viewID)
 		f.viewID = ""
 	}
 	f.open = true
@@ -40,8 +40,8 @@ func (a *app) openFloatingDevice(target deviceTargetRef, threadID, anchorBlockID
 	f.anchorBlockID = anchorBlockID
 	f.target = target
 	if f.viewID == "" {
-		a.deviceUI.nextViewSeq++
-		f.viewID = fmt.Sprintf("dev-float-%d", a.deviceUI.nextViewSeq)
+		a.subsystems.deviceUI.nextViewSeq++
+		f.viewID = fmt.Sprintf("dev-float-%d", a.subsystems.deviceUI.nextViewSeq)
 	}
 	if f.w <= 0 {
 		f.w = floatingDeviceDefaultW
@@ -56,15 +56,15 @@ func (a *app) closeFloatingDevice() {
 	if a == nil {
 		return
 	}
-	f := &a.deviceUI.floating
+	f := &a.subsystems.deviceUI.floating
 	if f.webView != nil && !f.webView.IsDestroyed() {
 		f.webView.Destroy()
 	}
 	f.webView = nil
 	f.webViewURL = ""
 	if f.viewID != "" {
-		delete(a.deviceUI.viewerState, f.viewID)
-		delete(a.deviceUI.viewerTargetByID, f.viewID)
+		delete(a.subsystems.deviceUI.viewerState, f.viewID)
+		delete(a.subsystems.deviceUI.viewerTargetByID, f.viewID)
 		f.viewID = ""
 	}
 	f.open = false
@@ -74,10 +74,10 @@ func (a *app) closeFloatingDevice() {
 }
 
 func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p uiPalette) {
-	if a == nil || !a.deviceUI.floating.open || !a.isDesktopPlatform() {
+	if a == nil || !a.subsystems.deviceUI.floating.open || !a.isDesktopPlatform() {
 		return
 	}
-	f := &a.deviceUI.floating
+	f := &a.subsystems.deviceUI.floating
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
 	surf := a.agentSurfaces(t, p)
@@ -105,7 +105,7 @@ func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p uiPal
 	f.x = max(floatingDeviceMargin, min(winW-f.w-floatingDeviceMargin, f.x))
 	f.y = max(40, min(winH-f.h-floatingDeviceMargin, f.y))
 
-	live := a.deviceUI.viewerState[f.viewID]
+	live := a.subsystems.deviceUI.viewerState[f.viewID]
 
 	ui.Overlay(c, func() {
 		card := ui.Column(c.Key("dev-floating-card")).Absolute().

@@ -28,7 +28,7 @@ rules:
   - AND,((PROCESS-NAME,Kong),(NETWORK,UDP)),DIRECT`
 
 func (a *app) openP2PDiagnostics() {
-	a.server.p2pDiagOpen = true
+	a.server.p2pDiag.p2pDiagOpen = true
 	a.invalidateAllWindows()
 	a.runP2PDiagnosticsAsync()
 }
@@ -37,16 +37,16 @@ func (a *app) probeRemoteP2PHostAsync(hostID string) {
 	if hostID == "" {
 		return
 	}
-	if a.server.remoteP2PProbing[hostID] {
+	if a.server.p2pDiag.remoteP2PProbing[hostID] {
 		return
 	}
 	if !a.hasControlBackendFor(hostID) {
 		return
 	}
-	if a.server.remoteP2PProbing == nil {
-		a.server.remoteP2PProbing = make(map[string]bool)
+	if a.server.p2pDiag.remoteP2PProbing == nil {
+		a.server.p2pDiag.remoteP2PProbing = make(map[string]bool)
 	}
-	a.server.remoteP2PProbing[hostID] = true
+	a.server.p2pDiag.remoteP2PProbing[hostID] = true
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
@@ -54,16 +54,16 @@ func (a *app) probeRemoteP2PHostAsync(hostID string) {
 		_, err := a.callServerNode(ctx, hostID, "p2p.probe", map[string]any{"force": true}, &res)
 		cancel()
 		apply := func() {
-			delete(a.server.remoteP2PProbing, hostID)
+			delete(a.server.p2pDiag.remoteP2PProbing, hostID)
 			if err == nil {
-				if a.server.remoteP2PProbes == nil {
-					a.server.remoteP2PProbes = make(map[string]p2p.ProbeResult)
+				if a.server.p2pDiag.remoteP2PProbes == nil {
+					a.server.p2pDiag.remoteP2PProbes = make(map[string]p2p.ProbeResult)
 				}
-				a.server.remoteP2PProbes[hostID] = res
+				a.server.p2pDiag.remoteP2PProbes[hostID] = res
 			}
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			mygo.RunOnMain(apply)
 		} else {
 			apply()
@@ -89,12 +89,12 @@ func (a *app) runP2PDiagnosticsAsync() {
 	}
 
 	// Mobile / client-only fallback: inspect shared client Iroh endpoint + probe relays directly.
-	if a.server.p2pProbing {
+	if a.server.p2pDiag.p2pProbing {
 		return
 	}
 	relays, disableDef := a.personalIrohRelaysSnapshot()
-	customRelay := kongd.EffectiveIrohRelayCSV(relays, a.server.draft.IrohRelayURL)
-	a.server.p2pProbing = true
+	customRelay := kongd.EffectiveIrohRelayCSV(relays, a.server.prefsSync.draft.IrohRelayURL)
+	a.server.p2pDiag.p2pProbing = true
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -124,11 +124,11 @@ func (a *app) runP2PDiagnosticsAsync() {
 			ProbedAt:          time.Now().UTC(),
 		}
 		apply := func() {
-			a.server.p2pProbing = false
-			a.server.p2pProbe = res
+			a.server.p2pDiag.p2pProbing = false
+			a.server.p2pDiag.p2pProbe = res
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			mygo.RunOnMain(apply)
 		} else {
 			apply()
@@ -161,7 +161,7 @@ func hostHasP2PRoute(rec kongd.HostRecord, conn serverConnState) bool {
 
 func (a *app) effectiveP2PProbeSnapshot() p2p.ProbeResult {
 	s := &a.server
-	res := s.p2pProbe
+	res := s.p2pDiag.p2pProbe
 	n := s.status.Network
 	if res.IrohEndpointID == "" {
 		res.IrohEndpointID = n.IrohEndpointID
@@ -316,7 +316,7 @@ func (a *app) formatP2PDiagnosticsReport(probe p2p.ProbeResult) string {
 
 func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 	s := &a.server
-	if !s.p2pDiagOpen {
+	if !s.p2pDiag.p2pDiagOpen {
 		return
 	}
 	tx := a.tx(c)
@@ -326,11 +326,11 @@ func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 	services := c.Services()
 
 	dismiss := func() {
-		s.p2pDiagOpen = false
+		s.p2pDiag.p2pDiagOpen = false
 		a.invalidateAllWindows()
 	}
 
-	ui.DialogBase(c.Key("server-p2p-diag-modal"), &s.p2pDiagOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("server-p2p-diag-modal"), &s.p2pDiag.p2pDiagOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.13)
@@ -343,7 +343,7 @@ func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 540)
 		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(12).Clip()
 		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 14, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, "server-p2p-diag-modal", sheet, &s.p2pDiagOpen, dismiss, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		if a.bindAdaptiveSheetGesture(c, "server-p2p-diag-modal", sheet, &s.p2pDiag.p2pDiagOpen, dismiss, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
 			return
 		}
 		panel.Children(func() {
@@ -356,7 +356,7 @@ func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 			})
 
 			// Scrollable diagnostic body
-			scroll := ui.Scroll(c.Key("p2p-diag-scroll")).Vertical().TrackScroll(&s.p2pDiagScroll).FillWidth().MaxHeight(480)
+			scroll := ui.Scroll(c.Key("p2p-diag-scroll")).Vertical().TrackScroll(&s.p2pDiag.p2pDiagScroll).FillWidth().MaxHeight(480)
 			scroll.Children(func() {
 				ui.Column(c).FillWidth().Gap(12).Padding(0, 2, 2, 0).Children(func() {
 					// 1. Verdict card
@@ -376,13 +376,13 @@ func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 						ui.Text(c, verdictDetail).FontSize(11.5).TextColor(p.Muted)
 						if showBypass {
 							bypassLbl := tx.ServerP2PDiagCopyBypass()
-							if time.Now().Before(s.p2pBypassCopiedUntil) {
+							if time.Now().Before(s.p2pDiag.p2pBypassCopiedUntil) {
 								bypassLbl = tx.ServerCopied()
 							}
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 								settingsButton(c, "p2p-diag-copy-bypass", p, bypassLbl).Height(26).OnClick(func() {
 									services.WriteClipboard(p2pProxyBypassSnippet)
-									s.p2pBypassCopiedUntil = time.Now().Add(2 * time.Second)
+									s.p2pDiag.p2pBypassCopiedUntil = time.Now().Add(2 * time.Second)
 									a.invalidateAllWindows()
 								})
 							})
@@ -430,18 +430,18 @@ func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 							settingsButton(c, "p2p-diag-manage-relays", p, tx.ServerIrohRelayManage()).
 								Height(24).
 								OnClick(func() {
-									s.p2pDiagManageRelays = !s.p2pDiagManageRelays
+									s.p2pDiag.p2pDiagManageRelays = !s.p2pDiag.p2pDiagManageRelays
 									a.invalidateAllWindows()
 								})
 						})
-						if s.p2pDiagManageRelays {
+						if s.p2pDiag.p2pDiagManageRelays {
 							ui.Column(c.Key("p2p-diag-manage-panel")).FillWidth().Padding(2, 12).Radius(10).
 								Background(popupColor).Border(1, t.Text.Alpha(.10)).Children(func() {
 								a.renderPersonalIrohRelaysSection(c, p, "diag-iroh", false)
 							})
 						}
 						ui.Column(c).FillWidth().Padding(8, 12).Radius(10).Background(trackColor).Border(1, t.Text.Alpha(.08)).Gap(6).Children(func() {
-							if s.p2pProbing && len(probe.RelayProbes) == 0 {
+							if s.p2pDiag.p2pProbing && len(probe.RelayProbes) == 0 {
 								ui.Text(c, tx.ServerP2PDiagProbing()).FontSize(12).TextColor(p.Muted)
 							} else if len(probe.RelayProbes) == 0 {
 								ui.Text(c, tx.ServerP2PDiagNoProbes()).FontSize(12).TextColor(p.Muted)
@@ -556,7 +556,7 @@ func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 									}
 									peerPub, peerFake := kongd.ClassifyIrohDirectAddrs(rec.IrohDirectAddrs)
 									var details []string
-									remoteProbe, hasRemoteProbe := s.remoteP2PProbes[rec.ID]
+									remoteProbe, hasRemoteProbe := s.p2pDiag.remoteP2PProbes[rec.ID]
 									relayHint := rec.IrohRelayURL
 									if hasRemoteProbe && remoteProbe.IrohRelayURL != "" {
 										relayHint = remoteProbe.IrohRelayURL
@@ -589,8 +589,8 @@ func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 										details = append(details, conn.lastErr)
 									}
 									hostID := rec.ID
-									probingPeer := s.remoteP2PProbing[hostID]
-									ui.Column(c.Key("p2p-diag-peer-"+rec.ID)).FillWidth().Gap(2).Children(func() {
+									probingPeer := s.p2pDiag.remoteP2PProbing[hostID]
+									ui.Column(c.Key("p2p-diag-peer-" + rec.ID)).FillWidth().Gap(2).Children(func() {
 										ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 											ui.Text(c, displayHostLabel(rec.Label)).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 											ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(pathColor.Alpha(.15)).Center().Shrink(0).Children(func() {
@@ -624,20 +624,20 @@ func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 			// Footer actions
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				runLbl := tx.ServerP2PDiagRunAgain()
-				if s.p2pProbing {
+				if s.p2pDiag.p2pProbing {
 					runLbl = tx.ServerP2PRefreshing()
 				}
 				settingsButton(c, "p2p-diag-rerun", p, runLbl).
-					Disabled(s.p2pProbing).
+					Disabled(s.p2pDiag.p2pProbing).
 					OnClick(a.runP2PDiagnosticsAsync)
 				copyLbl := tx.ServerP2PDiagCopyReport()
-				if time.Now().Before(s.p2pDiagCopiedUntil) {
+				if time.Now().Before(s.p2pDiag.p2pDiagCopiedUntil) {
 					copyLbl = tx.ServerCopied()
 				}
 				settingsButton(c, "p2p-diag-copy-report", p, copyLbl).
 					OnClick(func() {
 						services.WriteClipboard(a.formatP2PDiagnosticsReport(probe))
-						s.p2pDiagCopiedUntil = time.Now().Add(2 * time.Second)
+						s.p2pDiag.p2pDiagCopiedUntil = time.Now().Add(2 * time.Second)
 						a.invalidateAllWindows()
 					})
 				ui.Box(c).Grow(1)

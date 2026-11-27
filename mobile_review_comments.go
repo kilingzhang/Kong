@@ -70,11 +70,11 @@ func diffRowLineAndSide(row agentDiffRow) (line int, side string) {
 }
 
 func (a *app) reviewCommentsForScope(scopeKey string) []diffReviewComment {
-	if a == nil || scopeKey == "" || len(a.agent.reviewComments.comments) == 0 {
+	if a == nil || scopeKey == "" || len(a.agent.mediaModals.reviewComments.comments) == 0 {
 		return nil
 	}
 	var out []diffReviewComment
-	for _, cm := range a.agent.reviewComments.comments {
+	for _, cm := range a.agent.mediaModals.reviewComments.comments {
 		if cm.ScopeKey == scopeKey {
 			out = append(out, cm)
 		}
@@ -83,15 +83,15 @@ func (a *app) reviewCommentsForScope(scopeKey string) []diffReviewComment {
 }
 
 func (a *app) isDiffRowInReviewRange(scopeKey, filePath string, row agentDiffRow) bool {
-	if a == nil || len(a.agent.reviewComments.comments) == 0 {
+	if a == nil || len(a.agent.mediaModals.reviewComments.comments) == 0 {
 		return false
 	}
 	line, side := diffRowLineAndSide(row)
 	if line <= 0 {
 		return false
 	}
-	for i := range a.agent.reviewComments.comments {
-		cm := &a.agent.reviewComments.comments[i]
+	for i := range a.agent.mediaModals.reviewComments.comments {
+		cm := &a.agent.mediaModals.reviewComments.comments[i]
 		if cm.ScopeKey != scopeKey || cm.FilePath != filePath {
 			continue
 		}
@@ -110,7 +110,7 @@ func (a *app) isDiffRowInReviewRange(scopeKey, filePath string, row agentDiffRow
 }
 
 func (a *app) reviewCommentsForRow(scopeKey, filePath string, row agentDiffRow, rendered map[string]bool) []diffReviewComment {
-	if a == nil || len(a.agent.reviewComments.comments) == 0 {
+	if a == nil || len(a.agent.mediaModals.reviewComments.comments) == 0 {
 		return nil
 	}
 	line, side := diffRowLineAndSide(row)
@@ -118,7 +118,7 @@ func (a *app) reviewCommentsForRow(scopeKey, filePath string, row agentDiffRow, 
 		return nil
 	}
 	var out []diffReviewComment
-	for _, cm := range a.agent.reviewComments.comments {
+	for _, cm := range a.agent.mediaModals.reviewComments.comments {
 		if rendered[cm.ID] || cm.ScopeKey != scopeKey || cm.FilePath != filePath {
 			continue
 		}
@@ -133,7 +133,7 @@ func (a *app) reviewCommentsForRow(scopeKey, filePath string, row agentDiffRow, 
 }
 
 func (a *app) openDiffReviewCommentEditor(blockID, scopeKey, filePath string, line, maxLine int, side, snippet string, existing *diffReviewComment) {
-	st := &a.agent.reviewComments
+	st := &a.agent.mediaModals.reviewComments
 	st.editorOpen = true
 	st.editorBlockID = blockID
 	st.editorScope = scopeKey
@@ -157,7 +157,7 @@ func (a *app) openDiffReviewCommentEditor(blockID, scopeKey, filePath string, li
 }
 
 func (a *app) saveDiffReviewCommentEditor() bool {
-	st := &a.agent.reviewComments
+	st := &a.agent.mediaModals.reviewComments
 	body := strings.TrimSpace(st.editorDraft)
 	if body == "" {
 		return false
@@ -192,7 +192,7 @@ func (a *app) saveDiffReviewCommentEditor() bool {
 }
 
 func (a *app) deleteDiffReviewComment(id string) {
-	st := &a.agent.reviewComments
+	st := &a.agent.mediaModals.reviewComments
 	for i := range st.comments {
 		if st.comments[i].ID == id {
 			st.comments = append(st.comments[:i], st.comments[i+1:]...)
@@ -206,7 +206,7 @@ func (a *app) deleteDiffReviewComment(id string) {
 }
 
 func (a *app) clearDiffReviewComments(scopeKey string) {
-	st := &a.agent.reviewComments
+	st := &a.agent.mediaModals.reviewComments
 	kept := st.comments[:0]
 	for _, cm := range st.comments {
 		if cm.ScopeKey != scopeKey {
@@ -295,9 +295,9 @@ func (a *app) sendDiffReviewCommentsToAgent(c *ui.Context, blk *UIBlock, scopeKe
 	} else {
 		pv.draft = strings.TrimRight(pv.draft, "\n") + "\n\n" + formatted
 	}
-	pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: pv.draft}
-	pv.composerFocused = true
-	pv.composerFocusBind = true
+	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: pv.draft}
+	pv.compFocus.composerFocused = true
+	pv.compFocus.composerFocusBind = true
 	a.clearDiffReviewComments(scopeKey)
 	if win := wl.windowContainingBlock(targetChat.ID); win != nil {
 		win.FocusedBlockID = targetChat.ID
@@ -415,16 +415,16 @@ func (a *app) renderDiffReviewBottomBar(
 }
 
 func (a *app) renderDiffReviewEditorModal(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock) {
-	st := &a.agent.reviewComments
+	st := &a.agent.mediaModals.reviewComments
 	if !st.editorOpen || st.editorBlockID != blk.ID {
 		return
 	}
 	disableMotion := a.agentMotionDisabled(c)
 	sheet := isPhoneWorkspace(c)
-	backdrop := ui.Box(c.Key("diff-review-backdrop-"+blk.ID)).Absolute().Fill().ZIndex(36)
+	backdrop := ui.Box(c.Key("diff-review-backdrop-" + blk.ID)).Absolute().Fill().ZIndex(36)
 	backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
 	backdrop.Children(func() {
-		dismiss := ui.ButtonBase(c.Key("diff-review-dismiss-"+blk.ID)).Absolute().Fill().Label(tx.AgentReqCancel())
+		dismiss := ui.ButtonBase(c.Key("diff-review-dismiss-" + blk.ID)).Absolute().Fill().Label(tx.AgentReqCancel())
 		dismiss.OnClick(func() { st.editorOpen = false })
 		var panel ui.Element
 		if sheet {

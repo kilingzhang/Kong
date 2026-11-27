@@ -59,7 +59,7 @@ func TestSidebarFooterIconsKeepStandardSize(t *testing.T) {
 	a.prefs.Interface.Material = 0
 	a.material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
+	a.agent.providerStat.daemonLoaded = true
 
 	tt := newTester(t, a)
 	tt.SetSize(1024, 680)

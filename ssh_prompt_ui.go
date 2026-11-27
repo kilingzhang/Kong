@@ -52,7 +52,7 @@ type sshPromptCenter struct {
 func newSSHPromptCenter(a *app) sshPromptCenter {
 	return sshPromptCenter{
 		notifyFn: func() {
-			if a != nil && a.runtimeReady {
+			if a != nil && a.winLifecycle.runtimeReady {
 				mygo.RunOnMain(a.invalidateAllWindows)
 			}
 		},
@@ -191,22 +191,22 @@ func resolveKnownHostsRemovalTarget(entry *sshPromptEntry) (target, knownHostsFi
 }
 
 func (a *app) removeOffendingHostKeyAsync(entry *sshPromptEntry) {
-	a.sshPrompts.mu.Lock()
+	a.subsystems.sshPrompts.mu.Lock()
 	if entry.removingHostKey {
-		a.sshPrompts.mu.Unlock()
+		a.subsystems.sshPrompts.mu.Unlock()
 		return
 	}
 	target, khFile := resolveKnownHostsRemovalTarget(entry)
 	if target == "" {
 		entry.errText = a.msg().SshPromptErrMissingHostTarget()
-		a.sshPrompts.mu.Unlock()
+		a.subsystems.sshPrompts.mu.Unlock()
 		a.invalidateAllWindows()
 		return
 	}
 	entry.removingHostKey = true
 	entry.errText = ""
 	serverID := entry.serverID
-	a.sshPrompts.mu.Unlock()
+	a.subsystems.sshPrompts.mu.Unlock()
 	a.invalidateAllWindows()
 
 	go func() {
@@ -220,7 +220,7 @@ func (a *app) removeOffendingHostKeyAsync(entry *sshPromptEntry) {
 		hideCmdWindow(cmd)
 		out, err := cmd.CombinedOutput()
 		done := func() {
-			a.sshPrompts.mu.Lock()
+			a.subsystems.sshPrompts.mu.Lock()
 			entry.removingHostKey = false
 			if err != nil {
 				detail := strings.TrimSpace(string(out))
@@ -228,21 +228,21 @@ func (a *app) removeOffendingHostKeyAsync(entry *sshPromptEntry) {
 					detail = err.Error()
 				}
 				entry.errText = detail
-				a.sshPrompts.mu.Unlock()
+				a.subsystems.sshPrompts.mu.Unlock()
 				a.invalidateAllWindows()
 				return
 			}
-			a.sshPrompts.mu.Unlock()
+			a.subsystems.sshPrompts.mu.Unlock()
 			// Dismiss the current failed prompt and trigger an immediate reconnect
 			// so the new host key is presented cleanly as KindHostKeyNew.
 			entry.resolve(sshaskpass.Response{Canceled: true})
-			a.sshPrompts.removeEntry(entry.id)
+			a.subsystems.sshPrompts.removeEntry(entry.id)
 			if serverID != "" {
 				a.retryRemoteHostAsync(serverID)
 			}
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			mygo.RunOnMain(done)
 		} else {
 			done()
@@ -251,7 +251,7 @@ func (a *app) removeOffendingHostKeyAsync(entry *sshPromptEntry) {
 }
 
 func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
-	entry := a.sshPrompts.activeEntry()
+	entry := a.subsystems.sshPrompts.activeEntry()
 	if entry == nil {
 		return
 	}
@@ -262,14 +262,14 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 	cancelPrompt := func() {
 		entry.dialogOpen = false
 		entry.resolve(sshaskpass.Response{Canceled: true})
-		a.sshPrompts.removeEntry(entry.id)
+		a.subsystems.sshPrompts.removeEntry(entry.id)
 		a.invalidateAllWindows()
 	}
 
 	submitValue := func(val string) {
 		entry.dialogOpen = false
 		entry.resolve(sshaskpass.Response{Value: val})
-		a.sshPrompts.removeEntry(entry.id)
+		a.subsystems.sshPrompts.removeEntry(entry.id)
 		a.invalidateAllWindows()
 	}
 
@@ -437,16 +437,16 @@ func (a *app) renderSecretPromptBody(
 }
 
 func (a *app) renderGlobalRemoteModals(c *ui.Context, p uiPalette, inSettingsWindow bool) {
-	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.settingsWin != nil && !a.settingsWin.IsDestroyed()
+	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
 	// Remote desktop dialogs render in whichever window launched them, even when
 	// Settings is also open on the Devices page.
 	rd := a.remoteDesktopState()
-	hasDedicatedWin := a.desktopWin != nil && !a.desktopWin.IsDestroyed()
-	isEmbedded := rd.embeddedRPBlockID != ""
+	hasDedicatedWin := a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed()
+	isEmbedded := rd.connMeta.embeddedRPBlockID != ""
 	if !inSettingsWindow && rd.open && isEmbedded {
 		a.syncRemoteDesktopNativeInteraction()
 	}
-	renderDesktopHere := !bothOpen || (rd.openInSettings == inSettingsWindow)
+	renderDesktopHere := !bothOpen || (rd.connMeta.openInSettings == inSettingsWindow)
 	if renderDesktopHere {
 		a.remoteDesktopHostPickerDialog(c, p)
 		if !hasDedicatedWin && !isEmbedded {

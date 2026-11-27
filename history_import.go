@@ -496,9 +496,9 @@ func (a *app) historyImportEnsureSelectionFor(target string) {
 		}
 		st.projectID = ""
 	}
-	if a.agent.selectedProjectID != "" && onTarget(a.agent.selectedProjectID) {
-		if proj, ok := a.agentFindProject(a.agent.selectedProjectID); ok && historyImportImportable(proj) {
-			st.projectID = a.agent.selectedProjectID
+	if a.agent.sidebarSearch.selectedProjectID != "" && onTarget(a.agent.sidebarSearch.selectedProjectID) {
+		if proj, ok := a.agentFindProject(a.agent.sidebarSearch.selectedProjectID); ok && historyImportImportable(proj) {
+			st.projectID = a.agent.sidebarSearch.selectedProjectID
 			return
 		}
 	}
@@ -606,13 +606,6 @@ func (a *app) historyImportLoadFor(serverID string) {
 	default:
 		a.agentListExternalThreads(projectID, onLoaded)
 	}
-}
-
-// historyImportRun starts one import for the selected agent, project, and checked sessions.
-// The shared pending-op record keeps the sidebar header's spinner in sync, and the
-// result stays on the page instead of raising a window-level toast.
-func (a *app) historyImportRun() {
-	a.historyImportRunFor(a.effectiveSettingsTarget())
 }
 
 func (a *app) historyImportRunFor(serverID string) {

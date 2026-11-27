@@ -1,0 +1,567 @@
+package main
+
+import (
+	"github.com/egoist/mygo/ui"
+	"kong/internal/kongd"
+	"kong/locales"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (a *app) renderThreadDetailsBranchPickerPopover(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, sid, root string, sum kongd.FSGitSummaryOutput, anchor ui.Element,
+) {
+	disableMotion := a.agentMotionDisabled(c)
+	if !pv.wsGitA.wsBranchesLoading && pv.wsGitA.wsBranchesRoot != root {
+		a.loadWorkspacePopoverBranches(blk.ID, pv, sid, root)
+	}
+
+	doCheckout := func(branchName string, create bool, startPoint string) {
+		if pv.wsGitA.wsCheckoutBusy || strings.TrimSpace(branchName) == "" {
+			return
+		}
+		pv.wsGitA.wsCheckoutBusy = true
+		pv.wsGitA.wsBranchesErr = ""
+		a.checkoutGitBranchForServer(sid, kongd.FSGitCheckoutInput{
+			Path:       root,
+			Branch:     strings.TrimSpace(branchName),
+			Create:     create,
+			StartPoint: strings.TrimSpace(startPoint),
+		}, func(out kongd.FSGitCheckoutOutput, err error) {
+			cur := a.agent.panes[blk.ID]
+			if cur == nil {
+				return
+			}
+			cur.wsGitA.wsCheckoutBusy = false
+			if err != nil {
+				cur.wsGitA.wsBranchesErr = err.Error()
+			} else {
+				cur.wsGitA.wsBranchesErr = ""
+				cur.wsGitA.wsBranchQuery = ""
+				cur.wsGitA.wsBranchesRoot = ""
+				cur.closeAllTDMenus()
+				a.queueToast("success", tx.WorkspaceBranchSwitchedTitle(), out.Branch)
+			}
+			a.invalidateAllWindows()
+		})
+	}
+
+	renderTDAnchoredPopover(c, "td-branch-pop-"+blk.ID, anchor, &pv.tdMenusA.tdBranchMenuOpen, 288, surf, func() {
+		ui.Column(c).FillWidth().Gap(4).Children(func() {
+			qTrim := strings.TrimSpace(pv.wsGitA.wsBranchQuery)
+			ql := strings.ToLower(qTrim)
+
+			exactLocal := false
+			var localList, remoteList []kongd.FSGitBranchItem
+			hasAnyRemote := false
+			for _, br := range pv.wsGitA.wsBranches {
+				if br.Remote {
+					hasAnyRemote = true
+				}
+				if !br.Remote && strings.EqualFold(br.Name, qTrim) {
+					exactLocal = true
+				}
+				if ql != "" && !strings.Contains(strings.ToLower(br.Name), ql) {
+					continue
+				}
+				if br.Remote {
+					remoteList = append(remoteList, br)
+				} else {
+					localList = append(localList, br)
+				}
+			}
+
+			inBox := ui.Row(c.Key("ws-branch-search-box-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).AlignItems(ui.Center).Gap(6)
+			agentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
+			inBox.Children(func() {
+				searchIcon.standardView(c, tones.Tertiary).Shrink(0)
+				in := ui.TextInputBase(c.Key("ws-branch-search-in-"+blk.ID), &pv.wsGitA.wsBranchQuery).FillWidth().MinWidth(0).
+					FontSize(12.5).TextColor(p.Text).Placeholder(tx.TdBranchSearchRefs()).
+					PlaceholderColor(tones.Tertiary).Label(tx.WorkspaceBranchesTitle())
+				if autoFocus := ui.Local(in, "branch-search-autofocus", func() bool { return false }); !*autoFocus {
+					*autoFocus = true
+					in.Focus()
+				}
+				if in.Focused() {
+					inBox.Border(1, surf.ComposerFocusEdge)
+				}
+				in.OnSubmit(func() {
+					if qTrim == "" {
+						return
+					}
+					for _, br := range pv.wsGitA.wsBranches {
+						if !br.Remote && strings.EqualFold(br.Name, qTrim) {
+							doCheckout(br.Name, false, "")
+							return
+						}
+					}
+					// Prefer selecting the top filtered branch over creating a new branch from a partial query.
+					if len(localList) > 0 {
+						doCheckout(localList[0].Name, false, "")
+						return
+					}
+					if len(remoteList) > 0 {
+						br := remoteList[0]
+						localName := strings.TrimPrefix(br.Name, "origin/")
+						doCheckout(localName, true, br.Name)
+						return
+					}
+					if !strings.Contains(qTrim, " ") {
+						startPt := ""
+						if pv.tdMenusB.tdStartFromRemote && sum.DefaultBranch != "" {
+							startPt = "origin/" + sum.DefaultBranch
+						}
+						doCheckout(qTrim, true, startPt)
+					}
+				})
+			})
+
+			if pv.wsGitA.wsBranchesErr != "" {
+				ui.Row(c).FillWidth().Padding(5, 8).Radius(7).Gap(6).AlignItems(ui.Center).
+					Background(p.DangerContainer.Alpha(0.75)).Children(func() {
+					statusErrorIcon.standardView(c, p.Danger).Shrink(0)
+					ui.Text(c, displayHomeText(pv.wsGitA.wsBranchesErr)).FontSize(11).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+				})
+			}
+
+			if qTrim != "" {
+				if prNum, ok := kongd.ParsePRReference(qTrim); ok {
+					prLbl := tx.WtBranchCheckoutPRFmt(strconv.Itoa(prNum))
+					prBtn := ui.ButtonBase(c.Key("ws-branch-pr-"+blk.ID)).
+						FillWidth().Height(30).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+						Label(prLbl).Disabled(pv.wsGitA.wsCheckoutBusy)
+					if prBtn.Hovered() {
+						prBtn.Background(surf.RowHover)
+					}
+					prBtn.Children(func() {
+						agentBranchIcon.standardView(c, p.Accent).Shrink(0)
+						ui.Text(c, prLbl).FontSize(12.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…").Grow(1)
+					})
+					prBtn.OnClick(func() {
+						pv.closeAllTDMenus()
+						a.agentCheckoutPRInWorktree(blk.ID, sid, root, blk.ProjectID, blk.SessionID, qTrim)
+					})
+				}
+			}
+
+			if qTrim != "" && !exactLocal && !strings.Contains(qTrim, " ") {
+				createLbl := tx.WorkspaceCreateBranch(qTrim)
+				createBtn := ui.ButtonBase(c.Key("ws-branch-create-"+blk.ID)).
+					FillWidth().Height(29).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+					Label(createLbl).Disabled(pv.wsGitA.wsCheckoutBusy)
+				if createBtn.Hovered() {
+					createBtn.Background(surf.RowHover)
+				}
+				createBtn.Children(func() {
+					newTabIcon.standardView(c, p.Accent).Shrink(0)
+					ui.Text(c, createLbl).FontSize(12.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…").Grow(1)
+				})
+				createBtn.OnClick(func() {
+					startPt := ""
+					if pv.tdMenusB.tdStartFromRemote && sum.DefaultBranch != "" {
+						startPt = "origin/" + sum.DefaultBranch
+					}
+					doCheckout(qTrim, true, startPt)
+				})
+			}
+
+			if pv.wsGitA.wsBranchesLoading || pv.wsGitA.wsCheckoutBusy {
+				ui.Row(c).FillWidth().Padding(8).Center().Gap(6).Children(func() {
+					renderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
+					lbl := tx.GitChangesLoading()
+					if pv.wsGitA.wsCheckoutBusy {
+						lbl = tx.WorkspaceSwitchingBranch()
+					}
+					ui.Text(c, lbl).FontSize(12).TextColor(tones.Secondary)
+				})
+				return
+			}
+
+			branchScrollEl := ui.Scroll(c.Key("ws-branch-list-"+blk.ID)).FillWidth().MaxHeight(220).
+				TrackScroll(&pv.tdLayout.tdBranchScroll).ScrollbarAxes(false, true)
+			branchViewH := branchScrollEl.LayoutBounds().H
+			if branchViewH <= 0 {
+				branchViewH = 220
+			}
+			branchScrollEl.Children(func() {
+				ui.Column(c).FillWidth().Gap(1).Children(func() {
+					const branchRowH = float32(28)
+					const branchGap = float32(1)
+					const branchHdrH = float32(20)
+					viewH := branchViewH
+					scrollY := pv.tdLayout.tdBranchScroll.Y
+					yOff := float32(0)
+					if len(localList) > 0 {
+						ui.Text(c, tx.TdBranchLocalSection()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).Padding(3, 8, 1, 8)
+						yOff += branchHdrH + branchGap
+						first, last, topPad, botPad, _ := virtualRowRange(scrollY, viewH, yOff, branchRowH, branchGap, len(localList), 120)
+						if topPad > 0 {
+							ui.Box(c.Key("ws-br-loc-top-" + blk.ID)).FillWidth().Height(topPad).Shrink(0)
+						}
+						for i := first; i < last; i++ {
+							item := localList[i]
+							isCur := item.Current || item.Name == sum.Branch
+							hasOtherWT := strings.TrimSpace(item.WorktreePath) != "" &&
+								filepath.Clean(strings.TrimSpace(item.WorktreePath)) != filepath.Clean(strings.TrimSpace(root))
+							row := ui.ButtonBase(c.Key("ws-br-loc-"+blk.ID+"-"+strconv.Itoa(i))).
+								FillWidth().Height(branchRowH).Padding(0, 8).Radius(6).Gap(6).AlignItems(ui.Center).
+								Label(item.Name)
+							if isCur {
+								row.Background(surf.RowSelected)
+							} else if row.Hovered() {
+								row.Background(surf.RowHover)
+							}
+							row.Children(func() {
+								agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+								ui.Text(c, item.Name).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+								if isCur {
+									ui.Box(c).Padding(1, 5).Radius(4).Background(p.Accent.Alpha(0.14)).Children(func() {
+										ui.Text(c, tx.WtBadgeCurrent()).FontSize(10).TextColor(p.Accent).SingleLine()
+									})
+								}
+								if hasOtherWT {
+									ui.Box(c).Padding(1, 5).Radius(4).Background(surf.SegmentTrackBg).Children(func() {
+										ui.Text(c, tx.WtBadgeWorktree()).FontSize(10).TextColor(tones.Secondary).SingleLine()
+									})
+								}
+								if item.IsDefault {
+									ui.Box(c).Padding(1, 5).Radius(4).Background(surf.SegmentTrackBg).Children(func() {
+										ui.Text(c, tx.WtBadgeDefault()).FontSize(10).TextColor(tones.Tertiary).SingleLine()
+									})
+								}
+								if isCur {
+									checkIcon.standardView(c, p.Accent).Shrink(0)
+								}
+							})
+							row.OnClick(func() {
+								if isCur {
+									pv.closeAllTDMenus()
+									return
+								}
+								if hasOtherWT {
+									if blk != nil && blk.SessionID != "" {
+										if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.HasActiveWork() {
+											a.queueToast("warning", tx.WtBranchReuseBusyToast(), "")
+											return
+										}
+									}
+									a.agentRebindSessionToWorktree(blk.ID, sid, blk.SessionID, item.WorktreePath, item.Name)
+									return
+								}
+								pv.wsGitA.wsBranchHold = item.Name
+								pv.wsGitA.wsBranchHoldUntil = time.Now().Add(4 * time.Second)
+								doCheckout(item.Name, false, "")
+							})
+						}
+						if botPad > 0 {
+							ui.Box(c.Key("ws-br-loc-bot-" + blk.ID)).FillWidth().Height(botPad).Shrink(0)
+						}
+						yOff += float32(len(localList)) * (branchRowH + branchGap)
+					}
+					if len(remoteList) > 0 {
+						ui.Text(c, tx.TdBranchRemoteSection()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).Padding(5, 8, 1, 8)
+						yOff += branchHdrH + 2 + branchGap
+						first, last, topPad, botPad, _ := virtualRowRange(scrollY, viewH, yOff, branchRowH, branchGap, len(remoteList), 120)
+						if topPad > 0 {
+							ui.Box(c.Key("ws-br-rem-top-" + blk.ID)).FillWidth().Height(topPad).Shrink(0)
+						}
+						for i := first; i < last; i++ {
+							item := remoteList[i]
+							row := ui.ButtonBase(c.Key("ws-br-rem-"+blk.ID+"-"+strconv.Itoa(i))).
+								FillWidth().Height(branchRowH).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
+								Label(item.Name)
+							if row.Hovered() {
+								row.Background(surf.RowHover)
+							}
+							row.Children(func() {
+								agentBranchIcon.standardView(c, tones.Tertiary).Shrink(0)
+								ui.Text(c, item.Name).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+								ui.Box(c).Padding(1, 5).Radius(4).Background(surf.SegmentTrackBg).Children(func() {
+									ui.Text(c, tx.WtBadgeRemote()).FontSize(10).TextColor(tones.Tertiary).SingleLine()
+								})
+							})
+							row.OnClick(func() {
+								localTarget := item.Name
+								if _, after, ok := strings.Cut(item.Name, "/"); ok && after != "" {
+									localTarget = after
+								}
+								doCheckout(localTarget, true, item.Name)
+							})
+						}
+						if botPad > 0 {
+							ui.Box(c.Key("ws-br-rem-bot-" + blk.ID)).FillWidth().Height(botPad).Shrink(0)
+						}
+					}
+					if len(localList) == 0 && len(remoteList) == 0 && qTrim == "" {
+						ui.Text(c, tx.WorkspaceBranchesEmpty()).FontSize(12).TextColor(tones.Tertiary).Padding(8)
+					}
+				})
+			})
+
+			if hasAnyRemote {
+				ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(surf.PopoverBorder)
+				remToggle := ui.ButtonBase(c.Key("td-br-from-remote-"+blk.ID)).
+					FillWidth().Height(28).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
+					Label(tx.TdBranchStartFromRemote()).AccessSelected(pv.tdMenusB.tdStartFromRemote)
+				if remToggle.Hovered() {
+					remToggle.Background(surf.RowHover)
+				}
+				remToggle.Children(func() {
+					chk := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
+					if pv.tdMenusB.tdStartFromRemote {
+						chk.Background(p.Accent).Children(func() { checkIcon.standardView(c, p.AccentOnSolid) })
+					} else {
+						chk.Border(1, surf.PopoverBorder)
+					}
+					ui.Text(c, tx.TdBranchStartFromRemote()).FontSize(12).TextColor(tones.Secondary).SingleLine().Grow(1)
+				})
+				remToggle.OnClick(func() {
+					pv.tdMenusB.tdStartFromRemote = !pv.tdMenusB.tdStartFromRemote
+				})
+			}
+		})
+	})
+}
+
+func (a *app) renderThreadDetailsGitActionsRow(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, sid, root string, sum kongd.FSGitSummaryOutput,
+) {
+	disableMotion := a.agentMotionDisabled(c)
+	prefMode := normalizeDefaultGitAction(a.prefs.Interface.DefaultGitAction)
+	if prefMode == "commit_push" && !sum.HasRemote {
+		prefMode = "commit"
+	}
+
+	// Smart primary action matching T3 Code GitActionsControl.logic.ts
+	primaryMode := prefMode
+	primaryEnabled := true
+	disabledReason := ""
+	switch {
+	case sum.ChangedFiles > 0:
+		primaryMode = prefMode
+		if primaryMode == "create_pr" && !sum.HasGH {
+			primaryMode = "commit"
+		}
+	case sum.Ahead > 0 && sum.HasRemote:
+		primaryMode = "push"
+	case sum.Behind > 0 && sum.Upstream != "":
+		primaryMode = "pull"
+	default:
+		primaryEnabled = false
+		disabledReason = tx.TdGitReasonClean()
+	}
+
+	runDirectGitOp := func(op string) {
+		if pv.wsGitB.wsGitBusy {
+			return
+		}
+		pv.wsGitB.wsGitBusy = true
+		pv.wsGitB.wsGitErr = ""
+		pv.closeAllTDMenus()
+		a.execGitActionForServer(sid, kongd.FSGitActionInput{
+			Path:   root,
+			Action: op,
+		}, func(out kongd.FSGitActionOutput, err error) {
+			cur := a.agent.panes[blk.ID]
+			if cur != nil {
+				cur.wsGitB.wsGitBusy = false
+			}
+			if err != nil {
+				a.queueErrorToast(err)
+			} else {
+				a.toastGitActionSuccess(out, a.msg())
+			}
+			a.invalidateAllWindows()
+		})
+	}
+
+	actLbl := a.gitActionLabel(tx, primaryMode)
+	actIcon := gitActionIcon(primaryMode)
+	menuOpen := pv.tdMenusA.tdGitActionsMenuOpen
+
+	rowH := a.touchControlSize(c, 32)
+	moreW := a.touchControlSize(c, 28)
+	splitWrap := ui.Row(c.Key("ws-row-git-wrap-" + blk.ID)).FillWidth().Height(rowH).Radius(8).AlignItems(ui.Center)
+	splitWrap.Children(func() {
+		mainBtn := ui.ButtonBase(c.Key("ws-row-git-main-"+blk.ID)).Grow(1).MinWidth(0).Height(rowH).
+			Padding(0, 6, 0, 10).Radius(8).Gap(10).AlignItems(ui.Center).
+			Label(actLbl).Disabled(!primaryEnabled || pv.wsGitB.wsGitBusy)
+		if !primaryEnabled && disabledReason != "" {
+			mainBtn.Tooltip(disabledReason)
+		}
+		if primaryEnabled && !pv.wsGitB.wsGitBusy {
+			if mainBtn.Pressed() {
+				mainBtn.Background(p.Pressed)
+			} else if mainBtn.Hovered() {
+				mainBtn.Background(surf.RowHover)
+			}
+		} else {
+			mainBtn.Opacity(0.5)
+		}
+		mainBtn.Children(func() {
+			if pv.wsGitB.wsGitBusy {
+				renderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
+			} else {
+				actIcon.standardView(c, tones.Secondary).Shrink(0)
+			}
+			ui.Text(c, actLbl).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		})
+		mainBtn.OnClick(func() {
+			if !primaryEnabled || pv.wsGitB.wsGitBusy {
+				return
+			}
+			switch primaryMode {
+			case "push", "pull":
+				runDirectGitOp(primaryMode)
+			default:
+				a.openThreadDetailsCommitModal(blk.ID, pv, primaryMode, sid, root, sum)
+			}
+		})
+
+		moreBtn := ui.ButtonBase(c.Key("ws-row-git-more-"+blk.ID)).Size(moreW, rowH).Radius(8).Center().Shrink(0).
+			Label(tx.WorkspaceGitMenuMore()).Tooltip(tx.WorkspaceGitMenuMore())
+		if menuOpen {
+			moreBtn.Background(surf.RowSelected)
+		} else if moreBtn.Pressed() {
+			moreBtn.Background(p.Pressed)
+		} else if moreBtn.Hovered() {
+			moreBtn.Background(surf.RowHover)
+		}
+		moreBtn.Children(func() {
+			wsChevronDownIcon.standardView(c, tones.Tertiary)
+		})
+		moreBtn.OnClick(func() {
+			next := !pv.tdMenusA.tdGitActionsMenuOpen
+			pv.closeAllTDMenus()
+			pv.tdMenusA.tdGitActionsMenuOpen = next
+		})
+	})
+
+	if menuOpen {
+		renderTDAnchoredPopover(c, "td-git-actions-pop-"+blk.ID, splitWrap, &pv.tdMenusA.tdGitActionsMenuOpen, 232, surf, func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				addMenuAction := func(key string, icon iconRef, label string, enabled bool, reason string, isDefault bool, run func()) {
+					row := ui.ButtonBase(c.Key(key)).
+						FillWidth().Height(29).Padding(0, 9).Radius(7).Gap(9).AlignItems(ui.Center).
+						Label(label).Disabled(!enabled || pv.wsGitB.wsGitBusy)
+					if !enabled && reason != "" {
+						row.Tooltip(reason)
+					}
+					if enabled && !pv.wsGitB.wsGitBusy {
+						if row.Hovered() {
+							row.Background(surf.RowHover)
+						}
+					} else {
+						row.Opacity(0.48)
+					}
+					row.Children(func() {
+						icon.standardView(c, tones.Secondary).Shrink(0)
+						ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
+						if isDefault {
+							checkIcon.standardView(c, p.Accent).Shrink(0)
+						}
+					})
+					row.OnClick(func() {
+						if enabled && !pv.wsGitB.wsGitBusy {
+							run()
+						}
+					})
+				}
+
+				curDef := normalizeDefaultGitAction(a.prefs.Interface.DefaultGitAction)
+				hasDirty := sum.ChangedFiles > 0
+
+				addMenuAction("ws-gm-commit-"+blk.ID, wsCommitIcon, tx.WorkspaceGitActionCommit(),
+					hasDirty, tx.TdGitReasonClean(), curDef == "commit", func() {
+						a.prefs.Interface.DefaultGitAction = "commit"
+						a.preferencesChanged()
+						a.openThreadDetailsCommitModal(blk.ID, pv, "commit", sid, root, sum)
+					})
+
+				canCommitPush := sum.HasRemote && (hasDirty || sum.Ahead > 0 || sum.Upstream == "")
+				cpReason := tx.TdGitReasonClean()
+				if !sum.HasRemote {
+					cpReason = tx.TdGitReasonNoRemote()
+				}
+				addMenuAction("ws-gm-cp-"+blk.ID, wsCloudUploadIcon, tx.WorkspaceGitActionCommitPush(),
+					canCommitPush, cpReason, curDef == "commit_push", func() {
+						a.prefs.Interface.DefaultGitAction = "commit_push"
+						a.preferencesChanged()
+						a.openThreadDetailsCommitModal(blk.ID, pv, "commit_push", sid, root, sum)
+					})
+
+				canPush := sum.HasRemote && (sum.Ahead > 0 || sum.Upstream == "")
+				pushReason := tx.TdGitReasonUpToDate()
+				if !sum.HasRemote {
+					pushReason = tx.TdGitReasonNoRemote()
+				}
+				addMenuAction("ws-gm-push-"+blk.ID, wsCloudUploadIcon, tx.TdGitActionPush(),
+					canPush, pushReason, false, func() {
+						runDirectGitOp("push")
+					})
+
+				addMenuAction("ws-gm-pr-"+blk.ID, wsPullRequestIcon, tx.WorkspaceGitActionCreatePR(),
+					sum.HasRemote && sum.HasGH, tx.WorkspaceGitGHMissing(), curDef == "create_pr", func() {
+						a.prefs.Interface.DefaultGitAction = "create_pr"
+						a.preferencesChanged()
+						a.openThreadDetailsCommitModal(blk.ID, pv, "create_pr", sid, root, sum)
+					})
+
+				ui.Box(c).FillWidth().Height(0.5).Margin(3, 0).Background(surf.PopoverBorder)
+
+				addMenuAction("ws-gm-pull-"+blk.ID, refreshIcon, tx.WorkspaceGitActionPull(),
+					sum.Upstream != "", tx.TdGitReasonNoUpstream(), false, func() {
+						runDirectGitOp("pull")
+					})
+
+				addMenuAction("ws-gm-fetch-"+blk.ID, refreshIcon, tx.WorkspaceGitActionFetch(),
+					sum.HasRemote, tx.TdGitReasonNoRemote(), false, func() {
+						runDirectGitOp("fetch")
+					})
+			})
+		})
+	}
+}
+
+func (a *app) renderThreadDetailsDiffRow(
+	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	blk *UIBlock, sum kongd.FSGitSummaryOutput,
+) {
+	effBase := sum.EffectiveBase
+	if effBase == "" {
+		effBase = sum.DefaultBranch
+	}
+	if effBase == "" {
+		effBase = "HEAD"
+	}
+	baseShort := effBase
+	if effBase == "HEAD" {
+		baseShort = tx.GitChangesBaseHead()
+	}
+
+	changesBtn := ui.ButtonBase(c.Key("ws-row-changes-" + blk.ID)).FillWidth().Label(tx.GitChangesPaneTitle())
+	a.styleThreadDetailsRow(c, changesBtn, p, surf, false, false)
+	changesBtn.Children(func() {
+		rpDiffIcon.standardView(c, tones.Secondary).Shrink(0)
+		ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tx.GitChangesPaneTitle()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
+			ui.Text(c, tx.GitChangesBasePrefix(baseShort)).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+		})
+		if sum.ChangedFiles == 0 && sum.TotalAdditions == 0 && sum.TotalDeletions == 0 {
+			ui.Text(c, tx.GitChangesCleanShort()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+		} else {
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(c, "+"+formatGitStatCount(sum.TotalAdditions)).FontSize(12).FontWeight(500).TextColor(p.Success).FontFeatures("tnum").SingleLine()
+				ui.Text(c, "-"+formatGitStatCount(sum.TotalDeletions)).FontSize(12).FontWeight(500).TextColor(p.Danger).FontFeatures("tnum").SingleLine()
+			})
+		}
+	})
+	changesBtn.OnClick(func() {
+		dismissTransientThreadDetails(a.agent.panes[blk.ID])
+		a.openRightPanelSurface(blk.ID, rpKindDiff, effBase)
+	})
+}

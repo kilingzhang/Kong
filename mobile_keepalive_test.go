@@ -135,9 +135,9 @@ func TestNetworkPreferencesBackgroundKeepAliveDefaultAndPersistence(t *testing.T
 func TestMobileKeepAliveSyncTracksConnectionsAndDirtyChecks(t *testing.T) {
 	a := newApp()
 	isDesktop := false
-	a.platformDesktopOverride = &isDesktop
+	a.compactNavB.platformDesktopOverride = &isDesktop
 	fake := newFakeMobileKeepAliveService()
-	a.mobileKeepAlive.backend = fake
+	a.subsystems.mobileKeepAlive.backend = fake
 
 	a.startMobileKeepAliveRuntime()
 	defer a.stopMobileKeepAliveRuntime()
@@ -336,10 +336,10 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 
 	a := newApp()
 	isDesktop := false
-	a.platformDesktopOverride = &isDesktop
-	a.mobileKeepAlive.probeTimeout = 200 * time.Millisecond
+	a.compactNavB.platformDesktopOverride = &isDesktop
+	a.subsystems.mobileKeepAlive.probeTimeout = 200 * time.Millisecond
 	fake := newFakeMobileKeepAliveService()
-	a.mobileKeepAlive.backend = fake
+	a.subsystems.mobileKeepAlive.backend = fake
 	a.startMobileKeepAliveRuntime()
 	t.Cleanup(func() {
 		a.stopMobileKeepAliveRuntime()
@@ -482,13 +482,13 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 
 	a := newApp()
 	isDesktop := false
-	a.platformDesktopOverride = &isDesktop
-	a.runtimeReady = true
-	a.uiDispatch.runOnMain = enqueueMain
-	a.agent.binaryDispatchMain = enqueueMain
-	a.mobileKeepAlive.probeTimeout = 200 * time.Millisecond
+	a.compactNavB.platformDesktopOverride = &isDesktop
+	a.winLifecycle.runtimeReady = true
+	a.subsystems.uiDispatch.runOnMain = enqueueMain
+	a.agent.binCodex.binaryDispatchMain = enqueueMain
+	a.subsystems.mobileKeepAlive.probeTimeout = 200 * time.Millisecond
 	fake := newFakeMobileKeepAliveService()
-	a.mobileKeepAlive.backend = fake
+	a.subsystems.mobileKeepAlive.backend = fake
 	a.startMobileKeepAliveRuntime()
 	t.Cleanup(func() {
 		onMain(func() {
@@ -599,7 +599,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 		var ok bool
 		onMain(func() {
 			sv := a.agent.ensureSessionView(sid)
-			ok = sv.hydrated && !sv.attachInFlight && a.agent.attached[sid]
+			ok = sv.hydration.hydrated && !sv.hydration.attachInFlight && a.agent.attached[sid]
 		})
 		return ok
 	}, "initial session attach")
@@ -616,7 +616,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 		onMain(func() {
 			sv := a.agent.ensureSessionView(sid)
 			seq = sv.lastSeq
-			origAttachOp = sv.attachOp
+			origAttachOp = sv.hydration.attachOp
 		})
 		return hasSeenTitle("before-drop") && seq > 0
 	}, "initial live session event")
@@ -643,7 +643,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 		var ok bool
 		onMain(func() {
 			sv := a.agent.ensureSessionView(sid)
-			ok = sv.attachOp > origAttachOp && !sv.attachInFlight && a.agent.attached[sid]
+			ok = sv.hydration.attachOp > origAttachOp && !sv.hydration.attachInFlight && a.agent.attached[sid]
 		})
 		return ok
 	}, "fast resume re-attach on new controlConn")
@@ -667,9 +667,9 @@ func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	isDesktop := false
-	a.platformDesktopOverride = &isDesktop
+	a.compactNavB.platformDesktopOverride = &isDesktop
 	fake := newFakeMobileKeepAliveService()
-	a.mobileKeepAlive.backend = fake
+	a.subsystems.mobileKeepAlive.backend = fake
 	a.startMobileKeepAliveRuntime()
 	defer a.stopMobileKeepAliveRuntime()
 

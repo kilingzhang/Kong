@@ -54,7 +54,7 @@ func TestAgentContextSystemLinesCenterInPane(t *testing.T) {
 
 	for _, sessionID := range []string{side.ID, sub.ID} {
 		sv := a.agent.ensureSessionView(sessionID)
-		sv.hydrated = true
+		sv.hydration.hydrated = true
 		sv.items = []*agentRenderItem{{
 			ID: "context-user-" + sessionID, TurnID: "context-turn-" + sessionID,
 			Kind: "user", Text: "hello", Status: "completed", Completed: true,

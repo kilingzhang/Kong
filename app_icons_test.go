@@ -1,6 +1,10 @@
 package main
 
 import (
+	"fmt"
+)
+
+import (
 	"bytes"
 	"image/color"
 	"image/png"
@@ -269,7 +273,7 @@ func TestAppIconSettingsAndTrayHeadlessSnapshots(t *testing.T) {
 		} else {
 			a.prefs.Interface.Scheme = 1
 		}
-		a.systemDark = tc.dark
+		a.winLifecycle.systemDark = tc.dark
 		tt := testpreview.NewTester(t, a.trayPanelView, trayPanelWidth, trayPanelHeight)
 		tt.SetDark(tc.dark)
 		tt.Frame()
@@ -281,4 +285,25 @@ func TestAppIconSettingsAndTrayHeadlessSnapshots(t *testing.T) {
 	}
 
 	savePNG("tray-themed-icon", newApp().currentAppIcon().tray)
+}
+
+// appIconBadge returns the crisp 128px full-bleed squircle bitmap for tray headers.
+func appIconBadge(variant string) *ui.Bitmap {
+	return appIconBitmap("resources/appicons/" + variant + "@badge.png")
+}
+
+func appIconBitmap(path string) *ui.Bitmap {
+	if cached, ok := appIconBitmapCache.Load(path); ok {
+		return cached.(*ui.Bitmap)
+	}
+	data, err := appIconAssets.ReadFile(path)
+	if err != nil {
+		panic(fmt.Sprintf("app icon bitmap %q is not bundled: %v", path, err))
+	}
+	bitmap, err := ui.DecodeBitmap(data)
+	if err != nil {
+		panic(fmt.Sprintf("decode app icon bitmap %q: %v", path, err))
+	}
+	existing, _ := appIconBitmapCache.LoadOrStore(path, bitmap)
+	return existing.(*ui.Bitmap)
 }

@@ -24,16 +24,20 @@ func TestAgentMemoryCitationRendersMarkdownExcerpt(t *testing.T) {
 		surf := a.agentSurfaces(theme, p)
 		tones := a.agentChatTones(theme, p)
 		var card agentMemoryCitationCard
-		a.renderAgentMemoryFile(c.Key("markdown-citation"), theme, p, surf, tones, a.tx(c), "", "", localServerID, &card,
-			agentsvc.MemoryCitationEntryMeta{Path: "MEMORY.MD", LineStart: 1, LineEnd: 4},
-			agentsvc.MemoryCitationSource{
+		a.renderAgentMemoryFile(c.Key("markdown-citation"), agentMemoryFileArgs{
+			t: theme, p: p, surf: surf, tones: tones, tx: a.tx(c), serverID: localServerID, card: &card,
+			entry: agentsvc.MemoryCitationEntryMeta{Path: "MEMORY.MD", LineStart: 1, LineEnd: 4},
+			source: agentsvc.MemoryCitationSource{
 				Path:      filepath.Join(sourceDir, "MEMORY.MD"),
 				Excerpt:   "# Development\n\n- **Validate** on `remote`\n- [Checklist](https://example.com)\n- See `related.md`\n- Plain rollout_summaries/prior.md",
 				Truncated: true,
-			}, false, false)
-		a.renderAgentMemoryFile(c.Key("plain-citation"), theme, p, surf, tones, a.tx(c), "", "", localServerID, &card,
-			agentsvc.MemoryCitationEntryMeta{Path: "note.txt", LineStart: 1, LineEnd: 1},
-			agentsvc.MemoryCitationSource{Path: "/memories/note.txt", Excerpt: "**literal text**"}, false, false)
+			},
+		})
+		a.renderAgentMemoryFile(c.Key("plain-citation"), agentMemoryFileArgs{
+			t: theme, p: p, surf: surf, tones: tones, tx: a.tx(c), serverID: localServerID, card: &card,
+			entry:  agentsvc.MemoryCitationEntryMeta{Path: "note.txt", LineStart: 1, LineEnd: 1},
+			source: agentsvc.MemoryCitationSource{Path: "/memories/note.txt", Excerpt: "**literal text**"},
+		})
 	}, 430, 340)
 	if _, ok := tt.AccessByRole(ui.RoleHeading, "Development"); !ok {
 		t.Fatalf("missing Markdown heading; texts=%q", tt.Texts())

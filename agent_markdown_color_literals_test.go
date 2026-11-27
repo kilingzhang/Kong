@@ -44,11 +44,11 @@ func TestAgentMarkdownColorLiterals(t *testing.T) {
 
 	now := time.Now()
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "a-1", TurnID: "t-1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: md},
 	}
-	sv.turnCompletedAtMs["t-1"] = now.UnixMilli()
+	sv.disclosures.turnCompletedAtMs["t-1"] = now.UnixMilli()
 	sv.contentSeq++
 
 	tt := ui.NewTesterWith(a.view, 900, 760, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true}})
@@ -57,18 +57,18 @@ func TestAgentMarkdownColorLiterals(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 	tt.Frame()
 	pv := a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID)
-	pv.pinnedBottom = false
+	pv.creating.pinnedBottom = false
 	pv.scroll.Y = 0
 	tt.Frame()
 	tt.Frame()
 
-	if pv.mdOptsDark == nil || !pv.mdOptsDark.ColorLiterals || !pv.mdOptsDark.RichTokens {
+	if pv.mdLayout.mdOptsDark == nil || !pv.mdLayout.mdOptsDark.ColorLiterals || !pv.mdLayout.mdOptsDark.RichTokens {
 		t.Fatal("expected dark markdown options to enable ColorLiterals and RichTokens")
 	}
-	if pv.mdOptsDark.OnTokenClick == nil || pv.mdOptsDark.TokenPreview == nil || pv.mdOptsDark.TokenMenu == nil {
+	if pv.mdLayout.mdOptsDark.OnTokenClick == nil || pv.mdLayout.mdOptsDark.TokenPreview == nil || pv.mdLayout.mdOptsDark.TokenMenu == nil {
 		t.Fatal("expected interactive token callbacks wired on dark markdown options")
 	}
-	if pv.mdOptsDark.Code == nil || pv.mdOptsDark.Code["mermaid"] == nil {
+	if pv.mdLayout.mdOptsDark.Code == nil || pv.mdLayout.mdOptsDark.Code["mermaid"] == nil {
 		t.Fatal("expected mermaid code block renderer wired in chat markdown options")
 	}
 
@@ -94,7 +94,7 @@ func TestAgentMarkdownColorLiterals(t *testing.T) {
 		tt.SetDark(false)
 		tt.Frame()
 		tt.Frame()
-		if pv.mdOptsLight == nil || !pv.mdOptsLight.ColorLiterals || !pv.mdOptsLight.RichTokens {
+		if pv.mdLayout.mdOptsLight == nil || !pv.mdLayout.mdOptsLight.ColorLiterals || !pv.mdLayout.mdOptsLight.RichTokens {
 			t.Fatal("expected light markdown options to enable ColorLiterals and RichTokens")
 		}
 		writeRender(t, dir, "markdown_rich_tokens_light.png", tt)

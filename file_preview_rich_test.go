@@ -183,14 +183,14 @@ func TestFilePreviewAdaptiveRichKindsHeadless(t *testing.T) {
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
-	fp := a.filePreviews[blk.ID]
+	fp := a.paneMaps.filePreviews[blk.ID]
 	if fp == nil {
 		t.Fatal("missing preview state")
 	}
-	if fp.kind != fileKindCSV || !fp.csvPreviewMode || fp.csvData == nil {
-		t.Fatalf("CSV preview state = kind %d, preview %v, data %+v", fp.kind, fp.csvPreviewMode, fp.csvData)
+	if fp.kind != fileKindCSV || !fp.richView.csvPreviewMode || fp.richView.csvData == nil {
+		t.Fatalf("CSV preview state = kind %d, preview %v, data %+v", fp.kind, fp.richView.csvPreviewMode, fp.richView.csvData)
 	}
-	if got := fp.csvData.dataRowCount(); got != 2 {
+	if got := fp.richView.csvData.dataRowCount(); got != 2 {
 		t.Fatalf("CSV rows = %d, want 2", got)
 	}
 	if !tt.HasText("name") || !tt.HasText("score") || !tt.HasText("Ada") {
@@ -200,12 +200,12 @@ func TestFilePreviewAdaptiveRichKindsHeadless(t *testing.T) {
 		t.Fatalf("CSV footer counts missing: %v", tt.Texts())
 	}
 
-	fp.csvSort = ui.SortOrder{Column: "c2", Descending: true}
+	fp.richView.csvSort = ui.SortOrder{Column: "c2", Descending: true}
 	tt.Frame()
 	if got := fp.csvCell(0, 2); got != "98" {
 		t.Fatalf("descending sort first score = %q, want 98", got)
 	}
-	fp.csvSort = ui.SortOrder{Column: "c2"}
+	fp.richView.csvSort = ui.SortOrder{Column: "c2"}
 	tt.Frame()
 	if got := fp.csvCell(0, 2); got != "92" {
 		t.Fatalf("ascending sort first score = %q, want 92", got)
@@ -213,7 +213,7 @@ func TestFilePreviewAdaptiveRichKindsHeadless(t *testing.T) {
 
 	click(t, tt, a.msg().FilePreviewModeSource())
 	tt.Frame()
-	if fp.csvPreviewMode {
+	if fp.richView.csvPreviewMode {
 		t.Fatal("CSV source mode did not activate")
 	}
 	if fp.edState.Buffer == nil || !strings.HasPrefix(fp.edState.Buffer.Line(0), "name,age,score") {
@@ -221,7 +221,7 @@ func TestFilePreviewAdaptiveRichKindsHeadless(t *testing.T) {
 	}
 	click(t, tt, a.msg().FilePreviewModeRendered())
 	tt.Frame()
-	if !fp.csvPreviewMode {
+	if !fp.richView.csvPreviewMode {
 		t.Fatal("CSV preview mode did not restore")
 	}
 
@@ -232,8 +232,8 @@ func TestFilePreviewAdaptiveRichKindsHeadless(t *testing.T) {
 	}
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: htmlPath})
 	tt.Frame()
-	if fp.kind != fileKindHTML || !fp.htmlPreviewMode {
-		t.Fatalf("HTML preview state = kind %d, preview %v", fp.kind, fp.htmlPreviewMode)
+	if fp.kind != fileKindHTML || !fp.richView.htmlPreviewMode {
+		t.Fatalf("HTML preview state = kind %d, preview %v", fp.kind, fp.richView.htmlPreviewMode)
 	}
 	// Headless runs have no native window web view, so the source remains
 	// readable and renders through the code view.
@@ -242,12 +242,12 @@ func TestFilePreviewAdaptiveRichKindsHeadless(t *testing.T) {
 	}
 	click(t, tt, a.msg().FilePreviewModeSource())
 	tt.Frame()
-	if fp.htmlPreviewMode {
+	if fp.richView.htmlPreviewMode {
 		t.Fatal("HTML source mode did not activate")
 	}
 	click(t, tt, a.msg().FilePreviewModeRendered())
 	tt.Frame()
-	if !fp.htmlPreviewMode {
+	if !fp.richView.htmlPreviewMode {
 		t.Fatal("HTML preview mode did not restore")
 	}
 
@@ -260,7 +260,7 @@ func TestFilePreviewAdaptiveRichKindsHeadless(t *testing.T) {
 	if fp.kind != fileKindVideo {
 		t.Fatalf("video kind = %d, want video", fp.kind)
 	}
-	if fp.videoPlayer != nil {
+	if fp.mediaView.videoPlayer != nil {
 		t.Fatal("headless previews must not open a native video player")
 	}
 	if !tt.HasText(a.msg().FilePreviewVideoTitle()) || !tt.HasText("MP4") {
@@ -313,7 +313,7 @@ func TestFilePreviewAdaptiveRichKindsHeadless(t *testing.T) {
 	if !tt.HasText(a.msg().FilePreviewRenderUnavailable()) || !tt.HasText("PDF") {
 		t.Fatalf("PDF fallback/footer missing: %v", tt.Texts())
 	}
-	if fp.videoPlayer != nil || fp.docView != nil {
+	if fp.mediaView.videoPlayer != nil || fp.richView.docView != nil {
 		t.Fatal("switching away from media must release native views")
 	}
 }
@@ -378,12 +378,12 @@ func TestFilePreviewRichHeadlessSnapshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	player.Pause()
-	fp := a.filePreviews[findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview).ID]
-	fp.videoPlayer = player
+	fp := a.paneMaps.filePreviews[findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview).ID]
+	fp.mediaView.videoPlayer = player
 	tt.Frame()
 	saveSnapshot("rich-video-player-dark", tt)
 	player.Close()
-	fp.videoPlayer = nil
+	fp.mediaView.videoPlayer = nil
 
 	pdfPath := filepath.Join(proj.RootPath, "指南.pdf")
 	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4\n"), 0o644); err != nil {
@@ -487,14 +487,14 @@ func TestFilePreviewVideoControlsHeadless(t *testing.T) {
 	tt.Frame()
 
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.filePreviews[blk.ID]
+	fp := a.paneMaps.filePreviews[blk.ID]
 	player, err := ui.NewVideoPlayer(&richTestVideoDecoder{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	player.Pause()
 	defer player.Close()
-	fp.videoPlayer = player
+	fp.mediaView.videoPlayer = player
 	tt.Frame()
 	if player.Playing() {
 		t.Fatal("video must open paused")
@@ -591,21 +591,21 @@ func TestFilePreviewCSVDiffModesHeadless(t *testing.T) {
 	})
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.filePreviews[blk.ID]
+	fp := a.paneMaps.filePreviews[blk.ID]
 	if !fp.isShowingDiff() {
 		t.Fatal("CSV with a diff should open the diff view")
 	}
 	click(t, tt, a.msg().FilePreviewModeRendered())
 	tt.Frame()
-	if !fp.csvPreviewMode || fp.isShowingDiff() {
-		t.Fatalf("Preview should show the CSV table: csv=%v diff=%v", fp.csvPreviewMode, fp.isShowingDiff())
+	if !fp.richView.csvPreviewMode || fp.isShowingDiff() {
+		t.Fatalf("Preview should show the CSV table: csv=%v diff=%v", fp.richView.csvPreviewMode, fp.isShowingDiff())
 	}
 	if !tt.HasText("Ada") || !tt.HasText("Cara") {
 		t.Fatalf("CSV table missing after diff toggle: %v", tt.Texts())
 	}
 	click(t, tt, a.msg().FilePreviewModeSource())
 	tt.Frame()
-	if fp.csvPreviewMode || fp.edState.Buffer == nil {
+	if fp.richView.csvPreviewMode || fp.edState.Buffer == nil {
 		t.Fatal("Code should show the CSV source buffer")
 	}
 	click(t, tt, a.msg().FilePreviewModeDiff())
@@ -629,7 +629,7 @@ func TestFilePreviewCSVReloadsOnFileChange(t *testing.T) {
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: csvPath})
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.filePreviews[blk.ID]
+	fp := a.paneMaps.filePreviews[blk.ID]
 	if got := fp.csvCell(0, 1); got != "36" {
 		t.Fatalf("initial CSV score = %q", got)
 	}
@@ -642,7 +642,7 @@ func TestFilePreviewCSVReloadsOnFileChange(t *testing.T) {
 	if got := fp.csvCell(0, 1); got != "37" {
 		t.Fatalf("reloaded CSV score = %q, want 37", got)
 	}
-	if !fp.csvPreviewMode {
+	if !fp.richView.csvPreviewMode {
 		t.Fatal("CSV reload should keep the table preview active")
 	}
 }

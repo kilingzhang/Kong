@@ -18,25 +18,25 @@ type mobileCapturePromptDragState struct {
 }
 
 func (a *app) renderMobileCapturePromptOverlay(c *ui.Context, p uiPalette) {
-	f := &a.feedback
+	f := &a.subsystems.feedback
 	drag := ui.Local(c.Root(), mobileCapturePromptDragKey{}, func() mobileCapturePromptDragState {
 		return mobileCapturePromptDragState{}
 	})
-	if !f.capturePromptVisible || f.open || a.isDesktopPlatform() {
+	if !f.capture.capturePromptVisible || f.open || a.isDesktopPlatform() {
 		drag.offset = ui.Point{}
 		drag.prevOpen = false
 		return
 	}
 	now := c.Now()
-	if !f.capturePromptExpiresAt.IsZero() {
-		if !now.Before(f.capturePromptExpiresAt) {
-			f.capturePromptVisible = false
-			f.capturePromptExpiresAt = time.Time{}
+	if !f.capture.capturePromptExpiresAt.IsZero() {
+		if !now.Before(f.capture.capturePromptExpiresAt) {
+			f.capture.capturePromptVisible = false
+			f.capture.capturePromptExpiresAt = time.Time{}
 			drag.offset = ui.Point{}
 			drag.prevOpen = false
 			return
 		}
-		c.After(f.capturePromptExpiresAt.Sub(now))
+		c.After(f.capture.capturePromptExpiresAt.Sub(now))
 	}
 
 	tx := a.tx(c)
@@ -49,7 +49,7 @@ func (a *app) renderMobileCapturePromptOverlay(c *ui.Context, p uiPalette) {
 	pillLeft := safeLeft + (winW-safeLeft-safeRight-pillW)/2
 	pillTop := safeTop + 8
 
-	isRecording := f.captureTrigger == "screen_recording"
+	isRecording := f.capture.captureTrigger == "screen_recording"
 	title := tx.FeedbackCaptureScreenshotTitle()
 	badgeIcon := fileImageIcon
 	badgeTint := p.Accent
@@ -180,8 +180,8 @@ func (a *app) renderMobileCapturePromptOverlay(c *ui.Context, p uiPalette) {
 }
 
 func (a *app) renderPendingCrashBanner(c *ui.Context, p uiPalette) {
-	f := &a.feedback
-	if !f.crashBannerVisible || f.pendingCrash == nil {
+	f := &a.subsystems.feedback
+	if !f.capture.crashBannerVisible || f.capture.pendingCrash == nil {
 		return
 	}
 	tx := a.tx(c)
@@ -213,11 +213,11 @@ func (a *app) renderPendingCrashBanner(c *ui.Context, p uiPalette) {
 }
 
 func (a *app) renderFeedbackOverlay(c *ui.Context, p uiPalette, inSettingsWindow bool) {
-	f := &a.feedback
+	f := &a.subsystems.feedback
 	if !f.open {
 		return
 	}
-	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.settingsWin != nil && !a.settingsWin.IsDestroyed()
+	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
 	if bothOpen && f.openInSettings != inSettingsWindow {
 		return
 	}
@@ -264,7 +264,7 @@ func (a *app) renderFeedbackOverlay(c *ui.Context, p uiPalette, inSettingsWindow
 		}
 
 		panel.Children(func() {
-			if !a.agent.imagePreview.open && !a.agent.imageEditor.open {
+			if !a.agent.mediaModals.imagePreview.open && !a.agent.mediaModals.imageEditor.open {
 				c.OnShortcut(0, ui.KeyEscape, dismiss)
 			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
@@ -281,7 +281,7 @@ func (a *app) renderFeedbackOverlay(c *ui.Context, p uiPalette, inSettingsWindow
 						OnChange(func() {
 							f.errKind = ""
 							f.errDetail = ""
-							if f.kind == feedbackKindCrash && f.pendingCrash != nil {
+							if f.kind == feedbackKindCrash && f.capture.pendingCrash != nil {
 								f.includeCrashTrace = true
 							}
 						})
@@ -344,14 +344,14 @@ func (a *app) renderFeedbackOverlay(c *ui.Context, p uiPalette, inSettingsWindow
 							settingsSwitchKeyed(c.Key("feedback-include-diag"), &f.includeDiagnostics).
 								Label(tx.FeedbackIncludeDiagnostics())
 						})
-						if f.pendingCrash != nil {
+						if f.capture.pendingCrash != nil {
 							settingsRule(c, p)
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 									ui.Text(c, tx.FeedbackIncludeCrashTrace()).FontSize(12.5).FontWeight(500).TextColor(p.Text)
 									ui.Text(c, tx.FeedbackIncludeCrashTraceFmt(
-										f.pendingCrash.Source,
-										formatDiagnosticSize(f.pendingCrash.SizeBytes),
+										f.capture.pendingCrash.Source,
+										formatDiagnosticSize(f.capture.pendingCrash.SizeBytes),
 									)).FontSize(11).TextColor(p.Muted)
 								})
 								settingsSwitchKeyed(c.Key("feedback-include-crash"), &f.includeCrashTrace).
@@ -397,7 +397,7 @@ func (a *app) renderFeedbackOverlay(c *ui.Context, p uiPalette, inSettingsWindow
 			})
 		})
 	})
-	if dialog.Dismissed() && !f.sending && !a.agent.imagePreview.open && !a.agent.imageEditor.open {
+	if dialog.Dismissed() && !f.sending && !a.agent.mediaModals.imagePreview.open && !a.agent.mediaModals.imageEditor.open {
 		a.closeFeedbackDialog()
 	}
 }
@@ -416,7 +416,7 @@ func feedbackAttachmentIcon(mimeType string) iconRef {
 }
 
 func (a *app) renderFeedbackAttachmentsSection(c *ui.Context, p uiPalette, cardColor, chipBg ui.Color) {
-	f := &a.feedback
+	f := &a.subsystems.feedback
 	tx := a.tx(c)
 	t := c.Theme()
 	touch := a.useTouchUI(c)
@@ -465,12 +465,12 @@ func (a *app) renderFeedbackAttachmentsSection(c *ui.Context, p uiPalette, cardC
 			}
 		})
 
-		if f.capturingMedia {
+		if f.capture.capturingMedia {
 			ui.Text(c, tx.FeedbackCaptureAttachingHint()).FontSize(11).TextColor(p.Accent)
 		}
 
 		if len(f.attachments) == 0 {
-			if !f.capturingMedia {
+			if !f.capture.capturingMedia {
 				ui.Text(c, tx.FeedbackAttachmentsHint()).FontSize(11).TextColor(p.Muted)
 			}
 			return
@@ -506,7 +506,7 @@ func (a *app) renderFeedbackAttachmentsSection(c *ui.Context, p uiPalette, cardC
 					ui.Box(c.Key("feedback-att-img-"+attID)).
 						Size(thumbSize, thumbSize).Radius(9).Clip().Shrink(0).
 						Background(chipBg).Border(1, t.Text.Alpha(.14)).Children(func() {
-						previewBtn := ui.ButtonBase(c.Key("feedback-att-preview-"+attID)).
+						previewBtn := ui.ButtonBase(c.Key("feedback-att-preview-" + attID)).
 							Fill().Center().
 							Label(tx.AgentPreviewFileTooltip(attName)).
 							Tooltip(tip).
@@ -523,7 +523,7 @@ func (a *app) renderFeedbackAttachmentsSection(c *ui.Context, p uiPalette, cardC
 						})
 
 						rmBtn := ui.ButtonBase(c.Key("feedback-att-rm-"+attID)).
-							Absolute().Top(3).Right(3).Size(badgeSize, badgeSize).Radius(badgeSize/2).Center().
+							Absolute().Top(3).Right(3).Size(badgeSize, badgeSize).Radius(badgeSize / 2).Center().
 							Background(ui.Hex("#000000").Alpha(.66)).
 							Label(tx.FeedbackRemoveAttachmentLabelFmt(attName)).
 							Tooltip(tx.FeedbackRemoveAttachmentLabelFmt(attName)).
@@ -539,7 +539,7 @@ func (a *app) renderFeedbackAttachmentsSection(c *ui.Context, p uiPalette, cardC
 						})
 
 						editBtn := ui.ButtonBase(c.Key("feedback-att-edit-"+attID)).
-							Absolute().Bottom(3).Right(3).Size(badgeSize, badgeSize).Radius(badgeSize/2).Center().
+							Absolute().Bottom(3).Right(3).Size(badgeSize, badgeSize).Radius(badgeSize / 2).Center().
 							Background(ui.Hex("#000000").Alpha(.66)).
 							Label(tx.AgentImageEdit() + " " + attName).
 							Tooltip(tx.AgentImageEdit()).
@@ -580,7 +580,7 @@ func (a *app) renderFeedbackAttachmentsSection(c *ui.Context, p uiPalette, cardC
 							MaxWidth(156).SingleLine().Ellipsis("…")
 						ui.Text(c, formatDiagnosticSize(att.SizeBytes)).FontSize(10.5).TextColor(p.Muted).Shrink(0)
 						rmBtn := ui.ButtonBase(c.Key("feedback-att-rm-"+att.ID)).
-							Size(rmSize, rmSize).Radius(rmSize/2).Center().Shrink(0).
+							Size(rmSize, rmSize).Radius(rmSize / 2).Center().Shrink(0).
 							Label(tx.FeedbackRemoveAttachmentLabelFmt(att.Name)).
 							Tooltip(tx.FeedbackRemoveAttachmentLabelFmt(att.Name)).
 							Disabled(f.sending)
@@ -609,21 +609,21 @@ func (a *app) feedbackErrorText(tx interface {
 	FeedbackErrAttachmentsTotalTooLarge() string
 	FeedbackErrAttachmentReadFailedFmt(name string) string
 }) string {
-	switch a.feedback.errKind {
+	switch a.subsystems.feedback.errKind {
 	case "message_required":
 		return tx.FeedbackErrMessageRequired()
 	case "not_configured":
 		return tx.FeedbackErrNotConfigured()
 	case "send_failed":
-		return tx.FeedbackErrSendFailedFmt(a.feedback.errDetail)
+		return tx.FeedbackErrSendFailedFmt(a.subsystems.feedback.errDetail)
 	case "too_many_attachments":
-		return tx.FeedbackErrTooManyAttachmentsFmt(a.feedback.errDetail)
+		return tx.FeedbackErrTooManyAttachmentsFmt(a.subsystems.feedback.errDetail)
 	case "attachment_too_large":
-		return tx.FeedbackErrAttachmentTooLargeFmt(a.feedback.errDetail)
+		return tx.FeedbackErrAttachmentTooLargeFmt(a.subsystems.feedback.errDetail)
 	case "attachments_total_too_large":
 		return tx.FeedbackErrAttachmentsTotalTooLarge()
 	case "attachment_read_failed":
-		return tx.FeedbackErrAttachmentReadFailedFmt(a.feedback.errDetail)
+		return tx.FeedbackErrAttachmentReadFailedFmt(a.subsystems.feedback.errDetail)
 	default:
 		return ""
 	}

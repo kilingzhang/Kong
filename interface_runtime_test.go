@@ -53,7 +53,7 @@ func TestInterfaceContentRemainsClearWhenInactive(t *testing.T) {
 				a := newApp()
 				a.prefs.Interface.Language = "zh-Hans"
 				a.material = material
-				a.fullScreen = fullscreen
+				a.winLifecycle.fullScreen = fullscreen
 				tt := newTester(t, a)
 				tt.SetWindowActive(true)
 				tt.Frame()
@@ -90,7 +90,7 @@ func TestInterfaceContentRemainsClearWhenInactive(t *testing.T) {
 
 func TestInterfaceDynamicIconFollowsColorScheme(t *testing.T) {
 	a := newApp()
-	a.systemDark = true
+	a.winLifecycle.systemDark = true
 	if !a.currentAppIcon().palette.dark {
 		t.Fatal("automatic scheme did not follow the dark host")
 	}
@@ -99,7 +99,7 @@ func TestInterfaceDynamicIconFollowsColorScheme(t *testing.T) {
 	if a.currentAppIcon().palette.dark {
 		t.Fatal("Light scheme did not use the light icon on the dark host")
 	}
-	a.systemDark = false
+	a.winLifecycle.systemDark = false
 	a.prefs.Interface.Scheme = 2
 	a.preferencesChanged()
 	if !a.currentAppIcon().palette.dark {

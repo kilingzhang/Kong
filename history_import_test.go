@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -10,6 +12,8 @@ import (
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/clientcache"
+	"kong/internal/kongd"
 	"kong/internal/testpreview"
 	"kong/locales"
 )
@@ -314,7 +318,7 @@ func TestProjectFilterPopoverHasNoHistorySyncRow(t *testing.T) {
 	m := locales.In("en")
 	click(t, env.tt, m.SidebarProjectFilter())
 	env.tt.Frame()
-	if !env.a.agent.projectFilterOpen {
+	if !env.a.agent.sidebarSearch.projectFilterOpen {
 		t.Fatal("expected the project filter popover to open")
 	}
 	if _, ok := findInPopup(env.tt, ui.RoleButton, "Sync Codex history"); ok {
@@ -322,5 +326,127 @@ func TestProjectFilterPopoverHasNoHistorySyncRow(t *testing.T) {
 	}
 	if _, ok := findInPopup(env.tt, ui.RoleButton, m.AgentAddProject()); !ok {
 		t.Fatal("project filter popover lost its Add Project row")
+	}
+}
+
+// historyImportRun starts one import for the selected agent, project, and checked sessions.
+// The shared pending-op record keeps the sidebar header's spinner in sync, and the
+// result stays on the page instead of raising a window-level toast.
+func (a *app) historyImportRun() {
+	a.historyImportRunFor(a.effectiveSettingsTarget())
+}
+
+func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	defer a.shutdownRemoteHub()
+
+	fg := newFakeGateway("host:local")
+	newProj := agentsvc.Project{ID: "proj-new", Name: "DeepFace", RootPath: `F:\DeepFace`, CreatedAt: 200, UpdatedAt: 200}
+	fg.Handle("agent.project.add", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		// Simulate server stripping "index" under FeatureOmitMutationIndex.
+		return map[string]any{"project": newProj}, nil
+	})
+	a.setTestGateway(fg)
+
+	existingProj := agentsvc.Project{ID: "proj-old", Name: "Old", RootPath: `C:\Users\dev`, CreatedAt: 100, UpdatedAt: 100}
+	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
+		Revision: 5,
+		Projects: []agentsvc.Project{existingProj},
+	})
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+
+	a.agentAddProject("DeepFace", `F:\DeepFace`, blkID)
+
+	if _, ok := a.agentFindProject(newProj.ID); !ok {
+		t.Fatalf("expected %q to be immediately findable before agent_index_delta arrives", newProj.ID)
+	}
+	if a.agent.sidebarSearch.selectedProjectID != newProj.ID {
+		t.Fatalf("expected selectedProjectID=%q, got %q", newProj.ID, a.agent.sidebarSearch.selectedProjectID)
+	}
+	if pv := a.agent.ensurePaneView(blkID); pv.targetProjectID != newProj.ID {
+		t.Fatalf("expected pane targetProjectID=%q, got %q", newProj.ID, pv.targetProjectID)
+	}
+	if a.gw.localAgentIndex.Revision != 5 {
+		t.Fatalf("expected localAgentIndex.Revision to remain 5 until delta arrives, got %d", a.gw.localAgentIndex.Revision)
+	}
+
+	// Arriving agent_index_delta must still apply cleanly without a revision mismatch.
+	deltaRaw, _ := json.Marshal(agentsvc.IndexDelta{
+		BaseRevision:     5,
+		Revision:         6,
+		ProjectsReplaced: true,
+		Projects:         []agentsvc.Project{existingProj, newProj},
+	})
+	if !a.handleAgentServerEvent("agent_index_delta", deltaRaw) {
+		t.Fatal("expected delayed agent_index_delta to apply cleanly after omitted-index add")
+	}
+	if a.agent.index.Revision != 6 || len(a.agent.index.Projects) != 2 {
+		t.Fatalf("unexpected post-delta index: rev=%d projs=%d", a.agent.index.Revision, len(a.agent.index.Projects))
+	}
+}
+
+func TestMeshNodeEventAgentIndexDeltaPersistsClientCache(t *testing.T) {
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	defer a.shutdownRemoteHub()
+
+	dbPath := filepath.Join(t.TempDir(), clientcache.FileName)
+	a.initClientCacheAt(dbPath)
+	defer a.closeClientCache()
+
+	const sid = "host:magic"
+	a.gw.nodes[sid] = &meshNodeState{
+		Summary: kongd.MeshNodeSummary{ID: sid, InstanceID: "magic-inst-1", Online: true},
+		inMesh:  true,
+		serverConnState: serverConnState{
+			record:     kongd.HostRecord{ID: sid, Label: "kong-build-pc"},
+			connected:  true,
+			gen:        1,
+			agentIndex: qualifyAgentIndex(sid, agentsvc.IndexSnapshot{Revision: 10, Projects: []agentsvc.Project{{ID: "proj-1", Name: "07", RootPath: `C:\Users\dev`}}}),
+		},
+	}
+
+	deltaRaw, _ := json.Marshal(agentsvc.IndexDelta{
+		BaseRevision:     10,
+		Revision:         11,
+		ProjectsReplaced: true,
+		Projects: []agentsvc.Project{
+			{ID: "proj-1", Name: "07", RootPath: `C:\Users\dev`},
+			{ID: "proj-2", Name: "DeepFace", RootPath: `F:\DeepFace`},
+		},
+	})
+	a.handleMeshNodeEvent(sid, kongd.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: deltaRaw})
+
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		st, err := clientcache.Open(dbPath)
+		if err == nil {
+			entries, lErr := st.LoadNodeIndexes()
+			_ = st.Close()
+			if lErr == nil {
+				for _, e := range entries {
+					if e.NodeID == sid && e.Revision == 11 && len(e.AgentIndex.Projects) == 2 {
+						return
+					}
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for agent_index_delta to persist to client-cache.db")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestSettingsTargetAcceptsMeshNodeID(t *testing.T) {
+	a := newApp()
+	a.applyMeshNodesSnapshot([]kongd.MeshNodeSummary{
+		{ID: "self", HostID: "hostid-local", IsIngress: true, IsLocalMachine: true, Online: true},
+		{ID: "host:magic", HostID: "hostid-magic", Label: "kong-build-pc", Online: true},
+	})
+	a.settings.targetServerID = "host:magic"
+	if got := a.effectiveSettingsTarget(); got != "host:magic" {
+		t.Fatalf("expected effectiveSettingsTarget to preserve mesh node ID host:magic, got %q", got)
 	}
 }

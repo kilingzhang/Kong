@@ -227,7 +227,7 @@ func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 	a.setTestAgentService(h.svc)
 	a.bindActivePaneToSession(side.ID)
 	sideView := a.agent.ensureSessionView(side.ID)
-	sideView.hydrated = true
+	sideView.hydration.hydrated = true
 	sideView.items = []*agentRenderItem{
 		{ID: "side-question", TurnID: turnID, Kind: "user", Text: "Side question", Completed: true},
 		{ID: "side-answer", TurnID: turnID, Kind: "assistant", Text: "Side answer", Completed: true, Status: "completed"},
@@ -327,8 +327,8 @@ func TestSlashBtwIsOnlySideChatSuggestion(t *testing.T) {
 
 	tt.Type("side")
 	tt.Frame()
-	if pv.draft != "/side" || pv.composerTriggerKind != "" {
-		t.Fatalf("/side should stay plain text, draft=%q trigger=%q", pv.draft, pv.composerTriggerKind)
+	if pv.draft != "/side" || pv.triggerUI.composerTriggerKind != "" {
+		t.Fatalf("/side should stay plain text, draft=%q trigger=%q", pv.draft, pv.triggerUI.composerTriggerKind)
 	}
 
 	tt.Key(ui.Super, ui.KeyA)
@@ -975,7 +975,7 @@ func TestSideChatDeleteRequiresConfirmation(t *testing.T) {
 		t.Fatal("side chat was deleted before confirmation")
 	}
 	click(tx.AgentRollbackCancelAction())
-	if a.agent.sideChatDeleteConfirm.open || wl.Blocks[sidePane] == nil {
+	if a.agent.mediaModals.sideChatDeleteConfirm.open || wl.Blocks[sidePane] == nil {
 		t.Fatal("cancel did not dismiss the dialog and keep the side chat pane")
 	}
 
@@ -1385,7 +1385,7 @@ func TestDraftSideChatReuseEscDismissAndReopen(t *testing.T) {
 		t.Fatalf("expected untouched blank draft side chat to be reused: first=%q second=%q", firstSurfID, secondSurfID)
 	}
 	rpBlk := a.findOwnedRightPanelBlock(win, parentBlock)
-	rp := a.rightPanels[rpBlk.ID]
+	rp := a.paneMaps.rightPanels[rpBlk.ID]
 	if len(rp.surfaces) != 1 {
 		t.Fatalf("expected 1 draft side chat tab, got %d", len(rp.surfaces))
 	}

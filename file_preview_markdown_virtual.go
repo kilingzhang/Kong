@@ -506,27 +506,27 @@ func (a *app) renderFilePreviewMarkdownBody(c *ui.Context, t *ui.Theme, p uiPale
 	}
 	maxColW := a.filePreviewMarkdownMaxWidth(paneW)
 	rawBody := fp.markdownPreviewText()
-	fp.mdVirtual.ensure(rawBody)
+	fp.mdView.mdVirtual.ensure(rawBody)
 
-	scrollWrap := ui.Box(c.Key("fp-md-wrap-" + blockID)).Grow(1).MinHeight(0).MinWidth(0).Bind(&fp.mdVirtual.viewportHandle)
-	if b := fp.mdVirtual.viewportHandle.Bounds(c); b.H > 0 {
-		fp.mdVirtual.lastViewportH = b.H
+	scrollWrap := ui.Box(c.Key("fp-md-wrap-" + blockID)).Grow(1).MinHeight(0).MinWidth(0).Bind(&fp.mdView.mdVirtual.viewportHandle)
+	if b := fp.mdView.mdVirtual.viewportHandle.Bounds(c); b.H > 0 {
+		fp.mdView.mdVirtual.lastViewportH = b.H
 	}
-	viewH := fp.mdVirtual.lastViewportH
+	viewH := fp.mdView.mdVirtual.lastViewportH
 	if viewH <= 0 {
 		viewH = 840
 	}
 	contentW := maxColW
-	if vpW := fp.mdVirtual.viewportHandle.Bounds(c).W; vpW > 0 {
+	if vpW := fp.mdView.mdVirtual.viewportHandle.Bounds(c).W; vpW > 0 {
 		contentW = min(maxColW, max(float32(160), vpW-2*mdPadX))
 	} else if paneW > 0 {
 		contentW = min(maxColW, max(float32(160), paneW-2*mdPadX))
 	}
 
-	if !fp.mdVirtual.virtualize {
-		mdOpts := fp.markdownViewOptionsFor(c, t, a, blockID, fp.mdVirtual.hasMedia, false)
+	if !fp.mdView.mdVirtual.virtualize {
+		mdOpts := fp.markdownViewOptionsFor(c, t, a, blockID, fp.mdView.mdVirtual.hasMedia, false)
 		scrollWrap.Children(func() {
-			ui.Scroll(c.Key("fp-md-scroll-" + blockID)).Fill().TrackScroll(&fp.mdScroll).Children(func() {
+			ui.Scroll(c.Key("fp-md-scroll-" + blockID)).Fill().TrackScroll(&fp.mdView.mdScroll).Children(func() {
 				ui.Row(c).FillWidth().Justify(ui.Center).Padding(18, mdPadX, 24, mdPadX).Children(func() {
 					ui.Column(c.Key("fp-md-col-" + blockID)).Grow(1).MaxWidth(maxColW).MinWidth(0).Gap(18).Children(func() {
 						if fp.frontMatter != nil {
@@ -535,8 +535,8 @@ func (a *app) renderFilePreviewMarkdownBody(c *ui.Context, t *ui.Theme, p uiPale
 						if fp.agentContext != nil {
 							a.renderAgentContextCard(c, p, tx, blockID, fp, fp.agentContext)
 						}
-						if fp.mdVirtual.normalized != "" {
-							workbench.RenderNormalizedMarkdown(c, fp.mdVirtual.normalized, mdOpts, false)
+						if fp.mdView.mdVirtual.normalized != "" {
+							workbench.RenderNormalizedMarkdown(c, fp.mdView.mdVirtual.normalized, mdOpts, false)
 						}
 					})
 				})
@@ -547,23 +547,23 @@ func (a *app) renderFilePreviewMarkdownBody(c *ui.Context, t *ui.Theme, p uiPale
 
 	fontSize := a.contentFontSize()
 	lineHeight := a.proseLineHeight()
-	v := &fp.mdVirtual
+	v := &fp.mdView.mdVirtual
 	v.syncLayoutKey(contentW, fontSize, lineHeight, a.viewport.IsCompact())
 
 	// Handle #heading anchor jump before computing the visible chunk range.
-	if fp.mdAnchor != "" && (fp.mdAnchor != v.appliedAnchor || fp.mdAnchorVer != v.appliedAnchorVer) {
-		v.appliedAnchor = fp.mdAnchor
-		v.appliedAnchorVer = fp.mdAnchorVer
-		if targetIdx := v.findAnchorChunk(fp.mdAnchor); targetIdx >= 0 {
+	if fp.mdView.mdAnchor != "" && (fp.mdView.mdAnchor != v.appliedAnchor || fp.mdView.mdAnchorVer != v.appliedAnchorVer) {
+		v.appliedAnchor = fp.mdView.mdAnchor
+		v.appliedAnchorVer = fp.mdView.mdAnchorVer
+		if targetIdx := v.findAnchorChunk(fp.mdView.mdAnchor); targetIdx >= 0 {
 			y := float32(18)
 			for i := 0; i < targetIdx; i++ {
 				y += v.chunkGapPx(i, fontSize) + v.heights[i]
 			}
 			y += v.chunkGapPx(targetIdx, fontSize)
 			if a.agentMotionDisabled(c) || c.Preferences().ReduceMotion {
-				fp.mdScroll.Y = max(0, y-12)
+				fp.mdView.mdScroll.Y = max(0, y-12)
 			} else {
-				fp.mdScroll.ScrollTo(0, max(0, y-12), ui.Smooth)
+				fp.mdView.mdScroll.ScrollTo(0, max(0, y-12), ui.Smooth)
 			}
 		}
 	}
@@ -571,7 +571,7 @@ func (a *app) renderFilePreviewMarkdownBody(c *ui.Context, t *ui.Theme, p uiPale
 	// Measure only chunks mounted on the previous frame and apply gentle scroll
 	// anchoring only when not actively scrolling so TrackScroll momentum is
 	// never disturbed.
-	scrollY := fp.mdScroll.Y
+	scrollY := fp.mdView.mdScroll.Y
 	if scrollY < 0 {
 		scrollY = 0
 	}
@@ -597,9 +597,9 @@ func (a *app) renderFilePreviewMarkdownBody(c *ui.Context, t *ui.Theme, p uiPale
 			cursorY += v.heights[i]
 		}
 	}
-	if anchorDelta != 0 && !fp.mdScroll.Active() && !fp.mdScroll.Scrolling() {
-		fp.mdScroll.Y = max(0, fp.mdScroll.Y+anchorDelta)
-		scrollY = fp.mdScroll.Y
+	if anchorDelta != 0 && !fp.mdView.mdScroll.Active() && !fp.mdView.mdScroll.Scrolling() {
+		fp.mdView.mdScroll.Y = max(0, fp.mdView.mdScroll.Y+anchorDelta)
+		scrollY = fp.mdView.mdScroll.Y
 	}
 
 	overscan := max(float32(mdVirtualMinOverscanDIP), viewH*0.75)
@@ -658,7 +658,7 @@ func (a *app) renderFilePreviewMarkdownBody(c *ui.Context, t *ui.Theme, p uiPale
 	}
 
 	scrollWrap.Children(func() {
-		ui.Scroll(c.Key("fp-md-scroll-" + blockID)).Fill().TrackScroll(&fp.mdScroll).Children(func() {
+		ui.Scroll(c.Key("fp-md-scroll-" + blockID)).Fill().TrackScroll(&fp.mdView.mdScroll).Children(func() {
 			ui.Row(c).FillWidth().Justify(ui.Center).Padding(18, mdPadX, 24, mdPadX).Children(func() {
 				ui.Column(c.Key("fp-md-col-" + blockID)).Grow(1).MaxWidth(maxColW).MinWidth(0).Gap(18).Children(func() {
 					if fp.frontMatter != nil {

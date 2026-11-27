@@ -53,7 +53,7 @@ func (a *app) ensureRemoteHostStatus(force bool) {
 			}
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			mygo.RunOnMain(apply)
 		} else {
 			apply()
@@ -92,7 +92,7 @@ func (a *app) remoteHostPermissionAction(perm string, mode string) {
 			a.ensureRemoteHostStatus(true)
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			mygo.RunOnMain(apply)
 		} else {
 			apply()
@@ -153,7 +153,7 @@ func (a *app) remoteHostConfigureUnlock(cfg kongd.RemoteHostUnlockConfig, clearD
 			}
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			mygo.RunOnMain(apply)
 		} else {
 			apply()
@@ -204,7 +204,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 	isLocalShell := a.canOpenInLocalHostShell(localServerID)
 	s := &a.server
 	st := &a.remoteHost
-	disabled := !a.hasControlBackendFor(localServerID) || s.busy || s.stopping
+	disabled := !a.hasControlBackendFor(localServerID) || s.confirmModal.busy || s.confirmModal.stopping
 	permDisabled := disabled || st.busyPerm != ""
 
 	first := false
@@ -347,7 +347,7 @@ func (a *app) remoteHostUnlockPasswordModal(c *ui.Context, p uiPalette) {
 	}
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
-	disabled := !a.server.connected || a.server.busy || a.server.stopping || st.unlockBusy
+	disabled := !a.server.connected || a.server.confirmModal.busy || a.server.confirmModal.stopping || st.unlockBusy
 	closeModal := func() {
 		st.unlockEditing = false
 		st.unlockPassDraft = ""
@@ -436,7 +436,7 @@ func (a *app) remoteHostDeviceControls(c *ui.Context, p uiPalette, device kongd.
 	text := func(key string) string {
 		return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
 	}
-	disabled := !a.server.connected || a.server.busy || a.server.stopping
+	disabled := !a.server.connected || a.server.confirmModal.busy || a.server.confirmModal.stopping
 	view := device.HostScreenView
 	control := device.HostDesktopControl
 	ui.Column(c).Gap(4).Shrink(0).Children(func() {

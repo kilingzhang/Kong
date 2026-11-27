@@ -229,10 +229,28 @@ func agentSubagentMetaForItem(a *app, it *agentRenderItem) (agentsvc.SubagentSta
 	return meta, nil
 }
 
-func (a *app) renderAgentSubagentTooltip(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	row ui.Element, title, model, effort, statusLabel, elapsedLabel, branch, worktree, envLabel, promptPreview, preview string, status string,
-) {
+type agentSubagentTooltipArgs struct {
+	t             *ui.Theme
+	p             uiPalette
+	tones         agentTones
+	tx            locales.Messages
+	title         string
+	model         string
+	effort        string
+	statusLabel   string
+	elapsedLabel  string
+	branch        string
+	worktree      string
+	envLabel      string
+	promptPreview string
+	preview       string
+	status        string
+}
+
+func (a *app) renderAgentSubagentTooltip(c *ui.Context, row ui.Element, args agentSubagentTooltipArgs) {
+	t, p, tones, tx := args.t, args.p, args.tones, args.tx
+	title, model, effort, statusLabel, elapsedLabel := args.title, args.model, args.effort, args.statusLabel, args.elapsedLabel
+	branch, worktree, envLabel, promptPreview, preview, status := args.branch, args.worktree, args.envLabel, args.promptPreview, args.preview, args.status
 	ui.TooltipBase(c, row, func(tip ui.Element) {
 		surf := (&app{}).agentSurfaces(t, p)
 		if a != nil {
@@ -434,7 +452,7 @@ func (a *app) renderAgentSubagentRow(
 				renderAgentTraceChevron(c, 0, metaCol)
 			})
 
-			a.renderAgentSubagentTooltip(c, t, p, tones, tx, row, title, model, effort, statusLabel, elapsedLabel, branch, worktree, envLabel, promptPreview, tooltipPreview, status)
+			a.renderAgentSubagentTooltip(c, row, agentSubagentTooltipArgs{t: t, p: p, tones: tones, tx: tx, title: title, model: model, effort: effort, statusLabel: statusLabel, elapsedLabel: elapsedLabel, branch: branch, worktree: worktree, envLabel: envLabel, promptPreview: promptPreview, preview: tooltipPreview, status: status})
 
 			row.OnClick(func() {
 				if targetID != "" {
@@ -445,7 +463,7 @@ func (a *app) renderAgentSubagentRow(
 		}
 
 		if showClaudeStop {
-			ui.Row(c.Key("subagent-row-bar-"+firstNonEmptyString(it.ID, targetID, "item"))).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("subagent-row-bar-" + firstNonEmptyString(it.ID, targetID, "item"))).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
 				renderRowBtn()
 				a.renderAgentStopTaskButton(
 					c, p, tones, tx,
@@ -554,12 +572,12 @@ func (a *app) renderAgentSubagentGroup(
 	col := ui.Column(c.Key("subagent-grp-col-" + groupKey)).FillWidth().MinWidth(0).Gap(5)
 	prog := a.agentProgress(col, "subgrp-open-"+groupKey, expanded, c)
 	if pv != nil && ((expanded && prog < 0.999) || (!expanded && prog > 0.005)) {
-		pv.disclosureAnimating = true
+		pv.scrollAnchor.disclosureAnimating = true
 	}
 
 	col.Children(func() {
 		rowFont := a.scaledDocFont(13.5)
-		hdr := ui.ButtonBase(c.Key("subagent-grp-hdr-" + groupKey)).MaxWidthPercent(100).MinWidth(0).
+		hdr := ui.ButtonBase(c.Key("subagent-grp-hdr-"+groupKey)).MaxWidthPercent(100).MinWidth(0).
 			MinHeight(workspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).
 			AlignItems(ui.Center).Justify(ui.Start).
 			Label(countLabel + " · " + mixLabel)
@@ -600,7 +618,7 @@ func (a *app) renderAgentSubagentGroup(
 		})
 
 		if expanded || prog > 0.005 {
-			body := ui.Column(c.Key("subagent-grp-body-" + groupKey)).FillWidth().MinWidth(0).
+			body := ui.Column(c.Key("subagent-grp-body-"+groupKey)).FillWidth().MinWidth(0).
 				Padding(3, 0, 4, 16).Gap(2).Clip().
 				Opacity(max(0, min(1, prog))).IgnoreInput(!expanded)
 			if prog < 0.999 {
@@ -786,7 +804,7 @@ func (a *app) renderAgentSubagentHeader(
 	modelText := strings.TrimSpace(sess.UserSelection.Model)
 	showModel := modelText != "" && (leafW <= 0 || (!active && leafW >= 360) || (active && leafW >= 420))
 
-	ui.Row(c.Key("subagent-hdr-title-"+blk.ID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
+	ui.Row(c.Key("subagent-hdr-title-" + blk.ID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
 		badge := ui.Box(c.Key("subagent-badge-"+blk.ID)).Padding(2, 7).Radius(99).
 			Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).Shrink(0)
 		badge.Children(func() {
@@ -808,7 +826,7 @@ func (a *app) renderAgentSubagentHeader(
 		}
 	})
 
-	ui.Row(c.Key("subagent-hdr-actions-"+blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("subagent-hdr-actions-" + blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
 		if active {
 			stopBtn := ui.ButtonBase(c.Key("subagent-bar-stop-"+blk.ID)).Height(24).Padding(0, 8).Radius(6).
 				Gap(4).AlignItems(ui.Center).Shrink(0).Label(tx.AgentSubagentStopAction()).Tooltip(tx.AgentSubagentStopHint())
@@ -919,7 +937,7 @@ func (a *app) renderAgentProviderSubagentBar(
 	rootID := a.agentRootCompanionParentID(sess.ID)
 	openTargetID := firstNonEmptyString(rootID, sess.Lineage.ParentSessionID)
 
-	dock := ui.Row(c.Key("provider-subagent-dock-" + blk.ID)).FillWidth().Shrink(0).
+	dock := ui.Row(c.Key("provider-subagent-dock-"+blk.ID)).FillWidth().Shrink(0).
 		Padding(6, sidePad+lane.InsetEnd, 12, sidePad+lane.InsetStart).Justify(ui.Center)
 	dock.Children(func() {
 		card := ui.Row(c.Key("provider-subagent-bar-"+blk.ID)).Grow(1).MaxWidth(colMaxW).

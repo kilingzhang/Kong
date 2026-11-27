@@ -82,7 +82,7 @@ func TestFloatPaneShortcutKeepsExplorerRootWhenOnlyTiledPane(t *testing.T) {
 	if nb.ProjectID != proj.ID || a.explorerRoot(nb) != proj.RootPath {
 		t.Fatalf("floated Explorer root = project %q root %q, want %q", nb.ProjectID, a.explorerRoot(nb), proj.RootPath)
 	}
-	if ep := a.explorers[newID]; ep == nil || ep.root != proj.RootPath {
+	if ep := a.paneMaps.explorers[newID]; ep == nil || ep.root != proj.RootPath {
 		t.Fatalf("floated Explorer pane = %+v, want root %q", ep, proj.RootPath)
 	}
 	if !tt.HasText("src") || !tt.HasText("README.md") {
@@ -126,7 +126,7 @@ func TestExplorerBrowseExpandOpenAndHidden(t *testing.T) {
 	if previewBlk == nil {
 		t.Fatal("clicking a file did not open a preview")
 	}
-	if fp := a.filePreviews[previewBlk.ID]; fp == nil || filepath.Base(fp.path) != "main.go" {
+	if fp := a.paneMaps.filePreviews[previewBlk.ID]; fp == nil || filepath.Base(fp.path) != "main.go" {
 		t.Fatalf("preview path = %+v", fp)
 	}
 	if previewBlk.lastBounds.W > 0 && previewBlk.lastBounds.W < 150 {

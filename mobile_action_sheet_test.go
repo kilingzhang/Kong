@@ -14,7 +14,7 @@ import (
 func TestMobileSessionLongPressOpensUnifiedBottomActionSheet(t *testing.T) {
 	a, _, proj, sess, _, _ := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "zh-Hans"
-	a.phoneOnSessionList = true
+	a.compactNavA.phoneOnSessionList = true
 	a.motion = int(motionSnappy)
 	tx := a.msg()
 
@@ -115,7 +115,7 @@ func TestMobileSessionLongPressOpensUnifiedBottomActionSheet(t *testing.T) {
 	}
 
 	// Ensure long-press did not accidentally navigate into the thread.
-	if !a.phoneOnSessionList {
+	if !a.compactNavA.phoneOnSessionList {
 		t.Fatal("long-press on session row must not open the session thread")
 	}
 }
@@ -157,8 +157,8 @@ func TestMobileUnifiedBottomSheetsAcrossShortcutsAndThreadDialogs(t *testing.T) 
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.tdCommitDialogOpen = true
-	a.phoneOnSessionList = false
+	pv.tdLayout.tdCommitDialogOpen = true
+	a.compactNavA.phoneOnSessionList = false
 	ttCommit := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
 	ttCommit.SetInsets(59, 0, 34, 0)
 	ttCommit.Frame()

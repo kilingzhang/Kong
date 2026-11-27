@@ -105,7 +105,7 @@ func TestAgentMarkdownFileIconsTableAndProseCraft(t *testing.T) {
 
 	now := time.Now()
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u-1", TurnID: "t-1", Kind: "user", Completed: true, Status: "completed", SentAtMs: now.Add(-11 * time.Hour).UnixMilli(),
 			Text: "帮我看一下 t3 code 如何在一个 session 切换 agent 的 和我们的 区别 看看差异 我们实现有问题"},
@@ -125,8 +125,8 @@ func TestAgentMarkdownFileIconsTableAndProseCraft(t *testing.T) {
 		},
 		{ID: "a-2", TurnID: "t-1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: md2},
 	}
-	sv.turnDurationMs["t-1"] = 60000
-	sv.turnCompletedAtMs["t-1"] = now.Add(-11 * time.Hour).UnixMilli()
+	sv.disclosures.turnDurationMs["t-1"] = 60000
+	sv.disclosures.turnCompletedAtMs["t-1"] = now.Add(-11 * time.Hour).UnixMilli()
 	sv.contentSeq++
 
 	tt := ui.NewTesterWith(a.view, 936, 2520, ui.TesterOptions{Dark: false, Preferences: ui.Preferences{ReduceMotion: true}})
@@ -135,21 +135,21 @@ func TestAgentMarkdownFileIconsTableAndProseCraft(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 	tt.Frame()
 	pv := a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID)
-	pv.pinnedBottom = false
+	pv.creating.pinnedBottom = false
 	pv.scroll.Y = 0
 	tt.Frame()
 	tt.Frame()
 
-	if pv.mdOptsLight == nil || pv.mdOptsLight.Theme == nil {
+	if pv.mdLayout.mdOptsLight == nil || pv.mdLayout.mdOptsLight.Theme == nil {
 		t.Fatal("expected light markdown theme initialized")
 	}
-	if pv.mdOptsLight.Theme.TableRadius < 9 {
-		t.Fatalf("expected rounded markdown table radius >= 9, got %v", pv.mdOptsLight.Theme.TableRadius)
+	if pv.mdLayout.mdOptsLight.Theme.TableRadius < 9 {
+		t.Fatalf("expected rounded markdown table radius >= 9, got %v", pv.mdLayout.mdOptsLight.Theme.TableRadius)
 	}
-	if !pv.mdOptsLight.Theme.TableFillWidth {
+	if !pv.mdLayout.mdOptsLight.Theme.TableFillWidth {
 		t.Fatal("expected desktop markdown tables to enable TableFillWidth")
 	}
-	if pv.mdOptsLight.LinkIcon == nil || pv.mdOptsLight.LinkColor == nil {
+	if pv.mdLayout.mdOptsLight.LinkIcon == nil || pv.mdLayout.mdOptsLight.LinkColor == nil {
 		t.Fatal("expected markdown LinkIcon and LinkColor wired")
 	}
 

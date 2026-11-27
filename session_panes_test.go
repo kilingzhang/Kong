@@ -131,7 +131,7 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 	if previewBlk.FilePath != samplePath || floatBlk.FilePath != floatPath {
 		t.Fatalf("expected parked previews to keep their files, got %q and %q", previewBlk.FilePath, floatBlk.FilePath)
 	}
-	if a.filePreviews[previewID] == nil || a.filePreviews[floatID] == nil {
+	if a.paneMaps.filePreviews[previewID] == nil || a.paneMaps.filePreviews[floatID] == nil {
 		t.Fatal("expected parked previews to keep their loaded state")
 	}
 

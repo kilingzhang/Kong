@@ -452,9 +452,9 @@ func (a *app) renderAgentComposerSkillPreview(
 		// completion popup; the card is the preview it asks for instead.
 		if trig := detectAgentComposerTrigger(pv.draft, selStart, selEnd); trig.kind != "" {
 			local.dismiss(trig)
-			pv.composerTriggerKind = ""
-			pv.composerTriggerIdx = 0
-			pv.composerTriggerShown = ""
+			pv.triggerUI.composerTriggerKind = ""
+			pv.triggerUI.composerTriggerIdx = 0
+			pv.triggerUI.composerTriggerShown = ""
 		}
 		key := agentSkillTokenKey(tok)
 		if st.open && st.pinned && st.start == tok.start {

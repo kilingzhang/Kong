@@ -53,7 +53,7 @@ func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
 	sv.contentSeq++
 
 	ticks := 0
-	a.agent.streamHaptics.testHook = func() { ticks++ }
+	a.agent.mediaModals.streamHaptics.testHook = func() { ticks++ }
 
 	uiPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: uiPrefs, Dark: true})
@@ -152,7 +152,7 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 	tt.Frame()
 
 	// Scroll up into historical turn 4 so the disclosure button is visible.
-	pv.pinnedBottom = false
+	pv.creating.pinnedBottom = false
 	pv.scroll.Y = pv.scroll.MaxY * 0.42
 	tt.Frame()
 	tt.Frame()

@@ -86,19 +86,19 @@ func newExplorerPane() *explorerPane {
 }
 
 func (a *app) ensureExplorerPane(blockID string) *explorerPane {
-	if a.explorers == nil {
-		a.explorers = make(map[string]*explorerPane)
+	if a.paneMaps.explorers == nil {
+		a.paneMaps.explorers = make(map[string]*explorerPane)
 	}
-	ep := a.explorers[blockID]
+	ep := a.paneMaps.explorers[blockID]
 	if ep == nil {
 		ep = newExplorerPane()
-		a.explorers[blockID] = ep
+		a.paneMaps.explorers[blockID] = ep
 	}
 	return ep
 }
 
 func (a *app) destroyExplorerPane(blockID string) {
-	delete(a.explorers, blockID)
+	delete(a.paneMaps.explorers, blockID)
 }
 
 func (ep *explorerPane) reset(root string) {
@@ -143,7 +143,7 @@ func (ep *explorerPane) ensureDir(a *app, dir string, force bool) {
 			}
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			mygo.RunOnMain(apply)
 			return
 		}
@@ -154,7 +154,7 @@ func (ep *explorerPane) ensureDir(a *app, dir string, force bool) {
 			ep.refresh.Refreshing = false
 		}
 	}
-	if !a.runtimeReady {
+	if !a.winLifecycle.runtimeReady {
 		readAndApply()
 		return
 	}
@@ -380,8 +380,8 @@ func (a *app) explorerServerID(blk *UIBlock) string {
 	if sid := serverIDForBlock(blk); sid != localServerID {
 		return sid
 	}
-	if strings.TrimSpace(blk.ExplorerRoot) == "" && a.agent.selectedProjectID != "" {
-		sid, _ := splitServerEntityID(a.agent.selectedProjectID)
+	if strings.TrimSpace(blk.ExplorerRoot) == "" && a.agent.sidebarSearch.selectedProjectID != "" {
+		sid, _ := splitServerEntityID(a.agent.sidebarSearch.selectedProjectID)
 		return sid
 	}
 	return localServerID
@@ -406,7 +406,7 @@ func (a *app) explorerRoot(blk *UIBlock) string {
 			}
 		}
 	}
-	if proj, ok := a.agentFindProject(a.agent.selectedProjectID); ok && proj.RootPath != "" {
+	if proj, ok := a.agentFindProject(a.agent.sidebarSearch.selectedProjectID); ok && proj.RootPath != "" {
 		return proj.RootPath
 	}
 	return ""
@@ -430,7 +430,7 @@ func (a *app) explorerHeaderChromeVisible(blk *UIBlock, root string) bool {
 	if blk == nil || root == "" {
 		return false
 	}
-	ep := a.explorers[blk.ID]
+	ep := a.paneMaps.explorers[blk.ID]
 	if ep == nil {
 		return false
 	}
@@ -750,7 +750,7 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 		if canRevealInShell {
 			emptyActions = func() {
 				a.renderPreviewShellButton(c, p, "explorer-reveal-empty-"+blk.ID, folderIcon, tx.ExplorerRevealRoot(), func() {
-					if a.runtimeReady {
+					if a.winLifecycle.runtimeReady {
 						go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(root)
 					}
 				})

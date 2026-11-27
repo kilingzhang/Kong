@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -76,8 +75,8 @@ func (g *realGatewayClient) Bootstrap(ctx context.Context) (kongd.BootstrapOutpu
 	if g == nil || g.cli == nil {
 		return kongd.BootstrapOutput{}, errors.New("gateway is not connected")
 	}
-	var out kongd.BootstrapOutput
-	if _, err := g.cli.Call(ctx, "server.bootstrap", kongd.BootstrapInput{}, &out); err != nil {
+	out, _, err := g.cli.Bootstrap(ctx)
+	if err != nil {
 		return kongd.BootstrapOutput{}, err
 	}
 	return out, nil
@@ -171,11 +170,15 @@ type gatewayRuntime struct {
 	hosts              []kongd.HostRecord
 	hostsHash          string
 	hostsDiags         []string
+	hostsSyncState     uint8 // 0=idle, 1=in-flight, 2=in-flight+pending
 	localAgentIndex    agentsvc.IndexSnapshot
+	archivedLoaded     map[string]bool
+	archivedLoading    map[string]bool
 	pairedClients      []kongd.PairedClientSummary
 	bootstrapStore     *BootstrapGatewayStore
 	mobileConnector    any
 	connectorGatewayID string
+	cache              clientCacheRuntime
 }
 
 func newGatewayRuntime() gatewayRuntime {
@@ -242,6 +245,24 @@ func (a *app) setActiveGateway(gw GatewayClient, gatewayID, label, route string,
 	a.gw.activeGatewayRoute = strings.TrimSpace(route)
 	a.gw.activeGatewayRTTMs = rttMs
 	a.gw.mu.Unlock()
+}
+
+// updateActiveGatewayRTT updates the live RTT display when the active gateway
+// matches gatewayID and reports a non-negative measurement.
+func (a *app) updateActiveGatewayRTT(gatewayID string, rttMs int64) {
+	if a == nil || rttMs < 0 {
+		return
+	}
+	gid := strings.TrimSpace(gatewayID)
+	a.gw.mu.Lock()
+	changed := (gid == "" || strings.EqualFold(a.gw.activeGatewayID, gid)) && a.gw.activeGatewayRTTMs != rttMs
+	if changed {
+		a.gw.activeGatewayRTTMs = rttMs
+	}
+	a.gw.mu.Unlock()
+	if changed {
+		a.postHubUIUpdate(a.invalidateAllWindows)
+	}
 }
 
 // targetNodeID maps a UI entity/server ID to the wire node_id expected by
@@ -327,22 +348,32 @@ func (a *app) applyConnectedGateway(gw GatewayClient, boot kongd.BootstrapOutput
 	if a == nil || gw == nil {
 		return
 	}
+	prevGW := a.gateway()
 	sameEpoch := sameKongdProcessEpoch(a.server.status, boot.ServerStatus)
 	a.server.client = gw.RawClient()
 	a.setActiveGateway(gw, gatewayID, label, route, rttMs)
+	if prevGW != nil && prevGW != gw {
+		go func(old GatewayClient) {
+			_ = old.Close(context.Background())
+		}(prevGW)
+	}
 	a.server.connecting = false
 	a.server.connected = true
-	a.server.lost = false
+	a.server.connLife.lost = false
 	a.server.clientID = boot.ClientID
-	a.applyBootstrapV2(boot)
+	a.applyBootstrapSnapshot(boot)
 	a.acceptServerStatus(boot.ServerStatus)
 	a.server.lastErr = ""
 	a.server.plugins = boot.Plugins
 	a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 	a.applyServerState(boot.State)
-	a.onAgentServerConnected(boot.AgentIndex, sameEpoch)
+	a.onAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch)
 	a.onTerminalServerConnected(boot.Terminals)
-	a.syncRemoteHostsFromLocalServer()
+	if len(boot.Hosts) > 0 {
+		a.applyHostsListOutput(kongd.HostsListOutput{Hosts: boot.Hosts})
+	} else if len(boot.MeshNodes) == 0 {
+		a.syncRemoteHostsFromLocalServer()
+	}
 	a.refreshIngressPairedClientsAsync()
 	if !a.isDesktopPlatform() {
 		if !sameEpoch {
@@ -365,20 +396,24 @@ func (a *app) applyFastResumedGateway(cli *kongd.Client, boot kongd.BootstrapOut
 	}
 	sameEpoch := sameKongdProcessEpoch(a.server.status, boot.ServerStatus)
 	a.server.connected = true
-	a.server.lost = false
+	a.server.connLife.lost = false
 	if cli != nil {
-		_, _, a.server.resumed, _ = cli.Info()
+		_, _, a.server.connLife.resumed, _ = cli.Info()
 	}
 	a.server.clientID = boot.ClientID
-	a.applyBootstrapV2(boot)
+	a.applyBootstrapSnapshot(boot)
 	a.acceptServerStatus(boot.ServerStatus)
 	a.server.lastErr = ""
 	a.server.plugins = boot.Plugins
 	a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 	a.applyServerState(boot.State)
-	a.reconcileAgentServerConnected(boot.AgentIndex, sameEpoch, !sameEpoch)
+	a.reconcileAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch, !sameEpoch)
 	a.onTerminalServerConnected(boot.Terminals)
-	a.syncRemoteHostsFromLocalServer()
+	if len(boot.Hosts) > 0 {
+		a.applyHostsListOutput(kongd.HostsListOutput{Hosts: boot.Hosts})
+	} else if len(boot.MeshNodes) == 0 {
+		a.syncRemoteHostsFromLocalServer()
+	}
 	if !a.isDesktopPlatform() {
 		if !sameEpoch {
 			a.resetLiveActivitySyncState()
@@ -723,7 +758,7 @@ type inlineTestGatewayMarker interface {
 // isInlineTestGateway reports whether the active gateway is a pure in-memory
 // test double (no real *kongd.Client transport) running in a headless test.
 func (a *app) isInlineTestGateway() bool {
-	if a == nil || a.runtimeReady {
+	if a == nil || a.winLifecycle.runtimeReady {
 		return false
 	}
 	gw := a.gateway()
@@ -838,141 +873,6 @@ func (a *app) storeNodeConfig(nodeID string, nc kongd.NodeConfig) {
 		st.NodeConfig = &cp
 	}
 	a.gw.mu.Unlock()
-}
-
-// applyMeshNodesSnapshot updates the unified client mesh node table from bootstrap
-// or mesh_nodes_changed events and refreshes remote session indices.
-func (a *app) applyMeshNodesSnapshot(nodes []kongd.MeshNodeSummary) {
-	if a == nil {
-		return
-	}
-	var wentOffline, cameOnline []string
-	a.gw.mu.Lock()
-	if a.gw.nodes == nil {
-		a.gw.nodes = make(map[string]*meshNodeState, len(nodes))
-	}
-	for _, st := range a.gw.nodes {
-		if st != nil {
-			st.inMesh = false
-		}
-	}
-	hostKeep := make(map[string]bool, len(a.gw.hosts))
-	for _, h := range a.gw.hosts {
-		if strings.TrimSpace(h.ID) != "" {
-			hostKeep[h.ID] = true
-		}
-	}
-	for _, summary := range nodes {
-		id := strings.TrimSpace(summary.ID)
-		if id == "" {
-			continue
-		}
-		st := a.gw.nodes[id]
-		wasConnected := false
-		if st == nil {
-			st = &meshNodeState{serverConnState: serverConnState{gen: 1}}
-			a.gw.nodes[id] = st
-		} else {
-			wasConnected = st.connected
-		}
-		st.Summary = summary
-		st.inMesh = true
-		if summary.NodeConfig != nil {
-			cp := *summary.NodeConfig
-			kongd.NormalizeNodeConfig(&cp)
-			st.NodeConfig = &cp
-			if a.gw.nodeConfigs == nil {
-				a.gw.nodeConfigs = make(map[string]kongd.NodeConfig)
-			}
-			a.gw.nodeConfigs[id] = cp
-		}
-		if !summary.IsIngress {
-			if st.record.ID == "" {
-				st.record.ID = id
-			}
-			if summary.HostID != "" {
-				st.record.HostID = summary.HostID
-			}
-			if summary.Label != "" {
-				st.record.Label = summary.Label
-			}
-			st.connected = summary.Online
-			st.connecting = summary.Connecting
-			st.authFailed = summary.AuthFailed
-			st.authErr = summary.AuthError
-			st.channelStatuses = slices.Clone(summary.ChannelStatuses)
-			st.transportKind = summary.ActiveRoute
-			st.activeEndpoint = summary.ActiveEndpoint
-			st.irohPathKind = summary.IrohPathKind
-			st.rttMs = int64(summary.RTTMs)
-			st.disconnectCount = summary.DisconnectCount
-			st.lastDisconnectReason = summary.LastDisconnectReason
-			st.lastErr = summary.LastError
-			if wasConnected && !summary.Online {
-				st.gen++
-				wentOffline = append(wentOffline, id)
-			} else if !wasConnected && summary.Online {
-				st.gen++
-				cameOnline = append(cameOnline, id)
-			}
-			if len(summary.AgentIndex.Projects) > 0 || len(summary.AgentIndex.Sessions) > 0 || len(summary.AgentIndex.ArchivedSessions) > 0 || summary.AgentIndex.Revision > 0 {
-				st.agentIndex = qualifyAgentIndex(id, summary.AgentIndex)
-			}
-			if len(summary.Terminals) > 0 {
-				st.terminals = qualifyTerminalInfos(id, summary.Terminals)
-			}
-		}
-	}
-	for id, st := range a.gw.nodes {
-		if st == nil || (!st.inMesh && !hostKeep[id] && !st.connected) {
-			delete(a.gw.nodes, id)
-		}
-	}
-	a.gw.mu.Unlock()
-
-	for _, summary := range nodes {
-		id := strings.TrimSpace(summary.ID)
-		if id != "" && !summary.IsIngress && len(summary.Drafts) > 0 {
-			a.applyServerDraftsSnapshot(id, summary.Drafts)
-		}
-	}
-	a.rebuildMergedAgentIndex()
-	for _, id := range wentOffline {
-		a.onRemoteHostAgentDisconnected(id)
-	}
-	for _, id := range cameOnline {
-		a.reattachDisconnectedSessionsForServer(id, false)
-		if a.hasOpenPaneForServer(id) {
-			a.ensureModelCatalogsForServerAsync(id)
-		}
-	}
-	if len(cameOnline) > 0 && !a.isDesktopPlatform() {
-		a.syncLiveActivityTokensToAllServers()
-	}
-}
-
-// applyBootstrapV2 ingests v2 server-owned MeshProfile, NodeConfig, Drafts, and
-// aggregated MeshNodes returned by server.bootstrap.
-func (a *app) applyBootstrapV2(boot kongd.BootstrapOutput) {
-	if a == nil {
-		return
-	}
-	if boot.MeshProfile != nil {
-		a.applyServerMeshProfileLive(*boot.MeshProfile)
-	}
-	if boot.NodeConfig != nil {
-		hid := strings.TrimSpace(boot.ServerStatus.HostID)
-		a.storeNodeConfig(hid, *boot.NodeConfig)
-		if a.isDesktopPlatform() {
-			a.applyLocalNodeOnboarding(*boot.NodeConfig)
-		}
-	}
-	if len(boot.MeshNodes) > 0 {
-		a.applyMeshNodesSnapshot(boot.MeshNodes)
-	}
-	if len(boot.Drafts) > 0 {
-		a.applyServerDraftsSnapshot(localServerID, boot.Drafts)
-	}
 }
 
 func (a *app) applyServerDraftsSnapshot(serverID string, drafts map[string]agentsvc.ComposerDraft) {

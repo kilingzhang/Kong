@@ -79,7 +79,7 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if !a.agent.reviewComments.editorOpen {
+	if !a.agent.mediaModals.reviewComments.editorOpen {
 		t.Fatal("expected inline diff review comment editor sheet to open on gutter tap")
 	}
 
@@ -89,7 +89,7 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 		t.Fatal("expected range end + stepper button in comment sheet")
 	}
 	tt.ClickAt(plusBtn.Bounds.X+plusBtn.Bounds.W/2, plusBtn.Bounds.Y+plusBtn.Bounds.H/2)
-	a.agent.reviewComments.editorDraft = "Guard nil error before calling verifyState"
+	a.agent.mediaModals.reviewComments.editorDraft = "Guard nil error before calling verifyState"
 	tt.Frame()
 
 	saveBtn, ok := tt.AccessByRole(ui.RoleButton, tx.GitReviewSaveComment())

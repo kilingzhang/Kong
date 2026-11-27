@@ -11,6 +11,44 @@ import (
 
 const hotSessionAttachLimit = 6
 
+// recordHydrateTurnMeta persists authoritative per-turn status, raw server item
+// count (before client-side compaction merges), timing metadata, and omitted
+// item state from both initial hydrate and older-turn paging responses.
+func (sv *agentSessionView) recordHydrateTurnMeta(t agentsvc.HydrateTurn) {
+	if sv == nil || t.TurnID == "" {
+		return
+	}
+	if sv.turnStatus == nil {
+		sv.turnStatus = make(map[string]string)
+	}
+	if t.Status != "" {
+		sv.turnStatus[t.TurnID] = t.Status
+	}
+	if sv.turnServerItemCount == nil {
+		sv.turnServerItemCount = make(map[string]int)
+	}
+	sv.turnServerItemCount[t.TurnID] = len(t.Items)
+	if t.StartedAtMs > 0 {
+		if sv.disclosures.turnStartedAtMs == nil {
+			sv.disclosures.turnStartedAtMs = make(map[string]int64)
+		}
+		sv.disclosures.turnStartedAtMs[t.TurnID] = t.StartedAtMs
+	}
+	if t.DurationMs > 0 {
+		if sv.disclosures.turnDurationMs == nil {
+			sv.disclosures.turnDurationMs = make(map[string]int64)
+		}
+		sv.disclosures.turnDurationMs[t.TurnID] = t.DurationMs
+	}
+	if t.CompletedAtMs > 0 {
+		if sv.disclosures.turnCompletedAtMs == nil {
+			sv.disclosures.turnCompletedAtMs = make(map[string]int64)
+		}
+		sv.disclosures.turnCompletedAtMs[t.TurnID] = t.CompletedAtMs
+	}
+	sv.setTurnOmittedFromHydrateTurn(t)
+}
+
 // buildKnownTurnFingerprints summarizes completed turns already in memory so
 // agent.session.attach can omit unchanged historical turns on re-hydration.
 func buildKnownTurnFingerprints(sv *agentSessionView) []agentsvc.KnownTurnFingerprint {
@@ -35,14 +73,20 @@ func buildKnownTurnFingerprints(sv *agentSessionView) []agentsvc.KnownTurnFinger
 			order = append(order, acc)
 		}
 		acc.itemCount++
-		if !ri.Completed || ri.Status == "running" || ri.DetailTruncated {
+		if !ri.Completed || ri.Status == "running" {
 			acc.allDone = false
 		}
 	}
 	out := make([]agentsvc.KnownTurnFingerprint, 0, len(order))
 	for _, acc := range order {
-		if sv.turnOmitted != nil && sv.turnOmitted[acc.turnID] != nil && sv.turnOmitted[acc.turnID].Count > 0 {
+		if sv.hydration.repairTurns[acc.turnID] {
+			// Hold back turns whose cached overlays were discarded as transient so
+			// the server re-sends them with authoritative overlay state.
 			continue
+		}
+		omitted := 0
+		if sv.olderPull.turnOmitted != nil && sv.olderPull.turnOmitted[acc.turnID] != nil && sv.olderPull.turnOmitted[acc.turnID].Count > 0 {
+			omitted = sv.olderPull.turnOmitted[acc.turnID].Count
 		}
 		status := ""
 		if sv.turnStatus != nil {
@@ -55,10 +99,15 @@ func buildKnownTurnFingerprints(sv *agentSessionView) []agentsvc.KnownTurnFinger
 				status = "completed"
 			}
 		}
+		itemCount := acc.itemCount
+		if sv.turnServerItemCount != nil && sv.turnServerItemCount[acc.turnID] > 0 {
+			itemCount = sv.turnServerItemCount[acc.turnID]
+		}
 		out = append(out, agentsvc.KnownTurnFingerprint{
-			TurnID:    acc.turnID,
-			Status:    status,
-			ItemCount: acc.itemCount,
+			TurnID:       acc.turnID,
+			Status:       status,
+			ItemCount:    itemCount,
+			OmittedItems: omitted,
 		})
 	}
 	return out
@@ -141,7 +190,7 @@ func (a *app) selectHotSessionsToDetach(desired map[string]struct{}) []string {
 		ownerSID, _ := splitServerEntityID(sid)
 		byServer[ownerSID] = append(byServer[ownerSID], candidate{
 			sid:        sid,
-			lastViewed: sv.lastViewedAt,
+			lastViewed: sv.hydration.lastViewedAt,
 		})
 	}
 	var toDetach []string

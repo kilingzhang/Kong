@@ -1,7 +1,13 @@
 package main
 
 import (
+	"github.com/egoist/mygo/ui/markdown"
+)
+
+import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -10,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -110,8 +117,8 @@ func setupFilePreviewAgentApp(t *testing.T, lang string) (*agentTestHarness, *ap
 	a.material = 0
 	a.motion = int(motionOff) // deterministic 1-frame settle unless explicitly testing motion
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentsvc.AccountStatus{SignedIn: true},
@@ -346,7 +353,7 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 		t.Fatalf("expected preview pane to right of chat pane: left=%+v right=%+v", leftBounds, rightBounds)
 	}
 
-	fp := a.filePreviews[rightBlk.ID]
+	fp := a.paneMaps.filePreviews[rightBlk.ID]
 	if fp == nil {
 		t.Fatal("missing filePreviewPane state")
 	}
@@ -399,7 +406,7 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 	if stash == nil || stash.Blocks[rightBlk.ID] == nil {
 		t.Fatalf("expected preview pane parked under session %q, stash=%+v", s1.ID, stash)
 	}
-	if rightBlk.FilePath != svcGo || a.filePreviews[rightBlk.ID] == nil {
+	if rightBlk.FilePath != svcGo || a.paneMaps.filePreviews[rightBlk.ID] == nil {
 		t.Fatalf("expected parked preview to keep its file and state, got %+v", rightBlk)
 	}
 
@@ -435,29 +442,29 @@ func TestFilePreviewMarkdownModesFindWrapCopyTimerAndFallbacks(t *testing.T) {
 	if rightBlk == nil {
 		t.Fatal("missing right preview block")
 	}
-	fp := a.filePreviews[rightBlk.ID]
-	if fp.kind != fileKindMarkdown || !fp.mdPreviewMode {
-		t.Fatalf("expected Markdown rendered mode by default, got kind=%d mdPreviewMode=%v", fp.kind, fp.mdPreviewMode)
+	fp := a.paneMaps.filePreviews[rightBlk.ID]
+	if fp.kind != fileKindMarkdown || !fp.mdView.mdPreviewMode {
+		t.Fatalf("expected Markdown rendered mode by default, got kind=%d mdPreviewMode=%v", fp.kind, fp.mdView.mdPreviewMode)
 	}
 	click(t, tt, a.msg().FilePreviewModeSource())
 	tt.Frame()
-	if fp.mdPreviewMode {
+	if fp.mdView.mdPreviewMode {
 		t.Fatal("expected Source button to switch Markdown preview to source editor")
 	}
 	click(t, tt, a.msg().FilePreviewModeRendered())
 	tt.Frame()
-	if !fp.mdPreviewMode {
+	if !fp.mdView.mdPreviewMode {
 		t.Fatal("expected Preview button to switch back to rendered Markdown")
 	}
 
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: readme, Line: 45})
 	tt.Frame()
-	if !fp.mdPreviewMode {
+	if !fp.mdView.mdPreviewMode {
 		t.Fatal("expected opening README.md:45 to keep the default Rendered Preview mode")
 	}
 	click(t, tt, a.msg().FilePreviewJumpTarget("45"))
 	tt.Frame()
-	if fp.mdPreviewMode {
+	if fp.mdView.mdPreviewMode {
 		t.Fatal("expected the L45 jump pill to switch to Source mode")
 	}
 	assertLineVisibleAndHighlighted(t, tt, fp, 45)
@@ -580,7 +587,7 @@ func TestFilePreviewMarkdownModesFindWrapCopyTimerAndFallbacks(t *testing.T) {
 	if len(remaining) != 1 || remaining[0] != chatID {
 		t.Fatalf("expected single chat pane remaining after close, got %v", remaining)
 	}
-	if _, ok := a.filePreviews[rightBlk.ID]; ok {
+	if _, ok := a.paneMaps.filePreviews[rightBlk.ID]; ok {
 		t.Fatal("expected filePreviews map entry to be cleaned up on close")
 	}
 }
@@ -602,7 +609,7 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 	if pane == nil {
 		t.Fatal("expected an image preview split")
 	}
-	fp := a.filePreviews[pane.ID]
+	fp := a.paneMaps.filePreviews[pane.ID]
 	name := filepath.Base(imagePath)
 	tile, ok := tt.AccessByRole(ui.RoleButton, name)
 	if !ok || tile.Bounds.W <= 0 || tile.Bounds.H <= 0 {
@@ -611,7 +618,7 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 	x, y := tile.Bounds.X+tile.Bounds.W/2, tile.Bounds.Y+tile.Bounds.H/2
 	tt.ClickAt(tile.Bounds.X-20, y)
 	tt.Frame()
-	if a.agent.imagePreview.open {
+	if a.agent.mediaModals.imagePreview.open {
 		t.Fatal("clicking next to the image opened the overlay")
 	}
 	saveMMRenderSnapshot(t, tt, "file_preview_image_split.png")
@@ -626,8 +633,8 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 	} {
 		tt.ClickAt(x, y)
 		tt.Frame()
-		preview := a.agent.imagePreview
-		if !preview.open || preview.src != fp.imgSrc || preview.label != name ||
+		preview := a.agent.mediaModals.imagePreview
+		if !preview.open || preview.src != fp.mediaView.imgSrc || preview.label != name ||
 			preview.width != 1280 || preview.height != 800 || preview.size != int64(len(data)) {
 			t.Fatalf("expected the loaded split image and its metadata in the shared preview, got %+v", preview)
 		}
@@ -638,7 +645,7 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 		if dismiss.name == "Escape" {
 			saveMMRenderSnapshot(t, tt, "file_preview_image_overlay.png")
 			tx := a.msg()
-			st := &a.agent.imagePreview
+			st := &a.agent.mediaModals.imagePreview
 			click(t, tt, tx.AgentImagePreviewZoomIn())
 			tt.Frame()
 			if st.zoom <= 1 || st.scroll.MaxX <= 0 || st.scroll.MaxY <= 0 {
@@ -661,10 +668,10 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 		}
 		dismiss.run()
 		tt.Frame()
-		if a.agent.imagePreview.open || a.agent.imagePreview.src != nil {
+		if a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.src != nil {
 			t.Fatalf("expected %s to close the overlay and release its reference to the image", dismiss.name)
 		}
-		if findTiledBlockByKind(wl, win, blockKindFilePreview) != pane || fp.path != imagePath || fp.imgSrc != preview.src {
+		if findTiledBlockByKind(wl, win, blockKindFilePreview) != pane || fp.path != imagePath || fp.mediaView.imgSrc != preview.src {
 			t.Fatalf("%s changed the underlying image split", dismiss.name)
 		}
 	}
@@ -696,7 +703,7 @@ func TestFilePreviewMarkdownLinkUpdatesPaneTitle(t *testing.T) {
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
-	fp := a.filePreviews[blk.ID]
+	fp := a.paneMaps.filePreviews[blk.ID]
 	if fp == nil || fp.path != aPath {
 		t.Fatalf("initial preview path = %+v", fp)
 	}
@@ -743,9 +750,9 @@ func TestFilePreviewDefaultsToRenderedAndWrap(t *testing.T) {
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
-	fp := a.filePreviews[blk.ID]
-	if fp.kind != fileKindMarkdown || !fp.mdPreviewMode {
-		t.Fatalf("expected a line-linked Markdown file to open in Rendered Preview, kind=%d preview=%v", fp.kind, fp.mdPreviewMode)
+	fp := a.paneMaps.filePreviews[blk.ID]
+	if fp.kind != fileKindMarkdown || !fp.mdView.mdPreviewMode {
+		t.Fatalf("expected a line-linked Markdown file to open in Rendered Preview, kind=%d preview=%v", fp.kind, fp.mdView.mdPreviewMode)
 	}
 	if !fp.softWrap || !fp.edState.SoftWrap {
 		t.Fatalf("expected Word Wrap on by default, softWrap=%v editor=%v", fp.softWrap, fp.edState.SoftWrap)
@@ -753,7 +760,7 @@ func TestFilePreviewDefaultsToRenderedAndWrap(t *testing.T) {
 
 	click(t, tt, a.msg().FilePreviewJumpTarget("12"))
 	tt.Frame()
-	if fp.mdPreviewMode {
+	if fp.mdView.mdPreviewMode {
 		t.Fatal("expected the L12 jump pill to open the Source view")
 	}
 	assertLineVisibleAndHighlighted(t, tt, fp, 12)
@@ -764,8 +771,8 @@ func TestFilePreviewDefaultsToRenderedAndWrap(t *testing.T) {
 	}
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: csvPath, Line: 2})
 	tt.Frame()
-	if fp.kind != fileKindCSV || !fp.csvPreviewMode {
-		t.Fatalf("expected a line-linked CSV file to open in table preview, kind=%d preview=%v", fp.kind, fp.csvPreviewMode)
+	if fp.kind != fileKindCSV || !fp.richView.csvPreviewMode {
+		t.Fatalf("expected a line-linked CSV file to open in table preview, kind=%d preview=%v", fp.kind, fp.richView.csvPreviewMode)
 	}
 }
 
@@ -782,20 +789,20 @@ func TestFilePreviewLocalizationMotionOffAndGlassClassicSurfaces(t *testing.T) {
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: svcGo, Line: 1090})
 	tt.Frame()
 	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.filePreviews[rightBlk.ID]
-	if fp.entranceAt.IsZero() {
+	fp := a.paneMaps.filePreviews[rightBlk.ID]
+	if fp.mediaView.entranceAt.IsZero() {
 		t.Fatal("expected entranceAt to be active under motionSnappy right after opening")
 	}
 	tt.Advance(180 * time.Millisecond)
 	tt.Frame()
-	if !fp.entranceAt.IsZero() {
+	if !fp.mediaView.entranceAt.IsZero() {
 		t.Fatal("expected entranceAt to clear after 140ms transition")
 	}
 
 	a.motion = int(motionOff)
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: filepath.Join(proj.RootPath, "README.md")})
 	tt.Frame()
-	if fp.mdPreviewMode != true {
+	if fp.mdView.mdPreviewMode != true {
 		t.Fatal("expected Markdown preview mode on README")
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -894,7 +901,7 @@ func TestFilePreviewHeadlessSnapshots(t *testing.T) {
 
 	clickFileLink(t, tt, "service.go:1090")
 	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.filePreviews[rightBlk.ID]
+	fp := a.paneMaps.filePreviews[rightBlk.ID]
 	assertLineVisibleAndHighlighted(t, tt, fp, 1090)
 
 	// 1. Light Glass (zh-Hans, :1090 right split)
@@ -998,7 +1005,7 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 	// then switch the same pane to gpu-box and verify codeLinkCache isolates by serverID.
 	a.bindActivePaneToSession(qSessA)
 	svA := a.agent.ensureSessionView(qSessA)
-	svA.hydrated = true
+	svA.hydration.hydrated = true
 	svA.items = []*agentRenderItem{
 		{ID: "u-a", TurnID: "t-a", Kind: "user", Completed: true, Status: "completed", Text: "hi"},
 		{ID: "a-a", TurnID: "t-a", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "See `" + docRel + ":1`"},
@@ -1008,7 +1015,7 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 
 	a.bindActivePaneToSession(qSessB)
 	svB := a.agent.ensureSessionView(qSessB)
-	svB.hydrated = true
+	svB.hydration.hydrated = true
 	svB.items = []*agentRenderItem{
 		{ID: "u-b", TurnID: "t-b", Kind: "user", Completed: true, Status: "completed", Text: "出一份文档"},
 		{
@@ -1040,11 +1047,111 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 	if rightBlk.FilePath != docAbs {
 		t.Fatalf("rightBlk.FilePath = %q, want %q", rightBlk.FilePath, docAbs)
 	}
-	fp := a.filePreviews[rightBlk.ID]
+	fp := a.paneMaps.filePreviews[rightBlk.ID]
 	if fp == nil || fp.serverID != "gpu-box" || fp.targetLine != 1 {
 		t.Fatalf("unexpected remote preview pane state: %+v", fp)
 	}
 	if !tt.HasText("Remote guide line 2") {
 		t.Fatalf("expected remote markdown preview content to load, texts=%v", tt.Texts())
+	}
+}
+
+func (fp *filePreviewPane) markdownViewOptions(c *ui.Context, t *ui.Theme, a *app, blockID string) *markdown.Options {
+	return fp.markdownViewOptionsFor(c, t, a, blockID, true, false)
+}
+
+func TestRemoteAgentCodeLinkStatRespectsBackoffAndCachesBadRequest(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := kongd.NewServer(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var statCalls atomic.Int32
+	srv.RegisterMethod("fs.stat", "test stat", false, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
+		var in kongd.FSStatInput
+		_ = json.Unmarshal(payload, &in)
+		statCalls.Add(1)
+		switch in.Path {
+		case "/bad-path":
+			return nil, kongd.NewAPIError("bad_request", 400, "invalid stat path")
+		case "/transient-err":
+			return nil, kongd.NewAPIError("internal_error", 500, "temporary stat failure")
+		default:
+			return kongd.FSStatOutput{Path: in.Path, Exists: true, Kind: "file"}, nil
+		}
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, pErr := kongd.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	cli, boot, err := kongd.Connect(context.Background(), kongd.ClientOptions{
+		Config:      cfg,
+		ClientLabel: "stat-backoff-test",
+		AutoStart:   false,
+	})
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { cli.Close(context.Background()) })
+
+	a := newApp()
+	a.server.connected = true
+	a.server.status = kongd.ServerStatus{Running: true, HostID: "local-host"}
+	remoteStatus := boot.ServerStatus
+	remoteStatus.HostID = "remote-stat-host"
+	hostRec := kongd.HostRecord{ID: "gpu-box", Label: "gpu-box", Endpoints: []string{"unix://" + cfg.SocketPath}}
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{hostRec}
+	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
+		record:        hostRec,
+		client:        cli,
+		connected:     true,
+		transportKind: "ssh",
+		status:        remoteStatus,
+	}}
+	a.gw.mu.Unlock()
+
+	for _, invalid := range []string{"", "relative/token.go", "/has\x00nul"} {
+		if exists, pending := a.agentCachedFileExistsForServer("gpu-box", invalid); exists || pending {
+			t.Fatalf("expected invalid path %q -> (false, false), got (%v, %v)", invalid, exists, pending)
+		}
+	}
+	if statCalls.Load() != 0 {
+		t.Fatalf("expected 0 RPC calls for invalid paths, got %d", statCalls.Load())
+	}
+
+	for i := 0; i < 15; i++ {
+		if exists, pending := a.agentCachedFileExistsForServer("gpu-box", "/transient-err"); exists || pending {
+			t.Fatalf("transient err check %d = (%v, %v), want (false, false)", i, exists, pending)
+		}
+	}
+	if got := statCalls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 fs.stat call during backoff cooldown (even with loaded=false), got %d", got)
+	}
+
+	for i := 0; i < 15; i++ {
+		if exists, pending := a.agentCachedFileExistsForServer("gpu-box", "/bad-path"); exists || pending {
+			t.Fatalf("bad_request check %d = (%v, %v), want (false, false)", i, exists, pending)
+		}
+	}
+	if got := statCalls.Load(); got != 2 {
+		t.Fatalf("expected exactly 2 total fs.stat calls after caching 400 bad_request, got %d", got)
 	}
 }

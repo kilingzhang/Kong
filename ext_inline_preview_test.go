@@ -57,11 +57,11 @@ func TestInlineRyugiPreviewDisclosureAndRetry(t *testing.T) {
 	if !tt.HasText("Approved") || !tt.HasText("Awaiting review") {
 		t.Fatalf("missing review status: %v", tt.Texts())
 	}
-	if len(a.extUI.inlineRyugi.previews) != 1 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
+	if len(a.subsystems.extUI.inlineRyugi.previews) != 1 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
 		t.Fatalf("expected only the latest review to open and present a retryable failure: %v", tt.Texts())
 	}
 	clickButton("Retry")
-	if len(a.extUI.inlineRyugi.previews) != 1 {
+	if len(a.subsystems.extUI.inlineRyugi.previews) != 1 {
 		t.Fatal("retry allocated another preview")
 	}
 	autoOpen = false
@@ -80,7 +80,7 @@ func TestInlineRyugiPreviewDisclosureAndRetry(t *testing.T) {
 		t.Fatal("history preview cannot be opened")
 	}
 	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
-	if len(a.extUI.inlineRyugi.previews) != 2 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
+	if len(a.subsystems.extUI.inlineRyugi.previews) != 2 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
 		t.Fatalf("expected a manually opened history card: %v", tt.Texts())
 	}
 	renderSession = false
@@ -89,7 +89,7 @@ func TestInlineRyugiPreviewDisclosureAndRetry(t *testing.T) {
 	renderSession = true
 	blk.SessionID = "review-session"
 	tt.Frame()
-	if len(a.extUI.inlineRyugi.previews) != 2 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
+	if len(a.subsystems.extUI.inlineRyugi.previews) != 2 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
 		t.Fatalf("returning to the session did not restore the selected preview: %v", tt.Texts())
 	}
 	autoOpen = false
@@ -104,20 +104,20 @@ func TestInlineRyugiPreviewDisclosureAndRetry(t *testing.T) {
 		t.Fatal("submitted review cannot be reopened")
 	}
 	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
-	if !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) || len(a.extUI.inlineRyugi.previews) != 2 {
+	if !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) || len(a.subsystems.extUI.inlineRyugi.previews) != 2 {
 		t.Fatal("manual reopen of submitted review did not reuse its page")
 	}
 	autoOpen = true
 	latest.ArtifactCard.Round++
 	tt.Frame()
-	if choice := a.extUI.inlineRyugi.choices[blk.SessionID]; choice.open != (inlineRyugiKey{}) {
+	if choice := a.subsystems.extUI.inlineRyugi.choices[blk.SessionID]; choice.open != (inlineRyugiKey{}) {
 		t.Fatal("a previous manual disclosure suppressed the new review round")
 	}
 }
 
 func TestInlineRyugiPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 	a := newApp()
-	t.Cleanup(func() { a.extUI.bridge.ClosePlugin("") })
+	t.Cleanup(func() { a.subsystems.extUI.bridge.ClosePlugin("") })
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	root := t.TempDir()
@@ -138,7 +138,7 @@ func TestInlineRyugiPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 		t.Fatal("preview page leaked between sessions")
 	}
 	for _, page := range []*inlineRyugiPreview{first, second} {
-		u, err := a.extUI.bridge.ensureOriginURL(a.serverClientFor, localServerID, kongd.PluginIssueViewTicketInput{PluginID: card.PluginID, ProjectRoot: root, RouteKind: "hub", Subpath: "document/" + card.Slug}, kongd.PluginIssueViewTicketOutput{Ticket: "ticket"})
+		u, err := a.subsystems.extUI.bridge.ensureOriginURL(a.serverClientFor, localServerID, kongd.PluginIssueViewTicketInput{PluginID: card.PluginID, ProjectRoot: root, RouteKind: "hub", Subpath: "document/" + card.Slug}, kongd.PluginIssueViewTicketOutput{Ticket: "ticket"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -149,15 +149,15 @@ func TestInlineRyugiPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 			PluginID: "ryugi", Kind: "document", Slug: fmt.Sprintf("new-%d", i), ProjectRoot: root,
 		})
 	}
-	if len(a.extUI.inlineRyugi.previews) != maxCachedInlineRyugiPreviews || a.extUI.inlineRyugi.previews[first.key] != nil {
+	if len(a.subsystems.extUI.inlineRyugi.previews) != maxCachedInlineRyugiPreviews || a.subsystems.extUI.inlineRyugi.previews[first.key] != nil {
 		t.Fatal("preview cache did not evict the least recently used page")
 	}
 	bridgeKey := [3]string{localServerID, card.PluginID, root}
-	if !a.extUI.bridge.HasInstance(bridgeKey) {
+	if !a.subsystems.extUI.bridge.HasInstance(bridgeKey) {
 		t.Fatal("eviction closed an origin still required by another preview")
 	}
 	a.closeInlineRyugiSession(blk.SessionID)
-	if a.extUI.bridge.HasInstance(bridgeKey) || len(a.extUI.inlineRyugi.previews) != 0 {
+	if a.subsystems.extUI.bridge.HasInstance(bridgeKey) || len(a.subsystems.extUI.inlineRyugi.previews) != 0 {
 		t.Fatal("session cleanup did not close its idle previews and origin")
 	}
 }
@@ -178,20 +178,20 @@ func TestInlineRyugiPreviewAdaptiveHeightAndResize(t *testing.T) {
 	var gotTall, gotLaptop, gotSplit, gotMobile, gotCustom, gotErr float32
 	tt := ui.NewTester(func(c *ui.Context) {
 		pv.composerH = 140
-		pv.chatViewportBounds = ui.Rect{W: 900, H: 1160}
+		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 1160}
 		gotTall, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
 
-		pv.chatViewportBounds = ui.Rect{W: 900, H: 736}
+		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 736}
 		gotLaptop, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
 
 		pv.composerH = 0
-		pv.chatViewportBounds = ui.Rect{W: 900, H: 360}
+		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 360}
 		gotSplit, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
 
-		pv.chatViewportBounds = ui.Rect{W: 390, H: 600}
+		pv.mdLayout.chatViewportBounds = ui.Rect{W: 390, H: 600}
 		gotMobile, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 48, true)
 
-		pv.chatViewportBounds = ui.Rect{W: 900, H: 1000}
+		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 1000}
 		page.customHeight = 840
 		gotCustom, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
 
@@ -301,13 +301,13 @@ func TestInlineRyugiRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 	sv.contentSeq++
 
 	pv := a.agent.ensurePaneView(blkID)
-	pv.pinnedBottom = true
+	pv.creating.pinnedBottom = true
 	pv.scroll.Y = 1e9
 	tt.Frame()
 	tt.Frame()
 
-	if !pv.pinnedBottom || pv.scroll.MaxY < 200 || pv.scroll.MaxY-pv.scroll.Y > 2 {
-		t.Fatalf("expected timeline pinned at bottom before link click: pinned=%v Y=%.1f MaxY=%.1f", pv.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	if !pv.creating.pinnedBottom || pv.scroll.MaxY < 200 || pv.scroll.MaxY-pv.scroll.Y > 2 {
+		t.Fatalf("expected timeline pinned at bottom before link click: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
 	}
 
 	if !a.openAgentRyugiArtifactLink(blkID, "", "http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX") {
@@ -323,7 +323,7 @@ func TestInlineRyugiRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatalf("expected pinnedBottom=false after revealing inline Ryugi card (frame1Y=%.1f finalY=%.1f MaxY=%.1f)", frame1Y, pv.scroll.Y, pv.scroll.MaxY)
 	}
 	if pv.scroll.MaxY-pv.scroll.Y < 100 {
@@ -382,14 +382,14 @@ func TestInlineRyugiRevealFromOffscreenCollapsedTurn(t *testing.T) {
 	sv.contentSeq++
 
 	pv := a.agent.ensurePaneView(blkID)
-	pv.pinnedBottom = true
+	pv.creating.pinnedBottom = true
 	pv.scroll.Y = 1e9
 	// Render enough frames to populate turnHeights and collapse offscreen turns.
 	for i := 0; i < 4; i++ {
 		tt.Frame()
 	}
-	if !pv.pinnedBottom || pv.scroll.MaxY < 500 || pv.scroll.MaxY-pv.scroll.Y > 2 {
-		t.Fatalf("expected overflowing timeline pinned at bottom: pinned=%v Y=%.1f MaxY=%.1f", pv.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	if !pv.creating.pinnedBottom || pv.scroll.MaxY < 500 || pv.scroll.MaxY-pv.scroll.Y > 2 {
+		t.Fatalf("expected overflowing timeline pinned at bottom: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
 	}
 
 	if !a.openAgentRyugiArtifactLink(blkID, "", "http://localhost:27320/document/OffscreenDoc123") {
@@ -399,7 +399,7 @@ func TestInlineRyugiRevealFromOffscreenCollapsedTurn(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		tt.Frame()
 	}
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatalf("expected pinnedBottom=false after revealing offscreen inline Ryugi card: Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
 	}
 	if pv.scroll.MaxY-pv.scroll.Y < 300 {
@@ -489,7 +489,7 @@ func TestRightPanelBrowserLoadErrorMatchingAndRenderProcessGone(t *testing.T) {
 
 	// Render process termination while hidden clears BrowserURL and increments recovery counter
 	// so the card reloads cleanly when next viewed instead of showing a permanent white WebView.
-	a.windowMinimized = true
+	a.winLifecycle.windowMinimized = true
 	a.handleRightPanelBrowserRenderProcessGone(s, nil, "terminated")
 	if s.BrowserCrashRecoveries != 1 {
 		t.Fatalf("expected BrowserCrashRecoveries=1, got %d", s.BrowserCrashRecoveries)

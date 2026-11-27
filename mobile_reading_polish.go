@@ -24,7 +24,7 @@ func (a *app) observeMobileStreamHaptics(c *ui.Context, sessID string, sv *agent
 	if a == nil || c == nil || sv == nil || sessID == "" {
 		return
 	}
-	st := &a.agent.streamHaptics
+	st := &a.agent.mediaModals.streamHaptics
 	if !a.useTouchUI(c) || !isFocused || c.WindowHidden() || !a.prefs.Interface.StreamHaptics {
 		st.seeded = false
 		st.lastTextLen = 0
@@ -65,7 +65,7 @@ func (a *app) observeMobileStreamHaptics(c *ui.Context, sessID string, sv *agent
 		st.testHook()
 		return
 	}
-	if a.runtimeReady && !a.isDesktopPlatform() {
+	if a.winLifecycle.runtimeReady && !a.isDesktopPlatform() {
 		mygo.Haptics.Selection()
 	}
 }
@@ -96,21 +96,21 @@ func clearAgentDisclosureAnchor(pv *agentPaneView) {
 	if pv == nil {
 		return
 	}
-	pv.disclosureAnchorKey = ""
-	pv.disclosureAnchorTargetY = 0
-	pv.disclosureAnchorCurrentY = 0
-	pv.disclosureAnchorObserved = false
-	pv.disclosureAnchorFrames = 0
+	pv.scrollAnchor.disclosureAnchorKey = ""
+	pv.scrollAnchor.disclosureAnchorTargetY = 0
+	pv.scrollAnchor.disclosureAnchorCurrentY = 0
+	pv.scrollAnchor.disclosureAnchorObserved = false
+	pv.scrollAnchor.disclosureAnchorFrames = 0
 }
 
 func trackAgentDisclosureAnchor(pv *agentPaneView, key string, el ui.Element) {
-	if pv == nil || key == "" || pv.disclosureAnchorKey != key {
+	if pv == nil || key == "" || pv.scrollAnchor.disclosureAnchorKey != key {
 		return
 	}
 	el.Draw(func(_ *ui.Painter, r ui.Rect) {
-		if pv.disclosureAnchorKey == key {
-			pv.disclosureAnchorCurrentY = r.Y
-			pv.disclosureAnchorObserved = true
+		if pv.scrollAnchor.disclosureAnchorKey == key {
+			pv.scrollAnchor.disclosureAnchorCurrentY = r.Y
+			pv.scrollAnchor.disclosureAnchorObserved = true
 		}
 	})
 }
@@ -126,30 +126,30 @@ func armAgentDisclosureAnchor(pv *agentPaneView, key string, el ui.Element, disa
 	if b.H <= 0 {
 		return
 	}
-	pv.disclosureAnchorKey = key
-	pv.disclosureAnchorTargetY = b.Y
-	pv.disclosureAnchorCurrentY = b.Y
-	pv.disclosureAnchorObserved = false
+	pv.scrollAnchor.disclosureAnchorKey = key
+	pv.scrollAnchor.disclosureAnchorTargetY = b.Y
+	pv.scrollAnchor.disclosureAnchorCurrentY = b.Y
+	pv.scrollAnchor.disclosureAnchorObserved = false
 	if disableMotion {
-		pv.disclosureAnchorFrames = 3
+		pv.scrollAnchor.disclosureAnchorFrames = 3
 	} else {
-		pv.disclosureAnchorFrames = 36
+		pv.scrollAnchor.disclosureAnchorFrames = 36
 	}
 }
 
 func applyAgentDisclosureScrollAnchor(c *ui.Context, pv *agentPaneView) {
-	if pv == nil || pv.disclosureAnchorKey == "" || pv.disclosureAnchorFrames <= 0 {
+	if pv == nil || pv.scrollAnchor.disclosureAnchorKey == "" || pv.scrollAnchor.disclosureAnchorFrames <= 0 {
 		return
 	}
 	// Never fight active user scrolling (wheel, trackpad, touch pan, scrollbar drag)
 	// or live bottom auto-follow.
-	if pv.scroll.Active() || pv.scroll.Scrolling() || pv.pinnedBottom {
+	if pv.scroll.Active() || pv.scroll.Scrolling() || pv.creating.pinnedBottom {
 		clearAgentDisclosureAnchor(pv)
 		return
 	}
-	if pv.disclosureAnchorObserved {
-		delta := pv.disclosureAnchorCurrentY - pv.disclosureAnchorTargetY
-		pv.disclosureAnchorObserved = false
+	if pv.scrollAnchor.disclosureAnchorObserved {
+		delta := pv.scrollAnchor.disclosureAnchorCurrentY - pv.scrollAnchor.disclosureAnchorTargetY
+		pv.scrollAnchor.disclosureAnchorObserved = false
 		if delta > 0.5 || delta < -0.5 {
 			nextY := max(float32(0), min(pv.scroll.MaxY, pv.scroll.Y+delta))
 			if nextY != pv.scroll.Y {
@@ -160,8 +160,8 @@ func applyAgentDisclosureScrollAnchor(c *ui.Context, pv *agentPaneView) {
 			}
 		}
 	}
-	pv.disclosureAnchorFrames--
-	if pv.disclosureAnchorFrames <= 0 || (!pv.disclosureAnimating && pv.holdScrollFrames <= 0) {
+	pv.scrollAnchor.disclosureAnchorFrames--
+	if pv.scrollAnchor.disclosureAnchorFrames <= 0 || (!pv.scrollAnchor.disclosureAnimating && pv.scrollAnchor.holdScrollFrames <= 0) {
 		clearAgentDisclosureAnchor(pv)
 	}
 }

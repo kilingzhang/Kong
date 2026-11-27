@@ -19,19 +19,19 @@ func (a *app) renderStructuredPreviewFooter(c *ui.Context, p uiPalette, tx local
 	switch fp.kind {
 	case fileKindJSONL:
 		label = "JSONL"
-		if fp.jsonlData != nil {
-			count = tx.FilePreviewJSONLEvents(len(fp.jsonlData.Events))
+		if fp.richView.jsonlData != nil {
+			count = tx.FilePreviewJSONLEvents(len(fp.richView.jsonlData.Events))
 		}
 	case fileKindNotebook:
 		label = "IPYNB"
-		if fp.notebookData != nil {
-			count = tx.FilePreviewStatusCells(len(fp.notebookData.Cells))
+		if fp.richView.notebookData != nil {
+			count = tx.FilePreviewStatusCells(len(fp.richView.notebookData.Cells))
 		}
 	case fileKindPatch:
 		label = tx.FilePreviewPatchLabel()
-		if fp.patchData != nil {
-			count = tx.FilePreviewPatchFiles(len(fp.patchData.Files))
-			adds, dels := fp.patchData.Additions, fp.patchData.Deletions
+		if fp.richView.patchData != nil {
+			count = tx.FilePreviewPatchFiles(len(fp.richView.patchData.Files))
+			adds, dels := fp.richView.patchData.Additions, fp.richView.patchData.Deletions
 			extra = func() {
 				if adds > 0 {
 					ui.Text(c, "+"+strconv.Itoa(adds)).FontSize(11).TextColor(p.Success).FontFeatures("tnum").SingleLine()
@@ -43,23 +43,23 @@ func (a *app) renderStructuredPreviewFooter(c *ui.Context, p uiPalette, tx local
 		}
 	case fileKindSQLite:
 		label = "SQLITE"
-		if fp.sqliteData != nil {
-			count = tx.FilePreviewStatusTables(len(fp.sqliteData.Tables))
+		if fp.richView.sqliteData != nil {
+			count = tx.FilePreviewStatusTables(len(fp.richView.sqliteData.Tables))
 		}
 	case fileKindConfig:
-		if fp.configData != nil {
-			label = strings.ToUpper(fp.configData.Format)
+		if fp.richView.configData != nil {
+			label = strings.ToUpper(fp.richView.configData.Format)
 			if label == "" {
 				label = "CONFIG"
 			}
-			count = tx.FilePreviewStatusKeys(fp.configData.KeyCount)
+			count = tx.FilePreviewStatusKeys(fp.richView.configData.KeyCount)
 		} else {
 			label = "CONFIG"
 		}
 	case fileKindEnv:
 		label = "ENV"
-		if fp.envData != nil {
-			count = tx.FilePreviewStatusKeys(fp.envData.KeyCount)
+		if fp.richView.envData != nil {
+			count = tx.FilePreviewStatusKeys(fp.richView.envData.KeyCount)
 		}
 	default:
 		return false

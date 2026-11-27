@@ -70,12 +70,6 @@ func (a *app) applyScheduledTasksList(serverID string, res agentsvc.ScheduledTas
 	st.err = ""
 }
 
-func (a *app) refreshAllScheduledTasksAsync() {
-	for _, sid := range a.scheduledTasksServerIDs() {
-		a.refreshScheduledTasksForServerAsync(sid)
-	}
-}
-
 func (a *app) refreshScheduledTasksForServerAsync(serverID string) {
 	if a == nil {
 		return

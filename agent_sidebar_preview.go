@@ -36,14 +36,14 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 		return
 	}
 	sess := req.session
-	if a.agent.sidebarHoverCardID != sess.ID {
+	if a.agent.sidebarShelves.sidebarHoverCardID != sess.ID {
 		return
 	}
-	anchor := c.Resolve(a.agent.sidebarHoverCardAnchor)
+	anchor := c.Resolve(a.agent.sidebarShelves.sidebarHoverCardAnchor)
 	if anchor.Bounds().H <= 0 {
 		return
 	}
-	if elapsed := c.Now().Sub(a.agent.sidebarHoverCardSince); elapsed < agentSidebarHoverCardDelay {
+	if elapsed := c.Now().Sub(a.agent.sidebarShelves.sidebarHoverCardSince); elapsed < agentSidebarHoverCardDelay {
 		c.After(agentSidebarHoverCardDelay - elapsed)
 		return
 	}

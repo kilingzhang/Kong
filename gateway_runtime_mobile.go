@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -31,10 +32,11 @@ func (a *app) startServerRuntime() {
 		a.gw.bootstrapStore = store
 		a.gw.mu.Unlock()
 	}
+	a.initClientCache()
 	a.maybeOpenOnboardingAfterBootstrap(true)
 	a.startOrUpdateMobileHostConnector(false)
-	if pending := a.pendingOpenURL; pending != "" {
-		a.pendingOpenURL = ""
+	if pending := a.subsystems.pendingOpenURL; pending != "" {
+		a.subsystems.pendingOpenURL = ""
 		a.pairRemoteHostFromInput(pending)
 	}
 }
@@ -108,60 +110,19 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 		var hc *kongd.HostConnector[*mobileConnectedSession]
 		hc = kongd.NewHostConnector(kongd.HostConnectorConfig[*mobileConnectedSession]{
 			InitialInput: dialInputForBootstrapGateway(gw),
+			MeasureRTT: func(sess *mobileConnectedSession) (int, bool) {
+				if sess == nil || sess.cli == nil {
+					return 0, false
+				}
+				if raw := sess.cli.RawClient(); raw != nil {
+					return raw.LatestRTTMs(), true
+				}
+				return 0, false
+			},
 			Source:       gw.Source,
 			LocalNet:     a.mobileLocalNetSnapshot,
 			DialEndpoint: func(dCtx context.Context, _, ep string) (*mobileConnectedSession, error) {
-				curGW := gw
-				for _, item := range store.List() {
-					if strings.EqualFold(item.ID, gw.ID) {
-						curGW = item
-						break
-					}
-				}
-				rec := kongd.HostRecord{
-					ID:              curGW.ID,
-					HostID:          curGW.HostID,
-					Label:           curGW.Label,
-					Endpoints:       slices.Clone(curGW.Endpoints),
-					TLSFingerprint:  curGW.TLSFingerprint,
-					IrohRelayURL:    curGW.IrohRelayURL,
-					IrohDirectAddrs: slices.Clone(curGW.IrohDirectAddrs),
-					RelayURL:        curGW.RelayURL,
-					Token:           curGW.Token,
-				}
-				var sessCli GatewayClient
-				cli, err := kongd.ConnectControl(dCtx, kongd.ClientOptions{
-					Endpoint:        ep,
-					BearerToken:     rec.Token,
-					RelayURL:        rec.RelayURL,
-					TLSFingerprint:  rec.TLSFingerprint,
-					IrohRelayURL:    rec.IrohRelayURL,
-					IrohDirectAddrs: slices.Clone(rec.IrohDirectAddrs),
-					ClientLabel:     a.remoteClientLabel(),
-					AgentIndexDelta: true,
-					ClientKind:      "app",
-					P2PDial:         a.hostTransportDialer(rec, ep),
-					OnEvent: func(ev kongd.SequencedEvent) {
-						a.handleGatewaySequencedEvent(a.server.gen, ev)
-					},
-					OnDisconnect: func(dErr error) {
-						if hc != nil {
-							hc.NotifySessionLost(dErr)
-						}
-					},
-				})
-				if err != nil {
-					return nil, err
-				}
-				sessCli = wrapKongdClient(cli)
-				bootCtx, bootCancel := context.WithTimeout(dCtx, 10*time.Second)
-				boot, bErr := sessCli.Bootstrap(bootCtx)
-				bootCancel()
-				if bErr != nil {
-					_ = sessCli.Close(context.Background())
-					return nil, bErr
-				}
-				return &mobileConnectedSession{cli: sessCli, boot: boot, gw: curGW}, nil
+				return a.dialMobileBootstrapEndpoint(dCtx, ep, store, gw, &hc)
 			},
 			CloseConn: func(s *mobileConnectedSession) {
 				if s != nil && s.cli != nil {
@@ -192,7 +153,7 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 						return
 					}
 					a.server.connected = false
-					a.server.lost = true
+					a.server.connLife.lost = true
 					if dErr != nil {
 						a.server.lastErr = dErr.Error()
 					}
@@ -241,6 +202,93 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 	}()
 }
 
+func (a *app) dialMobileBootstrapEndpoint(
+	dCtx context.Context,
+	ep string,
+	store *BootstrapGatewayStore,
+	gw BootstrapGateway,
+	hcPtr **kongd.HostConnector[*mobileConnectedSession],
+) (*mobileConnectedSession, error) {
+	curGW := gw
+	for _, item := range store.List() {
+		if strings.EqualFold(item.ID, gw.ID) {
+			curGW = item
+			break
+		}
+	}
+	rec := kongd.HostRecord{
+		ID:              curGW.ID,
+		HostID:          curGW.HostID,
+		Label:           curGW.Label,
+		Endpoints:       slices.Clone(curGW.Endpoints),
+		TLSFingerprint:  curGW.TLSFingerprint,
+		IrohRelayURL:    curGW.IrohRelayURL,
+		IrohDirectAddrs: slices.Clone(curGW.IrohDirectAddrs),
+		RelayURL:        curGW.RelayURL,
+		Token:           curGW.Token,
+	}
+	a.gw.mu.RLock()
+	knownRev := a.gw.localAgentIndex.Revision
+	a.gw.mu.RUnlock()
+	knownInst := strings.TrimSpace(a.server.status.InstanceID)
+	var dialedCli atomic.Pointer[kongd.Client]
+	cli, err := kongd.ConnectControl(dCtx, kongd.ClientOptions{
+		Endpoint:          ep,
+		BearerToken:       rec.Token,
+		RelayURL:          rec.RelayURL,
+		TLSFingerprint:    rec.TLSFingerprint,
+		IrohRelayURL:      rec.IrohRelayURL,
+		IrohDirectAddrs:   slices.Clone(rec.IrohDirectAddrs),
+		ClientLabel:     a.remoteClientLabel(),
+		AgentIndexDelta: true,
+		Bootstrap: kongd.ClientBootstrapOptions{
+			OmitArchived:       true,
+			OmitMutationIndex:  true,
+			KnownIndexRevision: knownRev,
+			KnownInstanceID:    knownInst,
+			KnownPeerRevisions: a.currentKnownPeerRevisions(),
+		},
+		ClientKind: "app",
+		P2PDial:    a.hostTransportDialer(rec, ep),
+		OnEvent: func(ev kongd.SequencedEvent) {
+			a.handleGatewaySequencedEvent(a.server.gen, ev)
+		},
+		OnRTT: func(rttMs int) {
+			mine := dialedCli.Load()
+			if mine == nil || a.activeKongdClient() != mine {
+				return
+			}
+			a.updateActiveGatewayRTT(curGW.ID, int64(rttMs))
+			if hcPtr != nil && *hcPtr != nil {
+				ep := mine.Endpoint()
+				(*hcPtr).ReportLiveRTT(classifyEndpointTransport(ep), ep, rttMs)
+			}
+		},
+		OnDisconnect: func(dErr error) {
+			mine := dialedCli.Load()
+			if mine == nil || a.activeKongdClient() != mine {
+				return
+			}
+			if hcPtr != nil && *hcPtr != nil {
+				(*hcPtr).NotifySessionLost(dErr)
+			}
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	dialedCli.Store(cli)
+	sessCli := wrapKongdClient(cli)
+	bootCtx, bootCancel := context.WithTimeout(dCtx, 10*time.Second)
+	boot, bErr := sessCli.Bootstrap(bootCtx)
+	bootCancel()
+	if bErr != nil {
+		_ = sessCli.Close(context.Background())
+		return nil, bErr
+	}
+	return &mobileConnectedSession{cli: sessCli, boot: boot, gw: curGW}, nil
+}
+
 func (a *app) notifyMobileSessionLost(err error) {
 	if a == nil || a.allowQuit {
 		return
@@ -262,7 +310,7 @@ func (a *app) triggerMobileAutoConnectIfNeeded() {
 	a.startOrUpdateMobileHostConnector(false)
 }
 
-func (*app) isTestAutoQuit() bool                     { return false }
+func (*app) isTestAutoQuit() bool                   { return false }
 func (*app) applyDesktopServerPolicy(*kongd.Config) {}
 func (*app) stopIsolatedServerIfIdle()              {}
 
@@ -272,7 +320,6 @@ func (a *app) remoteHostStore() remoteHostStore {
 	}
 	return nil
 }
-
 
 func (*app) installRemoteServerOverSSH(_ string, onDone func(error)) {
 	if onDone != nil {

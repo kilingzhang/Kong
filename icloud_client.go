@@ -103,35 +103,35 @@ func (a *app) shouldDisableRealAppleCloud() bool {
 }
 
 func (a *app) ensureAppleCloudService() cloudPeerDiscoveryBackend {
-	a.cloudMesh.mu.Lock()
-	svc := a.cloudMesh.backend
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Lock()
+	svc := a.subsystems.cloudMesh.backend
+	a.subsystems.cloudMesh.mu.Unlock()
 	if svc != nil {
 		return svc
 	}
-	a.cloudMesh.backendInitOnce.Do(func() {
+	a.subsystems.cloudMesh.backendInitOnce.Do(func() {
 		if a.shouldDisableRealAppleCloud() {
-			a.cloudMesh.mu.Lock()
-			a.cloudMesh.status = applecloud.AccountStatus{State: "unsupported", ContainerID: "iCloud.app.kong"}
-			a.cloudMesh.mu.Unlock()
+			a.subsystems.cloudMesh.mu.Lock()
+			a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "unsupported", ContainerID: "iCloud.app.kong"}
+			a.subsystems.cloudMesh.mu.Unlock()
 			return
 		}
 		created, err := applecloud.NewService()
-		a.cloudMesh.mu.Lock()
-		defer a.cloudMesh.mu.Unlock()
+		a.subsystems.cloudMesh.mu.Lock()
+		defer a.subsystems.cloudMesh.mu.Unlock()
 		if err != nil {
 			detail := err.Error()
 			if errors.Is(err, errors.ErrUnsupported) {
 				detail = ""
 			}
-			a.cloudMesh.status = applecloud.AccountStatus{State: "unsupported", ContainerID: "iCloud.app.kong", Detail: detail}
+			a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "unsupported", ContainerID: "iCloud.app.kong", Detail: detail}
 			return
 		}
-		a.cloudMesh.backend = created
+		a.subsystems.cloudMesh.backend = created
 	})
-	a.cloudMesh.mu.Lock()
-	defer a.cloudMesh.mu.Unlock()
-	return a.cloudMesh.backend
+	a.subsystems.cloudMesh.mu.Lock()
+	defer a.subsystems.cloudMesh.mu.Unlock()
+	return a.subsystems.cloudMesh.backend
 }
 
 // fetchICloudPeerHosts reads KongMeshZone NodeCard entries and updates mobile bootstrap gateways.
@@ -142,16 +142,16 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 		return nil
 	}
 	st, err := svc.Status(ctx)
-	a.cloudMesh.mu.Lock()
+	a.subsystems.cloudMesh.mu.Lock()
 	if err != nil {
-		a.cloudMesh.lastErr = err.Error()
-		a.cloudMesh.mu.Unlock()
+		a.subsystems.cloudMesh.lastErr = err.Error()
+		a.subsystems.cloudMesh.mu.Unlock()
 		return nil
 	}
-	prevScope := a.cloudMesh.accountScope
-	a.cloudMesh.status = st
-	a.cloudMesh.accountScope = strings.TrimSpace(st.AccountScope)
-	a.cloudMesh.mu.Unlock()
+	prevScope := a.subsystems.cloudMesh.accountScope
+	a.subsystems.cloudMesh.status = st
+	a.subsystems.cloudMesh.accountScope = strings.TrimSpace(st.AccountScope)
+	a.subsystems.cloudMesh.mu.Unlock()
 
 	a.gw.mu.RLock()
 	store := a.gw.bootstrapStore
@@ -161,9 +161,9 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 		if st.State == "signed_out" && store != nil {
 			store.RemoveBySource("icloud")
 		}
-		a.cloudMesh.mu.Lock()
-		a.cloudMesh.registry = nil
-		a.cloudMesh.mu.Unlock()
+		a.subsystems.cloudMesh.mu.Lock()
+		a.subsystems.cloudMesh.registry = nil
+		a.subsystems.cloudMesh.mu.Unlock()
 		return nil
 	}
 	if prevScope != "" && prevScope != strings.TrimSpace(st.AccountScope) && store != nil {
@@ -181,9 +181,9 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 	}
 	entries, err := svc.FetchNodeCards(ctx, localHID, false)
 	if err != nil {
-		a.cloudMesh.mu.Lock()
-		a.cloudMesh.lastErr = err.Error()
-		a.cloudMesh.mu.Unlock()
+		a.subsystems.cloudMesh.mu.Lock()
+		a.subsystems.cloudMesh.lastErr = err.Error()
+		a.subsystems.cloudMesh.mu.Unlock()
 		return nil
 	}
 
@@ -244,11 +244,11 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 		validEntries = append(validEntries, entry)
 	}
 
-	a.cloudMesh.mu.Lock()
-	a.cloudMesh.lastErr = ""
-	a.cloudMesh.lastSyncAt = time.Now()
-	a.cloudMesh.registry = reg
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Lock()
+	a.subsystems.cloudMesh.lastErr = ""
+	a.subsystems.cloudMesh.lastSyncAt = time.Now()
+	a.subsystems.cloudMesh.registry = reg
+	a.subsystems.cloudMesh.mu.Unlock()
 	return validEntries
 }
 
@@ -258,17 +258,17 @@ func (a *app) refreshAppleCloudStatus(ctx context.Context) applecloud.AccountSta
 		return applecloud.AccountStatus{}
 	}
 	st, err := svc.Status(ctx)
-	a.cloudMesh.mu.Lock()
+	a.subsystems.cloudMesh.mu.Lock()
 	if err != nil {
-		a.cloudMesh.lastErr = err.Error()
-		st = a.cloudMesh.status
+		a.subsystems.cloudMesh.lastErr = err.Error()
+		st = a.subsystems.cloudMesh.status
 	} else {
-		a.cloudMesh.status = st
-		a.cloudMesh.accountScope = strings.TrimSpace(st.AccountScope)
-		a.cloudMesh.lastErr = ""
-		a.cloudMesh.lastSyncAt = time.Now()
+		a.subsystems.cloudMesh.status = st
+		a.subsystems.cloudMesh.accountScope = strings.TrimSpace(st.AccountScope)
+		a.subsystems.cloudMesh.lastErr = ""
+		a.subsystems.cloudMesh.lastSyncAt = time.Now()
 	}
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Unlock()
 	return st
 }
 
@@ -277,12 +277,12 @@ func (a *app) startAppleCloudRuntime() {
 		_ = a.ensureAppleCloudService()
 		return
 	}
-	a.cloudMesh.mu.Lock()
-	a.cloudMesh.started = true
-	prevOff := a.cloudMesh.activeOff
-	a.cloudMesh.activeOff = nil
-	a.cloudMesh.lastActiveWake = time.Now()
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Lock()
+	a.subsystems.cloudMesh.started = true
+	prevOff := a.subsystems.cloudMesh.activeOff
+	a.subsystems.cloudMesh.activeOff = nil
+	a.subsystems.cloudMesh.lastActiveWake = time.Now()
+	a.subsystems.cloudMesh.mu.Unlock()
 	if prevOff != nil {
 		prevOff()
 	}
@@ -291,27 +291,27 @@ func (a *app) startAppleCloudRuntime() {
 		if a == nil || a.allowQuit {
 			return
 		}
-		a.cloudMesh.mu.Lock()
-		if !a.cloudMesh.started || time.Since(a.cloudMesh.lastActiveWake) < 1500*time.Millisecond {
-			a.cloudMesh.mu.Unlock()
+		a.subsystems.cloudMesh.mu.Lock()
+		if !a.subsystems.cloudMesh.started || time.Since(a.subsystems.cloudMesh.lastActiveWake) < 1500*time.Millisecond {
+			a.subsystems.cloudMesh.mu.Unlock()
 			return
 		}
-		a.cloudMesh.lastActiveWake = time.Now()
-		a.cloudMesh.mu.Unlock()
+		a.subsystems.cloudMesh.lastActiveWake = time.Now()
+		a.subsystems.cloudMesh.mu.Unlock()
 		a.triggerCloudMeshSyncAndPublish()
 		if !a.isDesktopPlatform() {
 			a.onMobileConnectionWake("did_become_active")
 		}
 	})
-	a.cloudMesh.mu.Lock()
-	if a.cloudMesh.started {
-		a.cloudMesh.activeOff = activeOff
+	a.subsystems.cloudMesh.mu.Lock()
+	if a.subsystems.cloudMesh.started {
+		a.subsystems.cloudMesh.activeOff = activeOff
 	} else {
-		a.cloudMesh.mu.Unlock()
+		a.subsystems.cloudMesh.mu.Unlock()
 		activeOff()
 		return
 	}
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Unlock()
 
 	// On desktop, kongd's meshRegistrar already watches OS network and CloudKit
 	// changes, publishes this host's NodeCard, and reconciles peer_nodes. Only
@@ -323,12 +323,12 @@ func (a *app) startAppleCloudRuntime() {
 
 	if svc := a.ensureAppleCloudService(); svc != nil {
 		watchCtx, cancel := context.WithCancel(context.Background())
-		a.cloudMesh.mu.Lock()
-		if a.cloudMesh.watchCancel != nil {
-			a.cloudMesh.watchCancel()
+		a.subsystems.cloudMesh.mu.Lock()
+		if a.subsystems.cloudMesh.watchCancel != nil {
+			a.subsystems.cloudMesh.watchCancel()
 		}
-		a.cloudMesh.watchCancel = cancel
-		a.cloudMesh.mu.Unlock()
+		a.subsystems.cloudMesh.watchCancel = cancel
+		a.subsystems.cloudMesh.mu.Unlock()
 		go func() {
 			for sig, err := range svc.WatchNetwork(watchCtx) {
 				if watchCtx.Err() != nil || err != nil {
@@ -345,13 +345,13 @@ func (a *app) startAppleCloudRuntime() {
 }
 
 func (a *app) stopAppleCloudRuntime() {
-	a.cloudMesh.mu.Lock()
-	a.cloudMesh.started = false
-	cancel := a.cloudMesh.watchCancel
-	a.cloudMesh.watchCancel = nil
-	activeOff := a.cloudMesh.activeOff
-	a.cloudMesh.activeOff = nil
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Lock()
+	a.subsystems.cloudMesh.started = false
+	cancel := a.subsystems.cloudMesh.watchCancel
+	a.subsystems.cloudMesh.watchCancel = nil
+	activeOff := a.subsystems.cloudMesh.activeOff
+	a.subsystems.cloudMesh.activeOff = nil
+	a.subsystems.cloudMesh.mu.Unlock()
 	if activeOff != nil {
 		activeOff()
 	}
@@ -361,9 +361,9 @@ func (a *app) stopAppleCloudRuntime() {
 }
 
 func (a *app) appleCloudStatusSnapshot() (applecloud.AccountStatus, bool, time.Time, string) {
-	a.cloudMesh.mu.Lock()
-	defer a.cloudMesh.mu.Unlock()
-	return a.cloudMesh.status, a.cloudMesh.syncing, a.cloudMesh.lastSyncAt, a.cloudMesh.lastErr
+	a.subsystems.cloudMesh.mu.Lock()
+	defer a.subsystems.cloudMesh.mu.Unlock()
+	return a.subsystems.cloudMesh.status, a.subsystems.cloudMesh.syncing, a.subsystems.cloudMesh.lastSyncAt, a.subsystems.cloudMesh.lastErr
 }
 
 func (a *app) syncLocalServerCloudMeshAsync() {
@@ -390,13 +390,13 @@ func (a *app) triggerCloudMeshSync() {
 	if a == nil || a.allowQuit {
 		return
 	}
-	a.cloudMesh.mu.Lock()
-	if a.cloudMesh.syncing {
-		a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Lock()
+	if a.subsystems.cloudMesh.syncing {
+		a.subsystems.cloudMesh.mu.Unlock()
 		return
 	}
-	a.cloudMesh.syncing = true
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.syncing = true
+	a.subsystems.cloudMesh.mu.Unlock()
 	desktop := a.isDesktopPlatform()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), cloudSyncTimeout)
@@ -415,9 +415,9 @@ func (a *app) triggerCloudMeshSync() {
 			}
 		}
 		cancel()
-		a.cloudMesh.mu.Lock()
-		a.cloudMesh.syncing = false
-		a.cloudMesh.mu.Unlock()
+		a.subsystems.cloudMesh.mu.Lock()
+		a.subsystems.cloudMesh.syncing = false
+		a.subsystems.cloudMesh.mu.Unlock()
 		a.postHubUIUpdate(func() {
 			if hasReadyPeer {
 				a.triggerMobileAutoConnectIfNeeded()
@@ -428,9 +428,9 @@ func (a *app) triggerCloudMeshSync() {
 }
 
 func (a *app) cloudRegistrySnapshot() []cloudRegistryHost {
-	a.cloudMesh.mu.Lock()
-	defer a.cloudMesh.mu.Unlock()
-	return slices.Clone(a.cloudMesh.registry)
+	a.subsystems.cloudMesh.mu.Lock()
+	defer a.subsystems.cloudMesh.mu.Unlock()
+	return slices.Clone(a.subsystems.cloudMesh.registry)
 }
 
 func (a *app) cloudRegistryDiscoveredHosts() []kongd.DiscoveredHost {
@@ -473,15 +473,15 @@ func (a *app) effectiveRelayURL() string {
 }
 
 func (a *app) syncRelaySelectionIfNeeded() {
-	if !platformDesktop || !a.server.draftReady {
+	if !platformDesktop || !a.server.prefsSync.draftReady {
 		return
 	}
 	want := strings.TrimSpace(a.effectiveRelayURL())
-	if strings.TrimSpace(a.server.draft.RelayURL) != want {
-		a.server.draft.RelayURL = want
+	if strings.TrimSpace(a.server.prefsSync.draft.RelayURL) != want {
+		a.server.prefsSync.draft.RelayURL = want
 	}
 	if !a.server.connected || a.gateway() == nil ||
-		a.server.connecting || a.server.stopping || a.server.stopRequested {
+		a.server.connecting || a.server.confirmModal.stopping || a.server.connLife.stopRequested {
 		return
 	}
 	if strings.TrimSpace(a.server.status.Settings.RelayURL) == want {

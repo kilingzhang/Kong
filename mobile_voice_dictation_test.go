@@ -17,22 +17,22 @@ import (
 )
 
 type fakeMobileVoiceService struct {
-	mu              sync.Mutex
-	available       bool
-	engine          string
-	preferredLocale string
-	speechAuth      bool
-	reqGrant        bool
-	prepLocale      string
-	prepErr         error
-	startErr        error
-	recording       bool
-	outPath         string
-	meteringStatus  mobilevoice.Status
-	transcript      string
-	transcribeErr   error
-	transcribeCh    chan struct{} // optional gate to observe transcribing phase
-	transcribeCalls int
+	mu                   sync.Mutex
+	available            bool
+	engine               string
+	preferredLocale      string
+	speechAuth           bool
+	reqGrant             bool
+	prepLocale           string
+	prepErr              error
+	startErr             error
+	recording            bool
+	outPath              string
+	meteringStatus       mobilevoice.Status
+	transcript           string
+	transcribeErr        error
+	transcribeCh         chan struct{} // optional gate to observe transcribing phase
+	transcribeCalls      int
 	stopCalls            int
 	cancelCalls          int
 	closeCalls           int
@@ -259,34 +259,34 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	deniedSvc := newReadyFakeMobileVoiceService("")
 	deniedSvc.speechAuth = false
 	deniedSvc.reqGrant = false
-	a.agent.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
+	a.agent.mediaModals.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
 		return deniedSvc, nil
 	}
 	a.agentStartVoiceDictation(blk.ID)
-	if a.agentVoiceDictationPhase(blk.ID) != voicePhaseError || a.agent.voice.errorCode != voiceErrSpeechDenied || a.agent.voice.errorAction != voiceErrActionSettings {
-		t.Fatalf("expected structured speech-denied error, got phase=%q code=%q action=%q", a.agent.voice.phase, a.agent.voice.errorCode, a.agent.voice.errorAction)
+	if a.agentVoiceDictationPhase(blk.ID) != voicePhaseError || a.agent.mediaModals.voice.errorCode != voiceErrSpeechDenied || a.agent.mediaModals.voice.errorAction != voiceErrActionSettings {
+		t.Fatalf("expected structured speech-denied error, got phase=%q code=%q action=%q", a.agent.mediaModals.voice.phase, a.agent.mediaModals.voice.errorCode, a.agent.mediaModals.voice.errorAction)
 	}
 	if pv.draft != "Keep this" {
 		t.Fatalf("expected draft untouched on permission denial, got %q", pv.draft)
 	}
 	a.agentDismissVoiceError(blk.ID)
 	if a.agentVoiceDictationPhase(blk.ID) != voicePhaseIdle {
-		t.Fatalf("expected idle after dismissing error, got %q", a.agent.voice.phase)
+		t.Fatalf("expected idle after dismissing error, got %q", a.agent.mediaModals.voice.phase)
 	}
 
 	// 2. Full record -> finalize -> transcribe flow inserts at exact cursor position & updates live metering!
 	pv.draft = "Check  please"
-	pv.composerSelStart = 6
-	pv.composerSelEnd = 6
-	pv.composerSelTracked = true
+	pv.triggerUI.composerSelStart = 6
+	pv.triggerUI.composerSelEnd = 6
+	pv.triggerUI.composerSelTracked = true
 	okSvc := newReadyFakeMobileVoiceService("mobile voice")
 	okSvc.prepLocale = "en-US"
-	a.agent.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
+	a.agent.mediaModals.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
 		return okSvc, nil
 	}
 	a.agentStartVoiceDictation(blk.ID)
 	if a.agentVoiceDictationPhase(blk.ID) != voicePhaseRecording {
-		t.Fatalf("expected recording phase, got %q", a.agent.voice.phase)
+		t.Fatalf("expected recording phase, got %q", a.agent.mediaModals.voice.phase)
 	}
 	// Polling levels actually reads live Metering() from native service (regression check for frozen waveform bug).
 	lv := a.agentVoiceLevels(blk.ID)
@@ -295,7 +295,7 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	}
 	a.agentFinishVoiceDictation(blk.ID)
 	if a.agentVoiceDictationPhase(blk.ID) != voicePhaseIdle {
-		t.Fatalf("expected idle after completed transcription, got %q (err=%q)", a.agent.voice.phase, a.agent.voice.errorCode)
+		t.Fatalf("expected idle after completed transcription, got %q (err=%q)", a.agent.mediaModals.voice.phase, a.agent.mediaModals.voice.errorCode)
 	}
 	if pv.draft != "Check mobile voice please" {
 		t.Fatalf("expected cursor-inserted transcript, got %q", pv.draft)
@@ -306,19 +306,19 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 
 	// 3. Failed transcription retains WAV file and Retry re-transcribes WITHOUT re-recording!
 	pv.draft = "Prefix:"
-	pv.composerSelTracked = false
+	pv.triggerUI.composerSelTracked = false
 	failThenOkSvc := newReadyFakeMobileVoiceService("recovered words")
 	failThenOkSvc.prepLocale = "en-US"
 	failThenOkSvc.transcribeErr = errors.New("temporary speech error")
-	a.agent.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
+	a.agent.mediaModals.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
 		return failThenOkSvc, nil
 	}
 	a.agentStartVoiceDictation(blk.ID)
 	a.agentFinishVoiceDictation(blk.ID)
-	if a.agentVoiceDictationPhase(blk.ID) != voicePhaseError || a.agent.voice.errorCode != voiceErrTranscriptionFailed || a.agent.voice.errorAction != voiceErrActionRetry {
-		t.Fatalf("expected retryable transcription error, got phase=%q code=%q action=%q", a.agent.voice.phase, a.agent.voice.errorCode, a.agent.voice.errorAction)
+	if a.agentVoiceDictationPhase(blk.ID) != voicePhaseError || a.agent.mediaModals.voice.errorCode != voiceErrTranscriptionFailed || a.agent.mediaModals.voice.errorAction != voiceErrActionRetry {
+		t.Fatalf("expected retryable transcription error, got phase=%q code=%q action=%q", a.agent.mediaModals.voice.phase, a.agent.mediaModals.voice.errorCode, a.agent.mediaModals.voice.errorAction)
 	}
-	retainedPath := a.agent.voice.retryWAVPath
+	retainedPath := a.agent.mediaModals.voice.retryWAVPath
 	if retainedPath == "" {
 		t.Fatal("expected failed transcription to retain WAV file for one-tap retry")
 	}
@@ -330,7 +330,7 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	failThenOkSvc.transcribeErr = nil
 	a.agentStartVoiceDictation(blk.ID)
 	if a.agentVoiceDictationPhase(blk.ID) != voicePhaseIdle {
-		t.Fatalf("expected idle after successful retry transcription, got %q", a.agent.voice.phase)
+		t.Fatalf("expected idle after successful retry transcription, got %q", a.agent.mediaModals.voice.phase)
 	}
 	if pv.draft != "Prefix: recovered words" {
 		t.Fatalf("expected retried transcript appended cleanly, got %q", pv.draft)
@@ -346,11 +346,11 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	// 2-segment toggle, no Send button), and navigating to Session List docks the
 	// expandable right-edge floating voice pill above the footer bar!
 	pv.draft = ""
-	pv.pendingTextReplace = nil
-	pv.composerFocused = false
-	a.phoneOnSessionList = false
+	pv.triggerUI.pendingTextReplace = nil
+	pv.compFocus.composerFocused = false
+	a.compactNavA.phoneOnSessionList = false
 	liveSvc := newReadyFakeMobileVoiceService("done")
-	a.agent.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
+	a.agent.mediaModals.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
 		return liveSvc, nil
 	}
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
@@ -390,10 +390,10 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	}
 
 	// Seed rich waveform samples so visual snapshot verifies rounded-capsule waveform rendering.
-	for i := range a.agent.voice.levels {
-		a.agent.voice.levels[i] = float32(0.15 + 0.75*float64((i*7)%11)/10.0)
+	for i := range a.agent.mediaModals.voice.levels {
+		a.agent.mediaModals.voice.levels[i] = float32(0.15 + 0.75*float64((i*7)%11)/10.0)
 	}
-	a.agent.voice.dictationStartedAt = time.Now().Add(-14 * time.Second)
+	a.agent.mediaModals.voice.dictationStartedAt = time.Now().Add(-14 * time.Second)
 	tt.Frame()
 	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
 		savePhoneSnapshotPNG(t, dir, "phone-voice-dictation-capsule-dark", tt)
@@ -401,7 +401,7 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 
 	// Navigating to Session List shows the collapsed right-edge docked pill flush to x=393;
 	// tapping expands it to show Cancel, Return-to-thread, waveform, and Confirm!
-	a.phoneOnSessionList = true
+	a.compactNavA.phoneOnSessionList = true
 	tt.Frame()
 	tt.Frame()
 	expandBtn, ok := tt.AccessByRole(ui.RoleButton, tx.MobileVoiceExpandPill())
@@ -435,12 +435,12 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	// Tapping target thread returns straight back to the active thread and collapses the pill.
 	tt.ClickAt(returnBtn.Bounds.X+returnBtn.Bounds.W/2, returnBtn.Bounds.Y+returnBtn.Bounds.H/2)
 	tt.Frame()
-	if a.phoneOnSessionList {
+	if a.compactNavA.phoneOnSessionList {
 		t.Fatal("expected tapping destination thread in expanded voice pill to navigate back to thread")
 	}
 
 	// 5. Canceling active dictation leaves draft clean and removes temp WAV.
-	wavPath := a.agent.voice.dictationWAVPath
+	wavPath := a.agent.mediaModals.voice.dictationWAVPath
 	a.agentCancelVoiceDictation(blk.ID)
 	if a.agentVoiceIsDictating(blk.ID) {
 		t.Fatal("expected dictation inactive after cancel")
@@ -453,26 +453,26 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 
 	// 6. Background interruption transitions cleanly to retryable error state.
 	bgSvc := newReadyFakeMobileVoiceService("ignored")
-	a.agent.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
+	a.agent.mediaModals.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
 		return bgSvc, nil
 	}
 	a.agentStartVoiceDictation(blk.ID)
-	gen := a.agent.voice.reqGeneration
+	gen := a.agent.mediaModals.voice.reqGeneration
 	a.handleVoiceRecordingInterruption(blk.ID, gen, "background")
-	if a.agentVoiceDictationPhase(blk.ID) != voicePhaseError || a.agent.voice.errorCode != voiceErrBackground {
-		t.Fatalf("expected background interruption error, got phase=%q code=%q", a.agent.voice.phase, a.agent.voice.errorCode)
+	if a.agentVoiceDictationPhase(blk.ID) != voicePhaseError || a.agent.mediaModals.voice.errorCode != voiceErrBackground {
+		t.Fatalf("expected background interruption error, got phase=%q code=%q", a.agent.mediaModals.voice.phase, a.agent.mediaModals.voice.errorCode)
 	}
 	a.agentDismissVoiceError(blk.ID)
 
 	// 7. Regression check: agentVoiceIsRecording("") must return true when audio-note recording is active.
 	fakeRec := &fakeTestAudioRecorder{recording: true}
-	a.agent.voice.blockID = blk.ID
-	a.agent.voice.recorder = fakeRec
+	a.agent.mediaModals.voice.blockID = blk.ID
+	a.agent.mediaModals.voice.recorder = fakeRec
 	if !a.agentVoiceIsRecording("") || !a.agentVoiceIsActive("") {
 		t.Fatal("expected agentVoiceIsRecording(\"\") and agentVoiceIsActive(\"\") to return true when recording")
 	}
-	a.agent.voice.recorder = nil
-	a.agent.voice.blockID = ""
+	a.agent.mediaModals.voice.recorder = nil
+	a.agent.mediaModals.voice.blockID = ""
 
 	// 8. Verify polish improvements:
 	//    (a) PreferBuiltInMic preference forwarding + contextual coding vocabulary extraction
@@ -481,12 +481,12 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	//    (d) Final-30s recording cap warning countdown formatting
 	a.prefs.Interface.VoicePreferBuiltInMic = true
 	pv.draft = "Check AVAudioSession in Mobilevoice.swift"
-	pv.composerSelStart = 5
-	pv.composerSelEnd = 5
-	pv.composerSelTracked = true
+	pv.triggerUI.composerSelStart = 5
+	pv.triggerUI.composerSelEnd = 5
+	pv.triggerUI.composerSelTracked = true
 	routeSvc := newReadyFakeMobileVoiceService("quickly")
 	routeSvc.prepLocale = "en-US"
-	a.agent.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
+	a.agent.mediaModals.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
 		return routeSvc, nil
 	}
 	a.agentStartVoiceDictation(blk.ID)
@@ -494,15 +494,15 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 		t.Fatal("expected VoicePreferBuiltInMic=true forwarded to StartRecording")
 	}
 	// Simulate route-lost with finalized WAV on disk -> auto-transcribes & inserts incrementally!
-	a.handleVoiceRecordingInterruption(blk.ID, a.agent.voice.reqGeneration, "route-lost")
+	a.handleVoiceRecordingInterruption(blk.ID, a.agent.mediaModals.voice.reqGeneration, "route-lost")
 	if a.agentVoiceDictationPhase(blk.ID) != voicePhaseIdle {
-		t.Fatalf("expected route-lost with captured audio to auto-transcribe to idle, got %q", a.agent.voice.phase)
+		t.Fatalf("expected route-lost with captured audio to auto-transcribe to idle, got %q", a.agent.mediaModals.voice.phase)
 	}
 	if pv.draft != "Check quickly AVAudioSession in Mobilevoice.swift" {
 		t.Fatalf("expected incremental mid-draft commit on route-lost preservation, got %q", pv.draft)
 	}
-	if pv.pendingTextReplace == nil || !pv.pendingTextReplace.HasPre || pv.pendingTextReplace.Start != 5 || pv.pendingTextReplace.End != 5 {
-		t.Fatalf("expected incremental pendingTextReplace preserving undo/caret, got %+v", pv.pendingTextReplace)
+	if pv.triggerUI.pendingTextReplace == nil || !pv.triggerUI.pendingTextReplace.HasPre || pv.triggerUI.pendingTextReplace.Start != 5 || pv.triggerUI.pendingTextReplace.End != 5 {
+		t.Fatalf("expected incremental pendingTextReplace preserving undo/caret, got %+v", pv.triggerUI.pendingTextReplace)
 	}
 	hasSwiftTerm, hasAVTerm := false, false
 	for _, term := range routeSvc.lastContextualTerms {
@@ -559,12 +559,12 @@ func TestMobileVoiceAndFollowUpInteractiveVideo(t *testing.T) {
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.motion = int(motionSnappy)
-	a.phoneOnSessionList = false
+	a.compactNavA.phoneOnSessionList = false
 	tx := a.msg()
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.draft = ""
-	pv.pendingTextReplace = nil
-	pv.composerFocused = false
+	pv.triggerUI.pendingTextReplace = nil
+	pv.compFocus.composerFocused = false
 
 	// Dynamic speech-like metering service with controllable transcribing gate.
 	var waveTick int
@@ -584,7 +584,7 @@ func TestMobileVoiceAndFollowUpInteractiveVideo(t *testing.T) {
 			return base
 		},
 	}
-	a.agent.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
+	a.agent.mediaModals.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
 		return svc, nil
 	}
 
@@ -611,7 +611,7 @@ func TestMobileVoiceAndFollowUpInteractiveVideo(t *testing.T) {
 	restingTopY := micBtn.Bounds.Y
 	rec.tapAt(micBtn.Bounds.X+micBtn.Bounds.W/2, micBtn.Bounds.Y+micBtn.Bounds.H/2, 2)
 	// Sync dictation start time to Tester's simulated clock so timer ticks 00:00 -> 00:01 -> 00:02 cleanly!
-	a.agent.voice.dictationStartedAt = tt.Now()
+	a.agent.mediaModals.voice.dictationStartedAt = tt.Now()
 	holdSmooth(72) // ~2.4s live dancing waveform in compact capsule!
 
 	cancelBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentVoiceCancelDictation())
@@ -659,7 +659,7 @@ func TestMobileVoiceAndFollowUpInteractiveVideo(t *testing.T) {
 	// Hold transcribing phase visibly for ~1.0s before committing.
 	transGate := make(chan struct{})
 	svc.transcribeCh = transGate
-	a.agent.voice.dictationAsync = true
+	a.agent.mediaModals.voice.dictationAsync = true
 	rec.tapAt(confirmBtn.Bounds.X+confirmBtn.Bounds.W/2, confirmBtn.Bounds.Y+confirmBtn.Bounds.H/2, 2)
 	holdSmooth(30) // 1.0s smooth "正在转写…" + orbit spinner!
 	close(transGate)
@@ -667,7 +667,7 @@ func TestMobileVoiceAndFollowUpInteractiveVideo(t *testing.T) {
 	for i := 0; i < 40 && a.agentVoiceDictationPhase(blk.ID) != voicePhaseIdle; i++ {
 		time.Sleep(5 * time.Millisecond)
 	}
-	a.agent.voice.dictationAsync = false
+	a.agent.mediaModals.voice.dictationAsync = false
 	svc.transcribeCh = nil
 	holdSmooth(36) // 1.2s watching capsule morph open with transcribed Chinese+English text!
 
@@ -683,7 +683,7 @@ func TestMobileVoiceAndFollowUpInteractiveVideo(t *testing.T) {
 		t.Fatalf("missing mic button in expanded composer")
 	}
 	rec.tapAt(micBtn2.Bounds.X+micBtn2.Bounds.W/2, micBtn2.Bounds.Y+micBtn2.Bounds.H/2, 2)
-	a.agent.voice.dictationStartedAt = tt.Now()
+	a.agent.mediaModals.voice.dictationStartedAt = tt.Now()
 	holdSmooth(38) // ~1.2s recording with expanded read-only draft visible above!
 
 	confirmBtn2, ok := tt.AccessByRole(ui.RoleButton, tx.AgentVoiceConfirmDictation())

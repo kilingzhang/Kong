@@ -63,8 +63,8 @@ func (a *app) mobileComposerCompactResting(
 		hold.wasExpanded = true
 		return false
 	}
-	if pv.composerFocused || a.viewport.KeyboardOpen || pv.composerExpanded ||
-		pv.modelPickerOpen || pv.contextPopoverOpen || pv.reviewPopoverOpen || pv.skillCard.open ||
+	if pv.compFocus.composerFocused || a.viewport.KeyboardOpen || pv.compFocus.composerExpanded ||
+		pv.pickerUI.modelPickerOpen || pv.reqDeck.contextPopoverOpen || pv.reqDeck.reviewPopoverOpen || pv.skillCard.open ||
 		*ui.Local(c.Root(), phoneActionSheetOpenKey{key: "attach-picker-sheet-" + blk.ID}, func() bool { return false }) ||
 		phoneSheetActive(c, "attach-picker-sheet-"+blk.ID) ||
 		*ui.Local(c.Root(), "composer-plus-open-"+blk.ID, func() bool { return false }) ||
@@ -72,8 +72,8 @@ func (a *app) mobileComposerCompactResting(
 		phoneSheetActive(c, "composer-skill-sheet-"+blk.ID) ||
 		phoneSheetActive(c, "model-effort-sheet-"+blk.ID) ||
 		phoneSheetActive(c, "context-ring-sheet-"+blk.ID) ||
-		*ui.Local(c.Root(), agentBottomSheetOpenKey{"sandbox-sheet", &pv.sandboxOverride}, func() bool { return false }) ||
-		phoneSheetActive(c, fmt.Sprintf("sandbox-sheet-%p", &pv.sandboxOverride)) ||
+		*ui.Local(c.Root(), agentBottomSheetOpenKey{"sandbox-sheet", &pv.pickerUI.sandboxOverride}, func() bool { return false }) ||
+		phoneSheetActive(c, fmt.Sprintf("sandbox-sheet-%p", &pv.pickerUI.sandboxOverride)) ||
 		*ui.Local(c.Root(), agentBottomSheetOpenKey{"bottom-project-sheet", &pv.projectPickerVal}, func() bool { return false }) ||
 		phoneSheetActive(c, fmt.Sprintf("bottom-proj-sheet-%p", &pv.projectPickerVal)) {
 		return keepExpanded()
@@ -87,10 +87,10 @@ func (a *app) mobileComposerCompactResting(
 	if a.agentVoiceIsRecording(blk.ID) {
 		return keepExpanded()
 	}
-	if sv != nil && (len(sv.pendingRequests) > 0 || len(sv.queuedTurns) > 0) {
+	if sv != nil && (len(sv.pendingRequests) > 0 || len(sv.schedUI.queuedTurns) > 0) {
 		return keepExpanded()
 	}
-	if pv.composerTriggerKind != "" {
+	if pv.triggerUI.composerTriggerKind != "" {
 		return keepExpanded()
 	}
 	// Preserve the expanded composer through a pointer press/release cycle inside
@@ -187,24 +187,36 @@ func (a *app) mobileFloatingBottomInset() float32 {
 
 // mobileFloatingBottomClearance returns extra bottom scroll padding needed so
 // the last timeline item stays unobstructed whenever a persistent floating
-// status pill (slow op/error notice or active subagents) is visible while
-// pinned at the bottom.
+// status pill (slow op/error notice or active subagents) or translation orb is
+// visible while pinned at the bottom.
 func (a *app) mobileFloatingBottomClearance(
 	c *ui.Context,
 	tx locales.Messages,
+	blk *UIBlock,
 	pv *agentPaneView,
 	_ *agentSessionView,
 	sessID string,
 ) float32 {
-	if !a.viewport.DockedComposer || pv == nil || sessID == "" {
+	if !a.viewport.DockedComposer || pv == nil {
 		return 0
 	}
-	hasChip := a.agentPendingOverlayLabel(c, tx, pv, sessID) != "" || a.agentActionNoticeActive(c, sessID) != ""
-	hasSubagents := a.activeSubagentCountForSession(sessID) > 0
-	if !hasChip && !hasSubagents {
+	var hasChip, hasSubagents bool
+	if sessID != "" {
+		hasChip = a.agentPendingOverlayLabel(c, tx, pv, sessID) != "" || a.agentActionNoticeActive(c, sessID) != ""
+		hasSubagents = a.activeSubagentCountForSession(sessID) > 0
+	}
+	hasOrb := a.translationSideOrbVisible(blk, pv) && !(a.viewport.IsShort() && a.viewport.KeyboardOpen)
+	if !hasChip && !hasSubagents && !hasOrb {
 		return 0
 	}
-	return mobileFloatingPillH + a.mobileFloatingBottomInset() + 8
+	var clearH float32
+	if hasChip || hasSubagents {
+		clearH = mobileFloatingPillH + a.mobileFloatingBottomInset() + 8
+	}
+	if hasOrb {
+		clearH = max(clearH, translationSideOrbSize(c)+a.mobileFloatingBottomInset()+4)
+	}
+	return clearH
 }
 
 // renderMobileFloatingStatusCluster renders the floating control pills above
@@ -213,24 +225,26 @@ func (a *app) mobileFloatingBottomClearance(
 // when scrolled up during a stream). Each pill renders its own rounded
 // glass.Glass surface and capsule-shaped shadow so it works identically on iOS
 // Metal and never leaves rectangular shadow artifacts.
-func (a *app) renderMobileFloatingStatusCluster(
-	c *ui.Context,
-	t *ui.Theme,
-	p uiPalette,
-	tones agentTones,
-	tx locales.Messages,
-	blk *UIBlock,
-	pv *agentPaneView,
-	_ *agentSessionView,
-	sessID string,
-	timelineWrap ui.Element,
-	lane chatCanvasLane,
-	colMaxW float32,
-	showJump bool,
-	pendingLabel string,
-	noticeText string,
-	_ func(),
-) {
+type mobileFloatingStatusArgs struct {
+	t            *ui.Theme
+	p            uiPalette
+	tones        agentTones
+	tx           locales.Messages
+	blk          *UIBlock
+	pv           *agentPaneView
+	sessID       string
+	lane         chatCanvasLane
+	colMaxW      float32
+	pendingLabel string
+	noticeText   string
+	showJump     bool
+}
+
+func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.Element, args mobileFloatingStatusArgs) {
+	t, p, tx := args.t, args.p, args.tx
+	blk, pv, sessID := args.blk, args.pv, args.sessID
+	lane, colMaxW := args.lane, args.colMaxW
+	showJump, pendingLabel, noticeText := args.showJump, args.pendingLabel, args.noticeText
 	disableMotion := a.pillMotionDisabled(c)
 	chipLabel := pendingLabel
 	chipError := false
@@ -239,8 +253,8 @@ func (a *app) renderMobileFloatingStatusCluster(
 		chipError = true
 	}
 	if chipLabel != "" {
-		pv.pendingChipLabel = chipLabel
-		pv.pendingChipError = chipError
+		pv.creating.pendingChipLabel = chipLabel
+		pv.creating.pendingChipError = chipError
 	}
 
 	subagentCount := a.activeSubagentCountForSession(sessID)
@@ -257,9 +271,9 @@ func (a *app) renderMobileFloatingStatusCluster(
 	jumpProg := a.agentProgress(timelineWrap, "jump-pill", showJump, c)
 	statusProg := a.agentProgress(timelineWrap, "mobile-status-pill", hasStatus, c)
 	if !showJump && jumpProg <= 0.01 && !hasStatus && statusProg <= 0.01 {
-		if pv.pendingChipLabel != "" {
-			pv.pendingChipLabel = ""
-			pv.pendingChipError = false
+		if pv.creating.pendingChipLabel != "" {
+			pv.creating.pendingChipLabel = ""
+			pv.creating.pendingChipError = false
 		}
 		return
 	}
@@ -268,11 +282,27 @@ func (a *app) renderMobileFloatingStatusCluster(
 	const pillH = mobileFloatingPillH
 	const gap = float32(8)
 
+	clusterMaxW := max(float32(120), colMaxW-12)
+	statusMaxW := max(float32(120), colMaxW-64)
+	statusTextMaxW := max(float32(80), colMaxW-110)
+	if a.translationSideOrbVisible(blk, pv) {
+		rightInset := float32(18)
+		if a.viewport.IsCompact() {
+			rightInset = 12
+		}
+		rightReserve := rightInset + translationSideOrbSize(c) + 10
+		if availW := a.viewport.UsableW - 2*rightReserve; availW > 0 {
+			clusterMaxW = min(clusterMaxW, max(float32(100), availW))
+			statusMaxW = min(statusMaxW, clusterMaxW)
+			statusTextMaxW = min(statusTextMaxW, max(float32(60), statusMaxW-44))
+		}
+	}
+
 	clusterOpacity := max(jumpProg, statusProg)
 	cluster := ui.Row(c.Key("mobile-float-cluster-"+blk.ID)).
 		Absolute().Bottom(bottomInset).ZIndex(10).
 		AlignItems(ui.Center).Justify(ui.Center).
-		MaxWidth(max(float32(120), colMaxW-12)).
+		MaxWidth(clusterMaxW).
 		TranslatePercent(-50, 0).Translate(0, (1-clusterOpacity)*12).
 		Opacity(clusterOpacity).PassThrough()
 	if lane.InsetEnd > 0 && lane.Width > 0 {
@@ -288,31 +318,31 @@ func (a *app) renderMobileFloatingStatusCluster(
 		statusEl := ui.Row(c.Key("pending-chip-"+blk.ID)).
 			Height(pillH).Padding(0, 12).Gap(7).Radius(pillH / 2).
 			AlignItems(ui.Center).Justify(ui.Center).
-			MaxWidth(max(float32(120), colMaxW-64)).
+			MaxWidth(statusMaxW).
 			Opacity(statusProg).IgnoreInput(true)
 		a.applyMobileFloatingPillGlass(c, statusEl, p, pillH/2, false, false, false)
-		if pv.pendingChipError && !hasAuxStatus {
+		if pv.creating.pendingChipError && !hasAuxStatus {
 			statusEl.Border(0.75, p.Danger.Alpha(0.45))
 		}
 		statusEl.Children(func() {
-			if pv.pendingChipError && !hasAuxStatus {
+			if pv.creating.pendingChipError && !hasAuxStatus {
 				tone := resolvePillTone("error", p)
 				renderPillStatusGlyph(c, "pending-chip-glyph-"+blk.ID, tone.glyphKind, tone.indicatorColor, t.Dark, p, a.agentMotionDisabled(c))
-				ui.Text(c, pv.pendingChipLabel).FontSize(12).FontWeight(500).TextColor(tone.titleColor).
-					MaxWidth(max(float32(80), colMaxW-110)).SingleLine().Ellipsis("…")
+				ui.Text(c, pv.creating.pendingChipLabel).FontSize(12).FontWeight(500).TextColor(tone.titleColor).
+					MaxWidth(statusTextMaxW).SingleLine().Ellipsis("…")
 				return
 			}
 			hasPrev := false
-			if chipLabel != "" || (!hasAuxStatus && pv.pendingChipLabel != "") {
+			if chipLabel != "" || (!hasAuxStatus && pv.creating.pendingChipLabel != "") {
 				renderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
-				ui.Text(c, pv.pendingChipLabel).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, pv.creating.pendingChipLabel).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
 				hasPrev = true
 			}
 			if subagentCount > 0 {
 				if hasPrev {
 					ui.Box(c).Size(1, 14).Background(p.Border).Shrink(0)
 				}
-				ui.Row(c.Key("mobile-float-subagents-"+blk.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
+				ui.Row(c.Key("mobile-float-subagents-" + blk.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
 					ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent).Shrink(0)
 					ui.Text(c, strconv.Itoa(subagentCount)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 				})
@@ -324,8 +354,8 @@ func (a *app) renderMobileFloatingStatusCluster(
 		if !showJump && jumpProg <= 0.01 {
 			return
 		}
-		liveStreamPill := pv.streamingActive && !hasStatus && statusProg <= 0.01
-		jp := ui.ButtonBase(c.Key("jump-latest-"+blk.ID)).
+		liveStreamPill := pv.creating.streamingActive && !hasStatus && statusProg <= 0.01
+		jp := ui.ButtonBase(c.Key("jump-latest-" + blk.ID)).
 			Center().Shrink(0).
 			Opacity(jumpProg).IgnoreInput(!showJump).KeepFocus().
 			Label(tx.AgentJumpToLatest())
@@ -351,8 +381,8 @@ func (a *app) renderMobileFloatingStatusCluster(
 		glideAnim := a.agentScrollGlideAnim()
 		jp.OnClick(func() {
 			a.touchHapticLight(c)
-			pv.pinnedBottom = true
-			pv.holdScrollFrames = 0
+			pv.creating.pinnedBottom = true
+			pv.scrollAnchor.holdScrollFrames = 0
 			if disableMotion {
 				pv.scroll.Y = math.MaxFloat32
 			} else {
@@ -362,14 +392,14 @@ func (a *app) renderMobileFloatingStatusCluster(
 	}
 
 	cluster.Children(func() {
-		ui.Row(c.Key("mobile-float-grp-"+blk.ID)).Gap(gap).AlignItems(ui.Center).PassThrough().Children(func() {
+		ui.Row(c.Key("mobile-float-grp-" + blk.ID)).Gap(gap).AlignItems(ui.Center).PassThrough().Children(func() {
 			renderStatusPill()
 			renderJumpPill()
 		})
 	})
 
-	if chipLabel == "" && statusProg <= 0.01 && pv.pendingChipLabel != "" {
-		pv.pendingChipLabel = ""
-		pv.pendingChipError = false
+	if chipLabel == "" && statusProg <= 0.01 && pv.creating.pendingChipLabel != "" {
+		pv.creating.pendingChipLabel = ""
+		pv.creating.pendingChipError = false
 	}
 }

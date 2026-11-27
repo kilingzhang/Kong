@@ -143,11 +143,11 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 	a.navigateRightPanelBrowser(inlinePage.surface, "http://127.0.0.1:41001/document/spec")
 
 	mobileSurf := &rightPanelSurface{Kind: rpKindBrowser, ExtensionPreview: preview}
-	a.extUI.mobilePreview = mobileSurf
+	a.subsystems.extUI.mobilePreview = mobileSurf
 	a.navigateRightPanelBrowser(mobileSurf, "http://127.0.0.1:41001/document/spec")
 
 	plainSurf := &rightPanelSurface{ID: "plain", Kind: rpKindBrowser}
-	a.rightPanels["rp-1"] = &rightPanelPane{surfaces: []*rightPanelSurface{plainSurf}}
+	a.paneMaps.rightPanels["rp-1"] = &rightPanelPane{surfaces: []*rightPanelSurface{plainSurf}}
 	a.navigateRightPanelBrowser(plainSurf, "https://example.com")
 
 	if inlinePage.surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" {
@@ -158,7 +158,7 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 	}
 
 	a.setLanguage("zh-Hans")
-	if got := a.extUI.bridge.AcceptLanguageHeader(); got != "zh-CN,zh;q=0.9,en;q=0.8" {
+	if got := a.subsystems.extUI.bridge.AcceptLanguageHeader(); got != "zh-CN,zh;q=0.9,en;q=0.8" {
 		t.Fatalf("bridge Accept-Language = %q, want zh-CN,zh;q=0.9,en;q=0.8", got)
 	}
 	if inlinePage.surface.ExtensionLocale != "zh-CN" || mobileSurf.ExtensionLocale != "zh-CN" {
@@ -170,9 +170,9 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 
 	// Switching language back to English updates immediately.
 	a.setLanguage("en")
-	if inlinePage.surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" || a.extUI.bridge.AcceptLanguageHeader() != "en-US,en;q=0.9" {
+	if inlinePage.surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" || a.subsystems.extUI.bridge.AcceptLanguageHeader() != "en-US,en;q=0.9" {
 		t.Fatalf("after en switch: inline=%q mobile=%q header=%q",
-			inlinePage.surface.ExtensionLocale, mobileSurf.ExtensionLocale, a.extUI.bridge.AcceptLanguageHeader())
+			inlinePage.surface.ExtensionLocale, mobileSurf.ExtensionLocale, a.subsystems.extUI.bridge.AcceptLanguageHeader())
 	}
 }
 
@@ -180,7 +180,7 @@ func TestMobileExtensionPreviewDoesNotDoubleSafeTop(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
-	a.extUI.mobilePreview = &rightPanelSurface{
+	a.subsystems.extUI.mobilePreview = &rightPanelSurface{
 		Kind:       rpKindBrowser,
 		Title:      "document / test",
 		BrowserErr: "preview placeholder",
@@ -326,4 +326,11 @@ func TestExtViewBridgeGzipAndPooledTransport(t *testing.T) {
 	if string(decoded) != rawBundle {
 		t.Fatalf("decoded length=%d, want %d", len(decoded), len(rawBundle))
 	}
+}
+
+func (b *extViewBridge) ensureOriginURL(
+	resolveClient func(serverID string) *kongd.Client,
+	serverID string, request kongd.PluginIssueViewTicketInput, ticket kongd.PluginIssueViewTicketOutput,
+) (string, error) {
+	return b.Bridge.EnsureOriginURL(resolveClient, serverID, request, ticket)
 }

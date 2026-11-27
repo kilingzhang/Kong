@@ -58,7 +58,7 @@ func TestAgentBackgroundRunningCommandRow(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.workingExpanded = true
+	a.agent.sidebarShelves.workingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("background-row", h.repoDir)
 	if err != nil {
@@ -74,7 +74,7 @@ func TestAgentBackgroundRunningCommandRow(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "running"
 	sv.activeTurnID = "t1"
 	sv.items = []*agentRenderItem{{
@@ -165,7 +165,7 @@ func TestAgentSettledTraceKeepsBackgroundRowVisible(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.workingExpanded = true
+	a.agent.sidebarShelves.workingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("background-summary", h.repoDir)
 	if err != nil {
@@ -181,10 +181,10 @@ func TestAgentSettledTraceKeepsBackgroundRowVisible(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "idle"
 	sv.activeTurnID = ""
-	sv.turnDurationMs = map[string]int64{"t1": 4000}
+	sv.disclosures.turnDurationMs = map[string]int64{"t1": 4000}
 	sv.items = []*agentRenderItem{
 		{ID: "th", TurnID: "t1", Kind: "thought", ThoughtSummary: "thinking", Status: "completed", Completed: true},
 		{ID: "cmd-bg", TurnID: "t1", Kind: "command", Command: "rg needles /tmp", Status: "running", Background: true},
@@ -296,7 +296,7 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.workingExpanded = true
+	a.agent.sidebarShelves.workingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("bg-banner-repo", h.repoDir)
 	if err != nil {
@@ -316,16 +316,16 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 			snap.Sessions[i].TurnStartedAt = &bgStartMs
 		}
 	}
+	tt := newTester(t, a)
+	a.bindActivePaneToSession(sess.ID)
 	a.applyAgentIndex(snap)
 	// A turn_completed -> setAgentSessionStatus("idle") while BackgroundTaskCount > 0 must preserve TurnStartedAt.
 	a.setAgentSessionStatus(sess.ID, "idle", "")
 	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.TurnStartedAt == nil || *cur.TurnStartedAt != bgStartMs {
 		t.Fatalf("expected TurnStartedAt=%d preserved while BackgroundTaskCount=1, got %+v", bgStartMs, cur.TurnStartedAt)
 	}
-	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "idle"
 	sv.items = []*agentRenderItem{
 		{ID: "u-1", TurnID: "t1", Kind: "user", Text: "publish release", Status: "completed", Completed: true},
@@ -453,8 +453,8 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		BackgroundTaskCount:     1,
 		BackgroundWakeupPending: false,
 	})
-	if sv := a.agent.sessions[sess.ID]; sv == nil || sv.turnCompletedAtMs["t-bg-race"] != bgStartMs+133_000 {
-		t.Fatalf("expected turn_completed to preserve server CompletedAtMs=%d, got %v", bgStartMs+133_000, sv.turnCompletedAtMs["t-bg-race"])
+	if sv := a.agent.sessions[sess.ID]; sv == nil || sv.disclosures.turnCompletedAtMs["t-bg-race"] != bgStartMs+133_000 {
+		t.Fatalf("expected turn_completed to preserve server CompletedAtMs=%d, got %v", bgStartMs+133_000, sv.disclosures.turnCompletedAtMs["t-bg-race"])
 	}
 	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.Status != "running" || !cur.HasActiveWork() || cur.BackgroundTaskCount != 1 || cur.HasUnread || cur.TurnStartedAt == nil {
 		t.Fatalf("expected turn_completed with BackgroundTaskCount=1 to keep running without flicker, got %+v", cur)
@@ -464,9 +464,9 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.Status != "running" || cur.BackgroundTaskCount != 1 {
 		t.Fatalf("expected rebuildMergedAgentIndex to preserve BackgroundTaskCount=1 & Status=running, got %+v", cur)
 	}
-	a.notices.mu.Lock()
-	_, actActive := a.notices.events[actID]
-	a.notices.mu.Unlock()
+	a.subsystems.notices.mu.Lock()
+	_, actActive := a.subsystems.notices.events[actID]
+	a.subsystems.notices.mu.Unlock()
 	if !actActive {
 		t.Fatal("expected working activity to remain active while BackgroundTaskCount=1")
 	}
@@ -492,9 +492,9 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		}
 	}
 	a.applyAgentIndex(snap)
-	a.notices.mu.Lock()
-	_, actStillPresent := a.notices.events[actID]
-	a.notices.mu.Unlock()
+	a.subsystems.notices.mu.Lock()
+	_, actStillPresent := a.subsystems.notices.events[actID]
+	a.subsystems.notices.mu.Unlock()
 	if actStillPresent {
 		t.Fatal("expected working activity to clear once background work settled")
 	}
@@ -541,7 +541,7 @@ func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
 	spy := &stopTaskSpyService{}
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.workingExpanded = true
+	a.agent.sidebarShelves.workingExpanded = true
 	gw := a.setTestAgentService(h.svc)
 	spy.attach(gw)
 	proj, _, err := h.svc.AddProject("bg-stop-gating", h.repoDir)
@@ -574,7 +574,7 @@ func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
 	a.bindActivePaneToSession(codexSess.ID)
 	tt.Frame()
 	codexSV := a.agent.ensureSessionView(codexSess.ID)
-	codexSV.hydrated = true
+	codexSV.hydration.hydrated = true
 	codexSV.status = "running"
 	codexSV.activeTurnID = "t-codex"
 	codexSV.items = []*agentRenderItem{{
@@ -593,7 +593,7 @@ func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
 	a.bindActivePaneToSession(claudeSess.ID)
 	tt.Frame()
 	claudeSV := a.agent.ensureSessionView(claudeSess.ID)
-	claudeSV.hydrated = true
+	claudeSV.hydration.hydrated = true
 	claudeSV.status = "running"
 	claudeSV.activeTurnID = "t-claude"
 	claudeSV.items = []*agentRenderItem{{
@@ -691,7 +691,7 @@ func TestAgentSubagentRowStopTwoStepConfirm(t *testing.T) {
 	spy := &stopTaskSpyService{}
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.workingExpanded = true
+	a.agent.sidebarShelves.workingExpanded = true
 	gw := a.setTestAgentService(h.svc)
 	spy.attach(gw)
 	proj, _, err := h.svc.AddProject("subagent-stop-confirm", h.repoDir)
@@ -714,7 +714,7 @@ func TestAgentSubagentRowStopTwoStepConfirm(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(claudeSess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "running"
 	sv.activeTurnID = "t-sub"
 	sv.items = []*agentRenderItem{{

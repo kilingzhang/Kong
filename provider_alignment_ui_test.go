@@ -1,0 +1,413 @@
+//go:build !ios && !android
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"image/png"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
+	"kong/internal/testpreview"
+)
+
+func writeAlignmentRenderPNG(t *testing.T, tt *testpreview.Tester, name string) {
+	t.Helper()
+	dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR"))
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, tt.Image()); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+}
+
+func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+
+	var limitCalls atomic.Int32
+	callbacks := make(chan func(), 16)
+	a.agent.binCodex.binaryDispatchMain = func(fn func()) { callbacks <- fn }
+
+	gw := newFakeGateway("")
+	gw.Handle("provider.runtime_mode_limits", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		limitCalls.Add(1)
+		return agentsvc.RuntimeModeLimitsResponse{
+			Driver: agentsvc.EngineClaude,
+			Cwd:    "/tmp/proj-auto-limit",
+			SupportedModes: []string{
+				agentsvc.RuntimeModeFullAccess,
+				agentsvc.RuntimeModeAuto,
+				agentsvc.RuntimeModeWorkspaceWrite,
+				agentsvc.RuntimeModeReadOnly,
+			},
+			Limits: []agentsvc.RuntimeModeLimit{{
+				Mode:     agentsvc.RuntimeModeAuto,
+				Disabled: true,
+				Reason:   "Disabled by project settings",
+				Source:   agentsvc.RuntimeModeLimitProjectSettings,
+			}},
+		}, nil
+	})
+	a.setTestGateway(gw)
+
+	// Antigravity omits Auto unless advertised in SupportedRuntimeModes; Codex shows 3 modes.
+	a.agent.providerStat.antigravityLoaded = true
+	a.agent.providerStat.antigravity = agentsvc.AntigravityStatus{Installed: true}
+	agyOpts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentsvc.EngineAntigravity, "/tmp/agy", agentsvc.RuntimeModeFullAccess)
+	for _, opt := range agyOpts {
+		if opt.Value == agentsvc.RuntimeModeAuto {
+			t.Fatalf("expected Antigravity without SupportedRuntimeModes to omit auto, got %+v", agyOpts)
+		}
+	}
+	a.agent.providerStat.antigravity.SupportedRuntimeModes = []string{
+		agentsvc.RuntimeModeFullAccess, agentsvc.RuntimeModeAuto, agentsvc.RuntimeModeWorkspaceWrite, agentsvc.RuntimeModeReadOnly,
+	}
+	agyOpts, _ = a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentsvc.EngineAntigravity, "/tmp/agy", agentsvc.RuntimeModeFullAccess)
+	if len(agyOpts) != 4 || agyOpts[1].Value != agentsvc.RuntimeModeAuto {
+		t.Fatalf("expected Antigravity with SupportedRuntimeModes to show 4 modes with auto, got %+v", agyOpts)
+	}
+	codexOpts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentsvc.EngineCodex, "/tmp/codex", agentsvc.RuntimeModeFullAccess)
+	if len(codexOpts) != 3 {
+		t.Fatalf("expected Codex to show 3 modes, got %+v", codexOpts)
+	}
+
+	selected := agentsvc.RuntimeModeWorkspaceWrite
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(c.Theme().Dark)
+		tones := a.agentChatTones(c.Theme(), p)
+		tx := a.tx(c)
+		ui.Row(c).Padding(16).Children(func() {
+			a.agentSandboxSelect(c.Key("test-sandbox-sel"), c.Theme(), p, tones, tx, agentSandboxSelectProps{
+				ServerID:  localServerID,
+				Engine:    agentsvc.EngineClaude,
+				Cwd:       "/tmp/proj-auto-limit",
+				Selected:  &selected,
+				Effective: selected,
+			})
+		})
+	}, 640, 420)
+	tt.Frame()
+
+	// Opening the popup triggers a lazy provider.runtime_mode_limits fetch.
+	r, ok := tt.Find(a.msg().AgentSandboxWorkspaceWrite())
+	if !ok {
+		t.Fatalf("missing sandbox trigger %q, texts=%v", a.msg().AgentSandboxWorkspaceWrite(), tt.Texts())
+	}
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+
+	select {
+	case cb := <-callbacks:
+		cb()
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for provider.runtime_mode_limits callback")
+	}
+	tt.Frame()
+
+	if limitCalls.Load() != 1 {
+		t.Fatalf("expected exactly 1 lazy runtime_mode_limits call, got %d", limitCalls.Load())
+	}
+	texts := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(texts, a.msg().AgentSandboxAuto()) {
+		t.Fatalf("expected Auto option in Claude sandbox menu, texts=%q", texts)
+	}
+	if !strings.Contains(texts, "Disabled by project settings") {
+		t.Fatalf("expected limit reason in Claude sandbox menu, texts=%q", texts)
+	}
+
+	// agentCycleSandboxMode skips disabled auto mode and advances to workspace-write / read-only.
+	nextMode := a.agentCycleSandboxMode(a.msg(), localServerID, agentsvc.EngineClaude, "/tmp/proj-auto-limit", agentsvc.RuntimeModeFullAccess)
+	if nextMode != agentsvc.RuntimeModeWorkspaceWrite {
+		t.Fatalf("agentCycleSandboxMode skipped past restricted auto = %q, want %q", nextMode, agentsvc.RuntimeModeWorkspaceWrite)
+	}
+}
+
+func TestProviderAlignmentOptionalQuestionDeselectAndSkip(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("OptQ-Proj", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Optional Q", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	tt := newTester(t, a)
+	tt.SetSize(1100, 760)
+	tt.SetDark(true)
+	a.bindActivePaneToSession(sess.ID)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydration.hydrated = true
+	sv.items = []*agentRenderItem{{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Ask optional"}}
+	req := agentsvc.PendingRequest{
+		ID:        "req-opt-q",
+		SessionID: sess.ID,
+		TurnID:    "t1",
+		Kind:      agentsvc.PendingRequestUserInput,
+		Questions: []agentsvc.PendingQuestion{
+			{
+				ID:       "q_opt",
+				Header:   "Question 1",
+				Question: "Pick a deployment tag (optional)",
+				Optional: true,
+				Options: []agentsvc.PendingQuestionOption{
+					{Label: "canary"},
+					{Label: "stable"},
+				},
+			},
+			{
+				ID:       "q_req",
+				Header:   "Question 2",
+				Question: "Pick required mode",
+				Optional: false,
+				Options: []agentsvc.PendingQuestionOption{
+					{Label: "fast"},
+					{Label: "safe"},
+				},
+			},
+		},
+	}
+	sv.pendingRequests = []agentsvc.PendingRequest{req}
+	sv.contentSeq++
+	tt.Frame()
+	tt.Advance(240 * time.Millisecond)
+	tt.Frame()
+
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.ensurePaneView(blkID)
+	if !tt.HasText(a.msg().AgentReqOptionalBadge()) {
+		t.Fatalf("expected Optional badge for optional question, texts=%v", tt.Texts())
+	}
+
+	// With motionOff, selecting an option normally auto-advances; select via state and tap again to test toggle-off!
+	pv.reqDeck.reqDraftAnswers["q_opt"] = []string{"canary"}
+	tt.Frame()
+	click(t, tt, "canary")
+	tt.Frame()
+	if pv.reqDeck.reqQuestionIdx != 0 {
+		t.Fatalf("deselecting an already-selected optional option should stay on question 0, idx=%d", pv.reqDeck.reqQuestionIdx)
+	}
+	if len(pv.reqDeck.reqDraftAnswers["q_opt"]) != 0 {
+		t.Fatalf("expected optional answer cleared on deselect, got %v", pv.reqDeck.reqDraftAnswers["q_opt"])
+	}
+
+	// Continue should stay enabled even when nothing is selected on an optional question.
+	click(t, tt, a.msg().AgentContinue())
+	tt.Frame()
+	if pv.reqDeck.reqQuestionIdx != 1 {
+		t.Fatalf("expected Continue on blank optional question to advance to idx 1, idx=%d", pv.reqDeck.reqQuestionIdx)
+	}
+
+	// buildAgentUserInputAnswers omits unanswered optional keys while keeping unanswered required keys.
+	pv.reqDeck.reqDraftAnswers["q_req"] = []string{"fast"}
+	answers := buildAgentUserInputAnswers(req, pv)
+	if _, exists := answers["q_opt"]; exists {
+		t.Fatalf("expected unanswered optional key q_opt omitted from answers map, got %+v", answers)
+	}
+	if !slices.Equal(answers["q_req"], []string{"fast"}) {
+		t.Fatalf("expected q_req answer = [fast], got %+v", answers)
+	}
+}
+
+func TestProviderAlignmentTurnErrorGoogleVerificationURL(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("Verify-Proj", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Verify URL", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	tt := newTester(t, a)
+	tt.SetSize(1100, 740)
+	tt.SetDark(true)
+	a.bindActivePaneToSession(sess.ID)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydration.hydrated = true
+	sv.setTurnError("Verify your Google account to continue.", "", "https://accounts.google.com/signin/continue?sarp=1")
+	tt.Frame()
+
+	if !tt.HasText(a.msg().AgentVerifyGoogleAccount()) {
+		t.Fatalf("expected %q button for trusted Google verification URL, texts=%v", a.msg().AgentVerifyGoogleAccount(), tt.Texts())
+	}
+	writeAlignmentRenderPNG(t, tt, "turn-error-verify-dark")
+	tt.SetDark(false)
+	tt.Frame()
+	writeAlignmentRenderPNG(t, tt, "turn-error-verify-light")
+
+	// Untrusted verification URLs must NOT render the Verify button.
+	sv.setTurnError("Some error", "", "https://evil.example.com/phish")
+	tt.Frame()
+	if tt.HasText(a.msg().AgentVerifyGoogleAccount()) {
+		t.Fatalf("unexpected verify button for untrusted URL")
+	}
+
+	// Clearing turnError also clears turnErrorActionURL.
+	sv.clearTurnError()
+	if sv.turnErrorActionURL != "" {
+		t.Fatalf("expected clearTurnError to reset turnErrorActionURL, got %q", sv.turnErrorActionURL)
+	}
+}
+
+func TestProviderAlignmentAntigravityLeftoverCredsAndManualCompact(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.agent.providerStat.antigravityLoaded = true
+	a.agent.providerStat.antigravity = agentsvc.AntigravityStatus{
+		Installed: true,
+		Account:   agentsvc.AccountStatus{SignedIn: true, AccountLabel: "Google AI"},
+		AuthConfig: agentsvc.AntigravityAuthConfig{
+			Method:      agentsvc.AntigravityAuthOAuthPersonal,
+			HasAPIKey:   true,
+			GCPProject:  "legacy-gcp-proj",
+			GCPLocation: "us-central1",
+		},
+	}
+
+	// Verify manual compact helper only enables when "compact" / "/compact" is advertised.
+	if a.agentSupportsManualCompactionForServer(localServerID, agentsvc.EngineAntigravity) {
+		t.Fatal("expected manual compaction disabled for Antigravity before /compact is advertised")
+	}
+	a.agent.providerStat.antigravity.SlashCommands = []string{"plan", "/compact"}
+	if !a.agentSupportsManualCompactionForServer(localServerID, agentsvc.EngineAntigravity) {
+		t.Fatal("expected manual compaction enabled for Antigravity when /compact is advertised")
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		_, card, _, _, _, _, _, _ := settingsSurfacesFor(c.Theme())
+		ui.Scroll(c.Key("agy-test-scroll")).Fill().Children(func() {
+			ui.Column(c).FillWidth().Padding(16).Children(func() {
+				a.antigravityAccountSettingsSection(c, uiColors(c.Theme().Dark), card)
+			})
+		})
+	}, 900, 760)
+	tt.Frame()
+
+	texts := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{
+		a.msg().AgyAccountApiKeyTitle(),
+		a.msg().AgyAccountClearKeyAction(),
+		a.msg().AgyAccountGcpProjectTitle(),
+		a.msg().AgyAccountGcpLocationTitle(),
+	} {
+		if !strings.Contains(texts, want) {
+			t.Fatalf("expected leftover credential control %q in OAuth personal mode, texts=%q", want, texts)
+		}
+	}
+}
+
+func TestProviderAlignmentClaudeUltrathinkAccentAndEffortLock(t *testing.T) {
+	if got := readPromptUltrathink("ultrathink refactor auth"); got != "prefix" {
+		t.Fatalf("prefix prompt readPromptUltrathink = %q, want prefix", got)
+	}
+	if got := readPromptUltrathink("  \nultrathink: check this"); got != "prefix" {
+		t.Fatalf("leading-ws prefix readPromptUltrathink = %q, want prefix", got)
+	}
+	if got := readPromptUltrathink("please ultrathink about this"); got != "body" {
+		t.Fatalf("body prompt readPromptUltrathink = %q, want body", got)
+	}
+	if got := readPromptUltrathink("ultrathinker"); got != "none" {
+		t.Fatalf("substring word readPromptUltrathink = %q, want none", got)
+	}
+
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+		Installed: true,
+		Probed:    true,
+		Models: []agentsvc.ModelOption{{
+			ID:                     "claude-opus-4-6",
+			DisplayName:            "Claude Opus 4.6",
+			DefaultReasoningEffort: "high",
+			SupportedEfforts:       []string{"low", "medium", "high", "ultrathink"},
+			IsDefault:              true,
+		}},
+	})
+	proj, _, err := h.svc.AddProject("Ultra-Proj", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Claude Ultrathink",
+		Engine:    agentsvc.EngineClaude,
+		Model:     "claude-opus-4-6",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1100, 740)
+	tt.SetDark(true)
+	a.bindActivePaneToSession(sess.ID)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydration.hydrated = true
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.ensurePaneView(blkID)
+	pv.pickerUI.engineOverride = agentsvc.EngineClaude
+	pv.pickerUI.modelOverride = "claude-opus-4-6"
+	pv.pickerUI.effortOverride = "high"
+	pv.draft = "please ultrathink through edge cases"
+	pv.pickerUI.modelPickerOpen = true
+	pv.pickerUI.modelPickerOpenedAt = time.Now()
+	tt.Frame()
+
+	if !tt.HasText(a.msg().ClaudeEffortLockedByUltrathink()) {
+		t.Fatalf("expected effort lock notice %q when ultrathink is in body, texts=%v", a.msg().ClaudeEffortLockedByUltrathink(), tt.Texts())
+	}
+	// Slider should be disabled and effortOverride should remain "high" even if clicked.
+	sliderInfo, ok := tt.AccessByRole(ui.RoleSlider, a.msg().AgentEffortGroupLabel())
+	if !ok {
+		t.Fatalf("expected RoleSlider in effort popover")
+	}
+	tt.ClickAt(sliderInfo.Bounds.X+effortStopInset, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
+	tt.Frame()
+	if pv.pickerUI.effortOverride != "high" {
+		t.Fatalf("expected locked slider not to change effortOverride, got %q", pv.pickerUI.effortOverride)
+	}
+
+	writeAlignmentRenderPNG(t, tt, "composer-ultrathink-dark")
+	tt.SetDark(false)
+	tt.Frame()
+	writeAlignmentRenderPNG(t, tt, "composer-ultrathink-light")
+}

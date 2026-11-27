@@ -226,3 +226,6 @@ func TestSkillPreviewRemoteHostScanRoundTrip(t *testing.T) {
 		t.Fatalf("remote resource not read: %+v", fm.Resources[0])
 	}
 }
+
+// remotePreviewFS is an alias of nodePreviewFS retained for existing callers.
+type remotePreviewFS = nodePreviewFS

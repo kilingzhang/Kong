@@ -97,7 +97,7 @@ func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 	a.generalNotificationsMainSection(c, p, card)
 
-	activeUpdate := a.updater.phase == updatePhaseAvailable || a.updater.phase == updatePhaseDownloading || a.updater.phase == updatePhaseReady
+	activeUpdate := a.subsystems.updater.phase == updatePhaseAvailable || a.subsystems.updater.phase == updatePhaseDownloading || a.subsystems.updater.phase == updatePhaseReady
 	settingsHeading(c, p, tx.UpdatesHeading())
 	if activeUpdate {
 		a.renderUpdatesSettingsCard(c, p, card, false)
@@ -122,8 +122,8 @@ func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					}
 				})
 				settingsButton(c, "updates-quick-check", p, tx.UpdatesActionCheck()).
-					Disabled(a.updater.phase == updatePhaseChecking).
-					OnClick(func() { a.checkForUpdatesInteractive(a.settingsWin) })
+					Disabled(a.subsystems.updater.phase == updatePhaseChecking).
+					OnClick(func() { a.checkForUpdatesInteractive(a.winLifecycle.settingsWin) })
 			})
 			settingsRule(c, p)
 			settingsDrillRow(c, "general-shortcuts-row", p, tx.GeneralShortcutsRowTitle(), "", "", func() {
@@ -222,7 +222,7 @@ func (a *app) appearanceAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Colo
 	tx := a.tx(c)
 	prefs := &a.prefs
 	f := &prefs.Interface
-	mMat, mDensity, mPaneStyle, mMotion, mMotionSeg := &a.material, &a.density, &a.paneStyle, &a.motion, &a.motionSeg
+	mMat, mDensity, mPaneStyle, mMotion, mMotionSeg := &a.material, &a.density, &a.paneStyle, &a.motion, &a.metalPerf.motionSeg
 	onChange := a.preferencesChanged
 
 	settingsCard(c, card, func() {
@@ -491,13 +491,13 @@ func (a *app) selectSetting(c *ui.Context, p uiPalette, key, title string, value
 }
 func (a *app) toggleSidebar() {
 	if a.usesPhoneSessionRoot() {
-		a.phoneOnSessionList = !a.phoneOnSessionList
-		a.phoneRootPopOffset = ui.Point{}
+		a.compactNavA.phoneOnSessionList = !a.compactNavA.phoneOnSessionList
+		a.compactNavB.phoneRootPopOffset = ui.Point{}
 		a.refreshMain()
 		return
 	}
-	if a.compactWorkspace {
-		a.compactSidebarOpen = !a.compactSidebarOpen
+	if a.compactNavA.compactWorkspace {
+		a.compactNavA.compactSidebarOpen = !a.compactNavA.compactSidebarOpen
 		a.refreshMain()
 		return
 	}
@@ -508,7 +508,7 @@ func (a *app) toggleSidebar() {
 			a.win.SetSize(next, h)
 		}
 	} else {
-		a.sidebarWindowResize = 0
+		a.sidebarDrag.sidebarWindowResize = 0
 	}
 	a.collapsed = !a.collapsed
 	a.refreshMain()
@@ -518,23 +518,23 @@ func (a *app) toggleSidebar() {
 // pair, keeping automatic resizing in the docked layout.
 func (a *app) sidebarWindowWidth(width int) int {
 	if a.collapsed {
-		width += a.sidebarWindowResize
-		a.sidebarWindowResize = 0
+		width += a.sidebarDrag.sidebarWindowResize
+		a.sidebarDrag.sidebarWindowResize = 0
 		return width
 	}
 	zoom := a.resolvedUIZoom()
 	scaledSidebar := int(math.Round(float64(a.effectiveSidebarWidth(float32(width)) * zoom)))
 	dockedFloor := max(mainWindowAutoResizeFloor, int(math.Ceil(float64(compactWorkspaceWidth*zoom))))
-	a.sidebarWindowResize = min(scaledSidebar, max(0, width-dockedFloor))
-	return width - a.sidebarWindowResize
+	a.sidebarDrag.sidebarWindowResize = min(scaledSidebar, max(0, width-dockedFloor))
+	return width - a.sidebarDrag.sidebarWindowResize
 }
 
 // refreshSystemAppearance separates the host appearance from the in-app
 // Light/Dark override used for native materials and controls.
 func (a *app) refreshSystemAppearance() bool {
 	dark := systemAppearanceIsDark()
-	changed := a.systemDark != dark
-	a.systemDark = dark
+	changed := a.winLifecycle.systemDark != dark
+	a.winLifecycle.systemDark = dark
 	return changed
 }
 
@@ -547,7 +547,7 @@ var (
 )
 
 func (a *app) updateAppIcon() {
-	if !platformDesktop || !a.runtimeReady {
+	if !platformDesktop || !a.winLifecycle.runtimeReady {
 		return
 	}
 	appearanceChanged := a.refreshSystemAppearance()
@@ -564,16 +564,16 @@ func (a *app) updateAppIcon() {
 	if !nativeRuntimeReady() {
 		return
 	}
-	if runtime.GOOS == "darwin" && a.appliedDockIcon != icon {
+	if runtime.GOOS == "darwin" && a.winLifecycle.appliedDockIcon != icon {
 		if err := setDockIconFn(icon.dock); err != nil {
 			a.setSettingsError(errSetDockIcon, err)
 		} else {
-			a.appliedDockIcon = icon
+			a.winLifecycle.appliedDockIcon = icon
 		}
 	}
 	location := a.prefs.Interface.IconLocation
 	if location != "Dock only" {
-		if a.tray == nil {
+		if a.subsystems.tray == nil {
 			var (
 				tray *mygo.Tray
 				err  error
@@ -583,7 +583,7 @@ func (a *app) updateAppIcon() {
 			} else {
 				tray, err = mygo.NewTray(mygo.TrayOptions{ID: "kong", Icon: icon.tray, ToolTip: a.msg().AppName(), Menu: a.trayMenu()})
 				if err == nil {
-					a.tray = tray
+					a.subsystems.tray = tray
 					a.installTrayPanel()
 				}
 			}
@@ -592,24 +592,24 @@ func (a *app) updateAppIcon() {
 				a.updateDockVisibility()
 				return
 			}
-			a.tray = tray
-			a.appliedTrayIcon = icon
-		} else if a.appliedTrayIcon != icon {
-			if err := setTrayIconFn(a.tray, icon.tray); err != nil {
+			a.subsystems.tray = tray
+			a.winLifecycle.appliedTrayIcon = icon
+		} else if a.winLifecycle.appliedTrayIcon != icon {
+			if err := setTrayIconFn(a.subsystems.tray, icon.tray); err != nil {
 				a.setSettingsError(errSetTrayIcon, err)
 			} else {
-				a.appliedTrayIcon = icon
+				a.winLifecycle.appliedTrayIcon = icon
 			}
 			a.syncTrayMenu()
 		}
-	} else if a.tray != nil {
+	} else if a.subsystems.tray != nil {
 		if destroyTrayFn != nil {
 			destroyTrayFn(a)
 		} else {
 			a.closeTrayPanel()
-			a.tray.Destroy()
-			a.tray = nil
-			a.appliedTrayIcon = nil
+			a.subsystems.tray.Destroy()
+			a.subsystems.tray = nil
+			a.winLifecycle.appliedTrayIcon = nil
 		}
 	}
 	a.updateDockVisibility()

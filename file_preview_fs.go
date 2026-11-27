@@ -34,9 +34,9 @@ type previewFSEntry struct {
 // attached GatewayClient (zero local disk reads).
 type noopPreviewFS struct{}
 
-func (noopPreviewFS) Stat(string) (previewFSInfo, error)            { return previewFSInfo{}, nil }
-func (noopPreviewFS) ReadDir(string) ([]previewFSEntry, error)      { return nil, nil }
-func (noopPreviewFS) ReadFile(string, int64) ([]byte, error)        { return nil, nil }
+func (noopPreviewFS) Stat(string) (previewFSInfo, error)       { return previewFSInfo{}, nil }
+func (noopPreviewFS) ReadDir(string) ([]previewFSEntry, error) { return nil, nil }
+func (noopPreviewFS) ReadFile(string, int64) ([]byte, error)   { return nil, nil }
 
 // nodePreviewFS resolves workspace paths strictly on the target mesh node via
 // the single active GatewayClient (local Mac nodes traverse the sub-ms Unix socket).
@@ -46,9 +46,6 @@ type nodePreviewFS struct {
 	nodeID string
 	client *kongd.Client // optional direct client for legacy unit tests
 }
-
-// remotePreviewFS is an alias of nodePreviewFS retained for existing callers.
-type remotePreviewFS = nodePreviewFS
 
 func (r nodePreviewFS) call(method string, in any, out any) error {
 	ctx := r.ctx

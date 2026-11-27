@@ -3,18 +3,24 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"kong/internal/kongd"
+	"kong/internal/kongd/relay"
 )
 
 func TestPlanRemoteDesktopEndpointsUsesPreDialFilterAndEncryptionPolicy(t *testing.T) {
 	rec := kongd.HostRecord{
-		ID:        "host:mac-studio",
-		Label:     "Mac Studio",
-		Token:     "tok-secret",
-		RelayURL:  "https://relay.example.com/r/secret",
+		ID:       "host:mac-studio",
+		Label:    "Mac Studio",
+		Token:    "tok-secret",
+		RelayURL: "https://relay.example.com/r/secret",
 		Endpoints: []string{
 			"http://192.168.1.50:48800",        // unencrypted -> must be rejected
 			"https://192.168.1.50:48800",       // LAN TLS
@@ -147,8 +153,8 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 	}
 	a.gw.mu.Unlock()
 
-	a.cloudMesh.mu.Lock()
-	a.cloudMesh.registry = []cloudRegistryHost{
+	a.subsystems.cloudMesh.mu.Lock()
+	a.subsystems.cloudMesh.registry = []cloudRegistryHost{
 		{
 			HostID:         "host-cloud-only",
 			Label:          "Cloud Mac",
@@ -158,7 +164,7 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 			RelayURL:       "https://relay.example.com/r/cloud",
 		},
 	}
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Unlock()
 
 	// Clear local index entries so peer blocks resolve to their own peer server IDs.
 	a.agent.index.Projects = nil
@@ -212,5 +218,119 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 	snaps := desktopApp.remoteHostsSnapshot()
 	if len(snaps) != 1 || snaps[0].Token != "tok-desktop-secret" || snaps[0].RelayURL != "https://relay.example.com/r/desk" {
 		t.Fatalf("expected applyHostsListOutput to preserve cached secrets across redacted hosts_changed, got %+v", snaps)
+	}
+}
+
+func TestDialRemoteDesktopControlStaggeredParallelRace(t *testing.T) {
+	rs := relay.NewServer("race-secret", nil)
+	relayHTTP := httptest.NewServer(rs.Handler())
+	defer relayHTTP.Close()
+	relayURL := strings.Replace(relayHTTP.URL, "http://", "kong-relay://race-secret@", 1) + "?insecure=1"
+	relayCfg, err := relay.ParseURL(relayURL)
+	if err != nil {
+		t.Fatalf("ParseURL: %v", err)
+	}
+
+	dir := t.TempDir()
+	srv, err := kongd.NewServer(kongd.Config{StateDir: dir}, nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	doneCh := make(chan error, 1)
+	go func() { doneCh <- srv.Run(runCtx) }()
+	defer func() {
+		cancelRun()
+		<-doneCh
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var localCli *kongd.Client
+	var boot kongd.BootstrapOutput
+	for i := 0; i < 40; i++ {
+		localCli, boot, err = kongd.Connect(ctx, kongd.ClientOptions{Config: kongd.Config{StateDir: dir}})
+		if err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("local connect: %v", err)
+	}
+	defer localCli.Close(context.Background())
+
+	tok, _, err := localCli.MintPairedClient(ctx, "race-viewer")
+	if err != nil {
+		t.Fatalf("MintPairedClient: %v", err)
+	}
+	settings := boot.ServerStatus.Settings
+	settings.RelayURL = relayURL
+	if _, err := localCli.UpdateSettings(ctx, settings); err != nil {
+		t.Fatalf("UpdateSettings(RelayURL): %v", err)
+	}
+	for i := 0; i < 40; i++ {
+		var st kongd.ServerStatus
+		if _, sErr := localCli.Call(ctx, "server.status", nil, &st); sErr == nil && st.Network.RelayState == "connected" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	fp := boot.ServerStatus.Network.TLSFingerprint
+	hostID := boot.ServerStatus.HostID
+	hungP2P := "p2p://" + strings.Repeat("a", 64)
+	relayEP := kongd.FormatRelayEndpoint(hostID)
+
+	var hungCancelled atomic.Bool
+	start := time.Now()
+	rec := kongd.HostRecord{
+		ID:             hostID,
+		HostID:         hostID,
+		Label:          "Race Host",
+		Token:          tok,
+		TLSFingerprint: fp,
+		RelayURL:       relayURL,
+		Endpoints:      []string{hungP2P, relayEP},
+	}
+	cli, err := dialRemoteDesktopControl(ctx, remoteDesktopDialOptions{
+		Record:          rec,
+		PrimaryEndpoint: hungP2P,
+		StateDir:        dir,
+		LocalNet:        kongd.LocalNetSnapshot{HasAnyNetwork: true},
+		ClientLabel:     "race-test",
+		P2PDialFor: func(_ kongd.HostRecord, ep string) func(context.Context) (kongd.P2PDialResult, error) {
+			if ep == hungP2P {
+				return func(dCtx context.Context) (kongd.P2PDialResult, error) {
+					<-dCtx.Done()
+					hungCancelled.Store(true)
+					return kongd.P2PDialResult{}, dCtx.Err()
+				}
+			}
+			return func(_ context.Context) (kongd.P2PDialResult, error) {
+				return kongd.P2PDialResult{
+					PathKind: "relay",
+					RawDial: func(sCtx context.Context) (net.Conn, error) {
+						return kongd.DialKongRelayTLS(sCtx, relayCfg, hostID, fp)
+					},
+				}, nil
+			}
+		},
+	})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("dialRemoteDesktopControl failed: %v", err)
+	}
+	defer cli.Close(context.Background())
+
+	if elapsed >= 2*time.Second {
+		t.Fatalf("expected staggered race to connect over fallback within <2s instead of waiting on hung primary, elapsed=%v", elapsed)
+	}
+	deadline := time.Now().Add(time.Second)
+	for !hungCancelled.Load() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !hungCancelled.Load() {
+		t.Fatal("expected hung primary dial context to be cancelled after fallback won")
 	}
 }

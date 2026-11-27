@@ -77,7 +77,7 @@ func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.
 
 	// 5. Reconnect drain: transient network error re-queues cleanly; then success removes entry.
 	calls := 0
-	a2.agent.outbox.testSendHook = func(e mobileOutboxEntry) error {
+	a2.agent.mediaModals.outbox.testSendHook = func(e mobileOutboxEntry) error {
 		calls++
 		if calls == 1 {
 			return errors.New("connection reset by peer")
@@ -126,7 +126,7 @@ func TestMobileOutboxRendersOnFreshEmptySessionWithoutHeroFallback(t *testing.T)
 	sv.items = nil
 	sv.status = "idle"
 	sv.turnError = ""
-	sv.retryNotice = ""
+	sv.hydration.retryNotice = ""
 	sv.truncated = false
 
 	a.agentSubmitPrompt(blk.ID, "我希望输入的图片支持编辑功能")

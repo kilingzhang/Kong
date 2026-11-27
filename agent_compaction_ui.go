@@ -67,18 +67,18 @@ func noteAgentClientTokenUsageForCompaction(sv *agentSessionView, next *agentsvc
 		}
 		running := !it.Completed || it.Status == "running"
 		if running {
-			if it.CompactedFromTokens <= 0 && sv.preCompactTokens > 0 {
-				it.CompactedFromTokens = sv.preCompactTokens
+			if it.detailMeta.CompactedFromTokens <= 0 && sv.preCompactTokens > 0 {
+				it.detailMeta.CompactedFromTokens = sv.preCompactTokens
 				backfilled = true
 			}
 			if next.LastInputTokens == 0 && next.LastOutputTokens == 0 && nextUsed > 0 &&
-				it.CompactedFromTokens > 0 && nextUsed != it.CompactedFromTokens && it.CompactedToTokens != nextUsed {
-				it.CompactedToTokens = nextUsed
+				it.detailMeta.CompactedFromTokens > 0 && nextUsed != it.detailMeta.CompactedFromTokens && it.detailMeta.CompactedToTokens != nextUsed {
+				it.detailMeta.CompactedToTokens = nextUsed
 				backfilled = true
 			}
 		} else if it.Status != "failed" && it.Status != "interrupted" &&
-			it.CompactedFromTokens > 0 && it.CompactedToTokens <= 0 && nextUsed > 0 && nextUsed != it.CompactedFromTokens {
-			it.CompactedToTokens = nextUsed
+			it.detailMeta.CompactedFromTokens > 0 && it.detailMeta.CompactedToTokens <= 0 && nextUsed > 0 && nextUsed != it.detailMeta.CompactedFromTokens {
+			it.detailMeta.CompactedToTokens = nextUsed
 			backfilled = true
 		}
 		break
@@ -93,17 +93,17 @@ func noteAgentClientCompactionStarted(sv *agentSessionView, ri *agentRenderItem)
 	if ri.StartedAt.IsZero() {
 		ri.StartedAt = time.Now()
 	}
-	if ri.CompactedFromTokens <= 0 {
+	if ri.detailMeta.CompactedFromTokens <= 0 {
 		if sv.tokenUsage != nil && (sv.tokenUsage.LastInputTokens > 0 || sv.tokenUsage.LastOutputTokens > 0) {
-			ri.CompactedFromTokens = agentSnapshotContextTokens(sv.tokenUsage)
+			ri.detailMeta.CompactedFromTokens = agentSnapshotContextTokens(sv.tokenUsage)
 		} else if sv.preCompactTokens > 0 {
-			ri.CompactedFromTokens = sv.preCompactTokens
+			ri.detailMeta.CompactedFromTokens = sv.preCompactTokens
 		} else {
-			ri.CompactedFromTokens = agentSnapshotContextTokens(sv.tokenUsage)
+			ri.detailMeta.CompactedFromTokens = agentSnapshotContextTokens(sv.tokenUsage)
 		}
 	}
-	if ri.CompactedFromTokens > 0 {
-		sv.preCompactTokens = ri.CompactedFromTokens
+	if ri.detailMeta.CompactedFromTokens > 0 {
+		sv.preCompactTokens = ri.detailMeta.CompactedFromTokens
 	}
 }
 
@@ -116,17 +116,17 @@ func noteAgentClientCompactionCompleted(sv *agentSessionView, ri *agentRenderIte
 			ri.DurationMs = ms
 		}
 	}
-	if ri.CompactedFromTokens <= 0 {
+	if ri.detailMeta.CompactedFromTokens <= 0 {
 		if sv.preCompactTokens > 0 {
-			ri.CompactedFromTokens = sv.preCompactTokens
+			ri.detailMeta.CompactedFromTokens = sv.preCompactTokens
 		} else {
-			ri.CompactedFromTokens = agentSnapshotContextTokens(sv.tokenUsage)
+			ri.detailMeta.CompactedFromTokens = agentSnapshotContextTokens(sv.tokenUsage)
 		}
 	}
 	if ri.Status != "failed" && ri.Status != "interrupted" {
 		cur := agentSnapshotContextTokens(sv.tokenUsage)
-		if ri.CompactedToTokens <= 0 && cur > 0 && cur != ri.CompactedFromTokens {
-			ri.CompactedToTokens = cur
+		if ri.detailMeta.CompactedToTokens <= 0 && cur > 0 && cur != ri.detailMeta.CompactedFromTokens {
+			ri.detailMeta.CompactedToTokens = cur
 		}
 	}
 	sv.preCompactTokens = 0
@@ -139,8 +139,8 @@ func formatAgentCompactionNoticeText(tx locales.Messages, it *agentRenderItem) s
 	running := !it.Completed || it.Status == "running"
 	if running {
 		base := tx.AgentToolCompacting()
-		if it.CompactedFromTokens > 0 {
-			return base + " · " + formatAgentTokenCount(it.CompactedFromTokens)
+		if it.detailMeta.CompactedFromTokens > 0 {
+			return base + " · " + formatAgentTokenCount(it.detailMeta.CompactedFromTokens)
 		}
 		return base
 	}
@@ -151,8 +151,8 @@ func formatAgentCompactionNoticeText(tx locales.Messages, it *agentRenderItem) s
 			base = tx.AgentToolCompactInterrupted()
 		}
 		parts := []string{base}
-		if it.CompactedFromTokens > 0 {
-			parts = append(parts, formatAgentTokenCount(it.CompactedFromTokens))
+		if it.detailMeta.CompactedFromTokens > 0 {
+			parts = append(parts, formatAgentTokenCount(it.detailMeta.CompactedFromTokens))
 		}
 		if dur := formatAgentWorkDuration(it.DurationMs); dur != "" {
 			parts = append(parts, dur)
@@ -163,12 +163,12 @@ func formatAgentCompactionNoticeText(tx locales.Messages, it *agentRenderItem) s
 	var parts []string
 	parts = append(parts, tx.AgentToolCompacted())
 	switch {
-	case it.CompactedFromTokens > 0 && it.CompactedToTokens > 0:
-		parts = append(parts, formatAgentTokenCount(it.CompactedFromTokens)+" → "+formatAgentTokenCount(it.CompactedToTokens))
-	case it.CompactedFromTokens > 0:
-		parts = append(parts, formatAgentTokenCount(it.CompactedFromTokens))
-	case it.CompactedToTokens > 0:
-		parts = append(parts, "→ "+formatAgentTokenCount(it.CompactedToTokens))
+	case it.detailMeta.CompactedFromTokens > 0 && it.detailMeta.CompactedToTokens > 0:
+		parts = append(parts, formatAgentTokenCount(it.detailMeta.CompactedFromTokens)+" → "+formatAgentTokenCount(it.detailMeta.CompactedToTokens))
+	case it.detailMeta.CompactedFromTokens > 0:
+		parts = append(parts, formatAgentTokenCount(it.detailMeta.CompactedFromTokens))
+	case it.detailMeta.CompactedToTokens > 0:
+		parts = append(parts, "→ "+formatAgentTokenCount(it.detailMeta.CompactedToTokens))
 	}
 	if dur := formatAgentWorkDuration(it.DurationMs); dur != "" {
 		parts = append(parts, dur)
@@ -190,7 +190,7 @@ func (a *app) renderAgentCompactionNotice(
 	}
 	running := !it.Completed || it.Status == "running"
 	if running && pv != nil {
-		pv.streamingActive = true
+		pv.creating.streamingActive = true
 	}
 	key := agentItemKey(it)
 	if key == "" {

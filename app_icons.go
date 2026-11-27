@@ -49,29 +49,8 @@ func appIconDockData(variant string) []byte {
 	return data
 }
 
-func appIconBitmap(path string) *ui.Bitmap {
-	if cached, ok := appIconBitmapCache.Load(path); ok {
-		return cached.(*ui.Bitmap)
-	}
-	data, err := appIconAssets.ReadFile(path)
-	if err != nil {
-		panic(fmt.Sprintf("app icon bitmap %q is not bundled: %v", path, err))
-	}
-	bitmap, err := ui.DecodeBitmap(data)
-	if err != nil {
-		panic(fmt.Sprintf("decode app icon bitmap %q: %v", path, err))
-	}
-	existing, _ := appIconBitmapCache.LoadOrStore(path, bitmap)
-	return existing.(*ui.Bitmap)
-}
-
-// appIconBadge returns the crisp 128px full-bleed squircle bitmap for tray headers.
-func appIconBadge(variant string) *ui.Bitmap {
-	return appIconBitmap("resources/appicons/" + variant + "@badge.png")
-}
-
 func (a *app) activeAppIconPalette() appIconPalette {
-	dark := a.systemDark
+	dark := a.winLifecycle.systemDark
 	switch a.prefs.Interface.Scheme {
 	case 1:
 		dark = false
@@ -85,18 +64,18 @@ func (a *app) activeAppIconPalette() appIconPalette {
 
 func (a *app) refreshThemedAppIcon() bool {
 	palette := a.activeAppIconPalette()
-	if a.appIcon != nil && a.appIcon.palette == palette {
+	if a.winLifecycle.appIcon != nil && a.winLifecycle.appIcon.palette == palette {
 		return false
 	}
-	a.appIcon = renderThemedAppIcon(palette)
+	a.winLifecycle.appIcon = renderThemedAppIcon(palette)
 	return true
 }
 
 func (a *app) currentAppIcon() *appIconArtwork {
-	if a.appIcon == nil {
+	if a.winLifecycle.appIcon == nil {
 		a.refreshThemedAppIcon()
 	}
-	return a.appIcon
+	return a.winLifecycle.appIcon
 }
 
 func (a *app) currentAppIconBadge() *ui.Bitmap {

@@ -33,8 +33,8 @@ func (a *app) layoutGuidesOn() bool {
 // beginLayoutGuides starts a frame's list of named targets; the view
 // registers them as it builds, so closing panes never leave stale regions.
 func (a *app) beginLayoutGuides() {
-	a.layoutGuides.targets = a.layoutGuides.targets[:0]
-	a.layoutGuides.hover = -1
+	a.subsystems.layoutGuides.targets = a.subsystems.layoutGuides.targets[:0]
+	a.subsystems.layoutGuides.hover = -1
 }
 
 func (a *app) trackLayoutGuide(label string, handle *ui.Handle) {
@@ -48,7 +48,7 @@ func (a *app) trackLayoutGuide(label string, handle *ui.Handle) {
 	if utf8.RuneCountInString(label) > 40 {
 		label = string([]rune(label)[:40]) + "…"
 	}
-	a.layoutGuides.targets = append(a.layoutGuides.targets, layoutGuideTarget{label: label, handle: handle})
+	a.subsystems.layoutGuides.targets = append(a.subsystems.layoutGuides.targets, layoutGuideTarget{label: label, handle: handle})
 }
 
 func (a *app) toggleLayoutGuides() {
@@ -59,7 +59,7 @@ func (a *app) toggleLayoutGuides() {
 // updateLayoutGuidesHover finds the smallest registered region under the
 // pointer, so a pane wins over the sidebar or window around it.
 func (a *app) updateLayoutGuidesHover(c *ui.Context) int {
-	st := &a.layoutGuides
+	st := &a.subsystems.layoutGuides
 	st.hover = -1
 	if !a.layoutGuidesOn() {
 		return -1
@@ -101,7 +101,7 @@ func (a *app) renderLayoutGuides(c *ui.Context, p uiPalette) {
 	}
 	tx := a.tx(c)
 	hover := a.updateLayoutGuidesHover(c)
-	st := &a.layoutGuides
+	st := &a.subsystems.layoutGuides
 	width, height := c.Size()
 
 	ui.Overlay(c, func() {

@@ -189,7 +189,7 @@ func TestMobilePlusSheetShowsPhotosCameraAndFiles(t *testing.T) {
 
 	// 2. Focus composer to expose expanded toolbar -> Quick insert (/) button opens ONLY @ / $ / / (no attachment duplicates).
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.composerFocused = true
+	pv.compFocus.composerFocused = true
 	tt.Frame()
 	tt.Frame()
 
@@ -223,7 +223,7 @@ func TestMobilePlusSheetShowsPhotosCameraAndFiles(t *testing.T) {
 func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	host := startPreviewTestHost(t)
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
-	a.remoteMediaCacheDir = t.TempDir()
+	a.paneMaps.remoteMediaCacheDir = t.TempDir()
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
@@ -264,23 +264,23 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
-	fp := a.filePreviews[blk.ID]
+	fp := a.paneMaps.filePreviews[blk.ID]
 	if fp == nil {
 		t.Fatal("missing file preview pane")
 	}
 	if fp.kind != fileKindVideo {
 		t.Fatalf("remote video kind = %v, want fileKindVideo (err=%q)", fp.kind, fp.errText)
 	}
-	if fp.localMediaPath == "" {
+	if fp.mediaView.localMediaPath == "" {
 		t.Fatal("expected remote video to be cached locally")
 	}
-	if !strings.HasSuffix(fp.localMediaPath, ".mp4") {
-		t.Fatalf("cached video path %q must preserve .mp4 extension for AVPlayer", fp.localMediaPath)
+	if !strings.HasSuffix(fp.mediaView.localMediaPath, ".mp4") {
+		t.Fatalf("cached video path %q must preserve .mp4 extension for AVPlayer", fp.mediaView.localMediaPath)
 	}
-	if fp.videoSourcePath() != fp.localMediaPath {
-		t.Fatalf("videoSourcePath() = %q, want %q", fp.videoSourcePath(), fp.localMediaPath)
+	if fp.videoSourcePath() != fp.mediaView.localMediaPath {
+		t.Fatalf("videoSourcePath() = %q, want %q", fp.videoSourcePath(), fp.mediaView.localMediaPath)
 	}
-	cachedBytes, err := os.ReadFile(fp.localMediaPath)
+	cachedBytes, err := os.ReadFile(fp.mediaView.localMediaPath)
 	if err != nil {
 		t.Fatalf("read cached video: %v", err)
 	}
@@ -295,10 +295,10 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	}
 
 	// Reopening unchanged file reuses the same local cache path.
-	firstCachePath := fp.localMediaPath
+	firstCachePath := fp.mediaView.localMediaPath
 	fp.reloadDiskData(a)
-	if fp.kind != fileKindVideo || fp.localMediaPath != firstCachePath {
-		t.Fatalf("reopen cache miss: kind=%v path=%q want %q", fp.kind, fp.localMediaPath, firstCachePath)
+	if fp.kind != fileKindVideo || fp.mediaView.localMediaPath != firstCachePath {
+		t.Fatalf("reopen cache miss: kind=%v path=%q want %q", fp.kind, fp.mediaView.localMediaPath, firstCachePath)
 	}
 
 	// Modifying the remote file invalidates the cache key and downloads fresh bytes.
@@ -310,24 +310,24 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	if fp.kind != fileKindVideo {
 		t.Fatalf("updated remote video kind = %v, want fileKindVideo", fp.kind)
 	}
-	if fp.localMediaPath == firstCachePath {
+	if fp.mediaView.localMediaPath == firstCachePath {
 		t.Fatal("expected updated remote video to write a new cache entry")
 	}
-	gotUpdated, err := os.ReadFile(fp.localMediaPath)
+	gotUpdated, err := os.ReadFile(fp.mediaView.localMediaPath)
 	if err != nil || !bytes.Equal(gotUpdated, updatedPayload) {
 		t.Fatalf("updated cache mismatch: err=%v len=%d want %d", err, len(gotUpdated), len(updatedPayload))
 	}
 
 	// Verify cache pruning removes oldest entries while keeping the newest file.
-	cacheDir := filepath.Dir(fp.localMediaPath)
+	cacheDir := filepath.Dir(fp.mediaView.localMediaPath)
 	oldTime := time.Now().Add(-time.Hour)
 	_ = os.Chtimes(firstCachePath, oldTime, oldTime)
-	pruneRemoteMediaCache(cacheDir, fp.localMediaPath, int64(len(updatedPayload)), 1)
+	pruneRemoteMediaCache(cacheDir, fp.mediaView.localMediaPath, int64(len(updatedPayload)), 1)
 	if _, err := os.Stat(firstCachePath); !os.IsNotExist(err) {
 		t.Fatalf("expected stale cache file %q to be pruned", firstCachePath)
 	}
-	if _, err := os.Stat(fp.localMediaPath); err != nil {
-		t.Fatalf("expected active cache file %q to remain: %v", fp.localMediaPath, err)
+	if _, err := os.Stat(fp.mediaView.localMediaPath); err != nil {
+		t.Fatalf("expected active cache file %q to remain: %v", fp.mediaView.localMediaPath, err)
 	}
 }
 
@@ -354,7 +354,7 @@ func makeMinimalPCM16WAV(sampleRate, numSamples int) []byte {
 func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	host := startPreviewTestHost(t)
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
-	a.remoteMediaCacheDir = t.TempDir()
+	a.paneMaps.remoteMediaCacheDir = t.TempDir()
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
@@ -387,12 +387,12 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{ServerID: "mac-host", Path: wavPath})
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.filePreviews[blk.ID]
+	fp := a.paneMaps.filePreviews[blk.ID]
 	if fp.kind != fileKindAudio {
 		t.Fatalf("remote audio kind = %v, want fileKindAudio (err=%q)", fp.kind, fp.errText)
 	}
-	if !strings.HasSuffix(fp.localMediaPath, ".wav") {
-		t.Fatalf("cached audio path = %q, want .wav suffix", fp.localMediaPath)
+	if !strings.HasSuffix(fp.mediaView.localMediaPath, ".wav") {
+		t.Fatalf("cached audio path = %q, want .wav suffix", fp.mediaView.localMediaPath)
 	}
 	if meta := a.agentProbeAudioMeta(fp.mediaSourcePath()); meta.Err != "" || meta.SampleRate != 16000 {
 		t.Fatalf("probed cached remote audio = %+v, want 16000 Hz with no error", meta)
@@ -427,10 +427,10 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	if fp.kind != fileKindPDF {
 		t.Fatalf("remote pdf kind = %v, want fileKindPDF (err=%q)", fp.kind, fp.errText)
 	}
-	if !strings.HasSuffix(fp.localMediaPath, ".pdf") {
-		t.Fatalf("cached pdf path = %q, want .pdf suffix", fp.localMediaPath)
+	if !strings.HasSuffix(fp.mediaView.localMediaPath, ".pdf") {
+		t.Fatalf("cached pdf path = %q, want .pdf suffix", fp.mediaView.localMediaPath)
 	}
-	if got, err := os.ReadFile(fp.localMediaPath); err != nil || !bytes.Equal(got, pdfBytes) {
+	if got, err := os.ReadFile(fp.mediaView.localMediaPath); err != nil || !bytes.Equal(got, pdfBytes) {
 		t.Fatalf("cached pdf mismatch: err=%v len=%d", err, len(got))
 	}
 	if tt.HasText(a.msg().FilePreviewRevealInFinder()) {
@@ -445,8 +445,8 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	}
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{ServerID: "mac-host", Path: htmlPath})
 	tt.Frame()
-	if fp.kind != fileKindHTML || !fp.htmlPreviewMode {
-		t.Fatalf("remote html = kind %v mode %v, want fileKindHTML+preview", fp.kind, fp.htmlPreviewMode)
+	if fp.kind != fileKindHTML || !fp.richView.htmlPreviewMode {
+		t.Fatalf("remote html = kind %v mode %v, want fileKindHTML+preview", fp.kind, fp.richView.htmlPreviewMode)
 	}
 	if fp.textContent != htmlBody {
 		t.Fatalf("remote html textContent = %q, want %q", fp.textContent, htmlBody)
@@ -461,8 +461,8 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	}
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{ServerID: "mac-host", Path: plistPath})
 	tt.Frame()
-	if fp.kind != fileKindConfig || fp.configData == nil || fp.configData.Err != "" {
-		t.Fatalf("remote plist = kind %v config %+v", fp.kind, fp.configData)
+	if fp.kind != fileKindConfig || fp.richView.configData == nil || fp.richView.configData.Err != "" {
+		t.Fatalf("remote plist = kind %v config %+v", fp.kind, fp.richView.configData)
 	}
 
 	// 5. Remote Image (.png): loaded via fast binary stream.
@@ -478,7 +478,7 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	}
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{ServerID: "mac-host", Path: imgPath})
 	tt.Frame()
-	if fp.kind != fileKindImage || fp.imgW != 8 || fp.imgH != 6 {
-		t.Fatalf("remote image = kind %v %dx%d, want fileKindImage 8x6 (err=%q)", fp.kind, fp.imgW, fp.imgH, fp.errText)
+	if fp.kind != fileKindImage || fp.mediaView.imgW != 8 || fp.mediaView.imgH != 6 {
+		t.Fatalf("remote image = kind %v %dx%d, want fileKindImage 8x6 (err=%q)", fp.kind, fp.mediaView.imgW, fp.mediaView.imgH, fp.errText)
 	}
 }

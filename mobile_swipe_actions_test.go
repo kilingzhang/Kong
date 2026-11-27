@@ -29,7 +29,7 @@ func TestMobileSessionListSwipeActionsAndScrollMomentumGate(t *testing.T) {
 		}
 	}
 	a.applyAgentIndex(snap)
-	a.phoneOnSessionList = true
+	a.compactNavA.phoneOnSessionList = true
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
@@ -99,7 +99,7 @@ func TestMobileSessionListSwipeActionsAndScrollMomentumGate(t *testing.T) {
 			a.agent.index.Sessions[i].Status = "running"
 		}
 	}
-	a.agent.workingExpanded = true
+	a.agent.sidebarShelves.workingExpanded = true
 	tt.Frame()
 	runRow, ok := tt.AccessByRole(ui.RoleButton, sessRun.Title)
 	if !ok {
@@ -263,7 +263,7 @@ func TestMobileSessionListSwipePhysicsWeightAndProportionalReveal(t *testing.T) 
 	if _, snap, err := svc.CreateSession(proj.ID, "Second weighted row", "", ""); err == nil {
 		a.applyAgentIndex(snap)
 	}
-	a.phoneOnSessionList = true
+	a.compactNavA.phoneOnSessionList = true
 
 	var probeRowKey string
 	var lastShownX float32

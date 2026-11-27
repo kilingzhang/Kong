@@ -45,7 +45,7 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	})
 	tt.Frame()
 	before := workspace
-	if before.W != 390 || a.compactSidebarOpen {
+	if before.W != 390 || a.compactNavA.compactSidebarOpen {
 		t.Fatalf("expected the compact workspace to occupy the full width, got %+v", before)
 	}
 	open, ok := tt.AccessByRole(ui.RoleButton, tx.ShowSidebar())
@@ -55,31 +55,31 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	if err := tt.Click(tx.ShowSidebar()); err != nil {
 		t.Fatal(err)
 	}
-	if !a.compactSidebarOpen || workspace != before {
-		t.Fatalf("overlay changed workspace geometry: open=%v, got %+v, want %+v", a.compactSidebarOpen, workspace, before)
+	if !a.compactNavA.compactSidebarOpen || workspace != before {
+		t.Fatalf("overlay changed workspace geometry: open=%v, got %+v, want %+v", a.compactNavA.compactSidebarOpen, workspace, before)
 	}
 	tt.ClickAt(375, 400)
-	if a.compactSidebarOpen {
+	if a.compactNavA.compactSidebarOpen {
 		t.Fatal("the mask did not dismiss the sidebar")
 	}
 
 	tt.TouchDown(1, 70, 300)
 	tt.TouchUp(1, 150, 310)
-	if a.compactSidebarOpen {
+	if a.compactNavA.compactSidebarOpen {
 		t.Fatal("a swipe away from the edge opened the sidebar")
 	}
 	tt.TouchDown(2, 10, 300)
 	tt.TouchMove(2, 85, 307)
 	tt.TouchUp(2, 105, 310)
-	if !a.compactSidebarOpen {
+	if !a.compactNavA.compactSidebarOpen {
 		t.Fatal("a left-edge swipe did not open the sidebar")
 	}
 	if err := tt.Click(sess.Title); err != nil {
 		t.Fatal(err)
 	}
 	wl := a.ensureLayout()
-	if got := wl.Blocks[wl.activeWindow().FocusedBlockID].SessionID; a.compactSidebarOpen || got != sess.ID {
-		t.Fatalf("session selection did not close the drawer and activate the session: open=%v, session=%q", a.compactSidebarOpen, got)
+	if got := wl.Blocks[wl.activeWindow().FocusedBlockID].SessionID; a.compactNavA.compactSidebarOpen || got != sess.ID {
+		t.Fatalf("session selection did not close the drawer and activate the session: open=%v, session=%q", a.compactNavA.compactSidebarOpen, got)
 	}
 	overflow, ok := tt.Find(tx.LayoutPaneActions())
 	if !ok || overflow.W < minTouchTarget || overflow.H < minTouchTarget {
@@ -105,12 +105,12 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	tt.SetSize(700, 780)
 	tt.Scroll(12, 300, -36, 1)
 	tt.Scroll(12, 300, -36, 1)
-	if !a.compactSidebarOpen {
+	if !a.compactNavA.compactSidebarOpen {
 		t.Fatal("a narrow desktop window did not open the drawer with a left-edge trackpad swipe")
 	}
 	tt.SetSize(compactWorkspaceWidth, 780)
 	tt.Frame()
-	if a.compactWorkspace || workspace.W >= compactWorkspaceWidth {
+	if a.compactNavA.compactWorkspace || workspace.W >= compactWorkspaceWidth {
 		t.Fatalf("wide window did not restore the docked sidebar: workspace=%+v", workspace)
 	}
 }
@@ -125,11 +125,13 @@ func TestCoarsePointerComposerReturnsAndSubmits(t *testing.T) {
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		theme, palette, _ := a.applyTheme(c)
 		tones := a.agentChatTones(theme, palette)
-		a.renderAgentUnifiedComposer(c, theme, palette, tones, tx, blk, pv, agentsvc.Project{}, false, "", "", "", false, true, 0,
-			func(text string) {
+		a.renderAgentUnifiedComposer(c, agentUnifiedComposerArgs{
+			t: theme, p: palette, tones: tones, tx: tx, blk: blk, pv: pv, isDraft: true,
+			onSubmit: func(text string) {
 				submissions = append(submissions, text)
 				pv.draft = ""
-			}, nil)
+			},
+		})
 	}, 390, 350, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
@@ -176,14 +178,14 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	a.switchBlockSession(blk, sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run tests"},
 		{ID: "c1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", Command: "go test ./...", Output: "ok   orbitkit\nline 2\nline 3"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Completed: true, Status: "completed", Text: "All tests passed."},
 	}
-	sv.expandedThoughts["t1"] = true
-	sv.expandedTools["c1"] = true
+	sv.disclosures.expandedThoughts["t1"] = true
+	sv.disclosures.expandedTools["c1"] = true
 	sv.latestTurnID = "t1"
 	sv.promptSuggestion = &agentsvc.PromptSuggestion{TurnID: "t1", Text: "Commit the fix"}
 	sv.contentSeq++
@@ -196,7 +198,7 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 
 	// 1. iPad portrait (820pt) on touch uses the overlay drawer; attaching a
 	// fine pointer (Magic Keyboard) at 820pt switches to the docked sidebar.
-	if !a.compactWorkspace {
+	if !a.compactNavA.compactWorkspace {
 		t.Fatal("expected 820pt coarse-pointer portrait viewport to use compact drawer")
 	}
 	// Tool card copy action and prompt suggestion dismiss button are visible without hover.
@@ -210,11 +212,11 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	// 2. 1:1 finger-tracking drawer drag open, edge-to-edge safe-area fill, and swipe-left close.
 	tt.TouchDown(10, 8, 400)
 	tt.TouchMove(10, 150, 404)
-	if a.compactDrawerDragMode != compactDrawerDragOpen || a.compactDrawerDragProgress <= 0.2 || a.compactDrawerDragProgress >= 0.9 {
-		t.Fatalf("expected live finger-tracking open progress, mode=%d progress=%.2f", a.compactDrawerDragMode, a.compactDrawerDragProgress)
+	if a.compactNavA.compactDrawerDragMode != compactDrawerDragOpen || a.compactNavA.compactDrawerDragProgress <= 0.2 || a.compactNavA.compactDrawerDragProgress >= 0.9 {
+		t.Fatalf("expected live finger-tracking open progress, mode=%d progress=%.2f", a.compactNavA.compactDrawerDragMode, a.compactNavA.compactDrawerDragProgress)
 	}
 	tt.TouchUp(10, 180, 405)
-	if !a.compactSidebarOpen {
+	if !a.compactNavA.compactSidebarOpen {
 		t.Fatal("expected edge drag release past threshold to open drawer")
 	}
 	img := tt.Image()
@@ -232,11 +234,11 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	// Swipe left across the open drawer closes it smoothly.
 	tt.TouchDown(11, 240, 420)
 	tt.TouchMove(11, 120, 424)
-	if a.compactDrawerDragMode != compactDrawerDragClose || a.compactDrawerDragProgress >= 0.85 {
-		t.Fatalf("expected live finger-tracking close progress, mode=%d progress=%.2f", a.compactDrawerDragMode, a.compactDrawerDragProgress)
+	if a.compactNavA.compactDrawerDragMode != compactDrawerDragClose || a.compactNavA.compactDrawerDragProgress >= 0.85 {
+		t.Fatalf("expected live finger-tracking close progress, mode=%d progress=%.2f", a.compactNavA.compactDrawerDragMode, a.compactNavA.compactDrawerDragProgress)
 	}
 	tt.TouchUp(11, 90, 426)
-	if a.compactSidebarOpen {
+	if a.compactNavA.compactSidebarOpen {
 		t.Fatal("expected swipe-left on open drawer to close it")
 	}
 	tt.Frame()
@@ -246,14 +248,14 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	if err := tt.Click(tx.AgentComposerPlaceholder()); err != nil {
 		t.Fatal(err)
 	}
-	if !pv.composerFocused {
+	if !pv.compFocus.composerFocused {
 		t.Fatal("expected composer focused after tap")
 	}
 	tt.TouchDown(12, 400, 360)
 	tt.TouchMove(12, 402, 420)
 	tt.TouchUp(12, 402, 430)
 	tt.Frame()
-	if pv.composerFocused {
+	if pv.compFocus.composerFocused {
 		t.Fatal("expected vertical touch drag on timeline to blur composer")
 	}
 
@@ -261,7 +263,7 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	// with the pane header instead of colliding with y=0 status bar, and widens divider grip.
 	tt.SetSize(1180, 820)
 	tt.Frame()
-	if a.compactWorkspace {
+	if a.compactNavA.compactWorkspace {
 		t.Fatal("expected 1180pt landscape viewport to keep docked dual-pane workspace")
 	}
 	hideBtn, ok := tt.AccessByRole(ui.RoleButton, tx.HideSidebar())
@@ -287,9 +289,9 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 
 	// 5. In-window Settings -> Theme Editor opens an in-window modal without NewWindow.
 	a.settings.inWindowOpen = true
-	a.openThemeEditor(a.themes.builtin[0])
-	if !a.themes.inWindowOpen || a.themes.editor != nil {
-		t.Fatalf("expected in-window theme editor modal, inWindow=%v win=%v", a.themes.inWindowOpen, a.themes.editor)
+	a.openThemeEditor(a.subsystems.themes.builtin[0])
+	if !a.subsystems.themes.inWindowOpen || a.subsystems.themes.editor != nil {
+		t.Fatalf("expected in-window theme editor modal, inWindow=%v win=%v", a.subsystems.themes.inWindowOpen, a.subsystems.themes.editor)
 	}
 	ttModal := ui.NewTesterWith(func(c *ui.Context) {
 		_, p, _ := a.applyTheme(c)
@@ -300,7 +302,7 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	if err := ttModal.Click(tx.ThemeEditorCancel()); err != nil {
 		t.Fatal(err)
 	}
-	if a.themes.inWindowOpen {
+	if a.subsystems.themes.inWindowOpen {
 		t.Fatal("expected Cancel to close in-window theme editor")
 	}
 }
@@ -387,8 +389,8 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	}, 390, 844, ui.TesterOptions{Preferences: phonePrefs, Dark: false})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
-	if !a.phoneWorkspace || !a.compactWorkspace {
-		t.Fatalf("expected phoneWorkspace=true compactWorkspace=true on 390x844, got phone=%v compact=%v", a.phoneWorkspace, a.compactWorkspace)
+	if !a.compactNavA.phoneWorkspace || !a.compactNavA.compactWorkspace {
+		t.Fatalf("expected phoneWorkspace=true compactWorkspace=true on 390x844, got phone=%v compact=%v", a.compactNavA.phoneWorkspace, a.compactNavA.compactWorkspace)
 	}
 
 	// 1. Opening a File Preview on 390pt iPhone renders 100% full-width instead of a 241pt/149pt sliver split,
@@ -443,11 +445,11 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	tt.Frame()
-	if a.phoneWorkspace {
+	if a.compactNavA.phoneWorkspace {
 		t.Fatal("expected phoneWorkspace=false on 820pt iPad")
 	}
-	if !a.compactWorkspace || !a.viewport.SlideOverInspector {
-		t.Fatalf("expected Medium Slide-Over Inspector on 820pt iPad, compact=%v slideOver=%v", a.compactWorkspace, a.viewport.SlideOverInspector)
+	if !a.compactNavA.compactWorkspace || !a.viewport.SlideOverInspector {
+		t.Fatalf("expected Medium Slide-Over Inspector on 820pt iPad, compact=%v slideOver=%v", a.compactNavA.compactWorkspace, a.viewport.SlideOverInspector)
 	}
 	if chatBounds.W != 820 || previewBounds.W < 340 || previewBounds.W > 480 {
 		t.Fatalf("expected full-width chat (820) + Slide-Over Inspector preview (340..480) on 820pt iPad, chat=%+v preview=%+v", chatBounds, previewBounds)
@@ -470,7 +472,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	tt.Frame()
-	if a.compactWorkspace {
+	if a.compactNavA.compactWorkspace {
 		t.Fatal("expected compactWorkspace=false on 1180pt iPad")
 	}
 	if chatBounds.W <= 0 || previewBounds.W <= 0 || chatBounds.W >= 1180 || previewBounds.W >= 1180 {
@@ -485,10 +487,10 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	tt.Frame()
 
 	// 2. Bottom sheet presentation on <520pt blurs composer focus and anchors full-width at screen bottom.
-	pv.composerFocused = true
-	pv.modelPickerOpen = true
+	pv.compFocus.composerFocused = true
+	pv.pickerUI.modelPickerOpen = true
 	tt.Frame()
-	if pv.composerFocused {
+	if pv.compFocus.composerFocused {
 		t.Fatal("expected opening phone model bottom sheet to clear composerFocused so keyboard dismisses")
 	}
 	sheetNode, ok := tt.AccessByRole(ui.RoleDialog, tx.AgentModelPickerLabel())
@@ -499,12 +501,12 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		t.Fatalf("expected full-width bottom-anchored sheet (W=390, bottom=844), got %+v", sheetNode.Bounds)
 	}
 	savePhoneSnapshotPNG(t, snapDir, "iphone-bottom-sheet-model-390x844", tt)
-	pv.modelPickerOpen = false
+	pv.pickerUI.modelPickerOpen = false
 
-	pv.composerFocused = true
-	pv.contextPopoverOpen = true
+	pv.compFocus.composerFocused = true
+	pv.reqDeck.contextPopoverOpen = true
 	tt.Frame()
-	if pv.composerFocused {
+	if pv.compFocus.composerFocused {
 		t.Fatal("expected opening phone context bottom sheet to clear composerFocused")
 	}
 	ctxSheet, ok := tt.AccessByRole(ui.RoleDialog, tx.AgentContextTitle())
@@ -512,7 +514,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		t.Fatalf("expected full-width context bottom sheet, ok=%v bounds=%+v", ok, ctxSheet.Bounds)
 	}
 	savePhoneSnapshotPNG(t, snapDir, "iphone-bottom-sheet-context-390x844", tt)
-	pv.contextPopoverOpen = false
+	pv.reqDeck.contextPopoverOpen = false
 	tt.Frame()
 
 	// 3. Narrow-screen settingsRow wraps wide controls onto a second line without squishing labels.
@@ -578,19 +580,19 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.pendingOpenURL = ""
+	a.subsystems.pendingOpenURL = ""
 	a.handleOpenURL("https://example.com/not-a-pairing-link")
-	if a.pendingOpenURL != "" {
-		t.Fatalf("unexpected pendingOpenURL for non-pairing URL: %q", a.pendingOpenURL)
+	if a.subsystems.pendingOpenURL != "" {
+		t.Fatalf("unexpected pendingOpenURL for non-pairing URL: %q", a.subsystems.pendingOpenURL)
 	}
 	a.handleOpenURL(deepLink)
-	if a.pendingOpenURL != deepLink {
-		t.Fatalf("expected cold-start kong://pair URL queued in pendingOpenURL, got %q", a.pendingOpenURL)
+	if a.subsystems.pendingOpenURL != deepLink {
+		t.Fatalf("expected cold-start kong://pair URL queued in pendingOpenURL, got %q", a.subsystems.pendingOpenURL)
 	}
-	a.remoteHostsUI.editorOpen = true
-	a.remoteHostsUI.editorErr = ""
+	a.subsystems.remoteHostsUI.editorOpen = true
+	a.subsystems.remoteHostsUI.editorErr = ""
 	a.pairRemoteHostFromInput("plain text without pairing")
-	if a.remoteHostsUI.editorErr != tx.RemoteClipboardNoPairing() {
-		t.Fatalf("expected invalid clipboard pairing message %q, got %q", tx.RemoteClipboardNoPairing(), a.remoteHostsUI.editorErr)
+	if a.subsystems.remoteHostsUI.editorErr != tx.RemoteClipboardNoPairing() {
+		t.Fatalf("expected invalid clipboard pairing message %q, got %q", tx.RemoteClipboardNoPairing(), a.subsystems.remoteHostsUI.editorErr)
 	}
 }

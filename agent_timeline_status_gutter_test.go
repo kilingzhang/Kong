@@ -34,7 +34,7 @@ func TestAgentTimelineStatusGutter(t *testing.T) {
 			for _, item := range []*agentRenderItem{ok, failed, background, liveTool} {
 				a.renderAgentTraceToolStep(c, theme, p, tones, tx, nil, nil, "", sv, "", item, 0, false)
 			}
-			a.renderAgentTimelineGroup(c, theme, p, tones, tx, nil, "", sv, "", "test", agentTimelineGroup{
+			a.renderAgentTimelineGroup(c, agentTimelineTraceCtx{t: theme, p: p, tones: tones, tx: tx, sv: sv, traceKey: "test"}, agentTimelineGroup{
 				kind: agentTimelineTools, key: "tools", items: []*agentRenderItem{ok, failed},
 			}, false, false, 0)
 			a.renderAgentSubagentGroup(c, theme, p, tones, tx, nil, "", sv, "test", agentTimelineGroup{

@@ -138,12 +138,12 @@ func TestShortcutRecordingCancelRemoveAndDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.shortcuts.recording != "client.sidebar.toggle" {
+	if a.subsystems.shortcuts.recording != "client.sidebar.toggle" {
 		t.Fatal("recorder did not start")
 	}
 	tt.Key(ui.Super|ui.Shift, ui.KeyK)
 	tt.Frame()
-	if a.prefs.Shortcuts.key("client.sidebar.toggle") != "cmd+shift+k" || a.shortcuts.recording != "" {
+	if a.prefs.Shortcuts.key("client.sidebar.toggle") != "cmd+shift+k" || a.subsystems.shortcuts.recording != "" {
 		t.Fatal("recording did not persist key")
 	}
 	if gw.bootstrap.MeshProfile == nil || gw.bootstrap.MeshProfile.Shortcuts.Recorded["client.sidebar.toggle"] != "cmd+shift+k" {
@@ -163,7 +163,7 @@ func TestShortcutRecordingCancelRemoveAndDispatch(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.shortcuts.recording != "" || a.prefs.Shortcuts.key("client.sidebar.toggle") != "cmd+shift+k" {
+	if a.subsystems.shortcuts.recording != "" || a.prefs.Shortcuts.key("client.sidebar.toggle") != "cmd+shift+k" {
 		t.Fatal("cancel changed binding")
 	}
 	if err := tt.Click("Change the shortcut for Toggle Sidebar"); err != nil {
@@ -178,9 +178,9 @@ func TestShortcutRecordingCancelRemoveAndDispatch(t *testing.T) {
 		t.Fatal("remove did not disable binding")
 	}
 	// Rebuild through disappearing rows to exercise persistent widget identity.
-	a.shortcuts.query = ""
+	a.subsystems.shortcuts.query = ""
 	tt.Frame()
-	a.shortcuts.query = "Toggle Sidebar"
+	a.subsystems.shortcuts.query = "Toggle Sidebar"
 	tt.Frame()
 }
 
@@ -198,7 +198,7 @@ func TestShortcutRenderArtifacts(t *testing.T) {
 	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
 	for _, name := range []string{"shortcuts", "shortcuts-recording"} {
 		if name == "shortcuts-recording" {
-			a.shortcuts.query = "Toggle Sidebar"
+			a.subsystems.shortcuts.query = "Toggle Sidebar"
 			a.setShortcutRecording("client.sidebar.toggle")
 		}
 		tt.Frame()
@@ -304,7 +304,7 @@ func TestShortcutNativeMenuAllowsRecorderAndOverrides(t *testing.T) {
 
 func TestShortcutUnavailableActionsAreDisabled(t *testing.T) {
 	a := newApp()
-	a.shortcuts.query = "New Window"
+	a.subsystems.shortcuts.query = "New Window"
 	view := func(c *ui.Context) {
 		_, p, _ := a.applyTheme(c)
 		a.registerShortcuts(c)
@@ -318,16 +318,16 @@ func TestShortcutUnavailableActionsAreDisabled(t *testing.T) {
 		t.Fatalf("unavailable New Window should not appear in Shortcuts UI, texts=%v", tt.Texts())
 	}
 	a.setShortcutRecording("client.window.new")
-	if a.shortcuts.recording != "" {
+	if a.subsystems.shortcuts.recording != "" {
 		t.Fatal("programmatic recording bypassed unsupported guard")
 	}
-	a.shortcuts.query = "Toggle Sidebar"
+	a.subsystems.shortcuts.query = "Toggle Sidebar"
 	tt.Frame()
 	if err := tt.Click("Change the shortcut for Toggle Sidebar"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.shortcuts.recording != "client.sidebar.toggle" {
+	if a.subsystems.shortcuts.recording != "client.sidebar.toggle" {
 		t.Fatal("available sidebar action cannot be recorded")
 	}
 	if err := tt.Click("Filter Shortcuts"); err != nil {
@@ -336,7 +336,7 @@ func TestShortcutUnavailableActionsAreDisabled(t *testing.T) {
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("settings")
 	tt.Frame()
-	if a.shortcuts.recording != "" {
+	if a.subsystems.shortcuts.recording != "" {
 		t.Fatal("filtering left native accelerators suspended")
 	}
 }
@@ -348,7 +348,7 @@ func TestShortcutRecordingLifecycleRestoresNativeMenu(t *testing.T) {
 	a.setShortcutRecording("client.sidebar.toggle")
 	a.settings.navigate(settingsCategoryIndex("appearance"))
 	a.shortcutSettingsDidNavigate()
-	if a.shortcuts.recording != "" || item.Accelerator != "CmdOrCtrl+," {
+	if a.subsystems.shortcuts.recording != "" || item.Accelerator != "CmdOrCtrl+," {
 		t.Fatal("leaving Shortcuts did not restore native accelerator")
 	}
 	a.settings.navigate(settingsCategoryIndex("general"))
@@ -356,7 +356,7 @@ func TestShortcutRecordingLifecycleRestoresNativeMenu(t *testing.T) {
 	a.setShortcutRecording("client.sidebar.toggle")
 	a.cancelShortcutRecording()
 	a.cancelShortcutRecording()
-	if a.shortcuts.recording != "" || item.Accelerator != "CmdOrCtrl+," {
+	if a.subsystems.shortcuts.recording != "" || item.Accelerator != "CmdOrCtrl+," {
 		t.Fatal("closing Settings did not restore native accelerator")
 	}
 }
@@ -382,7 +382,7 @@ func TestShortcutSettingsNavigationRestoresNativeMenu(t *testing.T) {
 	a := newApp()
 	a.settings.navigate(settingsCategoryIndex("general"))
 	a.settings.navigateSubpage("shortcuts")
-	a.shortcuts.query = "Toggle Sidebar"
+	a.subsystems.shortcuts.query = "Toggle Sidebar"
 	item := a.settingsMenuItem()
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if err := tt.Click("Change the shortcut for Toggle Sidebar"); err != nil {
@@ -396,7 +396,7 @@ func TestShortcutSettingsNavigationRestoresNativeMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.shortcuts.recording != "" || item.Accelerator != "CmdOrCtrl+," {
+	if a.subsystems.shortcuts.recording != "" || item.Accelerator != "CmdOrCtrl+," {
 		t.Fatal("actual Settings navigation left native menu shortcuts suspended")
 	}
 }
@@ -498,15 +498,15 @@ func TestClosePaneMenuItemFollowsBinding(t *testing.T) {
 func TestWindowSupportsFullScreen(t *testing.T) {
 	a := newApp()
 	a.win = &mygo.Window{}
-	a.settingsWin = &mygo.Window{}
-	a.themes.editor = &mygo.Window{}
+	a.winLifecycle.settingsWin = &mygo.Window{}
+	a.subsystems.themes.editor = &mygo.Window{}
 	if !a.windowSupportsFullScreen(a.win) {
 		t.Fatal("main window should support fullscreen")
 	}
-	if a.windowSupportsFullScreen(a.settingsWin) {
+	if a.windowSupportsFullScreen(a.winLifecycle.settingsWin) {
 		t.Fatal("settings window must not support fullscreen")
 	}
-	if a.windowSupportsFullScreen(a.themes.editor) {
+	if a.windowSupportsFullScreen(a.subsystems.themes.editor) {
 		t.Fatal("modal theme editor must not support fullscreen")
 	}
 	if a.windowSupportsFullScreen(nil) {
@@ -530,7 +530,7 @@ func TestCloseFocusedPaneClosesRightPanelTabsOneByOne(t *testing.T) {
 	if rpBlk == nil {
 		t.Fatal("expected Right Panel to open")
 	}
-	rp := a.rightPanels[rpBlk.ID]
+	rp := a.paneMaps.rightPanels[rpBlk.ID]
 	if rp == nil || len(rp.surfaces) != 3 {
 		t.Fatalf("expected 3 Right Panel tabs, got %+v", rp)
 	}
@@ -611,8 +611,8 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 	if !a.closeFocusedPane() {
 		t.Fatal("first ⌘W on sole draft chat with Right Panel should close active Right Panel tab")
 	}
-	if wl.Blocks[chatID] == nil || len(a.rightPanels[rpBlk.ID].surfaces) != 1 {
-		t.Fatalf("expected draft chat preserved and 1 Right Panel tab left, chat=%v rp=%+v", wl.Blocks[chatID], a.rightPanels[rpBlk.ID])
+	if wl.Blocks[chatID] == nil || len(a.paneMaps.rightPanels[rpBlk.ID].surfaces) != 1 {
+		t.Fatalf("expected draft chat preserved and 1 Right Panel tab left, chat=%v rp=%+v", wl.Blocks[chatID], a.paneMaps.rightPanels[rpBlk.ID])
 	}
 	win.FocusedBlockID = chatID
 	if !a.closeFocusedPane() {

@@ -70,7 +70,7 @@ func TestAgentForkContextBannerNavigatesToSource(t *testing.T) {
 	// The origin line stays pinned above the transcript while the inherited
 	// history opens scrolled to the bottom.
 	sv := a.agent.ensureSessionView(forked.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	for i := 1; i <= 12; i++ {
 		tid := fmt.Sprintf("fork-turn-%d", i)
 		sv.items = append(sv.items,

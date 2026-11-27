@@ -55,8 +55,8 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 		APIRevision: kongd.APIRevision,
 	}
 
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex-local",
 		Models: []agentsvc.ModelOption{
@@ -83,8 +83,8 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 			},
 		},
 	})
-	a.agent.binaryLoaded = true
-	a.agent.binary = agentsvc.CodexBinaryState{
+	a.agent.binCodex.binaryLoaded = true
+	a.agent.binCodex.binary = agentsvc.CodexBinaryState{
 		Driver:           agentsvc.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.100.0", // intentionally older than 0.165.0 to expose local footnote leak
@@ -126,21 +126,23 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 			Running: true,
 			Version: "0.9.9-dev",
 		},
-		claudeStatus: agentsvc.ClaudeStatus{
-			Installed:  true,
-			AuthStatus: agentsvc.ClaudeAuthStatusAuthenticated,
-			Probed:     true,
-			Models: []agentsvc.ModelOption{
-				{
-					Model:                  "dev-claude-model",
-					DisplayName:            "Dev Claude Model",
-					IsDefault:              true,
-					DefaultReasoningEffort: "high",
-					SupportedEfforts:       []string{"low", "medium", "high"},
+		providers: meshNodeProviderSnapshots{
+			claudeStatus: agentsvc.ClaudeStatus{
+				Installed:  true,
+				AuthStatus: agentsvc.ClaudeAuthStatusAuthenticated,
+				Probed:     true,
+				Models: []agentsvc.ModelOption{
+					{
+						Model:                  "dev-claude-model",
+						DisplayName:            "Dev Claude Model",
+						IsDefault:              true,
+						DefaultReasoningEffort: "high",
+						SupportedEfforts:       []string{"low", "medium", "high"},
+					},
 				},
 			},
+			claudeLoaded: true,
 		},
-		claudeLoaded: true,
 	}}
 	a.gw.mu.Unlock()
 
@@ -166,11 +168,11 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	})
 
 	devSt := a.remoteDeviceSettings("dev-host")
-	devSt.statusLoaded = true
-	devSt.draftReady = true
+	devSt.srvConn.statusLoaded = true
+	devSt.formState.draftReady = true
 	devSt.status = kongd.ServerStatus{Running: true, Version: "0.9.9-dev"}
-	devSt.codexBinaryLoaded = true
-	devSt.codexBinary = agentsvc.CodexBinaryState{
+	devSt.codexAgyBins.codexBinaryLoaded = true
+	devSt.codexAgyBins.codexBinary = agentsvc.CodexBinaryState{
 		Driver:           agentsvc.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.200.0", // newer than 0.165.0
@@ -198,10 +200,10 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	// 2. Clicking "New task" must default draft.serverID to dev-host, NOT local.
 	click(t, tt, "New task")
 	tt.Frame()
-	if got := a.settings.schedTasks.draft.serverID; got != "dev-host" {
+	if got := a.settings.schedTasks.editorUI.draft.serverID; got != "dev-host" {
 		t.Fatalf("New task draft.serverID = %q, want %q", got, "dev-host")
 	}
-	a.settings.schedTasks.editorOpen = false
+	a.settings.schedTasks.editorUI.editorOpen = false
 	tt.Frame()
 
 	// 3. Editing dev-host task and opening Model picker:
@@ -209,9 +211,9 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	//    - Once dev-host's Codex status arrives, it must echo "Dev Codex Model" without leaking local.
 	//    - Favorites must echo dev-host's favorites ("Dev Claude Model"), NOT local's ("Local Codex Model"/"Local Claude Model").
 	a.openEditScheduledTaskEditor("dev-host", a.scheduledTasksStateForServer("dev-host").tasks[0])
-	a.settings.schedTasks.pickerOpen = true
-	a.settings.schedTasks.pickerListOpen = true
-	a.settings.schedTasks.pickerScope = agentsvc.EngineCodex
+	a.settings.schedTasks.editorUI.pickerOpen = true
+	a.settings.schedTasks.editorUI.pickerListOpen = true
+	a.settings.schedTasks.editorUI.pickerScope = agentsvc.EngineCodex
 	tt.Frame()
 	if tt.HasText("Local Codex Model") {
 		t.Fatalf("local Codex model leaked into dev-host scheduled task model picker, texts=%v", tt.Texts())
@@ -237,12 +239,12 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	if tt.HasText("Local Codex Model") {
 		t.Fatalf("local Codex model leaked after remote applyCodexStatus, texts=%v", tt.Texts())
 	}
-	if len(a.agent.daemon.Models) != 1 || a.agent.daemon.Models[0].Model != "local-codex-model" {
-		t.Fatalf("remote applyCodexStatus clobbered local daemon models: %+v", a.agent.daemon.Models)
+	if len(a.agent.providerStat.daemon.Models) != 1 || a.agent.providerStat.daemon.Models[0].Model != "local-codex-model" {
+		t.Fatalf("remote applyCodexStatus clobbered local daemon models: %+v", a.agent.providerStat.daemon.Models)
 	}
 
-	a.settings.schedTasks.pickerScope = composerScopeFavorites
-	a.settings.schedTasks.pickerFavOnly = true
+	a.settings.schedTasks.editorUI.pickerScope = composerScopeFavorites
+	a.settings.schedTasks.editorUI.pickerFavOnly = true
 	tt.Frame()
 	if !tt.HasText("Dev Claude Model") {
 		t.Fatalf("expected dev-host favorite model in picker, texts=%v", tt.Texts())
@@ -253,8 +255,8 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 
 	// Toggling a favorite in dev-host's editor removes it from the shared MeshProfile favorites
 	// without leaking local models into dev-host's filtered view.
-	a.settings.schedTasks.pickerScope = agentsvc.EngineClaude
-	a.settings.schedTasks.pickerFavOnly = false
+	a.settings.schedTasks.editorUI.pickerScope = agentsvc.EngineClaude
+	a.settings.schedTasks.editorUI.pickerFavOnly = false
 	tt.Frame()
 	if star, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentModelFavoriteRemove()); ok {
 		tt.ClickAt(star.Bounds.X+star.Bounds.W/2, star.Bounds.Y+star.Bounds.H/2)
@@ -291,7 +293,7 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 			Effort:             "medium",
 		},
 	}
-	devSt.profilesLoaded = true
+	devSt.extCatalogState.profilesLoaded = true
 	devSt.profiles = []agentsvc.ExecutionProfile{
 		{
 			ID:                 agentsvc.ProfileSlotExecutor,
@@ -329,18 +331,18 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 	a.settings.navigateSubpage("plugin_translation")
 	tt := testpreview.NewTester(t, a.settingsView, 920, 900)
 	tt.Frame()
-	if a.translation.baseURLDraft != "https://dev-translate.example/v1" {
-		t.Fatalf("translation baseURLDraft = %q, want dev-host URL", a.translation.baseURLDraft)
+	if a.subsystems.translation.baseURLDraft != "https://dev-translate.example/v1" {
+		t.Fatalf("translation baseURLDraft = %q, want dev-host URL", a.subsystems.translation.baseURLDraft)
 	}
-	if a.translation.modelDraft != "dev-translate-model" {
-		t.Fatalf("translation modelDraft = %q, want dev-host model", a.translation.modelDraft)
+	if a.subsystems.translation.modelDraft != "dev-translate-model" {
+		t.Fatalf("translation modelDraft = %q, want dev-host model", a.subsystems.translation.modelDraft)
 	}
 
 	// Switching back to local immediately re-echoes local's NodeConfig BaseURL and Model.
 	a.selectSettingsTargetDevice(localServerID)
 	tt.Frame()
-	if a.translation.baseURLDraft != "https://local-translate.example/v1" {
-		t.Fatalf("translation baseURLDraft after switching back to local = %q, want local URL", a.translation.baseURLDraft)
+	if a.subsystems.translation.baseURLDraft != "https://local-translate.example/v1" {
+		t.Fatalf("translation baseURLDraft after switching back to local = %q, want local URL", a.subsystems.translation.baseURLDraft)
 	}
 	if nc, ok := a.nodeConfigFor("dev-host"); !ok || nc.Translation.BaseURL != "https://dev-translate.example/v1" {
 		t.Fatalf("dev-host NodeConfig translation mutated: ok=%v nc=%+v", ok, nc.Translation)
@@ -349,9 +351,9 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 
 func TestSettingsAdvancedGeneralNotificationsScopedToDevice(t *testing.T) {
 	a, devSt := seedTwoMachineSettingsApp(t)
-	a.notices.permission = "denied"
-	a.updater.phase = updatePhaseAvailable
-	a.updater.availableVersion = "9.9.9-local-only"
+	a.subsystems.notices.permission = "denied"
+	a.subsystems.updater.phase = updatePhaseAvailable
+	a.subsystems.updater.availableVersion = "9.9.9-local-only"
 	a.prefs.Updates.Channel = "stable"
 	a.prefs.Notifications.System = true
 	a.prefs.Interface.FontSize = 15
@@ -406,7 +408,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2 // Local is Dark
 	a.prefs.Interface.ShellTheme = "Use theme"
-	a.server.draft.IrohRelays = []kongd.CustomIrohRelay{
+	a.server.prefsSync.draft.IrohRelays = []kongd.CustomIrohRelay{
 		{ID: "r-local", Name: "Local Relay", URL: "https://local-relay.example", Enabled: true},
 	}
 	localCustom := newImportedTheme("Local Custom Dark")
@@ -414,7 +416,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	localCustom.Appearance = "dark"
 	a.prefs.Themes.Custom = []AppTheme{localCustom}
 
-	devSt.draft.IrohRelays = []kongd.CustomIrohRelay{
+	devSt.formState.draft.IrohRelays = []kongd.CustomIrohRelay{
 		{ID: "r-dev", Name: "Dev Relay", URL: "https://dev-relay.example", Enabled: true},
 	}
 	// 1. Navigate to a node-scoped category (Devices) and verify settingsError is scoped per device.
@@ -464,7 +466,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	a.gw.mu.Lock()
 	delete(a.gw.nodeConfigs, "dev-host")
 	a.gw.mu.Unlock()
-	a.translation.draftsInitialized = false
+	a.subsystems.translation.draftsInitialized = false
 	a.ensureTranslationSettingsDrafts("dev-host", &a.prefs)
 	a.gw.mu.Lock()
 	a.gw.nodeConfigs["dev-host"] = kongd.NodeConfig{
@@ -477,9 +479,9 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	}
 	a.gw.mu.Unlock()
 	a.ensureTranslationSettingsDrafts("dev-host", &a.prefs)
-	if a.translation.baseURLDraft != "https://dev-async.example/v1" || a.translation.modelDraft != "dev-async-model" {
+	if a.subsystems.translation.baseURLDraft != "https://dev-async.example/v1" || a.subsystems.translation.modelDraft != "dev-async-model" {
 		t.Fatalf("translation drafts stayed stale after async NodeConfig load: base=%q model=%q",
-			a.translation.baseURLDraft, a.translation.modelDraft)
+			a.subsystems.translation.baseURLDraft, a.subsystems.translation.modelDraft)
 	}
 
 	// History import state & profile error isolation:
@@ -495,24 +497,24 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	// 9. Shortcuts (under General -> shortcuts subpage): navigating away to agents must cancel recording.
 	a.settings.navigate(settingsCategoryIndex("general"))
 	a.settings.navigateSubpage("shortcuts")
-	a.shortcuts.recording = "client.font.increase"
+	a.subsystems.shortcuts.recording = "client.font.increase"
 	a.settings.navigate(settingsCategoryIndex("agents"))
 	a.shortcutSettingsDidNavigate()
-	if a.shortcuts.recording != "" {
+	if a.subsystems.shortcuts.recording != "" {
 		t.Fatalf("expected shortcutSettingsDidNavigate() to cancel recording on navigating to agents")
 	}
 
 	// 10. Archive & transient dialogs: switching device clears transient dialogs/queries, and disconnect invalidates remote *Loaded caches.
-	a.settings.archiveQuery = "dev-only-query"
-	a.settings.archiveDeleteOpen = true
-	a.agent.binaryConfirmOpen = true
-	a.settings.resetConfirmOpen = true
+	a.settings.archiveFilter.archiveQuery = "dev-only-query"
+	a.settings.archiveFilter.archiveDeleteOpen = true
+	a.agent.binCodex.binaryConfirmOpen = true
+	a.settings.resetConfirm.resetConfirmOpen = true
 	a.selectSettingsTargetDevice(localServerID)
-	if a.settings.archiveQuery != "" || a.settings.archiveDeleteOpen || a.agent.binaryConfirmOpen || a.settings.resetConfirmOpen {
+	if a.settings.archiveFilter.archiveQuery != "" || a.settings.archiveFilter.archiveDeleteOpen || a.agent.binCodex.binaryConfirmOpen || a.settings.resetConfirm.resetConfirmOpen {
 		t.Fatalf("selectSettingsTargetDevice left stale transient modal/query state")
 	}
 	a.invalidateRemoteDeviceSettingsCache("dev-host")
-	if devSt.statusLoaded || devSt.codexBinaryLoaded {
+	if devSt.srvConn.statusLoaded || devSt.codexAgyBins.codexBinaryLoaded {
 		t.Fatalf("invalidateRemoteDeviceSettingsCache did not clear *Loaded flags")
 	}
 }
@@ -550,9 +552,9 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 
 	// 2. Model picker renders calm Loading indicator when engine catalog is actively fetching.
 	a.gw.mu.Lock()
-	a.gw.nodes["dev-host"].daemonStatus = agentsvc.DaemonStatus{}
-	a.gw.nodes["dev-host"].daemonLoaded = false
-	a.gw.nodes["dev-host"].daemonLoading = true
+	a.gw.nodes["dev-host"].providers.daemonStatus = agentsvc.DaemonStatus{}
+	a.gw.nodes["dev-host"].providers.daemonLoaded = false
+	a.gw.nodes["dev-host"].providers.daemonLoading = true
 	a.gw.mu.Unlock()
 
 	if !a.modelCatalogLoadingForEngine("dev-host", agentsvc.EngineCodex) {
@@ -561,10 +563,10 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	a.selectSettingsTargetDevice("dev-host")
 	a.settings.navigate(settingsCategoryIndex("scheduled_tasks"))
 	a.openEditScheduledTaskEditor("dev-host", a.scheduledTasksStateForServer("dev-host").tasks[0])
-	a.settings.schedTasks.pickerOpen = true
-	a.settings.schedTasks.pickerListOpen = true
-	a.settings.schedTasks.pickerScope = agentsvc.EngineCodex
-	a.settings.schedTasks.pickerFavOnly = false
+	a.settings.schedTasks.editorUI.pickerOpen = true
+	a.settings.schedTasks.editorUI.pickerListOpen = true
+	a.settings.schedTasks.editorUI.pickerScope = agentsvc.EngineCodex
+	a.settings.schedTasks.editorUI.pickerFavOnly = false
 	tt := testpreview.NewTester(t, a.settingsView, 920, 640)
 	tt.Frame()
 	if !tt.HasText(a.msg().ExplorerLoading()) {
@@ -576,16 +578,16 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	a.ensureExtCLIMaps()
 	devKey := a.externalEngineModelsKey("dev-host", agentsvc.EngineCursor)
 	localKey := a.externalEngineModelsKey(localServerID, agentsvc.EngineCursor)
-	a.agent.extModelsLoaded[localKey] = true
-	a.agent.extModelsFailedAt[devKey] = tt.Now()
-	if a.agent.extModelsLoaded[devKey] {
+	a.agent.binExtB.extModelsLoaded[localKey] = true
+	a.agent.binExtB.extModelsFailedAt[devKey] = tt.Now()
+	if a.agent.binExtB.extModelsLoaded[devKey] {
 		t.Fatal("failed ext CLI fetch must not mark extModelsLoaded=true")
 	}
 	a.clearExternalEngineModelsCacheForServer("dev-host")
-	if _, ok := a.agent.extModelsFailedAt[devKey]; ok {
+	if _, ok := a.agent.binExtB.extModelsFailedAt[devKey]; ok {
 		t.Fatal("clearExternalEngineModelsCacheForServer did not clear dev-host failedAt")
 	}
-	if !a.agent.extModelsLoaded[localKey] {
+	if !a.agent.binExtB.extModelsLoaded[localKey] {
 		t.Fatal("clearExternalEngineModelsCacheForServer cleared local server cache")
 	}
 
@@ -597,7 +599,7 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	if st, ok := a.codexStatusForServer("dev-host"); !ok || len(st.Models) != 1 || st.Models[0].Model != "dev-codex-v2" {
 		t.Fatalf("remote provider_status_changed did not update dev-host status: ok=%v st=%+v", ok, st)
 	}
-	if len(a.agent.daemon.Models) != 1 || a.agent.daemon.Models[0].Model != "local-codex-model" {
-		t.Fatalf("remote provider_status_changed clobbered local Codex models: %+v", a.agent.daemon.Models)
+	if len(a.agent.providerStat.daemon.Models) != 1 || a.agent.providerStat.daemon.Models[0].Model != "local-codex-model" {
+		t.Fatalf("remote provider_status_changed clobbered local Codex models: %+v", a.agent.providerStat.daemon.Models)
 	}
 }

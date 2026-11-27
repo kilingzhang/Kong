@@ -253,8 +253,8 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 	if !a.prefs.Developer.MetalHUD {
 		t.Fatal("clicking the switch did not turn the Metal HUD on")
 	}
-	if !a.metalHUDMainEnabled || a.metalHUDAppliedLayout != metalHUDLayoutStandard {
-		t.Fatalf("the HUD state did not attach the default layout: enabled=%v layout=%q", a.metalHUDMainEnabled, a.metalHUDAppliedLayout)
+	if !a.metalPerf.metalHUDMainEnabled || a.metalPerf.metalHUDAppliedLayout != metalHUDLayoutStandard {
+		t.Fatalf("the HUD state did not attach the default layout: enabled=%v layout=%q", a.metalPerf.metalHUDMainEnabled, a.metalPerf.metalHUDAppliedLayout)
 	}
 	if relaunches != 0 {
 		t.Fatalf("Kong's self-rendered HUD must apply live without relaunch, got %d", relaunches)
@@ -274,8 +274,8 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 	if got := a.prefs.Developer.MetalHUDLayout; got != metalHUDLayoutFPS {
 		t.Fatalf("choosing FPS only left the layout at %q", got)
 	}
-	if a.metalHUDAppliedLayout != metalHUDLayoutFPS {
-		t.Fatalf("FPS only should apply immediately, got layout %q", a.metalHUDAppliedLayout)
+	if a.metalPerf.metalHUDAppliedLayout != metalHUDLayoutFPS {
+		t.Fatalf("FPS only should apply immediately, got layout %q", a.metalPerf.metalHUDAppliedLayout)
 	}
 	if a.metalHUDLayoutRestartPending() {
 		t.Fatal("switching from Full to FPS only should not require a relaunch")
@@ -464,4 +464,22 @@ func TestMetalHUDSlotSwitchNeverEnablesSystemHUD(t *testing.T) {
 		}
 	}
 	t.Fatalf("slot switch did not force MTL_HUD_ENABLED=0: %v", plan.Env)
+}
+
+// metalHUDSupportsModel reports whether a hardware model supports Kong's
+// self-rendered Metal performance HUD (all desktop models).
+func metalHUDSupportsModel(string) bool {
+	return true
+}
+
+// metalHUDLaunchEnabled always returns false: Kong no longer injects Apple's
+// MTL_HUD_ENABLED=1 system overlay library into launched processes.
+func metalHUDLaunchEnabled(bool) bool {
+	return false
+}
+
+// metalHUDLayoutRestartPending always returns false because layout transitions
+// apply live in Kong's own overlay without relaunching.
+func (a *app) metalHUDLayoutRestartPending() bool {
+	return false
 }

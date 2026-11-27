@@ -101,7 +101,7 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 	a.applyAgentIndex(snap)
 
 	sv := a.agent.ensureSessionView(parent.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "idle"
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", SentAtMs: now - 15000, Text: "Review shared markup entry and check layout."},
@@ -139,8 +139,8 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 				SubagentID: subGamma.ProviderSubagent.SubagentID, SessionID: subGamma.ID, ThreadID: "th-gamma",
 				AgentPath: "/root/i18n_audit", Role: "reviewer", Title: "I18n Audit",
 				Origin: agentsvc.SubagentOriginProviderNative, Model: "gpt-5.4-mini", ReasoningEffort: "low",
-				Status: agentsvc.SubagentStatusCompleted,
-				Result: "All localization keys match cleanly.",
+				Status:      agentsvc.SubagentStatusCompleted,
+				Result:      "All localization keys match cleanly.",
 				StartedAtMs: now - 7000, CompletedAtMs: now - 3000,
 			}},
 		},
@@ -151,7 +151,7 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 	sv.contentSeq++
 
 	subAlphaView := a.agent.ensureSessionView(subAlpha.ID)
-	subAlphaView.hydrated = true
+	subAlphaView.hydration.hydrated = true
 	subAlphaView.status = "idle"
 	subAlphaView.items = []*agentRenderItem{
 		{ID: "sa-u1", TurnID: "t-sa", Kind: "user", Completed: true, Status: "completed", Text: "Inspect shared markup entry points"},
@@ -264,7 +264,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 
 	// Closing a subagent tab removes it from SideChatTabs without triggering sideChatDeleteConfirm.
 	a.agentCloseCompanionTab(compBlk, grandChild.ID)
-	if a.agent.sideChatDeleteConfirm.open {
+	if a.agent.mediaModals.sideChatDeleteConfirm.open {
 		t.Fatal("closing a subagent tab must never open side-chat delete confirmation")
 	}
 	if compBlk.SessionID != subAlpha.ID || len(compBlk.SideChatTabs) != 1 {
@@ -366,17 +366,17 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			}
 
 			pv := a.agent.ensurePaneView(compID)
-			if !pv.pinnedBottom || pv.scroll.MaxY < 600 {
-				t.Fatalf("%s: expected tall pinned subagent pane, pinned=%v maxY=%v", motionName, pv.pinnedBottom, pv.scroll.MaxY)
+			if !pv.creating.pinnedBottom || pv.scroll.MaxY < 600 {
+				t.Fatalf("%s: expected tall pinned subagent pane, pinned=%v maxY=%v", motionName, pv.creating.pinnedBottom, pv.scroll.MaxY)
 			}
-			vp := pv.chatViewportBounds
+			vp := pv.mdLayout.chatViewportBounds
 			cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
 
 			// 1. Mouse wheel up unpins cleanly, wheel down re-pins.
 			tt.Move(cx, cy)
 			tt.Wheel(cx, cy, 0, -140)
 			tt.Advance(220 * time.Millisecond)
-			if pv.pinnedBottom {
+			if pv.creating.pinnedBottom {
 				t.Fatalf("%s: wheel up did not unpin subagent pane", motionName)
 			}
 			savedY := pv.scroll.Y
@@ -387,7 +387,7 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			}
 			tt.Wheel(cx, cy, 0, 500)
 			tt.Advance(250 * time.Millisecond)
-			if !pv.pinnedBottom {
+			if !pv.creating.pinnedBottom {
 				t.Fatalf("%s: wheel down did not re-pin subagent pane", motionName)
 			}
 
@@ -399,14 +399,14 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
 			tt.Frame()
-			if pv.pinnedBottom {
+			if pv.creating.pinnedBottom {
 				t.Fatalf("%s: trackpad swipe up did not unpin subagent pane", motionName)
 			}
 			tt.ScrollPhase(cx, cy, 0, 260, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
 			tt.Frame()
-			if !pv.pinnedBottom {
+			if !pv.creating.pinnedBottom {
 				t.Fatalf("%s: trackpad swipe down did not re-pin subagent pane", motionName)
 			}
 
@@ -421,7 +421,7 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			tt.Frame()
 			tt.Release(barX, thumbY-110)
 			tt.Frame()
-			if pv.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-40 {
+			if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-40 {
 				t.Fatalf("%s: scrollbar drag up did not unpin subagent pane: Y=%v MaxY=%v", motionName, pv.scroll.Y, pv.scroll.MaxY)
 			}
 		})
@@ -536,7 +536,7 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 		t.Fatalf("expected 62:38 right companion split, got %+v", split)
 	}
 	compPane := a.agent.ensurePaneView(compBlockID)
-	compPane.pinnedBottom = false
+	compPane.creating.pinnedBottom = false
 	compPane.scroll.Y = 42
 
 	// Switch to Session Beta even while focus is inside the right companion pane.
@@ -656,7 +656,7 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			a.applyAgentIndex(snap)
 
 			psv := a.agent.ensureSessionView(parent.ID)
-			psv.hydrated = true
+			psv.hydration.hydrated = true
 			psv.items = []*agentRenderItem{
 				{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "随便派个子代理我看看"},
 				{
@@ -675,7 +675,7 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			psv.contentSeq++
 
 			ssv := a.agent.ensureSessionView(subProbe.ID)
-			ssv.hydrated = true
+			ssv.hydration.hydrated = true
 			ssv.items = []*agentRenderItem{
 				{ID: "sa-a1", TurnID: "t-sa", Kind: "assistant", Completed: true, Status: "completed", Text: "go vet ./... exited with 0"},
 			}
@@ -917,7 +917,7 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 
 	// Verify active subagent row shows its prompt preview before progress/result arrives.
 	psv := a.agent.ensureSessionView(parent.ID)
-	psv.hydrated = true
+	psv.hydration.hydrated = true
 	psv.items = []*agentRenderItem{{
 		ID: "subagent:th-active-ui", TurnID: "turn-p-1", Kind: "subagent", Status: agentsvc.SubagentStatusRunning,
 		Subagents: []agentsvc.SubagentStateMeta{{
@@ -1019,7 +1019,7 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	now := time.Now().UnixMilli()
 	sv.items = []*agentRenderItem{
 		{ID: "u-1", TurnID: "turn-1", Kind: "user", Text: "Run workers", StartedAtMs: now - 12000},

@@ -62,7 +62,7 @@ func bindStaticSessionForPillTest(t *testing.T, a *app) {
 	}
 	a.applyAgentIndex(snap)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Ping"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Pong"},
@@ -281,7 +281,7 @@ func TestPillUpdateWorkflowGeometryAndMotion(t *testing.T) {
 
 	click(t, tt, a.msg().NotifDismiss())
 	tt.Frame()
-	if tt.HasText(longTitle) || a.notices.toast != nil {
+	if tt.HasText(longTitle) || a.subsystems.notices.toast != nil {
 		t.Fatal("expected pill toast to dismiss and clear activity on close")
 	}
 }
@@ -422,9 +422,9 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	aAgent := newApp()
 	aAgent.prefs.Interface.Language = "en"
 	aAgent.setTestAgentService(h.svc)
-	aAgent.agent.daemonLoaded = true
-	aAgent.agent.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: ""}
-	aAgent.agent.daemonErr = "Connection to daemon timed out"
+	aAgent.agent.providerStat.daemonLoaded = true
+	aAgent.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: ""}
+	aAgent.agent.providerStat.daemonErr = "Connection to daemon timed out"
 	proj, _, err := h.svc.AddProject("PillBannerRepo", h.repoDir)
 	if err != nil {
 		t.Fatal(err)
@@ -492,7 +492,7 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	// 5. Tray panel copied capsule pill.
 	aTray := newApp()
 	aTray.prefs.Interface.Language = "en"
-	aTray.trayPanel.copiedVersionsUntil = time.Now().Add(2 * time.Second)
+	aTray.subsystems.trayPanel.copied.copiedVersionsUntil = time.Now().Add(2 * time.Second)
 	ttTray := ui.NewTester(aTray.trayPanelView, trayPanelWidth, trayPanelRootHeight)
 	ttTray.Frame()
 	if !ttTray.HasText(aTray.msg().ServerCopied()) {
@@ -502,7 +502,7 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	// 6. Onboarding capsule hero pills in Dark mode.
 	aOnb := newApp()
 	aOnb.prefs.Interface.Language = "en"
-	aOnb.onboarding.open = true
+	aOnb.subsystems.onboarding.open = true
 	ttOnb := newTester(t, aOnb)
 	ttOnb.SetSize(960, 640)
 	ttOnb.SetDark(true)
@@ -627,7 +627,7 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 	a.setTestAgentService(h.svc)
 	a.applyAgentIndex(snap)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Ping"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Pong"},
@@ -818,7 +818,7 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 	aEmpty.material = 0
 	aEmpty.setTestAgentService(h.svc)
 	aEmpty.applyAgentIndex(snap)
-	aEmpty.agent.selectedProjectID = ""
+	aEmpty.agent.sidebarSearch.selectedProjectID = ""
 	emptyBlk := &UIBlock{ID: "empty-blk", Kind: blockKindAgentChat}
 	aEmpty.ensureLayout().Blocks[emptyBlk.ID] = emptyBlk
 	emptyPV := aEmpty.agent.ensurePaneView(emptyBlk.ID)
@@ -885,7 +885,7 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 	savePillSnap(t, ttEmpty, "pill-new-session-empty-longpress-overdrive.png")
 	ttEmpty.Release(ex, ey)
 	ttEmpty.Frame()
-	if aEmpty.agent.selectedProjectID != proj.ID || emptyPV.targetProjectID != proj.ID {
-		t.Fatalf("expected clicking empty-new-session pill to target project %s, got selected=%q pv=%q", proj.ID, aEmpty.agent.selectedProjectID, emptyPV.targetProjectID)
+	if aEmpty.agent.sidebarSearch.selectedProjectID != proj.ID || emptyPV.targetProjectID != proj.ID {
+		t.Fatalf("expected clicking empty-new-session pill to target project %s, got selected=%q pv=%q", proj.ID, aEmpty.agent.sidebarSearch.selectedProjectID, emptyPV.targetProjectID)
 	}
 }

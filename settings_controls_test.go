@@ -279,3 +279,13 @@ func TestSettingsSegmentedReferenceTrajectory(t *testing.T) {
 		}
 	}
 }
+
+// settingsSegmented keeps native keyboard and accessibility semantics with a
+// recessed control track and a raised spring-animated active pill.
+func settingsSegmented(c *ui.Context, value *int, labels ...string) ui.Element {
+	return settingsSegmentedAnim(c, ui.Animation{Spring: ui.SpringOptions{Duration: 250 * time.Millisecond}}, value, labels...)
+}
+
+func settingsSegmentedAnim(c *ui.Context, anim ui.Animation, value *int, labels ...string) ui.Element {
+	return settingsSegmentedCustom(c, value, anim, 10, value, labels...)
+}

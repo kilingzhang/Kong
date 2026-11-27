@@ -189,8 +189,8 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentsvc.ModelOption{
@@ -264,7 +264,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
-	if a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID).modelPickerOpen {
+	if a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID).pickerUI.modelPickerOpen {
 		t.Fatal("expected Escape to close Model·Effort popover")
 	}
 	draftME, ok = tt.AccessByRole(ui.RoleButton, "Default Model · Low")
@@ -283,15 +283,15 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	if !a.agent.ensurePaneView(blkID).modelPickerOpen {
+	if !a.agent.ensurePaneView(blkID).pickerUI.modelPickerOpen {
 		t.Fatal("expected interacting with Effort slider to keep Model·Effort popover open")
 	}
 	// Select 3rd item (GPT-6.1-Sol, after Default Model=⌘1 and GPT-5.4=⌘2) with ⌘3 -> closes popover.
 	tt.Key(ui.Super, ui.Key3)
 	tt.Frame()
 	pv := a.agent.ensurePaneView(blkID)
-	if pv.modelPickerOpen || pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" {
-		t.Fatalf("unexpected state after Effort slider + ⌘3: open=%v model=%q effort=%q", pv.modelPickerOpen, pv.modelOverride, pv.effortOverride)
+	if pv.pickerUI.modelPickerOpen || pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" {
+		t.Fatalf("unexpected state after Effort slider + ⌘3: open=%v model=%q effort=%q", pv.pickerUI.modelPickerOpen, pv.pickerUI.modelOverride, pv.pickerUI.effortOverride)
 	}
 
 	// Switch to an Active Chat session and verify unified composer/strip matches Draft geometry & dispatches model+effort.
@@ -302,7 +302,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	a.applyAgentIndex(snap2)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Hello Warm Clay"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 420, Text: "Ready."},
@@ -561,7 +561,7 @@ func TestThemeSurfacesQuickPaletteNavigationAndShortcuts(t *testing.T) {
 	// Verify ⌘K opens unified Quick Switcher (Sessions + Projects + Commands).
 	tt.Key(ui.Super, ui.KeyK)
 	tt.Frame()
-	if !a.agent.paletteOpen || a.agent.palettePreferCommands {
+	if !a.agent.paletteNav.paletteOpen || a.agent.paletteNav.palettePreferCommands {
 		t.Fatal("expected ⌘K to open Quick Switcher with sessions prioritized")
 	}
 	if !tt.HasText(a.msg().PaletteSectionSessions()) || !tt.HasText(a.msg().PaletteSectionProjects()) || !tt.HasText(a.msg().PaletteSectionCommands()) {
@@ -590,14 +590,14 @@ func TestThemeSurfacesQuickPaletteNavigationAndShortcuts(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.paletteOpen {
+	if a.agent.paletteNav.paletteOpen {
 		t.Fatal("expected Escape to close Quick Palette")
 	}
 
 	// Verify ⇧⌘P opens palette prioritizing Commands first.
 	tt.Key(ui.Super|ui.Shift, ui.KeyP)
 	tt.Frame()
-	if !a.agent.paletteOpen || !a.agent.palettePreferCommands {
+	if !a.agent.paletteNav.paletteOpen || !a.agent.paletteNav.palettePreferCommands {
 		t.Fatal("expected ⇧⌘P to open palette with palettePreferCommands=true")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -610,7 +610,7 @@ func TestThemeSurfacesQuickPaletteNavigationAndShortcuts(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.agent.paletteOpen {
+	if a.agent.paletteNav.paletteOpen {
 		t.Fatal("expected Enter on palette item to close palette")
 	}
 	if blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]; blk == nil || blk.SessionID != s2.ID {
@@ -661,8 +661,8 @@ func TestThemeSurfacesRedesignRenderSnapshots(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentsvc.ModelOption{
@@ -720,7 +720,7 @@ func TestThemeSurfacesRedesignRenderSnapshots(t *testing.T) {
 	// Active chat reading surface in Warm Clay Light Classic + >_ Read 1, edited 1 + Settled drawer expanded.
 	a.bindActivePaneToSession(sDone.ID)
 	sv := a.agent.ensureSessionView(sDone.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Review the Warm Clay typography scale, Classic surface contrast, and Settle drawer spacing."},
 		{ID: "th1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1800, ThoughtSummary: "Checked line height, user bubble width cap, and muted trace opacity.", ThoughtText: "Checked line height, user bubble width cap, and muted trace opacity."},
@@ -850,8 +850,8 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentsvc.ModelOption{
@@ -930,8 +930,8 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	click(t, tt, a.msg().AgentSandboxReadOnly())
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
-	if !a.prefs.Interface.FastMode || pv.sandboxOverride != agentsvc.RuntimeModeReadOnly {
-		t.Fatalf("expected FastMode=true and sandboxOverride=read-only, got fast=%v sandbox=%q", a.prefs.Interface.FastMode, pv.sandboxOverride)
+	if !a.prefs.Interface.FastMode || pv.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+		t.Fatalf("expected FastMode=true and sandboxOverride=read-only, got fast=%v sandbox=%q", a.prefs.Interface.FastMode, pv.pickerUI.sandboxOverride)
 	}
 
 	// Stage attachments, remove one chip, and submit turn -> verify serviceTier=="fast" and localImage+mention inputs.
@@ -995,7 +995,7 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	}
 	tt.Key(ui.Super, ui.Key1)
 	tt.Frame()
-	if a.agent.paletteOpen {
+	if a.agent.paletteNav.paletteOpen {
 		t.Fatal("expected ⌘1 in Quick Switcher to execute first entry and close palette")
 	}
 	_ = proj

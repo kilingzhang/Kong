@@ -289,14 +289,14 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	a.setAgentSessionStatus(sRun.ID, "running", "")
 
 	sv := a.agent.ensureSessionView(sRun.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.activeTurnID = "t1"
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Run build"},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: false, Status: "running", Command: "go test ./..."},
 	}
 	sv.contentSeq++
-	a.agent.workingExpanded = true
+	a.agent.sidebarShelves.workingExpanded = true
 	a.bindActivePaneToSession(sRun.ID)
 
 	tt := newTester(t, a)
@@ -304,7 +304,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	tt.SetVibrancy(false)
 	tt.Frame()
 
-	if !sv.traceWasRunning["t1"] {
+	if !sv.disclosures.traceWasRunning["t1"] {
 		t.Fatal("expected traceWasRunning[\"t1\"] recorded while trace item is running")
 	}
 
@@ -346,8 +346,8 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	sv.contentSeq++
 	a.setAgentSessionStatus(sRun.ID, "idle", "")
 	tt.Frame()
-	if len(sv.traceCompletedAt) != 0 {
-		t.Fatalf("expected zero turn glint under ReduceMotion, got %+v", sv.traceCompletedAt)
+	if len(sv.disclosures.traceCompletedAt) != 0 {
+		t.Fatalf("expected zero turn glint under ReduceMotion, got %+v", sv.disclosures.traceCompletedAt)
 	}
 
 	// Reset and verify one-shot 240ms turn-complete glint under Snappy motion.
@@ -368,7 +368,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	sv.contentSeq++
 	tt.Frame()
 
-	if _, ok := sv.traceCompletedAt["t2"]; !ok {
+	if _, ok := sv.disclosures.traceCompletedAt["t2"]; !ok {
 		t.Fatal("expected traceCompletedAt[\"t2\"] recorded for one-shot 240ms glint")
 	}
 	glint0 := tt.Image()
@@ -382,8 +382,8 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	// Settle completely after 240ms.
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
-	if len(sv.traceCompletedAt) != 0 {
-		t.Fatalf("expected turn glint to clear after 240ms, got %+v", sv.traceCompletedAt)
+	if len(sv.disclosures.traceCompletedAt) != 0 {
+		t.Fatalf("expected turn glint to clear after 240ms, got %+v", sv.disclosures.traceCompletedAt)
 	}
 }
 
@@ -412,8 +412,8 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentsvc.ModelOption{
@@ -432,7 +432,7 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	a.applyAgentIndex(snap)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Hello Kong"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Ready."},
@@ -450,7 +450,7 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 
 	// Open Model·Effort popover and verify entrance state + instant ⌘K Quick Palette.
 	click(t, tt, "Default Model · Medium")
-	if pv.modelPickerOpenedAt.IsZero() {
+	if pv.pickerUI.modelPickerOpenedAt.IsZero() {
 		t.Fatal("expected modelPickerOpenedAt stamped when opening Model·Effort popover")
 	}
 	pop0 := tt.Image()
@@ -523,7 +523,7 @@ func TestGalacticPixelNotificationsAndInterfacePreviews(t *testing.T) {
 	a.applyAgentIndex(snap)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Verify settled toast animation."},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 200, Text: "Done."},
@@ -564,7 +564,7 @@ func TestGalacticPixelNotificationsAndInterfacePreviews(t *testing.T) {
 
 	click(t, tt, a.msg().NotifDismiss())
 	tt.Frame()
-	if a.notices.toast != nil || tt.HasText("Deploy Ready") {
+	if a.subsystems.notices.toast != nil || tt.HasText("Deploy Ready") {
 		t.Fatal("expected compact NotifDismiss button to clear toast")
 	}
 
@@ -688,8 +688,8 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentsvc.ModelOption{
@@ -727,7 +727,7 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 	tt.SetDark(true)
 	a.bindActivePaneToSession(sDone.ID)
 	sv := a.agent.ensureSessionView(sDone.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Audit pixel surface contrast, orbital spinner, and toast sprite."},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 420, Command: "go vet .", Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: "pixel_sprites.go"}}},
@@ -832,8 +832,8 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 	ea.prefs.Interface.Language = "en"
 	ea.motion = int(motionOff)
 	ea.setTestAgentService(h.svc)
-	ea.agent.daemonLoaded = true
-	ea.agent.daemon = agentsvc.DaemonStatus{
+	ea.agent.providerStat.daemonLoaded = true
+	ea.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentsvc.ModelOption{
@@ -861,8 +861,8 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 		t.Fatal("missing primary chat block")
 	}
 	pv := ea.agent.ensurePaneView(blk.ID)
-	pv.effortOverride = "xhigh"
-	pv.modelPickerOpen = true
+	pv.pickerUI.effortOverride = "xhigh"
+	pv.pickerUI.modelPickerOpen = true
 	ett.Frame()
 
 	sliderInfo, ok := ett.AccessByRole(ui.RoleSlider, ea.msg().AgentEffortGroupLabel())
@@ -943,9 +943,9 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	// Switch to zh-Hans and set Overdrive for Settings + Updates dithered download bar verification.
 	sa.setLanguage("zh-Hans")
 	sa.motion = int(motionOverdrive)
-	sa.updater.phase = updatePhaseDownloading
-	sa.updater.availableVersion = "v2.4.0"
-	sa.updater.progressPct = 68
+	sa.subsystems.updater.phase = updatePhaseDownloading
+	sa.subsystems.updater.availableVersion = "v2.4.0"
+	sa.subsystems.updater.progressPct = 68
 	st.SetSize(900, 717)
 	st.Frame()
 	if !st.HasText(sa.msg().MotionOverdrive()) || sa.msg().MotionOverdrive() != "超载" {
@@ -996,8 +996,8 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	ca.prefs.Interface.Language = "en"
 	ca.motion = int(motionOverdrive)
 	ca.setTestAgentService(h.svc)
-	ca.agent.daemonLoaded = true
-	ca.agent.daemon = agentsvc.DaemonStatus{
+	ca.agent.providerStat.daemonLoaded = true
+	ca.agent.providerStat.daemon = agentsvc.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentsvc.ModelOption{
@@ -1025,7 +1025,7 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	}
 	pv := ca.agent.ensurePaneView(blk.ID)
 	sv := ca.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Verify HD-2D optical pixel composer and token bar."},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 420, Text: "Settled session ready for HD-2D verification."},
@@ -1135,7 +1135,7 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 		// Active Composer Focused + Context Popover Open + Copper Dusk theme.
 		ca.prefs.Themes.DarkID = "obsidian-dusk"
 		ctt.ClickAt(inRect.X+24, inRect.Y+10)
-		pv.contextPopoverOpen = true
+		pv.reqDeck.contextPopoverOpen = true
 		ctt.Frame()
 		ctt.Advance(300 * time.Millisecond)
 		savePNG(ctt, "hd2d-composer-context-obsidian.png")

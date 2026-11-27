@@ -42,7 +42,7 @@ func TestAgentThoughtBodyFollowsStreamingBottom(t *testing.T) {
 		ThoughtText: strings.Join(lines, "\n\n"),
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{item}
 	sv.contentSeq++
 	tt.Frame()
@@ -50,7 +50,7 @@ func TestAgentThoughtBodyFollowsStreamingBottom(t *testing.T) {
 	// By default, running thoughts stay a compact single-line header row rather
 	// than auto-opening a 200pt drawer.
 	var gs *agentTimelineGroupState
-	for k, v := range sv.timelineGroups {
+	for k, v := range sv.disclosures.timelineGroups {
 		if strings.Contains(k, ":think:") {
 			gs = v
 		}
@@ -72,13 +72,13 @@ func TestAgentThoughtBodyFollowsStreamingBottom(t *testing.T) {
 	tt.Frame()
 
 	gs = nil
-	for k, v := range sv.timelineGroups {
+	for k, v := range sv.disclosures.timelineGroups {
 		if strings.Contains(k, ":think:") {
 			gs = v
 		}
 	}
 	if gs == nil || gs.scroll == nil {
-		t.Fatalf("expected a thought scroll state after clicking to expand, groups=%v", sv.timelineGroups)
+		t.Fatalf("expected a thought scroll state after clicking to expand, groups=%v", sv.disclosures.timelineGroups)
 	}
 	if gs.scroll.MaxY <= 0 {
 		t.Fatalf("expected the thought body to overflow, maxY=%.1f", gs.scroll.MaxY)
@@ -149,7 +149,7 @@ func TestAgentStreamingStabilityNoAccordionYoYoOrScrollUnpin(t *testing.T) {
 	pv := a.agent.ensurePaneView(blkID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "running"
 	sv.activeTurnID = "t-live"
 
@@ -169,8 +169,8 @@ func TestAgentStreamingStabilityNoAccordionYoYoOrScrollUnpin(t *testing.T) {
 
 	assertPinnedAndClamped := func(stage string) {
 		t.Helper()
-		if !pv.pinnedBottom {
-			t.Fatalf("%s: expected pinnedBottom=true, got false (Y=%.1f MaxY=%.1f hold=%d)", stage, pv.scroll.Y, pv.scroll.MaxY, pv.holdScrollFrames)
+		if !pv.creating.pinnedBottom {
+			t.Fatalf("%s: expected pinnedBottom=true, got false (Y=%.1f MaxY=%.1f hold=%d)", stage, pv.scroll.Y, pv.scroll.MaxY, pv.scrollAnchor.holdScrollFrames)
 		}
 		if pv.scroll.MaxY <= 0 {
 			t.Fatalf("%s: expected overflowing timeline MaxY > 0, got %.1f", stage, pv.scroll.MaxY)
@@ -282,7 +282,7 @@ func TestAgentInterleavedThoughtToolWorkBlockAggregation(t *testing.T) {
 	clientPath := filepath.Join(h.repoDir, "codesandbox/web/src/api/client.ts")
 	exitOne := int32(1)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "running"
 	sv.activeTurnID = "t-audit"
 	sv.items = []*agentRenderItem{
@@ -535,7 +535,7 @@ func TestAgentMinimalStreamingMode(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "running"
 	sv.activeTurnID = "t-min"
 

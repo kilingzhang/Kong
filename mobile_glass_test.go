@@ -35,7 +35,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 
 	// Open mobile bottom sheet with Liquid Glass active and verify clean render.
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.modelPickerOpen = true
+	pv.pickerUI.modelPickerOpen = true
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleDialog, a.msg().AgentModelPickerLabel()); !ok {
@@ -65,7 +65,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 	}
 
 	// Re-enable Glass and exercise iPad overlay drawer + Slide-Over Inspector.
-	pv.modelPickerOpen = false
+	pv.pickerUI.modelPickerOpen = false
 	a.material = 0
 	sampleFile := filepath.Join(proj.RootPath, "glass_check.go")
 	if err := os.WriteFile(sampleFile, []byte("package main\nfunc glassOK() {}\n"), 0o644); err != nil {
@@ -74,7 +74,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{Path: sampleFile})
 	tt.SetSize(820, 1180)
 	tt.SetInsets(24, 0, 20, 0)
-	a.compactSidebarOpen = true
+	a.compactNavA.compactSidebarOpen = true
 	tt.Frame()
 	tt.Advance(240 * time.Millisecond)
 	tt.Frame()
@@ -84,7 +84,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 
 	// Desktop platform never activates mobileLiquidGlassActive.
 	desk := true
-	a.platformDesktopOverride = &desk
+	a.compactNavB.platformDesktopOverride = &desk
 	tt.Frame()
 	if gotActive {
 		t.Fatal("expected mobileLiquidGlassActive=false on desktop platform")
@@ -92,7 +92,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 
 	// Mobile Settings Appearance must expose the Classic / Glass style toggle.
 	mob := false
-	a.platformDesktopOverride = &mob
+	a.compactNavB.platformDesktopOverride = &mob
 	a.settings.inWindowOpen = true
 	a.settings.wasStacked = true
 	a.settings.showCategories = false

@@ -10,6 +10,25 @@ import (
 	"kong/internal/kongd"
 )
 
+func TestExtensionActionWindowStaysWindowed(t *testing.T) {
+	opts := extensionActionWindowOptions("ryugi", kongd.ExtensionSidebarAction{ID: "home", Label: "Ryugi"})
+	if !opts.DisableFullScreen {
+		t.Fatal("extension action window must disable fullscreen and remain windowed like Settings")
+	}
+	if opts.FullScreen || opts.Maximized {
+		t.Fatal("extension action window must open as a normal window")
+	}
+	if opts.Parent != nil {
+		t.Fatal("extension action window must stay independent of the main window")
+	}
+	if opts.StateKey != "extension/ryugi/home" {
+		t.Fatalf("state key = %q, want extension/ryugi/home", opts.StateKey)
+	}
+	if opts.Title != "Ryugi" || opts.Width <= 0 || opts.Height <= 0 {
+		t.Fatalf("unexpected window options: %+v", opts)
+	}
+}
+
 func TestExtensionActionWindowLifecycle(t *testing.T) {
 	srv, cli, _, cleanup := startIsolatedTestKongd(t)
 	defer cleanup()
@@ -31,8 +50,8 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 	a.server.client = cli
 	a.server.connected = true
 	updates := make(chan func(), 4)
-	a.extUI.dispatchMain = func(f func()) { updates <- f }
-	t.Cleanup(func() { a.extUI.bridge.ClosePlugin("") })
+	a.subsystems.extUI.dispatchMain = func(f func()) { updates <- f }
+	t.Cleanup(func() { a.subsystems.extUI.bridge.ClosePlugin("") })
 	apply := func(enabled bool) {
 		a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{{
 			Record: kongd.ExtensionRecord{ID: plugin, Enabled: enabled},
@@ -54,9 +73,9 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 	apply(true)
 	a.openExtensionActionWindow(plugin, action)
 	key := extensionActionWindowKey{plugin, action.ID}
-	first := a.extUI.actionWindows[key]
+	first := a.subsystems.extUI.actionWindows[key]
 	a.openExtensionActionWindow(plugin, action)
-	if first == nil || a.extUI.actionWindows[key] != first || len(a.rightPanels) != 0 {
+	if first == nil || a.subsystems.extUI.actionWindows[key] != first || len(a.paneMaps.rightPanels) != 0 {
 		t.Fatal("expected one standalone surface and no workspace panel")
 	}
 	nextUpdate()()
@@ -64,30 +83,30 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 		t.Fatalf("initial ticket request = %+v, want %+v", got, want)
 	}
 	u, err := url.Parse(first.BrowserURL)
-	if err != nil || u.Hostname() != "127.0.0.1" || u.Path != "/overview" || a.extUI.bridge.InstanceCount() != 1 {
+	if err != nil || u.Hostname() != "127.0.0.1" || u.Path != "/overview" || a.subsystems.extUI.bridge.InstanceCount() != 1 {
 		t.Fatalf("registered route did not open on an isolated origin: %q, %v", first.BrowserURL, err)
 	}
 	actionBridgeKey := [3]string{localServerID, plugin, "action:" + action.ID}
-	if _, err := a.extUI.bridge.RenewTicketForTest(actionBridgeKey, context.Background(), cli); err != nil {
+	if _, err := a.subsystems.extUI.bridge.RenewTicketForTest(actionBridgeKey, context.Background(), cli); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-requests; got != want {
 		t.Fatalf("renewal changed action scope: %+v", got)
 	}
 	apply(false)
-	if len(a.extUI.actionWindows) != 0 || first.ExtensionPreview != nil || a.extUI.bridge.InstanceCount() != 0 {
+	if len(a.subsystems.extUI.actionWindows) != 0 || first.ExtensionPreview != nil || a.subsystems.extUI.bridge.InstanceCount() != 0 {
 		t.Fatal("disabling a third-party action left its window or bridge open")
 	}
 	apply(true)
 	a.openExtensionActionWindow(plugin, action)
-	second := a.extUI.actionWindows[key]
+	second := a.subsystems.extUI.actionWindows[key]
 	if second == nil || second == first {
 		t.Fatal("could not reopen the action")
 	}
 	late := nextUpdate()
 	a.removeExtensionActionWindow(key, second)
 	late()
-	if len(a.extUI.actionWindows) != 0 || a.extUI.bridge.InstanceCount() != 0 {
+	if len(a.subsystems.extUI.actionWindows) != 0 || a.subsystems.extUI.bridge.InstanceCount() != 0 {
 		t.Fatal("a ticket arriving after the window closed recreated its surface")
 	}
 }

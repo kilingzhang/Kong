@@ -216,8 +216,8 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 	if len(gotStarts) != 2 || gotStarts[1] != "Queued message beta" {
 		t.Fatalf("expected Turn 2 auto-drained with 'Queued message beta', got %v", gotStarts)
 	}
-	if sv := a.agent.sessions[sess.ID]; sv != nil && len(sv.queuedTurns) != 0 {
-		t.Fatalf("expected session queue empty after auto-drain, got %+v", sv.queuedTurns)
+	if sv := a.agent.sessions[sess.ID]; sv != nil && len(sv.schedUI.queuedTurns) != 0 {
+		t.Fatalf("expected session queue empty after auto-drain, got %+v", sv.schedUI.queuedTurns)
 	}
 	if !tt.HasText("Queued message beta") {
 		t.Fatalf("expected auto-drained Turn 2 user bubble in timeline, texts=%v", tt.Texts())
@@ -261,18 +261,18 @@ func TestAgentQueueRendersCitationCards(t *testing.T) {
 	card := cards[0]
 	tt.ClickAt(card.X+card.W/2, card.Y+card.H/2)
 	pv := a.agent.panes[blockID]
-	if pv.citationHighlight.MessageID != citation.MessageID {
-		t.Fatalf("queued citation did not reveal its source: %q", pv.citationHighlight.MessageID)
+	if pv.citations.citationHighlight.MessageID != citation.MessageID {
+		t.Fatalf("queued citation did not reveal its source: %q", pv.citations.citationHighlight.MessageID)
 	}
 
 	// Drag from the citation itself. The same gesture must not follow its link.
-	pv.citationHighlight = assistantCitation{}
+	pv.citations.citationHighlight = assistantCitation{}
 	tt.Press(card.X+card.W/2, card.Y+card.H/2)
 	tt.Move(cards[1].X+card.W/2, cards[1].Y+cards[1].H/2)
 	tt.Release(cards[1].X+card.W/2, cards[1].Y+cards[1].H/2)
 	h.pump(a, tt)
 	queued := h.svc.QueuedTurns(sess.ID)
-	if len(queued) != 2 || queued[0].Prompt != mixed || queued[1].Prompt != link || pv.citationHighlight.MessageID != "" {
+	if len(queued) != 2 || queued[0].Prompt != mixed || queued[1].Prompt != link || pv.citations.citationHighlight.MessageID != "" {
 		t.Fatalf("dragging a citation should reorder the original prompts without following the link: %v", queued)
 	}
 
@@ -324,7 +324,7 @@ func TestAgentQueueRendersRichMessageContent(t *testing.T) {
 	}
 	saveSnapshot(t, tt, "codex-queue-rich")
 	click(t, tt, "queue-image.png")
-	if preview := a.agent.imagePreview; !preview.open || preview.width != 80 || preview.height != 60 {
+	if preview := a.agent.mediaModals.imagePreview; !preview.open || preview.width != 80 || preview.height != 60 {
 		t.Fatalf("queued image did not open its preview: open=%v size=%dx%d", preview.open, preview.width, preview.height)
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -550,8 +550,8 @@ func TestAgentQueuePausesOnInterruptAndResumesWithSendNow(t *testing.T) {
 	if len(gotStarts) != 2 || gotStarts[1] != "Hold this until I confirm" {
 		t.Fatalf("expected Send now to start Turn 2 with queued prompt, got %v", gotStarts)
 	}
-	if sv := a.agent.sessions[sess.ID]; sv != nil && len(sv.queuedTurns) != 0 {
-		t.Fatalf("expected queue cleared after Send now, got %+v", sv.queuedTurns)
+	if sv := a.agent.sessions[sess.ID]; sv != nil && len(sv.schedUI.queuedTurns) != 0 {
+		t.Fatalf("expected queue cleared after Send now, got %+v", sv.schedUI.queuedTurns)
 	}
 }
 
@@ -966,5 +966,225 @@ func TestAgentQueueCmdEnterSteersWithoutSplittingPane(t *testing.T) {
 	mu.Unlock()
 	if len(gotSteers) != 3 || gotSteers[2] != "Queued keep" {
 		t.Fatalf("expected unfocused Cmd+Enter to steer remaining queued item, got %v", gotSteers)
+	}
+}
+
+type uiCrossEngineMockDriver struct {
+	name           string
+	mu             sync.Mutex
+	startedPrompts []string
+	interrupts     int
+	lastSess       *uiCrossEngineMockSession
+}
+
+func (d *uiCrossEngineMockDriver) Name() string { return d.name }
+func (d *uiCrossEngineMockDriver) OpenSession(_ context.Context, cfg agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
+	s := &uiCrossEngineMockSession{cfg: cfg, drv: d, alive: true}
+	d.mu.Lock()
+	d.lastSess = s
+	d.mu.Unlock()
+	return s, nil
+}
+func (d *uiCrossEngineMockDriver) ListModels(context.Context, string) ([]agentsvc.ModelOption, error) {
+	return nil, nil
+}
+func (d *uiCrossEngineMockDriver) ListSkills(context.Context, string) ([]agentsvc.SkillMeta, error) {
+	return nil, nil
+}
+func (d *uiCrossEngineMockDriver) Close() error { return nil }
+
+type uiCrossEngineMockSession struct {
+	cfg          agentsvc.ProviderSessionConfig
+	drv          *uiCrossEngineMockDriver
+	mu           sync.Mutex
+	alive        bool
+	turnSeq      int
+	activeTurnID string
+}
+
+func (s *uiCrossEngineMockSession) Driver() string             { return s.drv.name }
+func (s *uiCrossEngineMockSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
+func (s *uiCrossEngineMockSession) ServerID() string           { return s.cfg.ServerID }
+func (s *uiCrossEngineMockSession) NativeThreadID() string     { return "thr-ui-claude-" + s.cfg.SessionID }
+func (s *uiCrossEngineMockSession) Cwd() string                { return s.cfg.Cwd }
+func (s *uiCrossEngineMockSession) RuntimeMode() string        { return s.cfg.RuntimeMode }
+func (s *uiCrossEngineMockSession) CurrentModel() string       { return s.cfg.Profile.Model }
+func (s *uiCrossEngineMockSession) CurrentEffort() string      { return s.cfg.Profile.Effort }
+func (s *uiCrossEngineMockSession) Alive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.alive
+}
+func (s *uiCrossEngineMockSession) SwitchModelInSession(context.Context, string, string, string) error {
+	return nil
+}
+func (s *uiCrossEngineMockSession) AttachMCP(context.Context, string, string) error { return nil }
+func (s *uiCrossEngineMockSession) StartTurn(_ context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
+	s.drv.mu.Lock()
+	s.drv.startedPrompts = append(s.drv.startedPrompts, req.Prompt)
+	s.drv.mu.Unlock()
+
+	s.mu.Lock()
+	s.turnSeq++
+	tid := fmt.Sprintf("turn-ui-claude-%d", s.turnSeq)
+	s.activeTurnID = tid
+	s.mu.Unlock()
+
+	if s.cfg.OnEvent != nil {
+		s.cfg.OnEvent(agentsvc.SessionEvent{
+			Type:      "turn_started",
+			SessionID: s.cfg.SessionID,
+			ThreadID:  s.NativeThreadID(),
+			TurnID:    tid,
+		})
+	}
+	return tid, nil
+}
+func (s *uiCrossEngineMockSession) SteerTurn(context.Context, agentsvc.ProviderTurnRequest) (string, bool, error) {
+	return "", false, fmt.Errorf("unexpected same-engine SteerTurn")
+}
+func (s *uiCrossEngineMockSession) InterruptTurn(_ context.Context, _ string) error {
+	s.drv.mu.Lock()
+	s.drv.interrupts++
+	s.drv.mu.Unlock()
+
+	s.mu.Lock()
+	tid := s.activeTurnID
+	s.activeTurnID = ""
+	s.mu.Unlock()
+	if tid != "" && s.cfg.OnEvent != nil {
+		go s.cfg.OnEvent(agentsvc.SessionEvent{
+			Type:      "turn_completed",
+			SessionID: s.cfg.SessionID,
+			ThreadID:  s.NativeThreadID(),
+			TurnID:    tid,
+			Status:    "interrupted",
+		})
+	}
+	return nil
+}
+func (s *uiCrossEngineMockSession) ForkSession(context.Context, agentsvc.ProviderForkOptions) (string, error) {
+	return "", agentsvc.ErrUnsupportedCapability
+}
+func (s *uiCrossEngineMockSession) Close() error {
+	s.mu.Lock()
+	s.alive = false
+	s.mu.Unlock()
+	return nil
+}
+
+func TestAgentQueueAndDirectCrossEngineSteer(t *testing.T) {
+	var (
+		mu              sync.Mutex
+		codexStarts     []string
+		codexInterrupts int
+		turnSeq         int
+	)
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+		switch req.Method {
+		case "turn/start":
+			mu.Lock()
+			turnSeq++
+			tid := fmt.Sprintf("turn-xeng-codex-%d", turnSeq)
+			codexStarts = append(codexStarts, extractTurnInputText(req.Params))
+			mu.Unlock()
+			turnObj := map[string]any{"id": tid, "status": "inProgress", "items": []any{}}
+			b, _ := json.Marshal(map[string]any{"turn": turnObj})
+			go func() {
+				time.Sleep(5 * time.Millisecond)
+				tr.emitNotify(context.Background(), "turn/started", map[string]any{
+					"threadId": "thr-m2",
+					"turn":     turnObj,
+				})
+			}()
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		case "turn/interrupt":
+			var p protocol.TurnInterruptParams
+			_ = json.Unmarshal(req.Params, &p)
+			mu.Lock()
+			codexInterrupts++
+			mu.Unlock()
+			go func() {
+				time.Sleep(5 * time.Millisecond)
+				tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+					"threadId": p.ThreadID,
+					"turn":     map[string]any{"id": p.TurnID, "status": "interrupted", "items": []any{}},
+				})
+			}()
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
+		}
+		return protocol.Response{}, false, nil
+	})
+
+	claudeDrv := &uiCrossEngineMockDriver{name: agentsvc.DriverClaude}
+	h.svc.RegisterDriver(claudeDrv)
+
+	tx := a.msg()
+	pv := a.agent.ensurePaneView(blkID)
+	sv := a.agent.ensureSessionView(sess.ID)
+
+	// 1. Switch composer engine to Claude while Codex turn is running, queue via Enter, then click Steer.
+	pv.pickerUI.engineOverride = agentsvc.EngineClaude
+	pv.pickerUI.modelOverride = "claude-opus-4-6"
+	click(t, tt, tx.AgentComposerPlaceholder())
+	tt.Type("Switch to Claude via queued steer")
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	pumpWithAdvance(h, a, tt, 120*time.Millisecond)
+
+	if !tt.HasText(tx.AgentQueueDeckTitle(1)) {
+		t.Fatalf("expected cross-engine message queued before steer, texts=%v", tt.Texts())
+	}
+	clickButtonAtRowIndex(t, tt, tx.AgentSteerButton(), 0)
+	pumpWithAdvance(h, a, tt, 250*time.Millisecond)
+
+	mu.Lock()
+	gotCodexIntr := codexInterrupts
+	mu.Unlock()
+	claudeDrv.mu.Lock()
+	gotClaudePrompts := append([]string(nil), claudeDrv.startedPrompts...)
+	claudeDrv.mu.Unlock()
+	if gotCodexIntr != 1 {
+		t.Fatalf("expected Codex turn interrupted once on queued cross-engine steer, got %d", gotCodexIntr)
+	}
+	if len(gotClaudePrompts) != 1 || !strings.Contains(gotClaudePrompts[0], "Switch to Claude via queued steer") {
+		t.Fatalf("expected Claude turn started with queued prompt, got %+v", gotClaudePrompts)
+	}
+	if sv.turnError != "" {
+		t.Fatalf("expected no turn error after cross-engine queued steer, got %q", sv.turnError)
+	}
+	if sv.interrupted || sv.status != "running" {
+		t.Fatalf("expected session running without interrupted notice, status=%q interrupted=%v", sv.status, sv.interrupted)
+	}
+	if len(sv.schedUI.queuedTurns) != 0 {
+		t.Fatalf("expected queue empty after cross-engine steer, got %+v", sv.schedUI.queuedTurns)
+	}
+
+	// 2. While Claude turn is running, switch composer back to Codex and press Cmd+Enter for direct cross-engine steer.
+	pv.pickerUI.engineOverride = agentsvc.EngineCodex
+	pv.pickerUI.modelOverride = "gpt-5.4"
+	click(t, tt, tx.AgentComposerPlaceholder())
+	tt.Type("Direct steer back to Codex")
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	pumpWithAdvance(h, a, tt, 250*time.Millisecond)
+
+	claudeDrv.mu.Lock()
+	gotClaudeIntr := claudeDrv.interrupts
+	claudeDrv.mu.Unlock()
+	mu.Lock()
+	gotCodexStarts := append([]string(nil), codexStarts...)
+	mu.Unlock()
+	if gotClaudeIntr != 1 {
+		t.Fatalf("expected Claude turn interrupted once on direct cross-engine steer, got %d", gotClaudeIntr)
+	}
+	if len(gotCodexStarts) < 2 || !strings.Contains(gotCodexStarts[len(gotCodexStarts)-1], "Direct steer back to Codex") {
+		t.Fatalf("expected Codex restarted directly on Cmd+Enter cross-engine steer, starts=%+v", gotCodexStarts)
+	}
+	if pv.draft != "" {
+		t.Fatalf("expected composer draft cleared after direct cross-engine steer, got %q", pv.draft)
+	}
+	if sv.turnError != "" {
+		t.Fatalf("expected no turn error after direct cross-engine steer, got %q", sv.turnError)
 	}
 }

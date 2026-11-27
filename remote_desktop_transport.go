@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"kong/internal/kongd"
@@ -247,9 +248,9 @@ func (a *app) enrichRemoteDesktopHostRecord(rec kongd.HostRecord) kongd.HostReco
 	}
 
 	// 2. Check in-memory iCloud Mesh registry (same-Apple-Account peers).
-	a.cloudMesh.mu.Lock()
-	regCopy := slices.Clone(a.cloudMesh.registry)
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Lock()
+	regCopy := slices.Clone(a.subsystems.cloudMesh.registry)
+	a.subsystems.cloudMesh.mu.Unlock()
 	for _, entry := range regCopy {
 		if matchesIdentity("icloud:"+entry.HostID, entry.HostID, entry.TLSFingerprint) {
 			cardCopy := entry.Card
@@ -347,42 +348,125 @@ func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions
 	if bearerToken == "" {
 		return nil, errRemoteDesktopNeedsPairing
 	}
-	var lastErr error
-	for i, ep := range candidates {
+	type dialResult struct {
+		idx    int
+		client *kongd.Client
+		err    error
+	}
+	raceCtx, raceCancel := context.WithCancel(ctx)
+	defer raceCancel()
+
+	resCh := make(chan dialResult, len(candidates))
+	var won atomic.Bool
+
+	launchAttempt := func(i int, ep string) {
 		var p2pDial func(context.Context) (kongd.P2PDialResult, error)
 		if opts.P2PDialFor != nil {
 			p2pDial = opts.P2PDialFor(opts.Record, ep)
 		}
 		perTimeout := 12 * time.Second
 		if len(candidates) > 1 && i < len(candidates)-1 && !strings.HasPrefix(ep, "p2p://") && !strings.HasPrefix(ep, "relay://") {
-			// Fail fast past unreachable LAN / Tailscale candidates when fallback
-			// routes exist instead of stalling startup for 12s per dead address.
 			perTimeout = 2500 * time.Millisecond
 		}
-		dialCtx, cancelDial := context.WithTimeout(ctx, perTimeout)
-		client, err := kongd.ConnectControl(dialCtx, kongd.ClientOptions{
-			Config:          kongd.Config{StateDir: opts.StateDir},
-			Endpoint:        ep,
-			HostLabel:       opts.Record.Label,
-			TLSFingerprint:  opts.Record.TLSFingerprint,
-			IrohRelayURL:    opts.Record.IrohRelayURL,
-			IrohDirectAddrs: slices.Clone(opts.Record.IrohDirectAddrs),
-			RelayURL:        opts.Record.RelayURL,
-			SSHAgent:        opts.Record.SSHAgent,
-			AskpassHandler:  opts.AskpassHandler,
-			BearerToken:     bearerToken,
-			P2PDial:         p2pDial,
-			ClientLabel:     opts.ClientLabel,
-			ClientKind:      "app",
-			AutoStart:       false,
-		})
-		cancelDial()
-		if err == nil {
-			return client, nil
+		go func() {
+			dialCtx, cancelDial := context.WithTimeout(raceCtx, perTimeout)
+			client, err := kongd.ConnectControl(dialCtx, kongd.ClientOptions{
+				Config:          kongd.Config{StateDir: opts.StateDir},
+				Endpoint:        ep,
+				HostLabel:       opts.Record.Label,
+				TLSFingerprint:  opts.Record.TLSFingerprint,
+				IrohRelayURL:    opts.Record.IrohRelayURL,
+				IrohDirectAddrs: slices.Clone(opts.Record.IrohDirectAddrs),
+				RelayURL:        opts.Record.RelayURL,
+				SSHAgent:        opts.Record.SSHAgent,
+				AskpassHandler:  opts.AskpassHandler,
+				BearerToken:     bearerToken,
+				P2PDial:         p2pDial,
+				ClientLabel:     opts.ClientLabel,
+				ClientKind:      "app",
+				AutoStart:       false,
+			})
+			cancelDial()
+			if err == nil && client != nil {
+				if !won.CompareAndSwap(false, true) || raceCtx.Err() != nil {
+					client.Close(context.Background())
+					return
+				}
+			}
+			select {
+			case resCh <- dialResult{idx: i, client: client, err: err}:
+			case <-raceCtx.Done():
+				if client != nil {
+					client.Close(context.Background())
+				}
+			}
+		}()
+	}
+
+	const staggerDelay = 250 * time.Millisecond
+	launched := 0
+	completed := 0
+	var lastErr error
+	var timer *time.Timer
+	stopTimer := func() {
+		if timer != nil {
+			timer.Stop()
+			timer = nil
 		}
-		lastErr = err
-		if remoteDesktopLooksUnauthorized(err) {
+	}
+	defer stopTimer()
+
+	for launched < len(candidates) {
+		launchAttempt(launched, candidates[launched])
+		launched++
+		if launched >= len(candidates) {
 			break
+		}
+		stopTimer()
+		timer = time.NewTimer(staggerDelay)
+		select {
+		case res := <-resCh:
+			completed++
+			stopTimer()
+			if res.err == nil && res.client != nil {
+				raceCancel()
+				return res.client, nil
+			}
+			lastErr = res.err
+			if remoteDesktopLooksUnauthorized(res.err) {
+				raceCancel()
+				return nil, res.err
+			}
+		case <-timer.C:
+			stopTimer()
+		case <-ctx.Done():
+			raceCancel()
+			if lastErr != nil {
+				return nil, lastErr
+			}
+			return nil, ctx.Err()
+		}
+	}
+
+	for completed < launched {
+		select {
+		case res := <-resCh:
+			completed++
+			if res.err == nil && res.client != nil {
+				raceCancel()
+				return res.client, nil
+			}
+			lastErr = res.err
+			if remoteDesktopLooksUnauthorized(res.err) {
+				raceCancel()
+				return nil, res.err
+			}
+		case <-ctx.Done():
+			raceCancel()
+			if lastErr != nil {
+				return nil, lastErr
+			}
+			return nil, ctx.Err()
 		}
 	}
 	return nil, lastErr

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
 )
 
@@ -59,23 +58,6 @@ type AgentSwarmPostResult struct {
 	Woken   []string                   `json:"woken,omitempty"`
 }
 
-// AgentSwarmSnapshot holds live derived Swarm board metadata returned by agent.swarm.status.
-type AgentSwarmSnapshot struct {
-	SwarmID              string                       `json:"swarm_id"`
-	HeadSeq              int64                        `json:"head_seq"`
-	Plan                 *agentsvc.SwarmPlan          `json:"plan,omitempty"`
-	Members              []agentsvc.SwarmMemberStatus `json:"members,omitempty"`
-	NeedsYouReason       string                       `json:"needs_you_reason,omitempty"`
-	WaitingOnCoordinator []string                     `json:"waiting_on_coordinator,omitempty"`
-}
-
-// AgentSwarmStatusResult captures responses from agent.swarm.status.
-type AgentSwarmStatusResult struct {
-	Active   bool                `json:"active"`
-	Snapshot *AgentSwarmSnapshot `json:"snapshot,omitempty"`
-	Session  *agentsvc.Session   `json:"session,omitempty"`
-}
-
 // agentSwarmBoardView tracks incrementally merged cursor-paged Swarm board state for one session.
 type agentSwarmBoardView struct {
 	SwarmID              string
@@ -113,7 +95,7 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentsvc.Session
 		return
 	}
 	meta := *ev.SchedulerEvent
-	sv.schedulerEvents = append(sv.schedulerEvents, meta)
+	sv.schedUI.schedulerEvents = append(sv.schedUI.schedulerEvents, meta)
 
 	// Keep live Orchestrator phase and soft-gate banner synced with backend scheduler events.
 	switch strings.ToLower(strings.TrimSpace(meta.EventKind)) {
@@ -122,7 +104,7 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentsvc.Session
 		if notice == "" {
 			notice = a.msg().SchedOrcSoftGateBanner()
 		}
-		sv.orchestratorSoftGateNotice = notice
+		sv.schedUI.orchestratorSoftGateNotice = notice
 	case "phase_handoff", "two_failure_escalation", "scoped_edit_promote", "hot_promote":
 		if strings.TrimSpace(meta.ToPhase) != "" {
 			if sv.orchestrator != nil {
@@ -134,7 +116,7 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentsvc.Session
 				sv.orchestrator = cp
 			}
 			if !strings.EqualFold(strings.TrimSpace(meta.ToPhase), "execute") {
-				sv.orchestratorSoftGateNotice = ""
+				sv.schedUI.orchestratorSoftGateNotice = ""
 			}
 		}
 		if strings.TrimSpace(ev.SessionID) != "" {
@@ -142,7 +124,7 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentsvc.Session
 		}
 	case "orchestrator_disabled":
 		sv.orchestrator = nil
-		sv.orchestratorSoftGateNotice = ""
+		sv.schedUI.orchestratorSoftGateNotice = ""
 	}
 
 	itemID := strings.TrimSpace(ev.ItemID)
@@ -220,7 +202,7 @@ func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentsvc
 	sv.contentSeq++
 
 	card := it.ArtifactCard
-	if it.Kind != agentsvc.TurnItemKindExtensionArtifact || card == nil || a.windowMinimized || a.backgrounded {
+	if it.Kind != agentsvc.TurnItemKindExtensionArtifact || card == nil || a.winLifecycle.windowMinimized || a.backgrounded {
 		return
 	}
 	blk := a.findChatBlockForSession(ev.SessionID)
@@ -228,9 +210,9 @@ func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentsvc
 		return
 	}
 	serverID := a.blockWorkspaceServerID(blk)
-	installed := a.extUI.extensions
+	installed := a.subsystems.extUI.extensions
 	if serverID != localServerID {
-		installed = a.remoteDeviceSettings(serverID).extensions
+		installed = a.remoteDeviceSettings(serverID).extCatalogState.extensions
 	}
 	for _, ext := range installed {
 		if ext.Record.ID != card.PluginID || ext.Record.EffectiveSetting(card.ProjectID, "open_mode", "timeline_card_only") != "right_panel" {
@@ -264,14 +246,14 @@ func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBo
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.swarmBoard == nil || sv.swarmBoard.SwarmID != delta.SwarmID {
-		sv.swarmBoard = &agentSwarmBoardView{
+	if sv.schedUI.swarmBoard == nil || sv.schedUI.swarmBoard.SwarmID != delta.SwarmID {
+		sv.schedUI.swarmBoard = &agentSwarmBoardView{
 			SwarmID: delta.SwarmID,
 		}
-		sv.swarmDeltaRequestedZero = false
-		sv.swarmDeltaLastAfterSeq = 0
+		sv.schedUI.swarmDeltaRequestedZero = false
+		sv.schedUI.swarmDeltaLastAfterSeq = 0
 	}
-	vb := sv.swarmBoard
+	vb := sv.schedUI.swarmBoard
 	if delta.Plan != nil {
 		planCopy := *delta.Plan
 		planCopy.Tasks = slices.Clone(delta.Plan.Tasks)
@@ -325,41 +307,34 @@ func (a *app) requestSwarmBoardDeltaOnce(sessionID, swarmID string, afterSeq int
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.swarmDeltaInFlight {
+	if sv.schedUI.swarmDeltaInFlight {
 		return
 	}
-	if afterSeq == 0 && sv.swarmDeltaRequestedZero {
+	if afterSeq == 0 && sv.schedUI.swarmDeltaRequestedZero {
 		return
 	}
-	if afterSeq > 0 && afterSeq <= sv.swarmDeltaLastAfterSeq {
+	if afterSeq > 0 && afterSeq <= sv.schedUI.swarmDeltaLastAfterSeq {
 		return
 	}
-	prevAfterSeq := sv.swarmDeltaLastAfterSeq
-	prevZero := sv.swarmDeltaRequestedZero
-	sv.swarmDeltaInFlight = true
+	prevAfterSeq := sv.schedUI.swarmDeltaLastAfterSeq
+	prevZero := sv.schedUI.swarmDeltaRequestedZero
+	sv.schedUI.swarmDeltaInFlight = true
 	if afterSeq == 0 {
-		sv.swarmDeltaRequestedZero = true
-	} else if afterSeq > sv.swarmDeltaLastAfterSeq {
-		sv.swarmDeltaLastAfterSeq = afterSeq
+		sv.schedUI.swarmDeltaRequestedZero = true
+	} else if afterSeq > sv.schedUI.swarmDeltaLastAfterSeq {
+		sv.schedUI.swarmDeltaLastAfterSeq = afterSeq
 	}
 	a.agentSwarmBoardDelta(sessionID, swarmID, afterSeq, func(_ agentsvc.SwarmBoardDelta, err error) {
-		sv.swarmDeltaInFlight = false
+		sv.schedUI.swarmDeltaInFlight = false
 		if err != nil {
-			sv.swarmDeltaLastAfterSeq = prevAfterSeq
-			sv.swarmDeltaRequestedZero = prevZero
+			sv.schedUI.swarmDeltaLastAfterSeq = prevAfterSeq
+			sv.schedUI.swarmDeltaRequestedZero = prevZero
 		}
 	})
 }
 
 func (a *app) agentRunMain(fn func()) {
-	if fn == nil {
-		return
-	}
-	if a.runtimeReady {
-		mygo.RunOnMain(fn)
-	} else {
-		fn()
-	}
+	a.postHubUIUpdate(fn)
 }
 
 func (a *app) agentProfiles() []agentsvc.ExecutionProfile {
@@ -403,7 +378,7 @@ func (a *app) agentListProfiles(serverID string, onDone func([]agentsvc.Executio
 					a.agent.profiles = out.Profiles
 				} else if r := a.remoteDeviceSettings(sid); r != nil {
 					r.profiles = out.Profiles
-					r.profilesLoaded = true
+					r.extCatalogState.profilesLoaded = true
 				}
 				a.invalidateAllWindows()
 			}
@@ -426,7 +401,7 @@ func (a *app) agentUpsertProfile(serverID string, profile agentsvc.ExecutionProf
 		defer cancel()
 		var out struct {
 			Profile agentsvc.ExecutionProfile `json:"profile"`
-			Index   agentsvc.IndexSnapshot    `json:"index"`
+			Index   *agentsvc.IndexSnapshot   `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.profile.upsert", map[string]any{
 			"profile": profile,
@@ -436,13 +411,15 @@ func (a *app) agentUpsertProfile(serverID string, profile agentsvc.ExecutionProf
 				return
 			}
 			if err == nil {
-				if sid == localServerID {
-					a.agent.profiles = out.Index.Profiles
-				} else if r := a.remoteDeviceSettings(sid); r != nil {
-					r.profiles = out.Index.Profiles
-					r.profilesLoaded = true
+				if out.Index != nil && len(out.Index.Profiles) > 0 {
+					if sid == localServerID {
+						a.agent.profiles = out.Index.Profiles
+					} else if r := a.remoteDeviceSettings(sid); r != nil {
+						r.profiles = out.Index.Profiles
+						r.extCatalogState.profilesLoaded = true
+					}
 				}
-				a.recordServerAgentIndex(sid, out.Index)
+				a.recordMutationAgentIndex(sid, out.Index)
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {
@@ -556,7 +533,7 @@ func (a *app) agentOrchestratorEnable(sessionID, plannerSlot, executorSlot strin
 			if err == nil {
 				sv := a.agent.ensureSessionView(sessionID)
 				sv.orchestrator = out.Orchestrator.Clone()
-				sv.orchestratorSoftGateNotice = out.SoftGateNotice
+				sv.schedUI.orchestratorSoftGateNotice = out.SoftGateNotice
 				sv.contentSeq++
 				a.invalidateAllWindows()
 			}
@@ -583,7 +560,7 @@ func (a *app) agentOrchestratorDisable(sessionID string, onDone func(AgentOrches
 			if err == nil {
 				sv := a.agent.ensureSessionView(sessionID)
 				sv.orchestrator = out.Orchestrator.Clone()
-				sv.orchestratorSoftGateNotice = ""
+				sv.schedUI.orchestratorSoftGateNotice = ""
 				sv.contentSeq++
 				a.invalidateAllWindows()
 			}
@@ -610,7 +587,7 @@ func (a *app) agentOrchestratorForceReview(sessionID string, onDone func(AgentOr
 			if err == nil {
 				sv := a.agent.ensureSessionView(sessionID)
 				sv.orchestrator = out.Orchestrator.Clone()
-				sv.orchestratorSoftGateNotice = out.SoftGateNotice
+				sv.schedUI.orchestratorSoftGateNotice = out.SoftGateNotice
 				sv.contentSeq++
 				a.invalidateAllWindows()
 			}

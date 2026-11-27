@@ -100,7 +100,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 	t.Run("PC stays Desktop-only without Snug App Mode switcher", func(t *testing.T) {
 		a := newRemoteHostUITestApp(t)
 		desktop := true
-		a.platformDesktopOverride = &desktop
+		a.compactNavB.platformDesktopOverride = &desktop
 		st := a.remoteDesktopState()
 		st.open = true
 		st.phase = remoteDesktopStreaming
@@ -116,8 +116,8 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 			a.remoteDesktopWindowView(c)
 		}, 1200, 760)
 		tt.Frame()
-		if st.viewMode != rdViewModeDesktop || a.remoteDesktopIsAppMode(st) {
-			t.Fatalf("PC viewMode = %q isApp=%v, want desktop-only", st.viewMode, a.remoteDesktopIsAppMode(st))
+		if st.appLib.viewMode != rdViewModeDesktop || a.remoteDesktopIsAppMode(st) {
+			t.Fatalf("PC viewMode = %q isApp=%v, want desktop-only", st.appLib.viewMode, a.remoteDesktopIsAppMode(st))
 		}
 		if tt.HasText(a.msg().RemoteDesktopViewModeApp()) {
 			t.Fatalf("PC toolbar must NOT show Apps mode switcher; texts=%v", tt.Texts())
@@ -126,22 +126,22 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		// Attempting to switch to App Mode on PC must stay Desktop-only.
 		a.remoteDesktopSetViewMode(rdViewModeApp)
 		tt.Frame()
-		if st.viewMode != rdViewModeDesktop || st.appModeHome {
-			t.Fatalf("PC must stay in desktop mode even after SetViewMode(app); mode=%q home=%v", st.viewMode, st.appModeHome)
+		if st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome {
+			t.Fatalf("PC must stay in desktop mode even after SetViewMode(app); mode=%q home=%v", st.appLib.viewMode, st.appLib.appModeHome)
 		}
 
 		// Resizing a PC window narrow must NOT swap to mobile or App mode.
 		tt.SetSize(520, 620)
 		tt.Frame()
-		if st.viewMode != rdViewModeDesktop {
-			t.Fatalf("narrow PC resize changed viewMode to %q, want %q", st.viewMode, rdViewModeDesktop)
+		if st.appLib.viewMode != rdViewModeDesktop {
+			t.Fatalf("narrow PC resize changed viewMode to %q, want %q", st.appLib.viewMode, rdViewModeDesktop)
 		}
 	})
 
 	t.Run("iPad defaults to Desktop mode and supports manual switch to 2-column Kong-themed App mode", func(t *testing.T) {
 		a := newRemoteHostUITestApp(t)
 		desktop := false
-		a.platformDesktopOverride = &desktop
+		a.compactNavB.platformDesktopOverride = &desktop
 		st := a.remoteDesktopState()
 		st.open = true
 		st.phase = remoteDesktopStreaming
@@ -152,7 +152,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 			{ID: 10, PID: 101, AppName: "Safari", BundleID: "com.apple.Safari", Title: "GitHub — zephyr4123/snug", Width: 1400, Height: 900, IsOnScreen: true},
 			{ID: 11, PID: 102, AppName: "Terminal", BundleID: "com.apple.Terminal", Title: "zsh — kong", Width: 960, Height: 640, IsOnScreen: true},
 		}
-		st.remoteApps = []kongd.RemoteHostApp{
+		st.appLib.remoteApps = []kongd.RemoteHostApp{
 			testHostAppWithRealIcon(realApps, kongd.RemoteHostApp{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 101}),
 			testHostAppWithRealIcon(realApps, kongd.RemoteHostApp{Name: "Terminal", BundleID: "com.apple.Terminal", Running: true, PID: 102}),
 			testHostAppWithRealIcon(realApps, kongd.RemoteHostApp{Name: "备忘录", BundleID: "com.apple.Notes", SearchKey: "beiwanglu bwl", Running: false}),
@@ -163,17 +163,17 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 			a.remoteDesktopDialog(c, a.themePalette(true, uiColors(true)))
 		}, 1024, 768)
 		tt.Frame()
-		if st.viewMode != rdViewModeDesktop {
-			t.Fatalf("iPad default viewMode = %q, want %q", st.viewMode, rdViewModeDesktop)
+		if st.appLib.viewMode != rdViewModeDesktop {
+			t.Fatalf("iPad default viewMode = %q, want %q", st.appLib.viewMode, rdViewModeDesktop)
 		}
 
 		// Manual switch to App mode on iPad renders 2-column sidebar + detail card with real macOS icons.
 		a.remoteDesktopSetViewMode(rdViewModeApp)
 		activeWin := st.windows[0]
-		st.activeAppWindow = &activeWin
+		st.appLib.activeAppWindow = &activeWin
 		tt.Frame()
-		if st.viewMode != rdViewModeApp || !st.appModeHome {
-			t.Fatalf("expected manual switch to App mode with home visible, got mode=%q home=%v", st.viewMode, st.appModeHome)
+		if st.appLib.viewMode != rdViewModeApp || !st.appLib.appModeHome {
+			t.Fatalf("expected manual switch to App mode with home visible, got mode=%q home=%v", st.appLib.viewMode, st.appLib.appModeHome)
 		}
 		if !tt.HasText("Safari") || !tt.HasText(a.msg().RemoteDesktopAppOnScreenTag()) || !tt.HasText(a.msg().RemoteDesktopAppPutBack()) {
 			t.Fatalf("expected 2-column detail card with On Screen + PlacedControls; texts=%v", tt.Texts())
@@ -184,7 +184,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 	t.Run("Phone defaults to Kong-themed Snug App mode with real macOS icons, sections, Pinyin search, 2-tap confirm, 4-col SpringBoard, and Home Bar", func(t *testing.T) {
 		a := newRemoteHostUITestApp(t)
 		desktop := false
-		a.platformDesktopOverride = &desktop
+		a.compactNavB.platformDesktopOverride = &desktop
 		st := a.remoteDesktopState()
 		st.open = true
 		st.phase = remoteDesktopStreaming
@@ -197,7 +197,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 			{ID: 12, PID: 203, AppName: "Terminal", BundleID: "com.apple.Terminal", Title: "claude — kong", Width: 1000, Height: 700, IsOnScreen: true},
 			{ID: 13, PID: 204, AppName: "备忘录", BundleID: "com.apple.Notes", Title: "项目清单", Width: 880, Height: 620, IsOnScreen: true},
 		}
-		st.remoteApps = []kongd.RemoteHostApp{
+		st.appLib.remoteApps = []kongd.RemoteHostApp{
 			testHostAppWithRealIcon(realApps, kongd.RemoteHostApp{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 202}),
 			testHostAppWithRealIcon(realApps, kongd.RemoteHostApp{Name: "Terminal", BundleID: "com.apple.Terminal", Running: true, PID: 203}),
 			testHostAppWithRealIcon(realApps, kongd.RemoteHostApp{Name: "备忘录", BundleID: "com.apple.Notes", SearchKey: "beiwanglu bwl", Running: true, PID: 204}),
@@ -214,15 +214,15 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 			a.remoteDesktopDialog(c, a.themePalette(darkMode, uiColors(darkMode)))
 		}, 390, 844)
 		tt.Frame()
-		if st.viewMode != rdViewModeApp || !st.appModeHome || st.trackpadMode {
-			t.Fatalf("Phone App mode init mismatch: mode=%q home=%v trackpad=%v", st.viewMode, st.appModeHome, st.trackpadMode)
+		if st.appLib.viewMode != rdViewModeApp || !st.appLib.appModeHome || st.cursorClip.trackpadMode {
+			t.Fatalf("Phone App mode init mismatch: mode=%q home=%v trackpad=%v", st.appLib.viewMode, st.appLib.appModeHome, st.cursorClip.trackpadMode)
 		}
 
 		// Focus Safari -> enters focused app stage with bottom Home Bar (no floating thumb capsule).
 		tt.Click("GitHub — zephyr4123/snug")
 		tt.Frame()
-		if st.appModeHome || st.activeAppWindow == nil || st.activeAppWindow.ID != 11 {
-			t.Fatalf("clicking window should place Safari and hide App Library; home=%v active=%+v", st.appModeHome, st.activeAppWindow)
+		if st.appLib.appModeHome || st.appLib.activeAppWindow == nil || st.appLib.activeAppWindow.ID != 11 {
+			t.Fatalf("clicking window should place Safari and hide App Library; home=%v active=%+v", st.appLib.appModeHome, st.appLib.activeAppWindow)
 		}
 		if tt.HasText(a.msg().RemoteDesktopRightClick()) {
 			t.Fatalf("Snug App Mode must hide desktop floating thumb capsule; texts=%v", tt.Texts())
@@ -232,7 +232,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		// Tap bottom Home Bar -> returns to App Library with Current App / Other Apps sections & PlacedControls.
 		tt.Click("Safari")
 		tt.Frame()
-		if !st.appModeHome {
+		if !st.appLib.appModeHome {
 			t.Fatalf("tapping Home Bar should return to App Library")
 		}
 		if !tt.HasText(a.msg().RemoteDesktopAppSectionCurrent()) || !tt.HasText(a.msg().RemoteDesktopAppSectionOther()) {
@@ -241,7 +241,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		if !tt.HasText(a.msg().RemoteDesktopAppOnScreenTag()) || !tt.HasText(a.msg().RemoteDesktopAppPutBack()) {
 			t.Fatalf("expected On Screen badge and Put Back control; texts=%v", tt.Texts())
 		}
-		if runtime.GOOS == "darwin" && len(realApps) > 0 && len(st.appIconCache) == 0 {
+		if runtime.GOOS == "darwin" && len(realApps) > 0 && len(st.appLib.appIconCache) == 0 {
 			t.Fatalf("expected real macOS icons to be decoded into appIconCache")
 		}
 		saveRemoteHostSnapshot(t, tt, "rd-phone-snug-running")
@@ -267,12 +267,12 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		}
 
 		// Test Pinyin initials search ("bwl" -> matches "备忘录").
-		st.appSearch = "bwl"
+		st.appLib.appSearch = "bwl"
 		tt.Frame()
 		if !tt.HasText("备忘录") || tt.HasText("Terminal") {
 			t.Fatalf("pinyin search 'bwl' should match 备忘录 and filter out Terminal; texts=%v", tt.Texts())
 		}
-		st.appSearch = ""
+		st.appLib.appSearch = ""
 		tt.Frame()
 
 		// Switch to All Apps tab -> 4-column iOS SpringBoard icon grid with real macOS icons.
@@ -288,8 +288,8 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		// Manual switch back to Desktop mode via header Desktop button.
 		tt.Click(a.msg().RemoteDesktopViewModeDesktop())
 		tt.Frame()
-		if st.viewMode != rdViewModeDesktop || st.appModeHome {
-			t.Fatalf("expected manual switch to Desktop mode, got mode=%q home=%v", st.viewMode, st.appModeHome)
+		if st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome {
+			t.Fatalf("expected manual switch to Desktop mode, got mode=%q home=%v", st.appLib.viewMode, st.appLib.appModeHome)
 		}
 	})
 }
@@ -297,24 +297,26 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 func TestRemoteDesktopSnugAlignment(t *testing.T) {
 	t.Run("MRU order, order lock (keepingOrder), zero-window running apps, and optimistic forget", func(t *testing.T) {
 		st := &remoteDesktopState{
-			appModeHome: true,
 			windows: []kongd.RemoteHostWindow{
 				{ID: 30, PID: 3, AppName: "Terminal", BundleID: "com.apple.Terminal", Title: "zsh", Width: 900, Height: 600, IsOnScreen: true},
 				{ID: 10, PID: 1, AppName: "Kong", BundleID: "app.kong", Title: "Kong Workspace", Width: 1200, Height: 800, IsOnScreen: true},
 				{ID: 20, PID: 2, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Snug", Width: 1100, Height: 750, IsOnScreen: true},
 				{ID: 11, PID: 1, AppName: "Kong", BundleID: "app.kong", Title: "Kong Settings", Width: 800, Height: 600, IsOnScreen: true},
 			},
-			remoteApps: []kongd.RemoteHostApp{
-				{Name: "Terminal", BundleID: "com.apple.Terminal", Running: true, PID: 3},
-				{Name: "Kong", BundleID: "app.kong", Running: true, PID: 1},
-				{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 2},
-				{Name: "Notes", BundleID: "com.apple.Notes", Running: true, PID: 4}, // running with 0 windows
+			appLib: rdAppLibraryState{
+				appModeHome: true,
+				remoteApps: []kongd.RemoteHostApp{
+					{Name: "Terminal", BundleID: "com.apple.Terminal", Running: true, PID: 3},
+					{Name: "Kong", BundleID: "app.kong", Running: true, PID: 1},
+					{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 2},
+					{Name: "Notes", BundleID: "com.apple.Notes", Running: true, PID: 4}, // running with 0 windows
+				},
 			},
 		}
 
 		// Initial open preserves host MRU order (Terminal -> Kong -> Safari), followed by 0-window running app (Notes).
 		rdUpdateAppOrderLock(st, true)
-		groups := rdGroupRunningWindowsOrdered(st.windows, st.remoteApps, "", st.appShownOrder, st.appShownWinOrder, st.appOrderLocked)
+		groups := rdGroupRunningWindowsOrdered(st.windows, st.appLib.remoteApps, "", st.appLib.appShownOrder, st.appLib.appShownWinOrder, st.appLib.appOrderLocked)
 		if len(groups) != 4 {
 			t.Fatalf("expected 4 running groups (incl. Kong and 0-window Notes), got %d", len(groups))
 		}
@@ -337,14 +339,14 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 			{ID: 10, PID: 1, AppName: "Kong", BundleID: "app.kong", Title: "Kong Workspace", Width: 1200, Height: 800, IsOnScreen: true},
 			{ID: 40, PID: 5, AppName: "Finder", BundleID: "com.apple.finder", Title: "Downloads", Width: 900, Height: 600, IsOnScreen: true},
 		}
-		st.remoteApps = []kongd.RemoteHostApp{
+		st.appLib.remoteApps = []kongd.RemoteHostApp{
 			{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 2},
 			{Name: "Kong", BundleID: "app.kong", Running: true, PID: 1},
 			{Name: "Notes", BundleID: "com.apple.Notes", Running: true, PID: 4},
 			{Name: "Finder", BundleID: "com.apple.finder", Running: true, PID: 5},
 		}
 		rdUpdateAppOrderLock(st, false)
-		locked := rdGroupRunningWindowsOrdered(st.windows, st.remoteApps, "", st.appShownOrder, st.appShownWinOrder, st.appOrderLocked)
+		locked := rdGroupRunningWindowsOrdered(st.windows, st.appLib.remoteApps, "", st.appLib.appShownOrder, st.appLib.appShownWinOrder, st.appLib.appOrderLocked)
 		wantLocked := []string{"app.kong", "com.apple.safari", "com.apple.notes", "com.apple.finder"}
 		if len(locked) != len(wantLocked) {
 			t.Fatalf("locked count = %d, want %d", len(locked), len(wantLocked))
@@ -360,9 +362,9 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		}
 
 		// Optimistic forget bumps appForgetGen and removes closed window / quit app immediately.
-		gen0 := st.appForgetGen
+		gen0 := st.appLib.appForgetGen
 		remoteDesktopForgetWindow(st, 10)
-		if st.appForgetGen <= gen0 {
+		if st.appLib.appForgetGen <= gen0 {
 			t.Fatalf("expected appForgetGen to increment on window forget")
 		}
 		for _, w := range st.windows {
@@ -425,23 +427,23 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 	t.Run("Minimized badge, quitting/force-quit, closing, busy overlay, and dual Apps+Windows search", func(t *testing.T) {
 		a := newRemoteHostUITestApp(t)
 		desktop := false
-		a.platformDesktopOverride = &desktop
+		a.compactNavB.platformDesktopOverride = &desktop
 		st := a.remoteDesktopState()
 		st.open = true
 		st.phase = remoteDesktopStreaming
-		st.viewMode = rdViewModeApp
-		st.appModeHome = true
-		st.appTab = "running"
+		st.appLib.viewMode = rdViewModeApp
+		st.appLib.appModeHome = true
+		st.appLib.appTab = "running"
 		st.windows = []kongd.RemoteHostWindow{
 			{ID: 101, PID: 11, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Release Notes", Width: 1100, Height: 700, Minimized: true},
 			{ID: 102, PID: 12, AppName: "Notes", BundleID: "com.apple.Notes", Title: "Project Roadmap", Width: 900, Height: 600, IsOnScreen: true},
 		}
-		st.remoteApps = []kongd.RemoteHostApp{
+		st.appLib.remoteApps = []kongd.RemoteHostApp{
 			{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 11},
 			{Name: "Notes", BundleID: "com.apple.Notes", Running: true, PID: 12},
 		}
-		st.appQuittingPIDs = map[int]time.Time{11: time.Now().Add(-10 * time.Second)}
-		st.appClosingWinIDs = map[uint32]time.Time{102: time.Now()}
+		st.appStage.appQuittingPIDs = map[int]time.Time{11: time.Now().Add(-10 * time.Second)}
+		st.appStage.appClosingWinIDs = map[uint32]time.Time{102: time.Now()}
 
 		tt := ui.NewTester(func(c *ui.Context) {
 			a.updateViewportProfile(c)
@@ -460,16 +462,16 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		}
 
 		// Busy overlay while launching an app.
-		st.appBusyLabel = "Xcode"
+		st.appStage.appBusyLabel = "Xcode"
 		tt.Frame()
 		if !tt.HasText("Xcode") || !tt.HasText(a.msg().RemoteDesktopAppOpening()) {
 			t.Fatalf("expected Busy overlay while opening Xcode; texts=%v", tt.Texts())
 		}
-		st.appBusyLabel = ""
+		st.appStage.appBusyLabel = ""
 
 		// Dual Apps + Windows search in All Apps tab.
-		st.appTab = "all"
-		st.appSearch = "note"
+		st.appLib.appTab = "all"
+		st.appLib.appSearch = "note"
 		tt.Frame()
 		if !tt.HasText(a.msg().RemoteDesktopAppSectionApps()) || !tt.HasText(a.msg().RemoteDesktopAppSectionWindows()) || !tt.HasText("Release Notes") {
 			t.Fatalf("expected dual Apps + Windows search results for 'note'; texts=%v", tt.Texts())
@@ -507,24 +509,24 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 	t.Run("Zoom controls appear only for ZoomBook apps, NoticeBanner supports quit_stalled, and BusyView shows window subtitle", func(t *testing.T) {
 		a := newRemoteHostUITestApp(t)
 		desktop := false
-		a.platformDesktopOverride = &desktop
+		a.compactNavB.platformDesktopOverride = &desktop
 		st := a.remoteDesktopState()
 		st.open = true
 		st.phase = remoteDesktopStreaming
-		st.viewMode = rdViewModeApp
-		st.appModeHome = true
-		st.appTab = "running"
+		st.appLib.viewMode = rdViewModeApp
+		st.appLib.appModeHome = true
+		st.appLib.appTab = "running"
 		safari := kongd.RemoteHostWindow{ID: 201, PID: 21, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs", Width: 1100, Height: 700, IsOnScreen: true}
 		term := kongd.RemoteHostWindow{ID: 202, PID: 22, AppName: "Terminal", BundleID: "com.apple.Terminal", Title: "zsh", Width: 900, Height: 600, IsOnScreen: true}
 		st.windows = []kongd.RemoteHostWindow{safari, term}
-		st.remoteApps = []kongd.RemoteHostApp{
+		st.appLib.remoteApps = []kongd.RemoteHostApp{
 			{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 21},
 			{Name: "Terminal", BundleID: "com.apple.Terminal", Running: true, PID: 22},
 		}
 
 		// Non-zoomable app (Safari) must show Put Back without A− / A+.
-		st.activeAppWindow = &safari
-		st.activeAppZoomable = false
+		st.appLib.activeAppWindow = &safari
+		st.appStage.activeAppZoomable = false
 		tt := ui.NewTester(func(c *ui.Context) {
 			a.updateViewportProfile(c)
 			a.remoteDesktopDialog(c, a.themePalette(true, uiColors(true)))
@@ -538,9 +540,9 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		}
 
 		// Zoomable app (Terminal) shows A−, zoom level (+2), A+, and Put Back.
-		st.activeAppWindow = &term
-		st.activeAppZoomable = true
-		st.activeAppZoom = 2
+		st.appLib.activeAppWindow = &term
+		st.appStage.activeAppZoomable = true
+		st.appStage.activeAppZoom = 2
 		tt.Frame()
 		if !tt.HasText("A+") || !tt.HasText("A−") || !tt.HasText("Text +2") {
 			t.Fatalf("expected A-, Text +2, A+ for placed Terminal; texts=%v", tt.Texts())
@@ -728,28 +730,28 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 	t.Run("Screenshot thumbnail -> CropView -> Done, Landscape All Apps selection, Default Text Size, and Auto-scroll on Notice", func(t *testing.T) {
 		a := newRemoteHostUITestApp(t)
 		desktop := false
-		a.platformDesktopOverride = &desktop
+		a.compactNavB.platformDesktopOverride = &desktop
 		st := a.remoteDesktopState()
 		st.open = true
 		st.phase = remoteDesktopStreaming
 		st.leaseID = "lease-1"
-		st.viewMode = rdViewModeApp
-		st.appModeHome = false
-		st.appModeUsed = true
-		st.appsLoaded = true
+		st.appLib.viewMode = rdViewModeApp
+		st.appLib.appModeHome = false
+		st.appLib.appModeUsed = true
+		st.appLib.appsLoaded = true
 		win := kongd.RemoteHostWindow{ID: 301, PID: 31, AppName: "VS Code", BundleID: "com.microsoft.VSCode", Title: "main.go", Width: 900, Height: 600, IsOnScreen: true}
-		st.activeAppWindow = &win
+		st.appLib.activeAppWindow = &win
 		st.windows = []kongd.RemoteHostWindow{win}
-		st.remoteApps = []kongd.RemoteHostApp{
+		st.appLib.remoteApps = []kongd.RemoteHostApp{
 			{Name: "VS Code", BundleID: "com.microsoft.VSCode", Running: true, PID: 31, SearchKey: "vscode"},
 			{Name: "Safari", BundleID: "com.apple.Safari", Running: false, SearchKey: "safari"},
 		}
 		// Seed a captured Retina PNG to verify floating thumbnail -> CropView -> Done flow.
 		img := image.NewRGBA(image.Rect(0, 0, 120, 180))
-		st.appShotImg = img
-		st.appShotBmp = ui.NewBitmap(img)
-		st.appShotW, st.appShotH = 120, 180
-		st.appShotCropRect = rdCropRect{X: 0, Y: 0, W: 1, H: 1}
+		st.appShot.appShotImg = img
+		st.appShot.appShotBmp = ui.NewBitmap(img)
+		st.appShot.appShotW, st.appShot.appShotH = 120, 180
+		st.appShot.appShotCropRect = rdCropRect{X: 0, Y: 0, W: 1, H: 1}
 
 		tt := ui.NewTester(func(c *ui.Context) {
 			a.updateViewportProfile(c)
@@ -762,41 +764,41 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		// Tap thumbnail -> opens full-screen CropView with Done & Cancel.
 		tt.Click(a.msg().RemoteDesktopAppSnapshotTapToCrop())
 		tt.Frame()
-		if !st.appShotCropping || !tt.HasText(a.msg().RemoteDesktopAppSnapshotCropDone()) {
-			t.Fatalf("expected full-screen CropView on thumbnail tap; cropping=%v texts=%v", st.appShotCropping, tt.Texts())
+		if !st.appShot.appShotCropping || !tt.HasText(a.msg().RemoteDesktopAppSnapshotCropDone()) {
+			t.Fatalf("expected full-screen CropView on thumbnail tap; cropping=%v texts=%v", st.appShot.appShotCropping, tt.Texts())
 		}
 		// Tap Done -> finishes crop and displays Selection copied pill.
 		tt.Click(a.msg().RemoteDesktopAppSnapshotCropDone())
 		tt.Frame()
-		if st.appShotCropping || !tt.HasText(a.msg().RemoteDesktopAppSnapshotCropped()) {
-			t.Fatalf("expected CropView Done to show Selection copied pill; cropping=%v texts=%v", st.appShotCropping, tt.Texts())
+		if st.appShot.appShotCropping || !tt.HasText(a.msg().RemoteDesktopAppSnapshotCropped()) {
+			t.Fatalf("expected CropView Done to show Selection copied pill; cropping=%v texts=%v", st.appShot.appShotCropping, tt.Texts())
 		}
 
 		// NoticeBanner auto-scrolls App Library scroll views back to top.
-		st.appRunningScroll.Y = 240
+		st.appStage.appRunningScroll.Y = 240
 		remoteDesktopSetAppNotice(st, "zoom_left_behind", "VS Code window closed", "Reset with ⌘-", 0, "VS Code")
-		if st.appRunningScroll.Y != 0 {
-			t.Fatalf("expected NoticeBanner to auto-scroll appRunningScroll.Y to 0, got %v", st.appRunningScroll.Y)
+		if st.appStage.appRunningScroll.Y != 0 {
+			t.Fatalf("expected NoticeBanner to auto-scroll appRunningScroll.Y to 0, got %v", st.appStage.appRunningScroll.Y)
 		}
 
 		// Mobile Control Sheet renders Default App Text Size selector in App Mode.
-		st.mobileSheetOpen = true
+		st.menusA.mobileSheetOpen = true
 		tt.Frame()
 		if !tt.HasText(a.msg().RemoteDesktopAppDefaultTextSize()) {
 			t.Fatalf("expected Default App Text Size control in Mobile Control Sheet; texts=%v", tt.Texts())
 		}
-		st.mobileSheetOpen = false
+		st.menusA.mobileSheetOpen = false
 
 		// Landscape 2-column All Apps: tapping a running app selects it in the right detail pane.
-		st.appModeHome = true
-		st.appTab = "all"
-		st.appSelectedKey = ""
+		st.appLib.appModeHome = true
+		st.appLib.appTab = "all"
+		st.appLib.appSelectedKey = ""
 		tt.SetSize(1024, 768)
 		tt.Frame()
 		tt.Click("VS Code")
 		tt.Frame()
-		if st.appSelectedKey != "com.microsoft.vscode" {
-			t.Fatalf("expected tapping running app in landscape All Apps to select it, got %q", st.appSelectedKey)
+		if st.appLib.appSelectedKey != "com.microsoft.vscode" {
+			t.Fatalf("expected tapping running app in landscape All Apps to select it, got %q", st.appLib.appSelectedKey)
 		}
 	})
 
@@ -828,7 +830,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		// Desktop target menu renders WindowSpot subtitle and Bring here -> Put Back toggle.
 		a := newRemoteHostUITestApp(t)
 		desktop := true
-		a.platformDesktopOverride = &desktop
+		a.compactNavB.platformDesktopOverride = &desktop
 		st := a.remoteDesktopState()
 		st.open = true
 		st.phase = remoteDesktopStreaming
@@ -837,7 +839,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.status.RemoteDesktopControl = true
 		st.displays = displays
 		st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
-		st.targetMenuOpen = true
+		st.menusA.targetMenuOpen = true
 		st.windows = []kongd.RemoteHostWindow{
 			{ID: 701, PID: 71, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs", X: 1600, Y: 120, Width: 1000, Height: 700, IsOnScreen: true},
 		}
@@ -851,20 +853,20 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		}
 		// Clicking Bring marks the window as brought and switches button to Put Back.
 		tt.Click(a.msg().RemoteDesktopWindowBring())
-		st.targetMenuOpen = true
+		st.menusA.targetMenuOpen = true
 		tt.Frame()
-		if !st.desktopBroughtWinIDs[701] || !tt.HasText(a.msg().RemoteDesktopAppPutBack()) {
-			t.Fatalf("expected Put Back button after bringing window 701; brought=%v texts=%v", st.desktopBroughtWinIDs, tt.Texts())
+		if !st.appStage.desktopBroughtWinIDs[701] || !tt.HasText(a.msg().RemoteDesktopAppPutBack()) {
+			t.Fatalf("expected Put Back button after bringing window 701; brought=%v texts=%v", st.appStage.desktopBroughtWinIDs, tt.Texts())
 		}
 
 		// Home Bar swipe-up gesture (>= 12pt) opens App Library without requiring a tap.
 		mobile := false
-		a.platformDesktopOverride = &mobile
-		st.viewMode = rdViewModeApp
-		st.appModeHome = false
-		st.targetMenuOpen = false
+		a.compactNavB.platformDesktopOverride = &mobile
+		st.appLib.viewMode = rdViewModeApp
+		st.appLib.appModeHome = false
+		st.menusA.targetMenuOpen = false
 		win := kongd.RemoteHostWindow{ID: 701, PID: 71, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs", Width: 900, Height: 600, IsOnScreen: true}
-		st.activeAppWindow = &win
+		st.appLib.activeAppWindow = &win
 		ttMob := ui.NewTester(func(c *ui.Context) {
 			a.updateViewportProfile(c)
 			a.remoteDesktopDialog(c, a.themePalette(true, uiColors(true)))
@@ -874,7 +876,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		ttMob.FingerMove(195, 804)
 		ttMob.FingerUp(195, 804)
 		ttMob.Frame()
-		if !st.appModeHome {
+		if !st.appLib.appModeHome {
 			t.Fatalf("expected swiping up on Home Bar to open App Library")
 		}
 	})

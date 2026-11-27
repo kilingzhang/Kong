@@ -199,7 +199,7 @@ func waitForFilePreviewPath(t *testing.T, a *app, tt *testpreview.Tester, wantPa
 	cleanWant := filepath.Clean(wantPath)
 	for i := 0; i < 60; i++ {
 		tt.Frame()
-		for _, fp := range a.filePreviews {
+		for _, fp := range a.paneMaps.filePreviews {
 			if fp == nil || fp.loading {
 				continue
 			}
@@ -251,7 +251,7 @@ func accessButtonsByName(tt *testpreview.Tester, name string) []ui.AccessInfo {
 }
 
 func m2MultimodalSeedModels(a *app) {
-	a.agent.daemon.Models = []agentsvc.ModelOption{
+	a.agent.providerStat.daemon.Models = []agentsvc.ModelOption{
 		{
 			ID:                     "text-only",
 			Model:                  "text-only",
@@ -336,8 +336,8 @@ func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 	// Open .png chip -> the image shows over the chat, decoded, not in the split pane.
 	click(t, tt, "sample.png")
 	tt.Frame()
-	if !a.agent.imagePreview.open || a.agent.imagePreview.width <= 0 || a.agent.imagePreview.height <= 0 {
-		t.Fatalf("expected PNG image preview decoded, got open=%v w=%d h=%d", a.agent.imagePreview.open, a.agent.imagePreview.width, a.agent.imagePreview.height)
+	if !a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.width <= 0 || a.agent.mediaModals.imagePreview.height <= 0 {
+		t.Fatalf("expected PNG image preview decoded, got open=%v w=%d h=%d", a.agent.mediaModals.imagePreview.open, a.agent.mediaModals.imagePreview.width, a.agent.mediaModals.imagePreview.height)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -345,8 +345,8 @@ func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 	// Open .bmp chip -> the BMP decodes into the same preview, 4x4.
 	click(t, tt, "bitmap.bmp")
 	tt.Frame()
-	if !a.agent.imagePreview.open || a.agent.imagePreview.width != 4 || a.agent.imagePreview.height != 4 {
-		t.Fatalf("expected BMP 4x4 image preview, got open=%v w=%d h=%d", a.agent.imagePreview.open, a.agent.imagePreview.width, a.agent.imagePreview.height)
+	if !a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.width != 4 || a.agent.mediaModals.imagePreview.height != 4 {
+		t.Fatalf("expected BMP 4x4 image preview, got open=%v w=%d h=%d", a.agent.mediaModals.imagePreview.open, a.agent.mediaModals.imagePreview.width, a.agent.mediaModals.imagePreview.height)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -354,8 +354,8 @@ func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 	// Verify TIFF fixture decodes as image preview cleanly too.
 	a.openFilePreviewFromBlock(blkID, tmpDir, filePreviewTarget{Path: tiffPath})
 	fpTIFF := waitForFilePreviewPath(t, a, tt, tiffPath)
-	if fpTIFF.kind != fileKindImage || fpTIFF.imgSrc == nil || fpTIFF.imgW != 4 || fpTIFF.imgH != 4 {
-		t.Fatalf("expected TIFF FilePreview 4x4 image decoded, got kind=%v src=%v w=%d h=%d err=%q", fpTIFF.kind, fpTIFF.imgSrc != nil, fpTIFF.imgW, fpTIFF.imgH, fpTIFF.errText)
+	if fpTIFF.kind != fileKindImage || fpTIFF.mediaView.imgSrc == nil || fpTIFF.mediaView.imgW != 4 || fpTIFF.mediaView.imgH != 4 {
+		t.Fatalf("expected TIFF FilePreview 4x4 image decoded, got kind=%v src=%v w=%d h=%d err=%q", fpTIFF.kind, fpTIFF.mediaView.imgSrc != nil, fpTIFF.mediaView.imgW, fpTIFF.mediaView.imgH, fpTIFF.errText)
 	}
 
 	// Open .wav chip -> split FilePreview opens audio card with fp-audio-play-* & fp-audio-scrub-*.
@@ -429,7 +429,7 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 		mu        sync.Mutex
 		recorders []*mockVoiceRecorder
 	)
-	a.agent.voiceRecorderFactory = func() agentVoiceRecorder {
+	a.agent.mediaModals.voiceRecorderFactory = func() agentVoiceRecorder {
 		rec := newMockVoiceRecorder(1600)
 		mu.Lock()
 		recorders = append(recorders, rec)
@@ -632,8 +632,8 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 	}
 
 	// Test pv.micDenied = true renders voice-denied-*, voice-open-settings-*, and dismiss button hides cleanly.
-	pv.micDenied = true
-	pv.micDeniedMsg = ""
+	pv.triggerUI.micDenied = true
+	pv.triggerUI.micDeniedMsg = ""
 	tt.Frame()
 	if !tt.HasText(tx.AgentVoiceMicDenied()) {
 		t.Fatalf("expected mic denied notice %q, texts=%v", tx.AgentVoiceMicDenied(), tt.Texts())
@@ -642,7 +642,7 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 	dismissRect := requireButtonByAccessOrText(t, tt, tx.AgentRemoveChip())
 	tt.ClickAt(dismissRect.X+dismissRect.W/2, dismissRect.Y+dismissRect.H/2)
 	tt.Frame()
-	if pv.micDenied || tt.HasText(tx.AgentVoiceMicDenied()) {
+	if pv.triggerUI.micDenied || tt.HasText(tx.AgentVoiceMicDenied()) {
 		t.Fatal("expected mic denied banner hidden after clicking dismiss")
 	}
 }
@@ -985,14 +985,14 @@ func TestAgentM2MultimodalModalityMismatchAndPickerBadges(t *testing.T) {
 	// Click modality-switch-* -> selects omni-pro & clears mismatch warning.
 	click(t, tt, tx.AgentModalitySwitchModel())
 	tt.Frame()
-	effModel := pv.modelOverride
+	effModel := pv.pickerUI.modelOverride
 	if effModel == "" {
 		if curSess, ok := a.agentFindSession(sess.ID); ok {
 			effModel = curSess.UserSelection.Model
 		}
 	}
 	if effModel != "omni-pro" {
-		t.Fatalf("expected selected model updated to omni-pro, got pv=%q eff=%q", pv.modelOverride, effModel)
+		t.Fatalf("expected selected model updated to omni-pro, got pv=%q eff=%q", pv.pickerUI.modelOverride, effModel)
 	}
 	if tt.HasText(wantAudWarn) || tt.HasText(wantImgWarn) || tt.HasText(tx.AgentModalitySwitchModel()) {
 		t.Fatalf("expected modality-warn-* cleared after switching to omni-pro, texts=%v", tt.Texts())
@@ -1157,7 +1157,7 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 		tt.SetDark(false)
 		a.motion = int(motionOff)
 		rec := newMockVoiceRecorder(2500)
-		a.agent.voiceRecorderFactory = func() agentVoiceRecorder { return rec }
+		a.agent.mediaModals.voiceRecorderFactory = func() agentVoiceRecorder { return rec }
 
 		click(t, tt, a.msg().AgentVoiceRecord())
 		tt.Frame()

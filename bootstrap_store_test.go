@@ -1,6 +1,10 @@
 package main
 
 import (
+	"slices"
+)
+
+import (
 	"context"
 	"encoding/json"
 	"io"
@@ -259,13 +263,13 @@ func TestMobileICloudSingleTableNodeCardSyncAndZeroQR(t *testing.T) {
 	}
 
 	a := newApp()
-	a.onboarding.open = true
+	a.subsystems.onboarding.open = true
 	a.gw.mu.Lock()
 	a.gw.bootstrapStore = store
 	a.gw.mu.Unlock()
-	a.cloudMesh.mu.Lock()
-	a.cloudMesh.backend = backend
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Lock()
+	a.subsystems.cloudMesh.backend = backend
+	a.subsystems.cloudMesh.mu.Unlock()
 
 	sel, ok := ResolveSelectedBootstrapGateway(context.Background(), store, a.fetchICloudPeerHosts)
 	if !ok || sel.HostID != "hostid:mac-studio-01" {
@@ -303,7 +307,7 @@ func TestMobileICloudSingleTableNodeCardSyncAndZeroQR(t *testing.T) {
 	mp := kongd.DefaultMeshProfile()
 	mp.Interface.OnboardingCompleted = true
 	a.applyServerMeshProfileLive(mp)
-	if !a.onboarding.open {
+	if !a.subsystems.onboarding.open {
 		t.Fatalf("expected mobile onboarding to stay per-device and ignore MeshProfile OnboardingCompleted")
 	}
 
@@ -318,4 +322,60 @@ func TestMobileICloudSingleTableNodeCardSyncAndZeroQR(t *testing.T) {
 	}); ok {
 		t.Fatalf("expected unauthorized iCloud peer to be skipped")
 	}
+}
+
+// DialSingleBootstrapGateway dials ONLY the specified gateway across its own eligible
+// channels via HostConnector, never racing or jumping to any other host.
+func DialSingleBootstrapGateway(
+	ctx context.Context,
+	gw BootstrapGateway,
+	store *BootstrapGatewayStore,
+	localNet func(ctx context.Context) kongd.LocalNetSnapshot,
+	dialFn func(ctx context.Context, gw BootstrapGateway, channel, endpoint string) (GatewayClient, error),
+) (GatewayClient, string, int64, error) {
+	if dialFn == nil {
+		dialFn = func(dCtx context.Context, g BootstrapGateway, _, ep string) (GatewayClient, error) {
+			cli, err := kongd.ConnectControl(dCtx, kongd.ClientOptions{
+				Endpoint:        ep,
+				BearerToken:     g.Token,
+				RelayURL:        g.RelayURL,
+				TLSFingerprint:  g.TLSFingerprint,
+				IrohRelayURL:    g.IrohRelayURL,
+				IrohDirectAddrs: slices.Clone(g.IrohDirectAddrs),
+				ClientLabel:     "Kong",
+				ClientKind:      "app",
+			})
+			if err != nil {
+				return nil, err
+			}
+			return wrapKongdClient(cli), nil
+		}
+	}
+	hc := kongd.NewHostConnector(kongd.HostConnectorConfig[GatewayClient]{
+		InitialInput: dialInputForBootstrapGateway(gw),
+		Source:       gw.Source,
+		LocalNet:     localNet,
+		DialEndpoint: func(dCtx context.Context, channel, endpoint string) (GatewayClient, error) {
+			return dialFn(dCtx, gw, channel, endpoint)
+		},
+		CloseConn: func(c GatewayClient) {
+			if c != nil {
+				_ = c.Close(context.Background())
+			}
+		},
+	})
+	out, hardAuth, err := hc.DialOnce(ctx)
+	if err != nil {
+		if hardAuth && store != nil {
+			store.SetAuthFailure(gw.ID, true, err.Error())
+		}
+		return nil, "", 0, err
+	}
+	if store != nil {
+		gw.AuthFailed = false
+		gw.AuthError = ""
+		gw.LastConnected = time.Now().UnixMilli()
+		_ = store.Put(gw)
+	}
+	return out.Conn, out.Endpoint, int64(out.RTTMs), nil
 }

@@ -57,7 +57,7 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 	// 1. Hovering Kong Server opens cascading submenu; hovering passive version text does NOT paint a full-row selection and closes submenu.
 	tt.Move(40, 28)
 	tt.Advance(120 * time.Millisecond)
-	if !a.trayPanel.subOpen {
+	if !a.subsystems.trayPanel.subOpen {
 		t.Fatal("hovering Kong Server row did not open cascading submenu")
 	}
 	serverPixel := tt.Image().RGBAAt(12, 28)
@@ -68,7 +68,7 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 	// Moving downward onto passive version text must close submenu immediately and leave version text calm (no blue slab).
 	tt.Move(40, 82)
 	tt.Advance(150 * time.Millisecond)
-	if a.trayPanel.subOpen {
+	if a.subsystems.trayPanel.subOpen {
 		t.Fatal("moving pointer down onto passive version block left submenu open")
 	}
 	versionLeftPixel := tt.Image().RGBAAt(14, 82)
@@ -78,28 +78,28 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 
 	// 2. Moving pointer from Kong Server out across the 4pt gap uses grace period before closing.
 	tt.Move(40, 28)
-	if !a.trayPanel.subOpen {
+	if !a.subsystems.trayPanel.subOpen {
 		t.Fatal("expected subOpen on hover back to Kong Server")
 	}
 	tt.Move(-10, 28)
 	tt.Advance(90 * time.Millisecond)
-	if !a.trayPanel.subOpen {
+	if !a.subsystems.trayPanel.subOpen {
 		t.Fatal("submenu closed too early inside diagonal gap grace period")
 	}
 	tt.Advance(90 * time.Millisecond)
-	if a.trayPanel.subOpen {
+	if a.subsystems.trayPanel.subOpen {
 		t.Fatal("submenu did not close after diagonal grace period expired")
 	}
 
 	// 3. Moving straight down from Kong Server onto Open Kong closes submenu immediately with zero freeze.
 	tt.Move(40, 28)
-	if !a.trayPanel.subOpen {
+	if !a.subsystems.trayPanel.subOpen {
 		t.Fatal("expected subOpen")
 	}
 	openRow, _ := tt.AccessByRole(ui.RoleButton, "Open Kong")
 	tt.Move(40, openRow.Bounds.Y+openRow.Bounds.H/2)
 	tt.Advance(100 * time.Millisecond)
-	if a.trayPanel.subOpen {
+	if a.subsystems.trayPanel.subOpen {
 		t.Fatal("moving downward onto Open Kong did not close submenu immediately")
 	}
 	openPixel := tt.Image().RGBAAt(12, int(openRow.Bounds.Y+openRow.Bounds.H/2))
@@ -111,8 +111,8 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 	tt.Move(40, 28)
 	tt.Key(0, ui.KeyEscape) // closes submenu, keeps selection on row 0 (Kong Server)
 	tt.Key(0, ui.KeyDown)   // -> 1 (Copy Version Info)
-	if !a.trayPanel.keyboard || a.trayPanel.selected != 1 {
-		t.Fatalf("Down from Server did not select Copy Version Info: selected=%d", a.trayPanel.selected)
+	if !a.subsystems.trayPanel.keyboard || a.subsystems.trayPanel.selected != 1 {
+		t.Fatalf("Down from Server did not select Copy Version Info: selected=%d", a.subsystems.trayPanel.selected)
 	}
 	copyBtn, _ := tt.AccessByRole(ui.RoleButton, "Copy Version Info")
 	tt.Advance(120 * time.Millisecond)
@@ -124,12 +124,12 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyUp) // -> 0
 	tt.Key(0, ui.KeyUp) // wraps -> 6 (Quit Kong)
-	if a.trayPanel.selected != 6 {
-		t.Fatalf("Up from Server did not wrap to Quit Kong: %d", a.trayPanel.selected)
+	if a.subsystems.trayPanel.selected != 6 {
+		t.Fatalf("Up from Server did not wrap to Quit Kong: %d", a.subsystems.trayPanel.selected)
 	}
 	tt.Key(0, ui.KeyDown) // wraps -> 0
-	if a.trayPanel.selected != 0 {
-		t.Fatalf("Down from Quit Kong did not wrap to Server: %d", a.trayPanel.selected)
+	if a.subsystems.trayPanel.selected != 0 {
+		t.Fatalf("Down from Quit Kong did not wrap to Server: %d", a.subsystems.trayPanel.selected)
 	}
 }
 
@@ -186,44 +186,44 @@ func TestTrayPanelSubmenuZoningAndLocalization(t *testing.T) {
 			// 2. When stopped without endpoints, disabled items (0:Local, 1:Remote, 2:Pair, 4:Restart) are skipped by KeyDown.
 			a.server.connected = false
 			a.server.status = kongd.ServerStatus{}
-			a.trayPanel.subOpen = true
-			a.trayPanel.subKeyboard = true
-			a.trayPanel.subSelected = a.firstEnabledSubmenuIndex()
+			a.subsystems.trayPanel.subOpen = true
+			a.subsystems.trayPanel.subKeyboard = true
+			a.subsystems.trayPanel.subSelected = a.firstEnabledSubmenuIndex()
 			subTT.Frame()
-			if a.trayPanel.subSelected != 3 {
-				t.Fatalf("expected first enabled stopped submenu index 3 (Start Server), got %d", a.trayPanel.subSelected)
+			if a.subsystems.trayPanel.subSelected != 3 {
+				t.Fatalf("expected first enabled stopped submenu index 3 (Start Server), got %d", a.subsystems.trayPanel.subSelected)
 			}
 			subTT.Key(0, ui.KeyDown) // -> 5 (skips 4 Restart disabled)
-			if a.trayPanel.subSelected != 5 {
-				t.Fatalf("expected Down to skip disabled Restart Server and land on 5 (Reconnect), got %d", a.trayPanel.subSelected)
+			if a.subsystems.trayPanel.subSelected != 5 {
+				t.Fatalf("expected Down to skip disabled Restart Server and land on 5 (Reconnect), got %d", a.subsystems.trayPanel.subSelected)
 			}
 			subTT.Key(0, ui.KeyDown) // -> 6 (Server…)
-			if a.trayPanel.subSelected != 6 {
-				t.Fatalf("expected Down to land on 6 (Server…), got %d", a.trayPanel.subSelected)
+			if a.subsystems.trayPanel.subSelected != 6 {
+				t.Fatalf("expected Down to land on 6 (Server…), got %d", a.subsystems.trayPanel.subSelected)
 			}
 			subTT.Key(0, ui.KeyDown) // wraps skipping 0,1,2 -> 3
-			if a.trayPanel.subSelected != 3 {
-				t.Fatalf("expected Down wrap to 3, got %d", a.trayPanel.subSelected)
+			if a.subsystems.trayPanel.subSelected != 3 {
+				t.Fatalf("expected Down wrap to 3, got %d", a.subsystems.trayPanel.subSelected)
 			}
 
 			// 3. Root KeyRight opens submenu in keyboard mode; KeyLeft & Escape close submenu returning to Server row 0.
-			a.trayPanel.subOpen = false
-			a.trayPanel.subKeyboard = false
-			a.trayPanel.keyboard = true
-			a.trayPanel.selected = 0
+			a.subsystems.trayPanel.subOpen = false
+			a.subsystems.trayPanel.subKeyboard = false
+			a.subsystems.trayPanel.keyboard = true
+			a.subsystems.trayPanel.selected = 0
 			rootTT := testpreview.NewTester(t, a.trayPanelView, trayPanelWidth, trayPanelRootHeight)
 			rootTT.Key(0, ui.KeyRight)
-			if !a.trayPanel.subOpen || !a.trayPanel.subKeyboard {
+			if !a.subsystems.trayPanel.subOpen || !a.subsystems.trayPanel.subKeyboard {
 				t.Fatalf("KeyRight on Server row did not open submenu in keyboard mode")
 			}
 			rootTT.Key(0, ui.KeyLeft)
-			if a.trayPanel.subOpen || a.trayPanel.selected != 0 || !a.trayPanel.keyboard {
-				t.Fatalf("KeyLeft did not close submenu and restore Server selection: subOpen=%v sel=%d", a.trayPanel.subOpen, a.trayPanel.selected)
+			if a.subsystems.trayPanel.subOpen || a.subsystems.trayPanel.selected != 0 || !a.subsystems.trayPanel.keyboard {
+				t.Fatalf("KeyLeft did not close submenu and restore Server selection: subOpen=%v sel=%d", a.subsystems.trayPanel.subOpen, a.subsystems.trayPanel.selected)
 			}
 			rootTT.Key(0, ui.KeyRight)
 			rootTT.Key(0, ui.KeyEscape)
-			if a.trayPanel.subOpen || a.trayPanel.selected != 0 {
-				t.Fatalf("KeyEscape did not close open submenu first: subOpen=%v sel=%d", a.trayPanel.subOpen, a.trayPanel.selected)
+			if a.subsystems.trayPanel.subOpen || a.subsystems.trayPanel.selected != 0 {
+				t.Fatalf("KeyEscape did not close open submenu first: subOpen=%v sel=%d", a.subsystems.trayPanel.subOpen, a.subsystems.trayPanel.selected)
 			}
 		})
 	}
@@ -269,7 +269,7 @@ func TestTrayPanelStatusReflectsBusyAndConnection(t *testing.T) {
 	if got := a.trayPanelServerStatusText(a.msg(), now); got != "Running · 24m" {
 		t.Fatalf("unexpected status+uptime: %q", got)
 	}
-	a.server.stopping = true
+	a.server.confirmModal.stopping = true
 	if got := a.trayPanelServerStatus(); got != "Stopping…" {
 		t.Fatal(got)
 	}
@@ -340,7 +340,7 @@ func TestTrayPanelKeyboardHighlightAndGlidingSelection(t *testing.T) {
 
 	tt.Move(30, settingsRow.Bounds.Y+settingsRow.Bounds.H/2)
 	tt.Advance(150 * time.Millisecond)
-	if a.trayPanel.keyboard {
+	if a.subsystems.trayPanel.keyboard {
 		t.Fatal("actual pointer movement did not leave keyboard selection mode")
 	}
 }
@@ -388,7 +388,7 @@ func TestTrayPanelCopyFeedbackAndTimers(t *testing.T) {
 		SocketPath: "/tmp/kong-test/server.sock",
 		Network:    kongd.NetworkStatus{Address: "kong-mini.tail1234.ts.net"},
 	}
-	a.trayPanel.subOpen = true
+	a.subsystems.trayPanel.subOpen = true
 	subTT := testpreview.NewTester(t, a.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight)
 
 	if err := subTT.Click("Local Endpoint"); err != nil {
@@ -397,7 +397,7 @@ func TestTrayPanelCopyFeedbackAndTimers(t *testing.T) {
 	if got := subTT.Clipboard(); got != "/tmp/kong-test/server.sock" {
 		t.Fatalf("unexpected local endpoint clipboard: %q", got)
 	}
-	if !subTT.HasText("Copied") || !a.trayPanel.subOpen {
+	if !subTT.HasText("Copied") || !a.subsystems.trayPanel.subOpen {
 		t.Fatalf("Local Endpoint copy did not stay open with Copied badge")
 	}
 	subTT.Advance(trayCopyFeedbackTTL + 100*time.Millisecond)
@@ -411,7 +411,7 @@ func TestTrayPanelCopyFeedbackAndTimers(t *testing.T) {
 	if got := subTT.Clipboard(); got != "kong-mini.tail1234.ts.net" {
 		t.Fatalf("unexpected remote address clipboard: %q", got)
 	}
-	if !subTT.HasText("Copied") || !a.trayPanel.subOpen {
+	if !subTT.HasText("Copied") || !a.subsystems.trayPanel.subOpen {
 		t.Fatalf("Remote Address copy did not stay open with Copied badge")
 	}
 	subTT.Advance(trayCopyFeedbackTTL + 100*time.Millisecond)
@@ -462,7 +462,7 @@ func TestTrayPanelMotionOffAndReduceMotion(t *testing.T) {
 	if localText.X > 18 {
 		t.Fatalf("ReduceMotion unexpectedly applied lateral X slide-in on submenu: %+v", localText)
 	}
-	b.trayPanel.subKeyboard = true
+	b.subsystems.trayPanel.subKeyboard = true
 	subTT.Key(0, ui.KeyDown) // -> 1 Remote Address (same section)
 	remoteRow, _ := subTT.AccessByRole(ui.RoleButton, "Remote Address")
 	p2 := subTT.Image().RGBAAt(12, int(remoteRow.Bounds.Y+remoteRow.Bounds.H/2))
@@ -550,4 +550,8 @@ func TestTrayPanelRenderArtifacts(t *testing.T) {
 	subTT.Move(24, 150)
 	subTT.Advance(200 * time.Millisecond)
 	save("tray-submenu-zh-dark-stopped", subTT)
+}
+
+func (a *app) trayPanelServerStatus() string {
+	return a.trayPanelServerStatusFor(a.msg())
 }

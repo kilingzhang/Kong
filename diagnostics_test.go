@@ -1,6 +1,10 @@
 package main
 
 import (
+	"kong/internal/redact"
+)
+
+import (
 	"archive/zip"
 	"context"
 	"encoding/json"
@@ -86,10 +90,10 @@ func TestDiagnosticBundleRecoversStalledUIAfterKill(t *testing.T) {
 	const helperEnv = "KONG_TEST_UI_DISPATCH_HELPER"
 	if os.Getenv(helperEnv) == "1" {
 		a := newApp()
-		a.runtimeReady = true
-		a.uiDispatch.evidence.stateDir = os.Getenv("KONG_STATE_DIR")
+		a.winLifecycle.runtimeReady = true
+		a.subsystems.uiDispatch.evidence.stateDir = os.Getenv("KONG_STATE_DIR")
 		stalled := make(chan struct{})
-		a.uiDispatch.runOnMain = func(func()) { <-stalled }
+		a.subsystems.uiDispatch.runOnMain = func(func()) { <-stalled }
 		defer close(stalled)
 		a.postHubUIUpdate(func() { t.Error("blocked update unexpectedly executed") })
 		<-time.After(15 * time.Second)
@@ -384,7 +388,7 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	diagBugSess.SetActiveNativeThreadID("019a8888-1111-2222-3333-444455556666")
 	a.agent.index.Sessions = []agentsvc.Session{diagBugSess}
 	sv := a.agent.ensureSessionView("sess-render-bug-1")
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "it-1", Kind: "user", Text: "TOP_SECRET_USER_PROMPT_999"},
 		{ID: "it-2", Kind: "command", Command: "cat secret.env", Output: "SECRET_TOKEN_XYZ_987"},
@@ -626,7 +630,7 @@ func TestSessionContextMenuCopySessionIDAcrossAllSurfaces(t *testing.T) {
 			UpdatedAt:       nowMs - 6000,
 		},
 	}
-	a.agent.settledExpanded = true
+	a.agent.sidebarShelves.settledExpanded = true
 
 	tt := testpreview.NewTester(t, a.view, 1280, 820)
 	tt.Advance(300 * time.Millisecond)
@@ -994,8 +998,8 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 		Delta:     "Recovered answer after retry.",
 	})
 	tt.Frame()
-	if tt.HasText("连接中断，正在自动重连（3/5）…") || sv.retryNotice != "" {
-		t.Fatalf("expected reconnect banner cleared once streaming delta arrives, retryNotice=%q", sv.retryNotice)
+	if tt.HasText("连接中断，正在自动重连（3/5）…") || sv.hydration.retryNotice != "" {
+		t.Fatalf("expected reconnect banner cleared once streaming delta arrives, retryNotice=%q", sv.hydration.retryNotice)
 	}
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{
 		Type:      "turn_completed",
@@ -1004,8 +1008,8 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 		Status:    "completed",
 	})
 	tt.Frame()
-	if sv.turnError != "" || sv.retryNotice != "" {
-		t.Fatalf("expected clean state after recovered turn completed, turnError=%q retryNotice=%q", sv.turnError, sv.retryNotice)
+	if sv.turnError != "" || sv.hydration.retryNotice != "" {
+		t.Fatalf("expected clean state after recovered turn completed, turnError=%q retryNotice=%q", sv.turnError, sv.hydration.retryNotice)
 	}
 
 	// Turn 3: Reconnect 5/5 exhausts retries and fails with local proxy 502 Bad Gateway.
@@ -1181,4 +1185,18 @@ func TestPrepareGoCrashOutputRotatesPreviousTrace(t *testing.T) {
 	if len(fresh) != 0 {
 		t.Fatalf("expected fresh go-crash.log to be empty, got %d bytes", len(fresh))
 	}
+}
+
+func (a *app) setDeveloperMode(enabled bool) {
+	if a.prefs.Developer.Enabled == enabled {
+		a.syncDiagnosticsCollection()
+		return
+	}
+	a.prefs.Developer.Enabled = enabled
+	a.preferencesChanged()
+	a.syncDiagnosticsCollection()
+}
+
+func redactSecrets(s string) string {
+	return redact.Secrets(s)
 }

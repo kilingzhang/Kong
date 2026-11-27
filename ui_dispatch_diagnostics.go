@@ -42,12 +42,12 @@ type uiDispatchRecord struct {
 
 func (a *app) syncUIDispatchEvidence() {
 	stateDir := ""
-	if platformDesktop && a.runtimeReady && a.prefs.Developer.Enabled && !a.launchOpts.Canary {
+	if platformDesktop && a.winLifecycle.runtimeReady && a.prefs.Developer.Enabled && !a.subsystems.launchOpts.Canary {
 		if dir := a.server.cfg.StateDir; dir != "" && !isProductionStateDirForTestProcess(dir) {
 			stateDir = dir
 		}
 	}
-	a.uiDispatch.setEvidenceStateDir(stateDir)
+	a.subsystems.uiDispatch.setEvidenceStateDir(stateDir)
 }
 
 func (d *uiMainDispatchState) setEvidenceStateDir(stateDir string) {

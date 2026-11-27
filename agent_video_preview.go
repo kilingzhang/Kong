@@ -24,7 +24,7 @@ func (a *app) openVideoPreview(
 	fromInline bool,
 	fromFP *filePreviewPane,
 ) {
-	if a.agent.videoPreview.open {
+	if a.agent.mediaModals.videoPreview.open {
 		a.closeVideoPreview()
 	}
 	if title == "" {
@@ -57,7 +57,7 @@ func (a *app) openVideoPreview(
 		if !borrowed.Playing() && borrowed.Ready() {
 			borrowed.Play()
 		}
-	} else if path != "" && a.runtimeReady {
+	} else if path != "" && a.winLifecycle.runtimeReady {
 		player, err := video.Open(path)
 		if err != nil {
 			vp.errMsg = err.Error()
@@ -69,41 +69,41 @@ func (a *app) openVideoPreview(
 		}
 	}
 
-	a.agent.videoPreview = vp
+	a.agent.mediaModals.videoPreview = vp
 	a.invalidateAllWindows()
 }
 
 func (a *app) closeVideoPreview() {
-	st := &a.agent.videoPreview
+	st := &a.agent.mediaModals.videoPreview
 	if !st.open && st.player == nil {
 		return
 	}
 	if st.player != nil {
 		if st.borrowedInline {
 			// Sync mute/loop back to inline video state; keep inline player alive.
-			a.agent.inlineVideo.muted = st.player.Muted()
-			a.agent.inlineVideo.loop = st.player.Loop()
+			a.agent.mediaModals.inlineVideo.muted = st.player.Muted()
+			a.agent.mediaModals.inlineVideo.loop = st.player.Loop()
 		} else if st.borrowedFP != nil {
-			st.borrowedFP.videoMuted = st.player.Muted()
-			st.borrowedFP.videoLoop = st.player.Loop()
+			st.borrowedFP.mediaView.videoMuted = st.player.Muted()
+			st.borrowedFP.mediaView.videoLoop = st.player.Loop()
 		} else {
 			st.player.Close()
 		}
 	}
-	a.agent.videoPreview = agentVideoPreview{}
+	a.agent.mediaModals.videoPreview = agentVideoPreview{}
 	a.invalidateAllWindows()
 }
 
 func (a *app) toggleVideoPreviewFullScreen() {
-	if !a.agent.videoPreview.open {
+	if !a.agent.mediaModals.videoPreview.open {
 		return
 	}
-	a.agent.videoPreview.fullscreen = !a.agent.videoPreview.fullscreen
+	a.agent.mediaModals.videoPreview.fullscreen = !a.agent.mediaModals.videoPreview.fullscreen
 	a.invalidateAllWindows()
 }
 
 func (a *app) agentVideoPreviewOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
-	st := &a.agent.videoPreview
+	st := &a.agent.mediaModals.videoPreview
 	if !st.open {
 		return
 	}
@@ -314,7 +314,7 @@ func (a *app) agentVideoPreviewOverlay(c *ui.Context, t *ui.Theme, p uiPalette) 
 						if errText != "" {
 							ui.Text(c, displayHomeText(errText)).FontSize(11.5).TextColor(whiteMuted).MaxWidth(420)
 						}
-						if st.path != "" && a.runtimeReady {
+						if st.path != "" && a.winLifecycle.runtimeReady {
 							openExt := ui.ButtonBase(c.Key("kong-video-preview-ext")).Height(28).Padding(0, 12).Radius(7).Center().
 								Background(ui.RGBA(255, 255, 255, 0.12)).Border(0.5, ui.RGBA(255, 255, 255, 0.18)).
 								Label(tx.FilePreviewOpenExternal())

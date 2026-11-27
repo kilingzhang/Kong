@@ -36,7 +36,7 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 			a.motion = int(motionOff)
 			a.prefs.Interface.Motion = int(motionOff)
 			a.setTestAgentService(h.svc)
-			a.agent.daemonLoaded = true
+			a.agent.providerStat.daemonLoaded = true
 
 			tt := newTester(t, a)
 			tt.SetSize(1100, 760)
@@ -121,8 +121,8 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 
 			// The transient update pill joins the same 32pt cluster at the same pitch.
 			tt.Move(140, 400)
-			a.updater.phase = updatePhaseAvailable
-			a.updater.availableVersion = "0.2.3"
+			a.subsystems.updater.phase = updatePhaseAvailable
+			a.subsystems.updater.availableVersion = "0.2.3"
 			tt.Frame()
 			updImg := tt.Image()
 			updBtn, ok := tt.AccessByRole(ui.RoleButton, "Kong 0.2.3 available — Click to download")

@@ -193,7 +193,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 		u, _, err := localSvc.UpdateSettings(patch)
 		return u, err
 	})
-	a.agent.daemonLoaded = true
+	a.agent.providerStat.daemonLoaded = true
 
 	tt := newTester(t, a)
 	tt.SetSize(1180, 780)
@@ -448,9 +448,9 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	// 5. Open Model detail dialog -> Set price -> Price Overrides dialog.
 	click(t, tt, "custom-reasoning-x1")
 	tt.Frame()
-	if !a.usage.modelDialogOpen || a.usage.activeModelID != "custom-reasoning-x1" {
+	if !a.usage.dialogs.modelDialogOpen || a.usage.dialogs.activeModelID != "custom-reasoning-x1" {
 		t.Fatalf("expected UsageModelDialog open for custom-reasoning-x1, got open=%v model=%q",
-			a.usage.modelDialogOpen, a.usage.activeModelID)
+			a.usage.dialogs.modelDialogOpen, a.usage.dialogs.activeModelID)
 	}
 	// Single-key shortcuts ('t') must be suppressed when UsageModelDialog is open.
 	tt.Key(0, ui.KeyT)
@@ -462,46 +462,46 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 
 	click(t, tt, "Set price")
 	tt.Frame()
-	if !a.usage.priceDialogOpen || a.usage.modelDialogOpen {
+	if !a.usage.dialogs.priceDialogOpen || a.usage.dialogs.modelDialogOpen {
 		t.Fatalf("expected transition from model dialog to price dialog, got model=%v price=%v",
-			a.usage.modelDialogOpen, a.usage.priceDialogOpen)
+			a.usage.dialogs.modelDialogOpen, a.usage.dialogs.priceDialogOpen)
 	}
 
 	// Test circular alias rejection first.
-	savedRows := append([]usagePriceDraftRow(nil), a.usage.priceDialogRows...)
-	a.usage.priceDialogRows = []usagePriceDraftRow{
+	savedRows := append([]usagePriceDraftRow(nil), a.usage.dialogs.priceDialogRows...)
+	a.usage.dialogs.priceDialogRows = []usagePriceDraftRow{
 		{key: "c1", model: "model-alpha", alias: "model-beta", mixed: map[string]bool{}},
 		{key: "c2", model: "model-beta", alias: "model-alpha", mixed: map[string]bool{}},
 	}
 	tt.Frame()
 	click(t, tt, "Save")
 	tt.Frame()
-	if a.usage.priceDialogErr == "" || !a.usage.priceDialogOpen {
+	if a.usage.dialogs.priceDialogErr == "" || !a.usage.dialogs.priceDialogOpen {
 		t.Fatalf("expected circular alias validation error and dialog open, got err=%q open=%v",
-			a.usage.priceDialogErr, a.usage.priceDialogOpen)
+			a.usage.dialogs.priceDialogErr, a.usage.dialogs.priceDialogOpen)
 	}
 
 	// Restore draft and set custom pricing for custom-reasoning-x1: $4/M in, $20/M out.
-	a.usage.priceDialogRows = savedRows
-	a.usage.priceDialogErr = ""
+	a.usage.dialogs.priceDialogRows = savedRows
+	a.usage.dialogs.priceDialogErr = ""
 	foundModel := false
-	for i := range a.usage.priceDialogRows {
-		if a.usage.priceDialogRows[i].model == "custom-reasoning-x1" {
-			a.usage.priceDialogRows[i].input = "4"
-			a.usage.priceDialogRows[i].output = "20"
+	for i := range a.usage.dialogs.priceDialogRows {
+		if a.usage.dialogs.priceDialogRows[i].model == "custom-reasoning-x1" {
+			a.usage.dialogs.priceDialogRows[i].input = "4"
+			a.usage.dialogs.priceDialogRows[i].output = "20"
 			foundModel = true
 		}
 	}
 	if !foundModel {
-		t.Fatalf("expected custom-reasoning-x1 pre-populated in price dialog rows: %+v", a.usage.priceDialogRows)
+		t.Fatalf("expected custom-reasoning-x1 pre-populated in price dialog rows: %+v", a.usage.dialogs.priceDialogRows)
 	}
 	tt.Frame()
 	saveFooterFullFrame(t, tt.Image(), "usage-05-price-dialog-en.png")
 
 	click(t, tt, "Save")
 	tt.Frame()
-	if a.usage.priceDialogOpen {
-		t.Fatalf("expected price dialog to close on valid save, err=%q", a.usage.priceDialogErr)
+	if a.usage.dialogs.priceDialogOpen {
+		t.Fatalf("expected price dialog to close on valid save, err=%q", a.usage.dialogs.priceDialogErr)
 	}
 	_, updatedMerged, _ := a.currentMergedUsage()
 	if updatedMerged.UnpricedShare != 0 {
@@ -577,7 +577,7 @@ func TestUsageLimitsShowsPoolErrorWithoutWindows(t *testing.T) {
 	a.prefs.Usage.Metric = "limits"
 	a.usage.open = true
 	now := time.Now()
-	a.usage.limitsNow = now
+	a.usage.hostData.limitsNow = now
 	a.usage.limits[localServerID] = usagesvc.LimitsSnapshot{
 		HostID: localServerID,
 		ReadAt: now.UTC().Format(time.RFC3339),
@@ -629,21 +629,21 @@ func TestUsagePriceDialogDefaultsToLocalTarget(t *testing.T) {
 	a.gw.mu.Unlock()
 
 	a.openUsagePriceOverridesDialog("")
-	if !a.usage.priceDialogTargets[localServerID] || len(a.usage.priceDialogTargets) != 1 {
-		t.Fatalf("expected price dialog to default to this device only, got %+v", a.usage.priceDialogTargets)
+	if !a.usage.dialogs.priceDialogTargets[localServerID] || len(a.usage.dialogs.priceDialogTargets) != 1 {
+		t.Fatalf("expected price dialog to default to this device only, got %+v", a.usage.dialogs.priceDialogTargets)
 	}
 
 	// With this device offline, fall back to the first available host rather
 	// than silently selecting every device.
 	a.server.connected = false
-	a.runtimeReady = true
+	a.winLifecycle.runtimeReady = true
 	a.setTestGateway(nil)
 	a.openUsagePriceOverridesDialog("")
-	if a.usage.priceDialogTargets[localServerID] {
-		t.Fatalf("offline device must not be a default write target: %+v", a.usage.priceDialogTargets)
+	if a.usage.dialogs.priceDialogTargets[localServerID] {
+		t.Fatalf("offline device must not be a default write target: %+v", a.usage.dialogs.priceDialogTargets)
 	}
-	if !a.usage.priceDialogTargets["gpu-box"] || len(a.usage.priceDialogTargets) != 1 {
-		t.Fatalf("expected fallback to a single available host, got %+v", a.usage.priceDialogTargets)
+	if !a.usage.dialogs.priceDialogTargets["gpu-box"] || len(a.usage.dialogs.priceDialogTargets) != 1 {
+		t.Fatalf("expected fallback to a single available host, got %+v", a.usage.dialogs.priceDialogTargets)
 	}
 }
 
@@ -825,7 +825,7 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 
 	h := newAgentTestHarness(t, nil)
 	a.setTestAgentService(h.svc)
-	a.agent.daemonLoaded = true
+	a.agent.providerStat.daemonLoaded = true
 	gw := newFakeGateway("host:usage-test")
 	gw.Handle("usage.summary", func(ctx context.Context, _ string, params json.RawMessage) (any, error) {
 		var in usagesvc.SummaryInput
@@ -943,7 +943,7 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	}
 	click(t, tt, "Session reset · 2 left")
 	tt.Frame()
-	if !a.usage.redeemDialogOpen {
+	if !a.usage.hostData.redeemDialogOpen {
 		t.Fatal("expected redeem confirmation dialog open")
 	}
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "Session reset: Clears your 5-hour session window.") {
@@ -953,35 +953,35 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 
 	click(t, tt, tx.UsageLimitsRedeemConfirmBtn())
 	tt.Frame()
-	if a.usage.redeemDialogOpen || !redeemCalled || !resetQuotaCalled {
+	if a.usage.hostData.redeemDialogOpen || !redeemCalled || !resetQuotaCalled {
 		t.Fatalf("expected redeem dialog closed & hub redeem + reset-quota called, open=%v redeem=%v rq=%v err=%q",
-			a.usage.redeemDialogOpen, redeemCalled, resetQuotaCalled, a.usage.redeemErr)
+			a.usage.hostData.redeemDialogOpen, redeemCalled, resetQuotaCalled, a.usage.hostData.redeemErr)
 	}
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), tx.UsageLimitsOutcomeReset()) {
 		t.Fatalf("expected reset outcome banner %q, texts=%v", tx.UsageLimitsOutcomeReset(), tt.Texts())
 	}
 
 	// Open CLIProxy hubs dialog -> validate error on empty submit -> add hub -> toggle -> remove confirm -> remove.
-	a.usage.settingsByHost[localServerID] = localSvc.Settings()
+	a.usage.hostData.settingsByHost[localServerID] = localSvc.Settings()
 	a.openUsageLimitSourcesDialog(localServerID)
 	tt.Frame()
-	if !a.usage.hubsDialogOpen {
+	if !a.usage.dialogs.hubsDialogOpen {
 		t.Fatal("expected hubs dialog open")
 	}
 	click(t, tt, tx.UsageHubsAddBtn())
 	tt.Frame()
-	if a.usage.hubsErr != tx.UsageHubsErrInvalid() {
-		t.Fatalf("expected invalid hub URL/key error, got %q", a.usage.hubsErr)
+	if a.usage.dialogs.hubsErr != tx.UsageHubsErrInvalid() {
+		t.Fatalf("expected invalid hub URL/key error, got %q", a.usage.dialogs.hubsErr)
 	}
 
-	a.usage.hubsAddURL = hubSrv.URL
-	a.usage.hubsAddKey = "mgmt-secret-2"
-	a.usage.hubsAddLabel = "Team Hub Two"
+	a.usage.dialogs.hubsAddURL = hubSrv.URL
+	a.usage.dialogs.hubsAddKey = "mgmt-secret-2"
+	a.usage.dialogs.hubsAddLabel = "Team Hub Two"
 	tt.Frame()
 	click(t, tt, tx.UsageHubsAddBtn())
 	tt.Frame()
-	if a.usage.hubsErr != "" {
-		t.Fatalf("unexpected hubsErr adding hub: %q", a.usage.hubsErr)
+	if a.usage.dialogs.hubsErr != "" {
+		t.Fatalf("unexpected hubsErr adding hub: %q", a.usage.dialogs.hubsErr)
 	}
 	hubJoined := strings.Join(tt.Texts(), "\n")
 	if !strings.Contains(hubJoined, "Team Hub Two") || !strings.Contains(hubJoined, tx.UsageHubsSavedKey()) {
@@ -995,7 +995,7 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), tx.UsageHubsDisabledTag()) {
 		t.Fatalf("expected Disabled tag after toggling off, texts=%v", tt.Texts())
 	}
-	saved := a.usage.settingsByHost[localServerID].LimitSources
+	saved := a.usage.hostData.settingsByHost[localServerID].LimitSources
 	var teamHubID string
 	var anyDisabledPreserved bool
 	for id, cfg := range saved {
@@ -1021,8 +1021,8 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	}
 	click(t, tt, tx.UsageHubsRemoveConfirmBtn())
 	tt.Frame()
-	if len(a.usage.settingsByHost[localServerID].LimitSources) != 1 {
-		t.Fatalf("expected removed hub to be deleted leaving 1 hub, got %+v", a.usage.settingsByHost[localServerID].LimitSources)
+	if len(a.usage.hostData.settingsByHost[localServerID].LimitSources) != 1 {
+		t.Fatalf("expected removed hub to be deleted leaving 1 hub, got %+v", a.usage.hostData.settingsByHost[localServerID].LimitSources)
 	}
 }
 
@@ -1037,7 +1037,7 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 	a.usage.open = true
 	a.prefs.Usage.Metric = "limits"
 	now := time.Date(2026, 11, 23, 2, 0, 0, 0, time.UTC)
-	a.usage.limitsNow = now
+	a.usage.hostData.limitsNow = now
 	resetAt := now.Add(4*24*time.Hour + 23*time.Hour).Format(time.RFC3339)
 
 	a.gw.mu.Lock()

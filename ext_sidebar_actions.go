@@ -28,7 +28,7 @@ type extensionSidebarAction struct {
 
 func (a *app) renderExtensionSidebarActions(c *ui.Context, t *ui.Theme, p uiPalette, size, radius, gap float32, disableMotion bool) {
 	var actions []extensionSidebarAction
-	for _, ext := range a.extUI.extensions {
+	for _, ext := range a.subsystems.extUI.extensions {
 		if !ext.Record.Enabled || ext.Manifest == nil || ext.Manifest.UI == nil {
 			continue
 		}
@@ -62,7 +62,7 @@ func (a *app) renderExtensionSidebarActions(c *ui.Context, t *ui.Theme, p uiPale
 				})
 				btn.OnClick(func() {
 					a.touchHapticSelection(c)
-					a.compactSidebarOpen = false
+					a.compactNavA.compactSidebarOpen = false
 					a.openExtensionActionWindow(entry.pluginID, action)
 				})
 			}

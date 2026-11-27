@@ -114,13 +114,6 @@ func prettifyFrontMatterKey(key string) string {
 	return string(runes)
 }
 
-// parseMarkdownFrontMatter reads a leading YAML block and returns the
-// Markdown after it. It accepts the subset agent skills and site pages
-// use: top-level keys, quoted or folded values, and a metadata map.
-func parseMarkdownFrontMatter(path, text string) *markdownFrontMatter {
-	return parseMarkdownFrontMatterFS(noopPreviewFS{}, path, text)
-}
-
 // parseMarkdownFrontMatterFS reads the header and checks a skill's package
 // through pfs, so a SKILL.md opened from a remote host lists and validates
 // its own references instead of this Mac's copy.

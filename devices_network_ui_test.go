@@ -46,6 +46,97 @@ func saveDevicesTestPNG(t *testing.T, img image.Image, name string) {
 	}
 }
 
+func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	mobile := false
+	a.compactNavB.platformDesktopOverride = &mobile
+	defer func() { a.compactNavB.platformDesktopOverride = nil }()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+	a.server.status = kongd.ServerStatus{Running: true, Version: kongd.Version, HostID: "hostid:phone"}
+
+	dev := kongd.HostRecord{
+		ID: "host:dev", HostID: "hostid:dev", Label: "dev",
+		Endpoints: []string{"p2p://dev"}, Source: "icloud", RegistryManaged: true,
+	}
+	devRemote := kongd.HostRecord{
+		ID: "host:dev-remote", HostID: "hostid:dev-remote", Label: "dev-remote",
+		Endpoints: []string{"https://192.168.32.28:8421"}, Source: "icloud", RegistryManaged: true,
+	}
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{dev, devRemote}
+	a.gw.mu.Unlock()
+
+	view := func(c *ui.Context) {
+		p := uiColors(false)
+		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
+			a.devicesSettings(c, p, ui.Hex("#ffffff"))
+		})
+	}
+	tt := testpreview.NewTester(t, view, 390, 1600)
+	currentRowLabel := func() (string, int) {
+		texts := tt.Texts()
+		count := 0
+		label := ""
+		for i, text := range texts {
+			if text != "Current node" {
+				continue
+			}
+			count++
+			if i > 0 {
+				label = texts[i-1]
+			}
+		}
+		return label, count
+	}
+
+	// The page is configuring dev, so its row in My Devices must be labelled as
+	// the current node instead of reading like a separately discovered device.
+	a.selectSettingsTargetDevice(dev.ID)
+	a.settings.navigate(settingsCategoryIndex("devices"))
+	tt.Frame()
+	for _, want := range []string{"My Devices", "dev", "dev-remote"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in %v", want, tt.Texts())
+		}
+	}
+	if label, got := currentRowLabel(); got != 1 || label != "dev" {
+		t.Fatalf("expected exactly one Current node badge on the dev row, got label=%q count=%d in %v", label, got, tt.Texts())
+	}
+	if !a.isCurrentSettingsDevice(kongd.HostRecord{HostID: dev.HostID}) {
+		t.Fatal("expected the current node to match by host ID as well as record ID")
+	}
+	if a.isCurrentSettingsDevice(devRemote) {
+		t.Fatal("dev-remote must not be treated as the current node while dev is selected")
+	}
+	saveDevicesTestPNG(t, tt.Image(), "devices-current-node-badge-mobile.png")
+
+	// Switching the target moves the badge to the newly selected node.
+	a.selectSettingsTargetDevice(devRemote.ID)
+	tt.Frame()
+	if label, got := currentRowLabel(); got != 1 || label != "dev-remote" {
+		t.Fatalf("expected exactly one Current node badge on the dev-remote row, got label=%q count=%d in %v", label, got, tt.Texts())
+	}
+	for _, want := range []string{"dev", "dev-remote"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q after switching the node in %v", want, tt.Texts())
+		}
+	}
+
+	a.prefs.Interface.Language = "zh-Hans"
+	a.selectSettingsTargetDevice(dev.ID)
+	tt.Frame()
+	if !tt.HasText("当前节点") {
+		t.Fatalf("missing zh-Hans current node badge in %v", tt.Texts())
+	}
+	saveDevicesTestPNG(t, tt.Image(), "devices-current-node-badge-mobile-zh.png")
+}
+
 func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
@@ -89,10 +180,10 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 			LANAddresses:        []string{"https://192.168.1.20:8421"},
 		},
 	}
-	a.server.draft = a.server.status.Settings
-	a.cloudMesh.mu.Lock()
-	a.cloudMesh.status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
-	a.cloudMesh.mu.Unlock()
+	a.server.prefsSync.draft = a.server.status.Settings
+	a.subsystems.cloudMesh.mu.Lock()
+	a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
+	a.subsystems.cloudMesh.mu.Unlock()
 	a.settings.navigate(settingsCategoryIndex("devices"))
 
 	// Desktop English main view
@@ -134,18 +225,18 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	tt.Frame()
 
 	// Switch to unprovisioned iCloud state -> graceful fallback copy.
-	a.cloudMesh.mu.Lock()
-	a.cloudMesh.status = applecloud.AccountStatus{State: "not_provisioned"}
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Lock()
+	a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "not_provisioned"}
+	a.subsystems.cloudMesh.mu.Unlock()
 	tt.Frame()
 	if !tt.HasText("Unavailable in unprovisioned build (LAN & Tailscale pairing active)") {
 		t.Fatalf("missing not_provisioned fallback text in %v", tt.Texts())
 	}
 
 	// Switch to zh-Hans on desktop
-	a.cloudMesh.mu.Lock()
-	a.cloudMesh.status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Lock()
+	a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
+	a.subsystems.cloudMesh.mu.Unlock()
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
 	for _, want := range []string{
@@ -182,8 +273,8 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 
 	// Disconnected mobile Devices & Network view (390x844): omits server controls while offline, shows Current Ingress + iCloud/P2P + My Devices + Advanced drill row.
 	mobile := false
-	a.platformDesktopOverride = &mobile
-	defer func() { a.platformDesktopOverride = nil }()
+	a.compactNavB.platformDesktopOverride = &mobile
+	defer func() { a.compactNavB.platformDesktopOverride = nil }()
 	a.server.connected = false
 	a.prefs.Interface.Language = "en"
 	ttMobile := ui.NewTester(func(c *ui.Context) {
@@ -214,8 +305,8 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.remoteHostsUI.discoverDone = true
-	a.remoteHostsUI.discovered = []kongd.DiscoveredHost{
+	a.subsystems.remoteHostsUI.disc.discoverDone = true
+	a.subsystems.remoteHostsUI.disc.discovered = []kongd.DiscoveredHost{
 		{
 			HostID:          "host-ts-1",
 			Label:           "Workstation TS",
@@ -289,11 +380,11 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 	if err := tt.Click("连接方式"); err != nil {
 		t.Fatalf("click connection methods: %v", err)
 	}
-	if !a.remoteHostsUI.cloudImportOpen || a.remoteHostsUI.cloudImportTarget.RecordID != rec.ID {
-		t.Fatalf("connection-method editor did not open for %s: %+v", rec.ID, a.remoteHostsUI.cloudImportTarget)
+	if !a.subsystems.remoteHostsUI.pinCloud.cloudImportOpen || a.subsystems.remoteHostsUI.pinCloud.cloudImportTarget.RecordID != rec.ID {
+		t.Fatalf("connection-method editor did not open for %s: %+v", rec.ID, a.subsystems.remoteHostsUI.pinCloud.cloudImportTarget)
 	}
-	if !a.remoteHostsUI.cloudImportSelections["lan"] || !a.remoteHostsUI.cloudImportSelections["tailscale"] {
-		t.Fatalf("connection-method editor lost selections: %+v", a.remoteHostsUI.cloudImportSelections)
+	if !a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections["lan"] || !a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections["tailscale"] {
+		t.Fatalf("connection-method editor lost selections: %+v", a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections)
 	}
 	for _, want := range []string{"选择这台设备允许通过哪些已注册线路连接 Studio Mac。", "局域网", "Tailscale"} {
 		if !tt.HasText(want) {
@@ -301,21 +392,21 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 		}
 	}
 	saveDevicesTestPNG(t, tt.Image(), "connection-methods-zh.png")
-	a.remoteHostsUI.cloudImportOpen = false
+	a.subsystems.remoteHostsUI.pinCloud.cloudImportOpen = false
 	tt.Frame()
 
 	// Open 6-digit PIN modal via discovered LAN host button.
 	if err := tt.Click("输入配对码…"); err != nil {
 		t.Fatalf("click Pair with PIN…: %v", err)
 	}
-	if !a.remoteHostsUI.pinModalOpen || !tt.HasText("输入 6 位配对码") {
-		t.Fatalf("expected PIN modal to open: open=%v texts=%v", a.remoteHostsUI.pinModalOpen, tt.Texts())
+	if !a.subsystems.remoteHostsUI.pinCloud.pinModalOpen || !tt.HasText("输入 6 位配对码") {
+		t.Fatalf("expected PIN modal to open: open=%v texts=%v", a.subsystems.remoteHostsUI.pinCloud.pinModalOpen, tt.Texts())
 	}
 	submitBtn, ok := tt.AccessByRole(ui.RoleButton, "配对并连接")
 	if !ok || !submitBtn.Disabled {
 		t.Fatalf("expected submit button disabled before 6 digits, got %+v ok=%v", submitBtn, ok)
 	}
-	a.remoteHostsUI.pinModalInput = "654321"
+	a.subsystems.remoteHostsUI.pinCloud.pinModalInput = "654321"
 	tt.Frame()
 	submitBtn, ok = tt.AccessByRole(ui.RoleButton, "配对并连接")
 	if !ok || submitBtn.Disabled {
@@ -324,16 +415,16 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 	saveDevicesTestPNG(t, tt.Image(), "pin-modal-zh.png")
 
 	// Render Pairing modal English snapshot too if KONG_RENDER_DIR set.
-	a.remoteHostsUI.pinModalOpen = false
+	a.subsystems.remoteHostsUI.pinCloud.pinModalOpen = false
 	a.prefs.Interface.Language = "en"
 	if code, err := qrcode.New("kong://pair?b=snapshot", qrcode.Medium); err == nil {
-		a.server.pairing = kongd.PairingInfo{
+		a.server.pairModal.pairing = kongd.PairingInfo{
 			Code:      "kong://pair?b=snapshot",
 			PIN:       "482913",
 			ExpiresAt: time.Now().Add(4*time.Minute + 35*time.Second),
 		}
-		a.server.qr = ui.NewBitmap(code.Image(448))
-		a.server.pairOpen = true
+		a.server.pairModal.qr = ui.NewBitmap(code.Image(448))
+		a.server.pairModal.pairOpen = true
 		tt.Frame()
 		saveDevicesTestPNG(t, tt.Image(), "pairing-modal-en.png")
 	}
@@ -348,7 +439,7 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.remoteHostsUI.routesExpanded = map[string]bool{"h-scroll-1": true}
+	a.subsystems.remoteHostsUI.disc.routesExpanded = map[string]bool{"h-scroll-1": true}
 	a.gw.hosts = []kongd.HostRecord{
 		{ID: "h-scroll-1", HostID: "hs1", Label: "Alpha", Endpoints: []string{"https://alpha.ts.net", "https://192.168.1.2:8421"}, Source: "icloud"},
 		{ID: "h-scroll-2", HostID: "hs2", Label: "Beta", Endpoints: []string{"https://beta.ts.net"}, Source: "lan"},
@@ -428,10 +519,10 @@ func TestDevicesNetworkOfflineHostKeepsManualRetryCTA(t *testing.T) {
 	a.gw.mu.Lock()
 	a.gw.hosts = []kongd.HostRecord{rec}
 	a.gw.nodes[rec.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:         rec,
-		connected:      false,
-		connecting:     false,
-		lastErr:        "dial tcp 10.0.0.231:8421: i/o timeout",
+		record:     rec,
+		connected:  false,
+		connecting: false,
+		lastErr:    "dial tcp 10.0.0.231:8421: i/o timeout",
 	}}
 	a.gw.mu.Unlock()
 
@@ -465,8 +556,8 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.server.draftReady = true
-	a.server.draft = kongd.ServerSettings{
+	a.server.prefsSync.draftReady = true
+	a.server.prefsSync.draft = kongd.ServerSettings{
 		LANEnabled:    true,
 		P2PEnabled:    true,
 		RelayURL:      "kong-relay://tok@relay.example.com:8443",
@@ -475,7 +566,7 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 	a.server.status = kongd.ServerStatus{
 		HostID:    "hostid:localmac",
 		HostLabel: "MacBook Pro",
-		Settings:  a.server.draft,
+		Settings:  a.server.prefsSync.draft,
 		Network: kongd.NetworkStatus{
 			LANAddresses:       []string{"https://192.168.1.20:8421"},
 			P2PEnabled:         true,
@@ -594,8 +685,8 @@ func TestDevicesNetworkP2PDiagnosticsUI(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.server.draftReady = true
-	a.server.draft = kongd.ServerSettings{
+	a.server.prefsSync.draftReady = true
+	a.server.prefsSync.draft = kongd.ServerSettings{
 		LANEnabled:    true,
 		P2PEnabled:    true,
 		TailscaleMode: "off",
@@ -603,7 +694,7 @@ func TestDevicesNetworkP2PDiagnosticsUI(t *testing.T) {
 	a.server.status = kongd.ServerStatus{
 		HostID:    "hostid:localmac",
 		HostLabel: "MacBook Pro",
-		Settings:  a.server.draft,
+		Settings:  a.server.prefsSync.draft,
 		Network: kongd.NetworkStatus{
 			LANAddresses:       []string{"https://192.168.1.20:8421"},
 			P2PEnabled:         true,
@@ -616,7 +707,7 @@ func TestDevicesNetworkP2PDiagnosticsUI(t *testing.T) {
 			P2PAddresses:       []string{"p2p://" + strings.Repeat("ab", 32)},
 		},
 	}
-	a.server.p2pProbe = p2p.ProbeResult{
+	a.server.p2pDiag.p2pProbe = p2p.ProbeResult{
 		IrohEndpointID:    strings.Repeat("ab", 32),
 		IrohRelayURL:      "https://usw1-1.relay.n0.iroh.link.",
 		RelayConnected:    true,
@@ -661,16 +752,16 @@ func TestP2PDiagnosticsModalShowsVerdictRelaysAndRemotePeers(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.server.draftReady = true
-	a.server.p2pDiagOpen = true
-	a.server.draft = kongd.ServerSettings{
+	a.server.prefsSync.draftReady = true
+	a.server.p2pDiag.p2pDiagOpen = true
+	a.server.prefsSync.draft = kongd.ServerSettings{
 		LANEnabled: true,
 		P2PEnabled: true,
 	}
 	a.server.status = kongd.ServerStatus{
 		HostID:    "hostid:localmac",
 		HostLabel: "kong-dev",
-		Settings:  a.server.draft,
+		Settings:  a.server.prefsSync.draft,
 		Network: kongd.NetworkStatus{
 			P2PEnabled:         true,
 			IrohEndpointID:     strings.Repeat("ab", 32),
@@ -682,7 +773,7 @@ func TestP2PDiagnosticsModalShowsVerdictRelaysAndRemotePeers(t *testing.T) {
 			P2PAddresses:       []string{"p2p://" + strings.Repeat("ab", 32)},
 		},
 	}
-	a.server.p2pProbe = p2p.ProbeResult{
+	a.server.p2pDiag.p2pProbe = p2p.ProbeResult{
 		IrohEndpointID:    strings.Repeat("ab", 32),
 		IrohRelayURL:      "https://usw1-1.relay.n0.iroh.link./",
 		RelayConnected:    true,
@@ -786,9 +877,9 @@ func TestDevicesNetworkWaitingKeychainHint(t *testing.T) {
 	a.gw.mu.Lock()
 	a.gw.hosts = []kongd.HostRecord{rec}
 	a.gw.nodes[rec.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:         rec,
-		connected:      false,
-		lastErr:        "p2p connection requires a paired host token",
+		record:    rec,
+		connected: false,
+		lastErr:   "p2p connection requires a paired host token",
 	}}
 	a.gw.mu.Unlock()
 
@@ -828,7 +919,7 @@ func TestDevicesNetworkRegistryNoRouteStatus(t *testing.T) {
 	a.gw.mu.Lock()
 	a.gw.hosts = []kongd.HostRecord{rec}
 	a.gw.nodes[rec.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:         rec,
+		record: rec,
 	}}
 	a.gw.mu.Unlock()
 
@@ -867,8 +958,8 @@ func TestDevicesNetworkDiscoveryShowsSourceAndEveryRegisteredMethod(t *testing.T
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.remoteHostsUI.discoverDone = true
-	a.remoteHostsUI.discovered = []kongd.DiscoveredHost{
+	a.subsystems.remoteHostsUI.disc.discoverDone = true
+	a.subsystems.remoteHostsUI.disc.discovered = []kongd.DiscoveredHost{
 		{
 			HostID:    "hostid:remote-a",
 			Label:     "kong-dev-remote",
@@ -891,7 +982,7 @@ func TestDevicesNetworkDiscoveryShowsSourceAndEveryRegisteredMethod(t *testing.T
 		},
 	}
 
-	for i, host := range a.remoteHostsUI.discovered {
+	for i, host := range a.subsystems.remoteHostsUI.disc.discovered {
 		got := cloudImportTransportChoices(host, nil)
 		if i == 0 && !reflect.DeepEqual(got, []string{"lan", "tailscale", "p2p", "relay"}) {
 			t.Fatalf("multi-address methods = %v", got)
@@ -929,7 +1020,7 @@ func TestDevicesNetworkDiscoveryShowsSourceAndEveryRegisteredMethod(t *testing.T
 	}
 	saveDevicesTestPNG(t, tt.Image(), "discovery-methods-list-zh.png")
 
-	a.openCloudImportDialog(a.remoteHostsUI.discovered[0])
+	a.openCloudImportDialog(a.subsystems.remoteHostsUI.disc.discovered[0])
 	tt.Frame()
 	for _, want := range []string{"局域网", "Tailscale", "P2P 直连", "中继"} {
 		if !tt.HasText(want) {
@@ -973,8 +1064,8 @@ func TestDevicesNetworkDiscoveryMergesLANIntoCloudIdentity(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.remoteHostsUI.discoverDone = true
-	a.remoteHostsUI.discovered = merged
+	a.subsystems.remoteHostsUI.disc.discoverDone = true
+	a.subsystems.remoteHostsUI.disc.discovered = merged
 
 	a.settings.navigate(settingsCategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 700)
@@ -1109,37 +1200,37 @@ func TestCloudMethodEditorPersistsEnablingLastTransport(t *testing.T) {
 	a.server.cfg = kongd.Config{StateDir: dir}
 	a.server.client = cli
 	a.server.connected = true
-	a.cloudMesh.mu.Lock()
-	a.cloudMesh.registry = []cloudRegistryHost{{
+	a.subsystems.cloudMesh.mu.Lock()
+	a.subsystems.cloudMesh.registry = []cloudRegistryHost{{
 		HostID:    "hostid:dev-peer",
 		Label:     "dev",
 		Endpoints: []string{lanEP, tsEP, p2pEP},
 	}}
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Unlock()
 	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: putOut.Hosts, Hash: putOut.Hash})
 	defer a.shutdownRemoteHub()
 
 	a.openCloudMethodEditor(putOut.Host)
-	if !reflect.DeepEqual(a.remoteHostsUI.cloudImportChoices, []string{"lan", "tailscale", "p2p"}) {
-		t.Fatalf("choices = %v, want [lan tailscale p2p]", a.remoteHostsUI.cloudImportChoices)
+	if !reflect.DeepEqual(a.subsystems.remoteHostsUI.pinCloud.cloudImportChoices, []string{"lan", "tailscale", "p2p"}) {
+		t.Fatalf("choices = %v, want [lan tailscale p2p]", a.subsystems.remoteHostsUI.pinCloud.cloudImportChoices)
 	}
-	if !a.remoteHostsUI.cloudImportSelections["lan"] || !a.remoteHostsUI.cloudImportSelections["tailscale"] || a.remoteHostsUI.cloudImportSelections["p2p"] {
-		t.Fatalf("initial selections = %+v, want lan=true tailscale=true p2p=false", a.remoteHostsUI.cloudImportSelections)
+	if !a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections["lan"] || !a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections["tailscale"] || a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections["p2p"] {
+		t.Fatalf("initial selections = %+v, want lan=true tailscale=true p2p=false", a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections)
 	}
 
-	a.remoteHostsUI.cloudImportSelections["p2p"] = true
+	a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections["p2p"] = true
 	a.submitCloudImport()
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if !a.remoteHostsUI.cloudImportSaving && !a.remoteHostsUI.cloudImportOpen {
+		if !a.subsystems.remoteHostsUI.pinCloud.cloudImportSaving && !a.subsystems.remoteHostsUI.pinCloud.cloudImportOpen {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if a.remoteHostsUI.cloudImportErr != "" || a.remoteHostsUI.cloudImportOpen {
+	if a.subsystems.remoteHostsUI.pinCloud.cloudImportErr != "" || a.subsystems.remoteHostsUI.pinCloud.cloudImportOpen {
 		t.Fatalf("submitCloudImport did not finish cleanly: open=%v saving=%v err=%q",
-			a.remoteHostsUI.cloudImportOpen, a.remoteHostsUI.cloudImportSaving, a.remoteHostsUI.cloudImportErr)
+			a.subsystems.remoteHostsUI.pinCloud.cloudImportOpen, a.subsystems.remoteHostsUI.pinCloud.cloudImportSaving, a.subsystems.remoteHostsUI.pinCloud.cloudImportErr)
 	}
 
 	listed, err := cli.ListHosts(ctx)
@@ -1158,8 +1249,8 @@ func TestCloudMethodEditorPersistsEnablingLastTransport(t *testing.T) {
 	}
 
 	a.openCloudMethodEditor(saved)
-	if !a.remoteHostsUI.cloudImportSelections["lan"] || !a.remoteHostsUI.cloudImportSelections["tailscale"] || !a.remoteHostsUI.cloudImportSelections["p2p"] {
-		t.Fatalf("reopened selections lost last option: %+v", a.remoteHostsUI.cloudImportSelections)
+	if !a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections["lan"] || !a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections["tailscale"] || !a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections["p2p"] {
+		t.Fatalf("reopened selections lost last option: %+v", a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections)
 	}
 }
 
@@ -1262,7 +1353,7 @@ func TestDiscoverRemoteHostsSlowCloudKitDoesNotSurfaceDeadlineExceeded(t *testin
 
 	a := newApp()
 	a.server.connected = true
-	a.cloudMesh.backend = cloudBackend
+	a.subsystems.cloudMesh.backend = cloudBackend
 	store := &stubDiscoveryRemoteHostStore{
 		discoverFn: func(context.Context) (kongd.HostsDiscoverOutput, error) {
 			return kongd.HostsDiscoverOutput{Hosts: []kongd.DiscoveredHost{}}, nil
@@ -1273,31 +1364,31 @@ func TestDiscoverRemoteHostsSlowCloudKitDoesNotSurfaceDeadlineExceeded(t *testin
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if !a.remoteHostsUI.discoverLoading && a.remoteHostsUI.discoverDone {
+		if !a.subsystems.remoteHostsUI.disc.discoverLoading && a.subsystems.remoteHostsUI.disc.discoverDone {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if a.remoteHostsUI.discoverLoading || !a.remoteHostsUI.discoverDone {
+	if a.subsystems.remoteHostsUI.disc.discoverLoading || !a.subsystems.remoteHostsUI.disc.discoverDone {
 		t.Fatalf("expected scan spinner to settle after grace window while CloudKit is slow; loading=%v done=%v",
-			a.remoteHostsUI.discoverLoading, a.remoteHostsUI.discoverDone)
+			a.subsystems.remoteHostsUI.disc.discoverLoading, a.subsystems.remoteHostsUI.disc.discoverDone)
 	}
-	if a.remoteHostsUI.discoverErr != "" || a.remoteHostsUI.discoverTimedOut {
+	if a.subsystems.remoteHostsUI.disc.discoverErr != "" || a.subsystems.remoteHostsUI.disc.discoverTimedOut {
 		t.Fatalf("slow CloudKit polluted local discovery error: err=%q timedOut=%v",
-			a.remoteHostsUI.discoverErr, a.remoteHostsUI.discoverTimedOut)
+			a.subsystems.remoteHostsUI.disc.discoverErr, a.subsystems.remoteHostsUI.disc.discoverTimedOut)
 	}
 
 	// Unblock CloudKit in the background and verify the late peer merges cleanly.
 	close(gate)
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if len(a.remoteHostsUI.discovered) == 1 {
+		if len(a.subsystems.remoteHostsUI.disc.discovered) == 1 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(a.remoteHostsUI.discovered) != 1 || a.remoteHostsUI.discovered[0].HostID != "hostid:cloud-peer" {
-		t.Fatalf("expected background CloudKit peer to merge after grace window, got %+v", a.remoteHostsUI.discovered)
+	if len(a.subsystems.remoteHostsUI.disc.discovered) != 1 || a.subsystems.remoteHostsUI.disc.discovered[0].HostID != "hostid:cloud-peer" {
+		t.Fatalf("expected background CloudKit peer to merge after grace window, got %+v", a.subsystems.remoteHostsUI.disc.discovered)
 	}
 }
 
@@ -1319,7 +1410,7 @@ func TestDiscoverRemoteHostsLocalTimeoutRendersLocalizedMessage(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.cloudMesh.backend = &slowDiscoveryCloudBackend{}
+	a.subsystems.cloudMesh.backend = &slowDiscoveryCloudBackend{}
 	store := &stubDiscoveryRemoteHostStore{
 		discoverFn: func(ctx context.Context) (kongd.HostsDiscoverOutput, error) {
 			<-ctx.Done()
@@ -1330,14 +1421,14 @@ func TestDiscoverRemoteHostsLocalTimeoutRendersLocalizedMessage(t *testing.T) {
 	a.discoverRemoteHostsWithStore(store)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if !a.remoteHostsUI.discoverLoading && a.remoteHostsUI.discoverDone {
+		if !a.subsystems.remoteHostsUI.disc.discoverLoading && a.subsystems.remoteHostsUI.disc.discoverDone {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !a.remoteHostsUI.discoverTimedOut || a.remoteHostsUI.discoverErr != "" {
+	if !a.subsystems.remoteHostsUI.disc.discoverTimedOut || a.subsystems.remoteHostsUI.disc.discoverErr != "" {
 		t.Fatalf("expected discoverTimedOut=true with empty raw discoverErr, got timedOut=%v err=%q",
-			a.remoteHostsUI.discoverTimedOut, a.remoteHostsUI.discoverErr)
+			a.subsystems.remoteHostsUI.disc.discoverTimedOut, a.subsystems.remoteHostsUI.disc.discoverErr)
 	}
 
 	a.settings.navigate(settingsCategoryIndex("devices"))
@@ -1467,8 +1558,8 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 	}
 
 	// Expand lab-pc-01 and Studio Mac as well for full multi-state snapshot and copy interaction.
-	a.remoteHostsUI.routesExpanded[recP2P.ID] = true
-	a.remoteHostsUI.routesExpanded[recMulti.ID] = true
+	a.subsystems.remoteHostsUI.disc.routesExpanded[recP2P.ID] = true
+	a.subsystems.remoteHostsUI.disc.routesExpanded[recMulti.ID] = true
 	tt.Frame()
 
 	for _, want := range []string{"全部测速", "当前使用 · 2056 ms", "当前使用 · 83 ms", "当前使用 · 18 ms", "connection refused", "备用"} {
@@ -1537,8 +1628,8 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 
 	// Mobile narrow viewport (390pt) snapshot: expanded routes must stay inside 390pt without clipping.
 	mobile := false
-	a.platformDesktopOverride = &mobile
-	defer func() { a.platformDesktopOverride = nil }()
+	a.compactNavB.platformDesktopOverride = &mobile
+	defer func() { a.compactNavB.platformDesktopOverride = nil }()
 	a.prefs.Interface.Language = "zh-Hans"
 	ttMobile := ui.NewTester(renderMyDevices(false), 390, 1040)
 	for _, info := range ttMobile.AccessAll() {
@@ -1557,7 +1648,7 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 
 	a := newApp()
 	desktop := true
-	a.platformDesktopOverride = &desktop
+	a.compactNavB.platformDesktopOverride = &desktop
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
@@ -1622,7 +1713,7 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 		}},
 	}}, nil)
 	a.openExtensionActionWindow("ryugi", action)
-	if len(a.extUI.actionWindows) != 0 {
+	if len(a.subsystems.extUI.actionWindows) != 0 {
 		t.Fatalf("expected extension sidebar action window to be blocked under remote ingress gateway")
 	}
 }

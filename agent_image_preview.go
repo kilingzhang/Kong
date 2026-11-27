@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"math"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,7 +37,7 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, ed
 		w, h = int(iw+0.5), int(ih+0.5)
 	}
 	a.openImagePreviewWithEditTarget(label, thumb.src, w, h, thumb.size, thumb.gifData, editTarget)
-	if !thumb.isPreview || !a.runtimeReady || thumb.remoteSID == "" || thumb.remotePath == "" {
+	if !thumb.isPreview || !a.winLifecycle.runtimeReady || thumb.remoteSID == "" || thumb.remotePath == "" {
 		return
 	}
 	if !a.hasControlBackendFor(thumb.remoteSID) {
@@ -46,15 +45,15 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, ed
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	previewSrc := thumb.src
-	a.agent.imagePreview.cancelFullRes = cancel
-	a.agent.imagePreview.upgradingFullRes = true
+	a.agent.mediaModals.imagePreview.cancelFullRes = cancel
+	a.agent.mediaModals.imagePreview.upgradingFullRes = true
 	sid, remotePath := thumb.remoteSID, thumb.remotePath
 	go func() {
 		res, err := a.readNodeImagePreviewBytes(sid, remotePath, filePreviewMaxImageSize, false)
 		if err != nil || ctx.Err() != nil || len(res.data) == 0 || res.truncated {
 			mygo.RunOnMain(func() {
-				if a.agent.imagePreview.src == previewSrc {
-					a.agent.imagePreview.upgradingFullRes = false
+				if a.agent.mediaModals.imagePreview.src == previewSrc {
+					a.agent.mediaModals.imagePreview.upgradingFullRes = false
 					a.invalidateAllWindows()
 				}
 			})
@@ -63,8 +62,8 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, ed
 		fullSrc, decErr := decodeMarkdownImageBytes(filepath.Ext(remotePath), res.data)
 		if decErr != nil || fullSrc == nil || ctx.Err() != nil {
 			mygo.RunOnMain(func() {
-				if a.agent.imagePreview.src == previewSrc {
-					a.agent.imagePreview.upgradingFullRes = false
+				if a.agent.mediaModals.imagePreview.src == previewSrc {
+					a.agent.mediaModals.imagePreview.upgradingFullRes = false
 					a.invalidateAllWindows()
 				}
 			})
@@ -87,15 +86,15 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, ed
 				thumb.size = res.totalSize
 				thumb.gifData = fullGIF
 			}
-			if a.agent.imagePreview.open && a.agent.imagePreview.src == previewSrc {
-				a.agent.imagePreview.src = fullSrc
-				a.agent.imagePreview.width = int(fw + 0.5)
-				a.agent.imagePreview.height = int(fh + 0.5)
+			if a.agent.mediaModals.imagePreview.open && a.agent.mediaModals.imagePreview.src == previewSrc {
+				a.agent.mediaModals.imagePreview.src = fullSrc
+				a.agent.mediaModals.imagePreview.width = int(fw + 0.5)
+				a.agent.mediaModals.imagePreview.height = int(fh + 0.5)
 				if res.totalSize > 0 {
-					a.agent.imagePreview.size = res.totalSize
+					a.agent.mediaModals.imagePreview.size = res.totalSize
 				}
-				a.agent.imagePreview.upgradingFullRes = false
-				if len(fullGIF) > 0 && a.agent.imagePreview.gifPlayer == nil {
+				a.agent.mediaModals.imagePreview.upgradingFullRes = false
+				if len(fullGIF) > 0 && a.agent.mediaModals.imagePreview.gifPlayer == nil {
 					a.loadImagePreviewGIF(fullGIF)
 				}
 				a.invalidateAllWindows()
@@ -105,10 +104,10 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, ed
 }
 
 func (a *app) openImagePreviewWithEditTarget(label string, src ui.ImageSource, width, height int, size int64, gifData []byte, editTarget *agentImageEditTarget) {
-	if a.agent.imagePreview.src != nil {
+	if a.agent.mediaModals.imagePreview.src != nil {
 		a.closeImagePreview()
 	}
-	a.agent.imagePreview = agentImagePreview{
+	a.agent.mediaModals.imagePreview = agentImagePreview{
 		open:       true,
 		src:        src,
 		label:      label,
@@ -155,7 +154,7 @@ func newImagePreviewGIFPlayer(data []byte) *ui.VideoPlayer {
 
 func (a *app) loadImagePreviewGIF(data []byte) {
 	ctx, cancel := context.WithCancel(context.Background())
-	a.agent.imagePreview.cancelGIF = cancel
+	a.agent.mediaModals.imagePreview.cancelGIF = cancel
 	publish := func(player *ui.VideoPlayer) {
 		if ctx.Err() != nil {
 			if player != nil {
@@ -163,7 +162,7 @@ func (a *app) loadImagePreviewGIF(data []byte) {
 			}
 			return
 		}
-		st := &a.agent.imagePreview
+		st := &a.agent.mediaModals.imagePreview
 		st.cancelGIF = nil
 		cancel()
 		if player != nil {
@@ -172,7 +171,7 @@ func (a *app) loadImagePreviewGIF(data []byte) {
 			a.invalidateAllWindows()
 		}
 	}
-	if !a.runtimeReady {
+	if !a.winLifecycle.runtimeReady {
 		publish(newImagePreviewGIFPlayer(data))
 		return
 	}
@@ -226,7 +225,7 @@ func (a *app) agentPreviewComposerMedia(blockID, projectRoot string, mediaIdx in
 }
 
 func (a *app) closeImagePreview() {
-	st := &a.agent.imagePreview
+	st := &a.agent.mediaModals.imagePreview
 	if st.cancelFullRes != nil {
 		st.cancelFullRes()
 	}
@@ -236,7 +235,7 @@ func (a *app) closeImagePreview() {
 	if st.gifPlayer != nil {
 		st.gifPlayer.Close()
 	}
-	a.agent.imagePreview = agentImagePreview{}
+	a.agent.mediaModals.imagePreview = agentImagePreview{}
 	a.invalidateAllWindows()
 }
 
@@ -276,11 +275,11 @@ func imagePreviewControl(c *ui.Context, key, label string, width, height float32
 }
 
 func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p uiPalette, inSettingsWindow bool) {
-	st := &a.agent.imagePreview
+	st := &a.agent.mediaModals.imagePreview
 	if !st.open || st.src == nil {
 		return
 	}
-	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.settingsWin != nil && !a.settingsWin.IsDestroyed()
+	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
 	if bothOpen && st.inSettingsWindow != inSettingsWindow {
 		return
 	}
@@ -590,95 +589,8 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ui
 	}
 }
 
-func resolveMarkdownImageCandidates(rawURL, baseDir string) []string {
-	return resolveMarkdownImageCandidatesForFS(rawURL, baseDir, false)
-}
-
 func resolveMarkdownImageCandidatesForFS(rawURL, baseDir string, remoteFS bool) []string {
-	trimmed := strings.TrimSpace(rawURL)
-	if trimmed == "" {
-		return nil
-	}
-	resolveOne := func(rawPath string) string {
-		p := filepath.FromSlash(strings.TrimSpace(rawPath))
-		if p == "" {
-			return ""
-		}
-		if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-			if remoteFS {
-				suffix := strings.TrimLeft(p[2:], `/\`)
-				if suffix == "" {
-					return ""
-				}
-				return "~/" + filepath.ToSlash(filepath.Clean(suffix))
-			}
-			p = expandHomePath(p)
-		} else if !remoteFS {
-			p = expandHomePath(p)
-		}
-		if p == "" {
-			return ""
-		}
-		if filepath.IsAbs(p) {
-			return filepath.Clean(p)
-		}
-		if strings.TrimSpace(baseDir) != "" {
-			return filepath.Clean(filepath.Join(baseDir, p))
-		}
-		return ""
-	}
-
-	var rawCandidates []string
-	if len(trimmed) >= 5 && strings.EqualFold(trimmed[:5], "file:") {
-		u, err := url.Parse(trimmed)
-		if err != nil {
-			return nil
-		}
-		if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
-			return nil
-		}
-		p := u.Path
-		if p == "" {
-			p = u.Opaque
-			if strings.Contains(p, "%") {
-				if unescaped, uerr := url.PathUnescape(p); uerr == nil && unescaped != "" {
-					p = unescaped
-				}
-			}
-		}
-		if p != "" {
-			rawCandidates = append(rawCandidates, p)
-		}
-	} else {
-		if hasNonFileURLScheme(trimmed) || strings.HasPrefix(trimmed, "//") {
-			return nil
-		}
-		rawCandidates = append(rawCandidates, trimmed)
-		if strings.Contains(trimmed, "%") {
-			if unescaped, err := url.PathUnescape(trimmed); err == nil && unescaped != trimmed {
-				rawCandidates = append(rawCandidates, unescaped)
-			}
-		}
-	}
-
-	out := make([]string, 0, len(rawCandidates))
-	for _, rc := range rawCandidates {
-		resolved := resolveOne(rc)
-		if resolved == "" || !isImageFileExt(resolved) {
-			continue
-		}
-		dup := false
-		for _, prev := range out {
-			if prev == resolved {
-				dup = true
-				break
-			}
-		}
-		if !dup {
-			out = append(out, resolved)
-		}
-	}
-	return out
+	return resolveMarkdownMediaCandidates(rawURL, baseDir, remoteFS, isImageFileExt)
 }
 
 func decodeMarkdownImageBytes(ext string, data []byte) (ui.ImageSource, error) {

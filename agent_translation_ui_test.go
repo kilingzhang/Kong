@@ -1,6 +1,10 @@
 package main
 
 import (
+	"github.com/egoist/mygo"
+)
+
+import (
 	"context"
 	"encoding/json"
 	"fmt"
@@ -102,7 +106,7 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 		t.Fatalf("expected no resting horizontal translation strip before orb is opened, texts=%v", tt.Texts())
 	}
 	pv := a.agent.ensurePaneView(blkID)
-	pv.transScopeMenuOpen = true
+	pv.transUI.transScopeMenuOpen = true
 	a.prefs.Translation.LearningEnabled = true
 	tt.Frame()
 	if _, ok := tt.Find(tx.ExtTransModeBilingual()); !ok {
@@ -182,8 +186,8 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 
 	// Simulate fail-closed input error: draft remains intact and Retry + Send Original render.
 	pv.draft = "帮我检查一下超时逻辑"
-	pv.transErr = "connection refused"
-	pv.transFailedDraft = pv.draft
+	pv.transUI.transErr = "connection refused"
+	pv.transUI.transFailedDraft = pv.draft
 	tt.Frame()
 	if _, ok := tt.Find(tx.ChatTransRetry()); !ok {
 		t.Fatalf("expected Retry Translation button on input failure, texts=%v", tt.Texts())
@@ -195,8 +199,8 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 		t.Fatalf("expected draft preserved on input failure, got %q", pv.draft)
 	}
 	saveTranslationPreviewPNG(t, tt, "01-side-orb-popover-and-error")
-	pv.transScopeMenuOpen = false
-	pv.transErr = ""
+	pv.transUI.transScopeMenuOpen = false
+	pv.transUI.transErr = ""
 	tt.Frame()
 	saveTranslationPreviewPNG(t, tt, "01b-side-orb-resting")
 
@@ -205,6 +209,189 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	tt.Frame()
 	if a.translationEnabledFor(sessID, agentsvc.EngineCodex) {
 		t.Fatal("expected session override false to take effect")
+	}
+}
+
+func TestTranslationUIMobileOrbClearOfComposer(t *testing.T) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	a, svc, proj, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.motion = int(motionSnappy)
+	tx := a.msg()
+
+	seedLongScrollSession(t, a, sess.ID, t.TempDir(), 16)
+	a.switchBlockSession(blk, sess.ID)
+	pv := a.agent.ensurePaneView(blk.ID)
+	pv.creating.pinnedBottom = true
+
+	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
+	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: coarsePrefs, Dark: false})
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+	tt.Frame()
+
+	findOrb := func(tester *ui.Tester, prefix string) ui.AccessInfo {
+		t.Helper()
+		for _, info := range tester.AccessAll() {
+			if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, prefix) {
+				return info
+			}
+		}
+		t.Fatalf("expected floating translation orb with prefix %q", prefix)
+		return ui.AccessInfo{}
+	}
+	assertOrbAboveButton := func(tester *ui.Tester, btnLabel, phase string) (ui.AccessInfo, ui.AccessInfo) {
+		t.Helper()
+		orbInfo := findOrb(tester, tx.ChatTransLabel()+":")
+		btnInfo, ok := tester.AccessByRole(ui.RoleButton, btnLabel)
+		if !ok {
+			t.Fatalf("[%s] expected composer action button %q", phase, btnLabel)
+		}
+		if mobileRectsOverlap(orbInfo.Bounds, btnInfo.Bounds) {
+			t.Fatalf("[%s] translation orb %+v overlaps composer button %q %+v", phase, orbInfo.Bounds, btnLabel, btnInfo.Bounds)
+		}
+		if orbInfo.Bounds.Y+orbInfo.Bounds.H > btnInfo.Bounds.Y-8 {
+			t.Fatalf("[%s] translation orb %+v is not clearly above composer button %q %+v", phase, orbInfo.Bounds, btnLabel, btnInfo.Bounds)
+		}
+		return orbInfo, btnInfo
+	}
+	setSessionStatus := func(status string) {
+		sv.status = status
+		for i := range a.agent.index.Sessions {
+			if a.agent.index.Sessions[i].ID == sess.ID {
+				a.agent.index.Sessions[i].Status = status
+			}
+		}
+	}
+
+	// 1. iPhone compact resting capsule (Light & Dark)
+	orbInfo, sendInfo := assertOrbAboveButton(tt, tx.AgentSend(), "light resting idle")
+	saveMobileRenderPNG(t, dir, "mobile-trans-orb-resting-light", tt)
+
+	a.prefs.Interface.Scheme = 2
+	tt.SetDark(true)
+	tt.Frame()
+	tt.Frame()
+	assertOrbAboveButton(tt, tx.AgentSend(), "dark resting idle")
+
+	a.prefs.Interface.Scheme = 1
+	tt.SetDark(false)
+	tt.Frame()
+
+	// Click orb to open overlay popover, verify controls, and dismiss by clicking composer/outside.
+	tt.ClickAt(orbInfo.Bounds.X+orbInfo.Bounds.W/2, orbInfo.Bounds.Y+orbInfo.Bounds.H/2)
+	tt.Frame()
+	if !pv.transUI.transScopeMenuOpen {
+		t.Fatal("expected clicking translation orb to open popover")
+	}
+	if _, ok := tt.Find(tx.ExtTransModeBilingual()); !ok {
+		t.Fatalf("expected Bilingual control in orb popover, texts=%v", tt.Texts())
+	}
+	if popInfo, ok := tt.AccessByRole(ui.RolePopup, tx.ExtTransName()); ok {
+		if mobileRectsOverlap(popInfo.Bounds, sendInfo.Bounds) {
+			t.Fatalf("orb popover %+v overlaps composer Send button %+v", popInfo.Bounds, sendInfo.Bounds)
+		}
+		if popInfo.Bounds.Y < 0 || popInfo.Bounds.Y+popInfo.Bounds.H > 852 || popInfo.Bounds.X < 0 || popInfo.Bounds.X+popInfo.Bounds.W > 393 {
+			t.Fatalf("orb popover %+v exceeds phone viewport", popInfo.Bounds)
+		}
+	}
+	saveMobileRenderPNG(t, dir, "mobile-trans-orb-popover-open", tt)
+
+	// Clicking outside the orb and popover (inside the composer card) dismisses the overlay.
+	tt.ClickAt(140, sendInfo.Bounds.Y+sendInfo.Bounds.H/2)
+	tt.Frame()
+	if pv.transUI.transScopeMenuOpen {
+		t.Fatal("expected clicking composer outside orb popover to dismiss overlay")
+	}
+
+	// Streaming resting capsule (Stop button)
+	tt.ClickAt(200, 140)
+	tt.Frame()
+	pv.draft = ""
+	setSessionStatus("running")
+	advanceAndFrame(tt, 24*time.Millisecond, 14)
+	assertOrbAboveButton(tt, tx.AgentStop(), "light resting streaming")
+	saveMobileRenderPNG(t, dir, "mobile-trans-orb-streaming-light", tt)
+
+	// 2. iPhone expanded composer (focused + keyboard open + multiline draft) across morph frames.
+	setSessionStatus("idle")
+	advanceAndFrame(tt, 24*time.Millisecond, 4)
+	if err := tt.Click(tx.AgentComposerPlaceholder()); err != nil {
+		t.Fatalf("focus compact composer: %v", err)
+	}
+	tt.SetInsets(59, 0, 336, 0)
+	pv.draft = "Line 1\nLine 2\nLine 3"
+	for i := 0; i < 14; i++ {
+		tt.Advance(24 * time.Millisecond)
+		tt.Frame()
+		assertOrbAboveButton(tt, tx.AgentSend(), fmt.Sprintf("expanded kb morph frame %d", i))
+	}
+	saveMobileRenderPNG(t, dir, "mobile-trans-orb-expanded-kb", tt)
+
+	// 3. iPhone scrolled up while streaming (Jump-to-Latest live pill + Translation orb)
+	pv.draft = ""
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+	tt.ClickAt(200, 140)
+	setSessionStatus("running")
+	pv.creating.pinnedBottom = false
+	pv.scroll.Y = 0
+	advanceAndFrame(tt, 24*time.Millisecond, 14)
+	jumpInfo, ok := tt.AccessByRole(ui.RoleButton, tx.AgentJumpToLatest())
+	if !ok {
+		t.Fatal("expected Jump-to-Latest pill when scrolled up while streaming")
+	}
+	orbScrollInfo, _ := assertOrbAboveButton(tt, tx.AgentStop(), "scrolled streaming stop")
+	if mobileRectsOverlap(orbScrollInfo.Bounds, jumpInfo.Bounds) {
+		t.Fatalf("translation orb %+v overlaps Jump-to-Latest pill %+v", orbScrollInfo.Bounds, jumpInfo.Bounds)
+	}
+	saveMobileRenderPNG(t, dir, "mobile-trans-orb-scrolled-jump", tt)
+
+	// 4. iPhone New Session pane with keyboard open
+	newSess, snap, err := svc.CreateSession(proj.ID, "Fresh New Session", "", "")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	a.applyAgentIndex(snap)
+	a.switchBlockSession(blk, newSess.ID)
+	pv.draft = ""
+	pv.compFocus.composerFocused = true
+	tt.SetInsets(59, 0, 336, 0)
+	advanceAndFrame(tt, 24*time.Millisecond, 4)
+	orbNew := findOrb(tt, tx.ChatTransLabel()+":")
+	sendNew, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSend())
+	if !ok {
+		t.Fatalf("expected Send button in New Session pane")
+	}
+	if mobileRectsOverlap(orbNew.Bounds, sendNew.Bounds) {
+		t.Fatalf("[new session kb] translation orb %+v overlaps composer Send button %+v", orbNew.Bounds, sendNew.Bounds)
+	}
+	saveMobileRenderPNG(t, dir, "mobile-trans-orb-new-session-kb", tt)
+
+	// 5. Narrow desktop docked composer (680x720)
+	aDesk, _, _, _, _, _ := newMobileAdaptiveTestApp(t, true)
+	aDesk.prefs.Translation.Enabled = true
+	aDesk.prefs.Translation.ReadingMode = translationModeBilingual
+	aDesk.motion = int(motionOff)
+	txDesk := aDesk.msg()
+	ttDesk := ui.NewTesterWith(aDesk.view, 680, 720, ui.TesterOptions{
+		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true},
+		Dark:        false,
+	})
+	ttDesk.Frame()
+	ttDesk.Frame()
+	if !aDesk.viewport.DockedComposer {
+		t.Fatalf("expected DockedComposer=true on 680x720 desktop viewport, got %+v", aDesk.viewport)
+	}
+	orbDesk := findOrb(ttDesk, txDesk.ChatTransLabel()+":")
+	sendDesk, ok := ttDesk.AccessByRole(ui.RoleButton, txDesk.AgentSend())
+	if !ok {
+		t.Fatalf("expected composer Send button in narrow desktop docked viewport")
+	}
+	if mobileRectsOverlap(orbDesk.Bounds, sendDesk.Bounds) || orbDesk.Bounds.Y+orbDesk.Bounds.H > sendDesk.Bounds.Y-8 {
+		t.Fatalf("[narrow desktop] translation orb %+v overlaps or crowds composer Send button %+v", orbDesk.Bounds, sendDesk.Bounds)
 	}
 }
 
@@ -297,10 +484,10 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 
 	// Expand expressions for a-tr-1 independently and verify meaning/example appear.
 	pv := a.agent.ensurePaneView(blkID)
-	if pv.transExprExpanded == nil {
-		pv.transExprExpanded = make(map[string]bool)
+	if pv.transUI.transExprExpanded == nil {
+		pv.transUI.transExprExpanded = make(map[string]bool)
 	}
-	pv.transExprExpanded["a-tr-1"] = true
+	pv.transUI.transExprExpanded["a-tr-1"] = true
 	tt.Frame()
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "短路提前返回") {
 		t.Fatalf("expected expanded expression meaning, texts=%v", tt.Texts())
@@ -339,12 +526,12 @@ func TestTranslationUISettingsCard(t *testing.T) {
 	nc.Translation.HasAPIKey = true
 	a.gw.nodeConfigs[localServerID] = nc
 	a.gw.mu.Unlock()
-	a.translation.hasAPIKey = true
-	a.translation.draftsInitialized = true
-	a.translation.draftsTargetID = localServerID
-	a.translation.models = []string{"auto/deepseek-v4.1-flash", "gpt-4o-mini"}
-	a.translation.autoResolvedModel = "auto/deepseek-v4.1-flash"
-	a.extUI.catalog = kongd.BuiltInExtensionCatalog()
+	a.subsystems.translation.hasAPIKey = true
+	a.subsystems.translation.draftsInitialized = true
+	a.subsystems.translation.draftsTargetID = localServerID
+	a.subsystems.translation.testProbe.models = []string{"auto/deepseek-v4.1-flash", "gpt-4o-mini"}
+	a.subsystems.translation.autoResolvedModel = "auto/deepseek-v4.1-flash"
+	a.subsystems.extUI.catalog = kongd.BuiltInExtensionCatalog()
 	tx := a.msg()
 
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -387,7 +574,7 @@ func TestTranslationUISettingsCard(t *testing.T) {
 	}
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if !a.translation.agentsMenuOpen {
+	if !a.subsystems.translation.agentsMenuOpen {
 		t.Fatal("expected clicking Agents multi-select trigger to open popover")
 	}
 	for _, eng := range []string{"Codex", "Claude", "Antigravity", "Cursor"} {
@@ -402,7 +589,7 @@ func TestTranslationUISettingsCard(t *testing.T) {
 		t.Fatalf("failed to click Claude in Agents multi-select: %v", err)
 	}
 	tt.Frame()
-	if !a.translation.agentsMenuOpen {
+	if !a.subsystems.translation.agentsMenuOpen {
 		t.Fatal("expected multi-select dropdown to remain open after toggling an item")
 	}
 	if a.translationAgentEnabled(agentsvc.EngineClaude) {
@@ -430,8 +617,81 @@ func TestTranslationUISettingsCard(t *testing.T) {
 	// Escape closes the dropdown.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.translation.agentsMenuOpen {
+	if a.subsystems.translation.agentsMenuOpen {
 		t.Fatal("expected Escape to close Agents multi-select dropdown")
+	}
+}
+
+func TestTranslationUIStopButtonCancelsTranslatingOverlay(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.ReadingMode = translationModeBilingual
+	tx := a.msg()
+	a.subsystems.translation.dispatchMain = func(fn func()) { fn() }
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.status = "idle"
+	sv.activeTurnID = ""
+	if cur, ok := a.agentFindSession(sess.ID); ok {
+		cur.Status = "idle"
+		a.setAgentSessionStatus(sess.ID, "idle", "")
+	}
+	userItem := &agentRenderItem{
+		ID:        "u-tr-live",
+		uiKey:     "u-tr-live",
+		TurnID:    "t-1",
+		Kind:      "user",
+		Text:      "Can you make this check exit early?",
+		Completed: true,
+		Status:    "completed",
+	}
+	item := &agentRenderItem{
+		ID:        "a-tr-live",
+		uiKey:     "a-tr-live",
+		TurnID:    "t-1",
+		Kind:      "assistant",
+		Text:      "We can short-circuit the check early to avoid the nil dereference.",
+		Completed: true,
+		Status:    "completed",
+		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+			translationPluginID: {
+				PluginID:    translationPluginID,
+				Kind:        "assistant_translation",
+				Status:      "translating",
+				UpdatedAtMs: time.Now().UnixMilli(),
+			},
+		},
+	}
+	sv.items = []*agentRenderItem{userItem, item}
+	sv.indexRenderItem(userItem)
+	sv.indexRenderItem(item)
+	sv.contentSeq++
+	tt.Frame()
+
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), tx.ChatTransTranslating()) {
+		t.Fatalf("expected translating indicator, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.Find(tx.AgentStop()); !ok {
+		t.Fatalf("expected Stop button next to the translating indicator, texts=%v", tt.Texts())
+	}
+
+	click(t, tt, tx.AgentStop())
+	tt.Frame()
+	if ov := item.ExtensionOverlays[translationPluginID]; ov != nil {
+		t.Fatalf("expected Stop to remove the translating overlay, got %+v", ov)
+	}
+	joined := strings.Join(tt.Texts(), "\n")
+	if strings.Contains(joined, tx.ChatTransTranslating()) {
+		t.Fatalf("expected translating indicator gone after Stop, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.Find(tx.AgentStop()); ok {
+		t.Fatalf("expected Stop button gone after Stop, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.Find(tx.ChatTransActionTranslate()); !ok {
+		t.Fatalf("expected Translate action to return after Stop, texts=%v", tt.Texts())
 	}
 }
 
@@ -470,7 +730,7 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 	sv.items = items
 	sv.contentSeq++
 	pv := a.agent.ensurePaneView(blkID)
-	pv.pinnedBottom = true
+	pv.creating.pinnedBottom = true
 	pv.scroll.Y = 1e9
 	tt.Frame()
 	tt.Frame()
@@ -500,7 +760,7 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 		t.Fatalf("expected scrollable timeline (MaxY >= 100), got MaxY=%.1f", pv.scroll.MaxY)
 	}
 	pv.scroll.Y = 20
-	pv.pinnedBottom = false
+	pv.creating.pinnedBottom = false
 	tt.Frame()
 	savedY := pv.scroll.Y
 
@@ -519,7 +779,7 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 	})
 	tt.Frame()
 	tt.Frame()
-	if pv.pinnedBottom {
+	if pv.creating.pinnedBottom {
 		t.Fatal("expected scroll to remain unpinned when user scrolled up")
 	}
 	if pv.scroll.Y > savedY+50 {
@@ -563,7 +823,7 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.status = "idle"
 	a.setAgentSessionStatus(sess.ID, "idle", "")
-	pv.transErr = ""
+	pv.transUI.transErr = ""
 	pv.draft = "这段空闲草稿在翻译失败时绝不能被清空"
 	tt.Frame()
 	if err := tt.Click(a.msg().AgentSend()); err != nil {
@@ -703,7 +963,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	a.prefs.Translation.DefaultEnabled = true
 
 	pv := a.agent.ensurePaneView(blkID)
-	if gotRoots := len(pv.citationMessageElementIDs["msg_18eb5df707f99cb800000063"]); gotRoots != 2 {
+	if gotRoots := len(pv.citations.citationMessageElementIDs["msg_18eb5df707f99cb800000063"]); gotRoots != 2 {
 		t.Fatalf("expected bilingual assistant message to register both English and Chinese citation roots (2), got %d", gotRoots)
 	}
 
@@ -737,14 +997,14 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 		t.Fatalf("click citation card in Bilingual mode: %v", err)
 	}
 	tt.Frame()
-	if pv.citationHighlight.MessageID != "msg_18eb5df707f99cb800000063" || pv.citationHighlight.Text != "使用说明写着不删除、不改动任何本地文件" {
-		t.Fatalf("expected Bilingual citation click to highlight Chinese quote in translation subtree, got %+v", pv.citationHighlight)
+	if pv.citations.citationHighlight.MessageID != "msg_18eb5df707f99cb800000063" || pv.citations.citationHighlight.Text != "使用说明写着不删除、不改动任何本地文件" {
+		t.Fatalf("expected Bilingual citation click to highlight Chinese quote in translation subtree, got %+v", pv.citations.citationHighlight)
 	}
 
 	// Switch to English-only reading mode: card must display clean English quote + English comment (no leftover Chinese prefix/suffix)
 	// and clicking it must locate and highlight the English original subtree.
-	pv.citationHighlight = assistantCitation{}
-	pv.citationHighlightAlt = nil
+	pv.citations.citationHighlight = assistantCitation{}
+	pv.citations.citationHighlightAlt = nil
 	a.prefs.Translation.ReadingMode = translationModeEnglish
 	sv.contentSeq++
 	tt.Frame()
@@ -764,8 +1024,8 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 		t.Fatalf("click citation card in English-only mode: %v", err)
 	}
 	tt.Frame()
-	if pv.citationHighlight.MessageID != "msg_18eb5df707f99cb800000063" {
-		t.Fatalf("expected English-only citation click to reveal source message, got %+v", pv.citationHighlight)
+	if pv.citations.citationHighlight.MessageID != "msg_18eb5df707f99cb800000063" {
+		t.Fatalf("expected English-only citation click to reveal source message, got %+v", pv.citations.citationHighlight)
 	}
 
 	// Even when the translation plugin is turned off globally, previously translated user
@@ -809,7 +1069,7 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	a.motion = int(motionOff)
 	a.prefs.Translation.LearningEnabled = true
 	doneCh := make(chan struct{}, 4)
-	a.translation.dispatchMain = func(fn func()) {
+	a.subsystems.translation.dispatchMain = func(fn func()) {
 		fn()
 		select {
 		case doneCh <- struct{}{}:
@@ -911,7 +1171,7 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	tt.Frame()
 	waitDone := func(label string) {
 		deadline := time.After(3 * time.Second)
-		for pv.transSelectionPopup != nil && pv.transSelectionPopup.loading {
+		for pv.transUI.transSelectionPopup != nil && pv.transUI.transSelectionPopup.loading {
 			select {
 			case <-doneCh:
 			case <-deadline:
@@ -922,8 +1182,8 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	waitDone("selection translation completion")
 	tt.Frame()
 
-	if pv.transSelectionPopup == nil || pv.transSelectionPopup.loading {
-		t.Fatalf("expected completed selection translation popup, got %+v", pv.transSelectionPopup)
+	if pv.transUI.transSelectionPopup == nil || pv.transUI.transSelectionPopup.loading {
+		t.Fatalf("expected completed selection translation popup, got %+v", pv.transUI.transSelectionPopup)
 	}
 	if _, ok := tt.AccessByRole(ui.RolePopup, a.msg().ExtTransName()); !ok {
 		t.Fatalf("expected selection translation popup role, texts=%v", tt.Texts())
@@ -947,16 +1207,16 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	// Escape dismisses the floating translation popup cleanly.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if pv.transSelectionPopup != nil {
+	if pv.transUI.transSelectionPopup != nil {
 		t.Fatal("expected Escape to dismiss selection translation popup")
 	}
 
 	// 4. Reverse direction (Chinese -> English) works on demand.
 	a.startSelectionTranslation(pv, "修复 main.go 里的空指针检查", bounds)
 	waitDone("reverse selection translation")
-	if pv.transSelectionPopup == nil || pv.transSelectionPopup.direction != "zh_to_en" ||
-		!strings.Contains(pv.transSelectionPopup.translation, "Fix the nil pointer check") {
-		t.Fatalf("expected zh_to_en translation result, got %+v", pv.transSelectionPopup)
+	if pv.transUI.transSelectionPopup == nil || pv.transUI.transSelectionPopup.direction != "zh_to_en" ||
+		!strings.Contains(pv.transUI.transSelectionPopup.translation, "Fix the nil pointer check") {
+		t.Fatalf("expected zh_to_en translation result, got %+v", pv.transUI.transSelectionPopup)
 	}
 }
 
@@ -1004,7 +1264,7 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 	a.prefs.Translation.ReadingMode = translationModeEnglish
 	a.prefs.Translation.Enabled = false
 	a.agentOpenRollbackConfirm(blkID, sv, userItem)
-	st := &a.agent.rollbackConfirm
+	st := &a.agent.mediaModals.rollbackConfirm
 	if !st.open {
 		t.Fatal("expected rollback confirm dialog to open")
 	}
@@ -1030,16 +1290,16 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 		OriginalText: queuedOrig,
 		Translated:   queuedSent,
 	}, "")
-	sv.queuedTurns = []agentsvc.QueuedTurn{{
+	sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{{
 		ID:     "opt-queue-reedit-1",
 		Prompt: queuedSent,
 	}}
 	a.agentEditQueuedTurn(nil, blkID, sessID, "opt-queue-reedit-1")
-	if pv.pendingTextReplace == nil || pv.pendingTextReplace.Text != queuedOrig {
-		t.Fatalf("expected queued turn re-edit to populate original prompt %q, got %+v", queuedOrig, pv.pendingTextReplace)
+	if pv.triggerUI.pendingTextReplace == nil || pv.triggerUI.pendingTextReplace.Text != queuedOrig {
+		t.Fatalf("expected queued turn re-edit to populate original prompt %q, got %+v", queuedOrig, pv.triggerUI.pendingTextReplace)
 	}
 	pv.draft = ""
-	pv.pendingTextReplace = nil
+	pv.triggerUI.pendingTextReplace = nil
 
 	// 3. Send/RPC failure after translation restores OriginalText to composer.
 	failOrig := "检查连接池是否有泄漏"
@@ -1114,7 +1374,7 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 	a.prefs.Translation.LearningEnabled = false
 
 	uiUpdateCh := make(chan struct{}, 16)
-	a.translation.dispatchMain = func(fn func()) {
+	a.subsystems.translation.dispatchMain = func(fn func()) {
 		fn()
 		select {
 		case uiUpdateCh <- struct{}{}:
@@ -1140,8 +1400,8 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 		t.Fatal("timed out waiting for selection translate RPC start")
 	}
 	tt.Frame()
-	if pv.transSelectionPopup == nil || !pv.transSelectionPopup.loading {
-		t.Fatalf("expected popup loading while server RPC is in flight, got %+v", pv.transSelectionPopup)
+	if pv.transUI.transSelectionPopup == nil || !pv.transUI.transSelectionPopup.loading {
+		t.Fatalf("expected popup loading while server RPC is in flight, got %+v", pv.transUI.transSelectionPopup)
 	}
 	joinedMid := strings.Join(tt.Texts(), "\n")
 	if !strings.Contains(joinedMid, a.msg().ChatTransTranslating()) || !strings.Contains(joinedMid, "EN → 中文") {
@@ -1151,7 +1411,7 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 	// Complete first RPC cleanly.
 	close(releaseFirst)
 	deadline := time.After(3 * time.Second)
-	for pv.transSelectionPopup != nil && pv.transSelectionPopup.loading {
+	for pv.transUI.transSelectionPopup != nil && pv.transUI.transSelectionPopup.loading {
 		select {
 		case <-uiUpdateCh:
 		case <-deadline:
@@ -1159,8 +1419,8 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 		}
 	}
 	tt.Frame()
-	if !strings.Contains(pv.transSelectionPopup.translation, "缓存未及时释放") {
-		t.Fatalf("expected completed translation text, got %q", pv.transSelectionPopup.translation)
+	if !strings.Contains(pv.transUI.transSelectionPopup.translation, "缓存未及时释放") {
+		t.Fatalf("expected completed translation text, got %q", pv.transUI.transSelectionPopup.translation)
 	}
 
 	// Second request dismissed via Escape -> cancels in-flight RPC context immediately.
@@ -1173,7 +1433,7 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if pv.transSelectionPopup != nil {
+	if pv.transUI.transSelectionPopup != nil {
 		t.Fatal("expected Escape to dismiss selection popup")
 	}
 	select {
@@ -1181,4 +1441,90 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("expected dismissing selection popup to cancel in-flight RPC context")
 	}
+}
+
+// renderTranslationSettingsCard renders Kong's built-in Phrase Translate plugin card
+// inside Settings -> Plugins & Tools -> Phrase Translate subpage.
+func (a *app) renderTranslationSettingsCard(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	t := c.Theme()
+	target := a.effectiveSettingsTarget()
+	prefs := &a.prefs
+	tp := &prefs.Translation
+	commitTrans := func() {
+		a.preferencesChanged()
+	}
+	a.renderTranslationSettingsMainCard(c, p, card)
+	if !tp.Enabled {
+		return
+	}
+	ui.Column(c.Key("ext-bundle-card-translation-prefs")).FillWidth().Padding(0, 16, 12, 16).Gap(10).Children(func() {
+		ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(.08))
+
+		// Per-Agent (engine) default enablement multi-select dropdown
+		ui.Row(c.Key("ext-trans-agents-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
+				ui.Text(c, tx.ExtTransAgentsLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.ExtTransAgentsDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			a.renderTranslationAgentsMultiSelect(c, t, p, tx, target, tp)
+		})
+
+		// Reading Mode & Expression Learning toggles
+		ui.Row(c.Key("ext-trans-mode-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, tx.ExtTransReadingModeLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.ExtTransReadingModeDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			modeSel := tp.ReadingMode
+			sel := settingsSelect(c.Key("ext-trans-mode-sel"), &modeSel, []selectOption{
+				{Value: translationModeBilingual, Label: tx.ExtTransModeBilingual()},
+				{Value: translationModeChinese, Label: tx.ExtTransModeChinese()},
+				{Value: translationModeEnglish, Label: tx.ExtTransModeEnglish()},
+			})
+			sel.OnChange(func() {
+				tp.ReadingMode = modeSel
+				tp.normalize()
+				commitTrans()
+				a.invalidateAllWindows()
+			})
+		})
+
+		ui.Row(c.Key("ext-trans-learn-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, tx.ExtTransLearningLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.ExtTransLearningDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			learnVal := tp.LearningEnabled
+			sw := settingsSwitchKeyed(c.Key("ext-trans-learn-sw"), &learnVal).Label(tx.ExtTransLearningLabel())
+			sw.OnChange(func() {
+				tp.LearningEnabled = learnVal
+				commitTrans()
+				a.invalidateAllWindows()
+			})
+		})
+
+		if tp.LearningEnabled {
+			ui.Row(c.Key("ext-trans-learn-exp-row")).FillWidth().MinHeight(32).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				ui.Text(c, tx.ExtTransLearningExpandedLabel()).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(0)
+				expVal := tp.LearningExpanded
+				sw := settingsSwitchKeyed(c.Key("ext-trans-learn-exp-sw"), &expVal).Label(tx.ExtTransLearningExpandedLabel())
+				sw.OnChange(func() {
+					tp.LearningExpanded = expVal
+					commitTrans()
+					a.invalidateAllWindows()
+				})
+			})
+		}
+
+		// Upstream reference
+		ui.Row(c.Key("ext-trans-ref-row")).FillWidth().Padding(4, 0, 0, 0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			srcBtn := settingsButton(c, "ext-trans-src-btn", p, tx.ExtTransReferenceRepo())
+			srcBtn.OnClick(func() {
+				if a.winLifecycle.runtimeReady {
+					go func() { _ = mygo.Shell.OpenExternal("https://github.com/kilingzhang/phrase") }()
+				}
+			})
+		})
+	})
 }

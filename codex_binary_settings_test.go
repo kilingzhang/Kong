@@ -1,6 +1,10 @@
 package main
 
 import (
+	"strings"
+)
+
+import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
@@ -226,7 +230,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 			}
 		}
 	}
-	a.agent.binaryDispatchMain = enqueue
+	a.agent.binCodex.binaryDispatchMain = enqueue
 
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:                  stateDir,
@@ -365,7 +369,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	}
 	click(t, tt, "Uninstall Runtime")
 	pumpUntil(5*time.Second, func() bool {
-		return !a.agent.binary.Installed && !a.agent.binaryConfirmOpen
+		return !a.agent.binCodex.binary.Installed && !a.agent.binCodex.binaryConfirmOpen
 	})
 
 	// Return to Agents main page before testing Antigravity install -> manage subpage.
@@ -421,7 +425,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	}
 	click(t, tt, "Uninstall Runtime")
 	pumpUntil(5*time.Second, func() bool {
-		return !a.agent.agyBinary.Installed && !a.agent.agyConfirmOpen
+		return !a.agent.agyBinary.Installed && !a.agent.binExtA.agyConfirmOpen
 	})
 
 	// 6. Exercise system $PATH agy single-copy takeover + atomic in-place update (zero managed copy).
@@ -549,15 +553,15 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	drain()
 	tt.SetSize(900, 220)
 	tt.Frame()
-	if a.agent.binarySettingsScroll.MaxY <= 0 {
-		t.Fatalf("expected compact window to make Integrations scrollable, got MaxY=%v", a.agent.binarySettingsScroll.MaxY)
+	if a.agent.binCodex.binarySettingsScroll.MaxY <= 0 {
+		t.Fatalf("expected compact window to make Integrations scrollable, got MaxY=%v", a.agent.binCodex.binarySettingsScroll.MaxY)
 	}
 	tt.Scroll(560, 140, 0, 80)
 	tt.Frame()
-	afterWheel := a.agent.binarySettingsScroll.Y
+	afterWheel := a.agent.binCodex.binarySettingsScroll.Y
 	tt.Scroll(560, 140, 0, 12)
 	tt.Frame()
-	afterSwipe := a.agent.binarySettingsScroll.Y
+	afterSwipe := a.agent.binCodex.binarySettingsScroll.Y
 	if afterWheel <= 0 || afterSwipe <= afterWheel {
 		t.Fatalf("expected Integrations TrackScroll to scroll cleanly on wheel+swipe: wheel=%v swipe=%v", afterWheel, afterSwipe)
 	}
@@ -565,7 +569,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 		trackTop = float32(54)
 		viewH    = float32(220) - trackTop
 	)
-	maxY := a.agent.binarySettingsScroll.MaxY
+	maxY := a.agent.binCodex.binarySettingsScroll.MaxY
 	thumbLen := max(float32(28), viewH*viewH/(viewH+maxY))
 	thumbY := trackTop + (afterSwipe/maxY)*(viewH-thumbLen) + thumbLen/2
 	dragToY := min(float32(214), thumbY+60)
@@ -573,14 +577,14 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	tt.Move(895, dragToY)
 	tt.Release(895, dragToY)
 	tt.Frame()
-	if a.agent.binarySettingsScroll.Y <= afterSwipe {
-		t.Fatalf("expected scrollbar thumb drag to advance scroll offset from %v (thumbY=%v maxY=%v), got %v", afterSwipe, thumbY, maxY, a.agent.binarySettingsScroll.Y)
+	if a.agent.binCodex.binarySettingsScroll.Y <= afterSwipe {
+		t.Fatalf("expected scrollbar thumb drag to advance scroll offset from %v (thumbY=%v maxY=%v), got %v", afterSwipe, thumbY, maxY, a.agent.binCodex.binarySettingsScroll.Y)
 	}
-	afterDragDown := a.agent.binarySettingsScroll.Y
+	afterDragDown := a.agent.binCodex.binarySettingsScroll.Y
 	tt.Scroll(560, 140, 0, -50)
 	tt.Frame()
-	if a.agent.binarySettingsScroll.Y >= afterDragDown {
-		t.Fatalf("expected upward wheel scroll to move offset up from %v, got %v", afterDragDown, a.agent.binarySettingsScroll.Y)
+	if a.agent.binCodex.binarySettingsScroll.Y >= afterDragDown {
+		t.Fatalf("expected upward wheel scroll to move offset up from %v, got %v", afterDragDown, a.agent.binCodex.binarySettingsScroll.Y)
 	}
 
 	// 10. Verify one-click Install Codex CTA in chat missing-binary banner.
@@ -590,8 +594,8 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	} else {
 		a.applyAgentIndex(snap)
 	}
-	a.agent.daemonLoaded = true
-	a.agent.daemon = agentsvc.DaemonStatus{Running: false, CodexPath: ""}
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: false, CodexPath: ""}
 	chatTT := newTester(t, a)
 	chatTT.Frame()
 	if !chatTT.HasText("Codex CLI not found in PATH") || !chatTT.HasText("Install Codex") {
@@ -600,7 +604,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	click(t, chatTT, "Install Codex")
 	pumpUntil(5*time.Second, func() bool {
 		chatTT.Frame()
-		return a.agent.binary.Installed && a.agent.binary.InstalledVersion == "0.170.0"
+		return a.agent.binCodex.binary.Installed && a.agent.binCodex.binary.InstalledVersion == "0.170.0"
 	})
 }
 
@@ -855,7 +859,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.binaryDispatchMain = enqueue
+	a.agent.binCodex.binaryDispatchMain = enqueue
 
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:                 t.TempDir(),
@@ -1219,5 +1223,21 @@ func TestKongCLIErrorLocalizationAndAPIErrorStripping(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText(enMsg) {
 		t.Fatalf("expected en Kong CLI error %q after live language switch, texts=%v", enMsg, tt.Texts())
+	}
+}
+
+func (a *app) clearExternalEngineModelsCacheForServer(serverID string) {
+	sid := normalizeServerID(serverID)
+	prefix := sid + "::"
+	a.ensureExtCLIMaps()
+	for k := range a.agent.binExtB.extModelsLoaded {
+		if strings.HasPrefix(k, prefix) {
+			delete(a.agent.binExtB.extModelsLoaded, k)
+		}
+	}
+	for k := range a.agent.binExtB.extModelsFailedAt {
+		if strings.HasPrefix(k, prefix) {
+			delete(a.agent.binExtB.extModelsFailedAt, k)
+		}
 	}
 }

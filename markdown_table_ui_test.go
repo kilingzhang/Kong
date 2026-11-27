@@ -32,7 +32,7 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 	}
 	sv.contentSeq++
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.pinnedBottom = false
+	pv.creating.pinnedBottom = false
 	pv.scroll.Y = 0
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
@@ -42,10 +42,10 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 	ttMobile.Frame()
 	ttMobile.Frame()
 
-	if pv.mdOptsDark == nil || pv.mdOptsDark.Theme == nil {
+	if pv.mdLayout.mdOptsDark == nil || pv.mdLayout.mdOptsDark.Theme == nil {
 		t.Fatal("expected dark markdown options to be initialized")
 	}
-	th := pv.mdOptsDark.Theme
+	th := pv.mdLayout.mdOptsDark.Theme
 	if th.TableMaxColumn < 12 || th.TableMaxColumn > 16 {
 		t.Fatalf("expected compact mobile TableMaxColumn in [12, 16], got %v", th.TableMaxColumn)
 	}
@@ -97,7 +97,7 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 	}
 	svDesk.contentSeq++
 	pvDesk := aDesk.agent.ensurePaneView(blkDesk.ID)
-	pvDesk.pinnedBottom = false
+	pvDesk.creating.pinnedBottom = false
 	pvDesk.scroll.Y = 0
 
 	ttDesk := ui.NewTesterWith(aDesk.view, 1080, 760, ui.TesterOptions{Dark: true})
@@ -105,11 +105,11 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 	ttDesk.Frame()
 	ttDesk.Frame()
 
-	if pvDesk.mdOptsDark == nil || pvDesk.mdOptsDark.Theme == nil {
+	if pvDesk.mdLayout.mdOptsDark == nil || pvDesk.mdLayout.mdOptsDark.Theme == nil {
 		t.Fatal("expected desktop dark markdown options")
 	}
-	if pvDesk.mdOptsDark.Theme.TableCellPadding[0] < 0.65 {
-		t.Fatalf("expected desktop horizontal TableCellPadding >= 0.65, got %+v", pvDesk.mdOptsDark.Theme.TableCellPadding)
+	if pvDesk.mdLayout.mdOptsDark.Theme.TableCellPadding[0] < 0.65 {
+		t.Fatalf("expected desktop horizontal TableCellPadding >= 0.65, got %+v", pvDesk.mdLayout.mdOptsDark.Theme.TableCellPadding)
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		saveMobileRenderPNG(t, dir, "table_desktop_dark", ttDesk)

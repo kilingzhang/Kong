@@ -112,9 +112,9 @@ func TestFilePreviewSkillCardHeadless(t *testing.T) {
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: skillPath})
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.filePreviews[blk.ID]
-	if fp.kind != fileKindMarkdown || !fp.mdPreviewMode || fp.frontMatter == nil {
-		t.Fatalf("skill preview state = kind %d, preview %v, fm %+v", fp.kind, fp.mdPreviewMode, fp.frontMatter)
+	fp := a.paneMaps.filePreviews[blk.ID]
+	if fp.kind != fileKindMarkdown || !fp.mdView.mdPreviewMode || fp.frontMatter == nil {
+		t.Fatalf("skill preview state = kind %d, preview %v, fm %+v", fp.kind, fp.mdView.mdPreviewMode, fp.frontMatter)
 	}
 	if !fp.frontMatter.IsSkill || fp.frontMatter.Title != "app-experience-study" {
 		t.Fatalf("skill front matter = %+v", fp.frontMatter)
@@ -142,7 +142,7 @@ func TestFilePreviewSkillCardHeadless(t *testing.T) {
 	}
 	click(t, tt, a.msg().FilePreviewModeRendered())
 	tt.Frame()
-	if !fp.mdPreviewMode || !tt.HasText("Skill") {
+	if !fp.mdView.mdPreviewMode || !tt.HasText("Skill") {
 		t.Fatal("rendered skill card did not return")
 	}
 
@@ -179,7 +179,7 @@ func TestFilePreviewSkillCardReferencedFileUpdatesPaneTitle(t *testing.T) {
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
-	fp := a.filePreviews[blk.ID]
+	fp := a.paneMaps.filePreviews[blk.ID]
 	if fp == nil || fp.path != skillPath {
 		t.Fatalf("initial preview path = %+v", fp)
 	}
@@ -254,7 +254,7 @@ func TestFilePreviewSkillHeadlessSnapshots(t *testing.T) {
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: skillPath, Line: 1})
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	if blk == nil || a.filePreviews[blk.ID] == nil || !a.filePreviews[blk.ID].mdPreviewMode {
+	if blk == nil || a.paneMaps.filePreviews[blk.ID] == nil || !a.paneMaps.filePreviews[blk.ID].mdView.mdPreviewMode {
 		t.Fatal("expected a line-linked SKILL.md to open in Rendered Preview")
 	}
 	saveSnapshot("skill-card-light", tt)
@@ -278,4 +278,11 @@ func TestFilePreviewSkillHeadlessSnapshots(t *testing.T) {
 	tt.SetDark(true)
 	tt.Frame()
 	saveSnapshot("agent-context-dark", tt)
+}
+
+// parseMarkdownFrontMatter reads a leading YAML block and returns the
+// Markdown after it. It accepts the subset agent skills and site pages
+// use: top-level keys, quoted or folded values, and a metadata map.
+func parseMarkdownFrontMatter(path, text string) *markdownFrontMatter {
+	return parseMarkdownFrontMatterFS(noopPreviewFS{}, path, text)
 }

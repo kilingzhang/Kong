@@ -51,8 +51,8 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 	a.material = 1
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.binaryLoaded = true
-	a.agent.binary = agentsvc.CodexBinaryState{
+	a.agent.binCodex.binaryLoaded = true
+	a.agent.binCodex.binary = agentsvc.CodexBinaryState{
 		Driver:           agentsvc.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.164.0",
@@ -292,7 +292,7 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 
 	// 5. Clicking ⇥ Tab pill directly also populates draft, and typing replaces empty state cleanly.
 	pv.draft = ""
-	pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: 100000, Text: ""}
+	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 100000, Text: ""}
 	tt.Frame()
 	emitCompletedTurn("turn-4", "Step 4 done.", "Format and run vet")
 	click(t, tt, a.msg().AgentPromptSuggestionAcceptAction())
@@ -302,7 +302,7 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 	}
 	// Reset and confirm typing immediately hides suggestion.
 	pv.draft = ""
-	pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: 100000, Text: ""}
+	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 100000, Text: ""}
 	tt.Frame()
 	emitCompletedTurn("turn-5", "Step 5 done.", "Check logs")
 	click(t, tt, a.msg().AgentComposerPlaceholder())

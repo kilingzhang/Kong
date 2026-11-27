@@ -1,0 +1,806 @@
+package main
+
+import (
+	"fmt"
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
+	"kong/locales"
+	"math"
+	"net/url"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func renderAgentHighlightedFilePath(c *ui.Context, p uiPalette, tones agentTones, path string, indices []int) {
+	if len(indices) == 0 {
+		ui.Text(c, path).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		return
+	}
+	runes := []rune(path)
+	if len(runes) == 0 {
+		return
+	}
+	sorted := append([]int(nil), indices...)
+	sort.Ints(sorted)
+	hitPos := make(map[int]bool, len(sorted))
+	for _, idx := range sorted {
+		if idx >= 0 && idx < len(runes) {
+			hitPos[idx] = true
+		}
+	}
+	spans := make([]ui.Span, 0, 8)
+	curStart := 0
+	curHit := hitPos[0]
+	for i := 1; i <= len(runes); i++ {
+		if i < len(runes) && hitPos[i] == curHit {
+			continue
+		}
+		seg := string(runes[curStart:i])
+		if curHit {
+			spans = append(spans, ui.Span{Text: seg, Size: 12.5, Weight: 600, Color: p.Accent})
+		} else {
+			spans = append(spans, ui.Span{Text: seg, Size: 12.5, Weight: 400, Color: tones.Secondary})
+		}
+		curStart = i
+		if i < len(runes) {
+			curHit = hitPos[i]
+		}
+	}
+	ui.RichText(c, spans...).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+}
+
+func agentFormatAudioClock(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	secs := int(d.Seconds())
+	return fmt.Sprintf("%02d:%02d", secs/60, secs%60)
+}
+
+func (a *app) agentScheduleAudioPlaybackRefresh(c *ui.Context, disableMotion bool) {
+	if a == nil || c == nil || !a.agentHasActiveAudioPlayback() {
+		return
+	}
+	interval := 75 * time.Millisecond
+	if disableMotion {
+		interval = 250 * time.Millisecond
+	}
+	c.After(interval)
+}
+
+func agentImageDetailShortLabel(tx locales.Messages, detail string) string {
+	switch detail {
+	case agentsvc.ImageDetailLow:
+		return tx.AgentImageDetailLow()
+	case agentsvc.ImageDetailHigh:
+		return tx.AgentImageDetailHigh()
+	case agentsvc.ImageDetailOriginal:
+		return tx.AgentImageDetailOriginal()
+	default:
+		return tx.AgentImageDetailAuto()
+	}
+}
+
+func agentMediaItemSource(m agentsvc.MediaInput) string {
+	return firstNonEmpty(strings.TrimSpace(m.Path), strings.TrimSpace(m.URL))
+}
+
+func agentMediaIsHTTPURL(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+func agentMediaDisplayName(tx locales.Messages, m agentsvc.MediaInput) string {
+	switch m.Kind {
+	case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
+		if m.Path != "" {
+			base := filepath.Base(m.Path)
+			if strings.HasPrefix(base, "paste-") || strings.HasPrefix(base, "pasted-") {
+				return tx.AgentPastedImageLabel()
+			}
+			return firstNonEmpty(strings.TrimSpace(m.Name), base)
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "data:") {
+			return firstNonEmpty(strings.TrimSpace(m.Name), tx.AgentPastedImageLabel())
+		}
+		if name := agentMediaURLDisplayName(m.URL); name != "" && name != "media" {
+			return name
+		}
+		return firstNonEmpty(strings.TrimSpace(m.Name), tx.AgentRemoteImageLabel())
+
+	case agentsvc.MediaKindLocalAudio, agentsvc.MediaKindAudio:
+		if m.Path != "" {
+			base := filepath.Base(m.Path)
+			if strings.HasPrefix(base, "voice-") {
+				return tx.AgentVoiceNoteLabel()
+			}
+			if strings.HasPrefix(base, "pasted-") {
+				return tx.AgentPastedAudioLabel()
+			}
+			return firstNonEmpty(strings.TrimSpace(m.Name), base)
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "data:") {
+			return firstNonEmpty(strings.TrimSpace(m.Name), tx.AgentPastedAudioLabel())
+		}
+		if name := agentMediaURLDisplayName(m.URL); name != "" && name != "media" {
+			return name
+		}
+		return firstNonEmpty(strings.TrimSpace(m.Name), tx.AgentRemoteAudioLabel())
+
+	default:
+		src := agentMediaItemSource(m)
+		return firstNonEmpty(strings.TrimSpace(m.Name), filepath.Base(src), src)
+	}
+}
+
+type agentUserMessageLocation struct {
+	blockID     string
+	projectRoot string
+	serverID    string
+}
+
+func (a *app) agentMessageLocation(blockID, projectRoot string) agentUserMessageLocation {
+	return agentUserMessageLocation{blockID, projectRoot, a.blockWorkspaceServerIDByID(blockID)}
+}
+
+func (a *app) agentOpenMediaSource(location agentUserMessageLocation, m agentsvc.MediaInput) {
+	if m.Path != "" {
+		a.openFilePreviewFromBlock(location.blockID, location.projectRoot, filePreviewTarget{Path: m.Path, ServerID: location.serverID})
+		return
+	}
+	if agentMediaIsHTTPURL(m.URL) {
+		a.agentOpenExternalURL(m.URL)
+	}
+}
+
+func (a *app) agentMediaDuration(m agentsvc.MediaInput) time.Duration {
+	if m.DurationMs > 0 {
+		return time.Duration(m.DurationMs) * time.Millisecond
+	}
+	if m.Path != "" {
+		if meta := a.agentProbeAudioMeta(m.Path); meta.Duration > 0 {
+			return meta.Duration
+		}
+	}
+	return 0
+}
+
+func (a *app) agentAttachTransferData(blkID string, d transfer.Data) (attached bool, textURLs []string, urlSet map[string]bool) {
+	hasFiles := false
+	if files, err := d.Files(); err == nil && len(files) > 0 {
+		hasFiles = true
+		a.agentAttachFiles(blkID, files...)
+		attached = true
+	}
+	if urls, err := d.URLs(); err == nil && len(urls) > 0 {
+		filtered := urls
+		if hasFiles {
+			filtered = make([]string, 0, len(urls))
+			for _, raw := range urls {
+				if parsed, perr := url.Parse(strings.TrimSpace(raw)); perr == nil && strings.EqualFold(parsed.Scheme, "file") {
+					continue
+				}
+				filtered = append(filtered, raw)
+			}
+		}
+		if len(filtered) > 0 {
+			n, leftover := a.agentAttachDroppedURLs(blkID, filtered)
+			if n > 0 {
+				attached = true
+				urlSet = make(map[string]bool, len(filtered))
+				for _, u := range filtered {
+					urlSet[strings.TrimSpace(u)] = true
+				}
+				for _, u := range leftover {
+					delete(urlSet, strings.TrimSpace(u))
+				}
+			}
+			textURLs = leftover
+		}
+	}
+	return attached, textURLs, urlSet
+}
+
+func (a *app) handleAgentComposerPaste(c *ui.Context, blk *UIBlock) func(text string) bool {
+	return func(text string) bool {
+		d := c.Services().ReadClipboardData(transfer.PNG, transfer.FileList, transfer.URIList, transfer.Text)
+		if attached, textURLs, urlSet := a.agentAttachTransferData(blk.ID, d); attached {
+			if len(textURLs) > 0 {
+				return false
+			}
+			trimmed := strings.TrimSpace(text)
+			if trimmed == "" {
+				return true
+			}
+			if len(urlSet) > 0 {
+				allAttachedURLs := true
+				for _, field := range strings.Fields(trimmed) {
+					if !urlSet[field] {
+						allAttachedURLs = false
+						break
+					}
+				}
+				if allAttachedURLs {
+					return true
+				}
+			}
+			return false
+		}
+		if pngBytes, err := d.Read(transfer.PNG); err == nil && len(pngBytes) > 0 {
+			ownerKey := a.agentVoiceOwnerKey(blk.ID)
+			if savedPath, err := a.agentSavePastedImage(ownerKey, pngBytes); err == nil && savedPath != "" {
+				a.agentAttachFiles(blk.ID, savedPath)
+				return true
+			}
+		}
+		rawText := text
+		if strings.TrimSpace(rawText) == "" {
+			if tb, err := d.Read(transfer.Text); err == nil && len(tb) > 0 {
+				rawText = string(tb)
+			}
+		}
+		trimmedText := strings.TrimSpace(rawText)
+		if len(trimmedText) >= 11 && (strings.EqualFold(trimmedText[:11], "data:image/") || strings.EqualFold(trimmedText[:11], "data:audio/")) {
+			if a.agentAttachDataURI(blk.ID, trimmedText) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func (a *app) handleAgentComposerDrop(c *ui.Context, blkID string, card ui.Element) bool {
+	if files := card.DroppedFiles(); len(files) > 0 {
+		a.agentAttachFiles(blkID, files...)
+	}
+	dropOpts := transfer.DropOptions{
+		Formats:    []transfer.Format{transfer.URIList, transfer.FileList},
+		Operations: transfer.Copy,
+	}
+	if drop, ok := ui.DropData(card, dropOpts); ok {
+		_, _, _ = a.agentAttachTransferData(blkID, drop.Data)
+	}
+	fileOver := card.FileDragOver()
+	_, dataOver := ui.DataDragOver(card, dropOpts)
+	return fileOver || dataOver
+}
+
+func renderAgentComposerDropOverlay(c *ui.Context, p uiPalette, surf agentSurfaceSpec, tx locales.Messages, session bool) {
+	// Absolute overlays keep the composer height invariant during drag-over.
+	ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(15).
+		Background(p.Accent.Alpha(0.05)).IgnoreInput(true)
+	ui.Row(c).Absolute().Right(12).Top(10).ZIndex(4).
+		Padding(3, 9).Radius(99).Gap(5).AlignItems(ui.Center).
+		Background(surf.PopoverBg).Border(1, p.Accent.Alpha(0.55)).
+		IgnoreInput(true).Children(func() {
+		hint := tx.AgentDropFilesHint()
+		if session {
+			hint = tx.AgentDropSessionHint()
+			ui.Image(c, citationQuoteSVG).Size(14, 14).Shrink(0).TextColor(p.Accent)
+		} else {
+			agentPaperclipIcon.standardView(c, p.Accent).Shrink(0)
+		}
+		ui.Text(c, hint).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+	})
+}
+
+func (a *app) renderAgentComposerChips(
+	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec,
+	tx locales.Messages, blk *UIBlock, pv *agentPaneView, projectRoot string,
+) {
+	media, _ := agentNormalizeMediaAndAttachments(pv.media, pv.attachments)
+	if len(pv.selectedSkills) == 0 && len(media) == 0 {
+		return
+	}
+	ui.Row(c.Key("composer-attachments-" + blk.ID)).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+		for idx, sk := range pv.selectedSkills {
+			i := idx
+			skillName := sk.Name
+			ui.Row(c.Key("composer-skill-"+blk.ID+"-"+skillName+"-"+strconv.Itoa(i))).
+				Height(26).Padding(0, 4, 0, 8).Radius(7).Gap(5).AlignItems(ui.Center).
+				Background(p.Accent.Alpha(0.11)).Border(0.5, p.Accent.Alpha(0.32)).Children(func() {
+				ui.Text(c, "$"+skillName).FontSize(11.5).FontWeight(500).TextColor(p.Accent).
+					MaxWidth(160).SingleLine().Ellipsis("…")
+				rm := ui.ButtonBase(c.Key("composer-skill-rm-"+blk.ID+"-"+strconv.Itoa(i))).
+					Size(16, 16).Radius(4).Center().
+					Label(tx.AgentRemoveChip() + " $" + skillName).Tooltip(tx.AgentRemoveChip())
+				if rm.Pressed() {
+					rm.Background(p.Pressed)
+				} else if rm.Hovered() {
+					rm.Background(surf.RowHover)
+				}
+				rm.Children(func() {
+					closeIcon.standardView(c, p.Accent)
+				})
+				rm.OnClick(func() {
+					if i >= 0 && i < len(pv.selectedSkills) {
+						pv.selectedSkills = append(pv.selectedSkills[:i], pv.selectedSkills[i+1:]...)
+					}
+				})
+			})
+		}
+
+		for idx, item := range media {
+			i := idx
+			m := item
+			src := agentMediaItemSource(m)
+			displayName := agentMediaDisplayName(tx, m)
+			canOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL)
+
+			renderRemove := func() {
+				rm := ui.ButtonBase(c.Key("chip-rm-"+blk.ID+"-"+strconv.Itoa(i))).
+					Size(18, 18).Radius(4).Center().Shrink(0).
+					Label(tx.AgentRemoveAttachment() + " " + displayName).Tooltip(tx.AgentRemoveAttachment())
+				if rm.Pressed() {
+					rm.Background(p.Pressed)
+				} else if rm.Hovered() {
+					rm.Background(surf.RowHover)
+				}
+				rm.Children(func() {
+					closeIcon.standardView(c, tones.Tertiary)
+				})
+				rm.OnClick(func() {
+					a.agentRemoveMedia(blk.ID, i)
+				})
+			}
+
+			switch m.Kind {
+			case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
+				thumb := a.agentLoadImageThumbForBlock(blk.ID, src)
+				imageOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || (thumb != nil && thumb.ok && thumb.src != nil)
+				touchChip := a.useTouchUI(c)
+				chipH := float32(34)
+				thumbSize := float32(24)
+				editBtnSize := float32(20)
+				if touchChip {
+					chipH = 42
+					thumbSize = 28
+					editBtnSize = 30
+				}
+				ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
+					Height(chipH).Padding(0, 5, 0, 4).Radius(8).Gap(6).AlignItems(ui.Center).
+					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
+					openBtn := ui.ButtonBase(c.Key("chip-open-"+blk.ID+"-"+strconv.Itoa(i))).
+						Height(chipH-8).Padding(0, 4, 0, 0).Radius(6).Gap(6).AlignItems(ui.Center).
+						Grow(1).MinWidth(0).Label(displayName).Disabled(!imageOpen)
+					if imageOpen {
+						openBtn.Tooltip(tx.AgentPreviewFileTooltip(displayName))
+						if openBtn.Pressed() {
+							openBtn.Background(p.Pressed)
+						} else if openBtn.Hovered() {
+							openBtn.Background(surf.RowHover)
+						}
+						openBtn.OnClick(func() {
+							a.agentPreviewComposerMedia(blk.ID, projectRoot, i, m, displayName)
+						})
+					}
+					openBtn.Children(func() {
+						if thumb != nil && thumb.src != nil {
+							ui.Image(c, thumb.src).Size(thumbSize, thumbSize).Radius(5).Fit(ui.Cover).Shrink(0)
+						} else {
+							ui.Box(c).Size(thumbSize, thumbSize).Radius(5).Center().Shrink(0).
+								Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
+								agentVisionIcon.standardView(c, tones.Secondary)
+							})
+						}
+						ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
+					})
+
+					if imageOpen {
+						editBtn := ui.ButtonBase(c.Key("chip-edit-"+blk.ID+"-"+strconv.Itoa(i))).
+							Size(editBtnSize, editBtnSize).Radius(6).Center().Shrink(0).
+							Label(tx.AgentImageEdit() + " " + displayName).Tooltip(tx.AgentImageEdit())
+						if editBtn.Pressed() {
+							editBtn.Background(p.Pressed)
+						} else if editBtn.Hovered() {
+							editBtn.Background(surf.RowHover)
+						}
+						editBtn.Children(func() {
+							wsEditIcon.standardView(c, tones.Secondary)
+						})
+						editBtn.OnClick(func() {
+							a.openImageEditorForComposer(blk.ID, i, m, displayName)
+						})
+					}
+
+					renderRemove()
+				})
+
+			case agentsvc.MediaKindLocalAudio, agentsvc.MediaKindAudio:
+				sid := a.blockWorkspaceServerIDByID(blk.ID)
+				resolvedSrc := a.agentResolvedAudioSource(sid, src)
+				loadingRemote := a.agentRemoteAudioLoading(sid, src)
+				active, playing, pos, dur, _ := a.agentAudioPlaybackState(resolvedSrc)
+				if dur <= 0 {
+					dur = a.agentMediaDuration(m)
+				}
+				canPlay := src != "" && !loadingRemote
+				audioChipH := float32(30)
+				playBtnSz := float32(20)
+				if a.useTouchUI(c) {
+					audioChipH = 40
+					playBtnSz = 28
+				}
+				ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
+					Height(audioChipH).Padding(0, 5, 0, 5).Radius(8).Gap(6).AlignItems(ui.Center).
+					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
+					playIcon := agentPlayIcon
+					playLbl := tx.AgentAudioPlay()
+					if loadingRemote {
+						playIcon = statusWorkingIcon
+						playLbl = tx.FilePreviewLoading()
+					} else if playing {
+						playIcon = agentPauseIcon
+						playLbl = tx.AgentAudioStop()
+					}
+					playBtn := ui.ButtonBase(c.Key("chip-play-"+blk.ID+"-"+strconv.Itoa(i))).
+						Size(playBtnSz, playBtnSz).Radius(playBtnSz / 2).Center().Shrink(0).
+						Background(p.Accent.Alpha(0.14)).Label(playLbl).Tooltip(playLbl).Disabled(!canPlay)
+					if canPlay {
+						if playBtn.Pressed() {
+							playBtn.Background(p.Accent.Alpha(0.28))
+						} else if playBtn.Hovered() {
+							playBtn.Background(p.Accent.Alpha(0.22))
+						}
+						playBtn.OnClick(func() {
+							a.agentToggleAudioPlaybackForServer(sid, src)
+						})
+					}
+					playBtn.Children(func() {
+						playIcon.standardView(c, p.Accent)
+					})
+
+					agentAudioWaveIcon.standardView(c, tones.Secondary).Shrink(0)
+
+					audioOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) ||
+						strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "data:audio/")
+					lblBtn := ui.ButtonBase(c.Key("chip-open-"+blk.ID+"-"+strconv.Itoa(i))).
+						Height(22).Padding(0, 3).Radius(4).AlignItems(ui.Center).
+						Grow(1).MinWidth(0).Label(displayName).Disabled(!audioOpen)
+					if audioOpen {
+						lblBtn.Tooltip(tx.AgentPreviewFileTooltip(displayName))
+						if lblBtn.Hovered() {
+							lblBtn.Background(surf.RowHover)
+						}
+						lblBtn.OnClick(func() {
+							a.agentPreviewMedia(blk.ID, projectRoot, m, displayName)
+						})
+					}
+					lblBtn.Children(func() {
+						ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
+					})
+
+					if dur > 0 || active {
+						shownClock := agentFormatAudioClock(dur)
+						if active && dur > 0 {
+							shownClock = agentFormatAudioClock(pos) + "/" + agentFormatAudioClock(dur)
+						}
+						ui.Text(c, shownClock).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
+					}
+
+					renderRemove()
+				})
+
+			default:
+				ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
+					Height(28).Padding(0, 5, 0, 6).Radius(8).Gap(5).AlignItems(ui.Center).
+					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
+					openBtn := ui.ButtonBase(c.Key("chip-open-"+blk.ID+"-"+strconv.Itoa(i))).
+						Height(22).Padding(0, 3).Radius(5).Gap(5).AlignItems(ui.Center).
+						Grow(1).MinWidth(0).Label(displayName).Disabled(!canOpen)
+					if canOpen {
+						openBtn.Tooltip(tx.AgentPreviewFileTooltip(displayName))
+						if openBtn.Pressed() {
+							openBtn.Background(p.Pressed)
+						} else if openBtn.Hovered() {
+							openBtn.Background(surf.RowHover)
+						}
+						openBtn.OnClick(func() {
+							a.agentPreviewMedia(blk.ID, projectRoot, m, displayName)
+						})
+					}
+					openBtn.Children(func() {
+						agentPaperclipIcon.standardView(c, tones.Secondary).Shrink(0)
+						ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(160).SingleLine().Ellipsis("…")
+					})
+
+					renderRemove()
+				})
+			}
+		}
+	})
+}
+
+func (a *app) renderAgentComposerVoiceAndModalityNotices(
+	c *ui.Context, p uiPalette, surf agentSurfaceSpec,
+	tx locales.Messages, blk *UIBlock, pv *agentPaneView, effModel string,
+) {
+	a.renderAgentComposerDictationError(c, p, surf, tx, blk)
+	if pv.triggerUI.micDenied || pv.triggerUI.micDeniedMsg != "" {
+		msg := pv.triggerUI.micDeniedMsg
+		if pv.triggerUI.micDenied {
+			if msg != "" {
+				msg = tx.AgentVoiceMicDenied() + " — " + msg
+			} else {
+				msg = tx.AgentVoiceMicDenied()
+			}
+		}
+		ui.Row(c.Key("voice-denied-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
+			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
+			agentMicIcon.standardView(c, p.WarningOnContainer).Shrink(0)
+			ui.Text(c, msg).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
+
+			bannerBtnH := float32(22)
+			bannerBtnR := float32(6)
+			if a.useTouchUI(c) {
+				bannerBtnH = 32
+				bannerBtnR = bannerBtnH / 2
+			}
+			settingsBtn := ui.ButtonBase(c.Key("voice-open-settings-"+blk.ID)).
+				Height(bannerBtnH).Padding(0, 10).Radius(bannerBtnR).Center().Shrink(0).
+				Background(p.Warning.Alpha(0.18)).Border(0.5, p.Warning.Alpha(0.35)).
+				Label(tx.AgentVoiceOpenSettings()).Tooltip(tx.AgentVoiceOpenSettings())
+			if settingsBtn.Pressed() {
+				settingsBtn.Background(p.Warning.Alpha(0.28))
+			} else if touchHover(c, settingsBtn) {
+				settingsBtn.Background(p.Warning.Alpha(0.24))
+			}
+			applyTouchPressScale(c, settingsBtn, 0.95, a.agentMotionDisabled(c))
+			settingsBtn.Children(func() {
+				ui.Text(c, tx.AgentVoiceOpenSettings()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
+			})
+			settingsBtn.OnClick(func() {
+				a.agentOpenMicSettings()
+			})
+
+			dismissSize := float32(20)
+			if a.useTouchUI(c) {
+				dismissSize = 30
+			}
+			dismissBtn := ui.ButtonBase(c.Key("voice-denied-dismiss-"+blk.ID)).
+				Size(dismissSize, dismissSize).Radius(dismissSize / 2).Center().Shrink(0).
+				Label(tx.AgentRemoveChip()).Tooltip(tx.AgentRemoveChip())
+			if dismissBtn.Pressed() {
+				dismissBtn.Background(p.Pressed)
+			} else if touchHover(c, dismissBtn) {
+				dismissBtn.Background(surf.RowHover)
+			}
+			applyTouchPressScale(c, dismissBtn, 0.92, a.agentMotionDisabled(c))
+			dismissBtn.Children(func() {
+				closeIcon.standardView(c, p.WarningOnContainer)
+			})
+			dismissBtn.OnClick(func() {
+				pv.triggerUI.micDenied = false
+				pv.triggerUI.micDeniedMsg = ""
+			})
+		})
+	}
+
+	modEngine := a.effectivePaneEngine(blk, pv)
+	modSID := a.blockWorkspaceServerID(blk)
+	if modSID == localServerID {
+		if proj, ok := a.agentPaneProject(blk); ok && proj.ID != "" {
+			modSID, _ = splitServerEntityID(proj.ID)
+		}
+	}
+	if unsup := a.agentDraftUnsupportedModalityForEngine(modSID, modEngine, pv, effModel); unsup != "" {
+		modWord := tx.AgentModalityImageWord()
+		warnIcon := agentVisionIcon
+		if unsup == "audio" {
+			modWord = tx.AgentModalityAudioWord()
+			warnIcon = agentAudioWaveIcon
+		}
+		modelLabel := a.agentModelDisplayLabelForEngine(tx, modSID, modEngine, effModel)
+		ui.Row(c.Key("modality-warn-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
+			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
+			warnIcon.standardView(c, p.WarningOnContainer).Shrink(0)
+			ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
+
+			if best, ok := a.agentFindBestModelWithModalityForEngine(modSID, modEngine, effModel, unsup); ok {
+				modBtnH := float32(22)
+				modBtnR := float32(6)
+				if a.useTouchUI(c) {
+					modBtnH = 32
+					modBtnR = modBtnH / 2
+				}
+				switchBtn := ui.ButtonBase(c.Key("modality-switch-"+blk.ID)).
+					Height(modBtnH).Padding(0, 10).Radius(modBtnR).Center().Shrink(0).
+					Background(p.Warning.Alpha(0.18)).Border(0.5, p.Warning.Alpha(0.35)).
+					Label(tx.AgentModalitySwitchModel()).Tooltip(tx.AgentModalitySwitchModel())
+				if switchBtn.Pressed() {
+					switchBtn.Background(p.Warning.Alpha(0.28))
+				} else if touchHover(c, switchBtn) {
+					switchBtn.Background(p.Warning.Alpha(0.24))
+				}
+				applyTouchPressScale(c, switchBtn, 0.95, a.agentMotionDisabled(c))
+				switchBtn.Children(func() {
+					ui.Text(c, tx.AgentModalitySwitchModel()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
+				})
+				switchBtn.OnClick(func() {
+					a.agentApplyModelOverrideForEngine(tx, modSID, modEngine, pv, best.Model)
+					a.agentRememberComposerSelection(blk, pv)
+					a.agentSyncSessionSelectionIfEligible(blk, pv)
+				})
+			}
+		})
+	}
+}
+
+func (a *app) renderAgentVoiceRecordingBar(
+	c *ui.Context, p uiPalette, surf agentSurfaceSpec, tones agentTones,
+	tx locales.Messages, blk *UIBlock, barHeight float32, disableMotion bool,
+) {
+	if disableMotion {
+		c.After(250 * time.Millisecond)
+	} else {
+		c.After(agentVoiceSampleInterval)
+	}
+	dark := c.Theme().Dark
+	primary, _, tertiary := pixelAccents(dark, p)
+	elapsed := a.agentVoiceElapsed(blk.ID, c.Now())
+	levels := a.agentVoiceLevels(blk.ID)
+
+	ui.Box(c.Key("voice-dot-"+blk.ID)).Size(8, 8).Center().Shrink(0).Children(func() {
+		renderPixelStateDot(c, 8, p.Danger, p.Danger.Mix(ui.Hex("#ffffff"), 0.35), true, disableMotion)
+	})
+
+	ui.Text(c, agentFormatAudioClock(elapsed)).FontSize(12).FontWeight(500).
+		FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+
+	waveTip := tx.AgentVoiceRecording()
+	waveBox := ui.Box(c.Key("voice-wave-" + blk.ID)).Grow(1).MinWidth(24).Height(20).
+		Label(waveTip).Tooltip(waveTip)
+	waveBox.Draw(func(pt *ui.Painter, r ui.Rect) {
+		const barCount = 18
+		if r.W <= 2 || r.H <= 2 {
+			return
+		}
+		gap := float32(2)
+		barW := (r.W - float32(barCount-1)*gap) / float32(barCount)
+		if barW > 3.5 {
+			barW = 3.5
+		}
+		if barW < 1.5 {
+			barW = 1.5
+		}
+		totalW := float32(barCount)*barW + float32(barCount-1)*gap
+		startX := r.X + max(0, (r.W-totalW)*0.5)
+		midY := r.Y + r.H*0.5
+		staticHeights := [18]float32{0.28, 0.45, 0.36, 0.62, 0.50, 0.72, 0.40, 0.58, 0.48, 0.68, 0.38, 0.55, 0.44, 0.64, 0.42, 0.52, 0.34, 0.26}
+		offset := len(levels) - barCount
+		for i := range barCount {
+			amp := levels[offset+i]
+			if disableMotion {
+				amp = staticHeights[i%len(staticHeights)]
+			}
+			if amp < 0.08 {
+				amp = 0.08
+			}
+			if amp > 1 {
+				amp = 1
+			}
+			steps := max(1, int(math.Round(float64((3+amp*(r.H-4))/2))))
+			bh := float32(steps * 2)
+			bx := float32(math.Round(float64(startX + float32(i)*(barW+gap))))
+			if bx+barW > r.X+r.W {
+				break
+			}
+			by := float32(math.Round(float64(midY - bh*0.5)))
+			if !disableMotion && amp > 0.45 {
+				drawHD2DGlow(pt, bx+barW*0.5, midY, max(float32(8), bh*0.72), primary.Mix(p.Danger, 0.55), mapBoolFloat(dark, 0.28, 0.16))
+			}
+			col := p.Danger.Mix(primary, 0.32).Alpha(0.84)
+			pt.Fill(ui.Rect{X: bx, Y: by, W: barW, H: bh}, col, 0)
+			if amp > 0.35 && bh >= 6 {
+				capCol := tertiary.Mix(ui.Hex("#ffffff"), 0.32)
+				pt.Fill(ui.Rect{X: bx, Y: by, W: barW, H: 2}, capCol, 0)
+				pt.Fill(ui.Rect{X: bx, Y: by + bh - 2, W: barW, H: 2}, capCol, 0)
+			}
+		}
+	})
+
+	recBtnH := float32(26)
+	recBtnR := float32(7)
+	recPadX := float32(10)
+	if usesTouchControls(c) {
+		if barHeight <= 0 {
+			barHeight = 40
+		}
+		recBtnH = max(26, min(barHeight-4, float32(32)))
+		recBtnR = recBtnH / 2
+		recPadX = 12
+	}
+
+	cancelBtn := ui.ButtonBase(c.Key("voice-cancel-"+blk.ID)).
+		Height(recBtnH).Padding(0, recPadX).Radius(recBtnR).Center().Shrink(0).KeepFocus().
+		Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).
+		Label(tx.AgentVoiceCancel()).Tooltip(tx.AgentVoiceCancel())
+	if cancelBtn.Pressed() {
+		cancelBtn.Background(p.Pressed)
+	} else if touchHover(c, cancelBtn) {
+		cancelBtn.Background(surf.RowHover)
+	}
+	applyTouchPressScale(c, cancelBtn, 0.95, disableMotion)
+	cancelBtn.Children(func() {
+		ui.Text(c, tx.AgentVoiceCancel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+	})
+	cancelBtn.OnClick(func() {
+		a.touchHapticLight(c)
+		a.agentCancelVoiceRecord(blk.ID)
+	})
+
+	doneBtn := ui.ButtonBase(c.Key("voice-done-"+blk.ID)).
+		Height(recBtnH).Padding(0, recPadX).Radius(recBtnR).Center().Shrink(0).KeepFocus().
+		Background(p.Accent).Label(tx.AgentVoiceDone()).Tooltip(tx.AgentVoiceDone())
+	if doneBtn.Pressed() {
+		doneBtn.Background(p.Accent.Alpha(0.85))
+	} else if touchHover(c, doneBtn) {
+		doneBtn.Background(p.Accent.Alpha(0.92))
+	}
+	applyTouchPressScale(c, doneBtn, 0.95, disableMotion)
+	doneBtn.Children(func() {
+		ui.Text(c, tx.AgentVoiceDone()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+	})
+	doneBtn.OnClick(func() {
+		a.touchHapticMedium(c)
+		a.agentFinishVoiceRecord(blk.ID)
+	})
+}
+
+func agentMentionChipDisplay(projectRoot string, m agentsvc.MentionInput) (label, tooltip string, target filePreviewTarget, canOpen bool) {
+	name := strings.TrimSpace(m.Name)
+	rawPath := strings.TrimSpace(m.Path)
+	if name == "" && rawPath != "" {
+		if idx := strings.Index(rawPath, "://"); idx > 0 {
+			rest := strings.Trim(rawPath[idx+3:], "/")
+			if slash := strings.LastIndexByte(rest, '/'); slash >= 0 && slash+1 < len(rest) {
+				name = rest[slash+1:]
+			} else if rest != "" {
+				name = rest
+			} else {
+				name = rawPath
+			}
+		} else {
+			name = filepath.Base(rawPath)
+		}
+	}
+	if name == "" {
+		return "", "", filePreviewTarget{}, false
+	}
+	label = "@" + strings.TrimPrefix(name, "@")
+	tooltip = rawPath
+	if rawPath != "" && !strings.Contains(rawPath, "://") {
+		if tgt, ok := parseFilePreviewTarget(rawPath, projectRoot); ok {
+			target = tgt
+			canOpen = true
+		}
+		if rel := agentRelPath(projectRoot, rawPath); rel != "" {
+			tooltip = rel
+		}
+	}
+	return label, tooltip, target, canOpen
+}
+
+func (a *app) renderAgentUserBubbleBox(c *ui.Context, tones agentTones, p uiPalette, tx locales.Messages, sv *agentSessionView, blockID, projectRoot string, item *agentRenderItem, paneW float32) {
+	dark := c.Theme().Dark
+	bubbleBg := tones.UserBubbleBg
+	bubbleBorder := p.Text.Alpha(0.08)
+	shadowCol := ui.RGBA(0, 0, 0, 0.045)
+	if dark {
+		bubbleBorder = p.Text.Alpha(0.11)
+		shadowCol = ui.RGBA(0, 0, 0, 0.16)
+	} else if a.material == 0 {
+		bubbleBg = ui.RGBA(255, 255, 255, 0.78)
+	} else if p.SurfaceRaised.A > 0 {
+		bubbleBg = p.SurfaceRaised
+	}
+	bubble := ui.Box(c.Key("user-msg-"+agentItemKey(item))).MaxWidthPercent(80).MaxWidth(a.agentUserBubbleMaxWidth(paneW)).
+		MinWidth(0).Shrink(1).Padding(10, 16).Radius(16).
+		Background(bubbleBg).Border(0.75, bubbleBorder).
+		Shadow(0, 1, 3, 0, shadowCol)
+	a.renderAgentUserMessageBody(c, bubble, tones, p, tx, sv, a.agentMessageLocation(blockID, projectRoot), item, false)
+}

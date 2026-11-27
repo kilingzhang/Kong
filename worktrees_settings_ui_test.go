@@ -55,11 +55,11 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 
 	def := agentsvc.DefaultWorktreeSettings()
 	def.FastCheckout = true
-	a.agent.worktreeSettings = &def
+	a.agent.wtPrefsA.worktreeSettings = &def
 
 	var savedSettings []agentsvc.WorktreeSettings
 	var cleanRanForProject string
-	a.agent.worktreeActionHooks = &worktreeUIActionHooks{
+	a.agent.wtPrefsA.worktreeActionHooks = &worktreeUIActionHooks{
 		onSettingsSaved: func(next agentsvc.WorktreeSettings) {
 			savedSettings = append(savedSettings, next)
 		},
@@ -152,8 +152,8 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 
 	// 6. Switch scope via single Scope Select dropdown to "Alpha" -> project cleanup policy select appears!
 	selectOptionInSettingsSelect(t, tt, tx.WtSetScopeLabel(), "Alpha")
-	if a.agent.wtSettingsScopeProjectID != projA.ID {
-		t.Fatalf("expected scope project %q, got %q", projA.ID, a.agent.wtSettingsScopeProjectID)
+	if a.agent.wtPrefsA.wtSettingsScopeProjectID != projA.ID {
+		t.Fatalf("expected scope project %q, got %q", projA.ID, a.agent.wtPrefsA.wtSettingsScopeProjectID)
 	}
 	if !tt.HasText(tx.WtSetCleanupModeLabel()) {
 		t.Fatalf("expected project cleanup policy row")

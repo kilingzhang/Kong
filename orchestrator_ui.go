@@ -25,7 +25,7 @@ func orchestratorHasCompletedRound(sv *agentSessionView, sess agentsvc.Session, 
 	if orc != nil && strings.TrimSpace(orc.ActivePlan) != "" {
 		return true
 	}
-	if sv != nil && (len(sv.items) > 0 || len(sv.schedulerEvents) > 0) {
+	if sv != nil && (len(sv.items) > 0 || len(sv.schedUI.schedulerEvents) > 0) {
 		return true
 	}
 	return sess.MessageCount > 0
@@ -56,20 +56,6 @@ func orchestratorPhaseLabel(tx locales.Messages, orc *agentsvc.OrchestratorState
 	default:
 		return tx.SchedOrcPhasePlan()
 	}
-}
-
-func (a *app) orchestratorGlobalSlotModels(tx locales.Messages) (plannerName, executorName string) {
-	plannerName = tx.SchedProfilesSlotPlanner()
-	executorName = tx.SchedProfilesSlotExecutor()
-	for _, prof := range a.executionProfilesList() {
-		switch strings.ToLower(strings.TrimSpace(prof.ID)) {
-		case agentsvc.ProfileSlotPlanner:
-			plannerName = a.profileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
-		case agentsvc.ProfileSlotExecutor:
-			executorName = a.profileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
-		}
-	}
-	return plannerName, executorName
 }
 
 // availableComposerOrchestrations returns the registered multi-agent orchestration modes
@@ -118,9 +104,9 @@ func (a *app) selectComposerOrchestration(blk *UIBlock, pv *agentPaneView, orchI
 			pv.pendingOrchestrationID = orchestrationIDOrchestrator
 		}
 	}
-	pv.modelPickerQuery = ""
-	pv.modelListOpen = false
-	pv.modelPickerOpen = false
+	pv.pickerUI.modelPickerQuery = ""
+	pv.pickerUI.modelListOpen = false
+	pv.pickerUI.modelPickerOpen = false
 	_ = closePopover
 	a.invalidateAllWindows()
 }
@@ -144,7 +130,7 @@ func (a *app) triggerOrchestratorEnable(sessionID string, sv *agentSessionView, 
 			ExecutorSlot: executorSlot,
 		}
 		if !strings.EqualFold(phase, "execute") {
-			sv.orchestratorSoftGateNotice = ""
+			sv.schedUI.orchestratorSoftGateNotice = ""
 		}
 		sv.contentSeq++
 		a.invalidateAllWindows()
@@ -157,7 +143,7 @@ func (a *app) triggerOrchestratorEnable(sessionID string, sv *agentSessionView, 
 func (a *app) triggerOrchestratorDisable(sessionID string, sv *agentSessionView) {
 	if sv != nil {
 		sv.orchestrator = nil
-		sv.orchestratorSoftGateNotice = ""
+		sv.schedUI.orchestratorSoftGateNotice = ""
 		sv.contentSeq++
 		a.invalidateAllWindows()
 	}
@@ -180,7 +166,7 @@ func (a *app) triggerOrchestratorForceReview(sessionID string, sv *agentSessionV
 			cp.Phase = "plan_review"
 			sv.orchestrator = cp
 		}
-		sv.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
+		sv.schedUI.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
 		sv.contentSeq++
 		a.invalidateAllWindows()
 	}
@@ -292,9 +278,9 @@ func (a *app) handleAgentOrchestratorCommand(blockID, action, plannerSlot, execu
 		case "disable":
 			pv.pendingOrchestrationID = ""
 		case "status":
-			pv.modelPickerOpen = true
-			pv.modelListOpen = true
-			pv.modelPickerScope = composerScopeOrchestration
+			pv.pickerUI.modelPickerOpen = true
+			pv.pickerUI.modelListOpen = true
+			pv.pickerUI.modelPickerScope = composerScopeOrchestration
 		default:
 			if pv.pendingOrchestrationID != "" {
 				pv.pendingOrchestrationID = ""

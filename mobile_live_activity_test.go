@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"iter"
 	"strings"
 	"sync"
@@ -71,7 +72,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	}
 
 	fake := &fakeLiveActivityService{}
-	a.mobileLiveActivity.backend = fake
+	a.subsystems.mobileLiveActivity.backend = fake
 
 	// 1. Running session starts Live Activity with deep link.
 	for i := range snap.Sessions {
@@ -153,9 +154,9 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	a.setAgentSessionStatus(sess1.ID, "idle", "")
 
 	// 5. Deep link routing: kong://session/<sess2.ID> exits session list and opens sess2.
-	a.phoneOnSessionList = true
+	a.compactNavA.phoneOnSessionList = true
 	a.handleOpenURL("kong://session/" + sess2.ID)
-	if a.phoneOnSessionList {
+	if a.compactNavA.phoneOnSessionList {
 		t.Fatal("expected kong://session deep link to enter phone Thread view")
 	}
 	if blk.SessionID != sess2.ID {
@@ -167,14 +168,14 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create third session: %v", err)
 	}
-	a.phoneOnSessionList = true
+	a.compactNavA.phoneOnSessionList = true
 	a.handleOpenURL("kong://session/" + sess3.ID)
 	if blk.SessionID == sess3.ID {
 		t.Fatal("expected unknown session deep link queued until index arrives")
 	}
 	a.applyAgentIndex(snap3)
-	if a.phoneOnSessionList || blk.SessionID != sess3.ID {
-		t.Fatalf("expected queued cold-start deep link to open %q on index load, got session=%q onList=%v", sess3.ID, blk.SessionID, a.phoneOnSessionList)
+	if a.compactNavA.phoneOnSessionList || blk.SessionID != sess3.ID {
+		t.Fatalf("expected queued cold-start deep link to open %q on index load, got session=%q onList=%v", sess3.ID, blk.SessionID, a.compactNavA.phoneOnSessionList)
 	}
 
 	// 7. Push token sync to connected remote kongd hosts (start + update + dirty-check + unregister).
@@ -190,13 +191,13 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	}
 	a.gw.nodes["mac-studio"] = &meshNodeState{serverConnState: serverConnState{connected: true}}
 	a.gw.mu.Unlock()
-	a.mobileLiveActivity.testRegisterHook = func(sid string, in kongd.LiveActivityRegisterInput) error {
+	a.subsystems.mobileLiveActivity.testRegisterHook = func(sid string, in kongd.LiveActivityRegisterInput) error {
 		regMu.Lock()
 		regLog = append(regLog, in)
 		regMu.Unlock()
 		return nil
 	}
-	a.mobileLiveActivity.testUnregisterHook = func(sid string, in kongd.LiveActivityUnregisterInput) error {
+	a.subsystems.mobileLiveActivity.testUnregisterHook = func(sid string, in kongd.LiveActivityUnregisterInput) error {
 		regMu.Lock()
 		unregCt++
 		regMu.Unlock()
@@ -278,17 +279,17 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 		Title:     "Remote Task",
 		Status:    "running",
 	})
-	a.agent.sessionIdxByID = nil
-	a.phoneOnSessionList = true
+	a.agent.statCaches.sessionIdxByID = nil
+	a.compactNavA.phoneOnSessionList = true
 	a.handleOpenURL("kong://session/@host:mac-b%2Fsess-remote-42")
-	if a.phoneOnSessionList || blk.SessionID != remoteID {
-		t.Fatalf("expected escaped qualified remote deep link to resolve to %q, got session=%q onList=%v", remoteID, blk.SessionID, a.phoneOnSessionList)
+	if a.compactNavA.phoneOnSessionList || blk.SessionID != remoteID {
+		t.Fatalf("expected escaped qualified remote deep link to resolve to %q, got session=%q onList=%v", remoteID, blk.SessionID, a.compactNavA.phoneOnSessionList)
 	}
 	blk.SessionID = ""
-	a.phoneOnSessionList = true
+	a.compactNavA.phoneOnSessionList = true
 	a.handleOpenURL("kong://session/sess-remote-42")
-	if a.phoneOnSessionList || blk.SessionID != remoteID {
-		t.Fatalf("expected unqualified remote deep link to resolve to %q, got session=%q onList=%v", remoteID, blk.SessionID, a.phoneOnSessionList)
+	if a.compactNavA.phoneOnSessionList || blk.SessionID != remoteID {
+		t.Fatalf("expected unqualified remote deep link to resolve to %q, got session=%q onList=%v", remoteID, blk.SessionID, a.compactNavA.phoneOnSessionList)
 	}
 }
 
@@ -319,17 +320,17 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 		in  kongd.LiveActivityRegisterInput
 	}
 	var (
-		mu      sync.Mutex
-		regs    []regCall
-		unregs  []string
+		mu     sync.Mutex
+		regs   []regCall
+		unregs []string
 	)
-	a.mobileLiveActivity.testRegisterHook = func(sid string, in kongd.LiveActivityRegisterInput) error {
+	a.subsystems.mobileLiveActivity.testRegisterHook = func(sid string, in kongd.LiveActivityRegisterInput) error {
 		mu.Lock()
 		regs = append(regs, regCall{sid: sid, in: in})
 		mu.Unlock()
 		return nil
 	}
-	a.mobileLiveActivity.testUnregisterHook = func(sid string, _ kongd.LiveActivityUnregisterInput) error {
+	a.subsystems.mobileLiveActivity.testUnregisterHook = func(sid string, _ kongd.LiveActivityUnregisterInput) error {
 		mu.Lock()
 		unregs = append(unregs, sid)
 		mu.Unlock()
@@ -406,5 +407,163 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 	desktopApp.server.connected = true
 	if got := desktopApp.liveActivityTargetServers(true); len(got) != 0 {
 		t.Fatalf("expected desktop client to exclude its own local machine, got %v", got)
+	}
+}
+
+func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
+	a, svc, proj, sess1, _, _ := newMobileAdaptiveTestApp(t, false)
+	sess2, snap, err := svc.CreateSession(proj.ID, "Reply with ONLY: WIN_OK", "", "")
+	if err != nil {
+		t.Fatalf("create failed target session: %v", err)
+	}
+
+	fake := &fakeLiveActivityService{}
+	a.subsystems.mobileLiveActivity.backend = fake
+
+	// 1. Read or settled failed sessions (even with Status="error") must never surface on Live Activity.
+	settledAt := int64(1795447052033)
+	for i := range snap.Sessions {
+		switch snap.Sessions[i].ID {
+		case sess1.ID:
+			snap.Sessions[i].Status = "running"
+		case sess2.ID:
+			snap.Sessions[i].Status = "error"
+			snap.Sessions[i].HasUnread = false
+			snap.Sessions[i].SettledAt = &settledAt
+		}
+	}
+	a.applyAgentIndex(snap)
+
+	fake.mu.Lock()
+	if len(fake.updates) != 1 {
+		t.Fatalf("expected 1 update with read/settled failed session excluded, got %d (%+v)", len(fake.updates), fake.updates)
+	}
+	u0 := fake.updates[0]
+	fake.mu.Unlock()
+	if u0.Phase != "running" || u0.AttentionCount != 0 || len(u0.Rows) != 1 || u0.Rows[0].SessionID != sess1.ID {
+		t.Fatalf("expected only running sess1 when failed sess2 is read/settled, got %+v", u0)
+	}
+
+	// Settled=nil but HasUnread=false must still be excluded.
+	for i := range snap.Sessions {
+		if snap.Sessions[i].ID == sess2.ID {
+			snap.Sessions[i].SettledAt = nil
+			snap.Sessions[i].HasUnread = false
+		}
+	}
+	a.applyAgentIndex(snap)
+	fake.mu.Lock()
+	if len(fake.updates) != 1 {
+		t.Fatalf("expected read-only failed session to stay excluded, got %d updates", len(fake.updates))
+	}
+	fake.mu.Unlock()
+
+	// 2. Unread, unsettled failed session surfaces as failed; marking it read clears it immediately
+	// without flashing a misleading "completed" banner and survives rebuildMergedAgentIndex.
+	remoteSID := "host:win-box"
+	remoteSessID := "@" + remoteSID + "/sess-win-1"
+	remoteSnap := agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "proj-win", Name: "ComfyUI-aki"}},
+		Sessions: []agentsvc.Session{{
+			ID:            "sess-win-1",
+			ProjectID:     "proj-win",
+			Title:         "Reply with ONLY: WIN_OK",
+			Status:        "error",
+			HasUnread:     true,
+			LastUnreadKey: "turn:fail-1",
+		}},
+	}
+	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{})
+	a.recordServerAgentIndex(remoteSID, remoteSnap)
+
+	fake.mu.Lock()
+	last := fake.updates[len(fake.updates)-1]
+	updatesBeforeRead := len(fake.updates)
+	endsBeforeRead := fake.ends
+	fake.mu.Unlock()
+	if last.Phase != "failed" || last.AttentionCount != 1 || last.SessionID != remoteSessID {
+		t.Fatalf("expected unread remote failed session to surface as failed, got %+v", last)
+	}
+
+	a.agentMarkSessionRead(remoteSessID)
+	fake.mu.Lock()
+	updatesAfterRead := len(fake.updates)
+	endsAfterRead := fake.ends
+	fake.mu.Unlock()
+	if endsAfterRead != endsBeforeRead+1 || updatesAfterRead != updatesBeforeRead {
+		t.Fatalf("expected marking last failed session read to End() without flashing completed (ends %d->%d, updates %d->%d)",
+			endsBeforeRead, endsAfterRead, updatesBeforeRead, updatesAfterRead)
+	}
+	// Concurrent rebuild from another host must not resurrect HasUnread on remoteSessID.
+	a.rebuildMergedAgentIndex()
+	if got, ok := a.agentFindSession(remoteSessID); !ok || got.HasUnread {
+		t.Fatalf("expected HasUnread=false preserved across rebuildMergedAgentIndex, got ok=%v sess=%+v", ok, got)
+	}
+	fake.mu.Lock()
+	if len(fake.updates) != updatesAfterRead {
+		t.Fatalf("expected no resurrection of failed Live Activity after rebuild, got updates %+v", fake.updates[updatesAfterRead:])
+	}
+	fake.mu.Unlock()
+
+	// 3. Settling an unread failed session clears HasUnread and ends Live Activity immediately;
+	// if the settle RPC fails, rollback restores HasUnread and re-surfaces the failed item.
+	a.gw.mu.Lock()
+	delete(a.gw.nodes, remoteSID)
+	a.gw.mu.Unlock()
+	gw := a.setTestAgentService(svc)
+	origFallback := gw.fallback
+	failSettle := false
+	gw.fallback = func(ctx context.Context, nodeID string, method string, params json.RawMessage) (any, error) {
+		if method == "agent.session.settle" && failSettle {
+			return nil, context.DeadlineExceeded
+		}
+		return origFallback(ctx, nodeID, method, params)
+	}
+
+	unreadErrSnap := agentsvc.IndexSnapshot{
+		Projects: snap.Projects,
+		Sessions: []agentsvc.Session{{
+			ID:            sess2.ID,
+			ProjectID:     proj.ID,
+			Title:         "Unread Error Task",
+			Status:        "error",
+			HasUnread:     true,
+			LastUnreadKey: "turn:err-2",
+		}},
+	}
+	a.recordLocalAgentIndex(unreadErrSnap)
+
+	fake.mu.Lock()
+	endsBeforeSettle := fake.ends
+	updatesBeforeSettle := len(fake.updates)
+	fake.mu.Unlock()
+
+	failSettle = true
+	a.agentSetSessionSettled(sess2.ID, true)
+	if got, ok := a.agentFindSession(sess2.ID); !ok || !got.HasUnread || got.SettledAt != nil {
+		t.Fatalf("expected failed settle RPC to roll back HasUnread and SettledAt, got ok=%v sess=%+v", ok, got)
+	}
+
+	failSettle = false
+	a.agentSetSessionSettled(sess2.ID, true)
+	if got, ok := a.agentFindSession(sess2.ID); !ok || got.HasUnread || got.SettledAt == nil {
+		t.Fatalf("expected settle RPC to clear HasUnread and set SettledAt, got ok=%v sess=%+v", ok, got)
+	}
+	fake.mu.Lock()
+	if fake.ends <= endsBeforeSettle {
+		t.Fatalf("expected settle to End() Live Activity (ends before=%d after=%d, updates before=%d after=%d)",
+			endsBeforeSettle, fake.ends, updatesBeforeSettle, len(fake.updates))
+	}
+	fake.mu.Unlock()
+
+	// 4. Locale detection honors a.currentLocale() (including MYGO_LOCALE when Language pref is empty).
+	a.prefs.Interface.Language = ""
+	t.Setenv("MYGO_LOCALE", "zh-Hans")
+	if got := a.mobileLiveActivityLocaleTag(); got != "zh-Hans" {
+		t.Fatalf("expected mobileLiveActivityLocaleTag to honor MYGO_LOCALE=zh-Hans, got %q", got)
+	}
+	a.prefs.Interface.Language = "en"
+	if got := a.mobileLiveActivityLocaleTag(); got != "en" {
+		t.Fatalf("expected mobileLiveActivityLocaleTag to honor prefs Language=en, got %q", got)
 	}
 }

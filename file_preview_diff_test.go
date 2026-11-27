@@ -97,12 +97,12 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 	if rightBlk == nil {
 		t.Fatal("expected right-split file preview pane to open on View Diff click")
 	}
-	fp := a.filePreviews[rightBlk.ID]
+	fp := a.paneMaps.filePreviews[rightBlk.ID]
 	if fp == nil || !fp.isShowingDiff() {
 		t.Fatalf("expected preview pane to show Diff mode on frame 0, fp=%+v", fp)
 	}
-	if len(fp.diffRows) != 5 || fp.diffAdditions != 4 || fp.diffDeletions != 0 {
-		t.Fatalf("unexpected diffRows=%d adds=%d dels=%d", len(fp.diffRows), fp.diffAdditions, fp.diffDeletions)
+	if len(fp.diffView.diffRows) != 5 || fp.diffView.diffAdditions != 4 || fp.diffView.diffDeletions != 0 {
+		t.Fatalf("unexpected diffRows=%d adds=%d dels=%d", len(fp.diffView.diffRows), fp.diffView.diffAdditions, fp.diffView.diffDeletions)
 	}
 	if hasTextFragment(tt, a.msg().FilePreviewNotFoundTitle()) || hasTextFragment(tt, "File Not Found") {
 		t.Fatalf("pending add diff must never show File Not Found, texts=%v", tt.Texts())
@@ -238,12 +238,12 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 	}
 	click(t, tt, a.msg().FilePreviewModeRendered())
 	tt.Frame()
-	if fp.isShowingDiff() || !fp.mdPreviewMode {
+	if fp.isShowingDiff() || !fp.mdView.mdPreviewMode {
 		t.Fatal("expected Preview segment to show rendered markdown")
 	}
 	click(t, tt, a.msg().FilePreviewModeSource())
 	tt.Frame()
-	if fp.isShowingDiff() || fp.mdPreviewMode {
+	if fp.isShowingDiff() || fp.mdView.mdPreviewMode {
 		t.Fatal("expected Source segment to show markdown source")
 	}
 	click(t, tt, a.msg().FilePreviewModeDiff())
@@ -263,7 +263,7 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 		PreferDiff:    true,
 	})
 	tt.Frame()
-	if !fp.entranceAt.IsZero() {
+	if !fp.mediaView.entranceAt.IsZero() {
 		t.Fatal("expected Animation Style Off to skip entrance animation")
 	}
 	a.motion = prevMotion
@@ -277,7 +277,7 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 		PreferDiff:    true,
 	})
 	tt.Frame()
-	if !fp.entranceAt.IsZero() {
+	if !fp.mediaView.entranceAt.IsZero() {
 		t.Fatal("expected ReduceMotion to skip entrance animation")
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
@@ -380,8 +380,8 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 	if rightBlk == nil {
 		t.Fatal("expected deleted file diff click to open right-split preview")
 	}
-	fp := a.filePreviews[rightBlk.ID]
-	if fp == nil || !fp.isShowingDiff() || fp.diffDeletions != 3 {
+	fp := a.paneMaps.filePreviews[rightBlk.ID]
+	if fp == nil || !fp.isShowingDiff() || fp.diffView.diffDeletions != 3 {
 		t.Fatalf("expected deleted file preview in Diff mode with 3 deletions, fp=%+v", fp)
 	}
 	if hasTextFragment(tt, a.msg().FilePreviewNotFoundTitle()) {
@@ -442,17 +442,17 @@ func TestFilePreviewDiffTrackScrollWheelSwipeAndScrollbarDrag(t *testing.T) {
 	if rightBlk == nil {
 		t.Fatal("missing right preview block")
 	}
-	fp := a.filePreviews[rightBlk.ID]
-	if fp == nil || !fp.isShowingDiff() || fp.diffScroll.MaxY <= 100 {
-		t.Fatalf("expected scrollable diff pane with MaxY>100, fp=%v MaxY=%.1f", fp != nil, fp.diffScroll.MaxY)
+	fp := a.paneMaps.filePreviews[rightBlk.ID]
+	if fp == nil || !fp.isShowingDiff() || fp.diffView.diffScroll.MaxY <= 100 {
+		t.Fatalf("expected scrollable diff pane with MaxY>100, fp=%v MaxY=%.1f", fp != nil, fp.diffView.diffScroll.MaxY)
 	}
-	if !fp.softWrap || fp.diffScroll.MaxX > 1 {
-		t.Fatalf("expected Diff view to default to Word Wrap without horizontal overflow, softWrap=%v MaxX=%.1f", fp.softWrap, fp.diffScroll.MaxX)
+	if !fp.softWrap || fp.diffView.diffScroll.MaxX > 1 {
+		t.Fatalf("expected Diff view to default to Word Wrap without horizontal overflow, softWrap=%v MaxX=%.1f", fp.softWrap, fp.diffView.diffScroll.MaxX)
 	}
 	click(t, tt, a.msg().FilePreviewToggleWrap())
 	tt.Frame()
-	if fp.softWrap || fp.diffScroll.MaxX <= 10 {
-		t.Fatalf("expected unwrapped long lines to produce horizontal scroll MaxX>10, softWrap=%v MaxX=%.1f", fp.softWrap, fp.diffScroll.MaxX)
+	if fp.softWrap || fp.diffView.diffScroll.MaxX <= 10 {
+		t.Fatalf("expected unwrapped long lines to produce horizontal scroll MaxX>10, softWrap=%v MaxX=%.1f", fp.softWrap, fp.diffView.diffScroll.MaxX)
 	}
 
 	_, rightBounds := splitPaneBounds(t, tt, a.msg().ContentPaneLabel())
@@ -463,14 +463,14 @@ func TestFilePreviewDiffTrackScrollWheelSwipeAndScrollbarDrag(t *testing.T) {
 	tt.Wheel(midX, midY, 0, 220)
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if fp.diffScroll.Y <= 20 {
-		t.Fatalf("expected wheel down to scroll diff view, Y=%.1f MaxY=%.1f", fp.diffScroll.Y, fp.diffScroll.MaxY)
+	if fp.diffView.diffScroll.Y <= 20 {
+		t.Fatalf("expected wheel down to scroll diff view, Y=%.1f MaxY=%.1f", fp.diffView.diffScroll.Y, fp.diffView.diffScroll.MaxY)
 	}
 	tt.Wheel(midX, midY, 0, -400)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if fp.diffScroll.Y > 1 {
-		t.Fatalf("expected wheel up to return to top, Y=%.1f", fp.diffScroll.Y)
+	if fp.diffView.diffScroll.Y > 1 {
+		t.Fatalf("expected wheel up to return to top, Y=%.1f", fp.diffView.diffScroll.Y)
 	}
 
 	// Input (b): Small-step trackpad swipes down and back up.
@@ -480,14 +480,14 @@ func TestFilePreviewDiffTrackScrollWheelSwipeAndScrollbarDrag(t *testing.T) {
 	}
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
-	if fp.diffScroll.Y <= 15 {
-		t.Fatalf("expected small trackpad swipes down to advance diffScroll.Y, Y=%.1f", fp.diffScroll.Y)
+	if fp.diffView.diffScroll.Y <= 15 {
+		t.Fatalf("expected small trackpad swipes down to advance diffScroll.Y, Y=%.1f", fp.diffView.diffScroll.Y)
 	}
 	tt.Scroll(midX, midY, 0, -300)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if fp.diffScroll.Y > 1 {
-		t.Fatalf("expected trackpad swipe up to return to top, Y=%.1f", fp.diffScroll.Y)
+	if fp.diffView.diffScroll.Y > 1 {
+		t.Fatalf("expected trackpad swipe up to return to top, Y=%.1f", fp.diffView.diffScroll.Y)
 	}
 
 	// Input (c): Vertical scrollbar thumb drag down and back up.
@@ -502,8 +502,8 @@ func TestFilePreviewDiffTrackScrollWheelSwipeAndScrollbarDrag(t *testing.T) {
 	tt.Release(trackX, thumbStartY+180)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if fp.diffScroll.Y <= 30 {
-		t.Fatalf("expected scrollbar thumb drag down to scroll diff, Y=%.1f MaxY=%.1f (trackX=%.1f thumbY=%.1f)", fp.diffScroll.Y, fp.diffScroll.MaxY, trackX, thumbStartY)
+	if fp.diffView.diffScroll.Y <= 30 {
+		t.Fatalf("expected scrollbar thumb drag down to scroll diff, Y=%.1f MaxY=%.1f (trackX=%.1f thumbY=%.1f)", fp.diffView.diffScroll.Y, fp.diffView.diffScroll.MaxY, trackX, thumbStartY)
 	}
 	tt.Move(trackX, thumbStartY+180)
 	tt.Frame()
@@ -514,21 +514,21 @@ func TestFilePreviewDiffTrackScrollWheelSwipeAndScrollbarDrag(t *testing.T) {
 	tt.Release(trackX, thumbStartY-20)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if fp.diffScroll.Y > 10 {
-		t.Fatalf("expected dragging scrollbar back up near top to reduce Y, Y=%.1f", fp.diffScroll.Y)
+	if fp.diffView.diffScroll.Y > 10 {
+		t.Fatalf("expected dragging scrollbar back up near top to reduce Y, Y=%.1f", fp.diffView.diffScroll.Y)
 	}
 
 	// Horizontal scroll when not wrapped, then Word Wrap collapses MaxX.
 	tt.Wheel(midX, midY, 140, 0)
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
-	if fp.diffScroll.X <= 5 {
-		t.Fatalf("expected horizontal wheel on unwrapped diff to increase ScrollX, X=%.1f MaxX=%.1f", fp.diffScroll.X, fp.diffScroll.MaxX)
+	if fp.diffView.diffScroll.X <= 5 {
+		t.Fatalf("expected horizontal wheel on unwrapped diff to increase ScrollX, X=%.1f MaxX=%.1f", fp.diffView.diffScroll.X, fp.diffView.diffScroll.MaxX)
 	}
 	click(t, tt, a.msg().FilePreviewToggleWrap())
 	tt.Frame()
-	if !fp.softWrap || fp.diffScroll.MaxX > 1 {
-		t.Fatalf("expected Word Wrap to eliminate horizontal overflow, softWrap=%v MaxX=%.1f", fp.softWrap, fp.diffScroll.MaxX)
+	if !fp.softWrap || fp.diffView.diffScroll.MaxX > 1 {
+		t.Fatalf("expected Word Wrap to eliminate horizontal overflow, softWrap=%v MaxX=%.1f", fp.softWrap, fp.diffView.diffScroll.MaxX)
 	}
 }
 
@@ -548,7 +548,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 	if blk == nil {
 		t.Fatal("missing turn diff preview block")
 	}
-	fp := a.filePreviews[blk.ID]
+	fp := a.paneMaps.filePreviews[blk.ID]
 	if fp == nil || !fp.isShowingDiff() || fp.turnDiffSessionID != s1.ID {
 		t.Fatalf("turn diff preview state = %+v", fp)
 	}
@@ -574,7 +574,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 		t.Fatal("failed to float the turn diff preview")
 	}
 	tt.Frame()
-	floatFP := a.filePreviews[floatID]
+	floatFP := a.paneMaps.filePreviews[floatID]
 	if floatFP == nil || floatFP.turnDiffSessionID != s1.ID {
 		t.Fatalf("floated turn diff preview state = %+v", floatFP)
 	}
@@ -582,10 +582,10 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_diff_updated", SessionID: s1.ID, Text: diff2})
 	tt.Frame()
 	for name, pane := range map[string]*filePreviewPane{"tiled": fp, "floating": floatFP} {
-		if pane.diffRaw != diff2 {
-			t.Fatalf("%s pane diff = %q, want the updated diff", name, pane.diffRaw)
+		if pane.diffView.diffRaw != diff2 {
+			t.Fatalf("%s pane diff = %q, want the updated diff", name, pane.diffView.diffRaw)
 		}
-		if len(pane.diffRows) == 0 {
+		if len(pane.diffView.diffRows) == 0 {
 			t.Fatalf("%s pane did not parse the updated diff", name)
 		}
 	}
@@ -600,8 +600,8 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 	})
 	tt.Frame()
 	for name, pane := range map[string]*filePreviewPane{"tiled": fp, "floating": floatFP} {
-		if pane.diffRaw != diff3 {
-			t.Fatalf("%s pane diff after hydrate = %q, want the hydrated diff", name, pane.diffRaw)
+		if pane.diffView.diffRaw != diff3 {
+			t.Fatalf("%s pane diff after hydrate = %q, want the hydrated diff", name, pane.diffView.diffRaw)
 		}
 	}
 	if !hasTextFragment(tt, "hydrated revision line") {
@@ -610,7 +610,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 
 	a.applyNavEntry(navEntry)
 	tt.Frame()
-	if fp.diffRaw != diff3 || fp.turnDiffSessionID != s1.ID {
+	if fp.diffView.diffRaw != diff3 || fp.turnDiffSessionID != s1.ID {
 		t.Fatalf("navigating back to the turn diff restored %+v, want the hydrated live diff", fp)
 	}
 
@@ -668,7 +668,7 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 	if srcBlk == nil {
 		t.Fatal("missing tiled preview block")
 	}
-	srcFP := a.filePreviews[srcBlk.ID]
+	srcFP := a.paneMaps.filePreviews[srcBlk.ID]
 	if srcFP == nil || !srcFP.isShowingDiff() {
 		t.Fatalf("expected the source pane to show the turn diff, fp=%+v", srcFP)
 	}
@@ -724,8 +724,8 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 	if !inFloating {
 		t.Fatal("expected the copied preview to live in a floating layer")
 	}
-	fp := a.filePreviews[newID]
-	if fp == nil || !fp.isShowingDiff() || fp.diffRaw != srcFP.diffRaw {
+	fp := a.paneMaps.filePreviews[newID]
+	if fp == nil || !fp.isShowingDiff() || fp.diffView.diffRaw != srcFP.diffView.diffRaw {
 		t.Fatalf("floated preview lost the turn diff, fp=%+v", fp)
 	}
 	if !hasTextFragment(tt, "first line of the turn diff") {
@@ -783,8 +783,8 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 	if mdID == "" {
 		t.Fatal("float header action produced no markdown block")
 	}
-	mdFP := a.filePreviews[mdID]
-	if mdFP == nil || mdFP.kind != fileKindMarkdown || !mdFP.mdPreviewMode {
+	mdFP := a.paneMaps.filePreviews[mdID]
+	if mdFP == nil || mdFP.kind != fileKindMarkdown || !mdFP.mdView.mdPreviewMode {
 		t.Fatalf("floated markdown pane should keep the rendered view, fp=%+v", mdFP)
 	}
 	if !hasTextFragment(tt, "Kong Workspace") {
@@ -823,7 +823,7 @@ func TestFloatPaneShortcutCopiesPreviewWhenOnlyTiledPane(t *testing.T) {
 	if win.FocusedBlockID != previewBlk.ID {
 		t.Fatalf("focused block = %q, want the remaining preview %q", win.FocusedBlockID, previewBlk.ID)
 	}
-	srcFP := a.filePreviews[previewBlk.ID]
+	srcFP := a.paneMaps.filePreviews[previewBlk.ID]
 	if srcFP == nil || !srcFP.isShowingDiff() {
 		t.Fatalf("expected the preview to show the diff, fp=%+v", srcFP)
 	}
@@ -850,8 +850,8 @@ func TestFloatPaneShortcutCopiesPreviewWhenOnlyTiledPane(t *testing.T) {
 	if nb == nil || nb.Kind != blockKindFilePreview || nb.FilePath != previewBlk.FilePath {
 		t.Fatalf("floated block = %+v, want a preview of %q", nb, previewBlk.FilePath)
 	}
-	fp := a.filePreviews[newID]
-	if fp == nil || !fp.isShowingDiff() || fp.diffRaw != srcFP.diffRaw {
+	fp := a.paneMaps.filePreviews[newID]
+	if fp == nil || !fp.isShowingDiff() || fp.diffView.diffRaw != srcFP.diffView.diffRaw {
 		t.Fatalf("floated preview lost the diff, fp=%+v", fp)
 	}
 	if !hasTextFragment(tt, "shortcut float first line") {
@@ -1085,7 +1085,7 @@ func TestAttachedComposerTrayMicroPreviewAndSparkSettle(t *testing.T) {
 	tt.ClickAt(firstLineRect.X+firstLineRect.W/2, firstLineRect.Y+firstLineRect.H/2)
 	tt.Frame()
 	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	if rightBlk == nil || a.filePreviews[rightBlk.ID] == nil || !a.filePreviews[rightBlk.ID].isShowingDiff() {
+	if rightBlk == nil || a.paneMaps.filePreviews[rightBlk.ID] == nil || !a.paneMaps.filePreviews[rightBlk.ID].isShowingDiff() {
 		t.Fatalf("expected clicking inline diff micro-preview to open right-split Diff view")
 	}
 
@@ -1297,8 +1297,8 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 				},
 			},
 			prep: func(pv *agentPaneView) {
-				pv.reqOtherSelected = map[string]bool{"deploy_mode": true}
-				pv.reqOtherText = map[string]string{"deploy_mode": "同时保留 Stage 2 对比截图路径"}
+				pv.reqDeck.reqOtherSelected = map[string]bool{"deploy_mode": true}
+				pv.reqDeck.reqOtherText = map[string]string{"deploy_mode": "同时保留 Stage 2 对比截图路径"}
 			},
 		},
 		{
@@ -1326,8 +1326,8 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 				},
 			},
 			prep: func(pv *agentPaneView) {
-				pv.reqDraftAnswers = map[string][]string{"deploy_mode": {"先跑 VM 无头验证再构建签名包"}}
-				pv.reqOtherSelected = map[string]bool{}
+				pv.reqDeck.reqDraftAnswers = map[string][]string{"deploy_mode": {"先跑 VM 无头验证再构建签名包"}}
+				pv.reqDeck.reqOtherSelected = map[string]bool{}
 			},
 		},
 		{

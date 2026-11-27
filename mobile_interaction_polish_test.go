@@ -70,7 +70,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.modelPickerOpen = true
+	pv.pickerUI.modelPickerOpen = true
 	// Frame 1: sheet is born at closedY, schedules animation frame.
 	tt.Frame()
 	tt.Advance(32 * time.Millisecond)
@@ -98,7 +98,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 	tt.FingerUp(196, 120)
 	tt.Frame()
-	if pv.modelPickerOpen {
+	if pv.pickerUI.modelPickerOpen {
 		t.Fatal("expected backdrop tap to set modelPickerOpen=false")
 	}
 	tt.Advance(48 * time.Millisecond)
@@ -116,20 +116,20 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	// 2. Verify ReduceMotion=true settles immediately without mid-flight lag.
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true})
 	tt.Frame()
-	pv.modelPickerOpen = true
+	pv.pickerUI.modelPickerOpen = true
 	tt.Frame()
 	rmNode, ok := tt.AccessByRole(ui.RoleDialog, tx.AgentModelPickerLabel())
 	if !ok || rmNode.Bounds.Y > settledNode.Bounds.Y+4 {
 		t.Fatalf("expected ReduceMotion bottom sheet to snap open immediately, ok=%v y=%.1f want<=%.1f", ok, rmNode.Bounds.Y, settledNode.Bounds.Y+4)
 	}
-	pv.modelPickerOpen = false
+	pv.pickerUI.modelPickerOpen = false
 	tt.Frame()
 	if _, still := tt.AccessByRole(ui.RoleDialog, tx.AgentModelPickerLabel()); still {
 		t.Fatal("expected ReduceMotion bottom sheet to close immediately on 1 frame")
 	}
 
 	// 3. Composer Quick Insert (/) bottom sheet on phone (48pt rows, exposed when expanded).
-	pv.composerFocused = true
+	pv.compFocus.composerFocused = true
 	tt.Frame()
 	if err := tt.Click(tx.AgentComposerActionsLabel()); err != nil {
 		t.Fatalf("click composer quick-insert: %v", err)
@@ -171,13 +171,13 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 		t.Fatalf("click Read-Only in Sandbox sheet: %v", err)
 	}
 	tt.Frame()
-	if pv.sandboxOverride != "read-only" {
-		t.Fatalf("expected Sandbox bottom sheet selection to switch mode to read-only, got %q", pv.sandboxOverride)
+	if pv.pickerUI.sandboxOverride != "read-only" {
+		t.Fatalf("expected Sandbox bottom sheet selection to switch mode to read-only, got %q", pv.pickerUI.sandboxOverride)
 	}
 
 	// 5. Bottom Project picker mobile bottom sheet (preserves RolePopUpButton + >=44pt rows).
 	// Re-focus composer to expand the bottom context strip after Sandbox sheet dismissed & blurred.
-	pv.composerFocused = true
+	pv.compFocus.composerFocused = true
 	tt.Frame()
 	projTrig, ok := tt.AccessByRole(ui.RolePopUpButton, a.projectDisplayName(tx, proj))
 	if !ok {
@@ -196,7 +196,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 
 	// 6. Standalone Session List Project Filter mobile bottom sheet.
-	a.phoneOnSessionList = true
+	a.compactNavA.phoneOnSessionList = true
 	tt.Frame()
 	tt.Frame()
 	if err := tt.Click(tx.SidebarProjectFilter()); err != nil {
@@ -205,8 +205,8 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "05-sidebar-project-filter-sheet", tt)
-	a.agent.projectFilterOpen = false
-	a.phoneOnSessionList = false
+	a.agent.sidebarSearch.projectFilterOpen = false
+	a.compactNavA.phoneOnSessionList = false
 	tt.Frame()
 
 	// 7. Settings native mobile controls: 46x26 switch, settingsSelect bottom sheet with OnChange, notification grid.
@@ -292,7 +292,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "08a-git-changes-mobile", tt)
-	if gp.filesCollapsed {
+	if gp.splitDrag.filesCollapsed {
 		t.Fatal("expected git changes file list initially expanded")
 	}
 	// Tap a file row -> selects file and auto-collapses file list on phone to maximize diff space.
@@ -302,7 +302,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	}
 	tt.ClickAt(fRow.Bounds.X+fRow.Bounds.W/2, fRow.Bounds.Y+fRow.Bounds.H/2)
 	tt.Frame()
-	if !gp.filesCollapsed {
+	if !gp.splitDrag.filesCollapsed {
 		t.Fatal("expected selecting a file on narrow phone Git Changes pane to auto-collapse file list")
 	}
 	saveMobileRenderPNG(t, dir, "08b-git-changes-collapsed", tt)
@@ -399,11 +399,11 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 	// 3. Bottom-anchored (default pos=5) notification toast swipe-down dismiss!
 	a.prefs.Notifications.Tabs = true
 	a.prefs.Notifications.Position = 5 // BottomRight (default)
-	a.notices.mu.Lock()
-	a.notices.toast = &ActivityEvent{ID: "bottom-swipe-test", Title: "Build Ready", Body: "Swipe down to dismiss", Status: "done"}
-	a.notices.instanceSeq++
-	a.notices.until = time.Now().Add(10 * time.Second)
-	a.notices.mu.Unlock()
+	a.subsystems.notices.mu.Lock()
+	a.subsystems.notices.toast = &ActivityEvent{ID: "bottom-swipe-test", Title: "Build Ready", Body: "Swipe down to dismiss", Status: "done"}
+	a.subsystems.notices.instanceSeq++
+	a.subsystems.notices.until = time.Now().Add(10 * time.Second)
+	a.subsystems.notices.mu.Unlock()
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true})
 	tt.Frame()
 	tt.Frame()
@@ -414,16 +414,16 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "12-bottom-toast-visible", tt)
 	dragFingerSmooth(tt, toastNode.X+toastNode.W/2, toastNode.Y+toastNode.H/2, toastNode.X+toastNode.W/2, toastNode.Y+toastNode.H/2+90, nil)
 	advanceAndFrame(tt, 20*time.Millisecond, 10)
-	a.notices.mu.Lock()
-	stillHasToast := a.notices.toast != nil
-	a.notices.mu.Unlock()
+	a.subsystems.notices.mu.Lock()
+	stillHasToast := a.subsystems.notices.toast != nil
+	a.subsystems.notices.mu.Unlock()
 	if stillHasToast {
 		t.Fatal("expected downward swipe on bottom-anchored notification toast (pos=5) to dismiss it")
 	}
 
 	// 4. Docked Approvals, Ask-Question, and Queued Turns touch ergonomics.
 	sv.status = "running"
-	sv.queuedTurns = []agentsvc.QueuedTurn{
+	sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{
 		{ID: "q1", Prompt: "Follow up on mobile sheet polish"},
 	}
 	sv.pendingRequests = []agentsvc.PendingRequest{
@@ -453,7 +453,7 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 		t.Fatalf("expected >=44pt Ask-Question option row on touch, ok=%v bounds=%+v", ok, optRow.Bounds)
 	}
 	sv.pendingRequests = nil
-	sv.queuedTurns = nil
+	sv.schedUI.queuedTurns = nil
 	sv.status = "idle"
 	tt.Frame()
 
@@ -650,7 +650,7 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 			a.prefs.Interface.Language = "zh-Hans"
 			a.prefs.Interface.Scheme = 2
 			d := false
-			a.platformDesktopOverride = &d
+			a.compactNavB.platformDesktopOverride = &d
 			a.motion = int(motionNatural)
 			if reduceMotion {
 				a.motion = int(motionOff)
@@ -684,7 +684,7 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 			a.applyAgentIndex(snap)
 
 			// Fresh mobile app MUST default to standalone Session List root page!
-			if !a.phoneOnSessionList {
+			if !a.compactNavA.phoneOnSessionList {
 				t.Fatalf("[%s] expected fresh mobile app to default phoneOnSessionList=true", modeName)
 			}
 
@@ -696,9 +696,9 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 
-			if !a.usesPhoneSessionRoot() || !a.phoneOnSessionList || a.compactSidebarOpen {
+			if !a.usesPhoneSessionRoot() || !a.compactNavA.phoneOnSessionList || a.compactNavA.compactSidebarOpen {
 				t.Fatalf("[%s] expected standalone Session List root page active with no drawer, root=%v onList=%v drawer=%v",
-					modeName, a.usesPhoneSessionRoot(), a.phoneOnSessionList, a.compactSidebarOpen)
+					modeName, a.usesPhoneSessionRoot(), a.compactNavA.phoneOnSessionList, a.compactNavA.compactSidebarOpen)
 			}
 			if _, hasDrawerToggle := tt.AccessByRole(ui.RoleButton, tx.HideSidebar()); hasDrawerToggle {
 				t.Fatalf("[%s] unexpected HideSidebar drawer button on standalone mobile Session List", modeName)
@@ -721,7 +721,7 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 				saveMobileRenderPNG(t, dir, "02-phone-push-midflight", tt)
 			}
 			advanceAndFrame(tt, 20*time.Millisecond, 26)
-			if a.phoneOnSessionList {
+			if a.compactNavA.phoneOnSessionList {
 				t.Fatalf("[%s] expected tapping session card to push into Thread view", modeName)
 			}
 			if _, hasDrawer := tt.AccessByRole(ui.RoleButton, tx.ShowSidebar()); hasDrawer {
@@ -740,16 +740,16 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 			chatID := wl.activeWindow().FocusedBlockID
 			a.openExplorerInWorkspace(chatID, projDir)
 			advanceAndFrame(tt, 20*time.Millisecond, 20)
-			if !a.canPopCompactPane() || a.phoneOnSessionList {
-				t.Fatalf("[%s] expected Level 2 Explorer open over Thread, canPop=%v onList=%v", modeName, a.canPopCompactPane(), a.phoneOnSessionList)
+			if !a.canPopCompactPane() || a.compactNavA.phoneOnSessionList {
+				t.Fatalf("[%s] expected Level 2 Explorer open over Thread, canPop=%v onList=%v", modeName, a.canPopCompactPane(), a.compactNavA.phoneOnSessionList)
 			}
 			if err := tt.Click(tx.NavBack()); err != nil {
 				t.Fatalf("[%s] tap Back on Level 2 Explorer: %v", modeName, err)
 			}
 			advanceAndFrame(tt, 20*time.Millisecond, 20)
-			if a.canPopCompactPane() || a.phoneOnSessionList {
+			if a.canPopCompactPane() || a.compactNavA.phoneOnSessionList {
 				t.Fatalf("[%s] expected Level 2 Back to land on Level 1 Thread (not Session List), canPop=%v onList=%v",
-					modeName, a.canPopCompactPane(), a.phoneOnSessionList)
+					modeName, a.canPopCompactPane(), a.compactNavA.phoneOnSessionList)
 			}
 
 			// Live 1:1 left-edge swipe-back from Level 1 Thread peeks Session List underlay and pops to Level 0.
@@ -759,9 +759,9 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 				}
 			})
 			advanceAndFrame(tt, 20*time.Millisecond, 26)
-			if !a.phoneOnSessionList || a.compactSidebarOpen {
+			if !a.compactNavA.phoneOnSessionList || a.compactNavA.compactSidebarOpen {
 				t.Fatalf("[%s] expected left-edge swipe-back on Thread to return to standalone Session List, onList=%v drawer=%v",
-					modeName, a.phoneOnSessionList, a.compactSidebarOpen)
+					modeName, a.compactNavA.phoneOnSessionList, a.compactNavA.compactSidebarOpen)
 			}
 
 			// Light mode check on standalone Session List root page.
@@ -781,7 +781,7 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 				t.Fatalf("[%s] tap New Chat on standalone Session List: %v", modeName, err)
 			}
 			advanceAndFrame(tt, 20*time.Millisecond, 24)
-			if a.phoneOnSessionList {
+			if a.compactNavA.phoneOnSessionList {
 				t.Fatalf("[%s] expected tapping New Chat to push into Thread view", modeName)
 			}
 			_ = sess1
@@ -804,7 +804,7 @@ func TestRecordMobileFullFlowShowcaseVideo(t *testing.T) {
 	a.motion = int(motionNatural)
 	a.prefs.Interface.Motion = int(motionNatural)
 	// Showcase starts with the real default landing page: standalone Session List root page!
-	a.phoneOnSessionList = true
+	a.compactNavA.phoneOnSessionList = true
 
 	// Seed rich multi-project & multi-session state for realistic mobile flows.
 	proj2Dir := t.TempDir()
@@ -920,11 +920,11 @@ func mobileSheetSpring() ui.Animation {
 	// Show default bottom notification capsule -> swipe down to dismiss
 	a.prefs.Notifications.Tabs = true
 	a.prefs.Notifications.Position = 5
-	a.notices.mu.Lock()
-	a.notices.toast = &ActivityEvent{ID: "showcase-toast", Title: "构建就绪", Body: "下滑可关闭通知", Status: "done"}
-	a.notices.instanceSeq++
-	a.notices.until = time.Now().Add(15 * time.Second)
-	a.notices.mu.Unlock()
+	a.subsystems.notices.mu.Lock()
+	a.subsystems.notices.toast = &ActivityEvent{ID: "showcase-toast", Title: "构建就绪", Body: "下滑可关闭通知", Status: "done"}
+	a.subsystems.notices.instanceSeq++
+	a.subsystems.notices.until = time.Now().Add(15 * time.Second)
+	a.subsystems.notices.mu.Unlock()
 	rec.hold60(34)
 	if toastR, ok := tt.Find("构建就绪"); ok {
 		rec.drag60(toastR.X+toastR.W/2, toastR.Y+toastR.H/2, toastR.X+toastR.W/2, toastR.Y+toastR.H/2+92, 18, 18)
@@ -932,7 +932,7 @@ func mobileSheetSpring() ui.Animation {
 
 	// Show queued turn bar + question/approval card (44pt option row interaction)
 	sv.status = "running"
-	sv.queuedTurns = []agentsvc.QueuedTurn{{ID: "q-demo", Prompt: "随后检查暗色与浅色对比度"}}
+	sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{{ID: "q-demo", Prompt: "随后检查暗色与浅色对比度"}}
 	sv.pendingRequests = []agentsvc.PendingRequest{
 		{
 			ID:        "req-demo-1",
@@ -955,13 +955,13 @@ func mobileSheetSpring() ui.Animation {
 	rec.hold60(32)
 	rec.tapRole60(ui.RoleButton, "自然阻尼弹簧", 22)
 	sv.pendingRequests = nil
-	sv.queuedTurns = nil
+	sv.schedUI.queuedTurns = nil
 	sv.status = "idle"
 	rec.hold60(16)
 
 	// Focus composer & raise soft keyboard -> [+] actions sheet -> sandbox sheet -> project sheet -> model & reasoning effort sheet
 	rec.tapAny60(tx.AgentComposerPlaceholder(), 8)
-	pv.composerFocused = true
+	pv.compFocus.composerFocused = true
 	rec.animateIME60(336, 16)
 
 	// [+] action bottom sheet (48pt cards)
@@ -981,11 +981,11 @@ func mobileSheetSpring() ui.Animation {
 	}
 
 	// Dismiss keyboard to show model & reasoning effort sheet full-screen
-	pv.composerFocused = false
+	pv.compFocus.composerFocused = false
 	rec.animateIME60(34, 16)
 
 	// Model & effort bottom sheet: spring entrance -> drag effort slider -> pull up to full height -> swipe down to dismiss
-	pv.modelPickerOpen = true
+	pv.pickerUI.modelPickerOpen = true
 	rec.hold60(32)
 	if grab, ok := tt.AccessByRole(ui.RoleButton, tx.AgentModelPickerLabel()); ok {
 		sliderY := grab.Bounds.Y + 115
@@ -995,7 +995,7 @@ func mobileSheetSpring() ui.Animation {
 	if grab, ok := tt.AccessByRole(ui.RoleButton, tx.AgentModelPickerLabel()); ok {
 		rec.drag60(196, grab.Bounds.Y+10, 196, grab.Bounds.Y+240, 20, 24)
 	} else {
-		pv.modelPickerOpen = false
+		pv.pickerUI.modelPickerOpen = false
 		rec.hold60(20)
 	}
 
@@ -1005,7 +1005,7 @@ func mobileSheetSpring() ui.Animation {
 	if grab, ok := tt.AccessByRole(ui.RoleButton, tx.WorkspaceMenuTooltip()); ok {
 		rec.drag60(196, grab.Bounds.Y+10, 196, grab.Bounds.Y+240, 20, 22)
 	} else {
-		pv.workspacePopoverOpen = false
+		pv.wsGitA.workspacePopoverOpen = false
 		rec.hold60(22)
 	}
 
@@ -1015,7 +1015,7 @@ func mobileSheetSpring() ui.Animation {
 	if pal, ok := tt.Access(tx.PaletteTitle()); ok {
 		rec.drag60(196, pal.Bounds.Y+16, 196, pal.Bounds.Y+240, 20, 22)
 	} else {
-		a.agent.paletteOpen = false
+		a.agent.paletteNav.paletteOpen = false
 		rec.hold60(18)
 	}
 
@@ -1031,7 +1031,7 @@ func mobileSheetSpring() ui.Animation {
 	// 5a. Right panel (parallax push + 48pt launch cards + open file tab + edge swipe back)
 	rpID := a.ensureWorkspaceRightPanelOpen(blk.ID)
 	rec.hold60(34)
-	if rp := a.rightPanels[rpID]; rp != nil {
+	if rp := a.paneMaps.rightPanels[rpID]; rp != nil {
 		rp.addMenuOpen = true
 		rec.hold60(24)
 		rp.addMenuOpen = false
@@ -1123,7 +1123,7 @@ func mobileSheetSpring() ui.Animation {
 	// =========================================================================
 	// 8. Pixel Screensaver (swipe up scale unlock) & Light Mode Session List + thread tour
 	// =========================================================================
-	a.screensaver.open = true
+	a.subsystems.screensaver.open = true
 	rec.hold60(48)
 	rec.drag60(196, 680, 196, 410, 24, 26)
 
@@ -1132,9 +1132,9 @@ func mobileSheetSpring() ui.Animation {
 	rec.setDark(false)
 	rec.hold60(38)
 	rec.tapAny60("Adaptive Layout Thread", 36)
-	pv.modelPickerOpen = true
+	pv.pickerUI.modelPickerOpen = true
 	rec.hold60(34)
-	pv.modelPickerOpen = false
+	pv.pickerUI.modelPickerOpen = false
 	rec.hold60(28)
 }
 
@@ -1213,7 +1213,7 @@ func TestMobileGH10PromptSuggestionLayoutAndPills(t *testing.T) {
 
 	// Focus composer and open soft keyboard (402x874 with 336pt bottom inset).
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.composerFocused = true
+	pv.compFocus.composerFocused = true
 	tt.SetInsets(62, 0, 336, 0)
 	tt.Frame()
 	tt.Frame()
@@ -1280,7 +1280,7 @@ func TestMobileGH11AttachSheetStaysOpenWithoutFlicker(t *testing.T) {
 
 	// Expand composer as happens when user taps input to reveal toolbar row.
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.composerFocused = true
+	pv.compFocus.composerFocused = true
 	for range 20 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
@@ -1297,7 +1297,7 @@ func TestMobileGH11AttachSheetStaysOpenWithoutFlicker(t *testing.T) {
 
 	// Simulate keyboard blur / multiple animation frames (previously caused composer
 	// to collapse into compactCapsuleInline and unmount/strobe the sheet after ~140ms).
-	pv.composerFocused = false
+	pv.compFocus.composerFocused = false
 	for i := range 25 {
 		tt.Advance(20 * time.Millisecond)
 		tt.Frame()
@@ -1333,7 +1333,7 @@ func TestMobileCompactPromptSuggestionAndVoiceBarNoClip(t *testing.T) {
 			tt.SetScale(3)
 			tt.SetInsets(47, 0, 300, 0)
 			pv := a.agent.ensurePaneView(blk.ID)
-			pv.composerFocused = true
+			pv.compFocus.composerFocused = true
 			tt.Frame()
 			tt.Frame()
 
@@ -1390,8 +1390,8 @@ func TestMobileCompactPromptSuggestionAndVoiceBarNoClip(t *testing.T) {
 			if err := rec.Start(filepath.Join(t.TempDir(), "voice.wav")); err != nil {
 				t.Fatalf("start mock voice recorder: %v", err)
 			}
-			a.agent.voice.recorder = rec
-			a.agent.voice.blockID = blk.ID
+			a.agent.mediaModals.voice.recorder = rec
+			a.agent.mediaModals.voice.blockID = blk.ID
 			tt.Frame()
 			tt.Frame()
 			saveMobileRenderPNG(t, dir, "compact-375-voice-recording-bar-"+lang, tt)
@@ -1419,7 +1419,7 @@ func TestMobileMemoryCitationCardAndFooterStyle(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.setLanguage("en")
 	a.prefs.Interface.Scheme = 1
-	sv.turnCompletedAtMs = map[string]int64{"t1": time.Now().UnixMilli()}
+	sv.disclosures.turnCompletedAtMs = map[string]int64{"t1": time.Now().UnixMilli()}
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Check memory sources"},
 		{

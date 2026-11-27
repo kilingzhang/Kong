@@ -2,21 +2,30 @@ package main
 
 import (
 	"fmt"
-	"sort"
-	"strconv"
-	"strings"
-
 	"github.com/egoist/mygo/ui"
-
 	"kong/internal/devicesvc"
 	"kong/locales"
+	"sort"
+	"strings"
 )
 
-func (a *app) renderRightPanelDeviceSurfaceV2(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, rpID string, rp *rightPanelPane, activeSurf *rightPanelSurface,
-	ownerChat *UIBlock, serverID string,
-) {
+type rightPanelDeviceSurfaceCtx struct {
+	theme      *ui.Theme
+	palette    uiPalette
+	tones      agentTones
+	surfaces   agentSurfaceSpec
+	tx         locales.Messages
+	rpID       string
+	pane       *rightPanelPane
+	activeSurf *rightPanelSurface
+	ownerChat  *UIBlock
+	serverID   string
+}
+
+func (a *app) renderRightPanelDeviceSurface(c *ui.Context, dc rightPanelDeviceSurfaceCtx) {
+	t, p, tones, surf, tx := dc.theme, dc.palette, dc.tones, dc.surfaces, dc.tx
+	rpID, rp, activeSurf, ownerChat, serverID := dc.rpID, dc.pane, dc.activeSurf, dc.ownerChat, dc.serverID
+	_, _ = surf, rpID
 	sid := normalizeServerID(serverID)
 	threadID := ""
 	if ownerChat != nil {
@@ -58,7 +67,7 @@ func (a *app) renderRightPanelDeviceSurfaceV2(
 		return
 	}
 
-	if activeSurf.DeviceTarget != nil {
+	if activeSurf.devView.DeviceTarget != nil {
 		a.renderDeviceWorkspace(c, t, p, tones, surf, tx, rpID, rp, activeSurf, ownerChat, sid, threadID, st)
 		return
 	}
@@ -77,7 +86,7 @@ func (a *app) renderDeviceSetupWizard(
 	hubReady, hubBusy := deviceHubReadiness(st.state)
 	stepLabels := []string{tx.DevStepHub(), tx.DevStepSimulators(), tx.DevStepAgent()}
 
-	ui.Scroll(c.Key("dev-wizard-scroll-"+activeSurf.ID)).Fill().TrackScroll(&activeSurf.DevicePickerScroll).ScrollbarAxes(false, true).Children(func() {
+	ui.Scroll(c.Key("dev-wizard-scroll-"+activeSurf.ID)).Fill().TrackScroll(&activeSurf.devMenus.DevicePickerScroll).ScrollbarAxes(false, true).Children(func() {
 		ui.Column(c).FillWidth().Padding(20, 18).Gap(16).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(460).Gap(14).Children(func() {
 				// Header
@@ -496,7 +505,7 @@ func (a *app) renderDevicePicker(
 	}
 
 	ui.Scroll(c.Key("dev-picker-scroll-"+activeSurf.ID)).Grow(1).FillWidth().MinHeight(0).
-		TrackScroll(&activeSurf.DevicePickerScroll).ScrollbarAxes(false, true).Children(func() {
+		TrackScroll(&activeSurf.devMenus.DevicePickerScroll).ScrollbarAxes(false, true).Children(func() {
 		ui.Column(c).FillWidth().Padding(12).Gap(10).Children(func() {
 			// Host installing / starting / failed status banners (DeviceHostUpdates parity)
 			a.renderDeviceHostUpdatesBanner(c, t, p, tones, surf, tx, activeSurf.ID, sid, st)
@@ -711,13 +720,13 @@ func (a *app) renderDeviceWorkspace(
 	tx locales.Messages, rpID string, rp *rightPanelPane, activeSurf *rightPanelSurface,
 	ownerChat *UIBlock, sid, threadID string, st *serverDeviceClientState,
 ) {
-	target := *activeSurf.DeviceTarget
-	if activeSurf.DeviceViewID == "" {
-		a.deviceUI.nextViewSeq++
-		activeSurf.DeviceViewID = fmt.Sprintf("dev-rp-%s-%d", activeSurf.ID, a.deviceUI.nextViewSeq)
+	target := *activeSurf.devView.DeviceTarget
+	if activeSurf.devView.DeviceViewID == "" {
+		a.subsystems.deviceUI.nextViewSeq++
+		activeSurf.devView.DeviceViewID = fmt.Sprintf("dev-rp-%s-%d", activeSurf.ID, a.subsystems.deviceUI.nextViewSeq)
 	}
-	if activeSurf.DevicePresentation == "" {
-		activeSurf.DevicePresentation = "phone"
+	if activeSurf.devView.DevicePresentation == "" {
+		activeSurf.devView.DevicePresentation = "phone"
 	}
 	if target.Name != "" && activeSurf.Title != target.Name {
 		activeSurf.Title = target.Name
@@ -730,7 +739,7 @@ func (a *app) renderDeviceWorkspace(
 	if fgApp == nil && detail != nil {
 		fgApp = detail.ForegroundApp
 	}
-	live := a.deviceUI.viewerState[activeSurf.DeviceViewID]
+	live := a.subsystems.deviceUI.viewerState[activeSurf.devView.DeviceViewID]
 
 	anchorID := rpID
 	if ownerChat != nil {
@@ -742,10 +751,10 @@ func (a *app) renderDeviceWorkspace(
 		ui.Box(c.Key("dev-stage-" + activeSurf.ID)).Grow(1).FillHeight().MinWidth(0).MinHeight(0).Clip().Children(func() {
 			wv := a.ensureDeviceWebView(
 				a.win,
-				&activeSurf.DeviceView,
-				&activeSurf.DeviceViewURL,
-				&activeSurf.DeviceViewTheme,
-				activeSurf.DeviceViewID,
+				&activeSurf.devView.DeviceView,
+				&activeSurf.devView.DeviceViewURL,
+				&activeSurf.devView.DeviceViewTheme,
+				activeSurf.devView.DeviceViewID,
 				target,
 				t.Dark,
 				uiColorHex(p.Accent),
@@ -766,7 +775,7 @@ func (a *app) renderDeviceWorkspace(
 							platLbl = "Android"
 						}
 						modeLbl := tx.DevView3D()
-						if activeSurf.DevicePresentation == "flat" {
+						if activeSurf.devView.DevicePresentation == "flat" {
 							modeLbl = tx.DevViewFlat()
 						}
 						ui.Text(c, fmt.Sprintf("%s · %s", platLbl, modeLbl)).FontSize(11.5).TextColor(tones.Secondary)
@@ -797,814 +806,15 @@ func (a *app) renderDeviceWorkspace(
 			}
 
 			// Floating right-side controls rail
-			a.renderDeviceControlsRail(c, t, p, tones, surf, tx, rpID, rp, activeSurf, anchorID, sid, threadID, target, detail, live, st)
+			a.renderDeviceControlsRail(c, deviceControlsRailArgs{t: t, p: p, tones: tones, surf: surf, tx: tx, rpID: rpID, rp: rp, activeSurf: activeSurf, anchorID: anchorID, sid: sid, threadID: threadID, target: target, detail: detail, live: live, st: st})
 		})
 
 		// Collapsible Device Tools Drawer
-		if activeSurf.DeviceToolsOpen {
+		if activeSurf.devView.DeviceToolsOpen {
 			if surf.HeaderHairline.A > 0 {
 				ui.Box(c).Width(0.5).FillHeight().Shrink(0).Background(surf.HeaderHairline)
 			}
 			a.renderDeviceToolsDrawer(c, t, p, tones, surf, tx, activeSurf, sid, target, detail, fgApp, st)
 		}
 	})
-}
-
-func (a *app) renderDeviceControlsRail(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, rpID string, rp *rightPanelPane, activeSurf *rightPanelSurface,
-	anchorID, sid, threadID string, target deviceTargetRef, detail *devicesvc.DeviceDetail,
-	live deviceViewerLiveState, st *serverDeviceClientState,
-) {
-	isAndroid := target.Platform == devicesvc.PlatformAndroid
-	isDarkDevice := detail != nil && detail.Settings.Appearance == "dark"
-	phoneDisabledReason := ""
-	if live.MjpegMode {
-		phoneDisabledReason = tx.Dev3DDisabledMJPEG()
-	} else if activeSurf.DeviceAxOverlay {
-		phoneDisabledReason = tx.Dev3DDisabledAX()
-	}
-	is3D := activeSurf.DevicePresentation != "flat" && phoneDisabledReason == ""
-
-	closeAllRailMenus := func() {
-		activeSurf.DeviceMoreMenuOpen = false
-		activeSurf.DeviceTextSizeMenuOpen = false
-		activeSurf.DeviceRotateMenuOpen = false
-	}
-
-	railBtn := func(key, label, tip string, icon iconRef, active bool, disabled bool, onClick func()) {
-		if tip == "" {
-			tip = label
-		}
-		b := ui.ButtonBase(c.Key("dev-rail-"+activeSurf.ID+"-"+key)).
-			Size(30, 30).Radius(8).Center().Label(label).Tooltip(tip).Disabled(disabled)
-		fg := tones.Secondary
-		if disabled {
-			fg = tones.Tertiary.Alpha(0.45)
-		} else if active {
-			b.Background(p.AccentContainer)
-			fg = p.AccentOnContainer
-		} else if b.Hovered() {
-			b.Background(p.Hover)
-			fg = p.Text
-		}
-		b.Children(func() {
-			icon.actionView(c, fg)
-		})
-		b.OnClick(onClick)
-	}
-
-	// Floating vertical pill anchored on the right side
-	ui.Column(c.Key("dev-rail-"+activeSurf.ID)).Absolute().Right(10).Top(14).
-		Padding(5).Gap(3).Radius(12).AlignItems(ui.Center).
-		Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).Children(func() {
-		// Home
-		railBtn("home", tx.DevActHome(), "", devHomeIcon, false, false, func() {
-			closeAllRailMenus()
-			a.evalDeviceWebView(activeSurf.DeviceView, `window.__kongDevice && window.__kongDevice.sendAction("home")`)
-		})
-
-		if isAndroid {
-			railBtn("back", tx.DevActBack(), "", backIcon, false, false, func() {
-				closeAllRailMenus()
-				a.evalDeviceWebView(activeSurf.DeviceView, `window.__kongDevice && window.__kongDevice.sendAction("back")`)
-			})
-			railBtn("recents", tx.DevActRecents(), "", devRecentsIcon, false, false, func() {
-				closeAllRailMenus()
-				a.evalDeviceWebView(activeSurf.DeviceView, `window.__kongDevice && window.__kongDevice.sendAction("recents")`)
-			})
-		}
-
-		// Rotate (iOS rotates via viewer; Android opens 4-way orientation popover)
-		railBtn("rotate", tx.DevActRotate(), "", devRotateIcon, activeSurf.DeviceRotateMenuOpen, false, func() {
-			if !isAndroid {
-				closeAllRailMenus()
-				a.evalDeviceWebView(activeSurf.DeviceView, `window.__kongDevice && window.__kongDevice.sendAction("rotate")`)
-				return
-			}
-			was := activeSurf.DeviceRotateMenuOpen
-			closeAllRailMenus()
-			activeSurf.DeviceRotateMenuOpen = !was
-			a.invalidateAllWindows()
-		})
-
-		ui.Box(c).Width(20).Height(0.5).Margin(2, 0).Background(surf.HeaderHairline)
-
-		// Appearance light/dark toggle
-		appIcon := devMoonIcon
-		appTip := tx.DevActDarkAppearance()
-		nextApp := "dark"
-		if isDarkDevice {
-			appIcon = rdHDRIcon
-			appTip = tx.DevActLightAppearance()
-			nextApp = "light"
-		}
-		railBtn("appearance", appTip, "", appIcon, isDarkDevice, false, func() {
-			closeAllRailMenus()
-			a.runDeviceActionAsync(sid, target.HostID, target.DeviceID, devicesvc.ActionInput{
-				Type:  "setAppearance",
-				Value: nextApp,
-			})
-		})
-
-		// Text size popover toggle
-		railBtn("textsize", tx.DevActTextSize(), "", devTextSizeIcon, activeSurf.DeviceTextSizeMenuOpen, false, func() {
-			was := activeSurf.DeviceTextSizeMenuOpen
-			closeAllRailMenus()
-			activeSurf.DeviceTextSizeMenuOpen = !was
-			a.invalidateAllWindows()
-		})
-
-		// Tools drawer toggle
-		railBtn("tools", tx.DevToolsTitle(), "", settingsIcon, activeSurf.DeviceToolsOpen, false, func() {
-			closeAllRailMenus()
-			activeSurf.DeviceToolsOpen = !activeSurf.DeviceToolsOpen
-			if activeSurf.DeviceToolsOpen {
-				a.refreshDeviceDetailAsync(sid, target.HostID, target.DeviceID, true)
-			}
-			a.invalidateAllWindows()
-		})
-
-		// Screenshot
-		railBtn("screenshot", tx.DevActScreenshot(), "", rdCameraIcon, false, activeSurf.DeviceScreenshotBusy, func() {
-			closeAllRailMenus()
-			activeSurf.DeviceScreenshotBusy = true
-			a.invalidateAllWindows()
-			a.saveDeviceScreenshotAsync(sid, target.HostID, target.DeviceID, target.Name, func() {
-				activeSurf.DeviceScreenshotBusy = false
-			})
-		})
-
-		// More menu
-		railBtn("more", tx.DevActMore(), "", rdMoreIcon, activeSurf.DeviceMoreMenuOpen, false, func() {
-			was := activeSurf.DeviceMoreMenuOpen
-			closeAllRailMenus()
-			activeSurf.DeviceMoreMenuOpen = !was
-			a.invalidateAllWindows()
-		})
-
-		ui.Box(c).Width(20).Height(0.5).Margin(2, 0).Background(surf.HeaderHairline)
-
-		// 3D view (disabled while AX overlay or MJPEG fallback is active)
-		view3DTip := firstNonEmptyString(phoneDisabledReason, tx.DevView3D())
-		railBtn("view3d", tx.DevView3D(), view3DTip, devCube3DIcon, is3D, phoneDisabledReason != "", func() {
-			closeAllRailMenus()
-			activeSurf.DevicePresentation = "phone"
-			a.evalDeviceWebView(activeSurf.DeviceView, `window.__kongDevice && window.__kongDevice.setPresentation("phone")`)
-			a.invalidateAllWindows()
-		})
-
-		// Flat view
-		railBtn("viewflat", tx.DevViewFlat(), "", rdResolutionIcon, !is3D, false, func() {
-			closeAllRailMenus()
-			activeSurf.DevicePresentation = "flat"
-			a.evalDeviceWebView(activeSurf.DeviceView, `window.__kongDevice && window.__kongDevice.setPresentation("flat")`)
-			a.invalidateAllWindows()
-		})
-
-		// Reset 3D view
-		if is3D {
-			railBtn("reset3d", tx.DevReset3DView(), "", imgEditResetIcon, false, false, func() {
-				closeAllRailMenus()
-				a.evalDeviceWebView(activeSurf.DeviceView, `window.__kongDevice && window.__kongDevice.resetView()`)
-			})
-		}
-	})
-
-	// Popover menus positioned to the left of the rail
-	if activeSurf.DeviceRotateMenuOpen {
-		orients := []struct{ val, lbl string }{
-			{"portrait", tx.DevOrientPortrait()},
-			{"landscape_left", tx.DevOrientLandscapeLeft()},
-			{"landscape_right", tx.DevOrientLandscapeRight()},
-			{"portrait_upside_down", tx.DevOrientUpsideDown()},
-		}
-		ui.Column(c.Key("dev-pop-rot-"+activeSurf.ID)).Absolute().Right(54).Top(44).Width(164).
-			Padding(5).Gap(2).Radius(11).Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).Children(func() {
-			for _, item := range orients {
-				o := item
-				row := ui.ButtonBase(c.Key("dev-rot-"+activeSurf.ID+"-"+o.val)).FillWidth().Height(28).
-					Padding(0, 9).Radius(7).AlignItems(ui.Center).Justify(ui.Start).Label(o.lbl)
-				if row.Hovered() {
-					row.Background(surf.RowHover)
-				}
-				row.Children(func() {
-					ui.Text(c, o.lbl).FontSize(12).TextColor(p.Text).SingleLine()
-				})
-				row.OnClick(func() {
-					activeSurf.DeviceRotateMenuOpen = false
-					a.runDeviceActionAsync(sid, target.HostID, target.DeviceID, devicesvc.ActionInput{
-						Type:  "setOrientation",
-						Value: o.val,
-					})
-				})
-			}
-		})
-	}
-
-	if activeSurf.DeviceTextSizeMenuOpen {
-		curTS := "default"
-		if detail != nil && detail.Settings.TextSize != "" {
-			curTS = detail.Settings.TextSize
-		}
-		sizes := []struct{ val, lbl string }{
-			{"small", tx.DevTextSizeSmall()},
-			{"default", tx.DevTextSizeDefault()},
-			{"large", tx.DevTextSizeLarge()},
-			{"extra-large", tx.DevTextSizeExtraLarge()},
-		}
-		ui.Column(c.Key("dev-pop-ts-"+activeSurf.ID)).Absolute().Right(54).Top(120).Width(148).
-			Padding(5).Gap(2).Radius(11).Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).Children(func() {
-			for _, item := range sizes {
-				sz := item
-				sel := curTS == sz.val
-				row := ui.ButtonBase(c.Key("dev-ts-"+activeSurf.ID+"-"+sz.val)).FillWidth().Height(28).
-					Padding(0, 9).Radius(7).Gap(6).AlignItems(ui.Center).Justify(ui.Start).Label(sz.lbl)
-				if sel {
-					row.Background(p.AccentContainer.Alpha(0.6))
-				} else if row.Hovered() {
-					row.Background(surf.RowHover)
-				}
-				row.Children(func() {
-					ui.Text(c, sz.lbl).FontSize(12).TextColor(p.Text).Grow(1).SingleLine()
-					if sel {
-						checkIcon.actionView(c, p.Accent)
-					}
-				})
-				row.OnClick(func() {
-					activeSurf.DeviceTextSizeMenuOpen = false
-					a.runDeviceActionAsync(sid, target.HostID, target.DeviceID, devicesvc.ActionInput{
-						Type:  "setTextSize",
-						Value: sz.val,
-					})
-				})
-			}
-		})
-	}
-
-	if activeSurf.DeviceMoreMenuOpen {
-		ui.Column(c.Key("dev-pop-more-"+activeSurf.ID)).Absolute().Right(54).Top(200).Width(196).
-			Padding(5).Gap(2).Radius(11).Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).Children(func() {
-			menuItem := func(key, lbl string, icon iconRef, danger bool, onClick func()) {
-				fg := p.Text
-				icFg := tones.Secondary
-				if danger {
-					fg = p.Danger
-					icFg = p.Danger
-				}
-				row := ui.ButtonBase(c.Key("dev-more-"+activeSurf.ID+"-"+key)).FillWidth().Height(28).
-					Padding(0, 9).Radius(7).Gap(7).AlignItems(ui.Center).Justify(ui.Start).Label(lbl)
-				if row.Hovered() {
-					row.Background(surf.RowHover)
-				}
-				row.Children(func() {
-					icon.actionView(c, icFg).Shrink(0)
-					ui.Text(c, lbl).FontSize(12).TextColor(fg).SingleLine()
-				})
-				row.OnClick(onClick)
-			}
-
-			if a.isDesktopPlatform() {
-				menuItem("float", tx.DevFloatOverChat(), rdPiPIcon, false, func() {
-					activeSurf.DeviceMoreMenuOpen = false
-					a.openFloatingDevice(target, threadID, anchorID)
-					// Hand off the stream cleanly to the floating mini-player without closing the simulator session.
-					a.closeRightPanelSurface(rpID, rp, activeSurf.ID)
-					if len(rp.surfaces) == 0 && a.layout != nil {
-						a.layout.closeBlockWithReplacement(rpID, true)
-					}
-				})
-			}
-			menuItem("picker", tx.DevSwitchDevice(), backIcon, false, func() {
-				activeSurf.DeviceMoreMenuOpen = false
-				a.detachSurfaceDeviceView(activeSurf)
-				activeSurf.DeviceTarget = nil
-				activeSurf.Title = tx.RpSurfaceDevice()
-				a.invalidateAllWindows()
-			})
-			menuItem("close-panel", tx.DevClosePanel(), closeIcon, false, func() {
-				activeSurf.DeviceMoreMenuOpen = false
-				a.closeDeviceSessionAsync(sid, threadID, target.HostID, target.DeviceID, false, nil)
-				a.closeRightPanelSurface(rpID, rp, activeSurf.ID)
-			})
-			ui.Box(c).FillWidth().Height(0.5).Margin(2, 4).Background(surf.HeaderHairline)
-			menuItem("poweroff", tx.DevPowerOff(), devPowerIcon, true, func() {
-				activeSurf.DeviceMoreMenuOpen = false
-				a.detachSurfaceDeviceView(activeSurf)
-				activeSurf.DeviceTarget = nil
-				activeSurf.Title = tx.RpSurfaceDevice()
-				a.closeDeviceSessionAsync(sid, threadID, target.HostID, target.DeviceID, true, func() {
-					a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
-				})
-				a.invalidateAllWindows()
-			})
-		})
-	}
-}
-
-func (a *app) detachSurfaceDeviceView(s *rightPanelSurface) {
-	if s == nil {
-		return
-	}
-	if s.DeviceView != nil && !s.DeviceView.IsDestroyed() {
-		s.DeviceView.Destroy()
-	}
-	s.DeviceView = nil
-	s.DeviceViewURL = ""
-	s.DeviceViewPaused = false
-	if s.DeviceViewID != "" {
-		delete(a.deviceUI.viewerState, s.DeviceViewID)
-		delete(a.deviceUI.viewerTargetByID, s.DeviceViewID)
-		s.DeviceViewID = ""
-	}
-}
-
-func (a *app) renderDeviceToolsDrawer(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, activeSurf *rightPanelSurface, sid string,
-	target deviceTargetRef, detail *devicesvc.DeviceDetail, fgApp *devicesvc.ForegroundApp,
-	st *serverDeviceClientState,
-) {
-	devKey := target.HostID + "\x00" + target.DeviceID
-	isIOS := target.Platform == devicesvc.PlatformIOS
-	busy := st.actionBusy[devKey]
-
-	runAct := func(in devicesvc.ActionInput) {
-		a.runDeviceActionAsync(sid, target.HostID, target.DeviceID, in)
-	}
-
-	sectionTitle := func(lbl string) {
-		ui.Text(c, lbl).FontSize(11).FontWeight(600).TextColor(tones.Secondary).Margin(4, 0, 0, 0)
-	}
-
-	pillBtn := func(key, lbl string, selected, disabled bool, onClick func()) {
-		bg := surf.SegmentTrackBg
-		fg := p.Text
-		if selected {
-			bg = p.AccentContainer
-			fg = p.AccentOnContainer
-		}
-		b := ui.ButtonBase(c.Key("dev-tool-"+activeSurf.ID+"-"+key)).Height(24).Padding(0, 8).Radius(6).
-			Center().Label(lbl).Background(bg).Disabled(disabled)
-		b.Children(func() {
-			ui.Text(c, lbl).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
-		})
-		b.OnClick(onClick)
-	}
-
-	toggleRow := func(key, lbl string, val bool, onChange func(bool)) {
-		v := val
-		ui.Row(c.Key("dev-togrow-" + activeSurf.ID + "-" + key)).FillWidth().MinHeight(28).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, lbl).FontSize(12).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
-			sw := settingsSwitchKeyed(c.Key("dev-tog-"+activeSurf.ID+"-"+key), &v).Label(lbl).Disabled(busy)
-			sw.OnChange(func() { onChange(v) })
-		})
-	}
-
-	ui.Column(c.Key("dev-tools-" + activeSurf.ID)).Width(272).FillHeight().Shrink(0).Background(p.Canvas).Children(func() {
-		// Drawer header
-		ui.Row(c).FillWidth().Height(34).Shrink(0).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.DevToolsTitle()).FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).SingleLine()
-			if busy || st.detailLoading[devKey] {
-				renderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
-			}
-			refBtn := ui.ButtonBase(c.Key("dev-tools-ref-"+activeSurf.ID)).Size(22, 22).Radius(5).Center().
-				Label(tx.ExplorerRefresh()).Tooltip(tx.ExplorerRefresh())
-			if refBtn.Hovered() {
-				refBtn.Background(p.Hover)
-			}
-			refBtn.Children(func() { refreshIcon.actionView(c, tones.Secondary) })
-			refBtn.OnClick(func() {
-				a.refreshDeviceDetailAsync(sid, target.HostID, target.DeviceID, true)
-			})
-			clsBtn := ui.ButtonBase(c.Key("dev-tools-cls-"+activeSurf.ID)).Size(22, 22).Radius(5).Center().
-				Label(tx.RpTabClose()).Tooltip(tx.RpTabClose())
-			if clsBtn.Hovered() {
-				clsBtn.Background(p.Hover)
-			}
-			clsBtn.Children(func() { closeIcon.actionView(c, tones.Secondary) })
-			clsBtn.OnClick(func() {
-				activeSurf.DeviceToolsOpen = false
-				a.invalidateAllWindows()
-			})
-		})
-		if surf.HeaderHairline.A > 0 {
-			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
-		}
-
-		ui.Scroll(c.Key("dev-tools-scroll-"+activeSurf.ID)).Grow(1).FillWidth().MinHeight(0).
-			TrackScroll(&activeSurf.DeviceToolsScroll).ScrollbarAxes(false, true).Children(func() {
-			ui.Column(c).FillWidth().Padding(10).Gap(10).Children(func() {
-				if errMsg := st.actionErr[devKey]; errMsg != "" {
-					ui.Box(c).FillWidth().Padding(7, 9).Radius(7).Background(p.DangerContainer).Children(func() {
-						ui.Text(c, errMsg).FontSize(11).TextColor(p.DangerOnContainer).Selectable()
-					})
-				} else if detail == nil {
-					ui.Row(c).FillWidth().Padding(4, 2).Gap(7).AlignItems(ui.Center).Children(func() {
-						renderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
-						ui.Text(c, tx.DevReadingSettings()).FontSize(11.5).TextColor(tones.Tertiary)
-					})
-				}
-
-				// 0. Host diagnostics (when active host reports a diagnostic note)
-				if hostDiag := strings.TrimSpace(st.state.HostStatuses[target.HostID].Detail); hostDiag != "" {
-					sectionTitle(tx.DevSectionHostDiagnostics())
-					ui.Box(c).FillWidth().Padding(9).Radius(9).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
-						ui.Text(c, hostDiag).FontSize(11.5).TextColor(tones.Secondary).Selectable()
-					})
-				}
-
-				// 1. App section
-				sectionTitle(tx.DevSectionApp())
-				ui.Column(c).FillWidth().Padding(9).Radius(9).Gap(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
-					if fgApp != nil && fgApp.ID != "" {
-						fgTitle := firstNonEmptyString(fgApp.Name, fgApp.ID)
-						ui.Text(c, fgTitle).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
-						if fgApp.ID != fgTitle {
-							ui.Text(c, fgApp.ID).Font(a.monoFontFamily()).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Selectable()
-						}
-						ui.Row(c).Gap(6).Children(func() {
-							pillBtn("relaunch", tx.DevRelaunchApp(), false, busy, func() {
-								runAct(devicesvc.ActionInput{Type: "relaunchApp", AppID: fgApp.ID})
-							})
-							pillBtn("terminate", tx.DevTerminateApp(), false, busy, func() {
-								runAct(devicesvc.ActionInput{Type: "terminateApp", AppID: fgApp.ID})
-							})
-						})
-					} else {
-						ui.Text(c, tx.DevNoForegroundApp()).FontSize(11.5).TextColor(tones.Tertiary)
-					}
-
-					// Open URL
-					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-						inp := ui.TextInputBase(c.Key("dev-url-in-"+activeSurf.ID), &activeSurf.DeviceURLDraft).
-							Placeholder(tx.DevOpenURLPlaceholder()).PlaceholderColor(tones.Tertiary).
-							Grow(1).MinWidth(0).Height(25).Padding(0, 7).Radius(6).
-							FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
-						submitURL := func() {
-							if u := strings.TrimSpace(activeSurf.DeviceURLDraft); u != "" {
-								runAct(devicesvc.ActionInput{Type: "openUrl", URL: u})
-							}
-						}
-						inp.OnSubmit(submitURL)
-						pillBtn("open-url", tx.DevOpen(), false, busy || strings.TrimSpace(activeSurf.DeviceURLDraft) == "", submitURL)
-					})
-
-					// Launch App
-					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-						inp := ui.TextInputBase(c.Key("dev-launch-in-"+activeSurf.ID), &activeSurf.DeviceLaunchAppDraft).
-							Placeholder(tx.DevAppIDPlaceholder()).PlaceholderColor(tones.Tertiary).
-							Grow(1).MinWidth(0).Height(25).Padding(0, 7).Radius(6).
-							FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
-						submitApp := func() {
-							if id := strings.TrimSpace(activeSurf.DeviceLaunchAppDraft); id != "" {
-								runAct(devicesvc.ActionInput{Type: "launchApp", AppID: id})
-							}
-						}
-						inp.OnSubmit(submitApp)
-						pillBtn("launch-app", tx.DevLaunchApp(), false, busy || strings.TrimSpace(activeSurf.DeviceLaunchAppDraft) == "", submitApp)
-					})
-				})
-
-				// 2. Simulator / Emulator Settings
-				if isIOS {
-					sectionTitle(tx.DevSectionSimulator())
-				} else {
-					sectionTitle(tx.DevSectionEmulator())
-				}
-				ui.Column(c).FillWidth().Padding(9).Radius(9).Gap(8).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
-					curApp := ""
-					curTS := "default"
-					curLG := ""
-					curCF := "none"
-					var s devicesvc.DeviceSettings
-					if detail != nil {
-						s = detail.Settings
-						curApp = s.Appearance
-						if s.TextSize != "" {
-							curTS = s.TextSize
-						}
-						curLG = s.LiquidGlass
-						if s.ColorFilter != "" {
-							curCF = s.ColorFilter
-						}
-					}
-
-					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tx.DevAppearanceLabel()).FontSize(11.5).TextColor(tones.Secondary).Grow(1)
-						pillBtn("app-light", tx.SchemeLight(), curApp == "light", busy, func() {
-							runAct(devicesvc.ActionInput{Type: "setAppearance", Value: "light"})
-						})
-						pillBtn("app-dark", tx.SchemeDark(), curApp == "dark", busy, func() {
-							runAct(devicesvc.ActionInput{Type: "setAppearance", Value: "dark"})
-						})
-					})
-
-					ui.Column(c).FillWidth().Gap(4).Children(func() {
-						ui.Text(c, tx.DevActTextSize()).FontSize(11.5).TextColor(tones.Secondary)
-						ui.Row(c).FillWidth().Gap(4).Wrap().Children(func() {
-							for _, ts := range []struct{ v, l string }{
-								{"small", tx.DevTextSizeSmall()},
-								{"default", tx.DevTextSizeDefault()},
-								{"large", tx.DevTextSizeLarge()},
-								{"extra-large", tx.DevTextSizeExtraLarge()},
-							} {
-								item := ts
-								pillBtn("ts-"+item.v, item.l, curTS == item.v, busy, func() {
-									runAct(devicesvc.ActionInput{Type: "setTextSize", Value: item.v})
-								})
-							}
-						})
-					})
-
-					if isIOS {
-						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, tx.DevLiquidGlassLabel()).FontSize(11.5).TextColor(tones.Secondary).Grow(1)
-							pillBtn("lg-clear", tx.DevLiquidGlassClear(), curLG == "clear", busy, func() {
-								runAct(devicesvc.ActionInput{Type: "setLiquidGlass", Value: "clear"})
-							})
-							pillBtn("lg-tinted", tx.DevLiquidGlassTinted(), curLG == "tinted", busy, func() {
-								runAct(devicesvc.ActionInput{Type: "setLiquidGlass", Value: "tinted"})
-							})
-						})
-
-						ui.Column(c).FillWidth().Gap(4).Children(func() {
-							ui.Text(c, tx.DevColorFilterLabel()).FontSize(11.5).TextColor(tones.Secondary)
-							ui.Row(c).FillWidth().Gap(4).Wrap().Children(func() {
-								for _, cf := range []struct{ v, l string }{
-									{"none", tx.DevColorFilterNone()},
-									{"grayscale", tx.DevColorFilterGrayscale()},
-									{"red-green", tx.DevColorFilterRedGreen()},
-									{"green-red", tx.DevColorFilterGreenRed()},
-									{"blue-yellow", tx.DevColorFilterBlueYellow()},
-								} {
-									item := cf
-									pillBtn("cf-"+item.v, item.l, curCF == item.v, busy, func() {
-										runAct(devicesvc.ActionInput{Type: "setColorFilter", Value: item.v})
-									})
-								}
-							})
-						})
-
-						toggleRow("reduce-motion", tx.DevOptReduceMotion(), boolPtrVal(s.ReduceMotion), func(v bool) {
-							runAct(devicesvc.ActionInput{Type: "setToggle", Setting: "reduceMotion", BoolValue: &v})
-						})
-						toggleRow("inc-contrast", tx.DevOptIncreaseContrast(), boolPtrVal(s.IncreaseContrast), func(v bool) {
-							runAct(devicesvc.ActionInput{Type: "setToggle", Setting: "increaseContrast", BoolValue: &v})
-						})
-						toggleRow("red-transp", tx.DevOptReduceTransparency(), boolPtrVal(s.ReduceTransparency), func(v bool) {
-							runAct(devicesvc.ActionInput{Type: "setToggle", Setting: "reduceTransparency", BoolValue: &v})
-						})
-						toggleRow("show-borders", tx.DevOptShowBorders(), boolPtrVal(s.ShowBorders), func(v bool) {
-							runAct(devicesvc.ActionInput{Type: "setToggle", Setting: "showBorders", BoolValue: &v})
-						})
-						toggleRow("voiceover", tx.DevOptVoiceOver(), boolPtrVal(s.VoiceOver), func(v bool) {
-							runAct(devicesvc.ActionInput{Type: "setToggle", Setting: "voiceOver", BoolValue: &v})
-						})
-					} else {
-						ui.Column(c).FillWidth().Gap(4).Children(func() {
-							ui.Text(c, tx.DevOrientationLabel()).FontSize(11.5).TextColor(tones.Secondary)
-							ui.Row(c).FillWidth().Gap(4).Wrap().Children(func() {
-								for _, orient := range []struct{ v, l string }{
-									{"portrait", tx.DevOrientPortrait()},
-									{"landscape_left", tx.DevOrientLandscapeLeft()},
-									{"portrait_upside_down", tx.DevOrientUpsideDown()},
-									{"landscape_right", tx.DevOrientLandscapeRight()},
-								} {
-									item := orient
-									pillBtn("orient-"+item.v, item.l, false, busy, func() {
-										runAct(devicesvc.ActionInput{Type: "setOrientation", Value: item.v})
-									})
-								}
-							})
-						})
-
-						toggleRow("reduce-motion", tx.DevOptReduceMotion(), boolPtrVal(s.ReduceMotion), func(v bool) {
-							runAct(devicesvc.ActionInput{Type: "setToggle", Setting: "reduceMotion", BoolValue: &v})
-						})
-						netOn := true
-						if s.NetworkEnabled != nil {
-							netOn = *s.NetworkEnabled
-						}
-						toggleRow("network", tx.DevOptNetwork(), netOn, func(v bool) {
-							runAct(devicesvc.ActionInput{Type: "setToggle", Setting: "networkEnabled", BoolValue: &v})
-						})
-					}
-				})
-
-				// 3. Accessibility Overlay
-				sectionTitle(tx.DevSectionAccessibility())
-				ui.Column(c).FillWidth().Padding(9).Radius(9).Gap(6).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
-					axVal := activeSurf.DeviceAxOverlay
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tx.DevAxOverlayLabel()).FontSize(12).TextColor(p.Text).Grow(1)
-						sw := settingsSwitchKeyed(c.Key("dev-ax-sw-"+activeSurf.ID), &axVal).Label(tx.DevAxOverlayLabel())
-						sw.OnChange(func() {
-							activeSurf.DeviceAxOverlay = axVal
-							a.evalDeviceWebView(activeSurf.DeviceView, fmt.Sprintf("window.__kongDevice && window.__kongDevice.setAxOverlay(%v)", axVal))
-							a.invalidateAllWindows()
-						})
-					})
-				})
-
-				// 4. Location
-				sectionTitle(tx.DevSectionLocation())
-				ui.Column(c).FillWidth().Padding(9).Radius(9).Gap(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
-					presets := []struct {
-						key      string
-						label    string
-						lat, lng float64
-					}{
-						{"sf", "SF", 37.7749, -122.4194},
-						{"nyc", "NYC", 40.7128, -74.0060},
-						{"lon", "London", 51.5074, -0.1278},
-						{"sto", "Stockholm", 59.3293, 18.0686},
-						{"tyo", "Tokyo", 35.6762, 139.6503},
-					}
-					ui.Row(c).FillWidth().Gap(4).Wrap().Children(func() {
-						for _, pr := range presets {
-							item := pr
-							pillBtn("loc-"+item.key, item.label, false, busy, func() {
-								activeSurf.DeviceLatDraft = strconv.FormatFloat(item.lat, 'f', 4, 64)
-								activeSurf.DeviceLngDraft = strconv.FormatFloat(item.lng, 'f', 4, 64)
-								runAct(devicesvc.ActionInput{Type: "setLocation", Latitude: item.lat, Longitude: item.lng})
-							})
-						}
-					})
-					ui.Row(c).FillWidth().Gap(5).Children(func() {
-						ui.TextInputBase(c.Key("dev-lat-in-"+activeSurf.ID), &activeSurf.DeviceLatDraft).
-							Placeholder("Lat").PlaceholderColor(tones.Tertiary).
-							Grow(1).MinWidth(0).Height(25).Padding(0, 7).Radius(6).
-							FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
-						ui.TextInputBase(c.Key("dev-lng-in-"+activeSurf.ID), &activeSurf.DeviceLngDraft).
-							Placeholder("Lng").PlaceholderColor(tones.Tertiary).
-							Grow(1).MinWidth(0).Height(25).Padding(0, 7).Radius(6).
-							FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
-					})
-					parsedLat, errLat := strconv.ParseFloat(strings.TrimSpace(activeSurf.DeviceLatDraft), 64)
-					parsedLng, errLng := strconv.ParseFloat(strings.TrimSpace(activeSurf.DeviceLngDraft), 64)
-					validLoc := errLat == nil && errLng == nil && parsedLat >= -90 && parsedLat <= 90 && parsedLng >= -180 && parsedLng <= 180
-					ui.Row(c).FillWidth().Gap(6).Children(func() {
-						pillBtn("loc-set", tx.DevSetLocation(), false, busy || !validLoc, func() {
-							if validLoc {
-								runAct(devicesvc.ActionInput{Type: "setLocation", Latitude: parsedLat, Longitude: parsedLng})
-							}
-						})
-						if isIOS {
-							pillBtn("loc-clear", tx.DevClearLocation(), false, busy, func() {
-								activeSurf.DeviceLatDraft = ""
-								activeSurf.DeviceLngDraft = ""
-								runAct(devicesvc.ActionInput{Type: "clearLocation"})
-							})
-						}
-					})
-				})
-
-				// 5. Permissions
-				sectionTitle(tx.DevSectionPermissions())
-				ui.Column(c).FillWidth().Padding(9).Radius(9).Gap(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
-					if activeSurf.DevicePermAppDraft == "" && fgApp != nil && fgApp.ID != "" {
-						activeSurf.DevicePermAppDraft = fgApp.ID
-					}
-					type permOpt struct{ val, lbl string }
-					var perms []permOpt
-					if isIOS {
-						perms = []permOpt{
-							{"camera", tx.DevPermCamera()},
-							{"microphone", tx.DevPermMicrophone()},
-							{"photos", tx.DevPermPhotos()},
-							{"contacts", tx.DevPermContacts()},
-							{"calendar", tx.DevPermCalendar()},
-							{"reminders", tx.DevPermReminders()},
-							{"location", tx.DevPermLocation()},
-							{"notifications", tx.DevPermNotifications()},
-							{"motion", tx.DevPermMotion()},
-							{"media-library", tx.DevPermMediaLibrary()},
-							{"faceid", tx.DevPermFaceID()},
-						}
-					} else {
-						perms = []permOpt{
-							{"camera", tx.DevPermCamera()},
-							{"microphone", tx.DevPermMicrophone()},
-							{"photos", tx.DevPermPhotos()},
-							{"contacts", tx.DevPermContacts()},
-							{"calendar", tx.DevPermCalendar()},
-							{"location", tx.DevPermLocation()},
-							{"notifications", tx.DevPermNotifications()},
-							{"motion", tx.DevPermPhysicalActivity()},
-						}
-					}
-					validPerm := false
-					for _, po := range perms {
-						if po.val == activeSurf.DevicePermSelected {
-							validPerm = true
-							break
-						}
-					}
-					if !validPerm {
-						activeSurf.DevicePermSelected = "camera"
-					}
-					ui.TextInputBase(c.Key("dev-perm-app-"+activeSurf.ID), &activeSurf.DevicePermAppDraft).
-						Placeholder(tx.DevAppIDPlaceholder()).PlaceholderColor(tones.Tertiary).
-						FillWidth().Height(25).Padding(0, 7).Radius(6).
-						FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
-
-					ui.Row(c).FillWidth().Gap(4).Wrap().Children(func() {
-						for _, perm := range perms {
-							pm := perm
-							pillBtn("pm-"+pm.val, pm.lbl, activeSurf.DevicePermSelected == pm.val, false, func() {
-								activeSurf.DevicePermSelected = pm.val
-								a.invalidateAllWindows()
-							})
-						}
-					})
-					appID := strings.TrimSpace(activeSurf.DevicePermAppDraft)
-					ui.Row(c).FillWidth().Gap(5).Children(func() {
-						pillBtn("pm-grant", tx.DevPermGrant(), false, busy || appID == "", func() {
-							runAct(devicesvc.ActionInput{Type: "setPermission", AppID: appID, Permission: activeSurf.DevicePermSelected, Decision: "grant"})
-						})
-						pillBtn("pm-revoke", tx.DevPermRevoke(), false, busy || appID == "", func() {
-							runAct(devicesvc.ActionInput{Type: "setPermission", AppID: appID, Permission: activeSurf.DevicePermSelected, Decision: "revoke"})
-						})
-						if isIOS {
-							pillBtn("pm-reset", tx.DevPermReset(), false, busy || appID == "", func() {
-								runAct(devicesvc.ActionInput{Type: "setPermission", AppID: appID, Permission: activeSurf.DevicePermSelected, Decision: "reset"})
-							})
-						}
-					})
-				})
-
-				// 6. Push Notification (iOS only)
-				if isIOS {
-					sectionTitle(tx.DevSectionPush())
-					ui.Column(c).FillWidth().Padding(9).Radius(9).Gap(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
-						hasFgApp := fgApp != nil && strings.TrimSpace(fgApp.ID) != ""
-						ui.TextInputBase(c.Key("dev-push-in-"+activeSurf.ID), &activeSurf.DevicePushDraft).
-							Placeholder(tx.DevPushPlaceholder()).PlaceholderColor(tones.Tertiary).
-							FillWidth().Height(25).Padding(0, 7).Radius(6).
-							FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
-						pillBtn("push-send", tx.DevSendPush(), false, busy || !hasFgApp || strings.TrimSpace(activeSurf.DevicePushDraft) == "", func() {
-							if !hasFgApp {
-								return
-							}
-							alert := strings.TrimSpace(activeSurf.DevicePushDraft)
-							runAct(devicesvc.ActionInput{
-								Type:  "sendPush",
-								AppID: strings.TrimSpace(fgApp.ID),
-								Payload: map[string]any{
-									"aps": map[string]any{"alert": alert, "sound": "default"},
-								},
-							})
-						})
-						if !hasFgApp {
-							ui.Text(c, tx.DevPushOpenAppFirst()).FontSize(11).TextColor(tones.Tertiary)
-						}
-					})
-
-					// 7. Collapsible Event Log (iOS)
-					evBtn := ui.ButtonBase(c.Key("dev-evlog-tog-"+activeSurf.ID)).FillWidth().Height(26).Padding(0, 4).
-						Gap(5).AlignItems(ui.Center).Justify(ui.Start).Label(tx.DevSectionEventLog())
-					evBtn.Children(func() {
-						if activeSurf.DeviceEventLogOpen {
-							wsChevronDownIcon.actionView(c, tones.Secondary)
-						} else {
-							wsChevronRightIcon.actionView(c, tones.Secondary)
-						}
-						ui.Text(c, tx.DevSectionEventLog()).FontSize(11).FontWeight(600).TextColor(tones.Secondary)
-					})
-					evBtn.OnClick(func() {
-						activeSurf.DeviceEventLogOpen = !activeSurf.DeviceEventLogOpen
-						a.evalDeviceWebView(activeSurf.DeviceView, fmt.Sprintf("window.__kongDevice && window.__kongDevice.setEventLogOpen(%v)", activeSurf.DeviceEventLogOpen))
-						a.invalidateAllWindows()
-					})
-
-					if activeSurf.DeviceEventLogOpen {
-						logs := st.eventLogs[devKey]
-						ui.Column(c).FillWidth().Padding(8).Radius(8).Gap(4).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
-							if len(logs) == 0 {
-								ui.Text(c, tx.DevEventLogEmpty()).FontSize(11).TextColor(tones.Tertiary)
-							} else {
-								start := 0
-								if len(logs) > 25 {
-									start = len(logs) - 25
-								}
-								for i := len(logs) - 1; i >= start; i-- {
-									entry := logs[i]
-									line := entry.Kind
-									if entry.Summary != "" {
-										line += " · " + entry.Summary
-									}
-									ui.Text(c, line).Font(a.monoFontFamily()).FontSize(10.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-								}
-							}
-						})
-					}
-				}
-			})
-		})
-	})
-}
-
-func boolPtrVal(b *bool) bool {
-	return b != nil && *b
 }

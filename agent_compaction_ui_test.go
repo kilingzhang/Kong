@@ -22,7 +22,7 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 	})
 	a.bindActivePaneToSession(sessID)
 	sv := a.agent.ensureSessionView(sessID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.activeTurnID = "turn-1"
 
 	tt := newTester(t, a)
@@ -167,7 +167,18 @@ func TestGroupAgentTurnSegmentsPreservesCommentaryPromotionBeforeCompaction(t *t
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "verify pages"},
 		{ID: "th1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "checking layout"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "commentary", Completed: true, Status: "completed", Text: "All pages verified."},
-		{ID: "c1", TurnID: "t1", Kind: "compaction", Completed: true, Status: "completed", CompactedFromTokens: 240000, CompactedToTokens: 40000, DurationMs: 26000},
+		{
+			ID:         "c1",
+			TurnID:     "t1",
+			Kind:       "compaction",
+			Completed:  true,
+			Status:     "completed",
+			DurationMs: 26000,
+			detailMeta: agentRenderDetailMeta{
+				CompactedFromTokens: 240000,
+				CompactedToTokens:   40000,
+			},
+		},
 	}
 	segs := groupAgentTurnSegments(items, "")
 	if len(segs) != 3 {
@@ -196,7 +207,7 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 	})
 	a.bindActivePaneToSession(sessID)
 	sv := a.agent.ensureSessionView(sessID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 
 	tt := newTester(t, a)
 	tt.SetSize(1080, 760)

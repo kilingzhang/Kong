@@ -267,7 +267,7 @@ func TestSettingsBilingualSearchAndShortcutLocalization(t *testing.T) {
 func TestLiveRetranslationOfPermissionErrorAndPreviewToast(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "Kong", "preferences.json"))
 	a := newApp()
-	a.notices.permission = "authorized"
+	a.subsystems.notices.permission = "authorized"
 	a.setSettingsError(errImportTheme, errors.New("bad color"))
 
 	ttMain := newTester(t, a)
@@ -286,11 +286,11 @@ func TestLiveRetranslationOfPermissionErrorAndPreviewToast(t *testing.T) {
 		t.Fatal("expected localized Authorized permission label")
 	}
 	a.prefs.Notifications.Position = 0
-	a.notices.mu.Lock()
-	a.notices.previewPos = 0
-	a.notices.toast = &ActivityEvent{ID: "notif-pos-preview", Title: a.msg().NotifPreviewTitle(), Body: notificationPositionLabel(a.msg(), 0), Status: "info"}
-	a.notices.until = time.Now().Add(4 * time.Second)
-	a.notices.mu.Unlock()
+	a.subsystems.notices.mu.Lock()
+	a.subsystems.notices.previewPos = 0
+	a.subsystems.notices.toast = &ActivityEvent{ID: "notif-pos-preview", Title: a.msg().NotifPreviewTitle(), Body: notificationPositionLabel(a.msg(), 0), Status: "info"}
+	a.subsystems.notices.until = time.Now().Add(4 * time.Second)
+	a.subsystems.notices.mu.Unlock()
 	ttMain.Frame()
 	if !ttMain.HasText("Notification preview") || !ttMain.HasText("Top left") {
 		t.Fatal("missing English preview toast in main window")
@@ -330,7 +330,7 @@ func TestShortcutConflictShowsLocalizedActionTitle(t *testing.T) {
 	a := newApp()
 	a.prefs.Shortcuts.set("client.settings", "cmd+shift+k")
 	a.prefs.Shortcuts.set("client.sidebar.toggle", "cmd+shift+k")
-	a.shortcuts.query = "cmd+shift+k"
+	a.subsystems.shortcuts.query = "cmd+shift+k"
 
 	a.settings.navigate(settingsCategoryIndex("general"))
 	a.settings.navigateSubpage("shortcuts")

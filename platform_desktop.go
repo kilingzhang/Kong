@@ -13,12 +13,12 @@ const platformDesktop = true
 
 type mobileQRScannerState struct{}
 
-func (*app) openMobileQRScanner()                            {}
-func (*app) closeMobileQRScanner()                           {}
+func (*app) openMobileQRScanner()                           {}
+func (*app) closeMobileQRScanner()                          {}
 func (*app) renderPlatformQRScanner(*ui.Context, uiPalette) {}
-func (*app) agentPickImages(string, bool)                    {}
-func (*app) feedbackPickImages(bool)                         {}
-func ensureMobilePhotosPermission(context.Context) bool      { return false }
+func (*app) agentPickImages(string, bool)                   {}
+func (*app) feedbackPickImages(bool)                        {}
+func ensureMobilePhotosPermission(context.Context) bool     { return false }
 
 func (a *app) openSettings() {
 	a.refreshServerStatus()
@@ -35,13 +35,13 @@ func (a *app) openSettings() {
 		a.invalidateAllWindows()
 		return
 	}
-	if a.settingsWin != nil && !a.settingsWin.IsDestroyed() {
+	if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
 		if a.mainWindowFullScreen() && !a.settings.onFullScreenSpace {
 			// Recreate the window on the active Space.
-			a.settingsWin.Close()
+			a.winLifecycle.settingsWin.Close()
 		} else {
-			a.settingsWin.Show()
-			a.settingsWin.Focus()
+			a.winLifecycle.settingsWin.Show()
+			a.winLifecycle.settingsWin.Focus()
 			if a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) && settingsCategories[a.settings.selected].id == "devices" {
 				a.ensureRemoteHostStatus(true)
 			}
@@ -49,7 +49,7 @@ func (a *app) openSettings() {
 		}
 	}
 	w := mygo.NewWindow(a.settingsWindowOptions())
-	a.settingsWin = w
+	a.winLifecycle.settingsWin = w
 	a.settings.onFullScreenSpace = a.mainWindowFullScreen()
 	a.syncSettingsFullScreenSpace()
 	a.refreshNotificationPermission()
@@ -61,13 +61,13 @@ func (a *app) openSettings() {
 	}
 	w.OnClosed(func() {
 		a.cancelShortcutRecording()
-		if a.settingsWin == w {
-			a.settingsWin = nil
+		if a.winLifecycle.settingsWin == w {
+			a.winLifecycle.settingsWin = nil
 			a.settings.onFullScreenSpace = false
 		}
 	})
 	w.OnFocus(func() {
-		if a.settingsWin != w || a.settings.selected < 0 || a.settings.selected >= len(settingsCategories) {
+		if a.winLifecycle.settingsWin != w || a.settings.selected < 0 || a.settings.selected >= len(settingsCategories) {
 			return
 		}
 		switch settingsCategories[a.settings.selected].id {
@@ -99,7 +99,7 @@ func (a *app) bindFeedbackAttachmentPicker(_ *ui.Context, _ uiPalette, btn ui.El
 }
 
 func (a *app) openRemoteDesktopWindow() bool {
-	if !a.runtimeReady || !a.isDesktopPlatform() {
+	if !a.winLifecycle.runtimeReady || !a.isDesktopPlatform() {
 		return false
 	}
 	st := a.remoteDesktopState()
@@ -107,11 +107,11 @@ func (a *app) openRemoteDesktopWindow() bool {
 	if st.label != "" {
 		title = st.label + " — " + title
 	}
-	if a.desktopWin != nil && !a.desktopWin.IsDestroyed() {
-		a.desktopWin.SetTitle(title)
-		a.desktopWin.Show()
-		a.desktopWin.Focus()
-		a.desktopWin.Invalidate()
+	if a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed() {
+		a.winLifecycle.desktopWin.SetTitle(title)
+		a.winLifecycle.desktopWin.Show()
+		a.winLifecycle.desktopWin.Focus()
+		a.winLifecycle.desktopWin.Invalidate()
 		return true
 	}
 	w := mygo.NewWindow(mygo.WindowOptions{
@@ -127,10 +127,10 @@ func (a *app) openRemoteDesktopWindow() bool {
 		Content:              ui.View(a.remoteDesktopWindowView),
 		Page:                 mygo.PageOptions{DevTools: mygo.DevToolsEnabled},
 	})
-	a.desktopWin = w
+	a.winLifecycle.desktopWin = w
 	w.OnClosed(func() {
-		if a.desktopWin == w {
-			a.desktopWin = nil
+		if a.winLifecycle.desktopWin == w {
+			a.winLifecycle.desktopWin = nil
 			a.closeRemoteDesktop(true)
 		}
 	})
@@ -139,36 +139,36 @@ func (a *app) openRemoteDesktopWindow() bool {
 }
 
 func (a *app) closeRemoteDesktopWindow() {
-	if a.desktopWin != nil && !a.desktopWin.IsDestroyed() {
-		w := a.desktopWin
-		a.desktopWin = nil
+	if a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed() {
+		w := a.winLifecycle.desktopWin
+		a.winLifecycle.desktopWin = nil
 		w.Close()
 	}
 }
 
 func (a *app) toggleRemoteDesktopFullScreen() {
-	if a.desktopWin != nil && !a.desktopWin.IsDestroyed() {
-		a.desktopWin.ToggleFullScreen()
-		a.desktopWin.Invalidate()
+	if a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed() {
+		a.winLifecycle.desktopWin.ToggleFullScreen()
+		a.winLifecycle.desktopWin.Invalidate()
 	}
 }
 
 func (a *app) isRemoteDesktopFullScreen() bool {
-	return a.desktopWin != nil && !a.desktopWin.IsDestroyed() && a.desktopWin.IsFullScreen()
+	return a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed() && a.winLifecycle.desktopWin.IsFullScreen()
 }
 
 // resizeRemoteDesktopWindowToAspect fits the dedicated macOS Remote Desktop
 // window cleanly to the remote display's aspect ratio (plus the 40pt top bar)
 // so there are no wasted black letterbox bars on initial connection.
 func (a *app) resizeRemoteDesktopWindowToAspect(frameW, frameH int) {
-	if a.desktopWin == nil || a.desktopWin.IsDestroyed() || a.desktopWin.IsFullScreen() {
+	if a.winLifecycle.desktopWin == nil || a.winLifecycle.desktopWin.IsDestroyed() || a.winLifecycle.desktopWin.IsFullScreen() {
 		return
 	}
 	if frameW <= 0 || frameH <= 0 {
 		return
 	}
 	const chromeBarH = 40
-	curW, _ := a.desktopWin.Size()
+	curW, _ := a.winLifecycle.desktopWin.Size()
 	if curW < 760 {
 		curW = 1180
 	}
@@ -196,5 +196,5 @@ func (a *app) resizeRemoteDesktopWindowToAspect(frameW, frameH int) {
 	if targetW > 1600 {
 		targetW = 1600
 	}
-	a.desktopWin.SetSize(targetW, targetVideoH+chromeBarH)
+	a.winLifecycle.desktopWin.SetSize(targetW, targetVideoH+chromeBarH)
 }

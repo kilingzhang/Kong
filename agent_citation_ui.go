@@ -36,7 +36,7 @@ type agentCitationCommentState struct {
 }
 
 func (pv *agentPaneView) openAgentCitationComment(citation assistantCitation, start int, anchor ui.Rect) {
-	pv.citationComment = &agentCitationCommentState{
+	pv.citations.citationComment = &agentCitationCommentState{
 		citation: citation, start: start, anchor: anchor,
 		draft: assistantCitationComment(citation), needsFocus: true,
 	}
@@ -44,7 +44,7 @@ func (pv *agentPaneView) openAgentCitationComment(citation assistantCitation, st
 
 func (pv *agentPaneView) openNewAgentCitationComment(citation assistantCitation, start, insertionStart, insertionEnd int, anchor ui.Rect, replaced string) {
 	pv.openAgentCitationComment(citation, start, anchor)
-	state := pv.citationComment
+	state := pv.citations.citationComment
 	state.removeOnCancel = true
 	state.insertionStart, state.insertionEnd = insertionStart, insertionEnd
 	state.replaced = replaced
@@ -347,8 +347,8 @@ func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView
 			}
 			if sideBlockID != "" {
 				spv := a.agent.ensurePaneView(sideBlockID)
-				spv.citationPendingReveal = &cit
-				spv.citationPendingRevealAlt = altCopy
+				spv.citations.citationPendingReveal = &cit
+				spv.citations.citationPendingRevealAlt = altCopy
 				c.Invalidate()
 			}
 			return
@@ -357,22 +357,22 @@ func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView
 			a.agentFocusSessionBlock(cit.ThreadID)
 			if targetBlockID := a.agentSideChatBlockFor(cit.ThreadID); targetBlockID != "" {
 				tpv := a.agent.ensurePaneView(targetBlockID)
-				tpv.citationPendingReveal = &cit
-				tpv.citationPendingRevealAlt = altCopy
+				tpv.citations.citationPendingReveal = &cit
+				tpv.citations.citationPendingRevealAlt = altCopy
 				c.Invalidate()
 			}
 			return
 		}
-		pv.citationPendingReveal = &cit
-		pv.citationPendingRevealAlt = altCopy
+		pv.citations.citationPendingReveal = &cit
+		pv.citations.citationPendingRevealAlt = altCopy
 		a.switchBlockSessionWithDraftProject(blk, cit.ThreadID, "")
 		c.Invalidate()
 		return
 	}
-	rect, ok := pv.itemBounds[cit.MessageID]
+	rect, ok := pv.mdLayout.itemBounds[cit.MessageID]
 	if !ok || rect.H <= 0 {
-		pv.citationPendingReveal = &cit
-		pv.citationPendingRevealAlt = altCopy
+		pv.citations.citationPendingReveal = &cit
+		pv.citations.citationPendingRevealAlt = altCopy
 		c.Invalidate()
 		return
 	}
@@ -398,8 +398,8 @@ func (a *app) agentScrollToCitation(c *ui.Context, pv *agentPaneView, rect ui.Re
 		cp := cands[1]
 		fallbackAlt = &cp
 	}
-	if chat := c.Resolve(pv.chatColHandle); chat.Valid() {
-		roots := pv.citationMessageElementIDs[cit.MessageID]
+	if chat := c.Resolve(pv.mdLayout.chatColHandle); chat.Valid() {
+		roots := pv.citations.citationMessageElementIDs[cit.MessageID]
 	searchLoop:
 		for idx, cand := range cands {
 			for _, root := range roots {
@@ -417,7 +417,7 @@ func (a *app) agentScrollToCitation(c *ui.Context, pv *agentPaneView, rect ui.Re
 			}
 		}
 	}
-	viewport := pv.chatViewportBounds
+	viewport := pv.mdLayout.chatViewportBounds
 	target := pv.scroll.Y + rect.Y - viewport.Y - 120
 	target = max(float32(0), min(target, pv.scroll.MaxY))
 	var glide ui.Animation
@@ -425,19 +425,19 @@ func (a *app) agentScrollToCitation(c *ui.Context, pv *agentPaneView, rect ui.Re
 		glide = a.agentScrollGlideAnim()
 	}
 	pv.scroll.ScrollTo(0, target, glide)
-	pv.citationHighlight = matchedCit
-	pv.citationHighlightAlt = fallbackAlt
-	pv.citationHighlightUntil = c.Now().Add(citationHighlightTime)
-	pv.pinnedBottom = false
+	pv.citations.citationHighlight = matchedCit
+	pv.citations.citationHighlightAlt = fallbackAlt
+	pv.citations.citationHighlightUntil = c.Now().Add(citationHighlightTime)
+	pv.creating.pinnedBottom = false
 }
 
 func (a *app) renderAgentCitationHighlight(c *ui.Context, p uiPalette, pv *agentPaneView, messageID string, root uint64, el ui.Element) {
-	cit := pv.citationHighlight
-	altCit := pv.citationHighlightAlt
-	until := pv.citationHighlightUntil
-	comment := pv.citationComment
+	cit := pv.citations.citationHighlight
+	altCit := pv.citations.citationHighlightAlt
+	until := pv.citations.citationHighlightUntil
+	comment := pv.citations.citationComment
 	commenting := comment != nil && comment.citation.MessageID == messageID &&
-		(comment.citation.ThreadID == "" || comment.citation.ThreadID == pv.lastSessionID)
+		(comment.citation.ThreadID == "" || comment.citation.ThreadID == pv.scrollAnchor.lastSessionID)
 	if commenting {
 		cit = comment.citation
 		altCit = nil
@@ -445,7 +445,7 @@ func (a *app) renderAgentCitationHighlight(c *ui.Context, p uiPalette, pv *agent
 		return
 	}
 
-	chat := c.Resolve(pv.chatColHandle)
+	chat := c.Resolve(pv.mdLayout.chatColHandle)
 	if !chat.Valid() {
 		return
 	}
@@ -515,7 +515,7 @@ func (a *app) renderAgentCitationCommentEditor(
 	group ui.Element,
 	onSend func(string),
 ) {
-	state := pv.citationComment
+	state := pv.citations.citationComment
 	if state == nil {
 		return
 	}
@@ -523,7 +523,7 @@ func (a *app) renderAgentCitationCommentEditor(
 		action := state.action
 		state.action = 0
 		a.finishAgentCitationComment(c, pv, action, true, onSend)
-		if pv.citationComment == nil {
+		if pv.citations.citationComment == nil {
 			return
 		}
 	}
@@ -560,7 +560,7 @@ func (a *app) renderAgentCitationCommentEditor(
 			iconSz = 14
 			titleSize = 15
 		}
-		ui.Row(c.Key("citation-comment-hdr-"+blk.ID)).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Row(c.Key("citation-comment-hdr-" + blk.ID)).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Image(c, citationQuoteSVG).Size(iconSz, iconSz).Shrink(0).TextColor(p.Accent)
 			ui.Text(c, title).FontSize(titleSize).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
 		})
@@ -582,7 +582,7 @@ func (a *app) renderAgentCitationCommentEditor(
 		}
 		tooLong := assistantCitationRuneLen(state.draft) > assistantCitationMaxCommentLength
 		input := ui.TextAreaBase(c.Key("citation-comment-in-"+blk.ID), &state.draft).
-			Bind(&pv.citationCommentHandle).
+			Bind(&pv.citations.citationCommentHandle).
 			FillWidth().MinWidth(0).Lines(2, 5).
 			Padding(fieldPadY, fieldPadX).Radius(fieldRadius).
 			FontSize(inputFontSize).LineHeight(1.45).TextColor(p.Text).
@@ -598,7 +598,7 @@ func (a *app) renderAgentCitationCommentEditor(
 		if state.needsFocus {
 			state.needsFocus = false
 			input.SetTextSelection(utf8.RuneCountInString(state.draft), utf8.RuneCountInString(state.draft))
-			pv.citationCommentHandle.Focus(c)
+			pv.citations.citationCommentHandle.Focus(c)
 		}
 		send := func() { a.finishAgentCitationComment(c, pv, citationCommentSend, true, onSend) }
 		input.OnShortcut(ui.Cmd, ui.KeyEnter, send)
@@ -723,13 +723,13 @@ func (a *app) renderAgentCitationCommentEditor(
 }
 
 func (a *app) finishAgentCitationComment(c *ui.Context, pv *agentPaneView, action agentCitationCommentAction, focusComposer bool, onSend func(string)) {
-	state := pv.citationComment
+	state := pv.citations.citationComment
 	if state == nil || (action != citationCommentCancel && assistantCitationRuneLen(state.draft) > assistantCitationMaxCommentLength) {
 		return
 	}
 
-	pv.citationComment = nil
-	in := c.Resolve(pv.composerHandle)
+	pv.citations.citationComment = nil
+	in := c.Resolve(pv.compFocus.composerHandle)
 	if !in.Valid() {
 		c.Invalidate()
 		return
@@ -752,7 +752,7 @@ func (a *app) finishAgentCitationComment(c *ui.Context, pv *agentPaneView, actio
 		break
 	}
 	if focusComposer {
-		pv.composerHandle.Focus(c)
+		pv.compFocus.composerHandle.Focus(c)
 	}
 	c.Invalidate()
 }

@@ -27,7 +27,7 @@ func newEmptyFluidTestApp(lang string, material int, dark bool, motion motionMod
 	a.prefs.Interface.Motion = int(motion)
 	a.motion = int(motion)
 	a.prefs.Interface.OnboardingCompleted = true
-	a.onboarding.open = false
+	a.subsystems.onboarding.open = false
 	return a
 }
 

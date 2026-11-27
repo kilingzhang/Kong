@@ -38,7 +38,7 @@ func TestSettingsServerCardAndSidebarStatus(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.server.adopted = true
+	a.server.connLife.adopted = true
 	a.server.status = kongd.ServerStatus{
 		Running:     true,
 		PID:         9876,
@@ -148,14 +148,14 @@ func TestServerStatusRefreshPreservesUnsubmittedText(t *testing.T) {
 	a := newApp()
 	st := kongd.ServerStatus{Settings: kongd.ServerSettings{Hostname: "saved", ControlURL: "https://controlplane.tailscale.com"}}
 	a.acceptServerStatus(st)
-	a.server.draft.Hostname = "editing"
+	a.server.prefsSync.draft.Hostname = "editing"
 	a.acceptServerStatus(st)
-	if a.server.draft.Hostname != "editing" {
+	if a.server.prefsSync.draft.Hostname != "editing" {
 		t.Fatal("periodic refresh discarded current edit")
 	}
 	st.Settings.Hostname = "changed-elsewhere"
 	a.acceptServerStatus(st)
-	if a.server.draft.Hostname != "changed-elsewhere" {
+	if a.server.prefsSync.draft.Hostname != "changed-elsewhere" {
 		t.Fatal("external settings change was not reflected")
 	}
 }
@@ -164,8 +164,8 @@ func TestServerTaggedNodeDisablesAccountRestriction(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.server.draft.TailscaleEnabled = true
-	a.server.draft.TailscaleMode = "tsnet"
+	a.server.prefsSync.draft.TailscaleEnabled = true
+	a.server.prefsSync.draft.TailscaleMode = "tsnet"
 	a.server.status.Settings.TailscaleEnabled = true
 	a.server.status.Settings.TailscaleMode = "tsnet"
 	a.server.status.Network = kongd.NetworkStatus{SignedIn: true, LoginName: "test@example.com", Tags: []string{"tag:server"}}
@@ -248,16 +248,16 @@ func TestServerConfirmationCancelsOnReturnAndRunsOnlyExplicitAction(t *testing.T
 	a.prefs.Interface.Language = "en"
 	calls := 0
 	show := func() {
-		a.server.confirmOpen = true
-		a.server.confirmTitle = "Stop Kong Server?"
-		a.server.confirmDetail = "All clients disconnect."
-		a.server.confirmLabel = "Stop Server"
-		a.server.confirmAction = func() { calls++ }
+		a.server.confirmModal.confirmOpen = true
+		a.server.confirmModal.confirmTitle = "Stop Kong Server?"
+		a.server.confirmModal.confirmDetail = "All clients disconnect."
+		a.server.confirmModal.confirmLabel = "Stop Server"
+		a.server.confirmModal.confirmAction = func() { calls++ }
 	}
 	show()
 	tt := testpreview.NewTester(t, func(c *ui.Context) { ui.Column(c).Fill(); a.serverConfirmation(c, uiColors(false)) }, 680, 560)
 	tt.Key(0, ui.KeyEnter)
-	if a.server.confirmOpen || calls != 0 {
+	if a.server.confirmModal.confirmOpen || calls != 0 {
 		t.Fatal("Return must cancel without stopping server")
 	}
 	show()
@@ -265,7 +265,7 @@ func TestServerConfirmationCancelsOnReturnAndRunsOnlyExplicitAction(t *testing.T
 	if err := tt.Click("Stop Server"); err != nil {
 		t.Fatal(err)
 	}
-	if a.server.confirmOpen || calls != 1 {
+	if a.server.confirmModal.confirmOpen || calls != 1 {
 		t.Fatal("explicit action did not execute once")
 	}
 }
@@ -308,19 +308,19 @@ func TestServerTextFieldsCommitOnFocusLossAndKeepDirtyDraft(t *testing.T) {
 			focusServerTestField(t, tt, field.label)
 			tt.Key(ui.Super, ui.KeyA)
 			tt.Type(field.value)
-			if a.server.settingsQueued {
+			if a.server.prefsSync.settingsQueued {
 				t.Fatal("typing submitted an operation before focus left")
 			}
 			updated := st
 			updated.Settings.Hostname = "changed-elsewhere"
 			a.acceptServerStatus(updated)
 			tt.Frame()
-			actual := a.server.draft.Hostname
+			actual := a.server.prefsSync.draft.Hostname
 			if actual != field.value {
-				t.Fatalf("status refresh overwrote field: want %q, got %q; dirty=%v", field.value, actual, a.server.settingsDirty)
+				t.Fatalf("status refresh overwrote field: want %q, got %q; dirty=%v", field.value, actual, a.server.prefsSync.settingsDirty)
 			}
 			tt.Key(0, ui.KeyTab)
-			if !a.server.settingsQueued {
+			if !a.server.prefsSync.settingsQueued {
 				t.Fatal("leaving edited field did not queue a commit")
 			}
 		})
@@ -344,7 +344,7 @@ func TestServerFieldUnmountCommitsAndUnchangedBlurDoesNotSubmit(t *testing.T) {
 	}, 680, 1500)
 	focusServerTestField(t, tt, "Preferred Hostname")
 	tt.Key(0, ui.KeyTab)
-	if a.server.settingsQueued || a.server.clientQueued {
+	if a.server.prefsSync.settingsQueued || a.server.prefsSync.clientQueued {
 		t.Fatal("unchanged focus loss submitted settings")
 	}
 	focusServerTestField(t, tt, "Preferred Hostname")
@@ -352,31 +352,31 @@ func TestServerFieldUnmountCommitsAndUnchangedBlurDoesNotSubmit(t *testing.T) {
 	tt.Type("leaving-server")
 	shown = false
 	tt.Frame()
-	if !a.server.settingsQueued {
+	if !a.server.prefsSync.settingsQueued {
 		t.Fatal("leaving Server page discarded an unsubmitted edit")
 	}
 }
 
 func TestServerRepeatedCommitMatchesInFlightSnapshot(t *testing.T) {
 	a := newApp()
-	a.server.draft = kongd.ServerSettings{Hostname: "in-flight"}
-	snapshot := a.server.draft
-	a.server.settingsInFlight = &snapshot
+	a.server.prefsSync.draft = kongd.ServerSettings{Hostname: "in-flight"}
+	snapshot := a.server.prefsSync.draft
+	a.server.prefsSync.settingsInFlight = &snapshot
 	a.applyServerSettings()
 	a.applyServerSettings()
-	if a.server.settingsQueued {
+	if a.server.prefsSync.settingsQueued {
 		t.Fatal("repeated blur queued an identical settings request")
 	}
 	desired := a.prefs.Server
-	a.server.clientInFlight = &desired
+	a.server.prefsSync.clientInFlight = &desired
 	a.updateServerClientPreferences()
 	a.updateServerClientPreferences()
-	if a.server.clientQueued {
+	if a.server.prefsSync.clientQueued {
 		t.Fatal("repeated blur queued an identical client request")
 	}
-	a.server.draft.Hostname = "newer-edit"
+	a.server.prefsSync.draft.Hostname = "newer-edit"
 	a.applyServerSettings()
-	if !a.server.settingsQueued {
+	if !a.server.prefsSync.settingsQueued {
 		t.Fatal("newer edit was not queued behind in-flight request")
 	}
 }
@@ -403,7 +403,7 @@ func TestServerHostnameCommitsWhenWindowLosesFocus(t *testing.T) {
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("window-blur")
 	tt.SetFocused(false)
-	if !a.server.settingsQueued {
+	if !a.server.prefsSync.settingsQueued {
 		t.Fatal("window focus loss did not commit the edited hostname")
 	}
 }
@@ -489,19 +489,19 @@ func TestServerVersionPopoverCompactGeometryAndDismissal(t *testing.T) {
 		t.Fatal("unexpected footer")
 	}
 	tt.Key(0, ui.KeyEscape)
-	if a.server.infoOpen {
+	if a.server.pairModal.infoOpen {
 		t.Fatal("Escape did not dismiss info popover")
 	}
 	if err := tt.Click("Server Information"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.server.infoOpen {
+	if !a.server.pairModal.infoOpen {
 		t.Fatal("info button did not reopen popover")
 	}
 	if err := tt.Click("Server Information"); err != nil {
 		t.Fatal(err)
 	}
-	if a.server.infoOpen {
+	if a.server.pairModal.infoOpen {
 		t.Fatal("info button did not toggle popover closed")
 	}
 }
@@ -509,7 +509,7 @@ func TestServerVersionPopoverCompactGeometryAndDismissal(t *testing.T) {
 func TestStoppedServerRejectsLateRunningStatus(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.stopRequested = true
+	a.server.connLife.stopRequested = true
 	a.server.connected = false
 	a.acceptServerStatus(kongd.ServerStatus{Running: true, PID: 1234, ClientCount: 1})
 	a.settings.navigate(settingsCategoryIndex("devices"))
@@ -629,32 +629,32 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 	if err := tt.Click("Sign In…"); err != nil {
 		t.Fatalf("click Sign In…: %v", err)
 	}
-	if !a.server.signInOpen || !tt.HasText("Choose a hostname, optional tags, and a control server for this Mac.") {
+	if !a.server.tsSignIn.signInOpen || !tt.HasText("Choose a hostname, optional tags, and a control server for this Mac.") {
 		t.Fatal("expected TailnetSignInSheet to open")
 	}
-	a.server.signInHostname = "-bad-host-"
+	a.server.tsSignIn.signInHostname = "-bad-host-"
 	a.submitTailnetSignIn()
-	if a.server.signInErrKind != "hostname" {
-		t.Fatalf("expected hostname validation error, got %q", a.server.signInErrKind)
+	if a.server.tsSignIn.signInErrKind != "hostname" {
+		t.Fatalf("expected hostname validation error, got %q", a.server.tsSignIn.signInErrKind)
 	}
 
-	a.server.signInHostname = "office-mac"
-	a.server.signInTags = "tag:bad_tag"
+	a.server.tsSignIn.signInHostname = "office-mac"
+	a.server.tsSignIn.signInTags = "tag:bad_tag"
 	a.submitTailnetSignIn()
-	if a.server.signInErrKind != "tags" {
-		t.Fatalf("expected tags validation error, got %q", a.server.signInErrKind)
+	if a.server.tsSignIn.signInErrKind != "tags" {
+		t.Fatalf("expected tags validation error, got %q", a.server.tsSignIn.signInErrKind)
 	}
 
 	// Test interactive multi-tag chip editing inside TailnetSignInSheet (auto tag: prefix, batch add, chip removal).
-	a.server.signInTags = ""
-	a.server.signInErrKind = ""
-	a.server.signInTagInput = "dev, gpu, tag:dev"
+	a.server.tsSignIn.signInTags = ""
+	a.server.tsSignIn.signInErrKind = ""
+	a.server.tsSignIn.signInTagInput = "dev, gpu, tag:dev"
 	tt.Frame()
 	if err := tt.Click("Add"); err != nil {
 		t.Fatalf("click Add in sign-in sheet: %v", err)
 	}
-	if a.server.signInTags != "tag:dev,tag:gpu" || a.server.signInTagInput != "" {
-		t.Fatalf("expected sign-in chips tag:dev,tag:gpu with cleared input, got tags=%q input=%q", a.server.signInTags, a.server.signInTagInput)
+	if a.server.tsSignIn.signInTags != "tag:dev,tag:gpu" || a.server.tsSignIn.signInTagInput != "" {
+		t.Fatalf("expected sign-in chips tag:dev,tag:gpu with cleared input, got tags=%q input=%q", a.server.tsSignIn.signInTags, a.server.tsSignIn.signInTagInput)
 	}
 	if !tt.HasText("tag:dev") || !tt.HasText("tag:gpu") {
 		t.Fatal("expected tag:dev and tag:gpu chips to render inside TailnetSignInSheet")
@@ -662,40 +662,40 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 	if err := tt.Click("Remove tag:gpu"); err != nil {
 		t.Fatalf("click Remove tag:gpu chip: %v", err)
 	}
-	if a.server.signInTags != "tag:dev" {
-		t.Fatalf("expected removing chip to leave tag:dev, got %q", a.server.signInTags)
+	if a.server.tsSignIn.signInTags != "tag:dev" {
+		t.Fatalf("expected removing chip to leave tag:dev, got %q", a.server.tsSignIn.signInTags)
 	}
 
-	a.server.signInTags = "tag:dev"
-	a.server.signInControlURL = "ftp://invalid.example.com"
+	a.server.tsSignIn.signInTags = "tag:dev"
+	a.server.tsSignIn.signInControlURL = "ftp://invalid.example.com"
 	a.submitTailnetSignIn()
 	tt.Frame()
-	if a.server.signInErrKind != "control" || !tt.HasText("Use an http or https URL, like https://control.example.com.") {
-		t.Fatalf("expected control server validation error banner, got %q", a.server.signInErrKind)
+	if a.server.tsSignIn.signInErrKind != "control" || !tt.HasText("Use an http or https URL, like https://control.example.com.") {
+		t.Fatalf("expected control server validation error banner, got %q", a.server.tsSignIn.signInErrKind)
 	}
 
 	// Expand "Use an auth key…" disclosure and then dismiss sheet via Cancel.
 	if err := tt.Click("Use an auth key…"); err != nil {
 		t.Fatalf("click Use an auth key…: %v", err)
 	}
-	if !a.server.signInAuthKeyOpen || !tt.HasText("Optional pre-authentication key for unattended sign-in.") {
+	if !a.server.tsSignIn.signInAuthKeyOpen || !tt.HasText("Optional pre-authentication key for unattended sign-in.") {
 		t.Fatal("expected Auth Key disclosure to expand")
 	}
 	if err := tt.Click("Cancel"); err != nil {
 		t.Fatalf("click Cancel on TailnetSignInSheet: %v", err)
 	}
-	if a.server.signInOpen {
+	if a.server.tsSignIn.signInOpen {
 		t.Fatal("expected Cancel to close TailnetSignInSheet")
 	}
 
 	// Verify Ready to connect… enrollment state (Reopen + browserOpenFailed fallback + Cancel).
 	var openedURLs []string
-	a.server.openExternalURL = func(raw string) error {
+	a.server.tsSignIn.openExternalURL = func(raw string) error {
 		openedURLs = append(openedURLs, raw)
 		return nil
 	}
-	a.server.pendingAuthURL = "https://hs.example.net/register/nodekey:abc"
-	a.server.browserOpenFailed = true
+	a.server.tsSignIn.pendingAuthURL = "https://hs.example.net/register/nodekey:abc"
+	a.server.tsSignIn.browserOpenFailed = true
 	tt.Frame()
 	if !tt.HasText("Ready to connect…") || !tt.HasText("Kong couldn’t open your browser. Use Reopen to try again.") {
 		t.Fatal("expected Ready to connect… with browser-open fallback subtitle")
@@ -703,13 +703,13 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 	if err := tt.Click("Reopen"); err != nil {
 		t.Fatalf("click Reopen: %v", err)
 	}
-	if len(openedURLs) != 1 || openedURLs[0] != "https://hs.example.net/register/nodekey:abc" || a.server.browserOpenFailed {
+	if len(openedURLs) != 1 || openedURLs[0] != "https://hs.example.net/register/nodekey:abc" || a.server.tsSignIn.browserOpenFailed {
 		t.Fatalf("expected Reopen to invoke openExternalURL and clear browserOpenFailed, got %+v", openedURLs)
 	}
 	if err := tt.Click("Cancel"); err != nil {
 		t.Fatalf("click Cancel during Ready to connect: %v", err)
 	}
-	if a.server.pendingAuthURL != "" {
+	if a.server.tsSignIn.pendingAuthURL != "" {
 		t.Fatal("expected Cancel to clear pendingAuthURL")
 	}
 
@@ -749,24 +749,24 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 		t.Fatalf("expected enabled checked ACL switch for untagged node, got %+v (ok=%v)", aclSw, ok)
 	}
 	tt.ClickAt(aclSw.Bounds.X+aclSw.Bounds.W/2, aclSw.Bounds.Y+aclSw.Bounds.H/2)
-	if a.server.draft.RestrictAccount || !a.server.draft.AllowTailnetMembers {
-		t.Fatalf("toggling ACL switch off must set RestrictAccount=false and AllowTailnetMembers=true, got %+v", a.server.draft)
+	if a.server.prefsSync.draft.RestrictAccount || !a.server.prefsSync.draft.AllowTailnetMembers {
+		t.Fatalf("toggling ACL switch off must set RestrictAccount=false and AllowTailnetMembers=true, got %+v", a.server.prefsSync.draft)
 	}
 
 	// Test multi-tag editing on the main Tailscale card (adding multiple chips, removing a chip, invalid hint, pending-sync notice).
-	a.server.tagsInput = "dev, remote"
+	a.server.tsSignIn.tagsInput = "dev, remote"
 	tt.Frame()
 	if err := tt.Click("Add"); err != nil {
 		t.Fatalf("click Add on main card: %v", err)
 	}
-	if a.server.draft.AdvertiseTags != "tag:dev,tag:remote" || !tt.HasText("tag:dev") || !tt.HasText("tag:remote") {
-		t.Fatalf("expected main card tags tag:dev,tag:remote, got %q", a.server.draft.AdvertiseTags)
+	if a.server.prefsSync.draft.AdvertiseTags != "tag:dev,tag:remote" || !tt.HasText("tag:dev") || !tt.HasText("tag:remote") {
+		t.Fatalf("expected main card tags tag:dev,tag:remote, got %q", a.server.prefsSync.draft.AdvertiseTags)
 	}
 	if err := tt.Click("Remove tag:remote"); err != nil {
 		t.Fatalf("click Remove tag:remote on main card: %v", err)
 	}
-	if a.server.draft.AdvertiseTags != "tag:dev" {
-		t.Fatalf("expected removing tag:remote to leave tag:dev, got %q", a.server.draft.AdvertiseTags)
+	if a.server.prefsSync.draft.AdvertiseTags != "tag:dev" {
+		t.Fatalf("expected removing tag:remote to leave tag:dev, got %q", a.server.prefsSync.draft.AdvertiseTags)
 	}
 
 	// Verify Simplified Chinese (zh-Hans) with Animation Style: Off and non-colliding Client Name label.
@@ -797,9 +797,9 @@ func TestServerPairingPopoverCentersCopyAndQR(t *testing.T) {
 		t.Fatal(err)
 	}
 	expiresAt := time.Now().Add(5 * time.Minute)
-	a.server.pairing = kongd.PairingInfo{Code: "kong://pair?b=test", PIN: "123456", ExpiresAt: expiresAt}
-	a.server.qr = ui.NewBitmap(code.Image(448))
-	a.server.pairOpen = true
+	a.server.pairModal.pairing = kongd.PairingInfo{Code: "kong://pair?b=test", PIN: "123456", ExpiresAt: expiresAt}
+	a.server.pairModal.qr = ui.NewBitmap(code.Image(448))
+	a.server.pairModal.pairOpen = true
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 760)
 	if _, ok := tt.AccessByRole(ui.RoleButton, "取消"); !ok {
@@ -834,7 +834,7 @@ func TestServerPairingPopoverCentersCopyAndQR(t *testing.T) {
 	}
 
 	// Verify expired copy and regenerate CTA.
-	a.server.pairing.ExpiresAt = time.Now().Add(-time.Second)
+	a.server.pairModal.pairing.ExpiresAt = time.Now().Add(-time.Second)
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleText, "配对码已过期"); !ok {
 		t.Fatalf("missing expired pairing text in %v", tt.Texts())
@@ -847,7 +847,7 @@ func TestServerPairingPopoverCentersCopyAndQR(t *testing.T) {
 	}
 
 	// Verify instant Device Paired confirmation closes cleanly on Done.
-	a.server.pairedConfirmClient = "iPhone"
+	a.server.pairModal.pairedConfirmClient = "iPhone"
 	tt.Frame()
 	if !tt.HasText("设备配对成功") {
 		t.Fatalf("missing paired confirmation title in %v", tt.Texts())
@@ -855,7 +855,7 @@ func TestServerPairingPopoverCentersCopyAndQR(t *testing.T) {
 	if err := tt.Click("完成"); err != nil {
 		t.Fatalf("click Done on paired confirmation: %v", err)
 	}
-	if a.server.pairOpen || a.server.pairedConfirmClient != "" {
-		t.Fatalf("expected Done to close pairing modal cleanly: open=%v client=%q", a.server.pairOpen, a.server.pairedConfirmClient)
+	if a.server.pairModal.pairOpen || a.server.pairModal.pairedConfirmClient != "" {
+		t.Fatalf("expected Done to close pairing modal cleanly: open=%v client=%q", a.server.pairModal.pairOpen, a.server.pairModal.pairedConfirmClient)
 	}
 }

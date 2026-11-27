@@ -142,7 +142,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	a.setTestAgentService(svc)
 	attachTestTerminalKongd(t, a)
 	a.applyAgentIndex(snap)
-	a.agent.selectedProjectID = proj1.ID
+	a.agent.sidebarSearch.selectedProjectID = proj1.ID
 
 	ctxWin := int64(128000)
 	sv1 := a.agent.ensureSessionView(sess1.ID)
@@ -153,7 +153,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	}
 
 	var launched []string
-	a.openInAppHook = func(appID, dirPath string) error {
+	a.paneMaps.openInAppHook = func(appID, dirPath string) error {
 		launched = append(launched, appID+":"+dirPath)
 		return nil
 	}
@@ -420,10 +420,10 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	if !a.isWireInspectorOpenForSession(sess1.ID) {
 		t.Fatal("expected isWireInspectorOpenForSession=true when Wire Inspector tab is active in Right Panel")
 	}
-	if rpInit := a.rightPanels[rpBlk.ID]; rpInit == nil || len(rpInit.surfaces) != 1 || rpInit.surfaces[0].Kind != rpKindWire {
+	if rpInit := a.paneMaps.rightPanels[rpBlk.ID]; rpInit == nil || len(rpInit.surfaces) != 1 || rpInit.surfaces[0].Kind != rpKindWire {
 		t.Fatalf("expected Wire Inspector tab in Right Panel, got %+v", rpInit)
 	}
-	a.closeAllRightPanelSurfaces(rpBlk.ID, a.rightPanels[rpBlk.ID])
+	a.closeAllRightPanelSurfaces(rpBlk.ID, a.paneMaps.rightPanels[rpBlk.ID])
 	tt.Frame()
 	if a.isWireInspectorOpenForSession(sess1.ID) {
 		t.Fatal("expected isWireInspectorOpenForSession=false after closing Wire Inspector tab in Right Panel")
@@ -447,7 +447,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	click(t, tt, "main.go")
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	rp := a.rightPanels[rpBlk.ID]
+	rp := a.paneMaps.rightPanels[rpBlk.ID]
 	if rp == nil || len(rp.surfaces) != 2 || rp.surfaces[1].Kind != rpKindFile {
 		t.Fatalf("expected Files + main.go file tab inside Right Panel, got %+v", rp)
 	}
@@ -486,8 +486,8 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 			break
 		}
 	}
-	gp := a.gitChanges[diffSubID]
-	if gp == nil || gp.diffScroll.MaxY <= 0 {
+	gp := a.paneMaps.gitChanges[diffSubID]
+	if gp == nil || gp.splitDrag.diffScroll.MaxY <= 0 {
 		t.Fatalf("expected scrollable diff inside Right Panel Diff tab, got gp=%+v", gp)
 	}
 	diffBounds := rpBlk.lastBounds
@@ -498,7 +498,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	tt.Wheel(scrollPtX, scrollPtY, 0, 160)
 	tt.Advance(80 * time.Millisecond)
 	tt.Frame()
-	afterWheel := gp.diffScroll.Y
+	afterWheel := gp.splitDrag.diffScroll.Y
 	if afterWheel <= 0 {
 		t.Fatalf("expected wheel scroll > 0, got %v", afterWheel)
 	}
@@ -508,15 +508,15 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 		tt.Frame()
 	}
 	tt.Frame()
-	if gp.diffScroll.Y <= afterWheel {
-		t.Fatalf("expected trackpad swipe > %v, got %v", afterWheel, gp.diffScroll.Y)
+	if gp.splitDrag.diffScroll.Y <= afterWheel {
+		t.Fatalf("expected trackpad swipe > %v, got %v", afterWheel, gp.splitDrag.diffScroll.Y)
 	}
 	// 3) Scrollbar thumb drag upward
 	tt.SetPreferences(ui.Preferences{TextScale: 1, AlwaysShowScrollbars: true})
-	tt.Wheel(scrollPtX, scrollPtY, 0, gp.diffScroll.MaxY+400)
+	tt.Wheel(scrollPtX, scrollPtY, 0, gp.splitDrag.diffScroll.MaxY+400)
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
-	beforeDrag := gp.diffScroll.Y
+	beforeDrag := gp.splitDrag.diffScroll.Y
 	barX := diffBounds.X + diffBounds.W - 6
 	thumbStartY := diffBounds.Y + diffBounds.H - 36
 	tt.Move(barX, thumbStartY)
@@ -527,8 +527,8 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	tt.Frame()
 	tt.Release(barX, diffBounds.Y+180)
 	tt.Frame()
-	if gp.diffScroll.Y >= beforeDrag {
-		t.Fatalf("expected scrollbar drag upward to reduce Y from %v, got %v", beforeDrag, gp.diffScroll.Y)
+	if gp.splitDrag.diffScroll.Y >= beforeDrag {
+		t.Fatalf("expected scrollbar drag upward to reduce Y from %v, got %v", beforeDrag, gp.splitDrag.diffScroll.Y)
 	}
 	saveWorkspaceSnapshot(t, tt, "07-right-panel-diff-tab-en")
 
@@ -582,7 +582,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	a.bindActivePaneToSession(sess1.ID)
 	tt.Frame()
 	restoredRP := a.findOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win))
-	if restoredRP == nil || len(a.rightPanels[restoredRP.ID].surfaces) != 1 {
+	if restoredRP == nil || len(a.paneMaps.rightPanels[restoredRP.ID].surfaces) != 1 {
 		t.Fatal("expected Session One's RightPanel and Browser tab to restore on switch back")
 	}
 
@@ -797,7 +797,7 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.applyAgentIndex(snap)
-	a.agent.selectedProjectID = proj.ID
+	a.agent.sidebarSearch.selectedProjectID = proj.ID
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 820)
@@ -840,10 +840,10 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 		}
 	}
 	sv.contentSeq++
-	if pv.turnHeights == nil {
-		pv.turnHeights = make(map[string]float32)
+	if pv.mdLayout.turnHeights == nil {
+		pv.mdLayout.turnHeights = make(map[string]float32)
 	}
-	pv.turnHeights["stale-key"] = 123
+	pv.mdLayout.turnHeights["stale-key"] = 123
 	tt.Frame()
 	if !tt.HasText("STALE_LOCAL_LONGER_TEXT_THAT_MUST_BE_REPLACED_BY_FORCE_REFRESH") {
 		t.Fatal("expected stale text to be rendered before clicking force refresh")
@@ -869,7 +869,7 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 	if sv.renderEpoch != epochBefore+1 {
 		t.Fatalf("expected renderEpoch to advance on force refresh, before=%d after=%d", epochBefore, sv.renderEpoch)
 	}
-	if _, stillCached := pv.turnHeights["stale-key"]; stillCached {
+	if _, stillCached := pv.mdLayout.turnHeights["stale-key"]; stillCached {
 		t.Fatal("expected force refresh to clear stale cached turnHeights")
 	}
 	if tt.HasText("STALE_LOCAL_LONGER_TEXT_THAT_MUST_BE_REPLACED_BY_FORCE_REFRESH") {
@@ -930,7 +930,7 @@ func TestRightPanelClosesAutomaticallyWhenLastTabClosed(t *testing.T) {
 		t.Fatal("expected Right Panel to be open")
 	}
 	rpID := rpBlk.ID
-	if rp := a.rightPanels[rpID]; rp == nil || len(rp.surfaces) != 2 {
+	if rp := a.paneMaps.rightPanels[rpID]; rp == nil || len(rp.surfaces) != 2 {
 		t.Fatalf("expected 2 Right Panel tabs, got %+v", rp)
 	}
 
@@ -940,7 +940,7 @@ func TestRightPanelClosesAutomaticallyWhenLastTabClosed(t *testing.T) {
 	if a.findOwnedRightPanelBlock(win, chatBlk) == nil {
 		t.Fatal("expected Right Panel to stay open while another tab remains")
 	}
-	if rp := a.rightPanels[rpID]; rp == nil || len(rp.surfaces) != 1 || rp.surfaces[0].Kind != rpKindDevice {
+	if rp := a.paneMaps.rightPanels[rpID]; rp == nil || len(rp.surfaces) != 1 || rp.surfaces[0].Kind != rpKindDevice {
 		t.Fatalf("expected Device tab to remain after closing Browser tab, got %+v", rp)
 	}
 
@@ -955,7 +955,7 @@ func TestRightPanelClosesAutomaticallyWhenLastTabClosed(t *testing.T) {
 	if a.findOwnedRightPanelBlock(win, chatBlk) != nil {
 		t.Fatal("expected closing the last tab to automatically close the Right Panel")
 	}
-	if a.rightPanels[rpID] != nil {
+	if a.paneMaps.rightPanels[rpID] != nil {
 		t.Fatal("expected closed Right Panel pane state to be cleaned up")
 	}
 	if win.ZoomedBlockID != "" {
@@ -977,7 +977,7 @@ func TestRightPanelClosesAutomaticallyWhenLastTabClosed(t *testing.T) {
 	a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
 	tt.Frame()
 	rpBlk = a.findOwnedRightPanelBlock(win, chatBlk)
-	a.closeAllRightPanelSurfaces(rpBlk.ID, a.rightPanels[rpBlk.ID])
+	a.closeAllRightPanelSurfaces(rpBlk.ID, a.paneMaps.rightPanels[rpBlk.ID])
 	tt.Frame()
 	if a.findOwnedRightPanelBlock(win, chatBlk) != nil {
 		t.Fatal("expected closeAllRightPanelSurfaces to automatically close the Right Panel")
@@ -1028,7 +1028,7 @@ func TestRightPanelHidePreservesTabsOnReopen(t *testing.T) {
 		t.Fatal("expected Right Panel to open")
 	}
 	rpID := rpBlk.ID
-	rp := a.rightPanels[rpID]
+	rp := a.paneMaps.rightPanels[rpID]
 	rp.activeSurfaceID = browserID
 	tt.Frame()
 
@@ -1044,7 +1044,7 @@ func TestRightPanelHidePreservesTabsOnReopen(t *testing.T) {
 	if wl.Blocks[rpID] != nil {
 		t.Fatal("expected hidden Right Panel block removed from active layout blocks")
 	}
-	if got := a.rightPanels[rpID]; got == nil || len(got.surfaces) != 2 {
+	if got := a.paneMaps.rightPanels[rpID]; got == nil || len(got.surfaces) != 2 {
 		t.Fatalf("expected hidden Right Panel to keep its 2 tabs, got %+v", got)
 	}
 
@@ -1055,7 +1055,7 @@ func TestRightPanelHidePreservesTabsOnReopen(t *testing.T) {
 	if reopened == nil || reopened.ID != rpID {
 		t.Fatalf("expected reopening [|] to restore Right Panel %q, got %+v", rpID, reopened)
 	}
-	if got := a.rightPanels[rpID]; got == nil || len(got.surfaces) != 2 || got.activeSurfaceID != browserID {
+	if got := a.paneMaps.rightPanels[rpID]; got == nil || len(got.surfaces) != 2 || got.activeSurfaceID != browserID {
 		t.Fatalf("expected restored Right Panel to preserve 2 tabs and active Browser tab, got %+v", got)
 	}
 
@@ -1068,7 +1068,7 @@ func TestRightPanelHidePreservesTabsOnReopen(t *testing.T) {
 	if reopened == nil || reopened.ID != rpID {
 		t.Fatalf("expected opening a surface while hidden to restore Right Panel %q, got %+v", rpID, reopened)
 	}
-	if got := a.rightPanels[rpID]; got == nil || len(got.surfaces) != 3 {
+	if got := a.paneMaps.rightPanels[rpID]; got == nil || len(got.surfaces) != 3 {
 		t.Fatalf("expected 3 tabs (2 preserved + 1 new Device), got %+v", got)
 	}
 
@@ -1088,8 +1088,8 @@ func TestRightPanelHidePreservesTabsOnReopen(t *testing.T) {
 	click(t, tt, tx.WorkspaceToggleChangesTooltip())
 	tt.Frame()
 	reopened = a.findOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win))
-	if reopened == nil || reopened.ID != rpID || len(a.rightPanels[rpID].surfaces) != 3 {
-		t.Fatalf("expected toggling Right Panel open after session round-trip to restore all 3 tabs, got blk=%+v rp=%+v", reopened, a.rightPanels[rpID])
+	if reopened == nil || reopened.ID != rpID || len(a.paneMaps.rightPanels[rpID].surfaces) != 3 {
+		t.Fatalf("expected toggling Right Panel open after session round-trip to restore all 3 tabs, got blk=%+v rp=%+v", reopened, a.paneMaps.rightPanels[rpID])
 	}
 
 	// 5. Closing all 3 tabs one-by-one via ⌘W destroys the panel so reopening shows the empty launcher.
@@ -1102,8 +1102,8 @@ func TestRightPanelHidePreservesTabsOnReopen(t *testing.T) {
 	if a.findOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
 		t.Fatal("expected Right Panel closed after closing all tabs")
 	}
-	if len(a.hiddenRightPanels) != 0 {
-		t.Fatalf("expected no hidden Right Panel after closing all tabs, got %d", len(a.hiddenRightPanels))
+	if len(a.paneMaps.hiddenRightPanels) != 0 {
+		t.Fatalf("expected no hidden Right Panel after closing all tabs, got %d", len(a.paneMaps.hiddenRightPanels))
 	}
 	click(t, tt, tx.WorkspaceToggleChangesTooltip())
 	tt.Frame()
@@ -1142,7 +1142,7 @@ func TestRightPanelUXPolishInteractions(t *testing.T) {
 	if rpBlk == nil {
 		t.Fatal("expected Right Panel open")
 	}
-	rp := a.rightPanels[rpBlk.ID]
+	rp := a.paneMaps.rightPanels[rpBlk.ID]
 	if rp == nil || len(rp.surfaces) != 3 {
 		t.Fatalf("expected 3 surfaces, got %+v", rp)
 	}
@@ -1298,7 +1298,7 @@ func TestRightPanelUXPolishInteractions(t *testing.T) {
 	if reopenedRP == nil {
 		t.Fatal("expected Cmd+Shift+T to reopen Right Panel with last closed tab")
 	}
-	rp = a.rightPanels[reopenedRP.ID]
+	rp = a.paneMaps.rightPanels[reopenedRP.ID]
 	if rp == nil || len(rp.surfaces) != 1 || rp.surfaces[0].Kind != rpKindBrowser || rp.surfaces[0].BrowserURL != "http://localhost:4321" {
 		t.Fatalf("expected Cmd+Shift+T to restore Browser tab at http://localhost:4321, got %+v", rp)
 	}

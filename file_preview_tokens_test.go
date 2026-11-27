@@ -150,14 +150,14 @@ func TestFilePreviewGitDiffActionHeadless(t *testing.T) {
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: path})
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.filePreviews[blk.ID]
+	fp := a.paneMaps.filePreviews[blk.ID]
 	if fp == nil || fp.git.Status != "M" {
 		t.Fatalf("git state = %+v", fp)
 	}
 	a.openFilePreviewGitDiff(fp)
 	tt.Frame()
-	if !fp.isShowingDiff() || !strings.Contains(fp.diffRaw, "+two") {
-		t.Fatalf("git diff view = showing %v raw %q", fp.isShowingDiff(), fp.diffRaw)
+	if !fp.isShowingDiff() || !strings.Contains(fp.diffView.diffRaw, "+two") {
+		t.Fatalf("git diff view = showing %v raw %q", fp.isShowingDiff(), fp.diffView.diffRaw)
 	}
 }
 
@@ -180,7 +180,7 @@ func TestFilePreviewCopyAsContextHeadless(t *testing.T) {
 	}
 
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.filePreviews[blk.ID]
+	fp := a.paneMaps.filePreviews[blk.ID]
 	if fp == nil || !filePreviewCanCopyContext(fp) {
 		t.Fatal("markdown should allow copy as context")
 	}

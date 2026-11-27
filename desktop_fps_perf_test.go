@@ -20,13 +20,13 @@ func seedDesktopFPSApp(tb testing.TB, numSessions, numTurns, material int) (*app
 	tb.Helper()
 	a, proj, sess, blk, sv := seedMobileFPSApp(tb, numSessions, numTurns, material)
 	d := true
-	a.platformDesktopOverride = &d
+	a.compactNavB.platformDesktopOverride = &d
 	a.prefs.Interface.Layout = 1 // Left sidebar (default macOS layout)
 	a.prefs.Interface.GlassPanes = true
 	a.collapsed = false
-	a.compactWorkspace = false
-	a.phoneWorkspace = false
-	a.phoneOnSessionList = false
+	a.compactNavA.compactWorkspace = false
+	a.compactNavA.phoneWorkspace = false
+	a.compactNavA.phoneOnSessionList = false
 	return a, proj, sess, blk, sv
 }
 
@@ -51,7 +51,7 @@ func BenchmarkDesktopChatScroll40TurnsGlass(b *testing.B) {
 	a, _, _, blk, _ := seedDesktopFPSApp(b, 120, 40, 0)
 	tt := newDesktopFPSTester(a)
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.pinnedBottom = false
+	pv.creating.pinnedBottom = false
 	maxY := pv.scroll.MaxY
 	if maxY < 400 {
 		b.Fatalf("expected scrollable desktop 40-turn chat, got maxY=%.1f", maxY)
@@ -75,7 +75,7 @@ func BenchmarkDesktopChatScroll40TurnsClassic(b *testing.B) {
 	a, _, _, blk, _ := seedDesktopFPSApp(b, 120, 40, 1)
 	tt := newDesktopFPSTester(a)
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.pinnedBottom = false
+	pv.creating.pinnedBottom = false
 	maxY := pv.scroll.MaxY
 	if maxY < 400 {
 		b.Fatalf("expected scrollable desktop 40-turn chat (classic), got maxY=%.1f", maxY)
@@ -97,14 +97,14 @@ func BenchmarkDesktopChatScroll40TurnsClassic(b *testing.B) {
 func BenchmarkDesktopSidebarScroll120Glass(b *testing.B) {
 	a, _, _, _, _ := seedDesktopFPSApp(b, 120, 20, 0)
 	tt := newDesktopFPSTester(a)
-	maxY := a.agent.sidebarListScroll.MaxY
+	maxY := a.agent.sidebarShelves.sidebarListScroll.MaxY
 	if maxY < 200 {
 		b.Fatalf("expected scrollable desktop sidebar, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		a.agent.sidebarListScroll.Y = float32((i*41)%int(maxY-40)) + 20
+		a.agent.sidebarShelves.sidebarListScroll.Y = float32((i*41)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -140,7 +140,7 @@ func BenchmarkDesktopMultiSplitChatAndGitGlass(b *testing.B) {
 	gp.baseRef = "HEAD"
 	gp.hasLoaded = true
 	gp.summaryLoading = false
-	gp.filesCollapsed = false
+	gp.splitDrag.filesCollapsed = false
 	var files []kongd.FSGitFileChange
 	for i := 0; i < 60; i++ {
 		files = append(files, kongd.FSGitFileChange{
@@ -165,14 +165,14 @@ func BenchmarkDesktopMultiSplitChatAndGitGlass(b *testing.B) {
 	gp.fileDiffs[files[0].Path] = &gitChangesFileDiffCache{data: parsePatchPreview(diffLines.String())}
 
 	tt := newDesktopFPSTester(a)
-	maxY := gp.diffScroll.MaxY
+	maxY := gp.splitDrag.diffScroll.MaxY
 	if maxY < 200 {
 		b.Fatalf("expected scrollable desktop git diff, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		gp.diffScroll.Y = float32((i*47)%int(maxY-40)) + 20
+		gp.splitDrag.diffScroll.Y = float32((i*47)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -202,14 +202,14 @@ func BenchmarkDesktopFilePreviewDiffScrollGlass(b *testing.B) {
 	fp := a.ensureFilePreviewPane(wl.activeWindow().FocusedBlockID)
 	fp.softWrap = false
 	tt := newDesktopFPSTester(a)
-	maxY := fp.diffScroll.MaxY
+	maxY := fp.diffView.diffScroll.MaxY
 	if maxY < 200 {
 		b.Fatalf("expected scrollable desktop file preview diff, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		fp.diffScroll.Y = float32((i*53)%int(maxY-40)) + 20
+		fp.diffView.diffScroll.Y = float32((i*53)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -275,6 +275,7 @@ func BenchmarkDesktopSettingsArchive150Scroll(b *testing.B) {
 		})
 	}
 	a.agent.index.ArchivedSessions = archived
+	a.markArchivedSessionsStale(localServerID, true)
 	a.settings.navigate(settingsCategoryIndex("sessions"))
 	a.settings.navigateSubpage("archive")
 	prefs := ui.Preferences{Pointer: ui.PointerFine, NoHover: false, ReduceMotion: false}
@@ -340,7 +341,7 @@ func TestDesktopIdleZeroPendingFramesAndSingleFrameScroll(t *testing.T) {
 	}
 
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.pinnedBottom = false
+	pv.creating.pinnedBottom = false
 	pv.scroll.Y = pv.scroll.MaxY * 0.5
 	for range 10 {
 		tt.Advance(50 * time.Millisecond)
@@ -353,8 +354,8 @@ func TestDesktopIdleZeroPendingFramesAndSingleFrameScroll(t *testing.T) {
 	if views > 2 || tt.FramePending() {
 		t.Fatalf("expected steady desktop chat scroll to settle in <=2 views with FramePending=false, got views=%d pending=%v", views, tt.FramePending())
 	}
-	if len(sv.cachedTurnLabels) != 40 {
-		t.Fatalf("expected 40 cached turn minimap labels on sv, got %d", len(sv.cachedTurnLabels))
+	if len(sv.turnCache.cachedTurnLabels) != 40 {
+		t.Fatalf("expected 40 cached turn minimap labels on sv, got %d", len(sv.turnCache.cachedTurnLabels))
 	}
 	// Verify desktop lookup maps match linear scans accurately.
 	for _, s := range a.agent.index.Sessions {
@@ -386,6 +387,7 @@ func TestDesktopArchiveSettingsVirtualScrollAndCache(t *testing.T) {
 		})
 	}
 	a.agent.index.ArchivedSessions = archived
+	a.markArchivedSessionsStale(localServerID, true)
 	a.settings.navigate(settingsCategoryIndex("sessions"))
 	a.settings.navigateSubpage("archive")
 	prefs := ui.Preferences{Pointer: ui.PointerFine, NoHover: false, ReduceMotion: false}

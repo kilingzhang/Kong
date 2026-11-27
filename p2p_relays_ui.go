@@ -32,12 +32,12 @@ func (a *app) personalIrohRelaysSnapshot() ([]kongd.CustomIrohRelay, bool) {
 	}
 	if sid := a.effectiveSettingsTarget(); sid != localServerID {
 		if r := a.remoteDeviceSettings(sid); r != nil {
-			if relays, disableDef, ok := tryDraft(r.draft); ok {
+			if relays, disableDef, ok := tryDraft(r.formState.draft); ok {
 				return relays, disableDef
 			}
 		}
 	}
-	if relays, disableDef, ok := tryDraft(a.server.draft); ok {
+	if relays, disableDef, ok := tryDraft(a.server.prefsSync.draft); ok {
 		return relays, disableDef
 	}
 	return nil, a.prefs.Network.IrohDisableDefaultRelays
@@ -50,8 +50,8 @@ func (a *app) formatIrohRelayDisplay(rawURL string) string {
 
 func (a *app) applyPersonalIrohRelaysToClient() {
 	relays, disableDef := a.personalIrohRelaysSnapshot()
-	effCSV := kongd.EffectiveIrohRelayDialCSV(relays, a.server.draft.IrohRelayURL)
-	kongd.SetSharedIrohClientOptions(effCSV, a.server.draft.IrohDisablePublicDiscovery, disableDef)
+	effCSV := kongd.EffectiveIrohRelayDialCSV(relays, a.server.prefsSync.draft.IrohRelayURL)
+	kongd.SetSharedIrohClientOptions(effCSV, a.server.prefsSync.draft.IrohDisablePublicDiscovery, disableDef)
 }
 
 // adoptServerIrohRelaysIfPrefsEmpty performs a one-time migration from an
@@ -81,7 +81,7 @@ func (a *app) adoptServerIrohRelaysIfPrefsEmpty(st kongd.ServerSettings) {
 // syncPersonalIrohRelaysToServer applies this device's personal Iroh relay list
 // to its local desktop kongd daemon when running on desktop.
 func (a *app) syncPersonalIrohRelaysToServer() {
-	if !platformDesktop || !a.server.draftReady {
+	if !platformDesktop || !a.server.prefsSync.draftReady {
 		return
 	}
 	if a.prefs.Network.IrohRelaysUpdatedAtUnix == 0 && len(a.prefs.Network.IrohRelays) == 0 && !a.prefs.Network.IrohDisableDefaultRelays {
@@ -91,15 +91,15 @@ func (a *app) syncPersonalIrohRelaysToServer() {
 	wantCSV := kongd.EffectiveIrohRelayCSV(wantRelays, "")
 	wantDisableDef := a.prefs.Network.IrohDisableDefaultRelays
 
-	if !slices.Equal(a.server.draft.IrohRelays, wantRelays) ||
-		strings.TrimSpace(a.server.draft.IrohRelayURL) != wantCSV ||
-		a.server.draft.IrohDisableDefaultRelays != wantDisableDef {
-		a.server.draft.IrohRelays = wantRelays
-		a.server.draft.IrohRelayURL = wantCSV
-		a.server.draft.IrohDisableDefaultRelays = wantDisableDef
+	if !slices.Equal(a.server.prefsSync.draft.IrohRelays, wantRelays) ||
+		strings.TrimSpace(a.server.prefsSync.draft.IrohRelayURL) != wantCSV ||
+		a.server.prefsSync.draft.IrohDisableDefaultRelays != wantDisableDef {
+		a.server.prefsSync.draft.IrohRelays = wantRelays
+		a.server.prefsSync.draft.IrohRelayURL = wantCSV
+		a.server.prefsSync.draft.IrohDisableDefaultRelays = wantDisableDef
 	}
 	if !a.server.connected || a.gateway() == nil ||
-		a.server.connecting || a.server.stopping || a.server.stopRequested {
+		a.server.connecting || a.server.confirmModal.stopping || a.server.connLife.stopRequested {
 		return
 	}
 	cur := a.server.status.Settings
@@ -125,9 +125,9 @@ func (a *app) commitPersonalIrohRelays(relays []kongd.CustomIrohRelay, disableDe
 	a.prefs.Network.IrohRelaysUpdatedAtUnix = nowUnix
 	a.preferencesChanged()
 
-	a.server.draft.IrohRelays = append([]kongd.CustomIrohRelay(nil), norm...)
-	a.server.draft.IrohRelayURL = csv
-	a.server.draft.IrohDisableDefaultRelays = disableDefaultRelays
+	a.server.prefsSync.draft.IrohRelays = append([]kongd.CustomIrohRelay(nil), norm...)
+	a.server.prefsSync.draft.IrohRelayURL = csv
+	a.server.prefsSync.draft.IrohDisableDefaultRelays = disableDefaultRelays
 	a.applyPersonalIrohRelaysToClient()
 	a.syncPersonalIrohRelaysToServer()
 	a.invalidateAllWindows()
@@ -136,58 +136,58 @@ func (a *app) commitPersonalIrohRelays(relays []kongd.CustomIrohRelay, disableDe
 
 func (a *app) openAddPersonalIrohRelay() {
 	s := &a.server
-	s.p2pRelayEditorOpen = true
-	s.p2pRelayEditID = ""
-	s.p2pRelayDraftName = ""
-	s.p2pRelayDraftURL = ""
-	s.p2pRelayDraftToken = ""
-	s.p2pRelayDraftErr = ""
-	s.p2pRelayTesting = false
-	s.p2pRelayTestResult = nil
+	s.p2pDiag.p2pRelayEditorOpen = true
+	s.p2pDiag.p2pRelayEditID = ""
+	s.p2pDiag.p2pRelayDraftName = ""
+	s.p2pDiag.p2pRelayDraftURL = ""
+	s.p2pDiag.p2pRelayDraftToken = ""
+	s.p2pDiag.p2pRelayDraftErr = ""
+	s.p2pDiag.p2pRelayTesting = false
+	s.p2pDiag.p2pRelayTestResult = nil
 	a.invalidateAllWindows()
 }
 
 func (a *app) openEditPersonalIrohRelay(r kongd.CustomIrohRelay) {
 	s := &a.server
-	s.p2pRelayEditorOpen = true
-	s.p2pRelayEditID = r.ID
-	s.p2pRelayDraftName = r.Name
-	s.p2pRelayDraftURL = r.URL
-	s.p2pRelayDraftToken = r.Token
-	s.p2pRelayDraftErr = ""
-	s.p2pRelayTesting = false
-	s.p2pRelayTestResult = nil
+	s.p2pDiag.p2pRelayEditorOpen = true
+	s.p2pDiag.p2pRelayEditID = r.ID
+	s.p2pDiag.p2pRelayDraftName = r.Name
+	s.p2pDiag.p2pRelayDraftURL = r.URL
+	s.p2pDiag.p2pRelayDraftToken = r.Token
+	s.p2pDiag.p2pRelayDraftErr = ""
+	s.p2pDiag.p2pRelayTesting = false
+	s.p2pDiag.p2pRelayTestResult = nil
 	a.invalidateAllWindows()
 }
 
 func (a *app) closePersonalIrohRelayEditor() {
 	s := &a.server
-	s.p2pRelayEditorOpen = false
-	s.p2pRelayEditID = ""
-	s.p2pRelayDraftName = ""
-	s.p2pRelayDraftURL = ""
-	s.p2pRelayDraftToken = ""
-	s.p2pRelayDraftErr = ""
-	s.p2pRelayTesting = false
-	s.p2pRelayTestResult = nil
+	s.p2pDiag.p2pRelayEditorOpen = false
+	s.p2pDiag.p2pRelayEditID = ""
+	s.p2pDiag.p2pRelayDraftName = ""
+	s.p2pDiag.p2pRelayDraftURL = ""
+	s.p2pDiag.p2pRelayDraftToken = ""
+	s.p2pDiag.p2pRelayDraftErr = ""
+	s.p2pDiag.p2pRelayTesting = false
+	s.p2pDiag.p2pRelayTestResult = nil
 	a.invalidateAllWindows()
 }
 
 func (a *app) savePersonalIrohRelayDraft() {
 	s := &a.server
-	normURL, err := kongd.ValidateIrohRelayURL(s.p2pRelayDraftURL)
+	normURL, err := kongd.ValidateIrohRelayURL(s.p2pDiag.p2pRelayDraftURL)
 	if err != nil {
-		s.p2pRelayDraftErr = err.Error()
+		s.p2pDiag.p2pRelayDraftErr = err.Error()
 		a.invalidateAllWindows()
 		return
 	}
-	name := strings.TrimSpace(s.p2pRelayDraftName)
-	token := strings.TrimSpace(s.p2pRelayDraftToken)
+	name := strings.TrimSpace(s.p2pDiag.p2pRelayDraftName)
+	token := strings.TrimSpace(s.p2pDiag.p2pRelayDraftToken)
 	relays, disableDef := a.personalIrohRelaysSnapshot()
-	if s.p2pRelayEditID != "" {
+	if s.p2pDiag.p2pRelayEditID != "" {
 		updated := false
 		for i := range relays {
-			if relays[i].ID == s.p2pRelayEditID {
+			if relays[i].ID == s.p2pDiag.p2pRelayEditID {
 				relays[i].Name = name
 				relays[i].URL = normURL
 				relays[i].Token = token
@@ -212,7 +212,7 @@ func (a *app) savePersonalIrohRelayDraft() {
 		})
 	}
 	if cErr := a.commitPersonalIrohRelays(relays, disableDef); cErr != nil {
-		s.p2pRelayDraftErr = cErr.Error()
+		s.p2pDiag.p2pRelayDraftErr = cErr.Error()
 		a.invalidateAllWindows()
 		return
 	}
@@ -246,7 +246,7 @@ func (a *app) deletePersonalIrohRelay(id string) {
 	if len(next) == len(relays) {
 		return
 	}
-	if a.server.p2pRelayEditID == id {
+	if a.server.p2pDiag.p2pRelayEditID == id {
 		a.closePersonalIrohRelayEditor()
 	}
 	// If no personal relays remain, re-enable default global relays so the user
@@ -268,32 +268,32 @@ func (a *app) setPersonalIrohMergeGlobal(mergeGlobal bool) {
 
 func (a *app) testPersonalIrohRelayDraftAsync() {
 	s := &a.server
-	if s.p2pRelayTesting {
+	if s.p2pDiag.p2pRelayTesting {
 		return
 	}
-	normURL, err := kongd.ValidateIrohRelayURL(s.p2pRelayDraftURL)
+	normURL, err := kongd.ValidateIrohRelayURL(s.p2pDiag.p2pRelayDraftURL)
 	if err != nil {
-		s.p2pRelayDraftErr = err.Error()
-		s.p2pRelayTestResult = nil
+		s.p2pDiag.p2pRelayDraftErr = err.Error()
+		s.p2pDiag.p2pRelayTestResult = nil
 		a.invalidateAllWindows()
 		return
 	}
-	s.p2pRelayDraftErr = ""
-	s.p2pRelayTesting = true
-	s.p2pRelayTestResult = nil
-	token := strings.TrimSpace(s.p2pRelayDraftToken)
+	s.p2pDiag.p2pRelayDraftErr = ""
+	s.p2pDiag.p2pRelayTesting = true
+	s.p2pDiag.p2pRelayTestResult = nil
+	token := strings.TrimSpace(s.p2pDiag.p2pRelayDraftToken)
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		res := kongd.ProbeSingleIrohRelayWithToken(ctx, normURL, token)
 		cancel()
 		apply := func() {
-			s.p2pRelayTesting = false
+			s.p2pDiag.p2pRelayTesting = false
 			cp := res
-			s.p2pRelayTestResult = &cp
+			s.p2pDiag.p2pRelayTestResult = &cp
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
+		if a.winLifecycle.runtimeReady {
 			mygo.RunOnMain(apply)
 		} else {
 			apply()
@@ -306,7 +306,7 @@ func (a *app) relayProbeForURL(rawURL string) (p2p.RelayProbeResult, bool) {
 	if targetHost == "" {
 		return p2p.RelayProbeResult{}, false
 	}
-	for _, pr := range a.server.p2pProbe.RelayProbes {
+	for _, pr := range a.server.p2pDiag.p2pProbe.RelayProbes {
 		if strings.EqualFold(kongd.FormatIrohRelayHost(pr.URL), targetHost) {
 			return pr, true
 		}
@@ -324,9 +324,9 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPre
 	activeHost := strings.ToLower(kongd.FormatIrohRelayHost(probe.IrohRelayURL))
 	services := c.Services()
 
-	a.cloudMesh.mu.Lock()
-	cloudAvailable := a.cloudMesh.status.State == "available"
-	a.cloudMesh.mu.Unlock()
+	a.subsystems.cloudMesh.mu.Lock()
+	cloudAvailable := a.subsystems.cloudMesh.status.State == "available"
+	a.subsystems.cloudMesh.mu.Unlock()
 
 	ui.Column(c.Key(keyPrefix+"-relay-section")).FillWidth().Gap(8).Padding(10, 0).Children(func() {
 		// Section header + quick actions
@@ -337,7 +337,7 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPre
 			})
 			if len(relays) > 0 {
 				copyLbl := tx.ServerIrohRelayCopyAll()
-				if time.Now().Before(s.p2pRelaysCopiedUntil) {
+				if time.Now().Before(s.p2pDiag.p2pRelaysCopiedUntil) {
 					copyLbl = tx.ServerCopied()
 				}
 				settingsButton(c, keyPrefix+"-relay-copy-all", p, copyLbl).Height(26).OnClick(func() {
@@ -350,7 +350,7 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPre
 						csv = strings.Join(all, ", ")
 					}
 					services.WriteClipboard(csv)
-					s.p2pRelaysCopiedUntil = time.Now().Add(2 * time.Second)
+					s.p2pDiag.p2pRelaysCopiedUntil = time.Now().Add(2 * time.Second)
 					a.invalidateAllWindows()
 				})
 			}
@@ -361,7 +361,7 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPre
 		})
 
 		// Relay list
-		if len(relays) == 0 && !s.p2pRelayEditorOpen {
+		if len(relays) == 0 && !s.p2pDiag.p2pRelayEditorOpen {
 			ui.Text(c, tx.ServerIrohRelayEmpty()).FontSize(11.5).TextColor(p.Muted)
 		} else if len(relays) > 0 {
 			ui.Column(c.Key(keyPrefix+"-relay-list")).FillWidth().Padding(8, 10).Radius(10).
@@ -451,40 +451,40 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPre
 		}
 
 		// Inline Add / Edit form
-		if s.p2pRelayEditorOpen {
+		if s.p2pDiag.p2pRelayEditorOpen {
 			ui.Column(c.Key(keyPrefix+"-relay-editor")).FillWidth().Padding(10, 12).Radius(10).
 				Background(trackColor).Border(1, p.Accent.Alpha(.30)).Gap(8).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tx.ServerIrohRelayNameLabel()).Width(64).Shrink(0).FontSize(12).TextColor(p.Muted).SingleLine()
-					settingsTextField(c, keyPrefix+"-relay-draft-name", &s.p2pRelayDraftName, tx.ServerIrohRelayNameLabel(), tx.ServerIrohRelayNamePlaceholder(), 0).
+					settingsTextField(c, keyPrefix+"-relay-draft-name", &s.p2pDiag.p2pRelayDraftName, tx.ServerIrohRelayNameLabel(), tx.ServerIrohRelayNamePlaceholder(), 0).
 						Grow(1).MinWidth(0).
 						Disabled(disabled).
 						OnSubmit(a.savePersonalIrohRelayDraft)
 				})
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tx.ServerIrohRelayURLLabel()).Width(64).Shrink(0).FontSize(12).TextColor(p.Muted).SingleLine()
-					settingsTextField(c, keyPrefix+"-relay-draft-url", &s.p2pRelayDraftURL, tx.ServerIrohRelayURLLabel(), tx.ServerIrohRelayURLPlaceholder(), 0).
+					settingsTextField(c, keyPrefix+"-relay-draft-url", &s.p2pDiag.p2pRelayDraftURL, tx.ServerIrohRelayURLLabel(), tx.ServerIrohRelayURLPlaceholder(), 0).
 						Grow(1).MinWidth(0).
 						Disabled(disabled).
 						OnChange(func() {
-							s.p2pRelayDraftErr = ""
-							s.p2pRelayTestResult = nil
+							s.p2pDiag.p2pRelayDraftErr = ""
+							s.p2pDiag.p2pRelayTestResult = nil
 						}).
 						OnSubmit(a.savePersonalIrohRelayDraft)
 				})
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tx.ServerIrohRelayTokenLabel()).Width(64).Shrink(0).FontSize(12).TextColor(p.Muted).SingleLine()
-					settingsTextField(c, keyPrefix+"-relay-draft-token", &s.p2pRelayDraftToken, tx.ServerIrohRelayTokenLabel(), tx.ServerIrohRelayTokenPlaceholder(), 0).
+					settingsTextField(c, keyPrefix+"-relay-draft-token", &s.p2pDiag.p2pRelayDraftToken, tx.ServerIrohRelayTokenLabel(), tx.ServerIrohRelayTokenPlaceholder(), 0).
 						Grow(1).MinWidth(0).
 						Disabled(disabled).
 						OnChange(func() {
-							s.p2pRelayTestResult = nil
+							s.p2pDiag.p2pRelayTestResult = nil
 						}).
 						OnSubmit(a.savePersonalIrohRelayDraft)
 				})
-				if s.p2pRelayDraftErr != "" {
-					ui.Text(c, s.p2pRelayDraftErr).FontSize(11.5).TextColor(p.Danger).Selectable()
-				} else if res := s.p2pRelayTestResult; res != nil {
+				if s.p2pDiag.p2pRelayDraftErr != "" {
+					ui.Text(c, s.p2pDiag.p2pRelayDraftErr).FontSize(11.5).TextColor(p.Danger).Selectable()
+				} else if res := s.p2pDiag.p2pRelayTestResult; res != nil {
 					if res.Reachable {
 						ui.Text(c, tx.ServerIrohRelayTestOKFmt(strconv.FormatInt(res.RTTMs, 10))).FontSize(11.5).TextColor(p.Success)
 					} else {
@@ -497,12 +497,12 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPre
 				}
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					testLbl := tx.ServerIrohRelayTest()
-					if s.p2pRelayTesting {
+					if s.p2pDiag.p2pRelayTesting {
 						testLbl = tx.ServerIrohRelayTesting()
 					}
 					settingsButton(c, keyPrefix+"-relay-test", p, testLbl).
 						Height(26).
-						Disabled(disabled || s.p2pRelayTesting).
+						Disabled(disabled || s.p2pDiag.p2pRelayTesting).
 						OnClick(a.testPersonalIrohRelayDraftAsync)
 					ui.Box(c).Grow(1)
 					settingsButton(c, keyPrefix+"-relay-cancel", p, tx.ServerIrohRelayCancel()).

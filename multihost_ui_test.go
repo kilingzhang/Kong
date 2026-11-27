@@ -76,7 +76,7 @@ func TestRemoteGitBranchSidebarNoStormAndBackoff(t *testing.T) {
 	// 4. On transient failure after TTL expiry, keep previous branch and back off.
 	failGit.Store(true)
 	cacheKey := qualifyServerEntityID(host.ID, "/repo")
-	app.agent.gitBranchCache[cacheKey].nextCheckAt = time.Now().Add(-time.Second)
+	app.agent.statCaches.gitBranchCache[cacheKey].nextCheckAt = time.Now().Add(-time.Second)
 	br, isRepo = app.agentGitBranchForProject(proj)
 	if !isRepo || br != "main" {
 		t.Fatalf("transient error must preserve cached branch, got (%q, %v)", br, isRepo)
@@ -84,7 +84,7 @@ func TestRemoteGitBranchSidebarNoStormAndBackoff(t *testing.T) {
 	if gitCalls.Load() != 2 {
 		t.Fatalf("expected 1 retry call, got %d", gitCalls.Load())
 	}
-	entry := app.agent.gitBranchCache[cacheKey]
+	entry := app.agent.statCaches.gitBranchCache[cacheKey]
 	if entry.failCount != 1 || time.Until(entry.nextCheckAt) < 20*time.Second {
 		t.Fatalf("expected exponential backoff >= 20s after failure, got failCount=%d nextIn=%v", entry.failCount, time.Until(entry.nextCheckAt))
 	}
@@ -127,12 +127,12 @@ func TestRemoteGitSummaryBackoffPreservesLastKnownSummary(t *testing.T) {
 	// Expire TTL and inject transient error: previous summary stays intact and backoff engages.
 	failSummary.Store(true)
 	key := gitSummaryCacheKey(host.ID, "/repo", "HEAD")
-	app.agent.gitSummaryCache[key].nextCheckAt = time.Now().Add(-time.Second)
+	app.agent.statCaches.gitSummaryCache[key].nextCheckAt = time.Now().Add(-time.Second)
 	sum, _, errMsg = app.agentGitSummaryForServer(host.ID, "/repo", "HEAD", false)
 	if !sum.IsRepo || sum.Branch != "develop" || errMsg == "" || summaryCalls.Load() != 2 {
 		t.Fatalf("failed summary refresh = (%+v, %q) calls=%d", sum, errMsg, summaryCalls.Load())
 	}
-	entry := app.agent.gitSummaryCache[key]
+	entry := app.agent.statCaches.gitSummaryCache[key]
 	if entry.failCount != 1 || time.Until(entry.nextCheckAt) < 20*time.Second {
 		t.Fatalf("expected exponential backoff >= 20s, got failCount=%d nextIn=%v", entry.failCount, time.Until(entry.nextCheckAt))
 	}
@@ -673,7 +673,7 @@ func TestSettledSessionShowsPlainMachineLabel(t *testing.T) {
 			CreatedAt: remoteSettled2Updated,
 		}},
 	})
-	a.agent.settledExpanded = true
+	a.agent.sidebarShelves.settledExpanded = true
 	tt.Frame()
 
 	row, ok := findSidebarButton(tt, "Remote Settled")
@@ -795,8 +795,8 @@ func TestRemoteHostsSettingsEditorAndSSHImport(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.remoteHostsUI.probeLoaded = true
-	a.remoteHostsUI.sshCaps = sshconfig.ClientCapabilities{
+	a.subsystems.remoteHostsUI.probeLoaded = true
+	a.subsystems.remoteHostsUI.sshCaps = sshconfig.ClientCapabilities{
 		Available:       true,
 		SupportsSetEnv:  true,
 		VersionRaw:      "OpenSSH_9.8p1",
@@ -817,8 +817,8 @@ func TestRemoteHostsSettingsEditorAndSSHImport(t *testing.T) {
 
 	// Open Add Device modal and check cleartext warning on non-loopback tcp:// endpoint.
 	a.openAddRemoteHostModal()
-	a.remoteHostsUI.draftLabel = "Staging Box"
-	a.remoteHostsUI.draftEndpoints = []string{"tcp://203.0.113.42:9800"}
+	a.subsystems.remoteHostsUI.draftLabel = "Staging Box"
+	a.subsystems.remoteHostsUI.draftEndpoints = []string{"tcp://203.0.113.42:9800"}
 	tt.Frame()
 	if !tt.HasText("Add Device") {
 		t.Fatal("expected Add Device dialog title")
@@ -828,21 +828,21 @@ func TestRemoteHostsSettingsEditorAndSSHImport(t *testing.T) {
 	}
 
 	// Switching to ssh:// clears the warning.
-	a.remoteHostsUI.draftEndpoints = []string{"ssh://ubuntu@203.0.113.42"}
+	a.subsystems.remoteHostsUI.draftEndpoints = []string{"ssh://ubuntu@203.0.113.42"}
 	tt.Frame()
 	if tt.HasText("Unencrypted endpoint over a non-local network. Prefer ssh:// or https:// (Tailscale) to protect credentials and traffic.") {
 		t.Fatal("ssh:// endpoint should not trigger cleartext warning")
 	}
-	a.remoteHostsUI.editorOpen = false
+	a.subsystems.remoteHostsUI.editorOpen = false
 
 	// Verify ~/.ssh/config import modal with deduplication.
 	a.gw.hosts = []kongd.HostRecord{
 		{ID: "already", Label: "prod-1", Endpoints: []string{"ssh://prod-1"}},
 	}
-	a.remoteHostsUI.importOpen = true
-	a.remoteHostsUI.importLoading = false
-	a.remoteHostsUI.importSelected = make(map[string]bool)
-	a.remoteHostsUI.discoveredSSH = []sshconfig.DiscoveredHost{
+	a.subsystems.remoteHostsUI.sshImport.importOpen = true
+	a.subsystems.remoteHostsUI.sshImport.importLoading = false
+	a.subsystems.remoteHostsUI.sshImport.importSelected = make(map[string]bool)
+	a.subsystems.remoteHostsUI.sshImport.discoveredSSH = []sshconfig.DiscoveredHost{
 		{Alias: "prod-1", HostName: "10.0.1.10", User: "root", Endpoint: "ssh://prod-1"},
 		{Alias: "dev-gpu", HostName: "10.0.1.25", User: "dev", Port: 2222, Endpoint: "ssh://dev-gpu"},
 	}
@@ -928,19 +928,19 @@ func TestRemoteFolderPickerAndAttachmentStaging(t *testing.T) {
 	a.loadRemoteFolderPickerDir(remoteHome)
 
 	waitUntil(t, 2*time.Second, func() bool {
-		return !a.remotePicker.loading && a.remotePicker.currentPath == remoteHome
+		return !a.subsystems.remotePicker.loading && a.subsystems.remotePicker.currentPath == remoteHome
 	})
 	tt.Frame()
 	if !tt.HasText("Open Folder on GPU Box") || !tt.HasText("existing-proj") {
 		t.Fatal("expected RemoteFolderPicker to list existing-proj")
 	}
 
-	a.remotePicker.newFolderOpen = true
-	a.remotePicker.newFolderName = "fresh-service"
+	a.subsystems.remotePicker.newFolderOpen = true
+	a.subsystems.remotePicker.newFolderName = "fresh-service"
 	a.createRemotePickerSubfolder()
 	newDirPath := filepath.Join(remoteHome, "fresh-service")
 	waitUntil(t, 2*time.Second, func() bool {
-		return !a.remotePicker.creatingDir && !a.remotePicker.loading && a.remotePicker.currentPath == newDirPath
+		return !a.subsystems.remotePicker.creatingDir && !a.subsystems.remotePicker.loading && a.subsystems.remotePicker.currentPath == newDirPath
 	})
 	tt.Frame()
 
@@ -1029,7 +1029,7 @@ func TestSSHPromptCenterAllSixPromptKindsBilingual(t *testing.T) {
 	}
 
 	tt := ui.NewTester(a.view, 1024, 680)
-	handler := a.sshPrompts.HandlerForHost("gpu-box", "GPU Box")
+	handler := a.subsystems.sshPrompts.HandlerForHost("gpu-box", "GPU Box")
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1042,13 +1042,13 @@ func TestSSHPromptCenterAllSixPromptKindsBilingual(t *testing.T) {
 				resCh <- resp
 			}()
 
-			waitUntil(t, time.Second, func() bool { return a.sshPrompts.PendingCount() == 1 })
+			waitUntil(t, time.Second, func() bool { return a.subsystems.sshPrompts.PendingCount() == 1 })
 			tt.Frame()
 			if !tt.HasText(tc.wantTitle) {
 				t.Fatalf("missing prompt title %q for %s", tc.wantTitle, tc.name)
 			}
 			if tc.typeText != "" {
-				if entry := a.sshPrompts.activeEntry(); entry != nil {
+				if entry := a.subsystems.sshPrompts.activeEntry(); entry != nil {
 					entry.inputValue = tc.typeText
 				}
 				tt.Frame()
@@ -1093,7 +1093,7 @@ func TestSSHPromptCenterAllSixPromptKindsBilingual(t *testing.T) {
 				resp, _ := handler(ctx, extra.prompt)
 				resCh <- resp
 			}()
-			waitUntil(t, time.Second, func() bool { return a.sshPrompts.PendingCount() == 1 })
+			waitUntil(t, time.Second, func() bool { return a.subsystems.sshPrompts.PendingCount() == 1 })
 			tt.Frame()
 			if !tt.HasText(extra.wantTitle) {
 				t.Fatalf("missing title %q", extra.wantTitle)
@@ -1363,9 +1363,9 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
-	a.runtimeReady = true
+	a.winLifecycle.runtimeReady = true
 	a.server.connected = false
-	a.server.stopRequested = true
+	a.server.connLife.stopRequested = true
 
 	remoteRec := kongd.HostRecord{
 		ID:        "host:office-mac",
@@ -1539,5 +1539,85 @@ func TestRemoteHostAgentIndexDeltaEvent(t *testing.T) {
 	}
 	if gotIdx.Sessions[1].Title != "Updated Title" {
 		t.Fatalf("expected sess-1 title updated, got %+v", gotIdx.Sessions[1])
+	}
+}
+
+func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	defer a.shutdownRemoteHub()
+
+	const sid = "host:peer-dev"
+	fg := newFakeGateway("host:local-ingress")
+	fg.HandleNode(sid, "agent.session.settle", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		return json.RawMessage("{}"), nil
+	})
+	a.setTestGateway(fg)
+	a.gw.nodes[sid] = &meshNodeState{serverConnState: serverConnState{
+		record:    kongd.HostRecord{ID: sid, Label: "Dev"},
+		connected: true,
+		gen:       1,
+	}}
+
+	snap := agentsvc.IndexSnapshot{
+		Revision: 10,
+		Projects: []agentsvc.Project{{ID: "proj-dev", Name: "Kong", RootPath: "/Users/dev/Kong"}},
+		Sessions: []agentsvc.Session{
+			{ID: "sess-1", ProjectID: "proj-dev", Title: "Target", UpdatedAt: 200},
+			{ID: "sess-2", ProjectID: "proj-dev", Title: "Sibling", UpdatedAt: 100},
+		},
+	}
+	a.recordServerAgentIndex(sid, snap)
+
+	assertPeerIntact := func(stage string) {
+		t.Helper()
+		a.gw.mu.RLock()
+		got := a.gw.nodes[sid].agentIndex
+		a.gw.mu.RUnlock()
+		if got.Revision != 10 || len(got.Projects) != 1 || len(got.Sessions) != 2 {
+			t.Fatalf("%s: expected peer index preserved (rev=10, 1 proj, 2 sessions), got rev=%d proj=%d sess=%d",
+				stage, got.Revision, len(got.Projects), len(got.Sessions))
+		}
+		if got.Projects[0].ID != qualifyServerEntityID(sid, "proj-dev") {
+			t.Fatalf("%s: unexpected peer project %+v", stage, got.Projects[0])
+		}
+	}
+
+	// Nil, empty, and stale mutation snapshots must never clear or roll back peer state.
+	a.recordMutationAgentIndex(sid, nil)
+	assertPeerIntact("nil mutation index")
+	a.recordMutationAgentIndex(sid, &agentsvc.IndexSnapshot{})
+	assertPeerIntact("empty mutation index")
+	a.recordMutationAgentIndex(sid, &agentsvc.IndexSnapshot{
+		Revision: 5,
+		Projects: []agentsvc.Project{{ID: "proj-stale", Name: "Stale", RootPath: "/tmp/stale"}},
+	})
+	assertPeerIntact("stale mutation index")
+
+	// Simulating server stripRedundantIndexForDeltaConn returning "{}" on agent.session.settle:
+	// sibling sessions on the peer must remain intact in the merged sidebar index.
+	qSess1 := qualifyServerEntityID(sid, "sess-1")
+	qSess2 := qualifyServerEntityID(sid, "sess-2")
+	a.agentSetSessionSettled(qSess1, true)
+	if fg.CallCount("agent.session.settle") != 1 {
+		t.Fatalf("expected 1 agent.session.settle RPC, got %d", fg.CallCount("agent.session.settle"))
+	}
+	assertPeerIntact("post-settle omitted index")
+	if _, ok := a.agentFindSession(qSess2); !ok {
+		t.Fatalf("expected sibling session %q to remain visible after remote settle omitted index", qSess2)
+	}
+
+	// Remote agent_index_delta replacing profiles must sync remoteDevices profile cache.
+	_ = a.remoteDeviceSettings(sid)
+	profileDelta := agentsvc.IndexDelta{
+		BaseRevision:     10,
+		Revision:         11,
+		ProfilesReplaced: true,
+		Profiles:         []agentsvc.ExecutionProfile{{ID: "prof-fast", Driver: agentsvc.EngineCodex, Model: "gpt-5.4"}},
+	}
+	rawDelta, _ := json.Marshal(profileDelta)
+	a.handleMeshNodeEvent(sid, kongd.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: rawDelta})
+	if st := a.settings.remoteDevices[sid]; st == nil || !st.extCatalogState.profilesLoaded || len(st.profiles) != 1 || st.profiles[0].ID != "prof-fast" {
+		t.Fatalf("expected remoteDevices[%q] profiles updated from agent_index_delta, got %+v", sid, st)
 	}
 }

@@ -196,7 +196,7 @@ func (a *app) renderSimulatedMobileTerminalTouchBar(c *ui.Context, p uiPalette, 
 	if v == nil || v.term == nil {
 		return
 	}
-	a.renderTerminalTouchAccessoryBar(c, p, &v.touchBarState, terminalTouchBarActions{
+	a.renderTerminalTouchAccessoryBar(c, p, &v.chrome.touchBarState, terminalTouchBarActions{
 		SendKey: func(code rune, mods vt.KeyMod) {
 			if mods&vt.ModCtrl != 0 && code >= 'a' && code <= 'z' {
 				v.term.Send([]byte{byte(code - 'a' + 1)})
@@ -222,7 +222,7 @@ func (a *app) renderSimulatedMobileTerminalTouchBar(c *ui.Context, p uiPalette, 
 		SendText: func(text string) { v.term.Send([]byte(text)) },
 		Paste:    func(text string) { v.term.Paste(text) },
 		Focus: func() {
-			v.focusBind = true
+			v.staging.focusBind = true
 			v.viewHandle.Focus(c)
 		},
 		Dismiss: func() { a.blurFocusedInputs(c) },

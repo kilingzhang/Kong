@@ -1,0 +1,494 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"kong/internal/agentsvc"
+	"kong/internal/clientcache"
+)
+
+const (
+	clientCacheIndexSaveDebounce   = 1500 * time.Millisecond
+	clientCacheSessionSaveDebounce = 800 * time.Millisecond
+)
+
+type clientCacheRuntime struct {
+	mu            sync.Mutex
+	store         clientcache.Store
+	indexTimers   map[string]*time.Timer
+	sessionTimers map[string]*time.Timer
+}
+
+func (a *app) initClientCache() {
+	if a == nil || isGoTestProcess() || a.isInlineTestGateway() {
+		return
+	}
+	dir := strings.TrimSpace(clientDataDir())
+	if dir == "" {
+		return
+	}
+	a.initClientCacheAt(filepath.Join(dir, clientcache.FileName))
+}
+
+func (a *app) initClientCacheAt(dbPath string) {
+	if a == nil || strings.TrimSpace(dbPath) == "" {
+		return
+	}
+	st, err := clientcache.Open(dbPath)
+	if err != nil {
+		return
+	}
+	a.gw.cache.mu.Lock()
+	if a.gw.cache.store != nil {
+		_ = a.gw.cache.store.Close()
+	}
+	a.gw.cache.store = st
+	a.gw.cache.mu.Unlock()
+
+	entries, err := st.LoadNodeIndexes()
+	if err != nil || len(entries) == 0 {
+		return
+	}
+	loadedAny := false
+	a.gw.mu.Lock()
+	if a.gw.nodes == nil {
+		a.gw.nodes = make(map[string]*meshNodeState, len(entries))
+	}
+	for _, entry := range entries {
+		id := normalizeServerID(entry.NodeID)
+		if entry.Revision == 0 && len(entry.AgentIndex.Projects) == 0 && len(entry.AgentIndex.Sessions) == 0 {
+			continue
+		}
+		if id == localServerID {
+			if a.gw.localAgentIndex.Revision == 0 {
+				a.gw.localAgentIndex = entry.AgentIndex
+				if strings.TrimSpace(a.server.status.InstanceID) == "" && strings.TrimSpace(entry.InstanceID) != "" {
+					a.server.status.InstanceID = strings.TrimSpace(entry.InstanceID)
+				}
+				loadedAny = true
+			}
+			continue
+		}
+		node := a.gw.nodes[id]
+		if node == nil {
+			node = &meshNodeState{serverConnState: serverConnState{gen: 1}}
+			a.gw.nodes[id] = node
+		}
+		if node.agentIndex.Revision == 0 {
+			node.agentIndex = qualifyAgentIndex(id, entry.AgentIndex)
+			if strings.TrimSpace(node.Summary.ID) == "" {
+				node.Summary.ID = id
+			}
+			if strings.TrimSpace(node.Summary.InstanceID) == "" && strings.TrimSpace(entry.InstanceID) != "" {
+				node.Summary.InstanceID = strings.TrimSpace(entry.InstanceID)
+			}
+			loadedAny = true
+		}
+	}
+	a.gw.mu.Unlock()
+	if loadedAny {
+		a.rebuildMergedAgentIndex()
+		a.agent.indexLoaded = true
+	}
+}
+
+func (a *app) closeClientCache() {
+	if a == nil {
+		return
+	}
+	a.gw.cache.mu.Lock()
+	for k, t := range a.gw.cache.indexTimers {
+		if t != nil {
+			t.Stop()
+		}
+		delete(a.gw.cache.indexTimers, k)
+	}
+	for k, t := range a.gw.cache.sessionTimers {
+		if t != nil {
+			t.Stop()
+		}
+		delete(a.gw.cache.sessionTimers, k)
+	}
+	st := a.gw.cache.store
+	a.gw.cache.store = nil
+	a.gw.cache.mu.Unlock()
+	if st != nil {
+		_ = st.Close()
+	}
+}
+
+func (a *app) currentServerInstanceIDFor(serverID string) string {
+	sid := normalizeServerID(serverID)
+	if sid == localServerID {
+		return strings.TrimSpace(a.server.status.InstanceID)
+	}
+	a.gw.mu.RLock()
+	defer a.gw.mu.RUnlock()
+	if st := a.gw.nodes[sid]; st != nil {
+		return strings.TrimSpace(st.Summary.InstanceID)
+	}
+	return ""
+}
+
+func (a *app) scheduleClientCacheSaveNodeIndex(serverID, instanceID string, snap agentsvc.IndexSnapshot) {
+	if a == nil || (snap.Revision == 0 && len(snap.Projects) == 0 && len(snap.Sessions) == 0) {
+		return
+	}
+	a.gw.cache.mu.Lock()
+	st := a.gw.cache.store
+	if st == nil {
+		a.gw.cache.mu.Unlock()
+		return
+	}
+	sid := normalizeServerID(serverID)
+	if a.gw.cache.indexTimers == nil {
+		a.gw.cache.indexTimers = make(map[string]*time.Timer)
+	}
+	if prev := a.gw.cache.indexTimers[sid]; prev != nil {
+		prev.Stop()
+	}
+	inst := strings.TrimSpace(instanceID)
+	a.gw.cache.indexTimers[sid] = time.AfterFunc(clientCacheIndexSaveDebounce, func() {
+		a.gw.cache.mu.Lock()
+		curStore := a.gw.cache.store
+		delete(a.gw.cache.indexTimers, sid)
+		a.gw.cache.mu.Unlock()
+		if curStore == nil {
+			return
+		}
+		wire := agentsvc.ProjectIndexForWire(unqualifyAgentIndexForCache(sid, snap))
+		wire.ArchivedSessions = nil
+		_ = curStore.SaveNodeIndex(clientcache.CachedNodeIndex{
+			NodeID:      sid,
+			InstanceID:  inst,
+			Revision:    wire.Revision,
+			AgentIndex:  wire,
+			UpdatedAtMs: time.Now().UnixMilli(),
+		})
+	})
+	a.gw.cache.mu.Unlock()
+}
+
+func unqualifyAgentIndexForCache(sid string, snap agentsvc.IndexSnapshot) agentsvc.IndexSnapshot {
+	if sid == localServerID {
+		return snap
+	}
+	out := snap
+	if len(snap.Projects) > 0 {
+		out.Projects = make([]agentsvc.Project, len(snap.Projects))
+		for i, p := range snap.Projects {
+			_, p.ID = splitServerEntityID(p.ID)
+			out.Projects[i] = p
+		}
+	}
+	if len(snap.Sessions) > 0 {
+		out.Sessions = make([]agentsvc.Session, len(snap.Sessions))
+		for i, s := range snap.Sessions {
+			_, s.ID = splitServerEntityID(s.ID)
+			_, s.ProjectID = splitServerEntityID(s.ProjectID)
+			if s.Lineage.ForkedFromID != "" {
+				_, s.Lineage.ForkedFromID = splitServerEntityID(s.Lineage.ForkedFromID)
+			}
+			if s.Lineage.ParentSessionID != "" {
+				_, s.Lineage.ParentSessionID = splitServerEntityID(s.Lineage.ParentSessionID)
+			}
+			if s.SideChat != nil && s.SideChat.MergeBackSourceSessionID != "" {
+				sc := s.SideChat.Clone()
+				_, sc.MergeBackSourceSessionID = splitServerEntityID(sc.MergeBackSourceSessionID)
+				s.SideChat = sc
+			}
+			out.Sessions[i] = s
+		}
+	}
+	return out
+}
+
+func (a *app) hydrateSessionFromClientCache(sessionID string) bool {
+	if a == nil || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	a.gw.cache.mu.Lock()
+	st := a.gw.cache.store
+	a.gw.cache.mu.Unlock()
+	if st == nil {
+		return false
+	}
+	cached, ok, err := st.LoadSession(sessionID)
+	if err != nil || !ok || cached.Hydrate.Session.ID == "" {
+		return false
+	}
+	hyd, repairTurns := sanitizeHydrateTransientOverlays(cached.Hydrate)
+	if liveSess, ok := a.agentFindSession(sessionID); ok && liveSess.Status != "" && !liveSess.HasActiveWork() {
+		// The live server index already reports this session settled; do not
+		// flash a stale running state from an older mid-turn disk snapshot while
+		// attach/replay catches up.
+		if hyd.Session.Status == "running" || hyd.ActiveTurnID != "" {
+			hyd.Session.Status = liveSess.Status
+			hyd.Session.LastError = liveSess.LastError
+			hyd.Session.LastErrorActionURL = liveSess.LastErrorActionURL
+			hyd.Session.TurnStartedAt = nil
+			hyd.Session.BackgroundTaskCount = 0
+			hyd.Session.BackgroundWakeupPending = false
+			hyd.ActiveTurnID = ""
+		}
+	}
+	a.applyAgentHydrateResultWithOptions(hyd, false, true)
+	sv := a.agent.ensureSessionView(sessionID)
+	sv.turnCache.cachedServerInstanceID = strings.TrimSpace(cached.InstanceID)
+	ownerSID, _ := splitServerEntityID(sessionID)
+	curInst := a.currentServerInstanceIDFor(ownerSID)
+	sameEpoch := curInst != "" && curInst == sv.turnCache.cachedServerInstanceID
+	if sameEpoch && cached.LastSeq > 0 {
+		sv.hydration.needsHydrate = false
+	} else {
+		// Cached turns render immediately while attach runs with known_turns so
+		// the server skips all unchanged settled turns.
+		sv.hydration.needsHydrate = true
+	}
+	if len(repairTurns) > 0 {
+		// A transient overlay (for example an in-flight translation) cannot
+		// resume from disk. Re-fetch those turns instead of letting known-turn
+		// fingerprints trim them away and strand the stale state forever.
+		if sv.hydration.repairTurns == nil {
+			sv.hydration.repairTurns = make(map[string]bool, len(repairTurns))
+		}
+		for turnID := range repairTurns {
+			sv.hydration.repairTurns[turnID] = true
+		}
+		sv.hydration.needsHydrate = true
+	}
+	return true
+}
+
+// transientOverlayStatus reports whether an overlay is a live progress marker
+// that cannot outlive the process that produced it. Only in-flight translation
+// emits one today.
+func transientOverlayStatus(status string) bool {
+	return strings.EqualFold(strings.TrimSpace(status), "translating")
+}
+
+// stripTransientOverlaysFromTurnItem removes transient overlays from a TurnItem
+// copy that is about to be persisted or restored from disk.
+func stripTransientOverlaysFromTurnItem(it *agentsvc.TurnItem) {
+	if it == nil || len(it.ExtensionOverlays) == 0 {
+		return
+	}
+	for pid, ov := range it.ExtensionOverlays {
+		if ov == nil || !transientOverlayStatus(ov.Status) {
+			continue
+		}
+		delete(it.ExtensionOverlays, pid)
+	}
+	if len(it.ExtensionOverlays) == 0 {
+		it.ExtensionOverlays = nil
+	}
+}
+
+// sanitizeHydrateTransientOverlays drops transient overlays from a disk-cached
+// hydrate result and reports which turns must be re-fetched from the server so
+// their authoritative overlay state replaces the discarded progress marker.
+func sanitizeHydrateTransientOverlays(res agentsvc.HydrateResult) (agentsvc.HydrateResult, map[string]bool) {
+	var repair map[string]bool
+	for ti := range res.Turns {
+		turn := &res.Turns[ti]
+		for ii := range turn.Items {
+			it := &turn.Items[ii]
+			if len(it.ExtensionOverlays) == 0 {
+				continue
+			}
+			before := len(it.ExtensionOverlays)
+			stripTransientOverlaysFromTurnItem(it)
+			if len(it.ExtensionOverlays) == before {
+				continue
+			}
+			if repair == nil {
+				repair = make(map[string]bool)
+			}
+			if turn.TurnID != "" {
+				repair[turn.TurnID] = true
+			}
+		}
+	}
+	return res, repair
+}
+
+func (a *app) scheduleClientCacheSaveSession(sessionID string) {
+	if a == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	a.gw.cache.mu.Lock()
+	if a.gw.cache.store == nil {
+		a.gw.cache.mu.Unlock()
+		return
+	}
+	if a.gw.cache.sessionTimers == nil {
+		a.gw.cache.sessionTimers = make(map[string]*time.Timer)
+	}
+	if prev := a.gw.cache.sessionTimers[sessionID]; prev != nil {
+		prev.Stop()
+	}
+	sid := sessionID
+	a.gw.cache.sessionTimers[sid] = time.AfterFunc(clientCacheSessionSaveDebounce, func() {
+		a.runHubUIUpdate(func() {
+			a.flushClientCacheSaveSessionOnMain(sid)
+		})
+	})
+	a.gw.cache.mu.Unlock()
+}
+
+func (a *app) flushClientCacheSaveSessionOnMain(sessionID string) {
+	a.gw.cache.mu.Lock()
+	st := a.gw.cache.store
+	delete(a.gw.cache.sessionTimers, sessionID)
+	a.gw.cache.mu.Unlock()
+	if st == nil {
+		return
+	}
+	sv := a.agent.sessions[sessionID]
+	if sv == nil || !sv.hydration.hydrated || len(sv.items) == 0 {
+		return
+	}
+	sess, ok := a.agentFindSession(sessionID)
+	if !ok || sess.ID == "" {
+		return
+	}
+	hyd := buildCachedHydrateResultFromView(sv, sess)
+	if len(hyd.Turns) == 0 {
+		return
+	}
+	sv.cacheDirty = false
+	ownerSID, _ := splitServerEntityID(sessionID)
+	inst := a.currentServerInstanceIDFor(ownerSID)
+	entry := clientcache.CachedSessionHydrate{
+		SessionID:   sessionID,
+		ServerID:    ownerSID,
+		InstanceID:  inst,
+		LastSeq:     sv.lastSeq,
+		UpdatedAtMs: time.Now().UnixMilli(),
+		Hydrate:     hyd,
+	}
+	go func() {
+		_ = st.SaveSession(entry)
+	}()
+}
+
+func (a *app) deleteSessionFromClientCache(sessionID string) {
+	if a == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	a.gw.cache.mu.Lock()
+	if t := a.gw.cache.sessionTimers[sessionID]; t != nil {
+		t.Stop()
+		delete(a.gw.cache.sessionTimers, sessionID)
+	}
+	st := a.gw.cache.store
+	a.gw.cache.mu.Unlock()
+	if st != nil {
+		go func() { _ = st.DeleteSession(sessionID) }()
+	}
+}
+
+func buildCachedHydrateResultFromView(sv *agentSessionView, sess agentsvc.Session) agentsvc.HydrateResult {
+	var turns []agentsvc.HydrateTurn
+	byTurn := make(map[string]int)
+	for _, ri := range sv.items {
+		if ri == nil || ri.optimistic || strings.TrimSpace(ri.TurnID) == "" {
+			continue
+		}
+		idx, ok := byTurn[ri.TurnID]
+		if !ok {
+			status := ""
+			if sv.turnStatus != nil {
+				status = sv.turnStatus[ri.TurnID]
+			}
+			if status == "" {
+				if ri.TurnID == sv.activeTurnID || !ri.Completed || ri.Status == "running" {
+					status = "inProgress"
+				} else {
+					status = "completed"
+				}
+			}
+			t := agentsvc.HydrateTurn{
+				TurnID:        ri.TurnID,
+				Status:        status,
+				StartedAtMs:   sv.disclosures.turnStartedAtMs[ri.TurnID],
+				CompletedAtMs: sv.disclosures.turnCompletedAtMs[ri.TurnID],
+				DurationMs:    sv.disclosures.turnDurationMs[ri.TurnID],
+			}
+			if om := sv.olderPull.turnOmitted[ri.TurnID]; om != nil && om.Count > 0 {
+				t.ItemsTruncated = true
+				t.OmittedItems = om.Count
+				t.OmittedBefore = om.BeforeItemID
+			}
+			idx = len(turns)
+			byTurn[ri.TurnID] = idx
+			turns = append(turns, t)
+		}
+		item := turnItemFromRenderItem(ri)
+		stripTransientOverlaysFromTurnItem(&item)
+		turns[idx].Items = append(turns[idx].Items, item)
+	}
+	hasEarlier := sv.truncated
+	return agentsvc.HydrateResult{
+		Session:         sess,
+		Turns:           turns,
+		Truncated:       sv.truncated,
+		HasEarlierTurns: &hasEarlier,
+		ActiveTurnID:    sv.activeTurnID,
+		LastSeq:         sv.lastSeq,
+		TokenUsage:      sv.tokenUsage,
+	}
+}
+
+func turnItemFromRenderItem(ri *agentRenderItem) agentsvc.TurnItem {
+	var exitCode *int32
+	if ri.ExitCode != nil {
+		v := *ri.ExitCode
+		exitCode = &v
+	}
+	return agentsvc.TurnItem{
+		ID:                  ri.ID,
+		Kind:                ri.Kind,
+		Phase:               ri.Phase,
+		Source:              ri.Source,
+		ProcessID:           ri.ProcessID,
+		Text:                ri.Text,
+		ThoughtSummary:      ri.ThoughtSummary,
+		ThoughtText:         ri.ThoughtText,
+		Command:             ri.Command,
+		Cwd:                 ri.Cwd,
+		Output:              ri.Output,
+		ExitCode:            exitCode,
+		Actions:             append([]agentsvc.CommandActionMeta(nil), ri.Actions...),
+		Changes:             append([]agentsvc.FileChangeMeta(nil), ri.Changes...),
+		ToolServer:          ri.ToolServer,
+		ToolName:            ri.ToolName,
+		Query:               ri.Query,
+		Status:              ri.Status,
+		StartedAtMs:         ri.StartedAtMs,
+		CompletedAtMs:       ri.CompletedAtMs,
+		DurationMs:          ri.DurationMs,
+		Attachments:         cloneAgentStrings(ri.Attachments),
+		Media:               cloneAgentMedia(ri.Media),
+		Skills:              cloneAgentSkills(ri.Skills),
+		Mentions:            cloneAgentMentions(ri.Mentions),
+		Citations:           cloneAgentCitations(ri.Citations),
+		Subagents:           cloneAgentSubagents(ri.Subagents),
+		ApprovalOutcome:     ri.ApprovalOutcome,
+		HandlerAttribution:  ri.HandlerAttribution,
+		CompactedFromTokens: ri.detailMeta.CompactedFromTokens,
+		CompactedToTokens:   ri.detailMeta.CompactedToTokens,
+		ScheduledTaskID:     ri.detailMeta.ScheduledTaskID,
+		ScheduledTaskTitle:  ri.detailMeta.ScheduledTaskTitle,
+		FreshContext:        ri.detailMeta.FreshContext,
+		DetailTruncated:     ri.detailMeta.DetailTruncated,
+		HasDetail:           ri.detailMeta.HasDetail,
+		SchedulerEvent:      cloneSchedulerEventMeta(ri.SchedulerEvent),
+		ArtifactCard:        ri.ArtifactCard.Clone(),
+		ExtensionEvent:      ri.ExtensionEvent.Clone(),
+		ExtensionOverlays:   agentsvc.CloneOverlayMap(ri.ExtensionOverlays),
+	}
+}

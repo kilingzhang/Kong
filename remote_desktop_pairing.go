@@ -13,14 +13,14 @@ import (
 
 func (a *app) pairRemoteDesktopPIN() {
 	st := a.remoteDesktopState()
-	if st.pairingBusy || strings.TrimSpace(st.pin) == "" {
+	if st.connMeta.pairingBusy || strings.TrimSpace(st.pin) == "" {
 		return
 	}
-	st.pairingBusy = true
+	st.connMeta.pairingBusy = true
 	st.errText = ""
 	gen := st.gen
 	recordID := st.recordID
-	fingerprint := st.tlsFingerprint
+	fingerprint := st.connMeta.tlsFingerprint
 	label := st.label
 	pin := strings.TrimSpace(st.pin)
 	endpoint := ""
@@ -63,7 +63,7 @@ func (a *app) pairRemoteDesktopPIN() {
 			a.persistRemoteDesktopPairedHost(rec)
 		}
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-			st.pairingBusy = false
+			st.connMeta.pairingBusy = false
 			if err != nil {
 				st.errText = err.Error()
 				return
@@ -79,7 +79,7 @@ func (a *app) pairRemoteDesktopPIN() {
 
 func (a *app) pairRemoteDesktopCode() {
 	st := a.remoteDesktopState()
-	if st.pairingBusy || strings.TrimSpace(st.code) == "" {
+	if st.connMeta.pairingBusy || strings.TrimSpace(st.code) == "" {
 		return
 	}
 	bundle, err := kongd.ParsePairingCode(st.code)
@@ -88,7 +88,7 @@ func (a *app) pairRemoteDesktopCode() {
 		a.invalidateAllWindows()
 		return
 	}
-	st.pairingBusy = true
+	st.connMeta.pairingBusy = true
 	st.errText = ""
 	gen := st.gen
 	recordID := st.recordID
@@ -114,7 +114,7 @@ func (a *app) pairRemoteDesktopCode() {
 			a.persistRemoteDesktopPairedHost(rec)
 		}
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-			st.pairingBusy = false
+			st.connMeta.pairingBusy = false
 			if err != nil {
 				st.errText = err.Error()
 				return
@@ -193,7 +193,7 @@ func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales
 			ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				darkField("remote-desktop-pin", &st.pin, tx.RemoteDesktopPairingPIN(), tx.RemoteDesktopPairingPINPlaceholder(), 160).
 					OnSubmit(func() { a.pairRemoteDesktopPIN() })
-				pinDisabled := st.pairingBusy || strings.TrimSpace(st.pin) == ""
+				pinDisabled := st.connMeta.pairingBusy || strings.TrimSpace(st.pin) == ""
 				pinBtn := ui.ButtonBase(c.Key("remote-desktop-pair-pin")).Height(btnH).Padding(0, 16).Radius(inputR).Center().Shrink(0).
 					Background(ch.accent).Label(tx.RemoteDesktopPairButton()).Disabled(pinDisabled)
 				if pinDisabled {
@@ -207,7 +207,7 @@ func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales
 			ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				darkField("remote-desktop-code", &st.code, tx.RemoteDesktopPairingCode(), tx.RemoteDesktopPairingCodePlaceholder(), 180).
 					OnSubmit(func() { a.pairRemoteDesktopCode() })
-				codeDisabled := st.pairingBusy || strings.TrimSpace(st.code) == ""
+				codeDisabled := st.connMeta.pairingBusy || strings.TrimSpace(st.code) == ""
 				codeBtn := ui.ButtonBase(c.Key("remote-desktop-pair-code")).Height(btnH).Padding(0, 16).Radius(inputR).Center().Shrink(0).
 					Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopPairButton()).Disabled(codeDisabled)
 				codeFg := ch.fgPrimary

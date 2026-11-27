@@ -644,7 +644,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 
 	// Split again into 2 floating leaves, then click the top close-float button to close the whole floating layer.
 	a.toggleQuickPalette(true)
-	a.agent.paletteQuery = m.PaletteCmdSplitRight()
+	a.agent.paletteNav.paletteQuery = m.PaletteCmdSplitRight()
 	tt.Frame()
 	click(t, tt, m.PaletteCmdSplitRight())
 	tt.Frame()
@@ -672,4 +672,8 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	if len(win.Layers) != 1 {
 		t.Fatalf("expected closing split floating layer to dismiss entire floating window, got %d layers", len(win.Layers))
 	}
+}
+
+func (wl *workspaceLayout) splitBlockSide(targetBlockID, side, newKind string) string {
+	return wl.splitBlockSideWithPercent(targetBlockID, side, newKind, 50)
 }

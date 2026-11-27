@@ -42,7 +42,7 @@ func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
 	a.setTestGateway(gw)
 
 	callbacks := make(chan func(), 64)
-	a.agent.binaryDispatchMain = func(fn func()) { callbacks <- fn }
+	a.agent.binCodex.binaryDispatchMain = func(fn func()) { callbacks <- fn }
 	var refreshLabel string
 	tt := ui.NewTester(func(c *ui.Context) {
 		refreshLabel = a.tx(c).ClaudeAccountRefreshAction()
@@ -120,7 +120,7 @@ func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
 	applyResult(nil)
 	tt.Frame()
 	checkNoQuery()
-	if !a.agent.claudeLoaded || calls.Load() != 2 {
+	if !a.agent.providerStat.claudeLoaded || calls.Load() != 2 {
 		t.Fatal("successful retry did not settle")
 	}
 }

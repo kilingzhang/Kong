@@ -36,7 +36,7 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Configure the deploy target."},
 	}
@@ -72,7 +72,7 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
-	pv.reqQuestionIdx = 1
+	pv.reqDeck.reqQuestionIdx = 1
 	sv.contentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
@@ -80,7 +80,7 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	writeRender(t, dir, "ag-ask-card-secret.png", tt)
 
 	sv.pendingRequests = nil
-	sv.answeredUserInputs = map[string]agentAnsweredUserInput{"req-ask-preview": {
+	sv.disclosures.answeredUserInputs = map[string]agentAnsweredUserInput{"req-ask-preview": {
 		Questions: []agentsvc.PendingQuestion{
 			{ID: "q1", Question: "Select environment"},
 			{ID: "q2", Question: "Provide signing secret", IsSecret: true},
@@ -98,7 +98,7 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	tt.Frame()
 	writeRender(t, dir, "ag-ask-card-answered.png", tt)
 
-	sv.answeredUserInputs = nil
+	sv.disclosures.answeredUserInputs = nil
 	sv.pendingRequests = []agentsvc.PendingRequest{{
 		ID:        "req-ask-multi",
 		SessionID: sess.ID,
@@ -117,13 +117,13 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 			},
 		}},
 	}}
-	pv.reqActiveID = "req-ask-multi"
-	pv.reqDraftAnswers = nil
-	pv.reqOtherSelected = nil
-	pv.reqOtherText = nil
-	pv.reqQuestionIdx = 0
-	pv.reqMultiSelect = nil
-	pv.reqDraftAnswers = map[string][]string{"q1": {"Staging", "Canary"}}
+	pv.reqDeck.reqActiveID = "req-ask-multi"
+	pv.reqDeck.reqDraftAnswers = nil
+	pv.reqDeck.reqOtherSelected = nil
+	pv.reqDeck.reqOtherText = nil
+	pv.reqDeck.reqQuestionIdx = 0
+	pv.reqDeck.reqMultiSelect = nil
+	pv.reqDeck.reqDraftAnswers = map[string][]string{"q1": {"Staging", "Canary"}}
 	sv.contentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
@@ -135,14 +135,14 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 		ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed",
 		Text: "Deploy the new build to staging first, verify the migration report, check the latency budget, compare the error rate against the previous release, then promote to production only after the canary window closes without regressions.\n\nSecond paragraph with the rollback plan and the owner list.\n\nThird paragraph with the exact verification commands and the expected output.\n\nFourth paragraph with the monitoring dashboard links.\n\nFifth paragraph with the release note draft.\n\nSixth paragraph that should stay behind the fold until expanded.",
 	})
-	sv.expandedUserMsgs = nil
+	sv.disclosures.expandedUserMsgs = nil
 	sv.contentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
 	writeRender(t, dir, "ag-user-clamp.png", tt)
 
-	sv.expandedUserMsgs = map[string]bool{"u2": true}
+	sv.disclosures.expandedUserMsgs = map[string]bool{"u2": true}
 	sv.contentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
@@ -174,7 +174,7 @@ func TestRenderAgentLabelMotion(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Check the deploy."},
 		{

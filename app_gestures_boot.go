@@ -1,0 +1,460 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/creation"
+	"kong/internal/kongd"
+	"log"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+func (a *app) handleSidebarGestureWithContext(c *ui.Context, ev ui.InputEvent) bool {
+	if a.compactNavB.touchInputActive || !a.isDesktopPlatform() {
+		return false
+	}
+	f := &a.prefs.Interface
+	// Pinch is deliberately not consumed: this preview has no pane zoom runtime.
+	if !f.Trackpad || ev.Kind != ui.InputScroll || !ev.Precise || ev.Momentum || ev.Mods&ui.Alt != 0 || f.Gesture == "Off" {
+		return false
+	}
+	if ev.Phase == ui.ScrollPhaseEnded || ev.Phase == ui.ScrollPhaseCanceled {
+		a.winLifecycle.gestureX = 0
+		a.winLifecycle.gestureIgnored = false
+		return false
+	}
+	if ev.Phase == ui.ScrollPhaseBegan {
+		a.winLifecycle.gestureX = 0
+		a.winLifecycle.gestureIgnored = false
+		if ev.DX == 0 && ev.DY == 0 {
+			return false
+		}
+	}
+	if !ev.Time.IsZero() && ev.Time.Sub(a.winLifecycle.gestureTime) > 300*time.Millisecond {
+		a.winLifecycle.gestureX = 0
+		a.winLifecycle.gestureIgnored = false
+	}
+	if a.winLifecycle.gestureIgnored {
+		if !ev.Time.IsZero() {
+			a.winLifecycle.gestureTime = ev.Time
+		}
+		return false
+	}
+	if math.Abs(float64(ev.DX)) <= math.Abs(float64(ev.DY))*1.5 {
+		return false
+	}
+	// Never steal horizontal scrolling from wide code blocks, diffs, or tables,
+	// including when the same finger drag hits the horizontal scroll edge.
+	if c != nil && ev.DX != 0 && c.CanScrollUnderPointer(ev.DX, 0) {
+		a.winLifecycle.gestureX = 0
+		if ev.Phase != ui.ScrollPhaseNone {
+			a.winLifecycle.gestureIgnored = true
+		}
+		if !ev.Time.IsZero() {
+			a.winLifecycle.gestureTime = ev.Time
+		}
+		return false
+	}
+	if ev.Time.Sub(a.winLifecycle.gestureTime) > 300*time.Millisecond {
+		a.winLifecycle.gestureX = 0
+	}
+	a.winLifecycle.gestureTime = ev.Time
+	swipeDX := trackpadSwipeDX(ev)
+	if f.Layout == 2 {
+		// Right-docked sidebar hides on swipe right and opens on swipe left.
+		swipeDX = -swipeDX
+	}
+	a.winLifecycle.gestureX += swipeDX
+	if a.winLifecycle.gestureX > 80 {
+		if !a.collapsed {
+			a.toggleSidebar()
+		}
+		a.winLifecycle.gestureX = 0
+	}
+	if a.winLifecycle.gestureX < -80 {
+		if a.collapsed {
+			a.toggleSidebar()
+		}
+		a.winLifecycle.gestureX = 0
+	}
+	return true
+}
+
+func (a *app) resetContentHistorySwipe() {
+	a.agent.paletteNav.swipeDir = 0
+	a.agent.paletteNav.swipeDist = 0
+	a.agent.paletteNav.swipeY = 0
+	a.agent.paletteNav.swipeLocked = false
+	a.agent.paletteNav.swipeIgnored = false
+}
+
+func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputEvent) bool {
+	if a.compactNavB.touchInputActive || !a.isDesktopPlatform() || (c != nil && usesTouchControls(c)) {
+		return false
+	}
+	f := &a.prefs.Interface
+	if !f.Trackpad || ev.Kind != ui.InputScroll || !ev.Precise || ev.Mods != 0 {
+		return false
+	}
+	if ev.Momentum {
+		return false
+	}
+	if ev.Phase == ui.ScrollPhaseBegan {
+		a.resetContentHistorySwipe()
+		if ev.DX == 0 && ev.DY == 0 {
+			return false
+		}
+	}
+	if ev.Phase == ui.ScrollPhaseEnded || ev.Phase == ui.ScrollPhaseCanceled {
+		defer a.resetContentHistorySwipe()
+		if a.agent.paletteNav.swipeLocked && a.agent.paletteNav.swipeDir != 0 {
+			return true
+		}
+		return false
+	}
+	if a.isCompactSidebarTrackpadSwipe(ev) {
+		return false
+	}
+	now := ev.Time
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if now.Sub(a.agent.paletteNav.swipeTime) > 300*time.Millisecond {
+		a.resetContentHistorySwipe()
+	}
+	swipeDX := trackpadSwipeDX(ev)
+	// Preserve the left-edge trackpad swipe to reopen a collapsed left sidebar.
+	if a.collapsed && f.Layout == 1 && f.Gesture != "Off" && ev.X < 48 && swipeDX < 0 && !a.agent.paletteNav.swipeLocked {
+		return false
+	}
+	if a.agent.paletteNav.swipeIgnored {
+		a.agent.paletteNav.swipeTime = now
+		return false
+	}
+	if !a.agent.paletteNav.swipeLocked && ev.DX != 0 && c != nil && c.CanScrollUnderPointer(ev.DX, 0) {
+		a.resetContentHistorySwipe()
+		a.agent.paletteNav.swipeIgnored = true
+		a.agent.paletteNav.swipeTime = now
+		return false
+	}
+	if !a.agent.paletteNav.swipeLocked {
+		a.agent.paletteNav.swipeDist += swipeDX
+		a.agent.paletteNav.swipeY += ev.DY
+		a.agent.paletteNav.swipeTime = now
+		absX := math.Abs(float64(a.agent.paletteNav.swipeDist))
+		absY := math.Abs(float64(a.agent.paletteNav.swipeY))
+		if absX < 12 && absY < 12 {
+			return false
+		}
+		a.agent.paletteNav.swipeLocked = true
+		if absX <= absY*2.0 || absX <= 0 {
+			a.agent.paletteNav.swipeIgnored = true
+			return false
+		}
+		dir := 1
+		if a.agent.paletteNav.swipeDist < 0 {
+			dir = -1
+		}
+		if !a.canNavigateHistory(dir) {
+			a.agent.paletteNav.swipeIgnored = true
+			a.agent.paletteNav.swipeDir = 0
+			a.agent.paletteNav.swipeDist = 0
+			return false
+		}
+		a.agent.paletteNav.swipeDir = dir
+	} else {
+		a.agent.paletteNav.swipeDist += swipeDX
+		a.agent.paletteNav.swipeTime = now
+	}
+	const triggerDist = 80
+	if a.agent.paletteNav.swipeDir < 0 {
+		if a.agent.paletteNav.swipeDist <= -triggerDist {
+			a.navigateHistory(-1)
+			a.resetContentHistorySwipe()
+		}
+		return true
+	}
+	if a.agent.paletteNav.swipeDir > 0 {
+		if a.agent.paletteNav.swipeDist >= triggerDist {
+			a.navigateHistory(1)
+			a.resetContentHistorySwipe()
+		}
+		return true
+	}
+	return false
+}
+
+func (a *app) historySwipeOverlay(c *ui.Context, p uiPalette) {
+	if a.agent.paletteNav.swipeDir == 0 || a.agent.paletteNav.swipeDist == 0 || time.Since(a.agent.paletteNav.swipeTime) > 280*time.Millisecond {
+		return
+	}
+	if !a.canNavigateHistory(a.agent.paletteNav.swipeDir) {
+		return
+	}
+	prog := min(float32(1), float32(math.Abs(float64(a.agent.paletteNav.swipeDist))/80))
+	if prog < 0.12 {
+		return
+	}
+	const size = float32(34)
+	strip := ui.Row(c.Key("nav-swipe-overlay")).Absolute().Top(0).Bottom(0).AlignItems(ui.Center).IgnoreInput(true)
+	icon := navForwardIcon
+	if a.agent.paletteNav.swipeDir < 0 {
+		icon = navBackIcon
+		strip.Left(10 + 12*prog)
+	} else {
+		strip.Right(10 + 12*prog)
+	}
+	strip.Children(func() {
+		bg := p.SurfaceRaised
+		border := p.BorderStrong
+		fg := p.Text
+		if prog >= 0.85 {
+			bg = p.AccentContainer
+			border = p.Accent.Alpha(0.5)
+			fg = p.AccentOnContainer
+		}
+		ui.Box(c).Size(size, size).Radius(size/2).Center().Opacity(min(1, 0.35+0.65*prog)).
+			Background(bg).Border(1, border).
+			Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.18)).
+			Children(func() { icon.standardView(c, fg) })
+	})
+}
+
+func parseLaunchOptions(args []string, base LaunchOptions) LaunchOptions {
+	opts := base
+	start := 0
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		start = 1
+	}
+	for i := start; i < len(args); i++ {
+		arg := args[i]
+		if strings.HasPrefix(arg, "-psn_") {
+			continue
+		}
+		key, val, hasEq := strings.Cut(arg, "=")
+		nextVal := func() string {
+			if hasEq {
+				return val
+			}
+			if i+1 < len(args) {
+				i++
+				return args[i]
+			}
+			return ""
+		}
+		switch key {
+		case "--slot":
+			opts.Slot = strings.TrimSpace(nextVal())
+		case "--canary":
+			if hasEq {
+				opts.Canary = val == "" || val == "1" || strings.EqualFold(val, "true")
+			} else {
+				opts.Canary = true
+			}
+		case "--canary-user-data":
+			opts.CanaryUserDataDir = strings.TrimSpace(nextVal())
+		case "--canary-out":
+			opts.CanaryOutPath = strings.TrimSpace(nextVal())
+		case "--restore-snapshot":
+			opts.RestoreSnapshotPath = strings.TrimSpace(nextVal())
+		case "--boot-fallback-reason":
+			opts.BootFallbackReason = strings.TrimSpace(nextVal())
+		case "--upgraded-from-slot":
+			opts.UpgradedFromSlot = strings.TrimSpace(nextVal())
+		}
+	}
+	if base.HostResolvedSlot || strings.TrimSpace(os.Getenv("KONG_BOOT_FALLBACK_REASON")) != "" {
+		resolved := strings.TrimSpace(os.Getenv("KONG_ACTIVE_SLOT"))
+		if resolved == "" {
+			resolved = strings.TrimSpace(base.Slot)
+		}
+		if resolved == "" {
+			resolved = "factory"
+		}
+		opts.Slot = resolved
+	} else {
+		if opts.Slot == "" {
+			opts.Slot = strings.TrimSpace(os.Getenv("KONG_ACTIVE_SLOT"))
+		}
+		if opts.Slot == "" {
+			opts.Slot = "factory"
+		}
+	}
+	if opts.BootFallbackReason == "" {
+		opts.BootFallbackReason = strings.TrimSpace(os.Getenv("KONG_BOOT_FALLBACK_REASON"))
+	}
+	if opts.UpgradedFromSlot == "" {
+		opts.UpgradedFromSlot = strings.TrimSpace(os.Getenv("KONG_UPGRADED_FROM_SLOT"))
+	}
+	if opts.CanaryUserDataDir == "" {
+		opts.CanaryUserDataDir = strings.TrimSpace(os.Getenv("KONG_USER_DATA_DIR"))
+	}
+	return opts
+}
+
+func (a *app) clearCreationBootSentinel() {
+	if a.subsystems.launchOpts.Canary {
+		return
+	}
+	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: a.server.cfg.StateDir})
+	if err != nil || cfg.StateDir == "" {
+		return
+	}
+	_ = os.Remove(creation.BootSentinelPath(cfg.StateDir))
+}
+
+func (a *app) writeCanaryReportAndQuit() {
+	payload, _ := json.Marshal(struct {
+		OK             bool   `json:"ok"`
+		Slot           string `json:"slot"`
+		CoreBuildID    string `json:"core_build_id"`
+		PID            int    `json:"pid"`
+		Windows        int    `json:"windows"`
+		FallbackReason string `json:"fallback_reason,omitempty"`
+	}{
+		OK:             true,
+		Slot:           a.subsystems.launchOpts.Slot,
+		CoreBuildID:    CoreBuildID,
+		PID:            os.Getpid(),
+		Windows:        len(mygo.Windows()),
+		FallbackReason: a.subsystems.launchOpts.BootFallbackReason,
+	})
+	if outPath := a.subsystems.launchOpts.CanaryOutPath; outPath != "" {
+		_ = os.MkdirAll(filepath.Dir(outPath), 0700)
+		_ = os.WriteFile(outPath, append(payload, '\n'), 0600)
+	}
+	fmt.Printf("KONG_CANARY_OK %s\n", payload)
+	a.allowQuit = true
+	mygo.App.Quit()
+}
+
+func runMain(args []string, baseOpts LaunchOptions) int {
+	if handled, code := handleServerCLI(args); handled {
+		return code
+	}
+	opts := parseLaunchOptions(args, baseOpts)
+	if opts.Canary && opts.CanaryUserDataDir == "" {
+		if tmp, err := os.MkdirTemp("", "kong-canary-userdata-*"); err == nil {
+			opts.CanaryUserDataDir = tmp
+			defer os.RemoveAll(tmp)
+		}
+	}
+	if opts.CanaryUserDataDir != "" {
+		mygo.App.SetPath(mygo.PathUserData, opts.CanaryUserDataDir)
+	}
+	a := newApp()
+	defer a.flushComposerDraftsNow()
+	defer a.closeDiagnostics()
+	defer a.shutdownTerminals()
+	defer a.stopMobileLiveActivityRuntime()
+	defer a.stopMobileKeepAliveRuntime()
+	defer a.stopAppleCloudRuntime()
+	defer a.shutdownRemoteHub()
+	a.subsystems.launchOpts = opts
+	if err := a.loadPreferences(); err != nil {
+		log.Printf("Settings: %v", err)
+		a.setSettingsError(errLoadPreferences, err)
+	}
+	if !opts.Canary {
+		a.installGoCrashOutput()
+	}
+	a.applyPersonalIrohRelaysToClient()
+	if opts.Canary {
+		a.persistSettings = false
+		a.subsystems.onboarding.open = false
+		a.subsystems.screensaver.open = false
+	}
+	a.refreshSystemAppearance()
+	a.syncNativeAppearance()
+	if !opts.Canary && os.Getenv("KONG_OPEN_ONBOARDING") == "1" && os.Getenv("KONG_SKIP_ONBOARDING") != "1" {
+		a.subsystems.onboarding.promptChecked = true
+		a.startOnboarding(false)
+	}
+	if !opts.Canary && !a.subsystems.onboarding.open && os.Getenv("KONG_OPEN_SCREENSAVER") == "1" {
+		a.startScreensaver()
+	}
+	if a.prefs.Interface.Language != "" {
+		mygo.App.SetLocale(a.prefs.Interface.Language)
+	}
+	if platformDesktop {
+		a.configureLifecycle()
+		mygo.Theme.OnUpdated(func() {
+			a.updateAppIcon()
+		})
+		observeSystemAppearance(func() {
+			mygo.RunOnMain(func() {
+				a.updateAppIcon()
+			})
+		})
+	}
+	mygo.App.OnLocaleChanged(func(string) {
+		a.refreshLocalizedChrome()
+	})
+	mygo.App.OnOpenURL(func(rawURL string) {
+		mygo.RunOnMain(func() {
+			a.handleOpenURL(rawURL)
+		})
+	})
+	mygo.App.WhenReady(func() {
+		a.winLifecycle.runtimeReady = true
+		if platformDesktop {
+			mygo.App.SetMenu(a.applicationMenu())
+			a.setupTray()
+		}
+		if !opts.Canary {
+			a.startServerRuntime()
+			a.startAppleCloudRuntime()
+			a.checkPendingCrashOnStartup()
+			if platformDesktop {
+				a.startDesktopWakeRecovery()
+			} else {
+				a.startMobileKeepAliveRuntime()
+				a.startMobileLiveActivityRuntime()
+			}
+		}
+		if !platformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.subsystems.onboarding.open || a.subsystems.screensaver.open {
+			a.openMainWindow()
+		} else {
+			a.backgrounded = a.subsystems.tray != nil
+			a.updateDockVisibility()
+		}
+		if opts.Canary {
+			time.AfterFunc(150*time.Millisecond, func() {
+				mygo.RunOnMain(a.writeCanaryReportAndQuit)
+			})
+			return
+		}
+		if opts.RestoreSnapshotPath != "" {
+			restoreCreationUISnapshotFn(a, opts.RestoreSnapshotPath)
+		}
+		if opts.BootFallbackReason != "" {
+			handleCreationBootNoticesFn(a)
+		}
+		if platformDesktop {
+			a.clearCreationBootSentinel()
+			a.startUpdaterRuntime()
+		}
+		if os.Getenv("KONG_OPEN_SETTINGS") == "1" {
+			a.settings.navigate(settingsCategoryIndex("general"))
+			a.openSettings()
+		}
+		if os.Getenv("KONG_DEMO_PILL_WORKFLOW") == "1" {
+			a.startPillDemoWorkflow()
+		}
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Printf("Kong runtime error: %v", err)
+		return 1
+	}
+	return 0
+}
+
+func main() {
+	os.Exit(runMain(os.Args, LaunchOptions{}))
+}

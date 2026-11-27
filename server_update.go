@@ -17,10 +17,10 @@ import (
 // running server with the same domain does not need a restart for a UI-only
 // update. Older bundles and dev builds carry no domain and disable detection.
 func (a *app) appServerDomain() string {
-	if a.server.localDomainReady {
-		return a.server.localDomain
+	if a.server.domainUpd.localDomainReady {
+		return a.server.domainUpd.localDomain
 	}
-	a.server.localDomainReady = true
+	a.server.domainUpd.localDomainReady = true
 	exe, err := os.Executable()
 	if err != nil {
 		return ""
@@ -33,7 +33,7 @@ func (a *app) appServerDomain() string {
 	if domain == "" {
 		return ""
 	}
-	a.server.localDomain = domain
+	a.server.domainUpd.localDomain = domain
 	return domain
 }
 
@@ -57,38 +57,38 @@ func (a *app) noteServerUpdateStatus(st kongd.ServerStatus) {
 	s := &a.server
 	local := strings.TrimSpace(a.appServerDomain())
 	running := strings.TrimSpace(st.ServerDomain)
-	s.runningDomain = running
+	s.domainUpd.runningDomain = running
 	if local == "" {
 		// This app cannot identify its server build (dev run or a bundle built
 		// before build domains existed), so it must not restart anything.
-		s.updatePending = false
-		s.updatePromptOpen = false
-		s.updateRestarting = false
-		s.updateRestartAt = time.Time{}
+		s.domainUpd.updatePending = false
+		s.domainUpd.updatePromptOpen = false
+		s.domainUpd.updateRestarting = false
+		s.domainUpd.updateRestartAt = time.Time{}
 		return
 	}
 	// A running server that reports no domain predates build-domain reporting;
 	// restart it once so the comparison can take over from then on.
 	pending := running == "" || local != running
-	if pending && !s.updatePending {
+	if pending && !s.domainUpd.updatePending {
 		// A freshly installed bundle re-arms the prompt and idle policy.
-		s.updatePrompted = false
-		s.updateManual = false
-		s.updateRestartAt = time.Time{}
+		s.domainUpd.updatePrompted = false
+		s.domainUpd.updateManual = false
+		s.domainUpd.updateRestartAt = time.Time{}
 	}
-	if !pending && s.updatePending && s.updateRestarting {
-		s.updateRestarting = false
-		s.updateRestartAt = time.Time{}
+	if !pending && s.domainUpd.updatePending && s.domainUpd.updateRestarting {
+		s.domainUpd.updateRestarting = false
+		s.domainUpd.updateRestartAt = time.Time{}
 		a.queueToast("success", a.msg().ServerUpdateAppliedTitle(), a.msg().ServerUpdateAppliedBody())
 	}
 	if !pending {
-		s.updateRestarting = false
-		s.updatePromptOpen = false
-		s.updatePrompted = false
-		s.updateManual = false
-		s.updateRestartAt = time.Time{}
+		s.domainUpd.updateRestarting = false
+		s.domainUpd.updatePromptOpen = false
+		s.domainUpd.updatePrompted = false
+		s.domainUpd.updateManual = false
+		s.domainUpd.updateRestartAt = time.Time{}
 	}
-	s.updatePending = pending
+	s.domainUpd.updatePending = pending
 	a.maybeAdvanceServerUpdate()
 }
 
@@ -97,23 +97,23 @@ func (a *app) noteServerUpdateStatus(st kongd.ServerStatus) {
 // treated as failed instead of retrying forever.
 func (a *app) maybeAdvanceServerUpdate() {
 	s := &a.server
-	if !s.updatePending || a.allowQuit {
+	if !s.domainUpd.updatePending || a.allowQuit {
 		return
 	}
-	if s.updateRestarting {
-		if !s.updateRestartAt.IsZero() && time.Since(s.updateRestartAt) < 25*time.Second {
+	if s.domainUpd.updateRestarting {
+		if !s.domainUpd.updateRestartAt.IsZero() && time.Since(s.domainUpd.updateRestartAt) < 25*time.Second {
 			return
 		}
-		s.updateRestarting = false
-		s.updateRestartAt = time.Time{}
-		s.updateManual = true
-		s.updatePromptOpen = false
+		s.domainUpd.updateRestarting = false
+		s.domainUpd.updateRestartAt = time.Time{}
+		s.domainUpd.updateManual = true
+		s.domainUpd.updatePromptOpen = false
 		s.lastErrScope = serverErrScopeServer
 		s.lastErr = a.msg().ServerUpdateFailed()
 		a.invalidateAllWindows()
 		return
 	}
-	if s.stopping || s.connecting || !s.connected {
+	if s.confirmModal.stopping || s.connecting || !s.connected {
 		return
 	}
 	active, known := a.serverUpdateTurns()
@@ -125,11 +125,11 @@ func (a *app) maybeAdvanceServerUpdate() {
 	}
 	switch s.updateAction(active) {
 	case serverUpdateRestart:
-		s.updatePromptOpen = false
+		s.domainUpd.updatePromptOpen = false
 		a.applyServerUpdateAutomatically()
 	case serverUpdateAsk:
-		s.updatePrompted = true
-		s.updatePromptOpen = true
+		s.domainUpd.updatePrompted = true
+		s.domainUpd.updatePromptOpen = true
 		a.invalidateAllWindows()
 	}
 }
@@ -165,13 +165,13 @@ func (a *app) serverUpdateTurns() (int, bool) {
 // of running turns: restart when idle, ask when work would be interrupted,
 // and stay quiet once the user chose Later.
 func (s *serverRuntime) updateAction(activeTurns int) serverUpdateAction {
-	if !s.updatePending || s.updateManual {
+	if !s.domainUpd.updatePending || s.domainUpd.updateManual {
 		return serverUpdateHold
 	}
 	if activeTurns == 0 {
 		return serverUpdateRestart
 	}
-	if !s.updatePrompted {
+	if !s.domainUpd.updatePrompted {
 		return serverUpdateAsk
 	}
 	return serverUpdateHold
@@ -181,14 +181,14 @@ func (s *serverRuntime) updateAction(activeTurns int) serverUpdateAction {
 // their turns are interrupted and resume from their threads afterwards.
 func (a *app) applyServerUpdateNow() {
 	s := &a.server
-	if !s.updatePending || !s.connected || s.stopping {
+	if !s.domainUpd.updatePending || !s.connected || s.confirmModal.stopping {
 		return
 	}
-	s.updatePromptOpen = false
-	s.updatePrompted = true
-	s.updateManual = false
-	s.updateRestarting = true
-	s.updateRestartAt = time.Now()
+	s.domainUpd.updatePromptOpen = false
+	s.domainUpd.updatePrompted = true
+	s.domainUpd.updateManual = false
+	s.domainUpd.updateRestarting = true
+	s.domainUpd.updateRestartAt = time.Now()
 	serverUpdateStop(a, true)
 	a.invalidateAllWindows()
 }
@@ -199,15 +199,15 @@ func (a *app) applyServerUpdateNow() {
 // instead of cutting the work.
 func (a *app) applyServerUpdateAutomatically() {
 	s := &a.server
-	if !s.updatePending || !s.connected || s.stopping {
+	if !s.domainUpd.updatePending || !s.connected || s.confirmModal.stopping {
 		return
 	}
-	s.updatePromptOpen = false
-	s.updatePrompted = true
-	s.updateManual = false
-	s.updateRestarting = true
-	s.updateRestartAt = time.Now()
-	s.restartRequested = true
+	s.domainUpd.updatePromptOpen = false
+	s.domainUpd.updatePrompted = true
+	s.domainUpd.updateManual = false
+	s.domainUpd.updateRestarting = true
+	s.domainUpd.updateRestartAt = time.Now()
+	s.confirmModal.restartRequested = true
 	serverUpdateStop(a, false)
 	a.invalidateAllWindows()
 }
@@ -230,8 +230,8 @@ func init() {
 // happens as soon as the last running turn finishes.
 func (a *app) applyServerUpdateWhenIdle() {
 	s := &a.server
-	s.updateManual = false
-	s.updatePromptOpen = false
+	s.domainUpd.updateManual = false
+	s.domainUpd.updatePromptOpen = false
 	a.invalidateAllWindows()
 	a.maybeAdvanceServerUpdate()
 }
@@ -240,9 +240,9 @@ func (a *app) applyServerUpdateWhenIdle() {
 // and idle restart; Settings and the tray menu keep an explicit entry.
 func (a *app) deferServerUpdate() {
 	s := &a.server
-	s.updateManual = true
-	s.updatePrompted = true
-	s.updatePromptOpen = false
+	s.domainUpd.updateManual = true
+	s.domainUpd.updatePrompted = true
+	s.domainUpd.updatePromptOpen = false
 	a.invalidateAllWindows()
 }
 
@@ -257,12 +257,12 @@ func (a *app) showServerUpdatePrompt() {
 
 func (a *app) openServerUpdatePrompt() {
 	s := &a.server
-	if !s.updatePending {
+	if !s.domainUpd.updatePending {
 		return
 	}
-	s.updatePrompted = true
-	s.updateManual = false
-	s.updatePromptOpen = true
+	s.domainUpd.updatePrompted = true
+	s.domainUpd.updateManual = false
+	s.domainUpd.updatePromptOpen = true
 	a.invalidateAllWindows()
 }
 
@@ -287,7 +287,7 @@ func (a *app) relaunchForInstall() {
 // would be interrupted.
 func (a *app) serverUpdateOverlay(c *ui.Context, p uiPalette) {
 	s := &a.server
-	if !s.updatePromptOpen || !s.updatePending {
+	if !s.domainUpd.updatePromptOpen || !s.domainUpd.updatePending {
 		return
 	}
 	tx := a.tx(c)
@@ -299,7 +299,7 @@ func (a *app) serverUpdateOverlay(c *ui.Context, p uiPalette) {
 	} else if n := s.status.ControlLeases; n > 0 {
 		detail = tx.ServerStopDetailSharing(n)
 	}
-	ui.DialogBase(c.Key("server-update-prompt"), &s.updatePromptOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("server-update-prompt"), &s.domainUpd.updatePromptOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.28)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)
@@ -312,7 +312,7 @@ func (a *app) serverUpdateOverlay(c *ui.Context, p uiPalette) {
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 396)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
 		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
-		if a.bindAdaptiveSheetGesture(c, "server-update-prompt", sheet, &s.updatePromptOpen, a.deferServerUpdate, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+		if a.bindAdaptiveSheetGesture(c, "server-update-prompt", sheet, &s.domainUpd.updatePromptOpen, a.deferServerUpdate, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
 			return
 		}
 		btnH := a.touchControlSize(c, 30)

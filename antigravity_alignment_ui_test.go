@@ -30,8 +30,8 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	}
 	a.applyAgentIndex(snap)
 
-	a.agent.daemonLoaded = true
-	a.agent.daemon.Models = []agentsvc.ModelOption{
+	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.daemon.Models = []agentsvc.ModelOption{
 		{Model: "gpt-5.3-codex", DisplayName: "GPT-5.3 Codex", IsDefault: true, SupportedEfforts: []string{"low", "high"}, InputModalities: []string{"text", "image"}},
 	}
 	a.applyAntigravityStatus(localServerID, agentsvc.AntigravityStatus{
@@ -62,20 +62,36 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	blk := a.ensureLayout().Blocks[blkID]
 	pv := a.agent.ensurePaneView(blkID)
 
-	// 1. Slash menu hides Codex-only /compact, /review, /fast and surfaces native Antigravity commands.
+	// 1. Slash menu hides Codex-only /review and /fast, surfaces native Antigravity commands,
+	// and exposes /compact only when the Antigravity server advertises it.
 	items := a.buildAgentComposerPopupItems(blk, pv, proj, true, "gemini-3-pro", "", tx, agentComposerTrigger{kind: "/", query: ""})
 	var titles []string
+	compactCount := 0
 	for _, it := range items {
 		titles = append(titles, it.title)
+		if it.title == "/compact" {
+			compactCount++
+		}
 	}
-	for _, forbidden := range []string{"/compact", "/review", "/fast"} {
+	for _, forbidden := range []string{"/review", "/fast"} {
 		if slices.Contains(titles, forbidden) {
 			t.Fatalf("expected %s to be hidden for Antigravity, got %v", forbidden, titles)
 		}
 	}
+	if compactCount != 1 {
+		t.Fatalf("expected /compact once when advertised by Antigravity SlashCommands, got count=%d titles=%v", compactCount, titles)
+	}
 	if !slices.Contains(titles, "/brainstorm") || !slices.Contains(titles, "/plan-review") {
 		t.Fatalf("expected Antigravity native slash commands in menu, got %v", titles)
 	}
+	a.agent.providerStat.antigravity.SlashCommands = []string{"clear", "brainstorm", "/plan-review"}
+	noCompactItems := a.buildAgentComposerPopupItems(blk, pv, proj, true, "gemini-3-pro", "", tx, agentComposerTrigger{kind: "/", query: ""})
+	for _, it := range noCompactItems {
+		if it.title == "/compact" {
+			t.Fatalf("expected /compact to stay hidden when Antigravity does not advertise it, got %+v", noCompactItems)
+		}
+	}
+	a.agent.providerStat.antigravity.SlashCommands = []string{"clear", "compact", "brainstorm", "/plan-review"}
 
 	// 2. /effort cycles Antigravity model efforts rather than Codex efforts.
 	nextEffort := a.agentCycleReasoningEffortForEngine(tx, localServerID, agentsvc.EngineAntigravity, "gemini-3-pro", "medium")
@@ -105,9 +121,10 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 		t.Fatalf("expected unavailable model block reason, got %q", reason)
 	}
 
-	// 5. Context ring popover hides manual Compact button and omits auto-managed filler text for Antigravity.
+	// 5. Context ring popover shows manual Compact button when Antigravity advertises /compact,
+	// hides it when /compact is not advertised, and omits auto-managed filler text.
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	winSize := int64(200000)
 	sv.tokenUsage = &agentsvc.TokenUsageSnapshot{
 		TotalTokens:         42000,
@@ -116,18 +133,25 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 		LastInputTokens:     42000,
 		ModelContextWindow:  &winSize,
 	}
-	pv.contextPopoverOpen = true
+	pv.reqDeck.contextPopoverOpen = true
+	sv.contentSeq++
+	tt.Frame()
+	if !slices.Contains(tt.Texts(), tx.AgentCompactAction()) {
+		t.Fatalf("expected manual Compact button when Antigravity advertises /compact, texts=%v", tt.Texts())
+	}
+	a.agent.providerStat.antigravity.SlashCommands = []string{"clear", "brainstorm", "/plan-review"}
 	sv.contentSeq++
 	tt.Frame()
 	if slices.Contains(tt.Texts(), tx.AgentCompactAction()) {
-		t.Fatalf("expected manual Compact button to be hidden for Antigravity, texts=%v", tt.Texts())
+		t.Fatalf("expected manual Compact button to be hidden when Antigravity omits /compact, texts=%v", tt.Texts())
 	}
+	a.agent.providerStat.antigravity.SlashCommands = []string{"clear", "compact", "brainstorm", "/plan-review"}
 	for _, forbidden := range []string{"Context is managed automatically", "上下文由引擎自动管理"} {
 		if slices.Contains(tt.Texts(), forbidden) {
 			t.Fatalf("expected Antigravity context popover to omit %q, texts=%v", forbidden, tt.Texts())
 		}
 	}
-	pv.contextPopoverOpen = false
+	pv.reqDeck.contextPopoverOpen = false
 
 	// 6. Checklist plan and approval security warning render cleanly.
 	sv.items = []*agentRenderItem{
@@ -222,7 +246,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	})
 	draftPV := &agentPaneView{}
 	a.applyComposerSelectionFromProject(draftPV, proj.ID)
-	if draftPV.engineOverride != agentsvc.EngineAntigravity || draftPV.modelOverride != "gemini-3-pro" || draftPV.effortOverride != "max" {
-		t.Fatalf("expected remembered Antigravity model/effort to survive sign-out, got engine=%q model=%q effort=%q", draftPV.engineOverride, draftPV.modelOverride, draftPV.effortOverride)
+	if draftPV.pickerUI.engineOverride != agentsvc.EngineAntigravity || draftPV.pickerUI.modelOverride != "gemini-3-pro" || draftPV.pickerUI.effortOverride != "max" {
+		t.Fatalf("expected remembered Antigravity model/effort to survive sign-out, got engine=%q model=%q effort=%q", draftPV.pickerUI.engineOverride, draftPV.pickerUI.modelOverride, draftPV.pickerUI.effortOverride)
 	}
 }

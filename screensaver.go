@@ -84,51 +84,51 @@ func (a *app) screensaverRunningSessionCount() int {
 }
 
 func (a *app) syncScreensaverMenus() {
-	for _, native := range a.shortcuts.nativeKeys {
+	for _, native := range a.subsystems.shortcuts.nativeKeys {
 		if native.item != nil && native.item.ID == "screensaver" {
-			native.item.SetChecked(a.screensaver.open)
+			native.item.SetChecked(a.subsystems.screensaver.open)
 		}
 	}
 	a.syncTrayMenu()
 }
 
 func (a *app) startScreensaver() {
-	if a.runtimeReady {
+	if a.winLifecycle.runtimeReady {
 		a.openMainWindow()
 	}
 	a.startScreensaverAt(time.Time{})
 }
 
 func (a *app) startScreensaverAt(now time.Time) {
-	if a.onboarding.open {
+	if a.subsystems.onboarding.open {
 		return
 	}
 	a.closeQuickPalette()
-	a.screensaver.open = true
-	a.screensaver.pendingFocus = true
-	a.screensaver.openedAt = now
-	a.screensaver.prevRunningCount = a.screensaverRunningSessionCount()
-	a.screensaver.completedAt = time.Time{}
+	a.subsystems.screensaver.open = true
+	a.subsystems.screensaver.pendingFocus = true
+	a.subsystems.screensaver.openedAt = now
+	a.subsystems.screensaver.prevRunningCount = a.screensaverRunningSessionCount()
+	a.subsystems.screensaver.completedAt = time.Time{}
 	if !now.IsZero() {
-		a.screensaver.lastActivityAt = now
+		a.subsystems.screensaver.lastActivityAt = now
 	}
-	a.screensaver.lastMoveWaveAt = time.Time{}
+	a.subsystems.screensaver.lastMoveWaveAt = time.Time{}
 	a.syncScreensaverMenus()
 	a.refreshMain()
 }
 
 func (a *app) stopScreensaver(now time.Time) {
-	if !a.screensaver.open {
+	if !a.subsystems.screensaver.open {
 		return
 	}
-	a.screensaver.open = false
-	a.screensaver.pendingFocus = false
-	a.screensaver.openedAt = time.Time{}
-	a.screensaver.completedAt = time.Time{}
+	a.subsystems.screensaver.open = false
+	a.subsystems.screensaver.pendingFocus = false
+	a.subsystems.screensaver.openedAt = time.Time{}
+	a.subsystems.screensaver.completedAt = time.Time{}
 	if !now.IsZero() {
-		a.screensaver.lastActivityAt = now
+		a.subsystems.screensaver.lastActivityAt = now
 	}
-	a.screensaver.lastMoveWaveAt = time.Time{}
+	a.subsystems.screensaver.lastMoveWaveAt = time.Time{}
 	a.syncScreensaverMenus()
 	a.refreshMain()
 }
@@ -147,12 +147,12 @@ func (a *app) toggleScreensaverFullScreen() {
 		}
 		return
 	}
-	a.fullScreen = !a.fullScreen
+	a.winLifecycle.fullScreen = !a.winLifecycle.fullScreen
 	a.refreshMain()
 }
 
 func (a *app) toggleScreensaver() {
-	if a.screensaver.open {
+	if a.subsystems.screensaver.open {
 		a.stopScreensaver(time.Time{})
 		return
 	}
@@ -169,44 +169,44 @@ func (a *app) noteUserActivity(ev ui.InputEvent, now time.Time) {
 		if t.IsZero() {
 			t = time.Now()
 		}
-		a.screensaver.lastActivityAt = t
+		a.subsystems.screensaver.lastActivityAt = t
 	}
 }
 
 func (a *app) observeIdlePointerActivity(root ui.Element, c *ui.Context) {
-	if screensaverIdleDuration(a.prefs.Interface.ScreensaverIdle) <= 0 || a.onboarding.open || a.backgrounded || a.screensaver.open {
+	if screensaverIdleDuration(a.prefs.Interface.ScreensaverIdle) <= 0 || a.subsystems.onboarding.open || a.backgrounded || a.subsystems.screensaver.open {
 		return
 	}
 	px, py, over := root.PointerPosition()
 	if !over {
-		a.screensaver.lastObsPtrValid = false
+		a.subsystems.screensaver.lastObsPtrValid = false
 		return
 	}
-	if !a.screensaver.lastObsPtrValid || math.Abs(float64(px-a.screensaver.lastObsPtrX)) >= 1 || math.Abs(float64(py-a.screensaver.lastObsPtrY)) >= 1 {
-		a.screensaver.lastActivityAt = c.Now()
-		a.screensaver.lastObsPtrX = px
-		a.screensaver.lastObsPtrY = py
-		a.screensaver.lastObsPtrValid = true
+	if !a.subsystems.screensaver.lastObsPtrValid || math.Abs(float64(px-a.subsystems.screensaver.lastObsPtrX)) >= 1 || math.Abs(float64(py-a.subsystems.screensaver.lastObsPtrY)) >= 1 {
+		a.subsystems.screensaver.lastActivityAt = c.Now()
+		a.subsystems.screensaver.lastObsPtrX = px
+		a.subsystems.screensaver.lastObsPtrY = py
+		a.subsystems.screensaver.lastObsPtrValid = true
 	}
 }
 
 func (a *app) armScreensaverIdleTimer(c *ui.Context) {
 	dur := screensaverIdleDuration(a.prefs.Interface.ScreensaverIdle)
-	if dur <= 0 || a.onboarding.open || a.backgrounded {
-		a.screensaver.lastActivityAt = time.Time{}
-		a.screensaver.lastObsPtrValid = false
+	if dur <= 0 || a.subsystems.onboarding.open || a.backgrounded {
+		a.subsystems.screensaver.lastActivityAt = time.Time{}
+		a.subsystems.screensaver.lastObsPtrValid = false
 		return
 	}
-	if a.screensaver.open {
+	if a.subsystems.screensaver.open {
 		return
 	}
 	now := c.Now()
-	if a.screensaver.lastActivityAt.IsZero() {
-		a.screensaver.lastActivityAt = now
+	if a.subsystems.screensaver.lastActivityAt.IsZero() {
+		a.subsystems.screensaver.lastActivityAt = now
 	}
-	elapsed := now.Sub(a.screensaver.lastActivityAt)
+	elapsed := now.Sub(a.subsystems.screensaver.lastActivityAt)
 	if elapsed < 0 {
-		a.screensaver.lastActivityAt = now
+		a.subsystems.screensaver.lastActivityAt = now
 		elapsed = 0
 	}
 	if elapsed >= dur {
@@ -217,22 +217,22 @@ func (a *app) armScreensaverIdleTimer(c *ui.Context) {
 }
 
 func (a *app) screensaverVisibilityProgress(root ui.Element, c *ui.Context) float32 {
-	return a.modalVisibilityProgress(root, c, "screensaver-open", a.screensaver.open)
+	return a.modalVisibilityProgress(root, c, "screensaver-open", a.subsystems.screensaver.open)
 }
 
 func (a *app) screensaverTransitionLayer(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, h float32, bar ui.TitleBar, prog float32) {
-	if a.screensaver.open && prog < 0.01 {
+	if a.subsystems.screensaver.open && prog < 0.01 {
 		prog = 0.01
 	}
-	a.modalTransitionLayer(c, "screensaver-transition", prog, a.screensaver.open, func() {
+	a.modalTransitionLayer(c, "screensaver-transition", prog, a.subsystems.screensaver.open, func() {
 		a.screensaverView(c, t, p, m, h, bar)
 	})
 }
 
 func (a *app) drawScreensaverFluid(pt *ui.Painter, box ui.Rect, dark bool, p uiPalette, disableMotion, surfaceHidden bool) {
-	a.drawPixelFluidCanvas(pt, box, dark, p, &a.screensaver.fluid, disableMotion, pixelFluidSpec{
+	a.drawPixelFluidCanvas(pt, box, dark, p, &a.subsystems.screensaver.fluid, disableMotion, pixelFluidSpec{
 		fillBackdrop:       true,
-		paneSeeded:         a.onboarding.seedOverride != 0,
+		paneSeeded:         a.subsystems.onboarding.seedOverride != 0,
 		surfaceHidden:      surfaceHidden,
 		stepDriftOsc:       true,
 		disableMotionFlowT: 4.2,
@@ -240,22 +240,22 @@ func (a *app) drawScreensaverFluid(pt *ui.Painter, box ui.Rect, dark bool, p uiP
 		sparkEdgeMargin:    12,
 		pointerRadius:      130,
 		pointerBoost:       0.24,
-		aquarium:           &a.screensaver.aquarium,
+		aquarium:           &a.subsystems.screensaver.aquarium,
 	})
 }
 
 func (a *app) screensaverClockText(now time.Time) string {
-	if a.screensaver.clockOverride != "" {
-		return a.screensaver.clockOverride
+	if a.subsystems.screensaver.clockOverride != "" {
+		return a.subsystems.screensaver.clockOverride
 	}
 	return now.Local().Format("15:04")
 }
 
 func (a *app) screensaverPointerGuardActive(now time.Time) bool {
-	if a.screensaver.openedAt.IsZero() || now.IsZero() {
+	if a.subsystems.screensaver.openedAt.IsZero() || now.IsZero() {
 		return false
 	}
-	elapsed := now.Sub(a.screensaver.openedAt)
+	elapsed := now.Sub(a.subsystems.screensaver.openedAt)
 	return elapsed >= 0 && elapsed < 150*time.Millisecond
 }
 
@@ -269,14 +269,14 @@ func (a *app) handleScreensaverInput(c *ui.Context, disableMotion bool, ev ui.In
 	}
 	switch ev.Kind {
 	case ui.InputPointerMove:
-		a.screensaver.fluid.syncPointer(evTime, ev.X, ev.Y, true)
+		a.subsystems.screensaver.fluid.syncPointer(evTime, ev.X, ev.Y, true)
 		if !disableMotion {
-			dist := float32(math.Hypot(float64(ev.X-a.screensaver.lastMoveWaveX), float64(ev.Y-a.screensaver.lastMoveWaveY)))
-			if a.screensaver.lastMoveWaveAt.IsZero() || (dist >= 26 && evTime.Sub(a.screensaver.lastMoveWaveAt) >= 95*time.Millisecond) {
-				a.screensaver.fluid.emitWave(evTime, ev.X, ev.Y, 190, 0.20, 0.72)
-				a.screensaver.lastMoveWaveAt = evTime
-				a.screensaver.lastMoveWaveX = ev.X
-				a.screensaver.lastMoveWaveY = ev.Y
+			dist := float32(math.Hypot(float64(ev.X-a.subsystems.screensaver.lastMoveWaveX), float64(ev.Y-a.subsystems.screensaver.lastMoveWaveY)))
+			if a.subsystems.screensaver.lastMoveWaveAt.IsZero() || (dist >= 26 && evTime.Sub(a.subsystems.screensaver.lastMoveWaveAt) >= 95*time.Millisecond) {
+				a.subsystems.screensaver.fluid.emitWave(evTime, ev.X, ev.Y, 190, 0.20, 0.72)
+				a.subsystems.screensaver.lastMoveWaveAt = evTime
+				a.subsystems.screensaver.lastMoveWaveX = ev.X
+				a.subsystems.screensaver.lastMoveWaveY = ev.Y
 			}
 		}
 		return false
@@ -285,8 +285,8 @@ func (a *app) handleScreensaverInput(c *ui.Context, disableMotion bool, ev ui.In
 			return true
 		}
 		if !disableMotion {
-			a.screensaver.aquarium.feed(evTime, ev.X, ev.Y)
-			a.screensaver.fluid.emitWave(evTime, ev.X, ev.Y, 230, 0.26, 0.85)
+			a.subsystems.screensaver.aquarium.feed(evTime, ev.X, ev.Y)
+			a.subsystems.screensaver.fluid.emitWave(evTime, ev.X, ev.Y, 230, 0.26, 0.85)
 		}
 		return true
 	case ui.InputKeyDown:
@@ -310,27 +310,27 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 	now := c.Now()
 	winW, winH := c.Size()
 
-	if a.screensaver.openedAt.IsZero() {
-		a.screensaver.openedAt = now
+	if a.subsystems.screensaver.openedAt.IsZero() {
+		a.subsystems.screensaver.openedAt = now
 	}
 
 	runningCount, pendingTotal, firstPendingSessID := a.screensaverSessionSummary()
-	if a.screensaver.prevRunningCount > 0 && runningCount == 0 && pendingTotal == 0 {
-		a.screensaver.completedAt = now
+	if a.subsystems.screensaver.prevRunningCount > 0 && runningCount == 0 && pendingTotal == 0 {
+		a.subsystems.screensaver.completedAt = now
 		if !disableMotion && !surfaceHidden {
-			cw, ch := a.screensaver.fluid.lastBoxW, a.screensaver.fluid.lastBoxH
+			cw, ch := a.subsystems.screensaver.fluid.lastBoxW, a.subsystems.screensaver.fluid.lastBoxH
 			if cw <= 0 || ch <= 0 {
 				cw, ch = float32(winW), float32(winH)
 			}
 			if cw > 0 && ch > 0 {
-				a.screensaver.fluid.emitWave(now, cw*0.5, ch*0.5, max(cw, ch)*0.58, 0.30, 1.15)
-				a.screensaver.fluid.emitWave(now, cw*0.5, ch*0.5, max(cw, ch)*0.36, 0.20, 0.75)
+				a.subsystems.screensaver.fluid.emitWave(now, cw*0.5, ch*0.5, max(cw, ch)*0.58, 0.30, 1.15)
+				a.subsystems.screensaver.fluid.emitWave(now, cw*0.5, ch*0.5, max(cw, ch)*0.36, 0.20, 0.75)
 			}
 		}
 	} else if runningCount > 0 || pendingTotal > 0 {
-		a.screensaver.completedAt = time.Time{}
+		a.subsystems.screensaver.completedAt = time.Time{}
 	}
-	a.screensaver.prevRunningCount = runningCount
+	a.subsystems.screensaver.prevRunningCount = runningCount
 
 	rootLabel := tx.ScreensaverDismissHint()
 	if !a.prefs.Interface.ScreensaverShowHUD {
@@ -349,7 +349,7 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 		c.OnShortcut(mods, key, a.toggleScreensaverFullScreen)
 	}
 
-	if disableMotion && !surfaceHidden && a.prefs.Interface.ScreensaverShowHUD && a.screensaver.clockOverride == "" {
+	if disableMotion && !surfaceHidden && a.prefs.Interface.ScreensaverShowHUD && a.subsystems.screensaver.clockOverride == "" {
 		nextMinute := now.Truncate(time.Minute).Add(time.Minute)
 		if rem := nextMinute.Sub(now); rem > 0 {
 			c.After(rem)
@@ -367,7 +367,7 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 	layer.Radius(layerRadius)
 	layer.Children(func() {
 		root := ui.ButtonBase(c.Key("screensaver-root")).
-			Bind(&a.screensaver.focusHandle).
+			Bind(&a.subsystems.screensaver.focusHandle).
 			Absolute().
 			Fill().
 			Radius(layerRadius).
@@ -375,13 +375,13 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 			AutoFocus().
 			Label(rootLabel)
 
-		if a.screensaver.open && (a.screensaver.pendingFocus || !root.Focused()) {
-			a.screensaver.focusHandle.Focus(c)
-			a.screensaver.pendingFocus = false
+		if a.subsystems.screensaver.open && (a.subsystems.screensaver.pendingFocus || !root.Focused()) {
+			a.subsystems.screensaver.focusHandle.Focus(c)
+			a.subsystems.screensaver.pendingFocus = false
 		}
 
 		px, py, over := root.PointerPosition()
-		a.screensaver.fluid.syncPointer(now, px, py, over)
+		a.subsystems.screensaver.fluid.syncPointer(now, px, py, over)
 
 		root.HandleInput(func(ev ui.InputEvent) bool {
 			return a.handleScreensaverInput(c, disableMotion, ev)
@@ -391,7 +391,7 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 			a.drawScreensaverFluid(pt, box, darkTheme, p, disableMotion, surfaceHidden)
 		})
 
-		if a.isDesktopPlatform() && !a.fullScreen {
+		if a.isDesktopPlatform() && !a.winLifecycle.fullScreen {
 			dragLeft := max(a.effectiveSidebarWidth(winW)+12, float32(bar.Left)+92)
 			if winW > 0 && winW < 520 {
 				dragLeft = max(float32(bar.Left)+14, 92)
@@ -401,7 +401,7 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 		}
 
 		if a.useTouchUI(c) {
-			root.Draggable(&a.screensaverDragOffset, ui.DraggableOptions{
+			root.Draggable(&a.compactNavB.screensaverDragOffset, ui.DraggableOptions{
 				Axis:      ui.Vertical,
 				Bounds:    &ui.Rect{Y: -260, H: 260},
 				Rigid:     true,
@@ -409,9 +409,9 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 				Animation: a.gestureSheetAnim(c),
 			})
 			dragY := root.DragOffset().Y
-			if !root.Dragging() && a.screensaverDragOffset.Y <= -80 &&
+			if !root.Dragging() && a.compactNavB.screensaverDragOffset.Y <= -80 &&
 				(!root.Transitioning() || dragY <= -165) {
-				a.screensaverDragOffset = ui.Point{}
+				a.compactNavB.screensaverDragOffset = ui.Point{}
 				layer.Opacity(0)
 				a.touchHapticLight(c)
 				a.stopScreensaver(now)
@@ -426,7 +426,7 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 				}
 			}
 		} else {
-			a.screensaverDragOffset = ui.Point{}
+			a.compactNavB.screensaverDragOffset = ui.Point{}
 		}
 
 		if touches := root.Touches(); len(touches) > 0 {
@@ -473,7 +473,7 @@ func (a *app) renderScreensaverHUD(c *ui.Context, p uiPalette, tones agentTones,
 	case running > 0:
 		statusLabel = tx.ScreensaverRunningSessions(running)
 		dotColor = p.Accent
-	case !a.screensaver.completedAt.IsZero():
+	case !a.subsystems.screensaver.completedAt.IsZero():
 		statusLabel = tx.ScreensaverTasksCompleted()
 		dotColor = p.Success
 	}

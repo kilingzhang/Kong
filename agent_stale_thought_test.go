@@ -239,7 +239,7 @@ func TestAgentChatRendersOvertakenThoughtAsSettled(t *testing.T) {
 
 	now := tt.Now()
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.status = "running"
 	sv.activeTurnID = "t1"
 	sv.items = []*agentRenderItem{

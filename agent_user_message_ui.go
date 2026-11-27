@@ -1,0 +1,398 @@
+package main
+
+import (
+	"fmt"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
+	"kong/internal/workbench"
+	"kong/locales"
+	"math"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones agentTones, p uiPalette, tx locales.Messages, sv *agentSessionView, location agentUserMessageLocation, item *agentRenderItem, sidebarPreview bool) {
+	itemKey := agentItemKey(item)
+	media, _ := agentNormalizeMediaAndAttachments(item.Media, item.Attachments)
+	media = agentUserMediaWithoutMentionFiles(media, item.Mentions)
+	trimmedText := strings.TrimSpace(item.Text)
+	hideText := trimmedText == "" || (len(media) > 0 && trimmedText == agentOptimisticMediaLabel("", item.Media, item.Attachments))
+
+	var imageItems, audioItems, fileItems []agentsvc.MediaInput
+	for _, m := range media {
+		switch m.Kind {
+		case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
+			imageItems = append(imageItems, m)
+		case agentsvc.MediaKindLocalAudio, agentsvc.MediaKindAudio:
+			audioItems = append(audioItems, m)
+		default:
+			fileItems = append(fileItems, m)
+		}
+	}
+
+	mc := userMessageBodyRenderCtx{
+		tones: tones, p: p, tx: tx, sv: sv,
+		location: location, item: item, itemKey: itemKey,
+		trimmedText: trimmedText, sidebarPreview: sidebarPreview,
+	}
+
+	var measureEl ui.Element
+	var hasMeasure bool
+	var recordOverflow func(float32)
+	body.Children(func() {
+		ui.Column(c).MinWidth(0).Gap(7).Children(func() {
+			a.renderUserMessageSkillMentionChips(c, mc)
+			a.renderUserMessageImageGallery(c, mc, imageItems)
+			a.renderUserMessageAudioList(c, mc, audioItems)
+			a.renderUserMessageFileChips(c, mc, fileItems)
+			if !hideText {
+				measureEl, hasMeasure, recordOverflow = a.renderUserMessageTextAndClamp(c, mc)
+			}
+		})
+	})
+	if recordOverflow != nil && hasMeasure {
+		if h := measureEl.LayoutBounds().H; h > 0 {
+			recordOverflow(h)
+		}
+		el := measureEl
+		body.Draw(func(_ *ui.Painter, _ ui.Rect) {
+			if h := el.LayoutBounds().H; h > 0 {
+				recordOverflow(h)
+			}
+		})
+	}
+}
+
+// agentUserMediaWithoutMentionFiles keeps a file referenced by @ visible only
+// through its mention chip, rather than also rendering the derived file chip.
+func agentUserMediaWithoutMentionFiles(media []agentsvc.MediaInput, mentions []agentsvc.MentionInput) []agentsvc.MediaInput {
+	if len(media) == 0 || len(mentions) == 0 {
+		return media
+	}
+	var out []agentsvc.MediaInput
+	for i, m := range media {
+		if m.Kind == agentsvc.MediaKindFile && agentMediaMatchesMention(m, mentions) {
+			if out == nil {
+				out = make([]agentsvc.MediaInput, i, len(media))
+				copy(out, media[:i])
+			}
+			continue
+		}
+		if out != nil {
+			out = append(out, m)
+		}
+	}
+	if out == nil {
+		return media
+	}
+	return out
+}
+
+func agentMediaMatchesMention(media agentsvc.MediaInput, mentions []agentsvc.MentionInput) bool {
+	mediaPath := strings.TrimSpace(media.Path)
+	mediaName := strings.TrimSpace(media.Name)
+	for _, mention := range mentions {
+		mentionPath := strings.TrimSpace(mention.Path)
+		if mediaPath != "" && mentionPath != "" {
+			if mediaPath == mentionPath {
+				return true
+			}
+			if !strings.Contains(mediaPath, "://") && !strings.Contains(mentionPath, "://") &&
+				filepath.Clean(mediaPath) == filepath.Clean(mentionPath) {
+				return true
+			}
+			continue
+		}
+		mentionName := strings.TrimSpace(mention.Name)
+		if mediaName != "" && mediaName == mentionName {
+			return true
+		}
+	}
+	return false
+}
+
+// codexUserMessageMeasureCandidate reports whether a user message is long
+// enough to measure for the 9em clamp. Short messages skip the extra layout;
+// the threshold is low enough that narrow panes still get measured.
+func agentUserMessageMeasureCandidate(text string) bool {
+	if strings.Count(text, "\n") >= 2 {
+		return true
+	}
+	return len([]rune(text)) > 80
+}
+
+func agentUserBubbleMaxLines(fontSize, lineHeight float32) int {
+	if fontSize <= 0 || lineHeight <= 1 {
+		return 5
+	}
+	return max(3, min(8, int((9*fontSize)/(fontSize*lineHeight))))
+}
+
+func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p uiPalette, tx locales.Messages, sv *agentSessionView, item *agentRenderItem, expanded bool) {
+	itemKey := agentItemKey(item)
+	label := tx.AgentMessageShowMore()
+	if expanded {
+		label = tx.AgentMessageShowLess()
+	}
+	btnH := float32(20)
+	if a.useTouchUI(c) {
+		btnH = 38
+	}
+	btn := ui.ButtonBase(c.Key("user-msg-toggle-"+itemKey)).Height(btnH).Padding(0, 6).Radius(7).
+		Gap(4).AlignItems(ui.Center).Justify(ui.Start).Label(label)
+	if btn.Pressed() {
+		btn.Background(p.Pressed)
+	} else if touchHover(c, btn) {
+		btn.Background(p.Hover)
+	}
+	applyTouchPressScale(c, btn, 0.96, a.agentMotionDisabled(c))
+	btn.Children(func() {
+		color := tones.Secondary
+		if touchHover(c, btn) || btn.Pressed() {
+			color = p.Text
+		}
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(color).SingleLine()
+		rot := float32(90)
+		if expanded {
+			rot = -90
+		}
+		renderAgentDisclosureChevron(c, 12, 1, rot, color)
+	})
+	btn.OnClick(func() {
+		a.touchHapticSelection(c)
+		if sv == nil {
+			return
+		}
+		if sv.disclosures.expandedUserMsgs == nil {
+			sv.disclosures.expandedUserMsgs = make(map[string]bool)
+		}
+		sv.disclosures.expandedUserMsgs[itemKey] = !expanded
+		if item.ID != "" && item.ID != itemKey {
+			delete(sv.disclosures.expandedUserMsgs, item.ID)
+		}
+	})
+}
+
+func (a *app) renderAgentRunningActionCluster(
+	c *ui.Context, p uiPalette, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, local *agentComposerSmartLocal,
+	actionSize float32, hasContent, disableMotion bool, fireWithMode func(string, bool), onInterrupt func(),
+) {
+	showSendToQueue := hasContent && !pv.creating.creatingSession
+	defaultSteer := a.defaultFollowUpSteer()
+	sendDraftWithMode := func(steerNow bool) {
+		if pv.transUI.transBusy {
+			return
+		}
+		text := pv.draft
+		fireWithMode(text, steerNow)
+	}
+	primaryLabel := tx.AgentQueueButton()
+	primaryTooltip := tx.AgentQueueTooltip()
+	primaryIcon := agentQueueIcon
+	if defaultSteer {
+		primaryLabel = tx.AgentSteerButton()
+		primaryTooltip = tx.AgentSteerTooltip()
+		primaryIcon = agentSteerIcon
+	}
+	now := c.Now()
+	if !local.initialized {
+		local.initialized = true
+		local.steerVisible = showSendToQueue
+		local.steerAppearedAt = time.Time{}
+	} else if showSendToQueue && !local.steerVisible {
+		local.steerVisible = true
+		local.steerAppearedAt = now
+	} else if !showSendToQueue {
+		local.steerVisible = false
+		local.steerAppearedAt = time.Time{}
+	}
+
+	scale := float32(1)
+	alpha := float32(1)
+	if showSendToQueue && !disableMotion && !c.Instant() && !local.steerAppearedAt.IsZero() {
+		raw := now.Sub(local.steerAppearedAt).Seconds() / 0.14
+		if raw >= 0 && raw < 1 {
+			u := pixelEaseOut(float32(raw))
+			alpha = 0.72 + 0.28*u
+			scale = 0.94 + 0.06*u
+			c.AnimationFrame()
+		}
+	}
+	sendPressedScale := float32(0)
+	stopPressedScale := float32(0)
+	if !disableMotion {
+		sendPressedScale = scale * 0.94
+		stopPressedScale = 0.96
+	}
+	if actionSize <= 0 {
+		actionSize = workspaceControlSize(c, 30)
+	}
+	if a.useTouchUI(c) {
+		clusterGap := float32(10)
+		pillPadX := float32(13)
+		if a.viewport.IsShort() && a.viewport.KeyboardOpen {
+			clusterGap = 8
+			pillPadX = 11
+		}
+		ui.Row(c.Key("composer-running-actions-" + blk.ID)).Gap(clusterGap).AlignItems(ui.Center).Shrink(0).Children(func() {
+			stopBtn := ui.ButtonBase(c.Key("composer-stop-"+blk.ID)).
+				Size(actionSize, actionSize).Radius(actionSize / 2).Center().Shrink(0).
+				Label(tx.AgentStop()).Tooltip(tx.AgentStop())
+			stopVisual := min(actionSize, float32(36))
+			if stopBtn.Pressed() && stopPressedScale > 0 {
+				stopBtn.Scale(stopPressedScale, stopPressedScale)
+			}
+			stopBtn.Children(func() {
+				stopCircle := ui.Box(c).Size(stopVisual, stopVisual).Radius(stopVisual/2).Center().
+					Background(p.DangerContainer).Border(0.75, p.Danger.Alpha(0.32))
+				if stopBtn.Pressed() {
+					stopCircle.Background(p.Danger.Alpha(0.24))
+				} else if stopBtn.Hovered() {
+					stopCircle.Background(p.Danger.Alpha(0.18))
+				}
+				stopCircle.Children(func() {
+					agentStopIcon.standardView(c, p.DangerOnContainer)
+				})
+			})
+			stopBtn.OnClick(func() {
+				a.touchHapticWarning(c)
+				if onInterrupt != nil {
+					onInterrupt()
+				}
+			})
+
+			if showSendToQueue {
+				// On touch, place the primary Queue/Steer pill at the far-right thumb slot
+				// (where Send lives when idle) and label it explicitly so users know the
+				// default follow-up behavior; long-pressing opens a single-shot Queue/Steer chooser.
+				queueBtn := ui.ButtonBase(c.Key("composer-queue-send-"+blk.ID)).
+					Height(actionSize).MinWidth(actionSize).Padding(0, pillPadX).Radius(actionSize/2).
+					Gap(5).Center().Shrink(0).
+					Background(p.Accent).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28)).
+					Opacity(alpha).
+					Label(primaryLabel).Tooltip(primaryTooltip)
+				if queueBtn.Pressed() {
+					queueBtn.Background(p.Accent.Alpha(0.85))
+					if sendPressedScale > 0 {
+						queueBtn.Scale(sendPressedScale, sendPressedScale)
+					}
+				} else if touchHover(c, queueBtn) {
+					queueBtn.Background(p.Accent.Alpha(0.92))
+				} else if scale != 1 {
+					queueBtn.Scale(scale, scale)
+				}
+				queueBtn.Children(func() {
+					primaryIcon.standardView(c, p.AccentOnSolid).Shrink(0)
+					ui.Text(c, primaryLabel).FontSize(13).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+				})
+				queueBtn.OnClick(func() {
+					a.touchHapticMedium(c)
+					sendDraftWithMode(defaultSteer)
+				})
+				a.attachAdaptiveContextMenuLazy(c, p, queueBtn, "composer-followup-mode-"+blk.ID, tx.AgentFollowUpMenuTitle(), func() []phoneActionSheetItem {
+					queueItem := phoneActionSheetItem{
+						label:    tx.AgentQueueButton(),
+						subtitle: tx.AgentFollowUpQueueShortDesc(),
+						icon:     &agentQueueIcon,
+						checked:  !defaultSteer,
+						run: func() {
+							sendDraftWithMode(false)
+						},
+					}
+					steerItem := phoneActionSheetItem{
+						label:    tx.AgentFollowUpSteerNowAction(),
+						subtitle: tx.AgentFollowUpSteerShortDesc(),
+						icon:     &agentSteerIcon,
+						checked:  defaultSteer,
+						run: func() {
+							sendDraftWithMode(true)
+						},
+					}
+					if defaultSteer {
+						return []phoneActionSheetItem{steerItem, queueItem}
+					}
+					return []phoneActionSheetItem{queueItem, steerItem}
+				})
+			}
+		})
+		return
+	}
+	actions := workbench.ComposerActions{
+		ShowSend: showSendToQueue,
+		Running:  true,
+		OnSend: func() {
+			sendDraftWithMode(defaultSteer)
+		},
+		OnStop: onInterrupt,
+		Style: workbench.ComposerActionStyle{
+			Size:   actionSize,
+			Radius: actionSize / 2,
+
+			SendBackground: p.Accent,
+			SendPressed:    p.Accent.Alpha(0.85),
+			SendHover:      p.Accent.Alpha(0.92),
+			SendForeground: p.AccentOnSolid,
+			SendInset:      true,
+			SendLabel:      primaryLabel,
+			SendTooltip:    primaryTooltip + agentComposerSubmitHint(c),
+			SendIcon:       func(c *ui.Context, col ui.Color) { primaryIcon.standardView(c, col) },
+
+			StopBackground: p.DangerContainer,
+			StopBorder:     p.Danger,
+			StopPressed:    p.Danger.Alpha(0.25),
+			StopHover:      p.Danger.Alpha(0.18),
+			StopForeground: p.DangerOnContainer,
+			StopLabel:      tx.AgentStop(),
+			StopTooltip:    tx.AgentStop() + " (Esc)",
+			StopIcon:       func(c *ui.Context, col ui.Color) { agentStopIcon.standardView(c, col) },
+		},
+		SendScale:        scale,
+		SendPressedScale: sendPressedScale,
+		StopScale:        1,
+		StopPressedScale: stopPressedScale,
+		SendAlpha:        alpha,
+	}
+	actions.Render(c)
+}
+
+func formatAgentTokenCount(n int64) string {
+	if n >= 1_000_000 {
+		v := float64(n) / 1_000_000
+		if v >= 100 || math.Abs(v-math.Round(v)) < 0.05 {
+			return fmt.Sprintf("%.0fM", math.Round(v))
+		}
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + "M"
+	}
+	if n >= 1_000 {
+		v := float64(n) / 1_000
+		if v >= 100 || math.Abs(v-math.Round(v)) < 0.05 {
+			return fmt.Sprintf("%.0fK", math.Round(v))
+		}
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + "K"
+	}
+	return strconv.FormatInt(n, 10)
+}
+
+func agentContextUsedTokens(tu *agentsvc.TokenUsageSnapshot) int64 {
+	if tu == nil {
+		return 0
+	}
+	if tu.LastTurnTotalTokens > 0 {
+		return tu.LastTurnTotalTokens
+	}
+	if sum := tu.LastInputTokens + tu.LastOutputTokens; sum > 0 {
+		return sum
+	}
+	return 0
+}
+
+type agentContextCategory struct {
+	id    string
+	label string
+	val   int64
+	color ui.Color
+	glyph int
+}

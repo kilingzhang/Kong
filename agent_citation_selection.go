@@ -79,24 +79,14 @@ type chatSelectionActionRegistry struct {
 }
 
 func (a *app) ensureDefaultChatSelectionActions() {
-	if a == nil || a.extUI.selectionActions.defaultsRegistered {
+	if a == nil || a.subsystems.extUI.selectionActions.defaultsRegistered {
 		return
 	}
-	a.extUI.selectionActions.defaultsRegistered = true
-	a.extUI.selectionActions.providers = append(a.extUI.selectionActions.providers,
+	a.subsystems.extUI.selectionActions.defaultsRegistered = true
+	a.subsystems.extUI.selectionActions.providers = append(a.subsystems.extUI.selectionActions.providers,
 		builtInCiteSelectionAction,
 		builtInTranslateSelectionAction,
 	)
-}
-
-// registerChatSelectionAction registers a plugin or feature action provider into
-// the floating chat text-selection tool card.
-func (a *app) registerChatSelectionAction(provider chatSelectionActionProvider) {
-	if a == nil || provider == nil {
-		return
-	}
-	a.ensureDefaultChatSelectionActions()
-	a.extUI.selectionActions.providers = append(a.extUI.selectionActions.providers, provider)
 }
 
 func (a *app) collectChatSelectionActions(tx locales.Messages, blk *UIBlock, pv *agentPaneView, sel chatSelectionContext) []chatSelectionAction {
@@ -104,8 +94,8 @@ func (a *app) collectChatSelectionActions(tx locales.Messages, blk *UIBlock, pv 
 		return nil
 	}
 	a.ensureDefaultChatSelectionActions()
-	actions := make([]chatSelectionAction, 0, len(a.extUI.selectionActions.providers))
-	for _, prov := range a.extUI.selectionActions.providers {
+	actions := make([]chatSelectionAction, 0, len(a.subsystems.extUI.selectionActions.providers))
+	for _, prov := range a.subsystems.extUI.selectionActions.providers {
 		if prov == nil {
 			continue
 		}
@@ -181,13 +171,13 @@ func citationSelectionFor(pv *agentPaneView) *agentCitationSelection {
 	if pv == nil {
 		return nil
 	}
-	return pv.citationSelection
+	return pv.citations.citationSelection
 }
 
 func (a *app) clearCitationSelectionFor(pv *agentPaneView) {
 	if pv != nil {
-		pv.citationSelection = nil
-		pv.chatSelectionText = ""
+		pv.citations.citationSelection = nil
+		pv.mdLayout.chatSelectionText = ""
 	}
 }
 
@@ -196,12 +186,12 @@ func (a *app) attachCitationSelection(c *ui.Context, blk *UIBlock, pv *agentPane
 		return
 	}
 	chatCol.OnSelectionChange(func(parts []ui.SelectedText) {
-		pv.hasChatSelection = len(parts) > 0
-		previous := pv.citationSelection
-		prevText := pv.chatSelectionText
-		pv.citationSelection = a.agentCaptureCitation(c, blk, pv, sessionID, parts)
-		pv.chatSelectionText = joinSelectedTextParts(parts)
-		if previous != nil || pv.citationSelection != nil || prevText != pv.chatSelectionText {
+		pv.mdLayout.hasChatSelection = len(parts) > 0
+		previous := pv.citations.citationSelection
+		prevText := pv.mdLayout.chatSelectionText
+		pv.citations.citationSelection = a.agentCaptureCitation(c, blk, pv, sessionID, parts)
+		pv.mdLayout.chatSelectionText = joinSelectedTextParts(parts)
+		if previous != nil || pv.citations.citationSelection != nil || prevText != pv.mdLayout.chatSelectionText {
 			c.Invalidate()
 		}
 	})
@@ -218,10 +208,10 @@ func (a *app) agentCaptureCitation(
 		return nil
 	}
 	root := parts[0].ID
-	messageID := pv.citationMessageIDs[root]
+	messageID := pv.citations.citationMessageIDs[root]
 	if messageID == "" {
 		for _, ancestor := range parts[0].Ancestors {
-			if messageID = pv.citationMessageIDs[ancestor]; messageID != "" {
+			if messageID = pv.citations.citationMessageIDs[ancestor]; messageID != "" {
 				root = ancestor
 				break
 			}
@@ -230,7 +220,7 @@ func (a *app) agentCaptureCitation(
 	if messageID == "" {
 		return nil
 	}
-	chatCol := c.Resolve(pv.chatColHandle)
+	chatCol := c.Resolve(pv.mdLayout.chatColHandle)
 	if !chatCol.Valid() {
 		return nil
 	}
@@ -260,7 +250,7 @@ func (a *app) agentCiteSelection(c *ui.Context, pv *agentPaneView) {
 	if pv == nil || sel == nil || sel.tooLong {
 		return
 	}
-	el := c.Resolve(pv.composerHandle)
+	el := c.Resolve(pv.compFocus.composerHandle)
 	if !el.Valid() {
 		return
 	}
@@ -274,9 +264,9 @@ func (a *app) agentCiteSelection(c *ui.Context, pv *agentPaneView) {
 		text = " " + text
 		citationStart++
 	}
-	chatCol := c.Resolve(pv.chatColHandle)
+	chatCol := c.Resolve(pv.mdLayout.chatColHandle)
 	bounds, _ := chatCol.SelectionBounds()
-	pv.pendingTextReplace = &agentPendingReplace{Start: start, End: end, Text: text}
+	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: start, End: end, Text: text}
 	pv.openNewAgentCitationComment(sel.citation, citationStart, start, start+assistantCitationRuneLen(text), bounds, string(runes[start:end]))
 	a.clearCitationSelectionFor(pv)
 	chatCol.ClearSelection()
@@ -296,11 +286,11 @@ func (a *app) renderCitationToolbar(
 	if pv == nil {
 		return
 	}
-	if pv.transSelectionPopup != nil {
+	if pv.transUI.transSelectionPopup != nil {
 		a.renderSelectionTranslationPopup(c, t, p, tones, tx, blk, pv, host)
 	}
 	sel := citationSelectionFor(pv)
-	selText := strings.TrimSpace(pv.chatSelectionText)
+	selText := strings.TrimSpace(pv.mdLayout.chatSelectionText)
 	if sel != nil && strings.TrimSpace(sel.citation.Text) != "" {
 		selText = sel.citation.Text
 	}
@@ -311,7 +301,7 @@ func (a *app) renderCitationToolbar(
 	if hostBounds.W <= 0 || hostBounds.H <= 0 {
 		return
 	}
-	chatCol := c.Resolve(pv.chatColHandle)
+	chatCol := c.Resolve(pv.mdLayout.chatColHandle)
 	rects := chatCol.SelectionRects()
 	if len(rects) == 0 {
 		return
@@ -363,23 +353,23 @@ func (a *app) ensurePanelSelection(blockID string) *panelSelectionState {
 		return nil
 	}
 	hostID := a.selectionHostBlockID(blockID)
-	if a.panelSelections == nil {
-		a.panelSelections = make(map[string]*panelSelectionState)
+	if a.paneMaps.panelSelections == nil {
+		a.paneMaps.panelSelections = make(map[string]*panelSelectionState)
 	}
-	st := a.panelSelections[hostID]
+	st := a.paneMaps.panelSelections[hostID]
 	if st == nil {
 		st = &panelSelectionState{}
-		a.panelSelections[hostID] = st
+		a.paneMaps.panelSelections[hostID] = st
 	}
 	return st
 }
 
 func (a *app) clearPanelSelection(blockID string, dismissPopup bool) {
-	if a == nil || blockID == "" || a.panelSelections == nil {
+	if a == nil || blockID == "" || a.paneMaps.panelSelections == nil {
 		return
 	}
 	hostID := a.selectionHostBlockID(blockID)
-	st := a.panelSelections[hostID]
+	st := a.paneMaps.panelSelections[hostID]
 	if st == nil {
 		return
 	}
@@ -396,15 +386,15 @@ func (a *app) clearPanelSelection(blockID string, dismissPopup bool) {
 }
 
 func (a *app) destroyPanelSelection(blockID string) {
-	if a == nil || blockID == "" || a.panelSelections == nil {
+	if a == nil || blockID == "" || a.paneMaps.panelSelections == nil {
 		return
 	}
-	if st := a.panelSelections[blockID]; st != nil {
+	if st := a.paneMaps.panelSelections[blockID]; st != nil {
 		if st.transPopup != nil {
 			st.transPopup.cancelStream()
 			st.transPopup = nil
 		}
-		delete(a.panelSelections, blockID)
+		delete(a.paneMaps.panelSelections, blockID)
 	}
 }
 
@@ -460,7 +450,7 @@ func (a *app) syncPanelEditorSelection(c *ui.Context, blockID string, source tex
 	hostID := a.selectionHostBlockID(blockID)
 	sel := ed.Selection()
 	if sel.Anchor == sel.Head {
-		if st := a.panelSelections[hostID]; st != nil && st.editorBound {
+		if st := a.paneMaps.panelSelections[hostID]; st != nil && st.editorBound {
 			st.text = ""
 			st.rects = nil
 			st.editorBound = false
@@ -470,7 +460,7 @@ func (a *app) syncPanelEditorSelection(c *ui.Context, blockID string, source tex
 	}
 	text := strings.TrimSpace(ed.SelectedText())
 	if text == "" {
-		if st := a.panelSelections[hostID]; st != nil && st.editorBound {
+		if st := a.paneMaps.panelSelections[hostID]; st != nil && st.editorBound {
 			st.text = ""
 			st.rects = nil
 			st.editorBound = false
@@ -645,7 +635,7 @@ func (a *app) citePanelSelectionToChat(c *ui.Context, targetChat *UIBlock, sel c
 	if formatted == "" {
 		return
 	}
-	el := c.Resolve(pv.composerHandle)
+	el := c.Resolve(pv.compFocus.composerHandle)
 	runes := []rune(pv.draft)
 	start, end := len(runes), len(runes)
 	if el.Valid() {
@@ -658,7 +648,7 @@ func (a *app) citePanelSelectionToChat(c *ui.Context, targetChat *UIBlock, sel c
 		insert = "\n" + insert
 	}
 	if el.Valid() {
-		pv.pendingTextReplace = &agentPendingReplace{Start: start, End: end, Text: insert}
+		pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: start, End: end, Text: insert}
 		el.Focus()
 	} else {
 		pv.draft = string(runes[:start]) + insert + string(runes[end:])
@@ -689,7 +679,7 @@ func (a *app) renderPanelSelectionOverlay(
 		return
 	}
 	hostID := a.selectionHostBlockID(blk.ID)
-	st := a.panelSelections[hostID]
+	st := a.paneMaps.panelSelections[hostID]
 	if st == nil {
 		return
 	}
@@ -899,7 +889,7 @@ func (a *app) renderSelectionToolbarBar(
 		for i, act := range actions {
 			act := act
 			if i > 0 {
-				ui.Box(c.Key("sel-div-"+barKeyID+"-"+act.ID)).
+				ui.Box(c.Key("sel-div-" + barKeyID + "-" + act.ID)).
 					Width(0.5).Height(max(float32(10), height-10)).
 					Background(p.Text.Alpha(.14)).Shrink(0)
 			}

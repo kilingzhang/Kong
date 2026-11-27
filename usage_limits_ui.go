@@ -121,7 +121,7 @@ func (a *app) renderUsageLimitsSection(
 	compact bool,
 ) {
 	pools, loading := a.currentLimitPools()
-	now := a.usage.limitsNow
+	now := a.usage.hostData.limitsNow
 	if now.IsZero() {
 		now = time.Now()
 	}
@@ -139,7 +139,7 @@ func (a *app) renderUsageLimitsSection(
 	onlyAPIKey := false
 	antigravityAuthUnavailable := false
 	for _, sid := range targetIDs {
-		if e := a.usage.limitsErr[sid]; e != "" {
+		if e := a.usage.hostData.limitsErr[sid]; e != "" {
 			hostErrors = append(hostErrors, a.serverLabel(sid)+": "+e)
 		}
 		if snap, ok := a.usage.limits[sid]; ok {
@@ -220,27 +220,27 @@ func (a *app) renderUsageLimitsSection(
 	}
 
 	ui.Column(c.Key("usage-limits-pools")).FillWidth().Gap(20).Children(func() {
-		if a.usage.redeemErr != "" {
+		if a.usage.hostData.redeemErr != "" {
 			applyCollapseTransition(c, ui.Row(c.Key("usage-redeem-err-banner")).FillWidth().Padding(10, 12).Radius(10).
 				Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
-				ui.Text(c, a.usage.redeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+				ui.Text(c, a.usage.hostData.redeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 				cls := ui.ButtonBase(c.Key("usage-redeem-err-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
 				if cls.Hovered() {
 					cls.Background(p.Hover)
 				}
 				cls.Children(func() { closeIcon.standardView(c, p.DangerOnContainer) })
-				cls.OnClick(func() { a.usage.redeemErr = "" })
+				cls.OnClick(func() { a.usage.hostData.redeemErr = "" })
 			})
-		} else if a.usage.redeemStatus != "" {
+		} else if a.usage.hostData.redeemStatus != "" {
 			applyCollapseTransition(c, ui.Row(c.Key("usage-redeem-status-banner")).FillWidth().Padding(10, 12).Radius(10).
 				Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
-				ui.Text(c, a.usage.redeemStatus).FontSize(12).TextColor(p.AccentOnContainer).Grow(1).MinWidth(0)
+				ui.Text(c, a.usage.hostData.redeemStatus).FontSize(12).TextColor(p.AccentOnContainer).Grow(1).MinWidth(0)
 				cls := ui.ButtonBase(c.Key("usage-redeem-status-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
 				if cls.Hovered() {
 					cls.Background(p.Hover)
 				}
 				cls.Children(func() { closeIcon.standardView(c, p.AccentOnContainer) })
-				cls.OnClick(func() { a.usage.redeemStatus = "" })
+				cls.OnClick(func() { a.usage.hostData.redeemStatus = "" })
 			})
 		}
 		var allErrors []string
@@ -676,7 +676,7 @@ func (a *app) renderPoolSegment(
 										}
 										btnLabel := tx.UsageLimitsRedeemLeft(lbl, optCopy.AvailableCount)
 										settingsButton(c, "usage-redeem-"+segKey+"-"+optCopy.CreditID, p, btnLabel).
-											FillWidth().Disabled(a.usage.redeemBusy).OnClick(func() {
+											FillWidth().Disabled(a.usage.hostData.redeemBusy).OnClick(func() {
 											a.usage.limitPopoverOpen = false
 											a.openUsageRedeemDialog(redeemHost, prov, segCopy, &optCopy)
 										})
@@ -691,7 +691,7 @@ func (a *app) renderPoolSegment(
 								}
 								ui.Box(c).FillWidth().Margin(2, 0, 0, 0).Children(func() {
 									settingsButton(c, "usage-redeem-"+segKey, p, tx.UsageLimitsUseReset()).
-										FillWidth().Disabled(a.usage.redeemBusy).OnClick(func() {
+										FillWidth().Disabled(a.usage.hostData.redeemBusy).OnClick(func() {
 										a.usage.limitPopoverOpen = false
 										a.openUsageRedeemDialog(redeemHost, prov, segCopy, nil)
 									})

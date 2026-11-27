@@ -69,6 +69,7 @@ type agentEffortSliderState struct {
 	galaxyLeft time.Time
 	holding    bool
 	held       float64
+	locked     bool
 }
 
 func (s *agentEffortSliderState) isGalaxyStop(idx, maxIdx int) bool {
@@ -337,7 +338,7 @@ func (a *app) renderAgentPixelEffortSlider(
 	sb := ui.SliderBase(c.Key("effort-slider-"+blk.ID), &s.value, 0, float64(max(1, maxIdx))).
 		Step(1).FocusRing(false).FillWidth().Height(sliderH).Padding(0, effortStopInset).
 		Label(tx.AgentEffortGroupLabel())
-	if len(opts) <= 1 {
+	if len(opts) <= 1 || s.locked {
 		sb.Disabled(true)
 	}
 
@@ -350,35 +351,39 @@ func (a *app) renderAgentPixelEffortSlider(
 	}
 
 	curThumb, _ := s.thumb(now, disableMotion)
-	if dx, dy, held := sb.Dragged(); held && maxIdx >= 1 {
-		px, _, _ := sb.PointerPosition()
-		spanW := sb.LayoutBounds().W - 2*effortStopInset
-		if spanW <= 1 {
-			spanW = (effortCardWidth - 2*effortCardPadX) - 2*effortStopInset
-		}
-		pos := float64(px-effortStopInset) / float64(spanW) * float64(maxIdx)
-		if s.holding || dx != 0 || dy != 0 || math.Abs(pos-curThumb) <= 0.55 {
-			if nextIdx, changed := s.hold(pos, maxIdx, opts, now, disableMotion); changed {
-				fireStopHaptic(nextIdx)
-				onSelect(opts[nextIdx].Value)
+	if !s.locked {
+		if dx, dy, held := sb.Dragged(); held && maxIdx >= 1 {
+			px, _, _ := sb.PointerPosition()
+			spanW := sb.LayoutBounds().W - 2*effortStopInset
+			if spanW <= 1 {
+				spanW = (effortCardWidth - 2*effortCardPadX) - 2*effortStopInset
 			}
+			pos := float64(px-effortStopInset) / float64(spanW) * float64(maxIdx)
+			if s.holding || dx != 0 || dy != 0 || math.Abs(pos-curThumb) <= 0.55 {
+				if nextIdx, changed := s.hold(pos, maxIdx, opts, now, disableMotion); changed {
+					fireStopHaptic(nextIdx)
+					onSelect(opts[nextIdx].Value)
+				}
+			}
+		} else {
+			s.release(now, disableMotion)
+		}
+
+		if sb.Changed() && !s.holding && len(opts) > 1 {
+			nextIdx := max(0, min(maxIdx, int(math.Round(s.value))))
+			oldLabel := ""
+			if s.level >= 0 && s.level < len(opts) {
+				oldLabel = opts[s.level].Label
+			}
+			prevLevel := s.level
+			s.setLevel(nextIdx, maxIdx, oldLabel, now, disableMotion)
+			if nextIdx != prevLevel {
+				fireStopHaptic(nextIdx)
+			}
+			onSelect(opts[nextIdx].Value)
 		}
 	} else {
 		s.release(now, disableMotion)
-	}
-
-	if sb.Changed() && !s.holding && len(opts) > 1 {
-		nextIdx := max(0, min(maxIdx, int(math.Round(s.value))))
-		oldLabel := ""
-		if s.level >= 0 && s.level < len(opts) {
-			oldLabel = opts[s.level].Label
-		}
-		prevLevel := s.level
-		s.setLevel(nextIdx, maxIdx, oldLabel, now, disableMotion)
-		if nextIdx != prevLevel {
-			fireStopHaptic(nextIdx)
-		}
-		onSelect(opts[nextIdx].Value)
 	}
 
 	sb.Draw(func(pt *ui.Painter, r ui.Rect) {

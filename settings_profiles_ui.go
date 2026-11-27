@@ -297,17 +297,13 @@ func (a *app) upsertProfileImmediateFor(serverID string, prof agentsvc.Execution
 				if lErr == nil {
 					if r := a.remoteDeviceSettings(sid); r != nil {
 						r.profiles = list
-						r.profilesLoaded = true
+						r.extCatalogState.profilesLoaded = true
 					}
 					a.invalidateAllWindows()
 				}
 			})
 		}
 	})
-}
-
-func (a *app) applyProfileModelSelection(tx locales.Messages, prof agentsvc.ExecutionProfile, driver, providerID, model string) {
-	a.applyProfileModelSelectionFor(tx, a.settingsPreviewServerID(), prof, driver, providerID, model)
 }
 
 func (a *app) applyProfileModelSelectionFor(tx locales.Messages, serverID string, prof agentsvc.ExecutionProfile, driver, providerID, model string) {

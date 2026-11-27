@@ -109,7 +109,7 @@ func (a *app) applyTerminalSettingsLive() {
 		if v == nil || v.term == nil {
 			continue
 		}
-		if v.appliedStruct != wantStruct {
+		if v.chrome.appliedStruct != wantStruct {
 			a.reattachTerminalView(blockID, v)
 			continue
 		}

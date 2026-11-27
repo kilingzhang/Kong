@@ -95,7 +95,7 @@ func (a *app) newClientTerminal(blockID string, conn *termsvc.StreamConn, termin
 		OnSearch: func(st terminal.SearchStatus) {
 			a.agentRunOnMain(func() {
 				if v := a.term.views[blockID]; v != nil {
-					v.findStatus = st
+					v.staging.findStatus = st
 					a.invalidateAllWindows()
 				}
 			})

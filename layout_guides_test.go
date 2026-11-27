@@ -75,10 +75,10 @@ func TestLayoutGuidesHoverNamesPaneAndSize(t *testing.T) {
 	tt := newTester(t, a)
 	tt.Move(700, 300)
 	tt.Frame()
-	if a.layoutGuides.hover < 0 {
-		t.Fatalf("no pane under the pointer among %d guides", len(a.layoutGuides.targets))
+	if a.subsystems.layoutGuides.hover < 0 {
+		t.Fatalf("no pane under the pointer among %d guides", len(a.subsystems.layoutGuides.targets))
 	}
-	label := a.layoutGuides.targets[a.layoutGuides.hover].label
+	label := a.subsystems.layoutGuides.targets[a.subsystems.layoutGuides.hover].label
 	if label == "" || label == a.msg().LayoutGuidesSidebar() {
 		t.Fatalf("the pointer over the content chose %q", label)
 	}

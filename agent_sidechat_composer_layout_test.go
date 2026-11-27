@@ -48,9 +48,9 @@ func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
 	}
 	const model = "DeepSeek V4.1 Flash 1017 · CodeMaker"
 	pv := a.agent.ensurePaneView(sideBlockID)
-	pv.modelOverride = model
-	pv.effortOverride = "xhigh"
-	pv.sandboxOverride = agentsvc.RuntimeModeFullAccess
+	pv.pickerUI.modelOverride = model
+	pv.pickerUI.effortOverride = "xhigh"
+	pv.pickerUI.sandboxOverride = agentsvc.RuntimeModeFullAccess
 	ctxWindow := int64(100000)
 	sv := a.agent.ensureSessionView(side.ID)
 	sv.tokenUsage = &agentsvc.TokenUsageSnapshot{
@@ -105,7 +105,7 @@ func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
 					if name == tx.AgentSandboxFullAccess() && !tt.HasText(tx.AgentSandboxReadOnly()) {
 						t.Fatal("compact permission picker did not show its options")
 					}
-					if name != tx.AgentSandboxFullAccess() && !pv.contextPopoverOpen {
+					if name != tx.AgentSandboxFullAccess() && !pv.reqDeck.contextPopoverOpen {
 						t.Fatal("context usage button did not open its popover")
 					}
 					tt.Key(0, ui.KeyEscape)

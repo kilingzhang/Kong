@@ -19,35 +19,35 @@ func TestPersonalIrohRelaysLifecycle(t *testing.T) {
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 
 	a := newApp()
-	a.server.draftReady = true
-	a.server.draft = kongd.ServerSettings{LANEnabled: true, P2PEnabled: true}
+	a.server.prefsSync.draftReady = true
+	a.server.prefsSync.draft = kongd.ServerSettings{LANEnabled: true, P2PEnabled: true}
 
 	// Add two named personal relays via editor workflow.
 	a.openAddPersonalIrohRelay()
-	a.server.p2pRelayDraftName = "示例中继 · 甲地"
-	a.server.p2pRelayDraftURL = "https://203.0.113.10:7842/"
+	a.server.p2pDiag.p2pRelayDraftName = "示例中继 · 甲地"
+	a.server.p2pDiag.p2pRelayDraftURL = "https://203.0.113.10:7842/"
 	a.savePersonalIrohRelayDraft()
-	if a.server.p2pRelayEditorOpen {
-		t.Fatalf("expected editor closed after valid save, err=%q", a.server.p2pRelayDraftErr)
+	if a.server.p2pDiag.p2pRelayEditorOpen {
+		t.Fatalf("expected editor closed after valid save, err=%q", a.server.p2pDiag.p2pRelayDraftErr)
 	}
 
 	a.openAddPersonalIrohRelay()
-	a.server.p2pRelayDraftName = "示例中继 · 乙地"
-	a.server.p2pRelayDraftURL = "https://198.51.100.20:7842/"
+	a.server.p2pDiag.p2pRelayDraftName = "示例中继 · 乙地"
+	a.server.p2pDiag.p2pRelayDraftURL = "https://198.51.100.20:7842/"
 	a.savePersonalIrohRelayDraft()
 
 	if len(a.prefs.Network.IrohRelays) != 2 {
 		t.Fatalf("expected 2 personal relays, got %+v", a.prefs.Network.IrohRelays)
 	}
-	if want := "https://203.0.113.10:7842/, https://198.51.100.20:7842/"; a.server.draft.IrohRelayURL != want {
-		t.Fatalf("draft.IrohRelayURL = %q, want %q", a.server.draft.IrohRelayURL, want)
+	if want := "https://203.0.113.10:7842/, https://198.51.100.20:7842/"; a.server.prefsSync.draft.IrohRelayURL != want {
+		t.Fatalf("draft.IrohRelayURL = %q, want %q", a.server.prefsSync.draft.IrohRelayURL, want)
 	}
 
 	// Disable one relay without deleting it.
 	szID := a.prefs.Network.IrohRelays[0].ID
 	a.togglePersonalIrohRelay(szID, false)
-	if a.server.draft.IrohRelayURL != "https://198.51.100.20:7842/" {
-		t.Fatalf("expected only enabled relay in CSV, got %q", a.server.draft.IrohRelayURL)
+	if a.server.prefsSync.draft.IrohRelayURL != "https://198.51.100.20:7842/" {
+		t.Fatalf("expected only enabled relay in CSV, got %q", a.server.prefsSync.draft.IrohRelayURL)
 	}
 	if a.formatIrohRelayDisplay("https://198.51.100.20:7842/") != "示例中继 · 乙地" {
 		t.Fatalf("alias formatting failed: %q", a.formatIrohRelayDisplay("https://198.51.100.20:7842/"))
@@ -63,15 +63,15 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.server.draftReady = true
-	a.cloudMesh.status = applecloud.AccountStatus{State: "available"}
+	a.server.prefsSync.draftReady = true
+	a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "available"}
 	relays := []kongd.CustomIrohRelay{
 		{ID: "rel-sz", Name: "示例中继 · 甲地", URL: "https://203.0.113.10:7842/", Enabled: true},
 		{ID: "rel-tx", Name: "示例中继 · 乙地", URL: "https://198.51.100.20:7842/", Enabled: true},
 	}
 	a.prefs.Network.IrohRelays = relays
 	a.prefs.Network.IrohRelaysUpdatedAtUnix = 1795400000
-	a.server.draft = kongd.ServerSettings{
+	a.server.prefsSync.draft = kongd.ServerSettings{
 		LANEnabled:    true,
 		P2PEnabled:    true,
 		IrohRelays:    relays,
@@ -81,7 +81,7 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 	a.server.status = kongd.ServerStatus{
 		HostID:    "hostid:localmac",
 		HostLabel: "MacBook Pro",
-		Settings:  a.server.draft,
+		Settings:  a.server.prefsSync.draft,
 		Network: kongd.NetworkStatus{
 			LANAddresses:       []string{"https://192.168.1.20:8421"},
 			P2PEnabled:         true,
@@ -92,7 +92,7 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 			P2PAddresses:       []string{"p2p://" + strings.Repeat("ab", 32)},
 		},
 	}
-	a.server.p2pProbe = p2p.ProbeResult{
+	a.server.p2pDiag.p2pProbe = p2p.ProbeResult{
 		IrohEndpointID: strings.Repeat("ab", 32),
 		IrohRelayURL:   "https://198.51.100.20:7842/",
 		RelayConnected: true,
@@ -128,10 +128,10 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 	saveDevicesTestPNG(t, tt.Image(), "personal-relays-settings-zh.png")
 
 	// Open diagnostics modal + toggle inline Manage Relays editor.
-	a.server.p2pDiagOpen = true
-	a.server.p2pDiagManageRelays = true
+	a.server.p2pDiag.p2pDiagOpen = true
+	a.server.p2pDiag.p2pDiagManageRelays = true
 	a.openAddPersonalIrohRelay()
-	a.server.p2pRelayTestResult = &p2p.RelayProbeResult{
+	a.server.p2pDiag.p2pRelayTestResult = &p2p.RelayProbeResult{
 		URL:       "https://198.51.100.20:7842/",
 		Reachable: true,
 		RTTMs:     43,
@@ -170,7 +170,7 @@ func TestMobileReceivesAndSyncsPersonalIrohRelaysViaMeshProfile(t *testing.T) {
 	a := newApp()
 	a.persistSettings = true
 	mobile := false
-	a.platformDesktopOverride = &mobile
+	a.compactNavB.platformDesktopOverride = &mobile
 	gw := newFakeGateway("host:mac-dev")
 	var pushedRelays []kongd.CustomIrohRelay
 	gw.Handle("config.mesh.set", func(_ context.Context, _ string, params json.RawMessage) (any, error) {

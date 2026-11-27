@@ -30,56 +30,44 @@ type usagePriceDraftRow struct {
 }
 
 type usageState struct {
-	open bool
-
-	selectedHosts     map[string]bool // nil = all hosts
-	hostsMenuOpen     bool
-	providersMenuOpen bool
-	unpricedInfoOpen  bool
-
-	summaries        map[string]usagesvc.Summary
-	summaryErr       map[string]string
-	summaryLoading   map[string]bool
-	limits           map[string]usagesvc.LimitsSnapshot
-	limitsErr        map[string]string
-	limitsLoading    map[string]bool
-	limitsLastAutoAt map[string]time.Time
-	limitsNow        time.Time
-	settingsByHost   map[string]usagesvc.UsageSettings
-	hostIncompatible map[string]bool
-
-	summaryGen  uint64
-	limitsGen   uint64
-	refreshing  bool
-	loadedWinID string
-
+	open                 bool
+	hostData             usageHostSnapshotsState
+	limits               map[string]usagesvc.LimitsSnapshot
+	refreshing           bool
 	scroll               ui.ScrollState
 	chartPlotHandle      ui.Handle
 	modelChartPlotHandle ui.Handle
 	chartHoverIdx        int
 	chartHoverPt         ui.Point
+	dialogs              usageDialogsState
+	revealedEmails       map[string]bool
+	activeSegKey         string
+	limitPopoverOpen     bool
+	metricSeg            int
+	metricSegSync        string
+	windowSeg            int
+	windowSegSync        int
+	breakdownSeg         int
+	breakdownSegSync     string
+}
 
-	modelDialogOpen     bool
-	activeModelProvider usagesvc.ProviderKind
-	activeModelID       string
-
-	priceDialogOpen         bool
-	priceDialogInitialModel string
-	priceDialogRows         []usagePriceDraftRow
-	priceDialogTargets      map[string]bool
-	priceDialogErr          string
-	priceDialogSaving       bool
-	priceDialogRowSeq       int
-
-	hubsDialogOpen      bool
-	hubsTargetHost      string
-	hubsAddURL          string
-	hubsAddKey          string
-	hubsAddLabel        string
-	hubsSaving          bool
-	hubsErr             string
-	hubsConfirmRemoveID string
-
+type usageHostSnapshotsState struct {
+	selectedHosts     map[string]bool // nil = all hosts
+	hostsMenuOpen     bool
+	providersMenuOpen bool
+	unpricedInfoOpen  bool
+	summaries         map[string]usagesvc.Summary
+	summaryErr        map[string]string
+	summaryLoading    map[string]bool
+	limitsErr         map[string]string
+	limitsLoading     map[string]bool
+	limitsLastAutoAt  map[string]time.Time
+	limitsNow         time.Time
+	settingsByHost    map[string]usagesvc.UsageSettings
+	hostIncompatible  map[string]bool
+	summaryGen        uint64
+	limitsGen         uint64
+	loadedWinID       string
 	redeemDialogOpen  bool
 	redeemBusy        bool
 	redeemStatus      string
@@ -87,32 +75,44 @@ type usageState struct {
 	redeemConfirmDesc string
 	redeemInput       usagesvc.ConsumeResetCreditInput
 	redeemHostID      string
+}
 
-	revealedEmails   map[string]bool
-	activeSegKey     string
-	limitPopoverOpen bool
-
-	metricSeg        int
-	metricSegSync    string
-	windowSeg        int
-	windowSegSync    int
-	breakdownSeg     int
-	breakdownSegSync string
+type usageDialogsState struct {
+	modelDialogOpen         bool
+	activeModelProvider     usagesvc.ProviderKind
+	activeModelID           string
+	priceDialogOpen         bool
+	priceDialogInitialModel string
+	priceDialogRows         []usagePriceDraftRow
+	priceDialogTargets      map[string]bool
+	priceDialogErr          string
+	priceDialogSaving       bool
+	priceDialogRowSeq       int
+	hubsDialogOpen          bool
+	hubsTargetHost          string
+	hubsAddURL              string
+	hubsAddKey              string
+	hubsAddLabel            string
+	hubsSaving              bool
+	hubsErr                 string
+	hubsConfirmRemoveID     string
 }
 
 func newUsageState() usageState {
 	return usageState{
-		summaries:        make(map[string]usagesvc.Summary),
-		summaryErr:       make(map[string]string),
-		summaryLoading:   make(map[string]bool),
-		limits:           make(map[string]usagesvc.LimitsSnapshot),
-		limitsErr:        make(map[string]string),
-		limitsLoading:    make(map[string]bool),
-		limitsLastAutoAt: make(map[string]time.Time),
-		settingsByHost:   make(map[string]usagesvc.UsageSettings),
-		hostIncompatible: make(map[string]bool),
-		revealedEmails:   make(map[string]bool),
-		chartHoverIdx:    -1,
+		limits:         make(map[string]usagesvc.LimitsSnapshot),
+		revealedEmails: make(map[string]bool),
+		chartHoverIdx:  -1,
+		hostData: usageHostSnapshotsState{
+			summaries:        make(map[string]usagesvc.Summary),
+			summaryErr:       make(map[string]string),
+			summaryLoading:   make(map[string]bool),
+			limitsErr:        make(map[string]string),
+			limitsLoading:    make(map[string]bool),
+			limitsLastAutoAt: make(map[string]time.Time),
+			settingsByHost:   make(map[string]usagesvc.UsageSettings),
+			hostIncompatible: make(map[string]bool),
+		},
 	}
 }
 
@@ -136,11 +136,11 @@ func (a *app) callUsageRPC(ctx context.Context, hostID, method string, params, o
 }
 
 func (a *app) openUsage() {
-	a.compactSidebarOpen = false
+	a.compactNavA.compactSidebarOpen = false
 	a.usage.open = true
-	a.usage.limitsNow = time.Now()
+	a.usage.hostData.limitsNow = time.Now()
 	a.usage.chartHoverIdx = -1
-	if a.runtimeReady && a.win != nil && !a.win.IsDestroyed() {
+	if a.winLifecycle.runtimeReady && a.win != nil && !a.win.IsDestroyed() {
 		a.win.Show()
 		a.win.Focus()
 	}
@@ -153,17 +153,17 @@ func (a *app) closeUsage() {
 		return
 	}
 	a.usage.open = false
-	a.usage.hostsMenuOpen = false
-	a.usage.providersMenuOpen = false
-	a.usage.unpricedInfoOpen = false
-	a.usage.modelDialogOpen = false
-	a.usage.priceDialogOpen = false
-	a.usage.hubsDialogOpen = false
-	a.usage.redeemDialogOpen = false
+	a.usage.hostData.hostsMenuOpen = false
+	a.usage.hostData.providersMenuOpen = false
+	a.usage.hostData.unpricedInfoOpen = false
+	a.usage.dialogs.modelDialogOpen = false
+	a.usage.dialogs.priceDialogOpen = false
+	a.usage.dialogs.hubsDialogOpen = false
+	a.usage.hostData.redeemDialogOpen = false
 	a.usage.limitPopoverOpen = false
 	a.usage.chartHoverIdx = -1
-	a.usageRefresh.Refreshing = false
-	a.usageDismissOffset = ui.Point{}
+	a.compactNavB.usageRefresh.Refreshing = false
+	a.compactNavB.usageDismissOffset = ui.Point{}
 	a.invalidateAllWindows()
 }
 
@@ -186,7 +186,7 @@ func (a *app) selectUsageMetric(metric string) {
 	a.usage.chartHoverIdx = -1
 	a.usage.limitPopoverOpen = false
 	if metric == "limits" {
-		a.usage.limitsNow = time.Now()
+		a.usage.hostData.limitsNow = time.Now()
 	}
 	a.preferencesChanged()
 	if a.usage.open {
@@ -312,12 +312,12 @@ func (a *app) usageAllHostIDs() []string {
 
 func (a *app) usageSelectedHostIDs() []string {
 	all := a.usageAllHostIDs()
-	if a.usage.selectedHosts == nil {
+	if a.usage.hostData.selectedHosts == nil {
 		return all
 	}
 	var out []string
 	for _, id := range all {
-		if a.usage.selectedHosts[id] {
+		if a.usage.hostData.selectedHosts[id] {
 			out = append(out, id)
 		}
 	}
@@ -355,13 +355,13 @@ func (a *app) refreshUsageActive() {
 		return
 	}
 	if a.prefs.Usage.Metric == "limits" {
-		a.usage.limitsNow = time.Now()
+		a.usage.hostData.limitsNow = time.Now()
 	}
 	a.fetchUsageActive(true)
 }
 
 func (a *app) publishUsage(fn func()) {
-	if a.runtimeReady {
+	if a.winLifecycle.runtimeReady {
 		mygo.RunOnMain(fn)
 		return
 	}
@@ -376,12 +376,12 @@ func (a *app) fetchUsageSummaries(force bool) {
 		return
 	}
 
-	if !force && a.usage.loadedWinID == winID {
+	if !force && a.usage.hostData.loadedWinID == winID {
 		allHave := true
 		for _, sid := range targetIDs {
 			conn, _, _ := a.usageHostReady(sid)
 			if conn {
-				if _, ok := a.usage.summaries[sid]; !ok {
+				if _, ok := a.usage.hostData.summaries[sid]; !ok {
 					allHave = false
 					break
 				}
@@ -392,9 +392,9 @@ func (a *app) fetchUsageSummaries(force bool) {
 		}
 	}
 
-	a.usage.summaryGen++
-	gen := a.usage.summaryGen
-	a.usage.loadedWinID = winID
+	a.usage.hostData.summaryGen++
+	gen := a.usage.hostData.summaryGen
+	a.usage.hostData.loadedWinID = winID
 	if force {
 		a.usage.refreshing = true
 	}
@@ -405,8 +405,8 @@ func (a *app) fetchUsageSummaries(force bool) {
 		if !conn {
 			continue
 		}
-		a.usage.summaryLoading[sid] = true
-		delete(a.usage.summaryErr, sid)
+		a.usage.hostData.summaryLoading[sid] = true
+		delete(a.usage.hostData.summaryErr, sid)
 		queued = append(queued, sid)
 	}
 	if len(queued) == 0 {
@@ -427,32 +427,32 @@ func (a *app) fetchUsageSummaries(force bool) {
 			cancel()
 
 			a.publishUsage(func() {
-				if a.usage.summaryGen != gen {
+				if a.usage.hostData.summaryGen != gen {
 					return
 				}
-				delete(a.usage.summaryLoading, hostID)
+				delete(a.usage.hostData.summaryLoading, hostID)
 				if err != nil {
 					if isUsageMethodNotFound(err) {
-						a.usage.hostIncompatible[hostID] = true
-						a.usage.summaryErr[hostID] = a.msg().UsageHostNeedsUpdate()
+						a.usage.hostData.hostIncompatible[hostID] = true
+						a.usage.hostData.summaryErr[hostID] = a.msg().UsageHostNeedsUpdate()
 					} else {
-						delete(a.usage.hostIncompatible, hostID)
-						a.usage.summaryErr[hostID] = a.formatAppError(err)
+						delete(a.usage.hostData.hostIncompatible, hostID)
+						a.usage.hostData.summaryErr[hostID] = a.formatAppError(err)
 					}
 				} else {
-					delete(a.usage.hostIncompatible, hostID)
-					delete(a.usage.summaryErr, hostID)
-					a.usage.summaries[hostID] = sum
-					a.usage.settingsByHost[hostID] = sum.Settings.Clone()
+					delete(a.usage.hostData.hostIncompatible, hostID)
+					delete(a.usage.hostData.summaryErr, hostID)
+					a.usage.hostData.summaries[hostID] = sum
+					a.usage.hostData.settingsByHost[hostID] = sum.Settings.Clone()
 				}
 				remaining--
-				if remaining <= 0 || len(a.usage.summaryLoading) == 0 {
+				if remaining <= 0 || len(a.usage.hostData.summaryLoading) == 0 {
 					a.usage.refreshing = false
 				}
 				a.invalidateAllWindows()
 			})
 		}
-		if !a.runtimeReady {
+		if !a.winLifecycle.runtimeReady {
 			run()
 		} else {
 			go run()
@@ -474,7 +474,7 @@ func (a *app) fetchUsageLimits(force bool) {
 		}
 		if !force {
 			if _, has := a.usage.limits[sid]; has {
-				if last, ok := a.usage.limitsLastAutoAt[sid]; ok && now.Sub(last) < usageAutoLimitsCooldown {
+				if last, ok := a.usage.hostData.limitsLastAutoAt[sid]; ok && now.Sub(last) < usageAutoLimitsCooldown {
 					continue
 				}
 			}
@@ -485,15 +485,15 @@ func (a *app) fetchUsageLimits(force bool) {
 		return
 	}
 
-	a.usage.limitsGen++
-	gen := a.usage.limitsGen
+	a.usage.hostData.limitsGen++
+	gen := a.usage.hostData.limitsGen
 	if force {
 		a.usage.refreshing = true
 	}
 	for _, sid := range queued {
-		a.usage.limitsLoading[sid] = true
-		delete(a.usage.limitsErr, sid)
-		a.usage.limitsLastAutoAt[sid] = now
+		a.usage.hostData.limitsLoading[sid] = true
+		delete(a.usage.hostData.limitsErr, sid)
+		a.usage.hostData.limitsLastAutoAt[sid] = now
 	}
 	a.invalidateAllWindows()
 
@@ -506,31 +506,31 @@ func (a *app) fetchUsageLimits(force bool) {
 			err := a.callUsageRPC(ctx, hostID, "usage.limits", map[string]bool{"refresh": force}, &snap)
 			cancel()
 			a.publishUsage(func() {
-				if a.usage.limitsGen != gen {
+				if a.usage.hostData.limitsGen != gen {
 					return
 				}
-				delete(a.usage.limitsLoading, hostID)
+				delete(a.usage.hostData.limitsLoading, hostID)
 				if err != nil {
 					if isUsageMethodNotFound(err) {
-						a.usage.hostIncompatible[hostID] = true
-						a.usage.limitsErr[hostID] = a.msg().UsageHostNeedsUpdate()
+						a.usage.hostData.hostIncompatible[hostID] = true
+						a.usage.hostData.limitsErr[hostID] = a.msg().UsageHostNeedsUpdate()
 					} else {
-						delete(a.usage.hostIncompatible, hostID)
-						a.usage.limitsErr[hostID] = a.formatAppError(err)
+						delete(a.usage.hostData.hostIncompatible, hostID)
+						a.usage.hostData.limitsErr[hostID] = a.formatAppError(err)
 					}
 				} else {
-					delete(a.usage.hostIncompatible, hostID)
-					delete(a.usage.limitsErr, hostID)
+					delete(a.usage.hostData.hostIncompatible, hostID)
+					delete(a.usage.hostData.limitsErr, hostID)
 					a.usage.limits[hostID] = snap
 				}
 				remaining--
-				if remaining <= 0 || len(a.usage.limitsLoading) == 0 {
+				if remaining <= 0 || len(a.usage.hostData.limitsLoading) == 0 {
 					a.usage.refreshing = false
 				}
 				a.invalidateAllWindows()
 			})
 		}
-		if !a.runtimeReady {
+		if !a.winLifecycle.runtimeReady {
 			run()
 		} else {
 			go run()
@@ -540,9 +540,9 @@ func (a *app) fetchUsageLimits(force bool) {
 
 func (a *app) applyUsageSettingsEvent(serverID string, settings usagesvc.UsageSettings) {
 	sid := normalizeServerID(serverID)
-	a.usage.settingsByHost[sid] = settings.Clone()
+	a.usage.hostData.settingsByHost[sid] = settings.Clone()
 	if a.usage.open && a.prefs.Usage.Metric != "limits" {
-		a.usage.loadedWinID = ""
+		a.usage.hostData.loadedWinID = ""
 		a.fetchUsageSummaries(false)
 	}
 }
@@ -616,7 +616,7 @@ func (a *app) applyUsageRateLimitsEvent(serverID string, acct usagesvc.ProviderA
 	snap.ReadAt = time.Now().UTC().Format(time.RFC3339Nano)
 	a.usage.limits[sid] = snap
 	if a.usage.open && a.prefs.Usage.Metric == "limits" {
-		a.usage.limitsNow = time.Now()
+		a.usage.hostData.limitsNow = time.Now()
 		a.invalidateAllWindows()
 	}
 }
@@ -627,10 +627,10 @@ func (a *app) currentMergedUsage() (usagesvc.Window, usagesvc.MergedUsage, bool)
 	envs := make([]usagesvc.EnvSummaryInput, 0, len(targetIDs))
 	loading := false
 	for _, sid := range targetIDs {
-		if a.usage.summaryLoading[sid] {
+		if a.usage.hostData.summaryLoading[sid] {
 			loading = true
 		}
-		if sum, ok := a.usage.summaries[sid]; ok {
+		if sum, ok := a.usage.hostData.summaries[sid]; ok {
 			envs = append(envs, usagesvc.EnvSummaryInput{
 				ServerID:    sid,
 				ServerLabel: a.serverLabel(sid),
@@ -648,7 +648,7 @@ func (a *app) currentLimitPools() ([]usagesvc.LimitPool, bool) {
 	var accounts []usagesvc.HostLimitAccount
 	loading := false
 	for _, sid := range targetIDs {
-		if a.usage.limitsLoading[sid] {
+		if a.usage.hostData.limitsLoading[sid] {
 			loading = true
 		}
 		snap, ok := a.usage.limits[sid]
@@ -667,7 +667,7 @@ func (a *app) currentLimitPools() ([]usagesvc.LimitPool, bool) {
 			})
 		}
 	}
-	now := a.usage.limitsNow
+	now := a.usage.hostData.limitsNow
 	if now.IsZero() {
 		now = time.Now()
 	}

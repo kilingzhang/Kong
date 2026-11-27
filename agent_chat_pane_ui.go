@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
+	"math"
+	"strings"
+)
+
+func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool, paneW float32) {
+	tx := a.tx(c)
+	tones := a.agentChatTones(t, p)
+	pv := a.agent.ensurePaneView(blk.ID)
+	a.agentScheduleAudioPlaybackRefresh(c, a.agentMotionDisabled(c))
+
+	root := ui.Column(c.Key("chat-root-" + blk.ID)).Grow(1).MinHeight(0).MinWidth(0)
+	root.Draw(func(_ *ui.Painter, r ui.Rect) {
+		pv.tdLayout.chatPaneBounds = r
+	})
+
+	root.Children(func() {
+		if fadeContent {
+			defer a.renderInactivePaneFadeScrim(c, t, p)
+		}
+		defer a.renderResidentThreadDetailsOverlay(c, t, p, m, tx, blk, pv, paneW)
+		a.reconcilePaneProjectPicker(blk)
+		rc := &chatPaneRenderCtx{
+			t: t, p: p, m: m, tx: tx, tones: tones,
+			blk: blk, pv: pv, paneW: paneW,
+		}
+		sess, sv, ok := a.resolveChatPaneSessionOrEmpty(c, rc)
+		if !ok {
+			return
+		}
+		if sv == nil {
+			sv = a.agent.ensureSessionView(sess.ID)
+		}
+		a.ensurePaneComposerDraftRestored(blk, pv, "")
+		if sess.IsHiddenChild() {
+			a.renderAgentCompanionTabStrip(c, t, p, tones, tx, blk, sess)
+		}
+		if sess.ID != "" && !sv.hydration.hydrated && !sv.hydration.attachInFlight && a.isInlineTestGateway() {
+			ownerSID, _ := splitServerEntityID(sess.ID)
+			var hyd agentsvc.HydrateResult
+			if _, err := a.callAgentRPC(context.Background(), ownerSID, "agent.session.attach", map[string]any{
+				"session_id": sess.ID,
+				"hydrate":    true,
+			}, &hyd); err == nil {
+				a.applyAgentHydrateResult(hyd)
+			}
+		}
+		proj, _ := a.agentFindProject(sess.ProjectID)
+		hasMobileOutbox := len(a.mobileOutboxEntriesForSession(sess.ID)) > 0
+		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.items) == 0 && len(sv.schedUI.queuedTurns) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.turnError == "" && sv.hydration.retryNotice == "" && !sv.truncated && sess.Status != "running" && a.agentWorktreeSetupSnapshot(sess.ID) == nil {
+			pv.scrollAnchor.lastSessionID = sess.ID
+			pv.scrollAnchor.lastContentSeq = sv.contentSeq
+			a.renderAgentNewSessionPane(c, t, p, tones, m, tx, blk, pv, proj, sess, true, paneW)
+			return
+		}
+
+		colMaxW := a.agentChatColumnMaxWidth(paneW)
+		a.resetTurnHeightCacheIfMetricsChanged(c, pv, colMaxW)
+		sidePad := float32(16)
+		lane := a.resolveAgentChatLane(c, blk, pv, paneW, sidePad, colMaxW)
+		rc.sv = sv
+		rc.sess = sess
+		rc.proj = proj
+		rc.lane = lane
+		rc.colMaxW = colMaxW
+		rc.sidePad = sidePad
+		rc.flags = chatPaneRenderFlags{hasMobileOutbox: hasMobileOutbox}
+		a.syncChatPaneScrollLock(c, rc)
+		a.renderChatPaneTopStrips(c, rc)
+		a.renderChatPaneTimelineViewport(c, rc)
+
+		a.renderAgentComposer(c, t, p, tones, tx, blk, pv, sess, paneW)
+		if pv != nil && !a.viewport.DockedComposer {
+			orbH := pv.composerH
+			if orbH <= 0 {
+				orbH = 112
+			}
+			a.renderTranslationSideOrb(c, t, p, tones, tx, blk, pv, a.effectivePaneEngine(blk, pv), max(float32(158), orbH+14))
+		}
+	})
+}
+
+func (a *app) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *agentPaneView, colMaxW float32) {
+	fontSz, lineHt, touchMode := a.contentFontSize(), a.proseLineHeight(), usesTouchControls(c)
+	if !a.isDesktopPlatform() {
+		touchMode = true
+	}
+	if math.Abs(float64(colMaxW-pv.mdLayout.turnHeightsW)) > 0.5 ||
+		pv.mdLayout.turnHeightsFontSize != fontSz ||
+		pv.mdLayout.turnHeightsLineHeight != lineHt ||
+		pv.mdLayout.turnHeightsTouch != touchMode {
+		clear(pv.mdLayout.turnHeights)
+		clear(pv.mdLayout.turnHeightSegCounts)
+		pv.mdLayout.turnHeightsW = colMaxW
+		pv.mdLayout.turnHeightsFontSize = fontSz
+		pv.mdLayout.turnHeightsLineHeight = lineHt
+		pv.mdLayout.turnHeightsTouch = touchMode
+	}
+}
+
+func agentDisplayTurnPreviewLabel(turn []agentTurnSegment) string {
+	for _, seg := range turn {
+		if seg.userItem != nil && !isInternalSchedulerHandoffPrompt(seg.userItem.Text) {
+			line := firstSingleLine(seg.userItem.Text)
+			if fb, ok := parseKongExtensionEventMessage(seg.userItem.Text); ok {
+				line = firstSingleLine(fb.Summary)
+				if line == "" {
+					line = firstNonEmptyString(strings.TrimSpace(fb.Plugin), "Ryugi")
+				}
+			}
+			if line == "" {
+				continue
+			}
+			runes := []rune(line)
+			if len(runes) > 42 {
+				return string(runes[:42]) + "…"
+			}
+			return line
+		}
+	}
+	return ""
+}

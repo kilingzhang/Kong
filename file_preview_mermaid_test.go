@@ -260,8 +260,8 @@ func TestMermaidMarkdownToggleAndLightbox(t *testing.T) {
 		t.Fatalf("click mermaid zoom button: %v", err)
 	}
 	tt.Frame()
-	if !a.agent.imagePreview.open || a.agent.imagePreview.src == nil {
-		t.Fatalf("expected lightbox open with mermaid svg, got %+v", a.agent.imagePreview)
+	if !a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.src == nil {
+		t.Fatalf("expected lightbox open with mermaid svg, got %+v", a.agent.mediaModals.imagePreview)
 	}
 }
 

@@ -110,7 +110,7 @@ func TestAgentRunningSessionKeepsForkOnCompletedTurns(t *testing.T) {
 	}
 	sv.status = "running"
 	sv.activeTurnID = "turn-3"
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.contentSeq++
 	tt.Frame()
 

@@ -32,7 +32,7 @@ func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitCh
 	a.applyAgentIndex(agentsvc.IndexSnapshot{
 		Projects: []agentsvc.Project{proj},
 	})
-	a.agent.selectedProjectID = proj.ID
+	a.agent.sidebarSearch.selectedProjectID = proj.ID
 
 	wl := a.ensureLayout()
 	blk := &UIBlock{
@@ -120,8 +120,8 @@ func TestGitChangesFileListDragResize(t *testing.T) {
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
 			a.renderGitChangesBlock(c, c.Theme(), p, uiMetrics(false), blk, false, float32(paneW))
 		})
-		fileH = gp.filePaneHandle.Bounds(c).H
-		sb := gp.stackHandle.Bounds(c)
+		fileH = gp.splitDrag.filePaneHandle.Bounds(c).H
+		sb := gp.splitDrag.stackHandle.Bounds(c)
 		stackH = sb.H
 		stackY = sb.Y
 	}, paneW, paneH)
@@ -164,11 +164,11 @@ func TestGitChangesFileListDragResize(t *testing.T) {
 
 	if math.Abs(float64(fileH-(gitChangesDefaultFileListH+150))) > 2 {
 		t.Fatalf("after +150 drag: file list height = %.1f, want ~%.1f (gp=%.1f blk=%.1f app=%.1f)",
-			fileH, gitChangesDefaultFileListH+150, gp.fileListHeight, blk.GitChangesFileListHeight, a.gitChangesFileListHeight)
+			fileH, gitChangesDefaultFileListH+150, gp.splitDrag.fileListHeight, blk.GitChangesFileListHeight, a.paneMaps.gitChangesFileListHeight)
 	}
-	if blk.GitChangesFileListHeight != gp.fileListHeight || a.gitChangesFileListHeight != gp.fileListHeight {
+	if blk.GitChangesFileListHeight != gp.splitDrag.fileListHeight || a.paneMaps.gitChangesFileListHeight != gp.splitDrag.fileListHeight {
 		t.Fatalf("persisted heights out of sync: gp=%.1f blk=%.1f app=%.1f",
-			gp.fileListHeight, blk.GitChangesFileListHeight, a.gitChangesFileListHeight)
+			gp.splitDrag.fileListHeight, blk.GitChangesFileListHeight, a.paneMaps.gitChangesFileListHeight)
 	}
 	diffAfter, ok := tt.Find(a.msg().GitChangesBinaryFile())
 	if !ok || diffAfter.Y <= diffBefore.Y+50 {
@@ -249,7 +249,7 @@ func TestGitChangesFileListDragResize(t *testing.T) {
 	diffHdrClickY := resizer.Bounds.Y + resizer.Bounds.H/2 + 16
 	tt.ClickAt(cx, diffHdrClickY)
 	tt.Frame()
-	if !gp.filesCollapsed {
+	if !gp.splitDrag.filesCollapsed {
 		t.Fatal("clicking diff header toggle did not collapse file list")
 	}
 	if _, stillShown := tt.AccessByRole(ui.RoleSplitter, a.msg().GitChangesResizeFileList()); stillShown {
@@ -261,7 +261,7 @@ func TestGitChangesFileListDragResize(t *testing.T) {
 	tt.Frame()
 	tt.ClickAt(cx, stackY+16)
 	tt.Frame()
-	if gp.filesCollapsed {
+	if gp.splitDrag.filesCollapsed {
 		t.Fatal("clicking diff header toggle did not expand file list")
 	}
 	tt.Advance(250 * time.Millisecond)
@@ -279,7 +279,7 @@ func TestGitChangesSideBySideLayoutIntact(t *testing.T) {
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
 			a.renderGitChangesBlock(c, c.Theme(), p, uiMetrics(false), blk, false, 840)
 		})
-		fileRect = gp.filePaneHandle.Bounds(c)
+		fileRect = gp.splitDrag.filePaneHandle.Bounds(c)
 	}, 840, 640)
 	tt.SetDark(true)
 	tt.Frame()
@@ -307,7 +307,7 @@ func TestGitChangesFileListCompactAndSingleFileResizeBounds(t *testing.T) {
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
 			a.renderGitChangesBlock(c, c.Theme(), p, uiMetrics(false), blk, false, 420)
 		})
-		fileH = gp.filePaneHandle.Bounds(c).H
+		fileH = gp.splitDrag.filePaneHandle.Bounds(c).H
 	}, 420, 640)
 	tt.SetDark(true)
 	tt.Frame()
@@ -337,7 +337,7 @@ func TestGitChangesFileListCompactAndSingleFileResizeBounds(t *testing.T) {
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
 			a1.renderGitChangesBlock(c, c.Theme(), p, uiMetrics(false), blk1, false, 420)
 		})
-		fileH1 = gp1.filePaneHandle.Bounds(c).H
+		fileH1 = gp1.splitDrag.filePaneHandle.Bounds(c).H
 	}, 420, 640)
 	tt1.SetDark(true)
 	tt1.Frame()

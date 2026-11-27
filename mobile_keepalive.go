@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"kong/internal/kongd"
 	"kong/internal/mobilekeepalive"
 )
 
@@ -20,18 +21,18 @@ type mobileKeepAliveBackend interface {
 }
 
 type mobileKeepAliveState struct {
-	mu              sync.Mutex
-	initOnce        sync.Once
-	backend         mobileKeepAliveBackend
-	started         bool
-	inBackground    bool
-	configured      bool
-	lastConfig      mobilekeepalive.Config
-	lastStatus      mobilekeepalive.Status
-	watchCancel     context.CancelFunc
-	suspendOff      func()
-	resumeOff       func()
-	netOff          func()
+	mu             sync.Mutex
+	initOnce       sync.Once
+	backend        mobileKeepAliveBackend
+	started        bool
+	inBackground   bool
+	configured     bool
+	lastConfig     mobilekeepalive.Config
+	lastStatus     mobilekeepalive.Status
+	watchCancel    context.CancelFunc
+	suspendOff     func()
+	resumeOff      func()
+	netOff         func()
 	lastWakeAt     time.Time
 	healthChecking bool
 	configCh       chan mobilekeepalive.Config
@@ -45,36 +46,36 @@ const (
 )
 
 func (a *app) ensureMobileKeepAliveBackend() mobileKeepAliveBackend {
-	a.mobileKeepAlive.mu.Lock()
-	b := a.mobileKeepAlive.backend
-	a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	b := a.subsystems.mobileKeepAlive.backend
+	a.subsystems.mobileKeepAlive.mu.Unlock()
 	if b != nil {
 		return b
 	}
-	a.mobileKeepAlive.initOnce.Do(func() {
+	a.subsystems.mobileKeepAlive.initOnce.Do(func() {
 		svc, err := mobilekeepalive.NewService()
-		a.mobileKeepAlive.mu.Lock()
-		defer a.mobileKeepAlive.mu.Unlock()
-		if a.mobileKeepAlive.backend != nil {
+		a.subsystems.mobileKeepAlive.mu.Lock()
+		defer a.subsystems.mobileKeepAlive.mu.Unlock()
+		if a.subsystems.mobileKeepAlive.backend != nil {
 			return
 		}
 		if err != nil {
 			if !errors.Is(err, errors.ErrUnsupported) {
-				a.mobileKeepAlive.lastStatus.LastError = err.Error()
+				a.subsystems.mobileKeepAlive.lastStatus.LastError = err.Error()
 			}
 			return
 		}
-		a.mobileKeepAlive.backend = svc
+		a.subsystems.mobileKeepAlive.backend = svc
 	})
-	a.mobileKeepAlive.mu.Lock()
-	defer a.mobileKeepAlive.mu.Unlock()
-	return a.mobileKeepAlive.backend
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	defer a.subsystems.mobileKeepAlive.mu.Unlock()
+	return a.subsystems.mobileKeepAlive.backend
 }
 
 func (a *app) mobileKeepAliveSnapshot() mobilekeepalive.Status {
-	a.mobileKeepAlive.mu.Lock()
-	defer a.mobileKeepAlive.mu.Unlock()
-	return a.mobileKeepAlive.lastStatus
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	defer a.subsystems.mobileKeepAlive.mu.Unlock()
+	return a.subsystems.mobileKeepAlive.lastStatus
 }
 
 // startDesktopWakeRecovery registers OS power resume and network-change hooks
@@ -82,16 +83,16 @@ func (a *app) mobileKeepAliveSnapshot() mobilekeepalive.Status {
 // verifies and fast-resumes stale remote sockets instead of waiting for passive
 // keepalive timeouts.
 func (a *app) startDesktopWakeRecovery() {
-	if a == nil || !a.isDesktopPlatform() || !a.runtimeReady {
+	if a == nil || !a.isDesktopPlatform() || !a.winLifecycle.runtimeReady {
 		return
 	}
-	a.mobileKeepAlive.mu.Lock()
-	if a.mobileKeepAlive.started {
-		a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	if a.subsystems.mobileKeepAlive.started {
+		a.subsystems.mobileKeepAlive.mu.Unlock()
 		return
 	}
-	a.mobileKeepAlive.started = true
-	a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.started = true
+	a.subsystems.mobileKeepAlive.mu.Unlock()
 
 	resumeOff := mygo.Power.OnResume(func() {
 		a.onMobileConnectionWake("power_resume")
@@ -103,13 +104,13 @@ func (a *app) startDesktopWakeRecovery() {
 		a.onMobileConnectionWake("network_changed")
 	})
 
-	a.mobileKeepAlive.mu.Lock()
-	if a.mobileKeepAlive.started {
-		a.mobileKeepAlive.resumeOff = resumeOff
-		a.mobileKeepAlive.netOff = netOff
-		a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	if a.subsystems.mobileKeepAlive.started {
+		a.subsystems.mobileKeepAlive.resumeOff = resumeOff
+		a.subsystems.mobileKeepAlive.netOff = netOff
+		a.subsystems.mobileKeepAlive.mu.Unlock()
 	} else {
-		a.mobileKeepAlive.mu.Unlock()
+		a.subsystems.mobileKeepAlive.mu.Unlock()
 		resumeOff()
 		netOff()
 	}
@@ -122,33 +123,33 @@ func (a *app) startMobileKeepAliveRuntime() {
 	if a == nil || a.isDesktopPlatform() {
 		return
 	}
-	a.mobileKeepAlive.mu.Lock()
-	if a.mobileKeepAlive.started {
-		a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	if a.subsystems.mobileKeepAlive.started {
+		a.subsystems.mobileKeepAlive.mu.Unlock()
 		a.syncMobileKeepAlive()
 		return
 	}
-	a.mobileKeepAlive.started = true
+	a.subsystems.mobileKeepAlive.started = true
 	cfgCh := make(chan mobilekeepalive.Config, 1)
 	cfgDone := make(chan struct{})
-	a.mobileKeepAlive.configCh = cfgCh
-	a.mobileKeepAlive.configDone = cfgDone
-	a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.configCh = cfgCh
+	a.subsystems.mobileKeepAlive.configDone = cfgDone
+	a.subsystems.mobileKeepAlive.mu.Unlock()
 
 	svc := a.ensureMobileKeepAliveBackend()
 	if svc != nil {
 		go a.runMobileKeepAliveConfigWorker(svc, cfgCh, cfgDone)
 
 		watchCtx, cancel := context.WithCancel(context.Background())
-		a.mobileKeepAlive.mu.Lock()
-		if a.mobileKeepAlive.started {
-			a.mobileKeepAlive.watchCancel = cancel
+		a.subsystems.mobileKeepAlive.mu.Lock()
+		if a.subsystems.mobileKeepAlive.started {
+			a.subsystems.mobileKeepAlive.watchCancel = cancel
 		} else {
-			a.mobileKeepAlive.mu.Unlock()
+			a.subsystems.mobileKeepAlive.mu.Unlock()
 			cancel()
 			return
 		}
-		a.mobileKeepAlive.mu.Unlock()
+		a.subsystems.mobileKeepAlive.mu.Unlock()
 
 		go func() {
 			for st, err := range svc.WatchEvents(watchCtx) {
@@ -162,7 +163,7 @@ func (a *app) startMobileKeepAliveRuntime() {
 		close(cfgDone)
 	}
 
-	if a.runtimeReady {
+	if a.winLifecycle.runtimeReady {
 		suspendOff := mygo.Power.OnSuspend(func() {
 			a.onMobilePowerSuspend()
 		})
@@ -172,14 +173,14 @@ func (a *app) startMobileKeepAliveRuntime() {
 		netOff := mygo.Network.OnChanged(func(st mygo.NetworkStatus) {
 			a.onMobileNetworkChanged(st)
 		})
-		a.mobileKeepAlive.mu.Lock()
-		if a.mobileKeepAlive.started {
-			a.mobileKeepAlive.suspendOff = suspendOff
-			a.mobileKeepAlive.resumeOff = resumeOff
-			a.mobileKeepAlive.netOff = netOff
-			a.mobileKeepAlive.mu.Unlock()
+		a.subsystems.mobileKeepAlive.mu.Lock()
+		if a.subsystems.mobileKeepAlive.started {
+			a.subsystems.mobileKeepAlive.suspendOff = suspendOff
+			a.subsystems.mobileKeepAlive.resumeOff = resumeOff
+			a.subsystems.mobileKeepAlive.netOff = netOff
+			a.subsystems.mobileKeepAlive.mu.Unlock()
 		} else {
-			a.mobileKeepAlive.mu.Unlock()
+			a.subsystems.mobileKeepAlive.mu.Unlock()
 			suspendOff()
 			resumeOff()
 			netOff()
@@ -197,9 +198,9 @@ func (a *app) runMobileKeepAliveConfigWorker(svc mobileKeepAliveBackend, ch <-ch
 		if err != nil {
 			continue
 		}
-		a.mobileKeepAlive.mu.Lock()
-		a.mobileKeepAlive.lastStatus = st
-		a.mobileKeepAlive.mu.Unlock()
+		a.subsystems.mobileKeepAlive.mu.Lock()
+		a.subsystems.mobileKeepAlive.lastStatus = st
+		a.subsystems.mobileKeepAlive.mu.Unlock()
 	}
 }
 
@@ -207,24 +208,24 @@ func (a *app) stopMobileKeepAliveRuntime() {
 	if a == nil {
 		return
 	}
-	a.mobileKeepAlive.mu.Lock()
-	wasStarted := a.mobileKeepAlive.started
-	a.mobileKeepAlive.started = false
-	a.mobileKeepAlive.configured = false
-	watchCancel := a.mobileKeepAlive.watchCancel
-	a.mobileKeepAlive.watchCancel = nil
-	suspendOff := a.mobileKeepAlive.suspendOff
-	a.mobileKeepAlive.suspendOff = nil
-	resumeOff := a.mobileKeepAlive.resumeOff
-	a.mobileKeepAlive.resumeOff = nil
-	netOff := a.mobileKeepAlive.netOff
-	a.mobileKeepAlive.netOff = nil
-	cfgCh := a.mobileKeepAlive.configCh
-	a.mobileKeepAlive.configCh = nil
-	cfgDone := a.mobileKeepAlive.configDone
-	a.mobileKeepAlive.configDone = nil
-	svc := a.mobileKeepAlive.backend
-	a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	wasStarted := a.subsystems.mobileKeepAlive.started
+	a.subsystems.mobileKeepAlive.started = false
+	a.subsystems.mobileKeepAlive.configured = false
+	watchCancel := a.subsystems.mobileKeepAlive.watchCancel
+	a.subsystems.mobileKeepAlive.watchCancel = nil
+	suspendOff := a.subsystems.mobileKeepAlive.suspendOff
+	a.subsystems.mobileKeepAlive.suspendOff = nil
+	resumeOff := a.subsystems.mobileKeepAlive.resumeOff
+	a.subsystems.mobileKeepAlive.resumeOff = nil
+	netOff := a.subsystems.mobileKeepAlive.netOff
+	a.subsystems.mobileKeepAlive.netOff = nil
+	cfgCh := a.subsystems.mobileKeepAlive.configCh
+	a.subsystems.mobileKeepAlive.configCh = nil
+	cfgDone := a.subsystems.mobileKeepAlive.configDone
+	a.subsystems.mobileKeepAlive.configDone = nil
+	svc := a.subsystems.mobileKeepAlive.backend
+	a.subsystems.mobileKeepAlive.mu.Unlock()
 
 	if !wasStarted && svc == nil {
 		return
@@ -263,11 +264,11 @@ func (a *app) handleMobileKeepAliveStatus(st mobilekeepalive.Status) {
 		return
 	}
 
-	a.mobileKeepAlive.mu.Lock()
-	prev := a.mobileKeepAlive.lastStatus
-	a.mobileKeepAlive.lastStatus = st
-	a.mobileKeepAlive.inBackground = st.InBackground
-	a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	prev := a.subsystems.mobileKeepAlive.lastStatus
+	a.subsystems.mobileKeepAlive.lastStatus = st
+	a.subsystems.mobileKeepAlive.inBackground = st.InBackground
+	a.subsystems.mobileKeepAlive.mu.Unlock()
 
 	if prev.LastEvent != st.LastEvent || prev.AudioKeepAliveActive != st.AudioKeepAliveActive || prev.LastError != st.LastError {
 		a.recordDiag("mobile", "keepalive_event", map[string]any{
@@ -293,9 +294,9 @@ func (a *app) onMobilePowerSuspend() {
 	if a == nil || a.allowQuit {
 		return
 	}
-	a.mobileKeepAlive.mu.Lock()
-	a.mobileKeepAlive.inBackground = true
-	a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	a.subsystems.mobileKeepAlive.inBackground = true
+	a.subsystems.mobileKeepAlive.mu.Unlock()
 	a.syncMobileKeepAlive()
 	a.recordDiag("mobile", "background_entered", map[string]any{
 		"keepalive_enabled":  a.prefs.Network.BackgroundKeepAlive,
@@ -307,9 +308,9 @@ func (a *app) onMobilePowerResume() {
 	if a == nil || a.allowQuit {
 		return
 	}
-	a.mobileKeepAlive.mu.Lock()
-	a.mobileKeepAlive.inBackground = false
-	a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	a.subsystems.mobileKeepAlive.inBackground = false
+	a.subsystems.mobileKeepAlive.mu.Unlock()
 	a.syncMobileKeepAlive()
 	a.onMobileConnectionWake("power_resume")
 }
@@ -360,30 +361,30 @@ func (a *app) syncMobileKeepAlive() {
 		ActiveConnections: activeConns,
 	}
 
-	a.mobileKeepAlive.mu.Lock()
-	if !a.mobileKeepAlive.started {
-		a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	if !a.subsystems.mobileKeepAlive.started {
+		a.subsystems.mobileKeepAlive.mu.Unlock()
 		return
 	}
-	if a.mobileKeepAlive.configured && a.mobileKeepAlive.lastConfig == want {
-		a.mobileKeepAlive.mu.Unlock()
+	if a.subsystems.mobileKeepAlive.configured && a.subsystems.mobileKeepAlive.lastConfig == want {
+		a.subsystems.mobileKeepAlive.mu.Unlock()
 		return
 	}
-	a.mobileKeepAlive.configured = true
-	a.mobileKeepAlive.lastConfig = want
-	cfgCh := a.mobileKeepAlive.configCh
-	svc := a.mobileKeepAlive.backend
-	a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.configured = true
+	a.subsystems.mobileKeepAlive.lastConfig = want
+	cfgCh := a.subsystems.mobileKeepAlive.configCh
+	svc := a.subsystems.mobileKeepAlive.backend
+	a.subsystems.mobileKeepAlive.mu.Unlock()
 
 	if svc == nil {
 		return
 	}
-	if !a.runtimeReady {
+	if !a.winLifecycle.runtimeReady {
 		// Synchronous path in headless unit tests for deterministic assertions.
 		if st, err := svc.Configure(want); err == nil {
-			a.mobileKeepAlive.mu.Lock()
-			a.mobileKeepAlive.lastStatus = st
-			a.mobileKeepAlive.mu.Unlock()
+			a.subsystems.mobileKeepAlive.mu.Lock()
+			a.subsystems.mobileKeepAlive.lastStatus = st
+			a.subsystems.mobileKeepAlive.mu.Unlock()
 		}
 		return
 	}
@@ -415,16 +416,19 @@ func (a *app) onMobileConnectionWake(reason string) {
 		return
 	}
 	now := time.Now()
-	a.mobileKeepAlive.mu.Lock()
-	if reason != "network_changed" && !a.mobileKeepAlive.lastWakeAt.IsZero() && now.Sub(a.mobileKeepAlive.lastWakeAt) < mobileWakeDebounceWindow {
-		a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	if reason != "network_changed" && !a.subsystems.mobileKeepAlive.lastWakeAt.IsZero() && now.Sub(a.subsystems.mobileKeepAlive.lastWakeAt) < mobileWakeDebounceWindow {
+		a.subsystems.mobileKeepAlive.mu.Unlock()
 		return
 	}
-	a.mobileKeepAlive.lastWakeAt = now
-	a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.lastWakeAt = now
+	a.subsystems.mobileKeepAlive.mu.Unlock()
 
 	a.verifyAndRecoverRemoteHosts(reason)
-	a.notifyNetworkPathChanged()
+	if reason == "network_changed" || reason == "power_resume" {
+		kongd.NotifyIrohClientNetworkChanged()
+		a.notifyNetworkPathChanged()
+	}
 	a.drainMobileOutboxForAllConnected()
 }
 
@@ -439,24 +443,24 @@ func (a *app) verifyAndRecoverRemoteHosts(reason string) {
 		a.notifyNetworkPathChanged()
 		return
 	}
-	a.mobileKeepAlive.mu.Lock()
-	if a.mobileKeepAlive.healthChecking {
-		a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	if a.subsystems.mobileKeepAlive.healthChecking {
+		a.subsystems.mobileKeepAlive.mu.Unlock()
 		return
 	}
-	a.mobileKeepAlive.healthChecking = true
-	a.mobileKeepAlive.mu.Unlock()
+	a.subsystems.mobileKeepAlive.healthChecking = true
+	a.subsystems.mobileKeepAlive.mu.Unlock()
 
-	probeTimeout := a.mobileKeepAlive.probeTimeout
+	probeTimeout := a.subsystems.mobileKeepAlive.probeTimeout
 	if probeTimeout <= 0 {
 		probeTimeout = mobileResumeProbeTimeout
 	}
 	gen := a.server.gen
 	go func() {
 		defer func() {
-			a.mobileKeepAlive.mu.Lock()
-			a.mobileKeepAlive.healthChecking = false
-			a.mobileKeepAlive.mu.Unlock()
+			a.subsystems.mobileKeepAlive.mu.Lock()
+			a.subsystems.mobileKeepAlive.healthChecking = false
+			a.subsystems.mobileKeepAlive.mu.Unlock()
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 		err := cli.Ping(ctx)
@@ -471,7 +475,7 @@ func (a *app) verifyAndRecoverRemoteHosts(reason string) {
 		})
 		// Attempt in-place fast resume using reconnect_token first so the
 		// existing kongd.Client and clientID survive transient NAT drops.
-		reconnCtx, reconnCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		reconnCtx, reconnCancel := context.WithTimeout(context.Background(), 12*time.Second)
 		boot, reconnErr := cli.Reconnect(reconnCtx)
 		reconnCancel()
 		if reconnErr == nil {

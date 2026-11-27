@@ -12,9 +12,8 @@ import (
 )
 
 type (
-	sqlitePreviewData  = previewfmt.SQLiteData
-	sqliteTablePreview = previewfmt.SQLiteTable
-	sqliteUIState      = previewfmt.SQLiteUIState
+	sqlitePreviewData = previewfmt.SQLiteData
+	sqliteUIState     = previewfmt.SQLiteUIState
 )
 
 func loadSQLitePreview(ctx context.Context, path string) *sqlitePreviewData {

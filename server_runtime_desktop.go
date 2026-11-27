@@ -17,6 +17,7 @@ import (
 
 func (a *app) startServerRuntime() {
 	a.ensureLocalServerConfig()
+	a.initClientCache()
 	a.syncUIDispatchEvidence()
 	a.connectServerAsync()
 	a.superviseLocalServer()
@@ -98,7 +99,6 @@ func (a *app) remoteHostStore() remoteHostStore {
 	return cli
 }
 
-
 func (a *app) installRemoteServerOverSSH(serverID string, onDone func(error)) {
 	sid := normalizeServerID(serverID)
 	a.gw.mu.Lock()
@@ -134,7 +134,7 @@ func (a *app) installRemoteServerOverSSH(serverID string, onDone func(error)) {
 			Endpoint:       sshEndpoint,
 			Version:        kongd.Version,
 			SSHAgent:       rec.SSHAgent,
-			AskpassHandler: a.sshPrompts.HandlerForHost(sid, rec.Label),
+			AskpassHandler: a.subsystems.sshPrompts.HandlerForHost(sid, rec.Label),
 		})
 		mygo.RunOnMain(func() {
 			a.gw.mu.Lock()

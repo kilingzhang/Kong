@@ -32,7 +32,7 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydrated = true
+	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Configure the deploy."},
 	}
@@ -75,19 +75,19 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 	}
 	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	tt.Frame()
-	if pv.reqQuestionIdx != 0 {
-		t.Fatalf("advanced before the 200ms cadence, idx=%d", pv.reqQuestionIdx)
+	if pv.reqDeck.reqQuestionIdx != 0 {
+		t.Fatalf("advanced before the 200ms cadence, idx=%d", pv.reqDeck.reqQuestionIdx)
 	}
 	tt.Advance(240 * time.Millisecond)
 	tt.Frame()
-	if pv.reqQuestionIdx != 1 {
-		t.Fatalf("expected auto-advance to question 2, idx=%d", pv.reqQuestionIdx)
+	if pv.reqDeck.reqQuestionIdx != 1 {
+		t.Fatalf("expected auto-advance to question 2, idx=%d", pv.reqDeck.reqQuestionIdx)
 	}
 	if !tt.HasText("Provide signing secret") || !tt.HasText("2 of 2") {
 		t.Fatalf("expected second question, texts=%v", tt.Texts())
 	}
-	if !slices.Equal(pv.reqDraftAnswers["q1"], []string{"Staging"}) {
-		t.Fatalf("answer lost across auto-advance: %+v", pv.reqDraftAnswers)
+	if !slices.Equal(pv.reqDeck.reqDraftAnswers["q1"], []string{"Staging"}) {
+		t.Fatalf("answer lost across auto-advance: %+v", pv.reqDeck.reqDraftAnswers)
 	}
 
 	// The question card docks directly above the composer without a separate
@@ -114,8 +114,8 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 			}
 		}
 	}
-	pv.pinnedBottom = false
-	pv.holdScrollFrames = 0
+	pv.creating.pinnedBottom = false
+	pv.scrollAnchor.holdScrollFrames = 0
 	pv.scroll.Y = 0
 	tt.Frame()
 	if !tt.HasText("Provide signing secret") {
@@ -138,16 +138,18 @@ func TestAgentUserInputMultiSelectAnswers(t *testing.T) {
 		}},
 	}
 	pv := &agentPaneView{
-		reqDraftAnswers:  map[string][]string{"q1": {"Staging", "Prod"}},
-		reqOtherSelected: map[string]bool{"q1": true},
-		reqOtherText:     map[string]string{"q1": "Canary"},
+		reqDeck: paneReqDeckInputState{
+			reqDraftAnswers:  map[string][]string{"q1": {"Staging", "Prod"}},
+			reqOtherSelected: map[string]bool{"q1": true},
+			reqOtherText:     map[string]string{"q1": "Canary"},
+		},
 	}
 	answers := buildAgentUserInputAnswers(req, pv)
 	if !slices.Equal(answers["q1"], []string{"Staging", "Prod", "Canary"}) {
 		t.Fatalf("multi-select answers = %v", answers["q1"])
 	}
 
-	pv.reqMultiSelect = map[string]bool{"q1": false}
+	pv.reqDeck.reqMultiSelect = map[string]bool{"q1": false}
 	answers = buildAgentUserInputAnswers(req, pv)
 	if !slices.Equal(answers["q1"], []string{"Canary"}) {
 		t.Fatalf("single-select answers = %v", answers["q1"])

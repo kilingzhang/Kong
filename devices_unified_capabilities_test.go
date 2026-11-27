@@ -21,8 +21,8 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 
 	// Simulate an iPad / mobile client connected to a macOS Kong Server ingress node.
 	mobileFlag := false
-	a.platformDesktopOverride = &mobileFlag
-	defer func() { a.platformDesktopOverride = nil }()
+	a.compactNavB.platformDesktopOverride = &mobileFlag
+	defer func() { a.compactNavB.platformDesktopOverride = nil }()
 
 	macCaps := kongd.NodeCapabilities{
 		OS:                         "darwin",
@@ -170,7 +170,7 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 	a := newApp()
 	desktop := true
-	a.platformDesktopOverride = &desktop
+	a.compactNavB.platformDesktopOverride = &desktop
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
@@ -208,13 +208,13 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 				Capabilities:   &withTSCaps,
 			},
 			{
-				ID:          "peer:office-mac",
-				HostID:      "host:office-mac",
-				Label:       "Office Mac",
-				Online:      true,
-				ActiveRoute: "p2p",
-				RTTMs:       24,
-				Endpoints:   []string{"https://192.168.1.99:8421", "p2p://office-node"},
+				ID:           "peer:office-mac",
+				HostID:       "host:office-mac",
+				Label:        "Office Mac",
+				Online:       true,
+				ActiveRoute:  "p2p",
+				RTTMs:        24,
+				Endpoints:    []string{"https://192.168.1.99:8421", "p2p://office-node"},
 				Capabilities: &withTSCaps,
 				ChannelStatuses: []kongd.ChannelStatus{
 					{Channel: kongd.ChannelLAN, Enabled: true, Eligible: false, SkippedReason: kongd.SkipLANPathCooldown},
@@ -242,7 +242,7 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 	})
 
 	tx := a.msg()
-	a.remoteHostsUI.routesExpanded = map[string]bool{"peer:office-mac": true}
+	a.subsystems.remoteHostsUI.disc.routesExpanded = map[string]bool{"peer:office-mac": true}
 	a.settings.navigate(settingsCategoryIndex("devices"))
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := uiColors(false)

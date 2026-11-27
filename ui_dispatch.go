@@ -31,13 +31,14 @@ type uiDispatchBatch struct {
 }
 
 type uiMainDispatchState struct {
-	mu        sync.Mutex
-	queue     []queuedUIUpdate
-	pumping   bool
-	dropped   uint64
-	runOnMain func(func()) // nil uses mygo.RunOnMain; tests may override
-	inFlight  *uiDispatchBatch
-	evidence  uiDispatchEvidence
+	mu             sync.Mutex
+	queue          []queuedUIUpdate
+	pumping        bool
+	dropped        uint64
+	handledDropped uint64
+	runOnMain      func(func()) // nil uses mygo.RunOnMain; tests may override
+	inFlight       *uiDispatchBatch
+	evidence       uiDispatchEvidence
 
 	// Main-thread-only coalescing state for batched UI updates.
 	batchDepth       int
@@ -73,11 +74,11 @@ func (a *app) postHubUIUpdate(fn func()) {
 	if a == nil || fn == nil {
 		return
 	}
-	if !a.runtimeReady {
+	if !a.winLifecycle.runtimeReady {
 		fn()
 		return
 	}
-	d := &a.uiDispatch
+	d := &a.subsystems.uiDispatch
 	d.mu.Lock()
 	if len(d.queue) >= maxQueuedUIUpdates {
 		// Drop the oldest queued update so memory stays bounded and network
@@ -106,14 +107,27 @@ func (a *app) postHubUIUpdate(fn func()) {
 }
 
 func (a *app) drainUIUpdates() {
-	d := &a.uiDispatch
+	d := &a.subsystems.uiDispatch
 	for {
 		d.mu.Lock()
 		n := len(d.queue)
 		if n == 0 {
+			droppedDelta := d.dropped - d.handledDropped
+			if droppedDelta > 0 {
+				d.handledDropped = d.dropped
+			}
 			d.pumping = false
 			d.finishEvidenceLocked()
+			runner := d.runOnMain
 			d.mu.Unlock()
+			if droppedDelta > 0 {
+				if runner == nil {
+					runner = mygo.RunOnMain
+				}
+				runner(func() {
+					a.recoverAfterUIUpdateDrop(droppedDelta)
+				})
+			}
 			return
 		}
 		if n > maxUIUpdatesPerBatch {
@@ -174,7 +188,7 @@ func (a *app) drainUIUpdates() {
 }
 
 func (a *app) withUIUpdateBatch(fn func()) {
-	d := &a.uiDispatch
+	d := &a.subsystems.uiDispatch
 	d.batchDepth++
 	defer func() {
 		d.batchDepth--
@@ -193,4 +207,40 @@ func (a *app) withUIUpdateBatch(fn func()) {
 		}
 	}()
 	fn()
+}
+
+// recoverAfterUIUpdateDrop repairs client state if a prolonged OS main-thread
+// freeze ever overflowed uiDispatch.queue and dropped older server frames.
+// Re-syncing active indexes and re-hydrating attached sessions guarantees no
+// session stays stranded on stale streaming or running state.
+func (a *app) recoverAfterUIUpdateDrop(dropped uint64) {
+	if a == nil || (!a.server.connected && len(a.agent.attached) == 0) {
+		return
+	}
+	a.recordDiag("session", "ui_dispatch_drop_recover", map[string]any{
+		"dropped":  dropped,
+		"attached": len(a.agent.attached),
+	})
+	if a.server.connected {
+		a.resyncAgentIndexAsync(localServerID)
+	}
+	a.gw.mu.RLock()
+	remoteIDs := make([]string, 0, len(a.gw.nodes))
+	for id, node := range a.gw.nodes {
+		if node != nil && node.connected && !node.Summary.IsIngress {
+			remoteIDs = append(remoteIDs, id)
+		}
+	}
+	a.gw.mu.RUnlock()
+	for _, rid := range remoteIDs {
+		a.resyncAgentIndexAsync(rid)
+	}
+	for sid := range a.agent.attached {
+		sv := a.agent.ensureSessionView(sid)
+		sv.hydration.needsHydrate = true
+		sv.hydration.attachSeq++
+		if !sv.hydration.attachInFlight {
+			a.agentAttachSession(sid, true)
+		}
+	}
 }
