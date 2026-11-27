@@ -1,14 +1,14 @@
-# Extension Bundle Runtime, Ryugi Integration & Server Overlays
+# Extension Bundle Runtime, Artideck Integration & Server Overlays
 
 - **Status**: Active
-- **Domain**: Process-level extension bundles, isolated web bridges, Ryugi adapter, and server-side translation overlays
+- **Domain**: Process-level extension bundles, isolated web bridges, Artideck adapter, and server-side translation overlays
 
 ## 1. Code Ownership
 
-- **Extension Bundle Runtime & Ryugi Driver**: [ext_manager.go](../../internal/kongd/ext_manager.go), `internal/kongd/ext_ryugi_*.go`, `internal/kongd/ext_overlays.go`
+- **Extension Bundle Runtime & Artideck Driver**: [ext_manager.go](../../internal/kongd/ext_manager.go), `internal/kongd/ext_artideck_*.go`, `internal/kongd/ext_overlays.go`
 - **Cross-Origin Loopback Preview Bridges**: [bridge.go](../../internal/nodebridge/bridge.go), `internal/extbridge`
-- **Server-Side Translation Overlay Plugin**: [translate_plugin.go](../../internal/kongd/translate_plugin.go), `internal/translate`, [chat_plugin_translation.go](../../chat_plugin_translation.go), [agent_translation_ui.go](../../agent_translation_ui.go)
-- **Extensions Management UI**: [ext_plugins_ui.go](../../ext_plugins_ui.go)
+- **Server-Side Translation Overlay Plugin**: [translate_plugin.go](../../internal/kongd/translate_plugin.go), [translate_cache.go](../../internal/kongd/translate_cache.go), `internal/translate`, [chat_plugin_translation.go](../../chat_plugin_translation.go), [agent_translation_ui.go](../../agent_translation_ui.go)
+- **Extensions Management UI**: [ext_plugins_ui.go](../../ext_plugins_ui.go), [ext_plugins_artideck_ui.go](../../ext_plugins_artideck_ui.go)
 
 ## 2. Architecture & State Boundaries
 
@@ -16,15 +16,15 @@
    - Extensions install on demand as verified bundles confined strictly within `<StateDir>/extensions/<id>/` and `<StateDir>/extensions-data/<id>/`, projecting CLI shims via `<StateDir>/bin/` and read-only skill views without touching `~/.claude`, `~/.codex`, `~/.gemini`, or `/usr/local/bin`.
    - Uninstalling an extension stops all worker processes, removes sockets/shims/projections, and leaves zero global state.
 2. **Strict Web-Origin Isolation (`nodebridge`)**:
-   - Extension web surfaces (such as Ryugi's hub and artboard sandboxes) are proxied onto dedicated loopback ports with ticket authentication, never sharing a Web Origin or control-plane credentials with `kongd` (`/api/control`, `/api/fs/*`).
-3. **Ryugi Integration & Durable Inbox**:
-   - Preserves upstream `Innei/ryugi` naming, attribution, license notices, and verbatim `skills/*/SKILL.md` files.
+   - Extension web surfaces (such as Artideck's hub and artboard sandboxes) are proxied onto dedicated loopback ports with ticket authentication, never sharing a Web Origin or control-plane credentials with `kongd` (`/api/control`, `/api/fs/*`).
+3. **Artideck Integration & Durable Inbox**:
+   - Integrates upstream `Innei/artideck` (`artideck` CLI with `adeck` and `ryugi` aliases), preserving attribution, license notices, verbatim `skills/*/SKILL.md` files, and `.ryugi/` dotdir wire compatibility; startup migrates prior `ryugi` installs to `artideck` in place.
    - User review submissions persist into `ExtensionEventInbox` before waking idle sessions or queueing behind active turns; archived or deleted sessions return exit code `10` so comment-watch workers auto-unsubscribe cleanly.
-4. **Server-Owned Session Translation Overlays**:
-   - Translation credentials (`NodeSecrets`), provider HTTP/SSE streaming, and cached message/citation overlays execute solely on `kongd` (`translate_plugin.go`) and persist in `<StateDir>/kong.db`; clients render bilingual/translated overlays and selection popovers with zero client-held API keys.
+4. **Server-Owned Session Translation Overlays & Persistent Translation Cache**:
+   - Translation credentials (`NodeSecrets`), provider HTTP/SSE streaming, and cached message/citation overlays execute solely on `kongd` (`translate_plugin.go`) and persist in `<StateDir>/kong.db` (`turn_overlays` plus the bounded `translation_cache` table reused across prompts, replies, selections, and mesh borrowing); clients render bilingual/translated overlays and selection popovers with zero client-held API keys.
 
 ## 3. Hard Invariants & Non-Goals
 
-- **Cold path costs zero processes**: Disabled or unused extensions perform an in-memory check only; Ryugi event hooks post over an in-process HTTP client only when `.ryugi/artifacts/.state/server-info` is active.
+- **Cold path costs zero processes**: Disabled or unused extensions perform an in-memory check only; Artideck event hooks post over an in-process HTTP client only when `.ryugi/artifacts/.state/server-info` is active.
 - **No `.ryugi/` workspace commits by default**: Root `.gitignore` excludes `/.ryugi/`; architecture specs committed to the repository live as standard Markdown in `docs/specs/`.
 - **Non-Goals**: Embedded in-process JS/TS scripting engines (`moejs` was retired in favor of isolated Extension Bundles and native Go modules).
