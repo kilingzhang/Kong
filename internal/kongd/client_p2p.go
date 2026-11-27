@@ -3,7 +3,7 @@ package kongd
 import (
 	"context"
 
-	"kong/internal/kongd/p2p"
+	"kong/internal/transport/p2p"
 )
 
 // ProbeP2P triggers an on-demand Iroh P2P status probe on the local Kong daemon.

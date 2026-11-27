@@ -6,12 +6,14 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongd"
-	"kong/internal/kongd/sshagent"
-	"kong/internal/kongd/sshconfig"
+	"kong/internal/transport/sshagent"
+	"kong/internal/transport/sshconfig"
 	"kong/locales"
 	"slices"
 	"strings"
 	"time"
+
+	"kong/internal/client/gateway"
 )
 
 const sshAgentCustomOption = "__custom__"
@@ -200,7 +202,7 @@ func (a *app) pairRemoteHostFromInput(raw string) {
 			if gwID == "" {
 				gwID = strings.TrimSpace(rec.HostID)
 			}
-			gw := BootstrapGateway{
+			gw := gateway.BootstrapGateway{
 				ID:              gwID,
 				HostID:          strings.TrimSpace(rec.HostID),
 				Label:           strings.TrimSpace(rec.Label),
@@ -329,7 +331,7 @@ func (a *app) saveRemoteHostDraft() {
 			a.invalidateAllWindows()
 			return
 		}
-		_ = bStore.Put(BootstrapGateway{
+		_ = bStore.Put(gateway.BootstrapGateway{
 			ID:        gwID,
 			Label:     gwLabel,
 			Endpoints: append([]string(nil), rec.Endpoints...),

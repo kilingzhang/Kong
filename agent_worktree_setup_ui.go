@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 type worktreePopoverCtrlArgs struct {
@@ -289,7 +291,7 @@ func (a *app) renderWorktreeSetupCard(c *ui.Context, args worktreeSetupCardArgs)
 			}
 			addKV(tx.WtSetupDetailBranch(), br)
 			addKV(tx.WtSetupDetailBase(), snap.BaseRef)
-			addKV(tx.WtSetupDetailPath(), displayHomeText(wtPath))
+			addKV(tx.WtSetupDetailPath(), pathfmt.ShortenHomeInText(wtPath))
 			if snap.SetupScript != nil {
 				addKV(tx.WtSetupDetailScript(), snap.SetupScript.Command)
 			}
@@ -445,7 +447,7 @@ func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupC
 	})
 
 	if snap.Error != "" {
-		ui.Text(c, displayHomeText(snap.Error)).FontSize(12).TextColor(p.Danger).Padding(2, 0, 0, 22).Selectable()
+		ui.Text(c, pathfmt.ShortenHomeInText(snap.Error)).FontSize(12).TextColor(p.Danger).Padding(2, 0, 0, 22).Selectable()
 	}
 }
 

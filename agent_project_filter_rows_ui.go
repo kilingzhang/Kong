@@ -7,6 +7,8 @@ import (
 	"kong/locales"
 	"math"
 	"strings"
+
+	"kong/internal/pathfmt"
 )
 
 type projectFilterFolderAction struct {
@@ -400,7 +402,7 @@ func (a *app) renderProjectFilterSingleProjectRow(
 		return a.buildProjectFilterContextMenu(tx, services, projCopy, pinned, isVirtualCreation, canRevealProj)
 	})
 	row.Children(func() {
-		rowTip := displayHomePath(proj.RootPath)
+		rowTip := pathfmt.ShortenHome(proj.RootPath)
 		if isVirtualCreation {
 			rowTip = tx.CreationSidebarTooltip()
 		}

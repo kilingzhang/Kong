@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongd"
-	"kong/internal/kongd/sshconfig"
+	"kong/internal/transport/sshconfig"
 	"kong/locales"
 	"strings"
 	"time"

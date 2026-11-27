@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"kong/internal/client/previewfs"
 	"kong/internal/kongd"
 )
 
@@ -30,22 +31,22 @@ func (m mappedPreviewFS) translate(path string) (string, bool) {
 	return "", false
 }
 
-func (m mappedPreviewFS) Stat(path string) (previewFSInfo, error) {
+func (m mappedPreviewFS) Stat(path string) (previewfs.Info, error) {
 	p, ok := m.translate(path)
 	if !ok {
-		return previewFSInfo{}, nil
+		return previewfs.Info{}, nil
 	}
 	info, err := os.Stat(p)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return previewFSInfo{}, nil
+			return previewfs.Info{}, nil
 		}
-		return previewFSInfo{}, err
+		return previewfs.Info{}, err
 	}
-	return previewFSInfo{Exists: true, IsDir: info.IsDir(), Size: info.Size()}, nil
+	return previewfs.Info{Exists: true, IsDir: info.IsDir(), Size: info.Size()}, nil
 }
 
-func (m mappedPreviewFS) ReadDir(dir string) ([]previewFSEntry, error) {
+func (m mappedPreviewFS) ReadDir(dir string) ([]previewfs.Entry, error) {
 	p, ok := m.translate(dir)
 	if !ok {
 		return nil, os.ErrNotExist
@@ -54,13 +55,13 @@ func (m mappedPreviewFS) ReadDir(dir string) ([]previewFSEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]previewFSEntry, 0, len(entries))
+	out := make([]previewfs.Entry, 0, len(entries))
 	for _, entry := range entries {
 		info, iErr := entry.Info()
 		if iErr != nil {
 			continue
 		}
-		out = append(out, previewFSEntry{
+		out = append(out, previewfs.Entry{
 			Name:      entry.Name(),
 			IsDir:     entry.IsDir(),
 			IsSymlink: entry.Type()&os.ModeSymlink != 0,
@@ -198,7 +199,7 @@ func TestSkillPreviewRemoteHostScanRoundTrip(t *testing.T) {
 	skillPath := filepath.Join(skill, "SKILL.md")
 	text := mustRead(t, skillPath)
 
-	pfs := remotePreviewFS{ctx: ctx, client: client}
+	pfs := previewfs.NodeFS{Ctx: ctx, Client: client}
 	entries, err := pfs.ReadDir(skill)
 	if err != nil {
 		t.Fatalf("remote read dir: %v", err)
@@ -226,6 +227,3 @@ func TestSkillPreviewRemoteHostScanRoundTrip(t *testing.T) {
 		t.Fatalf("remote resource not read: %+v", fm.Resources[0])
 	}
 }
-
-// remotePreviewFS is an alias of nodePreviewFS retained for existing callers.
-type remotePreviewFS = nodePreviewFS

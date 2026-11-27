@@ -9,6 +9,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) renderAgentTurnMinimap(c *ui.Context, args agentTurnMinimapArgs) {
@@ -270,7 +272,7 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, 
 	b := ui.ButtonBase(c).
 		Height(a.composerMetaControlHeight(c)).Padding(0, metaPadX).Radius(6).Gap(metaGap).AlignItems(ui.Center).
 		Shrink(1).MinWidth(workspaceControlSize(c, 0)).Role(ui.RolePopUpButton).
-		Label(projLabel).Tooltip(displayHomePath(proj.RootPath))
+		Label(projLabel).Tooltip(pathfmt.ShortenHome(proj.RootPath))
 	if b.Pressed() {
 		b.Background(p.Pressed)
 	} else if *open {

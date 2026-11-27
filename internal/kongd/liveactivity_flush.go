@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd/relay"
+	"kong/internal/transport/relay"
 	"net/http"
 	"net/url"
 	"sort"

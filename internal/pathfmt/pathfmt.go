@@ -1,4 +1,4 @@
-package main
+package pathfmt
 
 import (
 	"os"
@@ -6,10 +6,10 @@ import (
 	"strings"
 )
 
-// displayHomePath shortens an absolute path inside the user's home folder to
+// ShortenHome shortens an absolute path inside the user's home folder to
 // "~/…" so long paths stay readable in the UI. Paths outside home and
 // non-absolute values are returned unchanged.
-func displayHomePath(p string) string {
+func ShortenHome(p string) string {
 	p = strings.TrimSpace(p)
 	if p == "" || !filepath.IsAbs(p) {
 		return p
@@ -28,11 +28,11 @@ func displayHomePath(p string) string {
 	return p
 }
 
-// displayHomeText replaces home-folder paths embedded in free-form text, such
+// ShortenHomeInText replaces home-folder paths embedded in free-form text, such
 // as error messages and build logs, with "~". Absolute paths are matched on a
 // path-name boundary so a sibling folder sharing the home name prefix is left
 // alone.
-func displayHomeText(s string) string {
+func ShortenHomeInText(s string) string {
 	if s == "" {
 		return s
 	}

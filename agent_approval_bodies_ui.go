@@ -5,6 +5,8 @@ import (
 	"kong/internal/agentsvc"
 	"strconv"
 	"strings"
+
+	"kong/internal/pathfmt"
 )
 
 func agentReqScrollbarStyle(tones agentTones) ui.ScrollbarStyle {
@@ -190,7 +192,7 @@ func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx
 					agentTrayFieldSurface(cwdRow, dark, p, tones, false, false)
 					cwdRow.Children(func() {
 						agentFolderIcon.standardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, displayHomePath(strings.TrimSpace(req.Cwd))).Font(monoFont).FontSize(monoReg).
+						ui.Text(c, pathfmt.ShortenHome(strings.TrimSpace(req.Cwd))).Font(monoFont).FontSize(monoReg).
 							TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					})
 				}
@@ -409,7 +411,7 @@ func (a *app) renderAgentFileChangeApprovalBody(c *ui.Context, rc agentReqRender
 			agentTrayFieldSurface(rootRow, dark, p, tones, false, false)
 			rootRow.Children(func() {
 				agentFolderIcon.standardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, displayHomePath(strings.TrimSpace(req.GrantRoot))).Font(monoFont).FontSize(monoMedium).
+				ui.Text(c, pathfmt.ShortenHome(strings.TrimSpace(req.GrantRoot))).Font(monoFont).FontSize(monoMedium).
 					TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 		}
@@ -685,10 +687,10 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 			if len(pm.ReadRoots) > 0 || len(pm.WriteRoots) > 0 || len(pm.NetworkHosts) > 0 || len(pm.MacOSSummary) > 0 {
 				ui.Row(c.Key("req-perm-chips")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 					for i, root := range pm.ReadRoots {
-						renderPermChip("perm-r-"+strconv.Itoa(i), fileDocIcon, p.InfoOnContainer, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, displayHomePath(root), true)
+						renderPermChip("perm-r-"+strconv.Itoa(i), fileDocIcon, p.InfoOnContainer, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, pathfmt.ShortenHome(root), true)
 					}
 					for i, root := range pm.WriteRoots {
-						renderPermChip("perm-w-"+strconv.Itoa(i), agentDiffIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.26), p.AccentOnContainer, displayHomePath(root), true)
+						renderPermChip("perm-w-"+strconv.Itoa(i), agentDiffIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.26), p.AccentOnContainer, pathfmt.ShortenHome(root), true)
 					}
 					for i, host := range pm.NetworkHosts {
 						renderPermChip("perm-n-"+strconv.Itoa(i), globeIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.28), p.AccentOnContainer, host, true)

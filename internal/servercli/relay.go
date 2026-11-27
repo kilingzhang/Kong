@@ -25,7 +25,7 @@ import (
 	"syscall"
 	"time"
 
-	"kong/internal/kongd/relay"
+	"kong/internal/transport/relay"
 )
 
 func dispatchRelayGroup(args []string) int {

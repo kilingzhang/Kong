@@ -17,6 +17,8 @@ import (
 	"kong/internal/applecloud"
 	"kong/internal/irohp2p"
 	"kong/internal/kongd"
+
+	"kong/internal/client/gateway"
 )
 
 type cloudPeerDiscoveryBackend interface {
@@ -216,7 +218,7 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 		relaySecret := strings.TrimSpace(entry.RelaySecret)
 		if store != nil && tok != "" && len(eps) > 0 {
 			cardCopy := card
-			_ = store.Put(BootstrapGateway{
+			_ = store.Put(gateway.BootstrapGateway{
 				ID:              "icloud:" + card.HostID,
 				HostID:          card.HostID,
 				Label:           card.Label,

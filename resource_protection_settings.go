@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/locales"
+
+	"kong/internal/client/gateway"
 )
 
 const (
@@ -88,7 +90,7 @@ func resourceProtectionMemoryBytes(gib string) (uint64, bool) {
 }
 
 type resourceProtectionHostSettings struct {
-	gw        GatewayClient
+	gw        gateway.Client
 	gen       uint64
 	loaded    bool
 	busy      bool

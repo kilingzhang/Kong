@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"kong/internal/kongd/p2p"
+	"kong/internal/transport/p2p"
 )
 
 func (s *Server) registerP2PMethods() {

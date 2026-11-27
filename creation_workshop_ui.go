@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) renderCreationPopoverCollectionsSection(c *ui.Context, pc *creationPopoverRenderCtx) {
@@ -402,7 +404,7 @@ func renderCreationDiffViewer(c *ui.Context, a *app, p uiPalette, key string, fi
 	ui.Column(c.Key(key)).FillWidth().Padding(8, 10).Gap(6).Radius(8).
 		Background(p.Canvas).Border(1, p.Border).Selectable().MinWidth(0).Children(func() {
 		for _, fd := range files {
-			ui.Text(c, displayHomePath(fd.Path)).Font(monoFont).FontSize(pathFont).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, pathfmt.ShortenHome(fd.Path)).Font(monoFont).FontSize(pathFont).FontWeight(600).TextColor(p.Text)
 			if fd.Diff != "" {
 				for _, line := range splitDiffPreviewLines(fd.Diff, 60) {
 					col := p.Muted

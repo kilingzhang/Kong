@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) notificationOverlay(c *ui.Context, p uiPalette) {
@@ -293,7 +295,7 @@ func (a *app) generalNotificationsMainSection(c *ui.Context, p uiPalette, card u
 		})
 	})
 	if a.subsystems.notices.problem != "" {
-		ui.Text(c, displayHomeText(a.subsystems.notices.problem)).FontSize(11.5).TextColor(p.Danger).Padding(6, 2, 0, 2).Selectable()
+		ui.Text(c, pathfmt.ShortenHomeInText(a.subsystems.notices.problem)).FontSize(11.5).TextColor(p.Danger).Padding(6, 2, 0, 2).Selectable()
 	}
 }
 
@@ -518,7 +520,7 @@ func (a *app) generalNotificationsSubpage(c *ui.Context, p uiPalette, card ui.Co
 	// Card 3: Statuses (drill down into per-status channel & sound config), Terminal & Tailscale triggers.
 	a.generalNotificationsAdvancedSectionWithFirst(c, p, card, false)
 	if a.subsystems.notices.problem != "" {
-		ui.Text(c, displayHomeText(a.subsystems.notices.problem)).FontSize(11.5).TextColor(p.Danger).Padding(6, 2, 0, 2).Selectable()
+		ui.Text(c, pathfmt.ShortenHomeInText(a.subsystems.notices.problem)).FontSize(11.5).TextColor(p.Danger).Padding(6, 2, 0, 2).Selectable()
 	}
 }
 

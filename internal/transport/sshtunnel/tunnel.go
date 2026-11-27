@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"kong/internal/kongd/sshagent"
-	"kong/internal/kongd/sshaskpass"
+	"kong/internal/transport/sshagent"
+	"kong/internal/transport/sshaskpass"
 )
 
 // ErrRemoteKongMissing indicates the SSH connection succeeded, but `kong` is not installed on the remote host yet.

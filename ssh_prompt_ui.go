@@ -13,7 +13,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd/sshaskpass"
+	"kong/internal/transport/sshaskpass"
+
+	"kong/internal/pathfmt"
 )
 
 var (
@@ -333,7 +335,7 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 						ui.Text(c, tx.SshPromptHostKeyChangedDesc(firstNonEmptyString(hostHeader, entry.sshTargetHint))).FontSize(12.5).TextColor(p.Text)
 						ui.Column(c).FillWidth().Padding(10, 12).Radius(8).Background(p.Danger.Alpha(.08)).Border(1, p.Danger.Alpha(.25)).Gap(4).Selectable().Children(func() {
 							if entry.prompt.KnownHostsLine != "" {
-								ui.Text(c, tx.SshPromptOffendingKey(displayHomeText(entry.prompt.KnownHostsLine))).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Text)
+								ui.Text(c, tx.SshPromptOffendingKey(pathfmt.ShortenHomeInText(entry.prompt.KnownHostsLine))).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Text)
 							}
 							if entry.prompt.Fingerprint != "" {
 								ui.Text(c, entry.prompt.Fingerprint).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Muted)
@@ -366,7 +368,7 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 								})
 							})
 							if entry.prompt.RawPrompt != "" {
-								ui.Text(c, displayHomeText(entry.prompt.RawPrompt)).FontSize(11.5).TextColor(p.Muted)
+								ui.Text(c, pathfmt.ShortenHomeInText(entry.prompt.RawPrompt)).FontSize(11.5).TextColor(p.Muted)
 							}
 							ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
 								settingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
@@ -374,15 +376,15 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 						} else {
 							a.renderSecretPromptBody(c, secretPromptBodyArgs{
 								p: p, entry: entry, title: tx.SshPromptSecurityKeyPINTitle(),
-								subtitle: displayHomeText(entry.prompt.RawPrompt), confirmLabel: tx.SshPromptUnlock(),
+								subtitle: pathfmt.ShortenHomeInText(entry.prompt.RawPrompt), confirmLabel: tx.SshPromptUnlock(),
 								onSubmit: submitValue, onCancel: cancelPrompt,
 							})
 						}
 
 					case sshaskpass.KindPassphrase:
-						subtitle := displayHomeText(entry.prompt.RawPrompt)
+						subtitle := pathfmt.ShortenHomeInText(entry.prompt.RawPrompt)
 						if entry.prompt.KeyPath != "" {
-							subtitle = tx.SshPromptPassphraseDesc(displayHomeText(entry.prompt.KeyPath))
+							subtitle = tx.SshPromptPassphraseDesc(pathfmt.ShortenHomeInText(entry.prompt.KeyPath))
 						}
 						a.renderSecretPromptBody(c, secretPromptBodyArgs{
 							p: p, entry: entry, title: tx.SshPromptPassphraseTitle(),
@@ -391,7 +393,7 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 						})
 
 					case sshaskpass.KindOTP:
-						subtitle := displayHomeText(entry.prompt.RawPrompt)
+						subtitle := pathfmt.ShortenHomeInText(entry.prompt.RawPrompt)
 						if hostHeader != "" && !strings.Contains(subtitle, hostHeader) {
 							subtitle = hostHeader + " — " + subtitle
 						}
@@ -402,7 +404,7 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 						})
 
 					default: // KindPassword and any unknown askpass prompt
-						subtitle := displayHomeText(entry.prompt.RawPrompt)
+						subtitle := pathfmt.ShortenHomeInText(entry.prompt.RawPrompt)
 						if entry.prompt.Host != "" {
 							subtitle = tx.SshPromptPasswordDesc(entry.prompt.Host)
 						}

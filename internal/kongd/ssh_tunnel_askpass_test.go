@@ -24,10 +24,10 @@ import (
 	"time"
 
 	"kong/internal/kongd"
-	"kong/internal/kongd/sshagent"
-	"kong/internal/kongd/sshaskpass"
-	"kong/internal/kongd/sshconfig"
-	"kong/internal/kongd/sshtunnel"
+	"kong/internal/transport/sshagent"
+	"kong/internal/transport/sshaskpass"
+	"kong/internal/transport/sshconfig"
+	"kong/internal/transport/sshtunnel"
 	"kong/internal/termsvc"
 )
 

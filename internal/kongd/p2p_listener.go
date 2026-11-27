@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"kong/internal/irohp2p"
-	"kong/internal/kongd/p2p"
+	"kong/internal/transport/p2p"
 	"kong/internal/kongdb"
 
 	"github.com/egoist/mygo/native"

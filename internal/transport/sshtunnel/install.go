@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"kong/internal/kongd/sshagent"
-	"kong/internal/kongd/sshaskpass"
+	"kong/internal/transport/sshagent"
+	"kong/internal/transport/sshaskpass"
 )
 
 const (

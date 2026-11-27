@@ -14,20 +14,22 @@ import (
 	"github.com/egoist/mygo"
 
 	"kong/internal/kongd"
+
+	"kong/internal/client/gateway"
 )
 
 type mobileConnectedSession struct {
-	cli  GatewayClient
+	cli  gateway.Client
 	boot kongd.BootstrapOutput
-	gw   BootstrapGateway
+	gw   gateway.BootstrapGateway
 }
 
 func (a *app) startServerRuntime() {
 	dir := strings.TrimSpace(clientDataDir())
 	if dir != "" {
-		store := newBootstrapGatewayStore(filepath.Join(dir, bootstrapGatewaysFileName), nil)
+		store := gateway.NewBootstrapGatewayStore(filepath.Join(dir, gateway.BootstrapGatewaysFileName), nil)
 		_ = store.Load()
-		_, _ = MigrateLegacyMobileFiles(dir, store)
+		_, _ = gateway.MigrateLegacyMobileFiles(dir, store)
 		a.gw.mu.Lock()
 		a.gw.bootstrapStore = store
 		a.gw.mu.Unlock()
@@ -73,7 +75,7 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		gw, ok := ResolveSelectedBootstrapGateway(ctx, store, a.fetchICloudPeerHosts)
+		gw, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, a.fetchICloudPeerHosts)
 		cancel()
 		if !ok {
 			mygo.RunOnMain(func() {
@@ -88,7 +90,7 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 		prevHC, _ := a.gw.mobileConnector.(*kongd.HostConnector[*mobileConnectedSession])
 		if prevHC != nil && strings.EqualFold(prevID, gw.ID) {
 			a.gw.mu.Unlock()
-			prevHC.UpdateInput(dialInputForBootstrapGateway(gw), manualRetry || !gw.AuthFailed)
+			prevHC.UpdateInput(gateway.DialInputForBootstrapGateway(gw), manualRetry || !gw.AuthFailed)
 			if manualRetry {
 				prevHC.TriggerReconnect()
 			}
@@ -109,7 +111,7 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 
 		var hc *kongd.HostConnector[*mobileConnectedSession]
 		hc = kongd.NewHostConnector(kongd.HostConnectorConfig[*mobileConnectedSession]{
-			InitialInput: dialInputForBootstrapGateway(gw),
+			InitialInput: gateway.DialInputForBootstrapGateway(gw),
 			MeasureRTT: func(sess *mobileConnectedSession) (int, bool) {
 				if sess == nil || sess.cli == nil {
 					return 0, false
@@ -119,8 +121,8 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 				}
 				return 0, false
 			},
-			Source:       gw.Source,
-			LocalNet:     a.mobileLocalNetSnapshot,
+			Source:   gw.Source,
+			LocalNet: a.mobileLocalNetSnapshot,
 			DialEndpoint: func(dCtx context.Context, _, ep string) (*mobileConnectedSession, error) {
 				return a.dialMobileBootstrapEndpoint(dCtx, ep, store, gw, &hc)
 			},
@@ -180,12 +182,12 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 				})
 			},
 			OnRefreshAuth: func(rCtx context.Context) (kongd.HostDialInput, bool) {
-				refreshed, rOK := ResolveSelectedBootstrapGateway(rCtx, store, a.fetchICloudPeerHosts)
+				refreshed, rOK := gateway.ResolveSelectedBootstrapGateway(rCtx, store, a.fetchICloudPeerHosts)
 				if !rOK || refreshed.Token == gw.Token {
 					return kongd.HostDialInput{}, false
 				}
 				gw = refreshed
-				return dialInputForBootstrapGateway(refreshed), true
+				return gateway.DialInputForBootstrapGateway(refreshed), true
 			},
 			OnAuthFailed: func(authErr string) {
 				store.SetAuthFailure(gw.ID, true, authErr)
@@ -205,8 +207,8 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 func (a *app) dialMobileBootstrapEndpoint(
 	dCtx context.Context,
 	ep string,
-	store *BootstrapGatewayStore,
-	gw BootstrapGateway,
+	store *gateway.BootstrapGatewayStore,
+	gw gateway.BootstrapGateway,
 	hcPtr **kongd.HostConnector[*mobileConnectedSession],
 ) (*mobileConnectedSession, error) {
 	curGW := gw
@@ -233,12 +235,12 @@ func (a *app) dialMobileBootstrapEndpoint(
 	knownInst := strings.TrimSpace(a.server.status.InstanceID)
 	var dialedCli atomic.Pointer[kongd.Client]
 	cli, err := kongd.ConnectControl(dCtx, kongd.ClientOptions{
-		Endpoint:          ep,
-		BearerToken:       rec.Token,
-		RelayURL:          rec.RelayURL,
-		TLSFingerprint:    rec.TLSFingerprint,
-		IrohRelayURL:      rec.IrohRelayURL,
-		IrohDirectAddrs:   slices.Clone(rec.IrohDirectAddrs),
+		Endpoint:        ep,
+		BearerToken:     rec.Token,
+		RelayURL:        rec.RelayURL,
+		TLSFingerprint:  rec.TLSFingerprint,
+		IrohRelayURL:    rec.IrohRelayURL,
+		IrohDirectAddrs: slices.Clone(rec.IrohDirectAddrs),
 		ClientLabel:     a.remoteClientLabel(),
 		AgentIndexDelta: true,
 		Bootstrap: kongd.ClientBootstrapOptions{
@@ -278,7 +280,7 @@ func (a *app) dialMobileBootstrapEndpoint(
 		return nil, err
 	}
 	dialedCli.Store(cli)
-	sessCli := wrapKongdClient(cli)
+	sessCli := gateway.WrapKongdClient(cli)
 	bootCtx, bootCancel := context.WithTimeout(dCtx, 10*time.Second)
 	boot, bErr := sessCli.Bootstrap(bootCtx)
 	bootCancel()

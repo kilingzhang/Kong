@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/locales"
+
+	"kong/internal/client/previewfs"
 )
 
 const (
@@ -49,7 +51,7 @@ func isAgentInstructionFile(path string) bool {
 	return false
 }
 
-func parseAgentContextPreviewFS(pfs previewFS, path, text string) *agentContextPreview {
+func parseAgentContextPreviewFS(pfs previewfs.FS, path, text string) *agentContextPreview {
 	if !isAgentInstructionFile(path) {
 		return nil
 	}
@@ -151,7 +153,7 @@ func collectAgentRefs(text string) []string {
 	return out
 }
 
-func resolveAgentRefFS(pfs previewFS, dir, ref string) string {
+func resolveAgentRefFS(pfs previewfs.FS, dir, ref string) string {
 	p := expandHomePath(ref)
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(dir, filepath.FromSlash(p))
@@ -190,7 +192,7 @@ func containsString(list []string, want string) bool {
 
 // scanSkillPackage lists the files that make up a skill directory and
 // finds resources the SKILL.md names but that are not there.
-func scanSkillPackage(pfs previewFS, skillPath, body string) (resources []skillResource, missing []string, totalTokens int) {
+func scanSkillPackage(pfs previewfs.FS, skillPath, body string) (resources []skillResource, missing []string, totalTokens int) {
 	root := filepath.Dir(skillPath)
 	existing := make(map[string]bool)
 	referenced := make(map[string]bool)

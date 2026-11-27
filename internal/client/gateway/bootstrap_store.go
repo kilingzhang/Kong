@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -17,8 +18,8 @@ import (
 )
 
 const (
-	bootstrapGatewaysFileName  = "bootstrap_gateways.json"
-	bootstrapSecretServiceName = "app.kong.bootstrap.gateway"
+	BootstrapGatewaysFileName  = "bootstrap_gateways.json"
+	BootstrapSecretServiceName = "app.kong.bootstrap.gateway"
 )
 
 // BootstrapSecretStore abstracts OS Keychain storage for paired gateway bearer tokens.
@@ -66,9 +67,10 @@ type BootstrapGatewayStore struct {
 	entries             []BootstrapGateway
 }
 
-func newBootstrapGatewayStore(path string, secrets BootstrapSecretStore) *BootstrapGatewayStore {
+// NewBootstrapGatewayStore constructs a BootstrapGatewayStore backed by path and secrets.
+func NewBootstrapGatewayStore(path string, secrets BootstrapSecretStore) *BootstrapGatewayStore {
 	if secrets == nil {
-		secrets = mygo.Secrets.Service(bootstrapSecretServiceName)
+		secrets = mygo.Secrets.Service(BootstrapSecretServiceName)
 	}
 	return &BootstrapGatewayStore{
 		path:    strings.TrimSpace(path),
@@ -339,6 +341,15 @@ func (s *BootstrapGatewayStore) saveLocked() error {
 	return os.Rename(tmp, s.path)
 }
 
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
 // MigrateLegacyMobileFiles migrates pre-refactor mobile files into bootstrap_gateways.json + Keychain.
 func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) (int, error) {
 	dir := strings.TrimSpace(userDataDir)
@@ -359,7 +370,7 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 				if h.Disabled {
 					continue
 				}
-				id := firstNonEmptyString(strings.TrimSpace(h.ID), strings.TrimSpace(h.HostID))
+				id := firstNonEmpty(h.ID, h.HostID)
 				if id == "" || len(h.Endpoints) == 0 {
 					continue
 				}
@@ -407,7 +418,8 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 	return migrated, nil
 }
 
-func dialInputForBootstrapGateway(gw BootstrapGateway) kongd.HostDialInput {
+// DialInputForBootstrapGateway builds HostDialInput for one BootstrapGateway.
+func DialInputForBootstrapGateway(gw BootstrapGateway) kongd.HostDialInput {
 	var card kongd.NodeCard
 	if gw.Card != nil {
 		card = gw.Card.Normalized()
@@ -501,7 +513,6 @@ func ResolveSelectedBootstrapGateway(
 			}
 		}
 	}
-	// Initial selection when none was explicitly pinned yet: pick Preferred or most recently connected once, and pin it!
 	chosen := valid[0]
 	for _, g := range valid[1:] {
 		if g.Preferred && !chosen.Preferred {
@@ -512,4 +523,60 @@ func ResolveSelectedBootstrapGateway(
 	}
 	_ = store.SetSelectedGatewayID(chosen.ID)
 	return chosen, true
+}
+
+// DialSingleBootstrapGateway dials ONLY the specified gateway across its own eligible
+// channels via HostConnector, never racing or jumping to any other host.
+func DialSingleBootstrapGateway(
+	ctx context.Context,
+	gw BootstrapGateway,
+	store *BootstrapGatewayStore,
+	localNet func(ctx context.Context) kongd.LocalNetSnapshot,
+	dialFn func(ctx context.Context, gw BootstrapGateway, channel, endpoint string) (Client, error),
+) (Client, string, int64, error) {
+	if dialFn == nil {
+		dialFn = func(dCtx context.Context, g BootstrapGateway, _, ep string) (Client, error) {
+			cli, err := kongd.ConnectControl(dCtx, kongd.ClientOptions{
+				Endpoint:        ep,
+				BearerToken:     g.Token,
+				RelayURL:        g.RelayURL,
+				TLSFingerprint:  g.TLSFingerprint,
+				IrohRelayURL:    g.IrohRelayURL,
+				IrohDirectAddrs: slices.Clone(g.IrohDirectAddrs),
+				ClientLabel:     "Kong",
+				ClientKind:      "app",
+			})
+			if err != nil {
+				return nil, err
+			}
+			return WrapKongdClient(cli), nil
+		}
+	}
+	hc := kongd.NewHostConnector(kongd.HostConnectorConfig[Client]{
+		InitialInput: DialInputForBootstrapGateway(gw),
+		Source:       gw.Source,
+		LocalNet:     localNet,
+		DialEndpoint: func(dCtx context.Context, channel, endpoint string) (Client, error) {
+			return dialFn(dCtx, gw, channel, endpoint)
+		},
+		CloseConn: func(c Client) {
+			if c != nil {
+				_ = c.Close(context.Background())
+			}
+		},
+	})
+	out, hardAuth, err := hc.DialOnce(ctx)
+	if err != nil {
+		if hardAuth && store != nil {
+			store.SetAuthFailure(gw.ID, true, err.Error())
+		}
+		return nil, "", 0, err
+	}
+	if store != nil {
+		gw.AuthFailed = false
+		gw.AuthError = ""
+		gw.LastConnected = time.Now().UnixMilli()
+		_ = store.Put(gw)
+	}
+	return out.Conn, out.Endpoint, int64(out.RTTMs), nil
 }

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func agentItemCopyState(c *ui.Context, sv *agentSessionView, itemID string) bool {
@@ -411,7 +413,7 @@ func (a *app) agentRollbackOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
 				ui.Row(c.Key("codex-rollback-error")).FillWidth().Padding(7, 10).Radius(8).Gap(8).AlignItems(ui.Center).
 					Background(p.DangerContainer.Alpha(0.72)).Border(0.5, p.Danger.Alpha(0.30)).Children(func() {
 					statusErrorIcon.standardView(c, p.Danger).Shrink(0)
-					ui.Text(c, displayHomeText(st.err)).FontSize(12).FontWeight(500).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+					ui.Text(c, pathfmt.ShortenHomeInText(st.err)).FontSize(12).FontWeight(500).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 				})
 			}
 

@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/locales"
+
+	"kong/internal/pathfmt"
 )
 
 type agentProjectPickerProps struct {
@@ -376,7 +378,7 @@ func (a *app) renderProjectPickerDesktopSplit(c *ui.Context, fc *projectPickerRe
 
 	a.renderProjectPickerMachineRail(c, fc, railW, panelMaxH)
 
-	rightCol := ui.Column(c.Key("proj-picker-right-"+fc.props.keyID)).
+	rightCol := ui.Column(c.Key("proj-picker-right-" + fc.props.keyID)).
 		Grow(1).MinWidth(0).MinHeight(0).Gap(0)
 	rightCol.Children(func() {
 		a.renderProjectPickerSearchBar(c, fc, false)
@@ -629,7 +631,7 @@ func (a *app) renderProjectPickerSearchBar(c *ui.Context, fc *projectPickerRende
 		searchRow.Children(func() {
 			agentSearchIcon.standardView(c, tones.Tertiary).Shrink(0)
 			in := ui.TextInputBase(c.Key("proj-picker-search-"+keyID), &st.query).
-				Grow(1).MinWidth(0).Height(rowH-4).
+				Grow(1).MinWidth(0).Height(rowH - 4).
 				FontSize(fontSize).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
 				Placeholder(tx.SidebarProjectSearchPlaceholder()).Label(tx.SidebarProjectSearchPlaceholder())
 			if !touch && st.pendingFocus {
@@ -849,7 +851,7 @@ func (a *app) renderProjectPickerListBody(c *ui.Context, fc *projectPickerRender
 			isHighlighted := st.highlightIdx == flatIdx
 			flatIdx++
 			projLabel := a.projectDisplayName(tx, proj)
-			tip := displayHomePath(proj.RootPath)
+			tip := pathfmt.ShortenHome(proj.RootPath)
 			if proj.ID == virtualCreationProjectID {
 				tip = tx.CreationSidebarTooltip()
 			}

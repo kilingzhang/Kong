@@ -9,6 +9,8 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+
+	"kong/internal/pathfmt"
 )
 
 type localDevServerEntry struct {
@@ -362,7 +364,7 @@ func (a *app) renderThreadDetailsScriptFields(c *ui.Context, args threadDetailsC
 		ui.Row(c).FillWidth().Padding(6, 8).Radius(8).Gap(6).AlignItems(ui.Center).
 			Background(p.DangerContainer.Alpha(0.75)).Children(func() {
 			statusErrorIcon.standardView(c, p.Danger).Shrink(0)
-			ui.Text(c, displayHomeText(pv.wsGitA.wsScriptErr)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(pv.wsGitA.wsScriptErr)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool, contentPaneW float32) {
@@ -65,7 +67,7 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			return
 		}
 		if gp.summaryErr != "" && !gp.hasLoaded {
-			a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, displayHomeText(gp.summaryErr), "", func() {
+			a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, pathfmt.ShortenHomeInText(gp.summaryErr), "", func() {
 				settingsPrimaryButton(c, "changes-summary-retry-"+blk.ID, p, tx.RemoteRetry()).OnClick(func() {
 					a.refreshGitChangesPane(blk.ID, true)
 				})
@@ -294,50 +296,50 @@ func (a *app) renderGitChangesBaseSelector(c *ui.Context, rc *gitChangesRenderCt
 		})
 		phonePopoverOrSheet(c, baseBtn, phonePopoverSheetOpts{key: "changes-base-sheet-" + blk.ID, open: &gp.baseSheetOpen, title: tx.GitChangesBasePrefix(baseDisplay),
 			sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, _ bool) {
-				ui.Scroll(c.Key("changes-base-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-					ui.Column(c).FillWidth().Gap(3).Padding(4, 0, 8, 0).Children(func() {
-						seen := map[string]bool{}
-						addBaseOpt := func(val, label string) {
-							if val == "" || seen[val] {
-								return
-							}
-							seen[val] = true
-							active := val == effBase
-							it := ui.ButtonBase(c.Key("changes-base-opt-"+blk.ID+"-"+val)).
-								FillWidth().Height(44).Padding(0, 12).Radius(10).Gap(8).
-								AlignItems(ui.Center).Label(label).AccessSelected(active)
-							if it.Pressed() {
-								it.Background(p.Pressed)
-							} else if active {
-								it.Background(surf.RowSelected)
-							}
-							applyTouchPressScale(c, it, 0.98, disableMotion)
-							it.Children(func() {
-								agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
-								ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-								if active {
-									checkIcon.standardView(c, p.Accent).Shrink(0)
-								}
-							})
-							it.OnClick(func() {
-								a.touchHapticSelection(c)
-								gp.basePickerVal = val
-								gp.baseSheetOpen = false
-								c.Invalidate()
-							})
+			ui.Scroll(c.Key("changes-base-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Gap(3).Padding(4, 0, 8, 0).Children(func() {
+					seen := map[string]bool{}
+					addBaseOpt := func(val, label string) {
+						if val == "" || seen[val] {
+							return
 						}
-						addBaseOpt("HEAD", tx.GitChangesBaseHead())
-						if gp.summary.DefaultBranch != "" && gp.summary.DefaultBranch != "HEAD" {
-							addBaseOpt(gp.summary.DefaultBranch, gp.summary.DefaultBranch)
+						seen[val] = true
+						active := val == effBase
+						it := ui.ButtonBase(c.Key("changes-base-opt-"+blk.ID+"-"+val)).
+							FillWidth().Height(44).Padding(0, 12).Radius(10).Gap(8).
+							AlignItems(ui.Center).Label(label).AccessSelected(active)
+						if it.Pressed() {
+							it.Background(p.Pressed)
+						} else if active {
+							it.Background(surf.RowSelected)
 						}
-						for _, br := range gp.branches {
-							if !br.Remote {
-								addBaseOpt(br.Name, br.Name)
+						applyTouchPressScale(c, it, 0.98, disableMotion)
+						it.Children(func() {
+							agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+							ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							if active {
+								checkIcon.standardView(c, p.Accent).Shrink(0)
 							}
+						})
+						it.OnClick(func() {
+							a.touchHapticSelection(c)
+							gp.basePickerVal = val
+							gp.baseSheetOpen = false
+							c.Invalidate()
+						})
+					}
+					addBaseOpt("HEAD", tx.GitChangesBaseHead())
+					if gp.summary.DefaultBranch != "" && gp.summary.DefaultBranch != "HEAD" {
+						addBaseOpt(gp.summary.DefaultBranch, gp.summary.DefaultBranch)
+					}
+					for _, br := range gp.branches {
+						if !br.Remote {
+							addBaseOpt(br.Name, br.Name)
 						}
-					})
+					}
 				})
 			})
+		})
 	} else {
 		baseSel := ui.SelectBase(c, &gp.basePickerVal)
 		baseBtn := baseSel.Trigger

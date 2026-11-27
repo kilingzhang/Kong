@@ -7,6 +7,8 @@ import (
 	"kong/locales"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) kongCLISettingsRow(c *ui.Context, p uiPalette) bool {
@@ -32,15 +34,15 @@ func (a *app) kongCLISettingsRow(c *ui.Context, p uiPalette) bool {
 	var desc string
 	switch {
 	case st.ShadowedBy != "":
-		desc = tx.KongCliDescShadowedFmt(displayHomePath(st.ShadowedBy))
+		desc = tx.KongCliDescShadowedFmt(pathfmt.ShortenHome(st.ShadowedBy))
 	case !installed:
 		desc = tx.KongCliDescNotInstalled()
 	case st.OnPath:
-		desc = tx.KongCliDescReadyFmt(displayHomePath(st.InstalledPath))
+		desc = tx.KongCliDescReadyFmt(pathfmt.ShortenHome(st.InstalledPath))
 	case st.PathSetup != nil && st.PathSetup.Added:
-		desc = tx.KongCliDescPathAddedFmt(displayHomePath(st.InstalledPath), st.PathSetup.File)
+		desc = tx.KongCliDescPathAddedFmt(pathfmt.ShortenHome(st.InstalledPath), st.PathSetup.File)
 	default:
-		desc = tx.KongCliDescNeedsPathFmt(displayHomePath(st.InstalledPath))
+		desc = tx.KongCliDescNeedsPathFmt(pathfmt.ShortenHome(st.InstalledPath))
 	}
 
 	// Match standard settingsRow rhythm: regular 13pt title + unified badge,
@@ -48,9 +50,9 @@ func (a *app) kongCLISettingsRow(c *ui.Context, p uiPalette) bool {
 	ui.Row(c.Key("kong-cli-row-"+previewSID)).MinHeight(uiMetrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center).Children(func() {
 		infoCol := ui.Column(c).Grow(1).MinWidth(0).Gap(2)
 		if st.InstalledPath != "" {
-			infoCol.Tooltip(displayHomePath(st.InstalledPath))
+			infoCol.Tooltip(pathfmt.ShortenHome(st.InstalledPath))
 		} else if st.LauncherPath != "" {
-			infoCol.Tooltip(displayHomePath(st.LauncherPath))
+			infoCol.Tooltip(pathfmt.ShortenHome(st.LauncherPath))
 		}
 		infoCol.Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -335,7 +337,7 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 		})
 		infoCol := ui.Column(c).Grow(1).MinWidth(0).Gap(3)
 		if st.ExecutablePath != "" {
-			infoCol.Tooltip(displayHomePath(st.ExecutablePath))
+			infoCol.Tooltip(pathfmt.ShortenHome(st.ExecutablePath))
 		}
 		infoCol.Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -436,13 +438,13 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 				renderHD2DDitherProgressBar(c, spec.keyPrefix+"-progress-bar", p, pixelart.DitherProgressBarSpec{Height: 7, Frac: clamp01(frac), Dark: t.Dark, DisableMotion: disableMotion})
 			}
 			if active && st.ProgressLine != "" {
-				ui.Text(c, displayHomeText(st.ProgressLine)).FontSize(11).TextColor(p.Muted).SingleLine()
+				ui.Text(c, pathfmt.ShortenHomeInText(st.ProgressLine)).FontSize(11).TextColor(p.Muted).SingleLine()
 			} else if errText != "" && !active {
 				col := p.Danger
 				if st.ErrorKind == "cancelled" {
 					col = p.Muted
 				}
-				ui.Text(c, displayHomeText(errText)).FontSize(11.5).TextColor(col).Selectable()
+				ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(11.5).TextColor(col).Selectable()
 			}
 		})
 	}

@@ -4,140 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
-	"net/http"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/client/gateway"
 	"kong/internal/kongd"
 	"kong/locales"
 )
-
-// GatewayClient is the single transport boundary between Kong's stateless pure-UI
-// client and its active ingress Kong Server (macOS local unix socket or remote/mobile
-// paired gateway). Every RPC, stream, and mesh-routed event passes through this
-// interface; pure UI tests inject an in-memory FakeGateway with zero processes or disk.
-type GatewayClient interface {
-	CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error)
-	CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error)
-	Bootstrap(ctx context.Context) (kongd.BootstrapOutput, error)
-	DialRaw(ctx context.Context) (net.Conn, error)
-	PrepareExtensionHTTPRequest(req *http.Request)
-	RawClient() *kongd.Client
-	HostID() string
-	Endpoint() string
-	Connected() bool
-	SupportsFeature(name string) bool
-	Close(ctx context.Context) error
-}
-
-// realGatewayClient adapts a live *kongd.Client to GatewayClient.
-type realGatewayClient struct {
-	cli *kongd.Client
-}
-
-func wrapKongdClient(cli *kongd.Client) GatewayClient {
-	if cli == nil {
-		return nil
-	}
-	return &realGatewayClient{cli: cli}
-}
-
-func (g *realGatewayClient) normalizeTargetNode(nodeID string) string {
-	n := strings.TrimSpace(nodeID)
-	if n == "" || strings.EqualFold(n, localServerID) || strings.EqualFold(n, "self") {
-		return ""
-	}
-	if hid := g.HostID(); hid != "" && strings.EqualFold(hid, n) {
-		return ""
-	}
-	return n
-}
-
-func (g *realGatewayClient) CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error) {
-	if g == nil || g.cli == nil {
-		return 0, errors.New("gateway is not connected")
-	}
-	return g.cli.CallNode(ctx, g.normalizeTargetNode(nodeID), method, params, out)
-}
-
-func (g *realGatewayClient) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error) {
-	if g == nil || g.cli == nil {
-		return nil, 0, errors.New("gateway is not connected")
-	}
-	return g.cli.CallNodeRaw(ctx, g.normalizeTargetNode(nodeID), method, params)
-}
-
-func (g *realGatewayClient) Bootstrap(ctx context.Context) (kongd.BootstrapOutput, error) {
-	if g == nil || g.cli == nil {
-		return kongd.BootstrapOutput{}, errors.New("gateway is not connected")
-	}
-	out, _, err := g.cli.Bootstrap(ctx)
-	if err != nil {
-		return kongd.BootstrapOutput{}, err
-	}
-	return out, nil
-}
-
-func (g *realGatewayClient) DialRaw(ctx context.Context) (net.Conn, error) {
-	if g == nil || g.cli == nil {
-		return nil, errors.New("gateway is not connected")
-	}
-	return g.cli.DialRaw(ctx)
-}
-
-func (g *realGatewayClient) PrepareExtensionHTTPRequest(req *http.Request) {
-	if g == nil || g.cli == nil || req == nil {
-		return
-	}
-	g.cli.PrepareExtensionHTTPRequest(req)
-}
-
-func (g *realGatewayClient) RawClient() *kongd.Client {
-	if g == nil {
-		return nil
-	}
-	return g.cli
-}
-
-func (g *realGatewayClient) HostID() string {
-	if g == nil || g.cli == nil {
-		return ""
-	}
-	return g.cli.ServerHostID()
-}
-
-func (g *realGatewayClient) Endpoint() string {
-	if g == nil || g.cli == nil {
-		return ""
-	}
-	return g.cli.Endpoint()
-}
-
-func (g *realGatewayClient) Connected() bool {
-	if g == nil || g.cli == nil {
-		return false
-	}
-	return g.cli.Connected()
-}
-
-func (g *realGatewayClient) SupportsFeature(name string) bool {
-	if g == nil || g.cli == nil {
-		return false
-	}
-	return g.cli.SupportsFeature(name)
-}
-
-func (g *realGatewayClient) Close(ctx context.Context) error {
-	if g == nil || g.cli == nil {
-		return nil
-	}
-	g.cli.Close(ctx)
-	return nil
-}
 
 // meshNodeState is the single unified client-side view of one Kong Server node
 // in the mesh (including its PeerHub summary, NodeConfig, and UI runtime state).
@@ -152,7 +28,7 @@ type meshNodeState struct {
 // unified mesh node table (`nodes[nodeID]`), replacing dual local/remote splits.
 type gatewayRuntime struct {
 	mu                 sync.RWMutex
-	client             GatewayClient
+	client             gateway.Client
 	activeGatewayID    string
 	activeGatewayLabel string
 	activeGatewayRoute string
@@ -175,7 +51,7 @@ type gatewayRuntime struct {
 	archivedLoaded     map[string]bool
 	archivedLoading    map[string]bool
 	pairedClients      []kongd.PairedClientSummary
-	bootstrapStore     *BootstrapGatewayStore
+	bootstrapStore     *gateway.BootstrapGatewayStore
 	mobileConnector    any
 	connectorGatewayID string
 	cache              clientCacheRuntime
@@ -202,7 +78,7 @@ func (a *app) ensureGatewayNodeLocked(id string) *meshNodeState {
 
 // gateway returns the single active GatewayClient (explicitly attached gw, or the
 // active local server *kongd.Client wrapped as a GatewayClient).
-func (a *app) gateway() GatewayClient {
+func (a *app) gateway() gateway.Client {
 	if a == nil {
 		return nil
 	}
@@ -213,7 +89,7 @@ func (a *app) gateway() GatewayClient {
 		return cli
 	}
 	if a.server.client != nil {
-		return wrapKongdClient(a.server.client)
+		return gateway.WrapKongdClient(a.server.client)
 	}
 	return nil
 }
@@ -228,7 +104,7 @@ func (a *app) activeKongdClient() *kongd.Client {
 }
 
 // setActiveGateway attaches the single active ingress GatewayClient.
-func (a *app) setActiveGateway(gw GatewayClient, gatewayID, label, route string, rttMs int64) {
+func (a *app) setActiveGateway(gw gateway.Client, gatewayID, label, route string, rttMs int64) {
 	if a == nil {
 		return
 	}
@@ -344,7 +220,7 @@ func (a *app) eventServerID(nodeID string) string {
 
 // applyConnectedGateway attaches a connected single-gateway client (local desktop
 // unix socket or remote/mobile paired gateway) and hydrates its full mesh state.
-func (a *app) applyConnectedGateway(gw GatewayClient, boot kongd.BootstrapOutput, gatewayID, label, route string, rttMs int64) {
+func (a *app) applyConnectedGateway(gw gateway.Client, boot kongd.BootstrapOutput, gatewayID, label, route string, rttMs int64) {
 	if a == nil || gw == nil {
 		return
 	}
@@ -353,7 +229,7 @@ func (a *app) applyConnectedGateway(gw GatewayClient, boot kongd.BootstrapOutput
 	a.server.client = gw.RawClient()
 	a.setActiveGateway(gw, gatewayID, label, route, rttMs)
 	if prevGW != nil && prevGW != gw {
-		go func(old GatewayClient) {
+		go func(old gateway.Client) {
 			_ = old.Close(context.Background())
 		}(prevGW)
 	}
@@ -656,7 +532,7 @@ func (a *app) ingressGatewayCandidates(tx locales.Messages) []ingressGatewayOpti
 	return opts
 }
 
-func (a *app) lookupBootstrapGatewayForSwitch(targetID string) (BootstrapGateway, kongd.HostRecord, bool) {
+func (a *app) lookupBootstrapGatewayForSwitch(targetID string) (gateway.BootstrapGateway, kongd.HostRecord, bool) {
 	var hostRec kongd.HostRecord
 	hasHost := false
 	for _, h := range a.remoteHostsSnapshot() {
@@ -689,7 +565,7 @@ func (a *app) lookupBootstrapGatewayForSwitch(targetID string) (BootstrapGateway
 		}
 	}
 	if hasHost {
-		return BootstrapGateway{
+		return gateway.BootstrapGateway{
 			ID:             hostRec.ID,
 			HostID:         hostRec.HostID,
 			Label:          hostRec.Label,
@@ -700,7 +576,7 @@ func (a *app) lookupBootstrapGatewayForSwitch(targetID string) (BootstrapGateway
 		}, hostRec, true
 	}
 	if hasMesh && len(dialableEndpoints(meshNode.Endpoints)) > 0 {
-		return BootstrapGateway{
+		return gateway.BootstrapGateway{
 			ID:              meshNode.ID,
 			HostID:          meshNode.HostID,
 			Label:           meshNode.Label,
@@ -710,7 +586,7 @@ func (a *app) lookupBootstrapGatewayForSwitch(targetID string) (BootstrapGateway
 			IrohDirectAddrs: append([]string(nil), meshNode.IrohDirectAddrs...),
 		}, hostRec, true
 	}
-	return BootstrapGateway{}, kongd.HostRecord{}, false
+	return gateway.BootstrapGateway{}, kongd.HostRecord{}, false
 }
 
 // switchIngressGatewayAsync pins mobile's fixed selected ingress gateway to targetID

@@ -8,6 +8,8 @@ import (
 	"kong/locales"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) ensureExtCLIMaps() {
@@ -426,17 +428,17 @@ func apiErrorMessage(err error) string {
 }
 
 func kongCLIErrorMessage(tx locales.Messages, st agentsvc.KongCLICommandState, fallback string) string {
-	path := displayHomeText(st.ErrorPath)
-	launcher := displayHomePath(st.LauncherPath)
+	path := pathfmt.ShortenHomeInText(st.ErrorPath)
+	launcher := pathfmt.ShortenHome(st.LauncherPath)
 	switch st.ErrorKind {
 	case "":
-		return displayHomeText(fallback)
+		return pathfmt.ShortenHomeInText(fallback)
 	case "cli_unsupported":
 		return tx.KongCliErrUnsupported()
 	case "cli_shadowed":
 		shadowPath := path
 		if shadowPath == "" {
-			shadowPath = displayHomePath(st.ShadowedBy)
+			shadowPath = pathfmt.ShortenHome(st.ShadowedBy)
 		}
 		return tx.KongCliErrShadowedFmt(shadowPath)
 	case "cli_install_occupied":
@@ -450,7 +452,7 @@ func kongCLIErrorMessage(tx locales.Messages, st agentsvc.KongCLICommandState, f
 		}
 		return tx.KongCliErrNotWritableFmt(path)
 	case "cli_launcher_failed", "cli_install_failed":
-		return tx.KongCliErrInstallFailedFmt(displayHomeText(st.ErrorDetail))
+		return tx.KongCliErrInstallFailedFmt(pathfmt.ShortenHomeInText(st.ErrorDetail))
 	case "cli_remove_failed":
 		return tx.KongCliErrRemoveFailedFmt(path)
 	case "cli_not_installed":
@@ -461,9 +463,9 @@ func kongCLIErrorMessage(tx locales.Messages, st agentsvc.KongCLICommandState, f
 		return tx.KongCliErrPathFailedFmt(path)
 	default:
 		if st.ErrorDetail != "" {
-			return displayHomeText(st.ErrorDetail)
+			return pathfmt.ShortenHomeInText(st.ErrorDetail)
 		}
-		return displayHomeText(fallback)
+		return pathfmt.ShortenHomeInText(fallback)
 	}
 }
 

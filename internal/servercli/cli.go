@@ -10,7 +10,7 @@ import (
 	"kong/internal/agentinspect"
 	"kong/internal/creation"
 	"kong/internal/kongd"
-	"kong/internal/kongd/sshaskpass"
+	"kong/internal/transport/sshaskpass"
 	"kong/internal/remotehostsvc"
 	"kong/internal/serverui"
 	"log"

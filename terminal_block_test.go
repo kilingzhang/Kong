@@ -19,6 +19,8 @@ import (
 	"kong/internal/kongd"
 	"kong/internal/termsvc"
 	"kong/internal/testpreview"
+
+	"kong/internal/client/gateway"
 )
 
 // startIsolatedTestKongdWithShell starts an isolated kongd instance suitable for
@@ -110,7 +112,7 @@ func attachTestTerminalKongd(t *testing.T, a *app) (*kongd.Server, *kongd.Client
 		a.server.client = cli
 		a.server.connected = true
 		a.server.status = boot.ServerStatus
-		a.setActiveGateway(wrapKongdClient(cli), localServerID, "Local", "local", 0)
+		a.setActiveGateway(gateway.WrapKongdClient(cli), localServerID, "Local", "local", 0)
 	}
 	return srv, cli, stateDir
 }

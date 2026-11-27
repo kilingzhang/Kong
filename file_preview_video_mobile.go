@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/locales"
+
+	"kong/internal/pathfmt"
 )
 
 type mobileVideoPreviewState struct {
@@ -120,7 +122,7 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 				})
 			}
 		}
-		a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, tx.FilePreviewVideoTitle(), tx.FilePreviewVideoError()+"\n\n"+displayHomeText(st.Error), errActions)
+		a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, tx.FilePreviewVideoTitle(), tx.FilePreviewVideoError()+"\n\n"+pathfmt.ShortenHomeInText(st.Error), errActions)
 		return true
 	}
 

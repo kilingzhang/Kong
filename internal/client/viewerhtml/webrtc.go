@@ -1,4 +1,4 @@
-package main
+package viewerhtml
 
 const deviceViewerWebRTCAndInputHTML = `    const isCurrent = () => !stopped && generation === gen && videoGen === fg && peer === cur;
     const present = () => {

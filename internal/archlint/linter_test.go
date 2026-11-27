@@ -351,3 +351,153 @@ func innerDead() string {
 		t.Fatalf("expected unused import strings and dead funcs removed, got:\n%s", string(after))
 	}
 }
+
+func TestYShapedLayeringAndBranchIsolation(t *testing.T) {
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{
+			name: "unclassified package blocked",
+			files: map[string]string{
+				"go.mod":                         "module kong\n\ngo 1.24\n",
+				"internal/unregistered/hello.go": "package unregistered\n\nconst Val = 1\n",
+			},
+			want: "未归层包",
+		},
+		{
+			name: "L0 unauthorized lateral import blocked",
+			files: map[string]string{
+				"go.mod": "module kong\n\ngo 1.24\n",
+				"internal/redact/leak.go": `package redact
+
+import "kong/internal/cosmos"
+
+var _ = cosmos.Version
+`,
+				"internal/cosmos/x.go": "package cosmos\n\nconst Version = 1\n",
+			},
+			want: "L0 基础原语同层隔离",
+		},
+		{
+			name: "L2 sibling driver cross-import blocked",
+			files: map[string]string{
+				"go.mod": "module kong\n\ngo 1.24\n",
+				"internal/agentsvc/claude/drv.go": `package claude
+
+import "kong/internal/agentsvc/codex"
+
+var _ = codex.ID
+`,
+				"internal/agentsvc/codex/drv.go": "package codex\n\nconst ID = 1\n",
+			},
+			want: "L2 引擎驱动隔离违规",
+		},
+		{
+			name: "L3-Client importing mygo/ui blocked",
+			files: map[string]string{
+				"go.mod": "module kong\n\ngo 1.24\n",
+				"internal/client/gateway/bad_ui.go": `package gateway
+
+import _ "github.com/egoist/mygo/ui"
+`,
+			},
+			want: "禁止导入 UI 渲染包",
+		},
+		{
+			name: "L3-Client importing internal/kongdb blocked",
+			files: map[string]string{
+				"go.mod": "module kong\n\ngo 1.24\n",
+				"internal/client/gateway/bad_db.go": `package gateway
+
+import "kong/internal/kongdb"
+
+var _ = kongdb.Version
+`,
+				"internal/kongdb/db.go": "package kongdb\n\nconst Version = 1\n",
+			},
+			want: "禁止导入服务端数据库包 internal/kongdb",
+		},
+		{
+			name: "cmd/kong importing L3-Client blocked",
+			files: map[string]string{
+				"go.mod": "module kong\n\ngo 1.24\n",
+				"cmd/kong/bad.go": `package main
+
+import "kong/internal/client/gateway"
+
+func main() { _ = gateway.LocalServerID }
+`,
+				"internal/client/gateway/gw.go": "package gateway\n\nconst LocalServerID = \"local\"\n",
+			},
+			want: "防止污染 KongServerDomainSHA256",
+		},
+		{
+			name: "internal/kongd importing L3-Client blocked",
+			files: map[string]string{
+				"go.mod": "module kong\n\ngo 1.24\n",
+				"internal/kongd/bad.go": `package kongd
+
+import "kong/internal/client/gateway"
+
+var _ = gateway.LocalServerID
+`,
+				"internal/client/gateway/gw.go": "package gateway\n\nconst LocalServerID = \"local\"\n",
+			},
+			want: "服务端/客户端分支隔离违规",
+		},
+		{
+			name: "root main skipping into kongdb or driver blocked",
+			files: map[string]string{
+				"go.mod": "module kong\n\ngo 1.24\n",
+				"main.go": `package main
+
+import (
+	"kong/internal/agentsvc/claude"
+	"kong/internal/kongdb"
+)
+
+func main() {
+	_ = kongdb.Version
+	_ = claude.ID
+}
+`,
+				"internal/kongdb/db.go":          "package kongdb\n\nconst Version = 1\n",
+				"internal/agentsvc/claude/d.go":  "package claude\n\nconst ID = 1\n",
+			},
+			want: "L4 UI 入口（main）",
+		},
+		{
+			name: "L3-Server importing L0 uiOnly workbench blocked",
+			files: map[string]string{
+				"go.mod": "module kong\n\ngo 1.24\n",
+				"internal/kongd/bad_ui_prim.go": `package kongd
+
+import "kong/internal/workbench"
+
+var _ = workbench.ComposerStyle{}
+`,
+				"internal/workbench/w.go": "package workbench\n\ntype ComposerStyle struct{}\n",
+			},
+			want: "UI 原语隔离违规",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			writeFiles(t, tmp, tc.files)
+			vs, err := CheckRepo(Options{RootDir: tmp})
+			if err != nil {
+				t.Fatalf("CheckRepo: %v", err)
+			}
+			for _, v := range vs {
+				if v.Code == CodeLayer && strings.Contains(v.Summary, tc.want) {
+					return
+				}
+			}
+			t.Fatalf("expected ARCH-LAYER summary containing %q, got:\n%s", tc.want, FormatViolations(vs))
+		})
+	}
+}

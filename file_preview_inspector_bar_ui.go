@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"kong/locales"
+
+	"kong/internal/pathfmt"
 )
 
 type filePreviewSegItem struct {
@@ -156,14 +158,14 @@ func (a *app) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args filePrev
 		}
 	}
 	if !compactBar && (barW <= 0 || barW >= 430) {
-		crumbRow := ui.Row(c.Key("fp-crumb-" + blockID)).Shrink(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Tooltip(displayHomePath(displayPath))
+		crumbRow := ui.Row(c.Key("fp-crumb-" + blockID)).Shrink(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Tooltip(pathfmt.ShortenHome(displayPath))
 		crumbRow.Children(func() {
 			if labels, dirs := filePreviewCrumbSegments(displayPath, fp.projectRoot); len(labels) > 0 {
 				start := 0
 				if len(labels) > 3 && !fp.crumbExpanded {
 					start = len(labels) - 2
 					expand := ui.ButtonBase(c.Key("fp-crumb-expand-"+blockID)).Height(20).Padding(0, 3).Radius(4).
-						Center().Shrink(0).Label(tx.FilePreviewCrumbExpand()).Tooltip(displayHomePath(displayPath))
+						Center().Shrink(0).Label(tx.FilePreviewCrumbExpand()).Tooltip(pathfmt.ShortenHome(displayPath))
 					if expand.Hovered() {
 						expand.Background(p.Hover)
 					}
@@ -179,7 +181,7 @@ func (a *app) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args filePrev
 				for i := start; i < len(labels); i++ {
 					label, dir := labels[i], dirs[i]
 					seg := ui.ButtonBase(c.Key("fp-crumb-seg-"+blockID+"-"+strconv.Itoa(i))).Height(20).Padding(0, 3).
-						Radius(4).Shrink(1).MinWidth(0).Label(label).Tooltip(displayHomePath(dir))
+						Radius(4).Shrink(1).MinWidth(0).Label(label).Tooltip(pathfmt.ShortenHome(dir))
 					if seg.Hovered() {
 						seg.Background(p.Hover)
 					}
@@ -197,7 +199,7 @@ func (a *app) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args filePrev
 	hideDupName := compactBar && (a.compactNavA.phoneWorkspace || a.rightPanelOwningSubBlock(blockID) != "")
 	if !hideDupName {
 		ui.Text(c, basePart).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().
-			Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(displayHomePath(displayPath))
+			Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(pathfmt.ShortenHome(displayPath))
 	} else {
 		subContext := strings.TrimSuffix(dirPart, "/")
 		if subContext == "" && fp.langName != "" {
@@ -205,7 +207,7 @@ func (a *app) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args filePrev
 		}
 		if subContext != "" {
 			ui.Text(c, subContext).Font(a.monoFontFamily()).FontSize(11).TextColor(p.Muted).SingleLine().
-				Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(displayHomePath(displayPath))
+				Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(pathfmt.ShortenHome(displayPath))
 		}
 	}
 	if hasDiff {
@@ -320,7 +322,7 @@ func (a *app) renderFilePreviewGitPill(c *ui.Context, p uiPalette, tx locales.Me
 	if fp.gitDiffLoading {
 		tip += " · …"
 	} else if fp.gitDiffErr != "" {
-		tip += " · " + displayHomeText(fp.gitDiffErr)
+		tip += " · " + pathfmt.ShortenHomeInText(fp.gitDiffErr)
 	}
 	gitBtn := ui.ButtonBase(c.Key("fp-git-"+blockID)).Height(a.touchControlSize(c, 20)).Shrink(0).Padding(0, 8).Radius(7).
 		Gap(4).AlignItems(ui.Center).Label(tip).Tooltip(tip)
@@ -343,7 +345,7 @@ func (a *app) renderFilePreviewGitPill(c *ui.Context, p uiPalette, tx locales.Me
 func (a *app) renderFilePreviewInspectorActions(c *ui.Context, args filePreviewInspectorBarArgs, st filePreviewInspectorActionState) {
 	p, tx, blockID, fp := args.p, args.tx, args.blockID, args.fp
 	services := c.Services()
-	ui.Row(c.Key("fp-actions-"+blockID)).Shrink(0).MinWidth(0).MaxWidthPercent(100).
+	ui.Row(c.Key("fp-actions-" + blockID)).Shrink(0).MinWidth(0).MaxWidthPercent(100).
 		Gap(2).Wrap().AlignItems(ui.Center).Children(func() {
 		now := c.Now()
 		a.renderFilePreviewGitPill(c, p, tx, blockID, fp)

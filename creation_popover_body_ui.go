@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 type creationPopoverRenderCtx struct {
@@ -349,7 +351,7 @@ func (a *app) renderCreationPopoverActionsAndLogs(c *ui.Context, pc *creationPop
 			Background(p.Canvas).Border(1, p.Border).Clip().Children(func() {
 			ui.Scroll(c.Key("creation-build-log-scroll")).FillWidth().MaxHeight(220).Padding(8, 10).Children(func() {
 				ui.Column(c.Key("creation-build-log-content")).FillWidth().Selectable().Children(func() {
-					ui.Text(c, displayHomeText(strings.TrimSpace(st.BuildLog))).
+					ui.Text(c, pathfmt.ShortenHomeInText(strings.TrimSpace(st.BuildLog))).
 						Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(11)).TextColor(tones.Secondary)
 				})
 			})

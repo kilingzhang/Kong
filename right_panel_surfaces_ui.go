@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"kong/internal/pathfmt"
 )
 
 func normalizeRightPanelBrowserURL(raw string) string {
@@ -327,7 +329,7 @@ func (a *app) renderRightPanelBrowserSurface(c *ui.Context, rc *rightPanelRender
 func (a *app) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelRenderCtx, subBlk *UIBlock) {
 	t, p, tones, surf, tx, fadeContent := rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.flags.fadeContent
 	root := a.explorerRoot(subBlk)
-	rootLabel := displayHomePath(root)
+	rootLabel := pathfmt.ShortenHome(root)
 	if a.useTouchUI(c) {
 		if proj, ok := a.agentPaneProject(subBlk); ok && strings.TrimSpace(proj.Name) != "" {
 			rootLabel = proj.Name
@@ -339,7 +341,7 @@ func (a *app) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelRenderCt
 	btnSz := a.touchControlSize(c, 22)
 	ui.Row(c.Key("rp-files-bar-"+subBlk.ID)).FillWidth().Height(barH).Shrink(0).Padding(0, 12).Gap(6).AlignItems(ui.Center).Children(func() {
 		explorerIcon.standardView(c, p.Accent).Shrink(0)
-		ui.Text(c, rootLabel).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(displayHomePath(root))
+		ui.Text(c, rootLabel).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(pathfmt.ShortenHome(root))
 
 		hidIcon := eyeIcon
 		hidTip := tx.ExplorerShowHidden()

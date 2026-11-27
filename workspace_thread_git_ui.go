@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 type tdBranchListData struct {
@@ -94,7 +96,7 @@ func (a *app) renderTDBranchPickerHeader(
 		ui.Row(c).FillWidth().Padding(5, 8).Radius(7).Gap(6).AlignItems(ui.Center).
 			Background(p.DangerContainer.Alpha(0.75)).Children(func() {
 			statusErrorIcon.standardView(c, p.Danger).Shrink(0)
-			ui.Text(c, displayHomeText(pv.wsGitA.wsBranchesErr)).FontSize(11).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(pv.wsGitA.wsBranchesErr)).FontSize(11).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 	if lists.qTrim != "" {

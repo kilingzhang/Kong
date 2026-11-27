@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"kong/internal/client/gateway"
 )
 
 func (p *terminalPreferences) normalize() {
@@ -332,7 +334,7 @@ func clientStateConfigPath() string {
 		return ""
 	}
 	if !platformDesktop {
-		return filepath.Join(dir, bootstrapGatewaysFileName)
+		return filepath.Join(dir, gateway.BootstrapGatewaysFileName)
 	}
 	return filepath.Join(dir, "kong.db")
 }

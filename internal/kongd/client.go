@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/irohp2p"
-	"kong/internal/kongd/sshaskpass"
+	"kong/internal/transport/sshaskpass"
 	"net"
 	"net/http"
 	"net/url"

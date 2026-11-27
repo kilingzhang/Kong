@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/kongd/p2p"
+	"kong/internal/transport/p2p"
 )
 
 func TestSelectFastestIrohProxyAdaptive(t *testing.T) {

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) terminalBlockTitle(tx locales.Messages, blk *UIBlock) string {
@@ -189,7 +191,7 @@ func (a *app) renderTerminalBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 				ui.Column(c.Key("term-err-" + blk.ID)).Fill().Center().Padding(24).Gap(10).Selectable().Children(func() {
 					terminalIcon.standardView(c, p.Muted)
 					ui.Text(c, tx.TerminalErrorTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-					ui.Text(c, displayHomeText(v.errMsg)).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center)
+					ui.Text(c, pathfmt.ShortenHomeInText(v.errMsg)).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center)
 					settingsButton(c, "term-retry-"+blk.ID, p, tx.TerminalRestartButton()).
 						OnClick(func() {
 							v.errMsg = ""

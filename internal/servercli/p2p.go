@@ -11,7 +11,7 @@ import (
 	"sync"
 
 	"kong/internal/kongd"
-	"kong/internal/kongd/relay"
+	"kong/internal/transport/relay"
 )
 
 // ensureBundledIrohLib pins MYGO_NATIVE_IROHP2P to the enclosing app bundle's

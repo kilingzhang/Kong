@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"kong/internal/kongd"
-	"kong/internal/kongd/sshaskpass"
+	"kong/internal/transport/sshaskpass"
+
+	"kong/internal/client/gateway"
 )
 
 var (
@@ -111,7 +113,7 @@ func (a *app) mobileIngressRemoteDesktopHost() (kongd.HostRecord, bool) {
 	}
 	hostID := strings.TrimSpace(a.server.status.HostID)
 	selectedID := strings.TrimSpace(store.SelectedGatewayID())
-	var matched *BootstrapGateway
+	var matched *gateway.BootstrapGateway
 	for _, g := range store.List() {
 		if activeID != "" && (strings.EqualFold(g.ID, activeID) || (g.HostID != "" && strings.EqualFold(g.HostID, activeID))) {
 			cp := g
@@ -298,7 +300,7 @@ func (a *app) persistRemoteDesktopPairedHost(rec kongd.HostRecord) {
 	if store != nil {
 		gwID := firstNonEmptyString(strings.TrimSpace(rec.ID), strings.TrimSpace(rec.HostID))
 		if gwID != "" {
-			_ = store.Put(BootstrapGateway{
+			_ = store.Put(gateway.BootstrapGateway{
 				ID:              gwID,
 				HostID:          strings.TrimSpace(rec.HostID),
 				Label:           strings.TrimSpace(rec.Label),

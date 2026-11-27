@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 const (
@@ -391,7 +393,7 @@ func (a *app) trayPanelView(c *ui.Context) {
 	busy := a.server.connecting || a.server.confirmModal.stopping || a.server.confirmModal.busy
 	statusText := a.trayPanelServerStatusText(tx, now)
 	if !busy && !a.server.connected && a.server.lastErr != "" {
-		statusText = strings.TrimSpace(displayHomeText(a.server.lastErr))
+		statusText = strings.TrimSpace(pathfmt.ShortenHomeInText(a.server.lastErr))
 		if i := strings.IndexByte(statusText, '\n'); i >= 0 {
 			statusText = strings.TrimSpace(statusText[:i])
 		}

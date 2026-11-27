@@ -6,9 +6,9 @@
 ## 1. Code Ownership
 
 - **SQLite Store (`<StateDir>/kong.db`)**: [db.go](../../internal/kongdb/db.go), [schema.go](../../internal/kongdb/schema.go)
-- **Server Mesh & Control Plane**: `internal/kongd` (`server.go`, `peer_hub.go`, `hosts.go`, `mesh_registry.go`, `tailnet_mesh.go`, `pairing.go`, `sshtunnel`)
+- **Server Mesh & Control Plane**: `internal/kongd` (`server.go`, `peer_hub.go`, `hosts.go`, `mesh_registry.go`, `tailnet_mesh.go`, `pairing.go`), `internal/transport/{p2p,relay,ssh*}`
 - **Native P2P Transport**: `internal/irohp2p`
-- **Unified Client Kernel**: [gateway_client.go](../../gateway_client.go), [gateway_mesh.go](../../gateway_mesh.go)
+- **Unified Client Kernel**: [client.go](../../internal/client/gateway/client.go), [gateway_client.go](../../gateway_client.go), [gateway_mesh.go](../../gateway_mesh.go)
 
 ## 2. Architecture & State Boundaries
 
@@ -17,10 +17,10 @@
    - Desktop and mobile clients maintain only one disposable, one-way SQLite mirror cache (`<UserDataDir>/client-cache.db`, `internal/clientcache`, zstd-compressed, LRU-bounded) storing server-delivered node `AgentIndex` snapshots and settled session `HydrateResult`s so cold starts render immediately and bootstrap/attach requests fetch only incremental deltas. Business state, preferences, drafts, and credentials never live in `client-cache.db` and deleting it never loses user data.
    - Do not introduce standalone `.json` or `.toml` state files under `<StateDir>` or client user-data directories.
 2. **One Stateless Rendering Client Across Desktop and Mobile**:
-   - Desktop (`macOS`) and mobile (`iOS` / `iPadOS`) share one `GatewayClient` implementation. Platform differences are limited to OS window/lifecycle shells and how the initial ingress `kongd` connection is established (local Unix socket on macOS; paired remote gateway on mobile).
+   - Desktop (`macOS`) and mobile (`iOS` / `iPadOS`) share one `gateway.Client` (`internal/client/gateway`) implementation. Platform differences are limited to OS window/lifecycle shells and how the initial ingress `kongd` connection is established (local Unix socket on macOS; paired remote gateway on mobile).
    - The client renders state and dispatches actions over `kong.control.v1` without maintaining parallel local-vs-remote settings state tables or holding provider/translation secrets in client preferences.
 3. **Server-Mediated Peer Mesh Across Five Transports**:
-   - Each `kongd` node connects to peer nodes over five transport paths while preserving native transport security: local Unix domain socket, LAN mDNS, Tailscale (`tsnet` / `tailscaled`), managed SSH tunnels (`sshtunnel`), and Iroh QUIC P2P (`internal/irohp2p`) with optional end-to-end TLS 1.3 relay fallback (`kong relay serve` / TURN).
+   - Each `kongd` node connects to peer nodes over five transport paths while preserving native transport security: local Unix domain socket, LAN mDNS, Tailscale (`tsnet` / `tailscaled`), managed SSH tunnels (`internal/transport/sshtunnel`), and Iroh QUIC P2P (`internal/irohp2p`) with optional end-to-end TLS 1.3 relay fallback (`kong relay serve` / TURN).
    - Mutual `kongd` peers over Iroh P2P share one persistent listening/dialing `irohp2p.Endpoint` per daemon and coalesce `A <-> B` traffic onto a single bidirectional QUIC connection per remote EndpointID (authenticated via `mesh_peer` + `p2p_bidirectional`, with deterministic EndpointID glare resolution and stream send-priority isolation).
    - Remote node operations route through the ingress `kongd`'s `PeerHub` (`node_id` targeting) so mobile clients can reach SSH-connected Linux hosts and peer Macs through one connection.
 4. **Two-Tier Admission Boundary**:

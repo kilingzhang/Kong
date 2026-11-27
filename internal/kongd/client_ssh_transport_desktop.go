@@ -8,7 +8,7 @@ import (
 	"net"
 	"sync"
 
-	"kong/internal/kongd/sshtunnel"
+	"kong/internal/transport/sshtunnel"
 )
 
 type clientSSHOptions = sshtunnel.Options

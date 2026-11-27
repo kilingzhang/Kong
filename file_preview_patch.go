@@ -6,6 +6,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/locales"
+
+	"kong/internal/pathfmt"
 )
 
 type patchPreviewData struct {
@@ -218,14 +220,14 @@ func (a *app) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p uiPalette, tx
 		if len(data.Files) > 1 {
 			ui.Row(c).FillWidth().Wrap().Gap(4).Padding(4, 12).Children(func() {
 				for i, f := range data.Files {
-					uiChip := ui.ButtonBase(c.Key("patch-file-"+blockID+"-"+strconv.Itoa(i))).Padding(4, 8).Radius(6).Gap(4).Label(displayHomePath(f.DisplayPath))
+					uiChip := ui.ButtonBase(c.Key("patch-file-"+blockID+"-"+strconv.Itoa(i))).Padding(4, 8).Radius(6).Gap(4).Label(pathfmt.ShortenHome(f.DisplayPath))
 					if i == state.Selected {
 						uiChip.Background(p.AccentContainer)
 					} else {
 						uiChip.Background(p.SurfaceSubtle)
 					}
 					uiChip.Children(func() {
-						ui.Text(c, displayHomePath(f.DisplayPath)).FontSize(11).TextColor(p.Text).SingleLine()
+						ui.Text(c, pathfmt.ShortenHome(f.DisplayPath)).FontSize(11).TextColor(p.Text).SingleLine()
 						ui.Row(c).Gap(2).Children(func() {
 							if f.Additions > 0 {
 								ui.Text(c, "+"+strconv.Itoa(f.Additions)).FontSize(10).TextColor(p.Success).SingleLine()
@@ -241,7 +243,7 @@ func (a *app) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p uiPalette, tx
 		}
 		f := data.Files[state.Selected]
 		ui.Row(c).FillWidth().Padding(6, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, displayHomePath(f.DisplayPath)).Font(a.monoFontFamily()).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
+			ui.Text(c, pathfmt.ShortenHome(f.DisplayPath)).Font(a.monoFontFamily()).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 			switch f.Status {
 			case "add":
 				agentReqPillBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)

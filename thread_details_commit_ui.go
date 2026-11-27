@@ -6,6 +6,8 @@ import (
 	"kong/locales"
 	"strconv"
 	"strings"
+
+	"kong/internal/pathfmt"
 )
 
 type threadDetailsCommitModalArgs struct {
@@ -286,7 +288,7 @@ func (a *app) renderThreadDetailsCommitFooter(
 		ui.Row(c).FillWidth().Padding(6, 8).Radius(8).Gap(6).AlignItems(ui.Center).
 			Background(p.DangerContainer.Alpha(0.75)).Children(func() {
 			statusErrorIcon.standardView(c, p.Danger).Shrink(0)
-			ui.Text(c, displayHomeText(pv.wsGitB.wsGitErr)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(pv.wsGitB.wsGitErr)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 

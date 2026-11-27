@@ -9,7 +9,7 @@ import (
 	"sync"
 
 	"kong/internal/kongd"
-	"kong/internal/kongd/relay"
+	"kong/internal/transport/relay"
 )
 
 var clientIrohKeyOnce sync.Once

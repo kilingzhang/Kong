@@ -1,0 +1,350 @@
+// Active spec: docs/specs/architecture-harness.md
+package archlint
+
+import (
+	"fmt"
+	"strings"
+)
+
+type archLayer int
+
+const (
+	layerFoundation archLayer = iota
+	layerDomain
+	layerDriver
+	layerServer
+	layerClient
+	layerEntry
+)
+
+type pkgRole struct {
+	layer    archLayer
+	name     string
+	zeroKong bool // true for kongproto / locales: 0 internal kong/* imports allowed
+	uiOnly   bool // true for L0 UI primitive leaves (may import mygo/ui, UI-entry only)
+	isCLI    bool // true for CLI entrypoints (isolated from L3-Client & mygo/ui)
+	isDaemon bool // true for internal/kongd itself
+}
+
+var foundationAllowedEdges = map[string]map[string]bool{
+	"internal/citation":            {"internal/promptref": true},
+	"internal/pixelart":            {"internal/cosmos": true},
+	"internal/transport/sshtunnel": {"internal/transport/sshagent": true, "internal/transport/sshaskpass": true},
+	"internal/creation":            {"internal/archlint": true, "internal/creation": true},
+}
+
+var foundationZeroLeaves = map[string]bool{
+	"internal/kongproto": true,
+	"locales":            true,
+}
+
+var foundationUIPkgs = map[string]bool{
+	"internal/cosmos":       true,
+	"internal/imageeditor":  true,
+	"internal/labelmotion":  true,
+	"internal/pixelart":     true,
+	"internal/previewfmt":   true,
+	"internal/remoteview":   true,
+	"internal/testpreview":  true,
+	"internal/windowchrome": true,
+	"internal/workbench":    true,
+}
+
+var foundationInfraPkgs = map[string]bool{
+	"internal/applecloud":      true,
+	"internal/archlint":        true,
+	"internal/binmgr":          true,
+	"internal/citation":        true,
+	"internal/configmeta":      true,
+	"internal/customizations":  true,
+	"internal/fdlimit":         true,
+	"internal/irohp2p":         true,
+	"internal/kongdb":          true,
+	"internal/liveactivity":    true,
+	"internal/mobilekeepalive": true,
+	"internal/mobilevoice":     true,
+	"internal/notices":         true,
+	"internal/pathfmt":         true,
+	"internal/promptref":       true,
+	"internal/redact":          true,
+	"internal/resourcediag":    true,
+	"internal/speech":          true,
+	"internal/translate":       true,
+}
+
+var domainPkgs = map[string]bool{
+	"internal/agentsvc":   true,
+	"internal/devicesvc":  true,
+	"internal/remotehost": true,
+	"internal/termsvc":    true,
+	"internal/usagesvc":   true,
+}
+
+var driverPkgs = map[string]bool{
+	"internal/agentsvc/acp":                true,
+	"internal/agentsvc/claude":             true,
+	"internal/agentsvc/codex":              true,
+	"internal/agentsvc/ctrlmcp":            true,
+	"internal/agentsvc/pi":                 true,
+	"internal/agentsvc/remote":             true,
+	"internal/agentsvc/sched/goal":         true,
+	"internal/agentsvc/sched/orchestrator": true,
+	"internal/agentsvc/sched/swarm":        true,
+	"internal/agentsvc/worktree":           true,
+}
+
+var serverAdapterPkgs = map[string]bool{
+	"internal/agentinspect":  true,
+	"internal/extbridge":     true,
+	"internal/nodebridge":    true,
+	"internal/remotehostsvc": true,
+	"internal/serverui":      true,
+}
+
+func classifyPackage(pkgRel string) (pkgRole, bool) {
+	switch {
+	case pkgRel == ".":
+		return pkgRole{layer: layerEntry, name: "L4 UI Entrypoint (main)"}, true
+	case pkgRel == "internal/servercli" || strings.HasPrefix(pkgRel, "cmd/") || strings.HasPrefix(pkgRel, "script/"):
+		return pkgRole{layer: layerEntry, name: "L4 CLI Entrypoint", isCLI: true}, true
+	case foundationZeroLeaves[pkgRel]:
+		return pkgRole{layer: layerFoundation, name: "L0 Zero-Dep Protocol/Catalog", zeroKong: true}, true
+	case foundationUIPkgs[pkgRel]:
+		return pkgRole{layer: layerFoundation, name: "L0 UI Primitive", uiOnly: true}, true
+	case foundationInfraPkgs[pkgRel] ||
+		pkgRel == "internal/creation" || strings.HasPrefix(pkgRel, "internal/creation/") ||
+		strings.HasPrefix(pkgRel, "internal/transport/"):
+		return pkgRole{layer: layerFoundation, name: "L0 Foundation"}, true
+	case domainPkgs[pkgRel]:
+		return pkgRole{layer: layerDomain, name: "L1 Domain Core"}, true
+	case driverPkgs[pkgRel]:
+		return pkgRole{layer: layerDriver, name: "L2 Pluggable Driver"}, true
+	case pkgRel == "internal/kongd":
+		return pkgRole{layer: layerServer, name: "L3-Server Daemon (kongd)", isDaemon: true}, true
+	case serverAdapterPkgs[pkgRel]:
+		return pkgRole{layer: layerServer, name: "L3-Server Host Adapter"}, true
+	case pkgRel == "internal/clientcache" || strings.HasPrefix(pkgRel, "internal/client/"):
+		return pkgRole{layer: layerClient, name: "L3-Client SDK & State"}, true
+	default:
+		return pkgRole{}, false
+	}
+}
+
+const yLayerRuleSummary = "Kong 采用 Y 字形 5 层单向依赖（L0 基础原语 -> L1 领域核心 -> [L2 引擎驱动 -> L3-Server 服务端] || [L3-Client 客户端状态] -> L4 入口），严禁未归层包、跨层越权或同层非法互导（docs/specs/architecture-harness.md）。"
+
+func checkPkgClassification(pp *parsedPkg) *Violation {
+	if pp.relDir == "internal/archlint" {
+		return nil
+	}
+	if _, ok := classifyPackage(pp.relDir); ok {
+		return nil
+	}
+	firstFile := pp.relDir
+	if len(pp.files) > 0 {
+		firstFile = pp.files[0].relPath
+	}
+	return &Violation{
+		File:    firstFile,
+		Line:    1,
+		Col:     1,
+		Code:    CodeLayer,
+		Summary: fmt.Sprintf("未归层包 %q 未登记到架构分层表", pp.relDir),
+		Rule:    yLayerRuleSummary,
+		Remediation: fmt.Sprintf(
+			"请先明确 %s 所属职责层级并登记到 internal/archlint/layers.go（若属于客户端状态请置于 internal/client/*；若属于传输/基础原语请置于 internal/transport/* 或 L0 基础层）。",
+			pp.relDir,
+		),
+	}
+}
+
+func checkFileLayering(pkgDir string, pf *parsedFile, violations *[]Violation) {
+	srcRole, ok := classifyPackage(pkgDir)
+	if !ok {
+		return
+	}
+	for _, imp := range pf.astFile.Imports {
+		impPath := strings.Trim(imp.Path.Value, `"`)
+		pos := pf.fset.Position(imp.Pos())
+
+		if impPath == "github.com/egoist/mygo/ui" || strings.HasPrefix(impPath, "github.com/egoist/mygo/ui/") {
+			if forbidsMygoUI(srcRole) {
+				*violations = append(*violations, Violation{
+					File:        pf.relPath,
+					Line:        pos.Line,
+					Col:         pos.Column,
+					Code:        CodeLayer,
+					Summary:     fmt.Sprintf("%s (%s) 禁止导入 UI 渲染包 %q", pkgDir, srcRole.name, impPath),
+					Rule:        "业务核心、引擎驱动、守护进程、CLI 与 L3-Client 客户端状态层必须保持与 GUI 渲染解耦，以便独立单测与无头编译。",
+					Remediation: fmt.Sprintf("请将界面渲染代码留在根目录 package main（或 L0 UI 原语包），仅在 %s 中保留纯状态与协议逻辑。", pkgDir),
+				})
+			}
+			continue
+		}
+
+		if !strings.HasPrefix(impPath, "kong/") {
+			continue
+		}
+		targetRel := strings.TrimPrefix(impPath, "kong/")
+		dstRole, dstOK := classifyPackage(targetRel)
+		if !dstOK {
+			*violations = append(*violations, Violation{
+				File:        pf.relPath,
+				Line:        pos.Line,
+				Col:         pos.Column,
+				Code:        CodeLayer,
+				Summary:     fmt.Sprintf("禁止导入未归层内部包 %q", impPath),
+				Rule:        yLayerRuleSummary,
+				Remediation: fmt.Sprintf("请将 %s 纳入 internal/archlint/layers.go 分层定义，或改用已归层的公共包。", targetRel),
+			})
+			continue
+		}
+
+		if msg, rem, bad := validateLayerEdge(pkgDir, srcRole, targetRel, dstRole); bad {
+			*violations = append(*violations, Violation{
+				File:        pf.relPath,
+				Line:        pos.Line,
+				Col:         pos.Column,
+				Code:        CodeLayer,
+				Summary:     msg,
+				Rule:        yLayerRuleSummary,
+				Remediation: rem,
+			})
+		}
+	}
+}
+
+func forbidsMygoUI(r pkgRole) bool {
+	if r.layer == layerFoundation && r.uiOnly {
+		return false
+	}
+	if r.layer == layerEntry && !r.isCLI {
+		return false
+	}
+	return true
+}
+
+func validateLayerEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (summary, remediation string, bad bool) {
+	if srcPkg == dstPkg {
+		return "", "", false
+	}
+	if src.zeroKong {
+		return fmt.Sprintf("零依赖底层包 %s 禁止导入内部包 %s", srcPkg, dstPkg),
+			fmt.Sprintf("请将共享常量、错误码或基础类型留在 %s，解除对 %s 的依赖。", srcPkg, dstPkg), true
+	}
+	if dst.uiOnly && src.layer != layerFoundation && !(src.layer == layerEntry && !src.isCLI) {
+		return fmt.Sprintf("UI 原语隔离违规：%s (%s) 禁止导入 UI 基础组件包 %s", srcPkg, src.name, dstPkg),
+			fmt.Sprintf("%s 属于纯界面渲染原语（依赖 mygo/ui），仅允许根目录 UI 入口导入；请移除 %s 对它的依赖。", dstPkg, srcPkg), true
+	}
+
+	switch src.layer {
+	case layerFoundation:
+		if dst.layer != layerFoundation {
+			return fmt.Sprintf("底层原语包 %s (%s) 禁止反向依赖上层包 %s (%s)", srcPkg, src.name, dstPkg, dst.name),
+				fmt.Sprintf("请通过接口或回调解耦，解除 %s 对 %s 的反向引用。", srcPkg, dstPkg), true
+		}
+		srcKey := srcPkg
+		if strings.HasPrefix(srcPkg, "internal/creation/") {
+			srcKey = "internal/creation"
+		}
+		dstKey := dstPkg
+		if strings.HasPrefix(dstPkg, "internal/creation/") {
+			dstKey = "internal/creation"
+		}
+		if srcKey == dstKey {
+			return "", "", false
+		}
+		if !foundationAllowedEdges[srcKey][dstKey] {
+			return fmt.Sprintf("L0 基础原语同层隔离：%s 禁止横向导入 %s", srcPkg, dstPkg),
+				fmt.Sprintf("L0 包默认必须彼此独立；请将共用基础工具下沉或保持 %s 零横向依赖。", srcPkg), true
+		}
+		return "", "", false
+
+	case layerDomain:
+		if dst.layer == layerFoundation {
+			return "", "", false
+		}
+		if dst.layer == layerDomain && srcPkg == "internal/agentsvc" && dstPkg == "internal/usagesvc" {
+			return "", "", false
+		}
+		return fmt.Sprintf("L1 领域层越界：%s (%s) 禁止导入 %s (%s)", srcPkg, src.name, dstPkg, dst.name),
+			fmt.Sprintf("L1 领域包仅可依赖 L0 基础原语（同域之间默认隔离）；请通过 L1 接口或 L3 组装层协作，勿直接导入 %s。", dstPkg), true
+
+	case layerDriver:
+		if dst.layer == layerFoundation || dstPkg == "internal/agentsvc" {
+			return "", "", false
+		}
+		return fmt.Sprintf("L2 引擎驱动隔离违规：%s 禁止导入 %s (%s)", srcPkg, dstPkg, dst.name),
+			fmt.Sprintf("各引擎/调度驱动仅可导入 L0 基础包与契约核心 internal/agentsvc，严禁驱动间互导或上探 %s。", dstPkg), true
+
+	case layerServer:
+		return validateServerEdge(srcPkg, src, dstPkg, dst)
+
+	case layerClient:
+		return validateClientEdge(srcPkg, dstPkg, dst)
+
+	case layerEntry:
+		return validateEntryEdge(srcPkg, src, dstPkg, dst)
+	}
+	return "", "", false
+}
+
+func validateServerEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (string, string, bool) {
+	if dst.layer == layerClient {
+		return fmt.Sprintf("服务端/客户端分支隔离违规：%s (%s) 禁止导入客户端包 %s", srcPkg, src.name, dstPkg),
+			fmt.Sprintf("服务端分支与客户端分支必须物理分离（确保客户端改动不影响 KongServerDomainSHA256），请勿导入 %s。", dstPkg), true
+	}
+	if dst.layer <= layerDriver {
+		return "", "", false
+	}
+	if !src.isDaemon && dst.layer == layerServer {
+		if dstPkg == "internal/kongd" || (srcPkg == "internal/nodebridge" && dstPkg == "internal/extbridge") {
+			return "", "", false
+		}
+	}
+	return fmt.Sprintf("L3-Server 层级越界：%s 禁止导入 %s (%s)", srcPkg, dstPkg, dst.name),
+		fmt.Sprintf("请保持 %s 仅依赖 L0–L2（宿主适配器另可依赖 kongd），移除对 %s 的导入。", srcPkg, dstPkg), true
+}
+
+func validateClientEdge(srcPkg, dstPkg string, dst pkgRole) (string, string, bool) {
+	if dstPkg == "internal/kongdb" {
+		return fmt.Sprintf("L3-Client 客户端分支 %s 禁止导入服务端数据库包 internal/kongdb", srcPkg),
+			"客户端本地持久化请使用 internal/clientcache 或 OS Keychain（mygo.Secrets），业务数据库仅归属服务端。", true
+	}
+	if dst.layer == layerFoundation || dst.layer == layerDomain || dst.layer == layerClient || dstPkg == "internal/kongd" {
+		return "", "", false
+	}
+	return fmt.Sprintf("L3-Client 分支隔离违规：%s 禁止导入 %s (%s)", srcPkg, dstPkg, dst.name),
+		fmt.Sprintf("客户端层仅可依赖 L0（kongdb 除外）、L1 契约模型、同分支 L3-Client 或 kongd 网关协议客户端，严禁引入 %s。", dstPkg), true
+}
+
+func validateEntryEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (string, string, bool) {
+	if src.isCLI {
+		if dst.layer == layerClient {
+			return fmt.Sprintf("CLI/服务端入口 %s 禁止导入客户端包 %s（防止污染 KongServerDomainSHA256）", srcPkg, dstPkg),
+				fmt.Sprintf("CLI 与 ./cmd/kong 服务端闭包严禁依赖 L3-Client（%s），否则改动客户端会触发后台 kongd 重启。", dstPkg), true
+		}
+		if dst.layer == layerEntry && srcPkg == "cmd/kong" && dstPkg == "internal/servercli" {
+			return "", "", false
+		}
+		if dst.layer <= layerServer {
+			return "", "", false
+		}
+		return fmt.Sprintf("L4 CLI 入口越界：%s 禁止导入 %s (%s)", srcPkg, dstPkg, dst.name),
+			fmt.Sprintf("请移除 %s 对 %s 的导入。", srcPkg, dstPkg), true
+	}
+
+	// Root UI entrypoint (package main).
+	if dstPkg == "internal/kongdb" {
+		return "L4 UI 入口（main）禁止直接导入服务端数据库 internal/kongdb",
+			"UI 必须通过 L3-Client 网关或 internal/clientcache 访问数据，不得直连服务端 SQLite。", true
+	}
+	if dst.layer == layerDriver {
+		return fmt.Sprintf("L4 UI 入口（main）禁止跨层直连服务端驱动 %s", dstPkg),
+			"UI 严禁直接导入具体引擎/工作树驱动实现（internal/agentsvc/*），请通过 L1 模型与 gateway.Client RPC 交互。", true
+	}
+	if dstPkg == "internal/agentinspect" || dstPkg == "internal/remotehostsvc" || dstPkg == "internal/serverui" {
+		return fmt.Sprintf("L4 UI 入口（main）禁止导入服务端/CLI 宿主包 %s", dstPkg),
+			fmt.Sprintf("请通过网关协议或窗口桥接交互，移除对 %s 的直接导入。", dstPkg), true
+	}
+	return "", "", false
+}

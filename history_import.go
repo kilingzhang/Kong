@@ -7,6 +7,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/locales"
+
+	"kong/internal/pathfmt"
 )
 
 // historyImportResultTTL keeps a finished import's result visible long enough
@@ -174,7 +176,7 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color, fi
 	}
 	switch {
 	case st.errText != "":
-		ui.Text(c, tx.HistoryImportFailed(displayHomeText(st.errText))).
+		ui.Text(c, tx.HistoryImportFailed(pathfmt.ShortenHomeInText(st.errText))).
 			FontSize(11.5).TextColor(p.Danger).Margin(8, 0, 0, 0).Selectable()
 	case st.pending:
 		settingsFootnote(c, p, tx.HistoryImportFootnote())
@@ -276,7 +278,7 @@ func (a *app) historyImportCandidateList(
 		settingsCard(c, card, func() {
 			ui.Row(c.Key("history-import-load-error")).FillWidth().MinHeight(uiMetrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.HistoryImportLoadFailed(displayHomeText(st.loadErr))).
+				ui.Text(c, tx.HistoryImportLoadFailed(pathfmt.ShortenHomeInText(st.loadErr))).
 					FontSize(12.5).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
 				settingsButton(c, "history-import-retry", p, tx.HistoryImportRetry()).
 					OnClick(func() { a.historyImportLoadFor(a.effectiveSettingsTarget()) })

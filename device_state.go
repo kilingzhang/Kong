@@ -17,6 +17,8 @@ import (
 	"kong/internal/devicesvc"
 	"kong/internal/kongd"
 	"kong/internal/nodebridge"
+
+	"kong/internal/client/viewerhtml"
 )
 
 type (
@@ -144,7 +146,7 @@ func (a *app) ensureDeviceUIState(serverID string) *serverDeviceClientState {
 	}
 	if !a.subsystems.deviceUI.bridgeInited {
 		a.subsystems.deviceUI.bridgeInited = true
-		a.nodeBridge.ConfigureDeviceViewer(deviceViewerHTML, func(evNodeID string, ev deviceViewerEvent) {
+		a.nodeBridge.ConfigureDeviceViewer(viewerhtml.PageHTML, func(evNodeID string, ev deviceViewerEvent) {
 			evServerID := normalizeServerID(evNodeID)
 			a.postHubUIUpdate(func() {
 				a.handleDeviceViewerEvent(evServerID, ev)

@@ -1,0 +1,190 @@
+package gateway
+
+import (
+	"context"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"kong/internal/kongd"
+)
+
+type memBootstrapSecrets struct {
+	data map[string][]byte
+}
+
+func (m *memBootstrapSecrets) Get(account string) ([]byte, error) {
+	if v, ok := m.data[account]; ok {
+		return append([]byte(nil), v...), nil
+	}
+	return nil, os.ErrNotExist
+}
+
+func (m *memBootstrapSecrets) Set(account string, value []byte) error {
+	if m.data == nil {
+		m.data = make(map[string][]byte)
+	}
+	m.data[account] = append([]byte(nil), value...)
+	return nil
+}
+
+func (m *memBootstrapSecrets) Delete(account string) error {
+	delete(m.data, account)
+	return nil
+}
+
+func TestBootstrapStoreKeychainSeparationAndLegacyMigration(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "hosts.json"), []byte(`{
+		"hosts": [{
+			"id": "host:home-mac",
+			"host_id": "hostid:home",
+			"label": "Home Mac",
+			"endpoints": ["https://192.168.1.10:8421"],
+			"iroh_direct_addrs": ["192.168.1.10:49152"],
+			"token": "secret-bearer-token-123"
+		}]
+	}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "preferences.json"), []byte(`{"interface":{"onboardingCompleted":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "composer_drafts.json"), []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	secrets := &memBootstrapSecrets{}
+	storePath := filepath.Join(dir, BootstrapGatewaysFileName)
+	store := NewBootstrapGatewayStore(storePath, secrets)
+	n, err := MigrateLegacyMobileFiles(dir, store)
+	if err != nil || n != 1 {
+		t.Fatalf("MigrateLegacyMobileFiles: n=%d err=%v", n, err)
+	}
+	raw, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "secret-bearer-token-123") {
+		t.Fatalf("bearer token leaked into bootstrap_gateways.json: %s", string(raw))
+	}
+
+	store2 := NewBootstrapGatewayStore(storePath, secrets)
+	if err := store2.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if !store2.OnboardingDismissed() {
+		t.Fatalf("expected onboarding_dismissed=true after legacy migration")
+	}
+	if store2.SelectedGatewayID() != "host:home-mac" {
+		t.Fatalf("expected sole gateway pinned as selected_gateway_id, got %q", store2.SelectedGatewayID())
+	}
+	list := store2.List()
+	if len(list) != 1 || list[0].Token != "secret-bearer-token-123" {
+		t.Fatalf("unexpected reloaded gateways: %+v", list)
+	}
+}
+
+func TestMobileIngressFixedSelectionNeverAutoJumpsToAnotherHostOnOffline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	startNode := func() (*kongd.Server, *kongd.Client, string, func()) {
+		dir := t.TempDir()
+		srv, err := kongd.NewServer(kongd.Config{
+			StateDir:       dir,
+			ExtraListeners: []string{"tcp://127.0.0.1:0"},
+		}, log.New(io.Discard, "", 0))
+		if err != nil {
+			t.Fatalf("NewServer: %v", err)
+		}
+		runCtx, runCancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = srv.Run(runCtx)
+		}()
+		stop := func() {
+			srv.Shutdown()
+			runCancel()
+			<-done
+		}
+		t.Cleanup(stop)
+
+		var cli *kongd.Client
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			c, cErr := kongd.ConnectControl(ctx, kongd.ClientOptions{
+				Config: kongd.Config{StateDir: dir},
+			})
+			if cErr == nil {
+				cli = c
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if cli == nil {
+			t.Fatal("timed out connecting to test kongd")
+		}
+		t.Cleanup(func() { cli.Close(context.Background()) })
+
+		var st kongd.ServerStatus
+		if _, err := cli.Call(ctx, "server.status", struct{}{}, &st); err != nil {
+			t.Fatalf("server.status: %v", err)
+		}
+		var tcpEP string
+		for _, li := range st.Listeners {
+			if li.Transport == "tcp" && len(li.Addresses) > 0 {
+				tcpEP = "tcp://" + li.Addresses[0]
+				break
+			}
+		}
+		return srv, cli, tcpEP, stop
+	}
+
+	_, cliA, tcpA, stopA := startNode()
+	_, cliB, tcpB, _ := startNode()
+
+	tokA, _, _ := cliA.MintPairedClient(ctx, "iPhone")
+	tokB, _, _ := cliB.MintPairedClient(ctx, "iPhone")
+
+	secrets := &memBootstrapSecrets{}
+	store := NewBootstrapGatewayStore(filepath.Join(t.TempDir(), BootstrapGatewaysFileName), secrets)
+	_ = store.Put(BootstrapGateway{ID: "gw-a", Label: "Selected Mac A", Endpoints: []string{tcpA}, Token: tokA})
+	_ = store.Put(BootstrapGateway{ID: "gw-b", Label: "Other Mac B", Endpoints: []string{tcpB}, Token: tokB})
+	_ = store.SetSelectedGatewayID("gw-a")
+
+	sel1, ok := ResolveSelectedBootstrapGateway(ctx, store, nil)
+	if !ok || sel1.ID != "gw-a" {
+		t.Fatalf("expected fixed selected gateway gw-a, got %+v", sel1)
+	}
+	conn1, _, _, err := DialSingleBootstrapGateway(ctx, sel1, store, nil, nil)
+	if err != nil {
+		t.Fatalf("dial gw-a: %v", err)
+	}
+	_ = conn1.Close(ctx)
+
+	stopA()
+	sel2, ok := ResolveSelectedBootstrapGateway(ctx, store, nil)
+	if !ok || sel2.ID != "gw-a" {
+		t.Fatalf("expected SelectedGatewayID to stay fixed on gw-a after disconnect, got %+v", sel2)
+	}
+	if _, _, _, err := DialSingleBootstrapGateway(ctx, sel2, store, nil, nil); err == nil {
+		t.Fatalf("expected dial to offline gw-a to fail rather than silently jumping to gw-b")
+	}
+
+	_ = store.SetSelectedGatewayID("gw-b")
+	sel3, ok := ResolveSelectedBootstrapGateway(ctx, store, nil)
+	if !ok || sel3.ID != "gw-b" {
+		t.Fatalf("expected user-selected gw-b, got %+v", sel3)
+	}
+	conn3, _, _, err := DialSingleBootstrapGateway(ctx, sel3, store, nil, nil)
+	if err != nil {
+		t.Fatalf("dial gw-b after explicit user switch: %v", err)
+	}
+	_ = conn3.Close(ctx)
+}

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 // ============================================================================
@@ -128,7 +130,7 @@ func (a *app) renderFilePreviewBodyContent(c *ui.Context, args filePreviewViewAr
 			ui.Text(c, tx.FilePreviewLoading()).FontSize(m.SmallFont).TextColor(p.Muted)
 		})
 	case fp.kind == fileKindNotFound:
-		a.renderFilePreviewEmptyCard(c, p, tx, fileDocIcon, tx.FilePreviewNotFoundTitle(), displayHomePath(fp.path)+"\n\n"+tx.FilePreviewNotFoundBody(), nil)
+		a.renderFilePreviewEmptyCard(c, p, tx, fileDocIcon, tx.FilePreviewNotFoundTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+tx.FilePreviewNotFoundBody(), nil)
 	case fp.kind == fileKindDirectory:
 		var dirActions func()
 		if canOpenShell {
@@ -140,9 +142,9 @@ func (a *app) renderFilePreviewBodyContent(c *ui.Context, args filePreviewViewAr
 				})
 			}
 		}
-		a.renderFilePreviewEmptyCard(c, p, tx, folderIcon, tx.FilePreviewDirectoryTitle(), displayHomePath(fp.path)+"\n\n"+tx.FilePreviewDirectoryBody(), dirActions)
+		a.renderFilePreviewEmptyCard(c, p, tx, folderIcon, tx.FilePreviewDirectoryTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+tx.FilePreviewDirectoryBody(), dirActions)
 	case fp.kind == fileKindBinary:
-		desc := fmt.Sprintf("%s (%s)\n\n%s", displayHomePath(fp.path), formatByteSize(fp.fileSize), tx.FilePreviewBinaryBody())
+		desc := fmt.Sprintf("%s (%s)\n\n%s", pathfmt.ShortenHome(fp.path), formatByteSize(fp.fileSize), tx.FilePreviewBinaryBody())
 		var binActions func()
 		if canOpenShell {
 			binActions = func() {
@@ -160,7 +162,7 @@ func (a *app) renderFilePreviewBodyContent(c *ui.Context, args filePreviewViewAr
 		}
 		a.renderFilePreviewEmptyCard(c, p, tx, fileDocIcon, tx.FilePreviewBinaryTitle(), desc, binActions)
 	case fp.kind == fileKindError:
-		a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, tx.FilePreviewPaneTitle(), displayHomePath(fp.path)+"\n\n"+displayHomeText(fp.errText), nil)
+		a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, tx.FilePreviewPaneTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+pathfmt.ShortenHomeInText(fp.errText), nil)
 	case fp.kind == fileKindImage:
 		a.renderFilePreviewImageBody(c, p, blk, fp, paneW)
 	case fp.kind == fileKindAudio:

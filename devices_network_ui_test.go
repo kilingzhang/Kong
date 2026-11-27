@@ -22,7 +22,7 @@ import (
 
 	"kong/internal/applecloud"
 	"kong/internal/kongd"
-	"kong/internal/kongd/p2p"
+	"kong/internal/transport/p2p"
 	"kong/internal/testpreview"
 	"kong/locales"
 )

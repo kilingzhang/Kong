@@ -9,7 +9,7 @@ import (
 	"sync"
 
 	"kong/internal/irohp2p"
-	"kong/internal/kongd/relay"
+	"kong/internal/transport/relay"
 )
 
 const (

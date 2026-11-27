@@ -14,6 +14,8 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+
+	"kong/internal/pathfmt"
 )
 
 const (
@@ -736,7 +738,7 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 		return
 	}
 	if rootData.Err != "" {
-		a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, tx.ExplorerError(), displayHomeText(rootData.Err), func() {
+		a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, tx.ExplorerError(), pathfmt.ShortenHomeInText(rootData.Err), func() {
 			a.renderPreviewShellButton(c, p, "explorer-refresh-err-"+blk.ID, refreshIcon, tx.ExplorerRefresh(), func() {
 				a.refreshExplorerPane(blk.ID)
 			})
@@ -756,7 +758,7 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 				})
 			}
 		}
-		a.renderFilePreviewEmptyCard(c, p, tx, folderIcon, tx.ExplorerNoFiles(), displayHomePath(root), emptyActions)
+		a.renderFilePreviewEmptyCard(c, p, tx, folderIcon, tx.ExplorerNoFiles(), pathfmt.ShortenHome(root), emptyActions)
 		return
 	}
 

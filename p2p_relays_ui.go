@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongd"
-	"kong/internal/kongd/p2p"
+	"kong/internal/transport/p2p"
 )
 
 func (a *app) personalIrohRelaysSnapshot() ([]kongd.CustomIrohRelay, bool) {

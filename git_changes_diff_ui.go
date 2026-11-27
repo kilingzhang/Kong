@@ -6,6 +6,8 @@ import (
 	"kong/internal/kongd"
 	"path/filepath"
 	"strconv"
+
+	"kong/internal/pathfmt"
 )
 
 type gitDiffGutterArgs struct {
@@ -130,7 +132,7 @@ func (a *app) renderGitChangesDiffBody(c *ui.Context, container ui.Element, rc *
 			return
 		}
 		if entry.err != "" {
-			a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, displayHomeText(entry.err), "", func() {
+			a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, pathfmt.ShortenHomeInText(entry.err), "", func() {
 				settingsPrimaryButton(c, "changes-diff-retry-"+blk.ID, p, tx.RemoteRetry()).OnClick(func() {
 					delete(gp.fileDiffs, selFile.Path)
 					a.ensureGitChangesFileDiff(blk.ID, gp, selFile.Path, selFile.Status == "U")

@@ -17,6 +17,8 @@ import (
 	"kong/internal/kongd"
 	"kong/internal/testpreview"
 	"kong/locales"
+
+	"kong/internal/pathfmt"
 )
 
 func appendTestCreationTurn(a *app, sessID, turnID, userText, assistantText string) {
@@ -1113,8 +1115,8 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		}
 		ttSettings := testpreview.NewTester(t, a.settingsView, 893, 572)
 		ttSettings.Frame()
-		if !ttSettings.HasText(displayHomeText(a.creation.lastErr)) {
-			t.Fatalf("expected Developer settings banner for %q", displayHomeText(a.creation.lastErr))
+		if !ttSettings.HasText(pathfmt.ShortenHomeInText(a.creation.lastErr)) {
+			t.Fatalf("expected Developer settings banner for %q", pathfmt.ShortenHomeInText(a.creation.lastErr))
 		}
 	})
 

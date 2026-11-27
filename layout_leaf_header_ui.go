@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"kong/internal/pathfmt"
 )
 
 type leafHeaderGeoFlags struct {
@@ -352,7 +354,7 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 						AlignItems(ui.Center).Shrink(1).MinWidth(0).
 						Role(ui.RolePopUpButton).
 						Label(tx.AgentHeaderProjectCrumb(a.projectDisplayName(tx, proj))).
-						Tooltip(displayHomePath(proj.RootPath))
+						Tooltip(pathfmt.ShortenHome(proj.RootPath))
 					if crumb.Pressed() {
 						crumb.Background(p.Pressed)
 					} else if *open || touchHover(c, crumb) {
@@ -407,7 +409,7 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 			explorerIcon.standardView(c, p.Accent).Shrink(0)
 			explorerTitle := ui.Text(c, a.blockTitle(tx, blk)).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			if root := a.explorerRoot(blk); root != "" {
-				explorerTitle.Tooltip(displayHomePath(root))
+				explorerTitle.Tooltip(pathfmt.ShortenHome(root))
 			}
 		} else if blk.Kind == blockKindFilePreview || blk.Kind == blockKindGitChanges || blk.SessionID != "" {
 			hdrIcon := a.blockIcon(blk)

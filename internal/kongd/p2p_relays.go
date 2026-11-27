@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	"kong/internal/kongd/p2p"
+	"kong/internal/transport/p2p"
 )
 
 // CustomIrohRelay describes a user-owned self-hosted iroh-relay node.

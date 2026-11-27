@@ -19,6 +19,8 @@ import (
 	"kong/internal/kongd"
 	"kong/internal/mobilekeepalive"
 	"kong/internal/testpreview"
+
+	"kong/internal/client/gateway"
 )
 
 type fakeMobileKeepAliveService struct {
@@ -362,7 +364,7 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 	a.server.client = cli
 	a.server.connected = true
 	a.server.status = boot.ServerStatus
-	a.setActiveGateway(wrapKongdClient(cli), "mac-studio", "Mac Studio", "tcp", 0)
+	a.setActiveGateway(gateway.WrapKongdClient(cli), "mac-studio", "Mac Studio", "tcp", 0)
 
 	origClient := a.activeKongdClient()
 	origClientID, _, _, _ := origClient.Info()
@@ -578,7 +580,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 		a.server.client = cli
 		a.server.connected = true
 		a.server.status = boot.ServerStatus
-		a.setActiveGateway(wrapKongdClient(cli), "mac-studio", "Mac Studio", "tcp", 0)
+		a.setActiveGateway(gateway.WrapKongdClient(cli), "mac-studio", "Mac Studio", "tcp", 0)
 		wl := a.ensureLayout()
 		var blk *UIBlock
 		for _, cand := range wl.Blocks {

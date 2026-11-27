@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"kong/internal/irohp2p"
-	"kong/internal/kongd/relay"
+	"kong/internal/transport/relay"
 
 	"github.com/egoist/mygo/native"
 )

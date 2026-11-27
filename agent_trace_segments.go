@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 type agentTimelineGroupKind int
@@ -343,7 +345,7 @@ func agentRelPath(projectRoot, target string) string {
 			}
 		}
 	}
-	return displayHomePath(filepath.ToSlash(cleanTarget))
+	return pathfmt.ShortenHome(filepath.ToSlash(cleanTarget))
 }
 
 func agentCleanUnifiedDiff(diff string) string {

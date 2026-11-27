@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 // renderCodexSystemNotice centers a system-level hint between two rules
@@ -151,7 +153,7 @@ func (a *app) renderAgentNoticeBanner(c *ui.Context, p uiPalette, status, msg st
 	a.applyPillSurface(banner, c, p, 18, false)
 	banner.Children(func() {
 		renderPillStatusGlyph(c, "banner-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, displayHomeText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0).Selectable()
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0).Selectable()
 	})
 }
 
@@ -176,7 +178,7 @@ func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p uiPalette, tx loca
 	a.applyPillSurface(banner, c, p, 18, false)
 	banner.Children(func() {
 		renderPillStatusGlyph(c, "missing-bin-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, displayHomeText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0).Selectable()
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0).Selectable()
 
 		if binSt.Phase == agentsvc.BinaryPhaseDownloading || binSt.Phase == agentsvc.BinaryPhaseUpdating {
 			cancelBtn := ui.ButtonBase(c.Key("codex-banner-cancel-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -361,9 +363,9 @@ func (a *app) renderAgentTurnErrorBanner(c *ui.Context, tones agentTones, p uiPa
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			if summary != "" {
 				ui.Text(c, summary).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).MinWidth(0)
-				ui.Text(c, displayHomeText(sv.turnError)).FontSize(11.5).TextColor(tones.Secondary).MinWidth(0)
+				ui.Text(c, pathfmt.ShortenHomeInText(sv.turnError)).FontSize(11.5).TextColor(tones.Secondary).MinWidth(0)
 			} else {
-				ui.Text(c, displayHomeText(sv.turnError)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).MinWidth(0)
+				ui.Text(c, pathfmt.ShortenHomeInText(sv.turnError)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).MinWidth(0)
 			}
 			if rawReset := strings.TrimSpace(sv.turnErrorResetAt); rawReset != "" {
 				if resetAt, pErr := time.Parse(time.RFC3339, rawReset); pErr == nil {

@@ -106,63 +106,7 @@ var (
 	}
 )
 
-// Package layer tiers enforce strict unidirectional dependencies:
-// Tier 0 (Protocol / Leaf) -> Tier 1 (Shared Infra) -> Tier 2 (Domain Services) -> Tier 3 (Daemon kongd) -> Tier 4 (Host / CLI / Client Bridges) -> Tier 5 (Root UI).
-func packageTier(pkgRel string) (tier int, tierName string, known bool) {
-	switch {
-	case pkgRel == ".":
-		return 5, "Tier-5 Root UI (main)", true
-	case pkgRel == "internal/kongproto":
-		return 0, "Tier-0 Wire Protocol (kongproto)", true
-	case pkgRel == "internal/redact" ||
-		pkgRel == "internal/promptref" ||
-		pkgRel == "internal/citation" ||
-		pkgRel == "internal/previewfmt" ||
-		pkgRel == "internal/configmeta" ||
-		pkgRel == "internal/fdlimit" ||
-		pkgRel == "internal/labelmotion" ||
-		pkgRel == "internal/cosmos" ||
-		pkgRel == "internal/pixelart" ||
-		pkgRel == "internal/imageeditor" ||
-		pkgRel == "internal/archlint":
-		return 0, "Tier-0 Leaf Utility", true
-	case pkgRel == "internal/kongdb" ||
-		pkgRel == "internal/resourcediag" ||
-		pkgRel == "internal/binmgr" ||
-		pkgRel == "internal/creation" || strings.HasPrefix(pkgRel, "internal/creation/") ||
-		pkgRel == "internal/applecloud" ||
-		pkgRel == "internal/irohp2p" ||
-		pkgRel == "internal/translate" ||
-		pkgRel == "internal/customizations" ||
-		pkgRel == "internal/mobilekeepalive" ||
-		pkgRel == "internal/liveactivity" ||
-		pkgRel == "internal/mobilevoice":
-		return 1, "Tier-1 Shared Infrastructure", true
-	case pkgRel == "internal/agentsvc" || strings.HasPrefix(pkgRel, "internal/agentsvc/") ||
-		pkgRel == "internal/devicesvc" || strings.HasPrefix(pkgRel, "internal/devicesvc/") ||
-		pkgRel == "internal/termsvc" || strings.HasPrefix(pkgRel, "internal/termsvc/") ||
-		pkgRel == "internal/usagesvc" || strings.HasPrefix(pkgRel, "internal/usagesvc/") ||
-		pkgRel == "internal/remotehost" || strings.HasPrefix(pkgRel, "internal/remotehost/") ||
-		pkgRel == "internal/workbench" || strings.HasPrefix(pkgRel, "internal/workbench/"):
-		return 2, "Tier-2 Domain Service", true
-	case pkgRel == "internal/kongd" || strings.HasPrefix(pkgRel, "internal/kongd/"):
-		return 3, "Tier-3 Daemon Server (kongd)", true
-	case pkgRel == "internal/servercli" || strings.HasPrefix(pkgRel, "internal/servercli/") ||
-		pkgRel == "internal/agentinspect" || strings.HasPrefix(pkgRel, "internal/agentinspect/") ||
-		pkgRel == "internal/serverui" || strings.HasPrefix(pkgRel, "internal/serverui/") ||
-		pkgRel == "internal/remotehostsvc" || strings.HasPrefix(pkgRel, "internal/remotehostsvc/") ||
-		pkgRel == "internal/extbridge" || strings.HasPrefix(pkgRel, "internal/extbridge/") ||
-		pkgRel == "internal/nodebridge" || strings.HasPrefix(pkgRel, "internal/nodebridge/") ||
-		pkgRel == "internal/remoteview" || strings.HasPrefix(pkgRel, "internal/remoteview/") ||
-		pkgRel == "internal/windowchrome" || strings.HasPrefix(pkgRel, "internal/windowchrome/") ||
-		pkgRel == "internal/notices" || strings.HasPrefix(pkgRel, "internal/notices/") ||
-		strings.HasPrefix(pkgRel, "cmd/"):
-		return 4, "Tier-4 Host / CLI / Client Adapter", true
-	default:
-		return -1, "", false
-	}
-}
-
+// Rule codes and layer definitions live in remediation.go and layers.go.
 type parsedFile struct {
 	relPath   string
 	baseName  string
@@ -454,6 +398,9 @@ func evaluate(pkgs []*parsedPkg, pkgFilter map[string]bool) []Violation {
 		if pp.relDir == "internal/archlint" || (len(pkgFilter) > 0 && !pkgFilter[pp.relDir]) {
 			continue
 		}
+		if v := checkPkgClassification(pp); v != nil {
+			violations = append(violations, *v)
+		}
 		for _, pf := range pp.files {
 			violations = append(violations, pf.badDirect...)
 			if pf.generated {
@@ -561,50 +508,4 @@ func checkFileInvariants(pp *parsedPkg, pf *parsedFile, violations *[]Violation)
 	}
 
 	checkFileDecls(pf, violations)
-}
-
-func checkFileLayering(pkgDir string, pf *parsedFile, violations *[]Violation) {
-	srcTier, srcName, ok := packageTier(pkgDir)
-	if !ok {
-		return
-	}
-	const layerRule = "依赖方向必须严格单向：Tier-0 (kongproto/Leaf) -> Tier-1 (Shared Infra) -> Tier-2 (Domain Services) -> Tier-3 (kongd) -> Tier-4 (Host/CLI/Bridges) -> Tier-5 (Root UI)。"
-	for _, imp := range pf.astFile.Imports {
-		impPath := strings.Trim(imp.Path.Value, `"`)
-		if !strings.HasPrefix(impPath, "kong/") {
-			continue
-		}
-		pos := pf.fset.Position(imp.Pos())
-		targetRel := strings.TrimPrefix(impPath, "kong/")
-
-		if pkgDir == "internal/kongproto" {
-			*violations = append(*violations, Violation{
-				File:        pf.relPath,
-				Line:        pos.Line,
-				Col:         pos.Column,
-				Code:        CodeLayer,
-				Summary:     fmt.Sprintf("协议层包 internal/kongproto 禁止反向导入内部包 %q", impPath),
-				Rule:        layerRule,
-				Remediation: "请将共享常量、错误码或协议数据结构移到 internal/kongproto 中定义，删除对上层包的导入。",
-			})
-			continue
-		}
-
-		dstTier, dstName, dstOK := packageTier(targetRel)
-		if !dstOK || dstTier <= srcTier {
-			continue
-		}
-		*violations = append(*violations, Violation{
-			File:    pf.relPath,
-			Line:    pos.Line,
-			Col:     pos.Column,
-			Code:    CodeLayer,
-			Summary: fmt.Sprintf("跨层反向依赖：%s (%s) 禁止导入上层包 %s (%s)", pkgDir, srcName, targetRel, dstName),
-			Rule:    layerRule,
-			Remediation: fmt.Sprintf(
-				"请通过接口注入回调，或将双方共用的类型与纯函数抽到 Tier-%d 及以下的独立包（如 internal/kongproto 或基础组件包），解除 %s 对 %s 的反向引用。",
-				srcTier, pkgDir, targetRel,
-			),
-		})
-	}
 }

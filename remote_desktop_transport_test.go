@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"kong/internal/kongd"
-	"kong/internal/kongd/relay"
+	"kong/internal/transport/relay"
+
+	"kong/internal/client/gateway"
 )
 
 func TestPlanRemoteDesktopEndpointsUsesPreDialFilterAndEncryptionPolicy(t *testing.T) {
@@ -76,8 +78,8 @@ func TestPlanRemoteDesktopEndpointsUsesPreDialFilterAndEncryptionPolicy(t *testi
 
 func TestMobileIngressRemoteDesktopHostResolution(t *testing.T) {
 	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
-	store := newBootstrapGatewayStore(t.TempDir()+"/gateways.json", nil)
-	if err := store.Put(BootstrapGateway{
+	store := gateway.NewBootstrapGatewayStore(t.TempDir()+"/gateways.json", nil)
+	if err := store.Put(gateway.BootstrapGateway{
 		ID:             "gw:mac-studio",
 		HostID:         "host-mac-studio",
 		Label:          "Mac Studio",
@@ -119,8 +121,8 @@ func TestMobileIngressRemoteDesktopHostResolution(t *testing.T) {
 
 func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreservesTokens(t *testing.T) {
 	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
-	store := newBootstrapGatewayStore(t.TempDir()+"/gateways.json", nil)
-	if err := store.Put(BootstrapGateway{
+	store := gateway.NewBootstrapGatewayStore(t.TempDir()+"/gateways.json", nil)
+	if err := store.Put(gateway.BootstrapGateway{
 		ID:             "icloud:host-peer-mac",
 		HostID:         "host-peer-mac",
 		Label:          "Peer Mac",

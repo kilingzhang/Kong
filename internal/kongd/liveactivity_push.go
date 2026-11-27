@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd/relay"
+	"kong/internal/transport/relay"
 	"kong/internal/kongdb"
 	"net/http"
 	"net/url"

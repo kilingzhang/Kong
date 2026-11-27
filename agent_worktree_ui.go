@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 type lastWorktreeChoice struct {
@@ -205,7 +207,7 @@ func (a *app) renderOrphanWorktreeDeleteModal(
 		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: surf.PopoverBorder, desktopRadius: 16, topPad: 18, horizPad: 18, bottomPad: 18})
 		panel.Children(func() {
 			ui.Text(c, tx.WtOrphanDeleteTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
-			ui.Text(c, tx.WtOrphanDeleteBodyFmt(displayHomeText(st.worktreePath))).
+			ui.Text(c, tx.WtOrphanDeleteBodyFmt(pathfmt.ShortenHomeInText(st.worktreePath))).
 				FontSize(12.5).TextColor(tones.Secondary)
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				renderWorktreeActionButton(c, agentReqButtonOpts{

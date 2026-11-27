@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"kong/internal/kongd/relay"
+	"kong/internal/transport/relay"
 	"kong/internal/kongdb"
 	"net/url"
 	"slices"

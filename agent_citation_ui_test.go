@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -158,5 +159,25 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 	tt.Frame()
 	if st := a.paneMaps.panelSelections[rpBlk.ID]; st != nil && st.text != "" {
 		t.Fatalf("expected panel selection cleared after switching right-panel tab, got %q", st.text)
+	}
+}
+
+func TestAgentRelPathShortensHomePathsOutsideProject(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skip("home directory unavailable")
+	}
+	projectRoot := filepath.Join(home, "Kong")
+	outside := filepath.Join(home, "Library", "Application Support", "Kong", "server.sock")
+
+	got := agentRelPath(projectRoot, outside)
+	if got != "~/Library/Application Support/Kong/server.sock" {
+		t.Fatalf("agentRelPath outside project = %q, want home-abbreviated path", got)
+	}
+	if strings.Contains(got, home) {
+		t.Fatalf("agentRelPath leaked the full home path: %q", got)
+	}
+	if inside := agentRelPath(projectRoot, filepath.Join(projectRoot, "main.go")); inside != "main.go" {
+		t.Fatalf("agentRelPath inside project = %q, want %q", inside, "main.go")
 	}
 }

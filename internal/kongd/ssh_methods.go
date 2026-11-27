@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"kong/internal/kongd/sshagent"
-	"kong/internal/kongd/sshconfig"
+	"kong/internal/transport/sshagent"
+	"kong/internal/transport/sshconfig"
 )
 
 func (s *Server) registerSSHMethods() {

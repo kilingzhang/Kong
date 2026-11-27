@@ -13,6 +13,8 @@ import (
 	"kong/internal/kongd"
 	"kong/internal/testpreview"
 	"kong/locales"
+
+	"kong/internal/client/gateway"
 )
 
 func imageDiffCount(a, b image.Image) int {
@@ -208,7 +210,7 @@ func TestOnboardingStateIsolatedPerDevice(t *testing.T) {
 	// Mobile device connecting to completed Desktop A keeps its own independent onboarding state,
 	// and completing onboarding on mobile must NOT mutate Desktop B's NodeConfig.
 	mobile := false
-	store := newBootstrapGatewayStore(filepath.Join(t.TempDir(), bootstrapGatewaysFileName), &memBootstrapSecrets{})
+	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), &memBootstrapSecrets{})
 	mob := newApp()
 	mob.compactNavB.platformDesktopOverride = &mobile
 	mob.gw.mu.Lock()
@@ -665,9 +667,9 @@ func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t 
 
 	// 1. Fresh unpaired mobile opens onboarding once; clicking Skip persists onboarding_dismissed in bootstrap_gateways.json.
 	dir := t.TempDir()
-	storePath := filepath.Join(dir, bootstrapGatewaysFileName)
+	storePath := filepath.Join(dir, gateway.BootstrapGatewaysFileName)
 	secrets := &memBootstrapSecrets{}
-	store := newBootstrapGatewayStore(storePath, secrets)
+	store := gateway.NewBootstrapGatewayStore(storePath, secrets)
 	if err := store.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +691,7 @@ func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t 
 	}
 
 	// Simulate app restart with NO connected server: onboarding must NOT open again.
-	store2 := newBootstrapGatewayStore(storePath, secrets)
+	store2 := gateway.NewBootstrapGatewayStore(storePath, secrets)
 	if err := store2.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -708,8 +710,8 @@ func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t 
 
 	// 2. Paired mobile (existing gateway in bootstrap_gateways.json) must NOT flash onboarding on cold start.
 	pairedDir := t.TempDir()
-	pairedStore := newBootstrapGatewayStore(filepath.Join(pairedDir, bootstrapGatewaysFileName), &memBootstrapSecrets{})
-	_ = pairedStore.Put(BootstrapGateway{
+	pairedStore := gateway.NewBootstrapGatewayStore(filepath.Join(pairedDir, gateway.BootstrapGatewaysFileName), &memBootstrapSecrets{})
+	_ = pairedStore.Put(gateway.BootstrapGateway{
 		ID:        "icloud:hostid-dev",
 		HostID:    "hostid-dev",
 		Label:     "dev",

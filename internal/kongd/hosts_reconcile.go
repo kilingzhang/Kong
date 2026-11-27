@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"kong/internal/applecloud"
 	"kong/internal/irohp2p"
-	"kong/internal/kongd/relay"
+	"kong/internal/transport/relay"
 	"slices"
 	"sort"
 	"strings"

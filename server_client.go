@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/client/gateway"
 )
 
 type serverClientPreferences struct {
@@ -215,7 +217,7 @@ func (a *app) connectServerAsync() {
 		defer cancel()
 
 		client, boot, err := kongd.Connect(ctx, kongd.ClientOptions{
-			Config:            cfg,
+			Config:          cfg,
 			ClientLabel:     label,
 			RemoteControl:   remoteControl,
 			AgentIndexDelta: true,
@@ -292,7 +294,7 @@ func (a *app) connectServerAsync() {
 			_, adopted, resumed, _ := client.Info()
 			sameEpoch := sameKongdProcessEpoch(a.server.status, boot.ServerStatus)
 			a.server.client = client
-			a.setActiveGateway(wrapKongdClient(client), localServerID, a.localDeviceName(), "local", 0)
+			a.setActiveGateway(gateway.WrapKongdClient(client), localServerID, a.localDeviceName(), "local", 0)
 			a.server.connected = true
 			a.server.connLife.lost = false
 			a.stopLocalServerSupervisor()

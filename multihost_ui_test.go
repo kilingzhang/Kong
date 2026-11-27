@@ -18,9 +18,11 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
-	"kong/internal/kongd/sshaskpass"
-	"kong/internal/kongd/sshconfig"
 	"kong/internal/termsvc"
+	"kong/internal/transport/sshaskpass"
+	"kong/internal/transport/sshconfig"
+
+	"kong/internal/client/gateway"
 )
 
 func TestRemoteGitBranchSidebarNoStormAndBackoff(t *testing.T) {
@@ -877,7 +879,7 @@ func TestRemoteFolderPickerAndAttachmentStaging(t *testing.T) {
 	a.server.client = localClient
 	a.server.connected = true
 	a.server.status = localBoot.ServerStatus
-	a.setActiveGateway(wrapKongdClient(localClient), localServerID, "Local", "local", 0)
+	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
 
 	a.gw.mu.Lock()
 	a.gw.hosts = []kongd.HostRecord{rec}
@@ -1134,7 +1136,7 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 	a.server.client = localClient
 	a.server.connected = true
 	a.server.status = localBoot.ServerStatus
-	a.setActiveGateway(wrapKongdClient(localClient), localServerID, "Local", "local", 0)
+	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
 
 	a.gw.mu.Lock()
 	a.gw.hosts = []kongd.HostRecord{rec}

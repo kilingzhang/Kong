@@ -11,13 +11,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 // serverErrorRow keeps a failure inside the card whose control caused it, next
 // to the action instead of after the whole page, with a dismiss control so an
 // old error does not linger over later attempts.
 func serverErrorRow(c *ui.Context, key string, p uiPalette, tx locales.Messages, message string, onDismiss func()) {
-	message = strings.TrimSpace(displayHomeText(message))
+	message = strings.TrimSpace(pathfmt.ShortenHomeInText(message))
 	if message == "" {
 		return
 	}

@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd/relay"
+	"kong/internal/transport/relay"
 )
 
 func TestKongdLiveActivityPusherEndToEndViaAPNSRelay(t *testing.T) {

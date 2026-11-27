@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"kong/internal/kongd/relay"
+	"kong/internal/transport/relay"
 )
 
 // relayClientManager manages the optional single control WebSocket registering this

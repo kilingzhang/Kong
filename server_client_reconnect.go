@@ -9,6 +9,8 @@ import (
 	"kong/internal/kongd"
 	"reflect"
 	"time"
+
+	"kong/internal/client/gateway"
 )
 
 func (a *app) reconnectLoop(gen uint64) {
@@ -45,7 +47,7 @@ func (a *app) reconnectLoop(gen uint64) {
 				}
 				sameEpoch := sameKongdProcessEpoch(a.server.status, boot.ServerStatus)
 				a.server.client = client
-				a.setActiveGateway(wrapKongdClient(client), localServerID, a.localDeviceName(), "local", 0)
+				a.setActiveGateway(gateway.WrapKongdClient(client), localServerID, a.localDeviceName(), "local", 0)
 				a.server.connected = true
 				a.server.connLife.lost = false
 				a.stopLocalServerSupervisor()

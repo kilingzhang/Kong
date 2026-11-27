@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"kong/internal/client/previewfs"
 )
 
 func contextTestWrite(t *testing.T, path, text string) {
@@ -19,29 +21,29 @@ func contextTestWrite(t *testing.T, path, text string) {
 
 type testOSPreviewFS struct{}
 
-func (testOSPreviewFS) Stat(path string) (previewFSInfo, error) {
+func (testOSPreviewFS) Stat(path string) (previewfs.Info, error) {
 	st, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return previewFSInfo{}, nil
+			return previewfs.Info{}, nil
 		}
-		return previewFSInfo{}, err
+		return previewfs.Info{}, err
 	}
-	return previewFSInfo{Exists: true, IsDir: st.IsDir(), Size: st.Size()}, nil
+	return previewfs.Info{Exists: true, IsDir: st.IsDir(), Size: st.Size()}, nil
 }
 
-func (testOSPreviewFS) ReadDir(dir string) ([]previewFSEntry, error) {
+func (testOSPreviewFS) ReadDir(dir string) ([]previewfs.Entry, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]previewFSEntry, 0, len(entries))
+	out := make([]previewfs.Entry, 0, len(entries))
 	for _, e := range entries {
 		var sz int64
 		if info, err := e.Info(); err == nil {
 			sz = info.Size()
 		}
-		out = append(out, previewFSEntry{
+		out = append(out, previewfs.Entry{
 			Name:      e.Name(),
 			IsDir:     e.IsDir(),
 			IsSymlink: e.Type()&os.ModeSymlink != 0,

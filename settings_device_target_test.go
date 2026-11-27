@@ -22,6 +22,8 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/internal/testpreview"
+
+	"kong/internal/client/gateway"
 )
 
 func saveSettingsRedesignPNG(t *testing.T, img image.Image, name string) {
@@ -409,7 +411,7 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
 	a.server.client = cliA
-	a.setActiveGateway(wrapKongdClient(cliA), localServerID, "Device A", "local", 0)
+	a.setActiveGateway(gateway.WrapKongdClient(cliA), localServerID, "Device A", "local", 0)
 	stA, err := cliA.GetStatus(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -453,7 +455,7 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 
 	// 2. Personal preferences (including Archive & PromptSuggestions) live in MeshProfile (synced mesh-wide via config.mesh.set).
 	a.persistSettings = true
-	a.setActiveGateway(wrapKongdClient(cliA), localServerID, "Mac A", "local", 0)
+	a.setActiveGateway(gateway.WrapKongdClient(cliA), localServerID, "Mac A", "local", 0)
 	var initMP kongd.MeshProfile
 	if _, err := cliA.Call(ctx, "config.mesh.get", struct{}{}, &initMP); err != nil {
 		t.Fatalf("config.mesh.get on A: %v", err)
@@ -813,12 +815,12 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 
 	// 2. Connect mobile to ingress gateway "kong-dev" (display name "dev") via Tailscale,
 	//    with peers "dev-remote" and "lab-pc-01" in BOTH bootstrapStore (icloud IDs) and hosts.list (peer IDs).
-	store := newBootstrapGatewayStore(filepath.Join(t.TempDir(), "bootstrap_gateways.json"), nil)
-	_ = store.Put(BootstrapGateway{ID: "icloud:hostid-dev", HostID: "hostid-dev", Label: "kong-dev", Endpoints: []string{"https://kong-dev.ts.net"}, Source: "icloud"})
-	_ = store.Put(BootstrapGateway{ID: "icloud:hostid-remote", HostID: "hostid-remote", Label: "dev-remote", Endpoints: []string{"https://kong-dev-remote.ts.net"}, Source: "icloud"})
-	_ = store.Put(BootstrapGateway{ID: "icloud:hostid-lab", HostID: "hostid-lab", Label: "lab-pc-01", Endpoints: []string{"p2p://node-lab"}, Source: "icloud"})
+	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), "bootstrap_gateways.json"), nil)
+	_ = store.Put(gateway.BootstrapGateway{ID: "icloud:hostid-dev", HostID: "hostid-dev", Label: "kong-dev", Endpoints: []string{"https://kong-dev.ts.net"}, Source: "icloud"})
+	_ = store.Put(gateway.BootstrapGateway{ID: "icloud:hostid-remote", HostID: "hostid-remote", Label: "dev-remote", Endpoints: []string{"https://kong-dev-remote.ts.net"}, Source: "icloud"})
+	_ = store.Put(gateway.BootstrapGateway{ID: "icloud:hostid-lab", HostID: "hostid-lab", Label: "lab-pc-01", Endpoints: []string{"p2p://node-lab"}, Source: "icloud"})
 	// Putting a duplicate HostID with a different ID must merge instead of duplicating.
-	_ = store.Put(BootstrapGateway{ID: "host-remote-dup", HostID: "hostid-remote", Label: "dev-remote", Endpoints: []string{"https://kong-dev-remote.ts.net"}, Source: "paired"})
+	_ = store.Put(gateway.BootstrapGateway{ID: "host-remote-dup", HostID: "hostid-remote", Label: "dev-remote", Endpoints: []string{"https://kong-dev-remote.ts.net"}, Source: "paired"})
 	if got := len(store.List()); got != 3 {
 		t.Fatalf("expected BootstrapGatewayStore to deduplicate by HostID to 3 entries, got %d: %+v", got, store.List())
 	}

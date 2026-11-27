@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 // ============================================================================
@@ -426,7 +428,7 @@ func (a *app) renderFilePreviewVideoView(c *ui.Context, args filePreviewViewArgs
 				})
 			}
 		}
-		a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, tx.FilePreviewVideoTitle(), tx.FilePreviewVideoError()+"\n\n"+displayHomeText(playErr.Error()), errActions)
+		a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, tx.FilePreviewVideoTitle(), tx.FilePreviewVideoError()+"\n\n"+pathfmt.ShortenHomeInText(playErr.Error()), errActions)
 		return
 	}
 
@@ -496,7 +498,7 @@ func (a *app) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p uiPalette, 
 		if fp.kind == fileKindPDF || fp.richView.docErr != "" {
 			desc := fmt.Sprintf("%s (%s)", filepath.Base(fp.path), formatByteSize(fp.fileSize))
 			if fp.richView.docErr != "" {
-				desc = fmt.Sprintf("%s (%s)\n\n%s", filepath.Base(fp.path), formatByteSize(fp.fileSize), displayHomeText(fp.richView.docErr))
+				desc = fmt.Sprintf("%s (%s)\n\n%s", filepath.Base(fp.path), formatByteSize(fp.fileSize), pathfmt.ShortenHomeInText(fp.richView.docErr))
 			}
 			icon := fileHTMLIcon
 			if fp.kind == fileKindPDF {
@@ -532,7 +534,7 @@ func (a *app) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p uiPalette, 
 			ui.Row(c.Key("fp-doc-err-"+blockID)).FillWidth().Height(26).Shrink(0).Padding(0, 10).Gap(8).
 				Radius(6).Background(p.DangerContainer).Children(func() {
 				statusErrorIcon.standardView(c, p.DangerOnContainer)
-				ui.Text(c, displayHomeText(fp.richView.docErr)).FontSize(11).TextColor(p.DangerOnContainer).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Selectable()
+				ui.Text(c, pathfmt.ShortenHomeInText(fp.richView.docErr)).FontSize(11).TextColor(p.DangerOnContainer).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Selectable()
 			})
 		}
 		ui.WebView(c, fp.richView.docView).Grow(1).MinHeight(0).Radius(8).Clip()

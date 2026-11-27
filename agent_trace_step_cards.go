@@ -10,6 +10,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+
+	"kong/internal/pathfmt"
 )
 
 func renderSessionActionPopoverFrame(
@@ -46,19 +48,19 @@ func (a *app) renderAgentReviewPopover(
 	surf := a.agentSurfaces(t, p)
 	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "review-sheet-" + sess.ID, open: &pv.reqDeck.reviewPopoverOpen, title: tx.AgentReviewTitle(),
 		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder, onOpenSheet: func() { pv.compFocus.composerFocused = false }}, func(panel ui.Element, sheet bool) {
-			c.OnWindowShortcut(0, ui.KeyEscape, func() {
-				pv.reqDeck.reviewPopoverOpen = false
-			})
-			if !sheet {
-				renderSessionActionPopoverFrame(c, t, surf, panel, 360, tx.AgentReviewTitle(), anchor)
-			}
-			ui.Row(c.Key("review-pop-hdr")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				agentReviewIcon.standardView(c, p.Accent).Shrink(0)
-				ui.Text(c, tx.AgentReviewTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
-			})
-			a.renderAgentReviewTargetChips(c, surf, args, sheet)
-			a.renderAgentReviewBody(c, surf, args)
+		c.OnWindowShortcut(0, ui.KeyEscape, func() {
+			pv.reqDeck.reviewPopoverOpen = false
 		})
+		if !sheet {
+			renderSessionActionPopoverFrame(c, t, surf, panel, 360, tx.AgentReviewTitle(), anchor)
+		}
+		ui.Row(c.Key("review-pop-hdr")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			agentReviewIcon.standardView(c, p.Accent).Shrink(0)
+			ui.Text(c, tx.AgentReviewTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
+		})
+		a.renderAgentReviewTargetChips(c, surf, args, sheet)
+		a.renderAgentReviewBody(c, surf, args)
+	})
 }
 
 func (a *app) renderAgentReviewTargetChips(c *ui.Context, surf agentSurfaceSpec, args agentComposerDeckArgs, sheet bool) {
@@ -210,7 +212,7 @@ func (a *app) renderAgentReviewBody(c *ui.Context, surf agentSurfaceSpec, args a
 		ui.Row(c.Key("review-pop-error")).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
 			Background(p.DangerContainer.Alpha(0.72)).Border(0.5, p.Danger.Alpha(0.30)).Children(func() {
 			statusErrorIcon.standardView(c, p.Danger).Shrink(0)
-			ui.Text(c, displayHomeText(pv.reqDeck.reviewError)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(pv.reqDeck.reviewError)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 

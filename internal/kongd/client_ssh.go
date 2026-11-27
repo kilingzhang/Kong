@@ -2,8 +2,8 @@ package kongd
 
 import (
 	"context"
-	"kong/internal/kongd/sshagent"
-	"kong/internal/kongd/sshconfig"
+	"kong/internal/transport/sshagent"
+	"kong/internal/transport/sshconfig"
 )
 
 type SSHAgentsListInput struct {

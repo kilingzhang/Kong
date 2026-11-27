@@ -5,6 +5,8 @@ import (
 	"kong/internal/agentsvc"
 	"kong/locales"
 	"strconv"
+
+	"kong/internal/pathfmt"
 )
 
 type agentContextFooterArgs struct {
@@ -348,7 +350,7 @@ func (a *app) renderAgentDaemonErrBanner(c *ui.Context, p uiPalette, tx locales.
 	a.applyPillSurface(banner, c, p, 18, false)
 	banner.Children(func() {
 		renderPillStatusGlyph(c, "daemon-err-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, displayHomeText(a.agent.providerStat.daemonErr)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0).Selectable()
+		ui.Text(c, pathfmt.ShortenHomeInText(a.agent.providerStat.daemonErr)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0).Selectable()
 
 		retryBtn := ui.ButtonBase(c.Key("daemon-err-retry")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Danger.Alpha(0.14)).Border(0.5, p.Danger.Alpha(0.35)).

@@ -14,6 +14,8 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/internal/termsvc"
+
+	"kong/internal/client/gateway"
 )
 
 func qualifyAgentIndex(serverID string, snap agentsvc.IndexSnapshot) agentsvc.IndexSnapshot {
@@ -290,7 +292,7 @@ func (a *app) callAgentRPCWithGeneration(ctx context.Context, defaultServerID, m
 	gw := a.gateway()
 	if gw == nil && sid == localServerID && a.winLifecycle.runtimeReady {
 		if waited, err := a.awaitLocalConnectClient(ctx); err == nil && waited != nil {
-			gw = wrapKongdClient(waited)
+			gw = gateway.WrapKongdClient(waited)
 		}
 	}
 	if gw == nil || !gw.Connected() {

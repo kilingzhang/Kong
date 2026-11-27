@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"kong/locales"
+
+	"kong/internal/pathfmt"
 )
 
 type agentCitationSelection struct {
@@ -571,7 +573,7 @@ func formatPanelSelectionCitation(sel chatSelectionContext, projectRoot string) 
 		return ""
 	}
 	if sel.Source.FilePath != "" {
-		displayPath := firstNonEmpty(agentRelPath(projectRoot, sel.Source.FilePath), displayHomePath(sel.Source.FilePath))
+		displayPath := firstNonEmpty(agentRelPath(projectRoot, sel.Source.FilePath), pathfmt.ShortenHome(sel.Source.FilePath))
 		header := displayPath
 		if sel.Source.StartLine > 0 {
 			if sel.Source.EndLine > sel.Source.StartLine {

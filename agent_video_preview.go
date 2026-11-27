@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/video"
 	"kong/locales"
+
+	"kong/internal/pathfmt"
 )
 
 type videoPreviewOpenOpts struct {
@@ -273,7 +275,7 @@ func (a *app) renderVideoPreviewStage(c *ui.Context, p uiPalette, tx locales.Mes
 				statusErrorIcon.standardView(c, p.Danger)
 				ui.Text(c, tx.FilePreviewVideoError()).FontSize(13).FontWeight(500).TextColor(white)
 				if errText != "" {
-					ui.Text(c, displayHomeText(errText)).FontSize(11.5).TextColor(whiteMuted).MaxWidth(420)
+					ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(11.5).TextColor(whiteMuted).MaxWidth(420)
 				}
 				if st.path != "" && a.winLifecycle.runtimeReady {
 					openExt := ui.ButtonBase(c.Key("kong-video-preview-ext")).Height(28).Padding(0, 12).Radius(7).Center().

@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/locales"
+
+	"kong/internal/client/previewfs"
 )
 
 // markdownFrontMatter is the YAML header of a Markdown file, as agent
@@ -117,7 +119,7 @@ func prettifyFrontMatterKey(key string) string {
 // parseMarkdownFrontMatterFS reads the header and checks a skill's package
 // through pfs, so a SKILL.md opened from a remote host lists and validates
 // its own references instead of this Mac's copy.
-func parseMarkdownFrontMatterFS(pfs previewFS, path, text string) *markdownFrontMatter {
+func parseMarkdownFrontMatterFS(pfs previewfs.FS, path, text string) *markdownFrontMatter {
 	text = strings.TrimPrefix(text, "\uFEFF")
 	lines := strings.Split(text, "\n")
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {

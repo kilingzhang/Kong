@@ -20,6 +20,8 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/internal/testpreview"
+
+	"kong/internal/client/gateway"
 )
 
 type wireMockProviderDriver struct {
@@ -128,7 +130,7 @@ type wireRecordedRPCCall struct {
 }
 
 type wireRecordingGatewayClient struct {
-	GatewayClient
+	gateway.Client
 	mu    sync.Mutex
 	calls []wireRecordedRPCCall
 }
@@ -137,7 +139,7 @@ func (r *wireRecordingGatewayClient) CallNode(ctx context.Context, nodeID, metho
 	r.mu.Lock()
 	r.calls = append(r.calls, wireRecordedRPCCall{NodeID: nodeID, Method: method})
 	r.mu.Unlock()
-	return r.GatewayClient.CallNode(ctx, nodeID, method, params, out)
+	return r.Client.CallNode(ctx, nodeID, method, params, out)
 }
 
 func (r *wireRecordingGatewayClient) hasCall(nodeID, method string) bool {
@@ -504,7 +506,7 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	}
 	t.Cleanup(func() { uiCli.Close(context.Background()) })
 
-	gwRec := &wireRecordingGatewayClient{GatewayClient: wrapKongdClient(uiCli)}
+	gwRec := &wireRecordingGatewayClient{Client: gateway.WrapKongdClient(uiCli)}
 	boot, err := gwRec.Bootstrap(ctx)
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetailsCtrlArgs) {
@@ -22,7 +24,7 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 	menuOpen := pv.tdMenusA.tdEnvMenuOpen
 	envBtn := ui.ButtonBase(c.Key("ws-row-env-" + blk.ID)).FillWidth().Label(envLabel)
 	if hasProj && root != "" {
-		envBtn.Tooltip(displayHomePath(root))
+		envBtn.Tooltip(pathfmt.ShortenHome(root))
 	}
 	a.styleThreadDetailsRow(c, envBtn, p, surf, menuOpen, false)
 	envBtn.Children(func() {
@@ -79,7 +81,7 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 							isActive := pItem.ID == proj.ID
 							row := ui.ButtonBase(c.Key("ws-env-proj-"+blk.ID+"-"+pItem.ID)).
 								FillWidth().Height(29).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
-								Label(itemLabel).Tooltip(displayHomePath(pItem.RootPath))
+								Label(itemLabel).Tooltip(pathfmt.ShortenHome(pItem.RootPath))
 							if isActive {
 								row.Background(surf.RowSelected)
 							} else if row.Hovered() {

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) showUpdateStatus() {
@@ -224,11 +226,11 @@ func (a *app) updateErrorDetail(tx locales.Messages) string {
 	case updateErrDisabled:
 		return tx.UpdatesStatusDevDisabled()
 	case updateErrCheck:
-		return displayHomeText(tx.UpdatesStatusErrorCheck(a.subsystems.updater.errDetail))
+		return pathfmt.ShortenHomeInText(tx.UpdatesStatusErrorCheck(a.subsystems.updater.errDetail))
 	case updateErrInstall:
-		return displayHomeText(tx.UpdatesStatusErrorInstall(a.subsystems.updater.errDetail))
+		return pathfmt.ShortenHomeInText(tx.UpdatesStatusErrorInstall(a.subsystems.updater.errDetail))
 	default:
-		return displayHomeText(a.subsystems.updater.errDetail)
+		return pathfmt.ShortenHomeInText(a.subsystems.updater.errDetail)
 	}
 }
 

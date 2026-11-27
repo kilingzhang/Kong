@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"kong/internal/kongd"
-	"kong/internal/kongd/sshtunnel"
+	"kong/internal/transport/sshtunnel"
 )
 
 func (a *app) startServerRuntime() {

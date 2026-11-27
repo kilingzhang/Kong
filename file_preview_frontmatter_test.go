@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/testpreview"
+
+	"kong/internal/client/previewfs"
 )
 
 func TestParseMarkdownFrontMatterSkill(t *testing.T) {
@@ -284,5 +286,5 @@ func TestFilePreviewSkillHeadlessSnapshots(t *testing.T) {
 // Markdown after it. It accepts the subset agent skills and site pages
 // use: top-level keys, quoted or folded values, and a metadata map.
 func parseMarkdownFrontMatter(path, text string) *markdownFrontMatter {
-	return parseMarkdownFrontMatterFS(noopPreviewFS{}, path, text)
+	return parseMarkdownFrontMatterFS(previewfs.NoopFS{}, path, text)
 }

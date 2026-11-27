@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) closeAllWindows() {
@@ -134,7 +136,7 @@ func (a *app) trayMenu() *mygo.Menu {
 		remoteLabel = address
 	}
 	submenu := []*mygo.MenuItem{
-		{ID: "tray-local-endpoint", Label: localLabel, Disabled: localEndpoint == "", ToolTip: displayHomePath(localEndpoint), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(localEndpoint) }},
+		{ID: "tray-local-endpoint", Label: localLabel, Disabled: localEndpoint == "", ToolTip: pathfmt.ShortenHome(localEndpoint), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(localEndpoint) }},
 		{ID: "tray-remote-address", Label: remoteLabel, Disabled: address == "", ToolTip: m.ServerRemoteAddress(), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(address) }},
 		{ID: "tray-pair", Label: m.ServerPair() + "…", Disabled: !a.canPairServer(), Click: func(*mygo.MenuItem, *mygo.Window) { a.showDevicesSettings(); a.createServerPairing() }},
 		mygo.Separator(),

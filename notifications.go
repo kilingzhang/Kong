@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 type statusNotificationPreferences struct {
@@ -344,8 +346,8 @@ func (p *notificationPreferences) activityPolicy(e ActivityEvent) (s *statusNoti
 }
 
 func (a *app) HandleActivity(e ActivityEvent) {
-	e.Title = displayHomeText(e.Title)
-	e.Body = displayHomeText(e.Body)
+	e.Title = pathfmt.ShortenHomeInText(e.Title)
+	e.Body = pathfmt.ShortenHomeInText(e.Body)
 	p := a.prefs.Notifications
 	s, inAppOnly := p.activityPolicy(e)
 	if s == nil || !s.Enabled {

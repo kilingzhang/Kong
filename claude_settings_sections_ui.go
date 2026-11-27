@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) renderClaudeComposerBanner(
@@ -98,7 +100,7 @@ func (a *app) renderClaudeMissingBinaryBanner(c *ui.Context, p uiPalette, tx loc
 	a.applyPillSurface(banner, c, p, 18, false)
 	banner.Children(func() {
 		renderPillStatusGlyph(c, "claude-missing-bin-glyph-"+blkKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, displayHomeText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
 		if !active {
 			instBtn := ui.ButtonBase(c.Key("claude-banner-install-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Accent).Label(tx.ClaudeBannerInstallAction())
@@ -586,7 +588,7 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p uiPalette, card ui.Color
 		if feedback != "" {
 			settingsRule(c, p)
 			ui.Row(c).Padding(8, 0).Children(func() {
-				ui.Text(c, displayHomeText(feedback)).FontSize(12).TextColor(p.Danger).Selectable()
+				ui.Text(c, pathfmt.ShortenHomeInText(feedback)).FontSize(12).TextColor(p.Danger).Selectable()
 			})
 		}
 	})

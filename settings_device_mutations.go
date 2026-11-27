@@ -7,7 +7,7 @@ import (
 	"github.com/skip2/go-qrcode"
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
-	"kong/internal/kongd/p2p"
+	"kong/internal/transport/p2p"
 	"strings"
 	"sync"
 	"time"

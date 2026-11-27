@@ -1,4 +1,4 @@
-package main
+package viewerhtml
 
 const deviceViewerHeadAndCanvasHTML = `<!doctype html>
 <html lang="en">
@@ -736,4 +736,4 @@ const deviceViewerHeadAndCanvasHTML = `<!doctype html>
     peer = cur;
 `
 
-const deviceViewerHTML = deviceViewerHeadAndCanvasHTML + deviceViewerWebRTCAndInputHTML
+const PageHTML = deviceViewerHeadAndCanvasHTML + deviceViewerWebRTCAndInputHTML

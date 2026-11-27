@@ -7,6 +7,8 @@ import (
 	"kong/internal/termsvc"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) bindTerminalConn(blockID string, gen uint64, conn *termsvc.StreamConn, info termsvc.SessionInfo, remote bool) {
@@ -634,5 +636,5 @@ func (a *app) handleTerminalServerEvent(evType string, data json.RawMessage) {
 }
 
 func formatTerminalShortCwd(cwd string) string {
-	return displayHomePath(cwd)
+	return pathfmt.ShortenHome(cwd)
 }

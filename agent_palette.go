@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 type paletteEntryKind int
@@ -459,7 +461,7 @@ func (a *app) collectQuickPaletteTerminals(pc paletteBuildCtx) []paletteEntry {
 			title:       title,
 			projectName: projName,
 			badge:       badge,
-			tooltip:     displayHomePath(a.terminalLiveCwd(v, blk)),
+			tooltip:     pathfmt.ShortenHome(a.terminalLiveCwd(v, blk)),
 			active:      win != nil && win.ID == wl.ActiveWindowID && targetBid == activeBlkID,
 			run: func() {
 				if win != nil {
@@ -608,7 +610,7 @@ func (a *app) collectQuickPaletteProjects(pc paletteBuildCtx) []paletteEntry {
 			continue
 		}
 		projID := proj.ID
-		sub := displayHomePath(proj.RootPath)
+		sub := pathfmt.ShortenHome(proj.RootPath)
 		if sub == "" {
 			sub = filepath.Base(proj.RootPath)
 		}

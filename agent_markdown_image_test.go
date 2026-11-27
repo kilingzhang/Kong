@@ -19,6 +19,8 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+
+	"kong/internal/client/gateway"
 )
 
 func encodeSolidTestPNG(t *testing.T, w, h int, c color.RGBA) []byte {
@@ -448,7 +450,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	a.server.client = localClient
 	a.server.connected = true
 	a.server.status = localBoot.ServerStatus
-	a.setActiveGateway(wrapKongdClient(localClient), localServerID, "Local", "local", 0)
+	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
 
 	hostARec := kongd.HostRecord{ID: "host:host-a", Label: "117"}
 

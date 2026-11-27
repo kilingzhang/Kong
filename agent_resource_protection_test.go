@@ -13,6 +13,8 @@ import (
 	"kong/internal/kongd"
 	"kong/internal/resourcediag"
 	"kong/internal/testpreview"
+
+	"kong/internal/client/gateway"
 )
 
 func TestSessionResourceComposerAndTimeline(t *testing.T) {
@@ -68,7 +70,7 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.server.client, a.server.connected, a.server.status = localClient, true, localBoot.ServerStatus
-	a.setActiveGateway(wrapKongdClient(localClient), localServerID, "Local", "local", 0)
+	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
 	a.gw.hosts = []kongd.HostRecord{record}
 	a.gw.nodes[host] = &meshNodeState{serverConnState: serverConnState{record: record, connected: true, status: ownerStatus, gen: 1}}
 	a.gw.mu.Lock()

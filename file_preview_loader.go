@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"io"
+	"kong/internal/client/previewfs"
 	"kong/internal/kongd"
 	"kong/internal/previewfmt"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) attachRemoteFilePreviewGit(serverID, path string, modTime time.Time, res fileLoadResult) fileLoadResult {
@@ -202,7 +205,7 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 	if totalSize == 0 {
 		totalSize = st.Size
 	}
-	res := classifyLoadedTextBytesFS(nodePreviewFS{ctx: ctx, gw: a.gateway(), nodeID: a.targetNodeID(serverID)}, path, totalSize, modTime, raw, truncated)
+	res := classifyLoadedTextBytesFS(previewfs.NodeFS{Ctx: ctx, Gateway: a.gateway(), NodeID: a.targetNodeID(serverID)}, path, totalSize, modTime, raw, truncated)
 	if res.text != "" {
 		res.tokens = estimateTextTokens(res.text)
 	}
@@ -319,10 +322,10 @@ func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
 }
 
 func classifyLoadedTextBytes(path string, size int64, modTime time.Time, raw []byte, truncated bool) fileLoadResult {
-	return classifyLoadedTextBytesFS(noopPreviewFS{}, path, size, modTime, raw, truncated)
+	return classifyLoadedTextBytesFS(previewfs.NoopFS{}, path, size, modTime, raw, truncated)
 }
 
-func classifyLoadedTextBytesFS(pfs previewFS, path string, size int64, modTime time.Time, raw []byte, truncated bool) fileLoadResult {
+func classifyLoadedTextBytesFS(pfs previewfs.FS, path string, size int64, modTime time.Time, raw []byte, truncated bool) fileLoadResult {
 	csvFile := isCSVPreviewExt(path)
 	sampleLen := min(len(raw), 8192)
 	if !csvFile && sampleLen > 0 && slices.Index(raw[:sampleLen], 0) >= 0 {
@@ -649,7 +652,7 @@ func filePreviewCrumbSegments(path, projectRoot string) (labels, dirs []string) 
 		}
 		return parts, dirs
 	}
-	display := filepath.ToSlash(displayHomePath(dirAbs))
+	display := filepath.ToSlash(pathfmt.ShortenHome(dirAbs))
 	if display == "" || display == "." || display == "/" {
 		return nil, nil
 	}
@@ -684,7 +687,7 @@ func splitDisplayPath(absPath, projectRoot string) (dirPart, basePart string) {
 		display = rel
 	}
 	if display == absPath {
-		display = displayHomePath(absPath)
+		display = pathfmt.ShortenHome(absPath)
 	}
 	dir := filepath.ToSlash(filepath.Dir(display))
 	if dir == "." || dir == "/" {

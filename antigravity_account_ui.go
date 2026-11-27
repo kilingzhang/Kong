@@ -6,6 +6,8 @@ import (
 	"kong/locales"
 	"strings"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) favoriteComposerModelRows(
@@ -255,7 +257,7 @@ func (a *app) renderRuntimeSetupBanners(
 		return
 	}
 	if agySt.Error != "" {
-		a.renderAgentNoticeBanner(c, p, "warning", displayHomeText(agySt.Error))
+		a.renderAgentNoticeBanner(c, p, "warning", pathfmt.ShortenHomeInText(agySt.Error))
 		return
 	}
 	if blk != nil {
@@ -293,7 +295,7 @@ func (a *app) renderSecondaryCLIAuthBanner(c *ui.Context, p uiPalette, tx locale
 	a.applyPillSurface(banner, c, p, 18, false)
 	banner.Children(func() {
 		renderPillStatusGlyph(c, "ext-cli-auth-glyph-"+engine, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, displayHomeText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
 
 		refreshBtn := ui.ButtonBase(c.Key("ext-cli-auth-refresh-"+serverID+"-"+engine)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerRefreshAction())
@@ -333,7 +335,7 @@ func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p uiPalette, t
 	a.applyPillSurface(banner, c, p, 18, false)
 	banner.Children(func() {
 		renderPillStatusGlyph(c, "agy-missing-bin-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, displayHomeText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
 
 		if binSt.Phase == agentsvc.BinaryPhaseDownloading || binSt.Phase == agentsvc.BinaryPhaseUpdating {
 			cancelBtn := ui.ButtonBase(c.Key("agy-banner-cancel-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -382,7 +384,7 @@ func (a *app) renderAntigravitySignInBanner(c *ui.Context, p uiPalette, tx local
 		if st.AuthState.Phase == agentsvc.AntigravityAuthPhaseFailed && strings.TrimSpace(st.AuthState.Message) != "" {
 			msg = st.AuthState.Message
 		}
-		ui.Text(c, displayHomeText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
 
 		signInBtn := ui.ButtonBase(c.Key("agy-banner-signin-btn-"+serverID)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Accent).Label(tx.AgyBannerSignInAction()).Disabled(a.agent.providerStat.agySettings.busy)
@@ -490,7 +492,7 @@ func (a *app) renderAntigravityWaitingAuthBanner(
 			})
 		}
 		if a.agent.providerStat.agySettings.feedbackErr != "" {
-			ui.Text(c, displayHomeText(a.agent.providerStat.agySettings.feedbackErr)).FontSize(11.5).TextColor(p.Danger).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(a.agent.providerStat.agySettings.feedbackErr)).FontSize(11.5).TextColor(p.Danger).Selectable()
 		}
 	})
 }
@@ -803,7 +805,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 		errText := firstNonEmptyUIString(form.feedbackErr, st.AuthState.Message, st.Error)
 		if errText != "" && (form.feedbackErr != "" || st.AuthState.Phase == agentsvc.AntigravityAuthPhaseFailed || st.Error != "") {
 			ui.Column(c.Key("agy-account-err")).FillWidth().Padding(0, 0, 8, 0).Children(func() {
-				ui.Text(c, displayHomeText(errText)).FontSize(11.5).TextColor(p.Danger).Selectable()
+				ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(11.5).TextColor(p.Danger).Selectable()
 			})
 		}
 	})

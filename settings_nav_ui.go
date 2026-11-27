@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strconv"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 type settingsNavRenderCtx struct {
@@ -542,7 +544,7 @@ func (a *app) renderSettingsFloatingErrorBanner(c *ui.Context, sc *settingsNavRe
 	// Errors float below the header instead of sitting at the top of the
 	// scrolled page: they stay visible on long pages and never shift the
 	// control the user just used.
-	if errText := displayHomeText(a.settingsErrorText(tx)); errText != "" {
+	if errText := pathfmt.ShortenHomeInText(a.settingsErrorText(tx)); errText != "" {
 		errTop := m.SettingsTitleRowHeight + 1
 		if inWindow && stacked {
 			errTop = 8

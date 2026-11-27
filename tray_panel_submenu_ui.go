@@ -5,6 +5,8 @@ import (
 	"kong/locales"
 	"math"
 	"time"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) trayServerSubmenuView(c *ui.Context) {
@@ -327,7 +329,7 @@ func (a *app) traySubmenuItems(c *ui.Context, _ *ui.Theme, p uiPalette, tx local
 	items := a.traySubmenuActions(tx)
 	items[0].render = func(b ui.Element, _ bool, _, _ float32, fg, muted, badgeFg, badgeBg ui.Color) {
 		trayEndpointRow(c, b, trayEndpointRowOpts{
-			label: tx.ServerLocalEndpoint(), value: displayHomePath(localEndpoint),
+			label: tx.ServerLocalEndpoint(), value: pathfmt.ShortenHome(localEndpoint),
 			notAvail: tx.ServerNotAvailable(), copiedText: tx.ServerCopied(), copied: localCopied,
 			fg: fg, muted: muted, badgeFg: badgeFg, badgeBg: badgeBg,
 		})

@@ -1,13 +1,12 @@
-package main
+package pathfmt
 
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-func TestDisplayHomePath(t *testing.T) {
+func TestShortenHome(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		t.Skip("home directory unavailable")
@@ -35,14 +34,14 @@ func TestDisplayHomePath(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := displayHomePath(tc.in); got != tc.want {
-				t.Fatalf("displayHomePath(%q) = %q, want %q", tc.in, got, tc.want)
+			if got := ShortenHome(tc.in); got != tc.want {
+				t.Fatalf("ShortenHome(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
 	}
 }
 
-func TestDisplayHomeText(t *testing.T) {
+func TestShortenHomeInText(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		t.Skip("home directory unavailable")
@@ -80,29 +79,9 @@ func TestDisplayHomeText(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := displayHomeText(tc.in); got != tc.want {
-				t.Fatalf("displayHomeText(%q) = %q, want %q", tc.in, got, tc.want)
+			if got := ShortenHomeInText(tc.in); got != tc.want {
+				t.Fatalf("ShortenHomeInText(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
-	}
-}
-
-func TestAgentRelPathShortensHomePathsOutsideProject(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		t.Skip("home directory unavailable")
-	}
-	projectRoot := filepath.Join(home, "Kong")
-	outside := filepath.Join(home, "Library", "Application Support", "Kong", "server.sock")
-
-	got := agentRelPath(projectRoot, outside)
-	if got != "~/Library/Application Support/Kong/server.sock" {
-		t.Fatalf("codexRelPath outside project = %q, want home-abbreviated path", got)
-	}
-	if strings.Contains(got, home) {
-		t.Fatalf("codexRelPath leaked the full home path: %q", got)
-	}
-	if inside := agentRelPath(projectRoot, filepath.Join(projectRoot, "main.go")); inside != "main.go" {
-		t.Fatalf("codexRelPath inside project = %q, want %q", inside, "main.go")
 	}
 }

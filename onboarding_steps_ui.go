@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"kong/internal/pathfmt"
 )
 
 func (a *app) renderOnboardingWelcomeStep(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, disableMotion, compact bool) {
@@ -399,7 +401,7 @@ func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p uiPalette,
 					}
 					ui.Text(c, a.projectDisplayName(tx, proj)).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
 					if proj.RootPath != "" {
-						ui.Text(c, displayHomePath(proj.RootPath)).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+						ui.Text(c, pathfmt.ShortenHome(proj.RootPath)).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 					}
 				} else {
 					ui.Text(c, tx.OnboardingProjectEmpty()).FontSize(12.5).TextColor(tones.Secondary).SingleLine()
