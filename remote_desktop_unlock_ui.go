@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongd"
 	"kong/locales"
+	"runtime"
 	"strconv"
 	"time"
 )
@@ -19,6 +20,11 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 	zoom := st.zoom
 	if zoom < 1 {
 		zoom = 1
+	}
+	if ev.Kind != ui.InputZoom {
+		if handled, res := a.remoteDesktopHandleZoomModeInput(st, ev, view, zoom); handled {
+			return res
+		}
 	}
 
 	switch ev.Kind {
@@ -69,9 +75,15 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		if ev.Button < 0 || ev.Button > 2 {
 			return false
 		}
-		x, y, ok := remoteDesktopNormalizedPointWithViewport(ev.X, ev.Y, view, st.decoder.frameW, st.decoder.frameH, zoom, st.softKB.panX, st.softKB.panY)
-		if !ok {
-			return false
+		var x, y float64
+		if runtime.GOOS == "windows" && st.viewportHUD.pointerLocked {
+			x, y = st.cursorClip.cursorNX, st.cursorClip.cursorNY
+		} else {
+			var ok bool
+			x, y, ok = remoteDesktopNormalizedPointWithViewport(ev.X, ev.Y, view, st.decoder.frameW, st.decoder.frameH, zoom, st.softKB.panX, st.softKB.panY)
+			if !ok {
+				return false
+			}
 		}
 		btn := remoteDesktopButtonName(ev.Button)
 		clicks := ev.Clicks
@@ -134,12 +146,15 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 			a.invalidateAllWindows()
 			return true
 		}
+		if a.remoteDesktopHandleLockedPointerMove(st, ev, view, zoom) {
+			return true
+		}
 		if !st.leaseInput.pressActive {
 			if ev.Pointer == ui.PointerTouch {
 				return false
 			}
 			now := time.Now()
-			if now.Sub(st.cursorClip.lastHoverAt) < 16*time.Millisecond {
+			if now.Sub(st.cursorClip.lastHoverAt) < 8*time.Millisecond {
 				return true
 			}
 			x, y, ok := remoteDesktopNormalizedPointWithViewport(ev.X, ev.Y, view, st.decoder.frameW, st.decoder.frameH, zoom, st.softKB.panX, st.softKB.panY)
@@ -248,7 +263,9 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		}
 		if !st.leaseInput.pressTouch {
 			x, y := st.leaseInput.pressNX, st.leaseInput.pressNY
-			if px, py, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, view, st.decoder.frameW, st.decoder.frameH, zoom, st.softKB.panX, st.softKB.panY); ok {
+			if runtime.GOOS == "windows" && st.viewportHUD.pointerLocked {
+				x, y = st.cursorClip.cursorNX, st.cursorClip.cursorNY
+			} else if px, py, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, view, st.decoder.frameW, st.decoder.frameH, zoom, st.softKB.panX, st.softKB.panY); ok {
 				x, y = px, py
 			}
 			btn := st.leaseInput.pressButton
@@ -317,7 +334,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 			return false
 		}
 		var x, y float64
-		if st.cursorClip.trackpadMode {
+		if st.cursorClip.trackpadMode || (runtime.GOOS == "windows" && st.viewportHUD.pointerLocked) {
 			x, y = st.cursorClip.cursorNX, st.cursorClip.cursorNY
 		} else {
 			var ok bool
@@ -333,39 +350,43 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 			Kind: "scroll", DisplayID: displayID, X: x, Y: y,
 			DeltaX: float64(ev.DX) * scale, DeltaY: float64(ev.DY) * scale,
-			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
+			Precise: ev.Precise, Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 		}})
 		return true
 
 	case ui.InputText:
-		if !controlling || st.target.Kind != "display" || ev.Text == "" {
+		if !controlling || st.target.Kind != "display" || remoteDesktopIsControlText(ev.Text) {
 			return false
 		}
-		if ev.Mods&(ui.Super|ui.Ctrl) != 0 || st.softKB.modifiers["cmd"] || st.softKB.modifiers["ctrl"] {
+		if ev.Mods&(ui.Super|ui.Ctrl|ui.Alt) != 0 || st.softKB.modifiers["cmd"] || st.softKB.modifiers["ctrl"] || st.softKB.modifiers["alt"] {
 			return false
 		}
 		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 			Kind: "text", DisplayID: displayID, Text: ev.Text,
 		}})
+		a.remoteDesktopConsumeStickyModifiers()
 		return true
 
 	case ui.InputKeyDown, ui.InputKeyUp:
 		if !controlling || st.target.Kind != "display" {
 			return false
 		}
+		if ev.Kind == ui.InputKeyDown && runtime.GOOS == "windows" && st.viewportHUD.pointerLocked && ev.Mods&(ui.Ctrl|ui.Alt) == (ui.Ctrl|ui.Alt) {
+			st.viewportHUD.pointerLockDesired = false
+			a.releaseRemoteDesktopPointerLock()
+			a.invalidateAllWindows()
+			return true
+		}
 		name := remoteDesktopKeyName(ev.Key)
 		if name == "" {
 			return false
 		}
 		mods := remoteDesktopEventModifiers(st, ev.Mods)
-		hasCmd := false
-		for _, m := range mods {
-			if m == "cmd" {
-				hasCmd = true
-				break
-			}
+		if remoteDesktopKeyShouldUseTextInput(ev.Key, mods) {
+			return true
 		}
-		if ev.Kind == ui.InputKeyDown && hasCmd && name == "v" && !st.cursorClip.clipboardSyncDisabled {
+		hasPrimary := remoteDesktopHasPrimaryClipboardMod(st.status.Platform, mods)
+		if ev.Kind == ui.InputKeyDown && hasPrimary && name == "v" && !st.cursorClip.clipboardSyncDisabled {
 			a.remoteDesktopSyncClipboardToHost()
 		}
 		kind := "key_down"
@@ -376,7 +397,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 			Kind: kind, DisplayID: displayID, Key: name,
 			Modifiers: mods,
 		}})
-		if ev.Kind == ui.InputKeyUp && hasCmd && (name == "c" || name == "x") && !st.cursorClip.clipboardSyncDisabled {
+		if ev.Kind == ui.InputKeyUp && hasPrimary && (name == "c" || name == "x") && !st.cursorClip.clipboardSyncDisabled {
 			go func() {
 				time.Sleep(150 * time.Millisecond)
 				a.remoteDesktopPullClipboardFromHost()

@@ -176,6 +176,7 @@ func (st *remoteDesktopState) clearVideoSurface() {
 	st.decoder.decoderConfigured = false
 	st.decoder.hasDecodedFrame = false
 	st.surface = nil
+	st.decoder.videoBitmap = nil
 	st.decoder.frameW, st.decoder.frameH = 0, 0
 }
 
@@ -213,6 +214,7 @@ func (st *remoteDesktopState) teardownLocalWith(closeClient bool) {
 	st.decoder.decoderConfigured = false
 	st.decoder.hasDecodedFrame = false
 	st.surface = nil
+	st.decoder.videoBitmap = nil
 	st.decoder.jpeg = nil
 	st.decoder.frameW, st.decoder.frameH = 0, 0
 	st.decoder.measuredFPS = 0
@@ -230,6 +232,7 @@ func (st *remoteDesktopState) teardownLocalWith(closeClient bool) {
 	st.appShot.occlusionGen++
 	st.appShot.aspectSized = false
 	st.softKB.hasLastInteraction = false
+	st.cursorClip.pointerLock.release()
 	st.viewportHUD.pointerLocked = false
 	st.viewportHUD.pointerLockDesired = false
 	st.viewportHUD.zoomMode = false

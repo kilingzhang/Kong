@@ -78,6 +78,9 @@ func (a *app) bindRemoteDesktopLifecycle() {
 			if cur.leaseID != "" && len(cur.softKB.modifiers) > 0 {
 				releaseRemoteKeys(cur.client, cur.sessionID, cur.leaseID, cur.softKB.modifiers, cur.target.DisplayID)
 			}
+			cur.cursorClip.pointerLock.release()
+			cur.viewportHUD.pointerLocked = false
+			cur.viewportHUD.pointerLockHintUntil = time.Time{}
 			// Keep desktop streams live across focus shifts (dedicated window,
 			// embedded split pane, and settings dialog); only pause on hide or
 			// mobile background so resizing/blurring never drops the stream.
@@ -85,7 +88,10 @@ func (a *app) bindRemoteDesktopLifecycle() {
 				a.pauseRemoteDesktop(true)
 			}
 		}),
-		w.OnHide(func() { a.pauseRemoteDesktop(true) }),
+		w.OnHide(func() {
+			a.releaseRemoteDesktopPointerLock()
+			a.pauseRemoteDesktop(true)
+		}),
 		w.OnFocus(func() { a.resumeRemoteDesktop() }),
 		w.OnShow(func() { a.resumeRemoteDesktop() }),
 	)
@@ -126,9 +132,13 @@ func (a *app) pauseRemoteDesktop(forBackground bool) {
 	st.stream = nil
 	st.svc = nil
 	st.surface = nil
+	st.decoder.videoBitmap = nil
 	st.decoder.jpeg = nil
 	st.leaseID = ""
 	st.sessionID = ""
+	st.cursorClip.pointerLock.release()
+	st.viewportHUD.pointerLocked = false
+	st.viewportHUD.pointerLockHintUntil = time.Time{}
 	st.phase = remoteDesktopReady
 	closeRemoteHostStreamAsync(stream)
 	if svc != nil {
@@ -474,7 +484,7 @@ func remoteDesktopCaptureOptionsForQuality(client *kongd.Client, target kongd.Re
 		return opts
 	}
 	opts.Mode = kongd.RemoteHostCaptureLive
-	useHEVC := client != nil && client.SupportsFeature(kongd.FeatureRemoteHostHEVCV1)
+	useHEVC := client != nil && client.SupportsFeature(kongd.FeatureRemoteHostHEVCV1) && remoteview.SupportsHEVC()
 	if useHEVC {
 		opts.Codec = kongd.RemoteHostCodecHEVC
 	} else {
@@ -520,7 +530,7 @@ func (a *app) startRemoteDesktopTarget(target kongd.RemoteHostTarget, snapshot b
 	client := st.client
 	oldSession := st.sessionID
 	oldLease := st.leaseID
-	hadFrame := st.phase == remoteDesktopStreaming && (st.decoder.jpeg != nil || st.surface != nil)
+	hadFrame := st.phase == remoteDesktopStreaming && (st.decoder.jpeg != nil || st.surface != nil || st.decoder.videoBitmap != nil)
 	closeRemoteHostStreamAsync(st.stream)
 	if !hadFrame {
 		if st.svc != nil {
@@ -531,6 +541,7 @@ func (a *app) startRemoteDesktopTarget(target kongd.RemoteHostTarget, snapshot b
 		st.decoder.decoderConfigured = false
 		st.decoder.hasDecodedFrame = false
 		st.surface = nil
+		st.decoder.videoBitmap = nil
 		st.decoder.jpeg = nil
 		st.phase = remoteDesktopConnecting
 		st.switching = false
@@ -634,7 +645,7 @@ func (a *app) handleRemoteDesktopStartFailure(gen uint64, client *kongd.Client, 
 		st.busy = false
 		if !snapshot && !remoteDesktopErrorIsTerminal(err) && st.targetValid() {
 			if delay, ok := st.nextAutoRecoverDelay(); ok {
-				if st.surface != nil || st.decoder.jpeg != nil {
+				if st.surface != nil || st.decoder.videoBitmap != nil || st.decoder.jpeg != nil {
 					st.switching = true
 				} else {
 					st.phase = remoteDesktopConnecting
@@ -700,10 +711,20 @@ func (a *app) attachRemoteHostStream(p remoteHostStreamAttachParams) {
 	})
 	stream.OnClipboardImage(func(png []byte) {
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-			if st.stream != stream || st.cursorClip.clipboardSyncDisabled || len(png) == 0 || st.svc == nil {
+			if st.stream != stream || st.cursorClip.clipboardSyncDisabled || len(png) == 0 {
 				return
 			}
-			if err := st.svc.WriteClipboardImage(png); err == nil {
+			wrote := false
+			if st.svc != nil {
+				if err := st.svc.WriteClipboardImage(png); err == nil {
+					wrote = true
+				}
+			}
+			if !wrote && st.cursorClip.writeClipboardImage != nil {
+				st.cursorClip.writeClipboardImage(png)
+				wrote = true
+			}
+			if wrote {
 				a.remoteDesktopShowToast(a.msg().RemoteDesktopToastClipboardImagePulled())
 			}
 		})

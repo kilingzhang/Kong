@@ -3,7 +3,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -16,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongd"
@@ -1457,5 +1460,257 @@ func TestRemoteDesktopMobilePairingStageClosableAndNoTextInputAutoFocus(t *testi
 	tt.Frame()
 	if a.remoteDesktopState().open {
 		t.Fatal("expected Close button in mobile App Mode pairing stage to dismiss Remote Desktop")
+	}
+}
+
+type fakeSinkRemoteViewService struct {
+	fakeRemoteViewService
+	onFrame func()
+	yuvW    int
+	yuvH    int
+	hasYUV  bool
+	clipErr error
+}
+
+func (f *fakeSinkRemoteViewService) Surface() (remoteview.Surface, error) {
+	return nil, errors.ErrUnsupported
+}
+func (f *fakeSinkRemoteViewService) ReadClipboardImage() ([]byte, error) {
+	if f.clipErr != nil {
+		return nil, f.clipErr
+	}
+	return nil, nil
+}
+func (f *fakeSinkRemoteViewService) WriteClipboardImage([]byte) error { return f.clipErr }
+func (f *fakeSinkRemoteViewService) AttachFrameSink(onFrame func())   { f.onFrame = onFrame }
+func (f *fakeSinkRemoteViewService) SupportsCodec(codec string) bool {
+	return codec == "h264"
+}
+func (f *fakeSinkRemoteViewService) Decode(data []byte, keyframe bool, pts int64) error {
+	if err := f.fakeRemoteViewService.Decode(data, keyframe, pts); err != nil {
+		return err
+	}
+	f.hasYUV = true
+	return nil
+}
+func (f *fakeSinkRemoteViewService) ApplyLatestFrame(bmp *ui.Bitmap) (int, int, bool) {
+	if !f.hasYUV || bmp == nil {
+		return 0, 0, false
+	}
+	f.hasYUV = false
+	w, h := f.yuvW, f.yuvH
+	if w <= 0 || h <= 0 {
+		w, h = 4, 4
+	}
+	yPlane := make([]byte, w*h)
+	uvPlane := make([]byte, w*((h+1)/2))
+	for i := range yPlane {
+		yPlane[i] = 200
+	}
+	for i := range uvPlane {
+		uvPlane[i] = 128
+	}
+	bmp.UpdateYUV(&ui.YUVImage{
+		Format:  ui.NV12,
+		Width:   w,
+		Height:  h,
+		Planes:  [3][]byte{yPlane, uvPlane},
+		Strides: [3]int{w, w},
+		Matrix:  ui.BT709,
+	})
+	return w, h, true
+}
+
+func TestRemoteDesktopFrameSinkYUVAndZoomMode(t *testing.T) {
+	a := newRemoteHostUITestApp(t)
+	st := a.remoteDesktopState()
+	svc := &fakeSinkRemoteViewService{yuvW: 4, yuvH: 4}
+	st.open = true
+	st.gen = 1
+	st.label = "win-client"
+	st.phase = remoteDesktopStreaming
+	st.codec = kongd.RemoteHostCodecH264
+	st.stream = &kongd.RemoteHostStream{}
+	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.leaseID = "lease_1"
+	st.decoder.newSvc = func() (remoteview.Service, error) { return svc, nil }
+
+	okCfg, okDec := a.applyRemoteDesktopFrame(st, nil, st.stream, remoteDesktopFrame{
+		codec:     kongd.RemoteHostCodecH264,
+		configure: true,
+		width:     4,
+		height:    4,
+		avcc:      []byte{1, 0x64, 0, 0x28, 0xff},
+		data:      []byte{0, 0, 0, 2, 0x65, 0x88},
+		keyframe:  true,
+		pts:       100,
+	})
+	if !okCfg || !okDec {
+		t.Fatalf("applyRemoteDesktopFrame = (%v, %v), want (true, true)", okCfg, okDec)
+	}
+	if st.surface != nil {
+		t.Fatal("FrameSink mode must keep st.surface == nil")
+	}
+	if st.decoder.jpeg != nil {
+		t.Fatal("FrameSink mode must not populate JPEG bitmap")
+	}
+	if st.decoder.videoBitmap == nil || !st.decoder.hasDecodedFrame || st.decoder.frameW != 4 || st.decoder.frameH != 4 {
+		t.Fatalf("unexpected decoder bitmap state: bmp=%v hasFrame=%v %dx%d",
+			st.decoder.videoBitmap != nil, st.decoder.hasDecodedFrame, st.decoder.frameW, st.decoder.frameH)
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.remoteDesktopWindowView(c)
+	}, 960, 600)
+	tt.Frame()
+
+	// Exercise Zoom Mode: double-click toggles 1x -> 2x, drag pans, scroll wheel zooms.
+	st.viewportHUD.zoomMode = true
+	view := ui.Rect{W: 960, H: 560}
+	if !a.remoteDesktopInput(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 2, X: 480, Y: 280}, view) {
+		t.Fatal("double-click in zoom mode was not handled")
+	}
+	if st.zoom < 1.99 {
+		t.Fatalf("zoom after double-click = %v, want 2.0", st.zoom)
+	}
+	if !a.remoteDesktopInput(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 1, X: 400, Y: 240}, view) {
+		t.Fatal("pointer down for pan drag in zoom mode was not handled")
+	}
+	if !a.remoteDesktopInput(ui.InputEvent{Kind: ui.InputPointerMove, X: 496, Y: 296}, view) {
+		t.Fatal("pointer move for pan drag in zoom mode was not handled")
+	}
+	if st.softKB.panX <= 0 || st.softKB.panY <= 0 {
+		t.Fatalf("expected positive pan offsets after right/down drag, got (%v, %v)", st.softKB.panX, st.softKB.panY)
+	}
+	a.remoteDesktopInput(ui.InputEvent{Kind: ui.InputPointerUp, Button: 0}, view)
+	prevZoom := st.zoom
+	if !a.remoteDesktopInput(ui.InputEvent{Kind: ui.InputScroll, X: 480, Y: 280, DY: -2}, view) || st.zoom <= prevZoom {
+		t.Fatalf("scroll wheel zoom-in failed: prev=%v cur=%v", prevZoom, st.zoom)
+	}
+	if !a.remoteDesktopInput(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 2, X: 480, Y: 280}, view) {
+		t.Fatal("second double-click reset in zoom mode was not handled")
+	}
+	if st.zoom != 1.0 || st.softKB.panX != 0 || st.softKB.panY != 0 {
+		t.Fatalf("expected reset to fit (1.0, 0, 0), got zoom=%v pan=(%v,%v)", st.zoom, st.softKB.panX, st.softKB.panY)
+	}
+}
+
+func TestRemoteDesktopCrossOSModifiersAndNoDoubleType(t *testing.T) {
+	if got := remoteDesktopMapModifiersForOS("windows", "darwin", ui.Ctrl|ui.Shift); !reflect.DeepEqual(got, []string{"cmd", "shift"}) {
+		t.Fatalf("windows->darwin Ctrl+Shift = %v, want [cmd shift]", got)
+	}
+	if got := remoteDesktopMapModifiersForOS("windows", "", ui.Ctrl|ui.Super); !reflect.DeepEqual(got, []string{"cmd", "ctrl"}) {
+		t.Fatalf("windows->empty Ctrl+Super = %v, want [cmd ctrl]", got)
+	}
+	if got := remoteDesktopMapModifiersForOS("windows", "windows", ui.Ctrl|ui.Alt); !reflect.DeepEqual(got, []string{"ctrl", "alt"}) {
+		t.Fatalf("windows->windows Ctrl+Alt = %v, want [ctrl alt]", got)
+	}
+	if !remoteDesktopHasPrimaryClipboardMod("darwin", []string{"cmd"}) || remoteDesktopHasPrimaryClipboardMod("windows", []string{"cmd"}) {
+		t.Fatal("primary clipboard modifier mismatch")
+	}
+	if !remoteDesktopHasPrimaryClipboardMod("windows", []string{"ctrl"}) {
+		t.Fatal("windows host must use ctrl as primary clipboard modifier")
+	}
+	if !remoteDesktopKeyShouldUseTextInput(ui.KeyA, nil) || !remoteDesktopKeyShouldUseTextInput(ui.KeyA, []string{"shift"}) {
+		t.Fatal("printable key without command/ctrl/alt must delegate to text input")
+	}
+	if remoteDesktopKeyShouldUseTextInput(ui.KeyA, []string{"cmd"}) || remoteDesktopKeyShouldUseTextInput(ui.KeyA, []string{"ctrl"}) {
+		t.Fatal("hotkey with cmd/ctrl must go through key_down/key_up")
+	}
+	if remoteDesktopKeyShouldUseTextInput(ui.KeyEnter, nil) || remoteDesktopKeyShouldUseTextInput(ui.KeySpace, nil) {
+		t.Fatal("control/navigation keys must go through key_down/key_up")
+	}
+
+	a := newRemoteHostUITestApp(t)
+	st := a.remoteDesktopState()
+	st.open = true
+	st.phase = remoteDesktopStreaming
+	st.stream = &kongd.RemoteHostStream{}
+	st.leaseID = "lease_1"
+	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.softKB.modifiers = map[string]bool{"shift": true}
+
+	view := ui.Rect{W: 800, H: 600}
+	if !a.remoteDesktopInput(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyA}, view) {
+		t.Fatal("InputKeyDown(KeyA) not handled")
+	}
+	// Sticky shift must still be armed because KeyA key_down delegated to InputText.
+	if !st.softKB.modifiers["shift"] {
+		t.Fatal("InputKeyDown(KeyA) unexpectedly emitted key event instead of deferring to InputText")
+	}
+	if !a.remoteDesktopInput(ui.InputEvent{Kind: ui.InputText, Text: "A"}, view) {
+		t.Fatal("InputText(\"A\") not handled")
+	}
+	if st.softKB.modifiers["shift"] {
+		t.Fatal("InputText should consume sticky shift modifier")
+	}
+	if a.remoteDesktopInput(ui.InputEvent{Kind: ui.InputText, Text: " "}, view) {
+		t.Fatal("control whitespace InputText(\" \") should be ignored so KeySpace does not double type")
+	}
+}
+
+func TestRemoteDesktopIMEClientAndClipboardImageFallback(t *testing.T) {
+	a := newRemoteHostUITestApp(t)
+	st := a.remoteDesktopState()
+	svc := &fakeSinkRemoteViewService{clipErr: errors.ErrUnsupported}
+	st.open = true
+	st.gen = 1
+	st.phase = remoteDesktopStreaming
+	st.stream = &kongd.RemoteHostStream{}
+	st.svc = svc
+	st.leaseID = "lease_1"
+	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.cursorClip.cursorNX, st.cursorClip.cursorNY = 0.5, 0.5
+	st.decoder.frameW, st.decoder.frameH = 1920, 1080
+	st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = 960, 540
+
+	client := a.ensureRemoteDesktopIMEClient(st)
+	client.SetMarkedText(nil, "ni", ui.TextInputRange{Start: 2, End: 2})
+	if rng, ok := client.MarkedRange(); !ok || rng.Start != 0 || rng.End != 2 {
+		t.Fatalf("MarkedRange = (%+v, %v), want (0..2, true)", rng, ok)
+	}
+	if txt, _ := client.TextForRange(ui.TextInputRange{Start: 0, End: 2}); txt != "ni" {
+		t.Fatalf("TextForRange = %q, want \"ni\"", txt)
+	}
+	if rect, _, ok := client.BoundsForRange(ui.TextInputRange{}); !ok || rect.W <= 0 || rect.H <= 0 {
+		t.Fatalf("BoundsForRange = (%+v, %v), want valid anchor rect", rect, ok)
+	}
+	client.ReplaceText(nil, "你好")
+	if _, ok := client.MarkedRange(); ok {
+		t.Fatal("ReplaceText should clear marked composition state")
+	}
+
+	var buf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := buf.Bytes()
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.remoteDesktopWindowView(c)
+	}, 960, 600)
+	tt.Frame()
+	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, pngBytes))))
+	tt.Frame()
+
+	// st.svc.ReadClipboardImage returns ErrUnsupported; fallback reads from MyGo Services.
+	a.remoteDesktopSyncClipboardToHost()
+	if st.softKB.toastText != a.msg().RemoteDesktopToastClipboardImageSent() {
+		t.Fatalf("toast after image sync = %q, want %q", st.softKB.toastText, a.msg().RemoteDesktopToastClipboardImageSent())
+	}
+
+	// Verify writeClipboardImage fallback writes PNG back to MyGo clipboard.
+	tt.SetClipboardData(transfer.TextData("clear"))
+	tt.Frame()
+	if st.cursorClip.writeClipboardImage == nil {
+		t.Fatal("writeClipboardImage not bound")
+	}
+	st.cursorClip.writeClipboardImage(pngBytes)
+	tt.Frame()
+	gotPNG := st.cursorClip.readClipboardImage()
+	if !bytes.Equal(gotPNG, pngBytes) {
+		t.Fatalf("roundtrip clipboard PNG len = %d, want %d", len(gotPNG), len(pngBytes))
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongd"
 	"kong/locales"
@@ -23,9 +24,7 @@ func (a *app) remoteDesktopDialog(c *ui.Context, p uiPalette) {
 	}
 	st.syncTelemetryFlags()
 	tx := a.tx(c)
-	services := c.Services()
-	st.cursorClip.readClipboard = services.ReadClipboard
-	st.cursorClip.writeClipboard = services.WriteClipboard
+	bindRemoteDesktopClipboardServices(st, c.Services())
 	closePanel := func() { a.closeRemoteDesktop(true) }
 
 	if a.remoteDesktopUseMobileStage(c) {
@@ -57,6 +56,7 @@ func (a *app) remoteDesktopDesktopStage(c *ui.Context, p uiPalette, tx locales.M
 func (a *app) remoteDesktopDesktopStageMode(c *ui.Context, p uiPalette, tx locales.Messages, nativeWindow bool, embedded bool, paneW float32, closePanel func(), popOut func()) {
 	st := a.remoteDesktopState()
 	a.ensureRemoteDesktopDefaultViewMode(c)
+	bindRemoteDesktopClipboardServices(st, c.Services())
 	ch := remoteDesktopChrome(p)
 	controlling := st.phase == remoteDesktopStreaming && st.leaseID != ""
 	a.syncRemoteDesktopNativeInteraction()
@@ -86,7 +86,7 @@ func (a *app) remoteDesktopDesktopStageMode(c *ui.Context, p uiPalette, tx local
 		rightInset = 8
 		barHeight = 36
 		barGap = 5
-	} else if nativeWindow && !a.isRemoteDesktopFullScreen() {
+	} else if nativeWindow && runtime.GOOS == "darwin" && !a.isRemoteDesktopFullScreen() {
 		leftInset = 78 // Clear macOS traffic lights cleanly.
 	}
 
@@ -294,8 +294,8 @@ func (a *app) remoteDesktopDesktopStageMode(c *ui.Context, p uiPalette, tx local
 					})
 				}
 
-				// 2c. Pointer Lock toggle (macOS native CGAssociateMouseAndMouseCursorPosition + Ctrl+Option release).
-				if !a.isRDToolbarItemHidden("pointer_lock") && runtime.GOOS == "darwin" && controlling && st.target.Kind == "display" {
+				// 2c. Pointer Lock toggle (macOS native CGAssociateMouseAndMouseCursorPosition + Windows ClipCursor).
+				if !a.isRDToolbarItemHidden("pointer_lock") && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && controlling && st.target.Kind == "display" {
 					a.rdChromeIconBtn(c, "rd-pointer-lock-btn", ch, rdPointerLockIcon, tx.RemoteDesktopPointerLock(), st.viewportHUD.pointerLockDesired, false, func() {
 						st.viewportHUD.pointerLockDesired = !st.viewportHUD.pointerLockDesired
 						if st.viewportHUD.pointerLockDesired {
@@ -837,4 +837,26 @@ func (a *app) rdTargetRow(c *ui.Context, key string, ch rdChromePalette, title, 
 		})
 	})
 	btn.OnClick(onClick)
+}
+
+func bindRemoteDesktopClipboardServices(st *remoteDesktopState, services ui.Services) {
+	if st == nil {
+		return
+	}
+	st.cursorClip.readClipboard = services.ReadClipboard
+	st.cursorClip.writeClipboard = services.WriteClipboard
+	st.cursorClip.readClipboardImage = func() []byte {
+		d := services.ReadClipboardData(transfer.PNG)
+		b, err := d.Read(transfer.PNG)
+		if err != nil || len(b) == 0 {
+			return nil
+		}
+		return b
+	}
+	st.cursorClip.writeClipboardImage = func(png []byte) {
+		if len(png) == 0 {
+			return
+		}
+		services.WriteClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, png))))
+	}
 }

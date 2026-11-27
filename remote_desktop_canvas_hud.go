@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongd"
 	"kong/locales"
@@ -192,9 +193,9 @@ func (a *app) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePalette, tx
 
 			ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
 
-			// Local Input Method (IME) toggle so macOS Pinyin/Japanese candidate
-			// window pops up locally and commits text to the remote Mac.
-			if runtime.GOOS == "darwin" {
+			// Local Input Method (IME) toggle so Pinyin/Japanese candidate
+			// window pops up locally and commits text to the remote host.
+			if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 				imeRow := ui.ButtonBase(c.Key("rd-cmd-local-ime")).FillWidth().Height(28).Padding(0, 8).Radius(7).
 					AlignItems(ui.Center).Label(tx.RemoteDesktopLocalIME()).AccessSelected(st.cursorClip.localIME)
 				if imeRow.Hovered() {
@@ -484,11 +485,17 @@ func (a *app) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx locales.
 func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette, tx locales.Messages, showVirtualCursor bool) {
 	st := a.remoteDesktopState()
 	a.syncRemoteDesktopNativeInteraction()
+	controlling := st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display"
 	surface := ui.Box(c.Key("remote-desktop-surface")).
 		Bind(&st.cursorClip.canvasHandle).
 		Grow(1).FillWidth().MinHeight(120).
-		Background(ui.Hex("#000000")).Clip().
-		Cursor(remoteDesktopUICursor(st.cursorClip.cursorShape)).
+		Background(ui.Hex("#000000")).Clip()
+	if st.surface == nil && controlling && st.cursorClip.localIME {
+		surface.HandleTextInput(a.ensureRemoteDesktopIMEClient(st))
+	} else {
+		surface.HandleTextInput(nil)
+	}
+	surface.Cursor(remoteDesktopUICursor(st.cursorClip.cursorShape)).
 		Focusable().Label(tx.RemoteDesktopSurfaceLabel())
 	if st.cursorClip.canvasPendingFocus && st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen {
 		st.cursorClip.canvasPendingFocus = false
@@ -529,6 +536,23 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette
 		if bounds.W > 0 && bounds.H > 0 {
 			st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = bounds.W, bounds.H
 		}
+		dropOver := false
+		if st.surface == nil && controlling {
+			if files := surface.DroppedFiles(); len(files) > 0 {
+				a.remoteDesktopUploadDroppedFiles(files)
+			}
+			dropOpts := transfer.DropOptions{
+				Formats:    []transfer.Format{transfer.URIList, transfer.FileList},
+				Operations: transfer.Copy,
+			}
+			if drop, ok := ui.DropData(surface, dropOpts); ok {
+				if paths := remoteDesktopTransferPaths(drop.Data); len(paths) > 0 {
+					a.remoteDesktopUploadDroppedFiles(paths)
+				}
+			}
+			_, dataOver := ui.DataDragOver(surface, dropOpts)
+			dropOver = surface.FileDragOver() || dataOver
+		}
 		switch {
 		case st.surface != nil && st.codec.IsVideo():
 			// Embed the native open-screen-sharing RemoteSurface directly so AppKit
@@ -536,6 +560,23 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette
 			// pointer-lock, and hardware keyboard events natively, while MyGo
 			// overlays rendered below sit in Covers above it.
 			ui.NativeView(c, st.surface).Fill()
+			if st.stream != nil && !st.decoder.hasDecodedFrame && !st.switching {
+				ui.Box(c.Key("rd-awaiting-frame-overlay")).Absolute().Fill().IgnoreInput(true).Center().Children(func() {
+					ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
+						renderPixelOrbitSpinner(c, 22, true, uiColors(true), a.agentMotionDisabled(c))
+						ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(12).TextColor(ch.fgMuted)
+					})
+				})
+			}
+		case st.surface == nil && st.svc != nil && st.codec.IsVideo():
+			if st.decoder.videoBitmap != nil {
+				img := ui.Image(c, st.decoder.videoBitmap).Fill().Fit(ui.Contain)
+				if zoom := max(1.0, st.zoom); zoom > 1.001 && bounds.W > 0 && bounds.H > 0 {
+					txPan := float32(st.softKB.panX * float64(bounds.W))
+					tyPan := float32(st.softKB.panY * float64(bounds.H))
+					img.TransformOrigin(0.5, 0.5).Scale(float32(zoom), float32(zoom)).Translate(txPan, tyPan)
+				}
+			}
 			if st.stream != nil && !st.decoder.hasDecodedFrame && !st.switching {
 				ui.Box(c.Key("rd-awaiting-frame-overlay")).Absolute().Fill().IgnoreInput(true).Center().Children(func() {
 					ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -677,7 +718,7 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette
 		}
 
 		// Native Drag-and-Drop "Send to remote Desktop" visual overlay.
-		if st.cursorClip.dropHover {
+		if st.cursorClip.dropHover || dropOver {
 			ui.Box(c.Key("rd-drop-overlay")).Absolute().Fill().IgnoreInput(true).
 				Padding(12).Background(ui.RGBA(12, 16, 28, 0.56)).Center().Children(func() {
 				ui.Box(c).Fill().Radius(14).Border(2, ch.accent).Center().Children(func() {

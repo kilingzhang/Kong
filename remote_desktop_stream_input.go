@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/egoist/mygo/ui"
+	"image"
 	"image/jpeg"
 	"kong/internal/kongd"
 	"kong/internal/remoteview"
@@ -234,7 +235,7 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongd.Client, stream *ko
 				}
 				if !snapshot && st.targetValid() {
 					if delay, ok := st.nextAutoRecoverDelay(); ok {
-						if st.surface != nil || st.decoder.jpeg != nil {
+						if st.surface != nil || st.decoder.videoBitmap != nil || st.decoder.jpeg != nil {
 							st.switching = true
 						} else {
 							st.phase = remoteDesktopConnecting
@@ -396,6 +397,25 @@ func (a *app) ensureRemoteDesktopVideoService(st *remoteDesktopState) error {
 		_ = svc.SetAudioEnabled(st.avDisplay.audioEnabled && st.phase == remoteDesktopStreaming)
 		st.softKB.hasLastInteraction = false
 		a.bindRemoteDesktopNativeInput(st.gen, svc)
+		if sink, ok := svc.(remoteview.FrameSink); ok {
+			var pendingPresent atomic.Bool
+			gen := st.gen
+			sink.AttachFrameSink(func() {
+				if !pendingPresent.CompareAndSwap(false, true) {
+					return
+				}
+				a.postHubUIUpdate(func() {
+					pendingPresent.Store(false)
+					cur := a.remoteDesktopState()
+					if !cur.open || cur.gen != gen || cur.svc != svc {
+						return
+					}
+					if a.presentRemoteDesktopSinkFrame(cur, sink) {
+						a.invalidateRemoteDesktopWindow()
+					}
+				})
+			})
+		}
 		if surface, err := svc.Surface(); err == nil {
 			st.surface = surface
 		}
@@ -470,12 +490,34 @@ func (a *app) applyRemoteDesktopFrame(st *remoteDesktopState, client *kongd.Clie
 		st.detail = err.Error()
 		return st.decoder.decoderConfigured && st.decoder.svcVisible, false
 	}
+	if sink, ok := st.svc.(remoteview.FrameSink); ok {
+		a.presentRemoteDesktopSinkFrame(st, sink)
+	}
 	st.decoder.hasDecodedFrame = true
 	if st.detail != "" && st.detail != "control_lease_conflict" && st.detail != "accessibility_required" && st.detail != "needs_restart" && st.detail != "window" {
 		st.detail = ""
 	}
 	_ = client
 	return st.decoder.decoderConfigured && st.decoder.svcVisible, true
+}
+
+func (a *app) presentRemoteDesktopSinkFrame(st *remoteDesktopState, sink remoteview.FrameSink) bool {
+	if st == nil || sink == nil {
+		return false
+	}
+	if st.decoder.videoBitmap == nil {
+		st.decoder.videoBitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
+	}
+	w, h, updated := sink.ApplyLatestFrame(st.decoder.videoBitmap)
+	if !updated {
+		return false
+	}
+	st.decoder.frameW, st.decoder.frameH = w, h
+	st.decoder.hasDecodedFrame = true
+	if st.detail != "" && st.detail != "control_lease_conflict" && st.detail != "accessibility_required" && st.detail != "needs_restart" && st.detail != "window" {
+		st.detail = ""
+	}
+	return true
 }
 
 func remoteDesktopMergeModifiers(st *remoteDesktopState, nativeMods []string) []string {
@@ -546,22 +588,25 @@ trigger:
 func (a *app) syncRemoteDesktopNativeInteraction() {
 	st := a.remoteDesktopState()
 	st.syncTelemetryFlags()
-	if st.svc == nil {
-		return
-	}
 	embeddedUnfocused := a.isEmbeddedRemoteDesktop() && !a.isEmbeddedRemoteDesktopFocused()
 	activelyControlling := st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display"
 	canAutoAcquire := a.remoteDesktopCanAutoAcquire(st)
 	isAppMode := a.remoteDesktopIsAppMode(st)
+	chromeBlocking := st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen || st.menusA.mobileSheetOpen || st.unlockUI.unlockModalOpen || embeddedUnfocused || (isAppMode && st.appLib.appModeHome)
+	pointerLockDesired := st.viewportHUD.pointerLockDesired && !embeddedUnfocused && !(isAppMode && st.appLib.appModeHome)
+	a.syncRemoteDesktopWindowsPointerLock(st, activelyControlling, pointerLockDesired, chromeBlocking)
+	if st.svc == nil {
+		return
+	}
 	next := remoteview.InteractionState{
 		Controlling:       activelyControlling,
 		ObserveOnly:       !activelyControlling && !canAutoAcquire,
 		ZoomMode:          st.viewportHUD.zoomMode,
-		PointerLock:       st.viewportHUD.pointerLockDesired && !embeddedUnfocused && !(isAppMode && st.appLib.appModeHome),
+		PointerLock:       pointerLockDesired,
 		TrackpadMode:      st.cursorClip.trackpadMode,
 		AppMode:           isAppMode,
 		CursorShape:       st.cursorClip.cursorShape,
-		ChromeBlocking:    st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen || st.menusA.mobileSheetOpen || st.unlockUI.unlockModalOpen || embeddedUnfocused || (isAppMode && st.appLib.appModeHome),
+		ChromeBlocking:    chromeBlocking,
 		NaturalScrolling:  true,
 		LocalIME:          st.cursorClip.localIME,
 		ShowCursorOverlay: runtime.GOOS == "ios" || !a.isDesktopPlatform() || st.leaseID == "",

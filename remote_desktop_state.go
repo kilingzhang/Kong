@@ -27,6 +27,7 @@ type rdDecoderSurfaceState struct {
 	svcVisible        bool
 	decoderConfigured bool
 	hasDecodedFrame   bool
+	videoBitmap       *ui.Bitmap
 	jpeg              *ui.Bitmap
 	preferJPEG        bool
 	userViewOnly      bool
@@ -75,6 +76,10 @@ type rdCursorClipboardState struct {
 	lastClipboard         string
 	readClipboard         func() string
 	writeClipboard        func(string)
+	readClipboardImage    func() []byte
+	writeClipboardImage   func([]byte)
+	imeClient             ui.TextInputClient
+	pointerLock           rdWinPointerLock
 	canvasHandle          ui.Handle
 	canvasPendingFocus    bool
 	clipboardSyncDisabled bool
