@@ -30,9 +30,11 @@ func NewInMemoryAgentDispatcher(svc *agentsvc.Service) *InMemoryAgentDispatcher 
 	srv := &Server{
 		agent:     svc,
 		goMethods: make(map[string]goMethodEntry),
-		agentSubs: make(map[string]map[*controlConn]struct{}),
-		connSubs:  make(map[*controlConn]map[string]struct{}),
 		clients:   make(map[string]*clientState),
+		agentSubState: agentSubscriptionState{
+			agentSubs: make(map[string]map[*controlConn]struct{}),
+			connSubs:  make(map[*controlConn]map[string]struct{}),
+		},
 	}
 	if svc != nil {
 		goalMod := goal.New(svc)

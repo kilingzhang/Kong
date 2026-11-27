@@ -628,7 +628,7 @@ func (m *ExtensionManager) ryugiPreviewRunning(ctx context.Context, projectRoot 
 	if err != nil {
 		return false
 	}
-	client := *m.httpObserveCl
+	client := *m.rtHooks.httpObserveCl
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := client.Do(req)
 	if err != nil {
@@ -657,7 +657,7 @@ func (m *ExtensionManager) subscribeRyugiReview(ctx context.Context, sid, projec
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Ryugi-Project", url.QueryEscape(projectRoot))
-	client := *m.httpObserveCl
+	client := *m.rtHooks.httpObserveCl
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := client.Do(req)
 	if err != nil {
@@ -699,7 +699,7 @@ func (m *ExtensionManager) postRyugiEndpoint(projectRoot, endpointPath string, p
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Ryugi-Project", url.QueryEscape(projectRoot))
-	resp, err := m.httpObserveCl.Do(req)
+	resp, err := m.rtHooks.httpObserveCl.Do(req)
 	if err == nil && resp != nil {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()

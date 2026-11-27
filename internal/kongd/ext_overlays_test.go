@@ -201,8 +201,10 @@ func newTestOverlayRPCServer(t *testing.T) *Server {
 	}
 	s := &Server{
 		goMethods: make(map[string]goMethodEntry),
-		agentSubs: make(map[string]map[*controlConn]struct{}),
 		overlays:  store,
+		agentSubState: agentSubscriptionState{
+			agentSubs: make(map[string]map[*controlConn]struct{}),
+		},
 	}
 	s.registerExtensionMethods()
 	return s

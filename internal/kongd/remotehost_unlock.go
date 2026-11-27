@@ -42,7 +42,7 @@ func currentHostUsername() string {
 
 func (m *RemoteHostManager) rfbUnlockAddr() string {
 	m.mu.Lock()
-	addr := m.unlockRFBAddr
+	addr := m.unlockState.unlockRFBAddr
 	m.mu.Unlock()
 	if strings.TrimSpace(addr) != "" {
 		return addr
@@ -66,8 +66,8 @@ func (m *RemoteHostManager) syncKeepAwake() {
 
 func (m *RemoteHostManager) loadUnlockPasswordCached(ctx context.Context) string {
 	m.mu.Lock()
-	if m.unlockPasswordCached {
-		pw := m.unlockPassword
+	if m.unlockState.unlockPasswordCached {
+		pw := m.unlockState.unlockPassword
 		m.mu.Unlock()
 		return pw
 	}
@@ -88,8 +88,8 @@ func (m *RemoteHostManager) loadUnlockPasswordCached(ctx context.Context) string
 		return ""
 	}
 	m.mu.Lock()
-	m.unlockPassword = pw
-	m.unlockPasswordCached = true
+	m.unlockState.unlockPassword = pw
+	m.unlockState.unlockPasswordCached = true
 	m.mu.Unlock()
 	return pw
 }
@@ -101,18 +101,18 @@ func (m *RemoteHostManager) hasUnlockPassword() bool {
 func (m *RemoteHostManager) screenSharingEnabledCached() bool {
 	now := m.now()
 	m.mu.Lock()
-	if !m.screenSharingChecked.IsZero() && now.Sub(m.screenSharingChecked) < remoteHostScreenSharingCacheTTL {
-		v := m.screenSharingListening
+	if !m.unlockState.screenSharingChecked.IsZero() && now.Sub(m.unlockState.screenSharingChecked) < remoteHostScreenSharingCacheTTL {
+		v := m.unlockState.screenSharingListening
 		m.mu.Unlock()
 		return v
 	}
-	addr := m.unlockRFBAddr
+	addr := m.unlockState.unlockRFBAddr
 	m.mu.Unlock()
 
 	listening := probeLocalScreenSharing(addr)
 	m.mu.Lock()
-	m.screenSharingListening = listening
-	m.screenSharingChecked = now
+	m.unlockState.screenSharingListening = listening
+	m.unlockState.screenSharingChecked = now
 	m.mu.Unlock()
 	return listening
 }
@@ -146,8 +146,8 @@ func (m *RemoteHostManager) ConfigureUnlock(ctx context.Context, subj remoteHost
 			}
 		}
 		m.mu.Lock()
-		m.unlockPassword = ""
-		m.unlockPasswordCached = true
+		m.unlockState.unlockPassword = ""
+		m.unlockState.unlockPasswordCached = true
 		m.mu.Unlock()
 	} else if cfg.Password != nil {
 		pw := *cfg.Password
@@ -156,8 +156,8 @@ func (m *RemoteHostManager) ConfigureUnlock(ctx context.Context, subj remoteHost
 				_ = kc.DeleteUnlockPassword(ctx, account)
 			}
 			m.mu.Lock()
-			m.unlockPassword = ""
-			m.unlockPasswordCached = true
+			m.unlockState.unlockPassword = ""
+			m.unlockState.unlockPasswordCached = true
 			m.mu.Unlock()
 		} else {
 			if hasKC {
@@ -166,9 +166,9 @@ func (m *RemoteHostManager) ConfigureUnlock(ctx context.Context, subj remoteHost
 				}
 			}
 			m.mu.Lock()
-			m.unlockPassword = pw
-			m.unlockPasswordCached = true
-			m.unlockLastFailAt = time.Time{}
+			m.unlockState.unlockPassword = pw
+			m.unlockState.unlockPasswordCached = true
+			m.unlockState.unlockLastFailAt = time.Time{}
 			m.mu.Unlock()
 		}
 	}
@@ -186,7 +186,7 @@ func (m *RemoteHostManager) ConfigureUnlock(ctx context.Context, subj remoteHost
 	if cfg.KeepAwake != nil {
 		m.settings.KeepAwake = *cfg.KeepAwake
 	}
-	enableSystemUnlock := subj.isLocal() && m.settings.AutoUnlockEnabled && cfg.Password != nil && *cfg.Password != "" && !isTestProcess() && strings.TrimSpace(m.unlockRFBAddr) == ""
+	enableSystemUnlock := subj.isLocal() && m.settings.AutoUnlockEnabled && cfg.Password != nil && *cfg.Password != "" && !isTestProcess() && strings.TrimSpace(m.unlockState.unlockRFBAddr) == ""
 	err := m.saveSettingsLocked()
 	m.audit.Write(RemoteHostAuditRecord{
 		Event: "unlock.configure", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID, Result: "ok",
@@ -207,7 +207,7 @@ func (m *RemoteHostManager) ConfigureUnlock(ctx context.Context, subj remoteHost
 		// Sharing) in a single step so the user never manages separate daemons.
 		_ = ensureSystemUnlockReady(ctx, m.serverDir, bundlePath, m.stateDir)
 		m.mu.Lock()
-		m.screenSharingChecked = time.Time{}
+		m.unlockState.screenSharingChecked = time.Time{}
 		m.mu.Unlock()
 	}
 	return m.Status(subj), nil
@@ -252,14 +252,14 @@ func (m *RemoteHostManager) TryAutoUnlockWithRequest(ctx context.Context, subj r
 		return RemoteHostUnlockResult{Unlocked: false, Detail: "auto_unlock_disabled"}, nil
 	}
 
-	m.unlockMu.Lock()
-	defer m.unlockMu.Unlock()
+	m.unlockState.unlockMu.Lock()
+	defer m.unlockState.unlockMu.Unlock()
 
 	if !m.env.screenLocked() {
 		return RemoteHostUnlockResult{Unlocked: true, Method: "already_unlocked"}, nil
 	}
 	now := m.now()
-	if !explicitPassword && !m.unlockLastFailAt.IsZero() && now.Sub(m.unlockLastFailAt) < remoteHostUnlockFailCooldown {
+	if !explicitPassword && !m.unlockState.unlockLastFailAt.IsZero() && now.Sub(m.unlockState.unlockLastFailAt) < remoteHostUnlockFailCooldown {
 		return RemoteHostUnlockResult{Unlocked: false, Detail: "cooldown"}, nil
 	}
 
@@ -285,37 +285,44 @@ func (m *RemoteHostManager) TryAutoUnlockWithRequest(ctx context.Context, subj r
 			_ = kc.SaveUnlockPassword(ctx, account, password)
 		}
 		m.mu.Lock()
-		m.unlockPassword = password
-		m.unlockPasswordCached = true
+		m.unlockState.unlockPassword = password
+		m.unlockState.unlockPasswordCached = true
 		m.settings.AutoUnlockEnabled = true
 		_ = m.saveSettingsLocked()
 		m.mu.Unlock()
 	}
 
 	// Channel 1: macOS built-in Screen Sharing (screensharingd on 127.0.0.1:5900)
-	// via RFB 3.8 + Apple ARD (Type 30). Works on all modern macOS versions.
+	// via RFB 3.8 + Apple ARD (Type 30), with an independent timeout budget so
+	// timing out never starves the native HID fallback below.
 	var lastErr error
 	addr := m.rfbUnlockAddr()
 	if probeLocalScreenSharing(addr) {
-		if err := unlockViaLocalRFB(ctx, addr, currentHostUsername(), password, m.env.screenLocked); err == nil {
-			m.unlockLastFailAt = time.Time{}
+		rfbCtx, rfbCancel := context.WithTimeout(ctx, 4*time.Second)
+		err := unlockViaLocalRFB(rfbCtx, addr, currentHostUsername(), password, m.env.screenLocked)
+		rfbCancel()
+		if err == nil {
+			m.unlockState.unlockLastFailAt = time.Time{}
 			saveOnSuccess()
 			m.audit.Write(RemoteHostAuditRecord{
 				Event: "remotehost.auto_unlock", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
 				Result: "ok", Detail: "rfb_ard",
 			})
 			return RemoteHostUnlockResult{Unlocked: true, Method: "rfb_ard"}, nil
-		} else {
-			lastErr = err
 		}
+		lastErr = err
 	}
 
 	// Channel 2: Native HID / LoginWindow fallback (effective when Kong Server
 	// runs in LoginWindow session or screensaver wake).
 	if nb, ok := backend.(remoteHostNativeUnlockBackend); ok && nb != nil {
-		if err := nb.UnlockWithPassword(ctx, password); err == nil {
-			if waitUnlocked(ctx, m.env.screenLocked, 2500*time.Millisecond) {
-				m.unlockLastFailAt = time.Time{}
+		hidCtx, hidCancel := context.WithTimeout(ctx, 4*time.Second)
+		err := nb.UnlockWithPassword(hidCtx, password)
+		if err == nil {
+			unlocked := waitUnlocked(hidCtx, m.env.screenLocked, 2500*time.Millisecond)
+			hidCancel()
+			if unlocked {
+				m.unlockState.unlockLastFailAt = time.Time{}
 				saveOnSuccess()
 				m.audit.Write(RemoteHostAuditRecord{
 					Event: "remotehost.auto_unlock", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
@@ -326,12 +333,15 @@ func (m *RemoteHostManager) TryAutoUnlockWithRequest(ctx context.Context, subj r
 			if lastErr == nil {
 				lastErr = errors.New("macOS remained locked after native unlock attempt")
 			}
-		} else if lastErr == nil {
-			lastErr = err
+		} else {
+			hidCancel()
+			if lastErr == nil {
+				lastErr = err
+			}
 		}
 	}
 
-	m.unlockLastFailAt = m.now()
+	m.unlockState.unlockLastFailAt = m.now()
 	detail := "unlock_failed"
 	if lastErr != nil {
 		detail = lastErr.Error()
@@ -432,7 +442,7 @@ func (m *RemoteHostManager) OpenScreenSharingSettings(subj remoteHostSubject) er
 		return err
 	}
 	m.mu.Lock()
-	m.screenSharingChecked = time.Time{}
+	m.unlockState.screenSharingChecked = time.Time{}
 	m.mu.Unlock()
 	if err := openScreenSharingSettings(); err != nil {
 		return NewAPIError(ErrCodeInternal, 500, err.Error())

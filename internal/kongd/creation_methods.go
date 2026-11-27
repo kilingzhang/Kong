@@ -5,16 +5,14 @@ package kongd
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"kong/internal/agentsvc"
+	"kong/internal/creation"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-
-	"kong/internal/agentsvc"
-	"kong/internal/creation"
 )
 
 type creationBundleInfo struct {
@@ -35,11 +33,27 @@ type creationBundleInfo struct {
 }
 
 type creationRuntime struct {
-	mu                  sync.Mutex
+	mu                sync.Mutex
+	install           creationInstallState
+	dirtyOpMu         sync.Mutex
+	loaded            bool
+	bundle            creationBundleInfo
+	buildRunning      bool
+	buildStage        string
+	buildProgress     float64
+	buildDetail       string
+	buildError        string
+	buildLog          string
+	buildCancel       context.CancelFunc
+	worktreeDirty     bool
+	dirtyChecking     bool
+	dirtyWaitCh       chan struct{}
+	lastBroadcastJSON string
+	migratedKey       string
+}
+
+type creationInstallState struct {
 	sourceOpMu          sync.Mutex
-	dirtyOpMu           sync.Mutex
-	loaded              bool
-	bundle              creationBundleInfo
 	sourceInstalling    bool
 	sourceStage         string
 	sourceProgress      float64
@@ -50,18 +64,6 @@ type creationRuntime struct {
 	toolchainProgress   float64
 	toolchainError      string
 	toolchainCancel     context.CancelFunc
-	buildRunning        bool
-	buildStage          string
-	buildProgress       float64
-	buildDetail         string
-	buildError          string
-	buildLog            string
-	buildCancel         context.CancelFunc
-	worktreeDirty       bool
-	dirtyChecking       bool
-	dirtyWaitCh         chan struct{}
-	lastBroadcastJSON   string
-	migratedKey         string
 }
 
 func fileExistsRegular(path string) bool {
@@ -237,8 +239,8 @@ func (s *Server) maybeRunUpgradeMigration() {
 }
 
 func (s *Server) ensureCreationSourceSync(ctx context.Context, force bool, onProgress func(stage string, frac float64, detail string)) (creationBundleInfo, error) {
-	s.creation.sourceOpMu.Lock()
-	defer s.creation.sourceOpMu.Unlock()
+	s.creation.install.sourceOpMu.Lock()
+	defer s.creation.install.sourceOpMu.Unlock()
 
 	b, _ := s.updateCreationBundleInfo(creationBundleInfo{})
 	ver := b.BundleVersion
@@ -260,17 +262,17 @@ func (s *Server) ensureCreationSourceSync(ctx context.Context, force bool, onPro
 	}
 	s.creation.mu.Lock()
 	s.creation.migratedKey = b.BundleVersion + ":" + b.BundleSrcSHA256
-	s.creation.sourceError = ""
+	s.creation.install.sourceError = ""
 	s.creation.mu.Unlock()
 	return b, nil
 }
 
 func (s *Server) ensureCreationSourceWithBroadcast(ctx context.Context, force bool) (creationBundleInfo, error) {
 	s.creation.mu.Lock()
-	s.creation.sourceInstalling = true
-	s.creation.sourceStage = "starting"
-	s.creation.sourceProgress = 0
-	s.creation.sourceError = ""
+	s.creation.install.sourceInstalling = true
+	s.creation.install.sourceStage = "starting"
+	s.creation.install.sourceProgress = 0
+	s.creation.install.sourceError = ""
 	s.creation.mu.Unlock()
 	s.maybeBroadcastCreationChanged()
 
@@ -279,9 +281,9 @@ func (s *Server) ensureCreationSourceWithBroadcast(ctx context.Context, force bo
 	b, err := s.ensureCreationSourceSync(ctx, force, func(stage string, frac float64, _ string) {
 		pct := int(math.Round(frac * 100))
 		s.creation.mu.Lock()
-		stageChanged := s.creation.sourceStage != stage
-		s.creation.sourceStage = stage
-		s.creation.sourceProgress = frac
+		stageChanged := s.creation.install.sourceStage != stage
+		s.creation.install.sourceStage = stage
+		s.creation.install.sourceProgress = frac
 		s.creation.mu.Unlock()
 		if stageChanged || (pct != lastPct && time.Since(lastPush) >= 200*time.Millisecond) {
 			lastPush = time.Now()
@@ -291,14 +293,14 @@ func (s *Server) ensureCreationSourceWithBroadcast(ctx context.Context, force bo
 	})
 
 	s.creation.mu.Lock()
-	s.creation.sourceInstalling = false
+	s.creation.install.sourceInstalling = false
 	if err != nil {
-		s.creation.sourceStage = "failed"
-		s.creation.sourceError = err.Error()
+		s.creation.install.sourceStage = "failed"
+		s.creation.install.sourceError = err.Error()
 	} else {
-		s.creation.sourceStage = "ready"
-		s.creation.sourceProgress = 1
-		s.creation.sourceError = ""
+		s.creation.install.sourceStage = "ready"
+		s.creation.install.sourceProgress = 1
+		s.creation.install.sourceError = ""
 	}
 	s.creation.mu.Unlock()
 	s.maybeBroadcastCreationChanged()
@@ -423,14 +425,14 @@ func (s *Server) buildCreationStatus() creation.StatusSnapshot {
 
 func (s *Server) buildCreationStatusLocked() creation.StatusSnapshot {
 	b := s.loadBundleInfoLocked()
-	srcInstalling := s.creation.sourceInstalling
-	srcStage := s.creation.sourceStage
-	srcProgress := s.creation.sourceProgress
-	srcErr := s.creation.sourceError
-	tcInstalling := s.creation.toolchainInstalling
-	tcStage := s.creation.toolchainStage
-	tcProgress := s.creation.toolchainProgress
-	tcErr := s.creation.toolchainError
+	srcInstalling := s.creation.install.sourceInstalling
+	srcStage := s.creation.install.sourceStage
+	srcProgress := s.creation.install.sourceProgress
+	srcErr := s.creation.install.sourceError
+	tcInstalling := s.creation.install.toolchainInstalling
+	tcStage := s.creation.install.toolchainStage
+	tcProgress := s.creation.install.toolchainProgress
+	tcErr := s.creation.install.toolchainError
 	bRunning := s.creation.buildRunning
 	bStage := s.creation.buildStage
 	bProgress := s.creation.buildProgress
@@ -590,11 +592,11 @@ func (s *Server) maybeBroadcastCreationChanged() creation.StatusSnapshot {
 
 func (s *Server) shutdownCreation() {
 	s.creation.mu.Lock()
-	srcCancel := s.creation.sourceCancel
-	tcCancel := s.creation.toolchainCancel
+	srcCancel := s.creation.install.sourceCancel
+	tcCancel := s.creation.install.toolchainCancel
 	bCancel := s.creation.buildCancel
-	s.creation.sourceCancel = nil
-	s.creation.toolchainCancel = nil
+	s.creation.install.sourceCancel = nil
+	s.creation.install.toolchainCancel = nil
 	s.creation.buildCancel = nil
 	s.creation.mu.Unlock()
 	if srcCancel != nil {
@@ -622,672 +624,4 @@ func (s *Server) handleAgentSessionEventForCreation(ev agentsvc.SessionEvent) {
 			}()
 		}
 	}
-}
-
-func (s *Server) startCreationBuildAsync(title, promptSummary, featureID, testPkg string, skipTests bool) (creation.StatusSnapshot, *APIError) {
-	s.creation.mu.Lock()
-	if s.creation.buildRunning {
-		s.creation.mu.Unlock()
-		return creation.StatusSnapshot{}, NewAPIError(ErrCodeConflict, 409, "a creation build is already in progress")
-	}
-	b := s.loadBundleInfoLocked()
-	bCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	s.creation.buildRunning = true
-	s.creation.buildStage = "gate0_boundary"
-	s.creation.buildProgress = 0.02
-	s.creation.buildDetail = ""
-	s.creation.buildError = ""
-	s.creation.buildLog = ""
-	s.creation.buildCancel = cancel
-	s.creation.mu.Unlock()
-
-	snap := s.maybeBroadcastCreationChanged()
-	go func() {
-		defer cancel()
-		var logAccum strings.Builder
-		lastStage := ""
-		lastPct := -1
-		lastPush := time.Time{}
-
-		cfg := creation.VerifyBuildConfig{
-			StateDir:      s.cfg.StateDir,
-			BundleVersion: b.BundleVersion,
-			BundleSrcSHA:  b.BundleSrcSHA256,
-			BundleID:      b.BundleID,
-			TeamID:        b.TeamID,
-			HelpersDir:    b.HelpersDir,
-			TestPkgSpec:   strings.TrimSpace(testPkg),
-			SkipGate1Test: skipTests,
-			WithE2E:       b.WithE2E,
-			OnProgress: func(stage string, progress float64, detail string, logChunk string) {
-				s.creation.mu.Lock()
-				if logChunk != "" {
-					logAccum.WriteString(logChunk)
-					if !strings.HasSuffix(logChunk, "\n") {
-						logAccum.WriteByte('\n')
-					}
-					rawLog := logAccum.String()
-					const maxBuildLogBytes = 32 * 1024
-					if len(rawLog) > maxBuildLogBytes {
-						rawLog = "...\n" + rawLog[len(rawLog)-maxBuildLogBytes:]
-					}
-					s.creation.buildLog = rawLog
-				}
-				stageChanged := stage != "" && stage != lastStage
-				if stage != "" {
-					s.creation.buildStage = stage
-					lastStage = stage
-				}
-				if progress > s.creation.buildProgress {
-					if progress > 1 {
-						progress = 1
-					}
-					s.creation.buildProgress = progress
-				}
-				if detail != "" {
-					s.creation.buildDetail = detail
-				}
-				curPct := int(math.Round(s.creation.buildProgress * 100))
-				s.creation.mu.Unlock()
-
-				now := time.Now()
-				pctChanged := curPct != lastPct
-				if stageChanged || (pctChanged && now.Sub(lastPush) >= 120*time.Millisecond) || now.Sub(lastPush) >= 250*time.Millisecond {
-					lastPush = now
-					lastPct = curPct
-					s.maybeBroadcastCreationChanged()
-				}
-			},
-		}
-
-		receipt, fullLog, buildErr := creation.RunVerifyAndBuild(bCtx, cfg)
-		if buildErr == nil && receipt != nil {
-			if featureID != "" {
-				if _, aErr := creation.MarkFeatureAdapted(s.cfg.StateDir, featureID, receipt); aErr != nil {
-					buildErr = fmt.Errorf("record adapted feature: %w", aErr)
-				}
-			} else if deltas, dErr := creation.WorktreeDiff(s.cfg.StateDir); dErr == nil && len(deltas) > 0 {
-				recTitle := strings.TrimSpace(title)
-				summary := strings.TrimSpace(promptSummary)
-				if recTitle == "" && s.agent != nil {
-					if sess, _, ok := s.findCreationSession(); ok {
-						trimmed := strings.TrimSpace(sess.Title)
-						switch trimmed {
-						case "", "创造模式", "Creation Mode", agentsvc.CreationProjectName:
-						default:
-							recTitle = trimmed
-						}
-					}
-				}
-				if recTitle == "" {
-					recTitle = fmt.Sprintf("Workshop Item %s", receipt.BuildID)
-				}
-				if _, rErr := creation.RecordFeatureFromWorktree(s.cfg.StateDir, creation.RecordFeatureRequest{
-					Title:         recTitle,
-					PromptSummary: summary,
-					Receipt:       receipt,
-				}); rErr != nil {
-					buildErr = fmt.Errorf("record feature patch: %w", rErr)
-				}
-			}
-		}
-
-		s.creation.mu.Lock()
-		s.creation.buildRunning = false
-		s.creation.buildCancel = nil
-		s.creation.buildDetail = ""
-		if fullLog != "" {
-			const maxBuildLogBytes = 32 * 1024
-			if len(fullLog) > maxBuildLogBytes {
-				fullLog = "...\n" + fullLog[len(fullLog)-maxBuildLogBytes:]
-			}
-			s.creation.buildLog = fullLog
-		}
-		if buildErr != nil {
-			s.creation.buildStage = "failed"
-			s.creation.buildError = buildErr.Error()
-		} else {
-			s.creation.buildStage = "pending_ready"
-			s.creation.buildProgress = 1
-			s.creation.buildError = ""
-		}
-		s.creation.mu.Unlock()
-		s.refreshWorktreeDirty()
-		s.maybeBroadcastCreationChanged()
-	}()
-	return snap, nil
-}
-
-func (s *Server) dispatchCreationMethod(ctx context.Context, p Principal, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
-	isLocalOwner := sameUserManagement(p) || p.Transport == "internal"
-	if method != "creation.status" && !isLocalOwner {
-		return nil, NewAPIError(ErrCodeRefused, 403, "Creation Mode mutations require a same-user Unix peer.")
-	}
-	switch method {
-	case "creation.status":
-		var in creationBundleInfo
-		if len(payload) > 0 && string(payload) != "{}" {
-			if !isLocalOwner {
-				return nil, NewAPIError(ErrCodeRefused, 403, "Updating creation bundle metadata requires a same-user Unix peer.")
-			}
-			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.status payload")
-			}
-			_, _ = s.updateCreationBundleInfo(in)
-		}
-		if isLocalOwner {
-			s.maybeRunUpgradeMigration()
-		}
-		s.refreshWorktreeDirtyBounded(ctx, 300*time.Millisecond)
-		snap := s.maybeBroadcastCreationChanged()
-		return marshalResp(snap)
-
-	case "creation.open_session":
-		var in struct {
-			creationBundleInfo
-			Title     string `json:"title"`
-			New       bool   `json:"new_session"`
-			CreateNew bool   `json:"create_new"`
-		}
-		if len(payload) > 0 && string(payload) != "{}" {
-			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.open_session payload")
-			}
-			_, _ = s.updateCreationBundleInfo(in.creationBundleInfo)
-		}
-		if s.agent == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "codex service unavailable")
-		}
-		if _, err := s.ensureCreationRepoOpenReady(ctx); err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
-		}
-		title := strings.TrimSpace(in.Title)
-		proj, sess, idx, err := s.agent.EnsureCreationSession(agentsvc.CreationProjectName, creation.RepoDir(s.cfg.StateDir), title, in.New || in.CreateNew)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		s.refreshWorktreeDirty()
-		snap := s.maybeBroadcastCreationChanged()
-		return marshalResp(map[string]any{
-			"project": proj,
-			"session": sess,
-			"index":   idx,
-			"status":  snap,
-		})
-
-	case "creation.source.setup":
-		var in struct {
-			creationBundleInfo
-			Force bool `json:"force"`
-		}
-		if len(payload) > 0 && string(payload) != "{}" {
-			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.source.setup payload")
-			}
-			_, _ = s.updateCreationBundleInfo(in.creationBundleInfo)
-		}
-		s.creation.mu.Lock()
-		if s.creation.sourceInstalling {
-			s.creation.mu.Unlock()
-			return marshalResp(map[string]any{
-				"started": false,
-				"status":  s.buildCreationStatus(),
-			})
-		}
-		curSnap := s.buildCreationStatusLocked()
-		if !in.Force && curSnap.RepoReady && !curSnap.SourceUpdateNeeded {
-			s.creation.mu.Unlock()
-			return marshalResp(map[string]any{
-				"started": false,
-				"status":  curSnap,
-			})
-		}
-		srcCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		s.creation.sourceInstalling = true
-		s.creation.sourceStage = "starting"
-		s.creation.sourceProgress = 0
-		s.creation.sourceError = ""
-		s.creation.sourceCancel = cancel
-		s.creation.mu.Unlock()
-
-		snap := s.maybeBroadcastCreationChanged()
-		go func() {
-			defer cancel()
-			lastPush := time.Time{}
-			lastPct := -1
-			_, err := s.ensureCreationSourceSync(srcCtx, in.Force, func(stage string, frac float64, _ string) {
-				pct := int(math.Round(frac * 100))
-				s.creation.mu.Lock()
-				stageChanged := s.creation.sourceStage != stage
-				s.creation.sourceStage = stage
-				s.creation.sourceProgress = frac
-				s.creation.mu.Unlock()
-				if stageChanged || (pct != lastPct && time.Since(lastPush) >= 200*time.Millisecond) {
-					lastPush = time.Now()
-					lastPct = pct
-					s.maybeBroadcastCreationChanged()
-				}
-			})
-			s.creation.mu.Lock()
-			s.creation.sourceInstalling = false
-			s.creation.sourceCancel = nil
-			if err != nil {
-				s.creation.sourceStage = "failed"
-				s.creation.sourceError = err.Error()
-			} else {
-				s.creation.sourceStage = "ready"
-				s.creation.sourceProgress = 1
-				s.creation.sourceError = ""
-			}
-			s.creation.mu.Unlock()
-			s.maybeBroadcastCreationChanged()
-		}()
-		return marshalResp(map[string]any{
-			"started": true,
-			"status":  snap,
-		})
-
-	case "creation.toolchain.setup":
-		var in creationBundleInfo
-		if len(payload) > 0 && string(payload) != "{}" {
-			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.toolchain.setup payload")
-			}
-			_, _ = s.updateCreationBundleInfo(in)
-		}
-		s.creation.mu.Lock()
-		if s.creation.toolchainInstalling {
-			s.creation.mu.Unlock()
-			return nil, NewAPIError(ErrCodeConflict, 409, "toolchain installation is already in progress")
-		}
-		tcCtx, cancel := context.WithCancel(context.Background())
-		s.creation.toolchainInstalling = true
-		s.creation.toolchainStage = "starting"
-		s.creation.toolchainProgress = 0
-		s.creation.toolchainError = ""
-		s.creation.toolchainCancel = cancel
-		b := s.loadBundleInfoLocked()
-		needSource := false
-		if _, err := os.Stat(filepath.Join(creation.RepoDir(s.cfg.StateDir), "go.mod")); err != nil {
-			needSource = true
-		} else if curSnap := s.buildCreationStatusLocked(); curSnap.SourceUpdateNeeded {
-			needSource = true
-		}
-		canBootstrapSource := needSource && (hasLocalCreationArchive(b) || strings.TrimSpace(b.SourceURL) != "" || strings.TrimSpace(os.Getenv("KONG_CREATION_SOURCE_URL")) != "" || strings.TrimSpace(b.BundleArchiveSHA256) != "")
-		s.creation.mu.Unlock()
-
-		snap := s.maybeBroadcastCreationChanged()
-		go func() {
-			defer cancel()
-			lastPush := time.Time{}
-			lastPct := -1
-			tcOffset := 0.0
-			tcScale := 1.0
-			var err error
-			if canBootstrapSource {
-				tcOffset = 0.20
-				tcScale = 0.80
-				_, err = s.ensureCreationSourceSync(tcCtx, false, func(stage string, frac float64, _ string) {
-					scaled := 0.20 * frac
-					pct := int(math.Round(scaled * 100))
-					s.creation.mu.Lock()
-					stageChanged := s.creation.toolchainStage != stage
-					s.creation.toolchainStage = stage
-					s.creation.toolchainProgress = scaled
-					s.creation.mu.Unlock()
-					if stageChanged || (pct != lastPct && time.Since(lastPush) >= 200*time.Millisecond) {
-						lastPush = time.Now()
-						lastPct = pct
-						s.maybeBroadcastCreationChanged()
-					}
-				})
-			}
-			if err == nil {
-				_, err = creation.EnsureToolchain(tcCtx, s.cfg.StateDir, func(stage string, frac float64) {
-					scaled := tcOffset + tcScale*frac
-					pct := int(math.Round(scaled * 100))
-					s.creation.mu.Lock()
-					stageChanged := s.creation.toolchainStage != stage
-					s.creation.toolchainStage = stage
-					s.creation.toolchainProgress = scaled
-					s.creation.mu.Unlock()
-					if stageChanged || (pct != lastPct && time.Since(lastPush) >= 250*time.Millisecond) {
-						lastPush = time.Now()
-						lastPct = pct
-						s.maybeBroadcastCreationChanged()
-					}
-				})
-			}
-			s.creation.mu.Lock()
-			s.creation.toolchainInstalling = false
-			s.creation.toolchainCancel = nil
-			if err != nil {
-				s.creation.toolchainStage = "failed"
-				s.creation.toolchainError = err.Error()
-			} else {
-				s.creation.toolchainStage = "ready"
-				s.creation.toolchainProgress = 1
-				s.creation.toolchainError = ""
-			}
-			s.creation.mu.Unlock()
-			s.maybeBroadcastCreationChanged()
-		}()
-		return marshalResp(map[string]any{
-			"started": true,
-			"status":  snap,
-		})
-
-	case "creation.build":
-		var in struct {
-			Title         string `json:"title"`
-			PromptSummary string `json:"prompt_summary"`
-			FeatureID     string `json:"feature_id"`
-			TestPkg       string `json:"test_pkg"`
-			SkipTests     bool   `json:"skip_tests"`
-		}
-		if len(payload) > 0 && string(payload) != "{}" {
-			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.build payload")
-			}
-		}
-		if _, err := s.ensureCreationRepoBootstrapped(ctx); err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
-		}
-		snap, apiErr := s.startCreationBuildAsync(in.Title, in.PromptSummary, in.FeatureID, in.TestPkg, in.SkipTests)
-		if apiErr != nil {
-			return nil, apiErr
-		}
-		return marshalResp(map[string]any{
-			"started": true,
-			"status":  snap,
-		})
-
-	case "creation.feature.toggle":
-		var in struct {
-			FeatureID string `json:"feature_id"`
-			Enabled   bool   `json:"enabled"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.FeatureID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "feature_id is required")
-		}
-		fp, err := creation.ToggleFeature(s.cfg.StateDir, strings.TrimSpace(in.FeatureID), in.Enabled)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
-		}
-		_ = os.RemoveAll(creation.SlotDir(s.cfg.StateDir, creation.SlotPending))
-		s.refreshWorktreeDirty()
-		snap := s.maybeBroadcastCreationChanged()
-		allDisabled := true
-		for _, item := range snap.Features {
-			if item.Enabled && item.Status == creation.FeatureStatusActive {
-				allDisabled = false
-				break
-			}
-		}
-		return marshalResp(map[string]any{
-			"feature":      fp,
-			"all_disabled": allDisabled,
-			"status":       snap,
-		})
-
-	case "creation.version.save":
-		var in struct {
-			Name          string `json:"name"`
-			Description   string `json:"description"`
-			SourceSlot    string `json:"source_slot"`
-			NameIsDefault bool   `json:"name_is_default"`
-			ForceNew      bool   `json:"force_new"`
-			SetWorking    bool   `json:"set_working"`
-		}
-		if len(payload) > 0 && string(payload) != "{}" {
-			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.version.save payload")
-			}
-		}
-		saved, err := creation.SaveVersion(s.cfg.StateDir, creation.SaveVersionRequest{
-			Name:          in.Name,
-			Description:   in.Description,
-			SourceSlot:    in.SourceSlot,
-			NameIsDefault: in.NameIsDefault,
-			ForceNew:      in.ForceNew,
-			SetWorking:    in.SetWorking,
-		})
-		if err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
-		}
-		if activeState, aErr := creation.ReadActiveSlotState(s.cfg.StateDir); aErr == nil &&
-			(activeState.ActiveSlot == creation.SlotA || activeState.ActiveSlot == creation.SlotB) &&
-			(in.SourceSlot == activeState.ActiveSlot || (saved.BuildID != "" && activeState.BuildID == saved.BuildID)) {
-			_ = creation.SetActiveSlotWithVersion(s.cfg.StateDir, activeState.ActiveSlot, activeState.Reason, activeState.BuildID, saved.ID)
-		}
-		snap := s.maybeBroadcastCreationChanged()
-		return marshalResp(map[string]any{
-			"version": saved,
-			"status":  snap,
-		})
-
-	case "creation.version.rename":
-		var in struct {
-			VersionID string `json:"version_id"`
-			Name      string `json:"name"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.VersionID) == "" || strings.TrimSpace(in.Name) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "version_id and name are required")
-		}
-		v, err := creation.RenameSavedVersion(s.cfg.StateDir, in.VersionID, in.Name)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
-		}
-		snap := s.maybeBroadcastCreationChanged()
-		return marshalResp(map[string]any{
-			"version": v,
-			"status":  snap,
-		})
-
-	case "creation.version.delete":
-		var in struct {
-			VersionID string `json:"version_id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.VersionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "version_id is required")
-		}
-		if err := creation.DeleteSavedVersion(s.cfg.StateDir, in.VersionID); err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
-		}
-		s.refreshWorktreeDirty()
-		snap := s.maybeBroadcastCreationChanged()
-		return marshalResp(map[string]any{
-			"status": snap,
-		})
-
-	case "creation.version.checkout":
-		var in struct {
-			creationBundleInfo
-			VersionID   string `json:"version_id"`
-			OpenSession bool   `json:"open_session"`
-			Title       string `json:"title"`
-		}
-		if len(payload) > 0 && string(payload) != "{}" {
-			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.version.checkout payload")
-			}
-			_, _ = s.updateCreationBundleInfo(in.creationBundleInfo)
-		}
-		s.creation.mu.Lock()
-		running := s.creation.buildRunning
-		s.creation.mu.Unlock()
-		if running {
-			return nil, NewAPIError(ErrCodeConflict, 409, "cannot switch workspace version while a build is in progress")
-		}
-		if _, err := creation.LoadActiveBaseline(s.cfg.StateDir); err != nil {
-			if _, bErr := s.ensureCreationRepoOpenReady(ctx); bErr != nil {
-				return nil, NewAPIError(ErrCodeConflict, 409, bErr.Error())
-			}
-		}
-		ver, err := creation.CheckoutSavedVersion(s.cfg.StateDir, in.VersionID)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
-		}
-		s.creation.mu.Lock()
-		s.creation.buildError = ""
-		s.creation.buildStage = ""
-		s.creation.buildProgress = 0
-		s.creation.mu.Unlock()
-
-		var proj *agentsvc.Project
-		var sess *agentsvc.Session
-		var idx *agentsvc.IndexSnapshot
-		if in.OpenSession && s.agent != nil {
-			title := strings.TrimSpace(in.Title)
-			p, ss, ix, sErr := s.agent.EnsureCreationSession(agentsvc.CreationProjectName, creation.RepoDir(s.cfg.StateDir), title, false)
-			if sErr != nil {
-				return nil, mapAgentError(sErr)
-			}
-			proj, sess, idx = &p, &ss, &ix
-		}
-		s.refreshWorktreeDirty()
-		snap := s.maybeBroadcastCreationChanged()
-		resp := map[string]any{
-			"version": ver,
-			"status":  snap,
-		}
-		if proj != nil {
-			resp["project"] = proj
-		}
-		if sess != nil {
-			resp["session"] = sess
-		}
-		if idx != nil {
-			resp["index"] = idx
-		}
-		return marshalResp(resp)
-
-	case "creation.version.stage_activate":
-		var in struct {
-			creationBundleInfo
-			VersionID string `json:"version_id"`
-			TestPkg   string `json:"test_pkg"`
-			SkipTests bool   `json:"skip_tests"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.VersionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "version_id is required")
-		}
-		_, _ = s.updateCreationBundleInfo(in.creationBundleInfo)
-		s.creation.mu.Lock()
-		running := s.creation.buildRunning
-		b := s.loadBundleInfoLocked()
-		s.creation.mu.Unlock()
-		if running {
-			return nil, NewAPIError(ErrCodeConflict, 409, "a creation build is already in progress")
-		}
-		receipt, needsRebuild, err := creation.StageSavedVersionToPending(s.cfg.StateDir, in.VersionID, b.BundleVersion, b.BundleSrcSHA256)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
-		}
-		if !needsRebuild && receipt != nil {
-			snap := s.maybeBroadcastCreationChanged()
-			return marshalResp(map[string]any{
-				"ready_for_hotswap": true,
-				"rebuilding":        false,
-				"server_changed":    receipt.ServerChanged,
-				"build_id":          receipt.BuildID,
-				"version_id":        strings.TrimSpace(in.VersionID),
-				"status":            snap,
-			})
-		}
-		if _, err := creation.LoadActiveBaseline(s.cfg.StateDir); err != nil {
-			if _, bErr := s.ensureCreationRepoBootstrapped(ctx); bErr != nil {
-				return nil, NewAPIError(ErrCodeConflict, 409, bErr.Error())
-			}
-		}
-		checkedOut, err := creation.CheckoutSavedVersion(s.cfg.StateDir, in.VersionID)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
-		}
-		s.refreshWorktreeDirty()
-		title := ""
-		if checkedOut != nil {
-			title = checkedOut.Name
-		}
-		snap, apiErr := s.startCreationBuildAsync(title, "", "", in.TestPkg, in.SkipTests)
-		if apiErr != nil {
-			return nil, apiErr
-		}
-		return marshalResp(map[string]any{
-			"ready_for_hotswap": false,
-			"rebuilding":        true,
-			"version_id":        strings.TrimSpace(in.VersionID),
-			"status":            snap,
-		})
-
-	case "creation.feature.export_patch":
-		var in struct {
-			FeatureID string `json:"feature_id"`
-			DestDir   string `json:"dest_dir"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.FeatureID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "feature_id is required")
-		}
-		res, err := creation.ExportContributionBundle(s.cfg.StateDir, strings.TrimSpace(in.FeatureID), strings.TrimSpace(in.DestDir))
-		if err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
-		}
-		return marshalResp(res)
-
-	case "creation.migration.adapt":
-		var in struct {
-			FeatureID string `json:"feature_id"`
-			AutoSend  bool   `json:"auto_send"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.FeatureID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "feature_id is required")
-		}
-		var fp creation.FeaturePatch
-		if err := creation.ReadJSONFile(creation.FeaturePath(s.cfg.StateDir, strings.TrimSpace(in.FeatureID)), &fp); err != nil {
-			return nil, NewAPIError(ErrCodeNotFound, 404, fmt.Sprintf("feature %q not found", in.FeatureID))
-		}
-		if s.agent == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "codex service unavailable")
-		}
-		if _, err := s.ensureCreationRepoBootstrapped(ctx); err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
-		}
-		proj, sess, idx, err := s.agent.EnsureCreationSession(agentsvc.CreationProjectName, creation.RepoDir(s.cfg.StateDir), agentsvc.CreationProjectName, false)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		prompt := creation.BuildAdaptationPrompt(s.cfg.StateDir, fp)
-		if in.AutoSend {
-			if _, _, err := s.agent.StartTurn(ctx, sess.ID, prompt, "", ""); err != nil {
-				return nil, mapAgentError(err)
-			}
-		}
-		return marshalResp(map[string]any{
-			"project": proj,
-			"session": sess,
-			"index":   idx,
-			"feature": fp,
-			"prompt":  prompt,
-		})
-
-	default:
-		return nil, NewAPIError(ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
-	}
-}
-
-func (s *Server) findCreationSession() (agentsvc.Session, agentsvc.Project, bool) {
-	if s.agent == nil {
-		return agentsvc.Session{}, agentsvc.Project{}, false
-	}
-	idx := s.agent.Index()
-	projMap := make(map[string]agentsvc.Project, len(idx.Projects))
-	for _, p := range idx.Projects {
-		projMap[p.ID] = p
-	}
-	for _, sess := range idx.Sessions {
-		if sess.IsCreation() {
-			return sess, projMap[sess.ProjectID], true
-		}
-	}
-	return agentsvc.Session{}, agentsvc.Project{}, false
 }

@@ -328,7 +328,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 			TailnetUserID: 202,
 		},
 	}
-	srv.tailnet = ft
+	srv.transports.tailnet = ft
 	srv.mu.Lock()
 	srv.network.LoginName = "owner@example.com"
 	srv.settings.RestrictAccount = true
@@ -504,7 +504,7 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 	}
 
 	// Client C: remote paired bystander/attacker connection over TCP.
-	pairInfo, err := srv.pairing.create(HostCard{
+	pairInfo, err := srv.transports.pairing.create(HostCard{
 		Label:     "Test Host",
 		Endpoints: []string{"https://kong.tail.example"},
 	})
@@ -512,7 +512,7 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	nonce := pairInfo.Bundle.Token
-	bearerTok, err := srv.pairing.exchange(nonce, "remote-bystander")
+	bearerTok, err := srv.transports.pairing.exchange(nonce, "remote-bystander")
 	if err != nil {
 		t.Fatal(err)
 	}

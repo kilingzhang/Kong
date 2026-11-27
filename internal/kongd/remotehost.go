@@ -206,7 +206,7 @@ func (remoteHostNoopIndicator) Show(context.Context, RemoteHostIndicatorSummary)
 	return errors.New("remotehost: sharing indicator unavailable")
 }
 func (remoteHostNoopIndicator) Update(RemoteHostIndicatorSummary) {}
-func (remoteHostNoopIndicator) Hide()                          {}
+func (remoteHostNoopIndicator) Hide()                             {}
 
 // RemoteHostManager holds the remote-host state for one server instance.
 type RemoteHostManager struct {
@@ -216,30 +216,33 @@ type RemoteHostManager struct {
 	env       RemoteHostEnvironment
 	logger    *log.Logger
 	audit     *remoteHostAuditLog
+	indState  remoteHostIndicatorState
+	inputMu   sync.Mutex
+	mu        sync.Mutex
+	settings  RemoteHostSettings
+	sessions  map[string]*remoteHostSession
+	encoders  map[string]*remoteHostEncoder
+	leases    map[string]*remoteHostLease
+	tickets   *hostStreamTicketStore
+	authz     *remoteHostAuthorizer
+	// leaseFile is the cross-endpoint exclusive control lock.
+	leaseFile               *osFileLock
+	deviceLookup            func(string) (PairedClientSummary, bool)
+	closed                  bool
+	securityWatchCancel     context.CancelFunc
+	pendingInputReleases    []remoteHostPendingInputRelease
+	virtualDisplayID        uint32
+	virtualDisplayOwner     string
+	virtualDisplayCreatedAt time.Time
+	trustPerm               remoteHostTrustPermState
+	unlockState             remoteHostUnlockState
+}
 
+type remoteHostIndicatorState struct {
 	// indicatorMu and inputMu serialize external UI / backend calls strictly
 	// outside mu so AppKit main-thread dispatches and native input calls never
 	// run while holding mu.
 	indicatorMu sync.Mutex
-	inputMu     sync.Mutex
-
-	mu       sync.Mutex
-	settings RemoteHostSettings
-	sessions map[string]*remoteHostSession
-	encoders map[string]*remoteHostEncoder
-	leases   map[string]*remoteHostLease
-	tickets  *hostStreamTicketStore
-	authz    *remoteHostAuthorizer
-	// leaseFile is the cross-endpoint exclusive control lock.
-	leaseFile            *osFileLock
-	deviceLookup         func(string) (PairedClientSummary, bool)
-	closed               bool
-	securityWatchCancel  context.CancelFunc
-	pendingInputReleases []remoteHostPendingInputRelease
-	virtualDisplayID        uint32
-	virtualDisplayOwner     string
-	virtualDisplayCreatedAt time.Time
-
 	// indicatorReady reports whether the local stop entry is usable.
 	indicatorReady bool
 	indicatorShown bool
@@ -247,28 +250,31 @@ type RemoteHostManager struct {
 	// indicatorMu and keeps an unchanged summary from re-rendering the
 	// menu-bar item on every state change.
 	indicatorKey string
+}
 
+type remoteHostTrustPermState struct {
 	// trustVerdict caches the code-identity check for one helper bundle.
 	trustMu      sync.Mutex
 	trustKey     string
 	trustSelfPID int
 	trustVerdict remoteHostRuntimeTrust
-
 	// permFlowMu guards the one in-flight local permission flow per
 	// permission. The flow starts at the local confirmation and lasts through
 	// the system prompt, the passive recheck and any drag card, so a second
 	// click can never stack a prompt or a duplicate card.
 	permFlowMu  sync.Mutex
 	permFlowing map[RemoteHostPermission]bool
+}
 
+type remoteHostUnlockState struct {
 	// unlockMu serializes auto-unlock attempts so concurrent viewers never
 	// double-type credentials into loginwindow.
-	unlockMu              sync.Mutex
-	unlockLastFailAt      time.Time
-	unlockPasswordCached  bool
-	unlockPassword        string
-	unlockRFBAddr         string // injectable for tests; defaults to 127.0.0.1:5900
-	screenSharingChecked  time.Time
+	unlockMu               sync.Mutex
+	unlockLastFailAt       time.Time
+	unlockPasswordCached   bool
+	unlockPassword         string
+	unlockRFBAddr          string // injectable for tests; defaults to 127.0.0.1:5900
+	screenSharingChecked   time.Time
 	screenSharingListening bool
 }
 

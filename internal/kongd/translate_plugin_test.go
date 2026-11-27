@@ -721,3 +721,33 @@ func TestPluginTranslationTranslateLocalAndMeshBorrow(t *testing.T) {
 		t.Fatalf("expected Node B local translation Enabled to remain false after mesh borrow")
 	}
 }
+
+func TestTranslationCancelFlightSuppressesLatePublish(t *testing.T) {
+	tp := &translatePlugin{inFlight: make(map[string]*translationFlight)}
+	var canceled bool
+	flight := &translationFlight{cancel: func() { canceled = true }}
+	tp.inFlight["sess\x00item"] = flight
+
+	if tp.CancelAssistantItem("sess", "missing-item") {
+		t.Fatal("expected cancel to report no live flight for a different item")
+	}
+	if canceled {
+		t.Fatal("expected unrelated flight to stay uncancelled")
+	}
+	if !tp.emitFlightOverlay(flight, "sess", "item", agentsvc.TurnItemOverlay{Status: "translating"}) {
+		t.Fatal("expected a live flight to emit progress frames")
+	}
+
+	if !tp.CancelAssistantItem("sess", "item") {
+		t.Fatal("expected cancel to find the live flight")
+	}
+	if !canceled {
+		t.Fatal("expected cancel to invoke the flight context cancel func")
+	}
+	if tp.emitFlightOverlay(flight, "sess", "item", agentsvc.TurnItemOverlay{Status: "translating"}) {
+		t.Fatal("canceled flight must not publish progress frames")
+	}
+	if tp.finishFlight(flight, "sess", "item", "hash", agentsvc.TurnItemOverlay{Status: "ready"}) {
+		t.Fatal("canceled flight must not publish a terminal overlay")
+	}
+}

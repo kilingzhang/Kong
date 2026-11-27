@@ -24,7 +24,7 @@ func TestRyugiPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 		DisableMCPHTTP:   true,
 		DirectListenAddr: "127.0.0.1:0",
 	})
-	token, _, err := srv.pairing.mint("Remote Ryugi Client")
+	token, _, err := srv.transports.pairing.mint("Remote Ryugi Client")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -53,12 +53,17 @@ func NormalizeTLSFingerprint(raw string) (string, bool) {
 	return s, true
 }
 
+var sharedMeshTLSSessionCache = tls.NewLRUClientSessionCache(128)
+
 func tlsConfigForEndpoint(base *tls.Config, pinnedFP, serverName string) *tls.Config {
 	var cfg *tls.Config
 	if base != nil {
 		cfg = base.Clone()
 	} else {
 		cfg = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	if cfg.ClientSessionCache == nil {
+		cfg.ClientSessionCache = sharedMeshTLSSessionCache
 	}
 	if cfg.ServerName == "" && serverName != "" {
 		cfg.ServerName = serverName

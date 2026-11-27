@@ -41,6 +41,15 @@ type TranslationRetranslateInput struct {
 	Force     bool   `json:"force,omitempty"`
 }
 
+type TranslationCancelInput struct {
+	SessionID string `json:"session_id"`
+	ItemID    string `json:"item_id"`
+}
+
+type TranslationCancelOutput struct {
+	Canceled bool `json:"canceled"`
+}
+
 type MeshTranslateInvokeInput struct {
 	Op          string                   `json:"op"` // "to_english" | "analyze_chinese"
 	Text        string                   `json:"text"`

@@ -158,7 +158,7 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewServer A: %v", err)
 	}
-	srvA.meshBackend = clientA
+	srvA.meshSync.meshBackend = clientA
 	srvA.mu.Lock()
 	srvA.settings.Hostname = "mac-studio"
 	srvA.mu.Unlock()
@@ -170,7 +170,7 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewServer B: %v", err)
 	}
-	srvB.meshBackend = clientB
+	srvB.meshSync.meshBackend = clientB
 	srvB.mu.Lock()
 	srvB.settings.Hostname = "macbook-pro"
 	srvB.mu.Unlock()
@@ -264,10 +264,10 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 		ContainerID:  "iCloud.app.kong",
 		AccountScope: "apple-acct-2",
 	})
-	if err := srvA.meshRegistrar.syncNow(ctx); err != nil {
+	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
 		t.Fatalf("syncNow after account switch: %v", err)
 	}
-	if _, stillExists := srvA.pairing.pairedCredentialByID(oldTokenID); stillExists {
+	if _, stillExists := srvA.transports.pairing.pairedCredentialByID(oldTokenID); stillExists {
 		t.Fatalf("expected previous iCloud token %s to be revoked on account switch", oldTokenID)
 	}
 	hostsAfterSwitch, err := cliA.ListHosts(ctx)
@@ -285,10 +285,10 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 		State:       "signed_out",
 		ContainerID: "iCloud.app.kong",
 	})
-	if err := srvA.meshRegistrar.syncNow(ctx); err != nil {
+	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
 		t.Fatalf("syncNow after sign-out: %v", err)
 	}
-	if _, stillExists := srvA.pairing.pairedCredentialByID(acct2TokenID); stillExists {
+	if _, stillExists := srvA.transports.pairing.pairedCredentialByID(acct2TokenID); stillExists {
 		t.Fatalf("expected acct2 iCloud token %s to be revoked on sign-out", acct2TokenID)
 	}
 	idRowSignedOut, _, _ := srvA.db.GetNodeIdentity()
@@ -469,7 +469,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	if err != nil {
 		t.Fatalf("NewServer A: %v", err)
 	}
-	srvA.meshBackend = clientA
+	srvA.meshSync.meshBackend = clientA
 	srvA.mu.Lock()
 	srvA.settings.Hostname = "kong-lab-pc-01"
 	srvA.mu.Unlock()
@@ -482,7 +482,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	if err != nil {
 		t.Fatalf("NewServer B: %v", err)
 	}
-	srvB.meshBackend = clientB
+	srvB.meshSync.meshBackend = clientB
 	srvB.mu.Lock()
 	srvB.settings.Hostname = "macbook-pro"
 	srvB.mu.Unlock()
@@ -527,7 +527,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	if !bOnline {
 		t.Fatal("expected Server A to connect online to Server B")
 	}
-	if err := srvA.meshRegistrar.syncNow(ctx); err != nil {
+	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
 		t.Fatalf("syncNow: %v", err)
 	}
 
@@ -564,7 +564,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	if _, err := cliA.RemoveHost(ctx, recB.ID, ""); err != nil {
 		t.Fatalf("RemoveHost online srvB: %v", err)
 	}
-	if err := srvA.meshRegistrar.syncNow(ctx); err != nil {
+	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
 		t.Fatalf("syncNow after removing online srvB: %v", err)
 	}
 	hostsAfterRemoveB, err := cliA.ListHosts(ctx)
@@ -618,7 +618,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	if offlineStillInCloud {
 		t.Fatalf("expected removing offline iCloud peer %s to delete its stale CloudKit record", offlinePeerID)
 	}
-	if err := srvA.meshRegistrar.syncNow(ctx); err != nil {
+	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
 		t.Fatalf("syncNow after removing offline peer: %v", err)
 	}
 	hostsFinal, err := cliA.ListHosts(ctx)

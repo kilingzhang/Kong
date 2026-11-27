@@ -190,47 +190,64 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 	})
 
 	var (
-		mu          sync.Mutex
-		deltaEvents []agentsvc.IndexDelta
-		deltaFulls  int
-		legacyFulls int
+		mu              sync.Mutex
+		deltaEvents     []agentsvc.IndexDelta
+		slimDeltaEvents []agentsvc.IndexDelta
+		deltaFulls      int
+		slimFulls       int
+		legacyFulls     int
 	)
 
-	var cDelta *Client
-	var bootDelta BootstrapOutput
-	var lastErr error
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		c, b, cErr := Connect(ctx, ClientOptions{
-			Config:          resolved,
-			AutoStart:       false,
-			AgentIndexDelta: true,
-			OnEvent: func(ev SequencedEvent) {
-				mu.Lock()
-				defer mu.Unlock()
-				switch ev.Type {
-				case "agent_index_delta":
-					var d agentsvc.IndexDelta
-					if json.Unmarshal(ev.Data, &d) == nil {
-						deltaEvents = append(deltaEvents, d)
+	connectDelta := func(omitMutation bool, onDelta func(agentsvc.IndexDelta), onFull func()) (*Client, BootstrapOutput) {
+		var cli *Client
+		var boot BootstrapOutput
+		var lastErr error
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			c, b, cErr := Connect(ctx, ClientOptions{
+				Config:          resolved,
+				AutoStart:       false,
+				AgentIndexDelta: true,
+				Bootstrap:       ClientBootstrapOptions{OmitMutationIndex: omitMutation},
+				OnEvent: func(ev SequencedEvent) {
+					mu.Lock()
+					defer mu.Unlock()
+					switch ev.Type {
+					case "agent_index_delta":
+						var d agentsvc.IndexDelta
+						if json.Unmarshal(ev.Data, &d) == nil {
+							onDelta(d)
+						}
+					case "agent_index_changed":
+						onFull()
 					}
-				case "agent_index_changed":
-					deltaFulls++
-				}
-			},
-		})
-		if cErr == nil {
-			cDelta = c
-			bootDelta = b
-			break
+				},
+			})
+			if cErr == nil {
+				cli = c
+				boot = b
+				break
+			}
+			lastErr = cErr
+			time.Sleep(15 * time.Millisecond)
 		}
-		lastErr = cErr
-		time.Sleep(15 * time.Millisecond)
+		if cli == nil {
+			t.Fatalf("failed to connect delta client (omitMutation=%v): %v", omitMutation, lastErr)
+		}
+		t.Cleanup(func() { cli.Close(context.Background()) })
+		return cli, boot
 	}
-	if cDelta == nil {
-		t.Fatalf("failed to connect delta client: %v", lastErr)
-	}
-	defer cDelta.Close(ctx)
+
+	cLegacyDelta, bootDelta := connectDelta(false, func(d agentsvc.IndexDelta) {
+		deltaEvents = append(deltaEvents, d)
+	}, func() {
+		deltaFulls++
+	})
+	cSlimDelta, bootSlim := connectDelta(true, func(d agentsvc.IndexDelta) {
+		slimDeltaEvents = append(slimDeltaEvents, d)
+	}, func() {
+		slimFulls++
+	})
 
 	cLegacy, _, err := Connect(ctx, ClientOptions{
 		Config:    resolved,
@@ -248,24 +265,43 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 	}
 	defer cLegacy.Close(ctx)
 
-	// Add a project via RPC; delta client should receive agent_index_delta, legacy gets agent_index_changed.
-	var addOut struct {
-		Project agentsvc.Project       `json:"project"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+	// Legacy delta client (AgentIndexDelta without FeatureOmitMutationIndex) must still receive full "index" in mutation replies.
+	var addLegacyOut struct {
+		Project agentsvc.Project        `json:"project"`
+		Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
 	}
-	if _, err := cDelta.Call(ctx, "agent.project.add", map[string]any{
+	if _, err := cLegacyDelta.Call(ctx, "agent.project.add", map[string]any{
 		"name":      "DeltaProj",
 		"root_path": t.TempDir(),
-	}, &addOut); err != nil {
-		t.Fatalf("agent.project.add: %v", err)
+	}, &addLegacyOut); err != nil {
+		t.Fatalf("agent.project.add (legacy delta): %v", err)
+	}
+	if addLegacyOut.Index == nil || addLegacyOut.Index.Revision == 0 || len(addLegacyOut.Index.Projects) != 1 {
+		t.Fatalf("expected non-empty full index for legacy delta client without FeatureOmitMutationIndex, got %+v", addLegacyOut.Index)
+	}
+
+	// Opt-in client (FeatureAgentIndexDelta + FeatureOmitMutationIndex) has "index" stripped from mutation replies.
+	var addSlimOut struct {
+		Project agentsvc.Project        `json:"project"`
+		Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+	}
+	if _, err := cSlimDelta.Call(ctx, "agent.project.add", map[string]any{
+		"name":      "SlimDeltaProj",
+		"root_path": t.TempDir(),
+	}, &addSlimOut); err != nil {
+		t.Fatalf("agent.project.add (slim delta): %v", err)
+	}
+	if addSlimOut.Index != nil {
+		t.Fatalf("expected opt-in client mutation RPC reply to omit redundant full index, got rev=%d projects=%d sessions=%d",
+			addSlimOut.Index.Revision, len(addSlimOut.Index.Projects), len(addSlimOut.Index.Sessions))
 	}
 
 	waitDeadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(waitDeadline) {
 		mu.Lock()
-		gotD, gotL := len(deltaEvents), legacyFulls
+		gotD, gotS, gotL := len(deltaEvents), len(slimDeltaEvents), legacyFulls
 		mu.Unlock()
-		if gotD >= 1 && gotL >= 1 {
+		if gotD >= 2 && gotS >= 2 && gotL >= 2 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -273,29 +309,36 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 
 	mu.Lock()
 	gotDeltas := append([]agentsvc.IndexDelta(nil), deltaEvents...)
+	gotSlimDeltas := append([]agentsvc.IndexDelta(nil), slimDeltaEvents...)
 	gotDeltaFulls := deltaFulls
+	gotSlimFulls := slimFulls
 	gotLegacyFulls := legacyFulls
 	mu.Unlock()
 
-	if len(gotDeltas) == 0 {
-		t.Fatal("expected delta client to receive agent_index_delta")
+	if len(gotDeltas) < 2 || len(gotSlimDeltas) < 2 {
+		t.Fatalf("expected >= 2 agent_index_delta events for both clients, got legacy=%d slim=%d", len(gotDeltas), len(gotSlimDeltas))
 	}
-	if gotDeltaFulls != 0 {
-		t.Fatalf("expected delta client to receive 0 full agent_index_changed events, got %d", gotDeltaFulls)
+	if gotDeltaFulls != 0 || gotSlimFulls != 0 {
+		t.Fatalf("expected delta clients to receive 0 full agent_index_changed events, got legacy=%d slim=%d", gotDeltaFulls, gotSlimFulls)
 	}
-	if gotLegacyFulls == 0 {
-		t.Fatal("expected legacy client to receive agent_index_changed")
+	if gotLegacyFulls < 2 {
+		t.Fatalf("expected legacy client to receive >= 2 agent_index_changed events, got %d", gotLegacyFulls)
 	}
 
-	cur := bootDelta.AgentIndex
-	for _, d := range gotDeltas {
-		next, ok := agentsvc.ApplyIndexDelta(cur, d)
-		if !ok {
-			t.Fatalf("ApplyIndexDelta failed: cur.Rev=%d delta=%+v", cur.Revision, d)
+	applyAll := func(base agentsvc.IndexSnapshot, ds []agentsvc.IndexDelta) agentsvc.IndexSnapshot {
+		cur := base
+		for _, d := range ds {
+			next, ok := agentsvc.ApplyIndexDelta(cur, d)
+			if !ok {
+				t.Fatalf("ApplyIndexDelta failed: cur.Rev=%d delta=%+v", cur.Revision, d)
+			}
+			cur = next
 		}
-		cur = next
+		return cur
 	}
-	if len(cur.Projects) != 1 || cur.Projects[0].Name != "DeltaProj" {
-		t.Fatalf("expected applied delta snapshot to include DeltaProj, got %+v", cur.Projects)
+	curLegacy := applyAll(bootDelta.AgentIndex, gotDeltas)
+	curSlim := applyAll(bootSlim.AgentIndex, gotSlimDeltas)
+	if len(curLegacy.Projects) != 2 || len(curSlim.Projects) != 2 {
+		t.Fatalf("expected 2 projects after applying deltas, got legacy=%d slim=%d", len(curLegacy.Projects), len(curSlim.Projects))
 	}
 }

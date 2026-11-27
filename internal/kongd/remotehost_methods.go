@@ -43,7 +43,7 @@ func (s *Server) registerRemoteHostMethods() {
 	register("remotehost.capture.list", false, s.remoteHostCaptureList)
 	register("remotehost.ticket", true, s.remoteHostTicket)
 	register("remotehost.control.acquire", true, s.remoteHostControlAcquire)
-	register("remotehost.control.release", true, s.remoteHostControlRelease)
+	register("remotehost.control.release", false, s.remoteHostControlRelease)
 	register("remotehost.input.send", true, s.remoteHostInputSend)
 	register("remotehost.file.save_desktop", true, s.remoteHostFileSaveDesktop)
 	register("remotehost.settings.get", false, s.remoteHostSettingsGet)
@@ -249,10 +249,24 @@ func (s *Server) remoteHostVirtualDisplayDestroy(ctx context.Context, p Principa
 	return map[string]any{"ok": true}, nil
 }
 
-func (s *Server) remoteHostApps(ctx context.Context, p Principal, _ json.RawMessage) (any, *APIError) {
+func (s *Server) remoteHostApps(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	var in struct {
+		IncludeIcons *bool `json:"include_icons"`
+	}
+	if len(payload) > 0 {
+		_ = json.Unmarshal(payload, &in)
+	}
 	apps, err := s.remoteHost.Apps(ctx, s.remoteHostSubjectOf(p))
 	if err != nil {
 		return nil, asAPIError(err)
+	}
+	if in.IncludeIcons != nil && !*in.IncludeIcons && len(apps) > 0 {
+		stripped := make([]RemoteHostApp, len(apps))
+		copy(stripped, apps)
+		for i := range stripped {
+			stripped[i].IconPNG = nil
+		}
+		apps = stripped
 	}
 	return map[string]any{"apps": apps}, nil
 }
@@ -575,7 +589,7 @@ func (s *Server) setDesktopDevicePermissions(p Principal, deviceID string, scree
 	if !ok {
 		return PairedClientSummary{}, RemoteHostAPIError(ErrCodeTargetNotFound, "Paired device not found.")
 	}
-	summary, found, err := s.pairing.setDesktopPermissions(cred.ID, screenView, desktopControl)
+	summary, found, err := s.transports.pairing.setDesktopPermissions(cred.ID, screenView, desktopControl)
 	if err != nil {
 		return PairedClientSummary{}, asAPIError(err)
 	}

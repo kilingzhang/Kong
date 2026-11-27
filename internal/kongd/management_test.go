@@ -50,7 +50,7 @@ func managementServer(t *testing.T) *Server {
 	if e != nil {
 		t.Fatal(e)
 	}
-	s.tailnet = &fakeTailnet{}
+	s.transports.tailnet = &fakeTailnet{}
 	return s
 }
 func requestJSON(t *testing.T, h http.Handler, method, path, principal string, body any) *httptest.ResponseRecorder {
@@ -220,8 +220,8 @@ func TestRemoteRoutesDenyUnpairedAndPrivilegedAccess(t *testing.T) {
 			t.Fatal(path, w.Code)
 		}
 	}
-	pair, _ := s.pairing.create(HostCard{Label: "Remote", Endpoints: []string{"https://remote.example"}})
-	token, _ := s.pairing.exchange(pair.Bundle.Token, "browser")
+	pair, _ := s.transports.pairing.create(HostCard{Label: "Remote", Endpoints: []string{"https://remote.example"}})
+	token, _ := s.transports.pairing.exchange(pair.Bundle.Token, "browser")
 	for _, path := range []string{"/api/bootstrap", "/api/events", "/api/call", "/api/settings", "/api/pairing", "/api/network/login", "/api/client/preferences"} {
 		r := httptest.NewRequest("POST", path, nil)
 		r.Header.Set("Authorization", "Bearer "+token)
@@ -238,7 +238,7 @@ func TestRemoteRoutesDenyUnpairedAndPrivilegedAccess(t *testing.T) {
 	if w.Code != http.StatusUpgradeRequired {
 		t.Fatalf("expected 426 on authenticated non-WS /api/control, got %d", w.Code)
 	}
-	s.tailnet.(*fakeTailnet).denied = true
+	s.transports.tailnet.(*fakeTailnet).denied = true
 	if w := requestJSON(t, h, "GET", "/", "", nil); w.Code != 403 {
 		t.Fatal("identity check bypassed")
 	}

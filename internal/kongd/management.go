@@ -268,7 +268,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	s.reconcileDirectAndAddresses()
 	applySettings := v
 	applySettings.AuthKey = authKey
-	if err := s.tailnet.Apply(r.Context(), applySettings); err != nil {
+	if err := s.transports.tailnet.Apply(r.Context(), applySettings); err != nil {
 		s.setNetworkError(err)
 		writeJSON(w, 503, map[string]string{"error": err.Error()})
 		return
@@ -276,7 +276,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	s.reconcileDirectAndAddresses()
 	s.mu.Lock()
 	if !v.LANEnabled && len(s.network.TailscaleAddresses) == 0 && s.network.Address == "" {
-		s.pairing.cancel()
+		s.transports.pairing.cancel()
 	}
 	if ncChanged {
 		s.broadcastAllLocked("node_config_changed", savedNC)
@@ -433,8 +433,8 @@ func (s *Server) currentHostLabelLocked() string {
 
 func (s *Server) closeMDNS() {
 	s.mu.Lock()
-	r := s.mdns
-	s.mdns = nil
+	r := s.transports.mdns
+	s.transports.mdns = nil
 	s.mu.Unlock()
 	if r != nil {
 		r.Close()
@@ -442,7 +442,7 @@ func (s *Server) closeMDNS() {
 }
 
 func (s *Server) reconcileDirectAndAddresses() {
-	if s.direct == nil {
+	if s.transports.direct == nil {
 		return
 	}
 	s.mu.Lock()
@@ -458,17 +458,17 @@ func (s *Server) reconcileDirectAndAddresses() {
 	hostLabel := s.currentHostLabelLocked()
 	s.mu.Unlock()
 
-	port, err := s.direct.Reconcile(wantLAN, wantTailscaled)
+	port, err := s.transports.direct.Reconcile(wantLAN, wantTailscaled)
 	if err != nil {
 		s.logger.Printf("reconcile direct TLS listener: %v", err)
 	}
 
 	kickInitialProbe := false
-	if s.p2p != nil {
-		if pErr := s.p2p.Reconcile(wantP2P, irohRelayURL, irohDisableDiscovery, irohDisableDefaultRelays); pErr != nil {
+	if s.transports.p2p != nil {
+		if pErr := s.transports.p2p.Reconcile(wantP2P, irohRelayURL, irohDisableDiscovery, irohDisableDefaultRelays); pErr != nil {
 			s.logger.Printf("reconcile P2P Iroh listener: %v", pErr)
 		}
-		if wantP2P && strings.TrimSpace(s.p2p.IrohInfo().EndpointID) != "" && !isTestBinary() && s.p2p.LastProbe().ProbedAt.IsZero() {
+		if wantP2P && strings.TrimSpace(s.transports.p2p.IrohInfo().EndpointID) != "" && !isTestBinary() && s.transports.p2p.LastProbe().ProbedAt.IsZero() {
 			kickInitialProbe = true
 		}
 	}
@@ -480,10 +480,10 @@ func (s *Server) reconcileDirectAndAddresses() {
 		cp := s.settings
 		saveSettings = &cp
 	}
-	s.direct.mu.Lock()
-	bindHost := s.direct.bindHost
-	fp := s.direct.fp
-	s.direct.mu.Unlock()
+	s.transports.direct.mu.Lock()
+	bindHost := s.transports.direct.bindHost
+	fp := s.transports.direct.fp
+	s.transports.direct.mu.Unlock()
 
 	next := s.network
 	next.TLSFingerprint = fp
@@ -497,8 +497,8 @@ func (s *Server) reconcileDirectAndAddresses() {
 		var irohID, activeRelay, relayErr string
 		var directAddrs []string
 		var relayConnected bool
-		if s.p2p != nil {
-			info := s.p2p.IrohInfo()
+		if s.transports.p2p != nil {
+			info := s.transports.p2p.IrohInfo()
 			irohID = strings.TrimSpace(info.EndpointID)
 			activeRelay = strings.TrimSpace(info.RelayURL)
 			directAddrs = uniqueTrimmedStrings(info.DirectAddrs)
@@ -508,7 +508,7 @@ func (s *Server) reconcileDirectAndAddresses() {
 		pubAddrs, fakeIPTUN := ClassifyIrohDirectAddrs(directAddrs)
 		next.IrohEndpointID = irohID
 		next.IrohRelayURL = activeRelay
-		next.IrohDirectAddrs = directAddrs
+		next.IrohDirectAddrs = FilterPublishableIrohDirectAddrs(directAddrs)
 		next.IrohHasPublicAddr = len(pubAddrs) > 0
 		next.IrohFakeIPTUN = fakeIPTUN
 		next.IrohRelayConnected = relayConnected
@@ -536,8 +536,8 @@ func (s *Server) reconcileDirectAndAddresses() {
 	if changed {
 		s.broadcastAllLocked("network_changed", nil)
 	}
-	mdnsCur := s.mdns
-	registrar := s.meshRegistrar
+	mdnsCur := s.transports.mdns
+	registrar := s.meshSync.meshRegistrar
 	s.mu.Unlock()
 	if changed && registrar != nil {
 		registrar.wakeNow()
@@ -555,11 +555,11 @@ func (s *Server) reconcileDirectAndAddresses() {
 				s.logger.Printf("start mdns responder: %v", mErr)
 			} else {
 				s.mu.Lock()
-				if s.mdns == nil {
-					s.mdns = created
+				if s.transports.mdns == nil {
+					s.transports.mdns = created
 					mdnsCur = created
 				} else {
-					mdnsCur = s.mdns
+					mdnsCur = s.transports.mdns
 				}
 				s.mu.Unlock()
 				if mdnsCur != created {
@@ -589,14 +589,14 @@ func (s *Server) reconcileDirectAndAddresses() {
 	if saveSettings != nil {
 		_, _, _ = s.saveNetworkSettings(*saveSettings)
 	}
-	if s.relay != nil {
-		s.relay.Reconcile(relayURL)
+	if s.transports.relay != nil {
+		s.transports.relay.Reconcile(relayURL)
 	}
-	if kickInitialProbe && s.p2p != nil {
+	if kickInitialProbe && s.transports.p2p != nil {
 		go func() {
 			pCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
-			_ = s.p2p.Probe(pCtx, false)
+			_ = s.transports.p2p.Probe(pCtx, false)
 		}()
 	}
 }
@@ -605,11 +605,18 @@ func (s *Server) onOSNetworkChanged() {
 	if s == nil {
 		return
 	}
-	if s.p2p != nil {
-		s.p2p.NotifyNetworkChanged()
+	NotifyIrohClientNetworkChanged()
+	if s.transports.p2p != nil {
+		s.transports.p2p.NotifyNetworkChanged()
 	}
-	if s.peerHub != nil {
-		s.peerHub.NotifyNetworkChanged()
+	if s.transports.peerHub != nil {
+		s.transports.peerHub.NotifyNetworkChanged()
+	}
+	s.mu.Lock()
+	mdns := s.transports.mdns
+	s.mu.Unlock()
+	if mdns != nil {
+		mdns.RejoinMulticast()
 	}
 	s.reconcileDirectAndAddresses()
 	s.wakeTailscaleAutoMesh()

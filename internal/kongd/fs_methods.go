@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -214,568 +215,294 @@ func parseGitStatusPorcelain(raw string) (branch string, files map[string]string
 }
 
 func (s *Server) registerFSMethods() {
-	s.RegisterMethod("fs.list", "List directory entries on this host (supports ~ expansion and max 2000 entries).", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSListInput
-		if len(payload) > 0 {
-			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid fs.list payload")
-			}
-		}
-		dirPath, home, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		st, err := os.Stat(dirPath)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil, NewAPIError(ErrCodeNotFound, 404, fmt.Sprintf("directory does not exist: %s", dirPath))
-			}
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		if !st.IsDir() {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, fmt.Sprintf("not a directory: %s", dirPath))
-		}
+	s.RegisterMethod("fs.list", "List directory entries on this host (supports ~ expansion and max 2000 entries).", false, s.handleFSList)
+	s.RegisterMethod("fs.stat", "Inspect file or directory metadata, symlink status, and content kind.", false, s.handleFSStat)
+	s.RegisterMethod("fs.read", "Read a bounded chunk (<= 512 KiB) of a file on this host.", false, s.handleFSRead)
+	s.RegisterMethod("fs.git_info", "Query read-only Git branch and porcelain file statuses for a workspace path.", false, s.handleFSGitInfo)
+	s.RegisterMethod("fs.git_diff", "Query read-only Git diff for a workspace or single file.", false, s.handleFSGitDiff)
+	s.RegisterMethod("fs.git_summary", "Query Git branch, ahead/behind, and changed file statistics for a workspace path.", false, s.handleFSGitSummary)
+	s.RegisterMethod("fs.git_branches", "List local and remote Git branches for a workspace path.", false, s.handleFSGitBranches)
+	s.RegisterMethod("fs.git_checkout", "Switch or create a Git branch in a workspace repository.", true, s.handleFSGitCheckout)
+	s.RegisterMethod("fs.git.checkout_pr", "Fetch and check out a GitHub pull request into a reused or new worktree.", true, s.handleFSGitCheckoutPR)
+	s.RegisterMethod("fs.git_action", "Execute Git commit, push, pull, fetch, commit message generation, or PR creation in a workspace repository.", true, s.handleFSGitAction)
+	s.RegisterMethod("fs.git_prs", "List GitHub pull requests for a workspace repository and identify the active branch PR.", false, s.handleFSGitPRs)
+	s.RegisterMethod("fs.upload_attachment", "Upload a local screenshot or attachment chunk into <StateDir>/uploads/ for remote Codex sessions.", false, s.handleFSUploadAttachment)
+	s.RegisterMethod("fs.mkdir", "Create a directory (and missing parents) on the remote workspace filesystem.", true, s.handleFSMkdir)
+}
 
-		dirEntries, err := os.ReadDir(dirPath)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-
-		entries := make([]FSEntry, 0, min(len(dirEntries), maxFSListEntries))
-		truncated := false
-		for _, de := range dirEntries {
-			name := de.Name()
-			if !in.IncludeHidden && strings.HasPrefix(name, ".") {
-				continue
-			}
-			fullPath := filepath.Join(dirPath, name)
-			isSym := de.Type()&os.ModeSymlink != 0
-			isDir := de.IsDir()
-			var size int64
-			var modTime string
-			if info, iErr := de.Info(); iErr == nil {
-				size = info.Size()
-				modTime = info.ModTime().UTC().Format(time.RFC3339)
-			}
-			if isSym {
-				if targetInfo, tErr := os.Stat(fullPath); tErr == nil {
-					isDir = targetInfo.IsDir()
-					size = targetInfo.Size()
-				}
-			}
-			if in.DirsOnly && !isDir {
-				continue
-			}
-			if len(entries) >= maxFSListEntries {
-				truncated = true
-				break
-			}
-			entries = append(entries, FSEntry{
-				Name:      name,
-				Path:      fullPath,
-				IsDir:     isDir,
-				IsSymlink: isSym,
-				Size:      size,
-				ModTime:   modTime,
-			})
-		}
-
-		sort.Slice(entries, func(i, j int) bool {
-			if entries[i].IsDir != entries[j].IsDir {
-				return entries[i].IsDir
-			}
-			li := strings.ToLower(entries[i].Name)
-			lj := strings.ToLower(entries[j].Name)
-			if li != lj {
-				return li < lj
-			}
-			return entries[i].Name < entries[j].Name
-		})
-
-		parent := filepath.Dir(dirPath)
-		if parent == dirPath {
-			parent = ""
-		}
-		return FSListOutput{
-			Path:      dirPath,
-			Parent:    parent,
-			HomeDir:   home,
-			Entries:   entries,
-			Truncated: truncated,
-		}, nil
-	})
-
-	s.RegisterMethod("fs.mkdir", "Create a directory (and any missing parents) on this host.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSMkdirInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
-		}
-		dirPath, _, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		if err := os.MkdirAll(dirPath, 0755); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		return map[string]any{"path": dirPath}, nil
-	})
-
-	s.RegisterMethod("fs.stat", "Inspect file or directory metadata, symlink status, and content kind.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSStatInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
-		}
-		targetPath, _, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-
-		lst, err := os.Lstat(targetPath)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return FSStatOutput{
-					Path:   targetPath,
-					Name:   filepath.Base(targetPath),
-					Exists: false,
-					Kind:   "missing",
-				}, nil
-			}
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-
-		out := FSStatOutput{
-			Path:      targetPath,
-			Name:      filepath.Base(targetPath),
-			Exists:    true,
-			IsSymlink: lst.Mode()&os.ModeSymlink != 0,
-			Size:      lst.Size(),
-			Mode:      lst.Mode().String(),
-			ModTime:   lst.ModTime().UTC().Format(time.RFC3339),
-		}
-
-		st := lst
-		if out.IsSymlink {
-			if resolved, rErr := filepath.EvalSymlinks(targetPath); rErr == nil {
-				out.RealPath = resolved
-			}
-			if targetSt, sErr := os.Stat(targetPath); sErr == nil {
-				st = targetSt
-				out.Size = st.Size()
-				out.Mode = st.Mode().String()
-				out.ModTime = st.ModTime().UTC().Format(time.RFC3339)
-			} else {
-				out.BrokenSymlink = true
-				out.Kind = "missing"
-				return out, nil
-			}
-		}
-
-		if st.IsDir() {
-			out.IsDir = true
-			out.Kind = "directory"
-			return out, nil
-		}
-
-		f, err := os.Open(targetPath)
-		if err != nil {
-			out.Kind = "binary"
-			return out, nil
-		}
-		var sample [8192]byte
-		n, _ := f.Read(sample[:])
-		_ = f.Close()
-		out.Kind, out.Mime = classifyFileSample(out.Name, sample[:n])
-		return out, nil
-	})
-
-	s.RegisterMethod("fs.read", "Read a bounded chunk (<= 512 KiB) of a file on this host.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSReadInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
-		}
-		if in.Offset < 0 {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "offset must be >= 0")
-		}
-		targetPath, _, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-
-		st, err := os.Stat(targetPath)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil, NewAPIError(ErrCodeNotFound, 404, fmt.Sprintf("file does not exist: %s", targetPath))
-			}
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		if st.IsDir() {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "cannot fs.read a directory")
-		}
-
-		limit := in.Limit
-		if limit <= 0 {
-			limit = defaultFSReadLimit
-		}
-		if limit > maxFSReadLimit {
-			limit = maxFSReadLimit
-		}
-
-		f, err := os.Open(targetPath)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		defer f.Close()
-
-		var head [8192]byte
-		hn, _ := f.ReadAt(head[:], 0)
-		kind, mime := classifyFileSample(filepath.Base(targetPath), head[:hn])
-
-		totalSize := st.Size()
-		if in.Offset >= totalSize {
-			return FSReadOutput{
-				Path:     targetPath,
-				Size:     totalSize,
-				Offset:   in.Offset,
-				EOF:      true,
-				Encoding: "utf8",
-				Kind:     kind,
-				Mime:     mime,
-			}, nil
-		}
-		if _, err := f.Seek(in.Offset, io.SeekStart); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-
-		buf := make([]byte, limit+1)
-		n, readErr := io.ReadFull(f, buf)
-		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
-			return nil, NewAPIError(ErrCodeInternal, 500, readErr.Error())
-		}
-		truncated := n > limit
-		if truncated {
-			n = limit
-		}
-		chunk := buf[:n]
-		eof := !truncated && (in.Offset+int64(n) >= totalSize)
-
-		encoding := "base64"
-		content := ""
-		if kind == "text" && bytes.IndexByte(chunk, 0) < 0 && utf8.Valid(chunk) {
-			encoding = "utf8"
-			content = string(chunk)
-		} else {
-			content = base64.StdEncoding.EncodeToString(chunk)
-		}
-
-		return FSReadOutput{
-			Path:      targetPath,
-			Size:      totalSize,
-			Offset:    in.Offset,
-			BytesRead: n,
-			EOF:       eof,
-			Truncated: truncated,
-			Encoding:  encoding,
-			Content:   content,
-			Kind:      kind,
-			Mime:      mime,
-		}, nil
-	})
-
-	s.RegisterMethod("fs.git_info", "Query read-only Git branch and porcelain file statuses for a workspace path.", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSGitInfoInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
-		}
-		targetPath, _, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		st, err := os.Stat(targetPath)
-		if err != nil {
-			return FSGitInfoOutput{IsRepo: false}, nil
-		}
-		dir := targetPath
-		if !st.IsDir() {
-			dir = filepath.Dir(targetPath)
-		}
-		if in.BranchOnly {
-			root, branch, isRepo := resolveGitBranchFast(dir)
-			return FSGitInfoOutput{
-				IsRepo: isRepo,
-				Root:   root,
-				Branch: branch,
-			}, nil
-		}
-		topRaw, _, err := runBoundedGit(ctx, dir, "rev-parse", "--show-toplevel")
-		if err != nil {
-			return FSGitInfoOutput{IsRepo: false}, nil
-		}
-		root := strings.TrimSpace(string(topRaw))
-		if root == "" {
-			return FSGitInfoOutput{IsRepo: false}, nil
-		}
-		porcelain, _, err := runBoundedGit(ctx, root, "status", "--porcelain=v1", "-b", "-uall")
-		if err != nil {
-			return FSGitInfoOutput{IsRepo: true, Root: root}, nil
-		}
-		branch, files := parseGitStatusPorcelain(string(porcelain))
-		return FSGitInfoOutput{
-			IsRepo: true,
-			Root:   root,
-			Branch: branch,
-			Files:  files,
-		}, nil
-	})
-
-	s.RegisterMethod("fs.git_diff", "Query read-only Git diff for a workspace or single file.", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSGitDiffInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
-		}
-		targetPath, _, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		in.Path = targetPath
-		out, err := GitDiff(ctx, in)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		return out, nil
-	})
-
-	s.RegisterMethod("fs.git_summary", "Query Git branch, ahead/behind, and changed file statistics for a workspace path.", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSGitSummaryInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
-		}
-		targetPath, _, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		out, err := GitSummary(ctx, targetPath, in.BaseRef)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		return out, nil
-	})
-
-	s.RegisterMethod("fs.git_branches", "List local and remote Git branches for a workspace path.", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSGitBranchesInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
-		}
-		targetPath, _, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		out, err := GitBranches(ctx, targetPath)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		return out, nil
-	})
-
-	s.RegisterMethod("fs.git_checkout", "Switch or create a Git branch in a workspace repository.", true, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSGitCheckoutInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
-		}
-		targetPath, _, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		if apiErr := s.assertCheckoutIdle(ctx, targetPath); apiErr != nil {
-			return nil, apiErr
-		}
-		in.Path = targetPath
-		out, err := GitCheckout(ctx, in)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		if s.agent != nil {
-			agentsvc.NewWorktreeBranchSync(s.agent).SyncWorktree(targetPath)
-		}
-		return out, nil
-	})
-
-	s.RegisterMethod("fs.git.checkout_pr", "Fetch and check out a GitHub pull request into a reused or new worktree.", true, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSGitCheckoutPRInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" || strings.TrimSpace(in.PRRef) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "path and pr_ref are required")
-		}
-		targetPath, _, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		if sid := strings.TrimSpace(in.SessionID); sid != "" && s.agent != nil {
-			if sess, _, ok := s.agent.FindSession(sid); ok && sess.HasActiveWork() {
-				return nil, NewAPIError(ErrCodeConflict, 409, "cannot switch session to PR worktree while a turn is running")
-			}
-		}
-		if !in.CreateWorktree {
-			if apiErr := s.assertCheckoutIdle(ctx, targetPath); apiErr != nil {
-				return nil, apiErr
-			}
-		} else if prNum, ok := ParsePRReference(in.PRRef); ok {
-			if root, _, isRepo := findGitRepoRoot(ctx, targetPath); isRepo {
-				if existingWT := mapWorktreesByBranch(ctx, root)[fmt.Sprintf("pr/%d", prNum)]; existingWT != "" {
-					if apiErr := s.assertCheckoutIdle(ctx, existingWT); apiErr != nil {
-						return nil, apiErr
-					}
-				}
-			}
-		}
-		in.Path = targetPath
-		var wtMgr agentsvc.WorktreeManager
-		if s.agent != nil {
-			wtMgr = s.agent.Worktrees()
-		}
-		out, err := GitCheckoutPR(ctx, in, wtMgr)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		if sid := strings.TrimSpace(in.SessionID); sid != "" && s.agent != nil && out.WorktreePath != "" {
-			wt := out.WorktreePath
-			br := out.Branch
-			_, _, _ = s.agent.UpdateSessionWorkspace(sid, agentsvc.SessionWorkspacePatch{
-				WorktreePath: &wt,
-				Branch:       &br,
-			})
-		}
-		return out, nil
-	})
-
-	s.RegisterMethod("fs.git_action", "Execute Git commit, push, pull, fetch, commit message generation, or PR creation in a workspace repository.", true, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSGitActionInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
-		}
-		targetPath, _, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		in.Path = targetPath
-		out, err := GitAction(ctx, in, nil)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		return out, nil
-	})
-
-	s.RegisterMethod("fs.git_prs", "List GitHub pull requests for a workspace repository and identify the active branch PR.", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSGitPullRequestsInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
-		}
-		targetPath, _, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		out, err := GitPullRequests(ctx, targetPath)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		// Opportunistically trigger worktreeOnMerge cleanup when a MERGED PR is observed.
-		if s.agent != nil && out.CurrentPR != nil && strings.EqualFold(out.CurrentPR.State, "MERGED") && strings.TrimSpace(out.CurrentPR.HeadRefName) != "" {
-			go func(headBranch, dir string) {
-				snap := s.agent.Index()
-				for _, p := range snap.Projects {
-					if strings.TrimSpace(p.RootPath) != "" && (filepath.Clean(p.RootPath) == filepath.Clean(dir) || strings.HasPrefix(filepath.Clean(dir), filepath.Clean(p.RootPath)+string(filepath.Separator))) {
-						agentsvc.NewWorktreeCleanupService(s.agent).OnPRMerged(context.Background(), p.ID, headBranch)
-						break
-					}
-				}
-			}(out.CurrentPR.HeadRefName, targetPath)
-		}
-		return out, nil
-	})
-
-	s.RegisterMethod("fs.upload_attachment", "Upload a local screenshot or attachment chunk into <StateDir>/uploads/ for remote Codex sessions.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSUploadAttachmentInput
+func (s *Server) handleFSList(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	var in FSListInput
+	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid fs.upload_attachment payload")
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid fs.list payload")
 		}
-		if in.Offset < 0 {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "offset must be >= 0")
+	}
+	dirPath, home, err := resolveFSPath(in.Path)
+	if err != nil {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
+	st, err := os.Stat(dirPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, NewAPIError(ErrCodeNotFound, 404, fmt.Sprintf("directory does not exist: %s", dirPath))
 		}
-		rawBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(in.DataB64))
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid base64 data")
-		}
-		if len(rawBytes) > maxUploadChunkBytes {
-			return nil, NewAPIError(ErrCodeTooLarge, 413, fmt.Sprintf("chunk exceeds %d bytes", maxUploadChunkBytes))
-		}
-		if in.Offset+int64(len(rawBytes)) > maxUploadTotalBytes {
-			return nil, NewAPIError(ErrCodeTooLarge, 413, fmt.Sprintf("attachment exceeds %d MiB limit", maxUploadTotalBytes>>20))
-		}
+		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
+	if !st.IsDir() {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, fmt.Sprintf("not a directory: %s", dirPath))
+	}
 
-		uploadID := strings.TrimSpace(in.UploadID)
-		if uploadID == "" {
-			if in.Offset != 0 {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, "upload_id is required when offset > 0")
+	dirEntries, err := os.ReadDir(dirPath)
+	if err != nil {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
+
+	entries := make([]FSEntry, 0, min(len(dirEntries), maxFSListEntries))
+	truncated := false
+	for _, de := range dirEntries {
+		name := de.Name()
+		if !in.IncludeHidden && strings.HasPrefix(name, ".") {
+			continue
+		}
+		fullPath := filepath.Join(dirPath, name)
+		isSym := de.Type()&os.ModeSymlink != 0
+		isDir := de.IsDir()
+		var size int64
+		var modTime string
+		if info, iErr := de.Info(); iErr == nil {
+			size = info.Size()
+			modTime = info.ModTime().UTC().Format(time.RFC3339)
+		}
+		if isSym {
+			if targetInfo, tErr := os.Stat(fullPath); tErr == nil {
+				isDir = targetInfo.IsDir()
+				size = targetInfo.Size()
 			}
-			uploadID = time.Now().UTC().Format("20060102") + randomHex(12)
-		} else if !isHexUploadID(uploadID) {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid upload_id")
 		}
-
-		dayBucket := uploadID[:8]
-		uploadsDir := filepath.Join(s.cfg.StateDir, "uploads", dayBucket)
-		if err := os.MkdirAll(uploadsDir, 0700); err != nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
+		if in.DirsOnly && !isDir {
+			continue
 		}
-		safeName := sanitizeUploadFilename(in.Filename)
-		dstPath := filepath.Join(uploadsDir, uploadID+"-"+safeName)
+		if len(entries) >= maxFSListEntries {
+			truncated = true
+			break
+		}
+		entries = append(entries, FSEntry{
+			Name:      name,
+			Path:      fullPath,
+			IsDir:     isDir,
+			IsSymlink: isSym,
+			Size:      size,
+			ModTime:   modTime,
+		})
+	}
 
-		var f *os.File
-		if in.Offset == 0 {
-			f, err = os.OpenFile(dstPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].IsDir != entries[j].IsDir {
+			return entries[i].IsDir
+		}
+		li := strings.ToLower(entries[i].Name)
+		lj := strings.ToLower(entries[j].Name)
+		if li != lj {
+			return li < lj
+		}
+		return entries[i].Name < entries[j].Name
+	})
+
+	parent := filepath.Dir(dirPath)
+	if parent == dirPath {
+		parent = ""
+	}
+	return FSListOutput{
+		Path:      dirPath,
+		Parent:    parent,
+		HomeDir:   home,
+		Entries:   entries,
+		Truncated: truncated,
+	}, nil
+}
+
+func (s *Server) handleFSStat(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	var in FSStatInput
+	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+	}
+	targetPath, _, err := resolveFSPath(in.Path)
+	if err != nil {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
+
+	lst, err := os.Lstat(targetPath)
+	if err != nil {
+		if isFSStatMissingErr(err) {
+			return FSStatOutput{
+				Path:   targetPath,
+				Name:   filepath.Base(targetPath),
+				Exists: false,
+				Kind:   "missing",
+			}, nil
+		}
+		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
+
+	out := FSStatOutput{
+		Path:      targetPath,
+		Name:      filepath.Base(targetPath),
+		Exists:    true,
+		IsSymlink: lst.Mode()&os.ModeSymlink != 0,
+		Size:      lst.Size(),
+		Mode:      lst.Mode().String(),
+		ModTime:   lst.ModTime().UTC().Format(time.RFC3339),
+	}
+
+	st := lst
+	if out.IsSymlink {
+		if resolved, rErr := filepath.EvalSymlinks(targetPath); rErr == nil {
+			out.RealPath = resolved
+		}
+		if targetSt, sErr := os.Stat(targetPath); sErr == nil {
+			st = targetSt
+			out.Size = st.Size()
+			out.Mode = st.Mode().String()
+			out.ModTime = st.ModTime().UTC().Format(time.RFC3339)
 		} else {
-			st, stErr := os.Stat(dstPath)
-			if stErr != nil {
-				return nil, NewAPIError(ErrCodeNotFound, 404, "upload session not found")
-			}
-			if st.Size() != in.Offset {
-				return nil, NewAPIError(ErrCodeConflict, 409, fmt.Sprintf("offset mismatch: expected %d, got %d", st.Size(), in.Offset))
-			}
-			f, err = os.OpenFile(dstPath, os.O_APPEND|os.O_WRONLY, 0600)
+			out.BrokenSymlink = true
+			out.Kind = "missing"
+			return out, nil
 		}
-		if err != nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
-		}
-		_, writeErr := f.Write(rawBytes)
-		closeErr := f.Close()
-		if writeErr != nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, writeErr.Error())
-		}
-		if closeErr != nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, closeErr.Error())
-		}
+	}
 
-		totalSize := in.Offset + int64(len(rawBytes))
-		return FSUploadAttachmentOutput{
-			UploadID:  uploadID,
-			Path:      dstPath,
-			Size:      totalSize,
-			Completed: in.EOF,
+	if st.IsDir() {
+		out.IsDir = true
+		out.Kind = "directory"
+		return out, nil
+	}
+
+	f, err := os.Open(targetPath)
+	if err != nil {
+		out.Kind = "binary"
+		return out, nil
+	}
+	var sample [8192]byte
+	n, _ := f.Read(sample[:])
+	_ = f.Close()
+	out.Kind, out.Mime = classifyFileSample(out.Name, sample[:n])
+	return out, nil
+}
+
+func (s *Server) handleFSRead(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	var in FSReadInput
+	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+	}
+	if in.Offset < 0 {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, "offset must be >= 0")
+	}
+	targetPath, _, err := resolveFSPath(in.Path)
+	if err != nil {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
+
+	st, err := os.Stat(targetPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, NewAPIError(ErrCodeNotFound, 404, fmt.Sprintf("file does not exist: %s", targetPath))
+		}
+		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
+	if st.IsDir() {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, "cannot fs.read a directory")
+	}
+
+	limit := in.Limit
+	if limit <= 0 {
+		limit = defaultFSReadLimit
+	}
+	if limit > maxFSReadLimit {
+		limit = maxFSReadLimit
+	}
+
+	f, err := os.Open(targetPath)
+	if err != nil {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
+	defer f.Close()
+
+	var head [8192]byte
+	hn, _ := f.ReadAt(head[:], 0)
+	kind, mime := classifyFileSample(filepath.Base(targetPath), head[:hn])
+
+	totalSize := st.Size()
+	if in.Offset >= totalSize {
+		return FSReadOutput{
+			Path:     targetPath,
+			Size:     totalSize,
+			Offset:   in.Offset,
+			EOF:      true,
+			Encoding: "utf8",
+			Kind:     kind,
+			Mime:     mime,
 		}, nil
-	})
+	}
+	if _, err := f.Seek(in.Offset, io.SeekStart); err != nil {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
 
-	s.RegisterMethod("fs.mkdir", "Create a directory (and missing parents) on the remote workspace filesystem.", true, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in FSMkdirInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
-		}
-		targetPath, _, err := resolveFSPath(in.Path)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		if err := os.MkdirAll(targetPath, 0755); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		return map[string]any{"path": targetPath, "created": true}, nil
-	})
+	buf := make([]byte, limit+1)
+	n, readErr := io.ReadFull(f, buf)
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return nil, NewAPIError(ErrCodeInternal, 500, readErr.Error())
+	}
+	truncated := n > limit
+	if truncated {
+		n = limit
+	}
+	chunk := buf[:n]
+	eof := !truncated && (in.Offset+int64(n) >= totalSize)
+
+	encoding := "base64"
+	content := ""
+	if kind == "text" && bytes.IndexByte(chunk, 0) < 0 && utf8.Valid(chunk) {
+		encoding = "utf8"
+		content = string(chunk)
+	} else {
+		content = base64.StdEncoding.EncodeToString(chunk)
+	}
+
+	return FSReadOutput{
+		Path:      targetPath,
+		Size:      totalSize,
+		Offset:    in.Offset,
+		BytesRead: n,
+		EOF:       eof,
+		Truncated: truncated,
+		Encoding:  encoding,
+		Content:   content,
+		Kind:      kind,
+		Mime:      mime,
+	}, nil
+}
+
+func (s *Server) handleFSGitCheckout(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	var in FSGitCheckoutInput
+	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+	}
+	targetPath, _, err := resolveFSPath(in.Path)
+	if err != nil {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
+	if apiErr := s.assertCheckoutIdle(ctx, targetPath); apiErr != nil {
+		return nil, apiErr
+	}
+	in.Path = targetPath
+	out, err := GitCheckout(ctx, in)
+	if err != nil {
+		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
+	if s.agent != nil {
+		agentsvc.NewWorktreeBranchSync(s.agent).SyncWorktree(targetPath)
+	}
+	return out, nil
 }
 
 // resolveGitBranchFast resolves the repository root and current branch directly
@@ -846,4 +573,15 @@ func readSmallFileHeadFS(p string, limit int64) (string, error) {
 		return "", err
 	}
 	return string(buf), nil
+}
+
+// isFSStatMissingErr treats non-existent path components (including ENOTDIR
+// through regular files, ENAMETOOLONG, EINVAL, and ELOOP) as a missing file
+// rather than HTTP 400 so markdown code-link probes can negative-cache cleanly.
+func isFSStatMissingErr(err error) bool {
+	return os.IsNotExist(err) ||
+		errors.Is(err, syscall.ENOTDIR) ||
+		errors.Is(err, syscall.ENAMETOOLONG) ||
+		errors.Is(err, syscall.EINVAL) ||
+		errors.Is(err, syscall.ELOOP)
 }

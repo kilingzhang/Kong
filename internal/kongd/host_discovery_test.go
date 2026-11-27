@@ -3,13 +3,16 @@ package kongd
 import (
 	"context"
 	"net"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestHostDiscoveryAllowsSlowTailscaleProbe(t *testing.T) {
 	s := managementServer(t)
-	fake := s.tailnet.(*fakeTailnet)
+	fake := s.transports.tailnet.(*fakeTailnet)
 	fake.discoverPeers = func(ctx context.Context) ([]DiscoveredHost, error) {
 		select {
 		case <-time.After(time.Second):
@@ -39,7 +42,7 @@ func TestHostDiscoveryAllowsSlowTailscaleProbe(t *testing.T) {
 
 func TestHostDiscoveryTailscaleFailureDoesNotCancelLAN(t *testing.T) {
 	s := managementServer(t)
-	fake := s.tailnet.(*fakeTailnet)
+	fake := s.transports.tailnet.(*fakeTailnet)
 	fake.discoverPeers = func(context.Context) ([]DiscoveredHost, error) {
 		return nil, context.DeadlineExceeded
 	}
@@ -106,5 +109,65 @@ func TestHostDiscoveryPrincipalAuthorization(t *testing.T) {
 				t.Fatalf("unexpected error for %s: %v", tc.name, apiErr)
 			}
 		})
+	}
+}
+
+func TestMDNSBuildResponsePacksGreedyIDADirectAddrs(t *testing.T) {
+	addrs := make([]string, 0, 12)
+	for i := 1; i <= 12; i++ {
+		addrs = append(addrs, "203.0.113."+string(rune('0'+i/10))+string(rune('0'+i%10))+":51820")
+	}
+	// Duplicate leading address to check dedup + greedy cap <= 220 bytes.
+	addrs = append([]string{addrs[0]}, addrs...)
+	pkt, err := buildMDNSResponse(MDNSAdvertisement{
+		HostID:          "hostid:mdns-pack",
+		Label:           "Pack Mac",
+		Port:            8421,
+		IrohDirectAddrs: addrs,
+	}, []net.IP{net.IPv4(192, 168, 1, 20)})
+	if err != nil {
+		t.Fatalf("buildMDNSResponse: %v", err)
+	}
+	var p dnsmessage.Parser
+	if _, err := p.Start(pkt); err != nil {
+		t.Fatalf("Parser.Start: %v", err)
+	}
+	if err := p.SkipAllQuestions(); err != nil {
+		t.Fatalf("SkipAllQuestions: %v", err)
+	}
+	if err := p.SkipAllAnswers(); err != nil {
+		t.Fatalf("SkipAllAnswers: %v", err)
+	}
+	if err := p.SkipAllAuthorities(); err != nil {
+		t.Fatalf("SkipAllAuthorities: %v", err)
+	}
+	var ida string
+	for {
+		hdr, aErr := p.AdditionalHeader()
+		if aErr == dnsmessage.ErrSectionDone {
+			break
+		}
+		if aErr != nil {
+			t.Fatalf("AdditionalHeader: %v", aErr)
+		}
+		if hdr.Type == dnsmessage.TypeTXT {
+			txt, tErr := p.TXTResource()
+			if tErr != nil {
+				t.Fatalf("TXTResource: %v", tErr)
+			}
+			for _, s := range txt.TXT {
+				if strings.HasPrefix(s, "ida=") {
+					ida = strings.TrimPrefix(s, "ida=")
+				}
+			}
+		} else {
+			_ = p.SkipAdditional()
+		}
+	}
+	if ida == "" || len(ida) > 220 {
+		t.Fatalf("expected non-empty greedy ida <= 220 bytes, got len=%d %q", len(ida), ida)
+	}
+	if !strings.Contains(ida, "203.0.113.01:51820") || strings.Contains(ida, "203.0.113.12:51820") {
+		t.Fatalf("unexpected packed ida contents: %q", ida)
 	}
 }

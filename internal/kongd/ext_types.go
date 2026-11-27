@@ -701,28 +701,28 @@ type ExtensionProjectOverride struct {
 
 // ExtensionRecord persists one installed WorkshopItem (mechanism="plugin", runtime="bundle") in workshop/extensions_index.json.
 type ExtensionRecord struct {
-	ID                       string                              `json:"id"`
-	Mechanism                string                              `json:"mechanism"` // "plugin"
-	Runtime                  string                              `json:"runtime"`   // "bundle"
-	Surfaces                 []string                            `json:"surfaces,omitempty"`
-	Name                     string                              `json:"name"`
-	Description              string                              `json:"description,omitempty"`
-	CurrentVersion           string                              `json:"current_version"`
-	UpstreamVersion          string                              `json:"upstream_version,omitempty"`
-	RuntimeVersion           string                              `json:"runtime_version,omitempty"`
-	InstalledVersions        []string                            `json:"installed_versions,omitempty"`
-	Enabled                  bool                                `json:"enabled"`
-	State                    string                              `json:"state"`
-	Source                   string                              `json:"source"` // "official_catalog" | "release_url" | "local_dev"
-	SourceURL                string                              `json:"source_url,omitempty"`
-	TrustTier                string                              `json:"trust_tier"`
-	Publisher                ExtensionPublisher                  `json:"publisher"`
-	GrantedPermissions       []string                            `json:"granted_permissions,omitempty"`
-	Settings                 map[string]string                   `json:"settings,omitempty"`
-	ProjectOverrides         map[string]ExtensionProjectOverride `json:"project_overrides,omitempty"`
-	InstalledAt              time.Time                           `json:"installed_at"`
-	UpdatedAt                time.Time                           `json:"updated_at"`
-	LastError                string                              `json:"last_error,omitempty"`
+	ID                 string                              `json:"id"`
+	Mechanism          string                              `json:"mechanism"` // "plugin"
+	Runtime            string                              `json:"runtime"`   // "bundle"
+	Surfaces           []string                            `json:"surfaces,omitempty"`
+	Name               string                              `json:"name"`
+	Description        string                              `json:"description,omitempty"`
+	CurrentVersion     string                              `json:"current_version"`
+	UpstreamVersion    string                              `json:"upstream_version,omitempty"`
+	RuntimeVersion     string                              `json:"runtime_version,omitempty"`
+	InstalledVersions  []string                            `json:"installed_versions,omitempty"`
+	Enabled            bool                                `json:"enabled"`
+	State              string                              `json:"state"`
+	Source             string                              `json:"source"` // "official_catalog" | "release_url" | "local_dev"
+	SourceURL          string                              `json:"source_url,omitempty"`
+	TrustTier          string                              `json:"trust_tier"`
+	Publisher          ExtensionPublisher                  `json:"publisher"`
+	GrantedPermissions []string                            `json:"granted_permissions,omitempty"`
+	Settings           map[string]string                   `json:"settings,omitempty"`
+	ProjectOverrides   map[string]ExtensionProjectOverride `json:"project_overrides,omitempty"`
+	InstalledAt        time.Time                           `json:"installed_at"`
+	UpdatedAt          time.Time                           `json:"updated_at"`
+	LastError          string                              `json:"last_error,omitempty"`
 }
 
 // EffectiveEnabledForProject evaluates whether the extension is active for projectID.
@@ -899,7 +899,10 @@ type PluginInstallInput struct {
 	GrantPermissions []string `json:"grant_permissions,omitempty"`
 	AutoGrant        bool     `json:"auto_grant,omitempty"`
 	SkipPrewarm      bool     `json:"skip_prewarm,omitempty"`
+	ryugi            pluginRyugiInstallCtx
+}
 
+type pluginRyugiInstallCtx struct {
 	automatic     bool
 	ryugiManual   bool
 	ryugiForce    bool

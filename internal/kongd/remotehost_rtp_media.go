@@ -4,9 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
-	"sync"
-	"time"
-
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/cc"
 	"github.com/pion/interceptor/pkg/gcc"
@@ -14,6 +11,8 @@ import (
 	"github.com/pion/interceptor/pkg/twcc"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
+	"sync"
+	"time"
 )
 
 const (
@@ -193,7 +192,11 @@ func newRemoteHostRTPSender(cfg remoteHostRTPSenderConfig) (*remoteHostRTPSender
 		bwe = estimator
 		if cfg.OnBitrate != nil {
 			estimator.OnTargetBitrateChange(func(bps int) {
-				if senderRef != nil && senderRef.isRelayActive() && bps > remoteHostRelayBitrateMaxBps {
+				if senderRef != nil {
+					senderRef.applyGCCBitrate(bps)
+					return
+				}
+				if cfg.IsRelay && bps > remoteHostRelayBitrateMaxBps {
 					bps = remoteHostRelayBitrateMaxBps
 				}
 				cfg.OnBitrate(bps)
@@ -357,6 +360,10 @@ func (s *remoteHostRTPSender) recordNACKLoss(nackPkt *rtcp.TransportLayerNack) {
 	s.nackInWindow += lost
 	sent := s.sentInWindow
 	nacks := s.nackInWindow
+	if sent >= 8 {
+		s.sentInWindow = 0
+		s.nackInWindow = 0
+	}
 	relayNow := s.isRelay
 	budget := s.budget
 	s.mu.Unlock()
@@ -377,8 +384,55 @@ func (s *remoteHostRTPSender) recordNACKLoss(nackPkt *rtcp.TransportLayerNack) {
 	}
 	dec := budget.Observe(totalBps, lossRatio, rttMs, relayNow, time.Now())
 	if s.onBitrate != nil && dec.VideoBitrateBps > 0 {
-		s.onBitrate(dec.VideoBitrateBps)
+		outBps := dec.VideoBitrateBps
+		if relayNow && outBps > remoteHostRelayBitrateMaxBps {
+			outBps = remoteHostRelayBitrateMaxBps
+		}
+		s.onBitrate(outBps)
 	}
+}
+
+func (s *remoteHostRTPSender) applyGCCBitrate(totalBps int) {
+	if s == nil || s.onBitrate == nil {
+		return
+	}
+	s.mu.Lock()
+	relayNow := s.isRelay
+	budget := s.budget
+	sent := s.sentInWindow
+	nacks := s.nackInWindow
+	if sent >= 8 {
+		s.sentInWindow = 0
+		s.nackInWindow = 0
+	}
+	s.mu.Unlock()
+
+	outBps := totalBps
+	if budget != nil {
+		lossRatio := 0.0
+		if sent >= 8 {
+			lossRatio = float64(nacks) / float64(sent)
+			if lossRatio > 1 {
+				lossRatio = 1
+			}
+		} else {
+			lossRatio = budget.LastLossRatio()
+		}
+		rttMs := 0.0
+		if s.hub != nil {
+			if pi, ok := s.hub.PathInfo(); ok && pi.RTTMs > 0 {
+				rttMs = float64(pi.RTTMs)
+			}
+		}
+		dec := budget.Observe(totalBps, lossRatio, rttMs, relayNow, time.Now())
+		if dec.VideoBitrateBps > 0 {
+			outBps = dec.VideoBitrateBps
+		}
+	}
+	if relayNow && outBps > remoteHostRelayBitrateMaxBps {
+		outBps = remoteHostRelayBitrateMaxBps
+	}
+	s.onBitrate(outBps)
 }
 
 func (s *remoteHostRTPSender) enableFECFor(d time.Duration) {
@@ -421,7 +475,7 @@ func (s *remoteHostRTPSender) refreshPathState(now time.Time) {
 	if !ok {
 		return
 	}
-	relayNow := pi.PathKind == "relay" || pi.RTTMs >= 100
+	relayNow := pi.PathKind == "relay"
 	s.mu.Lock()
 	prev := s.isRelay
 	s.isRelay = relayNow
@@ -496,14 +550,12 @@ func (s *remoteHostRTPSender) maybeSendFEC(header *rtp.Header, raw []byte) {
 	}
 	s.fecGroup = append(s.fecGroup, append([]byte(nil), raw...))
 	if len(s.fecGroup) >= remoteHostFECGroupSize || (header.Marker && len(s.fecGroup) >= 2) {
-		desiredRows := 1
+		desiredRows := 0
 		if s.budget != nil {
-			if decRows := s.budget.Last().FECParityRows; decRows > desiredRows {
-				desiredRows = decRows
-			}
+			desiredRows = s.budget.Last().FECParityRows
 		}
-		if now.Before(s.fecActiveUntil) && desiredRows < 2 && len(s.fecGroup) >= 3 {
-			desiredRows = 2
+		if desiredRows <= 0 {
+			desiredRows = 1
 		}
 		if desiredRows > 3 {
 			desiredRows = 3
@@ -525,523 +577,4 @@ func (s *remoteHostRTPSender) maybeSendFEC(header *rtp.Header, raw []byte) {
 			_ = s.hub.Send(s.sessionTag, irohDgramKindFEC, fecPayload)
 		}
 	}
-}
-
-func (s *remoteHostRTPSender) SendFrame(frame RemoteHostFrame) error {
-	select {
-	case <-s.closed:
-		return errors.New("remotehost rtp sender closed")
-	default:
-	}
-	s.refreshPathState(time.Now())
-	for attempt := 0; attempt < 2; attempt++ {
-		s.mu.Lock()
-		mtu := s.mtu
-		s.mu.Unlock()
-		payloads := s.payloader.Packetize(mtu, frame.Data)
-		if len(payloads) == 0 {
-			return nil
-		}
-
-		s.mu.Lock()
-		ts := uint32((frame.PTSMicros * 90) / 1000)
-		if attempt == 0 {
-			if s.hasLast && ts == s.lastTS {
-				// Ensure every frame has a distinct 90kHz RTP timestamp so the
-				// receiver never merges two consecutive frames into one bucket.
-				ts = s.lastTS + 1
-			}
-			s.lastTS = ts
-			s.hasLast = true
-		} else {
-			ts = s.lastTS + 1
-			s.lastTS = ts
-		}
-		baseSeq := s.seq
-		s.seq += uint16(len(payloads))
-		s.mu.Unlock()
-
-		// AIMD micro-burst pacer: skip inter-batch sleeps for normal direct
-		// P-frames under 24 packets (~28 KB) so 60fps LAN/direct frames never
-		// suffer OS timer jitter (1-3ms per time.Sleep). For keyframes, large
-		// bursts, relay, or congested links, cap sleep count (<= 4 batches) and
-		// bound total elapsed pacing wall time to the target window.
-		batchSize := remoteHostBurstSizeDefault
-		baseWindowMs := 4
-		congState := "normal"
-		if s.budget != nil {
-			dec := s.budget.Last()
-			if dec.BurstSize >= remoteHostBurstSizeMin {
-				batchSize = dec.BurstSize
-			}
-			if dec.PacingWindowMs > 0 {
-				baseWindowMs = dec.PacingWindowMs
-			}
-			if dec.CongestionState != "" {
-				congState = dec.CongestionState
-			}
-		}
-		relayNow := s.isRelayActive()
-		paceInterval := time.Duration(0)
-		maxPaceWindow := time.Duration(0)
-		shouldPace := frame.Keyframe || relayNow || congState != "normal" || len(payloads) >= 24
-		if shouldPace && len(payloads) >= batchSize*2 {
-			// Cap to at most 4 sleep batches per frame so macOS/iOS timer
-			// overshoots cannot turn a 4ms window into a 20ms+ stall.
-			effectiveBatch := max(batchSize, (len(payloads)+3)/4)
-			batchSize = effectiveBatch
-			batches := (len(payloads) + batchSize - 1) / batchSize
-			if batches > 1 {
-				targetWindow := time.Duration(baseWindowMs) * time.Millisecond
-				if frame.Keyframe {
-					targetWindow = time.Duration(baseWindowMs+2) * time.Millisecond
-				}
-				if congState == "normal" && !relayNow && targetWindow > 6*time.Millisecond {
-					targetWindow = 6 * time.Millisecond
-				}
-				maxPaceWindow = targetWindow
-				paceInterval = targetWindow / time.Duration(batches-1)
-				if paceInterval > 1500*time.Microsecond {
-					paceInterval = 1500 * time.Microsecond
-				}
-			}
-		}
-
-		shrank := false
-		paceStart := time.Now()
-		for i, pl := range payloads {
-			if paceInterval > 0 && i > 0 && i%batchSize == 0 {
-				if elapsed := time.Since(paceStart); elapsed < maxPaceWindow {
-					sleepFor := paceInterval
-					if rem := maxPaceWindow - elapsed; sleepFor > rem {
-						sleepFor = rem
-					}
-					if sleepFor >= 250*time.Microsecond {
-						time.Sleep(sleepFor)
-					}
-				}
-			}
-			hdr := &rtp.Header{
-				Version:        2,
-				PayloadType:    s.pt,
-				SequenceNumber: baseSeq + uint16(i),
-				Timestamp:      ts,
-				SSRC:           s.ssrc,
-				Marker:         i == len(payloads)-1,
-			}
-			if _, err := s.rtpWriter.Write(hdr, pl, interceptor.Attributes{}); err != nil {
-				if errors.Is(err, errRemoteHostPMTUShrank) && attempt == 0 {
-					shrank = true
-					break
-				}
-				if errors.Is(err, errRemoteHostPMTUShrank) {
-					return nil
-				}
-				return err
-			}
-		}
-		s.mu.Lock()
-		s.sentInWindow += len(payloads)
-		s.lastPacerUs = time.Since(paceStart).Microseconds()
-		s.mu.Unlock()
-		if !shrank {
-			return nil
-		}
-	}
-	return nil
-}
-
-// SendAudio transmits one encoded audio frame over the zero-HOL QUIC audio
-// datagram channel (irohDgramKindAudio = 5) when it fits the active datagram MTU.
-func (s *remoteHostRTPSender) SendAudio(frame RemoteHostFrame) error {
-	if s == nil || s.hub == nil || len(frame.Data) == 0 {
-		return errors.New("audio datagram unavailable")
-	}
-	sr := uint32(frame.Width)
-	if sr == 0 {
-		sr = 48_000
-	}
-	ch := uint16(frame.Height)
-	if ch == 0 {
-		ch = 2
-	}
-	pkt := encodeRemoteHostAudioDatagram(frame.PTSMicros, sr, ch, frame.Data)
-	s.mu.Lock()
-	maxP := s.maxPayload
-	s.mu.Unlock()
-	if maxP > 0 && len(pkt) > maxP {
-		return errors.New("audio datagram exceeds MTU")
-	}
-	return s.hub.Send(s.sessionTag, irohDgramKindAudio, pkt)
-}
-
-func (s *remoteHostRTPSender) TargetBitrate() int {
-	if s == nil || s.estimator == nil {
-		return 0
-	}
-	return s.estimator.GetTargetBitrate()
-}
-
-func (s *remoteHostRTPSender) Close() {
-	if s == nil {
-		return
-	}
-	s.once.Do(func() {
-		close(s.closed)
-		if s.unregister != nil {
-			s.unregister()
-		}
-		if s.chain != nil {
-			s.chain.UnbindLocalStream(s.streamInfo)
-			_ = s.chain.Close()
-		}
-	})
-}
-
-// remoteHostRTPReceiver receives RTP datagrams from an Iroh QUIC connection,
-// drives Pion NACK generation & TWCC feedback back to the sender, and
-// reassembles complete VideoToolbox-ready frames for RemoteHostStream.ReadFrame.
-type remoteHostRTPReceiver struct {
-	hub        *irohDatagramHub
-	sessionTag uint32
-	ssrc       uint32
-	localSSRC  uint32
-	pt         uint8
-	codec      RemoteHostCodec
-
-	chain      interceptor.Interceptor
-	streamInfo *interceptor.StreamInfo
-	rtpReader  interceptor.RTPReader
-	rtcpWriter interceptor.RTCPWriter
-	reasm      *remoteHostRTPReassembler
-	fecMu      sync.Mutex
-	fecDec     *remoteHostFECDecoder
-
-	inRTP       chan []byte
-	frames      chan RemoteHostFrame
-	onAudio     func(data []byte, ptsMicros int64)
-	audioJitter *remoteHostAudioJitterBuffer
-	unregister  func()
-	closed      chan struct{}
-	once        sync.Once
-
-	mu           sync.Mutex
-	width        int
-	height       int
-	lastPLISent  time.Time
-	firstPktAt   map[uint32]time.Time
-	latestTiming RemoteHostPipelineTiming
-}
-
-type remoteHostRTPReceiverConfig struct {
-	SessionID   string
-	Codec       RemoteHostCodec
-	Hub         *irohDatagramHub
-	SessionTag  uint32
-	SSRC        uint32
-	PayloadType uint8
-	Width       int
-	Height      int
-	OnAudio     func(data []byte, ptsMicros int64)
-}
-
-func newRemoteHostRTPReceiver(cfg remoteHostRTPReceiverConfig) (*remoteHostRTPReceiver, error) {
-	if cfg.Hub == nil {
-		return nil, errors.New("remotehost rtp receiver: datagram hub is required")
-	}
-	pt := cfg.PayloadType
-	if pt == 0 {
-		pt = remoteHostPayloadTypeForCodec(cfg.Codec)
-	}
-	info := remoteHostRTPStreamInfo(cfg.SessionID, cfg.Codec, cfg.SSRC, pt)
-
-	nackGenFactory, err := nack.NewGeneratorInterceptor(
-		nack.GeneratorSize(2048),
-		nack.GeneratorInterval(10*time.Millisecond),
-		nack.GeneratorMaxNacksPerPacket(3),
-	)
-	if err != nil {
-		return nil, err
-	}
-	twccSenderFactory, err := twcc.NewSenderInterceptor(
-		twcc.SendInterval(50 * time.Millisecond),
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	reg := &interceptor.Registry{}
-	reg.Add(nackGenFactory)
-	reg.Add(twccSenderFactory)
-
-	chain, err := reg.Build("remotehost-receiver-" + cfg.SessionID)
-	if err != nil {
-		return nil, err
-	}
-
-	r := &remoteHostRTPReceiver{
-		hub:        cfg.Hub,
-		sessionTag: cfg.SessionTag,
-		ssrc:       cfg.SSRC,
-		localSSRC:  randomUint32NonZero(),
-		pt:         pt,
-		codec:      cfg.Codec,
-		chain:      chain,
-		streamInfo: info,
-		reasm:      newRemoteHostRTPReassembler(cfg.Codec),
-		fecDec:      newRemoteHostFECDecoder(),
-		inRTP:       make(chan []byte, 2048),
-		frames:      make(chan RemoteHostFrame, 24),
-		onAudio:     cfg.OnAudio,
-		audioJitter: newRemoteHostAudioJitterBuffer(),
-		closed:      make(chan struct{}),
-		width:       cfg.Width,
-		height:      cfg.Height,
-		firstPktAt:  make(map[uint32]time.Time),
-	}
-
-	baseRTCPWriter := interceptor.RTCPWriterFunc(func(pkts []rtcp.Packet, _ interceptor.Attributes) (int, error) {
-		raw, mErr := rtcp.Marshal(pkts)
-		if mErr != nil {
-			return 0, mErr
-		}
-		if sErr := r.hub.Send(r.sessionTag, irohDgramKindRTCP, raw); sErr != nil {
-			return 0, sErr
-		}
-		return len(raw), nil
-	})
-	r.rtcpWriter = chain.BindRTCPWriter(baseRTCPWriter)
-
-	baseRTPReader := interceptor.RTPReaderFunc(func(b []byte, a interceptor.Attributes) (int, interceptor.Attributes, error) {
-		select {
-		case <-r.closed:
-			return 0, a, errors.New("remotehost rtp receiver closed")
-		case raw := <-r.inRTP:
-			n := copy(b, raw)
-			return n, a, nil
-		}
-	})
-	r.rtpReader = chain.BindRemoteStream(info, baseRTPReader)
-
-	r.unregister = r.hub.Register(r.sessionTag, func(kind byte, payload []byte) {
-		r.IngestDatagram(kind, payload)
-	})
-
-	go r.readLoop()
-	return r, nil
-}
-
-// IngestDatagram feeds one raw RTP or XOR-FEC datagram into the receiver's
-// FEC decoder and Pion RTP reader pipeline.
-func (r *remoteHostRTPReceiver) IngestDatagram(kind byte, payload []byte) {
-	if r == nil || len(payload) == 0 {
-		return
-	}
-	switch kind {
-	case irohDgramKindRTP:
-		cp := append([]byte(nil), payload...)
-		select {
-		case r.inRTP <- cp:
-		default:
-		}
-		if len(cp) >= 12 {
-			seq := binary.BigEndian.Uint16(cp[2:4])
-			r.fecMu.Lock()
-			recovered := r.fecDec.RecordRTP(seq, cp)
-			r.fecMu.Unlock()
-			for _, rec := range recovered {
-				select {
-				case r.inRTP <- rec:
-				default:
-				}
-			}
-		}
-	case irohDgramKindFEC:
-		r.fecMu.Lock()
-		recovered := r.fecDec.PushFEC(payload)
-		r.fecMu.Unlock()
-		for _, rec := range recovered {
-			select {
-			case r.inRTP <- rec:
-			default:
-			}
-		}
-	case irohDgramKindAudio:
-		pts, _, _, audioData, ok := decodeRemoteHostAudioDatagram(payload)
-		if !ok || len(audioData) == 0 {
-			return
-		}
-		if r.audioJitter != nil {
-			if accept, _ := r.audioJitter.Accept(pts); !accept {
-				return
-			}
-		}
-		if r.onAudio != nil {
-			r.onAudio(audioData, pts)
-		}
-	}
-}
-
-func (r *remoteHostRTPReceiver) LatestTiming() RemoteHostPipelineTiming {
-	if r == nil {
-		return RemoteHostPipelineTiming{}
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.latestTiming
-}
-
-func (r *remoteHostRTPReceiver) UpdateDimensions(codec RemoteHostCodec, width, height int) {
-	r.mu.Lock()
-	if codec.IsVideo() {
-		r.codec = codec
-	}
-	if width > 0 {
-		r.width = width
-	}
-	if height > 0 {
-		r.height = height
-	}
-	r.mu.Unlock()
-}
-
-// SetRTT propagates measured link RTT to the frame reassembler so NACK wait
-// budgets automatically scale on high-latency links without premature PLI storms.
-func (r *remoteHostRTPReceiver) SetRTT(rtt time.Duration) {
-	if r == nil || rtt <= 0 {
-		return
-	}
-	r.mu.Lock()
-	r.reasm.SetRTT(rtt)
-	r.mu.Unlock()
-}
-
-func (r *remoteHostRTPReceiver) readLoop() {
-	buf := make([]byte, 2048)
-	var pkt rtp.Packet
-	dropWaitIDR := false
-	for {
-		n, _, err := r.rtpReader.Read(buf, interceptor.Attributes{})
-		if err != nil {
-			return
-		}
-		pkt = rtp.Packet{}
-		if err := pkt.Unmarshal(buf[:n]); err != nil {
-			continue
-		}
-		if pkt.SSRC != r.ssrc {
-			continue
-		}
-		r.mu.Lock()
-		now := time.Now()
-		if _, seen := r.firstPktAt[pkt.Timestamp]; !seen {
-			if len(r.firstPktAt) > 64 {
-				clear(r.firstPktAt)
-			}
-			r.firstPktAt[pkt.Timestamp] = now
-		}
-		codec, w, h := r.codec, r.width, r.height
-		r.reasm.SetCodec(codec)
-		completed, needPLI := r.reasm.Push(&pkt)
-		var asmUs int64
-		if len(completed) > 0 {
-			if startAt, ok := r.firstPktAt[pkt.Timestamp]; ok {
-				asmUs = now.Sub(startAt).Microseconds()
-				delete(r.firstPktAt, pkt.Timestamp)
-			}
-			r.latestTiming.AssemblyDelayUs = asmUs
-		}
-		r.mu.Unlock()
-		if needPLI {
-			_ = r.SendPLI()
-		}
-		for _, frame := range completed {
-			frame.Width = w
-			frame.Height = h
-			frame.Timing.AssemblyDelayUs = asmUs
-			if dropWaitIDR && !frame.Keyframe {
-				continue
-			}
-			if frame.Keyframe {
-				if dropWaitIDR {
-					dropWaitIDR = false
-					// Flush superseded frames so the fresh IDR jumps to the front.
-					for {
-						select {
-						case <-r.frames:
-						default:
-							goto sendFrame
-						}
-					}
-				}
-			}
-		sendFrame:
-			select {
-			case r.frames <- frame:
-			default:
-				if frame.Keyframe {
-					// Drain stale backlog so the new keyframe is delivered immediately.
-					for {
-						select {
-						case <-r.frames:
-						default:
-							goto retryKF
-						}
-					}
-				retryKF:
-					select {
-					case r.frames <- frame:
-					default:
-					}
-				} else {
-					// Do not drop a single mid-GOP P-frame and corrupt reference
-					// frames; wait cleanly for the next IDR keyframe instead.
-					dropWaitIDR = true
-					_ = r.SendPLI()
-				}
-			}
-		}
-	}
-}
-
-// SendPLI sends a throttled RTCP Picture Loss Indication to ask the sender for
-// a fresh IDR keyframe without resetting the media connection or blanking UI.
-func (r *remoteHostRTPReceiver) SendPLI() error {
-	if r == nil {
-		return nil
-	}
-	r.mu.Lock()
-	now := time.Now()
-	if now.Sub(r.lastPLISent) < 250*time.Millisecond {
-		r.mu.Unlock()
-		return nil
-	}
-	r.lastPLISent = now
-	r.mu.Unlock()
-	pli := &rtcp.PictureLossIndication{
-		SenderSSRC: r.localSSRC,
-		MediaSSRC:  r.ssrc,
-	}
-	_, err := r.rtcpWriter.Write([]rtcp.Packet{pli}, interceptor.Attributes{})
-	return err
-}
-
-func (r *remoteHostRTPReceiver) Frames() <-chan RemoteHostFrame {
-	return r.frames
-}
-
-func (r *remoteHostRTPReceiver) Close() {
-	if r == nil {
-		return
-	}
-	r.once.Do(func() {
-		close(r.closed)
-		if r.unregister != nil {
-			r.unregister()
-		}
-		if r.chain != nil {
-			r.chain.UnbindRemoteStream(r.streamInfo)
-			_ = r.chain.Close()
-		}
-	})
 }

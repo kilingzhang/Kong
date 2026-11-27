@@ -25,6 +25,7 @@ func (s *Server) handleFSUploadBinary(w http.ResponseWriter, r *http.Request) {
 	}
 	safeName := sanitizeUploadFilename(filename)
 	uploadID := strings.TrimSpace(r.URL.Query().Get("upload_id"))
+	explicitUploadID := uploadID != ""
 	if uploadID != "" && !isHexUploadID(uploadID) {
 		http.Error(w, "invalid upload_id", http.StatusBadRequest)
 		return
@@ -111,7 +112,7 @@ func (s *Server) handleFSUploadBinary(w http.ResponseWriter, r *http.Request) {
 	n, copyErr := io.Copy(f, limited)
 	closeErr := f.Close()
 	if copyErr != nil || closeErr != nil {
-		if reqOffset == 0 && finalize {
+		if !explicitUploadID && reqOffset == 0 && finalize {
 			_ = os.Remove(tmpPath)
 		}
 		if copyErr != nil {

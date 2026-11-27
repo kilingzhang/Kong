@@ -25,6 +25,8 @@ type NodeCard struct {
 }
 
 // NodeCapabilities describes what server-side features a node supports so clients render matching controls.
+//
+//archlint:allow ARCH-STATE signed Ed25519 NodeCard JSON wire payload
 type NodeCapabilities struct {
 	OS                         string   `json:"os"`
 	Arch                       string   `json:"arch"`

@@ -60,7 +60,7 @@ func TestDeviceHubProxyTicketAuthAllowlistAndMJPEG(t *testing.T) {
 	}
 	t.Cleanup(srv.Shutdown)
 
-	ticket := srv.deviceTickets.issue().Ticket
+	ticket := srv.transports.deviceTickets.issue().Ticket
 
 	// 1. Missing ticket on allowlisted path -> 401
 	req := httptest.NewRequest(http.MethodGet, "/api/device-hub/vendor/serve-sim/api/screenshot?device=SIM-1", nil)

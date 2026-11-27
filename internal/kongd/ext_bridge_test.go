@@ -7,7 +7,7 @@ func (m *ExtensionManager) resetSelectionDedupForSession(sessionID string) {
 	if sid == "" {
 		return
 	}
-	m.bootstrapMu.Lock()
-	delete(m.selectionDedup, sid)
-	m.bootstrapMu.Unlock()
+	m.rtHooks.bootstrapMu.Lock()
+	delete(m.rtHooks.selectionDedup, sid)
+	m.rtHooks.bootstrapMu.Unlock()
 }

@@ -22,19 +22,19 @@ func (s *Server) registerP2PMethods() {
 				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 			}
 		}
-		if s.p2p == nil {
+		if s.transports.p2p == nil {
 			return p2p.ProbeResult{}, nil
 		}
 		// Remote paired peers can run diagnostics on demand, rate-limited by
 		// p2pProbeCacheTTL so remote UIs cannot flood relay probes.
 		force := in.Force
 		if !isLocal && force {
-			last := s.p2p.LastProbe()
+			last := s.transports.p2p.LastProbe()
 			if !last.ProbedAt.IsZero() && len(last.RelayProbes) > 0 && time.Since(last.ProbedAt) < p2pProbeCacheTTL {
 				force = false
 			}
 		}
-		res := s.p2p.Probe(ctx, force)
+		res := s.transports.p2p.Probe(ctx, force)
 		return res, nil
 	})
 }

@@ -269,6 +269,15 @@ func (c *remoteHostProtectionBudgetController) Last() StreamProtectionDecision {
 	return c.last
 }
 
+func (c *remoteHostProtectionBudgetController) LastLossRatio() float64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.samples) == 0 {
+		return 0
+	}
+	return c.samples[len(c.samples)-1].lossRatio
+}
+
 func pearsonCorrelation(samples []budgetSample) float64 {
 	n := len(samples)
 	if n < 4 {

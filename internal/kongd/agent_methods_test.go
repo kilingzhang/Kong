@@ -251,7 +251,7 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 	}
 	closeSide(side.ID, false)
 	closeSide(unused.ID, true)
-	if _, active := server.findActiveSession(unused.ID); active || server.agentSubs[unused.ID] != nil ||
+	if _, active := server.findActiveSession(unused.ID); active || server.agentSubState.agentSubs[unused.ID] != nil ||
 		slices.ContainsFunc(server.terms.List(), func(info termsvc.SessionInfo) bool { return info.AgentSessionID == unused.ID }) {
 		t.Fatal("unused side chat close left session resources")
 	}
@@ -265,8 +265,8 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 	if len(deleted.Index.Sessions) != 1 || deleted.Index.Sessions[0].ID != other.ID {
 		t.Fatalf("parent deletion left cascading sessions: %+v", deleted.Index.Sessions)
 	}
-	if len(server.agentSubs) != 1 || len(server.agentSubs[other.ID]) != 1 || len(server.connSubs[peer]) != 1 {
-		t.Fatalf("parent deletion left cascading subscriptions: %+v %+v", server.agentSubs, server.connSubs)
+	if len(server.agentSubState.agentSubs) != 1 || len(server.agentSubState.agentSubs[other.ID]) != 1 || len(server.agentSubState.connSubs[peer]) != 1 {
+		t.Fatalf("parent deletion left cascading subscriptions: %+v %+v", server.agentSubState.agentSubs, server.agentSubState.connSubs)
 	}
 	if terminals := server.terms.List(); len(terminals) != 1 || terminals[0].AgentSessionID != other.ID {
 		t.Fatalf("parent deletion left cascading terminals: %+v", terminals)

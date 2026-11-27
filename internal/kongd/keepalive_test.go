@@ -677,3 +677,90 @@ func TestServerBootstrapLiteSkipsHeavyDesktopFields(t *testing.T) {
 			len(liteBoot.ExtCatalog), len(liteBoot.Extensions), len(liteBoot.Plugins), len(liteBoot.Hosts))
 	}
 }
+
+func TestRemoteKeepalivePongWaitAndPingPongRTT(t *testing.T) {
+	if got := (&controlConn{principal: Principal{Transport: "unix"}}).keepalivePongWait(); got != keepalivePongWait {
+		t.Fatalf("unix keepalivePongWait = %v, want %v", got, keepalivePongWait)
+	}
+	for _, tr := range []string{"p2p", "tailnet", "tailnet-serve", "relay"} {
+		if got := (&controlConn{principal: Principal{Transport: tr}}).keepalivePongWait(); got != keepalivePongWaitRemote {
+			t.Fatalf("%s keepalivePongWait = %v, want %v", tr, got, keepalivePongWaitRemote)
+		}
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	tcpAddr := ln.Addr().String()
+	_ = ln.Close()
+
+	dir := t.TempDir()
+	sock := dir + "/kong.sock"
+	srv, err := NewServer(Config{
+		StateDir:       dir,
+		SocketPath:     sock,
+		Endpoint:       "unix://" + sock,
+		ExtraListeners: []string{"tcp://" + tcpAddr},
+		AllowAnonymous: true,
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	srvCtx, cancelSrv := context.WithCancel(context.Background())
+	srvDone := make(chan struct{})
+	go func() {
+		defer close(srvDone)
+		_ = srv.Run(srvCtx)
+	}()
+	t.Cleanup(func() {
+		cancelSrv()
+		<-srvDone
+	})
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c, dErr := net.DialTimeout("tcp", tcpAddr, 100*time.Millisecond)
+		if dErr == nil {
+			_ = c.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server TCP listener did not come up: %v", dErr)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	var rttSamples atomic.Int32
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cli, err := ConnectControl(ctx, ClientOptions{
+		Endpoint:          "ws://" + tcpAddr,
+		KeepAliveInterval: 30 * time.Millisecond,
+		KeepAliveTimeout:  500 * time.Millisecond,
+		OnRTT: func(rttMs int) {
+			if rttMs >= 0 {
+				rttSamples.Add(1)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("ConnectControl: %v", err)
+	}
+	defer cli.Close(context.Background())
+
+	if hsRTT := cli.HandshakeRTTMs(); hsRTT < 0 || hsRTT > 1000 {
+		t.Fatalf("unexpected HandshakeRTTMs = %d", hsRTT)
+	}
+
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(waitDeadline) && rttSamples.Load() == 0 {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if rttSamples.Load() == 0 {
+		t.Fatal("expected live keepalive PingPong to invoke OnRTT callback")
+	}
+	if cli.LatestRTTMs() < 0 {
+		t.Fatalf("unexpected LatestRTTMs = %d", cli.LatestRTTMs())
+	}
+}

@@ -279,10 +279,10 @@ func (m *ExtensionManager) clearSessionHookState(sessionID string) {
 	if sid == "" {
 		return
 	}
-	m.bootstrapMu.Lock()
-	delete(m.bootstrapped, sid)
-	delete(m.selectionDedup, sid)
-	m.bootstrapMu.Unlock()
+	m.rtHooks.bootstrapMu.Lock()
+	delete(m.rtHooks.bootstrapped, sid)
+	delete(m.rtHooks.selectionDedup, sid)
+	m.rtHooks.bootstrapMu.Unlock()
 }
 
 func (m *ExtensionManager) recordSelectionContextChanged(sessionID, pluginID, wrapped string) bool {
@@ -290,27 +290,27 @@ func (m *ExtensionManager) recordSelectionContextChanged(sessionID, pluginID, wr
 	if sid == "" {
 		return wrapped != ""
 	}
-	m.bootstrapMu.Lock()
-	defer m.bootstrapMu.Unlock()
+	m.rtHooks.bootstrapMu.Lock()
+	defer m.rtHooks.bootstrapMu.Unlock()
 	if wrapped == "" {
-		if m.selectionDedup[sid] != nil {
-			delete(m.selectionDedup[sid], pluginID)
-			if len(m.selectionDedup[sid]) == 0 {
-				delete(m.selectionDedup, sid)
+		if m.rtHooks.selectionDedup[sid] != nil {
+			delete(m.rtHooks.selectionDedup[sid], pluginID)
+			if len(m.rtHooks.selectionDedup[sid]) == 0 {
+				delete(m.rtHooks.selectionDedup, sid)
 			}
 		}
 		return false
 	}
-	if m.selectionDedup == nil {
-		m.selectionDedup = make(map[string]map[string]string)
+	if m.rtHooks.selectionDedup == nil {
+		m.rtHooks.selectionDedup = make(map[string]map[string]string)
 	}
-	if m.selectionDedup[sid] == nil {
-		m.selectionDedup[sid] = make(map[string]string)
+	if m.rtHooks.selectionDedup[sid] == nil {
+		m.rtHooks.selectionDedup[sid] = make(map[string]string)
 	}
-	if m.selectionDedup[sid][pluginID] == wrapped {
+	if m.rtHooks.selectionDedup[sid][pluginID] == wrapped {
 		return false
 	}
-	m.selectionDedup[sid][pluginID] = wrapped
+	m.rtHooks.selectionDedup[sid][pluginID] = wrapped
 	return true
 }
 
@@ -326,16 +326,16 @@ func (m *ExtensionManager) transitionBootstrapProfile(sessionID, pluginID, profi
 	if sid == "" {
 		return "", false
 	}
-	m.bootstrapMu.Lock()
-	defer m.bootstrapMu.Unlock()
-	if m.bootstrapped[sid] == nil {
-		m.bootstrapped[sid] = make(map[string]string)
+	m.rtHooks.bootstrapMu.Lock()
+	defer m.rtHooks.bootstrapMu.Unlock()
+	if m.rtHooks.bootstrapped[sid] == nil {
+		m.rtHooks.bootstrapped[sid] = make(map[string]string)
 	}
-	prev = m.bootstrapped[sid][pluginID]
+	prev = m.rtHooks.bootstrapped[sid][pluginID]
 	if prev == profile {
 		return prev, false
 	}
-	m.bootstrapped[sid][pluginID] = profile
+	m.rtHooks.bootstrapped[sid][pluginID] = profile
 	return prev, true
 }
 

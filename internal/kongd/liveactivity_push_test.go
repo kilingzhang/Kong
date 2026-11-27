@@ -438,3 +438,158 @@ func TestKongdLiveActivityPriorityRetryMultiHostAndRequestOpened(t *testing.T) {
 		t.Fatalf("expected request_opened to trigger immediate APNs push, hits stayed at %d", before)
 	}
 }
+
+func TestKongdLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p8 := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+
+	type appleHit struct {
+		path string
+		aps  map[string]any
+	}
+	var (
+		mu   sync.Mutex
+		hits []appleHit
+	)
+	fakeApple := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		aps, _ := body["aps"].(map[string]any)
+		mu.Lock()
+		hits = append(hits, appleHit{path: r.URL.Path, aps: aps})
+		mu.Unlock()
+		w.Header().Set("apns-id", "apns-fail-clear")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer fakeApple.Close()
+
+	apnsRelay, err := relay.NewAPNSRelay(relay.APNSConfig{
+		KeyID:          "FAILKEY123",
+		TeamID:         "SD58V5WA54",
+		BundleID:       "app.kong",
+		PrivateKeyPEM:  p8,
+		AllowSandbox:   true,
+		ProdBaseURL:    fakeApple.URL,
+		SandboxBaseURL: fakeApple.URL,
+		HTTPClient:     fakeApple.Client(),
+	})
+	if err != nil {
+		t.Fatalf("NewAPNSRelay: %v", err)
+	}
+	relaySrv := relay.NewServer("ws", nil)
+	relaySrv.SetAPNSRelay(apnsRelay)
+	relayHTTP := httptest.NewServer(relaySrv.Handler())
+	defer relayHTTP.Close()
+
+	resolved, err := ResolveConfig(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{
+		cfg:    resolved,
+		logger: log.New(io.Discard, "", 0),
+		settings: ServerSettings{
+			APNSRelayURL: relayHTTP.URL,
+		},
+	}
+	pusher := newLiveActivityPusher(srv)
+	fixedNow := time.Unix(1795692000, 0)
+	pusher.nowFn = func() time.Time { return fixedNow }
+	defer pusher.Close()
+
+	updateTok := strings.Repeat("44", 32)
+	if err := pusher.Register(LiveActivityRegisterInput{
+		DeviceID:    "iphone-single",
+		ActivityID:  "act-single",
+		PushToken:   updateTok,
+		Environment: "production",
+		Locale:      "zh-Hans",
+		MultiHost:   false,
+	}); err != nil {
+		t.Fatalf("Register device: %v", err)
+	}
+
+	settledAt := fixedNow.Add(-time.Hour).UnixMilli()
+	// 1. Read or settled error sessions produce 0 active candidates and 0 pushes.
+	pusher.NotifyIndex(agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "p1", Name: "ComfyUI-aki"}},
+		Sessions: []agentsvc.Session{{
+			ID:        "sess-read-err",
+			ProjectID: "p1",
+			Title:     "Reply with ONLY: WIN_OK",
+			Status:    "error",
+			HasUnread: false,
+			SettledAt: &settledAt,
+			UpdatedAt: fixedNow.UnixMilli(),
+		}},
+	})
+	pusher.flush()
+
+	mu.Lock()
+	if len(hits) != 0 {
+		mu.Unlock()
+		t.Fatalf("expected 0 pushes for already-read/settled error session, got %d (%+v)", len(hits), hits)
+	}
+	mu.Unlock()
+
+	// 2. Unread, unsettled error session pushes phase="failed" with attentionCount=1.
+	pusher.NotifyIndex(agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "p1", Name: "ComfyUI-aki"}},
+		Sessions: []agentsvc.Session{{
+			ID:        "sess-unread-err",
+			ProjectID: "p1",
+			Title:     "Reply with ONLY: WIN_OK",
+			Status:    "error",
+			HasUnread: true,
+			UpdatedAt: fixedNow.UnixMilli(),
+		}},
+	})
+	pusher.flush()
+
+	mu.Lock()
+	if len(hits) != 1 {
+		mu.Unlock()
+		t.Fatalf("expected 1 push for unread failed session, got %d", len(hits))
+	}
+	cs0, _ := hits[0].aps["content-state"].(map[string]any)
+	mu.Unlock()
+	if cs0["phase"] != "failed" || cs0["attentionCount"] != float64(1) {
+		t.Fatalf("expected phase=failed and attentionCount=1, got %+v", cs0)
+	}
+
+	// 3. Marking the failed session read (HasUnread=false) pushes event="end" with immediate dismissal-date.
+	pusher.NotifyIndex(agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "p1", Name: "ComfyUI-aki"}},
+		Sessions: []agentsvc.Session{{
+			ID:        "sess-unread-err",
+			ProjectID: "p1",
+			Title:     "Reply with ONLY: WIN_OK",
+			Status:    "error",
+			HasUnread: false,
+			UpdatedAt: fixedNow.UnixMilli(),
+		}},
+	})
+	pusher.flush()
+
+	mu.Lock()
+	if len(hits) != 2 {
+		mu.Unlock()
+		t.Fatalf("expected 2nd push (event=end) when failed session becomes read, got %d", len(hits))
+	}
+	endHit := hits[1]
+	mu.Unlock()
+	if endHit.aps["event"] != "end" {
+		t.Fatalf("expected event=end when failed session cleared, got %v", endHit.aps["event"])
+	}
+	dismissAt, ok := endHit.aps["dismissal-date"].(float64)
+	if !ok || int64(dismissAt) > fixedNow.Unix() {
+		t.Fatalf("expected immediate dismissal-date <= %d for cleared failed activity, got %v", fixedNow.Unix(), endHit.aps["dismissal-date"])
+	}
+}

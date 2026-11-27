@@ -57,15 +57,6 @@ func (c *Client) Logout(ctx context.Context) error {
 	return c.management(ctx, "network.logout", nil, nil)
 }
 
-func (c *Client) RenameTailnet(ctx context.Context, hostname string) (ServerStatus, error) {
-	var st ServerStatus
-	err := c.management(ctx, "network.rename", map[string]string{"hostname": hostname}, &st)
-	if err == nil {
-		c.rememberStatus(st)
-	}
-	return st, err
-}
-
 func (c *Client) CreatePairing(ctx context.Context) (PairingInfo, error) {
 	var out PairingInfo
 	err := c.management(ctx, "pairing.create", nil, &out)

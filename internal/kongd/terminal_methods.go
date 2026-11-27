@@ -285,7 +285,7 @@ func (s *Server) handleDataWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	stopping := s.stopping
+	stopping := s.lifecycle.stopping
 	s.mu.Unlock()
 	if stopping {
 		_ = ws.CloseWithStatus(WSCloseGoingAway, "server shutting down")

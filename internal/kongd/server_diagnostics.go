@@ -9,7 +9,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -38,7 +40,7 @@ func (s *Server) logDiagnostic(category, event string, fields map[string]any) {
 }
 
 func logServerDiagnostic(logger *log.Logger, category, event string, fields map[string]any) {
-	if logger == nil {
+	if logger == nil || shouldDropVerboseAgentDiagnostic(category, event, fields) {
 		return
 	}
 	rec := map[string]any{
@@ -193,4 +195,41 @@ func controlUpgradeFailure(err error) (reason string, status int) {
 		reason, _ = controlTransportFailure(err)
 		return reason, 0
 	}
+}
+
+// High-frequency non-error agent item progress events inflate server.log on
+// multi-hour sessions; allow opting back in via KONG_VERBOSE_AGENT_DIAG=1.
+func shouldDropVerboseAgentDiagnostic(category, event string, fields map[string]any) bool {
+	if category != "agent" {
+		return false
+	}
+	switch event {
+	case "item.started", "item.completed", "sdk.item_completed_raw":
+	default:
+		return false
+	}
+	if strings.TrimSpace(os.Getenv("KONG_VERBOSE_AGENT_DIAG")) == "1" {
+		return false
+	}
+	return !hasDiagnosticErrorFields(fields)
+}
+
+func hasDiagnosticErrorFields(fields map[string]any) bool {
+	for _, key := range []string{"error", "err"} {
+		if text, ok := fields[key].(string); ok && strings.TrimSpace(text) != "" {
+			return true
+		}
+		if v, ok := fields[key]; ok && v != nil {
+			if _, isStr := v.(string); !isStr {
+				return true
+			}
+		}
+	}
+	if status, ok := fields["status"].(string); ok {
+		s := strings.ToLower(strings.TrimSpace(status))
+		if s == "failed" || s == "error" {
+			return true
+		}
+	}
+	return false
 }

@@ -13,7 +13,7 @@ const (
 	EnvDetachMode    = "KONG_DETACH_MODE"
 	EnvServerBin     = "KONG_SERVER_BIN"
 
-	Version            = "0.2.36"
+	Version            = "0.2.38"
 	ServerBundleID     = "app.kong.server"
 	ServerDevBundleID  = "app.kong.server.dev"
 	ControlProtocol    = kongproto.ControlProtocol
@@ -22,9 +22,10 @@ const (
 	MaxMessageBytes    = kongproto.MaxMessageBytes
 	MaxEventBacklog    = kongproto.MaxEventBacklog
 
-	FeatureChunkedMessages = kongproto.FeatureChunkedMessages
-	FeatureAgentIndexDelta = kongproto.FeatureAgentIndexDelta
-	FeatureMeshRouting     = kongproto.FeatureMeshRouting
+	FeatureChunkedMessages   = kongproto.FeatureChunkedMessages
+	FeatureAgentIndexDelta   = kongproto.FeatureAgentIndexDelta
+	FeatureOmitMutationIndex = kongproto.FeatureOmitMutationIndex
+	FeatureMeshRouting       = kongproto.FeatureMeshRouting
 
 	MaxChunkedMessageBytes       = kongproto.MaxChunkedMessageBytes
 	chunkRawSliceBytes           = kongproto.ChunkRawSliceBytes

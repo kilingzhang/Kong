@@ -303,3 +303,60 @@ func TestNodeProxyCrossNodeHTTPWebSocketSSRFAndMediaRange(t *testing.T) {
 		t.Fatalf("cross-node uploaded payload mismatch: len=%d err=%v", len(gotUploaded), err)
 	}
 }
+
+func TestNodeProxyReusesLoopbackAndPeerHTTPTransports(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	srvA, _, dirA := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, dirB := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	tcpB := findTCPListenerEndpoint(t, srvB)
+
+	connectLocal := func(dir string) *Client {
+		cli, err := ConnectControl(ctx, ClientOptions{
+			Config: Config{
+				StateDir:   dir,
+				SocketPath: filepath.Join(dir, "s.sock"),
+				Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
+			},
+		})
+		if err != nil {
+			t.Fatalf("connect %s: %v", dir, err)
+		}
+		t.Cleanup(func() { cli.Close(context.Background()) })
+		return cli
+	}
+	cliA := connectLocal(dirA)
+	cliB := connectLocal(dirB)
+	tokBforA, _, err := cliB.MintPairedClient(ctx, "Server A")
+	if err != nil {
+		t.Fatalf("mint token on B: %v", err)
+	}
+	rec := HostRecord{
+		ID:        "host:node-b",
+		Label:     "Dev Node B",
+		Endpoints: []string{tcpB},
+		Token:     tokBforA,
+	}
+	if _, err := cliA.CallRaw(ctx, "hosts.put", HostsPutInput{Host: rec}); err != nil {
+		t.Fatalf("hosts.put B on A: %v", err)
+	}
+	waitForMeshNodeOnline(t, ctx, cliA, rec.ID)
+
+	trLB1 := srvA.loopbackHTTPTransport()
+	trLB2 := srvA.loopbackHTTPTransport()
+	if trLB1 == nil || trLB1 != trLB2 {
+		t.Fatalf("expected shared loopback transport, got %p vs %p", trLB1, trLB2)
+	}
+	trDH1 := srvA.deviceHubHTTPTransport()
+	trDH2 := srvA.deviceHubHTTPTransport()
+	if trDH1 == nil || trDH1 != trDH2 {
+		t.Fatalf("expected shared device hub transport, got %p vs %p", trDH1, trDH2)
+	}
+
+	_, trPeer1, ok1 := srvA.transports.peerHub.PeerProxyTransport(rec.ID)
+	_, trPeer2, ok2 := srvA.transports.peerHub.PeerProxyTransport(rec.ID)
+	if !ok1 || !ok2 || trPeer1 == nil || trPeer1 != trPeer2 {
+		t.Fatalf("expected pooled peer proxy transport reuse, got ok=(%v,%v) ptrs=(%p,%p)", ok1, ok2, trPeer1, trPeer2)
+	}
+}

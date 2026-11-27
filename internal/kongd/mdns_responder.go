@@ -32,19 +32,7 @@ func newMDNSResponder(listenAddr string) (*mdnsResponder, error) {
 		lc := net.ListenConfig{Control: mdnsReuseControl}
 		pc, err = lc.ListenPacket(context.Background(), "udp4", ":5353")
 		if err == nil {
-			p4 := ipv4.NewPacketConn(pc)
-			group := &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251)}
-			joined := 0
-			mcastIfaces := mdnsMulticastInterfaces()
-			for i := range mcastIfaces {
-				if p4.JoinGroup(&mcastIfaces[i], group) == nil {
-					joined++
-				}
-			}
-			if joined == 0 {
-				_ = p4.JoinGroup(nil, group)
-			}
-			_ = p4.SetMulticastLoopback(true)
+			joinMDNSMulticast(pc)
 		}
 	}
 	if err != nil {
@@ -57,6 +45,39 @@ func newMDNSResponder(listenAddr string) (*mdnsResponder, error) {
 	}
 	go r.serve()
 	return r, nil
+}
+
+func joinMDNSMulticast(pc net.PacketConn) {
+	if pc == nil {
+		return
+	}
+	p4 := ipv4.NewPacketConn(pc)
+	group := &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251)}
+	joined := 0
+	mcastIfaces := mdnsMulticastInterfaces()
+	for i := range mcastIfaces {
+		if p4.JoinGroup(&mcastIfaces[i], group) == nil {
+			joined++
+		}
+	}
+	if joined == 0 {
+		_ = p4.JoinGroup(nil, group)
+	}
+	_ = p4.SetMulticastLoopback(true)
+}
+
+func (r *mdnsResponder) RejoinMulticast() {
+	if r == nil || r.customListen {
+		return
+	}
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	pc := r.pc
+	r.mu.Unlock()
+	joinMDNSMulticast(pc)
 }
 
 func (r *mdnsResponder) Addr() string {

@@ -56,13 +56,13 @@ func (s *Server) registerExtensionMethods() {
 		if !isManagedRyugi(status.Record) {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "Update checks require enabled Ryugi from the official catalog.")
 		}
-		if s.ryugiUpdateContext.Err() != nil {
+		if s.lifecycle.ryugiUpdateContext.Err() != nil {
 			return nil, NewAPIError(ErrCodeClientUnavailable, 503, "Extension update worker is shutting down.")
 		}
 		nextState, nextErr, trigger := s.extMgr.beginRyugiUpdateRequest(in.Force)
 		if trigger {
 			select {
-			case s.ryugiUpdateRequests <- struct{}{}:
+			case s.lifecycle.ryugiUpdateRequests <- struct{}{}:
 			default:
 			}
 		}

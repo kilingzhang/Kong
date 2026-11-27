@@ -125,7 +125,7 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	//    and then connect with paired_bearer, while tailscale_owner MUST keep tailscale_owner privileges!
 	const ownerUID = tailcfg.UserID(101)
 	const strangerUID = tailcfg.UserID(999)
-	srv.tailnet = &fakeTailnet{
+	srv.transports.tailnet = &fakeTailnet{
 		ownerPrincipal: &Principal{
 			Kind:          PrincipalKindExternal,
 			Admission:     AdmissionTailscale,
@@ -142,7 +142,7 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	srv.settings.AllowTailnetMembers = false
 	srv.mu.Unlock()
 
-	pairInfo, err := srv.pairing.create(HostCard{
+	pairInfo, err := srv.transports.pairing.create(HostCard{
 		HostID:         boot.ServerStatus.HostID,
 		Label:          "Test Host",
 		Endpoints:      []string{lanEP},
@@ -154,7 +154,7 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	nonce := pairInfo.Bundle.Token
 
 	// Simulate stranger rejected on remoteHandler by replacing fakeTailnet with denied=true.
-	srv.tailnet = &fakeTailnet{denied: true}
+	srv.transports.tailnet = &fakeTailnet{denied: true}
 	pinClient, _, err := HTTPClientForOptions(ClientOptions{
 		Endpoint:       lanEP,
 		TLSFingerprint: fp,
@@ -466,7 +466,7 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewServer local: %v", err)
 	}
-	tailnet := srv.tailnet.(*tailnetService)
+	tailnet := srv.transports.tailnet.(*tailnetService)
 	tailnet.probePorts = []int{peerPort.Port}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

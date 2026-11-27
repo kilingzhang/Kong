@@ -212,32 +212,22 @@ func (m *tailscaleMeshSync) run(ctx context.Context) {
 
 func (m *tailscaleMeshSync) syncOnce(ctx context.Context) (error, bool) {
 	s := m.server
-	if s == nil || s.tailnet == nil || s.hosts == nil || !s.tailnetReady() {
+	if s == nil || s.transports.tailnet == nil || s.transports.hosts == nil || !s.tailnetReady() {
 		return nil, false
 	}
-	discovered, err := s.tailnet.DiscoverPeers(ctx)
+	discovered, err := s.transports.tailnet.DiscoverPeers(ctx)
 	if err != nil {
 		return err, true
 	}
 	if len(discovered) == 0 {
-		return nil, s.tailnetHasEligibleOnlinePeers()
+		return nil, false
 	}
 	optedOut := s.tailscaleOptOutSet()
-	changed, listOut := s.hosts.reconcileTailscalePeers(discovered, s.hostID, optedOut)
+	changed, listOut := s.transports.hosts.reconcileTailscalePeers(discovered, s.hostID, optedOut)
 	if changed {
 		s.broadcastHostsChanged(listOut)
 	}
 	return nil, false
-}
-
-func (s *Server) tailnetHasEligibleOnlinePeers() bool {
-	if s == nil || s.tailnet == nil {
-		return false
-	}
-	if p, ok := s.tailnet.(interface{ HasEligibleOnlinePeers() bool }); ok {
-		return p.HasEligibleOnlinePeers()
-	}
-	return false
 }
 
 func (s *Server) startTailscaleAutoMesh(ctx context.Context) {
@@ -246,7 +236,7 @@ func (s *Server) startTailscaleAutoMesh(ctx context.Context) {
 	}
 	sync := newTailscaleMeshSync(s)
 	s.mu.Lock()
-	s.tailscaleMesh = sync
+	s.meshSync.tailscaleMesh = sync
 	ready := strings.EqualFold(strings.TrimSpace(s.network.State), "connected")
 	s.mu.Unlock()
 	sync.start(ctx)
@@ -260,8 +250,8 @@ func (s *Server) stopTailscaleAutoMesh() {
 		return
 	}
 	s.mu.Lock()
-	sync := s.tailscaleMesh
-	s.tailscaleMesh = nil
+	sync := s.meshSync.tailscaleMesh
+	s.meshSync.tailscaleMesh = nil
 	s.mu.Unlock()
 	if sync != nil {
 		sync.stop()
@@ -273,7 +263,7 @@ func (s *Server) wakeTailscaleAutoMesh() {
 		return
 	}
 	s.mu.Lock()
-	sync := s.tailscaleMesh
+	sync := s.meshSync.tailscaleMesh
 	s.mu.Unlock()
 	if sync != nil {
 		sync.wakeNow()
@@ -286,7 +276,7 @@ func (s *Server) syncTailscaleAutoMeshNow(ctx context.Context) error {
 		return nil
 	}
 	s.mu.Lock()
-	sync := s.tailscaleMesh
+	sync := s.meshSync.tailscaleMesh
 	s.mu.Unlock()
 	if sync == nil {
 		return nil
@@ -295,12 +285,12 @@ func (s *Server) syncTailscaleAutoMeshNow(ctx context.Context) error {
 }
 
 func (s *Server) loadTailscaleOptOutsLocked() {
-	if s.tsOptOutLoaded {
+	if s.meshOptOut.tsOptOutLoaded {
 		return
 	}
-	s.tsOptOutLoaded = true
-	if s.tsOptOut == nil {
-		s.tsOptOut = make(map[string]bool)
+	s.meshOptOut.tsOptOutLoaded = true
+	if s.meshOptOut.tsOptOut == nil {
+		s.meshOptOut.tsOptOut = make(map[string]bool)
 	}
 	if s.db == nil {
 		return
@@ -309,7 +299,7 @@ func (s *Server) loadTailscaleOptOutsLocked() {
 	if _, ok, err := s.db.GetConfigJSON(tailscaleAutoMeshConfigKey, &ids); err == nil && ok {
 		for _, id := range ids {
 			if norm := strings.ToLower(strings.TrimSpace(id)); norm != "" {
-				s.tsOptOut[norm] = true
+				s.meshOptOut.tsOptOut[norm] = true
 			}
 		}
 	}
@@ -319,12 +309,12 @@ func (s *Server) persistTailscaleOptOutsLocked() {
 	if s.db == nil {
 		return
 	}
-	if len(s.tsOptOut) == 0 {
+	if len(s.meshOptOut.tsOptOut) == 0 {
 		_ = s.db.DeleteConfig(tailscaleAutoMeshConfigKey)
 		return
 	}
-	ids := make([]string, 0, len(s.tsOptOut))
-	for id := range s.tsOptOut {
+	ids := make([]string, 0, len(s.meshOptOut.tsOptOut))
+	for id := range s.meshOptOut.tsOptOut {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
@@ -335,14 +325,14 @@ func (s *Server) tailscaleOptOutSet() map[string]bool {
 	if s == nil {
 		return nil
 	}
-	s.tsOptOutMu.Lock()
-	defer s.tsOptOutMu.Unlock()
+	s.meshOptOut.tsOptOutMu.Lock()
+	defer s.meshOptOut.tsOptOutMu.Unlock()
 	s.loadTailscaleOptOutsLocked()
-	if len(s.tsOptOut) == 0 {
+	if len(s.meshOptOut.tsOptOut) == 0 {
 		return nil
 	}
-	cp := make(map[string]bool, len(s.tsOptOut))
-	for k, v := range s.tsOptOut {
+	cp := make(map[string]bool, len(s.meshOptOut.tsOptOut))
+	for k, v := range s.meshOptOut.tsOptOut {
 		cp[k] = v
 	}
 	return cp
@@ -356,13 +346,13 @@ func (s *Server) addTailscaleOptOut(hostID string) {
 	if norm == "" {
 		return
 	}
-	s.tsOptOutMu.Lock()
-	defer s.tsOptOutMu.Unlock()
+	s.meshOptOut.tsOptOutMu.Lock()
+	defer s.meshOptOut.tsOptOutMu.Unlock()
 	s.loadTailscaleOptOutsLocked()
-	if s.tsOptOut[norm] {
+	if s.meshOptOut.tsOptOut[norm] {
 		return
 	}
-	s.tsOptOut[norm] = true
+	s.meshOptOut.tsOptOut[norm] = true
 	s.persistTailscaleOptOutsLocked()
 }
 
@@ -374,13 +364,13 @@ func (s *Server) clearTailscaleOptOut(hostID string) {
 	if norm == "" {
 		return
 	}
-	s.tsOptOutMu.Lock()
-	defer s.tsOptOutMu.Unlock()
+	s.meshOptOut.tsOptOutMu.Lock()
+	defer s.meshOptOut.tsOptOutMu.Unlock()
 	s.loadTailscaleOptOutsLocked()
-	if !s.tsOptOut[norm] {
+	if !s.meshOptOut.tsOptOut[norm] {
 		return
 	}
-	delete(s.tsOptOut, norm)
+	delete(s.meshOptOut.tsOptOut, norm)
 	s.persistTailscaleOptOutsLocked()
 }
 
@@ -388,10 +378,10 @@ func (s *Server) resetTailscaleOptOuts() {
 	if s == nil {
 		return
 	}
-	s.tsOptOutMu.Lock()
-	defer s.tsOptOutMu.Unlock()
-	s.tsOptOutLoaded = true
-	s.tsOptOut = make(map[string]bool)
+	s.meshOptOut.tsOptOutMu.Lock()
+	defer s.meshOptOut.tsOptOutMu.Unlock()
+	s.meshOptOut.tsOptOutLoaded = true
+	s.meshOptOut.tsOptOut = make(map[string]bool)
 	s.persistTailscaleOptOutsLocked()
 }
 
@@ -409,8 +399,8 @@ func (s *Server) maybeWakeTailscaleAutoMeshForInboundPeer(p Principal, info *Cli
 	if optOut := s.tailscaleOptOutSet(); optOut[strings.ToLower(peerHostID)] {
 		return
 	}
-	if s.hosts != nil {
-		if out, err := s.hosts.list(false); err == nil {
+	if s.transports.hosts != nil {
+		if out, err := s.transports.hosts.list(false); err == nil {
 			for _, rec := range out.Hosts {
 				if strings.EqualFold(strings.TrimSpace(rec.HostID), peerHostID) {
 					return

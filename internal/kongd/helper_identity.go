@@ -56,6 +56,8 @@ func expectedKongTeamID() string {
 
 // verifyRemoteHostHelperIdentity checks signature validity, bundle identifier,
 // Developer ID team, designated requirement, hardened runtime and timestamp.
+//
+//archlint:keep platform-specific helper invoked by package tests
 func verifyRemoteHostHelperIdentity(appPath string, reqs RemoteHostHelperRequirements) error {
 	appPath = strings.TrimSpace(appPath)
 	if appPath == "" {

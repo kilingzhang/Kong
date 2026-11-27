@@ -167,7 +167,7 @@ func (m *ExtensionManager) prepareRyugiPair(ctx context.Context, mf ExtensionMan
 			}
 		}
 	}
-	release := in.ryugiRuntime
+	release := in.ryugi.ryugiRuntime
 	if release == nil {
 		resolved, err := m.latestRyugiRuntime(ctx)
 		if err != nil {

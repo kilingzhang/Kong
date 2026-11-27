@@ -43,12 +43,6 @@ func (c *Client) DiscoverSSHConfigHosts(ctx context.Context, configPath string) 
 	return out.Hosts, err
 }
 
-func (c *Client) SSHClientCapabilities(ctx context.Context, configPath string) (sshconfig.ClientCapabilities, error) {
-	var out sshconfig.ClientCapabilities
-	_, err := c.Call(ctx, "ssh.config.capabilities", SSHConfigCapabilitiesInput{ConfigPath: configPath}, &out)
-	return out, err
-}
-
 func (c *Client) SetSSHTermGuard(ctx context.Context, enabled bool, configPath string) (sshconfig.ClientCapabilities, error) {
 	var out sshconfig.ClientCapabilities
 	_, err := c.Call(ctx, "ssh.config.set_term_guard", SSHSetTermGuardInput{

@@ -50,6 +50,32 @@ func buildMDNSQuery() ([]byte, error) {
 	return b.Finish()
 }
 
+func packMDNSDirectAddrs(addrs []string, maxLen int) string {
+	if len(addrs) == 0 || maxLen <= 0 {
+		return ""
+	}
+	var partial []string
+	curLen := 0
+	for _, addr := range addrs {
+		if addr == "" {
+			continue
+		}
+		addLen := len(addr)
+		if len(partial) > 0 {
+			addLen++
+		}
+		if curLen+addLen > maxLen {
+			if len(partial) == 0 {
+				continue
+			}
+			break
+		}
+		partial = append(partial, addr)
+		curLen += addLen
+	}
+	return strings.Join(partial, ",")
+}
+
 func buildMDNSResponse(adv MDNSAdvertisement, ips []net.IP) ([]byte, error) {
 	if adv.Port <= 0 || len(ips) == 0 {
 		return nil, nil
@@ -129,8 +155,8 @@ func buildMDNSResponse(adv MDNSAdvertisement, ips []net.IP) ([]byte, error) {
 		txts = append(txts, "iid="+iid)
 	}
 	if len(adv.IrohDirectAddrs) > 0 {
-		joined := strings.Join(uniqueTrimmedStrings(adv.IrohDirectAddrs), ",")
-		if joined != "" && len(joined) <= 220 {
+		uniqueAddrs := uniqueTrimmedStrings(adv.IrohDirectAddrs)
+		if joined := packMDNSDirectAddrs(uniqueAddrs, 220); joined != "" {
 			txts = append(txts, "ida="+joined)
 		}
 	}

@@ -50,8 +50,8 @@ func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in Plugin
 	}
 	id := strings.TrimSpace(in.PluginID)
 	if id == "ryugi" {
-		m.lifecycleMu.Lock()
-		defer m.lifecycleMu.Unlock()
+		m.nodeProbe.lifecycleMu.Lock()
+		defer m.nodeProbe.lifecycleMu.Unlock()
 		release := m.acquirePluginUseRLock(id)
 		defer release()
 	}
@@ -152,7 +152,7 @@ func (m *ExtensionManager) registerRyugiHomepageBootstrap(ctx context.Context, p
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := *m.httpObserveCl
+	client := *m.rtHooks.httpObserveCl
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := client.Do(req)
 	if err != nil {

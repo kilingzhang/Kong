@@ -76,8 +76,8 @@ func (m *relayClientManager) runLoop(ctx context.Context, cfg relay.Config) {
 			attempt = 0
 			m.setRelayStatus("connected", "")
 		}, func(rawConn net.Conn) {
-			if m.owner.p2p != nil {
-				m.owner.p2p.ServeRelayedConn(rawConn)
+			if m.owner.transports.p2p != nil {
+				m.owner.transports.p2p.ServeRelayedConn(rawConn)
 			} else {
 				_ = rawConn.Close()
 			}

@@ -7,6 +7,7 @@ import (
 
 const APIRevision = CurrentAPIRevision
 
+//archlint:allow ARCH-STATE flat JSON-RPC management wire schema
 type ServerSettings struct {
 	LANEnabled                 bool              `json:"lan_enabled"`
 	DirectPort                 int               `json:"direct_port,omitempty"`
@@ -60,6 +61,7 @@ type SmallMTUInterface struct {
 	MTU  int    `json:"mtu"`
 }
 
+//archlint:allow ARCH-STATE flat JSON-RPC management wire schema
 type NetworkStatus struct {
 	State               string              `json:"state"`
 	ActiveTailscaleMode string              `json:"active_tailscale_mode,omitempty"`

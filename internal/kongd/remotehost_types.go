@@ -238,11 +238,6 @@ type RemoteHostPipelineTiming struct {
 	RenderDelayUs   int64 `json:"render_delay_us,omitempty"`
 }
 
-func (t RemoteHostPipelineTiming) TotalUs() int64 {
-	return t.CaptureDelayUs + t.EncodeDelayUs + t.PacerDelayUs +
-		t.AssemblyDelayUs + t.DecodeDelayUs + t.RenderDelayUs
-}
-
 // RemoteHostFrame is one encoded frame produced by the native backend.
 type RemoteHostFrame struct {
 	Data      []byte
@@ -387,6 +382,8 @@ type RemoteHostFrameHeader struct {
 // RemoteHostStatus is the state document from spec §9.1. It lives with the shared
 // wire types because the mobile client reads it without linking the macOS
 // host implementation.
+//
+//archlint:allow ARCH-STATE flat JSON-RPC remote host status wire payload
 type RemoteHostStatus struct {
 	Available             bool                      `json:"available"`
 	Platform              string                    `json:"platform"`

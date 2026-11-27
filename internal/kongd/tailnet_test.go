@@ -233,7 +233,7 @@ func TestTaggedServerTailnetMemberAdmissionAndNodePrincipalIsolation(t *testing.
 
 func TestBuildTailscaleAddressesExcludesDirectPortIPsInTsnetMode(t *testing.T) {
 	s := managementServer(t)
-	s.direct = &directListenerService{port: 53497}
+	s.transports.direct = &directListenerService{port: 53497}
 	service := newTailnetService(s)
 	service.settings = defaultServerSettings()
 	st := runningTailnetStatus()
@@ -250,9 +250,9 @@ func TestBuildTailscaleAddressesExcludesDirectPortIPsInTsnetMode(t *testing.T) {
 
 	hostAddrs := service.buildTailscaleAddresses(st, true)
 	wantHost := []string{
-		"https://kong.tail.example",
 		"https://100.64.0.16:53497",
 		"https://[fd7a:115c:a1e0::10]:53497",
+		"https://kong.tail.example",
 	}
 	if !slices.Equal(hostAddrs, wantHost) {
 		t.Fatalf("host tailscaled TailscaleAddresses = %v, want %v", hostAddrs, wantHost)

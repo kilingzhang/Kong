@@ -3,6 +3,8 @@ package kongd
 import (
 	"context"
 	"errors"
+	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -374,4 +376,459 @@ func TestHostConnectorUpgradesToTailscaleWhenTailnetBecomesReady(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestHostConnectorStale401DoesNotLatchAfterConcurrentUpdateInput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var tokenMu sync.Mutex
+	curToken := "stale-t1"
+	firstDialStarted := make(chan struct{})
+	releaseFirstDial := make(chan struct{})
+	var authFailedCalls atomic.Int32
+	connectedCh := make(chan HostDialOutcome[string], 2)
+
+	card := NodeCard{
+		Version: NodeCardVersion,
+		HostID:  "hostid:mac-race",
+		Label:   "Mac Race",
+		TLSFP:   "sha256:" + strings.Repeat("dd", 32),
+		Channels: NodeChannelManifest{
+			P2P: P2PChannelInfo{Enabled: true, EndpointID: strings.Repeat("e", 64)},
+		},
+	}
+
+	var dialCount atomic.Int32
+	hc := NewHostConnector(HostConnectorConfig[string]{
+		InitialInput: HostDialInput{Card: card},
+		Source:       "icloud",
+		Backoffs:     []time.Duration{20 * time.Millisecond},
+		LocalNet: func(context.Context) LocalNetSnapshot {
+			return LocalNetSnapshot{HasAnyNetwork: true, PathSignature: "sig:net1"}
+		},
+		DialEndpoint: func(_ context.Context, _, _ string) (string, error) {
+			n := dialCount.Add(1)
+			tokenMu.Lock()
+			tok := curToken
+			tokenMu.Unlock()
+			if n == 1 {
+				close(firstDialStarted)
+				<-releaseFirstDial
+			}
+			if tok != "fresh-t2" {
+				return "", &wsHandshakeError{status: 401, body: "Pair this client before connecting."}
+			}
+			return "conn-t2", nil
+		},
+		OnRefreshAuth: func(context.Context) (HostDialInput, bool) {
+			// Even if OnRefreshAuth sees no further change (because UpdateInput already delivered T2),
+			// the stale 401 from T1 must NOT trip AuthFailed.
+			return HostDialInput{}, false
+		},
+		OnAuthFailed: func(string) {
+			authFailedCalls.Add(1)
+		},
+		OnConnected: func(out HostDialOutcome[string], _ bool) {
+			connectedCh <- out
+		},
+	})
+
+	hc.Start(ctx)
+	defer hc.Stop()
+
+	<-firstDialStarted
+	tokenMu.Lock()
+	curToken = "fresh-t2"
+	tokenMu.Unlock()
+	hc.UpdateInput(HostDialInput{Card: card}, true)
+	close(releaseFirstDial)
+
+	select {
+	case out := <-connectedCh:
+		if out.Conn != "conn-t2" {
+			t.Fatalf("expected connection with fresh-t2, got %+v", out)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for connector to retry with fresh credentials after concurrent UpdateInput")
+	}
+	if authFailedCalls.Load() != 0 {
+		t.Fatalf("expected 0 OnAuthFailed calls for stale 401, got %d", authFailedCalls.Load())
+	}
+}
+
+func TestHostConnectorLastGoodEndpointPrioritizedOnReconnect(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var dialed []string
+	var dialMu sync.Mutex
+	connectedCh := make(chan HostDialOutcome[string], 4)
+
+	card := NodeCard{
+		Version: NodeCardVersion,
+		HostID:  "hostid:ep-order",
+		Label:   "Endpoint Order",
+		TLSFP:   "sha256:" + strings.Repeat("aa", 32),
+		Channels: NodeChannelManifest{
+			Tailscale: TailscaleChannelInfo{
+				Enabled:   true,
+				Endpoints: []string{"https://dead.ts.net", "https://100.64.0.9:8421"},
+			},
+		},
+	}
+
+	hc := NewHostConnector(HostConnectorConfig[string]{
+		InitialInput: HostDialInput{Card: card},
+		StaggerDelay: 10 * time.Millisecond,
+		Backoffs:     []time.Duration{20 * time.Millisecond},
+		LocalNet: func(context.Context) LocalNetSnapshot {
+			return LocalNetSnapshot{HasAnyNetwork: true, TailscaleReady: true, PathSignature: "sig:ts1"}
+		},
+		DialEndpoint: func(_ context.Context, ch, ep string) (string, error) {
+			dialMu.Lock()
+			dialed = append(dialed, ch+":"+ep)
+			dialMu.Unlock()
+			if ep == "https://dead.ts.net" {
+				return "", errors.New("connection refused")
+			}
+			return ep, nil
+		},
+		OnConnected: func(out HostDialOutcome[string], _ bool) {
+			connectedCh <- out
+		},
+	})
+
+	hc.Start(ctx)
+	defer hc.Stop()
+
+	out1 := <-connectedCh
+	if out1.Endpoint != "https://100.64.0.9:8421" {
+		t.Fatalf("first connect endpoint = %q, want direct IP endpoint", out1.Endpoint)
+	}
+
+	dialMu.Lock()
+	dialed = nil
+	dialMu.Unlock()
+
+	hc.NotifySessionLost(errors.New("drop"))
+	out2 := <-connectedCh
+	if out2.Endpoint != "https://100.64.0.9:8421" {
+		t.Fatalf("reconnect endpoint = %q, want cached good endpoint", out2.Endpoint)
+	}
+
+	dialMu.Lock()
+	defer dialMu.Unlock()
+	if len(dialed) == 0 || dialed[0] != "tailscale:https://100.64.0.9:8421" {
+		t.Fatalf("expected reconnect to try last good endpoint first without hitting dead CertDomain first, got %v", dialed)
+	}
+}
+
+func TestHostConnectorKeepsFastP2POverSlowTailscaleUpgrade(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var tailscaleReady atomic.Bool
+	var closed []string
+	var closeMu sync.Mutex
+	var switchedCount atomic.Int32
+	connectedCh := make(chan HostDialOutcome[string], 4)
+
+	card := NodeCard{
+		Version: NodeCardVersion,
+		HostID:  "hostid:p2p-vs-ts",
+		Label:   "Fast P2P",
+		TLSFP:   "sha256:" + strings.Repeat("bb", 32),
+		Channels: NodeChannelManifest{
+			Tailscale: TailscaleChannelInfo{Enabled: true, Endpoints: []string{"https://100.64.0.5:8421"}},
+			P2P:       P2PChannelInfo{Enabled: true, EndpointID: strings.Repeat("b", 64)},
+		},
+	}
+
+	hc := NewHostConnector(HostConnectorConfig[string]{
+		InitialInput: HostDialInput{Card: card},
+		LocalNet: func(context.Context) LocalNetSnapshot {
+			return LocalNetSnapshot{HasAnyNetwork: true, TailscaleReady: tailscaleReady.Load(), PathSignature: "sig:net1"}
+		},
+		DialEndpoint: func(_ context.Context, ch, ep string) (string, error) {
+			return ch, nil
+		},
+		MeasureRTT: func(conn string) (int, bool) {
+			switch conn {
+			case ChannelP2P:
+				return 85, true
+			case ChannelTailscale:
+				return 3500, true
+			default:
+				return 0, false
+			}
+		},
+		CloseConn: func(conn string) {
+			closeMu.Lock()
+			closed = append(closed, conn)
+			closeMu.Unlock()
+		},
+		OnConnected: func(out HostDialOutcome[string], upgraded bool) {
+			if upgraded {
+				switchedCount.Add(1)
+			}
+			connectedCh <- out
+		},
+	})
+
+	hc.Start(ctx)
+	defer hc.Stop()
+
+	first := <-connectedCh
+	if first.Channel != ChannelP2P || first.RTTMs != 85 {
+		t.Fatalf("expected P2P @ 85ms initial connect, got %+v", first)
+	}
+
+	tailscaleReady.Store(true)
+	hc.NotifyNetworkChanged()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		closeMu.Lock()
+		n := len(closed)
+		closeMu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	closeMu.Lock()
+	closedSnap := slices.Clone(closed)
+	closeMu.Unlock()
+	if !slices.Contains(closedSnap, ChannelTailscale) {
+		t.Fatalf("expected slow Tailscale probe conn to be closed without switching, closed=%v", closedSnap)
+	}
+	if switchedCount.Load() != 0 {
+		t.Fatalf("expected 0 upgrades away from fast P2P, got %d", switchedCount.Load())
+	}
+	_, activeCh, _, rtt, _, _, _, statuses := hc.Snapshot()
+	if activeCh != ChannelP2P || rtt != 85 {
+		t.Fatalf("expected active channel to remain P2P @ 85ms, got channel=%s rtt=%d", activeCh, rtt)
+	}
+	var tsRTT int
+	for _, st := range statuses {
+		if st.Channel == ChannelTailscale {
+			tsRTT = st.RTTMs
+		}
+	}
+	if tsRTT != 3500 {
+		t.Fatalf("expected rejected Tailscale RTT to be recorded in statuses, got %d (%+v)", tsRTT, statuses)
+	}
+}
+
+func TestHostConnectorOneShotP2PRescueOnHighRTTTailscale(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var p2pEnabled atomic.Bool
+	var p2pDialCount atomic.Int32
+	p2pDialedCh := make(chan struct{}, 8)
+	connectedCh := make(chan HostDialOutcome[string], 4)
+
+	card := NodeCard{
+		Version: NodeCardVersion,
+		HostID:  "hostid:ts-rescue",
+		Label:   "TS Rescue",
+		TLSFP:   "sha256:" + strings.Repeat("cc", 32),
+		Channels: NodeChannelManifest{
+			Tailscale: TailscaleChannelInfo{Enabled: true, Endpoints: []string{"https://100.64.0.8:8421"}},
+			P2P:       P2PChannelInfo{Enabled: true, EndpointID: strings.Repeat("c", 64)},
+		},
+	}
+
+	hc := NewHostConnector(HostConnectorConfig[string]{
+		InitialInput: HostDialInput{Card: card},
+		StaggerDelay: 500 * time.Millisecond,
+		LocalNet: func(context.Context) LocalNetSnapshot {
+			return LocalNetSnapshot{HasAnyNetwork: true, TailscaleReady: true, PathSignature: "sig:ts"}
+		},
+		DialEndpoint: func(_ context.Context, ch, _ string) (string, error) {
+			if ch == ChannelP2P {
+				p2pDialCount.Add(1)
+				select {
+				case p2pDialedCh <- struct{}{}:
+				default:
+				}
+				if !p2pEnabled.Load() {
+					return "", errors.New("p2p initially unavailable")
+				}
+			}
+			return ch, nil
+		},
+		MeasureRTT: func(conn string) (int, bool) {
+			if conn == ChannelTailscale {
+				return 1200, true
+			}
+			if conn == ChannelP2P {
+				return 90, true
+			}
+			return 0, false
+		},
+		OnConnected: func(out HostDialOutcome[string], _ bool) {
+			connectedCh <- out
+		},
+	})
+
+	hc.Start(ctx)
+	defer hc.Stop()
+
+	first := <-connectedCh
+	if first.Channel != ChannelTailscale || first.RTTMs != 1200 {
+		t.Fatalf("expected initial Tailscale connect @ 1200ms, got %+v", first)
+	}
+
+	// Wait for the one-shot rescue P2P attempt spawned by initial high-RTT Tailscale connect.
+	select {
+	case <-p2pDialedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial one-shot P2P rescue probe")
+	}
+
+	// Wait briefly until probe finishes cleanly, then confirm ReportLiveRTT does not re-probe P2P.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		hc.mu.Lock()
+		running := hc.upgradeRunning
+		hc.mu.Unlock()
+		if !running {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	p2pEnabled.Store(true)
+	hc.ReportLiveRTT(ChannelTailscale, "https://100.64.0.8:8421", 1500)
+	time.Sleep(30 * time.Millisecond)
+	if dials := p2pDialCount.Load(); dials != 1 {
+		t.Fatalf("expected exactly 1 one-shot P2P rescue probe without repeating, got %d", dials)
+	}
+
+	// Verify ReportLiveRTT crossing >=400ms on Tailscale triggers one-shot P2P rescue and upgrades.
+	var hc2P2PDials atomic.Int32
+	hc2 := NewHostConnector(HostConnectorConfig[string]{
+		InitialInput: HostDialInput{Card: card},
+		StaggerDelay: 500 * time.Millisecond,
+		LocalNet: func(context.Context) LocalNetSnapshot {
+			return LocalNetSnapshot{HasAnyNetwork: true, TailscaleReady: true, PathSignature: "sig:ts2"}
+		},
+		DialEndpoint: func(_ context.Context, ch, _ string) (string, error) {
+			if ch == ChannelP2P {
+				hc2P2PDials.Add(1)
+			}
+			return ch, nil
+		},
+		MeasureRTT: func(conn string) (int, bool) {
+			if conn == ChannelTailscale {
+				return 200, true // starts < 400ms threshold
+			}
+			return 60, true
+		},
+		OnConnected: func(out HostDialOutcome[string], _ bool) {
+			connectedCh <- out
+		},
+	})
+	hc2.Start(ctx)
+	defer hc2.Stop()
+	initial2 := <-connectedCh
+	if initial2.Channel != ChannelTailscale {
+		t.Fatalf("expected hc2 initial Tailscale connect, got %+v", initial2)
+	}
+	if hc2P2PDials.Load() != 0 {
+		t.Fatalf("expected 0 P2P probes on low-RTT Tailscale, got %d", hc2P2PDials.Load())
+	}
+	// Live PingPong RTT crosses 400ms threshold -> fires one-shot P2P rescue and upgrades to P2P.
+	hc2.ReportLiveRTT(ChannelTailscale, "https://100.64.0.8:8421", 850)
+	select {
+	case upgraded := <-connectedCh:
+		if upgraded.Channel != ChannelP2P || upgraded.RTTMs != 60 {
+			t.Fatalf("expected high-RTT live PingPong report to trigger one-shot P2P rescue @ 60ms, got %+v", upgraded)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for high-RTT live PingPong P2P rescue upgrade")
+	}
+	if hc2P2PDials.Load() != 1 {
+		t.Fatalf("expected exactly 1 P2P rescue dial on hc2, got %d", hc2P2PDials.Load())
+	}
+}
+
+func TestClassifyLocalNetAddrCGNATAndVirtualBridgeMatrix(t *testing.T) {
+	cases := []struct {
+		iface   string
+		ip      string
+		wantTS  bool
+		wantLAN bool
+	}{
+		{iface: "pdp_ip0", ip: "100.64.0.1", wantTS: false, wantLAN: false},
+		{iface: "en0", ip: "100.64.0.1", wantTS: false, wantLAN: false},
+		{iface: "utun3", ip: "100.64.0.1", wantTS: true, wantLAN: false},
+		{iface: "tailscale0", ip: "100.100.1.2", wantTS: true, wantLAN: false},
+		{iface: "bridge100", ip: "192.168.64.1", wantTS: false, wantLAN: false},
+		{iface: "en0", ip: "192.168.64.5", wantTS: false, wantLAN: false},
+		{iface: "en0", ip: "192.168.1.10", wantTS: false, wantLAN: true},
+	}
+	for _, tc := range cases {
+		gotTS, gotLAN := classifyLocalNetAddr(tc.iface, net.ParseIP(tc.ip))
+		if gotTS != tc.wantTS || gotLAN != tc.wantLAN {
+			t.Errorf("classifyLocalNetAddr(%q, %s) = (%t, %t), want (%t, %t)", tc.iface, tc.ip, gotTS, gotLAN, tc.wantTS, tc.wantLAN)
+		}
+	}
+}
+
+func TestProbeChannelUpgradeStaggeredRaceClosesLosingConn(t *testing.T) {
+	var mu sync.Mutex
+	closed := make(map[string]int)
+	var ep1Done atomic.Bool
+
+	hc := NewHostConnector(HostConnectorConfig[string]{
+		StaggerDelay: 20 * time.Millisecond,
+		DialEndpoint: func(ctx context.Context, _ string, ep string) (string, error) {
+			if ep == "ep1" {
+				// Return ep1 slightly after ep2 wins (without checking ctx) to verify CloseConn runs.
+				time.Sleep(45 * time.Millisecond)
+				ep1Done.Store(true)
+				return "ep1-conn", nil
+			}
+			return "ep2-conn", nil
+		},
+		CloseConn: func(conn string) {
+			mu.Lock()
+			closed[conn]++
+			mu.Unlock()
+		},
+	})
+	hc.mu.Lock()
+	hc.state = HostStateConnected
+	hc.activeChannel = ChannelRelay
+	hc.rttMs = 300
+	hc.statuses = []ChannelStatus{{Channel: ChannelLAN}}
+	hc.mu.Unlock()
+
+	switched, anyOK := hc.probeChannelUpgrade(ChannelLAN, []string{"ep1", "ep2"}, time.Second, LocalNetSnapshot{HasAnyNetwork: true, HasLAN: true}, true, true)
+	if !switched || !anyOK {
+		t.Fatalf("expected upgrade race to switch via ep2, got switched=%t anyOK=%t", switched, anyOK)
+	}
+	hc.mu.Lock()
+	winEP := hc.activeEndpoint
+	hc.mu.Unlock()
+	if winEP != "ep2" {
+		t.Fatalf("activeEndpoint = %q, want ep2", winEP)
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := closed["ep1-conn"]
+		mu.Unlock()
+		if ep1Done.Load() && n == 1 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	t.Fatalf("expected losing ep1-conn to be closed once, got %+v", closed)
 }

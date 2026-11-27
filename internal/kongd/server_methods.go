@@ -96,52 +96,75 @@ func (s *Server) clientSummaryLocked(cl *clientState) ClientSummary {
 	}
 }
 
+func isMeshPeerClient(cl *clientState) bool {
+	return cl != nil && cl.Info != nil && strings.EqualFold(strings.TrimSpace(cl.Info.Kind), "mesh_peer")
+}
+
 func (s *Server) broadcastNodeEventRawLocked(nodeID, evType string, raw json.RawMessage) {
 	for _, cl := range s.clients {
-		if cl.ActiveConn != nil {
+		if cl.ActiveConn != nil && !isMeshPeerClient(cl) {
 			cl.ActiveConn.enqueueNodeEvent(nodeID, evType, raw)
 		}
 	}
 }
 
+func shouldSkipBroadcastForMeshPeer(evType string) bool {
+	switch evType {
+	case "creation_changed", "workspace_layout_changed",
+		"hosts_changed", "client_joined", "client_left", "client_changed":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) broadcastAllLocked(evType string, payload any) {
 	if evType == "network_changed" || evType == "server_settings_changed" {
-		if s.meshRegistrar != nil {
-			s.meshRegistrar.wakeNow()
+		if s.meshSync.meshRegistrar != nil {
+			s.meshSync.meshRegistrar.wakeNow()
 		}
 		s.broadcastNodeCardIfChangedLocked()
 	}
-	raw, _ := json.Marshal(payload)
+	skipPeer := shouldSkipBroadcastForMeshPeer(evType)
+	var raw json.RawMessage
 	for _, cl := range s.clients {
-		if cl.ActiveConn != nil {
-			cl.ActiveConn.enqueueEvent(evType, raw)
+		if cl.ActiveConn == nil || (skipPeer && isMeshPeerClient(cl)) {
+			continue
 		}
+		if raw == nil {
+			raw, _ = json.Marshal(payload)
+		}
+		cl.ActiveConn.enqueueEvent(evType, raw)
 	}
 }
 
 func (s *Server) broadcastAgentIndexLocked(wireSnap agentsvc.IndexSnapshot) {
 	var delta agentsvc.IndexDelta
 	hasDelta := false
-	if s.hasLastWireIndex {
-		if wireSnap.Revision > 0 && wireSnap.Revision < s.lastWireMaxRev {
+	if s.agentSubState.hasLastWireIndex {
+		if wireSnap.Revision > 0 && wireSnap.Revision < s.agentSubState.lastWireMaxRev {
 			return
 		}
 		var changed bool
-		delta, changed = agentsvc.ComputeIndexDelta(s.lastWireIndex, wireSnap)
+		delta, changed = agentsvc.ComputeIndexDelta(s.agentSubState.lastWireIndex, wireSnap)
 		if !changed {
-			if wireSnap.Revision > s.lastWireMaxRev {
-				s.lastWireMaxRev = wireSnap.Revision
+			if wireSnap.Revision > s.agentSubState.lastWireMaxRev {
+				s.agentSubState.lastWireMaxRev = wireSnap.Revision
 			}
+			s.agentSubState.deltaRing.advanceNoOp(wireSnap.Revision)
 			return
 		}
-		if s.lastWireMaxRev > delta.BaseRevision {
-			delta.BaseMaxRevision = s.lastWireMaxRev
+		if s.agentSubState.lastWireMaxRev > delta.BaseRevision {
+			delta.BaseMaxRevision = s.agentSubState.lastWireMaxRev
 		}
 		hasDelta = true
+		s.agentSubState.deltaRing.record(delta)
+	} else {
+		s.agentSubState.deltaRing.reset(wireSnap.Revision)
 	}
-	s.lastWireIndex = wireSnap
-	s.lastWireMaxRev = wireSnap.Revision
-	s.hasLastWireIndex = true
+	s.agentSubState.lastWireIndex = wireSnap
+	s.agentSubState.lastWireMaxRev = wireSnap.Revision
+	s.agentSubState.hasLastWireIndex = true
 
 	var rawDelta json.RawMessage
 	var rawSnap json.RawMessage
@@ -196,7 +219,9 @@ func marshalResp(v any) (json.RawMessage, *APIError) {
 			v = &cp
 		}
 	case BootstrapOutput:
-		tv.AgentIndex = agentsvc.ProjectIndexForWire(tv.AgentIndex)
+		if !tv.AgentIndexUnchanged {
+			tv.AgentIndex = agentsvc.ProjectIndexForWire(tv.AgentIndex)
+		}
 		v = tv
 	case map[string]any:
 		if idx, ok := tv["index"]; ok {
@@ -227,6 +252,113 @@ func marshalResp(v any) (json.RawMessage, *APIError) {
 		return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
 	}
 	return json.RawMessage(b), nil
+}
+
+func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p Principal, payload json.RawMessage) (json.RawMessage, *APIError) {
+	var in BootstrapInput
+	if len(payload) > 0 {
+		_ = json.Unmarshal(payload, &in)
+	}
+	isMeshPeer := in.PeerOnly || (cc != nil && cc.client != nil && cc.client.Info != nil &&
+		strings.EqualFold(strings.TrimSpace(cc.client.Info.Kind), "mesh_peer"))
+	var terminals []termsvc.SessionInfo
+	if s.terms != nil {
+		terminals = s.terms.List()
+	}
+	var dataTickets map[string]string
+	if in.WantDataTickets && s.tickets != nil && len(terminals) > 0 {
+		dataTickets = make(map[string]string, len(terminals))
+		for _, term := range terminals {
+			if tok := s.tickets.issue(term.ID, p); tok != "" {
+				dataTickets[term.ID] = tok
+			}
+		}
+	}
+	var hosts []HostRecord
+	var extSnap PluginCatalogOutput
+	if !in.Lite {
+		if !isMeshPeer && s.transports.hosts != nil {
+			if hOut, hErr := s.transports.hosts.list(sameUserManagement(p)); hErr == nil {
+				hosts = filterSelfHostRecords(hOut.Hosts, s.hostID)
+			}
+		}
+		if s.extMgr != nil {
+			extSnap = s.extMgr.CatalogSnapshot(ctx)
+		} else {
+			extSnap.Catalog = BuiltInExtensionCatalog()
+		}
+	}
+	agentIndex := s.agent.Index()
+	omitArch := in.OmitArchived || isMeshPeer
+	var indexUnchanged bool
+	var indexDeltas []agentsvc.IndexDelta
+	if in.KnownIndexRevision > 0 &&
+		strings.TrimSpace(in.KnownInstanceID) != "" &&
+		strings.TrimSpace(in.KnownInstanceID) == s.instanceID {
+		s.mu.Lock()
+		deltas, unchanged, ok := s.agentSubState.deltaRing.catchUp(in.KnownIndexRevision, agentIndex.Revision, omitArch)
+		s.mu.Unlock()
+		if unchanged {
+			indexUnchanged = true
+			agentIndex = agentsvc.IndexSnapshot{}
+		} else if ok {
+			indexDeltas = deltas
+			agentIndex = agentsvc.IndexSnapshot{}
+		}
+	}
+	if !indexUnchanged && len(indexDeltas) == 0 && omitArch {
+		agentIndex.ArchivedSessions = nil
+	}
+	var drafts map[string]agentsvc.ComposerDraft
+	var meshProf *MeshProfile
+	var nodeCfg *NodeConfig
+	var wsLayout *WorkspaceLayoutDocument
+	var meshNodes []MeshNodeSummary
+	if !in.Lite {
+		nc := s.RedactedNodeConfig()
+		nodeCfg = &nc
+		if s.agent != nil {
+			drafts = s.agent.ListDrafts()
+		}
+		if !isMeshPeer {
+			mp := s.MeshProfileSnapshot()
+			meshProf = &mp
+			wl := s.WorkspaceLayoutSnapshot()
+			wsLayout = &wl
+			if s.transports.peerHub != nil {
+				meshNodes = s.transports.peerHub.MeshNodesForBootstrap(sameUserManagement(p), in.KnownPeerRevisions, in.OmitArchived)
+			}
+		}
+	}
+	s.mu.Lock()
+	clientID := ""
+	if cc != nil && cc.client != nil {
+		clientID = cc.client.ID
+	}
+	out := BootstrapOutput{
+		ClientID:            clientID,
+		ServerStatus:        s.statusLocked(&p),
+		AgentIndex:          agentIndex,
+		AgentIndexUnchanged: indexUnchanged,
+		AgentIndexDeltas:    indexDeltas,
+		Terminals:           terminals,
+		DataTickets:         dataTickets,
+	}
+	if !in.Lite {
+		out.Extensions = extSnap.Extensions
+		out.NodeConfig = nodeCfg
+		out.Drafts = drafts
+		if !isMeshPeer {
+			out.Plugins = s.listPluginsLocked()
+			out.ExtCatalog = extSnap.Catalog
+			out.Hosts = hosts
+			out.MeshProfile = meshProf
+			out.WorkspaceLayout = wsLayout
+			out.MeshNodes = meshNodes
+		}
+	}
+	s.mu.Unlock()
+	return marshalResp(out)
 }
 
 func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principal, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
@@ -263,82 +395,7 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 		})
 
 	case "server.bootstrap":
-		var in BootstrapInput
-		if len(payload) > 0 {
-			_ = json.Unmarshal(payload, &in)
-		}
-		var terminals []termsvc.SessionInfo
-		if s.terms != nil {
-			terminals = s.terms.List()
-		}
-		var dataTickets map[string]string
-		if in.WantDataTickets && s.tickets != nil && len(terminals) > 0 {
-			dataTickets = make(map[string]string, len(terminals))
-			for _, term := range terminals {
-				if tok := s.tickets.issue(term.ID, p); tok != "" {
-					dataTickets[term.ID] = tok
-				}
-			}
-		}
-		var hosts []HostRecord
-		var extSnap PluginCatalogOutput
-		if !in.Lite {
-			if s.hosts != nil {
-				if hOut, hErr := s.hosts.list(sameUserManagement(p)); hErr == nil {
-					hosts = filterSelfHostRecords(hOut.Hosts, s.hostID)
-				}
-			}
-			if s.extMgr != nil {
-				extSnap = s.extMgr.CatalogSnapshot(ctx)
-			} else {
-				extSnap.Catalog = BuiltInExtensionCatalog()
-			}
-		}
-		var agentIndex = s.agent.Index()
-		var drafts map[string]agentsvc.ComposerDraft
-		var meshProf *MeshProfile
-		var nodeCfg *NodeConfig
-		var wsLayout *WorkspaceLayoutDocument
-		var meshNodes []MeshNodeSummary
-		if !in.Lite {
-			mp := s.MeshProfileSnapshot()
-			meshProf = &mp
-			nc := s.RedactedNodeConfig()
-			nodeCfg = &nc
-			wl := s.WorkspaceLayoutSnapshot()
-			wsLayout = &wl
-			if s.agent != nil {
-				drafts = s.agent.ListDrafts()
-			}
-			if s.peerHub != nil {
-				meshNodes = s.peerHub.MeshNodes(sameUserManagement(p))
-			}
-		}
-		s.mu.Lock()
-		clientID := ""
-		if cc != nil && cc.client != nil {
-			clientID = cc.client.ID
-		}
-		out := BootstrapOutput{
-			ClientID:     clientID,
-			ServerStatus: s.statusLocked(&p),
-			AgentIndex:   agentIndex,
-			Terminals:    terminals,
-			DataTickets:  dataTickets,
-		}
-		if !in.Lite {
-			out.Plugins = s.listPluginsLocked()
-			out.Extensions = extSnap.Extensions
-			out.ExtCatalog = extSnap.Catalog
-			out.Hosts = hosts
-			out.MeshProfile = meshProf
-			out.NodeConfig = nodeCfg
-			out.WorkspaceLayout = wsLayout
-			out.Drafts = drafts
-			out.MeshNodes = meshNodes
-		}
-		s.mu.Unlock()
-		return marshalResp(out)
+		return s.handleServerBootstrap(ctx, cc, p, payload)
 
 	case "server.stop":
 		if !sameUserManagement(p) && p.Transport != "internal" {

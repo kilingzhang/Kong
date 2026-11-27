@@ -446,6 +446,13 @@ func (t *Tunnel) serveStdioConn(conn net.Conn, remoteDialCmd string) {
 		done <- struct{}{}
 	}()
 	<-done
+	drainTimer := time.NewTimer(1500 * time.Millisecond)
+	select {
+	case <-done:
+	case <-drainTimer.C:
+	}
+	drainTimer.Stop()
+	cancel()
 	_ = cmd.Wait()
 }
 
@@ -486,12 +493,15 @@ func probeForwardedSocket(ctx context.Context, sockPath string) error {
 	if err != nil {
 		return err
 	}
-	hc := &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(dCtx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{Timeout: 1500 * time.Millisecond}).DialContext(dCtx, "unix", sockPath)
-			},
+	tr := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(dCtx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 1500 * time.Millisecond}).DialContext(dCtx, "unix", sockPath)
 		},
+	}
+	defer tr.CloseIdleConnections()
+	hc := &http.Client{
+		Transport: tr,
 	}
 	resp, err := hc.Do(req)
 	if err != nil {

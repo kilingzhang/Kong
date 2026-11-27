@@ -135,6 +135,19 @@ type StateSnapshot struct {
 	UpdatedAt time.Time      `json:"updated_at"`
 }
 
+// AgentIndexListInput configures agent.index.list payload projection.
+type AgentIndexListInput struct {
+	OmitArchived bool `json:"omit_archived,omitempty"`
+}
+
+// PeerIndexCursor identifies a client's cached AgentIndex watermark for one
+// mesh peer so server.bootstrap can skip unchanged peer indexes or return only
+// incremental deltas.
+type PeerIndexCursor struct {
+	InstanceID string `json:"instance_id,omitempty"`
+	Revision   uint64 `json:"revision,omitempty"`
+}
+
 type BootstrapInput struct {
 	WantDataTickets bool `json:"want_data_tickets,omitempty"`
 	// Lite omits heavyweight desktop-only fields (hosts, extension catalog,
@@ -142,24 +155,42 @@ type BootstrapInput struct {
 	// and fast-resume reconnects that only consume server_status, agent_index,
 	// terminals, and data_tickets.
 	Lite bool `json:"lite,omitempty"`
+	// PeerOnly omits transitive mesh_nodes and desktop-only directory fields
+	// when one kongd server bootstraps a direct peer connection, preventing
+	// N-way agent_index amplification across the mesh.
+	PeerOnly bool `json:"peer_only,omitempty"`
+	// OmitArchived omits ArchivedSessions from AgentIndex (and peer MeshNodes)
+	// so clients can fetch archived sessions on demand when the archive view opens.
+	OmitArchived bool `json:"omit_archived,omitempty"`
+	// KnownIndexRevision and KnownInstanceID let reconnecting clients and peers
+	// skip re-transferring AgentIndex (or receive incremental AgentIndexDeltas)
+	// when the server's process instance matches.
+	KnownIndexRevision uint64 `json:"known_index_revision,omitempty"`
+	KnownInstanceID    string `json:"known_instance_id,omitempty"`
+	// KnownPeerRevisions maps peer node IDs (or HostIDs) to the client's cached
+	// (InstanceID, Revision) so server.bootstrap skips unchanged peer indexes or
+	// sends incremental AgentIndexDeltas inside MeshNodes.
+	KnownPeerRevisions map[string]PeerIndexCursor `json:"known_peer_revisions,omitempty"`
 }
 
 type BootstrapOutput struct {
-	ClientID     string                 `json:"client_id"`
-	ServerStatus ServerStatus           `json:"server_status"`
-	State        StateSnapshot          `json:"state"`
-	Plugins      []PluginInfo           `json:"plugins,omitempty"`
-	Extensions   []ExtensionStatusInfo  `json:"extensions,omitempty"`
-	ExtCatalog   []OfficialCatalogEntry `json:"ext_catalog,omitempty"`
-	AgentIndex   agentsvc.IndexSnapshot `json:"agent_index"`
-	Terminals       []termsvc.SessionInfo             `json:"terminals,omitempty"`
-	DataTickets     map[string]string                 `json:"data_tickets,omitempty"`
-	Hosts           []HostRecord                      `json:"hosts,omitempty"`
-	MeshProfile     *MeshProfile                      `json:"mesh_profile,omitempty"`
-	NodeConfig      *NodeConfig                       `json:"node_config,omitempty"`
-	WorkspaceLayout *WorkspaceLayoutDocument          `json:"workspace_layout,omitempty"`
-	Drafts          map[string]agentsvc.ComposerDraft `json:"drafts,omitempty"`
-	MeshNodes       []MeshNodeSummary                 `json:"mesh_nodes,omitempty"`
+	ClientID            string                            `json:"client_id"`
+	ServerStatus        ServerStatus                      `json:"server_status"`
+	State               StateSnapshot                     `json:"state"`
+	Plugins             []PluginInfo                      `json:"plugins,omitempty"`
+	Extensions          []ExtensionStatusInfo             `json:"extensions,omitempty"`
+	ExtCatalog          []OfficialCatalogEntry            `json:"ext_catalog,omitempty"`
+	AgentIndex          agentsvc.IndexSnapshot            `json:"agent_index"`
+	AgentIndexUnchanged bool                              `json:"agent_index_unchanged,omitempty"`
+	AgentIndexDeltas    []agentsvc.IndexDelta             `json:"agent_index_deltas,omitempty"`
+	Terminals           []termsvc.SessionInfo             `json:"terminals,omitempty"`
+	DataTickets         map[string]string                 `json:"data_tickets,omitempty"`
+	Hosts               []HostRecord                      `json:"hosts,omitempty"`
+	MeshProfile         *MeshProfile                      `json:"mesh_profile,omitempty"`
+	NodeConfig          *NodeConfig                       `json:"node_config,omitempty"`
+	WorkspaceLayout     *WorkspaceLayoutDocument          `json:"workspace_layout,omitempty"`
+	Drafts              map[string]agentsvc.ComposerDraft `json:"drafts,omitempty"`
+	MeshNodes           []MeshNodeSummary                 `json:"mesh_nodes,omitempty"`
 }
 
 // --- Introspection & Extension Models ---

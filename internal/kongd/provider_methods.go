@@ -139,6 +139,23 @@ func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string
 		}
 		return marshalResp(map[string]any{"skills": skills})
 
+	case "provider.runtime_mode_limits":
+		var in struct {
+			Driver     string `json:"driver"`
+			InstanceID string `json:"instance_id"`
+			Cwd        string `json:"cwd"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		resp, err := s.agent.ProviderRuntimeModeLimits(ctx, in.Driver, in.InstanceID, in.Cwd)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(resp)
+
 	default:
 		return nil, NewAPIError(ErrCodeMethodNotFound, 404, "unknown provider method: "+method)
 	}

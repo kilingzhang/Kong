@@ -48,7 +48,7 @@ func (m *RemoteHostManager) controlContext(subj remoteHostSubject, sessionID, le
 		m.postStateChange()
 		return nil, nil, RemoteHostAPIError(ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
 	}
-	if !m.indicatorShown {
+	if !m.indState.indicatorShown {
 		m.mu.Unlock()
 		// Indicator is best-effort; never interrupt remote control if the menu bar
 		// item cannot be shown (e.g. headless Mac or macOS UI hiccup).
@@ -78,22 +78,94 @@ func (m *RemoteHostManager) controlContext(subj remoteHostSubject, sessionID, le
 }
 
 // SendInputFastMouseMove injects one zero-HOL datagram pointer move for the
-// viewer's currently active control lease without JSON marshaling or state
-// broadcasts.
+// viewer's currently active control lease without JSON marshaling, session
+// pruning scans, or state broadcasts.
 func (m *RemoteHostManager) SendInputFastMouseMove(ctx context.Context, subj remoteHostSubject, sessionID string, ev RemoteHostInputEvent) error {
+	if ev.Kind == "" {
+		ev.Kind = "mouse_move"
+	}
+	if ev.Kind != "mouse_move" {
+		return NewAPIError(ErrCodeBadRequest, 400, "Fast pointer move requires kind=mouse_move.")
+	}
+	now := m.now()
 	m.mu.Lock()
 	var leaseID string
-	for id, lease := range m.leases {
-		if lease != nil && lease.sessionID == sessionID && (subj.kind == remoteHostSubjectLocalUI || lease.subject.key == subj.key) {
+	var lease *remoteHostLease
+	for id, l := range m.leases {
+		if l != nil && l.sessionID == sessionID && (subj.kind == remoteHostSubjectLocalUI || l.subject.key == subj.key) {
 			leaseID = id
+			lease = l
 			break
 		}
 	}
-	m.mu.Unlock()
-	if leaseID == "" {
+	if lease == nil {
+		m.mu.Unlock()
 		return nil
 	}
-	return m.SendInput(ctx, subj, sessionID, leaseID, []RemoteHostInputEvent{ev})
+	sess := m.sessions[sessionID]
+	indShown := m.indState.indicatorShown
+	if sess == nil || sess.state != remoteHostStateConnected || sess.target.Kind != "display" ||
+		!now.Before(lease.idleAt.Add(remoteHostLeaseIdle)) || !indShown {
+		m.mu.Unlock()
+		return m.SendInput(ctx, subj, sessionID, leaseID, []RemoteHostInputEvent{ev})
+	}
+	if subj.kind != remoteHostSubjectLocalUI && (sess.owner.key != subj.key || lease.subject.key != subj.key) {
+		m.mu.Unlock()
+		return RemoteHostAPIError(ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
+	}
+	displayID := sess.target.DisplayID
+	backend := m.env.Backend
+	m.mu.Unlock()
+
+	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
+		return err
+	}
+	if apiErr := m.requireTrustedHelper(); apiErr != nil {
+		return apiErr
+	}
+	if err := m.env.securityBlock(); err != nil {
+		return asAPIError(err)
+	}
+	if ev.DisplayID == 0 {
+		ev.DisplayID = displayID
+	}
+	if ev.DisplayID != displayID {
+		return RemoteHostAPIError(ErrCodeTargetNotFound, "The input display does not match this session.")
+	}
+	if ev.X < 0 {
+		ev.X = 0
+	} else if ev.X > 1 {
+		ev.X = 1
+	}
+	if ev.Y < 0 {
+		ev.Y = 0
+	} else if ev.Y > 1 {
+		ev.Y = 1
+	}
+
+	m.inputMu.Lock()
+	defer m.inputMu.Unlock()
+	m.mu.Lock()
+	curLease := m.leases[leaseID]
+	curSess := m.sessions[sessionID]
+	if curSess == nil || curSess.state != remoteHostStateConnected || curLease == nil || curLease.sessionID != sessionID {
+		m.mu.Unlock()
+		return RemoteHostAPIError(ErrCodeControlLeaseRequired, "This control lease is no longer active.")
+	}
+	backend = m.env.Backend
+	m.mu.Unlock()
+
+	var batch [1]RemoteHostInputEvent
+	batch[0] = ev
+	if err := backend.SendInput(ctx, batch[:]); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if curLease = m.leases[leaseID]; curLease != nil && curLease.sessionID == sessionID {
+		curLease.idleAt = m.now()
+	}
+	m.mu.Unlock()
+	return nil
 }
 
 // SendInput validates and forwards one batch of synthetic input.

@@ -21,6 +21,7 @@ import (
 
 	"kong/internal/irohp2p"
 
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 )
 
@@ -415,7 +416,7 @@ func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
 	var irohInfo irohp2p.EndpointInfo
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		irohInfo = srv.p2p.IrohInfo()
+		irohInfo = srv.transports.p2p.IrohInfo()
 		if irohInfo.EndpointID != "" && len(irohInfo.DirectAddrs) > 0 {
 			break
 		}
@@ -427,11 +428,11 @@ func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
 
 	// Mint a paired device credential with view + control permissions.
 	endpoint := FormatIrohP2PEndpoint(irohInfo.EndpointID)
-	tok, summary, err := srv.pairing.mint("Test-iPad")
+	tok, summary, err := srv.transports.pairing.mint("Test-iPad")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	if _, ok, err := srv.pairing.setDesktopPermissions(summary.ID, true, true); err != nil || !ok {
+	if _, ok, err := srv.transports.pairing.setDesktopPermissions(summary.ID, true, true); err != nil || !ok {
 		t.Fatalf("setDesktopPermissions: ok=%v err=%v", ok, err)
 	}
 
@@ -923,7 +924,9 @@ func TestRemoteHostStreamClipboardOrderedBeforeKeyPaste(t *testing.T) {
 		reasm:     NewRemoteHostFrameReassembler("sess-clip-order"),
 		frames:    make(chan RemoteHostFrame, 4),
 		done:      make(chan struct{}),
-		inputWake: make(chan struct{}, 1),
+		inputSender: remoteHostInputSender{
+			inputWake: make(chan struct{}, 1),
+		},
 	}
 	go stream.inputLoop()
 	defer stream.Close()
@@ -1012,7 +1015,9 @@ func TestRemoteHostPointerCausalSeqWithoutHoldFreeze(t *testing.T) {
 		reasm:     NewRemoteHostFrameReassembler("sess-seq"),
 		frames:    make(chan RemoteHostFrame, 4),
 		done:      make(chan struct{}),
-		inputWake: make(chan struct{}, 1),
+		inputSender: remoteHostInputSender{
+			inputWake: make(chan struct{}, 1),
+		},
 	}
 	go stream.inputLoop()
 	defer stream.Close()
@@ -1362,5 +1367,276 @@ func TestRemoteHostStreamEnqueueOverflowDropsToNextIDR(t *testing.T) {
 	got := <-s.frames
 	if !got.Keyframe || got.PTSMicros != 5 {
 		t.Fatalf("expected fresh IDR (pts=5) at front, got keyframe=%v pts=%d", got.Keyframe, got.PTSMicros)
+	}
+}
+
+func TestRemoteHostViewerSendFrameOverflowRequestsKeyframeAndReleasesQBytes(t *testing.T) {
+	env := newRemoteHostTestEnv(t, true)
+	env.addDevice("dev-overflow", "Viewer", true, false)
+	subj := env.desktop(env.mgr, "dev-overflow")
+	res, err := env.mgr.StartCapture(context.Background(), subj, RemoteHostCaptureOptions{
+		Target: RemoteHostTarget{Kind: "display", DisplayID: 1},
+		Mode:   RemoteHostCaptureLive,
+		Codec:  RemoteHostCodecH264,
+	})
+	if err != nil {
+		t.Fatalf("StartCapture: %v", err)
+	}
+
+	viewer := newRemoteHostViewer(env.mgr, res.SessionID, subj, nil)
+	viewer.SendFrame(RemoteHostFrame{Codec: RemoteHostCodecH264, Keyframe: true, PTSMicros: 1, Data: make([]byte, 100)})
+	for i := 0; i < cap(viewer.q)-1; i++ {
+		viewer.SendFrame(RemoteHostFrame{Codec: RemoteHostCodecH264, Keyframe: false, PTSMicros: int64(i + 2), Data: make([]byte, 100)})
+	}
+	if len(viewer.q) != cap(viewer.q) {
+		t.Fatalf("expected viewer queue full (%d), got %d", cap(viewer.q), len(viewer.q))
+	}
+
+	// Overflowing with one more P-frame must pop an old frame (decrementing qBytes),
+	// arm waitIDR, and ask backend for a fresh keyframe.
+	wantLen := cap(viewer.q) - 1
+	wantBytes := int64(wantLen * 100)
+	viewer.SendFrame(RemoteHostFrame{Codec: RemoteHostCodecH264, Keyframe: false, PTSMicros: 99, Data: make([]byte, 100)})
+	viewer.mu.Lock()
+	gotBytes := viewer.qBytes
+	waitIDR := viewer.waitIDR
+	viewer.mu.Unlock()
+	if gotBytes != wantBytes || len(viewer.q) != wantLen || !waitIDR {
+		t.Fatalf("after P-frame overflow expected len=%d/qBytes=%d/waitIDR=true, got len=%d qBytes=%d waitIDR=%v", wantLen, wantBytes, len(viewer.q), gotBytes, waitIDR)
+	}
+
+	// Reset waitIDR and test oversized P-frame exceeding byte limit: must drain queue,
+	// release all qBytes, stay non-leaking on default branch, and still request keyframe.
+	viewer.mu.Lock()
+	viewer.waitIDR = false
+	viewer.lastKeyframeReq = time.Time{}
+	viewer.mu.Unlock()
+	viewer.SendFrame(RemoteHostFrame{Codec: RemoteHostCodecH264, Keyframe: false, PTSMicros: 100, Data: make([]byte, remoteHostStreamQueueBytes+1)})
+	viewer.mu.Lock()
+	gotBytes = viewer.qBytes
+	waitIDR = viewer.waitIDR
+	viewer.mu.Unlock()
+	if gotBytes != 0 || len(viewer.q) != 0 || !waitIDR {
+		t.Fatalf("after oversized P-frame overflow expected empty queue/qBytes=0/waitIDR=true, got len=%d qBytes=%d waitIDR=%v", len(viewer.q), gotBytes, waitIDR)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		env.backend.mu.Lock()
+		kf := env.backend.keyframes
+		env.backend.mu.Unlock()
+		if kf >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	env.backend.mu.Lock()
+	kf := env.backend.keyframes
+	env.backend.mu.Unlock()
+	if kf == 0 {
+		t.Fatal("expected viewer P-frame overflow to trigger RequestKeyframe")
+	}
+
+	// Fresh IDR clears waitIDR and accounts qBytes accurately.
+	viewer.SendFrame(RemoteHostFrame{Codec: RemoteHostCodecH264, Keyframe: true, PTSMicros: 100, Data: make([]byte, 64)})
+	viewer.mu.Lock()
+	gotBytes = viewer.qBytes
+	waitIDR = viewer.waitIDR
+	viewer.mu.Unlock()
+	if gotBytes != 64 || waitIDR || len(viewer.q) != 1 {
+		t.Fatalf("expected IDR queued cleanly (len=1 qBytes=64 waitIDR=false), got len=%d qBytes=%d waitIDR=%v", len(viewer.q), gotBytes, waitIDR)
+	}
+}
+
+func TestRemoteHostStreamSendInputAsyncCoalescesScrollAndProtectsKeyUp(t *testing.T) {
+	cConn, sConn := net.Pipe()
+	defer cConn.Close()
+	defer sConn.Close()
+
+	cWS := newWSConn(cConn, bufio.NewReader(cConn), true, RemoteHostProtocol, false, 1<<20, Principal{})
+	sWS := newWSConn(sConn, bufio.NewReader(sConn), false, RemoteHostProtocol, false, 1<<20, Principal{})
+
+	stream := &RemoteHostStream{
+		ws:        cWS,
+		sessionID: "sess-input-coalesce",
+		reasm:     NewRemoteHostFrameReassembler("sess-input-coalesce"),
+		frames:    make(chan RemoteHostFrame, 4),
+		done:      make(chan struct{}),
+		inputSender: remoteHostInputSender{
+			inputWake: make(chan struct{}, 1),
+		},
+	}
+
+	// 1. Two trailing smooth scrolls coalesce into one queued batch with summed deltas.
+	stream.SendInputAsync("lease-1", []RemoteHostInputEvent{{Kind: "scroll", DisplayID: 1, DeltaY: -10, Precise: true, ScrollPhase: "changed"}})
+	stream.SendInputAsync("lease-1", []RemoteHostInputEvent{{Kind: "scroll", DisplayID: 1, DeltaY: -15, Precise: true, ScrollPhase: "changed"}})
+	stream.inputSender.inputMu.Lock()
+	if len(stream.inputSender.inputQueue) != 1 {
+		stream.inputSender.inputMu.Unlock()
+		t.Fatalf("expected 1 coalesced scroll batch, got %d", len(stream.inputSender.inputQueue))
+	}
+	if dy := stream.inputSender.inputQueue[0].events[0].DeltaY; dy != -25 {
+		stream.inputSender.inputMu.Unlock()
+		t.Fatalf("expected coalesced scroll deltaY=-25, got %v", dy)
+	}
+	// Fill queue to cap=64 with non-replaceable mouse_down entries after the leading scroll.
+	for i := 1; i < 64; i++ {
+		stream.inputSender.inputQueue = append(stream.inputSender.inputQueue, remoteHostInputBatch{
+			leaseID: "lease-1",
+			events:  []RemoteHostInputEvent{{Kind: "mouse_down", DisplayID: 1, Button: "left", Clicks: 1}},
+		})
+	}
+	stream.inputSender.inputMu.Unlock()
+
+	// 2. Sending key_up at cap=64 must evict the replaceable scroll batch (keeping len=64) instead of dropping key_up.
+	stream.SendInputAsync("lease-1", []RemoteHostInputEvent{{Kind: "key_up", DisplayID: 1, HasKeyCode: true, KeyCode: 9}})
+	stream.inputSender.inputMu.Lock()
+	qLen := len(stream.inputSender.inputQueue)
+	tailKind := stream.inputSender.inputQueue[qLen-1].events[0].Kind
+	// Fill all remaining slots with non-replaceable key_down and verify a subsequent key_up still fits (<64+32).
+	for i := range stream.inputSender.inputQueue {
+		stream.inputSender.inputQueue[i].events[0].Kind = "key_down"
+	}
+	stream.inputSender.inputMu.Unlock()
+	if qLen != 64 || tailKind != "key_up" {
+		t.Fatalf("expected key_up to evict replaceable scroll (len=64, tail=key_up), got len=%d tail=%q", qLen, tailKind)
+	}
+
+	stream.SendInputAsync("lease-1", []RemoteHostInputEvent{{Kind: "key_up", DisplayID: 1, HasKeyCode: true, KeyCode: 11}})
+	stream.inputSender.inputMu.Lock()
+	qLen2 := len(stream.inputSender.inputQueue)
+	tailEv := stream.inputSender.inputQueue[qLen2-1].events[0]
+	// Reset queue to two small batches so inputLoop merges them into one WS write.
+	stream.inputSender.inputQueue = []remoteHostInputBatch{
+		{leaseID: "lease-1", events: []RemoteHostInputEvent{{Kind: "key_down", DisplayID: 1, HasKeyCode: true, KeyCode: 0}}},
+		{leaseID: "lease-1", events: []RemoteHostInputEvent{{Kind: "key_up", DisplayID: 1, HasKeyCode: true, KeyCode: 0}}},
+	}
+	stream.inputSender.inputMu.Unlock()
+	if qLen2 != 65 || tailEv.Kind != "key_up" || tailEv.KeyCode != 11 {
+		t.Fatalf("expected critical key_up preserved past soft cap, got len=%d ev=%+v", qLen2, tailEv)
+	}
+
+	go stream.inputLoop()
+	defer stream.Close()
+
+	_, raw, err := sWS.ReadMessage()
+	if err != nil {
+		t.Fatalf("ReadMessage: %v", err)
+	}
+	var msg struct {
+		Type   string                 `json:"type"`
+		Events []RemoteHostInputEvent `json:"events"`
+	}
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		t.Fatalf("unmarshal input msg: %v", err)
+	}
+	if msg.Type != "input" || len(msg.Events) != 2 || msg.Events[0].Kind != "key_down" || msg.Events[1].Kind != "key_up" {
+		t.Fatalf("expected merged 2-event input batch, got %+v", msg)
+	}
+}
+
+func TestRemoteHostRTPReassemblerMemoizesKeyframeAndExpiresStaleFEC(t *testing.T) {
+	// 1. Keyframe bucket memoization during findCompleteKeyframeIndex + fast-forward.
+	r := newRemoteHostRTPReassembler(RemoteHostCodecH264)
+	kfPayload := makeH264IDRFrame(2600)
+	pay := newRemoteHostRTPPayloader(RemoteHostCodecH264)
+	pkts := pay.Packetize(1100, kfPayload)
+	if len(pkts) < 2 {
+		t.Fatalf("expected fragmented H264 IDR frame, got %d pkts", len(pkts))
+	}
+	b := &rtpFrameBucket{
+		timestamp: 9000,
+		firstSeen: time.Now(),
+		packets:   make(map[uint16]*rtp.Packet, len(pkts)),
+		hasMinSeq: true,
+		minSeq:    100,
+		hasMarker: true,
+		markerSeq: uint16(100 + len(pkts) - 1),
+	}
+	for i, pl := range pkts {
+		seq := uint16(100 + i)
+		b.packets[seq] = &rtp.Packet{
+			Header:  rtp.Header{SequenceNumber: seq, Timestamp: 9000, Marker: i == len(pkts)-1},
+			Payload: pl,
+		}
+	}
+	r.buckets[9000] = b
+	sorted := []uint32{9000}
+	if idx := r.findCompleteKeyframeIndex(sorted, 0); idx != 0 {
+		t.Fatalf("expected keyframe bucket index 0, got %d", idx)
+	}
+	if !b.hasCachedFrame || !b.cachedValid || !b.cachedFrame.Keyframe || b.cachedForCount != len(b.packets) {
+		t.Fatalf("expected keyframe assembly cached on bucket, got cached=%v valid=%v kf=%v count=%d",
+			b.hasCachedFrame, b.cachedValid, b.cachedFrame.Keyframe, b.cachedForCount)
+	}
+	// Calling again must hit cache with identical result.
+	if idx := r.findCompleteKeyframeIndex(sorted, 0); idx != 0 {
+		t.Fatalf("expected memoized keyframe bucket index 0, got %d", idx)
+	}
+
+	// 2. Stale FEC entries older than 128 packets behind maxSeq must expire cleanly.
+	fecDec := newRemoteHostFECDecoder()
+	var fecPkt [remoteHostFECHeaderSize + 8]byte
+	binary.BigEndian.PutUint16(fecPkt[0:2], 10)
+	fecPkt[2] = 4 // count
+	fecPkt[3] = 0 // parityRow
+	binary.BigEndian.PutUint16(fecPkt[4:6], 8)
+	fecPkt[6] = 0xAA
+	_ = fecDec.PushFEC(fecPkt[:])
+	if fecDec.activeFECCount != 1 {
+		t.Fatalf("expected activeFECCount=1 after PushFEC, got %d", fecDec.activeFECCount)
+	}
+	// Advance RTP sequence well past 10+4+128 to trigger stale FEC cleanup.
+	_ = fecDec.RecordRTP(300, []byte{0x80, 96, 1, 44, 0, 0, 0, 1, 0, 0, 0, 1})
+	if fecDec.activeFECCount != 0 {
+		t.Fatalf("expected stale FEC entry expired (activeFECCount=0), got %d", fecDec.activeFECCount)
+	}
+}
+
+func TestRemoteHostRTPSenderGCCRoutesThroughBudgetAndResetsNACKWindow(t *testing.T) {
+	aConn, bConn := newPipeDgramPair(nil)
+	defer aConn.Close()
+	defer bConn.Close()
+	hubA := newIrohDatagramHub(aConn)
+	hubB := newIrohDatagramHub(bConn)
+	defer hubA.Close()
+	defer hubB.Close()
+
+	var lastBps atomic.Int64
+	sender, err := newRemoteHostRTPSender(remoteHostRTPSenderConfig{
+		SessionID:  "gcc-budget-test",
+		Codec:      RemoteHostCodecH264,
+		Hub:        hubA,
+		SessionTag: 0xCAFE,
+		SSRC:       4321,
+		OnBitrate: func(bps int) {
+			lastBps.Store(int64(bps))
+		},
+	})
+	if err != nil {
+		t.Fatalf("newRemoteHostRTPSender: %v", err)
+	}
+	defer sender.Close()
+
+	sender.applyGCCBitrate(4_000_000)
+	gotBps := int(lastBps.Load())
+	if gotBps <= 0 || gotBps != sender.budget.Last().VideoBitrateBps {
+		t.Fatalf("expected applyGCCBitrate to route through budget (got %d vs budget %d)", gotBps, sender.budget.Last().VideoBitrateBps)
+	}
+
+	// NACK loss window must reset counters once sentInWindow >= 8 so loss ratio reflects delta intervals.
+	sender.mu.Lock()
+	sender.sentInWindow = 20
+	sender.mu.Unlock()
+	sender.recordNACKLoss(&rtcp.TransportLayerNack{
+		MediaSSRC: 4321,
+		Nacks:     []rtcp.NackPair{{PacketID: 1}},
+	})
+	sender.mu.Lock()
+	remSent := sender.sentInWindow
+	remNack := sender.nackInWindow
+	sender.mu.Unlock()
+	if remSent != 0 || remNack != 0 {
+		t.Fatalf("expected recordNACKLoss to reset delta window counters, got sent=%d nack=%d", remSent, remNack)
 	}
 }

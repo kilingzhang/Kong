@@ -8,8 +8,6 @@ import (
 	"strings"
 )
 
-var orderedMethods = map[string]bool{}
-
 func builtinMethodDocs() []MethodDoc {
 	return []MethodDoc{
 		{Name: "server.status", Description: "Report server PID, instance_id, listeners, config generation, and caller identity."},
@@ -26,6 +24,7 @@ func builtinMethodDocs() []MethodDoc {
 		{Name: "provider.configure", Description: "Update provider-level configuration for a driver."},
 		{Name: "provider.models.list", Description: "List or refresh available models for any registered provider driver."},
 		{Name: "provider.skills.list", Description: "List skills visible to a provider driver and optional instance for a workspace directory."},
+		{Name: "provider.runtime_mode_limits", Description: "Inspect supported permission modes and per-directory mode limits for a provider driver."},
 		{Name: "provider.binary.list", Description: "List resolved binary status for all managed and external CLI runtimes."},
 		{Name: "provider.binary.status", Description: "Inspect resolved CLI executable, version, source, update status, and operation progress for one driver."},
 		{Name: "provider.binary.configure", Description: "Configure binary resolution mode, custom path, release channel, or shared auto-update policy for a driver."},
@@ -70,6 +69,7 @@ func builtinMethodDocs() []MethodDoc {
 		{Name: "agent.scheduled_tasks.webhook_deliveries.get", Description: "Inspect the redacted request and rendered prompt for one webhook delivery."},
 		{Name: "agent.scheduled_tasks.webhook_deliveries.delete", Description: "Delete one, selected, or all webhook delivery records for a webhook scheduled task."},
 		{Name: "agent.index.list", Description: "List active Codex workspace projects and sessions."},
+		{Name: "agent.index.archived.list", Description: "List archived agent sessions on demand."},
 		{Name: "agent.session.first_user_messages", Description: "Read the first user message for each requested session."},
 		{Name: "agent.project.add", Description: "Register a project directory path in the persistent Codex workspace index."},
 		{Name: "agent.project.pin", Description: "Pin or unpin an active Codex project."},

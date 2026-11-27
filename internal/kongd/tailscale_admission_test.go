@@ -101,7 +101,7 @@ func TestPairingCookieFlowWithoutEmbeddedWebUI(t *testing.T) {
 	srv.mu.Lock()
 	srv.network.Address = "https://kong.tail.example"
 	srv.mu.Unlock()
-	pairInfo, err := srv.pairing.create(HostCard{Label: "Host", Endpoints: []string{"https://kong.tail.example"}})
+	pairInfo, err := srv.transports.pairing.create(HostCard{Label: "Host", Endpoints: []string{"https://kong.tail.example"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestHostTailscaledListenersRejectHeaderSpoofAndEnforceServeUnix(t *testing.
 	if tailnetAddr == "" {
 		t.Fatal("missing tailnet:// listener")
 	}
-	if err := srv.tailnet.Apply(context.Background(), srv.settings); err != nil {
+	if err := srv.transports.tailnet.Apply(context.Background(), srv.settings); err != nil {
 		t.Fatalf("tailnet Apply(tailscaled): %v", err)
 	}
 
@@ -263,7 +263,7 @@ func TestHostTailscaledListenersRejectHeaderSpoofAndEnforceServeUnix(t *testing.
 	srv.settings.RestrictAccount = false
 	srv.settings.AllowTailnetMembers = true
 	srv.mu.Unlock()
-	_ = srv.tailnet.Apply(context.Background(), srv.settings)
+	_ = srv.transports.tailnet.Apply(context.Background(), srv.settings)
 
 	memAllowResp, err := http.Get("http://" + tailnetAddr + "/api/status")
 	if err != nil {

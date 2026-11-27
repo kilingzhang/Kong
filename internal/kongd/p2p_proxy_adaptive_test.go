@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -195,14 +196,36 @@ func TestClassifyIrohDirectAddrsAndProbeWarnings(t *testing.T) {
 
 	filtered := FilterPublishableIrohDirectAddrs([]string{
 		"127.0.0.1:53926",
+		"[::1]:53926",
 		"192.168.1.10:50000",
+		"100.64.0.3:63253",
+		"[::ffff:100.64.0.4]:63253",
+		"169.254.10.2:50000",
+		"[fe80::1]:50000",
 		"198.18.0.1:50000",
 		"203.0.113.30:12509",
 		"198.19.0.5:50000",
+		"0.0.0.0:50000",
+		"224.0.0.1:50000",
 	})
 	wantFiltered := []string{"192.168.1.10:50000", "203.0.113.30:12509"}
 	if !reflect.DeepEqual(filtered, wantFiltered) {
 		t.Fatalf("FilterPublishableIrohDirectAddrs = %v, want %v", filtered, wantFiltered)
+	}
+	dialable := FilterDialableIrohDirectAddrs([]string{
+		"127.0.0.1:53926",
+		"192.168.1.10:50000",
+		"100.64.0.3:63253",
+		"169.254.10.2:50000",
+		"[fe80::1]:50000",
+		"198.18.0.1:50000",
+		"203.0.113.30:12509",
+		"0.0.0.0:50000",
+		"224.0.0.1:50000",
+	})
+	wantDialable := []string{"127.0.0.1:53926", "192.168.1.10:50000", "203.0.113.30:12509"}
+	if !reflect.DeepEqual(dialable, wantDialable) {
+		t.Fatalf("FilterDialableIrohDirectAddrs = %v, want %v", dialable, wantDialable)
 	}
 }
 
@@ -218,5 +241,41 @@ func TestProbeIrohRelaysDetailed(t *testing.T) {
 	probes := probeIrohRelaysDetailed(context.Background(), []string{srv.URL}, "", nil)
 	if len(probes) != 1 || !probes[0].Reachable || probes[0].RTTMs <= 0 || probes[0].ResolvedIP == "" || probes[0].FakeIP {
 		t.Fatalf("unexpected relay probe result: %+v", probes)
+	}
+}
+
+func TestProbeIrohRelayPathSplitsQueryTokenIntoBearerAuth(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead || r.URL.Path != "/ping" || r.URL.RawQuery != "" {
+			t.Errorf("unexpected method/path/query: %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer relay-secret-tok" {
+			t.Errorf("Authorization = %q, want Bearer relay-secret-tok", got)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	if _, ok := probeIrohRelayPath(context.Background(), []string{srv.URL + "?token=relay-secret-tok"}, "", nil); !ok {
+		t.Fatal("expected authenticated /ping relay path probe to succeed")
+	}
+}
+
+func TestResolveAdaptiveIrohProxyUsesCacheBeforeDiscovery(t *testing.T) {
+	invalidateAdaptiveIrohProxyCache()
+	defer invalidateAdaptiveIrohProxyCache()
+
+	relayURL := "https://custom-relay.example.test/"
+	targets := parseIrohRelayProbeTargets(relayURL, true)
+	cacheKey := strings.Join(targets, "|") + "::" + strings.Join(discoverEnvIrohProxies(), "|")
+	adaptiveIrohProxyCacheMu.Lock()
+	adaptiveIrohProxyCache[cacheKey] = adaptiveIrohProxyCacheEntry{
+		proxyURL:  "http://127.0.0.1:7890",
+		expiresAt: time.Now().Add(time.Minute),
+	}
+	adaptiveIrohProxyCacheMu.Unlock()
+
+	if got := resolveAdaptiveIrohProxy(context.Background(), relayURL, true); got != "http://127.0.0.1:7890" {
+		t.Fatalf("resolveAdaptiveIrohProxy = %q, want cached http://127.0.0.1:7890", got)
 	}
 }

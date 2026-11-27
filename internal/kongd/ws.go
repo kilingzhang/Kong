@@ -93,6 +93,12 @@ var flateWriterPool = sync.Pool{
 	},
 }
 
+var flateReaderPool = sync.Pool{
+	New: func() any {
+		return flate.NewReader(bytes.NewReader(nil))
+	},
+}
+
 type wsUpgradeOptions struct {
 	AllowedSubprotocols []string
 	AllowedOrigins      []string
@@ -509,9 +515,26 @@ func (c *WSConn) finishReadMessage(msgOp byte, compressed bool, data []byte) (by
 }
 
 func (c *WSConn) inflatePayload(data []byte) ([]byte, error) {
-	fr := flate.NewReader(io.MultiReader(bytes.NewReader(data), bytes.NewReader(wsInflateTrailer)))
-	defer fr.Close()
+	mr := io.MultiReader(bytes.NewReader(data), bytes.NewReader(wsInflateTrailer))
+	fr := flateReaderPool.Get().(io.ReadCloser)
+	resettable := false
+	if r, ok := fr.(flate.Resetter); ok {
+		resettable = true
+		if err := r.Reset(mr, nil); err != nil {
+			_ = r.Reset(bytes.NewReader(nil), nil)
+			flateReaderPool.Put(fr)
+			return nil, err
+		}
+	} else {
+		fr = flate.NewReader(mr)
+	}
 	out, err := io.ReadAll(io.LimitReader(fr, int64(c.maxBytes)+1))
+	if resettable {
+		_ = fr.(flate.Resetter).Reset(bytes.NewReader(nil), nil)
+		flateReaderPool.Put(fr)
+	} else {
+		_ = fr.Close()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -545,9 +568,7 @@ func deflatePayload(data []byte) ([]byte, bool) {
 	if len(b) >= len(data) {
 		return data, false
 	}
-	out := make([]byte, len(b))
-	copy(out, b)
-	return out, true
+	return b, true
 }
 
 func (c *WSConn) readFrame() (fin bool, rsv1 bool, op byte, payload []byte, err error) {
@@ -684,24 +705,12 @@ func (c *WSConn) Ping() error {
 	return c.writeFrame(wsOpPing, false, nil)
 }
 
-func (c *WSConn) PongChan() <-chan struct{} {
-	return c.pongCh
-}
-
 func (c *WSConn) ClosedChan() <-chan struct{} {
 	return c.closedCh
 }
 
 func (c *WSConn) LastReadAt() time.Time {
 	return time.Unix(0, c.lastReadUnix.Load())
-}
-
-func (c *WSConn) LastWriteAt() time.Time {
-	return time.Unix(0, c.lastWriteUnix.Load())
-}
-
-func (c *WSConn) IsWriting() bool {
-	return c.writing.Load() > 0
 }
 
 // PingPong sends one WebSocket Ping frame and waits for the matching Pong

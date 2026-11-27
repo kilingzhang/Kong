@@ -225,4 +225,24 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 			t.Fatal("expected provider_status_changed event broadcast on control peer")
 		}
 	}
+
+	// 8. provider.runtime_mode_limits reports supported modes & per-directory auto mode restrictions.
+	limProjDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(limProjDir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(limProjDir, ".claude", "settings.json"), []byte(`{"disableAutoMode":"disable"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	limRaw := call("provider.runtime_mode_limits", map[string]any{
+		"driver": agentsvc.EngineClaude,
+		"cwd":    limProjDir,
+	})
+	var limRes agentsvc.RuntimeModeLimitsResponse
+	if err := json.Unmarshal(limRaw, &limRes); err != nil {
+		t.Fatalf("unmarshal provider.runtime_mode_limits: %v", err)
+	}
+	if len(limRes.SupportedModes) != 4 || len(limRes.Limits) != 1 || limRes.Limits[0].Mode != agentsvc.RuntimeModeAuto || limRes.Limits[0].Source != agentsvc.RuntimeModeLimitProjectSettings {
+		t.Fatalf("unexpected provider.runtime_mode_limits response: %+v", limRes)
+	}
 }

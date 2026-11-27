@@ -154,3 +154,29 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestVerboseAgentItemDiagnosticsSuppressedByDefault(t *testing.T) {
+	var output bytes.Buffer
+	logger := log.New(&output, "", 0)
+
+	t.Setenv("KONG_VERBOSE_AGENT_DIAG", "")
+	for _, ev := range []string{"item.started", "item.completed", "sdk.item_completed_raw"} {
+		logServerDiagnostic(logger, "agent", ev, map[string]any{"session_id": "s1", "kind": "command"})
+	}
+	if output.Len() != 0 {
+		t.Fatalf("expected non-error verbose agent item logs to be suppressed, got: %s", output.String())
+	}
+
+	logServerDiagnostic(logger, "agent", "item.completed", map[string]any{"session_id": "s1", "status": "failed"})
+	logServerDiagnostic(logger, "agent", "sdk.item_completed_raw", map[string]any{"session_id": "s1", "error": "boom"})
+	if lines := strings.Split(strings.TrimSpace(output.String()), "\n"); len(lines) != 2 {
+		t.Fatalf("expected error/failed agent item diagnostics to remain enabled, got %d lines: %s", len(lines), output.String())
+	}
+
+	output.Reset()
+	t.Setenv("KONG_VERBOSE_AGENT_DIAG", "1")
+	logServerDiagnostic(logger, "agent", "item.started", map[string]any{"session_id": "s1", "kind": "command"})
+	if output.Len() == 0 {
+		t.Fatal("expected KONG_VERBOSE_AGENT_DIAG=1 to emit item.started diagnostic")
+	}
+}

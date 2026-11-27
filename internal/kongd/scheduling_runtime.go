@@ -129,8 +129,8 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 			ResolveExecutablePath: func() string {
 				return svc.ResolveClaudeBinaryPath(context.Background())
 			},
-			ResolveConfigDir:         svc.ResolveClaudeConfigDirForInstance,
-			ResolveConfig:            svc.ClaudeConfigSnapshot,
+			ResolveConfigDir:               svc.ResolveClaudeConfigDirForInstance,
+			ResolveConfig:                  svc.ClaudeConfigSnapshot,
 			ResolveConfigForInstance:       svc.ClaudeConfigForInstance,
 			ResolveModelCatalog:            svc.ClaudeModelCatalogAndRoutes,
 			ResolveModelCatalogForInstance: svc.ClaudeModelCatalogAndRoutesForInstance,
@@ -680,23 +680,23 @@ func (s *Server) emitDirtyCheckedSwarmBoardDelta(sessionID string, delta agentsv
 	digest := sha256.Sum256(raw)
 	key := sessionID + "\x00" + delta.SwarmID
 
-	s.swarmDeltaMu.Lock()
-	if s.swarmDeltaDigests == nil {
-		s.swarmDeltaDigests = make(map[string][32]byte)
+	s.agentSubState.swarmDeltaMu.Lock()
+	if s.agentSubState.swarmDeltaDigests == nil {
+		s.agentSubState.swarmDeltaDigests = make(map[string][32]byte)
 	}
-	if prev, ok := s.swarmDeltaDigests[key]; ok && prev == digest {
-		s.swarmDeltaMu.Unlock()
+	if prev, ok := s.agentSubState.swarmDeltaDigests[key]; ok && prev == digest {
+		s.agentSubState.swarmDeltaMu.Unlock()
 		return
 	}
-	s.swarmDeltaDigests[key] = digest
-	s.swarmDeltaMu.Unlock()
+	s.agentSubState.swarmDeltaDigests[key] = digest
+	s.agentSubState.swarmDeltaMu.Unlock()
 
-	s.agentSubMu.RLock()
-	peers := s.agentSubs[sessionID]
+	s.agentSubState.agentSubMu.RLock()
+	peers := s.agentSubState.agentSubs[sessionID]
 	for cc := range peers {
 		cc.enqueueEvent("agent/swarmBoardDelta", raw)
 	}
-	s.agentSubMu.RUnlock()
+	s.agentSubState.agentSubMu.RUnlock()
 }
 
 // Scheduling returns the daemon's wired SchedulingRuntime (Goal, Orchestrator, Swarm, ctrlmcp, Worktrees).
@@ -714,21 +714,21 @@ func (s *Server) AgentService() *agentsvc.Service {
 // and falling back to full multi-channel dialing (LAN, Tailnet, P2P, Relay, SSH).
 func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remote.ControlClient, error) {
 	want := strings.TrimSpace(serverID)
-	if s.peerHub != nil {
-		if cli, ok := s.peerHub.PeerClient(want); ok && cli != nil {
+	if s.transports.peerHub != nil {
+		if cli, ok := s.transports.peerHub.PeerClient(want); ok && cli != nil {
 			adapter := &remoteControlClientAdapter{
 				client:   cli,
 				borrowed: true,
 				subs:     make(map[uint64]remoteEventSub),
 			}
-			adapter.unsubObs = s.peerHub.SubscribePeerSessionEvents(want, adapter.dispatch)
+			adapter.unsubObs = s.transports.peerHub.SubscribePeerSessionEvents(want, adapter.dispatch)
 			return adapter, nil
 		}
 	}
-	if s.hosts == nil {
+	if s.transports.hosts == nil {
 		return nil, fmt.Errorf("remote host store unavailable for %q", serverID)
 	}
-	out, err := s.hosts.list(true)
+	out, err := s.transports.hosts.list(true)
 	if err != nil {
 		return nil, err
 	}

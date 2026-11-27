@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"syscall"
 	"time"
 )
@@ -68,55 +67,8 @@ func createFIFO(path string) error {
 	return syscall.Mkfifo(path, 0600)
 }
 
-func detachSpawn(job launchdJob) error {
-	if len(job.ProgramArguments) == 0 {
-		return fmt.Errorf("missing server executable")
-	}
-	if job.StandardOutPath != "" {
-		if err := os.MkdirAll(filepath.Dir(job.StandardOutPath), 0700); err != nil {
-			return err
-		}
-	}
-	var outFile *os.File
-	if job.StandardOutPath != "" {
-		f, err := os.OpenFile(job.StandardOutPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
-		if err != nil {
-			return err
-		}
-		outFile = f
-		defer outFile.Close()
-	}
-
-	devNull, err := os.Open(os.DevNull)
-	if err != nil {
-		return err
-	}
-	defer devNull.Close()
-
-	cmd := exec.Command(job.ProgramArguments[0], job.ProgramArguments[1:]...)
-	cmd.Dir = job.WorkingDirectory
-	cmd.Stdin = devNull
-	if outFile != nil {
-		cmd.Stdout = outFile
-		cmd.Stderr = outFile
-	}
-	env := os.Environ()
-	if len(job.EnvironmentVariables) > 0 {
-		keys := make([]string, 0, len(job.EnvironmentVariables))
-		for k := range job.EnvironmentVariables {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			env = append(env, k+"="+job.EnvironmentVariables[k])
-		}
-	}
-	cmd.Env = env
+func configureDetachedCmd(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
 }
 
 func processAlive(pid int) bool {
@@ -136,6 +88,7 @@ func terminateProcess(pid int) {
 	}
 }
 
+//archlint:keep platform-specific helper invoked by package tests
 func setExtProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }

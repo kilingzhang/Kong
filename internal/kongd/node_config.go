@@ -23,17 +23,17 @@ type nodeSecretsFile struct {
 }
 
 func (s *Server) loadNodeSecretsLocked() nodeSecretsFile {
-	if s.nodeSecretsLoaded {
-		return s.nodeSecrets
+	if s.docs.nodeSecretsLoaded {
+		return s.docs.nodeSecrets
 	}
-	s.nodeSecretsLoaded = true
+	s.docs.nodeSecretsLoaded = true
 	var sec nodeSecretsFile
 	sec.Version = 1
 	if s.db != nil {
 		_, _, _ = s.db.GetConfigJSON(nodeSecretsKey, &sec)
 	}
-	s.nodeSecrets = sec
-	return s.nodeSecrets
+	s.docs.nodeSecrets = sec
+	return s.docs.nodeSecrets
 }
 
 func (s *Server) saveNodeSecretsLocked(sec nodeSecretsFile) error {
@@ -43,23 +43,23 @@ func (s *Server) saveNodeSecretsLocked(sec nodeSecretsFile) error {
 			return err
 		}
 	}
-	s.nodeSecrets = sec
-	s.nodeSecretsLoaded = true
+	s.docs.nodeSecrets = sec
+	s.docs.nodeSecretsLoaded = true
 	return nil
 }
 
 // TranslationAPIKey returns this node's local translation gateway API key from
 // the 0600 node secret store.
 func (s *Server) TranslationAPIKey() string {
-	s.configMu.Lock()
-	defer s.configMu.Unlock()
+	s.docs.configMu.Lock()
+	defer s.docs.configMu.Unlock()
 	return strings.TrimSpace(s.loadNodeSecretsLocked().TranslationAPIKey)
 }
 
 // SetTranslationAPIKey persists or clears this node's local translation API key.
 func (s *Server) SetTranslationAPIKey(key string) error {
-	s.configMu.Lock()
-	defer s.configMu.Unlock()
+	s.docs.configMu.Lock()
+	defer s.docs.configMu.Unlock()
 	sec := s.loadNodeSecretsLocked()
 	clean := strings.TrimSpace(key)
 	if sec.TranslationAPIKey == clean {
@@ -70,10 +70,10 @@ func (s *Server) SetTranslationAPIKey(key string) error {
 }
 
 func (s *Server) loadNodeConfigLocked() NodeConfig {
-	if s.nodeConfigLoaded {
+	if s.docs.nodeConfigLoaded {
 		return s.nodeConfig
 	}
-	s.nodeConfigLoaded = true
+	s.docs.nodeConfigLoaded = true
 	defNet := defaultServerSettings()
 	if s.settings.Hostname != "" {
 		defNet = s.settings
@@ -135,15 +135,15 @@ func (s *Server) saveNodeConfigLocked(cfg NodeConfig) error {
 		}
 	}
 	s.nodeConfig = cfg
-	s.nodeConfigLoaded = true
+	s.docs.nodeConfigLoaded = true
 	return nil
 }
 
 // RedactedNodeConfig returns this node's NodeConfig with HasAPIKey populated
 // and write-only secrets cleared.
 func (s *Server) RedactedNodeConfig() NodeConfig {
-	s.configMu.Lock()
-	defer s.configMu.Unlock()
+	s.docs.configMu.Lock()
+	defer s.docs.configMu.Unlock()
 	cfg := s.loadNodeConfigLocked()
 	cfg.Network = s.currentNetworkSettingsSnapshot()
 	cfg.Network.AuthKey = ""
@@ -209,7 +209,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (Nod
 	incoming.Translation.ClearAPIKey = false
 	NormalizeNodeConfig(&incoming)
 
-	s.configMu.Lock()
+	s.docs.configMu.Lock()
 	cur := s.loadNodeConfigLocked()
 	// Keep local onboarding completion monotonic across partial or older-client updates.
 	if cur.OnboardingCompleted {
@@ -221,7 +221,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (Nod
 		if sec.TranslationAPIKey != "" {
 			sec.TranslationAPIKey = ""
 			if err := s.saveNodeSecretsLocked(sec); err != nil {
-				s.configMu.Unlock()
+				s.docs.configMu.Unlock()
 				return NodeConfig{}, NewAPIError(ErrCodeInternal, 500, err.Error())
 			}
 			secretChanged = true
@@ -231,7 +231,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (Nod
 		if sec.TranslationAPIKey != newAPIKey {
 			sec.TranslationAPIKey = newAPIKey
 			if err := s.saveNodeSecretsLocked(sec); err != nil {
-				s.configMu.Unlock()
+				s.docs.configMu.Unlock()
 				return NodeConfig{}, NewAPIError(ErrCodeInternal, 500, err.Error())
 			}
 			secretChanged = true
@@ -239,16 +239,16 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (Nod
 	}
 	incoming.Translation.HasAPIKey = strings.TrimSpace(s.loadNodeSecretsLocked().TranslationAPIKey) != ""
 	if !secretChanged && nodeConfigContentEqual(cur, incoming) {
-		s.configMu.Unlock()
+		s.docs.configMu.Unlock()
 		return cur, nil
 	}
 	incoming.Revision = cur.Revision + 1
 	incoming.UpdatedAtUnixMs = time.Now().UnixMilli()
 	if err := s.saveNodeConfigLocked(incoming); err != nil {
-		s.configMu.Unlock()
+		s.docs.configMu.Unlock()
 		return NodeConfig{}, NewAPIError(ErrCodeInternal, 500, err.Error())
 	}
-	s.configMu.Unlock()
+	s.docs.configMu.Unlock()
 
 	// Keep Server.settings synchronized with NodeConfig.Network and apply live side effects.
 	s.mu.Lock()
@@ -261,8 +261,8 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (Nod
 
 	if netChanged {
 		s.reconcileDirectAndAddresses()
-		if s.tailnet != nil {
-			_ = s.tailnet.Apply(ctx, incoming.Network)
+		if s.transports.tailnet != nil {
+			_ = s.transports.tailnet.Apply(ctx, incoming.Network)
 		}
 		s.reconcileDirectAndAddresses()
 		if !slicesEqualRelays(oldNet.IrohRelays, incoming.Network.IrohRelays) || oldNet.IrohDisableDefaultRelays != incoming.Network.IrohDisableDefaultRelays {
@@ -287,8 +287,8 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (Nod
 // saveNetworkSettings persists host network settings exclusively into
 // node_config (returning the saved NodeConfig so callers avoid duplicate writes).
 func (s *Server) saveNetworkSettings(v ServerSettings) (NodeConfig, bool, error) {
-	s.configMu.Lock()
-	defer s.configMu.Unlock()
+	s.docs.configMu.Lock()
+	defer s.docs.configMu.Unlock()
 	cur := s.loadNodeConfigLocked()
 	v.AuthKey = ""
 	if cur.Network.Equal(v) {

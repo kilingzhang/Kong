@@ -3,13 +3,11 @@
 package kongd
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -82,7 +80,7 @@ func (s *Server) isOwnListeningPort(port int) bool {
 	if port <= 0 {
 		return false
 	}
-	if s.direct != nil && s.direct.Port() == port {
+	if s.transports.direct != nil && s.transports.direct.Port() == port {
 		return true
 	}
 	s.mu.Lock()
@@ -116,11 +114,41 @@ func (s *Server) registerNodeProxyMethods() {
 		if s.isOwnListeningPort(in.Port) {
 			return nil, NewAPIError(ErrCodeRefused, 403, "refusing to bridge kong server control port")
 		}
-		if s.loopbackTickets == nil {
+		if s.transports.loopbackTickets == nil {
 			return nil, NewAPIError(ErrCodeInternal, 500, "loopback ticket store unavailable")
 		}
-		return s.loopbackTickets.issue(in.Port), nil
+		return s.transports.loopbackTickets.issue(in.Port), nil
 	})
+}
+
+func (s *Server) loopbackHTTPTransport() *http.Transport {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.transports.loopbackHTTP == nil {
+		s.transports.loopbackHTTP = &http.Transport{
+			DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+				_, port, err := net.SplitHostPort(addr)
+				if err != nil {
+					return nil, err
+				}
+				d := &net.Dialer{Timeout: 4 * time.Second}
+				conn, dErr := d.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", port))
+				if dErr != nil {
+					if conn6, dErr6 := d.DialContext(ctx, "tcp", net.JoinHostPort("::1", port)); dErr6 == nil {
+						return conn6, nil
+					}
+					return nil, dErr
+				}
+				return conn, nil
+			},
+			MaxIdleConns:          32,
+			MaxIdleConnsPerHost:   8,
+			IdleConnTimeout:       30 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			DisableCompression:    true,
+		}
+	}
+	return s.transports.loopbackHTTP
 }
 
 // handleNodeLoopbackHTTP serves `/api/node/loopback/<port>/<path...>` by
@@ -144,7 +172,7 @@ func (s *Server) handleNodeLoopbackHTTP(w http.ResponseWriter, r *http.Request) 
 	if ticket == "" {
 		ticket = strings.TrimSpace(r.URL.Query().Get("kong_loopback_ticket"))
 	}
-	if s.loopbackTickets == nil || !s.loopbackTickets.validate(ticket, port) {
+	if s.transports.loopbackTickets == nil || !s.transports.loopbackTickets.validate(ticket, port) {
 		http.Error(w, "loopback preview ticket required", http.StatusUnauthorized)
 		return
 	}
@@ -177,13 +205,7 @@ func (s *Server) handleNodeLoopbackHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 
 	rp := &httputil.ReverseProxy{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return dialLoopback(ctx)
-			},
-			ResponseHeaderTimeout: 30 * time.Second,
-			DisableCompression:    true,
-		},
+		Transport: s.loopbackHTTPTransport(),
 		Director: func(req *http.Request) {
 			req.URL.Scheme = "http"
 			req.URL.Host = fmt.Sprintf("127.0.0.1:%d", port)
@@ -251,12 +273,12 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if s.peerHub == nil {
+	if s.transports.peerHub == nil {
 		http.Error(w, "peer hub unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	cli, found := s.peerHub.PeerClient(nodeID)
-	if !found || cli == nil {
+	cli, tr, found := s.transports.peerHub.PeerProxyTransport(nodeID)
+	if !found || cli == nil || tr == nil {
 		http.Error(w, "target mesh node is offline", http.StatusBadGateway)
 		return
 	}
@@ -273,13 +295,7 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 	}
 
 	rp := &httputil.ReverseProxy{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return cli.DialRaw(ctx)
-			},
-			ResponseHeaderTimeout: 30 * time.Second,
-			DisableCompression:    true,
-		},
+		Transport: tr,
 		Director: func(req *http.Request) {
 			req.URL.Scheme = "http"
 			req.URL.Host = "localhost"
@@ -314,90 +330,19 @@ func forwardRawWebSocket(
 	upstreamHost, upstreamPath, rawQuery string,
 	prepareHeaders func(http.Header),
 ) {
-	hj, ok := w.(http.Hijacker)
-	if !ok {
-		http.Error(w, "websocket hijack unsupported", http.StatusInternalServerError)
-		return
-	}
-	dCtx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-	upConn, err := dial(dCtx)
-	cancel()
-	if err != nil {
-		http.Error(w, "upstream websocket dial failed", http.StatusBadGateway)
-		return
-	}
-	defer upConn.Close()
-
-	reqTarget := upstreamPath
-	if rawQuery != "" {
-		reqTarget += "?" + rawQuery
-	}
-	outHdr := r.Header.Clone()
-	outHdr.Del("Authorization")
-	if prepareHeaders != nil {
-		prepareHeaders(outHdr)
-	}
-
-	var reqBuf strings.Builder
-	reqBuf.WriteString("GET " + reqTarget + " HTTP/1.1\r\n")
-	reqBuf.WriteString("Host: " + upstreamHost + "\r\n")
-	for k, vals := range outHdr {
-		if strings.EqualFold(k, "Host") {
-			continue
-		}
-		for _, v := range vals {
-			reqBuf.WriteString(k + ": " + v + "\r\n")
-		}
-	}
-	reqBuf.WriteString("\r\n")
-	if _, err := io.WriteString(upConn, reqBuf.String()); err != nil {
-		http.Error(w, "upstream handshake write failed", http.StatusBadGateway)
-		return
-	}
-
-	upReader := bufio.NewReader(upConn)
-	resp, err := http.ReadResponse(upReader, r)
-	if err != nil {
-		http.Error(w, "upstream handshake read failed", http.StatusBadGateway)
-		return
-	}
-
-	clientConn, clientRW, err := hj.Hijack()
-	if err != nil {
-		return
-	}
-	defer clientConn.Close()
-
-	var respBuf strings.Builder
-	respBuf.WriteString(fmt.Sprintf("HTTP/%d.%d %s\r\n", resp.ProtoMajor, resp.ProtoMinor, resp.Status))
-	for k, vals := range resp.Header {
-		for _, v := range vals {
-			respBuf.WriteString(k + ": " + v + "\r\n")
-		}
-	}
-	respBuf.WriteString("\r\n")
-	if _, err := io.WriteString(clientConn, respBuf.String()); err != nil {
-		return
-	}
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(clientConn, upReader)
-		if tc, ok := clientConn.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		if clientRW.Reader.Buffered() > 0 {
-			_, _ = io.CopyN(upConn, clientRW.Reader, int64(clientRW.Reader.Buffered()))
-		}
-		_, _ = io.Copy(upConn, clientConn)
-		if tc, ok := upConn.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
-		}
-	}()
-	wg.Wait()
+	ProxyRawWebSocket(w, r, RawWebSocketProxyOptions{
+		Dial:           dial,
+		DialTimeout:    8 * time.Second,
+		DialErrMsg:     "upstream websocket dial failed",
+		UpstreamHost:   upstreamHost,
+		UpstreamPath:   upstreamPath,
+		RawQuery:       rawQuery,
+		RelayHandshake: true,
+		PrepareHeaders: func(hdr http.Header) {
+			hdr.Del("Authorization")
+			if prepareHeaders != nil {
+				prepareHeaders(hdr)
+			}
+		},
+	})
 }

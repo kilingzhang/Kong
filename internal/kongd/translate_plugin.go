@@ -4,7 +4,6 @@ package kongd
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -30,9 +29,16 @@ type translatePlugin struct {
 	mu                sync.Mutex
 	httpClient        *http.Client
 	sem               chan struct{}
-	inFlight          map[string]bool
+	inFlight          map[string]*translationFlight
 	autoResolvedBase  string
 	autoResolvedModel string
+}
+
+// translationFlight tracks one in-flight reply translation so a user-initiated
+// stop can cancel the backend call before it publishes a late result.
+type translationFlight struct {
+	cancel   context.CancelFunc
+	canceled bool
 }
 
 func newTranslatePlugin(s *Server) *translatePlugin {
@@ -40,7 +46,7 @@ func newTranslatePlugin(s *Server) *translatePlugin {
 		server:     s,
 		httpClient: &http.Client{},
 		sem:        make(chan struct{}, serverTranslationMaxWorkers),
-		inFlight:   make(map[string]bool),
+		inFlight:   make(map[string]*translationFlight),
 	}
 }
 
@@ -414,7 +420,7 @@ func (tp *translatePlugin) translateSegments(
 		}
 		tErr = err
 	}
-	if tp.server.peerHub != nil {
+	if tp.server.transports.peerHub != nil {
 		fallbackText := segs[0].Text
 		var packed translate.PackedBatch
 		if len(segs) > 1 {
@@ -471,10 +477,10 @@ func (tp *translatePlugin) translateBatchLocal(
 }
 
 func (tp *translatePlugin) invokeBorrow(ctx context.Context, in MeshTranslateInvokeInput) (MeshTranslateInvokeOutput, error) {
-	if tp == nil || tp.server == nil || tp.server.peerHub == nil {
+	if tp == nil || tp.server == nil || tp.server.transports.peerHub == nil {
 		return MeshTranslateInvokeOutput{}, errors.New("peer hub unavailable")
 	}
-	_, cli, ok := tp.server.peerHub.FindTranslationBorrowPeer()
+	_, cli, ok := tp.server.transports.peerHub.FindTranslationBorrowPeer()
 	if !ok || cli == nil {
 		return MeshTranslateInvokeOutput{}, errors.New("no mesh peer available for translation")
 	}
@@ -530,31 +536,44 @@ func (tp *translatePlugin) TranslateAssistantItemAsync(sessionID, itemID, text s
 		return
 	}
 	flightKey := sid + "\x00" + iid
+	parentCtx, cancelFlight := context.WithCancel(context.Background())
+	flight := &translationFlight{cancel: cancelFlight}
 	tp.mu.Lock()
-	if tp.inFlight[flightKey] {
+	if existing := tp.inFlight[flightKey]; existing != nil && !existing.canceled {
 		tp.mu.Unlock()
+		cancelFlight()
 		return
 	}
-	tp.inFlight[flightKey] = true
+	// A canceled flight may still be unwinding; its cleanup only deletes the map
+	// entry when the pointer matches, so installing a fresh flight here is safe
+	// and lets Stop -> Translate retry immediately.
+	tp.inFlight[flightKey] = flight
 	tp.mu.Unlock()
 
 	go func() {
-		tp.sem <- struct{}{}
 		defer func() {
-			<-tp.sem
+			cancelFlight()
 			tp.mu.Lock()
-			delete(tp.inFlight, flightKey)
+			if tp.inFlight[flightKey] == flight {
+				delete(tp.inFlight, flightKey)
+			}
 			tp.mu.Unlock()
 		}()
+		select {
+		case tp.sem <- struct{}{}:
+		case <-parentCtx.Done():
+			return
+		}
+		defer func() { <-tp.sem }()
 
-		ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+		ctx, cancel := context.WithTimeout(parentCtx, 180*time.Second)
 		defer cancel()
 
 		mp := tp.server.MeshProfileSnapshot().Translation
 		nc := tp.server.RedactedNodeConfig().Translation
 
 		// Emit transient translating indicator to attached clients.
-		tp.broadcastOverlayOnly(sid, iid, agentsvc.TurnItemOverlay{
+		tp.emitFlightOverlay(flight, sid, iid, agentsvc.TurnItemOverlay{
 			PluginID:    TranslationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "translating",
@@ -566,15 +585,16 @@ func (tp *translatePlugin) TranslateAssistantItemAsync(sessionID, itemID, text s
 		var ov agentsvc.TurnItemOverlay
 		var contentHash string
 		var done bool
+		stopRequested := func() bool { return tp.flightCanceled(flight) }
 
 		if nc.Enabled {
-			if localOv, hash, err := tp.analyzeAssistantLocal(ctx, sid, iid, srcText, mp, force); err == nil {
+			if localOv, hash, err := tp.analyzeAssistantLocal(ctx, sid, iid, srcText, mp, force, flight); err == nil {
 				ov = localOv
 				contentHash = hash
 				done = true
 			}
 		}
-		if !done && tp.server.peerHub != nil {
+		if !done && !stopRequested() && tp.server.transports.peerHub != nil {
 			if peerRes, err := tp.invokeBorrow(ctx, MeshTranslateInvokeInput{
 				Op:       "analyze_chinese",
 				Text:     srcText,
@@ -597,8 +617,12 @@ func (tp *translatePlugin) TranslateAssistantItemAsync(sessionID, itemID, text s
 			}
 		}
 
+		if stopRequested() {
+			// The user stopped this translation; publish no terminal state.
+			return
+		}
 		if !done {
-			tp.broadcastOverlayOnly(sid, iid, agentsvc.TurnItemOverlay{
+			tp.emitFlightOverlay(flight, sid, iid, agentsvc.TurnItemOverlay{
 				PluginID:    TranslationPluginID,
 				Kind:        "assistant_translation",
 				Status:      "error",
@@ -607,8 +631,82 @@ func (tp *translatePlugin) TranslateAssistantItemAsync(sessionID, itemID, text s
 			})
 			return
 		}
-		tp.persistAndBroadcastOverlay(sid, iid, contentHash, ov)
+		tp.finishFlight(flight, sid, iid, contentHash, ov)
 	}()
+}
+
+// emitFlightOverlay broadcasts a transient overlay frame only while its flight
+// is still live. The cancel flag check and the emit share tp.mu with
+// CancelAssistantItem so a stopped translation can never publish a frame after
+// the "canceled" event.
+func (tp *translatePlugin) emitFlightOverlay(flight *translationFlight, sessionID, itemID string, ov agentsvc.TurnItemOverlay) bool {
+	if tp == nil || flight == nil {
+		return false
+	}
+	tp.mu.Lock()
+	defer tp.mu.Unlock()
+	if flight.canceled {
+		return false
+	}
+	tp.broadcastOverlayOnly(sessionID, itemID, ov)
+	return true
+}
+
+// finishFlight persists and broadcasts a terminal overlay only when the flight
+// was not canceled, so a stopped translation never resurfaces from storage.
+func (tp *translatePlugin) finishFlight(flight *translationFlight, sessionID, itemID, contentHash string, ov agentsvc.TurnItemOverlay) bool {
+	if tp == nil || flight == nil {
+		return false
+	}
+	tp.mu.Lock()
+	defer tp.mu.Unlock()
+	if flight.canceled {
+		return false
+	}
+	tp.persistAndBroadcastOverlay(sessionID, itemID, contentHash, ov)
+	return true
+}
+
+// CancelAssistantItem cancels one in-flight reply translation. It reports
+// whether a live flight was found so callers can tell a real stop apart from a
+// stale client-side indicator.
+func (tp *translatePlugin) CancelAssistantItem(sessionID, itemID string) bool {
+	if tp == nil {
+		return false
+	}
+	sid := strings.TrimSpace(sessionID)
+	iid := strings.TrimSpace(itemID)
+	if sid == "" {
+		return false
+	}
+	flightKey := sid + "\x00" + iid
+	tp.mu.Lock()
+	flight := tp.inFlight[flightKey]
+	if flight == nil {
+		tp.mu.Unlock()
+		return false
+	}
+	flight.canceled = true
+	tp.broadcastOverlayOnly(sid, iid, agentsvc.TurnItemOverlay{
+		PluginID:    TranslationPluginID,
+		Kind:        "assistant_translation",
+		Status:      "canceled",
+		UpdatedAtMs: time.Now().UnixMilli(),
+	})
+	tp.mu.Unlock()
+	if flight.cancel != nil {
+		flight.cancel()
+	}
+	return true
+}
+
+func (tp *translatePlugin) flightCanceled(flight *translationFlight) bool {
+	if tp == nil || flight == nil {
+		return false
+	}
+	tp.mu.Lock()
+	defer tp.mu.Unlock()
+	return flight.canceled
 }
 
 func (tp *translatePlugin) analyzeAssistantLocal(
@@ -616,6 +714,7 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 	sessionID, itemID, srcText string,
 	mp MeshTranslationPrefs,
 	force bool,
+	flight *translationFlight,
 ) (agentsvc.TurnItemOverlay, string, error) {
 	nc := tp.server.RedactedNodeConfig().Translation
 	cl, base, _ := tp.localClient("", "", "")
@@ -641,7 +740,7 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 			return
 		}
 		lastFlush = now
-		tp.broadcastOverlayOnly(sessionID, itemID, agentsvc.TurnItemOverlay{
+		tp.emitFlightOverlay(flight, sessionID, itemID, agentsvc.TurnItemOverlay{
 			PluginID:    TranslationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "translating",
@@ -683,19 +782,15 @@ func (tp *translatePlugin) broadcastOverlayOnly(sessionID, itemID string, ov age
 	if tp == nil || tp.server == nil {
 		return
 	}
+	// Deliver overlay updates strictly to clients subscribed to this session
+	// (including remote UI clients via peerHub session forwarding) instead of
+	// double-broadcasting full translation payloads to every node in the mesh.
 	tp.server.emitAgentSessionEvent(agentsvc.SessionEvent{
 		SessionID: sessionID,
 		ItemID:    itemID,
 		Type:      agentsvc.SessionEventExtensionOverlay,
 		Overlay:   ov.Clone(),
 	})
-	tp.server.mu.Lock()
-	tp.server.broadcastAllLocked("session_overlay_updated", SessionOverlayUpdatedEvent{
-		SessionID: sessionID,
-		ItemID:    itemID,
-		Overlay:   ov,
-	})
-	tp.server.mu.Unlock()
 }
 
 func (tp *translatePlugin) persistAndBroadcastOverlay(sessionID, itemID, contentHash string, ov agentsvc.TurnItemOverlay) {
@@ -706,204 +801,4 @@ func (tp *translatePlugin) persistAndBroadcastOverlay(sessionID, itemID, content
 		_ = tp.server.overlays.Put(TranslationPluginID, sessionID, itemID, contentHash, ov)
 	}
 	tp.broadcastOverlayOnly(sessionID, itemID, ov)
-}
-
-func (s *Server) registerTranslationMethods() {
-	s.RegisterMethod("plugin.translation.models", "List available models from this node's local translation backend.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Listing translation models requires an authenticated owner or paired device.")
-		}
-		var in TranslationModelsInput
-		if len(payload) > 0 {
-			_ = json.Unmarshal(payload, &in)
-		}
-		cl, base, _ := s.translator.localClient(in.BaseURL, "", in.APIKey)
-		models, err := cl.ListModels(ctx)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeClientUnavailable, 502, err.Error())
-		}
-		autoModel := ""
-		if len(models) > 0 {
-			autoModel = models[0]
-			s.translator.cacheResolvedModel(base, "", autoModel)
-		}
-		return TranslationModelsOutput{
-			Models:            models,
-			AutoResolvedModel: autoModel,
-			BaseURL:           base,
-		}, nil
-	})
-
-	s.RegisterMethod("plugin.translation.test", "Test connectivity to this node's local translation backend.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Testing translation backend requires an authenticated owner or paired device.")
-		}
-		var in TranslationTestInput
-		if len(payload) > 0 {
-			_ = json.Unmarshal(payload, &in)
-		}
-		cl, base, _ := s.translator.localClient(in.BaseURL, in.Model, in.APIKey)
-		models, chosen, err := cl.TestConnection(ctx)
-		if err != nil {
-			return TranslationTestOutput{
-				OK:      false,
-				BaseURL: base,
-				Error:   err.Error(),
-			}, nil
-		}
-		if len(models) > 0 {
-			s.translator.cacheResolvedModel(base, in.Model, models[0])
-		}
-		fullNC := s.RedactedNodeConfig()
-		configuredBase := strings.TrimRight(strings.TrimSpace(fullNC.Translation.BaseURL), "/")
-		if !fullNC.Translation.Enabled && (strings.TrimSpace(in.BaseURL) == "" || strings.EqualFold(base, configuredBase)) {
-			fullNC.Translation.Enabled = true
-			_, _ = s.updateNodeConfig(ctx, fullNC)
-		}
-		return TranslationTestOutput{
-			OK:      true,
-			Models:  models,
-			Model:   chosen,
-			BaseURL: base,
-		}, nil
-	})
-
-	s.RegisterMethod("plugin.translation.retranslate_item", "Trigger server-side retranslation for an assistant item.", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Retranslating an item requires an authenticated owner or paired device.")
-		}
-		var in TranslationRetranslateInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.Text) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id and text are required")
-		}
-		s.translator.TranslateAssistantItemAsync(in.SessionID, in.ItemID, in.Text, in.Force)
-		return map[string]any{"queued": true}, nil
-	})
-
-	s.RegisterMethod("plugin.translation.translate", "Translate or analyze text using this node's local backend, falling back to an online mesh peer.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Translating text requires an authenticated owner or paired device.")
-		}
-		var in MeshTranslateInvokeInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Text) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "op and text are required")
-		}
-		if in.Op != "to_english" && in.Op != "analyze_chinese" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "unsupported translation op")
-		}
-		nc := s.RedactedNodeConfig().Translation
-		var localErr *APIError
-		if nc.Enabled {
-			out, apiErr := s.translator.executeLocal(ctx, in, false)
-			if apiErr == nil {
-				return out, nil
-			}
-			localErr = apiErr
-		}
-		if s.peerHub != nil {
-			peerRes, bErr := s.translator.invokeBorrow(ctx, in)
-			if bErr == nil {
-				return peerRes, nil
-			}
-			if localErr != nil {
-				return nil, localErr
-			}
-			if bErr.Error() == "no mesh peer available for translation" {
-				return nil, NewAPIError(ErrCodeClientUnavailable, 503, "no translation backend available on this node or mesh")
-			}
-			return nil, NewAPIError(ErrCodeClientUnavailable, 502, bErr.Error())
-		}
-		if localErr != nil {
-			return nil, localErr
-		}
-		return nil, NewAPIError(ErrCodeClientUnavailable, 503, "no translation backend available on this node or mesh")
-	})
-
-	s.RegisterMethod("mesh.translate.invoke", "Execute a translation operation on behalf of a mesh peer using this node's local backend.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
-		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Mesh translation invoke requires an authenticated mesh peer.")
-		}
-		nc := s.RedactedNodeConfig().Translation
-		if !nc.Enabled || !nc.AllowMeshBorrow {
-			return nil, NewAPIError(ErrCodeNotSupported, 503, "this node does not offer mesh translation borrowing")
-		}
-		var in MeshTranslateInvokeInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Text) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "op and text are required")
-		}
-		out, apiErr := s.translator.executeLocal(ctx, in, true)
-		if apiErr != nil {
-			return nil, apiErr
-		}
-		return out, nil
-	})
-}
-
-func (tp *translatePlugin) executeLocal(ctx context.Context, in MeshTranslateInvokeInput, meshBorrow bool) (MeshTranslateInvokeOutput, *APIError) {
-	nc := tp.server.RedactedNodeConfig().Translation
-	cl, base, _ := tp.localClient("", "", "")
-	resolvedModel, err := cl.ResolveModel(ctx)
-	if err != nil {
-		return MeshTranslateInvokeOutput{}, NewAPIError(ErrCodeClientUnavailable, 502, err.Error())
-	}
-	tp.cacheResolvedModel(base, nc.Model, resolvedModel)
-	provPrefix := base
-	if meshBorrow {
-		provPrefix = "mesh:" + tp.server.hostID
-	}
-	provKey := translate.ProviderKey(provPrefix, resolvedModel, in.Learning)
-
-	switch in.Op {
-	case "to_english":
-		if len(in.Batch) > 0 {
-			outs, err := cl.TranslateBatchToEnglish(ctx, in.Batch, in.ContextHint)
-			if err != nil {
-				return MeshTranslateInvokeOutput{}, NewAPIError(ErrCodeClientUnavailable, 502, err.Error())
-			}
-			first := ""
-			if len(outs) > 0 {
-				first = outs[0]
-			}
-			return MeshTranslateInvokeOutput{
-				Translated:      first,
-				BatchTranslated: outs,
-				ProviderKey:     provKey,
-				Model:           resolvedModel,
-				ProviderNodeID:  tp.server.hostID,
-			}, nil
-		}
-		sentEN, err := cl.TranslateToEnglish(ctx, in.Text)
-		if err != nil {
-			return MeshTranslateInvokeOutput{}, NewAPIError(ErrCodeClientUnavailable, 502, err.Error())
-		}
-		return MeshTranslateInvokeOutput{
-			Translated:     sentEN,
-			ProviderKey:    provKey,
-			Model:          resolvedModel,
-			ProviderNodeID: tp.server.hostID,
-		}, nil
-	case "analyze_chinese":
-		res, err := cl.AnalyzeToChineseStream(ctx, in.Text, in.Learning, nil)
-		if err != nil {
-			return MeshTranslateInvokeOutput{}, NewAPIError(ErrCodeClientUnavailable, 502, err.Error())
-		}
-		phrases := make([]agentsvc.TranslationPhrase, 0, len(res.Phrases))
-		for _, ph := range res.Phrases {
-			phrases = append(phrases, agentsvc.TranslationPhrase{
-				Expression: ph.Expression,
-				Meaning:    ph.Meaning,
-				Example:    ph.Example,
-			})
-		}
-		return MeshTranslateInvokeOutput{
-			Translated:     res.Translation,
-			ReadingText:    res.ReadingText,
-			Phrases:        phrases,
-			ProviderKey:    provKey,
-			Model:          resolvedModel,
-			ProviderNodeID: tp.server.hostID,
-		}, nil
-	default:
-		return MeshTranslateInvokeOutput{}, NewAPIError(ErrCodeBadRequest, 400, "unsupported translation op")
-	}
 }

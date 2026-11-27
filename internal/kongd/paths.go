@@ -16,6 +16,8 @@ import (
 )
 
 // Config configures local Kong daemon discovery, launch, and listeners.
+//
+//archlint:allow ARCH-STATE public daemon startup configuration
 type Config struct {
 	StateDir                string
 	SocketPath              string
@@ -244,10 +246,6 @@ func (c Config) RuntimePath() string {
 
 func (c Config) LogPath() string {
 	return filepath.Join(c.StateDir, "servers", EndpointHash(c.Endpoint)+".log")
-}
-
-func (c Config) PluginsDir() string {
-	return filepath.Join(c.StateDir, "plugins")
 }
 
 func (c Config) ExtensionsDir() string {

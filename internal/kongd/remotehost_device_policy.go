@@ -1,7 +1,6 @@
 package kongd
 
 import (
-	"encoding/json"
 	"regexp"
 	"strings"
 )
@@ -77,14 +76,6 @@ func DefaultRemoteHostCompatPolicy() RemoteHostCompatPolicy {
 			},
 		},
 	}
-}
-
-func ParseRemoteHostCompatPolicy(raw []byte) (RemoteHostCompatPolicy, error) {
-	var p RemoteHostCompatPolicy
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return RemoteHostCompatPolicy{}, err
-	}
-	return p, nil
 }
 
 // Apply clamps RemoteHostCaptureOptions against every enabled rule matching dev.

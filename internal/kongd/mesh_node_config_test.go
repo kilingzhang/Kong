@@ -328,9 +328,9 @@ func TestSingleSQLiteDatabaseCreatesZeroScatteredStateFiles(t *testing.T) {
 	mp := srv.MeshProfileSnapshot()
 	mp.Interface.Language = "zh-Hans"
 	mp.Revision = 2
-	srv.configMu.Lock()
+	srv.docs.configMu.Lock()
 	_ = srv.saveMeshProfileLocked(mp)
-	srv.configMu.Unlock()
+	srv.docs.configMu.Unlock()
 	_ = srv.SetTranslationAPIKey("secret-key")
 	_, _, _ = srv.agent.PutDraft(agentsvc.ComposerDraft{Key: "session:s1", Draft: "hello"})
 	_ = srv.agent.Close()
@@ -393,9 +393,9 @@ func TestNodeConfigOneTimeOnboardingMigrationRespectsHostOwnership(t *testing.T)
 	if err := srvOwn.db.PutConfigJSON(meshProfileConfigKey, 5, ownHostID, time.Now().UnixMilli(), legacyOwn); err != nil {
 		t.Fatalf("seed legacy own mesh_profile: %v", err)
 	}
-	srvOwn.configMu.Lock()
-	srvOwn.nodeConfigLoaded = false
-	srvOwn.configMu.Unlock()
+	srvOwn.docs.configMu.Lock()
+	srvOwn.docs.nodeConfigLoaded = false
+	srvOwn.docs.configMu.Unlock()
 	if !srvOwn.RedactedNodeConfig().OnboardingCompleted {
 		t.Fatalf("expected local NodeConfig to adopt OnboardingCompleted from self-authored legacy mesh_profile")
 	}
@@ -415,9 +415,9 @@ func TestNodeConfigOneTimeOnboardingMigrationRespectsHostOwnership(t *testing.T)
 	if err := srvPeer.db.PutConfigJSON(meshProfileConfigKey, 9, legacyPeer.OriginHostID, time.Now().UnixMilli(), legacyPeer); err != nil {
 		t.Fatalf("seed legacy peer mesh_profile: %v", err)
 	}
-	srvPeer.configMu.Lock()
-	srvPeer.nodeConfigLoaded = false
-	srvPeer.configMu.Unlock()
+	srvPeer.docs.configMu.Lock()
+	srvPeer.docs.nodeConfigLoaded = false
+	srvPeer.docs.configMu.Unlock()
 	if srvPeer.RedactedNodeConfig().OnboardingCompleted {
 		t.Fatalf("local NodeConfig must NOT adopt OnboardingCompleted from another peer's legacy mesh_profile")
 	}

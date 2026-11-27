@@ -36,7 +36,7 @@ func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(
 		},
 	}
 	icloudCardBytes, _ := json.Marshal(icloudCard)
-	if changed, _ := s.hosts.reconcileICloudPeers([]applecloud.CloudNodeEntry{{
+	if changed, _ := s.transports.hosts.reconcileICloudPeers([]applecloud.CloudNodeEntry{{
 		HostID:       icloudCard.HostID,
 		NodeCardJSON: string(icloudCardBytes),
 		AccessToken:  "icloud-secret-token",
@@ -61,13 +61,13 @@ func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(
 			Source:         "tailscale",
 		},
 	}
-	changed, _ := s.hosts.reconcileTailscalePeers(discovered, s.hostID, nil)
+	changed, _ := s.transports.hosts.reconcileTailscalePeers(discovered, s.hostID, nil)
 	if !changed {
 		t.Fatal("expected reconcileTailscalePeers to add dev-magic")
 	}
 
 	// 3. Running iCloud sync again must NOT delete the Tailscale auto-meshed peer.
-	if icChanged, _ := s.hosts.reconcileICloudPeers([]applecloud.CloudNodeEntry{{
+	if icChanged, _ := s.transports.hosts.reconcileICloudPeers([]applecloud.CloudNodeEntry{{
 		HostID:       icloudCard.HostID,
 		NodeCardJSON: string(icloudCardBytes),
 		AccessToken:  "icloud-secret-token",
@@ -75,7 +75,7 @@ func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(
 		t.Fatal("expected subsequent iCloud sync to leave Tailscale peer untouched")
 	}
 
-	listed, err := s.hosts.list(true)
+	listed, err := s.transports.hosts.list(true)
 	if err != nil {
 		t.Fatalf("hosts.list: %v", err)
 	}
@@ -130,10 +130,10 @@ func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(
 		},
 		UpdatedAtMs: time.Now().UnixMilli(),
 	}
-	if _, _ = s.hosts.applyNodeCard(bootCard); err != nil {
+	if _, _ = s.transports.hosts.applyNodeCard(bootCard); err != nil {
 		t.Fatalf("applyNodeCard: %v", err)
 	}
-	listed, err = s.hosts.list(true)
+	listed, err = s.transports.hosts.list(true)
 	if err != nil {
 		t.Fatalf("hosts.list after applyNodeCard: %v", err)
 	}
@@ -157,10 +157,10 @@ func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(
 	}
 
 	// 5. clearTailscalePeers removes only Tailscale auto-mesh entries, preserving iCloud.
-	if cleared, _ := s.hosts.clearTailscalePeers(); !cleared {
+	if cleared, _ := s.transports.hosts.clearTailscalePeers(); !cleared {
 		t.Fatal("expected clearTailscalePeers to remove dev-magic")
 	}
-	listed, err = s.hosts.list(true)
+	listed, err = s.transports.hosts.list(true)
 	if err != nil {
 		t.Fatalf("hosts.list after clearTailscalePeers: %v", err)
 	}
@@ -176,7 +176,7 @@ func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
 	s.mu.Unlock()
 
 	var calls atomic.Int32
-	fake := s.tailnet.(*fakeTailnet)
+	fake := s.transports.tailnet.(*fakeTailnet)
 	fake.discoverPeers = func(context.Context) ([]DiscoveredHost, error) {
 		calls.Add(1)
 		return []DiscoveredHost{{
@@ -198,7 +198,7 @@ func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
 	if calls.Load() == 0 {
 		t.Fatal("expected DiscoverPeers to run on tailscale auto-mesh sync")
 	}
-	listed, err := s.hosts.list(false)
+	listed, err := s.transports.hosts.list(false)
 	if err != nil {
 		t.Fatalf("hosts.list: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
 	if err := s.syncTailscaleAutoMeshNow(ctx); err != nil {
 		t.Fatalf("syncTailscaleAutoMeshNow after remove: %v", err)
 	}
-	listed, _ = s.hosts.list(false)
+	listed, _ = s.transports.hosts.list(false)
 	if len(listed.Hosts) != 0 {
 		t.Fatalf("opted-out Tailscale peer should not be silently re-added: %+v", listed.Hosts)
 	}
@@ -246,7 +246,7 @@ func TestInboundTailscaleMeshPeerWakesAutoMesh(t *testing.T) {
 	s.mu.Unlock()
 
 	done := make(chan struct{}, 1)
-	fake := s.tailnet.(*fakeTailnet)
+	fake := s.transports.tailnet.(*fakeTailnet)
 	fake.discoverPeers = func(context.Context) ([]DiscoveredHost, error) {
 		select {
 		case done <- struct{}{}:
@@ -266,7 +266,7 @@ func TestInboundTailscaleMeshPeerWakesAutoMesh(t *testing.T) {
 	sync := newTailscaleMeshSync(s)
 	sync.debounce = 5 * time.Millisecond
 	s.mu.Lock()
-	s.tailscaleMesh = sync
+	s.meshSync.tailscaleMesh = sync
 	s.mu.Unlock()
 	sync.start(ctx)
 	defer s.stopTailscaleAutoMesh()
@@ -283,7 +283,7 @@ func TestInboundTailscaleMeshPeerWakesAutoMesh(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		listed, _ := s.hosts.list(false)
+		listed, _ := s.transports.hosts.list(false)
 		for _, rec := range listed.Hosts {
 			if strings.EqualFold(rec.HostID, "hostid:inbound-magic") {
 				return

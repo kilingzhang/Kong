@@ -306,24 +306,50 @@ func exchangePairingBundleWithClient(ctx context.Context, b PairingBundle, clien
 	}
 	orderedEndpoints := SortEndpointsByPreference(b.Endpoints)
 	ch := make(chan attemptOutcome, len(orderedEndpoints))
-	earlyNext := make(chan struct{}, len(orderedEndpoints))
 	var wg sync.WaitGroup
+	launched := 0
+	doneCount := 0
+	var lastErr error
+
+	handleOutcome := func(out attemptOutcome) (HostRecord, bool, error) {
+		doneCount++
+		if out.err == nil {
+			cancelRace()
+			return buildPairedHostRecord(out.res, b.HostID, b.Label, b.Endpoints, b.TLSFP, b.IrohRelayURL, b.IrohDirectAddrs...), true, nil
+		}
+		lastErr = out.err
+		if out.status == http.StatusForbidden || errors.Is(out.err, ErrPairingRejected) {
+			cancelRace()
+			return HostRecord{}, true, ErrPairingRejected
+		}
+		return HostRecord{}, false, nil
+	}
 
 	for i, ep := range orderedEndpoints {
 		if i > 0 {
 			timer := time.NewTimer(pairExchangeStagger)
-			select {
-			case <-raceCtx.Done():
-				timer.Stop()
-				goto collect
-			case <-earlyNext:
-				timer.Stop()
-			case <-timer.C:
+		waitNext:
+			for {
+				select {
+				case <-raceCtx.Done():
+					timer.Stop()
+					goto collect
+				case out := <-ch:
+					if rec, done, rErr := handleOutcome(out); done {
+						timer.Stop()
+						return rec, rErr
+					}
+					timer.Stop()
+					break waitNext
+				case <-timer.C:
+					break waitNext
+				}
 			}
 		}
 		if raceCtx.Err() != nil {
 			break
 		}
+		launched++
 		wg.Add(1)
 		go func(targetEP string) {
 			defer wg.Done()
@@ -337,16 +363,13 @@ func exchangePairingBundleWithClient(ctx context.Context, b PairingBundle, clien
 			baseURL := targetEP
 			if hc == nil {
 				c, resolvedURL, cErr := HTTPClientForOptions(ClientOptions{
-					Endpoint:       targetEP,
-					TLSFingerprint: b.TLSFP,
-					IrohRelayURL:   b.IrohRelayURL,
+					Endpoint:        targetEP,
+					TLSFingerprint:  b.TLSFP,
+					IrohRelayURL:    b.IrohRelayURL,
+					IrohDirectAddrs: b.IrohDirectAddrs,
 				}, timeout)
 				if cErr != nil {
 					ch <- attemptOutcome{err: cErr}
-					select {
-					case earlyNext <- struct{}{}:
-					default:
-					}
 					return
 				}
 				if tr, ok := c.Transport.(*http.Transport); ok && tr != nil {
@@ -357,33 +380,27 @@ func exchangePairingBundleWithClient(ctx context.Context, b PairingBundle, clien
 			}
 			res, status, pErr := postPairExchange(attCtx, hc, baseURL, body)
 			ch <- attemptOutcome{res: res, status: status, err: pErr}
-			if pErr != nil {
-				select {
-				case earlyNext <- struct{}{}:
-				default:
-				}
-			}
 		}(ep)
 	}
 
 collect:
-	go func() {
-		wg.Wait()
-		close(ch)
-	}()
-
-	var lastErr error
-	for out := range ch {
-		if out.err == nil {
-			cancelRace()
-			return buildPairedHostRecord(out.res, b.HostID, b.Label, b.Endpoints, b.TLSFP, b.IrohRelayURL, b.IrohDirectAddrs...), nil
-		}
-		lastErr = out.err
-		if out.status == http.StatusForbidden || errors.Is(out.err, ErrPairingRejected) {
-			cancelRace()
-			return HostRecord{}, ErrPairingRejected
+	for doneCount < launched {
+		select {
+		case out := <-ch:
+			if rec, done, rErr := handleOutcome(out); done {
+				return rec, rErr
+			}
+		case <-raceCtx.Done():
+			if lastErr == nil {
+				lastErr = raceCtx.Err()
+			}
+			if lastErr == nil {
+				lastErr = ErrPairingRejected
+			}
+			return HostRecord{}, lastErr
 		}
 	}
+	wg.Wait()
 	if lastErr == nil {
 		lastErr = ErrPairingRejected
 	}

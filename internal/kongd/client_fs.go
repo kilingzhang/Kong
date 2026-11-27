@@ -16,41 +16,9 @@ import (
 	"time"
 )
 
-func (c *Client) FSList(ctx context.Context, in FSListInput) (FSListOutput, error) {
-	var out FSListOutput
-	_, err := c.Call(ctx, "fs.list", in, &out)
-	return out, err
-}
-
-func (c *Client) FSMkdir(ctx context.Context, dirPath string) (string, error) {
-	var out struct {
-		Path string `json:"path"`
-	}
-	_, err := c.Call(ctx, "fs.mkdir", FSMkdirInput{Path: dirPath}, &out)
-	return out.Path, err
-}
-
-func (c *Client) FSStat(ctx context.Context, path string) (FSStatOutput, error) {
-	var out FSStatOutput
-	_, err := c.Call(ctx, "fs.stat", FSStatInput{Path: path}, &out)
-	return out, err
-}
-
 func (c *Client) FSRead(ctx context.Context, in FSReadInput) (FSReadOutput, error) {
 	var out FSReadOutput
 	_, err := c.Call(ctx, "fs.read", in, &out)
-	return out, err
-}
-
-func (c *Client) FSGitInfo(ctx context.Context, path string) (FSGitInfoOutput, error) {
-	var out FSGitInfoOutput
-	_, err := c.Call(ctx, "fs.git_info", FSGitInfoInput{Path: path}, &out)
-	return out, err
-}
-
-func (c *Client) FSGitBranch(ctx context.Context, path string) (FSGitInfoOutput, error) {
-	var out FSGitInfoOutput
-	_, err := c.Call(ctx, "fs.git_info", FSGitInfoInput{Path: path, BranchOnly: true}, &out)
 	return out, err
 }
 
@@ -104,12 +72,11 @@ func (c *Client) tryBinaryUploadNode(ctx context.Context, nodeID, filename, mime
 	if c == nil {
 		return "", true, nil
 	}
-	hc, baseURL := c.HTTPClient(5 * time.Minute)
-	if tr, ok := hc.Transport.(*http.Transport); ok && tr != nil {
-		defer tr.CloseIdleConnections()
-	}
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	hc, baseURL := c.pooledMediaHTTPClient()
 	u := strings.TrimRight(baseURL, "/") + meshNodePathPrefix(nodeID) + "/api/fs/upload?filename=" + url.QueryEscape(filename)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, body)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, u, body)
 	if err != nil {
 		return "", false, err
 	}
@@ -121,7 +88,7 @@ func (c *Client) tryBinaryUploadNode(ctx context.Context, nodeID, filename, mime
 	c.attachClientHTTPHeaders(req)
 	resp, err := hc.Do(req)
 	if err != nil {
-		return "", true, nil
+		return "", false, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusForbidden {
@@ -332,13 +299,12 @@ func (c *Client) QueryNodeResumableUploadOffset(ctx context.Context, nodeID, upl
 	if c == nil {
 		return 0, ErrNotConnected
 	}
-	hc, baseURL := c.HTTPClient(15 * time.Second)
-	if tr, ok := hc.Transport.(*http.Transport); ok && tr != nil {
-		defer tr.CloseIdleConnections()
-	}
+	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	hc, baseURL := c.pooledMediaHTTPClient()
 	u := fmt.Sprintf("%s%s/api/fs/upload?upload_id=%s&filename=%s",
 		strings.TrimRight(baseURL, "/"), meshNodePathPrefix(nodeID), url.QueryEscape(uploadID), url.QueryEscape(filename))
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, u, nil)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodHead, u, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -394,10 +360,9 @@ func (c *Client) UploadNodeFileResumable(ctx context.Context, nodeID, localPath,
 			return FSUploadAttachmentOutput{}, err
 		}
 	}
-	hc, baseURL := c.HTTPClient(5 * time.Minute)
-	if tr, ok := hc.Transport.(*http.Transport); ok && tr != nil {
-		defer tr.CloseIdleConnections()
-	}
+	upCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	hc, baseURL := c.pooledMediaHTTPClient()
 	q := url.Values{}
 	q.Set("filename", filename)
 	if strings.TrimSpace(uploadID) != "" {
@@ -406,7 +371,7 @@ func (c *Client) UploadNodeFileResumable(ctx context.Context, nodeID, localPath,
 	q.Set("offset", strconv.FormatInt(offset, 10))
 	q.Set("final", "1")
 	u := strings.TrimRight(baseURL, "/") + meshNodePathPrefix(nodeID) + "/api/fs/upload?" + q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, f)
+	req, err := http.NewRequestWithContext(upCtx, http.MethodPost, u, f)
 	if err != nil {
 		return FSUploadAttachmentOutput{}, err
 	}

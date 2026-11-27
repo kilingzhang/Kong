@@ -24,17 +24,18 @@ var ErrRemoteHostStreamEnded = errors.New("remotehost: stream ended")
 // blocking. On non-Iroh routes (LAN/Tailscale/Relay) or JPEG snapshots, it
 // transparently falls back to WebSocket frame delivery.
 type RemoteHostStream struct {
-	ws        *WSConn
-	wsWriteMu sync.Mutex
-	hub       *irohDatagramHub
-	sessionID string
-
+	ws                *WSConn
+	wsWriteMu         sync.Mutex
+	hub               *irohDatagramHub
+	sessionID         string
 	mu                sync.Mutex
 	config            RemoteHostStreamConfigMessage
+	configGen         atomic.Uint64
 	rtp               *remoteHostRTPReceiver
 	preTag            uint32
 	preUnreg          func()
 	preDgrams         []remoteHostBufferedDatagram
+	needsKeyframe     bool
 	pendingPreConfig  []RemoteHostFrame
 	lastWSKeyframeReq time.Time
 	termErr           error
@@ -47,31 +48,17 @@ type RemoteHostStream struct {
 	onPong            func(rttMs int64)
 	onPongMicros      func(rttUs int64)
 	onControlReleased func(leaseID, reason string)
-
-	reasm       *RemoteHostFrameReassembler
-	frames      chan RemoteHostFrame
-	dropWaitIDR atomic.Bool
-	done        chan struct{}
-	once   sync.Once
-
-	inputMu          sync.Mutex
-	inputWake        chan struct{}
-	inputQueue       []remoteHostInputBatch
-	pendingMove      *RemoteHostInputEvent
-	pendingMoveLease string
-	inputSeq         atomic.Uint32
+	reasm             *RemoteHostFrameReassembler
+	frames            chan RemoteHostFrame
+	dropWaitIDR       atomic.Bool
+	done              chan struct{}
+	once              sync.Once
+	inputSender       remoteHostInputSender
 }
 
 type remoteHostBufferedDatagram struct {
 	kind    byte
 	payload []byte
-}
-
-type remoteHostInputBatch struct {
-	leaseID       string
-	events        []RemoteHostInputEvent
-	clipboardText *string
-	clipboardPNG  []byte
 }
 
 // DialHostStream opens /api/host/stream with the client's own credential and a
@@ -133,15 +120,38 @@ func (c *Client) DialHostStream(ctx context.Context, sessionID, ticket string) (
 	// for frames; connection ping keepalive proves liveness instead.
 	_ = ws.SetReadDeadline(time.Time{})
 
+	// Re-read active hub after dialWebSocketWithOptions in case an Iroh
+	// reconnect replaced the underlying connection and closed the earlier hub.
+	liveHub := c.irohDatagramHub()
+	needsKF := false
+	if liveHub != hub {
+		if preUnreg != nil {
+			preUnreg()
+			preUnreg = nil
+		}
+		preMu.Lock()
+		preBuf = nil
+		preMu.Unlock()
+		hub = liveHub
+		if hub != nil && preTag != 0 && hub.MaxPayloadSize() >= remoteHostRTPMinDatagramMTU {
+			needsKF = true
+		} else {
+			preTag = 0
+		}
+	}
+
 	s := &RemoteHostStream{
-		ws:        ws,
-		hub:       hub,
-		sessionID: sessionID,
-		preTag:    preTag,
-		reasm:     NewRemoteHostFrameReassembler(sessionID),
-		frames:    make(chan RemoteHostFrame, 24),
-		done:      make(chan struct{}),
-		inputWake: make(chan struct{}, 1),
+		ws:            ws,
+		hub:           hub,
+		sessionID:     sessionID,
+		preTag:        preTag,
+		needsKeyframe: needsKF,
+		reasm:         NewRemoteHostFrameReassembler(sessionID),
+		frames:        make(chan RemoteHostFrame, 6),
+		done:          make(chan struct{}),
+		inputSender: remoteHostInputSender{
+			inputWake: make(chan struct{}, 1),
+		},
 	}
 	if preTag != 0 && hub != nil {
 		// Rebind the pre-registered tag directly to s so applyConfig can drain
@@ -151,13 +161,17 @@ func (c *Client) DialHostStream(ctx context.Context, sessionID, ticket string) (
 				return
 			}
 			s.mu.Lock()
-			if s.rtp == nil && len(s.preDgrams) < 640 {
+			rtpRecv := s.rtp
+			if rtpRecv == nil && len(s.preDgrams) < 640 {
 				s.preDgrams = append(s.preDgrams, remoteHostBufferedDatagram{
 					kind:    kind,
 					payload: append([]byte(nil), payload...),
 				})
 			}
 			s.mu.Unlock()
+			if rtpRecv != nil {
+				rtpRecv.IngestDatagram(kind, payload)
+			}
 		})
 		preMu.Lock()
 		if len(preBuf) > 0 {
@@ -177,6 +191,14 @@ func (s *RemoteHostStream) Config() RemoteHostStreamConfigMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.config
+}
+
+// ConfigGen returns a monotonically increasing counter bumped whenever stream.config changes.
+func (s *RemoteHostStream) ConfigGen() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.configGen.Load()
 }
 
 // CursorShape returns the latest remote cursor shape reported by the host.
@@ -455,6 +477,7 @@ func (s *RemoteHostStream) wsReadLoop() {
 func (s *RemoteHostStream) applyConfig(cfg RemoteHostStreamConfigMessage) {
 	s.mu.Lock()
 	s.config = cfg
+	s.configGen.Add(1)
 	existing := s.rtp
 	hub := s.hub
 	var pending []RemoteHostFrame
@@ -491,14 +514,15 @@ func (s *RemoteHostStream) applyConfig(cfg RemoteHostStreamConfigMessage) {
 		return
 	}
 	recv, err := newRemoteHostRTPReceiver(remoteHostRTPReceiverConfig{
-		SessionID:   s.sessionID,
-		Codec:       RemoteHostCodec(cfg.Codec),
-		Hub:         hub,
-		SessionTag:  cfg.SessionTag,
-		SSRC:        cfg.SSRC,
-		PayloadType: cfg.PayloadType,
-		Width:       cfg.Width,
-		Height:      cfg.Height,
+		SessionID:     s.sessionID,
+		Codec:         RemoteHostCodec(cfg.Codec),
+		Hub:           hub,
+		SessionTag:    cfg.SessionTag,
+		SSRC:          cfg.SSRC,
+		PayloadType:   cfg.PayloadType,
+		Width:         cfg.Width,
+		Height:        cfg.Height,
+		DeferRegister: true,
 		OnAudio: func(data []byte, ptsMicros int64) {
 			s.mu.Lock()
 			cb := s.onAudio
@@ -509,25 +533,29 @@ func (s *RemoteHostStream) applyConfig(cfg RemoteHostStreamConfigMessage) {
 		},
 	})
 	if err != nil {
+		s.mu.Lock()
+		preUnreg := s.preUnreg
+		s.preUnreg = nil
+		s.preDgrams = nil
+		s.mu.Unlock()
+		if preUnreg != nil {
+			preUnreg()
+		}
 		return
 	}
 	if pi, ok := hub.PathInfo(); ok && pi.RTTMs > 0 {
 		recv.SetRTT(time.Duration(pi.RTTMs) * time.Millisecond)
 	}
 	s.mu.Lock()
-	// Drain any early RTP + FEC datagrams captured before hub.Register overwrote preTag;
-	// IngestDatagram runs XOR FEC recovery and feeds Pion RTP in sequence order.
-	buffered := s.preDgrams
-	s.preDgrams = nil
-	s.preUnreg = nil
-	s.mu.Unlock()
-	for _, dg := range buffered {
-		recv.IngestDatagram(dg.kind, dg.payload)
-	}
-	s.mu.Lock()
 	select {
 	case <-s.done:
+		preUnreg := s.preUnreg
+		s.preUnreg = nil
+		s.preDgrams = nil
 		s.mu.Unlock()
+		if preUnreg != nil {
+			preUnreg()
+		}
 		recv.Close()
 		return
 	default:
@@ -537,8 +565,32 @@ func (s *RemoteHostStream) applyConfig(cfg RemoteHostStreamConfigMessage) {
 		recv.Close()
 		return
 	}
+	// Drain pre-buffered startup datagrams and publish s.rtp under the same
+	// lock held by the pre-registration handler so no startup packet is lost or
+	// reordered while switching to the live SessionTag subscription.
+	for _, dg := range s.preDgrams {
+		recv.IngestDatagram(dg.kind, dg.payload)
+	}
+	s.preDgrams = nil
+	preUnreg := s.preUnreg
+	s.preUnreg = nil
+	preTag := s.preTag
+	askKF := s.needsKeyframe
+	s.needsKeyframe = false
 	s.rtp = recv
 	s.mu.Unlock()
+
+	if preUnreg != nil && cfg.SessionTag != preTag {
+		preUnreg()
+	}
+	recv.RegisterHub()
+
+	if askKF {
+		go func() {
+			_ = recv.SendPLI()
+			_ = s.RequestKeyframe()
+		}()
+	}
 
 	go s.rtpPumpLoop(recv)
 }
@@ -737,185 +789,6 @@ func (s *RemoteHostStream) UpdateRTT(rtt time.Duration) {
 	if rtpRecv != nil {
 		rtpRecv.SetRTT(rtt)
 	}
-}
-
-// SendInputAsync enqueues one control batch onto this stream's single ordered
-// input sender without ever blocking the UI thread with FFI/network I/O.
-// Pure mouse_move events coalesce to the newest coordinate and flush via
-// zero-HOL 25-byte QUIC datagrams on Iroh (or reliable WS fallback otherwise).
-func (s *RemoteHostStream) SendInputAsync(leaseID string, events []RemoteHostInputEvent) {
-	if s == nil || leaseID == "" || len(events) == 0 {
-		return
-	}
-	if len(events) == 1 && events[0].Kind == "mouse_move" {
-		evCopy := events[0]
-		s.inputMu.Lock()
-		s.pendingMove = &evCopy
-		s.pendingMoveLease = leaseID
-		s.inputMu.Unlock()
-		s.wakeInputLoop()
-		return
-	}
-	batchEvents := append([]RemoteHostInputEvent(nil), events...)
-	s.inputMu.Lock()
-	if s.pendingMove != nil && s.pendingMoveLease == leaseID {
-		// Flush latest coalesced pointer position immediately ahead of clicks/scrolls.
-		batchEvents = append([]RemoteHostInputEvent{*s.pendingMove}, batchEvents...)
-		s.pendingMove = nil
-	}
-	if len(s.inputQueue) < 64 {
-		s.inputQueue = append(s.inputQueue, remoteHostInputBatch{leaseID: leaseID, events: batchEvents})
-	}
-	s.inputMu.Unlock()
-	s.wakeInputLoop()
-}
-
-// SendClipboardAsync enqueues a clipboard update onto the same ordered input
-// queue as keyboard/pointer events so Cmd+V never races ahead of clipboard.set.
-func (s *RemoteHostStream) SendClipboardAsync(leaseID string, text *string, png []byte) {
-	if s == nil || leaseID == "" || (text == nil && len(png) == 0) {
-		return
-	}
-	var textCopy *string
-	if text != nil {
-		v := *text
-		textCopy = &v
-	}
-	var pngCopy []byte
-	if len(png) > 0 && len(png) <= 4<<20 {
-		pngCopy = append([]byte(nil), png...)
-	}
-	if textCopy == nil && len(pngCopy) == 0 {
-		return
-	}
-	s.inputMu.Lock()
-	if len(s.inputQueue) < 64 {
-		s.inputQueue = append(s.inputQueue, remoteHostInputBatch{
-			leaseID:       leaseID,
-			clipboardText: textCopy,
-			clipboardPNG:  pngCopy,
-		})
-	}
-	s.inputMu.Unlock()
-	s.wakeInputLoop()
-}
-
-func (s *RemoteHostStream) wakeInputLoop() {
-	if s.inputWake == nil {
-		return
-	}
-	select {
-	case s.inputWake <- struct{}{}:
-	default:
-	}
-}
-
-func (s *RemoteHostStream) inputLoop() {
-	for {
-		select {
-		case <-s.done:
-			return
-		case <-s.inputWake:
-		}
-		for {
-			select {
-			case <-s.done:
-				return
-			default:
-			}
-			s.inputMu.Lock()
-			var batch remoteHostInputBatch
-			hasBatch := false
-			isPureMove := false
-			if len(s.inputQueue) > 0 {
-				batch = s.inputQueue[0]
-				s.inputQueue = s.inputQueue[1:]
-				hasBatch = true
-			} else if s.pendingMove != nil {
-				batch = remoteHostInputBatch{
-					leaseID: s.pendingMoveLease,
-					events:  []RemoteHostInputEvent{*s.pendingMove},
-				}
-				s.pendingMove = nil
-				hasBatch = true
-				isPureMove = true
-			}
-			s.inputMu.Unlock()
-			if !hasBatch {
-				break
-			}
-			if batch.clipboardText != nil {
-				_ = s.SetClipboard(batch.leaseID, *batch.clipboardText)
-			}
-			if len(batch.clipboardPNG) > 0 {
-				_ = s.SetClipboardImage(batch.leaseID, batch.clipboardPNG)
-			}
-			if len(batch.events) == 0 {
-				continue
-			}
-			var seq uint32
-			if isPureMove && len(batch.events) == 1 {
-				seq = s.inputSeq.Add(1)
-				s.mu.Lock()
-				hub := s.hub
-				rtpRecv := s.rtp
-				tag := s.config.SessionTag
-				s.mu.Unlock()
-				if hub != nil && rtpRecv != nil && tag != 0 {
-					ev := batch.events[0]
-					pkt := encodeFastMouseMoveDatagram(seq, ev.DisplayID, ev.X, ev.Y, ev.Modifiers)
-					if hub.Send(tag, irohDgramKindInput, pkt) == nil {
-						continue
-					}
-				}
-			} else if remoteHostEventsHavePointerPosition(batch.events) {
-				seq = s.inputSeq.Add(1)
-			}
-			if err := s.sendInputWithSeq(batch.leaseID, batch.events, seq); err != nil {
-				select {
-				case <-s.done:
-					return
-				default:
-				}
-			}
-		}
-	}
-}
-
-func remoteHostEventsHavePointerPosition(events []RemoteHostInputEvent) bool {
-	for i := range events {
-		switch events[i].Kind {
-		case "mouse_move", "mouse_down", "mouse_up":
-			return true
-		}
-	}
-	return false
-}
-
-// SendInput forwards one control batch over this media connection's isolated
-// reliable control stream.
-func (s *RemoteHostStream) SendInput(leaseID string, events []RemoteHostInputEvent) error {
-	var seq uint32
-	if s != nil && remoteHostEventsHavePointerPosition(events) {
-		seq = s.inputSeq.Add(1)
-	}
-	return s.sendInputWithSeq(leaseID, events, seq)
-}
-
-func (s *RemoteHostStream) sendInputWithSeq(leaseID string, events []RemoteHostInputEvent, seq uint32) error {
-	if s == nil || s.ws == nil {
-		return ErrRemoteHostStreamEnded
-	}
-	msg := map[string]any{
-		"type": "input", "session_id": s.sessionID, "lease_id": leaseID, "events": events,
-	}
-	if seq != 0 {
-		msg["seq"] = seq
-	}
-	raw, _ := json.Marshal(msg)
-	s.wsWriteMu.Lock()
-	defer s.wsWriteMu.Unlock()
-	return s.ws.WriteText(raw)
 }
 
 // Close releases the media connection and stops any RTP/NACK/TWCC receiver.

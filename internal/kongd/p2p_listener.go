@@ -85,13 +85,13 @@ type p2pListenerService struct {
 	mu sync.Mutex
 
 	// Iroh hybrid P2P endpoint (Ed25519-authenticated QUIC + instant relay + automatic UDP hole punching).
-	irohEP                     irohp2p.Endpoint
-	irohCancel                 context.CancelFunc
-	irohInfo                   irohp2p.EndpointInfo
-	irohCustomRelayURL         string
-	irohActiveProxyURL         string
-	irohDisableDiscovery       bool
-	irohDisableDefaultRelays   bool
+	irohEP                   irohp2p.Endpoint
+	irohCancel               context.CancelFunc
+	irohInfo                 irohp2p.EndpointInfo
+	irohCustomRelayURL       string
+	irohActiveProxyURL       string
+	irohDisableDiscovery     bool
+	irohDisableDefaultRelays bool
 	irohStreamLn             *streamListener
 	irohHTTP                 *http.Server
 	irohReprobing            atomic.Bool
@@ -171,6 +171,9 @@ func (p *p2pListenerService) NotifyNetworkChanged() {
 		effDisableDef := p.owner.cfg.IrohDisableDefaultRelay || disableDefRelays
 		nextProxy := resolveAdaptiveIrohProxy(ctx, customRelay, effDisableDef)
 		if nextProxy == curProxy {
+			return
+		}
+		if live, err := ep.Info(); err == nil && live.RelayConnected {
 			return
 		}
 		p.mu.Lock()
@@ -621,8 +624,9 @@ func (s *Server) applyIrohEndpointInfo(info irohp2p.EndpointInfo) {
 	if info.RelayURL != "" {
 		next.IrohRelayURL = info.RelayURL
 	}
-	next.IrohDirectAddrs = uniqueTrimmedStrings(info.DirectAddrs)
-	pubAddrs, fakeIPTUN := ClassifyIrohDirectAddrs(next.IrohDirectAddrs)
+	rawDirectAddrs := uniqueTrimmedStrings(info.DirectAddrs)
+	pubAddrs, fakeIPTUN := ClassifyIrohDirectAddrs(rawDirectAddrs)
+	next.IrohDirectAddrs = FilterPublishableIrohDirectAddrs(rawDirectAddrs)
 	next.IrohHasPublicAddr = len(pubAddrs) > 0
 	next.IrohFakeIPTUN = fakeIPTUN
 	next.IrohRelayConnected = info.RelayConnected
@@ -639,7 +643,7 @@ func (s *Server) applyIrohEndpointInfo(info irohp2p.EndpointInfo) {
 	if changed {
 		s.broadcastAllLocked("network_changed", nil)
 	}
-	registrar := s.meshRegistrar
+	registrar := s.meshSync.meshRegistrar
 	s.mu.Unlock()
 	if changed && registrar != nil {
 		registrar.wakeNow()

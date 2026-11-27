@@ -5,6 +5,7 @@ package kongd
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"io"
@@ -22,11 +23,11 @@ import (
 )
 
 const (
-	deviceHubTicketTTL     = 10 * time.Minute
-	deviceHubCookieName    = "kong_device_hub_ticket"
-	mjpegStillFrameDelay   = 100 * time.Millisecond
-	mjpegMaxHeaderBytes    = 16 * 1024
-	mjpegMaxPartBytes      = 16 * 1024 * 1024
+	deviceHubTicketTTL   = 10 * time.Minute
+	deviceHubCookieName  = "kong_device_hub_ticket"
+	mjpegStillFrameDelay = 100 * time.Millisecond
+	mjpegMaxHeaderBytes  = 16 * 1024
+	mjpegMaxPartBytes    = 16 * 1024 * 1024
 )
 
 var (
@@ -114,8 +115,23 @@ func matchAnyRegexp(patterns []*regexp.Regexp, path string) bool {
 	return false
 }
 
+func (s *Server) deviceHubHTTPTransport() *http.Transport {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.transports.deviceHubHTTP == nil {
+		s.transports.deviceHubHTTP = &http.Transport{
+			DisableCompression:    true,
+			MaxIdleConns:          16,
+			MaxIdleConnsPerHost:   16,
+			IdleConnTimeout:       30 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+		}
+	}
+	return s.transports.deviceHubHTTP
+}
+
 func (s *Server) handleDeviceHubHTTP(w http.ResponseWriter, r *http.Request) {
-	if s.devices == nil || s.deviceTickets == nil {
+	if s.devices == nil || s.transports.deviceTickets == nil {
 		http.Error(w, "device service unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -156,7 +172,7 @@ func (s *Server) handleDeviceHubHTTP(w http.ResponseWriter, r *http.Request) {
 			ticket = strings.TrimSpace(ck.Value)
 		}
 	}
-	if !s.deviceTickets.validate(ticket) {
+	if !s.transports.deviceTickets.validate(ticket) {
 		http.Error(w, "device hub ticket required or expired", http.StatusUnauthorized)
 		return
 	}
@@ -217,12 +233,7 @@ func (s *Server) handleDeviceHubHTTP(w http.ResponseWriter, r *http.Request) {
 
 	rp := &httputil.ReverseProxy{
 		FlushInterval: -1,
-		Transport: &http.Transport{
-			DisableCompression:    true,
-			MaxIdleConns:          16,
-			IdleConnTimeout:       30 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
-		},
+		Transport:     s.deviceHubHTTPTransport(),
 		Director: func(req *http.Request) {
 			req.URL.Scheme = upstreamURL.Scheme
 			req.URL.Host = upstreamURL.Host
@@ -248,57 +259,25 @@ func (s *Server) handleDeviceHubHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func proxyRawWebSocket(w http.ResponseWriter, r *http.Request, upstreamURL *url.URL, hubPath, rawQuery string) {
-	hj, ok := w.(http.Hijacker)
-	if !ok {
-		http.Error(w, "websocket hijack unsupported", http.StatusInternalServerError)
-		return
-	}
-	upConn, err := net.DialTimeout("tcp", upstreamURL.Host, 10*time.Second)
-	if err != nil {
-		http.Error(w, "failed to reach device hub websocket", http.StatusBadGateway)
-		return
-	}
-	clientConn, clientBuf, err := hj.Hijack()
-	if err != nil {
-		_ = upConn.Close()
-		return
-	}
-
-	outReq := r.Clone(r.Context())
-	outReq.URL.Path = hubPath
-	outReq.URL.RawPath = ""
-	outReq.URL.RawQuery = rawQuery
-	outReq.Host = upstreamURL.Host
-	for _, h := range []string{"Cookie", "Authorization", "X-Kong-Device-Ticket", "X-Forwarded-Proto"} {
-		outReq.Header.Del(h)
-	}
-	if outReq.Header.Get("Origin") != "" {
-		outReq.Header.Set("Origin", upstreamURL.Scheme+"://"+upstreamURL.Host)
-	}
-	if err := outReq.Write(upConn); err != nil {
-		_ = upConn.Close()
-		_ = clientConn.Close()
-		return
-	}
-	if clientBuf != nil && clientBuf.Reader.Buffered() > 0 {
-		buf := make([]byte, clientBuf.Reader.Buffered())
-		if n, _ := clientBuf.Read(buf); n > 0 {
-			_, _ = upConn.Write(buf[:n])
-		}
-	}
-
-	done := make(chan struct{}, 2)
-	go func() {
-		_, _ = io.Copy(upConn, clientConn)
-		done <- struct{}{}
-	}()
-	go func() {
-		_, _ = io.Copy(clientConn, upConn)
-		done <- struct{}{}
-	}()
-	<-done
-	_ = upConn.Close()
-	_ = clientConn.Close()
+	ProxyRawWebSocket(w, r, RawWebSocketProxyOptions{
+		Dial: func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", upstreamURL.Host)
+		},
+		DialTimeout:  10 * time.Second,
+		DialErrMsg:   "failed to reach device hub websocket",
+		UpstreamHost: upstreamURL.Host,
+		UpstreamPath: hubPath,
+		RawQuery:     rawQuery,
+		PrepareHeaders: func(hdr http.Header) {
+			for _, h := range []string{"Cookie", "Authorization", "X-Kong-Device-Ticket", "X-Forwarded-Proto"} {
+				hdr.Del(h)
+			}
+			if hdr.Get("Origin") != "" {
+				hdr.Set("Origin", upstreamURL.Scheme+"://"+upstreamURL.Host)
+			}
+		},
+	})
 }
 
 func proxyMJPEGWithStillRepeat(w http.ResponseWriter, r *http.Request, upstreamURL *url.URL, hubPath, rawQuery string) {
@@ -311,7 +290,13 @@ func proxyMJPEGWithStillRepeat(w http.ResponseWriter, r *http.Request, upstreamU
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+	tr := &http.Transport{
+		DisableCompression:    true,
+		DisableKeepAlives:     true,
+		ResponseHeaderTimeout: 10 * time.Second,
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr}
 	resp, err := client.Do(req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)

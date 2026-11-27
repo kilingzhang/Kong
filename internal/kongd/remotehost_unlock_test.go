@@ -38,7 +38,7 @@ func (b *fakeUnlockBackend) LockScreen(_ context.Context) error {
 func newFakeUnlockBackend(base *fakeRemoteHostBackend) *fakeUnlockBackend {
 	return &fakeUnlockBackend{
 		fakeRemoteHostBackend: base,
-		passwords:          make(map[string]string),
+		passwords:             make(map[string]string),
 	}
 }
 
@@ -285,7 +285,7 @@ func TestRemoteHostAutoUnlockViaRFBAndFallbackAndKeepAwake(t *testing.T) {
 	})
 	defer stopARD()
 	env.mgr.mu.Lock()
-	env.mgr.unlockRFBAddr = addr
+	env.mgr.unlockState.unlockRFBAddr = addr
 	env.mgr.mu.Unlock()
 
 	if _, err := env.mgr.StartCapture(context.Background(), remote, RemoteHostCaptureOptions{

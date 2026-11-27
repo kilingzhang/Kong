@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,13 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+)
+
+var sharedRelayTLSSessionCache = tls.NewLRUClientSessionCache(64)
+
+const (
+	defaultRelayHostPingInterval = 30 * time.Second
+	defaultRelayHostPingTimeout  = 10 * time.Second
 )
 
 type hostControlMsg struct {
@@ -53,9 +61,11 @@ type pendingStream struct {
 // It never sees plaintext Kong RPC or terminal traffic: peers perform end-to-end TLS 1.3
 // with SPKI fingerprint pinning inside the relayed byte stream.
 type Server struct {
-	token  string
-	logger *log.Logger
-	apns   *APNSRelay
+	token            string
+	logger           *log.Logger
+	apns             *APNSRelay
+	hostPingInterval time.Duration
+	hostPingTimeout  time.Duration
 
 	mu      sync.Mutex
 	hosts   map[string]*registeredHost
@@ -76,10 +86,12 @@ func NewServer(token string, logger *log.Logger) *Server {
 	}
 	trimmed := strings.TrimSpace(token)
 	return &Server{
-		token:   trimmed,
-		logger:  logger,
-		hosts:   make(map[string]*registeredHost),
-		pending: make(map[string]*pendingStream),
+		token:            trimmed,
+		logger:           logger,
+		hostPingInterval: defaultRelayHostPingInterval,
+		hostPingTimeout:  defaultRelayHostPingTimeout,
+		hosts:            make(map[string]*registeredHost),
+		pending:          make(map[string]*pendingStream),
 	}
 }
 
@@ -153,13 +165,44 @@ func (s *Server) handleHostRegister(w http.ResponseWriter, r *http.Request) {
 
 	defer func() {
 		close(reg.closed)
-		_ = ws.Close(websocket.StatusNormalClosure, "")
+		_ = ws.CloseNow()
 		s.mu.Lock()
 		if s.hosts[hostID] == reg {
 			delete(s.hosts, hostID)
 		}
 		s.mu.Unlock()
 		s.logger.Printf("relay: host disconnected host_id=%s", hostID)
+	}()
+
+	pingInterval := s.hostPingInterval
+	if pingInterval <= 0 {
+		pingInterval = defaultRelayHostPingInterval
+	}
+	pingTimeout := s.hostPingTimeout
+	if pingTimeout <= 0 {
+		pingTimeout = defaultRelayHostPingTimeout
+	}
+	pingDone := make(chan struct{})
+	defer close(pingDone)
+	go func() {
+		ticker := time.NewTicker(pingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pingDone:
+				return
+			case <-r.Context().Done():
+				return
+			case <-ticker.C:
+				pCtx, pCancel := context.WithTimeout(r.Context(), pingTimeout)
+				pErr := ws.Ping(pCtx)
+				pCancel()
+				if pErr != nil {
+					_ = ws.CloseNow()
+					return
+				}
+			}
+		}
 	}()
 
 	// Idle read loop detects disconnect and answers WebSocket pings with zero busy polling.
@@ -218,6 +261,12 @@ func (s *Server) handleClientDial(w http.ResponseWriter, r *http.Request) {
 
 	if err := host.sendAccept(waitCtx, streamID); err != nil {
 		cleanupPending()
+		s.mu.Lock()
+		if s.hosts[hostID] == host {
+			delete(s.hosts, hostID)
+		}
+		s.mu.Unlock()
+		_ = host.ws.CloseNow()
 		_ = clientWS.Close(websocket.StatusTryAgainLater, "host unreachable on relay")
 		return
 	}
@@ -269,22 +318,37 @@ func (s *Server) handleHostAccept(w http.ResponseWriter, r *http.Request) {
 }
 
 func spliceWebSockets(_ context.Context, aWS, bWS *websocket.Conn) {
-	aConn := newRelayNetConn(aWS)
-	bConn := newRelayNetConn(bWS)
-	defer aConn.Close()
-	defer bConn.Close()
+	aWS.SetReadLimit(16 << 20)
+	bWS.SetReadLimit(16 << 20)
+	spliceCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer aWS.CloseNow()
+	defer bWS.CloseNow()
+
+	pipe := func(dst, src *websocket.Conn) {
+		defer cancel()
+		for {
+			msgType, data, err := src.Read(spliceCtx)
+			if err != nil {
+				return
+			}
+			if wErr := dst.Write(spliceCtx, msgType, data); wErr != nil {
+				return
+			}
+		}
+	}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(bConn, aConn)
-		_ = bConn.Close()
+		pipe(bWS, aWS)
+		_ = bWS.Close(websocket.StatusNormalClosure, "")
 	}()
 	go func() {
 		defer wg.Done()
-		_, _ = io.Copy(aConn, bConn)
-		_ = aConn.Close()
+		pipe(aWS, bWS)
+		_ = aWS.Close(websocket.StatusNormalClosure, "")
 	}()
 	wg.Wait()
 }
@@ -310,8 +374,17 @@ func relayDialOptions(cfg Config) *websocket.DialOptions {
 	}
 	hc := &http.Client{}
 	if cfg.UseTLS {
+		tlsCfg := cfg.TLSConfig()
+		if tlsCfg != nil {
+			tlsCfg = tlsCfg.Clone()
+		} else {
+			tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12}
+		}
+		if tlsCfg.ClientSessionCache == nil {
+			tlsCfg.ClientSessionCache = sharedRelayTLSSessionCache
+		}
 		hc.Transport = &http.Transport{
-			TLSClientConfig: cfg.TLSConfig(),
+			TLSClientConfig: tlsCfg,
 		}
 	}
 	return &websocket.DialOptions{
@@ -421,32 +494,37 @@ func DialKongRelay(ctx context.Context, cfg Config, targetHostID string) (net.Co
 // is non-destructive (unlike coder/websocket.NetConn, which permanently closes the WebSocket
 // when net/http.Server aborts a pending read with a past deadline during Hijack).
 type relayNetConn struct {
-	ws      *websocket.Conn
-	cancel  context.CancelFunc
-	readCh  chan []byte
-	readErr error
-	errOnce sync.Once
-	eofCh   chan struct{}
+	ws        *websocket.Conn
+	cancel    context.CancelFunc
+	readCh    chan []byte
+	readErr   error
+	errOnce   sync.Once
+	eofCh     chan struct{}
+	readMu    sync.Mutex
+	pending   []byte
+	deadlines relayConnDeadlines
+	writeMu   sync.Mutex
+	closeOnce sync.Once
+}
 
-	readMu     sync.Mutex
-	pending    []byte
+type relayConnDeadlines struct {
 	deadlineMu sync.Mutex
 	readDL     time.Time
 	writeDL    time.Time
 	dlChanged  chan struct{}
-	writeMu    sync.Mutex
-	closeOnce  sync.Once
 }
 
 func newRelayNetConn(ws *websocket.Conn) *relayNetConn {
 	ws.SetReadLimit(-1)
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &relayNetConn{
-		ws:        ws,
-		cancel:    cancel,
-		readCh:    make(chan []byte, 64),
-		eofCh:     make(chan struct{}),
-		dlChanged: make(chan struct{}),
+		ws:     ws,
+		cancel: cancel,
+		readCh: make(chan []byte, 64),
+		eofCh:  make(chan struct{}),
+		deadlines: relayConnDeadlines{
+			dlChanged: make(chan struct{}),
+		},
 	}
 	go c.readLoop(ctx)
 	return c
@@ -488,13 +566,16 @@ func (c *relayNetConn) Read(p []byte) (int, error) {
 	if len(c.pending) > 0 {
 		n := copy(p, c.pending)
 		c.pending = c.pending[n:]
+		if len(c.pending) == 0 {
+			c.pending = nil
+		}
 		return n, nil
 	}
 	for {
-		c.deadlineMu.Lock()
-		dl := c.readDL
-		dlCh := c.dlChanged
-		c.deadlineMu.Unlock()
+		c.deadlines.deadlineMu.Lock()
+		dl := c.deadlines.readDL
+		dlCh := c.deadlines.dlChanged
+		c.deadlines.deadlineMu.Unlock()
 
 		var timer *time.Timer
 		var timerCh <-chan time.Time
@@ -551,9 +632,9 @@ func (c *relayNetConn) Write(p []byte) (int, error) {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	c.deadlineMu.Lock()
-	dl := c.writeDL
-	c.deadlineMu.Unlock()
+	c.deadlines.deadlineMu.Lock()
+	dl := c.deadlines.writeDL
+	c.deadlines.deadlineMu.Unlock()
 
 	var wCtx context.Context
 	var cancel context.CancelFunc
@@ -593,18 +674,18 @@ func (c *relayNetConn) SetDeadline(t time.Time) error {
 }
 
 func (c *relayNetConn) SetReadDeadline(t time.Time) error {
-	c.deadlineMu.Lock()
-	c.readDL = t
-	close(c.dlChanged)
-	c.dlChanged = make(chan struct{})
-	c.deadlineMu.Unlock()
+	c.deadlines.deadlineMu.Lock()
+	c.deadlines.readDL = t
+	close(c.deadlines.dlChanged)
+	c.deadlines.dlChanged = make(chan struct{})
+	c.deadlines.deadlineMu.Unlock()
 	return nil
 }
 
 func (c *relayNetConn) SetWriteDeadline(t time.Time) error {
-	c.deadlineMu.Lock()
-	c.writeDL = t
-	c.deadlineMu.Unlock()
+	c.deadlines.deadlineMu.Lock()
+	c.deadlines.writeDL = t
+	c.deadlines.deadlineMu.Unlock()
 	return nil
 }
 

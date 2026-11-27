@@ -34,21 +34,21 @@ func (m *ExtensionManager) RegisterDriver(drv ExtensionRuntimeDriver) {
 	if id == "" {
 		return
 	}
-	m.driversMu.Lock()
-	if m.drivers == nil {
-		m.drivers = make(map[string]ExtensionRuntimeDriver)
+	m.rtHooks.driversMu.Lock()
+	if m.rtHooks.drivers == nil {
+		m.rtHooks.drivers = make(map[string]ExtensionRuntimeDriver)
 	}
-	m.drivers[id] = drv
-	m.driversMu.Unlock()
+	m.rtHooks.drivers[id] = drv
+	m.rtHooks.driversMu.Unlock()
 }
 
 func (m *ExtensionManager) driver(id string) ExtensionRuntimeDriver {
 	if m == nil {
 		return nil
 	}
-	m.driversMu.RLock()
-	drv := m.drivers[strings.TrimSpace(id)]
-	m.driversMu.RUnlock()
+	m.rtHooks.driversMu.RLock()
+	drv := m.rtHooks.drivers[strings.TrimSpace(id)]
+	m.rtHooks.driversMu.RUnlock()
 	return drv
 }
 
@@ -56,13 +56,13 @@ func (m *ExtensionManager) driversSnapshot() map[string]ExtensionRuntimeDriver {
 	if m == nil {
 		return nil
 	}
-	m.driversMu.RLock()
-	defer m.driversMu.RUnlock()
-	if len(m.drivers) == 0 {
+	m.rtHooks.driversMu.RLock()
+	defer m.rtHooks.driversMu.RUnlock()
+	if len(m.rtHooks.drivers) == 0 {
 		return nil
 	}
-	cp := make(map[string]ExtensionRuntimeDriver, len(m.drivers))
-	for k, v := range m.drivers {
+	cp := make(map[string]ExtensionRuntimeDriver, len(m.rtHooks.drivers))
+	for k, v := range m.rtHooks.drivers {
 		cp[k] = v
 	}
 	return cp

@@ -629,7 +629,7 @@ func (m *ExtensionManager) fetchRyugiReviewSummary(
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Ryugi-Project", url.QueryEscape(projectRoot))
-	client := *m.httpObserveCl
+	client := *m.rtHooks.httpObserveCl
 	client.Timeout = 2 * time.Second
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)

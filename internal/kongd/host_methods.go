@@ -46,14 +46,14 @@ func (s *Server) broadcastHostsChanged(listOut HostsListOutput) {
 	s.mu.Lock()
 	s.broadcastAllLocked("hosts_changed", publicList)
 	s.mu.Unlock()
-	if s.peerHub != nil {
-		go s.peerHub.Reconcile()
+	if s.transports.peerHub != nil {
+		go s.transports.peerHub.Reconcile()
 	}
 }
 
 func (s *Server) registerHostMethods() {
 	s.RegisterMethod("hosts.list", "List configured remote Kong hosts from the overlay directory.", false, func(_ context.Context, p Principal, _ json.RawMessage) (any, *APIError) {
-		out, err := s.hosts.list(sameUserManagement(p))
+		out, err := s.transports.hosts.list(sameUserManagement(p))
 		if err != nil {
 			return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
 		}
@@ -75,7 +75,7 @@ func (s *Server) registerHostMethods() {
 		if hid := strings.TrimSpace(record.HostID); hid != "" && s.hostID != "" && strings.EqualFold(hid, strings.TrimSpace(s.hostID)) {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "cannot add the local server as a remote host")
 		}
-		saved, listOut, changed, err := s.hosts.put(record, sameUserManagement(p))
+		saved, listOut, changed, err := s.transports.hosts.put(record, sameUserManagement(p))
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
@@ -107,7 +107,7 @@ func (s *Server) registerHostMethods() {
 		var removedTailscaleHostID string
 		var removedICloudHostID string
 		var removedICloudOnline bool
-		if before, lErr := s.hosts.list(false); lErr == nil {
+		if before, lErr := s.transports.hosts.list(false); lErr == nil {
 			id := strings.TrimSpace(in.ID)
 			label := strings.TrimSpace(in.Label)
 			for _, rec := range before.Hosts {
@@ -117,9 +117,9 @@ func (s *Server) registerHostMethods() {
 					}
 					if peerSourceForHostRecord(rec) == "icloud" && strings.TrimSpace(rec.HostID) != "" {
 						removedICloudHostID = strings.TrimSpace(rec.HostID)
-						if s.peerHub != nil {
-							_, okByID := s.peerHub.PeerClient(rec.ID)
-							_, okByHost := s.peerHub.PeerClient(removedICloudHostID)
+						if s.transports.peerHub != nil {
+							_, okByID := s.transports.peerHub.PeerClient(rec.ID)
+							_, okByHost := s.transports.peerHub.PeerClient(removedICloudHostID)
 							removedICloudOnline = okByID || okByHost
 						}
 					}
@@ -127,7 +127,7 @@ func (s *Server) registerHostMethods() {
 				}
 			}
 		}
-		removed, listOut, changed, err := s.hosts.remove(in.ID, in.Label, sameUserManagement(p))
+		removed, listOut, changed, err := s.transports.hosts.remove(in.ID, in.Label, sameUserManagement(p))
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
@@ -169,7 +169,7 @@ func (s *Server) registerHostMethods() {
 		if hid := strings.TrimSpace(rec.HostID); hid != "" && s.hostID != "" && strings.EqualFold(hid, strings.TrimSpace(s.hostID)) {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "cannot pair the local server with itself")
 		}
-		saved, listOut, changed, err := s.hosts.put(rec, sameUserManagement(p))
+		saved, listOut, changed, err := s.transports.hosts.put(rec, sameUserManagement(p))
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
@@ -212,15 +212,15 @@ func (s *Server) registerHostMethods() {
 		}()
 		go func() {
 			defer wg.Done()
-			if s.tailnet != nil {
-				list, _ := s.tailnet.DiscoverPeers(tailscaleCtx)
+			if s.transports.tailnet != nil {
+				list, _ := s.transports.tailnet.DiscoverPeers(tailscaleCtx)
 				tsList = list
 			}
 		}()
 		wg.Wait()
 
 		var saved []HostRecord
-		if listed, err := s.hosts.list(sameUserManagement(p)); err == nil {
+		if listed, err := s.transports.hosts.list(sameUserManagement(p)); err == nil {
 			saved = listed.Hosts
 		}
 		hosts := mergeAndFilterDiscoveredHosts(s.hostID, saved, tsList, lanList)

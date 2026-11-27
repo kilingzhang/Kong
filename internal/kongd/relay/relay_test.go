@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 func TestParseRelayURL(t *testing.T) {
@@ -155,5 +157,119 @@ func TestRelayNetConnWriteDeadline(t *testing.T) {
 	}
 	if _, err := cConn.Write([]byte("ok")); err != nil {
 		t.Fatalf("Write after clearing deadline: %v", err)
+	}
+}
+
+func TestKongRelayDeadHostPingAndStaleSendAcceptEvictionAndLargeSplice(t *testing.T) {
+	srv := NewServer("tok", nil)
+	srv.hostPingInterval = 25 * time.Millisecond
+	srv.hostPingTimeout = 25 * time.Millisecond
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Half-open registered host that never runs a read loop gets evicted by ping timeout.
+	relayURL := strings.Replace(ts.URL, "http://", "kong-relay://tok@", 1) + "?insecure=1"
+	cfg, err := ParseURL(relayURL)
+	if err != nil {
+		t.Fatalf("ParseURL: %v", err)
+	}
+	hostID := "hostid:dead-ping"
+	wsURL := strings.Replace(ts.URL, "http://", "ws://", 1) + "/relay/host?host_id=" + hostID
+	ws, _, err := websocket.Dial(context.Background(), wsURL, relayDialOptions(cfg))
+	if err != nil {
+		t.Fatalf("Dial host: %v", err)
+	}
+	defer ws.CloseNow()
+
+	evicted := false
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.mu.Lock()
+		_, exists := srv.hosts[hostID]
+		srv.mu.Unlock()
+		if !exists {
+			evicted = true
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !evicted {
+		t.Fatalf("expected unreadable half-open host %s to be evicted via ping timeout", hostID)
+	}
+
+	// 2. Active host + large 128KB direct-splice round-trip.
+	hostCtx, cancelHost := context.WithCancel(context.Background())
+	defer cancelHost()
+	ready := make(chan struct{})
+	go func() {
+		_ = RunHostSession(hostCtx, cfg, "hostid:splice-ok", func() {
+			select {
+			case <-ready:
+			default:
+				close(ready)
+			}
+		}, func(conn net.Conn) {
+			defer conn.Close()
+			_, _ = io.Copy(conn, conn)
+		})
+	}()
+	select {
+	case <-ready:
+	case <-time.After(3 * time.Second):
+		t.Fatal("host ready timeout")
+	}
+
+	dCtx, dCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer dCancel()
+	cConn, err := DialKongRelay(dCtx, cfg, "hostid:splice-ok")
+	if err != nil {
+		t.Fatalf("DialKongRelay: %v", err)
+	}
+	defer cConn.Close()
+	payload := bytes.Repeat([]byte("kong-relay-splice-"), 8192)
+	errCh := make(chan error, 1)
+	go func() {
+		_, wErr := cConn.Write(payload)
+		if uc, ok := cConn.(interface{ CloseWrite() error }); ok {
+			_ = uc.CloseWrite()
+		}
+		errCh <- wErr
+	}()
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(cConn, got); err != nil {
+		t.Fatalf("ReadFull spliced payload: %v", err)
+	}
+	if wErr := <-errCh; wErr != nil {
+		t.Fatalf("Write payload: %v", wErr)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatal("spliced 128KB payload mismatch")
+	}
+
+	// 3. Failed sendAccept evicts the stale registered host immediately.
+	staleWS, _, err := websocket.Dial(context.Background(), strings.Replace(ts.URL, "http://", "ws://", 1)+"/relay/host?host_id=hostid:tmp-unused", relayDialOptions(cfg))
+	if err != nil {
+		t.Fatalf("Dial stale WS: %v", err)
+	}
+	_ = staleWS.CloseNow()
+	srv.mu.Lock()
+	srv.hosts["hostid:stale-accept"] = &registeredHost{
+		hostID: "hostid:stale-accept",
+		ws:     staleWS,
+		closed: make(chan struct{}),
+	}
+	srv.mu.Unlock()
+	if dConn, dErr := DialKongRelay(dCtx, cfg, "hostid:stale-accept"); dErr == nil {
+		defer dConn.Close()
+		var buf [16]byte
+		if _, rErr := dConn.Read(buf[:]); rErr == nil {
+			t.Fatal("expected stale host conn read to fail after sendAccept error")
+		}
+	}
+	srv.mu.Lock()
+	_, stillExists := srv.hosts["hostid:stale-accept"]
+	srv.mu.Unlock()
+	if stillExists {
+		t.Fatal("expected failed sendAccept to evict hostid:stale-accept")
 	}
 }

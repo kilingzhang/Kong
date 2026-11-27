@@ -1,6 +1,7 @@
 package kongd
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"math"
@@ -12,15 +13,15 @@ import (
 )
 
 const (
-	remoteHostRTPClockRate        = 90000
-	remoteHostRTPMinFrameWait     = 120 * time.Millisecond
-	remoteHostRTPMaxFrameWaitCap  = 1500 * time.Millisecond
-	remoteHostRTPMinBuckets       = 6
-	remoteHostRTPMaxBucketsCap    = 64
-	remoteHostRTPDefaultMTU       = 1180
-	remoteHostRTPMinDatagramMTU   = 512
-	remoteHostFECGroupSize        = 4
-	remoteHostFECHeaderSize       = 6
+	remoteHostRTPClockRate       = 90000
+	remoteHostRTPMinFrameWait    = 120 * time.Millisecond
+	remoteHostRTPMaxFrameWaitCap = 1500 * time.Millisecond
+	remoteHostRTPMinBuckets      = 6
+	remoteHostRTPMaxBucketsCap   = 64
+	remoteHostRTPDefaultMTU      = 1180
+	remoteHostRTPMinDatagramMTU  = 512
+	remoteHostFECGroupSize       = 4
+	remoteHostFECHeaderSize      = 6
 )
 
 // avccToAnnexB converts 4-byte length-prefixed NAL units (Apple VideoToolbox
@@ -49,30 +50,30 @@ func avccToAnnexB(data []byte) []byte {
 // start codes) into 4-byte length-prefixed NAL units expected by Apple
 // VideoToolbox VTDecompressionSession.
 func annexBToAVCC(data []byte) []byte {
-	if len(data) == 0 {
+	if len(data) < 3 {
 		return nil
 	}
 	out := make([]byte, 0, len(data)+16)
 	nalStart := -1
-	i := 0
-	for i < len(data) {
-		scLen := 0
-		if i+3 < len(data) && data[i] == 0 && data[i+1] == 0 && data[i+2] == 0 && data[i+3] == 1 {
-			scLen = 4
-		} else if i+2 < len(data) && data[i] == 0 && data[i+1] == 0 && data[i+2] == 1 {
-			scLen = 3
+	pos := 0
+	startCode3 := []byte{0, 0, 1}
+	for pos <= len(data)-3 {
+		rel := bytes.Index(data[pos:], startCode3)
+		if rel < 0 {
+			break
 		}
-		if scLen > 0 {
-			if nalStart >= 0 && i > nalStart {
-				nalu := data[nalStart:i]
-				out = binary.BigEndian.AppendUint32(out, uint32(len(nalu)))
-				out = append(out, nalu...)
-			}
-			i += scLen
-			nalStart = i
-			continue
+		idx := pos + rel
+		nalEnd := idx
+		if idx > 0 && data[idx-1] == 0 && (nalStart < 0 || idx-1 >= nalStart) {
+			nalEnd = idx - 1
 		}
-		i++
+		if nalStart >= 0 && nalEnd > nalStart {
+			nalu := data[nalStart:nalEnd]
+			out = binary.BigEndian.AppendUint32(out, uint32(len(nalu)))
+			out = append(out, nalu...)
+		}
+		pos = idx + 3
+		nalStart = pos
 	}
 	if nalStart >= 0 && nalStart < len(data) {
 		nalu := data[nalStart:]
@@ -138,13 +139,17 @@ func (p *remoteHostRTPPayloader) Packetize(mtu uint16, avccFrame []byte) [][]byt
 }
 
 type rtpFrameBucket struct {
-	timestamp uint32
-	firstSeen time.Time
-	packets   map[uint16]*rtp.Packet
-	hasMarker bool
-	markerSeq uint16
-	minSeq    uint16
-	hasMinSeq bool
+	timestamp      uint32
+	firstSeen      time.Time
+	packets        map[uint16]*rtp.Packet
+	hasMarker      bool
+	markerSeq      uint16
+	minSeq         uint16
+	hasMinSeq      bool
+	cachedForCount int
+	cachedFrame    RemoteHostFrame
+	hasCachedFrame bool
+	cachedValid    bool
 }
 
 // remoteHostRTPReassembler collects out-of-order and NACK-retransmitted RTP
@@ -246,6 +251,7 @@ func (r *remoteHostRTPReassembler) Push(pkt *rtp.Packet) (frames []RemoteHostFra
 	cloned := *pkt
 	cloned.Payload = append([]byte(nil), pkt.Payload...)
 	b.packets[pkt.SequenceNumber] = &cloned
+	b.hasCachedFrame = false
 	if !b.hasMinSeq || seqBefore(pkt.SequenceNumber, b.minSeq) {
 		b.minSeq = pkt.SequenceNumber
 		b.hasMinSeq = true
@@ -278,7 +284,16 @@ func (r *remoteHostRTPReassembler) Push(pkt *rtp.Packet) (frames []RemoteHostFra
 		}
 		startSeq, ok := r.frameStartSeq(cur, tss)
 		if ok && cur.hasMarker && r.bucketComplete(cur, startSeq, cur.markerSeq) {
-			frame, err := r.assembleBucket(cur, startSeq, cur.markerSeq)
+			var frame RemoteHostFrame
+			var err error
+			if startSeq == cur.minSeq && cur.hasCachedFrame && cur.cachedForCount == len(cur.packets) {
+				frame = cur.cachedFrame
+				if !cur.cachedValid {
+					err = errors.New("remotehost rtp: invalid cached frame")
+				}
+			} else {
+				frame, err = r.assembleBucket(cur, startSeq, cur.markerSeq)
+			}
 			delete(r.buckets, ts)
 			r.lastDoneTS = ts
 			r.lastDoneSeq = cur.markerSeq
@@ -300,7 +315,17 @@ func (r *remoteHostRTPReassembler) Push(pkt *rtp.Packet) (frames []RemoteHostFra
 		if r.hasNextStart && cur.hasMinSeq && seqBefore(r.nextStartSeq, cur.minSeq) &&
 			r.findCompleteKeyframeIndex(tss, idx) == idx {
 			r.hasNextStart = false
-			if frame, err := r.assembleBucket(cur, cur.minSeq, cur.markerSeq); err == nil && len(frame.Data) > 0 {
+			var frame RemoteHostFrame
+			var err error
+			if cur.hasCachedFrame && cur.cachedForCount == len(cur.packets) {
+				frame = cur.cachedFrame
+				if !cur.cachedValid {
+					err = errors.New("remotehost rtp: invalid cached frame")
+				}
+			} else {
+				frame, err = r.assembleBucket(cur, cur.minSeq, cur.markerSeq)
+			}
+			if err == nil && len(frame.Data) > 0 {
 				delete(r.buckets, ts)
 				r.lastDoneTS = ts
 				r.lastDoneSeq = cur.markerSeq
@@ -364,6 +389,12 @@ func (r *remoteHostRTPReassembler) findCompleteKeyframeIndex(sortedTS []uint32, 
 		if b == nil || !b.hasMinSeq || !b.hasMarker {
 			continue
 		}
+		if b.hasCachedFrame && b.cachedForCount == len(b.packets) {
+			if b.cachedValid && b.cachedFrame.Keyframe && len(b.cachedFrame.Data) > 0 {
+				return j
+			}
+			continue
+		}
 		first := b.packets[b.minSeq]
 		if first == nil || !r.isPartitionHead(first.Payload) {
 			continue
@@ -371,7 +402,12 @@ func (r *remoteHostRTPReassembler) findCompleteKeyframeIndex(sortedTS []uint32, 
 		if !r.bucketComplete(b, b.minSeq, b.markerSeq) {
 			continue
 		}
-		if frame, err := r.assembleBucket(b, b.minSeq, b.markerSeq); err == nil && frame.Keyframe && len(frame.Data) > 0 {
+		frame, err := r.assembleBucket(b, b.minSeq, b.markerSeq)
+		b.hasCachedFrame = true
+		b.cachedForCount = len(b.packets)
+		b.cachedValid = err == nil && len(frame.Data) > 0
+		b.cachedFrame = frame
+		if b.cachedValid && frame.Keyframe {
 			return j
 		}
 	}
@@ -492,19 +528,6 @@ func (r *remoteHostRTPReassembler) assembleBucket(b *rtpFrameBucket, startSeq, e
 
 // --- Lightweight XOR FEC (0-RTT Single-Packet Recovery) ---
 
-// encodeRemoteHostFECPacket computes one XOR parity packet protecting `count`
-// sequence-contiguous marshaled RTP packets starting at `baseSeq`.
-// Wire layout:
-//
-//	[0:2] baseSeq (big-endian uint16)
-//	[2]   count   (uint8, 2..16)
-//	[3]   reserved (0)
-//	[4:6] lenXor  (big-endian uint16, XOR of each RTP packet's byte length)
-//	[6:]  xorBody (XOR of all raw RTP packet bytes, zero-padded to maxLen)
-func encodeRemoteHostFECPacket(baseSeq uint16, pkts [][]byte) []byte {
-	return encodeRemoteHostCauchyFECPacket(baseSeq, 0, pkts)
-}
-
 type remoteHostFECEntry struct {
 	baseSeq   uint16
 	count     int
@@ -527,13 +550,39 @@ type remoteHostFECDecoder struct {
 	fecRing        [64]remoteHostFECEntry
 	fecPos         int
 	activeFECCount int
+	maxSeq         uint16
+	hasMaxSeq      bool
 }
 
 func newRemoteHostFECDecoder() *remoteHostFECDecoder {
 	return &remoteHostFECDecoder{}
 }
 
+func (d *remoteHostFECDecoder) expireStaleFEC() {
+	if !d.hasMaxSeq || d.activeFECCount == 0 {
+		return
+	}
+	for i := range d.fecRing {
+		e := &d.fecRing[i]
+		if e.used || e.count < 2 || len(e.body) == 0 {
+			continue
+		}
+		lastSeq := e.baseSeq + uint16(e.count) - 1
+		if seqBefore(lastSeq+128, d.maxSeq) {
+			e.used = true
+			e.body = nil
+			if d.activeFECCount > 0 {
+				d.activeFECCount--
+			}
+		}
+	}
+}
+
 func (d *remoteHostFECDecoder) RecordRTP(seq uint16, raw []byte) [][]byte {
+	if !d.hasMaxSeq || seqBefore(d.maxSeq, seq) {
+		d.maxSeq = seq
+		d.hasMaxSeq = true
+	}
 	slot := &d.rtpRing[seq&0x1ff]
 	if slot.ok && slot.seq == seq {
 		return nil
@@ -577,28 +626,51 @@ func (d *remoteHostFECDecoder) PushFEC(fecRaw []byte) [][]byte {
 }
 
 func (d *remoteHostFECDecoder) tryRecover() [][]byte {
+	d.expireStaleFEC()
 	if d.activeFECCount == 0 {
 		return nil
 	}
 	var recovered [][]byte
-	// Group active parity entries by (baseSeq, count) so multi-row GF(256)
-	// Cauchy equations over the same window are solved simultaneously!
+	// Group active parity entries by (baseSeq, count) on stack arrays so
+	// recovery avoids per-packet map allocations.
 	type groupKey struct {
 		baseSeq uint16
 		count   int
 	}
-	groups := make(map[groupKey][]*remoteHostFECEntry)
+	var groupKeys [64]groupKey
+	var groupEntries [64][5]*remoteHostFECEntry
+	var groupCounts [64]int
+	numGroups := 0
 	for i := range d.fecRing {
 		e := &d.fecRing[i]
 		if e.used || e.count < 2 || len(e.body) == 0 {
 			continue
 		}
 		k := groupKey{baseSeq: e.baseSeq, count: e.count}
-		groups[k] = append(groups[k], e)
+		gIdx := -1
+		for gi := 0; gi < numGroups; gi++ {
+			if groupKeys[gi] == k {
+				gIdx = gi
+				break
+			}
+		}
+		if gIdx < 0 {
+			gIdx = numGroups
+			groupKeys[gIdx] = k
+			numGroups++
+		}
+		cnt := groupCounts[gIdx]
+		if cnt < len(groupEntries[gIdx]) {
+			groupEntries[gIdx][cnt] = e
+			groupCounts[gIdx] = cnt + 1
+		}
 	}
 
-	for gk, entries := range groups {
-		var missingCols []int
+	for gi := 0; gi < numGroups; gi++ {
+		gk := groupKeys[gi]
+		entries := groupEntries[gi][:groupCounts[gi]]
+		var missingBuf [16]int
+		missingCols := missingBuf[:0]
 		for col := 0; col < gk.count; col++ {
 			s := gk.baseSeq + uint16(col)
 			slot := &d.rtpRing[s&0x1ff]
@@ -610,6 +682,7 @@ func (d *remoteHostFECDecoder) tryRecover() [][]byte {
 			for _, e := range entries {
 				if !e.used {
 					e.used = true
+					e.body = nil
 					if d.activeFECCount > 0 {
 						d.activeFECCount--
 					}
@@ -618,11 +691,12 @@ func (d *remoteHostFECDecoder) tryRecover() [][]byte {
 			continue
 		}
 		// Deduplicate distinct parity rows available for this window.
-		seenRow := make(map[byte]bool, len(entries))
-		var eqs []*remoteHostFECEntry
+		var seenRow [5]bool
+		var eqBuf [5]*remoteHostFECEntry
+		eqs := eqBuf[:0]
 		maxBodyLen := 0
 		for _, e := range entries {
-			if seenRow[e.parityRow] {
+			if int(e.parityRow) >= len(seenRow) || seenRow[e.parityRow] {
 				continue
 			}
 			seenRow[e.parityRow] = true

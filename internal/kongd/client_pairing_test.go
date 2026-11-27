@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestPairingBundleEncodeParseAndMultiEndpointExchange(t *testing.T) {
@@ -158,5 +160,50 @@ func TestApplyHostsPairMetadataPinsIdentityAndFiltersEndpoints(t *testing.T) {
 		HostID: "hostid:target",
 	}); err == nil {
 		t.Fatal("expected mismatched paired host identity to be rejected")
+	}
+}
+
+func TestExchangePairingBundleEarlyWinSkipsSlowEndpoint(t *testing.T) {
+	nonce := strings.Repeat("d", 64)
+	credential := strings.Repeat("e", 64)
+	fp := "sha256:" + strings.Repeat("1", 64)
+
+	fast := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(PairExchangeResult{
+			Token: credential,
+			Host: HostCard{
+				HostID:         "host-early",
+				Label:          "Fast Host",
+				Endpoints:      []string{"https://192.168.1.50:8421"},
+				TLSFingerprint: fp,
+			},
+		})
+	}))
+	defer fast.Close()
+
+	var slowHits atomic.Int32
+	slow := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slowHits.Add(1)
+		time.Sleep(2 * time.Second)
+	}))
+	defer slow.Close()
+
+	start := time.Now()
+	rec, err := exchangePairingBundleWithClient(context.Background(), PairingBundle{
+		Version:   2,
+		HostID:    "host-early",
+		Label:     "Fast Host",
+		Endpoints: []string{fast.URL, slow.URL},
+		TLSFP:     fp,
+		Token:     nonce,
+	}, "Kong Mobile", fast.Client())
+	if err != nil {
+		t.Fatalf("exchangePairingBundleWithClient: %v", err)
+	}
+	if time.Since(start) > 180*time.Millisecond {
+		t.Fatalf("expected early win faster than stagger, took %v", time.Since(start))
+	}
+	if rec.Token != credential || slowHits.Load() != 0 {
+		t.Fatalf("expected fast token and zero slow endpoint dials, got token=%q slowHits=%d", rec.Token, slowHits.Load())
 	}
 }

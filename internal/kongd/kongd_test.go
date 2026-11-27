@@ -487,7 +487,7 @@ func startInProcessExitEmptyServer(t *testing.T, overrides exitEmptyTiming) (Con
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.exitEmptyOverrides = overrides
+	srv.lifecycle.exitEmptyOverrides = overrides
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)

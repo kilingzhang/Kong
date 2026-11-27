@@ -20,6 +20,7 @@ const (
 	irohProxyProbeTimeout    = 2500 * time.Millisecond
 	irohDirectTieBreakBias   = 15 * time.Millisecond
 	irohProxyCacheTTL        = 10 * time.Second
+	sysIrohProxyCacheTTL     = 15 * time.Second
 	irohHighRelayLatencyMs   = 250
 	irohMaxRelayProbeTargets = 8
 )
@@ -86,7 +87,24 @@ func ClassifyIrohDirectAddrs(addrs []string) (publicAddrs []string, fakeIPTUN bo
 // FilterPublishableIrohDirectAddrs removes Fake-IP TUN addresses (198.18.0.0/15)
 // and loopback addresses that are unreachable from remote peers so they are never
 // advertised in iCloud Mesh cards or pairing bundles.
-func FilterPublishableIrohDirectAddrs(addrs []string) []string {
+func isUnpublishableIrohDirectAddr(addr netip.Addr) bool {
+	return isUndialableIrohDirectAddr(addr) || addr.Unmap().IsLoopback()
+}
+
+func isUndialableIrohDirectAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if !addr.IsValid() {
+		return false
+	}
+	return isFakeIPAddress(addr) ||
+		rfc6598CGNATPrefix.Contains(addr) ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified()
+}
+
+func filterIrohDirectAddrs(addrs []string, reject func(netip.Addr) bool) []string {
 	cleaned := uniqueTrimmedStrings(addrs)
 	if len(cleaned) == 0 {
 		return nil
@@ -99,12 +117,22 @@ func FilterPublishableIrohDirectAddrs(addrs []string) []string {
 		} else if ip, err := netip.ParseAddr(raw); err == nil {
 			addr = ip
 		}
-		if addr.IsValid() && (isFakeIPAddress(addr) || addr.IsLoopback()) {
+		if reject(addr) {
 			continue
 		}
 		out = append(out, raw)
 	}
 	return out
+}
+
+func FilterPublishableIrohDirectAddrs(addrs []string) []string {
+	return filterIrohDirectAddrs(addrs, isUnpublishableIrohDirectAddr)
+}
+
+// FilterDialableIrohDirectAddrs strips CGNAT, Fake-IP TUN, link-local,
+// multicast, and unspecified hints while keeping loopback for local tests.
+func FilterDialableIrohDirectAddrs(addrs []string) []string {
+	return filterIrohDirectAddrs(addrs, isUndialableIrohDirectAddr)
 }
 
 func normalizeRelayHostKey(raw string) string {
@@ -125,6 +153,7 @@ var (
 	adaptiveIrohProxyCacheMu sync.Mutex
 	//archlint:allow ARCH-GLOBAL-MAP bounded TTL cache of probed relay proxy URLs
 	adaptiveIrohProxyCache = map[string]adaptiveIrohProxyCacheEntry{}
+	sysIrohProxyCache      sysIrohProxyCacheEntry
 )
 
 type adaptiveIrohProxyCacheEntry struct {
@@ -132,9 +161,16 @@ type adaptiveIrohProxyCacheEntry struct {
 	expiresAt time.Time
 }
 
+type sysIrohProxyCacheEntry struct {
+	proxies   []string
+	expiresAt time.Time
+	loaded    bool
+}
+
 func invalidateAdaptiveIrohProxyCache() {
 	adaptiveIrohProxyCacheMu.Lock()
 	clear(adaptiveIrohProxyCache)
+	sysIrohProxyCache = sysIrohProxyCacheEntry{}
 	adaptiveIrohProxyCacheMu.Unlock()
 }
 
@@ -236,11 +272,32 @@ func discoverEnvIrohProxies() []string {
 	return out
 }
 
+func cachedSystemIrohProxies() []string {
+	now := time.Now()
+	adaptiveIrohProxyCacheMu.Lock()
+	if sysIrohProxyCache.loaded && now.Before(sysIrohProxyCache.expiresAt) {
+		cached := append([]string(nil), sysIrohProxyCache.proxies...)
+		adaptiveIrohProxyCacheMu.Unlock()
+		return cached
+	}
+	adaptiveIrohProxyCacheMu.Unlock()
+
+	sysProxies := discoverSystemIrohProxies()
+	adaptiveIrohProxyCacheMu.Lock()
+	sysIrohProxyCache = sysIrohProxyCacheEntry{
+		proxies:   append([]string(nil), sysProxies...),
+		expiresAt: time.Now().Add(sysIrohProxyCacheTTL),
+		loaded:    true,
+	}
+	adaptiveIrohProxyCacheMu.Unlock()
+	return sysProxies
+}
+
 // discoverIrohProxyCandidates merges environment and OS system HTTP(S) proxy
 // settings into a deduplicated candidate list.
 func discoverIrohProxyCandidates() []string {
 	envProxies := discoverEnvIrohProxies()
-	sysProxies := discoverSystemIrohProxies()
+	sysProxies := cachedSystemIrohProxies()
 	out := make([]string, 0, len(envProxies)+len(sysProxies))
 	seen := make(map[string]struct{}, len(envProxies)+len(sysProxies))
 	for _, list := range [][]string{envProxies, sysProxies} {
@@ -271,11 +328,8 @@ func resolveAdaptiveIrohProxy(ctx context.Context, customRelayURL string, disabl
 	if flag.Lookup("test.v") != nil && strings.TrimSpace(customRelayURL) == "" {
 		return ""
 	}
-	candidates := discoverIrohProxyCandidates()
-	if len(candidates) == 0 {
-		return ""
-	}
-	cacheKey := strings.Join(targets, "|") + "::" + strings.Join(candidates, "|")
+	envProxies := discoverEnvIrohProxies()
+	cacheKey := strings.Join(targets, "|") + "::" + strings.Join(envProxies, "|")
 	now := time.Now()
 	adaptiveIrohProxyCacheMu.Lock()
 	if entry, ok := adaptiveIrohProxyCache[cacheKey]; ok && now.Before(entry.expiresAt) {
@@ -284,7 +338,11 @@ func resolveAdaptiveIrohProxy(ctx context.Context, customRelayURL string, disabl
 	}
 	adaptiveIrohProxyCacheMu.Unlock()
 
-	chosen := selectFastestIrohProxy(ctx, targets, candidates, nil)
+	candidates := discoverIrohProxyCandidates()
+	chosen := ""
+	if len(candidates) > 0 {
+		chosen = selectFastestIrohProxy(ctx, targets, candidates, nil)
+	}
 	adaptiveIrohProxyCacheMu.Lock()
 	adaptiveIrohProxyCache[cacheKey] = adaptiveIrohProxyCacheEntry{
 		proxyURL:  chosen,
@@ -461,10 +519,15 @@ func probeIrohRelayPath(ctx context.Context, targets []string, proxyURL string, 
 	for _, target := range targets {
 		go func(u string) {
 			start := time.Now()
-			req, err := http.NewRequestWithContext(raceCtx, http.MethodHead, u, nil)
+			cleanURL, authToken := splitRelayAuthToken(u)
+			probeURL := strings.TrimRight(cleanURL, "/") + "/ping"
+			req, err := http.NewRequestWithContext(raceCtx, http.MethodHead, probeURL, nil)
 			if err != nil {
 				ch <- singleResult{}
 				return
+			}
+			if authToken != "" {
+				req.Header.Set("Authorization", "Bearer "+authToken)
 			}
 			resp, err := client.Do(req)
 			if err != nil {

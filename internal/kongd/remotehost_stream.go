@@ -4,7 +4,9 @@ package kongd
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -13,8 +15,13 @@ import (
 	"time"
 )
 
-const remoteHostStreamQueueFrames = 16
+const remoteHostStreamQueueFrames = 6
 const remoteHostStreamQueueBytes = 16 << 20
+
+func remoteHostClipboardImageDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
 
 type remoteHostFastMove struct {
 	seq uint32
@@ -23,18 +30,16 @@ type remoteHostFastMove struct {
 
 // remoteHostViewer is one media connection for one viewer session.
 type remoteHostViewer struct {
-	mgr       *RemoteHostManager
-	sessionID string
-	subject   remoteHostSubject
-	ws        *WSConn
-	wsWriteMu sync.Mutex
-	rtp       *remoteHostRTPSender
-
-	q      chan RemoteHostFrame
-	audioQ chan RemoteHostFrame
-	closed chan struct{}
-	once   sync.Once
-
+	mgr             *RemoteHostManager
+	sessionID       string
+	subject         remoteHostSubject
+	ws              *WSConn
+	wsWriteMu       sync.Mutex
+	rtp             *remoteHostRTPSender
+	q               chan RemoteHostFrame
+	audioQ          chan RemoteHostFrame
+	closed          chan struct{}
+	once            sync.Once
 	mu              sync.Mutex
 	qBytes          int64
 	waitIDR         bool
@@ -48,7 +53,10 @@ type remoteHostViewer struct {
 	lastClipCount   int64
 	lastInputErrLog time.Time
 	lastKeyframeReq time.Time
+	fastMove        viewerFastMoveQueue
+}
 
+type viewerFastMoveQueue struct {
 	fastMoveMu  sync.Mutex
 	fastMoveSeq uint32
 	hasFastSeq  bool
@@ -145,21 +153,30 @@ func (v *remoteHostViewer) SendFrame(frame RemoteHostFrame) {
 				v.requestKeyframe()
 				return
 			}
+			goto enqueueCheck
 		}
 		if len(v.q) == 0 {
 			break
 		}
 	}
+enqueueCheck:
 	if v.waitIDR && frame.Codec.IsVideo() && !frame.Keyframe {
 		v.mu.Unlock()
+		if needKeyframe {
+			v.requestKeyframe()
+		}
 		return
 	}
-	v.qBytes += int64(len(frame.Data))
-	v.mu.Unlock()
 	select {
 	case v.q <- frame:
+		v.qBytes += int64(len(frame.Data))
 	default:
+		if frame.Codec.IsVideo() {
+			v.waitIDR = true
+			needKeyframe = true
+		}
 	}
+	v.mu.Unlock()
 	if needKeyframe {
 		v.requestKeyframe()
 	}
@@ -390,21 +407,25 @@ func (v *remoteHostViewer) metaLoop() {
 				continue
 			}
 			const remoteHostMaxInlineClipboardPNGBytes = 700 * 1024
+			imgDigest := ""
+			if lastCount >= 0 && len(snap.ImagePNG) > 0 && len(snap.ImagePNG) <= remoteHostMaxInlineClipboardPNGBytes {
+				imgDigest = remoteHostClipboardImageDigest(snap.ImagePNG)
+			}
 			v.mu.Lock()
 			v.lastClipCount = snap.ChangeCount
 			sendText := lastCount >= 0 && snap.Text != "" && snap.Text != v.lastClipPushed
-			imgB64 := ""
-			if lastCount >= 0 && len(snap.ImagePNG) > 0 && len(snap.ImagePNG) <= remoteHostMaxInlineClipboardPNGBytes {
-				imgB64 = base64.StdEncoding.EncodeToString(snap.ImagePNG)
-			}
-			sendImg := imgB64 != "" && imgB64 != v.lastClipImgHash
+			sendImg := imgDigest != "" && imgDigest != v.lastClipImgHash
 			if sendText {
 				v.lastClipPushed = snap.Text
 			}
 			if sendImg {
-				v.lastClipImgHash = imgB64
+				v.lastClipImgHash = imgDigest
 			}
 			v.mu.Unlock()
+			imgB64 := ""
+			if sendImg {
+				imgB64 = base64.StdEncoding.EncodeToString(snap.ImagePNG)
+			}
 			if sendText || sendImg {
 				payload := map[string]string{
 					"type": "clipboard.update", "session_id": v.sessionID,
@@ -480,13 +501,13 @@ func (v *remoteHostViewer) readLoop() {
 			continue
 		}
 		var msg struct {
-			Type        string              `json:"type"`
-			SessionID   string              `json:"session_id"`
-			LeaseID     string              `json:"lease_id"`
-			Seq         int64               `json:"seq"`
-			T           int64               `json:"t"`
-			Text        string              `json:"text"`
-			ImagePNGB64 string              `json:"image_png_b64"`
+			Type        string                 `json:"type"`
+			SessionID   string                 `json:"session_id"`
+			LeaseID     string                 `json:"lease_id"`
+			Seq         int64                  `json:"seq"`
+			T           int64                  `json:"t"`
+			Text        string                 `json:"text"`
+			ImagePNGB64 string                 `json:"image_png_b64"`
 			Events      []RemoteHostInputEvent `json:"events"`
 		}
 		if json.Unmarshal(payload, &msg) != nil {
@@ -509,8 +530,9 @@ func (v *remoteHostViewer) readLoop() {
 			}
 			if msg.ImagePNGB64 != "" {
 				if rawImg, dErr := base64.StdEncoding.DecodeString(msg.ImagePNGB64); dErr == nil && len(rawImg) > 0 {
+					imgDigest := remoteHostClipboardImageDigest(rawImg)
 					v.mu.Lock()
-					v.lastClipImgHash = msg.ImagePNGB64
+					v.lastClipImgHash = imgDigest
 					v.mu.Unlock()
 					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 					err := v.mgr.SetClipboardImage(ctx, v.subject, v.sessionID, msg.LeaseID, rawImg)
@@ -556,9 +578,8 @@ func (v *remoteHostViewer) readLoop() {
 					outPayload["text"] = snap.Text
 				}
 				if len(snap.ImagePNG) > 0 && len(snap.ImagePNG) <= 700*1024 {
-					b64 := base64.StdEncoding.EncodeToString(snap.ImagePNG)
-					v.lastClipImgHash = b64
-					outPayload["image_png_b64"] = b64
+					v.lastClipImgHash = remoteHostClipboardImageDigest(snap.ImagePNG)
+					outPayload["image_png_b64"] = base64.StdEncoding.EncodeToString(snap.ImagePNG)
 				}
 				v.mu.Unlock()
 				out, _ := json.Marshal(outPayload)
@@ -574,13 +595,13 @@ func (v *remoteHostViewer) readLoop() {
 			// newer post-click drag datagrams or concurrent scroll/key movements.
 			if msg.Seq > 0 {
 				wsSeq := uint32(msg.Seq)
-				v.fastMoveMu.Lock()
-				if !v.hasFastSeq || int32(wsSeq-v.fastMoveSeq) > 0 {
-					v.fastMoveSeq = wsSeq
-					v.hasFastSeq = true
+				v.fastMove.fastMoveMu.Lock()
+				if !v.fastMove.hasFastSeq || int32(wsSeq-v.fastMove.fastMoveSeq) > 0 {
+					v.fastMove.fastMoveSeq = wsSeq
+					v.fastMove.hasFastSeq = true
 				}
-				fch := v.fastMoveCh
-				v.fastMoveMu.Unlock()
+				fch := v.fastMove.fastMoveCh
+				v.fastMove.fastMoveMu.Unlock()
 				if fch != nil {
 					select {
 					case item := <-fch:
@@ -688,18 +709,18 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 					isRelay = pi.PathKind == "relay" || pi.RTTMs >= 100
 				}
 				fastMoveCh := make(chan remoteHostFastMove, 1)
-				viewer.fastMoveMu.Lock()
-				viewer.fastMoveCh = fastMoveCh
-				viewer.fastMoveMu.Unlock()
+				viewer.fastMove.fastMoveMu.Lock()
+				viewer.fastMove.fastMoveCh = fastMoveCh
+				viewer.fastMove.fastMoveMu.Unlock()
 				go func() {
 					for {
 						select {
 						case <-viewer.closed:
 							return
 						case item := <-fastMoveCh:
-							viewer.fastMoveMu.Lock()
-							stale := viewer.hasFastSeq && int32(item.seq-viewer.fastMoveSeq) < 0
-							viewer.fastMoveMu.Unlock()
+							viewer.fastMove.fastMoveMu.Lock()
+							stale := viewer.fastMove.hasFastSeq && int32(item.seq-viewer.fastMove.fastMoveSeq) < 0
+							viewer.fastMove.fastMoveMu.Unlock()
 							if stale {
 								continue
 							}
@@ -727,14 +748,14 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 						if !ok {
 							return
 						}
-						viewer.fastMoveMu.Lock()
-						if viewer.hasFastSeq && int32(seq-viewer.fastMoveSeq) <= 0 {
-							viewer.fastMoveMu.Unlock()
+						viewer.fastMove.fastMoveMu.Lock()
+						if viewer.fastMove.hasFastSeq && int32(seq-viewer.fastMove.fastMoveSeq) <= 0 {
+							viewer.fastMove.fastMoveMu.Unlock()
 							return
 						}
-						viewer.fastMoveSeq = seq
-						viewer.hasFastSeq = true
-						viewer.fastMoveMu.Unlock()
+						viewer.fastMove.fastMoveSeq = seq
+						viewer.fastMove.hasFastSeq = true
+						viewer.fastMove.fastMoveMu.Unlock()
 						// Coalesce to newest pointer coordinate without ever blocking datagram read.
 						select {
 						case <-fastMoveCh:

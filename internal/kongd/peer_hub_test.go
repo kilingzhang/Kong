@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/applecloud"
 )
 
 func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
@@ -374,11 +375,11 @@ func TestPeerHubForwardsRemoteAgentSessionEventsAndBatchReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal batch: %v", err)
 	}
-	srvB.agentSubMu.RLock()
-	for cc := range srvB.agentSubs[sessB.ID] {
+	srvB.agentSubState.agentSubMu.RLock()
+	for cc := range srvB.agentSubState.agentSubs[sessB.ID] {
 		cc.enqueueEvent("agent_session_events_batch", batchPayload)
 	}
-	srvB.agentSubMu.RUnlock()
+	srvB.agentSubState.agentSubMu.RUnlock()
 	batchEv := waitForNodeEvent(t, eventsA, "host:node-b", "agent_session_events_batch")
 	var gotBatch []agentsvc.SessionEvent
 	if err := json.Unmarshal(batchEv.Data, &gotBatch); err != nil {
@@ -394,9 +395,9 @@ func TestPeerHubForwardsRemoteAgentSessionEventsAndBatchReplay(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatalf("agent.session.detach over mesh: %v", err)
 	}
-	srvA.peerHub.mu.RLock()
-	remaining := len(srvA.peerHub.remoteSubs[peerRemoteAttachKey{nodeID: "host:node-b", sessionID: sessB.ID}])
-	srvA.peerHub.mu.RUnlock()
+	srvA.transports.peerHub.mu.RLock()
+	remaining := len(srvA.transports.peerHub.remoteSubs[peerRemoteAttachKey{nodeID: "host:node-b", sessionID: sessB.ID}])
+	srvA.transports.peerHub.mu.RUnlock()
 	if remaining != 0 {
 		t.Fatalf("expected 0 remaining remote subscribers after detach, got %d", remaining)
 	}
@@ -571,4 +572,502 @@ func TestPeerHubPrunesSelfHostRecordsAndExposesEndpoints(t *testing.T) {
 	var finalHosts HostsListOutput
 	_, _ = cliA.Call(ctx, "hosts.list", nil, &finalHosts)
 	t.Fatalf("expected stale self-loop record to be pruned; nodes=%+v hosts=%+v", finalNodes.Nodes, finalHosts.Hosts)
+}
+
+func TestPeerHubICloudAuthRefreshRaceAndManualRetry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	zone := newInMemoryMeshZone()
+	clientA := zone.client("apple-acct-retry")
+
+	// Start Peer B on a loopback TCP listener requiring bearer auth.
+	srvB, _, dirB := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	tcpB := findTCPListenerEndpoint(t, srvB)
+	cliB, err := ConnectControl(ctx, ClientOptions{
+		Config: Config{StateDir: dirB, SocketPath: filepath.Join(dirB, "s.sock"), Endpoint: "unix://" + filepath.Join(dirB, "s.sock")},
+	})
+	if err != nil {
+		t.Fatalf("connect B: %v", err)
+	}
+	t.Cleanup(func() { cliB.Close(context.Background()) })
+
+	validTokB, tokSummaryB, err := cliB.MintPairedClient(ctx, "iCloud Mesh")
+	if err != nil {
+		t.Fatalf("mint token on B: %v", err)
+	}
+
+	// Publish Peer B's valid CloudKit record (carrying validTokB) in the zone.
+	cardB := NodeCard{
+		Version:     NodeCardVersion,
+		HostID:      srvB.hostID,
+		Label:       "Mac B",
+		TLSFP:       "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		UpdatedAtMs: time.Now().UnixMilli(),
+		Channels: NodeChannelManifest{
+			LAN: LANChannelInfo{Enabled: true, Endpoints: []string{tcpB}},
+		},
+	}
+	cardBJSON, err := json.Marshal(cardB)
+	if err != nil {
+		t.Fatalf("marshal cardB: %v", err)
+	}
+	if err := clientA.PutNodeCard(ctx, applecloud.CloudNodeEntry{
+		HostID:       srvB.hostID,
+		NodeCardJSON: string(cardBJSON),
+		AccessToken:  validTokB,
+		UpdatedAtMs:  cardB.UpdatedAtMs,
+	}); err != nil {
+		t.Fatalf("seed zone cardB: %v", err)
+	}
+
+	// Start Server A with a pre-seeded STALE iCloud token for Peer B before starting the registrar.
+	srvA, _, dirA := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	cliA, err := ConnectControl(ctx, ClientOptions{
+		Config: Config{StateDir: dirA, SocketPath: filepath.Join(dirA, "s.sock"), Endpoint: "unix://" + filepath.Join(dirA, "s.sock")},
+	})
+	if err != nil {
+		t.Fatalf("connect A: %v", err)
+	}
+	t.Cleanup(func() { cliA.Close(context.Background()) })
+
+	// Attach registrar to A (without auto-watching yet) so OnRefreshAuth can invoke syncNow(ctx),
+	// which triggers reconcileICloudPeers -> broadcastHostsChanged -> concurrent peerHub.Reconcile().
+	srvA.mu.Lock()
+	srvA.meshSync.meshBackend = clientA
+	srvA.mu.Unlock()
+	srvA.startMeshRegistrar(ctx)
+	t.Cleanup(func() { srvA.stopMeshRegistrar() })
+
+	// Overwrite A's peer record for B with a STALE token (and force auth_failed=false) so the
+	// very next dial hits HTTP 401 -> OnRefreshAuth -> syncNow -> concurrent Reconcile().
+	peerID := "host:peer-" + srvB.hostID[len("hostid:"):]
+	staleCard := cardB
+	staleCard.UpdatedAtMs = cardB.UpdatedAtMs - 1000
+	if _, _, _, err := srvA.transports.hosts.put(HostRecord{
+		ID:              peerID,
+		HostID:          srvB.hostID,
+		Label:           "Mac B",
+		Endpoints:       []string{tcpB},
+		TLSFingerprint:  cardB.TLSFP,
+		Token:           "stale-token-0000000000000000000000000000000000000000000000000000",
+		Card:            &staleCard,
+		Source:          "icloud",
+		RegistryManaged: true,
+	}, true); err != nil {
+		t.Fatalf("seed stale iCloud peer on A: %v", err)
+	}
+	srvA.transports.peerHub.Reconcile()
+
+	// 1. Auto-recovery: A must refresh from CloudKit via OnRefreshAuth despite concurrent Reconcile()
+	//    and come online without latching AuthFailed.
+	waitForMeshNodeOnline(t, ctx, cliA, peerID)
+
+	// 2. Real 401 circuit-breaker latch + manual retry recovery:
+	//    Revoke validTokB on B while CloudKit still holds validTokB so A genuinely disconnects,
+	//    hits HTTP 401, refreshes CloudKit (no change), and latches auth_failed=true in kong.db.
+	if _, err := srvB.transports.pairing.revoke(tokSummaryB.ID); err != nil {
+		t.Fatalf("revoke token on B: %v", err)
+	}
+	srvB.disconnectPairedClient(tokSummaryB.ID)
+
+	authLatchDeadline := time.Now().Add(8 * time.Second)
+	latched := false
+	for time.Now().Before(authLatchDeadline) {
+		var list MeshNodesListOutput
+		if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &list); err == nil {
+			for _, n := range list.Nodes {
+				if n.ID == peerID && !n.Online && n.AuthFailed {
+					latched = true
+					break
+				}
+			}
+		}
+		if latched {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !latched {
+		t.Fatalf("expected peer %s to latch auth_failed=true after token revocation", peerID)
+	}
+
+	// Publish a brand-new valid token on B + CloudKit, then click manual Retry
+	// (mesh.peers.reconcile with Retry: true) and verify A syncs CloudKit, clears auth_failed,
+	// triggers reconnect, and brings B back online.
+	validTokB2, _, err := cliB.MintPairedClient(ctx, "iCloud Mesh Rotated")
+	if err != nil {
+		t.Fatalf("mint second token on B: %v", err)
+	}
+	cardB.UpdatedAtMs = time.Now().UnixMilli() + 1000
+	cardBJSON2, err := json.Marshal(cardB)
+	if err != nil {
+		t.Fatalf("marshal updated cardB: %v", err)
+	}
+	// Update zone directly (without waking registrar first) so manual Retry must perform syncNow + RetryPeer.
+	zone.mu.Lock()
+	zone.byScope["apple-acct-retry"][srvB.hostID] = applecloud.CloudNodeEntry{
+		HostID:       srvB.hostID,
+		NodeCardJSON: string(cardBJSON2),
+		AccessToken:  validTokB2,
+		UpdatedAtMs:  cardB.UpdatedAtMs,
+	}
+	zone.mu.Unlock()
+
+	var recOut MeshNodesListOutput
+	if _, err := cliA.Call(ctx, "mesh.peers.reconcile", MeshPeersReconcileInput{HostID: peerID, Retry: true}, &recOut); err != nil {
+		t.Fatalf("mesh.peers.reconcile retry: %v", err)
+	}
+	waitForMeshNodeOnline(t, ctx, cliA, peerID)
+
+	var finalHosts HostsListOutput
+	if _, err := cliA.Call(ctx, "hosts.list", nil, &finalHosts); err != nil {
+		t.Fatalf("hosts.list after retry: %v", err)
+	}
+	for _, h := range finalHosts.Hosts {
+		if h.ID == peerID && h.AuthFailed {
+			t.Fatalf("expected auth_failed to be cleared after manual retry, got %+v", h)
+		}
+	}
+
+	// 3. Verify mesh_peer server.bootstrap omits transitive MeshNodes (even for older peers that don't set PeerOnly)
+	//    so a peer never echoes other peers' megabyte-scale agent indexes back over WAN Tailscale/P2P.
+	peerCli, err := ConnectControl(ctx, ClientOptions{
+		Config:      Config{StateDir: t.TempDir()},
+		Endpoint:    tcpB,
+		BearerToken: validTokB2,
+		ClientLabel: "kongd-peer:test",
+		ClientKind:  "mesh_peer",
+	})
+	if err != nil {
+		t.Fatalf("connect mesh_peer to B: %v", err)
+	}
+	defer peerCli.Close(context.Background())
+
+	var peerBoot BootstrapOutput
+	if _, err := peerCli.Call(ctx, "server.bootstrap", BootstrapInput{}, &peerBoot); err != nil {
+		t.Fatalf("mesh_peer server.bootstrap: %v", err)
+	}
+	if len(peerBoot.MeshNodes) != 0 || len(peerBoot.Hosts) != 0 || len(peerBoot.Plugins) != 0 {
+		t.Fatalf("expected mesh_peer bootstrap to omit transitive MeshNodes/Hosts/Plugins, got nodes=%d hosts=%d plugins=%d",
+			len(peerBoot.MeshNodes), len(peerBoot.Hosts), len(peerBoot.Plugins))
+	}
+	if peerBoot.ServerStatus.HostID != srvB.hostID || peerBoot.NodeConfig == nil {
+		t.Fatalf("expected mesh_peer bootstrap to preserve ServerStatus and NodeConfig, got hostID=%q nodeCfg=%v",
+			peerBoot.ServerStatus.HostID, peerBoot.NodeConfig)
+	}
+
+	// 4. Verify UI bootstrap omits duplicate self.AgentIndex while keeping peer AgentIndex,
+	//    mesh_nodes_changed broadcasts stay status-only (no AgentIndex), and mesh_peer clients
+	//    receive neither mesh_nodes_changed nor forwarded 2nd-hop (NodeID != "") events.
+	if _, _, err := srvA.agent.AddProject("ProjSelfA", t.TempDir()); err != nil {
+		t.Fatalf("add project on A: %v", err)
+	}
+	var uiBoot BootstrapOutput
+	if _, err := cliA.Call(ctx, "server.bootstrap", BootstrapInput{}, &uiBoot); err != nil {
+		t.Fatalf("UI bootstrap on A: %v", err)
+	}
+	if len(uiBoot.AgentIndex.Projects) == 0 {
+		t.Fatalf("expected top-level uiBoot.AgentIndex.Projects populated")
+	}
+	if len(uiBoot.MeshNodes) == 0 || !uiBoot.MeshNodes[0].IsIngress || len(uiBoot.MeshNodes[0].AgentIndex.Projects) != 0 {
+		t.Fatalf("expected IsIngress self summary in bootstrap MeshNodes to omit duplicate AgentIndex, got %+v", uiBoot.MeshNodes)
+	}
+
+	uiEvents := make(chan SequencedEvent, 32)
+	uiSub, err := ConnectControl(ctx, ClientOptions{
+		Config:      Config{StateDir: dirA, SocketPath: filepath.Join(dirA, "s.sock"), Endpoint: "unix://" + filepath.Join(dirA, "s.sock")},
+		ClientLabel: "Kong.app",
+		ClientKind:  "app",
+		OnEvent: func(ev SequencedEvent) {
+			select {
+			case uiEvents <- ev:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("connect UI subscriber to A: %v", err)
+	}
+	defer uiSub.Close(context.Background())
+
+	tcpA := findTCPListenerEndpoint(t, srvA)
+	tokAforPeer, _, err := cliA.MintPairedClient(ctx, "Peer Watcher")
+	if err != nil {
+		t.Fatalf("mint peer token on A: %v", err)
+	}
+	peerEvents := make(chan SequencedEvent, 32)
+	peerSub, err := ConnectControl(ctx, ClientOptions{
+		Config:      Config{StateDir: t.TempDir()},
+		Endpoint:    tcpA,
+		BearerToken: tokAforPeer,
+		ClientLabel: "kongd-peer:watcher",
+		ClientKind:  "mesh_peer",
+		OnEvent: func(ev SequencedEvent) {
+			select {
+			case peerEvents <- ev:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("connect mesh_peer subscriber to A: %v", err)
+	}
+	defer peerSub.Close(context.Background())
+
+	// Reset dirty-check cache and invoke broadcastMeshNodesChanged twice back-to-back:
+	// uiSub should receive exactly 1 slim status-only mesh_nodes_changed (2nd call suppressed),
+	// and peerSub should receive none (neither mesh_nodes_changed nor local-only hosts_changed/client_* nor 2nd-hop events).
+	srvA.transports.peerHub.broadcast.reset()
+	srvA.transports.peerHub.broadcastMeshNodesChanged()
+	srvA.transports.peerHub.broadcastMeshNodesChanged()
+	srvA.mu.Lock()
+	srvA.broadcastAllLocked("hosts_changed", HostsListOutput{Hash: "probe"})
+	srvA.broadcastAllLocked("client_joined", map[string]any{"client_id": "probe-cli"})
+	srvA.broadcastNodeEventRawLocked(peerID, "agent_index_delta", json.RawMessage(`{"revision":99}`))
+	srvA.mu.Unlock()
+
+	slimMeshCount := 0
+	sawForwardedNodeEv := false
+	evDeadline := time.After(2 * time.Second)
+	for !(slimMeshCount > 0 && sawForwardedNodeEv) {
+		select {
+		case ev := <-uiEvents:
+			if ev.Type == "mesh_nodes_changed" {
+				var out MeshNodesListOutput
+				if err := json.Unmarshal(ev.Data, &out); err != nil {
+					t.Fatalf("unmarshal mesh_nodes_changed: %v", err)
+				}
+				for _, n := range out.Nodes {
+					if len(n.AgentIndex.Projects) != 0 || len(n.AgentIndex.Sessions) != 0 || len(n.AgentIndex.ArchivedSessions) != 0 {
+						t.Fatalf("expected status-only mesh_nodes_changed without AgentIndex, got node=%s idx=%+v", n.ID, n.AgentIndex)
+					}
+				}
+				slimMeshCount++
+			}
+			if ev.NodeID == peerID && ev.Type == "agent_index_delta" {
+				sawForwardedNodeEv = true
+			}
+		case <-evDeadline:
+			t.Fatalf("timed out waiting for UI events: slimMeshCount=%d forwarded=%v", slimMeshCount, sawForwardedNodeEv)
+		}
+	}
+
+	// Ensure duplicate mesh_nodes_changed was suppressed by dirty-check, and mesh_peer
+	// received neither mesh_nodes_changed, local-only hosts_changed/client_*, nor 2nd-hop forwarded events.
+	time.Sleep(150 * time.Millisecond)
+	for {
+		select {
+		case ev := <-uiEvents:
+			if ev.Type == "mesh_nodes_changed" {
+				slimMeshCount++
+			}
+		default:
+			goto checkMeshCount
+		}
+	}
+checkMeshCount:
+	if slimMeshCount != 1 {
+		t.Fatalf("expected dirty-check to suppress duplicate mesh_nodes_changed, got count=%d", slimMeshCount)
+	}
+	for {
+		select {
+		case ev := <-peerEvents:
+			if ev.Type == "mesh_nodes_changed" || ev.Type == "hosts_changed" || ev.Type == "client_joined" || ev.NodeID != "" {
+				t.Fatalf("mesh_peer should not receive mesh_nodes_changed, local-only hosts/client events, or 2nd-hop events, got type=%s nodeID=%s", ev.Type, ev.NodeID)
+			}
+		default:
+			goto checkConditionalBootstrapAndArchive
+		}
+	}
+
+checkConditionalBootstrapAndArchive:
+	// 5. Verify conditional server.bootstrap cache hit (KnownIndexRevision + KnownInstanceID)
+	//    and on-demand archived session loading (OmitArchived + agent.index.archived.list,
+	//    both locally on A and 1-hop routed to B).
+	projArchB, _, err := srvB.agent.AddProject("ProjArchB", t.TempDir())
+	if err != nil {
+		t.Fatalf("add archive project on B: %v", err)
+	}
+	archSessB, _, err := srvB.agent.CreateSession(projArchB.ID, "Archived On B", "", "")
+	if err != nil {
+		t.Fatalf("create session on B: %v", err)
+	}
+	if _, err := srvB.agent.ArchiveSession(ctx, archSessB.ID); err != nil {
+		t.Fatalf("archive session on B: %v", err)
+	}
+
+	// First OmitArchived bootstrap on A omits archived sessions and returns the current revision/instance.
+	var omitBoot BootstrapOutput
+	if _, err := cliA.Call(ctx, "server.bootstrap", BootstrapInput{OmitArchived: true}, &omitBoot); err != nil {
+		t.Fatalf("OmitArchived bootstrap on A: %v", err)
+	}
+	if omitBoot.AgentIndexUnchanged {
+		t.Fatalf("expected initial bootstrap to return full index (AgentIndexUnchanged=false)")
+	}
+	for _, n := range omitBoot.MeshNodes {
+		if len(n.AgentIndex.ArchivedSessions) != 0 {
+			t.Fatalf("expected OmitArchived bootstrap to omit peer ArchivedSessions, got %d on %s", len(n.AgentIndex.ArchivedSessions), n.ID)
+		}
+	}
+
+	// Second bootstrap with matching KnownIndexRevision + KnownInstanceID skips AgentIndex (0 bytes).
+	var cachedBoot BootstrapOutput
+	if _, err := cliA.Call(ctx, "server.bootstrap", BootstrapInput{
+		OmitArchived:       true,
+		KnownIndexRevision: omitBoot.AgentIndex.Revision,
+		KnownInstanceID:    omitBoot.ServerStatus.InstanceID,
+	}, &cachedBoot); err != nil {
+		t.Fatalf("cached bootstrap on A: %v", err)
+	}
+	if !cachedBoot.AgentIndexUnchanged || len(cachedBoot.AgentIndex.Projects) != 0 || len(cachedBoot.AgentIndex.Sessions) != 0 {
+		t.Fatalf("expected conditional bootstrap cache hit with empty AgentIndex, got unchanged=%v projects=%d sessions=%d",
+			cachedBoot.AgentIndexUnchanged, len(cachedBoot.AgentIndex.Projects), len(cachedBoot.AgentIndex.Sessions))
+	}
+
+	// Mismatched instance ID forces full index transfer even with same revision.
+	var mismatchBoot BootstrapOutput
+	if _, err := cliA.Call(ctx, "server.bootstrap", BootstrapInput{
+		KnownIndexRevision: omitBoot.AgentIndex.Revision,
+		KnownInstanceID:    "different-instance-id",
+	}, &mismatchBoot); err != nil {
+		t.Fatalf("mismatched instance bootstrap on A: %v", err)
+	}
+	if mismatchBoot.AgentIndexUnchanged || len(mismatchBoot.AgentIndex.Projects) == 0 {
+		t.Fatalf("expected full index when KnownInstanceID mismatches, got unchanged=%v projects=%d",
+			mismatchBoot.AgentIndexUnchanged, len(mismatchBoot.AgentIndex.Projects))
+	}
+
+	// On-demand agent.index.archived.list routed 1-hop to B returns the archived session.
+	var archOut struct {
+		Revision         uint64             `json:"revision"`
+		ArchivedSessions []agentsvc.Session `json:"archived_sessions"`
+	}
+	if _, err := cliA.CallNode(ctx, peerID, "agent.index.archived.list", nil, &archOut); err != nil {
+		t.Fatalf("1-hop agent.index.archived.list to B: %v", err)
+	}
+	foundArch := false
+	for _, s := range archOut.ArchivedSessions {
+		if s.ID == archSessB.ID {
+			foundArch = true
+			break
+		}
+	}
+	if !foundArch {
+		t.Fatalf("expected on-demand agent.index.archived.list to return %s, got %+v", archSessB.ID, archOut.ArchivedSessions)
+	}
+}
+
+func TestPeerHubForwardedMutationIndexStripping(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	srvA, _, dirA := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, dirB := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	tcpB := findTCPListenerEndpoint(t, srvB)
+
+	cliB, err := ConnectControl(ctx, ClientOptions{
+		Config: Config{
+			StateDir:   dirB,
+			SocketPath: filepath.Join(dirB, "s.sock"),
+			Endpoint:   "unix://" + filepath.Join(dirB, "s.sock"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("connect B: %v", err)
+	}
+	t.Cleanup(func() { cliB.Close(context.Background()) })
+
+	tokBforA, _, err := cliB.MintPairedClient(ctx, "Server A")
+	if err != nil {
+		t.Fatalf("mint token on B: %v", err)
+	}
+
+	sockA := filepath.Join(dirA, "s.sock")
+	cliLegacyDelta, err := ConnectControl(ctx, ClientOptions{
+		Config: Config{
+			StateDir:   dirA,
+			SocketPath: sockA,
+			Endpoint:   "unix://" + sockA,
+		},
+		AgentIndexDelta: true,
+		Bootstrap:       ClientBootstrapOptions{OmitMutationIndex: false},
+	})
+	if err != nil {
+		t.Fatalf("connect legacy-delta client to A: %v", err)
+	}
+	t.Cleanup(func() { cliLegacyDelta.Close(context.Background()) })
+
+	const peerID = "host:node-b"
+	if _, err := cliLegacyDelta.CallRaw(ctx, "hosts.put", HostsPutInput{
+		Host: HostRecord{
+			ID:        peerID,
+			Label:     "Peer B",
+			Endpoints: []string{tcpB},
+			Token:     tokBforA,
+		},
+	}); err != nil {
+		t.Fatalf("hosts.put B: %v", err)
+	}
+	waitForMeshNodeOnline(t, ctx, cliLegacyDelta, peerID)
+
+	peerDeltas := make(chan SequencedEvent, 16)
+	cliSlimDelta, err := ConnectControl(ctx, ClientOptions{
+		Config: Config{
+			StateDir:   dirA,
+			SocketPath: sockA,
+			Endpoint:   "unix://" + sockA,
+		},
+		AgentIndexDelta: true,
+		Bootstrap:       ClientBootstrapOptions{OmitMutationIndex: true},
+		OnEvent: func(ev SequencedEvent) {
+			if ev.NodeID == peerID && ev.Type == "agent_index_delta" {
+				select {
+				case peerDeltas <- ev:
+				default:
+				}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("connect slim-delta client to A: %v", err)
+	}
+	t.Cleanup(func() { cliSlimDelta.Close(context.Background()) })
+	if !cliSlimDelta.SupportsFeature(FeatureOmitMutationIndex) {
+		t.Fatalf("expected server A welcome to advertise %q", FeatureOmitMutationIndex)
+	}
+
+	// Forwarded mutation from a legacy delta client without FeatureOmitMutationIndex
+	// must preserve "index" in the response from B.
+	var legacyOut struct {
+		Project agentsvc.Project        `json:"project"`
+		Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+	}
+	if _, err := cliLegacyDelta.CallNode(ctx, peerID, "agent.project.add", map[string]any{
+		"name":      "ForwardedLegacy",
+		"root_path": t.TempDir(),
+	}, &legacyOut); err != nil {
+		t.Fatalf("forwarded agent.project.add (legacy): %v", err)
+	}
+	if legacyOut.Index == nil || legacyOut.Index.Revision == 0 || len(legacyOut.Index.Projects) == 0 {
+		t.Fatalf("expected non-empty forwarded index for legacy delta caller, got %+v", legacyOut.Index)
+	}
+
+	// Forwarded mutation from an opt-in client (FeatureOmitMutationIndex) must omit "index"
+	// from B's reply while A forwards B's incremental agent_index_delta event.
+	var slimOut struct {
+		Project agentsvc.Project        `json:"project"`
+		Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+	}
+	if _, err := cliSlimDelta.CallNode(ctx, peerID, "agent.project.add", map[string]any{
+		"name":      "ForwardedSlim",
+		"root_path": t.TempDir(),
+	}, &slimOut); err != nil {
+		t.Fatalf("forwarded agent.project.add (slim): %v", err)
+	}
+	if slimOut.Index != nil {
+		t.Fatalf("expected omitted index for opt-in forwarded mutation, got %+v", slimOut.Index)
+	}
+	_ = waitForNodeEvent(t, peerDeltas, peerID, "agent_index_delta")
+	_ = srvA
 }

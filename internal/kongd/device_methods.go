@@ -128,10 +128,10 @@ func (s *Server) registerDeviceMethods() {
 	})
 
 	s.RegisterMethod("device.hub_ticket", "Issue a short-lived ticket for /api/device-hub/* streaming and input", false, func(_ context.Context, _ Principal, _ json.RawMessage) (any, *APIError) {
-		if s.deviceTickets == nil {
+		if s.transports.deviceTickets == nil {
 			return nil, &APIError{Code: "unavailable", Message: "device ticket store unavailable"}
 		}
-		return s.deviceTickets.issue(), nil
+		return s.transports.deviceTickets.issue(), nil
 	})
 
 	s.RegisterMethod("device.ssh_hosts.test", "Probe an SSH device host without installing tools", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {

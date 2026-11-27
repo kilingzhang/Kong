@@ -600,3 +600,58 @@ func nativeServerEnv(exePath string) map[string]string {
 	}
 	return env
 }
+
+// isDeadUnixSocket reports whether an existing Unix socket file has no live
+// listener accepting connections (e.g. left behind after an ungraceful exit).
+func isDeadUnixSocket(sockPath string) bool {
+	conn, err := net.DialTimeout("unix", sockPath, 200*time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+		return false
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return false
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return false
+	}
+	return true
+}
+
+func (s *Server) startBackgroundServices(ctx context.Context, sigCh <-chan os.Signal) (<-chan struct{}, func()) {
+	stopping := func() bool {
+		if len(sigCh) > 0 {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return true
+		case <-s.lifecycle.shutdownCh:
+			return true
+		default:
+			return false
+		}
+	}
+	if !stopping() {
+		s.startMeshRegistrar(ctx)
+	}
+	if !stopping() {
+		s.startTailscaleAutoMesh(ctx)
+	}
+	stopPeerHub := func() {}
+	if !stopping() && s.transports.peerHub != nil {
+		s.transports.peerHub.Start(ctx)
+		stopPeerHub = s.transports.peerHub.Stop
+	}
+	ryugiDone := make(chan struct{})
+	if !stopping() {
+		go func() {
+			defer close(ryugiDone)
+			s.runRyugiUpdates(s.lifecycle.ryugiUpdateContext)
+		}()
+	} else {
+		close(ryugiDone)
+	}
+	return ryugiDone, stopPeerHub
+}

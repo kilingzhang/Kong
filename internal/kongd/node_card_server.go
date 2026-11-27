@@ -117,21 +117,21 @@ func (s *Server) currentNodeCardLocked() NodeCard {
 
 	nowMs := time.Now().UnixMilli()
 	digest := card.contentDigest()
-	if digest != s.lastNodeCardDigest || s.lastNodeCardUpdatedMs == 0 {
-		if nowMs <= s.lastNodeCardUpdatedMs {
-			nowMs = s.lastNodeCardUpdatedMs + 1
+	if digest != s.meshSync.lastNodeCardDigest || s.meshSync.lastNodeCardUpdatedMs == 0 {
+		if nowMs <= s.meshSync.lastNodeCardUpdatedMs {
+			nowMs = s.meshSync.lastNodeCardUpdatedMs + 1
 		}
-		s.lastNodeCardDigest = digest
-		s.lastNodeCardUpdatedMs = nowMs
+		s.meshSync.lastNodeCardDigest = digest
+		s.meshSync.lastNodeCardUpdatedMs = nowMs
 	}
-	card.UpdatedAtMs = s.lastNodeCardUpdatedMs
+	card.UpdatedAtMs = s.meshSync.lastNodeCardUpdatedMs
 	return card
 }
 
 func (s *Server) broadcastNodeCardIfChangedLocked() {
-	prevDigest := s.lastNodeCardDigest
+	prevDigest := s.meshSync.lastNodeCardDigest
 	card := s.currentNodeCardLocked()
-	if prevDigest != "" && s.lastNodeCardDigest == prevDigest {
+	if prevDigest != "" && s.meshSync.lastNodeCardDigest == prevDigest {
 		return
 	}
 	s.broadcastAllLocked("node_card_changed", card)

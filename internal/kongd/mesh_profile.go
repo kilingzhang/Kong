@@ -30,10 +30,10 @@ func canonicalCompactJSON(raw json.RawMessage) ([]byte, error) {
 }
 
 func (s *Server) loadMeshProfileLocked() MeshProfile {
-	if s.meshProfileLoaded {
+	if s.docs.meshProfileLoaded {
 		return s.meshProfile
 	}
-	s.meshProfileLoaded = true
+	s.docs.meshProfileLoaded = true
 	p := DefaultMeshProfile()
 	if s.db != nil {
 		if _, ok, err := s.db.GetConfigJSON(meshProfileConfigKey, &p); err == nil && ok {
@@ -89,14 +89,14 @@ func (s *Server) saveMeshProfileLocked(p MeshProfile) error {
 		}
 	}
 	s.meshProfile = p
-	s.meshProfileLoaded = true
+	s.docs.meshProfileLoaded = true
 	return nil
 }
 
 // MeshProfileSnapshot returns a copy of this node's current MeshProfile.
 func (s *Server) MeshProfileSnapshot() MeshProfile {
-	s.configMu.Lock()
-	defer s.configMu.Unlock()
+	s.docs.configMu.Lock()
+	defer s.docs.configMu.Unlock()
 	return s.loadMeshProfileLocked()
 }
 
@@ -176,10 +176,10 @@ func (s *Server) syncNetworkRelaysToMeshProfile(relays []CustomIrohRelay, disabl
 	if err != nil {
 		return
 	}
-	s.configMu.Lock()
+	s.docs.configMu.Lock()
 	cur := s.loadMeshProfileLocked()
 	if slicesEqualRelays(cur.Network.IrohRelays, norm) && cur.Network.IrohDisableDefaultRelays == disableDefaultRelays {
-		s.configMu.Unlock()
+		s.docs.configMu.Unlock()
 		return
 	}
 	nowUnix := time.Now().Unix()
@@ -196,34 +196,34 @@ func (s *Server) syncNetworkRelaysToMeshProfile(relays []CustomIrohRelay, disabl
 	next.UpdatedAtUnixMs = time.Now().UnixMilli()
 	next.OriginHostID = s.hostID
 	if err := s.saveMeshProfileLocked(next); err != nil {
-		s.configMu.Unlock()
+		s.docs.configMu.Unlock()
 		return
 	}
-	s.configMu.Unlock()
+	s.docs.configMu.Unlock()
 
 	s.mu.Lock()
 	s.broadcastAllLocked("mesh_profile_changed", next)
 	s.mu.Unlock()
-	if s.onMeshProfileUpdated != nil {
-		s.onMeshProfileUpdated(next)
+	if s.docs.onMeshProfileUpdated != nil {
+		s.docs.onMeshProfileUpdated(next)
 	}
 }
 
 // MergeIncomingMeshProfile reconciles a replicated MeshProfile received from a
 // mesh peer, persisting and broadcasting only when the profile actually changes.
 func (s *Server) MergeIncomingMeshProfile(incoming MeshProfile) (MeshProfile, bool, error) {
-	s.configMu.Lock()
+	s.docs.configMu.Lock()
 	cur := s.loadMeshProfileLocked()
 	merged, changed := MergeMeshProfiles(cur, incoming)
 	if !changed {
-		s.configMu.Unlock()
+		s.docs.configMu.Unlock()
 		return cur, false, nil
 	}
 	if err := s.saveMeshProfileLocked(merged); err != nil {
-		s.configMu.Unlock()
+		s.docs.configMu.Unlock()
 		return cur, false, err
 	}
-	s.configMu.Unlock()
+	s.docs.configMu.Unlock()
 
 	s.applyMeshProfileSideEffects(merged)
 	s.mu.Lock()
@@ -235,9 +235,9 @@ func (s *Server) MergeIncomingMeshProfile(incoming MeshProfile) (MeshProfile, bo
 // currentLocale resolves Kong's active UI locale from the server-owned
 // MeshProfile, falling back to MYGO_LOCALE or the host OS locale.
 func (s *Server) currentLocale() string {
-	s.configMu.Lock()
+	s.docs.configMu.Lock()
 	p := s.loadMeshProfileLocked()
-	s.configMu.Unlock()
+	s.docs.configMu.Unlock()
 
 	lang := strings.TrimSpace(p.Interface.Language)
 	if lang != "" && !strings.EqualFold(lang, "auto") && !strings.EqualFold(lang, "system") {
@@ -253,10 +253,10 @@ func (s *Server) currentLocale() string {
 }
 
 func (s *Server) loadWorkspaceLayoutLocked() WorkspaceLayoutDocument {
-	if s.workspaceLayoutLoaded {
-		return s.workspaceLayout
+	if s.docs.workspaceLayoutLoaded {
+		return s.docs.workspaceLayout
 	}
-	s.workspaceLayoutLoaded = true
+	s.docs.workspaceLayoutLoaded = true
 	doc := WorkspaceLayoutDocument{Version: 1}
 	if s.db != nil {
 		var parsed WorkspaceLayoutDocument
@@ -267,13 +267,13 @@ func (s *Server) loadWorkspaceLayoutLocked() WorkspaceLayoutDocument {
 			doc = parsed
 		}
 	}
-	s.workspaceLayout = doc
-	return s.workspaceLayout
+	s.docs.workspaceLayout = doc
+	return s.docs.workspaceLayout
 }
 
 func (s *Server) WorkspaceLayoutSnapshot() WorkspaceLayoutDocument {
-	s.configMu.Lock()
-	defer s.configMu.Unlock()
+	s.docs.configMu.Lock()
+	defer s.docs.configMu.Unlock()
 	return s.loadWorkspaceLayoutLocked()
 }
 
@@ -293,28 +293,28 @@ func (s *Server) registerConfigMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
-		s.configMu.Lock()
+		s.docs.configMu.Lock()
 		cur := s.loadMeshProfileLocked()
 		next := ReconcileClientMeshProfileSet(cur, in.Base, in.Profile)
 		if meshProfileContentEqual(cur, next) {
-			s.configMu.Unlock()
+			s.docs.configMu.Unlock()
 			return cur, nil
 		}
 		next.Revision = cur.Revision + 1
 		next.UpdatedAtUnixMs = time.Now().UnixMilli()
 		next.OriginHostID = s.hostID
 		if err := s.saveMeshProfileLocked(next); err != nil {
-			s.configMu.Unlock()
+			s.docs.configMu.Unlock()
 			return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
 		}
-		s.configMu.Unlock()
+		s.docs.configMu.Unlock()
 
 		s.applyMeshProfileSideEffects(next)
 		s.mu.Lock()
 		s.broadcastAllLocked("mesh_profile_changed", next)
 		s.mu.Unlock()
-		if s.onMeshProfileUpdated != nil {
-			s.onMeshProfileUpdated(next)
+		if s.docs.onMeshProfileUpdated != nil {
+			s.docs.onMeshProfileUpdated(next)
 		}
 		return next, nil
 	})
@@ -364,11 +364,11 @@ func (s *Server) registerConfigMethods() {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "workspace layout must be a valid JSON object")
 		}
 
-		s.configMu.Lock()
+		s.docs.configMu.Lock()
 		cur := s.loadWorkspaceLayoutLocked()
 		curCompact, _ := canonicalCompactJSON(cur.Layout)
 		if len(curCompact) > 0 && bytes.Equal(curCompact, compact) {
-			s.configMu.Unlock()
+			s.docs.configMu.Unlock()
 			return cur, nil
 		}
 		next := WorkspaceLayoutDocument{
@@ -379,13 +379,13 @@ func (s *Server) registerConfigMethods() {
 		}
 		if s.db != nil {
 			if err := s.db.PutConfigJSON(workspaceLayoutConfigKey, int64(next.Revision), s.hostID, next.UpdatedAtUnixMs, next); err != nil {
-				s.configMu.Unlock()
+				s.docs.configMu.Unlock()
 				return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
 			}
 		}
-		s.workspaceLayout = next
-		s.workspaceLayoutLoaded = true
-		s.configMu.Unlock()
+		s.docs.workspaceLayout = next
+		s.docs.workspaceLayoutLoaded = true
+		s.docs.configMu.Unlock()
 
 		s.mu.Lock()
 		s.broadcastAllLocked("workspace_layout_changed", next)

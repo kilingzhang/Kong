@@ -243,17 +243,6 @@ func isPrivateLANIPv4(ip net.IP) bool {
 	}
 }
 
-// isVirtualBridgeIPv4 excludes host-only VM/container subnets that cannot be
-// routed from other machines (Apple Virtualization 192.168.64.0/24 and
-// Docker Desktop / OrbStack / Lima 192.168.65.0/24).
-func isVirtualBridgeIPv4(ip net.IP) bool {
-	ip4 := ip.To4()
-	if ip4 == nil {
-		return false
-	}
-	return ip4[0] == 192 && ip4[1] == 168 && (ip4[2] == 64 || ip4[2] == 65)
-}
-
 func enumerateLANIPv4s() []net.IP {
 	ifaces, err := net.Interfaces()
 	if err != nil {

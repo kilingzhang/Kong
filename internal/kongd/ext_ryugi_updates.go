@@ -82,11 +82,11 @@ func (m *ExtensionManager) IsWaitingForRyugiUpdate() bool {
 }
 
 func (s *Server) signalRyugiIdle() {
-	if s == nil || s.ryugiIdleSignals == nil {
+	if s == nil || s.lifecycle.ryugiIdleSignals == nil {
 		return
 	}
 	select {
-	case s.ryugiIdleSignals <- struct{}{}:
+	case s.lifecycle.ryugiIdleSignals <- struct{}{}:
 	default:
 	}
 }
@@ -101,9 +101,9 @@ func (s *Server) runRyugiUpdates(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-		case <-s.ryugiIdleSignals:
+		case <-s.lifecycle.ryugiIdleSignals:
 			manual, retries = false, 0
-		case <-s.ryugiUpdateRequests:
+		case <-s.lifecycle.ryugiUpdateRequests:
 			manual, retries = true, 0
 		}
 		if !timer.Stop() {
@@ -124,12 +124,12 @@ func (s *Server) runRyugiUpdates(ctx context.Context) {
 		}
 		if !waiting {
 			select {
-			case <-s.ryugiIdleSignals:
+			case <-s.lifecycle.ryugiIdleSignals:
 			default:
 			}
 			if !s.extMgr.hasPendingRyugiRequest() {
 				select {
-				case <-s.ryugiUpdateRequests:
+				case <-s.lifecycle.ryugiUpdateRequests:
 				default:
 				}
 			}
@@ -205,13 +205,15 @@ func (m *ExtensionManager) checkRyugiUpdate(ctx context.Context, agent *agentsvc
 
 	m.setRyugiUpdateStatus("applying", "")
 	_, err = m.Install(ctx, PluginInstallInput{
-		ID:            "ryugi",
-		automatic:     true,
-		ryugiManual:   manual,
-		ryugiForce:    force,
-		ryugiRelease:  &release,
-		ryugiRuntime:  &runtime,
-		ryugiPrevious: &rec,
+		ID: "ryugi",
+		ryugi: pluginRyugiInstallCtx{
+			automatic:     true,
+			ryugiManual:   manual,
+			ryugiForce:    force,
+			ryugiRelease:  &release,
+			ryugiRuntime:  &runtime,
+			ryugiPrevious: &rec,
+		},
 	})
 	switch {
 	case errors.Is(err, errRyugiUpdateBusy):

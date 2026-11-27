@@ -6,11 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -790,5 +794,114 @@ func TestParseLaunchdPrintPID(t *testing.T) {
 	}
 	if got := parseLaunchdPrintPID("state = not running\n"); got != 0 {
 		t.Fatalf("parseLaunchdPrintPID(no pid) = %d, want 0", got)
+	}
+}
+
+func TestWaitSocketGoneCleansDeadUnixSocketAndRejectsLiveListener(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket test")
+	}
+	dir, err := os.MkdirTemp("/tmp", "kong-sock-*")
+	if err != nil {
+		t.Fatalf("mkdir sock temp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	// 1. Dead Unix socket left behind by an ungraceful exit (no live listener)
+	// must be detected as dead, unlinked, and treated as gone without a 5s timeout.
+	deadSock := filepath.Join(dir, "dead.sock")
+	deadLn, err := net.Listen("unix", deadSock)
+	if err != nil {
+		t.Fatalf("listen dead sock: %v", err)
+	}
+	deadLn.(*net.UnixListener).SetUnlinkOnClose(false)
+	_ = deadLn.Close()
+
+	start := time.Now()
+	if err := waitSocketGone(context.Background(), deadSock); err != nil {
+		t.Fatalf("waitSocketGone(dead sock) = %v, want nil", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("waitSocketGone(dead sock) took %v, expected immediate cleanup", time.Since(start))
+	}
+	if _, err := os.Lstat(deadSock); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected dead socket to be unlinked, lstat err = %v", err)
+	}
+
+	// 2. Live Unix listener must NOT be unlinked and must cause waitSocketGone to fail.
+	liveSock := filepath.Join(dir, "live.sock")
+	liveLn, err := net.Listen("unix", liveSock)
+	if err != nil {
+		t.Fatalf("listen live sock: %v", err)
+	}
+	defer liveLn.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if err := waitSocketGone(ctx, liveSock); err == nil {
+		t.Fatal("waitSocketGone(live sock) = nil, want error while listener is active")
+	}
+	if _, err := os.Lstat(liveSock); err != nil {
+		t.Fatalf("live socket was unexpectedly removed: %v", err)
+	}
+}
+
+func TestServerRunCleansSocketOnImmediateSIGTERM(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix signal test")
+	}
+	dir, err := os.MkdirTemp("/tmp", "kong-sig-*")
+	if err != nil {
+		t.Fatalf("mkdir temp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sockPath := filepath.Join(dir, "s.sock")
+	srv, err := NewServer(Config{
+		StateDir:   dir,
+		SocketPath: sockPath,
+		Endpoint:   "unix://" + sockPath,
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	runErrCh := make(chan error, 1)
+	go func() {
+		runErrCh <- srv.Run(context.Background())
+	}()
+
+	// Poll until /api/status first answers, mirroring awaitTrialHealthy, then
+	// immediately deliver SIGTERM.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		pCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		st, pErr := ProbeStatus(pCtx, sockPath)
+		cancel()
+		if pErr == nil && st.Running {
+			break
+		}
+		if time.Now().After(deadline) {
+			srv.Shutdown()
+			t.Fatalf("server did not answer /api/status in time (last err=%v)", pErr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatalf("send SIGTERM: %v", err)
+	}
+
+	select {
+	case err := <-runErrCh:
+		if err != nil {
+			t.Fatalf("srv.Run returned %v after SIGTERM, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		srv.Shutdown()
+		t.Fatal("timed out waiting for srv.Run to exit on SIGTERM")
+	}
+
+	if _, err := os.Lstat(sockPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected %s to be removed on SIGTERM shutdown, lstat err = %v", sockPath, err)
 	}
 }
