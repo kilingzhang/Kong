@@ -21,6 +21,11 @@ const (
 	// `agent_index_delta` events instead of full `agent_index_changed` snapshots.
 	FeatureAgentIndexDelta = "agent_index_delta"
 
+	// FeatureOmitMutationIndex indicates the client handles mutation RPC
+	// responses that omit the redundant full `"index"` snapshot and relies on
+	// ordered `agent_index_delta` events instead.
+	FeatureOmitMutationIndex = "omit_mutation_index"
+
 	// FeatureMeshRouting advertises cross-node request routing (`node_id`),
 	// delegated principal checks, and aggregated mesh views over one gateway link.
 	FeatureMeshRouting = "mesh_routing_v1"

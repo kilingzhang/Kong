@@ -1,0 +1,87 @@
+//go:build !ios && !android
+
+package clientcache
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"kong/internal/agentsvc"
+)
+
+func TestSQLiteClientCacheRoundTripAndLRUEviction(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), FileName)
+	st, err := openWithLimits(dbPath, 2, 1<<20)
+	if err != nil {
+		t.Fatalf("open client cache: %v", err)
+	}
+	defer st.Close()
+
+	wantIdx := CachedNodeIndex{
+		NodeID:     "local",
+		InstanceID: "inst-1",
+		Revision:   42,
+		AgentIndex: agentsvc.IndexSnapshot{
+			Revision: 42,
+			Projects: []agentsvc.Project{{ID: "p1", Name: "Kong", RootPath: "/tmp/kong"}},
+			Sessions: []agentsvc.Session{{ID: "s1", ProjectID: "p1", Title: "Cached Thread"}},
+		},
+	}
+	if err := st.SaveNodeIndex(wantIdx); err != nil {
+		t.Fatalf("SaveNodeIndex: %v", err)
+	}
+	nodes, err := st.LoadNodeIndexes()
+	if err != nil {
+		t.Fatalf("LoadNodeIndexes: %v", err)
+	}
+	if len(nodes) != 1 || nodes[0].InstanceID != "inst-1" || nodes[0].Revision != 42 || len(nodes[0].AgentIndex.Sessions) != 1 {
+		t.Fatalf("unexpected node indexes: %+v", nodes)
+	}
+
+	makeSess := func(id, text string) CachedSessionHydrate {
+		return CachedSessionHydrate{
+			SessionID:  id,
+			ServerID:   "local",
+			InstanceID: "inst-1",
+			LastSeq:    15,
+			Hydrate: agentsvc.HydrateResult{
+				Session: agentsvc.Session{ID: id, ProjectID: "p1", Title: id},
+				LastSeq: 15,
+				Turns: []agentsvc.HydrateTurn{{
+					TurnID: "t1",
+					Status: "completed",
+					Items:  []agentsvc.TurnItem{{ID: "i1", Kind: "assistant", Text: text, Status: "completed"}},
+				}},
+			},
+		}
+	}
+
+	if err := st.SaveSession(makeSess("s1", "hello one")); err != nil {
+		t.Fatalf("SaveSession s1: %v", err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if err := st.SaveSession(makeSess("s2", "hello two")); err != nil {
+		t.Fatalf("SaveSession s2: %v", err)
+	}
+	// Touch s1 so s2 becomes the LRU victim when s3 is saved (maxSessions=2).
+	time.Sleep(5 * time.Millisecond)
+	got1, ok, err := st.LoadSession("s1")
+	if err != nil || !ok || got1.LastSeq != 15 || len(got1.Hydrate.Turns) != 1 {
+		t.Fatalf("LoadSession s1: ok=%v err=%v got=%+v", ok, err, got1)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if err := st.SaveSession(makeSess("s3", strings.Repeat("payload-", 64))); err != nil {
+		t.Fatalf("SaveSession s3: %v", err)
+	}
+	if _, ok, _ := st.LoadSession("s2"); ok {
+		t.Fatal("expected LRU session s2 to be evicted when maxSessions=2 exceeded")
+	}
+	if _, ok, _ := st.LoadSession("s1"); !ok {
+		t.Fatal("expected recently accessed s1 to remain cached")
+	}
+	if _, ok, _ := st.LoadSession("s3"); !ok {
+		t.Fatal("expected newly saved s3 to remain cached")
+	}
+}

@@ -639,6 +639,28 @@ func (db *DB) ListDrafts() ([]DraftRow, error) {
 	return out, rows.Err()
 }
 
+func (db *DB) PutDraft(r DraftRow) error {
+	return db.withWriteTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`
+			INSERT INTO drafts (key, session_id, project_id, data_json, updated_at_ms)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(key) DO UPDATE SET
+				session_id = excluded.session_id,
+				project_id = excluded.project_id,
+				data_json = excluded.data_json,
+				updated_at_ms = excluded.updated_at_ms
+		`, r.Key, r.SessionID, r.ProjectID, r.DataJSON, r.UpdatedAtMs)
+		return err
+	})
+}
+
+func (db *DB) DeleteDraft(key string) error {
+	return db.withWriteTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM drafts WHERE key = ?`, key)
+		return err
+	})
+}
+
 func (db *DB) ReplaceDrafts(rows []DraftRow) error {
 	return db.withWriteTx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM drafts`); err != nil {

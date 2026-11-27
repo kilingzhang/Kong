@@ -54,6 +54,8 @@ func (db *DB) DeletePairedDevicesByKind(_ string) (int64, error)   { return 0, E
 func (db *DB) LoadAgentStore() (AgentStoreState, error)            { return AgentStoreState{}, ErrUnsupported }
 func (db *DB) SaveAgentStore(_ AgentStoreState) error              { return ErrUnsupported }
 func (db *DB) ListDrafts() ([]DraftRow, error)                     { return nil, ErrUnsupported }
+func (db *DB) PutDraft(_ DraftRow) error                           { return ErrUnsupported }
+func (db *DB) DeleteDraft(_ string) error                          { return ErrUnsupported }
 func (db *DB) ReplaceDrafts(_ []DraftRow) error                    { return ErrUnsupported }
 func (db *DB) ListAllTurnOverlays() ([]TurnOverlayRow, error)      { return nil, ErrUnsupported }
 func (db *DB) PutTurnOverlay(_, _, _ string, _ int64) error        { return ErrUnsupported }

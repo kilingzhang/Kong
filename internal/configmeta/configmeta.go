@@ -10,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"kong/internal/creation"
 )
 
 // Settings metadata is the primary record for what a preference
@@ -746,9 +744,39 @@ func (r *Registry) WriteSnapshot(stateDir string) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(creation.RootDir(stateDir), "config-meta.json")
+	path := filepath.Join(stateDir, "creation", "config-meta.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	return creation.WriteBytesAtomic(path, append(data, '\n'), 0600)
+	return writeConfigMetaAtomic(path, append(data, '\n'), 0600)
+}
+
+func writeConfigMetaAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-meta-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

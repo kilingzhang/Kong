@@ -99,6 +99,7 @@ type RequestMessage struct {
 	Method    string          `json:"method"`
 	NodeID    string          `json:"node_id,omitempty"`
 	Forwarded bool            `json:"forwarded,omitempty"`
+	OmitIndex bool            `json:"omit_index,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
