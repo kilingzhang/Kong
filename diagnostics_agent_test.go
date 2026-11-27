@@ -146,7 +146,7 @@ func TestAgentTraceRenderDiagDedupesByDecision(t *testing.T) {
 
 	// Rendering is called every frame; identical decisions must log once.
 	for range 5 {
-		a.recordAgentTraceRenderDiag("sess-render", sv, "turn-1", seg, groups, false, false, sum)
+		a.recordAgentTraceRenderDiag(agentTraceDiagArgs{sessionID: "sess-render", sv: sv, traceKey: "turn-1", seg: seg, groups: groups, sum: sum})
 	}
 	first := strings.Count(readAgentDiagLog(t, logPath), `"event":"turn_trace"`)
 	if first != 1 {
@@ -155,7 +155,7 @@ func TestAgentTraceRenderDiagDedupesByDecision(t *testing.T) {
 
 	// A changed decision (the answer arrives) writes one more entry.
 	seg.answerItem = &agentRenderItem{ID: "a1", TurnID: "turn-1", Kind: "assistant", Text: "done", Status: "completed", Completed: true}
-	a.recordAgentTraceRenderDiag("sess-render", sv, "turn-1", seg, groups, false, false, sum)
+	a.recordAgentTraceRenderDiag(agentTraceDiagArgs{sessionID: "sess-render", sv: sv, traceKey: "turn-1", seg: seg, groups: groups, sum: sum})
 	second := strings.Count(readAgentDiagLog(t, logPath), `"event":"turn_trace"`)
 	if second != 2 {
 		t.Fatalf("expected a second turn_trace entry after the decision changed, got %d", second)
@@ -165,7 +165,7 @@ func TestAgentTraceRenderDiagDedupesByDecision(t *testing.T) {
 	// trace signature or re-log turn_trace on every streaming update.
 	sv.items = append(sv.items, &agentRenderItem{ID: "u2", TurnID: "turn-2", Kind: "user", Text: "next"})
 	sv.items = append(sv.items, &agentRenderItem{ID: "c2", TurnID: "turn-2", Kind: "command", Command: "pwd"})
-	a.recordAgentTraceRenderDiag("sess-render", sv, "turn-1", seg, groups, false, false, sum)
+	a.recordAgentTraceRenderDiag(agentTraceDiagArgs{sessionID: "sess-render", sv: sv, traceKey: "turn-1", seg: seg, groups: groups, sum: sum})
 	third := strings.Count(readAgentDiagLog(t, logPath), `"event":"turn_trace"`)
 	if third != 2 {
 		t.Fatalf("expected unchanged earlier turn not to re-log when later turns grow sv.items, got %d", third)

@@ -28,9 +28,9 @@ func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
 		t.Skip("unix socket test")
 	}
 
-	ghSrv := startMockRyugiRegistryForUI(t, "1.102.9")
-	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", ghSrv.URL)
-	t.Setenv("KONG_RYUGI_NPM_REGISTRY_URL", ghSrv.URL)
+	ghSrv := startMockArtideckRegistryForUI(t, "1.102.9")
+	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", ghSrv.URL)
+	t.Setenv("KONG_ARTIDECK_NPM_REGISTRY_URL", ghSrv.URL)
 
 	_, cli, _, cleanup := startIsolatedTestKongd(t)
 	defer cleanup()
@@ -40,8 +40,8 @@ func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
 
 	var instOut kongd.PluginInstallOutput
 	if _, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{
-		ID:          "ryugi",
-		Source:      "ryugi",
+		ID:          "artideck",
+		Source:      "artideck",
 		AutoGrant:   true,
 		SkipPrewarm: true,
 	}, &instOut); err != nil {
@@ -72,7 +72,7 @@ func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
 
 	var ticketOut kongd.PluginIssueViewTicketOutput
 	if _, err := cli.Call(ctx, "plugin.view_ticket", kongd.PluginIssueViewTicketInput{
-		PluginID:    "ryugi",
+		PluginID:    "artideck",
 		ProjectRoot: projRoot,
 		RouteKind:   "hub",
 		Subpath:     "document/locale-check",
@@ -87,7 +87,7 @@ func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
 	hubURLStr, err := bridge.ensureOriginURL(
 		func(string) *kongd.Client { return cli },
 		localServerID,
-		kongd.PluginIssueViewTicketInput{PluginID: "ryugi", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "document/locale-check"},
+		kongd.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "document/locale-check"},
 		ticketOut,
 	)
 	if err != nil {
@@ -137,9 +137,9 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	blk.SessionID = "locale-session"
 
-	card := agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "document", Slug: "spec", ProjectRoot: t.TempDir()}
+	card := agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", ProjectRoot: t.TempDir()}
 	preview := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
-	inlinePage := a.ensureInlineRyugiPreview(preview, a.inlineRyugiArtifactKey(preview))
+	inlinePage := a.ensureInlineArtideckPreview(preview, a.inlineArtideckArtifactKey(preview))
 	a.navigateRightPanelBrowser(inlinePage.surface, "http://127.0.0.1:41001/document/spec")
 
 	mobileSurf := &rightPanelSurface{Kind: rpKindBrowser, ExtensionPreview: preview}
@@ -218,9 +218,9 @@ func TestExtViewBridgeGzipAndPooledTransport(t *testing.T) {
 		t.Skip("unix socket test")
 	}
 
-	ghSrv := startMockRyugiRegistryForUI(t, "1.102.9")
-	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", ghSrv.URL)
-	t.Setenv("KONG_RYUGI_NPM_REGISTRY_URL", ghSrv.URL)
+	ghSrv := startMockArtideckRegistryForUI(t, "1.102.9")
+	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", ghSrv.URL)
+	t.Setenv("KONG_ARTIDECK_NPM_REGISTRY_URL", ghSrv.URL)
 
 	_, cli, _, cleanup := startIsolatedTestKongd(t)
 	defer cleanup()
@@ -230,15 +230,15 @@ func TestExtViewBridgeGzipAndPooledTransport(t *testing.T) {
 
 	var instOut kongd.PluginInstallOutput
 	if _, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{
-		ID:          "ryugi",
-		Source:      "ryugi",
+		ID:          "artideck",
+		Source:      "artideck",
 		AutoGrant:   true,
 		SkipPrewarm: true,
 	}, &instOut); err != nil {
 		t.Fatalf("plugin.install: %v", err)
 	}
 
-	rawBundle := strings.Repeat("export const editorChunk = 'ryugi-document-editor';\n", 1000)
+	rawBundle := strings.Repeat("export const editorChunk = 'artideck-document-editor';\n", 1000)
 	hubBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		_, _ = io.WriteString(w, rawBundle)
@@ -258,7 +258,7 @@ func TestExtViewBridgeGzipAndPooledTransport(t *testing.T) {
 
 	var ticketOut kongd.PluginIssueViewTicketOutput
 	if _, err := cli.Call(ctx, "plugin.view_ticket", kongd.PluginIssueViewTicketInput{
-		PluginID:    "ryugi",
+		PluginID:    "artideck",
 		ProjectRoot: projRoot,
 		RouteKind:   "hub",
 		Subpath:     "assets/editor.js",
@@ -271,14 +271,14 @@ func TestExtViewBridgeGzipAndPooledTransport(t *testing.T) {
 	jsURL, err := bridge.ensureOriginURL(
 		func(string) *kongd.Client { return cli },
 		localServerID,
-		kongd.PluginIssueViewTicketInput{PluginID: "ryugi", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "assets/editor.js"},
+		kongd.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "assets/editor.js"},
 		ticketOut,
 	)
 	if err != nil {
 		t.Fatalf("ensureOriginURL: %v", err)
 	}
 
-	bridgeKey := [3]string{localServerID, "ryugi", projRoot}
+	bridgeKey := [3]string{localServerID, "artideck", projRoot}
 	if !bridge.HasInstance(bridgeKey) {
 		t.Fatal("missing bridge instance")
 	}

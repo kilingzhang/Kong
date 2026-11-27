@@ -158,7 +158,10 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 		pv.mdLayout.itemBounds[item.ID] = msgCol.Bounds()
 	}
 	msgCol.Children(func() {
-		mdEl, streaming := a.renderAgentAssistantBody(c, t, p, tones, tx, pv, blockID, projectRoot, item, mdOpts)
+		mdEl, streaming := a.renderAgentAssistantBody(c, agentCitationCardArgs{
+			t: t, p: p, tones: tones, tx: tx, pv: pv,
+			blockID: blockID, projectRoot: projectRoot, item: item, mdOpts: mdOpts,
+		})
 		if pv != nil {
 			if pv.citations.citationMessageIDs == nil {
 				pv.citations.citationMessageIDs = make(map[uint64]string)
@@ -236,12 +239,12 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 		}
 		footRow.Children(func() {
 			ui.Row(c).Gap(actionGap).AlignItems(ui.Center).Shrink(0).Children(func() {
-				renderTurnCopyButton(
-					c, tones, p,
-					"msg-copy-"+itemKey, "copy-swap-"+itemKey,
-					tx.AgentCopyMessage(), tx.AgentCopiedMessage(), item.Text,
-					copied, disableMotion, sv, itemKey,
-				)
+				renderTurnCopyButton(c, agentTurnCopyOpts{
+					tones: tones, p: p,
+					btnKey: "msg-copy-" + itemKey, swapKey: "copy-swap-" + itemKey,
+					copyLabel: tx.AgentCopyMessage(), copiedLabel: tx.AgentCopiedMessage(), textToCopy: item.Text,
+					copied: copied, disableMotion: disableMotion, sv: sv, itemID: itemKey,
+				})
 
 				sessID := ""
 				engine := ""
@@ -292,7 +295,11 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 			}
 
 			if citCount > 0 {
-				a.renderAgentMemoryCitations(c, t, p, tones, tx, blockID, projectRoot, itemKey, citCount, item.Citations)
+				a.renderAgentMemoryCitations(c, agentMemoryCiteArgs{
+					t: t, p: p, tones: tones, tx: tx,
+					blockID: blockID, projectRoot: projectRoot, itemKey: itemKey,
+					count: citCount, cit: item.Citations,
+				})
 			}
 
 			if item.Status == "interrupted" {
@@ -370,6 +377,10 @@ func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones
 		if a.viewport.KeyboardOpen {
 			padTop = 4
 			padBot = 4
+			if a.viewport.IsShort() {
+				padTop = 2
+				padBot = 2
+			}
 			if a.viewport.IsCompact() {
 				sidePad = 10
 			}
@@ -403,7 +414,7 @@ func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones
 			if sess.ID != "" {
 				sv = a.agent.ensureSessionView(sess.ID)
 			}
-			a.renderAgentDockedUserInput(c, t, p, tones, tx, blk, pv, sv)
+			a.renderAgentDockedUserInput(c, agentComposerDeckArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, sv: sv})
 			// Setup banners block the next send, so they sit just above the input
 			// where the user reads and acts, instead of at the top of a long
 			// transcript that scrolls out of view while the session is active.
@@ -425,7 +436,9 @@ func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones
 			}
 			a.renderAgentMergeBackNotice(c, p, tones, tx, blk, sess)
 			if sess.ID != "" {
-				a.renderAgentSessionGoalLine(c, t, p, tones, tx, blk.ID, sv, sess)
+				a.renderAgentSessionGoalLine(c, agentComposerDeckArgs{
+					t: t, p: p, tones: tones, tx: tx, blockID: blk.ID, sv: sv, sess: sess,
+				})
 			}
 			a.renderAgentUnifiedComposer(c, agentUnifiedComposerArgs{
 				t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, proj: proj, hasProj: hasProj,
@@ -584,9 +597,9 @@ func composerCitationWordGap(runes []rune) bool {
 }
 
 func (a *app) renderAgentComposerCitations(
-	c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blk *UIBlock,
-	pv *agentPaneView, body, in ui.Element,
+	c *ui.Context, body, in ui.Element, args agentComposerDeckArgs,
 ) []agentComposerCitation {
+	t, p, tx, blk, pv := args.t, args.p, args.tx, args.blk, args.pv
 	matches := collectAgentPromptReferences(pv.draft)
 	if len(matches) == 0 {
 		pv.citations.composerCitationRects = pv.citations.composerCitationRects[:0]

@@ -40,61 +40,14 @@ func (a *app) trayServerSubmenuView(c *ui.Context) {
 	reduced := c.Preferences().ReduceMotion
 	noSpatial := instant || reduced
 
-	enterTr := ui.ElementTransition{}
-	switch {
-	case noSpatial:
-		enterTr.Duration = -1
-	case a.motion == int(motionNatural):
-		enterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0}}
-		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
-	case a.motion == int(motionOverdrive):
-		enterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 135 * time.Millisecond, Bounce: 0.14}}
-		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
-	default:
-		enterTr.Duration = 130 * time.Millisecond
-		enterTr.Ease = motionEaseOut
-		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
-	}
+	enterTr := a.traySubmenuEnterTransition(noSpatial)
 
 	items := a.traySubmenuItems(c, t, p, tx, localCopied, addressCopied)
 	if a.subsystems.trayPanel.subSelected < 0 || a.subsystems.trayPanel.subSelected >= len(items) || items[a.subsystems.trayPanel.subSelected].disabled {
 		a.subsystems.trayPanel.subSelected = a.firstEnabledSubmenuIndex()
 	}
 
-	// Support keyboard controls even if submenu Tester or child window receives keys directly.
-	c.OnShortcut(0, ui.KeyDown, func() {
-		a.subsystems.trayPanel.subOpen = true
-		a.subsystems.trayPanel.subKeyboard = true
-		a.trayMoveSelection(1)
-	})
-	c.OnShortcut(0, ui.KeyUp, func() {
-		a.subsystems.trayPanel.subOpen = true
-		a.subsystems.trayPanel.subKeyboard = true
-		a.trayMoveSelection(-1)
-	})
-	c.OnShortcut(0, ui.KeyLeft, func() {
-		a.subsystems.trayPanel.keyboard = true
-		a.subsystems.trayPanel.selected = 0
-		a.closeTraySubmenu()
-	})
-	c.OnShortcut(0, ui.KeyBackspace, func() {
-		a.subsystems.trayPanel.keyboard = true
-		a.subsystems.trayPanel.selected = 0
-		a.closeTraySubmenu()
-	})
-	c.OnShortcut(0, ui.KeyEscape, func() {
-		a.subsystems.trayPanel.selected = 0
-		a.closeTraySubmenu()
-	})
-	activateSub := func() {
-		subActions := a.traySubmenuActions(tx)
-		idx := a.subsystems.trayPanel.subSelected
-		if idx >= 0 && idx < len(subActions) && !subActions[idx].disabled {
-			subActions[idx].activate(c.Services())
-		}
-	}
-	c.OnShortcut(0, ui.KeyEnter, activateSub)
-	c.OnShortcut(0, ui.KeySpace, activateSub)
+	a.bindTraySubmenuShortcuts(c, tx)
 
 	subCol := ui.Column(c.Key("tray-submenu-col")).FillWidth().Padding(trayPanelPadding).Gap(0).Transition(enterTr)
 	st := ui.Local(subCol, "sel", func() traySelectionState {
@@ -193,7 +146,65 @@ func (a *app) trayServerSubmenuView(c *ui.Context) {
 			yOff += 1 + 2*it.dividerAfter
 		}
 	}
-	drawTraySelectionPill(c, subCol, st, selPos, selAlpha, selBg, pressAmt, fallbackY, fallbackH, t.Dark)
+	drawTraySelectionPill(c, subCol, traySelectionPillOpts{
+		st: st, selPos: selPos, selAlpha: selAlpha, selBg: selBg,
+		pressAmt: pressAmt, fallbackY: fallbackY, fallbackH: fallbackH, dark: t.Dark,
+	})
+}
+
+func (a *app) traySubmenuEnterTransition(noSpatial bool) ui.ElementTransition {
+	enterTr := ui.ElementTransition{}
+	switch {
+	case noSpatial:
+		enterTr.Duration = -1
+	case a.motion == int(motionNatural):
+		enterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0}}
+		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
+	case a.motion == int(motionOverdrive):
+		enterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 135 * time.Millisecond, Bounce: 0.14}}
+		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
+	default:
+		enterTr.Duration = 130 * time.Millisecond
+		enterTr.Ease = motionEaseOut
+		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
+	}
+	return enterTr
+}
+
+func (a *app) bindTraySubmenuShortcuts(c *ui.Context, tx locales.Messages) {
+	c.OnShortcut(0, ui.KeyDown, func() {
+		a.subsystems.trayPanel.subOpen = true
+		a.subsystems.trayPanel.subKeyboard = true
+		a.trayMoveSelection(1)
+	})
+	c.OnShortcut(0, ui.KeyUp, func() {
+		a.subsystems.trayPanel.subOpen = true
+		a.subsystems.trayPanel.subKeyboard = true
+		a.trayMoveSelection(-1)
+	})
+	c.OnShortcut(0, ui.KeyLeft, func() {
+		a.subsystems.trayPanel.keyboard = true
+		a.subsystems.trayPanel.selected = 0
+		a.closeTraySubmenu()
+	})
+	c.OnShortcut(0, ui.KeyBackspace, func() {
+		a.subsystems.trayPanel.keyboard = true
+		a.subsystems.trayPanel.selected = 0
+		a.closeTraySubmenu()
+	})
+	c.OnShortcut(0, ui.KeyEscape, func() {
+		a.subsystems.trayPanel.selected = 0
+		a.closeTraySubmenu()
+	})
+	activateSub := func() {
+		subActions := a.traySubmenuActions(tx)
+		idx := a.subsystems.trayPanel.subSelected
+		if idx >= 0 && idx < len(subActions) && !subActions[idx].disabled {
+			subActions[idx].activate(c.Services())
+		}
+	}
+	c.OnShortcut(0, ui.KeyEnter, activateSub)
+	c.OnShortcut(0, ui.KeySpace, activateSub)
 }
 
 func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
@@ -315,10 +326,18 @@ func (a *app) traySubmenuItems(c *ui.Context, _ *ui.Theme, p uiPalette, tx local
 
 	items := a.traySubmenuActions(tx)
 	items[0].render = func(b ui.Element, _ bool, _, _ float32, fg, muted, badgeFg, badgeBg ui.Color) {
-		trayEndpointRow(c, b, tx.ServerLocalEndpoint(), displayHomePath(localEndpoint), tx.ServerNotAvailable(), tx.ServerCopied(), localCopied, fg, muted, badgeFg, badgeBg)
+		trayEndpointRow(c, b, trayEndpointRowOpts{
+			label: tx.ServerLocalEndpoint(), value: displayHomePath(localEndpoint),
+			notAvail: tx.ServerNotAvailable(), copiedText: tx.ServerCopied(), copied: localCopied,
+			fg: fg, muted: muted, badgeFg: badgeFg, badgeBg: badgeBg,
+		})
 	}
 	items[1].render = func(b ui.Element, _ bool, _, _ float32, fg, muted, badgeFg, badgeBg ui.Color) {
-		trayEndpointRow(c, b, tx.ServerRemoteAddress(), address, tx.ServerNotAvailable(), tx.ServerCopied(), addressCopied, fg, muted, badgeFg, badgeBg)
+		trayEndpointRow(c, b, trayEndpointRowOpts{
+			label: tx.ServerRemoteAddress(), value: address,
+			notAvail: tx.ServerNotAvailable(), copiedText: tx.ServerCopied(), copied: addressCopied,
+			fg: fg, muted: muted, badgeFg: badgeFg, badgeBg: badgeBg,
+		})
 	}
 	items[2].render = func(b ui.Element, _ bool, _, _ float32, fg, muted, _, _ ui.Color) {
 		trayActionContent(c, b, tx.ServerPair()+"…", "", fg, muted)
@@ -419,7 +438,20 @@ func trayRowSelAmt(idx int, selPos, selAlpha float32, disabled bool) float32 {
 	return clamp01((0.65-dist)/0.40) * selAlpha
 }
 
-func drawTraySelectionPill(c *ui.Context, col ui.Element, st *traySelectionState, selPos, selAlpha float32, selBg ui.Color, pressAmt, fallbackY, fallbackH []float32, dark bool) {
+type traySelectionPillOpts struct {
+	st        *traySelectionState
+	selPos    float32
+	selAlpha  float32
+	selBg     ui.Color
+	pressAmt  []float32
+	fallbackY []float32
+	fallbackH []float32
+	dark      bool
+}
+
+func drawTraySelectionPill(c *ui.Context, col ui.Element, o traySelectionPillOpts) {
+	st, selPos, selAlpha, selBg, pressAmt, fallbackY, fallbackH, dark :=
+		o.st, o.selPos, o.selAlpha, o.selBg, o.pressAmt, o.fallbackY, o.fallbackH, o.dark
 	col.Draw(func(painter *ui.Painter, colRect ui.Rect) {
 		n := len(st.handles)
 		if selAlpha <= 0.005 || n == 0 {
@@ -474,7 +506,21 @@ func drawTraySelectionPill(c *ui.Context, col ui.Element, st *traySelectionState
 	})
 }
 
-func trayEndpointRow(c *ui.Context, b ui.Element, label, value, notAvail, copiedText string, copied bool, fg, muted, badgeFg, badgeBg ui.Color) {
+type trayEndpointRowOpts struct {
+	label      string
+	value      string
+	notAvail   string
+	copiedText string
+	copied     bool
+	fg         ui.Color
+	muted      ui.Color
+	badgeFg    ui.Color
+	badgeBg    ui.Color
+}
+
+func trayEndpointRow(c *ui.Context, b ui.Element, o trayEndpointRowOpts) {
+	label, value, notAvail, copiedText, copied, fg, muted, badgeFg, badgeBg :=
+		o.label, o.value, o.notAvail, o.copiedText, o.copied, o.fg, o.muted, o.badgeFg, o.badgeBg
 	b.Padding(0, 9).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, label).FontSize(13).SingleLine().Shrink(0).TextColor(fg)
 		ui.Row(c).Grow(1).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Gap(4).Children(func() {

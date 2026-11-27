@@ -71,15 +71,24 @@ func (a *app) sendRemoteDesktopInput(events []kongd.RemoteHostInputEvent) {
 	}()
 }
 
-func remoteDesktopNormalizedPointWithViewport(px, py float32, view ui.Rect, frameW, frameH int, zoom, panX, panY float64) (float64, float64, bool) {
+type rdViewportTransform struct {
+	view   ui.Rect
+	frameW int
+	frameH int
+	zoom   float64
+	panX   float64
+	panY   float64
+}
+
+func remoteDesktopNormalizedPointWithViewport(px, py float32, vp rdViewportTransform) (float64, float64, bool) {
 	ux, uy := px, py
-	if zoom > 1.001 && view.W > 0 && view.H > 0 {
-		cx := view.W / 2
-		cy := view.H / 2
-		ux = float32((float64(px)-float64(cx)-panX*float64(view.W))/zoom) + cx
-		uy = float32((float64(py)-float64(cy)-panY*float64(view.H))/zoom) + cy
+	if vp.zoom > 1.001 && vp.view.W > 0 && vp.view.H > 0 {
+		cx := vp.view.W / 2
+		cy := vp.view.H / 2
+		ux = float32((float64(px)-float64(cx)-vp.panX*float64(vp.view.W))/vp.zoom) + cx
+		uy = float32((float64(py)-float64(cy)-vp.panY*float64(vp.view.H))/vp.zoom) + cy
 	}
-	x, y, w, h := remoteDesktopLetterbox(view.W, view.H, frameW, frameH)
+	x, y, w, h := remoteDesktopLetterbox(vp.view.W, vp.view.H, vp.frameW, vp.frameH)
 	if w <= 0 || h <= 0 {
 		return 0, 0, false
 	}
@@ -94,15 +103,15 @@ func remoteDesktopNormalizedPointWithViewport(px, py float32, view ui.Rect, fram
 // remoteDesktopNormalizedPointClamped maps any pointer coordinate (even in
 // letterbox margins during an active drag) into [0, 1] so drags and mouse_up
 // are never dropped at screen edges.
-func remoteDesktopNormalizedPointClamped(px, py float32, view ui.Rect, frameW, frameH int, zoom, panX, panY float64) (float64, float64, bool) {
+func remoteDesktopNormalizedPointClamped(px, py float32, vp rdViewportTransform) (float64, float64, bool) {
 	ux, uy := px, py
-	if zoom > 1.001 && view.W > 0 && view.H > 0 {
-		cx := view.W / 2
-		cy := view.H / 2
-		ux = float32((float64(px)-float64(cx)-panX*float64(view.W))/zoom) + cx
-		uy = float32((float64(py)-float64(cy)-panY*float64(view.H))/zoom) + cy
+	if vp.zoom > 1.001 && vp.view.W > 0 && vp.view.H > 0 {
+		cx := vp.view.W / 2
+		cy := vp.view.H / 2
+		ux = float32((float64(px)-float64(cx)-vp.panX*float64(vp.view.W))/vp.zoom) + cx
+		uy = float32((float64(py)-float64(cy)-vp.panY*float64(vp.view.H))/vp.zoom) + cy
 	}
-	x, y, w, h := remoteDesktopLetterbox(view.W, view.H, frameW, frameH)
+	x, y, w, h := remoteDesktopLetterbox(vp.view.W, vp.view.H, vp.frameW, vp.frameH)
 	if w <= 0 || h <= 0 {
 		return 0, 0, false
 	}
@@ -112,21 +121,21 @@ func remoteDesktopNormalizedPointClamped(px, py float32, view ui.Rect, frameW, f
 // remoteDesktopPointToView maps normalized 0..1 display coordinates back into
 // view pixel coordinates (accounting for letterbox and GPU zoom/pan) so the
 // mobile virtual cursor sits on the exact target pixel.
-func remoteDesktopPointToView(nx, ny float64, view ui.Rect, frameW, frameH int, zoom, panX, panY float64) (float32, float32, bool) {
-	if view.W <= 0 || view.H <= 0 {
+func remoteDesktopPointToView(nx, ny float64, vp rdViewportTransform) (float32, float32, bool) {
+	if vp.view.W <= 0 || vp.view.H <= 0 {
 		return 0, 0, false
 	}
-	x, y, w, h := remoteDesktopLetterbox(view.W, view.H, frameW, frameH)
+	x, y, w, h := remoteDesktopLetterbox(vp.view.W, vp.view.H, vp.frameW, vp.frameH)
 	if w <= 0 || h <= 0 {
 		return 0, 0, false
 	}
 	ux := x + float32(remoteDesktopClamp01(nx))*w
 	uy := y + float32(remoteDesktopClamp01(ny))*h
-	if zoom > 1.001 {
-		cx := view.W / 2
-		cy := view.H / 2
-		ux = float32(float64(ux-cx)*zoom+panX*float64(view.W)) + cx
-		uy = float32(float64(uy-cy)*zoom+panY*float64(view.H)) + cy
+	if vp.zoom > 1.001 {
+		cx := vp.view.W / 2
+		cy := vp.view.H / 2
+		ux = float32(float64(ux-cx)*vp.zoom+vp.panX*float64(vp.view.W)) + cx
+		uy = float32(float64(uy-cy)*vp.zoom+vp.panY*float64(vp.view.H)) + cy
 	}
 	return ux, uy, true
 }

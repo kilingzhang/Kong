@@ -314,6 +314,272 @@ func (a *app) formatP2PDiagnosticsReport(probe p2p.ProbeResult) string {
 	return b.String()
 }
 
+type p2pDiagDialogCtx struct {
+	t          *ui.Theme
+	p          uiPalette
+	tx         locales.Messages
+	trackColor ui.Color
+	popupColor ui.Color
+	probe      p2p.ProbeResult
+}
+
+func (a *app) renderP2PDiagVerdictAndLocal(c *ui.Context, dc p2pDiagDialogCtx) {
+	t, p, tx, probe := dc.t, dc.p, dc.tx, dc.probe
+	s := &a.server
+	services := c.Services()
+	verdictKind, verdictTitle, verdictDetail, showBypass := classifyP2PVerdict(tx, probe)
+	verdictTone := p.Success
+	if verdictKind == p2pVerdictWarning {
+		verdictTone = p.Warning
+	} else if verdictKind == p2pVerdictError {
+		verdictTone = p.Danger
+	}
+	ui.Column(c.Key("p2p-diag-verdict")).FillWidth().Padding(10, 12).Radius(10).
+		Background(verdictTone.Alpha(.10)).Border(1, verdictTone.Alpha(.28)).Gap(6).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(8, 8).Radius(4).Background(verdictTone).Shrink(0)
+			ui.Text(c, verdictTitle).FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
+		})
+		ui.Text(c, verdictDetail).FontSize(11.5).TextColor(p.Muted)
+		if showBypass {
+			bypassLbl := tx.ServerP2PDiagCopyBypass()
+			if time.Now().Before(s.p2pDiag.p2pBypassCopiedUntil) {
+				bypassLbl = tx.ServerCopied()
+			}
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				settingsButton(c, "p2p-diag-copy-bypass", p, bypassLbl).Height(26).OnClick(func() {
+					services.WriteClipboard(p2pProxyBypassSnippet)
+					s.p2pDiag.p2pBypassCopiedUntil = time.Now().Add(2 * time.Second)
+					a.invalidateAllWindows()
+				})
+			})
+		}
+	})
+
+	ui.Column(c.Key("p2p-diag-local")).FillWidth().Gap(6).Children(func() {
+		ui.Text(c, tx.ServerP2PDiagLocalSection()).FontSize(12).FontWeight(600).TextColor(p.Muted)
+		ui.Column(c).FillWidth().Padding(8, 12).Radius(10).Background(dc.trackColor).Border(1, t.Text.Alpha(.08)).Gap(6).Children(func() {
+			relayVal := firstNonEmptyString(a.formatIrohRelayDisplay(probe.IrohRelayURL), tx.ServerP2PDiagNone())
+			routeVal := firstNonEmptyString(probe.ActiveProxyURL, tx.ServerP2PDiagRouteDirect())
+			pubVal := tx.ServerP2PDiagPublicMissing()
+			pubColor := p.Warning
+			if probe.HolePunchReady {
+				pubColor = p.Success
+				if len(probe.PublicAddrs) > 0 {
+					pubVal = strings.Join(probe.PublicAddrs, ", ")
+				} else {
+					pubVal = tx.ServerP2PProbeSummaryDirect()
+				}
+			}
+			localVal := tx.ServerP2PDiagNone()
+			if len(probe.DirectAddrs) > 0 {
+				localVal = strings.Join(probe.DirectAddrs, ", ")
+			}
+			diagKVRow(c, p, a.monoFontFamily(), tx.ServerP2PDiagHomeRelay(), relayVal, p.Text)
+			diagKVRow(c, p, a.monoFontFamily(), tx.ServerP2PDiagProxyRoute(), routeVal, p.Text)
+			diagKVRow(c, p, a.monoFontFamily(), tx.ServerP2PDiagPublicUDP(), pubVal, pubColor)
+			diagKVRow(c, p, a.monoFontFamily(), tx.ServerP2PDiagDirectAddrs(), localVal, p.Muted)
+		})
+	})
+}
+
+func (a *app) renderP2PDiagRelaysSection(c *ui.Context, dc p2pDiagDialogCtx) {
+	t, p, tx, probe := dc.t, dc.p, dc.tx, dc.probe
+	s := &a.server
+	personalRelays, _ := a.personalIrohRelaysSnapshot()
+	ui.Column(c.Key("p2p-diag-relays")).FillWidth().Gap(6).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tx.ServerP2PDiagRelaysSection()).FontSize(12).FontWeight(600).TextColor(p.Muted).Grow(1).MinWidth(0)
+			settingsButton(c, "p2p-diag-manage-relays", p, tx.ServerIrohRelayManage()).
+				Height(24).
+				OnClick(func() {
+					s.p2pDiag.p2pDiagManageRelays = !s.p2pDiag.p2pDiagManageRelays
+					a.invalidateAllWindows()
+				})
+		})
+		if s.p2pDiag.p2pDiagManageRelays {
+			ui.Column(c.Key("p2p-diag-manage-panel")).FillWidth().Padding(2, 12).Radius(10).
+				Background(dc.popupColor).Border(1, t.Text.Alpha(.10)).Children(func() {
+				a.renderPersonalIrohRelaysSection(c, p, "diag-iroh", false)
+			})
+		}
+		ui.Column(c).FillWidth().Padding(8, 12).Radius(10).Background(dc.trackColor).Border(1, t.Text.Alpha(.08)).Gap(6).Children(func() {
+			if s.p2pDiag.p2pProbing && len(probe.RelayProbes) == 0 {
+				ui.Text(c, tx.ServerP2PDiagProbing()).FontSize(12).TextColor(p.Muted)
+				return
+			}
+			if len(probe.RelayProbes) == 0 {
+				ui.Text(c, tx.ServerP2PDiagNoProbes()).FontSize(12).TextColor(p.Muted)
+				return
+			}
+			activeHost := strings.ToLower(kongd.FormatIrohRelayHost(probe.IrohRelayURL))
+			for idx, pr := range probe.RelayProbes {
+				if idx > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(t.Text.Alpha(.07))
+				}
+				host := kongd.FormatIrohRelayHost(pr.URL)
+				customMatch, isCustom := kongd.MatchCustomIrohRelay(pr.URL, personalRelays)
+				displayLabel := host
+				if isCustom && strings.TrimSpace(customMatch.Name) != "" {
+					displayLabel = strings.TrimSpace(customMatch.Name)
+				}
+				isActive := activeHost != "" && strings.EqualFold(host, activeHost)
+				rttText, rttColor := tx.ServerP2PProbeRelayUnreachable(), p.Danger
+				if pr.Reachable {
+					rttText = fmt.Sprintf("%d ms", pr.RTTMs)
+					switch {
+					case pr.RTTMs < 100:
+						rttColor = p.Success
+					case pr.RTTMs < 250:
+						rttColor = p.Warning
+					default:
+						rttColor = p.Danger
+					}
+				}
+				ui.Row(c.Key(fmt.Sprintf("p2p-diag-relay-%d", idx))).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, displayLabel).FontSize(12).Font(a.monoFontFamily()).TextColor(p.Text).SingleLine().Ellipsis("…")
+							if isCustom {
+								ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(p.Success.Alpha(.15)).Center().Shrink(0).Children(func() {
+									ui.Text(c, tx.ServerIrohRelayCustomTag()).FontSize(10).FontWeight(600).TextColor(p.Success).SingleLine()
+								})
+							}
+							if isActive {
+								ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(p.Accent.Alpha(.16)).Center().Shrink(0).Children(func() {
+									ui.Text(c, tx.ServerP2PDiagActiveTag()).FontSize(10).FontWeight(600).TextColor(p.Accent).SingleLine()
+								})
+							}
+							if pr.FakeIP {
+								ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(p.Warning.Alpha(.18)).Center().Shrink(0).Children(func() {
+									ui.Text(c, tx.ServerP2PProbeFakeIPTag()).FontSize(10).FontWeight(600).TextColor(p.Warning).SingleLine()
+								})
+							}
+						})
+						sub := pr.ResolvedIP
+						if isCustom && strings.TrimSpace(customMatch.Name) != "" && host != "" && host != sub {
+							if sub != "" {
+								sub = host + " · " + sub
+							} else {
+								sub = host
+							}
+						}
+						if !pr.Reachable && pr.Error != "" {
+							if sub != "" {
+								sub += " · " + pr.Error
+							} else {
+								sub = pr.Error
+							}
+						}
+						if sub != "" {
+							ui.Text(c, sub).FontSize(10.5).Font(a.monoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
+						}
+					})
+					ui.Text(c, rttText).FontSize(12).FontWeight(600).Font(a.monoFontFamily()).TextColor(rttColor).SingleLine().Shrink(0)
+				})
+			}
+		})
+	})
+}
+
+func (a *app) renderP2PDiagPeersSection(c *ui.Context, dc p2pDiagDialogCtx) {
+	t, p, tx := dc.t, dc.p, dc.tx
+	s := &a.server
+	hosts := a.remoteHostsSnapshot()
+	var p2pHosts []kongd.HostRecord
+	for _, rec := range hosts {
+		conn, _ := a.remoteConnSnapshot(rec.ID)
+		if hostHasP2PRoute(rec, conn) {
+			p2pHosts = append(p2pHosts, rec)
+		}
+	}
+	if len(p2pHosts) == 0 {
+		return
+	}
+	ui.Column(c.Key("p2p-diag-peers")).FillWidth().Gap(6).Children(func() {
+		ui.Text(c, tx.ServerP2PDiagPeersSection()).FontSize(12).FontWeight(600).TextColor(p.Muted)
+		ui.Column(c).FillWidth().Padding(8, 12).Radius(10).Background(dc.trackColor).Border(1, t.Text.Alpha(.08)).Gap(8).Children(func() {
+			for idx, rec := range p2pHosts {
+				if idx > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(t.Text.Alpha(.07))
+				}
+				conn, _ := a.remoteConnSnapshot(rec.ID)
+				pathLbl, pathColor := tx.RemoteStatusOffline(), p.Danger
+				if conn.connected {
+					switch conn.irohPathKind {
+					case "direct":
+						pathLbl, pathColor = tx.RemoteTransportP2P(), p.Success
+					case "relay":
+						pathLbl, pathColor = tx.RemoteTransportP2PRelay(), p.Warning
+					default:
+						pathLbl, pathColor = tx.RemoteTransportP2P(), p.Success
+					}
+				}
+				rttStr := ""
+				if conn.connected && conn.rttMs > 0 {
+					rttStr = fmt.Sprintf("%d ms", conn.rttMs)
+				}
+				peerPub, peerFake := kongd.ClassifyIrohDirectAddrs(rec.IrohDirectAddrs)
+				var details []string
+				remoteProbe, hasRemoteProbe := s.p2pDiag.remoteP2PProbes[rec.ID]
+				relayHint := rec.IrohRelayURL
+				if hasRemoteProbe && remoteProbe.IrohRelayURL != "" {
+					relayHint = remoteProbe.IrohRelayURL
+				}
+				if rh := a.formatIrohRelayDisplay(relayHint); rh != "" {
+					details = append(details, rh)
+				}
+				if hasRemoteProbe {
+					if remoteProbe.HolePunchReady && len(remoteProbe.PublicAddrs) > 0 {
+						details = append(details, tx.ServerP2PProbeSummaryDirect()+" ("+remoteProbe.PublicAddrs[0]+")")
+					} else if remoteProbe.FakeIPTUNDetected {
+						details = append(details, tx.ServerP2PDiagPeerFakeIP())
+					} else if !remoteProbe.HolePunchReady {
+						details = append(details, tx.ServerP2PDiagPeerNoPublic())
+					}
+				} else if len(rec.IrohDirectAddrs) > 0 && len(peerPub) == 0 {
+					if peerFake {
+						details = append(details, tx.ServerP2PDiagPeerFakeIP())
+					} else {
+						details = append(details, tx.ServerP2PDiagPeerNoPublic())
+					}
+				}
+				if conn.disconnectCount > 0 {
+					reason := firstNonEmptyString(conn.lastDisconnectReason, "disconnected")
+					details = append(details, tx.ServerP2PDiagPeerDisconnectsFmt(fmt.Sprint(conn.disconnectCount), reason))
+				} else if !conn.connected && conn.lastErr != "" {
+					details = append(details, conn.lastErr)
+				}
+				hostID := rec.ID
+				probingPeer := s.p2pDiag.remoteP2PProbing[hostID]
+				ui.Column(c.Key("p2p-diag-peer-" + rec.ID)).FillWidth().Gap(2).Children(func() {
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, displayHostLabel(rec.Label)).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+						ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(pathColor.Alpha(.15)).Center().Shrink(0).Children(func() {
+							ui.Text(c, pathLbl).FontSize(10.5).FontWeight(600).TextColor(pathColor).SingleLine()
+						})
+						if rttStr != "" {
+							ui.Text(c, rttStr).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Muted).SingleLine().Shrink(0)
+						}
+						if conn.connected {
+							peerBtnLbl := tx.ServerP2PDiagProbePeer()
+							if probingPeer {
+								peerBtnLbl = tx.ServerP2PRefreshing()
+							}
+							settingsButton(c, "p2p-diag-probe-peer-"+hostID, p, peerBtnLbl).
+								Height(22).Disabled(probingPeer).
+								OnClick(func() { a.probeRemoteP2PHostAsync(hostID) })
+						}
+					})
+					if len(details) > 0 {
+						ui.Text(c, strings.Join(details, " · ")).FontSize(11).TextColor(p.Muted)
+					}
+				})
+			}
+		})
+	})
+}
+
 func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 	s := &a.server
 	if !s.p2pDiag.p2pDiagOpen {
@@ -322,22 +588,20 @@ func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 	tx := a.tx(c)
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, popupColor := settingsSurfacesFor(t)
-	probe := a.effectiveP2PProbeSnapshot()
+	dc := p2pDiagDialogCtx{
+		t: t, p: p, tx: tx, trackColor: trackColor, popupColor: popupColor,
+		probe: a.effectiveP2PProbeSnapshot(),
+	}
 	services := c.Services()
-
 	dismiss := func() {
 		s.p2pDiag.p2pDiagOpen = false
 		a.invalidateAllWindows()
 	}
 
 	ui.DialogBase(c.Key("server-p2p-diag-modal"), &s.p2pDiag.p2pDiagOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.30)
-		shadowAlpha := float32(.26)
-		borderAlpha := float32(.13)
+		scrimAlpha, shadowAlpha, borderAlpha := float32(.30), float32(.26), float32(.13)
 		if t.Dark {
-			scrimAlpha = .58
-			shadowAlpha = .54
-			borderAlpha = .18
+			scrimAlpha, shadowAlpha, borderAlpha = .58, .54, .18
 		}
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 540)
@@ -348,301 +612,37 @@ func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 		}
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, dismiss)
-
-			// Header
 			ui.Column(c).FillWidth().Gap(3).Children(func() {
 				ui.Text(c, tx.ServerP2PDiagTitle()).FontSize(15.5).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.ServerP2PDiagSubtitle()).FontSize(12).TextColor(p.Muted)
 			})
-
-			// Scrollable diagnostic body
 			scroll := ui.Scroll(c.Key("p2p-diag-scroll")).Vertical().TrackScroll(&s.p2pDiag.p2pDiagScroll).FillWidth().MaxHeight(480)
 			scroll.Children(func() {
 				ui.Column(c).FillWidth().Gap(12).Padding(0, 2, 2, 0).Children(func() {
-					// 1. Verdict card
-					verdictKind, verdictTitle, verdictDetail, showBypass := classifyP2PVerdict(tx, probe)
-					verdictTone := p.Success
-					if verdictKind == p2pVerdictWarning {
-						verdictTone = p.Warning
-					} else if verdictKind == p2pVerdictError {
-						verdictTone = p.Danger
-					}
-					ui.Column(c.Key("p2p-diag-verdict")).FillWidth().Padding(10, 12).Radius(10).
-						Background(verdictTone.Alpha(.10)).Border(1, verdictTone.Alpha(.28)).Gap(6).Children(func() {
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(8, 8).Radius(4).Background(verdictTone).Shrink(0)
-							ui.Text(c, verdictTitle).FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
-						})
-						ui.Text(c, verdictDetail).FontSize(11.5).TextColor(p.Muted)
-						if showBypass {
-							bypassLbl := tx.ServerP2PDiagCopyBypass()
-							if time.Now().Before(s.p2pDiag.p2pBypassCopiedUntil) {
-								bypassLbl = tx.ServerCopied()
-							}
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-								settingsButton(c, "p2p-diag-copy-bypass", p, bypassLbl).Height(26).OnClick(func() {
-									services.WriteClipboard(p2pProxyBypassSnippet)
-									s.p2pDiag.p2pBypassCopiedUntil = time.Now().Add(2 * time.Second)
-									a.invalidateAllWindows()
-								})
-							})
-						}
-					})
-
-					// 2. Local endpoint summary
-					ui.Column(c.Key("p2p-diag-local")).FillWidth().Gap(6).Children(func() {
-						ui.Text(c, tx.ServerP2PDiagLocalSection()).FontSize(12).FontWeight(600).TextColor(p.Muted)
-						ui.Column(c).FillWidth().Padding(8, 12).Radius(10).Background(trackColor).Border(1, t.Text.Alpha(.08)).Gap(6).Children(func() {
-							relayVal := a.formatIrohRelayDisplay(probe.IrohRelayURL)
-							if relayVal == "" {
-								relayVal = tx.ServerP2PDiagNone()
-							}
-							routeVal := tx.ServerP2PDiagRouteDirect()
-							if probe.ActiveProxyURL != "" {
-								routeVal = probe.ActiveProxyURL
-							}
-							pubVal := tx.ServerP2PDiagPublicMissing()
-							pubColor := p.Warning
-							if probe.HolePunchReady {
-								pubColor = p.Success
-								if len(probe.PublicAddrs) > 0 {
-									pubVal = strings.Join(probe.PublicAddrs, ", ")
-								} else {
-									pubVal = tx.ServerP2PProbeSummaryDirect()
-								}
-							}
-							localVal := tx.ServerP2PDiagNone()
-							if len(probe.DirectAddrs) > 0 {
-								localVal = strings.Join(probe.DirectAddrs, ", ")
-							}
-							diagKVRow(c, p, a.monoFontFamily(), tx.ServerP2PDiagHomeRelay(), relayVal, p.Text)
-							diagKVRow(c, p, a.monoFontFamily(), tx.ServerP2PDiagProxyRoute(), routeVal, p.Text)
-							diagKVRow(c, p, a.monoFontFamily(), tx.ServerP2PDiagPublicUDP(), pubVal, pubColor)
-							diagKVRow(c, p, a.monoFontFamily(), tx.ServerP2PDiagDirectAddrs(), localVal, p.Muted)
-						})
-					})
-
-					// 3. Relay latency & DNS probes + inline personal relay management
-					personalRelays, _ := a.personalIrohRelaysSnapshot()
-					ui.Column(c.Key("p2p-diag-relays")).FillWidth().Gap(6).Children(func() {
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, tx.ServerP2PDiagRelaysSection()).FontSize(12).FontWeight(600).TextColor(p.Muted).Grow(1).MinWidth(0)
-							settingsButton(c, "p2p-diag-manage-relays", p, tx.ServerIrohRelayManage()).
-								Height(24).
-								OnClick(func() {
-									s.p2pDiag.p2pDiagManageRelays = !s.p2pDiag.p2pDiagManageRelays
-									a.invalidateAllWindows()
-								})
-						})
-						if s.p2pDiag.p2pDiagManageRelays {
-							ui.Column(c.Key("p2p-diag-manage-panel")).FillWidth().Padding(2, 12).Radius(10).
-								Background(popupColor).Border(1, t.Text.Alpha(.10)).Children(func() {
-								a.renderPersonalIrohRelaysSection(c, p, "diag-iroh", false)
-							})
-						}
-						ui.Column(c).FillWidth().Padding(8, 12).Radius(10).Background(trackColor).Border(1, t.Text.Alpha(.08)).Gap(6).Children(func() {
-							if s.p2pDiag.p2pProbing && len(probe.RelayProbes) == 0 {
-								ui.Text(c, tx.ServerP2PDiagProbing()).FontSize(12).TextColor(p.Muted)
-							} else if len(probe.RelayProbes) == 0 {
-								ui.Text(c, tx.ServerP2PDiagNoProbes()).FontSize(12).TextColor(p.Muted)
-							} else {
-								activeHost := strings.ToLower(kongd.FormatIrohRelayHost(probe.IrohRelayURL))
-								for idx, pr := range probe.RelayProbes {
-									if idx > 0 {
-										ui.Box(c).FillWidth().Height(1).Background(t.Text.Alpha(.07))
-									}
-									host := kongd.FormatIrohRelayHost(pr.URL)
-									customMatch, isCustom := kongd.MatchCustomIrohRelay(pr.URL, personalRelays)
-									displayLabel := host
-									if isCustom && strings.TrimSpace(customMatch.Name) != "" {
-										displayLabel = strings.TrimSpace(customMatch.Name)
-									}
-									isActive := activeHost != "" && strings.EqualFold(host, activeHost)
-									rttText := tx.ServerP2PProbeRelayUnreachable()
-									rttColor := p.Danger
-									if pr.Reachable {
-										rttText = fmt.Sprintf("%d ms", pr.RTTMs)
-										switch {
-										case pr.RTTMs < 100:
-											rttColor = p.Success
-										case pr.RTTMs < 250:
-											rttColor = p.Warning
-										default:
-											rttColor = p.Danger
-										}
-									}
-									ui.Row(c.Key(fmt.Sprintf("p2p-diag-relay-%d", idx))).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-										ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-											ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-												ui.Text(c, displayLabel).FontSize(12).Font(a.monoFontFamily()).TextColor(p.Text).SingleLine().Ellipsis("…")
-												if isCustom {
-													ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(p.Success.Alpha(.15)).Center().Shrink(0).Children(func() {
-														ui.Text(c, tx.ServerIrohRelayCustomTag()).FontSize(10).FontWeight(600).TextColor(p.Success).SingleLine()
-													})
-												}
-												if isActive {
-													ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(p.Accent.Alpha(.16)).Center().Shrink(0).Children(func() {
-														ui.Text(c, tx.ServerP2PDiagActiveTag()).FontSize(10).FontWeight(600).TextColor(p.Accent).SingleLine()
-													})
-												}
-												if pr.FakeIP {
-													ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(p.Warning.Alpha(.18)).Center().Shrink(0).Children(func() {
-														ui.Text(c, tx.ServerP2PProbeFakeIPTag()).FontSize(10).FontWeight(600).TextColor(p.Warning).SingleLine()
-													})
-												}
-											})
-											sub := pr.ResolvedIP
-											if isCustom && strings.TrimSpace(customMatch.Name) != "" && host != "" && host != sub {
-												if sub != "" {
-													sub = host + " · " + sub
-												} else {
-													sub = host
-												}
-											}
-											if !pr.Reachable && pr.Error != "" {
-												if sub != "" {
-													sub += " · " + pr.Error
-												} else {
-													sub = pr.Error
-												}
-											}
-											if sub != "" {
-												ui.Text(c, sub).FontSize(10.5).Font(a.monoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
-											}
-										})
-										ui.Text(c, rttText).FontSize(12).FontWeight(600).Font(a.monoFontFamily()).TextColor(rttColor).SingleLine().Shrink(0)
-									})
-								}
-							}
-						})
-					})
-
-					// 4. Remote P2P peers
-					hosts := a.remoteHostsSnapshot()
-					var p2pHosts []kongd.HostRecord
-					for _, rec := range hosts {
-						conn, _ := a.remoteConnSnapshot(rec.ID)
-						if hostHasP2PRoute(rec, conn) {
-							p2pHosts = append(p2pHosts, rec)
-						}
-					}
-					if len(p2pHosts) > 0 {
-						ui.Column(c.Key("p2p-diag-peers")).FillWidth().Gap(6).Children(func() {
-							ui.Text(c, tx.ServerP2PDiagPeersSection()).FontSize(12).FontWeight(600).TextColor(p.Muted)
-							ui.Column(c).FillWidth().Padding(8, 12).Radius(10).Background(trackColor).Border(1, t.Text.Alpha(.08)).Gap(8).Children(func() {
-								for idx, rec := range p2pHosts {
-									if idx > 0 {
-										ui.Box(c).FillWidth().Height(1).Background(t.Text.Alpha(.07))
-									}
-									conn, _ := a.remoteConnSnapshot(rec.ID)
-									pathLbl := tx.RemoteStatusOffline()
-									pathColor := p.Danger
-									if conn.connected {
-										switch conn.irohPathKind {
-										case "direct":
-											pathLbl = tx.RemoteTransportP2P()
-											pathColor = p.Success
-										case "relay":
-											pathLbl = tx.RemoteTransportP2PRelay()
-											pathColor = p.Warning
-										default:
-											pathLbl = tx.RemoteTransportP2P()
-											pathColor = p.Success
-										}
-									}
-									rttStr := ""
-									if conn.connected && conn.rttMs > 0 {
-										rttStr = fmt.Sprintf("%d ms", conn.rttMs)
-									}
-									peerPub, peerFake := kongd.ClassifyIrohDirectAddrs(rec.IrohDirectAddrs)
-									var details []string
-									remoteProbe, hasRemoteProbe := s.p2pDiag.remoteP2PProbes[rec.ID]
-									relayHint := rec.IrohRelayURL
-									if hasRemoteProbe && remoteProbe.IrohRelayURL != "" {
-										relayHint = remoteProbe.IrohRelayURL
-									}
-									if rh := a.formatIrohRelayDisplay(relayHint); rh != "" {
-										details = append(details, rh)
-									}
-									if hasRemoteProbe {
-										if remoteProbe.HolePunchReady && len(remoteProbe.PublicAddrs) > 0 {
-											details = append(details, tx.ServerP2PProbeSummaryDirect()+" ("+remoteProbe.PublicAddrs[0]+")")
-										} else if remoteProbe.FakeIPTUNDetected {
-											details = append(details, tx.ServerP2PDiagPeerFakeIP())
-										} else if !remoteProbe.HolePunchReady {
-											details = append(details, tx.ServerP2PDiagPeerNoPublic())
-										}
-									} else if len(rec.IrohDirectAddrs) > 0 && len(peerPub) == 0 {
-										if peerFake {
-											details = append(details, tx.ServerP2PDiagPeerFakeIP())
-										} else {
-											details = append(details, tx.ServerP2PDiagPeerNoPublic())
-										}
-									}
-									if conn.disconnectCount > 0 {
-										reason := conn.lastDisconnectReason
-										if reason == "" {
-											reason = "disconnected"
-										}
-										details = append(details, tx.ServerP2PDiagPeerDisconnectsFmt(fmt.Sprint(conn.disconnectCount), reason))
-									} else if !conn.connected && conn.lastErr != "" {
-										details = append(details, conn.lastErr)
-									}
-									hostID := rec.ID
-									probingPeer := s.p2pDiag.remoteP2PProbing[hostID]
-									ui.Column(c.Key("p2p-diag-peer-" + rec.ID)).FillWidth().Gap(2).Children(func() {
-										ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-											ui.Text(c, displayHostLabel(rec.Label)).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-											ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(pathColor.Alpha(.15)).Center().Shrink(0).Children(func() {
-												ui.Text(c, pathLbl).FontSize(10.5).FontWeight(600).TextColor(pathColor).SingleLine()
-											})
-											if rttStr != "" {
-												ui.Text(c, rttStr).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Muted).SingleLine().Shrink(0)
-											}
-											if conn.connected {
-												peerBtnLbl := tx.ServerP2PDiagProbePeer()
-												if probingPeer {
-													peerBtnLbl = tx.ServerP2PRefreshing()
-												}
-												settingsButton(c, "p2p-diag-probe-peer-"+hostID, p, peerBtnLbl).
-													Height(22).
-													Disabled(probingPeer).
-													OnClick(func() { a.probeRemoteP2PHostAsync(hostID) })
-											}
-										})
-										if len(details) > 0 {
-											ui.Text(c, strings.Join(details, " · ")).FontSize(11).TextColor(p.Muted)
-										}
-									})
-								}
-							})
-						})
-					}
+					a.renderP2PDiagVerdictAndLocal(c, dc)
+					a.renderP2PDiagRelaysSection(c, dc)
+					a.renderP2PDiagPeersSection(c, dc)
 				})
 			})
-
-			// Footer actions
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				runLbl := tx.ServerP2PDiagRunAgain()
 				if s.p2pDiag.p2pProbing {
 					runLbl = tx.ServerP2PRefreshing()
 				}
 				settingsButton(c, "p2p-diag-rerun", p, runLbl).
-					Disabled(s.p2pDiag.p2pProbing).
-					OnClick(a.runP2PDiagnosticsAsync)
+					Disabled(s.p2pDiag.p2pProbing).OnClick(a.runP2PDiagnosticsAsync)
 				copyLbl := tx.ServerP2PDiagCopyReport()
 				if time.Now().Before(s.p2pDiag.p2pDiagCopiedUntil) {
 					copyLbl = tx.ServerCopied()
 				}
 				settingsButton(c, "p2p-diag-copy-report", p, copyLbl).
 					OnClick(func() {
-						services.WriteClipboard(a.formatP2PDiagnosticsReport(probe))
+						services.WriteClipboard(a.formatP2PDiagnosticsReport(dc.probe))
 						s.p2pDiag.p2pDiagCopiedUntil = time.Now().Add(2 * time.Second)
 						a.invalidateAllWindows()
 					})
 				ui.Box(c).Grow(1)
-				settingsPrimaryButton(c, "p2p-diag-close", p, tx.PairModalDone()).
-					OnClick(dismiss)
+				settingsPrimaryButton(c, "p2p-diag-close", p, tx.PairModalDone()).OnClick(dismiss)
 			})
 		})
 	})

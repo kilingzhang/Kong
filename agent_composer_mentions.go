@@ -107,12 +107,10 @@ func (a *app) agentSetSessionSelectionFull(sessionID string, upd agentsvc.Sessio
 		if updated.ID == "" {
 			return
 		}
-		for i := range a.agent.index.Sessions {
-			if a.agent.index.Sessions[i].ID == sessionID {
-				a.agent.index.Sessions[i].UserSelection = updated.UserSelection
-				break
-			}
-		}
+		a.mutateAgentIndexSession(sessionID, func(s *agentsvc.Session) bool {
+			s.UserSelection = updated.UserSelection
+			return true
+		})
 		if wl := a.ensureLayout(); wl != nil {
 			for _, blk := range wl.Blocks {
 				if blk != nil && blk.SessionID == sessionID {
@@ -368,7 +366,11 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow bo
 					pv.selectedSkills = nil
 					pv.mentions = nil
 					pv.resetComposerTransientState()
-					a.enqueueMobileOutboxWithEngine(blk.SessionID, blockID, prompt, effEngine, model, effort, sandbox, serviceTier, atts, media, skills, mentions)
+					a.enqueueMobileOutboxWithEngine(agentTurnEnqueueReq{
+						sessionID: blk.SessionID, blockID: blockID, prompt: prompt, engine: effEngine,
+						model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier,
+						attachments: atts, media: media, skills: skills, mentions: mentions,
+					})
 					return
 				}
 			}
@@ -383,14 +385,26 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow bo
 			priority := agentsvc.GoalCommandStopsActiveRun(command, goalStatus)
 			if priority {
 				a.agentInterruptTurn(blk.SessionID)
-				a.agentEnqueueTurnWithEngine(blockID, blk.SessionID, prompt, effEngine, model, effort, sandbox, serviceTier, atts, media, skills, mentions, priority)
+				a.agentEnqueueTurnWithEngine(agentTurnEnqueueReq{
+					blockID: blockID, sessionID: blk.SessionID, prompt: prompt, engine: effEngine,
+					model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier,
+					attachments: atts, media: media, skills: skills, mentions: mentions, priority: priority,
+				})
 				return
 			}
 			if steerNow {
-				a.agentSteerTurnWithOptions(blockID, blk.SessionID, prompt, model, effort, sandbox, serviceTier, atts, media, skills, mentions)
+				a.agentSteerTurnWithOptions(agentTurnEnqueueReq{
+					blockID: blockID, sessionID: blk.SessionID, prompt: prompt,
+					model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier,
+					attachments: atts, media: media, skills: skills, mentions: mentions,
+				})
 				return
 			}
-			a.agentEnqueueTurnWithEngine(blockID, blk.SessionID, prompt, effEngine, model, effort, sandbox, serviceTier, atts, media, skills, mentions, priority)
+			a.agentEnqueueTurnWithEngine(agentTurnEnqueueReq{
+				blockID: blockID, sessionID: blk.SessionID, prompt: prompt, engine: effEngine,
+				model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier,
+				attachments: atts, media: media, skills: skills, mentions: mentions, priority: priority,
+			})
 			return
 		}
 	}
@@ -452,7 +466,10 @@ func (a *app) agentSubmitGoalCommand(blockID, prompt string) {
 		if priority {
 			a.agentInterruptTurn(blk.SessionID)
 		}
-		a.agentEnqueueTurn(blockID, blk.SessionID, prompt, model, effort, sandbox, serviceTier, nil, nil, nil, nil, priority)
+		a.agentEnqueueTurn(agentTurnEnqueueReq{
+			blockID: blockID, sessionID: blk.SessionID, prompt: prompt,
+			model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier, priority: priority,
+		})
 		return
 	}
 	a.submitAgentTurn(agentTurnSubmitRequest{
@@ -509,7 +526,11 @@ func (a *app) agentSubmitPrompt(blockID, prompt string) {
 		if a.mobileOutboxEnabled() {
 			sessSID, _ := splitServerEntityID(blk.SessionID)
 			if a.isServerOfflineForOutbox(sessSID) {
-				a.enqueueMobileOutboxWithEngine(blk.SessionID, blockID, prompt, effEngine, model, effort, sandbox, serviceTier, atts, media, skills, mentions)
+				a.enqueueMobileOutboxWithEngine(agentTurnEnqueueReq{
+					sessionID: blk.SessionID, blockID: blockID, prompt: prompt, engine: effEngine,
+					model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier,
+					attachments: atts, media: media, skills: skills, mentions: mentions,
+				})
 				return
 			}
 		}

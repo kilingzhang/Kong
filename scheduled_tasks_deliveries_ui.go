@@ -329,7 +329,10 @@ func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p uiPalette) {
 			settingsRule(c, p)
 
 			if showFilterBar {
-				a.renderDeliveriesFilterBar(c, t, p, tx, cardColor, searchBg, counts, queryMatchCount, len(filtered))
+				a.renderDeliveriesFilterBar(c, deliveriesFilterBarArgs{
+					t: t, p: p, tx: tx, cardColor: cardColor, searchBg: searchBg,
+					counts: counts, queryMatchCount: queryMatchCount, filteredCount: len(filtered),
+				})
 				settingsRule(c, p)
 			}
 
@@ -382,15 +385,20 @@ func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p uiPalette) {
 	})
 }
 
-func (a *app) renderDeliveriesFilterBar(
-	c *ui.Context,
-	t *ui.Theme,
-	p uiPalette,
-	tx locales.Messages,
-	cardColor, searchBg ui.Color,
-	counts map[string]int,
-	queryMatchCount, filteredCount int,
-) {
+type deliveriesFilterBarArgs struct {
+	t               *ui.Theme
+	p               uiPalette
+	tx              locales.Messages
+	cardColor       ui.Color
+	searchBg        ui.Color
+	counts          map[string]int
+	queryMatchCount int
+	filteredCount   int
+}
+
+func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarArgs) {
+	t, p, tx, cardColor, searchBg, counts, queryMatchCount, filteredCount :=
+		args.t, args.p, args.tx, args.cardColor, args.searchBg, args.counts, args.queryMatchCount, args.filteredCount
 	st := &a.settings.schedTasks
 	fieldBg := searchBg
 	borderCol := t.Text.Alpha(.16)

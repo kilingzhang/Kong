@@ -476,9 +476,15 @@ func (a *app) configureMarkdownMediaBlock(opts *markdown.Options, serverID, sour
 				cardKey := sourceBlockID + "|" + strconv.Itoa(i) + "|" + strconv.Itoa(idx) + "|" + keyDest
 				switch item.kind {
 				case markdownMediaVideo:
-					a.renderInlineMarkdownVideoCard(mc, t, p, tones, tx, sid, sourceBlockID, baseDir, remoteMedia, cardKey, item)
+					a.renderInlineMarkdownVideoCard(mc, inlineMarkdownMediaCardArgs{
+						t: t, p: p, tones: tones, tx: tx, serverID: sid, blockID: sourceBlockID,
+						baseDir: baseDir, remoteFS: remoteMedia, cardKey: cardKey, item: item,
+					})
 				case markdownMediaAudio:
-					a.renderInlineMarkdownAudioCard(mc, t, p, tones, tx, sid, sourceBlockID, baseDir, remoteMedia, cardKey, item)
+					a.renderInlineMarkdownAudioCard(mc, inlineMarkdownMediaCardArgs{
+						t: t, p: p, tones: tones, tx: tx, serverID: sid, blockID: sourceBlockID,
+						baseDir: baseDir, remoteFS: remoteMedia, cardKey: cardKey, item: item,
+					})
 				case markdownMediaImage:
 					thumb := a.agentLoadMarkdownImage(sid, baseDir, item.rawDest)
 					if thumb != nil && thumb.ok && thumb.src != nil {

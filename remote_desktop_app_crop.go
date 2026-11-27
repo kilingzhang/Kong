@@ -8,7 +8,6 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
-	"kong/internal/kongd"
 	"kong/locales"
 	"math"
 	"time"
@@ -20,7 +19,6 @@ func (a *app) remoteDesktopRunWindowAction(pid int, windowID uint32, action stri
 	st.appLib.appConfirmKey = ""
 	remoteDesktopClearAppNotice(st)
 	tx := a.msg()
-	gen := st.gen
 
 	appName := ""
 	wasOnScreen := false
@@ -46,318 +44,36 @@ func (a *app) remoteDesktopRunWindowAction(pid int, windowID uint32, action stri
 		appName = "App"
 	}
 
-	prevActive := st.appLib.activeAppWindow
-	prevZoom := st.appStage.activeAppZoom
-	prevZoomable := st.appStage.activeAppZoomable
-	prevWidth := st.appStage.activeAppWidth
-
-	switch action {
-	case "put_back":
-		if st.appLib.activeAppWindow != nil && (windowID == 0 || st.appLib.activeAppWindow.ID == windowID) {
-			st.appLib.activeAppWindow = nil
-			st.appStage.activeAppZoom = 0
-			st.appStage.activeAppZoomable = false
-			st.appStage.activeAppWidth = 0
-		}
-	case "zoom_in":
-		if st.appStage.activeAppZoom < 8 {
-			st.appStage.activeAppZoom++
-		}
-	case "zoom_out":
-		if st.appStage.activeAppZoom > -4 {
-			st.appStage.activeAppZoom--
-		}
-	case "zoom_reset":
-		st.appStage.activeAppZoom = 0
-	case "close":
-		// Snug DeskSet.close: keep the row visible with "Closing…" until confirmed closed!
-		if st.appStage.appClosingWinIDs == nil {
-			st.appStage.appClosingWinIDs = map[uint32]time.Time{}
-		}
-		if windowID != 0 {
-			st.appStage.appClosingWinIDs[windowID] = time.Now()
-		}
-	case "quit":
-		// Snug DeskSet.quit: keep the card visible with "Quitting…" until confirmed gone or stalled!
-		if st.appStage.appQuittingPIDs == nil {
-			st.appStage.appQuittingPIDs = map[int]time.Time{}
-		}
-		if pid > 0 {
-			st.appStage.appQuittingPIDs[pid] = time.Now()
-		}
-	case "force_quit":
-		delete(st.appStage.appQuittingPIDs, pid)
+	meta := rdWindowActionMeta{
+		gen: st.gen, pid: pid, windowID: windowID, action: action,
+		appName: appName, wasOnScreen: wasOnScreen, tx: tx, client: st.client,
+		prevActive: st.appLib.activeAppWindow, prevZoom: st.appStage.activeAppZoom,
+		prevZoomable: st.appStage.activeAppZoomable, prevWidth: st.appStage.activeAppWidth,
 	}
+	applyOptimisticRDWindowAction(st, pid, windowID, action)
 	a.invalidateAllWindows()
 	if st.client == nil || pid <= 0 {
-		if action == "close" && windowID != 0 {
-			delete(st.appStage.appClosingWinIDs, windowID)
-			remoteDesktopForgetWindow(st, windowID)
-		} else if action == "quit" || action == "force_quit" {
-			delete(st.appStage.appQuittingPIDs, pid)
-			remoteDesktopForgetApp(st, pid)
-		} else if action == "put_back" {
-			a.remoteDesktopShowToast(tx.RemoteDesktopAppToastRestored())
-		}
+		a.finishOfflineRDWindowAction(st, pid, windowID, action, tx)
 		return
 	}
-	client := st.client
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_, err := client.Call(ctx, "remotehost.window.action", map[string]any{
-			"pid":       pid,
-			"window_id": windowID,
-			"action":    action,
+		_, err := meta.client.Call(ctx, "remotehost.window.action", map[string]any{
+			"pid": pid, "window_id": windowID, "action": action,
 		}, nil)
 		cancel()
-
 		if err != nil {
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-				switch action {
-				case "close":
-					delete(cur.appStage.appClosingWinIDs, windowID)
-				case "quit":
-					delete(cur.appStage.appQuittingPIDs, pid)
-				case "zoom_in", "zoom_out", "zoom_reset":
-					// Snug Desk.changeZoom: roll back optimistic zoom step on host failure.
-					cur.appStage.activeAppZoom = prevZoom
-				case "put_back":
-					// Snug Desk.putBackPlaced: keep window marked placed if host could not restore it.
-					if prevActive != nil && cur.appLib.activeAppWindow == nil {
-						cur.appLib.activeAppWindow = prevActive
-						cur.appStage.activeAppZoom = prevZoom
-						cur.appStage.activeAppZoomable = prevZoomable
-						cur.appStage.activeAppWidth = prevWidth
-					}
-				}
-				head, det := rdFormatAppErrorNotice(tx, appName, err)
-				remoteDesktopSetAppNotice(cur, "error", head, det, 0, "")
-			})
+			a.rollbackFailedRDWindowAction(meta, err)
 			return
 		}
-
 		switch action {
 		case "close":
-			// Snug RequestWatcher.awaitAnswer: poll every 250ms up to 5s; if an
-			// AXDialog/AXSheet ("Save changes?") appears on this PID, immediately
-			// reveal the virtual display so the user can answer it, pause timeout
-			// while asking, then wait 2s answerGrace after dismissal (done vs canceled).
-			deadline := time.Now().Add(5 * time.Second)
-			var askedID uint32
-			var answeredAt time.Time
-			for {
-				time.Sleep(250 * time.Millisecond)
-				pCtx, pCancel := context.WithTimeout(context.Background(), 3*time.Second)
-				var winOut struct {
-					Windows []kongd.RemoteHostWindow `json:"windows"`
-				}
-				_, wErr := client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
-				pCancel()
-				if wErr != nil {
-					if askedID == 0 && time.Now().After(deadline) {
-						break
-					}
-					continue
-				}
-				stillOpen := false
-				var askingWin *kongd.RemoteHostWindow
-				for i := range winOut.Windows {
-					w := winOut.Windows[i]
-					if w.ID == windowID {
-						// Apps like WeChat/Lark hide on close instead of destroying the window.
-						if !wasOnScreen || w.IsOnScreen {
-							stillOpen = true
-						}
-					}
-					if w.PID == pid && w.Asking && askingWin == nil {
-						wCopy := w
-						askingWin = &wCopy
-					}
-				}
-				if !stillOpen {
-					a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-						delete(cur.appStage.appClosingWinIDs, windowID)
-						wasActive := cur.appLib.activeAppWindow != nil && cur.appLib.activeAppWindow.ID == windowID
-						remoteDesktopForgetWindow(cur, windowID)
-						if wasActive {
-							cur.appStage.activeAppZoom = 0
-							cur.appStage.activeAppZoomable = false
-							cur.appStage.activeAppWidth = 0
-						}
-					})
-					return
-				}
-				if askingWin != nil {
-					answeredAt = time.Time{}
-					if askingWin.ID != askedID {
-						askedID = askingWin.ID
-						a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-							if cur.appLib.appModeHome {
-								cur.appLib.appModeHome = false
-								a.syncRemoteDesktopNativeInteraction()
-							}
-							a.remoteDesktopShowToast(fmt.Sprintf(tx.RemoteDesktopAppDialogToast(), appName))
-						})
-					}
-					continue
-				}
-				if askedID != 0 {
-					if answeredAt.IsZero() {
-						answeredAt = time.Now()
-					}
-					if time.Since(answeredAt) >= 2*time.Second {
-						// User clicked Cancel in the confirmation dialog -> clear Closing cleanly.
-						a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-							delete(cur.appStage.appClosingWinIDs, windowID)
-						})
-						return
-					}
-					continue
-				}
-				if time.Now().After(deadline) {
-					break
-				}
-			}
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-				delete(cur.appStage.appClosingWinIDs, windowID)
-				remoteDesktopSetAppNotice(cur, "error", fmt.Sprintf(tx.RemoteDesktopAppNoticeWindowUnresponsive(), appName), "", 0, "")
-			})
-
+			a.watchRDWindowCloseDialog(meta)
 		case "quit":
-			// Snug RequestWatcher + DeskSet.watchQuit: poll up to 10s while watching
-			// for Save/Confirm dialogs (AXDialog/AXSheet). Reveal dialog immediately on
-			// the virtual display; if dismissed with Cancel, clear Quitting without
-			// falsely flagging Quit Stalled.
-			deadline := time.Now().Add(10 * time.Second)
-			var askedID uint32
-			var answeredAt time.Time
-			for {
-				time.Sleep(300 * time.Millisecond)
-				pCtx, pCancel := context.WithTimeout(context.Background(), 3*time.Second)
-				var appOut struct {
-					Apps []kongd.RemoteHostApp `json:"apps"`
-				}
-				_, aErr := client.Call(pCtx, "remotehost.apps", map[string]any{}, &appOut)
-				var winOut struct {
-					Windows []kongd.RemoteHostWindow `json:"windows"`
-				}
-				_, wErr := client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
-				pCancel()
-				if aErr != nil {
-					if askedID == 0 && time.Now().After(deadline) {
-						break
-					}
-					continue
-				}
-				stillRunning := false
-				for _, ap := range appOut.Apps {
-					if ap.Running && ap.PID == pid {
-						stillRunning = true
-						break
-					}
-				}
-				if !stillRunning {
-					a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-						delete(cur.appStage.appQuittingPIDs, pid)
-						if cur.appStage.appNoticeKind == "quit_stalled" && cur.appStage.appNoticePID == pid {
-							remoteDesktopClearAppNotice(cur)
-						}
-						if cur.appLib.activeAppWindow != nil && cur.appLib.activeAppWindow.PID == pid {
-							cur.appStage.activeAppZoom = 0
-							cur.appStage.activeAppZoomable = false
-							cur.appStage.activeAppWidth = 0
-						}
-						remoteDesktopForgetApp(cur, pid)
-					})
-					return
-				}
-				var askingWin *kongd.RemoteHostWindow
-				if wErr == nil {
-					for i := range winOut.Windows {
-						if winOut.Windows[i].PID == pid && winOut.Windows[i].Asking {
-							wCopy := winOut.Windows[i]
-							askingWin = &wCopy
-							break
-						}
-					}
-				}
-				if askingWin != nil {
-					answeredAt = time.Time{}
-					if askingWin.ID != askedID {
-						askedID = askingWin.ID
-						a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-							if cur.appLib.appModeHome {
-								cur.appLib.appModeHome = false
-								a.syncRemoteDesktopNativeInteraction()
-							}
-							a.remoteDesktopShowToast(fmt.Sprintf(tx.RemoteDesktopAppDialogToast(), appName))
-						})
-					}
-					continue
-				}
-				if askedID != 0 {
-					if answeredAt.IsZero() {
-						answeredAt = time.Now()
-					}
-					if time.Since(answeredAt) >= 2*time.Second {
-						a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-							delete(cur.appStage.appQuittingPIDs, pid)
-						})
-						return
-					}
-					continue
-				}
-				if time.Now().After(deadline) {
-					break
-				}
-			}
-			// Snug DeskSet.watchQuit: after 10s without exit, offer Force Quit in NoticeBanner
-			// and keep checking for 60s in case a large app finishes exiting on its own.
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-				delete(cur.appStage.appQuittingPIDs, pid)
-				remoteDesktopSetAppNotice(
-					cur,
-					"quit_stalled",
-					fmt.Sprintf(tx.RemoteDesktopAppNoticeQuitStalled(), appName),
-					tx.RemoteDesktopAppNoticeQuitStalledDetail(),
-					pid,
-					appName,
-				)
-			})
-			followUntil := time.Now().Add(60 * time.Second)
-			for time.Now().Before(followUntil) {
-				time.Sleep(1 * time.Second)
-				pCtx, pCancel := context.WithTimeout(context.Background(), 3*time.Second)
-				var appOut struct {
-					Apps []kongd.RemoteHostApp `json:"apps"`
-				}
-				_, aErr := client.Call(pCtx, "remotehost.apps", map[string]any{}, &appOut)
-				pCancel()
-				if aErr != nil {
-					continue
-				}
-				stillRunning := false
-				for _, ap := range appOut.Apps {
-					if ap.Running && ap.PID == pid {
-						stillRunning = true
-						break
-					}
-				}
-				if !stillRunning {
-					a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-						delete(cur.appStage.appQuittingPIDs, pid)
-						if cur.appStage.appNoticeKind == "quit_stalled" && cur.appStage.appNoticePID == pid {
-							remoteDesktopClearAppNotice(cur)
-						}
-						remoteDesktopForgetApp(cur, pid)
-					})
-					return
-				}
-			}
-
+			a.watchRDAppQuitDialog(meta)
 		case "force_quit":
 			time.Sleep(350 * time.Millisecond)
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			a.remoteDesktopApply(meta.gen, func(cur *remoteDesktopState) {
 				delete(cur.appStage.appQuittingPIDs, pid)
 				if cur.appStage.appNoticeKind == "quit_stalled" && cur.appStage.appNoticePID == pid {
 					remoteDesktopClearAppNotice(cur)
@@ -365,16 +81,14 @@ func (a *app) remoteDesktopRunWindowAction(pid int, windowID uint32, action stri
 				remoteDesktopForgetApp(cur, pid)
 			})
 			a.remoteDesktopRefreshAppLibrary()
-
 		case "put_back":
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			a.remoteDesktopApply(meta.gen, func(cur *remoteDesktopState) {
 				a.remoteDesktopShowToast(tx.RemoteDesktopAppToastRestored())
 				if cur.avDisplay.virtualDisplayOn && cur.avDisplay.virtualDisplayID != 0 && cur.client != nil &&
 					cur.avDisplay.virtualBaseW > 0 && cur.avDisplay.virtualBaseH > 0 &&
 					(absInt(cur.avDisplay.virtualDisplayW-cur.avDisplay.virtualBaseW) > 8 || absInt(cur.avDisplay.virtualDisplayH-cur.avDisplay.virtualBaseH) > 8) {
 					cur.avDisplay.virtualResizeGen++
-					rGen := cur.avDisplay.virtualResizeGen
-					a.remoteDesktopResizeVirtualDisplay(cur.gen, rGen, cur.avDisplay.virtualBaseW, cur.avDisplay.virtualBaseH)
+					a.remoteDesktopResizeVirtualDisplay(cur.gen, cur.avDisplay.virtualResizeGen, cur.avDisplay.virtualBaseW, cur.avDisplay.virtualBaseH)
 				}
 			})
 			time.Sleep(350 * time.Millisecond)
@@ -715,12 +429,26 @@ func (a *app) remoteDesktopFinishAppCrop() {
 	a.invalidateAllWindows()
 }
 
+type rdSnugOverlayArgs struct {
+	p          uiPalette
+	ch         rdChromePalette
+	tx         locales.Messages
+	st         *remoteDesktopState
+	safeTop    float32
+	safeRight  float32
+	safeBottom float32
+	safeLeft   float32
+}
+
 // renderRDSnugScreenshotOverlays renders Snug's floating screenshot thumbnail
 // (above left of Home Bar), 3s result pill, or full-screen 8-handle CropView.
-func (a *app) renderRDSnugScreenshotOverlays(c *ui.Context, p uiPalette, ch rdChromePalette, tx locales.Messages, safeTop, safeRight, safeBottom, safeLeft float32) {
+func (a *app) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOverlayArgs) {
+	p, tx, safeBottom, safeLeft :=
+		args.p, args.tx, args.safeBottom, args.safeLeft
 	st := a.remoteDesktopState()
 	if st.appShot.appShotCropping && st.appShot.appShotBmp != nil {
-		a.renderRDSnugCropView(c, p, tx, st, safeTop, safeRight, safeBottom, safeLeft)
+		args.st = st
+		a.renderRDSnugCropView(c, args)
 		return
 	}
 	botOffset := max(float32(52), safeBottom+48)
@@ -769,7 +497,9 @@ func (a *app) renderRDSnugScreenshotOverlays(c *ui.Context, p uiPalette, ch rdCh
 	}
 }
 
-func (a *app) renderRDSnugCropView(c *ui.Context, p uiPalette, tx locales.Messages, st *remoteDesktopState, safeTop, safeRight, safeBottom, safeLeft float32) {
+func (a *app) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs) {
+	p, tx, st, safeTop, safeRight, safeBottom, safeLeft :=
+		args.p, args.tx, args.st, args.safeTop, args.safeRight, args.safeBottom, args.safeLeft
 	viewW, viewH := c.Size()
 	if viewW <= 0 || viewH <= 0 {
 		return

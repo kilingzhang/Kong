@@ -39,17 +39,17 @@ func TestSidebarExtensionActions(t *testing.T) {
 			t.Fatalf("unexpected footer button %q", label)
 		}
 	}
-	assertAbsent("Ryugi")
+	assertAbsent("Artideck")
 
-	ryugi := kongd.ExtensionSidebarAction{ID: "home", Label: "Ryugi", Icon: "ryugi", RouteKind: "hub"}
+	artideck := kongd.ExtensionSidebarAction{ID: "home", Label: "Artideck", Icon: "artideck", RouteKind: "hub"}
 	other := kongd.ExtensionSidebarAction{ID: "home", Label: "Release Notes", Icon: "unknown.fixture", RouteKind: "hub", Subpath: "releases"}
 	extensions := []kongd.ExtensionStatusInfo{
-		sidebarActionTestExtension("ryugi", true, ryugi),
+		sidebarActionTestExtension("artideck", true, artideck),
 		sidebarActionTestExtension("release-notes", true, other),
 	}
 	a.applyExtensionsSnapshot(extensions, nil)
 	tt.Frame()
-	labels := []string{"Send Feedback", ryugi.Label, other.Label, "Open Usage", "Open Settings"}
+	labels := []string{"Send Feedback", artideck.Label, other.Label, "Open Usage", "Open Settings"}
 	img, all := tt.Image(), tt.AccessAll()
 	metrics := make([]inkMetrics, 0, len(labels))
 	for _, label := range labels {
@@ -68,7 +68,7 @@ func TestSidebarExtensionActions(t *testing.T) {
 	saveActionStripSnapshot(t, img, metrics, "sidebar-extension-actions", 2)
 	saveFooterFullFrame(t, img, "sidebar-extension-actions-full.png")
 
-	for _, entry := range []extensionSidebarAction{{pluginID: "ryugi", action: ryugi}, {pluginID: "release-notes", action: other}} {
+	for _, entry := range []extensionSidebarAction{{pluginID: "artideck", action: artideck}, {pluginID: "release-notes", action: other}} {
 		bounds := getButton(entry.action.Label).Bounds
 		tt.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
 		key := extensionActionWindowKey{pluginID: entry.pluginID, actionID: entry.action.ID}
@@ -84,10 +84,10 @@ func TestSidebarExtensionActions(t *testing.T) {
 	extensions[0].Record.Enabled = false
 	a.applyExtensionsSnapshot(extensions, nil)
 	tt.Frame()
-	assertAbsent(ryugi.Label)
+	assertAbsent(artideck.Label)
 	getButton(other.Label)
-	if a.subsystems.extUI.actionWindows[extensionActionWindowKey{pluginID: "ryugi", actionID: ryugi.ID}] != nil {
-		t.Fatal("Ryugi window remained open after disabling the plugin")
+	if a.subsystems.extUI.actionWindows[extensionActionWindowKey{pluginID: "artideck", actionID: artideck.ID}] != nil {
+		t.Fatal("Artideck window remained open after disabling the plugin")
 	}
 
 	desktop = false

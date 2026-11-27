@@ -37,17 +37,13 @@ func renderSessionActionPopoverFrame(
 }
 
 func (a *app) renderAgentReviewPopover(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages,
-	pv *agentPaneView, sess agentsvc.Session, anchor ui.Element,
+	c *ui.Context, args agentComposerDeckArgs, anchor ui.Element,
 ) {
-	if pv == nil {
-		return
-	}
-	if !pv.reqDeck.reviewPopoverOpen && !isPhoneWorkspace(c) {
+	t, p, tx, pv, sess := args.t, args.p, args.tx, args.pv, args.sess
+	if pv == nil || (!pv.reqDeck.reviewPopoverOpen && !isPhoneWorkspace(c)) {
 		return
 	}
 	surf := a.agentSurfaces(t, p)
-	disableMotion := a.agentMotionDisabled(c)
 	phonePopoverOrSheet(c, "review-sheet-"+sess.ID, anchor, &pv.reqDeck.reviewPopoverOpen, tx.AgentReviewTitle(),
 		surf.PopoverBg, surf.PopoverBorder, func() { pv.compFocus.composerFocused = false }, func(panel ui.Element, sheet bool) {
 			c.OnWindowShortcut(0, ui.KeyEscape, func() {
@@ -56,190 +52,199 @@ func (a *app) renderAgentReviewPopover(
 			if !sheet {
 				renderSessionActionPopoverFrame(c, t, surf, panel, 360, tx.AgentReviewTitle(), anchor)
 			}
-
 			ui.Row(c.Key("review-pop-hdr")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				agentReviewIcon.standardView(c, p.Accent).Shrink(0)
 				ui.Text(c, tx.AgentReviewTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
 			})
+			a.renderAgentReviewTargetChips(c, surf, args, sheet)
+			a.renderAgentReviewBody(c, surf, args)
+		})
+}
 
-			targets := []struct {
-				kind  string
-				label string
-			}{
-				{"uncommittedChanges", tx.AgentReviewUncommitted()},
-				{"baseBranch", tx.AgentReviewBaseBranch()},
-				{"commit", tx.AgentReviewCommit()},
-				{"custom", tx.AgentReviewCustom()},
+func (a *app) renderAgentReviewTargetChips(c *ui.Context, surf agentSurfaceSpec, args agentComposerDeckArgs, sheet bool) {
+	p, tones, tx, pv := args.p, args.tones, args.tx, args.pv
+	disableMotion := a.agentMotionDisabled(c)
+	targets := []struct {
+		kind  string
+		label string
+	}{
+		{"uncommittedChanges", tx.AgentReviewUncommitted()},
+		{"baseBranch", tx.AgentReviewBaseBranch()},
+		{"commit", tx.AgentReviewCommit()},
+		{"custom", tx.AgentReviewCustom()},
+	}
+	if pv.reqDeck.reviewTargetKind == "" {
+		pv.reqDeck.reviewTargetKind = "uncommittedChanges"
+	}
+	tgtH := float32(24)
+	if sheet || a.useTouchUI(c) {
+		tgtH = 38
+	}
+	ui.Row(c.Key("review-targets")).FillWidth().Wrap().Gap(6).Children(func() {
+		for _, opt := range targets {
+			selected := pv.reqDeck.reviewTargetKind == opt.kind
+			btn := ui.ButtonBase(c.Key("review-tgt-"+opt.kind)).Height(tgtH).Padding(0, 12).Radius(9).
+				Center().Label(opt.label).AccessSelected(selected)
+			if selected {
+				btn.Background(surf.SegmentActiveBg).Border(0.5, p.Accent.Alpha(0.38))
+			} else if btn.Pressed() {
+				btn.Background(p.Pressed).Border(0.5, surf.PopoverBorder)
+			} else if touchHover(c, btn) {
+				btn.Background(surf.RowHover).Border(0.5, surf.PopoverBorder)
+			} else {
+				btn.Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
 			}
-			if pv.reqDeck.reviewTargetKind == "" {
-				pv.reqDeck.reviewTargetKind = "uncommittedChanges"
+			applyTouchPressScale(c, btn, 0.95, disableMotion)
+			fg := tones.Secondary
+			if selected {
+				fg = p.Accent
 			}
-			tgtH := float32(24)
-			if sheet || a.useTouchUI(c) {
-				tgtH = 38
-			}
-			ui.Row(c.Key("review-targets")).FillWidth().Wrap().Gap(6).Children(func() {
-				for _, opt := range targets {
-					selected := pv.reqDeck.reviewTargetKind == opt.kind
-					btn := ui.ButtonBase(c.Key("review-tgt-"+opt.kind)).Height(tgtH).Padding(0, 12).Radius(9).
-						Center().Label(opt.label).AccessSelected(selected)
-					if selected {
-						btn.Background(surf.SegmentActiveBg).Border(0.5, p.Accent.Alpha(0.38))
-					} else if btn.Pressed() {
-						btn.Background(p.Pressed).Border(0.5, surf.PopoverBorder)
-					} else if touchHover(c, btn) {
-						btn.Background(surf.RowHover).Border(0.5, surf.PopoverBorder)
-					} else {
-						btn.Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
-					}
-					applyTouchPressScale(c, btn, 0.95, disableMotion)
-					fg := tones.Secondary
-					if selected {
-						fg = p.Accent
-					}
-					btn.Children(func() {
-						ui.Text(c, opt.label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
-					})
-					kind := opt.kind
-					btn.OnClick(func() {
-						a.touchHapticSelection(c)
-						pv.reqDeck.reviewTargetKind = kind
-					})
-				}
+			btn.Children(func() {
+				ui.Text(c, opt.label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
 			})
+			kind := opt.kind
+			btn.OnClick(func() {
+				a.touchHapticSelection(c)
+				pv.reqDeck.reviewTargetKind = kind
+			})
+		}
+	})
+}
 
-			reviewKey := agentPendingOpKey(agentPendingReview, sess.ID)
-			reviewPending := a.agentPendingOpActive(c, reviewKey)
-			submitReview := func() {
-				if reviewPending {
-					return
+func (a *app) renderAgentReviewBody(c *ui.Context, surf agentSurfaceSpec, args agentComposerDeckArgs) {
+	t, p, tones, m, tx, pv, sess := args.t, args.p, args.tones, args.m, args.tx, args.pv, args.sess
+	disableMotion := a.agentMotionDisabled(c)
+	reviewKey := agentPendingOpKey(agentPendingReview, sess.ID)
+	reviewPending := a.agentPendingOpActive(c, reviewKey)
+	submitReview := func() {
+		if reviewPending {
+			return
+		}
+		var opts agentsvc.ReviewStartOptions
+		opts.TargetKind = pv.reqDeck.reviewTargetKind
+		switch pv.reqDeck.reviewTargetKind {
+		case "baseBranch":
+			opts.Branch = strings.TrimSpace(pv.reqDeck.reviewBranch)
+			if opts.Branch == "" {
+				return
+			}
+		case "commit":
+			opts.CommitSHA = strings.TrimSpace(pv.reqDeck.reviewCommitSHA)
+			if opts.CommitSHA == "" {
+				return
+			}
+		case "custom":
+			opts.Instructions = strings.TrimSpace(pv.reqDeck.reviewInstructions)
+			if opts.Instructions == "" {
+				return
+			}
+		}
+		pv.reqDeck.reviewError = ""
+		a.agentStartReview(sess.ID, opts, func(err error) {
+			if err != nil {
+				// Keep the popover open with the reason where the user acted,
+				// instead of closing it and leaving the error at the transcript
+				// end, which may be far above or below the current scroll.
+				pv.reqDeck.reviewError = err.Error()
+				a.invalidateAllWindows()
+				return
+			}
+			pv.reqDeck.reviewPopoverOpen = false
+			a.invalidateAllWindows()
+		})
+	}
+
+	var fieldPtr *string
+	var ph, keyID string
+	switch pv.reqDeck.reviewTargetKind {
+	case "baseBranch":
+		if strings.TrimSpace(pv.reqDeck.reviewBranch) == "" {
+			if proj, ok := a.agentFindProject(sess.ProjectID); ok && strings.TrimSpace(proj.RootPath) != "" {
+				sid, _ := splitServerEntityID(proj.ID)
+				if sum, _, _ := a.agentGitSummaryForServer(normalizeServerID(sid), proj.RootPath, "", false); strings.TrimSpace(sum.DefaultBranch) != "" {
+					pv.reqDeck.reviewBranch = strings.TrimSpace(sum.DefaultBranch)
 				}
-				var opts agentsvc.ReviewStartOptions
-				opts.TargetKind = pv.reqDeck.reviewTargetKind
-				switch pv.reqDeck.reviewTargetKind {
-				case "baseBranch":
-					opts.Branch = strings.TrimSpace(pv.reqDeck.reviewBranch)
-					if opts.Branch == "" {
-						return
-					}
-				case "commit":
-					opts.CommitSHA = strings.TrimSpace(pv.reqDeck.reviewCommitSHA)
-					if opts.CommitSHA == "" {
-						return
-					}
-				case "custom":
-					opts.Instructions = strings.TrimSpace(pv.reqDeck.reviewInstructions)
-					if opts.Instructions == "" {
-						return
-					}
-				}
-				pv.reqDeck.reviewError = ""
-				a.agentStartReview(sess.ID, opts, func(err error) {
-					if err != nil {
-						// Keep the popover open with the reason where the user acted,
-						// instead of closing it and leaving the error at the transcript
-						// end, which may be far above or below the current scroll.
-						pv.reqDeck.reviewError = err.Error()
-						a.invalidateAllWindows()
-						return
-					}
+			}
+			if strings.TrimSpace(pv.reqDeck.reviewBranch) == "" {
+				pv.reqDeck.reviewBranch = "main"
+			}
+		}
+		fieldPtr, ph, keyID = &pv.reqDeck.reviewBranch, tx.AgentReviewBranchPlaceholder(), "review-branch-in"
+	case "commit":
+		fieldPtr, ph, keyID = &pv.reqDeck.reviewCommitSHA, tx.AgentReviewCommitPlaceholder(), "review-commit-in"
+	case "custom":
+		fieldPtr, ph, keyID = &pv.reqDeck.reviewInstructions, tx.AgentReviewPromptPlaceholder(), "review-custom-in"
+	}
+	if fieldPtr != nil {
+		inBox := applyCollapseTransition(c, ui.Row(c.Key("review-in-box")).FillWidth().Padding(6, 9).Radius(8).
+			AlignItems(ui.Center).MinWidth(0))
+		agentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
+		inBox.Children(func() {
+			in := ui.TextInputBase(c.Key(keyID), fieldPtr).FillWidth().MinWidth(0).
+				FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
+				Placeholder(ph).PlaceholderColor(tones.Tertiary).Label(ph)
+			if autoFocus := ui.Local(in, "review-in-autofocus", func() bool { return false }); !*autoFocus {
+				*autoFocus = true
+				in.Focus()
+			}
+			if in.Focused() {
+				inBox.Border(1, surf.ComposerFocusEdge)
+			}
+			in.OnSubmit(submitReview)
+			in.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEscape {
 					pv.reqDeck.reviewPopoverOpen = false
-					a.invalidateAllWindows()
-				})
-			}
-
-			var fieldPtr *string
-			var ph, keyID string
-			switch pv.reqDeck.reviewTargetKind {
-			case "baseBranch":
-				if strings.TrimSpace(pv.reqDeck.reviewBranch) == "" {
-					if proj, ok := a.agentFindProject(sess.ProjectID); ok && strings.TrimSpace(proj.RootPath) != "" {
-						sid, _ := splitServerEntityID(proj.ID)
-						if sum, _, _ := a.agentGitSummaryForServer(normalizeServerID(sid), proj.RootPath, "", false); strings.TrimSpace(sum.DefaultBranch) != "" {
-							pv.reqDeck.reviewBranch = strings.TrimSpace(sum.DefaultBranch)
-						}
-					}
-					if strings.TrimSpace(pv.reqDeck.reviewBranch) == "" {
-						pv.reqDeck.reviewBranch = "main"
-					}
+					return true
 				}
-				fieldPtr, ph, keyID = &pv.reqDeck.reviewBranch, tx.AgentReviewBranchPlaceholder(), "review-branch-in"
-			case "commit":
-				fieldPtr, ph, keyID = &pv.reqDeck.reviewCommitSHA, tx.AgentReviewCommitPlaceholder(), "review-commit-in"
-			case "custom":
-				fieldPtr, ph, keyID = &pv.reqDeck.reviewInstructions, tx.AgentReviewPromptPlaceholder(), "review-custom-in"
-			}
-			if fieldPtr != nil {
-				inBox := applyCollapseTransition(c, ui.Row(c.Key("review-in-box")).FillWidth().Padding(6, 9).Radius(8).
-					AlignItems(ui.Center).MinWidth(0))
-				agentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
-				inBox.Children(func() {
-					in := ui.TextInputBase(c.Key(keyID), fieldPtr).FillWidth().MinWidth(0).
-						FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
-						Placeholder(ph).PlaceholderColor(tones.Tertiary).Label(ph)
-					if autoFocus := ui.Local(in, "review-in-autofocus", func() bool { return false }); !*autoFocus {
-						*autoFocus = true
-						in.Focus()
-					}
-					if in.Focused() {
-						inBox.Border(1, surf.ComposerFocusEdge)
-					}
-					in.OnSubmit(submitReview)
-					in.OnTextKey(func(k ui.TextKey) bool {
-						if k.Key == ui.KeyEscape {
-							pv.reqDeck.reviewPopoverOpen = false
-							return true
-						}
-						return false
-					})
-				})
-			}
-
-			canStart := pv.reqDeck.reviewTargetKind == "uncommittedChanges" ||
-				(pv.reqDeck.reviewTargetKind == "baseBranch" && strings.TrimSpace(pv.reqDeck.reviewBranch) != "") ||
-				(pv.reqDeck.reviewTargetKind == "commit" && strings.TrimSpace(pv.reqDeck.reviewCommitSHA) != "") ||
-				(pv.reqDeck.reviewTargetKind == "custom" && strings.TrimSpace(pv.reqDeck.reviewInstructions) != "")
-
-			if pv.reqDeck.reviewError != "" && !reviewPending {
-				ui.Row(c.Key("review-pop-error")).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
-					Background(p.DangerContainer.Alpha(0.72)).Border(0.5, p.Danger.Alpha(0.30)).Children(func() {
-					statusErrorIcon.standardView(c, p.Danger).Shrink(0)
-					ui.Text(c, displayHomeText(pv.reqDeck.reviewError)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
-				})
-			}
-
-			ui.Row(c.Key("review-pop-actions")).FillWidth().Justify(ui.End).Gap(6).Children(func() {
-				cancelBtn := agentReqGhostButton(c, agentReqButtonOpts{
-					Palette: p, Surface: surf,
-					Key: "review-start-cancel", Label: tx.AgentReqCancel(),
-					DisableMotion: disableMotion,
-					OnClick: func() {
-						pv.reqDeck.reviewPopoverOpen = false
-					},
-				})
-				cancelBtn.Children(func() {
-					ui.Text(c, tx.AgentReqCancel()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-				})
-				startLabel := tx.AgentReviewStartAction()
-				if reviewPending {
-					startLabel = tx.AgentReviewStartingAction()
-				}
-				startBtn := agentReqActionButton(c, agentReqButtonOpts{
-					Palette: p, Tones: tones, Surface: surf,
-					Key: "review-start-submit", Label: startLabel,
-					Primary: !reviewPending, Disabled: !canStart || reviewPending,
-					DisableMotion: disableMotion, OnClick: submitReview,
-				})
-				startBtn.Children(func() {
-					if reviewPending {
-						renderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
-						ui.Text(c, startLabel).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-						return
-					}
-					ui.Text(c, startLabel).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-				})
+				return false
 			})
 		})
+	}
+
+	canStart := pv.reqDeck.reviewTargetKind == "uncommittedChanges" ||
+		(pv.reqDeck.reviewTargetKind == "baseBranch" && strings.TrimSpace(pv.reqDeck.reviewBranch) != "") ||
+		(pv.reqDeck.reviewTargetKind == "commit" && strings.TrimSpace(pv.reqDeck.reviewCommitSHA) != "") ||
+		(pv.reqDeck.reviewTargetKind == "custom" && strings.TrimSpace(pv.reqDeck.reviewInstructions) != "")
+
+	if pv.reqDeck.reviewError != "" && !reviewPending {
+		ui.Row(c.Key("review-pop-error")).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
+			Background(p.DangerContainer.Alpha(0.72)).Border(0.5, p.Danger.Alpha(0.30)).Children(func() {
+			statusErrorIcon.standardView(c, p.Danger).Shrink(0)
+			ui.Text(c, displayHomeText(pv.reqDeck.reviewError)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+		})
+	}
+
+	ui.Row(c.Key("review-pop-actions")).FillWidth().Justify(ui.End).Gap(6).Children(func() {
+		cancelBtn := agentReqGhostButton(c, agentReqButtonOpts{
+			Palette: p, Surface: surf,
+			Key: "review-start-cancel", Label: tx.AgentReqCancel(),
+			DisableMotion: disableMotion,
+			OnClick: func() {
+				pv.reqDeck.reviewPopoverOpen = false
+			},
+		})
+		cancelBtn.Children(func() {
+			ui.Text(c, tx.AgentReqCancel()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+		})
+		startLabel := tx.AgentReviewStartAction()
+		if reviewPending {
+			startLabel = tx.AgentReviewStartingAction()
+		}
+		startBtn := agentReqActionButton(c, agentReqButtonOpts{
+			Palette: p, Tones: tones, Surface: surf,
+			Key: "review-start-submit", Label: startLabel,
+			Primary: !reviewPending, Disabled: !canStart || reviewPending,
+			DisableMotion: disableMotion, OnClick: submitReview,
+		})
+		startBtn.Children(func() {
+			if reviewPending {
+				renderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
+				ui.Text(c, startLabel).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+				return
+			}
+			ui.Text(c, startLabel).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+		})
+	})
 }
 
 func (a *app) renderAgentSessionNoticesBar(

@@ -162,7 +162,9 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color, fi
 		})
 	}
 
-	a.historyImportActionsBar(c, p, tx, target, st, filtered, selectedIDs, ready)
+	a.historyImportActionsBar(c, historyImportActionsArgs{
+		p: p, tx: tx, target: target, st: st, filtered: filtered, selectedIDs: selectedIDs, ready: ready,
+	})
 	a.historyImportCandidateList(c, p, card, tx, st, filtered)
 
 	now := c.Now()
@@ -184,16 +186,19 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color, fi
 	}
 }
 
-func (a *app) historyImportActionsBar(
-	c *ui.Context,
-	p uiPalette,
-	tx locales.Messages,
-	target string,
-	st *historyImportState,
-	filtered []agentsvc.ExternalThreadCandidate,
-	selectedIDs []string,
-	ready bool,
-) {
+type historyImportActionsArgs struct {
+	p           uiPalette
+	tx          locales.Messages
+	target      string
+	st          *historyImportState
+	filtered    []agentsvc.ExternalThreadCandidate
+	selectedIDs []string
+	ready       bool
+}
+
+func (a *app) historyImportActionsBar(c *ui.Context, args historyImportActionsArgs) {
+	p, tx, target, st, filtered, selectedIDs, ready :=
+		args.p, args.tx, args.target, args.st, args.filtered, args.selectedIDs, args.ready
 	allSelected := len(filtered) > 0 && len(selectedIDs) == len(filtered)
 	checked := allSelected
 	ui.Row(c.Key("history-import-actions")).FillWidth().MinHeight(30).Gap(8).

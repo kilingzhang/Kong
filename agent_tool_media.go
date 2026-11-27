@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -77,10 +76,23 @@ func agentToolOutputMedia(output, baseDir string, remote bool) []agentToolFileMe
 	return files
 }
 
-func (a *app) renderAgentToolOutputMedia(
-	c *ui.Context, card ui.Element, p uiPalette, tones agentTones, tx locales.Messages,
-	blockID, projectRoot string, item *agentRenderItem,
-) {
+type agentToolMediaArgs struct {
+	p           uiPalette
+	tones       agentTones
+	tx          locales.Messages
+	serverID    string
+	blockID     string
+	baseDir     string
+	projectRoot string
+	key         string
+	label       string
+	item        *agentRenderItem
+	media       agentToolFileMedia
+}
+
+func (a *app) renderAgentToolOutputMedia(c *ui.Context, card ui.Element, args agentToolMediaArgs) {
+	tones, p, tx, blockID, projectRoot, item :=
+		args.tones, args.p, args.tx, args.blockID, args.projectRoot, args.item
 	output := firstNonEmpty(item.Output, item.Text)
 	if output == "" {
 		return
@@ -101,16 +113,17 @@ func (a *app) renderAgentToolOutputMedia(
 	ui.Row(c.Key("tool-output-media-"+key)).Padding(8, 10).Gap(6).Wrap().FillWidth().MinWidth(0).
 		Children(func() {
 			for i, media := range state.files {
-				a.renderAgentToolFileMedia(c, p, tones, tx, sid, blockID, baseDir,
-					key+"-output-"+strconv.Itoa(i), filepath.Base(media.path), media)
+				a.renderAgentToolFileMedia(c, agentToolMediaArgs{
+					p: p, tones: tones, tx: tx, serverID: sid, blockID: blockID, baseDir: baseDir,
+					key: key + "-output-" + strconv.Itoa(i), label: filepath.Base(media.path), media: media,
+				})
 			}
 		})
 }
 
-func (a *app) renderAgentToolFileMedia(
-	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
-	serverID, blockID, baseDir, key, label string, media agentToolFileMedia,
-) {
+func (a *app) renderAgentToolFileMedia(c *ui.Context, args agentToolMediaArgs) {
+	p, tones, tx, serverID, blockID, baseDir, key, label, media :=
+		args.p, args.tones, args.tx, args.serverID, args.blockID, args.baseDir, args.key, args.label, args.media
 	action := tx.AgentPreviewFileTooltip(label)
 	if media.kind == markdownMediaVideo {
 		action = tx.FilePreviewVideoPlay() + ": " + label
@@ -142,7 +155,9 @@ func (a *app) renderAgentToolFileMedia(
 		case media.kind == markdownMediaImage && src != nil:
 			a.openImagePreviewFromThumb(label, image, nil)
 		case media.kind == markdownMediaVideo && src != nil && a.canOpenInLocalHostShell(serverID):
-			a.openVideoPreview(label, media.path, time.Time{}, 0, blockID, baseDir, nil, false, nil)
+			a.openVideoPreview(videoPreviewOpenOpts{
+				title: label, path: media.path, blockID: blockID, baseDir: baseDir,
+			})
 		default:
 			a.openFilePreviewFromBlock(blockID, baseDir, filePreviewTarget{Path: media.path, ServerID: serverID})
 		}

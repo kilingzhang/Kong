@@ -59,13 +59,21 @@ func (a *app) syncComposerSelectionForProject(blk *UIBlock, pv *agentPaneView, p
 		return
 	}
 	if pv.composerSelProject == projectID {
+		cur := paneComposerProjectSelection(pv)
+		if cur.Engine != "" && cur.equal(pv.composerSelApplied) {
+			if sid, _ := splitServerEntityID(projectID); sid != localServerID {
+				if inst, known := a.engineInstalledStatusForServer(sid, cur.Engine); known && !inst {
+					a.applyComposerSelectionFromProject(pv, projectID)
+					return
+				}
+			}
+		}
 		// Heal a pane that lost part of its overrides without a user action:
 		// a stale session unbind, or a remembered model that was missing from
 		// a partial model list at startup. A pane that still matches the
 		// stored selection minus the dropped values is safe to re-apply;
 		// anything else is a newer user choice and stays untouched.
 		if sel, ok := a.composerSelectionForProject(projectID); ok {
-			cur := paneComposerProjectSelection(pv)
 			if composerSelectionSubsetOf(cur, sel) {
 				a.applyComposerSelectionFromProject(pv, projectID)
 			}
@@ -156,6 +164,13 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 			engine = ""
 		}
 	}
+	droppedEngine := false
+	if engine != "" {
+		if inst, known := a.engineInstalledStatusForServer(sid, engine); known && !inst {
+			engine = ""
+			droppedEngine = true
+		}
+	}
 	pv.pickerUI.engineOverride = engine
 	var model, effort string
 	var ctxWindow, providerInstanceID string
@@ -209,7 +224,7 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 				}
 			}
 		}
-	} else {
+	} else if !droppedEngine {
 		model = a.agentValidComposerModelForServer(sid, sel.Model)
 		effort = a.agentValidComposerEffortForServer(sid, model, sel.Effort)
 	}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1218,6 +1219,164 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 		!strings.Contains(pv.transUI.transSelectionPopup.translation, "Fix the nil pointer check") {
 		t.Fatalf("expected zh_to_en translation result, got %+v", pv.transUI.transSelectionPopup)
 	}
+}
+
+func TestTranslationHoverButtonSendsForceFalseAndAdvancedCacheRowClears(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
+	a.prefs.Interface.Language = "zh-Hans"
+	a.motion = int(motionOff)
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.DefaultEnabled = true
+	a.prefs.Translation.ReadingMode = translationModeBilingual
+
+	var (
+		mu         sync.Mutex
+		gotForce   = true
+		hoverCalls int
+	)
+	a.gw.client.(*FakeGateway).Handle("plugin.translation.retranslate_item", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in kongd.TranslationRetranslateInput
+		_ = json.Unmarshal(params, &in)
+		mu.Lock()
+		gotForce = in.Force
+		hoverCalls++
+		mu.Unlock()
+		return agentsvc.TurnItemOverlay{
+			PluginID:    translationPluginID,
+			Kind:        "assistant_translation",
+			Status:      "ready",
+			Translated:  "命中服务端缓存的译文。",
+			ReadingText: "命中服务端缓存的译文。",
+			UpdatedAtMs: time.Now().UnixMilli(),
+		}, nil
+	})
+	a.subsystems.translation.dispatchMain = func(fn func()) { fn() }
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.status = "idle"
+	sv.activeTurnID = ""
+	a.setAgentSessionStatus(sess.ID, "idle", "")
+	item := &agentRenderItem{
+		ID:        "a-hover-cache-1",
+		uiKey:     "a-hover-cache-1",
+		TurnID:    "t-hover-1",
+		Kind:      "assistant",
+		Text:      "Previously translated response.",
+		Completed: true,
+		Status:    "completed",
+	}
+	sv.items = []*agentRenderItem{item}
+	sv.indexRenderItem(item)
+	sv.contentSeq++
+	tt.Frame()
+
+	tx := a.msg()
+	click(t, tt, tx.ChatTransActionTranslate())
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		done := hoverCalls > 0
+		mu.Unlock()
+		if done && item.ExtensionOverlays[translationPluginID] != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+	mu.Lock()
+	wasForce := gotForce
+	calls := hoverCalls
+	mu.Unlock()
+	if calls != 1 || wasForce {
+		t.Fatalf("expected hover button to send Force=false once, calls=%d force=%v", calls, wasForce)
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "命中服务端缓存的译文。") {
+		t.Fatalf("expected cached hover translation rendered, texts=%v", tt.Texts())
+	}
+
+	// Advanced settings card shows cache count and Clear Cache resets it via RPC.
+	a2 := newApp()
+	a2.motion = int(motionOff)
+	a2.winLifecycle.runtimeReady = true
+	a2.subsystems.translation.dispatchMain = func(fn func()) { fn() }
+
+	var (
+		cacheMu      sync.Mutex
+		cachedCount  int64 = 12
+		clearedCount int
+	)
+	gw2 := newFakeGateway("host:mac-adv-cache")
+	gw2.Handle("plugin.translation.cache.stats", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		cacheMu.Lock()
+		n := cachedCount
+		cacheMu.Unlock()
+		return kongd.TranslationCacheStatsOutput{Entries: n}, nil
+	})
+	gw2.Handle("plugin.translation.cache.clear", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		cacheMu.Lock()
+		n := cachedCount
+		cachedCount = 0
+		clearedCount++
+		cacheMu.Unlock()
+		return kongd.TranslationCacheClearOutput{Cleared: n}, nil
+	})
+	a2.setTestGateway(gw2)
+	a2.prefs.Interface.Language = "zh-Hans"
+	a2.prefs.Translation.Enabled = true
+	tx2 := a2.msg()
+
+	tt2 := ui.NewTester(func(c *ui.Context) {
+		p := a2.previewPalette(c.Theme().Dark)
+		ui.Box(c).Fill().Padding(16).Background(p.Canvas).Children(func() {
+			ui.Column(c).FillWidth().Gap(12).Children(func() {
+				a2.renderTranslationSettingsAdvancedCard(c, p, c.Theme().Surface)
+			})
+		})
+	}, 780, 420)
+	tt2.Frame()
+
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		a2.subsystems.translation.mu.Lock()
+		loaded := a2.subsystems.translation.cacheState.loaded
+		a2.subsystems.translation.mu.Unlock()
+		if loaded {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+		tt2.Frame()
+	}
+	tt2.Frame()
+	joined := strings.Join(tt2.Texts(), "\n")
+	if !strings.Contains(joined, tx2.ExtTransCacheLabel()) || !strings.Contains(joined, tx2.ExtTransCacheCountFmt("12")) {
+		t.Fatalf("expected cache label and count 12, texts=%v", tt2.Texts())
+	}
+	saveTranslationTestPNG(t, tt2, "04c-settings-advanced-cache-zh")
+
+	if err := tt2.Click(tx2.ExtTransCacheClear()); err != nil {
+		t.Fatalf("failed to click Clear Cache: %v", err)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cacheMu.Lock()
+		done := clearedCount > 0
+		cacheMu.Unlock()
+		a2.subsystems.translation.mu.Lock()
+		entries := a2.subsystems.translation.cacheState.entries
+		clearing := a2.subsystems.translation.cacheState.clearing
+		a2.subsystems.translation.mu.Unlock()
+		if done && !clearing && entries == 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+		tt2.Frame()
+	}
+	tt2.Frame()
+	if !strings.Contains(strings.Join(tt2.Texts(), "\n"), tx2.ExtTransCacheEmpty()) {
+		t.Fatalf("expected empty cache label after clearing, texts=%v", tt2.Texts())
+	}
+	saveTranslationTestPNG(t, tt2, "04d-settings-advanced-cache-cleared-zh")
 }
 
 func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {

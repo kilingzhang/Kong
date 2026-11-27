@@ -146,18 +146,28 @@ func pillSurfaceBaseFace(t *ui.Theme, p uiPalette, glass, tinted bool) ui.Color 
 	return face
 }
 
+type pillSurfaceOpts struct {
+	p       uiPalette
+	radius  float32
+	tinted  bool
+	hovered bool
+	pressed bool
+	opaque  bool
+}
+
 func (a *app) applyPillSurfaceCore(el ui.Element, c *ui.Context, p uiPalette, radius float32, tinted, hovered, pressed bool) ui.Element {
-	return a.applyPillSurfaceCoreOpaque(el, c, p, radius, tinted, hovered, pressed, false)
+	return a.applyPillSurfaceCoreOpaque(el, c, pillSurfaceOpts{p: p, radius: radius, tinted: tinted, hovered: hovered, pressed: pressed})
 }
 
 // applyPillSurfaceSolid keeps the same pill optics but paints an opaque face.
 // Floating chips such as "Jump to latest" sit above scrolling content, where a
 // translucent glass face would let message text show through the capsule.
 func (a *app) applyPillSurfaceSolid(el ui.Element, c *ui.Context, p uiPalette, radius float32, hovered, pressed bool) ui.Element {
-	return a.applyPillSurfaceCoreOpaque(el, c, p, radius, false, hovered, pressed, true)
+	return a.applyPillSurfaceCoreOpaque(el, c, pillSurfaceOpts{p: p, radius: radius, hovered: hovered, pressed: pressed, opaque: true})
 }
 
-func (a *app) applyPillSurfaceCoreOpaque(el ui.Element, c *ui.Context, p uiPalette, radius float32, tinted, hovered, pressed, opaque bool) ui.Element {
+func (a *app) applyPillSurfaceCoreOpaque(el ui.Element, c *ui.Context, o pillSurfaceOpts) ui.Element {
+	p, radius, tinted, hovered, pressed, opaque := o.p, o.radius, o.tinted, o.hovered, o.pressed, o.opaque
 	t := c.Theme()
 	prefs := c.Preferences()
 	glass := a.material == 0 && !prefs.ReduceTransparency
@@ -346,7 +356,19 @@ func renderPillActionControl(c *ui.Context, key, label string, tone ui.Color, di
 	return btn
 }
 
-func renderPillCloseControl(c *ui.Context, key, label string, tone ui.Color, hasPrevAction, disableMotion, dynamicAppear bool, onClick func()) ui.Element {
+type pillCloseControlOpts struct {
+	key           string
+	label         string
+	tone          ui.Color
+	hasPrevAction bool
+	disableMotion bool
+	dynamicAppear bool
+	onClick       func()
+}
+
+func renderPillCloseControl(c *ui.Context, o pillCloseControlOpts) ui.Element {
+	key, label, tone, hasPrevAction, disableMotion, dynamicAppear, onClick :=
+		o.key, o.label, o.tone, o.hasPrevAction, o.disableMotion, o.dynamicAppear, o.onClick
 	btn := ui.ButtonBase(c.Key(key)).
 		Size(pillCloseSize, pillCloseSize).Radius(pillCloseSize / 2).
 		Center().Shrink(0).Label(label).Tooltip(label)
@@ -581,7 +603,19 @@ type pillMarqueeState struct {
 	started time.Time
 }
 
-func renderPillInlineTextOrMarquee(c *ui.Context, key, title, body string, titleColor, bodyColor ui.Color, maxTextW float32, disableMotion bool) {
+type pillMarqueeOpts struct {
+	key           string
+	title         string
+	body          string
+	titleColor    ui.Color
+	bodyColor     ui.Color
+	maxTextW      float32
+	disableMotion bool
+}
+
+func renderPillInlineTextOrMarquee(c *ui.Context, o pillMarqueeOpts) {
+	key, title, body, titleColor, bodyColor, maxTextW, disableMotion :=
+		o.key, o.title, o.body, o.titleColor, o.bodyColor, o.maxTextW, o.disableMotion
 	renderInline := func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			if title != "" {

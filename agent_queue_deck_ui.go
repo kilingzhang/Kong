@@ -32,11 +32,9 @@ func (a *app) agentQueuedTurnLabel(tx locales.Messages, qt agentsvc.QueuedTurn) 
 	return "…"
 }
 
-func (a *app) renderAgentQueuedTurnsDeck(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, blk *UIBlock, pv *agentPaneView, sv *agentSessionView,
-	projectRoot string, running, disableMotion bool,
-) {
+func (a *app) renderAgentQueuedTurnsDeck(c *ui.Context, args agentComposerDeckArgs) {
+	t, p, tones, surf, tx, blk, pv, sv, projectRoot, running, disableMotion :=
+		args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.sv, args.projectRoot, args.running, args.disableMotion
 	if blk == nil || pv == nil {
 		return
 	}
@@ -180,7 +178,7 @@ func (a *app) renderAgentQueuedTurnsDeckBody(c *ui.Context, args agentQueueDeckB
 	listMaxH := max(56, min(300, availableH*0.35))
 	if compactMobile {
 		if a.viewport.KeyboardOpen {
-			listMaxH = max(68, min(148, max(0, availableH-44)*0.36))
+			listMaxH = max(56, min(104, max(0, availableH-90)*0.30))
 		} else {
 			listMaxH = max(76, min(176, availableH*0.26))
 		}
@@ -345,6 +343,120 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 	if t.Dark {
 		cardBg = surf.PopoverBg.Mix(p.Text, 0.045)
 	}
+	inlineCompact := a.viewport.KeyboardOpen || a.viewport.IsShort()
+	renderActions := func(compactBtns bool) {
+		btnH, iconW, actPadX := float32(38), float32(40), float32(14)
+		if compactBtns {
+			btnH, iconW, actPadX = 34, 36, 11
+		}
+		actionLabel := tx.AgentSteerButton()
+		actionTooltip := tx.AgentSteerTooltip()
+		actionKey := "queued-steer-" + blk.ID + "-" + item.ID
+		actionDisabled := closing
+		if !running {
+			actionLabel = tx.AgentQueueSendNowButton()
+			actionTooltip = tx.AgentQueueSendNowTooltip()
+			actionKey = "queued-send-now-" + blk.ID + "-" + item.ID
+		} else if item.FreshContext {
+			actionDisabled = true
+			actionTooltip = tx.SchedTaskFreshSteerDisabledTooltip()
+		}
+		actBtn := ui.ButtonBase(c.Key(actionKey)).
+			Height(btnH).Padding(0, actPadX).Radius(btnH / 2).Center().Shrink(0).
+			Label(actionLabel).Tooltip(actionTooltip).Disabled(actionDisabled)
+		actBtn.KeepFocus()
+		fg := p.Accent
+		if actBtn.Pressed() {
+			actBtn.Background(p.Accent)
+			fg = p.AccentOnSolid
+		} else {
+			actBtn.Background(p.Accent.Alpha(mapBoolFloat(t.Dark, 0.18, 0.12))).
+				Border(0.75, p.Accent.Alpha(0.42))
+		}
+		applyTouchPressScale(c, actBtn, 0.95, disableMotion)
+		actBtn.Children(func() {
+			ui.Text(c, actionLabel).FontSize(12).FontWeight(600).TextColor(fg).SingleLine()
+		})
+		actBtn.OnClick(func() {
+			if closing {
+				return
+			}
+			a.touchHapticMedium(c)
+			a.agentSteerQueuedTurn(blk.ID, blk.SessionID, item.ID)
+		})
+
+		editBtn := ui.ButtonBase(c.Key("queued-edit-"+blk.ID+"-"+item.ID)).
+			Size(iconW, btnH).Radius(8).Center().Shrink(0).
+			Background(surf.SegmentTrackBg.Alpha(0.7)).
+			Label(tx.AgentQueueEditTooltip()).Tooltip(tx.AgentQueueEditTooltip()).
+			Disabled(closing)
+		editBtn.KeepFocus()
+		editCol := tones.Secondary
+		if editBtn.Pressed() {
+			editBtn.Background(p.Pressed)
+			editCol = p.Text
+		}
+		applyTouchPressScale(c, editBtn, 0.93, disableMotion)
+		editBtn.Children(func() {
+			agentSquarePenIcon.standardView(c, editCol)
+		})
+		editBtn.OnClick(func() {
+			if closing {
+				return
+			}
+			a.touchHapticLight(c)
+			a.agentEditQueuedTurn(c, blk.ID, blk.SessionID, item.ID)
+		})
+
+		rmBtn := ui.ButtonBase(c.Key("queued-remove-"+blk.ID+"-"+item.ID)).
+			Size(iconW, btnH).Radius(8).Center().Shrink(0).
+			Background(surf.SegmentTrackBg.Alpha(0.7)).
+			Label(tx.AgentQueueRemoveTooltip()).Tooltip(tx.AgentQueueRemoveTooltip()).
+			Disabled(closing)
+		rmBtn.KeepFocus()
+		rmCol := tones.Tertiary
+		if rmBtn.Pressed() {
+			rmBtn.Background(p.DangerContainer)
+			rmCol = p.DangerOnContainer
+		}
+		applyTouchPressScale(c, rmBtn, 0.93, disableMotion)
+		rmBtn.Children(func() {
+			closeIcon.standardView(c, rmCol)
+		})
+		rmBtn.OnClick(func() {
+			if closing {
+				return
+			}
+			a.touchHapticWarning(c)
+			a.agentRemoveQueuedTurn(blk.SessionID, item.ID)
+		})
+	}
+	if inlineCompact {
+		ui.Row(c.Key("queued-turn-row-"+blk.ID+"-"+item.ID)).
+			FillWidth().MinWidth(0).MinHeight(42).
+			Padding(4, 6, 4, 9).Gap(6).Radius(10).AlignItems(ui.Center).
+			Background(cardBg).Border(0.75, tones.CardBorder).
+			Children(func() {
+				ui.Row(c.Key("queued-message-" + blk.ID + "-" + item.ID)).
+					Grow(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
+					if len(items) > 1 {
+						ui.Box(c).Height(18).Padding(0, 5).Radius(5).Center().Shrink(0).
+							Background(surf.SegmentTrackBg).Children(func() {
+							ui.Text(c, fmt.Sprintf("#%d", rowIdx+1)).
+								Font(a.monoFontFamily()).FontSize(10.5).FontWeight(600).
+								TextColor(tones.Tertiary).SingleLine()
+						})
+					}
+					ui.Text(c, preview).FontSize(12.5).TextColor(p.Text).
+						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+				})
+				ui.Row(c.Key("queued-actions-" + blk.ID + "-" + item.ID)).
+					Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+					renderActions(true)
+				})
+			})
+		return
+	}
 	ui.Column(c.Key("queued-turn-row-"+blk.ID+"-"+item.ID)).
 		FillWidth().MinWidth(0).
 		Padding(6, 9, 5, 9).Gap(5).Radius(10).
@@ -385,87 +497,7 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 			})
 			ui.Row(c.Key("queued-actions-" + blk.ID + "-" + item.ID)).
 				FillWidth().MinWidth(0).Gap(6).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-				actionLabel := tx.AgentSteerButton()
-				actionTooltip := tx.AgentSteerTooltip()
-				actionKey := "queued-steer-" + blk.ID + "-" + item.ID
-				actionDisabled := closing
-				if !running {
-					actionLabel = tx.AgentQueueSendNowButton()
-					actionTooltip = tx.AgentQueueSendNowTooltip()
-					actionKey = "queued-send-now-" + blk.ID + "-" + item.ID
-				} else if item.FreshContext {
-					actionDisabled = true
-					actionTooltip = tx.SchedTaskFreshSteerDisabledTooltip()
-				}
-				actBtn := ui.ButtonBase(c.Key(actionKey)).
-					Height(38).Padding(0, 14).Radius(19).Center().Shrink(0).
-					Label(actionLabel).Tooltip(actionTooltip).Disabled(actionDisabled)
-				actBtn.KeepFocus()
-				fg := p.Accent
-				if actBtn.Pressed() {
-					actBtn.Background(p.Accent)
-					fg = p.AccentOnSolid
-				} else {
-					actBtn.Background(p.Accent.Alpha(mapBoolFloat(t.Dark, 0.18, 0.12))).
-						Border(0.75, p.Accent.Alpha(0.42))
-				}
-				applyTouchPressScale(c, actBtn, 0.95, disableMotion)
-				actBtn.Children(func() {
-					ui.Text(c, actionLabel).FontSize(12.5).FontWeight(600).TextColor(fg).SingleLine()
-				})
-				actBtn.OnClick(func() {
-					if closing {
-						return
-					}
-					a.touchHapticMedium(c)
-					a.agentSteerQueuedTurn(blk.ID, blk.SessionID, item.ID)
-				})
-
-				editBtn := ui.ButtonBase(c.Key("queued-edit-"+blk.ID+"-"+item.ID)).
-					Size(40, 38).Radius(9).Center().Shrink(0).
-					Background(surf.SegmentTrackBg.Alpha(0.7)).
-					Label(tx.AgentQueueEditTooltip()).Tooltip(tx.AgentQueueEditTooltip()).
-					Disabled(closing)
-				editBtn.KeepFocus()
-				editCol := tones.Secondary
-				if editBtn.Pressed() {
-					editBtn.Background(p.Pressed)
-					editCol = p.Text
-				}
-				applyTouchPressScale(c, editBtn, 0.93, disableMotion)
-				editBtn.Children(func() {
-					agentSquarePenIcon.standardView(c, editCol)
-				})
-				editBtn.OnClick(func() {
-					if closing {
-						return
-					}
-					a.touchHapticLight(c)
-					a.agentEditQueuedTurn(c, blk.ID, blk.SessionID, item.ID)
-				})
-
-				rmBtn := ui.ButtonBase(c.Key("queued-remove-"+blk.ID+"-"+item.ID)).
-					Size(40, 38).Radius(9).Center().Shrink(0).
-					Background(surf.SegmentTrackBg.Alpha(0.7)).
-					Label(tx.AgentQueueRemoveTooltip()).Tooltip(tx.AgentQueueRemoveTooltip()).
-					Disabled(closing)
-				rmBtn.KeepFocus()
-				rmCol := tones.Tertiary
-				if rmBtn.Pressed() {
-					rmBtn.Background(p.DangerContainer)
-					rmCol = p.DangerOnContainer
-				}
-				applyTouchPressScale(c, rmBtn, 0.93, disableMotion)
-				rmBtn.Children(func() {
-					closeIcon.standardView(c, rmCol)
-				})
-				rmBtn.OnClick(func() {
-					if closing {
-						return
-					}
-					a.touchHapticWarning(c)
-					a.agentRemoveQueuedTurn(blk.SessionID, item.ID)
-				})
+				renderActions(false)
 			})
 		})
 }
@@ -581,7 +613,10 @@ func (a *app) renderDesktopQueuedTurnRow(
 				if qOv := a.lookupQueuedUserOverlay(sessionID, item.Prompt); qOv != nil {
 					qItem.ExtensionOverlays = map[string]*agentsvc.TurnItemOverlay{translationPluginID: qOv}
 				}
-				a.renderAgentUserMessageBody(c, body, tones, p, tx, nil, a.agentMessageLocation(blk.ID, projectRoot), qItem, false)
+				a.renderAgentUserMessageBody(c, body, agentUserMsgBodyArgs{
+					tones: tones, p: p, tx: tx,
+					location: a.agentMessageLocation(blk.ID, projectRoot), item: qItem,
+				})
 			})
 		})
 

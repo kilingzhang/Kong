@@ -57,6 +57,7 @@ func TestMobileSessionLongPressOpensUnifiedBottomActionSheet(t *testing.T) {
 	// Verify all expected session actions appear inside the bottom sheet.
 	wantLabels := []string{
 		tx.AgentPinSession(),
+		tx.AgentMarkSessionUnread(),
 		tx.AgentSettleSession(),
 		tx.SidebarFilterByProject(a.projectDisplayName(tx, proj)),
 		tx.AgentCopyPath(),
@@ -74,6 +75,51 @@ func TestMobileSessionLongPressOpensUnifiedBottomActionSheet(t *testing.T) {
 	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
 		savePhoneSnapshotPNG(t, dir, "phone-session-action-sheet-dark", tt)
 	}
+
+	// Tapping Mark as Unread marks the session unread and dismisses the bottom sheet.
+	unreadBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentMarkSessionUnread())
+	if !ok {
+		t.Fatalf("missing %q button in sheet", tx.AgentMarkSessionUnread())
+	}
+	tt.ClickAt(unreadBtn.Bounds.X+unreadBtn.Bounds.W/2, unreadBtn.Bounds.Y+unreadBtn.Bounds.H/2)
+	advanceAndFrame(tt, 24*time.Millisecond, 24)
+	if _, stillOpen := tt.AccessByRole(ui.RoleDialog, sess.Title); stillOpen {
+		t.Fatal("expected bottom action sheet to dismiss after choosing Mark as Unread")
+	}
+	if updated, ok := a.agentFindSession(sess.ID); !ok || !updated.HasUnread || !updated.IsManuallyUnread() {
+		t.Fatalf("expected session %q to be manually unread after tapping %q, got %+v", sess.ID, tx.AgentMarkSessionUnread(), updated)
+	}
+
+	// Re-open via long-press -> shows Mark as Read -> tap to clear unread.
+	row, ok = tt.AccessByRole(ui.RoleButton, sess.Title)
+	if !ok {
+		t.Fatalf("expected unread session row %q", sess.Title)
+	}
+	tt.FingerDown(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+	tt.Advance(600 * time.Millisecond)
+	tt.Frame()
+	tt.FingerUp(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+	advanceAndFrame(tt, 24*time.Millisecond, 18)
+	readBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentMarkSessionRead())
+	if !ok {
+		t.Fatalf("missing %q button in reopened sheet; texts=%v", tx.AgentMarkSessionRead(), tt.Texts())
+	}
+	tt.ClickAt(readBtn.Bounds.X+readBtn.Bounds.W/2, readBtn.Bounds.Y+readBtn.Bounds.H/2)
+	advanceAndFrame(tt, 24*time.Millisecond, 24)
+	if updated, ok := a.agentFindSession(sess.ID); !ok || updated.HasUnread || updated.IsManuallyUnread() {
+		t.Fatalf("expected session %q unread cleared after tapping %q, got %+v", sess.ID, tx.AgentMarkSessionRead(), updated)
+	}
+
+	// Re-open via long-press and tap Pin -> toggles pin state and dismisses the bottom sheet.
+	row, ok = tt.AccessByRole(ui.RoleButton, sess.Title)
+	if !ok {
+		t.Fatalf("expected session row %q", sess.Title)
+	}
+	tt.FingerDown(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+	tt.Advance(600 * time.Millisecond)
+	tt.Frame()
+	tt.FingerUp(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+	advanceAndFrame(tt, 24*time.Millisecond, 18)
 
 	// Tapping Pin toggles pin state and dismisses the bottom sheet.
 	pinBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentPinSession())

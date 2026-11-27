@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -35,20 +36,25 @@ func (a *app) agentOpenExternalURL(rawURL string) bool {
 	return true
 }
 
-func (a *app) setAgentSessionPendingCount(sessionID string, count int) bool {
-	if sessionID == "" {
-		return false
-	}
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == sessionID {
-			if a.agent.index.Sessions[i].PendingCount != count {
-				a.agent.index.Sessions[i].PendingCount = count
-				return true
-			}
-			return false
+func countPendingApprovals(reqs []agentsvc.PendingRequest) int {
+	approvals := 0
+	for _, r := range reqs {
+		if r.Kind != agentsvc.PendingRequestUserInput {
+			approvals++
 		}
 	}
-	return false
+	return approvals
+}
+
+func (a *app) setAgentSessionPendingCounts(sessionID string, total, approvals int) bool {
+	return a.mutateAgentIndexSession(sessionID, func(s *agentsvc.Session) bool {
+		if s.PendingCount == total && s.PendingApprovalCount == approvals {
+			return false
+		}
+		s.PendingCount = total
+		s.PendingApprovalCount = approvals
+		return true
+	})
 }
 
 func (a *app) applyAgentAttachResult(sessionID string, res agentsvc.HydrateResult) bool {
@@ -60,6 +66,9 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentsvc.H
 		return false
 	}
 	sv := a.agent.ensureSessionView(sessionID)
+	if !fromDiskCache {
+		sv.hydration.diskCacheOnly = false
+	}
 	changed := false
 	reqChanged := false
 	statusAuthoritative := res.LastSeq == 0 || sv.lastSeq <= res.LastSeq
@@ -67,7 +76,9 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentsvc.H
 		sv.lastSeq = res.LastSeq
 	}
 	if statusAuthoritative {
-		if res.ActiveTurnID != "" || (res.Session.Status != "" && res.Session.Status != "running") {
+		if res.ActiveTurnID != "" || res.Replayed ||
+			res.Session.BackgroundTaskCount > 0 || res.Session.BackgroundWakeupPending ||
+			(res.Session.Status != "" && res.Session.Status != "running") {
 			if sv.activeTurnID != res.ActiveTurnID {
 				sv.activeTurnID = res.ActiveTurnID
 				changed = true
@@ -87,6 +98,27 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentsvc.H
 			if !fromDiskCache && a.reconcileAgentSessionRuntimeStatus(sessionID, res.Session) {
 				changed = true
 			}
+		}
+		if res.TurnDiff != "" && sv.turnDiff != res.TurnDiff {
+			sv.turnDiff = res.TurnDiff
+			a.syncTurnDiffPreviewPanes(sessionID, res.TurnDiff)
+			changed = true
+		}
+		nextGoal := cloneThreadGoal(res.Goal)
+		if nextGoal == nil && res.Session.Schedulers.Goal != nil {
+			nextGoal = res.Session.Schedulers.Goal.Clone()
+		}
+		if (nextGoal != nil || (!fromDiskCache && res.Replayed)) && !reflect.DeepEqual(sv.goal, nextGoal) {
+			sv.goal = nextGoal
+			changed = true
+		}
+		if (len(res.Warnings) > 0 || (!fromDiskCache && res.Replayed)) && !slices.Equal(sv.warnings, res.Warnings) {
+			sv.warnings = slices.Clone(res.Warnings)
+			changed = true
+		}
+		if (res.ModelReroute != "" || (!fromDiskCache && res.Replayed)) && sv.modelReroute != res.ModelReroute {
+			sv.modelReroute = res.ModelReroute
+			changed = true
 		}
 		if !agentPendingRequestsEqual(sv.pendingRequests, res.PendingRequests) {
 			sv.pendingRequests = cloneAgentPendingRequests(res.PendingRequests)
@@ -153,7 +185,7 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentsvc.H
 			changed = true
 		}
 	}
-	if a.setAgentSessionPendingCount(sessionID, len(sv.pendingRequests)) {
+	if a.setAgentSessionPendingCounts(sessionID, len(sv.pendingRequests), countPendingApprovals(sv.pendingRequests)) {
 		changed = true
 	}
 	if reqChanged {
@@ -196,7 +228,7 @@ func (a *app) applyAgentRequestOpened(sv *agentSessionView, ev agentsvc.SessionE
 		sortAgentPendingRequests(sv.pendingRequests)
 		changed = true
 	}
-	if a.setAgentSessionPendingCount(ev.SessionID, len(sv.pendingRequests)) {
+	if a.setAgentSessionPendingCounts(ev.SessionID, len(sv.pendingRequests), countPendingApprovals(sv.pendingRequests)) {
 		changed = true
 	}
 	if changed {
@@ -335,7 +367,7 @@ func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentsvc.Sessio
 		}
 	}
 
-	if a.setAgentSessionPendingCount(ev.SessionID, len(sv.pendingRequests)) {
+	if a.setAgentSessionPendingCounts(ev.SessionID, len(sv.pendingRequests), countPendingApprovals(sv.pendingRequests)) {
 		changed = true
 	}
 	if changed {
@@ -682,7 +714,7 @@ func agentPruneMentions(prompt string, mentions []agentsvc.MentionInput) []agent
 }
 
 // agentMergeTypedSkills extracts inline $skill, $plugin:skill, and $plugin tokens
-// (such as $ryugi or $ryugi:artifacts) typed directly in prompt and merges them
+// (such as $artideck or $artideck:artifacts) typed directly in prompt and merges them
 // into selected without duplicating already-attached skill chips.
 func agentMergeTypedSkills(prompt string, catalog []agentsvc.SkillMeta, selected []agentsvc.SkillInput) []agentsvc.SkillInput {
 	out := cloneAgentSkills(selected)

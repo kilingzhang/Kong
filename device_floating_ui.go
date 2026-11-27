@@ -199,17 +199,11 @@ func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p uiPal
 
 			// Live viewport
 			ui.Box(c.Key("dev-floating-body")).Grow(1).FillWidth().MinHeight(0).Clip().Children(func() {
-				wv := a.ensureDeviceWebView(
-					a.win,
-					&f.webView,
-					&f.webViewURL,
-					&f.webViewTheme,
-					f.viewID,
-					f.target,
-					t.Dark,
-					uiColorHex(p.Accent),
-					true,
-				)
+				wv := a.ensureDeviceWebView(a.win, ensureDeviceWebViewOpts{
+					cur: &f.webView, curURL: &f.webViewURL, curTheme: &f.webViewTheme,
+					viewID: f.viewID, target: f.target, dark: t.Dark,
+					accentHex: uiColorHex(p.Accent), floating: true,
+				})
 				if wv != nil {
 					ui.WebView(c, wv).Fill()
 				} else {

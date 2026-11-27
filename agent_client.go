@@ -74,7 +74,7 @@ type agentPaneDraft struct {
 }
 
 type agentRenderItem struct {
-	reviewLinks    *ryugiMessageLinks
+	reviewLinks    *artideckMessageLinks
 	ID             string
 	TurnID         string
 	Kind           string // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction"
@@ -145,9 +145,9 @@ type agentPendingItemApproval struct {
 }
 
 type agentSessionView struct {
-	ryugiReviewItems        map[string]*agentRenderItem
-	latestRyugiReview       *agentRenderItem
-	items                   []*agentRenderItem
+	artideckReviewItems  map[string]*agentRenderItem
+	latestArtideckReview *agentRenderItem
+	items                []*agentRenderItem
 	itemByID                map[string]*agentRenderItem
 	itemByTurnAndID         map[string]*agentRenderItem
 	lastSeq                 uint64

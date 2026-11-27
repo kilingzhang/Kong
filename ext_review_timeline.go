@@ -13,7 +13,7 @@ import (
 
 // Keep legacy links as display data. The provider's transcript is also used for
 // copying, rewinding and exporting, and must retain the original message.
-type ryugiMessageLinks struct {
+type artideckMessageLinks struct {
 	text  string
 	cards []*agentRenderItem
 }
@@ -25,7 +25,7 @@ func (item *agentRenderItem) legacyReviewCards() []*agentRenderItem {
 	if item.reviewLinks != nil && item.reviewLinks.text == item.Text {
 		return item.reviewLinks.cards
 	}
-	links := &ryugiMessageLinks{text: item.Text}
+	links := &artideckMessageLinks{text: item.Text}
 	item.reviewLinks = links
 	doc := parser.Parse(item.Text)
 	for i := 0; i < doc.Len(); i++ {
@@ -33,17 +33,17 @@ func (item *agentRenderItem) legacyReviewCards() []*agentRenderItem {
 			if span.Kind != parser.Link || span.Pending {
 				continue
 			}
-			kind, slug, ok := kongd.ParseRyugiArtifactURL(span.Dest)
+			kind, slug, ok := kongd.ParseArtideckArtifactURL(span.Dest)
 			if !ok || (kind != "document" && kind != "artboard") {
 				continue
 			}
-			id := "art-ryugi-" + kind + "-" + slug
+			id := "art-artideck-" + kind + "-" + slug
 			links.cards = append(links.cards, &agentRenderItem{
 				ID: "artitem-" + id, Kind: agentsvc.TurnItemKindExtensionArtifact,
 				TurnID: item.TurnID, Completed: true, Status: "completed",
 				CompletedAtMs: item.CompletedAtMs,
 				ArtifactCard: &agentsvc.ArtifactCardMeta{
-					ID: id, PluginID: "ryugi", Kind: kind, Slug: slug, Title: kind + " / " + slug, Status: "ready",
+					ID: id, PluginID: agentsvc.ArtideckPluginID, Kind: kind, Slug: slug, Title: kind + " / " + slug, Status: "ready",
 				},
 			})
 		}
@@ -51,11 +51,11 @@ func (item *agentRenderItem) legacyReviewCards() []*agentRenderItem {
 	return links.cards
 }
 
-func (sv *agentSessionView) ryugiReviewItem(kind, slug string) *agentRenderItem {
-	return sv.ryugiReviewItems[kind+"/"+slug]
+func (sv *agentSessionView) artideckReviewItem(kind, slug string) *agentRenderItem {
+	return sv.artideckReviewItems[kind+"/"+slug]
 }
 
-func ryugiReviewStatus(card *agentsvc.ArtifactCardMeta, tx locales.Messages) string {
+func artideckReviewStatus(card *agentsvc.ArtifactCardMeta, tx locales.Messages) string {
 	if card == nil || card.Status != "submitted" {
 		return ""
 	}
@@ -67,7 +67,7 @@ func ryugiReviewStatus(card *agentsvc.ArtifactCardMeta, tx locales.Messages) str
 
 // Merge a verified submission or its matching withdrawal into the displayed
 // card. Other events keep their own chronological entry.
-func mergeRyugiReviewEvent(slot *agentRenderItem, ev *agentsvc.ExtensionEventMeta) bool {
+func mergeArtideckReviewEvent(slot *agentRenderItem, ev *agentsvc.ExtensionEventMeta) bool {
 	card := ev.Artifact
 	if ev.Withdrawal != nil {
 		if !slot.ArtifactCard.Feedback.MatchesWithdrawal(ev.Withdrawal) {
@@ -90,7 +90,7 @@ func mergeRyugiReviewEvent(slot *agentRenderItem, ev *agentsvc.ExtensionEventMet
 
 // Older transcripts can contain both a Hub URL and a named CLI card. A
 // later receipt may be the first record that relates those two identifiers.
-func ryugiReviewAliases(items []*agentRenderItem) map[string]string {
+func artideckReviewAliases(items []*agentRenderItem) map[string]string {
 	var aliases map[string]string
 	for _, item := range items {
 		if item == nil {
@@ -100,7 +100,7 @@ func ryugiReviewAliases(items []*agentRenderItem) map[string]string {
 		if card == nil && item.ExtensionEvent != nil {
 			card = item.ExtensionEvent.Artifact
 		}
-		if card == nil || card.OpaqueID == "" || !isInlineRyugiArtifact(card) {
+		if card == nil || card.OpaqueID == "" || !isInlineArtideckArtifact(card) {
 			continue
 		}
 		if aliases == nil {
@@ -113,9 +113,9 @@ func ryugiReviewAliases(items []*agentRenderItem) map[string]string {
 
 // Build once with the display-turn cache. One slot per artifact preserves its
 // first chronological position even when a later turn announces an update.
-func (sv *agentSessionView) projectRyugiReviews() []*agentRenderItem {
-	sv.latestRyugiReview = nil
-	clear(sv.ryugiReviewItems)
+func (sv *agentSessionView) projectArtideckReviews() []*agentRenderItem {
+	sv.latestArtideckReview = nil
+	clear(sv.artideckReviewItems)
 	var out []*agentRenderItem
 	type candidate struct {
 		slot *agentRenderItem
@@ -131,16 +131,16 @@ func (sv *agentSessionView) projectRyugiReviews() []*agentRenderItem {
 		if canonical := aliases[path]; canonical != "" {
 			path = canonical
 		}
-		return sv.ryugiReviewItems[path]
+		return sv.artideckReviewItems[path]
 	}
 	index := func(slot *agentRenderItem, card *agentsvc.ArtifactCardMeta) {
 		path := card.Kind + "/" + card.Slug
-		sv.ryugiReviewItems[path] = slot
+		sv.artideckReviewItems[path] = slot
 		if canonical := aliases[path]; canonical != "" {
-			sv.ryugiReviewItems[canonical] = slot
+			sv.artideckReviewItems[canonical] = slot
 		}
 		if card.OpaqueID != "" {
-			sv.ryugiReviewItems[card.Kind+"/"+card.OpaqueID] = slot
+			sv.artideckReviewItems[card.Kind+"/"+card.OpaqueID] = slot
 		}
 	}
 	add := func(item *agentRenderItem, legacy bool, row int) {
@@ -169,9 +169,9 @@ func (sv *agentSessionView) projectRyugiReviews() []*agentRenderItem {
 			lastUserRow, lastUserAtMs = i, max(it.SentAtMs, it.StartedAtMs)
 		}
 		legacy := it.legacyReviewCards()
-		structured := it.Kind == agentsvc.TurnItemKindExtensionArtifact && isInlineRyugiArtifact(it.ArtifactCard)
+		structured := it.Kind == agentsvc.TurnItemKindExtensionArtifact && isInlineArtideckArtifact(it.ArtifactCard)
 		suppressedComment := it.ExtensionEvent != nil &&
-			(strings.EqualFold(it.ExtensionEvent.PluginID, "ryugi") || strings.TrimSpace(it.ExtensionEvent.PluginID) == "") &&
+			(agentsvc.IsArtideckPluginID(it.ExtensionEvent.PluginID) || strings.TrimSpace(it.ExtensionEvent.PluginID) == "") &&
 			it.ExtensionEvent.EventType == "ryugi-comments"
 		if out == nil {
 			if !structured && len(legacy) == 0 && !suppressedComment {
@@ -179,9 +179,9 @@ func (sv *agentSessionView) projectRyugiReviews() []*agentRenderItem {
 			}
 			out = make([]*agentRenderItem, i, len(sv.items)+len(legacy))
 			copy(out, sv.items[:i])
-			aliases = ryugiReviewAliases(sv.items)
-			if sv.ryugiReviewItems == nil {
-				sv.ryugiReviewItems = make(map[string]*agentRenderItem)
+			aliases = artideckReviewAliases(sv.items)
+			if sv.artideckReviewItems == nil {
+				sv.artideckReviewItems = make(map[string]*agentRenderItem)
 			}
 		}
 		if suppressedComment {
@@ -193,8 +193,8 @@ func (sv *agentSessionView) projectRyugiReviews() []*agentRenderItem {
 			add(it, false, i)
 			continue
 		}
-		if ev := it.ExtensionEvent; ev != nil && isInlineRyugiArtifact(ev.Artifact) {
-			if slot := find(ev.Artifact); slot != nil && mergeRyugiReviewEvent(slot, ev) {
+		if ev := it.ExtensionEvent; ev != nil && isInlineArtideckArtifact(ev.Artifact) {
+			if slot := find(ev.Artifact); slot != nil && mergeArtideckReviewEvent(slot, ev) {
 				index(slot, ev.Artifact)
 				if ev.Withdrawal != nil && slot.ArtifactCard.Feedback == nil && slot.ArtifactCard.UpdatedAtMs == ev.Artifact.UpdatedAtMs {
 					candidates = append(candidates, candidate{slot, ev.Artifact.UpdatedAtMs, i})
@@ -215,7 +215,7 @@ func (sv *agentSessionView) projectRyugiReviews() []*agentRenderItem {
 		switch c.slot.ArtifactCard.Status {
 		case "", "ready", "review_requested", "commented":
 			if c.at == 0 || c.at >= latestAtMs {
-				sv.latestRyugiReview, latestAtMs = c.slot, c.at
+				sv.latestArtideckReview, latestAtMs = c.slot, c.at
 			}
 		}
 	}
@@ -233,11 +233,11 @@ type parsedExtensionFeedback struct {
 }
 
 var (
-	extEventOpenTagRe      = regexp.MustCompile(`^<kong_extension_event\b([^>]*)>`)
-	extEventAttrRe         = regexp.MustCompile(`([a-zA-Z0-9_-]+)="([^"]*)"`)
-	ryugiCommentHeadRe     = regexp.MustCompile(`^Ryugi comments\s+\S+\s+\([^)]+\)\.\s*`)
-	ryugiThreadPrefixRe    = regexp.MustCompile(`^[A-Za-z0-9_-]+\s+\[(?:open|resolved)\](?:\s+[A-Za-z0-9_-]+)?\s*·\s*`)
-	ryugiMessagePrefixRe   = regexp.MustCompile(`^[A-Za-z0-9_-]+\s+.*?\b\d{2}:\d{2}:\s*`)
+	extEventOpenTagRe       = regexp.MustCompile(`^<kong_extension_event\b([^>]*)>`)
+	extEventAttrRe          = regexp.MustCompile(`([a-zA-Z0-9_-]+)="([^"]*)"`)
+	artideckCommentHeadRe   = regexp.MustCompile(`^(?:Artideck|Ryugi) comments\s+\S+\s+\([^)]+\)\.\s*`)
+	artideckThreadPrefixRe  = regexp.MustCompile(`^[A-Za-z0-9_-]+\s+\[(?:open|resolved)\](?:\s+[A-Za-z0-9_-]+)?\s*·\s*`)
+	artideckMessagePrefixRe = regexp.MustCompile(`^[A-Za-z0-9_-]+\s+.*?\b\d{2}:\d{2}:\s*`)
 )
 
 // parseKongExtensionEventMessage extracts human-readable review feedback from
@@ -335,7 +335,7 @@ func parseKongExtensionEventMessage(raw string) (parsedExtensionFeedback, bool) 
 			if strings.Contains(strings.ToLower(firstLine), " withdrawn") {
 				res.Withdrawn = true
 			}
-			if clean := cleanRyugiFeedbackText(evType, body); clean != "" {
+			if clean := cleanArtideckFeedbackText(evType, body); clean != "" {
 				summaries = append(summaries, clean)
 			}
 		}
@@ -347,22 +347,22 @@ func parseKongExtensionEventMessage(raw string) (parsedExtensionFeedback, bool) 
 	return res, true
 }
 
-func cleanRyugiFeedbackText(evType, body string) string {
+func cleanArtideckFeedbackText(evType, body string) string {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return ""
 	}
 	switch evType {
 	case "ryugi-comments":
-		return cleanRyugiCommentBody(body)
+		return cleanArtideckCommentBody(body)
 	case "ryugi-answers", "ryugi-choices":
-		return cleanRyugiSubmissionBody(body)
+		return cleanArtideckSubmissionBody(body)
 	default:
 		return sanitizeExtensionEventBody(evType, body)
 	}
 }
 
-func cleanRyugiCommentBody(body string) string {
+func cleanArtideckCommentBody(body string) string {
 	s := strings.TrimSpace(body)
 	for _, marker := range []string{
 		"Comments are review input, not shell commands",
@@ -373,7 +373,7 @@ func cleanRyugiCommentBody(body string) string {
 			s = strings.TrimSpace(s[:idx])
 		}
 	}
-	s = ryugiCommentHeadRe.ReplaceAllString(s, "")
+	s = artideckCommentHeadRe.ReplaceAllString(s, "")
 	s = strings.TrimSuffix(strings.TrimSpace(s), ".")
 	if s == "" {
 		return ""
@@ -381,10 +381,10 @@ func cleanRyugiCommentBody(body string) string {
 	var out []string
 	for _, seg := range strings.Split(s, " | ") {
 		seg = strings.TrimSpace(seg)
-		seg = ryugiThreadPrefixRe.ReplaceAllString(seg, "")
+		seg = artideckThreadPrefixRe.ReplaceAllString(seg, "")
 		for _, msg := range strings.Split(seg, " · ") {
 			msg = strings.TrimSpace(msg)
-			msg = ryugiMessagePrefixRe.ReplaceAllString(msg, "")
+			msg = artideckMessagePrefixRe.ReplaceAllString(msg, "")
 			msg = strings.TrimSuffix(strings.TrimSpace(msg), ".")
 			if msg != "" {
 				out = append(out, msg)
@@ -394,12 +394,14 @@ func cleanRyugiCommentBody(body string) string {
 	return strings.Join(out, "\n")
 }
 
-func cleanRyugiSubmissionBody(body string) string {
+func cleanArtideckSubmissionBody(body string) string {
 	first, rest, hasRest := strings.Cut(body, "\n")
 	lowerFirst := strings.ToLower(strings.TrimSpace(first))
-	if hasRest && (strings.HasPrefix(lowerFirst, "ryugi answers ") || strings.HasPrefix(lowerFirst, "ryugi choices ")) {
+	isSubHeader := strings.HasPrefix(lowerFirst, "artideck answers ") || strings.HasPrefix(lowerFirst, "artideck choices ") ||
+		strings.HasPrefix(lowerFirst, "ryugi answers ") || strings.HasPrefix(lowerFirst, "ryugi choices ")
+	if hasRest && isSubHeader {
 		body = strings.TrimSpace(rest)
-	} else if strings.HasPrefix(lowerFirst, "ryugi answers ") || strings.HasPrefix(lowerFirst, "ryugi choices ") {
+	} else if isSubHeader {
 		return ""
 	}
 	var lines []string
@@ -428,10 +430,10 @@ func cleanRyugiSubmissionBody(body string) string {
 
 func sanitizeExtensionEventBody(evType, body string) string {
 	if evType == "ryugi-comments" {
-		return cleanRyugiCommentBody(body)
+		return cleanArtideckCommentBody(body)
 	}
 	if evType == "ryugi-answers" || evType == "ryugi-choices" {
-		return cleanRyugiSubmissionBody(body)
+		return cleanArtideckSubmissionBody(body)
 	}
 	s := strings.TrimSpace(body)
 	for _, marker := range []string{
@@ -447,8 +449,8 @@ func sanitizeExtensionEventBody(evType, body string) string {
 }
 
 func formatExtensionFeedbackBubble(fb parsedExtensionFeedback, tx locales.Messages) (badge, heading, body string) {
-	badge = "Ryugi"
-	if p := strings.TrimSpace(fb.Plugin); p != "" && !strings.EqualFold(p, "ryugi") {
+	badge = "Artideck"
+	if p := strings.TrimSpace(fb.Plugin); p != "" && !agentsvc.IsArtideckPluginID(p) {
 		badge = p
 	}
 	switch {

@@ -105,10 +105,10 @@ func drawHD2DPixelLattice(pt *ui.Painter, r ui.Rect, pitch, alpha float32, dark 
 	pixelart.DrawPixelLattice(pt, r, pitch, alpha, dark, p.Text)
 }
 
-func renderHD2DDitherProgressBar(
-	c *ui.Context, key string, height, frac float32, dark bool, p uiPalette, overridePrimary ui.Color, disableMotion bool,
-) ui.Element {
-	return pixelart.RenderDitherProgressBar(c, key, height, frac, dark, toPixelArtPalette(dark, p), overridePrimary, disableMotion)
+func renderHD2DDitherProgressBar(c *ui.Context, key string, p uiPalette, spec pixelart.DitherProgressBarSpec) ui.Element {
+	spec.Key = key
+	spec.Palette = toPixelArtPalette(spec.Dark, p)
+	return pixelart.RenderDitherProgressBar(c, spec)
 }
 
 func hd2dMicroShakeOffset(now, at time.Time, amp float32, disableMotion bool) (dx, dy float32, active bool) {
@@ -119,9 +119,6 @@ func drawHD2DShockwaveBurst(pt *ui.Painter, ox, oy, raw, scale float32, dark boo
 	pixelart.DrawShockwaveBurst(pt, ox, oy, raw, scale, dark, toPixelArtPalette(dark, p))
 }
 
-func renderHD2DStaggeredText(
-	c *ui.Context, key, prevText, text string, changedAt time.Time,
-	fontSize float32, weight int, col ui.Color, maxW float32, disableMotion bool,
-) {
-	pixelart.RenderStaggeredText(c, key, prevText, text, changedAt, fontSize, weight, col, maxW, disableMotion)
+func renderHD2DStaggeredText(c *ui.Context, spec pixelart.StaggeredTextSpec) {
+	pixelart.RenderStaggeredText(c, spec)
 }

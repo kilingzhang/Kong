@@ -30,7 +30,7 @@ type extensionUIState struct {
 	doctorChecks       []kongd.PluginDoctorCheck
 	bridge             extViewBridge
 	mobilePreview      *rightPanelSurface
-	inlineRyugi        inlineRyugiState
+	inlineArtideck     inlineArtideckState
 	actionWindows      map[extensionActionWindowKey]*rightPanelSurface
 	selectionActions   chatSelectionActionRegistry
 	dispatchMain       func(func())
@@ -81,10 +81,10 @@ func (a *app) applyExtensionsSnapshot(extensions []kongd.ExtensionStatusInfo, ca
 	}
 	for _, cat := range a.subsystems.extUI.catalog {
 		if !activeSet[cat.ID] {
-			if cat.ID == "ryugi" {
-				for _, page := range a.subsystems.extUI.inlineRyugi.previews {
+			if cat.ID == "artideck" {
+				for _, page := range a.subsystems.extUI.inlineArtideck.previews {
 					if page.key.serverID == localServerID {
-						a.removeInlineRyugiPreview(page)
+						a.removeInlineArtideckPreview(page)
 					}
 				}
 			}
@@ -133,7 +133,7 @@ func (a *app) reloadExtensionPreviews(serverID, pluginID string) {
 	for _, s := range a.subsystems.extUI.actionWindows {
 		reload(s)
 	}
-	for _, page := range a.subsystems.extUI.inlineRyugi.previews {
+	for _, page := range a.subsystems.extUI.inlineArtideck.previews {
 		if page != nil {
 			reload(page.surface)
 		}
@@ -434,7 +434,7 @@ func (a *app) refreshExtensionPreviewLocales() {
 	for _, s := range a.subsystems.extUI.actionWindows {
 		refresh(s)
 	}
-	for _, page := range a.subsystems.extUI.inlineRyugi.previews {
+	for _, page := range a.subsystems.extUI.inlineArtideck.previews {
 		if page != nil {
 			refresh(page.surface)
 		}
@@ -465,7 +465,7 @@ func (a *app) releaseExtensionViewOrigin(rawURL string) {
 			return
 		}
 	}
-	for _, page := range a.subsystems.extUI.inlineRyugi.previews {
+	for _, page := range a.subsystems.extUI.inlineArtideck.previews {
 		if isUsingOrigin(page.surface) {
 			return
 		}
@@ -480,18 +480,18 @@ func (a *app) releaseExtensionViewOrigin(rawURL string) {
 	a.subsystems.extUI.bridge.CloseOrigin(origin)
 }
 
-func (a *app) openAgentRyugiArtifactLink(blockID, serverID, dest string) bool {
-	kind, slug, ok := kongd.ParseRyugiArtifactURL(dest)
+func (a *app) openAgentArtideckArtifactLink(blockID, serverID, dest string) bool {
+	kind, slug, ok := kongd.ParseArtideckArtifactURL(dest)
 	if !ok {
 		return false
 	}
 	card := agentsvc.ArtifactCardMeta{
-		PluginID: "ryugi",
+		PluginID: agentsvc.ArtideckPluginID,
 		Kind:     kind,
 		Slug:     slug,
 		Title:    kind + " / " + slug,
 	}
-	if !a.openInlineRyugiArtifact(blockID, serverID, card) {
+	if !a.openInlineArtideckArtifact(blockID, serverID, card) {
 		a.openExtensionArtifactPreview(blockID, serverID, card)
 	}
 	return true
@@ -515,9 +515,9 @@ func (a *app) extensionArtifactPreviewFor(anchorBlockID, serverID string, card a
 	if card.ProjectRoot == "" && block != nil {
 		_, card.ProjectRoot, _, _ = a.agentBlockEffectiveServerAndRoot(block)
 	}
-	card.PluginID = strings.TrimSpace(card.PluginID)
+	card.PluginID = agentsvc.CanonicalArtideckPluginID(strings.TrimSpace(card.PluginID))
 	if card.PluginID == "" {
-		card.PluginID = "ryugi"
+		card.PluginID = agentsvc.ArtideckPluginID
 	}
 	card.Kind = strings.ToLower(strings.TrimSpace(card.Kind))
 	card.Slug = strings.TrimSpace(card.Slug)
@@ -588,7 +588,7 @@ func (a *app) loadExtensionArtifactPreview(preview *extensionArtifactPreview, ta
 			if tab != nil {
 				tab.ExtensionPreviewCancel = nil
 				tab.BrowserRefreshing = false
-				if page := tab.InlineRyugi; page != nil && !a.inlineRyugiCanFinish(page, preview) {
+				if page := tab.InlineArtideck; page != nil && !a.inlineArtideckCanFinish(page, preview) {
 					return
 				}
 			}

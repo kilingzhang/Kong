@@ -126,6 +126,325 @@ func (a *app) worktreeScopeProjects(tx locales.Messages) []selectOption {
 	return opts
 }
 
+type worktreeSettingsViewCtx struct {
+	t              *ui.Theme
+	p              uiPalette
+	tx             locales.Messages
+	target         string
+	scopePID       string
+	scopeRawPID    string
+	isProjectScope bool
+	cur            agentsvc.WorktreeSettings
+	resolved       agentsvc.ResolvedWorktreeSettings
+}
+
+func (a *app) mutateWorktreeProjectOverride(st worktreeSettingsViewCtx, fn func(ov *agentsvc.ProjectWorktreeOverride)) {
+	next := a.currentWorktreeSettingsForServer(st.target)
+	if next.ProjectOverrides == nil {
+		next.ProjectOverrides = make(map[string]agentsvc.ProjectWorktreeOverride)
+	}
+	ov := next.ProjectOverrides[st.scopeRawPID]
+	fn(&ov)
+	next.ProjectOverrides[st.scopeRawPID] = ov
+	a.saveWorktreeSettingsChangeForServer(st.target, next)
+}
+
+func (a *app) renderWorktreeRetentionControl(
+	c *ui.Context,
+	st worktreeSettingsViewCtx,
+	keyPrefix string,
+	label string,
+	curVal *int,
+	onChange func(next *int),
+) {
+	t, p, tx := st.t, st.p, st.tx
+	const minDays = 1
+	enabled := curVal != nil
+	days := 8
+	if curVal != nil {
+		days = *curVal
+	}
+	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
+	ui.Row(c.Key(keyPrefix + "-ctrl")).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
+		if enabled {
+			stepFill := segmentColor
+			if t.Dark {
+				stepFill = t.Background.Mix(ui.Hex("#ffffff"), .08)
+			}
+			ui.Row(c.Key(keyPrefix+"-stepper")).Height(workspaceControlSize(c, 26)).Radius(7).
+				Background(stepFill).Border(1, t.Text.Alpha(.12)).AlignItems(ui.Center).Children(func() {
+				decDisabled := days <= minDays
+				dec := ui.ButtonBase(c.Key(keyPrefix+"-dec")).Size(24, 24).Center().
+					Label("- " + label).Disabled(decDisabled)
+				if !decDisabled && dec.Hovered() {
+					dec.Background(t.Text.Alpha(.06))
+				}
+				decFg := p.Text
+				if decDisabled {
+					decFg = p.Muted.Alpha(.45)
+				}
+				dec.Children(func() { ui.Text(c, "−").FontSize(13).TextColor(decFg) })
+				dec.OnClick(func() {
+					nextVal := max(minDays, days-1)
+					onChange(&nextVal)
+				})
+
+				ui.Row(c).Padding(0, 6).Gap(3).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, strconv.Itoa(days)).Font(a.monoFontFamily()).FontSize(12.5).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.WtSetDaysUnit()).FontSize(11.5).TextColor(p.Muted).SingleLine()
+				})
+
+				inc := ui.ButtonBase(c.Key(keyPrefix+"-inc")).Size(24, 24).Center().
+					Label("+ " + label)
+				if inc.Hovered() {
+					inc.Background(t.Text.Alpha(.06))
+				}
+				inc.Children(func() { ui.Text(c, "+").FontSize(13).TextColor(p.Text) })
+				inc.OnClick(func() {
+					nextVal := min(3650, days+1)
+					onChange(&nextVal)
+				})
+			})
+		} else {
+			ui.Text(c, tx.WtSetOff()).FontSize(12).TextColor(p.Muted).SingleLine()
+		}
+		swVal := enabled
+		sw := settingsSwitchKeyed(c.Key(keyPrefix+"-sw"), &swVal).Label(label)
+		if sw.Changed() {
+			if swVal {
+				defDays := 8
+				onChange(&defDays)
+			} else {
+				onChange(nil)
+			}
+		}
+	})
+}
+
+func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettingsViewCtx) {
+	p, tx, resolved := st.p, st.tx, st.resolved
+	if !st.isProjectScope {
+		if !a.agent.wtPrefsA.wtSettingsDirInited {
+			a.agent.wtPrefsA.wtSettingsDirDraft = st.cur.WorktreesDirectory
+			a.agent.wtPrefsA.wtSettingsDirInited = true
+		}
+		settingsRow(c, p, tx.WtSetDirLabel(), tx.WtSetDirDesc(), func() {
+			in := settingsTextField(c, "wt-set-dir-in", &a.agent.wtPrefsA.wtSettingsDirDraft,
+				tx.WtSetDirLabel(), tx.WtSetDirPlaceholder(), 210)
+			in.OnSubmit(func() {
+				next := a.currentWorktreeSettingsForServer(st.target)
+				next.WorktreesDirectory = strings.TrimSpace(a.agent.wtPrefsA.wtSettingsDirDraft)
+				a.saveWorktreeSettingsChangeForServer(st.target, next)
+			})
+		})
+		settingsRule(c, p)
+	}
+
+	startRemote := resolved.NewWorktreesStartFromOrigin
+	settingsRow(c, p, tx.WtSetStartRemoteLabel(), tx.WtSetStartRemoteDesc(), func() {
+		sw := settingsSwitchKeyed(c.Key("wt-set-start-remote"), &startRemote).Label(tx.WtSetStartRemoteLabel())
+		if sw.Changed() {
+			nextVal := startRemote
+			if st.isProjectScope {
+				a.mutateWorktreeProjectOverride(st, func(ov *agentsvc.ProjectWorktreeOverride) {
+					ov.NewWorktreesStartFromOrigin = &nextVal
+				})
+			} else {
+				next := a.currentWorktreeSettingsForServer(st.target)
+				next.NewWorktreesStartFromOrigin = nextVal
+				a.saveWorktreeSettingsChangeForServer(st.target, next)
+			}
+		}
+	})
+
+	settingsRule(c, p)
+	brMode := agentsvc.NormalizeBranchNamingMode(resolved.BranchNamingMode)
+	brDesc := tx.WtSetBranchModeDesc()
+	if brMode == agentsvc.BranchNamingSemantic {
+		brDesc = tx.WtSetBranchModeSemanticDesc()
+	}
+	brOpts := []selectOption{
+		{Value: agentsvc.BranchNamingSemantic, Label: tx.WtSetBranchModeSemantic()},
+		{Value: agentsvc.BranchNamingStatic, Label: tx.WtSetBranchModeStatic()},
+		{Value: agentsvc.BranchNamingCustom, Label: tx.WtSetBranchModeCustom()},
+	}
+	settingsRow(c, p, tx.WtSetBranchModeLabel(), brDesc, func() {
+		sel := settingsSelect(c.Key("wt-set-brmode"), &brMode, brOpts).
+			MinWidth(156).Label(tx.WtSetBranchModeLabel())
+		if sel.Changed() {
+			if st.isProjectScope {
+				v := brMode
+				a.mutateWorktreeProjectOverride(st, func(ov *agentsvc.ProjectWorktreeOverride) {
+					ov.BranchNamingMode = &v
+				})
+			} else {
+				next := a.currentWorktreeSettingsForServer(st.target)
+				next.BranchNamingMode = brMode
+				a.saveWorktreeSettingsChangeForServer(st.target, next)
+			}
+		}
+	})
+
+	if brMode == agentsvc.BranchNamingStatic {
+		if !a.agent.wtPrefsA.wtSettingsPrefixInited {
+			a.agent.wtPrefsA.wtSettingsPrefixDraft = resolved.BranchNamePrefix
+			a.agent.wtPrefsA.wtSettingsPrefixInited = true
+		}
+		settingsRule(c, p)
+		settingsRow(c, p, tx.WtSetBranchPrefixLabel(), tx.WtSetBranchPrefixDesc(), func() {
+			in := settingsTextField(c, "wt-set-prefix-in", &a.agent.wtPrefsA.wtSettingsPrefixDraft,
+				tx.WtSetBranchPrefixLabel(), "kong/", 160)
+			in.OnSubmit(func() {
+				v := strings.TrimSpace(a.agent.wtPrefsA.wtSettingsPrefixDraft)
+				if st.isProjectScope {
+					a.mutateWorktreeProjectOverride(st, func(ov *agentsvc.ProjectWorktreeOverride) { ov.BranchNamePrefix = &v })
+				} else {
+					next := a.currentWorktreeSettingsForServer(st.target)
+					next.BranchNamePrefix = v
+					a.saveWorktreeSettingsChangeForServer(st.target, next)
+				}
+			})
+		})
+	}
+
+	if brMode == agentsvc.BranchNamingCustom {
+		if !a.agent.wtPrefsA.wtSettingsInstrInited {
+			a.agent.wtPrefsA.wtSettingsInstrDraft = resolved.BranchNameInstructions
+			a.agent.wtPrefsA.wtSettingsInstrInited = true
+		}
+		settingsRule(c, p)
+		ui.Column(c).FillWidth().Padding(9, 0).Gap(8).Children(func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				ui.Text(c, tx.WtSetBranchInstrLabel()).FontSize(13).TextColor(p.Text)
+				ui.Text(c, tx.WtSetBranchInstrDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			in := settingsTextField(c, "wt-set-instr-in", &a.agent.wtPrefsA.wtSettingsInstrDraft,
+				tx.WtSetBranchInstrLabel(), "", 0).FillWidth()
+			in.OnSubmit(func() {
+				v := strings.TrimSpace(a.agent.wtPrefsA.wtSettingsInstrDraft)
+				if st.isProjectScope {
+					a.mutateWorktreeProjectOverride(st, func(ov *agentsvc.ProjectWorktreeOverride) { ov.BranchNameInstructions = &v })
+				} else {
+					next := a.currentWorktreeSettingsForServer(st.target)
+					next.BranchNameInstructions = v
+					a.saveWorktreeSettingsChangeForServer(st.target, next)
+				}
+			})
+		})
+	}
+}
+
+func (a *app) renderWorktreeCleanupSection(c *ui.Context, st worktreeSettingsViewCtx) {
+	p, tx := st.p, st.tx
+	settingsRule(c, p)
+	cleanupEditable := true
+	effectiveRules := st.cur.Cleanup
+	if st.isProjectScope {
+		ov := st.cur.ProjectOverrides[st.scopeRawPID]
+		mode := ov.CleanupMode
+		if mode == "" {
+			mode = agentsvc.WorktreeCleanupModeInherit
+		}
+		modeDesc := tx.WtSetCleanupModeInheritDesc()
+		switch mode {
+		case agentsvc.WorktreeCleanupModeOff:
+			modeDesc = tx.WtSetCleanupModeOffDesc()
+		case agentsvc.WorktreeCleanupModeCustom:
+			modeDesc = tx.WtSetCleanupModeCustomDesc()
+		}
+		modeOpts := []selectOption{
+			{Value: agentsvc.WorktreeCleanupModeInherit, Label: tx.WtSetCleanupModeInherit()},
+			{Value: agentsvc.WorktreeCleanupModeOff, Label: tx.WtSetCleanupModeOff()},
+			{Value: agentsvc.WorktreeCleanupModeCustom, Label: tx.WtSetCleanupModeCustom()},
+		}
+		settingsRow(c, p, tx.WtSetCleanupModeLabel(), modeDesc, func() {
+			sel := settingsSelect(c.Key("wt-set-cmode"), &mode, modeOpts).
+				MinWidth(140).Label(tx.WtSetCleanupModeLabel())
+			if sel.Changed() {
+				a.mutateWorktreeProjectOverride(st, func(o *agentsvc.ProjectWorktreeOverride) {
+					o.CleanupMode = mode
+					if mode == agentsvc.WorktreeCleanupModeCustom && o.Cleanup == nil {
+						cCopy := st.cur.Cleanup
+						o.Cleanup = &cCopy
+					}
+				})
+			}
+		})
+		cleanupEditable = mode == agentsvc.WorktreeCleanupModeCustom
+		if ov.Cleanup != nil {
+			effectiveRules = *ov.Cleanup
+		}
+		if cleanupEditable {
+			settingsRule(c, p)
+		}
+	}
+
+	if !cleanupEditable {
+		return
+	}
+	saveCleanup := func(fn func(r *agentsvc.WorktreeCleanupRules)) {
+		if st.isProjectScope {
+			a.mutateWorktreeProjectOverride(st, func(ov *agentsvc.ProjectWorktreeOverride) {
+				if ov.Cleanup == nil {
+					cCopy := st.cur.Cleanup
+					ov.Cleanup = &cCopy
+				}
+				fn(ov.Cleanup)
+			})
+		} else {
+			next := a.currentWorktreeSettingsForServer(st.target)
+			fn(&next.Cleanup)
+			a.saveWorktreeSettingsChangeForServer(st.target, next)
+		}
+	}
+
+	onDel := effectiveRules.WorktreeOnDelete
+	settingsRow(c, p, tx.WtSetRuleOnDelete(), tx.WtSetRuleOnDeleteDesc(), func() {
+		sw := settingsSwitchKeyed(c.Key("wt-set-on-del"), &onDel).Label(tx.WtSetRuleOnDelete())
+		if sw.Changed() {
+			saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeOnDelete = onDel })
+		}
+	})
+	settingsRule(c, p)
+
+	onMerge := effectiveRules.WorktreeOnMerge
+	settingsRow(c, p, tx.WtSetRuleOnMerge(), tx.WtSetRuleOnMergeDesc(), func() {
+		sw := settingsSwitchKeyed(c.Key("wt-set-on-merge"), &onMerge).Label(tx.WtSetRuleOnMerge())
+		if sw.Changed() {
+			saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeOnMerge = onMerge })
+		}
+	})
+	settingsRule(c, p)
+
+	settingsRow(c, p, tx.WtSetRuleAfterDays(), tx.WtSetRuleAfterDaysDesc(), func() {
+		a.renderWorktreeRetentionControl(c, st, "wt-set-after-days", tx.WtSetRuleAfterDays(), effectiveRules.WorktreeAfterDays, func(next *int) {
+			saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeAfterDays = next })
+		})
+	})
+	settingsRule(c, p)
+
+	keepVal := agentsvc.NormalizeWorktreeKeepWhen(effectiveRules.WorktreeKeepWhen)
+	keepDesc := tx.WtSetKeepUncommittedDesc()
+	switch keepVal {
+	case agentsvc.WorktreeKeepAnyLocalFiles:
+		keepDesc = tx.WtSetKeepAnyLocalDesc()
+	case agentsvc.WorktreeKeepTrackedChanges:
+		keepDesc = tx.WtSetKeepTrackedDesc()
+	}
+	keepOpts := []selectOption{
+		{Value: agentsvc.WorktreeKeepAnyLocalFiles, Label: tx.WtSetKeepAnyLocal()},
+		{Value: agentsvc.WorktreeKeepUncommittedChanges, Label: tx.WtSetKeepUncommitted()},
+		{Value: agentsvc.WorktreeKeepTrackedChanges, Label: tx.WtSetKeepTracked()},
+	}
+	settingsRow(c, p, tx.WtSetKeepWhenLabel(), keepDesc, func() {
+		sel := settingsSelect(c.Key("wt-set-keep"), &keepVal, keepOpts).
+			MinWidth(156).Label(tx.WtSetKeepWhenLabel())
+		if sel.Changed() {
+			saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeKeepWhen = keepVal })
+		}
+	})
+}
+
 // worktreesAdvancedSection renders the streamlined Worktrees configuration inside
 // Sessions -> Advanced without double-nested Advanced disclosures.
 func (a *app) worktreesAdvancedSection(c *ui.Context, p uiPalette, card ui.Color) {
@@ -154,9 +473,6 @@ func (a *app) worktreesAdvancedSection(c *ui.Context, p uiPalette, card ui.Color
 	}
 
 	cur := a.currentWorktreeSettingsForServer(target)
-	saveSettings := func(next agentsvc.WorktreeSettings) {
-		a.saveWorktreeSettingsChangeForServer(target, next)
-	}
 	scopeOpts := a.worktreeScopeProjects(tx)
 	scopePID := a.agent.wtPrefsA.wtSettingsScopeProjectID
 	if scopePID != "" {
@@ -175,84 +491,22 @@ func (a *app) worktreesAdvancedSection(c *ui.Context, p uiPalette, card ui.Color
 	isProjectScope := scopePID != ""
 	_, scopeRawPID := splitServerEntityID(scopePID)
 
-	mutateProjectOverride := func(fn func(ov *agentsvc.ProjectWorktreeOverride)) {
-		next := a.currentWorktreeSettingsForServer(target)
-		if next.ProjectOverrides == nil {
-			next.ProjectOverrides = make(map[string]agentsvc.ProjectWorktreeOverride)
+	resolved := a.resolvedWorktreeSettingsForProject(scopePID)
+	if !isProjectScope {
+		resolved = agentsvc.ResolvedWorktreeSettings{
+			WorktreesDirectory:          cur.WorktreesDirectory,
+			FastCheckout:                cur.FastCheckout,
+			NewWorktreesStartFromOrigin: cur.NewWorktreesStartFromOrigin,
+			WorktreeSubmodules:          cur.WorktreeSubmodules,
+			BranchNamingMode:            cur.BranchNamingMode,
+			BranchNamePrefix:            cur.BranchNamePrefix,
+			BranchNameInstructions:      cur.BranchNameInstructions,
+			Cleanup:                     cur.Cleanup,
 		}
-		ov := next.ProjectOverrides[scopeRawPID]
-		fn(&ov)
-		next.ProjectOverrides[scopeRawPID] = ov
-		saveSettings(next)
 	}
-
-	renderRetentionControl := func(
-		keyPrefix string,
-		label string,
-		curVal *int,
-		minDays int,
-		onChange func(next *int),
-	) {
-		enabled := curVal != nil
-		days := 8
-		if curVal != nil {
-			days = *curVal
-		}
-		_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
-		ui.Row(c.Key(keyPrefix + "-ctrl")).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if enabled {
-				stepFill := segmentColor
-				if t.Dark {
-					stepFill = t.Background.Mix(ui.Hex("#ffffff"), .08)
-				}
-				ui.Row(c.Key(keyPrefix+"-stepper")).Height(workspaceControlSize(c, 26)).Radius(7).
-					Background(stepFill).Border(1, t.Text.Alpha(.12)).AlignItems(ui.Center).Children(func() {
-					decDisabled := days <= minDays
-					dec := ui.ButtonBase(c.Key(keyPrefix+"-dec")).Size(24, 24).Center().
-						Label("- " + label).Disabled(decDisabled)
-					if !decDisabled && dec.Hovered() {
-						dec.Background(t.Text.Alpha(.06))
-					}
-					decFg := p.Text
-					if decDisabled {
-						decFg = p.Muted.Alpha(.45)
-					}
-					dec.Children(func() { ui.Text(c, "−").FontSize(13).TextColor(decFg) })
-					dec.OnClick(func() {
-						nextVal := max(minDays, days-1)
-						onChange(&nextVal)
-					})
-
-					ui.Row(c).Padding(0, 6).Gap(3).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, strconv.Itoa(days)).Font(a.monoFontFamily()).FontSize(12.5).TextColor(p.Text).SingleLine()
-						ui.Text(c, tx.WtSetDaysUnit()).FontSize(11.5).TextColor(p.Muted).SingleLine()
-					})
-
-					inc := ui.ButtonBase(c.Key(keyPrefix+"-inc")).Size(24, 24).Center().
-						Label("+ " + label)
-					if inc.Hovered() {
-						inc.Background(t.Text.Alpha(.06))
-					}
-					inc.Children(func() { ui.Text(c, "+").FontSize(13).TextColor(p.Text) })
-					inc.OnClick(func() {
-						nextVal := min(3650, days+1)
-						onChange(&nextVal)
-					})
-				})
-			} else {
-				ui.Text(c, tx.WtSetOff()).FontSize(12).TextColor(p.Muted).SingleLine()
-			}
-			swVal := enabled
-			sw := settingsSwitchKeyed(c.Key(keyPrefix+"-sw"), &swVal).Label(label)
-			if sw.Changed() {
-				if swVal {
-					defDays := 8
-					onChange(&defDays)
-				} else {
-					onChange(nil)
-				}
-			}
-		})
+	st := worktreeSettingsViewCtx{
+		t: t, p: p, tx: tx, target: target, scopePID: scopePID,
+		scopeRawPID: scopeRawPID, isProjectScope: isProjectScope, cur: cur, resolved: resolved,
 	}
 
 	ui.Column(c.Key("settings-worktrees-root")).FillWidth().Children(func() {
@@ -286,238 +540,9 @@ func (a *app) worktreesAdvancedSection(c *ui.Context, p uiPalette, card ui.Color
 			})
 		}
 
-		resolved := a.resolvedWorktreeSettingsForProject(scopePID)
-		if !isProjectScope {
-			resolved = agentsvc.ResolvedWorktreeSettings{
-				WorktreesDirectory:          cur.WorktreesDirectory,
-				FastCheckout:                cur.FastCheckout,
-				NewWorktreesStartFromOrigin: cur.NewWorktreesStartFromOrigin,
-				WorktreeSubmodules:          cur.WorktreeSubmodules,
-				BranchNamingMode:            cur.BranchNamingMode,
-				BranchNamePrefix:            cur.BranchNamePrefix,
-				BranchNameInstructions:      cur.BranchNameInstructions,
-				Cleanup:                     cur.Cleanup,
-			}
-		}
-
-		// Unified Worktree Creation, Branching & Cleanup card
 		settingsCard(c, card, func() {
-			if !isProjectScope {
-				if !a.agent.wtPrefsA.wtSettingsDirInited {
-					a.agent.wtPrefsA.wtSettingsDirDraft = cur.WorktreesDirectory
-					a.agent.wtPrefsA.wtSettingsDirInited = true
-				}
-				settingsRow(c, p, tx.WtSetDirLabel(), tx.WtSetDirDesc(), func() {
-					in := settingsTextField(c, "wt-set-dir-in", &a.agent.wtPrefsA.wtSettingsDirDraft,
-						tx.WtSetDirLabel(), tx.WtSetDirPlaceholder(), 210)
-					in.OnSubmit(func() {
-						next := a.currentWorktreeSettingsForServer(target)
-						next.WorktreesDirectory = strings.TrimSpace(a.agent.wtPrefsA.wtSettingsDirDraft)
-						saveSettings(next)
-					})
-				})
-				settingsRule(c, p)
-			}
-
-			startRemote := resolved.NewWorktreesStartFromOrigin
-			settingsRow(c, p, tx.WtSetStartRemoteLabel(), tx.WtSetStartRemoteDesc(), func() {
-				sw := settingsSwitchKeyed(c.Key("wt-set-start-remote"), &startRemote).Label(tx.WtSetStartRemoteLabel())
-				if sw.Changed() {
-					nextVal := startRemote
-					if isProjectScope {
-						mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) {
-							ov.NewWorktreesStartFromOrigin = &nextVal
-						})
-					} else {
-						next := a.currentWorktreeSettingsForServer(target)
-						next.NewWorktreesStartFromOrigin = nextVal
-						saveSettings(next)
-					}
-				}
-			})
-
-			settingsRule(c, p)
-			brMode := agentsvc.NormalizeBranchNamingMode(resolved.BranchNamingMode)
-			brDesc := tx.WtSetBranchModeDesc()
-			if brMode == agentsvc.BranchNamingSemantic {
-				brDesc = tx.WtSetBranchModeSemanticDesc()
-			}
-			brOpts := []selectOption{
-				{Value: agentsvc.BranchNamingSemantic, Label: tx.WtSetBranchModeSemantic()},
-				{Value: agentsvc.BranchNamingStatic, Label: tx.WtSetBranchModeStatic()},
-				{Value: agentsvc.BranchNamingCustom, Label: tx.WtSetBranchModeCustom()},
-			}
-			settingsRow(c, p, tx.WtSetBranchModeLabel(), brDesc, func() {
-				sel := settingsSelect(c.Key("wt-set-brmode"), &brMode, brOpts).
-					MinWidth(156).Label(tx.WtSetBranchModeLabel())
-				if sel.Changed() {
-					if isProjectScope {
-						v := brMode
-						mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) {
-							ov.BranchNamingMode = &v
-						})
-					} else {
-						next := a.currentWorktreeSettingsForServer(target)
-						next.BranchNamingMode = brMode
-						saveSettings(next)
-					}
-				}
-			})
-
-			if brMode == agentsvc.BranchNamingStatic {
-				if !a.agent.wtPrefsA.wtSettingsPrefixInited {
-					a.agent.wtPrefsA.wtSettingsPrefixDraft = resolved.BranchNamePrefix
-					a.agent.wtPrefsA.wtSettingsPrefixInited = true
-				}
-				settingsRule(c, p)
-				settingsRow(c, p, tx.WtSetBranchPrefixLabel(), tx.WtSetBranchPrefixDesc(), func() {
-					in := settingsTextField(c, "wt-set-prefix-in", &a.agent.wtPrefsA.wtSettingsPrefixDraft,
-						tx.WtSetBranchPrefixLabel(), "kong/", 160)
-					in.OnSubmit(func() {
-						v := strings.TrimSpace(a.agent.wtPrefsA.wtSettingsPrefixDraft)
-						if isProjectScope {
-							mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) { ov.BranchNamePrefix = &v })
-						} else {
-							next := a.currentWorktreeSettingsForServer(target)
-							next.BranchNamePrefix = v
-							saveSettings(next)
-						}
-					})
-				})
-			}
-
-			if brMode == agentsvc.BranchNamingCustom {
-				if !a.agent.wtPrefsA.wtSettingsInstrInited {
-					a.agent.wtPrefsA.wtSettingsInstrDraft = resolved.BranchNameInstructions
-					a.agent.wtPrefsA.wtSettingsInstrInited = true
-				}
-				settingsRule(c, p)
-				ui.Column(c).FillWidth().Padding(9, 0).Gap(8).Children(func() {
-					ui.Column(c).FillWidth().Gap(2).Children(func() {
-						ui.Text(c, tx.WtSetBranchInstrLabel()).FontSize(13).TextColor(p.Text)
-						ui.Text(c, tx.WtSetBranchInstrDesc()).FontSize(11.5).TextColor(p.Muted)
-					})
-					in := settingsTextField(c, "wt-set-instr-in", &a.agent.wtPrefsA.wtSettingsInstrDraft,
-						tx.WtSetBranchInstrLabel(), "", 0).FillWidth()
-					in.OnSubmit(func() {
-						v := strings.TrimSpace(a.agent.wtPrefsA.wtSettingsInstrDraft)
-						if isProjectScope {
-							mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) { ov.BranchNameInstructions = &v })
-						} else {
-							next := a.currentWorktreeSettingsForServer(target)
-							next.BranchNameInstructions = v
-							saveSettings(next)
-						}
-					})
-				})
-			}
-
-			settingsRule(c, p)
-			cleanupEditable := true
-			effectiveRules := cur.Cleanup
-			if isProjectScope {
-				ov := cur.ProjectOverrides[scopeRawPID]
-				mode := ov.CleanupMode
-				if mode == "" {
-					mode = agentsvc.WorktreeCleanupModeInherit
-				}
-				modeDesc := tx.WtSetCleanupModeInheritDesc()
-				switch mode {
-				case agentsvc.WorktreeCleanupModeOff:
-					modeDesc = tx.WtSetCleanupModeOffDesc()
-				case agentsvc.WorktreeCleanupModeCustom:
-					modeDesc = tx.WtSetCleanupModeCustomDesc()
-				}
-				modeOpts := []selectOption{
-					{Value: agentsvc.WorktreeCleanupModeInherit, Label: tx.WtSetCleanupModeInherit()},
-					{Value: agentsvc.WorktreeCleanupModeOff, Label: tx.WtSetCleanupModeOff()},
-					{Value: agentsvc.WorktreeCleanupModeCustom, Label: tx.WtSetCleanupModeCustom()},
-				}
-				settingsRow(c, p, tx.WtSetCleanupModeLabel(), modeDesc, func() {
-					sel := settingsSelect(c.Key("wt-set-cmode"), &mode, modeOpts).
-						MinWidth(140).Label(tx.WtSetCleanupModeLabel())
-					if sel.Changed() {
-						mutateProjectOverride(func(o *agentsvc.ProjectWorktreeOverride) {
-							o.CleanupMode = mode
-							if mode == agentsvc.WorktreeCleanupModeCustom && o.Cleanup == nil {
-								cCopy := cur.Cleanup
-								o.Cleanup = &cCopy
-							}
-						})
-					}
-				})
-				cleanupEditable = mode == agentsvc.WorktreeCleanupModeCustom
-				if ov.Cleanup != nil {
-					effectiveRules = *ov.Cleanup
-				}
-				if cleanupEditable {
-					settingsRule(c, p)
-				}
-			}
-
-			if cleanupEditable {
-				saveCleanup := func(fn func(r *agentsvc.WorktreeCleanupRules)) {
-					if isProjectScope {
-						mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) {
-							if ov.Cleanup == nil {
-								cCopy := cur.Cleanup
-								ov.Cleanup = &cCopy
-							}
-							fn(ov.Cleanup)
-						})
-					} else {
-						next := a.currentWorktreeSettingsForServer(target)
-						fn(&next.Cleanup)
-						saveSettings(next)
-					}
-				}
-
-				onDel := effectiveRules.WorktreeOnDelete
-				settingsRow(c, p, tx.WtSetRuleOnDelete(), tx.WtSetRuleOnDeleteDesc(), func() {
-					sw := settingsSwitchKeyed(c.Key("wt-set-on-del"), &onDel).Label(tx.WtSetRuleOnDelete())
-					if sw.Changed() {
-						saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeOnDelete = onDel })
-					}
-				})
-				settingsRule(c, p)
-
-				onMerge := effectiveRules.WorktreeOnMerge
-				settingsRow(c, p, tx.WtSetRuleOnMerge(), tx.WtSetRuleOnMergeDesc(), func() {
-					sw := settingsSwitchKeyed(c.Key("wt-set-on-merge"), &onMerge).Label(tx.WtSetRuleOnMerge())
-					if sw.Changed() {
-						saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeOnMerge = onMerge })
-					}
-				})
-				settingsRule(c, p)
-
-				settingsRow(c, p, tx.WtSetRuleAfterDays(), tx.WtSetRuleAfterDaysDesc(), func() {
-					renderRetentionControl("wt-set-after-days", tx.WtSetRuleAfterDays(), effectiveRules.WorktreeAfterDays, 1, func(next *int) {
-						saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeAfterDays = next })
-					})
-				})
-				settingsRule(c, p)
-
-				keepVal := agentsvc.NormalizeWorktreeKeepWhen(effectiveRules.WorktreeKeepWhen)
-				keepDesc := tx.WtSetKeepUncommittedDesc()
-				switch keepVal {
-				case agentsvc.WorktreeKeepAnyLocalFiles:
-					keepDesc = tx.WtSetKeepAnyLocalDesc()
-				case agentsvc.WorktreeKeepTrackedChanges:
-					keepDesc = tx.WtSetKeepTrackedDesc()
-				}
-				keepOpts := []selectOption{
-					{Value: agentsvc.WorktreeKeepAnyLocalFiles, Label: tx.WtSetKeepAnyLocal()},
-					{Value: agentsvc.WorktreeKeepUncommittedChanges, Label: tx.WtSetKeepUncommitted()},
-					{Value: agentsvc.WorktreeKeepTrackedChanges, Label: tx.WtSetKeepTracked()},
-				}
-				settingsRow(c, p, tx.WtSetKeepWhenLabel(), keepDesc, func() {
-					sel := settingsSelect(c.Key("wt-set-keep"), &keepVal, keepOpts).
-						MinWidth(156).Label(tx.WtSetKeepWhenLabel())
-					if sel.Changed() {
-						saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeKeepWhen = keepVal })
-					}
-				})
-			}
+			a.renderWorktreeBranchAndDirSection(c, st)
+			a.renderWorktreeCleanupSection(c, st)
 		})
 	})
 }

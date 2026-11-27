@@ -372,7 +372,11 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 								settingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
 							})
 						} else {
-							a.renderSecretPromptBody(c, p, entry, tx.SshPromptSecurityKeyPINTitle(), displayHomeText(entry.prompt.RawPrompt), tx.SshPromptUnlock(), submitValue, cancelPrompt)
+							a.renderSecretPromptBody(c, secretPromptBodyArgs{
+								p: p, entry: entry, title: tx.SshPromptSecurityKeyPINTitle(),
+								subtitle: displayHomeText(entry.prompt.RawPrompt), confirmLabel: tx.SshPromptUnlock(),
+								onSubmit: submitValue, onCancel: cancelPrompt,
+							})
 						}
 
 					case sshaskpass.KindPassphrase:
@@ -380,21 +384,33 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 						if entry.prompt.KeyPath != "" {
 							subtitle = tx.SshPromptPassphraseDesc(displayHomeText(entry.prompt.KeyPath))
 						}
-						a.renderSecretPromptBody(c, p, entry, tx.SshPromptPassphraseTitle(), subtitle, tx.SshPromptUnlock(), submitValue, cancelPrompt)
+						a.renderSecretPromptBody(c, secretPromptBodyArgs{
+							p: p, entry: entry, title: tx.SshPromptPassphraseTitle(),
+							subtitle: subtitle, confirmLabel: tx.SshPromptUnlock(),
+							onSubmit: submitValue, onCancel: cancelPrompt,
+						})
 
 					case sshaskpass.KindOTP:
 						subtitle := displayHomeText(entry.prompt.RawPrompt)
 						if hostHeader != "" && !strings.Contains(subtitle, hostHeader) {
 							subtitle = hostHeader + " — " + subtitle
 						}
-						a.renderSecretPromptBody(c, p, entry, tx.SshPromptOTPTitle(), subtitle, tx.SshPromptVerify(), submitValue, cancelPrompt)
+						a.renderSecretPromptBody(c, secretPromptBodyArgs{
+							p: p, entry: entry, title: tx.SshPromptOTPTitle(),
+							subtitle: subtitle, confirmLabel: tx.SshPromptVerify(),
+							onSubmit: submitValue, onCancel: cancelPrompt,
+						})
 
 					default: // KindPassword and any unknown askpass prompt
 						subtitle := displayHomeText(entry.prompt.RawPrompt)
 						if entry.prompt.Host != "" {
 							subtitle = tx.SshPromptPasswordDesc(entry.prompt.Host)
 						}
-						a.renderSecretPromptBody(c, p, entry, tx.SshPromptPasswordTitle(), subtitle, tx.SshPromptContinue(), submitValue, cancelPrompt)
+						a.renderSecretPromptBody(c, secretPromptBodyArgs{
+							p: p, entry: entry, title: tx.SshPromptPasswordTitle(),
+							subtitle: subtitle, confirmLabel: tx.SshPromptContinue(),
+							onSubmit: submitValue, onCancel: cancelPrompt,
+						})
 					}
 				})
 			})
@@ -405,14 +421,19 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 	}
 }
 
-func (a *app) renderSecretPromptBody(
-	c *ui.Context,
-	p uiPalette,
-	entry *sshPromptEntry,
-	title, subtitle, confirmLabel string,
-	onSubmit func(string),
-	onCancel func(),
-) {
+type secretPromptBodyArgs struct {
+	p            uiPalette
+	entry        *sshPromptEntry
+	title        string
+	subtitle     string
+	confirmLabel string
+	onSubmit     func(string)
+	onCancel     func()
+}
+
+func (a *app) renderSecretPromptBody(c *ui.Context, args secretPromptBodyArgs) {
+	p, entry, title, subtitle, confirmLabel, onSubmit, onCancel :=
+		args.p, args.entry, args.title, args.subtitle, args.confirmLabel, args.onSubmit, args.onCancel
 	tx := a.tx(c)
 	ui.Column(c).Gap(5).Children(func() {
 		ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(p.Text)

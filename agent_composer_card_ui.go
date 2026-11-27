@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/pixelart"
 	"kong/internal/workbench"
 	"kong/locales"
 	"strings"
@@ -25,11 +26,11 @@ func (a *app) renderComposerToolbarRow(c *ui.Context, fc *composerRenderCtx, pop
 	}
 	barRow.Children(func() {
 		if a.agentVoiceIsDictating(blk.ID) {
-			a.renderMobileDictationToolbar(c, t, p, surf, tones, tx, blk, fc.barHeight, fc.disableMotion)
+			a.renderMobileDictationToolbar(c, agentComposerDeckArgs{t: t, p: p, surf: surf, tones: tones, tx: tx, blk: blk, barHeight: fc.barHeight, disableMotion: fc.disableMotion})
 			return
 		}
 		if a.agentVoiceIsRecording(blk.ID) {
-			a.renderAgentVoiceRecordingBar(c, p, surf, tones, tx, blk, fc.barHeight, fc.disableMotion)
+			a.renderAgentVoiceRecordingBar(c, agentComposerDeckArgs{p: p, surf: surf, tones: tones, tx: tx, blk: blk, barHeight: fc.barHeight, disableMotion: fc.disableMotion})
 			return
 		}
 
@@ -145,7 +146,7 @@ func (a *app) renderComposerInputRow(
 	inputRow := ui.Row(c.Key("composer-input-row-" + blk.ID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(inputRowGap)
 	inputRow.Children(func() {
 		if fc.vpFlags.compactCapsuleInline && voiceDictating {
-			a.renderMobileDictationToolbar(c, t, p, surf, tones, tx, blk, compactBtnSize, fc.disableMotion)
+			a.renderMobileDictationToolbar(c, agentComposerDeckArgs{t: t, p: p, surf: surf, tones: tones, tx: tx, blk: blk, barHeight: compactBtnSize, disableMotion: fc.disableMotion})
 			return
 		}
 		if fc.vpFlags.compactCapsuleInline {
@@ -192,16 +193,20 @@ func (a *app) renderComposerInputRow(
 				insertAgentSessionReference(in, pv.draft, caret, fc.ref)
 				pv.compFocus.composerHandle.Focus(c)
 			}
-			chips := a.renderAgentComposerCitations(c, t, p, tx, blk, pv, inSlot, in)
+			chips := a.renderAgentComposerCitations(c, inSlot, in, agentComposerDeckArgs{t: t, p: p, tx: tx, blk: blk, pv: pv})
 			citationDraft := pv.draft
 			in.OnPaste(a.handleAgentComposerPaste(c, blk))
 			a.configureComposerTextAreaSizing(c, fc, inSlot, in)
 
 			if fc.vpFlags.compactCapsuleInline && pv.draft == "" {
 				phSize := min(a.contentFontSize(), float32(15))
+				compactPh := fc.placeholderText
+				if fc.offeredSuggestion == "" {
+					compactPh = tx.AgentComposerCompactPlaceholder()
+				}
 				ui.Row(c.Key("composer-compact-ph-" + blk.ID)).Absolute().Fill().
 					AlignItems(ui.Center).IgnoreInput(true).Children(func() {
-					ui.Text(c, fc.placeholderText).FontSize(phSize).TextColor(tones.Tertiary).
+					ui.Text(c, compactPh).FontSize(phSize).TextColor(tones.Tertiary).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
 			}
@@ -209,7 +214,10 @@ func (a *app) renderComposerInputRow(
 			a.applyComposerPointerAndFocusGlow(c, fc, inputBody, card, in)
 
 			if !voiceLocked {
-				trig, trigItems = a.syncAgentComposerTrigger(blk, pv, fc.proj, fc.hasProj, fc.effModel, fc.shownEffort, tx, fc.local, in)
+				trig, trigItems = a.syncAgentComposerTrigger(in, agentComposerTriggerArgs{
+					blk: blk, pv: pv, proj: fc.proj, hasProj: fc.hasProj,
+					effModel: fc.effModel, shownEffort: fc.shownEffort, tx: tx, local: fc.local,
+				})
 				popupOpen = trig.kind != ""
 				a.renderAgentComposerSkillPreview(c, t, p, tones, tx, blk, pv, fc.proj, fc.hasProj, in, inSlot, popupOpen, fc.local)
 			}
@@ -266,7 +274,7 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 	barHeight := workspaceControlSize(c, 30)
 	iconTarget := workspaceControlSize(c, 28)
 	if shortKB {
-		barHeight, iconTarget = 36, 36
+		barHeight, iconTarget = 32, 34
 	} else if compactKB {
 		barHeight, iconTarget = 40, 40
 	}
@@ -311,7 +319,7 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 		}
 	}
 	groupGap := float32(7)
-	if a.viewport.DockedComposer && a.viewport.KeyboardOpen {
+	if a.viewport.DockedComposer && (a.viewport.KeyboardOpen || a.viewport.IsCompactOrShort()) {
 		groupGap = 4
 	}
 	group := ui.Column(c.Key("composer-group-" + blk.ID)).FillWidth().Gap(groupGap).MinWidth(0)
@@ -365,72 +373,15 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 		var trig agentComposerTrigger
 		var trigItems []agentComposerPopupItem
 		card.Children(func() {
-			a.renderAgentPendingRequestDeck(c, t, p, tones, tx, blk, pv, sv)
-			a.renderAgentQueuedTurnsDeck(c, t, p, tones, surf, tx, blk, pv, sv, proj.RootPath, running, disableMotion)
-
-			inputBody := ui.Column(c.Key("composer-body-"+blk.ID)).FillWidth().MinWidth(0).
-				Padding(26, 14, 22, 14).Gap(10).Role(ui.RoleNone)
-			if shortKB {
-				inputBody.Padding(6, 10, 4, 10).Gap(2)
-			} else if compactKB {
-				inputBody.Padding(8, 12, 6, 12).Gap(3)
-			} else if !isDraft && a.viewport.DockedComposer && a.viewport.IsCompactOrShort() {
-				inputBody.Padding(4+6*fc.composerMorph, 4+8*fc.composerMorph, 4+4*fc.composerMorph, 4+8*fc.composerMorph).Gap(4 * fc.composerMorph)
-			} else if touchTargets {
-				inputBody.Padding(10, 12, 8, 12).Gap(4)
-			}
-			inputBody.ObserveInput(func(ev ui.InputEvent) {
-				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-					pv.compFocus.composerPtrSettled = true
-				}
-			})
-			inputBody.OnClick(func() {
-				pv.compFocus.composerPtrSettled = true
-				pv.compFocus.composerHandle.Focus(c)
-			})
-			ref, sessionDropped := ui.Drop[agentSessionReference](inputBody)
-			_, sessionOver := ui.DragOver[agentSessionReference](inputBody)
-			dragOver := fileDragOver || sessionOver
-			inputBody.Children(func() {
-				if dragOver {
-					renderAgentComposerDropOverlay(c, p, surf, tx, sessionOver)
-				}
-				a.renderAgentComposerChips(c, p, tones, surf, tx, blk, pv, proj.RootPath)
-				a.renderAgentComposerVoiceAndModalityNotices(c, p, surf, tx, blk, pv, effModel)
-
-				fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, sv, running, isDraft)
-				fc.basePlaceholder = tx.AgentComposerPlaceholder()
-				if blk != nil && blk.SessionID != "" {
-					if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsSideChat() {
-						fc.basePlaceholder = tx.AgentSideChatComposerPlaceholder()
-					}
-				} else if isDraftSideChatBlock(blk) {
-					fc.basePlaceholder = tx.AgentSideChatComposerPlaceholder()
-				}
-				fc.placeholderText = fc.basePlaceholder
-				if fc.offeredSuggestion != "" {
-					fc.placeholderText = fc.offeredSuggestion
-				}
-				compactBtnSize := workspaceControlSize(c, 36)
-				if shortKB {
-					compactBtnSize = 36
-				}
-				fc.compactBtnSize = compactBtnSize
-				fc.vpFlags.sessionDropped = sessionDropped
-				fc.vpFlags.dragOver = dragOver
-				fc.ref = ref
-				var popupOpen bool
-				popupOpen, trig, trigItems = a.renderComposerInputRow(c, fc, inputBody, card)
-				if !fc.vpFlags.compactCapsuleInline {
-					a.renderComposerToolbarRow(c, fc, popupOpen)
-				}
-			})
+			trig, trigItems = a.renderAgentUnifiedComposerCardContents(c, fc, card, fileDragOver)
 		})
 
 		a.renderAgentComposerTriggerPopup(c, card, agentComposerTriggerPopupArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, proj: proj, effModel: effModel, shownEffort: shownEffort, effSandbox: effSandbox, local: fc.local, trig: trig, items: trigItems})
 		if !isDraft && blk != nil && blk.SessionID != "" {
 			if sess, ok := a.agentFindSession(blk.SessionID); ok && agentSupportsNativeReview(sess.EffectiveEngine()) {
-				a.renderAgentReviewPopover(c, t, p, tones, uiMetrics(a.density == 1), tx, pv, sess, card)
+				a.renderAgentReviewPopover(c, agentComposerDeckArgs{
+					t: t, p: p, tones: tones, m: uiMetrics(a.density == 1), tx: tx, pv: pv, sess: sess,
+				}, card)
 			}
 		}
 		if !shortKB && !fc.vpFlags.compactCapsuleInline {
@@ -444,7 +395,9 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 				a.renderAgentBottomContextStrip(c, agentBottomContextStripArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, sv: sv, proj: proj, hasProj: hasProj, effModel: effModel, shownEffort: shownEffort, effSandbox: effSandbox, sideChatWidth: sideChatWidth})
 			})
 		}
-		a.renderAgentCitationCommentEditor(c, t, p, tones, tx, blk, pv, group, fireSend)
+		a.renderAgentCitationCommentEditor(c, agentComposerDeckArgs{
+			t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv,
+		}, group, fireSend)
 		a.syncComposerDraftForPane(blk, pv)
 	})
 }
@@ -581,7 +534,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 			}
 			renderEffort := func() {
 				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-				renderHD2DStaggeredText(c, "composer-effort-lbl-"+blk.ID, pv.prevRenderedEffort, effortLabel, pv.effortChangedAt, 12, 400, effCol, 0, disableMotion)
+				renderHD2DStaggeredText(c, pixelart.StaggeredTextSpec{Key: "composer-effort-lbl-" + blk.ID, PrevText: pv.prevRenderedEffort, Text: effortLabel, ChangedAt: pv.effortChangedAt, FontSize: 12, Weight: 400, Color: effCol, DisableMotion: disableMotion})
 			}
 			if sideChatRow {
 				ui.Row(c.Key("composer-effort-group-" + blk.ID)).Gap(meGap).AlignItems(ui.Center).Shrink(0).Children(renderEffort)
@@ -619,7 +572,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 			pv.pickerUI.modelPickerQuery = ""
 		}
 	}
-	a.renderAgentModelEffortPopover(c, t, p, tones, tx, blk, pv, meBtn, effModel, shownEffort)
+	a.renderAgentModelEffortPopover(c, meBtn, agentComposerDeckArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, effModel: effModel, shownEffort: shownEffort})
 }
 
 func (a *app) renderAgentBottomContextStrip(c *ui.Context, args agentBottomContextStripArgs) {
@@ -833,10 +786,9 @@ type modelEffortPickerProps struct {
 	onReset                  func()
 }
 
-func (a *app) renderAgentModelEffortPopover(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, anchor ui.Element, effModel, shownEffort string,
-) {
+func (a *app) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Element, args agentComposerDeckArgs) {
+	t, p, tones, tx, blk, pv, effModel, shownEffort :=
+		args.t, args.p, args.tones, args.tx, args.blk, args.pv, args.effModel, args.shownEffort
 	effEngine := a.effectivePaneEngine(blk, pv)
 	canSwitchEngine := a.canSwitchPaneEngine(blk)
 	popSID := a.blockWorkspaceServerID(blk)

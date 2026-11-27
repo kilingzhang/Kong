@@ -224,11 +224,19 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 			return json.RawMessage(b), seq, nil
 		case "config.node.get":
 			f.mu.Lock()
-			var nc kongd.NodeConfig
-			if f.bootstrap.NodeConfig != nil {
+			nc := kongd.DefaultNodeConfig(kongd.ServerSettings{})
+			isRemote := nodeID != "" && !strings.EqualFold(nodeID, localServerID) && !strings.EqualFold(nodeID, "self") && !strings.EqualFold(nodeID, f.hostID)
+			if isRemote {
+				for _, mn := range f.bootstrap.MeshNodes {
+					if strings.EqualFold(mn.ID, nodeID) || (mn.HostID != "" && strings.EqualFold(mn.HostID, nodeID)) {
+						if mn.NodeConfig != nil {
+							nc = *mn.NodeConfig
+						}
+						break
+					}
+				}
+			} else if f.bootstrap.NodeConfig != nil {
 				nc = *f.bootstrap.NodeConfig
-			} else {
-				nc = kongd.DefaultNodeConfig(kongd.ServerSettings{})
 			}
 			f.mu.Unlock()
 			b, _ := json.Marshal(nc)
@@ -241,13 +249,33 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 			next := in.Config
 			kongd.NormalizeNodeConfig(&next)
 			f.mu.Lock()
-			var prevRev uint64
-			if f.bootstrap.NodeConfig != nil {
-				prevRev = f.bootstrap.NodeConfig.Revision
+			isRemote := nodeID != "" && !strings.EqualFold(nodeID, localServerID) && !strings.EqualFold(nodeID, "self") && !strings.EqualFold(nodeID, f.hostID)
+			if isRemote {
+				var prevRev uint64
+				foundIdx := -1
+				for i, mn := range f.bootstrap.MeshNodes {
+					if strings.EqualFold(mn.ID, nodeID) || (mn.HostID != "" && strings.EqualFold(mn.HostID, nodeID)) {
+						foundIdx = i
+						if mn.NodeConfig != nil {
+							prevRev = mn.NodeConfig.Revision
+						}
+						break
+					}
+				}
+				next.Revision = prevRev + 1
+				cp := next
+				if foundIdx >= 0 {
+					f.bootstrap.MeshNodes[foundIdx].NodeConfig = &cp
+				}
+			} else {
+				var prevRev uint64
+				if f.bootstrap.NodeConfig != nil {
+					prevRev = f.bootstrap.NodeConfig.Revision
+				}
+				next.Revision = prevRev + 1
+				cp := next
+				f.bootstrap.NodeConfig = &cp
 			}
-			next.Revision = prevRev + 1
-			cp := next
-			f.bootstrap.NodeConfig = &cp
 			f.mu.Unlock()
 			b, _ := json.Marshal(next)
 			return json.RawMessage(b), seq, nil

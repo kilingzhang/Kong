@@ -405,8 +405,11 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongd.SequencedEvent) {
 			var nc kongd.NodeConfig
 			if json.Unmarshal(ev.Data, &nc) == nil {
 				a.storeNodeConfig(ev.NodeID, nc)
-				if normalizeServerID(ev.NodeID) == localServerID && a.isDesktopPlatform() {
-					a.applyLocalNodeOnboarding(nc)
+				if a.eventServerID(ev.NodeID) == localServerID {
+					a.prefs.Interface.FavoriteModels = append([]string(nil), nc.Integrations.FavoriteModels...)
+					if a.isDesktopPlatform() {
+						a.applyLocalNodeOnboarding(nc)
+					}
 				}
 			}
 		case "mesh_nodes_changed":
@@ -434,7 +437,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongd.SequencedEvent) {
 				a.server.pairModal.pairOpen &&
 				(a.server.pairModal.pairTargetServerID == "" || a.server.pairModal.pairTargetServerID == localServerID) &&
 				strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
-				!strings.EqualFold(strings.TrimSpace(pEv.PairedClient.Label), "iCloud Mesh") {
+				!pEv.PairedClient.IsSharedICloud() {
 				lbl := strings.TrimSpace(pEv.PairedClient.Label)
 				if lbl == "" {
 					lbl = pEv.PairedClient.ID

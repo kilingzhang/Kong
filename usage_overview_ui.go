@@ -10,66 +10,41 @@ import (
 	"strings"
 )
 
-func (a *app) renderUsageOverview(
-	c *ui.Context,
-	t *ui.Theme,
-	p uiPalette,
-	tx locales.Messages,
-	win usagesvc.Window,
-	merged usagesvc.MergedUsage,
-	loading bool,
-	compact bool,
-) {
-	isCost := a.prefs.Usage.Metric != "tokens"
-	targetIDs := a.usageSelectedHostIDs()
-	if len(targetIDs) == 0 {
-		ui.Box(c).FillWidth().Padding(48, 24).Center().Children(func() {
-			ui.Text(c, tx.UsageEmptyHosts()).FontSize(13).TextColor(p.Muted)
-		})
+type usageViewCtx struct {
+	t      *ui.Theme
+	p      uiPalette
+	tx     locales.Messages
+	win    usagesvc.Window
+	merged usagesvc.MergedUsage
+}
+
+func renderUsageNoticesCard(c *ui.Context, p uiPalette, tx locales.Messages, merged usagesvc.MergedUsage, hostErrors []string) {
+	if len(hostErrors) == 0 && len(merged.Warnings) == 0 && len(merged.DuplicateSources) == 0 && len(merged.ContractMismatches) == 0 {
 		return
 	}
-
-	var hostErrors []string
-	for _, sid := range targetIDs {
-		if e := a.usage.hostData.summaryErr[sid]; e != "" {
-			hostErrors = append(hostErrors, a.serverLabel(sid)+": "+e)
+	ui.Column(c.Key("usage-notices")).FillWidth().Padding(10, 12).Radius(10).
+		Background(p.SurfaceSubtle).Border(1, p.Border).Gap(4).Selectable().Children(func() {
+		for _, he := range hostErrors {
+			ui.Text(c, he).FontSize(11.5).TextColor(p.Warning)
 		}
-	}
+		if len(merged.DuplicateSources) > 0 {
+			ui.Text(c, tx.UsageDuplicateNotice(strings.Join(merged.DuplicateSources, ", "))).FontSize(11.5).TextColor(p.Muted)
+		}
+		if len(merged.ContractMismatches) > 0 {
+			var names []string
+			for _, mm := range merged.ContractMismatches {
+				names = append(names, mm.ServerLabel)
+			}
+			ui.Text(c, tx.UsageMismatchNotice(strings.Join(names, ", "))).FontSize(11.5).TextColor(p.Warning)
+		}
+		for _, w := range merged.Warnings {
+			ui.Text(c, w).FontSize(11.5).TextColor(p.Muted)
+		}
+	})
+}
 
-	if loading && len(merged.Buckets) == 0 && len(hostErrors) == 0 {
-		ui.Column(c).FillWidth().Gap(16).Children(func() {
-			ui.Box(c).FillWidth().Height(220).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border).Center().Children(func() {
-				renderPixelOrbitSpinner(c, 18, t.Dark, p, a.agentMotionDisabled(c))
-			})
-			ui.Box(c).FillWidth().Height(76).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
-		})
-		return
-	}
-
-	// Notices (warnings, host errors, duplicate directories, contract mismatch)
-	if len(hostErrors) > 0 || len(merged.Warnings) > 0 || len(merged.DuplicateSources) > 0 || len(merged.ContractMismatches) > 0 {
-		ui.Column(c.Key("usage-notices")).FillWidth().Padding(10, 12).Radius(10).
-			Background(p.SurfaceSubtle).Border(1, p.Border).Gap(4).Selectable().Children(func() {
-			for _, he := range hostErrors {
-				ui.Text(c, he).FontSize(11.5).TextColor(p.Warning)
-			}
-			if len(merged.DuplicateSources) > 0 {
-				ui.Text(c, tx.UsageDuplicateNotice(strings.Join(merged.DuplicateSources, ", "))).FontSize(11.5).TextColor(p.Muted)
-			}
-			if len(merged.ContractMismatches) > 0 {
-				var names []string
-				for _, mm := range merged.ContractMismatches {
-					names = append(names, mm.ServerLabel)
-				}
-				ui.Text(c, tx.UsageMismatchNotice(strings.Join(names, ", "))).FontSize(11.5).TextColor(p.Warning)
-			}
-			for _, w := range merged.Warnings {
-				ui.Text(c, w).FontSize(11.5).TextColor(p.Muted)
-			}
-		})
-	}
-
-	// 1. Hero Two-Column Section
+func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
+	t, p, tx, win, merged := uv.t, uv.p, uv.tx, uv.win, uv.merged
 	heroLeft := func() {
 		col := ui.Column(c).Gap(12)
 		if compact {
@@ -116,7 +91,6 @@ func (a *app) renderUsageOverview(
 				})
 			})
 
-			// Ranked providers
 			ranked := usagesvc.RankProvidersByMetric(merged, a.prefs.Usage.Metric)
 			if len(ranked) > 0 {
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
@@ -173,7 +147,7 @@ func (a *app) renderUsageOverview(
 		ui.Column(c).Grow(1).MinWidth(0).Padding(14, 16).Gap(10).Radius(13).
 			Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
 			ui.Text(c, chartTitle).FontSize(13).FontWeight(600).TextColor(p.Text)
-			a.renderUsageProviderChart(c, t, p, tx, "usage-main-chart", win, merged, a.prefs.Usage.Metric, false)
+			a.renderUsageProviderChart(c, uv, usageChartSpec{key: "usage-main-chart", metric: a.prefs.Usage.Metric})
 		})
 	}
 
@@ -182,14 +156,44 @@ func (a *app) renderUsageOverview(
 			heroLeft()
 			heroRight()
 		})
-	} else {
-		ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Start).Children(func() {
-			heroLeft()
-			heroRight()
+		return
+	}
+	ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Start).Children(func() {
+		heroLeft()
+		heroRight()
+	})
+}
+
+func (a *app) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading, compact bool) {
+	t, p, tx, merged := uv.t, uv.p, uv.tx, uv.merged
+	isCost := a.prefs.Usage.Metric != "tokens"
+	targetIDs := a.usageSelectedHostIDs()
+	if len(targetIDs) == 0 {
+		ui.Box(c).FillWidth().Padding(48, 24).Center().Children(func() {
+			ui.Text(c, tx.UsageEmptyHosts()).FontSize(13).TextColor(p.Muted)
 		})
+		return
 	}
 
-	// 2. 5-stat totals strip
+	var hostErrors []string
+	for _, sid := range targetIDs {
+		if e := a.usage.hostData.summaryErr[sid]; e != "" {
+			hostErrors = append(hostErrors, a.serverLabel(sid)+": "+e)
+		}
+	}
+	if loading && len(merged.Buckets) == 0 && len(hostErrors) == 0 {
+		ui.Column(c).FillWidth().Gap(16).Children(func() {
+			ui.Box(c).FillWidth().Height(220).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border).Center().Children(func() {
+				renderPixelOrbitSpinner(c, 18, t.Dark, p, a.agentMotionDisabled(c))
+			})
+			ui.Box(c).FillWidth().Height(76).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
+		})
+		return
+	}
+
+	renderUsageNoticesCard(c, p, tx, merged, hostErrors)
+	a.renderUsageOverviewHero(c, uv, isCost, compact)
+
 	ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
 		renderUsageStatCard(c, p, tx.UsageStatProcessed(), usagesvc.FormatTokens(merged.Totals.Total()))
 		renderUsageStatCard(c, p, tx.UsageStatCachedInput(), usagesvc.FormatTokens(merged.Totals.CachedInputTokens))
@@ -198,7 +202,6 @@ func (a *app) renderUsageOverview(
 		renderUsageStatCard(c, p, tx.UsageStatCacheSavings(), usagesvc.FormatUSD(merged.CacheSavingsUSD))
 	})
 
-	// 3. Share bars
 	if merged.Totals.Total() > 0 {
 		ui.Column(c).FillWidth().Gap(14).Children(func() {
 			if isCost {
@@ -212,8 +215,7 @@ func (a *app) renderUsageOverview(
 		})
 	}
 
-	// 4. Breakdown Table (Model | Day/Hour)
-	a.renderUsageBreakdownSection(c, t, p, tx, win, merged, isCost, compact)
+	a.renderUsageBreakdownSection(c, uv, isCost, compact)
 }
 
 func renderUsageStatCard(c *ui.Context, p uiPalette, label, value string) {
@@ -310,21 +312,157 @@ func renderUsageShareBar(
 	})
 }
 
-func (a *app) renderUsageBreakdownSection(
-	c *ui.Context,
-	t *ui.Theme,
-	p uiPalette,
-	tx locales.Messages,
-	win usagesvc.Window,
-	merged usagesvc.MergedUsage,
-	isCost bool,
-	compact bool,
-) {
+func (a *app) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
+	t, p, tx, merged := uv.t, uv.p, uv.tx, uv.merged
+	models := usagesvc.SortModelsByMetric(merged.Models, a.prefs.Usage.Metric)
+	if len(models) == 0 {
+		ui.Box(c).FillWidth().Padding(20, 0).Center().Children(func() {
+			ui.Text(c, tx.UsageEmptyActivity()).FontSize(12.5).TextColor(p.Muted)
+		})
+		return
+	}
+	peak := 0.0
+	for _, m := range models {
+		v := float64(m.Totals.Total())
+		if isCost {
+			v = 0
+			if !m.IsCostUnknown() {
+				v = m.CostUSD
+			}
+		}
+		if v > peak {
+			peak = v
+		}
+	}
+	ui.Row(c).FillWidth().Padding(0, 8, 4, 8).BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border).Gap(8).Children(func() {
+		ui.Text(c, tx.UsageColRank()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(24)
+		ui.Text(c, tx.UsageColModel()).FontSize(11).FontWeight(600).TextColor(p.Muted).Grow(1).MinWidth(0)
+		ui.Text(c, tx.UsageColCost()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(84).TextAlign(ui.End)
+		if !compact {
+			ui.Text(c, tx.UsageColShare()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(64).TextAlign(ui.End)
+		}
+		ui.Text(c, tx.UsageColTokens()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(78).TextAlign(ui.End)
+	})
+	ui.Column(c).FillWidth().Gap(2).Children(func() {
+		for idx, m := range models {
+			col := usageProviderSeriesColor(t, p, m.Provider)
+			val := float64(m.Totals.Total())
+			if isCost {
+				val = 0
+				if !m.IsCostUnknown() {
+					val = m.CostUSD
+				}
+			}
+			barFrac := float32(0)
+			if peak > 0 && val > 0 {
+				barFrac = max(0.02, float32(val/peak))
+			}
+			costTxt := usagesvc.FormatUSD(m.CostUSD)
+			if m.IsCostUnknown() {
+				costTxt = tx.UsageUnpriced()
+			}
+			shareTxt := "—"
+			if isCost {
+				if !m.IsCostUnknown() && merged.CostUSD > 0 {
+					shareTxt = usagesvc.FormatPercent(m.CostUSD / merged.CostUSD)
+				}
+			} else if merged.Totals.Total() > 0 {
+				shareTxt = usagesvc.FormatPercent(float64(m.Totals.Total()) / float64(merged.Totals.Total()))
+			}
+			rowKey := fmt.Sprintf("usage-model-row-%s-%s-%d", m.Provider, m.Model, idx)
+			btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().Padding(8, 8).Radius(8).Label(m.Model)
+			if btn.Hovered() {
+				btn.Background(p.Hover)
+			}
+			btn.Children(func() {
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, strconv.Itoa(idx+1)).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).Width(24)
+					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+							usageProviderIcon(m.Provider).standardView(c, col)
+							ui.Text(c, m.Model).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().MinWidth(0)
+						})
+						if barFrac > 0 {
+							ui.Box(c).FillWidth().Height(2).Radius(1).Background(p.SurfaceSubtle).Children(func() {
+								ui.Box(c).WidthPercent(barFrac * 100).FillHeight().Radius(1).Background(col)
+							})
+						}
+					})
+					ui.Text(c, costTxt).FontSize(12).FontFeatures("tnum").TextColor(p.Text).Width(84).TextAlign(ui.End).SingleLine()
+					if !compact {
+						ui.Text(c, shareTxt).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).Width(64).TextAlign(ui.End).SingleLine()
+					}
+					ui.Text(c, usagesvc.FormatTokens(m.Totals.Total())).FontSize(12).FontFeatures("tnum").TextColor(p.Text).Width(78).TextAlign(ui.End).SingleLine()
+				})
+			})
+			provCopy, modelCopy := m.Provider, m.Model
+			btn.OnClick(func() { a.openUsageModelDialog(provCopy, modelCopy) })
+		}
+	})
+}
+
+func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel string, compact bool) {
+	p, tx, win, merged := uv.p, uv.tx, uv.win, uv.merged
+	var keys []string
+	if win.Resolution == usagesvc.ResolutionHour {
+		keys = usagesvc.EnumerateHourStarts(win.SinceTime, win.UntilTime)
+	} else {
+		keys = usagesvc.EnumerateDays(win.SinceDay, win.UntilDay)
+	}
+	if len(keys) == 0 {
+		ui.Box(c).FillWidth().Padding(20, 0).Center().Children(func() {
+			ui.Text(c, tx.UsageEmptyActivity()).FontSize(12.5).TextColor(p.Muted)
+		})
+		return
+	}
+	ui.Row(c).FillWidth().Padding(0, 8, 4, 8).BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border).Gap(8).Children(func() {
+		ui.Text(c, timeLabel).FontSize(11).FontWeight(600).TextColor(p.Muted).Grow(1).MinWidth(80)
+		if !compact {
+			for _, prov := range merged.ActiveProviders {
+				ui.Text(c, usageProviderDisplayName(prov)).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
+			}
+		}
+		ui.Text(c, tx.UsageColTotal()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(80).TextAlign(ui.End)
+		ui.Text(c, tx.UsageColTokens()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(76).TextAlign(ui.End)
+	})
+	ui.Column(c).FillWidth().Gap(2).Children(func() {
+		for i := len(keys) - 1; i >= 0; i-- {
+			k := keys[i]
+			lbl := usageFormatDayLabel(k, tx)
+			if win.Resolution == usagesvc.ResolutionHour {
+				lbl = usageFormatHourLabel(k, tx)
+			}
+			per := merged.Periods[k]
+			totalStr, tokStr := "—", "—"
+			if per.Totals.Total() > 0 || math.Abs(per.CostUSD) > 0 {
+				totalStr = usagesvc.FormatUSD(per.CostUSD)
+				tokStr = usagesvc.FormatTokens(per.Totals.Total())
+			}
+			ui.Row(c.Key("time-row-"+k)).FillWidth().Padding(6, 8).Radius(6).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, lbl).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(80).SingleLine()
+				if !compact {
+					for _, prov := range merged.ActiveProviders {
+						pp := per.ByProvider[prov]
+						pStr := "—"
+						if pp.Totals.Total() > 0 || math.Abs(pp.CostUSD) > 0 {
+							pStr = usagesvc.FormatUSD(pp.CostUSD)
+						}
+						ui.Text(c, pStr).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
+					}
+				}
+				ui.Text(c, totalStr).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(p.Text).Width(80).TextAlign(ui.End).SingleLine()
+				ui.Text(c, tokStr).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
+			})
+		}
+	})
+}
+
+func (a *app) renderUsageBreakdownSection(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
+	p, tx, win := uv.p, uv.tx, uv.win
 	timeLabel := tx.UsageBreakdownTabDay()
 	if win.Resolution == usagesvc.ResolutionHour {
 		timeLabel = tx.UsageBreakdownTabHour()
 	}
-
 	ui.Column(c.Key("usage-breakdown")).FillWidth().Padding(14, 16).Gap(12).Radius(13).
 		Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -336,161 +474,11 @@ func (a *app) renderUsageBreakdownSection(
 				}
 			})
 		})
-
 		if a.prefs.Usage.BreakdownTab != "time" {
-			models := usagesvc.SortModelsByMetric(merged.Models, a.prefs.Usage.Metric)
-			if len(models) == 0 {
-				ui.Box(c).FillWidth().Padding(20, 0).Center().Children(func() {
-					ui.Text(c, tx.UsageEmptyActivity()).FontSize(12.5).TextColor(p.Muted)
-				})
-				return
-			}
-
-			peak := 0.0
-			for _, m := range models {
-				v := float64(m.Totals.Total())
-				if isCost {
-					if m.IsCostUnknown() {
-						v = 0
-					} else {
-						v = m.CostUSD
-					}
-				}
-				if v > peak {
-					peak = v
-				}
-			}
-
-			ui.Row(c).FillWidth().Padding(0, 8, 4, 8).BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border).Gap(8).Children(func() {
-				ui.Text(c, tx.UsageColRank()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(24)
-				ui.Text(c, tx.UsageColModel()).FontSize(11).FontWeight(600).TextColor(p.Muted).Grow(1).MinWidth(0)
-				ui.Text(c, tx.UsageColCost()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(84).TextAlign(ui.End)
-				if !compact {
-					ui.Text(c, tx.UsageColShare()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(64).TextAlign(ui.End)
-				}
-				ui.Text(c, tx.UsageColTokens()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(78).TextAlign(ui.End)
-			})
-
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				for idx, m := range models {
-					col := usageProviderSeriesColor(t, p, m.Provider)
-					val := float64(m.Totals.Total())
-					if isCost {
-						if m.IsCostUnknown() {
-							val = 0
-						} else {
-							val = m.CostUSD
-						}
-					}
-					barFrac := float32(0)
-					if peak > 0 && val > 0 {
-						barFrac = max(0.02, float32(val/peak))
-					}
-
-					costTxt := usagesvc.FormatUSD(m.CostUSD)
-					if m.IsCostUnknown() {
-						costTxt = tx.UsageUnpriced()
-					}
-					shareTxt := "—"
-					if isCost {
-						if !m.IsCostUnknown() && merged.CostUSD > 0 {
-							shareTxt = usagesvc.FormatPercent(m.CostUSD / merged.CostUSD)
-						}
-					} else if merged.Totals.Total() > 0 {
-						shareTxt = usagesvc.FormatPercent(float64(m.Totals.Total()) / float64(merged.Totals.Total()))
-					}
-
-					rowKey := fmt.Sprintf("usage-model-row-%s-%s-%d", m.Provider, m.Model, idx)
-					btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().Padding(8, 8).Radius(8).Label(m.Model)
-					if btn.Hovered() {
-						btn.Background(p.Hover)
-					}
-					btn.Children(func() {
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, strconv.Itoa(idx+1)).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).Width(24)
-							ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-								ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-									usageProviderIcon(m.Provider).standardView(c, col)
-									ui.Text(c, m.Model).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().MinWidth(0)
-								})
-								if barFrac > 0 {
-									ui.Box(c).FillWidth().Height(2).Radius(1).Background(p.SurfaceSubtle).Children(func() {
-										ui.Box(c).WidthPercent(barFrac * 100).FillHeight().Radius(1).Background(col)
-									})
-								}
-							})
-							ui.Text(c, costTxt).FontSize(12).FontFeatures("tnum").TextColor(p.Text).Width(84).TextAlign(ui.End).SingleLine()
-							if !compact {
-								ui.Text(c, shareTxt).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).Width(64).TextAlign(ui.End).SingleLine()
-							}
-							ui.Text(c, usagesvc.FormatTokens(m.Totals.Total())).FontSize(12).FontFeatures("tnum").TextColor(p.Text).Width(78).TextAlign(ui.End).SingleLine()
-						})
-					})
-					provCopy, modelCopy := m.Provider, m.Model
-					btn.OnClick(func() {
-						a.openUsageModelDialog(provCopy, modelCopy)
-					})
-				}
-			})
+			a.renderUsageModelBreakdownTable(c, uv, isCost, compact)
 			return
 		}
-
-		// Time table (Day or Hour, reverse chronological)
-		var keys []string
-		if win.Resolution == usagesvc.ResolutionHour {
-			keys = usagesvc.EnumerateHourStarts(win.SinceTime, win.UntilTime)
-		} else {
-			keys = usagesvc.EnumerateDays(win.SinceDay, win.UntilDay)
-		}
-		if len(keys) == 0 {
-			ui.Box(c).FillWidth().Padding(20, 0).Center().Children(func() {
-				ui.Text(c, tx.UsageEmptyActivity()).FontSize(12.5).TextColor(p.Muted)
-			})
-			return
-		}
-
-		ui.Row(c).FillWidth().Padding(0, 8, 4, 8).BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border).Gap(8).Children(func() {
-			ui.Text(c, timeLabel).FontSize(11).FontWeight(600).TextColor(p.Muted).Grow(1).MinWidth(80)
-			if !compact {
-				for _, prov := range merged.ActiveProviders {
-					ui.Text(c, usageProviderDisplayName(prov)).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
-				}
-			}
-			ui.Text(c, tx.UsageColTotal()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(80).TextAlign(ui.End)
-			ui.Text(c, tx.UsageColTokens()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(76).TextAlign(ui.End)
-		})
-
-		ui.Column(c).FillWidth().Gap(2).Children(func() {
-			for i := len(keys) - 1; i >= 0; i-- {
-				k := keys[i]
-				lbl := usageFormatDayLabel(k, tx)
-				if win.Resolution == usagesvc.ResolutionHour {
-					lbl = usageFormatHourLabel(k, tx)
-				}
-				per := merged.Periods[k]
-				totalStr := "—"
-				tokStr := "—"
-				if per.Totals.Total() > 0 || math.Abs(per.CostUSD) > 0 {
-					totalStr = usagesvc.FormatUSD(per.CostUSD)
-					tokStr = usagesvc.FormatTokens(per.Totals.Total())
-				}
-				ui.Row(c.Key("time-row-"+k)).FillWidth().Padding(6, 8).Radius(6).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, lbl).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(80).SingleLine()
-					if !compact {
-						for _, prov := range merged.ActiveProviders {
-							pp := per.ByProvider[prov]
-							pStr := "—"
-							if pp.Totals.Total() > 0 || math.Abs(pp.CostUSD) > 0 {
-								pStr = usagesvc.FormatUSD(pp.CostUSD)
-							}
-							ui.Text(c, pStr).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
-						}
-					}
-					ui.Text(c, totalStr).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(p.Text).Width(80).TextAlign(ui.End).SingleLine()
-					ui.Text(c, tokStr).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
-				})
-			}
-		})
+		renderUsageTimeBreakdownTable(c, uv, timeLabel, compact)
 	})
 }
 

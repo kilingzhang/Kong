@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/pixelart"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -533,7 +534,11 @@ func (a *app) renderAgentContextPopoverMainBody(
 		donutBox := ui.Box(c.Key("composer-ctx-donut-"+blk.ID)).Bind(&loc.donutHandle).Size(132, 132).Shrink(0)
 		_, _, _ = donutBox.PointerPosition()
 		donutBox.Draw(func(pt *ui.Painter, r ui.Rect) {
-			drawAgentStippledDonut(pt, r, t.Dark, p, tones, cats, loc.animSegs, loc.weights, loc.lifts, detectedHover, sweepProgress, loc.animFrac, ringCol)
+			drawAgentStippledDonut(pt, agentStippledDonutOpts{
+				r: r, dark: t.Dark, p: p, tones: tones, cats: cats,
+				animSegs: loc.animSegs, weights: loc.weights, lifts: loc.lifts,
+				hoveredIdx: detectedHover, sweepProgress: sweepProgress, fallbackFrac: loc.animFrac, fallbackCol: ringCol,
+			})
 		})
 		donutBox.Center().Children(func() {
 			dispUsed := int64(math.Round(loc.animUsed))
@@ -564,7 +569,7 @@ func (a *app) renderAgentContextPopoverMainBody(
 
 			if limit > 0 {
 				// loc.animFrac already sweeps smoothly on open; snap bar to track it 1:1 with zero trailing lag.
-				renderHD2DDitherProgressBar(c, "ctx-popover-dither-"+blk.ID, 6, loc.animFrac, t.Dark, p, ringCol, true)
+				renderHD2DDitherProgressBar(c, "ctx-popover-dither-"+blk.ID, p, pixelart.DitherProgressBarSpec{Height: 6, Frac: loc.animFrac, Dark: t.Dark, OverridePrimary: ringCol, DisableMotion: true})
 			}
 
 			// Fixed-height single-line inspector sub-header prevents hover layout jump.

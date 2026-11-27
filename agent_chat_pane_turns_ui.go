@@ -11,11 +11,11 @@ import (
 )
 
 type chatPaneRenderFlags struct {
-	hasMobileOutbox    bool
-	sessionChanged     bool
-	holdingDisclosure  bool
-	pendingRyugiReveal bool
-	followBottom       bool
+	hasMobileOutbox       bool
+	sessionChanged        bool
+	holdingDisclosure     bool
+	pendingArtideckReveal bool
+	followBottom          bool
 }
 
 type chatPaneRenderCtx struct {
@@ -136,12 +136,12 @@ func (a *app) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx) {
 
 	prevMaxY := pv.scrollAnchor.lastMaxY
 	holdingDisclosure := pv.scrollAnchor.holdScrollFrames > 0
-	pendingRyugiReveal := a.hasPendingInlineRyugiReveal(blk.ID, sess.ID)
+	pendingArtideckReveal := a.hasPendingInlineArtideckReveal(blk.ID, sess.ID)
 	if holdingDisclosure && a.agentMotionDisabled(c) {
 		c.After(time.Millisecond)
 	}
-	maxYGrewWhilePinned := !holdingDisclosure && !pendingRyugiReveal && pv.creating.pinnedBottom && pv.scroll.MaxY > prevMaxY && pv.scroll.Y >= prevMaxY-1 && pv.scroll.Y < pv.scroll.MaxY-1
-	if !sessionChanged && !pv.scroll.Scrolling() && !maxYGrewWhilePinned && !holdingDisclosure && !pendingRyugiReveal {
+	maxYGrewWhilePinned := !holdingDisclosure && !pendingArtideckReveal && pv.creating.pinnedBottom && pv.scroll.MaxY > prevMaxY && pv.scroll.Y >= prevMaxY-1 && pv.scroll.Y < pv.scroll.MaxY-1
+	if !sessionChanged && !pv.scroll.Scrolling() && !maxYGrewWhilePinned && !holdingDisclosure && !pendingArtideckReveal {
 		if pv.scroll.MaxY <= 1 {
 			pv.creating.pinnedBottom = true
 		} else {
@@ -154,7 +154,7 @@ func (a *app) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx) {
 		}
 	}
 	followBottom := sessionChanged || pv.scrollAnchor.lastContentSeq != sv.contentSeq || maxYGrewWhilePinned
-	if pv.creating.pinnedBottom && !pv.scroll.Active() && followBottom && !holdingDisclosure && !pendingRyugiReveal {
+	if pv.creating.pinnedBottom && !pv.scroll.Active() && followBottom && !holdingDisclosure && !pendingArtideckReveal {
 		pv.scroll.Y = math.MaxFloat32
 	}
 	pv.scrollAnchor.disclosureAnimating = false
@@ -165,7 +165,7 @@ func (a *app) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx) {
 	rc.prevMaxY = prevMaxY
 	rc.flags.sessionChanged = sessionChanged
 	rc.flags.holdingDisclosure = holdingDisclosure
-	rc.flags.pendingRyugiReveal = pendingRyugiReveal
+	rc.flags.pendingArtideckReveal = pendingArtideckReveal
 	rc.flags.followBottom = followBottom
 }
 
@@ -414,7 +414,7 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 		}
 	}
 	displayTurns := sv.cachedDisplayTurnsFor(effectiveActiveTurnID, sess.ResourceProtection)
-	a.reconcileInlineRyugiChoice(blk.ID, sv)
+	a.reconcileInlineArtideckChoice(blk.ID, sv)
 	a.renderChatPaneDisplayTurns(c, rc, displayTurns, effectiveActiveTurnID, seenAnswered, &lastAssistantInterrupted)
 
 	a.renderAgentAnsweredUserInputs(c, p, tones, tx, sv, "", seenAnswered)
@@ -441,7 +441,7 @@ func (a *app) renderChatPaneDisplayTurns(
 ) {
 	blk, pv, sv, sess := rc.blk, rc.pv, rc.sv, rc.sess
 	bottomPad := rc.bottomPad
-	sessionChanged, pendingRyugiReveal := rc.flags.sessionChanged, rc.flags.pendingRyugiReveal
+	sessionChanged, pendingArtideckReveal := rc.flags.sessionChanged, rc.flags.pendingArtideckReveal
 	lastAssistantInterrupted := *lastInterruptedPtr
 	if len(displayTurns) > 0 {
 		if pv.mdLayout.seenTurnKeys == nil {
@@ -481,7 +481,7 @@ func (a *app) renderChatPaneDisplayTurns(
 			!pv.mdLayout.hasChatSelection &&
 			pv.citations.citationPendingReveal == nil &&
 			pv.citations.citationHighlight.MessageID == "" &&
-			!pendingRyugiReveal &&
+			!pendingArtideckReveal &&
 			!pv.scrollAnchor.prependAnchor &&
 			!sessionChanged
 		estY := float32(18)
@@ -666,7 +666,10 @@ func (a *app) renderChatPaneTurnSegments(
 		}
 		ui.Column(c.Key("turn-reply-" + traceKey)).FillWidth().MinWidth(0).Gap(replyGap).PassThrough().Children(func() {
 			if traceInfo.show {
-				a.renderAgentTurnTrace(c, t, p, tones, tx, pv, blk.ID, sess.ID, sv, proj.RootPath, traceKey, seg, traceInfo)
+				a.renderAgentTurnTrace(c, agentTimelineTraceCtx{
+					t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blk.ID,
+					sv: sv, projectRoot: proj.RootPath, traceKey: traceKey,
+				}, sess.ID, seg, traceInfo)
 			}
 			if answerReady {
 				lastAssistantInterrupted = seg.answerItem.Status == "interrupted"

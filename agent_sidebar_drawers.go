@@ -54,7 +54,7 @@ func (a *app) renderAgentSidebarVirtualRows(c *ui.Context, args agentSidebarVirt
 			if trackRecentPos {
 				pos = i
 			}
-			a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, keyPrefix, false, pos, previews)
+			a.renderAgentSessionRow(c, agentSidebarSessionRowSpec{t: t, p: p, m: m, tx: tx, sess: sess, active: sess.ID == activeSessionID, keyPrefix: keyPrefix, recentPosition: pos, previews: previews})
 		}
 		return
 	}
@@ -72,7 +72,7 @@ func (a *app) renderAgentSidebarVirtualRows(c *ui.Context, args agentSidebarVirt
 		if trackRecentPos {
 			pos = i
 		}
-		a.renderAgentSessionRow(c, t, p, m, tx, sessions[i], sessions[i].ID == activeSessionID, keyPrefix, false, pos, previews)
+		a.renderAgentSessionRow(c, agentSidebarSessionRowSpec{t: t, p: p, m: m, tx: tx, sess: sessions[i], active: sessions[i].ID == activeSessionID, keyPrefix: keyPrefix, recentPosition: pos, previews: previews})
 	}
 	if botH > 0 {
 		ui.Box(c.Key(keyPrefix + "vpad-bot")).FillWidth().Height(botH).Shrink(0)
@@ -113,40 +113,55 @@ func (a *app) keepActiveSidebarRecent(activeID string, recents []agentsvc.Sessio
 	return recents
 }
 
-func (a *app) renderAgentPinnedShelf(
-	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages,
-	pinned []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests,
-	scrollY, viewH, sectionY float32,
-) {
+type agentSidebarSectionArgs struct {
+	t               *ui.Theme
+	p               uiPalette
+	sideTones       agentSidebarTones
+	m               UIMetrics
+	tx              locales.Messages
+	sessions        []agentsvc.Session
+	activeSessionID string
+	previews        *agentSidebarPreviewRequests
+	scrollY         float32
+	viewH           float32
+	sectionY        float32
+	showEmptyHint   bool
+}
+
+type agentSidebarDrawerHeaderSpec struct {
+	key      string
+	label    string
+	count    int
+	prog     float32
+	onToggle func()
+}
+
+func (a *app) renderAgentPinnedShelf(c *ui.Context, sec agentSidebarSectionArgs) {
 	rowGap := float32(2)
 	if a.usesPhoneSessionRoot() {
 		rowGap = 6
 	}
-	rowsTopY := sectionY + a.sidebarShelfHeaderHeight() + rowGap
+	rowsTopY := sec.sectionY + a.sidebarShelfHeaderHeight() + rowGap
 	ui.Column(c.Key("sidebar-pinned-section")).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
-		a.renderAgentShelfHeader(c, sideTones, m, "sidebar-pinned-hdr", tx.SidebarPinnedShelf())
-		a.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: t, p: p, m: m, tx: tx, sessions: pinned, activeSessionID: activeSessionID, keyPrefix: "pin-sess-", compact: false, trackRecentPos: false, previews: previews, scrollY: scrollY, viewH: viewH, rowsTopY: rowsTopY, rowGap: rowGap})
+		a.renderAgentShelfHeader(c, sec.sideTones, sec.m, "sidebar-pinned-hdr", sec.tx.SidebarPinnedShelf())
+		a.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, sessions: sec.sessions, activeSessionID: sec.activeSessionID, keyPrefix: "pin-sess-", compact: false, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap})
 	})
 }
 
-func (a *app) renderAgentRecentsShelf(
-	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages,
-	activeSessionID string, recents []agentsvc.Session, showEmptyHint bool, previews *agentSidebarPreviewRequests,
-	scrollY, viewH, sectionY float32,
-) {
+func (a *app) renderAgentRecentsShelf(c *ui.Context, sec agentSidebarSectionArgs) {
 	rowGap := float32(2)
 	if a.usesPhoneSessionRoot() {
 		rowGap = 6
 	}
-	if len(recents) > 0 {
-		rowsTopY := sectionY + a.sidebarShelfHeaderHeight() + rowGap
+	if len(sec.sessions) > 0 {
+		rowsTopY := sec.sectionY + a.sidebarShelfHeaderHeight() + rowGap
 		ui.Column(c.Key("sidebar-recents-section")).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
-			a.renderAgentShelfHeader(c, sideTones, m, "sidebar-recents-hdr", tx.SidebarRecentsShelf())
-			a.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: t, p: p, m: m, tx: tx, sessions: recents, activeSessionID: activeSessionID, keyPrefix: "sess-", compact: false, trackRecentPos: true, previews: previews, scrollY: scrollY, viewH: viewH, rowsTopY: rowsTopY, rowGap: rowGap})
+			a.renderAgentShelfHeader(c, sec.sideTones, sec.m, "sidebar-recents-hdr", sec.tx.SidebarRecentsShelf())
+			a.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, sessions: sec.sessions, activeSessionID: sec.activeSessionID, keyPrefix: "sess-", compact: false, trackRecentPos: true, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap})
 		})
-	} else if showEmptyHint {
+	} else if sec.showEmptyHint {
 		ui.Row(c.Key("sidebar-empty-sessions")).Padding(8, 10).MinWidth(0).Children(func() {
-			ui.Text(c, tx.AgentNoSessionsHint()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Meta)
+			ui.Text(c, sec.tx.AgentNoSessionsHint()).FontSize(max(12, sec.m.FontSize-1)).TextColor(sec.sideTones.Meta)
 		})
 	}
 }
@@ -154,7 +169,7 @@ func (a *app) renderAgentRecentsShelf(
 func (a *app) splitSidebarRecentsByAge(now time.Time, recents []agentsvc.Session) (recent, older []agentsvc.Session) {
 	for _, sess := range recents {
 		tsMs := max(sess.UpdatedAt, sess.CreatedAt)
-		if tsMs > 0 && a.sidebarSessionPendingCount(sess) == 0 && now.Sub(time.UnixMilli(tsMs)) >= 24*time.Hour {
+		if tsMs > 0 && a.sidebarSessionPendingCount(sess) == 0 && !sess.HasUnread && now.Sub(time.UnixMilli(tsMs)) >= 24*time.Hour {
 			older = append(older, sess)
 			continue
 		}
@@ -163,94 +178,74 @@ func (a *app) splitSidebarRecentsByAge(now time.Time, recents []agentsvc.Session
 	return recent, older
 }
 
-func (a *app) renderAgentScheduledDrawer(
-	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages,
-	scheduled []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests,
-	scrollY, viewH, sectionY float32,
+func (a *app) renderAgentCollapsibleDrawer(
+	c *ui.Context,
+	sec agentSidebarSectionArgs,
+	drawerKey string,
+	progKey string,
+	expanded *bool,
+	hdrKey string,
+	rowsPrefix string,
 ) {
 	const rowGap = 2
-	group := a.agentSidebarDrawer(c, p, "sidebar-scheduled-drawer")
-	prog := a.agentProgress(group, "sched-open", a.agent.sidebarShelves.scheduledExpanded, c)
-	rowsTopY := sectionY + 3 + a.touchControlSize(c, agentSidebarRowHeight) + 1
+	group := a.agentSidebarDrawer(c, sec.p, drawerKey)
+	prog := a.agentProgress(group, progKey, *expanded, c)
+	rowsTopY := sec.sectionY + 3 + a.touchControlSize(c, agentSidebarRowHeight) + 1
+	label := sec.tx.SidebarWorkingShelf()
+	switch progKey {
+	case "sched-open":
+		label = sec.tx.SidebarScheduledShelf()
+	case "older-open":
+		label = sec.tx.SidebarOlderShelf()
+	}
 	group.Children(func() {
-		a.renderAgentDrawerHeader(c, t, p, sideTones, m, "sidebar-scheduled-hdr", tx.SidebarScheduledShelf(), len(scheduled), prog, func() {
-			a.agent.sidebarShelves.scheduledExpanded = !a.agent.sidebarShelves.scheduledExpanded
+		a.renderAgentDrawerHeader(c, sec, agentSidebarDrawerHeaderSpec{
+			key: hdrKey, label: label, count: len(sec.sessions), prog: prog,
+			onToggle: func() { *expanded = !*expanded },
 		})
-		if a.agent.sidebarShelves.scheduledExpanded || prog > 0.005 {
-			clip := ui.Column(c.Key("sidebar-scheduled-rows")).MinWidth(0).Shrink(0)
+		if *expanded || prog > 0.005 {
+			clip := ui.Column(c.Key(drawerKey + "-rows")).MinWidth(0).Shrink(0)
+			if progKey == "sched-open" {
+				clip = ui.Column(c.Key("sidebar-scheduled-rows")).MinWidth(0).Shrink(0)
+			} else if progKey == "older-open" {
+				clip = ui.Column(c.Key("sidebar-older-rows")).MinWidth(0).Shrink(0)
+			} else if progKey == "work-open" {
+				clip = ui.Column(c.Key("sidebar-working-rows")).MinWidth(0).Shrink(0)
+			}
 			var content ui.Element
 			clip.Children(func() {
-				content = ui.Column(c.Key("sidebar-scheduled-content")).FillWidth().MinWidth(0).Gap(rowGap).Shrink(0)
+				contentKey := drawerKey + "-content"
+				switch progKey {
+				case "sched-open":
+					contentKey = "sidebar-scheduled-content"
+				case "older-open":
+					contentKey = "sidebar-older-content"
+				case "work-open":
+					contentKey = "sidebar-working-content"
+				}
+				content = ui.Column(c.Key(contentKey)).FillWidth().MinWidth(0).Gap(rowGap).Shrink(0)
 				content.Children(func() {
-					a.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: t, p: p, m: m, tx: tx, sessions: scheduled, activeSessionID: activeSessionID, keyPrefix: "sched-sess-", compact: false, trackRecentPos: false, previews: previews, scrollY: scrollY, viewH: viewH, rowsTopY: rowsTopY, rowGap: rowGap})
+					a.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, sessions: sec.sessions, activeSessionID: sec.activeSessionID, keyPrefix: rowsPrefix, compact: false, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap})
 				})
 			})
 			if prog < 0.999 {
-				contentH := max(content.LayoutBounds().H, float32(len(scheduled))*(a.sidebarSessionRowHeight(c, m, false)+rowGap)-rowGap)
-				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!a.agent.sidebarShelves.scheduledExpanded)
+				contentH := max(content.LayoutBounds().H, float32(len(sec.sessions))*(a.sidebarSessionRowHeight(c, sec.m, false)+rowGap)-rowGap)
+				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!*expanded)
 			}
 		}
 	})
 }
 
-func (a *app) renderAgentOlderDrawer(
-	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages,
-	older []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests,
-	scrollY, viewH, sectionY float32,
-) {
-	const rowGap = 2
-	group := a.agentSidebarDrawer(c, p, "sidebar-older-drawer")
-	prog := a.agentProgress(group, "older-open", a.agent.sidebarShelves.olderExpanded, c)
-	rowsTopY := sectionY + 3 + a.touchControlSize(c, agentSidebarRowHeight) + 1
-	group.Children(func() {
-		a.renderAgentDrawerHeader(c, t, p, sideTones, m, "sidebar-older-hdr", tx.SidebarOlderShelf(), len(older), prog, func() {
-			a.agent.sidebarShelves.olderExpanded = !a.agent.sidebarShelves.olderExpanded
-		})
-		if a.agent.sidebarShelves.olderExpanded || prog > 0.005 {
-			clip := ui.Column(c.Key("sidebar-older-rows")).MinWidth(0).Shrink(0)
-			var content ui.Element
-			clip.Children(func() {
-				content = ui.Column(c.Key("sidebar-older-content")).FillWidth().MinWidth(0).Gap(rowGap).Shrink(0)
-				content.Children(func() {
-					a.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: t, p: p, m: m, tx: tx, sessions: older, activeSessionID: activeSessionID, keyPrefix: "older-sess-", compact: false, trackRecentPos: false, previews: previews, scrollY: scrollY, viewH: viewH, rowsTopY: rowsTopY, rowGap: rowGap})
-				})
-			})
-			if prog < 0.999 {
-				contentH := max(content.LayoutBounds().H, float32(len(older))*(a.sidebarSessionRowHeight(c, m, false)+rowGap)-rowGap)
-				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!a.agent.sidebarShelves.olderExpanded)
-			}
-		}
-	})
+func (a *app) renderAgentScheduledDrawer(c *ui.Context, sec agentSidebarSectionArgs) {
+	a.renderAgentCollapsibleDrawer(c, sec, "sidebar-scheduled-drawer", "sched-open", &a.agent.sidebarShelves.scheduledExpanded, "sidebar-scheduled-hdr", "sched-sess-")
 }
 
-func (a *app) renderAgentWorkingDrawer(
-	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages,
-	working []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests,
-	scrollY, viewH, sectionY float32,
-) {
-	const rowGap = 2
-	group := a.agentSidebarDrawer(c, p, "sidebar-working-section")
-	prog := a.agentProgress(group, "work-open", a.agent.sidebarShelves.workingExpanded, c)
-	rowsTopY := sectionY + 3 + a.touchControlSize(c, agentSidebarRowHeight) + 1
-	group.Children(func() {
-		a.renderAgentDrawerHeader(c, t, p, sideTones, m, "sidebar-working-hdr", tx.SidebarWorkingShelf(), len(working), prog, func() {
-			a.agent.sidebarShelves.workingExpanded = !a.agent.sidebarShelves.workingExpanded
-		})
-		if a.agent.sidebarShelves.workingExpanded || prog > 0.005 {
-			clip := ui.Column(c.Key("sidebar-working-rows")).MinWidth(0).Shrink(0)
-			var content ui.Element
-			clip.Children(func() {
-				content = ui.Column(c.Key("sidebar-working-content")).FillWidth().MinWidth(0).Gap(rowGap).Shrink(0)
-				content.Children(func() {
-					a.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: t, p: p, m: m, tx: tx, sessions: working, activeSessionID: activeSessionID, keyPrefix: "work-sess-", compact: false, trackRecentPos: false, previews: previews, scrollY: scrollY, viewH: viewH, rowsTopY: rowsTopY, rowGap: rowGap})
-				})
-			})
-			if prog < 0.999 {
-				contentH := max(content.LayoutBounds().H, float32(len(working))*(a.sidebarSessionRowHeight(c, m, false)+rowGap)-rowGap)
-				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!a.agent.sidebarShelves.workingExpanded)
-			}
-		}
-	})
+func (a *app) renderAgentOlderDrawer(c *ui.Context, sec agentSidebarSectionArgs) {
+	a.renderAgentCollapsibleDrawer(c, sec, "sidebar-older-drawer", "older-open", &a.agent.sidebarShelves.olderExpanded, "sidebar-older-hdr", "older-sess-")
+}
+
+func (a *app) renderAgentWorkingDrawer(c *ui.Context, sec agentSidebarSectionArgs) {
+	a.renderAgentCollapsibleDrawer(c, sec, "sidebar-working-section", "work-open", &a.agent.sidebarShelves.workingExpanded, "sidebar-working-hdr", "work-sess-")
 }
 
 type sidebarSessionPriority int
@@ -259,6 +254,7 @@ const (
 	sidebarNeedsInput sidebarSessionPriority = iota
 	sidebarUnreadFailure
 	sidebarUnreadResult
+	sidebarUnreadManual
 	sidebarOrdinarySession
 )
 
@@ -273,10 +269,12 @@ func sidebarPriority(sess agentsvc.Session, pending int) sidebarSessionPriority 
 	switch {
 	case pending > 0:
 		return sidebarNeedsInput
-	case sess.HasUnread && sess.Status == "error":
+	case sess.HasUnread && !sess.IsManuallyUnread() && sess.Status == "error":
 		return sidebarUnreadFailure
-	case sess.HasUnread && sess.Status != "running" && sess.Status != "interrupted":
+	case sess.HasUnread && !sess.IsManuallyUnread() && sess.Status != "running" && sess.Status != "interrupted":
 		return sidebarUnreadResult
+	case sess.IsManuallyUnread() && !sess.HasActiveWork():
+		return sidebarUnreadManual
 	default:
 		return sidebarOrdinarySession
 	}
@@ -456,9 +454,10 @@ func agentTraceMetaColor(dark bool, p uiPalette, active bool) ui.Color {
 }
 
 func (a *app) renderAgentDrawerHeader(
-	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics,
-	key, label string, count int, prog float32, onToggle func(),
+	c *ui.Context, sec agentSidebarSectionArgs, hdrSpec agentSidebarDrawerHeaderSpec,
 ) {
+	p, sideTones, m := sec.p, sec.sideTones, sec.m
+	key, label, count, prog, onToggle := hdrSpec.key, hdrSpec.label, hdrSpec.count, hdrSpec.prog, hdrSpec.onToggle
 	hdrH := a.touchControlSize(c, agentSidebarRowHeight)
 	hdr := ui.ButtonBase(c.Key(key)).FillWidth().Height(hdrH).Radius(8).Padding(0, 8, 0, 8).Gap(4).
 		AlignItems(ui.Center).Justify(ui.Start).Label(label)
@@ -505,13 +504,16 @@ func (a *app) agentSidebarDrawer(c *ui.Context, p uiPalette, key string) ui.Elem
 	return ui.Column(c.Key(key)).MinWidth(0).Shrink(0).Padding(3, 0, 1, 0).Gap(1)
 }
 
-func (a *app) renderAgentSettledDrawer(c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages, settled []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests, scrollY, viewH, sectionY float32) {
+func (a *app) renderAgentSettledDrawer(c *ui.Context, sec agentSidebarSectionArgs) {
+	t, p, sideTones, m, tx := sec.t, sec.p, sec.sideTones, sec.m, sec.tx
+	settled := sec.sessions
 	group := a.agentSidebarDrawer(c, p, "sidebar-settled-drawer")
 	prog := a.agentProgress(group, "settled-open", a.agent.sidebarShelves.settledExpanded, c)
-	rowsTopY := sectionY + 3 + a.touchControlSize(c, agentSidebarRowHeight) + 1
+	rowsTopY := sec.sectionY + 3 + a.touchControlSize(c, agentSidebarRowHeight) + 1
 	group.Children(func() {
-		a.renderAgentDrawerHeader(c, t, p, sideTones, m, "sidebar-settled-hdr", tx.SidebarSettledShelf(), len(settled), prog, func() {
-			a.agent.sidebarShelves.settledExpanded = !a.agent.sidebarShelves.settledExpanded
+		a.renderAgentDrawerHeader(c, sec, agentSidebarDrawerHeaderSpec{
+			key: "sidebar-settled-hdr", label: tx.SidebarSettledShelf(), count: len(settled), prog: prog,
+			onToggle: func() { a.agent.sidebarShelves.settledExpanded = !a.agent.sidebarShelves.settledExpanded },
 		})
 
 		if a.agent.sidebarShelves.settledExpanded || prog > 0.005 {
@@ -526,7 +528,7 @@ func (a *app) renderAgentSettledDrawer(c *ui.Context, t *ui.Theme, p uiPalette, 
 							ui.Text(c, tx.AgentSettledEmpty()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Meta).SingleLine()
 						})
 					} else {
-						a.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: t, p: p, m: m, tx: tx, sessions: settled, activeSessionID: activeSessionID, keyPrefix: "settled-sess-", compact: true, trackRecentPos: false, previews: previews, scrollY: scrollY, viewH: viewH, rowsTopY: rowsTopY, rowGap: rowGap})
+						a.renderAgentSidebarVirtualRows(c, agentSidebarVirtualRowsArgs{t: t, p: p, m: m, tx: tx, sessions: settled, activeSessionID: sec.activeSessionID, keyPrefix: "settled-sess-", compact: true, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap})
 					}
 				})
 			})
@@ -552,6 +554,15 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 	disableMotion := a.agentMotionDisabled(c)
 	footer := ui.Row(c.Key("sidebar-footer")).Height(barH).Shrink(0).Padding(padTop, 0, 5, 0).
 		AlignItems(ui.Center)
+	footerIconTone := func(active bool) ui.Color {
+		if phoneRoot {
+			if active {
+				return p.Text
+			}
+			return p.Text.Mix(p.Muted, 0.32)
+		}
+		return a.sidebarChromeIconTone(t, p, active)
+	}
 	footer.Children(func() {
 		if phoneRoot {
 			ui.Box(c.Key("phone-root-footer-hairline")).Absolute().Left(-14).Right(-14).Top(0).Height(0.5).
@@ -572,7 +583,7 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 				appIcon = agentSunIcon
 			}
 			appBtn.Children(func() {
-				appIcon.standardView(c, a.sidebarChromeIconTone(t, p, touchHover(c, appBtn) || appBtn.Pressed()))
+				appIcon.standardView(c, footerIconTone(touchHover(c, appBtn) || appBtn.Pressed()))
 			})
 			appBtn.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -585,7 +596,10 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 			})
 		})
 
-		const actionGap = 4
+		actionGap := float32(4)
+		if phoneRoot {
+			actionGap = 8
+		}
 		desktop := a.isDesktopPlatform()
 		ui.Row(c.Key("sidebar-footer-right")).MinWidth(0).Gap(actionGap).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			if desktop {
@@ -607,7 +621,7 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 			}
 			applyTouchPressScale(c, fbBtn, 0.92, disableMotion)
 			fbBtn.Children(func() {
-				feedbackIcon.standardView(c, a.sidebarChromeIconTone(t, p, touchHover(c, fbBtn) || fbBtn.Pressed() || a.subsystems.feedback.open))
+				feedbackIcon.standardView(c, footerIconTone(touchHover(c, fbBtn) || fbBtn.Pressed() || a.subsystems.feedback.open))
 				if hasPendingCrash {
 					ui.Box(c.Key("sidebar-feedback-crash-dot")).Absolute().Top(5).Right(5).Size(6, 6).Radius(3).
 						Background(p.Warning).IgnoreInput(true)
@@ -632,7 +646,7 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 			}
 			applyTouchPressScale(c, usageBtn, 0.92, disableMotion)
 			usageBtn.Children(func() {
-				usageIcon.standardView(c, a.sidebarChromeIconTone(t, p, touchHover(c, usageBtn) || usageBtn.Pressed() || a.usage.open))
+				usageIcon.standardView(c, footerIconTone(touchHover(c, usageBtn) || usageBtn.Pressed() || a.usage.open))
 			})
 			usageBtn.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -648,7 +662,7 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 			}
 			applyTouchPressScale(c, cfgBtn, 0.92, disableMotion)
 			cfgBtn.Children(func() {
-				settingsIcon.standardView(c, a.sidebarChromeIconTone(t, p, touchHover(c, cfgBtn) || cfgBtn.Pressed()))
+				settingsIcon.standardView(c, footerIconTone(touchHover(c, cfgBtn) || cfgBtn.Pressed()))
 			})
 			cfgBtn.OnClick(func() {
 				a.touchHapticSelection(c)

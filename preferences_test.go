@@ -141,10 +141,6 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 	gw := newFakeGateway("host:restart-preserve")
 	savedMP := kongd.DefaultMeshProfile()
 	savedMP.Revision = 42
-	savedMP.Interface.FavoriteModels = []string{
-		"antigravity:gemini-4-neon",
-		"codex:gpt-6.1-sol",
-	}
 	savedMP.Composer = kongd.MeshComposerPrefs{
 		LastProjectID: "proj-kong",
 		Projects: map[string]kongd.MeshComposerProjectSelection{
@@ -159,11 +155,22 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 		IrohRelays:              relays,
 		IrohRelaysUpdatedAtUnix: 1795594006,
 	}
+	savedNC := kongd.DefaultNodeConfig(kongd.ServerSettings{
+		IrohRelays:   relays,
+		IrohRelayURL: "https://203.0.113.10:7842/",
+	})
+	savedNC.Revision = 7
+	savedNC.Integrations.FavoriteModels = []string{
+		"antigravity:gemini-4-neon",
+		"codex:gpt-6.1-sol",
+	}
 	gw.bootstrap.MeshProfile = &savedMP
+	gw.bootstrap.NodeConfig = &savedNC
 	gw.bootstrap.ServerStatus.Settings.IrohRelays = relays
 	gw.bootstrap.ServerStatus.Settings.IrohRelayURL = "https://203.0.113.10:7842/"
 
 	meshSetCalls := 0
+	nodeSetCalls := 0
 	gw.Handle("config.mesh.set", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		meshSetCalls++
 		var in kongd.MeshProfileSetInput
@@ -175,6 +182,19 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 		next.Revision = gw.bootstrap.MeshProfile.Revision + 1
 		cp := next
 		gw.bootstrap.MeshProfile = &cp
+		return next, nil
+	})
+	gw.Handle("config.node.set", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		nodeSetCalls++
+		var in kongd.NodeConfigSetInput
+		if err := json.Unmarshal(params, &in); err != nil {
+			return nil, err
+		}
+		next := in.Config
+		kongd.NormalizeNodeConfig(&next)
+		next.Revision = gw.bootstrap.NodeConfig.Revision + 1
+		cp := next
+		gw.bootstrap.NodeConfig = &cp
 		return next, nil
 	})
 
@@ -189,11 +209,11 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 	}
 	restarted.applyConnectedGateway(gw, boot, localServerID, "Local", "local", 0)
 
-	if meshSetCalls != 0 {
-		t.Fatalf("expected 0 config.mesh.set calls during restart bootstrap, got %d (gw profile=%+v)", meshSetCalls, gw.bootstrap.MeshProfile)
+	if meshSetCalls != 0 || nodeSetCalls != 0 {
+		t.Fatalf("expected 0 config set calls during restart bootstrap, got mesh=%d node=%d (gw profile=%+v)", meshSetCalls, nodeSetCalls, gw.bootstrap.MeshProfile)
 	}
-	if !slices.Equal(restarted.prefs.Interface.FavoriteModels, savedMP.Interface.FavoriteModels) {
-		t.Fatalf("favorites lost after restart: got %v, want %v", restarted.prefs.Interface.FavoriteModels, savedMP.Interface.FavoriteModels)
+	if !slices.Equal(restarted.favoriteModelsForServer(localServerID), savedNC.Integrations.FavoriteModels) {
+		t.Fatalf("favorites lost after restart: got %v, want %v", restarted.favoriteModelsForServer(localServerID), savedNC.Integrations.FavoriteModels)
 	}
 	if got := restarted.rememberedNewSessionProjectID(); got != "proj-kong" {
 		t.Fatalf("last project lost after restart: got %q, want proj-kong", got)
@@ -206,8 +226,8 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 	// 2. Subsequent user edits persist and survive a second restart.
 	restarted.toggleFavoriteEngineModel("claude", "claude-opus-4-6")
 	restarted.setComposerSelectionForProject("proj-kong", "claude", "claude-opus-4-6", "medium")
-	if meshSetCalls < 2 {
-		t.Fatalf("expected user edits to persist via config.mesh.set, calls=%d", meshSetCalls)
+	if meshSetCalls < 1 || nodeSetCalls < 1 {
+		t.Fatalf("expected user edits to persist via config.mesh.set & config.node.set, mesh=%d node=%d", meshSetCalls, nodeSetCalls)
 	}
 
 	secondRestart := newApp()
@@ -218,13 +238,14 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeSecond := meshSetCalls
+	beforeMesh := meshSetCalls
+	beforeNode := nodeSetCalls
 	secondRestart.applyConnectedGateway(gw, boot2, localServerID, "Local", "local", 0)
-	if meshSetCalls != beforeSecond {
-		t.Fatalf("expected no config.mesh.set on second restart, got +%d calls", meshSetCalls-beforeSecond)
+	if meshSetCalls != beforeMesh || nodeSetCalls != beforeNode {
+		t.Fatalf("expected no config set on second restart, got +mesh=%d +node=%d", meshSetCalls-beforeMesh, nodeSetCalls-beforeNode)
 	}
 	if !secondRestart.isFavoriteEngineModel("claude", "claude-opus-4-6") || !secondRestart.isFavoriteEngineModel("antigravity", "gemini-4-neon") {
-		t.Fatalf("favorites did not survive second restart: %v", secondRestart.prefs.Interface.FavoriteModels)
+		t.Fatalf("favorites did not survive second restart: %v", secondRestart.favoriteModelsForServer(localServerID))
 	}
 	sel2, ok := secondRestart.composerSelectionForProject("proj-kong")
 	if !ok || sel2.Engine != "claude" || sel2.Model != "claude-opus-4-6" || sel2.Effort != "medium" {
@@ -239,17 +260,25 @@ func TestMeshProfileNotOverwrittenBeforeBootstrapLoads(t *testing.T) {
 	gw := newFakeGateway("host:pre-bootstrap-guard")
 	savedMP := kongd.DefaultMeshProfile()
 	savedMP.Revision = 10
-	savedMP.Interface.FavoriteModels = []string{"antigravity:gemini-4-neon"}
 	savedMP.Composer.LastProjectID = "proj-alpha"
 	savedMP.Composer.Projects = map[string]kongd.MeshComposerProjectSelection{
 		"proj-alpha": {Engine: "antigravity", Model: "gemini-4-neon", Effort: "high"},
 	}
+	savedNC := kongd.DefaultNodeConfig(kongd.ServerSettings{})
+	savedNC.Revision = 4
+	savedNC.Integrations.FavoriteModels = []string{"antigravity:gemini-4-neon"}
 	gw.bootstrap.MeshProfile = &savedMP
+	gw.bootstrap.NodeConfig = &savedNC
 
 	meshSetCalls := 0
+	nodeSetCalls := 0
 	gw.Handle("config.mesh.set", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
 		meshSetCalls++
 		return savedMP, nil
+	})
+	gw.Handle("config.node.set", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		nodeSetCalls++
+		return savedNC, nil
 	})
 
 	a := newApp()
@@ -267,11 +296,11 @@ func TestMeshProfileNotOverwrittenBeforeBootstrapLoads(t *testing.T) {
 	})
 	a.preferencesChanged()
 
-	if meshSetCalls != 0 {
-		t.Fatalf("expected 0 config.mesh.set calls before MeshProfile bootstrap loads, got %d", meshSetCalls)
+	if meshSetCalls != 0 || nodeSetCalls != 0 {
+		t.Fatalf("expected 0 config set calls before bootstrap loads, got mesh=%d node=%d", meshSetCalls, nodeSetCalls)
 	}
-	if !slices.Equal(gw.bootstrap.MeshProfile.Interface.FavoriteModels, []string{"antigravity:gemini-4-neon"}) {
-		t.Fatalf("server MeshProfile favorites were clobbered: %v", gw.bootstrap.MeshProfile.Interface.FavoriteModels)
+	if !slices.Equal(gw.bootstrap.NodeConfig.Integrations.FavoriteModels, []string{"antigravity:gemini-4-neon"}) {
+		t.Fatalf("server NodeConfig favorites were clobbered: %v", gw.bootstrap.NodeConfig.Integrations.FavoriteModels)
 	}
 }
 
@@ -283,10 +312,6 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	gw := newFakeGateway("hostid:d578e8aac6faba342630ced4719f92d8")
 	savedMP := kongd.DefaultMeshProfile()
 	savedMP.Revision = 5
-	savedMP.Interface.FavoriteModels = []string{
-		"antigravity:gemini-4-neon",
-		"claude:codemaker/deepseek-flash[1m]",
-	}
 	savedMP.Composer = kongd.MeshComposerPrefs{
 		Projects: map[string]kongd.MeshComposerProjectSelection{
 			remoteRawProjID: {
@@ -301,14 +326,23 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 			},
 		},
 	}
+	localNC := kongd.DefaultNodeConfig(kongd.ServerSettings{})
+	localNC.Integrations.FavoriteModels = []string{"codex:local-only-mac"}
+	remoteNC := kongd.DefaultNodeConfig(kongd.ServerSettings{})
+	remoteNC.Integrations.FavoriteModels = []string{
+		"antigravity:gemini-4-neon",
+		"claude:codemaker/deepseek-flash[1m]",
+	}
 	gw.bootstrap.MeshProfile = &savedMP
+	gw.bootstrap.NodeConfig = &localNC
 	gw.bootstrap.ServerStatus.HostID = "hostid:d578e8aac6faba342630ced4719f92d8"
 	gw.bootstrap.MeshNodes = []kongd.MeshNodeSummary{
 		{
-			ID:     remoteNodeID,
-			HostID: "hostid:d3a49483b041a1963293253f83f9bd99",
-			Label:  "kong-lab-pc-01",
-			Online: true,
+			ID:         remoteNodeID,
+			HostID:     "hostid:d3a49483b041a1963293253f83f9bd99",
+			Label:      "kong-lab-pc-01",
+			Online:     true,
+			NodeConfig: &remoteNC,
 			AgentIndex: agentsvc.IndexSnapshot{
 				Projects: []agentsvc.Project{
 					{ID: remoteRawProjID, Name: "RemoteRepo", RootPath: "/srv/remote"},
@@ -496,6 +530,14 @@ func (a *app) setComposerSelectionForProject(projectID, engine, model, effort st
 		Model:  model,
 		Effort: effort,
 	})
+}
+
+func (a *app) isFavoriteEngineModel(engine, slug string) bool {
+	return a.isFavoriteEngineModelForServer(localServerID, engine, slug)
+}
+
+func (a *app) toggleFavoriteEngineModel(engine, slug string) {
+	a.toggleFavoriteEngineModelForServer(localServerID, engine, slug)
 }
 
 func (a *app) isFavoriteModel(slug string) bool {

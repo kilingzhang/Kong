@@ -15,7 +15,7 @@ import (
 const (
 	mobileComposerMorphDuration = 220 * time.Millisecond
 	mobileFloatingMergeDuration = 240 * time.Millisecond
-	mobileFloatingPillH         = float32(36)
+	mobileFloatingPillH         = float32(40)
 )
 
 type mobileComposerPressHoldState struct {
@@ -354,6 +354,7 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 		if !showJump && jumpProg <= 0.01 {
 			return
 		}
+		const jumpHitH = float32(44)
 		liveStreamPill := pv.creating.streamingActive && !hasStatus && statusProg <= 0.01
 		jp := ui.ButtonBase(c.Key("jump-latest-" + blk.ID)).
 			Center().Shrink(0).
@@ -363,11 +364,11 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 			jp.Transition(ui.ElementTransition{Width: true, Duration: 190 * time.Millisecond, Ease: motionEaseOut})
 		}
 		if liveStreamPill {
-			jp.Height(pillH).MinWidth(pillH).Padding(0, 13).Radius(pillH / 2).Gap(7)
+			jp.Height(jumpHitH).MinWidth(jumpHitH).Padding(0, 14).Radius(jumpHitH / 2).Gap(7)
 		} else {
-			jp.Size(pillH, pillH).Radius(pillH / 2)
+			jp.Size(jumpHitH, jumpHitH).Radius(jumpHitH / 2)
 		}
-		a.applyMobileFloatingPillGlass(c, jp, p, pillH/2, true, jp.Hovered(), jp.Pressed())
+		a.applyMobileFloatingPillGlass(c, jp, p, jumpHitH/2, true, jp.Hovered(), jp.Pressed())
 		applyTouchPressScale(c, jp, 0.92, disableMotion)
 		jp.Children(func() {
 			if liveStreamPill {

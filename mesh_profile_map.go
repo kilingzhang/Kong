@@ -62,9 +62,10 @@ func applyMeshProfileToPrefs(dst *Preferences, mp kongd.MeshProfile) {
 	}
 	kongd.NormalizeMeshProfile(&mp)
 
-	// Preserve per-device OnboardingCompleted (sourced from local NodeConfig on
-	// desktop or bootstrap_gateways.json on mobile; never overwritten by MeshProfile).
+	// Preserve per-device OnboardingCompleted and FavoriteModels (sourced from
+	// local NodeConfig; never overwritten by replicated MeshProfile).
 	onboardingCompleted := dst.Interface.OnboardingCompleted
+	favoriteModels := append([]string(nil), dst.Interface.FavoriteModels...)
 
 	dst.Interface = interfacePreferences{
 		Language:                      mp.Interface.Language,
@@ -103,7 +104,7 @@ func applyMeshProfileToPrefs(dst *Preferences, mp kongd.MeshProfile) {
 		AutoBalance:                   mp.Interface.AutoBalance,
 		GoldenSplits:                  mp.Interface.GoldenSplits,
 		FocusMouse:                    mp.Interface.FocusMouse,
-		FavoriteModels:                append([]string(nil), mp.Interface.FavoriteModels...),
+		FavoriteModels:                favoriteModels,
 		FastMode:                      mp.Interface.FastMode,
 		OnboardingCompleted:           onboardingCompleted,
 		ScreensaverIdle:               mp.Interface.ScreensaverIdle,
@@ -303,7 +304,6 @@ func prefsToMeshProfile(p Preferences, base kongd.MeshProfile) kongd.MeshProfile
 		AutoBalance:                   p.Interface.AutoBalance,
 		GoldenSplits:                  p.Interface.GoldenSplits,
 		FocusMouse:                    p.Interface.FocusMouse,
-		FavoriteModels:                append([]string(nil), p.Interface.FavoriteModels...),
 		FastMode:                      p.Interface.FastMode,
 		ScreensaverIdle:               p.Interface.ScreensaverIdle,
 		ScreensaverShowHUD:            p.Interface.ScreensaverShowHUD,
@@ -612,7 +612,20 @@ func (a *app) pushNodeConfigToGatewayAsync(nodeID string, nc kongd.NodeConfig, a
 		var out kongd.NodeConfig
 		_, err := gw.CallNode(ctx, target, "config.node.set", payload, &out)
 		if err == nil {
+			if len(nc.Integrations.FavoriteModels) > 0 && len(out.Integrations.FavoriteModels) == 0 {
+				out.Integrations.FavoriteModels = append([]string(nil), nc.Integrations.FavoriteModels...)
+			}
 			a.storeNodeConfig(nodeID, out)
+		}
+		if err == nil && target == "" {
+			favs := append([]string(nil), out.Integrations.FavoriteModels...)
+			a.postHubUIUpdate(func() {
+				a.prefs.Interface.FavoriteModels = favs
+				if onDone != nil {
+					onDone(out, nil)
+				}
+			})
+			return
 		}
 		if onDone != nil {
 			a.postHubUIUpdate(func() {
@@ -639,6 +652,16 @@ func (a *app) fetchNodeConfigAsync(nodeID string, onDone func(kongd.NodeConfig, 
 		_, err := gw.CallNode(ctx, target, "config.node.get", struct{}{}, &out)
 		if err == nil {
 			a.storeNodeConfig(nodeID, out)
+		}
+		if err == nil && target == "" {
+			favs := append([]string(nil), out.Integrations.FavoriteModels...)
+			a.postHubUIUpdate(func() {
+				a.prefs.Interface.FavoriteModels = favs
+				if onDone != nil {
+					onDone(out, nil)
+				}
+			})
+			return
 		}
 		if onDone != nil {
 			a.postHubUIUpdate(func() {
@@ -697,6 +720,9 @@ func (a *app) invalidateSettingsViews() {
 
 func (a *app) ensureNodeConfigLoadedAsync(serverID string, force bool) {
 	sid := normalizeServerID(serverID)
+	if !a.hasControlBackendFor(sid) {
+		return
+	}
 	if !force {
 		if _, ok := a.nodeConfigFor(sid); ok {
 			return
@@ -707,5 +733,6 @@ func (a *app) ensureNodeConfigLoadedAsync(serverID string, force bool) {
 			return
 		}
 		a.invalidateSettingsViews()
+		a.invalidateAllWindows()
 	})
 }

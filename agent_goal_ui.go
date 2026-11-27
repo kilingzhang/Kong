@@ -179,10 +179,9 @@ func agentMergedGoalCompletedEvent(sv *agentSessionView, goal *agentsvc.GoalStat
 	return nil, nil
 }
 
-func (a *app) renderAgentSessionGoalLine(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	blockID string, sv *agentSessionView, sess agentsvc.Session,
-) {
+func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckArgs) {
+	t, p, tones, tx, blockID, sv, sess :=
+		args.t, args.p, args.tones, args.tx, args.blockID, args.sv, args.sess
 	goal := a.effectiveSessionGoal(sv, sess)
 	if goal == nil || strings.TrimSpace(goal.Objective) == "" {
 		return
@@ -220,43 +219,9 @@ func (a *app) renderAgentSessionGoalLine(
 		btnHeight = 28
 	}
 	goalActionBtn := func(key, label string, variant string, onClick func()) {
-		btn := ui.ButtonBase(c.Key(key)).Height(btnHeight).Padding(0, 8).Radius(6).Center().Shrink(0).Label(label)
-		var fg ui.Color
-		weight := 500
-		switch variant {
-		case "primary":
-			btn.Padding(0, 9)
-			weight = 600
-			fg = p.Accent
-			bg := p.Accent.Alpha(mapBoolFloat(t.Dark, 0.16, 0.11))
-			if btn.Pressed() {
-				bg = p.Accent.Alpha(mapBoolFloat(t.Dark, 0.28, 0.22))
-			} else if btn.Hovered() {
-				bg = p.Accent.Alpha(mapBoolFloat(t.Dark, 0.22, 0.16))
-			}
-			btn.Background(bg).Border(0.5, p.Accent.Alpha(mapBoolFloat(t.Dark, 0.34, 0.26)))
-		case "secondary":
-			fg = tones.Secondary
-			if btn.Pressed() {
-				btn.Background(p.Pressed)
-				fg = p.Text
-			} else if btn.Hovered() {
-				btn.Background(p.Hover)
-				fg = p.Text
-			}
-		default: // quiet ghost
-			fg = tones.Tertiary
-			if btn.Pressed() {
-				btn.Background(p.Pressed)
-				fg = p.Text
-			} else if btn.Hovered() {
-				btn.Background(p.Hover)
-				fg = p.Text
-			}
-		}
-		btn.Children(func() {
-			ui.Text(c, label).FontSize(11.5).FontWeight(weight).TextColor(fg).SingleLine()
-		}).OnClick(onClick)
+		a.renderAgentGoalActionButton(c, agentGoalActionBtnOpts{
+			t: t, p: p, tones: tones, height: btnHeight, key: key, label: label, variant: variant, onClick: onClick,
+		})
 	}
 
 	card := ui.Column(c.Key("session-goal-now-" + sess.ID)).FillWidth().MinWidth(0).Shrink(0).
@@ -371,71 +336,140 @@ func (a *app) renderAgentSessionGoalLine(
 
 		// Subtle recessed footer tray for merged goal_complete Summary + Evidence.
 		if hasCompletionDetail && !shortKB {
-			dividerCol := tones.CardBorder.Alpha(mapBoolFloat(t.Dark, 0.75, 0.65))
-			footerBg := p.Text.Alpha(mapBoolFloat(t.Dark, 0.032, 0.022))
-			ui.Box(c).Height(0.5).FillWidth().Background(dividerCol)
-			ui.Column(c).FillWidth().MinWidth(0).Background(footerBg).Children(func() {
-				previewText := compSummary
-				if previewText == "" {
-					previewText = compRawDetail
-				}
-				toggleLabel := tx.SchedGoalEventSummaryLabel()
-				toggleRow := ui.ButtonBase(c.Key("session-goal-comp-toggle-"+sess.ID)).
-					FillWidth().MinWidth(0).Padding(8, padX).
-					Label(toggleLabel)
-				if toggleRow.Pressed() {
-					toggleRow.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.06, 0.04)))
-				} else if toggleRow.Hovered() {
-					toggleRow.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.035, 0.022)))
-				}
-				toggleRow.Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, toggleLabel).FontSize(11).FontWeight(600).
-							TextColor(tones.Tertiary).SingleLine().Shrink(0)
-						if !compExpanded && previewText != "" {
-							ui.Text(c, previewText).FontSize(12).TextColor(tones.Secondary).
-								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						} else {
-							ui.Box(c).Grow(1).MinWidth(0)
-						}
-						if compExpanded {
-							profileDisclosureOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
-						} else {
-							profileDisclosureClosedIcon.standardView(c, tones.Tertiary).Shrink(0)
-						}
-					})
-				})
-				toggleRow.OnClick(func() {
-					if sv == nil {
-						return
-					}
-					if sv.disclosures.expandedTools == nil {
-						sv.disclosures.expandedTools = make(map[string]bool)
-					}
-					sv.disclosures.expandedTools[compExpandKey] = !compExpanded
-					a.invalidateAllWindows()
-				})
+			a.renderAgentSessionGoalCompletionFooter(c, args, agentGoalCompletionInfo{
+				summary: compSummary, evidence: compEvidence, rawDetail: compRawDetail,
+				expandKey: compExpandKey, expanded: compExpanded, padX: padX,
+			})
+		}
+	})
+}
 
-				if compExpanded {
-					ui.Scroll(c.Key("session-goal-comp-scroll-"+sess.ID)).FillWidth().MaxHeight(168).
-						ScrollbarAxes(false, true).MinWidth(0).Children(func() {
-						ui.Column(c.Key("session-goal-comp-body-"+sess.ID)).FillWidth().MinWidth(0).
-							Padding(0, padX, 11, padX).Gap(9).Children(func() {
-							if compSummary != "" {
-								ui.Text(c, compSummary).FontSize(12.5).TextColor(p.Text).FillWidth().MinWidth(0)
-							} else if compRawDetail != "" {
-								ui.Text(c, compRawDetail).FontSize(12.5).TextColor(p.Text).FillWidth().MinWidth(0)
-							}
-							if compEvidence != "" {
-								ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
-									ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(11).FontWeight(600).
-										TextColor(tones.Tertiary).SingleLine()
-									ui.Text(c, compEvidence).FontSize(12).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-								})
-							}
-						})
-					})
+type agentGoalActionBtnOpts struct {
+	t       *ui.Theme
+	p       uiPalette
+	tones   agentTones
+	height  float32
+	key     string
+	label   string
+	variant string
+	onClick func()
+}
+
+type agentGoalCompletionInfo struct {
+	summary   string
+	evidence  string
+	rawDetail string
+	expandKey string
+	expanded  bool
+	padX      float32
+}
+
+func (a *app) renderAgentGoalActionButton(c *ui.Context, o agentGoalActionBtnOpts) {
+	btn := ui.ButtonBase(c.Key(o.key)).Height(o.height).Padding(0, 8).Radius(6).Center().Shrink(0).Label(o.label)
+	var fg ui.Color
+	weight := 500
+	switch o.variant {
+	case "primary":
+		btn.Padding(0, 9)
+		weight = 600
+		fg = o.p.Accent
+		bg := o.p.Accent.Alpha(mapBoolFloat(o.t.Dark, 0.16, 0.11))
+		if btn.Pressed() {
+			bg = o.p.Accent.Alpha(mapBoolFloat(o.t.Dark, 0.28, 0.22))
+		} else if btn.Hovered() {
+			bg = o.p.Accent.Alpha(mapBoolFloat(o.t.Dark, 0.22, 0.16))
+		}
+		btn.Background(bg).Border(0.5, o.p.Accent.Alpha(mapBoolFloat(o.t.Dark, 0.34, 0.26)))
+	case "secondary":
+		fg = o.tones.Secondary
+		if btn.Pressed() {
+			btn.Background(o.p.Pressed)
+			fg = o.p.Text
+		} else if btn.Hovered() {
+			btn.Background(o.p.Hover)
+			fg = o.p.Text
+		}
+	default:
+		fg = o.tones.Tertiary
+		if btn.Pressed() {
+			btn.Background(o.p.Pressed)
+			fg = o.p.Text
+		} else if btn.Hovered() {
+			btn.Background(o.p.Hover)
+			fg = o.p.Text
+		}
+	}
+	btn.Children(func() {
+		ui.Text(c, o.label).FontSize(11.5).FontWeight(weight).TextColor(fg).SingleLine()
+	}).OnClick(o.onClick)
+}
+
+func (a *app) renderAgentSessionGoalCompletionFooter(
+	c *ui.Context, args agentComposerDeckArgs, comp agentGoalCompletionInfo,
+) {
+	t, p, tones, tx, sv, sess := args.t, args.p, args.tones, args.tx, args.sv, args.sess
+	dividerCol := tones.CardBorder.Alpha(mapBoolFloat(t.Dark, 0.75, 0.65))
+	footerBg := p.Text.Alpha(mapBoolFloat(t.Dark, 0.032, 0.022))
+	ui.Box(c).Height(0.5).FillWidth().Background(dividerCol)
+	ui.Column(c).FillWidth().MinWidth(0).Background(footerBg).Children(func() {
+		previewText := comp.summary
+		if previewText == "" {
+			previewText = comp.rawDetail
+		}
+		toggleLabel := tx.SchedGoalEventSummaryLabel()
+		toggleRow := ui.ButtonBase(c.Key("session-goal-comp-toggle-"+sess.ID)).
+			FillWidth().MinWidth(0).Padding(8, comp.padX).
+			Label(toggleLabel)
+		if toggleRow.Pressed() {
+			toggleRow.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.06, 0.04)))
+		} else if toggleRow.Hovered() {
+			toggleRow.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.035, 0.022)))
+		}
+		toggleRow.Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, toggleLabel).FontSize(11).FontWeight(600).
+					TextColor(tones.Tertiary).SingleLine().Shrink(0)
+				if !comp.expanded && previewText != "" {
+					ui.Text(c, previewText).FontSize(12).TextColor(tones.Secondary).
+						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				} else {
+					ui.Box(c).Grow(1).MinWidth(0)
 				}
+				if comp.expanded {
+					profileDisclosureOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+				} else {
+					profileDisclosureClosedIcon.standardView(c, tones.Tertiary).Shrink(0)
+				}
+			})
+		})
+		toggleRow.OnClick(func() {
+			if sv == nil {
+				return
+			}
+			if sv.disclosures.expandedTools == nil {
+				sv.disclosures.expandedTools = make(map[string]bool)
+			}
+			sv.disclosures.expandedTools[comp.expandKey] = !comp.expanded
+			a.invalidateAllWindows()
+		})
+		if comp.expanded {
+			ui.Scroll(c.Key("session-goal-comp-scroll-"+sess.ID)).FillWidth().MaxHeight(168).
+				ScrollbarAxes(false, true).MinWidth(0).Children(func() {
+				ui.Column(c.Key("session-goal-comp-body-"+sess.ID)).FillWidth().MinWidth(0).
+					Padding(0, comp.padX, 11, comp.padX).Gap(9).Children(func() {
+					if comp.summary != "" {
+						ui.Text(c, comp.summary).FontSize(12.5).TextColor(p.Text).FillWidth().MinWidth(0)
+					} else if comp.rawDetail != "" {
+						ui.Text(c, comp.rawDetail).FontSize(12.5).TextColor(p.Text).FillWidth().MinWidth(0)
+					}
+					if comp.evidence != "" {
+						ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
+							ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(11).FontWeight(600).
+								TextColor(tones.Tertiary).SingleLine()
+							ui.Text(c, comp.evidence).FontSize(12).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+						})
+					}
+				})
 			})
 		}
 	})

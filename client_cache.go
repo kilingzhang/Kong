@@ -2,6 +2,8 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -235,12 +237,16 @@ func (a *app) hydrateSessionFromClientCache(sessionID string) bool {
 			hyd.ActiveTurnID = ""
 		}
 	}
-	a.applyAgentHydrateResultWithOptions(hyd, false, true)
-	sv := a.agent.ensureSessionView(sessionID)
-	sv.turnCache.cachedServerInstanceID = strings.TrimSpace(cached.InstanceID)
+	cachedInst := strings.TrimSpace(cached.InstanceID)
 	ownerSID, _ := splitServerEntityID(sessionID)
 	curInst := a.currentServerInstanceIDFor(ownerSID)
-	sameEpoch := curInst != "" && curInst == sv.turnCache.cachedServerInstanceID
+	sameEpoch := curInst != "" && curInst == cachedInst
+	if !sameEpoch {
+		hyd.LastSeq = 0
+	}
+	a.applyAgentHydrateResultWithOptions(hyd, false, true)
+	sv := a.agent.ensureSessionView(sessionID)
+	sv.turnCache.cachedServerInstanceID = cachedInst
 	if sameEpoch && cached.LastSeq > 0 {
 		sv.hydration.needsHydrate = false
 	} else {
@@ -439,8 +445,58 @@ func buildCachedHydrateResultFromView(sv *agentSessionView, sess agentsvc.Sessio
 		HasEarlierTurns: &hasEarlier,
 		ActiveTurnID:    sv.activeTurnID,
 		LastSeq:         sv.lastSeq,
+		AnsweredInputs:  answeredInputsFromView(sv),
 		TokenUsage:      sv.tokenUsage,
+		TurnDiff:        sv.turnDiff,
+		Goal:            cloneThreadGoal(sv.goal),
+		Warnings:        slices.Clone(sv.warnings),
+		ModelReroute:    sv.modelReroute,
 	}
+}
+
+func answeredInputsFromView(sv *agentSessionView) []agentsvc.AnsweredInputRecord {
+	if sv == nil || len(sv.disclosures.answeredUserInputs) == 0 {
+		return nil
+	}
+	out := make([]agentsvc.AnsweredInputRecord, 0, len(sv.disclosures.answeredUserInputs))
+	for id, rec := range sv.disclosures.answeredUserInputs {
+		var atMs int64
+		if !rec.At.IsZero() {
+			atMs = rec.At.UnixMilli()
+		}
+		var qsCopy []agentsvc.PendingQuestion
+		if len(rec.Questions) > 0 {
+			qsCopy = make([]agentsvc.PendingQuestion, len(rec.Questions))
+			for i, q := range rec.Questions {
+				qCopy := q
+				if len(q.Options) > 0 {
+					qCopy.Options = slices.Clone(q.Options)
+				}
+				qsCopy[i] = qCopy
+			}
+		}
+		var ansCopy map[string][]string
+		if len(rec.Answers) > 0 {
+			ansCopy = make(map[string][]string, len(rec.Answers))
+			for k, vals := range rec.Answers {
+				ansCopy[k] = slices.Clone(vals)
+			}
+		}
+		out = append(out, agentsvc.AnsweredInputRecord{
+			ID:        id,
+			TurnID:    rec.TurnID,
+			AtMs:      atMs,
+			Questions: qsCopy,
+			Answers:   ansCopy,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].AtMs != out[j].AtMs {
+			return out[i].AtMs < out[j].AtMs
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
 }
 
 func turnItemFromRenderItem(ri *agentRenderItem) agentsvc.TurnItem {

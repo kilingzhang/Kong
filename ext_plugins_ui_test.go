@@ -34,17 +34,17 @@ import (
 	"kong/internal/testpreview"
 )
 
-type ryugiUIFixtureFile struct {
+type artideckUIFixtureFile struct {
 	mode int64
 	body string
 }
 
-func buildMockUpstreamRyugiTarballForUI(t *testing.T, version string) []byte {
+func buildMockUpstreamArtideckTarballForUI(t *testing.T, version string) []byte {
 	t.Helper()
-	return buildRyugiUITarball(t, "Innei-ryugi-ui1234/", map[string]ryugiUIFixtureFile{
+	return buildArtideckUITarball(t, "Innei-artideck-ui1234/", map[string]artideckUIFixtureFile{
 		"LICENSE": {
 			mode: 0o644,
-			body: "Ryugi License 1.0\nCopyright (c) 2026 Innei\nExhibit B: MIT upstream.\n",
+			body: "Artideck License 1.1\nCopyright (c) 2026 Innei\nExhibit B: MIT upstream.\n",
 		},
 		".claude-plugin/plugin.json": {
 			mode: 0o644,
@@ -87,7 +87,7 @@ if (require("node:fs").existsSync(cli)) require(cli);
 	})
 }
 
-func buildRyugiUITarball(t *testing.T, prefix string, files map[string]ryugiUIFixtureFile) []byte {
+func buildArtideckUITarball(t *testing.T, prefix string, files map[string]artideckUIFixtureFile) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gzw := gzip.NewWriter(&buf)
@@ -116,11 +116,11 @@ func buildRyugiUITarball(t *testing.T, prefix string, files map[string]ryugiUIFi
 	return buf.Bytes()
 }
 
-func startMockRyugiRegistryForUI(t *testing.T, version string) *httptest.Server {
+func startMockArtideckRegistryForUI(t *testing.T, version string) *httptest.Server {
 	t.Helper()
-	tarBytes := buildMockUpstreamRyugiTarballForUI(t, version)
-	runtimeFixture := buildRyugiUITarball(t, "package/", map[string]ryugiUIFixtureFile{
-		"package.json": {0o644, fmt.Sprintf(`{"name":"ryugi-artifacts","version":%q}`, version)},
+	tarBytes := buildMockUpstreamArtideckTarballForUI(t, version)
+	runtimeFixture := buildArtideckUITarball(t, "package/", map[string]artideckUIFixtureFile{
+		"package.json": {0o644, fmt.Sprintf(`{"name":"artideck","version":%q}`, version)},
 		"dist/cli.cjs": {0o644, fmt.Sprintf(`const fs = require("node:fs");
 const version = %q;
 const args = process.argv.slice(2);
@@ -151,8 +151,8 @@ console.log(JSON.stringify({schema: "ryugi.cli/v1", command, outcome: "success",
 		case "/tarball/" + version:
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(tarBytes)
-		case "/ryugi-artifacts/latest":
-			_, _ = fmt.Fprintf(w, `{"name":"ryugi-artifacts","version":%q,"dist":{"tarball":%q,"integrity":%q}}`,
+		case "/artideck/latest":
+			_, _ = fmt.Fprintf(w, `{"name":"artideck","version":%q,"dist":{"tarball":%q,"integrity":%q}}`,
 				version, srv.URL+"/runtime/"+version, "sha512-"+base64.StdEncoding.EncodeToString(runtimeDigest[:]))
 		case "/runtime/" + version:
 			_, _ = w.Write(runtimeFixture)
@@ -297,9 +297,9 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 		t.Skip("unix socket test")
 	}
 
-	ghSrv := startMockRyugiRegistryForUI(t, "1.102.9")
-	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", ghSrv.URL)
-	t.Setenv("KONG_RYUGI_NPM_REGISTRY_URL", ghSrv.URL)
+	ghSrv := startMockArtideckRegistryForUI(t, "1.102.9")
+	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", ghSrv.URL)
+	t.Setenv("KONG_ARTIDECK_NPM_REGISTRY_URL", ghSrv.URL)
 
 	_, cli, _, cleanup := startIsolatedTestKongd(t)
 	defer cleanup()
@@ -309,15 +309,15 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 
 	var instOut kongd.PluginInstallOutput
 	if _, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{
-		ID:          "ryugi",
-		Source:      "ryugi",
+		ID:          "artideck",
+		Source:      "artideck",
 		AutoGrant:   true,
 		SkipPrewarm: true,
 	}, &instOut); err != nil {
 		t.Fatalf("plugin.install: %v", err)
 	}
 
-	// Start mock Ryugi Hub HTTP+WebSocket server and separate Artboard HTTP server.
+	// Start mock Artideck Hub HTTP+WebSocket server and separate Artboard HTTP server.
 	var hubOrigin, boardOrigin string
 	var submissions atomic.Int32
 	hubBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -381,7 +381,7 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 
 	var ticketOut kongd.PluginIssueViewTicketOutput
 	if _, err := cli.Call(ctx, "plugin.view_ticket", kongd.PluginIssueViewTicketInput{
-		PluginID:    "ryugi",
+		PluginID:    "artideck",
 		ProjectRoot: projRoot,
 		RouteKind:   "hub",
 		Subpath:     "document/arch-spec",
@@ -393,11 +393,11 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 	defer bridge.ClosePlugin("")
 
 	resolveClient := func(_ string) *kongd.Client { return cli }
-	hubURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, kongd.PluginIssueViewTicketInput{PluginID: "ryugi", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "document/arch-spec"}, ticketOut)
+	hubURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, kongd.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "document/arch-spec"}, ticketOut)
 	if err != nil {
 		t.Fatalf("ensureOriginURL(hub): %v", err)
 	}
-	boardURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, kongd.PluginIssueViewTicketInput{PluginID: "ryugi", ProjectRoot: projRoot, RouteKind: "board", Subpath: "canvas-1"}, ticketOut)
+	boardURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, kongd.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "board", Subpath: "canvas-1"}, ticketOut)
 	if err != nil {
 		t.Fatalf("ensureOriginURL(board): %v", err)
 	}
@@ -408,7 +408,7 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 		t.Fatalf("expected distinct RFC 6454 origins for Hub vs Board, both bound to %s", uHub.Host)
 	}
 
-	// 1. Kong's control API is blocked while Ryugi can load the artboard metadata.
+	// 1. Kong's control API is blocked while Artideck can load the artboard metadata.
 	apiResp, err := http.Get("http://" + uHub.Host + "/api/control")
 	if err != nil {
 		t.Fatalf("GET /api/control: %v", err)
@@ -423,7 +423,7 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 	}
 	defer metaResp.Body.Close()
 	if metaResp.StatusCode != http.StatusOK {
-		t.Fatalf("Ryugi artboard bootstrap API returned %d", metaResp.StatusCode)
+		t.Fatalf("Artideck artboard bootstrap API returned %d", metaResp.StatusCode)
 	}
 	var meta struct {
 		BoardPort int
@@ -438,7 +438,7 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 	}
 
 	// Idle reviews renew their credentials before forwarding the user's write.
-	bridgeKey := [3]string{localServerID, "ryugi", projRoot}
+	bridgeKey := [3]string{localServerID, "artideck", projRoot}
 	bridge.ExpireTicketForTest(bridgeKey, "expired", time.Now().Add(-time.Minute).UnixMilli())
 	resSubmit, err := http.Post("http://"+uHub.Host+"/api/review", "application/json", strings.NewReader("{}"))
 	if err != nil {
@@ -481,7 +481,7 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial bridge for websocket: %v", err)
 	}
-	wsReq := "GET /ws HTTP/1.1\r\nHost: " + uHub.Host + "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nhello-ryugi\n"
+	wsReq := "GET /ws HTTP/1.1\r\nHost: " + uHub.Host + "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nhello-artideck\n"
 	if _, err := wsConn.Write([]byte(wsReq)); err != nil {
 		_ = wsConn.Close()
 		t.Fatal(err)
@@ -500,12 +500,12 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 	}
 	echoLine, err := br.ReadString('\n')
 	_ = wsConn.Close()
-	if err != nil || strings.TrimSpace(echoLine) != "ws-ack:hello-ryugi" {
-		t.Fatalf("expected ws-ack:hello-ryugi, got %q (err=%v)", echoLine, err)
+	if err != nil || strings.TrimSpace(echoLine) != "ws-ack:hello-artideck" {
+		t.Fatalf("expected ws-ack:hello-artideck, got %q (err=%v)", echoLine, err)
 	}
 
 	// 4. Verify ClosePlugin tears down both loopback ports immediately (zero idle ports).
-	bridge.ClosePlugin("ryugi")
+	bridge.ClosePlugin("artideck")
 	if c, dErr := net.DialTimeout("tcp", uHub.Host, 150*time.Millisecond); dErr == nil {
 		_ = c.Close()
 		t.Fatalf("expected hub loopback listener %s to be closed after ClosePlugin", uHub.Host)
@@ -521,9 +521,9 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 		t.Skip("POSIX shell test")
 	}
 
-	ghSrv := startMockRyugiRegistryForUI(t, "1.102.9")
-	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", ghSrv.URL)
-	t.Setenv("KONG_RYUGI_NPM_REGISTRY_URL", ghSrv.URL)
+	ghSrv := startMockArtideckRegistryForUI(t, "1.102.9")
+	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", ghSrv.URL)
+	t.Setenv("KONG_ARTIDECK_NPM_REGISTRY_URL", ghSrv.URL)
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 
 	_, cli, stateDir, cleanup := startIsolatedTestKongd(t)
@@ -580,19 +580,19 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 	drain()
 	tt.Frame()
 
-	for _, want := range []string{"Extension Plugins", "Ryugi", "Install"} {
+	for _, want := range []string{"Extension Plugins", "Artideck", "Install"} {
 		if !tt.HasText(want) {
-			t.Fatalf("missing uninstalled Ryugi text %q in Settings -> Plugins & Tools; texts=%v", want, tt.Texts())
+			t.Fatalf("missing uninstalled Artideck text %q in Settings -> Plugins & Tools; texts=%v", want, tt.Texts())
 		}
 	}
 	for _, label := range tt.Texts() {
 		if label == "v1.102.9" || label == "v" {
-			t.Fatalf("uninstalled Ryugi advertised version %q", label)
+			t.Fatalf("uninstalled Artideck advertised version %q", label)
 		}
 	}
-	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-uninstalled-en")
+	maybeSaveUISnapshot(t, tt, "settings-integrations-artideck-uninstalled-en")
 
-	// Click Install -> installs official Ryugi bundle into isolated StateDir, then drill into Manage subpage.
+	// Click Install -> installs official Artideck bundle into isolated StateDir, then drill into Manage subpage.
 	click(t, tt, "Install")
 	pumpUntil(25*time.Second, func() bool {
 		return tt.HasText("Manage")
@@ -604,7 +604,7 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 			tt.HasText("Diagnostics") && tt.HasText("Uninstall") && tt.HasText("Bundled runtime v1.102.9") &&
 			tt.HasText("by Innei")
 	})
-	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-installed-en")
+	maybeSaveUISnapshot(t, tt, "settings-integrations-artideck-installed-en")
 
 	// Run Diagnostics -> verifies manifest, cli_shim, claude_view, hosts_config checks appear.
 	click(t, tt, "Diagnostics")
@@ -616,14 +616,14 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
 	for _, wantZH := range []string{
-		"插件与工具", "Ryugi", "作者：Innei", "工作流模式", "全套工程流程（全部 10 个 Skill）",
+		"插件与工具", "Artideck", "作者：Innei", "工作流模式", "全套工程流程（全部 10 个 Skill）",
 		"新产物展示方式", "在会话中预览", "运行自检", "卸载",
 	} {
 		if !tt.HasText(wantZH) {
 			t.Fatalf("missing zh-Hans text %q; texts=%v", wantZH, tt.Texts())
 		}
 	}
-	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-installed-zh")
+	maybeSaveUISnapshot(t, tt, "settings-integrations-artideck-installed-zh")
 
 	// Switch back to English and perform zero-residue Full Uninstall.
 	a.prefs.Interface.Language = "en"
@@ -638,15 +638,17 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 		return tt.HasText("Install") && !tt.HasText("Workflow Mode")
 	})
 
-	if _, err := os.Stat(filepath.Join(stateDir, "extensions", "ryugi")); !os.IsNotExist(err) {
-		t.Fatalf("expected extensions/ryugi directory to be purged, stat err=%v", err)
+	if _, err := os.Stat(filepath.Join(stateDir, "extensions", "artideck")); !os.IsNotExist(err) {
+		t.Fatalf("expected extensions/artideck directory to be purged, stat err=%v", err)
 	}
-	if _, err := os.Stat(filepath.Join(stateDir, "bin", "ryugi")); !os.IsNotExist(err) {
-		t.Fatalf("expected bin/ryugi shim to be purged, stat err=%v", err)
+	for _, shimName := range []string{"artideck", "adeck", "ryugi"} {
+		if _, err := os.Stat(filepath.Join(stateDir, "bin", shimName)); !os.IsNotExist(err) {
+			t.Fatalf("expected bin/%s shim to be purged, stat err=%v", shimName, err)
+		}
 	}
 }
 
-func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
+func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	srv, cli, _, cleanup := startIsolatedTestKongd(t)
 	defer cleanup()
@@ -654,12 +656,12 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	tt := testpreview.NewTester(t, a.settingsView, 960, 1680)
 	click(t, tt, "Plugins & Tools")
-	a.settings.navigateSubpage("plugin_ryugi")
+	a.settings.navigateSubpage("plugin_artideck")
 	setStatus := func(state, detail string) {
 		t.Helper()
 		ext := kongd.ExtensionStatusInfo{
 			Record: kongd.ExtensionRecord{
-				ID:             "ryugi",
+				ID:             "artideck",
 				CurrentVersion: "1.102.9+artifacts.2.4.0",
 				Enabled:        true,
 				Source:         "official_catalog",
@@ -675,28 +677,28 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 		t.Helper()
 		for _, label := range want {
 			if !tt.HasText(label) {
-				t.Fatalf("missing %q in Ryugi settings; texts=%v", label, tt.Texts())
+				t.Fatalf("missing %q in Artideck settings; texts=%v", label, tt.Texts())
 			}
 		}
 	}
 
 	setStatus("waiting_for_idle", "")
-	mustHave("v1.102.9", "Bundled runtime v2.4.0", "Waiting for Ryugi activity to finish before updating",
+	mustHave("v1.102.9", "Bundled runtime v2.4.0", "Waiting for Artideck activity to finish before updating",
 		"Force Restart & Update")
 	if tt.HasText("Restore Previous Plugin and Runtime") {
-		t.Fatal("rollback button should not appear in Ryugi settings")
+		t.Fatal("rollback button should not appear in Artideck settings")
 	}
 	if tt.HasText("Check for Updates") {
 		t.Fatal("waiting_for_idle should show Force Restart & Update instead of Check for Updates")
 	}
 	if tt.HasText("v1.102.9+artifacts.2.4.0") {
-		t.Fatal("storage version appeared in Ryugi settings")
+		t.Fatal("storage version appeared in Artideck settings")
 	}
-	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-update-waiting-en")
+	maybeSaveUISnapshot(t, tt, "settings-integrations-artideck-update-waiting-en")
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
-	mustHave("内置运行时 v2.4.0", "正在等待 Ryugi 完成当前活动，随后自动更新", "强制重启更新")
-	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-update-waiting-zh")
+	mustHave("内置运行时 v2.4.0", "正在等待 Artideck 完成当前活动，随后自动更新", "强制重启更新")
+	maybeSaveUISnapshot(t, tt, "settings-integrations-artideck-update-waiting-zh")
 	a.prefs.Interface.Language = "en"
 	tt.Frame()
 
@@ -714,23 +716,23 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	tt.Frame()
 	mustHave("内置运行时 v2.4.0", "更新失败", "检查更新", "强制重启更新")
 	if tt.HasText("恢复上一版插件和运行时") {
-		t.Fatal("rollback button should not appear in localized Ryugi settings")
+		t.Fatal("rollback button should not appear in localized Artideck settings")
 	}
-	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-update-failed-zh")
+	maybeSaveUISnapshot(t, tt, "settings-integrations-artideck-update-failed-zh")
 
 	a.prefs.Interface.Language = "en"
-	ext, _ := a.installedExtensionByID("ryugi")
+	ext, _ := a.installedExtensionByID("artideck")
 	ext.Record.Enabled = false
 	a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{ext}, nil)
 	tt.Frame()
-	mustHave("Enable Ryugi to check for updates")
+	mustHave("Enable Artideck to check for updates")
 
 	setStatus("current", "")
 	a.server.client = cli
 	called := make(chan kongd.PluginCheckUpdateInput, 2)
 	completed := make(chan func(), 2)
 	a.subsystems.extUI.dispatchMain = func(fn func()) { completed <- fn }
-	updated, _ := a.installedExtensionByID("ryugi")
+	updated, _ := a.installedExtensionByID("artideck")
 	updated.UpdateState = "updated"
 	srv.RegisterMethod("plugin.check_update", "Check for an update", true, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
 		var in kongd.PluginCheckUpdateInput
@@ -747,8 +749,8 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	mustHave("Checking for updates…")
 	select {
 	case req := <-called:
-		if req.ID != "ryugi" || req.Force {
-			t.Fatalf("checked extension %+v, want ryugi with force=false", req)
+		if req.ID != "artideck" || req.Force {
+			t.Fatalf("checked extension %+v, want artideck with force=false", req)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("manual update check RPC did not arrive")
@@ -768,8 +770,8 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	mustHave("Installing update…")
 	select {
 	case req := <-called:
-		if req.ID != "ryugi" || !req.Force {
-			t.Fatalf("forced update sent %+v, want ryugi with force=true", req)
+		if req.ID != "artideck" || !req.Force {
+			t.Fatalf("forced update sent %+v, want artideck with force=true", req)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("forced update RPC did not arrive")
@@ -783,7 +785,7 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	tt.Frame()
 	mustHave("Update installed")
 
-	// When an update changes Ryugi's runtime version while a preview tab is open,
+	// When an update changes Artideck's runtime version while a preview tab is open,
 	// applyExtensionsSnapshot must automatically reload the preview with a fresh ticket.
 	reloadedTickets := make(chan kongd.PluginIssueViewTicketInput, 1)
 	srv.RegisterMethod("plugin.view_ticket", "Issue refreshed ticket", false, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
@@ -796,21 +798,21 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	})
 	preview := &extensionArtifactPreview{
 		serverID: localServerID,
-		card:     agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: "/tmp/demo"},
+		card:     agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: "/tmp/demo"},
 	}
 	a.subsystems.extUI.actionWindows = map[extensionActionWindowKey]*rightPanelSurface{
-		{pluginID: "ryugi", actionID: "home"}: {
+		{pluginID: "artideck", actionID: "home"}: {
 			Kind:             rpKindBrowser,
-			Title:            "Ryugi",
+			Title:            "Artideck",
 			BrowserURL:       "http://127.0.0.1:41234/",
-			SidebarAction:    &kongd.ExtensionSidebarAction{ID: "home", Label: "Ryugi", RouteKind: "hub"},
+			SidebarAction:    &kongd.ExtensionSidebarAction{ID: "home", Label: "Artideck", RouteKind: "hub"},
 			ExtensionPreview: preview,
 		},
 	}
 	upgraded := updated
 	upgraded.Manifest = &kongd.ExtensionManifest{
 		UI: &kongd.ExtensionUISpec{
-			SidebarActions: []kongd.ExtensionSidebarAction{{ID: "home", Label: "Ryugi", RouteKind: "hub"}},
+			SidebarActions: []kongd.ExtensionSidebarAction{{ID: "home", Label: "Artideck", RouteKind: "hub"}},
 		},
 	}
 	upgraded.Record.CurrentVersion = "1.102.9+artifacts.2.5.0"
@@ -818,11 +820,11 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{upgraded}, nil)
 	select {
 	case req := <-reloadedTickets:
-		if req.PluginID != "ryugi" || req.SidebarActionID != "home" {
+		if req.PluginID != "artideck" || req.SidebarActionID != "home" {
 			t.Fatalf("unexpected preview reload ticket request: %+v", req)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("open Ryugi preview was not reloaded after runtime update")
+		t.Fatal("open Artideck preview was not reloaded after runtime update")
 	}
 	select {
 	case finish := <-completed:
@@ -830,7 +832,7 @@ func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("preview reload did not finish")
 	}
-	a.subsystems.extUI.bridge.ClosePlugin("ryugi")
+	a.subsystems.extUI.bridge.ClosePlugin("artideck")
 }
 
 func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
@@ -863,9 +865,9 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 	nowMs := tt.Now().UnixMilli()
 
 	artMeta := &agentsvc.ArtifactCardMeta{
-		ID:           "art-ryugi-artboard-arch-flow",
-		PluginID:     "ryugi",
-		PluginName:   "Ryugi",
+		ID:           "art-artideck-artboard-arch-flow",
+		PluginID:     "artideck",
+		PluginName:   "Artideck",
 		Kind:         "artboard",
 		Slug:         "arch-flow",
 		Title:        "System Architecture Artboard",
@@ -873,17 +875,17 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 		Status:       "review_requested",
 		ProjectID:    projID,
 		ProjectRoot:  projRoot,
-		PreviewRoute: "/ext/ryugi/hub/artboard/arch-flow",
-		BoardRoute:   "/ext/ryugi/board/arch-flow",
+		PreviewRoute: "/ext/artideck/hub/artboard/arch-flow",
+		BoardRoute:   "/ext/artideck/board/arch-flow",
 		CreatedAtMs:  nowMs,
 		UpdatedAtMs:  nowMs,
 	}
 	evMeta := &agentsvc.ExtensionEventMeta{
 		EventID:    "extevt-1",
-		PluginID:   "ryugi",
-		PluginName: "Ryugi",
+		PluginID:   "artideck",
+		PluginName: "Artideck",
 		EventType:  "comment_batch",
-		Title:      "Ryugi: artboard/arch-flow (comment_batch)",
+		Title:      "Artideck: artboard/arch-flow (comment_batch)",
 		Body:       "Comment 1: Split gateway from auth worker\nComment 2: Highlight Redis failover edge",
 		SessionID:  sessID,
 		Artifact:   artMeta,
@@ -906,7 +908,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 			ID:          "th-1",
 			TurnID:      "turn-1",
 			Kind:        "thought",
-			Text:        "Designing service boundaries before creating the Ryugi artboard.",
+			Text:        "Designing service boundaries before creating the Artideck artboard.",
 			Completed:   true,
 			Status:      "completed",
 			StartedAtMs: nowMs - 3000,
@@ -934,14 +936,14 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 	}
 	sv.contentSeq++
 	tt.Frame()
-	maybeSaveUISnapshot(t, tt, "timeline-ryugi-artifact-and-event-cards")
+	maybeSaveUISnapshot(t, tt, "timeline-artideck-artifact-and-event-cards")
 
 	for _, want := range []string{
-		"Ryugi · Artboard",
+		"Artideck · Artboard",
 		"System Architecture Artboard",
 		"Interactive multi-service topology",
 		"Open Preview",
-		"Ryugi: artboard/arch-flow (comment_batch)",
+		"Artideck: artboard/arch-flow (comment_batch)",
 		"Comment 1: Split gateway from auth worker\nComment 2: Highlight Redis failover edge",
 	} {
 		if !tt.HasText(want) {
@@ -952,7 +954,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 	// Verify strict chronological vertical order: user < artifact card < extension review event card.
 	userRect, okUser := tt.Find("Draw the system architecture on an interactive artboard.")
 	artRect, okArt := tt.Find("System Architecture Artboard")
-	evtRect, okEvt := tt.Find("Ryugi: artboard/arch-flow (comment_batch)")
+	evtRect, okEvt := tt.Find("Artideck: artboard/arch-flow (comment_batch)")
 	if !okUser || !okArt || !okEvt {
 		t.Fatalf("expected user (%v), artifact (%v), and event (%v) cards to have layout bounds", okUser, okArt, okEvt)
 	}
@@ -969,28 +971,28 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 		for _, s := range rp.surfaces {
 			if s.ID == surfID {
 				s.Title = artMeta.Title
-				s.RelPath = "ext:ryugi"
+				s.RelPath = "ext:artideck"
 			}
 		}
 	}
 	a.applyExtensionsSnapshot(nil, kongd.BuiltInExtensionCatalog())
 	for _, rp := range a.paneMaps.rightPanels {
 		for _, s := range rp.surfaces {
-			if strings.Contains(s.RelPath, "ext:ryugi") {
-				t.Fatalf("expected disabling/uninstalling ryugi to close Right Panel tab %q", s.ID)
+			if strings.Contains(s.RelPath, "ext:artideck") {
+				t.Fatalf("expected disabling/uninstalling artideck to close Right Panel tab %q", s.ID)
 			}
 		}
 	}
 }
 
-func TestRyugiPreviewReopensExistingTab(t *testing.T) {
-	registry := startMockRyugiRegistryForUI(t, "1.102.9")
-	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", registry.URL)
+func TestArtideckPreviewReopensExistingTab(t *testing.T) {
+	registry := startMockArtideckRegistryForUI(t, "1.102.9")
+	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", registry.URL)
 	_, cli, _, cleanup := startIsolatedTestKongd(t)
 	defer cleanup()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{ID: "ryugi", AutoGrant: true, SkipPrewarm: true}, nil); err != nil {
+	if _, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{ID: "artideck", AutoGrant: true, SkipPrewarm: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	a := newApp()
@@ -1000,14 +1002,14 @@ func TestRyugiPreviewReopensExistingTab(t *testing.T) {
 	updates := make(chan func(), 4)
 	a.subsystems.extUI.dispatchMain = func(fn func()) { updates <- fn }
 	anchor := a.ensureLayout().activeWindow().FocusedBlockID
-	card := agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "artboard", Slug: "settings-page", Title: "Settings artboard", ProjectRoot: t.TempDir()}
+	card := agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "artboard", Slug: "settings-page", Title: "Settings artboard", ProjectRoot: t.TempDir()}
 	for range 2 {
 		a.openExtensionArtifactPreview(anchor, localServerID, card)
 		select {
 		case update := <-updates:
 			update()
 		case <-ctx.Done():
-			t.Fatal("timed out opening Ryugi preview")
+			t.Fatal("timed out opening Artideck preview")
 		}
 	}
 	var tabs []*rightPanelSurface
@@ -1015,7 +1017,7 @@ func TestRyugiPreviewReopensExistingTab(t *testing.T) {
 		tabs = append(tabs, rp.surfaces...)
 	}
 	if len(tabs) != 1 || tabs[0].Title != card.Title {
-		t.Fatalf("opening the same Ryugi preview twice created %d tabs", len(tabs))
+		t.Fatalf("opening the same Artideck preview twice created %d tabs", len(tabs))
 	}
 	tab := tabs[0]
 	bridgeKey := [3]string{localServerID, card.PluginID, card.ProjectRoot}
@@ -1029,7 +1031,7 @@ func TestRyugiPreviewReopensExistingTab(t *testing.T) {
 	case update := <-updates:
 		update()
 	case <-ctx.Done():
-		t.Fatal("timed out reloading Ryugi preview")
+		t.Fatal("timed out reloading Artideck preview")
 	}
 	afterTicket := a.subsystems.extUI.bridge.TicketFor(bridgeKey)
 	if afterTicket == beforeTicket || tab.BrowserURL != beforeURL || tab.BrowserErr != "" || tab.BrowserRefreshing {
@@ -1037,7 +1039,7 @@ func TestRyugiPreviewReopensExistingTab(t *testing.T) {
 	}
 }
 
-func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
+func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 	srv, cli, _, cleanup := startIsolatedTestKongd(t)
 	defer cleanup()
 	requests := make(chan kongd.PluginIssueViewTicketInput, 4)
@@ -1077,7 +1079,7 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			a.compactNavB.platformDesktopOverride = &desktop
 			a.prefs.Interface.Language = "en"
 			a.motion = int(motionOff)
-			const serverID = "ryugi-remote-test"
+			const serverID = "artideck-remote-test"
 			a.gw.nodes[serverID] = &meshNodeState{serverConnState: serverConnState{client: cli, connected: true}}
 			defer a.subsystems.extUI.bridge.ClosePlugin("")
 			updates := make(chan func(), 4)
@@ -1106,7 +1108,7 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			sv.contentSeq++
 			tt.SetWindowHidden(true)
 			tt.Frame()
-			for _, page := range a.subsystems.extUI.inlineRyugi.previews {
+			for _, page := range a.subsystems.extUI.inlineArtideck.previews {
 				if page.surface.BrowserRefreshing || page.surface.BrowserURL != "" {
 					t.Fatal("hidden window automatically loaded the review")
 				}
@@ -1119,7 +1121,7 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 				case update := <-updates:
 					update()
 				case <-time.After(5 * time.Second):
-					t.Fatal("Ryugi preview did not finish")
+					t.Fatal("Artideck preview did not finish")
 				}
 				select {
 				case in := <-requests:
@@ -1132,11 +1134,11 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 				tt.Frame()
 			}
 			waitForPreview()
-			if len(a.subsystems.extUI.inlineRyugi.previews) != 1 {
-				t.Fatalf("expected one legacy inline preview, got %d", len(a.subsystems.extUI.inlineRyugi.previews))
+			if len(a.subsystems.extUI.inlineArtideck.previews) != 1 {
+				t.Fatalf("expected one legacy inline preview, got %d", len(a.subsystems.extUI.inlineArtideck.previews))
 			}
-			var page *inlineRyugiPreview
-			for _, page = range a.subsystems.extUI.inlineRyugi.previews {
+			var page *inlineArtideckPreview
+			for _, page = range a.subsystems.extUI.inlineArtideck.previews {
 			}
 			tab := page.surface
 			if page.hosted() || tab.ExtensionPreview.serverID != serverID || tab.BrowserErr != "" ||
@@ -1146,7 +1148,7 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			click(t, tt, "Collapse Preview")
 			link, ok := tt.AccessByRole(ui.RoleLink, legacyURL)
 			if !ok || link.Offscreen {
-				t.Fatalf("missing legacy Ryugi link, texts=%v", tt.Texts())
+				t.Fatalf("missing legacy Artideck link, texts=%v", tt.Texts())
 			}
 			tt.ClickAt(link.Bounds.X+link.Bounds.W/2, link.Bounds.Y+link.Bounds.H/2)
 			click(t, tt, "Open Larger Preview")
@@ -1174,11 +1176,11 @@ func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			if desktop {
 				a.closeRightPanelSurface(page.rightPanelID, a.paneMaps.rightPanels[page.rightPanelID], tab.ID)
 			} else {
-				maybeSaveUISnapshot(t, tt, "ryugi-mobile-preview")
+				maybeSaveUISnapshot(t, tt, "artideck-mobile-preview")
 				click(t, tt, "Back")
 			}
 			tt.Frame()
-			if page.hosted() || a.subsystems.extUI.inlineRyugi.previews[page.key] != page || !tt.HasText("Open this review") {
+			if page.hosted() || a.subsystems.extUI.inlineArtideck.previews[page.key] != page || !tt.HasText("Open this review") {
 				t.Fatalf("closing the larger view did not return the page to the chat, texts=%v", tt.Texts())
 			}
 		})
@@ -1206,7 +1208,7 @@ func TestExtensionsChangedInvalidatesClientSkillsCache(t *testing.T) {
 	snapBytes, err := json.Marshal(kongd.PluginCatalogOutput{
 		Extensions: []kongd.ExtensionStatusInfo{{
 			Record: kongd.ExtensionRecord{
-				ID:       "ryugi",
+				ID:       "artideck",
 				Enabled:  true,
 				State:    kongd.ExtStateActive,
 				Settings: map[string]string{"skills_profile": "artifacts_only"},
@@ -1258,7 +1260,7 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 	}
 	ext := kongd.ExtensionStatusInfo{
 		Record: kongd.ExtensionRecord{
-			ID:             "ryugi",
+			ID:             "artideck",
 			CurrentVersion: "1.105.3-kong.1",
 			Enabled:        true,
 			State:          kongd.ExtStateActive,
@@ -1285,11 +1287,11 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 		return kongd.PluginCatalogOutput{Extensions: []kongd.ExtensionStatusInfo{ext}}, nil
 	})
 
-	a.configureTargetExtensionSetting("ryugi", "skills_profile", "artifacts_only")
+	a.configureTargetExtensionSetting("artideck", "skills_profile", "artifacts_only")
 
 	// Before the RPC even returns, cached UI setting and client skills cache must update immediately,
 	// without putting the card into a blocking "Working..." busy state.
-	gotExt, ok := a.installedExtensionByID("ryugi")
+	gotExt, ok := a.installedExtensionByID("artideck")
 	if !ok || gotExt.Record.Settings["skills_profile"] != "artifacts_only" {
 		t.Fatalf("expected optimistic skills_profile=artifacts_only, got %+v", gotExt.Record.Settings)
 	}
@@ -1302,7 +1304,7 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 
 	select {
 	case req := <-configured:
-		if req.ID != "ryugi" || req.Settings["skills_profile"] != "artifacts_only" {
+		if req.ID != "artideck" || req.Settings["skills_profile"] != "artifacts_only" {
 			t.Fatalf("unexpected plugin.configure payload: %+v", req)
 		}
 	case <-time.After(5 * time.Second):

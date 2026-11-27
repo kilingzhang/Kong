@@ -21,11 +21,16 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("KONG_CODEX_PURE_PATH", "1")
+	t.Setenv("PATH", "/usr/bin:/bin")
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
+	a.applyAntigravityStatus(localServerID, agentsvc.AntigravityStatus{Installed: false})
+	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{Driver: agentsvc.EngineAntigravity, Installed: false})
 
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
@@ -110,11 +115,14 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	tt.ClickAt(drill.Bounds.X+drill.Bounds.W/2, drill.Bounds.Y+drill.Bounds.H/2)
 	tt.Frame()
 
-	// Verify all 3 agents appear in Left Rail.
-	for _, want := range []string{"Codex", "Claude Code", "Antigravity"} {
+	// Verify installed agents appear in Left Rail and uninstalled Antigravity stays hidden.
+	for _, want := range []string{"Codex", "Claude Code"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing agent %q in Stage 2 picker, texts=%v", want, tt.Texts())
 		}
+	}
+	if tt.HasText("Antigravity") {
+		t.Fatalf("expected uninstalled Antigravity to be hidden in Stage 2 picker, texts=%v", tt.Texts())
 	}
 
 	// 2. Click Claude Code in Left Rail -> displays probed Claude models.
@@ -470,6 +478,9 @@ func TestClaudeExecutionProfilesPopoverExtras(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("KONG_CODEX_PURE_PATH", "1")
+	t.Setenv("PATH", "/usr/bin:/bin")
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"

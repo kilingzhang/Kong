@@ -236,7 +236,7 @@ func (a *app) applyMeshNodesSnapshotWithOptions(nodes []kongd.MeshNodeSummary, d
 		} else {
 			a.reattachDisconnectedSessionsForServer(tr.id, tr.sameEpoch)
 		}
-		if a.hasOpenPaneForServer(tr.id) {
+		if !deferAttach && a.hasOpenPaneForServer(tr.id) {
 			a.ensureModelCatalogsForServerAsync(tr.id)
 		}
 	}
@@ -259,6 +259,7 @@ func (a *app) applyBootstrapSnapshot(boot kongd.BootstrapOutput) {
 	if boot.NodeConfig != nil {
 		hid := strings.TrimSpace(boot.ServerStatus.HostID)
 		a.storeNodeConfig(hid, *boot.NodeConfig)
+		a.prefs.Interface.FavoriteModels = slices.Clone(boot.NodeConfig.Integrations.FavoriteModels)
 		if a.isDesktopPlatform() {
 			a.applyLocalNodeOnboarding(*boot.NodeConfig)
 		}

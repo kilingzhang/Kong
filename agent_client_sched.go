@@ -206,7 +206,7 @@ func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentsvc
 		return
 	}
 	blk := a.findChatBlockForSession(ev.SessionID)
-	if blk == nil || !a.inlineRyugiBlockVisible(blk.ID) {
+	if blk == nil || !a.inlineArtideckBlockVisible(blk.ID) {
 		return
 	}
 	serverID := a.blockWorkspaceServerID(blk)
@@ -214,17 +214,18 @@ func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentsvc
 	if serverID != localServerID {
 		installed = a.remoteDeviceSettings(serverID).extCatalogState.extensions
 	}
+	cardPluginID := agentsvc.CanonicalArtideckPluginID(card.PluginID)
 	for _, ext := range installed {
-		if ext.Record.ID != card.PluginID || ext.Record.EffectiveSetting(card.ProjectID, "open_mode", "timeline_card_only") != "right_panel" {
+		if agentsvc.CanonicalArtideckPluginID(ext.Record.ID) != cardPluginID || ext.Record.EffectiveSetting(card.ProjectID, "open_mode", "timeline_card_only") != "right_panel" {
 			continue
 		}
-		if !isInlineRyugiArtifact(card) {
+		if !isInlineArtideckArtifact(card) {
 			a.openExtensionArtifactPreview(blk.ID, serverID, *card)
 			return
 		}
 		preview := a.extensionArtifactPreviewFor(blk.ID, serverID, *card)
-		page := a.ensureInlineRyugiPreview(preview, a.inlineRyugiArtifactKey(preview))
-		a.presentInlineRyugiPreview(blk.ID, page)
+		page := a.ensureInlineArtideckPreview(preview, a.inlineArtideckArtifactKey(preview))
+		a.presentInlineArtideckPreview(blk.ID, page)
 		return
 	}
 }

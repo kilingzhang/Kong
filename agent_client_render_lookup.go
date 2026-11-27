@@ -382,6 +382,7 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 				}
 				s.SettledAt = nil
 				s.HasUnread = false
+				s.ManualUnreadAt = 0
 			} else {
 				pendingBg := status == "idle" && (s.BackgroundTaskCount > 0 || s.BackgroundWakeupPending)
 				if track {
@@ -392,8 +393,10 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 				}
 				if status == "interrupted" || visibleActive || pendingBg {
 					s.HasUnread = false
+					s.ManualUnreadAt = 0
 				} else if (wasRunning || status == "error") && !s.IsHiddenChild() {
 					s.HasUnread = true
+					s.ManualUnreadAt = 0
 				}
 			}
 			break
@@ -418,26 +421,22 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 	a.syncMobileLiveActivity()
 }
 
-// setAgentSessionBackgroundState updates both the merged agent index and the
-// owning host's backing index snapshot so a concurrent rebuildMergedAgentIndex
-// triggered by another host cannot clobber background task counts from turn_completed.
-func (a *app) setAgentSessionBackgroundState(sessionID string, count int, wakeupPending bool) {
-	if sessionID == "" {
-		return
+// mutateAgentIndexSession applies fn to the matching session across both the
+// merged agent index and the owning host's backing index snapshot so concurrent
+// rebuildMergedAgentIndex calls from other hosts cannot clobber local updates.
+func (a *app) mutateAgentIndexSession(sessionID string, fn func(s *agentsvc.Session) bool) bool {
+	if a == nil || sessionID == "" || fn == nil {
+		return false
 	}
-	update := func(sessions []agentsvc.Session) {
+	update := func(sessions []agentsvc.Session) bool {
 		for i := range sessions {
 			if sessions[i].ID == sessionID {
-				sessions[i].BackgroundTaskCount = count
-				sessions[i].BackgroundWakeupPending = wakeupPending
-				if (count > 0 || wakeupPending) && sessions[i].Status == "idle" {
-					sessions[i].Status = "running"
-				}
-				break
+				return fn(&sessions[i])
 			}
 		}
+		return false
 	}
-	update(a.agent.index.Sessions)
+	changed := update(a.agent.index.Sessions)
 	ownerSID, _ := splitServerEntityID(sessionID)
 	a.gw.mu.Lock()
 	if ownerSID == localServerID {
@@ -446,6 +445,21 @@ func (a *app) setAgentSessionBackgroundState(sessionID string, count int, wakeup
 		update(st.agentIndex.Sessions)
 	}
 	a.gw.mu.Unlock()
+	return changed
+}
+
+// setAgentSessionBackgroundState updates both the merged agent index and the
+// owning host's backing index snapshot so a concurrent rebuildMergedAgentIndex
+// triggered by another host cannot clobber background task counts from turn_completed.
+func (a *app) setAgentSessionBackgroundState(sessionID string, count int, wakeupPending bool) {
+	a.mutateAgentIndexSession(sessionID, func(s *agentsvc.Session) bool {
+		s.BackgroundTaskCount = count
+		s.BackgroundWakeupPending = wakeupPending
+		if (count > 0 || wakeupPending) && s.Status == "idle" {
+			s.Status = "running"
+		}
+		return true
+	})
 }
 
 // reconcileAgentSessionRuntimeStatus aligns the merged and backing host index
@@ -488,6 +502,14 @@ func (a *app) reconcileAgentSessionRuntimeStatus(sessionID string, authoritative
 			}
 			if s.BackgroundTaskStalledSinceMs != authoritative.BackgroundTaskStalledSinceMs {
 				s.BackgroundTaskStalledSinceMs = authoritative.BackgroundTaskStalledSinceMs
+				changed = true
+			}
+			if s.PendingCount != authoritative.PendingCount {
+				s.PendingCount = authoritative.PendingCount
+				changed = true
+			}
+			if (authoritative.PendingApprovalCount > 0 || authoritative.PendingCount == 0) && s.PendingApprovalCount != authoritative.PendingApprovalCount {
+				s.PendingApprovalCount = authoritative.PendingApprovalCount
 				changed = true
 			}
 			if !authoritative.HasActiveWork() {
@@ -568,6 +590,7 @@ func (a *app) reconcileAgentServerConnected(bootIndex agentsvc.IndexSnapshot, sa
 		a.refreshIntegrationsRuntimesAsync()
 		a.refreshAgentExperimentalStatusAsync()
 		a.refreshAgentArchivePolicyAsync()
+		a.ensureModelCatalogsForOpenPanes()
 	}
 	a.syncAgentAttachments()
 	if !sameEpoch {

@@ -11,7 +11,7 @@ import (
 
 const (
 	mobileSwipeScrollGateWindow     = 60 * time.Millisecond
-	mobileSwipeActionBtnWidth       = float32(74)
+	mobileSwipeActionBtnWidth       = float32(76)
 	mobileSwipeSingleBtnWidth       = float32(84)
 	mobileSwipeOpenPhysicalRatio    = float32(0.45)
 	mobileSwipeOpenFlickMinPhys     = float32(24)
@@ -205,18 +205,19 @@ type mobileSwipeEvalCtx struct {
 }
 
 type mobileSwipeActionBtnSpec struct {
-	key        string
-	label      string
-	icon       iconRef
-	circleBg   ui.Color
-	textCol    ui.Color
-	width      float32
-	circleW    float32
-	badgeScale float32
-	alpha      float32
-	parallaxX  float32
-	hidden     bool
-	onTap      func()
+	key          string
+	label        string
+	displayLabel string
+	icon         iconRef
+	circleBg     ui.Color
+	textCol      ui.Color
+	width        float32
+	circleW      float32
+	badgeScale   float32
+	alpha        float32
+	parallaxX    float32
+	hidden       bool
+	onTap        func()
 }
 
 func mobileSwipeOpaqueBacking(t *ui.Theme, p uiPalette) ui.Color {
@@ -444,7 +445,11 @@ func renderMobileSwipeTrayButton(c *ui.Context, b mobileSwipeActionBtnSpec, disa
 		badge.Children(func() {
 			icon.standardView(c, ui.RGB(255, 255, 255)).Shrink(0)
 		})
-		ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(textCol).SingleLine()
+		shownLabel := label
+		if b.displayLabel != "" {
+			shownLabel = b.displayLabel
+		}
+		ui.Text(c, shownLabel).FontSize(10.5).FontWeight(600).TextColor(textCol).SingleLine()
 	})
 }
 
@@ -526,7 +531,7 @@ func (a *app) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx,
 		if archiveCommitting {
 			pillW := max(float32(56), min(revealW-24, 108))
 			renderAction(mobileSwipeActionBtnSpec{
-				key: spec.rowKey + "-swipe-archive", label: tx.AgentArchiveSession(), icon: agentArchiveIcon,
+				key: spec.rowKey + "-swipe-archive", label: tx.AgentArchiveSession(), displayLabel: tx.CatArchive(), icon: agentArchiveIcon,
 				circleBg: p.Danger, textCol: p.Danger,
 				width: max(baseBtnW, revealW-16), circleW: pillW,
 				badgeScale: 1.04, alpha: revealAlpha, hidden: true,
@@ -537,7 +542,7 @@ func (a *app) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx,
 		archVis := 1 - fullClamp
 		if archVis > 0.04 {
 			renderAction(mobileSwipeActionBtnSpec{
-				key: spec.rowKey + "-swipe-archive", label: tx.AgentArchiveSession(), icon: agentArchiveIcon,
+				key: spec.rowKey + "-swipe-archive", label: tx.AgentArchiveSession(), displayLabel: tx.CatArchive(), icon: agentArchiveIcon,
 				circleBg: p.Danger, textCol: p.Danger,
 				width: baseBtnW * archVis, circleW: 34,
 				badgeScale: revealScale * (0.72 + 0.28*archVis), alpha: revealAlpha * archVis,

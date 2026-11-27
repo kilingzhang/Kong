@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 )
 
 func TestAgentMarkBackgroundRunningTools(t *testing.T) {
@@ -746,5 +747,180 @@ func TestAgentSubagentRowStopTwoStepConfirm(t *testing.T) {
 	}
 	if len(calls) != 1 || calls[0].sessionID != claudeSess.ID || calls[0].taskID != "task-sub-1" {
 		t.Fatalf("expected 1 StopClaudeTask call for subagent (%q, %q), got %+v", claudeSess.ID, "task-sub-1", calls)
+	}
+}
+
+func TestMobileFastAttachClearsStaleActiveTurnForBackgroundTasksBanner(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Scheme = 2
+	desktop := false
+	a.compactNavB.platformDesktopOverride = &desktop
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("mobile-bg-banner", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Mobile BG Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{
+		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true},
+		Dark:        true,
+	})
+	tt.SetInsets(47, 0, 34, 0)
+	a.bindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydration.hydrated = true
+	sv.lastSeq = 10
+	sv.status = "running"
+	sv.activeTurnID = "t-stale"
+	sv.items = []*agentRenderItem{
+		{ID: "u-1", TurnID: "t-stale", Kind: "user", Text: "run research", Status: "completed", Completed: true},
+		{ID: "cmd-bg", TurnID: "t-stale", Kind: "command", Command: "research", Status: "running", Background: true},
+		{ID: "ans-1", TurnID: "t-stale", Kind: "assistant", Text: "Waiting for research.", Status: "completed", Completed: true},
+	}
+
+	// Simulate fast reconnect/resume attach (hydrate: false, after_seq replay):
+	// server projects Status="running" because BackgroundTaskCount=1 while ActiveTurnID="".
+	bgStartMs := time.Now().Add(-2 * time.Minute).UnixMilli()
+	if !a.applyAgentAttachResult(sess.ID, agentsvc.HydrateResult{
+		Session: agentsvc.Session{
+			ID:                  sess.ID,
+			ProjectID:           proj.ID,
+			Status:              "running",
+			BackgroundTaskCount: 1,
+			TurnStartedAt:       &bgStartMs,
+		},
+		Replayed:     true,
+		ActiveTurnID: "",
+		LastSeq:      15,
+		TurnDiff:     "diff --git a/a.go b/a.go\n",
+		Warnings:     []string{"Watch background usage"},
+		ModelReroute: "gpt-5.4 -> gpt-5.4-mini",
+	}) {
+		t.Fatal("expected fast attach with cleared ActiveTurnID and metadata to report change")
+	}
+	if sv.activeTurnID != "" {
+		t.Fatalf("expected stale activeTurnID cleared by fast attach, got %q", sv.activeTurnID)
+	}
+	if sv.turnDiff == "" || len(sv.warnings) != 1 || sv.modelReroute == "" {
+		t.Fatalf("expected TurnDiff/Warnings/ModelReroute reconciled on fast attach, got diff=%q warn=%v reroute=%q",
+			sv.turnDiff, sv.warnings, sv.modelReroute)
+	}
+
+	a.invalidateAllWindows()
+	tt.Frame()
+	tt.Frame()
+	if !a.viewport.DockedComposer {
+		t.Fatalf("expected mobile DockedComposer=true, got %+v", a.viewport)
+	}
+	if !tt.HasText("1 background task running") {
+		t.Fatalf("expected blue background task banner visible on mobile after fast attach, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("Watch background usage") {
+		t.Fatalf("expected warning banner visible on mobile after fast attach, texts=%v", tt.Texts())
+	}
+}
+
+func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	defer a.shutdownRemoteHub()
+
+	// 1. Local same-revision non-empty delta (older server compat) must apply.
+	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
+		Revision: 5,
+		Projects: []agentsvc.Project{{ID: "p-loc", Name: "Local", RootPath: "/tmp/loc"}},
+		Sessions: []agentsvc.Session{{ID: "s-loc", ProjectID: "p-loc", Title: "Local", Status: "running"}},
+	})
+	localDeltaRaw, _ := json.Marshal(agentsvc.IndexDelta{
+		BaseRevision: 5,
+		Revision:     5,
+		UpsertedSessions: []agentsvc.Session{{
+			ID:                           "s-loc",
+			ProjectID:                    "p-loc",
+			Title:                        "Local",
+			Status:                       "running",
+			BackgroundTaskCount:          2,
+			BackgroundTaskStalledSinceMs: 12345,
+		}},
+	})
+	if !a.handleAgentServerEvent("agent_index_delta", localDeltaRaw) {
+		t.Fatal("expected non-empty same-revision local agent_index_delta to apply")
+	}
+	if cur, ok := a.agentFindSession("s-loc"); !ok || cur.BackgroundTaskCount != 2 || cur.BackgroundTaskStalledSinceMs != 12345 {
+		t.Fatalf("expected local BackgroundTaskCount=2 and stalled=12345, got %+v", cur)
+	}
+	// Empty same-revision delta remains a no-op.
+	emptyDeltaRaw, _ := json.Marshal(agentsvc.IndexDelta{BaseRevision: 5, Revision: 5})
+	if a.handleAgentServerEvent("agent_index_delta", emptyDeltaRaw) {
+		t.Fatal("expected empty same-revision local agent_index_delta to be ignored")
+	}
+
+	// 2. Remote mesh same-revision non-empty delta + backing host sync + goal clearing.
+	const sid = "host:remote-bg"
+	a.gw.nodes[sid] = &meshNodeState{serverConnState: serverConnState{
+		record:     kongd.HostRecord{ID: sid, Label: "Remote"},
+		connected:  true,
+		gen:        1,
+		agentIndex: qualifyAgentIndex(sid, agentsvc.IndexSnapshot{
+			Revision: 7,
+			Projects: []agentsvc.Project{{ID: "p-rem", Name: "Rem", RootPath: "/srv/rem"}},
+			Sessions: []agentsvc.Session{{
+				ID:        "s-rem",
+				ProjectID: "p-rem",
+				Title:     "Before",
+				Status:    "running",
+				Schedulers: agentsvc.SessionSchedulers{
+					Goal: &agentsvc.GoalState{Objective: "Ship release", Status: "active"},
+				},
+			}},
+		}),
+	}}
+	a.rebuildMergedAgentIndex()
+
+	qRemID := qualifyServerEntityID(sid, "s-rem")
+	svRem := a.agent.ensureSessionView(qRemID)
+	svRem.goal = &agentsvc.GoalState{Objective: "Ship release", Status: "active"}
+
+	remoteDeltaRaw, _ := json.Marshal(agentsvc.IndexDelta{
+		BaseRevision: 7,
+		Revision:     7,
+		UpsertedSessions: []agentsvc.Session{{
+			ID:                           "s-rem",
+			ProjectID:                    "p-rem",
+			Title:                        "Before",
+			Status:                       "running",
+			BackgroundTaskCount:          1,
+			BackgroundTaskStalledSinceMs: 999,
+		}},
+	})
+	a.handleMeshNodeEvent(sid, kongd.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: remoteDeltaRaw})
+	if cur, ok := a.agentFindSession(qRemID); !ok || cur.BackgroundTaskCount != 1 || cur.BackgroundTaskStalledSinceMs != 999 {
+		t.Fatalf("expected remote same-revision delta to update BackgroundTaskCount=1, got %+v", cur)
+	}
+	if svRem.goal != nil {
+		t.Fatalf("expected applyAgentIndex to clear stale sv.goal when remote Goal becomes nil, got %+v", svRem.goal)
+	}
+
+	// Local mutations (PendingCount + thread_name_updated) must survive rebuildMergedAgentIndex.
+	if !a.setAgentSessionPendingCounts(qRemID, 2, 1) {
+		t.Fatal("expected setAgentSessionPendingCounts to report change")
+	}
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "thread_name_updated",
+		SessionID: qRemID,
+		Title:     "Renamed Live",
+	})
+	a.rebuildMergedAgentIndex()
+	if cur, ok := a.agentFindSession(qRemID); !ok || cur.PendingCount != 2 || cur.PendingApprovalCount != 1 || cur.Title != "Renamed Live" {
+		t.Fatalf("expected PendingCount/Title preserved across rebuildMergedAgentIndex, got %+v", cur)
 	}
 }

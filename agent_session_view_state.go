@@ -6,16 +6,21 @@ import (
 	"time"
 )
 
-type agentSessionHydrateState struct {
-	hydrated        bool
-	needsHydrate    bool
-	hydrating       bool
+type agentSessionHydrateFlags struct {
+	diskCacheOnly   bool
 	forceRefreshing bool
-	hydrateAttempt  int
-	hydrateError    bool
-	attachInFlight  bool
-	attachOp        uint64
-	attachSeq       uint64
+}
+
+type agentSessionHydrateState struct {
+	hydrated       bool
+	needsHydrate   bool
+	hydrating      bool
+	hydrateAttempt int
+	hydrateError   bool
+	attachInFlight bool
+	attachOp       uint64
+	attachSeq      uint64
+	agentSessionHydrateFlags
 	// repairTurns marks settled turns whose cached display overlays were
 	// discarded as transient, so the next attach must bypass known-turn trimming
 	// and re-fetch them with authoritative overlays.

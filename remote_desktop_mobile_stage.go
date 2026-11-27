@@ -169,7 +169,10 @@ func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Me
 				// 2. Letterbox-Aware Smart Glass Capsule Toolbar (Desktop Mode only;
 				// Snug App Mode keeps the screen clean and places navigation in the bottom Home Bar).
 				if !st.menusA.mobileSheetOpen && !isAppMode {
-					a.renderMobileSmartToolbar(c, ch, tx, dockMode, top, right, left, letterX, letterY, controlling, closePanel)
+					a.renderMobileSmartToolbar(c, rdMobileToolbarArgs{
+						ch: ch, tx: tx, dockMode: dockMode, safeTop: top, safeRight: right, safeLeft: left,
+						letterX: letterX, letterY: letterY, controlling: controlling, closePanel: closePanel,
+					})
 				}
 
 				// 2a. UU-aligned non-blocking Lock Screen / Auto-Unlock banner.
@@ -186,7 +189,7 @@ func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Me
 				// 2c. Snug Lossless Screenshot floating thumbnail / notice above Home Bar &
 				// full-screen interactive 8-handle CropView overlay.
 				if isAppMode && !st.appLib.appModeHome && !st.menusA.mobileSheetOpen && (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) {
-					a.renderRDSnugScreenshotOverlays(c, p, ch, tx, top, right, bottom, left)
+					a.renderRDSnugScreenshotOverlays(c, rdSnugOverlayArgs{p: p, ch: ch, tx: tx, safeTop: top, safeRight: right, safeBottom: bottom, safeLeft: left})
 				}
 
 				// 3. Floating Ergonomic Thumb Controls (hidden while keyboard, sheet, or App Library home is up).
@@ -307,27 +310,26 @@ func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Me
 	})
 }
 
-func (a *app) renderMobileSmartToolbar(c *ui.Context, ch rdChromePalette, tx locales.Messages, dockMode rdMobileDockMode, safeTop, safeRight, safeLeft, letterX, letterY float32, controlling bool, closePanel func()) {
+type rdMobileToolbarArgs struct {
+	ch          rdChromePalette
+	tx          locales.Messages
+	dockMode    rdMobileDockMode
+	safeTop     float32
+	safeRight   float32
+	safeLeft    float32
+	letterX     float32
+	letterY     float32
+	controlling bool
+	closePanel  func()
+}
+
+func (a *app) renderMobileSmartToolbarCapsule(c *ui.Context, args rdMobileToolbarArgs, vertical bool) {
+	ch, tx, controlling, closePanel := args.ch, args.tx, args.controlling, args.closePanel
 	st := a.remoteDesktopState()
 	glassBg := ui.RGBA(24, 27, 38, 0.84)
 	glassBorder := ui.RGBA(255, 255, 255, 0.17)
 	glassShadow := ui.RGBA(0, 0, 0, 0.55)
 
-	dotColor := ch.fgFaint
-	switch {
-	case controlling:
-		dotColor = ch.emerald
-	case st.phase == remoteDesktopStreaming:
-		dotColor = ch.info
-	case st.phase == remoteDesktopConnecting:
-		dotColor = ch.amber
-	}
-	hostLabel := st.label
-	if hostLabel == "" {
-		hostLabel = tx.RemoteDesktopTitle()
-	}
-
-	// Render one 38pt icon button inside the segmented glass capsule.
 	capsuleBtn := func(key string, icon iconRef, label string, active, disabled bool, onClick func()) {
 		btn := ui.ButtonBase(c.Key(key)).Size(38, 34).Radius(17).Center().Shrink(0).
 			Label(label).Disabled(disabled).AccessSelected(active)
@@ -344,131 +346,133 @@ func (a *app) renderMobileSmartToolbar(c *ui.Context, ch rdChromePalette, tx loc
 		btn.OnClick(onClick)
 	}
 
-	renderSegmentedBar := func(vertical bool) {
-		// 1. Standalone Close circle button ([×]).
-		cls := ui.ButtonBase(c.Key("remote-desktop-close")).Size(40, 40).Radius(20).Center().Shrink(0).
-			Background(glassBg).Border(0.5, glassBorder).Shadow(0, 8, 22, 0, glassShadow).
-			Label(tx.RemoteDesktopClose())
-		cls.Children(func() { closeIcon.standardView(c, ch.fgPrimary) })
-		cls.OnClick(closePanel)
+	cls := ui.ButtonBase(c.Key("remote-desktop-close")).Size(40, 40).Radius(20).Center().Shrink(0).
+		Background(glassBg).Border(0.5, glassBorder).Shadow(0, 8, 22, 0, glassShadow).
+		Label(tx.RemoteDesktopClose())
+	cls.Children(func() { closeIcon.standardView(c, ch.fgPrimary) })
+	cls.OnClick(closePanel)
 
-		// 2. Unified frosted glass command capsule:
-		// [Displays | Control/Observe | Scale (Fit↔1:1) | Keyboard | Clipboard]
-		var capBox ui.Element
-		if vertical {
-			capBox = ui.Column(c.Key("rd-mobile-glass-capsule")).Padding(5, 3).Gap(4).Radius(20).
-				AlignItems(ui.Center).Background(glassBg).Border(0.5, glassBorder).
-				Shadow(0, 8, 24, 0, glassShadow)
-		} else {
-			capBox = ui.Row(c.Key("rd-mobile-glass-capsule")).Height(40).Padding(3, 5).Gap(3).Radius(20).
-				AlignItems(ui.Center).Background(glassBg).Border(0.5, glassBorder).
-				Shadow(0, 8, 24, 0, glassShadow)
-		}
-		capBox.Children(func() {
-			// Displays / Target switcher (opens sheet to displays).
-			if len(st.displays) > 0 || len(st.windows) > 0 {
-				capsuleBtn("rd-mob-bar-displays", rdTargetIcon, tx.RemoteDesktopDisplays(), false, false, func() {
-					playTouchHapticSelection(c)
-					st.menusA.mobileSheetOpen = true
-					a.invalidateAllWindows()
-				})
-			}
-
-			// Control / Observe toggle.
-			if st.target.Kind == "display" {
-				obsIcon := rdEyeIcon
-				obsTip := tx.RemoteDesktopViewOnly()
-				obsActive := !controlling
-				if controlling {
-					obsTip = tx.RemoteDesktopRelease()
-				} else {
-					obsTip = tx.RemoteDesktopAcquire()
-				}
-				capsuleBtn("rd-mob-bar-mode", obsIcon, obsTip, obsActive, st.busy || st.sessionID == "", func() {
-					playTouchHapticSelection(c)
-					if controlling {
-						a.remoteDesktopReleaseControl()
-					} else {
-						a.remoteDesktopAcquireControl()
-					}
-				})
-			}
-
-			// Fit <-> 1:1 Actual Size toggle.
-			scaleIcon := rdScaleActualIcon
-			scaleTip := tx.RemoteDesktopActualSize()
-			if st.zoom > 1.01 {
-				scaleIcon = rdScaleFitIcon
-				scaleTip = tx.RemoteDesktopFitWindow()
-			}
-			capsuleBtn("rd-mob-bar-scale", scaleIcon, scaleTip, st.zoom > 1.01, false, func() {
+	var capBox ui.Element
+	if vertical {
+		capBox = ui.Column(c.Key("rd-mobile-glass-capsule")).Padding(5, 3).Gap(4).Radius(20).
+			AlignItems(ui.Center).Background(glassBg).Border(0.5, glassBorder).
+			Shadow(0, 8, 24, 0, glassShadow)
+	} else {
+		capBox = ui.Row(c.Key("rd-mobile-glass-capsule")).Height(40).Padding(3, 5).Gap(3).Radius(20).
+			AlignItems(ui.Center).Background(glassBg).Border(0.5, glassBorder).
+			Shadow(0, 8, 24, 0, glassShadow)
+	}
+	capBox.Children(func() {
+		if len(st.displays) > 0 || len(st.windows) > 0 {
+			capsuleBtn("rd-mob-bar-displays", rdTargetIcon, tx.RemoteDesktopDisplays(), false, false, func() {
 				playTouchHapticSelection(c)
-				a.remoteDesktopToggleScale()
+				st.menusA.mobileSheetOpen = true
+				a.invalidateAllWindows()
 			})
+		}
 
-			// Soft keyboard toggle.
-			if st.target.Kind == "display" {
-				capsuleBtn("rd-mobile-keyboard", rdKeyboardIcon, tx.RemoteDesktopKeyboard(), st.softKB.keyboardOpen, !controlling, func() {
-					playTouchHapticSelection(c)
-					st.softKB.keyboardOpen = !st.softKB.keyboardOpen
-					if st.softKB.keyboardOpen {
-						st.menusA.mobileSheetOpen = false
-						st.menusA.mobileToolbarExpanded = false
-						if runtime.GOOS == "ios" && st.svc != nil && st.codec.IsVideo() {
-							_ = st.svc.SetKeyboardVisible(true)
-						} else {
-							st.softKB.kbPendingFocus = true
-							st.softKB.kbFocusBind = true
-						}
-					} else {
-						st.softKB.kbFocusBind = false
-						if runtime.GOOS == "ios" && st.svc != nil && st.codec.IsVideo() {
-							_ = st.svc.SetKeyboardVisible(false)
-						} else {
-							a.blurFocusedInputs(c)
-						}
-					}
-					a.invalidateAllWindows()
-				})
+		if st.target.Kind == "display" {
+			obsTip := tx.RemoteDesktopAcquire()
+			if controlling {
+				obsTip = tx.RemoteDesktopRelease()
 			}
-
-			// Quick Clipboard push/sync.
-			capsuleBtn("rd-mob-bar-clip", rdClipboardIcon, tx.RemoteDesktopClipboard(), false, !controlling, func() {
-				playTouchHapticLight(c)
-				a.remoteDesktopSyncClipboardToHost()
+			capsuleBtn("rd-mob-bar-mode", rdEyeIcon, obsTip, !controlling, st.busy || st.sessionID == "", func() {
+				playTouchHapticSelection(c)
+				if controlling {
+					a.remoteDesktopReleaseControl()
+				} else {
+					a.remoteDesktopAcquireControl()
+				}
 			})
+		}
+
+		scaleIcon := rdScaleActualIcon
+		scaleTip := tx.RemoteDesktopActualSize()
+		if st.zoom > 1.01 {
+			scaleIcon = rdScaleFitIcon
+			scaleTip = tx.RemoteDesktopFitWindow()
+		}
+		capsuleBtn("rd-mob-bar-scale", scaleIcon, scaleTip, st.zoom > 1.01, false, func() {
+			playTouchHapticSelection(c)
+			a.remoteDesktopToggleScale()
 		})
 
-		// 3. Standalone More / Control Sheet circle button ([⋯]).
-		more := ui.ButtonBase(c.Key("rd-mobile-more")).Size(40, 40).Radius(20).Center().Shrink(0).
-			Background(glassBg).Border(0.5, glassBorder).Shadow(0, 8, 22, 0, glassShadow).
-			Label(tx.RemoteDesktopMoreControls()).AccessSelected(st.menusA.mobileSheetOpen)
-		more.Children(func() { rdMoreIcon.standardView(c, ch.fgPrimary) })
-		more.OnClick(func() {
-			playTouchHapticSelection(c)
-			st.menusA.mobileSheetOpen = !st.menusA.mobileSheetOpen
-			a.invalidateAllWindows()
+		if st.target.Kind == "display" {
+			capsuleBtn("rd-mobile-keyboard", rdKeyboardIcon, tx.RemoteDesktopKeyboard(), st.softKB.keyboardOpen, !controlling, func() {
+				playTouchHapticSelection(c)
+				st.softKB.keyboardOpen = !st.softKB.keyboardOpen
+				if st.softKB.keyboardOpen {
+					st.menusA.mobileSheetOpen = false
+					st.menusA.mobileToolbarExpanded = false
+					if runtime.GOOS == "ios" && st.svc != nil && st.codec.IsVideo() {
+						_ = st.svc.SetKeyboardVisible(true)
+					} else {
+						st.softKB.kbPendingFocus = true
+						st.softKB.kbFocusBind = true
+					}
+				} else {
+					st.softKB.kbFocusBind = false
+					if runtime.GOOS == "ios" && st.svc != nil && st.codec.IsVideo() {
+						_ = st.svc.SetKeyboardVisible(false)
+					} else {
+						a.blurFocusedInputs(c)
+					}
+				}
+				a.invalidateAllWindows()
+			})
+		}
+
+		capsuleBtn("rd-mob-bar-clip", rdClipboardIcon, tx.RemoteDesktopClipboard(), false, !controlling, func() {
+			playTouchHapticLight(c)
+			a.remoteDesktopSyncClipboardToHost()
 		})
+	})
+
+	more := ui.ButtonBase(c.Key("rd-mobile-more")).Size(40, 40).Radius(20).Center().Shrink(0).
+		Background(glassBg).Border(0.5, glassBorder).Shadow(0, 8, 22, 0, glassShadow).
+		Label(tx.RemoteDesktopMoreControls()).AccessSelected(st.menusA.mobileSheetOpen)
+	more.Children(func() { rdMoreIcon.standardView(c, ch.fgPrimary) })
+	more.OnClick(func() {
+		playTouchHapticSelection(c)
+		st.menusA.mobileSheetOpen = !st.menusA.mobileSheetOpen
+		a.invalidateAllWindows()
+	})
+}
+
+func (a *app) renderMobileSmartToolbar(c *ui.Context, args rdMobileToolbarArgs) {
+	ch, tx, dockMode, safeTop, safeRight, safeLeft, letterX, letterY, controlling :=
+		args.ch, args.tx, args.dockMode, args.safeTop, args.safeRight, args.safeLeft, args.letterX, args.letterY, args.controlling
+	st := a.remoteDesktopState()
+
+	dotColor := ch.fgFaint
+	switch {
+	case controlling:
+		dotColor = ch.emerald
+	case st.phase == remoteDesktopStreaming:
+		dotColor = ch.info
+	case st.phase == remoteDesktopConnecting:
+		dotColor = ch.amber
+	}
+	hostLabel := st.label
+	if hostLabel == "" {
+		hostLabel = tx.RemoteDesktopTitle()
 	}
 
 	switch dockMode {
 	case rdDockLeft:
-		// Docked vertically inside the left black letterbox — zero overlap on picture!
 		dockLeft := max(float32(8), safeLeft+(letterX-safeLeft-40)/2)
 		ui.Column(c.Key("rd-mobile-dock-left")).Absolute().Left(dockLeft).Top(max(12, safeTop+8)).Bottom(12).
 			Justify(ui.Center).AlignItems(ui.Center).Gap(10).Children(func() {
-			renderSegmentedBar(true)
+			a.renderMobileSmartToolbarCapsule(c, args, true)
 		})
 
 	case rdDockTop:
-		// Docked horizontally inside the top black letterbox (iPhone Portrait!) — zero overlap on picture!
 		barTop := max(float32(10), safeTop+6)
 		if letterY-barTop >= 88 {
 			barTop = safeTop + (letterY-safeTop-68)/2
 		}
 		ui.Column(c.Key("rd-mobile-dock-top")).Absolute().Top(barTop).Left(max(8, safeLeft+8)).Right(max(8, safeRight+8)).
 			AlignItems(ui.Center).Gap(8).Children(func() {
-			// Subtle centered host & live badge above the glass capsule bar.
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(dotColor).Shrink(0)
 				ui.Text(c, hostLabel).FontSize(12).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().MaxWidth(170).Ellipsis("…")
@@ -477,13 +481,11 @@ func (a *app) renderMobileSmartToolbar(c *ui.Context, ch rdChromePalette, tx loc
 				}
 			})
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				renderSegmentedBar(false)
+				a.renderMobileSmartToolbarCapsule(c, args, false)
 			})
 		})
 
 	default:
-		// Edge-to-edge video (Landscape / Zoomed): open-screen-sharing's iconic
-		// 34x14pt translucent chevron pull-handle (88x44pt hit area) at top-center!
 		if !st.menusA.mobileToolbarExpanded {
 			pullTop := max(float32(0), safeTop)
 			ui.Row(c.Key("rd-mobile-pull-row")).Absolute().Top(pullTop).Left(0).Right(0).Justify(ui.Center).Children(func() {
@@ -506,12 +508,11 @@ func (a *app) renderMobileSmartToolbar(c *ui.Context, ch rdChromePalette, tx loc
 			})
 			return
 		}
-		// Expanded floating glass toolbar over edge-to-edge video + compact collapse chevron.
 		pillTop := max(float32(8), safeTop+6)
 		ui.Column(c.Key("rd-mobile-overlay-bar")).Absolute().Top(pillTop).Left(max(8, safeLeft+8)).Right(max(8, safeRight+8)).
 			AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				renderSegmentedBar(false)
+				a.renderMobileSmartToolbarCapsule(c, args, false)
 			})
 			colBtn := ui.ButtonBase(c.Key("rd-mobile-toolbar-collapse")).Size(44, 18).Radius(9).Center().
 				Background(ui.RGBA(20, 23, 32, 0.76)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).

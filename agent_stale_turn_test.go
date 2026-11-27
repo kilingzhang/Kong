@@ -284,7 +284,7 @@ func TestAgentSupplementalHydratePreservesTranscript(t *testing.T) {
 		SupplementalItems: []agentsvc.SupplementalHistoryItem{{
 			TurnID: "first",
 			Item: agentsvc.TurnItem{ID: "card", Kind: agentsvc.TurnItemKindExtensionArtifact, StartedAtMs: 20, CompletedAtMs: 20,
-				ArtifactCard: &agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "document", Slug: "review", UpdatedAtMs: 20}},
+				ArtifactCard: &agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "review", UpdatedAtMs: 20}},
 		}},
 	}
 	a.applyAgentHydrateResult(partial)

@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/pixelart"
 	"kong/internal/workbench"
 	"kong/locales"
 	"strconv"
@@ -391,7 +392,7 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Colo
 		if a.subsystems.updater.phase == updatePhaseDownloading {
 			applyCollapseTransition(c, ui.Box(c.Key("updates-download-bar-wrap")).FillWidth().Padding(0, 0, 10, 0)).Children(func() {
 				pct := float32(max(2, min(100, a.subsystems.updater.progressPct))) / 100.0
-				renderHD2DDitherProgressBar(c, "updates-download-bar", 7, pct, c.Theme().Dark, p, ui.Color{}, a.agentMotionDisabled(c))
+				renderHD2DDitherProgressBar(c, "updates-download-bar", p, pixelart.DitherProgressBarSpec{Height: 7, Frac: pct, Dark: c.Theme().Dark, DisableMotion: a.agentMotionDisabled(c)})
 			})
 		}
 		if (a.subsystems.updater.phase == updatePhaseAvailable || a.subsystems.updater.phase == updatePhaseReady) && strings.TrimSpace(a.subsystems.updater.releaseNotes) != "" {

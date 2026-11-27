@@ -11,6 +11,330 @@ import (
 	"time"
 )
 
+type agentReconcileTurnCtx struct {
+	ev           agentsvc.SessionEvent
+	items        []agentsvc.TurnItem
+	minInsertIdx int
+	turnStartMs  int64
+}
+
+func findExistingReconcileTurnItem(sv *agentSessionView, turnID string, ti agentsvc.TurnItem) (int, *agentRenderItem) {
+	if ti.ID != "" {
+		if existing := sv.lookupRenderItem(turnID, ti.ID); existing != nil {
+			for idx, it := range sv.items {
+				if it == existing {
+					return idx, existing
+				}
+			}
+		}
+	}
+	if ti.Kind != "user" {
+		return -1, nil
+	}
+	tiTrim := strings.TrimSpace(ti.Text)
+	for idx, it := range sv.items {
+		if it == nil || it.Kind != "user" {
+			continue
+		}
+		if it.TurnID != turnID && !(it.optimistic && it.TurnID == "") {
+			continue
+		}
+		if (it.Phase == "steer") != (ti.Phase == "steer") && !(it.optimistic && ti.Phase == "") {
+			continue
+		}
+		if it.optimistic || (tiTrim != "" && strings.TrimSpace(it.Text) == tiTrim) {
+			if it.optimistic && ti.ID != "" && sv.lookupRenderItem(turnID, ti.ID) == nil {
+				_ = agentItemKey(it)
+				sv.unindexRenderItemID(it.TurnID, it.ID)
+				it.ID = ti.ID
+				it.TurnID = turnID
+				it.optimistic = false
+				sv.indexRenderItem(it)
+			}
+			return idx, it
+		}
+	}
+	return -1, nil
+}
+
+func (a *app) mergeCompletedTurnItem(sv *agentSessionView, ev agentsvc.SessionEvent, ti agentsvc.TurnItem, existing *agentRenderItem) {
+	if existing.TurnID == "" {
+		existing.TurnID = ev.TurnID
+		sv.indexRenderItem(existing)
+	}
+	if existing.Phase == "" && ti.Phase != "" {
+		existing.Phase = ti.Phase
+	}
+	if existing.Source == "" && ti.Source != "" {
+		existing.Source = ti.Source
+	}
+	if existing.ProcessID == "" && ti.ProcessID != "" {
+		existing.ProcessID = ti.ProcessID
+	}
+	if ti.Kind == "commentary" && existing.Kind == "assistant" {
+		existing.Kind = "commentary"
+	}
+	preferIncoming := agentShouldPreferIncomingText(existing.Text, ti.Text)
+	if ti.Kind == "user" {
+		preferIncoming = agentPreferIncomingUserText(existing.Text, ti.Text)
+	}
+	if preferIncoming {
+		existing.Text = ti.Text
+	}
+	if agentShouldPreferIncomingText(existing.ThoughtSummary, ti.ThoughtSummary) {
+		existing.ThoughtSummary = ti.ThoughtSummary
+	}
+	if agentShouldPreferIncomingText(existing.ThoughtText, ti.ThoughtText) {
+		existing.ThoughtText = ti.ThoughtText
+	}
+	if existing.Command == "" && ti.Command != "" {
+		existing.Command = agentsvc.UnwrapShellCommand(ti.Command)
+	}
+	if existing.Cwd == "" && ti.Cwd != "" {
+		existing.Cwd = ti.Cwd
+	}
+	if existing.Output == "" && ti.Output != "" {
+		existing.Output = ti.Output
+	}
+	if existing.ExitCode == nil && ti.ExitCode != nil {
+		v := *ti.ExitCode
+		existing.ExitCode = &v
+	}
+	if len(existing.Actions) == 0 && len(ti.Actions) > 0 {
+		acts := append([]agentsvc.CommandActionMeta(nil), ti.Actions...)
+		for k := range acts {
+			if acts[k].Command != "" {
+				acts[k].Command = agentsvc.UnwrapShellCommand(acts[k].Command)
+			}
+		}
+		existing.Actions = acts
+	}
+	if len(existing.Changes) == 0 && len(ti.Changes) > 0 {
+		existing.Changes = append([]agentsvc.FileChangeMeta(nil), ti.Changes...)
+	}
+	if existing.ToolServer == "" && ti.ToolServer != "" {
+		existing.ToolServer = ti.ToolServer
+	}
+	if existing.ToolName == "" && ti.ToolName != "" {
+		existing.ToolName = ti.ToolName
+	}
+	if existing.Query == "" && ti.Query != "" {
+		existing.Query = ti.Query
+	}
+	if existing.StartedAtMs <= 0 && ti.StartedAtMs > 0 {
+		existing.StartedAtMs = ti.StartedAtMs
+	}
+	if existing.CompletedAtMs <= 0 && ti.CompletedAtMs > 0 {
+		existing.CompletedAtMs = ti.CompletedAtMs
+	}
+	if existing.DurationMs <= 0 && ti.DurationMs > 0 {
+		existing.DurationMs = ti.DurationMs
+	}
+	if existing.detailMeta.CompactedFromTokens <= 0 && ti.CompactedFromTokens > 0 {
+		existing.detailMeta.CompactedFromTokens = ti.CompactedFromTokens
+	}
+	if existing.Status != "failed" && existing.Status != "interrupted" &&
+		existing.detailMeta.CompactedToTokens <= 0 && ti.CompactedToTokens > 0 {
+		existing.detailMeta.CompactedToTokens = ti.CompactedToTokens
+	}
+	if ti.Status == "failed" || ti.Status == "interrupted" || ti.Status == "completed" {
+		if ti.Status == "failed" || ti.Status == "interrupted" {
+			if existing.Status == "" || existing.Status == "running" || existing.Status == "completed" {
+				existing.Status = ti.Status
+			}
+		} else if existing.Status == "" || existing.Status == "running" {
+			existing.Status = "completed"
+		}
+		existing.Completed = true
+		existing.Background = false
+		if len(sv.diagStaleTools) > 0 {
+			delete(sv.diagStaleTools, existing.ID)
+		}
+	}
+	if ti.Kind == "subagent" {
+		if ti.Text != "" {
+			existing.Text = ti.Text
+		}
+		if ti.StartedAtMs > 0 {
+			existing.StartedAtMs = ti.StartedAtMs
+		}
+		if ti.CompletedAtMs > 0 {
+			existing.CompletedAtMs = ti.CompletedAtMs
+		}
+		if ti.DurationMs > 0 {
+			existing.DurationMs = ti.DurationMs
+		}
+		if ti.Status != "" {
+			existing.Status = ti.Status
+			existing.Completed = agentsvc.IsSubagentSettledStatus(ti.Status)
+		}
+	}
+	if len(existing.Attachments) == 0 && len(ti.Attachments) > 0 {
+		existing.Attachments = cloneAgentStrings(ti.Attachments)
+	}
+	if len(existing.Media) == 0 && len(ti.Media) > 0 {
+		existing.Media = cloneAgentMedia(ti.Media)
+	}
+	if len(existing.Skills) == 0 && len(ti.Skills) > 0 {
+		existing.Skills = cloneAgentSkills(ti.Skills)
+	}
+	if len(existing.Mentions) == 0 && len(ti.Mentions) > 0 {
+		existing.Mentions = cloneAgentMentions(ti.Mentions)
+	}
+	if existing.Citations == nil && ti.Citations != nil {
+		existing.Citations = cloneAgentCitations(ti.Citations)
+	}
+	if len(ti.Subagents) > 0 {
+		existing.Subagents = cloneAgentSubagents(ti.Subagents)
+	}
+	if len(ti.ExtensionOverlays) > 0 {
+		if existing.ExtensionOverlays == nil {
+			existing.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, len(ti.ExtensionOverlays))
+		}
+		for k, ov := range ti.ExtensionOverlays {
+			if ov != nil {
+				existing.ExtensionOverlays[k] = ov.Clone()
+			}
+		}
+	}
+	applyPendingItemApproval(sv, existing)
+	if existing.Kind == "user" {
+		a.bindRealUserItemOverlay(ev.SessionID, existing)
+	}
+	if (existing.Kind == "assistant" || existing.Kind == "commentary") && existing.Completed {
+		a.observeCompletedTurnItemForTranslation(ev.SessionID, "", sv, existing)
+	}
+}
+
+func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTurnCtx, i int) {
+	ti := rc.items[i]
+	insIdx := -1
+	for j := i + 1; j < len(rc.items); j++ {
+		if laterIdx, later := findExistingReconcileTurnItem(sv, rc.ev.TurnID, rc.items[j]); later != nil && laterIdx >= rc.minInsertIdx {
+			insIdx = laterIdx
+			break
+		}
+	}
+	if insIdx < 0 {
+		afterTurnIdx := -1
+		for idx, it := range sv.items {
+			if it != nil && it.TurnID == rc.ev.TurnID {
+				afterTurnIdx = idx + 1
+			}
+		}
+		if afterTurnIdx >= 0 {
+			insIdx = max(rc.minInsertIdx, afterTurnIdx)
+		} else {
+			insIdx = max(rc.minInsertIdx, len(sv.items))
+		}
+	}
+	if insIdx > len(sv.items) {
+		insIdx = len(sv.items)
+	}
+
+	var exitCode *int32
+	if ti.ExitCode != nil {
+		v := *ti.ExitCode
+		exitCode = &v
+	}
+	status := ti.Status
+	isBackgroundCmd := false
+	if rc.ev.Status == "completed" && ti.Kind == "command" && status == "running" {
+		for j := i + 1; j < len(rc.items); j++ {
+			if agentModelStepKind(rc.items[j].Kind) {
+				isBackgroundCmd = true
+				break
+			}
+		}
+	}
+	if ti.Kind != "subagent" && !isBackgroundCmd && (status == "" || status == "running") {
+		switch {
+		case rc.ev.Status == "interrupted":
+			status = "interrupted"
+		case rc.ev.Status == "failed" && ti.Kind == "compaction":
+			status = "failed"
+		default:
+			status = "completed"
+		}
+	} else if ti.Kind == "subagent" && status == "" {
+		status = "completed"
+	}
+	acts := append([]agentsvc.CommandActionMeta(nil), ti.Actions...)
+	for k := range acts {
+		if acts[k].Command != "" {
+			acts[k].Command = agentsvc.UnwrapShellCommand(acts[k].Command)
+		}
+	}
+	id := ti.ID
+	if id == "" {
+		a.agent.localOptimistic++
+		id = fmt.Sprintf("evt-item-%d", a.agent.localOptimistic)
+	}
+	var sentAtMs int64
+	if ti.Kind == "user" {
+		sentAtMs = ti.StartedAtMs
+		if sentAtMs <= 0 {
+			sentAtMs = rc.turnStartMs
+		}
+	}
+	ri := &agentRenderItem{
+		ID:                 id,
+		TurnID:             rc.ev.TurnID,
+		Kind:               ti.Kind,
+		Phase:              ti.Phase,
+		Source:             ti.Source,
+		ProcessID:          ti.ProcessID,
+		Text:               ti.Text,
+		ThoughtSummary:     ti.ThoughtSummary,
+		ThoughtText:        ti.ThoughtText,
+		Command:            agentsvc.UnwrapShellCommand(ti.Command),
+		Cwd:                ti.Cwd,
+		Output:             ti.Output,
+		ExitCode:           exitCode,
+		Actions:            acts,
+		Changes:            append([]agentsvc.FileChangeMeta(nil), ti.Changes...),
+		ToolServer:         ti.ToolServer,
+		ToolName:           ti.ToolName,
+		Query:              ti.Query,
+		Status:             status,
+		Background:         isBackgroundCmd,
+		StartedAtMs:        ti.StartedAtMs,
+		CompletedAtMs:      ti.CompletedAtMs,
+		DurationMs:         ti.DurationMs,
+		SentAtMs:           sentAtMs,
+		Completed:          status != "running" && !(ti.Kind == "subagent" && agentsvc.IsSubagentActiveStatus(status)),
+		Attachments:        cloneAgentStrings(ti.Attachments),
+		Media:              cloneAgentMedia(ti.Media),
+		Skills:             cloneAgentSkills(ti.Skills),
+		Mentions:           cloneAgentMentions(ti.Mentions),
+		Citations:          cloneAgentCitations(ti.Citations),
+		Subagents:          cloneAgentSubagents(ti.Subagents),
+		ApprovalOutcome:    ti.ApprovalOutcome,
+		HandlerAttribution: ti.HandlerAttribution,
+		ExtensionOverlays:  agentsvc.CloneOverlayMap(ti.ExtensionOverlays),
+		detailMeta: agentRenderDetailMeta{
+			CompactedFromTokens: ti.CompactedFromTokens,
+			CompactedToTokens:   ti.CompactedToTokens,
+			ScheduledTaskID:     ti.ScheduledTaskID,
+			ScheduledTaskTitle:  ti.ScheduledTaskTitle,
+			FreshContext:        ti.FreshContext,
+		},
+	}
+	if ri.Kind == "compaction" && ri.Completed {
+		noteAgentClientCompactionCompleted(sv, ri)
+	}
+	applyPendingItemApproval(sv, ri)
+	sv.items = slices.Insert(sv.items, insIdx, ri)
+	sv.indexRenderItem(ri)
+	if ri.Kind == "user" {
+		a.bindRealUserItemOverlay(rc.ev.SessionID, ri)
+	}
+	if (ri.Kind == "assistant" || ri.Kind == "commentary") && ri.Completed {
+		a.observeCompletedTurnItemForTranslation(rc.ev.SessionID, "", sv, ri)
+	}
+	rc.minInsertIdx = insIdx + 1
+}
+
 func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc.SessionEvent) {
 	if sv == nil || ev.TurnID == "" || len(ev.TurnItems) == 0 {
 		return
@@ -42,44 +366,6 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 		}
 	}
 
-	findExisting := func(ti agentsvc.TurnItem) (int, *agentRenderItem) {
-		if ti.ID != "" {
-			if existing := sv.lookupRenderItem(ev.TurnID, ti.ID); existing != nil {
-				for idx, it := range sv.items {
-					if it == existing {
-						return idx, existing
-					}
-				}
-			}
-		}
-		if ti.Kind == "user" {
-			tiTrim := strings.TrimSpace(ti.Text)
-			for idx, it := range sv.items {
-				if it == nil || it.Kind != "user" {
-					continue
-				}
-				if it.TurnID != ev.TurnID && !(it.optimistic && it.TurnID == "") {
-					continue
-				}
-				if (it.Phase == "steer") != (ti.Phase == "steer") && !(it.optimistic && ti.Phase == "") {
-					continue
-				}
-				if it.optimistic || (tiTrim != "" && strings.TrimSpace(it.Text) == tiTrim) {
-					if it.optimistic && ti.ID != "" && sv.lookupRenderItem(ev.TurnID, ti.ID) == nil {
-						_ = agentItemKey(it)
-						sv.unindexRenderItemID(it.TurnID, it.ID)
-						it.ID = ti.ID
-						it.TurnID = ev.TurnID
-						it.optimistic = false
-						sv.indexRenderItem(it)
-					}
-					return idx, it
-				}
-			}
-		}
-		return -1, nil
-	}
-
 	var turnStartMs int64
 	minInsertIdx := -1
 	for idx, it := range sv.items {
@@ -96,284 +382,16 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 		minInsertIdx = len(sv.items)
 	}
 
+	rc := &agentReconcileTurnCtx{ev: ev, items: items, minInsertIdx: minInsertIdx, turnStartMs: turnStartMs}
 	for i, ti := range items {
-		if idx, existing := findExisting(ti); existing != nil {
-			if existing.TurnID == "" {
-				existing.TurnID = ev.TurnID
-				sv.indexRenderItem(existing)
-			}
-			if existing.Phase == "" && ti.Phase != "" {
-				existing.Phase = ti.Phase
-			}
-			if existing.Source == "" && ti.Source != "" {
-				existing.Source = ti.Source
-			}
-			if existing.ProcessID == "" && ti.ProcessID != "" {
-				existing.ProcessID = ti.ProcessID
-			}
-			if ti.Kind == "commentary" && existing.Kind == "assistant" {
-				existing.Kind = "commentary"
-			}
-			preferIncoming := agentShouldPreferIncomingText(existing.Text, ti.Text)
-			if ti.Kind == "user" {
-				preferIncoming = agentPreferIncomingUserText(existing.Text, ti.Text)
-			}
-			if preferIncoming {
-				existing.Text = ti.Text
-			}
-			if agentShouldPreferIncomingText(existing.ThoughtSummary, ti.ThoughtSummary) {
-				existing.ThoughtSummary = ti.ThoughtSummary
-			}
-			if agentShouldPreferIncomingText(existing.ThoughtText, ti.ThoughtText) {
-				existing.ThoughtText = ti.ThoughtText
-			}
-			if existing.Command == "" && ti.Command != "" {
-				existing.Command = agentsvc.UnwrapShellCommand(ti.Command)
-			}
-			if existing.Cwd == "" && ti.Cwd != "" {
-				existing.Cwd = ti.Cwd
-			}
-			if existing.Output == "" && ti.Output != "" {
-				existing.Output = ti.Output
-			}
-			if existing.ExitCode == nil && ti.ExitCode != nil {
-				v := *ti.ExitCode
-				existing.ExitCode = &v
-			}
-			if len(existing.Actions) == 0 && len(ti.Actions) > 0 {
-				acts := append([]agentsvc.CommandActionMeta(nil), ti.Actions...)
-				for k := range acts {
-					if acts[k].Command != "" {
-						acts[k].Command = agentsvc.UnwrapShellCommand(acts[k].Command)
-					}
-				}
-				existing.Actions = acts
-			}
-			if len(existing.Changes) == 0 && len(ti.Changes) > 0 {
-				existing.Changes = append([]agentsvc.FileChangeMeta(nil), ti.Changes...)
-			}
-			if existing.ToolServer == "" && ti.ToolServer != "" {
-				existing.ToolServer = ti.ToolServer
-			}
-			if existing.ToolName == "" && ti.ToolName != "" {
-				existing.ToolName = ti.ToolName
-			}
-			if existing.Query == "" && ti.Query != "" {
-				existing.Query = ti.Query
-			}
-			if existing.StartedAtMs <= 0 && ti.StartedAtMs > 0 {
-				existing.StartedAtMs = ti.StartedAtMs
-			}
-			if existing.CompletedAtMs <= 0 && ti.CompletedAtMs > 0 {
-				existing.CompletedAtMs = ti.CompletedAtMs
-			}
-			if existing.DurationMs <= 0 && ti.DurationMs > 0 {
-				existing.DurationMs = ti.DurationMs
-			}
-			if existing.detailMeta.CompactedFromTokens <= 0 && ti.CompactedFromTokens > 0 {
-				existing.detailMeta.CompactedFromTokens = ti.CompactedFromTokens
-			}
-			if existing.Status != "failed" && existing.Status != "interrupted" &&
-				existing.detailMeta.CompactedToTokens <= 0 && ti.CompactedToTokens > 0 {
-				existing.detailMeta.CompactedToTokens = ti.CompactedToTokens
-			}
-			if ti.Status == "failed" || ti.Status == "interrupted" || ti.Status == "completed" {
-				if ti.Status == "failed" || ti.Status == "interrupted" {
-					if existing.Status == "" || existing.Status == "running" || existing.Status == "completed" {
-						existing.Status = ti.Status
-					}
-				} else if existing.Status == "" || existing.Status == "running" {
-					existing.Status = "completed"
-				}
-				existing.Completed = true
-				existing.Background = false
-				if len(sv.diagStaleTools) > 0 {
-					delete(sv.diagStaleTools, existing.ID)
-				}
-			}
-			if ti.Kind == "subagent" {
-				if ti.Text != "" {
-					existing.Text = ti.Text
-				}
-				if ti.StartedAtMs > 0 {
-					existing.StartedAtMs = ti.StartedAtMs
-				}
-				if ti.CompletedAtMs > 0 {
-					existing.CompletedAtMs = ti.CompletedAtMs
-				}
-				if ti.DurationMs > 0 {
-					existing.DurationMs = ti.DurationMs
-				}
-				if ti.Status != "" {
-					existing.Status = ti.Status
-					existing.Completed = agentsvc.IsSubagentSettledStatus(ti.Status)
-				}
-			}
-			if len(existing.Attachments) == 0 && len(ti.Attachments) > 0 {
-				existing.Attachments = cloneAgentStrings(ti.Attachments)
-			}
-			if len(existing.Media) == 0 && len(ti.Media) > 0 {
-				existing.Media = cloneAgentMedia(ti.Media)
-			}
-			if len(existing.Skills) == 0 && len(ti.Skills) > 0 {
-				existing.Skills = cloneAgentSkills(ti.Skills)
-			}
-			if len(existing.Mentions) == 0 && len(ti.Mentions) > 0 {
-				existing.Mentions = cloneAgentMentions(ti.Mentions)
-			}
-			if existing.Citations == nil && ti.Citations != nil {
-				existing.Citations = cloneAgentCitations(ti.Citations)
-			}
-			if len(ti.Subagents) > 0 {
-				existing.Subagents = cloneAgentSubagents(ti.Subagents)
-			}
-			if len(ti.ExtensionOverlays) > 0 {
-				if existing.ExtensionOverlays == nil {
-					existing.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, len(ti.ExtensionOverlays))
-				}
-				for k, ov := range ti.ExtensionOverlays {
-					if ov != nil {
-						existing.ExtensionOverlays[k] = ov.Clone()
-					}
-				}
-			}
-			applyPendingItemApproval(sv, existing)
-			if existing.Kind == "user" {
-				a.bindRealUserItemOverlay(ev.SessionID, existing)
-			}
-			if (existing.Kind == "assistant" || existing.Kind == "commentary") && existing.Completed {
-				a.observeCompletedTurnItemForTranslation(ev.SessionID, "", sv, existing)
-			}
-			if idx+1 > minInsertIdx {
-				minInsertIdx = idx + 1
+		if idx, existing := findExistingReconcileTurnItem(sv, ev.TurnID, ti); existing != nil {
+			a.mergeCompletedTurnItem(sv, ev, ti, existing)
+			if idx+1 > rc.minInsertIdx {
+				rc.minInsertIdx = idx + 1
 			}
 			continue
 		}
-
-		insIdx := -1
-		for j := i + 1; j < len(items); j++ {
-			if laterIdx, later := findExisting(items[j]); later != nil && laterIdx >= minInsertIdx {
-				insIdx = laterIdx
-				break
-			}
-		}
-		if insIdx < 0 {
-			afterTurnIdx := -1
-			for idx, it := range sv.items {
-				if it != nil && it.TurnID == ev.TurnID {
-					afterTurnIdx = idx + 1
-				}
-			}
-			if afterTurnIdx >= 0 {
-				insIdx = max(minInsertIdx, afterTurnIdx)
-			} else {
-				insIdx = max(minInsertIdx, len(sv.items))
-			}
-		}
-		if insIdx > len(sv.items) {
-			insIdx = len(sv.items)
-		}
-
-		var exitCode *int32
-		if ti.ExitCode != nil {
-			v := *ti.ExitCode
-			exitCode = &v
-		}
-		status := ti.Status
-		isBackgroundCmd := false
-		if ev.Status == "completed" && ti.Kind == "command" && status == "running" {
-			for j := i + 1; j < len(items); j++ {
-				if agentModelStepKind(items[j].Kind) {
-					isBackgroundCmd = true
-					break
-				}
-			}
-		}
-		if ti.Kind != "subagent" && !isBackgroundCmd && (status == "" || status == "running") {
-			if ev.Status == "interrupted" {
-				status = "interrupted"
-			} else if ev.Status == "failed" && ti.Kind == "compaction" {
-				status = "failed"
-			} else {
-				status = "completed"
-			}
-		} else if ti.Kind == "subagent" && status == "" {
-			status = "completed"
-		}
-		acts := append([]agentsvc.CommandActionMeta(nil), ti.Actions...)
-		for k := range acts {
-			if acts[k].Command != "" {
-				acts[k].Command = agentsvc.UnwrapShellCommand(acts[k].Command)
-			}
-		}
-		id := ti.ID
-		if id == "" {
-			a.agent.localOptimistic++
-			id = fmt.Sprintf("evt-item-%d", a.agent.localOptimistic)
-		}
-		var sentAtMs int64
-		if ti.Kind == "user" {
-			sentAtMs = ti.StartedAtMs
-			if sentAtMs <= 0 {
-				sentAtMs = turnStartMs
-			}
-		}
-		ri := &agentRenderItem{
-			ID:                 id,
-			TurnID:             ev.TurnID,
-			Kind:               ti.Kind,
-			Phase:              ti.Phase,
-			Source:             ti.Source,
-			ProcessID:          ti.ProcessID,
-			Text:               ti.Text,
-			ThoughtSummary:     ti.ThoughtSummary,
-			ThoughtText:        ti.ThoughtText,
-			Command:            agentsvc.UnwrapShellCommand(ti.Command),
-			Cwd:                ti.Cwd,
-			Output:             ti.Output,
-			ExitCode:           exitCode,
-			Actions:            acts,
-			Changes:            append([]agentsvc.FileChangeMeta(nil), ti.Changes...),
-			ToolServer:         ti.ToolServer,
-			ToolName:           ti.ToolName,
-			Query:              ti.Query,
-			Status:             status,
-			Background:         isBackgroundCmd,
-			StartedAtMs:        ti.StartedAtMs,
-			CompletedAtMs:      ti.CompletedAtMs,
-			DurationMs:         ti.DurationMs,
-			SentAtMs:           sentAtMs,
-			Completed:          status != "running" && !(ti.Kind == "subagent" && agentsvc.IsSubagentActiveStatus(status)),
-			Attachments:        cloneAgentStrings(ti.Attachments),
-			Media:              cloneAgentMedia(ti.Media),
-			Skills:             cloneAgentSkills(ti.Skills),
-			Mentions:           cloneAgentMentions(ti.Mentions),
-			Citations:          cloneAgentCitations(ti.Citations),
-			Subagents:          cloneAgentSubagents(ti.Subagents),
-			ApprovalOutcome:    ti.ApprovalOutcome,
-			HandlerAttribution: ti.HandlerAttribution,
-			ExtensionOverlays:  agentsvc.CloneOverlayMap(ti.ExtensionOverlays),
-			detailMeta: agentRenderDetailMeta{
-				CompactedFromTokens: ti.CompactedFromTokens,
-				CompactedToTokens:   ti.CompactedToTokens,
-				ScheduledTaskID:     ti.ScheduledTaskID,
-				ScheduledTaskTitle:  ti.ScheduledTaskTitle,
-				FreshContext:        ti.FreshContext,
-			},
-		}
-		if ri.Kind == "compaction" && ri.Completed {
-			noteAgentClientCompactionCompleted(sv, ri)
-		}
-		applyPendingItemApproval(sv, ri)
-		sv.items = slices.Insert(sv.items, insIdx, ri)
-		sv.indexRenderItem(ri)
-		if ri.Kind == "user" {
-			a.bindRealUserItemOverlay(ev.SessionID, ri)
-		}
-		if (ri.Kind == "assistant" || ri.Kind == "commentary") && ri.Completed {
-			a.observeCompletedTurnItemForTranslation(ev.SessionID, "", sv, ri)
-		}
-		minInsertIdx = insIdx + 1
+		a.insertCompletedTurnItem(sv, rc, i)
 	}
 }
 

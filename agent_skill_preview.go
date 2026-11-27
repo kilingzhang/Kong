@@ -89,8 +89,8 @@ func agentSkillTokenKey(tok *agentSkillToken) string {
 }
 
 // agentSkillExtensionID extracts the owning extension/plugin identifier (lowercase)
-// when sk comes from an extension scope ("extension:ryugi"), a namespaced plugin
-// skill ("ryugi:artifacts"), or an extension runtime path.
+// when sk comes from an extension scope ("extension:artideck"), a namespaced plugin
+// skill ("artideck:artifacts"), or an extension runtime path.
 func agentSkillExtensionID(sk agentsvc.SkillMeta) string {
 	scope := strings.TrimSpace(sk.Scope)
 	if strings.HasPrefix(strings.ToLower(scope), "extension:") {
@@ -135,7 +135,7 @@ func agentSkillBaseName(sk agentsvc.SkillMeta, extID string) string {
 }
 
 // agentPrimaryExtensionSkill picks the primary entry skill when the user types
-// "$<pluginID>" (for example "$ryugi"): prefers "using-<pluginID>" when active,
+// "$<pluginID>" (for example "$artideck"): prefers "using-<pluginID>" when active,
 // then "artifacts", then the first enabled skill from that extension.
 func agentPrimaryExtensionSkill(extID string, extSkills []agentsvc.SkillMeta) (agentsvc.SkillMeta, bool) {
 	if len(extSkills) == 0 {
@@ -144,7 +144,7 @@ func agentPrimaryExtensionSkill(extID string, extSkills []agentsvc.SkillMeta) (a
 	wantUsing := "using-" + extID
 	for _, sk := range extSkills {
 		base := strings.ToLower(agentSkillBaseName(sk, extID))
-		if base == extID || base == wantUsing {
+		if base == extID || base == wantUsing || (extID == "artideck" && base == "using-ryugi") {
 			return sk, true
 		}
 	}
@@ -200,7 +200,7 @@ func agentBuildSkillLookup(skills []agentsvc.SkillMeta) map[string]agentsvc.Skil
 
 // codexScanSkillTokens finds $name tokens in draft that name an enabled skill
 // of the project (including "$<plugin>:<skill>" and "$<plugin>" aliases such as
-// "$ryugi"). A token starts at the beginning of a word, as the $ trigger that
+// "$artideck"). A token starts at the beginning of a word, as the $ trigger that
 // adds skill chips does, so email addresses and prices stay plain text.
 func agentScanSkillTokens(draft string, skills []agentsvc.SkillMeta) []agentSkillToken {
 	if len(skills) == 0 || !strings.Contains(draft, "$") {

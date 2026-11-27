@@ -19,246 +19,33 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongd.Client, stream *ko
 	loopDone := make(chan struct{})
 	defer close(loopDone)
 	var frameCounter atomic.Int64
-	if !snapshot {
-		// Periodic 1s telemetry/path refresh strictly bound to this active stream
-		// so RTT ping, Iroh direct/relay upgrade, and FPS stay live even when the
-		// remote screen is static (ScreenCaptureKit emits 0 frames while idle).
-		// All FFI/network queries stay off the main thread, and main-thread updates
-		// are posted only when a visible telemetry value actually changed.
-		go func() {
-			tick := time.NewTicker(time.Second)
-			defer tick.Stop()
-			lastReportedFPS := -1
-			lastTransport := ""
-			lastPathKind := ""
-			lastShownFPSInt := -1
-			var lastHUDStats remoteview.FrameStats
-			hasLastHUDStats := false
-			pingTicks := 0
-			for {
-				select {
-				case <-loopDone:
-					return
-				case <-tick.C:
-					pingTicks++
-					fps := int(frameCounter.Swap(0))
-					var flags uint32
-					if telemetryFlags != nil {
-						flags = telemetryFlags.Load()
-					}
-					hudOrInfoOpen := flags&rdTelemetryFlagHUDOrInfo != 0
-					debugHUD := flags&rdTelemetryFlagDebugHUD != 0
-					var stats remoteview.FrameStats
-					hasStats := false
-					if (hudOrInfoOpen || debugHUD) && activeSvcPtr != nil {
-						if p := activeSvcPtr.Load(); p != nil && *p != nil {
-							stats = (*p).Stats()
-							hasStats = true
-						}
-					}
-					transport := stream.Transport()
-					pathKind := ""
-					var reportedRTTMs int64
-					if client != nil {
-						if pi, ok := client.IrohPathInfo(); ok {
-							pathKind = pi.PathKind
-							reportedRTTMs = pi.RTTMs
-							if pi.RTTMs > 0 {
-								stream.UpdateRTT(time.Duration(pi.RTTMs) * time.Millisecond)
-							}
-						}
-					}
-					// Keep RTP reassembler RTT accurate even when Debug HUD is closed
-					// (e.g. initial relay state or iOS/WS where Iroh RTTMs == 0).
-					if debugHUD || (reportedRTTMs <= 0 && pingTicks%3 == 1) {
-						go func() { _ = stream.Ping(time.Now().UnixMicro()) }()
-					}
-
-					changed := false
-					if fps != lastReportedFPS {
-						lastReportedFPS = fps
-						changed = true
-					}
-					if transport != "" && transport != lastTransport {
-						lastTransport = transport
-						changed = true
-					}
-					if pathKind != "" && pathKind != lastPathKind {
-						lastPathKind = pathKind
-						changed = true
-					}
-					if hasStats {
-						shownInt := int(stats.ShownFPS + 0.5)
-						if shownInt != lastShownFPSInt {
-							lastShownFPSInt = shownInt
-							changed = true
-						}
-						if hudOrInfoOpen && (!hasLastHUDStats ||
-							lastHUDStats.Decoded != stats.Decoded ||
-							lastHUDStats.Dropped != stats.Dropped ||
-							lastHUDStats.ShownFPS != stats.ShownFPS ||
-							lastHUDStats.Stutters != stats.Stutters ||
-							lastHUDStats.BitrateBps != stats.BitrateBps) {
-							lastHUDStats = stats
-							hasLastHUDStats = true
-							changed = true
-						}
-					}
-					if !changed && !debugHUD {
-						continue
-					}
-					a.postHubUIUpdate(func() {
-						st := a.remoteDesktopState()
-						if !st.open || st.gen != gen || st.stream != stream {
-							return
-						}
-						uiChanged := false
-						if st.decoder.measuredFPS != fps {
-							st.decoder.measuredFPS = fps
-							uiChanged = true
-						}
-						if transport != "" && st.decoder.transportName != transport {
-							st.decoder.transportName = transport
-							uiChanged = true
-						}
-						if pathKind != "" && st.decoder.irohPathKind != pathKind {
-							st.decoder.irohPathKind = pathKind
-							uiChanged = true
-						}
-						if hasStats {
-							if int(st.viewportHUD.shownFPS+0.5) != int(stats.ShownFPS+0.5) {
-								uiChanged = true
-							}
-							if (st.unlockUI.showDebugHUD || st.menusA.infoMenuOpen) &&
-								(st.viewportHUD.frameDecoded != stats.Decoded || st.viewportHUD.frameDrops != stats.Dropped ||
-									st.viewportHUD.shownFPS != stats.ShownFPS || st.viewportHUD.stutters != stats.Stutters ||
-									st.viewportHUD.bitrateBps != stats.BitrateBps) {
-								uiChanged = true
-							}
-							st.viewportHUD.frameDecoded = stats.Decoded
-							st.viewportHUD.frameDrops = stats.Dropped
-							st.viewportHUD.shownFPS = stats.ShownFPS
-							st.viewportHUD.decodeMs = stats.DecodeMs
-							st.viewportHUD.bitrateBps = stats.BitrateBps
-							st.viewportHUD.stutters = stats.Stutters
-							st.viewportHUD.stutterTimeline = stats.Timeline
-						}
-						if uiChanged || st.unlockUI.showDebugHUD {
-							a.invalidateRemoteDesktopWindow()
-						}
-					})
-				}
-			}
-		}()
+	h := rdReadLoopHandle{
+		gen: gen, client: client, stream: stream,
+		activeSvcPtr: activeSvcPtr, telemetryFlags: telemetryFlags, snapshot: snapshot,
 	}
+	a.startRDTelemetryTicker(h, loopDone, &frameCounter)
 
-	// Decouple network frame reads from hardware VideoToolbox decoding via a
-	// dedicated decode worker goroutine so RTP/WS reads never stall during
-	// decode and decode never stalls waiting for the next network packet.
-	type decodeJob struct {
-		svc      remoteview.Service
-		data     []byte
-		keyframe bool
-		pts      int64
-		barrier  chan struct{}
-	}
 	var keyframeMisses atomic.Int32
-	decodeQ := make(chan decodeJob, 4)
-	decodeDone := make(chan struct{})
-	go func() {
-		defer close(decodeDone)
-		for job := range decodeQ {
-			if job.barrier != nil {
-				close(job.barrier)
-				continue
-			}
-			if job.svc == nil {
-				continue
-			}
-			if derr := job.svc.Decode(job.data, job.keyframe, job.pts); derr != nil {
-				if errors.Is(derr, remoteview.ErrKeyframeRequired) {
-					misses := keyframeMisses.Add(1)
-					go func() {
-						_ = stream.RequestKeyframe()
-						if misses >= 2 {
-							_ = stream.RequestKeyframeReliable()
-						}
-					}()
-				}
-			} else {
-				keyframeMisses.Store(0)
-			}
-		}
-	}()
+	decodeQ, decodeDone := startRDDecodeWorker(stream, &keyframeMisses)
 	defer func() {
 		close(decodeQ)
 		<-decodeDone
 	}()
 	flushDecodeQ := func() {
 		ch := make(chan struct{})
-		decodeQ <- decodeJob{barrier: ch}
+		decodeQ <- rdDecodeJob{barrier: ch}
 		<-ch
 	}
 
-	var lastCodec string
+	var lastCodec, lastAVCC string
 	var lastW, lastH int
-	var lastAVCC string
 	var cfg kongd.RemoteHostStreamConfigMessage
 	var lastConfigGen uint64
-	var svcConfigured bool
-	var readerDropWaitIDR bool
+	var svcConfigured, readerDropWaitIDR bool
 	for {
 		frame, err := stream.ReadFrame(context.Background())
 		if err != nil {
-			a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-				if st.stream != stream {
-					return
-				}
-				st.stream = nil
-				st.sessionID = ""
-				st.decoder.measuredFPS = 0
-				st.localLeaseClear()
-				if snapshot && st.decoder.jpeg != nil {
-					st.phase = remoteDesktopReady
-					st.detail = ""
-					return
-				}
-				if remoteDesktopErrorIsTerminal(err) {
-					phase, detail := remoteDesktopPhaseForError(err)
-					st.clearVideoSurface()
-					st.decoder.jpeg = nil
-					st.switching = false
-					st.phase = phase
-					st.detail = detail
-					return
-				}
-				if !snapshot && st.targetValid() {
-					if delay, ok := st.nextAutoRecoverDelay(); ok {
-						if st.surface != nil || st.decoder.jpeg != nil {
-							st.switching = true
-						} else {
-							st.phase = remoteDesktopConnecting
-						}
-						st.detail = ""
-						go a.remoteDesktopAutoRecoverAsync(gen, client, delay)
-						return
-					}
-					phase, detail := remoteDesktopPhaseForError(err)
-					st.switching = false
-					st.phase = phase
-					st.detail = detail
-					return
-				}
-				st.phase = remoteDesktopReady
-				st.switching = false
-				st.clearVideoSurface()
-				st.decoder.jpeg = nil
-				if !errors.Is(err, kongd.ErrRemoteHostStreamEnded) {
-					st.detail = err.Error()
-				} else {
-					st.detail = ""
-				}
-			})
+			a.handleRDStreamReadError(h, err)
 			return
 		}
 		frameCounter.Add(1)
@@ -267,10 +54,7 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongd.Client, stream *ko
 			lastConfigGen = curGen
 		}
 		out := remoteDesktopFrame{
-			codec:    frame.Codec,
-			data:     frame.Data,
-			keyframe: frame.Keyframe,
-			pts:      frame.PTSMicros,
+			codec: frame.Codec, data: frame.Data, keyframe: frame.Keyframe, pts: frame.PTSMicros,
 		}
 		if frame.Codec == kongd.RemoteHostCodecJPEG {
 			if img, derr := jpeg.Decode(bytes.NewReader(frame.Data)); derr == nil {
@@ -278,98 +62,23 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongd.Client, stream *ko
 				b := img.Bounds()
 				out.bitmapW, out.bitmapH = b.Dx(), b.Dy()
 			}
-		} else {
-			if !svcConfigured || cfg.Codec != lastCodec || cfg.Width != lastW || cfg.Height != lastH || cfg.AVCC != lastAVCC {
-				out.configure = true
-				out.width, out.height, out.fps = cfg.Width, cfg.Height, cfg.FPS
-				out.avcc, _ = base64.StdEncoding.DecodeString(cfg.AVCC)
-				if len(out.avcc) > 0 {
-					lastCodec, lastW, lastH, lastAVCC = cfg.Codec, cfg.Width, cfg.Height, cfg.AVCC
-				}
+		} else if !svcConfigured || cfg.Codec != lastCodec || cfg.Width != lastW || cfg.Height != lastH || cfg.AVCC != lastAVCC {
+			out.configure = true
+			out.width, out.height, out.fps = cfg.Width, cfg.Height, cfg.FPS
+			out.avcc, _ = base64.StdEncoding.DecodeString(cfg.AVCC)
+			if len(out.avcc) > 0 {
+				lastCodec, lastW, lastH, lastAVCC = cfg.Codec, cfg.Width, cfg.Height, cfg.AVCC
 			}
 		}
-
-		// Fast path (60fps steady-state video): hand off immediately to the
-		// dedicated decode worker goroutine so network reads and VideoToolbox
-		// hardware decoding run fully overlapped with ZERO main-thread hops.
 		if frame.Codec != kongd.RemoteHostCodecJPEG && !out.configure && svcConfigured && activeSvcPtr != nil {
 			if p := activeSvcPtr.Load(); p != nil && *p != nil {
-				svc := *p
-				if readerDropWaitIDR && !out.keyframe {
-					continue
-				}
-				if out.keyframe && readerDropWaitIDR {
-					readerDropWaitIDR = false
-					// Drain stale pre-IDR backlog so the fresh keyframe plays immediately.
-					for {
-						select {
-						case old := <-decodeQ:
-							if old.barrier != nil {
-								close(old.barrier)
-							}
-						default:
-							goto sendJob
-						}
-					}
-				}
-			sendJob:
-				job := decodeJob{svc: svc, data: out.data, keyframe: out.keyframe, pts: out.pts}
-				select {
-				case decodeQ <- job:
-				default:
-					if out.keyframe {
-						for {
-							select {
-							case old := <-decodeQ:
-								if old.barrier != nil {
-									close(old.barrier)
-								}
-							default:
-								goto sendKFJob
-							}
-						}
-					sendKFJob:
-						decodeQ <- job
-					} else {
-						readerDropWaitIDR = true
-						go func() { _ = stream.RequestKeyframe() }()
-					}
-				}
+				enqueueRDFastPathDecode(*p, decodeQ, stream, out, &readerDropWaitIDR)
 				continue
 			}
 		}
-
-		// Slow path: JPEG frame, initial decoder creation, or codec/resolution reconfiguration.
-		// Drain any pending fast-path decode jobs first so configureCodec never races Decode.
 		flushDecodeQ()
 		readerDropWaitIDR = false
-		type frameApplyResult struct {
-			configured bool
-			decoded    bool
-		}
-		done := make(chan frameApplyResult, 1)
-		a.runHubUIUpdate(func() {
-			var res frameApplyResult
-			defer func() { done <- res }()
-			st := a.remoteDesktopState()
-			if !st.open || st.gen != gen || st.stream != stream {
-				return
-			}
-			if tr := stream.Transport(); tr != "" {
-				st.decoder.transportName = tr
-			}
-			res.configured, res.decoded = a.applyRemoteDesktopFrame(st, client, stream, out)
-			a.invalidateRemoteDesktopWindow()
-		})
-		res := <-done
-		if res.configured && res.decoded {
-			svcConfigured = true
-			keyframeMisses.Store(0)
-		} else if !res.decoded && frame.Codec != kongd.RemoteHostCodecJPEG {
-			if keyframeMisses.Add(1) >= 2 {
-				go func() { _ = stream.RequestKeyframeReliable() }()
-			}
-		}
+		a.applyRDSlowPathFrame(h, out, frame.Codec, &keyframeMisses, &svcConfigured)
 	}
 }
 

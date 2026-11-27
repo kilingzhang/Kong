@@ -364,7 +364,11 @@ func (a *app) renderUserMessageTextAndClamp(c *ui.Context, mc userMessageBodyRen
 	}
 	displayText := a.userBubbleDisplayText(item)
 	if refs := collectAgentPromptReferences(displayText); len(refs) > 0 {
-		a.renderAgentUserCitationBody(c, p, tones, tx, location.blockID, itemKey, displayText, refs, item, sidebarPreview)
+		a.renderAgentUserCitationBody(c, agentCitationCardArgs{
+			p: p, tones: tones, tx: tx,
+			blockID: location.blockID, key: itemKey, text: displayText,
+			refs: refs, item: item, sidebarPreview: sidebarPreview,
+		})
 		a.renderUserTranslationSubtext(c, tones, tx, item, sidebarPreview)
 		return ui.Element{}, false, nil
 	}

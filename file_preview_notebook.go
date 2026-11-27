@@ -25,7 +25,20 @@ const (
 
 func parseNotebookPreview(text string) *notebookPreviewData { return previewfmt.ParseNotebook(text) }
 
-func (a *app) renderNotebookPreviewView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blockID, serverID, path string, data *notebookPreviewData, state *notebookUIState) {
+type notebookPreviewViewArgs struct {
+	t        *ui.Theme
+	p        uiPalette
+	tx       locales.Messages
+	blockID  string
+	serverID string
+	path     string
+	data     *notebookPreviewData
+	state    *notebookUIState
+}
+
+func (a *app) renderNotebookPreviewView(c *ui.Context, args notebookPreviewViewArgs) {
+	t, p, tx, blockID, serverID, path, data, state :=
+		args.t, args.p, args.tx, args.blockID, args.serverID, args.path, args.data, args.state
 	if data == nil || len(data.Cells) == 0 {
 		a.renderFilePreviewEmptyCard(c, p, tx, fileDocIcon, tx.FilePreviewNotebookEmpty(), "", nil)
 		return

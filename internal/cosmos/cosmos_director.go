@@ -425,9 +425,9 @@ func drawCosmosStaticScene(pt *ui.Painter, box ui.Rect, cell, s float32, p Palet
 		for _, m := range staticStars {
 			gx, gy := SnapGridCenter(m.fx*box.W, m.fy*box.H, cell)
 			attn := cosmosComposerAttenuation(gx, gy, box.W, box.H)
-			cosmosPaintGridDot(pt, box, gx, gy, cell, m.peak, m.hue, ramp, maxAlpha*attn)
+			cosmosPaintGridDot(pt, cosmosGridDotSpec{box: box, gx: gx, gy: gy, cell: cell, intensity: m.peak, hue: m.hue, ramp: ramp, alphaScale: maxAlpha * attn})
 		}
-		drawKongOrbiterBody(pt, box, cell, s, ramp, box.W*0.74, box.H*0.165, 1.0, -0.58, 0.25, 0, 0.76)
+		drawKongOrbiterBody(pt, kongOrbiterDrawArgs{box: box, cell: cell, s: s, ramp: ramp, cx: box.W * 0.74, cy: box.H * 0.165, scale: 1.0, moonAngle: -0.58, tilt: 0.25, hueShift: 0, alphaScale: 0.76})
 		evCluster := cosmosEvent{
 			active: true, kind: KindShepherdCluster, zone: 1,
 			age: 8.0, dur: 16.0,
@@ -527,7 +527,7 @@ func drawCosmosStardust(pt *ui.Painter, box ui.Rect, cell float32, ramp cosmosCo
 			alpha *= 2.30
 		}
 		peak := Clamp(m.peak*(0.55+0.45*tw)+glint*0.40+boost, 0.2, 1.0)
-		cosmosPaintGridDot(pt, box, gx, gy, cell, peak, m.hue, ramp, alpha)
+		cosmosPaintGridDot(pt, cosmosGridDotSpec{box: box, gx: gx, gy: gy, cell: cell, intensity: peak, hue: m.hue, ramp: ramp, alphaScale: alpha})
 	}
 }
 
@@ -634,7 +634,10 @@ func drawCosmosPointerWakes(pt *ui.Painter, box ui.Rect, cell float32, ramp cosm
 		}
 		pad := rCur + cell*2.5
 		bounds := ui.Rect{X: rp.x - pad, Y: rp.y - pad, W: pad * 2, H: pad * 2}
-		paintCosmosGridMaskWithAttn(pt, box, cell, bounds, ramp, fade, cosmosWakeAttenuation, func(gx, gy float32) (float32, float32) {
+		paintCosmosGridMaskWithAttn(pt, cosmosGridMaskSpec{
+			box: box, cell: cell, bounds: bounds, ramp: ramp, alphaScale: fade,
+			attnFn: cosmosWakeAttenuation,
+			sampleFn: func(gx, gy float32) (float32, float32) {
 			d := float32(math.Hypot(float64(gx-rp.x), float64(gy-rp.y)))
 			thickness := float32(9.0 * (1 - 0.3*prog))
 			delta := float32(math.Abs(float64(d - rCur)))
@@ -643,7 +646,7 @@ func drawCosmosPointerWakes(pt *ui.Painter, box ui.Rect, cell float32, ramp cosm
 			}
 			val := (1 - delta/thickness) * (1 - prog*0.35)
 			return Clamp(val, 0, 1), rp.hue
-		})
+		}})
 	}
 }
 

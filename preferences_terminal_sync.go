@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -216,10 +217,24 @@ func formatFavoriteModelEntry(engine, slug string) string {
 	return normalizeFavoriteAgentID(engine) + ":" + cleanSlug
 }
 
-func (a *app) isFavoriteEngineModel(engine, slug string) bool {
+func (a *app) favoriteModelsForServer(serverID string) []string {
+	if a == nil {
+		return nil
+	}
+	sid := normalizeServerID(serverID)
+	if nc, ok := a.nodeConfigFor(sid); ok {
+		return nc.Integrations.FavoriteModels
+	}
+	if sid == localServerID && a.gateway() == nil {
+		return a.prefs.Interface.FavoriteModels
+	}
+	return nil
+}
+
+func (a *app) isFavoriteEngineModelForServer(serverID, engine, slug string) bool {
 	wantSlug := strings.TrimSpace(slug)
 	wantEngine := normalizeFavoriteAgentID(engine)
-	for _, item := range a.prefs.Interface.FavoriteModels {
+	for _, item := range a.favoriteModelsForServer(serverID) {
 		gotEngine, gotSlug, ok := parseFavoriteModelEntry(item)
 		if ok && gotEngine == wantEngine && strings.EqualFold(gotSlug, wantSlug) {
 			return true
@@ -228,12 +243,14 @@ func (a *app) isFavoriteEngineModel(engine, slug string) bool {
 	return false
 }
 
-func (a *app) toggleFavoriteEngineModel(engine, slug string) {
+func (a *app) toggleFavoriteEngineModelForServer(serverID, engine, slug string) {
+	sid := normalizeServerID(serverID)
 	cleanSlug := strings.TrimSpace(slug)
 	wantEngine := normalizeFavoriteAgentID(engine)
-	next := make([]string, 0, len(a.prefs.Interface.FavoriteModels)+1)
+	curFavs := a.favoriteModelsForServer(sid)
+	next := make([]string, 0, len(curFavs)+1)
 	removed := false
-	for _, item := range a.prefs.Interface.FavoriteModels {
+	for _, item := range curFavs {
 		gotEngine, gotSlug, ok := parseFavoriteModelEntry(item)
 		if !ok {
 			continue
@@ -247,8 +264,27 @@ func (a *app) toggleFavoriteEngineModel(engine, slug string) {
 	if !removed {
 		next = append(next, formatFavoriteModelEntry(wantEngine, cleanSlug))
 	}
-	a.prefs.Interface.FavoriteModels = next
-	a.preferencesChanged()
+	if len(next) == 0 {
+		next = nil
+	}
+	nc, hasNC := a.nodeConfigFor(sid)
+	if a.gateway() != nil || hasNC {
+		nc.Integrations.FavoriteModels = slices.Clone(next)
+		a.storeNodeConfig(sid, nc)
+		if sid == localServerID {
+			a.prefs.Interface.FavoriteModels = slices.Clone(next)
+		}
+		if a.persistSettings && a.gateway() != nil {
+			a.pushNodeConfigToGatewayAsync(sid, nc, nil, false, nil)
+		}
+		a.refreshMain()
+		a.invalidateSettingsViews()
+		return
+	}
+	if sid == localServerID {
+		a.prefs.Interface.FavoriteModels = next
+		a.preferencesChanged()
+	}
 }
 
 func defaultInterfacePreferences() interfacePreferences {

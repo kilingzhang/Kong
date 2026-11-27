@@ -76,7 +76,11 @@ func (a *app) submitAgentTurn(req agentTurnSubmitRequest) {
 			req.OnStart(context.Canceled)
 			return
 		}
-		a.agentEnqueueTurnWithEngine(blockID, sessionID, prompt, engine, req.Model, req.Effort, req.SandboxMode, req.ServiceTier, atts, cleanMedia, cleanSkills, cleanMentions, false)
+		a.agentEnqueueTurnWithEngine(agentTurnEnqueueReq{
+			blockID: blockID, sessionID: sessionID, prompt: prompt, engine: engine,
+			model: req.Model, effort: req.Effort, sandboxMode: req.SandboxMode, serviceTier: req.ServiceTier,
+			attachments: atts, media: cleanMedia, skills: cleanSkills, mentions: cleanMentions,
+		})
 		return
 	}
 
@@ -219,7 +223,11 @@ func (a *app) finishSubmittedTurnOnMain(o submittedTurnOutcome) {
 			sv.clearTurnError()
 			sv.status = "idle"
 			a.setAgentSessionStatus(sessionID, "idle", "")
-			a.enqueueMobileOutboxWithEngine(sessionID, blockID, prompt, req.Engine, req.Model, req.Effort, req.SandboxMode, req.ServiceTier, o.atts, o.cleanMedia, o.cleanSkills, o.cleanMentions)
+			a.enqueueMobileOutboxWithEngine(agentTurnEnqueueReq{
+				sessionID: sessionID, blockID: blockID, prompt: prompt, engine: req.Engine,
+				model: req.Model, effort: req.Effort, sandboxMode: req.SandboxMode, serviceTier: req.ServiceTier,
+				attachments: o.atts, media: o.cleanMedia, skills: o.cleanSkills, mentions: o.cleanMentions,
+			})
 			return
 		}
 		if removeUnacceptedOptimisticAgentItem(sv, o.optID) && !req.PreserveDraft {
@@ -238,14 +246,12 @@ func (a *app) finishSubmittedTurnOnMain(o submittedTurnOutcome) {
 			sv.indexRenderItem(it)
 		}
 		if o.outSession.ID != "" {
-			for i := range a.agent.index.Sessions {
-				if a.agent.index.Sessions[i].ID == sessionID {
-					a.agent.index.Sessions[i].UserSelection = o.outSession.UserSelection
-					a.agent.index.Sessions[i].ProviderThreads = o.outSession.ProviderThreads
-					a.agent.index.Sessions[i].ActiveThreadRef = o.outSession.ActiveThreadRef
-					break
-				}
-			}
+			a.mutateAgentIndexSession(sessionID, func(s *agentsvc.Session) bool {
+				s.UserSelection = o.outSession.UserSelection
+				s.ProviderThreads = o.outSession.ProviderThreads
+				s.ActiveThreadRef = o.outSession.ActiveThreadRef
+				return true
+			})
 			a.reconcilePaneSelectionAfterSessionUpdate(blockID, o.outSession)
 		}
 	} else {
@@ -528,7 +534,9 @@ func applyCreateTurnSelectionFields(dst map[string]any, req agentTurnSubmitReque
 	}
 }
 
-func (a *app) agentSteerTurnWithOptions(blockID, sessionID, prompt, model, effort, sandboxMode, serviceTier string, attachments []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput) {
+func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
+	blockID, sessionID, prompt, model, effort, sandboxMode, serviceTier, attachments, media, skills, mentions :=
+		req.blockID, req.sessionID, req.prompt, req.model, req.effort, req.sandboxMode, req.serviceTier, req.attachments, req.media, req.skills, req.mentions
 	trimmed := strings.TrimSpace(prompt)
 	providerPrompt := expandAssistantCitationsForProvider(prompt)
 	cleanMedia, atts := agentNormalizeMediaAndAttachments(media, attachments)

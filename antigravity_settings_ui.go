@@ -61,13 +61,27 @@ func (a *app) effectivePaneEngine(blk *UIBlock, pv *agentPaneView) string {
 		return agentsvc.NormalizeEngine(pv.pickerUI.engineOverride)
 	}
 	sid := a.blockWorkspaceServerID(blk)
-	if sid == localServerID {
-		if a.agent.providerStat.daemonLoaded && a.agent.providerStat.daemon.CodexPath == "" {
-			if clSt, ok := a.claudeStatusForServer(localServerID); ok && clSt.Installed {
-				return agentsvc.EngineClaude
-			}
-			if agySt, ok := a.antigravityStatusForServer(localServerID); ok && agySt.Installed {
-				return agentsvc.EngineAntigravity
+	if blk == nil || blk.SessionID == "" || sid == localServerID {
+		if proj, ok := a.agentPaneProject(blk); ok && proj.ID != "" {
+			sid, _ = splitServerEntityID(proj.ID)
+		}
+	}
+	if codexInst, codexKnown := a.engineInstalledStatusForServer(sid, agentsvc.EngineCodex); codexKnown && !codexInst {
+		if claudeInst, _ := a.engineInstalledStatusForServer(sid, agentsvc.EngineClaude); claudeInst {
+			return agentsvc.EngineClaude
+		}
+		if agyInst, _ := a.engineInstalledStatusForServer(sid, agentsvc.EngineAntigravity); agyInst {
+			return agentsvc.EngineAntigravity
+		}
+		for _, drv := range []string{
+			agentsvc.EngineCursor,
+			agentsvc.EnginePi,
+			agentsvc.EngineOpenCode,
+			agentsvc.EngineGrok,
+			agentsvc.EngineKimi,
+		} {
+			if inst, _ := a.engineInstalledStatusForServer(sid, drv); inst {
+				return drv
 			}
 		}
 	}
@@ -521,48 +535,144 @@ func (a *app) engineDisplayLabel(tx locales.Messages, engine string) string {
 	}
 }
 
+// engineInstalledStatusForServer reports whether engine is installed on serverID,
+// and whether installation status is known from loaded provider or binary state.
+func (a *app) engineInstalledStatusForServer(serverID, engine string) (installed bool, known bool) {
+	sid := normalizeServerID(serverID)
+	norm := agentsvc.NormalizeEngine(engine)
+	switch norm {
+	case agentsvc.EngineCodex:
+		if sid == localServerID {
+			if strings.TrimSpace(a.agent.providerStat.daemon.CodexPath) != "" || len(a.agent.providerStat.daemon.Models) > 0 {
+				return true, true
+			}
+			if a.agent.providerStat.daemonLoaded {
+				return strings.TrimSpace(a.agent.providerStat.daemon.CodexPath) != "", true
+			}
+			if a.agent.binCodex.binaryLoaded {
+				return a.agent.binCodex.binary.Installed, true
+			}
+			return false, false
+		}
+		if st, ok := a.codexStatusForServer(sid); ok {
+			return strings.TrimSpace(st.CodexPath) != "" || len(st.Models) > 0, true
+		}
+		if r := a.remoteDeviceSettings(sid); r != nil && r.codexAgyBins.codexBinaryLoaded {
+			return r.codexAgyBins.codexBinary.Installed, true
+		}
+		a.ensureExtCLIMaps()
+		if byDrv := a.agent.binExtB.extBinariesByServer[sid]; byDrv != nil {
+			if st, ok := byDrv[agentsvc.EngineCodex]; ok {
+				return st.Installed, true
+			}
+		}
+		if a.agent.binExtB.extBinariesServerLoaded[sid] {
+			return false, true
+		}
+		return false, false
+	case agentsvc.EngineClaude:
+		if sid == localServerID {
+			if a.agent.claude.Installed {
+				return true, true
+			}
+			if a.agent.providerStat.claudeLoaded {
+				return a.agent.claude.Installed, true
+			}
+			a.ensureExtCLIMaps()
+			if a.agent.binExtB.extBinaryLoaded[agentsvc.EngineClaude] {
+				return a.agent.binExtB.extBinaries[agentsvc.EngineClaude].Installed, true
+			}
+			return false, false
+		}
+		if clSt, ok := a.claudeStatusForServer(sid); ok {
+			return clSt.Installed, true
+		}
+		a.ensureExtCLIMaps()
+		if byDrv := a.agent.binExtB.extBinariesByServer[sid]; byDrv != nil {
+			if st, ok := byDrv[agentsvc.EngineClaude]; ok {
+				return st.Installed, true
+			}
+		}
+		if a.agent.binExtB.extBinariesServerLoaded[sid] {
+			return false, true
+		}
+		return false, false
+	case agentsvc.EngineAntigravity:
+		if sid == localServerID {
+			if a.agent.providerStat.antigravity.Installed {
+				return true, true
+			}
+			if a.agent.providerStat.antigravityLoaded {
+				return a.agent.providerStat.antigravity.Installed, true
+			}
+			if a.agent.binExtA.agyBinaryLoaded {
+				return a.agent.agyBinary.Installed, true
+			}
+			return false, false
+		}
+		if agySt, ok := a.antigravityStatusForServer(sid); ok {
+			return agySt.Installed, true
+		}
+		if r := a.remoteDeviceSettings(sid); r != nil && r.codexAgyBins.agyBinaryLoaded {
+			return r.codexAgyBins.agyBinary.Installed, true
+		}
+		a.ensureExtCLIMaps()
+		if byDrv := a.agent.binExtB.extBinariesByServer[sid]; byDrv != nil {
+			if st, ok := byDrv[agentsvc.EngineAntigravity]; ok {
+				return st.Installed, true
+			}
+		}
+		if a.agent.binExtB.extBinariesServerLoaded[sid] {
+			return false, true
+		}
+		return false, false
+	default:
+		if isSecondaryOptionalCLIDriver(norm) {
+			st, loaded := a.externalCLIBinaryStateForServer(sid, norm)
+			if st.Installed {
+				return true, true
+			}
+			if sid != localServerID && len(a.agent.binExtB.extModels[a.externalEngineModelsKey(sid, norm)]) > 0 {
+				return true, true
+			}
+			return false, loaded
+		}
+		return false, false
+	}
+}
+
 // availableComposerAgents returns the ordered catalog of interactive coding agents
-// integrated into the Composer picker. Primary engines are always shown; installed
-// optional CLI engines (Cursor, Pi, OpenCode, Grok, Kimi) appear automatically.
+// installed on serverID (keeping Codex as fallback until status is known).
 func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []composerAgentSpec {
 	sid := normalizeServerID(serverID)
-	codexInstalled := true
-	if st, ok := a.codexStatusForServer(sid); ok {
-		codexInstalled = strings.TrimSpace(st.CodexPath) != ""
-	} else if sid != localServerID {
-		if r := a.remoteDeviceSettings(sid); r != nil && r.codexAgyBins.codexBinaryLoaded {
-			codexInstalled = r.codexAgyBins.codexBinary.Installed
-		}
-	}
-	claudeInstalled := false
-	if clSt, ok := a.claudeStatusForServer(sid); ok {
-		claudeInstalled = clSt.Installed
-	} else if sid == localServerID {
-		claudeInstalled = a.currentExternalCLIBinaryState(agentsvc.EngineClaude).Installed
-	}
-	agyInstalled := false
-	if agySt, ok := a.antigravityStatusForServer(sid); ok {
-		agyInstalled = agySt.Installed
-	}
-	out := []composerAgentSpec{
-		{
+	codexInstalled, codexKnown := a.engineInstalledStatusForServer(sid, agentsvc.EngineCodex)
+	claudeInstalled, _ := a.engineInstalledStatusForServer(sid, agentsvc.EngineClaude)
+	agyInstalled, _ := a.engineInstalledStatusForServer(sid, agentsvc.EngineAntigravity)
+
+	out := make([]composerAgentSpec, 0, 8)
+	if codexInstalled || !codexKnown {
+		out = append(out, composerAgentSpec{
 			ID:        agentsvc.EngineCodex,
 			Label:     tx.ComposerEngineCodex(),
 			Icon:      codexBrandIcon,
 			Installed: codexInstalled,
-		},
-		{
+		})
+	}
+	if claudeInstalled {
+		out = append(out, composerAgentSpec{
 			ID:        agentsvc.EngineClaude,
 			Label:     tx.ComposerEngineClaude(),
 			Icon:      claudeCodeBrandIcon,
-			Installed: claudeInstalled,
-		},
-		{
+			Installed: true,
+		})
+	}
+	if agyInstalled {
+		out = append(out, composerAgentSpec{
 			ID:        agentsvc.EngineAntigravity,
 			Label:     tx.ComposerEngineAntigravity(),
 			Icon:      antigravityBrandIcon,
-			Installed: agyInstalled,
-		},
+			Installed: true,
+		})
 	}
 	for _, drv := range []string{
 		agentsvc.EngineCursor,
@@ -571,15 +681,7 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 		agentsvc.EngineGrok,
 		agentsvc.EngineKimi,
 	} {
-		st, _ := a.externalCLIBinaryStateForServer(sid, drv)
-		installed := st.Installed
-		if !installed && sid != localServerID {
-			a.ensureExtCLIMaps()
-			if len(a.agent.binExtB.extModels[a.externalEngineModelsKey(sid, drv)]) > 0 {
-				installed = true
-			}
-		}
-		if installed {
+		if installed, _ := a.engineInstalledStatusForServer(sid, drv); installed {
 			out = append(out, composerAgentSpec{
 				ID:        drv,
 				Label:     a.engineDisplayLabel(tx, drv),
@@ -587,6 +689,14 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 				Installed: true,
 			})
 		}
+	}
+	if len(out) == 0 {
+		out = append(out, composerAgentSpec{
+			ID:        agentsvc.EngineCodex,
+			Label:     tx.ComposerEngineCodex(),
+			Icon:      codexBrandIcon,
+			Installed: false,
+		})
 	}
 	return out
 }

@@ -258,10 +258,20 @@ func agentToolCopyAction(key, tooltip, payload string) (agentToolCardAction, boo
 	}, true
 }
 
-func renderToolCardFloatingActions(
-	c *ui.Context, p uiPalette, tones agentTones, ct agentCardPalette, sv *agentSessionView,
-	itemID string, hasScrollbar, cardHovered bool, actions []agentToolCardAction,
-) {
+type toolCardFloatActionsOpts struct {
+	p            uiPalette
+	tones        agentTones
+	ct           agentCardPalette
+	sv           *agentSessionView
+	itemID       string
+	hasScrollbar bool
+	cardHovered  bool
+	actions      []agentToolCardAction
+}
+
+func renderToolCardFloatingActions(c *ui.Context, o toolCardFloatActionsOpts) {
+	p, tones, ct, sv, itemID, hasScrollbar, cardHovered, actions :=
+		o.p, o.tones, o.ct, o.sv, o.itemID, o.hasScrollbar, o.cardHovered, o.actions
 	if len(actions) == 0 {
 		return
 	}
@@ -382,123 +392,20 @@ func (a *app) renderAgentToolCard(
 			renderAgentToolOutcomeRow(c, p, tones, ct, tx, item)
 		}
 
+		prepArgs := agentToolCardPrepArgs{
+			t: t, p: p, tones: tones, ct: ct, tx: tx,
+			blockID: blockID, sv: sv, projectRoot: projectRoot, item: item,
+			image: image, failed: failed, cardHovered: cardHovered, showFullBody: showFullBody,
+		}
 		isSecretAnswered := item.ApprovalOutcome == "answered" &&
 			(item.Kind == "user_input" || item.Kind == "userInput" ||
 				strings.Contains(strings.ToLower(item.Query), `"issecret":true`))
 		if !isSecretAnswered {
-			var cardMdOpts *markdown.Options
-			switch item.Kind {
-			case "mcp_tool", "web_search", "plan", "collab":
-				cardMdOpts = a.agentCardMarkdownOptions(c, t, p, tones, ct, pv, blockID, projectRoot, tx)
-			case "command", "file_change", "image_view":
-			default:
-				cardMdOpts = a.agentCardMarkdownOptions(c, t, p, tones, ct, pv, blockID, projectRoot, tx)
-			}
-			_ = traceMdOpts
-			switch item.Kind {
-			case "command":
-				cmdKind, primaryAct := classifyAgentCommandCard(item)
-				switch cmdKind {
-				case "search":
-					prep = a.prepareAgentSearchCard(c, t, p, tones, ct, tx, blockID, sv, projectRoot, item, primaryAct, showFullBody)
-				case "read":
-					prep = a.prepareAgentReadCard(c, t, p, tones, ct, tx, blockID, projectRoot, item, primaryAct, showFullBody)
-				case "list_files":
-					prep = a.prepareAgentListFilesCard(c, p, tones, ct, tx, blockID, projectRoot, item, primaryAct, showFullBody)
-				default:
-					prep = a.prepareAgentShellCard(c, p, tones, ct, tx, sv, projectRoot, item, failed, cardHovered, showFullBody)
-				}
-			case "file_change":
-				prep = a.prepareAgentFileChangeCard(c, t, p, tones, ct, tx, blockID, sv, projectRoot, item, showFullBody)
-			case "mcp_tool":
-				prep = a.prepareAgentMcpCard(c, t, p, tones, ct, tx, cardMdOpts, blockID, projectRoot, item, failed)
-			case "web_search":
-				prep = a.prepareAgentWebSearchCard(c, p, tones, ct, tx, cardMdOpts, item)
-			case "image_view":
-				prep = a.prepareAgentImageViewCard(c, p, tones, ct, tx, blockID, projectRoot, item, image)
-			case "plan":
-				prep = a.prepareAgentPlanCard(c, p, tones, tx, cardMdOpts, item)
-			case "collab":
-				prep = a.prepareAgentCollabCard(c, p, tones, ct, tx, cardMdOpts, item)
-			default:
-				rc := agentTraceCardRenderCtx{palette: p, tones: tones, cardPalette: ct, tx: tx, cardMdOpts: cardMdOpts}
-				if bPrep, ok := a.prepareAgentTraceStepCard(c, rc, blockID, projectRoot, item); ok {
-					prep = bPrep
-				} else {
-					prep = a.prepareAgentGenericCard(c, tones, cardMdOpts, item)
-				}
-			}
+			prep = a.prepareAgentToolCardStep(c, prepArgs, pv, traceMdOpts)
 		}
 
 		if prep.renderHeader != nil {
 			prep.renderHeader()
-		}
-
-		renderBodyArea := func() {
-			if prep.renderBody == nil {
-				return
-			}
-			bodyClip := ui.Column(c.Key("tool-body-clip-" + itemKey)).FillWidth().MinWidth(0).Shrink(0)
-			if !prep.hasMore && prep.renderHeader == nil && strings.TrimSpace(item.ApprovalOutcome) == "" {
-				bodyClip.MinHeight(30).Justify(ui.Center)
-			}
-			var bodyInner ui.Element
-			useScrollViewport := showFullBody || prep.scrollAlways
-			if !useScrollViewport {
-				if st := sv.disclosures.toolScrolls[itemKey]; st != nil {
-					st.X, st.Y = 0, 0
-				}
-				sv.closeToolNavsForItem(itemKey)
-				bodyClip.Children(func() {
-					bodyInner = ui.Column(c.Key("tool-body-inner-" + itemKey)).FillWidth().MinWidth(0).Shrink(0)
-					bodyInner.Children(func() {
-						prep.renderBody(false)
-					})
-				})
-				sv.disclosures.toolCompactHeights[itemKey] = bodyInner.LayoutBounds().H
-			} else {
-				st := sv.toolScrollState(itemKey)
-				var sc ui.Element
-				bodyClip.Children(func() {
-					maxH := agentToolScrollMaxHeight
-					if isShellCard {
-						maxH = 208
-					}
-					sc = ui.Scroll(c.Key("tool-body-scroll-"+itemKey)).FillWidth().Shrink(0).
-						MaxHeight(maxH).TrackScroll(st).
-						ScrollbarAxes(false, true).KeepScrollbars(true).
-						ScrollbarInsets(4, 1, 4, 0).
-						ScrollbarStyle(ui.ScrollbarStyle{
-							TrackWidth: 9,
-							ThumbWidth: 4,
-							Radius:     2,
-							MinLength:  24,
-							Thumb:      tones.Tertiary.Alpha(0.46),
-							Hover:      tones.Secondary.Alpha(0.72),
-							Active:     tones.Secondary.Alpha(0.92),
-						})
-					// Avoid sc.MaskLinearGradient on scrollable tool cards: gradient clip
-					// masks disable GPU analytic clipping and trigger CPU ClipMask
-					// rasterization for every inner rounded element on every frame.
-					sc.Children(func() {
-						bodyInner = ui.Column(c.Key("tool-body-inner-" + itemKey)).FillWidth().MinWidth(0).Shrink(0)
-						bodyInner.Children(func() {
-							prep.renderBody(true)
-						})
-					})
-				})
-				if !prep.scrollAlways && moreProg < 0.999 {
-					startH := sv.disclosures.toolCompactHeights[itemKey]
-					targetH := sc.LayoutBounds().H
-					if startH > 0 {
-						if targetH > startH {
-							bodyClip.ClipY().Height(startH + (targetH-startH)*moreProg)
-						} else if targetH <= 0 {
-							bodyClip.ClipY().Height(startH)
-						}
-					}
-				}
-			}
 		}
 
 		sessID := ""
@@ -509,10 +416,13 @@ func (a *app) renderAgentToolCard(
 		floatInBodyHost := !prep.stickyTop && len(prep.actions) > 0 && prep.renderBody != nil
 		if prep.renderBody != nil {
 			ui.Column(c.Key("tool-body-host-" + itemKey)).FillWidth().MinWidth(0).Shrink(0).Children(func() {
-				renderBodyArea()
+				a.renderAgentToolBodyArea(c, prepArgs, prep, isShellCard, moreProg)
 				if floatInBodyHost {
 					hasScrollbar := (showFullBody || prep.scrollAlways) && sv.toolScrollState(itemKey).MaxY > 2
-					renderToolCardFloatingActions(c, p, tones, ct, sv, itemKey, hasScrollbar, cardHovered, prep.actions)
+					renderToolCardFloatingActions(c, toolCardFloatActionsOpts{
+						p: p, tones: tones, ct: ct, sv: sv, itemID: itemKey,
+						hasScrollbar: hasScrollbar, cardHovered: cardHovered, actions: prep.actions,
+					})
 				}
 			})
 		} else if item.detailMeta.DetailTruncated {
@@ -522,7 +432,9 @@ func (a *app) renderAgentToolCard(
 		}
 
 		if item.Completed && !failed && len(item.Media) == 0 && (item.Kind == "command" || item.Kind == "mcp_tool") {
-			a.renderAgentToolOutputMedia(c, card, p, tones, tx, blockID, projectRoot, item)
+			a.renderAgentToolOutputMedia(c, card, agentToolMediaArgs{
+				p: p, tones: tones, tx: tx, blockID: blockID, projectRoot: projectRoot, item: item,
+			})
 		}
 
 		if item.detailMeta.DetailTruncated && prep.renderBody != nil {
@@ -586,7 +498,10 @@ func (a *app) renderAgentToolCard(
 
 		if !floatInBodyHost && !prep.stickyTop && len(prep.actions) > 0 {
 			hasScrollbar := showFullBody && sv.toolScrollState(itemKey).MaxY > 2
-			renderToolCardFloatingActions(c, p, tones, ct, sv, itemKey, hasScrollbar, cardHovered, prep.actions)
+			renderToolCardFloatingActions(c, toolCardFloatActionsOpts{
+				p: p, tones: tones, ct: ct, sv: sv, itemID: itemKey,
+				hasScrollbar: hasScrollbar, cardHovered: cardHovered, actions: prep.actions,
+			})
 		}
 	})
 }

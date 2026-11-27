@@ -228,14 +228,20 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 		})
 		tabsScroll.Children(func() {
 			canReorder := len(rp.surfaces) > 1 && !touch
+			narrowTouchTabs := touch && ((contentPaneW > 0 && contentPaneW < 450) || a.viewport.IsCompact())
 			var dragMoveID, dragTargetID string
 			var dragMoveBefore bool
 			for i, s := range rp.surfaces {
 				surfItem := s
 				idx := i
 				isActive := surfItem.ID == rp.activeSurfaceID
+				showTabClose := !narrowTouchTabs || isActive || len(rp.surfaces) <= 1
 				tabTitle := a.resolveRightPanelTabTitle(rc, surfItem)
-				tabRow := ui.Row(c.Key("rp-tab-"+surfItem.ID)).Height(tabH).Padding(0, 6, 0, 10).Radius(8).Gap(5).
+				padRight := float32(6)
+				if !showTabClose {
+					padRight = 10
+				}
+				tabRow := ui.Row(c.Key("rp-tab-"+surfItem.ID)).Height(tabH).Padding(0, padRight, 0, 10).Radius(8).Gap(5).
 					AlignItems(ui.Center).Shrink(0)
 				if rp.revealSurfaceID == surfItem.ID {
 					tabRow.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollNearest})
@@ -306,8 +312,12 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 					selBtn.Children(func() {
 						tabIcon.standardView(c, tabFg).Shrink(0)
 						tabMaxW := float32(140)
-						if touch && contentPaneW > 0 && contentPaneW < 420 {
-							tabMaxW = 104
+						if narrowTouchTabs {
+							if isActive {
+								tabMaxW = 156
+							} else {
+								tabMaxW = 104
+							}
 						}
 						ui.Text(c, tabTitle).FontSize(12.5).FontWeight(func() int {
 							if isActive {
@@ -321,26 +331,28 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 						a.activateRightPanelSurface(blk.ID, rp, surfItem.ID)
 					})
 
-					closeBtn := ui.ButtonBase(c.Key("rp-tab-close-"+surfItem.ID)).Size(tabCloseSz, tabCloseSz).Radius(6).Center().Shrink(0).
-						Label(tx.RpTabClose() + " " + tabTitle).Tooltip(tx.RpTabClose())
-					if closeBtn.Pressed() {
-						closeBtn.Background(p.Pressed)
-					} else if touchHover(c, closeBtn) {
-						closeBtn.Background(p.Hover)
+					if showTabClose {
+						closeBtn := ui.ButtonBase(c.Key("rp-tab-close-"+surfItem.ID)).Size(tabCloseSz, tabCloseSz).Radius(6).Center().Shrink(0).
+							Label(tx.RpTabClose() + " " + tabTitle).Tooltip(tx.RpTabClose())
+						if closeBtn.Pressed() {
+							closeBtn.Background(p.Pressed)
+						} else if touchHover(c, closeBtn) {
+							closeBtn.Background(p.Hover)
+						}
+						applyTouchPressScale(c, closeBtn, 0.90, disableTabMotion)
+						showCloseGlyph := isActive || touchHover(c, tabRow) || touchHover(c, closeBtn) || touch
+						closeTone := tones.Tertiary
+						if !showCloseGlyph {
+							closeTone = closeTone.Alpha(0.35)
+						}
+						closeBtn.Children(func() {
+							closeIcon.standardView(c, closeTone)
+						})
+						closeBtn.OnClick(func() {
+							a.touchHapticLight(c)
+							a.closeRightPanelSurface(blk.ID, rp, surfItem.ID)
+						})
 					}
-					applyTouchPressScale(c, closeBtn, 0.90, disableTabMotion)
-					showCloseGlyph := isActive || touchHover(c, tabRow) || touchHover(c, closeBtn) || touch
-					closeTone := tones.Tertiary
-					if !showCloseGlyph {
-						closeTone = closeTone.Alpha(0.35)
-					}
-					closeBtn.Children(func() {
-						closeIcon.standardView(c, closeTone)
-					})
-					closeBtn.OnClick(func() {
-						a.touchHapticLight(c)
-						a.closeRightPanelSurface(blk.ID, rp, surfItem.ID)
-					})
 				})
 				a.attachRightPanelTabContextMenu(c, tabRow, rc, surfItem, tabTitle, idx)
 			}
@@ -370,7 +382,7 @@ func (a *app) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem *right
 			tabTitle = tx.RpSurfaceRemoteDesktop()
 		}
 	} else if surfItem.Kind == rpKindBrowser && surfItem.ExtensionPreview != nil {
-		if resolved := a.resolvedInlineRyugiTitle(surfItem.ExtensionPreview); resolved != "" &&
+		if resolved := a.resolvedInlineArtideckTitle(surfItem.ExtensionPreview); resolved != "" &&
 			(isPlaceholderArtifactTitle(surfItem.ExtensionPreview.card) || strings.TrimSpace(tabTitle) == "" || strings.TrimSpace(tabTitle) == strings.TrimSpace(surfItem.ExtensionPreview.card.Title)) {
 			tabTitle = resolved
 		}
@@ -482,16 +494,28 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 			surf.PopoverBg, surf.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
 				renderMenuRows := func() {
 					if sheet {
-						ui.Box(c).FillWidth().Padding(2, 4, 6, 4).Children(func() {
+						ui.Box(c).FillWidth().Padding(2, 4, 8, 4).Children(func() {
 							ui.Text(c, tx.RpOpenASurface()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
 						})
 					}
-					rowH := float32(30)
-					if sheet || touch {
+					rowH, rowRadius, rowPadX := float32(30), float32(8), float32(10)
+					if sheet {
+						rowH, rowRadius, rowPadX = 48, 12, 14
+					} else if touch {
 						rowH = 44
+					}
+					hasAnyAvailable := false
+					for _, opt := range options {
+						if opt.available {
+							hasAnyAvailable = true
+							break
+						}
 					}
 					availRank := 0
 					for _, opt := range options {
+						if sheet && hasAnyAvailable && !opt.available {
+							continue
+						}
 						item := opt
 						myRank := -1
 						if item.available {
@@ -500,8 +524,11 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 						}
 						isAddHighlighted := item.available && rp.addMenuHighlightIdx == myRank
 						row := ui.ButtonBase(c.Key("rp-add-opt-"+blk.ID+"-"+item.kind)).
-							FillWidth().Height(rowH).Padding(0, 10).Radius(8).Gap(10).AlignItems(ui.Center).
+							FillWidth().Height(rowH).Padding(0, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center).
 							Label(item.label).Disabled(!item.available)
+						if sheet {
+							row.Background(p.SurfaceSubtle).Border(0.5, p.Border)
+						}
 						if !item.available && item.disabledReason != "" {
 							row.Tooltip(item.disabledReason)
 						} else if !touch {
@@ -517,6 +544,9 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 							} else if row.Hovered() || isAddHighlighted {
 								row.Background(surf.RowHover)
 							}
+							if sheet {
+								applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
+							}
 						}
 						fg := p.Text
 						icTone := tones.Secondary
@@ -525,8 +555,16 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 							icTone = tones.Tertiary.Alpha(0.45)
 						}
 						row.Children(func() {
-							item.icon.standardView(c, icTone).Shrink(0)
-							ui.Text(c, item.label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							if sheet {
+								ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
+									Background(p.Accent.Alpha(0.11)).Children(func() {
+									item.icon.standardView(c, p.Accent)
+								})
+								ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							} else {
+								item.icon.standardView(c, icTone).Shrink(0)
+								ui.Text(c, item.label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							}
 							if !touch && !sheet {
 								renderRightPanelKbdBadge(c, surf, tones, item.shortcut, item.available)
 							}
@@ -535,6 +573,7 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 							if !item.available {
 								return
 							}
+							a.touchHapticSelection(c)
 							rp.addMenuOpen = false
 							rp.addMenuHighlightIdx = -1
 							item.run()
@@ -543,7 +582,7 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 				}
 				if sheet {
 					ui.Scroll(c.Key("rp-add-sheet-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-						ui.Column(c).FillWidth().Gap(3).Padding(0, 0, 8, 0).Children(renderMenuRows)
+						ui.Column(c).FillWidth().Gap(6).Padding(0, 0, 10, 0).Children(renderMenuRows)
 					})
 					return
 				}
@@ -559,7 +598,7 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 	wl, win, blk, ownerChat, rp := rc.wl, rc.win, rc.blk, rc.ownerChat, rc.rp
 	headerActionTone, contentPaneW := rc.headerActionTone, rc.contentPaneW
 	touch := rc.flags.touch
-	// Right: [Reload ↻ (Ryugi)] [Maximize ↗/↙] [Terminal _] [RightPanel |]
+	// Right: [Reload ↻ (Artideck)] [Maximize ↗/↙] [Terminal _] [RightPanel |]
 	var activeTopSurf *rightPanelSurface
 	for _, s := range rp.surfaces {
 		if s.ID == rp.activeSurfaceID {
@@ -603,12 +642,12 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 			})
 		}
 
-		if activeTopSurf != nil && activeTopSurf.Kind == rpKindBrowser && activeTopSurf.InlineRyugi != nil {
-			ryugiSurf := activeTopSurf
-			reloadBtn := ui.ButtonBase(c.Key("rp-ryugi-reload-"+ryugiSurf.ID)).Size(hdrBtnSize, hdrBtnSize).Radius(8).Center().Shrink(0).
-				Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload()).Disabled(ryugiSurf.BrowserRefreshing)
+		if activeTopSurf != nil && activeTopSurf.Kind == rpKindBrowser && activeTopSurf.InlineArtideck != nil {
+			artideckSurf := activeTopSurf
+			reloadBtn := ui.ButtonBase(c.Key("rp-artideck-reload-"+artideckSurf.ID)).Size(hdrBtnSize, hdrBtnSize).Radius(8).Center().Shrink(0).
+				Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload()).Disabled(artideckSurf.BrowserRefreshing)
 			fg := headerActionTone
-			if ryugiSurf.BrowserRefreshing {
+			if artideckSurf.BrowserRefreshing {
 				fg = headerActionTone.Alpha(0.42)
 			} else if reloadBtn.Pressed() {
 				reloadBtn.Background(p.Pressed)
@@ -623,7 +662,7 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 			})
 			reloadBtn.OnClick(func() {
 				a.touchHapticSelection(c)
-				a.reloadRightPanelBrowser(ryugiSurf)
+				a.reloadRightPanelBrowser(artideckSurf)
 				c.Services().Invalidate()
 			})
 		}
@@ -660,7 +699,7 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderCtx) {
 	p, tx, tones, surf := rc.p, rc.tx, rc.tones, rc.surf
 	blk, rp, options := rc.blk, rc.rp, rc.options
-	hdrHeight, contentPaneW := rc.hdrHeight, rc.contentPaneW
+	hdrHeight := rc.hdrHeight
 	touch := rc.flags.touch
 	launchRowH := float32(32)
 	launchGap := float32(2)
@@ -668,20 +707,28 @@ func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderC
 		launchRowH = 48
 		launchGap = 7
 	}
-	launcherBotPad := hdrHeight
-	if touch && !a.viewport.KeyboardOpen && a.viewport.HWBottom > 0 {
-		launcherBotPad = max(launcherBotPad, a.viewport.HWBottom+16)
-	}
+	launcherBotPad := max(float32(20), hdrHeight*0.5)
 	disableLauncherMotion := a.agentMotionDisabled(c)
+	phone := isPhoneWorkspace(c)
+	hasAnyAvailable := false
+	for _, opt := range options {
+		if opt.available {
+			hasAnyAvailable = true
+			break
+		}
+	}
 	ui.Scroll(c.Key("rp-empty-launcher-" + blk.ID)).Grow(1).FillWidth().MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(16, 20, launcherBotPad, 20).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(min(float32(336), max(float32(220), contentPaneW-40))).Gap(launchGap).Children(func() {
+		ui.Column(c).FillWidth().Padding(20, 20, launcherBotPad, 20).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(348).Gap(launchGap).Children(func() {
 				ui.Box(c).FillWidth().Padding(0, 0, 10, 0).Center().Children(func() {
 					ui.Text(c, tx.RpOpenASurface()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
 				})
 
 				availRank := 0
 				for _, opt := range options {
+					if phone && hasAnyAvailable && !opt.available {
+						continue
+					}
 					item := opt
 					myRank := -1
 					if item.available {
@@ -691,7 +738,7 @@ func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderC
 					isHighlighted := item.available && rp.highlightIdx == myRank
 					ui.Row(c.Key("rp-launch-wrap-" + blk.ID + "-" + item.kind)).FillWidth().AlignItems(ui.Center).Children(func() {
 						btn := ui.ButtonBase(c.Key("rp-launch-"+blk.ID+"-"+item.kind)).
-							Grow(1).MinWidth(0).Height(launchRowH).Padding(0, 14).Radius(12).Gap(10).AlignItems(ui.Center).
+							Grow(1).MinWidth(0).Height(launchRowH).Padding(0, 14).Radius(12).Gap(12).AlignItems(ui.Center).
 							Label(item.label).Disabled(!item.available)
 						if touch && item.available {
 							btn.Background(p.SurfaceSubtle).Border(0.5, p.Border)
@@ -716,8 +763,16 @@ func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderC
 							icTone = tones.Tertiary.Alpha(0.45)
 						}
 						btn.Children(func() {
-							item.icon.standardView(c, icTone).Shrink(0)
-							ui.Text(c, item.label).FontSize(13.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							if touch && item.available {
+								ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
+									Background(p.Accent.Alpha(0.11)).Children(func() {
+									item.icon.standardView(c, p.Accent)
+								})
+								ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							} else {
+								item.icon.standardView(c, icTone).Shrink(0)
+								ui.Text(c, item.label).FontSize(13.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							}
 							if !touch {
 								renderRightPanelKbdBadge(c, surf, tones, item.shortcut, item.available)
 							}

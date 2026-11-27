@@ -34,15 +34,9 @@ func turnFooterActionSize(c *ui.Context) (w, h float32) {
 	return 22, 22
 }
 
-func renderTurnCopyButton(
-	c *ui.Context,
-	tones agentTones,
-	p uiPalette,
-	btnKey, swapKey, copyLabel, copiedLabel, textToCopy string,
-	copied, disableMotion bool,
-	sv *agentSessionView,
-	itemID string,
-) {
+func renderTurnCopyButton(c *ui.Context, o agentTurnCopyOpts) {
+	tones, p, btnKey, swapKey, copyLabel, copiedLabel, textToCopy, copied, disableMotion, sv, itemID :=
+		o.tones, o.p, o.btnKey, o.swapKey, o.copyLabel, o.copiedLabel, o.textToCopy, o.copied, o.disableMotion, o.sv, o.itemID
 	label := copyLabel
 	icon := copyIcon
 	iconColor := tones.Secondary
@@ -150,12 +144,12 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, tones agentTones, p uiPalett
 		if canCopy || canRollback {
 			ui.Row(c).Gap(actionGap).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if canCopy {
-					renderTurnCopyButton(
-						c, tones, p,
-						"user-copy-"+itemKey, "user-copy-swap-"+itemKey,
-						tx.AgentCopyUserMessage(), tx.AgentCopiedUserMessage(), a.userBubbleDisplayText(item),
-						copied, disableMotion, sv, itemKey,
-					)
+					renderTurnCopyButton(c, agentTurnCopyOpts{
+						tones: tones, p: p,
+						btnKey: "user-copy-" + itemKey, swapKey: "user-copy-swap-" + itemKey,
+						copyLabel: tx.AgentCopyUserMessage(), copiedLabel: tx.AgentCopiedUserMessage(), textToCopy: a.userBubbleDisplayText(item),
+						copied: copied, disableMotion: disableMotion, sv: sv, itemID: itemKey,
+					})
 				}
 
 				if canRollback {
@@ -351,10 +345,6 @@ func (a *app) agentRollbackOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
 	surf := a.agentSurfaces(t, p)
-	ct := a.agentCardColors(t, p, tones)
-	monoFont := a.monoFontFamily()
-	codeFont := a.scaledCardMonoFont(11.5)
-	headerFont := a.scaledCardMonoFont(12)
 
 	rewindPending := a.agentPendingOpActive(c, agentPendingOpKey(agentPendingRewind, st.sessionID))
 	closeDialog := func() {
@@ -411,158 +401,8 @@ func (a *app) agentRollbackOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
 			if st.fileCount == 0 {
 				ui.Text(c, tx.AgentRollbackNoFiles()).FontSize(12).TextColor(tones.Secondary)
 			} else {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Text(c, tx.AgentRollbackFilesTitle()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
-					ui.Text(c, tx.AgentRollbackFileCount(st.fileCount)).FontSize(11.5).
-						FontFeatures("tnum").TextColor(tones.Tertiary)
-					if st.totalAdditions > 0 {
-						ui.Text(c, "+"+fmt.Sprint(st.totalAdditions)).FontSize(11.5).
-							TextColor(p.Success).FontFeatures("tnum").SingleLine()
-					}
-					if st.totalDeletions > 0 {
-						ui.Text(c, "-"+fmt.Sprint(st.totalDeletions)).FontSize(11.5).
-							TextColor(p.Danger).FontFeatures("tnum").SingleLine()
-					}
-					ui.Box(c).Grow(1)
-					ui.Text(c, tx.AgentRollbackFilesHint()).FontSize(10.5).TextColor(tones.Tertiary.Alpha(0.8)).SingleLine()
-				})
-
-				if st.fileCount > 8 {
-					ui.TextInputBase(c.Key("codex-rollback-file-filter"), &st.fileFilter).
-						Bind(&st.fileFilterH).FillWidth().Height(a.touchControlSize(c, 26)).Radius(7).Padding(0, 8).FontSize(11.5).
-						Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
-						TextColor(p.Text).PlaceholderColor(tones.Tertiary).
-						Placeholder(tx.AgentRollbackFileFilter()).Label(tx.AgentRollbackFileFilter()).Shrink(0)
-				}
-
-				filter := strings.ToLower(strings.TrimSpace(st.fileFilter))
-				matchesFilter := func(f *agentRollbackFile) bool {
-					if filter == "" {
-						return true
-					}
-					return strings.Contains(strings.ToLower(f.Rel), filter) ||
-						strings.Contains(strings.ToLower(f.Path), filter)
-				}
-
-				ui.Scroll(c.Key("codex-rollback-files-scroll")).FillWidth().MaxHeight(listMaxH).Shrink(1).MinWidth(0).Children(func() {
-					ui.Column(c).FillWidth().MinWidth(0).Radius(8).Clip().
-						Background(ct.HeaderBg).Border(0.5, surf.PopoverBorder).Children(func() {
-						shownAny := false
-						for idx := range st.files {
-							f := &st.files[idx]
-							if !matchesFilter(f) {
-								continue
-							}
-							if shownAny {
-								ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
-							}
-							shownAny = true
-							expanded := st.expandedFiles[idx]
-							hdr := ui.ButtonBase(c.Key("codex-rollback-file-"+strconv.Itoa(idx))).
-								Height(30).Padding(5, 8).Gap(6).AlignItems(ui.Center).Justify(ui.Start).
-								FillWidth().MinWidth(0).Label(f.Rel).Tooltip(tx.AgentRollbackFilesHint())
-							if hdr.Pressed() {
-								hdr.Background(p.Pressed)
-							} else if hdr.Hovered() {
-								hdr.Background(p.Hover)
-							}
-							openProg := a.agentProgress(hdr, "rollback-file-open-"+strconv.Itoa(idx), expanded, c)
-							hdr.Children(func() {
-								switch f.Kind {
-								case "add":
-									renderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
-								case "delete":
-									renderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
-								case "move":
-									renderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
-								}
-								ui.Text(c, f.Rel).Font(monoFont).FontSize(headerFont).FontWeight(500).TextColor(p.Text).
-									SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-								ui.Box(c).Grow(1)
-								if f.Additions > 0 {
-									ui.Text(c, "+"+fmt.Sprint(f.Additions)).Font(monoFont).FontSize(11.5).
-										TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-								}
-								if f.Deletions > 0 {
-									ui.Text(c, "-"+fmt.Sprint(f.Deletions)).Font(monoFont).FontSize(11.5).
-										TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-								}
-								renderAgentDisclosureChevron(c, 12, 1, openProg*90, tones.Tertiary)
-							})
-							hdr.OnClick(func() {
-								st.expandedFiles[idx] = !st.expandedFiles[idx]
-								a.invalidateAllWindows()
-							})
-							if !expanded {
-								continue
-							}
-							if !f.RowsLoaded {
-								var rows []agentDiffRow
-								for _, ch := range f.Changes {
-									parsed, _, _, _ := parseFileChangeDiffRows(ch)
-									rows = append(rows, parsed...)
-								}
-								if len(rows) > agentRollbackMaxRowsPerFile {
-									f.Truncated = len(rows) - agentRollbackMaxRowsPerFile
-									rows = rows[:agentRollbackMaxRowsPerFile]
-								}
-								f.Rows = rows
-								f.RowsLoaded = true
-							}
-							for _, r := range f.Rows {
-								switch r.kind {
-								case "hunk":
-									ui.Row(c).Padding(2, 8).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
-										ui.Text(c, r.raw).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).
-											SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-									})
-								default:
-									rowBg := ui.Color{}
-									barCol := ui.Color{}
-									textCol := tones.Secondary
-									switch r.kind {
-									case "add":
-										rowBg = ct.AddBg
-										barCol = ct.AddBar
-										textCol = p.Text
-									case "del":
-										rowBg = ct.DelBg
-										barCol = ct.DelBar
-										textCol = p.Text.Mix(p.Danger, 0.2)
-									}
-									row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch)
-									if rowBg.A > 0 {
-										row.Background(rowBg)
-									}
-									row.Children(func() {
-										if barCol.A > 0 {
-											ui.Box(c).Width(2).Shrink(0).Background(barCol)
-										}
-										ui.Text(c, r.raw).Font(monoFont).FontSize(codeFont).TextColor(textCol).
-											SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Padding(1, 8, 1, 6)
-									})
-								}
-							}
-							if f.Truncated > 0 {
-								ui.Row(c).Padding(2, 8).MinWidth(0).Children(func() {
-									ui.Text(c, tx.AgentRollbackMoreLines(f.Truncated)).Font(monoFont).FontSize(10).
-										TextColor(tones.Tertiary).SingleLine()
-								})
-							}
-						}
-						if !shownAny {
-							ui.Row(c).Padding(8, 10).MinWidth(0).Children(func() {
-								ui.Text(c, tx.AgentRollbackNoMatches()).FontSize(11.5).
-									TextColor(tones.Secondary).SingleLine()
-							})
-						}
-						if hidden := st.fileCount - len(st.files); hidden > 0 && filter == "" {
-							ui.Row(c).Padding(4, 8).MinWidth(0).Children(func() {
-								ui.Text(c, tx.AgentRollbackMoreFiles(hidden)).FontSize(10.5).
-									TextColor(tones.Tertiary).SingleLine()
-							})
-						}
-					})
+				a.renderAgentRollbackFilesList(c, agentRollbackViewArgs{
+					t: t, p: p, tones: tones, surf: surf, listMaxH: listMaxH,
 				})
 			}
 
@@ -590,4 +430,175 @@ func (a *app) agentRollbackOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
 			})
 		})
 	})
+}
+
+func (a *app) renderAgentRollbackFilesList(c *ui.Context, args agentRollbackViewArgs) {
+	t, p, tones, surf, listMaxH := args.t, args.p, args.tones, args.surf, args.listMaxH
+	st := &a.agent.mediaModals.rollbackConfirm
+	tx := a.tx(c)
+	ct := a.agentCardColors(t, p, tones)
+	monoFont := a.monoFontFamily()
+	headerFont := a.scaledCardMonoFont(12)
+
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Text(c, tx.AgentRollbackFilesTitle()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
+		ui.Text(c, tx.AgentRollbackFileCount(st.fileCount)).FontSize(11.5).
+			FontFeatures("tnum").TextColor(tones.Tertiary)
+		if st.totalAdditions > 0 {
+			ui.Text(c, "+"+fmt.Sprint(st.totalAdditions)).FontSize(11.5).
+				TextColor(p.Success).FontFeatures("tnum").SingleLine()
+		}
+		if st.totalDeletions > 0 {
+			ui.Text(c, "-"+fmt.Sprint(st.totalDeletions)).FontSize(11.5).
+				TextColor(p.Danger).FontFeatures("tnum").SingleLine()
+		}
+		ui.Box(c).Grow(1)
+		ui.Text(c, tx.AgentRollbackFilesHint()).FontSize(10.5).TextColor(tones.Tertiary.Alpha(0.8)).SingleLine()
+	})
+
+	if st.fileCount > 8 {
+		ui.TextInputBase(c.Key("codex-rollback-file-filter"), &st.fileFilter).
+			Bind(&st.fileFilterH).FillWidth().Height(a.touchControlSize(c, 26)).Radius(7).Padding(0, 8).FontSize(11.5).
+			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
+			TextColor(p.Text).PlaceholderColor(tones.Tertiary).
+			Placeholder(tx.AgentRollbackFileFilter()).Label(tx.AgentRollbackFileFilter()).Shrink(0)
+	}
+
+	filter := strings.ToLower(strings.TrimSpace(st.fileFilter))
+	matchesFilter := func(f *agentRollbackFile) bool {
+		if filter == "" {
+			return true
+		}
+		return strings.Contains(strings.ToLower(f.Rel), filter) ||
+			strings.Contains(strings.ToLower(f.Path), filter)
+	}
+
+	ui.Scroll(c.Key("codex-rollback-files-scroll")).FillWidth().MaxHeight(listMaxH).Shrink(1).MinWidth(0).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Radius(8).Clip().
+			Background(ct.HeaderBg).Border(0.5, surf.PopoverBorder).Children(func() {
+			shownAny := false
+			for idx := range st.files {
+				f := &st.files[idx]
+				if !matchesFilter(f) {
+					continue
+				}
+				if shownAny {
+					ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
+				}
+				shownAny = true
+				expanded := st.expandedFiles[idx]
+				hdr := ui.ButtonBase(c.Key("codex-rollback-file-"+strconv.Itoa(idx))).
+					Height(30).Padding(5, 8).Gap(6).AlignItems(ui.Center).Justify(ui.Start).
+					FillWidth().MinWidth(0).Label(f.Rel).Tooltip(tx.AgentRollbackFilesHint())
+				if hdr.Pressed() {
+					hdr.Background(p.Pressed)
+				} else if hdr.Hovered() {
+					hdr.Background(p.Hover)
+				}
+				openProg := a.agentProgress(hdr, "rollback-file-open-"+strconv.Itoa(idx), expanded, c)
+				hdr.Children(func() {
+					switch f.Kind {
+					case "add":
+						renderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
+					case "delete":
+						renderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
+					case "move":
+						renderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
+					}
+					ui.Text(c, f.Rel).Font(monoFont).FontSize(headerFont).FontWeight(500).TextColor(p.Text).
+						SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+					ui.Box(c).Grow(1)
+					if f.Additions > 0 {
+						ui.Text(c, "+"+fmt.Sprint(f.Additions)).Font(monoFont).FontSize(11.5).
+							TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
+					}
+					if f.Deletions > 0 {
+						ui.Text(c, "-"+fmt.Sprint(f.Deletions)).Font(monoFont).FontSize(11.5).
+							TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
+					}
+					renderAgentDisclosureChevron(c, 12, 1, openProg*90, tones.Tertiary)
+				})
+				hdr.OnClick(func() {
+					st.expandedFiles[idx] = !st.expandedFiles[idx]
+					a.invalidateAllWindows()
+				})
+				if !expanded {
+					continue
+				}
+				if !f.RowsLoaded {
+					var rows []agentDiffRow
+					for _, ch := range f.Changes {
+						parsed, _, _, _ := parseFileChangeDiffRows(ch)
+						rows = append(rows, parsed...)
+					}
+					if len(rows) > agentRollbackMaxRowsPerFile {
+						f.Truncated = len(rows) - agentRollbackMaxRowsPerFile
+						rows = rows[:agentRollbackMaxRowsPerFile]
+					}
+					f.Rows = rows
+					f.RowsLoaded = true
+				}
+				a.renderAgentRollbackFileRows(c, args, f.Rows)
+				if f.Truncated > 0 {
+					ui.Row(c).Padding(2, 8).MinWidth(0).Children(func() {
+						ui.Text(c, tx.AgentRollbackMoreLines(f.Truncated)).Font(monoFont).FontSize(10).
+							TextColor(tones.Tertiary).SingleLine()
+					})
+				}
+			}
+			if !shownAny {
+				ui.Row(c).Padding(8, 10).MinWidth(0).Children(func() {
+					ui.Text(c, tx.AgentRollbackNoMatches()).FontSize(11.5).
+						TextColor(tones.Secondary).SingleLine()
+				})
+			}
+			if hidden := st.fileCount - len(st.files); hidden > 0 && filter == "" {
+				ui.Row(c).Padding(4, 8).MinWidth(0).Children(func() {
+					ui.Text(c, tx.AgentRollbackMoreFiles(hidden)).FontSize(10.5).
+						TextColor(tones.Tertiary).SingleLine()
+				})
+			}
+		})
+	})
+}
+
+func (a *app) renderAgentRollbackFileRows(c *ui.Context, args agentRollbackViewArgs, rows []agentDiffRow) {
+	t, p, tones := args.t, args.p, args.tones
+	ct := a.agentCardColors(t, p, tones)
+	monoFont := a.monoFontFamily()
+	codeFont := a.scaledCardMonoFont(11.5)
+	for _, r := range rows {
+		switch r.kind {
+		case "hunk":
+			ui.Row(c).Padding(2, 8).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
+				ui.Text(c, r.raw).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).
+					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+			})
+		default:
+			rowBg := ui.Color{}
+			barCol := ui.Color{}
+			textCol := tones.Secondary
+			switch r.kind {
+			case "add":
+				rowBg = ct.AddBg
+				barCol = ct.AddBar
+				textCol = p.Text
+			case "del":
+				rowBg = ct.DelBg
+				barCol = ct.DelBar
+				textCol = p.Text.Mix(p.Danger, 0.2)
+			}
+			row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch)
+			if rowBg.A > 0 {
+				row.Background(rowBg)
+			}
+			row.Children(func() {
+				if barCol.A > 0 {
+					ui.Box(c).Width(2).Shrink(0).Background(barCol)
+				}
+				ui.Text(c, r.raw).Font(monoFont).FontSize(codeFont).TextColor(textCol).
+					SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Padding(1, 8, 1, 6)
+			})
+		}
+	}
 }

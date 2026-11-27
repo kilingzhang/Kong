@@ -377,8 +377,12 @@ func (a *app) renderModelEffortDrillControl(c *ui.Context, fc *modelEffortFrameC
 		})
 		return
 	}
+	drillH, drillPadX, drillRadius := float32(22), float32(7), float32(6)
+	if fc.sheet || usesTouchControls(c) {
+		drillH, drillPadX, drillRadius = 32, 10, 8
+	}
 	modelDrillBtn := ui.ButtonBase(c.Key("model-drill-"+keyID)).
-		Height(22).Padding(0, 7).Radius(6).Gap(4).
+		Height(drillH).Padding(0, drillPadX).Radius(drillRadius).Gap(4).
 		AlignItems(ui.Center).Justify(ui.Center).MinWidth(0).MaxWidthPercent(100).
 		Label(fc.shownModelName)
 	if modelDrillBtn.Pressed() {
@@ -467,7 +471,7 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 	}
 	btnSize := float32(26)
 	if fc.sheet {
-		btnSize = 34
+		btnSize = 40
 	}
 	canFast := false
 	if props.supportsFastFn != nil {
@@ -509,7 +513,7 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 
 			if fc.sheet {
 				doneBtn := ui.ButtonBase(c.Key("model-sheet-done-"+keyID)).
-					Height(32).Padding(0, 12).Radius(16).Center().Shrink(0).
+					Height(38).Padding(0, 14).Radius(19).Center().Shrink(0).
 					Background(p.AccentContainer).Label(tx.AgentImageEditorDone())
 				if doneBtn.Pressed() {
 					doneBtn.Background(p.Pressed)
@@ -532,13 +536,18 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 
 		if len(effortOpts) > 1 {
 			renderSlider := func() {
-				a.renderAgentPixelEffortSlider(c, t, p, tones, surf, tx, blkShim, st.effortSlider, effortOpts, recIdx, maxIdx, fc.disableMotion, func(val string) {
-					if lockedByUltrathink {
-						return
-					}
-					if props.onSelectEffort != nil {
-						props.onSelectEffort(val)
-					}
+				a.renderAgentPixelEffortSlider(c, agentEffortSliderArgs{
+					t: t, p: p, tones: tones, surf: surf, tx: tx,
+					blk: blkShim, s: st.effortSlider, opts: effortOpts,
+					recIdx: recIdx, maxIdx: maxIdx, disableMotion: fc.disableMotion,
+					onSelect: func(val string) {
+						if lockedByUltrathink {
+							return
+						}
+						if props.onSelectEffort != nil {
+							props.onSelectEffort(val)
+						}
+					},
 				})
 			}
 			sliderWrap := ui.Column(c.Key("effort-slider-wrap-" + keyID)).FillWidth().Gap(4)

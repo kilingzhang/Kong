@@ -464,5 +464,8 @@ func (a *app) trayPanelView(c *ui.Context) {
 		trayPanelPadding + trayHeroRowHeight + trayDividerHeight + trayVersionRowHeight + trayDividerHeight + 2*trayActionRowHeight + trayDividerHeight + 2*trayActionRowHeight + trayDividerHeight,
 	}
 	fallbackH := []float32{trayHeroRowHeight, trayActionRowHeight, trayActionRowHeight, trayActionRowHeight, trayActionRowHeight, trayActionRowHeight}
-	drawTraySelectionPill(c, rootCol, st, selPos, selAlpha, selBg, pressAmt, fallbackY, fallbackH, t.Dark)
+	drawTraySelectionPill(c, rootCol, traySelectionPillOpts{
+		st: st, selPos: selPos, selAlpha: selAlpha, selBg: selBg,
+		pressAmt: pressAmt, fallbackY: fallbackY, fallbackH: fallbackH, dark: t.Dark,
+	})
 }

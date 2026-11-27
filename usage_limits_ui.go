@@ -113,6 +113,83 @@ func usageFormatPlanLabel(plan string) string {
 	}
 }
 
+type usagePoolRenderCtx struct {
+	t       *ui.Theme
+	p       uiPalette
+	tx      locales.Messages
+	prov    usagesvc.ProviderKind
+	win     usagesvc.PoolWindow
+	now     time.Time
+	compact bool
+}
+
+func (a *app) renderUsageLimitsEmptyState(
+	c *ui.Context,
+	p uiPalette,
+	tx locales.Messages,
+	antigravityAuthUnavailable bool,
+	onlyAPIKey bool,
+	hostErrors []string,
+) {
+	card := ui.Column(c.Key("usage-limits-empty")).FillWidth().Padding(28, 24).Gap(10).Radius(13).
+		Background(p.SurfaceRaised).Border(1, p.Border).AlignItems(ui.Center)
+	card.Children(func() {
+		usageIcon.standardView(c, p.Muted)
+		ui.Text(c, tx.UsageLimitsEmptyTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
+		body := tx.UsageLimitsEmptyBody()
+		if antigravityAuthUnavailable {
+			body = tx.UsageLimitsAntigravityAuthUnavailable()
+		} else if onlyAPIKey {
+			body = tx.UsageLimitsApiKeyNote()
+		}
+		ui.Text(c, body).FontSize(12.5).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(460)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			settingsButton(c, "usage-limits-switch-cost", p, tx.UsageLimitsSwitchToCost()).OnClick(func() {
+				a.selectUsageMetric("cost")
+			})
+			settingsButton(c, "usage-limits-hubs", p, tx.UsageHubsMenu()).OnClick(func() {
+				a.openUsageLimitSourcesDialog("")
+			})
+		})
+	})
+	if len(hostErrors) > 0 {
+		ui.Column(c).FillWidth().Margin(12, 0, 0, 0).Padding(10, 12).Radius(10).
+			Background(p.WarningContainer).Border(1, p.Warning.Alpha(0.35)).Gap(4).Selectable().Children(func() {
+			for _, msg := range hostErrors {
+				ui.Text(c, msg).FontSize(12).TextColor(p.WarningOnContainer)
+			}
+		})
+	}
+}
+
+func (a *app) renderUsageLimitsRedeemBanner(c *ui.Context, p uiPalette, tx locales.Messages) {
+	if a.usage.hostData.redeemErr != "" {
+		applyCollapseTransition(c, ui.Row(c.Key("usage-redeem-err-banner")).FillWidth().Padding(10, 12).Radius(10).
+			Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
+			ui.Text(c, a.usage.hostData.redeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+			cls := ui.ButtonBase(c.Key("usage-redeem-err-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
+			if cls.Hovered() {
+				cls.Background(p.Hover)
+			}
+			cls.Children(func() { closeIcon.standardView(c, p.DangerOnContainer) })
+			cls.OnClick(func() { a.usage.hostData.redeemErr = "" })
+		})
+		return
+	}
+	if a.usage.hostData.redeemStatus != "" {
+		applyCollapseTransition(c, ui.Row(c.Key("usage-redeem-status-banner")).FillWidth().Padding(10, 12).Radius(10).
+			Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
+			ui.Text(c, a.usage.hostData.redeemStatus).FontSize(12).TextColor(p.AccentOnContainer).Grow(1).MinWidth(0)
+			cls := ui.ButtonBase(c.Key("usage-redeem-status-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
+			if cls.Hovered() {
+				cls.Background(p.Hover)
+			}
+			cls.Children(func() { closeIcon.standardView(c, p.AccentOnContainer) })
+			cls.OnClick(func() { a.usage.hostData.redeemStatus = "" })
+		})
+	}
+}
+
 func (a *app) renderUsageLimitsSection(
 	c *ui.Context,
 	t *ui.Theme,
@@ -134,10 +211,8 @@ func (a *app) renderUsageLimitsSection(
 		return
 	}
 
-	// Collect per-host error / apiKey hints.
 	var hostErrors []string
-	onlyAPIKey := false
-	antigravityAuthUnavailable := false
+	onlyAPIKey, antigravityAuthUnavailable := false, false
 	for _, sid := range targetIDs {
 		if e := a.usage.hostData.limitsErr[sid]; e != "" {
 			hostErrors = append(hostErrors, a.serverLabel(sid)+": "+e)
@@ -186,76 +261,20 @@ func (a *app) renderUsageLimitsSection(
 		if antigravityAuthUnavailable && len(poolErrors) == 1 {
 			poolErrors = nil
 		}
-		hostErrors = append(hostErrors, poolErrors...)
-		card := ui.Column(c.Key("usage-limits-empty")).FillWidth().Padding(28, 24).Gap(10).Radius(13).
-			Background(p.SurfaceRaised).Border(1, p.Border).AlignItems(ui.Center)
-		card.Children(func() {
-			usageIcon.standardView(c, p.Muted)
-			ui.Text(c, tx.UsageLimitsEmptyTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
-			body := tx.UsageLimitsEmptyBody()
-			if antigravityAuthUnavailable {
-				body = tx.UsageLimitsAntigravityAuthUnavailable()
-			} else if onlyAPIKey {
-				body = tx.UsageLimitsApiKeyNote()
-			}
-			ui.Text(c, body).FontSize(12.5).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(460)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				settingsButton(c, "usage-limits-switch-cost", p, tx.UsageLimitsSwitchToCost()).OnClick(func() {
-					a.selectUsageMetric("cost")
-				})
-				settingsButton(c, "usage-limits-hubs", p, tx.UsageHubsMenu()).OnClick(func() {
-					a.openUsageLimitSourcesDialog("")
-				})
-			})
-		})
-		if len(hostErrors) > 0 {
-			ui.Column(c).FillWidth().Margin(12, 0, 0, 0).Padding(10, 12).Radius(10).
-				Background(p.WarningContainer).Border(1, p.Warning.Alpha(0.35)).Gap(4).Selectable().Children(func() {
-				for _, msg := range hostErrors {
-					ui.Text(c, msg).FontSize(12).TextColor(p.WarningOnContainer)
-				}
-			})
-		}
+		a.renderUsageLimitsEmptyState(c, p, tx, antigravityAuthUnavailable, onlyAPIKey, append(hostErrors, poolErrors...))
 		return
 	}
 
 	ui.Column(c.Key("usage-limits-pools")).FillWidth().Gap(20).Children(func() {
-		if a.usage.hostData.redeemErr != "" {
-			applyCollapseTransition(c, ui.Row(c.Key("usage-redeem-err-banner")).FillWidth().Padding(10, 12).Radius(10).
-				Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
-				ui.Text(c, a.usage.hostData.redeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
-				cls := ui.ButtonBase(c.Key("usage-redeem-err-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
-				if cls.Hovered() {
-					cls.Background(p.Hover)
-				}
-				cls.Children(func() { closeIcon.standardView(c, p.DangerOnContainer) })
-				cls.OnClick(func() { a.usage.hostData.redeemErr = "" })
-			})
-		} else if a.usage.hostData.redeemStatus != "" {
-			applyCollapseTransition(c, ui.Row(c.Key("usage-redeem-status-banner")).FillWidth().Padding(10, 12).Radius(10).
-				Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
-				ui.Text(c, a.usage.hostData.redeemStatus).FontSize(12).TextColor(p.AccentOnContainer).Grow(1).MinWidth(0)
-				cls := ui.ButtonBase(c.Key("usage-redeem-status-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
-				if cls.Hovered() {
-					cls.Background(p.Hover)
-				}
-				cls.Children(func() { closeIcon.standardView(c, p.AccentOnContainer) })
-				cls.OnClick(func() { a.usage.hostData.redeemStatus = "" })
-			})
-		}
-		var allErrors []string
-		allErrors = append(allErrors, hostErrors...)
-		allErrors = append(allErrors, poolErrors...)
-
+		a.renderUsageLimitsRedeemBanner(c, p, tx)
+		allErrors := append(append([]string(nil), hostErrors...), poolErrors...)
 		for _, pool := range pools {
 			if len(pool.Windows) == 0 && !pool.HasCredits {
 				continue
 			}
 			prov := pool.Driver
 			provColor := usageProviderSeriesColor(t, p, prov)
-
 			ui.Column(c.Key("pool-" + string(prov))).FillWidth().Gap(10).Children(func() {
-				// Provider section header
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					usageProviderIcon(prov).standardView(c, provColor)
 					ui.Text(c, usageProviderDisplayName(prov)).FontSize(14).FontWeight(600).TextColor(p.Text)
@@ -283,15 +302,13 @@ func (a *app) renderUsageLimitsSection(
 							ui.Text(c, tx.UsageManageChatGPT()).FontSize(11.5).TextColor(p.Muted).SingleLine()
 							externalOpenIcon.standardView(c, p.Muted)
 						})
-						btn.OnClick(func() {
-							services.OpenURL("https://chatgpt.com/#settings/Usage")
-						})
+						btn.OnClick(func() { services.OpenURL("https://chatgpt.com/#settings/Usage") })
 					}
 				})
-
-				// Pool window cards
 				for _, win := range pool.Windows {
-					a.renderPoolWindowCard(c, t, p, tx, prov, win, len(pool.Windows), now, compact)
+					a.renderPoolWindowCard(c, usagePoolRenderCtx{
+						t: t, p: p, tx: tx, prov: prov, win: win, now: now, compact: compact,
+					}, len(pool.Windows))
 				}
 			})
 		}
@@ -307,17 +324,9 @@ func (a *app) renderUsageLimitsSection(
 	})
 }
 
-func (a *app) renderPoolWindowCard(
-	c *ui.Context,
-	t *ui.Theme,
-	p uiPalette,
-	tx locales.Messages,
-	prov usagesvc.ProviderKind,
-	win usagesvc.PoolWindow,
-	winCount int,
-	now time.Time,
-	compact bool,
-) {
+func (a *app) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, winCount int) {
+	t, p, tx, prov, win, now, compact := pc.t, pc.p, pc.tx, pc.prov, pc.win, pc.now, pc.compact
+	_ = t
 	card := ui.Column(c.Key("pool-win-"+string(prov)+"-"+win.PoolKey)).FillWidth().
 		Padding(14, 16).Gap(12).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
 
@@ -356,7 +365,7 @@ func (a *app) renderPoolWindowCard(
 		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			for idx, seg := range win.Segments {
 				segKey := string(prov) + "|" + win.PoolKey + "|" + seg.AccountKey + "|" + fmt.Sprintf("%d", idx)
-				a.renderPoolSegment(c, t, p, tx, prov, win, seg, segKey, multi, now)
+				a.renderPoolSegment(c, pc, seg, segKey, multi)
 			}
 		})
 	}
@@ -374,18 +383,8 @@ func (a *app) renderPoolWindowCard(
 	})
 }
 
-func (a *app) renderPoolSegment(
-	c *ui.Context,
-	t *ui.Theme,
-	p uiPalette,
-	tx locales.Messages,
-	prov usagesvc.ProviderKind,
-	win usagesvc.PoolWindow,
-	seg usagesvc.PoolSegment,
-	segKey string,
-	multi bool,
-	now time.Time,
-) {
+func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg usagesvc.PoolSegment, segKey string, multi bool) {
+	t, p, tx, prov, win, now := pc.t, pc.p, pc.tx, pc.prov, pc.win, pc.now
 	if seg.ZeroSpendCap {
 		ui.Box(c.Key("seg-"+segKey)).Grow(1).MinWidth(0).Height(32).Radius(8).
 			Border(1, p.BorderStrong).Center().Children(func() {

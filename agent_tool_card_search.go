@@ -2,7 +2,6 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"kong/internal/agentsvc"
 	"kong/locales"
 	"path/filepath"
@@ -581,11 +580,9 @@ func buildSearchRenderSections(parsed []agentSearchLine, w agentLineWindow) ([]a
 	return sections, namedCount
 }
 
-func (a *app) prepareAgentSearchCard(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, ct agentCardPalette, tx locales.Messages,
-	blockID string, sv *agentSessionView, projectRoot string, item *agentRenderItem,
-	act *agentsvc.CommandActionMeta, showFullBody bool,
-) agentToolCardPrep {
+func (a *app) prepareAgentSearchCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+	t, p, tones, ct, tx, blockID, sv, projectRoot, item, act, showFullBody :=
+		args.t, args.p, args.tones, args.ct, args.tx, args.blockID, args.sv, args.projectRoot, args.item, args.primaryAct, args.showFullBody
 	cmd := strings.TrimSpace(agentsvc.UnwrapShellCommand(item.Command))
 	rawLines := agentSplitLines(item.Output)
 	defaultFiles := extractSearchDefaultFiles(cmd, item.Actions)
@@ -595,38 +592,13 @@ func (a *app) prepareAgentSearchCard(
 		}
 	}
 
-	parsed := make([]agentSearchLine, len(rawLines))
-	fileIdx := 0
-	inUnprefixedRun := false
-	sawAnyUnprefixed := false
-	prevUnprefixedLine := 0
-	for i, l := range rawLines {
-		pl := parseSearchOutputLine(l, "")
-		if pl.isMatch {
-			if pl.hasExplicitFile {
-				inUnprefixedRun = false
-			} else {
-				if sawAnyUnprefixed && (!inUnprefixedRun || pl.line <= prevUnprefixedLine) {
-					if fileIdx+1 < len(defaultFiles) {
-						fileIdx++
-					}
-				}
-				if len(defaultFiles) > 0 {
-					pl.file = defaultFiles[fileIdx]
-				}
-				inUnprefixedRun = true
-				sawAnyUnprefixed = true
-				prevUnprefixedLine = pl.line
-			}
-		} else if !pl.isSeparator {
-			inUnprefixedRun = false
-		}
-		parsed[i] = pl
-	}
-
+	parsed := parseAgentSearchOutputLines(rawLines, defaultFiles)
 	win := computeAgentLineWindow(len(parsed), 5, 2, 1)
 	cmdClamped := agentCommandClamped(cmd)
 	hasMore := win.hiddenCount > 0 || (len(parsed) == 0 && cmdClamped)
+	if len(parsed) == 0 && cmd == "" {
+		return agentToolCardPrep{}
+	}
 
 	headerTitle := ""
 	if act != nil {
@@ -641,243 +613,34 @@ func (a *app) prepareAgentSearchCard(
 		copyTip = tx.AgentCopyCommand()
 	}
 
-	edTheme := appEditorTheme(t, p)
-	monoFont := a.monoFontFamily()
-	codeFont := a.scaledCardMonoFont(11)
-	smallFont := a.scaledCardMonoFont(10.5)
-	numFont := a.scaledCardMonoFont(10)
-
-	renderCmdBar := func(fullCmd bool, rPad float32) {
-		cmdRow := ui.Box(c.Key("srch-cmd-"+item.ID)).Padding(5, rPad, 5, 9).FillWidth().
-			Background(ct.SubHeaderBg).MinWidth(0)
-		cmdRow.Children(func() {
-			rt := ui.RichText(c,
-				ui.Span{Text: "$ ", Color: tones.Tertiary, Weight: 600},
-				ui.Span{Text: cmd, Color: tones.Secondary},
-			).Font(monoFont).FontSize(smallFont).MinWidth(0)
-			if !fullCmd && cmdClamped {
-				rt.MaxLines(1).Ellipsis("…")
-			} else if fullCmd && cmdClamped {
-				rt.MaxLines(3).Ellipsis("…")
-			}
-		})
-	}
-
-	if len(parsed) == 0 && cmd == "" {
-		return agentToolCardPrep{}
-	}
-
 	var fullSections []agentSearchSection
 	var navEntries []agentSectionNavEntry
 	stickyTop := false
 	if showFullBody && len(parsed) > 0 {
-		fullWin := computeAgentLineWindow(len(parsed), agentToolFullMaxHeadLines, agentToolFullMaxTailLines, 0)
-		var namedCount int
-		fullSections, namedCount = buildSearchRenderSections(parsed, fullWin)
-		if namedCount > 0 {
-			stickyTop = true
-			navEntries = make([]agentSectionNavEntry, 0, namedCount)
-			for _, sec := range fullSections {
-				if sec.file == "" {
-					continue
-				}
-				rel := firstNonEmpty(agentRelPath(projectRoot, sec.file), sec.file)
-				tgt, canOpen := a.agentResolveClickableFile(blockID, projectRoot, sec.file, sec.firstLine)
-				navEntries = append(navEntries, agentSectionNavEntry{
-					rel:     rel,
-					rawPath: sec.file,
-					matches: sec.matches,
-					target:  tgt,
-					canOpen: canOpen,
-				})
-			}
-		}
+		fullSections, navEntries = a.buildAgentSearchSectionsAndNav(blockID, projectRoot, parsed)
+		stickyTop = len(navEntries) > 0
 	}
 
 	var actions []agentToolCardAction
 	if !stickyTop {
-		if act, ok := agentToolCopyAction("srch-"+item.ID, copyTip, copyPayload); ok {
-			actions = append(actions, act)
+		if copyAct, ok := agentToolCopyAction("srch-"+item.ID, copyTip, copyPayload); ok {
+			actions = append(actions, copyAct)
 		}
 	}
 
-	renderBody := func(fullView bool) {
-		rPad := float32(10)
-		if fullView {
-			rPad = 12
-		}
-		if len(parsed) == 0 {
-			if cmd != "" {
-				renderCmdBar(fullView, rPad)
-			}
-			return
-		}
-
-		drawSearchRow := func(row agentSearchLine, keyPrefix string, idx int) {
-			if row.isSeparator {
-				a.renderToolCardEllipsisRow(c, tones)
-				return
-			}
-			if !row.isMatch {
-				ui.Box(c).Padding(1.5, rPad, 1.5, 8).FillWidth().MinWidth(0).Children(func() {
-					txt := ui.Text(c, row.raw).Font(monoFont).FontSize(smallFont).TextColor(tones.Secondary).MinWidth(0)
-					if !fullView {
-						txt.SingleLine().Ellipsis("…")
-					}
-				})
-				return
-			}
-			var lang *editor.Language
-			if row.file != "" {
-				lang = editor.LanguageFor(filepath.Base(row.file))
-			}
-			spans, _ := agentTokenizeLine(lang, edTheme, 0, strings.TrimRight(row.code, "\r"), p.Text)
-			tgt, canJump := a.agentResolveClickableFile(blockID, projectRoot, row.file, row.line)
-			drawMatchContent := func() {
-				ui.Box(c).Width(36).Shrink(0).Children(func() {
-					ui.Text(c, strconv.Itoa(row.line)).Font(monoFont).FontSize(numFont).
-						TextColor(tones.Tertiary).FontFeatures("tnum").TextAlign(ui.End).SingleLine().Unselectable()
-				})
-				rt := ui.RichText(c, spans...).Font(monoFont).FontSize(codeFont).MinWidth(0).Grow(1)
-				if !fullView {
-					rt.SingleLine().Ellipsis("…")
-				}
-			}
-			if canJump {
-				mBtn := ui.ButtonBase(c.Key(keyPrefix+"-m-"+strconv.Itoa(idx))).Padding(1.5, rPad, 1.5, 8).FillWidth().
-					Gap(8).AlignItems(ui.Start).Justify(ui.Start).MinWidth(0).
-					Label(firstNonEmpty(row.file, headerTitle) + ":" + strconv.Itoa(row.line)).Tooltip(tx.FilePreviewOpenSplit())
-				if mBtn.Pressed() {
-					mBtn.Background(p.Pressed)
-				} else if mBtn.Hovered() {
-					mBtn.Background(p.Hover)
-				}
-				mBtn.Children(drawMatchContent)
-				mBtn.OnClick(func() {
-					a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
-					c.Services().Invalidate()
-				})
-			} else {
-				ui.Row(c.Key(keyPrefix+"-mr-"+strconv.Itoa(idx))).Padding(1.5, rPad, 1.5, 8).FillWidth().
-					Gap(8).AlignItems(ui.Start).MinWidth(0).Children(drawMatchContent)
-			}
-		}
-
-		if fullView && len(navEntries) > 0 {
-			bodyRoot := ui.Column(c.Key("srch-full-root-" + item.ID)).FillWidth().Gap(0).MinWidth(0)
-			secCols := make([]ui.Element, len(navEntries))
-			bodyRoot.Children(func() {
-				for si, sec := range fullSections {
-					if sec.file == "" {
-						ui.Column(c.Key("srch-plain-"+item.ID+"-"+strconv.Itoa(si))).Padding(2, 0).FillWidth().MinWidth(0).Children(func() {
-							for ri, it := range sec.rows {
-								keyIdx := it.idx
-								if keyIdx < 0 {
-									keyIdx = 100000 + si*100 + ri
-								}
-								drawSearchRow(it.row, "f", keyIdx)
-							}
-						})
-						continue
-					}
-					var copyRight func()
-					if sec.navIdx == 0 && copyPayload != "" {
-						copyRight = func() {
-							renderToolCardCopyButton(c, p, tones, sv, "srch-"+item.ID, copyTip, copyPayload)
-						}
-					}
-					secCol := ui.Column(c.Key("srch-sec-" + item.ID + "-" + strconv.Itoa(sec.navIdx))).FillWidth().MinWidth(0).Shrink(0)
-					secCol.Children(func() {
-						a.renderAgentStickySectionHeader(c, agentStickySectionHeaderArgs{t: t, p: p, tones: tones, ct: ct, tx: tx, blockID: blockID, sv: sv, projectRoot: projectRoot, itemID: item.ID, secKeyPrefix: "srch-" + item.ID, secIdx: sec.navIdx, navEntries: navEntries, extraRight: copyRight})
-						ui.Column(c.Key("srch-sec-rows-"+item.ID+"-"+strconv.Itoa(sec.navIdx))).Padding(2, 0, 4, 0).FillWidth().MinWidth(0).Children(func() {
-							for ri, it := range sec.rows {
-								keyIdx := it.idx
-								if keyIdx < 0 {
-									keyIdx = 200000 + sec.navIdx*1000 + ri
-								}
-								drawSearchRow(it.row, "f", keyIdx)
-							}
-						})
-					})
-					secCols[sec.navIdx] = secCol
-				}
-			})
-			baseY := bodyRoot.LayoutBounds().Y
-			offsets := make([]float32, len(secCols))
-			for i, scEl := range secCols {
-				if off := scEl.LayoutBounds().Y - baseY; off > 0 {
-					offsets[i] = off
-				}
-			}
-			sv.setToolSectionOffsets(item.ID, offsets)
-			return
-		}
-
-		w := win
-		if fullView {
-			w = computeAgentLineWindow(len(parsed), agentToolFullMaxHeadLines, agentToolFullMaxTailLines, 0)
-		}
-		renderSlice := func(start, end int, keyPrefix string) {
-			lastGroupFile := ""
-			for i := start; i < end; i++ {
-				row := parsed[i]
-				if row.isMatch && row.file != "" && row.file != lastGroupFile {
-					lastGroupFile = row.file
-					rel := firstNonEmpty(agentRelPath(projectRoot, row.file), row.file)
-					tgt, canOpen := a.agentResolveClickableFile(blockID, projectRoot, row.file, row.line)
-					ui.Row(c.Key(keyPrefix+"-grp-"+strconv.Itoa(i))).Padding(4, rPad, 2, 8).FillWidth().MinWidth(0).Children(func() {
-						if canOpen {
-							fBtn := ui.ButtonBase(c.Key(keyPrefix+"-fbtn-"+strconv.Itoa(i))).Height(21).Padding(0, 6).Radius(5).
-								Gap(5).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Shrink(1).MaxWidthPercent(100).
-								Label(rel).Tooltip(tx.FilePreviewOpenSplit())
-							if fBtn.Pressed() {
-								fBtn.Background(p.Pressed)
-							} else if fBtn.Hovered() {
-								fBtn.Background(p.Hover)
-							} else {
-								fBtn.Background(ct.BadgeBg)
-							}
-							fBtn.Children(func() {
-								agentToolFileIcon(row.file).standardView(c, tones.Secondary).Shrink(0)
-								ui.Text(c, rel).Font(monoFont).FontSize(smallFont).FontWeight(500).TextColor(p.Text).
-									SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-								if fBtn.Hovered() {
-									externalOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
-								}
-							})
-							fBtn.OnClick(func() {
-								a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
-								c.Services().Invalidate()
-							})
-						} else {
-							ui.Row(c).Height(21).Padding(0, 6).Radius(5).Gap(5).AlignItems(ui.Center).Background(ct.BadgeBg).MinWidth(0).Children(func() {
-								agentToolFileIcon(row.file).standardView(c, tones.Secondary).Shrink(0)
-								ui.Text(c, rel).Font(monoFont).FontSize(smallFont).FontWeight(500).TextColor(p.Text).
-									SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-							})
-						}
-					})
-				}
-				drawSearchRow(row, keyPrefix, i)
-			}
-		}
-
-		ui.Column(c).Padding(5, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
-			renderSlice(0, w.headEnd, "h")
-			if w.tailStart > w.headEnd {
-				a.renderToolCardEllipsisRow(c, tones)
-				renderSlice(w.tailStart, len(parsed), "t")
-			} else if w.hiddenCount > 0 {
-				a.renderToolCardEllipsisRow(c, tones)
-			}
-		})
+	rc := agentSearchRenderCtx{
+		t: t, p: p, tones: tones, ct: ct, tx: tx, edTheme: appEditorTheme(t, p),
+		blockID: blockID, sv: sv, projectRoot: projectRoot, item: item,
+		parsed: parsed, fullSections: fullSections, navEntries: navEntries,
+		cmd: cmd, headerTitle: headerTitle, copyPayload: copyPayload, copyTip: copyTip, win: win,
+		monoFont: a.monoFontFamily(), codeFont: a.scaledCardMonoFont(11),
+		smallFont: a.scaledCardMonoFont(10.5), numFont: a.scaledCardMonoFont(10), cmdClamped: cmdClamped,
 	}
-
 	return agentToolCardPrep{
 		hasMore:     hasMore,
 		hiddenLines: win.hiddenCount,
 		stickyTop:   stickyTop,
 		actions:     actions,
-		renderBody:  renderBody,
+		renderBody:  func(fullView bool) { a.renderAgentSearchBody(c, rc, fullView) },
 	}
 }

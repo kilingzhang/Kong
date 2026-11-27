@@ -123,7 +123,21 @@ func creationHeaderCapsuleSurface(t *ui.Theme, p uiPalette, surf agentSurfaceSpe
 	}
 }
 
-func creationHeaderActionButton(c *ui.Context, t *ui.Theme, p uiPalette, surf agentSurfaceSpec, key, label string, accentTint, disabled, disableMotion bool, onClick func()) {
+type creationHeaderBtnOpts struct {
+	t             *ui.Theme
+	p             uiPalette
+	surf          agentSurfaceSpec
+	key           string
+	label         string
+	accentTint    bool
+	disabled      bool
+	disableMotion bool
+	onClick       func()
+}
+
+func creationHeaderActionButton(c *ui.Context, o creationHeaderBtnOpts) {
+	t, p, surf, key, label, accentTint, disabled, disableMotion, onClick :=
+		o.t, o.p, o.surf, o.key, o.label, o.accentTint, o.disabled, o.disableMotion, o.onClick
 	btn := ui.ButtonBase(c.Key(key)).
 		Height(22).Padding(0, 9).Radius(11).
 		AlignItems(ui.Center).Justify(ui.Center).
@@ -142,24 +156,16 @@ func creationHeaderActionButton(c *ui.Context, t *ui.Theme, p uiPalette, surf ag
 	btn.OnClick(onClick)
 }
 
-func creationPopoverButton(
-	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	key, label string, primary, disabled, disableMotion bool,
-	onClick func(),
-) {
-	btn := agentReqActionButton(c, agentReqButtonOpts{
-		Palette: p, Tones: tones, Surface: surf,
-		Key: key, Label: label, Primary: primary,
-		Disabled: disabled, DisableMotion: disableMotion, OnClick: onClick,
-	})
-	fg := p.Text
-	if primary {
-		fg = p.AccentOnSolid
-	} else if disabled {
-		fg = tones.Tertiary
+func creationPopoverButton(c *ui.Context, o agentReqButtonOpts) {
+	btn := agentReqActionButton(c, o)
+	fg := o.Palette.Text
+	if o.Primary {
+		fg = o.Palette.AccentOnSolid
+	} else if o.Disabled {
+		fg = o.Tones.Tertiary
 	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, o.Label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
 	})
 }
 
@@ -275,25 +281,36 @@ func (a *app) renderCreationHeaderActions(c *ui.Context, t *ui.Theme, p uiPalett
 	}
 	actionsRow.Children(func() {
 		if hdrLayout.showInlineTimeline {
-			creationHeaderActionButton(c, t, p, surf, "creation-hdr-workshop-"+blk.ID, tx.CreationOpenWorkshop(), false, false, disableMotion, func() {
-				a.openCreativeWorkshop()
+			creationHeaderActionButton(c, creationHeaderBtnOpts{
+				t: t, p: p, surf: surf, key: "creation-hdr-workshop-" + blk.ID,
+				label: tx.CreationOpenWorkshop(), disableMotion: disableMotion,
+				onClick: func() { a.openCreativeWorkshop() },
 			})
 		}
 		if hasSetupCTA {
-			creationHeaderActionButton(c, t, p, surf, "creation-hdr-setup-"+blk.ID, setupBtn, true, false, disableMotion, func() {
-				if sourceOnly {
-					a.setupCreationSource()
-				} else {
-					a.setupCreationToolchain()
-				}
+			creationHeaderActionButton(c, creationHeaderBtnOpts{
+				t: t, p: p, surf: surf, key: "creation-hdr-setup-" + blk.ID,
+				label: setupBtn, accentTint: true, disableMotion: disableMotion,
+				onClick: func() {
+					if sourceOnly {
+						a.setupCreationSource()
+					} else {
+						a.setupCreationToolchain()
+					}
+				},
 			})
 		}
 		if hasBuildCTA {
-			creationHeaderActionButton(c, t, p, surf, "creation-hdr-build-"+blk.ID, tx.CreationBuildAction(), !st.PendingReady, st.BuildRunning || a.creation.applying, disableMotion, func() {
-				if !disableMotion {
-					a.creation.ritualBurstAt = c.Now()
-				}
-				a.triggerCreationBuild("", "")
+			creationHeaderActionButton(c, creationHeaderBtnOpts{
+				t: t, p: p, surf: surf, key: "creation-hdr-build-" + blk.ID,
+				label: tx.CreationBuildAction(), accentTint: !st.PendingReady,
+				disabled: st.BuildRunning || a.creation.applying, disableMotion: disableMotion,
+				onClick: func() {
+					if !disableMotion {
+						a.creation.ritualBurstAt = c.Now()
+					}
+					a.triggerCreationBuild("", "")
+				},
 			})
 		}
 		if hasApplyCTA {
@@ -534,22 +551,21 @@ func renderCreationVersionNameInputRow(c *ui.Context, opts creationVersionNameRo
 				return false
 			})
 		})
-		creationHeaderActionButton(c, t, p, surf, key+"-save", saveLabel, true, strings.TrimSpace(*draft) == "", disableMotion, onSave)
-		creationHeaderActionButton(c, t, p, surf, key+"-cancel", cancelLabel, false, false, disableMotion, onCancel)
+		creationHeaderActionButton(c, creationHeaderBtnOpts{
+			t: t, p: p, surf: surf, key: key + "-save",
+			label: saveLabel, accentTint: true, disabled: strings.TrimSpace(*draft) == "", disableMotion: disableMotion,
+			onClick: onSave,
+		})
+		creationHeaderActionButton(c, creationHeaderBtnOpts{
+			t: t, p: p, surf: surf, key: key + "-cancel",
+			label: cancelLabel, disableMotion: disableMotion,
+			onClick: onCancel,
+		})
 	})
 }
 
-func renderCreationPendingSaveRow(
-	c *ui.Context,
-	t *ui.Theme,
-	p uiPalette,
-	tones agentTones,
-	surf agentSurfaceSpec,
-	tx locales.Messages,
-	se *creationFrontendState,
-	disableMotion bool,
-	a *app,
-) {
+func (a *app) renderCreationPendingSaveRow(c *ui.Context, pc *creationPopoverRenderCtx) {
+	t, p, tones, surf, tx, se, disableMotion := pc.t, pc.p, pc.tones, pc.surf, pc.tx, pc.se, pc.disableMotion
 	ui.Row(c.Key("creation-pending-name-row")).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 		inBox := ui.Row(c.Key("creation-pending-name-box")).Grow(1).MinWidth(0).Height(28).Padding(0, 9).Radius(8).
 			AlignItems(ui.Center)
@@ -568,8 +584,12 @@ func renderCreationPendingSaveRow(
 				a.applyPendingCreationBuild()
 			})
 		})
-		creationHeaderActionButton(c, t, p, surf, "creation-save-only-btn", tx.CreationSaveOnlyBtn(), false, false, disableMotion, func() {
-			a.saveCreationVersion(creation.SlotPending, se.modals.pendingVersionName, false)
+		creationHeaderActionButton(c, creationHeaderBtnOpts{
+			t: t, p: p, surf: surf, key: "creation-save-only-btn",
+			label: tx.CreationSaveOnlyBtn(), disableMotion: disableMotion,
+			onClick: func() {
+				a.saveCreationVersion(creation.SlotPending, se.modals.pendingVersionName, false)
+			},
 		})
 	})
 }

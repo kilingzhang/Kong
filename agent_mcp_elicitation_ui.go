@@ -62,7 +62,7 @@ func (a *app) renderAgentUserInputBody(c *ui.Context, rc agentReqRenderCtx) {
 			qCol.Children(func() {
 				question := strings.TrimSpace(q.Question)
 				if question != "" || q.Optional {
-					ui.Row(c.Key("req-q-title-row-"+req.ID+"-"+q.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
+					ui.Row(c.Key("req-q-title-row-" + req.ID + "-" + q.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
 						if question != "" {
 							ui.Text(c, question).FontSize(13).FontWeight(500).TextColor(p.Text).Shrink(1).MinWidth(0)
 						}
@@ -72,87 +72,11 @@ func (a *app) renderAgentUserInputBody(c *ui.Context, rc agentReqRenderCtx) {
 					})
 				}
 
-				selectedAns := pv.reqDeck.reqDraftAnswers[q.ID]
-				otherSelected := pv.reqDeck.reqOtherSelected[q.ID] || len(q.Options) == 0
-
 				if len(q.Options) > 0 || q.IsOther {
-					sc := ui.Scroll(c.Key("q-opts-scroll-"+q.ID)).FillWidth().MaxHeight(200).
-						TrackScroll(st.scrollForQuestions(req.ID+"-"+q.ID)).ScrollbarAxes(false, true).
-						ScrollbarStyle(agentReqScrollbarStyle(tones)).MinWidth(0)
-					sc.Children(func() {
-						ui.Column(c.Key("req-q-opts")).FillWidth().Gap(5).MinWidth(0).Children(func() {
-							renderOptionRow := func(key string, num int, title, desc string, selected bool, onPick func()) {
-								rowBtn := ui.ButtonBase(c.Key(key)).FillWidth().
-									Padding(7, 9).Radius(8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).
-									Label(title).AccessSelected(selected).Disabled(submitting)
-								if selected {
-									rowBtn.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.55))
-								} else {
-									agentTrayFieldSurface(rowBtn, dark, p, tones, rowBtn.Hovered(), rowBtn.Pressed())
-								}
-								if !submitting && rowBtn.Pressed() && !disableMotion {
-									rowBtn.Scale(0.96, 0.96)
-								}
-								rowBtn.Children(func() {
-									numBox := ui.Box(c).Size(19, 19).Radius(5).Center().Shrink(0)
-									if selected {
-										numBox.Background(p.Accent).Children(func() {
-											ui.Text(c, strconv.Itoa(num)).FontSize(10.5).FontWeight(600).
-												FontFeatures("tnum").TextColor(p.AccentOnSolid).SingleLine()
-										})
-									} else {
-										numBox.Background(p.Canvas).Border(0.5, tones.CardBorder).Children(func() {
-											ui.Text(c, strconv.Itoa(num)).FontSize(10.5).FontWeight(600).
-												FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
-										})
-									}
-									ui.Column(c.Key(key + "-txt")).Grow(1).Shrink(1).Gap(2).MinWidth(0).Children(func() {
-										ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).FillWidth().MinWidth(0)
-										if strings.TrimSpace(desc) != "" {
-											ui.Text(c, strings.TrimSpace(desc)).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-										}
-									})
-									if selected {
-										checkIcon.standardView(c, p.Accent).Shrink(0)
-									}
-								})
-								rowBtn.OnClick(onPick)
-							}
-
-							for i, opt := range q.Options {
-								idx := i
-								choice := opt
-								isSel := !otherSelected && len(selectedAns) > 0 && selectedAns[0] == choice.Label
-								descText := strings.TrimSpace(choice.Description)
-								if prev := strings.TrimSpace(choice.Preview); prev != "" {
-									if descText != "" {
-										descText += "\n" + prev
-									} else {
-										descText = prev
-									}
-								}
-								renderOptionRow("q-opt-"+strconv.Itoa(idx), idx+1, choice.Label, descText, isSel, func() {
-									pv.reqDeck.reqOtherSelected[q.ID] = false
-									if isSel && q.Optional {
-										pv.reqDeck.reqDraftAnswers[q.ID] = nil
-									} else {
-										pv.reqDeck.reqDraftAnswers[q.ID] = []string{choice.Label}
-									}
-								})
-							}
-
-							if q.IsOther && len(q.Options) > 0 {
-								renderOptionRow("q-other-opt", len(q.Options)+1, tx.AgentReqOtherOption(), "", otherSelected, func() {
-									pv.reqDeck.reqOtherSelected[q.ID] = true
-									pv.reqDeck.reqDraftAnswers[q.ID] = nil
-									st.wantFocusOther = true
-								})
-							}
-						})
-					})
+					a.renderAgentUserInputOptionsList(c, rc)
 				}
 
-				if otherSelected {
+				if pv.reqDeck.reqOtherSelected[q.ID] || len(q.Options) == 0 {
 					ph := tx.AgentReqOtherPlaceholder()
 					if q.IsSecret {
 						ph = tx.AgentReqSecretPlaceholder()
@@ -211,6 +135,89 @@ func (a *app) renderAgentUserInputBody(c *ui.Context, rc agentReqRenderCtx) {
 		}
 
 		a.renderAgentUserInputFooter(c, rc)
+	})
+}
+
+func (a *app) renderAgentUserInputOptionsList(c *ui.Context, rc agentReqRenderCtx) {
+	p, tones, surf, tx, pv, st, req, submitting, disableMotion :=
+		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Deck, rc.Req, rc.Submitting, rc.DisableMotion
+	dark := c.Theme().Dark
+	q := req.Questions[pv.reqDeck.reqQuestionIdx]
+	selectedAns := pv.reqDeck.reqDraftAnswers[q.ID]
+	otherSelected := pv.reqDeck.reqOtherSelected[q.ID] || len(q.Options) == 0
+	sc := ui.Scroll(c.Key("q-opts-scroll-"+q.ID)).FillWidth().MaxHeight(200).
+		TrackScroll(st.scrollForQuestions(req.ID+"-"+q.ID)).ScrollbarAxes(false, true).
+		ScrollbarStyle(agentReqScrollbarStyle(tones)).MinWidth(0)
+	sc.Children(func() {
+		ui.Column(c.Key("req-q-opts")).FillWidth().Gap(5).MinWidth(0).Children(func() {
+			renderOptionRow := func(key string, num int, title, desc string, selected bool, onPick func()) {
+				rowBtn := ui.ButtonBase(c.Key(key)).FillWidth().
+					Padding(7, 9).Radius(8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).
+					Label(title).AccessSelected(selected).Disabled(submitting)
+				if selected {
+					rowBtn.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.55))
+				} else {
+					agentTrayFieldSurface(rowBtn, dark, p, tones, rowBtn.Hovered(), rowBtn.Pressed())
+				}
+				if !submitting && rowBtn.Pressed() && !disableMotion {
+					rowBtn.Scale(0.96, 0.96)
+				}
+				rowBtn.Children(func() {
+					numBox := ui.Box(c).Size(19, 19).Radius(5).Center().Shrink(0)
+					if selected {
+						numBox.Background(p.Accent).Children(func() {
+							ui.Text(c, strconv.Itoa(num)).FontSize(10.5).FontWeight(600).
+								FontFeatures("tnum").TextColor(p.AccentOnSolid).SingleLine()
+						})
+					} else {
+						numBox.Background(p.Canvas).Border(0.5, tones.CardBorder).Children(func() {
+							ui.Text(c, strconv.Itoa(num)).FontSize(10.5).FontWeight(600).
+								FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
+						})
+					}
+					ui.Column(c.Key(key + "-txt")).Grow(1).Shrink(1).Gap(2).MinWidth(0).Children(func() {
+						ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).FillWidth().MinWidth(0)
+						if strings.TrimSpace(desc) != "" {
+							ui.Text(c, strings.TrimSpace(desc)).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+						}
+					})
+					if selected {
+						checkIcon.standardView(c, p.Accent).Shrink(0)
+					}
+				})
+				rowBtn.OnClick(onPick)
+			}
+
+			for i, opt := range q.Options {
+				idx := i
+				choice := opt
+				isSel := !otherSelected && len(selectedAns) > 0 && selectedAns[0] == choice.Label
+				descText := strings.TrimSpace(choice.Description)
+				if prev := strings.TrimSpace(choice.Preview); prev != "" {
+					if descText != "" {
+						descText += "\n" + prev
+					} else {
+						descText = prev
+					}
+				}
+				renderOptionRow("q-opt-"+strconv.Itoa(idx), idx+1, choice.Label, descText, isSel, func() {
+					pv.reqDeck.reqOtherSelected[q.ID] = false
+					if isSel && q.Optional {
+						pv.reqDeck.reqDraftAnswers[q.ID] = nil
+					} else {
+						pv.reqDeck.reqDraftAnswers[q.ID] = []string{choice.Label}
+					}
+				})
+			}
+
+			if q.IsOther && len(q.Options) > 0 {
+				renderOptionRow("q-other-opt", len(q.Options)+1, tx.AgentReqOtherOption(), "", otherSelected, func() {
+					pv.reqDeck.reqOtherSelected[q.ID] = true
+					pv.reqDeck.reqDraftAnswers[q.ID] = nil
+					st.wantFocusOther = true
+				})
+			}
+		})
 	})
 }
 

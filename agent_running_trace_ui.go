@@ -2,7 +2,6 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/locales"
 	"strconv"
 	"strings"
 	"time"
@@ -134,7 +133,9 @@ func agentIsRichCommentary(text string) bool {
 	return false
 }
 
-func agentMinimalTurnElapsedMs(c *ui.Context, gs *agentTimelineGroupState, sv *agentSessionView, sessTurnStartMs int64, traceKey string, seg agentTurnSegment, sum agentTurnTraceSummary, tick bool) int64 {
+func agentMinimalTurnElapsedMs(c *ui.Context, args agentMinimalTraceArgs) int64 {
+	gs, sv, sessTurnStartMs, traceKey, seg, sum, tick :=
+		args.gs, args.sv, args.sessTurnStart, args.traceKey, args.seg, args.sum, args.tick
 	if gs.activeItemID != traceKey || gs.started.IsZero() {
 		start := c.Now()
 		foundStart := false
@@ -187,14 +188,9 @@ func agentMinimalTurnElapsedMs(c *ui.Context, gs *agentTimelineGroupState, sv *a
 	return elapsedMs
 }
 
-func (a *app) renderAgentMinimalRunningTrace(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	pv *agentPaneView, blockID string, sv *agentSessionView,
-	projectRoot, traceKey string, seg agentTurnSegment, sum agentTurnTraceSummary,
-	groups []agentTimelineGroup,
-) {
-	disableMotion := a.agentMotionDisabled(c)
-	traceFont := a.scaledDocFont(13.5)
+func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTraceArgs) {
+	t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, seg, groups :=
+		args.t, args.p, args.tones, args.tx, args.pv, args.blockID, args.sv, args.projectRoot, args.traceKey, args.seg, args.groups
 	mdOpts := a.agentTraceMarkdownOptions(c, t, p, tones, pv, blockID, projectRoot, tx)
 
 	lastTextIdx := -1
@@ -203,11 +199,7 @@ func (a *app) renderAgentMinimalRunningTrace(
 			lastTextIdx = i
 		}
 	}
-	var foldedTextGroups []agentTimelineGroup
-	var inlineTextGroups []agentTimelineGroup
-	var liveSubagentGroups []agentTimelineGroup
-	var leadingSchedulerEvents []agentTimelineGroup
-	var trailingSchedulerEvents []agentTimelineGroup
+	var foldedTextGroups, inlineTextGroups, liveSubagentGroups, leadingSchedulerEvents, trailingSchedulerEvents []agentTimelineGroup
 	var allWorkItems []*agentRenderItem
 	seenNonScheduler := false
 	for i, g := range groups {
@@ -240,11 +232,11 @@ func (a *app) renderAgentMinimalRunningTrace(
 		allWorkItems = append(allWorkItems, g.items...)
 	}
 
+	tcLive := agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}
 	for _, sg := range leadingSchedulerEvents {
-		a.renderAgentTimelineGroup(c, agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}, sg, false, false, 0)
+		a.renderAgentTimelineGroup(c, tcLive, sg, false, false, 0)
 	}
 
-	clockGs := sv.timelineGroupState(traceKey + ":turn-clock")
 	var activeTool *agentRenderItem
 	for i := len(allWorkItems) - 1; i >= 0; i-- {
 		it := allWorkItems[i]
@@ -274,8 +266,11 @@ func (a *app) renderAgentMinimalRunningTrace(
 			sessTurnStartMs = *sess.TurnStartedAt
 		}
 	}
-	tickClock := len(foldedTextGroups) > 0 || activeTool != nil || len(liveThoughtItems) > 0
-	elapsedMs := agentMinimalTurnElapsedMs(c, clockGs, sv, sessTurnStartMs, traceKey, seg, sum, tickClock)
+	elapsedArgs := args
+	elapsedArgs.gs = sv.timelineGroupState(traceKey + ":turn-clock")
+	elapsedArgs.sessTurnStart = sessTurnStartMs
+	elapsedArgs.tick = len(foldedTextGroups) > 0 || activeTool != nil || len(liveThoughtItems) > 0
+	elapsedMs := agentMinimalTurnElapsedMs(c, elapsedArgs)
 	if elapsedMs > 0 {
 		if sv.disclosures.traceLiveElapsedMs == nil {
 			sv.disclosures.traceLiveElapsedMs = make(map[string]int64)
@@ -289,65 +284,8 @@ func (a *app) renderAgentMinimalRunningTrace(
 	}
 
 	if len(foldedTextGroups) > 0 {
-		updatesKey := traceKey + ":updates"
-		updatesGs := sv.timelineGroupState(updatesKey)
-		updatesExpanded := agentResolveGroupExpanded(updatesGs, false)
-		updatesLabel := tx.AgentWorkedForUpdates(formatAgentWorkDuration(max(int64(1000), elapsedMs)), len(foldedTextGroups))
-		ui.Column(c.Key("timeline-group-" + updatesKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
-			var updatesProg float32
-			ui.Row(c.Key("timeline-row-wrap-" + updatesKey)).FillWidth().MinWidth(0).Children(func() {
-				row := ui.ButtonBase(c.Key("timeline-row-"+updatesKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, 26)).
-					Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
-					MinWidth(0).Shrink(1).Label(updatesLabel)
-				trackAgentDisclosureAnchor(pv, "timeline-row:"+updatesKey, row)
-				updatesProg = a.agentProgress(row, "timeline-expand-"+updatesKey, updatesExpanded, c)
-				if pv != nil && ((updatesExpanded && updatesProg < 0.999) || (!updatesExpanded && updatesProg > 0.005)) {
-					pv.scrollAnchor.disclosureAnimating = true
-				}
-				if row.Pressed() {
-					row.Background(p.Pressed)
-				} else if touchHover(c, row) {
-					row.Background(p.Hover)
-				}
-				applyTouchPressScale(c, row, 0.985, disableMotion)
-				row.Children(func() {
-					activeRow := touchHover(c, row) || row.Pressed()
-					color := agentTraceLabelColor(t.Dark, p, activeRow)
-					chevCol := agentTraceMetaColor(t.Dark, p, activeRow)
-					renderAgentMorphLabel(c, "work-label-"+updatesKey, updatesLabel, traceFont, color,
-						agentLabelStyle{DisableMotion: disableMotion}).Shrink(1)
-					renderAgentTraceChevron(c, updatesProg*90, chevCol)
-				})
-				row.OnClick(func() {
-					a.touchHapticSelection(c)
-					armAgentDisclosureAnchor(pv, "timeline-row:"+updatesKey, row, disableMotion)
-					next := !updatesExpanded
-					if pv != nil && pv.scroll.MaxY > 2 {
-						pv.creating.pinnedBottom = false
-					}
-					if next {
-						updatesGs.override = 1
-						sv.disclosures.disclosureExpandSeq++
-					} else {
-						updatesGs.override = -1
-						if pv != nil && pv.scrollAnchor.holdScrollFrames < 2 {
-							pv.scrollAnchor.holdScrollFrames = 2
-						}
-					}
-				})
-			})
-			if updatesExpanded || updatesProg > 0.005 {
-				tcUpd := agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}
-				a.renderAgentTimelineBody(c, tcUpd, agentTimelineBodySpec{stateKey: updatesKey, prog: updatesProg, expanded: updatesExpanded}, func() {
-					for _, fg := range foldedTextGroups {
-						a.renderAgentTimelineGroup(c, tcUpd, fg, false, false, 0)
-					}
-				})
-			}
-		})
+		a.renderAgentMinimalUpdatesGroup(c, args, foldedTextGroups, elapsedMs)
 	}
-
-	tcLive := agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}
 	for _, ig := range inlineTextGroups {
 		a.renderAgentTimelineGroup(c, tcLive, ig, false, false, 0)
 	}
@@ -355,6 +293,96 @@ func (a *app) renderAgentMinimalRunningTrace(
 		a.renderAgentTimelineGroup(c, tcLive, sg, false, false, 0)
 	}
 
+	ephExpanded, ephProg := a.renderAgentMinimalWorkGroup(c, args, agentMinimalWorkRenderArgs{
+		allWorkItems: allWorkItems, liveThoughtItems: liveThoughtItems,
+		activeTool: activeTool, mdOpts: mdOpts, elapsedMs: elapsedMs,
+	})
+	if !ephExpanded && ephProg <= 0.005 {
+		if bg := agentBackgroundRunningItems(seg.traceItems); len(bg) > 0 {
+			for _, it := range bg {
+				a.renderAgentTraceToolStep(c, t, p, tones, tx, mdOpts, pv, blockID, sv, projectRoot, it, 0, true)
+			}
+		}
+	}
+	for _, sg := range liveSubagentGroups {
+		a.renderAgentSubagentGroup(c, t, p, tones, tx, pv, blockID, sv, traceKey, sg, false)
+	}
+}
+
+func (a *app) renderAgentMinimalUpdatesGroup(
+	c *ui.Context, args agentMinimalTraceArgs, foldedTextGroups []agentTimelineGroup, elapsedMs int64,
+) {
+	t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey :=
+		args.t, args.p, args.tones, args.tx, args.pv, args.blockID, args.sv, args.projectRoot, args.traceKey
+	disableMotion := a.agentMotionDisabled(c)
+	traceFont := a.scaledDocFont(13.5)
+	updatesKey := traceKey + ":updates"
+	updatesGs := sv.timelineGroupState(updatesKey)
+	updatesExpanded := agentResolveGroupExpanded(updatesGs, false)
+	updatesLabel := tx.AgentWorkedForUpdates(formatAgentWorkDuration(max(int64(1000), elapsedMs)), len(foldedTextGroups))
+	ui.Column(c.Key("timeline-group-" + updatesKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
+		var updatesProg float32
+		ui.Row(c.Key("timeline-row-wrap-" + updatesKey)).FillWidth().MinWidth(0).Children(func() {
+			row := ui.ButtonBase(c.Key("timeline-row-"+updatesKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, 26)).
+				Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
+				MinWidth(0).Shrink(1).Label(updatesLabel)
+			trackAgentDisclosureAnchor(pv, "timeline-row:"+updatesKey, row)
+			updatesProg = a.agentProgress(row, "timeline-expand-"+updatesKey, updatesExpanded, c)
+			if pv != nil && ((updatesExpanded && updatesProg < 0.999) || (!updatesExpanded && updatesProg > 0.005)) {
+				pv.scrollAnchor.disclosureAnimating = true
+			}
+			if row.Pressed() {
+				row.Background(p.Pressed)
+			} else if touchHover(c, row) {
+				row.Background(p.Hover)
+			}
+			applyTouchPressScale(c, row, 0.985, disableMotion)
+			row.Children(func() {
+				activeRow := touchHover(c, row) || row.Pressed()
+				color := agentTraceLabelColor(t.Dark, p, activeRow)
+				chevCol := agentTraceMetaColor(t.Dark, p, activeRow)
+				renderAgentMorphLabel(c, "work-label-"+updatesKey, updatesLabel, traceFont, color,
+					agentLabelStyle{DisableMotion: disableMotion}).Shrink(1)
+				renderAgentTraceChevron(c, updatesProg*90, chevCol)
+			})
+			row.OnClick(func() {
+				a.touchHapticSelection(c)
+				armAgentDisclosureAnchor(pv, "timeline-row:"+updatesKey, row, disableMotion)
+				next := !updatesExpanded
+				if pv != nil && pv.scroll.MaxY > 2 {
+					pv.creating.pinnedBottom = false
+				}
+				if next {
+					updatesGs.override = 1
+					sv.disclosures.disclosureExpandSeq++
+				} else {
+					updatesGs.override = -1
+					if pv != nil && pv.scrollAnchor.holdScrollFrames < 2 {
+						pv.scrollAnchor.holdScrollFrames = 2
+					}
+				}
+			})
+		})
+		if updatesExpanded || updatesProg > 0.005 {
+			tcUpd := agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}
+			a.renderAgentTimelineBody(c, tcUpd, agentTimelineBodySpec{stateKey: updatesKey, prog: updatesProg, expanded: updatesExpanded}, func() {
+				for _, fg := range foldedTextGroups {
+					a.renderAgentTimelineGroup(c, tcUpd, fg, false, false, 0)
+				}
+			})
+		}
+	})
+}
+
+func (a *app) renderAgentMinimalWorkGroup(
+	c *ui.Context, args agentMinimalTraceArgs, wk agentMinimalWorkRenderArgs,
+) (bool, float32) {
+	t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey :=
+		args.t, args.p, args.tones, args.tx, args.pv, args.blockID, args.sv, args.projectRoot, args.traceKey
+	allWorkItems, liveThoughtItems, activeTool, mdOpts, elapsedMs :=
+		wk.allWorkItems, wk.liveThoughtItems, wk.activeTool, wk.mdOpts, wk.elapsedMs
+	disableMotion := a.agentMotionDisabled(c)
+	traceFont := a.scaledDocFont(13.5)
 	ephemeralKey := traceKey + ":ephemeral"
 	ephGs := sv.timelineGroupState(ephemeralKey)
 	anyChildExpanded := false
@@ -387,11 +415,6 @@ func (a *app) renderAgentMinimalRunningTrace(
 			ephLabel = tx.AgentThinkingFor(formatAgentWorkDuration(thinkRawMs))
 		}
 	case workStats.toolCount > 0:
-		// All tool steps finished while waiting for the model's answer:
-		// switch the group header immediately to past tense instead of
-		// leaving a stale "Running ..." header fighting completed children.
-		// Show a trailing "Working" line only while expanded so collapsed
-		// turns never bounce vertically between consecutive tool calls.
 		ephLabel = agentToolGroupSummary(tx, projectRoot, allWorkItems)
 		ephShimmer = !ephExpanded
 		showPostWorkWorking = ephExpanded
@@ -484,16 +507,7 @@ func (a *app) renderAgentMinimalRunningTrace(
 			})
 		}
 	})
-	if !ephExpanded && ephProg <= 0.005 {
-		if bg := agentBackgroundRunningItems(seg.traceItems); len(bg) > 0 {
-			for _, it := range bg {
-				a.renderAgentTraceToolStep(c, t, p, tones, tx, mdOpts, pv, blockID, sv, projectRoot, it, 0, true)
-			}
-		}
-	}
-	for _, sg := range liveSubagentGroups {
-		a.renderAgentSubagentGroup(c, t, p, tones, tx, pv, blockID, sv, traceKey, sg, false)
-	}
+	return ephExpanded, ephProg
 }
 
 func (a *app) renderAgentTimelineGroups(c *ui.Context, tc agentTimelineTraceCtx, groups []agentTimelineGroup, forceOpen, flattenTools bool, glintProg float32) {

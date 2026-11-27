@@ -21,13 +21,14 @@ type agentHydrateMergeState struct {
 	force            bool
 }
 
-func (a *app) syncSessionMetaFromHydrate(sv *agentSessionView, res agentsvc.HydrateResult, force, fromDiskCache bool, beforeItems int) bool {
+func (a *app) syncSessionMetaFromHydrate(sv *agentSessionView, res agentsvc.HydrateResult, force, fromDiskCache, diskOverwrite bool, beforeItems int) bool {
 	prevTruncated := sv.truncated
 	prevOldestTurnID := sv.olderPull.oldestLoadedTurnID
 	hasEarlier := agentHydrateHasEarlierTurns(res)
 	incrementalNoChange := !force && res.IncrementalPrefixTurns > 0 && len(res.Turns) == 0 && len(sv.items) > 0
 	supplemental := res.SupplementalItems != nil && len(res.Turns) == 0
 	sv.hydration.hydrated = true
+	sv.hydration.diskCacheOnly = fromDiskCache
 	sv.sideChatCompletedTurnID = ""
 	if res.Session.SideChat != nil {
 		sv.sideChatCompletedTurnID = res.Session.SideChat.CompletedTurnID
@@ -40,7 +41,7 @@ func (a *app) syncSessionMetaFromHydrate(sv *agentSessionView, res agentsvc.Hydr
 	sv.olderPull.olderBusy = false
 	sv.olderPull.olderError = false
 	sv.olderPull.olderDeferredActiveTurnID = ""
-	if supplemental && res.LastSeq < sv.lastSeq {
+	if supplemental && !diskOverwrite && res.LastSeq < sv.lastSeq {
 		// Stream events can arrive while a refresh is in flight. Apply any
 		// missing durable items without rolling back the stream cursor or status.
 		if sv.mergeSupplementalHistory(res.SupplementalItems) {
@@ -60,7 +61,7 @@ func (a *app) syncSessionMetaFromHydrate(sv *agentSessionView, res agentsvc.Hydr
 	} else {
 		sv.truncated = false
 	}
-	statusAuthoritative := force || fromDiskCache || res.LastSeq == 0 || sv.lastSeq <= res.LastSeq
+	statusAuthoritative := force || fromDiskCache || diskOverwrite || res.LastSeq == 0 || sv.lastSeq <= res.LastSeq
 	if force {
 		sv.lastSeq = res.LastSeq
 		replaceSession := func(sessions []agentsvc.Session) {
@@ -80,7 +81,7 @@ func (a *app) syncSessionMetaFromHydrate(sv *agentSessionView, res agentsvc.Hydr
 			replaceSession(st.agentIndex.Sessions)
 		}
 		a.gw.mu.Unlock()
-	} else if res.LastSeq > sv.lastSeq {
+	} else if diskOverwrite || res.LastSeq > sv.lastSeq {
 		sv.lastSeq = res.LastSeq
 	}
 	if statusAuthoritative {
@@ -471,7 +472,8 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, for
 	beforeItems := len(sv.items)
 	wasHydrated := sv.hydration.hydrated
 	prevLastSeq := sv.lastSeq
-	staleSnapshot := !force && !fromDiskCache && res.LastSeq > 0 && res.LastSeq < prevLastSeq
+	diskOverwrite := !fromDiskCache && sv.hydration.diskCacheOnly
+	staleSnapshot := !force && !fromDiskCache && !diskOverwrite && res.LastSeq > 0 && res.LastSeq < prevLastSeq
 	if staleSnapshot && wasHydrated {
 		// Live stream events already advanced sv past this hydrate snapshot;
 		// keep the newer live view instead of rolling status or items backward.
@@ -490,7 +492,7 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, for
 	prevTruncated := sv.truncated
 	prevOldestTurnID := sv.olderPull.oldestLoadedTurnID
 	hasEarlier := agentHydrateHasEarlierTurns(res)
-	if a.syncSessionMetaFromHydrate(sv, res, force, fromDiskCache, beforeItems) {
+	if a.syncSessionMetaFromHydrate(sv, res, force, fromDiskCache, diskOverwrite, beforeItems) {
 		return
 	}
 

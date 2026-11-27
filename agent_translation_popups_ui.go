@@ -464,7 +464,7 @@ func (a *app) renderHoverTranslateActionButton(
 		ui.Text(c, tx.ChatTransActionTranslate()).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
 	})
 	btn.OnClick(func() {
-		a.requestItemTranslation(sessID, engine, sv, item, true)
+		a.requestItemTranslation(sessID, engine, sv, item, false)
 	})
 }
 

@@ -579,10 +579,8 @@ func resolveAgentPendingRequestItemFallback(sv *agentSessionView, req agentsvc.P
 
 // renderCodexPendingRequestDeck renders the interactive approval, user-input,
 // or MCP elicitation deck directly above the session composer card.
-func (a *app) renderAgentPendingRequestDeck(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones,
-	tx locales.Messages, blk *UIBlock, pv *agentPaneView, sv *agentSessionView,
-) {
+func (a *app) renderAgentPendingRequestDeck(c *ui.Context, args agentComposerDeckArgs) {
+	t, p, tones, tx, blk, pv, sv := args.t, args.p, args.tones, args.tx, args.blk, args.pv, args.sv
 	if a == nil || blk == nil || pv == nil {
 		return
 	}

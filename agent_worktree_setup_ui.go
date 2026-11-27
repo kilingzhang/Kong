@@ -13,10 +13,22 @@ import (
 	"time"
 )
 
-func (a *app) renderComposerWorktreeReposControl(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, proj agentsvc.Project, isGitContainer bool, metaCtrlH float32,
-) {
+type worktreePopoverCtrlArgs struct {
+	p              uiPalette
+	tones          agentTones
+	surf           agentSurfaceSpec
+	tx             locales.Messages
+	blk            *UIBlock
+	pv             *agentPaneView
+	proj           agentsvc.Project
+	isGitContainer bool
+	metaCtrlH      float32
+	repoPaths      []string
+}
+
+func (a *app) renderComposerWorktreeReposControl(c *ui.Context, vc worktreePopoverCtrlArgs) {
+	p, tones, surf, tx, blk, pv, proj, isGitContainer, metaCtrlH :=
+		vc.p, vc.tones, vc.surf, vc.tx, vc.blk, vc.pv, vc.proj, vc.isGitContainer, vc.metaCtrlH
 	if pv == nil || blk == nil || len(proj.TrackedRepos) < 2 {
 		return
 	}
@@ -141,10 +153,8 @@ func (a *app) renderComposerWorktreeReposControl(
 	}
 }
 
-func (a *app) renderWorktreeRepoSwitcher(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, repoPaths []string,
-) {
+func (a *app) renderWorktreeRepoSwitcher(c *ui.Context, vc worktreePopoverCtrlArgs) {
+	p, tones, surf, tx, blk, pv, repoPaths := vc.p, vc.tones, vc.surf, vc.tx, vc.blk, vc.pv, vc.repoPaths
 	if pv == nil || blk == nil || len(repoPaths) < 2 {
 		return
 	}

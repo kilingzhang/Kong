@@ -177,7 +177,7 @@ func (a *app) buildSidebarSessionRowElement(
 			a.enterPhoneThreadView()
 			a.bindActivePaneToSession(sess.ID)
 		}
-		hasUnread := !active && rc.statusLabel != ""
+		hasUnread := (!active || rc.sess.IsManuallyUnread()) && rc.statusLabel != ""
 		isError := sess.Status == "error"
 		shouldRecede := !phoneRoot && !active && !searchHighlighted && rc.pendingCount == 0 && !hasUnread && !isError
 		titleWeight := 500
@@ -279,17 +279,32 @@ func (a *app) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCt
 		)
 	}
 	if !turnRunning {
+		unreadLbl := tx.AgentMarkSessionUnread()
+		unreadIc := agentMarkUnreadIcon
+		if sess.HasUnread {
+			unreadLbl = tx.AgentMarkSessionRead()
+			unreadIc = agentMarkReadIcon
+		}
 		settleLbl := tx.AgentSettleSession()
 		if sess.SettledAt != nil {
 			settleLbl = tx.AgentReopenSession()
 		}
-		sessionMenuItems = append(sessionMenuItems, phoneActionSheetItem{
-			label: settleLbl,
-			icon:  &settleIc,
-			run: func() {
-				a.agentToggleSessionSettled(sess.ID)
+		sessionMenuItems = append(sessionMenuItems,
+			phoneActionSheetItem{
+				label: unreadLbl,
+				icon:  &unreadIc,
+				run: func() {
+					a.agentToggleSessionUnread(sess.ID)
+				},
 			},
-		})
+			phoneActionSheetItem{
+				label: settleLbl,
+				icon:  &settleIc,
+				run: func() {
+					a.agentToggleSessionSettled(sess.ID)
+				},
+			},
+		)
 	}
 	if hasProj {
 		filterLbl := tx.SidebarFilterByProject(a.projectDisplayName(tx, proj))
@@ -397,9 +412,8 @@ func (a *app) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *sidebarRo
 				}
 				cardBorder = p.Text.Alpha(0.06)
 				if phoneRoot {
-					cardBg = cardBg.Mix(p.Accent, 0.05)
 					cardBg.A = 255
-					cardBorder = p.Accent.Alpha(0.24)
+					cardBorder = p.BorderStrong.Alpha(0.55)
 				}
 			} else {
 				cardBg = p.Text.Alpha(0.11)
@@ -408,8 +422,8 @@ func (a *app) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *sidebarRo
 				}
 				cardBorder = p.Text.Alpha(0.07)
 				if phoneRoot {
-					cardBg = cardBg.Mix(p.Accent, 0.08)
-					cardBorder = p.Accent.Alpha(0.28)
+					cardBg = p.Text.Alpha(0.075)
+					cardBorder = p.Text.Alpha(0.14)
 				}
 			}
 			el.Background(cardBg)
@@ -671,7 +685,9 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 				if hasPin {
 					pinSlot = ui.Box(c).Size(pinW, pinH).Shrink(0)
 				} else if phoneRoot {
-					renderAgentDisclosureChevron(c, 12, 0.72, 0, sideTones.Meta.Alpha(0.55))
+					ui.Box(c).Size(pinW, pinH).Center().Shrink(0).Children(func() {
+						renderAgentDisclosureChevron(c, 12, 0.72, 0, sideTones.Meta.Alpha(0.55))
+					})
 				}
 				if activelyRunning {
 					statusBadge()

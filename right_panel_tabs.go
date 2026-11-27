@@ -31,7 +31,7 @@ func (a *app) openRightPanelSurfaceWithPreview(anchorBlockID string, kind string
 }
 
 func (a *app) openRightPanelBrowserSurface(anchorBlockID string, browser *rightPanelSurface) string {
-	if page := browser.InlineRyugi; page.rightPanelID != "" {
+	if page := browser.InlineArtideck; page.rightPanelID != "" {
 		if rp := a.paneMaps.rightPanels[page.rightPanelID]; rp != nil {
 			wl := a.ensureLayout()
 			if win := wl.windowContainingBlock(page.rightPanelID); win != nil {
@@ -124,7 +124,7 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 				browser.ID = existing.ID
 				rp.surfaces[i] = browser
 				a.destroyRightPanelSurfaceResources(rpID, existing)
-			} else if browser == nil && existing.InlineRyugi == nil && !existing.BrowserRefreshing {
+			} else if browser == nil && existing.InlineArtideck == nil && !existing.BrowserRefreshing {
 				existing.ExtensionPreview = preview
 				a.navigateRightPanelBrowser(existing, arg)
 			}

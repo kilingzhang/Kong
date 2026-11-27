@@ -126,10 +126,9 @@ func renderVoiceBusySpinner(c *ui.Context, size float32, fg ui.Color, disableMot
 // renderMobileDictationToolbar renders the focused, clutter-free T3-aligned
 // dictation toolbar in place inside the composer (both compact resting capsule
 // and expanded toolbar row): [✕ Cancel] [Smooth scrolling waveform + 0:04 / status] [✓ Confirm / Spinner].
-func (a *app) renderMobileDictationToolbar(
-	c *ui.Context, t *ui.Theme, p uiPalette, surf agentSurfaceSpec, tones agentTones,
-	tx locales.Messages, blk *UIBlock, btnSize float32, disableMotion bool,
-) {
+func (a *app) renderMobileDictationToolbar(c *ui.Context, args agentComposerDeckArgs) {
+	t, p, surf, tones, tx, blk, btnSize, disableMotion :=
+		args.t, args.p, args.surf, args.tones, args.tx, args.blk, args.barHeight, args.disableMotion
 	phase := a.agentVoiceDictationPhase(blk.ID)
 	if phase == voicePhaseRecording {
 		if disableMotion {
@@ -161,19 +160,23 @@ func (a *app) renderMobileDictationToolbar(
 	}
 
 	row.Children(func() {
+		visualBtnSz := min(btnSize, float32(36))
 		// 1. Leading circular Cancel button (✕)
 		cancelBtn := ui.ButtonBase(c.Key("voice-dictate-cancel-"+blk.ID)).
-			Size(btnSize, btnSize).Radius(btnSize/2).Center().Shrink(0).
-			Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
+			Size(btnSize, btnSize).Radius(btnSize / 2).Center().Shrink(0).
 			Label(tx.AgentVoiceCancelDictation()).Tooltip(tx.AgentVoiceCancelDictation())
-		if cancelBtn.Pressed() {
-			cancelBtn.Background(p.Pressed)
-		} else if cancelBtn.Hovered() {
-			cancelBtn.Background(surf.RowHover)
-		}
 		applyTouchPressScale(c, cancelBtn, 0.92, disableMotion)
 		cancelBtn.Children(func() {
-			closeIcon.standardView(c, tones.Secondary)
+			circle := ui.Box(c).Size(visualBtnSz, visualBtnSz).Radius(visualBtnSz / 2).Center().
+				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
+			if cancelBtn.Pressed() {
+				circle.Background(p.Pressed)
+			} else if cancelBtn.Hovered() {
+				circle.Background(surf.RowHover)
+			}
+			circle.Children(func() {
+				closeIcon.standardView(c, tones.Secondary)
+			})
 		})
 		cancelBtn.OnClick(func() {
 			a.touchHapticLight(c)
@@ -220,26 +223,30 @@ func (a *app) renderMobileDictationToolbar(
 		// 3. Trailing circular Primary Confirm button (✓) — morphs into high-contrast Spinner during preparing/transcribing
 		busy := phase == voicePhasePreparing || phase == voicePhaseTranscribing
 		confirmBtn := ui.ButtonBase(c.Key("voice-dictate-confirm-"+blk.ID)).
-			Size(btnSize, btnSize).Radius(btnSize/2).Center().Shrink(0).
-			Background(p.Accent).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.26)).
+			Size(btnSize, btnSize).Radius(btnSize / 2).Center().Shrink(0).
 			Label(tx.AgentVoiceConfirmDictation()).Tooltip(tx.AgentVoiceConfirmDictation()).
 			Disabled(busy)
-		if busy {
-			confirmBtn.Background(p.Accent.Alpha(0.88))
-		} else if confirmBtn.Pressed() {
-			confirmBtn.Background(p.Accent.Alpha(0.85))
-		} else if confirmBtn.Hovered() {
-			confirmBtn.Background(p.Accent.Alpha(0.92))
-		}
 		if !busy {
 			applyTouchPressScale(c, confirmBtn, 0.92, disableMotion)
 		}
 		confirmBtn.Children(func() {
+			circleBg := p.Accent
 			if busy {
-				renderVoiceBusySpinner(c, 15, p.AccentOnSolid, disableMotion)
-			} else {
-				checkIcon.standardView(c, p.AccentOnSolid)
+				circleBg = p.Accent.Alpha(0.88)
+			} else if confirmBtn.Pressed() {
+				circleBg = p.Accent.Alpha(0.85)
+			} else if confirmBtn.Hovered() {
+				circleBg = p.Accent.Alpha(0.92)
 			}
+			circle := ui.Box(c).Size(visualBtnSz, visualBtnSz).Radius(visualBtnSz / 2).Center().
+				Background(circleBg).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.26))
+			circle.Children(func() {
+				if busy {
+					renderVoiceBusySpinner(c, 15, p.AccentOnSolid, disableMotion)
+				} else {
+					checkIcon.standardView(c, p.AccentOnSolid)
+				}
+			})
 		})
 		confirmBtn.OnClick(func() {
 			if busy {
@@ -347,9 +354,9 @@ func (a *app) renderMobileFloatingVoicePill(
 	elapsed := a.agentVoiceElapsed(voiceBlockID, c.Now())
 	winW, _ := c.Size()
 	expanded := a.agent.mediaModals.voice.floatingExpanded
-	// Position cleanly above the Session List bottom action bar / docked composer
-	// safe area so the right-edge tab never covers bottom-right footer buttons.
-	bottomY := max(float32(76), a.viewport.HWBottom+76)
+	// Position cleanly 8pt above the 56pt Session List bottom toolbar / docked
+	// composer safe area so the right-edge tab never overlaps footer actions.
+	bottomY := a.viewport.HWBottom + 64
 
 	// Tap-outside backdrop collapses the expanded right-edge pill cleanly.
 	if expanded {
@@ -362,10 +369,10 @@ func (a *app) renderMobileFloatingVoicePill(
 		})
 	}
 
-	const collapsedW = float32(76)
-	const collapsedH = float32(38)
-	const expandedH = float32(46)
-	expandedW := min(float32(316), max(float32(220), winW-16))
+	const collapsedW = float32(82)
+	const collapsedH = float32(44)
+	const expandedH = float32(50)
+	expandedW := min(float32(332), max(float32(236), winW-16))
 
 	borderCol := p.BorderStrong
 	if isRecording {
@@ -397,8 +404,8 @@ func (a *app) renderMobileFloatingVoicePill(
 		pill.MinWidth(collapsedW).Height(curH).Padding(0, 12, 0, 12).Gap(7)
 	} else {
 		curW := collapsedW + (expandedW-collapsedW)*morphProg
-		padL := 12 - 4*morphProg
-		padR := 12 - 2*morphProg
+		padL := 12 - 6*morphProg
+		padR := 12 - 6*morphProg
 		pill.Width(curW).Height(curH).Padding(0, padR, 0, padL).Gap(7 + morphProg)
 	}
 	a.applyMobileFloatingPillGlass(c, pill, p, curH/2, true, false, false)
@@ -471,7 +478,7 @@ func (a *app) renderMobileFloatingVoicePill(
 				cancelLabel = tx.AgentVoiceCancel()
 			}
 			cancelBtn := ui.ButtonBase(c.Key("mobile-global-voice-cancel")).
-				Size(30, 30).Radius(15).Center().Shrink(0).
+				Size(38, 38).Radius(19).Center().Shrink(0).
 				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
 				Label(cancelLabel).Tooltip(cancelLabel)
 			applyTouchPressScale(c, cancelBtn, 0.92, disableMotion)
@@ -526,7 +533,7 @@ func (a *app) renderMobileFloatingVoicePill(
 			}
 
 			returnBtn := ui.ButtonBase(c.Key("mobile-global-voice-return")).
-				Height(34).Padding(0, 4).Radius(8).Grow(1).MinWidth(0).
+				Height(40).Padding(0, 4).Radius(8).Grow(1).MinWidth(0).
 				AlignItems(ui.Center).Justify(ui.Start).Gap(6).
 				Label(tx.MobileVoiceReturnToThread()).Tooltip(tx.MobileVoiceReturnToThread())
 			applyTouchPressScale(c, returnBtn, 0.96, disableMotion)
@@ -566,7 +573,7 @@ func (a *app) renderMobileFloatingVoicePill(
 				confirmLabel = tx.AgentVoiceDone()
 			}
 			confirmBtn := ui.ButtonBase(c.Key("mobile-global-voice-stop")).
-				Size(30, 30).Radius(15).Center().Shrink(0).
+				Size(38, 38).Radius(19).Center().Shrink(0).
 				Background(p.Accent).Label(confirmLabel).Tooltip(confirmLabel).
 				Disabled(isBusy)
 			if isBusy {

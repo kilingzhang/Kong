@@ -172,27 +172,19 @@ func (a *app) requestDeleteSessionWithWorktreeCheck(sessionID string) {
 	a.invalidateAllWindows()
 }
 
-func renderWorktreeActionButton(
-	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	key, label string, primary, danger, disabled, disableMotion bool,
-	onClick func(),
-) ui.Element {
-	btn := agentReqActionButton(c, agentReqButtonOpts{
-		Palette: p, Tones: tones, Surface: surf,
-		Key: key, Label: label, Primary: primary, Danger: danger,
-		Disabled: disabled, DisableMotion: disableMotion, OnClick: onClick,
-	})
-	fg := p.Text
-	if primary {
-		fg = p.AccentOnSolid
-	} else if danger {
-		fg = p.Danger
+func renderWorktreeActionButton(c *ui.Context, o agentReqButtonOpts) ui.Element {
+	btn := agentReqActionButton(c, o)
+	fg := o.Palette.Text
+	if o.Primary {
+		fg = o.Palette.AccentOnSolid
+	} else if o.Danger {
+		fg = o.Palette.Danger
 	}
-	if disabled {
-		fg = tones.Tertiary
+	if o.Disabled {
+		fg = o.Tones.Tertiary
 	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, o.Label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
 	})
 	return btn
 }
@@ -216,8 +208,10 @@ func (a *app) renderOrphanWorktreeDeleteModal(
 			ui.Text(c, tx.WtOrphanDeleteBodyFmt(displayHomeText(st.worktreePath))).
 				FontSize(12.5).TextColor(tones.Secondary)
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-				renderWorktreeActionButton(c, p, tones, surf, "orphan-wt-cancel", tx.AgentReqCancel(), false, false, st.busy, disableMotion, func() {
-					st.open = false
+				renderWorktreeActionButton(c, agentReqButtonOpts{
+					Palette: p, Tones: tones, Surface: surf, Key: "orphan-wt-cancel",
+					Label: tx.AgentReqCancel(), Disabled: st.busy, DisableMotion: disableMotion,
+					OnClick: func() { st.open = false },
 				})
 				runSessionAction := func(targetSID, act string) {
 					if act == "archive" {
@@ -230,20 +224,28 @@ func (a *app) renderOrphanWorktreeDeleteModal(
 						a.agentDeleteSessionWithResult(targetSID, nil)
 					}
 				}
-				renderWorktreeActionButton(c, p, tones, surf, "orphan-wt-keep", tx.WtOrphanDeleteKeep(), false, false, st.busy, disableMotion, func() {
-					targetSID := st.sessionID
-					act := st.action
-					st.open = false
-					runSessionAction(targetSID, act)
+				renderWorktreeActionButton(c, agentReqButtonOpts{
+					Palette: p, Tones: tones, Surface: surf, Key: "orphan-wt-keep",
+					Label: tx.WtOrphanDeleteKeep(), Disabled: st.busy, DisableMotion: disableMotion,
+					OnClick: func() {
+						targetSID := st.sessionID
+						act := st.action
+						st.open = false
+						runSessionAction(targetSID, act)
+					},
 				})
-				renderWorktreeActionButton(c, p, tones, surf, "orphan-wt-delete", tx.WtOrphanDeleteConfirm(), false, true, st.busy, disableMotion, func() {
-					targetSID := st.sessionID
-					targetWT := st.worktreePath
-					targetRoot := st.projectRoot
-					act := st.action
-					st.open = false
-					runSessionAction(targetSID, act)
-					a.agentRemoveWorktree(targetWT, targetRoot, true)
+				renderWorktreeActionButton(c, agentReqButtonOpts{
+					Palette: p, Tones: tones, Surface: surf, Key: "orphan-wt-delete",
+					Label: tx.WtOrphanDeleteConfirm(), Danger: true, Disabled: st.busy, DisableMotion: disableMotion,
+					OnClick: func() {
+						targetSID := st.sessionID
+						targetWT := st.worktreePath
+						targetRoot := st.projectRoot
+						act := st.action
+						st.open = false
+						runSessionAction(targetSID, act)
+						a.agentRemoveWorktree(targetWT, targetRoot, true)
+					},
 				})
 			})
 		})
@@ -511,7 +513,7 @@ type composerWorktreeControlsArgs struct {
 }
 
 func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktreeControlsArgs) {
-	t, p, tones, surf, tx := args.t, args.p, args.tones, args.surf, args.tx
+	p, tones, surf, tx := args.p, args.tones, args.surf, args.tx
 	blk, pv, proj, currentBranch := args.blk, args.pv, args.proj, args.currentBranch
 	metaCtrlH, compactDocked, sideChatRow, iconOnlyBranch, availableWidth := args.metaCtrlH, args.compactDocked, args.sideChatRow, args.iconOnlyBranch, args.availableWidth
 	if pv == nil || blk == nil {
@@ -707,8 +709,10 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 			})
 		}
 		if strat.Type == agentsvc.WorkspaceStrategyWorktree && len(proj.TrackedRepos) >= 2 {
-			isGitContainer := strings.TrimSpace(currentBranch) != ""
-			a.renderComposerWorktreeReposControl(c, t, p, tones, surf, tx, blk, pv, proj, isGitContainer, metaCtrlH)
+			a.renderComposerWorktreeReposControl(c, worktreePopoverCtrlArgs{
+				p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv,
+				proj: proj, isGitContainer: strings.TrimSpace(currentBranch) != "", metaCtrlH: metaCtrlH,
+			})
 		}
 	})
 

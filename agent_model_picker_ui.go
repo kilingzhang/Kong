@@ -144,6 +144,29 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 		})
 		return
 	}
+	if scope == agentsvc.EngineCodex && q == "" {
+		if inst, known := a.engineInstalledStatusForServer(popSID, agentsvc.EngineCodex); known && !inst {
+			ui.Column(c.Key("model-codex-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
+				AlignItems(ui.Start).Children(func() {
+				ui.Text(c, tx.CodexStatusMissingBinary()).FontSize(12).TextColor(tones.Secondary)
+				setBtn := ui.ButtonBase(c.Key("model-codex-settings-"+keyID)).
+					Height(a.touchControlSize(c, 26)).Padding(0, 12).Radius(8).Center().
+					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
+					Label(tx.AgyBannerSettingsAction())
+				applyTouchPressScale(c, setBtn, 0.96, fc.disableMotion)
+				setBtn.Children(func() {
+					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+				})
+				setBtn.OnClick(func() {
+					a.touchHapticSelection(c)
+					*st.open = false
+					*st.listOpen = false
+					a.openDeviceSettingsForHost(popSID, "integrations")
+				})
+			})
+			return
+		}
+	}
 	ui.Row(c).Padding(12, 8).Children(func() {
 		ui.Text(c, tx.AgentModelNoMatches()).FontSize(12).TextColor(tones.Tertiary)
 	})
@@ -227,7 +250,7 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 		} else {
 			isActive = props.activeOrchestrationID == "" && row.Engine == fc.effEngine && row.Value == fc.effModel
 		}
-		isFav := a.isFavoriteEngineModel(row.Engine, row.Value)
+		isFav := a.isFavoriteEngineModelForServer(fc.popSID, row.Engine, row.Value)
 		slugSuffix := row.Value
 		if slugSuffix == "" {
 			slugSuffix = "default"
@@ -355,7 +378,7 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 			starBtn.Children(func() { starIcon.standardView(c, starCol) })
 			starBtn.OnClick(func() {
 				a.touchHapticLight(c)
-				a.toggleFavoriteEngineModel(rEng, rVal)
+				a.toggleFavoriteEngineModelForServer(fc.popSID, rEng, rVal)
 			})
 		})
 	}
@@ -367,11 +390,11 @@ func (a *app) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffortFrameCt
 	keyID := fc.keyID
 	renderSheetScopePills := func() {
 		scopeScrollSt := ui.Local(c.Root(), "model-sheet-scope-st-"+keyID, func() ui.ScrollState { return ui.ScrollState{} })
-		sc := ui.ScrollHorizontal(c.Key("model-sheet-scope-scroll-"+keyID)).FillWidth().
+		sc := ui.ScrollHorizontal(c.Key("model-sheet-scope-scroll-"+keyID)).FillWidth().Margin(0, -14).
 			TrackScroll(scopeScrollSt).ScrollbarAxes(false, false)
 		applyHorizontalScrollFadeMask(sc, scopeScrollSt)
 		sc.Children(func() {
-			ui.Row(c).Gap(6).Padding(1, 2).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(6).Padding(2, 14).AlignItems(ui.Center).Children(func() {
 				renderSheetPill := func(pillKey, scopeID, label string, icon iconRef, isStar bool, badge int, locked bool) {
 					active := fc.scope == scopeID && fc.q == ""
 					pill := ui.ButtonBase(c.Key(pillKey)).Height(34).Padding(0, 12).Radius(17).Gap(5).
@@ -743,7 +766,7 @@ func (a *app) renderModelEffortPopoverCore(
 			effEngine, effModel, shownEffort := props.engine, props.model, props.shownEffort
 			canSwitchEngine, popSID := props.canSwitchEngine, props.serverID
 			agents := a.availableComposerAgents(tx, popSID)
-			if isSecondaryOptionalCLIDriver(effEngine) {
+			if effEngine != "" {
 				hasEff := false
 				for _, ag := range agents {
 					if ag.ID == effEngine {
@@ -752,10 +775,17 @@ func (a *app) renderModelEffortPopoverCore(
 					}
 				}
 				if !hasEff {
-					agents = append(agents, composerAgentSpec{
-						ID: effEngine, Label: a.engineDisplayLabel(tx, effEngine),
-						Icon: engineBrandIcon(effEngine), Installed: true,
-					})
+					allowUnlisted := !canSwitchEngine || strings.HasPrefix(props.keyID, "profile-") || props.keyID == "sched-task"
+					if !allowUnlisted {
+						inst, known := a.engineInstalledStatusForServer(popSID, effEngine)
+						allowUnlisted = inst || (!known && !isSecondaryOptionalCLIDriver(effEngine))
+					}
+					if allowUnlisted {
+						agents = append(agents, composerAgentSpec{
+							ID: effEngine, Label: a.engineDisplayLabel(tx, effEngine),
+							Icon: engineBrandIcon(effEngine), Installed: true,
+						})
+					}
 				}
 			}
 			extraByID := make(map[string]composerAgentSpec, len(props.extraAgents))
@@ -780,7 +810,7 @@ func (a *app) renderModelEffortPopoverCore(
 			favRows := a.favoriteComposerModelRows(tx, popSID, canSwitchEngine, effEngine)
 			if hasOrchestrations {
 				for _, orow := range props.orchestrations {
-					if a.isFavoriteEngineModel(composerScopeOrchestration, orow.Value) {
+					if a.isFavoriteEngineModelForServer(popSID, composerScopeOrchestration, orow.Value) {
 						orow.ShowAgent = true
 						orow.LockedOther = false
 						favRows = append(favRows, orow)
@@ -790,7 +820,7 @@ func (a *app) renderModelEffortPopoverCore(
 			if props.agentModelsFn != nil && len(props.extraAgents) > 0 {
 				for _, ex := range props.extraAgents {
 					for _, row := range props.agentModelsFn(ex.ID) {
-						if a.isFavoriteEngineModel(row.Engine, row.Value) {
+						if a.isFavoriteEngineModelForServer(popSID, row.Engine, row.Value) {
 							row.ShowAgent = true
 							row.LockedOther = !canSwitchEngine && row.Engine != effEngine
 							favRows = append(favRows, row)

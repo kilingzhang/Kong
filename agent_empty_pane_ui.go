@@ -7,7 +7,6 @@ import (
 	"kong/internal/agentsvc"
 	"kong/locales"
 	"math"
-	"runtime"
 	"strconv"
 	"strings"
 )
@@ -160,8 +159,17 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 	disableMotion := a.agentMotionDisabled(c)
 	surfaceHidden := a.isMainSurfaceHidden(c)
 	darkTheme := t.Dark
-	heroLane := a.resolveAgentChatLane(c, blk, pv, paneW, 20, a.agentNewSessionMaxWidth(paneW))
-	col := ui.Column(c.Key("new-sess-col-"+blk.ID)).Fill().Clip().Padding(16, 20+heroLane.InsetEnd, 20, 20+heroLane.InsetStart).AlignItems(ui.Center).MinWidth(0)
+	sidePad := float32(20)
+	heroFont := float32(26)
+	if a.viewport.DockedComposer && a.viewport.IsCompact() {
+		sidePad = 12
+		heroFont = 23
+	} else if a.viewport.IsShort() {
+		sidePad = 16
+		heroFont = 21
+	}
+	heroLane := a.resolveAgentChatLane(c, blk, pv, paneW, sidePad, a.agentNewSessionMaxWidth(paneW))
+	col := ui.Column(c.Key("new-sess-col-"+blk.ID)).Fill().Clip().Padding(16, sidePad+heroLane.InsetEnd, 20, sidePad+heroLane.InsetStart).AlignItems(ui.Center).MinWidth(0)
 	if !disableMotion && !surfaceHidden {
 		px, py, over := col.PointerPosition()
 		pv.cosmos.RecordPointer(c.Now(), px, py, over)
@@ -187,7 +195,7 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 				greeting := tx.AgentEmptySessionReady()
 				ui.Row(c.Key("new-sess-title-" + blk.ID)).Wrap().Justify(ui.Center).AlignItems(ui.Center).
 					Role(ui.RoleHeading).Level(1).Label(greeting).Children(func() {
-					ui.Text(c, greeting).FontSize(26).FontWeight(500).TextColor(p.Text).TextAlign(ui.Center)
+					ui.Text(c, greeting).FontSize(heroFont).FontWeight(500).TextColor(p.Text).TextAlign(ui.Center)
 				})
 			})
 
@@ -252,139 +260,29 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, 
 		metaGap = 3
 	}
 
-	if isPhoneWorkspace(c) {
-		surf := a.agentSurfaces(t, p)
-		disableMotion := a.agentMotionDisabled(c)
-		sheetOpen := ui.Local(c.Root(), agentBottomSheetOpenKey{"bottom-project-sheet", selected}, func() bool { return false })
-		b := ui.ButtonBase(c).
-			Height(a.composerMetaControlHeight(c)).Padding(0, metaPadX).Radius(6).Gap(metaGap).AlignItems(ui.Center).
-			Shrink(1).MinWidth(workspaceControlSize(c, 0)).Role(ui.RolePopUpButton).
-			Label(projLabel).Tooltip(displayHomePath(proj.RootPath))
-		if b.Pressed() {
-			b.Background(p.Pressed)
-		} else if *sheetOpen {
-			b.Background(surf.RowSelected)
-		}
-		applyTouchPressScale(c, b, 0.96, disableMotion)
-		b.Children(func() {
-			agentFolderIcon.standardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, shownText).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(maxLabelW).MinWidth(0)
-			chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
-		})
-		b.OnClick(func() {
-			a.touchHapticSelection(c)
-			*sheetOpen = !*sheetOpen
-		})
-		multiHost := a.hasRemoteHosts()
-		phonePopoverOrSheet(c, fmt.Sprintf("bottom-proj-sheet-%p", selected), b, sheetOpen, projLabel,
-			surf.PopoverBg, surf.PopoverBorder, func() { a.blurFocusedInputs(c) }, func(panel ui.Element, _ bool) {
-				ui.Scroll(c.Key("bottom-proj-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-					ui.Column(c).FillWidth().Gap(3).Padding(4, 0, 8, 0).Children(func() {
-						userProjs := a.agentUserProjects()
-						for _, pItem := range userProjs {
-							itemProj := pItem
-							isActive := itemProj.ID == proj.ID
-							itemLabel := a.projectDisplayName(tx, itemProj)
-							if multiHost {
-								pSID, _ := splitServerEntityID(itemProj.ID)
-								itemLabel = a.serverLabel(pSID) + " · " + itemLabel
-							}
-							row := ui.ButtonBase(c.Key("bottom-proj-opt-"+itemProj.ID)).FillWidth().Height(44).Padding(0, 12).Radius(10).
-								Gap(10).AlignItems(ui.Center).Justify(ui.Start).Label(itemLabel).AccessSelected(isActive)
-							if row.Pressed() {
-								row.Background(p.Pressed)
-							} else if isActive {
-								row.Background(surf.RowSelected)
-							}
-							applyTouchPressScale(c, row, 0.98, disableMotion)
-							row.Children(func() {
-								renderProjectMonogram(c, t.Dark, p, itemProj.Name, 20, 5, 10.5, false)
-								ui.Text(c, itemLabel).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-								if itemProj.PinnedAt != nil {
-									agentPinFillIcon.standardView(c, tones.Tertiary).Shrink(0)
-								}
-								if isActive {
-									checkIcon.standardView(c, p.Accent).Shrink(0)
-								}
-							})
-							row.OnClick(func() {
-								a.touchHapticSelection(c)
-								if selected != nil {
-									*selected = itemProj.ID
-								}
-								*sheetOpen = false
-								c.Invalidate()
-							})
-						}
-						if len(userProjs) > 0 {
-							ui.Box(c).Height(1).FillWidth().Margin(3, 4).Background(surf.PopoverBorder)
-						}
-						addRow := ui.ButtonBase(c.Key("bottom-proj-add")).FillWidth().Height(44).Padding(0, 12).Radius(10).
-							Gap(10).AlignItems(ui.Center).Justify(ui.Start).Label(tx.AgentAddProject())
-						if addRow.Pressed() {
-							addRow.Background(p.Pressed)
-						}
-						applyTouchPressScale(c, addRow, 0.98, disableMotion)
-						addRow.Children(func() {
-							newTabIcon.standardView(c, p.Accent).Shrink(0)
-							ui.Text(c, tx.AgentAddProject()).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1)
-						})
-						addRow.OnClick(func() {
-							a.touchHapticSelection(c)
-							if selected != nil {
-								*selected = "__add_project__"
-							}
-							*sheetOpen = false
-							c.Invalidate()
-						})
-						for _, rec := range a.remoteHostsSnapshot() {
-							hostRec := rec
-							if hostRec.Disabled {
-								continue
-							}
-							conn, ok := a.remoteConnSnapshot(hostRec.ID)
-							if !ok || !conn.connected {
-								continue
-							}
-							rLbl := tx.RemoteOpenFolderOnHost(displayHostLabel(hostRec.Label))
-							rRow := ui.ButtonBase(c.Key("bottom-proj-add-remote-"+hostRec.ID)).FillWidth().Height(44).Padding(0, 12).Radius(10).
-								Gap(10).AlignItems(ui.Center).Justify(ui.Start).Label(rLbl)
-							if rRow.Pressed() {
-								rRow.Background(p.Pressed)
-							}
-							applyTouchPressScale(c, rRow, 0.98, disableMotion)
-							rRow.Children(func() {
-								newTabIcon.standardView(c, p.Accent).Shrink(0)
-								ui.Text(c, rLbl).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
-							})
-							rRow.OnClick(func() {
-								a.touchHapticSelection(c)
-								if selected != nil {
-									*selected = "__add_remote_project__:" + hostRec.ID
-								}
-								*sheetOpen = false
-								c.Invalidate()
-							})
-						}
-					})
-				})
-			})
-		return b
-	}
-
-	sel := ui.SelectBase(c, selected)
-	b := sel.Trigger
-	b.Height(a.composerMetaControlHeight(c)).Padding(0, metaPadX).Radius(6).Gap(metaGap).AlignItems(ui.Center).Shrink(1).MinWidth(workspaceControlSize(c, 0)).
+	surf := a.agentSurfaces(t, p)
+	disableMotion := a.agentMotionDisabled(c)
+	open := ui.Local(c.Root(), agentBottomSheetOpenKey{"bottom-project-sheet", selected}, func() bool { return false })
+	b := ui.ButtonBase(c).
+		Height(a.composerMetaControlHeight(c)).Padding(0, metaPadX).Radius(6).Gap(metaGap).AlignItems(ui.Center).
+		Shrink(1).MinWidth(workspaceControlSize(c, 0)).Role(ui.RolePopUpButton).
 		Label(projLabel).Tooltip(displayHomePath(proj.RootPath))
 	if b.Pressed() {
 		b.Background(p.Pressed)
+	} else if *open {
+		b.Background(surf.RowSelected)
 	} else if touchHover(c, b) {
 		b.Background(p.Hover)
 	}
+	applyTouchPressScale(c, b, 0.96, disableMotion)
 	b.Children(func() {
 		agentFolderIcon.standardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, shownText).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(maxLabelW).MinWidth(0)
 		chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
+	})
+	b.OnClick(func() {
+		a.touchHapticSelection(c)
+		*open = !*open
 	})
 
 	folderServices := c.Services()
@@ -415,155 +313,17 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, 
 	}
 	a.attachAdaptiveContextMenu(c, p, b, "hdr-proj-actions-"+proj.ID, shownText, hdrProjItems)
 
-	a.populateAgentProjectPopup(c, sel, t, p, tones, tx, proj.ID)
-	return b
-}
-
-func (a *app) populateAgentProjectPopup(c *ui.Context, sel ui.SelectParts[string], t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, currentProjID string) {
-	surf := a.agentSurfaces(t, p)
-	multiHost := a.hasRemoteHosts()
-	if isPhoneWorkspace(c) {
-		b := sel.Trigger
-		if b.Changed() {
-			a.touchHapticSelection(c)
-		}
-		st := ui.Local(b, "phone-proj-select-sheet", func() phoneSelectSheetState { return phoneSelectSheetState{} })
-		if sel.Open() != st.lastSelOpen {
-			st.sheetOpen = sel.Open()
-		}
-		phonePopoverOrSheet(c, "hdr-proj-sheet-"+currentProjID, b, &st.sheetOpen, tx.PaletteSectionProjects(), surf.PopoverBg, surf.PopoverBorder, nil, func(_ ui.Element, _ bool) {
-			ui.Scroll(c.Key("hdr-proj-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Role(ui.RoleListBox).Children(func() {
-					userProjs := a.agentUserProjects()
-					for _, pItem := range userProjs {
-						isActive := pItem.ID == currentProjID
-						itemLabel := a.projectDisplayName(tx, pItem)
-						if multiHost {
-							pSID, _ := splitServerEntityID(pItem.ID)
-							itemLabel = a.serverLabel(pSID) + " · " + itemLabel
-						}
-						item := sel.Item(pItem.ID).FillWidth().Row().AlignItems(ui.Center).Gap(10).
-							MinHeight(46).Padding(8, 12).Radius(10).Label(itemLabel)
-						switch {
-						case item.Pressed():
-							item.Background(p.Pressed)
-						case isActive:
-							item.Background(surf.RowSelected).Border(0.5, p.Accent.Alpha(0.35))
-						}
-						applyTouchPressScale(c, item, 0.985, a.agentMotionDisabled(c))
-						item.Children(func() {
-							renderProjectMonogram(c, t.Dark, p, pItem.Name, 22, 6, 10.5, false)
-							txt := ui.Text(c, itemLabel).FontSize(14).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							if isActive {
-								txt.FontWeight(600).TextColor(p.Accent)
-							}
-							if pItem.PinnedAt != nil {
-								agentPinFillIcon.standardView(c, tones.Tertiary).Shrink(0)
-							}
-							if isActive {
-								checkIcon.standardView(c, p.Accent).Shrink(0)
-							}
-						})
-					}
-					if len(userProjs) > 0 {
-						ui.Box(c).Height(0.5).FillWidth().Margin(3, 0).Background(surf.PopoverBorder)
-					}
-					addItem := sel.Item("__add_project__").FillWidth().Row().AlignItems(ui.Center).Gap(10).
-						MinHeight(46).Padding(8, 12).Radius(10).Label(tx.AgentAddProject())
-					if addItem.Pressed() {
-						addItem.Background(p.Pressed)
-					}
-					applyTouchPressScale(c, addItem, 0.985, a.agentMotionDisabled(c))
-					addItem.Children(func() {
-						newTabIcon.standardView(c, p.Accent).Shrink(0)
-						ui.Text(c, tx.AgentAddProject()).FontSize(14).FontWeight(500).TextColor(p.Accent).SingleLine()
-					})
-				})
-			})
-		})
-		if !st.sheetOpen && sel.Open() {
-			sel.SetOpen(false)
-		}
-		st.lastSelOpen = sel.Open()
-		return
-	}
-	itemH := workspaceControlSize(c, 26)
-	sel.Popup(func(panel ui.Element) {
-		panel.Margin(4, 0, 0, 0).Padding(4).Radius(8).MinWidth(200).
-			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-			Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.22))
-		userProjs := a.agentUserProjects()
-		for _, pItem := range userProjs {
-			isActive := pItem.ID == currentProjID
-			itemLabel := a.projectDisplayName(tx, pItem)
-			if multiHost {
-				pSID, _ := splitServerEntityID(pItem.ID)
-				itemLabel = a.serverLabel(pSID) + " · " + itemLabel
-			}
-			item := sel.Item(pItem.ID).Row().AlignItems(ui.Center).Gap(8).
-				Height(itemH).Padding(0, 10).Radius(5).Label(itemLabel)
-			if item.Highlighted() {
-				item.Background(surf.RowSelected)
-			}
-			item.Children(func() {
-				renderProjectMonogram(c, t.Dark, p, pItem.Name, 17, 4, 9.5, false)
-				ui.Text(c, itemLabel).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				if pItem.PinnedAt != nil {
-					agentPinFillIcon.standardView(c, tones.Tertiary).Shrink(0)
-				}
-				if isActive {
-					checkIcon.standardView(c, p.Accent).Shrink(0)
-				} else {
-					ui.Box(c).Size(16, 16).Shrink(0)
-				}
-			})
-		}
-		if a.isDesktopPlatform() && runtime.GOOS == "darwin" && !a.hasCreationProject() {
-			seLabel := tx.CreationSessionTitle()
-			seItem := sel.Item(virtualCreationProjectID).Row().AlignItems(ui.Center).Gap(8).
-				Height(itemH).Padding(0, 10).Radius(5).Label(seLabel)
-			if seItem.Highlighted() {
-				seItem.Background(surf.RowSelected)
-			}
-			seItem.Children(func() {
-				renderProjectMonogram(c, t.Dark, p, agentsvc.CreationProjectName, 17, 4, 9.5, false)
-				ui.Text(c, seLabel).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				ui.Box(c).Size(16, 16).Shrink(0)
-			})
-		}
-		if len(userProjs) > 0 || (a.isDesktopPlatform() && runtime.GOOS == "darwin" && !a.hasCreationProject()) {
-			ui.Box(c).Height(1).FillWidth().Margin(3, 4).Background(surf.PopoverBorder)
-		}
-		addItem := sel.Item("__add_project__").Row().AlignItems(ui.Center).Gap(8).
-			Height(itemH).Padding(0, 10).Radius(5).Label(tx.AgentAddProject())
-		if addItem.Highlighted() {
-			addItem.Background(surf.RowSelected)
-		}
-		addItem.Children(func() {
-			newTabIcon.standardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, tx.AgentAddProject()).FontSize(12).SingleLine().Grow(1)
-		})
-		for _, rec := range a.remoteHostsSnapshot() {
-			hostRec := rec
-			if hostRec.Disabled {
-				continue
-			}
-			conn, ok := a.remoteConnSnapshot(hostRec.ID)
-			if !ok || !conn.connected {
-				continue
-			}
-			rLbl := tx.RemoteOpenFolderOnHost(displayHostLabel(hostRec.Label))
-			rItem := sel.Item("__add_remote_project__:"+hostRec.ID).Row().AlignItems(ui.Center).Gap(8).
-				Height(itemH).Padding(0, 10).Radius(5).Label(rLbl)
-			if rItem.Highlighted() {
-				rItem.Background(surf.RowSelected)
-			}
-			rItem.Children(func() {
-				newTabIcon.standardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, rLbl).FontSize(12).SingleLine().Ellipsis("…").Grow(1)
-			})
-		}
+	a.renderAgentProjectPickerPopover(c, t, p, tones, tx, b, agentProjectPickerProps{
+		keyID:         fmt.Sprintf("bottom-proj-sheet-%p", selected),
+		sheetTitle:    projLabel,
+		selected:      selected,
+		open:          open,
+		currentProjID: proj.ID,
+		attachFrom:    ui.AnchorTopStart,
+		attachTo:      ui.AnchorBottomStart,
+		onOpenSheet:   func() { a.blurFocusedInputs(c) },
 	})
+	return b
 }
 
 func (a *app) renderAgentEmptyPane(c *ui.Context, t *ui.Theme, tones agentTones, p uiPalette, m UIMetrics, tx locales.Messages, blk *UIBlock, pv *agentPaneView) {

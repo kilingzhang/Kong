@@ -306,7 +306,11 @@ func (a *app) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, 
 	p, tones, surf, tx, blk, pv, sv := fc.p, fc.tones, fc.surf, fc.tx, fc.blk, fc.pv, fc.sv
 	hasContent := agentHasSendableContent(pv)
 	if fc.running {
-		a.renderAgentRunningActionCluster(c, p, tx, blk, pv, fc.local, actionHeight, hasContent, fc.disableMotion, fc.fireWithMode, fc.onInterrupt)
+		a.renderAgentRunningActionCluster(c, agentRunningClusterArgs{
+			p: p, tx: tx, blk: blk, pv: pv, local: fc.local,
+			actionSize: actionHeight, hasContent: hasContent, disableMotion: fc.disableMotion,
+			fireWithMode: fc.fireWithMode, onInterrupt: fc.onInterrupt,
+		})
 		return
 	}
 	if showSuggestionButtons && fc.offeredSuggestion != "" && !popupOpenNow {
@@ -360,7 +364,7 @@ func (a *app) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, 
 		Center().Shrink(0).Label(btnLabel).
 		Tooltip(btnTooltip).Disabled(!btnEnabled)
 	visualSize := actionHeight
-	if fc.vpFlags.compactCapsuleInline && actionHeight > 36 {
+	if (fc.vpFlags.compactCapsuleInline || a.useTouchUI(c)) && actionHeight > 36 {
 		visualSize = 36
 	}
 	activeBg := p.Accent
@@ -473,6 +477,8 @@ func (a *app) configureComposerTextAreaSizing(c *ui.Context, fc *composerRenderC
 			var baseMinH float32
 			var maxLines int
 			switch {
+			case fc.vpFlags.shortKB && ((fc.sv != nil && len(fc.sv.schedUI.queuedTurns) > 0) || fc.hasPendingReq):
+				baseMinH, maxLines = 22, 1
 			case fc.vpFlags.shortKB || (a.viewport.KeyboardOpen && fc.availAboveKB < 220):
 				baseMinH, maxLines = 24, 2
 			case a.viewport.IsShort():
@@ -670,7 +676,11 @@ func (a *app) handleComposerTextKey(
 					k.SetText("")
 					pv.draft = ""
 				}
-				a.acceptAgentComposerPopupItem(c, blk, pv, fc.proj, fc.effModel, fc.shownEffort, fc.effSandbox, trig, chosen, true)
+				a.acceptAgentComposerPopupItem(c, agentComposerTriggerArgs{
+					blk: blk, pv: pv, proj: fc.proj,
+					effModel: fc.effModel, shownEffort: fc.shownEffort, effSandbox: fc.effSandbox,
+					trig: trig, item: chosen, fromKey: true,
+				})
 			}
 			return true
 		}
@@ -727,4 +737,84 @@ func (a *app) handleComposerTextKey(
 		return true
 	}
 	return false
+}
+
+func (a *app) renderAgentUnifiedComposerCardContents(
+	c *ui.Context, fc *composerRenderCtx, card ui.Element, fileDragOver bool,
+) (agentComposerTrigger, []agentComposerPopupItem) {
+	t, p, tones, surf, tx := fc.t, fc.p, fc.tones, fc.surf, fc.tx
+	blk, pv, sv, proj := fc.blk, fc.pv, fc.sv, fc.proj
+	effModel, shownEffort := fc.effModel, fc.shownEffort
+	running, isDraft, disableMotion := fc.running, fc.isDraft, fc.disableMotion
+	shortKB, compactKB, touchTargets := fc.vpFlags.shortKB, fc.vpFlags.compactKB, fc.vpFlags.touchTargets
+
+	deckArgs := agentComposerDeckArgs{
+		t: t, p: p, tones: tones, surf: surf, tx: tx, m: uiMetrics(a.density == 1),
+		blk: blk, pv: pv, sv: sv, projectRoot: proj.RootPath,
+		effModel: effModel, shownEffort: shownEffort,
+		running: running, disableMotion: disableMotion,
+	}
+	a.renderAgentPendingRequestDeck(c, deckArgs)
+	a.renderAgentQueuedTurnsDeck(c, deckArgs)
+
+	inputBody := ui.Column(c.Key("composer-body-"+blk.ID)).FillWidth().MinWidth(0).
+		Padding(26, 14, 22, 14).Gap(10).Role(ui.RoleNone)
+	if shortKB {
+		inputBody.Padding(6, 10, 4, 10).Gap(2)
+	} else if compactKB {
+		inputBody.Padding(8, 12, 6, 12).Gap(3)
+	} else if !isDraft && a.viewport.DockedComposer && a.viewport.IsCompactOrShort() {
+		inputBody.Padding(4+6*fc.composerMorph, 4+8*fc.composerMorph, 4+4*fc.composerMorph, 4+8*fc.composerMorph).Gap(4 * fc.composerMorph)
+	} else if touchTargets {
+		inputBody.Padding(10, 12, 8, 12).Gap(4)
+	}
+	inputBody.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+			pv.compFocus.composerPtrSettled = true
+		}
+	})
+	inputBody.OnClick(func() {
+		pv.compFocus.composerPtrSettled = true
+		pv.compFocus.composerHandle.Focus(c)
+	})
+	ref, sessionDropped := ui.Drop[agentSessionReference](inputBody)
+	_, sessionOver := ui.DragOver[agentSessionReference](inputBody)
+	dragOver := fileDragOver || sessionOver
+	var trig agentComposerTrigger
+	var trigItems []agentComposerPopupItem
+	inputBody.Children(func() {
+		if dragOver {
+			renderAgentComposerDropOverlay(c, p, surf, tx, sessionOver)
+		}
+		a.renderAgentComposerChips(c, deckArgs)
+		a.renderAgentComposerVoiceAndModalityNotices(c, p, surf, tx, blk, pv, effModel)
+
+		fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, sv, running, isDraft)
+		fc.basePlaceholder = tx.AgentComposerPlaceholder()
+		if blk != nil && blk.SessionID != "" {
+			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsSideChat() {
+				fc.basePlaceholder = tx.AgentSideChatComposerPlaceholder()
+			}
+		} else if isDraftSideChatBlock(blk) {
+			fc.basePlaceholder = tx.AgentSideChatComposerPlaceholder()
+		}
+		fc.placeholderText = fc.basePlaceholder
+		if fc.offeredSuggestion != "" {
+			fc.placeholderText = fc.offeredSuggestion
+		}
+		compactBtnSize := workspaceControlSize(c, 36)
+		if shortKB {
+			compactBtnSize = 36
+		}
+		fc.compactBtnSize = compactBtnSize
+		fc.vpFlags.sessionDropped = sessionDropped
+		fc.vpFlags.dragOver = dragOver
+		fc.ref = ref
+		var popupOpen bool
+		popupOpen, trig, trigItems = a.renderComposerInputRow(c, fc, inputBody, card)
+		if !fc.vpFlags.compactCapsuleInline {
+			a.renderComposerToolbarRow(c, fc, popupOpen)
+		}
+	})
+	return trig, trigItems
 }

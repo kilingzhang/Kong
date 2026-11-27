@@ -22,6 +22,32 @@ type rightPanelDeviceSurfaceCtx struct {
 	serverID   string
 }
 
+type devicePanelArgs struct {
+	t          *ui.Theme
+	p          uiPalette
+	tones      agentTones
+	surf       agentSurfaceSpec
+	tx         locales.Messages
+	rpID       string
+	rp         *rightPanelPane
+	activeSurf *rightPanelSurface
+	ownerChat  *UIBlock
+	sid        string
+	surfID     string
+	threadID   string
+	target     deviceTargetRef
+	detail     *devicesvc.DeviceDetail
+	fgApp      *devicesvc.ForegroundApp
+	st         *serverDeviceClientState
+	key        string
+	title      string
+	available  bool
+	reason     string
+	hubEnabled bool
+	hubReady   bool
+	hubBusy    bool
+}
+
 func (a *app) renderRightPanelDeviceSurface(c *ui.Context, dc rightPanelDeviceSurfaceCtx) {
 	t, p, tones, surf, tx := dc.theme, dc.palette, dc.tones, dc.surfaces, dc.tx
 	rpID, rp, activeSurf, ownerChat, serverID := dc.rpID, dc.pane, dc.activeSurf, dc.ownerChat, dc.serverID
@@ -62,40 +88,162 @@ func (a *app) renderRightPanelDeviceSurface(c *ui.Context, dc rightPanelDeviceSu
 		return
 	}
 
+	args := devicePanelArgs{
+		t: t, p: p, tones: tones, surf: surf, tx: tx,
+		rpID: rpID, rp: rp, activeSurf: activeSurf, ownerChat: ownerChat,
+		sid: sid, surfID: activeSurf.ID, threadID: threadID, st: st,
+	}
 	if st.loaded && (!st.state.OnboardingCompleted || st.state.HostStatus == devicesvc.HostStatusDisabled) {
-		a.renderDeviceSetupWizard(c, t, p, tones, surf, tx, activeSurf, sid, st)
+		a.renderDeviceSetupWizard(c, args)
 		return
 	}
 
 	if activeSurf.devView.DeviceTarget != nil {
-		a.renderDeviceWorkspace(c, t, p, tones, surf, tx, rpID, rp, activeSurf, ownerChat, sid, threadID, st)
+		a.renderDeviceWorkspace(c, args)
 		return
 	}
 
-	a.renderDevicePicker(c, t, p, tones, surf, tx, rpID, rp, activeSurf, sid, threadID, st)
+	a.renderDevicePicker(c, args)
 }
 
-func (a *app) renderDeviceSetupWizard(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, activeSurf *rightPanelSurface, sid string, st *serverDeviceClientState,
-) {
+func (a *app) renderDeviceWizardStep0(c *ui.Context, args devicePanelArgs) {
+	t, p, tones, surf, tx, activeSurf, sid, st := args.t, args.p, args.tones, args.surf, args.tx, args.activeSurf, args.sid, args.st
+	ui.Text(c, tx.DevSetupHubTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
+	ui.Text(c, tx.DevSetupHubDesc()).FontSize(12).TextColor(tones.Secondary)
+
+	ui.Box(c).FillWidth().Height(0.5).Background(surf.HeaderHairline)
+
+	swVal := args.hubEnabled
+	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, tx.DevHubEnableLabel()).FontSize(13).FontWeight(500).TextColor(p.Text)
+			ui.Text(c, tx.DevHubEnableDesc()).FontSize(11.5).TextColor(tones.Tertiary)
+		})
+		sw := settingsSwitchKeyed(c.Key("dev-wiz-hub-sw-"+activeSurf.ID), &swVal).
+			Label(tx.DevHubEnableLabel()).Disabled(st.pendingOp == "hub")
+		sw.OnChange(func() {
+			v := swVal
+			a.configureDeviceAsync(sid, "hub", devicesvc.ConfigureInput{Enabled: &v}, nil)
+		})
+	})
+
+	a.renderDeviceWizardHubStatus(c, args)
+
+	localPlatformsUnavailable := false
+	for _, h := range st.state.Hosts {
+		if h.Kind != devicesvc.HostKindLocal {
+			continue
+		}
+		anyLocal := false
+		for _, pa := range h.Platforms {
+			if pa.Available {
+				anyLocal = true
+				break
+			}
+		}
+		if !anyLocal {
+			localPlatformsUnavailable = true
+		}
+	}
+	if args.hubEnabled && localPlatformsUnavailable {
+		ui.Box(c).FillWidth().Height(0.5).Background(surf.HeaderHairline)
+		ui.Text(c, tx.DevSetupSimulatorsTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
+		iosAvail, iosReason := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformIOS)
+		andAvail, andReason := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformAndroid)
+		a.renderDevicePlatformCard(c, devicePanelArgs{p: p, tones: tones, surf: surf, tx: tx, key: "step0-ios", title: tx.DevGroupIOS(), available: iosAvail, reason: iosReason})
+		a.renderDevicePlatformCard(c, devicePanelArgs{p: p, tones: tones, surf: surf, tx: tx, key: "step0-android", title: tx.DevGroupAndroid(), available: andAvail, reason: andReason})
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			chkBtn := settingsButton(c, "dev-wiz-recheck-step0-"+activeSurf.ID, p, tx.DevCheckAgain()).
+				Disabled(st.pendingOp == "list")
+			chkBtn.OnClick(func() {
+				a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
+			})
+			if st.pendingOp == "list" {
+				renderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
+			}
+		})
+	}
+}
+
+func (a *app) renderDeviceWizardStep1(c *ui.Context, args devicePanelArgs) {
+	t, p, tones, surf, tx, activeSurf, sid, st := args.t, args.p, args.tones, args.surf, args.tx, args.activeSurf, args.sid, args.st
+	ui.Text(c, tx.DevSetupSimulatorsTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
+	ui.Text(c, tx.DevSetupSimulatorsDesc()).FontSize(12).TextColor(tones.Secondary)
+
+	iosAvail, iosReason := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformIOS)
+	andAvail, andReason := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformAndroid)
+
+	a.renderDevicePlatformCard(c, devicePanelArgs{p: p, tones: tones, surf: surf, tx: tx, key: "ios", title: tx.DevGroupIOS(), available: iosAvail, reason: iosReason})
+	a.renderDevicePlatformCard(c, devicePanelArgs{p: p, tones: tones, surf: surf, tx: tx, key: "android", title: tx.DevGroupAndroid(), available: andAvail, reason: andReason})
+
+	if !iosAvail && !andAvail {
+		ui.Text(c, tx.DevNoLocalPlatformHint()).FontSize(11.5).TextColor(tones.Tertiary)
+	}
+
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		chkBtn := settingsButton(c, "dev-wiz-recheck-"+activeSurf.ID, p, tx.DevCheckAgain()).
+			Disabled(st.pendingOp == "list")
+		chkBtn.OnClick(func() {
+			a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
+		})
+		if st.pendingOp == "list" {
+			renderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
+		}
+	})
+}
+
+func (a *app) renderDeviceWizardStep2(c *ui.Context, args devicePanelArgs) {
+	t, p, tones, surf, tx, activeSurf, sid, st := args.t, args.p, args.tones, args.surf, args.tx, args.activeSurf, args.sid, args.st
+	ui.Text(c, tx.DevSetupAgentTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
+	ui.Text(c, tx.DevSetupAgentDesc()).FontSize(12).TextColor(tones.Secondary)
+
+	ui.Box(c).FillWidth().Height(0.5).Background(surf.HeaderHairline)
+
+	agVal := st.state.AgentAccessEnabled
+	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, tx.DevAgentAccessLabel()).FontSize(13).FontWeight(500).TextColor(p.Text)
+			ui.Text(c, tx.DevAgentAccessDesc()).FontSize(11.5).TextColor(tones.Tertiary)
+		})
+		sw := settingsSwitchKeyed(c.Key("dev-wiz-agent-sw-"+activeSurf.ID), &agVal).
+			Label(tx.DevAgentAccessLabel()).Disabled(st.pendingOp == "agent" || !args.hubEnabled)
+		sw.OnChange(func() {
+			v := agVal
+			a.configureDeviceAsync(sid, "agent", devicesvc.ConfigureInput{AgentAccessEnabled: &v}, nil)
+		})
+	})
+
+	if st.pendingOp == "agent" {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			renderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
+			ui.Text(c, tx.DevAgentInstalling()).FontSize(12).TextColor(tones.Secondary)
+		})
+	} else if st.state.AgentAccessEnabled {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			statusDoneIcon.standardView(c, p.Success)
+			ui.Text(c, tx.DevAgentReady()).FontSize(12).TextColor(p.Success)
+		})
+	}
+}
+
+func (a *app) renderDeviceSetupWizard(c *ui.Context, args devicePanelArgs) {
+	p, tones, surf, tx, activeSurf, sid, st := args.p, args.tones, args.surf, args.tx, args.activeSurf, args.sid, args.st
 	if st.wizardStep < 0 || st.wizardStep > 2 {
 		st.wizardStep = 0
 	}
 	hubEnabled := st.state.HostStatus != devicesvc.HostStatusDisabled
 	hubReady, hubBusy := deviceHubReadiness(st.state)
+	args.hubEnabled, args.hubReady, args.hubBusy = hubEnabled, hubReady, hubBusy
 	stepLabels := []string{tx.DevStepHub(), tx.DevStepSimulators(), tx.DevStepAgent()}
 
 	ui.Scroll(c.Key("dev-wizard-scroll-"+activeSurf.ID)).Fill().TrackScroll(&activeSurf.devMenus.DevicePickerScroll).ScrollbarAxes(false, true).Children(func() {
 		ui.Column(c).FillWidth().Padding(20, 18).Gap(16).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(460).Gap(14).Children(func() {
-				// Header
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					rpDeviceIcon.standardView(c, p.Accent).Shrink(0)
 					ui.Text(c, tx.DevSetupTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).Grow(1)
 				})
 
-				// Step indicator pills
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 					for i, lbl := range stepLabels {
 						idx := i
@@ -124,128 +272,17 @@ func (a *app) renderDeviceSetupWizard(
 					}
 				})
 
-				// Host installing / starting / failed status banners
-				a.renderDeviceHostUpdatesBanner(c, t, p, tones, surf, tx, activeSurf.ID, sid, st)
+				a.renderDeviceHostUpdatesBanner(c, args)
 
-				// Step card
 				ui.Column(c).FillWidth().Radius(13).Padding(16).Gap(12).
 					Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder).Children(func() {
 					switch st.wizardStep {
 					case 0:
-						ui.Text(c, tx.DevSetupHubTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-						ui.Text(c, tx.DevSetupHubDesc()).FontSize(12).TextColor(tones.Secondary)
-
-						ui.Box(c).FillWidth().Height(0.5).Background(surf.HeaderHairline)
-
-						swVal := hubEnabled
-						ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, tx.DevHubEnableLabel()).FontSize(13).FontWeight(500).TextColor(p.Text)
-								ui.Text(c, tx.DevHubEnableDesc()).FontSize(11.5).TextColor(tones.Tertiary)
-							})
-							sw := settingsSwitchKeyed(c.Key("dev-wiz-hub-sw-"+activeSurf.ID), &swVal).
-								Label(tx.DevHubEnableLabel()).Disabled(st.pendingOp == "hub")
-							sw.OnChange(func() {
-								v := swVal
-								a.configureDeviceAsync(sid, "hub", devicesvc.ConfigureInput{Enabled: &v}, nil)
-							})
-						})
-
-						// Live host status readout
-						a.renderDeviceWizardHubStatus(c, t, p, tones, surf, tx, activeSurf.ID, sid, st, hubEnabled, hubReady, hubBusy)
-
-						// Inline simulator platform check when local machine has no available platforms
-						localPlatformsUnavailable := false
-						for _, h := range st.state.Hosts {
-							if h.Kind != devicesvc.HostKindLocal {
-								continue
-							}
-							anyLocal := false
-							for _, pa := range h.Platforms {
-								if pa.Available {
-									anyLocal = true
-									break
-								}
-							}
-							if !anyLocal {
-								localPlatformsUnavailable = true
-							}
-						}
-						if hubEnabled && localPlatformsUnavailable {
-							ui.Box(c).FillWidth().Height(0.5).Background(surf.HeaderHairline)
-							ui.Text(c, tx.DevSetupSimulatorsTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
-							iosAvail, iosReason := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformIOS)
-							andAvail, andReason := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformAndroid)
-							a.renderDevicePlatformCard(c, p, tones, surf, tx, "step0-ios", tx.DevGroupIOS(), iosAvail, iosReason)
-							a.renderDevicePlatformCard(c, p, tones, surf, tx, "step0-android", tx.DevGroupAndroid(), andAvail, andReason)
-							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-								chkBtn := settingsButton(c, "dev-wiz-recheck-step0-"+activeSurf.ID, p, tx.DevCheckAgain()).
-									Disabled(st.pendingOp == "list")
-								chkBtn.OnClick(func() {
-									a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
-								})
-								if st.pendingOp == "list" {
-									renderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
-								}
-							})
-						}
-
+						a.renderDeviceWizardStep0(c, args)
 					case 1:
-						ui.Text(c, tx.DevSetupSimulatorsTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-						ui.Text(c, tx.DevSetupSimulatorsDesc()).FontSize(12).TextColor(tones.Secondary)
-
-						iosAvail, iosReason := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformIOS)
-						andAvail, andReason := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformAndroid)
-
-						a.renderDevicePlatformCard(c, p, tones, surf, tx, "ios", tx.DevGroupIOS(), iosAvail, iosReason)
-						a.renderDevicePlatformCard(c, p, tones, surf, tx, "android", tx.DevGroupAndroid(), andAvail, andReason)
-
-						if !iosAvail && !andAvail {
-							ui.Text(c, tx.DevNoLocalPlatformHint()).FontSize(11.5).TextColor(tones.Tertiary)
-						}
-
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							chkBtn := settingsButton(c, "dev-wiz-recheck-"+activeSurf.ID, p, tx.DevCheckAgain()).
-								Disabled(st.pendingOp == "list")
-							chkBtn.OnClick(func() {
-								a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
-							})
-							if st.pendingOp == "list" {
-								renderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
-							}
-						})
-
+						a.renderDeviceWizardStep1(c, args)
 					case 2:
-						ui.Text(c, tx.DevSetupAgentTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-						ui.Text(c, tx.DevSetupAgentDesc()).FontSize(12).TextColor(tones.Secondary)
-
-						ui.Box(c).FillWidth().Height(0.5).Background(surf.HeaderHairline)
-
-						agVal := st.state.AgentAccessEnabled
-						ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, tx.DevAgentAccessLabel()).FontSize(13).FontWeight(500).TextColor(p.Text)
-								ui.Text(c, tx.DevAgentAccessDesc()).FontSize(11.5).TextColor(tones.Tertiary)
-							})
-							sw := settingsSwitchKeyed(c.Key("dev-wiz-agent-sw-"+activeSurf.ID), &agVal).
-								Label(tx.DevAgentAccessLabel()).Disabled(st.pendingOp == "agent" || !hubEnabled)
-							sw.OnChange(func() {
-								v := agVal
-								a.configureDeviceAsync(sid, "agent", devicesvc.ConfigureInput{AgentAccessEnabled: &v}, nil)
-							})
-						})
-
-						if st.pendingOp == "agent" {
-							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-								renderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
-								ui.Text(c, tx.DevAgentInstalling()).FontSize(12).TextColor(tones.Secondary)
-							})
-						} else if st.state.AgentAccessEnabled {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								statusDoneIcon.standardView(c, p.Success)
-								ui.Text(c, tx.DevAgentReady()).FontSize(12).TextColor(p.Success)
-							})
-						}
+						a.renderDeviceWizardStep2(c, args)
 					}
 
 					if st.opErr != "" {
@@ -255,7 +292,6 @@ func (a *app) renderDeviceSetupWizard(
 					}
 				})
 
-				// Wizard footer navigation
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					if st.wizardStep > 0 {
 						backBtn := settingsButton(c, "dev-wiz-back-"+activeSurf.ID, p, tx.DevBack())
@@ -293,15 +329,12 @@ func (a *app) renderDeviceSetupWizard(
 	})
 }
 
-func (a *app) renderDeviceWizardHubStatus(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, surfID, sid string, st *serverDeviceClientState,
-	hubEnabled, hubReady, hubBusy bool,
-) {
-	if !hubEnabled {
+func (a *app) renderDeviceWizardHubStatus(c *ui.Context, args devicePanelArgs) {
+	t, p, tones, surf, tx, surfID, sid, st := args.t, args.p, args.tones, args.surf, args.tx, args.surfID, args.sid, args.st
+	if !args.hubEnabled {
 		return
 	}
-	if hubBusy || st.pendingOp == "hub" {
+	if args.hubBusy || st.pendingOp == "hub" {
 		detail := strings.TrimSpace(st.state.HostStatusDetail)
 		if detail == "" {
 			if st.state.HostStatus == devicesvc.HostStatusInstalling {
@@ -316,7 +349,7 @@ func (a *app) renderDeviceWizardHubStatus(
 		})
 		return
 	}
-	if hubReady {
+	if args.hubReady {
 		ui.Row(c).FillWidth().Padding(8, 10).Radius(8).Gap(8).AlignItems(ui.Center).Background(p.SuccessContainer.Alpha(0.55)).Children(func() {
 			statusDoneIcon.standardView(c, p.SuccessOnContainer).Shrink(0)
 			ui.Text(c, tx.DevStatusReady()).FontSize(12).FontWeight(500).TextColor(p.SuccessOnContainer)
@@ -340,10 +373,8 @@ func (a *app) renderDeviceWizardHubStatus(
 	}
 }
 
-func (a *app) renderDeviceHostUpdatesBanner(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, surfID, sid string, st *serverDeviceClientState,
-) {
+func (a *app) renderDeviceHostUpdatesBanner(c *ui.Context, args devicePanelArgs) {
+	t, p, tones, surf, tx, surfID, sid, st := args.t, args.p, args.tones, args.surf, args.tx, args.surfID, args.sid, args.st
 	if st.state.HostStatus == devicesvc.HostStatusDisabled {
 		return
 	}
@@ -411,10 +442,9 @@ func (a *app) renderDeviceHostUpdatesBanner(
 	}
 }
 
-func (a *app) renderDevicePlatformCard(
-	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, key, title string, available bool, reason string,
-) {
+func (a *app) renderDevicePlatformCard(c *ui.Context, args devicePanelArgs) {
+	p, tones, surf, tx, key, title, available, reason :=
+		args.p, args.tones, args.surf, args.tx, args.key, args.title, args.available, args.reason
 	ui.Column(c.Key("dev-plat-"+key)).FillWidth().Padding(10, 12).Radius(9).Gap(4).
 		Background(surf.SegmentTrackBg.Alpha(0.55)).Border(0.5, surf.PopoverBorder.Alpha(0.6)).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -455,12 +485,160 @@ func aggregatePlatformAvailability(hosts []devicesvc.HostSummary, platform devic
 	return false, firstReason
 }
 
-func (a *app) renderDevicePicker(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, rpID string, rp *rightPanelPane, activeSurf *rightPanelSurface,
-	sid, threadID string, st *serverDeviceClientState,
+func (a *app) renderDevicePickerWarnings(c *ui.Context, args devicePanelArgs, hostLabelByID map[string]string) {
+	t, p, tx, activeSurf, sid, st := args.t, args.p, args.tx, args.activeSurf, args.sid, args.st
+	for _, h := range st.state.Hosts {
+		hs := st.state.HostStatuses[h.ID]
+		inc := deviceIncompletePlatforms(hs)
+		if len(inc) == 0 || st.dismissedWarn[h.ID] == hs.Detail {
+			continue
+		}
+		hostID := h.ID
+		hostLbl := hostLabelByID[h.ID]
+		detail := hs.Detail
+		var names []string
+		for _, pl := range inc {
+			if pl == devicesvc.PlatformIOS {
+				names = append(names, "iOS")
+			} else {
+				names = append(names, "Android")
+			}
+		}
+		ui.Column(c.Key("dev-warn-"+hostID)).FillWidth().Padding(10).Radius(9).Gap(6).
+			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.35)).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				statusErrorIcon.standardView(c, p.WarningOnContainer).Shrink(0)
+				ui.Text(c, tx.DevDiscoveryIncompleteFmt(hostLbl, strings.Join(names, ", "))).
+					FontSize(12).FontWeight(500).TextColor(p.WarningOnContainer).Grow(1)
+				if detail != "" {
+					detBtn := ui.ButtonBase(c.Key("dev-warn-det-"+hostID)).Height(22).Padding(0, 7).Radius(5).Center().
+						Label(tx.DevWarningDetails()).Background(p.WarningOnContainer.Alpha(0.12))
+					detBtn.Children(func() {
+						ui.Text(c, tx.DevWarningDetails()).FontSize(11).TextColor(p.WarningOnContainer).SingleLine()
+					})
+					detBtn.OnClick(func() {
+						if st.warnPopoverID == hostID {
+							st.warnPopoverID = ""
+						} else {
+							st.warnPopoverID = hostID
+						}
+						a.invalidateAllWindows()
+					})
+				}
+				retBtn := ui.ButtonBase(c.Key("dev-warn-retry-"+hostID)).Height(22).Padding(0, 7).Radius(5).Center().
+					Label(tx.DevRetry()).Background(p.WarningOnContainer.Alpha(0.14))
+				retBtn.Children(func() {
+					ui.Text(c, tx.DevRetry()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
+				})
+				retBtn.OnClick(func() {
+					a.refreshDeviceListAsync(sid, devicesvc.ListInput{RetryHostID: hostID})
+				})
+				disBtn := ui.ButtonBase(c.Key("dev-warn-dismiss-"+hostID)).Size(20, 20).Radius(5).Center().
+					Label(tx.DevDismiss())
+				disBtn.Children(func() { closeIcon.actionView(c, p.WarningOnContainer) })
+				disBtn.OnClick(func() {
+					st.dismissedWarn[hostID] = detail
+					a.invalidateAllWindows()
+				})
+			})
+			if st.warnPopoverID == hostID && detail != "" {
+				ui.Text(c, detail).FontSize(11).TextColor(p.WarningOnContainer.Alpha(0.9)).Selectable()
+			}
+		})
+	}
+
+	for _, bd := range st.state.BootingDevices {
+		ui.Row(c.Key("dev-booting-"+bd.HostID+"-"+bd.ID)).FillWidth().Padding(9, 12).Radius(9).Gap(8).
+			AlignItems(ui.Center).Background(p.AccentContainer.Alpha(0.65)).Children(func() {
+			renderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
+			ui.Text(c, tx.DevBootingFmt(bd.Name)).FontSize(12).TextColor(p.AccentOnContainer).Grow(1)
+		})
+	}
+
+	if st.opErr != "" {
+		ui.Row(c.Key("dev-operr-"+activeSurf.ID)).FillWidth().Padding(9, 11).Radius(9).Gap(8).
+			AlignItems(ui.Center).Background(p.DangerContainer).Children(func() {
+			statusErrorIcon.standardView(c, p.DangerOnContainer).Shrink(0)
+			ui.Text(c, st.opErr).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).Selectable()
+			disBtn := ui.ButtonBase(c.Key("dev-operr-close-"+activeSurf.ID)).Size(20, 20).Radius(5).Center().Label(tx.DevDismiss())
+			disBtn.Children(func() { closeIcon.actionView(c, p.DangerOnContainer) })
+			disBtn.OnClick(func() {
+				st.opErr = ""
+				a.invalidateAllWindows()
+			})
+		})
+	}
+}
+
+func (a *app) renderDevicePickerGroup(
+	c *ui.Context, args devicePanelArgs, hostLabelByID map[string]string, groupKey, title string, list []devicesvc.DeviceSummary,
 ) {
-	// Header bar
+	if len(list) == 0 {
+		return
+	}
+	t, p, tones, surf, tx, rpID, activeSurf, sid, threadID, st :=
+		args.t, args.p, args.tones, args.surf, args.tx, args.rpID, args.activeSurf, args.sid, args.threadID, args.st
+	ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary).Padding(2, 2)
+	ui.Column(c.Key("dev-grp-" + groupKey)).FillWidth().Gap(4).Children(func() {
+		for _, item := range list {
+			dev := item
+			devKey := dev.HostID + "\x00" + dev.ID
+			pending := st.pendingDeviceID == devKey
+			hostLbl := hostLabelByID[dev.HostID]
+			if hostLbl == "" {
+				hostLbl = dev.HostID
+			}
+			stateLbl := tx.DevStateStopped()
+			if dev.Booted {
+				stateLbl = tx.DevStateRunning()
+			}
+			meta := hostLbl
+			if strings.TrimSpace(dev.Version) != "" {
+				meta += " · " + dev.Version
+			}
+			meta += " · " + stateLbl
+
+			ui.Row(c.Key("dev-row-"+dev.HostID+"-"+dev.ID)).FillWidth().MinHeight(44).Padding(6, 10).Radius(9).Gap(9).
+				AlignItems(ui.Center).Background(surf.SegmentTrackBg.Alpha(0.5)).Border(0.5, surf.PopoverBorder.Alpha(0.35)).Children(func() {
+				dotColor := tones.Tertiary.Alpha(0.45)
+				if dev.Booted {
+					dotColor = p.Success
+				}
+				ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(dotColor)
+				rpDeviceIcon.standardView(c, func() ui.Color {
+					if dev.Booted {
+						return p.Accent
+					}
+					return tones.Secondary
+				}()).Shrink(0)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+					ui.Text(c, dev.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+					ui.Text(c, meta).FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+				})
+
+				actLabel, btnBg, btnFg := tx.DevStart(), surf.SegmentTrackBg, p.Text
+				if dev.Booted {
+					actLabel, btnBg, btnFg = tx.DevOpen(), p.AccentContainer, p.AccentOnContainer
+				}
+				actBtn := ui.ButtonBase(c.Key("dev-open-"+dev.HostID+"-"+dev.ID)).
+					Height(26).Padding(0, 10).Radius(6).Center().Gap(5).Shrink(0).
+					Label(actLabel + " " + dev.Name).Background(btnBg).Disabled(st.pendingDeviceID != "")
+				actBtn.Children(func() {
+					if pending {
+						renderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
+					}
+					ui.Text(c, actLabel).FontSize(11.5).FontWeight(500).TextColor(btnFg).SingleLine()
+				})
+				actBtn.OnClick(func() {
+					a.openDeviceForSurfaceAsync(rpID, activeSurf, sid, threadID, dev)
+				})
+			})
+		}
+	})
+}
+
+func (a *app) renderDevicePicker(c *ui.Context, args devicePanelArgs) {
+	t, p, tones, surf, tx, activeSurf, sid, st := args.t, args.p, args.tones, args.surf, args.tx, args.activeSurf, args.sid, args.st
 	ui.Row(c.Key("dev-picker-bar-"+activeSurf.ID)).FillWidth().Height(34).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 		rpDeviceIcon.standardView(c, p.Accent).Shrink(0)
 		ui.Text(c, tx.RpSurfaceDevice()).FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).SingleLine()
@@ -507,94 +685,9 @@ func (a *app) renderDevicePicker(
 	ui.Scroll(c.Key("dev-picker-scroll-"+activeSurf.ID)).Grow(1).FillWidth().MinHeight(0).
 		TrackScroll(&activeSurf.devMenus.DevicePickerScroll).ScrollbarAxes(false, true).Children(func() {
 		ui.Column(c).FillWidth().Padding(12).Gap(10).Children(func() {
-			// Host installing / starting / failed status banners (DeviceHostUpdates parity)
-			a.renderDeviceHostUpdatesBanner(c, t, p, tones, surf, tx, activeSurf.ID, sid, st)
+			a.renderDeviceHostUpdatesBanner(c, args)
+			a.renderDevicePickerWarnings(c, args, hostLabelByID)
 
-			// Incomplete platform discovery warnings
-			for _, h := range st.state.Hosts {
-				hs := st.state.HostStatuses[h.ID]
-				inc := deviceIncompletePlatforms(hs)
-				if len(inc) > 0 && st.dismissedWarn[h.ID] != hs.Detail {
-					hostID := h.ID
-					hostLbl := hostLabelByID[h.ID]
-					detail := hs.Detail
-					var names []string
-					for _, pl := range inc {
-						if pl == devicesvc.PlatformIOS {
-							names = append(names, "iOS")
-						} else {
-							names = append(names, "Android")
-						}
-					}
-					ui.Column(c.Key("dev-warn-"+hostID)).FillWidth().Padding(10).Radius(9).Gap(6).
-						Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.35)).Children(func() {
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							statusErrorIcon.standardView(c, p.WarningOnContainer).Shrink(0)
-							ui.Text(c, tx.DevDiscoveryIncompleteFmt(hostLbl, strings.Join(names, ", "))).
-								FontSize(12).FontWeight(500).TextColor(p.WarningOnContainer).Grow(1)
-							if detail != "" {
-								detBtn := ui.ButtonBase(c.Key("dev-warn-det-"+hostID)).Height(22).Padding(0, 7).Radius(5).Center().
-									Label(tx.DevWarningDetails()).Background(p.WarningOnContainer.Alpha(0.12))
-								detBtn.Children(func() {
-									ui.Text(c, tx.DevWarningDetails()).FontSize(11).TextColor(p.WarningOnContainer).SingleLine()
-								})
-								detBtn.OnClick(func() {
-									if st.warnPopoverID == hostID {
-										st.warnPopoverID = ""
-									} else {
-										st.warnPopoverID = hostID
-									}
-									a.invalidateAllWindows()
-								})
-							}
-							retBtn := ui.ButtonBase(c.Key("dev-warn-retry-"+hostID)).Height(22).Padding(0, 7).Radius(5).Center().
-								Label(tx.DevRetry()).Background(p.WarningOnContainer.Alpha(0.14))
-							retBtn.Children(func() {
-								ui.Text(c, tx.DevRetry()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
-							})
-							retBtn.OnClick(func() {
-								a.refreshDeviceListAsync(sid, devicesvc.ListInput{RetryHostID: hostID})
-							})
-							disBtn := ui.ButtonBase(c.Key("dev-warn-dismiss-"+hostID)).Size(20, 20).Radius(5).Center().
-								Label(tx.DevDismiss())
-							disBtn.Children(func() { closeIcon.actionView(c, p.WarningOnContainer) })
-							disBtn.OnClick(func() {
-								st.dismissedWarn[hostID] = detail
-								a.invalidateAllWindows()
-							})
-						})
-						if st.warnPopoverID == hostID && detail != "" {
-							ui.Text(c, detail).FontSize(11).TextColor(p.WarningOnContainer.Alpha(0.9)).Selectable()
-						}
-					})
-				}
-			}
-
-			// Booting devices banners
-			for _, bd := range st.state.BootingDevices {
-				ui.Row(c.Key("dev-booting-"+bd.HostID+"-"+bd.ID)).FillWidth().Padding(9, 12).Radius(9).Gap(8).
-					AlignItems(ui.Center).Background(p.AccentContainer.Alpha(0.65)).Children(func() {
-					renderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
-					ui.Text(c, tx.DevBootingFmt(bd.Name)).FontSize(12).TextColor(p.AccentOnContainer).Grow(1)
-				})
-			}
-
-			// Operation error notice
-			if st.opErr != "" {
-				ui.Row(c.Key("dev-operr-"+activeSurf.ID)).FillWidth().Padding(9, 11).Radius(9).Gap(8).
-					AlignItems(ui.Center).Background(p.DangerContainer).Children(func() {
-					statusErrorIcon.standardView(c, p.DangerOnContainer).Shrink(0)
-					ui.Text(c, st.opErr).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).Selectable()
-					disBtn := ui.ButtonBase(c.Key("dev-operr-close-"+activeSurf.ID)).Size(20, 20).Radius(5).Center().Label(tx.DevDismiss())
-					disBtn.Children(func() { closeIcon.actionView(c, p.DangerOnContainer) })
-					disBtn.OnClick(func() {
-						st.opErr = ""
-						a.invalidateAllWindows()
-					})
-				})
-			}
-
-			// Split devices into iOS and Android groups
 			var iosDevs, andDevs []devicesvc.DeviceSummary
 			for _, d := range st.state.Devices {
 				if d.Platform == devicesvc.PlatformIOS {
@@ -614,77 +707,9 @@ func (a *app) renderDevicePicker(
 			sortDeviceGroup(iosDevs)
 			sortDeviceGroup(andDevs)
 
-			renderGroup := func(groupKey, title string, list []devicesvc.DeviceSummary) {
-				if len(list) == 0 {
-					return
-				}
-				ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary).Padding(2, 2)
-				ui.Column(c.Key("dev-grp-" + groupKey)).FillWidth().Gap(4).Children(func() {
-					for _, item := range list {
-						dev := item
-						devKey := dev.HostID + "\x00" + dev.ID
-						pending := st.pendingDeviceID == devKey
-						hostLbl := hostLabelByID[dev.HostID]
-						if hostLbl == "" {
-							hostLbl = dev.HostID
-						}
-						stateLbl := tx.DevStateStopped()
-						if dev.Booted {
-							stateLbl = tx.DevStateRunning()
-						}
-						meta := hostLbl
-						if strings.TrimSpace(dev.Version) != "" {
-							meta += " · " + dev.Version
-						}
-						meta += " · " + stateLbl
+			a.renderDevicePickerGroup(c, args, hostLabelByID, "ios", tx.DevGroupIOS(), iosDevs)
+			a.renderDevicePickerGroup(c, args, hostLabelByID, "android", tx.DevGroupAndroid(), andDevs)
 
-						ui.Row(c.Key("dev-row-"+dev.HostID+"-"+dev.ID)).FillWidth().MinHeight(44).Padding(6, 10).Radius(9).Gap(9).
-							AlignItems(ui.Center).Background(surf.SegmentTrackBg.Alpha(0.5)).Border(0.5, surf.PopoverBorder.Alpha(0.35)).Children(func() {
-							dotColor := tones.Tertiary.Alpha(0.45)
-							if dev.Booted {
-								dotColor = p.Success
-							}
-							ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(dotColor)
-							rpDeviceIcon.standardView(c, func() ui.Color {
-								if dev.Booted {
-									return p.Accent
-								}
-								return tones.Secondary
-							}()).Shrink(0)
-							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-								ui.Text(c, dev.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-								ui.Text(c, meta).FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
-							})
-
-							actLabel := tx.DevStart()
-							btnBg := surf.SegmentTrackBg
-							btnFg := p.Text
-							if dev.Booted {
-								actLabel = tx.DevOpen()
-								btnBg = p.AccentContainer
-								btnFg = p.AccentOnContainer
-							}
-							actBtn := ui.ButtonBase(c.Key("dev-open-"+dev.HostID+"-"+dev.ID)).
-								Height(26).Padding(0, 10).Radius(6).Center().Gap(5).Shrink(0).
-								Label(actLabel + " " + dev.Name).Background(btnBg).Disabled(st.pendingDeviceID != "")
-							actBtn.Children(func() {
-								if pending {
-									renderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
-								}
-								ui.Text(c, actLabel).FontSize(11.5).FontWeight(500).TextColor(btnFg).SingleLine()
-							})
-							actBtn.OnClick(func() {
-								a.openDeviceForSurfaceAsync(rpID, activeSurf, sid, threadID, dev)
-							})
-						})
-					}
-				})
-			}
-
-			renderGroup("ios", tx.DevGroupIOS(), iosDevs)
-			renderGroup("android", tx.DevGroupAndroid(), andDevs)
-
-			// Hint if Android SDK is available but no AVDs exist
 			andAvail, _ := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformAndroid)
 			if andAvail && len(andDevs) == 0 && len(iosDevs) > 0 {
 				ui.Box(c).FillWidth().Padding(8, 10).Radius(8).Background(surf.SegmentTrackBg.Alpha(0.45)).Children(func() {
@@ -692,7 +717,6 @@ func (a *app) renderDevicePicker(
 				})
 			}
 
-			// Empty state
 			if len(iosDevs) == 0 && len(andDevs) == 0 && len(st.state.BootingDevices) == 0 {
 				ui.Column(c).FillWidth().Center().Padding(32, 16).Gap(10).Children(func() {
 					rpDeviceIcon.standardView(c, tones.Tertiary)
@@ -715,11 +739,9 @@ func (a *app) renderDevicePicker(
 	})
 }
 
-func (a *app) renderDeviceWorkspace(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, rpID string, rp *rightPanelPane, activeSurf *rightPanelSurface,
-	ownerChat *UIBlock, sid, threadID string, st *serverDeviceClientState,
-) {
+func (a *app) renderDeviceWorkspace(c *ui.Context, args devicePanelArgs) {
+	t, p, tones, surf, tx, rpID, rp, activeSurf, ownerChat, sid, threadID, st :=
+		args.t, args.p, args.tones, args.surf, args.tx, args.rpID, args.rp, args.activeSurf, args.ownerChat, args.sid, args.threadID, args.st
 	target := *activeSurf.devView.DeviceTarget
 	if activeSurf.devView.DeviceViewID == "" {
 		a.subsystems.deviceUI.nextViewSeq++
@@ -747,25 +769,15 @@ func (a *app) renderDeviceWorkspace(
 	}
 
 	ui.Row(c.Key("dev-ws-" + activeSurf.ID)).Fill().MinWidth(0).MinHeight(0).Children(func() {
-		// Main live stream viewport + floating controls rail
 		ui.Box(c.Key("dev-stage-" + activeSurf.ID)).Grow(1).FillHeight().MinWidth(0).MinHeight(0).Clip().Children(func() {
-			wv := a.ensureDeviceWebView(
-				a.win,
-				&activeSurf.devView.DeviceView,
-				&activeSurf.devView.DeviceViewURL,
-				&activeSurf.devView.DeviceViewTheme,
-				activeSurf.devView.DeviceViewID,
-				target,
-				t.Dark,
-				uiColorHex(p.Accent),
-				false,
-			)
-			// Reserve 48pt on the right for the floating Controls Rail so the phone never sits underneath it.
+			wv := a.ensureDeviceWebView(a.win, ensureDeviceWebViewOpts{
+				cur: &activeSurf.devView.DeviceView, curURL: &activeSurf.devView.DeviceViewURL, curTheme: &activeSurf.devView.DeviceViewTheme,
+				viewID: activeSurf.devView.DeviceViewID, target: target, dark: t.Dark, accentHex: uiColorHex(p.Accent),
+			})
 			ui.Box(c.Key("dev-stage-canvas-"+activeSurf.ID)).Fill().Padding(0, 48, 0, 0).Children(func() {
 				if wv != nil {
 					ui.WebView(c, wv).Fill()
 				} else {
-					// Headless / preview fallback stage
 					ui.Column(c.Key("dev-stage-fallback-" + activeSurf.ID)).Fill().Center().Padding(24).Gap(8).
 						Background(p.SurfaceSubtle).Children(func() {
 						rpDeviceIcon.standardView(c, p.Accent)
@@ -786,7 +798,6 @@ func (a *app) renderDeviceWorkspace(
 				}
 			})
 
-			// Compact status pill in top-left when error or connecting (when WebView is running)
 			if wv != nil && (live.Status == "error" || (live.Status != "" && live.Status != "streaming")) {
 				bg := surf.PopoverBg
 				fg := tones.Secondary
@@ -805,16 +816,17 @@ func (a *app) renderDeviceWorkspace(
 				})
 			}
 
-			// Floating right-side controls rail
 			a.renderDeviceControlsRail(c, deviceControlsRailArgs{t: t, p: p, tones: tones, surf: surf, tx: tx, rpID: rpID, rp: rp, activeSurf: activeSurf, anchorID: anchorID, sid: sid, threadID: threadID, target: target, detail: detail, live: live, st: st})
 		})
 
-		// Collapsible Device Tools Drawer
 		if activeSurf.devView.DeviceToolsOpen {
 			if surf.HeaderHairline.A > 0 {
 				ui.Box(c).Width(0.5).FillHeight().Shrink(0).Background(surf.HeaderHairline)
 			}
-			a.renderDeviceToolsDrawer(c, t, p, tones, surf, tx, activeSurf, sid, target, detail, fgApp, st)
+			a.renderDeviceToolsDrawer(c, devicePanelArgs{
+				t: t, p: p, tones: tones, surf: surf, tx: tx, activeSurf: activeSurf,
+				sid: sid, target: target, detail: detail, fgApp: fgApp, st: st,
+			})
 		}
 	})
 }

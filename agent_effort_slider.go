@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/locales"
 )
 
 const (
@@ -313,16 +312,13 @@ func (a *app) renderEffortAnimatedTitle(
 	})
 }
 
-func (a *app) renderAgentPixelEffortSlider(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
-	blk *UIBlock, s *agentEffortSliderState, opts []selectOption, recIdx, maxIdx int,
-	disableMotion bool, onSelect func(string),
-) {
+func (a *app) renderAgentPixelEffortSlider(c *ui.Context, args agentEffortSliderArgs) {
+	tones, tx, blk, s, opts, recIdx, maxIdx, disableMotion, onSelect :=
+		args.tones, args.tx, args.blk, args.s, args.opts, args.recIdx, args.maxIdx, args.disableMotion, args.onSelect
 	if len(opts) == 0 {
 		return
 	}
 	now := c.Now()
-	dark := t.Dark
 
 	// Faster / Smarter polar hints flanking the slider track.
 	ui.Row(c.Key("effort-hints-"+blk.ID)).FillWidth().Padding(0, 2).
@@ -387,138 +383,7 @@ func (a *app) renderAgentPixelEffortSlider(
 	}
 
 	sb.Draw(func(pt *ui.Painter, r ui.Rect) {
-		dt := pt.Now()
-		pos, moving := s.thumb(dt, disableMotion)
-		g := s.galaxyLevel(dt, disableMotion)
-		secs := dt.Sub(s.galaxyAt).Seconds()
-		if !disableMotion && (moving || g > 0.005 || s.holding) {
-			pt.AnimationFrame()
-		}
-
-		trackY := r.Y + (r.H-effortTrackHeight)/2
-		cy := r.Y + r.H/2
-		usableW := max(0, r.W-2*effortStopInset)
-		frac := float32(1)
-		if maxIdx >= 1 {
-			frac = float32(pos) / float32(maxIdx)
-		}
-		thumbX := r.X + effortStopInset + usableW*clampUnit(frac)
-
-		// Outer pixel-framed track container.
-		pt.Fill(ui.Rect{X: r.X, Y: trackY, W: r.W, H: effortTrackHeight}, tones.CardBorder, 5)
-		trackBg := surf.SegmentTrackBg
-		if trackBg.A < 5 {
-			trackBg = p.SurfaceSubtle
-		}
-		pt.Fill(ui.Rect{X: r.X + 1, Y: trackY + 1, W: max(0, r.W-2), H: effortTrackHeight - 2}, trackBg, 4)
-
-		// Subtle base pixel grid texture across the track.
-		colsTotal := max(0, int((r.W-4)/effortPixelPitch))
-		for col := range colsTotal {
-			px := r.X + 2.5 + float32(col)*effortPixelPitch
-			for row := range 5 {
-				py := trackY + 1.5 + float32(row)*effortPixelPitch
-				if py+2 > trackY+effortTrackHeight-1 {
-					continue
-				}
-				if effortPixelHash(col, row, 21) < 0.38 {
-					pt.Fill(ui.Rect{X: px, Y: py, W: 2, H: 2}, tones.Rail.Alpha(0.26), 0)
-				}
-			}
-		}
-
-		// Pixel-dithered accent bar filling up to the thumb.
-		fillEnd := min(r.X+r.W-2, thumbX-6)
-		if fillEnd > r.X+3 {
-			fillSpan := max(effortPixelPitch, fillEnd-(r.X+2))
-			fillCols := max(0, int(fillSpan/effortPixelPitch))
-			for col := range fillCols {
-				px := r.X + 2 + float32(col)*effortPixelPitch
-				u := (px - (r.X + 2)) / fillSpan
-				for row := range 5 {
-					py := trackY + 1.5 + float32(row)*effortPixelPitch
-					if py+3 > trackY+effortTrackHeight-1 {
-						continue
-					}
-					hVal := effortPixelHash(col, row, 17)
-					// Dense pixel matrix with subtle organic dither tail at left and bright core near brain.
-					if col > 1 || hVal < 0.55+0.4*u {
-						colBase := p.Accent.Alpha(0.30 + 0.60*u)
-						if u > 0.72 {
-							colBase = p.Accent.Mix(ui.RGB(255, 255, 255), 0.18*(u-0.72)/0.28).Alpha(0.78 + 0.18*u)
-						}
-						pt.Fill(ui.Rect{X: px, Y: py, W: 3, H: 3}, colBase, 0)
-					}
-				}
-			}
-		}
-
-		// Top-stop Galaxy pixel starfield inside track.
-		primary, secondary, tertiary := pixelAccents(dark, p)
-		if g > 0.005 {
-			gt := g
-			if !disableMotion && s.galaxyLeft.IsZero() && !s.galaxyAt.IsZero() {
-				gt = min(float32(dt.Sub(s.galaxyAt))/float32(effortTrackIn), 1)
-			} else if disableMotion {
-				gt = 1
-			}
-			drawEffortGalaxyTrack(pt, r.X, trackY, r.W, effortTrackHeight, thumbX, gt, secs, dark, p, disableMotion)
-		}
-
-		// Stop ticks: crisp 3x3 pixel pips and 3x8 bar at recommended stop.
-		for i := range len(opts) {
-			sx := r.X + effortStopInset
-			if maxIdx >= 1 {
-				sx += usableW * float32(i) / float32(maxIdx)
-			}
-			filledSide := sx < thumbX-7
-			if i == recIdx {
-				barCol := tones.Tertiary.Alpha(0.85)
-				if g > 0.005 {
-					barCol = barCol.Mix(p.Text.Mix(secondary, 0.35).Alpha(0.75), g)
-				} else if filledSide {
-					barCol = p.AccentOnSolid.Alpha(0.82)
-				}
-				pt.Fill(ui.Rect{X: sx - 1.5, Y: cy - 4, W: 3, H: 8}, barCol, 0)
-				continue
-			}
-			dotCol := tones.Tertiary.Alpha(0.62)
-			if filledSide {
-				dotCol = p.AccentOnSolid.Alpha(0.72)
-			}
-			if g > 0.005 {
-				dotCol = dotCol.Alpha(1 - g)
-			}
-			if dotCol.A > 5 {
-				pt.Fill(ui.Rect{X: sx - 1.5, Y: cy - 1.5, W: 3, H: 3}, dotCol, 0)
-			}
-		}
-
-		// Pixel-art brain thumb + Galaxy overdrive rays/burst/sparkles/halo (theme-coupled HD-2D bloom).
-		const (
-			baseBrainW   float32 = 24
-			galaxyBrainW float32 = 31
-		)
-		grow := float32(1)
-		if g > 0.005 {
-			grow = float32(1 + (float64(galaxyBrainW)/float64(baseBrainW)-1)*effortBackOut(float64(g)))
-		}
-		bx, by := thumbX, cy
-		if g > 0.005 {
-			drawEffortRays(pt, bx, by, g, secs, dark, p, disableMotion)
-			drawEffortGlow(pt, bx, by, 30, primary.Mix(secondary, 0.65), 0.36*g)
-		}
-		drawEffortPixelBrain(pt, bx, by, baseBrainW*grow, g, dark, p)
-		if g > 0.005 {
-			drawEffortSparkles(pt, bx, by, g, secs, dark, p, disableMotion)
-		}
-		if !disableMotion && s.galaxyLeft.IsZero() && !s.galaxyAt.IsZero() {
-			since := dt.Sub(s.galaxyAt)
-			drawEffortBurst(pt, bx, by, float32(since)/float32(effortBurstDur), dark, p)
-			if k := float32(since) / float32(effortFlashDur); k < 1 {
-				drawEffortGlow(pt, bx, by, 36, tertiary.Mix(ui.Hex("#ffffff"), 0.82), 0.52*float32(math.Pow(float64(1-k), 1.6)))
-			}
-		}
+		paintEffortSliderTrack(pt, r, args)
 	})
 
 	// Aligned "Recommended" label centered directly below the model's default effort stop.
@@ -540,6 +405,147 @@ func (a *app) renderAgentPixelEffortSlider(
 			ui.Text(c, tx.AgentEffortRecommended()).FontSize(10.5).TextColor(tones.Tertiary).SingleLine()
 		})
 	})
+}
+
+func paintEffortSliderTrack(pt *ui.Painter, r ui.Rect, args agentEffortSliderArgs) {
+	t, p, tones, surf, s, opts, recIdx, maxIdx, disableMotion :=
+		args.t, args.p, args.tones, args.surf, args.s, args.opts, args.recIdx, args.maxIdx, args.disableMotion
+	dark := t.Dark
+	dt := pt.Now()
+	pos, moving := s.thumb(dt, disableMotion)
+	g := s.galaxyLevel(dt, disableMotion)
+	secs := dt.Sub(s.galaxyAt).Seconds()
+	if !disableMotion && (moving || g > 0.005 || s.holding) {
+		pt.AnimationFrame()
+	}
+
+	trackY := r.Y + (r.H-effortTrackHeight)/2
+	cy := r.Y + r.H/2
+	usableW := max(0, r.W-2*effortStopInset)
+	frac := float32(1)
+	if maxIdx >= 1 {
+		frac = float32(pos) / float32(maxIdx)
+	}
+	thumbX := r.X + effortStopInset + usableW*clampUnit(frac)
+
+	// Outer pixel-framed track container.
+	pt.Fill(ui.Rect{X: r.X, Y: trackY, W: r.W, H: effortTrackHeight}, tones.CardBorder, 5)
+	trackBg := surf.SegmentTrackBg
+	if trackBg.A < 5 {
+		trackBg = p.SurfaceSubtle
+	}
+	pt.Fill(ui.Rect{X: r.X + 1, Y: trackY + 1, W: max(0, r.W-2), H: effortTrackHeight - 2}, trackBg, 4)
+
+	// Subtle base pixel grid texture across the track.
+	colsTotal := max(0, int((r.W-4)/effortPixelPitch))
+	for col := range colsTotal {
+		px := r.X + 2.5 + float32(col)*effortPixelPitch
+		for row := range 5 {
+			py := trackY + 1.5 + float32(row)*effortPixelPitch
+			if py+2 > trackY+effortTrackHeight-1 {
+				continue
+			}
+			if effortPixelHash(col, row, 21) < 0.38 {
+				pt.Fill(ui.Rect{X: px, Y: py, W: 2, H: 2}, tones.Rail.Alpha(0.26), 0)
+			}
+		}
+	}
+
+	// Pixel-dithered accent bar filling up to the thumb.
+	fillEnd := min(r.X+r.W-2, thumbX-6)
+	if fillEnd > r.X+3 {
+		fillSpan := max(effortPixelPitch, fillEnd-(r.X+2))
+		fillCols := max(0, int(fillSpan/effortPixelPitch))
+		for col := range fillCols {
+			px := r.X + 2 + float32(col)*effortPixelPitch
+			u := (px - (r.X + 2)) / fillSpan
+			for row := range 5 {
+				py := trackY + 1.5 + float32(row)*effortPixelPitch
+				if py+3 > trackY+effortTrackHeight-1 {
+					continue
+				}
+				hVal := effortPixelHash(col, row, 17)
+				if col > 1 || hVal < 0.55+0.4*u {
+					colBase := p.Accent.Alpha(0.30 + 0.60*u)
+					if u > 0.72 {
+						colBase = p.Accent.Mix(ui.RGB(255, 255, 255), 0.18*(u-0.72)/0.28).Alpha(0.78 + 0.18*u)
+					}
+					pt.Fill(ui.Rect{X: px, Y: py, W: 3, H: 3}, colBase, 0)
+				}
+			}
+		}
+	}
+
+	// Top-stop Galaxy pixel starfield inside track.
+	primary, secondary, tertiary := pixelAccents(dark, p)
+	if g > 0.005 {
+		gt := g
+		if !disableMotion && s.galaxyLeft.IsZero() && !s.galaxyAt.IsZero() {
+			gt = min(float32(dt.Sub(s.galaxyAt))/float32(effortTrackIn), 1)
+		} else if disableMotion {
+			gt = 1
+		}
+		drawEffortGalaxyTrack(pt, effortPaintOpts{
+			trackX: r.X, trackY: trackY, trackW: r.W, trackH: effortTrackHeight,
+			thumbX: thumbX, g: gt, secs: secs, dark: dark, pal: p, disableMotion: disableMotion,
+		})
+	}
+
+	// Stop ticks: crisp 3x3 pixel pips and 3x8 bar at recommended stop.
+	for i := range len(opts) {
+		sx := r.X + effortStopInset
+		if maxIdx >= 1 {
+			sx += usableW * float32(i) / float32(maxIdx)
+		}
+		filledSide := sx < thumbX-7
+		if i == recIdx {
+			barCol := tones.Tertiary.Alpha(0.85)
+			if g > 0.005 {
+				barCol = barCol.Mix(p.Text.Mix(secondary, 0.35).Alpha(0.75), g)
+			} else if filledSide {
+				barCol = p.AccentOnSolid.Alpha(0.82)
+			}
+			pt.Fill(ui.Rect{X: sx - 1.5, Y: cy - 4, W: 3, H: 8}, barCol, 0)
+			continue
+		}
+		dotCol := tones.Tertiary.Alpha(0.62)
+		if filledSide {
+			dotCol = p.AccentOnSolid.Alpha(0.72)
+		}
+		if g > 0.005 {
+			dotCol = dotCol.Alpha(1 - g)
+		}
+		if dotCol.A > 5 {
+			pt.Fill(ui.Rect{X: sx - 1.5, Y: cy - 1.5, W: 3, H: 3}, dotCol, 0)
+		}
+	}
+
+	// Pixel-art brain thumb + Galaxy overdrive rays/burst/sparkles/halo (theme-coupled HD-2D bloom).
+	const (
+		baseBrainW   float32 = 24
+		galaxyBrainW float32 = 31
+	)
+	grow := float32(1)
+	if g > 0.005 {
+		grow = float32(1 + (float64(galaxyBrainW)/float64(baseBrainW)-1)*effortBackOut(float64(g)))
+	}
+	bx, by := thumbX, cy
+	rayOpts := effortPaintOpts{cx: bx, cy: by, g: g, secs: secs, dark: dark, pal: p, disableMotion: disableMotion}
+	if g > 0.005 {
+		drawEffortRays(pt, rayOpts)
+		drawEffortGlow(pt, bx, by, 30, primary.Mix(secondary, 0.65), 0.36*g)
+	}
+	drawEffortPixelBrain(pt, bx, by, baseBrainW*grow, g, dark, p)
+	if g > 0.005 {
+		drawEffortSparkles(pt, rayOpts)
+	}
+	if !disableMotion && s.galaxyLeft.IsZero() && !s.galaxyAt.IsZero() {
+		since := dt.Sub(s.galaxyAt)
+		drawEffortBurst(pt, bx, by, float32(since)/float32(effortBurstDur), dark, p)
+		if k := float32(since) / float32(effortFlashDur); k < 1 {
+			drawEffortGlow(pt, bx, by, 36, tertiary.Mix(ui.Hex("#ffffff"), 0.82), 0.52*float32(math.Pow(float64(1-k), 1.6)))
+		}
+	}
 }
 
 func drawEffortPixelBrain(p *ui.Painter, cx, cy, width, galaxyBlend float32, dark bool, pal uiPalette) {
@@ -603,9 +609,9 @@ func drawEffortPixelBrain(p *ui.Painter, cx, cy, width, galaxyBlend float32, dar
 	}
 }
 
-func drawEffortGalaxyTrack(
-	p *ui.Painter, trackX, trackY, trackW, trackH, thumbX, g float32, secs float64, dark bool, pal uiPalette, disableMotion bool,
-) {
+func drawEffortGalaxyTrack(p *ui.Painter, o effortPaintOpts) {
+	trackX, trackY, trackW, trackH, thumbX, g, secs, dark, pal, disableMotion :=
+		o.trackX, o.trackY, o.trackW, o.trackH, o.thumbX, o.g, o.secs, o.dark, o.pal, o.disableMotion
 	end := min(trackX+trackW-1, thumbX-6)
 	if end <= trackX+2 || g <= 0 {
 		return
@@ -659,7 +665,8 @@ func drawEffortGalaxyTrack(
 	}
 }
 
-func drawEffortRays(p *ui.Painter, cx, cy, g float32, secs float64, dark bool, pal uiPalette, disableMotion bool) {
+func drawEffortRays(p *ui.Painter, o effortPaintOpts) {
+	cx, cy, g, secs, dark, pal, disableMotion := o.cx, o.cy, o.g, o.secs, o.dark, o.pal, o.disableMotion
 	const rays = 14
 	const startD = float32(14)
 	primary, secondary, tertiary := pixelAccents(dark, pal)
@@ -714,7 +721,8 @@ func drawEffortBurst(p *ui.Painter, cx, cy, k float32, dark bool, pal uiPalette)
 	}
 }
 
-func drawEffortSparkles(p *ui.Painter, cx, cy, g float32, secs float64, dark bool, pal uiPalette, disableMotion bool) {
+func drawEffortSparkles(p *ui.Painter, o effortPaintOpts) {
+	cx, cy, g, secs, dark, pal, disableMotion := o.cx, o.cy, o.g, o.secs, o.dark, o.pal, o.disableMotion
 	_, _, tertiary := pixelAccents(dark, pal)
 	sparkTertiary := tertiary.Mix(ui.Hex("#ffffff"), 0.28)
 	for i := range 9 {

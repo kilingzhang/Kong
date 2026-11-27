@@ -40,7 +40,8 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentsvc.PendingRequ
 // renderAgentDockedUserInput docks the active user-input question card directly
 // above the composer so it stays anchored and interactive without scrolling
 // away in the transcript.
-func (a *app) renderAgentDockedUserInput(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, pv *agentPaneView, sv *agentSessionView) {
+func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckArgs) {
+	t, p, tones, tx, blk, pv, sv := args.t, args.p, args.tones, args.tx, args.blk, args.pv, args.sv
 	if a == nil || blk == nil || pv == nil {
 		return
 	}
@@ -76,7 +77,11 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, t *ui.Theme, p uiPalette
 		deck.Children(func() {
 			inner = ui.Column(c.Key("user-input-deck-inner-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
 			inner.Children(func() {
-				a.renderAgentUserInputCard(c, t, p, tones, tx, blk, pv, sv, st, st.uiSnap, true, true)
+				a.renderAgentUserInputCard(c, agentUserInputCardArgs{
+					t: t, p: p, tones: tones, tx: tx,
+					blk: blk, pv: pv, sv: sv, st: st,
+					req: st.uiSnap, disableMotion: true, closing: true,
+				})
 			})
 		})
 		targetH := inner.LayoutBounds().H
@@ -124,7 +129,11 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, t *ui.Theme, p uiPalette
 	deck.Children(func() {
 		inner = ui.Column(c.Key("user-input-deck-inner-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
 		inner.Children(func() {
-			a.renderAgentUserInputCard(c, t, p, tones, tx, blk, pv, sv, st, activeReq, disableMotion, false)
+			a.renderAgentUserInputCard(c, agentUserInputCardArgs{
+				t: t, p: p, tones: tones, tx: tx,
+				blk: blk, pv: pv, sv: sv, st: st,
+				req: activeReq, disableMotion: disableMotion,
+			})
 		})
 	})
 
@@ -527,11 +536,9 @@ func (a *app) renderUserInputCardFooter(c *ui.Context, qc *agentUserInputQuestio
 	})
 }
 
-func (a *app) renderAgentUserInputCard(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, sv *agentSessionView, st *agentDeckUIState,
-	req agentsvc.PendingRequest, disableMotion, closing bool,
-) {
+func (a *app) renderAgentUserInputCard(c *ui.Context, args agentUserInputCardArgs) {
+	t, p, tones, tx, blk, pv, sv, st, req, disableMotion, closing :=
+		args.t, args.p, args.tones, args.tx, args.blk, args.pv, args.sv, args.st, args.req, args.disableMotion, args.closing
 	if pv.reqDeck.reqQuestionIdx < 0 {
 		pv.reqDeck.reqQuestionIdx = 0
 	} else if pv.reqDeck.reqQuestionIdx >= len(req.Questions) {

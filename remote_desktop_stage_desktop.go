@@ -5,10 +5,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongd"
 	"kong/locales"
-	"runtime"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // remoteDesktopDialog renders the remote desktop viewer inside the current
@@ -47,14 +45,15 @@ func (a *app) remoteDesktopDialog(c *ui.Context, p uiPalette) {
 // ---------------------------------------------------------------------------
 
 func (a *app) remoteDesktopEmbeddedStage(c *ui.Context, p uiPalette, tx locales.Messages, paneW float32, closePanel func(), popOut func()) {
-	a.remoteDesktopDesktopStageMode(c, p, tx, false, true, paneW, closePanel, popOut)
+	a.remoteDesktopDesktopStageMode(c, rdDesktopStageArgs{p: p, tx: tx, embedded: true, paneW: paneW, closePanel: closePanel, popOut: popOut})
 }
 
 func (a *app) remoteDesktopDesktopStage(c *ui.Context, p uiPalette, tx locales.Messages, nativeWindow bool, closePanel func()) {
-	a.remoteDesktopDesktopStageMode(c, p, tx, nativeWindow, false, 0, closePanel, nil)
+	a.remoteDesktopDesktopStageMode(c, rdDesktopStageArgs{p: p, tx: tx, nativeWindow: nativeWindow, closePanel: closePanel})
 }
 
-func (a *app) remoteDesktopDesktopStageMode(c *ui.Context, p uiPalette, tx locales.Messages, nativeWindow bool, embedded bool, paneW float32, closePanel func(), popOut func()) {
+func (a *app) remoteDesktopDesktopStageMode(c *ui.Context, args rdDesktopStageArgs) {
+	p, tx := args.p, args.tx
 	st := a.remoteDesktopState()
 	a.ensureRemoteDesktopDefaultViewMode(c)
 	ch := remoteDesktopChrome(p)
@@ -70,291 +69,43 @@ func (a *app) remoteDesktopDesktopStageMode(c *ui.Context, p uiPalette, tx local
 				a.invalidateAllWindows()
 				return
 			}
-			if !embedded && closePanel != nil {
-				closePanel()
+			if !args.embedded && args.closePanel != nil {
+				args.closePanel()
 			}
 		})
 	}
 
-	leftInset := float32(12)
-	rightInset := float32(12)
-	barHeight := float32(40)
-	barGap := float32(7)
-	compact := embedded && (paneW <= 0 || paneW < 640)
-	if embedded {
-		leftInset = 8
-		rightInset = 8
-		barHeight = 36
-		barGap = 5
-	} else if nativeWindow && !a.isRemoteDesktopFullScreen() {
+	leftInset, rightInset, barHeight, barGap := float32(12), float32(12), float32(40), float32(7)
+	compact := args.embedded && (args.paneW <= 0 || args.paneW < 640)
+	if args.embedded {
+		leftInset, rightInset, barHeight, barGap = 8, 8, 36, 5
+	} else if args.nativeWindow && !a.isRemoteDesktopFullScreen() {
 		leftInset = 78 // Clear macOS traffic lights cleanly.
 	}
 
 	ui.Column(c.Key("rd-desktop-root")).Fill().Background(ch.stageBg).Gap(0).Children(func() {
-		// 1. Single unified dark chrome bar ABOVE the video so y=0 of the
-		// remote Mac's Menu Bar is 100% reachable and never occluded.
 		var infoAnchor, targetAnchor, clipAnchor, cmdAnchor ui.Element
 		var hasInfoAnchor, hasTargetAnchor, hasClipAnchor, hasCmdAnchor bool
 		hdr := ui.Row(c.Key("rd-desktop-bar")).FillWidth().Height(barHeight).Shrink(0).
 			Padding(0, rightInset, 0, leftInset).Gap(barGap).AlignItems(ui.Center).
 			Background(ch.barBg).BorderWidth(0, 0, 0.5, 0).BorderColor(ch.pillBorder)
 		hdr.Children(func() {
-			// Host & live telemetry pill (opens Connection & Quality popover).
-			dotColor := ch.fgFaint
-			switch {
-			case controlling:
-				dotColor = ch.emerald
-			case st.phase == remoteDesktopStreaming:
-				dotColor = ch.info
-			case st.phase == remoteDesktopConnecting:
-				dotColor = ch.amber
-			case st.phase == remoteDesktopError || st.phase == remoteDesktopPermissionNeeded || st.phase == remoteDesktopRemoteDisabled:
-				dotColor = ch.danger
-			}
-			hostTitle := st.label
-			if hostTitle == "" {
-				hostTitle = tx.RemoteDesktopTitle()
-			}
-			infoAnchor = ui.ButtonBase(c.Key("rd-info-btn")).
-				Height(26).Padding(0, 9).Radius(13).Center().Shrink(1).MinWidth(0).
-				Background(ch.pillBg).Border(0.5, ch.pillBorder).
-				Label(tx.RemoteDesktopConnectionInfo()).Tooltip(tx.RemoteDesktopConnectionInfo()).
-				AccessSelected(st.menusA.infoMenuOpen)
-			hasInfoAnchor = true
-			if st.menusA.infoMenuOpen || infoAnchor.Hovered() {
-				infoAnchor.Background(ch.pillHover)
-			}
-			hostMaxW := float32(180)
-			if compact {
-				hostMaxW = 104
-			}
-			infoAnchor.Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(7, 7).Radius(3.5).Background(dotColor).Shrink(0)
-					ui.Text(c, hostTitle).FontSize(12.5).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().MaxWidth(hostMaxW).Ellipsis("…")
-					if !compact && st.phase == remoteDesktopStreaming {
-						fps := st.decoder.measuredFPS
-						if fps <= 0 && (st.decoder.hasDecodedFrame || st.stream == nil) {
-							fps = st.decoder.streamFPS
-						}
-						shortMeta := ""
-						if st.codec != "" && fps > 0 {
-							shortMeta = fmt.Sprintf("%s %dfps", strings.ToUpper(string(st.codec)), fps)
-						} else if st.codec != "" {
-							shortMeta = strings.ToUpper(string(st.codec))
-						} else if fps > 0 {
-							shortMeta = fmt.Sprintf("%dfps", fps)
-						}
-						if shortMeta != "" {
-							ui.Text(c, "· "+shortMeta).FontSize(11).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
-						}
-					} else if !compact && st.phase == remoteDesktopConnecting {
-						ui.Text(c, "· "+tx.RemoteDesktopConnecting()).FontSize(11).TextColor(ch.amber).SingleLine().MaxWidth(150).Ellipsis("…")
-					}
-					wsChevronDownIcon.standardView(c, ch.fgMuted).Shrink(0)
-				})
-			})
-			infoAnchor.OnClick(func() {
-				next := !st.menusA.infoMenuOpen
-				st.closeMenus()
-				st.menusA.infoMenuOpen = next
-				a.invalidateAllWindows()
-			})
+			infoAnchor, hasInfoAnchor, targetAnchor, hasTargetAnchor = a.renderRDDesktopInfoAndTarget(c, ch, st, tx, compact, controlling)
 
-			// Single compact Display/Window dropdown pill (never dumps 20 wrapped buttons).
-			if (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) && (len(st.displays) > 0 || len(st.windows) > 0) {
-				targetLbl := a.remoteDesktopActiveTargetLabel(tx)
-				targetMaxW := float32(210)
-				if compact {
-					targetMaxW = 116
-				}
-				targetAnchor = ui.ButtonBase(c.Key("rd-target-btn")).
-					Height(26).MaxWidth(targetMaxW).Padding(0, 9).Radius(13).Center().Shrink(1).MinWidth(0).
-					Background(ch.pillBg).Border(0.5, ch.pillBorder).
-					Label(tx.RemoteDesktopSwitchTarget()).Tooltip(tx.RemoteDesktopSwitchTarget()).
-					AccessSelected(st.menusA.targetMenuOpen)
-				hasTargetAnchor = true
-				if st.menusA.targetMenuOpen || targetAnchor.Hovered() {
-					targetAnchor.Background(ch.pillHover)
-				}
-				targetAnchor.Children(func() {
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-						rdTargetIcon.standardView(c, ch.fgMuted).Shrink(0)
-						ui.Text(c, targetLbl).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
-						wsChevronDownIcon.standardView(c, ch.fgMuted).Shrink(0)
-					})
-				})
-				targetAnchor.OnClick(func() {
-					next := !st.menusA.targetMenuOpen
-					st.closeMenus()
-					st.menusA.targetMenuOpen = next
-					a.invalidateAllWindows()
-				})
-			}
-
-			// Draggable middle spacer.
 			spacerMinW := float32(12)
-			if embedded {
+			if args.embedded {
 				spacerMinW = 4
 			}
 			spacer := ui.Box(c).Grow(1).FillHeight().MinWidth(spacerMinW)
-			if nativeWindow {
+			if args.nativeWindow {
 				spacer.DragWindow()
 			}
 
-			// Right-side clean native Screen Sharing action cluster.
 			renderStreamActions := func() {
-				// 1. Control / View-only status toggle pill.
-				if st.target.Kind == "window" {
-					ui.Box(c).Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
-						Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
-						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-							rdEyeIcon.standardView(c, ch.fgMuted)
-							ui.Text(c, tx.RemoteDesktopViewOnly()).FontSize(11.5).FontWeight(500).TextColor(ch.fgMuted).SingleLine()
-						})
-					})
-				} else if st.leaseID != "" {
-					relBtn := ui.ButtonBase(c.Key("remote-desktop-release")).
-						Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
-						Background(ch.emeraldBg).Border(0.5, ch.emeraldRim).
-						Label(tx.RemoteDesktopRelease()).Tooltip(tx.RemoteDesktopRelease())
-					if relBtn.Hovered() {
-						relBtn.Background(ch.dangerBg).Border(0.5, ch.dangerBorder)
-					}
-					relBtn.Children(func() {
-						fg := ch.emerald
-						lbl := tx.RemoteDesktopControlling()
-						if relBtn.Hovered() {
-							fg = ch.danger
-							lbl = tx.RemoteDesktopRelease()
-						}
-						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(6, 6).Radius(3).Background(fg).Shrink(0)
-							ui.Text(c, lbl).FontSize(11.5).FontWeight(600).TextColor(fg).SingleLine()
-						})
-					})
-					relBtn.OnClick(func() { a.remoteDesktopReleaseControl() })
-				} else {
-					acqBtn := ui.ButtonBase(c.Key("remote-desktop-acquire")).
-						Height(26).Padding(0, 11).Radius(13).Center().Shrink(0).
-						Background(ch.accent).Label(tx.RemoteDesktopAcquire()).Tooltip(tx.RemoteDesktopAcquire()).
-						Disabled(st.busy || st.sessionID == "")
-					acqBtn.Children(func() {
-						ui.Text(c, tx.RemoteDesktopAcquire()).FontSize(11.5).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-					})
-					acqBtn.OnClick(func() { a.remoteDesktopAcquireControl() })
-				}
-
-				// 2. Scale button (Fit <-> Actual Size 1:1 + fine zoom pill when zoomed).
-				if !a.isRDToolbarItemHidden("scale") {
-					if st.zoom > 1.01 {
-						pct := strconv.Itoa(int(st.zoom*100 + 0.5))
-						ui.Row(c).Height(26).Radius(13).Background(ch.pillBg).Border(0.5, ch.pillBorder).
-							AlignItems(ui.Center).Shrink(0).Clip().Children(func() {
-							zOut := ui.ButtonBase(c.Key("rd-zoom-out")).Size(24, 26).Center().Label(tx.RemoteDesktopZoomOut()).Tooltip(tx.RemoteDesktopZoomOut())
-							if zOut.Hovered() {
-								zOut.Background(ch.pillHover)
-							}
-							zOut.Children(func() { rdZoomOutIcon.standardView(c, ch.fgPrimary) })
-							zOut.OnClick(func() { a.remoteDesktopStepZoom(-0.25) })
-
-							zReset := ui.ButtonBase(c.Key("remote-desktop-reset-zoom")).Height(26).Padding(0, 7).Center().
-								Label(tx.RemoteDesktopResetZoom(pct)).Tooltip(tx.RemoteDesktopFitWindow())
-							if zReset.Hovered() {
-								zReset.Background(ch.pillHover)
-							}
-							zReset.Children(func() {
-								ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-									rdScaleFitIcon.standardView(c, ch.fgMuted)
-									ui.Text(c, pct+"%").FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
-								})
-							})
-							zReset.OnClick(func() { a.remoteDesktopToggleScale() })
-
-							zIn := ui.ButtonBase(c.Key("rd-zoom-in")).Size(24, 26).Center().Label(tx.RemoteDesktopZoomIn()).Tooltip(tx.RemoteDesktopZoomIn()).Disabled(st.zoom >= 3.99)
-							if zIn.Hovered() {
-								zIn.Background(ch.pillHover)
-							}
-							zIn.Children(func() { rdZoomInIcon.standardView(c, ch.fgPrimary) })
-							zIn.OnClick(func() { a.remoteDesktopStepZoom(0.25) })
-						})
-					} else {
-						a.rdChromeIconBtn(c, "rd-scale-btn", ch, rdScaleActualIcon, tx.RemoteDesktopActualSize(), false, false, func() {
-							a.remoteDesktopToggleScale()
-						})
-					}
-				}
-
-				// 2b. Zoom Mode toggle (open-screen-sharing: drag to pan, double-click Fit<->2x, wheel to zoom).
-				if !a.isRDToolbarItemHidden("zoom_mode") {
-					a.rdChromeIconBtn(c, "rd-zoom-mode-btn", ch, rdZoomInIcon, tx.RemoteDesktopZoomMode(), st.viewportHUD.zoomMode, false, func() {
-						st.viewportHUD.zoomMode = !st.viewportHUD.zoomMode
-						a.syncRemoteDesktopNativeInteraction()
-						a.invalidateAllWindows()
-					})
-				}
-
-				// 2c. Pointer Lock toggle (macOS native CGAssociateMouseAndMouseCursorPosition + Ctrl+Option release).
-				if !a.isRDToolbarItemHidden("pointer_lock") && runtime.GOOS == "darwin" && controlling && st.target.Kind == "display" {
-					a.rdChromeIconBtn(c, "rd-pointer-lock-btn", ch, rdPointerLockIcon, tx.RemoteDesktopPointerLock(), st.viewportHUD.pointerLockDesired, false, func() {
-						st.viewportHUD.pointerLockDesired = !st.viewportHUD.pointerLockDesired
-						if st.viewportHUD.pointerLockDesired {
-							st.viewportHUD.zoomMode = false
-						}
-						a.syncRemoteDesktopNativeInteraction()
-						a.invalidateAllWindows()
-					})
-				}
-
-				// 2d. Real-time Remote System Audio toggle.
-				if !a.isRDToolbarItemHidden("audio") && st.target.Kind == "display" {
-					auIcon := rdAudioOffIcon
-					auTip := tx.RemoteDesktopAudioOff()
-					if st.avDisplay.audioEnabled {
-						auIcon = rdAudioOnIcon
-						auTip = tx.RemoteDesktopAudioOn()
-					}
-					a.rdChromeIconBtn(c, "rd-audio-btn", ch, auIcon, auTip, st.avDisplay.audioEnabled, false, func() {
-						a.remoteDesktopToggleAudio()
-					})
-				}
-
-				// 3. Unified Clipboard Popover button (Auto-sync toggle + Send / Receive).
-				if !a.isRDToolbarItemHidden("clipboard") {
-					clipAnchor = a.rdChromeIconBtn(c, "rd-clip-btn", ch, rdClipboardIcon, tx.RemoteDesktopClipboard(), st.menusA.clipMenuOpen, false, func() {
-						next := !st.menusA.clipMenuOpen
-						st.closeMenus()
-						st.menusA.clipMenuOpen = next
-						a.invalidateAllWindows()
-					})
-					hasClipAnchor = true
-				}
-
-				// 4. Mac Commands, IME & Quick Input Popover button (⌘).
-				if !a.isRDToolbarItemHidden("commands") {
-					cmdAnchor = a.rdChromeIconBtn(c, "rd-cmd-btn", ch, rdCommandIcon, tx.RemoteDesktopCommands(), st.menusA.cmdMenuOpen, false, func() {
-						next := !st.menusA.cmdMenuOpen
-						st.closeMenus()
-						st.menusA.cmdMenuOpen = next
-						a.invalidateAllWindows()
-					})
-					hasCmdAnchor = true
-				}
-
-				// 5. Toggleable Performance / Debug HUD (open-screen-sharing style).
-				if !a.isRDToolbarItemHidden("debug") {
-					a.rdChromeIconBtn(c, "rd-debug-hud-btn", ch, rdGaugeIcon, tx.RemoteDesktopDebugPanel(), st.unlockUI.showDebugHUD, false, func() {
-						st.unlockUI.showDebugHUD = !st.unlockUI.showDebugHUD
-						if st.unlockUI.showDebugHUD && st.stream != nil {
-							s := st.stream
-							go func() { _ = s.Ping(time.Now().UnixMicro()) }()
-						}
-						a.invalidateAllWindows()
-					})
-				}
+				clipAnchor, hasClipAnchor, cmdAnchor, hasCmdAnchor = a.renderRDDesktopStreamActions(c, ch, st, tx, controlling)
 			}
 			if st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady {
-				if embedded {
+				if args.embedded {
 					actScroll := ui.ScrollHorizontal(c.Key("rd-embedded-actions-scroll")).
 						FillHeight().Shrink(1).MinWidth(0).Gap(barGap).AlignItems(ui.Center).
 						TrackScroll(&st.connMeta.barScroll).ScrollbarAxes(false, false)
@@ -365,12 +116,7 @@ func (a *app) remoteDesktopDesktopStageMode(c *ui.Context, p uiPalette, tx local
 						}
 						ax, ay := absF(ev.DX), absF(ev.DY)
 						if ay > ax && ev.DY != 0 {
-							next := st.connMeta.barScroll.X + ev.DY
-							if next < 0 {
-								next = 0
-							} else if next > st.connMeta.barScroll.MaxX {
-								next = st.connMeta.barScroll.MaxX
-							}
+							next := max(float32(0), min(st.connMeta.barScroll.MaxX, st.connMeta.barScroll.X+ev.DY))
 							if next != st.connMeta.barScroll.X {
 								st.connMeta.barScroll.X = next
 								actScrollSvcs.Invalidate()
@@ -384,36 +130,9 @@ func (a *app) remoteDesktopDesktopStageMode(c *ui.Context, p uiPalette, tx local
 					renderStreamActions()
 				}
 			}
-
-			// 6. Native Fullscreen (+ Dock back to Right Panel) when in dedicated macOS window,
-			// Pop-out to separate window button when embedded in the Right Panel split pane,
-			// or close button in modal dialog.
-			if nativeWindow {
-				if a.remoteDesktopWorkspaceAnchorBlockID() != "" {
-					a.rdChromeIconBtn(c, "rd-dock-sidebar-btn", ch, wsChangesPanelIcon, tx.RemoteDesktopDockInSidebar(), false, false, func() {
-						a.dockRemoteDesktopToRightPanel()
-					})
-				}
-				fsIcon := rdFullScreenIcon
-				fsTip := tx.RemoteDesktopFullScreen()
-				if a.isRemoteDesktopFullScreen() {
-					fsIcon = rdExitFullIcon
-					fsTip = tx.RemoteDesktopExitFullScreen()
-				}
-				a.rdChromeIconBtn(c, "rd-fullscreen-btn", ch, fsIcon, fsTip, false, false, func() {
-					a.toggleRemoteDesktopFullScreen()
-				})
-			} else if embedded {
-				if popOut != nil {
-					a.rdChromeIconBtn(c, "rd-popout-btn", ch, externalOpenIcon, tx.RemoteDesktopPopOutWindow(), false, false, popOut)
-				}
-			} else {
-				// Close / Disconnect button only when embedded inside a dialog.
-				a.rdChromeIconBtn(c, "remote-desktop-close", ch, closeIcon, tx.RemoteDesktopClose(), false, true, closePanel)
-			}
+			a.renderRDDesktopWindowButtons(c, args, ch)
 		})
 
-		// Anchored crisp dark popovers for Info/Quality, Display/Window, Clipboard, and Mac Commands.
 		if hasInfoAnchor {
 			a.renderDesktopInfoPopover(c, ch, tx, infoAnchor)
 		}
@@ -427,16 +146,27 @@ func (a *app) remoteDesktopDesktopStageMode(c *ui.Context, p uiPalette, tx local
 			a.renderDesktopCommandsPopover(c, ch, tx, cmdAnchor)
 		}
 
-		// 2. Main edge-to-edge stage (95%+ of the entire window!).
 		ui.Box(c.Key("rd-desktop-stage-wrap")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			a.renderDesktopMainStage(c, p, ch, tx, closePanel)
+			a.renderDesktopMainStage(c, p, ch, tx, args.closePanel)
 			a.renderRDLockScreenBanner(c, ch, tx, 14)
 		})
 		a.renderRDUnlockModal(c, p, ch, tx)
 	})
 }
 
-func (a *app) rdChromeIconBtn(c *ui.Context, key string, ch rdChromePalette, icon iconRef, tip string, active, dangerHover bool, onClick func()) ui.Element {
+type rdChromeIconBtnOpts struct {
+	key         string
+	ch          rdChromePalette
+	icon        iconRef
+	tip         string
+	active      bool
+	dangerHover bool
+	onClick     func()
+}
+
+func (a *app) rdChromeIconBtn(c *ui.Context, o rdChromeIconBtnOpts) ui.Element {
+	key, ch, icon, tip, active, dangerHover, onClick :=
+		o.key, o.ch, o.icon, o.tip, o.active, o.dangerHover, o.onClick
 	btn := ui.ButtonBase(c.Key(key)).Size(28, 28).Radius(7).Center().Shrink(0).
 		Label(tip).Tooltip(tip).AccessSelected(active)
 	fg := ch.fgMuted
@@ -709,10 +439,10 @@ func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx l
 									vdSub = fmt.Sprintf("%d×%d", st.avDisplay.virtualDisplayW, st.avDisplay.virtualDisplayH)
 								}
 							}
-							a.rdTargetRow(c, "rd-virtual-display-toggle", ch, vdLabel, vdSub, st.avDisplay.virtualDisplayOn, st.busy, func() {
+							a.rdTargetRow(c, rdTargetRowOpts{key: "rd-virtual-display-toggle", ch: ch, title: vdLabel, subtitle: vdSub, selected: st.avDisplay.virtualDisplayOn, disabled: st.busy, onClick: func() {
 								st.menusA.targetMenuOpen = false
 								a.remoteDesktopToggleVirtualDisplay()
-							})
+							}})
 						}
 						for _, d := range st.displays {
 							disp := d
@@ -725,10 +455,10 @@ func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx l
 								sub = fmt.Sprintf("%d×%d", disp.Width, disp.Height)
 							}
 							selected := st.target.Kind == "display" && st.target.DisplayID == disp.ID
-							a.rdTargetRow(c, "remote-desktop-display-"+itoa(uint64(disp.ID)), ch, name, sub, selected, st.busy, func() {
+							a.rdTargetRow(c, rdTargetRowOpts{key: "remote-desktop-display-" + itoa(uint64(disp.ID)), ch: ch, title: name, subtitle: sub, selected: selected, disabled: st.busy, onClick: func() {
 								st.menusA.targetMenuOpen = false
 								a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: disp.ID}, false)
-							})
+							}})
 						}
 					}
 					if st.target.Kind == "display" && len(st.displayModes) > 0 && st.leaseID != "" {
@@ -760,10 +490,10 @@ func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx l
 								}
 								sub += fmt.Sprintf("%.0fHz", mode.RefreshRate)
 							}
-							a.rdTargetRow(c, fmt.Sprintf("rd-res-mode-%d", idx), ch, lbl, sub, mode.Current, st.busy, func() {
+							a.rdTargetRow(c, rdTargetRowOpts{key: fmt.Sprintf("rd-res-mode-%d", idx), ch: ch, title: lbl, subtitle: sub, selected: mode.Current, disabled: st.busy, onClick: func() {
 								st.menusA.targetMenuOpen = false
 								a.remoteDesktopSetDisplayMode(st.target.DisplayID, mode.Width, mode.Height, mode.HiDPI)
-							})
+							}})
 						}
 					}
 					if len(st.windows) > 0 {
@@ -786,16 +516,22 @@ func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx l
 							spot, spotDisp := rdWindowSpot(win, st.displays, st.target.DisplayID)
 							spotLabel := rdWindowSpotLabel(tx, spot, spotDisp)
 							brought := st.appStage.desktopBroughtWinIDs[win.ID]
-							a.rdDesktopWindowRow(c, "remote-desktop-window-"+itoa(uint64(win.ID)), ch, tx, name, spotLabel, selected, st.busy, canBring, brought, spot == rdSpotOnThisDisplay, func() {
-								st.menusA.targetMenuOpen = false
-								a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
-							}, func() {
-								st.menusA.targetMenuOpen = false
-								if brought {
-									a.remoteDesktopPutBackDesktopWindow(win)
-								} else {
-									a.remoteDesktopBringDesktopWindow(win, st.target.DisplayID)
-								}
+							a.rdDesktopWindowRow(c, rdDesktopWindowRowOpts{
+								key: "remote-desktop-window-" + itoa(uint64(win.ID)), ch: ch, tx: tx,
+								title: name, spotLabel: spotLabel, selected: selected, disabled: st.busy,
+								canBring: canBring, brought: brought, onThisDisplay: spot == rdSpotOnThisDisplay,
+								onViewOnly: func() {
+									st.menusA.targetMenuOpen = false
+									a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
+								},
+								onBringOrPutBack: func() {
+									st.menusA.targetMenuOpen = false
+									if brought {
+										a.remoteDesktopPutBackDesktopWindow(win)
+									} else {
+										a.remoteDesktopBringDesktopWindow(win, st.target.DisplayID)
+									}
+								},
 							})
 						}
 					}
@@ -815,7 +551,19 @@ func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx l
 	})
 }
 
-func (a *app) rdTargetRow(c *ui.Context, key string, ch rdChromePalette, title, subtitle string, selected, disabled bool, onClick func()) {
+type rdTargetRowOpts struct {
+	key      string
+	ch       rdChromePalette
+	title    string
+	subtitle string
+	selected bool
+	disabled bool
+	onClick  func()
+}
+
+func (a *app) rdTargetRow(c *ui.Context, o rdTargetRowOpts) {
+	key, ch, title, subtitle, selected, disabled, onClick :=
+		o.key, o.ch, o.title, o.subtitle, o.selected, o.disabled, o.onClick
 	btn := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(34).Padding(6, 8).Radius(8).
 		AlignItems(ui.Center).Label(title).Disabled(disabled).AccessSelected(selected)
 	if selected {

@@ -17,6 +17,7 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 			return
 		}
 		sv.lastSeq = ev.Seq
+		sv.hydration.diskCacheOnly = false
 	}
 	sv.cacheDirty = true
 	if agentModelStepKind(ev.Status) && (ev.Type == "item_started" || ev.Type == "item_completed") {
@@ -44,12 +45,13 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		a.applyAgentTurnCompletedEvent(sv, ev)
 	case "thread_name_updated":
 		if ev.Title != "" {
-			for i := range a.agent.index.Sessions {
-				if a.agent.index.Sessions[i].ID == ev.SessionID {
-					a.agent.index.Sessions[i].Title = ev.Title
-					break
+			a.mutateAgentIndexSession(ev.SessionID, func(s *agentsvc.Session) bool {
+				if s.Title == ev.Title {
+					return false
 				}
-			}
+				s.Title = ev.Title
+				return true
+			})
 		}
 	case "error":
 		a.applyAgentErrorEvent(sv, ev)
@@ -110,6 +112,10 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentsvc.
 		if sv.rewindInFlight > 0 {
 			return true
 		}
+		a.agentRehydrateSessionWithReset(ev.SessionID, true)
+		return true
+	case "session_history_refreshed":
+		sv.promptSuggestion = nil
 		a.agentRehydrateSessionWithReset(ev.SessionID, true)
 		return true
 	case "thread_goal_updated":

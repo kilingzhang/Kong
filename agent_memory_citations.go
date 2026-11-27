@@ -69,7 +69,9 @@ func (a *app) readAgentMemorySources(card *agentMemoryCitationCard, serverID str
 	}()
 }
 
-func (a *app) renderAgentMemoryCitations(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, blockID, projectRoot, itemKey string, count int, cit *agentsvc.MemoryCitationMeta) {
+func (a *app) renderAgentMemoryCitations(c *ui.Context, args agentMemoryCiteArgs) {
+	t, p, tones, tx, blockID, projectRoot, itemKey, count, cit :=
+		args.t, args.p, args.tones, args.tx, args.blockID, args.projectRoot, args.itemKey, args.count, args.cit
 	touch := usesTouchControls(c)
 	disableMotion := a.pillMotionDisabled(c)
 	citH := float32(20)
@@ -173,7 +175,10 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, t *ui.Theme, p uiPalette
 				}
 				ui.Text(c, tx.AgentMemoryCitationSessions()).FontSize(hdrFont).FontWeight(600).TextColor(hdrColor).Margin(hdrPad, 4, 0, 4)
 				for i, threadID := range cit.ThreadIDs {
-					a.renderAgentMemorySession(c.Key("memory-session-"+strconv.Itoa(i)), p, surf, tones, tx, blockID, serverID, card, threadID, sheet)
+					a.renderAgentMemorySession(c.Key("memory-session-"+strconv.Itoa(i)), agentMemoryCiteArgs{
+						p: p, surf: surf, tones: tones, tx: tx,
+						blockID: blockID, serverID: serverID, card: card, threadID: threadID, sheet: sheet,
+					})
 				}
 			}
 		})
@@ -301,7 +306,9 @@ func (a *app) renderAgentMemoryFile(c *ui.Context, args agentMemoryFileArgs) {
 	})
 }
 
-func (a *app) renderAgentMemorySession(c *ui.Context, p uiPalette, surf agentSurfaceSpec, tones agentTones, tx locales.Messages, blockID, serverID string, card *agentMemoryCitationCard, threadID string, sheet bool) {
+func (a *app) renderAgentMemorySession(c *ui.Context, args agentMemoryCiteArgs) {
+	p, surf, tones, tx, blockID, serverID, card, threadID, sheet :=
+		args.p, args.surf, args.tones, args.tx, args.blockID, args.serverID, args.card, args.threadID, args.sheet
 	sessTitleSize := float32(11)
 	sessSubSize := float32(10)
 	if sheet {

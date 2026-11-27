@@ -5,7 +5,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"kong/internal/agentsvc"
-	"kong/locales"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -92,11 +91,9 @@ func agentReadActionMeta(projectRoot string, item *agentRenderItem, act *agentsv
 	return rawPath, rel, langName, lang
 }
 
-func (a *app) prepareAgentReadCard(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, ct agentCardPalette, tx locales.Messages,
-	blockID, projectRoot string, item *agentRenderItem,
-	act *agentsvc.CommandActionMeta, _ bool,
-) agentToolCardPrep {
+func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+	t, p, tones, tx, blockID, projectRoot, item, act :=
+		args.t, args.p, args.tones, args.tx, args.blockID, args.projectRoot, args.item, args.primaryAct
 	rawPath, rel, _, lang := agentReadActionMeta(projectRoot, item, act)
 	cmd := strings.TrimSpace(agentsvc.UnwrapShellCommand(item.Command))
 	rawLines := agentSplitLines(item.Output)
@@ -237,11 +234,9 @@ func (a *app) prepareAgentReadCard(
 
 // ---- List Files Card ----
 
-func (a *app) prepareAgentListFilesCard(
-	c *ui.Context, p uiPalette, tones agentTones, _ agentCardPalette, tx locales.Messages,
-	blockID, projectRoot string, item *agentRenderItem,
-	act *agentsvc.CommandActionMeta, _ bool,
-) agentToolCardPrep {
+func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+	p, tones, tx, blockID, projectRoot, item, act :=
+		args.p, args.tones, args.tx, args.blockID, args.projectRoot, args.item, args.primaryAct
 	baseRaw := ""
 	if act != nil {
 		baseRaw = strings.TrimSpace(act.Path)
@@ -387,10 +382,9 @@ func formatAgentShellPromptDir(projectRoot, itemCwd string) string {
 	return dir
 }
 
-func (a *app) prepareAgentShellCard(
-	c *ui.Context, p uiPalette, tones agentTones, ct agentCardPalette, tx locales.Messages,
-	sv *agentSessionView, projectRoot string, item *agentRenderItem, failed, cardHovered, _ bool,
-) agentToolCardPrep {
+func (a *app) prepareAgentShellCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+	p, tones, tx, sv, projectRoot, item, failed, cardHovered :=
+		args.p, args.tones, args.tx, args.sv, args.projectRoot, args.item, args.failed, args.cardHovered
 	cmd := strings.TrimSpace(agentsvc.UnwrapShellCommand(item.Command))
 	lines := agentSplitLines(item.Output)
 	promptDir := formatAgentShellPromptDir(projectRoot, item.Cwd)

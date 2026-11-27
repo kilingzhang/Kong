@@ -24,7 +24,6 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	a.prefs.Interface.FavoriteModels = []string{
 		"codex:local-codex-model",
 		"claude:local-claude-model",
-		"claude:dev-claude-model",
 	}
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.BaseURL = "https://local-translate.example/v1"
@@ -32,6 +31,12 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	a.gw.mu.Lock()
 	a.gw.nodeConfigs[localServerID] = kongd.NodeConfig{
 		Version: 2,
+		Integrations: kongd.NodeIntegrationsConfig{
+			FavoriteModels: []string{
+				"codex:local-codex-model",
+				"claude:local-claude-model",
+			},
+		},
 		Translation: kongd.NodeTranslationServiceConfig{
 			Enabled: true,
 			BaseURL: "https://local-translate.example/v1",
@@ -40,6 +45,11 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	}
 	a.gw.nodeConfigs["dev-host"] = kongd.NodeConfig{
 		Version: 2,
+		Integrations: kongd.NodeIntegrationsConfig{
+			FavoriteModels: []string{
+				"claude:dev-claude-model",
+			},
+		},
 		Translation: kongd.NodeTranslationServiceConfig{
 			Enabled: true,
 			BaseURL: "https://dev-translate.example/v1",
@@ -253,18 +263,21 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 		t.Fatalf("local favorites leaked into dev-host scheduled task model picker, texts=%v", tt.Texts())
 	}
 
-	// Toggling a favorite in dev-host's editor removes it from the shared MeshProfile favorites
-	// without leaking local models into dev-host's filtered view.
+	// Toggling a favorite in dev-host's editor removes it from dev-host's per-node NodeConfig
+	// without touching local's NodeConfig or leaking local models into dev-host's filtered view.
 	a.settings.schedTasks.editorUI.pickerScope = agentsvc.EngineClaude
 	a.settings.schedTasks.editorUI.pickerFavOnly = false
 	tt.Frame()
 	if star, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentModelFavoriteRemove()); ok {
 		tt.ClickAt(star.Bounds.X+star.Bounds.W/2, star.Bounds.Y+star.Bounds.H/2)
 		tt.Frame()
-		for _, fav := range a.prefs.Interface.FavoriteModels {
+		for _, fav := range a.favoriteModelsForServer("dev-host") {
 			if fav == "claude:dev-claude-model" {
-				t.Fatalf("expected claude:dev-claude-model removed from favorites, got %v", a.prefs.Interface.FavoriteModels)
+				t.Fatalf("expected claude:dev-claude-model removed from dev-host favorites, got %v", a.favoriteModelsForServer("dev-host"))
 			}
+		}
+		if len(a.favoriteModelsForServer(localServerID)) != 2 {
+			t.Fatalf("toggling dev-host favorite mutated local favorites: %v", a.favoriteModelsForServer(localServerID))
 		}
 	}
 	_ = devSt
@@ -532,21 +545,33 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 		Installed: false,
 	})
 
-	// 1. Favorites on dev-host must filter out Mac-only ghost models (codex:local-codex-model,
-	//    antigravity:mac-only-agy) while keeping models that actually exist on dev-host.
-	a.prefs.Interface.FavoriteModels = []string{
+	// 1. Favorites on dev-host read dev-host's per-node NodeConfig only, filtering out
+	//    stale/Mac-only models while never showing local-only favorites.
+	a.gw.mu.Lock()
+	localNC := a.gw.nodeConfigs[localServerID]
+	localNC.Integrations.FavoriteModels = []string{
 		"codex:local-codex-model",
+		"codex:__default__",
+		"claude:local-claude-model",
+		"antigravity:mac-only-agy",
+		"orchestration:orchestrator",
+	}
+	a.gw.nodeConfigs[localServerID] = localNC
+	devNC := a.gw.nodeConfigs["dev-host"]
+	devNC.Integrations.FavoriteModels = []string{
 		"codex:dev-codex-model",
 		"claude:dev-claude-model",
 		"antigravity:mac-only-agy",
 	}
+	a.gw.nodeConfigs["dev-host"] = devNC
+	a.gw.mu.Unlock()
 	favs := a.favoriteComposerModelRows(a.msg(), "dev-host", true, agentsvc.EngineCodex)
 	if len(favs) != 2 {
 		t.Fatalf("dev-host favorites = %+v, want 2 valid dev-host models only", favs)
 	}
 	for _, fr := range favs {
-		if fr.Value == "local-codex-model" || fr.Value == "mac-only-agy" {
-			t.Fatalf("ghost Mac-only model leaked into dev-host favorites: %+v", fr)
+		if fr.Value == "local-codex-model" || fr.Value == "mac-only-agy" || fr.Value == "" || fr.Value == "orchestrator" {
+			t.Fatalf("ghost/local model leaked into dev-host favorites: %+v", fr)
 		}
 	}
 
@@ -602,4 +627,140 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	if len(a.agent.providerStat.daemon.Models) != 1 || a.agent.providerStat.daemon.Models[0].Model != "local-codex-model" {
 		t.Fatalf("remote provider_status_changed clobbered local Codex models: %+v", a.agent.providerStat.daemon.Models)
 	}
+}
+
+func TestRemoteMachineSwitchUpdatesModelPickerAgentsFavoritesAndEmptyStates(t *testing.T) {
+	a, _ := seedTwoMachineSettingsApp(t)
+	a.agent.providerStat.antigravityLoaded = true
+	a.agent.providerStat.antigravity = agentsvc.AntigravityStatus{
+		Installed:  true,
+		BinaryPath: "/usr/local/bin/agy",
+		Account:    agentsvc.AccountStatus{SignedIn: true, AccountLabel: "mac@example.com"},
+		Models: []agentsvc.ModelOption{
+			{Model: "gemini-4-carbon", DisplayName: "Gemini 4 Carbon", IsDefault: true},
+		},
+	}
+	a.gw.mu.Lock()
+	localNC := a.gw.nodeConfigs[localServerID]
+	localNC.Integrations.FavoriteModels = []string{
+		"antigravity:gemini-4-carbon",
+		"codex:local-codex-model",
+		"codex:__default__",
+		"orchestration:orchestrator",
+	}
+	a.gw.nodeConfigs[localServerID] = localNC
+	devNC := a.gw.nodeConfigs["dev-host"]
+	devNC.Integrations.FavoriteModels = []string{
+		"codex:dev-codex-model",
+	}
+	a.gw.nodeConfigs["dev-host"] = devNC
+	a.gw.mu.Unlock()
+	a.prefs.Interface.FavoriteModels = append([]string(nil), localNC.Integrations.FavoriteModels...)
+
+	// 1. Before dev-host catalogs finish loading, switching to @dev-host/proj-dev must NOT
+	//    leak local Mac favorites or show uninstalled Antigravity.
+	a.gw.mu.Lock()
+	devNode := a.gw.nodes["dev-host"]
+	devNode.providers = meshNodeProviderSnapshots{}
+	a.gw.mu.Unlock()
+	a.ensureExtCLIMaps()
+	a.agent.binExtB.extBinariesServerLoaded["dev-host"] = true
+
+	remoteProjID := qualifyServerEntityID("dev-host", "proj-dev")
+	wl := a.ensureLayout()
+	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	pv := a.agent.ensurePaneView(blk.ID)
+
+	a.agentSelectProjectForPane(blk.ID, "proj-local")
+	pv.pickerUI.modelPickerOpen = true
+	pv.pickerUI.modelListOpen = true
+	pv.pickerUI.modelPickerScope = agentsvc.EngineAntigravity
+
+	a.agentSelectProjectForPane(blk.ID, remoteProjID)
+	if pv.pickerUI.modelPickerScope != "" {
+		t.Fatalf("expected project switch to clear stale modelPickerScope, got %q", pv.pickerUI.modelPickerScope)
+	}
+	if preFavs := a.favoriteComposerModelRows(a.msg(), "dev-host", true, agentsvc.EngineCodex); len(preFavs) != 0 {
+		t.Fatalf("expected 0 favorites before dev-host catalogs load, got %+v", preFavs)
+	}
+	for _, ag := range a.availableComposerAgents(a.msg(), "dev-host") {
+		if ag.ID == agentsvc.EngineAntigravity {
+			t.Fatalf("unexpected uninstalled Antigravity on dev-host before status load")
+		}
+	}
+
+	// 2. Load dev-host status: Codex ready, Antigravity NOT installed, Claude installed but signed out.
+	a.applyCodexStatus("dev-host", agentsvc.DaemonStatus{
+		Running:   true,
+		CodexPath: "/srv/bin/codex-dev",
+		Models: []agentsvc.ModelOption{
+			{Model: "dev-codex-model", DisplayName: "Dev Codex Model", IsDefault: true, SupportedEfforts: []string{"low", "high"}},
+		},
+	})
+	a.applyAntigravityStatus("dev-host", agentsvc.AntigravityStatus{Installed: false})
+	a.applyClaudeStatus("dev-host", agentsvc.ClaudeStatus{
+		Installed:  true,
+		BinaryPath: "/srv/bin/claude",
+		AuthStatus: agentsvc.ClaudeAuthStatusUnauthenticated,
+		Account:    agentsvc.AccountStatus{SignedIn: false},
+	})
+
+	// Switching from local Mac (scope="antigravity") to @dev-host/proj-dev resets scope and hides Antigravity.
+	a.agentSelectProjectForPane(blk.ID, "proj-local")
+	pv.pickerUI.modelPickerOpen = true
+	pv.pickerUI.modelListOpen = true
+	pv.pickerUI.modelPickerScope = agentsvc.EngineAntigravity
+	a.agentSelectProjectForPane(blk.ID, remoteProjID)
+
+	tt := newTester(t, a)
+	tt.SetSize(1120, 760)
+	tt.SetDark(true)
+	tt.SetVibrancy(false)
+	tt.Frame()
+
+	if tt.HasText("Antigravity") {
+		t.Fatalf("expected uninstalled Antigravity absent from dev-host picker rail, texts=%v", tt.Texts())
+	}
+
+	// 3. Favorites on dev-host must show ONLY Dev Codex Model (even while SWR daemonLoading is true).
+	a.gw.mu.Lock()
+	a.gw.nodes["dev-host"].providers.daemonLoading = true
+	a.gw.mu.Unlock()
+	favRail, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentModelFavorites())
+	if !ok {
+		t.Fatalf("missing Favorites button in dev-host picker rail, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(favRail.Bounds.X+favRail.Bounds.W/2, favRail.Bounds.Y+favRail.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText("Dev Codex Model") {
+		t.Fatalf("expected Dev Codex Model in dev-host Favorites, texts=%v", tt.Texts())
+	}
+	if tt.HasText("Local Codex Model") || tt.HasText("Gemini 4 Carbon") {
+		t.Fatalf("local Mac favorite leaked into dev-host Favorites, texts=%v", tt.Texts())
+	}
+	maybeWriteRenderSnapshot(t, "remote-picker-favorites-dark.png", tt)
+
+	// 4. Clicking signed-out Claude Code renders ClaudeStatusAuthRequired instead of a fake Default Model row.
+	claudeRail, ok := tt.AccessByRole(ui.RoleButton, a.msg().ComposerEngineClaude())
+	if !ok {
+		t.Fatalf("missing Claude Code rail button on dev-host, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(claudeRail.Bounds.X+claudeRail.Bounds.W/2, claudeRail.Bounds.Y+claudeRail.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText(a.msg().ClaudeStatusAuthRequired()) {
+		t.Fatalf("expected ClaudeStatusAuthRequired empty state for signed-out Claude on dev-host, texts=%v", tt.Texts())
+	}
+	if opt, ok := tt.AccessByRole(ui.RoleOption, a.msg().AgentModelDefault()); ok {
+		t.Fatalf("unexpected fake Default Model row %+v for signed-out Claude on dev-host, texts=%v", opt, tt.Texts())
+	}
+
+	// Capture Light zh-Hans snapshot on Favorites scope.
+	tt.ClickAt(favRail.Bounds.X+favRail.Bounds.W/2, favRail.Bounds.Y+favRail.Bounds.H/2)
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.SetDark(false)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleOption, "默认模型"); ok || !tt.HasText("收藏") || tt.HasText("Antigravity") {
+		t.Fatalf("unexpected zh-Hans remote picker state, texts=%v", tt.Texts())
+	}
+	maybeWriteRenderSnapshot(t, "remote-picker-favorites-light-zh.png", tt)
 }

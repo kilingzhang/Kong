@@ -43,7 +43,7 @@ func (a *app) handleMeshNodeEvent(serverID string, ev kongd.SequencedEvent) {
 				st = &meshNodeState{serverConnState: serverConnState{gen: 1, connected: true}}
 				a.gw.nodes[sid] = st
 			}
-			if qDelta.Revision > 0 && qDelta.Revision <= st.agentIndex.Revision {
+			if qDelta.Revision > 0 && (qDelta.Revision < st.agentIndex.Revision || (qDelta.Revision == st.agentIndex.Revision && !agentsvc.IndexDeltaHasChanges(qDelta))) {
 				stale = true
 			} else if next, ok := agentsvc.ApplyIndexDelta(st.agentIndex, qDelta); ok {
 				st.agentIndex = next

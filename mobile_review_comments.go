@@ -132,7 +132,33 @@ func (a *app) reviewCommentsForRow(scopeKey, filePath string, row agentDiffRow, 
 	return out
 }
 
-func (a *app) openDiffReviewCommentEditor(blockID, scopeKey, filePath string, line, maxLine int, side, snippet string, existing *diffReviewComment) {
+type diffReviewCommentEditorArgs struct {
+	blockID  string
+	scopeKey string
+	filePath string
+	line     int
+	maxLine  int
+	side     string
+	snippet  string
+	existing *diffReviewComment
+}
+
+type diffRowCommentsArgs struct {
+	p             uiPalette
+	tones         agentTones
+	tx            locales.Messages
+	blk           *UIBlock
+	scopeKey      string
+	filePath      string
+	maxLine       int
+	row           agentDiffRow
+	rendered      map[string]bool
+	disableMotion bool
+}
+
+func (a *app) openDiffReviewCommentEditor(args diffReviewCommentEditorArgs) {
+	blockID, scopeKey, filePath, line, maxLine, side, snippet, existing :=
+		args.blockID, args.scopeKey, args.filePath, args.line, args.maxLine, args.side, args.snippet, args.existing
 	st := &a.agent.mediaModals.reviewComments
 	st.editorOpen = true
 	st.editorBlockID = blockID
@@ -315,18 +341,9 @@ func diffReviewLineRangeLabel(start, end int) string {
 	return fmt.Sprintf("L%d", start)
 }
 
-func (a *app) renderDiffRowInlineComments(
-	c *ui.Context,
-	p uiPalette,
-	tones agentTones,
-	tx locales.Messages,
-	blk *UIBlock,
-	scopeKey, filePath string,
-	maxLine int,
-	row agentDiffRow,
-	rendered map[string]bool,
-	disableMotion bool,
-) {
+func (a *app) renderDiffRowInlineComments(c *ui.Context, args diffRowCommentsArgs) {
+	p, tx, blk, scopeKey, filePath, maxLine, row, rendered, disableMotion :=
+		args.p, args.tx, args.blk, args.scopeKey, args.filePath, args.maxLine, args.row, args.rendered, args.disableMotion
 	comments := a.reviewCommentsForRow(scopeKey, filePath, row, rendered)
 	if len(comments) == 0 {
 		return
@@ -348,7 +365,11 @@ func (a *app) renderDiffRowInlineComments(
 					editBtn.OnClick(func() {
 						a.touchHapticSelection(c)
 						copyItem := item
-						a.openDiffReviewCommentEditor(blk.ID, scopeKey, filePath, item.StartLine, maxLine, item.Side, item.Snippet, &copyItem)
+						a.openDiffReviewCommentEditor(diffReviewCommentEditorArgs{
+							blockID: blk.ID, scopeKey: scopeKey, filePath: filePath,
+							line: item.StartLine, maxLine: maxLine, side: item.Side,
+							snippet: item.Snippet, existing: &copyItem,
+						})
 					})
 					delBtn := ui.ButtonBase(c.Key("diff-rc-del-"+item.ID)).MinHeight(a.touchControlSize(c, 22)).
 						Padding(0, 7).Radius(6).Center().Label(tx.MobileOutboxCancel())

@@ -172,7 +172,20 @@ func (a *app) renderSnugPortraitRunningCards(c *ui.Context, sp rdAppModePalette,
 	})
 }
 
-func (a *app) renderSnugLandscapeLibrary(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, viewW, padTop, padRight, padBot, padLeft float32) {
+type rdSnugLibraryArgs struct {
+	sp       rdAppModePalette
+	tx       locales.Messages
+	st       *remoteDesktopState
+	viewW    float32
+	padTop   float32
+	padRight float32
+	padBot   float32
+	padLeft  float32
+}
+
+func (a *app) renderSnugLandscapeLibrary(c *ui.Context, args rdSnugLibraryArgs) {
+	sp, tx, st, viewW, padTop, padRight, padBot, padLeft :=
+		args.sp, args.tx, args.st, args.viewW, args.padTop, args.padRight, args.padBot, args.padLeft
 	sidebarW := min(float32(300), max(float32(236), viewW*0.34))
 	activeTab := st.appLib.appTab
 	if activeTab == "" {
@@ -431,9 +444,21 @@ func (a *app) renderSnugLandscapeLibrary(c *ui.Context, sp rdAppModePalette, tx 
 	})
 }
 
+type rdSnugConfirmArgs struct {
+	sp         rdAppModePalette
+	tx         locales.Messages
+	st         *remoteDesktopState
+	keyPrefix  string
+	title      string
+	confirmLbl string
+	onConfirm  func()
+}
+
 // renderSnugConfirmButtons renders Snug's two-tap inline destructive confirmation
 // bar ("Close this window?" / "Quit this app?" + Cancel + Danger Confirm button).
-func (a *app) renderSnugConfirmButtons(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, keyPrefix, title, confirmLbl string, onConfirm func()) {
+func (a *app) renderSnugConfirmButtons(c *ui.Context, args rdSnugConfirmArgs) {
+	sp, tx, st, keyPrefix, title, confirmLbl, onConfirm :=
+		args.sp, args.tx, args.st, args.keyPrefix, args.title, args.confirmLbl, args.onConfirm
 	ui.Row(c.Key(keyPrefix+"-confirm")).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).
 		Background(sp.dangerBg).Children(func() {
 		ui.Text(c, title).Grow(1).MinWidth(0).FontSize(12.5).FontWeight(600).TextColor(sp.dangerOnBg).SingleLine().Ellipsis("…")
@@ -553,9 +578,11 @@ func (a *app) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.M
 		})
 
 		if confirmingQuit && !isQuitting && rdCanQuitApp(grp.bundleID) {
-			a.renderSnugConfirmButtons(c, sp, tx, st, "rd-quit-"+grp.key,
-				tx.RemoteDesktopAppConfirmQuitTitle(), tx.RemoteDesktopAppQuit(),
-				func() { a.remoteDesktopRunWindowAction(grp.pid, 0, "quit") })
+			a.renderSnugConfirmButtons(c, rdSnugConfirmArgs{
+				sp: sp, tx: tx, st: st, keyPrefix: "rd-quit-" + grp.key,
+				title: tx.RemoteDesktopAppConfirmQuitTitle(), confirmLbl: tx.RemoteDesktopAppQuit(),
+				onConfirm: func() { a.remoteDesktopRunWindowAction(grp.pid, 0, "quit") },
+			})
 		}
 
 		// Window Rows separated by inset hairlines.
@@ -701,9 +728,11 @@ func (a *app) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.M
 				}
 
 				if confirmingClose {
-					a.renderSnugConfirmButtons(c, sp, tx, st, "rd-close-"+winKey,
-						tx.RemoteDesktopAppConfirmCloseTitle(), tx.RemoteDesktopAppConfirmCloseBtn(),
-						func() { a.remoteDesktopRunWindowAction(w.PID, w.ID, "close") })
+					a.renderSnugConfirmButtons(c, rdSnugConfirmArgs{
+						sp: sp, tx: tx, st: st, keyPrefix: "rd-close-" + winKey,
+						title: tx.RemoteDesktopAppConfirmCloseTitle(), confirmLbl: tx.RemoteDesktopAppConfirmCloseBtn(),
+						onConfirm: func() { a.remoteDesktopRunWindowAction(w.PID, w.ID, "close") },
+					})
 				}
 			})
 		}

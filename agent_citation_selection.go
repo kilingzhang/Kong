@@ -335,7 +335,7 @@ func (a *app) renderCitationToolbar(
 			H: max(float32(1), selBottom-selTop),
 		},
 	}
-	a.renderSelectionToolbarBar(c, p, tx, blk, pv, host, rects, selCtx)
+	a.renderSelectionToolbarBar(c, host, selectionToolbarBarArgs{p: p, tx: tx, blk: blk, pv: pv, rects: rects, selCtx: selCtx})
 }
 
 func (a *app) selectionHostBlockID(blockID string) string {
@@ -777,19 +777,20 @@ func (a *app) renderPanelSelectionOverlay(
 			}
 		},
 	}
-	a.renderSelectionToolbarBar(c, p, tx, blk, nil, host, visible, selCtx)
+	a.renderSelectionToolbarBar(c, host, selectionToolbarBarArgs{p: p, tx: tx, blk: blk, rects: visible, selCtx: selCtx})
 }
 
-func (a *app) renderSelectionToolbarBar(
-	c *ui.Context,
-	p uiPalette,
-	tx locales.Messages,
-	blk *UIBlock,
-	pv *agentPaneView,
-	host ui.Element,
-	rects []ui.Rect,
-	selCtx chatSelectionContext,
-) {
+type selectionToolbarBarArgs struct {
+	p      uiPalette
+	tx     locales.Messages
+	blk    *UIBlock
+	pv     *agentPaneView
+	rects  []ui.Rect
+	selCtx chatSelectionContext
+}
+
+func (a *app) renderSelectionToolbarBar(c *ui.Context, host ui.Element, args selectionToolbarBarArgs) {
+	p, tx, blk, pv, rects, selCtx := args.p, args.tx, args.blk, args.pv, args.rects, args.selCtx
 	if len(rects) == 0 {
 		return
 	}

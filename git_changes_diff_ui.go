@@ -298,7 +298,11 @@ func (a *app) renderGitChangesDiffViewport(
 						}
 					}
 					if hasFileComments {
-						a.renderDiffRowInlineComments(c, p, tones, tx, blk, reviewScope, selFile.Path, maxDiffLine, r, renderedComments, disableMotion)
+						a.renderDiffRowInlineComments(c, diffRowCommentsArgs{
+							p: p, tones: tones, tx: tx, blk: blk, scopeKey: reviewScope,
+							filePath: selFile.Path, maxLine: maxDiffLine, row: r,
+							rendered: renderedComments, disableMotion: disableMotion,
+						})
 					}
 				}
 				if botPadH > 0 {
@@ -353,7 +357,10 @@ func (a *app) renderGitChangesDiffGutter(c *ui.Context, rc *gitChangesRenderCtx,
 			})
 			gutterBtn.OnClick(func() {
 				a.touchHapticSelection(c)
-				a.openDiffReviewCommentEditor(blk.ID, reviewScope, selFile.Path, lineNum, maxDiffLine, side, r.raw, nil)
+				a.openDiffReviewCommentEditor(diffReviewCommentEditorArgs{
+					blockID: blk.ID, scopeKey: reviewScope, filePath: selFile.Path,
+					line: lineNum, maxLine: maxDiffLine, side: side, snippet: r.raw,
+				})
 			})
 		} else {
 			for _, n := range []int{r.oldLine, r.newLine} {

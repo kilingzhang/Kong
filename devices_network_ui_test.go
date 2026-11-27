@@ -1705,15 +1705,110 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 	}
 
 	// Extension sidebar action window is blocked under remote ingress gateway.
-	action := kongd.ExtensionSidebarAction{ID: "home", Label: "Ryugi", Icon: "ryugi", RouteKind: "hub"}
+	action := kongd.ExtensionSidebarAction{ID: "home", Label: "Artideck", Icon: "artideck", RouteKind: "hub"}
 	a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{{
-		Record: kongd.ExtensionRecord{ID: "ryugi", Enabled: true},
+		Record: kongd.ExtensionRecord{ID: "artideck", Enabled: true},
 		Manifest: &kongd.ExtensionManifest{UI: &kongd.ExtensionUISpec{
 			SidebarActions: []kongd.ExtensionSidebarAction{action},
 		}},
 	}}, nil)
-	a.openExtensionActionWindow("ryugi", action)
+	a.openExtensionActionWindow("artideck", action)
 	if len(a.subsystems.extUI.actionWindows) != 0 {
 		t.Fatalf("expected extension sidebar action window to be blocked under remote ingress gateway")
 	}
+}
+
+func TestDevicesSettingsPairedClientsSharedICloudAndPeerFallback(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.setActiveGateway(newFakeGateway("host:dev"), "gw:dev", "dev", "tailscale", 24)
+	a.server.connected = true
+	a.server.status.You = &kongd.Principal{PairedClientID: "shared-1"}
+
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{{
+		ID:     "host:peer-294",
+		HostID: "hostid:294ce8dcb5ea37356201ba9b13882535",
+		Label:  "kong-dev-remote",
+	}}
+	a.gw.pairedClients = []kongd.PairedClientSummary{
+		{
+			ID:                 "shared-1",
+			Label:              "kongd-peer:hostid:294ce8dcb5ea37356201ba9b13882535",
+			Kind:               "icloud",
+			CreatedAt:          time.Date(2026, 11, 25, 20, 52, 0, 0, time.Local),
+			LastSeenAt:         time.Date(2026, 11, 27, 0, 39, 0, 0, time.Local),
+			HostScreenView:     true,
+			HostDesktopControl: true,
+		},
+		{
+			ID:                 "legacy-peer",
+			Label:              "kongd-peer:hostid:294ce8dcb5ea37356201ba9b13882535",
+			Kind:               "icloud",
+			ICloudPeerID:       "client:abc",
+			CreatedAt:          time.Date(2026, 11, 24, 4, 18, 0, 0, time.Local),
+			HostScreenView:     true,
+			HostDesktopControl: false,
+		},
+		{
+			ID:                 "manual-1",
+			Label:              "Kong Mobile",
+			Kind:               "paired",
+			CreatedAt:          time.Date(2026, 11, 25, 15, 9, 0, 0, time.Local),
+			HostScreenView:     true,
+			HostDesktopControl: true,
+		},
+	}
+	a.gw.mu.Unlock()
+
+	a.settings.navigateSubpage("paired_devices")
+
+	assertPage := func(tt *ui.Tester) {
+		t.Helper()
+		for _, want := range []string{
+			"同一 iCloud 设备 · 当前设备",
+			"同一 iCloud 自动互联 · 最近使用 2026-11-27 00:39",
+			"重置",
+			"kong-dev-remote",
+			"iCloud 配对 · 创建于 2026-11-24 04:18",
+			"Kong Mobile",
+			"手动配对 · 创建于 2026-11-25 15:09",
+			"撤销",
+			"这里显示可连接到此主机的访问凭证",
+		} {
+			if !tt.HasText(want) {
+				t.Fatalf("missing expected paired-devices text %q in %v", want, tt.Texts())
+			}
+		}
+		if tt.HasText("kongd-peer:hostid:294ce8dcb5ea37356201ba9b13882535") {
+			t.Fatalf("raw kongd-peer prefix should not appear in UI: %v", tt.Texts())
+		}
+	}
+
+	desktop := true
+	a.compactNavB.platformDesktopOverride = &desktop
+	ttDesktop := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(true)
+		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
+			a.devicesSettings(c, p, ui.Hex("#1e2028"))
+		})
+	}, 893, 900)
+	assertPage(ttDesktop)
+	saveDevicesTestPNG(t, ttDesktop.Image(), "paired-devices-desktop.png")
+
+	mobile := false
+	a.compactNavB.platformDesktopOverride = &mobile
+	ttMobile := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(true)
+		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
+			a.devicesSettings(c, p, ui.Hex("#1e2028"))
+		})
+	}, 390, 844)
+	assertPage(ttMobile)
+	saveDevicesTestPNG(t, ttMobile.Image(), "paired-devices-mobile.png")
 }

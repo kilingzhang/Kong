@@ -164,10 +164,10 @@ func (a *app) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch rdChrome
 						vdSub = fmt.Sprintf("%d×%d", st.avDisplay.virtualDisplayW, st.avDisplay.virtualDisplayH)
 					}
 				}
-				a.rdTargetRow(c, "rd-m-virtual-display", ch, vdLabel, vdSub, st.avDisplay.virtualDisplayOn, st.busy, func() {
+				a.rdTargetRow(c, rdTargetRowOpts{key: "rd-m-virtual-display", ch: ch, title: vdLabel, subtitle: vdSub, selected: st.avDisplay.virtualDisplayOn, disabled: st.busy, onClick: func() {
 					st.menusA.mobileSheetOpen = false
 					a.remoteDesktopToggleVirtualDisplay()
-				})
+				}})
 			}
 			for _, d := range st.displays {
 				disp := d
@@ -180,10 +180,10 @@ func (a *app) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch rdChrome
 					sub = fmt.Sprintf("%d×%d", disp.Width, disp.Height)
 				}
 				selected := st.target.Kind == "display" && st.target.DisplayID == disp.ID
-				a.rdTargetRow(c, "remote-desktop-display-"+itoa(uint64(disp.ID)), ch, name, sub, selected, st.busy, func() {
+				a.rdTargetRow(c, rdTargetRowOpts{key: "remote-desktop-display-" + itoa(uint64(disp.ID)), ch: ch, title: name, subtitle: sub, selected: selected, disabled: st.busy, onClick: func() {
 					st.menusA.mobileSheetOpen = false
 					a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: disp.ID}, false)
-				})
+				}})
 			}
 			if len(st.windows) > 0 {
 				canBring := st.target.Kind == "display" && st.target.DisplayID != 0 && controlling && st.status.AccessibilityReady
@@ -202,16 +202,22 @@ func (a *app) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch rdChrome
 					spot, spotDisp := rdWindowSpot(win, st.displays, st.target.DisplayID)
 					spotLabel := rdWindowSpotLabel(tx, spot, spotDisp)
 					brought := st.appStage.desktopBroughtWinIDs[win.ID]
-					a.rdDesktopWindowRow(c, "remote-desktop-window-"+itoa(uint64(win.ID)), ch, tx, name, spotLabel, selected, st.busy, canBring, brought, spot == rdSpotOnThisDisplay, func() {
-						st.menusA.mobileSheetOpen = false
-						a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
-					}, func() {
-						st.menusA.mobileSheetOpen = false
-						if brought {
-							a.remoteDesktopPutBackDesktopWindow(win)
-						} else {
-							a.remoteDesktopBringDesktopWindow(win, st.target.DisplayID)
-						}
+					a.rdDesktopWindowRow(c, rdDesktopWindowRowOpts{
+						key: "remote-desktop-window-" + itoa(uint64(win.ID)), ch: ch, tx: tx,
+						title: name, spotLabel: spotLabel, selected: selected, disabled: st.busy,
+						canBring: canBring, brought: brought, onThisDisplay: spot == rdSpotOnThisDisplay,
+						onViewOnly: func() {
+							st.menusA.mobileSheetOpen = false
+							a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
+						},
+						onBringOrPutBack: func() {
+							st.menusA.mobileSheetOpen = false
+							if brought {
+								a.remoteDesktopPutBackDesktopWindow(win)
+							} else {
+								a.remoteDesktopBringDesktopWindow(win, st.target.DisplayID)
+							}
+						},
 					})
 				}
 			}
@@ -239,10 +245,10 @@ func (a *app) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch rdChrome
 				if mode.HiDPI {
 					sub = "HiDPI"
 				}
-				a.rdTargetRow(c, fmt.Sprintf("rd-m-res-%d", idx), ch, lbl, sub, mode.Current, st.busy, func() {
+				a.rdTargetRow(c, rdTargetRowOpts{key: fmt.Sprintf("rd-m-res-%d", idx), ch: ch, title: lbl, subtitle: sub, selected: mode.Current, disabled: st.busy, onClick: func() {
 					st.menusA.mobileSheetOpen = false
 					a.remoteDesktopSetDisplayMode(st.target.DisplayID, mode.Width, mode.Height, mode.HiDPI)
-				})
+				}})
 			}
 		})
 	}

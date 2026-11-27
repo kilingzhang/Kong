@@ -1035,6 +1035,7 @@
   "agentJumpToLatest": "↓ Jump to latest",
   "agentTurnInterrupted": "Interrupted",
   "agentComposerPlaceholder": "Ask anything. @ files, $ skills, / commands",
+  "agentComposerCompactPlaceholder": "Ask anything…",
   "agentSend": "Send",
   "agentStop": "Stop",
   "agentModelDefault": "Default Model",
@@ -1388,6 +1389,8 @@
   },
   "agentSettleSession": "Settle",
   "agentReopenSession": "Reopen",
+  "agentMarkSessionUnread": "Mark as Unread",
+  "agentMarkSessionRead": "Mark as Read",
   "agentSettledEmpty": "No settled sessions",
   "agentModelPickerLabel": "Select model and reasoning effort",
   "agentModelSearchPlaceholder": "Search models…",
@@ -1444,6 +1447,8 @@
   "paletteCmdNewChat": "New Chat",
   "paletteCmdSettleSession": "Settle Session",
   "paletteCmdReopenSession": "Reopen Session",
+  "paletteCmdMarkSessionUnread": "Mark Session as Unread",
+  "paletteCmdMarkSessionRead": "Mark Session as Read",
   "paletteCmdToggleSidebar": "Toggle Sidebar",
   "paletteCmdSplitRight": "Split Pane Right",
   "paletteCmdSplitDown": "Split Pane Down",
@@ -2790,6 +2795,7 @@
   "archiveDeleteConfirmAction": "Delete permanently",
   "agentUnreadBadgeTooltip": "Unread updates",
   "agentUnreadErrorBadgeTooltip": "Unread error",
+  "agentUnreadManualBadgeTooltip": "Marked as unread",
   "agentReqDynamicToolTitle": "Dynamic tool request",
   "agentReqDynamicToolOutputPlaceholder": "Tool result text (optional)…",
   "agentReqDynamicToolRunAllow": "Return output",
@@ -4543,6 +4549,7 @@
   },
   "sidebarUnreadFailure": "Failed",
   "sidebarUnreadResult": "New result",
+  "sidebarUnreadManual": "Unread",
   "sidebarClearFilters": "Clear Filters",
   "agentDropSessionHint": "Drop to reference session",
   "extCliStatusRemovingFmt": "Uninstalling {name}…",
@@ -5527,24 +5534,24 @@
       }
     }
   },
-  "extRyugiSummary": "Interactive artifacts (Artboard, Document, Whiteboard, HTML, Slides, Verify, Storyboard) and 10 engineering workflow skills.",
+  "extArtideckSummary": "Interactive artifacts (Artboard, Document, Whiteboard, HTML, Slides, Verify, Storyboard) and 10 engineering workflow skills.",
   "extPluginWorking": "Working…",
   "extPluginInstall": "Install",
   "extPluginEnable": "Enable plugin",
-  "extRyugiRuntimeVersion": "Bundled runtime v{version}",
-  "@extRyugiRuntimeVersion": {
+  "extArtideckRuntimeVersion": "Bundled runtime v{version}",
+  "@extArtideckRuntimeVersion": {
     "placeholders": {
       "version": {
         "type": "String"
       }
     }
   },
-  "extRyugiUpdateIdle": "Automatic updates run when Ryugi is idle",
-  "extRyugiUpdateDisabled": "Enable Ryugi to check for updates",
-  "extRyugiUpdateWaiting": "Waiting for Ryugi activity to finish before updating",
-  "extRyugiUpdateApplying": "Installing update…",
-  "extRyugiUpdateInstalled": "Update installed",
-  "extRyugiUpdateFailed": "Update failed",
+  "extArtideckUpdateIdle": "Automatic updates run when Artideck is idle",
+  "extArtideckUpdateDisabled": "Enable Artideck to check for updates",
+  "extArtideckUpdateWaiting": "Waiting for Artideck activity to finish before updating",
+  "extArtideckUpdateApplying": "Installing update…",
+  "extArtideckUpdateInstalled": "Update installed",
+  "extArtideckUpdateFailed": "Update failed",
   "extWorkflowModeLabel": "Workflow Mode",
   "extWorkflowModeDesc": "Choose whether to enable all 10 engineering workflow skills or interactive artifacts only. Takes effect immediately.",
   "extWorkflowFull": "Full Workflow (All 10 Skills)",
@@ -5554,7 +5561,7 @@
   "extOpenModeCardOnly": "Preview in the Conversation",
   "extOpenModeRightPanel": "Open Automatically in Right Panel",
   "extOpenModeExternalBrowser": "Open in External Browser",
-  "extOpenUpstreamRepo": "GitHub (Innei/ryugi)",
+  "extOpenUpstreamRepo": "GitHub (Innei/artideck)",
   "extRunDiagnostics": "Diagnostics",
   "extUninstall": "Uninstall",
   "extConfirmFullUninstall": "Confirm Full Uninstall",
@@ -6157,6 +6164,19 @@
   "extTransLearningLabel": "English Expression Learning",
   "extTransLearningDesc": "Highlight up to 3 reusable English expressions from replies with meanings and examples.",
   "extTransLearningExpandedLabel": "Expand Expressions by Default",
+  "extTransCacheLabel": "Translation Cache",
+  "extTransCacheDesc": "Reuse saved translations for repeated text without calling the translation model again.",
+  "extTransCacheCountFmt": "{count} cached",
+  "@extTransCacheCountFmt": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "extTransCacheEmpty": "Empty",
+  "extTransCacheClear": "Clear Cache",
+  "extTransCacheClearing": "Clearing…",
   "chatTransLabel": "Translate",
   "chatTransOn": "On",
   "chatTransOff": "Off",
@@ -6400,7 +6420,7 @@
   "catTools": "Plugins & Tools",
   "searchKeywordsAgents": "agents coding agents cli runtime binary codex claude antigravity agy cursor opencode grok pi kimi install update uninstall account profile login auth role slots planner executor verifier researcher orchestrator",
   "searchKeywordsSessions": "sessions workspaces follow-up queue steer running send voice microphone built-in archive archived threads auto-archive settled 3d 7d 30d restore delete import history sync worktree git branch cleanup resource protection cpu memory budget auto continue restart hide warnings prompt suggestions minimal stream",
-  "searchKeywordsTools": "plugins tools extensions ryugi phrase translate translation bilingual mobile devices simulator ios android emulator device hub agent-device ssh host kong cli path terminal shell zsh bash powershell font size line height cursor blink option alt copy right click scrollback exit",
+  "searchKeywordsTools": "plugins tools extensions artideck ryugi phrase translate translation bilingual mobile devices simulator ios android emulator device hub agent-device ssh host kong cli path terminal shell zsh bash powershell font size line height cursor blink option alt copy right click scrollback exit",
   "resourceDiagnosticCPUReading": "CPU {used}% (limit {limit}%; 100% = one logical core)",
   "@resourceDiagnosticCPUReading": {
     "placeholders": {
@@ -6455,8 +6475,8 @@
     }
   },
   "rpTabReopenClosed": "Reopen closed tab",
-  "extRyugiForceRestartUpdate": "Force Restart & Update",
-  "extRyugiForceRestartUpdateTooltip": "Stop active Ryugi processes and install the update now",
+  "extArtideckForceRestartUpdate": "Force Restart & Update",
+  "extArtideckForceRestartUpdateTooltip": "Stop active Artideck processes and install the update now",
   "schedTaskDeliveriesSearchLabel": "Filter deliveries",
   "schedTaskDeliveriesSearchPlaceholder": "Filter by method, status, or error…",
   "schedTaskDeliveriesClearSearch": "Clear search",
@@ -6948,6 +6968,28 @@
       }
     }
   },
+  "devicesPairedSourceICloudShared": "Shared via iCloud",
+  "devicesPairedSourceICloudLegacy": "iCloud",
+  "devicesPairedSourceManual": "Paired manually",
+  "devicesPairedLastUsedFmt": "Last used {time}",
+  "@devicesPairedLastUsedFmt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "devicesPairedAddedFmt": "Added {time}",
+  "@devicesPairedAddedFmt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "devicesPairedReset": "Reset",
+  "devicesPairedResetICloudDetail": "Reset the shared iCloud credential? Devices signed in to the same iCloud account will briefly disconnect and sync automatically.",
+  "devicesPairedFootnote": "Credentials allowed to connect to this host, including shared iCloud auto-mesh access and manually paired web or mobile clients. View and Control set remote desktop access.",
   "devicesNetworkAdvancedHint": "LAN · P2P · Relays · Tailscale",
   "systemLogsAndResetHeading": "Logs & System",
   "systemDebugRowTitle": "Developer & debug tools",
@@ -6999,5 +7041,14 @@
   },
   "agentReqOptionalBadge": "Optional",
   "agentVerifyGoogleAccount": "Verify Google account",
-  "claudeEffortLockedByUltrathink": "Reasoning effort is locked to Ultrathink by prompt text"
+  "claudeEffortLockedByUltrathink": "Reasoning effort is locked to Ultrathink by prompt text",
+  "projectPickerAll": "All",
+  "projectPickerEmptyHost": "No projects on {host} yet",
+  "@projectPickerEmptyHost": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  }
 }

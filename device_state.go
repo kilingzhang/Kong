@@ -671,17 +671,20 @@ func (a *app) evalDeviceWebView(wv *mygo.WebView, js string) {
 	go func() { _, _ = page.Eval(js) }()
 }
 
-func (a *app) ensureDeviceWebView(
-	win *mygo.Window,
-	cur **mygo.WebView,
-	curURL *string,
-	curTheme *string,
-	viewID string,
-	target deviceTargetRef,
-	dark bool,
-	accentHex string,
-	floating bool,
-) *mygo.WebView {
+type ensureDeviceWebViewOpts struct {
+	cur       **mygo.WebView
+	curURL    *string
+	curTheme  *string
+	viewID    string
+	target    deviceTargetRef
+	dark      bool
+	accentHex string
+	floating  bool
+}
+
+func (a *app) ensureDeviceWebView(win *mygo.Window, o ensureDeviceWebViewOpts) *mygo.WebView {
+	cur, curURL, curTheme, viewID, target, dark, accentHex, floating :=
+		o.cur, o.curURL, o.curTheme, o.viewID, o.target, o.dark, o.accentHex, o.floating
 	if !a.winLifecycle.runtimeReady || win == nil || win.IsDestroyed() {
 		return nil
 	}

@@ -131,9 +131,9 @@ func TestRemoteTerminalSettingsUsesTargetTerminalConfig(t *testing.T) {
 func TestDraftSlashCommandsFilterSessionOnlyAndDeduplicateOrc(t *testing.T) {
 	a := newApp()
 	draftBlk := &UIBlock{ID: "blk-draft", Kind: blockKindAgentChat, SessionID: ""}
-	items := a.buildAgentComposerPopupItems(draftBlk, &agentPaneView{}, agentsvc.Project{}, true, "o3", "high", a.msg(), agentComposerTrigger{
+	items := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{blk: draftBlk, pv: &agentPaneView{}, hasProj: true, effModel: "o3", shownEffort: "high", tx: a.msg(), trig: agentComposerTrigger{
 		kind: "/",
-	})
+	}})
 	for _, it := range items {
 		switch it.slashID {
 		case agentSlashCompact, agentSlashReview, agentSlashFork, agentSlashRollback, agentSlashOrc:

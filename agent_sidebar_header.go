@@ -352,7 +352,7 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 					Label(tx.PaletteTitle()).Tooltip(tx.PaletteTitle())
 				palTone := styleIconBtn(palBtn, false)
 				palBtn.Children(func() {
-					(iconRef{symbol: "command"}).standardView(c, palTone)
+					agentBoltOutlineIcon.standardView(c, palTone)
 				})
 				palBtn.OnClick(func() {
 					a.compactNavA.compactSidebarOpen = false
@@ -425,7 +425,7 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 						a.agent.sidebarSearch.projectFilterOpenedAt = c.Now()
 					}
 				})
-				a.renderAgentProjectFilterPopover(c, t, p, tones, m, tx, filterBtn, headerRow)
+				a.renderAgentProjectFilterPopover(c, agentProjectFilterPopoverArgs{t: t, p: p, tones: tones, m: m, tx: tx}, filterBtn, headerRow)
 
 				addBtn := ui.ButtonBase(c.Key("sidebar-add-project")).
 					Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).

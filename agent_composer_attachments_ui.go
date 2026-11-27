@@ -288,49 +288,188 @@ func renderAgentComposerDropOverlay(c *ui.Context, p uiPalette, surf agentSurfac
 	})
 }
 
-func (a *app) renderAgentComposerChips(
-	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, blk *UIBlock, pv *agentPaneView, projectRoot string,
-) {
+func renderAgentComposerSkillChips(c *ui.Context, args agentComposerDeckArgs) {
+	p, surf, tx, blk, pv := args.p, args.surf, args.tx, args.blk, args.pv
+	for idx, sk := range pv.selectedSkills {
+		i := idx
+		skillName := sk.Name
+		ui.Row(c.Key("composer-skill-"+blk.ID+"-"+skillName+"-"+strconv.Itoa(i))).
+			Height(26).Padding(0, 4, 0, 8).Radius(7).Gap(5).AlignItems(ui.Center).
+			Background(p.Accent.Alpha(0.11)).Border(0.5, p.Accent.Alpha(0.32)).Children(func() {
+			ui.Text(c, "$"+skillName).FontSize(11.5).FontWeight(500).TextColor(p.Accent).
+				MaxWidth(160).SingleLine().Ellipsis("…")
+			rm := ui.ButtonBase(c.Key("composer-skill-rm-"+blk.ID+"-"+strconv.Itoa(i))).
+				Size(16, 16).Radius(4).Center().
+				Label(tx.AgentRemoveChip() + " $" + skillName).Tooltip(tx.AgentRemoveChip())
+			if rm.Pressed() {
+				rm.Background(p.Pressed)
+			} else if rm.Hovered() {
+				rm.Background(surf.RowHover)
+			}
+			rm.Children(func() { closeIcon.standardView(c, p.Accent) })
+			rm.OnClick(func() {
+				if i >= 0 && i < len(pv.selectedSkills) {
+					pv.selectedSkills = append(pv.selectedSkills[:i], pv.selectedSkills[i+1:]...)
+				}
+			})
+		})
+	}
+}
+
+func (a *app) renderAgentComposerImageChip(c *ui.Context, args agentComposerDeckArgs, i int, m agentsvc.MediaInput, renderRemove func()) {
+	p, tones, surf, tx, blk, projectRoot := args.p, args.tones, args.surf, args.tx, args.blk, args.projectRoot
+	src := agentMediaItemSource(m)
+	displayName := agentMediaDisplayName(tx, m)
+	thumb := a.agentLoadImageThumbForBlock(blk.ID, src)
+	imageOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || (thumb != nil && thumb.ok && thumb.src != nil)
+	chipH, thumbSize, editBtnSize := float32(34), float32(24), float32(20)
+	if a.useTouchUI(c) {
+		chipH, thumbSize, editBtnSize = 42, 28, 30
+	}
+	ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
+		Height(chipH).Padding(0, 5, 0, 4).Radius(8).Gap(6).AlignItems(ui.Center).
+		Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
+		openBtn := ui.ButtonBase(c.Key("chip-open-"+blk.ID+"-"+strconv.Itoa(i))).
+			Height(chipH-8).Padding(0, 4, 0, 0).Radius(6).Gap(6).AlignItems(ui.Center).
+			Grow(1).MinWidth(0).Label(displayName).Disabled(!imageOpen)
+		if imageOpen {
+			openBtn.Tooltip(tx.AgentPreviewFileTooltip(displayName))
+			if openBtn.Pressed() {
+				openBtn.Background(p.Pressed)
+			} else if openBtn.Hovered() {
+				openBtn.Background(surf.RowHover)
+			}
+			openBtn.OnClick(func() { a.agentPreviewComposerMedia(blk.ID, projectRoot, i, m, displayName) })
+		}
+		openBtn.Children(func() {
+			if thumb != nil && thumb.src != nil {
+				ui.Image(c, thumb.src).Size(thumbSize, thumbSize).Radius(5).Fit(ui.Cover).Shrink(0)
+			} else {
+				ui.Box(c).Size(thumbSize, thumbSize).Radius(5).Center().Shrink(0).
+					Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
+					agentVisionIcon.standardView(c, tones.Secondary)
+				})
+			}
+			ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
+		})
+		if imageOpen {
+			editBtn := ui.ButtonBase(c.Key("chip-edit-"+blk.ID+"-"+strconv.Itoa(i))).
+				Size(editBtnSize, editBtnSize).Radius(6).Center().Shrink(0).
+				Label(tx.AgentImageEdit() + " " + displayName).Tooltip(tx.AgentImageEdit())
+			if editBtn.Pressed() {
+				editBtn.Background(p.Pressed)
+			} else if editBtn.Hovered() {
+				editBtn.Background(surf.RowHover)
+			}
+			editBtn.Children(func() { wsEditIcon.standardView(c, tones.Secondary) })
+			editBtn.OnClick(func() { a.openImageEditorForComposer(blk.ID, i, m, displayName) })
+		}
+		renderRemove()
+	})
+}
+
+func (a *app) renderAgentComposerAudioChip(c *ui.Context, args agentComposerDeckArgs, i int, m agentsvc.MediaInput, renderRemove func()) {
+	p, tones, surf, tx, blk, projectRoot := args.p, args.tones, args.surf, args.tx, args.blk, args.projectRoot
+	src := agentMediaItemSource(m)
+	displayName := agentMediaDisplayName(tx, m)
+	sid := a.blockWorkspaceServerIDByID(blk.ID)
+	resolvedSrc := a.agentResolvedAudioSource(sid, src)
+	loadingRemote := a.agentRemoteAudioLoading(sid, src)
+	active, playing, pos, dur, _ := a.agentAudioPlaybackState(resolvedSrc)
+	if dur <= 0 {
+		dur = a.agentMediaDuration(m)
+	}
+	canPlay := src != "" && !loadingRemote
+	audioChipH, playBtnSz := float32(30), float32(20)
+	if a.useTouchUI(c) {
+		audioChipH, playBtnSz = 40, 28
+	}
+	ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
+		Height(audioChipH).Padding(0, 5, 0, 5).Radius(8).Gap(6).AlignItems(ui.Center).
+		Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
+		playIcon, playLbl := agentPlayIcon, tx.AgentAudioPlay()
+		if loadingRemote {
+			playIcon, playLbl = statusWorkingIcon, tx.FilePreviewLoading()
+		} else if playing {
+			playIcon, playLbl = agentPauseIcon, tx.AgentAudioStop()
+		}
+		playBtn := ui.ButtonBase(c.Key("chip-play-"+blk.ID+"-"+strconv.Itoa(i))).
+			Size(playBtnSz, playBtnSz).Radius(playBtnSz / 2).Center().Shrink(0).
+			Background(p.Accent.Alpha(0.14)).Label(playLbl).Tooltip(playLbl).Disabled(!canPlay)
+		if canPlay {
+			if playBtn.Pressed() {
+				playBtn.Background(p.Accent.Alpha(0.28))
+			} else if playBtn.Hovered() {
+				playBtn.Background(p.Accent.Alpha(0.22))
+			}
+			playBtn.OnClick(func() { a.agentToggleAudioPlaybackForServer(sid, src) })
+		}
+		playBtn.Children(func() { playIcon.standardView(c, p.Accent) })
+		agentAudioWaveIcon.standardView(c, tones.Secondary).Shrink(0)
+		audioOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "data:audio/")
+		lblBtn := ui.ButtonBase(c.Key("chip-open-"+blk.ID+"-"+strconv.Itoa(i))).
+			Height(22).Padding(0, 3).Radius(4).AlignItems(ui.Center).
+			Grow(1).MinWidth(0).Label(displayName).Disabled(!audioOpen)
+		if audioOpen {
+			lblBtn.Tooltip(tx.AgentPreviewFileTooltip(displayName))
+			if lblBtn.Hovered() {
+				lblBtn.Background(surf.RowHover)
+			}
+			lblBtn.OnClick(func() { a.agentPreviewMedia(blk.ID, projectRoot, m, displayName) })
+		}
+		lblBtn.Children(func() {
+			ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
+		})
+		if dur > 0 || active {
+			shownClock := agentFormatAudioClock(dur)
+			if active && dur > 0 {
+				shownClock = agentFormatAudioClock(pos) + "/" + agentFormatAudioClock(dur)
+			}
+			ui.Text(c, shownClock).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
+		}
+		renderRemove()
+	})
+}
+
+func (a *app) renderAgentComposerFileChip(c *ui.Context, args agentComposerDeckArgs, i int, m agentsvc.MediaInput, renderRemove func()) {
+	p, tones, surf, tx, blk, projectRoot := args.p, args.tones, args.surf, args.tx, args.blk, args.projectRoot
+	displayName := agentMediaDisplayName(tx, m)
+	canOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL)
+	ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
+		Height(28).Padding(0, 5, 0, 6).Radius(8).Gap(5).AlignItems(ui.Center).
+		Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
+		openBtn := ui.ButtonBase(c.Key("chip-open-"+blk.ID+"-"+strconv.Itoa(i))).
+			Height(22).Padding(0, 3).Radius(5).Gap(5).AlignItems(ui.Center).
+			Grow(1).MinWidth(0).Label(displayName).Disabled(!canOpen)
+		if canOpen {
+			openBtn.Tooltip(tx.AgentPreviewFileTooltip(displayName))
+			if openBtn.Pressed() {
+				openBtn.Background(p.Pressed)
+			} else if openBtn.Hovered() {
+				openBtn.Background(surf.RowHover)
+			}
+			openBtn.OnClick(func() { a.agentPreviewMedia(blk.ID, projectRoot, m, displayName) })
+		}
+		openBtn.Children(func() {
+			agentPaperclipIcon.standardView(c, tones.Secondary).Shrink(0)
+			ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(160).SingleLine().Ellipsis("…")
+		})
+		renderRemove()
+	})
+}
+
+func (a *app) renderAgentComposerChips(c *ui.Context, args agentComposerDeckArgs) {
+	p, tones, surf, tx, blk, pv := args.p, args.tones, args.surf, args.tx, args.blk, args.pv
 	media, _ := agentNormalizeMediaAndAttachments(pv.media, pv.attachments)
 	if len(pv.selectedSkills) == 0 && len(media) == 0 {
 		return
 	}
 	ui.Row(c.Key("composer-attachments-" + blk.ID)).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-		for idx, sk := range pv.selectedSkills {
-			i := idx
-			skillName := sk.Name
-			ui.Row(c.Key("composer-skill-"+blk.ID+"-"+skillName+"-"+strconv.Itoa(i))).
-				Height(26).Padding(0, 4, 0, 8).Radius(7).Gap(5).AlignItems(ui.Center).
-				Background(p.Accent.Alpha(0.11)).Border(0.5, p.Accent.Alpha(0.32)).Children(func() {
-				ui.Text(c, "$"+skillName).FontSize(11.5).FontWeight(500).TextColor(p.Accent).
-					MaxWidth(160).SingleLine().Ellipsis("…")
-				rm := ui.ButtonBase(c.Key("composer-skill-rm-"+blk.ID+"-"+strconv.Itoa(i))).
-					Size(16, 16).Radius(4).Center().
-					Label(tx.AgentRemoveChip() + " $" + skillName).Tooltip(tx.AgentRemoveChip())
-				if rm.Pressed() {
-					rm.Background(p.Pressed)
-				} else if rm.Hovered() {
-					rm.Background(surf.RowHover)
-				}
-				rm.Children(func() {
-					closeIcon.standardView(c, p.Accent)
-				})
-				rm.OnClick(func() {
-					if i >= 0 && i < len(pv.selectedSkills) {
-						pv.selectedSkills = append(pv.selectedSkills[:i], pv.selectedSkills[i+1:]...)
-					}
-				})
-			})
-		}
-
+		renderAgentComposerSkillChips(c, args)
 		for idx, item := range media {
 			i := idx
 			m := item
-			src := agentMediaItemSource(m)
 			displayName := agentMediaDisplayName(tx, m)
-			canOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL)
-
 			renderRemove := func() {
 				rm := ui.ButtonBase(c.Key("chip-rm-"+blk.ID+"-"+strconv.Itoa(i))).
 					Size(18, 18).Radius(4).Center().Shrink(0).
@@ -340,176 +479,16 @@ func (a *app) renderAgentComposerChips(
 				} else if rm.Hovered() {
 					rm.Background(surf.RowHover)
 				}
-				rm.Children(func() {
-					closeIcon.standardView(c, tones.Tertiary)
-				})
-				rm.OnClick(func() {
-					a.agentRemoveMedia(blk.ID, i)
-				})
+				rm.Children(func() { closeIcon.standardView(c, tones.Tertiary) })
+				rm.OnClick(func() { a.agentRemoveMedia(blk.ID, i) })
 			}
-
 			switch m.Kind {
 			case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
-				thumb := a.agentLoadImageThumbForBlock(blk.ID, src)
-				imageOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || (thumb != nil && thumb.ok && thumb.src != nil)
-				touchChip := a.useTouchUI(c)
-				chipH := float32(34)
-				thumbSize := float32(24)
-				editBtnSize := float32(20)
-				if touchChip {
-					chipH = 42
-					thumbSize = 28
-					editBtnSize = 30
-				}
-				ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
-					Height(chipH).Padding(0, 5, 0, 4).Radius(8).Gap(6).AlignItems(ui.Center).
-					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
-					openBtn := ui.ButtonBase(c.Key("chip-open-"+blk.ID+"-"+strconv.Itoa(i))).
-						Height(chipH-8).Padding(0, 4, 0, 0).Radius(6).Gap(6).AlignItems(ui.Center).
-						Grow(1).MinWidth(0).Label(displayName).Disabled(!imageOpen)
-					if imageOpen {
-						openBtn.Tooltip(tx.AgentPreviewFileTooltip(displayName))
-						if openBtn.Pressed() {
-							openBtn.Background(p.Pressed)
-						} else if openBtn.Hovered() {
-							openBtn.Background(surf.RowHover)
-						}
-						openBtn.OnClick(func() {
-							a.agentPreviewComposerMedia(blk.ID, projectRoot, i, m, displayName)
-						})
-					}
-					openBtn.Children(func() {
-						if thumb != nil && thumb.src != nil {
-							ui.Image(c, thumb.src).Size(thumbSize, thumbSize).Radius(5).Fit(ui.Cover).Shrink(0)
-						} else {
-							ui.Box(c).Size(thumbSize, thumbSize).Radius(5).Center().Shrink(0).
-								Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
-								agentVisionIcon.standardView(c, tones.Secondary)
-							})
-						}
-						ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
-					})
-
-					if imageOpen {
-						editBtn := ui.ButtonBase(c.Key("chip-edit-"+blk.ID+"-"+strconv.Itoa(i))).
-							Size(editBtnSize, editBtnSize).Radius(6).Center().Shrink(0).
-							Label(tx.AgentImageEdit() + " " + displayName).Tooltip(tx.AgentImageEdit())
-						if editBtn.Pressed() {
-							editBtn.Background(p.Pressed)
-						} else if editBtn.Hovered() {
-							editBtn.Background(surf.RowHover)
-						}
-						editBtn.Children(func() {
-							wsEditIcon.standardView(c, tones.Secondary)
-						})
-						editBtn.OnClick(func() {
-							a.openImageEditorForComposer(blk.ID, i, m, displayName)
-						})
-					}
-
-					renderRemove()
-				})
-
+				a.renderAgentComposerImageChip(c, args, i, m, renderRemove)
 			case agentsvc.MediaKindLocalAudio, agentsvc.MediaKindAudio:
-				sid := a.blockWorkspaceServerIDByID(blk.ID)
-				resolvedSrc := a.agentResolvedAudioSource(sid, src)
-				loadingRemote := a.agentRemoteAudioLoading(sid, src)
-				active, playing, pos, dur, _ := a.agentAudioPlaybackState(resolvedSrc)
-				if dur <= 0 {
-					dur = a.agentMediaDuration(m)
-				}
-				canPlay := src != "" && !loadingRemote
-				audioChipH := float32(30)
-				playBtnSz := float32(20)
-				if a.useTouchUI(c) {
-					audioChipH = 40
-					playBtnSz = 28
-				}
-				ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
-					Height(audioChipH).Padding(0, 5, 0, 5).Radius(8).Gap(6).AlignItems(ui.Center).
-					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
-					playIcon := agentPlayIcon
-					playLbl := tx.AgentAudioPlay()
-					if loadingRemote {
-						playIcon = statusWorkingIcon
-						playLbl = tx.FilePreviewLoading()
-					} else if playing {
-						playIcon = agentPauseIcon
-						playLbl = tx.AgentAudioStop()
-					}
-					playBtn := ui.ButtonBase(c.Key("chip-play-"+blk.ID+"-"+strconv.Itoa(i))).
-						Size(playBtnSz, playBtnSz).Radius(playBtnSz / 2).Center().Shrink(0).
-						Background(p.Accent.Alpha(0.14)).Label(playLbl).Tooltip(playLbl).Disabled(!canPlay)
-					if canPlay {
-						if playBtn.Pressed() {
-							playBtn.Background(p.Accent.Alpha(0.28))
-						} else if playBtn.Hovered() {
-							playBtn.Background(p.Accent.Alpha(0.22))
-						}
-						playBtn.OnClick(func() {
-							a.agentToggleAudioPlaybackForServer(sid, src)
-						})
-					}
-					playBtn.Children(func() {
-						playIcon.standardView(c, p.Accent)
-					})
-
-					agentAudioWaveIcon.standardView(c, tones.Secondary).Shrink(0)
-
-					audioOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) ||
-						strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "data:audio/")
-					lblBtn := ui.ButtonBase(c.Key("chip-open-"+blk.ID+"-"+strconv.Itoa(i))).
-						Height(22).Padding(0, 3).Radius(4).AlignItems(ui.Center).
-						Grow(1).MinWidth(0).Label(displayName).Disabled(!audioOpen)
-					if audioOpen {
-						lblBtn.Tooltip(tx.AgentPreviewFileTooltip(displayName))
-						if lblBtn.Hovered() {
-							lblBtn.Background(surf.RowHover)
-						}
-						lblBtn.OnClick(func() {
-							a.agentPreviewMedia(blk.ID, projectRoot, m, displayName)
-						})
-					}
-					lblBtn.Children(func() {
-						ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
-					})
-
-					if dur > 0 || active {
-						shownClock := agentFormatAudioClock(dur)
-						if active && dur > 0 {
-							shownClock = agentFormatAudioClock(pos) + "/" + agentFormatAudioClock(dur)
-						}
-						ui.Text(c, shownClock).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
-					}
-
-					renderRemove()
-				})
-
+				a.renderAgentComposerAudioChip(c, args, i, m, renderRemove)
 			default:
-				ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
-					Height(28).Padding(0, 5, 0, 6).Radius(8).Gap(5).AlignItems(ui.Center).
-					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
-					openBtn := ui.ButtonBase(c.Key("chip-open-"+blk.ID+"-"+strconv.Itoa(i))).
-						Height(22).Padding(0, 3).Radius(5).Gap(5).AlignItems(ui.Center).
-						Grow(1).MinWidth(0).Label(displayName).Disabled(!canOpen)
-					if canOpen {
-						openBtn.Tooltip(tx.AgentPreviewFileTooltip(displayName))
-						if openBtn.Pressed() {
-							openBtn.Background(p.Pressed)
-						} else if openBtn.Hovered() {
-							openBtn.Background(surf.RowHover)
-						}
-						openBtn.OnClick(func() {
-							a.agentPreviewMedia(blk.ID, projectRoot, m, displayName)
-						})
-					}
-					openBtn.Children(func() {
-						agentPaperclipIcon.standardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(160).SingleLine().Ellipsis("…")
-					})
-
-					renderRemove()
-				})
+				a.renderAgentComposerFileChip(c, args, i, m, renderRemove)
 			}
 		}
 	})
@@ -630,10 +609,9 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 	}
 }
 
-func (a *app) renderAgentVoiceRecordingBar(
-	c *ui.Context, p uiPalette, surf agentSurfaceSpec, tones agentTones,
-	tx locales.Messages, blk *UIBlock, barHeight float32, disableMotion bool,
-) {
+func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeckArgs) {
+	p, surf, tones, tx, blk, barHeight, disableMotion :=
+		args.p, args.surf, args.tones, args.tx, args.blk, args.barHeight, args.disableMotion
 	if disableMotion {
 		c.After(250 * time.Millisecond)
 	} else {
@@ -802,5 +780,8 @@ func (a *app) renderAgentUserBubbleBox(c *ui.Context, tones agentTones, p uiPale
 		MinWidth(0).Shrink(1).Padding(10, 16).Radius(16).
 		Background(bubbleBg).Border(0.75, bubbleBorder).
 		Shadow(0, 1, 3, 0, shadowCol)
-	a.renderAgentUserMessageBody(c, bubble, tones, p, tx, sv, a.agentMessageLocation(blockID, projectRoot), item, false)
+	a.renderAgentUserMessageBody(c, bubble, agentUserMsgBodyArgs{
+		tones: tones, p: p, tx: tx, sv: sv,
+		location: a.agentMessageLocation(blockID, projectRoot), item: item,
+	})
 }

@@ -529,14 +529,19 @@ func (a *app) buildFeedbackPayload() feedbackReportPayload {
 	return p
 }
 
-func uploadFeedbackAttachment(
-	ctx context.Context,
-	client *http.Client,
-	endpointBase, authToken, appVersion string,
-	att feedbackAttachment,
-	home string,
-	projects []diagProjectRedaction,
-) (feedbackUploadedAttachment, error) {
+type feedbackUploadArgs struct {
+	client       *http.Client
+	endpointBase string
+	authToken    string
+	appVersion   string
+	att          feedbackAttachment
+	home         string
+	projects     []diagProjectRedaction
+}
+
+func uploadFeedbackAttachment(ctx context.Context, args feedbackUploadArgs) (feedbackUploadedAttachment, error) {
+	client, endpointBase, authToken, appVersion, att, home, projects :=
+		args.client, args.endpointBase, args.authToken, args.appVersion, args.att, args.home, args.projects
 	base := strings.TrimRight(strings.TrimSpace(endpointBase), "/")
 	if base == "" {
 		return feedbackUploadedAttachment{}, errors.New("feedback endpoint not configured")
@@ -774,7 +779,10 @@ func (a *app) submitFeedbackReportAsync() {
 					a.invalidateAllWindows()
 				})
 				upCtx, upCancel := context.WithTimeout(context.Background(), feedbackUploadTimeout)
-				meta, upErr := uploadFeedbackAttachment(upCtx, client, endpoint, token, payload.AppVersion, att, home, projects)
+				meta, upErr := uploadFeedbackAttachment(upCtx, feedbackUploadArgs{
+					client: client, endpointBase: endpoint, authToken: token,
+					appVersion: payload.AppVersion, att: att, home: home, projects: projects,
+				})
 				upCancel()
 				if upErr != nil {
 					return feedbackSubmitResponse{}, upErr

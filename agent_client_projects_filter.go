@@ -301,35 +301,32 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	applyLocal := func() (found bool, prevSettled, prevPinned *int64, prevPinOrder string, prevUnread bool, prevAckedKey string) {
+	applyLocal := func() (found bool, prevSettled, prevPinned *int64, prevPinOrder string, prevUnread bool, prevManualAt int64, prevAckedKey string) {
 		nowMs := time.Now().UnixMilli()
-		for i := range a.agent.index.Sessions {
-			if a.agent.index.Sessions[i].ID == sessionID {
-				s := &a.agent.index.Sessions[i]
+		a.mutateAgentIndexSession(sessionID, func(s *agentsvc.Session) bool {
+			if !found {
 				found = true
 				prevSettled = s.SettledAt
 				prevPinned = s.PinnedAt
 				prevPinOrder = s.PinOrderKey
 				prevUnread = s.HasUnread
+				prevManualAt = s.ManualUnreadAt
 				prevAckedKey = s.AckedUnreadKey
-				if settled {
-					t := nowMs
-					s.SettledAt = &t
-					s.PinnedAt = nil
-					s.PinOrderKey = ""
-					s.HasUnread = false
-					if s.LastUnreadKey != "" {
-						s.AckedUnreadKey = s.LastUnreadKey
-					}
-				} else {
-					s.SettledAt = nil
-				}
-				break
 			}
-		}
-		return found, prevSettled, prevPinned, prevPinOrder, prevUnread, prevAckedKey
+			if settled {
+				t := nowMs
+				s.SettledAt = &t
+				s.PinnedAt = nil
+				s.PinOrderKey = ""
+				s.ClearUnread()
+			} else {
+				s.SettledAt = nil
+			}
+			return true
+		})
+		return found, prevSettled, prevPinned, prevPinOrder, prevUnread, prevManualAt, prevAckedKey
 	}
-	found, prevSettled, prevPinned, prevPinOrder, prevUnread, prevAckedKey := applyLocal()
+	found, prevSettled, prevPinned, prevPinOrder, prevUnread, prevManualAt, prevAckedKey := applyLocal()
 	if found {
 		a.syncMobileLiveActivity()
 		a.invalidateAllWindows()
@@ -351,16 +348,15 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 			}
 			if err != nil {
 				if found {
-					for i := range a.agent.index.Sessions {
-						if a.agent.index.Sessions[i].ID == sessionID {
-							a.agent.index.Sessions[i].SettledAt = prevSettled
-							a.agent.index.Sessions[i].PinnedAt = prevPinned
-							a.agent.index.Sessions[i].PinOrderKey = prevPinOrder
-							a.agent.index.Sessions[i].HasUnread = prevUnread
-							a.agent.index.Sessions[i].AckedUnreadKey = prevAckedKey
-							break
-						}
-					}
+					a.mutateAgentIndexSession(sessionID, func(s *agentsvc.Session) bool {
+						s.SettledAt = prevSettled
+						s.PinnedAt = prevPinned
+						s.PinOrderKey = prevPinOrder
+						s.HasUnread = prevUnread
+						s.ManualUnreadAt = prevManualAt
+						s.AckedUnreadKey = prevAckedKey
+						return true
+					})
 					a.syncMobileLiveActivity()
 					a.invalidateAllWindows()
 				}
@@ -506,6 +502,9 @@ func (a *app) agentSelectMachineFilter(serverID string) {
 	}
 	a.agent.sidebarSearch.searchHighlightIdx = 0
 	a.agent.sidebarSearch.searchShown = ""
+	if norm := normalizeServerID(serverID); serverID != "" && norm != localServerID {
+		a.ensureModelCatalogsForServerAsync(norm)
+	}
 }
 
 func (s *agentFrontendState) resetProjectFilterSearch() {
@@ -558,6 +557,9 @@ func (a *app) agentSelectProjectFilter(projectID string, multi bool) {
 		clear(a.agent.sidebarSearch.projectFilterIDs)
 		a.agent.sidebarSearch.projectFilterIDs[projectID] = true
 		delete(a.agent.collapsedProjects, projectID)
+		if sid, _ := splitServerEntityID(projectID); sid != localServerID {
+			a.ensureModelCatalogsForServerAsync(sid)
+		}
 	}
 	a.agent.sidebarSearch.projectFilterOpen = false
 }

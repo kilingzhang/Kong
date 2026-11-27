@@ -240,7 +240,9 @@ func (a *app) renderUsageModelDialog(
 						})
 
 						// Single-model spline chart
-						a.renderUsageProviderChart(c, t, p, tx, "usage-model-chart", win, modelMerged, chartMetric, true)
+						a.renderUsageProviderChart(c, usageViewCtx{t: t, p: p, tx: tx, win: win, merged: modelMerged}, usageChartSpec{
+							key: "usage-model-chart", metric: chartMetric, singleSeriesOnly: true,
+						})
 
 						// Share bars
 						if !model.IsCostUnknown() && model.CostUSD > 0 {

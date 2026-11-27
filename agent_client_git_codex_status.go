@@ -68,10 +68,16 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 	if _, ok := a.agentFindProject(projectID); !ok {
 		return
 	}
-	projSID, _ := splitServerEntityID(projectID)
-	if projSID != localServerID {
-		a.ensureModelCatalogsForServerAsync(projSID)
+	var prevProjID string
+	if blockID != "" {
+		if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.Kind == blockKindAgentChat {
+			if cur, ok := a.agentPaneProject(blk); ok {
+				prevProjID = cur.ID
+			}
+		}
 	}
+	projSID, _ := splitServerEntityID(projectID)
+	a.ensureModelCatalogsForServerAsync(projSID)
 	a.gw.mu.Lock()
 	// Switch the sidebar's active project cleanly.
 	a.gw.mu.Unlock()
@@ -82,6 +88,12 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 	delete(a.agent.collapsedProjects, projectID)
 	if blockID != "" {
 		pv := a.agent.ensurePaneView(blockID)
+		if prevProjID != projectID {
+			pv.pickerUI.modelPickerScope = ""
+			pv.pickerUI.modelPickerFavOnly = false
+			pv.pickerUI.modelPickerExpanded = false
+			pv.pickerUI.modelPickerQuery = ""
+		}
 		blk := a.ensureLayout().Blocks[blockID]
 		needDraftSwitch := false
 		if blk != nil && blk.Kind == blockKindAgentChat {
@@ -729,6 +741,7 @@ func (a *app) ensureModelCatalogsForServerAsync(serverID string) {
 		a.refreshClaudeStatusForServerAsync(sid, false)
 	}
 	if sid != localServerID {
+		a.ensureNodeConfigLoadedAsync(sid, false)
 		a.ensureExtCLIMaps()
 		if !a.agent.binExtB.extBinariesServerLoaded[sid] {
 			a.refreshExternalCLIBinariesForServerAsync(sid)
@@ -793,6 +806,37 @@ func (a *app) hasOpenPaneForServer(serverID string) bool {
 		}
 	}
 	return false
+}
+
+func (a *app) ensureModelCatalogsForOpenPanes() {
+	if a == nil {
+		return
+	}
+	seen := make(map[string]bool)
+	checkSID := func(sid string) {
+		norm := normalizeServerID(sid)
+		if norm == localServerID || seen[norm] {
+			return
+		}
+		seen[norm] = true
+		a.ensureModelCatalogsForServerAsync(norm)
+	}
+	if a.layout != nil {
+		for _, blk := range a.layout.Blocks {
+			if blk == nil || blk.Kind != blockKindAgentChat {
+				continue
+			}
+			checkSID(a.blockWorkspaceServerID(blk))
+			if proj, ok := a.agentPaneProject(blk); ok && proj.ID != "" {
+				psid, _ := splitServerEntityID(proj.ID)
+				checkSID(psid)
+			}
+		}
+	}
+	if pid := a.agent.sidebarSearch.selectedProjectID; pid != "" && !a.agent.sidebarSearch.selectedProjectAuto {
+		psid, _ := splitServerEntityID(pid)
+		checkSID(psid)
+	}
 }
 
 func (a *app) refreshCodexStatusForServerAsync(serverID string) {

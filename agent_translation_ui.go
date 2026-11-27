@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
@@ -8,6 +9,7 @@ import (
 	"kong/locales"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func translationEngineDisplayLabel(engine string) string {
@@ -84,6 +86,7 @@ func (a *app) ensureTranslationSettingsDrafts(target string, prefs *Preferences)
 			a.subsystems.translation.testProbe.testMsg = ""
 			a.subsystems.translation.apiKeyDraft = ""
 			a.subsystems.translation.apiKeyErr = ""
+			a.subsystems.translation.cacheState = translationCacheUIState{targetID: target}
 		}
 	} else {
 		if baseSyncedExternally {
@@ -378,6 +381,16 @@ func (a *app) renderTranslationSettingsAdvancedCard(c *ui.Context, p uiPalette, 
 	commitTrans := func() {
 		a.preferencesChanged()
 	}
+	nodeOnline := a.hasControlBackendFor(target)
+	a.subsystems.translation.mu.Lock()
+	cacheState := a.subsystems.translation.cacheState
+	shouldLoadCache := a.winLifecycle.runtimeReady && nodeOnline &&
+		(cacheState.targetID != target || (!cacheState.loaded && !cacheState.loading && cacheState.err == ""))
+	a.subsystems.translation.mu.Unlock()
+	if shouldLoadCache {
+		a.refreshTranslationCacheStatsAsync()
+	}
+
 	ui.Column(c.Key("ext-adv-card-translation")).FillWidth().Padding(10, 0).Gap(10).Children(func() {
 		ui.Text(c, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
 
@@ -421,7 +434,122 @@ func (a *app) renderTranslationSettingsAdvancedCard(c *ui.Context, p uiPalette, 
 				a.invalidateAllWindows()
 			})
 		})
+
+		ui.Column(c.Key("ext-trans-cache-sec")).FillWidth().Gap(6).Children(func() {
+			ui.Row(c.Key("ext-trans-cache-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+				ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
+					ui.Text(c, tx.ExtTransCacheLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.ExtTransCacheDesc()).FontSize(11.5).TextColor(p.Muted)
+				})
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					if cacheState.loaded {
+						statusLbl := tx.ExtTransCacheEmpty()
+						if cacheState.entries > 0 {
+							statusLbl = tx.ExtTransCacheCountFmt(strconv.FormatInt(cacheState.entries, 10))
+						}
+						ui.Text(c, statusLbl).FontSize(11.5).TextColor(p.Muted).SingleLine()
+					}
+					clearLbl := tx.ExtTransCacheClear()
+					if cacheState.clearing {
+						clearLbl = tx.ExtTransCacheClearing()
+					}
+					clrBtn := settingsButton(c, "ext-trans-cache-clear-btn", p, clearLbl).
+						Disabled(cacheState.clearing || !nodeOnline || (cacheState.loaded && cacheState.entries == 0))
+					clrBtn.OnClick(func() {
+						a.clearTranslationCacheAsync()
+					})
+				})
+			})
+			if cacheState.err != "" {
+				ui.Text(c, cacheState.err).FontSize(11.5).TextColor(p.Danger).Selectable()
+			}
+		})
 	})
+}
+
+func (a *app) refreshTranslationCacheStatsAsync() {
+	if a == nil {
+		return
+	}
+	target := a.effectiveSettingsTarget()
+	a.subsystems.translation.mu.Lock()
+	st := &a.subsystems.translation.cacheState
+	if st.targetID != target {
+		*st = translationCacheUIState{targetID: target}
+	}
+	if st.loading || st.clearing {
+		a.subsystems.translation.mu.Unlock()
+		return
+	}
+	st.loading = true
+	st.err = ""
+	a.subsystems.translation.mu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out kongd.TranslationCacheStatsOutput
+		_, err := a.callNode(ctx, target, "plugin.translation.cache.stats", nil, &out)
+		a.postTranslationUIUpdate(func() {
+			a.subsystems.translation.mu.Lock()
+			cur := &a.subsystems.translation.cacheState
+			if cur.targetID == target {
+				cur.loading = false
+				if err != nil {
+					cur.err = err.Error()
+				} else {
+					cur.entries = out.Entries
+					cur.loaded = true
+					cur.err = ""
+				}
+			}
+			a.subsystems.translation.mu.Unlock()
+			a.invalidateSettingsViews()
+		})
+	}()
+}
+
+func (a *app) clearTranslationCacheAsync() {
+	if a == nil {
+		return
+	}
+	target := a.effectiveSettingsTarget()
+	a.subsystems.translation.mu.Lock()
+	st := &a.subsystems.translation.cacheState
+	if st.targetID != target {
+		*st = translationCacheUIState{targetID: target}
+	}
+	if st.clearing {
+		a.subsystems.translation.mu.Unlock()
+		return
+	}
+	st.clearing = true
+	st.err = ""
+	a.subsystems.translation.mu.Unlock()
+	a.invalidateSettingsViews()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out kongd.TranslationCacheClearOutput
+		_, err := a.callNode(ctx, target, "plugin.translation.cache.clear", nil, &out)
+		a.postTranslationUIUpdate(func() {
+			a.subsystems.translation.mu.Lock()
+			cur := &a.subsystems.translation.cacheState
+			if cur.targetID == target {
+				cur.clearing = false
+				if err != nil {
+					cur.err = err.Error()
+				} else {
+					cur.entries = 0
+					cur.loaded = true
+					cur.err = ""
+				}
+			}
+			a.subsystems.translation.mu.Unlock()
+			a.invalidateSettingsViews()
+		})
+	}()
 }
 
 func translationAgentActiveInPrefs(tp *TranslationPluginPreferences, engineID string) bool {

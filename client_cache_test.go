@@ -2,7 +2,9 @@ package main
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
+	"time"
 
 	"kong/internal/agentsvc"
 	"kong/internal/clientcache"
@@ -316,5 +318,250 @@ func TestClientCacheHydrateAlignsStaleRunningSnapshotWithLiveIdleIndex(t *testin
 	}
 	if sess, ok := a.agentFindSession("s-cached-running"); !ok || sess.Status != "idle" || sess.HasActiveWork() {
 		t.Fatalf("live idle index mutated by disk cache: %+v", sess)
+	}
+}
+
+func TestClientCacheCrossEpochResetsLastSeq(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), clientcache.FileName)
+	st, err := clientcache.Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := st.SaveSession(clientcache.CachedSessionHydrate{
+		SessionID:  "s-cross-epoch",
+		ServerID:   localServerID,
+		InstanceID: "inst-old",
+		LastSeq:    2500,
+		Hydrate: agentsvc.HydrateResult{
+			Session: agentsvc.Session{ID: "s-cross-epoch", ProjectID: "p1", Title: "Cross Epoch", Status: "idle"},
+			LastSeq: 2500,
+			Turns: []agentsvc.HydrateTurn{{
+				TurnID: "turn-old",
+				Status: "completed",
+				Items:  []agentsvc.TurnItem{{ID: "u-old", Kind: "user", Text: "Old prompt", Status: "completed"}},
+			}},
+		},
+	}); err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+	_ = st.Close()
+
+	a := newApp()
+	a.initClientCacheAt(dbPath)
+	defer a.closeClientCache()
+	a.server.status.InstanceID = "inst-new"
+
+	if !a.hydrateSessionFromClientCache("s-cross-epoch") {
+		t.Fatal("expected hydrateSessionFromClientCache to succeed")
+	}
+	sv := a.agent.ensureSessionView("s-cross-epoch")
+	if sv.lastSeq != 0 {
+		t.Fatalf("expected cross-epoch cache load to reset lastSeq to 0, got %d", sv.lastSeq)
+	}
+	if !sv.hydration.needsHydrate || !sv.hydration.diskCacheOnly {
+		t.Fatalf("expected needsHydrate=true diskCacheOnly=true, got %v %v", sv.hydration.needsHydrate, sv.hydration.diskCacheOnly)
+	}
+
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "turn_started",
+		SessionID: "s-cross-epoch",
+		TurnID:    "turn-new",
+		Seq:       5,
+		Status:    "running",
+	})
+	if sv.lastSeq != 5 || sv.activeTurnID != "turn-new" {
+		t.Fatalf("expected live event at Seq=5 to apply after cross-epoch reset, got lastSeq=%d activeTurnID=%q", sv.lastSeq, sv.activeTurnID)
+	}
+	if sv.hydration.diskCacheOnly {
+		t.Fatal("expected live event to clear diskCacheOnly")
+	}
+}
+
+func TestClientCacheDiskOnlyAcceptsLowerSeqAuthoritativeHydrate(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), clientcache.FileName)
+	st, err := clientcache.Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := st.SaveSession(clientcache.CachedSessionHydrate{
+		SessionID:  "s-disk-overwrite",
+		ServerID:   localServerID,
+		InstanceID: "inst-old",
+		LastSeq:    2500,
+		Hydrate: agentsvc.HydrateResult{
+			Session: agentsvc.Session{ID: "s-disk-overwrite", ProjectID: "p1", Title: "Disk Only", Status: "idle"},
+			LastSeq: 2500,
+			Turns: []agentsvc.HydrateTurn{{
+				TurnID: "turn-cached",
+				Status: "completed",
+				Items:  []agentsvc.TurnItem{{ID: "u-cached", Kind: "user", Text: "Cached text", Status: "completed"}},
+			}},
+		},
+	}); err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+	_ = st.Close()
+
+	a := newApp()
+	a.initClientCacheAt(dbPath)
+	defer a.closeClientCache()
+	a.server.status.InstanceID = "inst-old"
+
+	if !a.hydrateSessionFromClientCache("s-disk-overwrite") {
+		t.Fatal("expected hydrateSessionFromClientCache to succeed")
+	}
+	sv := a.agent.ensureSessionView("s-disk-overwrite")
+	if sv.lastSeq != 2500 || !sv.hydration.diskCacheOnly {
+		t.Fatalf("expected initial disk load with lastSeq=2500 diskCacheOnly=true, got %d %v", sv.lastSeq, sv.hydration.diskCacheOnly)
+	}
+
+	// Authoritative server hydrate from a reset epoch carries lower LastSeq=50 and must overwrite disk cache.
+	a.applyAgentHydrateResultWithOptions(agentsvc.HydrateResult{
+		Session: agentsvc.Session{ID: "s-disk-overwrite", ProjectID: "p1", Title: "Disk Only", Status: "idle"},
+		LastSeq: 50,
+		Turns: []agentsvc.HydrateTurn{{
+			TurnID: "turn-fresh",
+			Status: "completed",
+			Items: []agentsvc.TurnItem{
+				{ID: "u-fresh", Kind: "user", Text: "Fresh prompt", Status: "completed"},
+				{ID: "a-fresh", Kind: "assistant", Text: "Fresh answer", Status: "completed"},
+			},
+		}},
+	}, false, false)
+
+	if sv.lastSeq != 50 {
+		t.Fatalf("expected authoritative lower-seq hydrate to reset lastSeq=50, got %d", sv.lastSeq)
+	}
+	if sv.hydration.diskCacheOnly {
+		t.Fatal("expected authoritative server hydrate to clear diskCacheOnly")
+	}
+	if len(sv.items) != 2 || sv.items[0].ID != "u-fresh" || sv.items[1].ID != "a-fresh" {
+		t.Fatalf("expected disk-cached turn to be replaced by fresh server turns, got %+v", sv.items)
+	}
+
+	// Once a live event advances lastSeq past 50, stale in-flight hydrates must be rejected again.
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "turn_started",
+		SessionID: "s-disk-overwrite",
+		TurnID:    "turn-live",
+		Seq:       60,
+		Status:    "running",
+	})
+	a.applyAgentHydrateResultWithOptions(agentsvc.HydrateResult{
+		Session: agentsvc.Session{ID: "s-disk-overwrite", ProjectID: "p1", Title: "Disk Only", Status: "idle"},
+		LastSeq: 55,
+		Turns: []agentsvc.HydrateTurn{{
+			TurnID: "turn-stale",
+			Status: "completed",
+			Items:  []agentsvc.TurnItem{{ID: "u-stale", Kind: "user", Text: "Stale prompt", Status: "completed"}},
+		}},
+	}, false, false)
+	if sv.lastSeq != 60 || sv.activeTurnID != "turn-live" {
+		t.Fatalf("expected stale lower-seq hydrate after live event to be ignored, got lastSeq=%d activeTurn=%q", sv.lastSeq, sv.activeTurnID)
+	}
+	if len(sv.items) != 2 || sv.items[0].ID != "u-fresh" {
+		t.Fatalf("expected stale hydrate not to overwrite items, got %+v", sv.items)
+	}
+}
+
+func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), clientcache.FileName)
+	st, err := clientcache.Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	a := newApp()
+	a.gw.cache.store = st
+	defer a.closeClientCache()
+
+	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
+		Revision: 9,
+		Projects: []agentsvc.Project{{ID: "p1", Name: "Proj", RootPath: "/tmp/p1"}},
+		Sessions: []agentsvc.Session{{ID: "s-meta", ProjectID: "p1", Title: "Meta", Status: "running", BackgroundTaskCount: 1}},
+	})
+	a.server.status.InstanceID = "inst-meta"
+
+	sv := a.agent.ensureSessionView("s-meta")
+	sv.hydration.hydrated = true
+	sv.lastSeq = 77
+	sv.turnDiff = "diff --git a/main.go b/main.go\n"
+	sv.goal = &agentsvc.GoalState{Objective: "Verify full metadata cache", Status: "active"}
+	sv.warnings = []string{"Warning A"}
+	sv.modelReroute = "claude-opus -> claude-sonnet"
+	sv.disclosures.answeredUserInputs = map[string]agentAnsweredUserInput{
+		"req-1": {
+			TurnID:    "t-settled",
+			At:        time.UnixMilli(5000),
+			Questions: []agentsvc.PendingQuestion{{ID: "q1", Header: "Choice", Question: "Pick one"}},
+			Answers:   map[string][]string{"q1": {"yes"}},
+		},
+	}
+	sv.turnStatus["t-settled"] = "completed"
+	sv.turnStatus["t-bg"] = "completed"
+	sv.items = []*agentRenderItem{
+		{
+			ID: "a-settled", TurnID: "t-settled", Kind: "assistant", Text: "Done", Status: "completed", Completed: true,
+			ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+				translationPluginID: {PluginID: translationPluginID, Status: "ready", Translated: "完成", UpdatedAtMs: 420},
+			},
+		},
+		{
+			ID: "cmd-bg", TurnID: "t-bg", Kind: "command", Command: "tail -f", Status: "running", Background: true, Completed: false,
+		},
+	}
+
+	// 1. Fingerprints must mark t-bg as inProgress even though turnStatus["t-bg"] == "completed",
+	//    and carry OverlayVersion=420 for t-settled.
+	fps := buildKnownTurnFingerprints(sv)
+	if len(fps) != 2 {
+		t.Fatalf("expected 2 fingerprints, got %+v", fps)
+	}
+	if fps[0].TurnID != "t-settled" || fps[0].Status != "completed" || fps[0].OverlayVersion == nil || *fps[0].OverlayVersion != 420 {
+		t.Fatalf("unexpected settled fingerprint: %+v", fps[0])
+	}
+	if fps[1].TurnID != "t-bg" || fps[1].Status != "inProgress" {
+		t.Fatalf("expected turn with active background command to report inProgress, got %+v", fps[1])
+	}
+
+	// Once the background command finishes, t-bg reverts to completed.
+	sv.items[1].Completed = true
+	sv.items[1].Status = "completed"
+	fpsDone := buildKnownTurnFingerprints(sv)
+	if fpsDone[1].Status != "completed" {
+		t.Fatalf("expected finished background command turn to report completed, got %+v", fpsDone[1])
+	}
+
+	// 2. Saving to client cache and cold-starting must preserve TurnDiff, Goal, Warnings, ModelReroute, AnsweredInputs.
+	a.flushClientCacheSaveSessionOnMain("s-meta")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok, _ := st.LoadSession("s-meta"); ok {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	a2 := newApp()
+	a2.initClientCacheAt(dbPath)
+	defer a2.closeClientCache()
+	a2.server.status.InstanceID = "inst-meta"
+	if !a2.hydrateSessionFromClientCache("s-meta") {
+		t.Fatal("expected cold-start hydrateSessionFromClientCache(s-meta) to succeed")
+	}
+	sv2 := a2.agent.ensureSessionView("s-meta")
+	if sv2.turnDiff != sv.turnDiff {
+		t.Fatalf("turnDiff = %q, want %q", sv2.turnDiff, sv.turnDiff)
+	}
+	if !reflect.DeepEqual(sv2.goal, sv.goal) {
+		t.Fatalf("goal = %+v, want %+v", sv2.goal, sv.goal)
+	}
+	if !reflect.DeepEqual(sv2.warnings, sv.warnings) {
+		t.Fatalf("warnings = %+v, want %+v", sv2.warnings, sv.warnings)
+	}
+	if sv2.modelReroute != sv.modelReroute {
+		t.Fatalf("modelReroute = %q, want %q", sv2.modelReroute, sv.modelReroute)
+	}
+	if got := sv2.disclosures.answeredUserInputs["req-1"]; got.TurnID != "t-settled" || len(got.Answers["q1"]) != 1 {
+		t.Fatalf("expected AnsweredInputs restored from cache, got %+v", sv2.disclosures.answeredUserInputs)
 	}
 }

@@ -207,22 +207,33 @@ func headingTopGapEm(level int) float32 {
 	}
 }
 
-func makeVirtualChunk(text string, refDefs string, topGapEm float32, isCode, isMermaid, isTable bool, headingLevel int, slugs []string) mdVirtualChunk {
-	trimmed := strings.TrimRight(text, "\r\n")
+type mdVirtualChunkOpts struct {
+	text         string
+	refDefs      string
+	topGapEm     float32
+	isCode       bool
+	isMermaid    bool
+	isTable      bool
+	headingLevel int
+	slugs        []string
+}
+
+func makeVirtualChunk(o mdVirtualChunkOpts) mdVirtualChunk {
+	trimmed := strings.TrimRight(o.text, "\r\n")
 	full := trimmed
-	if refDefs != "" && strings.Contains(trimmed, "[") {
-		full = trimmed + "\n\n" + refDefs
+	if o.refDefs != "" && strings.Contains(trimmed, "[") {
+		full = trimmed + "\n\n" + o.refDefs
 	}
 	lines := strings.Count(trimmed, "\n") + 1
 	return mdVirtualChunk{
 		text:         full,
 		hasMedia:     chunkNeedsMediaBlock(trimmed),
-		isCode:       isCode,
-		isMermaid:    isMermaid,
-		isTable:      isTable,
-		headingLevel: headingLevel,
-		headingSlugs: slugs,
-		topGapEm:     topGapEm,
+		isCode:       o.isCode,
+		isMermaid:    o.isMermaid,
+		isTable:      o.isTable,
+		headingLevel: o.headingLevel,
+		headingSlugs: o.slugs,
+		topGapEm:     o.topGapEm,
 		estLines:     lines,
 		estChars:     len(trimmed),
 	}
@@ -262,14 +273,13 @@ func buildMarkdownVirtualChunks(src string, doc *parser.Document, topBlocks []in
 			return
 		}
 		if pendingStart >= 0 && pendingEnd > pendingStart && pendingEnd <= len(src) {
-			chunks = append(chunks, makeVirtualChunk(
-				src[pendingStart:pendingEnd],
-				refDefs,
-				pendingGap,
-				false, false, false,
-				pendingHeading,
-				pendingSlugs,
-			))
+			chunks = append(chunks, makeVirtualChunk(mdVirtualChunkOpts{
+				text:         src[pendingStart:pendingEnd],
+				refDefs:      refDefs,
+				topGapEm:     pendingGap,
+				headingLevel: pendingHeading,
+				slugs:        pendingSlugs,
+			}))
 		}
 		pendingOpen = false
 		pendingStart, pendingEnd = 0, 0
@@ -331,7 +341,7 @@ func buildMarkdownVirtualChunks(src string, doc *parser.Document, topBlocks []in
 					if k > 0 {
 						g = subGap
 					}
-					chunks = append(chunks, makeVirtualChunk(part, refDefs, g, false, false, false, 0, nil))
+					chunks = append(chunks, makeVirtualChunk(mdVirtualChunkOpts{text: part, refDefs: refDefs, topGapEm: g}))
 				}
 				firstBlock = false
 				prevHeading = 0
@@ -345,7 +355,10 @@ func buildMarkdownVirtualChunks(src string, doc *parser.Document, topBlocks []in
 			isCode := b.Kind == parser.CodeBlock
 			isMermaid := isCode && strings.EqualFold(strings.TrimSpace(b.Language()), "mermaid")
 			isTable := b.Kind == parser.Table
-			chunks = append(chunks, makeVirtualChunk(src[b.Start:b.End], refDefs, gap, isCode, isMermaid, isTable, 0, nil))
+			chunks = append(chunks, makeVirtualChunk(mdVirtualChunkOpts{
+				text: src[b.Start:b.End], refDefs: refDefs, topGapEm: gap,
+				isCode: isCode, isMermaid: isMermaid, isTable: isTable,
+			}))
 			firstBlock = false
 			prevHeading = 0
 			continue
@@ -499,7 +512,105 @@ func (a *app) renderInactivePaneFadeScrim(c *ui.Context, t *ui.Theme, p uiPalett
 	ui.Box(c).Absolute().Fill().IgnoreInput(true).AccessHidden(true).Background(base.Alpha(0.32))
 }
 
-func (a *app) renderFilePreviewMarkdownBody(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane, paneW float32) {
+type filePreviewViewArgs struct {
+	t       *ui.Theme
+	p       uiPalette
+	tx      locales.Messages
+	blockID string
+	fp      *filePreviewPane
+	paneW   float32
+}
+
+func (v *mdVirtualDoc) applyAnchorScroll(c *ui.Context, fp *filePreviewPane, fontSize float32, instant bool) {
+	if fp.mdView.mdAnchor == "" || (fp.mdView.mdAnchor == v.appliedAnchor && fp.mdView.mdAnchorVer == v.appliedAnchorVer) {
+		return
+	}
+	v.appliedAnchor = fp.mdView.mdAnchor
+	v.appliedAnchorVer = fp.mdView.mdAnchorVer
+	targetIdx := v.findAnchorChunk(fp.mdView.mdAnchor)
+	if targetIdx < 0 {
+		return
+	}
+	y := float32(18)
+	for i := 0; i < targetIdx; i++ {
+		y += v.chunkGapPx(i, fontSize) + v.heights[i]
+	}
+	y += v.chunkGapPx(targetIdx, fontSize)
+	if instant {
+		fp.mdView.mdScroll.Y = max(0, y-12)
+		return
+	}
+	fp.mdView.mdScroll.ScrollTo(0, max(0, y-12), ui.Smooth)
+}
+
+func (v *mdVirtualDoc) measureMountedAnchorDelta(c *ui.Context, scrollY, fontSize float32) float32 {
+	if v.mountedLast <= v.mountedFirst || v.mountedFirst < 0 || v.mountedLast > len(v.chunks) {
+		return 0
+	}
+	cursorY := float32(18)
+	for i := 0; i < v.mountedFirst; i++ {
+		cursorY += v.chunkGapPx(i, fontSize) + v.heights[i]
+	}
+	var anchorDelta float32
+	for i := v.mountedFirst; i < v.mountedLast; i++ {
+		cursorY += v.chunkGapPx(i, fontSize)
+		if b := v.handles[i].Bounds(c); b.H > 0 {
+			oldH := v.heights[i]
+			if math.Abs(float64(b.H-oldH)) > 0.5 {
+				if cursorY+oldH <= scrollY {
+					anchorDelta += b.H - oldH
+				}
+				v.heights[i] = float32(math.Round(float64(b.H)))
+			}
+			v.measured[i] = true
+		}
+		cursorY += v.heights[i]
+	}
+	return anchorDelta
+}
+
+func (v *mdVirtualDoc) computeVisibleRange(scrollY, viewH, fontSize float32) (first, last int, topPad, botPad float32) {
+	overscan := max(float32(mdVirtualMinOverscanDIP), viewH*0.75)
+	bandTop := scrollY - overscan
+	bandBot := scrollY + viewH + overscan
+
+	first, last = len(v.chunks), len(v.chunks)
+	y := float32(18)
+	for i := range v.chunks {
+		gap := v.chunkGapPx(i, fontSize)
+		h := v.heights[i]
+		chunkTop := y + gap
+		chunkBot := chunkTop + h
+		if first == len(v.chunks) && chunkBot >= bandTop {
+			first = i
+			if i > 0 {
+				topPad = y - 18
+			}
+		}
+		if first < len(v.chunks) && chunkTop <= bandBot {
+			last = i + 1
+		}
+		y = chunkBot
+	}
+	if first >= len(v.chunks) {
+		first = max(0, len(v.chunks)-1)
+		last = len(v.chunks)
+		topPad = 0
+		for i := 0; i < first; i++ {
+			topPad += v.chunkGapPx(i, fontSize) + v.heights[i]
+		}
+	}
+	if last < first {
+		last = first
+	}
+	for i := last; i < len(v.chunks); i++ {
+		botPad += v.chunkGapPx(i, fontSize) + v.heights[i]
+	}
+	return first, last, topPad, botPad
+}
+
+func (a *app) renderFilePreviewMarkdownBody(c *ui.Context, args filePreviewViewArgs) {
+	t, p, tx, blockID, fp, paneW := args.t, args.p, args.tx, args.blockID, args.fp, args.paneW
 	mdPadX := float32(22)
 	if a.viewport.IsCompact() {
 		mdPadX = 14
@@ -549,112 +660,27 @@ func (a *app) renderFilePreviewMarkdownBody(c *ui.Context, t *ui.Theme, p uiPale
 	lineHeight := a.proseLineHeight()
 	v := &fp.mdView.mdVirtual
 	v.syncLayoutKey(contentW, fontSize, lineHeight, a.viewport.IsCompact())
-
-	// Handle #heading anchor jump before computing the visible chunk range.
-	if fp.mdView.mdAnchor != "" && (fp.mdView.mdAnchor != v.appliedAnchor || fp.mdView.mdAnchorVer != v.appliedAnchorVer) {
-		v.appliedAnchor = fp.mdView.mdAnchor
-		v.appliedAnchorVer = fp.mdView.mdAnchorVer
-		if targetIdx := v.findAnchorChunk(fp.mdView.mdAnchor); targetIdx >= 0 {
-			y := float32(18)
-			for i := 0; i < targetIdx; i++ {
-				y += v.chunkGapPx(i, fontSize) + v.heights[i]
-			}
-			y += v.chunkGapPx(targetIdx, fontSize)
-			if a.agentMotionDisabled(c) || c.Preferences().ReduceMotion {
-				fp.mdView.mdScroll.Y = max(0, y-12)
-			} else {
-				fp.mdView.mdScroll.ScrollTo(0, max(0, y-12), ui.Smooth)
-			}
-		}
-	}
+	v.applyAnchorScroll(c, fp, fontSize, a.agentMotionDisabled(c) || c.Preferences().ReduceMotion)
 
 	// Measure only chunks mounted on the previous frame and apply gentle scroll
 	// anchoring only when not actively scrolling so TrackScroll momentum is
 	// never disturbed.
-	scrollY := fp.mdView.mdScroll.Y
-	if scrollY < 0 {
-		scrollY = 0
-	}
-	var anchorDelta float32
-	if v.mountedLast > v.mountedFirst && v.mountedFirst >= 0 && v.mountedLast <= len(v.chunks) {
-		cursorY := float32(18)
-		for i := 0; i < v.mountedFirst; i++ {
-			cursorY += v.chunkGapPx(i, fontSize) + v.heights[i]
-		}
-		for i := v.mountedFirst; i < v.mountedLast; i++ {
-			gap := v.chunkGapPx(i, fontSize)
-			cursorY += gap
-			if b := v.handles[i].Bounds(c); b.H > 0 {
-				oldH := v.heights[i]
-				if math.Abs(float64(b.H-oldH)) > 0.5 {
-					if cursorY+oldH <= scrollY {
-						anchorDelta += b.H - oldH
-					}
-					v.heights[i] = float32(math.Round(float64(b.H)))
-				}
-				v.measured[i] = true
-			}
-			cursorY += v.heights[i]
-		}
-	}
-	if anchorDelta != 0 && !fp.mdView.mdScroll.Active() && !fp.mdView.mdScroll.Scrolling() {
+	scrollY := max(float32(0), fp.mdView.mdScroll.Y)
+	if anchorDelta := v.measureMountedAnchorDelta(c, scrollY, fontSize); anchorDelta != 0 && !fp.mdView.mdScroll.Active() && !fp.mdView.mdScroll.Scrolling() {
 		fp.mdView.mdScroll.Y = max(0, fp.mdView.mdScroll.Y+anchorDelta)
 		scrollY = fp.mdView.mdScroll.Y
 	}
 
-	overscan := max(float32(mdVirtualMinOverscanDIP), viewH*0.75)
-	bandTop := scrollY - overscan
-	bandBot := scrollY + viewH + overscan
-
-	// Determine contiguous visible range [first, last) and exact top/bottom spacer heights.
-	first, last := len(v.chunks), len(v.chunks)
-	var topPad, botPad float32
-	y := float32(18)
-	for i := range v.chunks {
-		gap := v.chunkGapPx(i, fontSize)
-		h := v.heights[i]
-		chunkTop := y + gap
-		chunkBot := chunkTop + h
-		if first == len(v.chunks) {
-			if chunkBot >= bandTop {
-				first = i
-				if i > 0 {
-					topPad = y - 18
-				}
-			}
-		}
-		if first < len(v.chunks) && chunkTop <= bandBot {
-			last = i + 1
-		}
-		y = chunkBot
-	}
-	if first >= len(v.chunks) {
-		first = max(0, len(v.chunks)-1)
-		last = len(v.chunks)
-		topPad = 0
-		for i := 0; i < first; i++ {
-			topPad += v.chunkGapPx(i, fontSize) + v.heights[i]
-		}
-	}
-	if last < first {
-		last = first
-	}
-	for i := last; i < len(v.chunks); i++ {
-		botPad += v.chunkGapPx(i, fontSize) + v.heights[i]
-	}
+	first, last, topPad, botPad := v.computeVisibleRange(scrollY, viewH, fontSize)
 	v.mountedFirst, v.mountedLast = first, last
 
 	optsPlain := fp.markdownViewOptionsFor(c, t, a, blockID, false, true)
 	var optsMedia *markdown.Options
-	needMedia := false
 	for i := first; i < last; i++ {
 		if v.chunks[i].hasMedia {
-			needMedia = true
+			optsMedia = fp.markdownViewOptionsFor(c, t, a, blockID, true, true)
 			break
 		}
-	}
-	if needMedia {
-		optsMedia = fp.markdownViewOptionsFor(c, t, a, blockID, true, true)
 	}
 
 	scrollWrap.Children(func() {

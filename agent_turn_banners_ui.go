@@ -395,12 +395,12 @@ func (a *app) renderAgentTurnErrorBanner(c *ui.Context, tones agentTones, p uiPa
 			})
 			retryBtn.OnClick(func() { a.agentRetryTurnError(blockID, sessID) })
 		}
-		renderTurnCopyButton(
-			c, tones, p,
-			"turn-err-copy-"+sessID, "turn-err-copy-swap-"+sessID,
-			tx.AgentCopyError(), tx.AgentCopiedError(), sv.turnError,
-			copied, disableMotion, sv, "__turn_error__",
-		)
+		renderTurnCopyButton(c, agentTurnCopyOpts{
+			tones: tones, p: p,
+			btnKey: "turn-err-copy-" + sessID, swapKey: "turn-err-copy-swap-" + sessID,
+			copyLabel: tx.AgentCopyError(), copiedLabel: tx.AgentCopiedError(), textToCopy: sv.turnError,
+			copied: copied, disableMotion: disableMotion, sv: sv, itemID: "__turn_error__",
+		})
 	})
 }
 

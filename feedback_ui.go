@@ -256,12 +256,6 @@ func (a *app) renderFeedbackOverlay(c *ui.Context, p uiPalette, inSettingsWindow
 		if f.kind == feedbackKindCrash {
 			title = tx.FeedbackDialogCrashTitle()
 		}
-		fieldBg := searchBg
-		fieldBorder := t.Text.Alpha(.18)
-		if !t.Dark {
-			fieldBg = cardColor.Mix(t.Text, .028)
-			fieldBorder = t.Text.Alpha(.20)
-		}
 
 		panel.Children(func() {
 			if !a.agent.mediaModals.imagePreview.open && !a.agent.mediaModals.imageEditor.open {
@@ -273,96 +267,7 @@ func (a *app) renderFeedbackOverlay(c *ui.Context, p uiPalette, inSettingsWindow
 					Disabled(f.sending).OnClick(dismiss)
 			})
 
-			ui.Scroll(c.Key("feedback-body-scroll")).FillWidth().MaxHeight(bodyMaxH).Shrink(1).Children(func() {
-				ui.Column(c).FillWidth().Gap(12).Selectable().Children(func() {
-					a.keyedSegmented(c, "feedback-kind-seg", &f.kind,
-						tx.FeedbackKindFeedback(), tx.FeedbackKindBug(), tx.FeedbackKindCrash()).
-						FillWidth().
-						OnChange(func() {
-							f.errKind = ""
-							f.errDetail = ""
-							if f.kind == feedbackKindCrash && f.capture.pendingCrash != nil {
-								f.includeCrashTrace = true
-							}
-						})
-
-					placeholder := tx.FeedbackMessagePlaceholder()
-					if f.kind == feedbackKindCrash {
-						placeholder = tx.FeedbackCrashPlaceholder()
-					}
-					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tx.FeedbackMessageLabel()).FontSize(12).FontWeight(500).TextColor(p.Muted)
-						msgBox := ui.Box(c.Key("feedback-msg-box")).FillWidth().Padding(8, 10).Radius(9).
-							Background(fieldBg).Border(1, fieldBorder)
-						msgBox.Children(func() {
-							in := ui.TextAreaBase(c.Key("feedback-msg-in"), &f.message).
-								FillWidth().MinWidth(0).Lines(3, 6).
-								FontSize(13).TextColor(p.Text).
-								Placeholder(placeholder).PlaceholderColor(p.Muted).
-								Label(tx.FeedbackMessageLabel())
-							if in.Focused() {
-								msgBox.Border(1.25, t.Accent.Alpha(.65))
-							}
-							in.OnChange(func() {
-								if f.errKind == "message_required" {
-									f.errKind = ""
-								}
-							})
-							in.OnPaste(func(text string) bool {
-								if f.sending {
-									return false
-								}
-								d := services.ReadClipboardData(transfer.PNG, transfer.FileList)
-								if files, err := d.Files(); err == nil && len(files) > 0 {
-									if a.addFeedbackAttachments(files...) > 0 {
-										return strings.TrimSpace(text) == ""
-									}
-								}
-								if pngBytes, err := d.Read(transfer.PNG); err == nil && len(pngBytes) > 0 {
-									return a.addFeedbackPastedImage(pngBytes)
-								}
-								return false
-							})
-						})
-					})
-
-					a.renderFeedbackAttachmentsSection(c, p, cardColor, fieldBg)
-
-					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tx.FeedbackContactLabel()).FontSize(12).FontWeight(500).TextColor(p.Muted)
-						settingsTextField(c, "feedback-contact-in", &f.contact,
-							tx.FeedbackContactLabel(), tx.FeedbackContactPlaceholder(), 0).FillWidth()
-					})
-
-					ui.Column(c).FillWidth().Gap(8).Padding(10, 12).Radius(10).
-						Background(cardColor).Border(1, t.Text.Alpha(.08)).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, tx.FeedbackIncludeDiagnostics()).FontSize(12.5).FontWeight(500).TextColor(p.Text)
-								ui.Text(c, tx.FeedbackIncludeDiagnosticsDesc()).FontSize(11).TextColor(p.Muted)
-							})
-							settingsSwitchKeyed(c.Key("feedback-include-diag"), &f.includeDiagnostics).
-								Label(tx.FeedbackIncludeDiagnostics())
-						})
-						if f.capture.pendingCrash != nil {
-							settingsRule(c, p)
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-									ui.Text(c, tx.FeedbackIncludeCrashTrace()).FontSize(12.5).FontWeight(500).TextColor(p.Text)
-									ui.Text(c, tx.FeedbackIncludeCrashTraceFmt(
-										f.capture.pendingCrash.Source,
-										formatDiagnosticSize(f.capture.pendingCrash.SizeBytes),
-									)).FontSize(11).TextColor(p.Muted)
-								})
-								settingsSwitchKeyed(c.Key("feedback-include-crash"), &f.includeCrashTrace).
-									Label(tx.FeedbackIncludeCrashTrace())
-							})
-						}
-					})
-
-					ui.Text(c, tx.FeedbackPrivacyNote()).FontSize(11).TextColor(p.Muted)
-				})
-			})
+			a.renderFeedbackFormScrollBody(c, p, cardColor, searchBg, bodyMaxH)
 
 			if errText := a.feedbackErrorText(tx); errText != "" {
 				ui.Box(c.Key("feedback-err-banner")).FillWidth().Padding(8, 10).Radius(8).Shrink(0).
@@ -400,6 +305,109 @@ func (a *app) renderFeedbackOverlay(c *ui.Context, p uiPalette, inSettingsWindow
 	if dialog.Dismissed() && !f.sending && !a.agent.mediaModals.imagePreview.open && !a.agent.mediaModals.imageEditor.open {
 		a.closeFeedbackDialog()
 	}
+}
+
+func (a *app) renderFeedbackFormScrollBody(c *ui.Context, p uiPalette, cardColor, searchBg ui.Color, bodyMaxH float32) {
+	f := &a.subsystems.feedback
+	tx := a.tx(c)
+	t := c.Theme()
+	services := c.Services()
+	fieldBg := searchBg
+	fieldBorder := t.Text.Alpha(.18)
+	if !t.Dark {
+		fieldBg = cardColor.Mix(t.Text, .028)
+		fieldBorder = t.Text.Alpha(.20)
+	}
+	ui.Scroll(c.Key("feedback-body-scroll")).FillWidth().MaxHeight(bodyMaxH).Shrink(1).Children(func() {
+		ui.Column(c).FillWidth().Gap(12).Selectable().Children(func() {
+			a.keyedSegmented(c, "feedback-kind-seg", &f.kind,
+				tx.FeedbackKindFeedback(), tx.FeedbackKindBug(), tx.FeedbackKindCrash()).
+				FillWidth().
+				OnChange(func() {
+					f.errKind = ""
+					f.errDetail = ""
+					if f.kind == feedbackKindCrash && f.capture.pendingCrash != nil {
+						f.includeCrashTrace = true
+					}
+				})
+
+			placeholder := tx.FeedbackMessagePlaceholder()
+			if f.kind == feedbackKindCrash {
+				placeholder = tx.FeedbackCrashPlaceholder()
+			}
+			ui.Column(c).FillWidth().Gap(5).Children(func() {
+				ui.Text(c, tx.FeedbackMessageLabel()).FontSize(12).FontWeight(500).TextColor(p.Muted)
+				msgBox := ui.Box(c.Key("feedback-msg-box")).FillWidth().Padding(8, 10).Radius(9).
+					Background(fieldBg).Border(1, fieldBorder)
+				msgBox.Children(func() {
+					in := ui.TextAreaBase(c.Key("feedback-msg-in"), &f.message).
+						FillWidth().MinWidth(0).Lines(3, 6).
+						FontSize(13).TextColor(p.Text).
+						Placeholder(placeholder).PlaceholderColor(p.Muted).
+						Label(tx.FeedbackMessageLabel())
+					if in.Focused() {
+						msgBox.Border(1.25, t.Accent.Alpha(.65))
+					}
+					in.OnChange(func() {
+						if f.errKind == "message_required" {
+							f.errKind = ""
+						}
+					})
+					in.OnPaste(func(text string) bool {
+						if f.sending {
+							return false
+						}
+						d := services.ReadClipboardData(transfer.PNG, transfer.FileList)
+						if files, err := d.Files(); err == nil && len(files) > 0 {
+							if a.addFeedbackAttachments(files...) > 0 {
+								return strings.TrimSpace(text) == ""
+							}
+						}
+						if pngBytes, err := d.Read(transfer.PNG); err == nil && len(pngBytes) > 0 {
+							return a.addFeedbackPastedImage(pngBytes)
+						}
+						return false
+					})
+				})
+			})
+
+			a.renderFeedbackAttachmentsSection(c, p, cardColor, fieldBg)
+
+			ui.Column(c).FillWidth().Gap(5).Children(func() {
+				ui.Text(c, tx.FeedbackContactLabel()).FontSize(12).FontWeight(500).TextColor(p.Muted)
+				settingsTextField(c, "feedback-contact-in", &f.contact,
+					tx.FeedbackContactLabel(), tx.FeedbackContactPlaceholder(), 0).FillWidth()
+			})
+
+			ui.Column(c).FillWidth().Gap(8).Padding(10, 12).Radius(10).
+				Background(cardColor).Border(1, t.Text.Alpha(.08)).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, tx.FeedbackIncludeDiagnostics()).FontSize(12.5).FontWeight(500).TextColor(p.Text)
+						ui.Text(c, tx.FeedbackIncludeDiagnosticsDesc()).FontSize(11).TextColor(p.Muted)
+					})
+					settingsSwitchKeyed(c.Key("feedback-include-diag"), &f.includeDiagnostics).
+						Label(tx.FeedbackIncludeDiagnostics())
+				})
+				if f.capture.pendingCrash != nil {
+					settingsRule(c, p)
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, tx.FeedbackIncludeCrashTrace()).FontSize(12.5).FontWeight(500).TextColor(p.Text)
+							ui.Text(c, tx.FeedbackIncludeCrashTraceFmt(
+								f.capture.pendingCrash.Source,
+								formatDiagnosticSize(f.capture.pendingCrash.SizeBytes),
+							)).FontSize(11).TextColor(p.Muted)
+						})
+						settingsSwitchKeyed(c.Key("feedback-include-crash"), &f.includeCrashTrace).
+							Label(tx.FeedbackIncludeCrashTrace())
+					})
+				}
+			})
+
+			ui.Text(c, tx.FeedbackPrivacyNote()).FontSize(11).TextColor(p.Muted)
+		})
+	})
 }
 
 func feedbackAttachmentIcon(mimeType string) iconRef {
@@ -488,74 +496,7 @@ func (a *app) renderFeedbackAttachmentsSection(c *ui.Context, p uiPalette, cardC
 		}
 
 		if hasImages {
-			thumbSize := float32(72)
-			badgeSize := float32(20)
-			if touch {
-				thumbSize = 80
-				badgeSize = 24
-			}
-			ui.Row(c.Key("feedback-image-thumbs")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-				for idx, att := range f.attachments {
-					if !att.IsImage {
-						continue
-					}
-					removeIdx := idx
-					attID := att.ID
-					attName := att.Name
-					tip := fmt.Sprintf("%s (%s)", attName, formatDiagnosticSize(att.SizeBytes))
-					ui.Box(c.Key("feedback-att-img-"+attID)).
-						Size(thumbSize, thumbSize).Radius(9).Clip().Shrink(0).
-						Background(chipBg).Border(1, t.Text.Alpha(.14)).Children(func() {
-						previewBtn := ui.ButtonBase(c.Key("feedback-att-preview-" + attID)).
-							Fill().Center().
-							Label(tx.AgentPreviewFileTooltip(attName)).
-							Tooltip(tip).
-							Disabled(f.sending)
-						previewBtn.Children(func() {
-							if att.Thumb != nil {
-								ui.Image(c, att.Thumb).Fill().Fit(ui.Cover)
-							} else {
-								fileImageIcon.standardView(c, p.Muted)
-							}
-						})
-						previewBtn.OnClick(func() {
-							a.previewFeedbackAttachment(attID)
-						})
-
-						rmBtn := ui.ButtonBase(c.Key("feedback-att-rm-"+attID)).
-							Absolute().Top(3).Right(3).Size(badgeSize, badgeSize).Radius(badgeSize / 2).Center().
-							Background(ui.Hex("#000000").Alpha(.66)).
-							Label(tx.FeedbackRemoveAttachmentLabelFmt(attName)).
-							Tooltip(tx.FeedbackRemoveAttachmentLabelFmt(attName)).
-							Disabled(f.sending)
-						if rmBtn.Hovered() {
-							rmBtn.Background(p.Danger.Alpha(.88))
-						}
-						rmBtn.Children(func() {
-							closeIcon.standardView(c, ui.Hex("#FFFFFF"))
-						})
-						rmBtn.OnClick(func() {
-							a.removeFeedbackAttachment(removeIdx)
-						})
-
-						editBtn := ui.ButtonBase(c.Key("feedback-att-edit-"+attID)).
-							Absolute().Bottom(3).Right(3).Size(badgeSize, badgeSize).Radius(badgeSize / 2).Center().
-							Background(ui.Hex("#000000").Alpha(.66)).
-							Label(tx.AgentImageEdit() + " " + attName).
-							Tooltip(tx.AgentImageEdit()).
-							Disabled(f.sending)
-						if editBtn.Hovered() {
-							editBtn.Background(p.Accent.Alpha(.92))
-						}
-						editBtn.Children(func() {
-							wsEditIcon.standardView(c, ui.Hex("#FFFFFF"))
-						})
-						editBtn.OnClick(func() {
-							a.openImageEditorForFeedbackAttachment(attID)
-						})
-					})
-				}
-			})
+			a.renderFeedbackAttachmentThumbs(c, p, chipBg, touch)
 		}
 
 		if hasFiles {
@@ -595,6 +536,78 @@ func (a *app) renderFeedbackAttachmentsSection(c *ui.Context, p uiPalette, cardC
 						})
 					})
 				}
+			})
+		}
+	})
+}
+
+func (a *app) renderFeedbackAttachmentThumbs(c *ui.Context, p uiPalette, chipBg ui.Color, touch bool) {
+	f := &a.subsystems.feedback
+	tx := a.tx(c)
+	t := c.Theme()
+	thumbSize, badgeSize := float32(72), float32(20)
+	if touch {
+		thumbSize, badgeSize = 80, 24
+	}
+	ui.Row(c.Key("feedback-image-thumbs")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+		for idx, att := range f.attachments {
+			if !att.IsImage {
+				continue
+			}
+			removeIdx := idx
+			attID := att.ID
+			attName := att.Name
+			tip := fmt.Sprintf("%s (%s)", attName, formatDiagnosticSize(att.SizeBytes))
+			ui.Box(c.Key("feedback-att-img-"+attID)).
+				Size(thumbSize, thumbSize).Radius(9).Clip().Shrink(0).
+				Background(chipBg).Border(1, t.Text.Alpha(.14)).Children(func() {
+				previewBtn := ui.ButtonBase(c.Key("feedback-att-preview-" + attID)).
+					Fill().Center().
+					Label(tx.AgentPreviewFileTooltip(attName)).
+					Tooltip(tip).
+					Disabled(f.sending)
+				previewBtn.Children(func() {
+					if att.Thumb != nil {
+						ui.Image(c, att.Thumb).Fill().Fit(ui.Cover)
+					} else {
+						fileImageIcon.standardView(c, p.Muted)
+					}
+				})
+				previewBtn.OnClick(func() {
+					a.previewFeedbackAttachment(attID)
+				})
+
+				rmBtn := ui.ButtonBase(c.Key("feedback-att-rm-"+attID)).
+					Absolute().Top(3).Right(3).Size(badgeSize, badgeSize).Radius(badgeSize / 2).Center().
+					Background(ui.Hex("#000000").Alpha(.66)).
+					Label(tx.FeedbackRemoveAttachmentLabelFmt(attName)).
+					Tooltip(tx.FeedbackRemoveAttachmentLabelFmt(attName)).
+					Disabled(f.sending)
+				if rmBtn.Hovered() {
+					rmBtn.Background(p.Danger.Alpha(.88))
+				}
+				rmBtn.Children(func() {
+					closeIcon.standardView(c, ui.Hex("#FFFFFF"))
+				})
+				rmBtn.OnClick(func() {
+					a.removeFeedbackAttachment(removeIdx)
+				})
+
+				editBtn := ui.ButtonBase(c.Key("feedback-att-edit-"+attID)).
+					Absolute().Bottom(3).Right(3).Size(badgeSize, badgeSize).Radius(badgeSize / 2).Center().
+					Background(ui.Hex("#000000").Alpha(.66)).
+					Label(tx.AgentImageEdit() + " " + attName).
+					Tooltip(tx.AgentImageEdit()).
+					Disabled(f.sending)
+				if editBtn.Hovered() {
+					editBtn.Background(p.Accent.Alpha(.92))
+				}
+				editBtn.Children(func() {
+					wsEditIcon.standardView(c, ui.Hex("#FFFFFF"))
+				})
+				editBtn.OnClick(func() {
+					a.openImageEditorForFeedbackAttachment(attID)
+				})
 			})
 		}
 	})

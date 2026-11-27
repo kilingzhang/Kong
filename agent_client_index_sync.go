@@ -36,7 +36,7 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 				curLocal = a.gw.localAgentIndex
 				a.gw.mu.RUnlock()
 			}
-			if delta.Revision > 0 && delta.Revision <= curLocal.Revision {
+			if delta.Revision > 0 && (delta.Revision < curLocal.Revision || (delta.Revision == curLocal.Revision && !agentsvc.IndexDeltaHasChanges(delta))) {
 				return false
 			}
 			next, ok := agentsvc.ApplyIndexDelta(curLocal, delta)
@@ -162,6 +162,7 @@ func (a *app) applyLocalProviderBinaryState(st agentsvc.CodexBinaryState) bool {
 }
 
 func (a *app) applyAgentIndex(snap agentsvc.IndexSnapshot) {
+	prevSelected := a.agent.sidebarSearch.selectedProjectID
 	a.agent.index = snap
 	a.settings.archiveCache.valid = false
 	if len(snap.Profiles) > 0 {
@@ -178,6 +179,11 @@ func (a *app) applyAgentIndex(snap agentsvc.IndexSnapshot) {
 			a.agent.sidebarSearch.selectedProjectID = defProj.ID
 			lastID := a.rememberedNewSessionProjectID()
 			a.agent.sidebarSearch.selectedProjectAuto = !(lastID != "" && defProj.ID == lastID)
+		}
+	}
+	if cur := a.agent.sidebarSearch.selectedProjectID; cur != "" && cur != prevSelected && !a.agent.sidebarSearch.selectedProjectAuto {
+		if sid, _ := splitServerEntityID(cur); sid != localServerID {
+			a.ensureModelCatalogsForServerAsync(sid)
 		}
 	}
 	for _, pv := range a.agent.panes {
@@ -208,6 +214,8 @@ func (a *app) applyAgentIndex(snap agentsvc.IndexSnapshot) {
 		}
 		if sess.Schedulers.Goal != nil {
 			sv.goal = sess.Schedulers.Goal.Clone()
+		} else {
+			sv.goal = nil
 		}
 		if sess.Schedulers.Swarm != nil && strings.TrimSpace(sess.Schedulers.Swarm.SwarmID) != "" && sv.schedUI.swarmBoard == nil && a.hasAttachedServerForSession(sess.ID) {
 			a.requestSwarmBoardDeltaOnce(sess.ID, sess.Schedulers.Swarm.SwarmID, 0)
@@ -272,7 +280,7 @@ func (a *app) markVisibleActiveSessionRead() {
 	if activeID == "" {
 		return
 	}
-	if sess, ok := a.agentFindSession(activeID); ok && sess.HasUnread && !sess.HasActiveWork() {
+	if sess, ok := a.agentFindSession(activeID); ok && sess.HasUnread && !sess.IsManuallyUnread() && !sess.HasActiveWork() {
 		a.agentMarkSessionRead(activeID)
 	}
 }
@@ -422,6 +430,12 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 		}
 	}
 	if sessionID == "" {
+		if prevOwnerKey != nextOwnerKey || prevSessionID != sessionID || (draftProjectID != "" && pv.targetProjectID != draftProjectID) {
+			pv.pickerUI.modelPickerScope = ""
+			pv.pickerUI.modelPickerFavOnly = false
+			pv.pickerUI.modelPickerExpanded = false
+			pv.pickerUI.modelPickerQuery = ""
+		}
 		if draftProjectID != "" {
 			pv.targetProjectID = draftProjectID
 		}
@@ -447,6 +461,10 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 	}
 	pv.composerSelProject = ""
 	if prevSessionID != sessionID || pv.scrollAnchor.lastSessionID != sessionID {
+		pv.pickerUI.modelPickerScope = ""
+		pv.pickerUI.modelPickerFavOnly = false
+		pv.pickerUI.modelPickerExpanded = false
+		pv.pickerUI.modelPickerQuery = ""
 		sv := a.agent.ensureSessionView(sessionID)
 		pv.scrollAnchor.lastDisclosureSeq = sv.disclosures.disclosureExpandSeq
 		pv.scrollAnchor.holdScrollFrames = 0

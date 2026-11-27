@@ -807,6 +807,9 @@ func TestAgentRunningSessionHidesSettleAndArchiveAffordances(t *testing.T) {
 		t.Fatalf("running session must not show an inline Settle button, got %+v", info)
 	}
 	labels := openMenu()
+	if labels[a.msg().AgentMarkSessionUnread()] || labels[a.msg().AgentMarkSessionRead()] {
+		t.Fatalf("running session context menu must not list unread actions, got %v", labels)
+	}
 	if labels[a.msg().AgentSettleSession()] {
 		t.Fatalf("running session context menu must not list Settle Session, got %v", labels)
 	}
@@ -816,15 +819,15 @@ func TestAgentRunningSessionHidesSettleAndArchiveAffordances(t *testing.T) {
 	tt.CloseMenu()
 	tt.Frame()
 
-	// Once the turn stops, the same affordances return (hover shows inline Settle and context menu lists Settle + Archive).
+	// Once the turn stops, the same affordances return (hover shows inline Settle and context menu lists Unread + Settle + Archive).
 	a.setAgentSessionStatus(sess.ID, "idle", "")
 	tt.Frame()
 	if _, ok := hoverThenFindSettle(); !ok {
 		t.Fatalf("idle session should show an inline Settle button on hover")
 	}
 	labels = openMenu()
-	if !labels[a.msg().AgentSettleSession()] || !labels[a.msg().AgentArchiveSession()] {
-		t.Fatalf("idle session context menu must list Settle and Archive, got %v", labels)
+	if !labels[a.msg().AgentMarkSessionUnread()] || !labels[a.msg().AgentSettleSession()] || !labels[a.msg().AgentArchiveSession()] {
+		t.Fatalf("idle session context menu must list Mark as Unread, Settle, and Archive, got %v", labels)
 	}
 	tt.CloseMenu()
 }

@@ -350,9 +350,9 @@ func settingsButton(c *ui.Context, key string, p uiPalette, label string) ui.Ele
 	r := float32(7)
 	fontSize := float32(12.5)
 	if usesTouchControls(c) {
-		h = max(h, 38)
+		h = max(h, 40)
 		padX = 14
-		r = 9
+		r = 10
 		fontSize = 13.5
 	}
 	b := ui.ButtonBase(c.Key(key)).Label(label).Height(h).Padding(0, padX).Radius(r).Center().Shrink(0)

@@ -58,7 +58,7 @@ func (a *app) handleRightPanelBrowserRenderProcessGone(s *rightPanelSurface, wv 
 	if s.ExtensionPreview != nil {
 		if s.BrowserCrashRecoveries < 1 {
 			s.BrowserCrashRecoveries++
-			if s.InlineRyugi != nil && !a.inlineRyugiCanFinish(s.InlineRyugi, s.ExtensionPreview) {
+			if s.InlineArtideck != nil && !a.inlineArtideckCanFinish(s.InlineArtideck, s.ExtensionPreview) {
 				s.BrowserURL = ""
 				a.invalidateExtensionSurface(s)
 				return
@@ -152,11 +152,11 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 					return
 				}
 				title := strings.TrimSpace(ev.Title)
-				if title == "" || title == "Ryugi" || title == "Artifacts · Ryugi" || title == s.Title {
+				if title == "" || title == "Artideck" || title == "Artifacts · Artideck" || title == "Ryugi" || title == "Artifacts · Ryugi" || title == s.Title {
 					return
 				}
 				s.Title = title
-				a.rememberInlineRyugiTitle(s.ExtensionPreview, title)
+				a.rememberInlineArtideckTitle(s.ExtensionPreview, title)
 				a.invalidateExtensionSurface(s)
 			})
 		}
@@ -217,7 +217,7 @@ func (a *app) renderRightPanelBrowserSurface(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
 	tx locales.Messages, rpID string, s *rightPanelSurface, ownerChat *UIBlock,
 ) {
-	if s.InlineRyugi != nil {
+	if s.InlineArtideck != nil {
 		ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 			a.renderExtensionPage(c, t, p, tx, s, true)
 		})

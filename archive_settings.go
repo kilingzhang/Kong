@@ -318,7 +318,10 @@ func (a *app) archiveSettingsSubpage(c *ui.Context, p uiPalette, card ui.Color) 
 	}
 	sectionY := float32(120)
 	for _, group := range groups {
-		sectionY = a.archiveSettingsGroupVirtual(c, p, card, tx, group, scrollY, viewH, sectionY)
+		sectionY = a.archiveSettingsGroupVirtual(c, archiveSettingsGroupArgs{
+			p: p, card: card, tx: tx, group: group,
+			scrollY: scrollY, viewH: viewH, sectionY: sectionY,
+		})
 	}
 }
 
@@ -431,14 +434,19 @@ func (a *app) archiveSettingsActions(
 	})
 }
 
-func (a *app) archiveSettingsGroupVirtual(
-	c *ui.Context,
-	p uiPalette,
-	card ui.Color,
-	tx locales.Messages,
-	group archivedThreadGroup,
-	scrollY, viewH, sectionY float32,
-) float32 {
+type archiveSettingsGroupArgs struct {
+	p        uiPalette
+	card     ui.Color
+	tx       locales.Messages
+	group    archivedThreadGroup
+	scrollY  float32
+	viewH    float32
+	sectionY float32
+}
+
+func (a *app) archiveSettingsGroupVirtual(c *ui.Context, args archiveSettingsGroupArgs) float32 {
+	p, card, tx, group, scrollY, viewH, sectionY :=
+		args.p, args.card, args.tx, args.group, args.scrollY, args.viewH, args.sectionY
 	t := c.Theme()
 	ui.Row(c.Key("archive-settings-project-"+group.key)).FillWidth().MinHeight(30).Gap(8).
 		AlignItems(ui.Center).Padding(0, 0, 8, 0).Children(func() {

@@ -848,11 +848,11 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 		}
 
 		ui.Box(c).Height(0.5).Shrink(0).Background(p.Border.Alpha(0.85))
-		botSafe := float32(0)
-		if a.viewport.DockedComposer && !a.viewport.KeyboardOpen && a.viewport.HWBottom > 0 {
-			botSafe = a.viewport.HWBottom
+		footerMinH, footerPadY := float32(26), float32(4)
+		if a.useTouchUI(c) {
+			footerMinH, footerPadY = 28, 5
 		}
-		ui.Row(c).FillWidth().MinHeight(26+botSafe).Padding(4, 12, 4+botSafe, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(footerMinH).Padding(footerPadY, 14).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.ExplorerEntries(explorerVisibleEntryCount(rootData, blk.ExplorerShowHidden))).
 				FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 			if selected := blk.ExplorerSelectedPath; selected != "" {

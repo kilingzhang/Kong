@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/locales"
 	"strings"
@@ -69,7 +70,7 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
 		}
 		installed, isInstalled := findInstalled(entry.ID)
 		busy := busyID == entry.ID
-		isOfficialRyugi := entry.ID == "ryugi" && installed.Record.Source == "official_catalog"
+		isOfficialArtideck := entry.ID == "artideck" && installed.Record.Source == "official_catalog"
 		forceUpdateAction := busy && busyAction == extensionForceUpdateAction
 		manualUpdateCheck := busy && (busyAction == extensionCheckUpdateAction || forceUpdateAction)
 
@@ -81,7 +82,7 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
 						version := entry.RecommendedVersion
 						if isInstalled && installed.Record.CurrentVersion != "" {
 							version = installed.Record.CurrentVersion
-							if isOfficialRyugi {
+							if isOfficialArtideck {
 								version, _, _ = strings.Cut(version, "+artifacts.")
 							}
 						}
@@ -89,7 +90,7 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
 							settingsTagBadge(c, p, "v"+version, a.monoFontFamily())
 						}
 					})
-					ui.Text(c, tx.ExtRyugiSummary()).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+					ui.Text(c, tx.ExtArtideckSummary()).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
 				})
 
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -145,9 +146,9 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
 	}
 }
 
-// ryugiPluginSubpage renders the dedicated Ryugi extension detail subpage
+// artideckPluginSubpage renders the dedicated Artideck extension detail subpage
 // (status, update channel/controls, workflow & display options, diagnostics, rollback, uninstall).
-func (a *app) ryugiPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) artideckPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	t := c.Theme()
 	previewSID, catalog, installedList, busyID, busyAction, errPluginID, errText, doctorPluginID, doctorChecks := a.extensionBundlesCatalogState()
@@ -163,7 +164,7 @@ func (a *app) ryugiPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 	var entry kongd.OfficialCatalogEntry
 	found := false
 	for _, cat := range catalog {
-		if cat.ID == "ryugi" {
+		if cat.ID == "artideck" {
 			entry = cat
 			found = true
 			break
@@ -175,7 +176,7 @@ func (a *app) ryugiPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 
 	installed, isInstalled := findInstalled(entry.ID)
 	busy := busyID == entry.ID
-	isOfficialRyugi := installed.Record.Source == "official_catalog"
+	isOfficialArtideck := installed.Record.Source == "official_catalog"
 	forceUpdateAction := busy && busyAction == extensionForceUpdateAction
 	manualUpdateCheck := busy && (busyAction == extensionCheckUpdateAction || forceUpdateAction)
 
@@ -188,7 +189,7 @@ func (a *app) ryugiPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 						version := entry.RecommendedVersion
 						if isInstalled && installed.Record.CurrentVersion != "" {
 							version = installed.Record.CurrentVersion
-							if isOfficialRyugi {
+							if isOfficialArtideck {
 								version, _, _ = strings.Cut(version, "+artifacts.")
 							}
 						}
@@ -199,7 +200,7 @@ func (a *app) ryugiPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 						}
 						ui.Text(c, tx.ExtPluginByAuthor(entry.UpstreamAuthor)).FontSize(11.5).TextColor(p.Muted).SingleLine()
 					})
-					ui.Text(c, tx.ExtRyugiSummary()).FontSize(12).TextColor(p.Muted)
+					ui.Text(c, tx.ExtArtideckSummary()).FontSize(12).TextColor(p.Muted)
 				})
 
 				if busy && !manualUpdateCheck {
@@ -248,8 +249,8 @@ func (a *app) ryugiPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 
 			if isInstalled {
 				ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(.08))
-				if isOfficialRyugi {
-					a.ryugiUpdateSettingsRow(c, p, installed, busyID != "", manualUpdateCheck, forceUpdateAction)
+				if isOfficialArtideck {
+					a.artideckUpdateSettingsRow(c, p, installed, busyID != "", manualUpdateCheck, forceUpdateAction)
 				}
 				ui.Row(c.Key("ext-main-actions-"+entry.ID)).FillWidth().Padding(2, 0, 0, 0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 					if a.subsystems.extUI.confirmUninstallID == entry.ID {
@@ -291,6 +292,32 @@ func (a *app) ryugiPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 	}
 
 	settingsHeading(c, p, tx.SettingsAdvancedOptions())
+	a.artideckPluginAdvancedCard(c, p, card, artideckAdvancedCardState{
+		entry:          entry,
+		installed:      installed,
+		previewSID:     previewSID,
+		doctorPluginID: doctorPluginID,
+		doctorChecks:   doctorChecks,
+	})
+}
+
+type artideckAdvancedCardState struct {
+	entry          kongd.OfficialCatalogEntry
+	installed      kongd.ExtensionStatusInfo
+	previewSID     string
+	doctorPluginID string
+	doctorChecks   []kongd.PluginDoctorCheck
+}
+
+func (a *app) artideckPluginAdvancedCard(c *ui.Context, p uiPalette, card ui.Color, st artideckAdvancedCardState) {
+	tx := a.tx(c)
+	t := c.Theme()
+	entry := st.entry
+	installed := st.installed
+	previewSID := st.previewSID
+	doctorPluginID := st.doctorPluginID
+	doctorChecks := st.doctorChecks
+
 	settingsCard(c, card, func() {
 		ui.Column(c.Key("ext-adv-card-"+entry.ID)).FillWidth().Padding(10, 0).Gap(10).Children(func() {
 			curProfile := installed.Record.EffectiveSetting("", "skills_profile", "full_workflow")
@@ -379,7 +406,7 @@ func (a *app) ryugiPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 	})
 }
 
-func (a *app) ryugiUpdateSettingsRow(c *ui.Context, p uiPalette, installed kongd.ExtensionStatusInfo, busy, manualCheck, forceUpdating bool) {
+func (a *app) artideckUpdateSettingsRow(c *ui.Context, p uiPalette, installed kongd.ExtensionStatusInfo, busy, manualCheck, forceUpdating bool) {
 	tx := a.tx(c)
 	state := installed.UpdateState
 	if forceUpdating && state != "applying" {
@@ -390,24 +417,24 @@ func (a *app) ryugiUpdateSettingsRow(c *ui.Context, p uiPalette, installed kongd
 	if !installed.Record.Enabled {
 		state = ""
 	}
-	status := tx.ExtRyugiUpdateIdle()
+	status := tx.ExtArtideckUpdateIdle()
 	if !installed.Record.Enabled {
-		status = tx.ExtRyugiUpdateDisabled()
+		status = tx.ExtArtideckUpdateDisabled()
 	}
 	statusColor := p.Muted
 	switch state {
 	case "checking":
 		status = tx.UpdatesStatusChecking()
 	case "applying":
-		status = tx.ExtRyugiUpdateApplying()
+		status = tx.ExtArtideckUpdateApplying()
 	case "current":
 		status = tx.UpdatesStatusUpToDate()
 	case "waiting_for_idle":
-		status = tx.ExtRyugiUpdateWaiting()
+		status = tx.ExtArtideckUpdateWaiting()
 	case "updated":
-		status = tx.ExtRyugiUpdateInstalled()
+		status = tx.ExtArtideckUpdateInstalled()
 	case "failed":
-		status = tx.ExtRyugiUpdateFailed()
+		status = tx.ExtArtideckUpdateFailed()
 		statusColor = p.Danger
 	}
 	triggerUpdate := func(action string, force bool) {
@@ -422,7 +449,7 @@ func (a *app) ryugiUpdateSettingsRow(c *ui.Context, p uiPalette, installed kongd
 	}
 	inFlight := state == "checking" || state == "applying"
 	disabled := !installed.Record.Enabled || busy || inFlight
-	row := ui.Row(c.Key("ext-ryugi-updates")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center)
+	row := ui.Row(c.Key("ext-artideck-updates")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center)
 	labelMinW := float32(0)
 	if isPhoneWorkspace(c) || state == "failed" {
 		row.Wrap().GapX(12).GapY(8)
@@ -431,7 +458,7 @@ func (a *app) ryugiUpdateSettingsRow(c *ui.Context, p uiPalette, installed kongd
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(labelMinW).Gap(2).Children(func() {
 			if installed.RuntimeVersion != "" {
-				ui.Text(c, tx.ExtRyugiRuntimeVersion(installed.RuntimeVersion)).FontSize(12.5).FontWeight(500).TextColor(p.Text)
+				ui.Text(c, tx.ExtArtideckRuntimeVersion(installed.RuntimeVersion)).FontSize(12.5).FontWeight(500).TextColor(p.Text)
 			}
 			ui.Text(c, status).FontSize(11.5).TextColor(statusColor)
 			if state == "failed" && installed.UpdateError != "" {
@@ -442,22 +469,22 @@ func (a *app) ryugiUpdateSettingsRow(c *ui.Context, p uiPalette, installed kongd
 			switch state {
 			case "checking", "applying":
 				renderPixelOrbitSpinner(c, 13, c.Theme().Dark, p, a.agentMotionDisabled(c))
-				settingsButton(c, "ext-check-update-btn-ryugi", p, tx.UpdatesActionCheck()).Disabled(true)
+				settingsButton(c, "ext-check-update-btn-artideck", p, tx.UpdatesActionCheck()).Disabled(true)
 			case "waiting_for_idle":
-				settingsPrimaryButton(c, "ext-force-update-btn-ryugi", p, tx.ExtRyugiForceRestartUpdate()).
-					Tooltip(tx.ExtRyugiForceRestartUpdateTooltip()).
+				settingsPrimaryButton(c, "ext-force-update-btn-artideck", p, tx.ExtArtideckForceRestartUpdate()).
+					Tooltip(tx.ExtArtideckForceRestartUpdateTooltip()).
 					Disabled(disabled).
 					OnClick(func() { triggerUpdate(extensionForceUpdateAction, true) })
 			case "failed":
-				settingsButton(c, "ext-check-update-btn-ryugi", p, tx.UpdatesActionCheck()).
+				settingsButton(c, "ext-check-update-btn-artideck", p, tx.UpdatesActionCheck()).
 					Disabled(disabled).
 					OnClick(func() { triggerUpdate(extensionCheckUpdateAction, false) })
-				settingsButton(c, "ext-force-update-btn-ryugi", p, tx.ExtRyugiForceRestartUpdate()).
-					Tooltip(tx.ExtRyugiForceRestartUpdateTooltip()).
+				settingsButton(c, "ext-force-update-btn-artideck", p, tx.ExtArtideckForceRestartUpdate()).
+					Tooltip(tx.ExtArtideckForceRestartUpdateTooltip()).
 					Disabled(disabled).
 					OnClick(func() { triggerUpdate(extensionForceUpdateAction, true) })
 			default:
-				settingsButton(c, "ext-check-update-btn-ryugi", p, tx.UpdatesActionCheck()).
+				settingsButton(c, "ext-check-update-btn-artideck", p, tx.UpdatesActionCheck()).
 					Disabled(disabled).
 					OnClick(func() { triggerUpdate(extensionCheckUpdateAction, false) })
 			}
@@ -474,8 +501,11 @@ func (a *app) renderAgentExtensionArtifactCard(
 	if item == nil || item.ArtifactCard == nil {
 		return
 	}
-	if isInlineRyugiArtifact(item.ArtifactCard) {
-		a.renderInlineRyugiArtifact(c, t, p, tones, tx, blockID, item, autoOpen, statusLabel)
+	if isInlineArtideckArtifact(item.ArtifactCard) {
+		a.renderInlineArtideckArtifact(c, inlineArtideckRenderOpts{
+			theme: t, palette: p, tones: tones, tx: tx,
+			blockID: blockID, item: item, autoOpen: autoOpen, statusLabel: statusLabel,
+		})
 		return
 	}
 	card := *item.ArtifactCard
@@ -484,8 +514,8 @@ func (a *app) renderAgentExtensionArtifactCard(
 		kindBadge = "ARTIFACT"
 	}
 	pluginLabel := strings.TrimSpace(card.PluginName)
-	if pluginLabel == "" {
-		pluginLabel = "Ryugi"
+	if pluginLabel == "" || (agentsvc.IsArtideckPluginID(card.PluginID) && strings.EqualFold(pluginLabel, "ryugi")) {
+		pluginLabel = "Artideck"
 	}
 	title := strings.TrimSpace(card.Title)
 	if title == "" {
@@ -533,8 +563,8 @@ func (a *app) renderAgentExtensionEventCard(
 	}
 	ev := item.ExtensionEvent
 	pluginLabel := strings.TrimSpace(ev.PluginName)
-	if pluginLabel == "" {
-		pluginLabel = "Ryugi"
+	if pluginLabel == "" || (agentsvc.IsArtideckPluginID(ev.PluginID) && strings.EqualFold(pluginLabel, "ryugi")) {
+		pluginLabel = "Artideck"
 	}
 
 	ui.Column(c.Key("ext-evt-card-"+agentItemKey(item))).
@@ -554,7 +584,7 @@ func (a *app) renderAgentExtensionEventCard(
 					jumpBtn.Background(p.Hover)
 				}
 				jumpBtn.OnClick(func() {
-					if !a.openInlineRyugiArtifact(blockID, "", artCopy) {
+					if !a.openInlineArtideckArtifact(blockID, "", artCopy) {
 						a.openExtensionArtifactPreview(blockID, "", artCopy)
 					}
 				})

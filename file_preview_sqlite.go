@@ -20,7 +20,19 @@ func loadSQLitePreview(ctx context.Context, path string) *sqlitePreviewData {
 	return previewfmt.LoadSQLite(ctx, path, hideCmdWindow)
 }
 
-func (a *app) renderSQLitePreviewView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blockID, path string, data *sqlitePreviewData, state *sqliteUIState) {
+type sqlitePreviewViewArgs struct {
+	t       *ui.Theme
+	p       uiPalette
+	tx      locales.Messages
+	blockID string
+	path    string
+	data    *sqlitePreviewData
+	state   *sqliteUIState
+}
+
+func (a *app) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewViewArgs) {
+	p, tx, blockID, data, state :=
+		args.p, args.tx, args.blockID, args.data, args.state
 	if data != nil && data.Err != "" {
 		ui.Column(c.Key("sqlite-error-"+blockID)).FillWidth().Padding(12).Background(p.Danger.Alpha(0.08)).Border(0.5, p.Danger.Alpha(0.3)).Children(func() { ui.Text(c, displayHomeText(data.Err)).TextColor(p.Danger).FontSize(12).Selectable() })
 		return

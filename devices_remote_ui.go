@@ -593,37 +593,49 @@ func transportBadgeText(tx locales.Messages, kind string) string {
 	}
 }
 
+type remoteStatusDotOpts struct {
+	key           string
+	p             uiPalette
+	color         ui.Color
+	size          float32
+	pulsing       bool
+	disableMotion bool
+	label         string
+	tooltip       string
+	onClick       func()
+}
+
 // remoteStatusDot renders the connectivity beacon as a clickable dot: green when
 // the host is reachable, red when it is not. Clicking it pings the host.
-func remoteStatusDot(c *ui.Context, key string, p uiPalette, color ui.Color, size float32, pulsing, disableMotion bool, label, tooltip string, onClick func()) ui.Element {
+func remoteStatusDot(c *ui.Context, o remoteStatusDotOpts) ui.Element {
 	draw := func() {
 		pulseOn := false
-		if pulsing && !disableMotion {
+		if o.pulsing && !o.disableMotion {
 			pulseOn = (c.Now().UnixMilli()/280)%2 == 0
 			c.After(280 * time.Millisecond)
 		}
-		ui.Box(c).Size(size, size).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
+		ui.Box(c).Size(o.size, o.size).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
 			if pulseOn {
-				halo := size * 0.45
+				halo := o.size * 0.45
 				pt.Fill(ui.Rect{X: r.X - halo, Y: r.Y - halo, W: r.W + halo*2, H: r.H + halo*2},
-					color.Alpha(.22), (r.W+halo*2)/2)
+					o.color.Alpha(.22), (r.W+halo*2)/2)
 			}
-			pt.Fill(r, color, r.W/2)
+			pt.Fill(r, o.color, r.W/2)
 		})
 	}
-	if onClick == nil {
-		return ui.Box(c).Size(18, 18).Center().Shrink(0).Tooltip(tooltip).Children(draw)
+	if o.onClick == nil {
+		return ui.Box(c).Size(18, 18).Center().Shrink(0).Tooltip(o.tooltip).Children(draw)
 	}
-	btn := ui.ButtonBase(c.Key(key)).Size(18, 18).Radius(9).Center().Shrink(0).
-		Label(label).Tooltip(tooltip)
+	btn := ui.ButtonBase(c.Key(o.key)).Size(18, 18).Radius(9).Center().Shrink(0).
+		Label(o.label).Tooltip(o.tooltip)
 	switch {
 	case btn.Pressed():
-		btn.Background(p.Text.Alpha(.10))
+		btn.Background(o.p.Text.Alpha(.10))
 	case btn.Hovered():
-		btn.Background(p.Text.Alpha(.06))
+		btn.Background(o.p.Text.Alpha(.06))
 	}
 	btn.Children(draw)
-	btn.OnClick(onClick)
+	btn.OnClick(o.onClick)
 	return btn
 }
 

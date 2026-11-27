@@ -119,7 +119,10 @@ func (a *app) renderActiveMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta
 		FillWidth().Height(stageH).Clip().Background(stageBackdrop).
 		Label(title)
 	openLightbox := func() {
-		a.openVideoPreview(title, item.resolved, item.modTime, item.size, blockID, baseDir, player, true, nil)
+		a.openVideoPreview(videoPreviewOpenOpts{
+			title: title, path: item.resolved, modTime: item.modTime, size: item.size,
+			blockID: blockID, baseDir: baseDir, borrowed: player, fromInline: true,
+		})
 	}
 	inLightbox := a.agent.mediaModals.videoPreview.open && a.agent.mediaModals.videoPreview.player == player
 	stage.OnClick(func() {
@@ -420,7 +423,10 @@ func (a *app) renderIdleMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta) 
 			rdFullScreenIcon.standardView(c, tones.Secondary)
 		})
 		fsBtn.OnClick(func() {
-			a.openVideoPreview(title, item.resolved, item.modTime, item.size, blockID, baseDir, nil, false, nil)
+			a.openVideoPreview(videoPreviewOpenOpts{
+				title: title, path: item.resolved, modTime: item.modTime, size: item.size,
+				blockID: blockID, baseDir: baseDir,
+			})
 		})
 
 		splitBtn := ui.ButtonBase(c.Key("md-video-open-split-"+cardKey)).
@@ -438,10 +444,22 @@ func (a *app) renderIdleMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta) 
 	})
 }
 
-func (a *app) renderInlineMarkdownVideoCard(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	serverID, blockID, baseDir string, remoteFS bool, cardKey string, item markdownMediaItem,
-) {
+type inlineMarkdownMediaCardArgs struct {
+	t        *ui.Theme
+	p        uiPalette
+	tones    agentTones
+	tx       locales.Messages
+	serverID string
+	blockID  string
+	baseDir  string
+	remoteFS bool
+	cardKey  string
+	item     markdownMediaItem
+}
+
+func (a *app) renderInlineMarkdownVideoCard(c *ui.Context, args inlineMarkdownMediaCardArgs) {
+	t, p, tones, tx, serverID, blockID, baseDir, remoteFS, cardKey, item :=
+		args.t, args.p, args.tones, args.tx, args.serverID, args.blockID, args.baseDir, args.remoteFS, args.cardKey, args.item
 	fileName := filepath.Base(item.resolved)
 	title := item.alt
 	if title == "" {
@@ -497,10 +515,9 @@ func (a *app) renderInlineMarkdownVideoCard(
 	})
 }
 
-func (a *app) renderInlineMarkdownAudioCard(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	serverID, blockID, baseDir string, remoteFS bool, cardKey string, item markdownMediaItem,
-) {
+func (a *app) renderInlineMarkdownAudioCard(c *ui.Context, args inlineMarkdownMediaCardArgs) {
+	p, tones, tx, serverID, blockID, baseDir, remoteFS, cardKey, item :=
+		args.p, args.tones, args.tx, args.serverID, args.blockID, args.baseDir, args.remoteFS, args.cardKey, args.item
 	isDataURI := len(item.resolved) >= 11 && strings.EqualFold(item.resolved[:11], "data:audio/")
 	fileName := filepath.Base(item.resolved)
 	if isDataURI {

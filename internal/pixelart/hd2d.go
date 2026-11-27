@@ -180,9 +180,31 @@ func DrawDitherBar(pt *ui.Painter, r ui.Rect, frac float32, dark bool, primary, 
 	cosmos.DrawGlow(pt, leadX, ry+rh*0.5, rh*2.4, tertiary.Mix(primary, 0.30), glowAlpha)
 }
 
-func RenderDitherProgressBar(
-	c *ui.Context, key string, height, frac float32, dark bool, p Palette, overridePrimary ui.Color, disableMotion bool,
-) ui.Element {
+type DitherProgressBarSpec struct {
+	Key             string
+	Height          float32
+	Frac            float32
+	Dark            bool
+	Palette         Palette
+	OverridePrimary ui.Color
+	DisableMotion   bool
+}
+
+type StaggeredTextSpec struct {
+	Key           string
+	PrevText      string
+	Text          string
+	ChangedAt     time.Time
+	FontSize      float32
+	Weight        int
+	Color         ui.Color
+	MaxW          float32
+	DisableMotion bool
+}
+
+func RenderDitherProgressBar(c *ui.Context, spec DitherProgressBarSpec) ui.Element {
+	key, height, frac, dark, p := spec.Key, spec.Height, spec.Frac, spec.Dark, spec.Palette
+	overridePrimary, disableMotion := spec.OverridePrimary, spec.DisableMotion
 	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
 	if overridePrimary.A > 0 {
 		primary = overridePrimary
@@ -287,10 +309,9 @@ func DrawShockwaveBurst(pt *ui.Painter, ox, oy, raw, scale float32, dark bool, p
 	}
 }
 
-func RenderStaggeredText(
-	c *ui.Context, key, prevText, text string, changedAt time.Time,
-	fontSize float32, weight int, col ui.Color, maxW float32, disableMotion bool,
-) {
+func RenderStaggeredText(c *ui.Context, spec StaggeredTextSpec) {
+	key, prevText, text, changedAt := spec.Key, spec.PrevText, spec.Text, spec.ChangedAt
+	fontSize, weight, col, maxW, disableMotion := spec.FontSize, spec.Weight, spec.Color, spec.MaxW, spec.DisableMotion
 	const (
 		stagger = 14 * time.Millisecond
 		runeDur = 165 * time.Millisecond

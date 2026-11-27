@@ -192,7 +192,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 
 	// 1. Slash command autocomplete includes /goal, /orchestrator (searchable via "orc"), /swarm.
 	tx := a.msg()
-	items := a.buildAgentComposerPopupItems(a.ensureLayout().Blocks[blkID], pv, agentsvc.Project{}, false, "gpt-5.4", "medium", tx, agentComposerTrigger{kind: "/", query: ""})
+	items := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{blk: a.ensureLayout().Blocks[blkID], pv: pv, effModel: "gpt-5.4", shownEffort: "medium", tx: tx, trig: agentComposerTrigger{kind: "/", query: ""}})
 	seenSlash := map[agentSlashCmdID]bool{}
 	for _, it := range items {
 		seenSlash[it.slashID] = true
@@ -202,7 +202,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 			t.Fatalf("expected slash command %q in autocomplete", want)
 		}
 	}
-	orcItems := a.buildAgentComposerPopupItems(a.ensureLayout().Blocks[blkID], pv, agentsvc.Project{}, false, "gpt-5.4", "medium", tx, agentComposerTrigger{kind: "/", query: "orc"})
+	orcItems := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{blk: a.ensureLayout().Blocks[blkID], pv: pv, effModel: "gpt-5.4", shownEffort: "medium", tx: tx, trig: agentComposerTrigger{kind: "/", query: "orc"}})
 	foundOrc := false
 	for _, it := range orcItems {
 		if it.slashID == agentSlashOrchestrator {

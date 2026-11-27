@@ -9,6 +9,7 @@ import (
 	"math"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -66,7 +67,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 
 		// Inspector Subheader Chrome
 		ui.Box(c).Height(0.5).Shrink(0).Background(p.Border.Alpha(0.85))
-		a.renderFilePreviewInspectorBar(c, p, m, tx, services, blk.ID, fp, paneW)
+		a.renderFilePreviewInspectorBar(c, filePreviewInspectorBarArgs{p: p, m: m, tx: tx, blockID: blk.ID, fp: fp, paneW: paneW})
 		ui.Box(c).Height(0.5).Shrink(0).Background(p.Border.Alpha(0.85))
 
 		showTruncated := !fp.isShowingDiff() && fp.truncated &&
@@ -220,10 +221,10 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 				a.renderFilePreviewAudioView(c, p, tx, blk.ID, fp)
 
 			case fp.kind == fileKindVideo:
-				a.renderFilePreviewVideoView(c, t, p, tx, blk.ID, fp)
+				a.renderFilePreviewVideoView(c, filePreviewViewArgs{t: t, p: p, tx: tx, blockID: blk.ID, fp: fp})
 
 			case fp.kind == fileKindCSV && fp.richView.csvPreviewMode:
-				a.renderFilePreviewCSVView(c, t, p, tx, services, blk.ID, fp, paneW)
+				a.renderFilePreviewCSVView(c, filePreviewViewArgs{t: t, p: p, tx: tx, blockID: blk.ID, fp: fp, paneW: paneW})
 
 			case fp.kind == fileKindHTML && fp.richView.htmlPreviewMode:
 				a.renderFilePreviewDocView(c, t, p, tx, blk.ID, fp)
@@ -235,7 +236,10 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 				a.renderJSONLPreviewView(c, p, tx, blk.ID, fp.richView.jsonlData, &fp.richView.jsonlUI)
 
 			case fp.kind == fileKindNotebook && fp.richView.structuredPreviewMode:
-				a.renderNotebookPreviewView(c, t, p, tx, blk.ID, fp.serverID, fp.path, fp.richView.notebookData, &fp.richView.notebookUI)
+				a.renderNotebookPreviewView(c, notebookPreviewViewArgs{
+					t: t, p: p, tx: tx, blockID: blk.ID, serverID: fp.serverID, path: fp.path,
+					data: fp.richView.notebookData, state: &fp.richView.notebookUI,
+				})
 
 			case fp.kind == fileKindPatch && fp.richView.structuredPreviewMode:
 				a.renderPatchPreviewView(c, t, p, tx, blk.ID, fp.richView.patchData, &fp.richView.patchUI)
@@ -247,10 +251,13 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 				a.renderEnvPreviewView(c, p, tx, blk.ID, fp.richView.envData, &fp.richView.envUI, fp.git.Tracked)
 
 			case fp.kind == fileKindSQLite:
-				a.renderSQLitePreviewView(c, t, p, tx, blk.ID, fp.path, fp.richView.sqliteData, &fp.richView.sqliteUI)
+				a.renderSQLitePreviewView(c, sqlitePreviewViewArgs{
+					t: t, p: p, tx: tx, blockID: blk.ID, path: fp.path,
+					data: fp.richView.sqliteData, state: &fp.richView.sqliteUI,
+				})
 
 			case fp.kind == fileKindMarkdown && fp.mdView.mdPreviewMode:
-				a.renderFilePreviewMarkdownBody(c, t, p, tx, blk.ID, fp, paneW)
+				a.renderFilePreviewMarkdownBody(c, filePreviewViewArgs{t: t, p: p, tx: tx, blockID: blk.ID, fp: fp, paneW: paneW})
 
 			case fp.edState.Buffer != nil:
 				a.renderFilePreviewCodeView(c, t, p, tx, services, blk.ID, fp)
@@ -308,25 +315,43 @@ func renderFilePreviewModeSeg(c *ui.Context, p uiPalette, segKey string, items [
 }
 
 func renderFilePreviewWrapButton(c *ui.Context, p uiPalette, blockID string, tx locales.Messages, fp *filePreviewPane) {
+	touch := usesTouchControls(c)
 	sz := workspaceControlSize(c, 24)
 	r := float32(6)
-	if usesTouchControls(c) {
-		sz = max(sz, 38)
+	if touch {
+		sz = max(sz, 40)
 		r = 8
 	}
 	wrapBtn := ui.ButtonBase(c.Key("fp-wrap-"+blockID)).Size(sz, sz).Radius(r).Center().
 		Label(tx.FilePreviewToggleWrap()).Tooltip(tx.FilePreviewToggleWrap())
 	wrapTone := p.Muted
-	if fp.softWrap {
-		wrapBtn.Background(p.AccentContainer)
-		wrapTone = p.AccentOnContainer
-	} else if wrapBtn.Pressed() {
-		wrapBtn.Background(p.Pressed)
-	} else if touchHover(c, wrapBtn) {
-		wrapBtn.Background(p.Hover)
+	if touch {
+		if fp.softWrap {
+			wrapTone = p.Accent
+		} else if wrapBtn.Pressed() {
+			wrapBtn.Background(p.Pressed)
+		} else if touchHover(c, wrapBtn) {
+			wrapBtn.Background(p.Hover)
+		}
+		applyTouchPressScale(c, wrapBtn, 0.92, c.Preferences().ReduceMotion)
+		wrapBtn.Children(func() {
+			chip := ui.Box(c).Size(30, 30).Radius(8).Center()
+			if fp.softWrap {
+				chip.Background(p.Accent.Alpha(0.14)).Border(0.75, p.Accent.Alpha(0.32))
+			}
+			chip.Children(func() { wrapLinesIcon.actionView(c, wrapTone) })
+		})
+	} else {
+		if fp.softWrap {
+			wrapBtn.Background(p.AccentContainer)
+			wrapTone = p.AccentOnContainer
+		} else if wrapBtn.Pressed() {
+			wrapBtn.Background(p.Pressed)
+		} else if touchHover(c, wrapBtn) {
+			wrapBtn.Background(p.Hover)
+		}
+		wrapBtn.Children(func() { wrapLinesIcon.actionView(c, wrapTone) })
 	}
-	applyTouchPressScale(c, wrapBtn, 0.92, c.Preferences().ReduceMotion)
-	wrapBtn.Children(func() { wrapLinesIcon.actionView(c, wrapTone) })
 	wrapBtn.OnClick(func() {
 		playTouchHapticSelection(c)
 		fp.softWrap = !fp.softWrap
@@ -334,28 +359,51 @@ func renderFilePreviewWrapButton(c *ui.Context, p uiPalette, blockID string, tx 
 	})
 }
 
-func renderFilePreviewTimedCopy(c *ui.Context, p uiPalette, now time.Time, copiedAt *time.Time, key string, icon iconRef, copyLabel, copiedLabel string, onCopy func()) {
-	rem := 1500*time.Millisecond - now.Sub(*copiedAt)
-	copied := !copiedAt.IsZero() && rem > 0
+type filePreviewTimedCopyOpts struct {
+	p           uiPalette
+	now         time.Time
+	copiedAt    *time.Time
+	key         string
+	icon        iconRef
+	copyLabel   string
+	copiedLabel string
+	onCopy      func()
+}
+
+func renderFilePreviewTimedCopy(c *ui.Context, o filePreviewTimedCopyOpts) {
+	rem := 1500*time.Millisecond - o.now.Sub(*o.copiedAt)
+	copied := !o.copiedAt.IsZero() && rem > 0
 	if copied {
 		c.After(rem)
 	}
-	label := copyLabel
-	tone := p.Muted
+	label := o.copyLabel
+	icon := o.icon
+	tone := o.p.Muted
 	if copied {
-		label = copiedLabel
+		label = o.copiedLabel
 		icon = copiedIcon
-		tone = p.Success
+		tone = o.p.Success
 	}
-	leafAction(c, p, tone, key, icon, label, func() {
-		onCopy()
-		*copiedAt = now
+	leafAction(c, o.p, tone, o.key, icon, label, func() {
+		o.onCopy()
+		*o.copiedAt = o.now
 	})
 }
 
-func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetrics, tx locales.Messages, services ui.Services, blockID string, fp *filePreviewPane, paneW float32) {
+type filePreviewInspectorBarArgs struct {
+	p       uiPalette
+	m       UIMetrics
+	tx      locales.Messages
+	blockID string
+	fp      *filePreviewPane
+	paneW   float32
+}
+
+func (a *app) renderFilePreviewInspectorBar(c *ui.Context, args filePreviewInspectorBarArgs) {
+	p, tx, blockID, fp, paneW := args.p, args.tx, args.blockID, args.fp, args.paneW
+	services := c.Services()
 	displayPath := fp.displayPath(tx)
-	_, basePart := splitDisplayPath(displayPath, fp.projectRoot)
+	dirPart, basePart := splitDisplayPath(displayPath, fp.projectRoot)
 	hasDiff := fp.hasDiff()
 	showingDiff := fp.isShowingDiff()
 	onDisk := !fp.loading && fp.kind != fileKindNotFound && fp.kind != fileKindEmpty
@@ -429,6 +477,15 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetr
 		if !hideDupName {
 			ui.Text(c, basePart).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().
 				Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(displayHomePath(displayPath))
+		} else {
+			subContext := strings.TrimSuffix(dirPart, "/")
+			if subContext == "" && fp.langName != "" {
+				subContext = fp.langName
+			}
+			if subContext != "" {
+				ui.Text(c, subContext).Font(a.monoFontFamily()).FontSize(11).TextColor(p.Muted).SingleLine().
+					Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(displayHomePath(displayPath))
+			}
 		}
 		if hasDiff {
 			monoFont := a.monoFontFamily()
@@ -625,10 +682,12 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetr
 					return
 				}
 				if fp.diffView.diffCopyText != "" {
-					renderFilePreviewTimedCopy(c, p, now, &fp.diffView.diffCopiedAt, "fp-copy-diff-"+blockID, copyIcon,
-						tx.AgentCopyDiff(), tx.AgentCopiedMessage(), func() {
-							services.WriteClipboard(fp.diffView.diffCopyText)
-						})
+					renderFilePreviewTimedCopy(c, filePreviewTimedCopyOpts{
+						p: p, now: now, copiedAt: &fp.diffView.diffCopiedAt,
+						key: "fp-copy-diff-" + blockID, icon: copyIcon,
+						copyLabel: tx.AgentCopyDiff(), copiedLabel: tx.AgentCopiedMessage(),
+						onCopy: func() { services.WriteClipboard(fp.diffView.diffCopyText) },
+					})
 				}
 				a.renderFilePreviewStandardActions(c, fp, stdOpts)
 				return
@@ -743,16 +802,20 @@ func (a *app) renderFilePreviewStandardActions(
 	opts filePreviewStandardActionOptions,
 ) {
 	if opts.includeCopyPath {
-		renderFilePreviewTimedCopy(c, opts.p, opts.now, &fp.copiedAt, "fp-copy-"+opts.blockID, copyIcon,
-			opts.tx.AgentCopyPath(), opts.tx.FilePreviewCopiedPath(), func() {
-				opts.services.WriteClipboard(fp.path)
-			})
+		renderFilePreviewTimedCopy(c, filePreviewTimedCopyOpts{
+			p: opts.p, now: opts.now, copiedAt: &fp.copiedAt,
+			key: "fp-copy-" + opts.blockID, icon: copyIcon,
+			copyLabel: opts.tx.AgentCopyPath(), copiedLabel: opts.tx.FilePreviewCopiedPath(),
+			onCopy: func() { opts.services.WriteClipboard(fp.path) },
+		})
 	}
 	if filePreviewCanCopyContext(fp) {
-		renderFilePreviewTimedCopy(c, opts.p, opts.now, &fp.contextCopiedAt, "fp-copy-context-"+opts.blockID, copyContextIcon,
-			opts.tx.FilePreviewCopyAsContext(), opts.tx.FilePreviewCopiedContext(), func() {
-				a.filePreviewCopyContext(c, opts.services, fp)
-			})
+		renderFilePreviewTimedCopy(c, filePreviewTimedCopyOpts{
+			p: opts.p, now: opts.now, copiedAt: &fp.contextCopiedAt,
+			key: "fp-copy-context-" + opts.blockID, icon: copyContextIcon,
+			copyLabel: opts.tx.FilePreviewCopyAsContext(), copiedLabel: opts.tx.FilePreviewCopiedContext(),
+			onCopy: func() { a.filePreviewCopyContext(c, opts.services, fp) },
+		})
 	}
 	if opts.allowShell && a.canOpenInLocalHostShell(fp.serverID) {
 		leafAction(c, opts.p, opts.p.Muted, "fp-reveal-"+opts.blockID, folderIcon, opts.tx.FilePreviewRevealInFinder(), func() {

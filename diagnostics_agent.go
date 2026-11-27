@@ -223,9 +223,22 @@ func diagAgentGroupKindName(kind agentTimelineGroupKind) string {
 	}
 }
 
+type agentTraceDiagArgs struct {
+	sessionID      string
+	sv             *agentSessionView
+	traceKey       string
+	seg            agentTurnSegment
+	groups         []agentTimelineGroup
+	workedExpanded bool
+	running        bool
+	sum            agentTurnTraceSummary
+}
+
 // recordCodexTraceRenderDiag records the render decision for one turn trace.
 // It only writes when the decision signature changes, never per frame.
-func (a *app) recordAgentTraceRenderDiag(sessionID string, sv *agentSessionView, traceKey string, seg agentTurnSegment, groups []agentTimelineGroup, workedExpanded, running bool, sum agentTurnTraceSummary) {
+func (a *app) recordAgentTraceRenderDiag(args agentTraceDiagArgs) {
+	sessionID, sv, traceKey, seg, groups, workedExpanded, running, sum :=
+		args.sessionID, args.sv, args.traceKey, args.seg, args.groups, args.workedExpanded, args.running, args.sum
 	if !a.agentDiagEnabled() {
 		return
 	}

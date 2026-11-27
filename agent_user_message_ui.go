@@ -13,7 +13,9 @@ import (
 	"time"
 )
 
-func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones agentTones, p uiPalette, tx locales.Messages, sv *agentSessionView, location agentUserMessageLocation, item *agentRenderItem, sidebarPreview bool) {
+func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, args agentUserMsgBodyArgs) {
+	tones, p, tx, sv, location, item, sidebarPreview :=
+		args.tones, args.p, args.tx, args.sv, args.location, args.item, args.sidebarPreview
 	itemKey := agentItemKey(item)
 	media, _ := agentNormalizeMediaAndAttachments(item.Media, item.Attachments)
 	media = agentUserMediaWithoutMentionFiles(media, item.Mentions)
@@ -175,11 +177,9 @@ func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p ui
 	})
 }
 
-func (a *app) renderAgentRunningActionCluster(
-	c *ui.Context, p uiPalette, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, local *agentComposerSmartLocal,
-	actionSize float32, hasContent, disableMotion bool, fireWithMode func(string, bool), onInterrupt func(),
-) {
+func (a *app) renderAgentRunningActionCluster(c *ui.Context, args agentRunningClusterArgs) {
+	p, tx, pv, local, actionSize, hasContent, disableMotion, fireWithMode, onInterrupt :=
+		args.p, args.tx, args.pv, args.local, args.actionSize, args.hasContent, args.disableMotion, args.fireWithMode, args.onInterrupt
 	showSendToQueue := hasContent && !pv.creating.creatingSession
 	defaultSteer := a.defaultFollowUpSteer()
 	sendDraftWithMode := func(steerNow bool) {
@@ -231,92 +231,11 @@ func (a *app) renderAgentRunningActionCluster(
 		actionSize = workspaceControlSize(c, 30)
 	}
 	if a.useTouchUI(c) {
-		clusterGap := float32(10)
-		pillPadX := float32(13)
-		if a.viewport.IsShort() && a.viewport.KeyboardOpen {
-			clusterGap = 8
-			pillPadX = 11
-		}
-		ui.Row(c.Key("composer-running-actions-" + blk.ID)).Gap(clusterGap).AlignItems(ui.Center).Shrink(0).Children(func() {
-			stopBtn := ui.ButtonBase(c.Key("composer-stop-"+blk.ID)).
-				Size(actionSize, actionSize).Radius(actionSize / 2).Center().Shrink(0).
-				Label(tx.AgentStop()).Tooltip(tx.AgentStop())
-			stopVisual := min(actionSize, float32(36))
-			if stopBtn.Pressed() && stopPressedScale > 0 {
-				stopBtn.Scale(stopPressedScale, stopPressedScale)
-			}
-			stopBtn.Children(func() {
-				stopCircle := ui.Box(c).Size(stopVisual, stopVisual).Radius(stopVisual/2).Center().
-					Background(p.DangerContainer).Border(0.75, p.Danger.Alpha(0.32))
-				if stopBtn.Pressed() {
-					stopCircle.Background(p.Danger.Alpha(0.24))
-				} else if stopBtn.Hovered() {
-					stopCircle.Background(p.Danger.Alpha(0.18))
-				}
-				stopCircle.Children(func() {
-					agentStopIcon.standardView(c, p.DangerOnContainer)
-				})
-			})
-			stopBtn.OnClick(func() {
-				a.touchHapticWarning(c)
-				if onInterrupt != nil {
-					onInterrupt()
-				}
-			})
-
-			if showSendToQueue {
-				// On touch, place the primary Queue/Steer pill at the far-right thumb slot
-				// (where Send lives when idle) and label it explicitly so users know the
-				// default follow-up behavior; long-pressing opens a single-shot Queue/Steer chooser.
-				queueBtn := ui.ButtonBase(c.Key("composer-queue-send-"+blk.ID)).
-					Height(actionSize).MinWidth(actionSize).Padding(0, pillPadX).Radius(actionSize/2).
-					Gap(5).Center().Shrink(0).
-					Background(p.Accent).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28)).
-					Opacity(alpha).
-					Label(primaryLabel).Tooltip(primaryTooltip)
-				if queueBtn.Pressed() {
-					queueBtn.Background(p.Accent.Alpha(0.85))
-					if sendPressedScale > 0 {
-						queueBtn.Scale(sendPressedScale, sendPressedScale)
-					}
-				} else if touchHover(c, queueBtn) {
-					queueBtn.Background(p.Accent.Alpha(0.92))
-				} else if scale != 1 {
-					queueBtn.Scale(scale, scale)
-				}
-				queueBtn.Children(func() {
-					primaryIcon.standardView(c, p.AccentOnSolid).Shrink(0)
-					ui.Text(c, primaryLabel).FontSize(13).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-				})
-				queueBtn.OnClick(func() {
-					a.touchHapticMedium(c)
-					sendDraftWithMode(defaultSteer)
-				})
-				a.attachAdaptiveContextMenuLazy(c, p, queueBtn, "composer-followup-mode-"+blk.ID, tx.AgentFollowUpMenuTitle(), func() []phoneActionSheetItem {
-					queueItem := phoneActionSheetItem{
-						label:    tx.AgentQueueButton(),
-						subtitle: tx.AgentFollowUpQueueShortDesc(),
-						icon:     &agentQueueIcon,
-						checked:  !defaultSteer,
-						run: func() {
-							sendDraftWithMode(false)
-						},
-					}
-					steerItem := phoneActionSheetItem{
-						label:    tx.AgentFollowUpSteerNowAction(),
-						subtitle: tx.AgentFollowUpSteerShortDesc(),
-						icon:     &agentSteerIcon,
-						checked:  defaultSteer,
-						run: func() {
-							sendDraftWithMode(true)
-						},
-					}
-					if defaultSteer {
-						return []phoneActionSheetItem{steerItem, queueItem}
-					}
-					return []phoneActionSheetItem{queueItem, steerItem}
-				})
-			}
+		a.renderAgentTouchRunningActions(c, args, agentRunningClusterRenderState{
+			actionSize: actionSize, scale: scale, alpha: alpha,
+			sendPressedScale: sendPressedScale, stopPressedScale: stopPressedScale,
+			showSendToQueue: showSendToQueue, defaultSteer: defaultSteer,
+			primaryLabel: primaryLabel, primaryTooltip: primaryTooltip,
 		})
 		return
 	}
@@ -356,6 +275,102 @@ func (a *app) renderAgentRunningActionCluster(
 		SendAlpha:        alpha,
 	}
 	actions.Render(c)
+}
+
+func (a *app) renderAgentTouchRunningActions(
+	c *ui.Context, args agentRunningClusterArgs, st agentRunningClusterRenderState,
+) {
+	p, tx, blk, pv, onInterrupt := args.p, args.tx, args.blk, args.pv, args.onInterrupt
+	sendDraftWithMode := func(steerNow bool) {
+		if pv.transUI.transBusy {
+			return
+		}
+		args.fireWithMode(pv.draft, steerNow)
+	}
+	primaryIcon := agentQueueIcon
+	if st.defaultSteer {
+		primaryIcon = agentSteerIcon
+	}
+	clusterGap := float32(10)
+	pillPadX := float32(13)
+	if a.viewport.IsShort() && a.viewport.KeyboardOpen {
+		clusterGap = 8
+		pillPadX = 11
+	}
+	ui.Row(c.Key("composer-running-actions-" + blk.ID)).Gap(clusterGap).AlignItems(ui.Center).Shrink(0).Children(func() {
+		stopBtn := ui.ButtonBase(c.Key("composer-stop-"+blk.ID)).
+			Size(st.actionSize, st.actionSize).Radius(st.actionSize / 2).Center().Shrink(0).
+			Label(tx.AgentStop()).Tooltip(tx.AgentStop())
+		stopVisual := min(st.actionSize, float32(36))
+		if stopBtn.Pressed() && st.stopPressedScale > 0 {
+			stopBtn.Scale(st.stopPressedScale, st.stopPressedScale)
+		}
+		stopBtn.Children(func() {
+			stopCircle := ui.Box(c).Size(stopVisual, stopVisual).Radius(stopVisual/2).Center().
+				Background(p.DangerContainer).Border(0.75, p.Danger.Alpha(0.32))
+			if stopBtn.Pressed() {
+				stopCircle.Background(p.Danger.Alpha(0.24))
+			} else if stopBtn.Hovered() {
+				stopCircle.Background(p.Danger.Alpha(0.18))
+			}
+			stopCircle.Children(func() {
+				agentStopIcon.standardView(c, p.DangerOnContainer)
+			})
+		})
+		stopBtn.OnClick(func() {
+			a.touchHapticWarning(c)
+			if onInterrupt != nil {
+				onInterrupt()
+			}
+		})
+
+		if st.showSendToQueue {
+			queueBtn := ui.ButtonBase(c.Key("composer-queue-send-"+blk.ID)).
+				Height(st.actionSize).MinWidth(st.actionSize).Padding(0, pillPadX).Radius(st.actionSize/2).
+				Gap(5).Center().Shrink(0).
+				Background(p.Accent).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28)).
+				Opacity(st.alpha).
+				Label(st.primaryLabel).Tooltip(st.primaryTooltip)
+			if queueBtn.Pressed() {
+				queueBtn.Background(p.Accent.Alpha(0.85))
+				if st.sendPressedScale > 0 {
+					queueBtn.Scale(st.sendPressedScale, st.sendPressedScale)
+				}
+			} else if touchHover(c, queueBtn) {
+				queueBtn.Background(p.Accent.Alpha(0.92))
+			} else if st.scale != 1 {
+				queueBtn.Scale(st.scale, st.scale)
+			}
+			queueBtn.Children(func() {
+				primaryIcon.standardView(c, p.AccentOnSolid).Shrink(0)
+				ui.Text(c, st.primaryLabel).FontSize(13).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+			})
+			queueBtn.OnClick(func() {
+				a.touchHapticMedium(c)
+				sendDraftWithMode(st.defaultSteer)
+			})
+			a.attachAdaptiveContextMenuLazy(c, p, queueBtn, "composer-followup-mode-"+blk.ID, tx.AgentFollowUpMenuTitle(), func() []phoneActionSheetItem {
+				queueItem := phoneActionSheetItem{
+					label:    tx.AgentQueueButton(),
+					subtitle: tx.AgentFollowUpQueueShortDesc(),
+					icon:     &agentQueueIcon,
+					checked:  !st.defaultSteer,
+					run:      func() { sendDraftWithMode(false) },
+				}
+				steerItem := phoneActionSheetItem{
+					label:    tx.AgentFollowUpSteerNowAction(),
+					subtitle: tx.AgentFollowUpSteerShortDesc(),
+					icon:     &agentSteerIcon,
+					checked:  st.defaultSteer,
+					run:      func() { sendDraftWithMode(true) },
+				}
+				if st.defaultSteer {
+					return []phoneActionSheetItem{steerItem, queueItem}
+				}
+				return []phoneActionSheetItem{queueItem, steerItem}
+			})
+		}
+	})
 }
 
 func formatAgentTokenCount(n int64) string {

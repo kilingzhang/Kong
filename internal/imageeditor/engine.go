@@ -855,14 +855,20 @@ func paintImageEditorAnnotation(p *ui.Painter, imgRect ui.Rect, mosaic MosaicGri
 	}
 }
 
-func PaintScene(
-	p *ui.Painter, imgRect ui.Rect, bmp *ui.Bitmap,
-	mosaic MosaicGrid,
-	annotations []Annotation,
-	activeAnn *Annotation,
-	selectedTextIdx int,
-	showSelection bool,
-) {
+// ScenePaintSpec describes the scene geometry, layers, and selection for PaintScene.
+type ScenePaintSpec struct {
+	ImgRect         ui.Rect
+	Bitmap          *ui.Bitmap
+	Mosaic          MosaicGrid
+	Annotations     []Annotation
+	Active          *Annotation
+	SelectedTextIdx int
+	ShowSelection   bool
+}
+
+func PaintScene(p *ui.Painter, spec ScenePaintSpec) {
+	imgRect, bmp, mosaic := spec.ImgRect, spec.Bitmap, spec.Mosaic
+	annotations, activeAnn, selectedTextIdx, showSelection := spec.Annotations, spec.Active, spec.SelectedTextIdx, spec.ShowSelection
 	if bmp == nil || imgRect.W <= 0 || imgRect.H <= 0 {
 		return
 	}
@@ -909,7 +915,9 @@ func ExportPNG(
 				W: float32(fullW),
 				H: float32(fullH),
 			}
-			PaintScene(p, imgRect, workingBmp, mosaic, annCopy, nil, -1, false)
+			PaintScene(p, ScenePaintSpec{
+				ImgRect: imgRect, Bitmap: workingBmp, Mosaic: mosaic, Annotations: annCopy, SelectedTextIdx: -1,
+			})
 		})
 	}, outW, outH, 1)
 	if rendered == nil {

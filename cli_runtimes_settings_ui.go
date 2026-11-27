@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/pixelart"
 	"kong/locales"
 	"strings"
 	"time"
@@ -432,7 +433,7 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 		ui.Column(c.Key(spec.keyPrefix+"-feedback")).FillWidth().Padding(0, 0, 8, 0).Gap(4).Children(func() {
 			if showProgressBar {
 				frac := float32(st.DownloadedBytes) / float32(st.TotalBytes)
-				renderHD2DDitherProgressBar(c, spec.keyPrefix+"-progress-bar", 7, clamp01(frac), t.Dark, p, ui.Color{}, disableMotion)
+				renderHD2DDitherProgressBar(c, spec.keyPrefix+"-progress-bar", p, pixelart.DitherProgressBarSpec{Height: 7, Frac: clamp01(frac), Dark: t.Dark, DisableMotion: disableMotion})
 			}
 			if active && st.ProgressLine != "" {
 				ui.Text(c, displayHomeText(st.ProgressLine)).FontSize(11).TextColor(p.Muted).SingleLine()

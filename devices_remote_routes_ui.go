@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongd"
 	"kong/internal/kongd/sshconfig"
+	"kong/locales"
 	"strings"
 	"time"
 )
@@ -92,6 +93,115 @@ func (a *app) renderRemoteHostRoutes(c *ui.Context, p uiPalette, card ui.Color, 
 	})
 }
 
+func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p uiPalette, tx locales.Messages, st *remoteHostsUIState) {
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).Gap(2).Children(func() {
+				ui.Text(c, tx.RemoteFieldEndpoints()).FontSize(12).FontWeight(500).TextColor(p.Text)
+				supportsTargetSSH := a.targetSupportsSSHOutbound(a.effectiveSettingsTarget())
+				hint := tx.RemoteFieldEndpointsHint()
+				if !supportsTargetSSH {
+					hint = tx.RemoteMobileEndpointsHint()
+				}
+				ui.Text(c, hint).FontSize(11).TextColor(p.Muted)
+			})
+			settingsButton(c, "remote-editor-add-ep", p, tx.RemoteAddEndpoint()).
+				MinHeight(a.touchControlSize(c, 24)).Disabled(len(st.draftEndpoints) >= 8).
+				OnClick(func() {
+					st.draftEndpoints = append(st.draftEndpoints, "")
+				})
+		})
+
+		endpointExample := "https://host.ts.net"
+		if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
+			endpointExample = "ssh://user@host or https://host.ts.net"
+		}
+		hasInsecure := false
+		epBtnSize := a.touchControlSize(c, 24)
+		for idx := range st.draftEndpoints {
+			epIdx := idx
+			if isInsecureRemoteEndpoint(st.draftEndpoints[epIdx]) {
+				hasInsecure = true
+			}
+			ui.Row(c.Key(fmt.Sprintf("remote-ep-row-%d", epIdx))).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, fmt.Sprintf("%d.", epIdx+1)).Width(18).FontSize(11.5).TextColor(p.Muted).Shrink(0)
+				settingsTextField(c, fmt.Sprintf("remote-ep-input-%d", epIdx), &st.draftEndpoints[epIdx],
+					tx.RemoteFieldEndpoints(), endpointExample, 0).
+					Grow(1).MinWidth(0).Font(a.monoFontFamily())
+
+				if epIdx > 0 {
+					upBtn := ui.ButtonBase(c.Key(fmt.Sprintf("remote-ep-up-%d", epIdx))).Size(epBtnSize, epBtnSize).Radius(6).Center().
+						Label(tx.RemoteMoveUp()).Tooltip(tx.RemoteMoveUp())
+					if upBtn.Hovered() {
+						upBtn.Background(p.Hover)
+					}
+					upBtn.Children(func() { ui.Text(c, "↑").FontSize(12).TextColor(p.Muted) })
+					upBtn.OnClick(func() {
+						st.draftEndpoints[epIdx-1], st.draftEndpoints[epIdx] = st.draftEndpoints[epIdx], st.draftEndpoints[epIdx-1]
+					})
+				}
+				if len(st.draftEndpoints) > 1 {
+					delBtn := ui.ButtonBase(c.Key(fmt.Sprintf("remote-ep-del-%d", epIdx))).Size(epBtnSize, epBtnSize).Radius(6).Center().
+						Label(tx.RemoteRemove())
+					if delBtn.Hovered() {
+						delBtn.Background(p.Hover)
+					}
+					delBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
+					delBtn.OnClick(func() {
+						st.draftEndpoints = append(st.draftEndpoints[:epIdx], st.draftEndpoints[epIdx+1:]...)
+					})
+				}
+			})
+		}
+
+		if hasInsecure {
+			ui.Row(c.Key("remote-ep-insecure-warn")).FillWidth().Padding(8, 10).Radius(8).Gap(8).
+				Background(p.Warning.Alpha(.12)).Border(1, p.Warning.Alpha(.34)).AlignItems(ui.Center).Children(func() {
+				statusErrorIcon.standardView(c, p.Warning)
+				warning := tx.RemoteInsecureEndpointWarning()
+				if !a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
+					warning = tx.RemoteMobileInsecureEndpointWarning()
+				}
+				ui.Text(c, warning).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0).Selectable()
+			})
+		}
+	})
+}
+
+func (a *app) renderRemoteHostAuthSection(c *ui.Context, p uiPalette, tx locales.Messages, st *remoteHostsUIState) {
+	if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
+			ui.Text(c, tx.RemoteFieldSSHAgent()).FontSize(12).FontWeight(500).TextColor(p.Text)
+			opts := []selectOption{
+				{Value: "", Label: tx.RemoteSSHAgentDefault()},
+			}
+			for _, ag := range st.agents {
+				if !ag.Available && ag.SocketPath != st.draftAgentChoice {
+					continue
+				}
+				lbl := ag.Label
+				if ag.KeyCount > 0 {
+					lbl = fmt.Sprintf("%s (%d)", ag.Label, ag.KeyCount)
+				}
+				opts = append(opts, selectOption{Value: ag.SocketPath, Label: lbl})
+			}
+			opts = append(opts, selectOption{Value: sshAgentCustomOption, Label: tx.RemoteSSHAgentCustom()})
+			settingsSelect(c.Key("remote-editor-agent"), &st.draftAgentChoice, opts).FillWidth()
+
+			if st.draftAgentChoice == sshAgentCustomOption {
+				settingsTextField(c, "remote-editor-custom-sock", &st.draftCustomSock, tx.RemoteSSHAgentCustom(), "~/.1password/agent.sock", 0).
+					FillWidth().Font(a.monoFontFamily())
+			}
+		})
+	}
+
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, tx.RemoteFieldToken()).FontSize(12).FontWeight(500).TextColor(p.Text)
+		settingsTextField(c, "remote-editor-token", &st.draftToken, tx.RemoteFieldToken(), tx.RemoteFieldTokenPlaceholder(), 0).
+			FillWidth().Password()
+	})
+}
+
 func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 	st := &a.subsystems.remoteHostsUI
 	if !st.editorOpen {
@@ -152,121 +262,13 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 			}
 			ui.Scroll(c.Key("remote-editor-form-scroll")).FillWidth().Grow(1).MinHeight(0).MaxHeight(formMaxH).Children(func() {
 				ui.Column(c).FillWidth().Gap(12).Children(func() {
-					// Label
 					ui.Column(c).FillWidth().Gap(5).Children(func() {
 						ui.Text(c, tx.RemoteFieldLabel()).FontSize(12).FontWeight(500).TextColor(p.Text)
 						settingsTextField(c, "remote-editor-label", &st.draftLabel, tx.RemoteFieldLabel(), "gpu-box", 0).
 							FillWidth().AutoFocus()
 					})
-
-					// Priority-ordered Endpoints (Ladder Dialer)
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).Gap(2).Children(func() {
-								ui.Text(c, tx.RemoteFieldEndpoints()).FontSize(12).FontWeight(500).TextColor(p.Text)
-								supportsTargetSSH := a.targetSupportsSSHOutbound(a.effectiveSettingsTarget())
-								hint := tx.RemoteFieldEndpointsHint()
-								if !supportsTargetSSH {
-									hint = tx.RemoteMobileEndpointsHint()
-								}
-								ui.Text(c, hint).FontSize(11).TextColor(p.Muted)
-							})
-							settingsButton(c, "remote-editor-add-ep", p, tx.RemoteAddEndpoint()).
-								MinHeight(a.touchControlSize(c, 24)).Disabled(len(st.draftEndpoints) >= 8).
-								OnClick(func() {
-									st.draftEndpoints = append(st.draftEndpoints, "")
-								})
-						})
-
-						endpointExample := "https://host.ts.net"
-						if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
-							endpointExample = "ssh://user@host or https://host.ts.net"
-						}
-						hasInsecure := false
-						epBtnSize := a.touchControlSize(c, 24)
-						for idx := range st.draftEndpoints {
-							epIdx := idx
-							if isInsecureRemoteEndpoint(st.draftEndpoints[epIdx]) {
-								hasInsecure = true
-							}
-							ui.Row(c.Key(fmt.Sprintf("remote-ep-row-%d", epIdx))).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, fmt.Sprintf("%d.", epIdx+1)).Width(18).FontSize(11.5).TextColor(p.Muted).Shrink(0)
-								settingsTextField(c, fmt.Sprintf("remote-ep-input-%d", epIdx), &st.draftEndpoints[epIdx],
-									tx.RemoteFieldEndpoints(), endpointExample, 0).
-									Grow(1).MinWidth(0).Font(a.monoFontFamily())
-
-								if epIdx > 0 {
-									upBtn := ui.ButtonBase(c.Key(fmt.Sprintf("remote-ep-up-%d", epIdx))).Size(epBtnSize, epBtnSize).Radius(6).Center().
-										Label(tx.RemoteMoveUp()).Tooltip(tx.RemoteMoveUp())
-									if upBtn.Hovered() {
-										upBtn.Background(p.Hover)
-									}
-									upBtn.Children(func() { ui.Text(c, "↑").FontSize(12).TextColor(p.Muted) })
-									upBtn.OnClick(func() {
-										st.draftEndpoints[epIdx-1], st.draftEndpoints[epIdx] = st.draftEndpoints[epIdx], st.draftEndpoints[epIdx-1]
-									})
-								}
-								if len(st.draftEndpoints) > 1 {
-									delBtn := ui.ButtonBase(c.Key(fmt.Sprintf("remote-ep-del-%d", epIdx))).Size(epBtnSize, epBtnSize).Radius(6).Center().
-										Label(tx.RemoteRemove())
-									if delBtn.Hovered() {
-										delBtn.Background(p.Hover)
-									}
-									delBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
-									delBtn.OnClick(func() {
-										st.draftEndpoints = append(st.draftEndpoints[:epIdx], st.draftEndpoints[epIdx+1:]...)
-									})
-								}
-							})
-						}
-
-						if hasInsecure {
-							ui.Row(c.Key("remote-ep-insecure-warn")).FillWidth().Padding(8, 10).Radius(8).Gap(8).
-								Background(p.Warning.Alpha(.12)).Border(1, p.Warning.Alpha(.34)).AlignItems(ui.Center).Children(func() {
-								statusErrorIcon.standardView(c, p.Warning)
-								warning := tx.RemoteInsecureEndpointWarning()
-								if !a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
-									warning = tx.RemoteMobileInsecureEndpointWarning()
-								}
-								ui.Text(c, warning).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0).Selectable()
-							})
-						}
-					})
-
-					if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
-						// SSH Agent Picker
-						ui.Column(c).FillWidth().Gap(6).Children(func() {
-							ui.Text(c, tx.RemoteFieldSSHAgent()).FontSize(12).FontWeight(500).TextColor(p.Text)
-							opts := []selectOption{
-								{Value: "", Label: tx.RemoteSSHAgentDefault()},
-							}
-							for _, ag := range st.agents {
-								if !ag.Available && ag.SocketPath != st.draftAgentChoice {
-									continue
-								}
-								lbl := ag.Label
-								if ag.KeyCount > 0 {
-									lbl = fmt.Sprintf("%s (%d)", ag.Label, ag.KeyCount)
-								}
-								opts = append(opts, selectOption{Value: ag.SocketPath, Label: lbl})
-							}
-							opts = append(opts, selectOption{Value: sshAgentCustomOption, Label: tx.RemoteSSHAgentCustom()})
-							settingsSelect(c.Key("remote-editor-agent"), &st.draftAgentChoice, opts).FillWidth()
-
-							if st.draftAgentChoice == sshAgentCustomOption {
-								settingsTextField(c, "remote-editor-custom-sock", &st.draftCustomSock, tx.RemoteSSHAgentCustom(), "~/.1password/agent.sock", 0).
-									FillWidth().Font(a.monoFontFamily())
-							}
-						})
-					}
-
-					// Bearer Token (optional)
-					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tx.RemoteFieldToken()).FontSize(12).FontWeight(500).TextColor(p.Text)
-						settingsTextField(c, "remote-editor-token", &st.draftToken, tx.RemoteFieldToken(), tx.RemoteFieldTokenPlaceholder(), 0).
-							FillWidth().Password()
-					})
-
+					a.renderRemoteHostEndpointsSection(c, p, tx, st)
+					a.renderRemoteHostAuthSection(c, p, tx, st)
 					if st.editorErr != "" {
 						serverErrorRow(c, "remote-editor-error", p, tx, st.editorErr, func() {
 							st.editorErr = ""

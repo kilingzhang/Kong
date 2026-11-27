@@ -11,10 +11,9 @@ import (
 	"strings"
 )
 
-func (a *app) prepareAgentImageViewCard(
-	c *ui.Context, p uiPalette, tones agentTones, ct agentCardPalette, tx locales.Messages,
-	blockID, projectRoot string, item *agentRenderItem, view *agentImageView,
-) agentToolCardPrep {
+func (a *app) prepareAgentImageViewCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+	p, tones, ct, tx, blockID, projectRoot, item, view :=
+		args.p, args.tones, args.ct, args.tx, args.blockID, args.projectRoot, args.item, args.image
 	if view == nil || view.target.Path == "" {
 		return agentToolCardPrep{}
 	}

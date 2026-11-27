@@ -11,7 +11,7 @@ import (
 )
 
 func TestExtensionActionWindowStaysWindowed(t *testing.T) {
-	opts := extensionActionWindowOptions("ryugi", kongd.ExtensionSidebarAction{ID: "home", Label: "Ryugi"})
+	opts := extensionActionWindowOptions("artideck", kongd.ExtensionSidebarAction{ID: "home", Label: "Artideck"})
 	if !opts.DisableFullScreen {
 		t.Fatal("extension action window must disable fullscreen and remain windowed like Settings")
 	}
@@ -21,10 +21,10 @@ func TestExtensionActionWindowStaysWindowed(t *testing.T) {
 	if opts.Parent != nil {
 		t.Fatal("extension action window must stay independent of the main window")
 	}
-	if opts.StateKey != "extension/ryugi/home" {
-		t.Fatalf("state key = %q, want extension/ryugi/home", opts.StateKey)
+	if opts.StateKey != "extension/artideck/home" {
+		t.Fatalf("state key = %q, want extension/artideck/home", opts.StateKey)
 	}
-	if opts.Title != "Ryugi" || opts.Width <= 0 || opts.Height <= 0 {
+	if opts.Title != "Artideck" || opts.Width <= 0 || opts.Height <= 0 {
 		t.Fatalf("unexpected window options: %+v", opts)
 	}
 }

@@ -21,7 +21,7 @@ func (sv *agentSessionView) cachedDisplayTurnsFor(activeTurnID string, resource 
 		sv.turnCache.cachedDisplayTurns != nil {
 		return sv.turnCache.cachedDisplayTurns
 	}
-	items := projectResourceDiagnosticAnswers(sv.projectRyugiReviews(), diagnosis)
+	items := projectResourceDiagnosticAnswers(sv.projectArtideckReviews(), diagnosis)
 	turns := groupAgentDisplayTurns(groupAgentTurnSegments(items, activeTurnID))
 	labels := make([]string, len(turns))
 	for i, turn := range turns {

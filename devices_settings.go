@@ -42,7 +42,7 @@ type deviceNodePairView struct {
 	onPair           func()
 	pairedClients    []kongd.PairedClientSummary
 	selfPairedID     string
-	onRevokePaired   func(devID, devLbl string)
+	onRevokePaired   func(dev kongd.PairedClientSummary, devLbl string)
 	onSetDevicePerms func(devID string, view, ctrl bool)
 }
 
@@ -62,104 +62,125 @@ type deviceNodeTailscaleView struct {
 }
 
 func (a *app) buildDeviceNodeView(c *ui.Context, tx locales.Messages, target string) deviceNodeView {
-	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
 	sid := normalizeServerID(target)
 	if sid == localServerID {
-		s := &a.server
-		if !s.prefsSync.clientSyncedKnown {
-			s.prefsSync.clientSynced = a.prefs.Server
-			s.prefsSync.clientSyncedKnown = true
-		}
-		hasBackend := a.hasControlBackendFor(localServerID)
-		isLocalUnix := a.canOpenInLocalHostShell(localServerID)
-		remoteLabel := a.ingressGatewayDisplayLabel()
-		if remoteLabel == "" {
-			remoteLabel = a.localDeviceName()
-		}
-		heading := tx.ServerThisMacHeading()
-		if !isLocalUnix {
-			heading = remoteLabel
-		} else if runtime.GOOS != "darwin" {
-			heading = tx.ServerThisDeviceHeading()
-		}
-		serverTitle := "Kong Server"
-		if !isLocalUnix && remoteLabel != "" {
-			serverTitle = remoteLabel + " · Kong Server"
-		}
-		a.gw.mu.RLock()
-		paired := append([]kongd.PairedClientSummary(nil), a.gw.pairedClients...)
-		a.gw.mu.RUnlock()
-		tsTitle, tsDetail := tailscaleStatusPresentation(tx, s)
-		if s.status.Network.ActiveTailscaleMode == "tailscaled" && s.status.Network.SignedIn {
-			tsTitle = tx.ServerTailscaleAutoAdopted()
-		}
-		return deviceNodeView{
-			serverID:     localServerID,
-			isIngress:    true,
-			isLocalUnix:  isLocalUnix,
-			heading:      heading,
-			serverTitle:  serverTitle,
-			connected:    s.connected || hasBackend,
-			connecting:   s.connecting,
-			stopping:     s.confirmModal.stopping,
-			disabled:     !(s.connected || hasBackend) || s.confirmModal.busy || s.confirmModal.stopping,
-			status:       s.status,
-			draft:        &s.prefsSync.draft,
-			lastErr:      s.lastErr,
-			lastErrScope: s.lastErrScope,
-			clearErr:     func() { s.lastErr = ""; a.invalidateAllWindows() },
-			onApplySettings: func(next kongd.ServerSettings) {
-				s.prefsSync.draft = next
-				a.applyServerSettings()
-			},
-			onMarkDirty: func() { s.prefsSync.settingsDirty = true },
-			pairView: deviceNodePairView{
-				canPair:       a.canPairServer(),
-				onPair:        a.createServerPairing,
-				pairedClients: paired,
-				onRevokePaired: func(devID, devLbl string) {
-					a.confirmServerAction(
-						text("Revoke")+" — "+devLbl,
-						tx.ServerRevokeConfirmDetail(devLbl),
-						text("Revoke"),
-						func() {
-							a.server.lastErrScope = serverErrScopeServer
-							a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
-								remaining, err := client.RevokePairedClient(ctx, devID)
-								if err != nil {
-									return err
-								}
-								mygo.RunOnMain(func() {
-									a.gw.mu.Lock()
-									a.gw.pairedClients = remaining
-									a.gw.mu.Unlock()
-									a.invalidateAllWindows()
-								})
-								return nil
-							})
-						},
-					)
-				},
-			},
-			tsView: deviceNodeTailscaleView{
-				tsSigningIn:    s.tsSignIn.signingIn,
-				tsSigningOut:   s.tsSignIn.signingOut,
-				tsAuthURL:      tailscaleActiveAuthURL(s),
-				tsStatusTitle:  tsTitle,
-				tsStatusDetail: tsDetail,
-				onTSSignIn:     a.openTailnetSignInSheet,
-				onTSSignOut: func() {
-					a.confirmServerAction(text("SignOutTitle"), text("SignOutDetail"), text("SignOutConfirm"), a.signOutTailscale)
-				},
-				onTSReopen: a.reopenTailscaleSignIn,
-				onTSCancel: a.cancelTailscaleSignIn,
-				p2pProbing: s.p2pDiag.p2pProbing,
-				p2pProbe:   s.p2pDiag.p2pProbe,
-				onProbeP2P: a.probeP2PAsync,
-			},
-		}
+		return a.buildIngressDeviceNodeView(c, tx)
 	}
+	return a.buildRemoteDeviceNodeView(tx, sid)
+}
 
+func (a *app) confirmResetSharedICloud(tx locales.Messages, devLbl string, apply func()) {
+	a.confirmServerAction(
+		tx.DevicesPairedReset()+" — "+devLbl,
+		tx.DevicesPairedResetICloudDetail(),
+		tx.DevicesPairedReset(),
+		apply,
+	)
+}
+
+func (a *app) buildIngressDeviceNodeView(c *ui.Context, tx locales.Messages) deviceNodeView {
+	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
+	s := &a.server
+	if !s.prefsSync.clientSyncedKnown {
+		s.prefsSync.clientSynced = a.prefs.Server
+		s.prefsSync.clientSyncedKnown = true
+	}
+	hasBackend := a.hasControlBackendFor(localServerID)
+	isLocalUnix := a.canOpenInLocalHostShell(localServerID)
+	remoteLabel := a.ingressGatewayDisplayLabel()
+	if remoteLabel == "" {
+		remoteLabel = a.localDeviceName()
+	}
+	heading := tx.ServerThisMacHeading()
+	if !isLocalUnix {
+		heading = remoteLabel
+	} else if runtime.GOOS != "darwin" {
+		heading = tx.ServerThisDeviceHeading()
+	}
+	serverTitle := "Kong Server"
+	if !isLocalUnix && remoteLabel != "" {
+		serverTitle = remoteLabel + " · Kong Server"
+	}
+	a.gw.mu.RLock()
+	paired := append([]kongd.PairedClientSummary(nil), a.gw.pairedClients...)
+	a.gw.mu.RUnlock()
+	selfPairedID := ""
+	if s.status.You != nil {
+		selfPairedID = strings.TrimSpace(s.status.You.PairedClientID)
+	}
+	tsTitle, tsDetail := tailscaleStatusPresentation(tx, s)
+	if s.status.Network.ActiveTailscaleMode == "tailscaled" && s.status.Network.SignedIn {
+		tsTitle = tx.ServerTailscaleAutoAdopted()
+	}
+	return deviceNodeView{
+		serverID:     localServerID,
+		isIngress:    true,
+		isLocalUnix:  isLocalUnix,
+		heading:      heading,
+		serverTitle:  serverTitle,
+		connected:    s.connected || hasBackend,
+		connecting:   s.connecting,
+		stopping:     s.confirmModal.stopping,
+		disabled:     !(s.connected || hasBackend) || s.confirmModal.busy || s.confirmModal.stopping,
+		status:       s.status,
+		draft:        &s.prefsSync.draft,
+		lastErr:      s.lastErr,
+		lastErrScope: s.lastErrScope,
+		clearErr:     func() { s.lastErr = ""; a.invalidateAllWindows() },
+		onApplySettings: func(next kongd.ServerSettings) {
+			s.prefsSync.draft = next
+			a.applyServerSettings()
+		},
+		onMarkDirty: func() { s.prefsSync.settingsDirty = true },
+		pairView: deviceNodePairView{
+			canPair:       a.canPairServer(),
+			onPair:        a.createServerPairing,
+			pairedClients: paired,
+			selfPairedID:  selfPairedID,
+			onRevokePaired: func(dev kongd.PairedClientSummary, devLbl string) {
+				apply := func() {
+					a.server.lastErrScope = serverErrScopeServer
+					a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
+						remaining, err := client.RevokePairedClient(ctx, dev.ID)
+						if err != nil {
+							return err
+						}
+						mygo.RunOnMain(func() {
+							a.gw.mu.Lock()
+							a.gw.pairedClients = remaining
+							a.gw.mu.Unlock()
+							a.invalidateAllWindows()
+						})
+						return nil
+					})
+				}
+				if dev.IsSharedICloud() {
+					a.confirmResetSharedICloud(tx, devLbl, apply)
+					return
+				}
+				a.confirmServerAction(text("Revoke")+" — "+devLbl, tx.ServerRevokeConfirmDetail(devLbl), text("Revoke"), apply)
+			},
+		},
+		tsView: deviceNodeTailscaleView{
+			tsSigningIn:    s.tsSignIn.signingIn,
+			tsSigningOut:   s.tsSignIn.signingOut,
+			tsAuthURL:      tailscaleActiveAuthURL(s),
+			tsStatusTitle:  tsTitle,
+			tsStatusDetail: tsDetail,
+			onTSSignIn:     a.openTailnetSignInSheet,
+			onTSSignOut: func() {
+				a.confirmServerAction(text("SignOutTitle"), text("SignOutDetail"), text("SignOutConfirm"), a.signOutTailscale)
+			},
+			onTSReopen: a.reopenTailscaleSignIn,
+			onTSCancel: a.cancelTailscaleSignIn,
+			p2pProbing: s.p2pDiag.p2pProbing,
+			p2pProbe:   s.p2pDiag.p2pProbe,
+			onProbeP2P: a.probeP2PAsync,
+		},
+	}
+}
+
+func (a *app) buildRemoteDeviceNodeView(tx locales.Messages, sid string) deviceNodeView {
 	st := a.remoteDeviceSettings(sid)
 	conn, _ := a.remoteConnSnapshot(sid)
 	if conn.connected {
@@ -211,8 +232,14 @@ func (a *app) buildDeviceNodeView(c *ui.Context, tx locales.Messages, target str
 			onPair:        func() { a.remoteServerCreatePairing(sid) },
 			pairedClients: st.srvConn.pairedClients,
 			selfPairedID:  selfPairedID,
-			onRevokePaired: func(devID, _ string) {
-				a.remoteServerRevokePairedClient(sid, devID, false)
+			onRevokePaired: func(dev kongd.PairedClientSummary, devLbl string) {
+				if dev.IsSharedICloud() {
+					a.confirmResetSharedICloud(tx, devLbl, func() {
+						a.remoteServerRevokePairedClient(sid, dev.ID, true)
+					})
+					return
+				}
+				a.remoteServerRevokePairedClient(sid, dev.ID, false)
 			},
 			onSetDevicePerms: func(devID string, view, ctrl bool) {
 				a.remoteServerSetDevicePermissions(sid, devID, view, ctrl)
@@ -532,6 +559,64 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	ui.Box(c).Height(8)
 }
 
+func (a *app) resolvePeerLabelByHostID(hostID string) string {
+	cleanID := strings.TrimSpace(hostID)
+	if cleanID == "" {
+		return ""
+	}
+	for _, n := range a.meshNodesSnapshot() {
+		if strings.EqualFold(strings.TrimSpace(n.HostID), cleanID) && strings.TrimSpace(n.Label) != "" {
+			return strings.TrimSpace(n.Label)
+		}
+	}
+	a.gw.mu.RLock()
+	defer a.gw.mu.RUnlock()
+	for _, h := range a.gw.hosts {
+		if strings.EqualFold(strings.TrimSpace(h.HostID), cleanID) && strings.TrimSpace(h.Label) != "" {
+			return strings.TrimSpace(h.Label)
+		}
+	}
+	return ""
+}
+
+func (a *app) pairedClientDisplayLabel(tx locales.Messages, device kongd.PairedClientSummary) string {
+	if device.IsSharedICloud() {
+		return tx.RemoteHostICloudDevices()
+	}
+	raw := strings.TrimSpace(device.Label)
+	if strings.HasPrefix(strings.ToLower(raw), "kongd-peer:") {
+		hostID := strings.TrimSpace(raw[len("kongd-peer:"):])
+		if resolved := a.resolvePeerLabelByHostID(hostID); resolved != "" {
+			return resolved
+		}
+	}
+	if raw != "" {
+		return raw
+	}
+	return device.ID
+}
+
+func pairedClientSubtitle(tx locales.Messages, device kongd.PairedClientSummary) string {
+	source := tx.DevicesPairedSourceManual()
+	switch {
+	case device.IsSharedICloud():
+		source = tx.DevicesPairedSourceICloudShared()
+	case strings.TrimSpace(device.ICloudPeerID) != "" || strings.EqualFold(strings.TrimSpace(device.Kind), "icloud"):
+		source = tx.DevicesPairedSourceICloudLegacy()
+	}
+	timePart := ""
+	switch {
+	case !device.LastSeenAt.IsZero():
+		timePart = tx.DevicesPairedLastUsedFmt(device.LastSeenAt.Local().Format("2006-01-02 15:04"))
+	case !device.CreatedAt.IsZero():
+		timePart = tx.DevicesPairedAddedFmt(device.CreatedAt.Local().Format("2006-01-02 15:04"))
+	}
+	if timePart == "" {
+		return source
+	}
+	return source + " · " + timePart
+}
+
 func (a *app) nodePairedDevicesSubpage(c *ui.Context, p uiPalette, card ui.Color, m deviceNodeView) {
 	tx := a.tx(c)
 	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
@@ -549,19 +634,14 @@ func (a *app) nodePairedDevicesSubpage(c *ui.Context, p uiPalette, card ui.Color
 			if i > 0 {
 				settingsRule(c, p)
 			}
-			lbl := device.Label
-			if strings.EqualFold(strings.TrimSpace(lbl), "iCloud Mesh") {
-				lbl = tx.RemoteHostICloudDevices()
-			}
-			if strings.TrimSpace(lbl) == "" {
-				lbl = device.ID
-			}
+			lbl := a.pairedClientDisplayLabel(tx, device)
 			if m.pairView.selfPairedID != "" && device.ID == m.pairView.selfPairedID {
 				lbl = lbl + " · " + tx.SettingsRemoteThisDeviceBadge()
 			}
-			sub := ""
-			if !device.CreatedAt.IsZero() {
-				sub = device.CreatedAt.Local().Format("2006-01-02 15:04")
+			sub := pairedClientSubtitle(tx, device)
+			actionLabel := text("Revoke")
+			if device.IsSharedICloud() {
+				actionLabel = tx.DevicesPairedReset()
 			}
 			settingsRow(c, p, lbl, sub, func() {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -589,15 +669,16 @@ func (a *app) nodePairedDevicesSubpage(c *ui.Context, p uiPalette, card ui.Color
 							})
 						}
 					}
-					settingsDangerButton(c, "server-revoke-paired-"+m.serverID+"-"+device.ID, p, text("Revoke")).
+					settingsDangerButton(c, "server-revoke-paired-"+m.serverID+"-"+device.ID, p, actionLabel).
 						Disabled(m.disabled).
 						OnClick(func() {
-							m.pairView.onRevokePaired(device.ID, lbl)
+							m.pairView.onRevokePaired(device, lbl)
 						})
 				})
 			})
 		}
 	})
+	settingsFootnote(c, p, tx.DevicesPairedFootnote())
 }
 
 func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Color, m deviceNodeView) {

@@ -436,25 +436,23 @@ func (a *app) renderAgentWorkspaceHeaderActions(
 	})
 
 	if !inlineMode && (pv.wsGitA.workspacePopoverOpen || isPhoneWorkspace(c)) {
-		a.renderNarrowThreadDetailsPopover(c, t, p, m, tx, blk, pv, menuBtn)
+		a.renderNarrowThreadDetailsPopover(c, threadDetailsCtrlArgs{t: t, p: p, tx: tx, blk: blk, pv: pv}, menuBtn)
 	}
 }
 
 func (a *app) renderAgentWorkspacePopoverSheet(
-	c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p uiPalette, _ UIMetrics, tx locales.Messages,
 	blk *UIBlock, anchor ui.Element,
 ) {
 	pv := a.agent.panes[blk.ID]
 	if pv == nil {
 		return
 	}
-	a.renderNarrowThreadDetailsPopover(c, t, p, m, tx, blk, pv, anchor)
+	a.renderNarrowThreadDetailsPopover(c, threadDetailsCtrlArgs{t: t, p: p, tx: tx, blk: blk, pv: pv}, anchor)
 }
 
-func (a *app) renderNarrowThreadDetailsPopover(
-	c *ui.Context, t *ui.Theme, p uiPalette, _ UIMetrics, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, anchor ui.Element,
-) {
+func (a *app) renderNarrowThreadDetailsPopover(c *ui.Context, args threadDetailsCtrlArgs, anchor ui.Element) {
+	t, p, tx, blk, pv := args.t, args.p, args.tx, args.blk, args.pv
 	if pv == nil {
 		return
 	}
@@ -476,20 +474,23 @@ func (a *app) renderNarrowThreadDetailsPopover(
 			if sheet {
 				tones := a.agentChatTones(t, p)
 				btnSz := a.touchControlSize(c, 28)
-				ui.Row(c).FillWidth().Padding(0, 2, 4, 4).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Row(c).FillWidth().Padding(0, 2, 6, 4).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 					ui.Text(c, tx.TdTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					visBtn := ui.ButtonBase(c.Key("ws-sheet-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
+					visBtn := ui.ButtonBase(c.Key("ws-sheet-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
 						Label(tx.TdShowInThreadDetails()).Tooltip(tx.TdShowInThreadDetails())
-					if pv.tdMenusA.tdVisibilityMenuOpen {
-						visBtn.Background(surf.RowSelected)
-					} else if visBtn.Pressed() {
-						visBtn.Background(p.Pressed)
-					} else if touchHover(c, visBtn) {
-						visBtn.Background(surf.RowHover)
-					}
 					applyTouchPressScale(c, visBtn, 0.92, disableMotion)
-					visBtn.Children(func() { tdSlidersIcon.standardView(c, tones.Secondary) })
+					visBtn.Children(func() {
+						pill := ui.Box(c).Size(36, 36).Radius(18).Center().Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
+						if pv.tdMenusA.tdVisibilityMenuOpen {
+							pill.Background(surf.RowSelected)
+						} else if visBtn.Pressed() {
+							pill.Background(p.Pressed)
+						} else if touchHover(c, visBtn) {
+							pill.Background(surf.RowHover)
+						}
+						pill.Children(func() { tdSlidersIcon.standardView(c, tones.Secondary) })
+					})
 					visBtn.OnClick(func() {
 						a.touchHapticSelection(c)
 						next := !pv.tdMenusA.tdVisibilityMenuOpen
@@ -497,17 +498,20 @@ func (a *app) renderNarrowThreadDetailsPopover(
 						pv.tdMenusA.tdVisibilityMenuOpen = next
 					})
 					if pv.tdMenusA.tdVisibilityMenuOpen || isPhoneWorkspace(c) {
-						a.renderThreadDetailsVisibilityPopover(c, p, tones, surf, tx, blk, pv, visBtn)
+						a.renderThreadDetailsVisibilityPopover(c, threadDetailsCtrlArgs{p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv}, visBtn)
 					}
-					closeBtn := ui.ButtonBase(c.Key("ws-sheet-close-"+blk.ID)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
+					closeBtn := ui.ButtonBase(c.Key("ws-sheet-close-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
 						Label(tx.LayoutClosePane())
-					if closeBtn.Pressed() {
-						closeBtn.Background(p.Pressed)
-					} else if touchHover(c, closeBtn) {
-						closeBtn.Background(surf.RowHover)
-					}
 					applyTouchPressScale(c, closeBtn, 0.92, disableMotion)
-					closeBtn.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+					closeBtn.Children(func() {
+						pill := ui.Box(c).Size(36, 36).Radius(18).Center().Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
+						if closeBtn.Pressed() {
+							pill.Background(p.Pressed)
+						} else if touchHover(c, closeBtn) {
+							pill.Background(surf.RowHover)
+						}
+						pill.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+					})
 					closeBtn.OnClick(func() {
 						a.touchHapticLight(c)
 						pv.closeAllTDMenus()
@@ -516,7 +520,7 @@ func (a *app) renderNarrowThreadDetailsPopover(
 				})
 				ui.Scroll(c.Key("ws-pop-sheet-scroll-"+blk.ID)).FillWidth().Grow(1).MinHeight(0).
 					TrackScroll(&pv.tdLayout.tdCardScroll).ScrollbarAxes(false, true).Children(func() {
-					ui.Column(c).FillWidth().Padding(0, 0, 10, 0).Children(func() {
+					ui.Column(c).FillWidth().Padding(0, 0, max(float32(14), a.viewport.SafeBottom+8), 0).Children(func() {
 						a.renderThreadDetailsCardBody(c, threadDetailsCardArgs{t: t, p: p, tx: tx, blk: blk, pv: pv, density: tdDensityFull, inSheet: true})
 					})
 				})
@@ -562,7 +566,7 @@ func (a *app) renderNarrowThreadDetailsPopover(
 							pv.tdMenusA.tdVisibilityMenuOpen = next
 						})
 						if pv.tdMenusA.tdVisibilityMenuOpen {
-							a.renderThreadDetailsVisibilityPopover(c, p, tones, surf, tx, blk, pv, visBtn)
+							a.renderThreadDetailsVisibilityPopover(c, threadDetailsCtrlArgs{p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv}, visBtn)
 						}
 					})
 				}
@@ -619,7 +623,10 @@ func (a *app) renderResidentThreadDetailsOverlay(
 	}
 
 	if pv.tdMenusB.tdScriptModalOpen || pv.tdLayout.tdCommitDialogOpen {
-		a.renderThreadDetailsModals(c, t, p, tones, surf, tx, blk, pv, sid, root, proj, hasProj, sum)
+		a.renderThreadDetailsModals(c, threadDetailsCtrlArgs{
+			t: t, p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv,
+			sid: sid, root: root, proj: proj, hasProj: hasProj, sum: sum,
+		})
 	}
 }
 

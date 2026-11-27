@@ -156,7 +156,9 @@ func csvCellLess(a, b string) bool {
 	}
 }
 
-func (a *app) renderFilePreviewCSVView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, services ui.Services, blockID string, fp *filePreviewPane, paneW float32) {
+func (a *app) renderFilePreviewCSVView(c *ui.Context, args filePreviewViewArgs) {
+	t, p, tx, blockID, fp, paneW := args.t, args.p, args.tx, args.blockID, args.fp, args.paneW
+	services := c.Services()
 	if fp.richView.csvData == nil || len(fp.richView.csvData.Rows) == 0 {
 		var csvActions func()
 		if a.canOpenInLocalHostShell(fp.serverID) {
@@ -249,41 +251,171 @@ func formatMediaClock(d time.Duration) string {
 	return fmt.Sprintf("%02d:%02d", m, s)
 }
 
-func (a *app) renderFilePreviewVideoView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+func (a *app) renderFilePreviewVideoUnavailable(c *ui.Context, args filePreviewViewArgs, displayName string) {
+	p, tx, blockID, fp := args.p, args.tx, args.blockID, args.fp
+	desc := fmt.Sprintf("%s (%s)", displayName, formatByteSize(fp.fileSize))
+	title, icon := tx.FilePreviewVideoTitle(), fileVideoIcon
+	if fp.mediaView.videoErr != "" {
+		title, icon = tx.FilePreviewVideoError(), statusErrorIcon
+		desc = fp.mediaView.videoErr
+	}
+	var videoActions func()
+	if a.canOpenInLocalHostShell(fp.serverID) {
+		videoActions = func() {
+			a.renderPreviewShellButton(c, p, "fp-open-video-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
+				if a.winLifecycle.runtimeReady {
+					go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.videoSourcePath())
+				}
+			})
+			a.renderPreviewShellButton(c, p, "fp-reveal-video-"+blockID, folderIcon, tx.FilePreviewRevealInFinder(), func() {
+				if a.winLifecycle.runtimeReady {
+					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
+				}
+			})
+		}
+	}
+	a.renderFilePreviewEmptyCard(c, p, tx, icon, title, desc, videoActions)
+}
+
+func (a *app) renderFilePreviewVideoControls(c *ui.Context, args filePreviewViewArgs, player *ui.VideoPlayer, openLightbox func()) {
+	p, tx, blockID, fp := args.p, args.tx, args.blockID, args.fp
+	disableMotion := a.agentMotionDisabled(c)
+	ready := player.Ready()
+	playing := player.Playing()
+	pos := player.Position()
+	dur := player.Duration()
+	muted := player.Muted()
+	loop := player.Loop()
+
+	controls := ui.Row(c.Key("fp-video-controls-" + blockID)).FillWidth().Height(34).Shrink(0).Gap(10).AlignItems(ui.Center)
+	controls.Children(func() {
+		playLabel, playIcon := tx.FilePreviewVideoPlay(), agentPlayIcon
+		if playing {
+			playLabel, playIcon = tx.FilePreviewVideoPause(), agentPauseIcon
+		}
+		playBg, playFg := p.Accent, p.AccentOnSolid
+		if !ready {
+			playBg, playFg = p.SurfaceRaised, p.Muted
+		}
+		playBtn := ui.ButtonBase(c.Key("fp-video-play-"+blockID)).Size(32, 32).Radius(16).Center().Shrink(0).
+			Background(playBg).Label(playLabel).Tooltip(playLabel).Disabled(!ready)
+		if ready {
+			if playBtn.Pressed() {
+				playBtn.Background(p.Accent.Alpha(0.84))
+				if !disableMotion {
+					playBtn.Scale(0.96, 0.96)
+				}
+			} else if playBtn.Hovered() {
+				playBtn.Background(p.Accent.Alpha(0.92))
+			}
+		}
+		playBtn.Children(func() { playIcon.standardView(c, playFg) })
+		playBtn.OnClick(func() {
+			if !ready {
+				return
+			}
+			if player.Playing() {
+				player.Pause()
+			} else {
+				a.agentStopAudioPlayback()
+				a.pauseInlineMarkdownVideo()
+				player.Play()
+			}
+		})
+
+		ui.Text(c, formatMediaClock(pos)).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10.5)).
+			TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
+
+		scrub := ui.ButtonBase(c.Key("fp-video-scrub-" + blockID)).
+			Grow(1).MinWidth(40).Height(22).Radius(6).
+			Label(tx.FilePreviewVideoSeek()).Disabled(!ready || dur <= 0)
+		scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
+			trackH := float32(4)
+			ty := r.Y + (r.H-trackH)*0.5
+			pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W, H: trackH}, p.BorderStrong.Alpha(0.9), 2)
+			var frac float32
+			if dur > 0 {
+				frac = float32(max(0.0, min(1.0, pos.Seconds()/dur.Seconds())))
+			}
+			if frac > 0 {
+				pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W * frac, H: trackH}, p.Accent, 2)
+			}
+			if scrub.Hovered() || playing {
+				pt.Fill(ui.Rect{X: r.X + r.W*frac - 5, Y: r.Y + r.H*0.5 - 5, W: 10, H: 10}, p.Accent, 5)
+			}
+		})
+		seekAtPointer := func() {
+			if !ready || dur <= 0 {
+				return
+			}
+			b := scrub.LayoutBounds()
+			px, _, ok := scrub.PointerPosition()
+			if !ok || b.W <= 0 {
+				return
+			}
+			frac := max(0.0, min(1.0, float64(px)/float64(b.W)))
+			player.Seek(time.Duration(float64(dur) * frac))
+		}
+		if _, _, held := scrub.Dragged(); held {
+			seekAtPointer()
+		}
+		scrub.OnClick(seekAtPointer)
+
+		ui.Text(c, formatMediaClock(dur)).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10.5)).
+			TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
+
+		muteLabel := tx.FilePreviewVideoMute()
+		if muted {
+			muteLabel = tx.FilePreviewVideoUnmute()
+		}
+		muteBtn := ui.ButtonBase(c.Key("fp-video-mute-"+blockID)).Size(28, 28).Radius(6).Center().Shrink(0).
+			Label(muteLabel).Tooltip(muteLabel)
+		styleMediaToggle(p, muteBtn, muted)
+		muteBtn.Children(func() {
+			icon := speakerLoudIcon
+			if muted {
+				icon = speakerMutedIcon
+			}
+			icon.standardView(c, p.Muted)
+		})
+		muteBtn.OnClick(func() {
+			fp.mediaView.videoMuted = !player.Muted()
+			player.SetMuted(fp.mediaView.videoMuted)
+		})
+
+		loopBtn := ui.ButtonBase(c.Key("fp-video-loop-"+blockID)).Size(28, 28).Radius(6).Center().Shrink(0).
+			Label(tx.FilePreviewVideoLoop()).Tooltip(tx.FilePreviewVideoLoop())
+		styleMediaToggle(p, loopBtn, loop)
+		loopBtn.Children(func() { loopIcon.standardView(c, p.Muted) })
+		loopBtn.OnClick(func() {
+			fp.mediaView.videoLoop = !player.Loop()
+			player.SetLoop(fp.mediaView.videoLoop)
+		})
+
+		fsBtn := ui.ButtonBase(c.Key("fp-video-lightbox-"+blockID)).Size(28, 28).Radius(6).Center().Shrink(0).
+			Label(tx.MdVideoPreviewOpen()).Tooltip(tx.MdVideoPreviewOpen())
+		if fsBtn.Pressed() {
+			fsBtn.Background(p.Pressed)
+		} else if fsBtn.Hovered() {
+			fsBtn.Background(p.Hover)
+		}
+		fsBtn.Children(func() { rdFullScreenIcon.standardView(c, p.Muted) })
+		fsBtn.OnClick(openLightbox)
+	})
+}
+
+func (a *app) renderFilePreviewVideoView(c *ui.Context, args filePreviewViewArgs) {
+	t, p, tx, blockID, fp := args.t, args.p, args.tx, args.blockID, args.fp
 	if fp.renderPlatformVideoView(a, c, t, p, tx, blockID) {
 		return
 	}
 	player := fp.mediaView.videoPlayer
 	displayName := filepath.Base(fp.path)
-
 	if player == nil {
-		desc := fmt.Sprintf("%s (%s)", displayName, formatByteSize(fp.fileSize))
-		title, icon := tx.FilePreviewVideoTitle(), fileVideoIcon
-		if fp.mediaView.videoErr != "" {
-			title, icon = tx.FilePreviewVideoError(), statusErrorIcon
-			desc = fp.mediaView.videoErr
-		}
-		var videoActions func()
-		if a.canOpenInLocalHostShell(fp.serverID) {
-			videoActions = func() {
-				a.renderPreviewShellButton(c, p, "fp-open-video-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
-					if a.winLifecycle.runtimeReady {
-						go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.videoSourcePath())
-					}
-				})
-				a.renderPreviewShellButton(c, p, "fp-reveal-video-"+blockID, folderIcon, tx.FilePreviewRevealInFinder(), func() {
-					if a.winLifecycle.runtimeReady {
-						go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
-					}
-				})
-			}
-		}
-		a.renderFilePreviewEmptyCard(c, p, tx, icon, title, desc, videoActions)
+		a.renderFilePreviewVideoUnavailable(c, args, displayName)
 		return
 	}
-
-	playErr := player.Err()
-	if playErr != nil {
+	if playErr := player.Err(); playErr != nil {
 		var errActions func()
 		if a.canOpenInLocalHostShell(fp.serverID) {
 			errActions = func() {
@@ -298,18 +430,11 @@ func (a *app) renderFilePreviewVideoView(c *ui.Context, t *ui.Theme, p uiPalette
 		return
 	}
 
-	disableMotion := a.agentMotionDisabled(c)
 	ready := player.Ready()
 	buffering := player.Buffering()
-	playing := player.Playing()
-	pos := player.Position()
-	dur := player.Duration()
-	muted := player.Muted()
-	loop := player.Loop()
 	if !ready || buffering {
 		c.After(filePreviewVideoPollDelay)
 	}
-
 	backdrop := ui.RGBA(8, 9, 12, 1)
 	if !t.Dark {
 		backdrop = ui.RGBA(14, 16, 22, 1)
@@ -317,7 +442,10 @@ func (a *app) renderFilePreviewVideoView(c *ui.Context, t *ui.Theme, p uiPalette
 	wrap := ui.Column(c.Key("fp-video-wrap-"+blockID)).Fill().MinHeight(0).MinWidth(0).Padding(14, 16, 12, 16).Gap(10)
 	wrap.Children(func() {
 		openLightbox := func() {
-			a.openVideoPreview(displayName, fp.videoSourcePath(), time.Time{}, fp.fileSize, blockID, fp.projectRoot, player, false, fp)
+			a.openVideoPreview(videoPreviewOpenOpts{
+				title: displayName, path: fp.videoSourcePath(), size: fp.fileSize,
+				blockID: blockID, baseDir: fp.projectRoot, borrowed: player, fromFP: fp,
+			})
 		}
 		inLightbox := a.agent.mediaModals.videoPreview.open && a.agent.mediaModals.videoPreview.player == player
 		mediaBox := ui.Box(c.Key("fp-video-media-"+blockID)).Grow(1).MinHeight(120).MinWidth(0).
@@ -345,134 +473,7 @@ func (a *app) renderFilePreviewVideoView(c *ui.Context, t *ui.Theme, p uiPalette
 				})
 			}
 		})
-
-		controls := ui.Row(c.Key("fp-video-controls-" + blockID)).FillWidth().Height(34).Shrink(0).Gap(10).AlignItems(ui.Center)
-		controls.Children(func() {
-			playLabel := tx.FilePreviewVideoPlay()
-			playIcon := agentPlayIcon
-			if playing {
-				playLabel = tx.FilePreviewVideoPause()
-				playIcon = agentPauseIcon
-			}
-			playBg := p.Accent
-			playFg := p.AccentOnSolid
-			if !ready {
-				playBg = p.SurfaceRaised
-				playFg = p.Muted
-			}
-			playBtn := ui.ButtonBase(c.Key("fp-video-play-"+blockID)).Size(32, 32).Radius(16).Center().Shrink(0).
-				Background(playBg).Label(playLabel).Tooltip(playLabel).Disabled(!ready)
-			if ready {
-				if playBtn.Pressed() {
-					playBtn.Background(p.Accent.Alpha(0.84))
-					if !disableMotion {
-						playBtn.Scale(0.96, 0.96)
-					}
-				} else if playBtn.Hovered() {
-					playBtn.Background(p.Accent.Alpha(0.92))
-				}
-			}
-			playBtn.Children(func() {
-				playIcon.standardView(c, playFg)
-			})
-			playBtn.OnClick(func() {
-				if !ready {
-					return
-				}
-				if player.Playing() {
-					player.Pause()
-				} else {
-					a.agentStopAudioPlayback()
-					a.pauseInlineMarkdownVideo()
-					player.Play()
-				}
-			})
-
-			ui.Text(c, formatMediaClock(pos)).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10.5)).
-				TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
-
-			scrub := ui.ButtonBase(c.Key("fp-video-scrub-" + blockID)).
-				Grow(1).MinWidth(40).Height(22).Radius(6).
-				Label(tx.FilePreviewVideoSeek()).Disabled(!ready || dur <= 0)
-			scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
-				trackH := float32(4)
-				ty := r.Y + (r.H-trackH)*0.5
-				pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W, H: trackH}, p.BorderStrong.Alpha(0.9), 2)
-				var frac float32
-				if dur > 0 {
-					frac = float32(max(0.0, min(1.0, pos.Seconds()/dur.Seconds())))
-				}
-				if frac > 0 {
-					pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W * frac, H: trackH}, p.Accent, 2)
-				}
-				if scrub.Hovered() || playing {
-					kx := r.X + r.W*frac - 5
-					ky := r.Y + r.H*0.5 - 5
-					pt.Fill(ui.Rect{X: kx, Y: ky, W: 10, H: 10}, p.Accent, 5)
-				}
-			})
-			seekAtPointer := func() {
-				if !ready || dur <= 0 {
-					return
-				}
-				b := scrub.LayoutBounds()
-				px, _, ok := scrub.PointerPosition()
-				if !ok || b.W <= 0 {
-					return
-				}
-				frac := max(0.0, min(1.0, float64(px)/float64(b.W)))
-				player.Seek(time.Duration(float64(dur) * frac))
-			}
-			if _, _, held := scrub.Dragged(); held {
-				seekAtPointer()
-			}
-			scrub.OnClick(seekAtPointer)
-
-			ui.Text(c, formatMediaClock(dur)).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10.5)).
-				TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
-
-			muteLabel := tx.FilePreviewVideoMute()
-			if muted {
-				muteLabel = tx.FilePreviewVideoUnmute()
-			}
-			muteBtn := ui.ButtonBase(c.Key("fp-video-mute-"+blockID)).Size(28, 28).Radius(6).Center().Shrink(0).
-				Label(muteLabel).Tooltip(muteLabel)
-			styleMediaToggle(p, muteBtn, muted)
-			muteBtn.Children(func() {
-				icon := speakerLoudIcon
-				if muted {
-					icon = speakerMutedIcon
-				}
-				icon.standardView(c, p.Muted)
-			})
-			muteBtn.OnClick(func() {
-				fp.mediaView.videoMuted = !player.Muted()
-				player.SetMuted(fp.mediaView.videoMuted)
-			})
-
-			loopBtn := ui.ButtonBase(c.Key("fp-video-loop-"+blockID)).Size(28, 28).Radius(6).Center().Shrink(0).
-				Label(tx.FilePreviewVideoLoop()).Tooltip(tx.FilePreviewVideoLoop())
-			styleMediaToggle(p, loopBtn, loop)
-			loopBtn.Children(func() {
-				loopIcon.standardView(c, p.Muted)
-			})
-			loopBtn.OnClick(func() {
-				fp.mediaView.videoLoop = !player.Loop()
-				player.SetLoop(fp.mediaView.videoLoop)
-			})
-
-			fsBtn := ui.ButtonBase(c.Key("fp-video-lightbox-"+blockID)).Size(28, 28).Radius(6).Center().Shrink(0).
-				Label(tx.MdVideoPreviewOpen()).Tooltip(tx.MdVideoPreviewOpen())
-			if fsBtn.Pressed() {
-				fsBtn.Background(p.Pressed)
-			} else if fsBtn.Hovered() {
-				fsBtn.Background(p.Hover)
-			}
-			fsBtn.Children(func() {
-				rdFullScreenIcon.standardView(c, p.Muted)
-			})
-			fsBtn.OnClick(openLightbox)
-		})
+		a.renderFilePreviewVideoControls(c, args, player, openLightbox)
 	})
 }
 

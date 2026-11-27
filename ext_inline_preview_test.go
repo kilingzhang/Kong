@@ -12,7 +12,7 @@ import (
 	"kong/internal/kongd"
 )
 
-func TestInlineRyugiPreviewDisclosureAndRetry(t *testing.T) {
+func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
@@ -21,24 +21,24 @@ func TestInlineRyugiPreviewDisclosureAndRetry(t *testing.T) {
 	blk.SessionID = "review-session"
 	root := t.TempDir()
 	history := &agentRenderItem{ID: "old", ArtifactCard: &agentsvc.ArtifactCardMeta{
-		PluginID: "ryugi", Kind: "artboard", Slug: "old", Title: "Previous review", ProjectRoot: root,
+		PluginID: "artideck", Kind: "artboard", Slug: "old", Title: "Previous review", ProjectRoot: root,
 	}}
 	latest := &agentRenderItem{ID: "current", ArtifactCard: &agentsvc.ArtifactCardMeta{
-		PluginID: "ryugi", Kind: "document", Slug: "current", Title: "Current review", ProjectRoot: root,
+		PluginID: "artideck", Kind: "document", Slug: "current", Title: "Current review", ProjectRoot: root,
 	}}
 	sv := a.agent.ensureSessionView(blk.SessionID)
-	sv.ryugiReviewItems = map[string]*agentRenderItem{"artboard/old": history, "document/current": latest}
+	sv.artideckReviewItems = map[string]*agentRenderItem{"artboard/old": history, "document/current": latest}
 	renderSession := true
 	autoOpen := true
 	tt := ui.NewTester(func(c *ui.Context) {
 		if !renderSession {
 			return
 		}
-		sv.latestRyugiReview = nil
+		sv.latestArtideckReview = nil
 		if autoOpen {
-			sv.latestRyugiReview = latest
+			sv.latestArtideckReview = latest
 		}
-		a.reconcileInlineRyugiChoice(blk.ID, sv)
+		a.reconcileInlineArtideckChoice(blk.ID, sv)
 		theme := c.Theme()
 		p := a.themePalette(theme.Dark, uiColors(theme.Dark))
 		tx := a.tx(c)
@@ -57,11 +57,11 @@ func TestInlineRyugiPreviewDisclosureAndRetry(t *testing.T) {
 	if !tt.HasText("Approved") || !tt.HasText("Awaiting review") {
 		t.Fatalf("missing review status: %v", tt.Texts())
 	}
-	if len(a.subsystems.extUI.inlineRyugi.previews) != 1 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
+	if len(a.subsystems.extUI.inlineArtideck.previews) != 1 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
 		t.Fatalf("expected only the latest review to open and present a retryable failure: %v", tt.Texts())
 	}
 	clickButton("Retry")
-	if len(a.subsystems.extUI.inlineRyugi.previews) != 1 {
+	if len(a.subsystems.extUI.inlineArtideck.previews) != 1 {
 		t.Fatal("retry allocated another preview")
 	}
 	autoOpen = false
@@ -80,7 +80,7 @@ func TestInlineRyugiPreviewDisclosureAndRetry(t *testing.T) {
 		t.Fatal("history preview cannot be opened")
 	}
 	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
-	if len(a.subsystems.extUI.inlineRyugi.previews) != 2 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
+	if len(a.subsystems.extUI.inlineArtideck.previews) != 2 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
 		t.Fatalf("expected a manually opened history card: %v", tt.Texts())
 	}
 	renderSession = false
@@ -89,7 +89,7 @@ func TestInlineRyugiPreviewDisclosureAndRetry(t *testing.T) {
 	renderSession = true
 	blk.SessionID = "review-session"
 	tt.Frame()
-	if len(a.subsystems.extUI.inlineRyugi.previews) != 2 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
+	if len(a.subsystems.extUI.inlineArtideck.previews) != 2 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
 		t.Fatalf("returning to the session did not restore the selected preview: %v", tt.Texts())
 	}
 	autoOpen = false
@@ -104,27 +104,27 @@ func TestInlineRyugiPreviewDisclosureAndRetry(t *testing.T) {
 		t.Fatal("submitted review cannot be reopened")
 	}
 	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
-	if !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) || len(a.subsystems.extUI.inlineRyugi.previews) != 2 {
+	if !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) || len(a.subsystems.extUI.inlineArtideck.previews) != 2 {
 		t.Fatal("manual reopen of submitted review did not reuse its page")
 	}
 	autoOpen = true
 	latest.ArtifactCard.Round++
 	tt.Frame()
-	if choice := a.subsystems.extUI.inlineRyugi.choices[blk.SessionID]; choice.open != (inlineRyugiKey{}) {
+	if choice := a.subsystems.extUI.inlineArtideck.choices[blk.SessionID]; choice.open != (inlineArtideckKey{}) {
 		t.Fatal("a previous manual disclosure suppressed the new review round")
 	}
 }
 
-func TestInlineRyugiPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
+func TestInlineArtideckPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 	a := newApp()
 	t.Cleanup(func() { a.subsystems.extUI.bridge.ClosePlugin("") })
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	root := t.TempDir()
-	card := agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "document", Slug: "opaque", ProjectRoot: root}
-	makePage := func(card agentsvc.ArtifactCardMeta) *inlineRyugiPreview {
+	card := agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "opaque", ProjectRoot: root}
+	makePage := func(card agentsvc.ArtifactCardMeta) *inlineArtideckPreview {
 		p := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
-		return a.ensureInlineRyugiPreview(p, a.inlineRyugiArtifactKey(p))
+		return a.ensureInlineArtideckPreview(p, a.inlineArtideckArtifactKey(p))
 	}
 	blk.SessionID = "review-first"
 	first := makePage(card)
@@ -137,32 +137,32 @@ func TestInlineRyugiPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 	if second == first {
 		t.Fatal("preview page leaked between sessions")
 	}
-	for _, page := range []*inlineRyugiPreview{first, second} {
+	for _, page := range []*inlineArtideckPreview{first, second} {
 		u, err := a.subsystems.extUI.bridge.ensureOriginURL(a.serverClientFor, localServerID, kongd.PluginIssueViewTicketInput{PluginID: card.PluginID, ProjectRoot: root, RouteKind: "hub", Subpath: "document/" + card.Slug}, kongd.PluginIssueViewTicketOutput{Ticket: "ticket"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		page.surface.BrowserURL = u
 	}
-	for i := 0; i < maxCachedInlineRyugiPreviews-1; i++ {
+	for i := 0; i < maxCachedInlineArtideckPreviews-1; i++ {
 		makePage(agentsvc.ArtifactCardMeta{
-			PluginID: "ryugi", Kind: "document", Slug: fmt.Sprintf("new-%d", i), ProjectRoot: root,
+			PluginID: "artideck", Kind: "document", Slug: fmt.Sprintf("new-%d", i), ProjectRoot: root,
 		})
 	}
-	if len(a.subsystems.extUI.inlineRyugi.previews) != maxCachedInlineRyugiPreviews || a.subsystems.extUI.inlineRyugi.previews[first.key] != nil {
+	if len(a.subsystems.extUI.inlineArtideck.previews) != maxCachedInlineArtideckPreviews || a.subsystems.extUI.inlineArtideck.previews[first.key] != nil {
 		t.Fatal("preview cache did not evict the least recently used page")
 	}
 	bridgeKey := [3]string{localServerID, card.PluginID, root}
 	if !a.subsystems.extUI.bridge.HasInstance(bridgeKey) {
 		t.Fatal("eviction closed an origin still required by another preview")
 	}
-	a.closeInlineRyugiSession(blk.SessionID)
-	if a.subsystems.extUI.bridge.HasInstance(bridgeKey) || len(a.subsystems.extUI.inlineRyugi.previews) != 0 {
+	a.closeInlineArtideckSession(blk.SessionID)
+	if a.subsystems.extUI.bridge.HasInstance(bridgeKey) || len(a.subsystems.extUI.inlineArtideck.previews) != 0 {
 		t.Fatal("session cleanup did not close its idle previews and origin")
 	}
 }
 
-func TestInlineRyugiPreviewAdaptiveHeightAndResize(t *testing.T) {
+func TestInlineArtideckPreviewAdaptiveHeightAndResize(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
@@ -171,32 +171,32 @@ func TestInlineRyugiPreviewAdaptiveHeightAndResize(t *testing.T) {
 	blk.SessionID = "adaptive-height-session"
 
 	pv := a.agent.ensurePaneView(blk.ID)
-	card := agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: t.TempDir()}
+	card := agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: t.TempDir()}
 	preview := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
-	page := a.ensureInlineRyugiPreview(preview, a.inlineRyugiArtifactKey(preview))
+	page := a.ensureInlineArtideckPreview(preview, a.inlineArtideckArtifactKey(preview))
 
 	var gotTall, gotLaptop, gotSplit, gotMobile, gotCustom, gotErr float32
 	tt := ui.NewTester(func(c *ui.Context) {
 		pv.composerH = 140
 		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 1160}
-		gotTall, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
+		gotTall, _, _ = a.inlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 
 		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 736}
-		gotLaptop, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
+		gotLaptop, _, _ = a.inlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 
 		pv.composerH = 0
 		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 360}
-		gotSplit, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
+		gotSplit, _, _ = a.inlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 
 		pv.mdLayout.chatViewportBounds = ui.Rect{W: 390, H: 600}
-		gotMobile, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 48, true)
+		gotMobile, _, _ = a.inlineArtideckPreviewHeight(c, blk.ID, page, 48, true)
 
 		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 1000}
 		page.customHeight = 840
-		gotCustom, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
+		gotCustom, _, _ = a.inlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 
 		page.surface.BrowserErr = "boom"
-		gotErr, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
+		gotErr, _, _ = a.inlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 		page.surface.BrowserErr = ""
 		page.customHeight = 0
 	}, 1000, 1200)
@@ -222,29 +222,29 @@ func TestInlineRyugiPreviewAdaptiveHeightAndResize(t *testing.T) {
 	}
 }
 
-func TestInlineRyugiCardUsesResolvedTitleOverOpaqueID(t *testing.T) {
+func TestInlineArtideckCardUsesResolvedTitleOverOpaqueID(t *testing.T) {
 	a := newApp()
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	root := t.TempDir()
 	card := agentsvc.ArtifactCardMeta{
-		PluginID:    "ryugi",
+		PluginID:    "artideck",
 		Kind:        "document",
 		Slug:        "E4eV65etY9OClkCE0JjMC",
 		Title:       "document / E4eV65etY9OClkCE0JjMC",
 		ProjectRoot: root,
 	}
 	preview := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
-	if got := a.resolvedInlineRyugiTitle(preview); got != "document / E4eV65etY9OClkCE0JjMC" {
+	if got := a.resolvedInlineArtideckTitle(preview); got != "document / E4eV65etY9OClkCE0JjMC" {
 		t.Fatalf("initial title = %q", got)
 	}
-	a.rememberInlineRyugiTitle(preview, "Kong 通用会话翻译插件设计规范")
-	if got := a.resolvedInlineRyugiTitle(preview); got != "Kong 通用会话翻译插件设计规范" {
+	a.rememberInlineArtideckTitle(preview, "Kong 通用会话翻译插件设计规范")
+	if got := a.resolvedInlineArtideckTitle(preview); got != "Kong 通用会话翻译插件设计规范" {
 		t.Fatalf("resolved title = %q, want %q", got, "Kong 通用会话翻译插件设计规范")
 	}
 }
 
-func TestInlineRyugiRevealFromPinnedBottomStaysAtCard(t *testing.T) {
+func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	_, a, tt, proj, sess, blkID := newM2AppHarness(t, nil)
 	sessID := sess.ID
@@ -260,8 +260,8 @@ func TestInlineRyugiRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 		Completed: true,
 		Status:    "completed",
 		ArtifactCard: &agentsvc.ArtifactCardMeta{
-			ID:          "art-ryugi-document-SdS69ImT5fQoRBwZzVboX",
-			PluginID:    "ryugi",
+			ID:          "art-artideck-document-SdS69ImT5fQoRBwZzVboX",
+			PluginID:    "artideck",
 			Kind:        "document",
 			Slug:        "SdS69ImT5fQoRBwZzVboX",
 			Title:       "document / SdS69ImT5fQoRBwZzVboX",
@@ -279,7 +279,7 @@ func TestInlineRyugiRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 		items = append(items,
 			&agentRenderItem{
 				ID: fmt.Sprintf("u-%d", i), uiKey: fmt.Sprintf("u-%d", i), TurnID: fmt.Sprintf("t-%d", i),
-				Kind: "user", Text: fmt.Sprintf("Follow-up question %d with enough text to scroll past the inline Ryugi card.", i), Completed: true,
+				Kind: "user", Text: fmt.Sprintf("Follow-up question %d with enough text to scroll past the inline Artideck card.", i), Completed: true,
 			},
 			&agentRenderItem{
 				ID: fmt.Sprintf("a-%d", i), uiKey: fmt.Sprintf("a-%d", i), TurnID: fmt.Sprintf("t-%d", i),
@@ -310,8 +310,8 @@ func TestInlineRyugiRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 		t.Fatalf("expected timeline pinned at bottom before link click: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
 	}
 
-	if !a.openAgentRyugiArtifactLink(blkID, "", "http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX") {
-		t.Fatal("expected Ryugi artifact link to be handled")
+	if !a.openAgentArtideckArtifactLink(blkID, "", "http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX") {
+		t.Fatal("expected Artideck artifact link to be handled")
 	}
 
 	// Frame 1 executes ScrollIntoView; Frame 2 & 3 simulate subsequent frames and
@@ -324,14 +324,14 @@ func TestInlineRyugiRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 	tt.Frame()
 
 	if pv.creating.pinnedBottom {
-		t.Fatalf("expected pinnedBottom=false after revealing inline Ryugi card (frame1Y=%.1f finalY=%.1f MaxY=%.1f)", frame1Y, pv.scroll.Y, pv.scroll.MaxY)
+		t.Fatalf("expected pinnedBottom=false after revealing inline Artideck card (frame1Y=%.1f finalY=%.1f MaxY=%.1f)", frame1Y, pv.scroll.Y, pv.scroll.MaxY)
 	}
 	if pv.scroll.MaxY-pv.scroll.Y < 100 {
-		t.Fatalf("expected viewport to stay scrolled up at inline Ryugi card instead of snapping back to bottom: frame1Y=%.1f finalY=%.1f MaxY=%.1f", frame1Y, pv.scroll.Y, pv.scroll.MaxY)
+		t.Fatalf("expected viewport to stay scrolled up at inline Artideck card instead of snapping back to bottom: frame1Y=%.1f finalY=%.1f MaxY=%.1f", frame1Y, pv.scroll.Y, pv.scroll.MaxY)
 	}
 }
 
-func TestInlineRyugiRevealFromOffscreenCollapsedTurn(t *testing.T) {
+func TestInlineArtideckRevealFromOffscreenCollapsedTurn(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	_, a, tt, proj, sess, blkID := newM2AppHarness(t, nil)
 	sessID := sess.ID
@@ -340,7 +340,7 @@ func TestInlineRyugiRevealFromOffscreenCollapsedTurn(t *testing.T) {
 
 	sv := a.agent.ensureSessionView(sessID)
 	var items []*agentRenderItem
-	// Add 14 turns (> collapseMinTurns=8) with the Ryugi card in turn 2 so turn 2
+	// Add 14 turns (> collapseMinTurns=8) with the Artideck card in turn 2 so turn 2
 	// is eligible for offscreen virtualization while scrolled to the bottom.
 	for i := 0; i < 14; i++ {
 		tid := fmt.Sprintf("t-%d", i)
@@ -363,11 +363,11 @@ func TestInlineRyugiRevealFromOffscreenCollapsedTurn(t *testing.T) {
 				Completed: true,
 				Status:    "completed",
 				ArtifactCard: &agentsvc.ArtifactCardMeta{
-					ID:          "art-ryugi-document-OffscreenDoc123",
-					PluginID:    "ryugi",
+					ID:          "art-artideck-document-OffscreenDoc123",
+					PluginID:    "artideck",
 					Kind:        "document",
 					Slug:        "OffscreenDoc123",
-					Title:       "Offscreen Ryugi Spec",
+					Title:       "Offscreen Artideck Spec",
 					ProjectRoot: proj.RootPath,
 					Status:      "submitted",
 					Feedback:    &agentsvc.ArtifactFeedbackReceipt{EventID: "ev-off", SubmittedAtMs: 1000, Summary: "submitted"},
@@ -392,30 +392,30 @@ func TestInlineRyugiRevealFromOffscreenCollapsedTurn(t *testing.T) {
 		t.Fatalf("expected overflowing timeline pinned at bottom: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
 	}
 
-	if !a.openAgentRyugiArtifactLink(blkID, "", "http://localhost:27320/document/OffscreenDoc123") {
-		t.Fatal("expected offscreen Ryugi artifact link to be handled")
+	if !a.openAgentArtideckArtifactLink(blkID, "", "http://localhost:27320/document/OffscreenDoc123") {
+		t.Fatal("expected offscreen Artideck artifact link to be handled")
 	}
 
 	for i := 0; i < 4; i++ {
 		tt.Frame()
 	}
 	if pv.creating.pinnedBottom {
-		t.Fatalf("expected pinnedBottom=false after revealing offscreen inline Ryugi card: Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
+		t.Fatalf("expected pinnedBottom=false after revealing offscreen inline Artideck card: Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
 	}
 	if pv.scroll.MaxY-pv.scroll.Y < 300 {
-		t.Fatalf("expected viewport to scroll up to offscreen Ryugi card and stay there: Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
+		t.Fatalf("expected viewport to scroll up to offscreen Artideck card and stay there: Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
 	}
 }
 
-func TestRightPanelRyugiReloadInUnifiedHeader(t *testing.T) {
+func TestRightPanelArtideckReloadInUnifiedHeader(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	_, a, tt, proj, sess, blkID := newM2AppHarness(t, nil)
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 
 	card := agentsvc.ArtifactCardMeta{
-		ID:          "art-ryugi-document-m0vmlAU333SpnIo2784GS",
-		PluginID:    "ryugi",
+		ID:          "art-artideck-document-m0vmlAU333SpnIo2784GS",
+		PluginID:    "artideck",
 		Kind:        "document",
 		Slug:        "m0vmlAU333SpnIo2784GS",
 		Title:       "document / m0vmlAU333SpnIo2784GS",
@@ -424,16 +424,16 @@ func TestRightPanelRyugiReloadInUnifiedHeader(t *testing.T) {
 		Status:      "review_requested",
 	}
 	preview := a.extensionArtifactPreviewFor(blkID, localServerID, card)
-	a.rememberInlineRyugiTitle(preview, "Kong 会话 CPU 与内存保护 · 最终审核报告")
-	page := a.ensureInlineRyugiPreview(preview, a.inlineRyugiArtifactKey(preview))
-	a.presentInlineRyugiPreview(blkID, page)
+	a.rememberInlineArtideckTitle(preview, "Kong 会话 CPU 与内存保护 · 最终审核报告")
+	page := a.ensureInlineArtideckPreview(preview, a.inlineArtideckArtifactKey(preview))
+	a.presentInlineArtideckPreview(blkID, page)
 	tt.Frame()
 	tt.Frame()
 
 	tx := a.msg()
 	reloadNode, ok := tt.Find(tx.RpBrowserReload())
 	if !ok {
-		t.Fatalf("expected Ryugi reload button %q in unified right-panel header", tx.RpBrowserReload())
+		t.Fatalf("expected Artideck reload button %q in unified right-panel header", tx.RpBrowserReload())
 	}
 	maxNode, ok := tt.Find(tx.RpMaximizeTooltip())
 	if !ok {
@@ -458,10 +458,10 @@ func TestRightPanelBrowserLoadErrorMatchingAndRenderProcessGone(t *testing.T) {
 	wl.Blocks[blkID].SessionID = "sess-crash"
 
 	preview := a.extensionArtifactPreviewFor(blkID, localServerID, agentsvc.ArtifactCardMeta{
-		PluginID: "ryugi", Kind: "document", Slug: "daily-review", Title: "Daily Review",
+		PluginID: "artideck", Kind: "document", Slug: "daily-review", Title: "Daily Review",
 		ProjectRoot: t.TempDir(), SessionID: "sess-crash",
 	})
-	page := a.ensureInlineRyugiPreview(preview, a.inlineRyugiArtifactKey(preview))
+	page := a.ensureInlineArtideckPreview(preview, a.inlineArtideckArtifactKey(preview))
 	s := page.surface
 	s.BrowserURL = "http://127.0.0.1:54321/document/BF58s1qwquRwjjxxAElf1"
 

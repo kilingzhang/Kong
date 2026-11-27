@@ -48,7 +48,7 @@ type rightPanelSurface struct {
 	ExtensionPreviewCancel context.CancelFunc
 	ExtensionTicketErr     bool
 	ExtensionLocale        string
-	InlineRyugi            *inlineRyugiPreview
+	InlineArtideck         *inlineArtideckPreview
 	devView                rpDeviceViewerState
 	devMenus               rpDeviceToolsDraftState
 }
@@ -162,7 +162,7 @@ func (a *app) destroyRightPanelSurfaceResources(rpBlockID string, s *rightPanelS
 	if a == nil || s == nil {
 		return
 	}
-	if a.detachInlineRyugiSurface(s) {
+	if a.detachInlineArtideckSurface(s) {
 		return
 	}
 	if s.Kind == rpKindRemoteDesktop {

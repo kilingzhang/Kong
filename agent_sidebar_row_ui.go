@@ -8,7 +8,23 @@ import (
 	"time"
 )
 
-func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages, sess agentsvc.Session, active bool, keyPrefix string, searchHighlighted bool, recentPosition int, previews *agentSidebarPreviewRequests) {
+type agentSidebarSessionRowSpec struct {
+	t                 *ui.Theme
+	p                 uiPalette
+	m                 UIMetrics
+	tx                locales.Messages
+	sess              agentsvc.Session
+	active            bool
+	keyPrefix         string
+	searchHighlighted bool
+	recentPosition    int
+	previews          *agentSidebarPreviewRequests
+}
+
+func (a *app) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSpec) {
+	t, p, m, tx := spec.t, spec.p, spec.m, spec.tx
+	sess, active, keyPrefix := spec.sess, spec.active, spec.keyPrefix
+	searchHighlighted, recentPosition, previews := spec.searchHighlighted, spec.recentPosition, spec.previews
 	phoneRoot := a.usesPhoneSessionRoot()
 	sessRowH, monogramSize, monogramRadius := agentSessionCardHeight(m), float32(14), float32(3.5)
 	if phoneRoot {
@@ -47,7 +63,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 	priority := sidebarPriority(sess, pendingCount)
 	statusLabel, statusTip := "", ""
 	statusTone := statusColors.completed
-	if !active {
+	if !active || priority == sidebarUnreadManual {
 		switch priority {
 		case sidebarUnreadFailure:
 			statusLabel = tx.SidebarUnreadFailure()
@@ -56,6 +72,10 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		case sidebarUnreadResult:
 			statusLabel = tx.SidebarUnreadResult()
 			statusTip = tx.AgentUnreadBadgeTooltip()
+		case sidebarUnreadManual:
+			statusLabel = tx.SidebarUnreadManual()
+			statusTip = tx.AgentUnreadManualBadgeTooltip()
+			statusTone = statusColors.unread
 		}
 	}
 	proj, hasProj := a.agentFindProject(sess.ProjectID)

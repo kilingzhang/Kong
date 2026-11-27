@@ -115,7 +115,6 @@ type pillToastCardArgs struct {
 func (a *app) renderPillToastCard(c *ui.Context, args pillToastCardArgs) {
 	p, cardKey, instanceSeq, m := args.p, args.cardKey, args.instanceSeq, args.m
 	expanded, onToggleExpand := args.expanded, args.onToggleExpand
-	closeLabel, expandHint, collapseHint := args.closeLabel, args.expandHint, args.collapseHint
 	pos, shownAt, disableMotion, availW, onHoverOrFocus := args.pos, args.shownAt, args.disableMotion, args.availW, args.onHoverOrFocus
 	t := c.Theme()
 	tone := resolvePillTone(m.Status, p)
@@ -252,92 +251,124 @@ func (a *app) renderPillToastCard(c *ui.Context, args pillToastCardArgs) {
 	centerMaxW := max(float32(20), targetW-pillPadStart-pillIndicatorSize-pillGap-pctReserved-trailingReserved-padEnd-2)
 
 	card.Children(func() {
-		ui.Row(c).Height(pillMinHeight).FillWidth().Padding(pillPadBlock, padEnd, pillPadBlock, pillPadStart).
-			Gap(pillGap).AlignItems(ui.Center).Children(func() {
-			// Leading 18x18 pixel indicator / progress ring
-			if tone.progress {
-				pctVal := float32(0)
-				if m.Progress != nil {
-					pctVal = float32(*m.Progress)
-				}
-				renderPillProgressRing(c, "progress-ring", pctVal, tone.indicatorColor, t.Dark, disableMotion)
-			} else {
-				renderPillStatusGlyph(c, "indicator-swap", tone.glyphKind, tone.indicatorColor, t.Dark, p, disableMotion)
-			}
+		a.renderPillToastCardBody(c, args, pillToastContentSpec{
+			padEnd: padEnd, centerMaxW: centerMaxW, liveH: liveH,
+			canExpand: canExpand, isExpanded: isExpanded, actionAppear: actionAppear, closeAppear: closeAppear,
+		})
+	})
+}
 
-			// Title + optional inline body / marquee / disclosure button
-			titleSlot := ui.Row(c).Grow(1).MinWidth(0).Height(24).AlignItems(ui.Center).Clip()
-			titleSlot.Children(func() {
-				swapIdentity := m.Title + "\x00" + strconv.FormatBool(isExpanded)
-				if canExpand {
-					disclLabel := m.Title
-					if m.Body != "" {
-						disclLabel += ". " + m.Body
-					}
-					tip := expandHint
-					if isExpanded {
-						tip = collapseHint
-					}
-					trigger := ui.ButtonBase(c.Key("notif-disclosure")).FillWidth().Height(24).
-						AlignItems(ui.Center).Justify(ui.Start).Label(disclLabel).Tooltip(tip).Expanded(isExpanded)
-					trigger.Children(func() {
-						renderPillSwap(c, "title-swap", swapIdentity, disableMotion, func(ctx *ui.Context) {
-							if isExpanded {
-								ui.Text(ctx, m.Title).FontSize(13).FontWeight(600).TextColor(tone.titleColor).SingleLine().Ellipsis("…")
-							} else {
-								renderPillInlineTextOrMarquee(ctx, "marquee", m.Title, m.Body, tone.titleColor, p.Muted, centerMaxW, disableMotion)
-							}
-						})
-					})
-					trigger.OnClick(onToggleExpand)
-				} else {
+type pillToastContentSpec struct {
+	padEnd       float32
+	centerMaxW   float32
+	liveH        float32
+	canExpand    bool
+	isExpanded   bool
+	actionAppear bool
+	closeAppear  bool
+}
+
+func (a *app) renderPillToastCardBody(c *ui.Context, args pillToastCardArgs, spec pillToastContentSpec) {
+	t := c.Theme()
+	p, m, onToggleExpand := args.p, args.m, args.onToggleExpand
+	closeLabel, expandHint, collapseHint, disableMotion := args.closeLabel, args.expandHint, args.collapseHint, args.disableMotion
+	tone := resolvePillTone(m.Status, p)
+	hasAction := m.ActionLabel != "" && !tone.progress
+	hasClose := !m.HideClose
+	ui.Row(c).Height(pillMinHeight).FillWidth().Padding(pillPadBlock, spec.padEnd, pillPadBlock, pillPadStart).
+		Gap(pillGap).AlignItems(ui.Center).Children(func() {
+		if tone.progress {
+			pctVal := float32(0)
+			if m.Progress != nil {
+				pctVal = float32(*m.Progress)
+			}
+			renderPillProgressRing(c, "progress-ring", pctVal, tone.indicatorColor, t.Dark, disableMotion)
+		} else {
+			renderPillStatusGlyph(c, "indicator-swap", tone.glyphKind, tone.indicatorColor, t.Dark, p, disableMotion)
+		}
+
+		titleSlot := ui.Row(c).Grow(1).MinWidth(0).Height(24).AlignItems(ui.Center).Clip()
+		titleSlot.Children(func() {
+			swapIdentity := m.Title + "\x00" + strconv.FormatBool(spec.isExpanded)
+			if spec.canExpand {
+				disclLabel := m.Title
+				if m.Body != "" {
+					disclLabel += ". " + m.Body
+				}
+				tip := expandHint
+				if spec.isExpanded {
+					tip = collapseHint
+				}
+				trigger := ui.ButtonBase(c.Key("notif-disclosure")).FillWidth().Height(24).
+					AlignItems(ui.Center).Justify(ui.Start).Label(disclLabel).Tooltip(tip).Expanded(spec.isExpanded)
+				trigger.Children(func() {
 					renderPillSwap(c, "title-swap", swapIdentity, disableMotion, func(ctx *ui.Context) {
-						renderPillInlineTextOrMarquee(ctx, "marquee", m.Title, m.Body, tone.titleColor, p.Muted, centerMaxW, disableMotion)
+						if spec.isExpanded {
+							ui.Text(ctx, m.Title).FontSize(13).FontWeight(600).TextColor(tone.titleColor).SingleLine().Ellipsis("…")
+						} else {
+							renderPillInlineTextOrMarquee(ctx, pillMarqueeOpts{
+								key: "marquee", title: m.Title, body: m.Body,
+								titleColor: tone.titleColor, bodyColor: p.Muted,
+								maxTextW: spec.centerMaxW, disableMotion: disableMotion,
+							})
+						}
 					})
-				}
-			})
-
-			if tone.progress {
-				pctInt := 0
-				if m.Progress != nil {
-					pctInt = int(math.Round(*m.Progress))
-				}
-				renderPillRollingNumber(c, "progress-num", pctInt, p.Text, disableMotion)
-			}
-
-			if hasAction {
-				renderPillActionControl(c, "notif-action", m.ActionLabel, tone.controlColor, disableMotion, actionAppear, func() {
-					if m.OnAction != nil {
-						m.OnAction()
-					}
-					if !m.KeepOpenOnAction && m.OnClose != nil {
-						m.OnClose()
-					}
 				})
-			}
-
-			if hasClose {
-				renderPillCloseControl(c, "notif-dismiss", closeLabel, p.Text, hasAction, disableMotion, closeAppear, m.OnClose)
+				trigger.OnClick(onToggleExpand)
+			} else {
+				renderPillSwap(c, "title-swap", swapIdentity, disableMotion, func(ctx *ui.Context) {
+					renderPillInlineTextOrMarquee(ctx, pillMarqueeOpts{
+						key: "marquee", title: m.Title, body: m.Body,
+						titleColor: tone.titleColor, bodyColor: p.Muted,
+						maxTextW: spec.centerMaxW, disableMotion: disableMotion,
+					})
+				})
 			}
 		})
 
-		showDetails := isExpanded || (!disableMotion && canExpand && liveH > pillMinHeight+1.0)
-		if showDetails {
-			detailOp := float32(1)
-			if !isExpanded && !disableMotion {
-				detailOp = clamp01f((liveH - pillMinHeight) / 18)
+		if tone.progress {
+			pctInt := 0
+			if m.Progress != nil {
+				pctInt = int(math.Round(*m.Progress))
 			}
-			// Full-width disclosure details with 1pt hairline divider.
-			sep := p.Text.Alpha(0.09)
-			if c.Preferences().HighContrast {
-				sep = p.Border
-			}
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Opacity(detailOp).Background(sep)
-			ui.Box(c).FillWidth().Padding(12, 12, 11, 12).Opacity(detailOp).Children(func() {
-				ui.Text(c, m.Body).FontSize(13).TextColor(p.Muted).Selectable()
+			renderPillRollingNumber(c, "progress-num", pctInt, p.Text, disableMotion)
+		}
+
+		if hasAction {
+			renderPillActionControl(c, "notif-action", m.ActionLabel, tone.controlColor, disableMotion, spec.actionAppear, func() {
+				if m.OnAction != nil {
+					m.OnAction()
+				}
+				if !m.KeepOpenOnAction && m.OnClose != nil {
+					m.OnClose()
+				}
+			})
+		}
+
+		if hasClose {
+			renderPillCloseControl(c, pillCloseControlOpts{
+				key: "notif-dismiss", label: closeLabel, tone: p.Text,
+				hasPrevAction: hasAction, disableMotion: disableMotion,
+				dynamicAppear: spec.closeAppear, onClick: m.OnClose,
 			})
 		}
 	})
+
+	showDetails := spec.isExpanded || (!disableMotion && spec.canExpand && spec.liveH > pillMinHeight+1.0)
+	if showDetails {
+		detailOp := float32(1)
+		if !spec.isExpanded && !disableMotion {
+			detailOp = clamp01f((spec.liveH - pillMinHeight) / 18)
+		}
+		sep := p.Text.Alpha(0.09)
+		if c.Preferences().HighContrast {
+			sep = p.Border
+		}
+		ui.Box(c).FillWidth().Height(1).Shrink(0).Opacity(detailOp).Background(sep)
+		ui.Box(c).FillWidth().Padding(12, 12, 11, 12).Opacity(detailOp).Children(func() {
+			ui.Text(c, m.Body).FontSize(13).TextColor(p.Muted).Selectable()
+		})
+	}
 }
 
 // queueToast posts a toast from a callback that has no ui.Context, such as an

@@ -5728,6 +5728,18 @@ func (msgs Messages) AgentComposerPlaceholder() string {
 	return Catalog.Format(msgs.locale, "agentComposerPlaceholder", nil)
 }
 
+// AgentComposerCompactPlaceholder says "Ask anything…"
+// in the language the app shows.
+func AgentComposerCompactPlaceholder() string {
+	return In(i18n.Locale()).AgentComposerCompactPlaceholder()
+}
+
+// AgentComposerCompactPlaceholder says "Ask anything…"
+// in the language of msgs.
+func (msgs Messages) AgentComposerCompactPlaceholder() string {
+	return Catalog.Format(msgs.locale, "agentComposerCompactPlaceholder", nil)
+}
+
 // AgentSend says "Send"
 // in the language the app shows.
 func AgentSend() string { return In(i18n.Locale()).AgentSend() }
@@ -7122,6 +7134,26 @@ func (msgs Messages) AgentReopenSession() string {
 	return Catalog.Format(msgs.locale, "agentReopenSession", nil)
 }
 
+// AgentMarkSessionUnread says "Mark as Unread"
+// in the language the app shows.
+func AgentMarkSessionUnread() string { return In(i18n.Locale()).AgentMarkSessionUnread() }
+
+// AgentMarkSessionUnread says "Mark as Unread"
+// in the language of msgs.
+func (msgs Messages) AgentMarkSessionUnread() string {
+	return Catalog.Format(msgs.locale, "agentMarkSessionUnread", nil)
+}
+
+// AgentMarkSessionRead says "Mark as Read"
+// in the language the app shows.
+func AgentMarkSessionRead() string { return In(i18n.Locale()).AgentMarkSessionRead() }
+
+// AgentMarkSessionRead says "Mark as Read"
+// in the language of msgs.
+func (msgs Messages) AgentMarkSessionRead() string {
+	return Catalog.Format(msgs.locale, "agentMarkSessionRead", nil)
+}
+
 // AgentSettledEmpty says "No settled sessions"
 // in the language the app shows.
 func AgentSettledEmpty() string { return In(i18n.Locale()).AgentSettledEmpty() }
@@ -7442,6 +7474,26 @@ func PaletteCmdReopenSession() string { return In(i18n.Locale()).PaletteCmdReope
 // in the language of msgs.
 func (msgs Messages) PaletteCmdReopenSession() string {
 	return Catalog.Format(msgs.locale, "paletteCmdReopenSession", nil)
+}
+
+// PaletteCmdMarkSessionUnread says "Mark Session as Unread"
+// in the language the app shows.
+func PaletteCmdMarkSessionUnread() string { return In(i18n.Locale()).PaletteCmdMarkSessionUnread() }
+
+// PaletteCmdMarkSessionUnread says "Mark Session as Unread"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdMarkSessionUnread() string {
+	return Catalog.Format(msgs.locale, "paletteCmdMarkSessionUnread", nil)
+}
+
+// PaletteCmdMarkSessionRead says "Mark Session as Read"
+// in the language the app shows.
+func PaletteCmdMarkSessionRead() string { return In(i18n.Locale()).PaletteCmdMarkSessionRead() }
+
+// PaletteCmdMarkSessionRead says "Mark Session as Read"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdMarkSessionRead() string {
+	return Catalog.Format(msgs.locale, "paletteCmdMarkSessionRead", nil)
 }
 
 // PaletteCmdToggleSidebar says "Toggle Sidebar"
@@ -13692,6 +13744,16 @@ func AgentUnreadErrorBadgeTooltip() string { return In(i18n.Locale()).AgentUnrea
 // in the language of msgs.
 func (msgs Messages) AgentUnreadErrorBadgeTooltip() string {
 	return Catalog.Format(msgs.locale, "agentUnreadErrorBadgeTooltip", nil)
+}
+
+// AgentUnreadManualBadgeTooltip says "Marked as unread"
+// in the language the app shows.
+func AgentUnreadManualBadgeTooltip() string { return In(i18n.Locale()).AgentUnreadManualBadgeTooltip() }
+
+// AgentUnreadManualBadgeTooltip says "Marked as unread"
+// in the language of msgs.
+func (msgs Messages) AgentUnreadManualBadgeTooltip() string {
+	return Catalog.Format(msgs.locale, "agentUnreadManualBadgeTooltip", nil)
 }
 
 // AgentReqDynamicToolTitle says "Dynamic tool request"
@@ -21908,6 +21970,16 @@ func (msgs Messages) SidebarUnreadResult() string {
 	return Catalog.Format(msgs.locale, "sidebarUnreadResult", nil)
 }
 
+// SidebarUnreadManual says "Unread"
+// in the language the app shows.
+func SidebarUnreadManual() string { return In(i18n.Locale()).SidebarUnreadManual() }
+
+// SidebarUnreadManual says "Unread"
+// in the language of msgs.
+func (msgs Messages) SidebarUnreadManual() string {
+	return Catalog.Format(msgs.locale, "sidebarUnreadManual", nil)
+}
+
 // SidebarClearFilters says "Clear Filters"
 // in the language the app shows.
 func SidebarClearFilters() string { return In(i18n.Locale()).SidebarClearFilters() }
@@ -29256,14 +29328,14 @@ func (msgs Messages) ExtPluginByAuthor(author string) string {
 	return Catalog.Format(msgs.locale, "extPluginByAuthor", map[string]any{"author": author})
 }
 
-// ExtRyugiSummary says "Interactive artifacts (Artboard, Document, Whiteboard, HTML, Slides, Verify, Storyboard) and 10 engineering workflow …"
+// ExtArtideckSummary says "Interactive artifacts (Artboard, Document, Whiteboard, HTML, Slides, Verify, Storyboard) and 10 engineering workflow …"
 // in the language the app shows.
-func ExtRyugiSummary() string { return In(i18n.Locale()).ExtRyugiSummary() }
+func ExtArtideckSummary() string { return In(i18n.Locale()).ExtArtideckSummary() }
 
-// ExtRyugiSummary says "Interactive artifacts (Artboard, Document, Whiteboard, HTML, Slides, Verify, Storyboard) and 10 engineering workflow …"
+// ExtArtideckSummary says "Interactive artifacts (Artboard, Document, Whiteboard, HTML, Slides, Verify, Storyboard) and 10 engineering workflow …"
 // in the language of msgs.
-func (msgs Messages) ExtRyugiSummary() string {
-	return Catalog.Format(msgs.locale, "extRyugiSummary", nil)
+func (msgs Messages) ExtArtideckSummary() string {
+	return Catalog.Format(msgs.locale, "extArtideckSummary", nil)
 }
 
 // ExtPluginWorking says "Working…"
@@ -29296,76 +29368,76 @@ func (msgs Messages) ExtPluginEnable() string {
 	return Catalog.Format(msgs.locale, "extPluginEnable", nil)
 }
 
-// ExtRyugiRuntimeVersion says "Bundled runtime v{version}"
+// ExtArtideckRuntimeVersion says "Bundled runtime v{version}"
 // in the language the app shows.
-func ExtRyugiRuntimeVersion(version string) string {
-	return In(i18n.Locale()).ExtRyugiRuntimeVersion(version)
+func ExtArtideckRuntimeVersion(version string) string {
+	return In(i18n.Locale()).ExtArtideckRuntimeVersion(version)
 }
 
-// ExtRyugiRuntimeVersion says "Bundled runtime v{version}"
+// ExtArtideckRuntimeVersion says "Bundled runtime v{version}"
 // in the language of msgs.
-func (msgs Messages) ExtRyugiRuntimeVersion(version string) string {
-	return Catalog.Format(msgs.locale, "extRyugiRuntimeVersion", map[string]any{"version": version})
+func (msgs Messages) ExtArtideckRuntimeVersion(version string) string {
+	return Catalog.Format(msgs.locale, "extArtideckRuntimeVersion", map[string]any{"version": version})
 }
 
-// ExtRyugiUpdateIdle says "Automatic updates run when Ryugi is idle"
+// ExtArtideckUpdateIdle says "Automatic updates run when Artideck is idle"
 // in the language the app shows.
-func ExtRyugiUpdateIdle() string { return In(i18n.Locale()).ExtRyugiUpdateIdle() }
+func ExtArtideckUpdateIdle() string { return In(i18n.Locale()).ExtArtideckUpdateIdle() }
 
-// ExtRyugiUpdateIdle says "Automatic updates run when Ryugi is idle"
+// ExtArtideckUpdateIdle says "Automatic updates run when Artideck is idle"
 // in the language of msgs.
-func (msgs Messages) ExtRyugiUpdateIdle() string {
-	return Catalog.Format(msgs.locale, "extRyugiUpdateIdle", nil)
+func (msgs Messages) ExtArtideckUpdateIdle() string {
+	return Catalog.Format(msgs.locale, "extArtideckUpdateIdle", nil)
 }
 
-// ExtRyugiUpdateDisabled says "Enable Ryugi to check for updates"
+// ExtArtideckUpdateDisabled says "Enable Artideck to check for updates"
 // in the language the app shows.
-func ExtRyugiUpdateDisabled() string { return In(i18n.Locale()).ExtRyugiUpdateDisabled() }
+func ExtArtideckUpdateDisabled() string { return In(i18n.Locale()).ExtArtideckUpdateDisabled() }
 
-// ExtRyugiUpdateDisabled says "Enable Ryugi to check for updates"
+// ExtArtideckUpdateDisabled says "Enable Artideck to check for updates"
 // in the language of msgs.
-func (msgs Messages) ExtRyugiUpdateDisabled() string {
-	return Catalog.Format(msgs.locale, "extRyugiUpdateDisabled", nil)
+func (msgs Messages) ExtArtideckUpdateDisabled() string {
+	return Catalog.Format(msgs.locale, "extArtideckUpdateDisabled", nil)
 }
 
-// ExtRyugiUpdateWaiting says "Waiting for Ryugi activity to finish before updating"
+// ExtArtideckUpdateWaiting says "Waiting for Artideck activity to finish before updating"
 // in the language the app shows.
-func ExtRyugiUpdateWaiting() string { return In(i18n.Locale()).ExtRyugiUpdateWaiting() }
+func ExtArtideckUpdateWaiting() string { return In(i18n.Locale()).ExtArtideckUpdateWaiting() }
 
-// ExtRyugiUpdateWaiting says "Waiting for Ryugi activity to finish before updating"
+// ExtArtideckUpdateWaiting says "Waiting for Artideck activity to finish before updating"
 // in the language of msgs.
-func (msgs Messages) ExtRyugiUpdateWaiting() string {
-	return Catalog.Format(msgs.locale, "extRyugiUpdateWaiting", nil)
+func (msgs Messages) ExtArtideckUpdateWaiting() string {
+	return Catalog.Format(msgs.locale, "extArtideckUpdateWaiting", nil)
 }
 
-// ExtRyugiUpdateApplying says "Installing update…"
+// ExtArtideckUpdateApplying says "Installing update…"
 // in the language the app shows.
-func ExtRyugiUpdateApplying() string { return In(i18n.Locale()).ExtRyugiUpdateApplying() }
+func ExtArtideckUpdateApplying() string { return In(i18n.Locale()).ExtArtideckUpdateApplying() }
 
-// ExtRyugiUpdateApplying says "Installing update…"
+// ExtArtideckUpdateApplying says "Installing update…"
 // in the language of msgs.
-func (msgs Messages) ExtRyugiUpdateApplying() string {
-	return Catalog.Format(msgs.locale, "extRyugiUpdateApplying", nil)
+func (msgs Messages) ExtArtideckUpdateApplying() string {
+	return Catalog.Format(msgs.locale, "extArtideckUpdateApplying", nil)
 }
 
-// ExtRyugiUpdateInstalled says "Update installed"
+// ExtArtideckUpdateInstalled says "Update installed"
 // in the language the app shows.
-func ExtRyugiUpdateInstalled() string { return In(i18n.Locale()).ExtRyugiUpdateInstalled() }
+func ExtArtideckUpdateInstalled() string { return In(i18n.Locale()).ExtArtideckUpdateInstalled() }
 
-// ExtRyugiUpdateInstalled says "Update installed"
+// ExtArtideckUpdateInstalled says "Update installed"
 // in the language of msgs.
-func (msgs Messages) ExtRyugiUpdateInstalled() string {
-	return Catalog.Format(msgs.locale, "extRyugiUpdateInstalled", nil)
+func (msgs Messages) ExtArtideckUpdateInstalled() string {
+	return Catalog.Format(msgs.locale, "extArtideckUpdateInstalled", nil)
 }
 
-// ExtRyugiUpdateFailed says "Update failed"
+// ExtArtideckUpdateFailed says "Update failed"
 // in the language the app shows.
-func ExtRyugiUpdateFailed() string { return In(i18n.Locale()).ExtRyugiUpdateFailed() }
+func ExtArtideckUpdateFailed() string { return In(i18n.Locale()).ExtArtideckUpdateFailed() }
 
-// ExtRyugiUpdateFailed says "Update failed"
+// ExtArtideckUpdateFailed says "Update failed"
 // in the language of msgs.
-func (msgs Messages) ExtRyugiUpdateFailed() string {
-	return Catalog.Format(msgs.locale, "extRyugiUpdateFailed", nil)
+func (msgs Messages) ExtArtideckUpdateFailed() string {
+	return Catalog.Format(msgs.locale, "extArtideckUpdateFailed", nil)
 }
 
 // ExtWorkflowModeLabel says "Workflow Mode"
@@ -29458,11 +29530,11 @@ func (msgs Messages) ExtOpenModeExternalBrowser() string {
 	return Catalog.Format(msgs.locale, "extOpenModeExternalBrowser", nil)
 }
 
-// ExtOpenUpstreamRepo says "GitHub (Innei/ryugi)"
+// ExtOpenUpstreamRepo says "GitHub (Innei/artideck)"
 // in the language the app shows.
 func ExtOpenUpstreamRepo() string { return In(i18n.Locale()).ExtOpenUpstreamRepo() }
 
-// ExtOpenUpstreamRepo says "GitHub (Innei/ryugi)"
+// ExtOpenUpstreamRepo says "GitHub (Innei/artideck)"
 // in the language of msgs.
 func (msgs Messages) ExtOpenUpstreamRepo() string {
 	return Catalog.Format(msgs.locale, "extOpenUpstreamRepo", nil)
@@ -32684,6 +32756,68 @@ func (msgs Messages) ExtTransLearningExpandedLabel() string {
 	return Catalog.Format(msgs.locale, "extTransLearningExpandedLabel", nil)
 }
 
+// ExtTransCacheLabel says "Translation Cache"
+// in the language the app shows.
+func ExtTransCacheLabel() string { return In(i18n.Locale()).ExtTransCacheLabel() }
+
+// ExtTransCacheLabel says "Translation Cache"
+// in the language of msgs.
+func (msgs Messages) ExtTransCacheLabel() string {
+	return Catalog.Format(msgs.locale, "extTransCacheLabel", nil)
+}
+
+// ExtTransCacheDesc says "Reuse saved translations for repeated text without calling the translation model again."
+// in the language the app shows.
+func ExtTransCacheDesc() string { return In(i18n.Locale()).ExtTransCacheDesc() }
+
+// ExtTransCacheDesc says "Reuse saved translations for repeated text without calling the translation model again."
+// in the language of msgs.
+func (msgs Messages) ExtTransCacheDesc() string {
+	return Catalog.Format(msgs.locale, "extTransCacheDesc", nil)
+}
+
+// ExtTransCacheCountFmt says "{count} cached"
+// in the language the app shows.
+func ExtTransCacheCountFmt(count string) string {
+	return In(i18n.Locale()).ExtTransCacheCountFmt(count)
+}
+
+// ExtTransCacheCountFmt says "{count} cached"
+// in the language of msgs.
+func (msgs Messages) ExtTransCacheCountFmt(count string) string {
+	return Catalog.Format(msgs.locale, "extTransCacheCountFmt", map[string]any{"count": count})
+}
+
+// ExtTransCacheEmpty says "Empty"
+// in the language the app shows.
+func ExtTransCacheEmpty() string { return In(i18n.Locale()).ExtTransCacheEmpty() }
+
+// ExtTransCacheEmpty says "Empty"
+// in the language of msgs.
+func (msgs Messages) ExtTransCacheEmpty() string {
+	return Catalog.Format(msgs.locale, "extTransCacheEmpty", nil)
+}
+
+// ExtTransCacheClear says "Clear Cache"
+// in the language the app shows.
+func ExtTransCacheClear() string { return In(i18n.Locale()).ExtTransCacheClear() }
+
+// ExtTransCacheClear says "Clear Cache"
+// in the language of msgs.
+func (msgs Messages) ExtTransCacheClear() string {
+	return Catalog.Format(msgs.locale, "extTransCacheClear", nil)
+}
+
+// ExtTransCacheClearing says "Clearing…"
+// in the language the app shows.
+func ExtTransCacheClearing() string { return In(i18n.Locale()).ExtTransCacheClearing() }
+
+// ExtTransCacheClearing says "Clearing…"
+// in the language of msgs.
+func (msgs Messages) ExtTransCacheClearing() string {
+	return Catalog.Format(msgs.locale, "extTransCacheClearing", nil)
+}
+
 // ChatTransLabel says "Translate"
 // in the language the app shows.
 func ChatTransLabel() string { return In(i18n.Locale()).ChatTransLabel() }
@@ -33884,11 +34018,11 @@ func (msgs Messages) SearchKeywordsSessions() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsSessions", nil)
 }
 
-// SearchKeywordsTools says "plugins tools extensions ryugi phrase translate translation bilingual mobile devices simulator ios android emulator d…"
+// SearchKeywordsTools says "plugins tools extensions artideck ryugi phrase translate translation bilingual mobile devices simulator ios android e…"
 // in the language the app shows.
 func SearchKeywordsTools() string { return In(i18n.Locale()).SearchKeywordsTools() }
 
-// SearchKeywordsTools says "plugins tools extensions ryugi phrase translate translation bilingual mobile devices simulator ios android emulator d…"
+// SearchKeywordsTools says "plugins tools extensions artideck ryugi phrase translate translation bilingual mobile devices simulator ios android e…"
 // in the language of msgs.
 func (msgs Messages) SearchKeywordsTools() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsTools", nil)
@@ -34082,26 +34216,26 @@ func (msgs Messages) RpTabReopenClosed() string {
 	return Catalog.Format(msgs.locale, "rpTabReopenClosed", nil)
 }
 
-// ExtRyugiForceRestartUpdate says "Force Restart & Update"
+// ExtArtideckForceRestartUpdate says "Force Restart & Update"
 // in the language the app shows.
-func ExtRyugiForceRestartUpdate() string { return In(i18n.Locale()).ExtRyugiForceRestartUpdate() }
+func ExtArtideckForceRestartUpdate() string { return In(i18n.Locale()).ExtArtideckForceRestartUpdate() }
 
-// ExtRyugiForceRestartUpdate says "Force Restart & Update"
+// ExtArtideckForceRestartUpdate says "Force Restart & Update"
 // in the language of msgs.
-func (msgs Messages) ExtRyugiForceRestartUpdate() string {
-	return Catalog.Format(msgs.locale, "extRyugiForceRestartUpdate", nil)
+func (msgs Messages) ExtArtideckForceRestartUpdate() string {
+	return Catalog.Format(msgs.locale, "extArtideckForceRestartUpdate", nil)
 }
 
-// ExtRyugiForceRestartUpdateTooltip says "Stop active Ryugi processes and install the update now"
+// ExtArtideckForceRestartUpdateTooltip says "Stop active Artideck processes and install the update now"
 // in the language the app shows.
-func ExtRyugiForceRestartUpdateTooltip() string {
-	return In(i18n.Locale()).ExtRyugiForceRestartUpdateTooltip()
+func ExtArtideckForceRestartUpdateTooltip() string {
+	return In(i18n.Locale()).ExtArtideckForceRestartUpdateTooltip()
 }
 
-// ExtRyugiForceRestartUpdateTooltip says "Stop active Ryugi processes and install the update now"
+// ExtArtideckForceRestartUpdateTooltip says "Stop active Artideck processes and install the update now"
 // in the language of msgs.
-func (msgs Messages) ExtRyugiForceRestartUpdateTooltip() string {
-	return Catalog.Format(msgs.locale, "extRyugiForceRestartUpdateTooltip", nil)
+func (msgs Messages) ExtArtideckForceRestartUpdateTooltip() string {
+	return Catalog.Format(msgs.locale, "extArtideckForceRestartUpdateTooltip", nil)
 }
 
 // SchedTaskDeliveriesSearchLabel says "Filter deliveries"
@@ -38404,6 +38538,96 @@ func (msgs Messages) DevicesPairedCountFmt(count int) string {
 	return Catalog.Format(msgs.locale, "devicesPairedCountFmt", map[string]any{"count": count})
 }
 
+// DevicesPairedSourceICloudShared says "Shared via iCloud"
+// in the language the app shows.
+func DevicesPairedSourceICloudShared() string {
+	return In(i18n.Locale()).DevicesPairedSourceICloudShared()
+}
+
+// DevicesPairedSourceICloudShared says "Shared via iCloud"
+// in the language of msgs.
+func (msgs Messages) DevicesPairedSourceICloudShared() string {
+	return Catalog.Format(msgs.locale, "devicesPairedSourceICloudShared", nil)
+}
+
+// DevicesPairedSourceICloudLegacy says "iCloud"
+// in the language the app shows.
+func DevicesPairedSourceICloudLegacy() string {
+	return In(i18n.Locale()).DevicesPairedSourceICloudLegacy()
+}
+
+// DevicesPairedSourceICloudLegacy says "iCloud"
+// in the language of msgs.
+func (msgs Messages) DevicesPairedSourceICloudLegacy() string {
+	return Catalog.Format(msgs.locale, "devicesPairedSourceICloudLegacy", nil)
+}
+
+// DevicesPairedSourceManual says "Paired manually"
+// in the language the app shows.
+func DevicesPairedSourceManual() string { return In(i18n.Locale()).DevicesPairedSourceManual() }
+
+// DevicesPairedSourceManual says "Paired manually"
+// in the language of msgs.
+func (msgs Messages) DevicesPairedSourceManual() string {
+	return Catalog.Format(msgs.locale, "devicesPairedSourceManual", nil)
+}
+
+// DevicesPairedLastUsedFmt says "Last used {time}"
+// in the language the app shows.
+func DevicesPairedLastUsedFmt(time_ string) string {
+	return In(i18n.Locale()).DevicesPairedLastUsedFmt(time_)
+}
+
+// DevicesPairedLastUsedFmt says "Last used {time}"
+// in the language of msgs.
+func (msgs Messages) DevicesPairedLastUsedFmt(time_ string) string {
+	return Catalog.Format(msgs.locale, "devicesPairedLastUsedFmt", map[string]any{"time": time_})
+}
+
+// DevicesPairedAddedFmt says "Added {time}"
+// in the language the app shows.
+func DevicesPairedAddedFmt(time_ string) string {
+	return In(i18n.Locale()).DevicesPairedAddedFmt(time_)
+}
+
+// DevicesPairedAddedFmt says "Added {time}"
+// in the language of msgs.
+func (msgs Messages) DevicesPairedAddedFmt(time_ string) string {
+	return Catalog.Format(msgs.locale, "devicesPairedAddedFmt", map[string]any{"time": time_})
+}
+
+// DevicesPairedReset says "Reset"
+// in the language the app shows.
+func DevicesPairedReset() string { return In(i18n.Locale()).DevicesPairedReset() }
+
+// DevicesPairedReset says "Reset"
+// in the language of msgs.
+func (msgs Messages) DevicesPairedReset() string {
+	return Catalog.Format(msgs.locale, "devicesPairedReset", nil)
+}
+
+// DevicesPairedResetICloudDetail says "Reset the shared iCloud credential? Devices signed in to the same iCloud account will briefly disconnect and sync aut…"
+// in the language the app shows.
+func DevicesPairedResetICloudDetail() string {
+	return In(i18n.Locale()).DevicesPairedResetICloudDetail()
+}
+
+// DevicesPairedResetICloudDetail says "Reset the shared iCloud credential? Devices signed in to the same iCloud account will briefly disconnect and sync aut…"
+// in the language of msgs.
+func (msgs Messages) DevicesPairedResetICloudDetail() string {
+	return Catalog.Format(msgs.locale, "devicesPairedResetICloudDetail", nil)
+}
+
+// DevicesPairedFootnote says "Credentials allowed to connect to this host, including shared iCloud auto-mesh access and manually paired web or mobi…"
+// in the language the app shows.
+func DevicesPairedFootnote() string { return In(i18n.Locale()).DevicesPairedFootnote() }
+
+// DevicesPairedFootnote says "Credentials allowed to connect to this host, including shared iCloud auto-mesh access and manually paired web or mobi…"
+// in the language of msgs.
+func (msgs Messages) DevicesPairedFootnote() string {
+	return Catalog.Format(msgs.locale, "devicesPairedFootnote", nil)
+}
+
 // DevicesNetworkAdvancedHint says "LAN · P2P · Relays · Tailscale"
 // in the language the app shows.
 func DevicesNetworkAdvancedHint() string { return In(i18n.Locale()).DevicesNetworkAdvancedHint() }
@@ -38622,4 +38846,26 @@ func ClaudeEffortLockedByUltrathink() string {
 // in the language of msgs.
 func (msgs Messages) ClaudeEffortLockedByUltrathink() string {
 	return Catalog.Format(msgs.locale, "claudeEffortLockedByUltrathink", nil)
+}
+
+// ProjectPickerAll says "All"
+// in the language the app shows.
+func ProjectPickerAll() string { return In(i18n.Locale()).ProjectPickerAll() }
+
+// ProjectPickerAll says "All"
+// in the language of msgs.
+func (msgs Messages) ProjectPickerAll() string {
+	return Catalog.Format(msgs.locale, "projectPickerAll", nil)
+}
+
+// ProjectPickerEmptyHost says "No projects on {host} yet"
+// in the language the app shows.
+func ProjectPickerEmptyHost(host string) string {
+	return In(i18n.Locale()).ProjectPickerEmptyHost(host)
+}
+
+// ProjectPickerEmptyHost says "No projects on {host} yet"
+// in the language of msgs.
+func (msgs Messages) ProjectPickerEmptyHost(host string) string {
+	return Catalog.Format(msgs.locale, "projectPickerEmptyHost", map[string]any{"host": host})
 }

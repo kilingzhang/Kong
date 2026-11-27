@@ -56,9 +56,10 @@ func buildKnownTurnFingerprints(sv *agentSessionView) []agentsvc.KnownTurnFinger
 		return nil
 	}
 	type turnAcc struct {
-		turnID    string
-		itemCount int
-		allDone   bool
+		turnID       string
+		itemCount    int
+		allDone      bool
+		maxOverlayMs int64
 	}
 	var order []*turnAcc
 	byID := make(map[string]*turnAcc)
@@ -73,8 +74,29 @@ func buildKnownTurnFingerprints(sv *agentSessionView) []agentsvc.KnownTurnFinger
 			order = append(order, acc)
 		}
 		acc.itemCount++
-		if !ri.Completed || ri.Status == "running" {
+		itemActive := !ri.Completed || ri.Status == "running" || agentItemBackgroundRunning(ri)
+		if !itemActive && ri.Kind == "subagent" {
+			for _, sub := range ri.Subagents {
+				if agentsvc.IsSubagentActiveStatus(sub.Status) {
+					itemActive = true
+					break
+				}
+			}
+		}
+		if itemActive {
 			acc.allDone = false
+		}
+		for _, ov := range ri.ExtensionOverlays {
+			if ov == nil || transientOverlayStatus(ov.Status) {
+				continue
+			}
+			v := ov.UpdatedAtMs
+			if v <= 0 {
+				v = 1
+			}
+			if v > acc.maxOverlayMs {
+				acc.maxOverlayMs = v
+			}
 		}
 	}
 	out := make([]agentsvc.KnownTurnFingerprint, 0, len(order))
@@ -89,25 +111,25 @@ func buildKnownTurnFingerprints(sv *agentSessionView) []agentsvc.KnownTurnFinger
 			omitted = sv.olderPull.turnOmitted[acc.turnID].Count
 		}
 		status := ""
-		if sv.turnStatus != nil {
+		if acc.turnID == sv.activeTurnID || !acc.allDone {
+			status = "inProgress"
+		} else if sv.turnStatus != nil {
 			status = sv.turnStatus[acc.turnID]
 		}
 		if status == "" {
-			if acc.turnID == sv.activeTurnID || !acc.allDone {
-				status = "inProgress"
-			} else {
-				status = "completed"
-			}
+			status = "completed"
 		}
 		itemCount := acc.itemCount
 		if sv.turnServerItemCount != nil && sv.turnServerItemCount[acc.turnID] > 0 {
 			itemCount = sv.turnServerItemCount[acc.turnID]
 		}
+		ovVer := acc.maxOverlayMs
 		out = append(out, agentsvc.KnownTurnFingerprint{
-			TurnID:       acc.turnID,
-			Status:       status,
-			ItemCount:    itemCount,
-			OmittedItems: omitted,
+			TurnID:         acc.turnID,
+			Status:         status,
+			ItemCount:      itemCount,
+			OmittedItems:   omitted,
+			OverlayVersion: &ovVer,
 		})
 	}
 	return out

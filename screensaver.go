@@ -445,12 +445,28 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 		}
 
 		if a.prefs.Interface.ScreensaverShowHUD {
-			a.renderScreensaverHUD(c, p, tones, tx, now, winW, runningCount, pendingTotal, firstPendingSessID)
+			a.renderScreensaverHUD(c, screensaverHUDArgs{
+				p: p, tones: tones, tx: tx, now: now, winW: winW,
+				running: runningCount, pendingTotal: pendingTotal, firstPendingSessionID: firstPendingSessID,
+			})
 		}
 	})
 }
 
-func (a *app) renderScreensaverHUD(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, now time.Time, winW float32, running, pendingTotal int, firstPendingSessionID string) {
+type screensaverHUDArgs struct {
+	p                     uiPalette
+	tones                 agentTones
+	tx                    locales.Messages
+	now                   time.Time
+	winW                  float32
+	running               int
+	pendingTotal          int
+	firstPendingSessionID string
+}
+
+func (a *app) renderScreensaverHUD(c *ui.Context, args screensaverHUDArgs) {
+	p, tones, tx, now, winW, running, pendingTotal, firstPendingSessionID :=
+		args.p, args.tones, args.tx, args.now, args.winW, args.running, args.pendingTotal, args.firstPendingSessionID
 	vp := a.viewport
 	if vp.WindowW == 0 {
 		vp = a.updateViewportProfile(c)

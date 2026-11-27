@@ -262,11 +262,24 @@ func agentSegmentRadii(rIn, rOut, lift, w float32, hasHover bool) (float32, floa
 	return segIn, segOut
 }
 
-func drawAgentStippledDonut(
-	pt *ui.Painter, r ui.Rect, dark bool, p uiPalette, tones agentTones,
-	cats [4]agentContextCategory, animSegs [4][2]float32, weights, lifts [4]float32,
-	hoveredIdx int, sweepProgress float32, fallbackFrac float32, fallbackCol ui.Color,
-) {
+type agentStippledDonutOpts struct {
+	r             ui.Rect
+	dark          bool
+	p             uiPalette
+	tones         agentTones
+	cats          [4]agentContextCategory
+	animSegs      [4][2]float32
+	weights       [4]float32
+	lifts         [4]float32
+	hoveredIdx    int
+	sweepProgress float32
+	fallbackFrac  float32
+	fallbackCol   ui.Color
+}
+
+func drawAgentStippledDonut(pt *ui.Painter, o agentStippledDonutOpts) {
+	r, dark, p, tones, cats, animSegs, weights, lifts, hoveredIdx, sweepProgress, fallbackFrac, fallbackCol :=
+		o.r, o.dark, o.p, o.tones, o.cats, o.animSegs, o.weights, o.lifts, o.hoveredIdx, o.sweepProgress, o.fallbackFrac, o.fallbackCol
 	cx := r.X + r.W*0.5
 	cy := r.Y + r.H*0.5
 	const rIn = float32(37.0)

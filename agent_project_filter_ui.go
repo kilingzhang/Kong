@@ -7,7 +7,16 @@ import (
 	"slices"
 )
 
-func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages, triggerAnchor, layoutAnchor ui.Element) {
+type agentProjectFilterPopoverArgs struct {
+	t     *ui.Theme
+	p     uiPalette
+	tones agentTones
+	m     UIMetrics
+	tx    locales.Messages
+}
+
+func (a *app) renderAgentProjectFilterPopover(c *ui.Context, args agentProjectFilterPopoverArgs, triggerAnchor, layoutAnchor ui.Element) {
+	t, p, tones, m, tx := args.t, args.p, args.tones, args.m, args.tx
 	surf := a.agentSurfaces(t, p)
 	disableMotion := a.agentMotionDisabled(c)
 
@@ -120,7 +129,7 @@ func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p uiPa
 			}
 			if !virtual {
 				for i, sess := range matches {
-					a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "search-sess-", i == hlIdx, -1, &previews)
+					a.renderAgentSessionRow(c, agentSidebarSessionRowSpec{t: t, p: p, m: m, tx: tx, sess: sess, active: sess.ID == activeSessionID, keyPrefix: "search-sess-", searchHighlighted: i == hlIdx, recentPosition: -1, previews: &previews})
 				}
 				return
 			}
@@ -134,7 +143,7 @@ func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p uiPa
 				ui.Box(c.Key("search-sess-vpad-top")).FillWidth().Height(topH).Shrink(0)
 			}
 			for i := first; i < last; i++ {
-				a.renderAgentSessionRow(c, t, p, m, tx, matches[i], matches[i].ID == activeSessionID, "search-sess-", i == hlIdx, -1, &previews)
+				a.renderAgentSessionRow(c, agentSidebarSessionRowSpec{t: t, p: p, m: m, tx: tx, sess: matches[i], active: matches[i].ID == activeSessionID, keyPrefix: "search-sess-", searchHighlighted: i == hlIdx, recentPosition: -1, previews: &previews})
 			}
 			if botH > 0 {
 				ui.Box(c.Key("search-sess-vpad-bot")).FillWidth().Height(botH).Shrink(0)
@@ -145,8 +154,8 @@ func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p uiPa
 }
 
 type sidebarSessionColors struct {
-	completed, failed, running, pending ui.Color
-	pendingBackground                   ui.Color
+	completed, failed, unread, running, pending ui.Color
+	pendingBackground                           ui.Color
 }
 
 // Session statuses keep their hues across themes, with light and dark values for contrast.
@@ -155,6 +164,7 @@ func sidebarSessionStatusColors(dark bool) sidebarSessionColors {
 		return sidebarSessionColors{
 			completed:         ui.Hex("#34d399"),
 			failed:            ui.Hex("#f87171"),
+			unread:            ui.Hex("#60a5fa"),
 			running:           ui.Hex("#60a5fa"),
 			pending:           ui.Hex("#fbbf24"),
 			pendingBackground: ui.Hex("#35270f"),
@@ -163,6 +173,7 @@ func sidebarSessionStatusColors(dark bool) sidebarSessionColors {
 	return sidebarSessionColors{
 		completed:         ui.Hex("#15803d"),
 		failed:            ui.Hex("#b82835"),
+		unread:            ui.Hex("#1d5ebd"),
 		running:           ui.Hex("#1d5ebd"),
 		pending:           ui.Hex("#8a560d"),
 		pendingBackground: ui.Hex("#fff1ce"),

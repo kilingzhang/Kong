@@ -154,7 +154,7 @@ func (a *app) usageOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics)
 						if a.prefs.Usage.Metric == "limits" {
 							a.renderUsageLimitsSection(c, t, p, tx, compact)
 						} else {
-							a.renderUsageOverview(c, t, p, tx, win, merged, summaryLoading, compact)
+							a.renderUsageOverview(c, usageViewCtx{t: t, p: p, tx: tx, win: win, merged: merged}, summaryLoading, compact)
 						}
 					})
 				})

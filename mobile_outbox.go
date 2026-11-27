@@ -170,13 +170,9 @@ func isMobileOutboxRetryableNetErr(err error) bool {
 	return false
 }
 
-func (a *app) enqueueMobileOutboxWithEngine(
-	sessionID, blockID, prompt, engine, model, effort, sandboxMode, serviceTier string,
-	atts []string,
-	media []agentsvc.MediaInput,
-	skills []agentsvc.SkillInput,
-	mentions []agentsvc.MentionInput,
-) mobileOutboxEntry {
+func (a *app) enqueueMobileOutboxWithEngine(req agentTurnEnqueueReq) mobileOutboxEntry {
+	sessionID, blockID, prompt, engine, model, effort, sandboxMode, serviceTier, atts, media, skills, mentions :=
+		req.sessionID, req.blockID, req.prompt, req.engine, req.model, req.effort, req.sandboxMode, req.serviceTier, req.attachments, req.media, req.skills, req.mentions
 	a.ensureMobileOutboxLoaded()
 	sid, _ := splitServerEntityID(sessionID)
 	a.agent.mediaModals.outbox.seq++

@@ -11,7 +11,8 @@ import (
 func (a *app) favoriteComposerModelRows(
 	tx locales.Messages, serverID string, canSwitch bool, activeEngine string,
 ) []composerModelRowItem {
-	agents := a.availableComposerAgents(tx, serverID)
+	sid := normalizeServerID(serverID)
+	agents := a.availableComposerAgents(tx, sid)
 	knownAgent := make(map[string]composerAgentSpec, len(agents))
 	for _, ag := range agents {
 		knownAgent[ag.ID] = ag
@@ -21,28 +22,19 @@ func (a *app) favoriteComposerModelRows(
 	var locked []composerModelRowItem
 	seen := make(map[string]bool)
 
-	for _, raw := range a.prefs.Interface.FavoriteModels {
+	for _, raw := range a.favoriteModelsForServer(sid) {
 		eng, slug, ok := parseFavoriteModelEntry(raw)
 		if !ok {
 			continue
 		}
 		ag, supported := knownAgent[eng]
 		if !supported {
-			sid := normalizeServerID(serverID)
 			if sid != localServerID && isSecondaryOptionalCLIDriver(eng) {
-				a.ensureExtCLIMaps()
-				if !a.agent.binExtB.extBinariesServerLoaded[sid] {
-					ag = composerAgentSpec{
-						ID:        eng,
-						Label:     a.engineDisplayLabel(tx, eng),
-						Icon:      engineBrandIcon(eng),
-						Installed: true,
-					}
-					supported = true
-				}
+				_, _ = a.externalCLIBinaryStateForServer(sid, eng)
 			}
+			continue
 		}
-		if !supported {
+		if inst, known := a.engineInstalledStatusForServer(sid, eng); known && !inst {
 			continue
 		}
 		dedupKey := eng + ":" + strings.ToLower(slug)
@@ -51,14 +43,29 @@ func (a *app) favoriteComposerModelRows(
 		}
 		seen[dedupKey] = true
 
-		catalogLoaded := a.modelCatalogLoadedForEngine(serverID, eng)
-		catalogLoading := a.modelCatalogLoadingForEngine(serverID, eng)
-		opts := a.modelSelectOptionsForEngine(tx, serverID, eng)
+		catalogLoaded := a.modelCatalogLoadedForEngine(sid, eng)
+		catalogLoading := a.modelCatalogLoadingForEngine(sid, eng)
+		if sid != localServerID && !catalogLoaded {
+			continue
+		}
+		opts := a.modelSelectOptionsForEngine(tx, sid, eng)
 		// opts always contains the leading "" (Default Model) option; real models start at len > 1.
 		hasRealModels := len(opts) > 1
-		if catalogLoaded && !catalogLoading {
-			if !hasRealModels {
-				// Engine catalog on this machine is loaded and empty (e.g. uninstalled or signed out).
+		if catalogLoaded && !hasRealModels {
+			keepPending := false
+			switch eng {
+			case agentsvc.EngineAntigravity:
+				if st, ok := a.antigravityStatusForServer(sid); ok && st.Installed && st.Account.SignedIn && sid == localServerID && catalogLoading {
+					keepPending = true
+				}
+			case agentsvc.EngineClaude:
+				if clSt, ok := a.claudeStatusForServer(sid); ok && clSt.Installed && clSt.AuthStatus != agentsvc.ClaudeAuthStatusUnauthenticated && (catalogLoading || !clSt.Probed) {
+					keepPending = true
+				}
+			case agentsvc.EngineCodex:
+				keepPending = sid == localServerID && catalogLoading
+			}
+			if !keepPending {
 				continue
 			}
 		}
@@ -76,11 +83,11 @@ func (a *app) favoriteComposerModelRows(
 				break
 			}
 		}
-		allowGhostFilter := catalogLoaded && !catalogLoading && hasRealModels
+		allowGhostFilter := catalogLoaded && hasRealModels
 		if allowGhostFilter && eng == agentsvc.EngineClaude {
 			// Before claude.refresh finishes probing, claudeModelsForServer falls back to
 			// built-in Anthropic slugs only; do not hide custom-provider Claude favorites.
-			if clSt, ok := a.claudeStatusForServer(serverID); ok && clSt.Installed && !clSt.Probed {
+			if clSt, ok := a.claudeStatusForServer(sid); ok && clSt.Installed && !clSt.Probed {
 				allowGhostFilter = false
 			}
 		}
@@ -95,7 +102,7 @@ func (a *app) favoriteComposerModelRows(
 			AgentIcon:   ag.Icon,
 			Value:       slug,
 			Label:       label,
-			Modalities:  a.modelModalitiesForEngine(serverID, eng, slug),
+			Modalities:  a.modelModalitiesForEngine(sid, eng, slug),
 			ShowAgent:   true,
 			LockedOther: isLocked,
 		}
@@ -110,6 +117,18 @@ func (a *app) favoriteComposerModelRows(
 
 func (a *app) agentComposerModelRows(tx locales.Messages, serverID, engine string) []composerModelRowItem {
 	normEngine := agentsvc.NormalizeEngine(engine)
+	if normEngine != agentsvc.EngineCodex {
+		if len(a.modelsForEngine(serverID, normEngine)) == 0 {
+			return nil
+		}
+	} else {
+		if inst, known := a.engineInstalledStatusForServer(serverID, agentsvc.EngineCodex); known && !inst {
+			return nil
+		}
+		if len(a.modelsForEngine(serverID, normEngine)) == 0 && a.modelCatalogLoadingForEngine(serverID, agentsvc.EngineCodex) {
+			return nil
+		}
+	}
 	agLabel := a.engineDisplayLabel(tx, normEngine)
 	agIcon := engineBrandIcon(normEngine)
 	opts := a.modelSelectOptionsForEngine(tx, serverID, normEngine)
@@ -153,6 +172,13 @@ func (a *app) searchComposerModelRows(
 
 	var matches []composerModelRowItem
 	for _, ag := range ordered {
+		if ag.ID == agentsvc.EngineCodex {
+			if inst, known := a.engineInstalledStatusForServer(serverID, agentsvc.EngineCodex); known && !inst {
+				continue
+			}
+		} else if len(a.modelsForEngine(serverID, ag.ID)) == 0 {
+			continue
+		}
 		agMatch := strings.Contains(strings.ToLower(ag.Label), q) || strings.Contains(strings.ToLower(ag.ID), q)
 		for _, opt := range a.modelSelectOptionsForEngine(tx, serverID, ag.ID) {
 			if !agMatch &&
@@ -211,8 +237,12 @@ func (a *app) renderRuntimeSetupBanners(
 	if !loaded {
 		return
 	}
-	if !agySt.Installed && sid == localServerID {
-		a.renderAntigravityMissingBinaryBanner(c, p, tx)
+	if !agySt.Installed {
+		if sid == localServerID {
+			a.renderAntigravityMissingBinaryBanner(c, p, tx)
+		} else {
+			a.renderAgentNoticeBanner(c, p, "warning", tx.AgyStatusMissingBinary())
+		}
 		return
 	}
 	phase := agySt.AuthState.Phase

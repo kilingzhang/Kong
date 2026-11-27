@@ -9,33 +9,33 @@ import (
 	"kong/locales"
 )
 
-const maxCachedInlineRyugiPreviews = 6
+const maxCachedInlineArtideckPreviews = 6
 
-type inlineRyugiKey struct {
+type inlineArtideckKey struct {
 	serverID, sessionID, projectRoot, kind, slug string
 }
 
-type inlineRyugiChoice struct {
-	open, dismissed inlineRyugiKey
-	revision        inlineRyugiRevision
-	latest          inlineRyugiReview
+type inlineArtideckChoice struct {
+	open, dismissed inlineArtideckKey
+	revision        inlineArtideckRevision
+	latest          inlineArtideckReview
 	revealBlockID   string
 }
 
-type inlineRyugiRevision struct {
+type inlineArtideckRevision struct {
 	round         int
 	submitted     bool
 	receiptID     string
 	submittedAtMs int64
 }
 
-type inlineRyugiReview struct {
-	key      inlineRyugiKey
-	revision inlineRyugiRevision
+type inlineArtideckReview struct {
+	key      inlineArtideckKey
+	revision inlineArtideckRevision
 }
 
-type inlineRyugiPreview struct {
-	key             inlineRyugiKey
+type inlineArtideckPreview struct {
+	key             inlineArtideckKey
 	surface         *rightPanelSurface
 	rightPanelID    string
 	fullscreen      bool
@@ -46,14 +46,14 @@ type inlineRyugiPreview struct {
 	resizing        bool
 }
 
-type inlineRyugiState struct {
-	choices  map[string]inlineRyugiChoice
-	previews map[inlineRyugiKey]*inlineRyugiPreview
+type inlineArtideckState struct {
+	choices  map[string]inlineArtideckChoice
+	previews map[inlineArtideckKey]*inlineArtideckPreview
 	titles   map[string]string
 	sequence uint64
 }
 
-func inlineRyugiTitleCacheKey(serverID, projectRoot, kind, id string) string {
+func inlineArtideckTitleCacheKey(serverID, projectRoot, kind, id string) string {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return ""
@@ -73,24 +73,24 @@ func isPlaceholderArtifactTitle(card agentsvc.ArtifactCardMeta) bool {
 		(card.OpaqueID != "" && (title == card.Kind+" / "+card.OpaqueID || title == card.Kind+"/"+card.OpaqueID))
 }
 
-func (a *app) rememberInlineRyugiTitle(preview *extensionArtifactPreview, title string) {
+func (a *app) rememberInlineArtideckTitle(preview *extensionArtifactPreview, title string) {
 	title = strings.TrimSpace(title)
 	if preview == nil || title == "" {
 		return
 	}
-	if a.subsystems.extUI.inlineRyugi.titles == nil {
-		a.subsystems.extUI.inlineRyugi.titles = make(map[string]string)
+	if a.subsystems.extUI.inlineArtideck.titles == nil {
+		a.subsystems.extUI.inlineArtideck.titles = make(map[string]string)
 	}
 	card := preview.card
-	if k := inlineRyugiTitleCacheKey(preview.serverID, card.ProjectRoot, card.Kind, card.Slug); k != "" {
-		a.subsystems.extUI.inlineRyugi.titles[k] = title
+	if k := inlineArtideckTitleCacheKey(preview.serverID, card.ProjectRoot, card.Kind, card.Slug); k != "" {
+		a.subsystems.extUI.inlineArtideck.titles[k] = title
 	}
-	if k := inlineRyugiTitleCacheKey(preview.serverID, card.ProjectRoot, card.Kind, card.OpaqueID); k != "" {
-		a.subsystems.extUI.inlineRyugi.titles[k] = title
+	if k := inlineArtideckTitleCacheKey(preview.serverID, card.ProjectRoot, card.Kind, card.OpaqueID); k != "" {
+		a.subsystems.extUI.inlineArtideck.titles[k] = title
 	}
 }
 
-func (a *app) resolvedInlineRyugiTitle(preview *extensionArtifactPreview) string {
+func (a *app) resolvedInlineArtideckTitle(preview *extensionArtifactPreview) string {
 	if preview == nil {
 		return ""
 	}
@@ -98,45 +98,45 @@ func (a *app) resolvedInlineRyugiTitle(preview *extensionArtifactPreview) string
 	if !isPlaceholderArtifactTitle(card) {
 		return strings.TrimSpace(card.Title)
 	}
-	if titles := a.subsystems.extUI.inlineRyugi.titles; titles != nil {
-		if t := titles[inlineRyugiTitleCacheKey(preview.serverID, card.ProjectRoot, card.Kind, card.Slug)]; t != "" {
+	if titles := a.subsystems.extUI.inlineArtideck.titles; titles != nil {
+		if t := titles[inlineArtideckTitleCacheKey(preview.serverID, card.ProjectRoot, card.Kind, card.Slug)]; t != "" {
 			return t
 		}
-		if t := titles[inlineRyugiTitleCacheKey(preview.serverID, card.ProjectRoot, card.Kind, card.OpaqueID)]; t != "" {
+		if t := titles[inlineArtideckTitleCacheKey(preview.serverID, card.ProjectRoot, card.Kind, card.OpaqueID)]; t != "" {
 			return t
 		}
 	}
 	return firstNonEmptyString(card.Title, card.Slug)
 }
 
-func isInlineRyugiArtifact(card *agentsvc.ArtifactCardMeta) bool {
+func isInlineArtideckArtifact(card *agentsvc.ArtifactCardMeta) bool {
 	if card == nil || strings.TrimSpace(card.Slug) == "" {
 		return false
 	}
 	pluginID := strings.TrimSpace(card.PluginID)
 	kind := strings.ToLower(strings.TrimSpace(card.Kind))
-	return (pluginID == "" || pluginID == "ryugi") && (kind == "document" || kind == "artboard")
+	return (pluginID == "" || agentsvc.IsArtideckPluginID(pluginID)) && (kind == "document" || kind == "artboard")
 }
 
-func (a *app) inlineRyugiArtifactKey(p *extensionArtifactPreview) inlineRyugiKey {
+func (a *app) inlineArtideckArtifactKey(p *extensionArtifactPreview) inlineArtideckKey {
 	sessionID := qualifyServerEntityID(p.serverID, p.card.SessionID)
 	if blk := a.ensureLayout().Blocks[p.anchorBlockID]; blk != nil && blk.SessionID != "" {
 		sessionID = blk.SessionID
 	}
-	key := inlineRyugiKey{p.serverID, sessionID, p.card.ProjectRoot, p.card.Kind, p.card.Slug}
+	key := inlineArtideckKey{p.serverID, sessionID, p.card.ProjectRoot, p.card.Kind, p.card.Slug}
 	if p.card.OpaqueID != "" && p.card.OpaqueID != p.card.Slug {
 		alias := key
 		alias.slug = p.card.OpaqueID
-		choice := a.subsystems.extUI.inlineRyugi.choices[sessionID]
-		if a.subsystems.extUI.inlineRyugi.previews[alias] != nil || choice.open == alias || choice.dismissed == alias {
+		choice := a.subsystems.extUI.inlineArtideck.choices[sessionID]
+		if a.subsystems.extUI.inlineArtideck.previews[alias] != nil || choice.open == alias || choice.dismissed == alias {
 			return alias
 		}
 	}
 	return key
 }
 
-func ryugiReviewRevision(card agentsvc.ArtifactCardMeta) inlineRyugiRevision {
-	revision := inlineRyugiRevision{round: card.Round, submitted: card.Status == "submitted"}
+func artideckReviewRevision(card agentsvc.ArtifactCardMeta) inlineArtideckRevision {
+	revision := inlineArtideckRevision{round: card.Round, submitted: card.Status == "submitted"}
 	if card.Feedback != nil {
 		revision.receiptID = card.Feedback.EventID
 		revision.submittedAtMs = card.Feedback.SubmittedAtMs
@@ -144,46 +144,46 @@ func ryugiReviewRevision(card agentsvc.ArtifactCardMeta) inlineRyugiRevision {
 	return revision
 }
 
-func (a *app) latestInlineRyugiReview(blockID string, sv *agentSessionView) inlineRyugiReview {
-	if sv == nil || sv.latestRyugiReview == nil {
-		return inlineRyugiReview{}
+func (a *app) latestInlineArtideckReview(blockID string, sv *agentSessionView) inlineArtideckReview {
+	if sv == nil || sv.latestArtideckReview == nil {
+		return inlineArtideckReview{}
 	}
-	preview := a.extensionArtifactPreviewFor(blockID, "", *sv.latestRyugiReview.ArtifactCard)
-	return inlineRyugiReview{a.inlineRyugiArtifactKey(preview), ryugiReviewRevision(preview.card)}
+	preview := a.extensionArtifactPreviewFor(blockID, "", *sv.latestArtideckReview.ArtifactCard)
+	return inlineArtideckReview{a.inlineArtideckArtifactKey(preview), artideckReviewRevision(preview.card)}
 }
 
-func (a *app) reconcileInlineRyugiChoice(blockID string, sv *agentSessionView) {
+func (a *app) reconcileInlineArtideckChoice(blockID string, sv *agentSessionView) {
 	blk := a.ensureLayout().Blocks[blockID]
 	if blk == nil || sv == nil {
 		return
 	}
-	choice, ok := a.subsystems.extUI.inlineRyugi.choices[blk.SessionID]
+	choice, ok := a.subsystems.extUI.inlineArtideck.choices[blk.SessionID]
 	if !ok {
 		return
 	}
-	latest := a.latestInlineRyugiReview(blockID, sv)
-	if latest != (inlineRyugiReview{}) && latest != choice.latest {
-		delete(a.subsystems.extUI.inlineRyugi.choices, blk.SessionID)
+	latest := a.latestInlineArtideckReview(blockID, sv)
+	if latest != (inlineArtideckReview{}) && latest != choice.latest {
+		delete(a.subsystems.extUI.inlineArtideck.choices, blk.SessionID)
 		return
 	}
 	key := choice.open
-	if key == (inlineRyugiKey{}) {
+	if key == (inlineArtideckKey{}) {
 		key = choice.dismissed
 	}
-	if item := sv.ryugiReviewItem(key.kind, key.slug); item != nil && ryugiReviewRevision(*item.ArtifactCard) != choice.revision {
-		delete(a.subsystems.extUI.inlineRyugi.choices, blk.SessionID)
+	if item := sv.artideckReviewItem(key.kind, key.slug); item != nil && artideckReviewRevision(*item.ArtifactCard) != choice.revision {
+		delete(a.subsystems.extUI.inlineArtideck.choices, blk.SessionID)
 	}
 }
 
-func (a *app) selectInlineRyugiArtifact(preview *extensionArtifactPreview, expand bool) {
-	st := &a.subsystems.extUI.inlineRyugi
+func (a *app) selectInlineArtideckArtifact(preview *extensionArtifactPreview, expand bool) {
+	st := &a.subsystems.extUI.inlineArtideck
 	if st.choices == nil {
-		st.choices = make(map[string]inlineRyugiChoice)
+		st.choices = make(map[string]inlineArtideckChoice)
 	}
-	key := a.inlineRyugiArtifactKey(preview)
-	choice := inlineRyugiChoice{
-		revision: ryugiReviewRevision(preview.card),
-		latest:   a.latestInlineRyugiReview(preview.anchorBlockID, a.agent.sessions[key.sessionID]),
+	key := a.inlineArtideckArtifactKey(preview)
+	choice := inlineArtideckChoice{
+		revision: artideckReviewRevision(preview.card),
+		latest:   a.latestInlineArtideckReview(preview.anchorBlockID, a.agent.sessions[key.sessionID]),
 	}
 	if expand {
 		choice.open = key
@@ -197,11 +197,11 @@ func (a *app) selectInlineRyugiArtifact(preview *extensionArtifactPreview, expan
 	a.invalidateAllWindows()
 }
 
-// openInlineRyugiArtifact selects an existing transcript card. The transcript
+// openInlineArtideckArtifact selects an existing transcript card. The transcript
 // creates a page only when it actually renders the expanded card.
-func (a *app) openInlineRyugiArtifact(blockID, serverID string, card agentsvc.ArtifactCardMeta) bool {
+func (a *app) openInlineArtideckArtifact(blockID, serverID string, card agentsvc.ArtifactCardMeta) bool {
 	blk := a.ensureLayout().Blocks[blockID]
-	if blk == nil || !isInlineRyugiArtifact(&card) {
+	if blk == nil || !isInlineArtideckArtifact(&card) {
 		return false
 	}
 	sv := a.agent.sessions[blk.SessionID]
@@ -209,78 +209,78 @@ func (a *app) openInlineRyugiArtifact(blockID, serverID string, card agentsvc.Ar
 		return false
 	}
 	kind := strings.ToLower(strings.TrimSpace(card.Kind))
-	item := sv.ryugiReviewItem(kind, strings.TrimSpace(card.Slug))
+	item := sv.artideckReviewItem(kind, strings.TrimSpace(card.Slug))
 	if item == nil {
-		item = sv.ryugiReviewItem(kind, card.OpaqueID)
+		item = sv.artideckReviewItem(kind, card.OpaqueID)
 	}
 	if item == nil {
 		return false
 	}
 	preview := a.extensionArtifactPreviewFor(blockID, serverID, *item.ArtifactCard)
-	a.selectInlineRyugiArtifact(preview, true)
-	sessionID := a.inlineRyugiArtifactKey(preview).sessionID
-	choice := a.subsystems.extUI.inlineRyugi.choices[sessionID]
+	a.selectInlineArtideckArtifact(preview, true)
+	sessionID := a.inlineArtideckArtifactKey(preview).sessionID
+	choice := a.subsystems.extUI.inlineArtideck.choices[sessionID]
 	choice.revealBlockID = blockID
-	a.subsystems.extUI.inlineRyugi.choices[sessionID] = choice
+	a.subsystems.extUI.inlineArtideck.choices[sessionID] = choice
 	if pv := a.agent.panes[blockID]; pv != nil {
 		pv.creating.pinnedBottom = false
 	}
 	return true
 }
 
-func (a *app) hasPendingInlineRyugiReveal(blockID, sessionID string) bool {
+func (a *app) hasPendingInlineArtideckReveal(blockID, sessionID string) bool {
 	if blockID == "" || sessionID == "" {
 		return false
 	}
-	choice, ok := a.subsystems.extUI.inlineRyugi.choices[sessionID]
-	return ok && choice.open != (inlineRyugiKey{}) && choice.revealBlockID == blockID
+	choice, ok := a.subsystems.extUI.inlineArtideck.choices[sessionID]
+	return ok && choice.open != (inlineArtideckKey{}) && choice.revealBlockID == blockID
 }
 
-func (a *app) ensureInlineRyugiPreview(preview *extensionArtifactPreview, key inlineRyugiKey) *inlineRyugiPreview {
-	st := &a.subsystems.extUI.inlineRyugi
+func (a *app) ensureInlineArtideckPreview(preview *extensionArtifactPreview, key inlineArtideckKey) *inlineArtideckPreview {
+	st := &a.subsystems.extUI.inlineArtideck
 	if st.previews == nil {
-		st.previews = make(map[inlineRyugiKey]*inlineRyugiPreview)
+		st.previews = make(map[inlineArtideckKey]*inlineArtideckPreview)
 	}
 	page := st.previews[key]
 	if page == nil {
-		page = &inlineRyugiPreview{key: key}
+		page = &inlineArtideckPreview{key: key}
 		page.surface = &rightPanelSurface{
 			Kind:             rpKindBrowser,
-			Title:            a.resolvedInlineRyugiTitle(preview),
+			Title:            a.resolvedInlineArtideckTitle(preview),
 			RelPath:          "ext:" + preview.card.PluginID,
 			ExtensionPreview: preview,
-			InlineRyugi:      page,
+			InlineArtideck:   page,
 		}
 		st.previews[key] = page
-		a.trimInlineRyugiPreviews(page)
+		a.trimInlineArtideckPreviews(page)
 	}
 	st.sequence++
 	page.lastUsed = st.sequence
-	page.surface.Title = a.resolvedInlineRyugiTitle(preview)
+	page.surface.Title = a.resolvedInlineArtideckTitle(preview)
 	if !page.hosted() && !page.surface.BrowserRefreshing &&
-		(page.surface.ExtensionPreview.anchorBlockID == preview.anchorBlockID || !a.inlineRyugiCanFinish(page, page.surface.ExtensionPreview)) {
+		(page.surface.ExtensionPreview.anchorBlockID == preview.anchorBlockID || !a.inlineArtideckCanFinish(page, page.surface.ExtensionPreview)) {
 		page.surface.ExtensionPreview = preview
 	}
 	return page
 }
 
-func (p *inlineRyugiPreview) hosted() bool {
+func (p *inlineArtideckPreview) hosted() bool {
 	return p.rightPanelID != "" || p.fullscreen
 }
 
 // Shared pages are mounted in just one native container. Returning from a
 // split or fullscreen detaches it without destroying the live page.
-func (a *app) detachInlineRyugiSurface(s *rightPanelSurface) bool {
-	if s.InlineRyugi == nil {
+func (a *app) detachInlineArtideckSurface(s *rightPanelSurface) bool {
+	if s.InlineArtideck == nil {
 		return false
 	}
-	s.InlineRyugi.rightPanelID = ""
-	s.InlineRyugi.fullscreen = false
-	a.trimInlineRyugiPreviews(s.InlineRyugi)
+	s.InlineArtideck.rightPanelID = ""
+	s.InlineArtideck.fullscreen = false
+	a.trimInlineArtideckPreviews(s.InlineArtideck)
 	return true
 }
 
-func (a *app) presentInlineRyugiPreview(blockID string, page *inlineRyugiPreview) {
+func (a *app) presentInlineArtideckPreview(blockID string, page *inlineArtideckPreview) {
 	if !a.isDesktopPlatform() {
 		if a.subsystems.extUI.mobilePreview != page.surface {
 			a.closeMobileExtensionPreview()
@@ -297,7 +297,7 @@ func (a *app) presentInlineRyugiPreview(blockID string, page *inlineRyugiPreview
 	a.invalidateAllWindows()
 }
 
-func (a *app) inlineRyugiCanFinish(page *inlineRyugiPreview, preview *extensionArtifactPreview) bool {
+func (a *app) inlineArtideckCanFinish(page *inlineArtideckPreview, preview *extensionArtifactPreview) bool {
 	if a.winLifecycle.windowMinimized || a.backgrounded {
 		return false
 	}
@@ -305,15 +305,15 @@ func (a *app) inlineRyugiCanFinish(page *inlineRyugiPreview, preview *extensionA
 		return true
 	}
 	if page.rightPanelID != "" {
-		return a.inlineRyugiBlockVisible(page.rightPanelID)
+		return a.inlineArtideckBlockVisible(page.rightPanelID)
 	}
-	choice := a.subsystems.extUI.inlineRyugi.choices[page.key.sessionID]
-	if choice.dismissed == page.key || (choice.open != (inlineRyugiKey{}) && choice.open != page.key) {
+	choice := a.subsystems.extUI.inlineArtideck.choices[page.key.sessionID]
+	if choice.dismissed == page.key || (choice.open != (inlineArtideckKey{}) && choice.open != page.key) {
 		return false
 	}
 	sv := a.agent.sessions[page.key.sessionID]
-	if choice.open == (inlineRyugiKey{}) && sv != nil && len(sv.ryugiReviewItems) > 0 &&
-		a.latestInlineRyugiReview(preview.anchorBlockID, sv).key != page.key {
+	if choice.open == (inlineArtideckKey{}) && sv != nil && len(sv.artideckReviewItems) > 0 &&
+		a.latestInlineArtideckReview(preview.anchorBlockID, sv).key != page.key {
 		return false
 	}
 	blk := a.ensureLayout().Blocks[preview.anchorBlockID]
@@ -328,15 +328,15 @@ func (a *app) inlineRyugiCanFinish(page *inlineRyugiPreview, preview *extensionA
 		}
 		for _, surf := range rp.surfaces {
 			if surf.ID == rp.activeSurfaceID && surf.SubBlockID == anchor {
-				return a.inlineRyugiBlockVisible(parent)
+				return a.inlineArtideckBlockVisible(parent)
 			}
 		}
 		return false
 	}
-	return a.subsystems.extUI.mobilePreview == nil && a.inlineRyugiBlockVisible(anchor)
+	return a.subsystems.extUI.mobilePreview == nil && a.inlineArtideckBlockVisible(anchor)
 }
 
-func (a *app) inlineRyugiBlockVisible(blockID string) bool {
+func (a *app) inlineArtideckBlockVisible(blockID string) bool {
 	if a.usesPhoneSessionRoot() && a.compactNavA.phoneOnSessionList {
 		return false
 	}
@@ -357,10 +357,10 @@ func (a *app) inlineRyugiBlockVisible(blockID string) bool {
 	return false
 }
 
-func (a *app) trimInlineRyugiPreviews(keep *inlineRyugiPreview) {
-	st := &a.subsystems.extUI.inlineRyugi
+func (a *app) trimInlineArtideckPreviews(keep *inlineArtideckPreview) {
+	st := &a.subsystems.extUI.inlineArtideck
 	cached := 0
-	var oldest *inlineRyugiPreview
+	var oldest *inlineArtideckPreview
 	for _, page := range st.previews {
 		if page.hosted() {
 			continue
@@ -370,15 +370,15 @@ func (a *app) trimInlineRyugiPreviews(keep *inlineRyugiPreview) {
 			oldest = page
 		}
 	}
-	if cached > maxCachedInlineRyugiPreviews && oldest != nil {
-		a.removeInlineRyugiPreview(oldest)
+	if cached > maxCachedInlineArtideckPreviews && oldest != nil {
+		a.removeInlineArtideckPreview(oldest)
 	}
 }
 
-func (a *app) removeInlineRyugiPreview(page *inlineRyugiPreview) {
-	delete(a.subsystems.extUI.inlineRyugi.previews, page.key)
+func (a *app) removeInlineArtideckPreview(page *inlineArtideckPreview) {
+	delete(a.subsystems.extUI.inlineArtideck.previews, page.key)
 	s := page.surface
-	s.InlineRyugi = nil
+	s.InlineArtideck = nil
 	switch {
 	case page.fullscreen && a.subsystems.extUI.mobilePreview == s:
 		a.closeMobileExtensionPreview()
@@ -389,37 +389,47 @@ func (a *app) removeInlineRyugiPreview(page *inlineRyugiPreview) {
 	}
 }
 
-func (a *app) closeInlineRyugiSession(sessionID string) {
-	delete(a.subsystems.extUI.inlineRyugi.choices, sessionID)
-	for _, page := range a.subsystems.extUI.inlineRyugi.previews {
+func (a *app) closeInlineArtideckSession(sessionID string) {
+	delete(a.subsystems.extUI.inlineArtideck.choices, sessionID)
+	for _, page := range a.subsystems.extUI.inlineArtideck.previews {
 		if page.key.sessionID == sessionID {
-			a.removeInlineRyugiPreview(page)
+			a.removeInlineArtideckPreview(page)
 		}
 	}
 }
 
-func (a *app) closeAllInlineRyugi() {
-	for _, page := range a.subsystems.extUI.inlineRyugi.previews {
-		a.removeInlineRyugiPreview(page)
+func (a *app) closeAllInlineArtideck() {
+	for _, page := range a.subsystems.extUI.inlineArtideck.previews {
+		a.removeInlineArtideckPreview(page)
 	}
-	a.subsystems.extUI.inlineRyugi = inlineRyugiState{}
+	a.subsystems.extUI.inlineArtideck = inlineArtideckState{}
 }
 
-func (a *app) renderInlineRyugiArtifact(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	blockID string, item *agentRenderItem, autoOpen bool, statusLabel string,
-) {
+type inlineArtideckRenderOpts struct {
+	theme       *ui.Theme
+	palette     uiPalette
+	tones       agentTones
+	tx          locales.Messages
+	blockID     string
+	item        *agentRenderItem
+	autoOpen    bool
+	statusLabel string
+}
+
+func (a *app) renderInlineArtideckArtifact(c *ui.Context, opts inlineArtideckRenderOpts) {
+	t, p, tones, tx := opts.theme, opts.palette, opts.tones, opts.tx
+	blockID, item, autoOpen, statusLabel := opts.blockID, opts.item, opts.autoOpen, opts.statusLabel
 	preview := a.extensionArtifactPreviewFor(blockID, "", *item.ArtifactCard)
-	key := a.inlineRyugiArtifactKey(preview)
-	choice := a.subsystems.extUI.inlineRyugi.choices[key.sessionID]
-	if (choice.open == key || choice.dismissed == key) && choice.revision != ryugiReviewRevision(preview.card) {
-		delete(a.subsystems.extUI.inlineRyugi.choices, key.sessionID)
-		choice = inlineRyugiChoice{}
+	key := a.inlineArtideckArtifactKey(preview)
+	choice := a.subsystems.extUI.inlineArtideck.choices[key.sessionID]
+	if (choice.open == key || choice.dismissed == key) && choice.revision != artideckReviewRevision(preview.card) {
+		delete(a.subsystems.extUI.inlineArtideck.choices, key.sessionID)
+		choice = inlineArtideckChoice{}
 	}
-	opened := choice.open == key || (choice.open == (inlineRyugiKey{}) && autoOpen && choice.dismissed != key)
-	var page *inlineRyugiPreview
+	opened := choice.open == key || (choice.open == (inlineArtideckKey{}) && autoOpen && choice.dismissed != key)
+	var page *inlineArtideckPreview
 	if opened {
-		page = a.ensureInlineRyugiPreview(preview, key)
+		page = a.ensureInlineArtideckPreview(preview, key)
 		if page.surface.ExtensionPreview.anchorBlockID != blockID && !page.hosted() {
 			opened, page = false, nil
 		}
@@ -444,7 +454,7 @@ func (a *app) renderInlineRyugiArtifact(
 		}
 		frame.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollStart})
 		choice.revealBlockID = ""
-		a.subsystems.extUI.inlineRyugi.choices[key.sessionID] = choice
+		a.subsystems.extUI.inlineArtideck.choices[key.sessionID] = choice
 	}
 	frame.Children(func() {
 		ui.Row(c).FillWidth().MinHeight(headerHeight).Padding(2, 5, 2, 8).
@@ -455,7 +465,7 @@ func (a *app) renderInlineRyugiArtifact(
 			}
 			btn := ui.ButtonBase(c.Key(keyBase+"-toggle")).MinHeight(headerHeight-4).
 				Grow(1).MinWidth(0).Padding(3, 5).Radius(8).Label(disclosureLabel).
-				OnClick(func() { a.selectInlineRyugiArtifact(preview, !opened) })
+				OnClick(func() { a.selectInlineArtideckArtifact(preview, !opened) })
 			if touchHover(c, btn) {
 				btn.Background(p.Hover)
 			}
@@ -463,9 +473,9 @@ func (a *app) renderInlineRyugiArtifact(
 				ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
 					disclosureIcon.actionView(c, tones.Secondary).Shrink(0)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, a.resolvedInlineRyugiTitle(preview)).FontSize(13).FontWeight(600).
+						ui.Text(c, a.resolvedInlineArtideckTitle(preview)).FontSize(13).FontWeight(600).
 							TextColor(p.Text).SingleLine().Ellipsis("…")
-						meta := "Ryugi · " + kind
+						meta := "Artideck · " + kind
 						if statusLabel != "" {
 							meta += " · " + statusLabel
 						}
@@ -475,11 +485,15 @@ func (a *app) renderInlineRyugiArtifact(
 			})
 			if page != nil {
 				if !page.hosted() {
-					a.renderRyugiHeaderButton(c, p, keyBase+"-refresh", tx.RpBrowserReload(), refreshIcon, actionSize,
-						page.surface.BrowserRefreshing, func() { a.reloadRightPanelBrowser(page.surface) })
+					a.renderArtideckHeaderButton(c, p, artideckHeaderButton{
+						key: keyBase + "-refresh", label: tx.RpBrowserReload(), icon: refreshIcon, size: actionSize,
+						disabled: page.surface.BrowserRefreshing, click: func() { a.reloadRightPanelBrowser(page.surface) },
+					})
 				}
-				a.renderRyugiHeaderButton(c, p, keyBase+"-larger", tx.ExtArtifactOpenLargerPreview(), zoomIcon, actionSize,
-					false, func() { a.presentInlineRyugiPreview(blockID, page) })
+				a.renderArtideckHeaderButton(c, p, artideckHeaderButton{
+					key: keyBase + "-larger", label: tx.ExtArtifactOpenLargerPreview(), icon: zoomIcon, size: actionSize,
+					click: func() { a.presentInlineArtideckPreview(blockID, page) },
+				})
 			}
 		})
 		if summary := strings.TrimSpace(card.Summary); summary != "" {
@@ -489,7 +503,7 @@ func (a *app) renderInlineRyugiArtifact(
 		if page == nil || page.hosted() || page.surface.ExtensionPreview.anchorBlockID != blockID {
 			return
 		}
-		height, minH, maxH := a.inlineRyugiPreviewHeight(c, blockID, page, headerHeight, touch)
+		height, minH, maxH := a.inlineArtideckPreviewHeight(c, blockID, page, headerHeight, touch)
 		resizable := !touch && page.surface.BrowserErr == ""
 		bodyPadBottom := float32(5)
 		if resizable {
@@ -538,8 +552,8 @@ func (a *app) renderInlineRyugiArtifact(
 	})
 }
 
-func (a *app) inlineRyugiPreviewHeight(
-	c *ui.Context, blockID string, page *inlineRyugiPreview, headerHeight float32, touch bool,
+func (a *app) inlineArtideckPreviewHeight(
+	c *ui.Context, blockID string, page *inlineArtideckPreview, headerHeight float32, touch bool,
 ) (height, minH, maxH float32) {
 	if page != nil && page.surface != nil && page.surface.BrowserErr != "" {
 		return 102, 102, 102
@@ -580,43 +594,51 @@ func (a *app) inlineRyugiPreviewHeight(
 	return autoH, minH, maxH
 }
 
-func (a *app) renderRyugiHeaderButton(c *ui.Context, p uiPalette, key, label string, icon iconRef, size float32, disabled bool, click func()) {
-	b := ui.ButtonBase(c.Key(key)).Size(size, size).Shrink(0).Radius(8).Center().
-		Label(label).Tooltip(label).Disabled(disabled)
+type artideckHeaderButton struct {
+	key, label string
+	icon       iconRef
+	size       float32
+	disabled   bool
+	click      func()
+}
+
+func (a *app) renderArtideckHeaderButton(c *ui.Context, p uiPalette, btn artideckHeaderButton) {
+	b := ui.ButtonBase(c.Key(btn.key)).Size(btn.size, btn.size).Shrink(0).Radius(8).Center().
+		Label(btn.label).Tooltip(btn.label).Disabled(btn.disabled)
 	if touchHover(c, b) {
 		b.Background(p.Hover)
 	}
-	b.Children(func() { icon.actionView(c, p.Muted) })
-	b.OnClick(click)
+	b.Children(func() { btn.icon.actionView(c, p.Muted) })
+	b.OnClick(btn.click)
 }
 
 func (a *app) renderExtensionPage(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, s *rightPanelSurface, rounded bool) {
 	needsLoad := s.BrowserURL == "" || (a.winLifecycle.runtimeReady && (s.BrowserView == nil || s.BrowserView.IsDestroyed()))
-	if page := s.InlineRyugi; page != nil && !c.WindowHidden() && needsLoad && s.BrowserErr == "" &&
-		!s.BrowserRefreshing && a.inlineRyugiCanFinish(page, s.ExtensionPreview) {
+	if page := s.InlineArtideck; page != nil && !c.WindowHidden() && needsLoad && s.BrowserErr == "" &&
+		!s.BrowserRefreshing && a.inlineArtideckCanFinish(page, s.ExtensionPreview) {
 		a.loadExtensionArtifactPreview(s.ExtensionPreview, s)
 	}
 	switch {
 	case s.BrowserErr != "":
-		ui.Column(c.Key("ryugi-page-error")).Grow(1).FillWidth().Center().Padding(7, 12).Gap(6).Children(func() {
+		ui.Column(c.Key("artideck-page-error")).Grow(1).FillWidth().Center().Padding(7, 12).Gap(6).Children(func() {
 			ui.Text(c, s.BrowserErr).FontSize(12).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
 			retry := tx.UpdatesActionRetry()
 			ht := float32(25)
 			if !a.isDesktopPlatform() || a.useTouchUI(c) {
 				ht = 44
 			}
-			b := ui.ButtonBase(c.Key("ryugi-page-retry")).MinHeight(ht).Padding(0, 12).
+			b := ui.ButtonBase(c.Key("artideck-page-retry")).MinHeight(ht).Padding(0, 12).
 				Radius(8).Center().Background(p.Canvas).Border(0.5, p.Border).Label(retry).
 				OnClick(func() { a.reloadRightPanelBrowser(s) })
 			b.Children(func() { ui.Text(c, retry).FontSize(12).TextColor(p.Text) })
 		})
 	case s.BrowserView != nil && !s.BrowserView.IsDestroyed():
-		web := ui.WebView(c.Key("ryugi-page-view"), s.BrowserView).Grow(1).FillWidth().MinHeight(0)
+		web := ui.WebView(c.Key("artideck-page-view"), s.BrowserView).Grow(1).FillWidth().MinHeight(0)
 		if rounded {
 			web.Radius(8).Clip()
 		}
 	case s.BrowserRefreshing:
-		ui.Column(c.Key("ryugi-page-loading")).Grow(1).FillWidth().Center().Gap(8).Children(func() {
+		ui.Column(c.Key("artideck-page-loading")).Grow(1).FillWidth().Center().Gap(8).Children(func() {
 			renderPixelOrbitSpinner(c, 18, t.Dark, p, a.agentMotionDisabled(c))
 			ui.Text(c, tx.ExtArtifactLoadingPreview()).FontSize(12).TextColor(p.Muted)
 		})

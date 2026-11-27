@@ -92,7 +92,7 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 	// VIDEO 1: Long Chat Scroll + Wide Code/Table Horizontal Pan + 28-Session Sidebar Scroll
 	// =========================================================================
 	t.Run("01_16pro_long_chat_sidebar_scroll", func(t *testing.T) {
-		a, _, _, blk, _ := seed16ProLongContentApp(t)
+		a, _, sess, blk, _ := seed16ProLongContentApp(t)
 		prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 		tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
 		rec := startMobileVideo(t, tt, filepath.Join(dir, "01_16pro_long_chat_sidebar_scroll.mp4"), 393, 852, 2, true)
@@ -129,11 +129,19 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		rec.tapAccess("Kong", 18)
 		t.Logf("[01] After tapping Kong brand header to scroll-to-top: listScrollY=%.1f", a.agent.sidebarShelves.sidebarListScroll.Y)
 
-		// 5. Tap session card to push back into Thread cleanly.
+		// 5. Tap session card at top of list to push back into Thread cleanly.
 		if a.compactNavA.phoneOnSessionList {
-			rec.tapAccess("Adaptive Layout Thread", 18)
+			if _, ok := tt.Access("Session #28 — Long List & Scroll Audit"); ok {
+				rec.tapAccess("Session #28 — Long List & Scroll Audit", 18)
+			} else {
+				rec.tapAccess("Adaptive Layout Thread", 18)
+			}
 		}
 		t.Logf("[01] After tapping session card to return to Thread: onSessionList=%v", a.compactNavA.phoneOnSessionList)
+		if blk.SessionID != sess.ID {
+			a.switchBlockSession(blk, sess.ID)
+			rec.hold(8)
+		}
 
 		// 6. Tap Jump-to-Latest to glide back to bottom of long chat.
 		rec.tapAccess(a.msg().AgentJumpToLatest(), 18)
@@ -320,13 +328,13 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		rec.hold(12)
 		rec.drag(196, 680, 196, 260, 10, 12) // scroll category list to bottom
 		rec.drag(196, 280, 196, 680, 10, 8)  // scroll back up
-		rec.tapAccess(tx.CatInterface(), 14)
+		rec.tapAccess(tx.CatAppearance(), 14)
 		for range 3 {
 			rec.drag(196, 680, 196, 240, 10, 8)
 		}
 		rec.hold(14)
-		// Tap Interface header title to smoothly scroll back to top!
-		rec.tapAccess(tx.CatInterface(), 18)
+		// Tap Appearance header title to smoothly scroll back to top!
+		rec.tapAccess(tx.CatAppearance(), 18)
 		t.Logf("[03] Settings after tap-title scroll-to-top: detailScrollY=%.1f", a.settings.detailScroll.Y)
 		// Left-edge swipe back to categories.
 		rec.drag(14, 420, 300, 422, 12, 12)

@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/mobilevoice"
 )
 
 type mobileVideoRecorder struct {
@@ -538,7 +539,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		// 1. Settings category list -> Interface detail -> scroll -> left-edge swipe back -> Devices -> Add Host modal -> close.
 		a.openSettings()
 		rec.hold(20)
-		rec.tapAccess(tx.CatInterface(), 18)
+		rec.tapAccess(tx.CatAppearance(), 18)
 		rec.drag(196, 620, 196, 300, 14, 12)
 		rec.drag(12, 420, 290, 420, 14, 16)
 		rec.tapAccess(tx.CatDevices(), 18)
@@ -660,7 +661,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		// Open Settings -> Interface in Light Chinese on iPhone SE.
 		a.openSettings()
 		rec.hold(18)
-		rec.tapAccess(a.msg().CatInterface(), 22)
+		rec.tapAccess(a.msg().CatAppearance(), 22)
 		rec.drag(188, 520, 188, 220, 12, 18)
 		a.settings.inWindowOpen = false
 		rec.hold(8)
@@ -686,6 +687,88 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.hold(20)
 		a.openRightPanelSurface(blk.ID, rpKindFile, samplePath)
 		rec.hold(22)
+	})
+
+	// =========================================================================
+	// VIDEO 8: Phone Session List Swipe + New Session Cosmos (Dark/Light) + Approval Deck + Voice Pill
+	// =========================================================================
+	t.Run("08_iphone_newsession_voice_swipe_approvals", func(t *testing.T) {
+		a, _, sess, blk, sv := seedRichMobileApp(t, "en")
+		tx := a.msg()
+		prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
+		tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
+		rec := startMobileVideo(t, tt, filepath.Join(dir, "08_iphone_newsession_voice_swipe_approvals.mp4"), 393, 852, 2, true)
+		defer rec.close()
+		rec.setInsets(59, 0, 34, 0)
+
+		// 1. Start on standalone Phone Session List: partial swipe left to inspect Archive + Settle labels, then tap back closed.
+		a.compactNavA.phoneOnSessionList = true
+		rec.hold(16)
+		if rowNode, ok := tt.Access("Mobile Gesture & Sheet Polish"); ok {
+			ry := rowNode.Bounds.Y + rowNode.Bounds.H*0.5
+			rec.drag(330, ry, 180, ry, 14, 22)
+			rec.tapAt(60, ry, 14)
+		}
+
+		// 2. Tap New Chat button -> inspect New Session Cosmos in Dark & Light modes!
+		rec.tapAccess(tx.SidebarNewChat(), 22)
+		a.prefs.Interface.Scheme = 1
+		tt.SetDark(false)
+		rec.dark = false
+		rec.hold(22)
+		a.prefs.Interface.Scheme = 2
+		tt.SetDark(true)
+		rec.dark = true
+		rec.hold(14)
+
+		// 3. Switch back to active session & show User-Input Question Deck + Command Approval Deck above docked composer!
+		a.compactNavA.phoneOnSessionList = false
+		a.switchBlockSession(blk, sess.ID)
+		rec.hold(12)
+		sv.pendingRequests = []agentsvc.PendingRequest{{
+			ID:   "req-q1",
+			Kind: agentsvc.PendingRequestUserInput,
+			Questions: []agentsvc.PendingQuestion{{
+				ID:       "q-mobile",
+				Header:   "Mobile Layout",
+				Question: "Which mobile composer behavior do you prefer while reading long threads?",
+				Options: []agentsvc.PendingQuestionOption{
+					{Label: "(Recommended) Compact resting capsule", Description: "Auto-collapses toolbar until focused"},
+					{Label: "Always expanded card", Description: "Keeps attachment and voice controls visible"},
+				},
+			}},
+		}}
+		sv.contentSeq++
+		rec.hold(26)
+
+		sv.pendingRequests = []agentsvc.PendingRequest{{
+			ID:      "req-cmd1",
+			Kind:    agentsvc.PendingRequestCommandExecution,
+			Command: "./script/test.sh . && ./script/build-creation-bundle.sh --out build/darwin-arm64/Kong.app",
+			Cwd:     "/Users/dev/Kong",
+		}}
+		sv.contentSeq++
+		rec.hold(26)
+		sv.pendingRequests = nil
+		sv.contentSeq++
+		rec.hold(10)
+
+		// 4. Activate Mobile Voice Dictation live waveform inside composer, then return to Session List to inspect Global Floating Voice Pill!
+		okSvc := newReadyFakeMobileVoiceService("Polished mobile layout and gestures")
+		okSvc.prepLocale = "en-US"
+		a.agent.mediaModals.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
+			return okSvc, nil
+		}
+		a.agentStartVoiceDictation(blk.ID)
+		rec.hold(24)
+
+		// Navigate back to Session List while voice dictation stays active -> Right-edge Global Floating Voice Pill appears!
+		a.returnToPhoneSessionList(nil)
+		rec.hold(20)
+		rec.tapAccess(tx.MobileVoiceExpandPill(), 24)
+		rec.tapAccess(tx.MobileVoiceCollapsePill(), 16)
+		a.agentCancelVoiceDictation(blk.ID)
+		rec.hold(10)
 	})
 }
 

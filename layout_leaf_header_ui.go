@@ -346,19 +346,33 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 					})
 				} else {
 					pv := a.agent.ensurePaneView(blk.ID)
-					sel := ui.SelectBase(c, &pv.projectPickerVal)
-					crumb := sel.Trigger
-					crumb.Height(workspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(5).AlignItems(ui.Center).Shrink(1).MinWidth(0).
+					open := ui.Local(c.Root(), agentBottomSheetOpenKey{"hdr-project-sheet", &pv.projectPickerVal}, func() bool { return false })
+					crumb := ui.ButtonBase(c.Key("hdr-proj-crumb-"+blk.ID)).
+						Height(workspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(5).
+						AlignItems(ui.Center).Shrink(1).MinWidth(0).
+						Role(ui.RolePopUpButton).
 						Label(tx.AgentHeaderProjectCrumb(a.projectDisplayName(tx, proj))).
 						Tooltip(displayHomePath(proj.RootPath))
 					if crumb.Pressed() {
 						crumb.Background(p.Pressed)
-					} else if touchHover(c, crumb) {
+					} else if *open || touchHover(c, crumb) {
 						crumb.Background(p.Hover)
 					}
 					applyTouchPressScale(c, crumb, 0.96, a.agentMotionDisabled(c))
 					crumb.Children(crumbChildren)
-					a.populateAgentProjectPopup(c, sel, t, p, a.agentChatTones(t, p), tx, proj.ID)
+					crumb.OnClick(func() {
+						a.touchHapticSelection(c)
+						*open = !*open
+					})
+					a.renderAgentProjectPickerPopover(c, t, p, a.agentChatTones(t, p), tx, crumb, agentProjectPickerProps{
+						keyID:         "hdr-proj-sheet-" + blk.ID,
+						sheetTitle:    tx.PaletteSectionProjects(),
+						selected:      &pv.projectPickerVal,
+						open:          open,
+						currentProjID: proj.ID,
+						attachFrom:    ui.AnchorBottomStart,
+						attachTo:      ui.AnchorTopStart,
+					})
 				}
 				if showName {
 					ui.Text(c, "/").FontSize(m.FontSize).TextColor(p.Tertiary).SingleLine().Shrink(0)

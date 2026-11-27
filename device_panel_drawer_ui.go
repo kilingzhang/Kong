@@ -333,12 +333,9 @@ func (a *app) detachSurfaceDeviceView(s *rightPanelSurface) {
 	}
 }
 
-func (a *app) renderDeviceToolsDrawer(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
-	tx locales.Messages, activeSurf *rightPanelSurface, sid string,
-	target deviceTargetRef, detail *devicesvc.DeviceDetail, fgApp *devicesvc.ForegroundApp,
-	st *serverDeviceClientState,
-) {
+func (a *app) renderDeviceToolsDrawer(c *ui.Context, args devicePanelArgs) {
+	t, p, tones, surf, tx, activeSurf, sid, target, detail, fgApp, st :=
+		args.t, args.p, args.tones, args.surf, args.tx, args.activeSurf, args.sid, args.target, args.detail, args.fgApp, args.st
 	devKey := target.HostID + "\x00" + target.DeviceID
 	dc := &deviceToolsDrawerCtx{
 		t: t, p: p, tones: tones, surf: surf, tx: tx,

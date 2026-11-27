@@ -9,304 +9,273 @@ import (
 	"time"
 )
 
-func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
-	st := a.remoteDesktopState()
-	if st.phase != remoteDesktopStreaming || st.stream == nil {
+func (a *app) remoteDesktopInputZoom(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
+	if view.W <= 0 || view.H <= 0 || ev.Scale <= 0 {
 		return false
 	}
-	controlling := st.leaseID != ""
-	displayID := st.target.DisplayID
-	zoom := st.zoom
-	if zoom < 1 {
-		zoom = 1
+	nextZoom := zoom * float64(ev.Scale)
+	if nextZoom < 1 {
+		nextZoom = 1
+	} else if nextZoom > 4 {
+		nextZoom = 4
 	}
+	cx, cy := float64(view.W)/2, float64(view.H)/2
+	relX, relY := (float64(ev.X)-cx)/float64(view.W), (float64(ev.Y)-cy)/float64(view.H)
+	ratio := nextZoom / zoom
+	a.remoteDesktopSetViewport(nextZoom, relX-(relX-st.softKB.panX)*ratio, relY-(relY-st.softKB.panY)*ratio)
+	a.invalidateAllWindows()
+	return true
+}
 
-	switch ev.Kind {
-	case ui.InputZoom:
-		if view.W <= 0 || view.H <= 0 || ev.Scale <= 0 {
-			return false
+func (a *app) remoteDesktopInputPointerDown(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
+	if st.leaseID == "" || st.target.Kind != "display" {
+		return false
+	}
+	displayID := st.target.DisplayID
+	if st.cursorClip.trackpadMode {
+		st.leaseInput.pressActive = true
+		st.leaseInput.pressTouch = true
+		st.leaseInput.pressX, st.leaseInput.pressY = ev.X, ev.Y
+		st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
+		st.leaseInput.pressAt = ev.Time
+		st.leaseInput.pressDragged = false
+		if !ev.Time.IsZero() && !st.leaseInput.lastTapAt.IsZero() && ev.Time.Sub(st.leaseInput.lastTapAt) <= 300*time.Millisecond {
+			st.leaseInput.trackpadDrag = true
+			st.leaseInput.lastClickAt = time.Now()
+			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+				Kind: "mouse_down", DisplayID: displayID,
+				X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: "left", Clicks: 1,
+				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
+			}})
+			a.invalidateAllWindows()
 		}
-		nextZoom := zoom * float64(ev.Scale)
-		if nextZoom < 1 {
-			nextZoom = 1
-		} else if nextZoom > 4 {
-			nextZoom = 4
-		}
-		cx := float64(view.W) / 2
-		cy := float64(view.H) / 2
-		relX := (float64(ev.X) - cx) / float64(view.W)
-		relY := (float64(ev.Y) - cy) / float64(view.H)
-		ratio := nextZoom / zoom
-		nextPanX := relX - (relX-st.softKB.panX)*ratio
-		nextPanY := relY - (relY-st.softKB.panY)*ratio
-		a.remoteDesktopSetViewport(nextZoom, nextPanX, nextPanY)
-		a.invalidateAllWindows()
 		return true
+	}
+	if ev.Button < 0 || ev.Button > 2 {
+		return false
+	}
+	x, y, ok := remoteDesktopNormalizedPointWithViewport(ev.X, ev.Y, rdViewportTransform{view: view, frameW: st.decoder.frameW, frameH: st.decoder.frameH, zoom: zoom, panX: st.softKB.panX, panY: st.softKB.panY})
+	if !ok {
+		return false
+	}
+	btn := remoteDesktopButtonName(ev.Button)
+	clicks := max(1, ev.Clicks)
+	st.leaseInput.pressActive = true
+	st.leaseInput.pressButton = btn
+	st.leaseInput.pressClicks = clicks
+	st.leaseInput.pressTouch = ev.Pointer == ui.PointerTouch
+	st.leaseInput.pressX, st.leaseInput.pressY = ev.X, ev.Y
+	st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
+	st.leaseInput.pressNX, st.leaseInput.pressNY = x, y
+	st.cursorClip.cursorNX, st.cursorClip.cursorNY = x, y
+	st.leaseInput.pressAt = ev.Time
+	st.leaseInput.pressDragged = false
+	if !st.leaseInput.pressTouch {
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+			Kind: "mouse_down", DisplayID: displayID, X: x, Y: y, Button: btn, Clicks: clicks,
+			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
+		}})
+	}
+	return true
+}
 
-	case ui.InputPointerDown:
-		if !controlling || st.target.Kind != "display" {
+func (a *app) remoteDesktopInputPointerMove(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
+	if st.leaseID == "" || st.target.Kind != "display" {
+		return false
+	}
+	displayID := st.target.DisplayID
+	if st.cursorClip.trackpadMode {
+		if !st.leaseInput.pressActive {
 			return false
 		}
-		if st.cursorClip.trackpadMode {
-			st.leaseInput.pressActive = true
-			st.leaseInput.pressTouch = true
-			st.leaseInput.pressX, st.leaseInput.pressY = ev.X, ev.Y
-			st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
-			st.leaseInput.pressAt = ev.Time
-			st.leaseInput.pressDragged = false
-			if !ev.Time.IsZero() && !st.leaseInput.lastTapAt.IsZero() && ev.Time.Sub(st.leaseInput.lastTapAt) <= 300*time.Millisecond {
-				st.leaseInput.trackpadDrag = true
-				st.leaseInput.lastClickAt = time.Now()
-				a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-					Kind: "mouse_down", DisplayID: displayID,
-					X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: "left", Clicks: 1,
-					Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
-				}})
-				a.invalidateAllWindows()
-			}
+		dx, dy := float64(ev.X-st.leaseInput.lastDragX), float64(ev.Y-st.leaseInput.lastDragY)
+		st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
+		if !st.leaseInput.pressDragged && (absF(ev.X-st.leaseInput.pressX) > remoteDesktopPressSlop || absF(ev.Y-st.leaseInput.pressY) > remoteDesktopPressSlop) {
+			st.leaseInput.pressDragged = true
+		}
+		if !st.leaseInput.pressDragged || view.W <= 0 || view.H <= 0 {
 			return true
 		}
-		if ev.Button < 0 || ev.Button > 2 {
+		speed := absF(float32(dx)) + absF(float32(dy))
+		gain := 1.25
+		if speed > 14 {
+			gain = 1.95
+		} else if speed > 6 {
+			gain = 1.55
+		}
+		accel := gain / zoom
+		st.cursorClip.cursorNX = remoteDesktopClamp01(st.cursorClip.cursorNX + (dx/float64(view.W))*accel)
+		st.cursorClip.cursorNY = remoteDesktopClamp01(st.cursorClip.cursorNY + (dy/float64(view.H))*accel)
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+			Kind: "mouse_move", DisplayID: displayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY,
+			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
+		}})
+		a.invalidateAllWindows()
+		return true
+	}
+	if !st.leaseInput.pressActive {
+		if ev.Pointer == ui.PointerTouch {
 			return false
 		}
-		x, y, ok := remoteDesktopNormalizedPointWithViewport(ev.X, ev.Y, view, st.decoder.frameW, st.decoder.frameH, zoom, st.softKB.panX, st.softKB.panY)
+		now := time.Now()
+		if now.Sub(st.cursorClip.lastHoverAt) < 16*time.Millisecond {
+			return true
+		}
+		x, y, ok := remoteDesktopNormalizedPointWithViewport(ev.X, ev.Y, rdViewportTransform{view: view, frameW: st.decoder.frameW, frameH: st.decoder.frameH, zoom: zoom, panX: st.softKB.panX, panY: st.softKB.panY})
 		if !ok {
 			return false
 		}
-		btn := remoteDesktopButtonName(ev.Button)
-		clicks := ev.Clicks
-		if clicks < 1 {
-			clicks = 1
-		}
-		st.leaseInput.pressActive = true
-		st.leaseInput.pressButton = btn
-		st.leaseInput.pressClicks = clicks
-		st.leaseInput.pressTouch = ev.Pointer == ui.PointerTouch
-		st.leaseInput.pressX, st.leaseInput.pressY = ev.X, ev.Y
-		st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
-		st.leaseInput.pressNX, st.leaseInput.pressNY = x, y
+		st.cursorClip.lastHoverAt = now
 		st.cursorClip.cursorNX, st.cursorClip.cursorNY = x, y
-		st.leaseInput.pressAt = ev.Time
-		st.leaseInput.pressDragged = false
-		if !st.leaseInput.pressTouch {
-			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-				Kind: "mouse_down", DisplayID: displayID,
-				X: x, Y: y, Button: btn, Clicks: clicks,
-				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
-			}})
-		}
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+			Kind: "mouse_move", DisplayID: displayID, X: x, Y: y,
+			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
+		}})
 		return true
-
-	case ui.InputPointerMove:
-		if !controlling || st.target.Kind != "display" {
-			return false
-		}
-		if st.cursorClip.trackpadMode {
-			if !st.leaseInput.pressActive {
-				return false
-			}
-			dx := float64(ev.X - st.leaseInput.lastDragX)
-			dy := float64(ev.Y - st.leaseInput.lastDragY)
-			st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
-			if !st.leaseInput.pressDragged && (absF(ev.X-st.leaseInput.pressX) > remoteDesktopPressSlop || absF(ev.Y-st.leaseInput.pressY) > remoteDesktopPressSlop) {
-				st.leaseInput.pressDragged = true
-			}
-			if !st.leaseInput.pressDragged || view.W <= 0 || view.H <= 0 {
+	}
+	if st.leaseInput.pressTouch {
+		deltaX, deltaY := ev.X-st.leaseInput.pressX, ev.Y-st.leaseInput.pressY
+		stepDX, stepDY := float64(ev.X-st.leaseInput.lastDragX), float64(ev.Y-st.leaseInput.lastDragY)
+		st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
+		isAppTouch := a.remoteDesktopIsAppMode(st) && !st.cursorClip.trackpadMode
+		if !st.leaseInput.pressDragged && (absF(deltaX) > remoteDesktopPressSlop || absF(deltaY) > remoteDesktopPressSlop) {
+			st.leaseInput.pressDragged = true
+			heldLong := !ev.Time.IsZero() && !st.leaseInput.pressAt.IsZero() && ev.Time.Sub(st.leaseInput.pressAt) >= 500*time.Millisecond
+			if isAppTouch && !heldLong {
+				st.appStage.pressAppScroll = true
+				a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{
+					{Kind: "scroll", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, DeltaX: 0, DeltaY: 0, Precise: true, ScrollPhase: "began"},
+					{Kind: "scroll", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, DeltaX: stepDX, DeltaY: stepDY, Precise: true, ScrollPhase: "changed"},
+				})
 				return true
 			}
-			// Gentle macOS-like acceleration curve so slow moves are pixel-accurate
-			// and fast flicks cross the full Retina screen in one swipe.
-			speed := absF(float32(dx)) + absF(float32(dy))
-			gain := 1.25
-			if speed > 14 {
-				gain = 1.95
-			} else if speed > 6 {
-				gain = 1.55
-			}
-			accel := gain / zoom
-			st.cursorClip.cursorNX = remoteDesktopClamp01(st.cursorClip.cursorNX + (dx/float64(view.W))*accel)
-			st.cursorClip.cursorNY = remoteDesktopClamp01(st.cursorClip.cursorNY + (dy/float64(view.H))*accel)
+			st.appStage.pressAppScroll = false
 			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-				Kind: "mouse_move", DisplayID: displayID,
-				X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY,
-				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
+				Kind: "mouse_down", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY,
+				Button: "left", Clicks: 1, Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 			}})
-			a.invalidateAllWindows()
-			return true
 		}
-		if !st.leaseInput.pressActive {
-			if ev.Pointer == ui.PointerTouch {
-				return false
-			}
-			now := time.Now()
-			if now.Sub(st.cursorClip.lastHoverAt) < 16*time.Millisecond {
-				return true
-			}
-			x, y, ok := remoteDesktopNormalizedPointWithViewport(ev.X, ev.Y, view, st.decoder.frameW, st.decoder.frameH, zoom, st.softKB.panX, st.softKB.panY)
-			if !ok {
-				return false
-			}
-			st.cursorClip.lastHoverAt = now
-			st.cursorClip.cursorNX, st.cursorClip.cursorNY = x, y
-			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-				Kind: "mouse_move", DisplayID: displayID, X: x, Y: y,
-				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
-			}})
-			return true
-		}
-		if st.leaseInput.pressTouch {
-			deltaX := ev.X - st.leaseInput.pressX
-			deltaY := ev.Y - st.leaseInput.pressY
-			stepDX := float64(ev.X - st.leaseInput.lastDragX)
-			stepDY := float64(ev.Y - st.leaseInput.lastDragY)
-			st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
-			isAppTouch := a.remoteDesktopIsAppMode(st) && !st.cursorClip.trackpadMode
-			if !st.leaseInput.pressDragged && (absF(deltaX) > remoteDesktopPressSlop || absF(deltaY) > remoteDesktopPressSlop) {
-				st.leaseInput.pressDragged = true
-				heldLong := !ev.Time.IsZero() && !st.leaseInput.pressAt.IsZero() && ev.Time.Sub(st.leaseInput.pressAt) >= 500*time.Millisecond
-				if isAppTouch && !heldLong {
-					// Snug TouchTranslator fallback: single-finger swipe in App Mode scrolls
-					// smoothly at touchdown origin; holding >=0.5s before dragging selects text.
-					st.appStage.pressAppScroll = true
-					a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{
-						{Kind: "scroll", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, DeltaX: 0, DeltaY: 0, Precise: true, ScrollPhase: "began"},
-						{Kind: "scroll", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, DeltaX: stepDX, DeltaY: stepDY, Precise: true, ScrollPhase: "changed"},
-					})
-					return true
-				}
-				st.appStage.pressAppScroll = false
-				a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-					Kind: "mouse_down", DisplayID: displayID,
-					X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, Button: "left", Clicks: 1,
-					Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
-				}})
-			}
-			if st.leaseInput.pressDragged {
-				if st.appStage.pressAppScroll {
-					if stepDX != 0 || stepDY != 0 {
-						a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-							Kind: "scroll", DisplayID: displayID,
-							X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY,
-							DeltaX: stepDX, DeltaY: stepDY,
-							Precise: true, ScrollPhase: "changed",
-						}})
-					}
-					return true
-				}
-				if x, y, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, view, st.decoder.frameW, st.decoder.frameH, zoom, st.softKB.panX, st.softKB.panY); ok {
-					st.cursorClip.cursorNX, st.cursorClip.cursorNY = x, y
+		if st.leaseInput.pressDragged {
+			if st.appStage.pressAppScroll {
+				if stepDX != 0 || stepDY != 0 {
 					a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-						Kind: "mouse_move", DisplayID: displayID, X: x, Y: y,
-						Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
+						Kind: "scroll", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY,
+						DeltaX: stepDX, DeltaY: stepDY, Precise: true, ScrollPhase: "changed",
 					}})
 				}
+				return true
 			}
-			return true
-		}
-		if x, y, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, view, st.decoder.frameW, st.decoder.frameH, zoom, st.softKB.panX, st.softKB.panY); ok {
-			st.cursorClip.cursorNX, st.cursorClip.cursorNY = x, y
-			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-				Kind: "mouse_move", DisplayID: displayID, X: x, Y: y,
-				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
-			}})
-		}
-		return true
-
-	case ui.InputPointerUp:
-		if !controlling || !st.leaseInput.pressActive {
-			return false
-		}
-		st.leaseInput.pressActive = false
-		if st.cursorClip.trackpadMode {
-			if st.leaseInput.trackpadDrag {
-				st.leaseInput.trackpadDrag = false
+			vp := rdViewportTransform{view: view, frameW: st.decoder.frameW, frameH: st.decoder.frameH, zoom: zoom, panX: st.softKB.panX, panY: st.softKB.panY}
+			if x, y, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, vp); ok {
+				st.cursorClip.cursorNX, st.cursorClip.cursorNY = x, y
 				a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-					Kind: "mouse_up", DisplayID: displayID,
-					X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: "left", Clicks: 1,
+					Kind: "mouse_move", DisplayID: displayID, X: x, Y: y,
 					Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 				}})
-				return true
 			}
-			if st.leaseInput.pressDragged {
-				st.leaseInput.pressDragged = false
-				return true
-			}
-			button := "left"
-			if !ev.Time.IsZero() && ev.Time.Sub(st.leaseInput.pressAt) >= remoteDesktopLongPress {
-				button = "right"
-			}
-			st.leaseInput.lastTapAt = ev.Time
-			st.leaseInput.lastClickAt = time.Now()
-			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{
-				{Kind: "mouse_down", DisplayID: displayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: button, Clicks: 1,
-					Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
-				{Kind: "mouse_up", DisplayID: displayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: button, Clicks: 1,
-					Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
-			})
-			a.invalidateAllWindows()
-			return true
 		}
-		if !st.leaseInput.pressTouch {
-			x, y := st.leaseInput.pressNX, st.leaseInput.pressNY
-			if px, py, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, view, st.decoder.frameW, st.decoder.frameH, zoom, st.softKB.panX, st.softKB.panY); ok {
-				x, y = px, py
-			}
-			btn := st.leaseInput.pressButton
-			if btn == "" {
-				btn = "left"
-			}
-			clicks := st.leaseInput.pressClicks
-			if clicks < 1 {
-				clicks = 1
-			}
+		return true
+	}
+	vp := rdViewportTransform{view: view, frameW: st.decoder.frameW, frameH: st.decoder.frameH, zoom: zoom, panX: st.softKB.panX, panY: st.softKB.panY}
+	if x, y, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, vp); ok {
+		st.cursorClip.cursorNX, st.cursorClip.cursorNY = x, y
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+			Kind: "mouse_move", DisplayID: displayID, X: x, Y: y,
+			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
+		}})
+	}
+	return true
+}
+
+func (a *app) remoteDesktopInputPointerUp(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
+	if st.leaseID == "" || !st.leaseInput.pressActive {
+		return false
+	}
+	displayID := st.target.DisplayID
+	st.leaseInput.pressActive = false
+	if st.cursorClip.trackpadMode {
+		if st.leaseInput.trackpadDrag {
+			st.leaseInput.trackpadDrag = false
 			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-				Kind: "mouse_up", DisplayID: displayID, X: x, Y: y, Button: btn, Clicks: clicks,
-				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
+				Kind: "mouse_up", DisplayID: displayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY,
+				Button: "left", Clicks: 1, Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 			}})
 			return true
 		}
 		if st.leaseInput.pressDragged {
 			st.leaseInput.pressDragged = false
-			if st.appStage.pressAppScroll {
-				st.appStage.pressAppScroll = false
-				a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-					Kind: "scroll", DisplayID: displayID,
-					X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY,
-					DeltaX: 0, DeltaY: 0,
-					Precise: true, ScrollPhase: "ended",
-				}})
-				return true
-			}
-			x, y := st.leaseInput.pressNX, st.leaseInput.pressNY
-			if px, py, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, view, st.decoder.frameW, st.decoder.frameH, zoom, st.softKB.panX, st.softKB.panY); ok {
-				x, y = px, py
-			}
-			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-				Kind: "mouse_up", DisplayID: displayID, X: x, Y: y, Button: "left", Clicks: 1,
-				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
-			}})
 			return true
 		}
 		button := "left"
-		longThreshold := remoteDesktopLongPress
-		if a.remoteDesktopIsAppMode(st) && !st.cursorClip.trackpadMode {
-			longThreshold = 500 * time.Millisecond
-		}
-		if !ev.Time.IsZero() && ev.Time.Sub(st.leaseInput.pressAt) >= longThreshold {
+		if !ev.Time.IsZero() && ev.Time.Sub(st.leaseInput.pressAt) >= remoteDesktopLongPress {
 			button = "right"
 		}
-		clicks := st.leaseInput.pressClicks
-		if clicks < 1 || button == "right" {
-			clicks = 1
-		}
+		st.leaseInput.lastTapAt = ev.Time
+		st.leaseInput.lastClickAt = time.Now()
 		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{
-			{Kind: "mouse_down", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, Button: button, Clicks: clicks,
-				Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
-			{Kind: "mouse_up", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, Button: button, Clicks: clicks,
-				Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
+			{Kind: "mouse_down", DisplayID: displayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: button, Clicks: 1, Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
+			{Kind: "mouse_up", DisplayID: displayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: button, Clicks: 1, Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
 		})
+		a.invalidateAllWindows()
 		return true
+	}
+	vp := rdViewportTransform{view: view, frameW: st.decoder.frameW, frameH: st.decoder.frameH, zoom: zoom, panX: st.softKB.panX, panY: st.softKB.panY}
+	if !st.leaseInput.pressTouch {
+		x, y := st.leaseInput.pressNX, st.leaseInput.pressNY
+		if px, py, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, vp); ok {
+			x, y = px, py
+		}
+		btn := firstNonEmptyString(st.leaseInput.pressButton, "left")
+		clicks := max(1, st.leaseInput.pressClicks)
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+			Kind: "mouse_up", DisplayID: displayID, X: x, Y: y, Button: btn, Clicks: clicks,
+			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
+		}})
+		return true
+	}
+	if st.leaseInput.pressDragged {
+		st.leaseInput.pressDragged = false
+		if st.appStage.pressAppScroll {
+			st.appStage.pressAppScroll = false
+			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+				Kind: "scroll", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY,
+				DeltaX: 0, DeltaY: 0, Precise: true, ScrollPhase: "ended",
+			}})
+			return true
+		}
+		x, y := st.leaseInput.pressNX, st.leaseInput.pressNY
+		if px, py, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, vp); ok {
+			x, y = px, py
+		}
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+			Kind: "mouse_up", DisplayID: displayID, X: x, Y: y, Button: "left", Clicks: 1,
+			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
+		}})
+		return true
+	}
+	button := "left"
+	longThreshold := remoteDesktopLongPress
+	if a.remoteDesktopIsAppMode(st) && !st.cursorClip.trackpadMode {
+		longThreshold = 500 * time.Millisecond
+	}
+	if !ev.Time.IsZero() && ev.Time.Sub(st.leaseInput.pressAt) >= longThreshold {
+		button = "right"
+	}
+	clicks := st.leaseInput.pressClicks
+	if clicks < 1 || button == "right" {
+		clicks = 1
+	}
+	a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{
+		{Kind: "mouse_down", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, Button: button, Clicks: clicks, Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
+		{Kind: "mouse_up", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, Button: button, Clicks: clicks, Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
+	})
+	return true
+}
 
+func (a *app) remoteDesktopInputScrollOrKey(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
+	controlling := st.leaseID != ""
+	displayID := st.target.DisplayID
+	switch ev.Kind {
 	case ui.InputScroll:
 		if !controlling || st.target.Kind != "display" {
 			if zoom > 1.01 && view.W > 0 && view.H > 0 {
@@ -321,7 +290,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 			x, y = st.cursorClip.cursorNX, st.cursorClip.cursorNY
 		} else {
 			var ok bool
-			x, y, ok = remoteDesktopNormalizedPointWithViewport(ev.X, ev.Y, view, st.decoder.frameW, st.decoder.frameH, zoom, st.softKB.panX, st.softKB.panY)
+			x, y, ok = remoteDesktopNormalizedPointWithViewport(ev.X, ev.Y, rdViewportTransform{view: view, frameW: st.decoder.frameW, frameH: st.decoder.frameH, zoom: zoom, panX: st.softKB.panX, panY: st.softKB.panY})
 			if !ok {
 				return false
 			}
@@ -336,7 +305,6 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 		}})
 		return true
-
 	case ui.InputText:
 		if !controlling || st.target.Kind != "display" || ev.Text == "" {
 			return false
@@ -344,11 +312,8 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		if ev.Mods&(ui.Super|ui.Ctrl) != 0 || st.softKB.modifiers["cmd"] || st.softKB.modifiers["ctrl"] {
 			return false
 		}
-		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-			Kind: "text", DisplayID: displayID, Text: ev.Text,
-		}})
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{Kind: "text", DisplayID: displayID, Text: ev.Text}})
 		return true
-
 	case ui.InputKeyDown, ui.InputKeyUp:
 		if !controlling || st.target.Kind != "display" {
 			return false
@@ -372,10 +337,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		if ev.Kind == ui.InputKeyUp {
 			kind = "key_up"
 		}
-		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
-			Kind: kind, DisplayID: displayID, Key: name,
-			Modifiers: mods,
-		}})
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{Kind: kind, DisplayID: displayID, Key: name, Modifiers: mods}})
 		if ev.Kind == ui.InputKeyUp && hasCmd && (name == "c" || name == "x") && !st.cursorClip.clipboardSyncDisabled {
 			go func() {
 				time.Sleep(150 * time.Millisecond)
@@ -385,6 +347,26 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		return true
 	}
 	return false
+}
+
+func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
+	st := a.remoteDesktopState()
+	if st.phase != remoteDesktopStreaming || st.stream == nil {
+		return false
+	}
+	zoom := max(1.0, st.zoom)
+	switch ev.Kind {
+	case ui.InputZoom:
+		return a.remoteDesktopInputZoom(st, ev, view, zoom)
+	case ui.InputPointerDown:
+		return a.remoteDesktopInputPointerDown(st, ev, view, zoom)
+	case ui.InputPointerMove:
+		return a.remoteDesktopInputPointerMove(st, ev, view, zoom)
+	case ui.InputPointerUp:
+		return a.remoteDesktopInputPointerUp(st, ev, view, zoom)
+	default:
+		return a.remoteDesktopInputScrollOrKey(st, ev, view, zoom)
+	}
 }
 
 func absF(v float32) float32 {

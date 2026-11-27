@@ -64,7 +64,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 
 	// 1. Slash menu hides Codex-only /review and /fast, surfaces native Antigravity commands,
 	// and exposes /compact only when the Antigravity server advertises it.
-	items := a.buildAgentComposerPopupItems(blk, pv, proj, true, "gemini-3-pro", "", tx, agentComposerTrigger{kind: "/", query: ""})
+	items := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{blk: blk, pv: pv, proj: proj, hasProj: true, effModel: "gemini-3-pro", tx: tx, trig: agentComposerTrigger{kind: "/", query: ""}})
 	var titles []string
 	compactCount := 0
 	for _, it := range items {
@@ -85,7 +85,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 		t.Fatalf("expected Antigravity native slash commands in menu, got %v", titles)
 	}
 	a.agent.providerStat.antigravity.SlashCommands = []string{"clear", "brainstorm", "/plan-review"}
-	noCompactItems := a.buildAgentComposerPopupItems(blk, pv, proj, true, "gemini-3-pro", "", tx, agentComposerTrigger{kind: "/", query: ""})
+	noCompactItems := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{blk: blk, pv: pv, proj: proj, hasProj: true, effModel: "gemini-3-pro", tx: tx, trig: agentComposerTrigger{kind: "/", query: ""}})
 	for _, it := range noCompactItems {
 		if it.title == "/compact" {
 			t.Fatalf("expected /compact to stay hidden when Antigravity does not advertise it, got %+v", noCompactItems)

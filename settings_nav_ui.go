@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/locales"
 	"runtime"
+	"strconv"
 	"time"
 )
 
@@ -78,13 +79,96 @@ func (a *app) computeSettingsStackNav(c *ui.Context, rootRow ui.Element, stacked
 	return nav, navProgress
 }
 
+type settingsCategoryRowArgs struct {
+	sc          *settingsNavRenderCtx
+	keySuffix   string
+	interactive bool
+	index       int
+	category    settingsCategory
+	rowMinH     float32
+	rowPadX     float32
+	rowRadius   float32
+	iconSz      float32
+}
+
+func (a *app) renderSettingsCategoryRow(c *ui.Context, args settingsCategoryRowArgs) {
+	sc, keySuffix, interactive := args.sc, args.keySuffix, args.interactive
+	index, category := args.index, args.category
+	rowMinH, rowPadX, rowRadius, iconSz := args.rowMinH, args.rowPadX, args.rowRadius, args.iconSz
+	p, m, tx, s, selected, stacked := sc.p, sc.m, sc.tx, sc.s, sc.selected, sc.stacked
+	title := settingsCategoryTitle(tx, category.id)
+	row := ui.ButtonBase(c.Key(category.id+keySuffix)).Label(title).Role(ui.RoleTab).AccessSelected(s.selected == index && !stacked).
+		FillWidth().MinHeight(rowMinH).Padding(6, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center).Justify(ui.Start)
+	if s.selected == index && (!stacked || !s.showCategories) {
+		row.Background(selected)
+	} else if interactive && row.Pressed() {
+		row.Background(p.Pressed)
+	} else if interactive && touchHover(c, row) {
+		row.Background(p.Hover)
+	}
+	if interactive {
+		applyTouchPressScale(c, row, 0.985, a.agentMotionDisabled(c))
+	}
+	row.Children(func() {
+		settingsCategoryIcon(c, category, iconSz)
+		label := ui.Text(c, title).FontSize(m.FontSize).TextColor(p.Text).SingleLine().Grow(1)
+		if s.selected == index && (!stacked || !s.showCategories) {
+			label.FontWeight(600)
+		} else if stacked {
+			label.FontWeight(500)
+		}
+		if category.id == "devices" {
+			targetID := a.effectiveSettingsTarget()
+			dotColor := p.Muted.Alpha(.45)
+			switch {
+			case targetID == localServerID && (a.isDesktopPlatform() || a.hasIngressGatewayTarget()):
+				switch {
+				case a.server.connected:
+					dotColor = p.Success
+				case a.server.connecting:
+					dotColor = p.Warning
+				}
+			case targetID != localServerID:
+				if conn, ok := a.remoteConnSnapshot(targetID); ok && conn.connected {
+					dotColor = p.Success
+				} else if ok && conn.connecting {
+					dotColor = p.Warning
+				}
+			}
+			ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0)
+		}
+		if stacked {
+			forwardIcon.standardView(c, p.Muted.Alpha(0.7))
+		}
+	})
+	if interactive {
+		catID := category.id
+		idx := index
+		row.OnClick(func() {
+			a.touchHapticSelection(c)
+			s.navigate(idx)
+			s.showCategories = false
+			a.shortcutSettingsDidNavigate()
+			a.refreshActiveSettingsTargetData(false)
+			if catID == "agents" {
+				target := a.effectiveSettingsTarget()
+				if a.hasControlBackendFor(target) {
+					a.autoCheckCLIRuntimesForServerAsync(target)
+				}
+			}
+		})
+	}
+}
+
 func (a *app) renderSettingsCategorySidebar(c *ui.Context, sc *settingsNavRenderCtx, keySuffix string, interactive bool) ui.Element {
 	p, m, tx, s := sc.p, sc.m, sc.tx, sc.s
-	sidebar, selected := sc.sidebar, sc.selected
+	sidebar := sc.sidebar
 	inWindow, stacked := sc.inWindow, sc.stacked
-	categoryList := ui.Column(c.Key("settings-sidebar" + keySuffix)).Width(settingsSidebarWidth).Shrink(0).Background(sidebar)
+	categoryList := ui.Column(c.Key("settings-sidebar" + keySuffix)).Shrink(0)
 	if stacked {
-		categoryList.FillWidth()
+		categoryList.FillWidth().Grow(1).Background(sc.contentBg)
+	} else {
+		categoryList.Width(settingsSidebarWidth).Background(sidebar)
 	}
 	if !interactive {
 		categoryList.IgnoreInput(true)
@@ -92,91 +176,71 @@ func (a *app) renderSettingsCategorySidebar(c *ui.Context, sc *settingsNavRender
 	categoryList.Children(func() {
 		a.renderSettingsCategorySearchBox(c, sc, interactive)
 		listPadTop, listPadX, listPadBot := float32(4), float32(10), float32(14)
-		rowPadX, rowRadius := float32(10), float32(8)
+		rowPadX, rowRadius, iconSz := float32(10), float32(8), float32(22)
 		if stacked {
-			listPadTop, listPadX, listPadBot = 4, 8, max(float32(16), a.viewport.SafeBottom+12)
-			rowPadX, rowRadius = 8, 10
+			listPadTop, listPadX, listPadBot = 8, 16, max(float32(20), a.viewport.SafeBottom+14)
+			rowPadX, rowRadius, iconSz = 14, 0, 26
 		}
 		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Padding(listPadTop, listPadX, listPadBot, listPadX).Gap(2).Role(ui.RoleTabList).Label(tx.SettingsCategoriesLabel()).Children(func() {
-				matches := 0
+			colGap := float32(2)
+			if stacked && s.query == "" {
+				colGap = 12
+			}
+			ui.Column(c).FillWidth().Padding(listPadTop, listPadX, listPadBot, listPadX).Gap(colGap).Role(ui.RoleTabList).Label(tx.SettingsCategoriesLabel()).Children(func() {
 				rowMinH := m.SettingsCategoryRow
 				if (inWindow && stacked) || a.useTouchUI(c) {
 					rowMinH = max(rowMinH, 48)
 				}
-
+				type indexedCat struct {
+					idx int
+					cat settingsCategory
+				}
+				var matched []indexedCat
 				for index, category := range settingsCategories {
-					if !s.matches(category, tx) {
-						continue
+					if s.matches(category, tx) {
+						matched = append(matched, indexedCat{idx: index, cat: category})
 					}
-					matches++
-					if category.gapBefore && s.query == "" {
-						ui.Box(c).Height(10)
-					}
-					title := settingsCategoryTitle(tx, category.id)
-					row := ui.ButtonBase(c.Key(category.id+keySuffix)).Label(title).Role(ui.RoleTab).AccessSelected(s.selected == index && !stacked).
-						MinHeight(rowMinH).Padding(6, rowPadX).Radius(rowRadius).Gap(10).AlignItems(ui.Center).Justify(ui.Start)
-					if s.selected == index && (!stacked || !s.showCategories) {
-						row.Background(selected)
-					} else if interactive && row.Pressed() {
-						row.Background(p.Pressed)
-					} else if interactive && touchHover(c, row) {
-						row.Background(p.Hover)
-					}
-					if interactive {
-						applyTouchPressScale(c, row, 0.985, a.agentMotionDisabled(c))
-					}
-					row.Children(func() {
-						settingsCategoryIcon(c, category, 22)
-						label := ui.Text(c, title).FontSize(m.FontSize).TextColor(p.Text).SingleLine().Grow(1)
-						if s.selected == index && (!stacked || !s.showCategories) {
-							label.FontWeight(600)
+				}
+				if len(matched) == 0 {
+					ui.Text(c, tx.SettingsNoMatches()).FontSize(12).TextColor(p.Muted).Padding(12, 4)
+					return
+				}
+				if stacked {
+					var groups [][]indexedCat
+					for _, item := range matched {
+						if len(groups) == 0 || (s.query == "" && item.cat.gapBefore) {
+							groups = append(groups, []indexedCat{item})
+						} else {
+							groups[len(groups)-1] = append(groups[len(groups)-1], item)
 						}
-						if category.id == "devices" {
-							targetID := a.effectiveSettingsTarget()
-							dotColor := p.Muted.Alpha(.45)
-							switch {
-							case targetID == localServerID && (a.isDesktopPlatform() || a.hasIngressGatewayTarget()):
-								switch {
-								case a.server.connected:
-									dotColor = p.Success
-								case a.server.connecting:
-									dotColor = p.Warning
+					}
+					for gi, grp := range groups {
+						grpItems := grp
+						ui.Column(c.Key("settings-cat-grp-"+strconv.Itoa(gi)+keySuffix)).FillWidth().Radius(12).Clip().
+							Background(sc.card).Border(0.5, p.Border.Alpha(0.65)).Children(func() {
+							for ri, item := range grpItems {
+								if ri > 0 {
+									ui.Box(c).Height(0.5).FillWidth().Margin(0, 0, 0, 52).Background(p.Border.Alpha(0.55))
 								}
-							case targetID != localServerID:
-								if conn, ok := a.remoteConnSnapshot(targetID); ok && conn.connected {
-									dotColor = p.Success
-								} else if ok && conn.connecting {
-									dotColor = p.Warning
-								}
-							}
-							ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0)
-						}
-						if stacked {
-							forwardIcon.standardView(c, p.Muted)
-						}
-					})
-					if interactive {
-						catID := category.id
-						idx := index
-						row.OnClick(func() {
-							a.touchHapticSelection(c)
-							s.navigate(idx)
-							s.showCategories = false
-							a.shortcutSettingsDidNavigate()
-							a.refreshActiveSettingsTargetData(false)
-							if catID == "agents" {
-								target := a.effectiveSettingsTarget()
-								if a.hasControlBackendFor(target) {
-									a.autoCheckCLIRuntimesForServerAsync(target)
-								}
+								a.renderSettingsCategoryRow(c, settingsCategoryRowArgs{
+									sc: sc, keySuffix: keySuffix, interactive: interactive,
+									index: item.idx, category: item.cat,
+									rowMinH: rowMinH, rowPadX: rowPadX, rowRadius: rowRadius, iconSz: iconSz,
+								})
 							}
 						})
 					}
+					return
 				}
-
-				if matches == 0 {
-					ui.Text(c, tx.SettingsNoMatches()).FontSize(12).TextColor(p.Muted).Padding(12, 4)
+				for _, item := range matched {
+					if item.cat.gapBefore && s.query == "" {
+						ui.Box(c).Height(10)
+					}
+					a.renderSettingsCategoryRow(c, settingsCategoryRowArgs{
+						sc: sc, keySuffix: keySuffix, interactive: interactive,
+						index: item.idx, category: item.cat,
+						rowMinH: rowMinH, rowPadX: rowPadX, rowRadius: rowRadius, iconSz: iconSz,
+					})
 				}
 			})
 		})

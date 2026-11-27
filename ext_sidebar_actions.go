@@ -8,7 +8,8 @@ import (
 )
 
 var extensionSidebarGlyphs = map[string]iconRef{
-	"ryugi": {svg: uiSVG("ryugi-mark.svg")},
+	"artideck": {svg: uiSVG("artideck-mark.svg")},
+	"ryugi":    {svg: uiSVG("artideck-mark.svg")},
 }
 
 func extensionSidebarIcon(name string) iconRef {

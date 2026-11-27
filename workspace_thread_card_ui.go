@@ -33,28 +33,96 @@ type threadDetailsCardArgs struct {
 	inSheet bool
 }
 
-func (a *app) renderThreadDetailsCardBody(c *ui.Context, args threadDetailsCardArgs) {
-	t, p, tx := args.t, args.p, args.tx
-	blk, pv, density, inSheet := args.blk, args.pv, args.density, args.inSheet
-	surf := a.agentSurfaces(t, p)
-	tones := a.agentChatTones(t, p)
-	sid, root, proj, hasProj := a.agentBlockEffectiveServerAndRoot(blk)
-	canOpenShell := a.canOpenInLocalHostShell(sid)
+type threadDetailsCtrlArgs struct {
+	t           *ui.Theme
+	p           uiPalette
+	tones       agentTones
+	surf        agentSurfaceSpec
+	tx          locales.Messages
+	blk         *UIBlock
+	pv          *agentPaneView
+	sid         string
+	root        string
+	proj        agentsvc.Project
+	hasProj     bool
+	sum         kongd.FSGitSummaryOutput
+	sumLoading  bool
+	fileScripts []kongd.FSFileScriptItem
+}
 
-	var sum kongd.FSGitSummaryOutput
-	var sumLoading bool
-	if hasProj && root != "" {
-		sum, sumLoading, _ = a.agentGitSummaryForServer(sid, root, "HEAD", false)
+type threadDetailsCardVisFlags struct {
+	runContext bool
+	openIn     bool
+	scripts    bool
+	branch     bool
+	gitActions bool
+	diff       bool
+}
+
+type threadDetailsCardExtraVisFlags struct {
+	servers       bool
+	automations   bool
+	lineage       bool
+	sideChats     bool
+	usageLimits   bool
+	contextWindow bool
+}
+
+type threadDetailsCardDataFlags struct {
+	hasProj       bool
+	sumLoading    bool
+	hasSession    bool
+	hasParentSess bool
+	canCreateChat bool
+}
+
+type threadDetailsCardSectionFlags struct {
+	sec1Visible bool
+	sec2Visible bool
+	anyVisible  bool
+}
+
+type threadDetailsCardLayoutState struct {
+	surf            agentSurfaceSpec
+	tones           agentTones
+	sid             string
+	root            string
+	proj            agentsvc.Project
+	sum             kongd.FSGitSummaryOutput
+	sess            agentsvc.Session
+	sv              *agentSessionView
+	servers         []localDevServerEntry
+	orcState        *agentsvc.OrchestratorState
+	goalState       *agentsvc.GoalState
+	schedSrvID      string
+	boundSchedTasks []agentsvc.ScheduledTask
+	schedTZ         string
+	parentSess      agentsvc.Session
+	childSubagents  []agentsvc.Session
+	sideChats       []agentsvc.Session
+	vis             threadDetailsCardVisFlags
+	extraVis        threadDetailsCardExtraVisFlags
+	dataFlags       threadDetailsCardDataFlags
+	secFlags        threadDetailsCardSectionFlags
+}
+
+func (a *app) prepareThreadDetailsCardLayout(args threadDetailsCardArgs) threadDetailsCardLayoutState {
+	t, p, tx, blk, pv, density := args.t, args.p, args.tx, args.blk, args.pv, args.density
+	st := threadDetailsCardLayoutState{
+		surf:  a.agentSurfaces(t, p),
+		tones: a.agentChatTones(t, p),
 	}
-
-	sess, hasSession := a.agentFindSession(blk.SessionID)
-	var sv *agentSessionView
-	if hasSession {
-		sv = a.agent.sessions[sess.ID]
+	st.sid, st.root, st.proj, st.dataFlags.hasProj = a.agentBlockEffectiveServerAndRoot(blk)
+	canOpenShell := a.canOpenInLocalHostShell(st.sid)
+	if st.dataFlags.hasProj && st.root != "" {
+		st.sum, st.dataFlags.sumLoading, _ = a.agentGitSummaryForServer(st.sid, st.root, "HEAD", false)
 	}
-
-	if pv.tdLayout.tdLineageSessionID != sess.ID {
-		pv.tdLayout.tdLineageSessionID = sess.ID
+	st.sess, st.dataFlags.hasSession = a.agentFindSession(blk.SessionID)
+	if st.dataFlags.hasSession {
+		st.sv = a.agent.sessions[st.sess.ID]
+	}
+	if pv.tdLayout.tdLineageSessionID != st.sess.ID {
+		pv.tdLayout.tdLineageSessionID = st.sess.ID
 		pv.tdMenusB.tdPrevAgentsExpanded = false
 		pv.tdLayout.tdActiveVisibleCount = threadLineageInitialCount
 		pv.tdLayout.tdPrevVisibleCount = threadLineageInitialCount
@@ -65,81 +133,74 @@ func (a *app) renderThreadDetailsCardBody(c *ui.Context, args threadDetailsCardA
 	}
 
 	rawRunContext := a.isThreadDetailsItemVisible("runContext")
-	rawOpenIn := a.isThreadDetailsItemVisible("openIn") && hasProj && root != "" && canOpenShell
-	rawScripts := a.isThreadDetailsItemVisible("scripts") && hasProj && root != ""
-	rawBranch := a.isThreadDetailsItemVisible("branch") && hasProj && root != ""
-	rawGitActions := a.isThreadDetailsItemVisible("gitActions") && hasProj && root != "" && sum.IsRepo
-	rawDiff := a.isThreadDetailsItemVisible("diff") && hasProj && root != "" && sum.IsRepo
+	rawOpenIn := a.isThreadDetailsItemVisible("openIn") && st.dataFlags.hasProj && st.root != "" && canOpenShell
+	rawScripts := a.isThreadDetailsItemVisible("scripts") && st.dataFlags.hasProj && st.root != ""
+	rawBranch := a.isThreadDetailsItemVisible("branch") && st.dataFlags.hasProj && st.root != ""
+	rawGitActions := a.isThreadDetailsItemVisible("gitActions") && st.dataFlags.hasProj && st.root != "" && st.sum.IsRepo
+	rawDiff := a.isThreadDetailsItemVisible("diff") && st.dataFlags.hasProj && st.root != "" && st.sum.IsRepo
 
-	visRunContext := density == tdDensityFull && rawRunContext
-	visOpenIn := density != tdDensityEssential && rawOpenIn
-	visScripts := rawScripts
-	visBranch := rawBranch
-	visGitActions := rawGitActions
-	visDiff := rawDiff
+	st.vis.runContext = density == tdDensityFull && rawRunContext
+	st.vis.openIn = density != tdDensityEssential && rawOpenIn
+	st.vis.scripts = rawScripts
+	st.vis.branch = rawBranch
+	st.vis.gitActions = rawGitActions
+	st.vis.diff = rawDiff
 
-	var servers []localDevServerEntry
-	if density == tdDensityFull && a.isThreadDetailsItemVisible("servers") && hasProj && root != "" {
-		servers = a.cachedLocalDevServers(blk)
+	if density == tdDensityFull && a.isThreadDetailsItemVisible("servers") && st.dataFlags.hasProj && st.root != "" {
+		st.servers = a.cachedLocalDevServers(blk)
 	}
-	visServers := density == tdDensityFull && a.isThreadDetailsItemVisible("servers") && len(servers) > 0
+	st.extraVis.servers = density == tdDensityFull && a.isThreadDetailsItemVisible("servers") && len(st.servers) > 0
 
-	var orcState *agentsvc.OrchestratorState
-	var goalState *agentsvc.GoalState
-	var schedSrvID string
-	var boundSchedTasks []agentsvc.ScheduledTask
-	var schedTZ string
-	if density == tdDensityFull && hasSession {
-		if sv != nil && sv.orchestrator != nil && sv.orchestrator.Enabled {
-			orcState = sv.orchestrator
-		} else if sess.Schedulers.Orchestrator != nil && sess.Schedulers.Orchestrator.Enabled {
-			orcState = sess.Schedulers.Orchestrator
+	if density == tdDensityFull && st.dataFlags.hasSession {
+		if st.sv != nil && st.sv.orchestrator != nil && st.sv.orchestrator.Enabled {
+			st.orcState = st.sv.orchestrator
+		} else if st.sess.Schedulers.Orchestrator != nil && st.sess.Schedulers.Orchestrator.Enabled {
+			st.orcState = st.sess.Schedulers.Orchestrator
 		}
-		if sess.Schedulers.Goal != nil && sess.Schedulers.Goal.Status == "active" {
-			goalState = sess.Schedulers.Goal
+		if st.sess.Schedulers.Goal != nil && st.sess.Schedulers.Goal.Status == "active" {
+			st.goalState = st.sess.Schedulers.Goal
 		}
 		if a.isThreadDetailsItemVisible("automations") {
-			schedSrvID, boundSchedTasks, schedTZ = a.scheduledTasksForSession(sess.ID)
+			st.schedSrvID, st.boundSchedTasks, st.schedTZ = a.scheduledTasksForSession(st.sess.ID)
 		}
-	}
-	visAutomations := density == tdDensityFull && a.isThreadDetailsItemVisible("automations") && (orcState != nil || goalState != nil || len(boundSchedTasks) > 0)
-
-	var parentSess agentsvc.Session
-	hasParentSess := false
-	var childSubagents []agentsvc.Session
-	if density == tdDensityFull && hasSession {
-		if sess.Lineage.ParentSessionID != "" {
-			parentSess, hasParentSess = a.agentFindSession(sess.Lineage.ParentSessionID)
+		if st.sess.Lineage.ParentSessionID != "" {
+			st.parentSess, st.dataFlags.hasParentSess = a.agentFindSession(st.sess.Lineage.ParentSessionID)
 		}
-		childSubagents = a.agentSubagentsFor(sess.ID)
+		st.childSubagents = a.agentSubagentsFor(st.sess.ID)
+		st.sideChats = a.agentSideChatsFor(st.sess.ID)
+		st.dataFlags.canCreateChat = a.agentSideChatDisabledReason(tx, blk) == ""
 	}
-	visLineage := density == tdDensityFull && a.isThreadDetailsItemVisible("lineage") && (hasParentSess || len(childSubagents) > 0)
-
-	var sideChats []agentsvc.Session
-	canCreateSideChat := false
-	if density == tdDensityFull && hasSession {
-		sideChats = a.agentSideChatsFor(sess.ID)
-		canCreateSideChat = a.agentSideChatDisabledReason(tx, blk) == ""
-	}
-	visSideChats := density == tdDensityFull && a.isThreadDetailsItemVisible("sideChats") && hasSession && (len(sideChats) > 0 || canCreateSideChat)
-
-	visUsageLimits := a.isThreadDetailsItemVisible("usageLimits")
-	if visUsageLimits {
+	st.extraVis.automations = density == tdDensityFull && a.isThreadDetailsItemVisible("automations") && (st.orcState != nil || st.goalState != nil || len(st.boundSchedTasks) > 0)
+	st.extraVis.lineage = density == tdDensityFull && a.isThreadDetailsItemVisible("lineage") && (st.dataFlags.hasParentSess || len(st.childSubagents) > 0)
+	st.extraVis.sideChats = density == tdDensityFull && a.isThreadDetailsItemVisible("sideChats") && st.dataFlags.hasSession && (len(st.sideChats) > 0 || st.dataFlags.canCreateChat)
+	st.extraVis.usageLimits = a.isThreadDetailsItemVisible("usageLimits")
+	if st.extraVis.usageLimits {
 		a.fetchUsageLimits(false)
 	}
-	visContextWindow := a.isThreadDetailsItemVisible("contextWindow")
+	st.extraVis.contextWindow = a.isThreadDetailsItemVisible("contextWindow")
 
 	// Reset cached core density heights when the visible static item set changes.
-	coreKey := fmt.Sprintf("%s:%t%t%t%t%t%t%t%t", sess.ID, rawRunContext, rawOpenIn, rawScripts, rawBranch, rawGitActions, rawDiff, visUsageLimits, visContextWindow)
+	coreKey := fmt.Sprintf("%s:%t%t%t%t%t%t%t%t", st.sess.ID, rawRunContext, rawOpenIn, rawScripts, rawBranch, rawGitActions, rawDiff, st.extraVis.usageLimits, st.extraVis.contextWindow)
 	if pv.tdLayout.tdCardCoreKey != coreKey {
 		pv.tdLayout.tdCardCoreKey = coreKey
 		pv.tdLayout.tdCardCoreFullH = 0
 		pv.tdLayout.tdCardCoreCompactH = 0
 	}
 
-	sec1Visible := visRunContext || visOpenIn || visScripts
-	sec2Visible := visBranch || visGitActions || visDiff
-	anyVisible := sec1Visible || sec2Visible || visServers || visAutomations || visLineage || visSideChats || visUsageLimits || visContextWindow
+	st.secFlags.sec1Visible = st.vis.runContext || st.vis.openIn || st.vis.scripts
+	st.secFlags.sec2Visible = st.vis.branch || st.vis.gitActions || st.vis.diff
+	st.secFlags.anyVisible = st.secFlags.sec1Visible || st.secFlags.sec2Visible || st.extraVis.servers || st.extraVis.automations || st.extraVis.lineage || st.extraVis.sideChats || st.extraVis.usageLimits || st.extraVis.contextWindow
+	return st
+}
+
+func (a *app) renderThreadDetailsCardBody(c *ui.Context, args threadDetailsCardArgs) {
+	t, p, tx, blk, pv, density, inSheet := args.t, args.p, args.tx, args.blk, args.pv, args.density, args.inSheet
+	st := a.prepareThreadDetailsCardLayout(args)
+	ctrlArgs := threadDetailsCtrlArgs{
+		t: t, p: p, tones: st.tones, surf: st.surf, tx: tx, blk: blk, pv: pv,
+		sid: st.sid, root: st.root, proj: st.proj, hasProj: st.dataFlags.hasProj,
+		sum: st.sum, sumLoading: st.dataFlags.sumLoading, fileScripts: st.sum.FileScripts,
+	}
 
 	var totalCardH float32
 	var dynamicListsH float32
@@ -169,7 +230,7 @@ func (a *app) renderThreadDetailsCardBody(c *ui.Context, args threadDetailsCardA
 		sectionIndex := 0
 		beginSectionWithSep := func(key string, separated bool) ui.Element {
 			if sectionIndex > 0 && separated {
-				ui.Box(c).FillWidth().Height(0.5).Background(surf.PopoverBorder.Alpha(0.6))
+				ui.Box(c).FillWidth().Height(0.5).Background(st.surf.PopoverBorder.Alpha(0.6))
 			}
 			sectionIndex++
 			return ui.Column(c.Key(key)).FillWidth().Padding(8, 8, 10, 8).Gap(2)
@@ -178,15 +239,15 @@ func (a *app) renderThreadDetailsCardBody(c *ui.Context, args threadDetailsCardA
 			return beginSectionWithSep(key, true)
 		}
 
-		if !anyVisible {
+		if !st.secFlags.anyVisible {
 			sec := beginSection("td-sec-empty-" + blk.ID)
 			sec.Children(func() {
 				chooseBtn := ui.ButtonBase(c.Key("td-choose-vis-" + blk.ID)).FillWidth().Label(tx.TdChooseWhatToShow())
-				a.styleThreadDetailsRow(c, chooseBtn, p, surf, pv.tdMenusA.tdVisibilityMenuOpen, false)
+				a.styleThreadDetailsRow(c, chooseBtn, p, st.surf, pv.tdMenusA.tdVisibilityMenuOpen, false)
 				chooseBtn.Children(func() {
-					tdSlidersIcon.standardView(c, tones.Secondary).Shrink(0)
+					tdSlidersIcon.standardView(c, st.tones.Secondary).Shrink(0)
 					ui.Text(c, tx.TdChooseWhatToShow()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
-					wsChevronDownIcon.standardView(c, tones.Tertiary).Shrink(0)
+					wsChevronDownIcon.standardView(c, st.tones.Tertiary).Shrink(0)
 				})
 				chooseBtn.OnClick(func() {
 					next := !pv.tdMenusA.tdVisibilityMenuOpen
@@ -194,85 +255,84 @@ func (a *app) renderThreadDetailsCardBody(c *ui.Context, args threadDetailsCardA
 					pv.tdMenusA.tdVisibilityMenuOpen = next
 				})
 				if pv.tdMenusA.tdVisibilityMenuOpen {
-					a.renderThreadDetailsVisibilityPopover(c, p, tones, surf, tx, blk, pv, chooseBtn)
+					a.renderThreadDetailsVisibilityPopover(c, ctrlArgs, chooseBtn)
 				}
 			})
 			return
 		}
 
 		// Section 1: WorkspaceControlsSection (runContext, openIn, scripts)
-		if sec1Visible {
+		if st.secFlags.sec1Visible {
 			sec := beginSection("td-sec-workspace-" + blk.ID)
 			sec.Children(func() {
-				if visRunContext {
-					a.renderThreadDetailsRunContextRow(c, t, p, tones, surf, tx, blk, pv, sid, root, proj, hasProj)
+				if st.vis.runContext {
+					a.renderThreadDetailsRunContextRow(c, ctrlArgs)
 				}
-				if visOpenIn {
-					a.renderThreadDetailsOpenInRow(c, p, tones, surf, tx, blk, pv, root)
+				if st.vis.openIn {
+					a.renderThreadDetailsOpenInRow(c, ctrlArgs)
 				}
-				if visScripts {
-					a.renderThreadDetailsScriptsRow(c, p, tones, surf, tx, blk, pv, proj, sum.FileScripts)
+				if st.vis.scripts {
+					a.renderThreadDetailsScriptsRow(c, ctrlArgs)
 				}
 			})
 		}
 
 		// Section 2: GitControlsSection (branch, gitActions, diff)
-		if sec2Visible {
+		if st.secFlags.sec2Visible {
 			sec := beginSectionWithSep("td-sec-git-"+blk.ID, density == tdDensityFull)
 			sec.Children(func() {
-				if visBranch {
-					a.renderThreadDetailsBranchRow(c, t, p, tones, surf, tx, blk, pv, sid, root, sum, sumLoading)
+				if st.vis.branch {
+					a.renderThreadDetailsBranchRow(c, ctrlArgs)
 				}
-				if visGitActions {
-					a.renderThreadDetailsGitActionsRow(c, t, p, tones, surf, tx, blk, pv, sid, root, sum)
+				if st.vis.gitActions {
+					a.renderThreadDetailsGitActionsRow(c, ctrlArgs)
 				}
-				if visDiff {
-					a.renderThreadDetailsDiffRow(c, p, tones, surf, tx, blk, sum)
+				if st.vis.diff {
+					a.renderThreadDetailsDiffRow(c, p, st.tones, st.surf, tx, blk, st.sum)
 				}
 			})
 		}
 
 		tc := &tdCardRenderCtx{
-			p: p, tones: tones, surf: surf, tx: tx,
-			blk: blk, pv: pv, sv: sv, sess: sess, sid: sid,
+			p: p, tones: st.tones, surf: st.surf, tx: tx,
+			blk: blk, pv: pv, sv: st.sv, sess: st.sess, sid: st.sid,
 			inSheet:      inSheet,
 			beginSection: beginSection,
 			trackDynamic: trackDynamic,
 		}
-		if visServers {
-			a.renderTDServersSection(c, tc, servers)
+		if st.extraVis.servers {
+			a.renderTDServersSection(c, tc, st.servers)
 		}
-		if visAutomations {
+		if st.extraVis.automations {
 			a.renderTDAutomationsSection(c, tc, tdAutomationsInput{
-				orcState: orcState, goalState: goalState,
-				schedSrvID: schedSrvID, schedTZ: schedTZ, boundSchedTasks: boundSchedTasks,
+				orcState: st.orcState, goalState: st.goalState,
+				schedSrvID: st.schedSrvID, schedTZ: st.schedTZ, boundSchedTasks: st.boundSchedTasks,
 			})
 		}
-		if visLineage {
-			a.renderTDLineageSection(c, tc, parentSess, hasParentSess, childSubagents)
+		if st.extraVis.lineage {
+			a.renderTDLineageSection(c, tc, st.parentSess, st.dataFlags.hasParentSess, st.childSubagents)
 		}
-		if visSideChats {
-			a.renderTDSideChatsSection(c, tc, sideChats, canCreateSideChat)
+		if st.extraVis.sideChats {
+			a.renderTDSideChatsSection(c, tc, st.sideChats, st.dataFlags.canCreateChat)
 		}
-		if visUsageLimits || visContextWindow {
-			a.renderTDUsageAndContextSections(c, tc, visUsageLimits, visContextWindow)
+		if st.extraVis.usageLimits || st.extraVis.contextWindow {
+			a.renderTDUsageAndContextSections(c, tc, st.extraVis.usageLimits, st.extraVis.contextWindow)
 		}
 	})
 }
 
-func (a *app) renderThreadDetailsVisibilityPopover(
-	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, anchor ui.Element,
-) {
+func (a *app) renderThreadDetailsVisibilityPopover(c *ui.Context, args threadDetailsCtrlArgs, anchor ui.Element) {
+	p, tones, surf, tx, blk, pv := args.p, args.tones, args.surf, args.tx, args.blk, args.pv
 	renderTDAnchoredPopover(c, "td-vis-pop-"+blk.ID, anchor, &pv.tdMenusA.tdVisibilityMenuOpen, 240, surf, func() {
 		ui.Column(c).FillWidth().Gap(2).Children(func() {
 			ui.Text(c, tx.TdShowInThreadDetails()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(4, 8)
+			visRowH := a.touchControlSize(c, 28)
 			for _, spec := range allThreadDetailsItemSpecs {
 				itemID := spec.ID
 				vis := a.isThreadDetailsItemVisible(itemID)
 				lbl := threadDetailsItemLabel(tx, itemID)
 				row := ui.ButtonBase(c.Key("td-vis-chk-"+blk.ID+"-"+itemID)).
-					FillWidth().Height(28).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
+					FillWidth().Height(visRowH).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
 					Label(lbl).AccessSelected(vis)
 				if row.Hovered() {
 					row.Background(surf.RowHover)
@@ -292,7 +352,7 @@ func (a *app) renderThreadDetailsVisibilityPopover(
 			}
 			ui.Box(c).FillWidth().Height(0.5).Margin(4, 0).Background(surf.PopoverBorder)
 			resetBtn := ui.ButtonBase(c.Key("td-vis-reset-"+blk.ID)).
-				FillWidth().Height(28).Padding(0, 8).Radius(6).AlignItems(ui.Center).
+				FillWidth().Height(visRowH).Padding(0, 8).Radius(6).AlignItems(ui.Center).
 				Label(tx.TdResetToDefault()).Disabled(a.isDefaultThreadDetailsVisibility())
 			if resetBtn.Hovered() {
 				resetBtn.Background(surf.RowHover)

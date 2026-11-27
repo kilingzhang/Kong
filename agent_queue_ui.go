@@ -211,19 +211,14 @@ func (a *app) applyAgentQueueSessionEvent(sv *agentSessionView, ev agentsvc.Sess
 	return false
 }
 
-func (a *app) agentEnqueueTurn(
-	blockID, sessionID, prompt, model, effort, sandboxMode, serviceTier string,
-	attachments []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput,
-	priority bool,
-) {
-	a.agentEnqueueTurnWithEngine(blockID, sessionID, prompt, "", model, effort, sandboxMode, serviceTier, attachments, media, skills, mentions, priority)
+func (a *app) agentEnqueueTurn(req agentTurnEnqueueReq) {
+	req.engine = ""
+	a.agentEnqueueTurnWithEngine(req)
 }
 
-func (a *app) agentEnqueueTurnWithEngine(
-	blockID, sessionID, prompt, engine, model, effort, sandboxMode, serviceTier string,
-	attachments []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput,
-	priority bool,
-) {
+func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
+	blockID, sessionID, prompt, engine, model, effort, sandboxMode, serviceTier, attachments, media, skills, mentions, priority :=
+		req.blockID, req.sessionID, req.prompt, req.engine, req.model, req.effort, req.sandboxMode, req.serviceTier, req.attachments, req.media, req.skills, req.mentions, req.priority
 	trimmed := strings.TrimSpace(prompt)
 	cleanMedia, atts := agentNormalizeMediaAndAttachments(media, attachments)
 	cleanSkills := agentCleanSkills(skills)

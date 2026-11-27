@@ -91,7 +91,10 @@ func (a *app) renderScheduledTaskModelAndRuntimeRow(
 					}
 				})
 				if st.editorUI.pickerOpen && !controlsDisabled {
-					a.renderScheduledTaskModelEffortPopover(c, t, p, tones, tx, pill, effEngine, effModel, shownEffort, isFast)
+					a.renderScheduledTaskModelEffortPopover(c, pill, agentComposerDeckArgs{
+						t: t, p: p, tones: tones, tx: tx,
+						effEngine: effEngine, effModel: effModel, shownEffort: shownEffort, isFast: isFast,
+					})
 				}
 			})
 		})
@@ -218,10 +221,9 @@ func (a *app) schedEditorField(c *ui.Context, p uiPalette, label string, content
 	})
 }
 
-func (a *app) renderScheduledTaskModelEffortPopover(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	anchor ui.Element, effEngine, effModel, shownEffort string, isFast bool,
-) {
+func (a *app) renderScheduledTaskModelEffortPopover(c *ui.Context, anchor ui.Element, args agentComposerDeckArgs) {
+	t, p, tones, tx, effEngine, effModel, shownEffort, isFast :=
+		args.t, args.p, args.tones, args.tx, args.effEngine, args.effModel, args.shownEffort, args.isFast
 	st := &a.settings.schedTasks
 	d := &st.editorUI.draft
 	open := st.editorUI.pickerOpen
@@ -476,19 +478,9 @@ func (a *app) submitScheduledTaskEditor(tx locales.Messages) {
 		return
 	}
 
-	ws := agentsvc.ScheduledTaskWorkspaceStrategy{Type: d.workspaceMode}
-	switch d.workspaceMode {
-	case agentsvc.ScheduledWorkspaceWorktree:
-		ws.BaseRef = strings.TrimSpace(d.baseRef)
-		ws.StartFromOrigin = d.startFromOrigin
-	case agentsvc.ScheduledWorkspaceExistingWorktree:
-		ws.WorktreePath = strings.TrimSpace(d.checkoutPath)
-		if ws.WorktreePath == "" {
-			st.editorUI.editorErr = tx.SchedTaskErrCheckoutRequired()
-			return
-		}
-	default:
-		ws.Type = agentsvc.ScheduledWorkspaceRoot
+	ws, ok := a.buildScheduledTaskWorkspaceStrategy(tx, d)
+	if !ok {
+		return
 	}
 
 	var sched agentsvc.ScheduledTaskUpsertSchedule
@@ -617,6 +609,31 @@ func (a *app) submitScheduledTaskEditor(tx locales.Messages) {
 		}
 	}
 
+	a.saveScheduledTaskUpsert(title, prompt, ws, sched)
+}
+
+func (a *app) buildScheduledTaskWorkspaceStrategy(tx locales.Messages, d *scheduledTaskDraft) (agentsvc.ScheduledTaskWorkspaceStrategy, bool) {
+	st := &a.settings.schedTasks
+	ws := agentsvc.ScheduledTaskWorkspaceStrategy{Type: d.workspaceMode}
+	switch d.workspaceMode {
+	case agentsvc.ScheduledWorkspaceWorktree:
+		ws.BaseRef = strings.TrimSpace(d.baseRef)
+		ws.StartFromOrigin = d.startFromOrigin
+	case agentsvc.ScheduledWorkspaceExistingWorktree:
+		ws.WorktreePath = strings.TrimSpace(d.checkoutPath)
+		if ws.WorktreePath == "" {
+			st.editorUI.editorErr = tx.SchedTaskErrCheckoutRequired()
+			return ws, false
+		}
+	default:
+		ws.Type = agentsvc.ScheduledWorkspaceRoot
+	}
+	return ws, true
+}
+
+func (a *app) saveScheduledTaskUpsert(title, prompt string, ws agentsvc.ScheduledTaskWorkspaceStrategy, sched agentsvc.ScheduledTaskUpsertSchedule) {
+	st := &a.settings.schedTasks
+	d := &st.editorUI.draft
 	input := agentsvc.ScheduledTaskUpsertInput{
 		ID:                d.editingID,
 		RequireExisting:   d.editingID != "",

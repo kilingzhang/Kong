@@ -611,10 +611,11 @@ func (a *app) renderRDAppLibrary(c *ui.Context, p uiPalette, ch rdChromePalette,
 	ui.Box(c.Key("rd-app-library-overlay")).Absolute().Fill().
 		Background(sp.bg).
 		OnClick(func() {}).Children(func() {
+		libArgs := rdSnugLibraryArgs{sp: sp, tx: tx, st: st, viewW: viewW, padTop: padTop, padRight: padRight, padBot: padBot, padLeft: padLeft}
 		if twoCol {
-			a.renderSnugLandscapeLibrary(c, sp, tx, st, viewW, padTop, padRight, padBot, padLeft)
+			a.renderSnugLandscapeLibrary(c, libArgs)
 		} else {
-			a.renderSnugPortraitLibrary(c, sp, tx, st, viewW, padTop, padRight, padBot, padLeft)
+			a.renderSnugPortraitLibrary(c, libArgs)
 		}
 		if st.appStage.appBusyLabel != "" {
 			statusText := st.appStage.appBusyStatus
@@ -778,7 +779,9 @@ func (a *app) renderSnugNoticeBanner(c *ui.Context, sp rdAppModePalette, tx loca
 	})
 }
 
-func (a *app) renderSnugPortraitLibrary(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, viewW, padTop, padRight, padBot, padLeft float32) {
+func (a *app) renderSnugPortraitLibrary(c *ui.Context, args rdSnugLibraryArgs) {
+	sp, tx, st, viewW, padTop, padRight, padBot, padLeft :=
+		args.sp, args.tx, args.st, args.viewW, args.padTop, args.padRight, args.padBot, args.padLeft
 	ui.Column(c).Fill().Padding(padTop, padRight, padBot, padLeft).Gap(12).Children(func() {
 		// 1. Top Navigation Row: Back capsule (if an app is placed) or Title + Desktop / Refresh / More / Close.
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {

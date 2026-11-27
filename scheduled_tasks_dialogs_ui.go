@@ -348,7 +348,10 @@ func (a *app) renderAgentScheduledPromptCard(
 		if expanded {
 			ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder)
 			body := ui.Box(c.Key("sched-prompt-body-"+userKey)).FillWidth().Padding(8, 14, 10, 14)
-			a.renderAgentUserMessageBody(c, body, tones, p, tx, sv, a.agentMessageLocation(blockID, projectRoot), item, false)
+			a.renderAgentUserMessageBody(c, body, agentUserMsgBodyArgs{
+				tones: tones, p: p, tx: tx, sv: sv,
+				location: a.agentMessageLocation(blockID, projectRoot), item: item,
+			})
 		}
 	})
 }

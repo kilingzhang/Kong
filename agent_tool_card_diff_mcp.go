@@ -3,7 +3,6 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/workbench"
 	"kong/locales"
 	"path/filepath"
@@ -11,10 +10,27 @@ import (
 	"strings"
 )
 
-func (a *app) prepareAgentFileChangeCard(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, ct agentCardPalette, tx locales.Messages,
-	blockID string, sv *agentSessionView, projectRoot string, item *agentRenderItem, showFullBody bool,
-) agentToolCardPrep {
+type agentFileChangeRenderCtx struct {
+	t           *ui.Theme
+	p           uiPalette
+	tones       agentTones
+	ct          agentCardPalette
+	tx          locales.Messages
+	edTheme     *editor.Theme
+	blockID     string
+	sv          *agentSessionView
+	projectRoot string
+	item        *agentRenderItem
+	parsed      []parsedFileChange
+	navEntries  []agentSectionNavEntry
+	joinedDiff  string
+	monoFont    string
+	codeFont    float32
+	smallFont   float32
+	numFont     float32
+}
+
+func parseAgentFileChanges(item *agentRenderItem, projectRoot string) ([]parsedFileChange, int) {
 	parsed := make([]parsedFileChange, len(item.Changes))
 	totalRows := 0
 	for i, ch := range item.Changes {
@@ -38,6 +54,247 @@ func (a *app) prepareAgentFileChangeCard(
 		}
 		totalRows += len(rows)
 	}
+	return parsed, totalRows
+}
+
+func buildAgentFileChangeNav(parsed []parsedFileChange) []agentSectionNavEntry {
+	navEntries := make([]agentSectionNavEntry, len(parsed))
+	for idx, fc := range parsed {
+		kindTag := ""
+		if fc.ch.Kind == "add" || fc.ch.Kind == "delete" {
+			kindTag = fc.ch.Kind
+		} else if fc.ch.MovePath != "" {
+			kindTag = "move"
+		}
+		navEntries[idx] = agentSectionNavEntry{
+			rel:     fc.rel,
+			rawPath: fc.rawPath,
+			adds:    fc.ch.Additions,
+			dels:    fc.ch.Deletions,
+			kindTag: kindTag,
+			target:  fc.target,
+			canOpen: fc.canOpen,
+		}
+	}
+	return navEntries
+}
+
+func (a *app) renderAgentFileChangeHeader(c *ui.Context, rc agentFileChangeRenderCtx, idx int, fc parsedFileChange) {
+	p, tones, ct, tx := rc.p, rc.tones, rc.ct, rc.tx
+	ui.Row(c.Key("fc-hdr-bar-"+rc.item.ID+"-"+strconv.Itoa(idx))).Padding(5, 8).Gap(6).AlignItems(ui.Center).
+		Background(ct.HeaderBg).FillWidth().MinWidth(0).Children(func() {
+		if fc.ch.Kind == "add" {
+			renderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
+		} else if fc.ch.Kind == "delete" {
+			renderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
+		} else if fc.ch.MovePath != "" {
+			renderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
+		}
+
+		drawPath := func() {
+			agentToolFileIcon(fc.rawPath).standardView(c, tones.Secondary).Shrink(0)
+			ui.Text(c, fc.rel).Font(rc.monoFont).FontSize(rc.codeFont).FontWeight(500).TextColor(p.Text).
+				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+			if fc.ch.Additions > 0 {
+				ui.Text(c, "+"+strconv.Itoa(fc.ch.Additions)).Font(rc.monoFont).FontSize(rc.smallFont).
+					TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
+			}
+			if fc.ch.Deletions > 0 {
+				ui.Text(c, "-"+strconv.Itoa(fc.ch.Deletions)).Font(rc.monoFont).FontSize(rc.smallFont).
+					TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
+			}
+		}
+		if fc.canOpen {
+			fcBtn := ui.ButtonBase(c.Key("fc-open-"+strconv.Itoa(idx))).Height(22).Padding(0, 5).Radius(5).
+				Gap(6).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Shrink(1).MaxWidthPercent(100).
+				Label(fc.rel).Tooltip(tx.FilePreviewOpenSplit())
+			if fcBtn.Pressed() {
+				fcBtn.Background(p.Pressed)
+			} else if fcBtn.Hovered() {
+				fcBtn.Background(p.Hover)
+			}
+			fcBtn.Children(func() {
+				drawPath()
+				if fcBtn.Hovered() {
+					externalOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+				}
+			})
+			fcBtn.OnClick(func() {
+				a.openFilePreviewFromBlock(rc.blockID, rc.projectRoot, fc.target)
+				c.Services().Invalidate()
+			})
+		} else {
+			ui.Row(c.Key("fc-" + strconv.Itoa(idx))).Height(22).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(drawPath)
+		}
+
+		ui.Box(c).Grow(1)
+		if idx == 0 && rc.joinedDiff != "" {
+			renderToolCardCopyButton(c, p, tones, rc.sv, "diff-"+rc.item.ID, tx.AgentCopyDiff(), rc.joinedDiff)
+		}
+	})
+}
+
+func renderAgentFileChangeDiffRow(c *ui.Context, rc agentFileChangeRenderCtx, fc parsedFileChange, r agentDiffRow, fullView bool) {
+	p, tones, ct := rc.p, rc.tones, rc.ct
+	if r.kind == "hunk" {
+		ui.Row(c).Padding(2.5, 8).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
+			ui.Text(c, r.raw).Font(rc.monoFont).FontSize(rc.smallFont).TextColor(tones.Tertiary).
+				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+		})
+		return
+	}
+
+	var rowBg, barCol, prefixCol, baseTextCol ui.Color
+	switch r.kind {
+	case "add":
+		rowBg, barCol, prefixCol, baseTextCol = ct.AddBg, ct.AddBar, p.Success, p.Text
+	case "del":
+		rowBg, barCol, prefixCol, baseTextCol = ct.DelBg, ct.DelBar, p.Danger, p.Text.Mix(p.Danger, 0.2)
+	default:
+		baseTextCol = tones.Secondary
+	}
+
+	rowEl := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch)
+	if rowBg.A > 0 {
+		rowEl.Background(rowBg)
+	}
+	rowEl.Children(func() {
+		bar := ui.Box(c).Width(2).Shrink(0)
+		if barCol.A > 0 {
+			bar.Background(barCol)
+		}
+		rPad := float32(10)
+		if fullView {
+			rPad = 12
+		}
+		inner := ui.Row(c).Padding(1, rPad, 1, 6).Gap(6).AlignItems(ui.Start).Grow(1).MinWidth(0)
+		inner.Children(func() {
+			if fc.hasHunks {
+				oldStr, newStr := "", ""
+				if r.oldLine > 0 {
+					oldStr = strconv.Itoa(r.oldLine)
+				}
+				if r.newLine > 0 {
+					newStr = strconv.Itoa(r.newLine)
+				}
+				ui.Row(c).Width(42).Gap(3).Shrink(0).Children(func() {
+					ui.Text(c, oldStr).Font(rc.monoFont).FontSize(rc.numFont).TextColor(tones.Tertiary).
+						FontFeatures("tnum").TextAlign(ui.End).SingleLine().Grow(1).Unselectable()
+					ui.Text(c, newStr).Font(rc.monoFont).FontSize(rc.numFont).TextColor(tones.Tertiary).
+						FontFeatures("tnum").TextAlign(ui.End).SingleLine().Grow(1).Unselectable()
+				})
+			}
+
+			if len(r.raw) > 0 && (r.kind == "add" || r.kind == "del" || r.raw[0] == ' ') {
+				prefix := r.raw[:1]
+				code := r.raw[1:]
+				codeSpans, _ := agentTokenizeLine(fc.lang, rc.edTheme, 0, code, baseTextCol)
+				if len(codeSpans) == 1 && code == "" {
+					codeSpans = nil
+				}
+				allSpans := append([]ui.Span{{Text: prefix, Color: prefixCol, Weight: 600}}, codeSpans...)
+				rt := ui.RichText(c, allSpans...).Font(rc.monoFont).FontSize(rc.codeFont).MinWidth(0).Grow(1)
+				if !fullView {
+					rt.SingleLine().Ellipsis("…")
+				}
+			} else {
+				txt := ui.Text(c, r.raw).Font(rc.monoFont).FontSize(rc.codeFont).TextColor(baseTextCol).MinWidth(0).Grow(1)
+				if !fullView {
+					txt.SingleLine().Ellipsis("…")
+				}
+			}
+		})
+	})
+}
+
+func (a *app) renderAgentFileChangeBody(c *ui.Context, rc agentFileChangeRenderCtx, hasMore, fullView bool) {
+	const compactDiffBudget = 8
+	budget := agentToolFullDiffBudget
+	if !fullView && hasMore {
+		budget = compactDiffBudget
+	}
+	singleFile := len(rc.parsed) == 1
+	used := 0
+	if fullView && !singleFile && len(rc.navEntries) > 0 {
+		bodyRoot := ui.Column(c.Key("fc-full-root-" + rc.item.ID)).FillWidth().Gap(0).MinWidth(0)
+		secCols := make([]ui.Element, len(rc.parsed))
+		bodyRoot.Children(func() {
+			for idx, fc := range rc.parsed {
+				take := len(fc.rows)
+				if used+take > budget {
+					take = max(0, budget-used)
+				}
+				truncatedFile := take < len(fc.rows)
+				used += take
+
+				var copyRight func()
+				if idx == 0 && rc.joinedDiff != "" {
+					copyRight = func() {
+						renderToolCardCopyButton(c, rc.p, rc.tones, rc.sv, "diff-"+rc.item.ID, rc.tx.AgentCopyDiff(), rc.joinedDiff)
+					}
+				}
+				secCol := ui.Column(c.Key("fc-sec-" + rc.item.ID + "-" + strconv.Itoa(idx))).FillWidth().MinWidth(0).Shrink(0)
+				secCol.Children(func() {
+					a.renderAgentStickySectionHeader(c, agentStickySectionHeaderArgs{t: rc.t, p: rc.p, tones: rc.tones, ct: rc.ct, tx: rc.tx, blockID: rc.blockID, sv: rc.sv, projectRoot: rc.projectRoot, itemID: rc.item.ID, secKeyPrefix: "fc-" + rc.item.ID, secIdx: idx, navEntries: rc.navEntries, extraRight: copyRight})
+					if take > 0 || truncatedFile {
+						ui.Column(c.Key("fc-sec-rows-"+rc.item.ID+"-"+strconv.Itoa(idx))).Padding(3, 0, 5, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
+							for i := 0; i < take; i++ {
+								renderAgentFileChangeDiffRow(c, rc, fc, fc.rows[i], fullView)
+							}
+							if truncatedFile {
+								a.renderToolCardEllipsisRow(c, rc.tones)
+							}
+						})
+					}
+				})
+				secCols[idx] = secCol
+			}
+		})
+		baseY := bodyRoot.LayoutBounds().Y
+		offsets := make([]float32, len(secCols))
+		for i, scEl := range secCols {
+			if off := scEl.LayoutBounds().Y - baseY; off > 0 {
+				offsets[i] = off
+			}
+		}
+		rc.sv.setToolSectionOffsets(rc.item.ID, offsets)
+		return
+	}
+
+	ui.Column(c).FillWidth().Gap(0).MinWidth(0).Children(func() {
+		for idx, fc := range rc.parsed {
+			if !singleFile {
+				if idx > 0 {
+					ui.Box(c).Height(0.5).FillWidth().Background(rc.ct.Sep)
+				}
+				a.renderAgentFileChangeHeader(c, rc, idx, fc)
+				if len(fc.rows) == 0 {
+					continue
+				}
+				ui.Box(c).Height(0.5).FillWidth().Background(rc.ct.Sep)
+			}
+			take := len(fc.rows)
+			if used+take > budget {
+				take = max(0, budget-used)
+			}
+			truncatedFile := take < len(fc.rows)
+			used += take
+			ui.Column(c).Padding(4, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
+				for i := 0; i < take; i++ {
+					renderAgentFileChangeDiffRow(c, rc, fc, fc.rows[i], fullView)
+				}
+				if truncatedFile {
+					a.renderToolCardEllipsisRow(c, rc.tones)
+				}
+			})
+		}
+	})
+}
+
+func (a *app) prepareAgentFileChangeCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+	t, p, tones, ct, tx, blockID, sv, projectRoot, item, showFullBody :=
+		args.t, args.p, args.tones, args.ct, args.tx, args.blockID, args.sv, args.projectRoot, args.item, args.showFullBody
+	parsed, totalRows := parseAgentFileChanges(item, projectRoot)
 
 	const compactDiffBudget = 8
 	hasMore := totalRows > 10
@@ -46,145 +303,6 @@ func (a *app) prepareAgentFileChangeCard(
 		hiddenLines = totalRows - compactDiffBudget
 	}
 	joinedDiff := agentJoinedStepDiff(item)
-	edTheme := appEditorTheme(t, p)
-	monoFont := a.monoFontFamily()
-	codeFont := a.scaledCardMonoFont(11)
-	smallFont := a.scaledCardMonoFont(10.5)
-	numFont := a.scaledCardMonoFont(10)
-
-	renderFileHeader := func(idx int, fc parsedFileChange) {
-		ui.Row(c.Key("fc-hdr-bar-"+item.ID+"-"+strconv.Itoa(idx))).Padding(5, 8).Gap(6).AlignItems(ui.Center).
-			Background(ct.HeaderBg).FillWidth().MinWidth(0).Children(func() {
-			if fc.ch.Kind == "add" {
-				renderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
-			} else if fc.ch.Kind == "delete" {
-				renderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
-			} else if fc.ch.MovePath != "" {
-				renderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
-			}
-
-			drawPath := func() {
-				agentToolFileIcon(fc.rawPath).standardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, fc.rel).Font(monoFont).FontSize(codeFont).FontWeight(500).TextColor(p.Text).
-					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-				if fc.ch.Additions > 0 {
-					ui.Text(c, "+"+strconv.Itoa(fc.ch.Additions)).Font(monoFont).FontSize(smallFont).
-						TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				if fc.ch.Deletions > 0 {
-					ui.Text(c, "-"+strconv.Itoa(fc.ch.Deletions)).Font(monoFont).FontSize(smallFont).
-						TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-			}
-			if fc.canOpen {
-				fcBtn := ui.ButtonBase(c.Key("fc-open-"+strconv.Itoa(idx))).Height(22).Padding(0, 5).Radius(5).
-					Gap(6).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Shrink(1).MaxWidthPercent(100).
-					Label(fc.rel).Tooltip(tx.FilePreviewOpenSplit())
-				if fcBtn.Pressed() {
-					fcBtn.Background(p.Pressed)
-				} else if fcBtn.Hovered() {
-					fcBtn.Background(p.Hover)
-				}
-				fcBtn.Children(func() {
-					drawPath()
-					if fcBtn.Hovered() {
-						externalOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
-					}
-				})
-				fcBtn.OnClick(func() {
-					a.openFilePreviewFromBlock(blockID, projectRoot, fc.target)
-					c.Services().Invalidate()
-				})
-			} else {
-				ui.Row(c.Key("fc-" + strconv.Itoa(idx))).Height(22).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(drawPath)
-			}
-
-			ui.Box(c).Grow(1)
-			if idx == 0 && joinedDiff != "" {
-				renderToolCardCopyButton(c, p, tones, sv, "diff-"+item.ID, tx.AgentCopyDiff(), joinedDiff)
-			}
-		})
-	}
-
-	renderDiffRow := func(fc parsedFileChange, r agentDiffRow, fullView bool) {
-		if r.kind == "hunk" {
-			ui.Row(c).Padding(2.5, 8).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
-				ui.Text(c, r.raw).Font(monoFont).FontSize(smallFont).TextColor(tones.Tertiary).
-					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-			})
-			return
-		}
-
-		var rowBg, barCol, prefixCol, baseTextCol ui.Color
-		switch r.kind {
-		case "add":
-			rowBg = ct.AddBg
-			barCol = ct.AddBar
-			prefixCol = p.Success
-			baseTextCol = p.Text
-		case "del":
-			rowBg = ct.DelBg
-			barCol = ct.DelBar
-			prefixCol = p.Danger
-			baseTextCol = p.Text.Mix(p.Danger, 0.2)
-		default:
-			baseTextCol = tones.Secondary
-		}
-
-		rowEl := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch)
-		if rowBg.A > 0 {
-			rowEl.Background(rowBg)
-		}
-		rowEl.Children(func() {
-			if barCol.A > 0 {
-				ui.Box(c).Width(2).Shrink(0).Background(barCol)
-			} else {
-				ui.Box(c).Width(2).Shrink(0)
-			}
-			rPad := float32(10)
-			if fullView {
-				rPad = 12
-			}
-			inner := ui.Row(c).Padding(1, rPad, 1, 6).Gap(6).AlignItems(ui.Start).Grow(1).MinWidth(0)
-			inner.Children(func() {
-				if fc.hasHunks {
-					oldStr, newStr := "", ""
-					if r.oldLine > 0 {
-						oldStr = strconv.Itoa(r.oldLine)
-					}
-					if r.newLine > 0 {
-						newStr = strconv.Itoa(r.newLine)
-					}
-					ui.Row(c).Width(42).Gap(3).Shrink(0).Children(func() {
-						ui.Text(c, oldStr).Font(monoFont).FontSize(numFont).TextColor(tones.Tertiary).
-							FontFeatures("tnum").TextAlign(ui.End).SingleLine().Grow(1).Unselectable()
-						ui.Text(c, newStr).Font(monoFont).FontSize(numFont).TextColor(tones.Tertiary).
-							FontFeatures("tnum").TextAlign(ui.End).SingleLine().Grow(1).Unselectable()
-					})
-				}
-
-				if len(r.raw) > 0 && (r.kind == "add" || r.kind == "del" || r.raw[0] == ' ') {
-					prefix := r.raw[:1]
-					code := r.raw[1:]
-					codeSpans, _ := agentTokenizeLine(fc.lang, edTheme, 0, code, baseTextCol)
-					if len(codeSpans) == 1 && code == "" {
-						codeSpans = nil
-					}
-					allSpans := append([]ui.Span{{Text: prefix, Color: prefixCol, Weight: 600}}, codeSpans...)
-					rt := ui.RichText(c, allSpans...).Font(monoFont).FontSize(codeFont).MinWidth(0).Grow(1)
-					if !fullView {
-						rt.SingleLine().Ellipsis("…")
-					}
-				} else {
-					txt := ui.Text(c, r.raw).Font(monoFont).FontSize(codeFont).TextColor(baseTextCol).MinWidth(0).Grow(1)
-					if !fullView {
-						txt.SingleLine().Ellipsis("…")
-					}
-				}
-			})
-		})
-	}
-
 	singleFile := len(parsed) == 1
 	var actions []agentToolCardAction
 	if singleFile {
@@ -212,123 +330,29 @@ func (a *app) prepareAgentFileChangeCard(
 	stickyTop := showFullBody && !singleFile && len(parsed) > 1
 	var navEntries []agentSectionNavEntry
 	if stickyTop {
-		navEntries = make([]agentSectionNavEntry, len(parsed))
-		for idx, fc := range parsed {
-			kindTag := ""
-			if fc.ch.Kind == "add" || fc.ch.Kind == "delete" {
-				kindTag = fc.ch.Kind
-			} else if fc.ch.MovePath != "" {
-				kindTag = "move"
-			}
-			navEntries[idx] = agentSectionNavEntry{
-				rel:     fc.rel,
-				rawPath: fc.rawPath,
-				adds:    fc.ch.Additions,
-				dels:    fc.ch.Deletions,
-				kindTag: kindTag,
-				target:  fc.target,
-				canOpen: fc.canOpen,
-			}
-		}
+		navEntries = buildAgentFileChangeNav(parsed)
 	}
-
-	renderBody := func(fullView bool) {
-		budget := agentToolFullDiffBudget
-		if !fullView && hasMore {
-			budget = compactDiffBudget
-		}
-		used := 0
-		if fullView && !singleFile && len(navEntries) > 0 {
-			bodyRoot := ui.Column(c.Key("fc-full-root-" + item.ID)).FillWidth().Gap(0).MinWidth(0)
-			secCols := make([]ui.Element, len(parsed))
-			bodyRoot.Children(func() {
-				for idx, fc := range parsed {
-					take := len(fc.rows)
-					if used+take > budget {
-						take = max(0, budget-used)
-					}
-					truncatedFile := take < len(fc.rows)
-					used += take
-
-					var copyRight func()
-					if idx == 0 && joinedDiff != "" {
-						copyRight = func() {
-							renderToolCardCopyButton(c, p, tones, sv, "diff-"+item.ID, tx.AgentCopyDiff(), joinedDiff)
-						}
-					}
-					secCol := ui.Column(c.Key("fc-sec-" + item.ID + "-" + strconv.Itoa(idx))).FillWidth().MinWidth(0).Shrink(0)
-					secCol.Children(func() {
-						a.renderAgentStickySectionHeader(c, agentStickySectionHeaderArgs{t: t, p: p, tones: tones, ct: ct, tx: tx, blockID: blockID, sv: sv, projectRoot: projectRoot, itemID: item.ID, secKeyPrefix: "fc-" + item.ID, secIdx: idx, navEntries: navEntries, extraRight: copyRight})
-						if take > 0 || truncatedFile {
-							ui.Column(c.Key("fc-sec-rows-"+item.ID+"-"+strconv.Itoa(idx))).Padding(3, 0, 5, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
-								for i := 0; i < take; i++ {
-									renderDiffRow(fc, fc.rows[i], fullView)
-								}
-								if truncatedFile {
-									a.renderToolCardEllipsisRow(c, tones)
-								}
-							})
-						}
-					})
-					secCols[idx] = secCol
-				}
-			})
-			baseY := bodyRoot.LayoutBounds().Y
-			offsets := make([]float32, len(secCols))
-			for i, scEl := range secCols {
-				if off := scEl.LayoutBounds().Y - baseY; off > 0 {
-					offsets[i] = off
-				}
-			}
-			sv.setToolSectionOffsets(item.ID, offsets)
-			return
-		}
-
-		ui.Column(c).FillWidth().Gap(0).MinWidth(0).Children(func() {
-			for idx, fc := range parsed {
-				if !singleFile {
-					if idx > 0 {
-						ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
-					}
-					renderFileHeader(idx, fc)
-					if len(fc.rows) == 0 {
-						continue
-					}
-					ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
-				}
-				take := len(fc.rows)
-				if used+take > budget {
-					take = max(0, budget-used)
-				}
-				truncatedFile := take < len(fc.rows)
-				used += take
-				ui.Column(c).Padding(4, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
-					for i := 0; i < take; i++ {
-						renderDiffRow(fc, fc.rows[i], fullView)
-					}
-					if truncatedFile {
-						a.renderToolCardEllipsisRow(c, tones)
-					}
-				})
-			}
-		})
+	rc := agentFileChangeRenderCtx{
+		t: t, p: p, tones: tones, ct: ct, tx: tx, edTheme: appEditorTheme(t, p),
+		blockID: blockID, sv: sv, projectRoot: projectRoot, item: item,
+		parsed: parsed, navEntries: navEntries, joinedDiff: joinedDiff,
+		monoFont: a.monoFontFamily(), codeFont: a.scaledCardMonoFont(11),
+		smallFont: a.scaledCardMonoFont(10.5), numFont: a.scaledCardMonoFont(10),
 	}
-
 	return agentToolCardPrep{
 		hasMore:     hasMore,
 		hiddenLines: hiddenLines,
 		stickyTop:   stickyTop,
 		actions:     actions,
-		renderBody:  renderBody,
+		renderBody:  func(fullView bool) { a.renderAgentFileChangeBody(c, rc, hasMore, fullView) },
 	}
 }
 
 // ---- MCP Tool Card ----
 
-func (a *app) prepareAgentMcpCard(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, ct agentCardPalette, tx locales.Messages,
-	cardMdOpts *markdown.Options, blockID, projectRoot string, item *agentRenderItem, failed bool,
-) agentToolCardPrep {
+func (a *app) prepareAgentMcpCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+	t, p, tones, ct, tx, cardMdOpts, blockID, projectRoot, item, failed :=
+		args.t, args.p, args.tones, args.ct, args.tx, args.cardMdOpts, args.blockID, args.projectRoot, args.item, args.failed
 	itemKey := agentItemKey(item)
 	argLines := agentSplitLines(item.Query)
 	outRaw := firstNonEmpty(item.Output, item.Text)
@@ -435,7 +459,11 @@ func (a *app) prepareAgentMcpCard(
 						label := agentMediaDisplayName(tx, m)
 						tileKey := "mcp-media-tile-" + itemKey + "-" + strconv.Itoa(idx)
 						if media := resolveAgentToolFileMedia(m.Path, projectRoot, remote); media.kind != markdownMediaNone {
-							a.renderAgentToolFileMedia(c, p, tones, tx, serverID, blockID, projectRoot, tileKey, label, media)
+							a.renderAgentToolFileMedia(c, agentToolMediaArgs{
+								p: p, tones: tones, tx: tx,
+								serverID: serverID, blockID: blockID, baseDir: projectRoot,
+								key: tileKey, label: label, media: media,
+							})
 							continue
 						}
 						thumb := a.agentLoadImageThumbForBlock(blockID, src)

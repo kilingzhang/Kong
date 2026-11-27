@@ -51,7 +51,17 @@ type translationPluginRuntime struct {
 	inFlightItems       map[string]bool
 	pendingUserOrig     map[string]string
 	highlightCache      map[string]translationHighlightCacheEntry
+	cacheState          translationCacheUIState
 	dispatchMain        func(func())
+}
+
+type translationCacheUIState struct {
+	targetID string
+	entries  int64
+	loaded   bool
+	loading  bool
+	clearing bool
+	err      string
 }
 
 type translationTestProbeState struct {

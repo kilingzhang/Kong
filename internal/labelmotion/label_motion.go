@@ -267,7 +267,7 @@ func RenderMorphLabel(c *ui.Context, key, text string, fontSize float32, color u
 				if prefix != "" {
 					x += renderAgentSegmentText(c, prefix, x, fontSize, color, shimmer)
 				}
-				x += renderAgentBlurToken(c, oldMid, newMid, p, x, fontSize, color, shimmer)
+				x += renderAgentBlurToken(c, oldMid, newMid, agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Color: color, Shimmer: shimmer})
 				if suffix != "" {
 					renderAgentSegmentText(c, suffix, x, fontSize, color, shimmer)
 				}
@@ -326,14 +326,14 @@ func RenderMorphLabel(c *ui.Context, key, text string, fontSize float32, color u
 					}
 					delay := time.Duration(unitIdx) * DigitStagger
 					p := MorphEase(float32(elapsed-delay) / float32(MorphDur))
-					x += renderAgentRollingDigit(c, or[k], nr[k], p, x, fontSize, color, shimmer)
+					x += renderAgentRollingDigit(c, or[k], nr[k], agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Color: color, Shimmer: shimmer})
 					unitIdx++
 				}
 				continue
 			}
 			delay := time.Duration(unitIdx) * DigitStagger
 			p := MorphEase(float32(elapsed-delay) / float32(MorphDur))
-			x += renderAgentBlurToken(c, oldTok.text, newTok.text, p, x, fontSize, color, shimmer)
+			x += renderAgentBlurToken(c, oldTok.text, newTok.text, agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Color: color, Shimmer: shimmer})
 			unitIdx++
 		}
 		if suffix != "" {
@@ -392,9 +392,18 @@ func renderAgentSegmentText(c *ui.Context, text string, xStart, fontSize float32
 	return fullW
 }
 
+type agentMorphTokenStyle struct {
+	Progress float32
+	XStart   float32
+	FontSize float32
+	Color    ui.Color
+	Shimmer  agentShimmerBand
+}
+
 // renderCodexBlurToken crossfades one changed word or number run while smoothly
 // interpolating its width so trailing text glides without jumping.
-func renderAgentBlurToken(c *ui.Context, oldText, newText string, p, xStart, fontSize float32, color ui.Color, shimmer agentShimmerBand) float32 {
+func renderAgentBlurToken(c *ui.Context, oldText, newText string, st agentMorphTokenStyle) float32 {
+	p, xStart, fontSize, color, shimmer := st.Progress, st.XStart, st.FontSize, st.Color, st.Shimmer
 	if p >= 0.999 {
 		return renderAgentSegmentText(c, newText, xStart, fontSize, color, shimmer)
 	}
@@ -506,7 +515,8 @@ func AccentShimmerGlow(dark bool, accent ui.Color) ui.Color {
 	return accent.Alpha(0.30)
 }
 
-func renderAgentRollingDigit(c *ui.Context, oldDigit, newDigit rune, p, xStart, fontSize float32, color ui.Color, shimmer agentShimmerBand) float32 {
+func renderAgentRollingDigit(c *ui.Context, oldDigit, newDigit rune, st agentMorphTokenStyle) float32 {
+	p, xStart, fontSize, color, shimmer := st.Progress, st.XStart, st.FontSize, st.Color, st.Shimmer
 	oldS, newS := string(oldDigit), string(newDigit)
 	wOld, hOld := c.MeasureText(0, ui.Span{Text: oldS, Size: fontSize, Features: "tnum"})
 	wNew, hNew := c.MeasureText(0, ui.Span{Text: newS, Size: fontSize, Features: "tnum"})

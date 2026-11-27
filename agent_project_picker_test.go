@@ -1,0 +1,401 @@
+//go:build !ios && !android
+
+package main
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/internal/kongd"
+	"kong/internal/testpreview"
+)
+
+func saveProjectPickerTestPNG(t *testing.T, tt *testpreview.Tester, name string) {
+	t.Helper()
+	dir := os.Getenv("KONG_RENDER_DIR")
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setupMultiHostProjectPickerTestApp(t *testing.T, lang string) (*app, *agentsvc.Service) {
+	t.Helper()
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	a := newApp()
+	a.prefs.Interface.OnboardingCompleted = true
+	a.prefs.Interface.Language = lang
+	a.setLanguage(lang)
+	a.motion = int(motionOff)
+	a.server.connected = true
+	a.server.status.HostLabel = "dev"
+	a.setTestAgentService(svc)
+
+	localProjects := []agentsvc.Project{
+		{ID: "local-kong", Name: "Kong", RootPath: "/Users/dev/Kong"},
+		{ID: "local-creation", Name: agentsvc.CreationProjectName, RootPath: "/Users/dev/Kong", Meta: map[string]string{agentsvc.ProjectMetaSystemKey: agentsvc.SessionRoleCreation}},
+		{ID: "local-keelkit", Name: "keelkit", RootPath: "/Users/dev/keelkit"},
+		{ID: "local-lab", Name: "07", RootPath: "/Users/dev/07"},
+		{ID: "local-mygo", Name: "mygo-kong", RootPath: "/Users/dev/mygo-kong"},
+	}
+	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{Projects: localProjects})
+
+	hosts := []kongd.HostRecord{
+		{ID: "build-pc", Label: "build-pc"},
+		{ID: "dev-remote", Label: "dev-remote"},
+		{ID: "game", Label: "game"},
+	}
+	a.gw.mu.Lock()
+	a.gw.hosts = hosts
+	for _, h := range hosts {
+		a.gw.nodes[h.ID] = &meshNodeState{serverConnState: serverConnState{record: h, connected: true}}
+	}
+	a.gw.mu.Unlock()
+
+	a.recordServerAgentIndex("build-pc", agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{
+			{ID: "magic-comfy", Name: "ComfyUI-aki", RootPath: "/srv/ComfyUI-aki"},
+			{ID: "magic-lab", Name: "07", RootPath: "/srv/07"},
+			{ID: "magic-deepface", Name: "DeepFace", RootPath: "/srv/DeepFace"},
+		},
+	})
+	a.recordServerAgentIndex("dev-remote", agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{
+			{ID: "dr-lab", Name: "07", RootPath: "/srv/dev-remote/07"},
+			{ID: "dr-game", Name: "Game", RootPath: "/srv/dev-remote/Game"},
+		},
+	})
+	a.recordServerAgentIndex("game", agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{
+			{ID: "game-sampledata", Name: "sampledata", RootPath: "/srv/game/sampledata"},
+			{ID: "game-mini", Name: "mini-app-shell", RootPath: "/srv/game/mini-app-shell"},
+			{ID: "game-utility-x", Name: "utility-x-cli", RootPath: "/srv/game/utility-x-cli"},
+			{ID: "game-releasetools", Name: "codesandbox-releasetools", RootPath: "/srv/game/codesandbox-releasetools"},
+			{ID: "game-lab", Name: "07", RootPath: "/srv/game/07"},
+			{ID: "game-rs", Name: "sampledata-rs", RootPath: "/srv/game/sampledata-rs"},
+			{ID: "game-dune", Name: "dune", RootPath: "/srv/game/dune"},
+		},
+	})
+
+	activeID := qualifyServerEntityID("build-pc", "magic-deepface")
+	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	a.agentSelectProjectForPane(blk.ID, activeID)
+	return a, svc
+}
+
+func assertPopupContainsAllChildren(t *testing.T, a *app, tt *testpreview.Tester, winW, winH float32, trigger ui.AccessInfo) ui.Rect {
+	t.Helper()
+	var popup ui.AccessInfo
+	found := false
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RolePopup {
+			popup = info
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected open RolePopup, texts=%v", tt.Texts())
+	}
+	pb := popup.Bounds
+	if pb.W <= 0 || pb.H <= 0 {
+		t.Fatalf("invalid popup bounds: %+v", pb)
+	}
+	if pb.X < 7.5 || pb.Y < 7.5 || pb.X+pb.W > winW-7.5 || pb.Y+pb.H > winH-7.5 {
+		t.Fatalf("popup %+v escaped window %.0fx%.0f", pb, winW, winH)
+	}
+	tb := trigger.Bounds
+	overlapsX := pb.X < tb.X+tb.W && pb.X+pb.W > tb.X
+	overlapsY := pb.Y < tb.Y+tb.H && pb.Y+pb.H > tb.Y
+	if overlapsX && overlapsY {
+		t.Fatalf("popup %+v overlaps trigger %+v", pb, tb)
+	}
+
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleTextField {
+			// Only inspect the popup's own search field, not background inputs behind the overlay.
+			if info.Name != a.msg().SidebarProjectSearchPlaceholder() {
+				continue
+			}
+		} else if info.Role != ui.RoleOption && info.Role != ui.RoleButton {
+			continue
+		}
+		b := info.Bounds
+		if b.W <= 0 || b.H <= 0 {
+			continue
+		}
+		cx := b.X + b.W/2
+		cy := b.Y + b.H/2
+		if cx >= pb.X && cx <= pb.X+pb.W && cy >= pb.Y && cy <= pb.Y+pb.H {
+			if b.Y < pb.Y-1 || b.Y+b.H > pb.Y+pb.H+1 || b.X < pb.X-1 || b.X+b.W > pb.X+pb.W+1 {
+				t.Fatalf("child %q (%v) %+v overflows popup %+v", info.Name, info.Role, b, pb)
+			}
+		}
+	}
+	return pb
+}
+
+func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
+	a, _ := setupMultiHostProjectPickerTestApp(t, "zh-Hans")
+	tt := testpreview.NewTester(t, a.view, 1360, 840)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.SetDark(false)
+	tt.Frame()
+
+	tx := a.msg()
+	trigger, ok := tt.AccessByRole(ui.RolePopUpButton, "build-pc · DeepFace")
+	if !ok {
+		t.Fatalf("missing composer project trigger, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	tt.Frame()
+
+	pb := assertPopupContainsAllChildren(t, a, tt, 1360, 840, trigger)
+	// Footer stays pinned inside the card without stacking N remote open-folder rows.
+	footerBounds, ok := findInPopup(tt, ui.RoleButton, tx.AgentAddProject())
+	if !ok {
+		t.Fatalf("missing pinned %q footer inside popup %+v, texts=%v", tx.AgentAddProject(), pb, tt.Texts())
+	}
+	if footerBounds.Y+footerBounds.H > pb.Y+pb.H+0.5 {
+		t.Fatalf("footer %+v overflowed popup %+v", footerBounds, pb)
+	}
+	for _, hostName := range []string{"build-pc", "dev-remote", "game"} {
+		if b, ok := findInPopup(tt, ui.RoleButton, tx.RemoteOpenFolderOnHost(hostName)); ok && b.W > 32 {
+			t.Fatalf("All view should not stack full-width %q row at bottom of popup (bounds=%+v)", tx.RemoteOpenFolderOnHost(hostName), b)
+		}
+	}
+	if !tt.HasText(tx.ProjectPickerAll()) {
+		t.Fatalf("expected left rail %q button in multi-host mode", tx.ProjectPickerAll())
+	}
+	saveProjectPickerTestPNG(t, tt, "project-picker-multihost-zh-light.png")
+
+	// Dark theme check + snapshot.
+	tt.SetDark(true)
+	tt.Frame()
+	assertPopupContainsAllChildren(t, a, tt, 1360, 840, trigger)
+	saveProjectPickerTestPNG(t, tt, "project-picker-multihost-zh-dark.png")
+	tt.SetDark(false)
+	tt.Frame()
+
+	// Scoped host rail switches projects cleanly and updates the single pinned footer.
+	magicRail, ok := findInPopup(tt, ui.RoleButton, "build-pc")
+	if !ok {
+		t.Fatalf("missing build-pc host rail button inside popup")
+	}
+	tt.ClickAt(magicRail.X+magicRail.W/2, magicRail.Y+magicRail.H/2)
+	tt.Frame()
+	pbScoped := assertPopupContainsAllChildren(t, a, tt, 1360, 840, trigger)
+	if !tt.HasText(tx.RemoteOpenFolderOnHost("build-pc")) {
+		t.Fatalf("expected scoped footer %q, texts=%v", tx.RemoteOpenFolderOnHost("build-pc"), tt.Texts())
+	}
+	if _, ok := findInPopup(tt, ui.RoleOption, "ComfyUI-aki"); !ok {
+		t.Fatalf("expected ComfyUI-aki option in build-pc scope, texts=%v", tt.Texts())
+	}
+	if _, ok := findInPopup(tt, ui.RoleOption, "dune"); ok {
+		t.Fatalf("unexpected game project dune inside build-pc scope")
+	}
+	if fBounds, ok := findInPopup(tt, ui.RoleButton, tx.RemoteOpenFolderOnHost("build-pc")); !ok || fBounds.Y+fBounds.H > pbScoped.Y+pbScoped.H+0.5 {
+		t.Fatalf("scoped footer %+v invalid inside %+v", fBounds, pbScoped)
+	}
+	saveProjectPickerTestPNG(t, tt, "project-picker-multihost-scoped-zh-light.png")
+
+	// Clicking an option selects the project and closes the popup.
+	comfyRow, _ := findInPopup(tt, ui.RoleOption, "ComfyUI-aki")
+	tt.ClickAt(comfyRow.X+comfyRow.W/2, comfyRow.Y+comfyRow.H/2)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RolePopup, tx.PaletteSectionProjects()); ok {
+		t.Fatal("expected popup to close after selecting project")
+	}
+	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != qualifyServerEntityID("build-pc", "magic-comfy") {
+		t.Fatalf("expected pane project switched to ComfyUI-aki, got ok=%v proj=%+v", ok, proj)
+	}
+
+	// Reopen on tight window, verify wheel scroll + search + keyboard Enter + MotionOff.
+	a.prefs.Interface.Language = "en"
+	a.setLanguage("en")
+	tt.SetSize(980, 560)
+	tt.Frame()
+	trigger, ok = tt.AccessByRole(ui.RolePopUpButton, "build-pc · ComfyUI-aki")
+	if !ok {
+		t.Fatalf("missing updated project trigger, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	tt.Frame()
+	pbTight := assertPopupContainsAllChildren(t, a, tt, 980, 560, trigger)
+	// Wheel scroll inside the project list must stay scrolled (no ScrollIntoView fight).
+	if r, ok := findInPopup(tt, ui.RoleOption, "dune"); ok && r.H > 1 {
+		t.Fatalf("expected dune to start offscreen in tight window, got bounds=%+v", r)
+	}
+	tt.Scroll(pbTight.X+pbTight.W-40, pbTight.Y+pbTight.H/2, 0, 800)
+	tt.Frame()
+	tt.Frame()
+	assertPopupContainsAllChildren(t, a, tt, 980, 560, trigger)
+	if r, ok := findInPopup(tt, ui.RoleOption, "dune"); !ok || r.H < 20 {
+		t.Fatalf("expected dune visible after wheel scrolling project list, ok=%v bounds=%+v", ok, r)
+	}
+	if r, ok := findInPopup(tt, ui.RoleOption, "Kong"); ok && r.H > 1 {
+		t.Fatalf("expected top project Kong to scroll out of view after scrolling down, bounds=%+v", r)
+	}
+
+	// Search filters across all hosts and Enter picks the first match.
+	tt.Type("dune")
+	tt.Frame()
+	if _, ok := findInPopup(tt, ui.RoleOption, "dune"); !ok {
+		t.Fatalf("expected dune after search, texts=%v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	tt.Frame()
+	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != qualifyServerEntityID("game", "game-dune") {
+		t.Fatalf("expected Enter to pick dune, got ok=%v proj=%+v", ok, proj)
+	}
+
+	// Escape closes the desktop popup cleanly and reopening starts with an empty query.
+	trigger, _ = tt.AccessByRole(ui.RolePopUpButton, "game · dune")
+	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	tt.Frame()
+	tt.Type("keel")
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RolePopup, a.msg().PaletteSectionProjects()); ok {
+		t.Fatal("Escape should close desktop project picker popup")
+	}
+	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	tt.Frame()
+	if _, ok := findInPopup(tt, ui.RoleOption, "Kong"); !ok {
+		t.Fatal("reopening project picker should reset query and show all projects")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+}
+
+func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
+	// 1. Single-host desktop: compact single-column popover, no machine rail.
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	p1, _, err := svc.AddProject("Alpha", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, snap, err := svc.AddProject("Beta", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newApp()
+	a.prefs.Interface.OnboardingCompleted = true
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(svc)
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.Frame()
+	tx := a.msg()
+	trigger, ok := tt.AccessByRole(ui.RolePopUpButton, p1.Name)
+	if !ok {
+		t.Fatalf("missing single-host trigger %q, texts=%v", p1.Name, tt.Texts())
+	}
+	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	tt.Frame()
+	assertPopupContainsAllChildren(t, a, tt, 1100, 760, trigger)
+	if tt.HasText(tx.SidebarMachines()) {
+		t.Fatal("single-host desktop picker should not show multi-host machine rail")
+	}
+	if _, ok := findInPopup(tt, ui.RoleButton, tx.AgentAddProject()); !ok {
+		t.Fatalf("missing %q footer in single-host picker", tx.AgentAddProject())
+	}
+	saveProjectPickerTestPNG(t, tt, "project-picker-singlehost-en-light.png")
+
+	betaRow, ok := findInPopup(tt, ui.RoleOption, p2.Name)
+	if !ok {
+		t.Fatalf("missing %q option in single-host picker", p2.Name)
+	}
+	tt.ClickAt(betaRow.X+betaRow.W/2, betaRow.Y+betaRow.H/2)
+	tt.Frame()
+	tt.Frame()
+	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != p2.ID {
+		t.Fatalf("expected project switched to %s, got %+v", p2.ID, proj)
+	}
+
+	// 2. Mobile phone sheet: multi-host pills + expanded composer morph guard + project selection.
+	ma, _, mp1, _, mblk, _ := newMobileAdaptiveTestApp(t, false)
+	ma.prefs.Interface.Language = "zh-Hans"
+	ma.setLanguage("zh-Hans")
+	ma.motion = int(motionOff)
+	mtx := ma.msg()
+	remote := kongd.HostRecord{ID: "gpu-box", Label: "GPU Box"}
+	ma.gw.mu.Lock()
+	ma.gw.hosts = []kongd.HostRecord{remote}
+	ma.gw.nodes[remote.ID] = &meshNodeState{serverConnState: serverConnState{record: remote, connected: true}}
+	ma.gw.mu.Unlock()
+	ma.recordLocalAgentIndex(ma.agent.index)
+	ma.recordServerAgentIndex(remote.ID, agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "ml", Name: "VisionML", RootPath: "/srv/ml"}},
+	})
+
+	mtt := ui.NewTesterWith(ma.view, 393, 852, ui.TesterOptions{
+		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
+		Dark:        false,
+	})
+	mtt.SetInsets(59, 0, 34, 0)
+	mtt.Frame()
+
+	// Focus composer first to reveal the bottom strip on phone.
+	if err := mtt.Click(mtx.AgentComposerPlaceholder()); err != nil {
+		t.Fatalf("focus phone composer: %v", err)
+	}
+	mtt.Frame()
+	projTrigger, ok := mtt.AccessByRole(ui.RolePopUpButton, ma.serverLabel(localServerID)+" · "+mp1.Name)
+	if !ok {
+		t.Fatalf("missing phone project trigger, texts=%v", mtt.Texts())
+	}
+	mtt.ClickAt(projTrigger.Bounds.X+projTrigger.Bounds.W/2, projTrigger.Bounds.Y+projTrigger.Bounds.H/2)
+	mtt.Frame()
+	if !mtt.HasText(mtx.ProjectPickerAll()) || !mtt.HasText("VisionML") {
+		t.Fatalf("expected phone project sheet with machine pills and VisionML, texts=%v", mtt.Texts())
+	}
+	mpv := ma.agent.ensurePaneView(mblk.ID)
+	if mpv.composerH <= 56 {
+		t.Fatalf("expected phone composer to stay expanded while project sheet is open, got composerH=%.1f", mpv.composerH)
+	}
+	if err := mtt.Click("VisionML"); err != nil {
+		t.Fatalf("click VisionML in phone sheet: %v", err)
+	}
+	mtt.Frame()
+	mtt.Frame()
+	if proj, ok := ma.agentPaneProject(mblk); !ok || proj.ID != qualifyServerEntityID(remote.ID, "ml") {
+		t.Fatalf("expected phone sheet selection to switch to VisionML, got ok=%v proj=%+v", ok, proj)
+	}
+}

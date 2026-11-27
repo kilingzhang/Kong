@@ -6,6 +6,27 @@ import (
 	"time"
 )
 
+type cosmosPhenomenonFrame struct {
+	box        ui.Rect
+	cell, s    float32
+	ramp       cosmosColorRamp
+	ev         *cosmosEvent
+	life       float32
+	alphaScale float32
+}
+
+type kongOrbiterDrawArgs struct {
+	box        ui.Rect
+	cell, s    float32
+	ramp       cosmosColorRamp
+	cx, cy     float32
+	scale      float32
+	moonAngle  float64
+	tilt       float64
+	hueShift   float32
+	alphaScale float32
+}
+
 func drawCosmosPhenomenon(pt *ui.Painter, box ui.Rect, cell, s float32, ramp cosmosColorRamp, ev *cosmosEvent, alphaMul float32) {
 	if ev.dur <= 0 {
 		return
@@ -14,10 +35,10 @@ func drawCosmosPhenomenon(pt *ui.Painter, box ui.Rect, cell, s float32, ramp cos
 
 	switch ev.kind {
 	case KindStarfury:
-		drawCosmosStarfuryEvent(pt, box, cell, s, ramp, ev, life, 0.96*alphaMul)
+		drawCosmosStarfuryEvent(pt, cosmosPhenomenonFrame{box: box, cell: cell, s: s, ramp: ramp, ev: ev, life: life, alphaScale: 0.96 * alphaMul})
 		return
 	case KindMeteorTrio:
-		drawCosmosMeteorTrio(pt, box, cell, s, ramp, ev, life, 0.96*alphaMul)
+		drawCosmosMeteorTrio(pt, cosmosPhenomenonFrame{box: box, cell: cell, s: s, ramp: ramp, ev: ev, life: life, alphaScale: 0.96 * alphaMul})
 		return
 	}
 
@@ -35,19 +56,23 @@ func drawCosmosPhenomenon(pt *ui.Painter, box ui.Rect, cell, s float32, ramp cos
 		moonAngle := -0.68 + ev.age*orbitSpeed + 0.22*math.Sin(ev.age*0.7+ev.phase)
 		tilt := 0.22*math.Sin(ev.age*0.3+ev.phase) + 0.055*math.Sin(ev.age*0.77+ev.phase*2.1)
 		scale := ev.scale * (1 + 0.022*float32(math.Sin(ev.age*0.47+ev.phase*1.7)))
-		drawKongOrbiterBody(pt, box, cell, s, ramp, x, y, scale, moonAngle, tilt, ev.hueShift, 0.90*alpha)
+		drawKongOrbiterBody(pt, kongOrbiterDrawArgs{box: box, cell: cell, s: s, ramp: ramp, cx: x, cy: y, scale: scale, moonAngle: moonAngle, tilt: tilt, hueShift: ev.hueShift, alphaScale: 0.90 * alpha})
 	case KindArcComet:
-		drawCosmosArcComet(pt, box, cell, s, ramp, ev, life, 0.92*alpha)
+		drawCosmosArcComet(pt, cosmosPhenomenonFrame{box: box, cell: cell, s: s, ramp: ramp, ev: ev, life: life, alphaScale: 0.92 * alpha})
 	case KindPulsarRipple:
-		drawCosmosPulsarRipple(pt, box, cell, s, ramp, ev, life, 0.85*alphaMul)
+		drawCosmosPulsarRipple(pt, cosmosPhenomenonFrame{box: box, cell: cell, s: s, ramp: ramp, ev: ev, life: life, alphaScale: 0.85 * alphaMul})
 	case KindShepherdCluster:
 		drawShepherdCluster(pt, box, cell, s, ramp, ev, 0.82*alpha)
 	case KindBinarySpiral:
-		drawCosmosBinarySpiral(pt, box, cell, s, ramp, ev, life, 0.88*alpha)
+		drawCosmosBinarySpiral(pt, cosmosPhenomenonFrame{box: box, cell: cell, s: s, ramp: ramp, ev: ev, life: life, alphaScale: 0.88 * alpha})
 	}
 }
 
-func drawKongOrbiterBody(pt *ui.Painter, box ui.Rect, cell, s float32, ramp cosmosColorRamp, cx, cy, scale float32, moonAngle, tilt float64, hueShift, alphaScale float32) {
+func drawKongOrbiterBody(pt *ui.Painter, args kongOrbiterDrawArgs) {
+	box, cell, s, ramp := args.box, args.cell, args.s, args.ramp
+	cx, cy, scale := args.cx, args.cy, args.scale
+	moonAngle, tilt := args.moonAngle, args.tilt
+	hueShift, alphaScale := args.hueShift, args.alphaScale
 	outerR := 28.0 * s * scale
 	innerR := outerR * 0.56
 	midR := (outerR + innerR) * 0.5
@@ -117,7 +142,8 @@ func drawKongOrbiterBody(pt *ui.Painter, box ui.Rect, cell, s float32, ramp cosm
 	})
 }
 
-func drawCosmosArcComet(pt *ui.Painter, box ui.Rect, cell, s float32, ramp cosmosColorRamp, ev *cosmosEvent, life, alphaScale float32) {
+func drawCosmosArcComet(pt *ui.Painter, f cosmosPhenomenonFrame) {
+	box, cell, s, ramp, ev, life, alphaScale := f.box, f.cell, f.s, f.ramp, f.ev, f.life, f.alphaScale
 	const samples = 16
 	trailLen := 0.24 + 0.10*ev.scale
 	uHead := -0.05 + life*1.10
@@ -164,7 +190,8 @@ func drawCosmosArcComet(pt *ui.Painter, box ui.Rect, cell, s float32, ramp cosmo
 	})
 }
 
-func drawCosmosPulsarRipple(pt *ui.Painter, box ui.Rect, cell, s float32, ramp cosmosColorRamp, ev *cosmosEvent, life, alphaScale float32) {
+func drawCosmosPulsarRipple(pt *ui.Painter, f cosmosPhenomenonFrame) {
+	box, cell, s, ramp, ev, life, alphaScale := f.box, f.cell, f.s, f.ramp, f.ev, f.life, f.alphaScale
 	cx := ev.p0x * box.W
 	cy := ev.p0y * box.H
 	maxR := 80 * s * ev.scale
@@ -257,7 +284,8 @@ func drawShepherdCluster(pt *ui.Painter, box ui.Rect, cell, s float32, ramp cosm
 	}
 }
 
-func drawCosmosBinarySpiral(pt *ui.Painter, box ui.Rect, cell, s float32, ramp cosmosColorRamp, ev *cosmosEvent, life, alphaScale float32) {
+func drawCosmosBinarySpiral(pt *ui.Painter, f cosmosPhenomenonFrame) {
+	box, cell, s, ramp, ev, life, alphaScale := f.box, f.cell, f.s, f.ramp, f.ev, f.life, f.alphaScale
 	cx, cy, _, _ := evalCosmosBezier(ev, life, box.W, box.H)
 	orbitR := 20 * s * ev.scale
 	ang0 := ev.age*(1.0+ev.spinRate*4.0) + ev.phase
@@ -297,13 +325,15 @@ func drawCosmosBinarySpiral(pt *ui.Painter, box ui.Rect, cell, s float32, ramp c
 	})
 }
 
-func drawCosmosStarfuryEvent(pt *ui.Painter, box ui.Rect, cell, s float32, ramp cosmosColorRamp, ev *cosmosEvent, life, alphaScale float32) {
+func drawCosmosStarfuryEvent(pt *ui.Painter, f cosmosPhenomenonFrame) {
+	box, cell, s, ramp, ev, life, alphaScale := f.box, f.cell, f.s, f.ramp, f.ev, f.life, f.alphaScale
 	x0, y0 := ev.p0x*box.W, ev.p0y*box.H
 	tx, ty := ev.p1x*box.W, ev.p1y*box.H
 	drawCosmosStarBladeStrike(pt, box, cosmosBladeStrikeParams{cell: cell, s: s, ramp: ramp, x0: x0, y0: y0, tx: tx, ty: ty, life: life, strikeFrac: cosmosAmbientStrikeFrac, scale: ev.scale, hueShift: ev.hueShift, phase: ev.phase, alphaScale: alphaScale})
 }
 
-func drawCosmosMeteorTrio(pt *ui.Painter, box ui.Rect, cell, s float32, ramp cosmosColorRamp, ev *cosmosEvent, life, alphaScale float32) {
+func drawCosmosMeteorTrio(pt *ui.Painter, f cosmosPhenomenonFrame) {
+	box, cell, s, ramp, ev, life, alphaScale := f.box, f.cell, f.s, f.ramp, f.ev, f.life, f.alphaScale
 	// Terraria Star Wrath style 3-star staggered high-sky diagonal volley.
 	stagger := cosmosMeteorStagger(ev)
 	span := cosmosMeteorSpan(ev)
@@ -504,7 +534,10 @@ func drawCosmosStarBladeStrike(pt *ui.Painter, box ui.Rect, p cosmosBladeStrikeP
 	}
 
 	roseHue := Clamp(0.92+hueShift*0.4, 0.78, 1.0)
-	paintCosmosGridMaskWithAttn(pt, box, cell, bounds, ramp, alphaScale, attnFn, func(gx, gy float32) (float32, float32) {
+	paintCosmosGridMaskWithAttn(pt, cosmosGridMaskSpec{
+		box: box, cell: cell, bounds: bounds, ramp: ramp, alphaScale: alphaScale,
+		attnFn: attnFn,
+		sampleFn: func(gx, gy float32) (float32, float32) {
 		best := float32(0)
 		bestHue := roseHue
 
@@ -630,18 +663,43 @@ func drawCosmosStarBladeStrike(pt *ui.Painter, box ui.Rect, p cosmosBladeStrikeP
 			return 0, bestHue
 		}
 		return cosmosSmoothstep(0.20, 0.96, best), bestHue
-	})
+	}})
 	if !inFlight && bp < 0.65 {
 		flashA := (1 - bp/0.65) * mapBoolFloat(ramp.dark, 0.34, 0.20) * alphaScale
 		DrawGlow(pt, box.X+tx, box.Y+ty, 36*s*scale*(0.5+0.8*bp), ramp.clayCore.Mix(ramp.sapphireCore, 0.45), flashA)
 	}
 }
 
-func paintCosmosGridMask(pt *ui.Painter, box ui.Rect, cell float32, bounds ui.Rect, ramp cosmosColorRamp, alphaScale float32, sampleFn func(gx, gy float32) (float32, float32)) {
-	paintCosmosGridMaskWithAttn(pt, box, cell, bounds, ramp, alphaScale, cosmosComposerAttenuation, sampleFn)
+type cosmosGridMaskSpec struct {
+	box        ui.Rect
+	cell       float32
+	bounds     ui.Rect
+	ramp       cosmosColorRamp
+	alphaScale float32
+	attnFn     func(lx, ly, w, h float32) float32
+	sampleFn   func(gx, gy float32) (float32, float32)
 }
 
-func paintCosmosGridMaskWithAttn(pt *ui.Painter, box ui.Rect, cell float32, bounds ui.Rect, ramp cosmosColorRamp, alphaScale float32, attnFn func(lx, ly, w, h float32) float32, sampleFn func(gx, gy float32) (float32, float32)) {
+type cosmosGridDotSpec struct {
+	box        ui.Rect
+	gx, gy     float32
+	cell       float32
+	intensity  float32
+	hue        float32
+	ramp       cosmosColorRamp
+	alphaScale float32
+}
+
+func paintCosmosGridMask(pt *ui.Painter, box ui.Rect, cell float32, bounds ui.Rect, ramp cosmosColorRamp, alphaScale float32, sampleFn func(gx, gy float32) (float32, float32)) {
+	paintCosmosGridMaskWithAttn(pt, cosmosGridMaskSpec{
+		box: box, cell: cell, bounds: bounds, ramp: ramp, alphaScale: alphaScale,
+		attnFn: cosmosComposerAttenuation, sampleFn: sampleFn,
+	})
+}
+
+func paintCosmosGridMaskWithAttn(pt *ui.Painter, spec cosmosGridMaskSpec) {
+	box, cell, bounds, ramp := spec.box, spec.cell, spec.bounds, spec.ramp
+	alphaScale, attnFn, sampleFn := spec.alphaScale, spec.attnFn, spec.sampleFn
 	if alphaScale <= 0.01 {
 		return
 	}
@@ -676,12 +734,17 @@ func paintCosmosGridMaskWithAttn(pt *ui.Painter, box ui.Rect, cell float32, boun
 			if attnFn != nil {
 				attn = attnFn(gx, gy, box.W, box.H)
 			}
-			cosmosPaintGridDot(pt, box, gx, gy, cell, intensity, hue, ramp, alphaScale*attn)
+			cosmosPaintGridDot(pt, cosmosGridDotSpec{
+				box: box, gx: gx, gy: gy, cell: cell,
+				intensity: intensity, hue: hue, ramp: ramp, alphaScale: alphaScale * attn,
+			})
 		}
 	}
 }
 
-func cosmosPaintGridDot(pt *ui.Painter, box ui.Rect, gx, gy, cell, intensity, hue float32, ramp cosmosColorRamp, alphaScale float32) {
+func cosmosPaintGridDot(pt *ui.Painter, spec cosmosGridDotSpec) {
+	box, gx, gy, cell := spec.box, spec.gx, spec.gy, spec.cell
+	intensity, hue, ramp, alphaScale := spec.intensity, spec.hue, spec.ramp, spec.alphaScale
 	intensity = Clamp(intensity, 0, 1)
 	if intensity <= 0.03 || alphaScale <= 0.01 {
 		return

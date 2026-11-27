@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/imageeditor"
 	"math"
 	"strconv"
 	"strings"
@@ -478,7 +479,9 @@ func (a *app) renderImageEditorStage(c *ui.Context, ec *imageEditorFrameCtx) {
 	stage.Draw(func(pt *ui.Painter, r ui.Rect) {
 		imgRect := ui.Rect{X: r.X + stagePad, Y: r.Y + stagePad, W: dispW, H: dispH}
 		pt.Shadow(imgRect, 8, 0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.55))
-		paintImageEditorScene(pt, imgRect, bmp, mosaic, anns, activeAnn, selTextIdx, true)
+		paintImageEditorScene(pt, imageeditor.ScenePaintSpec{
+			ImgRect: imgRect, Bitmap: bmp, Mosaic: mosaic, Annotations: anns, Active: activeAnn, SelectedTextIdx: selTextIdx, ShowSelection: true,
+		})
 		paintCropOverlay(pt, imgRect, crop, isCropTool, touchPaint)
 		pt.Stroke(imgRect, ui.RGBA(255, 255, 255, 0.14), 0, 0.5)
 	})

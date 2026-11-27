@@ -173,7 +173,7 @@ func RenderMatrixRippleLoader(c *ui.Context, size float32, dark bool, p Palette,
 		if disableMotion {
 			bloomStrength = 0.45
 		}
-		drawLEDMatrix7x7(pt, r, levels, dark, p, 0.5, 0.5, bloomStrength)
+		drawLEDMatrix7x7(pt, ledMatrixDrawSpec{r: r, levels: levels, dark: dark, p: p, bloomX: 0.5, bloomY: 0.5, bloomStrength: bloomStrength})
 	})
 	return el
 }
@@ -197,7 +197,7 @@ func RenderMatrixSynapseLoader(c *ui.Context, size float32, dark bool, p Palette
 	}
 	el := ui.Box(c).Size(size, size).Shrink(0).IgnoreInput(true).AccessHidden(true)
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
-		drawLEDMatrix7x7(pt, r, levels, dark, p, bx, by, bloomStrength)
+		drawLEDMatrix7x7(pt, ledMatrixDrawSpec{r: r, levels: levels, dark: dark, p: p, bloomX: bx, bloomY: by, bloomStrength: bloomStrength})
 	})
 	return el
 }
@@ -396,7 +396,18 @@ func matrixSynapseLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, blo
 	return levels, bloomX, bloomY, bloomStrength
 }
 
-func drawLEDMatrix7x7(pt *ui.Painter, r ui.Rect, levels [7][7]float32, dark bool, p Palette, bloomX, bloomY, bloomStrength float32) {
+type ledMatrixDrawSpec struct {
+	r             ui.Rect
+	levels        [7][7]float32
+	dark          bool
+	p             Palette
+	bloomX        float32
+	bloomY        float32
+	bloomStrength float32
+}
+
+func drawLEDMatrix7x7(pt *ui.Painter, spec ledMatrixDrawSpec) {
+	r, levels, dark, p, bloomX, bloomY, bloomStrength := spec.r, spec.levels, spec.dark, spec.p, spec.bloomX, spec.bloomY, spec.bloomStrength
 	side := min(r.W, r.H)
 	if side <= 0 {
 		return

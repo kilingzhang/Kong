@@ -214,9 +214,9 @@ func (a *app) toolsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	a.ensureTranslationSettingsDrafts(target, prefs)
 
 	switch a.settings.subpage {
-	case "plugin_ryugi":
+	case "plugin_artideck":
 		if hasRemoteOrDesktop {
-			a.ryugiPluginSubpage(c, p, card)
+			a.artideckPluginSubpage(c, p, card)
 			return
 		}
 	case "plugin_translation":

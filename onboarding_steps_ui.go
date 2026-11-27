@@ -142,12 +142,17 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p uiPal
 				}
 				for i, opt := range schemes {
 					idx := i
-					a.appearanceChoice(c, p, opt.key, opt.label, f.Scheme == idx, func() {
-						f.Scheme = idx
-						a.preferencesChanged()
-					}, func() {
-						a.appearancePreview(c, idx, false)
-					}, previewH)
+					a.appearanceChoice(c, p, appearanceChoiceOpts{
+						key: opt.key, label: opt.label, selected: f.Scheme == idx,
+						action: func() {
+							f.Scheme = idx
+							a.preferencesChanged()
+						},
+						body: func() {
+							a.appearancePreview(c, idx, false)
+						},
+						previewHeight: previewH,
+					})
 				}
 			})
 		})

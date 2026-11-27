@@ -68,7 +68,10 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 			sum = agentTurnTraceSummary{show: true, anyTraceRunning: true}
 		}
 		ui.Box(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
-			a.renderAgentTurnTrace(c, tTheme, p, tones, tx, pv, blk.ID, sessID, sv, "", "turn-1", seg, sum)
+			a.renderAgentTurnTrace(c, agentTimelineTraceCtx{
+				t: tTheme, p: p, tones: tones, tx: tx, pv: pv, blockID: blk.ID,
+				sv: sv, traceKey: "turn-1",
+			}, sessID, seg, sum)
 		})
 	}, 420, 120)
 

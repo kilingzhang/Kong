@@ -243,7 +243,7 @@ func TestAgentQueueRendersCitationCards(t *testing.T) {
 	link := serializeAssistantCitation(citation)
 	mixed := "Compare this " + link + " with the other approach."
 	for _, prompt := range []string{link, mixed} {
-		a.agentEnqueueTurn(blockID, sess.ID, prompt, "", "", "", "", nil, nil, nil, nil, false)
+		a.agentEnqueueTurn(agentTurnEnqueueReq{blockID: blockID, sessionID: sess.ID, prompt: prompt})
 		h.pump(a, tt)
 	}
 
@@ -299,13 +299,15 @@ func TestAgentQueueRendersRichMessageContent(t *testing.T) {
 		}
 	}
 	const prompt = "Review @queue-notes.txt\nKeep the second line."
-	a.agentEnqueueTurn(blockID, sess.ID, prompt, "", "", "", "", []string{filePath},
-		[]agentsvc.MediaInput{
+	a.agentEnqueueTurn(agentTurnEnqueueReq{
+		blockID: blockID, sessionID: sess.ID, prompt: prompt, attachments: []string{filePath},
+		media: []agentsvc.MediaInput{
 			{Kind: agentsvc.MediaKindLocalImage, Path: imagePath, Detail: agentsvc.ImageDetailHigh},
 			{Kind: agentsvc.MediaKindLocalAudio, Path: audioPath, DurationMs: 2300},
 		},
-		[]agentsvc.SkillInput{{Name: "review", Path: filepath.Join(h.repoDir, "SKILL.md")}},
-		[]agentsvc.MentionInput{{Name: "queue-notes.txt", Path: filePath}}, false)
+		skills:   []agentsvc.SkillInput{{Name: "review", Path: filepath.Join(h.repoDir, "SKILL.md")}},
+		mentions: []agentsvc.MentionInput{{Name: "queue-notes.txt", Path: filePath}},
+	})
 	h.pump(a, tt)
 
 	tx := a.msg()
@@ -330,7 +332,7 @@ func TestAgentQueueRendersRichMessageContent(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 
 	const last = "The final item stays reachable"
-	a.agentEnqueueTurn(blockID, sess.ID, last, "", "", "", "", nil, nil, nil, nil, false)
+	a.agentEnqueueTurn(agentTurnEnqueueReq{blockID: blockID, sessionID: sess.ID, prompt: last})
 	h.pump(a, tt)
 	tt.SetSize(800, 580)
 	imageTile, _ := tt.AccessByRole(ui.RoleButton, "queue-image.png")

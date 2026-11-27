@@ -23,7 +23,7 @@ func renderLEDMatrixLoader(c *ui.Context, size float32, dark bool, p Palette, di
 	}
 	el := ui.Box(c).Size(size, size).Shrink(0).IgnoreInput(true).AccessHidden(true)
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
-		drawLEDMatrix7x7(pt, r, levels, dark, p, bx, by, bloomStrength)
+		drawLEDMatrix7x7(pt, ledMatrixDrawSpec{r: r, levels: levels, dark: dark, p: p, bloomX: bx, bloomY: by, bloomStrength: bloomStrength})
 	})
 	return el
 }

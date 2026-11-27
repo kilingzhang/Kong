@@ -61,13 +61,16 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p uiPalette, card ui.Color
 		})
 
 		if hubEnabled || (localHost != nil && localHost.Tools != nil) {
-			a.renderDeviceToolVersionSubrow(c, p, tx, previewSID, "hub", "expo-device-hub", func() *devicesvc.ToolVersion {
-				if localHost != nil && localHost.Tools != nil {
-					tv := localHost.Tools.Hub
-					return &tv
-				}
-				return nil
-			}(), st)
+			a.renderDeviceToolVersionSubrow(c, deviceToolVerSubrowOpts{
+				p: p, tx: tx, serverID: previewSID, toolKey: "hub", pkgName: "expo-device-hub",
+				tv: func() *devicesvc.ToolVersion {
+					if localHost != nil && localHost.Tools != nil {
+						tv := localHost.Tools.Hub
+						return &tv
+					}
+					return nil
+				}(), st: st,
+			})
 		}
 
 		settingsRule(c, p)
@@ -83,13 +86,16 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p uiPalette, card ui.Color
 		})
 
 		if st.state.AgentAccessEnabled || (localHost != nil && localHost.Tools != nil) {
-			a.renderDeviceToolVersionSubrow(c, p, tx, previewSID, "agent", "agent-device", func() *devicesvc.ToolVersion {
-				if localHost != nil && localHost.Tools != nil {
-					tv := localHost.Tools.Agent
-					return &tv
-				}
-				return nil
-			}(), st)
+			a.renderDeviceToolVersionSubrow(c, deviceToolVerSubrowOpts{
+				p: p, tx: tx, serverID: previewSID, toolKey: "agent", pkgName: "agent-device",
+				tv: func() *devicesvc.ToolVersion {
+					if localHost != nil && localHost.Tools != nil {
+						tv := localHost.Tools.Agent
+						return &tv
+					}
+					return nil
+				}(), st: st,
+			})
 		}
 
 		if st.opErr != "" || st.updateErr != "" {
@@ -291,10 +297,19 @@ func (a *app) mobileDeviceSourcesSection(c *ui.Context, p uiPalette, card ui.Col
 	})
 }
 
-func (a *app) renderDeviceToolVersionSubrow(
-	c *ui.Context, p uiPalette, tx locales.Messages,
-	serverID, toolKey, pkgName string, tv *devicesvc.ToolVersion, st *serverDeviceClientState,
-) {
+type deviceToolVerSubrowOpts struct {
+	p        uiPalette
+	tx       locales.Messages
+	serverID string
+	toolKey  string
+	pkgName  string
+	tv       *devicesvc.ToolVersion
+	st       *serverDeviceClientState
+}
+
+func (a *app) renderDeviceToolVersionSubrow(c *ui.Context, o deviceToolVerSubrowOpts) {
+	p, tx, serverID, toolKey, pkgName, tv, st :=
+		o.p, o.tx, o.serverID, o.toolKey, o.pkgName, o.tv, o.st
 	if tv == nil {
 		return
 	}

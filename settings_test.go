@@ -259,7 +259,7 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 		{"sessions", "import_history", "subpage-import-history"},
 		{"sessions", "worktrees", "subpage-worktrees"},
 		{"sessions", "sessions_advanced", "subpage-sessions-advanced"},
-		{"tools", "plugin_ryugi", "subpage-plugin-ryugi"},
+		{"tools", "plugin_artideck", "subpage-plugin-artideck"},
 		{"tools", "plugin_translation", "subpage-plugin-translation"},
 		{"tools", "mobile_devices", "subpage-mobile-devices"},
 		{"tools", "terminal", "subpage-terminal"},

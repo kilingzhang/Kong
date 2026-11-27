@@ -355,18 +355,26 @@ func rdWindowSpotLabel(tx locales.Messages, spot rdWindowSpotKind, displayName s
 	}
 }
 
+type rdDesktopWindowRowOpts struct {
+	key              string
+	ch               rdChromePalette
+	tx               locales.Messages
+	title            string
+	spotLabel        string
+	selected         bool
+	disabled         bool
+	canBring         bool
+	brought          bool
+	onThisDisplay    bool
+	onViewOnly       func()
+	onBringOrPutBack func()
+}
+
 // rdDesktopWindowRow renders a Desktop Mode window picker item with Snug's
 // WindowSpot subtitle and one-tap "Bring here" / "Put Back" action button.
-func (a *app) rdDesktopWindowRow(
-	c *ui.Context,
-	key string,
-	ch rdChromePalette,
-	tx locales.Messages,
-	title, spotLabel string,
-	selected, disabled, canBring, brought, onThisDisplay bool,
-	onViewOnly func(),
-	onBringOrPutBack func(),
-) {
+func (a *app) rdDesktopWindowRow(c *ui.Context, o rdDesktopWindowRowOpts) {
+	key, ch, tx, title, spotLabel, selected, disabled, canBring, brought, onThisDisplay, onViewOnly, onBringOrPutBack :=
+		o.key, o.ch, o.tx, o.title, o.spotLabel, o.selected, o.disabled, o.canBring, o.brought, o.onThisDisplay, o.onViewOnly, o.onBringOrPutBack
 	ui.Row(c.Key(key + "-wrap")).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
 		btn := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).MinHeight(34).Padding(6, 8).Radius(8).
 			AlignItems(ui.Center).Label(title).Disabled(disabled).AccessSelected(selected)

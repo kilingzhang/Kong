@@ -3,17 +3,14 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
-	"kong/locales"
 	"strconv"
 	"strings"
 	"time"
 )
 
-func (a *app) renderThreadDetailsRunContextRow(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, sid, root string, proj agentsvc.Project, hasProj bool,
-) {
+func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetailsCtrlArgs) {
+	t, p, tones, surf, tx, blk, pv, sid, root, proj, hasProj :=
+		args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.sid, args.root, args.proj, args.hasProj
 	envLabel := a.serverLabel(localServerID)
 	if sid == localServerID {
 		if opts := a.workspaceEnvironmentOptions(tx); len(opts) > 0 {
@@ -122,7 +119,8 @@ func (a *app) renderThreadDetailsRunContextRow(
 				if root != "" {
 					ui.Box(c).FillWidth().Height(0.5).Margin(4, 0).Background(surf.PopoverBorder)
 					ui.Text(c, tx.TdWorkspaceLabel()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 8)
-					ui.Row(c).FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+					envItemH := a.touchControlSize(c, 28)
+					ui.Row(c).FillWidth().Height(envItemH).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
 						Background(surf.RowSelected).Children(func() {
 						agentFolderIcon.standardView(c, tones.Secondary).Shrink(0)
 						ui.Text(c, tx.TdCurrentCheckout()).FontSize(12.5).TextColor(p.Text).SingleLine().Grow(1)
@@ -131,7 +129,7 @@ func (a *app) renderThreadDetailsRunContextRow(
 
 					services := c.Services()
 					copyBtn := ui.ButtonBase(c.Key("td-env-copy-path-"+blk.ID)).
-						FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+						FillWidth().Height(envItemH).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
 						Label(tx.TdCopyFullPath())
 					if copyBtn.Hovered() {
 						copyBtn.Background(surf.RowHover)
@@ -151,10 +149,8 @@ func (a *app) renderThreadDetailsRunContextRow(
 	}
 }
 
-func (a *app) renderThreadDetailsOpenInRow(
-	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, root string,
-) {
+func (a *app) renderThreadDetailsOpenInRow(c *ui.Context, args threadDetailsCtrlArgs) {
+	p, tones, surf, tx, blk, pv, root := args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.root
 	defApp := a.selectedOpenInApp()
 	openLbl := tx.WorkspaceOpenInApp(defApp.Name)
 	menuOpen := pv.tdMenusA.tdOpenInMenuOpen
@@ -204,11 +200,12 @@ func (a *app) renderThreadDetailsOpenInRow(
 		renderTDAnchoredPopover(c, "td-openin-pop-"+blk.ID, splitWrap, &pv.tdMenusA.tdOpenInMenuOpen, 228, surf, func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				curDefault := a.selectedOpenInApp().ID
+				optRowH := a.touchControlSize(c, 29)
 				for _, appOpt := range a.resolvedOpenInApps() {
 					opt := appOpt
 					isSel := opt.ID == curDefault
 					row := ui.ButtonBase(c.Key("ws-openin-opt-"+blk.ID+"-"+opt.ID)).
-						FillWidth().Height(29).Padding(0, 9).Radius(7).Gap(9).AlignItems(ui.Center).
+						FillWidth().Height(optRowH).Padding(0, 9).Radius(7).Gap(9).AlignItems(ui.Center).
 						Label(opt.Name)
 					if isSel {
 						row.Background(surf.RowSelected)
@@ -260,10 +257,9 @@ type resolvedScriptChoice struct {
 	Configured *agentsvc.ProjectScript
 }
 
-func (a *app) renderThreadDetailsScriptsRow(
-	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, proj agentsvc.Project, fileScripts []kongd.FSFileScriptItem,
-) {
+func (a *app) renderThreadDetailsScriptsRow(c *ui.Context, args threadDetailsCtrlArgs) {
+	p, tones, surf, tx, blk, pv, proj, fileScripts :=
+		args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.proj, args.fileScripts
 	var allScripts []resolvedScriptChoice
 	seenNames := make(map[string]bool)
 	for i := range proj.Scripts {
@@ -438,10 +434,9 @@ func (a *app) renderThreadDetailsScriptsRow(
 	}
 }
 
-func (a *app) renderThreadDetailsBranchRow(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, sid, root string, sum kongd.FSGitSummaryOutput, sumLoading bool,
-) {
+func (a *app) renderThreadDetailsBranchRow(c *ui.Context, args threadDetailsCtrlArgs) {
+	t, p, tones, surf, tx, blk, pv, sid, root, sum, sumLoading :=
+		args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.sid, args.root, args.sum, args.sumLoading
 	if !sum.IsRepo {
 		if sumLoading {
 			ui.Row(c).FillWidth().Height(32).Padding(0, 10).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -466,7 +461,7 @@ func (a *app) renderThreadDetailsBranchRow(
 	}
 	if blk != nil && blk.ProjectID != "" {
 		if proj, ok := a.agentFindProject(blk.ProjectID); ok && len(proj.TrackedRepos) >= 2 {
-			a.renderWorktreeRepoSwitcher(c, t, p, tones, surf, tx, blk, pv, proj.TrackedRepos)
+			a.renderWorktreeRepoSwitcher(c, worktreePopoverCtrlArgs{p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv, repoPaths: proj.TrackedRepos})
 		}
 	}
 	menuOpen := pv.tdMenusA.tdBranchMenuOpen
@@ -493,6 +488,6 @@ func (a *app) renderThreadDetailsBranchRow(
 	})
 
 	if menuOpen {
-		a.renderThreadDetailsBranchPickerPopover(c, t, p, tones, surf, tx, blk, pv, sid, root, sum, branchBtn)
+		a.renderThreadDetailsBranchPickerPopover(c, args, branchBtn)
 	}
 }

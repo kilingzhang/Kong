@@ -468,7 +468,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 		}
 		a.agentCleanupSessionPastedImages(sessionID)
 		a.closeTerminalsForSession(sessionID)
-		a.closeInlineRyugiSession(sessionID)
+		a.closeInlineArtideckSession(sessionID)
 		a.deleteSessionFromClientCache(sessionID)
 		delete(a.agent.sessions, sessionID)
 		delIDs := make([]string, 0, len(deletedIDs))
@@ -480,7 +480,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 			delIDs = append(delIDs, id)
 			a.agentCleanupSessionPastedImages(id)
 			a.closeTerminalsForSession(id)
-			a.closeInlineRyugiSession(id)
+			a.closeInlineArtideckSession(id)
 			a.deleteSessionFromClientCache(id)
 			delete(a.agent.sessions, id)
 		}
@@ -530,16 +530,13 @@ func (a *app) agentDeleteSessions(sessionIDs []string) {
 
 func (a *app) agentMarkSessionRead(sessionID string) {
 	sess, ok := a.agentFindSession(sessionID)
-	if !ok || !sess.HasUnread {
+	if !ok || (!sess.HasUnread && sess.ManualUnreadAt == 0) {
 		return
 	}
 	mark := func(sessions []agentsvc.Session) {
 		for i := range sessions {
 			if sessions[i].ID == sessionID {
-				sessions[i].HasUnread = false
-				if sessions[i].LastUnreadKey != "" {
-					sessions[i].AckedUnreadKey = sessions[i].LastUnreadKey
-				}
+				sessions[i].ClearUnread()
 				break
 			}
 		}
@@ -573,6 +570,121 @@ func (a *app) agentMarkSessionRead(sessionID string) {
 			a.invalidateAllWindows()
 		})
 	})
+}
+
+func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
+	if sessionID == "" {
+		return
+	}
+	sess, ok := a.agentFindSession(sessionID)
+	if !ok {
+		return
+	}
+	if unread && sess.HasActiveWork() {
+		return
+	}
+	sid, _ := splitServerEntityID(sessionID)
+	nowMs := time.Now().UnixMilli()
+	if nowMs <= 0 {
+		nowMs = 1
+	}
+	var (
+		found        bool
+		prevUnread   bool
+		prevManualAt int64
+		prevAckedKey string
+		prevSettled  *int64
+	)
+	applyOne := func(sessions []agentsvc.Session, recordPrev bool) {
+		for i := range sessions {
+			if sessions[i].ID != sessionID {
+				continue
+			}
+			s := &sessions[i]
+			if recordPrev {
+				found = true
+				prevUnread = s.HasUnread
+				prevManualAt = s.ManualUnreadAt
+				prevAckedKey = s.AckedUnreadKey
+				prevSettled = s.SettledAt
+			}
+			if unread {
+				s.HasUnread = true
+				if s.ManualUnreadAt == 0 {
+					s.ManualUnreadAt = nowMs
+				}
+				s.SettledAt = nil
+			} else {
+				s.ClearUnread()
+			}
+			break
+		}
+	}
+	applyOne(a.agent.index.Sessions, true)
+	a.gw.mu.Lock()
+	if sid == localServerID {
+		applyOne(a.gw.localAgentIndex.Sessions, false)
+	} else if st := a.gw.nodes[sid]; st != nil {
+		applyOne(st.agentIndex.Sessions, false)
+	}
+	a.gw.mu.Unlock()
+	if found {
+		a.syncMobileLiveActivity()
+		a.invalidateAllWindows()
+	}
+	gen := a.serverGenFor(sid)
+	a.runAgentRPC(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var out struct {
+			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+		}
+		_, err := a.callAgentRPC(ctx, sid, "agent.session.unread", map[string]any{
+			"session_id": sessionID,
+			"unread":     unread,
+		}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err != nil {
+				if found {
+					restore := func(sessions []agentsvc.Session) {
+						for i := range sessions {
+							if sessions[i].ID != sessionID {
+								continue
+							}
+							sessions[i].HasUnread = prevUnread
+							sessions[i].ManualUnreadAt = prevManualAt
+							sessions[i].AckedUnreadKey = prevAckedKey
+							sessions[i].SettledAt = prevSettled
+							break
+						}
+					}
+					restore(a.agent.index.Sessions)
+					a.gw.mu.Lock()
+					if sid == localServerID {
+						restore(a.gw.localAgentIndex.Sessions)
+					} else if st := a.gw.nodes[sid]; st != nil {
+						restore(st.agentIndex.Sessions)
+					}
+					a.gw.mu.Unlock()
+					a.syncMobileLiveActivity()
+				}
+				a.queueErrorToast(err)
+				a.invalidateAllWindows()
+				return
+			}
+			a.recordMutationAgentIndex(sid, out.Index)
+			a.invalidateAllWindows()
+		})
+	})
+}
+
+func (a *app) agentToggleSessionUnread(sessionID string) {
+	if sess, ok := a.agentFindSession(sessionID); ok {
+		a.agentSetSessionUnread(sessionID, !sess.HasUnread)
+	}
 }
 
 func (a *app) agentListExternalThreads(projectID string, done func(threads []agentsvc.ExternalThreadCandidate, err error)) {

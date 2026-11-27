@@ -1212,7 +1212,7 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 	st.softKB.modifiers = map[string]bool{}
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		a.remoteDesktopDesktopStageMode(c, uiColors(true), a.tx(c), false, true, 760, nil, nil)
+		a.remoteDesktopDesktopStageMode(c, rdDesktopStageArgs{p: uiColors(true), tx: a.tx(c), embedded: true, paneW: 760})
 	}, 760, 620)
 	tt.Frame()
 	if !tt.HasText(a.msg().RemoteDesktopStageStarting()) {

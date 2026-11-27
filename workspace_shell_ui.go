@@ -580,7 +580,7 @@ func (a *app) ensureMainWindow() *mygo.Window {
 		if a.win == w {
 			a.win = nil
 			a.closeMobileExtensionPreview()
-			a.closeAllInlineRyugi()
+			a.closeAllInlineArtideck()
 			a.winLifecycle.windowMinimized = false
 			a.winLifecycle.appliedVibrancy = ""
 		}

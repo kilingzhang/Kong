@@ -394,38 +394,8 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, uiPalette, UIMetrics) {
 	return resolved, p, m
 }
 
-func (a *app) view(c *ui.Context) {
-	c.SetZoom(a.resolvedUIZoom())
-	a.syncMetalPerfMonitor(c)
-	a.beginLayoutGuides()
-	t, p, m := a.applyTheme(c)
-	a.observeRenderDiagnostics(c, t.Dark)
+func (a *app) applyMainRootBackdrop(c *ui.Context, root ui.Element, t *ui.Theme, p uiPalette) {
 	desktopPlatform := a.isDesktopPlatform()
-	vp := a.updateViewportProfile(c)
-	safeTop, safeRight, safeBottom, safeLeft := vp.SafeTop, vp.SafeRight, vp.HWBottom, vp.SafeLeft
-	hasSafeInsets := safeTop > 0 || safeRight > 0 || safeBottom > 0 || safeLeft > 0
-	if a.winLifecycle.fullScreen || !desktopPlatform || hasSafeInsets {
-		m.WindowRadius = 0
-	}
-	// The rounded clip belongs to the content, not the root: MyGo's developer
-	// tools panel is a child of the root to the right of the content, and a
-	// root clip would cut it away.
-	root := c.Root().Radius(m.WindowRadius)
-	root.ObserveInput(func(ev ui.InputEvent) {
-		switch ev.Kind {
-		case ui.InputPointerDown, ui.InputPointerMove, ui.InputPointerUp:
-			if ev.Pointer == ui.PointerTouch {
-				a.compactNavB.touchInputActive = true
-			} else if ev.Pointer == ui.PointerMouse {
-				a.compactNavB.touchInputActive = false
-			}
-		case ui.InputScroll:
-			if !ev.Precise {
-				a.compactNavB.touchInputActive = false
-			}
-		}
-		a.noteUserActivity(ev, c.Now())
-	})
 	f := &a.prefs.Interface
 	prefs := c.Preferences()
 	switch {
@@ -443,13 +413,8 @@ func (a *app) view(c *ui.Context) {
 		opaque.A = 255
 		root.Background(opaque)
 	case c.Vibrancy():
-		// Leave the root clear so AppKit's behind-window frosted blur shows
-		// through every translucent zone without Liquid Glass edge lensing or
-		// EDR highlight clipping.
 		root.Background(ui.Transparent)
 	case !desktopPlatform:
-		// Non-vibrancy platforms (iOS/Android/iPadOS) fill edge-to-edge with the
-		// active pane canvas so top status bar and bottom home indicator match cleanly.
 		_, activeSurface, _, _ := a.mainSurfaces(t, p)
 		canvas := p.Canvas
 		if f.Tint && p.ShellTint.A > 0 {
@@ -461,59 +426,22 @@ func (a *app) view(c *ui.Context) {
 		canvas.A = 255
 		root.Background(canvas)
 	default:
-		// Headless software renderer fallback models the measured AppKit
-		// backdrop midpoint (hudWindow) so unit tests see the same ladder.
 		if t.Dark {
 			root.Background(ui.Hex("#36383c"))
 		} else {
 			root.Background(ui.Hex("#b4b6be"))
 		}
 	}
-	bar := c.TitleBar()
-	if !desktopPlatform {
-		bar = ui.TitleBar{}
-	}
-	h := a.touchControlSize(c, max(float32(bar.Height), m.PaneHeaderHeight))
-	windowW, contentW := vp.WindowW, vp.UsableW
-	a.compactNavA.compactTogglePane = ""
-	if !a.compactNavA.compactWorkspace {
-		a.compactNavA.compactSidebarOpen = false
-		a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
-	}
-	a.observeIdlePointerActivity(root, c)
-	a.armScreensaverIdleTimer(c)
-	if a.subsystems.extUI.mobilePreview != nil {
-		a.renderMobileExtensionPreview(c, t, p, vp)
+}
+
+func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p uiPalette, vp ViewportProfile, contentW float32) {
+	f := &a.prefs.Interface
+	safeTop, safeRight, safeBottom, safeLeft := vp.SafeTop, vp.SafeRight, vp.HWBottom, vp.SafeLeft
+	hasSafeInsets := safeTop > 0 || safeRight > 0 || safeBottom > 0 || safeLeft > 0
+	if !hasSafeInsets {
 		return
 	}
-	onboardProg := a.onboardingVisibilityProgress(root, c)
-	if a.subsystems.onboarding.open && onboardProg >= 0.999 {
-		a.onboardingView(c, t, p, m, h, bar)
-		a.renderPlatformQRScanner(c, p)
-		a.renderGlobalRemoteModals(c, p, false)
-		a.renderFeedbackOverlay(c, p, false)
-		a.agentImagePreviewOverlayForWindow(c, t, p, false)
-		a.agentImageEditorOverlayForWindow(c, t, p, false)
-		a.renderMobileCapturePromptOverlay(c, p)
-		a.renderWindowPillToasts(c, p)
-		a.notificationOverlay(c, p)
-		return
-	}
-	saverProg := a.screensaverVisibilityProgress(root, c)
-	if a.subsystems.screensaver.open && saverProg >= 0.999 {
-		a.screensaverView(c, t, p, m, h, bar)
-		a.renderFeedbackOverlay(c, p, false)
-		a.agentImagePreviewOverlayForWindow(c, t, p, false)
-		a.agentImageEditorOverlayForWindow(c, t, p, false)
-		a.renderMobileCapturePromptOverlay(c, p)
-		a.renderWindowPillToasts(c, p)
-		a.notificationOverlay(c, p)
-		return
-	}
-	if !a.subsystems.screensaver.open {
-		a.registerShortcuts(c)
-	}
-	if !a.compactNavA.compactWorkspace && hasSafeInsets && f.Layout != 0 {
+	if !a.compactNavA.compactWorkspace && f.Layout != 0 {
 		shown := !a.collapsed && f.ToolbarBehavior != "Hidden" &&
 			(f.ToolbarBehavior != "Show on hover" || effectiveNoHover(c) || a.subsystems.layoutGuides.sidebar.Bounds(c).W > 0)
 		if shown {
@@ -559,7 +487,7 @@ func (a *app) view(c *ui.Context) {
 			}
 		}
 	}
-	if !desktopPlatform && !c.Vibrancy() && a.material == 0 && f.GlassPanes && hasSafeInsets {
+	if !a.isDesktopPlatform() && !c.Vibrancy() && a.material == 0 && f.GlassPanes {
 		_, activeSurface, _, _ := a.mainSurfaces(t, p)
 		if activeSurface.A > 0 && activeSurface.A < 255 {
 			if safeTop > 0 {
@@ -580,27 +508,10 @@ func (a *app) view(c *ui.Context) {
 			}
 		}
 	}
-	// Do not attach rounded .Clip() to the full-window shell: macOS NSWindow
-	// clips the window frame natively, whereas a full-window rounded Clip()
-	// makes MyGo's GPU builder flag shell, sidebar-slot, and every edge-touching
-	// pane as masked (forcing multi-megapixel CPU ClipMask rasterization and
-	// extra mask sampling across every page). Keep Radius(m.WindowRadius) for
-	// shell's own background/border.
-	shell := ui.Column(c.Key("shell")).Fill().AlignItems(ui.Stretch).Radius(m.WindowRadius)
-	if a.layoutGuidesOn() {
-		// The guides outline the app surface, not the floating modals and the
-		// guides' own HUD over it.
-		shell.Debug()
-	}
-	if a.material == 0 {
-		if !desktopPlatform && !c.Vibrancy() {
-			shell.Radius(m.WindowRadius)
-		} else if !prefs.ReduceTransparency {
-			shell.Radius(m.WindowRadius).Background(shellGlassBackdrop(t.Dark, p, f.Tint))
-		} else if prefs.HighContrast {
-			shell.Radius(m.WindowRadius).Border(1, t.Border)
-		}
-	}
+}
+
+func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW float32) {
+	desktopPlatform := a.isDesktopPlatform()
 	if !a.compactNavA.compactWorkspace {
 		if !a.compactNavB.touchInputActive && !usesTouchControls(c) {
 			shell.HandleInput(func(ev ui.InputEvent) bool {
@@ -644,65 +555,185 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 	}
+}
 
-	if a.compactNavA.compactWorkspace {
-		a.compactNavA.compactTogglePane = a.compactSidebarTogglePane()
-		if a.usesPhoneSessionRoot() {
-			a.renderPhoneRootNavigationStack(c, t, p, m, bar, shell, vp, windowW, h)
-		} else {
-			shell.Children(func() {
-				if !a.compactNavA.compactSidebarOpen && a.useTouchUI(c) && !a.canPopCompactPane() && !a.subsystems.onboarding.open && !a.subsystems.screensaver.open && !a.usage.open && !a.settings.inWindowOpen {
-					drawerW := max(1, a.compactDrawerWidth(c, windowW))
-					drawerEdge := ui.Box(c.Key("compact-drawer-edge-open")).Absolute().
-						Left(0).Top(h).Bottom(0).Width(16).ZIndex(25)
-					dragOpts := ui.DraggableOptions{
-						Axis:      ui.Horizontal,
-						Bounds:    &ui.Rect{W: drawerW},
-						Rigid:     true,
-						Snap:      ui.Nearest(ui.Point{}, ui.Point{X: drawerW}),
-						Animation: a.gestureNavAnim(c),
-					}
-					drawerEdge.Draggable(&a.compactNavB.compactDrawerOpenOffset, dragOpts)
-					dragX := drawerEdge.DragOffset().X
-					drawerEdge.Translate(-dragX, 0)
-					disableMotion := a.agentMotionDisabled(c) || c.Instant()
-					if !drawerEdge.Dragging() && a.compactNavB.compactDrawerOpenOffset.X >= drawerW*0.5 &&
-						(disableMotion || !drawerEdge.Transitioning() || dragX >= drawerW*0.90) {
-						a.compactNavA.compactSidebarOpen = true
-						a.compactNavB.compactDrawerOpenOffset = ui.Point{}
-						a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
-						a.compactNavA.compactDrawerDragProgress = 0
-						a.blurFocusedInputs(c)
-						a.touchHapticSelection(c)
-						c.Invalidate()
-					} else if drawerEdge.Dragging() || dragX > 0.5 {
-						if dragX > 16 && vp.KeyboardOpen {
-							a.blurFocusedInputs(c)
-						}
-						a.compactNavA.compactDrawerDragMode = compactDrawerDragOpen
-						a.compactNavA.compactDrawerDragProgress = max(0, min(1, dragX/drawerW))
-					} else if a.compactNavB.compactDrawerOpenOffset.X == 0 && len(shell.Touches()) == 0 && a.compactNavA.compactDrawerDragMode == compactDrawerDragOpen {
-						a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
-					}
+func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Theme, p uiPalette, m UIMetrics) {
+	vp := a.viewport
+	bar := c.TitleBar()
+	if !a.isDesktopPlatform() {
+		bar = ui.TitleBar{}
+	}
+	h := a.touchControlSize(c, max(float32(bar.Height), m.PaneHeaderHeight))
+	if vp.IsShort() && vp.KeyboardOpen {
+		h = 36
+	}
+	a.compactNavA.compactTogglePane = a.compactSidebarTogglePane()
+	if a.usesPhoneSessionRoot() {
+		a.renderPhoneRootNavigationStack(c, t, p, m, bar, shell, vp, vp.WindowW, h)
+		return
+	}
+	shell.Children(func() {
+		if !a.compactNavA.compactSidebarOpen && a.useTouchUI(c) && !a.canPopCompactPane() && !a.subsystems.onboarding.open && !a.subsystems.screensaver.open && !a.usage.open && !a.settings.inWindowOpen {
+			drawerW := max(1, a.compactDrawerWidth(c, vp.WindowW))
+			drawerEdge := ui.Box(c.Key("compact-drawer-edge-open")).Absolute().
+				Left(0).Top(h).Bottom(0).Width(16).ZIndex(25)
+			dragOpts := ui.DraggableOptions{
+				Axis: ui.Horizontal, Bounds: &ui.Rect{W: drawerW}, Rigid: true,
+				Snap: ui.Nearest(ui.Point{}, ui.Point{X: drawerW}), Animation: a.gestureNavAnim(c),
+			}
+			drawerEdge.Draggable(&a.compactNavB.compactDrawerOpenOffset, dragOpts)
+			dragX := drawerEdge.DragOffset().X
+			drawerEdge.Translate(-dragX, 0)
+			disableMotion := a.agentMotionDisabled(c) || c.Instant()
+			if !drawerEdge.Dragging() && a.compactNavB.compactDrawerOpenOffset.X >= drawerW*0.5 &&
+				(disableMotion || !drawerEdge.Transitioning() || dragX >= drawerW*0.90) {
+				a.compactNavA.compactSidebarOpen = true
+				a.compactNavB.compactDrawerOpenOffset = ui.Point{}
+				a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
+				a.compactNavA.compactDrawerDragProgress = 0
+				a.blurFocusedInputs(c)
+				a.touchHapticSelection(c)
+				c.Invalidate()
+			} else if drawerEdge.Dragging() || dragX > 0.5 {
+				if dragX > 16 && vp.KeyboardOpen {
+					a.blurFocusedInputs(c)
 				}
-				if a.compactNavA.compactTogglePane == "" {
-					chrome := ui.Row(c.Key("compact-chrome")).FillWidth().Height(h).Shrink(0).
-						Padding(0, 8, 0, max(8, float32(bar.Left)+8)).AlignItems(ui.Center)
-					if desktopPlatform {
-						chrome.DragWindow()
-					}
-					chrome.Children(func() {
-						if !a.renderPhoneCompactChromeBack(c, p) {
-							a.compactSidebarToggle(c, p, false)
-						}
-					})
-				}
-				a.renderContentSlot(c, t, p, m, h, 1)
-			})
-			a.renderCompactSidebar(c, t, p, m, shell, windowW, h)
+				a.compactNavA.compactDrawerDragMode = compactDrawerDragOpen
+				a.compactNavA.compactDrawerDragProgress = max(0, min(1, dragX/drawerW))
+			} else if a.compactNavB.compactDrawerOpenOffset.X == 0 && len(shell.Touches()) == 0 && a.compactNavA.compactDrawerDragMode == compactDrawerDragOpen {
+				a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
+			}
 		}
+		if a.compactNavA.compactTogglePane == "" {
+			chrome := ui.Row(c.Key("compact-chrome")).FillWidth().Height(h).Shrink(0).
+				Padding(0, 8, 0, max(8, float32(bar.Left)+8)).AlignItems(ui.Center)
+			if a.isDesktopPlatform() {
+				chrome.DragWindow()
+			}
+			chrome.Children(func() {
+				if !a.renderPhoneCompactChromeBack(c, p) {
+					a.compactSidebarToggle(c, p, false)
+				}
+			})
+		}
+		a.renderContentSlot(c, t, p, m, h, 1)
+	})
+	a.renderCompactSidebar(c, t, p, m, shell, vp.WindowW, h)
+}
+
+func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, h float32) {
+	a.renderPlatformSettings(c, p)
+	a.renderPlatformQRScanner(c, p)
+	a.renderGlobalRemoteModals(c, p, false)
+	a.renderFloatingDeviceMiniPlayer(c, t, p)
+	a.renderFeedbackOverlay(c, p, false)
+	a.agentImagePreviewOverlayForWindow(c, t, p, false)
+	a.agentImageEditorOverlayForWindow(c, t, p, false)
+	a.renderMobileFloatingVoicePill(c, t, p, m, h)
+	a.serverUpdateOverlay(c, p)
+	a.renderMobileCapturePromptOverlay(c, p)
+	a.renderWindowPillToasts(c, p)
+	a.notificationOverlay(c, p)
+	hasTopTabBar := !a.compactNavA.compactWorkspace && a.prefs.Interface.Layout == 0 && !a.collapsed
+	hudTop := metalHUDTopOffset(h, m.PaneHeaderHeight, hasTopTabBar)
+	a.renderMetalDebugHUD(c, a.tx(c), hudTop)
+	a.renderLayoutGuides(c, p)
+}
+
+func (a *app) view(c *ui.Context) {
+	c.SetZoom(a.resolvedUIZoom())
+	a.syncMetalPerfMonitor(c)
+	a.beginLayoutGuides()
+	t, p, m := a.applyTheme(c)
+	a.observeRenderDiagnostics(c, t.Dark)
+	desktopPlatform := a.isDesktopPlatform()
+	vp := a.updateViewportProfile(c)
+	if a.winLifecycle.fullScreen || !desktopPlatform || vp.SafeTop > 0 || vp.SafeRight > 0 || vp.HWBottom > 0 || vp.SafeLeft > 0 {
+		m.WindowRadius = 0
+	}
+	root := c.Root().Radius(m.WindowRadius)
+	root.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown, ui.InputPointerMove, ui.InputPointerUp:
+			if ev.Pointer == ui.PointerTouch {
+				a.compactNavB.touchInputActive = true
+			} else if ev.Pointer == ui.PointerMouse {
+				a.compactNavB.touchInputActive = false
+			}
+		case ui.InputScroll:
+			if !ev.Precise {
+				a.compactNavB.touchInputActive = false
+			}
+		}
+		a.noteUserActivity(ev, c.Now())
+	})
+	a.applyMainRootBackdrop(c, root, t, p)
+	bar := c.TitleBar()
+	if !desktopPlatform {
+		bar = ui.TitleBar{}
+	}
+	h := a.touchControlSize(c, max(float32(bar.Height), m.PaneHeaderHeight))
+	if vp.IsShort() && vp.KeyboardOpen {
+		h = 36
+	}
+	a.compactNavA.compactTogglePane = ""
+	if !a.compactNavA.compactWorkspace {
+		a.compactNavA.compactSidebarOpen = false
+		a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
+	}
+	a.observeIdlePointerActivity(root, c)
+	a.armScreensaverIdleTimer(c)
+	if a.subsystems.extUI.mobilePreview != nil {
+		a.renderMobileExtensionPreview(c, t, p, vp)
+		return
+	}
+	onboardProg := a.onboardingVisibilityProgress(root, c)
+	if a.subsystems.onboarding.open && onboardProg >= 0.999 {
+		a.onboardingView(c, t, p, m, h, bar)
+		a.renderPlatformQRScanner(c, p)
+		a.renderGlobalRemoteModals(c, p, false)
+		a.renderFeedbackOverlay(c, p, false)
+		a.agentImagePreviewOverlayForWindow(c, t, p, false)
+		a.agentImageEditorOverlayForWindow(c, t, p, false)
+		a.renderMobileCapturePromptOverlay(c, p)
+		a.renderWindowPillToasts(c, p)
+		a.notificationOverlay(c, p)
+		return
+	}
+	saverProg := a.screensaverVisibilityProgress(root, c)
+	if a.subsystems.screensaver.open && saverProg >= 0.999 {
+		a.screensaverView(c, t, p, m, h, bar)
+		a.renderFeedbackOverlay(c, p, false)
+		a.agentImagePreviewOverlayForWindow(c, t, p, false)
+		a.agentImageEditorOverlayForWindow(c, t, p, false)
+		a.renderMobileCapturePromptOverlay(c, p)
+		a.renderWindowPillToasts(c, p)
+		a.notificationOverlay(c, p)
+		return
+	}
+	if !a.subsystems.screensaver.open {
+		a.registerShortcuts(c)
+	}
+	a.renderMainSafeInsetBands(c, t, p, vp, vp.UsableW)
+	shell := ui.Column(c.Key("shell")).Fill().AlignItems(ui.Stretch).Radius(m.WindowRadius)
+	if a.layoutGuidesOn() {
+		shell.Debug()
+	}
+	prefs := c.Preferences()
+	if a.material == 0 {
+		if !desktopPlatform && !c.Vibrancy() {
+			shell.Radius(m.WindowRadius)
+		} else if !prefs.ReduceTransparency {
+			shell.Radius(m.WindowRadius).Background(shellGlassBackdrop(t.Dark, p, a.prefs.Interface.Tint))
+		} else if prefs.HighContrast {
+			shell.Radius(m.WindowRadius).Border(1, t.Border)
+		}
+	}
+	a.bindMainShellNavigation(c, shell, vp.WindowW)
+	if a.compactNavA.compactWorkspace {
+		a.renderCompactMainShell(c, shell, t, p, m)
 	} else {
-		a.renderDesktopWorkspace(c, t, p, m, bar, shell, windowW, h)
+		a.renderDesktopWorkspace(c, t, p, m, bar, shell, vp.WindowW, h)
 	}
 	a.usageOverlay(c, t, p, m)
 	a.quickPaletteOverlay(c, t, p, m)
@@ -716,20 +747,5 @@ func (a *app) view(c *ui.Context) {
 	if saverProg > 0.005 || a.subsystems.screensaver.open {
 		a.screensaverTransitionLayer(c, t, p, m, h, bar, saverProg)
 	}
-	a.renderPlatformSettings(c, p)
-	a.renderPlatformQRScanner(c, p)
-	a.renderGlobalRemoteModals(c, p, false)
-	a.renderFloatingDeviceMiniPlayer(c, t, p)
-	a.renderFeedbackOverlay(c, p, false)
-	a.agentImagePreviewOverlayForWindow(c, t, p, false)
-	a.agentImageEditorOverlayForWindow(c, t, p, false)
-	a.renderMobileFloatingVoicePill(c, t, p, m, h)
-	a.serverUpdateOverlay(c, p)
-	a.renderMobileCapturePromptOverlay(c, p)
-	a.renderWindowPillToasts(c, p)
-	a.notificationOverlay(c, p)
-	hasTopTabBar := !a.compactNavA.compactWorkspace && f.Layout == 0 && !a.collapsed
-	hudTop := metalHUDTopOffset(h, m.PaneHeaderHeight, hasTopTabBar)
-	a.renderMetalDebugHUD(c, a.tx(c), hudTop)
-	a.renderLayoutGuides(c, p)
+	a.renderMainGlobalOverlays(c, t, p, m, h)
 }

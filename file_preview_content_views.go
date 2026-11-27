@@ -522,104 +522,16 @@ func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p uiPalette, tx local
 	if a.renderStructuredPreviewFooter(c, p, tx, blockID, fp) {
 		return
 	}
-	langText := fp.langName
 	if fp.isShowingDiff() {
-		if langText == "" {
-			if l := editor.LanguageFor(filepath.Base(fp.path)); l != nil {
-				langText = l.Name
-			} else {
-				langText = tx.FilePreviewPlainText()
-			}
-		}
-		onDisk := !fp.loading && fp.kind != fileKindNotFound && fp.kind != fileKindEmpty
-		row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
-		row.Children(func() {
-			ui.Text(c, langText).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			if fp.diffView.diffAdditions > 0 || fp.diffView.diffDeletions > 0 {
-				monoFont := a.monoFontFamily()
-				badgeFont := a.scaledCardMonoFont(11)
-				if fp.diffView.diffAdditions > 0 {
-					ui.Text(c, "+"+strconv.Itoa(fp.diffView.diffAdditions)).Font(monoFont).FontSize(badgeFont).
-						TextColor(p.Success).FontFeatures("tnum").SingleLine()
-				}
-				if fp.diffView.diffDeletions > 0 {
-					ui.Text(c, "-"+strconv.Itoa(fp.diffView.diffDeletions)).Font(monoFont).FontSize(badgeFont).
-						TextColor(p.Danger).FontFeatures("tnum").SingleLine()
-				}
-			} else {
-				ui.Text(c, tx.FilePreviewStatusLines("0")).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-			}
-			if fp.turnDiffSessionID == "" {
-				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-				switch {
-				case onDisk:
-					ui.Text(c, formatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-				case fp.diffView.diffKind == "delete":
-					ui.Text(c, tx.AgentToolDiffDeleted()).FontSize(11).TextColor(p.Muted).SingleLine()
-				default:
-					ui.Text(c, tx.FilePreviewNotOnDiskYet()).FontSize(11).TextColor(p.Muted).SingleLine()
-				}
-			}
-			ui.Box(c).Grow(1)
-		})
+		a.renderFilePreviewDiffFooter(c, p, tx, blockID, fp)
 		return
 	}
 	if fp.kind == fileKindAudio {
-		meta := a.agentProbeAudioMeta(fp.mediaSourcePath())
-		if meta.Format != "" {
-			langText = strings.ToUpper(meta.Format)
-		} else if ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fp.path)), "."); ext != "" {
-			langText = ext
-		}
-		row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
-		row.Children(func() {
-			if langText != "" {
-				ui.Text(c, langText).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
-				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			}
-			if meta.SampleRate > 0 {
-				ui.Text(c, fmt.Sprintf("%d Hz", meta.SampleRate)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			}
-			if meta.Channels > 0 {
-				ui.Text(c, strconv.Itoa(meta.Channels)+"ch").FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			}
-			if meta.Duration > 0 {
-				ui.Text(c, agentFormatAudioClock(meta.Duration)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			}
-			ui.Text(c, formatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-			ui.Box(c).Grow(1)
-		})
+		a.renderFilePreviewAudioFooter(c, p, blockID, fp)
 		return
 	}
 	if fp.kind == fileKindVideo {
-		ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fp.path)), ".")
-		if ext == "" {
-			ext = tx.FilePreviewVideoTitle()
-		}
-		row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
-		row.Children(func() {
-			ui.Text(c, ext).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
-			vw, vh, vd := fp.platformVideoFooterMetrics()
-			if fp.mediaView.videoPlayer != nil {
-				vw, vh = fp.mediaView.videoPlayer.Size()
-				vd = fp.mediaView.videoPlayer.Duration()
-			}
-			if vw > 0 && vh > 0 {
-				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-				ui.Text(c, fmt.Sprintf("%d × %d px", vw, vh)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-			}
-			if vd > 0 {
-				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-				ui.Text(c, formatMediaClock(vd)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-			}
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			ui.Text(c, formatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-			ui.Box(c).Grow(1)
-		})
+		a.renderFilePreviewVideoFooter(c, p, tx, blockID, fp)
 		return
 	}
 	if fp.kind == fileKindPDF {
@@ -633,29 +545,10 @@ func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p uiPalette, tx local
 		return
 	}
 	if fp.kind == fileKindCSV && fp.richView.csvPreviewMode && fp.richView.csvData != nil {
-		label := "CSV"
-		if fp.richView.csvData.Delimiter == '\t' || strings.EqualFold(filepath.Ext(fp.path), ".tsv") || strings.EqualFold(filepath.Ext(fp.path), ".tab") {
-			label = "TSV"
-		}
-		row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
-		row.Children(func() {
-			ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			ui.Text(c, tx.FilePreviewStatusRows(fp.richView.csvData.dataRowCount())).
-				FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			ui.Text(c, tx.FilePreviewStatusColumns(len(fp.richView.csvData.Columns))).
-				FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			ui.Text(c, formatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-			if fp.tokenEstimate > 0 {
-				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-				ui.Text(c, filePreviewTokenLabel(tx, fp.tokenEstimate)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-			}
-			ui.Box(c).Grow(1)
-		})
+		a.renderFilePreviewCSVFooter(c, p, tx, blockID, fp)
 		return
 	}
+	langText := fp.langName
 	if fp.kind == fileKindCSV {
 		langText = "CSV"
 		if strings.EqualFold(filepath.Ext(fp.path), ".tsv") || strings.EqualFold(filepath.Ext(fp.path), ".tab") {
@@ -668,14 +561,14 @@ func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p uiPalette, tx local
 	if fp.kind == fileKindMarkdown && fp.agentContext != nil {
 		langText = tx.FilePreviewAgentContext()
 	}
-	botSafe := float32(0)
-	if a.viewport.DockedComposer && !a.viewport.KeyboardOpen && a.viewport.HWBottom > 0 {
-		botSafe = a.viewport.HWBottom
+	footerMinH, footerPadY := float32(24), float32(4)
+	if a.useTouchUI(c) {
+		footerMinH, footerPadY = 28, 5
 	}
 	if fp.kind == fileKindHTML {
 		langText = "HTML"
 		if fp.richView.htmlPreviewMode {
-			row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24+botSafe).Shrink(0).Wrap().Padding(4, 12, 4+botSafe, 12).Gap(8).AlignItems(ui.Center)
+			row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(footerMinH).Shrink(0).Wrap().Padding(footerPadY, 14).Gap(8).AlignItems(ui.Center)
 			row.Children(func() {
 				ui.Text(c, langText).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
 				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
@@ -689,17 +582,15 @@ func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p uiPalette, tx local
 			return
 		}
 	}
-	if langText == "" {
-		if fp.kind == fileKindImage {
-			if ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fp.path)), "."); ext != "" {
-				langText = ext
-			}
+	if langText == "" && fp.kind == fileKindImage {
+		if ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fp.path)), "."); ext != "" {
+			langText = ext
 		}
 	}
 	if langText == "" {
 		langText = tx.FilePreviewPlainText()
 	}
-	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24+botSafe).Shrink(0).Wrap().Padding(4, 12, 4+botSafe, 12).Gap(8).AlignItems(ui.Center)
+	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(footerMinH).Shrink(0).Wrap().Padding(footerPadY, 14).Gap(8).AlignItems(ui.Center)
 	row.Children(func() {
 		ui.Text(c, langText).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
 		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
@@ -732,5 +623,130 @@ func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p uiPalette, tx local
 			})
 			btn.OnClick(func() { fp.edState.Run(editor.GoToLine) })
 		}
+	})
+}
+
+func (a *app) renderFilePreviewDiffFooter(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+	langText := fp.langName
+	if langText == "" {
+		if l := editor.LanguageFor(filepath.Base(fp.path)); l != nil {
+			langText = l.Name
+		} else {
+			langText = tx.FilePreviewPlainText()
+		}
+	}
+	onDisk := !fp.loading && fp.kind != fileKindNotFound && fp.kind != fileKindEmpty
+	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
+	row.Children(func() {
+		ui.Text(c, langText).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
+		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+		if fp.diffView.diffAdditions > 0 || fp.diffView.diffDeletions > 0 {
+			monoFont := a.monoFontFamily()
+			badgeFont := a.scaledCardMonoFont(11)
+			if fp.diffView.diffAdditions > 0 {
+				ui.Text(c, "+"+strconv.Itoa(fp.diffView.diffAdditions)).Font(monoFont).FontSize(badgeFont).
+					TextColor(p.Success).FontFeatures("tnum").SingleLine()
+			}
+			if fp.diffView.diffDeletions > 0 {
+				ui.Text(c, "-"+strconv.Itoa(fp.diffView.diffDeletions)).Font(monoFont).FontSize(badgeFont).
+					TextColor(p.Danger).FontFeatures("tnum").SingleLine()
+			}
+		} else {
+			ui.Text(c, tx.FilePreviewStatusLines("0")).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		}
+		if fp.turnDiffSessionID == "" {
+			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+			switch {
+			case onDisk:
+				ui.Text(c, formatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			case fp.diffView.diffKind == "delete":
+				ui.Text(c, tx.AgentToolDiffDeleted()).FontSize(11).TextColor(p.Muted).SingleLine()
+			default:
+				ui.Text(c, tx.FilePreviewNotOnDiskYet()).FontSize(11).TextColor(p.Muted).SingleLine()
+			}
+		}
+		ui.Box(c).Grow(1)
+	})
+}
+
+func (a *app) renderFilePreviewAudioFooter(c *ui.Context, p uiPalette, blockID string, fp *filePreviewPane) {
+	langText := fp.langName
+	meta := a.agentProbeAudioMeta(fp.mediaSourcePath())
+	if meta.Format != "" {
+		langText = strings.ToUpper(meta.Format)
+	} else if ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fp.path)), "."); ext != "" {
+		langText = ext
+	}
+	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
+	row.Children(func() {
+		if langText != "" {
+			ui.Text(c, langText).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
+			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+		}
+		if meta.SampleRate > 0 {
+			ui.Text(c, fmt.Sprintf("%d Hz", meta.SampleRate)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+		}
+		if meta.Channels > 0 {
+			ui.Text(c, strconv.Itoa(meta.Channels)+"ch").FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+		}
+		if meta.Duration > 0 {
+			ui.Text(c, agentFormatAudioClock(meta.Duration)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+		}
+		ui.Text(c, formatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		ui.Box(c).Grow(1)
+	})
+}
+
+func (a *app) renderFilePreviewVideoFooter(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+	ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fp.path)), ".")
+	if ext == "" {
+		ext = tx.FilePreviewVideoTitle()
+	}
+	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
+	row.Children(func() {
+		ui.Text(c, ext).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
+		vw, vh, vd := fp.platformVideoFooterMetrics()
+		if fp.mediaView.videoPlayer != nil {
+			vw, vh = fp.mediaView.videoPlayer.Size()
+			vd = fp.mediaView.videoPlayer.Duration()
+		}
+		if vw > 0 && vh > 0 {
+			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, fmt.Sprintf("%d × %d px", vw, vh)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		}
+		if vd > 0 {
+			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, formatMediaClock(vd)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		}
+		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+		ui.Text(c, formatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		ui.Box(c).Grow(1)
+	})
+}
+
+func (a *app) renderFilePreviewCSVFooter(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+	label := "CSV"
+	if fp.richView.csvData.Delimiter == '\t' || strings.EqualFold(filepath.Ext(fp.path), ".tsv") || strings.EqualFold(filepath.Ext(fp.path), ".tab") {
+		label = "TSV"
+	}
+	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
+	row.Children(func() {
+		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
+		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+		ui.Text(c, tx.FilePreviewStatusRows(fp.richView.csvData.dataRowCount())).
+			FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+		ui.Text(c, tx.FilePreviewStatusColumns(len(fp.richView.csvData.Columns))).
+			FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+		ui.Text(c, formatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		if fp.tokenEstimate > 0 {
+			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, filePreviewTokenLabel(tx, fp.tokenEstimate)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		}
+		ui.Box(c).Grow(1)
 	})
 }

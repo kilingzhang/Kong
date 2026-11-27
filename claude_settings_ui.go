@@ -573,16 +573,20 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 }
 
 func (a *app) claudeModelsForServer(serverID string) []agentsvc.ModelOption {
-	if st, ok := a.claudeStatusForServer(serverID); ok && st.Installed {
+	sid := normalizeServerID(serverID)
+	if st, ok := a.claudeStatusForServer(sid); ok && st.Installed {
 		if st.AuthStatus == agentsvc.ClaudeAuthStatusUnauthenticated {
 			return nil
 		}
 		if len(st.Models) > 0 {
 			return st.Models
 		}
-		return agentsvc.BuiltInClaudeModels()
+		if sid == localServerID {
+			return agentsvc.BuiltInClaudeModels()
+		}
+		return nil
 	}
-	if normalizeServerID(serverID) == localServerID {
+	if sid == localServerID {
 		binSt := a.currentExternalCLIBinaryState(agentsvc.EngineClaude)
 		if binSt.Installed {
 			return agentsvc.BuiltInClaudeModels()

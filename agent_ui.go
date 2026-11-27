@@ -300,6 +300,26 @@ var (
 				`</svg>`,
 		)),
 	}
+	agentMarkUnreadIcon = iconRef{
+		symbol: "message.badge",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M8.6 2.8H4.2A2.2 2.2 0 0 0 2 5v5a2.2 2.2 0 0 0 2.2 2.2h1.3L8 14.3l2.5-2.1h1.3A2.2 2.2 0 0 0 14 10V7.2"/>` +
+				`<circle cx="12.4" cy="3.6" r="1.5" fill="currentColor" stroke="none"/>` +
+				`</svg>`,
+		)),
+	}
+	agentMarkReadIcon = iconRef{
+		symbol: "checkmark.message",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M4.2 2.8h7.6A2.2 2.2 0 0 1 14 5v5a2.2 2.2 0 0 1-2.2 2.2h-1.3L8 14.3l-2.5-2.1H4.2A2.2 2.2 0 0 1 2 10V5a2.2 2.2 0 0 1 2.2-2.2z"/>` +
+				`<path d="M5.7 7.6l1.5 1.5 3.1-3.2"/>` +
+				`</svg>`,
+		)),
+	}
 	agentOlderClockIcon = iconRef{
 		symbol: "clock",
 		weight: sfsymbols.Medium,
@@ -542,25 +562,39 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m 
 					if phoneRoot {
 						shelfGap = 6
 					}
+					baseSec := agentSidebarSectionArgs{
+						t: t, p: p, sideTones: sideTones, m: m, tx: tx,
+						activeSessionID: activeSessionID, previews: &previews,
+						scrollY: scrollY, viewH: viewportH,
+					}
 					if len(pinned) > 0 {
-						a.renderAgentPinnedShelf(c, t, p, sideTones, m, tx, pinned, activeSessionID, &previews, scrollY, viewportH, curY)
+						sec := baseSec
+						sec.sessions, sec.sectionY = pinned, curY
+						a.renderAgentPinnedShelf(c, sec)
 						curY += hdrH + float32(len(pinned))*(rowH+shelfGap) + listGap
 					}
-					a.renderAgentRecentsShelf(c, t, p, sideTones, m, tx, activeSessionID, recents, len(pinned)+len(working)+len(scheduled)+len(older)+len(settled) == 0, &previews, scrollY, viewportH, curY)
+					recSec := baseSec
+					recSec.sessions, recSec.sectionY = recents, curY
+					recSec.showEmptyHint = len(pinned)+len(working)+len(scheduled)+len(older)+len(settled) == 0
+					a.renderAgentRecentsShelf(c, recSec)
 					if len(recents) > 0 {
 						curY += hdrH + float32(len(recents))*(rowH+shelfGap) + listGap
 					}
 					ui.Spacer(c)
 					drawerHdrH := a.touchControlSize(c, agentSidebarRowHeight)
 					if len(working) > 0 {
-						a.renderAgentWorkingDrawer(c, t, p, sideTones, m, tx, working, activeSessionID, &previews, scrollY, viewportH, curY)
+						sec := baseSec
+						sec.sessions, sec.sectionY = working, curY
+						a.renderAgentWorkingDrawer(c, sec)
 						curY += 4 + drawerHdrH + listGap
 						if a.agent.sidebarShelves.workingExpanded {
 							curY += 1 + float32(len(working))*rowH + float32(max(0, len(working)-1))*2
 						}
 					}
 					if len(scheduled) > 0 {
-						a.renderAgentScheduledDrawer(c, t, p, sideTones, m, tx, scheduled, activeSessionID, &previews, scrollY, viewportH, curY)
+						sec := baseSec
+						sec.sessions, sec.sectionY = scheduled, curY
+						a.renderAgentScheduledDrawer(c, sec)
 						curY += 4 + drawerHdrH + listGap
 						if a.agent.sidebarShelves.scheduledExpanded {
 							curY += 1 + float32(len(scheduled))*rowH + float32(max(0, len(scheduled)-1))*2
@@ -569,7 +603,9 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m 
 						a.agent.sidebarShelves.scheduledExpanded = false
 					}
 					if len(older) > 0 {
-						a.renderAgentOlderDrawer(c, t, p, sideTones, m, tx, older, activeSessionID, &previews, scrollY, viewportH, curY)
+						sec := baseSec
+						sec.sessions, sec.sectionY = older, curY
+						a.renderAgentOlderDrawer(c, sec)
 						curY += 4 + drawerHdrH + listGap
 						if a.agent.sidebarShelves.olderExpanded {
 							curY += 1 + float32(len(older))*rowH + float32(max(0, len(older)-1))*2
@@ -578,7 +614,9 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m 
 						a.agent.sidebarShelves.olderExpanded = false
 					}
 					if len(settled) > 0 || a.agent.sidebarShelves.settledExpanded {
-						a.renderAgentSettledDrawer(c, t, p, sideTones, m, tx, settled, activeSessionID, &previews, scrollY, viewportH, curY)
+						sec := baseSec
+						sec.sessions, sec.sectionY = settled, curY
+						a.renderAgentSettledDrawer(c, sec)
 					}
 				})
 			})
@@ -733,6 +771,9 @@ func (a *app) sidebarBucketsSignature() uint64 {
 		if s.TurnStartedAt != nil {
 			flags |= 64
 			mix(uint64(*s.TurnStartedAt))
+		}
+		if s.ManualUnreadAt > 0 {
+			flags |= 128
 		}
 		mix(flags)
 		if sv := a.agent.sessions[s.ID]; sv != nil {

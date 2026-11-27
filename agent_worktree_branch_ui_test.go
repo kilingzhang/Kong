@@ -48,7 +48,10 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 		surf := a.agentSurfaces(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
 			anchor := ui.Box(c.Key("anchor")).Size(140, 26)
-			a.renderThreadDetailsBranchPickerPopover(c, theme, p, tones, surf, tx, blk, pv, localServerID, proj.RootPath, sum, anchor)
+			a.renderThreadDetailsBranchPickerPopover(c, threadDetailsCtrlArgs{
+				t: theme, p: p, tones: tones, surf: surf, tx: tx,
+				blk: blk, pv: pv, sid: localServerID, root: proj.RootPath, sum: sum,
+			}, anchor)
 		})
 	}, 420, 420)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})

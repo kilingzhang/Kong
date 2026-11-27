@@ -37,8 +37,8 @@ func TestComposerWorktreeReposControlUI(t *testing.T) {
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Gap(10).Children(func() {
-			a.renderComposerWorktreeReposControl(c, theme, p, tones, surf, tx, blk, pv, proj, false, 26)
-			a.renderWorktreeRepoSwitcher(c, theme, p, tones, surf, tx, blk, pv, repos[:3])
+			a.renderComposerWorktreeReposControl(c, worktreePopoverCtrlArgs{p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv, proj: proj, metaCtrlH: 26})
+			a.renderWorktreeRepoSwitcher(c, worktreePopoverCtrlArgs{p: p, tones: tones, surf: surf, blk: blk, pv: pv, repoPaths: repos[:3]})
 		})
 	}, 720, 480)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})

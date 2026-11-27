@@ -110,7 +110,12 @@ func agentDisplayTurnPreviewLabel(turn []agentTurnSegment) string {
 			if fb, ok := parseKongExtensionEventMessage(seg.userItem.Text); ok {
 				line = firstSingleLine(fb.Summary)
 				if line == "" {
-					line = firstNonEmptyString(strings.TrimSpace(fb.Plugin), "Ryugi")
+					p := strings.TrimSpace(fb.Plugin)
+					if p == "" || agentsvc.IsArtideckPluginID(p) {
+						line = "Artideck"
+					} else {
+						line = p
+					}
 				}
 			}
 			if line == "" {

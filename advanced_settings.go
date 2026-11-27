@@ -172,6 +172,13 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 		a.invalidateAllWindows()
 		return
 	}
+	if nc, hasNC := a.nodeConfigFor(localServerID); hasNC && len(nc.Integrations.FavoriteModels) > 0 {
+		nc.Integrations.FavoriteModels = nil
+		a.storeNodeConfig(localServerID, nc)
+		if a.persistSettings && a.gateway() != nil {
+			a.pushNodeConfigToGatewayAsync(localServerID, nc, nil, false, nil)
+		}
+	}
 	// The running service keeps its own copy of the Codex binary config, and
 	// syncs it back into preferences, so a reset has to reach it as well.
 	if integrationsChanged && a.hasControlBackendFor(localServerID) {

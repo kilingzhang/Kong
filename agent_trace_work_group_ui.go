@@ -274,7 +274,7 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 		if len(g.items) > 0 && g.items[0] != nil {
 			switch g.items[0].Kind {
 			case agentsvc.TurnItemKindExtensionArtifact:
-				a.renderAgentExtensionArtifactCard(c, t, p, tones, tx, blockID, g.items[0], g.items[0] == sv.latestRyugiReview, ryugiReviewStatus(g.items[0].ArtifactCard, tx))
+				a.renderAgentExtensionArtifactCard(c, t, p, tones, tx, blockID, g.items[0], g.items[0] == sv.latestArtideckReview, artideckReviewStatus(g.items[0].ArtifactCard, tx))
 			case agentsvc.TurnItemKindExtensionEvent:
 				a.renderAgentExtensionEventCard(c, t, p, tones, tx, blockID, g.items[0])
 			default:

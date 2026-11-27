@@ -145,219 +145,170 @@ func renderAgentTimelineLoader(c *ui.Context, sessionID string, traceFont float3
 		Margin(0, 3, 0, 0)
 }
 
-// renderCodexTurnTrace renders one turn's trace as compact single-line rows
-// while running (avoiding auto-expand/collapse height swings), then settles
-// smoothly into a "Worked for" summary once the final answer begins.
-func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, pv *agentPaneView, blockID string, sessionID string, sv *agentSessionView, projectRoot, traceKey string, seg agentTurnSegment, sum agentTurnTraceSummary) {
-	groups := sv.cachedTimelineGroupsFor(traceKey, seg)
-	running := sum.anyTraceRunning
+func syncSettledTurnTraceState(
+	c *ui.Context,
+	sv *agentSessionView,
+	traceKey string,
+	seg agentTurnSegment,
+	groups []agentTimelineGroup,
+	disableMotion bool,
+) (workedExpanded bool, glintProg float32) {
 	forceGroupsOpen := sv.disclosures.expandedThoughts[traceKey]
-	workedExpanded := sv.disclosures.workedFor[traceKey] || forceGroupsOpen
-	traceFont := a.scaledDocFont(13.5)
-	a.recordAgentTraceRenderDiag(sessionID, sv, traceKey, seg, groups, workedExpanded, running, sum)
-	if len(groups) == 0 {
-		if running {
-			if sv.disclosures.traceWasRunning == nil {
-				sv.disclosures.traceWasRunning = make(map[string]bool)
-			}
-			sv.disclosures.traceWasRunning[traceKey] = true
-			disableMotion := a.agentMotionDisabled(c)
-			liveCol := agentTraceLabelColor(t.Dark, p, false)
-			ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
-				MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
-				renderAgentTimelineLoader(c, firstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
-				renderAgentMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, liveCol,
-					agentShimmerStyle(t.Dark, p, liveCol, true, disableMotion)).Shrink(1)
-			})
-		}
-		return
-	}
-	disableMotion := a.agentMotionDisabled(c)
-	glintProg := float32(0)
-	if running {
-		if sv.disclosures.traceWasRunning == nil {
-			sv.disclosures.traceWasRunning = make(map[string]bool)
-		}
-		sv.disclosures.traceWasRunning[traceKey] = true
-		if sv.disclosures.traceCompletedAt != nil {
-			delete(sv.disclosures.traceCompletedAt, traceKey)
-		}
-	} else {
-		if sv.disclosures.traceWasRunning[traceKey] {
-			sv.disclosures.traceWasRunning[traceKey] = false
-			// Preserve the user's manual expand choice across the live -> settled
-			// transition so finishing a turn never slams shut a trace being read.
-			if !sv.disclosures.traceAutoInherited[traceKey] && !sv.disclosures.workedFor[traceKey] {
-				userExpandedLive := false
-				if sv.disclosures.timelineGroups != nil {
-					if eph := sv.disclosures.timelineGroups[traceKey+":ephemeral"]; eph != nil && eph.override > 0 {
-						userExpandedLive = true
-					}
-					if !userExpandedLive {
-						for _, g := range groups {
-							if gs := sv.disclosures.timelineGroups[traceKey+":think:"+g.key]; gs != nil && gs.override > 0 {
-								userExpandedLive = true
-								break
-							}
-						}
-					}
+	workedExpanded = sv.disclosures.workedFor[traceKey] || forceGroupsOpen
+	if sv.disclosures.traceWasRunning[traceKey] {
+		sv.disclosures.traceWasRunning[traceKey] = false
+		if !sv.disclosures.traceAutoInherited[traceKey] && !sv.disclosures.workedFor[traceKey] {
+			userExpandedLive := false
+			if sv.disclosures.timelineGroups != nil {
+				if eph := sv.disclosures.timelineGroups[traceKey+":ephemeral"]; eph != nil && eph.override > 0 {
+					userExpandedLive = true
 				}
 				if !userExpandedLive {
-					for _, it := range seg.traceItems {
-						if it != nil && sv.isToolExpanded(it) {
+					for _, g := range groups {
+						if gs := sv.disclosures.timelineGroups[traceKey+":think:"+g.key]; gs != nil && gs.override > 0 {
 							userExpandedLive = true
 							break
 						}
 					}
 				}
-				if userExpandedLive {
-					if sv.disclosures.workedFor == nil {
-						sv.disclosures.workedFor = make(map[string]bool)
-					}
-					if sv.disclosures.traceAutoInherited == nil {
-						sv.disclosures.traceAutoInherited = make(map[string]bool)
-					}
-					sv.disclosures.workedFor[traceKey] = true
-					sv.disclosures.traceAutoInherited[traceKey] = true
-					workedExpanded = true
-				}
 			}
-			if !disableMotion {
-				if sv.disclosures.traceCompletedAt == nil {
-					sv.disclosures.traceCompletedAt = make(map[string]time.Time)
-				}
-				sv.disclosures.traceCompletedAt[traceKey] = c.Now()
-			}
-		}
-		if !disableMotion {
-			if doneAt, ok := sv.disclosures.traceCompletedAt[traceKey]; ok {
-				elapsed := c.Now().Sub(doneAt)
-				if elapsed >= 0 && elapsed < 240*time.Millisecond {
-					glintProg = 1 - float32(elapsed)/float32(240*time.Millisecond)
-					c.AnimationFrame()
-				} else {
-					delete(sv.disclosures.traceCompletedAt, traceKey)
-				}
-			}
-		} else if sv.disclosures.traceCompletedAt != nil {
-			delete(sv.disclosures.traceCompletedAt, traceKey)
-		}
-	}
-	col := ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0)
-
-	if running {
-		if a.prefs.Developer.MinimalStream && !forceGroupsOpen {
-			col.Jump("worked-open-"+traceKey, 0)
-			col.Children(func() {
-				a.renderAgentMinimalRunningTrace(c, t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, seg, sum, groups)
-			})
-			return
-		}
-		// Prime worked-open at 1 while live trace rows are visible so settling
-		// into "Worked for" glides cleanly instead of imploding in 1 frame.
-		col.Jump("worked-open-"+traceKey, 1)
-		anyGroupRunning := false
-		anyGroupExpanded := forceGroupsOpen
-		for _, g := range groups {
-			if g.running {
-				anyGroupRunning = true
-			}
-			if !anyGroupExpanded && sv.disclosures.timelineGroups != nil {
-				if gs := sv.disclosures.timelineGroups[traceKey+":think:"+g.key]; gs != nil && gs.override > 0 {
-					anyGroupExpanded = true
-				}
-			}
-			if !anyGroupExpanded {
-				for _, it := range g.items {
+			if !userExpandedLive {
+				for _, it := range seg.traceItems {
 					if it != nil && sv.isToolExpanded(it) {
-						anyGroupExpanded = true
+						userExpandedLive = true
 						break
 					}
 				}
 			}
-		}
-		col.Children(func() {
-			a.renderAgentTimelineGroups(c, agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}, groups, forceGroupsOpen, false, 0)
-			if !anyGroupRunning && anyGroupExpanded {
-				workCol := agentTraceLabelColor(t.Dark, p, false)
-				ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
-					MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
-					renderAgentTimelineLoader(c, firstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
-					renderAgentMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
-						agentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)
-				})
+			if userExpandedLive {
+				if sv.disclosures.workedFor == nil {
+					sv.disclosures.workedFor = make(map[string]bool)
+				}
+				if sv.disclosures.traceAutoInherited == nil {
+					sv.disclosures.traceAutoInherited = make(map[string]bool)
+				}
+				sv.disclosures.workedFor[traceKey] = true
+				sv.disclosures.traceAutoInherited[traceKey] = true
+				workedExpanded = true
 			}
-		})
-		return
+		}
+		if !disableMotion {
+			if sv.disclosures.traceCompletedAt == nil {
+				sv.disclosures.traceCompletedAt = make(map[string]time.Time)
+			}
+			sv.disclosures.traceCompletedAt[traceKey] = c.Now()
+		}
 	}
+	if !disableMotion {
+		if doneAt, ok := sv.disclosures.traceCompletedAt[traceKey]; ok {
+			elapsed := c.Now().Sub(doneAt)
+			if elapsed >= 0 && elapsed < 240*time.Millisecond {
+				glintProg = 1 - float32(elapsed)/float32(240*time.Millisecond)
+				c.AnimationFrame()
+			} else {
+				delete(sv.disclosures.traceCompletedAt, traceKey)
+			}
+		}
+	} else if sv.disclosures.traceCompletedAt != nil {
+		delete(sv.disclosures.traceCompletedAt, traceKey)
+	}
+	return workedExpanded, glintProg
+}
 
-	// A single thinking block is already the right disclosure level; it does
-	// not need a "Worked for" wrapper above it.
-	if len(groups) == 1 && groups[0].kind == agentTimelineThinking {
-		if groups[0].durationMs <= 0 {
-			groups[0].durationMs = sum.traceDurMs
+func (a *app) renderRunningTurnTrace(
+	c *ui.Context,
+	tc agentTimelineTraceCtx,
+	sessionID string,
+	seg agentTurnSegment,
+	sum agentTurnTraceSummary,
+	groups []agentTimelineGroup,
+) {
+	sv, traceKey, t, p, tx, pv, blockID := tc.sv, tc.traceKey, tc.t, tc.p, tc.tx, tc.pv, tc.blockID
+	disableMotion := a.agentMotionDisabled(c)
+	traceFont := a.scaledDocFont(13.5)
+	if len(groups) == 0 {
+		if sv.disclosures.traceWasRunning == nil {
+			sv.disclosures.traceWasRunning = make(map[string]bool)
 		}
-		col.Children(func() {
-			a.renderAgentTimelineGroups(c, agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}, groups, forceGroupsOpen, false, glintProg)
+		sv.disclosures.traceWasRunning[traceKey] = true
+		liveCol := agentTraceLabelColor(t.Dark, p, false)
+		ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
+			MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
+			renderAgentTimelineLoader(c, firstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
+			renderAgentMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, liveCol,
+				agentShimmerStyle(t.Dark, p, liveCol, true, disableMotion)).Shrink(1)
 		})
 		return
 	}
-	// Commentary is normal prose, not a disclosure; never hide it behind a
-	// "Worked for" row.
-	onlyText := true
+	if sv.disclosures.traceWasRunning == nil {
+		sv.disclosures.traceWasRunning = make(map[string]bool)
+	}
+	sv.disclosures.traceWasRunning[traceKey] = true
+	if sv.disclosures.traceCompletedAt != nil {
+		delete(sv.disclosures.traceCompletedAt, traceKey)
+	}
+	col := ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0)
+	forceGroupsOpen := sv.disclosures.expandedThoughts[traceKey]
+	if a.prefs.Developer.MinimalStream && !forceGroupsOpen {
+		col.Jump("worked-open-"+traceKey, 0)
+		col.Children(func() {
+			a.renderAgentMinimalRunningTrace(c, agentMinimalTraceArgs{
+				t: t, p: p, tones: tc.tones, tx: tx, pv: pv,
+				blockID: blockID, sv: sv, projectRoot: tc.projectRoot,
+				traceKey: traceKey, seg: seg, sum: sum, groups: groups,
+			})
+		})
+		return
+	}
+	col.Jump("worked-open-"+traceKey, 1)
+	anyGroupRunning := false
+	anyGroupExpanded := forceGroupsOpen
 	for _, g := range groups {
-		if g.kind != agentTimelineText {
-			onlyText = false
-			break
+		if g.running {
+			anyGroupRunning = true
+		}
+		if !anyGroupExpanded && sv.disclosures.timelineGroups != nil {
+			if gs := sv.disclosures.timelineGroups[traceKey+":think:"+g.key]; gs != nil && gs.override > 0 {
+				anyGroupExpanded = true
+			}
+		}
+		if !anyGroupExpanded {
+			for _, it := range g.items {
+				if it != nil && sv.isToolExpanded(it) {
+					anyGroupExpanded = true
+					break
+				}
+			}
 		}
 	}
-	if onlyText {
-		col.Children(func() {
-			a.renderAgentTimelineGroups(c, agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}, groups, forceGroupsOpen, false, glintProg)
-		})
-		return
-	}
-	// Scheduler events (phase handoffs, soft-gate escalations, hot promotions,
-	// failover switches, budget updates) must stay strictly interleaved in
-	// chronological order with thoughts, tools, and messages.
-	hasSchedulerEvent := false
-	for _, g := range groups {
-		if g.kind == agentTimelineSchedulerEvent {
-			hasSchedulerEvent = true
-			break
+	col.Children(func() {
+		a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, false, 0)
+		if !anyGroupRunning && anyGroupExpanded {
+			workCol := agentTraceLabelColor(t.Dark, p, false)
+			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
+				MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
+				renderAgentTimelineLoader(c, firstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
+				renderAgentMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
+					agentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)
+			})
 		}
-	}
-	if hasSchedulerEvent {
-		col.Children(func() {
-			a.renderAgentTimelineGroups(c, agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}, groups, forceGroupsOpen, false, glintProg)
-		})
-		return
-	}
-	// A lone tool with no thinking or commentary is its own row, exactly like
-	// the source timeline: no extra group header.
-	if len(groups) == 1 && groups[0].kind == agentTimelineTools && len(groups[0].items) == 1 && !workedExpanded {
-		col.Children(func() {
-			a.renderAgentTimelineGroups(c, agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}, groups, false, false, glintProg)
-		})
-		return
-	}
-	onlySubagents := true
-	for _, g := range groups {
-		if g.kind != agentTimelineSubagents {
-			onlySubagents = false
-			break
-		}
-	}
-	if onlySubagents {
-		col.Children(func() {
-			a.renderAgentTimelineGroups(c, agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}, groups, false, false, glintProg)
-		})
-		return
-	}
+	})
+}
 
+func (a *app) renderWorkedForDisclosure(
+	c *ui.Context,
+	tc agentTimelineTraceCtx,
+	seg agentTurnSegment,
+	sum agentTurnTraceSummary,
+	groups []agentTimelineGroup,
+	workedExpanded bool,
+) {
+	t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey := tc.t, tc.p, tc.tones, tc.tx, tc.pv, tc.blockID, tc.sv, tc.projectRoot, tc.traceKey
+	disableMotion := a.agentMotionDisabled(c)
+	traceFont := a.scaledDocFont(13.5)
+	forceGroupsOpen := sv.disclosures.expandedThoughts[traceKey]
 	workedGroups := groups
-	var standaloneSubagents []agentTimelineGroup
-	var nonSubagent []agentTimelineGroup
+	var standaloneSubagents, nonSubagent, standaloneRichGroups []agentTimelineGroup
 	for _, g := range workedGroups {
 		if g.kind == agentTimelineSubagents {
 			standaloneSubagents = append(standaloneSubagents, g)
@@ -370,8 +321,6 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 	} else {
 		standaloneSubagents = nil
 	}
-
-	var standaloneRichGroups []agentTimelineGroup
 	if a.prefs.Developer.MinimalStream {
 		var nonRich []agentTimelineGroup
 		for _, g := range workedGroups {
@@ -402,16 +351,14 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 	if !answerStreaming && duration > 0 {
 		label = tx.AgentWorkedFor(formatAgentWorkDuration(duration))
 	}
+	col := ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0)
 	bodyProg := a.agentProgress(col, "worked-open-"+traceKey, workedExpanded, c)
 	if pv != nil && ((workedExpanded && bodyProg < 0.999) || (!workedExpanded && bodyProg > 0.005)) {
 		pv.scrollAnchor.disclosureAnimating = true
 	}
 	col.Children(func() {
 		ui.Column(c.Key("worked-disclosure-" + traceKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
-			accessLabel := agentTraceSummaryLabel(tx, seg.traceItems)
-			if accessLabel == "" {
-				accessLabel = label
-			}
+			accessLabel := firstNonEmptyString(agentTraceSummaryLabel(tx, seg.traceItems), label)
 			ui.Row(c.Key("worked-for-wrap-" + traceKey)).FillWidth().MinWidth(0).Children(func() {
 				row := ui.ButtonBase(c.Key("worked-for-"+traceKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, 26)).
 					Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
@@ -447,7 +394,6 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 					}
 				})
 			})
-
 			if workedExpanded || bodyProg > 0.005 {
 				clip := ui.Column(c.Key("worked-clip-" + traceKey)).FillWidth().MinWidth(0).Shrink(0)
 				var inner ui.Element
@@ -457,7 +403,7 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 					inner.Translate(0, (1-bodyProg)*-4)
 					inner.Opacity(max(0, min(1, bodyProg)))
 					inner.Children(func() {
-						a.renderAgentTimelineGroups(c, agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}, workedGroups, forceGroupsOpen, true, 0)
+						a.renderAgentTimelineGroups(c, tc, workedGroups, forceGroupsOpen, true, 0)
 					})
 				})
 				if bodyProg < 0.999 {
@@ -465,11 +411,6 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 				}
 			}
 		})
-
-		// Background commands and standalone deliverable items (generated images,
-		// review exit summaries, user /! shell commands, and proposed plans in
-		// plan-only turns) stay visible under the collapsed summary instead of
-		// vanishing inside the disclosure.
 		if !workedExpanded && bodyProg <= 0.005 {
 			bg := agentBackgroundRunningItems(seg.traceItems)
 			deliv := agentCollapsedDeliverableItems(sv, seg)
@@ -483,14 +424,72 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 				}
 			}
 		}
-
 		for _, sg := range standaloneSubagents {
-			a.renderAgentTimelineGroup(c, agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}, sg, false, false, 0)
+			a.renderAgentTimelineGroup(c, tc, sg, false, false, 0)
 		}
 		for _, rg := range standaloneRichGroups {
-			a.renderAgentTimelineGroup(c, agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}, rg, false, false, 0)
+			a.renderAgentTimelineGroup(c, tc, rg, false, false, 0)
 		}
 	})
+}
+
+// renderCodexTurnTrace renders one turn's trace as compact single-line rows
+// while running (avoiding auto-expand/collapse height swings), then settles
+// smoothly into a "Worked for" summary once the final answer begins.
+func (a *app) renderAgentTurnTrace(c *ui.Context, tc agentTimelineTraceCtx, sessionID string, seg agentTurnSegment, sum agentTurnTraceSummary) {
+	sv, traceKey := tc.sv, tc.traceKey
+	groups := sv.cachedTimelineGroupsFor(traceKey, seg)
+	running := sum.anyTraceRunning
+	forceGroupsOpen := sv.disclosures.expandedThoughts[traceKey]
+	a.recordAgentTraceRenderDiag(agentTraceDiagArgs{
+		sessionID: sessionID, sv: sv, traceKey: traceKey, seg: seg, groups: groups,
+		workedExpanded: sv.disclosures.workedFor[traceKey] || forceGroupsOpen, running: running, sum: sum,
+	})
+	if running {
+		a.renderRunningTurnTrace(c, tc, sessionID, seg, sum, groups)
+		return
+	}
+	if len(groups) == 0 {
+		return
+	}
+	workedExpanded, glintProg := syncSettledTurnTraceState(c, sv, traceKey, seg, groups, a.agentMotionDisabled(c))
+
+	if len(groups) == 1 && groups[0].kind == agentTimelineThinking {
+		if groups[0].durationMs <= 0 {
+			groups[0].durationMs = sum.traceDurMs
+		}
+		ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0).Children(func() {
+			a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, false, glintProg)
+		})
+		return
+	}
+	onlyText := true
+	onlySubagents := true
+	hasSchedulerEvent := false
+	for _, g := range groups {
+		if g.kind != agentTimelineText {
+			onlyText = false
+		}
+		if g.kind != agentTimelineSubagents {
+			onlySubagents = false
+		}
+		if g.kind == agentTimelineSchedulerEvent {
+			hasSchedulerEvent = true
+		}
+	}
+	if onlyText || hasSchedulerEvent {
+		ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0).Children(func() {
+			a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, false, glintProg)
+		})
+		return
+	}
+	if (len(groups) == 1 && groups[0].kind == agentTimelineTools && len(groups[0].items) == 1 && !workedExpanded) || onlySubagents {
+		ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0).Children(func() {
+			a.renderAgentTimelineGroups(c, tc, groups, false, false, glintProg)
+		})
+		return
+	}
+	a.renderWorkedForDisclosure(c, tc, seg, sum, groups, workedExpanded)
 }
 
 func agentIsMarkdownHeadingLine(line string) bool {

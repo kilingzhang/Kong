@@ -106,8 +106,8 @@ func addMosaicCellsForSegment(grid imageEditorMosaicGrid, a, b [2]float32, radiu
 	imageeditor.AddMosaicCellsForSegment(grid, a, b, radiusNorm, seen, out)
 }
 
-func paintImageEditorScene(p *ui.Painter, imgRect ui.Rect, bmp *ui.Bitmap, mosaic imageEditorMosaicGrid, annotations []imageEditorAnnotation, active *imageEditorAnnotation, selectedIdx int, hideSelected bool) {
-	imageeditor.PaintScene(p, imgRect, bmp, mosaic, annotations, active, selectedIdx, hideSelected)
+func paintImageEditorScene(p *ui.Painter, spec imageeditor.ScenePaintSpec) {
+	imageeditor.PaintScene(p, spec)
 }
 
 func exportImageEditorPNG(workingRGBA *image.RGBA, workingBmp *ui.Bitmap, mosaic imageEditorMosaicGrid, crop imageEditorNormRect, annotations []imageEditorAnnotation) ([]byte, *ui.Bitmap, int, int, error) {

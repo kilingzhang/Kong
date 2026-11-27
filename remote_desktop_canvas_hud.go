@@ -588,7 +588,8 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette
 			if fw <= 0 || fh <= 0 {
 				fw, fh = 1920, 1080
 			}
-			if cx, cy, ok := remoteDesktopPointToView(st.cursorClip.cursorNX, st.cursorClip.cursorNY, bounds, fw, fh, max(1, st.zoom), st.softKB.panX, st.softKB.panY); ok {
+			vp := rdViewportTransform{view: bounds, frameW: fw, frameH: fh, zoom: max(1, st.zoom), panX: st.softKB.panX, panY: st.softKB.panY}
+			if cx, cy, ok := remoteDesktopPointToView(st.cursorClip.cursorNX, st.cursorClip.cursorNY, vp); ok {
 				// Subtle tap ripple ring on click (200ms, zero idle timers).
 				if !st.leaseInput.lastClickAt.IsZero() {
 					age := time.Since(st.leaseInput.lastClickAt)
@@ -627,7 +628,8 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette
 					if fw <= 0 || fh <= 0 {
 						fw, fh = 1920, 1080
 					}
-					if cx, cy, ok := remoteDesktopPointToView(st.cursorClip.cursorNX, st.cursorClip.cursorNY, bounds, fw, fh, max(1, st.zoom), st.softKB.panX, st.softKB.panY); ok {
+					vp := rdViewportTransform{view: bounds, frameW: fw, frameH: fh, zoom: max(1, st.zoom), panX: st.softKB.panX, panY: st.softKB.panY}
+					if cx, cy, ok := remoteDesktopPointToView(st.cursorClip.cursorNX, st.cursorClip.cursorNY, vp); ok {
 						ix, iy = cx, cy
 					}
 				}

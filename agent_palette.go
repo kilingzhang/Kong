@@ -247,6 +247,17 @@ func (a *app) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildCtx) []p
 	}
 	if hasActiveSess {
 		sessID := activeSess.ID
+		if !activeSess.HasActiveWork() {
+			if activeSess.HasUnread {
+				addCmd("cmd-mark-read", tx.PaletteCmdMarkSessionRead(), "", func() {
+					a.agentSetSessionUnread(sessID, false)
+				})
+			} else {
+				addCmd("cmd-mark-unread", tx.PaletteCmdMarkSessionUnread(), "", func() {
+					a.agentSetSessionUnread(sessID, true)
+				})
+			}
+		}
 		if activeSess.SettledAt != nil {
 			addCmd("cmd-reopen", tx.PaletteCmdReopenSession(), "", func() {
 				a.agentSetSessionSettled(sessID, false)
@@ -567,7 +578,7 @@ func (a *app) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildCtx) []p
 			accent:        activeWork,
 			active:        hasActiveSess && sess.ID == activeSess.ID,
 			running:       activeWork,
-			danger:        sess.Status == "error" && sess.HasUnread,
+			danger:        sess.Status == "error" && sess.HasUnread && !sess.IsManuallyUnread(),
 			run: func() {
 				a.bindActivePaneToSession(sessID)
 			},

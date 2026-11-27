@@ -472,3 +472,70 @@ func TestTranslationOverlayOrderingAndStop(t *testing.T) {
 		t.Fatalf("expected one cancel RPC for item-1, got %+v", got)
 	}
 }
+
+func TestHoverTranslateActionUsesCacheAndAppliesImmediateResult(t *testing.T) {
+	a := newApp()
+	a.subsystems.translation.dispatchMain = func(fn func()) { fn() }
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.DefaultEnabled = true
+
+	var (
+		mu       sync.Mutex
+		gotForce = true
+		called   bool
+	)
+	gw := newFakeGateway("host:mac-cache")
+	gw.Handle("plugin.translation.retranslate_item", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in kongd.TranslationRetranslateInput
+		_ = json.Unmarshal(params, &in)
+		mu.Lock()
+		gotForce = in.Force
+		called = true
+		mu.Unlock()
+		return agentsvc.TurnItemOverlay{
+			PluginID:    translationPluginID,
+			Kind:        "assistant_translation",
+			Status:      "ready",
+			Translated:  "直接命中的缓存译文",
+			ReadingText: "直接命中的缓存译文",
+			UpdatedAtMs: time.Now().UnixMilli(),
+		}, nil
+	})
+	a.setTestGateway(gw)
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.DefaultEnabled = true
+
+	sv := a.agent.ensureSessionView("sess-hover-cache")
+	item := &agentRenderItem{
+		ID:        "asst-hover-1",
+		Kind:      "assistant",
+		Text:      "Cached English message.",
+		Status:    "completed",
+		Completed: true,
+	}
+	sv.items = []*agentRenderItem{item}
+	sv.indexRenderItem(item)
+
+	// Simulate the hover Translate action (force=false) and verify it applies the cached overlay immediately.
+	a.requestItemTranslation("sess-hover-cache", agentsvc.EngineCodex, sv, item, false)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		done := called
+		mu.Unlock()
+		if done && item.ExtensionOverlays[translationPluginID] != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	wasCalled := called
+	forceFlag := gotForce
+	mu.Unlock()
+	if !wasCalled || forceFlag {
+		t.Fatalf("expected hover translation to call retranslate_item with Force=false, called=%v force=%v", wasCalled, forceFlag)
+	}
+	if ov := item.ExtensionOverlays[translationPluginID]; ov == nil || ov.Translated != "直接命中的缓存译文" {
+		t.Fatalf("expected immediate cached overlay applied, got %+v", ov)
+	}
+}

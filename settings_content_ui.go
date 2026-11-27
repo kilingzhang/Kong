@@ -54,7 +54,7 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 		var underlayWrap ui.Element
 		hasUnderlay := stacked && s.subpage == ""
 		if hasUnderlay {
-			underlayWrap = ui.Box(c.Key("settings-stack-underlay")).Absolute().Fill().ZIndex(0).IgnoreInput(true)
+			underlayWrap = ui.Column(c.Key("settings-stack-underlay")).Absolute().Fill().ZIndex(0).IgnoreInput(true)
 		}
 		a.renderSettingsDetailColumn(c, sc, underlayWrap, hasUnderlay)
 	})
@@ -108,12 +108,16 @@ func settingsCategoryIcon(c *ui.Context, category settingsCategory, size float32
 		})
 		return
 	}
-	if category.id == "archive" {
-		agentArchiveIcon.standardView(c, c.Theme().Text).Shrink(0)
-		return
-	}
-	if category.id == "worktrees" {
-		agentBranchIcon.standardView(c, c.Theme().Text).Shrink(0)
+	if category.id == "archive" || category.id == "worktrees" {
+		t := c.Theme()
+		ic := agentArchiveIcon
+		if category.id == "worktrees" {
+			ic = agentBranchIcon
+		}
+		ui.Box(c).Size(size, size).Radius(7).Shrink(0).Center().
+			Background(t.Text.Alpha(.065)).Border(.5, t.Text.Alpha(.095)).Children(func() {
+			ic.view(c, size*0.64, t.Text.Mix(t.TextMuted, .22))
+		})
 		return
 	}
 	ui.Image(c, kubaiIcon(category.id)).Size(size, size).Shrink(0)
@@ -156,6 +160,18 @@ func settingsCard(c *ui.Context, color ui.Color, body func()) {
 		border = t.Border
 	}
 	ui.Column(c).FillWidth().Radius(13).Background(color).Border(1, border).Padding(2, 16).Children(body)
+}
+
+func settingsBleedCard(c *ui.Context, color ui.Color, body func()) {
+	t := c.Theme()
+	border := t.Text.Alpha(.075)
+	if t.Dark {
+		border = t.Text.Alpha(.085)
+	}
+	if c.Preferences().HighContrast {
+		border = t.Border
+	}
+	ui.Column(c).FillWidth().Radius(13).Clip().Background(color).Border(1, border).Padding(2, 0).Children(body)
 }
 
 func settingsCardGap(c *ui.Context) {
@@ -403,8 +419,8 @@ func (s *settingsState) subpageTitle(tx locales.Messages, subpage string) string
 		return tx.HistoryImportHeading()
 	case "worktrees":
 		return tx.CatWorktrees()
-	case "plugin_ryugi":
-		return "Ryugi"
+	case "plugin_artideck":
+		return "Artideck"
 	case "plugin_translation":
 		return tx.ExtTransName()
 	case "mobile_devices":

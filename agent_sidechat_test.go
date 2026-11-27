@@ -314,7 +314,7 @@ func TestParentChatListsSideChats(t *testing.T) {
 func TestSlashBtwIsOnlySideChatSuggestion(t *testing.T) {
 	_, a, tt, _, parent, blockID := newM2AppHarness(t, nil)
 	pv := a.agent.ensurePaneView(blockID)
-	items := a.buildAgentComposerPopupItems(nil, pv, agentsvc.Project{}, false, "", "", a.msg(), agentComposerTrigger{kind: "/", query: "side"})
+	items := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{pv: pv, tx: a.msg(), trig: agentComposerTrigger{kind: "/", query: "side"}})
 	if len(items) != 0 {
 		t.Fatalf("/side matched a command in an empty draft: %v", items)
 	}

@@ -98,54 +98,68 @@ func tailscaleTagsMatch(a, b []string) bool {
 	return true
 }
 
-func (a *app) renderTailscaleTagChips(c *ui.Context, p uiPalette, trackColor ui.Color, tx locales.Messages, keyPrefix string, tags []string, disabled bool, onRemove func(string)) {
+type tailscaleTagControlOpts struct {
+	p            uiPalette
+	trackColor   ui.Color
+	tx           locales.Messages
+	keyPrefix    string
+	tags         []string
+	input        *string
+	fieldWidth   float32
+	disabled     bool
+	onRemove     func(string)
+	onAutoCommit func()
+	onSubmit     func()
+}
+
+func (a *app) renderTailscaleTagChips(c *ui.Context, o tailscaleTagControlOpts) {
 	t := c.Theme()
-	if len(tags) == 0 {
+	if len(o.tags) == 0 {
 		return
 	}
-	ui.Row(c.Key(keyPrefix + "-chips")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-		for _, tag := range tags {
+	ui.Row(c.Key(o.keyPrefix + "-chips")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+		for _, tag := range o.tags {
 			tagVal := tag
-			ui.Row(c.Key(keyPrefix+"-chip-"+tagVal)).Height(24).Radius(6).Padding(0, 4, 0, 8).Gap(4).
-				Background(trackColor).Border(1, t.Text.Alpha(.12)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tagVal).Font(a.monoFontFamily()).FontSize(11.5).TextColor(p.Text).SingleLine()
-				if !disabled && onRemove != nil {
-					rm := ui.ButtonBase(c.Key(keyPrefix+"-rm-"+tagVal)).Size(16, 16).Radius(4).Center().
-						Label(tx.ServerTagRemoveTooltipFmt(tagVal)).Tooltip(tx.ServerTagRemoveTooltipFmt(tagVal))
+			ui.Row(c.Key(o.keyPrefix+"-chip-"+tagVal)).Height(24).Radius(6).Padding(0, 4, 0, 8).Gap(4).
+				Background(o.trackColor).Border(1, t.Text.Alpha(.12)).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tagVal).Font(a.monoFontFamily()).FontSize(11.5).TextColor(o.p.Text).SingleLine()
+				if !o.disabled && o.onRemove != nil {
+					rm := ui.ButtonBase(c.Key(o.keyPrefix+"-rm-"+tagVal)).Size(16, 16).Radius(4).Center().
+						Label(o.tx.ServerTagRemoveTooltipFmt(tagVal)).Tooltip(o.tx.ServerTagRemoveTooltipFmt(tagVal))
 					if rm.Hovered() {
 						rm.Background(t.Text.Alpha(.10))
 					}
-					rm.Children(func() { closeIcon.standardView(c, p.Muted) })
-					rm.OnClick(func() { onRemove(tagVal) })
+					rm.Children(func() { closeIcon.standardView(c, o.p.Muted) })
+					rm.OnClick(func() { o.onRemove(tagVal) })
 				}
 			})
 		}
 	})
 }
 
-func (a *app) renderTailscaleTagInputRow(c *ui.Context, p uiPalette, tx locales.Messages, keyPrefix string, input *string, disabled bool, fieldWidth float32, onAutoCommit func(), onSubmit func()) {
-	ui.Row(c.Key(keyPrefix + "-input-row")).Gap(6).AlignItems(ui.Center).Children(func() {
-		in := settingsTextField(c, keyPrefix+"-input", input, tx.ServerTags(), tx.ServerTagInputPlaceholder(), fieldWidth).
-			Font(a.monoFontFamily()).Disabled(disabled).
+func (a *app) renderTailscaleTagInputRow(c *ui.Context, o tailscaleTagControlOpts) {
+	ui.Row(c.Key(o.keyPrefix + "-input-row")).Gap(6).AlignItems(ui.Center).Children(func() {
+		in := settingsTextField(c, o.keyPrefix+"-input", o.input, o.tx.ServerTags(), o.tx.ServerTagInputPlaceholder(), o.fieldWidth).
+			Font(a.monoFontFamily()).Disabled(o.disabled).
 			OnChange(func() {
-				if onAutoCommit != nil {
-					onAutoCommit()
+				if o.onAutoCommit != nil {
+					o.onAutoCommit()
 				}
 			}).
 			OnSubmit(func() {
-				if onSubmit != nil {
-					onSubmit()
+				if o.onSubmit != nil {
+					o.onSubmit()
 				}
 			})
-		if fieldWidth <= 0 {
+		if o.fieldWidth <= 0 {
 			in.Grow(1).MinWidth(0)
 		}
-		settingsButton(c, keyPrefix+"-add", p, tx.ServerTagAdd()).
+		settingsButton(c, o.keyPrefix+"-add", o.p, o.tx.ServerTagAdd()).
 			Height(28).
-			Disabled(disabled || strings.TrimSpace(*input) == "").
+			Disabled(o.disabled || strings.TrimSpace(*o.input) == "").
 			OnClick(func() {
-				if onSubmit != nil {
-					onSubmit()
+				if o.onSubmit != nil {
+					o.onSubmit()
 				}
 			})
 	})
@@ -206,15 +220,20 @@ func (a *app) tailscaleMainTagsSection(c *ui.Context, p uiPalette, tx locales.Me
 				ui.Text(c, tx.ServerTags()).FontSize(13).TextColor(p.Text)
 				ui.Text(c, tagsDetail).FontSize(11.5).TextColor(p.Muted)
 			})
-			a.renderTailscaleTagInputRow(c, p, tx, "server-tags", &s.tsSignIn.tagsInput, disabled, 180,
-				func() { a.commitMainTailscaleTags(true) },
-				func() { a.commitMainTailscaleTags(false) },
-			)
+			a.renderTailscaleTagInputRow(c, tailscaleTagControlOpts{
+				p: p, tx: tx, keyPrefix: "server-tags", input: &s.tsSignIn.tagsInput,
+				disabled: disabled, fieldWidth: 180,
+				onAutoCommit: func() { a.commitMainTailscaleTags(true) },
+				onSubmit:     func() { a.commitMainTailscaleTags(false) },
+			})
 		})
 		if len(displayTags) == 0 {
 			ui.Text(c, tx.ServerNone()).FontSize(11.5).TextColor(p.Muted)
 		} else {
-			a.renderTailscaleTagChips(c, p, trackColor, tx, "server-tags", displayTags, disabled, a.removeMainTailscaleTag)
+			a.renderTailscaleTagChips(c, tailscaleTagControlOpts{
+				p: p, trackColor: trackColor, tx: tx, keyPrefix: "server-tags",
+				tags: displayTags, disabled: disabled, onRemove: a.removeMainTailscaleTag,
+			})
 		}
 		if s.tsSignIn.tagsInputErr != "" {
 			ui.Text(c, s.tsSignIn.tagsInputErr).FontSize(11.5).TextColor(p.Danger).Selectable()
@@ -646,18 +665,23 @@ func (a *app) tailnetSignInDialog(c *ui.Context, p uiPalette) {
 						ui.Text(c, tx.ServerTags()).FontSize(12).FontWeight(500).TextColor(p.Text)
 						signInTagList := parseDisplayTags(s.tsSignIn.signInTags)
 						if len(signInTagList) > 0 {
-							a.renderTailscaleTagChips(c, p, trackColor, tx, "tailnet-signin-tags", signInTagList, false, func(tag string) {
-								s.tsSignIn.signInTags = removeTailscaleTag(s.tsSignIn.signInTags, tag)
-								if s.tsSignIn.signInErrKind == "tags" {
-									s.tsSignIn.signInErrKind = ""
-								}
-								a.invalidateAllWindows()
+							a.renderTailscaleTagChips(c, tailscaleTagControlOpts{
+								p: p, trackColor: trackColor, tx: tx, keyPrefix: "tailnet-signin-tags",
+								tags: signInTagList,
+								onRemove: func(tag string) {
+									s.tsSignIn.signInTags = removeTailscaleTag(s.tsSignIn.signInTags, tag)
+									if s.tsSignIn.signInErrKind == "tags" {
+										s.tsSignIn.signInErrKind = ""
+									}
+									a.invalidateAllWindows()
+								},
 							})
 						}
-						a.renderTailscaleTagInputRow(c, p, tx, "tailnet-signin-tags", &s.tsSignIn.signInTagInput, false, 0,
-							func() { a.commitSignInTags(true) },
-							func() { a.commitSignInTags(false) },
-						)
+						a.renderTailscaleTagInputRow(c, tailscaleTagControlOpts{
+							p: p, tx: tx, keyPrefix: "tailnet-signin-tags", input: &s.tsSignIn.signInTagInput,
+							onAutoCommit: func() { a.commitSignInTags(true) },
+							onSubmit:     func() { a.commitSignInTags(false) },
+						})
 						ui.Text(c, tx.ServerSignInTagsHint()).FontSize(11).TextColor(p.Muted)
 					})
 

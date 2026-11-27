@@ -82,11 +82,11 @@ type quickPaletteRenderCtx struct {
 
 func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCtx) bool {
 	t, p, tones, surf, tx := qc.t, qc.p, qc.tones, qc.surf, qc.tx
-	entries, touch := qc.entries, qc.touch
+	entries, touch, sheet := qc.entries, qc.touch, qc.sheet
 	total := len(entries)
 	inputFocused := false
 	prevQ := a.agent.paletteNav.paletteQuery
-	ui.Row(c.Key("quick-palette-search-row")).Height(44).Padding(0, 14).Gap(10).AlignItems(ui.Center).Children(func() {
+	renderInputCore := func() {
 		agentSearchIcon.standardView(c, tones.Secondary).Shrink(0)
 		in := ui.TextInputBase(c.Key("quick-palette-input"), &a.agent.paletteNav.paletteQuery).
 			Bind(&a.agent.paletteNav.paletteInputHandle).
@@ -154,9 +154,9 @@ func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCt
 		if a.agent.paletteNav.paletteQuery != "" {
 			clearSize := float32(20)
 			if touch {
-				clearSize = 40
+				clearSize = 32
 			}
-			clr := ui.ButtonBase(c.Key("quick-palette-clear")).Size(clearSize, clearSize).Radius(8).Center().
+			clr := ui.ButtonBase(c.Key("quick-palette-clear")).Size(clearSize, clearSize).Radius(clearSize / 2).Center().
 				Label(tx.SidebarSearchClear())
 			if clr.Pressed() {
 				clr.Background(p.Pressed)
@@ -171,8 +171,19 @@ func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCt
 				a.agent.paletteNav.paletteHighlight = 0
 				a.agent.paletteNav.paletteInputHandle.Focus(c)
 			})
-		} else if touch {
-			closeBtn := ui.ButtonBase(c.Key("quick-palette-close")).Size(40, 40).Radius(8).Center().
+		}
+	}
+	if sheet {
+		ui.Row(c.Key("quick-palette-search-row")).FillWidth().Padding(2, 14, 10, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+			field := ui.Row(c.Key("quick-palette-search-field")).Grow(1).MinWidth(0).Height(40).
+				Padding(0, 12).Radius(10).Gap(8).AlignItems(ui.Center).
+				Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
+			field.Children(renderInputCore)
+			if inputFocused {
+				field.Border(1, p.Accent.Alpha(0.75))
+			}
+			closeBtn := ui.ButtonBase(c.Key("quick-palette-close")).Size(40, 40).Radius(20).Center().Shrink(0).
+				Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
 				Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
 			if closeBtn.Pressed() {
 				closeBtn.Background(p.Pressed)
@@ -183,8 +194,25 @@ func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCt
 				a.touchHapticLight(c)
 				a.closeQuickPalette()
 			})
-		}
-	})
+		})
+	} else {
+		ui.Row(c.Key("quick-palette-search-row")).Height(44).Padding(0, 14).Gap(10).AlignItems(ui.Center).Children(func() {
+			renderInputCore()
+			if a.agent.paletteNav.paletteQuery == "" && touch {
+				closeBtn := ui.ButtonBase(c.Key("quick-palette-close")).Size(40, 40).Radius(8).Center().
+					Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
+				if closeBtn.Pressed() {
+					closeBtn.Background(p.Pressed)
+				}
+				applyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
+				closeBtn.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+				closeBtn.OnClick(func() {
+					a.touchHapticLight(c)
+					a.closeQuickPalette()
+				})
+			}
+		})
+	}
 	ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder).Shrink(0)
 
 	if a.agent.paletteNav.paletteQuery != prevQ {

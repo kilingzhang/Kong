@@ -188,18 +188,22 @@ func (a *app) appearanceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				}
 				for i, opt := range schemes {
 					schemeIdx := i
-					a.appearanceChoice(c, p, opt.key, opt.label, f.Scheme == schemeIdx, func() {
-						f.Scheme = schemeIdx
-						switch schemeIdx {
-						case 1:
-							a.settings.themeStripMode = "light"
-						case 2:
-							a.settings.themeStripMode = "dark"
-						default:
-							a.settings.themeStripMode = ""
-						}
-						onChange()
-					}, func() { a.appearancePreview(c, schemeIdx, false) })
+					a.appearanceChoice(c, p, appearanceChoiceOpts{
+						key: opt.key, label: opt.label, selected: f.Scheme == schemeIdx,
+						action: func() {
+							f.Scheme = schemeIdx
+							switch schemeIdx {
+							case 1:
+								a.settings.themeStripMode = "light"
+							case 2:
+								a.settings.themeStripMode = "dark"
+							default:
+								a.settings.themeStripMode = ""
+							}
+							onChange()
+						},
+						body: func() { a.appearancePreview(c, schemeIdx, false) },
+					})
 				}
 			})
 		})
@@ -235,7 +239,11 @@ func (a *app) appearanceAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Colo
 				}
 				for i, opt := range styles {
 					value := 1 - i
-					a.appearanceChoice(c, p, opt.key, opt.label, *mMat == value, func() { *mMat = value; onChange() }, func() { a.interfaceStylePreview(c, i == 1) })
+					a.appearanceChoice(c, p, appearanceChoiceOpts{
+						key: opt.key, label: opt.label, selected: *mMat == value,
+						action: func() { *mMat = value; onChange() },
+						body:   func() { a.interfaceStylePreview(c, i == 1) },
+					})
 				}
 			})
 		})
@@ -368,7 +376,19 @@ func (a *app) followUpBehaviorCard(c *ui.Context, p uiPalette, card ui.Color) {
 		a.switchSetting(c, p, "interface-voice-builtin-mic", tx.InterfaceVoicePreferBuiltInMic(), tx.InterfaceVoicePreferBuiltInMicDesc(), &f.VoicePreferBuiltInMic)
 	})
 }
-func (a *app) appearanceChoice(c *ui.Context, p uiPalette, key, label string, selected bool, action func(), body func(), previewHeight ...float32) ui.Element {
+
+type appearanceChoiceOpts struct {
+	key           string
+	label         string
+	selected      bool
+	action        func()
+	body          func()
+	previewHeight float32
+}
+
+func (a *app) appearanceChoice(c *ui.Context, p uiPalette, o appearanceChoiceOpts) ui.Element {
+	key, label, selected, action, body, previewHeight :=
+		o.key, o.label, o.selected, o.action, o.body, o.previewHeight
 	t := c.Theme()
 	b := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).Column().Gap(6).Label(label).AccessSelected(selected).AlignItems(ui.Stretch)
 	applyInteractivePressScale(c, b, 0.975, 0.95, a.agentMotionDisabled(c))
@@ -384,8 +404,8 @@ func (a *app) appearanceChoice(c *ui.Context, p uiPalette, key, label string, se
 	}
 	b.Children(func() {
 		box := ui.Box(c).FillWidth().AspectRatio(goldenPhi).Radius(8).Border(1, borderColor).Center()
-		if len(previewHeight) > 0 {
-			box.AspectRatio(0).Height(previewHeight[0])
+		if previewHeight > 0 {
+			box.AspectRatio(0).Height(previewHeight)
 		}
 		if ringProg > 0.01 {
 			rp := max(float32(0), min(float32(1), ringProg))

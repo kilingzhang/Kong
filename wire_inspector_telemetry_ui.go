@@ -55,7 +55,9 @@ func (a *app) renderWireInspectorBlock(
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(hairline)
 
 		// 3. Flat Hairline-Divided Turn Stream (with elevated expanded Turn cards & vertical timeline)
-		a.renderWireInspectorTurnStream(c, dark, p, hairline, tx, blk, st, turns, mono, paneW)
+		a.renderWireInspectorTurnStream(c, wireRowDrawCtx{
+			dark: dark, p: p, hairline: hairline, tx: tx, blk: blk, st: st, mono: mono, paneW: paneW,
+		}, turns)
 		if a.rightPanelOwningSubBlock(blk.ID) == "" {
 			a.renderPanelSelectionOverlay(c, t, p, a.agentChatTones(t, p), tx, blk, nil, root, "wire-"+blk.ID)
 		}

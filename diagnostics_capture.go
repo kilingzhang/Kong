@@ -23,6 +23,153 @@ import (
 	"time"
 )
 
+func (a *app) captureDiagWindowsSummary() ([]diagWindowSummary, map[string]*agentPaneView) {
+	paneBySession := make(map[string]*agentPaneView)
+	var winSummaries []diagWindowSummary
+	wl := a.layout
+	if wl == nil {
+		return winSummaries, paneBySession
+	}
+	for _, w := range wl.Windows {
+		ws := diagWindowSummary{
+			ID:             w.ID,
+			Active:         w.ID == wl.ActiveWindowID,
+			FocusedBlockID: w.FocusedBlockID,
+			ZoomedBlockID:  w.ZoomedBlockID,
+		}
+		for _, l := range w.Layers {
+			ls := diagLayerSummary{
+				ID:        l.ID,
+				Kind:      l.Kind,
+				Minimized: l.Minimized,
+				Bounds:    l.Bounds,
+			}
+			var leafIDs []string
+			collectLeafBlockIDs(l.Layout, &leafIDs)
+			for _, bid := range leafIDs {
+				blk := wl.Blocks[bid]
+				if blk == nil {
+					continue
+				}
+				var threadID string
+				if blk.SessionID != "" {
+					if sess, ok := a.agentFindSession(blk.SessionID); ok {
+						threadID = sess.ActiveNativeThreadID()
+					}
+				}
+				ps := diagPaneSummary{
+					BlockID:        blk.ID,
+					Kind:           blk.Kind,
+					SessionID:      blk.SessionID,
+					ThreadID:       threadID,
+					AgentSessionID: blk.AgentSessionID,
+					ProjectID:      blk.ProjectID,
+					HasFilePreview: blk.FilePath != "",
+					TerminalID:     blk.TerminalID,
+					Width:          blk.lastBounds.W,
+					Height:         blk.lastBounds.H,
+				}
+				if pv := a.agent.panes[blk.ID]; pv != nil {
+					ps.ScrollY = pv.scroll.Y
+					ps.ScrollMaxY = pv.scroll.MaxY
+					ps.Scrolling = pv.scroll.Scrolling()
+					ps.PinnedBottom = pv.creating.pinnedBottom
+					if blk.SessionID != "" {
+						paneBySession[blk.SessionID] = pv
+					}
+				}
+				ls.Panes = append(ls.Panes, ps)
+			}
+			ws.Layers = append(ws.Layers, ls)
+		}
+		winSummaries = append(winSummaries, ws)
+	}
+	return winSummaries, paneBySession
+}
+
+func (a *app) appendDiagSessionSummary(list *[]diagSessionSummary, s agentsvc.Session, archived bool, home string, projRoots []diagProjectRedaction) {
+	sum := diagSessionSummary{
+		SessionID:       s.ID,
+		ThreadID:        s.ActiveNativeThreadID(),
+		CopyID:          agentSessionCopyID(s),
+		ProjectID:       s.ProjectID,
+		Engine:          s.EffectiveEngine(),
+		Role:            s.Lineage.Role,
+		Model:           s.UserSelection.Model,
+		ReasoningEffort: s.UserSelection.Effort,
+		SandboxMode:     s.RuntimeMode,
+		Status:          s.Status,
+		CreatedAt:       s.CreatedAt,
+		UpdatedAt:       s.UpdatedAt,
+		Pinned:          s.PinnedAt != nil,
+		Settled:         s.SettledAt != nil,
+		Archived:        archived || s.ArchivedAt != nil,
+		LastError:       redactDiagnosticPaths(s.LastError, home, projRoots),
+	}
+	if sv := a.agent.sessions[s.ID]; sv != nil {
+		sum.Hydrated = sv.hydration.hydrated
+		sum.Truncated = sv.truncated
+		sum.Interrupted = sv.interrupted
+		sum.ItemCount = len(sv.items)
+		sum.PendingRequests = len(sv.pendingRequests)
+		sum.WarningCount = len(sv.warnings)
+		if sum.LastError == "" && sv.turnError != "" {
+			sum.LastError = redactDiagnosticPaths(sv.turnError, home, projRoots)
+		}
+		if sv.hydration.retryNotice != "" {
+			sum.RetryNotice = redactDiagnosticPaths(sv.hydration.retryNotice, home, projRoots)
+		}
+		if len(sv.items) > 0 {
+			sum.ItemKindCounts = diagAgentItemKinds(sv.items)
+			if last := sv.items[len(sv.items)-1]; last != nil {
+				sum.LastItemKind = last.Kind
+				sum.LastItemStatus = last.Status
+			}
+			sum.ActiveTurnID = sv.activeTurnID
+			sum.LatestTurnID = sv.latestTurnID
+			turnIDs := diagAgentTurnIDs(sv.items)
+			sum.TurnCount = len(turnIDs)
+			for _, it := range sv.items {
+				if it == nil || it.Kind != "assistant" || it.Phase == "commentary" {
+					continue
+				}
+				sum.AnswerCount++
+				if strings.TrimSpace(it.Text) == "" {
+					sum.EmptyAnswer++
+				}
+			}
+			tailStart := max(0, len(sv.items)-12)
+			tail := make([]string, 0, len(sv.items)-tailStart)
+			for _, it := range sv.items[tailStart:] {
+				if it != nil {
+					tail = append(tail, fmt.Sprintf("%s/%s", it.Kind, it.Status))
+				}
+			}
+			sum.ItemTail = strings.Join(tail, " ")
+			if len(turnIDs) > 8 {
+				turnIDs = turnIDs[len(turnIDs)-8:]
+			}
+			for _, id := range turnIDs {
+				count, kinds, hasAnswer, answerLen, emptyAnswers, lastKind, _ := diagAgentTurnStats(sv.items, id)
+				ts := diagTurnSummary{
+					TurnID:         id,
+					Items:          count,
+					ItemKindCounts: kinds,
+					HasAnswer:      hasAnswer,
+					EmptyAnswers:   emptyAnswers,
+					LastItemKind:   lastKind,
+					DurationMs:     sv.disclosures.turnDurationMs[id],
+				}
+				if hasAnswer {
+					ts.AnswerLen = answerLen
+				}
+				sum.Turns = append(sum.Turns, ts)
+			}
+		}
+	}
+	*list = append(*list, sum)
+}
+
 func (a *app) captureDiagnosticSnapshot() diagnosticAppSnapshot {
 	home, _ := os.UserHomeDir()
 	cfg, _ := kongd.ResolveConfig(kongd.Config{StateDir: a.server.cfg.StateDir})
@@ -49,7 +196,6 @@ func (a *app) captureDiagnosticSnapshot() diagnosticAppSnapshot {
 		return len(b.RootPath) - len(a.RootPath)
 	})
 
-	// Sanitize preferences copy without mutating live app preferences.
 	prefsCopy := a.prefs
 	prefsCopy.Terminal.CustomShell = redactDiagnosticPaths(prefsCopy.Terminal.CustomShell, home, projRoots)
 	prefsCopy.Integrations.CodexBinaryPath = redactDiagnosticPaths(prefsCopy.Integrations.CodexBinaryPath, home, projRoots)
@@ -65,162 +211,16 @@ func (a *app) captureDiagnosticSnapshot() diagnosticAppSnapshot {
 		prefsCopy.Composer.Projects = cleanMap
 	}
 	if len(prefsCopy.Themes.Custom) > 0 {
-		customCopy := slices.Clone(prefsCopy.Themes.Custom)
-		prefsCopy.Themes.Custom = customCopy
+		prefsCopy.Themes.Custom = slices.Clone(prefsCopy.Themes.Custom)
 	}
 
-	paneBySession := make(map[string]*agentPaneView)
-	var winSummaries []diagWindowSummary
-	if wl := a.layout; wl != nil {
-		for _, w := range wl.Windows {
-			ws := diagWindowSummary{
-				ID:             w.ID,
-				Active:         w.ID == wl.ActiveWindowID,
-				FocusedBlockID: w.FocusedBlockID,
-				ZoomedBlockID:  w.ZoomedBlockID,
-			}
-			for _, l := range w.Layers {
-				ls := diagLayerSummary{
-					ID:        l.ID,
-					Kind:      l.Kind,
-					Minimized: l.Minimized,
-					Bounds:    l.Bounds,
-				}
-				var leafIDs []string
-				collectLeafBlockIDs(l.Layout, &leafIDs)
-				for _, bid := range leafIDs {
-					blk := wl.Blocks[bid]
-					if blk == nil {
-						continue
-					}
-					var threadID string
-					if blk.SessionID != "" {
-						if sess, ok := a.agentFindSession(blk.SessionID); ok {
-							threadID = sess.ActiveNativeThreadID()
-						}
-					}
-					ps := diagPaneSummary{
-						BlockID:        blk.ID,
-						Kind:           blk.Kind,
-						SessionID:      blk.SessionID,
-						ThreadID:       threadID,
-						AgentSessionID: blk.AgentSessionID,
-						ProjectID:      blk.ProjectID,
-						HasFilePreview: blk.FilePath != "",
-						TerminalID:     blk.TerminalID,
-						Width:          blk.lastBounds.W,
-						Height:         blk.lastBounds.H,
-					}
-					if pv := a.agent.panes[blk.ID]; pv != nil {
-						ps.ScrollY = pv.scroll.Y
-						ps.ScrollMaxY = pv.scroll.MaxY
-						ps.Scrolling = pv.scroll.Scrolling()
-						ps.PinnedBottom = pv.creating.pinnedBottom
-						if blk.SessionID != "" {
-							paneBySession[blk.SessionID] = pv
-						}
-					}
-					ls.Panes = append(ls.Panes, ps)
-				}
-				ws.Layers = append(ws.Layers, ls)
-			}
-			winSummaries = append(winSummaries, ws)
-		}
-	}
-
-	appendSess := func(list *[]diagSessionSummary, s agentsvc.Session, archived bool) {
-		sum := diagSessionSummary{
-			SessionID:       s.ID,
-			ThreadID:        s.ActiveNativeThreadID(),
-			CopyID:          agentSessionCopyID(s),
-			ProjectID:       s.ProjectID,
-			Engine:          s.EffectiveEngine(),
-			Role:            s.Lineage.Role,
-			Model:           s.UserSelection.Model,
-			ReasoningEffort: s.UserSelection.Effort,
-			SandboxMode:     s.RuntimeMode,
-			Status:          s.Status,
-			CreatedAt:       s.CreatedAt,
-			UpdatedAt:       s.UpdatedAt,
-			Pinned:          s.PinnedAt != nil,
-			Settled:         s.SettledAt != nil,
-			Archived:        archived || s.ArchivedAt != nil,
-			LastError:       redactDiagnosticPaths(s.LastError, home, projRoots),
-		}
-		if sv := a.agent.sessions[s.ID]; sv != nil {
-			sum.Hydrated = sv.hydration.hydrated
-			sum.Truncated = sv.truncated
-			sum.Interrupted = sv.interrupted
-			sum.ItemCount = len(sv.items)
-			sum.PendingRequests = len(sv.pendingRequests)
-			sum.WarningCount = len(sv.warnings)
-			if sum.LastError == "" && sv.turnError != "" {
-				sum.LastError = redactDiagnosticPaths(sv.turnError, home, projRoots)
-			}
-			if sv.hydration.retryNotice != "" {
-				sum.RetryNotice = redactDiagnosticPaths(sv.hydration.retryNotice, home, projRoots)
-			}
-			if len(sv.items) > 0 {
-				sum.ItemKindCounts = diagAgentItemKinds(sv.items)
-				if last := sv.items[len(sv.items)-1]; last != nil {
-					sum.LastItemKind = last.Kind
-					sum.LastItemStatus = last.Status
-				}
-				sum.ActiveTurnID = sv.activeTurnID
-				sum.LatestTurnID = sv.latestTurnID
-				turnIDs := diagAgentTurnIDs(sv.items)
-				sum.TurnCount = len(turnIDs)
-				for _, it := range sv.items {
-					if it == nil || it.Kind != "assistant" || it.Phase == "commentary" {
-						continue
-					}
-					sum.AnswerCount++
-					if strings.TrimSpace(it.Text) == "" {
-						sum.EmptyAnswer++
-					}
-				}
-				tailStart := len(sv.items) - 12
-				if tailStart < 0 {
-					tailStart = 0
-				}
-				tail := make([]string, 0, len(sv.items)-tailStart)
-				for _, it := range sv.items[tailStart:] {
-					if it == nil {
-						continue
-					}
-					tail = append(tail, fmt.Sprintf("%s/%s", it.Kind, it.Status))
-				}
-				sum.ItemTail = strings.Join(tail, " ")
-				if len(turnIDs) > 8 {
-					turnIDs = turnIDs[len(turnIDs)-8:]
-				}
-				for _, id := range turnIDs {
-					count, kinds, hasAnswer, answerLen, emptyAnswers, lastKind, _ := diagAgentTurnStats(sv.items, id)
-					ts := diagTurnSummary{
-						TurnID:         id,
-						Items:          count,
-						ItemKindCounts: kinds,
-						HasAnswer:      hasAnswer,
-						EmptyAnswers:   emptyAnswers,
-						LastItemKind:   lastKind,
-						DurationMs:     sv.disclosures.turnDurationMs[id],
-					}
-					if hasAnswer {
-						ts.AnswerLen = answerLen
-					}
-					sum.Turns = append(sum.Turns, ts)
-				}
-			}
-		}
-		*list = append(*list, sum)
-	}
-
+	winSummaries, _ := a.captureDiagWindowsSummary()
 	var sessSummaries []diagSessionSummary
 	for _, s := range a.agent.index.Sessions {
-		appendSess(&sessSummaries, s, false)
+		a.appendDiagSessionSummary(&sessSummaries, s, false, home, projRoots)
 	}
 	for _, s := range a.agent.index.ArchivedSessions {
-		appendSess(&sessSummaries, s, true)
+		a.appendDiagSessionSummary(&sessSummaries, s, true, home, projRoots)
 	}
 
 	crashDir := a.diag.crashDir
