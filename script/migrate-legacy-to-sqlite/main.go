@@ -124,147 +124,33 @@ func resolveServerDir(stateDir, explicit string) string {
 	return best
 }
 
-func runMigration(opts migrateOptions) (migrateReport, error) {
-	stateDir := strings.TrimSpace(opts.StateDir)
-	if stateDir == "" {
-		return migrateReport{}, errors.New("--state-dir is required")
-	}
-	absState, err := filepath.Abs(stateDir)
-	if err != nil {
-		return migrateReport{}, err
-	}
-	stateDir = absState
-	serverDir := resolveServerDir(stateDir, opts.ServerDir)
-	dbPath := filepath.Join(stateDir, kongdb.FileName)
+type legacyEngineStateItem struct {
+	Engine      string
+	SessionID   string
+	DataJSON    string
+	UpdatedAtMs int64
+}
 
-	rep := migrateReport{
-		StateDir:            stateDir,
-		ServerDir:           serverDir,
-		DBPath:              dbPath,
-		DryRun:              opts.DryRun,
-		EngineSessionStates: map[string]int{},
-	}
+type legacyMigrationBundle struct {
+	identity      kongdb.NodeIdentity
+	peerRows      []kongdb.PeerNodeRow
+	pairedRows    []kongdb.PairedDeviceRow
+	agentFile     string
+	agentState    kongdb.AgentStoreState
+	schedRows     []kongdb.ScheduledTaskRow
+	schedMeta     string
+	schedFile     string
+	leaseRows     []kongdb.WorktreeLeaseRow
+	draftRows     []kongdb.DraftRow
+	laRows        []kongdb.LiveActivityDeviceRow
+	overlayRows   []kongdb.TurnOverlayRow
+	engineStates  []legacyEngineStateItem
+	configRows    []kongdb.ConfigRow
+	migratedPaths []string
+}
 
-	// Refuse accidental overwrite if kong.db already holds migrated projects/sessions unless --force.
-	var preservedICloudRows []kongdb.PairedDeviceRow
-	var preservedICloudTokenID string
-	if existingDB, exists, oErr := kongdb.OpenExistingStateDir(stateDir); oErr == nil && exists {
-		st, lErr := existingDB.LoadAgentStore()
-		if lErr == nil && (len(st.Projects) > 0 || len(st.Sessions) > 0) && !opts.Force && !opts.DryRun {
-			_ = existingDB.Close()
-			return rep, fmt.Errorf("kong.db already contains %d projects and %d sessions (pass --force to replace)", len(st.Projects), len(st.Sessions))
-		}
-		if rows, pErr := existingDB.ListPairedDevices(); pErr == nil {
-			for _, r := range rows {
-				if r.Kind == "icloud" && r.TokenPlaintext != "" {
-					preservedICloudRows = append(preservedICloudRows, r)
-				}
-			}
-		}
-		if idRow, hasID, idErr := existingDB.GetNodeIdentity(); idErr == nil && hasID {
-			preservedICloudTokenID = strings.TrimSpace(idRow.ICloudTokenID)
-		}
-		_ = existingDB.Close()
-	}
-
-	nowMs := time.Now().UnixMilli()
-	var migratedPaths []string
-	trackFile := func(p string) {
-		if p != "" {
-			migratedPaths = append(migratedPaths, p)
-		}
-	}
-
-	// 1. Node identity (host_id + iroh secret + mesh TLS cert/key + iCloud account scope).
-	identity, idFiles, idWarnings, err := loadLegacyIdentity(stateDir, serverDir, preservedICloudTokenID, nowMs)
-	if err != nil {
-		return rep, fmt.Errorf("load node identity: %w", err)
-	}
-	for _, f := range idFiles {
-		trackFile(f)
-	}
-	rep.Warnings = append(rep.Warnings, idWarnings...)
-	rep.HostID = identity.HostID
-	rep.TLSFingerprint = identity.TLSFP
-	rep.HasIrohSecret = len(identity.IrohSecretHex) == 64
-	rep.ICloudAccountScope = identity.ICloudAccountScope
-
-	// 2. Peer nodes (hosts.json).
-	peerRows, peerFile, peerWarn, err := loadLegacyPeerNodes(stateDir, nowMs)
-	if err != nil {
-		return rep, fmt.Errorf("load peer nodes: %w", err)
-	}
-	trackFile(peerFile)
-	rep.Warnings = append(rep.Warnings, peerWarn...)
-	rep.PeerNodes = len(peerRows)
-
-	// 3. Paired devices (servers/<hash>/paired-clients.json + preserved kind='icloud' plaintext token).
-	pairedRows, pairedFile, pairedWarn, err := loadLegacyPairedDevices(serverDir, preservedICloudRows, nowMs)
-	if err != nil {
-		return rep, fmt.Errorf("load paired devices: %w", err)
-	}
-	trackFile(pairedFile)
-	rep.Warnings = append(rep.Warnings, pairedWarn...)
-	rep.PairedDevices = len(pairedRows)
-
-	// 4. Agent store (agent_store.json -> projects, sessions, execution_profiles, agent_store_meta).
-	agentState, agentFile, agentWarn, err := loadLegacyAgentStore(stateDir, nowMs)
-	if err != nil {
-		return rep, fmt.Errorf("load agent_store.json: %w", err)
-	}
-	trackFile(agentFile)
-	rep.Warnings = append(rep.Warnings, agentWarn...)
-	rep.Projects = len(agentState.Projects)
-	rep.Sessions = len(agentState.Sessions)
-	rep.ExecutionProfiles = len(agentState.Profiles)
-
-	// 5. Scheduled tasks (scheduled_tasks.json -> scheduled_tasks + scheduled_tasks_meta).
-	schedRows, schedMeta, schedFile, err := loadLegacyScheduledTasks(stateDir, nowMs)
-	if err != nil {
-		return rep, fmt.Errorf("load scheduled_tasks.json: %w", err)
-	}
-	trackFile(schedFile)
-	rep.ScheduledTasks = len(schedRows)
-
-	// 6. Worktree leases (worktrees/leases.json).
-	leaseRows, leaseFile, err := loadLegacyWorktreeLeases(stateDir, nowMs)
-	if err != nil {
-		return rep, fmt.Errorf("load worktrees/leases.json: %w", err)
-	}
-	trackFile(leaseFile)
-	rep.WorktreeLeases = len(leaseRows)
-
-	// 7. Drafts (drafts.json / agent_drafts.json if present).
-	draftRows, draftFile, err := loadLegacyDrafts(stateDir, nowMs)
-	if err != nil {
-		return rep, fmt.Errorf("load drafts: %w", err)
-	}
-	trackFile(draftFile)
-	rep.Drafts = len(draftRows)
-
-	// 8. LiveActivity devices (<ServerDir>/liveactivity-devices.json or <StateDir>/liveactivity_devices.json).
-	laRows, laFile, err := loadLegacyLiveActivity(stateDir, serverDir, nowMs)
-	if err != nil {
-		return rep, fmt.Errorf("load liveactivity devices: %w", err)
-	}
-	trackFile(laFile)
-	rep.LiveActivityDevices = len(laRows)
-
-	// 8b. Turn overlays (extensions-data/overlays/*.json).
-	overlayRows, overlayFiles, overlayWarnings := loadLegacyTurnOverlays(stateDir, nowMs)
-	for _, f := range overlayFiles {
-		trackFile(f)
-	}
-	rep.Warnings = append(rep.Warnings, overlayWarnings...)
-
-	// 9. Engine session states (antigravity_sessions/, claude_sessions/, acp_sessions/, scheduler_events/).
-	type engineStateItem struct {
-		Engine      string
-		SessionID   string
-		DataJSON    string
-		UpdatedAtMs int64
-	}
-	var engineStates []engineStateItem
+func loadLegacyEngineSessionStates(stateDir string, nowMs int64, rep *migrateReport, trackFile func(string)) []legacyEngineStateItem {
+	var engineStates []legacyEngineStateItem
 	for _, spec := range []struct {
 		engine string
 		dir    string
@@ -294,11 +180,8 @@ func runMigration(opts migrateOptions) (migrateReport, error) {
 			if info, iErr := ent.Info(); iErr == nil {
 				updMs = info.ModTime().UnixMilli()
 			}
-			engineStates = append(engineStates, engineStateItem{
-				Engine:      spec.engine,
-				SessionID:   sid,
-				DataJSON:    string(raw),
-				UpdatedAtMs: updMs,
+			engineStates = append(engineStates, legacyEngineStateItem{
+				Engine: spec.engine, SessionID: sid, DataJSON: string(raw), UpdatedAtMs: updMs,
 			})
 			count++
 		}
@@ -307,9 +190,108 @@ func runMigration(opts migrateOptions) (migrateReport, error) {
 			trackFile(spec.dir)
 		}
 	}
+	return engineStates
+}
 
-	// 10. Configs (all server & agent config JSON files).
+func loadLegacyMigrationBundle(
+	stateDir, serverDir, preservedICloudTokenID string,
+	preservedICloudRows []kongdb.PairedDeviceRow,
+	nowMs int64,
+	rep *migrateReport,
+) (legacyMigrationBundle, error) {
+	var b legacyMigrationBundle
+	trackFile := func(p string) {
+		if p != "" {
+			b.migratedPaths = append(b.migratedPaths, p)
+		}
+	}
+
+	identity, idFiles, idWarnings, err := loadLegacyIdentity(stateDir, serverDir, preservedICloudTokenID, nowMs)
+	if err != nil {
+		return b, fmt.Errorf("load node identity: %w", err)
+	}
+	b.identity = identity
+	for _, f := range idFiles {
+		trackFile(f)
+	}
+	rep.Warnings = append(rep.Warnings, idWarnings...)
+	rep.HostID = identity.HostID
+	rep.TLSFingerprint = identity.TLSFP
+	rep.HasIrohSecret = len(identity.IrohSecretHex) == 64
+	rep.ICloudAccountScope = identity.ICloudAccountScope
+
+	peerRows, peerFile, peerWarn, err := loadLegacyPeerNodes(stateDir, nowMs)
+	if err != nil {
+		return b, fmt.Errorf("load peer nodes: %w", err)
+	}
+	b.peerRows = peerRows
+	trackFile(peerFile)
+	rep.Warnings = append(rep.Warnings, peerWarn...)
+	rep.PeerNodes = len(peerRows)
+
+	pairedRows, pairedFile, pairedWarn, err := loadLegacyPairedDevices(serverDir, preservedICloudRows, nowMs)
+	if err != nil {
+		return b, fmt.Errorf("load paired devices: %w", err)
+	}
+	b.pairedRows = pairedRows
+	trackFile(pairedFile)
+	rep.Warnings = append(rep.Warnings, pairedWarn...)
+	rep.PairedDevices = len(pairedRows)
+
+	agentState, agentFile, agentWarn, err := loadLegacyAgentStore(stateDir, nowMs)
+	if err != nil {
+		return b, fmt.Errorf("load agent_store.json: %w", err)
+	}
+	b.agentState, b.agentFile = agentState, agentFile
+	trackFile(agentFile)
+	rep.Warnings = append(rep.Warnings, agentWarn...)
+	rep.Projects = len(agentState.Projects)
+	rep.Sessions = len(agentState.Sessions)
+	rep.ExecutionProfiles = len(agentState.Profiles)
+
+	schedRows, schedMeta, schedFile, err := loadLegacyScheduledTasks(stateDir, nowMs)
+	if err != nil {
+		return b, fmt.Errorf("load scheduled_tasks.json: %w", err)
+	}
+	b.schedRows, b.schedMeta, b.schedFile = schedRows, schedMeta, schedFile
+	trackFile(schedFile)
+	rep.ScheduledTasks = len(schedRows)
+
+	leaseRows, leaseFile, err := loadLegacyWorktreeLeases(stateDir, nowMs)
+	if err != nil {
+		return b, fmt.Errorf("load worktrees/leases.json: %w", err)
+	}
+	b.leaseRows = leaseRows
+	trackFile(leaseFile)
+	rep.WorktreeLeases = len(leaseRows)
+
+	draftRows, draftFile, err := loadLegacyDrafts(stateDir, nowMs)
+	if err != nil {
+		return b, fmt.Errorf("load drafts: %w", err)
+	}
+	b.draftRows = draftRows
+	trackFile(draftFile)
+	rep.Drafts = len(draftRows)
+
+	laRows, laFile, err := loadLegacyLiveActivity(stateDir, serverDir, nowMs)
+	if err != nil {
+		return b, fmt.Errorf("load liveactivity devices: %w", err)
+	}
+	b.laRows = laRows
+	trackFile(laFile)
+	rep.LiveActivityDevices = len(laRows)
+
+	overlayRows, overlayFiles, overlayWarnings := loadLegacyTurnOverlays(stateDir, nowMs)
+	b.overlayRows = overlayRows
+	for _, f := range overlayFiles {
+		trackFile(f)
+	}
+	rep.Warnings = append(rep.Warnings, overlayWarnings...)
+
+	b.engineStates = loadLegacyEngineSessionStates(stateDir, nowMs, rep, trackFile)
+
 	configRows, configFiles, configWarnings := loadLegacyConfigs(stateDir, serverDir, identity.HostID, nowMs)
+	b.configRows = configRows
 	for _, f := range configFiles {
 		trackFile(f)
 	}
@@ -318,15 +300,141 @@ func runMigration(opts migrateOptions) (migrateReport, error) {
 		rep.ConfigKeys = append(rep.ConfigKeys, cfg.Key)
 	}
 	sort.Strings(rep.ConfigKeys)
-	rep.MigratedFiles = migratedPaths
+	rep.MigratedFiles = b.migratedPaths
+	return b, nil
+}
 
-	if opts.DryRun {
-		return rep, nil
+func writeAndVerifyStagingDB(stagePath string, b legacyMigrationBundle, rep migrateReport, nowMs int64) error {
+	stageDB, err := kongdb.Open(stagePath)
+	if err != nil {
+		return fmt.Errorf("open staging kong.db: %w", err)
+	}
+	writeErr := func() error {
+		if err := stageDB.UpsertNodeIdentity(b.identity); err != nil {
+			return fmt.Errorf("write node_identity: %w", err)
+		}
+		if len(b.peerRows) > 0 {
+			if err := stageDB.ReplacePeerNodes(b.peerRows); err != nil {
+				return fmt.Errorf("write peer_nodes: %w", err)
+			}
+		}
+		if len(b.pairedRows) > 0 {
+			if err := stageDB.ReplacePairedDevices(b.pairedRows); err != nil {
+				return fmt.Errorf("write paired_devices: %w", err)
+			}
+		}
+		if b.agentFile != "" {
+			if err := stageDB.SaveAgentStore(b.agentState); err != nil {
+				return fmt.Errorf("write agent store: %w", err)
+			}
+		}
+		if b.schedFile != "" {
+			if err := stageDB.SaveScheduledTasksState(b.schedRows, b.schedMeta, nowMs); err != nil {
+				return fmt.Errorf("write scheduled tasks: %w", err)
+			}
+		}
+		if len(b.leaseRows) > 0 {
+			if err := stageDB.ReplaceWorktreeLeases(b.leaseRows); err != nil {
+				return fmt.Errorf("write worktree leases: %w", err)
+			}
+		}
+		if len(b.draftRows) > 0 {
+			if err := stageDB.ReplaceDrafts(b.draftRows); err != nil {
+				return fmt.Errorf("write drafts: %w", err)
+			}
+		}
+		if len(b.laRows) > 0 {
+			if err := stageDB.ReplaceLiveActivityDevices(b.laRows); err != nil {
+				return fmt.Errorf("write liveactivity devices: %w", err)
+			}
+		}
+		for _, ov := range b.overlayRows {
+			if err := stageDB.PutTurnOverlay(ov.ScopeID, ov.ItemID, ov.DataJSON, ov.UpdatedAtMs); err != nil {
+				return fmt.Errorf("write turn_overlay %s/%s: %w", ov.ScopeID, ov.ItemID, err)
+			}
+		}
+		for _, item := range b.engineStates {
+			if err := stageDB.PutEngineSessionState(item.Engine, item.SessionID, item.DataJSON, item.UpdatedAtMs); err != nil {
+				return fmt.Errorf("write engine_session_states %s/%s: %w", item.Engine, item.SessionID, err)
+			}
+		}
+		for _, cfg := range b.configRows {
+			if err := stageDB.PutConfig(cfg); err != nil {
+				return fmt.Errorf("write config %s: %w", cfg.Key, err)
+			}
+		}
+		return nil
+	}()
+	if writeErr != nil {
+		_ = stageDB.Close()
+		return writeErr
 	}
 
-	// Stage into a brand-new SQLite database file inside a temporary directory
-	// (ending with kong.db so kongdb.ResolveDBPath treats it as a file path),
-	// verify everything, then atomically swap into <StateDir>/kong.db.
+	gotID, hasID, err := stageDB.GetNodeIdentity()
+	if err != nil || !hasID || gotID.HostID != b.identity.HostID {
+		_ = stageDB.Close()
+		return fmt.Errorf("post-write node_identity verification failed: err=%v got=%q want=%q", err, gotID.HostID, b.identity.HostID)
+	}
+	gotAgent, err := stageDB.LoadAgentStore()
+	if err != nil || len(gotAgent.Projects) != rep.Projects || len(gotAgent.Sessions) != rep.Sessions {
+		_ = stageDB.Close()
+		return fmt.Errorf("post-write agent store verification failed: err=%v projects=%d/%d sessions=%d/%d",
+			err, len(gotAgent.Projects), rep.Projects, len(gotAgent.Sessions), rep.Sessions)
+	}
+	if err := stageDB.Close(); err != nil {
+		return fmt.Errorf("close staging kong.db: %w", err)
+	}
+	return nil
+}
+
+func runMigration(opts migrateOptions) (migrateReport, error) {
+	stateDir := strings.TrimSpace(opts.StateDir)
+	if stateDir == "" {
+		return migrateReport{}, errors.New("--state-dir is required")
+	}
+	absState, err := filepath.Abs(stateDir)
+	if err != nil {
+		return migrateReport{}, err
+	}
+	stateDir = absState
+	serverDir := resolveServerDir(stateDir, opts.ServerDir)
+	dbPath := filepath.Join(stateDir, kongdb.FileName)
+
+	rep := migrateReport{
+		StateDir:            stateDir,
+		ServerDir:           serverDir,
+		DBPath:              dbPath,
+		DryRun:              opts.DryRun,
+		EngineSessionStates: map[string]int{},
+	}
+
+	var preservedICloudRows []kongdb.PairedDeviceRow
+	var preservedICloudTokenID string
+	if existingDB, exists, oErr := kongdb.OpenExistingStateDir(stateDir); oErr == nil && exists {
+		st, lErr := existingDB.LoadAgentStore()
+		if lErr == nil && (len(st.Projects) > 0 || len(st.Sessions) > 0) && !opts.Force && !opts.DryRun {
+			_ = existingDB.Close()
+			return rep, fmt.Errorf("kong.db already contains %d projects and %d sessions (pass --force to replace)", len(st.Projects), len(st.Sessions))
+		}
+		if rows, pErr := existingDB.ListPairedDevices(); pErr == nil {
+			for _, r := range rows {
+				if r.Kind == "icloud" && r.TokenPlaintext != "" {
+					preservedICloudRows = append(preservedICloudRows, r)
+				}
+			}
+		}
+		if idRow, hasID, idErr := existingDB.GetNodeIdentity(); idErr == nil && hasID {
+			preservedICloudTokenID = strings.TrimSpace(idRow.ICloudTokenID)
+		}
+		_ = existingDB.Close()
+	}
+
+	nowMs := time.Now().UnixMilli()
+	bundle, err := loadLegacyMigrationBundle(stateDir, serverDir, preservedICloudTokenID, preservedICloudRows, nowMs, &rep)
+	if err != nil || opts.DryRun {
+		return rep, err
+	}
+
 	stageDir := filepath.Join(stateDir, fmt.Sprintf(".kong-migrate-%d", os.Getpid()))
 	_ = os.RemoveAll(stageDir)
 	if err := os.MkdirAll(stageDir, 0o700); err != nil {
@@ -335,90 +443,10 @@ func runMigration(opts migrateOptions) (migrateReport, error) {
 	defer func() { _ = os.RemoveAll(stageDir) }()
 	stagePath := filepath.Join(stageDir, kongdb.FileName)
 
-	stageDB, err := kongdb.Open(stagePath)
-	if err != nil {
-		return rep, fmt.Errorf("open staging kong.db: %w", err)
-	}
-
-	writeAll := func() error {
-		if err := stageDB.UpsertNodeIdentity(identity); err != nil {
-			return fmt.Errorf("write node_identity: %w", err)
-		}
-		if len(peerRows) > 0 {
-			if err := stageDB.ReplacePeerNodes(peerRows); err != nil {
-				return fmt.Errorf("write peer_nodes: %w", err)
-			}
-		}
-		if len(pairedRows) > 0 {
-			if err := stageDB.ReplacePairedDevices(pairedRows); err != nil {
-				return fmt.Errorf("write paired_devices: %w", err)
-			}
-		}
-		if agentFile != "" {
-			if err := stageDB.SaveAgentStore(agentState); err != nil {
-				return fmt.Errorf("write agent store: %w", err)
-			}
-		}
-		if schedFile != "" {
-			if err := stageDB.SaveScheduledTasksState(schedRows, schedMeta, nowMs); err != nil {
-				return fmt.Errorf("write scheduled tasks: %w", err)
-			}
-		}
-		if len(leaseRows) > 0 {
-			if err := stageDB.ReplaceWorktreeLeases(leaseRows); err != nil {
-				return fmt.Errorf("write worktree leases: %w", err)
-			}
-		}
-		if len(draftRows) > 0 {
-			if err := stageDB.ReplaceDrafts(draftRows); err != nil {
-				return fmt.Errorf("write drafts: %w", err)
-			}
-		}
-		if len(laRows) > 0 {
-			if err := stageDB.ReplaceLiveActivityDevices(laRows); err != nil {
-				return fmt.Errorf("write liveactivity devices: %w", err)
-			}
-		}
-		for _, ov := range overlayRows {
-			if err := stageDB.PutTurnOverlay(ov.ScopeID, ov.ItemID, ov.DataJSON, ov.UpdatedAtMs); err != nil {
-				return fmt.Errorf("write turn_overlay %s/%s: %w", ov.ScopeID, ov.ItemID, err)
-			}
-		}
-		for _, item := range engineStates {
-			if err := stageDB.PutEngineSessionState(item.Engine, item.SessionID, item.DataJSON, item.UpdatedAtMs); err != nil {
-				return fmt.Errorf("write engine_session_states %s/%s: %w", item.Engine, item.SessionID, err)
-			}
-		}
-		for _, cfg := range configRows {
-			if err := stageDB.PutConfig(cfg); err != nil {
-				return fmt.Errorf("write config %s: %w", cfg.Key, err)
-			}
-		}
-		return nil
-	}
-
-	if err := writeAll(); err != nil {
-		_ = stageDB.Close()
+	if err := writeAndVerifyStagingDB(stagePath, bundle, rep, nowMs); err != nil {
 		return rep, err
 	}
 
-	// Verify round-trip readback from staging DB before swapping.
-	gotID, hasID, err := stageDB.GetNodeIdentity()
-	if err != nil || !hasID || gotID.HostID != identity.HostID {
-		_ = stageDB.Close()
-		return rep, fmt.Errorf("post-write node_identity verification failed: err=%v got=%q want=%q", err, gotID.HostID, identity.HostID)
-	}
-	gotAgent, err := stageDB.LoadAgentStore()
-	if err != nil || len(gotAgent.Projects) != rep.Projects || len(gotAgent.Sessions) != rep.Sessions {
-		_ = stageDB.Close()
-		return rep, fmt.Errorf("post-write agent store verification failed: err=%v projects=%d/%d sessions=%d/%d",
-			err, len(gotAgent.Projects), rep.Projects, len(gotAgent.Sessions), rep.Sessions)
-	}
-	if err := stageDB.Close(); err != nil {
-		return rep, fmt.Errorf("close staging kong.db: %w", err)
-	}
-
-	// Backup any existing kong.db before replacing.
 	tsTag := time.Now().Format("20060102-150405")
 	if _, sErr := os.Stat(dbPath); sErr == nil {
 		backupPath := filepath.Join(stateDir, fmt.Sprintf("kong.db.pre-migrate.%s", tsTag))
@@ -435,12 +463,12 @@ func runMigration(opts migrateOptions) (migrateReport, error) {
 	}
 	_ = os.Chmod(dbPath, 0o600)
 
-	if opts.ArchiveLegacy && len(migratedPaths) > 0 {
+	if opts.ArchiveLegacy && len(bundle.migratedPaths) > 0 {
 		archiveDir := filepath.Join(stateDir, "backups", "pre-sqlite-"+tsTag)
 		if err := os.MkdirAll(archiveDir, 0o700); err != nil {
 			rep.Warnings = append(rep.Warnings, fmt.Sprintf("create archive dir failed: %v", err))
 		} else {
-			for _, src := range migratedPaths {
+			for _, src := range bundle.migratedPaths {
 				rel, rErr := filepath.Rel(stateDir, src)
 				if rErr != nil || strings.HasPrefix(rel, "..") {
 					rel = filepath.Base(src)
