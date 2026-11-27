@@ -11,6 +11,44 @@ func isSettledTurnStatus(status string) bool {
 	}
 }
 
+func turnHasActiveItems(t HydrateTurn) bool {
+	for _, it := range t.Items {
+		if strings.EqualFold(strings.TrimSpace(it.Status), "running") {
+			return true
+		}
+		if it.Kind == "subagent" {
+			if IsSubagentActiveStatus(it.Status) {
+				return true
+			}
+			for _, sub := range it.Subagents {
+				if IsSubagentActiveStatus(sub.Status) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func turnOverlayVersion(t HydrateTurn) int64 {
+	var maxVer int64
+	for _, it := range t.Items {
+		for _, ov := range it.ExtensionOverlays {
+			if ov == nil || strings.EqualFold(strings.TrimSpace(ov.Status), "translating") {
+				continue
+			}
+			v := ov.UpdatedAtMs
+			if v <= 0 {
+				v = 1
+			}
+			if v > maxVer {
+				maxVer = v
+			}
+		}
+	}
+	return maxVer
+}
+
 // TrimHydrateResultForKnownTurns removes an unchanged settled turn prefix that
 // the client already holds in memory or disk cache, turning a full 450 KiB
 // re-hydration into a turn-level incremental delta. If any rollback/revert or
@@ -42,7 +80,7 @@ func TrimHydrateResultForKnownTurns(res *HydrateResult, known []KnownTurnFingerp
 		if strings.TrimSpace(st.TurnID) == "" || st.TurnID != kt.TurnID {
 			break
 		}
-		if !isSettledTurnStatus(st.Status) {
+		if !isSettledTurnStatus(st.Status) || turnHasActiveItems(st) {
 			break
 		}
 		if !strings.EqualFold(strings.TrimSpace(st.Status), strings.TrimSpace(kt.Status)) {
@@ -58,6 +96,9 @@ func TrimHydrateResultForKnownTurns(res *HydrateResult, known []KnownTurnFingerp
 				break
 			}
 		} else if kt.OmittedItems != 0 || len(st.Items) != kt.ItemCount {
+			break
+		}
+		if kt.OverlayVersion != nil && turnOverlayVersion(st) != *kt.OverlayVersion {
 			break
 		}
 		matched++

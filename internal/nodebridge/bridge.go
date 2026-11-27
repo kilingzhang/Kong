@@ -99,7 +99,7 @@ type mediaProxyInstance struct {
 }
 
 // Bridge unifies all client-side on-demand loopback HTTP/WebSocket bridges
-// (target-node localhost:<port> web apps, /ext/* plugin views like Ryugi,
+// (target-node localhost:<port> web apps, /ext/* plugin views like Artideck,
 // remote device hub streams, and AVPlayer media Range downloads) over a single
 // ingress Gateway connection with strict Web Origin isolation and zero open
 // ports when idle.

@@ -30,17 +30,25 @@ func shouldEmitVisibleProviderUserItem(prompt string, attachments []string, medi
 	return cleaned, true
 }
 
-func buildTrackedProviderUserItem(
-	turnID string,
-	sess Session,
-	prompt string,
-	attachments []string,
-	media []MediaInput,
-	skills []SkillInput,
-	mentions []MentionInput,
-	startedAtMs int64,
-	phase string,
-) (TurnItem, bool) {
+type providerUserItemInput struct {
+	sessionID   string
+	ps          ProviderSession
+	sess        Session
+	turnID      string
+	threadID    string
+	prompt      string
+	attachments []string
+	media       []MediaInput
+	skills      []SkillInput
+	mentions    []MentionInput
+	startedAtMs int64
+	phase       string
+}
+
+func buildTrackedProviderUserItem(in providerUserItemInput) (TurnItem, bool) {
+	turnID, sess, prompt := in.turnID, in.sess, in.prompt
+	attachments, media, skills, mentions := in.attachments, in.media, in.skills, in.mentions
+	startedAtMs, phase := in.startedAtMs, in.phase
 	cleaned, ok := shouldEmitVisibleProviderUserItem(prompt, attachments, media, skills, mentions, sess)
 	if !ok {
 		return TurnItem{}, false
@@ -90,19 +98,8 @@ func (s *Service) hasLiveUserItemForTurn(sessionID, turnID string) bool {
 	return false
 }
 
-func (s *Service) emitProviderTurnUserItem(
-	sessionID string,
-	ps ProviderSession,
-	sess Session,
-	turnID string,
-	threadID string,
-	prompt string,
-	attachments []string,
-	media []MediaInput,
-	skills []SkillInput,
-	mentions []MentionInput,
-	startedAtMs int64,
-) {
+func (s *Service) emitProviderTurnUserItem(in providerUserItemInput) {
+	sessionID, turnID, ps, threadID := in.sessionID, in.turnID, in.ps, in.threadID
 	if sessionID == "" || turnID == "" || ps == nil {
 		return
 	}
@@ -112,7 +109,8 @@ func (s *Service) emitProviderTurnUserItem(
 	if s.activeTurn(sessionID) != turnID || s.hasLiveUserItemForTurn(sessionID, turnID) {
 		return
 	}
-	userItem, ok := buildTrackedProviderUserItem(turnID, sess, prompt, attachments, media, skills, mentions, startedAtMs, "")
+	in.phase = ""
+	userItem, ok := buildTrackedProviderUserItem(in)
 	if !ok {
 		return
 	}
@@ -177,17 +175,16 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 		trackedSteers = tr.steeredUsers
 	}
 
-	trackedUser, hasTrackedUser := buildTrackedProviderUserItem(
-		firstNonEmptyString(turnID, newID("turn")),
-		sess,
-		trackedPrompt,
-		trackedAttachments,
-		trackedMedia,
-		trackedSkills,
-		trackedMentions,
-		trackedStartMs,
-		"",
-	)
+	trackedUser, hasTrackedUser := buildTrackedProviderUserItem(providerUserItemInput{
+		turnID:      firstNonEmptyString(turnID, newID("turn")),
+		sess:        sess,
+		prompt:      trackedPrompt,
+		attachments: trackedAttachments,
+		media:       trackedMedia,
+		skills:      trackedSkills,
+		mentions:    trackedMentions,
+		startedAtMs: trackedStartMs,
+	})
 	if completedTurn == nil && !hasTrackedUser && len(trackedSteers) == 0 {
 		return nil, false
 	}

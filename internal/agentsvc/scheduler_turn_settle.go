@@ -655,17 +655,17 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 		return sess, turnID, steered, true, nil
 	}
 	if steered && !strings.EqualFold(strings.TrimSpace(ps.Driver()), DriverRemote) {
-		if steeredItem, ok := buildTrackedProviderUserItem(
-			turnID,
-			sess,
-			opts.Prompt,
-			cleanAttachments,
-			cleanMedia,
-			cleanSkills,
-			cleanMentions,
-			time.Now().UnixMilli(),
-			"steer",
-		); ok {
+		if steeredItem, ok := buildTrackedProviderUserItem(providerUserItemInput{
+			turnID:      turnID,
+			sess:        sess,
+			prompt:      opts.Prompt,
+			attachments: cleanAttachments,
+			media:       cleanMedia,
+			skills:      cleanSkills,
+			mentions:    cleanMentions,
+			startedAtMs: time.Now().UnixMilli(),
+			phase:       "steer",
+		}); ok {
 			s.appendTurnTrackingSteer(sess.ID, steeredItem)
 			itemCopy := cloneTurnItem(steeredItem)
 			s.emitEvent(SessionEvent{

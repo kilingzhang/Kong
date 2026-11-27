@@ -104,7 +104,11 @@ func (s *Service) LoadCodexWireTraceTurn(ctx context.Context, sessionID string, 
 	wireTraceCacheMu.Unlock()
 
 	if len(entries) == 0 && hasSpan && endOff > startOff {
-		entries = readCodexTurnEntriesFromDiskRange(segPath, startOff, endOff, startLine, startModel, startEffort, startCtx, turnIndex, turnID, rateTable)
+		entries = readCodexTurnEntriesFromDiskRange(codexDiskRangeQuery{
+			rolloutPath: segPath, startOff: startOff, endOff: endOff, startLine: startLine,
+			startModel: startModel, startEffort: startEffort, startCtx: startCtx,
+			turnIndex: turnIndex, turnID: turnID, rateTable: rateTable,
+		})
 	}
 
 	// Attach matching RPC events whose timestamps fall in this turn's window.
@@ -135,10 +139,22 @@ func (s *Service) LoadCodexWireTraceTurn(ctx context.Context, sessionID string, 
 	}, nil
 }
 
-func readCodexTurnEntriesFromDiskRange(
-	rolloutPath string, startOff, endOff int64, startLine int,
-	startModel, startEffort string, startCtx int64, turnIndex int, turnID string, rateTable usagesvc.RateTable,
-) []CodexWireTraceEntry {
+type codexDiskRangeQuery struct {
+	rolloutPath string
+	startOff    int64
+	endOff      int64
+	startLine   int
+	startModel  string
+	startEffort string
+	startCtx    int64
+	turnIndex   int
+	turnID      string
+	rateTable   usagesvc.RateTable
+}
+
+func readCodexTurnEntriesFromDiskRange(q codexDiskRangeQuery) []CodexWireTraceEntry {
+	rolloutPath, startOff, endOff, startLine := q.rolloutPath, q.startOff, q.endOff, q.startLine
+	startModel, startEffort, startCtx, turnIndex, turnID, rateTable := q.startModel, q.startEffort, q.startCtx, q.turnIndex, q.turnID, q.rateTable
 	f, err := os.Open(rolloutPath)
 	if err != nil {
 		return nil

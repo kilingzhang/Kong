@@ -98,16 +98,20 @@ func decodeAntigravityTextAttachment(raw []byte) (string, bool) {
 	return decoded, true
 }
 
-func buildAntigravityPromptBlocks(
-	prompt string,
-	media []MediaInput,
-	skills []SkillInput,
-	mentions []MentionInput,
-	caps agyInitResult,
-	runtimeVer string,
-	modelID string,
-	modelDisplayName string,
-) ([]map[string]any, error) {
+type antigravityPromptBuildInput struct {
+	prompt           string
+	media            []MediaInput
+	skills           []SkillInput
+	mentions         []MentionInput
+	caps             agyInitResult
+	runtimeVer       string
+	modelID          string
+	modelDisplayName string
+}
+
+func buildAntigravityPromptBlocks(in antigravityPromptBuildInput) ([]map[string]any, error) {
+	prompt, media, skills, mentions := in.prompt, in.media, in.skills, in.mentions
+	caps, runtimeVer, modelID, modelDisplayName := in.caps, in.runtimeVer, in.modelID, in.modelDisplayName
 	var textParts []string
 	if strings.TrimSpace(prompt) != "" {
 		textParts = append(textParts, prompt)

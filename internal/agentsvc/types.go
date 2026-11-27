@@ -571,6 +571,7 @@ type Session struct {
 	InterruptedByRestart         bool                    `json:"interrupted_by_restart,omitempty"`
 	AwaitingInput                bool                    `json:"awaiting_input,omitempty"`
 	HasUnread                    bool                    `json:"has_unread,omitempty"`
+	ManualUnreadAt               int64                   `json:"manual_unread_at,omitempty"`
 	LastUnreadKey                string                  `json:"last_unread_key,omitempty"`
 	AckedUnreadKey               string                  `json:"acked_unread_key,omitempty"`
 	MessageCount                 int                     `json:"message_count,omitempty"`
@@ -595,6 +596,26 @@ type Session struct {
 // finite background tasks, or a pending post-task wakeup handoff.
 func (s Session) HasActiveWork() bool {
 	return s.Status == "running" || s.BackgroundTaskCount > 0 || s.BackgroundWakeupPending
+}
+
+// IsManuallyUnread reports whether the user explicitly marked this session unread.
+func (s Session) IsManuallyUnread() bool {
+	return s.HasUnread && s.ManualUnreadAt > 0
+}
+
+// ClearUnread clears automatic and manual unread markers and acknowledges LastUnreadKey.
+func (s *Session) ClearUnread() bool {
+	nextAcked := s.AckedUnreadKey
+	if s.LastUnreadKey != "" {
+		nextAcked = s.LastUnreadKey
+	}
+	if !s.HasUnread && s.ManualUnreadAt == 0 && nextAcked == s.AckedUnreadKey {
+		return false
+	}
+	s.HasUnread = false
+	s.ManualUnreadAt = 0
+	s.AckedUnreadKey = nextAcked
+	return true
 }
 
 // ActiveThread returns the currently active ProviderThreadBinding if bound.

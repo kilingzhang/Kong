@@ -285,16 +285,19 @@ func cliproxyCodexHeaders(acct cliproxyAuthFile) map[string]string {
 	return h
 }
 
-func cliproxyReadHubAccount(
-	ctx context.Context,
-	client *http.Client,
-	hubID string,
-	hubLabel string,
-	endpoint string,
-	hub LimitSourceConfig,
-	acct cliproxyAuthFile,
-	now time.Time,
-) (ProviderAccountLimits, bool) {
+type cliproxyHubAccountInput struct {
+	Client   *http.Client
+	HubID    string
+	HubLabel string
+	Endpoint string
+	Hub      LimitSourceConfig
+	Acct     cliproxyAuthFile
+	Now      time.Time
+}
+
+func cliproxyReadHubAccount(ctx context.Context, in cliproxyHubAccountInput) (ProviderAccountLimits, bool) {
+	client, hubID, hubLabel, endpoint := in.Client, in.HubID, in.HubLabel, in.Endpoint
+	hub, acct, now := in.Hub, in.Acct, in.Now
 	checkedAt := now.UTC().Format(time.RFC3339)
 	wsID := ""
 	if acct.IDToken != nil {
@@ -637,7 +640,9 @@ func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) (
 					defer fwg.Done()
 					sem <- struct{}{}
 					defer func() { <-sem }()
-					lim, ok := cliproxyReadHubAccount(ctx, client, sourceID, lbl, ep, hub, acct, now)
+					lim, ok := cliproxyReadHubAccount(ctx, cliproxyHubAccountInput{
+						Client: client, HubID: sourceID, HubLabel: lbl, Endpoint: ep, Hub: hub, Acct: acct, Now: now,
+					})
 					out[pos] = lim
 					keep[pos] = ok
 				}(j, af)

@@ -12,77 +12,23 @@ import (
 	"time"
 )
 
-func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, sessionID, prompt string, opts TurnOptions, slotEpoch uint64) (retSess Session, retTurnID string, retErr error) {
-	var finishExtensionInbox func(bool)
-	defer func() {
-		started := retErr == nil && strings.TrimSpace(retTurnID) != ""
-		if finishExtensionInbox != nil {
-			finishExtensionInbox(started)
-		}
-		if !started {
-			s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
-			return
-		}
-		if strings.TrimSpace(opts.ScheduledTaskID) != "" || opts.FreshContext {
-			s.RecordScheduledTurnAttribution(sessionID, retTurnID, opts.ScheduledTaskID, opts.FreshContext)
-		}
-	}()
-	if opts.extensionInboxPrompt {
-		var prompts []string
-		prompts, finishExtensionInbox = s.claimExtensionInboxPrompt(sessionID)
-		if len(prompts) == 0 {
-			return Session{}, "", nil
-		}
-		prompt = strings.Join(prompts, "\n\n")
-	}
-	trimmedPrompt := strings.TrimSpace(prompt)
-	_, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
-	cleanSkills := normalizeSkillInputs(opts.Skills)
-	cleanMentions := normalizeMentionInputs(opts.Mentions)
-	if trimmedPrompt == "" && len(cleanMedia) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0 {
-		s.diagOperationFailure("turn.start_failed", "empty_input", Session{}, nil)
-		return Session{}, "", errors.New("prompt must not be empty")
-	}
-	sess, proj, ok := s.store.FindSession(sessionID)
-	if !ok {
-		s.diagOperationFailure("turn.start_failed", "find_session", Session{}, ErrSessionNotFound)
-		return Session{}, "", ErrSessionNotFound
-	}
-	if !s.resourceTurnAllowed(sessionID, opts.resourceDiagnosticID) {
-		return sess, "", ErrResourcePaused
-	}
-	if opts.resourceDiagnosticID != "" {
-		return s.launchResourceDiagnostic(ctx, sess, proj, prompt, opts)
-	}
-	if sess.IsProviderNativeSubagent() {
-		err := errors.New("provider-native subagents run on their own")
-		s.diagOperationFailure("turn.start_failed", "provider_native_subagent", sess, err)
-		return Session{}, "", err
-	}
-	if !sess.IsSubagent() {
-		s.clearInterruptedThreadMarker(sess.ActiveNativeThreadID())
-	}
-	if opts.FreshContext {
-		s.closeLiveProviderSession(sessionID)
-		if updated, snap, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
-			st.ActiveThreadRef = ""
-			st.ProviderThreads = []ProviderThreadBinding{}
-		}); uErr == nil {
-			sess = updated
-			s.notifyIndexChanged(s.withPendingCounts(snap))
-		}
-	}
+type turnSetupPlanResult struct {
+	sess                  Session
+	proj                  Project
+	cwd                   string
+	plan                  TurnPlan
+	effProfile            ExecutionProfile
+	effRuntime            string
+	isScheduledOverride   bool
+	pendingExtTraceBlocks []ExtensionContextBlock
+	finishExtensionInbox  func(bool)
+	abortedEarly          bool
+	abortedSess           Session
+}
 
+func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess Session, proj Project, prompt string, opts TurnOptions, finishExtensionInbox func(bool)) (turnSetupPlanResult, error) {
+	sessionID := sess.ID
 	cwd := s.resolveSessionCwd(sess, proj)
-	if _, err := os.Stat(cwd); err != nil {
-		s.diagOperationFailure("turn.start_failed", "project_stat", sess, err)
-		return Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
-	}
-	if !opts.IsSchedulerTurn {
-		opts.Skills = s.ResolveInlinePromptSkills(proj.ID, cwd, prompt, opts.Skills)
-		cleanSkills = normalizeSkillInputs(opts.Skills)
-	}
-
 	schedActive := !allSchedulersNil(&sess)
 
 	// Fresh user turns reset continuation loop counters and (only when schedulers are active) P3 watermarks.
@@ -117,7 +63,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		if hc := s.HookChain(); hc != nil {
 			sessCopy := cloneSession(sess)
 			if err := hc.RunBeforeTurnStart(ctx, &sessCopy, &plan); err != nil {
-				return sess, "", err
+				return turnSetupPlanResult{abortedSess: sess, finishExtensionInbox: finishExtensionInbox}, err
 			}
 			if strings.TrimSpace(plan.AbortReason) != "" {
 				if plan.AbortAsPaused {
@@ -128,11 +74,11 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 					})
 					if uErr == nil {
 						s.notifyIndexChanged(s.withPendingCounts(snap))
-						return updated, "", nil
+						return turnSetupPlanResult{abortedEarly: true, abortedSess: updated, finishExtensionInbox: finishExtensionInbox}, nil
 					}
-					return sess, "", nil
+					return turnSetupPlanResult{abortedEarly: true, abortedSess: sess, finishExtensionInbox: finishExtensionInbox}, nil
 				}
-				return sess, "", errors.New(strings.TrimSpace(plan.AbortReason))
+				return turnSetupPlanResult{abortedSess: sess, finishExtensionInbox: finishExtensionInbox}, errors.New(strings.TrimSpace(plan.AbortReason))
 			}
 			if latest, latestProj, found := s.store.FindSession(sessionID); found {
 				sess = latest
@@ -226,20 +172,49 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		}
 		effProfile = NormalizeExecutionProfile(effProfile)
 	}
+	return turnSetupPlanResult{
+		sess:                  sess,
+		proj:                  proj,
+		cwd:                   cwd,
+		plan:                  plan,
+		effProfile:            effProfile,
+		effRuntime:            effRuntime,
+		isScheduledOverride:   isScheduledOverride,
+		pendingExtTraceBlocks: pendingExtTraceBlocks,
+		finishExtensionInbox:  finishExtensionInbox,
+	}, nil
+}
 
-	// Evaluate 4-state ProviderSwitchService transition against live session state.
-	liveSnap := s.liveSessionSnapshot(sessionID, sess)
-	decision := s.hooks.switcher.Evaluate(sess, liveSnap, TargetTurnConfig{
-		Profile:     effProfile,
-		Cwd:         cwd,
-		RuntimeMode: effRuntime,
-	})
+type turnHandoffAndMCPResult struct {
+	sess              Session
+	handoff           *HandoffBundle
+	mcpEndpoint       string
+	mcpToken          string
+	visibleTools      []ToolDescriptor
+	emitSwitchNotice  bool
+	switchNoticeStrat string
+	prevEngine        string
+	targetEngine      string
+	switchAtMs        int64
+}
 
-	if decision.Kind == TransitionCreateWithHandoff && s.liveProviderSessionHasBackgroundTasks(sessionID) {
-		s.releaseTurnSlot(sessionID)
-		return sess, "", errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
-	}
+type turnHandoffResolveArgs struct {
+	sess                Session
+	proj                Project
+	cwd                 string
+	prompt              string
+	opts                TurnOptions
+	decision            TransitionDecision
+	effProfile          ExecutionProfile
+	isScheduledOverride bool
+}
 
+func (s *Service) resolveTurnHandoffAndMCP(
+	ctx context.Context, args turnHandoffResolveArgs,
+) (turnHandoffAndMCPResult, error) {
+	sess, proj, cwd, prompt, opts, decision, effProfile, isScheduledOverride :=
+		args.sess, args.proj, args.cwd, args.prompt, args.opts, args.decision, args.effProfile, args.isScheduledOverride
+	sessionID := sess.ID
 	prevEngine := sess.EffectiveEngine()
 	targetEngine := EngineForProfile(effProfile)
 	isSlashCmd := isNativeSlashCommandPrompt(prompt)
@@ -266,7 +241,6 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	wantTR := targetNeedsThreadRead
 	s.store.SetOpeningThreadReadTool(sessionID, &wantTR)
 	sess.OpeningThreadReadTool = &wantTR
-	defer s.store.SetOpeningThreadReadTool(sessionID, nil)
 
 	handoff := opts.Handoff
 	if decision.Kind == TransitionCreateWithHandoff {
@@ -291,7 +265,9 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 				}
 				switchNoticeStrategy = "deferred_slash"
 			} else {
-				hb, strat := s.buildSwitchHandoffWithStrategy(ctx, sess, proj, cwd, prompt, opts, decision, targetNeedsThreadRead)
+				hb, strat := s.buildSwitchHandoffWithStrategy(ctx, switchHandoffInput{
+					sess: sess, proj: proj, cwd: cwd, userPrompt: prompt, opts: opts, decision: decision, allowThreadReadHint: targetNeedsThreadRead,
+				})
 				handoff = &hb
 				switchNoticeStrategy = strat
 			}
@@ -301,10 +277,11 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	} else if !isSlashCmd && handoff == nil && sess.PendingHandoff != nil && NormalizeEngine(sess.PendingHandoff.ToEngine) == targetEngine {
 		// Deliver a cross-engine handoff that was deferred across an earlier native slash command.
 		diff, cmds, files := s.SessionDiffAndCommands(sess.ID)
-		hb, _ := s.buildDeterministicSwitchHandoff(
-			ctx, sess, proj, prompt, opts, targetEngine,
-			sess.PendingHandoff.ReturningToExisting, targetNeedsThreadRead, diff, cmds, files,
-		)
+		hb, _ := s.buildDeterministicSwitchHandoff(ctx, switchHandoffInput{
+			sess: sess, proj: proj, userPrompt: prompt, opts: opts, targetEngine: targetEngine,
+			returningToExisting: sess.PendingHandoff.ReturningToExisting, allowThreadReadHint: targetNeedsThreadRead,
+			diff: diff, cmds: cmds, files: files,
+		})
 		handoff = &hb
 	} else if decision.ResumeNativeThreadID != "" {
 		// Reusing or hot-switching models on the same native thread (reuse, switch_model_in_session,
@@ -348,7 +325,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 				if !reused {
 					ep, tok, err := gw.AttachSession(&mcpSess)
 					if err != nil {
-						return sess, "", fmt.Errorf("attach control mcp gateway: %w", err)
+						return turnHandoffAndMCPResult{sess: sess}, fmt.Errorf("attach control mcp gateway: %w", err)
 					}
 					mcpEndpoint = ep
 					mcpToken = tok
@@ -357,38 +334,136 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 			}
 		}
 	}
+	return turnHandoffAndMCPResult{
+		sess:              sess,
+		handoff:           handoff,
+		mcpEndpoint:       mcpEndpoint,
+		mcpToken:          mcpToken,
+		visibleTools:      visibleTools,
+		emitSwitchNotice:  emitProviderSwitchNotice,
+		switchNoticeStrat: switchNoticeStrategy,
+		prevEngine:        prevEngine,
+		targetEngine:      targetEngine,
+		switchAtMs:        switchAtMs,
+	}, nil
+}
 
-	// Determine target driver key.
-	for _, blk := range pendingExtTraceBlocks {
+func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, sessionID, prompt string, opts TurnOptions, slotEpoch uint64) (retSess Session, retTurnID string, retErr error) {
+	var finishExtensionInbox func(bool)
+	defer func() {
+		started := retErr == nil && strings.TrimSpace(retTurnID) != ""
+		if finishExtensionInbox != nil {
+			finishExtensionInbox(started)
+		}
+		if !started {
+			s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
+			return
+		}
+		if strings.TrimSpace(opts.ScheduledTaskID) != "" || opts.FreshContext {
+			s.RecordScheduledTurnAttribution(sessionID, retTurnID, opts.ScheduledTaskID, opts.FreshContext)
+		}
+	}()
+	if opts.extensionInboxPrompt {
+		var prompts []string
+		prompts, finishExtensionInbox = s.claimExtensionInboxPrompt(sessionID)
+		if len(prompts) == 0 {
+			return Session{}, "", nil
+		}
+		prompt = strings.Join(prompts, "\n\n")
+	}
+	trimmedPrompt := strings.TrimSpace(prompt)
+	_, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
+	cleanSkills := normalizeSkillInputs(opts.Skills)
+	cleanMentions := normalizeMentionInputs(opts.Mentions)
+	if trimmedPrompt == "" && len(cleanMedia) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0 {
+		s.diagOperationFailure("turn.start_failed", "empty_input", Session{}, nil)
+		return Session{}, "", errors.New("prompt must not be empty")
+	}
+	sess, proj, ok := s.store.FindSession(sessionID)
+	if !ok {
+		s.diagOperationFailure("turn.start_failed", "find_session", Session{}, ErrSessionNotFound)
+		return Session{}, "", ErrSessionNotFound
+	}
+	if !s.resourceTurnAllowed(sessionID, opts.resourceDiagnosticID) {
+		return sess, "", ErrResourcePaused
+	}
+	if opts.resourceDiagnosticID != "" {
+		return s.launchResourceDiagnostic(ctx, sess, proj, prompt, opts)
+	}
+	if sess.IsProviderNativeSubagent() {
+		err := errors.New("provider-native subagents run on their own")
+		s.diagOperationFailure("turn.start_failed", "provider_native_subagent", sess, err)
+		return Session{}, "", err
+	}
+	if !sess.IsSubagent() {
+		s.clearInterruptedThreadMarker(sess.ActiveNativeThreadID())
+	}
+	if opts.FreshContext {
+		s.closeLiveProviderSession(sessionID)
+		if updated, snap, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
+			st.ActiveThreadRef = ""
+			st.ProviderThreads = []ProviderThreadBinding{}
+		}); uErr == nil {
+			sess = updated
+			s.notifyIndexChanged(s.withPendingCounts(snap))
+		}
+	}
+
+	cwd := s.resolveSessionCwd(sess, proj)
+	if _, err := os.Stat(cwd); err != nil {
+		s.diagOperationFailure("turn.start_failed", "project_stat", sess, err)
+		return Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
+	}
+	if !opts.IsSchedulerTurn {
+		opts.Skills = s.ResolveInlinePromptSkills(proj.ID, cwd, prompt, opts.Skills)
+	}
+
+	setup, err := s.prepareTurnPlanAndProfile(ctx, sess, proj, prompt, opts, finishExtensionInbox)
+	finishExtensionInbox = setup.finishExtensionInbox
+	if err != nil {
+		return setup.abortedSess, "", err
+	}
+	if setup.abortedEarly {
+		return setup.abortedSess, "", nil
+	}
+	sess, proj, cwd = setup.sess, setup.proj, setup.cwd
+
+	// Evaluate 4-state ProviderSwitchService transition against live session state.
+	liveSnap := s.liveSessionSnapshot(sessionID, sess)
+	decision := s.hooks.switcher.Evaluate(sess, liveSnap, TargetTurnConfig{
+		Profile:     setup.effProfile,
+		Cwd:         cwd,
+		RuntimeMode: setup.effRuntime,
+	})
+	if decision.Kind == TransitionCreateWithHandoff && s.liveProviderSessionHasBackgroundTasks(sessionID) {
+		s.releaseTurnSlot(sessionID)
+		return sess, "", errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
+	}
+
+	defer s.store.SetOpeningThreadReadTool(sessionID, nil)
+	resolved, err := s.resolveTurnHandoffAndMCP(ctx, turnHandoffResolveArgs{
+		sess: sess, proj: proj, cwd: cwd, prompt: prompt, opts: opts,
+		decision: decision, effProfile: setup.effProfile, isScheduledOverride: setup.isScheduledOverride,
+	})
+	if err != nil {
+		return resolved.sess, "", err
+	}
+	sess = resolved.sess
+
+	for _, blk := range setup.pendingExtTraceBlocks {
 		s.recordCodexWireRPC(
 			sessionID,
 			sess.ActiveNativeThreadID(),
 			"extension."+blk.Label,
-			effProfile.Model,
-			effProfile.Effort,
+			setup.effProfile.Model,
+			setup.effProfile.Effort,
 			fmt.Sprintf("Extension %s (%s, %dms)", blk.PluginID, blk.Label, blk.DurationMs),
 			blk.Content,
 		)
 	}
-	drv, hasDrv := s.DriverForProfile(effProfile)
+	drv, hasDrv := s.DriverForProfile(setup.effProfile)
 	if !hasDrv || drv == nil {
-		return sess, "", fmt.Errorf("provider driver %q is not registered", effProfile.Driver)
-	}
-
-	maybeEmitSwitchNotice := func(startedSess Session, startedTurnID string, startErr error) (Session, string, error) {
-		if startErr == nil && startedTurnID != "" && emitProviderSwitchNotice {
-			s.EmitSchedulerEvent(sessionID, SchedulerEventMeta{
-				Module:       "switch",
-				EventKind:    EventKindProviderSwitch,
-				ReasonCode:   switchNoticeStrategy,
-				FromPhase:    prevEngine,
-				ToPhase:      targetEngine,
-				ToSlot:       effProfile.Model,
-				TargetTurnID: startedTurnID,
-				CreatedAtMs:  switchAtMs,
-			})
-		}
-		return startedSess, startedTurnID, startErr
+		return sess, "", fmt.Errorf("provider driver %q is not registered", setup.effProfile.Driver)
 	}
 
 	resSess, resTurnID, resErr := s.startProviderDriverTurn(ctx, providerDriverTurnInput{
@@ -398,17 +473,29 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		cwd:                 cwd,
 		prompt:              prompt,
 		opts:                opts,
-		plan:                plan,
+		plan:                setup.plan,
 		decision:            decision,
-		effProfile:          effProfile,
-		effRuntime:          effRuntime,
-		handoff:             handoff,
-		mcpEndpoint:         mcpEndpoint,
-		mcpToken:            mcpToken,
-		visibleTools:        visibleTools,
-		isScheduledOverride: isScheduledOverride,
+		effProfile:          setup.effProfile,
+		effRuntime:          setup.effRuntime,
+		handoff:             resolved.handoff,
+		mcpEndpoint:         resolved.mcpEndpoint,
+		mcpToken:            resolved.mcpToken,
+		visibleTools:        resolved.visibleTools,
+		isScheduledOverride: setup.isScheduledOverride,
 	})
-	return maybeEmitSwitchNotice(resSess, resTurnID, resErr)
+	if resErr == nil && resTurnID != "" && resolved.emitSwitchNotice {
+		s.EmitSchedulerEvent(sessionID, SchedulerEventMeta{
+			Module:       "switch",
+			EventKind:    EventKindProviderSwitch,
+			ReasonCode:   resolved.switchNoticeStrat,
+			FromPhase:    resolved.prevEngine,
+			ToPhase:      resolved.targetEngine,
+			ToSlot:       setup.effProfile.Model,
+			TargetTurnID: resTurnID,
+			CreatedAtMs:  resolved.switchAtMs,
+		})
+	}
+	return resSess, resTurnID, resErr
 }
 
 type sharedMCPThreadKey struct {

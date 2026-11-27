@@ -141,10 +141,7 @@ func (s *Service) onCodexTurnStarted(n protocol.TurnStartedNotification) {
 			st.Status = "running"
 			st.InterruptedByRestart = false
 			st.AwaitingInput = false
-			st.HasUnread = false
-			if st.LastUnreadKey != "" {
-				st.AckedUnreadKey = st.LastUnreadKey
-			}
+			st.ClearUnread()
 			if st.TurnStartedAt == nil {
 				v := time.Now().UnixMilli()
 				if cycleStart := s.currentTurnCycleStartedAt(sess.ID); cycleStart > 0 {

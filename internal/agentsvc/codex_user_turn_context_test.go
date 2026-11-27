@@ -162,8 +162,8 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 
 	// Turn 1: bootstrap + selection_context + ExtraContext.
 	bridge.setBlocks(
-		ExtensionContextBlock{PluginID: "ryugi", Label: "session_bootstrap", Content: "using-ryugi bootstrap instructions"},
-		ExtensionContextBlock{PluginID: "ryugi", Label: "selection_context", Content: `<kong_extension_context plugin="ryugi" label="selection_context">Unread 1</kong_extension_context>`},
+		ExtensionContextBlock{PluginID: "artideck", Label: "session_bootstrap", Content: "using-ryugi bootstrap instructions"},
+		ExtensionContextBlock{PluginID: "artideck", Label: "selection_context", Content: `<kong_extension_context plugin="artideck" label="selection_context">Unread 1</kong_extension_context>`},
 	)
 	turnOpts1 := StartTurnOptions{
 		SessionID:    sess.ID,
@@ -178,7 +178,7 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 
 	// Turn 2: session_bootstrap gone, selection_context mutated, ExtraContext cleared.
 	bridge.setBlocks(
-		ExtensionContextBlock{PluginID: "ryugi", Label: "selection_context", Content: `<kong_extension_context plugin="ryugi" label="selection_context">Unread 2</kong_extension_context>`},
+		ExtensionContextBlock{PluginID: "artideck", Label: "selection_context", Content: `<kong_extension_context plugin="artideck" label="selection_context">Unread 2</kong_extension_context>`},
 	)
 	_, turn2, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Second prompt", TurnOptions{})
 	if err != nil {
@@ -253,7 +253,7 @@ func TestStripConversationContextHandlesSideChatWrappingUserTurnContext(t *testi
 		},
 	}
 	userTurnPrompt := buildScheduledPrompt("What changed?", TurnPlan{
-		AppendContext: []string{`<kong_extension_context plugin="ryugi" label="selection_context">Unread 1</kong_extension_context>`},
+		AppendContext: []string{`<kong_extension_context plugin="artideck" label="selection_context">Unread 1</kong_extension_context>`},
 	}, nil)
 
 	// Side-chat framing wrapping UserTurnContext (Codex first side-chat turn).

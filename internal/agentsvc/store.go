@@ -342,6 +342,16 @@ func (s *Store) Snapshot() IndexSnapshot {
 	return s.snapshotLocked()
 }
 
+// BumpRuntimeRevisionSnapshot advances the in-memory index revision for
+// runtime-projected changes (such as background tasks or pending approvals)
+// and returns a consistent snapshot without writing to disk.
+func (s *Store) BumpRuntimeRevisionSnapshot() IndexSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.revision++
+	return s.snapshotLocked()
+}
+
 func (s *Store) snapshotLocked() IndexSnapshot {
 	projects := make([]Project, 0, len(s.projects))
 	activeProjects := make(map[string]struct{}, len(s.projects))

@@ -70,24 +70,26 @@ func locateClaudeTranscriptFile(configDir, nativeSessionID string) string {
 }
 
 type claudeTranscriptLine struct {
-	Type             string `json:"type"`
-	Subtype          string `json:"subtype,omitempty"`
-	UUID             string `json:"uuid,omitempty"`
-	ParentUUID       string `json:"parentUuid,omitempty"`
-	SessionID        string `json:"sessionId,omitempty"`
-	Cwd              string `json:"cwd,omitempty"`
-	Timestamp        string `json:"timestamp,omitempty"`
-	IsMeta           bool   `json:"isMeta,omitempty"`
-	IsSidechain      bool   `json:"isSidechain,omitempty"`
-	IsCompactSummary bool   `json:"isCompactSummary,omitempty"`
-	CustomTitle      string `json:"customTitle,omitempty"`
-	AITitle          string `json:"aiTitle,omitempty"`
-	Message          *struct {
+	Type              string `json:"type"`
+	Subtype           string `json:"subtype,omitempty"`
+	UUID              string `json:"uuid,omitempty"`
+	ParentUUID        string `json:"parentUuid,omitempty"`
+	LogicalParentUUID string `json:"logicalParentUuid,omitempty"`
+	SessionID         string `json:"sessionId,omitempty"`
+	Cwd               string `json:"cwd,omitempty"`
+	Timestamp         string `json:"timestamp,omitempty"`
+	IsMeta            bool   `json:"isMeta,omitempty"`
+	IsSidechain       bool   `json:"isSidechain,omitempty"`
+	IsCompactSummary  bool   `json:"isCompactSummary,omitempty"`
+	CustomTitle       string `json:"customTitle,omitempty"`
+	AITitle           string `json:"aiTitle,omitempty"`
+	Message           *struct {
+		ID      string          `json:"id,omitempty"`
 		Role    string          `json:"role"`
 		Model   string          `json:"model,omitempty"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message,omitempty"`
-	ToolUseResult json.RawMessage `json:"toolUseResult,omitempty"`
+	onSpine bool
 }
 
 func isHiddenClaudeTranscriptRecord(rec claudeTranscriptLine) bool {
@@ -297,19 +299,48 @@ func unwindTrailingClaudeAborts(stack []transcriptUUIDEntry) []transcriptUUIDEnt
 	return stack
 }
 
-// ReadClaudeTranscriptTurns reconstructs chronological Kong HydrateTurns from a native
-// Claude Code `.jsonl` session transcript, following the active `parentUuid` branch when present,
-// preserving exact thought/tool/text interleaving with unique item IDs, supporting string assistant
-// content and media-only user turns, filtering hidden/sidechain/synthetic records, and unwinding
-// trailing user-aborted tool_result blocks.
-func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]HydrateTurn, []string) {
+type claudeTranscriptParseState struct {
+	turns        []HydrateTurn
+	turnHeadUUID []string
+	curTurn      *HydrateTurn
+	curUUIDStack []transcriptUUIDEntry
+	toolIndex    map[string]int
+	itemSeq      int
+}
+
+func (st *claudeTranscriptParseState) flushTurn() {
+	if st.curTurn == nil {
+		return
+	}
+	if st.curTurn.Status == "" {
+		st.curTurn.Status = "completed"
+	}
+	if st.curTurn.DurationMs <= 0 && st.curTurn.StartedAtMs > 0 && st.curTurn.CompletedAtMs > st.curTurn.StartedAtMs {
+		st.curTurn.DurationMs = st.curTurn.CompletedAtMs - st.curTurn.StartedAtMs
+	}
+	unwound := unwindTrailingClaudeAborts(st.curUUIDStack)
+	head := ""
+	for i := len(unwound) - 1; i >= 0; i-- {
+		if unwound[i].uuid != "" {
+			head = unwound[i].uuid
+			break
+		}
+	}
+	st.turns = append(st.turns, *st.curTurn)
+	st.turnHeadUUID = append(st.turnHeadUUID, head)
+	st.curTurn = nil
+	st.curUUIDStack = nil
+	st.toolIndex = make(map[string]int)
+}
+
+func readActiveClaudeTranscriptRecords(configDir, nativeSessionID string) []claudeTranscriptLine {
 	filePath := locateClaudeTranscriptFile(configDir, nativeSessionID)
 	if filePath == "" {
-		return nil, nil
+		return nil
 	}
 	f, err := os.Open(filePath)
 	if err != nil {
-		return nil, nil
+		return nil
 	}
 	defer f.Close()
 
@@ -317,103 +348,428 @@ func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]HydrateTurn
 	hasParentLinks := false
 	byUUID := make(map[string]claudeTranscriptLine)
 
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 32*1024*1024)
-	for sc.Scan() {
-		raw := bytes.TrimSpace(sc.Bytes())
-		if len(raw) == 0 || raw[0] != '{' {
+	r := bufio.NewReaderSize(f, 64*1024)
+	for {
+		line, rErr := r.ReadBytes('\n')
+		raw := bytes.TrimSpace(line)
+		if len(raw) > 0 && raw[0] == '{' {
+			var rec claudeTranscriptLine
+			if json.Unmarshal(raw, &rec) == nil {
+				if rec.ParentUUID != "" || rec.LogicalParentUUID != "" {
+					hasParentLinks = true
+				}
+				if rec.UUID != "" {
+					byUUID[rec.UUID] = rec
+				}
+				allRecords = append(allRecords, rec)
+			}
+		}
+		if rErr != nil {
+			break
+		}
+	}
+	return resolveActiveClaudeTranscriptRecords(allRecords, byUUID, hasParentLinks)
+}
+
+func resolveActiveClaudeTranscriptRecords(allRecords []claudeTranscriptLine, byUUID map[string]claudeTranscriptLine, hasParentLinks bool) []claudeTranscriptLine {
+	if !hasParentLinks {
+		for i := range allRecords {
+			allRecords[i].onSpine = true
+		}
+		return allRecords
+	}
+	tipUUID := ""
+	for i := len(allRecords) - 1; i >= 0; i-- {
+		rec := allRecords[i]
+		if isHiddenClaudeTranscriptRecord(rec) || rec.UUID == "" {
 			continue
 		}
-		var rec claudeTranscriptLine
-		if json.Unmarshal(raw, &rec) != nil {
-			continue
+		if rec.Type == "user" || (rec.Type == "assistant" && (rec.Message == nil || !isClaudeSyntheticModel(rec.Message.Model))) {
+			tipUUID = rec.UUID
+			break
 		}
-		if rec.ParentUUID != "" {
-			hasParentLinks = true
+	}
+	if tipUUID == "" {
+		for i := range allRecords {
+			allRecords[i].onSpine = true
 		}
-		if rec.UUID != "" {
-			byUUID[rec.UUID] = rec
+		return allRecords
+	}
+	spineUUIDs := make(map[string]bool)
+	cur := tipUUID
+	for cur != "" && !spineUUIDs[cur] {
+		spineUUIDs[cur] = true
+		rec, ok := byUUID[cur]
+		if !ok {
+			break
 		}
-		allRecords = append(allRecords, rec)
+		cur = rec.ParentUUID
+		if cur == "" {
+			cur = rec.LogicalParentUUID
+		}
+	}
+	includedUUIDs := make(map[string]bool, len(spineUUIDs))
+	for id := range spineUUIDs {
+		includedUUIDs[id] = true
 	}
 
-	// Follow the active parentUuid branch from the latest visible user/assistant record so rolled-back
-	// branches in the JSONL file are never resurrected.
-	var records []claudeTranscriptLine
-	if hasParentLinks {
-		tipUUID := ""
-		for i := len(allRecords) - 1; i >= 0; i-- {
-			rec := allRecords[i]
-			if isHiddenClaudeTranscriptRecord(rec) || rec.UUID == "" {
+	activeAssistantMsgIDs := make(map[string]bool)
+	for _, rec := range allRecords {
+		if rec.UUID == "" || !spineUUIDs[rec.UUID] || rec.Type != "assistant" || isHiddenClaudeTranscriptRecord(rec) {
+			continue
+		}
+		if rec.Message != nil && !isClaudeSyntheticModel(rec.Message.Model) && rec.Message.ID != "" {
+			activeAssistantMsgIDs[rec.Message.ID] = true
+		}
+	}
+	if len(activeAssistantMsgIDs) > 0 {
+		for _, rec := range allRecords {
+			if rec.Type != "assistant" || isHiddenClaudeTranscriptRecord(rec) || rec.UUID == "" || rec.Message == nil {
 				continue
 			}
-			if rec.Type == "user" || (rec.Type == "assistant" && (rec.Message == nil || !isClaudeSyntheticModel(rec.Message.Model))) {
-				tipUUID = rec.UUID
-				break
+			if !isClaudeSyntheticModel(rec.Message.Model) && rec.Message.ID != "" && activeAssistantMsgIDs[rec.Message.ID] {
+				includedUUIDs[rec.UUID] = true
 			}
 		}
-		if tipUUID != "" {
-			activeUUIDs := make(map[string]bool)
-			cur := tipUUID
-			for cur != "" && !activeUUIDs[cur] {
-				activeUUIDs[cur] = true
-				rec, ok := byUUID[cur]
-				if !ok {
-					break
-				}
-				cur = rec.ParentUUID
-			}
-			records = make([]claudeTranscriptLine, 0, len(activeUUIDs))
-			for _, rec := range allRecords {
-				if rec.UUID != "" {
-					if activeUUIDs[rec.UUID] {
-						records = append(records, rec)
-					}
-				} else if rec.ParentUUID == "" || activeUUIDs[rec.ParentUUID] {
-					records = append(records, rec)
-				}
-			}
-		} else {
-			records = allRecords
-		}
-	} else {
-		records = allRecords
 	}
 
-	var (
-		turns        []HydrateTurn
-		turnHeadUUID []string // last non-interrupted message UUID per turn (for resumeSessionAt)
-		curTurn      *HydrateTurn
-		curUUIDStack []transcriptUUIDEntry
-		toolIndex    = make(map[string]int)
-		itemSeq      int
-	)
+	activeToolUseIDs := collectClaudeToolUseIDs(allRecords, includedUUIDs)
+	if len(activeToolUseIDs) > 0 {
+		for _, rec := range allRecords {
+			if rec.Type != "user" || isHiddenClaudeTranscriptRecord(rec) || rec.UUID == "" || includedUUIDs[rec.UUID] {
+				continue
+			}
+			if rec.Message == nil || rec.ParentUUID == "" || !includedUUIDs[rec.ParentUUID] {
+				continue
+			}
+			if claudeUserRecordMatchesActiveToolUse(rec.Message.Content, activeToolUseIDs) {
+				includedUUIDs[rec.UUID] = true
+			}
+		}
+	}
 
-	flushTurn := func() {
-		if curTurn == nil {
+	records := make([]claudeTranscriptLine, 0, len(includedUUIDs))
+	for _, rec := range allRecords {
+		if rec.UUID != "" {
+			if includedUUIDs[rec.UUID] {
+				rec.onSpine = spineUUIDs[rec.UUID]
+				records = append(records, rec)
+			}
+		} else if rec.ParentUUID == "" || includedUUIDs[rec.ParentUUID] {
+			rec.onSpine = rec.ParentUUID == "" || spineUUIDs[rec.ParentUUID]
+			records = append(records, rec)
+		}
+	}
+	return records
+}
+
+func collectClaudeToolUseIDs(allRecords []claudeTranscriptLine, includedUUIDs map[string]bool) map[string]bool {
+	toolUseIDs := make(map[string]bool)
+	for _, rec := range allRecords {
+		if rec.Type != "assistant" || isHiddenClaudeTranscriptRecord(rec) || rec.UUID == "" || !includedUUIDs[rec.UUID] {
+			continue
+		}
+		if rec.Message == nil || isClaudeSyntheticModel(rec.Message.Model) {
+			continue
+		}
+		trimmed := bytes.TrimSpace(rec.Message.Content)
+		if len(trimmed) == 0 || trimmed[0] != '[' {
+			continue
+		}
+		var blocks []struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		}
+		if json.Unmarshal(trimmed, &blocks) != nil {
+			continue
+		}
+		for _, blk := range blocks {
+			if blk.Type == "tool_use" && blk.ID != "" {
+				toolUseIDs[blk.ID] = true
+			}
+		}
+	}
+	return toolUseIDs
+}
+
+func claudeUserRecordMatchesActiveToolUse(raw json.RawMessage, activeToolUseIDs map[string]bool) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return false
+	}
+	var blocks []struct {
+		Type      string `json:"type"`
+		ToolUseID string `json:"tool_use_id"`
+	}
+	if json.Unmarshal(trimmed, &blocks) != nil {
+		return false
+	}
+	for _, blk := range blocks {
+		if blk.Type == "tool_result" && blk.ToolUseID != "" && activeToolUseIDs[blk.ToolUseID] {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *claudeTranscriptParseState) startUserTurn(uuid, text string, media []MediaInput, tsMs int64, onSpine bool) {
+	st.flushTurn()
+	st.itemSeq++
+	turnID := uuid
+	if turnID == "" {
+		turnID = fmt.Sprintf("claude-hist-%d-%d", tsMs, st.itemSeq)
+	}
+	st.curTurn = &HydrateTurn{
+		TurnID:      turnID,
+		Status:      "completed",
+		StartedAtMs: tsMs,
+		Items: []TurnItem{{
+			ID:          fmt.Sprintf("%s-user-%d", turnID, st.itemSeq),
+			Kind:        "user",
+			Text:        text,
+			Media:       media,
+			StartedAtMs: tsMs,
+			Status:      "completed",
+		}},
+	}
+	if uuid != "" && onSpine {
+		st.curUUIDStack = []transcriptUUIDEntry{{uuid: uuid, kind: "user"}}
+	}
+}
+
+func (st *claudeTranscriptParseState) applyUserRecord(rec claudeTranscriptLine, tsMs int64) {
+	if isHiddenClaudeTranscriptRecord(rec) || rec.Message == nil {
+		return
+	}
+	trimmedContent := bytes.TrimSpace(rec.Message.Content)
+	if len(trimmedContent) == 0 {
+		return
+	}
+	if trimmedContent[0] == '[' {
+		var blocks []struct {
+			Type      string          `json:"type"`
+			ToolUseID string          `json:"tool_use_id"`
+			Text      string          `json:"text"`
+			Content   json.RawMessage `json:"content"`
+			IsError   bool            `json:"is_error"`
+		}
+		if json.Unmarshal(trimmedContent, &blocks) == nil {
+			hasToolResult := false
+			hasRejectedTool := false
+			hasMedia := false
+			var userTexts []string
+			for _, blk := range blocks {
+				switch blk.Type {
+				case "tool_result":
+					hasToolResult = true
+					outText := extractClaudeTranscriptContent(blk.Content)
+					if blk.IsError && strings.HasPrefix(strings.TrimSpace(outText), claudeToolRejectedPrefix) {
+						hasRejectedTool = true
+					}
+					if st.curTurn != nil {
+						if tsMs > st.curTurn.CompletedAtMs {
+							st.curTurn.CompletedAtMs = tsMs
+						}
+						if idx, ok := st.toolIndex[blk.ToolUseID]; ok && idx < len(st.curTurn.Items) {
+							st.curTurn.Items[idx].Output = truncateHeadTailUTF8Bytes(outText, maxItemOutputBytes)
+							if tsMs > 0 {
+								st.curTurn.Items[idx].CompletedAtMs = tsMs
+								if st.curTurn.Items[idx].StartedAtMs > 0 && tsMs > st.curTurn.Items[idx].StartedAtMs {
+									st.curTurn.Items[idx].DurationMs = tsMs - st.curTurn.Items[idx].StartedAtMs
+								}
+							}
+							if blk.IsError {
+								st.curTurn.Items[idx].Status = "failed"
+							} else {
+								st.curTurn.Items[idx].Status = "completed"
+							}
+						}
+					}
+				case "text":
+					if strings.TrimSpace(blk.Text) != "" {
+						userTexts = append(userTexts, blk.Text)
+					}
+				case "image", "document":
+					hasMedia = true
+				}
+			}
+			if hasToolResult {
+				if rec.onSpine {
+					kind := "tool_result"
+					if hasRejectedTool {
+						kind = "rejected_tool"
+					}
+					st.curUUIDStack = append(st.curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: kind})
+					for _, ut := range userTexts {
+						if isClaudeInterruptedToolUseText(ut) {
+							st.curUUIDStack = append(st.curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_tool_use"})
+						}
+					}
+				}
+				return
+			}
+			joined := cleanClaudeTranscriptUserText(strings.Join(userTexts, "\n"))
+			if isClaudeInterruptedToolUseText(joined) {
+				if rec.onSpine {
+					st.curUUIDStack = append(st.curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_tool_use"})
+				}
+				return
+			}
+			if isClaudeInterruptedUserText(joined) {
+				if rec.onSpine {
+					st.curUUIDStack = append(st.curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_user"})
+				}
+				return
+			}
+			joined, media := parseClaudeAttachedFilesPrompt(joined)
+			if joined != "" || hasMedia || len(media) > 0 {
+				st.startUserTurn(rec.UUID, joined, media, tsMs, rec.onSpine)
+			}
 			return
 		}
-		if curTurn.Status == "" {
-			curTurn.Status = "completed"
-		}
-		if curTurn.DurationMs <= 0 && curTurn.StartedAtMs > 0 && curTurn.CompletedAtMs > curTurn.StartedAtMs {
-			curTurn.DurationMs = curTurn.CompletedAtMs - curTurn.StartedAtMs
-		}
-		unwound := unwindTrailingClaudeAborts(curUUIDStack)
-		head := ""
-		for i := len(unwound) - 1; i >= 0; i-- {
-			if unwound[i].uuid != "" {
-				head = unwound[i].uuid
-				break
+	}
+	if trimmedContent[0] == '"' {
+		var txt string
+		if json.Unmarshal(trimmedContent, &txt) == nil {
+			txt = cleanClaudeTranscriptUserText(txt)
+			if isClaudeInterruptedToolUseText(txt) {
+				if rec.onSpine {
+					st.curUUIDStack = append(st.curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_tool_use"})
+				}
+				return
+			}
+			if isClaudeInterruptedUserText(txt) {
+				if rec.onSpine {
+					st.curUUIDStack = append(st.curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_user"})
+				}
+				return
+			}
+			txt, media := parseClaudeAttachedFilesPrompt(txt)
+			if txt != "" || len(media) > 0 {
+				st.startUserTurn(rec.UUID, txt, media, tsMs, rec.onSpine)
 			}
 		}
-		turns = append(turns, *curTurn)
-		turnHeadUUID = append(turnHeadUUID, head)
-		curTurn = nil
-		curUUIDStack = nil
-		toolIndex = make(map[string]int)
 	}
+}
 
+func (st *claudeTranscriptParseState) applyAssistantRecord(rec claudeTranscriptLine, tsMs int64) {
+	if isHiddenClaudeTranscriptRecord(rec) || rec.Message == nil || isClaudeSyntheticModel(rec.Message.Model) {
+		return
+	}
+	if st.curTurn == nil {
+		st.itemSeq++
+		st.curTurn = &HydrateTurn{
+			TurnID:      firstNonEmptyString(rec.UUID, fmt.Sprintf("claude-hist-turn-%d", st.itemSeq)),
+			Status:      "completed",
+			StartedAtMs: tsMs,
+		}
+	}
+	if tsMs > st.curTurn.CompletedAtMs {
+		st.curTurn.CompletedAtMs = tsMs
+	}
+	if rec.UUID != "" && rec.onSpine {
+		st.curUUIDStack = append(st.curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "assistant"})
+	}
+	trimmedContent := bytes.TrimSpace(rec.Message.Content)
+	if len(trimmedContent) == 0 {
+		return
+	}
+	if trimmedContent[0] == '"' {
+		var s string
+		if json.Unmarshal(trimmedContent, &s) == nil && strings.TrimSpace(s) != "" {
+			st.itemSeq++
+			st.curTurn.Items = append(st.curTurn.Items, TurnItem{
+				ID:            fmt.Sprintf("%s-assistant-%d", st.curTurn.TurnID, st.itemSeq),
+				Kind:          "assistant",
+				Text:          s,
+				StartedAtMs:   tsMs,
+				CompletedAtMs: tsMs,
+				Status:        "completed",
+			})
+		}
+		return
+	}
+	var blocks []struct {
+		Type     string          `json:"type"`
+		ID       string          `json:"id"`
+		Name     string          `json:"name"`
+		Input    json.RawMessage `json:"input"`
+		Text     string          `json:"text"`
+		Thinking string          `json:"thinking"`
+	}
+	if json.Unmarshal(trimmedContent, &blocks) != nil {
+		return
+	}
+	for _, blk := range blocks {
+		st.itemSeq++
+		switch blk.Type {
+		case "thinking":
+			if strings.TrimSpace(blk.Thinking) == "" {
+				continue
+			}
+			st.curTurn.Items = append(st.curTurn.Items, TurnItem{
+				ID:          firstNonEmptyString(blk.ID, fmt.Sprintf("%s-thought-%d", st.curTurn.TurnID, st.itemSeq)),
+				Kind:        "thought",
+				ThoughtText: blk.Thinking,
+				StartedAtMs: tsMs,
+				Status:      "completed",
+			})
+		case "text":
+			if strings.TrimSpace(blk.Text) == "" {
+				continue
+			}
+			st.curTurn.Items = append(st.curTurn.Items, TurnItem{
+				ID:            firstNonEmptyString(blk.ID, fmt.Sprintf("%s-assistant-%d", st.curTurn.TurnID, st.itemSeq)),
+				Kind:          "assistant",
+				Text:          blk.Text,
+				StartedAtMs:   tsMs,
+				CompletedAtMs: tsMs,
+				Status:        "completed",
+			})
+		case "tool_use":
+			kind := "mcp_tool"
+			cmdStr := ""
+			switch strings.ToLower(blk.Name) {
+			case "bash":
+				kind = "command"
+				var in struct {
+					Command string `json:"command"`
+				}
+				if json.Unmarshal(blk.Input, &in) == nil {
+					cmdStr = in.Command
+				}
+			case "edit", "write", "multiedit", "notebookedit":
+				kind = "file_change"
+			case "websearch", "webfetch":
+				kind = "web_search"
+			}
+			toolID := firstNonEmptyString(blk.ID, fmt.Sprintf("%s-tool-%d", st.curTurn.TurnID, st.itemSeq))
+			st.toolIndex[toolID] = len(st.curTurn.Items)
+			st.curTurn.Items = append(st.curTurn.Items, TurnItem{
+				ID:          toolID,
+				Kind:        kind,
+				ToolName:    blk.Name,
+				Command:     cmdStr,
+				StartedAtMs: tsMs,
+				Status:      "completed",
+			})
+		}
+	}
+}
+
+// ReadClaudeTranscriptTurns reconstructs chronological Kong HydrateTurns from a native
+// Claude Code `.jsonl` session transcript, following the active `parentUuid` branch when present,
+// preserving exact thought/tool/text interleaving with unique item IDs, supporting string assistant
+// content and media-only user turns, filtering hidden/sidechain/synthetic records, and unwinding
+// trailing user-aborted tool_result blocks.
+func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]HydrateTurn, []string) {
+	records := readActiveClaudeTranscriptRecords(configDir, nativeSessionID)
+	if len(records) == 0 {
+		return nil, nil
+	}
+	st := &claudeTranscriptParseState{
+		toolIndex: make(map[string]int),
+	}
 	for _, rec := range records {
 		tsMs := int64(0)
 		if rec.Timestamp != "" {
@@ -421,267 +777,16 @@ func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]HydrateTurn
 				tsMs = t.UnixMilli()
 			}
 		}
-
 		switch rec.Type {
 		case "user":
-			if isHiddenClaudeTranscriptRecord(rec) || rec.Message == nil {
-				continue
-			}
-			trimmedContent := bytes.TrimSpace(rec.Message.Content)
-			if len(trimmedContent) == 0 {
-				continue
-			}
-			if trimmedContent[0] == '[' {
-				var blocks []struct {
-					Type      string          `json:"type"`
-					ToolUseID string          `json:"tool_use_id"`
-					Text      string          `json:"text"`
-					Content   json.RawMessage `json:"content"`
-					IsError   bool            `json:"is_error"`
-				}
-				if json.Unmarshal(trimmedContent, &blocks) == nil {
-					hasToolResult := false
-					hasRejectedTool := false
-					hasMedia := false
-					var userTexts []string
-					for _, blk := range blocks {
-						switch blk.Type {
-						case "tool_result":
-							hasToolResult = true
-							outText := extractClaudeTranscriptContent(blk.Content)
-							if blk.IsError && strings.HasPrefix(strings.TrimSpace(outText), claudeToolRejectedPrefix) {
-								hasRejectedTool = true
-							}
-							if curTurn != nil {
-								if tsMs > curTurn.CompletedAtMs {
-									curTurn.CompletedAtMs = tsMs
-								}
-								if idx, ok := toolIndex[blk.ToolUseID]; ok && idx < len(curTurn.Items) {
-									curTurn.Items[idx].Output = outText
-									if tsMs > 0 {
-										curTurn.Items[idx].CompletedAtMs = tsMs
-										if curTurn.Items[idx].StartedAtMs > 0 && tsMs > curTurn.Items[idx].StartedAtMs {
-											curTurn.Items[idx].DurationMs = tsMs - curTurn.Items[idx].StartedAtMs
-										}
-									}
-									if blk.IsError {
-										curTurn.Items[idx].Status = "failed"
-									} else {
-										curTurn.Items[idx].Status = "completed"
-									}
-								}
-							}
-						case "text":
-							if strings.TrimSpace(blk.Text) != "" {
-								userTexts = append(userTexts, blk.Text)
-							}
-						case "image", "document":
-							hasMedia = true
-						}
-					}
-					if hasToolResult {
-						kind := "tool_result"
-						if hasRejectedTool {
-							kind = "rejected_tool"
-						}
-						curUUIDStack = append(curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: kind})
-						// If the same user message also carries `[Request interrupted by user for tool use]`, record it too.
-						for _, ut := range userTexts {
-							if isClaudeInterruptedToolUseText(ut) {
-								curUUIDStack = append(curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_tool_use"})
-							}
-						}
-						continue
-					}
-					joined := cleanClaudeTranscriptUserText(strings.Join(userTexts, "\n"))
-					if isClaudeInterruptedToolUseText(joined) {
-						curUUIDStack = append(curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_tool_use"})
-						continue
-					}
-					if isClaudeInterruptedUserText(joined) {
-						curUUIDStack = append(curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_user"})
-						continue
-					}
-					joined, media := parseClaudeAttachedFilesPrompt(joined)
-					if joined == "" && !hasMedia && len(media) == 0 {
-						continue
-					}
-					flushTurn()
-					itemSeq++
-					turnID := rec.UUID
-					if turnID == "" {
-						turnID = fmt.Sprintf("claude-hist-%d-%d", tsMs, itemSeq)
-					}
-					curTurn = &HydrateTurn{
-						TurnID:      turnID,
-						Status:      "completed",
-						StartedAtMs: tsMs,
-						Items: []TurnItem{{
-							ID:          fmt.Sprintf("%s-user-%d", turnID, itemSeq),
-							Kind:        "user",
-							Text:        joined,
-							Media:       media,
-							StartedAtMs: tsMs,
-							Status:      "completed",
-						}},
-					}
-					if rec.UUID != "" {
-						curUUIDStack = []transcriptUUIDEntry{{uuid: rec.UUID, kind: "user"}}
-					}
-					continue
-				}
-			}
-			if trimmedContent[0] == '"' {
-				var txt string
-				if json.Unmarshal(trimmedContent, &txt) == nil {
-					txt = cleanClaudeTranscriptUserText(txt)
-					if isClaudeInterruptedToolUseText(txt) {
-						curUUIDStack = append(curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_tool_use"})
-						continue
-					}
-					if isClaudeInterruptedUserText(txt) {
-						curUUIDStack = append(curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "interrupted_user"})
-						continue
-					}
-					txt, media := parseClaudeAttachedFilesPrompt(txt)
-					if txt == "" && len(media) == 0 {
-						continue
-					}
-					flushTurn()
-					itemSeq++
-					turnID := rec.UUID
-					if turnID == "" {
-						turnID = fmt.Sprintf("claude-hist-%d-%d", tsMs, itemSeq)
-					}
-					curTurn = &HydrateTurn{
-						TurnID:      turnID,
-						Status:      "completed",
-						StartedAtMs: tsMs,
-						Items: []TurnItem{{
-							ID:          fmt.Sprintf("%s-user-%d", turnID, itemSeq),
-							Kind:        "user",
-							Text:        txt,
-							Media:       media,
-							StartedAtMs: tsMs,
-							Status:      "completed",
-						}},
-					}
-					if rec.UUID != "" {
-						curUUIDStack = []transcriptUUIDEntry{{uuid: rec.UUID, kind: "user"}}
-					}
-				}
-			}
-
+			st.applyUserRecord(rec, tsMs)
 		case "assistant":
-			if isHiddenClaudeTranscriptRecord(rec) || rec.Message == nil || isClaudeSyntheticModel(rec.Message.Model) {
-				continue
-			}
-			if curTurn == nil {
-				itemSeq++
-				curTurn = &HydrateTurn{
-					TurnID:      firstNonEmptyString(rec.UUID, fmt.Sprintf("claude-hist-turn-%d", itemSeq)),
-					Status:      "completed",
-					StartedAtMs: tsMs,
-				}
-			}
-			if tsMs > curTurn.CompletedAtMs {
-				curTurn.CompletedAtMs = tsMs
-			}
-			if rec.UUID != "" {
-				curUUIDStack = append(curUUIDStack, transcriptUUIDEntry{uuid: rec.UUID, kind: "assistant"})
-			}
-			trimmedContent := bytes.TrimSpace(rec.Message.Content)
-			if len(trimmedContent) == 0 {
-				continue
-			}
-			// Support string assistant content as well as content-block arrays.
-			if trimmedContent[0] == '"' {
-				var s string
-				if json.Unmarshal(trimmedContent, &s) == nil && strings.TrimSpace(s) != "" {
-					itemSeq++
-					curTurn.Items = append(curTurn.Items, TurnItem{
-						ID:            fmt.Sprintf("%s-assistant-%d", curTurn.TurnID, itemSeq),
-						Kind:          "assistant",
-						Text:          s,
-						StartedAtMs:   tsMs,
-						CompletedAtMs: tsMs,
-						Status:        "completed",
-					})
-				}
-				continue
-			}
-			var blocks []struct {
-				Type     string          `json:"type"`
-				ID       string          `json:"id"`
-				Name     string          `json:"name"`
-				Input    json.RawMessage `json:"input"`
-				Text     string          `json:"text"`
-				Thinking string          `json:"thinking"`
-			}
-			if json.Unmarshal(trimmedContent, &blocks) != nil {
-				continue
-			}
-			for _, blk := range blocks {
-				itemSeq++
-				switch blk.Type {
-				case "thinking":
-					if strings.TrimSpace(blk.Thinking) == "" {
-						continue
-					}
-					curTurn.Items = append(curTurn.Items, TurnItem{
-						ID:          firstNonEmptyString(blk.ID, fmt.Sprintf("%s-thought-%d", curTurn.TurnID, itemSeq)),
-						Kind:        "thought",
-						ThoughtText: blk.Thinking,
-						StartedAtMs: tsMs,
-						Status:      "completed",
-					})
-				case "text":
-					if strings.TrimSpace(blk.Text) == "" {
-						continue
-					}
-					curTurn.Items = append(curTurn.Items, TurnItem{
-						ID:            firstNonEmptyString(blk.ID, fmt.Sprintf("%s-assistant-%d", curTurn.TurnID, itemSeq)),
-						Kind:          "assistant",
-						Text:          blk.Text,
-						StartedAtMs:   tsMs,
-						CompletedAtMs: tsMs,
-						Status:        "completed",
-					})
-				case "tool_use":
-					kind := "mcp_tool"
-					cmdStr := ""
-					switch strings.ToLower(blk.Name) {
-					case "bash":
-						kind = "command"
-						var in struct {
-							Command string `json:"command"`
-						}
-						if json.Unmarshal(blk.Input, &in) == nil {
-							cmdStr = in.Command
-						}
-					case "edit", "write", "multiedit", "notebookedit":
-						kind = "file_change"
-					case "websearch", "webfetch":
-						kind = "web_search"
-					}
-					toolID := firstNonEmptyString(blk.ID, fmt.Sprintf("%s-tool-%d", curTurn.TurnID, itemSeq))
-					toolIndex[toolID] = len(curTurn.Items)
-					curTurn.Items = append(curTurn.Items, TurnItem{
-						ID:          toolID,
-						Kind:        kind,
-						ToolName:    blk.Name,
-						Command:     cmdStr,
-						StartedAtMs: tsMs,
-						Status:      "completed",
-					})
-				}
-			}
-
+			st.applyAssistantRecord(rec, tsMs)
 		case "system":
-			if rec.Subtype == "compact_boundary" && curTurn != nil {
-				itemSeq++
-				curTurn.Items = append(curTurn.Items, TurnItem{
-					ID:          firstNonEmptyString(rec.UUID, fmt.Sprintf("%s-compact-%d", curTurn.TurnID, itemSeq)),
+			if rec.Subtype == "compact_boundary" && st.curTurn != nil {
+				st.itemSeq++
+				st.curTurn.Items = append(st.curTurn.Items, TurnItem{
+					ID:          firstNonEmptyString(rec.UUID, fmt.Sprintf("%s-compact-%d", st.curTurn.TurnID, st.itemSeq)),
 					Kind:        "compaction",
 					StartedAtMs: tsMs,
 					Status:      "completed",
@@ -689,6 +794,6 @@ func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]HydrateTurn
 			}
 		}
 	}
-	flushTurn()
-	return turns, turnHeadUUID
+	st.flushTurn()
+	return st.turns, st.turnHeadUUID
 }

@@ -15,49 +15,55 @@ import (
 	"time"
 )
 
-func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPromptResult, promptErr error, superseded bool, finishCh chan struct{}) {
-	var releaseFinishOnce sync.Once
-	releaseFinish := func() {
-		releaseFinishOnce.Do(func() {
-			s.endAntigravityTurnFinish(ts.threadID, finishCh)
-		})
+type agyClassifiedTurnOutcome struct {
+	turnStatus         string
+	sessionStatus      string
+	errMsg             string
+	promptErr          error
+	inactivityTimedOut bool
+	restartInterrupted bool
+	preserveBackground bool
+	inspectedOutcome   *usagesvc.AntigravityTurnErrorOutcome
+}
+
+func (s *Service) classifyAntigravityTurnOutcome(
+	ts *agyActiveTurnState,
+	promptRes agyPromptResult,
+	promptErr error,
+	superseded bool,
+) agyClassifiedTurnOutcome {
+	res := agyClassifiedTurnOutcome{
+		turnStatus:         "completed",
+		sessionStatus:      "idle",
+		promptErr:          promptErr,
+		inactivityTimedOut: ts.inactivityTimedOut.Load(),
 	}
-	defer releaseFinish()
-
-	s.reconcileAntigravityTurnTokenUsage(ts, promptRes.Usage)
-	resourcePaused := !s.resourceTurnAllowed(ts.sessionID, "")
-
-	turnStatus := "completed"
-	sessionStatus := "idle"
-	errMsg := ""
-	inactivityTimedOut := ts.inactivityTimedOut.Load()
-	var inspectedOutcome *usagesvc.AntigravityTurnErrorOutcome
 	s.agy.rt.mu.Lock()
 	runtimeClosing := s.agy.rt.closing
 	s.agy.rt.mu.Unlock()
 	var rpcErr *agyRPCError
-	restartInterrupted := runtimeClosing && promptErr != nil && !errors.As(promptErr, &rpcErr) &&
-		!inactivityTimedOut && !ts.cancelRequested.Load()
+	res.restartInterrupted = runtimeClosing && promptErr != nil && !errors.As(promptErr, &rpcErr) &&
+		!res.inactivityTimedOut && !ts.cancelRequested.Load()
 
 	switch {
-	case restartInterrupted:
-		turnStatus = "interrupted"
-		promptErr = context.Canceled
-	case inactivityTimedOut:
-		turnStatus = "failed"
-		sessionStatus = "error"
-		errMsg = fmt.Sprintf("Antigravity turn timed out after %v of inactivity.", agyPromptInactivityTimeout)
+	case res.restartInterrupted:
+		res.turnStatus = "interrupted"
+		res.promptErr = context.Canceled
+	case res.inactivityTimedOut:
+		res.turnStatus = "failed"
+		res.sessionStatus = "error"
+		res.errMsg = fmt.Sprintf("Antigravity turn timed out after %v of inactivity.", agyPromptInactivityTimeout)
 	case promptRes.StopReason == "cancelled" || errors.Is(promptErr, context.Canceled):
-		turnStatus = "interrupted"
-		sessionStatus = "interrupted"
+		res.turnStatus = "interrupted"
+		res.sessionStatus = "interrupted"
 	case promptErr != nil:
-		turnStatus = "failed"
-		sessionStatus = "error"
-		errMsg = promptErr.Error()
+		res.turnStatus = "failed"
+		res.sessionStatus = "error"
+		res.errMsg = promptErr.Error()
 		if isAntigravityAuthRequiredError(promptErr) {
 			s.agy.rt.mu.Lock()
 			cacheToRemove := s.clearAntigravityAccountMetadataLocked()
-			s.agy.auth.lastErr = errMsg
+			s.agy.auth.lastErr = res.errMsg
 			s.agy.rt.mu.Unlock()
 			if cacheToRemove != "" {
 				_ = os.Remove(cacheToRemove)
@@ -73,21 +79,30 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 				outcome = inspectAntigravityTurnOutcomeFn(ts.dbPath, ts.preStepIdx, promptRes.StopReason, time.Now())
 			}
 			if outcome != nil {
-				inspectedOutcome = outcome
-				turnStatus = "failed"
-				sessionStatus = "error"
-				errMsg = outcome.Message
+				res.inspectedOutcome = outcome
+				res.turnStatus = "failed"
+				res.sessionStatus = "error"
+				res.errMsg = outcome.Message
 			}
 		}
 	}
+	res.preserveBackground = res.turnStatus == "completed" ||
+		(res.turnStatus == "failed" && res.promptErr == nil && !res.inactivityTimedOut && (res.inspectedOutcome == nil || !res.inspectedOutcome.ThreadBroken))
+	return res
+}
 
-	// Background commands and async subagents already spawned in Antigravity keep running
-	// even if a subsequent model/API step fails (e.g. malformed function call or transient
-	// upstream error), unless the turn was cancelled, timed out, disconnected, or reset.
-	preserveBackground := turnStatus == "completed" ||
-		(turnStatus == "failed" && promptErr == nil && !inactivityTimedOut && (inspectedOutcome == nil || !inspectedOutcome.ThreadBroken))
-	detachedRefs, settledToolIDs, convBusy := s.finalizeAntigravityTurnItems(ts, promptRes, promptErr, preserveBackground)
+type agyDetachedTurnRecordArgs struct {
+	ts             *agyActiveTurnState
+	detachedRefs   []*agyDetachedToolRef
+	settledToolIDs []string
+	superseded     bool
+	resourcePaused bool
+	convBusy       bool
+	turnStatus     string
+}
 
+func (s *Service) recordAntigravityTurnDetachedAndWakeup(args agyDetachedTurnRecordArgs) bool {
+	ts := args.ts
 	latestStepIdx := int64(-1)
 	if ts.dbPath != "" {
 		if idx, idxErr := usagesvc.InspectAntigravityMaxStepIndex(ts.dbPath); idxErr == nil && idx >= 0 {
@@ -99,16 +114,16 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	var subagentWatchRefs []*agyDetachedToolRef
 	armedEarlyWakeup := false
 	s.agy.rt.mu.Lock()
-	if len(detachedRefs) > 0 {
+	if len(args.detachedRefs) > 0 {
 		if s.agy.rt.detachedTools == nil {
 			s.agy.rt.detachedTools = make(map[string]map[string]*agyDetachedToolRef)
 		}
 		byTool := s.agy.rt.detachedTools[ts.threadID]
 		if byTool == nil {
-			byTool = make(map[string]*agyDetachedToolRef, len(detachedRefs))
+			byTool = make(map[string]*agyDetachedToolRef, len(args.detachedRefs))
 			s.agy.rt.detachedTools[ts.threadID] = byTool
 		}
-		for _, ptr := range detachedRefs {
+		for _, ptr := range args.detachedRefs {
 			if ptr == nil {
 				continue
 			}
@@ -123,10 +138,10 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 			byTool[ptr.toolCallID] = ptr
 		}
 	}
-	if len(settledToolIDs) > 0 {
-		s.recordAntigravitySettledToolsLocked(ts.threadID, settledToolIDs)
+	if len(args.settledToolIDs) > 0 {
+		s.recordAntigravitySettledToolsLocked(ts.threadID, args.settledToolIDs)
 	}
-	if latestStepIdx >= 0 || (!superseded && turnStatus == "completed" && len(detachedRefs) == 0 && convBusy && ts.dbPath != "" && agyOutOfTurnWakeupGrace > 0) {
+	if latestStepIdx >= 0 || (!args.superseded && args.turnStatus == "completed" && len(args.detachedRefs) == 0 && args.convBusy && ts.dbPath != "" && agyOutOfTurnWakeupGrace > 0) {
 		if s.agy.rt.loadedSessions == nil {
 			s.agy.rt.loadedSessions = make(map[string]agyLoadedSessionMeta)
 		}
@@ -137,10 +152,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 		if latestStepIdx > meta.lastKnownStepIdx {
 			meta.lastKnownStepIdx = latestStepIdx
 		}
-		// If a turn returned end_turn right as a background tool already settled and
-		// queued a wakeup turn in the trajectory DB, arm pendingWakeup so the session never
-		// drops to Recents before the out-of-turn wakeup begins (including back-to-back out-of-turn wakeups).
-		if !resourcePaused && !superseded && turnStatus == "completed" && len(detachedRefs) == 0 && convBusy && ts.dbPath != "" && agyOutOfTurnWakeupGrace > 0 {
+		if !args.resourcePaused && !args.superseded && args.turnStatus == "completed" && len(args.detachedRefs) == 0 && args.convBusy && ts.dbPath != "" && agyOutOfTurnWakeupGrace > 0 {
 			now := time.Now()
 			if !now.Before(meta.suppressOutOfTurnUntil) {
 				meta.pendingWakeupSessionID = ts.sessionID
@@ -164,22 +176,11 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	for _, ptr := range subagentWatchRefs {
 		s.startAntigravityDetachedSubagentWatcher(ptr)
 	}
+	return armedEarlyWakeup
+}
 
-	s.batcher.FlushTurn(ts.sessionID, ts.turnID)
-	if !restartInterrupted {
-		s.cancelPendingRequestsForTurn(ts.sessionID, ts.turnID, "cancelled")
-	}
-	var elapsedMs int64
-	if ts.isOutOfTurn && ts.outOfTurnSlotEpoch > 0 {
-		elapsedMs = s.completeTurnRuntimeWithEpoch(ts.sessionID, ts.turnID, ts.outOfTurnSlotEpoch)
-	} else {
-		elapsedMs = s.completeTurnRuntime(ts.sessionID, ts.turnID)
-	}
-
-	// Match T3 Code ProviderTurnStartService.ts:1877-1890 (delivery.unsent): if a turn carrying
-	// inline handoff context failed before the model produced any assistant/tool output, restore
-	// ContextDelivered=false so the next retry still delivers the portable conversation history.
-	if ts.deliveredInlineContext && promptErr != nil && turnStatus == "failed" && !ts.isOutOfTurn {
+func (s *Service) commitAntigravityTurnMetadata(ts *agyActiveTurnState, out agyClassifiedTurnOutcome) {
+	if ts.deliveredInlineContext && out.promptErr != nil && out.turnStatus == "failed" && !ts.isOutOfTurn {
 		ts.mu.Lock()
 		hasModelOutput := false
 		for _, it := range ts.items {
@@ -197,10 +198,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 			})
 		}
 	}
-
-	// Commit prompt instruction delivery state only when the turn succeeded, preserving any
-	// compaction that arrived mid-turn (matching T3 Code adapter.ts:8928).
-	if turnStatus == "completed" && !ts.isOutOfTurn {
+	if out.turnStatus == "completed" && !ts.isOutOfTurn {
 		s.agy.rt.mu.Lock()
 		if meta, ok := s.agy.rt.loadedSessions[ts.threadID]; ok {
 			if ts.pendingInstState != nil {
@@ -217,6 +215,42 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 		}
 		s.agy.rt.mu.Unlock()
 	}
+}
+
+func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPromptResult, promptErr error, superseded bool, finishCh chan struct{}) {
+	var releaseFinishOnce sync.Once
+	releaseFinish := func() {
+		releaseFinishOnce.Do(func() {
+			s.endAntigravityTurnFinish(ts.threadID, finishCh)
+		})
+	}
+	defer releaseFinish()
+
+	s.reconcileAntigravityTurnTokenUsage(ts, promptRes.Usage)
+	resourcePaused := !s.resourceTurnAllowed(ts.sessionID, "")
+
+	out := s.classifyAntigravityTurnOutcome(ts, promptRes, promptErr, superseded)
+	turnStatus, sessionStatus, errMsg := out.turnStatus, out.sessionStatus, out.errMsg
+	preserveBackground, inspectedOutcome := out.preserveBackground, out.inspectedOutcome
+
+	detachedRefs, settledToolIDs, convBusy := s.finalizeAntigravityTurnItems(ts, promptRes, out.promptErr, preserveBackground)
+	armedEarlyWakeup := s.recordAntigravityTurnDetachedAndWakeup(agyDetachedTurnRecordArgs{
+		ts: ts, detachedRefs: detachedRefs, settledToolIDs: settledToolIDs,
+		superseded: superseded, resourcePaused: resourcePaused, convBusy: convBusy, turnStatus: turnStatus,
+	})
+
+	s.batcher.FlushTurn(ts.sessionID, ts.turnID)
+	if !out.restartInterrupted {
+		s.cancelPendingRequestsForTurn(ts.sessionID, ts.turnID, "cancelled")
+	}
+	var elapsedMs int64
+	if ts.isOutOfTurn && ts.outOfTurnSlotEpoch > 0 {
+		elapsedMs = s.completeTurnRuntimeWithEpoch(ts.sessionID, ts.turnID, ts.outOfTurnSlotEpoch)
+	} else {
+		elapsedMs = s.completeTurnRuntime(ts.sessionID, ts.turnID)
+	}
+
+	s.commitAntigravityTurnMetadata(ts, out)
 
 	nowMs := time.Now().UnixMilli()
 	if elapsedMs <= 0 && nowMs > ts.startedAtMs {
@@ -231,7 +265,6 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	cumDiff := strings.Join(ts.cumulativeDif, "\n")
 	ts.mu.Unlock()
 
-	// Persist completed turn into local session history (skip empty superseded out-of-turn shells).
 	persistTurn := !ts.isOutOfTurn || len(finalItems) > 0 || errMsg != ""
 	var completedTurn HydrateTurn
 	if persistTurn {
@@ -248,13 +281,8 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 			hist.TokenUsage = u
 		}
 		completedTurn = HydrateTurn{
-			TurnID:        ts.turnID,
-			Status:        turnStatus,
-			StartedAtMs:   ts.startedAtMs,
-			CompletedAtMs: nowMs,
-			DurationMs:    elapsedMs,
-			ErrorMessage:  errMsg,
-			Items:         finalItems,
+			TurnID: ts.turnID, Status: turnStatus, StartedAtMs: ts.startedAtMs,
+			CompletedAtMs: nowMs, DurationMs: elapsedMs, ErrorMessage: errMsg, Items: finalItems,
 		}
 		hist.Turns = upsertPersistedTurn(hist.Turns, completedTurn)
 		sanitizeAntigravityTurnsControlComments(hist.Turns)
@@ -269,16 +297,16 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 
 	sess, _, foundSess := s.store.FindSessionAny(ts.sessionID)
 	hasBgWork := s.hasAntigravityBackgroundWorkForSession(ts.sessionID, time.Now())
-	willDrainQueue := !restartInterrupted && !resourcePaused && !superseded && !hasBgWork && s.hasQueuedTurns(ts.sessionID) &&
+	willDrainQueue := !out.restartInterrupted && !resourcePaused && !superseded && !hasBgWork && s.hasQueuedTurns(ts.sessionID) &&
 		(turnStatus == "completed" || (turnStatus == "interrupted" && s.hasQueuedPriorityTurn(ts.sessionID)))
 
 	var tr *activeTurnTracking
 	var agyOutcome TurnOutcome
 	schedHandlesPostTurn := false
-	if !superseded && !restartInterrupted {
+	if !superseded && !out.restartInterrupted {
 		tr = s.takeTurnTracking(ts.sessionID)
 		agyOutcome = s.buildTurnOutcome(ts.sessionID, ts.turnID, turnStatus, errMsg, elapsedMs, tr, sess)
-		if inactivityTimedOut {
+		if out.inactivityTimedOut {
 			agyOutcome.IsTransientFault = true
 		}
 		if inspectedOutcome != nil {
@@ -301,28 +329,22 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	}
 
 	holdRunning := false
-	// Leave the durable running state for RecoverRunningSessions to classify on startup,
-	// including its AwaitingInput check for sessions that require a user decision.
-	if foundSess && !superseded && !restartInterrupted {
+	if foundSess && !superseded && !out.restartInterrupted {
 		if !(hasBgWork && preserveBackground) && !schedHandlesPostTurn {
 			s.clearTurnCycleStartedAt(ts.sessionID)
 		}
 		holdRunning = s.beginPostTurnSettlement(turnCompletionState{
-			sessionID:      ts.sessionID,
-			turnID:         ts.turnID,
-			turnStatus:     turnStatus,
-			terminalStatus: sessionStatus,
-			errMsg:         errMsg,
+			sessionID: ts.sessionID, turnID: ts.turnID, turnStatus: turnStatus,
+			terminalStatus: sessionStatus, errMsg: errMsg,
 			suppressUnread: turnStatus == "interrupted" || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
-			skipUnread:     !persistTurn,
-			markSideChat:   persistTurn && turnStatus == "completed",
+			skipUnread: !persistTurn, markSideChat: persistTurn && turnStatus == "completed",
 		}, willDrainQueue, schedHandlesPostTurn)
 	}
 	var verURL string
 	if inspectedOutcome != nil && errMsg != "" {
 		verURL = usagesvc.ValidateAntigravityVerificationURL(inspectedOutcome.VerificationURL)
 	}
-	if foundSess && !superseded && !restartInterrupted && sess.LastErrorActionURL != verURL {
+	if foundSess && !superseded && !out.restartInterrupted && sess.LastErrorActionURL != verURL {
 		if _, snap, uErr := s.store.UpdateSession(ts.sessionID, func(st *Session) {
 			st.LastErrorActionURL = verURL
 		}); uErr == nil {
@@ -340,54 +362,30 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	bgState := s.backgroundTaskStateForSession(ts.sessionID)
 	willContinue := holdRunning || (preserveBackground && (bgState.count > 0 || bgState.wakeupPending))
 	s.emitResourceSessionEvent(EngineAntigravity, SessionEvent{
-		Type:                    "turn_completed",
-		SessionID:               ts.sessionID,
-		ThreadID:                ts.threadID,
-		TurnID:                  ts.turnID,
-		Status:                  turnStatus,
-		DurationMs:              elapsedMs,
-		CompletedAtMs:           nowMs,
-		Error:                   errMsg,
-		VerificationURL:         verURL,
-		WillContinue:            willContinue,
-		BackgroundTaskCount:     bgState.count,
-		BackgroundWakeupPending: bgState.wakeupPending,
-		TurnItems:               eventTurnItems,
+		Type: "turn_completed", SessionID: ts.sessionID, ThreadID: ts.threadID, TurnID: ts.turnID,
+		Status: turnStatus, DurationMs: elapsedMs, CompletedAtMs: nowMs, Error: errMsg,
+		VerificationURL: verURL, WillContinue: willContinue,
+		BackgroundTaskCount: bgState.count, BackgroundWakeupPending: bgState.wakeupPending,
+		TurnItems: eventTurnItems,
 	})
-	// Release the per-thread finish barrier after session status, index notification, and
-	// turn_completed are emitted so subsequent detached-tool/wakeup updates cannot interleave.
 	releaseFinish()
 	if armedEarlyWakeup {
 		s.ensureAntigravityPendingWakeupWatcher(ts.sessionID)
 	}
 
 	s.diagEvent("antigravity", "turn.completed", map[string]any{
-		"session_id":     ts.sessionID,
-		"thread_id":      ts.threadID,
-		"turn_id":        ts.turnID,
-		"status":         turnStatus,
-		"duration_ms":    elapsedMs,
-		"items":          len(finalItems),
-		"out_of_turn":    ts.isOutOfTurn,
-		"detached_tools": len(detachedRefs),
-		"error":          redact.Line(errMsg),
+		"session_id": ts.sessionID, "thread_id": ts.threadID, "turn_id": ts.turnID,
+		"status": turnStatus, "duration_ms": elapsedMs, "items": len(finalItems),
+		"out_of_turn": ts.isOutOfTurn, "detached_tools": len(detachedRefs), "error": redact.Line(errMsg),
 	})
 
-	if superseded || restartInterrupted {
+	if superseded || out.restartInterrupted {
 		return
 	}
 	s.dispatchAntigravityPostTurn(antigravityPostTurnArgs{
-		ts:                   ts,
-		promptStopReason:     promptRes.StopReason,
-		turnStatus:           turnStatus,
-		finalItems:           finalItems,
-		agyOutcome:           agyOutcome,
-		tr:                   tr,
-		resourcePaused:       resourcePaused,
-		inactivityTimedOut:   inactivityTimedOut,
-		hasBgWork:            hasBgWork,
-		schedHandlesPostTurn: schedHandlesPostTurn,
-		willDrainQueue:       willDrainQueue,
+		ts: ts, promptStopReason: promptRes.StopReason, turnStatus: turnStatus, finalItems: finalItems,
+		agyOutcome: agyOutcome, tr: tr, resourcePaused: resourcePaused, inactivityTimedOut: out.inactivityTimedOut,
+		hasBgWork: hasBgWork, schedHandlesPostTurn: schedHandlesPostTurn, willDrainQueue: willDrainQueue,
 	})
 }
 

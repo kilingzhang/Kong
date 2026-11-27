@@ -560,7 +560,9 @@ func (s *Service) StartExternalCLIBinaryInstall(ctx context.Context, driver stri
 	s.extCLI.mu.Unlock()
 
 	s.maybeBroadcastExternalCLIState(st)
-	go s.runExternalCLIWorker(opCtx, drv, opID, binPath, args, desc, runEnv, true)
+	go s.runExternalCLIWorker(opCtx, externalCLIWorkerSpec{
+		drv: drv, opID: opID, binPath: binPath, args: args, desc: desc, env: runEnv, requireInstalledAfter: true,
+	})
 	return st, nil
 }
 
@@ -621,7 +623,9 @@ func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver strin
 			updateCmd = strings.Replace(updateCmd, last, pinned, 1)
 		}
 	}
-	go s.runExternalCLIWorker(opCtx, drv, opID, cand.UpdateBin, updateArgs, updateCmd, runEnv, false)
+	go s.runExternalCLIWorker(opCtx, externalCLIWorkerSpec{
+		drv: drv, opID: opID, binPath: cand.UpdateBin, args: updateArgs, desc: updateCmd, env: runEnv,
+	})
 	return st, nil
 }
 
@@ -668,16 +672,18 @@ func (s *Service) CancelExternalCLIBinaryOp(ctx context.Context, driver, operati
 	return st, nil
 }
 
-func (s *Service) runExternalCLIWorker(
-	opCtx context.Context,
-	drv string,
-	opID string,
-	binPath string,
-	args []string,
-	desc string,
-	env []string,
-	requireInstalledAfter bool,
-) {
+type externalCLIWorkerSpec struct {
+	drv                   string
+	opID                  string
+	binPath               string
+	args                  []string
+	desc                  string
+	env                   []string
+	requireInstalledAfter bool
+}
+
+func (s *Service) runExternalCLIWorker(opCtx context.Context, spec externalCLIWorkerSpec) {
+	drv, opID, binPath, args, desc, env, requireInstalledAfter := spec.drv, spec.opID, spec.binPath, spec.args, spec.desc, spec.env, spec.requireInstalledAfter
 	defer func() {
 		s.extCLI.mu.Lock()
 		if rt := s.extCLI.runtimes[drv]; rt != nil && rt.OperationID == opID {

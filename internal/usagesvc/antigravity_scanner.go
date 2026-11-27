@@ -90,29 +90,24 @@ type agyGroup struct {
 	fileIndex int
 }
 
-func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRefresh bool) []UsageSource {
-	specs := s.antigravityDirs()
-	if len(specs) == 0 {
-		return nil
-	}
+type agyDirScanMeta struct {
+	spec       antigravityDirSpec
+	volumeID   string
+	status     SourceStatus
+	msg        string
+	fileCount  int
+	skippedCnt int
+	sessions   map[string]struct{}
+}
 
+func collectAntigravityCandidates(specs []antigravityDirSpec) ([]*agyDirScanMeta, []agyFileCandidate, map[string]bool) {
 	visitedDBs := make(map[string]bool)
 	visitedDirs := make(map[string]bool)
-
-	type dirScanMeta struct {
-		spec       antigravityDirSpec
-		volumeID   string
-		status     SourceStatus
-		msg        string
-		fileCount  int
-		skippedCnt int
-		sessions   map[string]struct{}
-	}
-	dirMetas := make([]*dirScanMeta, len(specs))
+	dirMetas := make([]*agyDirScanMeta, len(specs))
 	var cands []agyFileCandidate
 
 	for dirIdx, spec := range specs {
-		meta := &dirScanMeta{
+		meta := &agyDirScanMeta{
 			spec:     spec,
 			sessions: make(map[string]struct{}),
 		}
@@ -157,10 +152,7 @@ func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRef
 			for _, ent := range entries {
 				full := filepath.Join(dir, ent.Name())
 				linfo, err := os.Lstat(full)
-				if err != nil {
-					continue
-				}
-				if linfo.Mode()&fs.ModeSymlink != 0 {
+				if err != nil || linfo.Mode()&fs.ModeSymlink != 0 {
 					continue
 				}
 				if linfo.IsDir() {
@@ -200,12 +192,15 @@ func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRef
 		}
 		walkDir(spec.scanDir)
 	}
+	return dirMetas, cands, visitedDBs
+}
 
-	dirByScanPath := make(map[string]*dirScanMeta, len(dirMetas))
-	for _, dm := range dirMetas {
-		dirByScanPath[dm.spec.scanDir] = dm
-	}
-
+func (s *Service) loadAntigravityDecodedDBs(
+	ctx context.Context,
+	cands []agyFileCandidate,
+	dirByScanPath map[string]*agyDirScanMeta,
+	visitedDBs map[string]bool,
+) []*cachedAntigravityDB {
 	type agyJob struct {
 		idx  int
 		cand agyFileCandidate
@@ -236,67 +231,65 @@ func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRef
 	}
 	s.mu.Unlock()
 
-	if len(jobs) > 0 {
-		outs := make([]agyOut, len(jobs))
-		jobCh := make(chan int, len(jobs))
-		for j := range jobs {
-			jobCh <- j
-		}
-		close(jobCh)
-
-		var wg sync.WaitGroup
-		workers := min(defaultScanWorkers(), len(jobs))
-		for w := 0; w < workers; w++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for j := range jobCh {
-					if ctx.Err() != nil {
-						outs[j] = agyOut{idx: jobs[j].idx, err: ctx.Err()}
-						continue
-					}
-					c := jobs[j].cand
-					sessionID := strings.TrimSuffix(filepath.Base(c.path), filepath.Ext(c.path))
-					fallbackMs := c.mtimeNano / int64(timeMS)
-					res, err := readAntigravityDB(c.path, sessionID, fallbackMs)
-					if err == nil && res != nil {
-						res.Fingerprint = c.fingerprint
-						res.MtimeNano = c.mtimeNano
-					}
-					outs[j] = agyOut{idx: jobs[j].idx, db: res, err: err}
-				}
-			}()
-		}
-		wg.Wait()
-
-		s.mu.Lock()
-		for _, out := range outs {
-			c := cands[out.idx]
-			if out.err != nil || out.db == nil {
-				if dm := dirByScanPath[c.root]; dm != nil {
-					dm.skippedCnt++
-				}
-				continue
-			}
-			s.caches.antigravityCache[c.canonical] = out.db
-			s.caches.cacheDirty = true
-			decoded[out.idx] = out.db
-		}
-		s.mu.Unlock()
+	if len(jobs) == 0 {
+		return decoded
 	}
 
-	// Merge learned modelId -> model across all scanned Antigravity DBs.
-	models := make(map[int64]*string)
-	for _, db := range decoded {
-		if db == nil {
+	outs := make([]agyOut, len(jobs))
+	jobCh := make(chan int, len(jobs))
+	for j := range jobs {
+		jobCh <- j
+	}
+	close(jobCh)
+
+	var wg sync.WaitGroup
+	workers := min(defaultScanWorkers(), len(jobs))
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobCh {
+				if ctx.Err() != nil {
+					outs[j] = agyOut{idx: jobs[j].idx, err: ctx.Err()}
+					continue
+				}
+				c := jobs[j].cand
+				sessionID := strings.TrimSuffix(filepath.Base(c.path), filepath.Ext(c.path))
+				fallbackMs := c.mtimeNano / int64(timeMS)
+				res, err := readAntigravityDB(c.path, sessionID, fallbackMs)
+				if err == nil && res != nil {
+					res.Fingerprint = c.fingerprint
+					res.MtimeNano = c.mtimeNano
+				}
+				outs[j] = agyOut{idx: jobs[j].idx, db: res, err: err}
+			}
+		}()
+	}
+	wg.Wait()
+
+	s.mu.Lock()
+	for _, out := range outs {
+		c := cands[out.idx]
+		if out.err != nil || out.db == nil {
+			if dm := dirByScanPath[c.root]; dm != nil {
+				dm.skippedCnt++
+			}
 			continue
 		}
-		for id, model := range db.Models {
-			rememberAntigravityModel(models, id, model)
-		}
+		s.caches.antigravityCache[c.canonical] = out.db
+		s.caches.cacheDirty = true
+		decoded[out.idx] = out.db
 	}
+	s.mu.Unlock()
+	return decoded
+}
 
-	// Cross-DB Union-Find deduplication across antigravity:{11,12,7}:<id>.
+func mergeAntigravityCandidateGroups(
+	decoded []*cachedAntigravityDB,
+	cands []agyFileCandidate,
+	dirByScanPath map[string]*agyDirScanMeta,
+	models map[int64]*string,
+) []agyGroup {
 	identities := make(map[string]int)
 	var groups []agyGroup
 
@@ -315,17 +308,14 @@ func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRef
 	}
 
 	merge := func(left, right int) int {
-		a := find(left)
-		b := find(right)
+		a, b := find(left), find(right)
 		if a == b {
 			return a
 		}
 		if groups[a].size < groups[b].size {
 			a, b = b, a
 		}
-		target := &groups[a]
-		source := &groups[b]
-
+		target, source := &groups[a], &groups[b]
 		first := target
 		if source.owner < target.owner {
 			first = source
@@ -343,12 +333,10 @@ func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRef
 			(source.TimestampQuality == target.TimestampQuality && source.Record.TimestampMs < target.Record.TimestampMs) {
 			bestTime = source
 		}
-
 		merged := first.Record
 		merged.Model = bestModel.Record.Model
 		merged.TimestampMs = bestTime.Record.TimestampMs
-		x := target.Record.Totals
-		y := source.Record.Totals
+		x, y := target.Record.Totals, source.Record.Totals
 		merged.Totals = TokenTotals{
 			UncachedInputTokens: max(x.UncachedInputTokens, y.UncachedInputTokens),
 			CachedInputTokens:   max(x.CachedInputTokens, y.CachedInputTokens),
@@ -356,7 +344,6 @@ func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRef
 			OutputTokens:        max(x.OutputTokens, y.OutputTokens),
 			ReasoningTokens:     max(x.ReasoningTokens, y.ReasoningTokens),
 		}
-
 		target.Record = merged
 		target.TimestampQuality = bestTime.TimestampQuality
 		target.ModelQuality = bestModel.ModelQuality
@@ -388,15 +375,7 @@ func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRef
 			if cand.ModelQuality == 4 {
 				model = cand.Record.Model
 			}
-			if model == "" {
-				model = learned
-			}
-			if model == "" {
-				model = fallback
-			}
-			if model == "" {
-				model = cand.Record.Model
-			}
+			model = firstNonEmptyStr(model, learned, fallback, cand.Record.Model)
 			if model == "" {
 				if cand.ModelID > 0 {
 					model = fmt.Sprintf("antigravity-model-%d", cand.ModelID)
@@ -404,7 +383,6 @@ func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRef
 					model = "antigravity-unknown"
 				}
 			}
-
 			mq := cand.ModelQuality
 			if mq != 4 {
 				if learned != "" {
@@ -413,7 +391,6 @@ func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRef
 					mq = 2
 				}
 			}
-
 			resolvedCand := cand
 			resolvedCand.Record.Model = model
 			resolvedCand.ModelQuality = mq
@@ -434,7 +411,41 @@ func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRef
 			}
 		}
 	}
+	return groups
+}
 
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRefresh bool) []UsageSource {
+	specs := s.antigravityDirs()
+	if len(specs) == 0 {
+		return nil
+	}
+	dirMetas, cands, visitedDBs := collectAntigravityCandidates(specs)
+	dirByScanPath := make(map[string]*agyDirScanMeta, len(dirMetas))
+	for _, dm := range dirMetas {
+		dirByScanPath[dm.spec.scanDir] = dm
+	}
+	decoded := s.loadAntigravityDecodedDBs(ctx, cands, dirByScanPath, visitedDBs)
+
+	models := make(map[int64]*string)
+	for _, db := range decoded {
+		if db == nil {
+			continue
+		}
+		for id, model := range db.Models {
+			rememberAntigravityModel(models, id, model)
+		}
+	}
+
+	groups := mergeAntigravityCandidateGroups(decoded, cands, dirByScanPath, models)
 	for i := range groups {
 		if groups[i].parent != i {
 			continue

@@ -92,7 +92,25 @@ func (p *progressReader) Read(buf []byte) (int, error) {
 }
 
 func obtainVerifiedArchive(ctx context.Context, envOverride, url, expectedSHA, tmpDir, label string, progress func(frac float64)) (string, bool, error) {
-	return obtainVerifiedArchiveWithClient(ctx, nil, envOverride, url, expectedSHA, 0, tmpDir, label, progress)
+	return obtainVerifiedArchiveWithClient(ctx, verifiedArchiveFetchParams{
+		envOverride: envOverride,
+		url:         url,
+		expectedSHA: expectedSHA,
+		tmpDir:      tmpDir,
+		label:       label,
+		progress:    progress,
+	})
+}
+
+type verifiedArchiveFetchParams struct {
+	client      *http.Client
+	envOverride string
+	url         string
+	expectedSHA string
+	maxBytes    int64
+	tmpDir      string
+	label       string
+	progress    func(frac float64)
 }
 
 type archiveDownloadError struct {
@@ -102,7 +120,9 @@ type archiveDownloadError struct {
 func (e *archiveDownloadError) Error() string { return e.err.Error() }
 func (e *archiveDownloadError) Unwrap() error { return e.err }
 
-func obtainVerifiedArchiveWithClient(ctx context.Context, hc *http.Client, envOverride, url, expectedSHA string, maxBytes int64, tmpDir, label string, progress func(frac float64)) (string, bool, error) {
+func obtainVerifiedArchiveWithClient(ctx context.Context, p verifiedArchiveFetchParams) (string, bool, error) {
+	hc, envOverride, url, expectedSHA := p.client, p.envOverride, p.url, p.expectedSHA
+	maxBytes, tmpDir, label, progress := p.maxBytes, p.tmpDir, p.label, p.progress
 	if envOverride != "" {
 		if local := strings.TrimSpace(os.Getenv(envOverride)); local != "" {
 			sum, err := FileSHA256(local)
@@ -487,8 +507,16 @@ func EnsureSourceBaseline(ctx context.Context, opts SourceBootstrapOptions) (*Ba
 	defer os.RemoveAll(tmpDir)
 
 	report("downloading_source", 0.05, "Downloading Kong source archive...")
-	arcFile, _, dlErr := obtainVerifiedArchiveWithClient(ctx, opts.HTTPClient, "", dlURL, opts.ExpectedArchiveSHA, MaxSourceArchiveBytes, tmpDir, "src", func(f float64) {
-		report("downloading_source", 0.05+0.80*f, "Downloading Kong source archive...")
+	arcFile, _, dlErr := obtainVerifiedArchiveWithClient(ctx, verifiedArchiveFetchParams{
+		client:      opts.HTTPClient,
+		url:         dlURL,
+		expectedSHA: opts.ExpectedArchiveSHA,
+		maxBytes:    MaxSourceArchiveBytes,
+		tmpDir:      tmpDir,
+		label:       "src",
+		progress: func(f float64) {
+			report("downloading_source", 0.05+0.80*f, "Downloading Kong source archive...")
+		},
 	})
 	if dlErr != nil {
 		var transportErr *archiveDownloadError

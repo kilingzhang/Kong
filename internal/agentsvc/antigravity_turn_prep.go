@@ -257,16 +257,16 @@ func (s *Service) prepareAntigravityContextualPrompt(
 	activeModelID := firstNonEmptyString(resolvedModel, effModel)
 	activeModelName := modelDisplayNameFromConfigOptions(loadedCfgOpts, activeModelID)
 
-	blocks, err := buildAntigravityPromptBlocks(
-		providerPrompt,
-		cleanMedia,
-		cleanSkills,
-		cleanMentions,
-		client.initRes,
-		client.runtimeVersion,
-		activeModelID,
-		activeModelName,
-	)
+	blocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
+		prompt:           providerPrompt,
+		media:            cleanMedia,
+		skills:           cleanSkills,
+		mentions:         cleanMentions,
+		caps:             client.initRes,
+		runtimeVer:       client.runtimeVersion,
+		modelID:          activeModelID,
+		modelDisplayName: activeModelName,
+	})
 	if err != nil {
 		return agyPromptPrepResult{}, err
 	}
@@ -310,10 +310,7 @@ func (s *Service) commitAntigravityTurnSession(
 		st.Status = "running"
 		st.InterruptedByRestart = false
 		st.AwaitingInput = false
-		st.HasUnread = false
-		if st.LastUnreadKey != "" {
-			st.AckedUnreadKey = st.LastUnreadKey
-		}
+		st.ClearUnread()
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
 		st.LastError = ""

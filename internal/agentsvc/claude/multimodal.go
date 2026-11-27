@@ -24,7 +24,7 @@ const (
 type SkillTarget struct {
 	Path               string
 	UserInvocationOnly bool
-	CommandName        string // Optional wire slash-command name when namespaced by a plugin (e.g. "ryugi:artifacts").
+	CommandName        string // Optional wire slash-command name when namespaced by a plugin (e.g. "artideck:artifacts").
 }
 
 func effectiveSkillCommandName(matchedName string, sk SkillTarget) string {

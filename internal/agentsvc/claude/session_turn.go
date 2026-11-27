@@ -412,7 +412,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	tails := s.detachAllTaskTailsLocked()
 	turnID := strings.TrimSpace(req.TurnIDHint)
 	if turnID == "" {
-		turnID = fmt.Sprintf("claude-turn-%d", s.turn.turnSeq.Add(1))
+		turnID = agentsvc.NewProviderTurnID("claude-turn")
 	}
 	nativeID := s.nativeThreadID
 	promptUUID := GenerateUUIDv4()

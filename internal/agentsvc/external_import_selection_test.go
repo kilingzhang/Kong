@@ -369,3 +369,99 @@ func TestListExternalClaudeTranscriptsHeadTailAndCache(t *testing.T) {
 		t.Fatalf("expected 2 Claude candidates across both projects, got %+v", allCands)
 	}
 }
+
+func TestClaudeSelectiveReSyncRefreshesExistingSessionInPlace(t *testing.T) {
+	stateDir := t.TempDir()
+	claudeCfgDir := t.TempDir()
+	repoDir := t.TempDir()
+
+	projSlug := filepath.Join(claudeCfgDir, "projects", "-resync-demo")
+	if err := os.MkdirAll(projSlug, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sid := "55555555-5555-4555-8555-555555555555"
+	jsonlPath := filepath.Join(projSlug, sid+".jsonl")
+	initial := strings.Join([]string{
+		`{"type":"user","uuid":"u1","sessionId":"` + sid + `","cwd":"` + filepath.ToSlash(repoDir) + `","timestamp":"2026-11-26T01:00:00Z","message":{"role":"user","content":"Initial question"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"` + sid + `","timestamp":"2026-11-26T01:00:05Z","message":{"role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"Initial answer"}]}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(jsonlPath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	ctx := context.Background()
+	if _, err := svc.ConfigureClaude(ctx, ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+		t.Fatalf("ConfigureClaude: %v", err)
+	}
+	proj, _, err := svc.AddProject("Resync Repo", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	imported, snap, err := svc.SyncExternalClaudeThreadsSelected(ctx, proj.ID, true, []string{sid})
+	if err != nil || imported != 1 || len(snap.Sessions) != 1 {
+		t.Fatalf("initial import failed: imported=%d sessions=%d err=%v", imported, len(snap.Sessions), err)
+	}
+	origSessID := snap.Sessions[0].ID
+
+	// Append a compaction boundary and a second turn externally.
+	appended := initial + strings.Join([]string{
+		`{"type":"system","subtype":"compact_boundary","uuid":"cb1","parentUuid":null,"logicalParentUuid":"a1","sessionId":"` + sid + `","timestamp":"2026-11-26T02:00:00Z"}`,
+		`{"type":"user","uuid":"u2","parentUuid":"cb1","sessionId":"` + sid + `","timestamp":"2026-11-26T02:01:00Z","message":{"role":"user","content":"Follow up after compact"}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"u2","sessionId":"` + sid + `","timestamp":"2026-11-26T02:01:05Z","message":{"role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"Follow up answer"}]}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(jsonlPath, []byte(appended), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(jsonlPath, future, future)
+
+	// Bulk sync (threadIDs == nil) must NOT re-import or duplicate existing sessions.
+	bulkCount, bulkSnap, err := svc.SyncExternalClaudeThreads(ctx, proj.ID, false)
+	if err != nil || bulkCount != 0 || len(bulkSnap.Sessions) != 1 {
+		t.Fatalf("expected bulk sync to skip existing session, got count=%d sessions=%d err=%v", bulkCount, len(bulkSnap.Sessions), err)
+	}
+
+	// Explicit selection sync must refresh the existing session in place.
+	resynced, resyncSnap, err := svc.SyncExternalClaudeThreadsSelected(ctx, proj.ID, true, []string{sid})
+	if err != nil {
+		t.Fatalf("SyncExternalClaudeThreadsSelected(resync): %v", err)
+	}
+	if resynced != 1 {
+		t.Fatalf("expected 1 refreshed session, got %d", resynced)
+	}
+	if len(resyncSnap.Sessions) != 1 || resyncSnap.Sessions[0].ID != origSessID || resyncSnap.Sessions[0].MessageCount != 2 {
+		t.Fatalf("expected same session %s with MessageCount=2, got %+v", origSessID, resyncSnap.Sessions)
+	}
+
+	hyd, err := svc.HydrateSession(ctx, origSessID)
+	if err != nil {
+		t.Fatalf("HydrateSession: %v", err)
+	}
+	if len(hyd.Turns) != 2 {
+		t.Fatalf("expected 2 hydrated turns after re-sync, got %d (%+v)", len(hyd.Turns), hyd.Turns)
+	}
+	if hyd.Turns[0].Items[0].Text != "Initial question" || hyd.Turns[1].Items[0].Text != "Follow up after compact" {
+		t.Fatalf("unexpected turn texts after re-sync: %+v", hyd.Turns)
+	}
+	sawCompaction := false
+	for _, it := range hyd.Turns[0].Items {
+		if it.Kind == "compaction" {
+			sawCompaction = true
+		}
+	}
+	if !sawCompaction {
+		t.Fatalf("expected compaction divider in turn 0, got %+v", hyd.Turns[0].Items)
+	}
+
+	cands, err := svc.ListExternalClaudeThreads(ctx, proj.ID)
+	if err != nil || len(cands) != 1 || !cands[0].AlreadyImported {
+		t.Fatalf("expected AlreadyImported=true after re-sync, got %+v err=%v", cands, err)
+	}
+}

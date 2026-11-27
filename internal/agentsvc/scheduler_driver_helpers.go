@@ -1,0 +1,384 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+type driverTurnPreparedInput struct {
+	reqPrompt            string
+	autoTitle            string
+	mergeBackPrefix      string
+	deliveredSideContext string
+	deliverContext       bool
+}
+
+func (s *Service) acquireManagedProviderSession(
+	ctx context.Context,
+	in providerDriverTurnInput,
+	caps ProviderCapabilities,
+	toolsSig string,
+	existing *managedProviderSession,
+) (*managedProviderSession, error) {
+	drv, sess, cwd, effProfile, effRuntime := in.drv, in.sess, in.cwd, in.effProfile, in.effRuntime
+	mcpEndpoint, mcpToken, visibleTools := in.mcpEndpoint, in.mcpToken, in.visibleTools
+	sessionID := sess.ID
+	resourceGroup := EngineForProfile(effProfile)
+	localProvider := !strings.EqualFold(strings.TrimSpace(drv.Name()), DriverRemote)
+
+	openFreshOrResume := func(resumeID string) (*managedProviderSession, error) {
+		if existing != nil && existing.ps != nil {
+			if existing.ps.Alive() {
+				if guard, ok := existing.ps.(backgroundTaskGuardSession); ok && guard.HasRunningBackgroundTasks() {
+					return nil, errors.New("Claude is still running background agents or commands, and this model or setting change would end them. Wait for them to finish, or press Stop, then send the message again.")
+				}
+			}
+			_ = existing.ps.Close()
+		}
+		cfg := ProviderSessionConfig{
+			SessionID:            sessionID,
+			ProviderInstanceID:   effProfile.ProviderInstanceID,
+			ServerID:             effProfile.ServerID,
+			Cwd:                  cwd,
+			RuntimeMode:          effRuntime,
+			Profile:              effProfile.Clone(),
+			ResumeNativeThreadID: resumeID,
+			MCPEndpointURL:       mcpEndpoint,
+			MCPBearerToken:       mcpToken,
+			DynamicTools:         slices.Clone(visibleTools),
+			DelegatedTaskWillWake: func() bool {
+				return s.sessionHasDelegatedWake(sessionID)
+			},
+			OnEvent: func(ev SessionEvent) {
+				if localProvider {
+					ev.SessionID = sessionID
+					s.recordResourceSessionEvent(resourceGroup, ev)
+				}
+				s.handleDriverSessionEvent(sessionID, ev)
+			},
+			OnStep: func(step StepEvent) {
+				s.observeStep(context.Background(), sessionID, step)
+			},
+			OnApproval: func(aCtx context.Context, req ApprovalRequest) (RequestDecision, error) {
+				return s.handleDriverApproval(aCtx, sessionID, req)
+			},
+		}
+		if prep, ok := drv.(SessionTurnPrepHook); ok {
+			prep.BeforeTurnPrepare(ctx, sess, &cfg)
+		}
+		if localProvider {
+			cfg.ResourceEvent = s.resourceEvent
+		}
+		if effProfile.AppendPrompt != "" {
+			cfg.DeveloperInstructions = effProfile.AppendPrompt
+		}
+		ps, openErr := drv.OpenSession(s.serviceRunCtx(), cfg)
+		if openErr != nil {
+			return nil, openErr
+		}
+		return &managedProviderSession{
+			ps:             ps,
+			driverName:     strings.ToLower(strings.TrimSpace(drv.Name())),
+			providerInstID: effProfile.ProviderInstanceID,
+			serverID:       effProfile.ServerID,
+			cwd:            cwd,
+			runtimeMode:    effRuntime,
+			model:          firstNonEmptyString(ps.CurrentModel(), effProfile.Model),
+			effort:         firstNonEmptyString(ps.CurrentEffort(), effProfile.Effort),
+			serviceTier:    effProfile.ServiceTier,
+			contextWindow:  effProfile.ContextWindow,
+			alwaysThinking: cloneOptionalBool(effProfile.AlwaysThinking),
+			ultracode:      effProfile.Ultracode,
+			mcpAttached:    mcpEndpoint != "" && mcpToken != "",
+			mcpEndpoint:    mcpEndpoint,
+			mcpToken:       mcpToken,
+			toolsSig:       toolsSig,
+			caps:           caps,
+		}, nil
+	}
+
+	attachLiveMCPIfNeeded := func(target *managedProviderSession) bool {
+		if target == nil || len(visibleTools) == 0 || mcpEndpoint == "" || mcpToken == "" {
+			return true
+		}
+		s.providers.providerMu.Lock()
+		wasAttached := target.mcpAttached
+		needsAttach := !wasAttached || target.mcpEndpoint != mcpEndpoint || target.mcpToken != mcpToken || target.toolsSig != toolsSig
+		ps := target.ps
+		s.providers.providerMu.Unlock()
+		if !needsAttach || ps == nil {
+			return true
+		}
+		if attachErr := ps.AttachMCP(ctx, mcpEndpoint, mcpToken); attachErr == nil {
+			s.providers.providerMu.Lock()
+			target.mcpAttached = true
+			target.mcpEndpoint = mcpEndpoint
+			target.mcpToken = mcpToken
+			target.toolsSig = toolsSig
+			s.providers.providerMu.Unlock()
+			return true
+		} else if !wasAttached || errors.Is(attachErr, ErrDynamicMCPNotSupported) {
+			return false
+		}
+		return true
+	}
+
+	switch in.decision.Kind {
+	case TransitionReuse:
+		if existing != nil && existing.ps != nil && existing.ps.Alive() && attachLiveMCPIfNeeded(existing) {
+			return existing, nil
+		}
+		return openFreshOrResume(in.decision.ResumeNativeThreadID)
+	case TransitionSwitchModelInSession:
+		if existing != nil && existing.ps != nil && existing.ps.Alive() {
+			var swErr error
+			if fullSwitcher, ok := existing.ps.(selectionSwitchingSession); ok {
+				swErr = fullSwitcher.SwitchSelectionInSession(ctx, effProfile, effRuntime)
+			} else {
+				swErr = existing.ps.SwitchModelInSession(ctx, effProfile.Model, effProfile.Effort, effProfile.ServiceTier)
+			}
+			if swErr == nil && attachLiveMCPIfNeeded(existing) {
+				s.providers.providerMu.Lock()
+				existing.model = effProfile.Model
+				existing.effort = effProfile.Effort
+				existing.serviceTier = effProfile.ServiceTier
+				existing.contextWindow = effProfile.ContextWindow
+				existing.alwaysThinking = cloneOptionalBool(effProfile.AlwaysThinking)
+				existing.ultracode = effProfile.Ultracode
+				s.providers.providerMu.Unlock()
+				return existing, nil
+			}
+		}
+		return openFreshOrResume(in.decision.ResumeNativeThreadID)
+	default:
+		return openFreshOrResume(in.decision.ResumeNativeThreadID)
+	}
+}
+
+func (s *Service) prepareDriverTurnPromptAndTitle(
+	ctx context.Context,
+	sess Session,
+	prompt string,
+	opts TurnOptions,
+	plan TurnPlan,
+	cleanAttachments []string,
+	cleanMedia []MediaInput,
+) (Session, driverTurnPreparedInput) {
+	sessionID := sess.ID
+	autoTitle := sess.Title
+	if strings.TrimSpace(autoTitle) == "" {
+		titleSeed := firstNonEmptyString(opts.TitleSeed, opts.titleSeed)
+		if titleSeed == "" {
+			titleSeed = strings.TrimSpace(prompt)
+		}
+		if titleSeed == "" && len(cleanMedia) > 0 {
+			basePath := ""
+			if cleanMedia[0].Path != "" {
+				basePath = filepath.Base(cleanMedia[0].Path)
+			}
+			titleSeed = firstNonEmptyString(cleanMedia[0].Name, basePath, cleanMedia[0].URL, cleanMedia[0].FileID)
+		}
+		autoTitle = deriveSessionTitle(titleSeed)
+	}
+
+	reqPrompt := prompt
+	if prefix := strings.TrimSpace(plan.PromptPrefix); prefix != "" {
+		reqPrompt = prefix + "\n\n" + reqPrompt
+	}
+	if sess.IsSideChat() && (sess.SideChat == nil || (!sess.SideChat.ContextDelivered && strings.TrimSpace(sess.SideChat.ContextFraming) == "" && strings.TrimSpace(sess.SideChat.ContextDigest) == "")) {
+		framing, full := s.buildSideChatContext(ctx, sess)
+		if updatedSC, _, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
+			sc := st.EnsureSideChatState()
+			sc.ContextFraming = framing
+			sc.ContextDigest = full
+		}); uErr == nil {
+			sess = updatedSC
+		}
+	}
+	isSlashCmd := isNativeSlashCommandPrompt(reqPrompt)
+	mergeBackPrefix := ""
+	deliveredSideContext := ""
+	deliverContext := false
+	contextAlreadyDelivered := sess.SideChat != nil && sess.SideChat.ContextDelivered
+	if !isSlashCmd {
+		liveBudgetIn := HandoffBudgetInput{
+			TokenCap:           ResolveHandoffTokenCap(),
+			UserText:           reqPrompt,
+			Media:              cleanMedia,
+			Attachments:        cleanAttachments,
+			ModelContextWindow: s.resolveSessionModelContextWindow(sessionID),
+		}
+		if sess.SideChat != nil && sess.SideChat.MergeBackPending && strings.TrimSpace(sess.SideChat.MergeBackDigest) != "" {
+			mergeBackPrefix = makeMergeBackPrefix(sess.SideChat.MergeBackDigest)
+			reqPrompt = mergeBackPrefix + conversationContextSeparator + reqPrompt
+		}
+		if !contextAlreadyDelivered {
+			if sideContext := sideChatInlineContext(sess); sideContext != "" {
+				bounded := s.enforceSessionInlineContextBudget(sess, sideContext, liveBudgetIn)
+				if bounded != "" {
+					reqPrompt = bounded + conversationContextSeparator + reqPrompt
+					deliveredSideContext = bounded
+					deliverContext = true
+				}
+			}
+		}
+	}
+	return sess, driverTurnPreparedInput{
+		reqPrompt:            reqPrompt,
+		autoTitle:            autoTitle,
+		mergeBackPrefix:      mergeBackPrefix,
+		deliveredSideContext: deliveredSideContext,
+		deliverContext:       deliverContext,
+	}
+}
+
+func (s *Service) persistAndDispatchDriverTurn(
+	ctx context.Context,
+	in providerDriverTurnInput,
+	managed *managedProviderSession,
+	prep driverTurnPreparedInput,
+	cleanInput providerUserItemInput,
+) (Session, string, error) {
+	sess, prompt, opts, plan := in.sess, in.prompt, in.opts, in.plan
+	effProfile, effRuntime, handoff, isScheduledOverride := in.effProfile, in.effRuntime, in.handoff, in.isScheduledOverride
+	sessionID := sess.ID
+	nowMs := time.Now().UnixMilli()
+	turnStartedAt := s.resolveTurnStartedAt(sessionID, opts.IsSchedulerTurn, nowMs)
+	nativeThreadID := strings.TrimSpace(managed.ps.NativeThreadID())
+
+	updated, snap, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
+		if nativeThreadID != "" {
+			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, nativeThreadID, nowMs)
+		}
+		st.Status = "running"
+		st.InterruptedByRestart = false
+		st.AwaitingInput = false
+		st.ClearUnread()
+		st.TurnStartedAt = &turnStartedAt
+		st.SettledAt = nil
+		st.LastError = ""
+		st.LastErrorActionURL = ""
+		if strings.TrimSpace(plan.RuntimeModeOverride) == "" {
+			st.RuntimeMode = effRuntime
+		}
+		if !isScheduledOverride {
+			st.UserSelection = effProfile.Clone()
+		}
+		if st.Title == "" && prep.autoTitle != "" {
+			st.Title = prep.autoTitle
+			st.TitleAuto = true
+		}
+		if prep.deliveredSideContext != "" {
+			sc := st.EnsureSideChatState()
+			if !sc.ForkedFromParent {
+				sc.ContextDigest = prep.deliveredSideContext
+			}
+		}
+	})
+	if uErr != nil {
+		return Session{}, "", uErr
+	}
+	updated.PendingCount = s.pendingCountForSession(sessionID)
+	s.notifyIndexChanged(s.withPendingCounts(snap))
+
+	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn)
+	s.setTurnTrackingUserInput(sessionID, cleanInput.attachments, cleanInput.media, cleanInput.skills, cleanInput.mentions, turnStartedAt)
+
+	turnReq := ProviderTurnRequest{
+		SessionID:      sessionID,
+		Prompt:         prep.reqPrompt,
+		Model:          effProfile.Model,
+		Effort:         effProfile.Effort,
+		ServiceTier:    effProfile.ServiceTier,
+		ContextWindow:  firstNonEmptyString(opts.ContextWindow, effProfile.ContextWindow),
+		AlwaysThinking: firstNonNilBool(opts.AlwaysThinking, effProfile.AlwaysThinking),
+		Ultracode:      opts.Ultracode || effProfile.Ultracode,
+		RuntimeMode:    effRuntime,
+		DeveloperInstr: effProfile.AppendPrompt,
+		AppendContext:  append(slices.Clone(plan.AppendContext), plan.UserTurnContext...),
+		Handoff:        handoff,
+		Attachments:    cleanInput.attachments,
+		Media:          cleanInput.media,
+		Skills:         cleanInput.skills,
+		Mentions:       cleanInput.mentions,
+		AllowedTools:   slices.Clone(plan.AllowedTools),
+	}
+
+	pending := s.beginTurnStart(sessionID)
+	if pending == nil {
+		return Session{}, "", ErrResourcePaused
+	}
+	turnID, startErr := managed.ps.StartTurn(ctx, turnReq)
+	if startErr != nil {
+		s.abortTurnStart(sessionID, pending)
+		s.releaseTurnSlot(sessionID)
+		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, startErr)
+	}
+
+	s.setTurnTrackingID(sessionID, turnID)
+	if wantInterrupt := s.finishTurnStart(sessionID, pending, turnID); wantInterrupt && turnID != "" {
+		intCtx, intCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = managed.ps.InterruptTurn(intCtx, turnID)
+		intCancel()
+	}
+	cleanInput.ps = managed.ps
+	cleanInput.sess = updated
+	cleanInput.turnID = turnID
+	cleanInput.threadID = strings.TrimSpace(managed.ps.NativeThreadID())
+	cleanInput.startedAtMs = turnStartedAt
+	s.emitProviderTurnUserItem(cleanInput)
+
+	isSlashCmd := isNativeSlashCommandPrompt(prep.reqPrompt)
+	_, turnSnap, err := s.store.UpdateSession(sessionID, func(st *Session) {
+		st.MessageCount++
+		if !isSlashCmd && handoff != nil {
+			st.PendingHandoff = nil
+		}
+		if tid := strings.TrimSpace(managed.ps.NativeThreadID()); tid != "" {
+			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, tid, turnStartedAt)
+		}
+		if prep.mergeBackPrefix != "" {
+			sc := st.EnsureSideChatState()
+			sc.MergeBackPending = false
+			sc.MergeBackDigest = ""
+			sc.MergeBackSourceSessionID = ""
+			if sc.MergeBackPrefix != "" && !slices.Contains(sc.MergeBackPrefixes, sc.MergeBackPrefix) {
+				sc.MergeBackPrefixes = append(sc.MergeBackPrefixes, sc.MergeBackPrefix)
+			}
+			sc.MergeBackPrefix = prep.mergeBackPrefix
+			if !slices.Contains(sc.MergeBackPrefixes, prep.mergeBackPrefix) {
+				sc.MergeBackPrefixes = append(sc.MergeBackPrefixes, prep.mergeBackPrefix)
+			}
+		}
+		if st.IsSideChat() {
+			sc := st.EnsureSideChatState()
+			if turnID != "" && !slices.Contains(sc.OwnTurnIDs, turnID) {
+				sc.OwnTurnIDs = append(sc.OwnTurnIDs, turnID)
+			}
+			if !isSlashCmd {
+				if prep.deliveredSideContext != "" && !sc.ForkedFromParent {
+					sc.ContextDigest = prep.deliveredSideContext
+				}
+				sc.ContextDelivered = true
+			}
+			sc.ForkPending = false
+		} else if prep.deliverContext {
+			sc := st.EnsureSideChatState()
+			if prep.deliveredSideContext != "" && !sc.ForkedFromParent {
+				sc.ContextDigest = prep.deliveredSideContext
+			}
+			sc.ContextDelivered = true
+		}
+	})
+	if err == nil {
+		s.notifyIndexChanged(s.withPendingCounts(turnSnap))
+	}
+
+	return updated, turnID, nil
+}

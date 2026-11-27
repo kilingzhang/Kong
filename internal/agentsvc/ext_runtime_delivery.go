@@ -16,15 +16,22 @@ import (
 	"time"
 )
 
-// DeliverExtensionEvent records an external review/comment event in ExtensionEventInbox,
-// appends a structured notice TurnItem on the timeline, and wakes/queues the target session.
-// If the target session is archived, deleted, or closed, returns SessionClosed=true & Unsubscribe=true
-// so callers such as cmd-comment-watch.cjs exit with code 10 and unsubscribe cleanly.
-func (s *Service) DeliverExtensionEvent(
-	ctx context.Context,
+type extDeliveryTarget struct {
+	sid        string
+	sess       Session
+	proj       Project
+	pluginID   string
+	pluginName string
+	workspace  string
+	feedback   *ArtifactFeedbackReceipt
+	withdrawal *ArtifactFeedbackReceipt
+}
+
+func (s *Service) resolveExtensionDeliveryTarget(
 	pluginName string,
 	in DeliverExtensionEventInput,
-) (DeliverExtensionEventOutput, error) {
+	now time.Time,
+) (extDeliveryTarget, *DeliverExtensionEventOutput, error) {
 	sid := in.NormalizedSessionID()
 	if sid == "" && strings.TrimSpace(in.ProviderThreadID) != "" {
 		if sess, _, ok := s.ResolveVisibleSessionByThreadID(in.ProviderThreadID); ok {
@@ -34,136 +41,140 @@ func (s *Service) DeliverExtensionEvent(
 	if sid == "" && strings.TrimSpace(in.Project) != "" {
 		resolved := s.ResolveSessionContextForCwd(in.Project)
 		if resolved.Ambiguous {
-			return DeliverExtensionEventOutput{}, fmt.Errorf("ambiguous active sessions for %s: %v", in.Project, resolved.CandidateSessions)
+			return extDeliveryTarget{}, nil, fmt.Errorf("ambiguous active sessions for %s: %v", in.Project, resolved.CandidateSessions)
 		}
 		sid = resolved.SessionID
 	}
 	if sid == "" {
-		return DeliverExtensionEventOutput{
-			SessionClosed: true,
-			Unsubscribe:   true,
-		}, nil
+		return extDeliveryTarget{}, &DeliverExtensionEventOutput{SessionClosed: true, Unsubscribe: true}, nil
 	}
 
 	sess, proj, ok := s.store.FindSessionAny(sid)
 	if !ok || sess.ArchivedAt != nil || sess.Status == "archived" {
-		return DeliverExtensionEventOutput{
-			SessionID:     sid,
-			SessionClosed: true,
-			Unsubscribe:   true,
-		}, nil
+		return extDeliveryTarget{}, &DeliverExtensionEventOutput{SessionID: sid, SessionClosed: true, Unsubscribe: true}, nil
 	}
 
-	pluginID := strings.TrimSpace(in.PluginID)
+	pluginID := CanonicalArtideckPluginID(in.PluginID)
 	if pluginID == "" {
-		pluginID = "ryugi"
+		pluginID = ArtideckPluginID
 	}
 	if strings.TrimSpace(pluginName) == "" {
-		pluginName = pluginID
+		if pluginID == ArtideckPluginID {
+			pluginName = "Artideck"
+		} else {
+			pluginName = pluginID
+		}
 	}
-
-	if strings.EqualFold(pluginID, "ryugi") && in.Protocol != 0 && in.Protocol != 1 {
-		return DeliverExtensionEventOutput{}, fmt.Errorf("unsupported Ryugi watcher protocol %d", in.Protocol)
+	if IsArtideckPluginID(pluginID) && in.Protocol != 0 && in.Protocol != 1 {
+		return extDeliveryTarget{}, nil, fmt.Errorf("unsupported Artideck watcher protocol %d", in.Protocol)
 	}
 	workspace := extensionWorkspace(sess, proj, in.Project)
-	if in.Protocol == 1 && pluginID == "ryugi" && workspace == "" {
-		return DeliverExtensionEventOutput{}, errors.New("Ryugi watcher workspace does not belong to the target session")
+	if in.Protocol == 1 && IsArtideckPluginID(pluginID) && workspace == "" {
+		return extDeliveryTarget{}, nil, errors.New("Artideck watcher workspace does not belong to the target session")
 	}
 	in.PluginID = pluginID
-	now := time.Now()
-	feedback, withdrawn, err := ryugiFeedback(in, sid, workspace, now.UnixMilli())
+	feedback, withdrawn, err := artideckFeedback(in, sid, workspace, now.UnixMilli())
 	if err != nil {
-		return DeliverExtensionEventOutput{}, err
+		return extDeliveryTarget{}, nil, err
 	}
-
 	var withdrawal *ArtifactFeedbackReceipt
 	if withdrawn {
 		withdrawal, feedback = feedback, nil
 	}
+	return extDeliveryTarget{
+		sid: sid, sess: sess, proj: proj, pluginID: pluginID, pluginName: pluginName,
+		workspace: workspace, feedback: feedback, withdrawal: withdrawal,
+	}, nil, nil
+}
 
+type extPreparedNotice struct {
+	evID, evType, title, body string
+	artMeta                   *ArtifactCardMeta
+	notice                    TurnItem
+	turnID                    string
+}
+
+func (s *Service) buildExtensionDeliveryNotice(tgt extDeliveryTarget, in DeliverExtensionEventInput, now time.Time) extPreparedNotice {
 	body := in.NormalizedBody()
 	evType := in.NormalizedEventType()
 	evID := strings.TrimSpace(in.EventID)
 	switch {
-	case feedback != nil:
-		evID = feedback.EventID
-	case withdrawal != nil:
-		evID = withdrawal.EventID + "-withdrawn"
-		withdrawal.EventID = evID
+	case tgt.feedback != nil:
+		evID = tgt.feedback.EventID
+	case tgt.withdrawal != nil:
+		evID = tgt.withdrawal.EventID + "-withdrawn"
+		tgt.withdrawal.EventID = evID
 	case evID == "":
-		sum := sha256.Sum256([]byte(pluginID + "\x00" + sid + "\x00" + evType + "\x00" + in.Artifact + "\x00" + body + "\x00" + string(in.Event)))
+		sum := sha256.Sum256([]byte(tgt.pluginID + "\x00" + tgt.sid + "\x00" + evType + "\x00" + in.Artifact + "\x00" + body + "\x00" + string(in.Event)))
 		evID = "extevt-" + hex.EncodeToString(sum[:8])
 	}
 
 	artMeta := in.ArtifactRef.Clone()
-	if (artMeta == nil || feedback != nil || withdrawal != nil) && strings.TrimSpace(in.Artifact) != "" {
+	if (artMeta == nil || tgt.feedback != nil || tgt.withdrawal != nil) && strings.TrimSpace(in.Artifact) != "" {
 		kind, slug := splitArtifactRef(in.Artifact)
 		artMeta = &ArtifactCardMeta{
-			ID:           fmt.Sprintf("art-%s-%s", kind, slug),
-			PluginID:     pluginID,
-			PluginName:   pluginName,
-			Kind:         kind,
-			Slug:         slug,
-			Title:        in.Artifact,
-			Status:       "commented",
-			ProjectID:    proj.ID,
-			SessionID:    sid,
-			ProjectRoot:  firstNonEmptyString(workspace, proj.RootPath),
-			PreviewRoute: fmt.Sprintf("/ext/%s/hub/%s/%s", pluginID, kind, slug),
-			BoardRoute:   fmt.Sprintf("/ext/%s/board/%s", pluginID, slug),
+			ID: fmt.Sprintf("art-%s-%s", kind, slug), PluginID: tgt.pluginID, PluginName: tgt.pluginName,
+			Kind: kind, Slug: slug, Title: in.Artifact, Status: "commented",
+			ProjectID: tgt.proj.ID, SessionID: tgt.sid,
+			ProjectRoot:  firstNonEmptyString(tgt.workspace, tgt.proj.RootPath),
+			PreviewRoute: fmt.Sprintf("/ext/%s/hub/%s/%s", tgt.pluginID, kind, slug),
+			BoardRoute:   fmt.Sprintf("/ext/%s/board/%s", tgt.pluginID, slug),
 			UpdatedAtMs:  now.UnixMilli(),
 		}
 	}
-
-	if feedback != nil || withdrawal != nil {
-		artMeta.OpaqueID = readRyugiArtifactOpaqueID(workspace, in.Artifact)
-		if withdrawal != nil {
+	if tgt.feedback != nil || tgt.withdrawal != nil {
+		artMeta.OpaqueID = readArtideckArtifactOpaqueID(tgt.workspace, in.Artifact)
+		if tgt.withdrawal != nil {
 			artMeta.Status = "review_requested"
 		} else {
 			artMeta.Status = "submitted"
-			artMeta.Feedback = feedback
+			artMeta.Feedback = tgt.feedback
 		}
 	}
 
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
 		if in.Artifact != "" {
-			title = fmt.Sprintf("%s: %s (%s)", pluginName, in.Artifact, evType)
+			title = fmt.Sprintf("%s: %s (%s)", tgt.pluginName, in.Artifact, evType)
 		} else {
-			title = fmt.Sprintf("%s review feedback (%s)", pluginName, evType)
+			title = fmt.Sprintf("%s review feedback (%s)", tgt.pluginName, evType)
 		}
 	}
-
 	displaySummary := strings.TrimSpace(in.DisplaySummary)
-	if displaySummary == "" && feedback != nil {
-		displaySummary = strings.TrimSpace(feedback.Summary)
+	if displaySummary == "" && tgt.feedback != nil {
+		displaySummary = strings.TrimSpace(tgt.feedback.Summary)
 	}
 	evMeta := &ExtensionEventMeta{
-		EventID:        evID,
-		PluginID:       pluginID,
-		PluginName:     pluginName,
-		EventType:      evType,
-		Title:          title,
-		Body:           body,
-		DisplaySummary: displaySummary,
-		SessionID:      sid,
-		Artifact:       artMeta,
-		Withdrawal:     withdrawal,
-		ReceiptToken:   evID,
-		CreatedAtMs:    now.UnixMilli(),
+		EventID: evID, PluginID: tgt.pluginID, PluginName: tgt.pluginName, EventType: evType,
+		Title: title, Body: body, DisplaySummary: displaySummary, SessionID: tgt.sid,
+		Artifact: artMeta, Withdrawal: tgt.withdrawal, ReceiptToken: evID, CreatedAtMs: now.UnixMilli(),
 	}
-	turnID := s.activeTurn(sid)
+	turnID := s.activeTurn(tgt.sid)
 	notice := TurnItem{
-		ID:             "item-" + evID,
-		Kind:           TurnItemKindExtensionEvent,
-		Source:         "extension:" + pluginID,
-		Text:           body,
-		Status:         "completed",
-		StartedAtMs:    now.UnixMilli(),
-		CompletedAtMs:  now.UnixMilli(),
+		ID: "item-" + evID, Kind: TurnItemKindExtensionEvent, Source: "extension:" + tgt.pluginID,
+		Text: body, Status: "completed", StartedAtMs: now.UnixMilli(), CompletedAtMs: now.UnixMilli(),
 		ExtensionEvent: evMeta,
 	}
-	rateKey := pluginID + "\x00" + sid
+	return extPreparedNotice{evID: evID, evType: evType, title: title, body: body, artMeta: artMeta, notice: notice, turnID: turnID}
+}
+
+type extEnqueueStateResult struct {
+	earlyOut    *DeliverExtensionEventOutput
+	record      persistedSchedulerEvent
+	updated     persistedSchedulerEvent
+	duplicate   bool
+	busy        bool
+	rateLimited bool
+	notifyOnly  bool
+}
+
+func (s *Service) enqueueAndPersistExtensionEvent(
+	tgt extDeliveryTarget,
+	in DeliverExtensionEventInput,
+	pn extPreparedNotice,
+	now time.Time,
+) (extEnqueueStateResult, error) {
+	rateKey := tgt.pluginID + "\x00" + tgt.sid
 	s.extInbox.mu.Lock()
 	rs := s.extInbox.rates[rateKey]
 	if rs == nil {
@@ -175,45 +186,32 @@ func (s *Service) DeliverExtensionEvent(
 			delete(rs.dedup, key)
 		}
 	}
-	_, duplicate := rs.dedup[evID]
+	_, duplicate := rs.dedup[pn.evID]
 	notifyOnly := strings.EqualFold(in.DeliveryMode, "notify_only")
-	deferComment := strings.EqualFold(pluginID, "ryugi") && evType == "ryugi-comments"
-	if deferComment {
+	if IsArtideckPluginID(tgt.pluginID) && pn.evType == "ryugi-comments" {
 		if !duplicate {
 			if len(rs.dedup) >= maxExtensionDedupEntries {
 				clear(rs.dedup)
 			}
-			rs.dedup[evID] = now.Add(5 * time.Minute)
+			rs.dedup[pn.evID] = now.Add(5 * time.Minute)
 			if !notifyOnly {
-				s.extInbox.bySess[sid] = append(s.extInbox.bySess[sid], ExtensionInboxItem{
-					ID:               "inbox-" + evID,
-					EventID:          evID,
-					PluginID:         pluginID,
-					SessionID:        sid,
-					ProjectRoot:      firstNonEmptyString(workspace, proj.RootPath),
-					ArtifactSlug:     in.Artifact,
-					EventType:        evType,
-					Title:            title,
-					WakeMessage:      body,
-					DeliveryMode:     strings.TrimSpace(in.DeliveryMode),
-					ReceiptToken:     evID,
-					Artifact:         artMeta,
-					RawPayload:       slices.Clone(in.Event),
-					CreatedAtMs:      now.UnixMilli(),
+				s.extInbox.bySess[tgt.sid] = append(s.extInbox.bySess[tgt.sid], ExtensionInboxItem{
+					ID: "inbox-" + pn.evID, EventID: pn.evID, PluginID: tgt.pluginID, SessionID: tgt.sid,
+					ProjectRoot: firstNonEmptyString(tgt.workspace, tgt.proj.RootPath), ArtifactSlug: in.Artifact,
+					EventType: pn.evType, Title: pn.title, WakeMessage: pn.body,
+					DeliveryMode: strings.TrimSpace(in.DeliveryMode), ReceiptToken: pn.evID,
+					Artifact: pn.artMeta, RawPayload: slices.Clone(in.Event), CreatedAtMs: now.UnixMilli(),
 					DeferUntilSubmit: true,
 				})
 			}
 		}
 		s.extInbox.mu.Unlock()
-		return DeliverExtensionEventOutput{
-			Delivered:    true,
-			Deduplicated: duplicate,
-			Queued:       !notifyOnly,
-			Receipt:      evID,
-			SessionID:    sid,
+		return extEnqueueStateResult{
+			earlyOut: &DeliverExtensionEventOutput{Delivered: true, Deduplicated: duplicate, Queued: !notifyOnly, Receipt: pn.evID, SessionID: tgt.sid},
 		}, nil
 	}
-	busy := s.isSessionBusyForQueue(sid, sess)
+
+	busy := s.isSessionBusyForQueue(tgt.sid, tgt.sess)
 	if now.Sub(rs.windowStart) > time.Minute {
 		rs.windowStart = now
 		rs.countInWindow = 0
@@ -223,139 +221,139 @@ func (s *Service) DeliverExtensionEvent(
 		rapid = rs.rapidConsecutive + 1
 	}
 	rateLimited := rs.countInWindow+1 > maxExtensionDeliveriesPerMinute || rapid >= 3
-	record := newPersistedExtensionItem(turnID, notice)
-	if feedback != nil && !notifyOnly {
+	record := newPersistedExtensionItem(pn.turnID, pn.notice)
+	if tgt.feedback != nil && !notifyOnly {
 		record.ExtensionWake = extensionWakeRetry
-		if rateLimited || (sess.Schedulers.Swarm != nil && busy) {
+		if rateLimited || (tgt.sess.Schedulers.Swarm != nil && busy) {
 			record.ExtensionWake = extensionWakeDeferred
 		}
 	}
 
 	var updated, existing persistedSchedulerEvent
-	if !duplicate || feedback != nil {
-		updated, existing, err = s.persistExtensionNotice(sid, record)
+	var err error
+	if !duplicate || tgt.feedback != nil {
+		updated, existing, err = s.persistExtensionNotice(tgt.sid, record)
 	}
 	if err != nil {
 		s.extInbox.mu.Unlock()
-		return DeliverExtensionEventOutput{}, err
+		return extEnqueueStateResult{}, err
 	}
 	if existing.Item != nil {
 		record = existing
 		duplicate = true
 	}
 
-	if feedback != nil && record.ExtensionWake == extensionWakeRetry {
-		wakes := s.extInbox.receiptWakes[sid]
+	if tgt.feedback != nil && record.ExtensionWake == extensionWakeRetry {
+		wakes := s.extInbox.receiptWakes[tgt.sid]
 		if wakes == nil {
 			wakes = make(map[string]bool)
-			s.extInbox.receiptWakes[sid] = wakes
+			s.extInbox.receiptWakes[tgt.sid] = wakes
 		}
 		if accepted, tracked := wakes[record.ID]; tracked {
 			s.extInbox.mu.Unlock()
 			if !accepted {
-				return DeliverExtensionEventOutput{}, errors.New("Ryugi feedback is already being delivered")
+				return extEnqueueStateResult{}, errors.New("Artideck feedback is already being delivered")
 			}
-			return s.finishExtensionReceiptWake(sid, evID, record.ID, duplicate, busy)
+			out, fErr := s.finishExtensionReceiptWake(tgt.sid, pn.evID, record.ID, duplicate, busy)
+			return extEnqueueStateResult{earlyOut: &out}, fErr
 		}
 		wakes[record.ID] = false
 	} else if duplicate {
 		s.extInbox.mu.Unlock()
-		return DeliverExtensionEventOutput{Delivered: true, Deduplicated: true, Receipt: evID, SessionID: sid}, nil
+		return extEnqueueStateResult{
+			earlyOut: &DeliverExtensionEventOutput{Delivered: true, Deduplicated: true, Receipt: pn.evID, SessionID: tgt.sid},
+		}, nil
 	}
 
 	if !duplicate {
 		if len(rs.dedup) >= maxExtensionDedupEntries {
 			clear(rs.dedup)
 		}
-		rs.dedup[evID] = now.Add(5 * time.Minute)
+		rs.dedup[pn.evID] = now.Add(5 * time.Minute)
 		rs.countInWindow++
 		rs.rapidConsecutive = rapid
 		rs.lastAutoWakeAt = now
 	}
-
 	inboxItem := ExtensionInboxItem{
-		ID:           "inbox-" + evID,
-		EventID:      evID,
-		PluginID:     pluginID,
-		SessionID:    sid,
-		ProjectRoot:  firstNonEmptyString(workspace, proj.RootPath),
-		ArtifactSlug: in.Artifact,
-		EventType:    evType,
-		Title:        title,
-		WakeMessage:  body,
-		DeliveryMode: strings.TrimSpace(in.DeliveryMode),
-		ReceiptToken: evID,
-		Artifact:     artMeta,
-		RawPayload:   slices.Clone(in.Event),
-		CreatedAtMs:  now.UnixMilli(),
+		ID: "inbox-" + pn.evID, EventID: pn.evID, PluginID: tgt.pluginID, SessionID: tgt.sid,
+		ProjectRoot: firstNonEmptyString(tgt.workspace, tgt.proj.RootPath), ArtifactSlug: in.Artifact,
+		EventType: pn.evType, Title: pn.title, WakeMessage: pn.body,
+		DeliveryMode: strings.TrimSpace(in.DeliveryMode), ReceiptToken: pn.evID,
+		Artifact: pn.artMeta, RawPayload: slices.Clone(in.Event), CreatedAtMs: now.UnixMilli(),
 	}
-	if feedback == nil && !notifyOnly {
-		s.extInbox.bySess[sid] = append(s.extInbox.bySess[sid], inboxItem)
+	if tgt.feedback == nil && !notifyOnly {
+		s.extInbox.bySess[tgt.sid] = append(s.extInbox.bySess[tgt.sid], inboxItem)
 	}
 	s.extInbox.mu.Unlock()
+	return extEnqueueStateResult{
+		record: record, updated: updated, duplicate: duplicate,
+		busy: busy, rateLimited: rateLimited, notifyOnly: notifyOnly,
+	}, nil
+}
 
-	if updated.Item != nil {
-		s.emitExtensionTimelineItem(sid, updated.TurnID, *updated.Item)
+// DeliverExtensionEvent records an external review/comment event in ExtensionEventInbox,
+// appends a structured notice TurnItem on the timeline, and wakes/queues the target session.
+// If the target session is archived, deleted, or closed, returns SessionClosed=true & Unsubscribe=true
+// so callers such as cmd-comment-watch.cjs exit with code 10 and unsubscribe cleanly.
+func (s *Service) DeliverExtensionEvent(
+	ctx context.Context,
+	pluginName string,
+	in DeliverExtensionEventInput,
+) (DeliverExtensionEventOutput, error) {
+	now := time.Now()
+	tgt, early, err := s.resolveExtensionDeliveryTarget(pluginName, in, now)
+	if err != nil {
+		return DeliverExtensionEventOutput{}, err
 	}
-	if !duplicate {
-		s.emitExtensionTimelineItem(sid, turnID, notice)
+	if early != nil {
+		return *early, nil
+	}
+	pn := s.buildExtensionDeliveryNotice(tgt, in, now)
+	res, err := s.enqueueAndPersistExtensionEvent(tgt, in, pn, now)
+	if err != nil {
+		return DeliverExtensionEventOutput{}, err
+	}
+	if res.earlyOut != nil {
+		return *res.earlyOut, nil
 	}
 
-	if feedback != nil && record.ExtensionWake == extensionWakeRetry {
-		wake := record.Item.ExtensionEvent
+	if res.updated.Item != nil {
+		s.emitExtensionTimelineItem(tgt.sid, res.updated.TurnID, *res.updated.Item)
+	}
+	if !res.duplicate {
+		s.emitExtensionTimelineItem(tgt.sid, pn.turnID, pn.notice)
+	}
+
+	if tgt.feedback != nil && res.record.ExtensionWake == extensionWakeRetry {
+		wake := res.record.Item.ExtensionEvent
 		prompt := formatUntrustedExtensionWakePrompt(wake.PluginID, wake.EventType, wake.Title, wake.Body)
-		if err := s.wakeExtensionSession(ctx, sid, in.DeliveryMode, prompt, busy); err != nil {
+		if err := s.wakeExtensionSession(ctx, tgt.sid, in.DeliveryMode, prompt, res.busy); err != nil {
 			s.extInbox.mu.Lock()
-			delete(s.extInbox.receiptWakes[sid], record.ID)
+			delete(s.extInbox.receiptWakes[tgt.sid], res.record.ID)
 			s.extInbox.mu.Unlock()
 			if errors.Is(err, ErrSessionNotFound) {
-				return DeliverExtensionEventOutput{SessionID: sid, SessionClosed: true, Unsubscribe: true}, nil
+				return DeliverExtensionEventOutput{SessionID: tgt.sid, SessionClosed: true, Unsubscribe: true}, nil
 			}
 			return DeliverExtensionEventOutput{}, err
 		}
-		return s.finishExtensionReceiptWake(sid, evID, record.ID, duplicate, busy)
+		return s.finishExtensionReceiptWake(tgt.sid, pn.evID, res.record.ID, res.duplicate, res.busy)
 	}
 
-	if rateLimited || notifyOnly {
-		return DeliverExtensionEventOutput{
-			Delivered:   true,
-			RateLimited: rateLimited,
-			Receipt:     evID,
-			SessionID:   sid,
-		}, nil
+	if res.rateLimited || res.notifyOnly {
+		return DeliverExtensionEventOutput{Delivered: true, RateLimited: res.rateLimited, Receipt: pn.evID, SessionID: tgt.sid}, nil
 	}
-
-	wrappedPrompt := formatUntrustedExtensionWakePrompt(pluginID, evType, title, body)
-
-	// Swarm busy turns: WakeSession returns nil when Swarm is busy; keep unconsumed in ExtensionEventInbox
-	// so onTurnSettled / BeforeTurnStart delivers it reliably without dropping user feedback!
-	if sess.Schedulers.Swarm != nil && busy {
-		return DeliverExtensionEventOutput{
-			Delivered: true,
-			Queued:    true,
-			Receipt:   evID,
-			SessionID: sid,
-		}, nil
+	wrappedPrompt := formatUntrustedExtensionWakePrompt(tgt.pluginID, pn.evType, pn.title, pn.body)
+	if tgt.sess.Schedulers.Swarm != nil && res.busy {
+		return DeliverExtensionEventOutput{Delivered: true, Queued: true, Receipt: pn.evID, SessionID: tgt.sid}, nil
 	}
-
-	s.markExtensionInboxConsumed(sid, evID, now.UnixMilli())
-
-	if err := s.wakeExtensionSession(ctx, sid, in.DeliveryMode, wrappedPrompt, busy); err != nil {
+	s.markExtensionInboxConsumed(tgt.sid, pn.evID, now.UnixMilli())
+	if err := s.wakeExtensionSession(ctx, tgt.sid, in.DeliveryMode, wrappedPrompt, res.busy); err != nil {
 		if errors.Is(err, ErrSessionNotFound) {
-			return DeliverExtensionEventOutput{
-				SessionID:     sid,
-				SessionClosed: true,
-				Unsubscribe:   true,
-			}, nil
+			return DeliverExtensionEventOutput{SessionID: tgt.sid, SessionClosed: true, Unsubscribe: true}, nil
 		}
 		return DeliverExtensionEventOutput{}, err
 	}
-	return DeliverExtensionEventOutput{
-		Delivered: true,
-		Queued:    busy,
-		Receipt:   evID,
-		SessionID: sid,
-	}, nil
+	return DeliverExtensionEventOutput{Delivered: true, Queued: res.busy, Receipt: pn.evID, SessionID: tgt.sid}, nil
 }
 
 func (s *Service) wakeExtensionSession(ctx context.Context, sessionID, mode, prompt string, busy bool) error {
@@ -536,10 +534,11 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in NotifyArtifactIn
 	if projRoot == "" {
 		projRoot = firstNonEmptyString(sess.WorktreePath, proj.RootPath)
 	}
+	in.PluginID = CanonicalArtideckPluginID(in.PluginID)
 	if root := extensionWorkspace(sess, proj, projRoot); root != "" {
 		projRoot = root
-	} else if in.PluginID == "ryugi" {
-		return NotifyArtifactOutput{}, errors.New("Ryugi artifact workspace does not belong to the target session")
+	} else if IsArtideckPluginID(in.PluginID) {
+		return NotifyArtifactOutput{}, errors.New("Artideck artifact workspace does not belong to the target session")
 	} else {
 		projRoot = proj.RootPath
 	}
@@ -548,8 +547,12 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in NotifyArtifactIn
 	if card.PluginID == "" {
 		card.PluginID = in.PluginID
 	}
+	card.PluginID = CanonicalArtideckPluginID(card.PluginID)
+	if IsArtideckPluginID(card.PluginID) && (strings.TrimSpace(card.PluginName) == "" || strings.EqualFold(strings.TrimSpace(card.PluginName), "ryugi")) {
+		card.PluginName = "Artideck"
+	}
 	if card.Kind == "" || card.Slug == "" {
-		inferredKind, inferredSlug := discoverNewestRyugiArtifact(projRoot)
+		inferredKind, inferredSlug := discoverNewestArtideckArtifact(projRoot)
 		if card.Kind == "" {
 			card.Kind = inferredKind
 		}
@@ -566,13 +569,13 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in NotifyArtifactIn
 	if card.ID == "" {
 		card.ID = fmt.Sprintf("art-%s-%s-%s", card.PluginID, card.Kind, card.Slug)
 	}
-	if card.PluginID == "ryugi" && card.OpaqueID == "" {
-		card.OpaqueID = readRyugiArtifactOpaqueID(projRoot, card.Kind+"/"+card.Slug)
+	if IsArtideckPluginID(card.PluginID) && card.OpaqueID == "" {
+		card.OpaqueID = readArtideckArtifactOpaqueID(projRoot, card.Kind+"/"+card.Slug)
 	}
-	if card.PluginID == "ryugi" && card.Kind == "document" &&
+	if IsArtideckPluginID(card.PluginID) && card.Kind == "document" &&
 		(card.Title == "" || card.Title == card.Slug || card.Title == card.Kind+" / "+card.Slug || card.Title == card.Kind+"/"+card.Slug ||
 			(card.OpaqueID != "" && (card.Title == card.OpaqueID || card.Title == card.Kind+" / "+card.OpaqueID || card.Title == card.Kind+"/"+card.OpaqueID))) {
-		if docTitle := readRyugiDocumentTitle(projRoot, card.Kind+"/"+card.Slug); docTitle != "" {
+		if docTitle := readArtideckDocumentTitle(projRoot, card.Kind+"/"+card.Slug); docTitle != "" {
 			card.Title = docTitle
 		}
 	}
@@ -645,8 +648,14 @@ func (s *Service) SessionExtensionArtifactRefs(sessionID, pluginID string) []str
 			continue
 		}
 		card := rec.Item.ArtifactCard
-		if pid != "" && !strings.EqualFold(strings.TrimSpace(card.PluginID), pid) {
-			continue
+		if pid != "" {
+			if IsArtideckPluginID(pid) {
+				if !IsArtideckPluginID(card.PluginID) {
+					continue
+				}
+			} else if !strings.EqualFold(strings.TrimSpace(card.PluginID), pid) {
+				continue
+			}
 		}
 		kind := strings.TrimSpace(card.Kind)
 		slug := strings.TrimSpace(card.Slug)
@@ -720,7 +729,7 @@ func splitArtifactRef(raw string) (kind string, slug string) {
 	return "document", s
 }
 
-func discoverNewestRyugiArtifact(projectRoot string) (kind string, slug string) {
+func discoverNewestArtideckArtifact(projectRoot string) (kind string, slug string) {
 	artRoot := filepath.Join(projectRoot, ".ryugi", "artifacts")
 	var bestMod time.Time
 	for _, k := range []string{"artboard", "document", "whiteboard", "html", "slides", "verify", "storyboard"} {

@@ -677,19 +677,23 @@ func antigravityModelsEqual(a, b []ModelOption) bool {
 	return true
 }
 
-func (s *Service) ensureAntigravitySession(
-	ctx context.Context,
-	client *agyACPClient,
-	sess Session,
-	proj Project,
-	wantModel string,
-	wantEffort string,
-	wantRuntimeMode string,
-	mcpEndpoint string,
-	mcpToken string,
-	toolsSig string,
-	requireOriginal bool,
-) (threadID, resolvedModel, resolvedEffort string, err error) {
+type antigravitySessionSetupParams struct {
+	client          *agyACPClient
+	sess            Session
+	proj            Project
+	wantModel       string
+	wantEffort      string
+	wantRuntimeMode string
+	mcpEndpoint     string
+	mcpToken        string
+	toolsSig        string
+	requireOriginal bool
+}
+
+func (s *Service) ensureAntigravitySession(ctx context.Context, p antigravitySessionSetupParams) (threadID, resolvedModel, resolvedEffort string, err error) {
+	client, sess, proj := p.client, p.sess, p.proj
+	wantModel, wantEffort, wantRuntimeMode := p.wantModel, p.wantEffort, p.wantRuntimeMode
+	mcpEndpoint, mcpToken, toolsSig, requireOriginal := p.mcpEndpoint, p.mcpToken, p.toolsSig, p.requireOriginal
 	meta := buildAntigravitySessionMeta(client.initRes, client.runtimeVersion, sess, s.stateDir, proj.RootPath)
 	threadID = sess.NativeThreadIDForEngine(EngineAntigravity)
 	if requireOriginal && threadID == "" {

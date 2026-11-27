@@ -217,6 +217,17 @@ func ProjectIndexForWire(snap IndexSnapshot) IndexSnapshot {
 	return out
 }
 
+// IndexDeltaHasChanges reports whether delta modifies any projects, profiles,
+// or sessions rather than merely advancing revision metadata.
+func IndexDeltaHasChanges(d IndexDelta) bool {
+	return d.ProjectsReplaced ||
+		d.ProfilesReplaced ||
+		len(d.UpsertedSessions) > 0 ||
+		len(d.RemovedSessionIDs) > 0 ||
+		len(d.UpsertedArchivedSessions) > 0 ||
+		len(d.RemovedArchivedSessionIDs) > 0
+}
+
 // ComputeIndexDelta diffs two wire-projected IndexSnapshots and reports whether
 // any wire-visible field changed between prev and next.
 func ComputeIndexDelta(prev, next IndexSnapshot) (IndexDelta, bool) {

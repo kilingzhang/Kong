@@ -482,7 +482,7 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 			ts.mu.Unlock()
 		}
 		if created {
-			s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+			s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 		}
 	}
 

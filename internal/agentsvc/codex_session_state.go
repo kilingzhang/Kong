@@ -211,6 +211,11 @@ func (s *Service) sessionTurnDiff(sessionID string) string {
 	return s.turnRT.turnDiffBySession[sessionID]
 }
 
+// TurnDiffForSession returns the latest recorded cumulative diff for sessionID.
+func (s *Service) TurnDiffForSession(sessionID string) string {
+	return s.sessionTurnDiff(sessionID)
+}
+
 func (s *Service) clearSessionTurnDiff(sessionID string) {
 	s.turnRT.runtimeMu.Lock()
 	delete(s.turnRT.turnDiffBySession, sessionID)
@@ -363,6 +368,11 @@ func (s *Service) sessionWarnings(sessionID string) []string {
 	return append([]string(nil), src...)
 }
 
+// WarningsForSession returns a copy of active non-dismissed session warnings.
+func (s *Service) WarningsForSession(sessionID string) []string {
+	return s.sessionWarnings(sessionID)
+}
+
 func (s *Service) clearSessionWarnings(sessionID string) {
 	s.turnRT.runtimeMu.Lock()
 	delete(s.turnRT.warningsBySession, sessionID)
@@ -391,6 +401,11 @@ func (s *Service) sessionModelReroute(sessionID string) string {
 	s.turnRT.runtimeMu.Lock()
 	defer s.turnRT.runtimeMu.Unlock()
 	return s.turnRT.modelRerouteBySession[sessionID]
+}
+
+// ModelRerouteForSession returns any active model reroute description for sessionID.
+func (s *Service) ModelRerouteForSession(sessionID string) string {
+	return s.sessionModelReroute(sessionID)
 }
 
 func (s *Service) clearSessionExtraRuntime(sessionID string) {

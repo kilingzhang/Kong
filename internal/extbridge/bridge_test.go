@@ -17,7 +17,7 @@ func TestCloseServerPluginKeepsOtherHosts(t *testing.T) {
 	open := func(serverID string) string {
 		t.Helper()
 		rawURL, err := bridge.EnsureOriginURL(func(string) *kongd.Client { return nil },
-			serverID, kongd.PluginIssueViewTicketInput{PluginID: "ryugi", ProjectRoot: "/project", RouteKind: "hub", Subpath: "/document/test"}, kongd.PluginIssueViewTicketOutput{Ticket: "test-ticket"})
+			serverID, kongd.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: "/project", RouteKind: "hub", Subpath: "/document/test"}, kongd.PluginIssueViewTicketOutput{Ticket: "test-ticket"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -30,7 +30,7 @@ func TestCloseServerPluginKeepsOtherHosts(t *testing.T) {
 	local := open("local")
 	remote := open("remote-host")
 
-	bridge.CloseServerPlugin("local", "ryugi")
+	bridge.CloseServerPlugin("local", "artideck")
 	if conn, err := net.DialTimeout("tcp", local, time.Second); err == nil {
 		conn.Close()
 		t.Fatal("local extension origin is still listening")

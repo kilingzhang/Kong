@@ -8,6 +8,17 @@ import (
 	"time"
 )
 
+// NewProviderTurnID allocates a globally unique turn ID for providers whose
+// native turn IDs are weak or synthesized per process (Claude, Pi, ACP), so
+// reopening an idle session or restarting kongd never collides with prior turns.
+func NewProviderTurnID(prefix string) string {
+	p := strings.TrimSpace(prefix)
+	if p == "" {
+		p = "turn"
+	}
+	return newID(p)
+}
+
 // RawPromptUsage holds token fields from ACP/Antigravity prompt results prior to normalization.
 type RawPromptUsage struct {
 	InputTokens       int64

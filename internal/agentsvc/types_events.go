@@ -175,10 +175,11 @@ type SteerQueuedTurnResult struct {
 // KnownTurnFingerprint summarizes one cached turn held by a client so
 // agent.session.attach can omit unchanged historical turns on re-hydration.
 type KnownTurnFingerprint struct {
-	TurnID       string `json:"turn_id"`
-	Status       string `json:"status"`
-	ItemCount    int    `json:"item_count"`
-	OmittedItems int    `json:"omitted_items,omitempty"`
+	TurnID         string `json:"turn_id"`
+	Status         string `json:"status"`
+	ItemCount      int    `json:"item_count"`
+	OmittedItems   int    `json:"omitted_items,omitempty"`
+	OverlayVersion *int64 `json:"overlay_version,omitempty"`
 }
 
 // SupplementalHistoryItem is a durable extension item with its original turn,
@@ -504,4 +505,22 @@ func CloneTokenUsage(u *TokenUsageSnapshot) *TokenUsageSnapshot {
 		cp.ModelContextWindow = &v
 	}
 	return &cp
+}
+
+// ArtideckPluginID is the canonical extension ID for Artideck.
+const ArtideckPluginID = "artideck"
+
+// IsArtideckPluginID reports whether id identifies Artideck or its legacy Ryugi ID.
+func IsArtideckPluginID(id string) bool {
+	norm := strings.ToLower(strings.TrimSpace(id))
+	return norm == ArtideckPluginID || norm == "ryugi"
+}
+
+// CanonicalArtideckPluginID normalizes legacy Ryugi plugin IDs to ArtideckPluginID.
+func CanonicalArtideckPluginID(id string) string {
+	trimmed := strings.TrimSpace(id)
+	if IsArtideckPluginID(trimmed) {
+		return ArtideckPluginID
+	}
+	return trimmed
 }

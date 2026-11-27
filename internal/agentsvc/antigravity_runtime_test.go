@@ -2298,15 +2298,15 @@ func TestBuildAntigravityPromptBlocks_MediaParity(t *testing.T) {
 	caps145.AgentCapabilities.PromptCapabilities.EmbeddedContext = true
 
 	// 1. Supported image/png becomes native image block; gif & svg fall back to text path.
-	blocks, err := buildAntigravityPromptBlocks(
-		"inspect media",
-		[]MediaInput{
+	blocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
+		prompt: "inspect media",
+		media: []MediaInput{
 			{Kind: MediaKindLocalImage, Path: pngPath},
 			{Kind: MediaKindLocalImage, Path: gifPath},
 			{Kind: MediaKindLocalImage, Path: svgPath},
 		},
-		nil, nil, caps145, "1.4.5", "gemini-3.8-flash", "Gemini 3.8 Flash",
-	)
+		caps: caps145, runtimeVer: "1.4.5", modelID: "gemini-3.8-flash", modelDisplayName: "Gemini 3.8 Flash",
+	})
 	if err != nil {
 		t.Fatalf("buildAntigravityPromptBlocks images: %v", err)
 	}
@@ -2320,11 +2320,10 @@ func TestBuildAntigravityPromptBlocks_MediaParity(t *testing.T) {
 
 	// 2. MP4 video becomes resource_link ONLY on 1.4.5 + Gemini model (non-Windows).
 	if runtime.GOOS != "windows" {
-		vBlocks, err := buildAntigravityPromptBlocks(
-			"watch clip",
-			[]MediaInput{{Kind: MediaKindFile, Path: mp4Path}},
-			nil, nil, caps145, "1.4.5", "agy-opaque", "Gemini Pro",
-		)
+		vBlocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
+			prompt: "watch clip", media: []MediaInput{{Kind: MediaKindFile, Path: mp4Path}},
+			caps: caps145, runtimeVer: "1.4.5", modelID: "agy-opaque", modelDisplayName: "Gemini Pro",
+		})
 		if err != nil {
 			t.Fatalf("buildAntigravityPromptBlocks video 1.4.5 gemini: %v", err)
 		}
@@ -2334,11 +2333,10 @@ func TestBuildAntigravityPromptBlocks_MediaParity(t *testing.T) {
 	}
 
 	// 3. Non-Gemini model or non-1.4.5 runtime falls back to text path for MP4.
-	vClaude, err := buildAntigravityPromptBlocks(
-		"watch clip",
-		[]MediaInput{{Kind: MediaKindFile, Path: mp4Path}},
-		nil, nil, caps145, "1.4.5", "claude-opus-5-5", "Claude Opus 5.5",
-	)
+	vClaude, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
+		prompt: "watch clip", media: []MediaInput{{Kind: MediaKindFile, Path: mp4Path}},
+		caps: caps145, runtimeVer: "1.4.5", modelID: "claude-opus-5-5", modelDisplayName: "Claude Opus 5.5",
+	})
 	if err != nil {
 		t.Fatalf("buildAntigravityPromptBlocks video claude: %v", err)
 	}
@@ -2347,11 +2345,10 @@ func TestBuildAntigravityPromptBlocks_MediaParity(t *testing.T) {
 	}
 	caps151 := caps145
 	caps151.AgentInfo.Version = "1.5.1"
-	v151, err := buildAntigravityPromptBlocks(
-		"watch clip",
-		[]MediaInput{{Kind: MediaKindFile, Path: mp4Path}},
-		nil, nil, caps151, "1.5.1", "gemini-3.8-flash", "Gemini 3.8 Flash",
-	)
+	v151, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
+		prompt: "watch clip", media: []MediaInput{{Kind: MediaKindFile, Path: mp4Path}},
+		caps: caps151, runtimeVer: "1.5.1", modelID: "gemini-3.8-flash", modelDisplayName: "Gemini 3.8 Flash",
+	})
 	if err != nil {
 		t.Fatalf("buildAntigravityPromptBlocks video 1.5.1: %v", err)
 	}
@@ -4492,8 +4489,16 @@ func TestAntigravityParityFixesWatchdogModeAndSubagentCorrelation(t *testing.T) 
 		{ToolCallID: "call_sub_B", ConversationID: "conv-b-1", Role: "Auditor", Prompt: "B1"},
 	}
 	used := make(map[string]bool)
-	svcMem.enrichAntigravitySubagentItem(sessMem.ID, "thread-parent", "turn-1", time.Now().UnixMilli(), "completed", &itemA, launches, used)
-	svcMem.enrichAntigravitySubagentItem(sessMem.ID, "thread-parent", "turn-1", time.Now().UnixMilli(), "completed", &itemB, launches, used)
+	svcMem.enrichAntigravitySubagentItem(antigravitySubagentEnrichInput{
+		sessionID: sessMem.ID, threadID: "thread-parent", turnID: "turn-1",
+		turnStartedAtMs: time.Now().UnixMilli(), terminalStatus: "completed",
+		item: &itemA, launches: launches, used: used,
+	})
+	svcMem.enrichAntigravitySubagentItem(antigravitySubagentEnrichInput{
+		sessionID: sessMem.ID, threadID: "thread-parent", turnID: "turn-1",
+		turnStartedAtMs: time.Now().UnixMilli(), terminalStatus: "completed",
+		item: &itemB, launches: launches, used: used,
+	})
 	if len(itemA.Subagents) != 2 || itemA.Subagents[0].ThreadID != "conv-a-1" || itemA.Subagents[1].ThreadID != "conv-a-2" {
 		t.Fatalf("expected itemA to expand and match conv-a-1 + conv-a-2, got %+v", itemA.Subagents)
 	}

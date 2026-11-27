@@ -229,7 +229,9 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 	if decisionToClaude.Kind != TransitionCreateWithHandoff || decisionToClaude.ResumeNativeThreadID != "" {
 		t.Fatalf("expected fresh create_with_handoff to Claude, got %+v", decisionToClaude)
 	}
-	hbToClaude := svc.buildWarmOrFallbackHandoffForSwitch(context.Background(), sess, proj, workspace, "Continue on Claude", TurnOptions{}, decisionToClaude)
+	hbToClaude := svc.buildWarmOrFallbackHandoffForSwitch(context.Background(), switchHandoffInput{
+		sess: sess, proj: proj, cwd: workspace, userPrompt: "Continue on Claude", decision: decisionToClaude,
+	})
 	if hbToClaude.Kind != "user_switch" {
 		t.Fatalf("handoff kind = %q, want user_switch", hbToClaude.Kind)
 	}
@@ -269,7 +271,9 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 	if decisionBackAgy.Kind != TransitionCreateWithHandoff || decisionBackAgy.ResumeNativeThreadID != "agy-thr-1" {
 		t.Fatalf("expected return to Antigravity with ResumeNativeThreadID=agy-thr-1, got %+v", decisionBackAgy)
 	}
-	hbBackAgy := svc.buildWarmOrFallbackHandoffForSwitch(context.Background(), sess, proj, workspace, "Review auth.go", TurnOptions{}, decisionBackAgy)
+	hbBackAgy := svc.buildWarmOrFallbackHandoffForSwitch(context.Background(), switchHandoffInput{
+		sess: sess, proj: proj, cwd: workspace, userPrompt: "Review auth.go", decision: decisionBackAgy,
+	})
 	if !strings.Contains(hbBackAgy.Instruction, "delta_since_target_last_seen") {
 		t.Fatalf("expected delta_since_target_last_seen when returning to Antigravity, got:\n%s", hbBackAgy.Instruction)
 	}

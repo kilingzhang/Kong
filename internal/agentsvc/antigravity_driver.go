@@ -475,7 +475,9 @@ func (s *antigravityProviderSession) StartTurn(ctx context.Context, req Provider
 	if prefix := strings.TrimSpace(req.PromptPrefix); prefix != "" {
 		agyPrompt = prefix + "\n\n" + agyPrompt
 	}
-	updatedSess, turnID, err := s.svc.startAntigravityTurn(ctx, sess, proj, agyPrompt, turnOpts, mcpURL, mcpTok, toolsSig)
+	updatedSess, turnID, err := s.svc.startAntigravityTurn(ctx, antigravityTurnStartRequest{
+		sess: sess, proj: proj, prompt: agyPrompt, opts: turnOpts, mcpEndpoint: mcpURL, mcpToken: mcpTok, toolsSig: toolsSig,
+	})
 	if err != nil {
 		return "", err
 	}

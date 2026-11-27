@@ -318,6 +318,284 @@ func (s *Service) scanOpenCodeRoot(
 	return src
 }
 
+type openCodeTableSpec struct {
+	name string
+	info sqliteTableInfo
+}
+
+type openCodeCollectedRow struct {
+	rec    *UsageRecord
+	seq    int64
+	hasSeq bool
+}
+
+type openCodeTableScanParams struct {
+	dbPath            string
+	mainStat          string
+	walStat           string
+	sinceMs           int64
+	retentionCutoffMs int64
+	forks             map[string]openCodeForkRule
+}
+
+func buildOpenCodeForkRules(db *sqliteRO, smTbl sqliteTableInfo) map[string]openCodeForkRule {
+	forks := make(map[string]openCodeForkRule)
+	sv2Tbl, hasSV2 := db.table("session_v2")
+	if !hasSV2 {
+		return forks
+	}
+	seqCol, hasSeqCol := smTbl.colIndex["seq"]
+	smIDCol, hasSMIDCol := smTbl.colIndex["id"]
+	smSidCol, hasSMSidCol := smTbl.colIndex["session_id"]
+	sv2IDCol, ok1 := sv2Tbl.colIndex["id"]
+	sv2ParentCol, ok2 := sv2Tbl.colIndex["fork_session_id"]
+	sv2CreatedCol, ok3 := sv2Tbl.colIndex["time_created"]
+	sv2BoundaryCol, ok4 := sv2Tbl.colIndex["fork_boundary"]
+	if !(hasSeqCol && hasSMIDCol && hasSMSidCol && ok1 && ok2 && ok3 && ok4) {
+		return forks
+	}
+	type rawFork struct {
+		id      string
+		parent  string
+		created int64
+		bType   string
+		msgID   string
+	}
+	var rawForks []*rawFork
+	neededParents := make(map[string]bool)
+	neededMsgIDs := make(map[string]bool)
+	maxSV2Col := max(max(sv2IDCol, sv2ParentCol), max(sv2CreatedCol, sv2BoundaryCol))
+	_ = db.scanTableCols(sv2Tbl.rootPage, maxSV2Col, sv2Tbl.rowidAliasCol, func(_ int64, cols []sqliteValue) error {
+		parent, okP := safeTextCol(cols, sv2ParentCol)
+		if !okP || parent == "" {
+			return nil
+		}
+		id, okI := safeTextCol(cols, sv2IDCol)
+		created, okC := safeIntCol(cols, sv2CreatedCol)
+		bStr, okB := safeTextCol(cols, sv2BoundaryCol)
+		if !okI || !okC || !okB || id == "" {
+			return nil
+		}
+		var bObj struct {
+			Type      string `json:"type"`
+			MessageID string `json:"messageID"`
+		}
+		if json.Unmarshal([]byte(bStr), &bObj) != nil || bObj.MessageID == "" {
+			return nil
+		}
+		if bObj.Type != "through" && bObj.Type != "before" {
+			return nil
+		}
+		rawForks = append(rawForks, &rawFork{id: id, parent: parent, created: created, bType: bObj.Type, msgID: bObj.MessageID})
+		neededParents[parent] = true
+		neededMsgIDs[bObj.MessageID] = true
+		return nil
+	})
+	if len(rawForks) == 0 {
+		return forks
+	}
+	parentSeqs := make(map[string][]int64)
+	boundarySeqByKey := make(map[string]int64)
+	maxSMForkCol := max(max(smIDCol, smSidCol), seqCol)
+	_ = db.scanTableCols(smTbl.rootPage, maxSMForkCol, smTbl.rowidAliasCol, func(_ int64, cols []sqliteValue) error {
+		sid, _ := safeTextCol(cols, smSidCol)
+		if !neededParents[sid] {
+			return nil
+		}
+		seq, okSeq := safeIntCol(cols, seqCol)
+		if !okSeq {
+			return nil
+		}
+		parentSeqs[sid] = append(parentSeqs[sid], seq)
+		mid, _ := safeTextCol(cols, smIDCol)
+		if neededMsgIDs[mid] {
+			boundarySeqByKey[sid+"\x00"+mid] = seq
+		}
+		return nil
+	})
+	for _, rf := range rawForks {
+		bSeq, okB := boundarySeqByKey[rf.parent+"\x00"+rf.msgID]
+		if !okB {
+			continue
+		}
+		var best int64
+		hasBest := false
+		for _, sq := range parentSeqs[rf.parent] {
+			okCmp := sq <= bSeq
+			if rf.bType == "before" {
+				okCmp = sq < bSeq
+			}
+			if okCmp && (!hasBest || sq > best) {
+				best = sq
+				hasBest = true
+			}
+		}
+		if hasBest {
+			forks[rf.id] = openCodeForkRule{Parent: rf.parent, LastCopiedSeq: best, Created: rf.created}
+		}
+	}
+	return forks
+}
+
+func resolveOpenCodeForkOriginal(forks map[string]openCodeForkRule, sessionID string, seq, created int64) string {
+	visited := make(map[string]bool)
+	cur := sessionID
+	for {
+		f, ok := forks[cur]
+		if !ok || seq > f.LastCopiedSeq || created >= f.Created || visited[cur] {
+			break
+		}
+		visited[cur] = true
+		cur = f.Parent
+	}
+	return fmt.Sprintf("%s:%d", cur, seq)
+}
+
+func (s *Service) scanOpenCodeTableRows(db *sqliteRO, tbl openCodeTableSpec, p openCodeTableScanParams) ([]openCodeCollectedRow, error) {
+	ci := tbl.info.colIndex
+	idCol, hasID := ci["id"]
+	sidCol, hasSID := ci["session_id"]
+	dataCol, hasData := ci["data"]
+	if !hasData {
+		return nil, nil
+	}
+	createdCol, hasCreated := ci["time_created"]
+	updatedCol, hasUpdated := ci["time_updated"]
+	typeCol, hasType := ci["type"]
+	seqCol, hasSeq := ci["seq"]
+
+	prefixMaxCol := -1
+	considerPrefix := func(col int, ok bool) {
+		if ok && col < dataCol && col > prefixMaxCol {
+			prefixMaxCol = col
+		}
+	}
+	considerPrefix(idCol, hasID)
+	considerPrefix(sidCol, hasSID)
+	considerPrefix(createdCol, hasCreated)
+	considerPrefix(updatedCol, hasUpdated)
+	if tbl.name == "session_message" {
+		considerPrefix(typeCol, hasType)
+	}
+	fullMaxCol := max(dataCol, prefixMaxCol)
+	for _, col := range []struct {
+		c  int
+		ok bool
+	}{{seqCol, tbl.name == "session_message" && len(p.forks) > 0 && hasSeq}, {idCol, hasID}, {sidCol, hasSID}, {createdCol, hasCreated}, {updatedCol, hasUpdated}} {
+		if col.ok && col.c > fullMaxCol {
+			fullMaxCol = col.c
+		}
+	}
+
+	version := p.mainStat
+	if !hasUpdated {
+		version = p.mainStat + "/" + p.walStat
+	}
+	cacheKey := p.dbPath + "\x00" + tbl.name
+	s.mu.Lock()
+	if s.caches.openCodeRowCache == nil {
+		s.caches.openCodeRowCache = make(map[string]*openCodeTableRowCache)
+	}
+	prevTable := s.caches.openCodeRowCache[cacheKey]
+	s.mu.Unlock()
+
+	var reusable map[int64]openCodeRowCacheEntry
+	if prevTable != nil && prevTable.Version == version {
+		reusable = prevTable.Rows
+	}
+	nextRows := make(map[int64]openCodeRowCacheEntry)
+	var tableRows []openCodeCollectedRow
+
+	err := db.scanTableFiltered(
+		tbl.info.rootPage,
+		prefixMaxCol,
+		fullMaxCol,
+		tbl.info.rowidAliasCol,
+		func(rowID int64, prefix []sqliteValue, serialSizes []int) bool {
+			if tbl.name == "session_message" && hasType && typeCol < len(prefix) {
+				if tp, _ := prefix[typeCol].textVal(); tp != "assistant" && tp != "compaction" {
+					return false
+				}
+			}
+			if p.sinceMs > 0 && hasCreated && createdCol < len(prefix) {
+				if cr, ok := prefix[createdCol].int64Val(); ok && cr < p.sinceMs {
+					return false
+				}
+			}
+			if reusable != nil && dataCol < len(serialSizes) {
+				if hit, ok := reusable[rowID]; ok {
+					updOK := !hasUpdated || (updatedCol < len(prefix) && func() bool {
+						u, okU := prefix[updatedCol].int64Val()
+						return okU && hit.HasUpd && hit.Updated == u
+					}())
+					if updOK && hit.DataSize == serialSizes[dataCol] && (tbl.name != "session_message" || len(p.forks) == 0 || hit.Record == nil) {
+						nextRows[rowID] = hit
+						if hit.Record != nil {
+							tableRows = append(tableRows, openCodeCollectedRow{rec: hit.Record})
+						}
+						return false
+					}
+				}
+			}
+			return true
+		},
+		func(rowID int64, cols []sqliteValue) error {
+			if tbl.name == "session_message" && hasType {
+				if tp, _ := safeTextCol(cols, typeCol); tp != "assistant" && tp != "compaction" {
+					return nil
+				}
+			}
+			var created, upd int64
+			var hasU bool
+			if hasCreated {
+				created, _ = safeIntCol(cols, createdCol)
+				if p.sinceMs > 0 && created > 0 && created < p.sinceMs {
+					return nil
+				}
+			}
+			if hasUpdated {
+				upd, hasU = safeIntCol(cols, updatedCol)
+			}
+			dataBytes, okData := safeBlobOrTextCol(cols, dataCol)
+			var rec *UsageRecord
+			if okData && len(dataBytes) > 0 {
+				id, _ := safeTextCol(cols, idCol)
+				sid, _ := safeTextCol(cols, sidCol)
+				rec = parseOpenCodeMessageWithFallback(dataBytes, openCodeMessageFallback{
+					ID: id, SessionID: sid, TimestampMs: created, HasTimestamp: created > 0, AllowMissingRole: true,
+				})
+			}
+			nextRows[rowID] = openCodeRowCacheEntry{
+				Updated: upd, HasUpd: hasU, DataSize: len(dataBytes), Created: created, Record: rec,
+			}
+			if rec != nil {
+				var seq int64
+				var okSeq bool
+				if tbl.name == "session_message" && len(p.forks) > 0 && hasSeq {
+					seq, okSeq = safeIntCol(cols, seqCol)
+				}
+				tableRows = append(tableRows, openCodeCollectedRow{rec: rec, seq: seq, hasSeq: okSeq})
+			}
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	for rid, entry := range reusable {
+		if _, exists := nextRows[rid]; exists {
+			continue
+		}
+		if entry.Created > 0 && (p.sinceMs == 0 || entry.Created < p.sinceMs) && (p.retentionCutoffMs <= 0 || entry.Created >= p.retentionCutoffMs) {
+			nextRows[rid] = entry
+		}
+	}
+	s.mu.Lock()
+	s.caches.openCodeRowCache[cacheKey] = &openCodeTableRowCache{Version: version, Rows: nextRows}
+	s.mu.Unlock()
+	return tableRows, nil
+}
+
 func (s *Service) readOpenCodeDB(
 	ctx context.Context,
 	dbPath string,
@@ -339,325 +617,38 @@ func (s *Service) readOpenCodeDB(
 		return nil, fmt.Errorf("missing message/session_message tables in %s", filepath.Base(dbPath))
 	}
 
-	// Build fork dedupe rules when session_v2 + session_message(seq) are present.
 	forks := make(map[string]openCodeForkRule)
-	if sv2Tbl, hasSV2 := db.table("session_v2"); hasSV2 && hasSM {
-		seqCol, hasSeqCol := smTbl.colIndex["seq"]
-		smIDCol, hasSMIDCol := smTbl.colIndex["id"]
-		smSidCol, hasSMSidCol := smTbl.colIndex["session_id"]
-		sv2IDCol, ok1 := sv2Tbl.colIndex["id"]
-		sv2ParentCol, ok2 := sv2Tbl.colIndex["fork_session_id"]
-		sv2CreatedCol, ok3 := sv2Tbl.colIndex["time_created"]
-		sv2BoundaryCol, ok4 := sv2Tbl.colIndex["fork_boundary"]
-		if hasSeqCol && hasSMIDCol && hasSMSidCol && ok1 && ok2 && ok3 && ok4 {
-			type rawFork struct {
-				id       string
-				parent   string
-				created  int64
-				bType    string
-				msgID    string
-				hasMatch bool
-				bSeq     int64
-				maxSeq   int64
-				hasMax   bool
-			}
-			rawForks := make([]*rawFork, 0)
-			neededParents := make(map[string]bool)
-			neededMsgIDs := make(map[string]bool)
-			maxSV2Col := max(max(sv2IDCol, sv2ParentCol), max(sv2CreatedCol, sv2BoundaryCol))
-			_ = db.scanTableCols(sv2Tbl.rootPage, maxSV2Col, sv2Tbl.rowidAliasCol, func(_ int64, cols []sqliteValue) error {
-				parent, okP := safeTextCol(cols, sv2ParentCol)
-				if !okP || parent == "" {
-					return nil
-				}
-				id, okI := safeTextCol(cols, sv2IDCol)
-				created, okC := safeIntCol(cols, sv2CreatedCol)
-				bStr, okB := safeTextCol(cols, sv2BoundaryCol)
-				if !okI || !okC || !okB || id == "" {
-					return nil
-				}
-				var bObj struct {
-					Type      string `json:"type"`
-					MessageID string `json:"messageID"`
-				}
-				if json.Unmarshal([]byte(bStr), &bObj) != nil || bObj.MessageID == "" {
-					return nil
-				}
-				if bObj.Type != "through" && bObj.Type != "before" {
-					return nil
-				}
-				rf := &rawFork{id: id, parent: parent, created: created, bType: bObj.Type, msgID: bObj.MessageID}
-				rawForks = append(rawForks, rf)
-				neededParents[parent] = true
-				neededMsgIDs[bObj.MessageID] = true
-				return nil
-			})
-			if len(rawForks) > 0 {
-				parentSeqs := make(map[string][]int64)
-				boundarySeqByKey := make(map[string]int64)
-				// Only scan seq when session_message matches a needed parent; skip data column if seq precedes data, else read up to seq.
-				maxSMForkCol := max(max(smIDCol, smSidCol), seqCol)
-				_ = db.scanTableCols(smTbl.rootPage, maxSMForkCol, smTbl.rowidAliasCol, func(_ int64, cols []sqliteValue) error {
-					sid, _ := safeTextCol(cols, smSidCol)
-					if !neededParents[sid] {
-						return nil
-					}
-					seq, okSeq := safeIntCol(cols, seqCol)
-					if !okSeq {
-						return nil
-					}
-					parentSeqs[sid] = append(parentSeqs[sid], seq)
-					mid, _ := safeTextCol(cols, smIDCol)
-					if neededMsgIDs[mid] {
-						boundarySeqByKey[sid+"\x00"+mid] = seq
-					}
-					return nil
-				})
-				for _, rf := range rawForks {
-					bSeq, okB := boundarySeqByKey[rf.parent+"\x00"+rf.msgID]
-					if !okB {
-						continue
-					}
-					var best int64
-					hasBest := false
-					for _, sq := range parentSeqs[rf.parent] {
-						okCmp := sq <= bSeq
-						if rf.bType == "before" {
-							okCmp = sq < bSeq
-						}
-						if okCmp && (!hasBest || sq > best) {
-							best = sq
-							hasBest = true
-						}
-					}
-					if hasBest {
-						forks[rf.id] = openCodeForkRule{
-							Parent:        rf.parent,
-							LastCopiedSeq: best,
-							Created:       rf.created,
-						}
-					}
-				}
-			}
-		}
+	if hasSM {
+		forks = buildOpenCodeForkRules(db, smTbl)
 	}
-
-	resolveOriginal := func(sessionID string, seq int64, created int64) string {
-		visited := make(map[string]bool)
-		cur := sessionID
-		for {
-			f, ok := forks[cur]
-			if !ok || seq > f.LastCopiedSeq || created >= f.Created || visited[cur] {
-				break
-			}
-			visited[cur] = true
-			cur = f.Parent
-		}
-		return fmt.Sprintf("%s:%d", cur, seq)
+	var tables []openCodeTableSpec
+	if hasMsg {
+		tables = append(tables, openCodeTableSpec{name: "message", info: msgTbl})
+	}
+	if hasSM {
+		tables = append(tables, openCodeTableSpec{name: "session_message", info: smTbl})
 	}
 
 	originals := make(map[string]bool)
 	var out []UsageRecord
-
-	type tableSpec struct {
-		name string
-		info sqliteTableInfo
+	scanParams := openCodeTableScanParams{
+		dbPath: dbPath, mainStat: mainStat, walStat: walStat,
+		sinceMs: sinceMs, retentionCutoffMs: retentionCutoffMs, forks: forks,
 	}
-	var tables []tableSpec
-	if hasMsg {
-		tables = append(tables, tableSpec{name: "message", info: msgTbl})
-	}
-	if hasSM {
-		tables = append(tables, tableSpec{name: "session_message", info: smTbl})
-	}
-
 	for _, tbl := range tables {
 		if ctx.Err() != nil {
 			break
 		}
-		ci := tbl.info.colIndex
-		idCol, hasID := ci["id"]
-		sidCol, hasSID := ci["session_id"]
-		dataCol, hasData := ci["data"]
-		if !hasData {
-			continue
-		}
-		createdCol, hasCreated := ci["time_created"]
-		updatedCol, hasUpdated := ci["time_updated"]
-		typeCol, hasType := ci["type"]
-		seqCol, hasSeq := ci["seq"]
-
-		// Prefix columns MUST stop strictly before dataCol so skipped/cached rows avoid reading data overflow pages.
-		prefixMaxCol := -1
-		considerPrefix := func(col int, ok bool) {
-			if ok && col < dataCol && col > prefixMaxCol {
-				prefixMaxCol = col
-			}
-		}
-		considerPrefix(idCol, hasID)
-		considerPrefix(sidCol, hasSID)
-		considerPrefix(createdCol, hasCreated)
-		considerPrefix(updatedCol, hasUpdated)
-		if tbl.name == "session_message" {
-			considerPrefix(typeCol, hasType)
-		}
-
-		fullMaxCol := dataCol
-		if tbl.name == "session_message" && len(forks) > 0 && hasSeq && seqCol > fullMaxCol {
-			fullMaxCol = seqCol
-		}
-		if hasID && idCol > fullMaxCol {
-			fullMaxCol = idCol
-		}
-		if hasSID && sidCol > fullMaxCol {
-			fullMaxCol = sidCol
-		}
-		if hasCreated && createdCol > fullMaxCol {
-			fullMaxCol = createdCol
-		}
-		if hasUpdated && updatedCol > fullMaxCol {
-			fullMaxCol = updatedCol
-		}
-
-		version := mainStat
-		if !hasUpdated {
-			version = mainStat + "/" + walStat
-		}
-		cacheKey := dbPath + "\x00" + tbl.name
-		s.mu.Lock()
-		if s.caches.openCodeRowCache == nil {
-			s.caches.openCodeRowCache = make(map[string]*openCodeTableRowCache)
-		}
-		prevTable := s.caches.openCodeRowCache[cacheKey]
-		s.mu.Unlock()
-
-		var reusable map[int64]openCodeRowCacheEntry
-		if prevTable != nil && prevTable.Version == version {
-			reusable = prevTable.Rows
-		}
-		nextRows := make(map[int64]openCodeRowCacheEntry)
-
-		type collectedRow struct {
-			rec    *UsageRecord
-			seq    int64
-			hasSeq bool
-		}
-		var tableRows []collectedRow
-
-		err := db.scanTableFiltered(
-			tbl.info.rootPage,
-			prefixMaxCol,
-			fullMaxCol,
-			tbl.info.rowidAliasCol,
-			func(rowID int64, prefix []sqliteValue, serialSizes []int) bool {
-				if tbl.name == "session_message" && hasType && typeCol < len(prefix) {
-					tp, _ := prefix[typeCol].textVal()
-					if tp != "assistant" && tp != "compaction" {
-						return false
-					}
-				}
-				if sinceMs > 0 && hasCreated && createdCol < len(prefix) {
-					if cr, ok := prefix[createdCol].int64Val(); ok && cr < sinceMs {
-						return false
-					}
-				}
-				if reusable != nil && dataCol < len(serialSizes) {
-					if hit, ok := reusable[rowID]; ok {
-						curSize := serialSizes[dataCol]
-						updOK := !hasUpdated || (updatedCol < len(prefix) && func() bool {
-							u, okU := prefix[updatedCol].int64Val()
-							return okU && hit.HasUpd && hit.Updated == u
-						}())
-						// Only reuse directly when fork seq isn't needed or record was nil.
-						if updOK && hit.DataSize == curSize && (tbl.name != "session_message" || len(forks) == 0 || hit.Record == nil) {
-							nextRows[rowID] = hit
-							if hit.Record != nil {
-								tableRows = append(tableRows, collectedRow{rec: hit.Record})
-							}
-							return false
-						}
-					}
-				}
-				return true
-			},
-			func(rowID int64, cols []sqliteValue) error {
-				if tbl.name == "session_message" && hasType {
-					tp, _ := safeTextCol(cols, typeCol)
-					if tp != "assistant" && tp != "compaction" {
-						return nil
-					}
-				}
-				var created int64
-				if hasCreated {
-					created, _ = safeIntCol(cols, createdCol)
-					if sinceMs > 0 && created > 0 && created < sinceMs {
-						return nil
-					}
-				}
-				var upd int64
-				var hasU bool
-				if hasUpdated {
-					upd, hasU = safeIntCol(cols, updatedCol)
-				}
-				dataBytes, okData := safeBlobOrTextCol(cols, dataCol)
-				var rec *UsageRecord
-				if okData && len(dataBytes) > 0 {
-					id, _ := safeTextCol(cols, idCol)
-					sid, _ := safeTextCol(cols, sidCol)
-					rec = parseOpenCodeMessageWithFallback(dataBytes, openCodeMessageFallback{
-						ID:               id,
-						SessionID:        sid,
-						TimestampMs:      created,
-						HasTimestamp:     created > 0,
-						AllowMissingRole: true,
-					})
-				}
-				dataSize := len(dataBytes)
-				nextRows[rowID] = openCodeRowCacheEntry{
-					Updated:  upd,
-					HasUpd:   hasU,
-					DataSize: dataSize,
-					Created:  created,
-					Record:   rec,
-				}
-				if rec != nil {
-					var seq int64
-					var okSeq bool
-					if tbl.name == "session_message" && len(forks) > 0 && hasSeq {
-						seq, okSeq = safeIntCol(cols, seqCol)
-					}
-					tableRows = append(tableRows, collectedRow{rec: rec, seq: seq, hasSeq: okSeq})
-				}
-				return nil
-			},
-		)
+		tableRows, err := s.scanOpenCodeTableRows(db, tbl, scanParams)
 		if err != nil {
 			return nil, err
 		}
-
-		// Retain older cached rows within retentionCutoffMs so widening the period doesn't re-read.
-		for rid, entry := range reusable {
-			if _, exists := nextRows[rid]; exists {
-				continue
-			}
-			if entry.Created > 0 && (sinceMs == 0 || entry.Created < sinceMs) && (retentionCutoffMs <= 0 || entry.Created >= retentionCutoffMs) {
-				nextRows[rid] = entry
-			}
-		}
-
-		s.mu.Lock()
-		s.caches.openCodeRowCache[cacheKey] = &openCodeTableRowCache{
-			Version: version,
-			Rows:    nextRows,
-		}
-		s.mu.Unlock()
-
 		for _, tr := range tableRows {
 			if tr.rec == nil {
 				continue
 			}
 			if tr.hasSeq && len(forks) > 0 {
-				copyOf := resolveOriginal(tr.rec.SessionID, tr.seq, tr.rec.TimestampMs)
+				copyOf := resolveOpenCodeForkOriginal(forks, tr.rec.SessionID, tr.seq, tr.rec.TimestampMs)
 				if originals[copyOf] {
 					continue
 				}
@@ -666,7 +657,6 @@ func (s *Service) readOpenCodeDB(
 			out = append(out, *tr.rec)
 		}
 	}
-
 	return out, nil
 }
 

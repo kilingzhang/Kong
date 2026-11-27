@@ -16,8 +16,8 @@ import (
 	"strings"
 )
 
-var ryugiReviewRef = regexp.MustCompile(`^(artboard|document)/[a-z0-9][a-z0-9-]*$`)
-var ryugiOpaqueID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+var artideckReviewRef = regexp.MustCompile(`^(artboard|document)/[a-z0-9][a-z0-9-]*$`)
+var artideckOpaqueID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func normalizeExtensionWorkspace(root string) string {
 	if strings.TrimSpace(root) == "" {
@@ -30,12 +30,12 @@ func normalizeExtensionWorkspace(root string) string {
 	return root
 }
 
-func ryugiFeedback(in DeliverExtensionEventInput, sid, workspace string, nowMs int64) (*ArtifactFeedbackReceipt, bool, error) {
-	if in.PluginID != "ryugi" || in.Protocol != 1 {
+func artideckFeedback(in DeliverExtensionEventInput, sid, workspace string, nowMs int64) (*ArtifactFeedbackReceipt, bool, error) {
+	if !IsArtideckPluginID(in.PluginID) || in.Protocol != 1 {
 		return nil, false, nil
 	}
 	if in.Host != "kong" || in.Session != sid || workspace == "" {
-		return nil, false, errors.New("Ryugi watcher event must identify its Kong session and workspace")
+		return nil, false, errors.New("Artideck watcher event must identify its Kong session and workspace")
 	}
 	if in.Type != "ryugi-choices" && in.Type != "ryugi-answers" {
 		return nil, false, nil
@@ -54,8 +54,8 @@ func ryugiFeedback(in DeliverExtensionEventInput, sid, workspace string, nowMs i
 		return nil, false, err
 	}
 	if raw.Type != in.Type || in.Type != in.NormalizedEventType() || raw.Artifact != in.Artifact ||
-		!ryugiReviewRef.MatchString(raw.Artifact) || normalizeExtensionWorkspace(raw.Project) != workspace {
-		return nil, false, errors.New("Ryugi watcher event does not match its artifact and workspace")
+		!artideckReviewRef.MatchString(raw.Artifact) || normalizeExtensionWorkspace(raw.Project) != workspace {
+		return nil, false, errors.New("Artideck watcher event does not match its artifact and workspace")
 	}
 	kind, _ := splitArtifactRef(raw.Artifact)
 	count := raw.Questions
@@ -75,10 +75,10 @@ func ryugiFeedback(in DeliverExtensionEventInput, sid, workspace string, nowMs i
 		// Legacy fallback: upstream wake messages start with an English status and
 		// instruction, followed by the CLI's brief lines.
 		_, brief, _ := strings.Cut(in.WakeMessage, "\n")
-		summary = projectRyugiReviewBrief(brief)
+		summary = projectArtideckReviewBrief(brief)
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{
-		"ryugi", sid, workspace, raw.Artifact, raw.Type, raw.Round, raw.Submit,
+		ArtideckPluginID, sid, workspace, raw.Artifact, raw.Type, raw.Round, raw.Submit,
 	}, "\x00")))
 	return &ArtifactFeedbackReceipt{
 		EventID: "extevt-" + hex.EncodeToString(sum[:16]), EventType: in.Type,
@@ -88,7 +88,7 @@ func ryugiFeedback(in DeliverExtensionEventInput, sid, workspace string, nowMs i
 
 // The CLI's brief uses indented records for individual choices or answers.
 // Its headings and follow-up commands belong in the watcher notice.
-func projectRyugiReviewBrief(brief string) string {
+func projectArtideckReviewBrief(brief string) string {
 	first, _, _ := strings.Cut(brief, "\n")
 	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(first)), "comment list") {
 		return strings.TrimSpace(brief)
@@ -102,17 +102,17 @@ func projectRyugiReviewBrief(brief string) string {
 	return strings.Join(choices, "\n")
 }
 
-func readRyugiArtifactOpaqueID(workspace, ref string) string {
+func readArtideckArtifactOpaqueID(workspace, ref string) string {
 	root, err := os.OpenRoot(workspace)
 	if err != nil {
 		return ""
 	}
 	defer root.Close()
-	return readRyugiArtifactOpaqueIDInRoot(root, ref)
+	return readArtideckArtifactOpaqueIDInRoot(root, ref)
 }
 
-func readRyugiArtifactOpaqueIDInRoot(root *os.Root, ref string) string {
-	if !ryugiReviewRef.MatchString(ref) {
+func readArtideckArtifactOpaqueIDInRoot(root *os.Root, ref string) string {
+	if !artideckReviewRef.MatchString(ref) {
 		return ""
 	}
 	f, err := root.Open(filepath.Join(".ryugi", "artifacts", filepath.FromSlash(ref), ".artifact-id"))
@@ -126,14 +126,14 @@ func readRyugiArtifactOpaqueIDInRoot(root *os.Root, ref string) string {
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, 130))
 	id := strings.TrimSpace(string(raw))
-	if err != nil || !ryugiOpaqueID.MatchString(id) {
+	if err != nil || !artideckOpaqueID.MatchString(id) {
 		return ""
 	}
 	return id
 }
 
-func readRyugiDocumentTitle(workspace, ref string) string {
-	if !strings.HasPrefix(ref, "document/") || !ryugiReviewRef.MatchString(ref) || workspace == "" {
+func readArtideckDocumentTitle(workspace, ref string) string {
+	if !strings.HasPrefix(ref, "document/") || !artideckReviewRef.MatchString(ref) || workspace == "" {
 		return ""
 	}
 	root, err := os.OpenRoot(workspace)
@@ -177,7 +177,7 @@ func readRyugiDocumentTitle(workspace, ref string) string {
 }
 
 func sameExtensionArtifact(card, target *ArtifactCardMeta) bool {
-	if card == nil || target == nil || card.PluginID != target.PluginID || card.Kind != target.Kind ||
+	if card == nil || target == nil || CanonicalArtideckPluginID(card.PluginID) != CanonicalArtideckPluginID(target.PluginID) || card.Kind != target.Kind ||
 		(card.ProjectRoot != target.ProjectRoot &&
 			normalizeExtensionWorkspace(card.ProjectRoot) != normalizeExtensionWorkspace(target.ProjectRoot)) {
 		return false
@@ -196,7 +196,8 @@ func (s *Service) persistExtensionNotice(sessionID string, notice persistedSched
 	records := slices.Clone(s.loadPersistedSchedulerEventsLocked(sessionID))
 	ev := notice.Item.ExtensionEvent
 	for _, rec := range records {
-		if rec.Item != nil && rec.Item.ExtensionEvent != nil && rec.Item.ExtensionEvent.PluginID == ev.PluginID &&
+		if rec.Item != nil && rec.Item.ExtensionEvent != nil &&
+			CanonicalArtideckPluginID(rec.Item.ExtensionEvent.PluginID) == CanonicalArtideckPluginID(ev.PluginID) &&
 			rec.Item.ExtensionEvent.EventID == ev.EventID {
 			return updated, rec, nil
 		}
@@ -256,7 +257,7 @@ func (s *Service) persistExtensionArtifact(sessionID, turnID string, item TurnIt
 		if sameExtensionArtifact(prior, item.ArtifactCard) && (rec.ID == item.ID || prior.OpaqueID != "" || item.ArtifactCard.OpaqueID != "") {
 			card := item.ArtifactCard.Clone()
 			card.CreatedAtMs = prior.CreatedAtMs
-			if prior.Feedback != nil && !requestReview && !ryugiReviewReopened(prior) {
+			if prior.Feedback != nil && !requestReview && !artideckReviewReopened(prior) {
 				card.Status = prior.Status
 				card.Feedback = prior.Feedback
 			}
@@ -297,12 +298,12 @@ func extensionWorkspace(session Session, project Project, provided string) strin
 	return ""
 }
 
-// ResolveRyugiReviewRef returns the canonical workspace artifact reference
-// for a review link, including links that contain Ryugi's opaque ID.
-func ResolveRyugiReviewRef(workspace, ref string) string {
+// ResolveArtideckReviewRef returns the canonical workspace artifact reference
+// for a review link, including links that contain Artideck's opaque ID.
+func ResolveArtideckReviewRef(workspace, ref string) string {
 	ref = strings.Trim(strings.TrimSpace(ref), "/")
 	kind, id, valid := strings.Cut(ref, "/")
-	if !valid || (kind != "document" && kind != "artboard") || !ryugiOpaqueID.MatchString(id) {
+	if !valid || (kind != "document" && kind != "artboard") || !artideckOpaqueID.MatchString(id) {
 		return ""
 	}
 	root, err := os.OpenRoot(workspace)
@@ -311,7 +312,7 @@ func ResolveRyugiReviewRef(workspace, ref string) string {
 	}
 	defer root.Close()
 	kindPath := filepath.Join(".ryugi", "artifacts", kind)
-	if ryugiReviewRef.MatchString(ref) {
+	if artideckReviewRef.MatchString(ref) {
 		if info, err := root.Stat(filepath.Join(kindPath, id)); err == nil && info.IsDir() {
 			return ref
 		}
@@ -328,7 +329,7 @@ func ResolveRyugiReviewRef(workspace, ref string) string {
 	var match string
 	for _, name := range names {
 		candidate := kind + "/" + name
-		if readRyugiArtifactOpaqueIDInRoot(root, candidate) == id {
+		if readArtideckArtifactOpaqueIDInRoot(root, candidate) == id {
 			if match != "" {
 				return ""
 			}
@@ -338,13 +339,13 @@ func ResolveRyugiReviewRef(workspace, ref string) string {
 	return match
 }
 
-// ryugiReviewReopened inspects the runtime's latest review state when an
+// artideckReviewReopened inspects the runtime's latest review state when an
 // existing artifact is announced again. Reopening never changes old notices.
-func ryugiReviewReopened(card *ArtifactCardMeta) bool {
-	if card.PluginID != "ryugi" || card.Feedback == nil {
+func artideckReviewReopened(card *ArtifactCardMeta) bool {
+	if !IsArtideckPluginID(card.PluginID) || card.Feedback == nil {
 		return false
 	}
-	ref := ResolveRyugiReviewRef(card.ProjectRoot, card.Kind+"/"+card.Slug)
+	ref := ResolveArtideckReviewRef(card.ProjectRoot, card.Kind+"/"+card.Slug)
 	if ref == "" {
 		return false
 	}

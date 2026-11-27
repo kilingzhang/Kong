@@ -77,7 +77,11 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 					s.syncAntigravitySubagentSessions(sessionID, threadID, turnID, merged.StartedAtMs, &merged)
 				}
 			} else {
-				s.enrichAntigravitySubagentItem(sessionID, threadID, turnID, merged.StartedAtMs, merged.Status, &merged, launches, make(map[string]bool))
+				s.enrichAntigravitySubagentItem(antigravitySubagentEnrichInput{
+					sessionID: sessionID, threadID: threadID, turnID: turnID,
+					turnStartedAtMs: merged.StartedAtMs, terminalStatus: merged.Status,
+					item: &merged, launches: launches, used: make(map[string]bool),
+				})
 			}
 		}
 	}
@@ -614,7 +618,7 @@ func (s *Service) startAntigravityDetachedLogTailer(ref *agyDetachedToolRef) {
 										}
 										ref.emitMu.Unlock()
 										if clearedStall {
-											s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+											s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 										}
 									}
 								}
@@ -674,7 +678,7 @@ func (s *Service) startAntigravityDetachedLogTailer(ref *agyDetachedToolRef) {
 					s.agy.rt.mu.Unlock()
 				}
 				if becameStalled {
-					s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+					s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 				}
 				if backoff := agyDetachedLogTailBackoffInterval; backoff > interval {
 					wantInterval = backoff

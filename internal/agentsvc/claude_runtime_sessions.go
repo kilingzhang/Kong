@@ -664,6 +664,50 @@ func (s *Service) SyncExternalClaudeThreads(ctx context.Context, projectID strin
 	return s.SyncExternalClaudeThreadsSelected(ctx, projectID, includeArchived, nil)
 }
 
+// refreshExistingImportedClaudeSession updates an already-imported, non-archived, idle Claude session
+// in place from its native transcript when the user explicitly selects it in Import History.
+func (s *Service) refreshExistingImportedClaudeSession(entry externalClaudeScanEntry, projectID, sid string, nowMs int64) bool {
+	existingSess, _, ok := s.store.FindSessionByThreadID(sid)
+	if !ok {
+		return false
+	}
+	if pid := strings.TrimSpace(projectID); pid != "" && existingSess.ProjectID != pid {
+		return false
+	}
+	if existingSess.Status == "running" || s.isTurnActive(existingSess.ID) {
+		return false
+	}
+	if existingSess.NativeThreadIDForEngine(EngineClaude) != sid {
+		return false
+	}
+	cfgDir := s.ResolveClaudeConfigDirForInstance(entry.instID)
+	importedTurns, _ := ReadClaudeTranscriptTurns(cfgDir, sid)
+	if len(importedTurns) == 0 {
+		return false
+	}
+	prev := s.loadLocalHistory(localHistoryNamespaceClaude, existingSess.ID)
+	s.saveLocalHistory(localHistoryNamespaceClaude, existingSess.ID, persistedSessionHistory{
+		SessionID:    existingSess.ID,
+		ThreadID:     sid,
+		ForkHeadUUID: prev.ForkHeadUUID,
+		Turns:        importedTurns,
+		TokenUsage:   prev.TokenUsage,
+		TurnDiff:     prev.TurnDiff,
+	})
+	_, _, _ = s.store.UpdateSession(existingSess.ID, func(st *Session) {
+		st.MessageCount = len(importedTurns)
+		if nowMs > st.UpdatedAt {
+			st.UpdatedAt = nowMs
+		}
+	})
+	s.emitEvent(SessionEvent{
+		Type:      "session_history_refreshed",
+		SessionID: existingSess.ID,
+		ThreadID:  sid,
+	})
+	return true
+}
+
 // SyncExternalClaudeThreadsSelected imports Claude Code CLI sessions matching tracked project workspaces,
 // optionally restricted to threadIDs when threadIDs is non-nil.
 func (s *Service) SyncExternalClaudeThreadsSelected(ctx context.Context, projectID string, _ bool, threadIDs []string) (int, IndexSnapshot, error) {
@@ -682,10 +726,20 @@ func (s *Service) SyncExternalClaudeThreadsSelected(ctx context.Context, project
 	for _, entry := range entries {
 		sum := entry.summary
 		sid := strings.TrimSpace(sum.SessionID)
-		if sid == "" || existingByNative[sid] {
+		if sid == "" {
 			continue
 		}
 		if filtered && !filterSet[sid] {
+			continue
+		}
+		nowMs := sum.UpdatedAtMs
+		if nowMs <= 0 {
+			nowMs = time.Now().UnixMilli()
+		}
+		if existingByNative[sid] {
+			if filtered && s.refreshExistingImportedClaudeSession(entry, projectID, sid, nowMs) {
+				imported++
+			}
 			continue
 		}
 		sess, _, err := s.store.CreateSessionWithOptions(CreateSessionOptions{
@@ -697,10 +751,6 @@ func (s *Service) SyncExternalClaudeThreadsSelected(ctx context.Context, project
 		})
 		if err != nil {
 			continue
-		}
-		nowMs := sum.UpdatedAtMs
-		if nowMs <= 0 {
-			nowMs = time.Now().UnixMilli()
 		}
 		cfgDir := s.ResolveClaudeConfigDirForInstance(entry.instID)
 		importedTurns, _ := ReadClaudeTranscriptTurns(cfgDir, sid)

@@ -197,3 +197,111 @@ func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
 		t.Fatalf("expected external claude DB change to invalidate cache, got %q", clGot2.Turns[0].Items[0].Text)
 	}
 }
+
+func TestTrimHydrateResultForKnownTurnsActiveAndOverlay(t *testing.T) {
+	ov0 := int64(0)
+	ov100 := int64(100)
+
+	t.Run("settled turn with active running item is not trimmed", func(t *testing.T) {
+		res := HydrateResult{
+			Turns: []HydrateTurn{
+				{
+					TurnID: "t1",
+					Status: "completed",
+					Items:  []TurnItem{{ID: "cmd-bg", Kind: "command", Status: "running"}},
+				},
+			},
+		}
+		known := []KnownTurnFingerprint{
+			{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ov0},
+		}
+		TrimHydrateResultForKnownTurns(&res, known)
+		if res.IncrementalPrefixTurns != 0 || len(res.Turns) != 1 {
+			t.Fatalf("expected turn with running item not trimmed, got prefix=%d turns=%+v", res.IncrementalPrefixTurns, res.Turns)
+		}
+	})
+
+	t.Run("settled turn with active subagent is not trimmed", func(t *testing.T) {
+		res := HydrateResult{
+			Turns: []HydrateTurn{
+				{
+					TurnID: "t1",
+					Status: "completed",
+					Items: []TurnItem{{
+						ID:        "sub-1",
+						Kind:      "subagent",
+						Status:    SubagentStatusCompleted,
+						Subagents: []SubagentStateMeta{{SubagentID: "c1", Status: SubagentStatusRunning}},
+					}},
+				},
+			},
+		}
+		known := []KnownTurnFingerprint{
+			{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ov0},
+		}
+		TrimHydrateResultForKnownTurns(&res, known)
+		if res.IncrementalPrefixTurns != 0 || len(res.Turns) != 1 {
+			t.Fatalf("expected turn with active subagent not trimmed, got prefix=%d turns=%+v", res.IncrementalPrefixTurns, res.Turns)
+		}
+	})
+
+	t.Run("offline overlay update breaks prefix match while matching version trims cleanly", func(t *testing.T) {
+		res := HydrateResult{
+			Turns: []HydrateTurn{
+				{
+					TurnID: "t1",
+					Status: "completed",
+					Items: []TurnItem{{
+						ID:     "a1",
+						Kind:   "assistant",
+						Status: "completed",
+						ExtensionOverlays: map[string]*TurnItemOverlay{
+							"translation": {PluginID: "translation", Status: "ready", Translated: "你好", UpdatedAtMs: 100},
+						},
+					}},
+				},
+			},
+		}
+		staleKnown := []KnownTurnFingerprint{
+			{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ov0},
+		}
+		TrimHydrateResultForKnownTurns(&res, staleKnown)
+		if res.IncrementalPrefixTurns != 0 || len(res.Turns) != 1 {
+			t.Fatalf("expected stale overlay_version=0 not to trim ready overlay, got prefix=%d turns=%+v", res.IncrementalPrefixTurns, res.Turns)
+		}
+
+		freshKnown := []KnownTurnFingerprint{
+			{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ov100},
+		}
+		TrimHydrateResultForKnownTurns(&res, freshKnown)
+		if res.IncrementalPrefixTurns != 1 || len(res.Turns) != 0 {
+			t.Fatalf("expected matching overlay_version=100 to trim cleanly, got prefix=%d turns=%+v", res.IncrementalPrefixTurns, res.Turns)
+		}
+	})
+}
+
+func TestStoreBumpRuntimeRevisionSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	db, err := kongdb.OpenStateDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	st := &Store{db: db, now: time.Now}
+	proj, _, _, err := st.AddProject("p", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, snap1, err := st.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Title: "s1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap2 := st.BumpRuntimeRevisionSnapshot()
+	if snap2.Revision != snap1.Revision+1 {
+		t.Fatalf("expected BumpRuntimeRevisionSnapshot rev=%d, got %d", snap1.Revision+1, snap2.Revision)
+	}
+	snap3 := st.Snapshot()
+	if snap3.Revision != snap2.Revision {
+		t.Fatalf("expected Snapshot rev=%d after bump, got %d", snap2.Revision, snap3.Revision)
+	}
+}

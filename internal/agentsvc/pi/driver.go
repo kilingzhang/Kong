@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"kong/internal/agentsvc"
 	"os"
 	"path/filepath"
@@ -460,7 +459,6 @@ type Session struct {
 	onStep                func(agentsvc.StepEvent)
 	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
 
-	turnSeq atomic.Int64
 	itemSeq atomic.Int64
 
 	mu              sync.Mutex
@@ -706,7 +704,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	turnID := strings.TrimSpace(req.TurnIDHint)
 	if turnID == "" {
-		turnID = fmt.Sprintf("pi-turn-%d", s.turnSeq.Add(1))
+		turnID = agentsvc.NewProviderTurnID("pi-turn")
 	}
 
 	s.mu.Lock()

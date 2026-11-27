@@ -5,7 +5,6 @@ package claude
 import (
 	"context"
 	"kong/internal/agentsvc"
-	"sync/atomic"
 	"time"
 )
 
@@ -37,7 +36,6 @@ type claudeMCPSessionState struct {
 }
 
 type claudeTurnExecState struct {
-	turnSeq            atomic.Int64
 	activeTurnID       string
 	lastTurnID         string
 	activeTurnDone     chan struct{}

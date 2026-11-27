@@ -274,7 +274,7 @@ func isInlineSkillTokenRune(r rune) bool {
 }
 
 // ResolveInlinePromptSkills resolves inline `$skill`, `$plugin:skill`, and `$plugin`
-// tokens (such as `$ryugi` or `$ryugi:artifacts`) in prompt against active extension
+// tokens (such as `$artideck` or `$artideck:artifacts`) in prompt against active extension
 // and universal `.agents/skills`, merging any hits into skills without duplicates.
 func (s *Service) ResolveInlinePromptSkills(projectID, cwd, prompt string, skills []SkillInput) []SkillInput {
 	out := append([]SkillInput(nil), skills...)

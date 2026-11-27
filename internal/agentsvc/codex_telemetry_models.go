@@ -202,7 +202,7 @@ func (s *Service) checkpointBackgroundWork(shuttingDown bool) {
 
 func (s *Service) notifyBackgroundWorkChanged() {
 	s.checkpointBackgroundWork(false)
-	s.notifyIndexChanged(s.store.Snapshot())
+	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 }
 
 func (s *Service) notifyIndexChanged(snap IndexSnapshot) {

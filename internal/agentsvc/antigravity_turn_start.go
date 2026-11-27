@@ -59,7 +59,19 @@ func modelDisplayNameFromConfigOptions(opts []agyConfigOption, modelID string) s
 	return ""
 }
 
-func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj Project, prompt string, opts TurnOptions, mcpEndpoint, mcpToken, toolsSig string) (Session, string, error) {
+type antigravityTurnStartRequest struct {
+	sess        Session
+	proj        Project
+	prompt      string
+	opts        TurnOptions
+	mcpEndpoint string
+	mcpToken    string
+	toolsSig    string
+}
+
+func (s *Service) startAntigravityTurn(ctx context.Context, req antigravityTurnStartRequest) (Session, string, error) {
+	sess, proj, prompt, opts := req.sess, req.proj, req.prompt, req.opts
+	mcpEndpoint, mcpToken, toolsSig := req.mcpEndpoint, req.mcpToken, req.toolsSig
 	trimmedPrompt := strings.TrimSpace(prompt)
 	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanSkills := normalizeSkillInputs(opts.Skills)
@@ -95,7 +107,10 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
 	prevThreadID := sess.NativeThreadIDForEngine(EngineAntigravity)
-	threadID, resolvedModel, resolvedEffort, err := s.ensureAntigravitySession(rpcCtx, client, sess, proj, effModel, effEffort, effRuntime, mcpEndpoint, mcpToken, toolsSig, opts.resourceDiagnosticID != "")
+	threadID, resolvedModel, resolvedEffort, err := s.ensureAntigravitySession(rpcCtx, antigravitySessionSetupParams{
+		client: client, sess: sess, proj: proj, wantModel: effModel, wantEffort: effEffort, wantRuntimeMode: effRuntime,
+		mcpEndpoint: mcpEndpoint, mcpToken: mcpToken, toolsSig: toolsSig, requireOriginal: opts.resourceDiagnosticID != "",
+	})
 	cancel()
 	if err != nil {
 		s.recordAntigravityStartError(sess.ID, err)
@@ -233,16 +248,16 @@ func (s *Service) steerAntigravityTurnNonDestructive(ctx context.Context, sess S
 	activeModelID := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
 	activeModelName := modelDisplayNameFromConfigOptions(loadedCfgOpts, activeModelID)
 
-	blocks, err := buildAntigravityPromptBlocks(
-		providerPrompt,
-		cleanMedia,
-		cleanSkills,
-		cleanMentions,
-		ts.client.initRes,
-		ts.client.runtimeVersion,
-		activeModelID,
-		activeModelName,
-	)
+	blocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
+		prompt:           providerPrompt,
+		media:            cleanMedia,
+		skills:           cleanSkills,
+		mentions:         cleanMentions,
+		caps:             ts.client.initRes,
+		runtimeVer:       ts.client.runtimeVersion,
+		modelID:          activeModelID,
+		modelDisplayName: activeModelName,
+	})
 	if err != nil {
 		return Session{}, "", err
 	}

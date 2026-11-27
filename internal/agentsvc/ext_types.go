@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// ExitCodeExtensionUnsubscribe matches Ryugi cmd-comment-watch.cjs UNSUBSCRIBE_EXIT_CODE (10),
+// ExitCodeExtensionUnsubscribe matches Artideck cmd-comment-watch.cjs UNSUBSCRIBE_EXIT_CODE (10),
 // instructing external comment/event watchers to unsubscribe and terminate cleanly when the
 // target Kong session has been archived, deleted, or closed (e.g. burned fleeting sidechat).
 const ExitCodeExtensionUnsubscribe = 10
@@ -87,18 +87,18 @@ type ArtifactCardMeta struct {
 	SessionID    string                   `json:"session_id,omitempty"`
 	ProjectRoot  string                   `json:"project_root,omitempty"`
 	ArtifactPath string                   `json:"artifact_path,omitempty"`
-	PreviewRoute string                   `json:"preview_route,omitempty"` // e.g. "/ext/ryugi/hub/..."
-	BoardRoute   string                   `json:"board_route,omitempty"`   // e.g. "/ext/ryugi/board/..."
+	PreviewRoute string                   `json:"preview_route,omitempty"` // e.g. "/ext/artideck/hub/..."
+	BoardRoute   string                   `json:"board_route,omitempty"`   // e.g. "/ext/artideck/board/..."
 	UnreadCount  int                      `json:"unread_count,omitempty"`
 	Round        int                      `json:"round,omitempty"`
 	Verdict      string                   `json:"verdict,omitempty"`
 	CreatedAtMs  int64                    `json:"created_at_ms,omitempty"`
 	UpdatedAtMs  int64                    `json:"updated_at_ms,omitempty"`
-	OpaqueID     string                   `json:"opaque_id,omitempty"` // Ryugi's alternate artifact URL identifier.
+	OpaqueID     string                   `json:"opaque_id,omitempty"` // Artideck's alternate artifact URL identifier.
 	Feedback     *ArtifactFeedbackReceipt `json:"feedback,omitempty"`
 }
 
-// ArtifactFeedbackReceipt describes an explicit Ryugi review submission.
+// ArtifactFeedbackReceipt describes an explicit Artideck review submission.
 type ArtifactFeedbackReceipt struct {
 	EventID       string `json:"event_id"`
 	EventType     string `json:"event_type"`
@@ -131,7 +131,7 @@ func (a *ArtifactCardMeta) Clone() *ArtifactCardMeta {
 }
 
 // ExtensionEventMeta describes a structured automated trigger notice card delivered by an extension
-// (such as Ryugi comment/choice/answer submissions), rendered in chronological timeline order.
+// (such as Artideck comment/choice/answer submissions), rendered in chronological timeline order.
 type ExtensionEventMeta struct {
 	EventID            string                   `json:"event_id"`
 	PluginID           string                   `json:"plugin_id"`
@@ -184,9 +184,9 @@ type ExtensionInboxItem struct {
 }
 
 // DeliverExtensionEventInput accepts both Kong's canonical extension event fields and
-// Ryugi cmd-comment-watch.cjs Protocol v1 JSON stdin payloads.
+// Artideck cmd-comment-watch.cjs Protocol v1 JSON stdin payloads.
 type DeliverExtensionEventInput struct {
-	// Ryugi Protocol v1 fields (cmd-comment-watch.cjs stdin)
+	// Artideck Protocol v1 fields (cmd-comment-watch.cjs stdin)
 	Protocol    int             `json:"protocol,omitempty"`
 	Host        string          `json:"host,omitempty"`
 	Session     string          `json:"session,omitempty"`

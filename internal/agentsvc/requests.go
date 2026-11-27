@@ -265,7 +265,7 @@ func (s *Service) waitPendingRequest(
 		RequestID: openedCopy.ID,
 		Request:   &openedCopy,
 	})
-	s.notifyIndexChanged(s.store.Snapshot())
+	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 
 	select {
 	case reply := <-entry.replyCh:
@@ -305,7 +305,7 @@ func (s *Service) waitPendingRequest(
 				RequestKind: req.Kind,
 				Outcome:     "cancelled",
 			})
-			s.notifyIndexChanged(s.store.Snapshot())
+			s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 		} else {
 			select {
 			case reply := <-entry.replyCh:
@@ -362,7 +362,7 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 		Outcome:            outcome,
 		HandlerAttribution: attr,
 	})
-	s.notifyIndexChanged(s.store.Snapshot())
+	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 	return nil
 }
 
@@ -436,7 +436,7 @@ func (s *Service) cancelPendingWhere(outcome string, preserveAwaitingInput bool,
 			Outcome:     outcome,
 		})
 	}
-	s.notifyIndexChanged(s.store.Snapshot())
+	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 }
 
 func (s *Service) setSessionAwaitingInput(sessionID string, awaiting bool) {

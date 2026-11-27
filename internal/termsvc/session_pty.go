@@ -229,11 +229,27 @@ func (s *session) startProcess(cwd string, cmdArgs []string, initTitle bool) err
 	}
 	s.mu.Unlock()
 
-	go s.readPTY(gen, proc, bridge, term, shellDir, readDone, resourceProcess, receipt)
+	go s.readPTY(ptyReadParams{
+		Gen: gen, Proc: proc, Bridge: bridge, Term: term, ShellDir: shellDir,
+		ReadDone: readDone, ResourceProcess: resourceProcess, Receipt: receipt,
+	})
 	return nil
 }
 
-func (s *session) readPTY(gen uint64, proc *ptyProc, bridge *ptyBridge, term *terminal.Terminal, shellDir string, readDone chan struct{}, resourceProcess resourcediag.Event, receipt *toolLimitReceipt) {
+type ptyReadParams struct {
+	Gen             uint64
+	Proc            *ptyProc
+	Bridge          *ptyBridge
+	Term            *terminal.Terminal
+	ShellDir        string
+	ReadDone        chan struct{}
+	ResourceProcess resourcediag.Event
+	Receipt         *toolLimitReceipt
+}
+
+func (s *session) readPTY(p ptyReadParams) {
+	gen, proc, bridge, term := p.Gen, p.Proc, p.Bridge, p.Term
+	shellDir, readDone, resourceProcess, receipt := p.ShellDir, p.ReadDone, p.ResourceProcess, p.Receipt
 	defer close(readDone)
 	defer func() {
 		if shellDir != "" {

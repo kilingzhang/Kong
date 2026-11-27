@@ -107,20 +107,19 @@ func (s *Service) startCodexTurn(ctx context.Context, in codexTurnStartInput) (S
 	devInstr, hasScheduledDevInstr := s.composeCodexDeveloperInstructions(sess, codexProj, plan, effProfile)
 	keepExistingDevInstr := !hasScheduledDevInstr && hasActiveSchedulerReusingDevInstr(sess)
 
-	threadID, resolvedModel, resolvedEffort, err := s.ensureThreadForSessionWithMCP(
-		rpcCtx,
-		proc,
-		sess,
-		codexProj,
-		effModel,
-		effReasoning,
-		effRuntime,
-		mcpEndpoint,
-		mcpToken,
-		toolsSig,
-		devInstr,
-		keepExistingDevInstr,
-	)
+	threadID, resolvedModel, resolvedEffort, err := s.ensureThreadForSessionWithMCP(rpcCtx, codexThreadEnsureParams{
+		proc:                 proc,
+		sess:                 sess,
+		proj:                 codexProj,
+		model:                effModel,
+		effort:               effReasoning,
+		runtimeMode:          effRuntime,
+		mcpEndpoint:          mcpEndpoint,
+		mcpToken:             mcpToken,
+		toolsSig:             toolsSig,
+		devInstr:             devInstr,
+		keepExistingDevInstr: keepExistingDevInstr,
+	})
 	if err != nil {
 		_, snap, _ := s.store.UpdateSession(sessionID, func(st *Session) {
 			st.Status = "error"
@@ -170,10 +169,7 @@ func (s *Service) startCodexTurn(ctx context.Context, in codexTurnStartInput) (S
 		st.Status = "running"
 		st.InterruptedByRestart = false
 		st.AwaitingInput = false
-		st.HasUnread = false
-		if st.LastUnreadKey != "" {
-			st.AckedUnreadKey = st.LastUnreadKey
-		}
+		st.ClearUnread()
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
 		st.LastError = ""
@@ -522,29 +518,55 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (Hydrate
 // other engines reuse singleflight + in-memory validated history caches and trim
 // the wire payload via TrimHydrateResultForKnownTurns.
 func (s *Service) HydrateSessionWithKnownTurns(ctx context.Context, sessionID string, known []KnownTurnFingerprint) (HydrateResult, error) {
+	return s.HydrateSessionWithKnownTurnsAndOverlays(ctx, sessionID, known, false, nil)
+}
+
+// HydrateSessionWithKnownTurnsAndOverlays hydrates sessionID, invokes
+// hydrateOverlays on any returned turns before applying known_turns prefix
+// trimming, and can bypass paginated provider prefix skipping when an overlay
+// store has updates newer than the client's cached overlay versions.
+func (s *Service) HydrateSessionWithKnownTurnsAndOverlays(
+	ctx context.Context,
+	sessionID string,
+	known []KnownTurnFingerprint,
+	skipPaginatedPrefix bool,
+	hydrateOverlays func([]HydrateTurn),
+) (HydrateResult, error) {
 	if len(known) == 0 {
-		return s.HydrateSession(ctx, sessionID)
+		res, err := s.HydrateSession(ctx, sessionID)
+		if err == nil && hydrateOverlays != nil {
+			hydrateOverlays(res.Turns)
+		}
+		return res, err
 	}
-	if sess, _, ok := s.store.FindSession(sessionID); ok &&
-		sess.EffectiveEngine() == EngineCodex &&
-		len(sess.DistinctProviderEngines()) <= 1 &&
-		!sess.IsSideChat() &&
-		!s.hasExternalLiveProviderSession(sessionID) &&
-		sess.NativeThreadIDForEngine(EngineCodex) != "" &&
-		s.ProtocolProfile().UsePaginatedHydration {
-		res, err := s.hydrateSessionOnce(ctx, sessionID, known)
-		if err != nil {
-			return HydrateResult{}, err
+	if !skipPaginatedPrefix {
+		if sess, _, ok := s.store.FindSession(sessionID); ok &&
+			sess.EffectiveEngine() == EngineCodex &&
+			len(sess.DistinctProviderEngines()) <= 1 &&
+			!sess.IsSideChat() &&
+			!s.hasExternalLiveProviderSession(sessionID) &&
+			sess.NativeThreadIDForEngine(EngineCodex) != "" &&
+			s.ProtocolProfile().UsePaginatedHydration {
+			res, err := s.hydrateSessionOnce(ctx, sessionID, known)
+			if err != nil {
+				return HydrateResult{}, err
+			}
+			s.DecorateHydrateResultAttribution(&res)
+			if hydrateOverlays != nil {
+				hydrateOverlays(res.Turns)
+			}
+			if res.IncrementalPrefixTurns == 0 {
+				TrimHydrateResultForKnownTurns(&res, known)
+			}
+			return res, nil
 		}
-		s.DecorateHydrateResultAttribution(&res)
-		if res.IncrementalPrefixTurns == 0 {
-			TrimHydrateResultForKnownTurns(&res, known)
-		}
-		return res, nil
 	}
 	res, err := s.HydrateSession(ctx, sessionID)
 	if err != nil {
 		return HydrateResult{}, err
+	}
+	if hydrateOverlays != nil {
+		hydrateOverlays(res.Turns)
 	}
 	TrimHydrateResultForKnownTurns(&res, known)
 	return res, nil

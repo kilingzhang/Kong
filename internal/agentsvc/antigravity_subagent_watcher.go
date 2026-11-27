@@ -160,23 +160,24 @@ func (s *Service) startAntigravityDetachedSubagentWatcher(ref *agyDetachedToolRe
 		return
 	}
 	ref.tailCancel = cancel
-	sessionID := ref.sessionID
-	threadID := ref.threadID
-	turnID := ref.turnID
-	toolCallID := ref.toolCallID
-	dbPath := ref.dbPath
-	preStepIdx := ref.preStepIdx
+	ts := agyWatcherTickState{
+		sessionID:    ref.sessionID,
+		threadID:     ref.threadID,
+		turnID:       ref.turnID,
+		toolCallID:   ref.toolCallID,
+		dbPath:       ref.dbPath,
+		preStepIdx:   ref.preStepIdx,
+		interval:     interval,
+		waitingSince: make(map[string]time.Time),
+		waitingStep:  make(map[string]int64),
+	}
 	s.agy.rt.mu.Unlock()
 
 	go func() {
 		defer cancel()
-		waitingSince := make(map[string]time.Time)
-		waitingStep := make(map[string]int64)
-
 		pollOnce := func() (bool, time.Duration) {
-			wantInterval := interval
 			s.agy.rt.mu.Lock()
-			stillActive := s.agy.rt.detachedTools[threadID] != nil && s.agy.rt.detachedTools[threadID][toolCallID] == ref
+			stillActive := s.agy.rt.detachedTools[ts.threadID] != nil && s.agy.rt.detachedTools[ts.threadID][ts.toolCallID] == ref
 			var itemSnapshot TurnItem
 			var startedAt time.Time
 			var prevStalledMs int64
@@ -187,11 +188,10 @@ func (s *Service) startAntigravityDetachedSubagentWatcher(ref *agyDetachedToolRe
 			}
 			s.agy.rt.mu.Unlock()
 			if !stillActive {
-				return false, wantInterval
+				return false, interval
 			}
 
 			now := time.Now()
-			nowMs := now.UnixMilli()
 			if startedAt.IsZero() {
 				if itemSnapshot.StartedAtMs > 0 {
 					startedAt = time.UnixMilli(itemSnapshot.StartedAtMs)
@@ -200,295 +200,16 @@ func (s *Service) startAntigravityDetachedSubagentWatcher(ref *agyDetachedToolRe
 				}
 			}
 
-			hardTimedOut := agyDetachedCommandMaxDuration > 0 && now.Sub(startedAt) >= agyDetachedCommandMaxDuration
-			swarmMembers, _ := usagesvc.InspectAntigravitySwarmMembers(dbPath)
-			itemChanged := false
-			indexDirty := false
-
-			for i := range itemSnapshot.Subagents {
-				sub := &itemSnapshot.Subagents[i]
-				if IsSubagentSettledStatus(sub.Status) {
-					continue
-				}
-				childID := strings.TrimSpace(sub.ThreadID)
-				if childID == "" {
-					if hardTimedOut {
-						sub.Status = SubagentStatusFailed
-						sub.CompletedAtMs = nowMs
-						itemChanged = true
-					}
-					continue
-				}
-				if hardTimedOut {
-					sub.Status = SubagentStatusFailed
-					sub.CompletedAtMs = nowMs
-					if sub.Result == "" {
-						if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
-							sub.Result = resText
-						}
-					}
-					s.upsertAntigravityChildSubagentSession(sessionID, threadID, turnID, itemSnapshot.StartedAtMs, sub)
-					itemChanged = true
-					indexDirty = true
-					continue
-				}
-				if settledSwarm, swarmSt := applyAntigravitySwarmMemberSettlement(swarmMembers, sub, nowMs); settledSwarm {
-					delete(waitingSince, childID)
-					delete(waitingStep, childID)
-					sub.Status = swarmSt
-					if sub.Result == "" {
-						if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
-							sub.Result = resText
-						}
-					}
-					s.upsertAntigravityChildSubagentSession(sessionID, threadID, turnID, itemSnapshot.StartedAtMs, sub)
-					itemChanged = true
-					indexDirty = true
-					continue
-				}
-
-				childDB := antigravitySiblingDBPath(dbPath, childID)
-				st := inspectAntigravityConversationStateFn(childDB, -1)
-				if !st.Known {
-					childStart := startedAt
-					if sub.StartedAtMs > 0 {
-						childStart = time.UnixMilli(sub.StartedAtMs)
-					}
-					if agyDetachedSubagentSpawnGrace > 0 && now.Sub(childStart) < agyDetachedSubagentSpawnGrace {
-						continue
-					}
-					// Child DB never appeared within spawn grace; settle cleanly so background count cannot leak.
-					sub.Status = SubagentStatusCompleted
-					sub.CompletedAtMs = nowMs
-					if sub.Result == "" {
-						if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
-							sub.Result = resText
-						}
-					}
-					s.upsertAntigravityChildSubagentSession(sessionID, threadID, turnID, itemSnapshot.StartedAtMs, sub)
-					itemChanged = true
-					indexDirty = true
-					continue
-				}
-
-				if !st.Busy {
-					delete(waitingSince, childID)
-					delete(waitingStep, childID)
-					nextStatus := SubagentStatusCompleted
-					if st.Failed {
-						nextStatus = SubagentStatusFailed
-					}
-					sub.Status = nextStatus
-					sub.CompletedAtMs = nowMs
-					if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
-						sub.Result = resText
-					}
-					s.upsertAntigravityChildSubagentSession(sessionID, threadID, turnID, itemSnapshot.StartedAtMs, sub)
-					itemChanged = true
-					indexDirty = true
-					continue
-				}
-
-				// Child is still busy; detect persistent WAITING(9) approval stalls.
-				if st.WaitingApproval {
-					prevStep, seen := waitingStep[childID]
-					if !seen || prevStep != st.MaxStepIdx {
-						waitingStep[childID] = st.MaxStepIdx
-						waitingSince[childID] = now
-					}
-					if now.Sub(waitingSince[childID]) >= agyDetachedSubagentWaitingGrace && sub.Status != SubagentStatusWaiting {
-						sub.Status = SubagentStatusWaiting
-						s.upsertAntigravityChildSubagentSession(sessionID, threadID, turnID, itemSnapshot.StartedAtMs, sub)
-						itemChanged = true
-						indexDirty = true
-					}
-				} else {
-					delete(waitingSince, childID)
-					delete(waitingStep, childID)
-					if sub.Status == SubagentStatusWaiting {
-						sub.Status = SubagentStatusRunning
-						s.upsertAntigravityChildSubagentSession(sessionID, threadID, turnID, itemSnapshot.StartedAtMs, sub)
-						itemChanged = true
-						indexDirty = true
-					}
-				}
-			}
-
-			aggStatus, anyActive, allWaiting := computeAggregateAntigravitySubagentStatus(itemSnapshot.Subagents)
-			if itemSnapshot.Status != aggStatus {
-				itemSnapshot.Status = aggStatus
-				itemChanged = true
-			}
-
+			itemChanged, indexDirty := s.evaluateAntigravityWatcherChildren(ts, &itemSnapshot, startedAt, now)
+			_, anyActive, allWaiting := computeAggregateAntigravitySubagentStatus(itemSnapshot.Subagents)
 			if anyActive {
-				nextStalledMs := int64(0)
-				if allWaiting {
-					if prevStalledMs > 0 {
-						nextStalledMs = prevStalledMs
-					} else {
-						nextStalledMs = nowMs
-					}
-					if backoff := agyDetachedSubagentBackoffInterval; backoff > interval {
-						wantInterval = backoff
-					}
-				}
-				stallChanged := nextStalledMs != prevStalledMs
-				if itemChanged || stallChanged {
-					ref.emitMu.Lock()
-					if ref.settled {
-						ref.emitMu.Unlock()
-						return false, wantInterval
-					}
-					s.agy.rt.mu.Lock()
-					if s.agy.rt.detachedTools[threadID] == nil || s.agy.rt.detachedTools[threadID][toolCallID] != ref {
-						s.agy.rt.mu.Unlock()
-						ref.emitMu.Unlock()
-						return false, wantInterval
-					}
-					ref.item = cloneTurnItem(itemSnapshot)
-					ref.stalledSinceMs = nextStalledMs
-					if itemChanged {
-						ref.lastOutputAt = now
-					}
-					s.agy.rt.mu.Unlock()
-					if itemChanged {
-						s.updatePersistedAntigravityTurnItem(sessionID, turnID, itemSnapshot)
-						cp := cloneTurnItem(itemSnapshot)
-						s.emitEvent(SessionEvent{
-							Type:       "subagent_updated",
-							SessionID:  sessionID,
-							ThreadID:   threadID,
-							TurnID:     turnID,
-							ItemID:     cp.ID,
-							Status:     cp.Status,
-							Text:       cp.Text,
-							DurationMs: cp.DurationMs,
-							Item:       &cp,
-						})
-					}
-					ref.emitMu.Unlock()
-					if indexDirty || stallChanged {
-						s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
-					}
-				}
-				return true, wantInterval
-			}
-
-			// All children in this detached subagent item have settled!
-			if itemSnapshot.CompletedAtMs <= 0 {
-				itemSnapshot.CompletedAtMs = nowMs
-			}
-			if itemSnapshot.DurationMs <= 0 && itemSnapshot.StartedAtMs > 0 && nowMs > itemSnapshot.StartedAtMs {
-				itemSnapshot.DurationMs = nowMs - itemSnapshot.StartedAtMs
-			}
-
-			var activeOutOfTurn *agyActiveTurnState
-			hasRemainingNonDaemonBg := false
-			armedPendingWakeup := false
-			wakeupDBPath := ""
-			wakeupStepIdx := int64(-1)
-			removed := false
-
-			s.agy.rt.mu.Lock()
-			if curByTool := s.agy.rt.detachedTools[threadID]; curByTool != nil && curByTool[toolCallID] == ref {
-				removed = true
-				delete(curByTool, toolCallID)
-				if len(curByTool) == 0 {
-					delete(s.agy.rt.detachedTools, threadID)
-				}
-				s.recordAntigravitySettledToolsLocked(threadID, []string{toolCallID})
-			}
-			for _, m := range s.agy.rt.detachedTools {
-				for _, r := range m {
-					if r != nil && !r.isDaemon && r.sessionID == sessionID {
-						hasRemainingNonDaemonBg = true
-						break
-					}
-				}
-				if hasRemainingNonDaemonBg {
-					break
-				}
-			}
-			if removed {
-				curTS := s.agy.rt.activeTurns[threadID]
-				if curTS != nil && curTS.isOutOfTurn {
-					activeOutOfTurn = curTS
-				} else if curTS == nil && !ref.isDaemon && sessionID != "" && agyOutOfTurnWakeupGrace > 0 {
-					if s.agy.rt.loadedSessions == nil {
-						s.agy.rt.loadedSessions = make(map[string]agyLoadedSessionMeta)
-					}
-					meta, hasMeta := s.agy.rt.loadedSessions[threadID]
-					if !hasMeta {
-						meta.lastKnownStepIdx = -1
-					}
-					if !now.Before(meta.suppressOutOfTurnUntil) {
-						meta.pendingWakeupSessionID = sessionID
-						meta.pendingWakeupUntil = now.Add(agyOutOfTurnWakeupGrace)
-						if agyPromptInactivityTimeout > 0 {
-							meta.pendingWakeupMaxUntil = now.Add(agyPromptInactivityTimeout)
-						} else {
-							meta.pendingWakeupMaxUntil = time.Time{}
-						}
-						meta.pendingWakeupDBPath = dbPath
-						stepIdx := max(meta.lastKnownStepIdx, preStepIdx)
-						meta.pendingWakeupStepIdx = stepIdx
-						s.agy.rt.loadedSessions[threadID] = meta
-						armedPendingWakeup = true
-						wakeupDBPath = dbPath
-						wakeupStepIdx = stepIdx
-					}
-				}
-			}
-			s.agy.rt.mu.Unlock()
-			if !removed {
-				return false, wantInterval
-			}
-
-			promotedOutOfTurn := false
-			if armedPendingWakeup && !hasRemainingNonDaemonBg && wakeupDBPath != "" {
-				if busy, known := inspectAntigravityConversationBusyFn(wakeupDBPath, wakeupStepIdx); known && busy {
-					if s.ensureAntigravityOutOfTurnState(threadID) != nil {
-						promotedOutOfTurn = true
-					}
-				}
-			}
-			if armedPendingWakeup && !promotedOutOfTurn {
-				s.ensureAntigravityPendingWakeupWatcher(sessionID)
-			}
-			if !armedPendingWakeup && !hasRemainingNonDaemonBg && activeOutOfTurn == nil {
-				s.clearIdleAntigravityCycles([]string{sessionID})
-			}
-			if !promotedOutOfTurn {
-				s.notifyBackgroundWorkChanged()
-			}
-			if activeOutOfTurn != nil {
-				activeOutOfTurn.touchActivity()
-				activeOutOfTurn.mu.Lock()
-				activeOutOfTurn.sawAssistantAfterTool = false
-				activeOutOfTurn.sawUsageAfterAssistant = false
-				activeOutOfTurn.mu.Unlock()
-				activeOutOfTurn.signalOutOfTurn()
-			}
-
-			s.updatePersistedAntigravityTurnItem(sessionID, turnID, itemSnapshot)
-			cp := cloneTurnItem(itemSnapshot)
-			ref.emitMu.Lock()
-			if !ref.settled {
-				ref.settled = true
-				s.emitEvent(SessionEvent{
-					Type:       "subagent_updated",
-					SessionID:  sessionID,
-					ThreadID:   threadID,
-					TurnID:     turnID,
-					ItemID:     cp.ID,
-					Status:     cp.Status,
-					Text:       cp.Text,
-					DurationMs: cp.DurationMs,
-					Item:       &cp,
+				return s.emitActiveAntigravitySubagentUpdate(ref, ts, agyActiveSubagentUpdateArgs{
+					itemSnapshot: itemSnapshot, prevStalledMs: prevStalledMs, now: now,
+					allWaiting: allWaiting, itemChanged: itemChanged, indexDirty: indexDirty,
 				})
 			}
-			ref.emitMu.Unlock()
-			return false, wantInterval
+			s.settleAntigravityDetachedSubagent(ref, ts, itemSnapshot, now)
+			return false, interval
 		}
 
 		keepGoing, currentInterval := pollOnce()
@@ -727,14 +448,21 @@ func (s *Service) bindAntigravitySubagentLaunches(
 	return bound
 }
 
-func (s *Service) enrichAntigravitySubagentItem(
-	sessionID, threadID, turnID string,
-	turnStartedAtMs int64,
-	terminalStatus string,
-	it *TurnItem,
-	launches []usagesvc.AntigravitySubagentLaunch,
-	used map[string]bool,
-) bool {
+type antigravitySubagentEnrichInput struct {
+	sessionID       string
+	threadID        string
+	turnID          string
+	turnStartedAtMs int64
+	terminalStatus  string
+	item            *TurnItem
+	launches        []usagesvc.AntigravitySubagentLaunch
+	used            map[string]bool
+}
+
+func (s *Service) enrichAntigravitySubagentItem(in antigravitySubagentEnrichInput) bool {
+	sessionID, threadID, turnID := in.sessionID, in.threadID, in.turnID
+	turnStartedAtMs, terminalStatus := in.turnStartedAtMs, in.terminalStatus
+	it, launches, used := in.item, in.launches, in.used
 	if it == nil || len(launches) == 0 {
 		return false
 	}

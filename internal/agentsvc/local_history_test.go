@@ -839,3 +839,99 @@ func TestOverlayLiveStreamOnHydrateWithSeqBoundsConcurrentTurnCompletion(t *test
 		t.Fatalf("boundedSeq = %d, want preCompleteSeq=%d (must not skip concurrent turn_completed at seq 5)", boundedSeq, preCompleteSeq)
 	}
 }
+
+func TestProviderTurnIDUniquenessPreservesPersistedHistoryAcrossRestarts(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+
+	seen := make(map[string]bool, 64)
+	for range 20 {
+		for _, prefix := range []string{"claude-turn", "pi-turn", "acp-turn", ""} {
+			id := NewProviderTurnID(prefix)
+			wantPrefix := prefix + "-"
+			if prefix == "" {
+				wantPrefix = "turn-"
+			}
+			if !strings.HasPrefix(id, wantPrefix) || len(id) <= len(wantPrefix) {
+				t.Fatalf("NewProviderTurnID(%q) = %q, expected %q<hex>", prefix, id, wantPrefix)
+			}
+			if seen[id] {
+				t.Fatalf("duplicate NewProviderTurnID generated: %q", id)
+			}
+			seen[id] = true
+		}
+	}
+
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer svc.Close()
+
+	proj, _, err := svc.AddProject("PersistTurnProj", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    EngineClaude,
+		Model:     "claude-opus-4-6",
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+	nativeID := "55555555-6666-4777-8888-999999999999"
+	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
+		st.BindProviderThread(DriverClaude, "claude:default", "", nativeID, time.Now().UnixMilli())
+	})
+	if err != nil {
+		t.Fatalf("UpdateSession: %v", err)
+	}
+
+	persistTurn := func(turnID, prompt, reply string) {
+		svc.deliverSessionEvent(SessionEvent{Type: "turn_started", SessionID: sess.ID, ThreadID: nativeID, TurnID: turnID, Status: "running"})
+		svc.deliverSessionEvent(SessionEvent{
+			Type:      "item_completed",
+			SessionID: sess.ID,
+			ThreadID:  nativeID,
+			TurnID:    turnID,
+			ItemID:    turnID + "-assistant-1",
+			Status:    "completed",
+			Item: &TurnItem{
+				ID:     turnID + "-assistant-1",
+				Kind:   "assistant",
+				Text:   reply,
+				Status: "completed",
+			},
+		})
+		endEv := SessionEvent{Type: "turn_completed", SessionID: sess.ID, ThreadID: nativeID, TurnID: turnID, Status: "completed"}
+		svc.persistProviderTurnSnapshot(sess.ID, sess, endEv, &activeTurnTracking{
+			prompt:      prompt,
+			startedAtMs: time.Now().UnixMilli(),
+		})
+		svc.deliverSessionEvent(endEv)
+	}
+
+	turn1 := NewProviderTurnID("claude-turn")
+	turn2 := NewProviderTurnID("claude-turn")
+	persistTurn(turn1, "First prompt", "First reply")
+	persistTurn(turn2, "Second prompt", "Second reply")
+
+	hyd, err := svc.HydrateSession(context.Background(), sess.ID)
+	if err != nil {
+		t.Fatalf("HydrateSession: %v", err)
+	}
+	if len(hyd.Turns) != 2 {
+		t.Fatalf("expected 2 preserved turns after persisting unique turn IDs, got %d (%+v)", len(hyd.Turns), hyd.Turns)
+	}
+	if hyd.Turns[0].TurnID != turn1 || hyd.Turns[1].TurnID != turn2 {
+		t.Fatalf("turn IDs = [%q, %q], want [%q, %q]", hyd.Turns[0].TurnID, hyd.Turns[1].TurnID, turn1, turn2)
+	}
+	if hyd.Turns[0].Items[0].Text != "First prompt" || hyd.Turns[0].Items[1].Text != "First reply" {
+		t.Fatalf("turn 1 overwritten or corrupted: %+v", hyd.Turns[0].Items)
+	}
+	if hyd.Turns[1].Items[0].Text != "Second prompt" || hyd.Turns[1].Items[1].Text != "Second reply" {
+		t.Fatalf("turn 2 corrupted: %+v", hyd.Turns[1].Items)
+	}
+}

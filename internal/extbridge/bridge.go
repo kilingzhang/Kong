@@ -66,7 +66,7 @@ func firstNonEmptyString(values ...string) string {
 }
 
 // BrowserLocale maps Kong's resolved app locale to the browser language
-// tag, Accept-Language header, and navigator.languages list expected by Ryugi.
+// tag, Accept-Language header, and navigator.languages list expected by Artideck.
 func BrowserLocale(appLocale string) (tag, acceptLanguage string, languages []string) {
 	if isChineseLocale(appLocale) {
 		return "zh-CN", "zh-CN,zh;q=0.9,en;q=0.8", []string{"zh-CN", "zh"}
@@ -335,7 +335,7 @@ func (inst *loopbackInstance) ticketForRequest(ctx context.Context, cli *kongd.C
 }
 
 // httpTransport reuses a small keep-alive connection pool for this server client
-// so module-heavy Ryugi views (75+ ES chunks + 7.7 MB document editor) do not
+// so module-heavy Artideck views (75+ ES chunks + 7.7 MB document editor) do not
 // open a fresh P2P/SSH/TLS connection per asset.
 func (inst *loopbackInstance) httpTransport(cli *kongd.Client) *http.Transport {
 	return inst.transport.Get(cli, 8, 8)
@@ -361,7 +361,7 @@ func (b *Bridge) newOriginHandler(
 		// is never reachable from either extension origin.
 		if (cleanPath != r.URL.Path && cleanPath+"/" != r.URL.Path) ||
 			cleanPath == "/api/control" || strings.HasPrefix(cleanPath, "/api/control/") ||
-			(!action && inst.pluginID != "ryugi" && strings.HasPrefix(cleanPath, "/api/")) {
+			(!action && inst.pluginID != "artideck" && strings.HasPrefix(cleanPath, "/api/")) {
 			http.Error(w, "forbidden cross-surface API request", http.StatusForbidden)
 			return
 		}

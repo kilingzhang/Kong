@@ -307,6 +307,21 @@ func (s *Service) codexDevInstrFor(sessionID, threadID string) (string, bool) {
 	return att.text, true
 }
 
+type codexThreadEnsureParams struct {
+	proc                 *appserver.Process
+	sess                 Session
+	proj                 Project
+	model                string
+	effort               string
+	runtimeMode          string
+	mcpEndpoint          string
+	mcpToken             string
+	toolsSig             string
+	devInstr             string
+	keepExistingDevInstr bool
+}
+
+// ensureThreadForSession prepares the active Codex thread with default developer instructions.
 func (s *Service) ensureThreadForSession(
 	ctx context.Context,
 	proc *appserver.Process,
@@ -320,23 +335,14 @@ func (s *Service) ensureThreadForSession(
 	if sess.IsCreation() {
 		baseDevInstr = strings.TrimSpace(BuildCreationDeveloperInstructions(s.stateDir, proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR")))
 	}
-	return s.ensureThreadForSessionWithMCP(ctx, proc, sess, proj, model, effort, runtimeMode, "", "", "", baseDevInstr, false)
+	return s.ensureThreadForSessionWithMCP(ctx, codexThreadEnsureParams{
+		proc: proc, sess: sess, proj: proj, model: model, effort: effort, runtimeMode: runtimeMode, devInstr: baseDevInstr,
+	})
 }
 
-func (s *Service) ensureThreadForSessionWithMCP(
-	ctx context.Context,
-	proc *appserver.Process,
-	sess Session,
-	proj Project,
-	model string,
-	effort string,
-	runtimeMode string,
-	mcpEndpoint string,
-	mcpToken string,
-	toolsSig string,
-	devInstr string,
-	keepExistingDevInstr bool,
-) (threadID string, resolvedModel string, resolvedEffort string, err error) {
+func (s *Service) ensureThreadForSessionWithMCP(ctx context.Context, p codexThreadEnsureParams) (threadID string, resolvedModel string, resolvedEffort string, err error) {
+	proc, sess, proj, model, effort, runtimeMode := p.proc, p.sess, p.proj, p.model, p.effort, p.runtimeMode
+	mcpEndpoint, mcpToken, toolsSig, devInstr, keepExistingDevInstr := p.mcpEndpoint, p.mcpToken, p.toolsSig, p.devInstr, p.keepExistingDevInstr
 	sandbox, _, approval := protocolSandboxConfig(runtimeMode)
 	devInstr = strings.TrimSpace(devInstr)
 	var developerInstructions *string

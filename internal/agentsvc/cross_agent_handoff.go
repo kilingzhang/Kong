@@ -47,29 +47,29 @@ func (s *Service) warmHandoffEnabled() bool {
 }
 
 //archlint:keep platform-specific helper invoked by package tests
-func (s *Service) buildWarmOrFallbackHandoffForSwitch(
-	ctx context.Context,
-	sess Session,
-	proj Project,
-	cwd string,
-	userPrompt string,
-	opts TurnOptions,
-	decision TransitionDecision,
-) HandoffBundle {
-	hb, _ := s.buildSwitchHandoffWithStrategy(ctx, sess, proj, cwd, userPrompt, opts, decision, true)
+func (s *Service) buildWarmOrFallbackHandoffForSwitch(ctx context.Context, in switchHandoffInput) HandoffBundle {
+	in.allowThreadReadHint = true
+	hb, _ := s.buildSwitchHandoffWithStrategy(ctx, in)
 	return hb
 }
 
-func (s *Service) buildSwitchHandoffWithStrategy(
-	ctx context.Context,
-	sess Session,
-	proj Project,
-	cwd string,
-	userPrompt string,
-	opts TurnOptions,
-	decision TransitionDecision,
-	allowThreadReadHint bool,
-) (HandoffBundle, string) {
+type switchHandoffInput struct {
+	sess                Session
+	proj                Project
+	cwd                 string
+	userPrompt          string
+	opts                TurnOptions
+	decision            TransitionDecision
+	targetEngine        string
+	returningToExisting bool
+	allowThreadReadHint bool
+	diff                string
+	cmds                []CommandSummary
+	files               []string
+}
+
+func (s *Service) buildSwitchHandoffWithStrategy(ctx context.Context, in switchHandoffInput) (HandoffBundle, string) {
+	sess, proj, cwd, decision := in.sess, in.proj, in.cwd, in.decision
 	diff, cmds, files := s.SessionDiffAndCommands(sess.ID)
 	if s.warmHandoffEnabled() {
 		if prevBinding, ok := sess.ActiveThread(); ok && strings.TrimSpace(prevBinding.NativeThreadID) != "" {
@@ -91,24 +91,16 @@ func (s *Service) buildSwitchHandoffWithStrategy(
 		}
 	}
 
-	targetEngine := EngineForProfile(decision.TargetProfile)
-	returningToExisting := strings.TrimSpace(decision.ResumeNativeThreadID) != ""
-	return s.buildDeterministicSwitchHandoff(ctx, sess, proj, userPrompt, opts, targetEngine, returningToExisting, allowThreadReadHint, diff, cmds, files)
+	in.targetEngine = EngineForProfile(decision.TargetProfile)
+	in.returningToExisting = strings.TrimSpace(decision.ResumeNativeThreadID) != ""
+	in.diff, in.cmds, in.files = diff, cmds, files
+	return s.buildDeterministicSwitchHandoff(ctx, in)
 }
 
-func (s *Service) buildDeterministicSwitchHandoff(
-	ctx context.Context,
-	sess Session,
-	proj Project,
-	userPrompt string,
-	opts TurnOptions,
-	targetEngine string,
-	returningToExisting bool,
-	allowThreadReadHint bool,
-	diff string,
-	cmds []CommandSummary,
-	files []string,
-) (HandoffBundle, string) {
+func (s *Service) buildDeterministicSwitchHandoff(ctx context.Context, in switchHandoffInput) (HandoffBundle, string) {
+	sess, proj, userPrompt, opts := in.sess, in.proj, in.userPrompt, in.opts
+	targetEngine, returningToExisting, allowThreadReadHint := in.targetEngine, in.returningToExisting, in.allowThreadReadHint
+	diff, cmds, files := in.diff, in.cmds, in.files
 	instruction := "Continue the conversation directly on the newly selected model/provider."
 	strategy := "full_thread_summary"
 	if returningToExisting {
@@ -326,7 +318,9 @@ func (s *Service) sampleAntigravityThreadHandoff(
 			return "", fmt.Errorf("antigravity client unavailable: %w", err)
 		}
 	}
-	if _, _, _, err := s.ensureAntigravitySession(ctx, client, sess, proj, "", "", "", "", "", "", false); err != nil {
+	if _, _, _, err := s.ensureAntigravitySession(ctx, antigravitySessionSetupParams{
+		client: client, sess: sess, proj: proj,
+	}); err != nil {
 		return "", err
 	}
 	var (

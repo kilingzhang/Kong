@@ -651,27 +651,73 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd SessionSelection
 	return sess, s.withPendingCounts(snap), nil
 }
 
-// MarkSessionRead clears unread status on a session when viewed.
-func (s *Service) MarkSessionRead(sessionID string) (Session, IndexSnapshot, error) {
-	sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
-		nextAcked := st.AckedUnreadKey
-		if st.LastUnreadKey != "" {
-			nextAcked = st.LastUnreadKey
+// SetSessionUnread marks or clears an active session's unread state.
+// Marking a settled session unread clears SettledAt while preserving UpdatedAt.
+func (s *Service) SetSessionUnread(sessionID string, unread bool) (Session, IndexSnapshot, error) {
+	if !unread {
+		sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
+			return st.ClearUnread()
+		})
+		if err != nil {
+			return Session{}, IndexSnapshot{}, err
 		}
-		if !st.HasUnread && nextAcked == st.AckedUnreadKey {
+		if changed {
+			s.notifyIndexChanged(snap)
+		}
+		return sess, s.withPendingCounts(snap), nil
+	}
+
+	var rejectErr error
+	reopened := false
+	sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
+		if st.ArchivedAt != nil {
+			rejectErr = ErrSessionNotFound
 			return false
 		}
-		st.HasUnread = false
-		st.AckedUnreadKey = nextAcked
-		return true
+		if st.HasActiveWork() || s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+			return false
+		}
+		nowMs := time.Now().UnixMilli()
+		if nowMs <= 0 {
+			nowMs = 1
+		}
+		changedAny := false
+		if !st.HasUnread {
+			st.HasUnread = true
+			changedAny = true
+		}
+		if st.ManualUnreadAt == 0 {
+			st.ManualUnreadAt = nowMs
+			changedAny = true
+		}
+		if st.SettledAt != nil {
+			st.SettledAt = nil
+			reopened = true
+			changedAny = true
+		}
+		return changedAny
 	})
+	if rejectErr != nil {
+		return Session{}, IndexSnapshot{}, rejectErr
+	}
 	if err != nil {
 		return Session{}, IndexSnapshot{}, err
+	}
+	if reopened {
+		s.rescheduleAutoArchive()
+		if sess.ScheduledTaskID != "" {
+			s.rescheduleScheduledTasks()
+		}
 	}
 	if changed {
 		s.notifyIndexChanged(snap)
 	}
 	return sess, s.withPendingCounts(snap), nil
+}
+
+// MarkSessionRead clears unread status on a session when viewed.
+func (s *Service) MarkSessionRead(sessionID string) (Session, IndexSnapshot, error) {
+	return s.SetSessionUnread(sessionID, false)
 }
 
 func existingNativeThreadSet(snap IndexSnapshot, engine string) map[string]bool {

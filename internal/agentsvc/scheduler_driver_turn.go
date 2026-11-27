@@ -5,10 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 )
@@ -32,14 +29,10 @@ type providerDriverTurnInput struct {
 }
 
 func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriverTurnInput) (Session, string, error) {
-	drv, sess, cwd, prompt := in.drv, in.sess, in.cwd, in.prompt
-	opts, plan, decision, effProfile, effRuntime := in.opts, in.plan, in.decision, in.effProfile, in.effRuntime
-	handoff, mcpEndpoint, mcpToken := in.handoff, in.mcpEndpoint, in.mcpToken
-	visibleTools, isScheduledOverride := in.visibleTools, in.isScheduledOverride
-	sessionID := sess.ID
-	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
-	cleanSkills := normalizeSkillInputs(opts.Skills)
-	cleanMentions := normalizeMentionInputs(opts.Mentions)
+	sessionID := in.sess.ID
+	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(in.opts.Attachments, in.opts.Media)
+	cleanSkills := normalizeSkillInputs(in.opts.Skills)
+	cleanMentions := normalizeMentionInputs(in.opts.Mentions)
 	cleanMedia = s.prepareSessionMediaForSend(sessionID, cleanMedia)
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
 
@@ -47,163 +40,16 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 	existing := s.providers.providerSessions[sessionID]
 	s.providers.providerMu.Unlock()
 
-	var (
-		managed *managedProviderSession
-		err     error
-	)
-
-	caps := CapabilitiesForDriver(drv)
-	toolsSig := visibleToolsSignature(visibleTools)
-	resourceGroup := EngineForProfile(effProfile)
-	localProvider := !strings.EqualFold(strings.TrimSpace(drv.Name()), DriverRemote)
-
-	openFreshOrResume := func(resumeID string) (*managedProviderSession, error) {
-		if existing != nil && existing.ps != nil {
-			if existing.ps.Alive() {
-				if guard, ok := existing.ps.(backgroundTaskGuardSession); ok && guard.HasRunningBackgroundTasks() {
-					return nil, errors.New("Claude is still running background agents or commands, and this model or setting change would end them. Wait for them to finish, or press Stop, then send the message again.")
-				}
-			}
-			_ = existing.ps.Close()
-		}
-		cfg := ProviderSessionConfig{
-			SessionID:            sessionID,
-			ProviderInstanceID:   effProfile.ProviderInstanceID,
-			ServerID:             effProfile.ServerID,
-			Cwd:                  cwd,
-			RuntimeMode:          effRuntime,
-			Profile:              effProfile.Clone(),
-			ResumeNativeThreadID: resumeID,
-			MCPEndpointURL:       mcpEndpoint,
-			MCPBearerToken:       mcpToken,
-			DynamicTools:         slices.Clone(visibleTools),
-			DelegatedTaskWillWake: func() bool {
-				return s.sessionHasDelegatedWake(sessionID)
-			},
-			OnEvent: func(ev SessionEvent) {
-				if localProvider {
-					ev.SessionID = sessionID
-					s.recordResourceSessionEvent(resourceGroup, ev)
-				}
-				s.handleDriverSessionEvent(sessionID, ev)
-			},
-			OnStep: func(step StepEvent) {
-				s.observeStep(context.Background(), sessionID, step)
-			},
-			OnApproval: func(aCtx context.Context, req ApprovalRequest) (RequestDecision, error) {
-				return s.handleDriverApproval(aCtx, sessionID, req)
-			},
-		}
-		if prep, ok := drv.(SessionTurnPrepHook); ok {
-			prep.BeforeTurnPrepare(ctx, sess, &cfg)
-		}
-		if localProvider {
-			cfg.ResourceEvent = s.resourceEvent
-		}
-		if effProfile.AppendPrompt != "" {
-			cfg.DeveloperInstructions = effProfile.AppendPrompt
-		}
-		ps, openErr := drv.OpenSession(s.serviceRunCtx(), cfg)
-		if openErr != nil {
-			return nil, openErr
-		}
-		return &managedProviderSession{
-			ps:             ps,
-			driverName:     strings.ToLower(strings.TrimSpace(drv.Name())),
-			providerInstID: effProfile.ProviderInstanceID,
-			serverID:       effProfile.ServerID,
-			cwd:            cwd,
-			runtimeMode:    effRuntime,
-			model:          firstNonEmptyString(ps.CurrentModel(), effProfile.Model),
-			effort:         firstNonEmptyString(ps.CurrentEffort(), effProfile.Effort),
-			serviceTier:    effProfile.ServiceTier,
-			contextWindow:  effProfile.ContextWindow,
-			alwaysThinking: cloneOptionalBool(effProfile.AlwaysThinking),
-			ultracode:      effProfile.Ultracode,
-			mcpAttached:    mcpEndpoint != "" && mcpToken != "",
-			mcpEndpoint:    mcpEndpoint,
-			mcpToken:       mcpToken,
-			toolsSig:       toolsSig,
-			caps:           caps,
-		}, nil
-	}
-
-	attachLiveMCPIfNeeded := func(target *managedProviderSession) bool {
-		if target == nil || len(visibleTools) == 0 || mcpEndpoint == "" || mcpToken == "" {
-			return true
-		}
-		s.providers.providerMu.Lock()
-		wasAttached := target.mcpAttached
-		needsAttach := !wasAttached || target.mcpEndpoint != mcpEndpoint || target.mcpToken != mcpToken || target.toolsSig != toolsSig
-		ps := target.ps
-		s.providers.providerMu.Unlock()
-		if !needsAttach || ps == nil {
-			return true
-		}
-		if attachErr := ps.AttachMCP(ctx, mcpEndpoint, mcpToken); attachErr == nil {
-			s.providers.providerMu.Lock()
-			target.mcpAttached = true
-			target.mcpEndpoint = mcpEndpoint
-			target.mcpToken = mcpToken
-			target.toolsSig = toolsSig
-			s.providers.providerMu.Unlock()
-			return true
-		} else if !wasAttached || errors.Is(attachErr, ErrDynamicMCPNotSupported) {
-			// If a live session (e.g. ACP OpenCode/Grok/Pi/Kimi) started without MCP
-			// and does not support in-place session/set_mcp_servers, reopen/reload the
-			// session with kong-ctrlmcp attached so goal_complete and scheduler tools work.
-			return false
-		}
-		return true
-	}
-
-	switch decision.Kind {
-	case TransitionReuse:
-		if existing != nil && existing.ps != nil && existing.ps.Alive() && attachLiveMCPIfNeeded(existing) {
-			managed = existing
-		} else {
-			managed, err = openFreshOrResume(decision.ResumeNativeThreadID)
-		}
-
-	case TransitionSwitchModelInSession:
-		if existing != nil && existing.ps != nil && existing.ps.Alive() {
-			var swErr error
-			if fullSwitcher, ok := existing.ps.(selectionSwitchingSession); ok {
-				swErr = fullSwitcher.SwitchSelectionInSession(ctx, effProfile, effRuntime)
-			} else {
-				swErr = existing.ps.SwitchModelInSession(ctx, effProfile.Model, effProfile.Effort, effProfile.ServiceTier)
-			}
-			if swErr == nil && attachLiveMCPIfNeeded(existing) {
-				managed = existing
-				s.providers.providerMu.Lock()
-				managed.model = effProfile.Model
-				managed.effort = effProfile.Effort
-				managed.serviceTier = effProfile.ServiceTier
-				managed.contextWindow = effProfile.ContextWindow
-				managed.alwaysThinking = cloneOptionalBool(effProfile.AlwaysThinking)
-				managed.ultracode = effProfile.Ultracode
-				s.providers.providerMu.Unlock()
-			} else {
-				managed, err = openFreshOrResume(decision.ResumeNativeThreadID)
-			}
-		} else {
-			managed, err = openFreshOrResume(decision.ResumeNativeThreadID)
-		}
-
-	case TransitionRestartAndResume, TransitionCreateWithHandoff:
-		managed, err = openFreshOrResume(decision.ResumeNativeThreadID)
-
-	default:
-		managed, err = openFreshOrResume(decision.ResumeNativeThreadID)
-	}
-
+	caps := CapabilitiesForDriver(in.drv)
+	toolsSig := visibleToolsSignature(in.visibleTools)
+	managed, err := s.acquireManagedProviderSession(ctx, in, caps, toolsSig, existing)
 	if err != nil {
 		s.releaseTurnSlot(sessionID)
-		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, err)
+		return s.handleSynchronousStartError(ctx, sessionID, in.prompt, in.effProfile, in.opts.IsSchedulerTurn, err)
 	}
 
-	if prep, ok := drv.(SessionTurnPrepHook); ok && existing != nil && managed == existing {
-		prep.BeforeTurnPrepare(ctx, sess, nil)
+	if prep, ok := in.drv.(SessionTurnPrepHook); ok && existing != nil && managed == existing {
+		prep.BeforeTurnPrepare(ctx, in.sess, nil)
 	}
 
 	s.providers.providerMu.Lock()
@@ -214,216 +60,26 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 	s.providers.providerMu.Unlock()
 
 	if caps.DriverManagedTurnLifecycle {
-		in := managedLifecycleTurnInput{
-			ps: managed.ps, sess: sess, prompt: prompt, opts: opts, plan: plan,
-			effProfile: effProfile, handoff: handoff, cleanAttachments: cleanAttachments,
+		lifecycleIn := managedLifecycleTurnInput{
+			ps: managed.ps, sess: in.sess, prompt: in.prompt, opts: in.opts, plan: in.plan,
+			effProfile: in.effProfile, handoff: in.handoff, cleanAttachments: cleanAttachments,
 			cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
-			mcpEndpoint: mcpEndpoint, mcpToken: mcpToken, toolsSig: toolsSig,
-			isScheduledOverride: isScheduledOverride,
+			mcpEndpoint: in.mcpEndpoint, mcpToken: in.mcpToken, toolsSig: toolsSig,
+			isScheduledOverride: in.isScheduledOverride,
 		}
-		return s.startManagedLifecycleProviderTurn(ctx, in)
+		return s.startManagedLifecycleProviderTurn(ctx, lifecycleIn)
 	}
 
-	autoTitle := sess.Title
-	if strings.TrimSpace(autoTitle) == "" {
-		titleSeed := firstNonEmptyString(opts.TitleSeed, opts.titleSeed)
-		if titleSeed == "" {
-			titleSeed = strings.TrimSpace(prompt)
-		}
-		if titleSeed == "" && len(cleanMedia) > 0 {
-			basePath := ""
-			if cleanMedia[0].Path != "" {
-				basePath = filepath.Base(cleanMedia[0].Path)
-			}
-			titleSeed = firstNonEmptyString(cleanMedia[0].Name, basePath, cleanMedia[0].URL, cleanMedia[0].FileID)
-		}
-		autoTitle = deriveSessionTitle(titleSeed)
-	}
-
-	reqPrompt := prompt
-	if prefix := strings.TrimSpace(plan.PromptPrefix); prefix != "" {
-		reqPrompt = prefix + "\n\n" + reqPrompt
-	}
-	if sess.IsSideChat() && (sess.SideChat == nil || (!sess.SideChat.ContextDelivered && strings.TrimSpace(sess.SideChat.ContextFraming) == "" && strings.TrimSpace(sess.SideChat.ContextDigest) == "")) {
-		framing, full := s.buildSideChatContext(ctx, sess)
-		if updatedSC, _, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
-			sc := st.EnsureSideChatState()
-			sc.ContextFraming = framing
-			sc.ContextDigest = full
-		}); uErr == nil {
-			sess = updatedSC
-		}
-	}
-	isSlashCmd := isNativeSlashCommandPrompt(reqPrompt)
-	mergeBackPrefix := ""
-	deliveredSideContext := ""
-	deliverContext := false
-	contextAlreadyDelivered := sess.SideChat != nil && sess.SideChat.ContextDelivered
-	if !isSlashCmd {
-		liveBudgetIn := HandoffBudgetInput{
-			TokenCap:           ResolveHandoffTokenCap(),
-			UserText:           reqPrompt,
-			Media:              cleanMedia,
-			Attachments:        cleanAttachments,
-			ModelContextWindow: s.resolveSessionModelContextWindow(sessionID),
-		}
-		if sess.SideChat != nil && sess.SideChat.MergeBackPending && strings.TrimSpace(sess.SideChat.MergeBackDigest) != "" {
-			mergeBackPrefix = makeMergeBackPrefix(sess.SideChat.MergeBackDigest)
-			reqPrompt = mergeBackPrefix + conversationContextSeparator + reqPrompt
-		}
-		if !contextAlreadyDelivered {
-			if sideContext := sideChatInlineContext(sess); sideContext != "" {
-				bounded := s.enforceSessionInlineContextBudget(sess, sideContext, liveBudgetIn)
-				if bounded != "" {
-					reqPrompt = bounded + conversationContextSeparator + reqPrompt
-					deliveredSideContext = bounded
-					deliverContext = true
-				}
-			}
-		}
-	}
-
-	nowMs := time.Now().UnixMilli()
-	turnStartedAt := s.resolveTurnStartedAt(sessionID, opts.IsSchedulerTurn, nowMs)
-	nativeThreadID := strings.TrimSpace(managed.ps.NativeThreadID())
-	updated, snap, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
-		if nativeThreadID != "" {
-			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, nativeThreadID, nowMs)
-		}
-		st.Status = "running"
-		st.InterruptedByRestart = false
-		st.AwaitingInput = false
-		st.HasUnread = false
-		if st.LastUnreadKey != "" {
-			st.AckedUnreadKey = st.LastUnreadKey
-		}
-		st.TurnStartedAt = &turnStartedAt
-		st.SettledAt = nil
-		st.LastError = ""
-		st.LastErrorActionURL = ""
-		if strings.TrimSpace(plan.RuntimeModeOverride) == "" {
-			st.RuntimeMode = effRuntime
-		}
-		if !isScheduledOverride {
-			st.UserSelection = effProfile.Clone()
-		}
-		if st.Title == "" && autoTitle != "" {
-			st.Title = autoTitle
-			st.TitleAuto = true
-		}
-		if deliveredSideContext != "" {
-			sc := st.EnsureSideChatState()
-			if !sc.ForkedFromParent {
-				sc.ContextDigest = deliveredSideContext
-			}
-		}
+	sess, prep := s.prepareDriverTurnPromptAndTitle(ctx, in.sess, in.prompt, in.opts, in.plan, cleanAttachments, cleanMedia)
+	in.sess = sess
+	return s.persistAndDispatchDriverTurn(ctx, in, managed, prep, providerUserItemInput{
+		sessionID:   sessionID,
+		prompt:      in.prompt,
+		attachments: cleanAttachments,
+		media:       cleanMedia,
+		skills:      cleanSkills,
+		mentions:    cleanMentions,
 	})
-	if uErr != nil {
-		return Session{}, "", uErr
-	}
-	updated.PendingCount = s.pendingCountForSession(sessionID)
-	s.notifyIndexChanged(s.withPendingCounts(snap))
-
-	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn)
-	s.setTurnTrackingUserInput(sessionID, cleanAttachments, cleanMedia, cleanSkills, cleanMentions, turnStartedAt)
-
-	turnReq := ProviderTurnRequest{
-		SessionID:      sessionID,
-		Prompt:         reqPrompt,
-		Model:          effProfile.Model,
-		Effort:         effProfile.Effort,
-		ServiceTier:    effProfile.ServiceTier,
-		ContextWindow:  firstNonEmptyString(opts.ContextWindow, effProfile.ContextWindow),
-		AlwaysThinking: firstNonNilBool(opts.AlwaysThinking, effProfile.AlwaysThinking),
-		Ultracode:      opts.Ultracode || effProfile.Ultracode,
-		RuntimeMode:    effRuntime,
-		DeveloperInstr: effProfile.AppendPrompt,
-		AppendContext:  append(slices.Clone(plan.AppendContext), plan.UserTurnContext...),
-		Handoff:        handoff,
-		Attachments:    cleanAttachments,
-		Media:          cleanMedia,
-		Skills:         cleanSkills,
-		Mentions:       cleanMentions,
-		AllowedTools:   slices.Clone(plan.AllowedTools),
-	}
-
-	pending := s.beginTurnStart(sessionID)
-	if pending == nil {
-		return Session{}, "", ErrResourcePaused
-	}
-	turnID, startErr := managed.ps.StartTurn(ctx, turnReq)
-	if startErr != nil {
-		s.abortTurnStart(sessionID, pending)
-		s.releaseTurnSlot(sessionID)
-		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, startErr)
-	}
-
-	s.setTurnTrackingID(sessionID, turnID)
-	if wantInterrupt := s.finishTurnStart(sessionID, pending, turnID); wantInterrupt && turnID != "" {
-		intCtx, intCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = managed.ps.InterruptTurn(intCtx, turnID)
-		intCancel()
-	}
-	s.emitProviderTurnUserItem(
-		sessionID,
-		managed.ps,
-		updated,
-		turnID,
-		strings.TrimSpace(managed.ps.NativeThreadID()),
-		prompt,
-		cleanAttachments,
-		cleanMedia,
-		cleanSkills,
-		cleanMentions,
-		turnStartedAt,
-	)
-
-	_, turnSnap, err := s.store.UpdateSession(sessionID, func(st *Session) {
-		st.MessageCount++
-		if !isSlashCmd && handoff != nil {
-			st.PendingHandoff = nil
-		}
-		if tid := strings.TrimSpace(managed.ps.NativeThreadID()); tid != "" {
-			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, tid, turnStartedAt)
-		}
-		if mergeBackPrefix != "" {
-			sc := st.EnsureSideChatState()
-			sc.MergeBackPending = false
-			sc.MergeBackDigest = ""
-			sc.MergeBackSourceSessionID = ""
-			if sc.MergeBackPrefix != "" && !slices.Contains(sc.MergeBackPrefixes, sc.MergeBackPrefix) {
-				sc.MergeBackPrefixes = append(sc.MergeBackPrefixes, sc.MergeBackPrefix)
-			}
-			sc.MergeBackPrefix = mergeBackPrefix
-			if !slices.Contains(sc.MergeBackPrefixes, mergeBackPrefix) {
-				sc.MergeBackPrefixes = append(sc.MergeBackPrefixes, mergeBackPrefix)
-			}
-		}
-		if st.IsSideChat() {
-			sc := st.EnsureSideChatState()
-			if turnID != "" && !slices.Contains(sc.OwnTurnIDs, turnID) {
-				sc.OwnTurnIDs = append(sc.OwnTurnIDs, turnID)
-			}
-			if !isSlashCmd {
-				if deliveredSideContext != "" && !sc.ForkedFromParent {
-					sc.ContextDigest = deliveredSideContext
-				}
-				sc.ContextDelivered = true
-			}
-			sc.ForkPending = false
-		} else if deliverContext {
-			sc := st.EnsureSideChatState()
-			if deliveredSideContext != "" && !sc.ForkedFromParent {
-				sc.ContextDigest = deliveredSideContext
-			}
-			sc.ContextDelivered = true
-		}
-	})
-	if err == nil {
-		s.notifyIndexChanged(s.withPendingCounts(turnSnap))
-	}
-
-	return updated, turnID, nil
 }
 
 func (s *Service) handleSynchronousStartError(
@@ -480,6 +136,7 @@ func (s *Service) handleSynchronousStartError(
 		st.LastError = startErr.Error()
 		if !st.IsSideChat() {
 			st.HasUnread = true
+			st.ManualUnreadAt = 0
 		}
 	})
 	s.notifyIndexChanged(s.withPendingCounts(failSnap))

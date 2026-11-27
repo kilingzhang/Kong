@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -419,7 +418,6 @@ type Session struct {
 	tierConfigID            string
 	alive                   bool
 	idleTimer               *time.Timer
-	turnSeq                 atomic.Int64
 	activeTurnID            string
 	activeTurnCancel        context.CancelFunc
 	activeTurnDone          chan struct{}

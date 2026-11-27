@@ -448,7 +448,19 @@ func bridgeUnreportedAgentRequests(prev *agentTokenUsage, cum, last agentTokenUs
 	return filtered, true
 }
 
-func agentBuildRecord(state *AgentScanState, u agentTokenUsage, tsMs int64, model, turnID string, speed Speed, sawThreadSettings bool, dedupeKey string) UsageRecord {
+type agentUsageRecordInput struct {
+	Usage             agentTokenUsage
+	TimestampMs       int64
+	Model             string
+	TurnID            string
+	Speed             Speed
+	SawThreadSettings bool
+	DedupeKey         string
+}
+
+func agentBuildRecord(state *AgentScanState, in agentUsageRecordInput) UsageRecord {
+	u, tsMs, model, turnID := in.Usage, in.TimestampMs, in.Model, in.TurnID
+	speed, sawThreadSettings, dedupeKey := in.Speed, in.SawThreadSettings, in.DedupeKey
 	if speed == "" {
 		speed = SpeedStandard
 	}
@@ -561,10 +573,14 @@ func parseAgentLine(line []byte, state *AgentScanState) []UsageRecord {
 			state.UnreportedRequests = nil
 			out := make([]UsageRecord, 0, len(pending)+1)
 			for _, req := range pending {
-				out = append(out, agentBuildRecord(state, req.Usage, req.TimestampMs, req.Model, req.TurnID, req.Speed, req.SawThreadSettings, ""))
+				out = append(out, agentBuildRecord(state, agentUsageRecordInput{
+					Usage: req.Usage, TimestampMs: req.TimestampMs, Model: req.Model, TurnID: req.TurnID, Speed: req.Speed, SawThreadSettings: req.SawThreadSettings,
+				}))
 			}
 			dkBytes, _ := json.Marshal([]string{"codex", state.SessionID, payload.ResponseID})
-			out = append(out, agentBuildRecord(state, u, tsMs, state.Model, state.TurnID, state.Speed, state.SawThreadSettings, string(dkBytes)))
+			out = append(out, agentBuildRecord(state, agentUsageRecordInput{
+				Usage: u, TimestampMs: tsMs, Model: state.Model, TurnID: state.TurnID, Speed: state.Speed, SawThreadSettings: state.SawThreadSettings, DedupeKey: string(dkBytes),
+			}))
 			return out
 		}
 		state.RequestLedgerActive = false
@@ -739,9 +755,13 @@ func parseAgentLine(line []byte, state *AgentScanState) []UsageRecord {
 
 	out := make([]UsageRecord, 0, len(unreported)+1)
 	for _, req := range unreported {
-		out = append(out, agentBuildRecord(state, req.Usage, req.TimestampMs, req.Model, req.TurnID, req.Speed, req.SawThreadSettings, ""))
+		out = append(out, agentBuildRecord(state, agentUsageRecordInput{
+			Usage: req.Usage, TimestampMs: req.TimestampMs, Model: req.Model, TurnID: req.TurnID, Speed: req.Speed, SawThreadSettings: req.SawThreadSettings,
+		}))
 	}
-	out = append(out, agentBuildRecord(state, last, tsMs, state.Model, state.TurnID, state.Speed, state.SawThreadSettings, ""))
+	out = append(out, agentBuildRecord(state, agentUsageRecordInput{
+		Usage: last, TimestampMs: tsMs, Model: state.Model, TurnID: state.TurnID, Speed: state.Speed, SawThreadSettings: state.SawThreadSettings,
+	}))
 	return out
 }
 

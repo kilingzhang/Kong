@@ -17,7 +17,7 @@ import (
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
-func TestRyugiFeedbackReceiptPersistsOnOriginalCard(t *testing.T) {
+func TestArtideckFeedbackReceiptPersistsOnOriginalCard(t *testing.T) {
 	ctx := context.Background()
 	stateDir := t.TempDir()
 	svc, err := New(Options{StateDir: stateDir, Version: "test"})
@@ -37,7 +37,7 @@ func TestRyugiFeedbackReceiptPersistsOnOriginalCard(t *testing.T) {
 	announceArtifact := func(kind, slug string) NotifyArtifactOutput {
 		t.Helper()
 		out, err := svc.NotifyExtensionArtifact(ctx, NotifyArtifactInput{
-			PluginID: "ryugi", SessionID: session.ID, ProjectRoot: root,
+			PluginID: "artideck", SessionID: session.ID, ProjectRoot: root,
 			Artifact: ArtifactCardMeta{Kind: kind, Slug: slug},
 		}, "timeline_card_only")
 		if err != nil || !out.Recorded {
@@ -57,7 +57,7 @@ func TestRyugiFeedbackReceiptPersistsOnOriginalCard(t *testing.T) {
 		}
 	}
 	write("artboard/review/.artifact-id", "mXQ2Vk123\n")
-	if canonical := ResolveRyugiReviewRef(root, "artboard/mXQ2Vk123"); canonical != "artboard/review" {
+	if canonical := ResolveArtideckReviewRef(root, "artboard/mXQ2Vk123"); canonical != "artboard/review" {
 		t.Fatalf("canonical reference = %q", canonical)
 	}
 	announce := func(kind string) NotifyArtifactOutput { return announceArtifact(kind, "review") }
@@ -66,7 +66,7 @@ func TestRyugiFeedbackReceiptPersistsOnOriginalCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := svc.NotifyExtensionArtifact(ctx, NotifyArtifactInput{
-		PluginID: "ryugi", SessionID: sibling.ID, ProjectRoot: root,
+		PluginID: "artideck", SessionID: sibling.ID, ProjectRoot: root,
 		Artifact: ArtifactCardMeta{Kind: "artboard", Slug: "review"},
 	}, "timeline_card_only"); err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestRyugiFeedbackReceiptPersistsOnOriginalCard(t *testing.T) {
 			Type: typ, WakeMessage: message, DeliveryMode: "notify_only",
 			Event: json.RawMessage(fmt.Sprintf(`{"type":%q,"project":%q,"artifact":%q,%s}`, typ, root, artifact, eventBody)),
 		}
-		out, err := svc.DeliverExtensionEvent(ctx, "Ryugi", in)
+		out, err := svc.DeliverExtensionEvent(ctx, "Artideck", in)
 		if err != nil || !out.Delivered {
 			t.Fatalf("deliver returned %+v, %v", out, err)
 		}
@@ -175,7 +175,7 @@ func TestRyugiFeedbackReceiptPersistsOnOriginalCard(t *testing.T) {
 	}
 }
 
-func TestRyugiFeedbackWakeRetriesAfterFailedWakeAndRestart(t *testing.T) {
+func TestArtideckFeedbackWakeRetriesAfterFailedWakeAndRestart(t *testing.T) {
 	ctx := context.Background()
 	stateDir := t.TempDir()
 	svc, err := New(Options{StateDir: stateDir, Version: "test"})
@@ -195,12 +195,12 @@ func TestRyugiFeedbackWakeRetriesAfterFailedWakeAndRestart(t *testing.T) {
 	const artifact = "document/review"
 	in := DeliverExtensionEventInput{
 		Protocol: 1, Host: "kong", Session: session.ID, Project: root, Artifact: artifact,
-		Type: "ryugi-answers", WakeMessage: "Ryugi answers submitted.\nchoice → A",
+		Type: "ryugi-answers", WakeMessage: "Artideck answers submitted.\nchoice → A",
 		Event: json.RawMessage(fmt.Sprintf(`{"type":"ryugi-answers","project":%q,"artifact":%q,"submit":"one","questions":1}`, root, artifact)),
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := svc.DeliverExtensionEvent(canceled, "Ryugi", in); !errors.Is(err, context.Canceled) {
+	if _, err := svc.DeliverExtensionEvent(canceled, "Artideck", in); !errors.Is(err, context.Canceled) {
 		t.Fatalf("first wake error = %v", err)
 	}
 	if !svc.HasPendingExtensionInbox(session.ID) {
@@ -220,7 +220,7 @@ func TestRyugiFeedbackWakeRetriesAfterFailedWakeAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		out, err := svc.DeliverExtensionEvent(ctx, "Ryugi", in)
+		out, err := svc.DeliverExtensionEvent(ctx, "Artideck", in)
 		if err != nil || !out.Delivered || !out.Deduplicated {
 			t.Fatalf("retried wake = %+v, %v", out, err)
 		}
@@ -233,7 +233,7 @@ func TestRyugiFeedbackWakeRetriesAfterFailedWakeAndRestart(t *testing.T) {
 	}
 }
 
-func TestRyugiDeferredFeedbackSurvivesFailedContinuation(t *testing.T) {
+func TestArtideckDeferredFeedbackSurvivesFailedContinuation(t *testing.T) {
 	for _, automatic := range []bool{true, false} {
 		name := "next user turn"
 		if automatic {
@@ -273,11 +273,11 @@ func TestRyugiDeferredFeedbackSurvivesFailedContinuation(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Now()
-			svc.extInbox.rates["ryugi\x00"+session.ID] = &extDeliveryRateState{
+			svc.extInbox.rates["artideck\x00"+session.ID] = &extDeliveryRateState{
 				windowStart: now, countInWindow: maxExtensionDeliveriesPerMinute, dedup: make(map[string]time.Time),
 			}
 			ctx := context.Background()
-			out, err := svc.DeliverExtensionEvent(ctx, "Ryugi", DeliverExtensionEventInput{
+			out, err := svc.DeliverExtensionEvent(ctx, "Artideck", DeliverExtensionEventInput{
 				Protocol: 1, Host: "kong", Session: session.ID, Project: root, Artifact: "document/review",
 				Type: "ryugi-answers", WakeMessage: "Answers submitted.\n" + feedback,
 				Event: json.RawMessage(fmt.Sprintf(`{"type":"ryugi-answers","project":%q,"artifact":"document/review","submit":"deferred","questions":1}`, root)),
@@ -313,7 +313,7 @@ func TestRyugiDeferredFeedbackSurvivesFailedContinuation(t *testing.T) {
 	}
 }
 
-func TestRyugiCommentsDeferUntilSubmitAndDocumentTitle(t *testing.T) {
+func TestArtideckCommentsDeferUntilSubmitAndDocumentTitle(t *testing.T) {
 	root := t.TempDir()
 	docDir := filepath.Join(root, ".ryugi", "artifacts", "document", "translation-plugin")
 	if err := os.MkdirAll(docDir, 0o755); err != nil {
@@ -355,7 +355,7 @@ func TestRyugiCommentsDeferUntilSubmitAndDocumentTitle(t *testing.T) {
 
 	// Document artifact card should pick up the <h1> title from doc.xml automatically.
 	artOut, err := svc.NotifyExtensionArtifact(ctx, NotifyArtifactInput{
-		PluginID: "ryugi", SessionID: session.ID, ProjectRoot: root,
+		PluginID: "artideck", SessionID: session.ID, ProjectRoot: root,
 		Artifact: ArtifactCardMeta{Kind: "document", Slug: "translation-plugin"},
 	}, "timeline_card_only")
 	if err != nil {
@@ -367,8 +367,8 @@ func TestRyugiCommentsDeferUntilSubmitAndDocumentTitle(t *testing.T) {
 
 	// Posting an inline comment must NOT wake the agent, emit a raw timeline card,
 	// or auto-wake on turn settle.
-	commentMsg := "Ryugi comments document/translation-plugin (1 unread). z5opehEVXs [open] 2Y81lh_V · 34TYIOmJh6 Kong Developer 12:25: 需要支持按照单个 session 开启."
-	out, err := svc.DeliverExtensionEvent(ctx, "Ryugi", DeliverExtensionEventInput{
+	commentMsg := "Artideck comments document/translation-plugin (1 unread). z5opehEVXs [open] 2Y81lh_V · 34TYIOmJh6 Kong Developer 12:25: 需要支持按照单个 session 开启."
+	out, err := svc.DeliverExtensionEvent(ctx, "Artideck", DeliverExtensionEventInput{
 		Protocol: 1, Host: "kong", Session: session.ID, Project: root, Artifact: "document/translation-plugin",
 		Type: "ryugi-comments", WakeMessage: commentMsg, DeliveryMode: "queue",
 		Event: json.RawMessage(fmt.Sprintf(`{"type":"ryugi-comments","project":%q,"artifact":"document/translation-plugin","unread":1}`, root)),
@@ -379,7 +379,7 @@ func TestRyugiCommentsDeferUntilSubmitAndDocumentTitle(t *testing.T) {
 	if len(prompts) != 0 {
 		t.Fatalf("inline comment unexpectedly woke the agent: %v", prompts)
 	}
-	if svc.HasPendingExtensionInbox(session.ID) || svc.HasPendingExtensionFeedback("ryugi") {
+	if svc.HasPendingExtensionInbox(session.ID) || svc.HasPendingExtensionFeedback("artideck") {
 		t.Fatal("deferred inline comment must not trigger unsolicited auto-wake or block updates")
 	}
 	for _, rec := range svc.loadPersistedSchedulerEvents(session.ID) {
@@ -390,9 +390,9 @@ func TestRyugiCommentsDeferUntilSubmitAndDocumentTitle(t *testing.T) {
 
 	// Submitting answers wakes the agent once and includes BOTH the submitted answers
 	// AND the buffered inline comment.
-	subOut, err := svc.DeliverExtensionEvent(ctx, "Ryugi", DeliverExtensionEventInput{
+	subOut, err := svc.DeliverExtensionEvent(ctx, "Artideck", DeliverExtensionEventInput{
 		Protocol: 1, Host: "kong", Session: session.ID, Project: root, Artifact: "document/translation-plugin",
-		Type: "ryugi-answers", WakeMessage: "Ryugi answers document/translation-plugin submitted (ask-1, 1 question).\nmode → bilingual",
+		Type: "ryugi-answers", WakeMessage: "Artideck answers document/translation-plugin submitted (ask-1, 1 question).\nmode → bilingual",
 		DeliveryMode: "queue",
 		Event:        json.RawMessage(fmt.Sprintf(`{"type":"ryugi-answers","project":%q,"artifact":"document/translation-plugin","submit":"ask-1","questions":1}`, root)),
 	})

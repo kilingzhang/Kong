@@ -101,7 +101,7 @@ func TestSchedulerEventsPersistAcrossServiceRestartAndHydrate(t *testing.T) {
 	}
 }
 
-func TestRyugiReviewHydratesBeforeProviderHistory(t *testing.T) {
+func TestArtideckReviewHydratesBeforeProviderHistory(t *testing.T) {
 	svc, err := New(Options{StateDir: t.TempDir(), Version: "test"})
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestRyugiReviewHydratesBeforeProviderHistory(t *testing.T) {
 		t.Fatalf("empty additive history must survive transfer: %+v, %v", decoded, err)
 	}
 	notice, err := svc.NotifyExtensionArtifact(ctx, NotifyArtifactInput{
-		PluginID: "ryugi", SessionID: session.ID, ProjectRoot: root,
+		PluginID: "artideck", SessionID: session.ID, ProjectRoot: root,
 		Artifact: ArtifactCardMeta{Kind: "document", Slug: "review"},
 	}, "timeline_card_only")
 	if err != nil {

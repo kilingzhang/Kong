@@ -281,7 +281,10 @@ func (s *Service) verifyResourceThreadResumable(ctx context.Context, sess Sessio
 			return err
 		}
 		proj.RootPath = s.resolveSessionCwd(sess, proj)
-		_, _, _, err = s.ensureThreadForSessionWithMCP(ctx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, sess.RuntimeMode, "", "", "", "", true)
+		_, _, _, err = s.ensureThreadForSessionWithMCP(ctx, codexThreadEnsureParams{
+			proc: proc, sess: sess, proj: proj, model: sess.UserSelection.Model, effort: sess.UserSelection.Effort,
+			runtimeMode: sess.RuntimeMode, keepExistingDevInstr: true,
+		})
 		return err
 	case EngineAntigravity:
 		mode := NormalizeRuntimeMode(sess.RuntimeMode)
@@ -289,7 +292,10 @@ func (s *Service) verifyResourceThreadResumable(ctx context.Context, sess Sessio
 		if err != nil {
 			return err
 		}
-		_, _, _, err = s.ensureAntigravitySession(ctx, client, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, mode, "", "", "", true)
+		_, _, _, err = s.ensureAntigravitySession(ctx, antigravitySessionSetupParams{
+			client: client, sess: sess, proj: proj, wantModel: sess.UserSelection.Model, wantEffort: sess.UserSelection.Effort,
+			wantRuntimeMode: mode, requireOriginal: true,
+		})
 		return err
 	default:
 		return nil
@@ -526,7 +532,9 @@ func (s *Service) launchResourceDiagnostic(ctx context.Context, sess Session, pr
 		})
 	case EngineAntigravity:
 		opts.runtimeModeOverride = RuntimeModeReadOnly
-		return s.startAntigravityTurn(ctx, sess, proj, prompt, opts, "", "", "")
+		return s.startAntigravityTurn(ctx, antigravityTurnStartRequest{
+			sess: sess, proj: proj, prompt: prompt, opts: opts,
+		})
 	default:
 		return sess, "", ErrUnsupportedCapability
 	}

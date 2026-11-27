@@ -1311,7 +1311,7 @@ func TestClaudeMultiStepTokenUsagePreservesContextWindowAndAccumulatesTurns(t *t
 func TestClaudeRecycleOnExtensionWorkflowModeSwitch(t *testing.T) {
 	fake := &fakeClaudeCLI{}
 	var pluginDir atomic.Value
-	pluginDir.Store("/tmp/claude-plugin-view/ryugi-full_workflow")
+	pluginDir.Store("/tmp/claude-plugin-view/artideck-full_workflow")
 	drv := NewDriver(Options{
 		IdleTimeout:    30 * time.Minute,
 		ProcessFactory: fake.factory,
@@ -1341,12 +1341,12 @@ func TestClaudeRecycleOnExtensionWorkflowModeSwitch(t *testing.T) {
 	defer sess.Close()
 	claudeSess := sess.(*Session)
 
-	if got := flagValue(fake.spawns[0].Args, "--plugin-dir"); got != "/tmp/claude-plugin-view/ryugi-full_workflow" {
-		t.Fatalf("initial --plugin-dir = %q, want ryugi-full_workflow", got)
+	if got := flagValue(fake.spawns[0].Args, "--plugin-dir"); got != "/tmp/claude-plugin-view/artideck-full_workflow" {
+		t.Fatalf("initial --plugin-dir = %q, want artideck-full_workflow", got)
 	}
 
 	// 1. Idle recycle must still recycle immediately even when DelegatedTaskWillWake is true.
-	pluginDir.Store("/tmp/claude-plugin-view/ryugi-artifacts_only")
+	pluginDir.Store("/tmp/claude-plugin-view/artideck-artifacts_only")
 	drv.RecycleIdleSessions()
 	if sess.Alive() || fake.liveCount.Load() != 0 {
 		t.Fatalf("expected idle Claude process to recycle immediately on extension change: alive=%v liveCount=%d",
@@ -1368,8 +1368,8 @@ func TestClaudeRecycleOnExtensionWorkflowModeSwitch(t *testing.T) {
 	if len(fake.spawns) != 2 {
 		t.Fatalf("expected 2 spawns after idle recycle, got %d", len(fake.spawns))
 	}
-	if got := flagValue(fake.spawns[1].Args, "--plugin-dir"); got != "/tmp/claude-plugin-view/ryugi-artifacts_only" {
-		t.Fatalf("restarted --plugin-dir = %q, want ryugi-artifacts_only", got)
+	if got := flagValue(fake.spawns[1].Args, "--plugin-dir"); got != "/tmp/claude-plugin-view/artideck-artifacts_only" {
+		t.Fatalf("restarted --plugin-dir = %q, want artideck-artifacts_only", got)
 	}
 
 	// 2. Switching while a turn is active must NOT kill the in-flight turn, and must
@@ -1377,7 +1377,7 @@ func TestClaudeRecycleOnExtensionWorkflowModeSwitch(t *testing.T) {
 	claudeSess.mu.Lock()
 	claudeSess.turn.activeTurnID = "simulated-active-turn"
 	claudeSess.mu.Unlock()
-	pluginDir.Store("/tmp/claude-plugin-view/ryugi-full_workflow")
+	pluginDir.Store("/tmp/claude-plugin-view/artideck-full_workflow")
 	drv.RecycleIdleSessions()
 	if !sess.Alive() || fake.liveCount.Load() != 1 {
 		t.Fatalf("busy Claude session must not be killed mid-turn: alive=%v liveCount=%d",
@@ -1402,8 +1402,8 @@ func TestClaudeRecycleOnExtensionWorkflowModeSwitch(t *testing.T) {
 	if len(fake.spawns) != 3 {
 		t.Fatalf("expected 3 spawns after deferred busy-turn recycle, got %d", len(fake.spawns))
 	}
-	if got := flagValue(fake.spawns[2].Args, "--plugin-dir"); got != "/tmp/claude-plugin-view/ryugi-full_workflow" {
-		t.Fatalf("next-turn --plugin-dir = %q, want ryugi-full_workflow", got)
+	if got := flagValue(fake.spawns[2].Args, "--plugin-dir"); got != "/tmp/claude-plugin-view/artideck-full_workflow" {
+		t.Fatalf("next-turn --plugin-dir = %q, want artideck-full_workflow", got)
 	}
 }
 
@@ -1791,5 +1791,61 @@ func TestClaudeCompactPreservesPostTokensAndContextWindowSwitch(t *testing.T) {
 	clSess.mu.Unlock()
 	if w2 == nil || *w2 != 200_000 {
 		t.Fatalf("expected 200k after SwitchSelectionInSession, got %v", w2)
+	}
+}
+
+func TestClaudeReopenedSessionProducesUniqueTurnIDs(t *testing.T) {
+	fake := &fakeClaudeCLI{}
+	drv := NewDriver(Options{ProcessFactory: fake.factory, ExecutablePath: "claude"})
+	defer drv.Close()
+
+	runTurn := func(resumeNativeID string) (turnID, nativeID string) {
+		done := make(chan struct{}, 1)
+		sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+			SessionID:            "sess-reopen-unique-turn",
+			ProviderInstanceID:   "claude:default",
+			Cwd:                  t.TempDir(),
+			RuntimeMode:          agentsvc.RuntimeModeFullAccess,
+			ResumeNativeThreadID: resumeNativeID,
+			Profile:              agentsvc.ExecutionProfile{Model: "claude-opus-4-6"},
+			OnEvent: func(ev agentsvc.SessionEvent) {
+				if ev.Type == "turn_completed" {
+					select {
+					case done <- struct{}{}:
+					default:
+					}
+				}
+			},
+		})
+		if err != nil {
+			t.Fatalf("OpenSession(resume=%q): %v", resumeNativeID, err)
+		}
+		defer sess.Close()
+
+		tid, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
+			SessionID: "sess-reopen-unique-turn",
+			Prompt:    "Check status",
+		})
+		if err != nil {
+			t.Fatalf("StartTurn: %v", err)
+		}
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for turn_completed")
+		}
+		return tid, sess.NativeThreadID()
+	}
+
+	turn1, native1 := runTurn("")
+	turn2, native2 := runTurn(native1)
+	if native1 == "" || native2 != native1 {
+		t.Fatalf("expected resumed native thread ID %q, got %q", native1, native2)
+	}
+	if !strings.HasPrefix(turn1, "claude-turn-") || !strings.HasPrefix(turn2, "claude-turn-") {
+		t.Fatalf("expected claude-turn- prefix, got turn1=%q turn2=%q", turn1, turn2)
+	}
+	if turn1 == turn2 {
+		t.Fatalf("reopened Claude session reused turn ID %q; prior persisted turn would be overwritten", turn1)
 	}
 }

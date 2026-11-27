@@ -70,7 +70,7 @@ func writeSkillMD(t *testing.T, root, folder, name, desc string) string {
 func TestAntigravitySkillConfigProjectionAndDirtyCheck(t *testing.T) {
 	stateDir := t.TempDir()
 	homeDir := t.TempDir()
-	extSkillsRoot := filepath.Join(t.TempDir(), "ryugi-skills")
+	extSkillsRoot := filepath.Join(t.TempDir(), "artideck-skills")
 	writeSkillMD(t, extSkillsRoot, "artifacts", "artifacts", "Artifacts skill")
 	writeSkillMD(t, extSkillsRoot, "interface-craft", "interface-craft", "Interface craft skill")
 	writeSkillMD(t, filepath.Join(homeDir, ".agents", "skills"), "global-agents", "global-agents", "Universal skill")
@@ -95,9 +95,9 @@ func TestAntigravitySkillConfigProjectionAndDirtyCheck(t *testing.T) {
 	bridge := &stubProjectionExtBridge{
 		active: true,
 		skillSpecs: []ExtensionSkillDirSpec{{
-			PluginID:     "ryugi",
+			PluginID:     "artideck",
 			Dir:          extSkillsRoot,
-			Scope:        "extension:ryugi",
+			Scope:        "extension:artideck",
 			IncludeNames: []string{"interface-craft", "artifacts"},
 		}},
 	}
@@ -118,13 +118,13 @@ func TestAntigravitySkillConfigProjectionAndDirtyCheck(t *testing.T) {
 		t.Fatalf("expected user skills.json in inherits, got %+v", doc.Inherits)
 	}
 	if len(doc.Entries) != 2 {
-		t.Fatalf("expected 2 entries (~/.agents/skills + ryugi), got %+v", doc.Entries)
+		t.Fatalf("expected 2 entries (~/.agents/skills + artideck), got %+v", doc.Entries)
 	}
 	if doc.Entries[0].Path != filepath.Join(homeDir, ".agents", "skills") || len(doc.Entries[0].IncludeOnly) != 0 {
 		t.Fatalf("unexpected first entry: %+v", doc.Entries[0])
 	}
 	if doc.Entries[1].Path != extSkillsRoot || !slices.Equal(doc.Entries[1].IncludeOnly, []string{"artifacts", "interface-craft"}) {
-		t.Fatalf("unexpected ryugi entry: %+v", doc.Entries[1])
+		t.Fatalf("unexpected artideck entry: %+v", doc.Entries[1])
 	}
 
 	// Switch to full_workflow ("*") and invalidate -> include_only must disappear immediately.
@@ -159,8 +159,8 @@ func TestUniversalAgentsSkillsDiscoveryAndClaudePluginView(t *testing.T) {
 	writeSkillMD(t, filepath.Join(repoDir, ".agents", "skills"), "repo-universal", "repo-universal", "Repo .agents skill")
 
 	extSkillsRoot := filepath.Join(t.TempDir(), "ext-skills")
-	writeSkillMD(t, extSkillsRoot, "artifacts", "artifacts", "Ryugi artifacts")
-	claudeExtView := filepath.Join(stateDir, "extensions-runtime", "claude-plugin-view", "ryugi-artifacts_only")
+	writeSkillMD(t, extSkillsRoot, "artifacts", "artifacts", "Artideck artifacts")
+	claudeExtView := filepath.Join(stateDir, "extensions-runtime", "claude-plugin-view", "artideck-artifacts_only")
 	if err := os.MkdirAll(filepath.Join(claudeExtView, "skills"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -181,9 +181,9 @@ func TestUniversalAgentsSkillsDiscoveryAndClaudePluginView(t *testing.T) {
 	bridge := &stubProjectionExtBridge{
 		active: true,
 		skillSpecs: []ExtensionSkillDirSpec{{
-			PluginID:     "ryugi",
+			PluginID:     "artideck",
 			Dir:          extSkillsRoot,
-			Scope:        "extension:ryugi",
+			Scope:        "extension:artideck",
 			IncludeNames: []string{"artifacts"},
 		}},
 		claudeViews: []string{claudeExtView},
@@ -272,7 +272,7 @@ while IFS= read -r line; do
   case "$line" in
     *'"subtype":"initialize"'*)
       req_id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
-      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"commands":[{"name":"ryugi:artifacts","description":"Create interactive artifacts"}],"models":[{"value":"claude-sonnet-4-6","displayName":"Claude Sonnet 4.6"}]}}}\n' "$req_id"
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"commands":[{"name":"artideck:artifacts","description":"Create interactive artifacts"}],"models":[{"value":"claude-sonnet-4-6","displayName":"Claude Sonnet 4.6"}]}}}\n' "$req_id"
       exit 0
       ;;
   esac
@@ -282,7 +282,7 @@ done
 		t.Fatal(err)
 	}
 
-	pluginView := filepath.Join(tmp, "ryugi-artifacts_only")
+	pluginView := filepath.Join(tmp, "artideck-artifacts_only")
 	if err := os.MkdirAll(pluginView, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -306,15 +306,15 @@ done
 	if !strings.Contains(string(rawArgs), "--plugin-dir\n"+pluginView) {
 		t.Fatalf("expected --plugin-dir %s in claude probe argv, got:\n%s", pluginView, rawArgs)
 	}
-	if !slices.Contains(probe.SlashCommands, "ryugi:artifacts") {
-		t.Fatalf("expected ryugi:artifacts in probed SlashCommands, got %v", probe.SlashCommands)
+	if !slices.Contains(probe.SlashCommands, "artideck:artifacts") {
+		t.Fatalf("expected artideck:artifacts in probed SlashCommands, got %v", probe.SlashCommands)
 	}
 }
 
 func TestCodexSyncExtensionSkillRootsDirtyCheckAndClear(t *testing.T) {
 	stateDir := t.TempDir()
-	viewA := filepath.Join(t.TempDir(), "ryugi-artifacts_only", "skills")
-	viewB := filepath.Join(t.TempDir(), "ryugi-full_workflow", "skills")
+	viewA := filepath.Join(t.TempDir(), "artideck-artifacts_only", "skills")
+	viewB := filepath.Join(t.TempDir(), "artideck-full_workflow", "skills")
 	if err := os.MkdirAll(viewA, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -469,20 +469,20 @@ func TestListSkillsForEngineAndAntigravityDriver(t *testing.T) {
 		t.Fatalf("unexpected Claude scoped skills: %+v", clSkills)
 	}
 
-	// Verify server-side ResolveInlinePromptSkills resolves $ryugi, $ryugi:interface-craft, and CJK-adjacent $ryugi帮我画图.
-	extRoot := filepath.Join(t.TempDir(), "ryugi-skills")
+	// Verify server-side ResolveInlinePromptSkills resolves $artideck, $artideck:interface-craft, and CJK-adjacent $artideck帮我画图.
+	extRoot := filepath.Join(t.TempDir(), "artideck-skills")
 	artDir := writeSkillMD(t, extRoot, "artifacts", "artifacts", "Artifacts skill")
 	icDir := writeSkillMD(t, extRoot, "interface-craft", "interface-craft", "Interface craft")
 	svc.SetExtensionBridge(&stubProjectionExtBridge{
 		active: true,
 		skillSpecs: []ExtensionSkillDirSpec{{
-			PluginID:     "ryugi",
+			PluginID:     "artideck",
 			Dir:          extRoot,
-			Scope:        "extension:ryugi",
+			Scope:        "extension:artideck",
 			IncludeNames: []string{"artifacts", "interface-craft"},
 		}},
 	})
-	resolved := svc.ResolveInlinePromptSkills(proj.ID, repoDir, "$ryugi帮我画图 and $ryugi:interface-craft", nil)
+	resolved := svc.ResolveInlinePromptSkills(proj.ID, repoDir, "$artideck帮我画图 and $artideck:interface-craft", nil)
 	if len(resolved) != 2 ||
 		resolved[0].Name != "artifacts" || resolved[0].Path != filepath.Join(artDir, "SKILL.md") ||
 		resolved[1].Name != "interface-craft" || resolved[1].Path != filepath.Join(icDir, "SKILL.md") {

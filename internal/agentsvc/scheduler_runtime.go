@@ -504,6 +504,7 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 			}
 			if holdRunning || cfg.suppressUnread || st.IsHiddenChild() {
 				st.HasUnread = false
+				st.ManualUnreadAt = 0
 				if !holdRunning {
 					if cfg.turnStatus == "interrupted" && turnKey != "" {
 						st.LastUnreadKey = turnKey
@@ -514,6 +515,7 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 				}
 			} else {
 				st.HasUnread = true
+				st.ManualUnreadAt = 0
 				if turnKey != "" {
 					st.LastUnreadKey = turnKey
 					if st.AckedUnreadKey == turnKey {
