@@ -1,6 +1,6 @@
 # macOS / Windows Dual-Platform Alignment Plan
 
-- **Status**: In Progress
+- **Status**: Superseded by [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md) · [resource-protection.md](resource-protection.md)
 - **Scope**: Align Windows desktop functionality, system integration, remote desktop client/host capabilities, resource protection, and release packaging with macOS.
 - **Related Living Specs**: [docs/specs/README.md](README.md) · [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md) · [resource-protection.md](resource-protection.md) · [mesh-and-store.md](mesh-and-store.md)
 

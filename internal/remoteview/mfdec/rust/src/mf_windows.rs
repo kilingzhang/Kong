@@ -1,4 +1,4 @@
-use crate::mygo::{Buffer, Decoder, Error, FrameInfo, MfdecError};
+use crate::mygo::{Buffer, Decoder, Error, FrameInfo, MfdecError, PosterFrame};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
@@ -32,7 +32,7 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
-    MFT_REGISTER_TYPE_INFO, MFSTARTUP_NOSOCKET, MF_E_NOTACCEPTING,
+    MFT_REGISTER_TYPE_INFO, MFSTARTUP_FULL, MF_E_NOTACCEPTING,
     MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_DEFAULT_STRIDE,
     MF_MT_FRAME_SIZE, MF_MT_GEOMETRIC_APERTURE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
     MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_YUV_MATRIX,
@@ -46,10 +46,10 @@ use windows::Win32::System::Variant::VARIANT;
 
 static MF_INIT: OnceLock<Result<(), String>> = OnceLock::new();
 
-fn ensure_mf() -> Result<(), Error> {
+pub(crate) fn ensure_mf() -> Result<(), Error> {
     let res = MF_INIT.get_or_init(|| unsafe {
         ensure_com();
-        MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(|e| format!("MFStartup: {e}"))
+        MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(|e| format!("MFStartup: {e}"))
     });
     match res {
         Ok(()) => Ok(()),
@@ -57,7 +57,7 @@ fn ensure_mf() -> Result<(), Error> {
     }
 }
 
-unsafe fn ensure_com() {
+pub(crate) unsafe fn ensure_com() {
     let hr: HRESULT = CoInitializeEx(None, COINIT_MULTITHREADED);
     if hr != S_OK && hr != S_FALSE && hr != RPC_E_CHANGED_MODE {
         let _ = hr;
@@ -798,6 +798,10 @@ impl Decoder for WindowsMfDecoder {
                 None => Err(MfdecError::NeedMoreInput.into()),
             }
         }
+    }
+
+    fn extract_poster(&self, source: String, max_width: i64, max_height: i64) -> Result<PosterFrame, Error> {
+        crate::mf_poster::extract_poster(&source, max_width, max_height)
     }
 
     fn reset(&self) -> Result<(), Error> {

@@ -1,6 +1,8 @@
 mod mygo;
 
 #[cfg(target_os = "windows")]
+mod mf_poster;
+#[cfg(target_os = "windows")]
 mod mf_windows;
 
 use mygo::*;

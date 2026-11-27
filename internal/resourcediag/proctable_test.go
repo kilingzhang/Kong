@@ -7,8 +7,8 @@ import (
 )
 
 func TestSnapshotProcessTableFindsSelfWithoutSubprocess(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		t.Skip("native kernel process table test applies to darwin and linux")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("native kernel process table test applies to darwin, linux, and windows")
 	}
 	selfPID := os.Getpid()
 	rows, err := SnapshotProcessTable(true)

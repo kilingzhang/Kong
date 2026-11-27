@@ -123,8 +123,8 @@ func TestAgentViewedImageThumbnailSurvivesOriginalCleanup(t *testing.T) {
 }
 
 func TestAgentToolVideoPosterReadsHTTPFile(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("video posters use AVFoundation")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("video posters use AVFoundation or Media Foundation")
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "resources/preview-demos/demo.mp4")
