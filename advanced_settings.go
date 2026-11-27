@@ -20,6 +20,7 @@ func (a *app) settingsDifferFromDefaults() bool {
 	p.Composer.LastProjectID = ""
 	p.Composer.Projects = nil
 	p.Developer.LastReportedCrashKey = ""
+	p.Server = defaultPreferences().Server
 	p.Network.normalize()
 	if p.Network.RelaySource == "" {
 		// An unset source predates the explicit choice and behaves as off.
@@ -133,6 +134,7 @@ func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 	target = normalizeServerID(target)
+	serverPrefs := a.prefs.Server
 	customThemes := a.prefs.Themes.Custom
 	onboarded := a.prefs.Interface.OnboardingCompleted
 	skippedVersion := a.prefs.Updates.SkippedVersion
@@ -143,6 +145,7 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 	integrationsChanged := a.prefs.Integrations != defaultIntegrationPreferences()
 
 	a.prefs = defaultPreferences()
+	a.prefs.Server = serverPrefs
 	a.prefs.Network.RelaySource = relaySourceOff
 	a.prefs.Network.RelayURL = ""
 	a.prefs.Themes.Custom = customThemes

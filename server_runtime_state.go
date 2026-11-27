@@ -69,10 +69,11 @@ type srvP2PDiagState struct {
 }
 
 type srvTailscaleSignInState struct {
-	tagsInput         string
-	tagsInputErr      string
-	signInOpen        bool
-	signInHostname    string
+	tagsInput            string
+	tagsInputErr         string
+	signInOpen           bool
+	signInTargetServerID string
+	signInHostname       string
 	signInTags        string
 	signInTagInput    string
 	signInControlURL  string

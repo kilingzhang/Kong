@@ -277,7 +277,7 @@ func (a *app) generalNotificationsMainSection(c *ui.Context, p uiPalette, card u
 				settingsSwitch(c.Key("notif-system"), &n.System).Label(tx.NotifShowSystem()).OnChange(commitNotif)
 			})
 		})
-		if runtime.GOOS == "darwin" {
+		if notificationSoundsSupported() {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.NotifPlaySounds(), "", func() {
 				settingsSwitch(c.Key("notif-sounds"), &n.Sounds).Label(tx.NotifPlaySounds()).OnChange(commitNotif)
@@ -337,7 +337,7 @@ func (a *app) notificationStatusSubpage(c *ui.Context, p uiPalette, card ui.Colo
 			toggle("status-dock", tx.NotifBadgeDock(), dockDetail, &status.Dock, !status.Enabled || !n.Dock)
 		}
 	})
-	if runtime.GOOS == "darwin" {
+	if notificationSoundsSupported() {
 		settingsCardGap(c)
 		settingsCard(c, card, func() {
 			soundDetail := ""
@@ -457,8 +457,8 @@ func (a *app) generalNotificationsSubpage(c *ui.Context, p uiPalette, card ui.Co
 		}
 	})
 
-	// Card 2: Sound master toggle, volume & cue audition library (macOS).
-	if runtime.GOOS == "darwin" {
+	// Card 2: Sound master toggle, volume & cue audition library.
+	if notificationSoundsSupported() {
 		settingsHeading(c, p, tx.NotifSound())
 		settingsCard(c, card, func() {
 			settingsRow(c, p, tx.NotifPlaySounds(), "", func() {

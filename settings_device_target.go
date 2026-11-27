@@ -49,6 +49,8 @@ type remoteDevFormState struct {
 	signingOut       bool
 	pendingAuthURL   string
 	lastErrScope     string
+	tagsInput        string
+	tagsInputErr     string
 }
 
 type remoteDevServerConnState struct {

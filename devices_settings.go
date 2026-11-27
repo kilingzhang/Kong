@@ -224,11 +224,17 @@ func (a *app) buildDeviceNodeView(c *ui.Context, tx locales.Messages, target str
 			tsAuthURL:      strings.TrimSpace(st.formState.pendingAuthURL),
 			tsStatusTitle:  tsTitle,
 			tsStatusDetail: tsDetail,
-			onTSSignIn:     func() { a.remoteServerLoginTailscale(sid) },
+			onTSSignIn:     func() { a.openTailnetSignInSheetFor(sid) },
 			onTSSignOut:    func() { a.remoteServerLogoutTailscale(sid, false) },
-			p2pProbing:     st.p2pProbing,
-			p2pProbe:       st.p2pProbe,
-			onProbeP2P:     func() { a.remoteServerProbeP2P(sid) },
+			onTSReopen: func() {
+				if u := strings.TrimSpace(st.formState.pendingAuthURL); u != "" {
+					_ = a.openServerExternalURL(u)
+				}
+			},
+			onTSCancel: func() { a.remoteServerCancelTailscaleLogin(sid) },
+			p2pProbing: st.p2pProbing,
+			p2pProbe:   st.p2pProbe,
+			onProbeP2P: func() { a.remoteServerProbeP2P(sid) },
 		},
 	}
 }
@@ -879,9 +885,9 @@ func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Col
 					})
 			})
 
-			if showBuiltInFields && m.isIngress {
+			if showBuiltInFields {
 				settingsRule(c, p)
-				a.tailscaleMainTagsSection(c, p, tx, trackColor, m.disabled)
+				a.tailscaleNodeTagsSection(c, p, tx, trackColor, m)
 
 				settingsRule(c, p)
 				controlDetail := tx.ServerControlDetailSignedOut()

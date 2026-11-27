@@ -88,6 +88,20 @@ type shortcutCtxCache struct {
 	extraFn func()
 }
 
+func shortcutDefaultKeyForOS(action shortcutAction, goos string) string {
+	if goos != "darwin" {
+		switch action.ID {
+		case "client.window.fullscreen.toggle":
+			return "f11"
+		case "client.screensaver":
+			return "ctrl+alt+s"
+		case "pane.insert_path":
+			return "ctrl+alt+i"
+		}
+	}
+	return action.Default
+}
+
 func (p shortcutPreferences) key(id string) string {
 	if key, exists := p.Recorded[id]; exists {
 		return key
@@ -99,7 +113,7 @@ func (p shortcutPreferences) key(id string) string {
 	}
 	for _, action := range shortcutActions {
 		if action.ID == id {
-			return action.Default
+			return shortcutDefaultKeyForOS(action, runtime.GOOS)
 		}
 	}
 	return ""
@@ -427,6 +441,10 @@ func normalizeShortcut(s string) string {
 }
 
 func shortcutDisplay(key string) string {
+	return shortcutDisplayForOS(key, runtime.GOOS)
+}
+
+func shortcutDisplayForOS(key, goos string) string {
 	key = normalizeShortcut(key)
 	if key == "" {
 		return ""
@@ -463,7 +481,7 @@ func shortcutDisplay(key string) string {
 	}
 	var b strings.Builder
 	b.Grow(16)
-	if runtime.GOOS != "darwin" {
+	if goos != "darwin" {
 		if mods&shortcutModCmd != 0 || mods&shortcutModCtrl != 0 {
 			b.WriteString("Ctrl+")
 		}

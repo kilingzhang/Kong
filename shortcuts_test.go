@@ -651,3 +651,50 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 		t.Fatal("reopening session did not restore its parked Right Panel")
 	}
 }
+
+func TestWindowsShortcutDefaultsAvoidCtrlConflicts(t *testing.T) {
+	fs, ok := shortcutActionByID("client.window.fullscreen.toggle")
+	if !ok {
+		t.Fatal("missing client.window.fullscreen.toggle action")
+	}
+	ss, ok := shortcutActionByID("client.screensaver")
+	if !ok {
+		t.Fatal("missing client.screensaver action")
+	}
+	ins, ok := shortcutActionByID("pane.insert_path")
+	if !ok {
+		t.Fatal("missing pane.insert_path action")
+	}
+
+	if got := shortcutDefaultKeyForOS(fs, "darwin"); got != "ctrl+cmd+f" {
+		t.Fatalf("darwin fullscreen default = %q, want ctrl+cmd+f", got)
+	}
+	if got := shortcutDefaultKeyForOS(ss, "darwin"); got != "ctrl+cmd+s" {
+		t.Fatalf("darwin screensaver default = %q, want ctrl+cmd+s", got)
+	}
+
+	winFS := shortcutDefaultKeyForOS(fs, "windows")
+	winSS := shortcutDefaultKeyForOS(ss, "windows")
+	winIns := shortcutDefaultKeyForOS(ins, "windows")
+	if winFS != "f11" || winSS != "ctrl+alt+s" || winIns != "ctrl+alt+i" {
+		t.Fatalf("unexpected windows defaults: fs=%q ss=%q ins=%q", winFS, winSS, winIns)
+	}
+	if disp := shortcutDisplayForOS(winFS, "windows"); disp != "F11" {
+		t.Fatalf("windows fullscreen display = %q, want F11", disp)
+	}
+	if disp := shortcutDisplayForOS(winSS, "windows"); disp != "Ctrl+Alt+S" {
+		t.Fatalf("windows screensaver display = %q, want Ctrl+Alt+S", disp)
+	}
+	for _, k := range []string{winFS, winSS, winIns} {
+		if _, _, ok := parseShortcut(k); !ok {
+			t.Fatalf("parseShortcut(%q) failed", k)
+		}
+	}
+
+	// Ensure user Recorded overrides always supersede platform defaults.
+	p := defaultShortcutPreferences()
+	p.set("client.window.fullscreen.toggle", "ctrl+alt+f")
+	if got := p.key("client.window.fullscreen.toggle"); got != "ctrl+alt+f" {
+		t.Fatalf("recorded override lost: got %q", got)
+	}
+}

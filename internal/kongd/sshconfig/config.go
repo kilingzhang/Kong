@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -269,13 +270,7 @@ func SetTermFallbackGuard(configPath string, enabled bool) error {
 		return writeSSHConfigAtomic(configPath, []byte(cleaned))
 	}
 
-	guardBlock := strings.Join([]string{
-		termGuardBegin,
-		"Match host * exec \"test \\\"$TERM\\\" = xterm-ghostty\"",
-		"    SetEnv TERM=xterm-256color",
-		termGuardEnd,
-		"",
-	}, "\n")
+	guardBlock := termGuardBlockForOS(runtime.GOOS)
 
 	var updated string
 	if strings.TrimSpace(cleaned) == "" {
@@ -287,6 +282,20 @@ func SetTermFallbackGuard(configPath string, enabled bool) error {
 		updated = strings.TrimRight(cleaned, "\n") + "\n\n" + guardBlock
 	}
 	return writeSSHConfigAtomic(configPath, []byte(updated))
+}
+
+func termGuardBlockForOS(goos string) string {
+	execLine := `Match host * exec "test \"$TERM\" = xterm-ghostty"`
+	if goos == "windows" {
+		execLine = `Match host * exec "cmd /c if \"%TERM%\"==\"xterm-ghostty\" (exit 0) else (exit 1)"`
+	}
+	return strings.Join([]string{
+		termGuardBegin,
+		execLine,
+		"    SetEnv TERM=xterm-256color",
+		termGuardEnd,
+		"",
+	}, "\n")
 }
 
 func removeTermGuardBlock(src string) string {

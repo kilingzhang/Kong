@@ -96,6 +96,8 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	a.prefs.Notifications.Volume = .9
 	a.prefs.Updates.SkippedVersion = "9.9.9"
 	a.prefs.Shortcuts.set("client.settings", "cmd+shift+j")
+	a.prefs.Server.ClientLabel = "Studio Workstation"
+	a.prefs.Server.RemoteControl = true
 	a.preferencesChanged()
 	if !a.settingsDifferFromDefaults() {
 		t.Fatal("customized settings were reported as defaults")
@@ -169,6 +171,9 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	}
 	if !a.prefs.Interface.OnboardingCompleted || a.prefs.Updates.SkippedVersion != "9.9.9" {
 		t.Fatal("one-time state did not survive the reset")
+	}
+	if a.prefs.Server.ClientLabel != "Studio Workstation" || !a.prefs.Server.RemoteControl {
+		t.Fatalf("local server identity did not survive reset: %+v", a.prefs.Server)
 	}
 	// The defaults are written to disk right away.
 	persisted, err := readPreferences(path)

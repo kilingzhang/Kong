@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/notices"
@@ -89,6 +90,10 @@ func (p *notificationPreferences) status(name string) *statusNotificationPrefere
 	return nil
 }
 
+func notificationSoundsSupported() bool {
+	return runtime.GOOS == "darwin" || runtime.GOOS == "windows" || runtime.GOOS == "linux"
+}
+
 func (p notificationPreferences) soundEnabled(s *statusNotificationPreferences) bool {
 	return s != nil && s.Enabled && p.Sounds && s.Sound
 }
@@ -131,7 +136,7 @@ func notificationStatusSummary(tx locales.Messages, n notificationPreferences, s
 	if runtime.GOOS == "darwin" && n.Dock && s.Dock {
 		summary = append(summary, tx.NotifSummaryDockBadge())
 	}
-	if runtime.GOOS == "darwin" && n.soundEnabled(s) {
+	if notificationSoundsSupported() && n.soundEnabled(s) {
 		summary = append(summary, tx.NotifSummarySound(notificationSoundLabel(tx, s.SoundName)))
 	}
 	return summary
@@ -268,6 +273,12 @@ func (a *app) notificationService() (notices.Service, error) {
 		return a.subsystems.notices.service, nil
 	}
 	s, err := notices.NewService()
+	if errors.Is(err, errors.ErrUnsupported) && notificationSoundsSupported() {
+		if audioSvc := notices.NewAudioService(); audioSvc != nil {
+			s = audioSvc
+			err = nil
+		}
+	}
 	if err == nil {
 		a.subsystems.notices.service = s
 	}
@@ -408,7 +419,7 @@ func (a *app) HandleActivity(e ActivityEvent) {
 	if a.win != nil {
 		mygo.App.SetBadgeCount(count)
 	}
-	if !inAppOnly && !sameActiveEvent && runtime.GOOS == "darwin" && p.soundEnabled(s) && (a.win != nil || a.subsystems.notices.service != nil) {
+	if !inAppOnly && !sameActiveEvent && notificationSoundsSupported() && p.soundEnabled(s) && (a.win != nil || a.subsystems.notices.service != nil) {
 		if svc, err := a.notificationService(); err == nil {
 			if err = svc.Play(s.SoundName, p.Volume); err != nil {
 				a.subsystems.notices.problem = err.Error()

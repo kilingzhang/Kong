@@ -1153,6 +1153,123 @@ func TestRemoteNodeKongCLIVisibleAndInstallRoutesToRemote(t *testing.T) {
 	}
 }
 
+func TestRemoteDeviceTailscaleSignInAuthKeyControlURLAndTags(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.agent.binCodex.binaryDispatchMain = func(fn func()) { fn() }
+
+	remoteCaps := kongd.NodeCapabilities{OS: "windows", Arch: "amd64", SupportsTailscale: true, SupportsKongCLI: true}
+	fg := newFakeGateway("host:local-dev")
+	fg.SetBootstrap(kongd.BootstrapOutput{
+		ServerStatus: kongd.ServerStatus{
+			Running:      true,
+			HostID:       "host:local-dev",
+			HostLabel:    "kong-dev",
+			Version:      kongd.Version,
+			Capabilities: &remoteCaps,
+		},
+		MeshNodes: []kongd.MeshNodeSummary{
+			{ID: "self", HostID: "host:local-dev", Label: "kong-dev", IsIngress: true, IsLocalMachine: true, Online: true, Direct: true, ActiveRoute: "ingress", Capabilities: &remoteCaps},
+			{ID: "peer-win", HostID: "host:win-magic", Label: "magic-win", Online: true, Direct: true, ActiveRoute: "lan", Capabilities: &remoteCaps},
+		},
+	})
+	var (
+		mu         sync.Mutex
+		savedPrefs kongd.ServerSettings
+		doneCh     = make(chan struct{}, 2)
+	)
+	currentStatus := kongd.ServerStatus{
+		Running: true,
+		Settings: kongd.ServerSettings{
+			LANEnabled:       true,
+			P2PEnabled:       true,
+			TailscaleEnabled: true,
+			TailscaleMode:    "auto",
+			Hostname:         "magic-win",
+			ControlURL:       "https://controlplane.tailscale.com",
+		},
+		Capabilities: &remoteCaps,
+	}
+	fg.HandleNode("peer-win", "management.status", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return currentStatus, nil
+	})
+	fg.HandleNode("peer-win", "management.settings.update", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var next kongd.ServerSettings
+		if err := json.Unmarshal(raw, &next); err != nil {
+			return nil, err
+		}
+		mu.Lock()
+		savedPrefs = next
+		currentStatus.Settings = next
+		currentStatus.Settings.AuthKey = ""
+		currentStatus.Network = kongd.NetworkStatus{
+			SignedIn:            true,
+			ActiveTailscaleMode: "tsnet",
+			DNSName:             next.Hostname + ".ts.example.net",
+			Tags:                parseDisplayTags(next.AdvertiseTags),
+		}
+		st := currentStatus
+		mu.Unlock()
+		select {
+		case doneCh <- struct{}{}:
+		default:
+		}
+		return st, nil
+	})
+	a.setTestGateway(fg)
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongd.HostRecord{{ID: "peer-win", HostID: "host:win-magic", Label: "magic-win", Endpoints: []string{"https://192.168.199.169:8421"}}}
+	a.gw.nodes["peer-win"].connected = true
+	a.gw.nodes["peer-win"].status = currentStatus
+	a.gw.mu.Unlock()
+
+	a.selectSettingsTargetDevice("peer-win")
+	a.settings.navigate(settingsCategoryIndex("devices"))
+	tt := testpreview.NewTester(t, a.settingsView, 920, 700)
+	tt.Frame()
+
+	// Remote device uses the full TailnetSignInSheet with Hostname, Tags, ControlURL, and AuthKey.
+	a.openTailnetSignInSheetFor("peer-win")
+	tt.Frame()
+	if !a.server.tsSignIn.signInOpen || a.server.tsSignIn.signInTargetServerID != "peer-win" {
+		t.Fatalf("expected TailnetSignInSheet open for peer-win, got open=%v target=%q", a.server.tsSignIn.signInOpen, a.server.tsSignIn.signInTargetServerID)
+	}
+	a.server.tsSignIn.signInHostname = "magic-box"
+	a.server.tsSignIn.signInTags = "tag:win,tag:lab"
+	a.server.tsSignIn.signInControlURL = "https://hs.example.net"
+	a.server.tsSignIn.signInAuthKey = "tskey-auth-secret"
+	a.submitTailnetSignIn()
+
+	select {
+	case <-doneCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for remote management.settings.update")
+	}
+	tt.Frame()
+
+	mu.Lock()
+	got := savedPrefs
+	mu.Unlock()
+	if got.Hostname != "magic-box" || got.AdvertiseTags != "tag:win,tag:lab" ||
+		got.ControlURL != "https://hs.example.net" || got.AuthKey != "tskey-auth-secret" {
+		t.Fatalf("remote sign-in did not send expected Tailscale fields: %+v", got)
+	}
+
+	// Navigating to network_advanced on the remote node exposes Tags and Control Server parity.
+	a.settings.navigateSubpage("network_advanced")
+	tt.Frame()
+	if !tt.HasText("https://hs.example.net") || !tt.HasText("tag:win") || !tt.HasText("tag:lab") {
+		t.Fatalf("remote network_advanced missing ControlURL or Tags: %v", tt.Texts())
+	}
+}
+
 func (a *app) invalidateRemoteDeviceSettingsCache(serverID string) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {

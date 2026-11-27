@@ -218,32 +218,70 @@ func (a *app) applyRemoteServerSettings(serverID string, next kongd.ServerSettin
 	}()
 }
 
-func (a *app) remoteServerLoginTailscale(serverID string) {
+func (a *app) remoteServerSubmitTailnetSignIn(serverID, normHost, normTags, normControl, authKey string) {
 	st := a.remoteDeviceSettings(serverID)
 	if st == nil || !a.hasControlBackendFor(serverID) || st.formState.busy {
 		return
 	}
+	next := st.formState.draft
+	next.TailscaleEnabled = true
+	next.TailscaleMode = "tsnet"
+	next.Serve = true
+	next.Hostname = normHost
+	next.AdvertiseTags = normTags
+	next.ControlURL = normControl
+	next.AuthKey = authKey
+	if normTags != "" {
+		next.RestrictAccount = false
+		next.AllowTailnetMembers = true
+	} else if !next.AllowTailnetMembers {
+		next.RestrictAccount = true
+		next.AllowTailnetMembers = false
+	}
+	persistedDraft := next
+	persistedDraft.AuthKey = ""
+	st.formState.draft = persistedDraft
+	st.formState.settingsDirty = false
 	st.formState.busy = true
 	st.formState.signingIn = true
+	st.formState.pendingAuthURL = ""
 	st.lastErr = ""
 	st.formState.lastErrScope = serverErrScopeTailscale
 	gen := a.serverGenFor(serverID)
 	a.invalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		var loginOut struct {
-			URL string `json:"url"`
+		var updated kongd.ServerStatus
+		_, err := a.callServerNode(ctx, serverID, "management.settings.update", next, &updated)
+		var authURL string
+		if err == nil {
+			if authKey != "" {
+				for i := 0; i < 20 && !updated.Network.SignedIn && ctx.Err() == nil; i++ {
+					time.Sleep(150 * time.Millisecond)
+					var polled kongd.ServerStatus
+					if _, pErr := a.callServerNode(ctx, serverID, "management.status", nil, &polled); pErr == nil {
+						updated = polled
+					}
+				}
+			} else if !updated.Network.SignedIn {
+				var loginOut struct {
+					URL string `json:"url"`
+				}
+				_, err = a.callServerNode(ctx, serverID, "management.network.login", nil, &loginOut)
+				authURL = loginOut.URL
+				if err == nil && authURL != "" {
+					_ = a.openServerExternalURL(authURL)
+				}
+				var polled kongd.ServerStatus
+				if _, sErr := a.callServerNode(ctx, serverID, "management.status", nil, &polled); sErr == nil {
+					updated = polled
+				}
+			}
 		}
-		_, err := a.callServerNode(ctx, serverID, "management.network.login", nil, &loginOut)
-		authURL := loginOut.URL
-		if err == nil && authURL != "" {
-			_ = a.openServerExternalURL(authURL)
-		}
-		var latest kongd.ServerStatus
-		_, stErr := a.callServerNode(ctx, serverID, "management.status", nil, &latest)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
+				st.formState.busy = false
 				return
 			}
 			st.formState.busy = false
@@ -252,12 +290,46 @@ func (a *app) remoteServerLoginTailscale(serverID string) {
 				st.lastErr = err.Error()
 				st.formState.lastErrScope = serverErrScopeTailscale
 			} else {
-				if stErr == nil {
-					a.acceptRemoteDeviceStatus(serverID, latest)
-				}
+				a.acceptRemoteDeviceStatus(serverID, updated)
 				if authURL != "" && !st.status.Network.SignedIn {
 					st.formState.pendingAuthURL = authURL
 				}
+			}
+			a.invalidateAllWindows()
+		})
+	}()
+}
+
+func (a *app) remoteServerCancelTailscaleLogin(serverID string) {
+	st := a.remoteDeviceSettings(serverID)
+	if st == nil {
+		return
+	}
+	st.formState.signingIn = false
+	st.formState.pendingAuthURL = ""
+	st.lastErr = ""
+	st.formState.lastErrScope = serverErrScopeTailscale
+	if !a.hasControlBackendFor(serverID) {
+		a.invalidateAllWindows()
+		return
+	}
+	gen := a.serverGenFor(serverID)
+	a.invalidateAllWindows()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := a.callServerNode(ctx, serverID, "management.network.logout", nil, nil)
+		var latest kongd.ServerStatus
+		_, stErr := a.callServerNode(ctx, serverID, "management.status", nil, &latest)
+		a.runServerMain(func() {
+			if a.serverGenFor(serverID) != gen {
+				return
+			}
+			if err != nil {
+				st.lastErr = err.Error()
+				st.formState.lastErrScope = serverErrScopeTailscale
+			} else if stErr == nil {
+				a.acceptRemoteDeviceStatus(serverID, latest)
 			}
 			a.invalidateAllWindows()
 		})
