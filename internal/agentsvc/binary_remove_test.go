@@ -304,13 +304,13 @@ func TestExternalCLIUninstallIgnoresOtherEngineActiveTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.runtimeMu.Lock()
-	svc.activeTurnBySession[session.ID] = "turn-active"
-	svc.runtimeMu.Unlock()
+	svc.turnRT.runtimeMu.Lock()
+	svc.turnRT.activeTurnBySession[session.ID] = "turn-active"
+	svc.turnRT.runtimeMu.Unlock()
 	defer func() {
-		svc.runtimeMu.Lock()
-		delete(svc.activeTurnBySession, session.ID)
-		svc.runtimeMu.Unlock()
+		svc.turnRT.runtimeMu.Lock()
+		delete(svc.turnRT.activeTurnBySession, session.ID)
+		svc.turnRT.runtimeMu.Unlock()
 	}()
 
 	if got := svc.activeTurnCountForEngine(EngineCodex); got != 1 {

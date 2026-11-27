@@ -1,7 +1,6 @@
 package nodebridge
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -71,38 +70,32 @@ type loopbackKey struct {
 }
 
 type loopbackPortProxy struct {
-	nodeID       string
-	port         int
-	ticket       atomic.Pointer[kongd.LoopbackTicketOutput]
-	renewMu      sync.Mutex
-	transportMu  sync.Mutex
-	transportCli *kongd.Client
-	transport    *http.Transport
-	ln           net.Listener
-	srv          *http.Server
-	baseURL      string
+	nodeID    string
+	port      int
+	ticket    atomic.Pointer[kongd.LoopbackTicketOutput]
+	renewMu   sync.Mutex
+	transport kongd.ClientTransportCache
+	ln        net.Listener
+	srv       *http.Server
+	baseURL   string
 }
 
 type deviceLoopbackProxy struct {
-	nodeID       string
-	ticket       atomic.Pointer[devicesvc.HubTicketOutput]
-	renewMu      sync.Mutex
-	transportMu  sync.Mutex
-	transportCli *kongd.Client
-	transport    *http.Transport
-	ln           net.Listener
-	srv          *http.Server
-	baseURL      string // http://localhost:<port> (secure context in WKWebView)
+	nodeID    string
+	ticket    atomic.Pointer[devicesvc.HubTicketOutput]
+	renewMu   sync.Mutex
+	transport kongd.ClientTransportCache
+	ln        net.Listener
+	srv       *http.Server
+	baseURL   string // http://localhost:<port> (secure context in WKWebView)
 }
 
 type mediaProxyInstance struct {
-	ln           net.Listener
-	srv          *http.Server
-	addr         string
-	token        string
-	transportMu  sync.Mutex
-	transportCli *kongd.Client
-	transport    *http.Transport
+	ln        net.Listener
+	srv       *http.Server
+	addr      string
+	token     string
+	transport kongd.ClientTransportCache
 }
 
 // Bridge unifies all client-side on-demand loopback HTTP/WebSocket bridges
@@ -350,31 +343,7 @@ func (inst *loopbackPortProxy) ensureTicket(ctx context.Context, cli *kongd.Clie
 }
 
 func (inst *loopbackPortProxy) httpTransport(cli *kongd.Client) *http.Transport {
-	inst.transportMu.Lock()
-	if inst.transport != nil && inst.transportCli == cli {
-		tr := inst.transport
-		inst.transportMu.Unlock()
-		return tr
-	}
-	old := inst.transport
-	tr := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return cli.DialRaw(ctx)
-		},
-		MaxIdleConns:          8,
-		MaxIdleConnsPerHost:   8,
-		MaxConnsPerHost:       8,
-		IdleConnTimeout:       30 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-		DisableCompression:    true,
-	}
-	inst.transportCli = cli
-	inst.transport = tr
-	inst.transportMu.Unlock()
-	if old != nil {
-		old.CloseIdleConnections()
-	}
-	return tr
+	return inst.transport.Get(cli, 8, 8)
 }
 
 func (b *Bridge) newLoopbackHandler(inst *loopbackPortProxy, gateway GatewayProvider) http.Handler {
@@ -454,30 +423,7 @@ func (inst *deviceLoopbackProxy) ensureTicket(ctx context.Context, cli *kongd.Cl
 }
 
 func (inst *deviceLoopbackProxy) httpTransport(cli *kongd.Client) *http.Transport {
-	inst.transportMu.Lock()
-	if inst.transport != nil && inst.transportCli == cli {
-		tr := inst.transport
-		inst.transportMu.Unlock()
-		return tr
-	}
-	old := inst.transport
-	tr := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return cli.DialRaw(ctx)
-		},
-		MaxIdleConns:          12,
-		MaxIdleConnsPerHost:   12,
-		IdleConnTimeout:       30 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-		DisableCompression:    true,
-	}
-	inst.transportCli = cli
-	inst.transport = tr
-	inst.transportMu.Unlock()
-	if old != nil {
-		old.CloseIdleConnections()
-	}
-	return tr
+	return inst.transport.Get(cli, 12, 0)
 }
 
 func (b *Bridge) newDeviceHandler(inst *deviceLoopbackProxy, gateway GatewayProvider) http.Handler {
@@ -560,119 +506,25 @@ func (b *Bridge) newDeviceHandler(inst *deviceLoopbackProxy, gateway GatewayProv
 }
 
 func proxyClientWebSocket(w http.ResponseWriter, r *http.Request, cli *kongd.Client, upPath, rawQuery, ticketHeader, ticket string) {
-	hj, ok := w.(http.Hijacker)
-	if !ok {
-		http.Error(w, "websocket hijack unsupported", http.StatusInternalServerError)
-		return
-	}
-	dCtx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-	upConn, err := cli.DialRaw(dCtx)
-	cancel()
-	if err != nil {
-		http.Error(w, "gateway dial failed", http.StatusBadGateway)
-		return
-	}
-	defer upConn.Close()
-
-	target := upPath
-	if rawQuery != "" {
-		target += "?" + rawQuery
-	}
-	hdr := r.Header.Clone()
-	dummy := &http.Request{Header: hdr}
-	cli.PrepareExtensionHTTPRequest(dummy)
-	if ticketHeader != "" && ticket != "" {
-		hdr.Set(ticketHeader, ticket)
-	}
-
-	var reqBuf strings.Builder
-	reqBuf.WriteString("GET " + target + " HTTP/1.1\r\n")
-	reqBuf.WriteString("Host: localhost\r\n")
-	for k, vals := range hdr {
-		if strings.EqualFold(k, "Host") {
-			continue
-		}
-		for _, v := range vals {
-			reqBuf.WriteString(k + ": " + v + "\r\n")
-		}
-	}
-	reqBuf.WriteString("\r\n")
-	if _, err := io.WriteString(upConn, reqBuf.String()); err != nil {
-		http.Error(w, "upstream ws write failed", http.StatusBadGateway)
-		return
-	}
-
-	upReader := bufio.NewReader(upConn)
-	resp, err := http.ReadResponse(upReader, r)
-	if err != nil {
-		http.Error(w, "upstream ws read failed", http.StatusBadGateway)
-		return
-	}
-	clientConn, clientRW, err := hj.Hijack()
-	if err != nil {
-		return
-	}
-	defer clientConn.Close()
-
-	var respBuf strings.Builder
-	respBuf.WriteString(fmt.Sprintf("HTTP/%d.%d %s\r\n", resp.ProtoMajor, resp.ProtoMinor, resp.Status))
-	for k, vals := range resp.Header {
-		for _, v := range vals {
-			respBuf.WriteString(k + ": " + v + "\r\n")
-		}
-	}
-	respBuf.WriteString("\r\n")
-	if _, err := io.WriteString(clientConn, respBuf.String()); err != nil {
-		return
-	}
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(clientConn, upReader)
-		if tc, ok := clientConn.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		if clientRW.Reader.Buffered() > 0 {
-			_, _ = io.CopyN(upConn, clientRW.Reader, int64(clientRW.Reader.Buffered()))
-		}
-		_, _ = io.Copy(upConn, clientConn)
-		if tc, ok := upConn.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
-		}
-	}()
-	wg.Wait()
+	kongd.ProxyRawWebSocket(w, r, kongd.RawWebSocketProxyOptions{
+		Dial:           cli.DialRaw,
+		DialTimeout:    8 * time.Second,
+		DialErrMsg:     "gateway dial failed",
+		UpstreamHost:   "localhost",
+		UpstreamPath:   upPath,
+		RawQuery:       rawQuery,
+		RelayHandshake: true,
+		PrepareHeaders: func(hdr http.Header) {
+			cli.PrepareExtensionHTTPRequest(&http.Request{Header: hdr})
+			if ticketHeader != "" && ticket != "" {
+				hdr.Set(ticketHeader, ticket)
+			}
+		},
+	})
 }
 
 func (m *mediaProxyInstance) httpTransport(cli *kongd.Client) *http.Transport {
-	m.transportMu.Lock()
-	if m.transport != nil && m.transportCli == cli {
-		tr := m.transport
-		m.transportMu.Unlock()
-		return tr
-	}
-	old := m.transport
-	tr := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return cli.DialRaw(ctx)
-		},
-		MaxIdleConns:          8,
-		MaxIdleConnsPerHost:   8,
-		IdleConnTimeout:       30 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-		DisableCompression:    true,
-	}
-	m.transportCli = cli
-	m.transport = tr
-	m.transportMu.Unlock()
-	if old != nil {
-		old.CloseIdleConnections()
-	}
-	return tr
+	return m.transport.Get(cli, 8, 0)
 }
 
 // MediaStreamURL returns an on-demand local HTTP Range URL for streaming a

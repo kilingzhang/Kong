@@ -72,9 +72,9 @@ func (s *Service) hasLiveUserItemForTurn(sessionID, turnID string) bool {
 	if sessionID == "" || turnID == "" {
 		return false
 	}
-	s.streamMu.Lock()
-	defer s.streamMu.Unlock()
-	st := s.streamBySession[sessionID]
+	s.streams.streamMu.Lock()
+	defer s.streams.streamMu.Unlock()
+	st := s.streams.streamBySession[sessionID]
 	if st == nil {
 		return false
 	}
@@ -382,13 +382,16 @@ func (s *Service) hydrateLocalSession(ctx context.Context, sess Session, namespa
 	}
 	sess.PendingCount = s.pendingCountForSession(sess.ID)
 	activeTurnID := s.activeTurn(sess.ID)
+	preSeq := s.SessionLastSeq(sess.ID)
+	preActive := activeTurnID
 	engine := ""
 	if namespace == localHistoryNamespaceClaude {
 		engine = EngineClaude
 	}
 	snap := s.loadLocalHistorySnapshot(namespace, sess, engine)
 	turns := snap.Turns
-	turns, activeTurnID = s.overlayLiveStreamOnHydrate(sess.ID, activeTurnID, turns)
+	var snapSeq uint64
+	turns, activeTurnID, snapSeq = s.overlayLiveStreamOnHydrateWithSeq(sess.ID, activeTurnID, turns, preSeq, preActive)
 	turns = s.overlayPersistedSchedulerEvents(sess.ID, turns)
 	stripConversationContextFromTurns(turns, sess)
 
@@ -409,7 +412,7 @@ func (s *Service) hydrateLocalSession(ctx context.Context, sess Session, namespa
 		TokenUsage:      usage,
 		TurnDiff:        firstNonEmptyString(s.sessionTurnDiff(sess.ID), snap.TurnDiff),
 		Goal:            cloneGoal(sess.Schedulers.Goal),
-		LastSeq:         s.SessionLastSeq(sess.ID),
+		LastSeq:         snapSeq,
 	}
 	res.PromptSuggestion = s.PromptSuggestionForHydrate(sess.ID, res)
 	trimHydrateResultToBudget(&res, hydrateBudgetBytes)

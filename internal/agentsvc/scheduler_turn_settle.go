@@ -1,0 +1,772 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+)
+
+func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
+	ev.SessionID = sessionID
+	if ev.ThreadID == "" {
+		if sess, _, ok := s.store.FindSession(sessionID); ok {
+			ev.ThreadID = sess.ActiveNativeThreadID()
+		}
+	}
+
+	switch ev.Type {
+	case "turn_started":
+		if ev.TurnID != "" {
+			s.onNotificationTurnStarted(sessionID, ev.TurnID)
+			s.setTurnTrackingID(sessionID, ev.TurnID)
+		}
+		s.emitEvent(ev)
+		return
+
+	case "agent_delta":
+		if ev.Delta != "" {
+			s.sched.schedMu.Lock()
+			if tr := s.sched.turnTrackBySess[sessionID]; tr != nil {
+				tr.assistantText.WriteString(ev.Delta)
+			}
+			s.sched.schedMu.Unlock()
+		}
+		s.batcher.Add(ev)
+		return
+
+	case "reasoning_summary_delta", "reasoning_text_delta":
+		s.batcher.Add(ev)
+		return
+
+	case "plan_delta", "command_output_delta", "file_change_delta":
+		s.batcher.Add(ev)
+		return
+
+	case "item_started":
+		if ev.Item != nil && (itemStartsAtResponseEnd(ev.Item.Kind) || ev.Item.Kind == "subagent") {
+			s.onStepToolStarted(sessionID, ev.Item.ID, time.Now())
+		}
+		s.emitEvent(ev)
+		return
+
+	case "turn_diff_updated":
+		s.turnRT.runtimeMu.Lock()
+		s.turnRT.turnDiffBySession[sessionID] = ev.Text
+		s.turnRT.runtimeMu.Unlock()
+		s.emitEvent(ev)
+		return
+
+	case "token_usage_updated":
+		ev = s.applyDriverTokenUsageUpdate(sessionID, ev)
+		if ev.TokenUsage != nil {
+			tok := ev.TokenUsage.LastTurnTotalTokens
+			if tok <= 0 {
+				tok = ev.TokenUsage.TotalTokens
+			}
+			if tok > 0 {
+				s.observeStep(context.Background(), sessionID, StepEvent{
+					TurnID:      firstNonEmptyString(ev.TurnID, s.activeTurn(sessionID)),
+					Kind:        StepKindTokenUsage,
+					TotalTokens: tok,
+				})
+			}
+		}
+		s.emitEvent(ev)
+		return
+
+	case "error":
+		if strings.TrimSpace(ev.Error) != "" {
+			isRL, isTrans := classifyFaultError(ev.Error)
+			s.sched.schedMu.Lock()
+			if tr := s.sched.turnTrackBySess[sessionID]; tr != nil {
+				tr.lastError = ev.Error
+				if isRL {
+					tr.isRateLimited = true
+				}
+				if isTrans || ev.WillRetry {
+					tr.isTransientFault = true
+				}
+			}
+			s.sched.schedMu.Unlock()
+		}
+		s.emitEvent(ev)
+		return
+
+	case "item_completed":
+		if ev.Item != nil {
+			if ev.Item.Kind == "user" {
+				raw := strings.TrimSpace(ev.Item.Text)
+				cleaned := StripHandoffContext(ev.Item.Text)
+				if sess, _, ok := s.store.FindSession(sessionID); ok {
+					cleaned = StripConversationContext(ev.Item.Text, sess)
+				}
+				if strings.HasPrefix(raw, schedulerContextOpenTag) &&
+					strings.TrimSpace(cleaned) == "" &&
+					len(ev.Item.Media) == 0 &&
+					len(ev.Item.Attachments) == 0 &&
+					len(ev.Item.Skills) == 0 &&
+					len(ev.Item.Mentions) == 0 {
+					return
+				}
+				itemCopy := cloneTurnItem(*ev.Item)
+				itemCopy.Text = cleaned
+				ev.Item = &itemCopy
+				ev.Text = cleaned
+			}
+			if (ev.Item.Kind == "assistant" || ev.Item.Kind == "commentary") && ev.Item.Text != "" {
+				s.sched.schedMu.Lock()
+				if tr := s.sched.turnTrackBySess[sessionID]; tr != nil && tr.assistantText.Len() == 0 {
+					tr.assistantText.WriteString(ev.Item.Text)
+				}
+				s.sched.schedMu.Unlock()
+			}
+			if ev.Item.Kind == "compaction" && strings.EqualFold(strings.TrimSpace(ev.Item.Status), "completed") {
+				s.observeStep(context.Background(), sessionID, StepEvent{
+					TurnID: firstNonEmptyString(ev.TurnID, s.activeTurn(sessionID)),
+					ItemID: ev.Item.ID,
+					Kind:   StepKindCompaction,
+				})
+			}
+			if itemStartsAtResponseEnd(ev.Item.Kind) || ev.Item.Kind == "subagent" {
+				s.onStepToolCompleted(sessionID, ev.Item.ID, time.Now())
+			}
+		}
+		s.emitEvent(ev)
+		return
+
+	case "background_tasks_changed":
+		if ev.BackgroundTaskCount <= 0 && !s.hasActiveOrStartingTurn(sessionID) && !s.hasHeldTurnCompletion(sessionID) && !s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+			s.clearTurnCycleStartedAt(sessionID)
+		}
+		s.notifyBackgroundWorkChanged()
+		if ev.BackgroundTaskCount <= 0 && !s.hasActiveOrStartingTurn(sessionID) && !s.hasHeldTurnCompletion(sessionID) && !s.hasBackgroundWorkForSession(sessionID, time.Now()) && s.hasQueuedTurns(sessionID) {
+			go s.drainNextQueuedTurn(sessionID)
+		}
+		return
+
+	case "prompt_suggestion":
+		if s.recordDriverPromptSuggestion(sessionID, ev.TurnID, ev.Text) {
+			ev.Text = strings.TrimSpace(ev.Text)
+			ev.TurnID = strings.TrimSpace(ev.TurnID)
+			s.emitEvent(ev)
+		}
+		return
+
+	case "turn_completed":
+		s.finishDriverTurn(sessionID, ev)
+		return
+
+	default:
+		s.emitEvent(ev)
+	}
+}
+
+func (s *Service) finishDriverTurn(sessionID string, ev SessionEvent) {
+	s.batcher.FlushTurn(sessionID, ev.TurnID)
+	s.cancelPendingRequestsForTurn(sessionID, ev.TurnID, "cancelled")
+	elapsedMs := s.completeTurnRuntime(sessionID, ev.TurnID)
+	durMs := ev.DurationMs
+	if durMs <= 0 {
+		durMs = elapsedMs
+	}
+
+	status := strings.ToLower(strings.TrimSpace(ev.Status))
+	if status == "" {
+		if strings.TrimSpace(ev.Error) != "" {
+			status = "failed"
+		} else {
+			status = "completed"
+		}
+	}
+	nextStatus := "idle"
+	switch status {
+	case "failed", "error":
+		status = "failed"
+		nextStatus = "error"
+	case "interrupted", "cancelled":
+		status = "interrupted"
+		nextStatus = "interrupted"
+	default:
+		status = "completed"
+		nextStatus = "idle"
+	}
+
+	errMsg := strings.TrimSpace(ev.Error)
+	tr := s.takeTurnTracking(sessionID)
+	if errMsg == "" && tr != nil {
+		errMsg = strings.TrimSpace(tr.lastError)
+	}
+
+	sess, _, ok := s.store.FindSession(sessionID)
+	if !ok {
+		return
+	}
+	bgState := s.backgroundTaskStateForSession(sessionID)
+	hasBgWork := status == "completed" && (bgState.count > 0 || bgState.wakeupPending)
+	willDrainQueue := !hasBgWork && s.hasQueuedTurns(sessionID) &&
+		(status == "completed" || (status == "interrupted" && s.hasQueuedPriorityTurn(sessionID)))
+
+	outcome := s.buildTurnOutcome(sessionID, ev.TurnID, status, errMsg, durMs, tr, sess)
+	promptToRetry := ""
+	if tr != nil {
+		promptToRetry = tr.prompt
+	}
+	schedHandlesPostTurn := !hasBgWork && s.HookChain() != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault)
+	if !hasBgWork && !schedHandlesPostTurn {
+		s.clearTurnCycleStartedAt(sessionID)
+	}
+	ev.Status = status
+	ev.DurationMs = durMs
+	ev.Error = errMsg
+	ev.BackgroundTaskCount = bgState.count
+	ev.BackgroundWakeupPending = bgState.wakeupPending
+	// Persist the completed turn before marking the session idle so callers
+	// observing Status=="idle" immediately see the turn in HydrateSession.
+	s.persistProviderTurnSnapshot(sessionID, sess, ev, tr)
+	holdRunning := s.beginPostTurnSettlement(turnCompletionState{
+		sessionID:      sessionID,
+		turnID:         ev.TurnID,
+		turnStatus:     status,
+		terminalStatus: nextStatus,
+		errMsg:         errMsg,
+		suppressUnread: status == "interrupted" || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
+		markSideChat:   status == "completed",
+	}, willDrainQueue, schedHandlesPostTurn)
+
+	ev.WillContinue = holdRunning || hasBgWork
+	s.emitEvent(ev)
+	if s.notifyCrossEngineSteerSettled(sessionID) {
+		s.invalidatePromptSuggestion(sessionID)
+		return
+	}
+	if sess.EffectiveEngine() == EngineClaude && strings.EqualFold(strings.TrimSpace(status), "completed") {
+		s.scheduleClaudeIdleCompactionTimer(sessionID)
+	}
+
+	if hasBgWork || status != "completed" || willDrainQueue || sess.IsSubagent() {
+		s.invalidatePromptSuggestion(sessionID)
+	} else if !schedHandlesPostTurn {
+		s.emitPendingDriverPromptSuggestion(sessionID, ev.TurnID, ev.ThreadID)
+	}
+	if hasBgWork {
+		return
+	}
+	s.scheduleTurnSettled(sessionID, outcome, promptToRetry, willDrainQueue)
+}
+
+func (s *Service) buildTurnOutcome(
+	sessionID, turnID, status, errMsg string,
+	durMs int64,
+	tr *activeTurnTracking,
+	sess Session,
+) TurnOutcome {
+	diff, cmds, files := s.SessionDiffAndCommands(sessionID)
+	outcome := TurnOutcome{
+		TurnID:         turnID,
+		Status:         status,
+		UnifiedDiff:    diff,
+		TouchedFiles:   files,
+		RecentCommands: cmds,
+		DurationMs:     durMs,
+		ActiveProfile:  sess.UserSelection.Clone(),
+		ErrorText:      errMsg,
+	}
+	if tr != nil {
+		if strings.TrimSpace(tr.activeProfile.Driver) != "" || strings.TrimSpace(tr.activeProfile.ID) != "" {
+			outcome.ActiveProfile = tr.activeProfile.Clone()
+		}
+		outcome.AssistantText = tr.assistantText.String()
+		outcome.TokensUsed = tr.tokensUsed
+		outcome.ControlSignal = tr.controlSignal
+		outcome.ControlPayload = tr.controlPayload
+		outcome.GoalCompleted = tr.goalCompleted
+		outcome.IsRateLimited = tr.isRateLimited
+		outcome.IsTransientFault = tr.isTransientFault
+		if outcome.DurationMs <= 0 && !tr.startedAt.IsZero() {
+			outcome.DurationMs = time.Since(tr.startedAt).Milliseconds()
+		}
+	}
+	if status == "failed" && errMsg != "" {
+		isRL, isTrans := classifyFaultError(errMsg)
+		if isRL {
+			outcome.IsRateLimited = true
+		}
+		if isTrans {
+			outcome.IsTransientFault = true
+		}
+	}
+	return outcome
+}
+
+func (s *Service) scheduleTurnSettled(sessionID string, outcome TurnOutcome, retryPrompt string, willDrainQueue bool) {
+	s.codex.proc.mu.Lock()
+	closed := s.closed
+	s.codex.proc.mu.Unlock()
+	if closed {
+		return
+	}
+
+	settledEpoch := s.sessionTurnEpoch(sessionID)
+	s.sched.schedWG.Add(1)
+	go func() {
+		defer s.sched.schedWG.Done()
+		s.runTurnSettled(sessionID, settledEpoch, outcome, retryPrompt, willDrainQueue)
+	}()
+}
+
+func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome TurnOutcome, retryPrompt string, willDrainQueue bool) {
+	ctx := s.sched.schedCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+		return
+	}
+	// If a newer turn has already started on sessionID (e.g., via Swarm doorbell WakeSession
+	// or an explicit user turn), skip stale settlement hooks to avoid duplicate overlapping turns.
+	if s.sessionTurnEpoch(sessionID) != settledEpoch || s.isTurnActive(sessionID) {
+		return
+	}
+
+	sess, proj, ok := s.store.FindSession(sessionID)
+	if !ok {
+		s.clearHeldTurnCompletion(sessionID)
+		return
+	}
+	if sess.ResourcePaused() {
+		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+		return
+	}
+	if extBridge := s.ExtensionBridge(); extBridge != nil && extBridge.HasActiveExtensions() {
+		extBridge.NotifyTurnSettled(ExtensionSettledInput{
+			SessionID:   sessionID,
+			ProjectID:   proj.ID,
+			ProjectRoot: proj.RootPath,
+			Cwd:         s.resolveSessionCwd(sess, proj),
+			Engine:      sess.EffectiveEngine(),
+			Outcome:     outcome,
+		})
+	}
+
+	// Zero overhead on default single-model direct chat unless P1 fault recovery applies.
+	if hc := s.HookChain(); hc != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault) {
+		sessCopy := cloneSession(sess)
+		action, err := hc.RunOnTurnSettled(ctx, &sessCopy, outcome)
+		if err != nil {
+			s.diagEvent("agent", "scheduler.settled_error", map[string]any{
+				"session_id": sessionID,
+				"error":      err.Error(),
+			})
+		} else {
+			if action.TimelineEvent != nil && !moduleEmitsOwnSettledEvent(action.TimelineEvent.Module) {
+				s.EmitSchedulerEvent(sessionID, *action.TimelineEvent)
+			}
+			switch action.Kind {
+			case SettledContinueTurn, SettledRetryWithFailover:
+				// Never starve user-queued follow-up guidance (or queued /goal commands) behind
+				// a generic Goal Guard continuation: draining the user's queued turn next keeps
+				// <goal_contract> active via BeforeTurnStart while honoring the user's message.
+				if action.Kind == SettledContinueTurn && action.Tier == TierStopGuard && action.GuardKey == "goal" &&
+					(willDrainQueue || s.hasQueuedTurns(sessionID)) {
+					willDrainQueue = true
+					break
+				}
+				nextEpoch, reserved := s.tryReserveTurnSlot(sessionID, settledEpoch, true)
+				if !reserved {
+					// Another turn won admission while OnTurnSettled was evaluating; do not duplicate.
+					return
+				}
+				if s.incSchedulerLoopCount(sessionID) > s.maxSchedulerContinuations() {
+					s.releaseTurnSlotIfEpoch(sessionID, nextEpoch)
+					s.clearTurnCycleStartedAt(sessionID)
+					detail := fmt.Sprintf("Stopped after %d consecutive automatic turns.", s.maxSchedulerContinuations())
+					s.EmitSchedulerEvent(sessionID, SchedulerEventMeta{
+						Module:       "kernel",
+						EventKind:    "loop_guard",
+						Title:        "Scheduler continuation loop limit reached",
+						Detail:       detail,
+						TargetTurnID: outcome.TurnID,
+						CreatedAtMs:  time.Now().UnixMilli(),
+					})
+					s.pauseActiveGoalOnKernelStop(sessionID, "Goal paused: continuation limit reached", detail)
+					s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+					return
+				}
+				nextPrompt := strings.TrimSpace(action.NextPrompt)
+				if nextPrompt == "" {
+					nextPrompt = strings.TrimSpace(retryPrompt)
+				}
+				if nextPrompt == "" {
+					nextPrompt = "Continue executing the active task."
+				}
+				nextOpts := TurnOptions{
+					RuntimeMode:     sess.RuntimeMode,
+					ProfileOverride: action.ProfileOverride,
+					Handoff:         action.Handoff,
+					AppendContext:   action.AppendContext,
+					UserTurnContext: action.UserTurnContext,
+					IsSchedulerTurn: true,
+				}
+				if _, _, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, nextPrompt, nextOpts, nextEpoch); startErr != nil {
+					s.clearTurnCycleStartedAt(sessionID)
+					s.diagEvent("agent", "scheduler.continue_failed", map[string]any{
+						"session_id": sessionID,
+						"kind":       string(action.Kind),
+						"error":      startErr.Error(),
+					})
+					s.pauseActiveGoalOnKernelStop(sessionID, "Goal paused: continuation failed", startErr.Error())
+					s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "error", startErr.Error())
+				}
+				return
+
+			case SettledDeferredToSwarm:
+				// Coordinator sleeps cleanly at zero token cost while Swarm workers remain in flight.
+				s.clearTurnCycleStartedAt(sessionID)
+				s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+				return
+			}
+		}
+	}
+
+	if s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
+		if s.HasPendingExtensionInbox(sessionID) {
+			nextEpoch, reserved := s.tryReserveTurnSlot(sessionID, settledEpoch, true)
+			if reserved {
+				nextOpts := TurnOptions{
+					RuntimeMode:          sess.RuntimeMode,
+					IsSchedulerTurn:      true,
+					extensionInboxPrompt: true,
+				}
+				if _, turnID, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, "", nextOpts, nextEpoch); startErr == nil && turnID != "" {
+					return
+				}
+			}
+		}
+		s.clearTurnCycleStartedAt(sessionID)
+		if s.hasPendingDaemonRecycle() {
+			_ = s.maybeRecycleDeferredDaemon()
+		}
+		latestSess, _, found := s.store.FindSession(sessionID)
+		if found {
+			sess = latestSess
+		}
+		threadID := sess.ActiveNativeThreadID()
+		completedOK := strings.EqualFold(strings.TrimSpace(outcome.Status), "completed")
+		if !sess.IsSubagent() && completedOK && outcome.TurnID != "" {
+			titleStarted := s.maybeGenerateSessionTitle(sess, threadID, outcome.TurnID)
+			if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
+				s.invalidatePromptSuggestion(sessionID)
+				s.drainNextQueuedTurn(sessionID)
+				return
+			}
+			s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+			if !willDrainQueue {
+				s.emitPendingDriverPromptSuggestion(sessionID, outcome.TurnID, threadID)
+				if !titleStarted {
+					s.maybeSamplePromptSuggestion(sess, threadID, outcome.TurnID)
+				}
+			}
+			return
+		}
+		if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
+			s.drainNextQueuedTurn(sessionID)
+			return
+		}
+		s.invalidatePromptSuggestion(sessionID)
+		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+		return
+	}
+	if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
+		s.drainNextQueuedTurn(sessionID)
+		return
+	}
+	s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+}
+
+func moduleEmitsOwnSettledEvent(module string) bool {
+	switch strings.ToLower(strings.TrimSpace(module)) {
+	case "goal", "orchestrator", "swarm":
+		return true
+	default:
+		return false
+	}
+}
+
+func classifyFaultError(errText string) (isRateLimited bool, isTransient bool) {
+	low := strings.ToLower(strings.TrimSpace(errText))
+	if low == "" {
+		return false, false
+	}
+	rateTokens := []string{"429", "rate limit", "rate_limit", "ratelimit", "too many requests", "quota exceeded", "usage limit"}
+	for _, tok := range rateTokens {
+		if strings.Contains(low, tok) {
+			return true, false
+		}
+	}
+	transientTokens := []string{"502", "503", "504", "overloaded", "temporarily unavailable", "service unavailable", "transient", "connection reset", "broken pipe", "stream was interrupted", "eof"}
+	for _, tok := range transientTokens {
+		if strings.Contains(low, tok) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+func buildScheduledPrompt(prompt string, plan TurnPlan, handoff *HandoffBundle) string {
+	var parts []string
+	if handoff != nil {
+		parts = append(parts, FormatHandoffContext(*handoff))
+	}
+	if len(plan.AppendContext) > 0 {
+		var ctxBlocks []string
+		for _, blk := range plan.AppendContext {
+			if t := strings.TrimSpace(blk); t != "" && !slices.Contains(ctxBlocks, t) {
+				ctxBlocks = append(ctxBlocks, t)
+			}
+		}
+		if len(ctxBlocks) > 0 {
+			parts = append(parts, schedulerContextOpenTag+"\n"+strings.Join(ctxBlocks, "\n\n")+"\n"+schedulerContextCloseTag)
+		}
+	}
+	userText := prompt
+	if prefix := strings.TrimSpace(plan.PromptPrefix); prefix != "" {
+		userText = prefix + "\n\n" + userText
+	}
+	if len(parts) == 0 {
+		return userText
+	}
+	return strings.Join(parts, "\n\n") + conversationContextSeparator + userText
+}
+
+func (s *Service) hasLiveProviderSession(sessionID string) bool {
+	s.providers.providerMu.Lock()
+	managed := s.providers.providerSessions[sessionID]
+	s.providers.providerMu.Unlock()
+	return managed != nil && managed.ps != nil && managed.ps.Alive()
+}
+
+func (s *Service) liveProviderSessionHasBackgroundTasks(sessionID string) bool {
+	s.providers.providerMu.Lock()
+	managed := s.providers.providerSessions[sessionID]
+	s.providers.providerMu.Unlock()
+	if managed == nil || managed.ps == nil || !managed.ps.Alive() {
+		return false
+	}
+	guard, ok := managed.ps.(backgroundTaskGuardSession)
+	return ok && guard.HasRunningBackgroundTasks()
+}
+
+func (s *Service) closeLiveProviderSession(sessionID string) {
+	s.providers.providerMu.Lock()
+	managed := s.providers.providerSessions[sessionID]
+	delete(s.providers.providerSessions, sessionID)
+	s.providers.providerMu.Unlock()
+	if managed != nil && managed.ps != nil {
+		s.checkpointBackgroundWork(false)
+		_ = managed.ps.Close()
+	}
+}
+
+func (s *Service) interruptLiveProviderSession(ctx context.Context, sessionID string) (handled bool, err error) {
+	s.providers.providerMu.Lock()
+	managed := s.providers.providerSessions[sessionID]
+	s.providers.providerMu.Unlock()
+	if managed == nil || managed.ps == nil {
+		return false, nil
+	}
+	if managed.caps.DriverManagedTurnLifecycle {
+		return true, managed.ps.InterruptTurn(ctx, "")
+	}
+	turnID, queued := s.activeOrRequestInterrupt(sessionID)
+	s.cancelPendingRequestsForSession(sessionID, "cancelled")
+	if queued || turnID == "" {
+		return true, nil
+	}
+	return true, managed.ps.InterruptTurn(ctx, turnID)
+}
+
+func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, opts StartTurnOptions) (Session, string, bool, bool, error) {
+	s.providers.providerMu.Lock()
+	managed := s.providers.providerSessions[sess.ID]
+	var (
+		ps          ProviderSession
+		model       string
+		effort      string
+		serviceTier string
+		caps        ProviderCapabilities
+	)
+	if managed != nil {
+		ps = managed.ps
+		model = managed.model
+		effort = managed.effort
+		serviceTier = managed.serviceTier
+		caps = managed.caps
+	}
+	s.providers.providerMu.Unlock()
+	if ps == nil || !ps.Alive() {
+		return Session{}, "", false, false, nil
+	}
+	expectedTurnID := s.activeTurn(sess.ID)
+	if !caps.DriverManagedTurnLifecycle && (sess.Status != "running" || expectedTurnID == "") {
+		return Session{}, "", false, false, nil
+	}
+	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
+	cleanSkills := normalizeSkillInputs(opts.Skills)
+	cleanMentions := normalizeMentionInputs(opts.Mentions)
+	cleanMedia = s.prepareSessionMediaForSend(sess.ID, cleanMedia)
+	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
+
+	req := ProviderTurnRequest{
+		SessionID:      sess.ID,
+		TurnIDHint:     expectedTurnID,
+		Prompt:         orchestratorExecuteSteerDirective(sess, opts.Prompt),
+		RawPrompt:      opts.Prompt,
+		Model:          firstNonEmptyString(opts.Model, model),
+		Effort:         firstNonEmptyString(opts.ReasoningEffort, effort),
+		ServiceTier:    firstNonEmptyString(opts.ServiceTier, serviceTier),
+		ContextWindow:  firstNonEmptyString(opts.ContextWindow, sess.UserSelection.ContextWindow),
+		AlwaysThinking: firstNonNilBool(opts.AlwaysThinking, sess.UserSelection.AlwaysThinking),
+		Ultracode:      opts.Ultracode || sess.UserSelection.Ultracode,
+		RuntimeMode:    NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode)),
+		Attachments:    cleanAttachments,
+		Media:          cleanMedia,
+		Skills:         cleanSkills,
+		Mentions:       cleanMentions,
+		ExtraContext:   opts.ExtraContext,
+	}
+	turnID, steered, err := ps.SteerTurn(ctx, req)
+	if err != nil {
+		return Session{}, "", false, true, err
+	}
+	if turnID == "" {
+		turnID = expectedTurnID
+	}
+	if caps.DriverManagedTurnLifecycle {
+		if latest, _, ok := s.store.FindSession(sess.ID); ok {
+			sess = latest
+		}
+		sess.PendingCount = s.pendingCountForSession(sess.ID)
+		return sess, turnID, steered, true, nil
+	}
+	if steered && !strings.EqualFold(strings.TrimSpace(ps.Driver()), DriverRemote) {
+		if steeredItem, ok := buildTrackedProviderUserItem(
+			turnID,
+			sess,
+			opts.Prompt,
+			cleanAttachments,
+			cleanMedia,
+			cleanSkills,
+			cleanMentions,
+			time.Now().UnixMilli(),
+			"steer",
+		); ok {
+			s.appendTurnTrackingSteer(sess.ID, steeredItem)
+			itemCopy := cloneTurnItem(steeredItem)
+			s.emitEvent(SessionEvent{
+				Type:      "item_completed",
+				SessionID: sess.ID,
+				ThreadID:  strings.TrimSpace(ps.NativeThreadID()),
+				TurnID:    turnID,
+				ItemID:    steeredItem.ID,
+				Phase:     "steer",
+				Text:      steeredItem.Text,
+				Status:    "user",
+				Item:      &itemCopy,
+			})
+		}
+	}
+	return sess, turnID, steered, true, nil
+}
+
+// closeSchedulerRuntime shuts down in-flight settled hooks, live ProviderSessions, MCPGateway,
+// registered ProviderDrivers, and releases clean worktrees while preserving dirty ones.
+func (s *Service) closeSchedulerRuntime() {
+	if s.sched.schedCancel != nil {
+		s.sched.schedCancel()
+	}
+
+	// Wait boundedly for any in-flight OnTurnSettled goroutines to exit.
+	done := make(chan struct{})
+	go func() {
+		s.sched.schedWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+	}
+
+	// Close all live ProviderSessions.
+	s.providers.providerMu.Lock()
+	liveSessions := make([]*managedProviderSession, 0, len(s.providers.providerSessions))
+	for id, managed := range s.providers.providerSessions {
+		if managed != nil {
+			liveSessions = append(liveSessions, managed)
+		}
+		delete(s.providers.providerSessions, id)
+	}
+	s.providers.providerMu.Unlock()
+	for _, managed := range liveSessions {
+		if managed.ps != nil {
+			_ = managed.ps.Close()
+		}
+	}
+
+	// Snapshot gateway, drivers, and worktree manager before tearing down outside locks.
+	s.hooks.hookMu.Lock()
+	gw := s.hooks.mcpGateway
+	wtMgr := s.hooks.worktreeMgr
+	drivers := make([]ProviderDriver, 0, len(s.hooks.drivers))
+	for _, drv := range s.hooks.drivers {
+		if drv != nil {
+			drivers = append(drivers, drv)
+		}
+	}
+	s.hooks.hookMu.Unlock()
+
+	// Close MCPGateway (revoking all Bearer tokens and stopping its HTTP listener if started).
+	if gw != nil {
+		for _, sess := range s.store.Snapshot().Sessions {
+			gw.RevokeSession(sess.ID)
+		}
+		if closer, ok := gw.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	}
+
+	// Close all registered ProviderDrivers cleanly.
+	for _, drv := range drivers {
+		_ = drv.Close()
+	}
+
+	// Release clean worktrees while preserving any dirty worktrees with uncommitted changes.
+	if wtMgr != nil {
+		relCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		snap := s.store.Snapshot()
+		seenProjects := make(map[string]bool, len(snap.Projects))
+		for _, proj := range snap.Projects {
+			if proj.ID == "" || seenProjects[proj.ID] {
+				continue
+			}
+			seenProjects[proj.ID] = true
+			leases := wtMgr.ListByProject(proj.ID)
+			if len(leases) == 0 {
+				continue
+			}
+			statuses, _ := wtMgr.SampleStatuses(relCtx, proj.ID)
+			for _, lease := range leases {
+				if st, ok := statuses[lease.ID]; ok && st.Dirty {
+					continue
+				}
+				_ = wtMgr.Release(relCtx, lease.ID, false)
+			}
+		}
+	}
+}

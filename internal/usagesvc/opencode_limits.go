@@ -197,8 +197,8 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []Pro
 	s.mu.Lock()
 	allowNet := s.allowNetworkFetch || s.httpClient != nil
 	client := s.httpClient
-	if !refresh && !s.openCodeLimitsAt.IsZero() && now.Sub(s.openCodeLimitsAt) < 60*time.Second && s.openCodeLastLimits != nil {
-		cached := append([]ProviderAccountLimits(nil), s.openCodeLastLimits...)
+	if !refresh && !s.quotas.openCodeLimitsAt.IsZero() && now.Sub(s.quotas.openCodeLimitsAt) < 60*time.Second && s.quotas.openCodeLastLimits != nil {
+		cached := append([]ProviderAccountLimits(nil), s.quotas.openCodeLastLimits...)
 		s.mu.Unlock()
 		return cached
 	}
@@ -257,8 +257,8 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []Pro
 			Message:           "OpenCode Go could not read usage.",
 		}}
 		s.mu.Lock()
-		s.openCodeLastLimits = out
-		s.openCodeLimitsAt = now
+		s.quotas.openCodeLastLimits = out
+		s.quotas.openCodeLimitsAt = now
 		s.mu.Unlock()
 		return out
 	}
@@ -274,8 +274,8 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []Pro
 			Message:           "OpenCode Go could not read usage.",
 		}}
 		s.mu.Lock()
-		s.openCodeLastLimits = out
-		s.openCodeLimitsAt = now
+		s.quotas.openCodeLastLimits = out
+		s.quotas.openCodeLimitsAt = now
 		s.mu.Unlock()
 		return out
 	}
@@ -305,8 +305,8 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []Pro
 			Message:           "OpenCode Go could not read usage.",
 		}}
 		s.mu.Lock()
-		s.openCodeLastLimits = out
-		s.openCodeLimitsAt = now
+		s.quotas.openCodeLastLimits = out
+		s.quotas.openCodeLimitsAt = now
 		s.mu.Unlock()
 		return out
 	}
@@ -344,8 +344,8 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []Pro
 		Windows:    windows,
 	}}
 	s.mu.Lock()
-	s.openCodeLastLimits = out
-	s.openCodeLimitsAt = now
+	s.quotas.openCodeLastLimits = out
+	s.quotas.openCodeLimitsAt = now
 	s.mu.Unlock()
 	return out
 }

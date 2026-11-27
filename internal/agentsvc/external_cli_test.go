@@ -332,7 +332,7 @@ func TestKongCLIIsolatedAndTestProcessesNeverHijackUserHome(t *testing.T) {
 	if err := os.WriteFile(bundledKong, []byte("#!/bin/sh\necho kong-helper\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(fakeProdLauncher, []byte(renderKongCLILauncherShim(bundledKong, fakeProdState)), 0755); err != nil {
+	if err := os.WriteFile(fakeProdLauncher, []byte(renderKongCLILauncherScript(bundledKong, fakeProdState)), 0755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(fakeProdLauncher, localBinLink); err != nil {

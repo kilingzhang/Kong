@@ -200,6 +200,8 @@ type SavedVersionIndex struct {
 }
 
 // StatusSnapshot is served over kongd creation.* RPCs and "creation_changed" events.
+//
+//archlint:allow ARCH-STATE flat JSON-RPC creation status wire payload
 type StatusSnapshot struct {
 	ActiveSlot            string         `json:"active_slot"`
 	CoreBuildID           string         `json:"core_build_id,omitempty"`

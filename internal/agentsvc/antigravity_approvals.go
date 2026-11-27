@@ -23,10 +23,10 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 		return cancelResp, nil
 	}
 
-	s.agyRuntimeMu.Lock()
-	ts := s.agyActiveTurns[req.SessionID]
-	mem := s.agySessionApprovals[sess.ID]
-	s.agyRuntimeMu.Unlock()
+	s.agy.rt.mu.Lock()
+	ts := s.agy.rt.activeTurns[req.SessionID]
+	mem := s.agy.rt.sessionApprovals[sess.ID]
+	s.agy.rt.mu.Unlock()
 	if ts == nil {
 		ts = s.ensureAntigravityOutOfTurnState(req.SessionID)
 	}
@@ -173,7 +173,7 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 		}
 	}
 
-	if _, isCtrl := BuiltInControlToolBaseName(firstNonEmptyString(req.ToolCall.Title, kind)); isCtrl && allowOnceID != "" {
+	if isAntigravityKongControlMCPRequest(req.ToolCall.Title, req.ToolCall.RawInput) && allowOnceID != "" {
 		return map[string]any{
 			"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
 		}, nil
@@ -186,47 +186,40 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 			"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
 		}, nil
 	}
-	if (kind == "read" || kind == "search") && allowOnceID != "" {
-		allSafe := len(req.ToolCall.Locations) > 0
-		for _, loc := range req.ToolCall.Locations {
-			if !isPathWithinWorkspaceSafe(loc.Path, proj.RootPath) {
-				allSafe = false
-				break
-			}
-		}
-		if allSafe {
-			return map[string]any{
-				"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
-			}, nil
-		}
-	}
-
-	if isEdit && allowOnceID != "" {
-		if mem.allowEdits {
-			return map[string]any{
-				"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
-			}, nil
-		}
-		if runtimeMode == RuntimeModeWorkspaceWrite && len(req.ToolCall.Locations) > 0 {
-			allInside := true
+	if runtimeMode != RuntimeModeAuto {
+		if (kind == "read" || kind == "search") && allowOnceID != "" {
+			allSafe := len(req.ToolCall.Locations) > 0
 			for _, loc := range req.ToolCall.Locations {
 				if !isPathWithinWorkspaceSafe(loc.Path, proj.RootPath) {
-					allInside = false
+					allSafe = false
 					break
 				}
 			}
-			if allInside {
+			if allSafe {
 				return map[string]any{
 					"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
 				}, nil
 			}
 		}
-	}
 
-	if !isEdit && mem.allowCommands && allowOnceID != "" {
-		return map[string]any{
-			"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
-		}, nil
+		if isEdit && allowOnceID != "" {
+			if mem.allowEdits {
+				return map[string]any{
+					"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
+				}, nil
+			}
+			if runtimeMode == RuntimeModeWorkspaceWrite && antigravityMutationStaysInWorkspace(req.ToolCall, proj.RootPath) {
+				return map[string]any{
+					"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
+				}, nil
+			}
+		}
+
+		if !isEdit && mem.allowCommands && allowOnceID != "" {
+			return map[string]any{
+				"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
+			}, nil
+		}
 	}
 
 	// Build PendingRequest for user approval.
@@ -239,6 +232,16 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 					Path: relativizePathIfUnder(loc.Path, proj.RootPath),
 					Kind: "update",
 				})
+			}
+			if len(changes) == 0 {
+				if rawPaths, unknown := antigravityChangedPathsOfToolCall(req.ToolCall); !unknown {
+					for _, rp := range rawPaths {
+						changes = append(changes, FileChangeSummary{
+							Path: relativizePathIfUnder(rp, proj.RootPath),
+							Kind: "update",
+						})
+					}
+				}
 			}
 		}
 		pReq = PendingRequest{
@@ -291,18 +294,18 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 			if grantSession && allowAlwaysID != "" {
 				chosen = allowAlwaysID
 				outcome = "acceptedForSession"
-				s.agyRuntimeMu.Lock()
-				if s.agySessionApprovals == nil {
-					s.agySessionApprovals = make(map[string]agySessionApprovalMemory)
+				s.agy.rt.mu.Lock()
+				if s.agy.rt.sessionApprovals == nil {
+					s.agy.rt.sessionApprovals = make(map[string]agySessionApprovalMemory)
 				}
-				cur := s.agySessionApprovals[sess.ID]
+				cur := s.agy.rt.sessionApprovals[sess.ID]
 				if isEdit {
 					cur.allowEdits = true
 				} else {
 					cur.allowCommands = true
 				}
-				s.agySessionApprovals[sess.ID] = cur
-				s.agyRuntimeMu.Unlock()
+				s.agy.rt.sessionApprovals[sess.ID] = cur
+				s.agy.rt.mu.Unlock()
 			}
 			if chosen == "" {
 				return nil, "", errors.New("no allow option offered by Antigravity")
@@ -456,8 +459,8 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 		ordered = append(ordered, pf)
 	}
 
-	// Fold Antigravity's companion `write_in_<N>` (for `select_<N>`), `<id>_other`,
-	// or `<id>__other` into IsOther on the choice question.
+	// Fold Antigravity's companion `write_in_<N>` (for `select_<N>`), `<id>__other`,
+	// or `<id>_other` into IsOther (#43233).
 	folded := make(map[string]bool)
 	for _, pf := range ordered {
 		if pf.kind != "choice" && pf.kind != "multiChoice" {
@@ -467,7 +470,7 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 		if strings.HasPrefix(pf.id, "select_") {
 			candIDs = append(candIDs, "write_in_"+strings.TrimPrefix(pf.id, "select_"))
 		}
-		candIDs = append(candIDs, pf.id+"_other", pf.id+"__other")
+		candIDs = append(candIDs, pf.id+"__other", pf.id+"_other")
 		for _, cid := range candIDs {
 			if comp, exists := byID[cid]; exists && comp.kind == "text" && !comp.required {
 				pf.companionID = cid
@@ -489,7 +492,7 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 	questions := make([]PendingQuestion, 0, len(activeFields))
 	for _, pf := range activeFields {
 		header := pf.title
-		if header == "" {
+		if header == "" || (pf.description == "" && pf.title != "") {
 			header = fmt.Sprintf("Question %d", len(questions)+1)
 		}
 		companionQuestion := ""
@@ -510,6 +513,7 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 			Question:      qText,
 			IsOther:       pf.companionID != "" || pf.kind == "text" || pf.kind == "number" || pf.kind == "integer",
 			IsMultiSelect: pf.kind == "multiChoice",
+			Optional:      !pf.required && pf.kind != "multiChoice",
 			Options:       pf.options,
 		})
 	}
@@ -555,7 +559,7 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 					content[pf.id] = fv
 				}
 			case "boolean":
-				if len(rawAns) == 0 {
+				if len(rawAns) == 0 || strings.TrimSpace(rawAns[0]) == "" {
 					if pf.required {
 						return nil, fmt.Errorf("selection required for %s", firstNonEmptyString(pf.title, pf.id))
 					}
@@ -733,23 +737,23 @@ func (s *Service) handleAntigravityElicitationRequest(ctx context.Context, req a
 	if sessID == "" {
 		// Only fall back when exactly one Antigravity turn is active so omitted sessionId
 		// never routes an elicitation prompt to an arbitrary wrong session.
-		s.agyRuntimeMu.Lock()
-		if len(s.agyActiveTurns) == 1 {
-			for tid, ts := range s.agyActiveTurns {
+		s.agy.rt.mu.Lock()
+		if len(s.agy.rt.activeTurns) == 1 {
+			for tid, ts := range s.agy.rt.activeTurns {
 				sessID = ts.sessionID
 				threadID = tid
 				turnID = ts.turnID
 				break
 			}
 		}
-		s.agyRuntimeMu.Unlock()
+		s.agy.rt.mu.Unlock()
 	}
 	if sessID == "" {
 		return declineResp, nil
 	}
-	s.agyRuntimeMu.Lock()
-	elicitTurn := s.agyActiveTurns[threadID]
-	s.agyRuntimeMu.Unlock()
+	s.agy.rt.mu.Lock()
+	elicitTurn := s.agy.rt.activeTurns[threadID]
+	s.agy.rt.mu.Unlock()
 	if elicitTurn == nil && threadID != "" {
 		elicitTurn = s.ensureAntigravityOutOfTurnState(threadID)
 	}

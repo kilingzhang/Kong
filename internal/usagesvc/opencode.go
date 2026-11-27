@@ -190,7 +190,7 @@ func (s *Service) scanOpenCodeRoot(
 		fp := mainStat + "|" + walStat
 
 		s.mu.Lock()
-		cached := s.openCodeCache[dbPath]
+		cached := s.caches.openCodeCache[dbPath]
 		s.mu.Unlock()
 
 		var recs []UsageRecord
@@ -208,15 +208,15 @@ func (s *Service) scanOpenCodeRoot(
 				continue
 			}
 			s.mu.Lock()
-			if s.openCodeCache == nil {
-				s.openCodeCache = make(map[string]*cachedOpenCodeDB)
+			if s.caches.openCodeCache == nil {
+				s.caches.openCodeCache = make(map[string]*cachedOpenCodeDB)
 			}
-			s.openCodeCache[dbPath] = &cachedOpenCodeDB{
+			s.caches.openCodeCache[dbPath] = &cachedOpenCodeDB{
 				Fingerprint:    fp,
 				CoveredSinceMs: effectiveSince,
 				Records:        recs,
 			}
-			s.cacheDirty = true
+			s.caches.cacheDirty = true
 			s.mu.Unlock()
 		}
 
@@ -525,10 +525,10 @@ func (s *Service) readOpenCodeDB(
 		}
 		cacheKey := dbPath + "\x00" + tbl.name
 		s.mu.Lock()
-		if s.openCodeRowCache == nil {
-			s.openCodeRowCache = make(map[string]*openCodeTableRowCache)
+		if s.caches.openCodeRowCache == nil {
+			s.caches.openCodeRowCache = make(map[string]*openCodeTableRowCache)
 		}
-		prevTable := s.openCodeRowCache[cacheKey]
+		prevTable := s.caches.openCodeRowCache[cacheKey]
 		s.mu.Unlock()
 
 		var reusable map[int64]openCodeRowCacheEntry
@@ -646,7 +646,7 @@ func (s *Service) readOpenCodeDB(
 		}
 
 		s.mu.Lock()
-		s.openCodeRowCache[cacheKey] = &openCodeTableRowCache{
+		s.caches.openCodeRowCache[cacheKey] = &openCodeTableRowCache{
 			Version: version,
 			Rows:    nextRows,
 		}

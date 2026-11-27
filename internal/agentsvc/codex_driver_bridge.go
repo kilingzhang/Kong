@@ -75,22 +75,21 @@ func (s *Service) StartCodexDriverTurn(ctx context.Context, req ProviderTurnRequ
 	if prompt == "" {
 		prompt = req.Prompt
 	}
-	return s.startCodexTurn(
-		ctx,
-		sess,
-		proj,
-		cwd,
-		prompt,
-		opts,
-		plan,
-		effProfile,
-		NormalizeRuntimeMode(firstNonEmptyString(req.RuntimeModeOverride, req.RuntimeMode, sess.RuntimeMode)),
-		req.Handoff,
-		req.IsScheduledOverride,
-		req.MCPEndpointURL,
-		req.MCPBearerToken,
-		req.ToolsSignature,
-	)
+	return s.startCodexTurn(ctx, codexTurnStartInput{
+		sess:                sess,
+		proj:                proj,
+		cwd:                 cwd,
+		prompt:              prompt,
+		opts:                opts,
+		plan:                plan,
+		effProfile:          effProfile,
+		effRuntime:          NormalizeRuntimeMode(firstNonEmptyString(req.RuntimeModeOverride, req.RuntimeMode, sess.RuntimeMode)),
+		handoff:             req.Handoff,
+		isScheduledOverride: req.IsScheduledOverride,
+		mcpEndpoint:         req.MCPEndpointURL,
+		mcpToken:            req.MCPBearerToken,
+		toolsSig:            req.ToolsSignature,
+	})
 }
 
 // SteerCodexDriverTurn injects a user or internal steering message into a running Codex turn.
@@ -385,12 +384,14 @@ func (s *Service) HydrateCodexDriverSession(ctx context.Context, sess Session, p
 	}
 
 	s.FlushSession(sessionID)
+	preSeq := res.LastSeq
+	preActive := res.ActiveTurnID
 	turns := convertTurns(fetched.rawTurns)
 	s.enrichHydratedTurns(sessionID, threadID, fetched.rawTurns, turns)
 	s.overlayHydratedTurnMeta(sessionID, fetched.rawTurns, turns)
 	s.foldHydratedSubagentItemsWithRollout(sess, fetched.rolloutPath, fetched.rawTurns, turns)
 	hydrateCompactionItemsFromRollout(fetched.rolloutPath, turns)
-	turns, res.ActiveTurnID = s.overlayLiveStreamOnHydrate(sessionID, res.ActiveTurnID, turns)
+	turns, res.ActiveTurnID, res.LastSeq = s.overlayLiveStreamOnHydrateWithSeq(sessionID, res.ActiveTurnID, turns, preSeq, preActive)
 	turns = s.overlayPersistedSchedulerEvents(sessionID, turns)
 	if current, _, ok := s.store.FindSession(sessionID); ok && current.ActiveNativeThreadID() == threadID {
 		res.Session = current
@@ -441,7 +442,6 @@ func (s *Service) HydrateCodexDriverSession(ctx context.Context, sess Session, p
 	res.Goal = cloneGoal(res.Session.Schedulers.Goal)
 	res.Warnings = s.sessionWarnings(sessionID)
 	res.ModelReroute = s.sessionModelReroute(sessionID)
-	res.LastSeq = s.SessionLastSeq(sessionID)
 	res.PromptSuggestion = s.PromptSuggestionForHydrate(sessionID, res)
 	turnsBeforeTrim := len(res.Turns)
 	trimHydrateResultToBudget(&res, hydrateBudgetBytes)

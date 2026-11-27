@@ -63,19 +63,19 @@ type rpcClient struct {
 	waitOnDisconnect bool
 	onEvent          func(raw json.RawMessage)
 	onDisconnected   func(err error)
+	writeMu          sync.Mutex
+	nextID           atomic.Int64
+	pendMu           sync.Mutex
+	pending          map[string]chan rpcResponse
+	lifecycle        piClientCloseState
+	eventCh          chan json.RawMessage
+	eventDone        chan struct{}
+}
 
-	writeMu sync.Mutex
-	nextID  atomic.Int64
-
-	pendMu  sync.Mutex
-	pending map[string]chan rpcResponse
-
+type piClientCloseState struct {
 	closedMu sync.Mutex
 	closed   bool
 	doneCh   chan struct{}
-
-	eventCh   chan json.RawMessage
-	eventDone chan struct{}
 }
 
 func spawnProcessPipes(spec SpawnSpec) (StdioPipes, error) {
@@ -155,9 +155,11 @@ func startRPCClient(ctx context.Context, opts rpcClientOptions) (*rpcClient, err
 		onEvent:          opts.OnEvent,
 		onDisconnected:   opts.OnDisconnected,
 		pending:          make(map[string]chan rpcResponse),
-		doneCh:           make(chan struct{}),
 		eventCh:          make(chan json.RawMessage, 256),
 		eventDone:        make(chan struct{}),
+		lifecycle: piClientCloseState{
+			doneCh: make(chan struct{}),
+		},
 	}
 
 	if pipes.Stderr != nil {
@@ -185,7 +187,7 @@ func (c *rpcClient) readLoop() {
 		close(c.eventCh)
 		<-c.eventDone
 		c.failAllPending(readErr)
-		close(c.doneCh)
+		close(c.lifecycle.doneCh)
 		if c.onDisconnected != nil {
 			c.onDisconnected(readErr)
 		}
@@ -210,19 +212,8 @@ func (c *rpcClient) readLoop() {
 }
 
 func readBoundedLine(r *bufio.Reader, limit int) ([]byte, error) {
-	var buf bytes.Buffer
-	for {
-		chunk, isPrefix, err := r.ReadLine()
-		if len(chunk) > 0 {
-			if buf.Len()+len(chunk) > limit {
-				return nil, fmt.Errorf("pi rpc line exceeded %d bytes", limit)
-			}
-			buf.Write(chunk)
-		}
-		if !isPrefix || err != nil {
-			return bytes.TrimSpace(buf.Bytes()), err
-		}
-	}
+	raw, err := agentsvc.ReadBoundedLine(r, limit, "pi rpc line")
+	return bytes.TrimSpace(raw), err
 }
 
 func (c *rpcClient) handleLine(line []byte) {
@@ -318,7 +309,7 @@ func (c *rpcClient) Call(ctx context.Context, cmdType string, fields map[string]
 		delete(c.pending, id)
 		c.pendMu.Unlock()
 		return rpcResponse{}, ctx.Err()
-	case <-c.doneCh:
+	case <-c.lifecycle.doneCh:
 		return rpcResponse{}, errors.New("pi rpc closed while awaiting response")
 	}
 }
@@ -339,13 +330,13 @@ func (c *rpcClient) SendRaw(payload map[string]any) error {
 }
 
 func (c *rpcClient) Close() error {
-	c.closedMu.Lock()
-	if c.closed {
-		c.closedMu.Unlock()
+	c.lifecycle.closedMu.Lock()
+	if c.lifecycle.closed {
+		c.lifecycle.closedMu.Unlock()
 		return nil
 	}
-	c.closed = true
-	c.closedMu.Unlock()
+	c.lifecycle.closed = true
+	c.lifecycle.closedMu.Unlock()
 
 	if c.pipes.Stdin != nil {
 		_ = c.pipes.Stdin.Close()

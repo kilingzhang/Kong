@@ -558,19 +558,7 @@ func (c *rpcClient) readStdoutLoop() {
 }
 
 func readBoundedLine(r *bufio.Reader, maxBytes int) ([]byte, error) {
-	var buf []byte
-	for {
-		frag, isPrefix, err := r.ReadLine()
-		if len(frag) > 0 {
-			if len(buf)+len(frag) > maxBytes {
-				return nil, errors.New("ACP JSON-RPC message exceeded 16 MiB line limit")
-			}
-			buf = append(buf, frag...)
-		}
-		if !isPrefix || err != nil {
-			return buf, err
-		}
-	}
+	return agentsvc.ReadBoundedLine(r, maxBytes, "ACP JSON-RPC message")
 }
 
 func (c *rpcClient) handleStdoutLine(line []byte) {

@@ -153,8 +153,8 @@ func (s *Service) emitTitleEvent(ev TitleEvent) {
 		"session_id": ev.SessionID,
 		"error_len":  len(ev.Error),
 	})
-	if s.onTitleEvent != nil {
-		s.onTitleEvent(ev)
+	if s.callbacks.onTitleEvent != nil {
+		s.callbacks.onTitleEvent(ev)
 	}
 }
 
@@ -308,17 +308,17 @@ func (s *Service) maybeGenerateSessionTitle(sess Session, threadID, turnID strin
 		return false
 	}
 
-	s.runtimeMu.Lock()
-	if s.titleSamples[sess.ID] != nil {
-		s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.titleSamples[sess.ID] != nil {
+		s.turnRT.runtimeMu.Unlock()
 		return true
 	}
-	if s.titleAttempts[sess.ID] >= sessionTitleMaxAttempts {
-		s.runtimeMu.Unlock()
+	if s.turnRT.titleAttempts[sess.ID] >= sessionTitleMaxAttempts {
+		s.turnRT.runtimeMu.Unlock()
 		return false
 	}
-	s.titleAttempts[sess.ID]++
-	s.runtimeMu.Unlock()
+	s.turnRT.titleAttempts[sess.ID]++
+	s.turnRT.runtimeMu.Unlock()
 
 	// The completion snapshot can be stale after a concurrent rename or archive.
 	current, _, found := s.store.FindSession(sess.ID)
@@ -337,35 +337,35 @@ func (s *Service) maybeGenerateSessionTitle(sess Session, threadID, turnID strin
 }
 
 func (s *Service) maybeGenerateClaudeSessionTitle(sess Session) bool {
-	s.runtimeMu.Lock()
-	if s.titleSamples[sess.ID] != nil {
-		s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.titleSamples[sess.ID] != nil {
+		s.turnRT.runtimeMu.Unlock()
 		return true
 	}
-	if s.titleAttempts[sess.ID] >= sessionTitleMaxAttempts {
-		s.runtimeMu.Unlock()
+	if s.turnRT.titleAttempts[sess.ID] >= sessionTitleMaxAttempts {
+		s.turnRT.runtimeMu.Unlock()
 		return false
 	}
-	s.titleAttempts[sess.ID]++
-	s.runtimeMu.Unlock()
+	s.turnRT.titleAttempts[sess.ID]++
+	s.turnRT.runtimeMu.Unlock()
 
 	current, _, found := s.store.FindSession(sess.ID)
 	if !found || current.ArchivedAt != nil || !current.TitleAuto {
 		return false
 	}
 
-	reqID := fmt.Sprintf("kong-claude-title-%d", s.titleSeq.Add(1))
+	reqID := fmt.Sprintf("kong-claude-title-%d", s.turnRT.titleSeq.Add(1))
 	sampleCtx, cancel := context.WithTimeout(context.Background(), sessionTitleSampleTimeout)
 	entry := &inFlightTitleSample{reqID: reqID, cancel: cancel, done: make(chan struct{})}
 
-	s.runtimeMu.Lock()
-	if s.titleSamples[sess.ID] != nil {
-		s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.titleSamples[sess.ID] != nil {
+		s.turnRT.runtimeMu.Unlock()
 		cancel()
 		return false
 	}
-	s.titleSamples[sess.ID] = entry
-	s.runtimeMu.Unlock()
+	s.turnRT.titleSamples[sess.ID] = entry
+	s.turnRT.runtimeMu.Unlock()
 
 	if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
 		st.TitlePending = true
@@ -418,18 +418,18 @@ func (s *Service) startSessionTitleSample(sess Session, threadID, turnID, prompt
 		return Session{}, IndexSnapshot{}, false
 	}
 
-	reqID := fmt.Sprintf("kong-title-%d", s.titleSeq.Add(1))
+	reqID := fmt.Sprintf("kong-title-%d", s.turnRT.titleSeq.Add(1))
 	sampleCtx, cancel := context.WithTimeout(context.Background(), sessionTitleSampleTimeout)
 	entry := &inFlightTitleSample{reqID: reqID, cancel: cancel, done: make(chan struct{})}
 
-	s.runtimeMu.Lock()
-	if s.titleSamples[sess.ID] != nil {
-		s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.titleSamples[sess.ID] != nil {
+		s.turnRT.runtimeMu.Unlock()
 		cancel()
 		return Session{}, IndexSnapshot{}, false
 	}
-	s.titleSamples[sess.ID] = entry
-	s.runtimeMu.Unlock()
+	s.turnRT.titleSamples[sess.ID] = entry
+	s.turnRT.runtimeMu.Unlock()
 
 	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
 		st.TitlePending = true
@@ -541,37 +541,37 @@ func (s *Service) finishSessionTitleSample(sessionID string, entry *inFlightTitl
 		report(TitleStatusFailed, err.Error())
 		return
 	}
-	s.runtimeMu.Lock()
-	delete(s.titleAttempts, sessionID)
-	s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	delete(s.turnRT.titleAttempts, sessionID)
+	s.turnRT.runtimeMu.Unlock()
 	report(TitleStatusUpdated, "")
 }
 
 func (s *Service) sessionTitleSampleInFlight(sessionID string) bool {
-	s.runtimeMu.Lock()
-	defer s.runtimeMu.Unlock()
-	return s.titleSamples[sessionID] != nil
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
+	return s.turnRT.titleSamples[sessionID] != nil
 }
 
 func (s *Service) removeSessionTitleSample(sessionID string, entry *inFlightTitleSample) bool {
-	s.runtimeMu.Lock()
-	if s.titleSamples[sessionID] != entry {
-		s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.titleSamples[sessionID] != entry {
+		s.turnRT.runtimeMu.Unlock()
 		return false
 	}
-	delete(s.titleSamples, sessionID)
-	s.runtimeMu.Unlock()
+	delete(s.turnRT.titleSamples, sessionID)
+	s.turnRT.runtimeMu.Unlock()
 	entry.finish()
 	return true
 }
 
 func (s *Service) cancelSessionTitleSample(sessionID string) {
-	s.runtimeMu.Lock()
-	entry := s.titleSamples[sessionID]
+	s.turnRT.runtimeMu.Lock()
+	entry := s.turnRT.titleSamples[sessionID]
 	if entry != nil {
-		delete(s.titleSamples, sessionID)
+		delete(s.turnRT.titleSamples, sessionID)
 	}
-	s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Unlock()
 	if entry != nil {
 		entry.cancel()
 		entry.finish()
@@ -579,13 +579,13 @@ func (s *Service) cancelSessionTitleSample(sessionID string) {
 }
 
 func (s *Service) cancelAllSessionTitleSamples() {
-	s.runtimeMu.Lock()
-	entries := make([]*inFlightTitleSample, 0, len(s.titleSamples))
-	for sessionID, entry := range s.titleSamples {
-		delete(s.titleSamples, sessionID)
+	s.turnRT.runtimeMu.Lock()
+	entries := make([]*inFlightTitleSample, 0, len(s.turnRT.titleSamples))
+	for sessionID, entry := range s.turnRT.titleSamples {
+		delete(s.turnRT.titleSamples, sessionID)
 		entries = append(entries, entry)
 	}
-	s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Unlock()
 	for _, entry := range entries {
 		entry.cancel()
 		entry.finish()

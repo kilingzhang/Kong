@@ -35,7 +35,7 @@ func (s *Service) ProtectSessionResources(ctx context.Context, event resourcedia
 		incident.Event.At = time.Now()
 	}
 	incident.UpdatedAtMs = incident.Event.At.UnixMilli()
-	s.queueMu.Lock()
+	s.queue.queueMu.Lock()
 	_, snap, changed, err := s.store.UpdateSessionAny(event.SessionID, true, func(st *Session) bool {
 		if st.ArchivedAt != nil {
 			return false
@@ -53,11 +53,11 @@ func (s *Service) ProtectSessionResources(ctx context.Context, event resourcedia
 		}
 		incident.Engine = st.EffectiveEngine()
 		incident.ThreadID = st.ActiveNativeThreadID()
-		incident.Queue, incident.QueueOpts = s.resourceQueueSnapshotLocked(s.queuedBySession[event.SessionID])
+		incident.Queue, incident.QueueOpts = s.resourceQueueSnapshotLocked(s.queue.queuedBySession[event.SessionID])
 		st.ResourceProtection = incident.clone()
 		return true
 	})
-	s.queueMu.Unlock()
+	s.queue.queueMu.Unlock()
 	if err != nil || !changed {
 		return err
 	}
@@ -114,12 +114,12 @@ func (s *Service) RestoreSessionResourceProtection(ctx context.Context, actions 
 func (s *Service) restoreProtectedQueues() {
 	for _, sess := range s.store.Snapshot().Sessions {
 		if r := sess.ResourceProtection; r != nil && len(r.Queue) > 0 {
-			s.queuedBySession[sess.ID] = cloneQueuedTurnSlice(r.Queue)
+			s.queue.queuedBySession[sess.ID] = cloneQueuedTurnSlice(r.Queue)
 			for id, opts := range r.QueueOpts {
-				if s.queuedMetaByID == nil {
-					s.queuedMetaByID = make(map[string]TurnOptions)
+				if s.queue.queuedMetaByID == nil {
+					s.queue.queuedMetaByID = make(map[string]TurnOptions)
 				}
-				s.queuedMetaByID[id] = opts
+				s.queue.queuedMetaByID[id] = opts
 			}
 		}
 	}
@@ -434,14 +434,14 @@ func (s *Service) interruptAntigravityResourceSession(ctx context.Context, sessi
 	if exceededTurnID != "" && turnID != "" && exceededTurnID != turnID {
 		return errors.New("resource event does not identify the active Antigravity turn")
 	}
-	s.agyRuntimeMu.Lock()
-	ts := s.agyActiveTurns[threadID]
+	s.agy.rt.mu.Lock()
+	ts := s.agy.rt.activeTurns[threadID]
 	client := s.antigravityClientForThreadLocked(threadID)
-	if meta, ok := s.agyLoadedSessions[threadID]; ok {
+	if meta, ok := s.agy.rt.loadedSessions[threadID]; ok {
 		meta.clearPendingWakeup()
-		s.agyLoadedSessions[threadID] = meta
+		s.agy.rt.loadedSessions[threadID] = meta
 	}
-	s.agyRuntimeMu.Unlock()
+	s.agy.rt.mu.Unlock()
 	if ts != nil {
 		if ts.isOutOfTurn {
 			ts.requestOutOfTurnFinish("interrupted")
@@ -465,11 +465,11 @@ func (s *Service) interruptAntigravityResourceSession(ctx context.Context, sessi
 	if client != nil {
 		err := client.SessionClose(ctx, threadID)
 		if err == nil {
-			s.agyRuntimeMu.Lock()
-			if s.agyLoadedSessions[threadID].client == client {
-				delete(s.agyLoadedSessions, threadID)
+			s.agy.rt.mu.Lock()
+			if s.agy.rt.loadedSessions[threadID].client == client {
+				delete(s.agy.rt.loadedSessions, threadID)
 			}
-			s.agyRuntimeMu.Unlock()
+			s.agy.rt.mu.Unlock()
 		} else if !isAntigravityMethodNotFound(err) || (ts != nil && ts.resourceCancelForced.Load()) {
 			return err
 		}
@@ -513,7 +513,17 @@ func (s *Service) launchResourceDiagnostic(ctx context.Context, sess Session, pr
 	switch r.Engine {
 	case EngineCodex:
 		plan := TurnPlan{IsSchedulerTurn: true, RuntimeModeOverride: RuntimeModeReadOnly}
-		return s.startCodexTurn(ctx, sess, proj, s.resolveSessionCwd(sess, proj), prompt, opts, plan, profile, RuntimeModeReadOnly, nil, true, "", "", "")
+		return s.startCodexTurn(ctx, codexTurnStartInput{
+			sess:                sess,
+			proj:                proj,
+			cwd:                 s.resolveSessionCwd(sess, proj),
+			prompt:              prompt,
+			opts:                opts,
+			plan:                plan,
+			effProfile:          profile,
+			effRuntime:          RuntimeModeReadOnly,
+			isScheduledOverride: true,
+		})
 	case EngineAntigravity:
 		opts.runtimeModeOverride = RuntimeModeReadOnly
 		return s.startAntigravityTurn(ctx, sess, proj, prompt, opts, "", "", "")
@@ -572,9 +582,9 @@ func resourceDiagnosticAnswer(items []TurnItem) string {
 }
 
 func (s *Service) liveResourceDiagnosticAnswer(sessionID, turnID string) string {
-	s.streamMu.Lock()
-	defer s.streamMu.Unlock()
-	if state := s.streamBySession[sessionID]; state != nil {
+	s.streams.streamMu.Lock()
+	defer s.streams.streamMu.Unlock()
+	if state := s.streams.streamBySession[sessionID]; state != nil {
 		for _, key := range slices.Backward(state.liveOrder) {
 			item := state.liveItems[key]
 			if item != nil && item.turnID == turnID && item.item.Kind == "assistant" && item.item.Status == "completed" && item.item.Phase == string(protocol.MessagePhaseFinalAnswer) {

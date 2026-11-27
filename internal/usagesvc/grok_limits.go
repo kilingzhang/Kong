@@ -426,8 +426,8 @@ func (s *Service) refreshGrokOIDCToken(
 	now time.Time,
 	margin time.Duration,
 ) (grokCredential, error) {
-	s.grokRefreshMu.Lock()
-	defer s.grokRefreshMu.Unlock()
+	s.quotas.grokRefreshMu.Lock()
+	defer s.quotas.grokRefreshMu.Unlock()
 
 	var lock *grokAuthLock
 	if cred.AuthFilePath != "" {
@@ -462,8 +462,8 @@ func (s *Service) refreshGrokOIDCToken(
 		}
 		if diskCred.Key != "" && diskCred.Key != staleToken && !diskCred.isExpired(now, margin) {
 			s.mu.Lock()
-			s.grokFailedRefreshFP = ""
-			s.grokMemToken = nil
+			s.quotas.grokFailedRefreshFP = ""
+			s.quotas.grokMemToken = nil
 			s.mu.Unlock()
 			return diskCred, nil
 		}
@@ -476,27 +476,27 @@ func (s *Service) refreshGrokOIDCToken(
 
 	fp := cred.fingerprint()
 	s.mu.Lock()
-	if s.grokFailedRefreshFP == fp {
+	if s.quotas.grokFailedRefreshFP == fp {
 		s.mu.Unlock()
 		return grokCredential{}, errGrokAuthExpired
 	}
 	// If auth.json was read-only or loaded from GROK_AUTH, reuse a valid in-memory refreshed token.
-	if s.grokMemToken != nil && s.grokMemToken.SourceFP == fp &&
-		s.grokMemToken.AccessToken != "" && s.grokMemToken.AccessToken != staleToken &&
-		!s.grokMemToken.isExpired(now, margin) {
+	if s.quotas.grokMemToken != nil && s.quotas.grokMemToken.SourceFP == fp &&
+		s.quotas.grokMemToken.AccessToken != "" && s.quotas.grokMemToken.AccessToken != staleToken &&
+		!s.quotas.grokMemToken.isExpired(now, margin) {
 		adopted := cred
-		adopted.Key = s.grokMemToken.AccessToken
-		if s.grokMemToken.RefreshToken != "" {
-			adopted.RefreshToken = s.grokMemToken.RefreshToken
+		adopted.Key = s.quotas.grokMemToken.AccessToken
+		if s.quotas.grokMemToken.RefreshToken != "" {
+			adopted.RefreshToken = s.quotas.grokMemToken.RefreshToken
 		}
-		adopted.ExpiresAt = s.grokMemToken.ExpiresAt
-		adopted.HasExpiresAt = s.grokMemToken.HasExpiresAt
+		adopted.ExpiresAt = s.quotas.grokMemToken.ExpiresAt
+		adopted.HasExpiresAt = s.quotas.grokMemToken.HasExpiresAt
 		s.mu.Unlock()
 		return adopted, nil
 	}
 	memRT := ""
-	if s.grokMemToken != nil && s.grokMemToken.SourceFP == fp && s.grokMemToken.RefreshToken != "" {
-		memRT = s.grokMemToken.RefreshToken
+	if s.quotas.grokMemToken != nil && s.quotas.grokMemToken.SourceFP == fp && s.quotas.grokMemToken.RefreshToken != "" {
+		memRT = s.quotas.grokMemToken.RefreshToken
 	}
 	s.mu.Unlock()
 
@@ -554,8 +554,8 @@ func (s *Service) refreshGrokOIDCToken(
 				}
 			}
 			s.mu.Lock()
-			s.grokFailedRefreshFP = fp
-			s.grokMemToken = nil
+			s.quotas.grokFailedRefreshFP = fp
+			s.quotas.grokMemToken = nil
 			s.mu.Unlock()
 			return grokCredential{}, errGrokAuthExpired
 		}
@@ -597,11 +597,11 @@ func (s *Service) refreshGrokOIDCToken(
 	updated.HasExpiresAt = hasExpires
 
 	s.mu.Lock()
-	s.grokFailedRefreshFP = ""
+	s.quotas.grokFailedRefreshFP = ""
 	if persisted {
-		s.grokMemToken = nil
+		s.quotas.grokMemToken = nil
 	} else {
-		s.grokMemToken = &grokCachedToken{
+		s.quotas.grokMemToken = &grokCachedToken{
 			SourceFP:     fp,
 			AccessToken:  newAccess,
 			RefreshToken: newRefresh,
@@ -694,8 +694,8 @@ func (s *Service) isGrokCLIInstalled(ctx context.Context) bool {
 func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []ProviderAccountLimits {
 	if !s.isGrokCLIInstalled(ctx) {
 		s.mu.Lock()
-		s.grokLastLimits = nil
-		s.grokLimitsAt = time.Time{}
+		s.quotas.grokLastLimits = nil
+		s.quotas.grokLimitsAt = time.Time{}
 		s.mu.Unlock()
 		return nil
 	}
@@ -705,8 +705,8 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []ProviderA
 	s.mu.Lock()
 	allowNet := s.allowNetworkFetch || s.httpClient != nil
 	client := s.httpClient
-	if !refresh && !s.grokLimitsAt.IsZero() && now.Sub(s.grokLimitsAt) < 60*time.Second && s.grokLastLimits != nil {
-		cached := append([]ProviderAccountLimits(nil), s.grokLastLimits...)
+	if !refresh && !s.quotas.grokLimitsAt.IsZero() && now.Sub(s.quotas.grokLimitsAt) < 60*time.Second && s.quotas.grokLastLimits != nil {
+		cached := append([]ProviderAccountLimits(nil), s.quotas.grokLastLimits...)
 		s.mu.Unlock()
 		return cached
 	}
@@ -740,8 +740,8 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []ProviderA
 
 	cacheResult := func(out []ProviderAccountLimits) []ProviderAccountLimits {
 		s.mu.Lock()
-		s.grokLastLimits = out
-		s.grokLimitsAt = now
+		s.quotas.grokLastLimits = out
+		s.quotas.grokLimitsAt = now
 		s.mu.Unlock()
 		return out
 	}
@@ -769,14 +769,14 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []ProviderA
 	// Reuse a valid in-memory refreshed token if auth.json is read-only or sourced from GROK_AUTH.
 	fp := cred.fingerprint()
 	s.mu.Lock()
-	if s.grokMemToken != nil && s.grokMemToken.SourceFP == fp &&
-		s.grokMemToken.AccessToken != "" && !s.grokMemToken.isExpired(now, margin) {
-		cred.Key = s.grokMemToken.AccessToken
-		if s.grokMemToken.RefreshToken != "" {
-			cred.RefreshToken = s.grokMemToken.RefreshToken
+	if s.quotas.grokMemToken != nil && s.quotas.grokMemToken.SourceFP == fp &&
+		s.quotas.grokMemToken.AccessToken != "" && !s.quotas.grokMemToken.isExpired(now, margin) {
+		cred.Key = s.quotas.grokMemToken.AccessToken
+		if s.quotas.grokMemToken.RefreshToken != "" {
+			cred.RefreshToken = s.quotas.grokMemToken.RefreshToken
 		}
-		cred.ExpiresAt = s.grokMemToken.ExpiresAt
-		cred.HasExpiresAt = s.grokMemToken.HasExpiresAt
+		cred.ExpiresAt = s.quotas.grokMemToken.ExpiresAt
+		cred.HasExpiresAt = s.quotas.grokMemToken.HasExpiresAt
 	}
 	s.mu.Unlock()
 

@@ -38,7 +38,7 @@ func (s *Service) ProfileRegistry() *ProfileRegistry {
 
 // SwitchService returns the Service's 4-state ProviderSwitchService.
 func (s *Service) SwitchService() *ProviderSwitchService {
-	return s.switcher
+	return s.hooks.switcher
 }
 
 // Profiles lists the 5 built-in semantic slots plus sorted custom ExecutionProfiles.
@@ -93,12 +93,12 @@ func (s *Service) RegisterDriver(drv ProviderDriver) {
 	if key == "" {
 		return
 	}
-	s.hookMu.Lock()
-	if s.drivers == nil {
-		s.drivers = make(map[string]ProviderDriver)
+	s.hooks.hookMu.Lock()
+	if s.hooks.drivers == nil {
+		s.hooks.drivers = make(map[string]ProviderDriver)
 	}
-	s.drivers[key] = drv
-	s.hookMu.Unlock()
+	s.hooks.drivers[key] = drv
+	s.hooks.hookMu.Unlock()
 }
 
 // Driver looks up a registered ProviderDriver by name.
@@ -107,39 +107,39 @@ func (s *Service) Driver(name string) (ProviderDriver, bool) {
 	if key == "" {
 		return nil, false
 	}
-	s.hookMu.RLock()
-	drv, ok := s.drivers[key]
-	s.hookMu.RUnlock()
+	s.hooks.hookMu.RLock()
+	drv, ok := s.hooks.drivers[key]
+	s.hooks.hookMu.RUnlock()
 	return drv, ok
 }
 
 // SetHookChain attaches the active HookChain orchestrating built-in SchedulerModules.
 func (s *Service) SetHookChain(chain HookChain) {
-	s.hookMu.Lock()
-	s.hookChain = chain
-	s.hookMu.Unlock()
+	s.hooks.hookMu.Lock()
+	s.hooks.hookChain = chain
+	s.hooks.hookMu.Unlock()
 }
 
 // HookChain returns the attached HookChain, if any.
 func (s *Service) HookChain() HookChain {
-	s.hookMu.RLock()
-	chain := s.hookChain
-	s.hookMu.RUnlock()
+	s.hooks.hookMu.RLock()
+	chain := s.hooks.hookChain
+	s.hooks.hookMu.RUnlock()
 	return chain
 }
 
 // SetMCPGateway attaches the internal dynamic control MCP gateway.
 func (s *Service) SetMCPGateway(gw MCPGateway) {
-	s.hookMu.Lock()
-	s.mcpGateway = gw
-	s.hookMu.Unlock()
+	s.hooks.hookMu.Lock()
+	s.hooks.mcpGateway = gw
+	s.hooks.hookMu.Unlock()
 }
 
 // SetWorktrees attaches the WorktreeManager lease pool.
 func (s *Service) SetWorktrees(mgr WorktreeManager) {
-	s.hookMu.Lock()
-	s.worktreeMgr = mgr
-	s.hookMu.Unlock()
+	s.hooks.hookMu.Lock()
+	s.hooks.worktreeMgr = mgr
+	s.hooks.hookMu.Unlock()
 }
 
 // FindSessionAny looks up an active or archived session whose project is active.
@@ -286,32 +286,32 @@ func (s *Service) RecordSessionCommand(sessionID string, cmd CommandSummary, tou
 		return
 	}
 	cmd.StderrTail = CapUTF8BytesTail(cmd.StderrTail, MaxHandoffCommandTailBytes)
-	s.hookMu.Lock()
-	defer s.hookMu.Unlock()
+	s.hooks.hookMu.Lock()
+	defer s.hooks.hookMu.Unlock()
 	if strings.TrimSpace(cmd.Command) != "" {
-		list := append(s.recentCommandsBySess[sessionID], cmd)
+		list := append(s.hooks.recentCommandsBySess[sessionID], cmd)
 		if len(list) > maxRecentCommandsPerSession {
 			list = slices.Clone(list[len(list)-maxRecentCommandsPerSession:])
 		}
-		s.recentCommandsBySess[sessionID] = list
+		s.hooks.recentCommandsBySess[sessionID] = list
 	}
 	if len(touchedFiles) > 0 {
-		existing := s.touchedFilesBySess[sessionID]
+		existing := s.hooks.touchedFilesBySess[sessionID]
 		for _, p := range touchedFiles {
 			clean := strings.TrimSpace(p)
 			if clean != "" && !slices.Contains(existing, clean) {
 				existing = append(existing, clean)
 			}
 		}
-		s.touchedFilesBySess[sessionID] = existing
+		s.hooks.touchedFilesBySess[sessionID] = existing
 	}
 }
 
 // SessionDiffAndCommands returns the latest unified diff, bounded recent command summaries, and touched files for sessionID.
 func (s *Service) SessionDiffAndCommands(sessionID string) (unifiedDiff string, recent []CommandSummary, touchedFiles []string) {
-	s.runtimeMu.Lock()
-	unifiedDiff = CapUTF8BytesHead(s.turnDiffBySession[sessionID], MaxHandoffUnifiedDiffBytes)
-	for key, changes := range s.liveFileChanges {
+	s.turnRT.runtimeMu.Lock()
+	unifiedDiff = CapUTF8BytesHead(s.turnRT.turnDiffBySession[sessionID], MaxHandoffUnifiedDiffBytes)
+	for key, changes := range s.turnRT.liveFileChanges {
 		if key.sessionID != sessionID {
 			continue
 		}
@@ -322,22 +322,22 @@ func (s *Service) SessionDiffAndCommands(sessionID string) (unifiedDiff string, 
 			}
 		}
 	}
-	s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Unlock()
 
-	s.hookMu.RLock()
-	for _, cmd := range s.recentCommandsBySess[sessionID] {
+	s.hooks.hookMu.RLock()
+	for _, cmd := range s.hooks.recentCommandsBySess[sessionID] {
 		recent = append(recent, cmd)
 	}
-	for _, p := range s.touchedFilesBySess[sessionID] {
+	for _, p := range s.hooks.touchedFilesBySess[sessionID] {
 		if !slices.Contains(touchedFiles, p) {
 			touchedFiles = append(touchedFiles, p)
 		}
 	}
-	s.hookMu.RUnlock()
+	s.hooks.hookMu.RUnlock()
 
 	// Also harvest commandExecution / fileChange items from live stream state if not yet recorded via RecordSessionCommand.
-	s.streamMu.Lock()
-	if st := s.streamBySession[sessionID]; st != nil {
+	s.streams.streamMu.Lock()
+	if st := s.streams.streamBySession[sessionID]; st != nil {
 		for _, id := range st.liveOrder {
 			entry := st.liveItems[id]
 			if entry == nil {
@@ -363,7 +363,7 @@ func (s *Service) SessionDiffAndCommands(sessionID string) (unifiedDiff string, 
 			}
 		}
 	}
-	s.streamMu.Unlock()
+	s.streams.streamMu.Unlock()
 	return unifiedDiff, recent, touchedFiles
 }
 
@@ -433,7 +433,7 @@ func schedulerEventsSessionKey(sessionID string) string {
 }
 
 func (s *Service) loadPersistedSchedulerEventsLocked(sessionID string) []persistedSchedulerEvent {
-	if cached, ok := s.schedEventsBySess[sessionID]; ok {
+	if cached, ok := s.sched.schedEventsBySess[sessionID]; ok {
 		return cached
 	}
 	key := schedulerEventsSessionKey(sessionID)
@@ -443,10 +443,10 @@ func (s *Service) loadPersistedSchedulerEventsLocked(sessionID string) []persist
 	raw, _, exists, err := s.db.GetEngineSessionState("scheduler_events", key)
 	if err != nil || !exists {
 		if err == nil && !exists {
-			if s.schedEventsBySess == nil {
-				s.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
+			if s.sched.schedEventsBySess == nil {
+				s.sched.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
 			}
-			s.schedEventsBySess[sessionID] = nil
+			s.sched.schedEventsBySess[sessionID] = nil
 		}
 		return nil
 	}
@@ -454,10 +454,10 @@ func (s *Service) loadPersistedSchedulerEventsLocked(sessionID string) []persist
 	if json.Unmarshal([]byte(raw), &list) != nil {
 		return nil
 	}
-	if s.schedEventsBySess == nil {
-		s.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
+	if s.sched.schedEventsBySess == nil {
+		s.sched.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
 	}
-	s.schedEventsBySess[sessionID] = list
+	s.sched.schedEventsBySess[sessionID] = list
 	return list
 }
 
@@ -465,8 +465,8 @@ func (s *Service) recordPersistedSchedulerEvent(sessionID string, rec persistedS
 	if strings.TrimSpace(sessionID) == "" {
 		return false
 	}
-	s.schedEventsMu.Lock()
-	defer s.schedEventsMu.Unlock()
+	s.sched.schedEventsMu.Lock()
+	defer s.sched.schedEventsMu.Unlock()
 	prev := s.loadPersistedSchedulerEventsLocked(sessionID)
 	if rec.Meta.Module == "resource_protection" && slices.ContainsFunc(prev, func(item persistedSchedulerEvent) bool { return item.ID == rec.ID }) {
 		return false
@@ -518,10 +518,10 @@ func (s *Service) savePersistedSchedulerEventsLocked(sessionID string, records [
 			return err
 		}
 	}
-	if s.schedEventsBySess == nil {
-		s.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
+	if s.sched.schedEventsBySess == nil {
+		s.sched.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
 	}
-	s.schedEventsBySess[sessionID] = records
+	s.sched.schedEventsBySess[sessionID] = records
 	return nil
 }
 
@@ -547,8 +547,8 @@ func (s *Service) loadPersistedSchedulerEvents(sessionID string) []persistedSche
 	if strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	s.schedEventsMu.Lock()
-	defer s.schedEventsMu.Unlock()
+	s.sched.schedEventsMu.Lock()
+	defer s.sched.schedEventsMu.Unlock()
 	src := s.loadPersistedSchedulerEventsLocked(sessionID)
 	if len(src) == 0 {
 		return nil
@@ -562,9 +562,9 @@ func (s *Service) deletePersistedSchedulerEvents(sessionID string) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	s.schedEventsMu.Lock()
-	defer s.schedEventsMu.Unlock()
-	delete(s.schedEventsBySess, sessionID)
+	s.sched.schedEventsMu.Lock()
+	defer s.sched.schedEventsMu.Unlock()
+	delete(s.sched.schedEventsBySess, sessionID)
 	if key := schedulerEventsSessionKey(sessionID); s.db != nil && key != "" {
 		_ = s.db.DeleteEngineSessionState("scheduler_events", key)
 	}
@@ -576,8 +576,8 @@ func (s *Service) prunePersistedSchedulerEvents(sessionID string, droppedTurnIDs
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	s.schedEventsMu.Lock()
-	defer s.schedEventsMu.Unlock()
+	s.sched.schedEventsMu.Lock()
+	defer s.sched.schedEventsMu.Unlock()
 	cur := s.loadPersistedSchedulerEventsLocked(sessionID)
 	if len(cur) == 0 {
 		return
@@ -594,7 +594,7 @@ func (s *Service) prunePersistedSchedulerEvents(sessionID string, droppedTurnIDs
 		kept = append(kept, rec)
 	}
 	if len(kept) == 0 {
-		delete(s.schedEventsBySess, sessionID)
+		delete(s.sched.schedEventsBySess, sessionID)
 		if key := schedulerEventsSessionKey(sessionID); s.db != nil && key != "" {
 			_ = s.db.DeleteEngineSessionState("scheduler_events", key)
 		}
@@ -800,17 +800,17 @@ func (s *Service) EmitSwarmBoardDelta(sessionID string, delta SwarmBoardDelta) {
 
 // Gateway returns the attached MCPGateway, if configured.
 func (s *Service) Gateway() MCPGateway {
-	s.hookMu.RLock()
-	gw := s.mcpGateway
-	s.hookMu.RUnlock()
+	s.hooks.hookMu.RLock()
+	gw := s.hooks.mcpGateway
+	s.hooks.hookMu.RUnlock()
 	return gw
 }
 
 // Worktrees returns the attached WorktreeManager, if configured.
 func (s *Service) Worktrees() WorktreeManager {
-	s.hookMu.RLock()
-	mgr := s.worktreeMgr
-	s.hookMu.RUnlock()
+	s.hooks.hookMu.RLock()
+	mgr := s.hooks.worktreeMgr
+	s.hooks.hookMu.RUnlock()
 	return mgr
 }
 

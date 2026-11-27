@@ -75,7 +75,7 @@ func setupSubagentTestService(
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = svc.Close() })
-	svc.disableSubagentParentWake = true
+	svc.subagents.disableSubagentParentWake = true
 
 	if _, _, err := svc.ensureProcess(context.Background()); err != nil {
 		t.Fatal(err)
@@ -488,7 +488,7 @@ func TestSubagentIdleParentWake(t *testing.T) {
 		}
 		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
-	svc.disableSubagentParentWake = false
+	svc.subagents.disableSubagentParentWake = false
 
 	parent, _, _ = svc.store.UpdateSession(parent.ID, func(st *Session) {
 		st.Status = "idle"

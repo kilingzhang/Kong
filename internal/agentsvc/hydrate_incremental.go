@@ -42,13 +42,22 @@ func TrimHydrateResultForKnownTurns(res *HydrateResult, known []KnownTurnFingerp
 		if strings.TrimSpace(st.TurnID) == "" || st.TurnID != kt.TurnID {
 			break
 		}
-		if st.ItemsTruncated || !isSettledTurnStatus(st.Status) {
+		if !isSettledTurnStatus(st.Status) {
 			break
 		}
 		if !strings.EqualFold(strings.TrimSpace(st.Status), strings.TrimSpace(kt.Status)) {
 			break
 		}
-		if len(st.Items) != kt.ItemCount || kt.ItemCount <= 0 {
+		if kt.ItemCount <= 0 {
+			break
+		}
+		if st.ItemsTruncated {
+			exactTrimMatch := kt.OmittedItems == st.OmittedItems && kt.ItemCount == len(st.Items)
+			clientHasFullTurn := kt.OmittedItems == 0 && st.OmittedItems > 0 && kt.ItemCount == len(st.Items)+st.OmittedItems
+			if !exactTrimMatch && !clientHasFullTurn {
+				break
+			}
+		} else if kt.OmittedItems != 0 || len(st.Items) != kt.ItemCount {
 			break
 		}
 		matched++

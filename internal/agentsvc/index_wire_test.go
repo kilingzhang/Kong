@@ -117,16 +117,33 @@ func TestProjectIndexForWireStripsServerInternalBlobsAndCapsPreviews(t *testing.
 		t.Fatalf("expected server-internal SideChat fields stripped, got %+v", sc)
 	}
 
-	// Subagent prompt/result previews are bounded while metadata is intact.
+	// Settled subagent omits Prompt on the index wire and bounds Result preview while keeping metadata intact.
 	sm := wire.Sessions[2].ProviderSubagent
 	if sm == nil || sm.SubagentID != "sub-1" || sm.AgentPath != "/root/researcher" || sm.StartedAt == nil || *sm.StartedAt != startedAt {
 		t.Fatalf("expected subagent metadata preserved, got %+v", sm)
 	}
-	if len([]rune(sm.Prompt)) > wireSubagentPromptMaxRunes {
-		t.Fatalf("expected subagent Prompt capped at %d runes, got %d", wireSubagentPromptMaxRunes, len([]rune(sm.Prompt)))
+	if sm.Prompt != "" {
+		t.Fatalf("expected settled subagent Prompt omitted on wire, got %q", sm.Prompt)
 	}
-	if len([]rune(sm.Result)) > wireSubagentResultMaxRunes {
-		t.Fatalf("expected subagent Result capped at %d runes, got %d", wireSubagentResultMaxRunes, len([]rune(sm.Result)))
+	if len([]rune(sm.Result)) > wireSettledSubagentResultMaxRunes {
+		t.Fatalf("expected settled subagent Result capped at %d runes, got %d", wireSettledSubagentResultMaxRunes, len([]rune(sm.Result)))
+	}
+	// Active subagent still preserves bounded Prompt and Result previews.
+	activeWire := ProjectSessionForWire(Session{
+		ID: "sess-subagent-running",
+		ProviderSubagent: &ProviderSubagentMeta{
+			Origin:     SubagentOriginProviderNative,
+			Status:     SubagentStatusRunning,
+			SubagentID: "sub-2",
+			Prompt:     hugePrompt,
+			Result:     hugeResult,
+		},
+	})
+	if activeWire.ProviderSubagent == nil || activeWire.ProviderSubagent.Prompt == "" || len([]rune(activeWire.ProviderSubagent.Prompt)) > wireSubagentPromptMaxRunes {
+		t.Fatalf("expected active subagent Prompt preserved and capped at %d runes, got %+v", wireSubagentPromptMaxRunes, activeWire.ProviderSubagent)
+	}
+	if len([]rune(activeWire.ProviderSubagent.Result)) > wireSubagentResultMaxRunes {
+		t.Fatalf("expected active subagent Result capped at %d runes, got %d", wireSubagentResultMaxRunes, len([]rune(activeWire.ProviderSubagent.Result)))
 	}
 }
 

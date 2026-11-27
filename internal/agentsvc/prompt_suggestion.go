@@ -46,9 +46,9 @@ func (s *Service) initExperimentalConfig() {
 	if !s.readConfigJSON(agentExperimentalConfigKey, &cfg) {
 		return
 	}
-	s.runtimeMu.Lock()
-	s.experimentalCfg = cfg
-	s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	s.turnRT.experimentalCfg = cfg
+	s.turnRT.runtimeMu.Unlock()
 }
 
 func (s *Service) persistExperimentalConfig(cfg ExperimentalConfig) {
@@ -58,9 +58,9 @@ func (s *Service) persistExperimentalConfig(cfg ExperimentalConfig) {
 // ExperimentalStatus reports the active experimental switches and negotiated protocol support.
 func (s *Service) ExperimentalStatus() ExperimentalState {
 	prof := s.ProtocolProfile()
-	s.runtimeMu.Lock()
-	cfg := s.experimentalCfg
-	s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	cfg := s.turnRT.experimentalCfg
+	s.turnRT.runtimeMu.Unlock()
 	return ExperimentalState{
 		Config:                   cfg,
 		SupportsPromptSuggestion: prof.SupportsPromptSuggestion,
@@ -70,12 +70,12 @@ func (s *Service) ExperimentalStatus() ExperimentalState {
 // ConfigureExperimental persists and applies experimental runtime settings.
 func (s *Service) ConfigureExperimental(cfg ExperimentalConfig) ExperimentalState {
 	var cancels []cancelPromptSampleJob
-	s.runtimeMu.Lock()
-	s.experimentalCfg = cfg
+	s.turnRT.runtimeMu.Lock()
+	s.turnRT.experimentalCfg = cfg
 	if !cfg.PromptSuggestions {
 		cancels = s.takeAllPromptSamplesLocked(true)
 	}
-	s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Unlock()
 	s.persistExperimentalConfig(cfg)
 	s.finishCancelPromptSamples(cancels)
 	return s.ExperimentalStatus()
@@ -83,20 +83,20 @@ func (s *Service) ConfigureExperimental(cfg ExperimentalConfig) ExperimentalStat
 
 // PromptSuggestionsEnabled reports whether opt-in next-prompt prediction is enabled.
 func (s *Service) PromptSuggestionsEnabled() bool {
-	s.runtimeMu.Lock()
-	defer s.runtimeMu.Unlock()
-	return s.experimentalCfg.PromptSuggestions
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
+	return s.turnRT.experimentalCfg.PromptSuggestions
 }
 
 // SetPromptSuggestionsEnabled updates in-memory prompt prediction enablement and cancels pending work when disabled.
 func (s *Service) SetPromptSuggestionsEnabled(enabled bool) {
 	var cancels []cancelPromptSampleJob
-	s.runtimeMu.Lock()
-	s.experimentalCfg.PromptSuggestions = enabled
+	s.turnRT.runtimeMu.Lock()
+	s.turnRT.experimentalCfg.PromptSuggestions = enabled
 	if !enabled {
 		cancels = s.takeAllPromptSamplesLocked(true)
 	}
-	s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Unlock()
 	s.finishCancelPromptSamples(cancels)
 }
 
@@ -104,12 +104,12 @@ func (s *Service) promptSuggestionForSession(sessionID string) *PromptSuggestion
 	if sessionID == "" {
 		return nil
 	}
-	s.runtimeMu.Lock()
-	defer s.runtimeMu.Unlock()
-	if !s.experimentalCfg.PromptSuggestions {
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
+	if !s.turnRT.experimentalCfg.PromptSuggestions {
 		return nil
 	}
-	ps, ok := s.promptSuggestions[sessionID]
+	ps, ok := s.turnRT.promptSuggestions[sessionID]
 	if !ok || ps.Text == "" || ps.TurnID == "" {
 		return nil
 	}
@@ -161,26 +161,26 @@ func (s *Service) recordDriverPromptSuggestion(sessionID, turnID, text string) b
 	}
 	activeOrHeld := s.hasHeldTurnCompletion(sessionID) || s.hasQueuedTurns(sessionID) || s.hasBackgroundWorkForSession(sessionID, time.Now()) || sess.Status != "idle"
 
-	s.runtimeMu.Lock()
-	if !s.experimentalCfg.PromptSuggestions {
-		s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	if !s.turnRT.experimentalCfg.PromptSuggestions {
+		s.turnRT.runtimeMu.Unlock()
 		return false
 	}
 	ps := PromptSuggestion{TurnID: tid, Text: clean}
-	if s.promptSuggestions == nil {
-		s.promptSuggestions = make(map[string]PromptSuggestion)
+	if s.turnRT.promptSuggestions == nil {
+		s.turnRT.promptSuggestions = make(map[string]PromptSuggestion)
 	}
-	s.promptSuggestions[sessionID] = ps
-	emitNow := !activeOrHeld && s.activeTurnBySession[sessionID] == "" && s.startingTurnBySession[sessionID] == nil
+	s.turnRT.promptSuggestions[sessionID] = ps
+	emitNow := !activeOrHeld && s.turnRT.activeTurnBySession[sessionID] == "" && s.turnRT.startingTurnBySession[sessionID] == nil
 	if emitNow {
-		delete(s.pendingDriverSugg, sessionID)
+		delete(s.turnRT.pendingDriverSugg, sessionID)
 	} else {
-		if s.pendingDriverSugg == nil {
-			s.pendingDriverSugg = make(map[string]PromptSuggestion)
+		if s.turnRT.pendingDriverSugg == nil {
+			s.turnRT.pendingDriverSugg = make(map[string]PromptSuggestion)
 		}
-		s.pendingDriverSugg[sessionID] = ps
+		s.turnRT.pendingDriverSugg[sessionID] = ps
 	}
-	s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Unlock()
 	return emitNow
 }
 
@@ -188,18 +188,18 @@ func (s *Service) emitPendingDriverPromptSuggestion(sessionID, turnID, threadID 
 	if s == nil || sessionID == "" {
 		return
 	}
-	s.runtimeMu.Lock()
-	if !s.experimentalCfg.PromptSuggestions {
-		delete(s.pendingDriverSugg, sessionID)
-		s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	if !s.turnRT.experimentalCfg.PromptSuggestions {
+		delete(s.turnRT.pendingDriverSugg, sessionID)
+		s.turnRT.runtimeMu.Unlock()
 		return
 	}
-	ps, ok := s.pendingDriverSugg[sessionID]
+	ps, ok := s.turnRT.pendingDriverSugg[sessionID]
 	if ok {
-		delete(s.pendingDriverSugg, sessionID)
+		delete(s.turnRT.pendingDriverSugg, sessionID)
 	}
-	active := s.activeTurnBySession[sessionID] != "" || s.startingTurnBySession[sessionID] != nil
-	s.runtimeMu.Unlock()
+	active := s.turnRT.activeTurnBySession[sessionID] != "" || s.turnRT.startingTurnBySession[sessionID] != nil
+	s.turnRT.runtimeMu.Unlock()
 	if !ok || active || ps.Text == "" || ps.TurnID == "" || (turnID != "" && ps.TurnID != turnID) {
 		return
 	}
@@ -230,28 +230,28 @@ func (s *Service) invalidatePromptSuggestionLocked(sessionID string, clearStored
 		return cancelPromptSampleJob{}
 	}
 	if clearStored {
-		delete(s.promptSuggestions, sessionID)
-		delete(s.pendingDriverSugg, sessionID)
+		delete(s.turnRT.promptSuggestions, sessionID)
+		delete(s.turnRT.pendingDriverSugg, sessionID)
 	}
-	entry := s.inFlightSamples[sessionID]
+	entry := s.turnRT.inFlightSamples[sessionID]
 	if entry == nil {
 		return cancelPromptSampleJob{}
 	}
-	delete(s.inFlightSamples, sessionID)
+	delete(s.turnRT.inFlightSamples, sessionID)
 	return cancelPromptSampleJob{reqID: entry.reqID, cancel: entry.cancel}
 }
 
 func (s *Service) takeAllPromptSamplesLocked(clearStored bool) []cancelPromptSampleJob {
 	if clearStored {
-		clear(s.promptSuggestions)
-		clear(s.pendingDriverSugg)
+		clear(s.turnRT.promptSuggestions)
+		clear(s.turnRT.pendingDriverSugg)
 	}
-	if len(s.inFlightSamples) == 0 {
+	if len(s.turnRT.inFlightSamples) == 0 {
 		return nil
 	}
-	out := make([]cancelPromptSampleJob, 0, len(s.inFlightSamples))
-	for sid, entry := range s.inFlightSamples {
-		delete(s.inFlightSamples, sid)
+	out := make([]cancelPromptSampleJob, 0, len(s.turnRT.inFlightSamples))
+	for sid, entry := range s.turnRT.inFlightSamples {
+		delete(s.turnRT.inFlightSamples, sid)
 		if entry != nil {
 			out = append(out, cancelPromptSampleJob{reqID: entry.reqID, cancel: entry.cancel})
 		}
@@ -304,7 +304,7 @@ func (s *Service) sendSampleCancel(proc *appserver.Process, reqID string) {
 	}
 	_, _ = proc.Client.Send(ctx, protocol.Request{
 		JSONRPC: "2.0",
-		ID:      protocol.RequestID{Value: fmt.Sprintf("kong-sample-cancel-%d", s.sampleSeq.Add(1))},
+		ID:      protocol.RequestID{Value: fmt.Sprintf("kong-sample-cancel-%d", s.turnRT.sampleSeq.Add(1))},
 		Method:  "thread/sample/cancel",
 		Params:  params,
 	})
@@ -314,16 +314,16 @@ func (s *Service) invalidatePromptSuggestion(sessionID string) {
 	if sessionID == "" {
 		return
 	}
-	s.runtimeMu.Lock()
+	s.turnRT.runtimeMu.Lock()
 	job := s.invalidatePromptSuggestionLocked(sessionID, true)
-	s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Unlock()
 	s.finishCancelPromptSample(job)
 }
 
 func (s *Service) cancelAllPromptSuggestions() {
-	s.runtimeMu.Lock()
+	s.turnRT.runtimeMu.Lock()
 	jobs := s.takeAllPromptSamplesLocked(true)
-	s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Unlock()
 	s.finishCancelPromptSamples(jobs)
 }
 
@@ -340,26 +340,26 @@ func (s *Service) maybeSamplePromptSuggestion(sess Session, threadID, turnID str
 		return
 	}
 
-	s.runtimeMu.Lock()
-	if !s.experimentalCfg.PromptSuggestions ||
-		s.activeTurnBySession[sess.ID] != "" ||
-		s.startingTurnBySession[sess.ID] != nil {
-		s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	if !s.turnRT.experimentalCfg.PromptSuggestions ||
+		s.turnRT.activeTurnBySession[sess.ID] != "" ||
+		s.turnRT.startingTurnBySession[sess.ID] != nil {
+		s.turnRT.runtimeMu.Unlock()
 		return
 	}
 	prevJob := s.invalidatePromptSuggestionLocked(sess.ID, true)
-	reqID := fmt.Sprintf("kong-sample-%d", s.sampleSeq.Add(1))
+	reqID := fmt.Sprintf("kong-sample-%d", s.turnRT.sampleSeq.Add(1))
 	sampleCtx, cancel := context.WithTimeout(context.Background(), promptSampleTimeout)
 	entry := &inFlightPromptSample{
 		turnID: turnID,
 		reqID:  reqID,
 		cancel: cancel,
 	}
-	if s.inFlightSamples == nil {
-		s.inFlightSamples = make(map[string]*inFlightPromptSample)
+	if s.turnRT.inFlightSamples == nil {
+		s.turnRT.inFlightSamples = make(map[string]*inFlightPromptSample)
 	}
-	s.inFlightSamples[sess.ID] = entry
-	s.runtimeMu.Unlock()
+	s.turnRT.inFlightSamples[sess.ID] = entry
+	s.turnRT.runtimeMu.Unlock()
 
 	s.finishCancelPromptSample(prevJob)
 
@@ -370,11 +370,11 @@ func (s *Service) maybeSamplePromptSuggestion(sess Session, threadID, turnID str
 		Effort:         "low",
 	})
 	if err != nil {
-		s.runtimeMu.Lock()
-		if s.inFlightSamples[sess.ID] == entry {
-			delete(s.inFlightSamples, sess.ID)
+		s.turnRT.runtimeMu.Lock()
+		if s.turnRT.inFlightSamples[sess.ID] == entry {
+			delete(s.turnRT.inFlightSamples, sess.ID)
 		}
-		s.runtimeMu.Unlock()
+		s.turnRT.runtimeMu.Unlock()
 		cancel()
 		return
 	}
@@ -403,25 +403,25 @@ func (s *Service) maybeSamplePromptSuggestion(sess Session, threadID, turnID str
 		}
 
 		stored := false
-		s.runtimeMu.Lock()
-		stillValid := s.inFlightSamples[sess.ID] == entry
+		s.turnRT.runtimeMu.Lock()
+		stillValid := s.turnRT.inFlightSamples[sess.ID] == entry
 		if stillValid {
-			delete(s.inFlightSamples, sess.ID)
+			delete(s.turnRT.inFlightSamples, sess.ID)
 			if err == nil && !mismatch && clean != "" &&
-				s.experimentalCfg.PromptSuggestions &&
-				s.activeTurnBySession[sess.ID] == "" &&
-				s.startingTurnBySession[sess.ID] == nil {
-				if s.promptSuggestions == nil {
-					s.promptSuggestions = make(map[string]PromptSuggestion)
+				s.turnRT.experimentalCfg.PromptSuggestions &&
+				s.turnRT.activeTurnBySession[sess.ID] == "" &&
+				s.turnRT.startingTurnBySession[sess.ID] == nil {
+				if s.turnRT.promptSuggestions == nil {
+					s.turnRT.promptSuggestions = make(map[string]PromptSuggestion)
 				}
-				s.promptSuggestions[sess.ID] = PromptSuggestion{
+				s.turnRT.promptSuggestions[sess.ID] = PromptSuggestion{
 					TurnID: turnID,
 					Text:   clean,
 				}
 				stored = true
 			}
 		}
-		s.runtimeMu.Unlock()
+		s.turnRT.runtimeMu.Unlock()
 
 		if !stored {
 			return
@@ -465,21 +465,21 @@ func (s *Service) applyServerPredictionUpdated(n protocol.ThreadPredictionUpdate
 
 	var prevJob cancelPromptSampleJob
 	stored := false
-	s.runtimeMu.Lock()
-	if s.experimentalCfg.PromptSuggestions &&
-		s.activeTurnBySession[sess.ID] == "" &&
-		s.startingTurnBySession[sess.ID] == nil {
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.experimentalCfg.PromptSuggestions &&
+		s.turnRT.activeTurnBySession[sess.ID] == "" &&
+		s.turnRT.startingTurnBySession[sess.ID] == nil {
 		prevJob = s.invalidatePromptSuggestionLocked(sess.ID, false)
-		if s.promptSuggestions == nil {
-			s.promptSuggestions = make(map[string]PromptSuggestion)
+		if s.turnRT.promptSuggestions == nil {
+			s.turnRT.promptSuggestions = make(map[string]PromptSuggestion)
 		}
-		s.promptSuggestions[sess.ID] = PromptSuggestion{
+		s.turnRT.promptSuggestions[sess.ID] = PromptSuggestion{
 			TurnID: n.SourceTurnID,
 			Text:   clean,
 		}
 		stored = true
 	}
-	s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Unlock()
 
 	s.finishCancelPromptSample(prevJob)
 	if !stored {

@@ -92,9 +92,9 @@ func (s *Service) enforceSessionInlineContextBudget(sess Session, sideContext st
 }
 
 // forkACPSession aligns with T3 Code AcpAdapterV2.forkThread + ProviderTurnStartService:
-// 1) Try native ACP `session/fork` when forking from session head and the ACP backend negotiated sessionCapabilities.fork.
-// 2) If `session/fork` is not supported (ErrUnsupportedCapability), unavailable, fails, or forking mid-history,
-//    automatically fall back to a fresh native session carrying a strictly budgeted portable history handoff.
+//  1. Try native ACP `session/fork` when forking from session head and the ACP backend negotiated sessionCapabilities.fork.
+//  2. If `session/fork` is not supported (ErrUnsupportedCapability), unavailable, fails, or forking mid-history,
+//     automatically fall back to a fresh native session carrying a strictly budgeted portable history handoff.
 func (s *Service) forkACPSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
 	effModel := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
 	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
@@ -112,8 +112,27 @@ func (s *Service) forkACPSession(ctx context.Context, sess Session, proj Project
 		allTurns = liveTurns
 	}
 
-	var forkedTurns []HydrateTurn
+	forkedTurns, isForkAtHead := sliceTurnsForFork(allTurns, opts)
+	// Match T3 Code ProviderTurnStartService.ts:1239: never invoke native session/fork on a busy source session.
+	sourceBusy := sess.Status == "running" || s.isTurnActive(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, time.Now())
+	newNativeThreadID := ""
+	srcNativeID := sess.ActiveNativeThreadID()
+	if !opts.ExcludeTurns && srcNativeID != "" && isForkAtHead && !sourceBusy {
+		newNativeThreadID = s.tryNativeACPFork(ctx, sess, proj, srcNativeID, effRuntime)
+	}
+
+	forked, snap, err := s.store.CreateForkedSession(sess, newNativeThreadID, title, effModel, effEffort, effRuntime, titleAuto)
+	if err != nil {
+		return Session{}, IndexSnapshot{}, err
+	}
+	forked, snap = s.finalizeForkedLocalHistory(sess.ID, forked, snap, localHistoryNamespaceACP, newNativeThreadID, forkedTurns)
+	s.notifyIndexChanged(snap)
+	return forked, s.withPendingCounts(snap), nil
+}
+
+func sliceTurnsForFork(allTurns []HydrateTurn, opts ForkSessionOptions) ([]HydrateTurn, bool) {
 	limit := len(allTurns)
+	var forkedTurns []HydrateTurn
 	if !opts.ExcludeTurns {
 		if lastTurn := strings.TrimSpace(opts.LastTurnID); lastTurn != "" {
 			for i, t := range allTurns {
@@ -130,37 +149,26 @@ func (s *Service) forkACPSession(ctx context.Context, sess Session, proj Project
 	} else {
 		limit = 0
 	}
-
 	isForkAtHead := strings.TrimSpace(opts.LastTurnID) == "" || limit == len(allTurns)
-	// Match T3 Code ProviderTurnStartService.ts:1239: never invoke native session/fork on a busy source session.
-	sourceBusy := sess.Status == "running" || s.isTurnActive(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, time.Now())
-	newNativeThreadID := ""
-	srcNativeID := sess.ActiveNativeThreadID()
-	if !opts.ExcludeTurns && srcNativeID != "" && isForkAtHead && !sourceBusy {
-		newNativeThreadID = s.tryNativeACPFork(ctx, sess, proj, srcNativeID, effRuntime)
-	}
+	return forkedTurns, isForkAtHead
+}
 
-	forked, snap, err := s.store.CreateForkedSession(sess, newNativeThreadID, title, effModel, effEffort, effRuntime, titleAuto)
-	if err != nil {
-		return Session{}, IndexSnapshot{}, err
-	}
+func (s *Service) finalizeForkedLocalHistory(srcSessionID string, forked Session, snap IndexSnapshot, namespace, newNativeThreadID string, forkedTurns []HydrateTurn) (Session, IndexSnapshot) {
 	if len(forkedTurns) > 0 {
-		s.saveLocalHistory(localHistoryNamespaceACP, forked.ID, persistedSessionHistory{
+		s.saveLocalHistory(namespace, forked.ID, persistedSessionHistory{
 			SessionID: forked.ID,
 			ThreadID:  newNativeThreadID,
 			Turns:     forkedTurns,
 		})
 	}
-	// When native ACP session/fork is unsupported or unavailable, carry strictly budgeted portable history
-	// (matching T3 Code ProviderTurnStartService portableForkFallback + handoffBudget).
 	if newNativeThreadID == "" && len(forkedTurns) > 0 {
 		handoffCtx := BuildPortableHistoryHandoff(
 			"full_thread_summary",
-			sess.ID,
+			srcSessionID,
 			forkedTurns,
 			HandoffBudgetInput{
 				TokenCap:           ResolveHandoffTokenCap(),
-				ModelContextWindow: s.resolveSessionModelContextWindow(sess.ID),
+				ModelContextWindow: s.resolveSessionModelContextWindow(srcSessionID),
 			},
 		)
 		if strings.TrimSpace(handoffCtx) != "" {
@@ -175,15 +183,14 @@ func (s *Service) forkACPSession(ctx context.Context, sess Session, proj Project
 			}
 		}
 	}
-	s.notifyIndexChanged(snap)
-	return forked, s.withPendingCounts(snap), nil
+	return forked, snap
 }
 
 func (s *Service) tryNativeACPFork(ctx context.Context, sess Session, proj Project, srcNativeID, effRuntime string) string {
 	// 1. Prefer the active live ProviderSession if alive (avoids spawning an extra ACP process).
-	s.providerMu.Lock()
-	managed := s.providerSessions[sess.ID]
-	s.providerMu.Unlock()
+	s.providers.providerMu.Lock()
+	managed := s.providers.providerSessions[sess.ID]
+	s.providers.providerMu.Unlock()
 	if managed != nil && managed.ps != nil && managed.ps.Alive() {
 		if forkedID, err := managed.ps.ForkSession(ctx, ProviderForkOptions{
 			SourceNativeThreadID: srcNativeID,
@@ -262,11 +269,15 @@ func (s *Service) applyACPRewind(ctx context.Context, sess Session, hist persist
 		hist.TokenUsage = nil
 	}
 	s.saveLocalHistory(localHistoryNamespaceACP, sess.ID, hist)
+	sess = s.commitRewoundSessionState(sess, oldThreadID, hist.Turns, len(hist.Turns))
+	return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceACP)
+}
 
+func (s *Service) commitRewoundSessionState(sess Session, oldThreadID string, keptTurns []HydrateTurn, messageCount int) Session {
 	handoffCtx := BuildPortableHistoryHandoff(
 		"rewind_history",
 		sess.ID,
-		hist.Turns,
+		keptTurns,
 		HandoffBudgetInput{
 			TokenCap:           ResolveHandoffTokenCap(),
 			ModelContextWindow: s.resolveSessionModelContextWindow(sess.ID),
@@ -277,7 +288,8 @@ func (s *Service) applyACPRewind(ctx context.Context, sess Session, hist persist
 		st.Status = "idle"
 		st.TurnStartedAt = nil
 		st.LastError = ""
-		st.MessageCount = len(hist.Turns)
+		st.LastErrorActionURL = ""
+		st.MessageCount = messageCount
 		sc := st.EnsureSideChatState()
 		if strings.TrimSpace(handoffCtx) != "" {
 			sc.ContextFraming = "Conversation rewound to an earlier point. Use the kept history below as context."
@@ -299,5 +311,5 @@ func (s *Service) applyACPRewind(ctx context.Context, sess Session, hist persist
 		SessionID: sess.ID,
 		ThreadID:  oldThreadID,
 	})
-	return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceACP)
+	return sess
 }

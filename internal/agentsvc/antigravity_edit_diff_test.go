@@ -173,9 +173,9 @@ func TestAntigravityPlanChecklistSubagentLiveToolsAndGoalHydrate(t *testing.T) {
 		editPatchCache: make(map[string]agyCachedEditDiff),
 		doneCh:         make(chan struct{}),
 	}
-	svc.agyRuntimeMu.Lock()
-	svc.agyActiveTurns = map[string]*agyActiveTurnState{"agy-thread-1": ts}
-	svc.agyRuntimeMu.Unlock()
+	svc.agy.rt.mu.Lock()
+	svc.agy.rt.activeTurns = map[string]*agyActiveTurnState{"agy-thread-1": ts}
+	svc.agy.rt.mu.Unlock()
 
 	// 1. Plan update -> turn_plan_updated with Source: "checklist".
 	svc.handleAntigravitySessionUpdate(agySessionNotification{

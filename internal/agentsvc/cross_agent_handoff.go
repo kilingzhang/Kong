@@ -36,16 +36,17 @@ func (s *Service) SetWarmHandoffEnabled(enabled bool) {
 	if s == nil {
 		return
 	}
-	s.warmHandoff.Store(enabled)
+	s.hooks.warmHandoff.Store(enabled)
 }
 
 func (s *Service) warmHandoffEnabled() bool {
-	if s != nil && s.warmHandoff.Load() {
+	if s != nil && s.hooks.warmHandoff.Load() {
 		return true
 	}
 	return strings.TrimSpace(os.Getenv("KONG_WARM_HANDOFF")) == "1"
 }
 
+//archlint:keep platform-specific helper invoked by package tests
 func (s *Service) buildWarmOrFallbackHandoffForSwitch(
 	ctx context.Context,
 	sess Session,
@@ -186,7 +187,7 @@ func (s *Service) sampleCodexThreadHandoff(ctx context.Context, threadID, prompt
 	if err != nil {
 		return "", err
 	}
-	reqID := fmt.Sprintf("kong-handoff-%d", s.titleSeq.Add(1))
+	reqID := fmt.Sprintf("kong-handoff-%d", s.turnRT.titleSeq.Add(1))
 	resp, err := proc.Client.Send(ctx, protocol.Request{
 		JSONRPC: "2.0",
 		ID:      protocol.RequestID{Value: reqID},
@@ -315,9 +316,9 @@ func (s *Service) sampleAntigravityThreadHandoff(
 	threadID string,
 	prompt string,
 ) (string, error) {
-	s.agyRuntimeMu.Lock()
+	s.agy.rt.mu.Lock()
 	client := s.antigravityClientForThreadLocked(threadID)
-	s.agyRuntimeMu.Unlock()
+	s.agy.rt.mu.Unlock()
 	if client == nil {
 		var err error
 		client, err = s.ensureAntigravityClientForMode(ctx, proj.RootPath, false)
@@ -343,22 +344,22 @@ func (s *Service) sampleAntigravityThreadHandoff(
 			mu.Unlock()
 		},
 	}
-	s.agyRuntimeMu.Lock()
-	if s.agyActiveTurns == nil {
-		s.agyActiveTurns = make(map[string]*agyActiveTurnState)
+	s.agy.rt.mu.Lock()
+	if s.agy.rt.activeTurns == nil {
+		s.agy.rt.activeTurns = make(map[string]*agyActiveTurnState)
 	}
-	if s.agyActiveTurns[threadID] != nil {
-		s.agyRuntimeMu.Unlock()
+	if s.agy.rt.activeTurns[threadID] != nil {
+		s.agy.rt.mu.Unlock()
 		return "", errors.New("antigravity thread already busy")
 	}
-	s.agyActiveTurns[threadID] = ts
-	s.agyRuntimeMu.Unlock()
+	s.agy.rt.activeTurns[threadID] = ts
+	s.agy.rt.mu.Unlock()
 	defer func() {
-		s.agyRuntimeMu.Lock()
-		if s.agyActiveTurns[threadID] == ts {
-			delete(s.agyActiveTurns, threadID)
+		s.agy.rt.mu.Lock()
+		if s.agy.rt.activeTurns[threadID] == ts {
+			delete(s.agy.rt.activeTurns, threadID)
 		}
-		s.agyRuntimeMu.Unlock()
+		s.agy.rt.mu.Unlock()
 		close(ts.doneCh)
 	}()
 

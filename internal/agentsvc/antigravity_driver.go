@@ -24,8 +24,9 @@ var (
 	_ ExternalSessionProvider = (*AntigravityDriver)(nil)
 	_ HistoryProvider         = (*AntigravityDriver)(nil)
 	_ HandoffSampler          = (*AntigravityDriver)(nil)
-	_ CompactableDriver       = (*AntigravityDriver)(nil)
-	_ SessionInterruptDriver  = (*AntigravityDriver)(nil)
+	_ CompactableDriver         = (*AntigravityDriver)(nil)
+	_ SessionInterruptDriver    = (*AntigravityDriver)(nil)
+	_ RuntimeModeLimitsProvider = (*AntigravityDriver)(nil)
 )
 
 // AntigravityDriver encapsulates Service's managed Antigravity ACP runtime behind the
@@ -45,12 +46,17 @@ func NewAntigravityDriver(svc *Service) *AntigravityDriver {
 func (d *AntigravityDriver) Name() string { return DriverAntigravity }
 
 func (d *AntigravityDriver) Capabilities() ProviderCapabilities {
+	steer, compact := false, false
+	if d != nil && d.svc != nil {
+		steer = d.svc.antigravitySupportsNonDestructiveSteer()
+		compact = d.svc.antigravitySupportsManualCompact()
+	}
 	return ProviderCapabilities{
-		SupportsNonDestructiveSteer:  false,
+		SupportsNonDestructiveSteer:  steer,
 		SupportsInSessionModelSwitch: true,
 		SupportsDynamicMCP:           true,
 		SupportsNativeFork:           false,
-		SupportsManualCompact:        false,
+		SupportsManualCompact:        compact,
 		DriverManagedTurnLifecycle:   true,
 	}
 }
@@ -236,8 +242,12 @@ func (d *AntigravityDriver) SampleHandoff(ctx context.Context, req ProviderHando
 	return d.svc.sampleAntigravityThreadHandoff(ctx, req.Session, req.Project, strings.TrimSpace(req.Binding.NativeThreadID), req.Prompt)
 }
 
-func (d *AntigravityDriver) CompactSession(_ context.Context, _ Session, _ Project) error {
-	return errors.New("Antigravity manages conversation context automatically")
+func (d *AntigravityDriver) CompactSession(ctx context.Context, sess Session, _ Project) error {
+	if d == nil || d.svc == nil || !d.svc.antigravitySupportsManualCompact() {
+		return errors.New("Antigravity manages conversation context automatically")
+	}
+	_, _, err := d.svc.StartTurnWithOptions(ctx, sess.ID, "/compact", TurnOptions{SkipTranslation: true})
+	return err
 }
 
 func (d *AntigravityDriver) InterruptSession(ctx context.Context, sess Session) error {
@@ -260,6 +270,18 @@ func (d *AntigravityDriver) ListSkills(_ context.Context, cwd string) ([]SkillMe
 		return nil, errors.New("antigravity service unavailable")
 	}
 	return d.svc.listLocalAndAntigravitySkills(cwd), nil
+}
+
+func (d *AntigravityDriver) RuntimeModeLimits(_ context.Context, instanceID, cwd string) (RuntimeModeLimitsResponse, error) {
+	if d == nil || d.svc == nil {
+		return RuntimeModeLimitsResponse{}, errors.New("antigravity service unavailable")
+	}
+	return RuntimeModeLimitsResponse{
+		Driver:         EngineAntigravity,
+		InstanceID:     strings.TrimSpace(instanceID),
+		Cwd:            strings.TrimSpace(cwd),
+		SupportedModes: d.svc.antigravitySupportedRuntimeModes(),
+	}, nil
 }
 
 func (d *AntigravityDriver) OpenSession(_ context.Context, cfg ProviderSessionConfig) (ProviderSession, error) {
@@ -519,7 +541,7 @@ func (s *Service) DriverForProfile(prof ExecutionProfile) (ProviderDriver, bool)
 		return s.Driver(DriverRemote)
 	}
 	if EngineForProfile(norm) == EngineAntigravity {
-		if s.agyConnFactory == nil {
+		if s.agy.rt.connFactory == nil {
 			if acpDrv, ok := s.Driver(DriverACP); ok {
 				if custom, isACP := acpDrv.(CustomTransportACPDriver); !isACP || custom.HasCustomTransportFactory() {
 					return acpDrv, true

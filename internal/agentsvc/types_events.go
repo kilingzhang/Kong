@@ -1,0 +1,507 @@
+package agentsvc
+
+import (
+	"encoding/json"
+	"strings"
+	"time"
+)
+
+// TurnItem is one rendered message, thought, tool step, or scheduler_event card inside a hydrated turn.
+type TurnItem struct {
+	ID                  string                      `json:"id"`
+	Kind                string                      `json:"kind"` // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction", "scheduler_event"
+	Phase               string                      `json:"phase,omitempty"`
+	Source              string                      `json:"source,omitempty"`
+	ProcessID           string                      `json:"process_id,omitempty"`
+	Text                string                      `json:"text,omitempty"`
+	ThoughtSummary      string                      `json:"thought_summary,omitempty"`
+	ThoughtText         string                      `json:"thought_text,omitempty"`
+	Command             string                      `json:"command,omitempty"`
+	Cwd                 string                      `json:"cwd,omitempty"`
+	Output              string                      `json:"output,omitempty"`
+	ExitCode            *int32                      `json:"exit_code,omitempty"`
+	Actions             []CommandActionMeta         `json:"actions,omitempty"`
+	Changes             []FileChangeMeta            `json:"changes,omitempty"`
+	ToolServer          string                      `json:"tool_server,omitempty"`
+	ToolName            string                      `json:"tool_name,omitempty"`
+	Query               string                      `json:"query,omitempty"`
+	Status              string                      `json:"status,omitempty"`
+	StartedAtMs         int64                       `json:"started_at_ms,omitempty"`
+	CompletedAtMs       int64                       `json:"completed_at_ms,omitempty"`
+	DurationMs          int64                       `json:"duration_ms,omitempty"`
+	Attachments         []string                    `json:"attachments,omitempty"`
+	Media               []MediaInput                `json:"media,omitempty"`
+	Skills              []SkillInput                `json:"skills,omitempty"`
+	Mentions            []MentionInput              `json:"mentions,omitempty"`
+	Citations           *MemoryCitationMeta         `json:"citations,omitempty"`
+	Subagents           []SubagentStateMeta         `json:"subagents,omitempty"`
+	SchedulerEvent      *SchedulerEventMeta         `json:"scheduler_event,omitempty"`
+	ArtifactCard        *ArtifactCardMeta           `json:"artifact_card,omitempty"`
+	ExtensionEvent      *ExtensionEventMeta         `json:"extension_event,omitempty"`
+	ExtensionOverlays   map[string]*TurnItemOverlay `json:"extension_overlays,omitempty"`
+	ApprovalOutcome     string                      `json:"approvalOutcome,omitempty"`
+	HandlerAttribution  string                      `json:"handlerAttribution,omitempty"`
+	CompactedFromTokens int64                       `json:"compacted_from_tokens,omitempty"`
+	CompactedToTokens   int64                       `json:"compacted_to_tokens,omitempty"`
+	ScheduledTaskID     string                      `json:"scheduled_task_id,omitempty"`
+	ScheduledTaskTitle  string                      `json:"scheduled_task_title,omitempty"`
+	FreshContext        bool                        `json:"fresh_context,omitempty"`
+	DetailTruncated     bool                        `json:"detail_truncated,omitempty"`
+	HasDetail           bool                        `json:"has_detail,omitempty"`
+}
+
+// HydrateTurn contains one turn reconstructed from provider history.
+type HydrateTurn struct {
+	TurnID         string     `json:"turn_id"`
+	Status         string     `json:"status"`
+	StartedAtMs    int64      `json:"started_at_ms,omitempty"`
+	CompletedAtMs  int64      `json:"completed_at_ms,omitempty"`
+	DurationMs     int64      `json:"duration_ms,omitempty"`
+	ErrorMessage   string     `json:"error_message,omitempty"`
+	Items          []TurnItem `json:"items"`
+	ItemsTruncated bool       `json:"items_truncated,omitempty"`
+	OmittedItems   int        `json:"omitted_items,omitempty"`
+	OmittedBefore  string     `json:"omitted_before,omitempty"`
+}
+
+// PromptSuggestion holds a predicted next user message tied to a completed turn.
+type PromptSuggestion struct {
+	TurnID string `json:"turn_id"`
+	Text   string `json:"text"`
+}
+
+// ExperimentalConfig persists opt-in experimental runtime switches on kongd.
+type ExperimentalConfig struct {
+	PromptSuggestions bool `json:"prompt_suggestions"`
+}
+
+// ExperimentalState reports active experimental switches and runtime support.
+type ExperimentalState struct {
+	Config                   ExperimentalConfig `json:"config"`
+	SupportsPromptSuggestion bool               `json:"supports_prompt_suggestion"`
+}
+
+// Settled-session auto-archive retention options.
+const (
+	AutoArchiveSettledOff = "off"
+	AutoArchiveSettled3d  = "3d"
+	AutoArchiveSettled7d  = "7d"
+	AutoArchiveSettled30d = "30d"
+
+	DefaultAutoArchiveSettledAfter = AutoArchiveSettled3d
+)
+
+// ArchivePolicyConfig persists automatic archive retention rules on kongd.
+type ArchivePolicyConfig struct {
+	SettledAfter string `json:"settled_after"`
+}
+
+// NormalizeAutoArchiveSettledAfter canonicalizes the settled-session auto-archive retention value.
+// Empty or unknown values default to "3d".
+func NormalizeAutoArchiveSettledAfter(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case AutoArchiveSettledOff, "never", "disabled", "none", "0":
+		return AutoArchiveSettledOff
+	case AutoArchiveSettled3d, "3", "72h":
+		return AutoArchiveSettled3d
+	case AutoArchiveSettled7d, "7", "168h":
+		return AutoArchiveSettled7d
+	case AutoArchiveSettled30d, "30", "720h":
+		return AutoArchiveSettled30d
+	default:
+		return DefaultAutoArchiveSettledAfter
+	}
+}
+
+// NormalizeArchivePolicyConfig canonicalizes cfg with defaults.
+func NormalizeArchivePolicyConfig(cfg ArchivePolicyConfig) ArchivePolicyConfig {
+	return ArchivePolicyConfig{
+		SettledAfter: NormalizeAutoArchiveSettledAfter(cfg.SettledAfter),
+	}
+}
+
+// AutoArchiveSettledDuration returns the retention duration for a policy, or 0 when disabled ("off").
+func AutoArchiveSettledDuration(policy string) time.Duration {
+	switch NormalizeAutoArchiveSettledAfter(policy) {
+	case AutoArchiveSettledOff:
+		return 0
+	case AutoArchiveSettled7d:
+		return 7 * 24 * time.Hour
+	case AutoArchiveSettled30d:
+		return 30 * 24 * time.Hour
+	default:
+		return 3 * 24 * time.Hour
+	}
+}
+
+// QueuedTurn represents a user message queued while a session turn is running.
+type QueuedTurn struct {
+	ID              string         `json:"id"`
+	CreatedAtMs     int64          `json:"created_at_ms"`
+	Prompt          string         `json:"prompt"`
+	Engine          string         `json:"engine,omitempty"`
+	Model           string         `json:"model,omitempty"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+	RuntimeMode     string         `json:"runtime_mode,omitempty"`
+	ServiceTier     string         `json:"service_tier,omitempty"`
+	Attachments     []string       `json:"attachments,omitempty"`
+	Media           []MediaInput   `json:"media,omitempty"`
+	Skills          []SkillInput   `json:"skills,omitempty"`
+	Mentions        []MentionInput `json:"mentions,omitempty"`
+	Priority        bool           `json:"priority,omitempty"`
+	ScheduledTaskID string         `json:"scheduled_task_id,omitempty"`
+	FreshContext    bool           `json:"fresh_context,omitempty"`
+	ExtraContext    string         `json:"extra_context,omitempty"`
+	SkipTranslation bool           `json:"skip_translation,omitempty"`
+}
+
+// EnqueueTurnResult reports the outcome of queueing a follow-up turn.
+type EnqueueTurnResult struct {
+	Session     Session      `json:"session"`
+	Queued      *QueuedTurn  `json:"queued,omitempty"`
+	QueuedTurns []QueuedTurn `json:"queued_turns"`
+	Dispatched  bool         `json:"dispatched,omitempty"`
+	TurnID      string       `json:"turn_id,omitempty"`
+}
+
+// SteerQueuedTurnResult reports the outcome of promoting a queued item into Turn.Steer (or starting it if idle).
+type SteerQueuedTurnResult struct {
+	Session     Session      `json:"session"`
+	TurnID      string       `json:"turn_id"`
+	Steered     bool         `json:"steered"`
+	QueuedTurns []QueuedTurn `json:"queued_turns"`
+}
+
+// KnownTurnFingerprint summarizes one cached turn held by a client so
+// agent.session.attach can omit unchanged historical turns on re-hydration.
+type KnownTurnFingerprint struct {
+	TurnID       string `json:"turn_id"`
+	Status       string `json:"status"`
+	ItemCount    int    `json:"item_count"`
+	OmittedItems int    `json:"omitted_items,omitempty"`
+}
+
+// SupplementalHistoryItem is a durable extension item with its original turn,
+// when known. It can be merged even when provider history is unavailable.
+type SupplementalHistoryItem struct {
+	TurnID string   `json:"turn_id,omitempty"`
+	Item   TurnItem `json:"item"`
+}
+
+// HydrateResult contains bounded turn history for attaching a chat pane.
+type HydrateResult struct {
+	Session                Session               `json:"session"`
+	Turns                  []HydrateTurn         `json:"turns"`
+	Truncated              bool                  `json:"truncated,omitempty"`
+	HasEarlierTurns        *bool                 `json:"has_earlier_turns,omitempty"`
+	PreviousTurnID         string                `json:"previous_turn_id,omitempty"`
+	IncrementalPrefixTurns int                   `json:"incremental_prefix_turns,omitempty"`
+	Replayed               bool                  `json:"replayed,omitempty"`
+	ReplayedEvents         []SessionEvent        `json:"replayed_events,omitempty"`
+	ActiveTurnID           string                `json:"active_turn_id,omitempty"`
+	LastSeq                uint64                `json:"last_seq,omitempty"`
+	PendingRequests        []PendingRequest      `json:"pendingRequests,omitempty"`
+	AnsweredInputs         []AnsweredInputRecord `json:"answeredInputs,omitempty"`
+	QueuedTurns            []QueuedTurn          `json:"queued_turns,omitempty"`
+	TokenUsage             *TokenUsageSnapshot   `json:"tokenUsage,omitempty"`
+	TurnDiff               string                `json:"turnDiff,omitempty"`
+	Goal                   *GoalState            `json:"goal,omitempty"`
+	Warnings               []string              `json:"warnings,omitempty"`
+	ModelReroute           string                `json:"modelReroute,omitempty"`
+	PromptSuggestion       *PromptSuggestion     `json:"promptSuggestion,omitempty"`
+
+	// A non-nil slice is an additive response, including when it is empty.
+	SupplementalItems []SupplementalHistoryItem `json:"supplemental_items,omitzero"`
+}
+
+// SessionEvent is a live streamed update emitted to attached session subscribers.
+type SessionEvent struct {
+	Seq                     uint64              `json:"seq,omitempty"`
+	SessionID               string              `json:"session_id"`
+	ThreadID                string              `json:"thread_id,omitempty"`
+	TurnID                  string              `json:"turn_id,omitempty"`
+	ItemID                  string              `json:"item_id,omitempty"`
+	Type                    string              `json:"type"`
+	Phase                   string              `json:"phase,omitempty"`
+	ChunkIndex              int                 `json:"chunk_index,omitempty"`
+	ChunkTotal              int                 `json:"chunk_total,omitempty"`
+	Delta                   string              `json:"delta,omitempty"`
+	Text                    string              `json:"text,omitempty"`
+	WarningKey              string              `json:"warning_key,omitempty"`
+	ThoughtSummary          string              `json:"thought_summary,omitempty"`
+	ThoughtText             string              `json:"thought_text,omitempty"`
+	SummaryIndex            int64               `json:"summary_index,omitempty"`
+	DurationMs              int64               `json:"duration_ms,omitempty"`
+	CompletedAtMs           int64               `json:"completed_at_ms,omitempty"`
+	Status                  string              `json:"status,omitempty"`
+	Title                   string              `json:"title,omitempty"`
+	Error                   string              `json:"error,omitempty"`
+	VerificationURL         string              `json:"verification_url,omitempty"`
+	ResetAt                 string              `json:"reset_at,omitempty"`
+	WillRetry               bool                `json:"will_retry,omitempty"`
+	RetryAttempt            int                 `json:"retry_attempt,omitempty"`
+	RetryMaxAttempts        int                 `json:"retry_max_attempts,omitempty"`
+	RetryDelayMs            int64               `json:"retry_delay_ms,omitempty"`
+	WillContinue            bool                `json:"will_continue,omitempty"`
+	BackgroundTaskCount     int                 `json:"background_task_count,omitempty"`
+	BackgroundWakeupPending bool                `json:"background_wakeup_pending,omitempty"`
+	Item                    *TurnItem           `json:"item,omitempty"`
+	TurnItems               []TurnItem          `json:"turn_items,omitempty"`
+	QueuedTurns             []QueuedTurn        `json:"queued_turns,omitempty"`
+	Request                 *PendingRequest     `json:"request,omitempty"`
+	RequestID               string              `json:"requestId,omitempty"`
+	RequestKind             PendingRequestKind  `json:"requestKind,omitempty"`
+	Outcome                 string              `json:"outcome,omitempty"`
+	HandlerAttribution      string              `json:"handlerAttribution,omitempty"`
+	TokenUsage              *TokenUsageSnapshot `json:"tokenUsage,omitempty"`
+	Goal                    *GoalState          `json:"goal,omitempty"`
+	SchedulerEvent          *SchedulerEventMeta `json:"scheduler_event,omitempty"`
+	ArtifactCard            *ArtifactCardMeta   `json:"artifact_card,omitempty"`
+	ExtensionEvent          *ExtensionEventMeta `json:"extension_event,omitempty"`
+	Overlay                 *TurnItemOverlay    `json:"overlay,omitempty"`
+	SwarmDelta              *SwarmBoardDelta    `json:"swarm_delta,omitempty"`
+	RawEvent                json.RawMessage     `json:"rawEvent,omitempty"`
+}
+
+// CodexBinaryMode values select how Kong resolves external CLI binaries.
+const (
+	BinaryModeAuto    = "auto"
+	BinaryModeManaged = "managed"
+	BinaryModeCustom  = "custom"
+)
+
+// CodexBinaryChannel selects the release stream used when checking for updates.
+const (
+	BinaryChannelStable = "stable"
+	BinaryChannelBeta   = "beta"
+)
+
+// CodexBinaryPhase values describe the active lifecycle state of CLI binary operations.
+const (
+	BinaryPhaseIdle        = "idle"
+	BinaryPhaseChecking    = "checking"
+	BinaryPhaseDownloading = "downloading"
+	BinaryPhaseExtracting  = "extracting"
+	BinaryPhaseVerifying   = "verifying"
+	BinaryPhaseUpdating    = "updating"
+	BinaryPhaseRemoving    = "removing"
+	BinaryPhaseSucceeded   = "succeeded"
+	BinaryPhaseFailed      = "failed"
+	BinaryPhaseCancelled   = "cancelled"
+)
+
+// CodexBinarySource values identify who installed or provides the active CLI binary.
+const (
+	BinarySourceManaged  = "managed"
+	BinarySourceHomebrew = "homebrew"
+	BinarySourceNpm      = "npm"
+	BinarySourcePnpm     = "pnpm"
+	BinarySourceBun      = "bun"
+	BinarySourceYarn     = "yarn"
+	BinarySourceVolta    = "volta"
+	BinarySourceMise     = "mise"
+	BinarySourceNative   = "native"
+	BinarySourceVitePlus = "viteplus"
+	BinarySourceSystem   = "system"
+	BinarySourceCustom   = "custom"
+
+	BinaryUpdatePolicyCheck  = "check"  // Auto-check and notify (default)
+	BinaryUpdatePolicyAuto   = "auto"   // Auto-check and update when idle
+	BinaryUpdatePolicyManual = "manual" // Manual check only
+
+	DefaultBinaryCheckIntervalHours = 1
+	MinBinaryCheckIntervalHours     = 1
+	MaxBinaryCheckIntervalHours     = 24
+)
+
+// CodexBinaryConfig persists user-configured CLI binary selection and update preferences.
+type CodexBinaryConfig struct {
+	Mode               string  `json:"mode"` // "auto", "managed", "custom"
+	CustomBinaryPath   string  `json:"custom_binary_path,omitempty"`
+	Channel            string  `json:"channel"` // "stable", "beta"
+	AutoUpdateEngines  bool    `json:"auto_update_engines"`
+	UpdatePolicy       string  `json:"update_policy,omitempty"`        // "check", "auto", "manual"
+	CheckIntervalHours float64 `json:"check_interval_hours,omitempty"` // 1..24, default 1
+}
+
+// CodexReleaseAsset describes a downloadable Codex package release archive for a host target.
+type CodexReleaseAsset struct {
+	Version      string `json:"version"`
+	Target       string `json:"target"`
+	URL          string `json:"url"`
+	SHA256       string `json:"sha256,omitempty"`
+	ArchiveBytes int64  `json:"archive_bytes,omitempty"`
+}
+
+// AntigravityReleaseAsset describes a verified Google Antigravity CLI release package.
+type AntigravityReleaseAsset struct {
+	Version        string `json:"version"`
+	Target         string `json:"target"`
+	URL            string `json:"url"`
+	SHA512         string `json:"sha512,omitempty"`
+	SHA256         string `json:"sha256,omitempty"`
+	ArchiveBytes   int64  `json:"archive_bytes,omitempty"`
+	Format         string `json:"format,omitempty"`          // "tar.gz" or "executable"
+	ExecutableName string `json:"executable_name,omitempty"` // "antigravity" or "agy.exe"
+}
+
+// CodexInstallOptions configures an on-demand managed Codex CLI installation.
+type CodexInstallOptions struct {
+	Version   string `json:"version,omitempty"`
+	Reinstall bool   `json:"reinstall,omitempty"`
+}
+
+// ExternalCLIAuth values classify passive authentication readiness for optional external CLIs.
+const (
+	ExternalCLIAuthAuthenticated   = "authenticated"
+	ExternalCLIAuthUnauthenticated = "unauthenticated"
+)
+
+// CodexBinaryState reports resolved binary metadata, compatibility, updates, and operation progress.
+//
+//archlint:allow ARCH-STATE flat JSON-RPC binary status wire payload
+type CodexBinaryState struct {
+	Driver                string            `json:"driver"` // "codex"
+	Config                CodexBinaryConfig `json:"config"`
+	Installed             bool              `json:"installed"`
+	ExecutablePath        string            `json:"executable_path,omitempty"`
+	RealExecutablePath    string            `json:"real_executable_path,omitempty"`
+	Source                string            `json:"source,omitempty"`
+	InstalledVersion      string            `json:"installed_version,omitempty"`
+	AuthStatus            string            `json:"auth_status,omitempty"` // "", "authenticated", "unauthenticated"
+	ManagedInstalled      bool              `json:"managed_installed"`
+	ManagedVersion        string            `json:"managed_version,omitempty"`
+	ManagedExecutablePath string            `json:"managed_executable_path,omitempty"`
+	Compatibility         string            `json:"compatibility,omitempty"` // "supported", "legacy", "unavailable"
+	ProtocolMode          string            `json:"protocol_mode,omitempty"` // "v2", "legacy"
+	LatestVersion         string            `json:"latest_version,omitempty"`
+	UpdateAvailable       bool              `json:"update_available"`
+	UpdateCommand         string            `json:"update_command,omitempty"`
+	CanInstallManaged     bool              `json:"can_install_managed"`
+	CanUpdate             bool              `json:"can_update"`
+	CanRemoveManaged      bool              `json:"can_remove_managed"`
+	CanRemove             bool              `json:"can_remove,omitempty"`
+	RemoveCommand         string            `json:"remove_command,omitempty"`
+	RemoveBin             string            `json:"-"`
+	RemoveArgs            []string          `json:"-"`
+	RemoveEnv             []string          `json:"-"`
+	RemovePaths           []string          `json:"-"`
+	ActiveSessionCount    int               `json:"active_session_count"`
+	DaemonRunning         bool              `json:"daemon_running"`
+	DaemonBinaryPath      string            `json:"daemon_binary_path,omitempty"`
+	RestartRequired       bool              `json:"restart_required"`
+	Phase                 string            `json:"phase"`
+	OperationID           string            `json:"operation_id,omitempty"`
+	TargetVersion         string            `json:"target_version,omitempty"`
+	DownloadedBytes       int64             `json:"downloaded_bytes"`
+	TotalBytes            int64             `json:"total_bytes"`
+	ProgressLine          string            `json:"progress_line,omitempty"`
+	ErrorKind             string            `json:"error_kind,omitempty"`
+	ErrorDetail           string            `json:"error_detail,omitempty"`
+	LastCheckedAt         int64             `json:"last_checked_at,omitempty"`
+}
+
+// KongCLIPathSetup describes the shell startup configuration file where Kong's CLI folder can be added to PATH.
+type KongCLIPathSetup struct {
+	File  string `json:"file"`
+	Added bool   `json:"added"`
+}
+
+// KongCLICommandState reports installation and PATH status for Kong's own `kong` command-line tool.
+type KongCLICommandState struct {
+	Supported     bool              `json:"supported"`
+	InstalledPath string            `json:"installed_path"`
+	OnPath        bool              `json:"on_path"`
+	LauncherPath  string            `json:"launcher_path,omitempty"`
+	ShadowedBy    string            `json:"shadowed_by"`
+	PathSetup     *KongCLIPathSetup `json:"path_setup"`
+	ErrorKind     string            `json:"error_kind,omitempty"`
+	ErrorPath     string            `json:"error_path,omitempty"`
+	ErrorDetail   string            `json:"error_detail,omitempty"`
+}
+
+// ClonePendingRequest returns a deep copy of r with all slice and pointer fields cloned.
+func ClonePendingRequest(r PendingRequest) PendingRequest {
+	cp := r
+	if len(r.ExecpolicyAmendment) > 0 {
+		cp.ExecpolicyAmendment = append([]string(nil), r.ExecpolicyAmendment...)
+	}
+	if r.NetworkPolicyAmendment != nil {
+		nr := *r.NetworkPolicyAmendment
+		cp.NetworkPolicyAmendment = &nr
+	}
+	if len(r.Changes) > 0 {
+		cp.Changes = append([]FileChangeSummary(nil), r.Changes...)
+	}
+	if r.Permissions != nil {
+		p := *r.Permissions
+		p.ReadRoots = append([]string(nil), p.ReadRoots...)
+		p.WriteRoots = append([]string(nil), p.WriteRoots...)
+		p.NetworkHosts = append([]string(nil), p.NetworkHosts...)
+		p.MacOSSummary = append([]string(nil), p.MacOSSummary...)
+		cp.Permissions = &p
+	}
+	if len(r.Questions) > 0 {
+		qs := make([]PendingQuestion, len(r.Questions))
+		for i, q := range r.Questions {
+			qc := q
+			if len(q.Options) > 0 {
+				qc.Options = append([]PendingQuestionOption(nil), q.Options...)
+			}
+			qs[i] = qc
+		}
+		cp.Questions = qs
+	}
+	if len(r.ElicitationFields) > 0 {
+		fs := make([]ElicitationField, len(r.ElicitationFields))
+		for i, f := range r.ElicitationFields {
+			fc := f
+			if len(f.Options) > 0 {
+				fc.Options = append([]ElicitationOption(nil), f.Options...)
+			}
+			if len(f.Default) > 0 {
+				fc.Default = append([]string(nil), f.Default...)
+			}
+			if f.MinValue != nil {
+				v := *f.MinValue
+				fc.MinValue = &v
+			}
+			if f.MaxValue != nil {
+				v := *f.MaxValue
+				fc.MaxValue = &v
+			}
+			if f.MinLength != nil {
+				v := *f.MinLength
+				fc.MinLength = &v
+			}
+			if f.MaxLength != nil {
+				v := *f.MaxLength
+				fc.MaxLength = &v
+			}
+			if f.MinItems != nil {
+				v := *f.MinItems
+				fc.MinItems = &v
+			}
+			if f.MaxItems != nil {
+				v := *f.MaxItems
+				fc.MaxItems = &v
+			}
+			fs[i] = fc
+		}
+		cp.ElicitationFields = fs
+	}
+	return cp
+}
+
+// CloneTokenUsage returns a copy of u (including ModelContextWindow), or nil when u is nil.
+func CloneTokenUsage(u *TokenUsageSnapshot) *TokenUsageSnapshot {
+	if u == nil {
+		return nil
+	}
+	cp := *u
+	if u.ModelContextWindow != nil {
+		v := *u.ModelContextWindow
+		cp.ModelContextWindow = &v
+	}
+	return &cp
+}

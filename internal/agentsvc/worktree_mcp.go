@@ -162,20 +162,20 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 	}
 
 	// Per-session serialization lock.
-	s.worktreeLaunchMu.Lock()
-	if s.worktreeHandoffInFlight == nil {
-		s.worktreeHandoffInFlight = make(map[string]bool)
+	s.wt.worktreeLaunchMu.Lock()
+	if s.wt.worktreeHandoffInFlight == nil {
+		s.wt.worktreeHandoffInFlight = make(map[string]bool)
 	}
-	if s.worktreeHandoffInFlight[sid] {
-		s.worktreeLaunchMu.Unlock()
+	if s.wt.worktreeHandoffInFlight[sid] {
+		s.wt.worktreeLaunchMu.Unlock()
 		return nil, errors.New("a worktree handoff is already in progress for this session")
 	}
-	s.worktreeHandoffInFlight[sid] = true
-	s.worktreeLaunchMu.Unlock()
+	s.wt.worktreeHandoffInFlight[sid] = true
+	s.wt.worktreeLaunchMu.Unlock()
 	defer func() {
-		s.worktreeLaunchMu.Lock()
-		delete(s.worktreeHandoffInFlight, sid)
-		s.worktreeLaunchMu.Unlock()
+		s.wt.worktreeLaunchMu.Lock()
+		delete(s.wt.worktreeHandoffInFlight, sid)
+		s.wt.worktreeLaunchMu.Unlock()
 	}()
 
 	sess, proj, ok := s.FindSessionAny(sid)
@@ -248,9 +248,9 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 	shouldRunSetup := args.RunSetupScript == nil || *args.RunSetupScript
 	if shouldRunSetup {
 		if script, hasScript := FindWorktreeSetupScript(proj.Scripts); hasScript {
-			s.worktreeLaunchMu.Lock()
-			pty := s.worktreeSetupPTY
-			s.worktreeLaunchMu.Unlock()
+			s.wt.worktreeLaunchMu.Lock()
+			pty := s.wt.worktreeSetupPTY
+			s.wt.worktreeLaunchMu.Unlock()
 			if pty != nil {
 				runner := NewWorktreeSetupScriptRunner(pty)
 				if run, runErr := runner.Start(ctx, WorktreeSetupScriptInput{

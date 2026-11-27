@@ -3,7 +3,6 @@ package extbridge
 import (
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -29,12 +28,10 @@ type loopbackInstance struct {
 	nodeID       string // non-empty when routed through a single ingress gateway to a target node
 	gatewayMode  bool
 	pluginID     string
-	access       atomic.Pointer[viewAccess]
-	renewMu      sync.Mutex
-	transportMu  sync.Mutex
-	transportCli *kongd.Client
-	transport    *http.Transport
-	hubLn        net.Listener
+	access      atomic.Pointer[viewAccess]
+	renewMu     sync.Mutex
+	transport   kongd.ClientTransportCache
+	hubLn       net.Listener
 	boardLn      net.Listener
 	hubSrv       *http.Server
 	boardSrv     *http.Server
@@ -341,31 +338,7 @@ func (inst *loopbackInstance) ticketForRequest(ctx context.Context, cli *kongd.C
 // so module-heavy Ryugi views (75+ ES chunks + 7.7 MB document editor) do not
 // open a fresh P2P/SSH/TLS connection per asset.
 func (inst *loopbackInstance) httpTransport(cli *kongd.Client) *http.Transport {
-	inst.transportMu.Lock()
-	if inst.transport != nil && inst.transportCli == cli {
-		tr := inst.transport
-		inst.transportMu.Unlock()
-		return tr
-	}
-	old := inst.transport
-	tr := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return cli.DialRaw(ctx)
-		},
-		MaxIdleConns:          8,
-		MaxIdleConnsPerHost:   8,
-		MaxConnsPerHost:       8,
-		IdleConnTimeout:       30 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-		DisableCompression:    true,
-	}
-	inst.transportCli = cli
-	inst.transport = tr
-	inst.transportMu.Unlock()
-	if old != nil {
-		old.CloseIdleConnections()
-	}
-	return tr
+	return inst.transport.Get(cli, 8, 8)
 }
 
 func (inst *loopbackInstance) targetURL(routeKind, subpath string) string {
@@ -456,57 +429,20 @@ func forwardWebSocket(
 	cli *kongd.Client,
 	extPath, rawQuery, ticket, acceptLang string,
 ) {
-	hj, ok := w.(http.Hijacker)
-	if !ok {
-		http.Error(w, "websocket hijack unsupported", http.StatusInternalServerError)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	upConn, err := cli.DialRaw(ctx)
-	cancel()
-	if err != nil {
-		http.Error(w, "dial remote kongd failed", http.StatusBadGateway)
-		return
-	}
-	clientConn, clientBuf, err := hj.Hijack()
-	if err != nil {
-		_ = upConn.Close()
-		return
-	}
-
-	outReq := r.Clone(r.Context())
-	outReq.URL.Path = extPath
-	outReq.URL.RawPath = ""
-	outReq.URL.RawQuery = rawQuery
-	cli.PrepareExtensionHTTPRequest(outReq)
-	outReq.Header.Set("X-Kong-Ext-Ticket", ticket)
-	if acceptLang != "" {
-		outReq.Header.Set("Accept-Language", acceptLang)
-	}
-	if err := outReq.Write(upConn); err != nil {
-		_ = upConn.Close()
-		_ = clientConn.Close()
-		return
-	}
-	if clientBuf != nil && clientBuf.Reader.Buffered() > 0 {
-		buf := make([]byte, clientBuf.Reader.Buffered())
-		if n, _ := clientBuf.Read(buf); n > 0 {
-			_, _ = upConn.Write(buf[:n])
-		}
-	}
-
-	done := make(chan struct{}, 2)
-	go func() {
-		_, _ = io.Copy(upConn, clientConn)
-		done <- struct{}{}
-	}()
-	go func() {
-		_, _ = io.Copy(clientConn, upConn)
-		done <- struct{}{}
-	}()
-	<-done
-	_ = upConn.Close()
-	_ = clientConn.Close()
+	kongd.ProxyRawWebSocket(w, r, kongd.RawWebSocketProxyOptions{
+		Dial:         cli.DialRaw,
+		DialTimeout:  5 * time.Second,
+		DialErrMsg:   "dial remote kongd failed",
+		UpstreamPath: extPath,
+		RawQuery:     rawQuery,
+		PrepareHeaders: func(hdr http.Header) {
+			cli.PrepareExtensionHTTPRequest(&http.Request{Header: hdr})
+			hdr.Set("X-Kong-Ext-Ticket", ticket)
+			if acceptLang != "" {
+				hdr.Set("Accept-Language", acceptLang)
+			}
+		},
+	})
 }
 
 func (b *Bridge) ClosePlugin(pluginID string) {
@@ -569,12 +505,5 @@ func (inst *loopbackInstance) close() {
 	_ = inst.boardLn.Close()
 	_ = inst.hubSrv.Close()
 	_ = inst.boardSrv.Close()
-	inst.transportMu.Lock()
-	tr := inst.transport
-	inst.transport = nil
-	inst.transportCli = nil
-	inst.transportMu.Unlock()
-	if tr != nil {
-		tr.CloseIdleConnections()
-	}
+	inst.transport.Close()
 }

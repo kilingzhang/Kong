@@ -388,11 +388,11 @@ func TestSteerAbortSegmentCommandLifecycleAndSubagentFilter(t *testing.T) {
 
 	// Capture steer UUID from Session.
 	cs.mu.Lock()
-	if len(cs.pendingSteers) != 1 {
+	if len(cs.turn.pendingSteers) != 1 {
 		cs.mu.Unlock()
-		t.Fatalf("expected 1 pending steer, got %d", len(cs.pendingSteers))
+		t.Fatalf("expected 1 pending steer, got %d", len(cs.turn.pendingSteers))
 	}
-	steerUUID := cs.pendingSteers[0].uuid
+	steerUUID := cs.turn.pendingSteers[0].uuid
 	cs.mu.Unlock()
 
 	// Send `command_lifecycle` with state="cancelled" -> steer MUST remain unacknowledged so it gets requeued!
@@ -411,7 +411,7 @@ func TestSteerAbortSegmentCommandLifecycleAndSubagentFilter(t *testing.T) {
 	})
 	time.Sleep(50 * time.Millisecond)
 	cs.mu.Lock()
-	stillActive := cs.activeTurnID
+	stillActive := cs.turn.activeTurnID
 	cs.mu.Unlock()
 	if stillActive != turnID {
 		t.Fatalf("expected turn to remain open after steer-triggered aborted_streaming, activeTurnID=%q", stillActive)
@@ -752,7 +752,7 @@ func TestStopTaskResolvesToolUseIDToTaskID(t *testing.T) {
 		t.Fatalf("expected stop_task to resolve toolu_sub_42 -> task-sub-42, got %q", sentTaskID)
 	}
 	cs.mu.Lock()
-	_, stillMapped := cs.toolUseToTaskID["toolu_sub_42"]
+	_, stillMapped := cs.tasks.toolUseToTaskID["toolu_sub_42"]
 	cs.mu.Unlock()
 	if stillMapped {
 		t.Fatalf("expected toolUseToTaskID entry to be cleared after task_notification")
@@ -833,4 +833,504 @@ func TestFinalizeResultFrameBenignTerminalReasonDoesNotFailTurn(t *testing.T) {
 	runCase("completed", "completed", "WIN_OK", "completed")
 	runCase("end_turn", "end_turn", "在。有什么需要我做的？", "completed")
 	runCase("model_error", "model_error", "", "failed")
+}
+
+func TestUsageIterationsAndAdvisorContextMeasurement(t *testing.T) {
+	fp := newAlignmentFakeProc()
+	var (
+		mu     sync.Mutex
+		events []agentsvc.SessionEvent
+	)
+	drv := NewDriver(Options{
+		ExecutablePath: "/fake/claude",
+		ProcessFactory: fp.factory,
+	})
+	defer drv.Close()
+
+	ctx := context.Background()
+	ps, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
+		SessionID:   "sess-iterations",
+		Cwd:         t.TempDir(),
+		RuntimeMode: agentsvc.RuntimeModeFullAccess,
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession failed: %v", err)
+	}
+	turnID, err := ps.StartTurn(ctx, agentsvc.ProviderTurnRequest{Prompt: "Continue."})
+	if err != nil {
+		t.Fatalf("StartTurn failed: %v", err)
+	}
+
+	iterations := []map[string]any{
+		{
+			"type":                        "message",
+			"input_tokens":                2,
+			"cache_read_input_tokens":     543529,
+			"cache_creation_input_tokens": 214,
+			"output_tokens":               268,
+		},
+		{
+			"type":          "advisor_message",
+			"input_tokens":  545497,
+			"output_tokens": 3144,
+		},
+		{
+			"type":                        "message",
+			"input_tokens":                2,
+			"cache_read_input_tokens":     543743,
+			"cache_creation_input_tokens": 1008,
+			"output_tokens":               443,
+		},
+	}
+
+	fp.emit(map[string]any{
+		"type": "stream_event",
+		"event": map[string]any{
+			"type": "message_start",
+			"message": map[string]any{
+				"id":    "msg_advisor",
+				"model": "claude-opus-4-6",
+				"usage": map[string]any{
+					"input_tokens":                0,
+					"cache_read_input_tokens":     0,
+					"cache_creation_input_tokens": 0,
+					"output_tokens":               0,
+				},
+			},
+		},
+	})
+	fp.emit(map[string]any{
+		"type": "stream_event",
+		"event": map[string]any{
+			"type": "message_delta",
+			"usage": map[string]any{
+				"input_tokens":                4,
+				"cache_read_input_tokens":     1087272,
+				"cache_creation_input_tokens": 1222,
+				"output_tokens":               711,
+				"iterations":                  iterations,
+			},
+		},
+	})
+	fp.emit(map[string]any{
+		"type":       "result",
+		"subtype":    "success",
+		"session_id": "native-iter-1",
+		"result":     "Done.",
+		"usage": map[string]any{
+			"input_tokens":                4,
+			"cache_read_input_tokens":     1087272,
+			"cache_creation_input_tokens": 1222,
+			"output_tokens":               3855,
+			"iterations":                  iterations,
+		},
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		done := false
+		var lastTurnTotal, lastIn int64
+		for _, ev := range events {
+			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
+				lastTurnTotal = ev.TokenUsage.LastTurnTotalTokens
+				lastIn = ev.TokenUsage.LastInputTokens
+			}
+			if ev.Type == "turn_completed" && ev.TurnID == turnID {
+				done = true
+			}
+		}
+		mu.Unlock()
+		if done {
+			if lastIn != 544753 || lastTurnTotal != 545196 {
+				t.Fatalf("context tokens from last message iteration = (%d, %d), want (544753, 545196)", lastIn, lastTurnTotal)
+			}
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for turn_completed")
+}
+
+func TestDriverMCPAuthDedupAcrossReopenAndClearOnConnected(t *testing.T) {
+	var statusMu sync.Mutex
+	linearStatus := "needs-auth"
+	var events []agentsvc.SessionEvent
+	var evMu sync.Mutex
+
+	factory := func(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		errR, errW := io.Pipe()
+		var writeMu sync.Mutex
+		send := func(v any) {
+			b, _ := json.Marshal(v)
+			b = append(b, '\n')
+			writeMu.Lock()
+			_, _ = outW.Write(b)
+			writeMu.Unlock()
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer outW.Close()
+			defer errW.Close()
+			sc := bufio.NewScanner(inR)
+			for sc.Scan() {
+				var raw map[string]any
+				if json.Unmarshal(sc.Bytes(), &raw) != nil {
+					continue
+				}
+				switch raw["type"] {
+				case "control_request":
+					reqID, _ := raw["request_id"].(string)
+					reqObj, _ := raw["request"].(map[string]any)
+					resp := map[string]any{"ok": true}
+					switch reqObj["subtype"] {
+					case ControlSubtypeInitialize:
+						resp = map[string]any{"session_id": "mcp-dedup-thread"}
+					case ControlSubtypeMCPServerStatus:
+						statusMu.Lock()
+						st := linearStatus
+						statusMu.Unlock()
+						resp = map[string]any{
+							"mcpServers": []map[string]any{
+								{"name": "linear", "status": st, "scope": "user"},
+							},
+						}
+					}
+					send(map[string]any{
+						"type": "control_response",
+						"response": map[string]any{
+							"subtype":    "success",
+							"request_id": reqID,
+							"response":   resp,
+						},
+					})
+				case "user":
+					statusMu.Lock()
+					st := linearStatus
+					statusMu.Unlock()
+					send(map[string]any{
+						"type":        "system",
+						"subtype":     "init",
+						"session_id":  "mcp-dedup-thread",
+						"mcp_servers": []map[string]any{{"name": "linear", "status": st, "scope": "user"}},
+					})
+					send(map[string]any{
+						"type":       "result",
+						"subtype":    "success",
+						"session_id": "mcp-dedup-thread",
+						"result":     "ok",
+					})
+				}
+			}
+		}()
+		return ProcessPipes{
+			Stdin:  inW,
+			Stdout: outR,
+			Stderr: errR,
+			Wait:   func() error { <-done; return nil },
+			Kill:   func() error { _ = inW.Close(); _ = outW.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{
+		ExecutablePath: "/fake/claude",
+		ProcessFactory: factory,
+	})
+	defer drv.Close()
+
+	countNotices := func() int {
+		evMu.Lock()
+		defer evMu.Unlock()
+		n := 0
+		for _, ev := range events {
+			if ev.Type == "mcp_auth_required" && ev.Text == "linear" {
+				n++
+			}
+		}
+		return n
+	}
+
+	ctx := context.Background()
+	cwd := t.TempDir()
+	onEv := func(ev agentsvc.SessionEvent) {
+		evMu.Lock()
+		events = append(events, ev)
+		evMu.Unlock()
+	}
+
+	// Session 1: emits 1 mcp_auth_required notice.
+	ps1, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
+		SessionID:            "s1",
+		ResumeNativeThreadID: "mcp-dedup-thread",
+		Cwd:                  cwd,
+		RuntimeMode:          agentsvc.RuntimeModeFullAccess,
+		ProviderInstanceID:   "claude:default",
+		OnEvent:              onEv,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ps1.StartTurn(ctx, agentsvc.ProviderTurnRequest{Prompt: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	_ = ps1.Close()
+
+	// Session 2 (idle reopen on same thread/instance): still needs-auth -> stays at 1.
+	ps2, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
+		SessionID:            "s2",
+		ResumeNativeThreadID: "mcp-dedup-thread",
+		Cwd:                  cwd,
+		RuntimeMode:          agentsvc.RuntimeModeFullAccess,
+		ProviderInstanceID:   "claude:default",
+		OnEvent:              onEv,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ps2.StartTurn(ctx, agentsvc.ProviderTurnRequest{Prompt: "hi 2"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	if n := countNotices(); n != 1 {
+		t.Fatalf("expected 1 notice across reopen while still needs-auth, got %d", n)
+	}
+	_ = ps2.Close()
+
+	// Session 3 reports connected -> clears driver dedup.
+	statusMu.Lock()
+	linearStatus = "connected"
+	statusMu.Unlock()
+	ps3, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
+		SessionID:            "s3",
+		ResumeNativeThreadID: "mcp-dedup-thread",
+		Cwd:                  cwd,
+		RuntimeMode:          agentsvc.RuntimeModeFullAccess,
+		ProviderInstanceID:   "claude:default",
+		OnEvent:              onEv,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ps3.StartTurn(ctx, agentsvc.ProviderTurnRequest{Prompt: "hi 3"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	_ = ps3.Close()
+
+	// Session 4 loses sign-in again -> emits 2nd mcp_auth_required notice.
+	statusMu.Lock()
+	linearStatus = "needs-auth"
+	statusMu.Unlock()
+	ps4, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
+		SessionID:            "s4",
+		ResumeNativeThreadID: "mcp-dedup-thread",
+		Cwd:                  cwd,
+		RuntimeMode:          agentsvc.RuntimeModeFullAccess,
+		ProviderInstanceID:   "claude:default",
+		OnEvent:              onEv,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ps4.Close()
+	if _, err := ps4.StartTurn(ctx, agentsvc.ProviderTurnRequest{Prompt: "hi 4"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	if n := countNotices(); n != 2 {
+		t.Fatalf("expected 2 notices after connected cleared dedup, got %d", n)
+	}
+}
+
+func TestForkedSkillSubagentTranscriptModelAndCrossTurnGrouping(t *testing.T) {
+	cfgDir := t.TempDir()
+	cwd := t.TempDir()
+	nativeSID := "sess-subagent-1"
+	slug := claudeProjectSlugUnsafeRE.ReplaceAllString(cwd, "-")
+	subDir := filepath.Join(cfgDir, "projects", slug, nativeSID, "subagents")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "agent-task-fg.jsonl"), []byte(
+		`{"type":"assistant","message":{"id":"m1","model":"claude-haiku-4-5-20251001","content":[{"type":"text","text":"sub done"}]}}`+"\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fp := newAlignmentFakeProc()
+	var (
+		mu     sync.Mutex
+		events []agentsvc.SessionEvent
+	)
+	drv := NewDriver(Options{
+		ExecutablePath:   "/fake/claude",
+		DefaultConfigDir: cfgDir,
+		ProcessFactory:   fp.factory,
+	})
+	defer drv.Close()
+
+	ps, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:            "sess-sub-all",
+		ResumeNativeThreadID: nativeSID,
+		Cwd:                  cwd,
+		RuntimeMode:          agentsvc.RuntimeModeFullAccess,
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ps.Close()
+
+	// Turn 1: forked skill + foreground transcript-model subagent + background subagent.
+	turn1ID, err := ps.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: "/fork-probe go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1a. Forked skill: task_started -> task_notification -> late assistant reply frame.
+	fp.emit(map[string]any{
+		"type":        "system",
+		"subtype":     "task_started",
+		"task_id":     "task-fork",
+		"description": "/fork-probe",
+		"task_type":   "local_agent",
+		"session_id":  nativeSID,
+	})
+	fp.emit(map[string]any{
+		"type":       "system",
+		"subtype":    "task_notification",
+		"task_id":    "task-fork",
+		"status":     "completed",
+		"summary":    "/fork-probe",
+		"session_id": nativeSID,
+	})
+	fp.emit(map[string]any{
+		"type":               "assistant",
+		"parent_tool_use_id": "forked-command-fork-probe",
+		"message": map[string]any{
+			"model":   "claude-haiku-5-5",
+			"id":      "msg_fork",
+			"content": []map[string]any{{"type": "text", "text": "FORK-REPORT greetings"}},
+		},
+		"session_id": nativeSID,
+	})
+	// 1b. Foreground Agent subagent whose model is only in its transcript.
+	fp.emit(map[string]any{
+		"type":        "system",
+		"subtype":     "task_started",
+		"task_id":     "task-fg",
+		"tool_use_id": "toolu-fg",
+		"description": "One thing",
+		"task_type":   "local_agent",
+		"session_id":  nativeSID,
+	})
+	fp.emit(map[string]any{
+		"type":        "system",
+		"subtype":     "task_notification",
+		"task_id":     "task-fg",
+		"tool_use_id": "toolu-fg",
+		"status":      "completed",
+		"summary":     "OK",
+		"session_id":  nativeSID,
+	})
+	// 1c. Background subagent launched in Turn 1, continuing in Turn 2.
+	fp.emit(map[string]any{
+		"type":            "system",
+		"subtype":         "task_started",
+		"task_id":         "task-bg",
+		"tool_use_id":     "toolu-bg",
+		"description":     "Background Audit",
+		"task_type":       "local_agent",
+		"is_backgrounded": true,
+		"session_id":      nativeSID,
+	})
+	fp.emit(map[string]any{
+		"type":       "result",
+		"subtype":    "success",
+		"session_id": nativeSID,
+		"result":     "Turn 1 done",
+	})
+	time.Sleep(80 * time.Millisecond)
+
+	// Turn 2: background subagent emits task_progress + task_notification.
+	turn2ID, err := ps.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: "follow up"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turn2ID == turn1ID {
+		t.Fatalf("expected distinct turn2ID")
+	}
+	fp.emit(map[string]any{
+		"type":        "system",
+		"subtype":     "task_progress",
+		"task_id":     "task-bg",
+		"tool_use_id": "toolu-bg",
+		"description": "Reading commits",
+		"session_id":  nativeSID,
+	})
+	fp.emit(map[string]any{
+		"type":        "system",
+		"subtype":     "task_notification",
+		"task_id":     "task-bg",
+		"tool_use_id": "toolu-bg",
+		"status":      "completed",
+		"summary":     "Audit done",
+		"session_id":  nativeSID,
+	})
+	fp.emit(map[string]any{
+		"type":       "result",
+		"subtype":    "success",
+		"session_id": nativeSID,
+		"result":     "Turn 2 done",
+	})
+	time.Sleep(80 * time.Millisecond)
+
+	mu.Lock()
+	defer mu.Unlock()
+	var forkFinal, fgFinal, bgFinal *agentsvc.SubagentStateMeta
+	var bgTurns []string
+	for _, ev := range events {
+		if ev.Type != "subagent_updated" || ev.Item == nil || len(ev.Item.Subagents) == 0 {
+			continue
+		}
+		sub := ev.Item.Subagents[0]
+		switch ev.Item.ID {
+		case "subagent:task-fork":
+			cp := sub
+			forkFinal = &cp
+		case "subagent:task-fg":
+			cp := sub
+			fgFinal = &cp
+		case "subagent:task-bg":
+			cp := sub
+			bgFinal = &cp
+			bgTurns = append(bgTurns, ev.TurnID)
+		}
+	}
+	if forkFinal == nil || forkFinal.Model != "claude-haiku-5-5" || forkFinal.Result != "FORK-REPORT greetings" {
+		t.Fatalf("unexpected forked skill subagent card: %+v", forkFinal)
+	}
+	if fgFinal == nil || fgFinal.Model != "claude-haiku-4-5-20251001" {
+		t.Fatalf("expected foreground subagent model from transcript, got %+v", fgFinal)
+	}
+	if bgFinal == nil || len(bgTurns) < 3 {
+		t.Fatalf("expected >= 3 background subagent updates across turns, got %+v turns=%v", bgFinal, bgTurns)
+	}
+	for _, tid := range bgTurns {
+		if tid != turn1ID {
+			t.Fatalf("expected background subagent updates anchored to launching turn %q, got %v", turn1ID, bgTurns)
+		}
+	}
 }

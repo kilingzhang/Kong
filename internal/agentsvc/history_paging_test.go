@@ -713,8 +713,8 @@ func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
 	})
 
 	liveTurnID := "turn-live-3"
-	svc.streamMu.Lock()
-	svc.streamBySession[sess.ID] = &sessionStreamState{
+	svc.streams.streamMu.Lock()
+	svc.streams.streamBySession[sess.ID] = &sessionStreamState{
 		activeTurnID: liveTurnID,
 		liveOrder:    []string{liveTurnID + "\x00cmd-live"},
 		liveItems: map[string]*liveStreamItem{
@@ -730,7 +730,7 @@ func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
 			},
 		},
 	}
-	svc.streamMu.Unlock()
+	svc.streams.streamMu.Unlock()
 	svc.setActiveTurn(sess.ID, liveTurnID)
 
 	hyd, err := svc.HydrateSession(context.Background(), sess.ID)

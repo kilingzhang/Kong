@@ -490,3 +490,135 @@ func TestPiRPCExtensionUICompactUsageAndIdleTimeout(t *testing.T) {
 		t.Fatal("expected idle Pi session to be reaped after IdleTimeout once guard cleared")
 	}
 }
+
+func TestPiUsageDedupReasoningAndCompactStats(t *testing.T) {
+	factory := func(_ context.Context, _ SpawnSpec) (StdioPipes, error) {
+		serverIn, clientOut := io.Pipe()
+		clientIn, serverOut := io.Pipe()
+		go func() {
+			defer serverOut.Close()
+			defer serverIn.Close()
+			enc := json.NewEncoder(serverOut)
+			send := func(v map[string]any) {
+				_ = enc.Encode(v)
+			}
+			sc := bufio.NewScanner(serverIn)
+			for sc.Scan() {
+				var msg map[string]any
+				if json.Unmarshal(sc.Bytes(), &msg) != nil {
+					continue
+				}
+				id, _ := msg["id"].(string)
+				typ, _ := msg["type"].(string)
+				switch typ {
+				case "get_state":
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{
+							"sessionFile": "/tmp/pi-dedup.jsonl",
+							"model":       map[string]any{"provider": "anthropic", "id": "claude-sonnet-4-5"},
+						},
+					})
+				case "prompt":
+					send(map[string]any{"id": id, "type": "response", "command": typ, "success": true})
+					// Non-assistant role must be ignored; matching message_end + turn_end must count ONCE.
+					send(map[string]any{
+						"type": "message_end",
+						"message": map[string]any{
+							"role":  "user",
+							"usage": map[string]any{"input": 999, "output": 10, "totalTokens": 1009},
+						},
+					})
+					usage := map[string]any{
+						"input":       1000,
+						"cacheRead":   200,
+						"cacheWrite":  50,
+						"output":      300,
+						"reasoning":   120,
+						"totalTokens": 1550,
+					}
+					send(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "usage": usage}})
+					send(map[string]any{"type": "turn_end", "message": map[string]any{"role": "assistant", "usage": usage}})
+					send(map[string]any{"type": "agent_end"})
+				case "compact":
+					send(map[string]any{"id": id, "type": "response", "command": typ, "success": true})
+				case "get_session_stats":
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{
+							"contextUsage": map[string]any{"tokens": 420, "contextWindow": 200000},
+						},
+					})
+				}
+			}
+		}()
+		return StdioPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{TransportFactory: factory})
+	defer drv.Close()
+
+	var mu sync.Mutex
+	var snaps []*agentsvc.TokenUsageSnapshot
+	turnDone := make(chan struct{}, 2)
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID: "sess-pi-dedup",
+		Cwd:       t.TempDir(),
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
+				cp := *ev.TokenUsage
+				mu.Lock()
+				snaps = append(snaps, &cp)
+				mu.Unlock()
+			}
+			if ev.Type == "turn_completed" {
+				turnDone <- struct{}{}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+
+	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{SessionID: "sess-pi-dedup", Prompt: "Go"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	select {
+	case <-turnDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Pi turn")
+	}
+
+	mu.Lock()
+	if len(snaps) != 1 {
+		mu.Unlock()
+		t.Fatalf("expected exactly 1 token_usage_updated across message_end+turn_end, got %d", len(snaps))
+	}
+	first := snaps[0]
+	mu.Unlock()
+	if first.TotalTokens != 1550 || first.InputTokens != 1250 || first.CachedInputTokens != 200 ||
+		first.OutputTokens != 300 || first.ReasoningOutputTokens != 120 || first.LastReasoningOutputTokens != 120 {
+		t.Fatalf("unexpected dedup/reasoning snapshot = %+v", first)
+	}
+
+	if err := sess.(*Session).Compact(context.Background()); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(snaps) != 2 {
+		t.Fatalf("expected post-compact get_session_stats usage event, got %d", len(snaps))
+	}
+	comp := snaps[1]
+	if comp.LastTurnTotalTokens != 420 || comp.LastInputTokens != 0 || comp.TotalTokens != 1550 ||
+		comp.ModelContextWindow == nil || *comp.ModelContextWindow != 200000 {
+		t.Fatalf("unexpected post-compact stats snapshot = %+v", comp)
+	}
+}

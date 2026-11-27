@@ -185,6 +185,24 @@ func draftScopeIDs(key string, v ComposerDraft) (sessionID, projectID string) {
 	return sessionID, projectID
 }
 
+func (ds *draftStore) saveSingleLocked(k string, v ComposerDraft) error {
+	if ds.db == nil {
+		return nil
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	sid, pid := draftScopeIDs(k, v)
+	return ds.db.PutDraft(kongdb.DraftRow{
+		Key:         k,
+		SessionID:   sid,
+		ProjectID:   pid,
+		DataJSON:    string(raw),
+		UpdatedAtMs: v.UpdatedAtMs,
+	})
+}
+
 func (ds *draftStore) saveLocked() error {
 	if ds.db == nil {
 		return nil
@@ -294,15 +312,21 @@ func (s *Service) PutDraft(in ComposerDraft) (ComposerDraft, bool, error) {
 	}
 	stored := cloneComposerDraft(in)
 	ds.entries[ck] = stored
+	beforeTrim := len(ds.entries)
 	ds.trimLocked()
-	err := ds.saveLocked()
+	var err error
+	if len(ds.entries) < beforeTrim {
+		err = ds.saveLocked()
+	} else {
+		err = ds.saveSingleLocked(ck, stored)
+	}
 	ds.mu.Unlock()
 	if err != nil {
 		return ComposerDraft{}, false, err
 	}
-	if s.onDraftChanged != nil {
+	if s.callbacks.onDraftChanged != nil {
 		cp := cloneComposerDraft(stored)
-		s.onDraftChanged(DraftEvent{Action: "put", Key: ck, Draft: &cp})
+		s.callbacks.onDraftChanged(DraftEvent{Action: "put", Key: ck, Draft: &cp})
 	}
 	return cloneComposerDraft(stored), true, nil
 }
@@ -321,13 +345,16 @@ func (s *Service) DeleteDraft(key string) (bool, error) {
 		return false, nil
 	}
 	delete(ds.entries, ck)
-	err := ds.saveLocked()
+	var err error
+	if ds.db != nil {
+		err = ds.db.DeleteDraft(ck)
+	}
 	ds.mu.Unlock()
 	if err != nil {
 		return false, err
 	}
-	if s.onDraftChanged != nil {
-		s.onDraftChanged(DraftEvent{Action: "delete", Key: ck})
+	if s.callbacks.onDraftChanged != nil {
+		s.callbacks.onDraftChanged(DraftEvent{Action: "delete", Key: ck})
 	}
 	return true, nil
 }

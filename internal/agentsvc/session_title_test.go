@@ -35,7 +35,8 @@ func TestSanitizeGeneratedSessionTitle(t *testing.T) {
 	}
 }
 
-func TestAutoSessionTitleGeneration(t *testing.T) {
+func newSessionTitleTestHarness(t *testing.T, handler func(context.Context, protocol.Request) (protocol.Response, bool, error)) (*Service, *mockTransport, Project) {
+	t.Helper()
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
@@ -45,13 +46,34 @@ func TestAutoSessionTitleGeneration(t *testing.T) {
 	tr := &mockTransport{}
 	client := protocol.NewClient(tr)
 	proc := appserver.NewProcessFromClient(client)
+	m2BaseTransportHandlers(repoDir, tr, handler)
 
+	svc, err := New(Options{
+		StateDir:      tmp,
+		ServerVersion: "0.169.0",
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "mock-codex", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	proj, _, err := svc.AddProject("Repo", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, tr, proj
+}
+
+func TestAutoSessionTitleGeneration(t *testing.T) {
 	var (
 		mu          sync.Mutex
 		samples     []threadSampleParams
 		upstreamSet []string
 	)
-	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+	svc, tr, proj := newSessionTitleTestHarness(t, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
 		switch req.Method {
 		case "thread/sample":
 			var p threadSampleParams
@@ -75,24 +97,7 @@ func TestAutoSessionTitleGeneration(t *testing.T) {
 		}
 		return protocol.Response{}, false, nil
 	})
-
-	svc, err := New(Options{
-		StateDir:      tmp,
-		ServerVersion: "0.169.0",
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "mock-codex", nil
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
 	svc.ConfigureExperimental(ExperimentalConfig{PromptSuggestions: true})
-
-	proj, _, err := svc.AddProject("Repo", repoDir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "首句标题",
@@ -143,21 +148,11 @@ func TestAutoSessionTitleGeneration(t *testing.T) {
 }
 
 func TestRegenerateSessionTitleUsesConversation(t *testing.T) {
-	tmp := t.TempDir()
-	repoDir := filepath.Join(tmp, "repo")
-	if err := os.MkdirAll(repoDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	tr := &mockTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
-
 	var (
 		mu      sync.Mutex
 		samples []threadSampleParams
 	)
-	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+	svc, _, proj := newSessionTitleTestHarness(t, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
 		switch req.Method {
 		case "thread/turns/list":
 			b, _ := json.Marshal(map[string]any{
@@ -182,23 +177,6 @@ func TestRegenerateSessionTitleUsesConversation(t *testing.T) {
 		}
 		return protocol.Response{}, false, nil
 	})
-
-	svc, err := New(Options{
-		StateDir:      tmp,
-		ServerVersion: "0.169.0",
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "mock-codex", nil
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-
-	proj, _, err := svc.AddProject("Repo", repoDir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	sess, _, err := svc.CreateSession(proj.ID, "旧标题", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -236,22 +214,13 @@ func waitSessionTitle(t *testing.T, svc *Service, sessionID, want string) {
 }
 
 func TestForkSessionGeneratesTitleAfterFirstMessage(t *testing.T) {
-	tmp := t.TempDir()
-	repoDir := filepath.Join(tmp, "repo")
-	if err := os.MkdirAll(repoDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	tr := &mockTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
-
 	var (
 		mu       sync.Mutex
 		samples  []threadSampleParams
 		nameSets []string
+		repoDir  string
 	)
-	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+	svc, tr, proj := newSessionTitleTestHarness(t, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
 		switch req.Method {
 		case "thread/fork":
 			b, _ := json.Marshal(map[string]any{
@@ -293,23 +262,7 @@ func TestForkSessionGeneratesTitleAfterFirstMessage(t *testing.T) {
 		}
 		return protocol.Response{}, false, nil
 	})
-
-	svc, err := New(Options{
-		StateDir:      tmp,
-		ServerVersion: "0.169.0",
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "mock-codex", nil
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-
-	proj, _, err := svc.AddProject("Repo", repoDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	repoDir = proj.RootPath
 	src, _, err := svc.CreateSession(proj.ID, "Source Session", "", "")
 	if err != nil {
 		t.Fatal(err)

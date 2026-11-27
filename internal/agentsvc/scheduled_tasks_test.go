@@ -369,13 +369,13 @@ func TestScheduledTaskMissedFixedTimeAndHeldOccurrence(t *testing.T) {
 	}
 
 	// Inject a held queued turn for intTask onto the idle session.
-	svc.queueMu.Lock()
-	svc.queuedBySession[sess.ID] = []QueuedTurn{{
+	svc.queue.queueMu.Lock()
+	svc.queue.queuedBySession[sess.ID] = []QueuedTurn{{
 		ID:              "qt-held",
 		Prompt:          "Ping",
 		ScheduledTaskID: intTask.ID,
 	}}
-	svc.queueMu.Unlock()
+	svc.queue.queueMu.Unlock()
 
 	curTime = curTime.Add(2 * time.Minute)
 	svc.RunDueScheduledWork(context.Background())

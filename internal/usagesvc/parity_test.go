@@ -70,15 +70,15 @@ func TestAllProvidersOrderAndModelFilter(t *testing.T) {
 		HostID:   "hostid:filter",
 		HomeDir:  tmp,
 		Env: map[string]string{
-			"CODEX_HOME":               filepath.Join(tmp, "codex"),
-			"CLAUDE_CONFIG_DIR":        filepath.Join(tmp, "claude-none"),
-			"GROK_HOME":                filepath.Join(tmp, "grok-none"),
-			"OPENCODE_DATA_DIR":        filepath.Join(tmp, "oc-none"),
-			"MUSE_HOME":                filepath.Join(tmp, "muse"),
-			"CURSOR_STATE_DB":          "off",
-			"CURSOR_USAGE_DISABLE":     "1",
-			"ANTIGRAVITY_DATA_DIR":     filepath.Join(tmp, "agy-none"),
-			"PI_CODING_AGENT_DIR":      filepath.Join(tmp, "pi-none"),
+			"CODEX_HOME":           filepath.Join(tmp, "codex"),
+			"CLAUDE_CONFIG_DIR":    filepath.Join(tmp, "claude-none"),
+			"GROK_HOME":            filepath.Join(tmp, "grok-none"),
+			"OPENCODE_DATA_DIR":    filepath.Join(tmp, "oc-none"),
+			"MUSE_HOME":            filepath.Join(tmp, "muse"),
+			"CURSOR_STATE_DB":      "off",
+			"CURSOR_USAGE_DISABLE": "1",
+			"ANTIGRAVITY_DATA_DIR": filepath.Join(tmp, "agy-none"),
+			"PI_CODING_AGENT_DIR":  filepath.Join(tmp, "pi-none"),
 		},
 		Now: func() time.Time { return now },
 	})
@@ -149,12 +149,12 @@ func TestMuseReaderAndIncrementalCache(t *testing.T) {
 		HostID:   "hostid:muse",
 		HomeDir:  tmp,
 		Env: map[string]string{
-			"CODEX_HOME":        filepath.Join(tmp, "none"),
-			"CLAUDE_CONFIG_DIR": filepath.Join(tmp, "none"),
-			"GROK_HOME":         filepath.Join(tmp, "none"),
-			"OPENCODE_DATA_DIR": filepath.Join(tmp, "none"),
-			"MUSE_HOME":         filepath.Join(tmp, "muse"),
-			"CURSOR_STATE_DB":   "off",
+			"CODEX_HOME":           filepath.Join(tmp, "none"),
+			"CLAUDE_CONFIG_DIR":    filepath.Join(tmp, "none"),
+			"GROK_HOME":            filepath.Join(tmp, "none"),
+			"OPENCODE_DATA_DIR":    filepath.Join(tmp, "none"),
+			"MUSE_HOME":            filepath.Join(tmp, "muse"),
+			"CURSOR_STATE_DB":      "off",
 			"CURSOR_USAGE_DISABLE": "1",
 		},
 		Now: func() time.Time { return now },
@@ -272,12 +272,12 @@ INSERT INTO session_message VALUES ('mf4', 'sess-fork', 'assistant', %d, %d, '{"
 		HostID:   "hostid:oc",
 		HomeDir:  tmp,
 		Env: map[string]string{
-			"CODEX_HOME":        filepath.Join(tmp, "none"),
-			"CLAUDE_CONFIG_DIR": filepath.Join(tmp, "none"),
-			"GROK_HOME":         filepath.Join(tmp, "none"),
-			"OPENCODE_DATA_DIR": ocDir,
-			"MUSE_HOME":         filepath.Join(tmp, "none"),
-			"CURSOR_STATE_DB":   "off",
+			"CODEX_HOME":           filepath.Join(tmp, "none"),
+			"CLAUDE_CONFIG_DIR":    filepath.Join(tmp, "none"),
+			"GROK_HOME":            filepath.Join(tmp, "none"),
+			"OPENCODE_DATA_DIR":    ocDir,
+			"MUSE_HOME":            filepath.Join(tmp, "none"),
+			"CURSOR_STATE_DB":      "off",
 			"CURSOR_USAGE_DISABLE": "1",
 		},
 		Now: func() time.Time { return now },
@@ -432,17 +432,17 @@ INSERT INTO ItemTable VALUES ('cursorAuth/stripeMembershipType', 'pro');
 		HTTPClient:        srv.Client(),
 		AllowNetworkFetch: true,
 		Env: map[string]string{
-			"CODEX_HOME":                   filepath.Join(tmp, "none"),
-			"CLAUDE_CONFIG_DIR":            filepath.Join(tmp, "none"),
-			"CLAUDE_USAGE_LIMITS_DISABLE":  "1",
-			"GROK_HOME":                    filepath.Join(tmp, "none"),
-			"GROK_LIMITS_DISABLE":          "1",
-			"OPENCODE_DATA_DIR":            filepath.Join(tmp, "none"),
-			"OPENCODE_LIMITS_DISABLE":      "1",
-			"MUSE_HOME":                    filepath.Join(tmp, "none"),
-			"CURSOR_API_ENDPOINT":          srv.URL,
-			"CURSOR_STATE_DB":              stateDB,
-			"CURSOR_CONFIG_DIR":            cursorCfg,
+			"CODEX_HOME":                  filepath.Join(tmp, "none"),
+			"CLAUDE_CONFIG_DIR":           filepath.Join(tmp, "none"),
+			"CLAUDE_USAGE_LIMITS_DISABLE": "1",
+			"GROK_HOME":                   filepath.Join(tmp, "none"),
+			"GROK_LIMITS_DISABLE":         "1",
+			"OPENCODE_DATA_DIR":           filepath.Join(tmp, "none"),
+			"OPENCODE_LIMITS_DISABLE":     "1",
+			"MUSE_HOME":                   filepath.Join(tmp, "none"),
+			"CURSOR_API_ENDPOINT":         srv.URL,
+			"CURSOR_STATE_DB":             stateDB,
+			"CURSOR_CONFIG_DIR":           cursorCfg,
 		},
 		Now: func() time.Time { return now },
 	})
@@ -662,15 +662,15 @@ with open(%q, "a") as log:
 		ClaudeBinaryPath:  fakeCLI,
 		AllowNetworkFetch: true,
 		Env: map[string]string{
-			"CODEX_HOME":               filepath.Join(tmp, "none"),
-			"CLAUDE_CONFIG_DIR":        filepath.Join(tmp, "claude-empty"),
-			"GROK_HOME":                filepath.Join(tmp, "none"),
-			"GROK_LIMITS_DISABLE":      "1",
-			"OPENCODE_DATA_DIR":        filepath.Join(tmp, "none"),
-			"OPENCODE_LIMITS_DISABLE":  "1",
-			"MUSE_HOME":                filepath.Join(tmp, "none"),
-			"CURSOR_STATE_DB":          "off",
-			"CURSOR_USAGE_DISABLE":     "1",
+			"CODEX_HOME":              filepath.Join(tmp, "none"),
+			"CLAUDE_CONFIG_DIR":       filepath.Join(tmp, "claude-empty"),
+			"GROK_HOME":               filepath.Join(tmp, "none"),
+			"GROK_LIMITS_DISABLE":     "1",
+			"OPENCODE_DATA_DIR":       filepath.Join(tmp, "none"),
+			"OPENCODE_LIMITS_DISABLE": "1",
+			"MUSE_HOME":               filepath.Join(tmp, "none"),
+			"CURSOR_STATE_DB":         "off",
+			"CURSOR_USAGE_DISABLE":    "1",
 		},
 		Now: func() time.Time { return now },
 	})
@@ -903,16 +903,8 @@ func TestCLIProxyHubsProbingLastGoodAndRedeem(t *testing.T) {
 					},
 				})
 				_ = json.NewEncoder(w).Encode(map[string]any{"status_code": 200, "body": string(body)})
-			case strings.Contains(req.URL, "retrieveUserQuotaSummary"):
-				body, _ := json.Marshal(map[string]any{
-					"groups": []map[string]any{{
-						"displayName": "Gemini Argon",
-						"buckets":     []map[string]any{{"bucketId": "gemini-argon-5h", "window": "5h", "remainingFraction": 0.9, "resetTime": futureExp}},
-					}},
-				})
-				_ = json.NewEncoder(w).Encode(map[string]any{"status_code": 200, "body": string(body)})
-			case strings.Contains(req.URL, "userinfo"):
-				_ = json.NewEncoder(w).Encode(map[string]any{"status_code": 200, "body": `{"email":"hub-agy@example.com"}`})
+			case strings.Contains(req.URL, "retrieveUserQuotaSummary"), strings.Contains(req.URL, "userinfo"):
+				t.Fatalf("unexpected hub upstream call to internal Antigravity API: %s", req.URL)
 			default:
 				http.NotFound(w, r)
 			}
@@ -981,17 +973,20 @@ func TestCLIProxyHubsProbingLastGoodAndRedeem(t *testing.T) {
 			}
 		}
 	}
-	for _, d := range []ProviderKind{ProviderCodex, ProviderClaude, ProviderGrok, ProviderAntigravity} {
+	for _, d := range []ProviderKind{ProviderCodex, ProviderClaude, ProviderGrok} {
 		if !seen[d] {
 			t.Fatalf("missing hub provider %s in %+v (errs=%v)", d, snap.Accounts, snap.SourceErrors)
 		}
+	}
+	if seen[ProviderAntigravity] {
+		t.Fatalf("antigravity must not be probed via hub internal quota APIs: %+v", snap.Accounts)
 	}
 
 	// Simulate upstream api-call failure: keepLastGoodHubReadings preserves last good accounts.
 	apiCallDown = true
 	snapCached := svc.Limits(context.Background(), true)
-	if len(snapCached.Accounts) != 4 {
-		t.Fatalf("expected 4 cached accounts retained via keepLastGoodHubReadings, got %d (%+v)",
+	if len(snapCached.Accounts) != 3 {
+		t.Fatalf("expected 3 cached accounts retained via keepLastGoodHubReadings, got %d (%+v)",
 			len(snapCached.Accounts), snapCached.Accounts)
 	}
 	for _, a := range snapCached.Accounts {
@@ -1103,7 +1098,7 @@ func TestTypedReadersCompactionZstdCacheAnd90dConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.asyncCacheThreshold = -1
+	svc.caches.asyncCacheThreshold = -1
 	defer svc.FlushCache()
 
 	// Run 30d and 90d concurrently (including ForceRefresh) to exercise s.scanMu + zstd writer races.
@@ -1280,16 +1275,16 @@ func TestVerifyHostAllUsage(t *testing.T) {
 		HomeDir:           home,
 		AllowNetworkFetch: false,
 		Env: map[string]string{
-			"CODEX_HOME":                   emptyDir,
-			"CLAUDE_CONFIG_DIR":            emptyDir,
-			"GROK_HOME":                    emptyDir,
-			"MUSE_HOME":                    emptyDir,
-			"PI_CODING_AGENT_DIR":          emptyDir,
-			"PI_CODING_AGENT_SESSION_DIR":  emptyDir,
-			"ANTIGRAVITY_DATA_DIR":         emptyDir,
-			"ANTIGRAVITY_TOKEN_FILE":       "none",
-			"CURSOR_STATE_DB":              "off",
-			"CURSOR_USAGE_DISABLE":         "1",
+			"CODEX_HOME":                  emptyDir,
+			"CLAUDE_CONFIG_DIR":           emptyDir,
+			"GROK_HOME":                   emptyDir,
+			"MUSE_HOME":                   emptyDir,
+			"PI_CODING_AGENT_DIR":         emptyDir,
+			"PI_CODING_AGENT_SESSION_DIR": emptyDir,
+			"ANTIGRAVITY_DATA_DIR":        emptyDir,
+			"ANTIGRAVITY_TOKEN_FILE":      "none",
+			"CURSOR_STATE_DB":             "off",
+			"CURSOR_USAGE_DISABLE":        "1",
 		},
 		Now: func() time.Time { return now },
 	})

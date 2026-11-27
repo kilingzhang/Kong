@@ -74,15 +74,15 @@ func (s *Service) recordTurnSpeed(sessionID, turnID string, speed usagesvc.Speed
 	if sessionID == "" || turnID == "" || speed == "" {
 		return
 	}
-	s.turnSpeedMu.Lock()
-	if s.turnSpeedByKey == nil {
-		s.turnSpeedByKey = make(map[turnKey]usagesvc.Speed)
+	s.tokens.turnSpeedMu.Lock()
+	if s.tokens.turnSpeedByKey == nil {
+		s.tokens.turnSpeedByKey = make(map[turnKey]usagesvc.Speed)
 	}
-	if len(s.turnSpeedByKey) > 2048 {
-		clear(s.turnSpeedByKey)
+	if len(s.tokens.turnSpeedByKey) > 2048 {
+		clear(s.tokens.turnSpeedByKey)
 	}
-	s.turnSpeedByKey[turnKey{sessionID: sessionID, turnID: turnID}] = speed
-	s.turnSpeedMu.Unlock()
+	s.tokens.turnSpeedByKey[turnKey{sessionID: sessionID, turnID: turnID}] = speed
+	s.tokens.turnSpeedMu.Unlock()
 }
 
 // ResolveTurnSpeed returns the recorded inference speed for a session turn when available.
@@ -90,9 +90,9 @@ func (s *Service) ResolveTurnSpeed(sessionID, turnID, _ string) usagesvc.Speed {
 	if sessionID == "" || turnID == "" {
 		return ""
 	}
-	s.turnSpeedMu.Lock()
-	sp := s.turnSpeedByKey[turnKey{sessionID: sessionID, turnID: turnID}]
-	s.turnSpeedMu.Unlock()
+	s.tokens.turnSpeedMu.Lock()
+	sp := s.tokens.turnSpeedByKey[turnKey{sessionID: sessionID, turnID: turnID}]
+	s.tokens.turnSpeedMu.Unlock()
 	if sp != "" {
 		return sp
 	}
@@ -293,80 +293,80 @@ func codexSnapshotToCredits(snap *protocol.RateLimitSnapshot) *usagesvc.AccountC
 }
 
 func (s *Service) buildProviderLimitsLocked(now time.Time) usagesvc.ProviderAccountLimits {
-	checkedAt := s.rateLimitsChecked
+	checkedAt := s.codex.rateLimits.checked
 	if checkedAt.IsZero() {
 		checkedAt = now
 	}
 	out := usagesvc.ProviderAccountLimits{
 		Driver:      usagesvc.ProviderCodex,
-		WorkspaceID: s.rateLimitsAccountID,
-		AuthMode:    s.rateLimitsAuthMode,
+		WorkspaceID: s.codex.rateLimits.accountID,
+		AuthMode:    s.codex.rateLimits.authMode,
 		CheckedAt:   checkedAt.UTC().Format(time.RFC3339),
 	}
-	if s.rateLimitsAccount != nil {
-		if s.rateLimitsAccount.Email != nil {
-			out.Email = strings.TrimSpace(*s.rateLimitsAccount.Email)
+	if s.codex.rateLimits.account != nil {
+		if s.codex.rateLimits.account.Email != nil {
+			out.Email = strings.TrimSpace(*s.codex.rateLimits.account.Email)
 		}
-		if s.rateLimitsAccount.WorkspaceName != nil {
-			out.WorkspaceName = strings.TrimSpace(*s.rateLimitsAccount.WorkspaceName)
+		if s.codex.rateLimits.account.WorkspaceName != nil {
+			out.WorkspaceName = strings.TrimSpace(*s.codex.rateLimits.account.WorkspaceName)
 		}
-		if s.rateLimitsAccount.PlanType != "" {
-			out.PlanType = string(s.rateLimitsAccount.PlanType)
+		if s.codex.rateLimits.account.PlanType != "" {
+			out.PlanType = string(s.codex.rateLimits.account.PlanType)
 		}
 	}
-	if s.rateLimitsSnapshot != nil {
-		if s.rateLimitsSnapshot.PlanType != nil && *s.rateLimitsSnapshot.PlanType != "" {
-			out.PlanType = string(*s.rateLimitsSnapshot.PlanType)
+	if s.codex.rateLimits.snapshot != nil {
+		if s.codex.rateLimits.snapshot.PlanType != nil && *s.codex.rateLimits.snapshot.PlanType != "" {
+			out.PlanType = string(*s.codex.rateLimits.snapshot.PlanType)
 		}
-		out.Windows = agentSnapshotToWindows(s.rateLimitsSnapshot)
-		out.Credits = codexSnapshotToCredits(s.rateLimitsSnapshot)
+		out.Windows = agentSnapshotToWindows(s.codex.rateLimits.snapshot)
+		out.Credits = codexSnapshotToCredits(s.codex.rateLimits.snapshot)
 	}
-	out.ResetCredits = s.rateLimitsCredits
+	out.ResetCredits = s.codex.rateLimits.credits
 	out.Redeemable = out.ResetCredits != nil && out.ResetCredits.AvailableCount > 0
-	out.SubscriptionSharing = isChatGPTSharingPlan(s.rateLimitsAccount, s.rateLimitsSnapshot)
+	out.SubscriptionSharing = isChatGPTSharingPlan(s.codex.rateLimits.account, s.codex.rateLimits.snapshot)
 
 	key := out.Email
 	if key == "" {
-		key = s.rateLimitsAccountID
+		key = s.codex.rateLimits.accountID
 	}
 	if key == "" {
 		key = "codex-default"
 	}
 	out.AccountKey = key
 
-	if s.rateLimitsErr != "" && len(out.Windows) == 0 && !usagesvc.HasDisplayableCredits(out.Credits) {
+	if s.codex.rateLimits.err != "" && len(out.Windows) == 0 && !usagesvc.HasDisplayableCredits(out.Credits) {
 		out.UnavailableReason = "probeFailed"
-		out.Message = s.rateLimitsErr
-	} else if s.rateLimitsAuthMode != "" && s.rateLimitsAuthMode != "chatgpt" && len(out.Windows) == 0 && !usagesvc.HasDisplayableCredits(out.Credits) {
+		out.Message = s.codex.rateLimits.err
+	} else if s.codex.rateLimits.authMode != "" && s.codex.rateLimits.authMode != "chatgpt" && len(out.Windows) == 0 && !usagesvc.HasDisplayableCredits(out.Credits) {
 		out.UnavailableReason = "apiKey"
 	}
 	return out
 }
 
 func (s *Service) handleAccountRateLimitsUpdated(n protocol.AccountRateLimitsUpdatedNotification) {
-	s.rateLimitsMu.Lock()
-	prevWindows := agentSnapshotToWindows(s.rateLimitsSnapshot)
-	prevCredits := codexSnapshotToCredits(s.rateLimitsSnapshot)
-	nextSnap, accepted := mergeAgentRateLimitSnapshots(s.rateLimitsSnapshot, n.RateLimits)
+	s.codex.rateLimits.mu.Lock()
+	prevWindows := agentSnapshotToWindows(s.codex.rateLimits.snapshot)
+	prevCredits := codexSnapshotToCredits(s.codex.rateLimits.snapshot)
+	nextSnap, accepted := mergeAgentRateLimitSnapshots(s.codex.rateLimits.snapshot, n.RateLimits)
 	if !accepted {
-		s.rateLimitsMu.Unlock()
+		s.codex.rateLimits.mu.Unlock()
 		return
 	}
-	s.rateLimitsSnapshot = nextSnap
-	s.rateLimitsChecked = time.Now().UTC()
-	s.rateLimitsErr = ""
-	nextWindows := agentSnapshotToWindows(s.rateLimitsSnapshot)
-	nextCredits := codexSnapshotToCredits(s.rateLimitsSnapshot)
+	s.codex.rateLimits.snapshot = nextSnap
+	s.codex.rateLimits.checked = time.Now().UTC()
+	s.codex.rateLimits.err = ""
+	nextWindows := agentSnapshotToWindows(s.codex.rateLimits.snapshot)
+	nextCredits := codexSnapshotToCredits(s.codex.rateLimits.snapshot)
 	changed := !reflect.DeepEqual(prevWindows, nextWindows) || !reflect.DeepEqual(prevCredits, nextCredits)
 	// Do not broadcast unprobed partial notifications (missing email, accountId, and resetCredits):
 	// matches T3 Code, which waits for a full account/read + account/rateLimits/read probe to establish identity.
-	shouldBroadcast := changed && s.rateLimitsProbed
+	shouldBroadcast := changed && s.codex.rateLimits.probed
 	var lim usagesvc.ProviderAccountLimits
 	if shouldBroadcast {
-		lim = s.buildProviderLimitsLocked(s.rateLimitsChecked)
+		lim = s.buildProviderLimitsLocked(s.codex.rateLimits.checked)
 	}
-	cb := s.onRateLimitsUpdated
-	s.rateLimitsMu.Unlock()
+	cb := s.callbacks.onRateLimitsUpdated
+	s.codex.rateLimits.mu.Unlock()
 
 	if shouldBroadcast && cb != nil {
 		cb(lim)
@@ -376,24 +376,24 @@ func (s *Service) handleAccountRateLimitsUpdated(n protocol.AccountRateLimitsUpd
 // UsageLimits returns current Codex account quota limits, probing Codex app-server when refresh is true or uncached.
 func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.ProviderAccountLimits {
 	now := time.Now().UTC()
-	s.rateLimitsMu.Lock()
-	hasCached := s.rateLimitsProbed && !s.rateLimitsChecked.IsZero() && (len(s.rateLimitsSnapshotWindows()) > 0 || s.rateLimitsAuthMode != "")
+	s.codex.rateLimits.mu.Lock()
+	hasCached := s.codex.rateLimits.probed && !s.codex.rateLimits.checked.IsZero() && (len(s.rateLimitsSnapshotWindows()) > 0 || s.codex.rateLimits.authMode != "")
 	if !refresh && hasCached {
 		out := s.buildProviderLimitsLocked(now)
-		s.rateLimitsMu.Unlock()
+		s.codex.rateLimits.mu.Unlock()
 		return out
 	}
-	s.rateLimitsMu.Unlock()
+	s.codex.rateLimits.mu.Unlock()
 
 	proc, _, err := s.ensureProcess(ctx)
 	if err != nil {
-		s.rateLimitsMu.Lock()
-		if s.rateLimitsSnapshot != nil {
+		s.codex.rateLimits.mu.Lock()
+		if s.codex.rateLimits.snapshot != nil {
 			out := s.buildProviderLimitsLocked(now)
-			s.rateLimitsMu.Unlock()
+			s.codex.rateLimits.mu.Unlock()
 			return out
 		}
-		s.rateLimitsMu.Unlock()
+		s.codex.rateLimits.mu.Unlock()
 		return usagesvc.ProviderAccountLimits{
 			Driver:            usagesvc.ProviderCodex,
 			AccountKey:        "codex-default",
@@ -419,17 +419,17 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.Provid
 	}
 
 	if acctSummary.AuthMode != "" && acctSummary.AuthMode != "chatgpt" {
-		s.rateLimitsMu.Lock()
-		s.rateLimitsProbed = true
-		s.rateLimitsAuthMode = acctSummary.AuthMode
-		s.rateLimitsAccount = nil
-		s.rateLimitsAccountID = ""
-		s.rateLimitsSnapshot = nil
-		s.rateLimitsCredits = nil
-		s.rateLimitsChecked = now
-		s.rateLimitsErr = ""
+		s.codex.rateLimits.mu.Lock()
+		s.codex.rateLimits.probed = true
+		s.codex.rateLimits.authMode = acctSummary.AuthMode
+		s.codex.rateLimits.account = nil
+		s.codex.rateLimits.accountID = ""
+		s.codex.rateLimits.snapshot = nil
+		s.codex.rateLimits.credits = nil
+		s.codex.rateLimits.checked = now
+		s.codex.rateLimits.err = ""
 		out := s.buildProviderLimitsLocked(now)
-		s.rateLimitsMu.Unlock()
+		s.codex.rateLimits.mu.Unlock()
 		return out
 	}
 
@@ -472,21 +472,21 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.Provid
 			}
 		}
 	}
-	s.rateLimitsMu.Lock()
+	s.codex.rateLimits.mu.Lock()
 	if chatgptAcct != nil {
-		s.rateLimitsAccount = chatgptAcct
-		s.rateLimitsAuthMode = "chatgpt"
+		s.codex.rateLimits.account = chatgptAcct
+		s.codex.rateLimits.authMode = "chatgpt"
 	} else if acctSummary.AuthMode != "" {
-		s.rateLimitsAuthMode = acctSummary.AuthMode
+		s.codex.rateLimits.authMode = acctSummary.AuthMode
 	}
 	if rErr != nil {
-		if fallbackAccountID != "" && s.rateLimitsAccountID == "" {
-			s.rateLimitsAccountID = fallbackAccountID
+		if fallbackAccountID != "" && s.codex.rateLimits.accountID == "" {
+			s.codex.rateLimits.accountID = fallbackAccountID
 		}
-		s.rateLimitsErr = rErr.Error()
-		s.rateLimitsChecked = now
+		s.codex.rateLimits.err = rErr.Error()
+		s.codex.rateLimits.checked = now
 		out := s.buildProviderLimitsLocked(now)
-		s.rateLimitsMu.Unlock()
+		s.codex.rateLimits.mu.Unlock()
 		return out
 	}
 
@@ -498,23 +498,23 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.Provid
 			chosen = *agentSnap
 		}
 	}
-	s.rateLimitsSnapshot = &chosen
+	s.codex.rateLimits.snapshot = &chosen
 	if resp.AccountID != nil && strings.TrimSpace(*resp.AccountID) != "" {
-		s.rateLimitsAccountID = strings.TrimSpace(*resp.AccountID)
+		s.codex.rateLimits.accountID = strings.TrimSpace(*resp.AccountID)
 	} else if fallbackAccountID != "" {
-		s.rateLimitsAccountID = fallbackAccountID
+		s.codex.rateLimits.accountID = fallbackAccountID
 	}
-	s.rateLimitsCredits = parseCodexResetCredits(resp.RateLimitResetCredits)
-	s.rateLimitsProbed = true
-	s.rateLimitsChecked = now
-	s.rateLimitsErr = ""
+	s.codex.rateLimits.credits = parseCodexResetCredits(resp.RateLimitResetCredits)
+	s.codex.rateLimits.probed = true
+	s.codex.rateLimits.checked = now
+	s.codex.rateLimits.err = ""
 	out := s.buildProviderLimitsLocked(now)
-	s.rateLimitsMu.Unlock()
+	s.codex.rateLimits.mu.Unlock()
 	return out
 }
 
 func (s *Service) rateLimitsSnapshotWindows() []usagesvc.LimitWindow {
-	return agentSnapshotToWindows(s.rateLimitsSnapshot)
+	return agentSnapshotToWindows(s.codex.rateLimits.snapshot)
 }
 
 // ConsumeResetCredit redeems one Codex reset credit using idempotencyKey and refreshes limits.

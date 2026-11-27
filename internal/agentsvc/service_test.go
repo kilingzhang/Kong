@@ -1466,6 +1466,36 @@ func TestServiceSetSessionSettledAndAutoReopen(t *testing.T) {
 	if sess.SettledAt != nil || sess.PinnedAt == nil {
 		t.Fatalf("expected Pin to clear SettledAt, got %+v", sess)
 	}
+
+	// Settling an unread failed session clears HasUnread and syncs AckedUnreadKey,
+	// even if SettledAt was already populated.
+	if _, _, err := svc2.store.UpdateSession(sess.ID, func(st *Session) {
+		st.Status = "error"
+		st.HasUnread = true
+		st.LastUnreadKey = "turn:fail-1"
+		st.AckedUnreadKey = ""
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if sess, _, err = svc2.SetSessionSettled(sess.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if sess.SettledAt == nil || sess.HasUnread || sess.AckedUnreadKey != "turn:fail-1" {
+		t.Fatalf("expected SetSessionSettled to clear HasUnread and ack unread key, got %+v", sess)
+	}
+	// Re-settling an already-settled session that still has HasUnread=true still clears HasUnread.
+	if _, _, err := svc2.store.UpdateSession(sess.ID, func(st *Session) {
+		st.HasUnread = true
+		st.LastUnreadKey = "turn:fail-2"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if sess, _, err = svc2.SetSessionSettled(sess.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if sess.HasUnread || sess.AckedUnreadKey != "turn:fail-2" {
+		t.Fatalf("expected re-settling settled session with unread to clear HasUnread, got %+v", sess)
+	}
 }
 
 func TestStartTurnCompletionAndInterruptRaces(t *testing.T) {
@@ -1606,10 +1636,10 @@ func TestStartTurnCompletionAndInterruptRaces(t *testing.T) {
 	if active := svcRef.activeTurn(sess.ID); active != "" {
 		t.Fatalf("expected activeTurn cleared after pre-return completion, got %q", active)
 	}
-	svcRef.runtimeMu.Lock()
-	leftTurn := len(svcRef.turnStartedAt)
-	leftThought := len(svcRef.thoughtStartedAt)
-	svcRef.runtimeMu.Unlock()
+	svcRef.turnRT.runtimeMu.Lock()
+	leftTurn := len(svcRef.turnRT.turnStartedAt)
+	leftThought := len(svcRef.turnRT.thoughtStartedAt)
+	svcRef.turnRT.runtimeMu.Unlock()
 	if leftTurn != 0 || leftThought != 0 {
 		t.Fatalf("expected runtime timing maps cleaned on completion, got turn=%d thought=%d", leftTurn, leftThought)
 	}
@@ -1742,9 +1772,9 @@ func TestProviderBackgroundWorkRestartRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := &stubBgCountProviderSession{}
-	svc.providerMu.Lock()
-	svc.providerSessions[sess.ID] = &managedProviderSession{ps: provider}
-	svc.providerMu.Unlock()
+	svc.providers.providerMu.Lock()
+	svc.providers.providerSessions[sess.ID] = &managedProviderSession{ps: provider}
+	svc.providers.providerMu.Unlock()
 	setCount := func(n int32) {
 		provider.bgCount.Store(n)
 		svc.handleDriverSessionEvent(sess.ID, SessionEvent{Type: "background_tasks_changed", BackgroundTaskCount: int(n)})
@@ -1887,8 +1917,10 @@ func TestAwaitingInputPersistsAcrossPendingRequestLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := &Service{
-		store:       st,
-		pendingReqs: make(map[string]*pendingRequestEntry),
+		store: st,
+		reqs: pendingRequestStore{
+			pendingReqs: make(map[string]*pendingRequestEntry),
+		},
 	}
 	waitDone := make(chan error, 1)
 	go func() {

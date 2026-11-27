@@ -219,9 +219,9 @@ func TestClaudeStatusRefreshDoesNotCacheOldConfig(t *testing.T) {
 			}
 			return ClaudeCapabilitiesProbe{Email: email, SubscriptionType: "pro"}, nil
 		}, Options{})
-	svc.claudeMu.Lock()
-	svc.claudeCfg = normalizeClaudeConfig(ClaudeConfig{Env: map[string]string{"KONG_TEST_CLAUDE_ACCOUNT": "old"}})
-	svc.claudeMu.Unlock()
+	svc.claude.mu.Lock()
+	svc.claude.cfg = normalizeClaudeConfig(ClaudeConfig{Env: map[string]string{"KONG_TEST_CLAUDE_ACCOUNT": "old"}})
+	svc.claude.mu.Unlock()
 	oldDone := make(chan error, 1)
 	go func() {
 		_, err := svc.RefreshClaudeStatus(t.Context(), true)
@@ -268,8 +268,8 @@ func TestClaudeStatusRefreshCoalescesColdVersionFailure(t *testing.T) {
 	waiter := claudeRefreshWaitContext{Context: t.Context(), waiting: make(chan struct{})}
 	// Hold version discovery until both callers have joined the refresh.
 	first, second := func() (<-chan result, <-chan result) {
-		svc.extCLIMu.Lock()
-		defer svc.extCLIMu.Unlock()
+		svc.extCLI.mu.Lock()
+		defer svc.extCLI.mu.Unlock()
 		first := refresh(leader, false)
 		waitClaudeRefreshTest(t, leader.waiting)
 		second := refresh(waiter, true)
@@ -864,18 +864,32 @@ func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 	// Idle compaction timer arms only when IdleCompactionMode == before_expiry and tokens >= 200K.
 	_, _ = svc.ConfigureClaude(context.Background(), ClaudeConfig{IdleCompactionMode: ClaudeIdleCompactionBeforeExpiry})
 	svc.scheduleClaudeIdleCompactionTimer(sess.ID)
-	svc.claudeMu.Lock()
-	armed := svc.claudeIdleCompactTimers[sess.ID] != nil
-	svc.claudeMu.Unlock()
+	svc.claude.mu.Lock()
+	armed := svc.claude.idleCompactTimers[sess.ID] != nil
+	svc.claude.mu.Unlock()
 	if !armed {
 		t.Fatal("expected idle compaction timer to arm for >=200K Claude session in before_expiry mode")
 	}
 	svc.cancelClaudeIdleCompactionTimer(sess.ID)
-	svc.claudeMu.Lock()
-	stillArmed := svc.claudeIdleCompactTimers[sess.ID] != nil
-	svc.claudeMu.Unlock()
+	svc.claude.mu.Lock()
+	stillArmed := svc.claude.idleCompactTimers[sess.ID] != nil
+	svc.claude.mu.Unlock()
 	if stillArmed {
 		t.Fatal("expected cancelClaudeIdleCompactionTimer to clear timer")
+	}
+
+	// Clearing context (/clear -> LastTurnTotalTokens=0, LastInputTokens=0) must NOT trigger idle compaction
+	// even if cumulative session InputTokens exceeds 200K.
+	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
+		SessionID:  sess.ID,
+		TokenUsage: &TokenUsageSnapshot{InputTokens: 500_000, TotalTokens: 500_000},
+	})
+	svc.scheduleClaudeIdleCompactionTimer(sess.ID)
+	svc.claude.mu.Lock()
+	armedAfterClear := svc.claude.idleCompactTimers[sess.ID] != nil
+	svc.claude.mu.Unlock()
+	if armedAfterClear {
+		t.Fatal("expected idle compaction timer NOT to arm after /clear when current context tokens == 0")
 	}
 }
 

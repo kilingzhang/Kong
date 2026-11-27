@@ -13,25 +13,68 @@ import (
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
+type promptSuggestionTestEnv struct {
+	svc      *Service
+	tr       *mockTransport
+	stateDir string
+	repoDir  string
+	eventsCh chan SessionEvent
+}
+
+func newPromptSuggestionTestEnv(
+	t *testing.T,
+	serverVersion string,
+	onEvent func(SessionEvent),
+	handler func(repoDir string, ctx context.Context, req protocol.Request) (protocol.Response, bool, error),
+) promptSuggestionTestEnv {
+	t.Helper()
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tr := &mockTransport{}
+	client := protocol.NewClient(tr)
+	proc := appserver.NewProcessFromClient(client)
+	var extra func(context.Context, protocol.Request) (protocol.Response, bool, error)
+	if handler != nil {
+		extra = func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+			return handler(repoDir, ctx, req)
+		}
+	}
+	m2BaseTransportHandlers(repoDir, tr, extra)
+
+	var eventsCh chan SessionEvent
+	if onEvent == nil {
+		eventsCh = make(chan SessionEvent, 32)
+		onEvent = func(ev SessionEvent) {
+			eventsCh <- ev
+		}
+	}
+	svc, err := New(Options{
+		StateDir:       tmp,
+		ServerVersion:  serverVersion,
+		OnSessionEvent: onEvent,
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "mock-codex", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	return promptSuggestionTestEnv{svc: svc, tr: tr, stateDir: tmp, repoDir: repoDir, eventsCh: eventsCh}
+}
+
 func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("default off sends no thread/sample requests", func(t *testing.T) {
-		tmp := t.TempDir()
-		repoDir := filepath.Join(tmp, "repo")
-		if err := os.MkdirAll(repoDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		tr := &mockTransport{}
-		client := protocol.NewClient(tr)
-		proc := appserver.NewProcessFromClient(client)
-
 		var (
 			mu          sync.Mutex
 			sampleCalls int
 		)
-		m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, func(_ string, ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
 			if req.Method == "thread/sample" {
 				mu.Lock()
 				sampleCalls++
@@ -41,18 +84,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			}
 			return protocol.Response{}, false, nil
 		})
-
-		svc, err := New(Options{
-			StateDir:      tmp,
-			ServerVersion: "0.169.0",
-			ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-				return proc, "mock-codex", nil
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer svc.Close()
+		svc, tr, repoDir := env.svc, env.tr, env.repoDir
 
 		if svc.PromptSuggestionsEnabled() {
 			t.Fatal("expected prompt suggestions disabled by default")
@@ -83,22 +115,12 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 	})
 
 	t.Run("enabled 0.169.0 samples on turn completed and hydrates", func(t *testing.T) {
-		tmp := t.TempDir()
-		repoDir := filepath.Join(tmp, "repo")
-		if err := os.MkdirAll(repoDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		tr := &mockTransport{}
-		client := protocol.NewClient(tr)
-		proc := appserver.NewProcessFromClient(client)
-
 		var (
 			mu         sync.Mutex
 			sampleReqs []threadSampleParams
 			reqIDs     []any
 		)
-		m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, func(repoDir string, ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
 			switch req.Method {
 			case "thread/sample":
 				var p threadSampleParams
@@ -127,22 +149,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			}
 			return protocol.Response{}, false, nil
 		})
-
-		eventsCh := make(chan SessionEvent, 32)
-		svc, err := New(Options{
-			StateDir:      tmp,
-			ServerVersion: "0.169.0",
-			OnSessionEvent: func(ev SessionEvent) {
-				eventsCh <- ev
-			},
-			ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-				return proc, "mock-codex", nil
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer svc.Close()
+		svc, tr, tmp, repoDir, eventsCh := env.svc, env.tr, env.stateDir, env.repoDir, env.eventsCh
 
 		st := svc.ConfigureExperimental(ExperimentalConfig{PromptSuggestions: true})
 		if !st.Config.PromptSuggestions || !st.SupportsPromptSuggestion {
@@ -206,21 +213,11 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 	})
 
 	t.Run("version gate skips < 0.165.0", func(t *testing.T) {
-		tmp := t.TempDir()
-		repoDir := filepath.Join(tmp, "repo")
-		if err := os.MkdirAll(repoDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		tr := &mockTransport{}
-		client := protocol.NewClient(tr)
-		proc := appserver.NewProcessFromClient(client)
-
 		var (
 			mu          sync.Mutex
 			sampleCalls int
 		)
-		m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		env := newPromptSuggestionTestEnv(t, "0.164.0", nil, func(_ string, ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
 			if req.Method == "thread/sample" {
 				mu.Lock()
 				sampleCalls++
@@ -228,18 +225,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			}
 			return protocol.Response{}, false, nil
 		})
-
-		svc, err := New(Options{
-			StateDir:      tmp,
-			ServerVersion: "0.164.0",
-			ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-				return proc, "mock-codex", nil
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer svc.Close()
+		svc, tr, repoDir := env.svc, env.tr, env.repoDir
 
 		st := svc.ConfigureExperimental(ExperimentalConfig{PromptSuggestions: true})
 		if st.SupportsPromptSuggestion {
@@ -271,21 +257,11 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 	})
 
 	t.Run("creation session skipped even when enabled", func(t *testing.T) {
-		tmp := t.TempDir()
-		repoDir := filepath.Join(tmp, "repo")
-		if err := os.MkdirAll(repoDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		tr := &mockTransport{}
-		client := protocol.NewClient(tr)
-		proc := appserver.NewProcessFromClient(client)
-
 		var (
 			mu          sync.Mutex
 			sampleCalls int
 		)
-		m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, func(_ string, ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
 			if req.Method == "thread/sample" {
 				mu.Lock()
 				sampleCalls++
@@ -293,18 +269,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			}
 			return protocol.Response{}, false, nil
 		})
-
-		svc, err := New(Options{
-			StateDir:      tmp,
-			ServerVersion: "0.169.0",
-			ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-				return proc, "mock-codex", nil
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer svc.Close()
+		svc, tr, repoDir := env.svc, env.tr, env.repoDir
 
 		svc.SetPromptSuggestionsEnabled(true)
 		proj, _, err := svc.store.EnsureCreationProject(CreationProjectName, repoDir)
@@ -336,21 +301,11 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 	})
 
 	t.Run("cancels in-flight sample and sends thread/sample/cancel when new turn starts", func(t *testing.T) {
-		tmp := t.TempDir()
-		repoDir := filepath.Join(tmp, "repo")
-		if err := os.MkdirAll(repoDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		tr := &mockTransport{}
-		client := protocol.NewClient(tr)
-		proc := appserver.NewProcessFromClient(client)
-
 		sampleStarted := make(chan struct{}, 1)
 		releaseSample := make(chan struct{})
 		cancelCh := make(chan string, 1)
 
-		m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, func(_ string, ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
 			switch req.Method {
 			case "thread/sample":
 				select {
@@ -377,22 +332,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			}
 			return protocol.Response{}, false, nil
 		})
-
-		eventsCh := make(chan SessionEvent, 32)
-		svc, err := New(Options{
-			StateDir:      tmp,
-			ServerVersion: "0.169.0",
-			OnSessionEvent: func(ev SessionEvent) {
-				eventsCh <- ev
-			},
-			ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-				return proc, "mock-codex", nil
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer svc.Close()
+		svc, tr, repoDir, eventsCh := env.svc, env.tr, env.repoDir, env.eventsCh
 
 		svc.SetPromptSuggestionsEnabled(true)
 		proj, _, err := svc.AddProject("Repo", repoDir)
@@ -441,32 +381,8 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 	})
 
 	t.Run("server thread/prediction/updated notification emits prompt_suggestion", func(t *testing.T) {
-		tmp := t.TempDir()
-		repoDir := filepath.Join(tmp, "repo")
-		if err := os.MkdirAll(repoDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		tr := &mockTransport{}
-		client := protocol.NewClient(tr)
-		proc := appserver.NewProcessFromClient(client)
-		m2BaseTransportHandlers(repoDir, tr, nil)
-
-		eventsCh := make(chan SessionEvent, 16)
-		svc, err := New(Options{
-			StateDir:      tmp,
-			ServerVersion: "0.169.0",
-			OnSessionEvent: func(ev SessionEvent) {
-				eventsCh <- ev
-			},
-			ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-				return proc, "mock-codex", nil
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer svc.Close()
+		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, nil)
+		svc, tr, repoDir, eventsCh := env.svc, env.tr, env.repoDir, env.eventsCh
 
 		svc.SetPromptSuggestionsEnabled(true)
 		proj, _, err := svc.AddProject("Repo", repoDir)
@@ -502,35 +418,14 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 	})
 
 	t.Run("driver prompt_suggestion before and after turn completion persists for hydrate and attach", func(t *testing.T) {
-		tmp := t.TempDir()
-		repoDir := filepath.Join(tmp, "repo")
-		if err := os.MkdirAll(repoDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		tr := &mockTransport{}
-		client := protocol.NewClient(tr)
-		proc := appserver.NewProcessFromClient(client)
-		m2BaseTransportHandlers(repoDir, tr, nil)
-
 		var mu sync.Mutex
 		var events []SessionEvent
-		svc, err := New(Options{
-			StateDir:      tmp,
-			ServerVersion: "0.169.0",
-			OnSessionEvent: func(ev SessionEvent) {
-				mu.Lock()
-				events = append(events, ev)
-				mu.Unlock()
-			},
-			ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-				return proc, "mock-codex", nil
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer svc.Close()
+		env := newPromptSuggestionTestEnv(t, "0.169.0", func(ev SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		}, nil)
+		svc, repoDir := env.svc, env.repoDir
 
 		svc.SetPromptSuggestionsEnabled(true)
 		proj, _, err := svc.AddProject("Repo", repoDir)
@@ -574,35 +469,32 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		})
 
 		// Verify turn_completed is emitted before prompt_suggestion.
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
+		findEventIndices := func() (int, int) {
 			mu.Lock()
-			var compIdx, suggIdx = -1, -1
+			defer mu.Unlock()
+			compIdx, suggIdx := -1, -1
 			for i, ev := range events {
-				if ev.Type == "turn_completed" && ev.TurnID == "claude-turn-1" && compIdx < 0 {
+				if ev.TurnID != "claude-turn-1" {
+					continue
+				}
+				if ev.Type == "turn_completed" && compIdx < 0 {
 					compIdx = i
 				}
-				if ev.Type == "prompt_suggestion" && ev.TurnID == "claude-turn-1" && suggIdx < 0 {
+				if ev.Type == "prompt_suggestion" && suggIdx < 0 {
 					suggIdx = i
 				}
 			}
-			mu.Unlock()
+			return compIdx, suggIdx
+		}
+		var compIdx, suggIdx int
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			compIdx, suggIdx = findEventIndices()
 			if compIdx >= 0 && suggIdx > compIdx {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		mu.Lock()
-		var compIdx, suggIdx = -1, -1
-		for i, ev := range events {
-			if ev.Type == "turn_completed" && ev.TurnID == "claude-turn-1" && compIdx < 0 {
-				compIdx = i
-			}
-			if ev.Type == "prompt_suggestion" && ev.TurnID == "claude-turn-1" && suggIdx < 0 {
-				suggIdx = i
-			}
-		}
-		mu.Unlock()
 		if compIdx < 0 || suggIdx <= compIdx {
 			t.Fatalf("expected turn_completed before prompt_suggestion, got compIdx=%d suggIdx=%d", compIdx, suggIdx)
 		}

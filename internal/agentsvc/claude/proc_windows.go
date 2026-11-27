@@ -7,20 +7,18 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
+
+	"kong/internal/agentsvc"
 )
 
 const (
-	createNewProcessGroup           = 0x00000200
-	createNoWindow                  = 0x08000000
-	processQueryLimitedInformation  = 0x1000
-	windowsStatusStillActive uint32 = 259
+	createNoWindow                        = 0x08000000
+	processQueryLimitedInformation        = 0x1000
+	windowsStatusStillActive       uint32 = 259
 )
 
 func setProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: createNewProcessGroup | createNoWindow,
-	}
+	agentsvc.SetProcessGroup(cmd)
 }
 
 // KillProcessGroupTree terminates the child process and all of its descendants on Windows.
@@ -36,6 +34,7 @@ func KillProcessGroupTree(pgid int) {
 	}
 }
 
+//archlint:keep platform-specific helper invoked by package tests
 func isProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false

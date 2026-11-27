@@ -25,7 +25,8 @@ type cachedRolloutCompactions struct {
 }
 
 var (
-	rolloutCompactionsMu    sync.Mutex
+	rolloutCompactionsMu sync.Mutex
+	//archlint:allow ARCH-GLOBAL-MAP bounded <=128 rollout compaction file-mtime parse cache
 	rolloutCompactionsCache = make(map[string]cachedRolloutCompactions)
 )
 
@@ -48,10 +49,10 @@ func (s *Service) notePreCompactionFromUsageLocked(sessionID string, hasPrev boo
 	if hasPrev {
 		prevUsed := snapshotContextUsedTokens(prev)
 		if prevUsed > 0 && (nextUsed == 0 || (next.LastInputTokens == 0 && next.LastOutputTokens == 0 && nextUsed < prevUsed)) {
-			if s.preCompactTokensBySession == nil {
-				s.preCompactTokensBySession = make(map[string]int64)
+			if s.tokens.preCompactTokensBySession == nil {
+				s.tokens.preCompactTokensBySession = make(map[string]int64)
 			}
-			s.preCompactTokensBySession[sessionID] = prevUsed
+			s.tokens.preCompactTokensBySession[sessionID] = prevUsed
 		}
 	}
 	return nextUsed
@@ -63,17 +64,17 @@ func (s *Service) noteCompactionRequested(sessionID string) {
 	if sessionID == "" {
 		return
 	}
-	s.tokenMu.Lock()
-	defer s.tokenMu.Unlock()
-	u, ok := s.tokenUsageBySession[sessionID]
+	s.tokens.tokenMu.Lock()
+	defer s.tokens.tokenMu.Unlock()
+	u, ok := s.tokens.tokenUsageBySession[sessionID]
 	if !ok {
 		return
 	}
 	if used := snapshotContextUsedTokens(u); used > 0 {
-		if s.preCompactTokensBySession == nil {
-			s.preCompactTokensBySession = make(map[string]int64)
+		if s.tokens.preCompactTokensBySession == nil {
+			s.tokens.preCompactTokensBySession = make(map[string]int64)
 		}
-		s.preCompactTokensBySession[sessionID] = used
+		s.tokens.preCompactTokensBySession[sessionID] = used
 	}
 }
 
@@ -81,37 +82,37 @@ func (s *Service) clearPreCompactionTokens(sessionID string) {
 	if sessionID == "" {
 		return
 	}
-	s.tokenMu.Lock()
-	delete(s.preCompactTokensBySession, sessionID)
-	s.tokenMu.Unlock()
+	s.tokens.tokenMu.Lock()
+	delete(s.tokens.preCompactTokensBySession, sessionID)
+	s.tokens.tokenMu.Unlock()
 }
 
 func (s *Service) markCompactionItemRunning(sessionID, turnID, itemID string) {
 	if sessionID == "" || itemID == "" {
 		return
 	}
-	s.runtimeMu.Lock()
-	defer s.runtimeMu.Unlock()
-	if s.runningCompactions == nil {
-		s.runningCompactions = make(map[turnKey][]string)
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
+	if s.turnRT.runningCompactions == nil {
+		s.turnRT.runningCompactions = make(map[turnKey][]string)
 	}
 	k := turnKey{sessionID: sessionID, turnID: turnID}
-	for _, existing := range s.runningCompactions[k] {
+	for _, existing := range s.turnRT.runningCompactions[k] {
 		if existing == itemID {
 			return
 		}
 	}
-	s.runningCompactions[k] = append(s.runningCompactions[k], itemID)
+	s.turnRT.runningCompactions[k] = append(s.turnRT.runningCompactions[k], itemID)
 }
 
 func (s *Service) unmarkCompactionItemRunning(sessionID, turnID, itemID string) {
 	if sessionID == "" || itemID == "" {
 		return
 	}
-	s.runtimeMu.Lock()
-	defer s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
 	removeFrom := func(k turnKey) {
-		ids := s.runningCompactions[k]
+		ids := s.turnRT.runningCompactions[k]
 		if len(ids) == 0 {
 			return
 		}
@@ -122,15 +123,15 @@ func (s *Service) unmarkCompactionItemRunning(sessionID, turnID, itemID string) 
 			}
 		}
 		if len(out) == 0 {
-			delete(s.runningCompactions, k)
+			delete(s.turnRT.runningCompactions, k)
 		} else {
-			s.runningCompactions[k] = out
+			s.turnRT.runningCompactions[k] = out
 		}
 	}
 	if turnID != "" {
 		removeFrom(turnKey{sessionID: sessionID, turnID: turnID})
 	} else {
-		for k := range s.runningCompactions {
+		for k := range s.turnRT.runningCompactions {
 			if k.sessionID == sessionID {
 				removeFrom(k)
 			}
@@ -142,16 +143,16 @@ func (s *Service) isCompactionItemRunning(sessionID, turnID, itemID string) bool
 	if sessionID == "" || itemID == "" {
 		return false
 	}
-	s.runtimeMu.Lock()
-	defer s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
 	if turnID != "" {
-		for _, id := range s.runningCompactions[turnKey{sessionID: sessionID, turnID: turnID}] {
+		for _, id := range s.turnRT.runningCompactions[turnKey{sessionID: sessionID, turnID: turnID}] {
 			if id == itemID {
 				return true
 			}
 		}
 	}
-	for k, ids := range s.runningCompactions {
+	for k, ids := range s.turnRT.runningCompactions {
 		if k.sessionID == sessionID {
 			for _, id := range ids {
 				if id == itemID {
@@ -167,21 +168,21 @@ func (s *Service) takeRunningCompactionItems(sessionID, turnID string) []string 
 	if sessionID == "" {
 		return nil
 	}
-	s.runtimeMu.Lock()
-	defer s.runtimeMu.Unlock()
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
 	var out []string
 	if turnID != "" {
 		k := turnKey{sessionID: sessionID, turnID: turnID}
-		if ids := s.runningCompactions[k]; len(ids) > 0 {
+		if ids := s.turnRT.runningCompactions[k]; len(ids) > 0 {
 			out = append(out, ids...)
-			delete(s.runningCompactions, k)
+			delete(s.turnRT.runningCompactions, k)
 		}
 		return out
 	}
-	for k, ids := range s.runningCompactions {
+	for k, ids := range s.turnRT.runningCompactions {
 		if k.sessionID == sessionID {
 			out = append(out, ids...)
-			delete(s.runningCompactions, k)
+			delete(s.turnRT.runningCompactions, k)
 		}
 	}
 	return out
@@ -212,24 +213,24 @@ func (s *Service) settleAbortedCompactionItems(sessionID, threadID, turnID, term
 	for _, itemID := range ids {
 		durMs := s.takeThoughtDurationMs(sessionID, turnID, itemID)
 		var from int64
-		s.itemMetaMu.Lock()
-		if byItem := s.itemMetaBySess[sessionID]; byItem != nil {
+		s.streams.itemMetaMu.Lock()
+		if byItem := s.streams.itemMetaBySess[sessionID]; byItem != nil {
 			from = byItem[itemID].compactedFromTokens
 		}
-		s.itemMetaMu.Unlock()
+		s.streams.itemMetaMu.Unlock()
 
-		s.tokenMu.Lock()
+		s.tokens.tokenMu.Lock()
 		if from <= 0 {
-			from = s.preCompactTokensBySession[sessionID]
+			from = s.tokens.preCompactTokensBySession[sessionID]
 		}
-		delete(s.preCompactTokensBySession, sessionID)
-		s.tokenMu.Unlock()
+		delete(s.tokens.preCompactTokensBySession, sessionID)
+		s.tokens.tokenMu.Unlock()
 
-		s.itemMetaMu.Lock()
-		byItem := s.itemMetaBySess[sessionID]
+		s.streams.itemMetaMu.Lock()
+		byItem := s.streams.itemMetaBySess[sessionID]
 		if byItem == nil {
 			byItem = make(map[string]trackedItemMeta)
-			s.itemMetaBySess[sessionID] = byItem
+			s.streams.itemMetaBySess[sessionID] = byItem
 		}
 		meta := byItem[itemID]
 		meta.status = termStatus
@@ -240,8 +241,8 @@ func (s *Service) settleAbortedCompactionItems(sessionID, threadID, turnID, term
 			meta.durationMs = durMs
 		}
 		byItem[itemID] = meta
-		delete(s.pendingCompactToItemBySess, sessionID)
-		s.itemMetaMu.Unlock()
+		delete(s.streams.pendingCompactToItemBySess, sessionID)
+		s.streams.itemMetaMu.Unlock()
 
 		ti := TurnItem{
 			ID:                  itemID,
@@ -290,12 +291,12 @@ func (s *Service) retainInjectedContextItems(sessionID string, items []json.RawM
 	if len(kept) == 0 {
 		return
 	}
-	s.itemMetaMu.Lock()
-	defer s.itemMetaMu.Unlock()
-	if s.injectedDevItemsBySess == nil {
-		s.injectedDevItemsBySess = make(map[string][]json.RawMessage)
+	s.streams.itemMetaMu.Lock()
+	defer s.streams.itemMetaMu.Unlock()
+	if s.streams.injectedDevItemsBySess == nil {
+		s.streams.injectedDevItemsBySess = make(map[string][]json.RawMessage)
 	}
-	cur := s.injectedDevItemsBySess[sessionID]
+	cur := s.streams.injectedDevItemsBySess[sessionID]
 	for _, next := range kept {
 		dup := false
 		for _, prev := range cur {
@@ -308,35 +309,35 @@ func (s *Service) retainInjectedContextItems(sessionID string, items []json.RawM
 			cur = append(cur, next)
 		}
 	}
-	s.injectedDevItemsBySess[sessionID] = cur
+	s.streams.injectedDevItemsBySess[sessionID] = cur
 }
 
 func (s *Service) noteCompactionContextRestoreNeeded(sessionID string) {
 	if sessionID == "" {
 		return
 	}
-	s.itemMetaMu.Lock()
-	defer s.itemMetaMu.Unlock()
-	if len(s.injectedDevItemsBySess[sessionID]) == 0 {
+	s.streams.itemMetaMu.Lock()
+	defer s.streams.itemMetaMu.Unlock()
+	if len(s.streams.injectedDevItemsBySess[sessionID]) == 0 {
 		return
 	}
-	if s.awaitingContextRestore == nil {
-		s.awaitingContextRestore = make(map[string]bool)
+	if s.streams.awaitingContextRestore == nil {
+		s.streams.awaitingContextRestore = make(map[string]bool)
 	}
-	s.awaitingContextRestore[sessionID] = true
+	s.streams.awaitingContextRestore[sessionID] = true
 }
 
 func (s *Service) takePendingContextRestoreItems(sessionID string) []json.RawMessage {
 	if sessionID == "" {
 		return nil
 	}
-	s.itemMetaMu.Lock()
-	defer s.itemMetaMu.Unlock()
-	if !s.awaitingContextRestore[sessionID] {
+	s.streams.itemMetaMu.Lock()
+	defer s.streams.itemMetaMu.Unlock()
+	if !s.streams.awaitingContextRestore[sessionID] {
 		return nil
 	}
-	delete(s.awaitingContextRestore, sessionID)
-	src := s.injectedDevItemsBySess[sessionID]
+	delete(s.streams.awaitingContextRestore, sessionID)
+	src := s.streams.injectedDevItemsBySess[sessionID]
 	if len(src) == 0 {
 		return nil
 	}
@@ -375,39 +376,39 @@ func (s *Service) noteCompactionItemStarted(sessionID string, ti *TurnItem) {
 		return
 	}
 	var from int64
-	s.tokenMu.Lock()
-	if u, ok := s.tokenUsageBySession[sessionID]; ok {
+	s.tokens.tokenMu.Lock()
+	if u, ok := s.tokens.tokenUsageBySession[sessionID]; ok {
 		if u.LastInputTokens > 0 || u.LastOutputTokens > 0 {
 			from = snapshotContextUsedTokens(u)
-		} else if pre := s.preCompactTokensBySession[sessionID]; pre > 0 {
+		} else if pre := s.tokens.preCompactTokensBySession[sessionID]; pre > 0 {
 			from = pre
 		} else {
 			from = snapshotContextUsedTokens(u)
 		}
-	} else if pre := s.preCompactTokensBySession[sessionID]; pre > 0 {
+	} else if pre := s.tokens.preCompactTokensBySession[sessionID]; pre > 0 {
 		from = pre
 	}
 	if from > 0 {
-		if s.preCompactTokensBySession == nil {
-			s.preCompactTokensBySession = make(map[string]int64)
+		if s.tokens.preCompactTokensBySession == nil {
+			s.tokens.preCompactTokensBySession = make(map[string]int64)
 		}
-		s.preCompactTokensBySession[sessionID] = from
+		s.tokens.preCompactTokensBySession[sessionID] = from
 	}
-	s.tokenMu.Unlock()
+	s.tokens.tokenMu.Unlock()
 
 	if from > 0 {
 		ti.CompactedFromTokens = from
 		if ti.ID != "" {
-			s.itemMetaMu.Lock()
-			byItem := s.itemMetaBySess[sessionID]
+			s.streams.itemMetaMu.Lock()
+			byItem := s.streams.itemMetaBySess[sessionID]
 			if byItem == nil {
 				byItem = make(map[string]trackedItemMeta)
-				s.itemMetaBySess[sessionID] = byItem
+				s.streams.itemMetaBySess[sessionID] = byItem
 			}
 			meta := byItem[ti.ID]
 			meta.compactedFromTokens = from
 			byItem[ti.ID] = meta
-			s.itemMetaMu.Unlock()
+			s.streams.itemMetaMu.Unlock()
 		}
 	}
 }
@@ -418,25 +419,25 @@ func (s *Service) noteCompactionItemCompleted(sessionID string, ti *TurnItem) {
 	}
 	var from, cur int64
 	if ti.ID != "" {
-		s.itemMetaMu.Lock()
-		if byItem := s.itemMetaBySess[sessionID]; byItem != nil {
+		s.streams.itemMetaMu.Lock()
+		if byItem := s.streams.itemMetaBySess[sessionID]; byItem != nil {
 			from = byItem[ti.ID].compactedFromTokens
 		}
-		s.itemMetaMu.Unlock()
+		s.streams.itemMetaMu.Unlock()
 	}
 
-	s.tokenMu.Lock()
+	s.tokens.tokenMu.Lock()
 	if from <= 0 {
-		from = s.preCompactTokensBySession[sessionID]
+		from = s.tokens.preCompactTokensBySession[sessionID]
 	}
-	if u, ok := s.tokenUsageBySession[sessionID]; ok {
+	if u, ok := s.tokens.tokenUsageBySession[sessionID]; ok {
 		cur = snapshotContextUsedTokens(u)
 		if from <= 0 {
 			from = cur
 		}
 	}
-	delete(s.preCompactTokensBySession, sessionID)
-	s.tokenMu.Unlock()
+	delete(s.tokens.preCompactTokensBySession, sessionID)
+	s.tokens.tokenMu.Unlock()
 
 	var to int64
 	if cur > 0 && cur != from {
@@ -450,11 +451,11 @@ func (s *Service) noteCompactionItemCompleted(sessionID string, ti *TurnItem) {
 	}
 
 	if ti.ID != "" {
-		s.itemMetaMu.Lock()
-		byItem := s.itemMetaBySess[sessionID]
+		s.streams.itemMetaMu.Lock()
+		byItem := s.streams.itemMetaBySess[sessionID]
 		if byItem == nil {
 			byItem = make(map[string]trackedItemMeta)
-			s.itemMetaBySess[sessionID] = byItem
+			s.streams.itemMetaBySess[sessionID] = byItem
 		}
 		meta := byItem[ti.ID]
 		meta.status = "completed"
@@ -469,14 +470,14 @@ func (s *Service) noteCompactionItemCompleted(sessionID string, ti *TurnItem) {
 		}
 		byItem[ti.ID] = meta
 		if ti.CompactedToTokens <= 0 && ti.CompactedFromTokens > 0 {
-			if s.pendingCompactToItemBySess == nil {
-				s.pendingCompactToItemBySess = make(map[string]string)
+			if s.streams.pendingCompactToItemBySess == nil {
+				s.streams.pendingCompactToItemBySess = make(map[string]string)
 			}
-			s.pendingCompactToItemBySess[sessionID] = ti.ID
+			s.streams.pendingCompactToItemBySess[sessionID] = ti.ID
 		} else {
-			delete(s.pendingCompactToItemBySess, sessionID)
+			delete(s.streams.pendingCompactToItemBySess, sessionID)
 		}
-		s.itemMetaMu.Unlock()
+		s.streams.itemMetaMu.Unlock()
 	}
 }
 
@@ -484,26 +485,26 @@ func (s *Service) fillPendingCompactionToTokens(sessionID string, nextUsed int64
 	if sessionID == "" || nextUsed <= 0 {
 		return
 	}
-	s.itemMetaMu.Lock()
-	defer s.itemMetaMu.Unlock()
-	itemID := s.pendingCompactToItemBySess[sessionID]
+	s.streams.itemMetaMu.Lock()
+	defer s.streams.itemMetaMu.Unlock()
+	itemID := s.streams.pendingCompactToItemBySess[sessionID]
 	if itemID == "" {
 		return
 	}
-	byItem := s.itemMetaBySess[sessionID]
+	byItem := s.streams.itemMetaBySess[sessionID]
 	if byItem == nil {
-		delete(s.pendingCompactToItemBySess, sessionID)
+		delete(s.streams.pendingCompactToItemBySess, sessionID)
 		return
 	}
 	meta, ok := byItem[itemID]
 	if !ok {
-		delete(s.pendingCompactToItemBySess, sessionID)
+		delete(s.streams.pendingCompactToItemBySess, sessionID)
 		return
 	}
 	if meta.compactedFromTokens > 0 && nextUsed != meta.compactedFromTokens {
 		meta.compactedToTokens = nextUsed
 		byItem[itemID] = meta
-		delete(s.pendingCompactToItemBySess, sessionID)
+		delete(s.streams.pendingCompactToItemBySess, sessionID)
 	}
 }
 

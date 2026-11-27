@@ -104,8 +104,8 @@ func TestProbeClaudeLimitsSkipsNonOfficialChannelsAndUnsupportedCLI(t *testing.T
 
 		// Seed stale cached limits to verify switching to a non-official channel clears them too.
 		svc.mu.Lock()
-		svc.claudeLimitsAt = time.Now()
-		svc.claudeLastLimits = []ProviderAccountLimits{{
+		svc.quotas.claudeLimitsAt = time.Now()
+		svc.quotas.claudeLastLimits = []ProviderAccountLimits{{
 			Driver:            ProviderClaude,
 			AccountKey:        "stale@example.com",
 			UnavailableReason: "probeFailed",

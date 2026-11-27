@@ -1770,7 +1770,7 @@ func TestAntigravityKeyringSignInAndRealCLI1512OAuthCapture(t *testing.T) {
 		Env:    []string{"PATH=/usr/bin:/bin"},
 		TmpDir: runTmp,
 	}
-	captureFile, err := installAntigravityLoginBrowserShim(&spec)
+	captureFile, err := installAntigravityLoginBrowserLauncher(&spec)
 	if err != nil {
 		t.Fatalf("installAntigravityLoginBrowserShim: %v", err)
 	}
@@ -1873,7 +1873,7 @@ func TestAntigravityKeyringSignInAndRealCLI1512OAuthCapture(t *testing.T) {
 	}
 
 	// Switching auth method must clear persisted SignedIn and AccountLabel.
-	svcReloaded.agyConnFactory = peer.factory()
+	svcReloaded.agy.rt.connFactory = peer.factory()
 	stSwitched, err := svcReloaded.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
 		Method:      AntigravityAuthOAuthBusiness,
 		GCPProject:  "corp-proj",
@@ -3899,9 +3899,9 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 		t.Fatalf("expected ActiveTurnCount() == 1 while finite detached background task runs, got %d", got)
 	}
 	checkBackgroundRestartFromDisk(t, svc, sess.ID, "interrupted", true)
-	svc.agyRuntimeMu.Lock()
-	origClient := svc.agyClient
-	svc.agyRuntimeMu.Unlock()
+	svc.agy.rt.mu.Lock()
+	origClient := svc.agy.rt.client
+	svc.agy.rt.mu.Unlock()
 	if origClient == nil {
 		t.Fatal("expected live agyClient")
 	}
@@ -3923,9 +3923,9 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 	})
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		svc.agyRuntimeMu.Lock()
-		stillDetached := len(svc.agyDetachedTools[threadID])
-		svc.agyRuntimeMu.Unlock()
+		svc.agy.rt.mu.Lock()
+		stillDetached := len(svc.agy.rt.detachedTools[threadID])
+		svc.agy.rt.mu.Unlock()
 		if stillDetached == 0 {
 			break
 		}
@@ -4608,7 +4608,7 @@ func TestAntigravityParityFixesWatchdogModeAndSubagentCorrelation(t *testing.T) 
 		t.Fatalf("expected foreground tool to pause inactivity watchdog, got error %q", cur1.LastError)
 	}
 
-	// Turn 2: wedged with no tools -> times out and recycles s.agyClient to nil.
+	// Turn 2: wedged with no tools -> times out and recycles s.agy.rt.client to nil.
 	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "wedged turn", TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -4618,17 +4618,17 @@ func TestAntigravityParityFixesWatchdogModeAndSubagentCorrelation(t *testing.T) 
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		svc.agyRuntimeMu.Lock()
-		c := svc.agyClient
-		svc.agyRuntimeMu.Unlock()
+		svc.agy.rt.mu.Lock()
+		c := svc.agy.rt.client
+		svc.agy.rt.mu.Unlock()
 		if c == nil {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	svc.agyRuntimeMu.Lock()
-	afterClient := svc.agyClient
-	svc.agyRuntimeMu.Unlock()
+	svc.agy.rt.mu.Lock()
+	afterClient := svc.agy.rt.client
+	svc.agy.rt.mu.Unlock()
 	if afterClient != nil {
 		t.Fatal("expected wedged agyClient to be recycled after inactivity timeout")
 	}
@@ -4924,9 +4924,9 @@ func TestAntigravityQueuedTurnWaitsForBackgroundTaskAndDBBusyWakeup(t *testing.T
 
 	// 2. Settle call_q_bg_1 while DB reports busy=true -> ActiveTurnCount, activeTurnCountForEngine,
 	//    and cross-project agyClient reuse stay held even PAST agyOutOfTurnWakeupGrace!
-	svc.agyRuntimeMu.Lock()
-	origClient := svc.agyClient
-	svc.agyRuntimeMu.Unlock()
+	svc.agy.rt.mu.Lock()
+	origClient := svc.agy.rt.client
+	svc.agy.rt.mu.Unlock()
 	dbBusy.Store(true)
 	peerConn.sendUpdate(threadID, map[string]any{
 		"sessionUpdate": "tool_call_update",
@@ -4937,9 +4937,9 @@ func TestAntigravityQueuedTurnWaitsForBackgroundTaskAndDBBusyWakeup(t *testing.T
 	})
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		svc.agyRuntimeMu.Lock()
-		detached := len(svc.agyDetachedTools[threadID])
-		svc.agyRuntimeMu.Unlock()
+		svc.agy.rt.mu.Lock()
+		detached := len(svc.agy.rt.detachedTools[threadID])
+		svc.agy.rt.mu.Unlock()
 		if detached == 0 {
 			break
 		}
@@ -5129,8 +5129,8 @@ func TestAntigravityDetachedToolSettlePromotesBusyWakeupWithoutIdleDrop(t *testi
 	var states []indexState
 	var recording atomic.Bool
 
-	svc.procMu.Lock()
-	svc.onIndexChanged = func(snap IndexSnapshot) {
+	svc.codex.proc.mu.Lock()
+	svc.callbacks.onIndexChanged = func(snap IndexSnapshot) {
 		if !recording.Load() {
 			return
 		}
@@ -5144,7 +5144,7 @@ func TestAntigravityDetachedToolSettlePromotesBusyWakeupWithoutIdleDrop(t *testi
 			statesMu.Unlock()
 		}
 	}
-	svc.procMu.Unlock()
+	svc.codex.proc.mu.Unlock()
 
 	var peerConn *mockACPPeerConn
 	var threadID string
@@ -5316,8 +5316,8 @@ func TestAntigravityDetachedToolSettleDelayedDBBusyNeverDropsActiveWork(t *testi
 	var watchCleared atomic.Bool
 	clearedCh := make(chan struct{}, 1)
 
-	svc.procMu.Lock()
-	svc.onIndexChanged = func(snap IndexSnapshot) {
+	svc.codex.proc.mu.Lock()
+	svc.callbacks.onIndexChanged = func(snap IndexSnapshot) {
 		for _, s := range snap.Sessions {
 			if recording.Load() {
 				statesMu.Lock()
@@ -5337,7 +5337,7 @@ func TestAntigravityDetachedToolSettleDelayedDBBusyNeverDropsActiveWork(t *testi
 			}
 		}
 	}
-	svc.procMu.Unlock()
+	svc.codex.proc.mu.Unlock()
 
 	var peerConn *mockACPPeerConn
 	var threadID string
@@ -5518,12 +5518,12 @@ func TestUnifiedSessionLivenessAcrossProviderBgTasksHeldCompletionAndAutoArchive
 	//    keeps ActiveTurnCount() == 1, blocks queue immediate dispatch, and blocks auto-archive.
 	ps := &stubBgCountProviderSession{}
 	ps.bgCount.Store(2)
-	svc.providerMu.Lock()
-	if svc.providerSessions == nil {
-		svc.providerSessions = make(map[string]*managedProviderSession)
+	svc.providers.providerMu.Lock()
+	if svc.providers.providerSessions == nil {
+		svc.providers.providerSessions = make(map[string]*managedProviderSession)
 	}
-	svc.providerSessions[sess.ID] = &managedProviderSession{ps: ps}
-	svc.providerMu.Unlock()
+	svc.providers.providerSessions[sess.ID] = &managedProviderSession{ps: ps}
+	svc.providers.providerMu.Unlock()
 
 	if idx := svc.Index(); len(idx.Sessions) != 1 || idx.Sessions[0].BackgroundTaskCount != 2 || !idx.Sessions[0].HasActiveWork() {
 		t.Fatalf("expected provider BackgroundTaskCount=2 and HasActiveWork=true, got %+v", idx.Sessions)
@@ -5550,12 +5550,12 @@ func TestUnifiedSessionLivenessAcrossProviderBgTasksHeldCompletionAndAutoArchive
 	if got := svc.ActiveTurnCount(); got != 0 {
 		t.Fatalf("expected ActiveTurnCount() == 0 once provider bg tasks clear, got %d", got)
 	}
-	svc.schedMu.Lock()
-	if svc.heldCompletionBySess == nil {
-		svc.heldCompletionBySess = make(map[string]heldTurnCompletion)
+	svc.sched.schedMu.Lock()
+	if svc.sched.heldCompletionBySess == nil {
+		svc.sched.heldCompletionBySess = make(map[string]heldTurnCompletion)
 	}
-	svc.heldCompletionBySess[sess.ID] = heldTurnCompletion{epoch: 1}
-	svc.schedMu.Unlock()
+	svc.sched.heldCompletionBySess[sess.ID] = heldTurnCompletion{epoch: 1}
+	svc.sched.schedMu.Unlock()
 	if got := svc.ActiveTurnCount(); got != 1 {
 		t.Fatalf("expected ActiveTurnCount() == 1 while heldCompletionBySess holds post-turn settlement, got %d", got)
 	}
@@ -5647,23 +5647,46 @@ func TestAntigravityTokenUsageDBBreakdownSpeedAndSelfHeal(t *testing.T) {
 	}
 	dbPath := filepath.Join(convDir, threadID+".db")
 
-	makeStepMetaHex := func(uncached, cached, out, reason int64, id string) string {
+	makeTS := func(sec, ns int64) []byte {
+		var out []byte
+		out = append(out, encodeTestProtoFieldVarint(1, sec)...)
+		if ns != 0 {
+			out = append(out, encodeTestProtoFieldVarint(2, ns)...)
+		}
+		return out
+	}
+	makeStepMetaHex := func(createdSec, createdNs, finGenSec, finGenNs, completedSec, completedNs int64, uncached, cached, out, reason int64, id, model string) string {
 		var usage []byte
 		usage = append(usage, encodeTestProtoFieldVarint(2, uncached)...)
 		usage = append(usage, encodeTestProtoFieldVarint(3, out)...)
 		usage = append(usage, encodeTestProtoFieldVarint(5, cached)...)
 		usage = append(usage, encodeTestProtoFieldVarint(9, reason)...)
 		usage = append(usage, encodeTestProtoFieldBytes(11, []byte(id))...)
-		meta := encodeTestProtoFieldBytes(9, usage)
+
+		var meta []byte
+		meta = append(meta, encodeTestProtoFieldBytes(1, makeTS(createdSec, createdNs))...)
+		if finGenSec > 0 || finGenNs > 0 {
+			meta = append(meta, encodeTestProtoFieldBytes(7, makeTS(finGenSec, finGenNs))...)
+		}
+		if completedSec > 0 || completedNs > 0 {
+			meta = append(meta, encodeTestProtoFieldBytes(8, makeTS(completedSec, completedNs))...)
+		}
+		meta = append(meta, encodeTestProtoFieldBytes(9, usage)...)
+		if model != "" {
+			meta = append(meta, encodeTestProtoFieldBytes(24, encodeTestProtoFieldBytes(12, []byte(model)))...)
+		}
 		return fmt.Sprintf("%x", meta)
 	}
 
-	step1Hex := makeStepMetaHex(302385, 0, 14386, 4647, "gen-step-1")
-	step2Hex := makeStepMetaHex(2539, 315731, 487, 88, "gen-step-2")
+	// Step 1: 14386 output tokens over 100.0s (completedAt 120s includes tool time -> excluded).
+	// Step 2: 487 output tokens (88 reasoning) over 2.5s.
+	// Weighted average = (14386 + 487) / (100.0 + 2.5) = 145.1 tok/s.
+	step1Hex := makeStepMetaHex(1000, 0, 1100, 0, 1120, 0, 302385, 0, 14386, 4647, "gen-step-1", "claude-sonnet-4-6")
+	step2Hex := makeStepMetaHex(2000, 0, 2002, 500_000_000, 2010, 0, 2539, 315731, 487, 88, "gen-step-2", "claude-sonnet-4-6")
 	sql := fmt.Sprintf(
-		"CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB);\n"+
-			"INSERT INTO steps (idx, metadata) VALUES (240, X'%s');\n"+
-			"INSERT INTO steps (idx, metadata) VALUES (250, X'%s');\n",
+		"CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, metadata BLOB);\n"+
+			"INSERT INTO steps (idx, step_type, status, metadata) VALUES (240, 15, 3, X'%s');\n"+
+			"INSERT INTO steps (idx, step_type, status, metadata) VALUES (250, 15, 3, X'%s');\n",
 		step1Hex, step2Hex,
 	)
 	if out, err := exec.Command("sqlite3", dbPath, sql).CombinedOutput(); err != nil {
@@ -5671,17 +5694,6 @@ func TestAntigravityTokenUsageDBBreakdownSpeedAndSelfHeal(t *testing.T) {
 	}
 
 	dbSessID := "sess-agy-db"
-	base := time.Now().Add(-2 * time.Second)
-	svc.runtimeMu.Lock()
-	svc.resetTurnInferenceLocked(dbSessID, base)
-	svc.runtimeMu.Unlock()
-	// Simulate 4 batched text chunks spanning 2s for 399 non-reasoning output tokens (~200 tok/s, NOT 2 chunks/s!).
-	svc.noteOutputDelta(dbSessID, outputDeltaReasoning, 60, base.Add(100*time.Millisecond))
-	svc.noteOutputDelta(dbSessID, outputDeltaText, 400, base.Add(400*time.Millisecond))
-	svc.noteOutputDelta(dbSessID, outputDeltaText, 400, base.Add(1000*time.Millisecond))
-	svc.noteOutputDelta(dbSessID, outputDeltaText, 400, base.Add(1600*time.Millisecond))
-	svc.noteOutputDelta(dbSessID, outputDeltaText, 400, base.Add(2400*time.Millisecond))
-
 	tsDB := &agyActiveTurnState{
 		sessionID:        dbSessID,
 		threadID:         threadID,
@@ -5701,25 +5713,72 @@ func TestAntigravityTokenUsageDBBreakdownSpeedAndSelfHeal(t *testing.T) {
 	if uDB.InputTokens != 620655 || uDB.CachedInputTokens != 315731 || uDB.OutputTokens != 14873 {
 		t.Fatalf("DB-backed cumulative totals = %+v, want in=620655 cached=315731 out=14873", uDB)
 	}
-	if uDB.TokensPerSecond < 150 || uDB.TokensPerSecond > 250 {
-		t.Fatalf("expected real decode rate ~199.5 tokens/s (not chunk rate ~2), got %.1f", uDB.TokensPerSecond)
+	if uDB.TokensPerSecond != 145.1 || uDB.SpeedModel != "claude-sonnet-4-6" {
+		t.Fatalf("expected DB weighted average 145.1 tok/s on claude-sonnet-4-6, got %+v", uDB)
 	}
 
-	// Verify hydrate self-heals a legacy corrupted snapshot (cached=0, output=0, all dumped into LastInputTokens).
+	// Non-DB ACP usage_update fallback preserves TokensPerSecond and SpeedModel.
+	svc.applyAntigravityUsageUpdate(tsDB, 350000, 1048576)
+	if kept := svc.tokenUsageForSession(dbSessID); kept == nil || kept.TokensPerSecond != 145.1 || kept.SpeedModel != "claude-sonnet-4-6" {
+		t.Fatalf("expected non-DB usage_update to retain 145.1 tok/s, got %+v", kept)
+	}
+
+	// Compaction (step_type=23), image-gen (step_type=91), and <500ms steps are excluded without disturbing 145.1.
+	compHex := makeStepMetaHex(3000, 0, 3001, 0, 3001, 0, 1000, 0, 5000, 0, "gen-comp", "claude-sonnet-4-6")
+	imgHex := makeStepMetaHex(4000, 0, 4001, 0, 4001, 0, 1000, 0, 500, 0, "gen-img", "claude-sonnet-4-6")
+	fastHex := makeStepMetaHex(5000, 0, 5000, 200_000_000, 5000, 200_000_000, 1000, 0, 100, 0, "gen-fast", "claude-sonnet-4-6")
+	sqlExtra := fmt.Sprintf(
+		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (260, 23, 3, X'%s');\n"+
+			"INSERT INTO steps (idx, step_type, status, metadata) VALUES (270, 91, 3, X'%s');\n"+
+			"INSERT INTO steps (idx, step_type, status, metadata) VALUES (280, 15, 3, X'%s');\n",
+		compHex, imgHex, fastHex,
+	)
+	if out, err := exec.Command("sqlite3", dbPath, sqlExtra).CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 insert extra: %v (%s)", err, string(out))
+	}
+	svc.reconcileAntigravityTurnTokenUsage(tsDB, nil)
+	if afterExcl := svc.tokenUsageForSession(dbSessID); afterExcl == nil || afterExcl.TokensPerSecond != 145.1 {
+		t.Fatalf("expected excluded/fast steps to retain 145.1 tok/s, got %+v", afterExcl)
+	}
+
+	// Hydrate self-heal restores both breakdown and DB-derived TokensPerSecond when TokensPerSecond <= 0.
 	win := int64(1048576)
 	healed := svc.healAntigravityHydratedTokenUsage(
 		Session{ID: "sess-agy-heal"},
 		threadID,
 		&TokenUsageSnapshot{
-			TotalTokens:         318757,
-			InputTokens:         318757,
-			LastTurnTotalTokens: 318757,
-			LastInputTokens:     318757,
-			ModelContextWindow:  &win,
+			TotalTokens:               318757,
+			InputTokens:               318757,
+			LastTurnTotalTokens:       318757,
+			LastInputTokens:           318270,
+			LastCachedInputTokens:     315731,
+			LastOutputTokens:          487,
+			LastReasoningOutputTokens: 88,
+			ModelContextWindow:        &win,
 		},
 	)
-	if healed == nil || healed.LastCachedInputTokens != 315731 || healed.LastOutputTokens != 487 || healed.LastReasoningOutputTokens != 88 || healed.LastInputTokens != 318270 {
-		t.Fatalf("expected hydrate self-heal from trajectory DB, got %+v", healed)
+	if healed == nil || healed.TokensPerSecond != 145.1 || healed.SpeedModel != "claude-sonnet-4-6" {
+		t.Fatalf("expected hydrate self-heal to recover 145.1 tok/s from DB, got %+v", healed)
+	}
+
+	// Switching models resets the tracker cleanly so stale speed is cleared.
+	switchHex := makeStepMetaHex(6000, 0, 6000, 100_000_000, 6000, 100_000_000, 1000, 0, 80, 0, "gen-switch", "gemini-2.5-pro")
+	if out, err := exec.Command("sqlite3", dbPath, fmt.Sprintf("INSERT INTO steps (idx, step_type, status, metadata) VALUES (290, 15, 3, X'%s');", switchHex)).CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 insert switch: %v (%s)", err, string(out))
+	}
+	svc.reconcileAntigravityTurnTokenUsage(tsDB, nil)
+	if afterSwitch := svc.tokenUsageForSession(dbSessID); afterSwitch == nil || afterSwitch.TokensPerSecond != 0 || afterSwitch.SpeedModel != "gemini-2.5-pro" {
+		t.Fatalf("expected model switch + <500ms step to clear stale 145.1 speed, got %+v", afterSwitch)
+	}
+
+	// Compaction step (step_type=23) with large pre-compaction tokens must not override smaller post-compaction usage_update.
+	postCompHex := makeStepMetaHex(7000, 0, 7002, 0, 7002, 0, 250000, 0, 1000, 0, "gen-post-comp", "gemini-2.5-pro")
+	if out, err := exec.Command("sqlite3", dbPath, fmt.Sprintf("INSERT INTO steps (idx, step_type, status, metadata) VALUES (300, 23, 3, X'%s');", postCompHex)).CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 insert compaction step: %v (%s)", err, string(out))
+	}
+	svc.applyAntigravityUsageUpdate(tsDB, 4200, 1048576)
+	if postComp := svc.tokenUsageForSession(dbSessID); postComp == nil || postComp.LastTurnTotalTokens != 4200 || postComp.LastInputTokens != 0 {
+		t.Fatalf("expected post-compaction usage_update to keep bare LastTurnTotalTokens=4200, got %+v", postComp)
 	}
 }
 
@@ -6096,11 +6155,11 @@ func TestAntigravityArchiveCancelsDetachedBackgroundTools(t *testing.T) {
 
 	var tailCancelled atomic.Bool
 	var promptCancelled atomic.Bool
-	svc.agyRuntimeMu.Lock()
-	if svc.agyDetachedTools == nil {
-		svc.agyDetachedTools = make(map[string]map[string]*agyDetachedToolRef)
+	svc.agy.rt.mu.Lock()
+	if svc.agy.rt.detachedTools == nil {
+		svc.agy.rt.detachedTools = make(map[string]map[string]*agyDetachedToolRef)
 	}
-	svc.agyDetachedTools[threadID] = map[string]*agyDetachedToolRef{
+	svc.agy.rt.detachedTools[threadID] = map[string]*agyDetachedToolRef{
 		"cmd-bg-1": {
 			sessionID:  sess.ID,
 			threadID:   threadID,
@@ -6108,16 +6167,16 @@ func TestAntigravityArchiveCancelsDetachedBackgroundTools(t *testing.T) {
 			tailCancel: func() { tailCancelled.Store(true) },
 		},
 	}
-	if svc.agyActiveTurns == nil {
-		svc.agyActiveTurns = make(map[string]*agyActiveTurnState)
+	if svc.agy.rt.activeTurns == nil {
+		svc.agy.rt.activeTurns = make(map[string]*agyActiveTurnState)
 	}
-	svc.agyActiveTurns[threadID] = &agyActiveTurnState{
+	svc.agy.rt.activeTurns[threadID] = &agyActiveTurnState{
 		sessionID:    sess.ID,
 		threadID:     threadID,
 		turnID:       "turn-2",
 		cancelPrompt: func() { promptCancelled.Store(true) },
 	}
-	svc.agyRuntimeMu.Unlock()
+	svc.agy.rt.mu.Unlock()
 	svc.resolveTurnStartedAt(sess.ID, false, nowMs)
 
 	// ArchiveSession must cancel active turns & detached tool tailers and clear runtime state & cycle start.
@@ -6130,10 +6189,10 @@ func TestAntigravityArchiveCancelsDetachedBackgroundTools(t *testing.T) {
 	if !promptCancelled.Load() {
 		t.Fatal("expected ArchiveSession to cancel active Antigravity turn prompt")
 	}
-	svc.agyRuntimeMu.Lock()
-	remTools := len(svc.agyDetachedTools[threadID])
-	remTurn := svc.agyActiveTurns[threadID]
-	svc.agyRuntimeMu.Unlock()
+	svc.agy.rt.mu.Lock()
+	remTools := len(svc.agy.rt.detachedTools[threadID])
+	remTurn := svc.agy.rt.activeTurns[threadID]
+	svc.agy.rt.mu.Unlock()
 	if remTools != 0 || remTurn != nil {
 		t.Fatalf("expected ArchiveSession to clear Antigravity runtime maps, got tools=%d turn=%v", remTools, remTurn)
 	}
@@ -6168,14 +6227,14 @@ func TestAntigravity15ModesAndIsolatedSkipPermissionsClients(t *testing.T) {
 
 	baseFactory := peer.factory()
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	svc.agyRuntimeMu.Lock()
-	svc.agyConnFactory = func(ctx context.Context, spec AntigravitySpawnSpec) (AntigravityStdioPipes, error) {
+	svc.agy.rt.mu.Lock()
+	svc.agy.rt.connFactory = func(ctx context.Context, spec AntigravitySpawnSpec) (AntigravityStdioPipes, error) {
 		specsMu.Lock()
 		spawnedSpecs = append(spawnedSpecs, spec)
 		specsMu.Unlock()
 		return baseFactory(ctx, spec)
 	}
-	svc.agyRuntimeMu.Unlock()
+	svc.agy.rt.mu.Unlock()
 	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
 		Method: AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSySkipPermsIsolationTest",
@@ -6272,14 +6331,14 @@ func TestAntigravity15ModesAndIsolatedSkipPermissionsClients(t *testing.T) {
 		t.Fatalf("expected restricted client (workspace-write / scheduler-gated) NOT to pass --dangerously-skip-permissions, got args=%v", gotSpecs[1].Args)
 	}
 
-	svc.agyRuntimeMu.Lock()
-	fullClient := svc.agyClient
-	restrictedClient := svc.agyRestrictedClient
+	svc.agy.rt.mu.Lock()
+	fullClient := svc.agy.rt.client
+	restrictedClient := svc.agy.rt.restrictedClient
 	curFullSess, _, _ := svc.store.FindSession(sessFull.ID)
 	curSchedSess, _, _ := svc.store.FindSession(sessSched.ID)
-	fullMeta := svc.agyLoadedSessions[curFullSess.ActiveNativeThreadID()]
-	schedMeta := svc.agyLoadedSessions[curSchedSess.ActiveNativeThreadID()]
-	svc.agyRuntimeMu.Unlock()
+	fullMeta := svc.agy.rt.loadedSessions[curFullSess.ActiveNativeThreadID()]
+	schedMeta := svc.agy.rt.loadedSessions[curSchedSess.ActiveNativeThreadID()]
+	svc.agy.rt.mu.Unlock()
 	if fullClient == nil || restrictedClient == nil || fullClient == restrictedClient {
 		t.Fatalf("expected distinct fullClient (%v) and restrictedClient (%v)", fullClient, restrictedClient)
 	}
@@ -6295,9 +6354,9 @@ func TestAntigravity15ModesAndIsolatedSkipPermissionsClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdle(sessFull.ID)
-	svc.agyRuntimeMu.Lock()
-	migratedMeta := svc.agyLoadedSessions[curFullSess.ActiveNativeThreadID()]
-	svc.agyRuntimeMu.Unlock()
+	svc.agy.rt.mu.Lock()
+	migratedMeta := svc.agy.rt.loadedSessions[curFullSess.ActiveNativeThreadID()]
+	svc.agy.rt.mu.Unlock()
 	if migratedMeta.client != restrictedClient {
 		t.Fatalf("expected downgraded session to move to restrictedClient")
 	}

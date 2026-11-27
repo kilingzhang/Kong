@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1246,5 +1247,225 @@ func TestCustomModelAliasPinningPerInstanceAndPermissionRules(t *testing.T) {
 	}
 	if len(rules) != 1 || rules[0].ToolName != "Bash" || rules[0].Rule != "git status" || rules[0].Behavior != "allow" {
 		t.Fatalf("unexpected permission rules: %+v", rules)
+	}
+}
+
+func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
+	// 1. RuntimeModeAuto maps directly to Claude --permission-mode auto unless disableAutoMode blocks it.
+	if mode, skip := RuntimeModeToClaudePermissionMode(agentsvc.RuntimeModeAuto); mode != "auto" || skip {
+		t.Fatalf("RuntimeModeAuto = (%q, %v), want (\"auto\", false)", mode, skip)
+	}
+	userDir := t.TempDir()
+	projDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(projDir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, ".claude", "settings.json"), []byte(`{"permissions":{"disableAutoMode":"disable"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	limits := ResolveRuntimeModeLimits(userDir, projDir, "")
+	if len(limits) != 1 || limits[0].Mode != agentsvc.RuntimeModeAuto || !limits[0].Disabled || limits[0].Source != agentsvc.RuntimeModeLimitProjectSettings {
+		t.Fatalf("unexpected project-settings mode limits: %+v", limits)
+	}
+	// Broader user-settings overrides narrower project-settings when both disable auto mode.
+	if err := os.WriteFile(filepath.Join(userDir, "settings.json"), []byte(`{"disableAutoMode":"disable"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	limitsUser := ResolveRuntimeModeLimits(userDir, projDir, "")
+	if len(limitsUser) != 1 || limitsUser[0].Source != agentsvc.RuntimeModeLimitUserSettings {
+		t.Fatalf("expected user-settings to outrank project-settings, got %+v", limitsUser)
+	}
+	// Launch --settings disable reports "settings" when no other source disables auto mode.
+	otherProj := t.TempDir()
+	limitsLaunch := ResolveRuntimeModeLimits(t.TempDir(), otherProj, `--settings '{"disableAutoMode":"disable"}'`)
+	if len(limitsLaunch) != 1 || limitsLaunch[0].Mode != agentsvc.RuntimeModeAuto || limitsLaunch[0].Source != agentsvc.RuntimeModeLimitSettings {
+		t.Fatalf("expected launch --settings source, got %+v", limitsLaunch)
+	}
+
+	// 2. When Claude runs in auto mode and asks via can_use_tool, BypassOverride must be true (not auto-approved!)
+	// and if Claude falls back from auto to default on init, a one-time warning is emitted.
+	var (
+		mu             sync.Mutex
+		approvalReqs   []agentsvc.ApprovalRequest
+		events         []agentsvc.SessionEvent
+		turnDone       = make(chan string, 2)
+		capturedSpecs  []LaunchSpec
+	)
+	factory := func(_ context.Context, s LaunchSpec) (ProcessPipes, error) {
+		mu.Lock()
+		capturedSpecs = append(capturedSpecs, s)
+		mu.Unlock()
+		clientIn, serverOut := io.Pipe()
+		serverIn, clientOut := io.Pipe()
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer serverIn.Close()
+			defer serverOut.Close()
+			var writeMu sync.Mutex
+			send := func(v any) {
+				raw, _ := json.Marshal(v)
+				raw = append(raw, '\n')
+				writeMu.Lock()
+				_, _ = serverOut.Write(raw)
+				writeMu.Unlock()
+			}
+			canUseCh := make(chan controlResponsePayload, 2)
+			sc := bufio.NewScanner(serverIn)
+			for sc.Scan() {
+				var raw map[string]any
+				if json.Unmarshal(sc.Bytes(), &raw) != nil {
+					continue
+				}
+				switch raw["type"] {
+				case "control_request":
+					reqID, _ := raw["request_id"].(string)
+					reqObj, _ := raw["request"].(map[string]any)
+					if reqObj["subtype"] == ControlSubtypeInitialize {
+						send(map[string]any{
+							"type": "control_response",
+							"response": map[string]any{
+								"subtype":    "success",
+								"request_id": reqID,
+								"response":   map[string]any{"session_id": "claude-auto-1"},
+							},
+						})
+					} else {
+						send(map[string]any{
+							"type": "control_response",
+							"response": map[string]any{
+								"subtype":    "success",
+								"request_id": reqID,
+								"response":   map[string]any{},
+							},
+						})
+					}
+				case "control_response":
+					var env controlResponseEnvelope
+					if json.Unmarshal(sc.Bytes(), &env) == nil {
+						canUseCh <- env.Response
+					}
+				case "user":
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						send(map[string]any{
+							"type":           "system",
+							"subtype":        "init",
+							"session_id":     "claude-auto-1",
+							"permissionMode": "default",
+						})
+						send(map[string]any{
+							"type":       "control_request",
+							"request_id": "req-auto-bash",
+							"request": map[string]any{
+								"subtype":     ControlSubtypeCanUseTool,
+								"tool_name":   "Bash",
+								"tool_use_id": "toolu-auto-bash",
+								"input":       map[string]any{"command": "rm -rf /tmp/x"},
+							},
+						})
+						resp := <-canUseCh
+						if resp.Subtype != "success" {
+							t.Errorf("expected control_response success, got %+v", resp)
+						}
+						send(map[string]any{
+							"type":       "result",
+							"subtype":    "success",
+							"session_id": "claude-auto-1",
+							"result":     "Done",
+						})
+					}()
+				}
+			}
+		}()
+		return ProcessPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { wg.Wait(); return nil },
+			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{
+		ExecutablePath: "/usr/local/bin/claude",
+		DefaultConfigDir: t.TempDir(),
+		ProcessFactory: factory,
+	})
+	defer drv.Close()
+
+	resp, err := drv.RuntimeModeLimits(context.Background(), "", projDir)
+	if err != nil {
+		t.Fatalf("RuntimeModeLimits: %v", err)
+	}
+	if len(resp.Limits) != 1 || resp.Limits[0].Mode != agentsvc.RuntimeModeAuto || resp.Limits[0].Source != agentsvc.RuntimeModeLimitProjectSettings {
+		t.Fatalf("unexpected Driver.RuntimeModeLimits: %+v", resp)
+	}
+
+	// Emulate enterprise fallback where init starts in "auto" (after auto requested) OR falls back to "default".
+	ctx := context.Background()
+	sess, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
+		SessionID:   "s-auto-test",
+		Cwd:         otherProj,
+		RuntimeMode: agentsvc.RuntimeModeAuto,
+		Profile:     agentsvc.ExecutionProfile{Driver: agentsvc.DriverClaude, Model: "claude-sonnet-4-6"},
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+			if ev.Type == "turn_completed" {
+				turnDone <- ev.Status
+			}
+		},
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+			mu.Lock()
+			approvalReqs = append(approvalReqs, req)
+			mu.Unlock()
+			return agentsvc.RequestDecision{Action: "accept"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+	if _, err := sess.StartTurn(ctx, agentsvc.ProviderTurnRequest{SessionID: "s-auto-test", Prompt: "check"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	if st := <-turnDone; st != "completed" {
+		t.Fatalf("expected completed turn, got %q", st)
+	}
+	mu.Lock()
+	if len(capturedSpecs) == 0 || !slices.Contains(capturedSpecs[0].Args, "--permission-mode") || !slices.Contains(capturedSpecs[0].Args, "auto") {
+		mu.Unlock()
+		t.Fatalf("expected --permission-mode auto, got %+v", capturedSpecs)
+	}
+	sawFallbackWarn := false
+	for _, ev := range events {
+		if ev.Type == "warning" && strings.Contains(ev.Text, "auto mode") {
+			sawFallbackWarn = true
+		}
+	}
+	if !sawFallbackWarn {
+		mu.Unlock()
+		t.Fatalf("expected auto fallback warning event, got %+v", events)
+	}
+	approvalReqs = nil
+	mu.Unlock()
+	// Verify activePerm == "auto" sets BypassOverride: true.
+	cs := sess.(*Session)
+	cs.mu.Lock()
+	cs.mcp.activePermissionMode = "auto"
+	cs.mu.Unlock()
+	cs.evaluateCanUseTool(ctx, "t-auto", canUseToolPayload{
+		ToolName:  "Bash",
+		ToolUseID: "toolu-auto-override",
+		Input:     json.RawMessage(`{"command":"ls"}`),
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(approvalReqs) != 1 || !approvalReqs[0].BypassOverride {
+		t.Fatalf("expected BypassOverride=true when activePermissionMode==\"auto\", got %+v", approvalReqs)
 	}
 }

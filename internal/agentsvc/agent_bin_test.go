@@ -631,10 +631,10 @@ func TestAgentBinIdleRecycleVsActiveRestartFlag(t *testing.T) {
 
 	// Seed proc manually without spawning a real subprocess.
 	mockProc := appserver.NewProcessFromClient(protocol.NewClient(&mockTransport{}))
-	svc.procMu.Lock()
-	svc.proc = mockProc
-	svc.codexPath = binA
-	svc.procMu.Unlock()
+	svc.codex.proc.mu.Lock()
+	svc.codex.proc.proc = mockProc
+	svc.codex.proc.codexPath = binA
+	svc.codex.proc.mu.Unlock()
 
 	if _, err := svc.ConfigureCodexBinary(context.Background(), CodexBinaryConfig{
 		Mode:             BinaryModeCustom,
@@ -763,12 +763,12 @@ printf '%%s\n' '#!/bin/sh' \
 
 	seedRunningDaemon := func(binPath string) {
 		proc := appserver.NewProcessFromClient(protocol.NewClient(&mockTransport{}))
-		svc.procMu.Lock()
-		svc.proc = proc
-		svc.codexPath = binPath
-		svc.procNeedsRecycle = false
-		svc.procForceRecycle = false
-		svc.procMu.Unlock()
+		svc.codex.proc.mu.Lock()
+		svc.codex.proc.proc = proc
+		svc.codex.proc.codexPath = binPath
+		svc.codex.proc.needsRecycle = false
+		svc.codex.proc.forceRecycle = false
+		svc.codex.proc.mu.Unlock()
 	}
 
 	// 1. Same-path npm upgrade while idle MUST recycle the running daemon automatically.

@@ -142,7 +142,7 @@ func TestAsyncWorktreeLaunchCancelWorkLocallyAndRetry(t *testing.T) {
 	}
 	defer svc.Close()
 
-	svc.worktreeTurnDispatcher = func(ctx context.Context, sessionID, prompt string, opts TurnOptions) error {
+	svc.wt.worktreeTurnDispatcher = func(ctx context.Context, sessionID, prompt string, opts TurnOptions) error {
 		sess, _, _ := svc.FindSession(sessionID)
 		dispatchedMu.Lock()
 		dispatched = append(dispatched, struct {
@@ -153,7 +153,7 @@ func TestAsyncWorktreeLaunchCancelWorkLocallyAndRetry(t *testing.T) {
 		dispatchedMu.Unlock()
 		return nil
 	}
-	svc.worktreeBranchGenerator = func(ctx context.Context, sys, user string) (string, error) {
+	svc.wt.worktreeBranchGenerator = func(ctx context.Context, sys, user string) (string, error) {
 		return "feat/async-launch-test", nil
 	}
 

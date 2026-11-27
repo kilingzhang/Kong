@@ -172,9 +172,9 @@ func TestAutoArchiveSettledSessionsThresholdsAndExclusions(t *testing.T) {
 	}
 
 	// Zero settled sessions remain -> timer should be stopped.
-	svc.autoArchiveMu.Lock()
-	hasTimer := svc.autoArchiveTimer != nil
-	svc.autoArchiveMu.Unlock()
+	svc.archiveSweep.autoArchiveMu.Lock()
+	hasTimer := svc.archiveSweep.autoArchiveTimer != nil
+	svc.archiveSweep.autoArchiveMu.Unlock()
 	if hasTimer {
 		t.Fatal("expected no background timer when zero settled sessions remain")
 	}
@@ -204,9 +204,9 @@ func TestAutoArchivePolicyPersistsAcrossRestartAndHonorsOffAnd30d(t *testing.T) 
 		t.Fatal(err)
 	}
 	// Policy is off -> timer must not be armed even with settled session present.
-	svc1.autoArchiveMu.Lock()
-	hasTimerOff := svc1.autoArchiveTimer != nil
-	svc1.autoArchiveMu.Unlock()
+	svc1.archiveSweep.autoArchiveMu.Lock()
+	hasTimerOff := svc1.archiveSweep.autoArchiveTimer != nil
+	svc1.archiveSweep.autoArchiveMu.Unlock()
 	if hasTimerOff {
 		t.Fatal("expected no timer when auto-archive policy is off")
 	}

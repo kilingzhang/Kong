@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver"
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
@@ -222,7 +224,7 @@ func TestAntigravityListAndSelectiveImportExternalThreads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.kongCLIHomeDir = homeDir
+	svc.kongCLI.homeDir = homeDir
 	t.Cleanup(func() { _ = svc.Close() })
 
 	proj, _, err := svc.AddProject("Agy Repo", repoDir)
@@ -265,5 +267,105 @@ func TestAntigravityListAndSelectiveImportExternalThreads(t *testing.T) {
 		if cand.AlreadyImported != want {
 			t.Fatalf("Antigravity candidate %s AlreadyImported=%v, want %v", cand.ThreadID, cand.AlreadyImported, want)
 		}
+	}
+}
+
+func TestExternalPathMatchingWindowsCaseInsensitive(t *testing.T) {
+	if got := canonicalPathKeyForOS(`C:\Users\dev`, "windows"); got != `c:\users\dev` {
+		t.Fatalf("expected lowercase Windows path key, got %q", got)
+	}
+	if !equalCleanPathsForOS(`F:\DeepFace`, `f:\deepface`, "windows") {
+		t.Fatal("expected Windows path comparison to be case-insensitive")
+	}
+	if equalCleanPathsForOS(`/Users/dev/Repo`, `/Users/dev/repo`, "darwin") {
+		t.Fatal("expected darwin path comparison to remain case-sensitive")
+	}
+}
+
+func TestListExternalClaudeTranscriptsHeadTailAndCache(t *testing.T) {
+	stateDir := t.TempDir()
+	claudeCfgDir := t.TempDir()
+	repoOne := t.TempDir()
+	repoTwo := t.TempDir()
+
+	projSlug := filepath.Join(claudeCfgDir, "projects", "-large-demo")
+	if err := os.MkdirAll(projSlug, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	largeID := "33333333-3333-4333-8333-333333333333"
+	secondID := "44444444-4444-4444-8444-444444444444"
+	largeFile := filepath.Join(projSlug, largeID+".jsonl")
+	secondFile := filepath.Join(projSlug, secondID+".jsonl")
+
+	var buf bytes.Buffer
+	buf.WriteString(`{"type":"user","uuid":"u1","sessionId":"` + largeID + `","cwd":"` + filepath.ToSlash(repoOne) + `","message":{"role":"user","content":"Initial prompt"}}` + "\n")
+	buf.WriteString(`{"type":"assistant","uuid":"a1","sessionId":"` + largeID + `","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"Working"}]}}` + "\n")
+	midLine := `{"type":"assistant","uuid":"a-mid","sessionId":"` + largeID + `","message":{"role":"assistant","content":[{"type":"text","text":"` + strings.Repeat("x", 64*1024) + `"}]}}` + "\n"
+	for i := 0; i < 48; i++ {
+		buf.WriteString(midLine)
+	}
+	buf.WriteString(`{"type":"summary","customTitle":"EOF Title"}` + "\n")
+	if err := os.WriteFile(largeFile, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secondFile, []byte(
+		`{"type":"user","uuid":"u2","sessionId":"`+secondID+`","cwd":"`+filepath.ToSlash(repoTwo)+`","message":{"role":"user","content":"Second repo prompt"}}`+"\n"+
+			`{"type":"assistant","uuid":"a2","sessionId":"`+secondID+`","message":{"role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"Ready"}]}}`+"\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sums := ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
+	if len(sums) != 1 || sums[0].SessionID != largeID || sums[0].Title != "EOF Title" || sums[0].Model != "claude-sonnet-4-6" {
+		t.Fatalf("expected head+tail scan to extract cwd, model, and EOF customTitle, got %+v", sums)
+	}
+
+	// Second call hits the stat cache cleanly.
+	cachedSums := ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
+	if len(cachedSums) != 1 || cachedSums[0].Title != "EOF Title" {
+		t.Fatalf("expected cached summary on second call, got %+v", cachedSums)
+	}
+
+	// Appending a new title invalidates the stat cache entry.
+	f, err := os.OpenFile(largeFile, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, wErr := f.WriteString(`{"type":"summary","customTitle":"Renamed EOF Title"}` + "\n"); wErr != nil {
+		_ = f.Close()
+		t.Fatal(wErr)
+	}
+	_ = f.Close()
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(largeFile, future, future)
+
+	updatedSums := ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
+	if len(updatedSums) != 1 || updatedSums[0].Title != "Renamed EOF Title" {
+		t.Fatalf("expected cache invalidation after append, got %+v", updatedSums)
+	}
+
+	// Multi-project scan (projectID == "") should discover sessions for both tracked projects.
+	svc, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	ctx := context.Background()
+	if _, err := svc.ConfigureClaude(ctx, ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+		t.Fatalf("ConfigureClaude: %v", err)
+	}
+	if _, _, err := svc.AddProject("RepoOne", repoOne); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.AddProject("RepoTwo", repoTwo); err != nil {
+		t.Fatal(err)
+	}
+	allCands, err := svc.ListExternalClaudeThreads(ctx, "")
+	if err != nil {
+		t.Fatalf("ListExternalClaudeThreads(all): %v", err)
+	}
+	if len(allCands) != 2 {
+		t.Fatalf("expected 2 Claude candidates across both projects, got %+v", allCands)
 	}
 }

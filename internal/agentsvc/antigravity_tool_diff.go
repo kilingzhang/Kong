@@ -1,0 +1,615 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"encoding/json"
+	"fmt"
+	"kong/internal/usagesvc"
+	"path/filepath"
+	"strings"
+)
+
+//archlint:keep platform-specific helper invoked by package tests
+func mergeAntigravityToolItem(prev TurnItem, u agyRawToolUpdate, projectRoot string) (TurnItem, string) {
+	item, patch, _ := mergeAntigravityToolItemWithEditCache(prev, u, projectRoot, nil)
+	return item, patch
+}
+
+type agyParsedToolIO struct {
+	cmdStr           string
+	cwdStr           string
+	locPath          string
+	locLine          *int
+	urlStr           string
+	query            string
+	queryCap         string
+	serverName       string
+	toolName         string
+	imagePath        string
+	mergedOutput     string
+	exitCode         *int32
+	exitCodeSnake    *int32
+	subagents        []agySubagentArgItem
+	inRole           string
+	inPrompt         string
+	inModel          string
+	launchedChildren []usagesvc.AntigravitySubagentLaunch
+	diffs            []FileChangeMeta
+	unifiedPatch     string
+	title            string
+	lowerTitle       string
+	rawKind          string
+	isMCP            bool
+	isSwarmAdd       bool
+	isSubagentCall   bool
+	isListFiles      bool
+}
+
+func parseAntigravityToolIO(prev TurnItem, u agyRawToolUpdate, projectRoot, title, rawKind string) agyParsedToolIO {
+	var inFields struct {
+		Command          string               `json:"command"`
+		CommandLine      string               `json:"CommandLine"`
+		CommandLineSnake string               `json:"command_line"`
+		CommandLineCamel string               `json:"commandLine"`
+		Cwd              string               `json:"cwd"`
+		CwdCap           string               `json:"Cwd"`
+		WorkingDirectory string               `json:"WorkingDirectory"`
+		WorkingDirSnake  string               `json:"working_dir"`
+		WorkingDirCamel  string               `json:"workingDir"`
+		Query            string               `json:"query"`
+		QueryCap         string               `json:"Query"`
+		URL              string               `json:"url"`
+		URLCap           string               `json:"Url"`
+		URLUpper         string               `json:"URL"`
+		Path             string               `json:"path"`
+		PathCap          string               `json:"Path"`
+		AbsPath          string               `json:"absolute_path"`
+		TargetFile       string               `json:"TargetFile"`
+		DirectoryPath    string               `json:"DirectoryPath"`
+		SearchDirectory  string               `json:"SearchDirectory"`
+		ServerName       string               `json:"ServerName"`
+		ToolName         string               `json:"ToolName"`
+		Subagents        []agySubagentArgItem `json:"Subagents"`
+		Role             string               `json:"Role"`
+		RoleLower        string               `json:"role"`
+		Prompt           string               `json:"Prompt"`
+		PromptLow        string               `json:"prompt"`
+		Model            string               `json:"Model"`
+		ModelLower       string               `json:"model"`
+		TypeName         string               `json:"TypeName"`
+	}
+	if len(u.RawInput) > 0 {
+		_ = json.Unmarshal(u.RawInput, &inFields)
+	}
+
+	var outFields struct {
+		CombinedOutput      string `json:"combinedOutput"`
+		CombinedOutputSnake string `json:"combined_output"`
+		Output              string `json:"output"`
+		Text                string `json:"text"`
+		Result              string `json:"result"`
+		ExitCode            *int32 `json:"exitCode"`
+		ExitCodeSnake       *int32 `json:"exit_code"`
+		ImagePath           string `json:"imagePath"`
+	}
+	if len(u.RawOutput) > 0 {
+		_ = json.Unmarshal(u.RawOutput, &outFields)
+	}
+
+	cmdStr := firstNonEmptyString(inFields.CommandLine, inFields.CommandLineSnake, inFields.CommandLineCamel, inFields.Command)
+	cwdStr := firstNonEmptyString(inFields.CwdCap, inFields.WorkingDirectory, inFields.WorkingDirSnake, inFields.WorkingDirCamel, inFields.Cwd)
+	locPath := firstNonEmptyString(inFields.TargetFile, inFields.Path, inFields.PathCap, inFields.AbsPath, inFields.DirectoryPath, inFields.SearchDirectory)
+	var locLine *int
+	if len(u.Locations) > 0 {
+		if locPath == "" {
+			locPath = strings.TrimSpace(u.Locations[0].Path)
+		}
+		locLine = u.Locations[0].Line
+	}
+	urlStr := firstNonEmptyString(inFields.URL, inFields.URLCap, inFields.URLUpper)
+
+	diffs, unifiedPatch := extractAntigravityDiffContent(u.Content, locPath, projectRoot)
+	contentText := extractAntigravityToolContentText(u.Content)
+	rawOutText := firstNonEmptyString(outFields.CombinedOutput, outFields.CombinedOutputSnake, outFields.Output)
+	if rawOutText == "" && len(u.RawOutput) > 0 {
+		var plainStr string
+		if json.Unmarshal(u.RawOutput, &plainStr) == nil {
+			rawOutText = plainStr
+		}
+	}
+	mergedOutput := firstNonEmptyString(rawOutText, contentText)
+
+	isMCP := u.Meta != nil && u.Meta["is_mcp_tool_call"] == true
+	lowerTitle := strings.ToLower(title)
+	trimmedTitle := strings.TrimRight(lowerTitle, "? ")
+	lowerToolName := strings.ToLower(strings.TrimSpace(inFields.ToolName))
+	launchedChildren := usagesvc.ParseAntigravitySubagentLaunchOutput(mergedOutput)
+	if len(launchedChildren) == 0 {
+		if alt := firstNonEmptyString(outFields.Text, outFields.Result); alt != "" {
+			launchedChildren = usagesvc.ParseAntigravitySubagentLaunchOutput(alt)
+		}
+	}
+	isSubagentTitle := lowerToolName == "invoke_subagent" || lowerToolName == "start_subagent" ||
+		trimmedTitle == "invoke_subagent" || trimmedTitle == "run invoke_subagent" || trimmedTitle == "running invoke_subagent" ||
+		trimmedTitle == "start_subagent" || trimmedTitle == "run start_subagent" || trimmedTitle == "running start_subagent"
+	isSwarmAdd, swarmTitle := classifyAntigravitySwarmToolCall(u, title, inFields.ToolName)
+	if swarmTitle != "" {
+		title = swarmTitle
+	}
+	isSubagentCall := !isMCP && (prev.Kind == "subagent" || isSubagentTitle || isSwarmAdd || len(inFields.Subagents) > 0 || len(launchedChildren) > 0)
+	isListFiles := rawKind == "list" ||
+		strings.Contains(lowerTitle, "list_dir") ||
+		strings.Contains(lowerTitle, "find_by_name") ||
+		strings.Contains(lowerTitle, "list_files")
+
+	return agyParsedToolIO{
+		cmdStr:           cmdStr,
+		cwdStr:           cwdStr,
+		locPath:          locPath,
+		locLine:          locLine,
+		urlStr:           urlStr,
+		query:            inFields.Query,
+		queryCap:         inFields.QueryCap,
+		serverName:       inFields.ServerName,
+		toolName:         inFields.ToolName,
+		imagePath:        outFields.ImagePath,
+		mergedOutput:     mergedOutput,
+		exitCode:         outFields.ExitCode,
+		exitCodeSnake:    outFields.ExitCodeSnake,
+		subagents:        inFields.Subagents,
+		inRole:           firstNonEmptyString(inFields.Role, inFields.RoleLower),
+		inPrompt:         firstNonEmptyString(inFields.Prompt, inFields.PromptLow),
+		inModel:          firstNonEmptyString(inFields.Model, inFields.ModelLower),
+		launchedChildren: launchedChildren,
+		diffs:            diffs,
+		unifiedPatch:     unifiedPatch,
+		title:            title,
+		lowerTitle:       lowerTitle,
+		rawKind:          rawKind,
+		isMCP:            isMCP,
+		isSwarmAdd:       isSwarmAdd,
+		isSubagentCall:   isSubagentCall,
+		isListFiles:      isListFiles,
+	}
+}
+
+func mergeAntigravityToolItemWithEditCache(prev TurnItem, u agyRawToolUpdate, projectRoot string, cachedEdit *agyCachedEditDiff) (TurnItem, string, *agyCachedEditDiff) {
+	out := cloneTurnItem(prev)
+	title := ""
+	if u.Title != nil {
+		title = strings.TrimSpace(*u.Title)
+	}
+	rawKind := ""
+	if u.Kind != nil {
+		rawKind = strings.TrimSpace(*u.Kind)
+	}
+	if u.Status != nil {
+		switch strings.TrimSpace(*u.Status) {
+		case "completed":
+			out.Status = "completed"
+		case "failed":
+			out.Status = "failed"
+		default:
+			out.Status = "running"
+		}
+	}
+
+	io := parseAntigravityToolIO(prev, u, projectRoot, title, rawKind)
+	unifiedPatch := io.unifiedPatch
+	var nextCachedEdit *agyCachedEditDiff
+
+	switch {
+	case io.isSubagentCall:
+		applyAntigravitySubagentItemUpdate(&out, agySubagentUpdateInput{
+			prev:             prev,
+			u:                u,
+			subagents:        io.subagents,
+			inRole:           io.inRole,
+			inPrompt:         io.inPrompt,
+			inModel:          io.inModel,
+			launchedChildren: io.launchedChildren,
+			mergedOutput:     io.mergedOutput,
+			title:            io.title,
+			isSwarmAdd:       io.isSwarmAdd,
+		})
+	case normalizeAntigravityLocalImagePath(io.imagePath) != "":
+		out.Kind = "image_view"
+		out.Query = normalizeAntigravityLocalImagePath(io.imagePath)
+	case len(io.diffs) > 0 || rawKind == "edit" || rawKind == "delete" || rawKind == "move" || prev.Kind == "file_change":
+		unifiedPatch, nextCachedEdit = applyAntigravityFileChangeUpdate(&out, u, &io, projectRoot, cachedEdit)
+	default:
+		applyAntigravityOtherToolKind(&out, u, &io, projectRoot)
+	}
+	return out, unifiedPatch, nextCachedEdit
+}
+
+func applyAntigravityFileChangeUpdate(
+	out *TurnItem, u agyRawToolUpdate, io *agyParsedToolIO, projectRoot string, cachedEdit *agyCachedEditDiff,
+) (string, *agyCachedEditDiff) {
+	rawKind, locPath, locLine := io.rawKind, io.locPath, io.locLine
+	diffs, unifiedPatch := io.diffs, io.unifiedPatch
+	var nextCachedEdit *agyCachedEditDiff
+	out.Kind = "file_change"
+	if cachedEdit != nil && (len(cachedEdit.changes) > 0 || cachedEdit.omitted) {
+		out.Changes = append([]FileChangeMeta(nil), cachedEdit.changes...)
+		unifiedPatch = cachedEdit.patchText
+	} else {
+		// Try pre-edit real line location matching from rawInput before the edit mutates disk.
+		if rawKind == "edit" && locPath != "" && len(u.RawInput) > 0 {
+			var preText string
+			var hasPre bool
+			if out.Status == "running" {
+				preText, hasPre = readAntigravityPreEditFile(locPath)
+			}
+			if locatedPatch, omitted, matched := buildAntigravityLocatedPatch(locPath, u.RawInput, locLine, preText, hasPre); matched {
+				relPath := relativizePathIfUnder(locPath, projectRoot)
+				if omitted {
+					out.Changes = []FileChangeMeta{{
+						Path: relPath,
+						Kind: "update",
+					}}
+					unifiedPatch = ""
+					nextCachedEdit = &agyCachedEditDiff{
+						changes: append([]FileChangeMeta(nil), out.Changes...),
+						omitted: true,
+					}
+				} else if locatedPatch != "" {
+					diffBody, add, del := normalizeFileChangeDiff("update", locatedPatch, false)
+					out.Changes = []FileChangeMeta{{
+						Path:      relPath,
+						Kind:      "update",
+						Additions: add,
+						Deletions: del,
+						Diff:      diffBody,
+					}}
+					if diffBody != "" {
+						unifiedPatch = fmt.Sprintf("--- a/%s\n+++ b/%s\n%s", relPath, relPath, diffBody)
+					}
+					nextCachedEdit = &agyCachedEditDiff{
+						changes:   append([]FileChangeMeta(nil), out.Changes...),
+						patchText: unifiedPatch,
+					}
+				}
+			} else if !hasPre {
+				if addDiff, addCount, omitted, matched := buildAntigravityNewFileDiff(u.RawInput); matched {
+					relPath := relativizePathIfUnder(locPath, projectRoot)
+					if omitted {
+						out.Changes = []FileChangeMeta{{
+							Path: relPath,
+							Kind: "add",
+						}}
+						unifiedPatch = ""
+						nextCachedEdit = &agyCachedEditDiff{
+							changes: append([]FileChangeMeta(nil), out.Changes...),
+							omitted: true,
+						}
+					} else if addDiff != "" {
+						out.Changes = []FileChangeMeta{{
+							Path:      relPath,
+							Kind:      "add",
+							Additions: addCount,
+							Diff:      addDiff,
+						}}
+						unifiedPatch = fmt.Sprintf("--- /dev/null\n+++ b/%s\n%s", relPath, addDiff)
+						nextCachedEdit = &agyCachedEditDiff{
+							changes:   append([]FileChangeMeta(nil), out.Changes...),
+							patchText: unifiedPatch,
+						}
+					}
+				}
+			}
+		}
+		if nextCachedEdit == nil {
+			if len(diffs) > 0 {
+				out.Changes = diffs
+				nextCachedEdit = &agyCachedEditDiff{
+					changes:   append([]FileChangeMeta(nil), diffs...),
+					patchText: unifiedPatch,
+				}
+			} else if len(out.Changes) == 0 && locPath != "" {
+				changeKind := "update"
+				if rawKind == "delete" {
+					changeKind = "delete"
+				}
+				out.Changes = []FileChangeMeta{{
+					Path: relativizePathIfUnder(locPath, projectRoot),
+					Kind: changeKind,
+				}}
+			}
+		}
+	}
+
+	return unifiedPatch, nextCachedEdit
+}
+
+func applyAntigravityOtherToolKind(out *TurnItem, u agyRawToolUpdate, io *agyParsedToolIO, projectRoot string) {
+	rawKind, lowerTitle, title := io.rawKind, io.lowerTitle, io.title
+	urlStr, cmdStr, cwdStr, locPath, mergedOutput := io.urlStr, io.cmdStr, io.cwdStr, io.locPath, io.mergedOutput
+	isMCP, isListFiles := io.isMCP, io.isListFiles
+	inFields := struct {
+		Query, QueryCap, ServerName, ToolName string
+	}{io.query, io.queryCap, io.serverName, io.toolName}
+	outFields := struct {
+		ExitCode, ExitCodeSnake *int32
+	}{io.exitCode, io.exitCodeSnake}
+	switch {
+	case rawKind == "fetch" || strings.Contains(lowerTitle, "search_web") || strings.Contains(lowerTitle, "read_url") || strings.Contains(lowerTitle, "open_page") || strings.Contains(lowerTitle, "find_in_page"):
+		out.Kind = "web_search"
+		switch {
+		case strings.Contains(lowerTitle, "find_in_page"):
+			out.Source = "find_in_page"
+		case rawKind == "fetch" || strings.Contains(lowerTitle, "read_url") || strings.Contains(lowerTitle, "open_page") || (urlStr != "" && inFields.Query == "" && inFields.QueryCap == ""):
+			out.Source = "open_page"
+		}
+		if q := firstNonEmptyString(inFields.Query, inFields.QueryCap, urlStr, title); q != "" {
+			out.Query = q
+		}
+		if mergedOutput != "" {
+			out.Output = truncateHeadTailUTF8Bytes(mergedOutput, maxItemOutputBytes)
+		}
+
+	case isMCP || inFields.ServerName != "":
+		out.Kind = "mcp_tool"
+		out.ToolServer = firstNonEmptyString(inFields.ServerName, out.ToolServer, "mcp")
+		out.ToolName = firstNonEmptyString(inFields.ToolName, title, out.ToolName)
+		if len(u.RawInput) > 0 && out.Query == "" {
+			out.Query = truncateUTF8Bytes(string(u.RawInput), 4096)
+		}
+		if mergedOutput != "" {
+			out.Text = truncateHeadTailUTF8Bytes(mergedOutput, maxItemOutputBytes)
+		}
+
+	case isListFiles:
+		out.Kind = "command"
+		rel := relativizePathIfUnder(locPath, projectRoot)
+		if rel != "" {
+			out.Command = firstNonEmptyString(out.Command, "list "+rel)
+		} else if title != "" && out.Command == "" {
+			out.Command = title
+		}
+		out.Actions = []CommandActionMeta{{
+			Kind: "list_files",
+			Path: locPath,
+			Name: filepath.Base(locPath),
+		}}
+		if mergedOutput != "" {
+			out.Output = truncateHeadTailUTF8Bytes(mergedOutput, maxItemOutputBytes)
+		}
+
+	case rawKind == "read":
+		out.Kind = "command"
+		rel := relativizePathIfUnder(locPath, projectRoot)
+		if rel != "" {
+			out.Command = firstNonEmptyString(out.Command, "read "+rel)
+			out.Actions = []CommandActionMeta{{
+				Kind: "read",
+				Path: locPath,
+				Name: filepath.Base(locPath),
+			}}
+		} else if title != "" && out.Command == "" {
+			out.Command = title
+		}
+		if mergedOutput != "" {
+			out.Output = truncateHeadTailUTF8Bytes(mergedOutput, maxItemOutputBytes)
+		}
+
+	case rawKind == "search":
+		out.Kind = "command"
+		q := firstNonEmptyString(inFields.Query, inFields.QueryCap, locPath, title)
+		out.Command = firstNonEmptyString(out.Command, firstNonEmptyString(cmdStr, title, "search "+q))
+		out.Actions = []CommandActionMeta{{
+			Kind:  "search",
+			Query: q,
+			Path:  locPath,
+		}}
+		if mergedOutput != "" {
+			out.Output = truncateHeadTailUTF8Bytes(mergedOutput, maxItemOutputBytes)
+		}
+
+	default:
+		out.Kind = "command"
+		if cmdStr != "" {
+			out.Command = UnwrapShellCommand(cmdStr)
+		} else if out.Command == "" && title != "" {
+			out.Command = title
+		}
+		if cwdStr != "" {
+			out.Cwd = cwdStr
+		}
+		if outFields.ExitCode != nil {
+			v := *outFields.ExitCode
+			out.ExitCode = &v
+		} else if outFields.ExitCodeSnake != nil {
+			v := *outFields.ExitCodeSnake
+			out.ExitCode = &v
+		}
+		if mergedOutput != "" {
+			out.Output = truncateHeadTailUTF8Bytes(mergedOutput, maxItemOutputBytes)
+		}
+	}
+}
+
+func extractAntigravityDiffContent(raw json.RawMessage, fallbackPath, projectRoot string) ([]FileChangeMeta, string) {
+	if len(raw) == 0 {
+		return nil, ""
+	}
+	var entries []struct {
+		Type    string  `json:"type"`
+		Path    string  `json:"path"`
+		OldText *string `json:"oldText"`
+		NewText string  `json:"newText"`
+		Patch   *struct {
+			Text string `json:"text"`
+		} `json:"patch"`
+	}
+	if json.Unmarshal(raw, &entries) != nil {
+		return nil, ""
+	}
+	var changes []FileChangeMeta
+	var allPatches []string
+	for _, e := range entries {
+		if e.Type != "diff" {
+			continue
+		}
+		pth := firstNonEmptyString(e.Path, fallbackPath)
+		if pth == "" {
+			continue
+		}
+		relPath := relativizePathIfUnder(pth, projectRoot)
+		kind := "update"
+		oldStr := ""
+		if e.OldText == nil {
+			kind = "add"
+		} else {
+			oldStr = *e.OldText
+			if e.NewText == "" && oldStr != "" {
+				kind = "delete"
+			}
+		}
+		var diffBody string
+		var add, del int
+		switch {
+		case e.Patch != nil && strings.TrimSpace(e.Patch.Text) != "" && !isCutAntigravityToolText(e.Patch.Text):
+			diffBody, add, del = normalizeFileChangeDiff(kind, e.Patch.Text, false)
+		case isCutAntigravityToolText(oldStr) || isCutAntigravityToolText(e.NewText):
+			// Omit truncated old/new text instead of rendering truncation markers as file content.
+		case kind == "add":
+			diffBody, add, del = normalizeFileChangeDiff("add", e.NewText, true)
+		case kind == "delete":
+			diffBody, add, del = normalizeFileChangeDiff("delete", oldStr, true)
+		default:
+			synth := buildSimpleUnifiedHunk(oldStr, e.NewText)
+			diffBody, add, del = normalizeFileChangeDiff("update", synth, false)
+		}
+		changes = append(changes, FileChangeMeta{
+			Path:      relPath,
+			Kind:      kind,
+			Additions: add,
+			Deletions: del,
+			Diff:      diffBody,
+		})
+		if diffBody != "" {
+			allPatches = append(allPatches, fmt.Sprintf("--- a/%s\n+++ b/%s\n%s", relPath, relPath, diffBody))
+		}
+	}
+	return changes, strings.Join(allPatches, "\n")
+}
+
+func buildSimpleUnifiedHunk(oldText, newText string) string {
+	oldClean := strings.ReplaceAll(oldText, "\r\n", "\n")
+	newClean := strings.ReplaceAll(newText, "\r\n", "\n")
+	if oldClean == newClean {
+		return ""
+	}
+	oldLines := strings.Split(strings.TrimSuffix(oldClean, "\n"), "\n")
+	newLines := strings.Split(strings.TrimSuffix(newClean, "\n"), "\n")
+	if oldClean == "" {
+		oldLines = nil
+	}
+	if newClean == "" {
+		newLines = nil
+	}
+
+	prefix := 0
+	for prefix < len(oldLines) && prefix < len(newLines) && oldLines[prefix] == newLines[prefix] {
+		prefix++
+	}
+	suffix := 0
+	for suffix < (len(oldLines)-prefix) && suffix < (len(newLines)-prefix) &&
+		oldLines[len(oldLines)-1-suffix] == newLines[len(newLines)-1-suffix] {
+		suffix++
+	}
+
+	ctxStart := max(0, prefix-3)
+	oldEnd := len(oldLines) - suffix
+	newEnd := len(newLines) - suffix
+	oldCtxEnd := min(len(oldLines), oldEnd+3)
+	newCtxEnd := min(len(newLines), newEnd+3)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@", ctxStart+1, oldCtxEnd-ctxStart, ctxStart+1, newCtxEnd-ctxStart)
+	for i := ctxStart; i < prefix; i++ {
+		b.WriteString("\n ")
+		b.WriteString(oldLines[i])
+	}
+	for i := prefix; i < oldEnd; i++ {
+		b.WriteString("\n-")
+		b.WriteString(oldLines[i])
+	}
+	for i := prefix; i < newEnd; i++ {
+		b.WriteString("\n+")
+		b.WriteString(newLines[i])
+	}
+	for i := oldEnd; i < oldCtxEnd; i++ {
+		b.WriteString("\n ")
+		b.WriteString(oldLines[i])
+	}
+	return b.String()
+}
+
+func extractAntigravityToolContentText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var entries []struct {
+		Type    string `json:"type"`
+		Content *struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(raw, &entries) != nil {
+		return ""
+	}
+	var parts []string
+	for _, e := range entries {
+		if e.Type == "content" && e.Content != nil && e.Content.Type == "text" && strings.TrimSpace(e.Content.Text) != "" {
+			parts = append(parts, e.Content.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func relativizePathIfUnder(path, root string) string {
+	cleanPath := strings.TrimSpace(path)
+	if cleanPath == "" || root == "" {
+		return cleanPath
+	}
+	if rel, err := filepath.Rel(root, cleanPath); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+		return filepath.ToSlash(rel)
+	}
+	return cleanPath
+}
+
+func isPathWithinWorkspaceSafe(path, root string) bool {
+	if strings.TrimSpace(path) == "" || strings.TrimSpace(root) == "" {
+		return false
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(absRoot, absPath)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	slashed := "/" + filepath.ToSlash(rel) + "/"
+	if strings.Contains(slashed, "/.git/") || strings.HasSuffix(slashed, "/.env/") {
+		return false
+	}
+	return true
+}
+
+func pickAntigravityPermissionOption(options []agyPermissionOption, wantKind string) string {
+	for _, o := range options {
+		if o.Kind == wantKind && strings.TrimSpace(o.OptionID) != "" {
+			return o.OptionID
+		}
+	}
+	return ""
+}

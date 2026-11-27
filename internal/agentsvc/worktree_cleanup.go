@@ -16,7 +16,8 @@ import (
 
 var (
 	wtCleanupTimerMu sync.Mutex
-	wtCleanupTimers  = map[*Service]*time.Timer{}
+	//archlint:allow ARCH-GLOBAL-MAP per-Service worktree retention timer stopped and evicted when Service closes
+	wtCleanupTimers = map[*Service]*time.Timer{}
 )
 
 // ScheduleNextCleanup inspects configured worktreeAfterDays / worktreeSettledAfterDays rules
@@ -27,9 +28,13 @@ func (w *WorktreeCleanupService) ScheduleNextCleanup() {
 		return
 	}
 	wtCleanupTimerMu.Lock()
-	if prev := wtCleanupTimers[w.svc]; prev != nil {
-		prev.Stop()
-		delete(wtCleanupTimers, w.svc)
+	for s, prev := range wtCleanupTimers {
+		if s == w.svc || s.isClosed() {
+			if prev != nil {
+				prev.Stop()
+			}
+			delete(wtCleanupTimers, s)
+		}
 	}
 	wtCleanupTimerMu.Unlock()
 

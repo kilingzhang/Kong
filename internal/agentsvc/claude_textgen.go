@@ -209,9 +209,9 @@ func (s *Service) GenerateClaudeText(ctx context.Context, req ClaudeTextGenReque
 	}
 
 	// Skip images immediately if this model was previously recorded as rejecting images (#40087).
-	s.claudeMu.Lock()
-	modelIsTextOnly := s.claudeTextOnlyModels != nil && s.claudeTextOnlyModels[strings.ToLower(model)]
-	s.claudeMu.Unlock()
+	s.claude.mu.Lock()
+	modelIsTextOnly := s.claude.textOnlyModels != nil && s.claude.textOnlyModels[strings.ToLower(model)]
+	s.claude.mu.Unlock()
 
 	var imgBlocks []map[string]any
 	if !modelIsTextOnly && len(req.Attachments) > 0 {
@@ -311,12 +311,12 @@ func (s *Service) GenerateClaudeText(ctx context.Context, req ClaudeTextGenReque
 		}
 		if retryErr == nil {
 			if claudeImagesUnsupportedRE.MatchString(origDetail) {
-				s.claudeMu.Lock()
-				if s.claudeTextOnlyModels == nil {
-					s.claudeTextOnlyModels = make(map[string]bool)
+				s.claude.mu.Lock()
+				if s.claude.textOnlyModels == nil {
+					s.claude.textOnlyModels = make(map[string]bool)
 				}
-				s.claudeTextOnlyModels[strings.ToLower(model)] = true
-				s.claudeMu.Unlock()
+				s.claude.textOnlyModels[strings.ToLower(model)] = true
+				s.claude.mu.Unlock()
 			}
 			stdout, stderr, err = retryOut, retryErrOut, nil
 		}

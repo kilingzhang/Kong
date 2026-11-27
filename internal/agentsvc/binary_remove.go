@@ -412,35 +412,35 @@ func (s *Service) UninstallCLIRuntime(ctx context.Context, driver string) (Codex
 			if _, deferred := s.recycleIdleProcess(""); deferred {
 				return st, newBinaryOpError("active_sessions", "Stop active Codex sessions before uninstalling.", nil)
 			}
-			s.binMu.Lock()
+			s.codex.bin.mu.Lock()
 			if s.isBinaryPhaseActiveLocked() {
 				busy := s.buildBinaryStateLocked(ctx)
-				s.binMu.Unlock()
+				s.codex.bin.mu.Unlock()
 				return busy, newBinaryOpError("remove_busy", "Finish or cancel the active Codex operation before uninstalling.", nil)
 			}
-			s.binPhase = BinaryPhaseRemoving
-			s.binErrorKind = ""
-			s.binErrorDetail = ""
-			s.binProgressLine = st.RemoveCommand
-			s.binMu.Unlock()
+			s.codex.bin.phase = BinaryPhaseRemoving
+			s.codex.bin.errorKind = ""
+			s.codex.bin.errorDetail = ""
+			s.codex.bin.progressLine = st.RemoveCommand
+			s.codex.bin.mu.Unlock()
 			s.broadcastCurrentBinaryState(ctx)
 			return s.executeResolvedRemoval(ctx, st,
 				func() { s.invalidateAllProbeCache() },
 				func() CodexBinaryState { return s.CodexBinaryStatus(ctx) },
 				func() {
-					s.binMu.Lock()
-					s.binPhase = BinaryPhaseIdle
-					s.binProgressLine = ""
-					s.binErrorKind = ""
-					s.binErrorDetail = ""
-					s.binMu.Unlock()
+					s.codex.bin.mu.Lock()
+					s.codex.bin.phase = BinaryPhaseIdle
+					s.codex.bin.progressLine = ""
+					s.codex.bin.errorKind = ""
+					s.codex.bin.errorDetail = ""
+					s.codex.bin.mu.Unlock()
 				},
 				func(detail string) {
-					s.binMu.Lock()
-					s.binPhase = BinaryPhaseFailed
-					s.binErrorKind = "remove_failed"
-					s.binErrorDetail = detail
-					s.binMu.Unlock()
+					s.codex.bin.mu.Lock()
+					s.codex.bin.phase = BinaryPhaseFailed
+					s.codex.bin.errorKind = "remove_failed"
+					s.codex.bin.errorDetail = detail
+					s.codex.bin.mu.Unlock()
 				},
 				s.maybeBroadcastBinaryState,
 			)
@@ -458,35 +458,35 @@ func (s *Service) UninstallCLIRuntime(ctx context.Context, driver string) (Codex
 			if st.ActiveSessionCount > 0 {
 				return st, newBinaryOpError("active_sessions", "Stop active Antigravity sessions before uninstalling.", nil)
 			}
-			s.agyMu.Lock()
+			s.agy.bin.mu.Lock()
 			if s.isAgyPhaseActiveLocked() {
 				busy := s.buildAntigravityBinaryStateLocked(ctx)
-				s.agyMu.Unlock()
+				s.agy.bin.mu.Unlock()
 				return busy, newBinaryOpError("remove_busy", "Finish or cancel the active Antigravity operation before uninstalling.", nil)
 			}
-			s.agyPhase = BinaryPhaseRemoving
-			s.agyErrorKind = ""
-			s.agyErrorDetail = ""
-			s.agyProgressLine = st.RemoveCommand
-			s.agyMu.Unlock()
+			s.agy.bin.phase = BinaryPhaseRemoving
+			s.agy.bin.errorKind = ""
+			s.agy.bin.errorDetail = ""
+			s.agy.bin.progressLine = st.RemoveCommand
+			s.agy.bin.mu.Unlock()
 			s.broadcastCurrentAntigravityBinaryState(ctx)
 			return s.executeResolvedRemoval(ctx, st,
 				func() { s.invalidateAllAgyProbeCache() },
 				func() CodexBinaryState { return s.AntigravityBinaryStatus(ctx) },
 				func() {
-					s.agyMu.Lock()
-					s.agyPhase = BinaryPhaseIdle
-					s.agyProgressLine = ""
-					s.agyErrorKind = ""
-					s.agyErrorDetail = ""
-					s.agyMu.Unlock()
+					s.agy.bin.mu.Lock()
+					s.agy.bin.phase = BinaryPhaseIdle
+					s.agy.bin.progressLine = ""
+					s.agy.bin.errorKind = ""
+					s.agy.bin.errorDetail = ""
+					s.agy.bin.mu.Unlock()
 				},
 				func(detail string) {
-					s.agyMu.Lock()
-					s.agyPhase = BinaryPhaseFailed
-					s.agyErrorKind = "remove_failed"
-					s.agyErrorDetail = detail
-					s.agyMu.Unlock()
+					s.agy.bin.mu.Lock()
+					s.agy.bin.phase = BinaryPhaseFailed
+					s.agy.bin.errorKind = "remove_failed"
+					s.agy.bin.errorDetail = detail
+					s.agy.bin.mu.Unlock()
 				},
 				s.maybeBroadcastAntigravityBinaryState,
 			)
@@ -517,25 +517,25 @@ func (s *Service) UninstallExternalCLIBinary(ctx context.Context, driver string)
 	}
 	baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
 
-	s.extCLIMu.Lock()
-	rt := s.extCLIRuntimes[drv]
+	s.extCLI.mu.Lock()
+	rt := s.extCLI.runtimes[drv]
 	if rt == nil {
-		s.extCLIMu.Unlock()
+		s.extCLI.mu.Unlock()
 		return CodexBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if isBinaryPhaseActive(rt.Phase) {
 		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
-		s.extCLIMu.Unlock()
+		s.extCLI.mu.Unlock()
 		return st, newBinaryOpError("remove_busy", "Finish or cancel the active CLI operation before uninstalling.", nil)
 	}
 	if s.activeTurnCountForEngine(drv) > 0 {
 		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
-		s.extCLIMu.Unlock()
+		s.extCLI.mu.Unlock()
 		return st, newBinaryOpError("active_sessions", "Stop active agent sessions before uninstalling this CLI runtime.", nil)
 	}
 	if rt.Config.Mode == BinaryModeCustom {
 		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
-		s.extCLIMu.Unlock()
+		s.extCLI.mu.Unlock()
 		return st, newBinaryOpError("remove_unavailable", "Custom CLI installations cannot be removed automatically.", nil)
 	}
 
@@ -543,12 +543,12 @@ func (s *Service) UninstallExternalCLIBinary(ctx context.Context, driver string)
 	plan := removalPlanForExternalCLI(drv, cand, baseEnv, mergedPath)
 	if !cand.Valid {
 		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
-		s.extCLIMu.Unlock()
+		s.extCLI.mu.Unlock()
 		return st, newBinaryOpError("remove_unavailable", "This CLI runtime is not installed.", nil)
 	}
 	if !plan.valid() {
 		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
-		s.extCLIMu.Unlock()
+		s.extCLI.mu.Unlock()
 		return st, newBinaryOpError("remove_unavailable", "This installation cannot be removed automatically.", nil)
 	}
 
@@ -559,27 +559,27 @@ func (s *Service) UninstallExternalCLIBinary(ctx context.Context, driver string)
 	rt.ErrorKind = ""
 	rt.ErrorDetail = ""
 	st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
-	s.extCLIMu.Unlock()
+	s.extCLI.mu.Unlock()
 
 	s.maybeBroadcastExternalCLIState(st)
 	if err := executeBinaryRemovalPlan(ctx, plan, baseEnv); err != nil {
-		s.extCLIMu.Lock()
-		if current := s.extCLIRuntimes[drv]; current != nil && current.OperationID == opID {
+		s.extCLI.mu.Lock()
+		if current := s.extCLI.runtimes[drv]; current != nil && current.OperationID == opID {
 			current.Phase = BinaryPhaseFailed
 			current.ProgressLine = ""
 			current.ErrorKind = "remove_failed"
 			current.ErrorDetail = err.Error()
 		}
 		failed := s.buildExternalCLIStateLocked(context.Background(), drv, baseEnv, mergedPath)
-		s.extCLIMu.Unlock()
+		s.extCLI.mu.Unlock()
 		s.maybeBroadcastExternalCLIState(failed)
 		return failed, newBinaryOpError("remove_failed", err.Error(), err)
 	}
 
 	s.invalidateAllExtCLIProbeCache()
 	bgCtx := context.Background()
-	s.extCLIMu.Lock()
-	if current := s.extCLIRuntimes[drv]; current != nil && current.OperationID == opID {
+	s.extCLI.mu.Lock()
+	if current := s.extCLI.runtimes[drv]; current != nil && current.OperationID == opID {
 		current.Phase = BinaryPhaseIdle
 		current.OperationID = ""
 		current.TargetVersion = ""
@@ -589,14 +589,14 @@ func (s *Service) UninstallExternalCLIBinary(ctx context.Context, driver string)
 	}
 	final := s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
 	if final.Installed {
-		if current := s.extCLIRuntimes[drv]; current != nil {
+		if current := s.extCLI.runtimes[drv]; current != nil {
 			current.Phase = BinaryPhaseFailed
 			current.ErrorKind = "remove_failed"
 			current.ErrorDetail = fmt.Sprintf("Removed the selected installation, but another %s is still available at %s.", final.Driver, final.ExecutablePath)
 		}
 		final = s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
 	}
-	s.extCLIMu.Unlock()
+	s.extCLI.mu.Unlock()
 	s.maybeBroadcastExternalCLIState(final)
 	if final.ErrorKind == "remove_failed" {
 		return final, newBinaryOpError("remove_failed", final.ErrorDetail, nil)

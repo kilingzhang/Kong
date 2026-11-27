@@ -26,9 +26,9 @@ func (s *Service) initAutoArchivePolicy() {
 	if s.readConfigJSON(agentArchivePolicyConfigKey, &loaded) {
 		cfg = NormalizeArchivePolicyConfig(loaded)
 	}
-	s.autoArchiveMu.Lock()
-	s.autoArchiveCfg = cfg
-	s.autoArchiveMu.Unlock()
+	s.archiveSweep.autoArchiveMu.Lock()
+	s.archiveSweep.autoArchiveCfg = cfg
+	s.archiveSweep.autoArchiveMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), autoArchiveSweepTimeout)
 	s.SweepExpiredSettledSessions(ctx)
@@ -41,9 +41,9 @@ func (s *Service) persistArchivePolicy(cfg ArchivePolicyConfig) {
 
 // ArchivePolicy returns the active persisted auto-archive policy.
 func (s *Service) ArchivePolicy() ArchivePolicyConfig {
-	s.autoArchiveMu.Lock()
-	cfg := s.autoArchiveCfg
-	s.autoArchiveMu.Unlock()
+	s.archiveSweep.autoArchiveMu.Lock()
+	cfg := s.archiveSweep.autoArchiveCfg
+	s.archiveSweep.autoArchiveMu.Unlock()
 	return NormalizeArchivePolicyConfig(cfg)
 }
 
@@ -51,9 +51,9 @@ func (s *Service) ArchivePolicy() ArchivePolicyConfig {
 // sweeping any settled sessions that now exceed the configured retention window.
 func (s *Service) ConfigureArchivePolicy(ctx context.Context, cfg ArchivePolicyConfig) ArchivePolicyConfig {
 	next := NormalizeArchivePolicyConfig(cfg)
-	s.autoArchiveMu.Lock()
-	s.autoArchiveCfg = next
-	s.autoArchiveMu.Unlock()
+	s.archiveSweep.autoArchiveMu.Lock()
+	s.archiveSweep.autoArchiveCfg = next
+	s.archiveSweep.autoArchiveMu.Unlock()
 	s.persistArchivePolicy(next)
 
 	if ctx == nil {
@@ -101,9 +101,9 @@ func (s *Service) canAutoArchiveSettledSession(sessionID string, cutoffMs int64)
 }
 
 func (s *Service) isClosed() bool {
-	s.procMu.Lock()
+	s.codex.proc.mu.Lock()
 	closed := s.closed
-	s.procMu.Unlock()
+	s.codex.proc.mu.Unlock()
 	return closed
 }
 
@@ -114,8 +114,8 @@ func (s *Service) SweepExpiredSettledSessions(ctx context.Context) int {
 	if s == nil || s.isClosed() {
 		return 0
 	}
-	s.autoArchiveSweepMu.Lock()
-	defer s.autoArchiveSweepMu.Unlock()
+	s.archiveSweep.autoArchiveSweepMu.Lock()
+	defer s.archiveSweep.autoArchiveSweepMu.Unlock()
 
 	if s.isClosed() {
 		return 0
@@ -160,12 +160,12 @@ func (s *Service) SweepExpiredSettledSessions(ctx context.Context) int {
 }
 
 func (s *Service) stopAutoArchiveTimer() {
-	s.autoArchiveMu.Lock()
-	if s.autoArchiveTimer != nil {
-		s.autoArchiveTimer.Stop()
-		s.autoArchiveTimer = nil
+	s.archiveSweep.autoArchiveMu.Lock()
+	if s.archiveSweep.autoArchiveTimer != nil {
+		s.archiveSweep.autoArchiveTimer.Stop()
+		s.archiveSweep.autoArchiveTimer = nil
 	}
-	s.autoArchiveMu.Unlock()
+	s.archiveSweep.autoArchiveMu.Unlock()
 }
 
 func (s *Service) rescheduleAutoArchive() {
@@ -210,15 +210,15 @@ func (s *Service) rescheduleAutoArchive() {
 		delay = maxAutoArchiveTimerStep
 	}
 
-	s.autoArchiveMu.Lock()
-	if s.autoArchiveTimer != nil {
-		s.autoArchiveTimer.Stop()
-		s.autoArchiveTimer = nil
+	s.archiveSweep.autoArchiveMu.Lock()
+	if s.archiveSweep.autoArchiveTimer != nil {
+		s.archiveSweep.autoArchiveTimer.Stop()
+		s.archiveSweep.autoArchiveTimer = nil
 	}
 	if !s.isClosed() {
-		s.autoArchiveTimer = time.AfterFunc(delay, s.runScheduledAutoArchive)
+		s.archiveSweep.autoArchiveTimer = time.AfterFunc(delay, s.runScheduledAutoArchive)
 	}
-	s.autoArchiveMu.Unlock()
+	s.archiveSweep.autoArchiveMu.Unlock()
 }
 
 func (s *Service) runScheduledAutoArchive() {

@@ -21,6 +21,7 @@ type extensionSkillViewProvider interface {
 	SkillViewDirs(projectID, projectRoot string) []string
 }
 
+//archlint:keep platform-specific helper invoked by package tests
 type antigravitySkillsJSONDoc = customizations.AntigravitySkillsManifest
 
 func toSkillMetas(entries []customizations.SkillEntry) []SkillMeta {
@@ -61,10 +62,10 @@ func toCustomizationExtSources(specs []ExtensionSkillDirSpec) []customizations.E
 // userHomeDir resolves the effective user home directory, honoring KongCLIHomeDir
 // for isolated tests and falling back to os.UserHomeDir() in live runtime mode.
 func (s *Service) userHomeDir() string {
-	if s != nil && strings.TrimSpace(s.kongCLIHomeDir) != "" {
-		return filepath.Clean(strings.TrimSpace(s.kongCLIHomeDir))
+	if s != nil && strings.TrimSpace(s.kongCLI.homeDir) != "" {
+		return filepath.Clean(strings.TrimSpace(s.kongCLI.homeDir))
 	}
-	if s != nil && (s.purePATHOnly || s.processFactory != nil || s.agyConnFactory != nil) {
+	if s != nil && (s.envProbes.purePATHOnly || s.codex.proc.processFactory != nil || s.agy.rt.connFactory != nil) {
 		return ""
 	}
 	return strings.TrimSpace(osUserHomeDir())
@@ -73,7 +74,7 @@ func (s *Service) userHomeDir() string {
 // ListUniversalAgentsSkills discovers skills from universal `.agents/skills` directories:
 // repo `<cwd>/.agents/skills` (and `<cwd>/.agent/skills`) plus global `~/.agents/skills`.
 func (s *Service) ListUniversalAgentsSkills(cwd string) []SkillMeta {
-	return toSkillMetas(customizations.ScanUniversalAgentsSkills(cwd, s.userHomeDir(), s.purePATHOnly))
+	return toSkillMetas(customizations.ScanUniversalAgentsSkills(cwd, s.userHomeDir(), s.envProbes.purePATHOnly))
 }
 
 func (s *Service) listLocalAndAntigravitySkills(projectRoot string) []SkillMeta {
@@ -85,7 +86,7 @@ func (s *Service) listLocalAndAntigravitySkills(projectRoot string) []SkillMeta 
 	return toSkillMetas(customizations.ScanAntigravitySkills(
 		projectRoot,
 		s.userHomeDir(),
-		s.purePATHOnly,
+		s.envProbes.purePATHOnly,
 		toCustomizationExtSources(sources),
 	))
 }
@@ -122,7 +123,7 @@ func (s *Service) syncAntigravitySkillConfig(ensureDir bool) {
 	customizations.SyncAntigravitySkillsJSON(
 		s.antigravityProfileRootDir(),
 		s.userHomeDir(),
-		s.purePATHOnly,
+		s.envProbes.purePATHOnly,
 		sources,
 		ensureDir,
 	)
@@ -210,20 +211,20 @@ func (s *Service) syncCodexExtensionSkillRootsOnProc(ctx context.Context, proc *
 	if s == nil || proc == nil || proc.Client == nil {
 		return
 	}
-	s.procMu.Lock()
-	if s.proc != proc {
-		s.procMu.Unlock()
+	s.codex.proc.mu.Lock()
+	if s.codex.proc.proc != proc {
+		s.codex.proc.mu.Unlock()
 		return
 	}
-	if len(roots) == 0 && !s.codexExtraSkillRootsSet {
-		s.procMu.Unlock()
+	if len(roots) == 0 && !s.codex.proc.extraSkillRootsSet {
+		s.codex.proc.mu.Unlock()
 		return
 	}
-	if s.codexExtraSkillRootsSet && slices.Equal(s.codexExtraSkillRoots, roots) {
-		s.procMu.Unlock()
+	if s.codex.proc.extraSkillRootsSet && slices.Equal(s.codex.proc.extraSkillRoots, roots) {
+		s.codex.proc.mu.Unlock()
 		return
 	}
-	s.procMu.Unlock()
+	s.codex.proc.mu.Unlock()
 
 	if ctx == nil {
 		ctx = context.Background()
@@ -240,12 +241,12 @@ func (s *Service) syncCodexExtensionSkillRootsOnProc(ctx context.Context, proc *
 		return
 	}
 
-	s.procMu.Lock()
-	if s.proc == proc {
-		s.codexExtraSkillRoots = slices.Clone(roots)
-		s.codexExtraSkillRootsSet = len(roots) > 0
+	s.codex.proc.mu.Lock()
+	if s.codex.proc.proc == proc {
+		s.codex.proc.extraSkillRoots = slices.Clone(roots)
+		s.codex.proc.extraSkillRootsSet = len(roots) > 0
 	}
-	s.procMu.Unlock()
+	s.codex.proc.mu.Unlock()
 }
 
 // ClaudeRuntimePluginDirs returns all synthesized `--plugin-dir` paths for Claude CLI sessions
@@ -259,7 +260,7 @@ func (s *Service) ClaudeRuntimePluginDirs(cwd string) []string {
 			cwd,
 			s.userHomeDir(),
 			s.ResolveClaudeConfigDirForInstance(""),
-			s.purePATHOnly,
+			s.envProbes.purePATHOnly,
 		)
 		if agentsView != "" {
 			dirs = append(dirs, agentsView)

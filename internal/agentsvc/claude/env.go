@@ -4,8 +4,6 @@ package claude
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"kong/internal/agentsvc"
 )
 
 // ClaudeEntrypointValue is exported as CLAUDE_CODE_ENTRYPOINT for every Claude process launched by Kong
@@ -22,8 +22,11 @@ const ClaudeEntrypointValue = "kong"
 
 // BypassAvailability reflects whether Claude settings / managed policies allow bypassPermissions or auto mode.
 type BypassAvailability struct {
-	BypassDisabled bool
-	AutoDisabled   bool
+	BypassDisabled         bool
+	AutoDisabled           bool
+	BypassExplicitDisabled bool
+	BypassSource           string
+	AutoSource             string
 }
 
 // InheritedHostSessionVars lists the 12 inherited Claude Code host session variables
@@ -288,193 +291,23 @@ func ResolveConfigDir(configDir string, baseEnv []string) string {
 // StripJSONC strips // line comments, /* */ block comments, and trailing commas before } or ]
 // while preserving string literals, matching T3 Code's lenient JSON settings reader.
 func StripJSONC(raw []byte) []byte {
-	// Strip UTF-8 BOM if present.
-	raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
-	noComments := make([]byte, 0, len(raw))
-	inString := false
-	escaped := false
-	for i := 0; i < len(raw); i++ {
-		c := raw[i]
-		if inString {
-			noComments = append(noComments, c)
-			if escaped {
-				escaped = false
-			} else if c == '\\' {
-				escaped = true
-			} else if c == '"' {
-				inString = false
-			}
-			continue
-		}
-		if c == '"' {
-			inString = true
-			noComments = append(noComments, c)
-			continue
-		}
-		if c == '/' && i+1 < len(raw) {
-			if raw[i+1] == '/' {
-				i += 2
-				for i < len(raw) && raw[i] != '\n' {
-					i++
-				}
-				if i < len(raw) {
-					noComments = append(noComments, '\n')
-				}
-				continue
-			}
-			if raw[i+1] == '*' {
-				i += 2
-				for i+1 < len(raw) && !(raw[i] == '*' && raw[i+1] == '/') {
-					i++
-				}
-				i++ // skip '/'
-				continue
-			}
-		}
-		noComments = append(noComments, c)
-	}
-
-	// Second pass: remove trailing commas before '}' or ']'.
-	out := make([]byte, 0, len(noComments))
-	inString = false
-	escaped = false
-	for i := 0; i < len(noComments); i++ {
-		c := noComments[i]
-		if inString {
-			out = append(out, c)
-			if escaped {
-				escaped = false
-			} else if c == '\\' {
-				escaped = true
-			} else if c == '"' {
-				inString = false
-			}
-			continue
-		}
-		if c == '"' {
-			inString = true
-			out = append(out, c)
-			continue
-		}
-		if c == ',' {
-			j := i + 1
-			for j < len(noComments) && (noComments[j] == ' ' || noComments[j] == '\t' || noComments[j] == '\r' || noComments[j] == '\n') {
-				j++
-			}
-			if j < len(noComments) && (noComments[j] == '}' || noComments[j] == ']') {
-				continue
-			}
-		}
-		out = append(out, c)
-	}
-	return out
+	return agentsvc.StripJSONC(raw)
 }
 
 // UnmarshalLenientJSON unmarshals JSON or JSONC (comments + trailing commas) into v.
 func UnmarshalLenientJSON(raw []byte, v any) error {
-	if err := json.Unmarshal(raw, v); err == nil {
-		return nil
-	}
-	return json.Unmarshal(StripJSONC(raw), v)
+	return agentsvc.UnmarshalLenientJSON(raw, v)
 }
 
 // MainCheckoutRoot walks up from cwd to find the git repository root and, when cwd is a linked
 // git worktree (`.git` is a file containing `gitdir: ...`), resolves the main checkout root via
 // `commondir` (matching T3 Code ClaudeHome.ts mainCheckoutRoot / claudeLocalSettingsDirectory).
 func MainCheckoutRoot(cwd string) string {
-	dir := strings.TrimSpace(cwd)
-	if dir == "" {
-		return ""
-	}
-	if abs, err := filepath.Abs(dir); err == nil {
-		dir = abs
-	}
-	home, _ := os.UserHomeDir()
-	homeClean := ""
-	if home != "" {
-		homeClean = filepath.Clean(home)
-	}
-	cur := filepath.Clean(dir)
-	for {
-		dotGit := filepath.Join(cur, ".git")
-		info, err := os.Stat(dotGit)
-		if err == nil {
-			if info.IsDir() {
-				if homeClean != "" && cur == homeClean {
-					return ""
-				}
-				return cur
-			}
-			// Linked worktree: `.git` is a file containing a `gitdir: <path>` line (may be multiline).
-			raw, rErr := os.ReadFile(dotGit)
-			if rErr != nil {
-				return ""
-			}
-			gitDir := ""
-			for _, ln := range strings.Split(string(raw), "\n") {
-				t := strings.TrimSpace(ln)
-				if len(t) >= len("gitdir:") && strings.EqualFold(t[:len("gitdir:")], "gitdir:") {
-					gitDir = strings.TrimSpace(t[len("gitdir:"):])
-					break
-				}
-			}
-			if gitDir == "" {
-				return ""
-			}
-			if !filepath.IsAbs(gitDir) {
-				gitDir = filepath.Clean(filepath.Join(cur, gitDir))
-			}
-			commonDir := gitDir
-			if cdRaw, cErr := os.ReadFile(filepath.Join(gitDir, "commondir")); cErr == nil {
-				cd := strings.TrimSpace(string(cdRaw))
-				if cd != "" {
-					if !filepath.IsAbs(cd) {
-						commonDir = filepath.Clean(filepath.Join(gitDir, cd))
-					} else {
-						commonDir = filepath.Clean(cd)
-					}
-				}
-			}
-			if filepath.Base(commonDir) == ".git" {
-				root := filepath.Dir(commonDir)
-				if homeClean != "" && filepath.Clean(root) == homeClean {
-					return ""
-				}
-				return root
-			}
-			return ""
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return ""
-		}
-		cur = parent
-	}
+	return agentsvc.ClaudeMainCheckoutRoot(cwd)
 }
 
 func claudeManagedDirectories() []string {
-	switch runtime.GOOS {
-	case "darwin":
-		return []string{"/Library/Application Support/ClaudeCode"}
-	case "windows":
-		var dirs []string
-		pd := os.Getenv("PROGRAMDATA")
-		if pd == "" {
-			pd = `C:\ProgramData`
-		}
-		dirs = append(dirs, filepath.Join(pd, "ClaudeCode"))
-		pf := os.Getenv("PROGRAMFILES")
-		if pf == "" {
-			pf = `C:\Program Files`
-		}
-		pfDir := filepath.Join(pf, "ClaudeCode")
-		if !strings.EqualFold(pfDir, dirs[0]) {
-			dirs = append(dirs, pfDir)
-		}
-		return dirs
-	default:
-		return []string{"/etc/claude-code"}
-	}
+	return agentsvc.ClaudeManagedDirectories()
 }
 
 func claudeManagedDirectory() string {
@@ -503,63 +336,11 @@ func HasManagedMCPConfig() bool {
 }
 
 func claudeSettingsFiles(configDir, cwd string) []string {
-	var paths []string
-	seen := make(map[string]bool)
-	addPath := func(p string) {
-		clean := filepath.Clean(p)
-		if clean == "" || seen[clean] {
-			return
-		}
-		seen[clean] = true
-		paths = append(paths, clean)
-	}
-	if dir := strings.TrimSpace(configDir); dir != "" {
-		addPath(filepath.Join(dir, "settings.json"))
-		addPath(filepath.Join(dir, "remote-settings.json"))
-	}
-	if c := strings.TrimSpace(cwd); c != "" {
-		addPath(filepath.Join(c, ".claude", "settings.json"))
-		addPath(filepath.Join(c, ".claude", "settings.local.json"))
-		if mainRoot := MainCheckoutRoot(c); mainRoot != "" && filepath.Clean(mainRoot) != filepath.Clean(c) {
-			addPath(filepath.Join(mainRoot, ".claude", "settings.local.json"))
-		}
-	}
-	for _, managedDir := range claudeManagedDirectories() {
-		addPath(filepath.Join(managedDir, "managed-settings.json"))
-		if dropIns, err := os.ReadDir(filepath.Join(managedDir, "managed-settings.d")); err == nil {
-			var names []string
-			for _, e := range dropIns {
-				n := e.Name()
-				if !e.IsDir() && strings.HasSuffix(n, ".json") && !strings.HasPrefix(n, ".") {
-					names = append(names, n)
-				}
-			}
-			sort.Strings(names)
-			for _, n := range names {
-				addPath(filepath.Join(managedDir, "managed-settings.d", n))
-			}
-		}
-	}
-	return paths
+	return agentsvc.ClaudeSettingsFiles(configDir, cwd)
 }
 
 func stringifySettingsScalar(v any) (string, bool) {
-	switch tv := v.(type) {
-	case string:
-		return tv, true
-	case bool:
-		return strconv.FormatBool(tv), true
-	case float64:
-		return strconv.FormatFloat(tv, 'f', -1, 64), true
-	case int:
-		return strconv.Itoa(tv), true
-	case int64:
-		return strconv.FormatInt(tv, 10), true
-	case json.Number:
-		return tv.String(), true
-	default:
-		return "", false
-	}
+	return agentsvc.StringifySettingsScalar(v)
 }
 
 // ReadSettingsEnv merges the `env` maps from Claude Code's trusted user + managed settings hierarchy
@@ -742,24 +523,100 @@ func ReadLaunchArgSettings(val, cwd string) map[string]any {
 	return m
 }
 
-func inspectBypassMap(m map[string]any, avail *BypassAvailability) {
+var claudeLimitSourceOrder = []string{
+	agentsvc.RuntimeModeLimitManagedSettings,
+	agentsvc.RuntimeModeLimitUserSettings,
+	agentsvc.RuntimeModeLimitProjectSettings,
+	agentsvc.RuntimeModeLimitSettings,
+}
+
+func pickBroadestLimitSource(existing, next string) string {
+	if existing == "" {
+		return next
+	}
+	if next == "" {
+		return existing
+	}
+	idxA := len(claudeLimitSourceOrder)
+	idxB := len(claudeLimitSourceOrder)
+	for i, s := range claudeLimitSourceOrder {
+		if s == existing {
+			idxA = i
+		}
+		if s == next {
+			idxB = i
+		}
+	}
+	if idxB < idxA {
+		return next
+	}
+	return existing
+}
+
+func classifyClaudeSettingsSource(path, configDir, cwd string) string {
+	cleanPath := filepath.Clean(strings.TrimSpace(path))
+	if cleanPath == "" {
+		return agentsvc.RuntimeModeLimitSettings
+	}
+	for _, mDir := range claudeManagedDirectories() {
+		rel, err := filepath.Rel(filepath.Clean(mDir), cleanPath)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return agentsvc.RuntimeModeLimitManagedSettings
+		}
+	}
+	if dir := strings.TrimSpace(configDir); dir != "" && cleanPath == filepath.Clean(filepath.Join(dir, "remote-settings.json")) {
+		return agentsvc.RuntimeModeLimitManagedSettings
+	}
+	if c := strings.TrimSpace(cwd); c != "" {
+		for _, projFile := range []string{
+			filepath.Join(c, ".claude", "settings.json"),
+			filepath.Join(c, ".claude", "settings.local.json"),
+		} {
+			if cleanPath == filepath.Clean(projFile) {
+				return agentsvc.RuntimeModeLimitProjectSettings
+			}
+		}
+		if mainRoot := MainCheckoutRoot(c); mainRoot != "" && cleanPath == filepath.Clean(filepath.Join(mainRoot, ".claude", "settings.local.json")) {
+			return agentsvc.RuntimeModeLimitProjectSettings
+		}
+	}
+	if dir := strings.TrimSpace(configDir); dir != "" && cleanPath == filepath.Clean(filepath.Join(dir, "settings.json")) {
+		return agentsvc.RuntimeModeLimitUserSettings
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" && cleanPath == filepath.Clean(filepath.Join(home, ".claude", "settings.json")) {
+		return agentsvc.RuntimeModeLimitUserSettings
+	}
+	return agentsvc.RuntimeModeLimitSettings
+}
+
+func inspectBypassMapWithSource(m map[string]any, source string, avail *BypassAvailability) {
 	if m == nil {
 		return
 	}
 	if v, ok := m["disableBypassPermissionsMode"].(string); ok && strings.EqualFold(strings.TrimSpace(v), "disable") {
 		avail.BypassDisabled = true
+		avail.BypassExplicitDisabled = true
+		avail.BypassSource = pickBroadestLimitSource(avail.BypassSource, source)
 	}
 	if v, ok := m["disableAutoMode"].(string); ok && strings.EqualFold(strings.TrimSpace(v), "disable") {
 		avail.AutoDisabled = true
+		avail.AutoSource = pickBroadestLimitSource(avail.AutoSource, source)
 	}
 	if perms, ok := m["permissions"].(map[string]any); ok {
 		if v, ok := perms["disableBypassPermissionsMode"].(string); ok && strings.EqualFold(strings.TrimSpace(v), "disable") {
 			avail.BypassDisabled = true
+			avail.BypassExplicitDisabled = true
+			avail.BypassSource = pickBroadestLimitSource(avail.BypassSource, source)
 		}
 		if v, ok := perms["disableAutoMode"].(string); ok && strings.EqualFold(strings.TrimSpace(v), "disable") {
 			avail.AutoDisabled = true
+			avail.AutoSource = pickBroadestLimitSource(avail.AutoSource, source)
 		}
 	}
+}
+
+func inspectBypassMap(m map[string]any, avail *BypassAvailability) {
+	inspectBypassMapWithSource(m, agentsvc.RuntimeModeLimitSettings, avail)
 }
 
 // ResolveBypassAvailability inspects Claude Code settings, enterprise managed policies,
@@ -769,6 +626,7 @@ func inspectBypassMap(m map[string]any, avail *BypassAvailability) {
 func ResolveBypassAvailability(configDir, cwd string, launchSettings ...map[string]any) BypassAvailability {
 	var avail BypassAvailability
 	for _, p := range claudeSettingsFiles(configDir, cwd) {
+		src := classifyClaudeSettingsSource(p, configDir, cwd)
 		raw, err := os.ReadFile(p)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -785,12 +643,82 @@ func ResolveBypassAvailability(configDir, cwd string, launchSettings ...map[stri
 			avail.BypassDisabled = true
 			continue
 		}
-		inspectBypassMap(doc, &avail)
+		inspectBypassMapWithSource(doc, src, &avail)
 	}
 	for _, ls := range launchSettings {
-		inspectBypassMap(ls, &avail)
+		inspectBypassMapWithSource(ls, agentsvc.RuntimeModeLimitSettings, &avail)
 	}
 	return avail
+}
+
+func claudeRuntimeModeDisabledReason(mode, source string) string {
+	modeLabel := "auto mode"
+	if mode == agentsvc.RuntimeModeFullAccess {
+		modeLabel = "full access"
+	}
+	switch source {
+	case agentsvc.RuntimeModeLimitManagedSettings:
+		return "Your organization's Claude settings turn " + modeLabel + " off."
+	case agentsvc.RuntimeModeLimitUserSettings:
+		return "Your Claude settings turn " + modeLabel + " off."
+	case agentsvc.RuntimeModeLimitProjectSettings:
+		return "This project's Claude settings turn " + modeLabel + " off."
+	default:
+		return "Claude's settings turn " + modeLabel + " off."
+	}
+}
+
+// ResolveRuntimeModeLimits inspects Claude settings files and `--settings` launch arguments for cwd
+// and returns disabled runtime mode entries with the broadest restricting settings source.
+func ResolveRuntimeModeLimits(configDir, cwd, launchArgs string) []agentsvc.RuntimeModeLimit {
+	extra := parseClaudeLaunchArgs(launchArgs, cwd)
+	var avail BypassAvailability
+	if len(extra.settingsMap) > 0 {
+		avail = ResolveBypassAvailability(configDir, cwd, extra.settingsMap)
+	} else {
+		avail = ResolveBypassAvailability(configDir, cwd)
+	}
+	var limits []agentsvc.RuntimeModeLimit
+	if avail.BypassExplicitDisabled {
+		src := avail.BypassSource
+		if src == "" {
+			src = agentsvc.RuntimeModeLimitSettings
+		}
+		limits = append(limits, agentsvc.RuntimeModeLimit{
+			Mode:     agentsvc.RuntimeModeFullAccess,
+			Disabled: true,
+			Reason:   claudeRuntimeModeDisabledReason(agentsvc.RuntimeModeFullAccess, src),
+			Source:   src,
+		})
+	}
+	if avail.AutoDisabled {
+		src := avail.AutoSource
+		if src == "" {
+			src = agentsvc.RuntimeModeLimitSettings
+		}
+		limits = append(limits, agentsvc.RuntimeModeLimit{
+			Mode:     agentsvc.RuntimeModeAuto,
+			Disabled: true,
+			Reason:   claudeRuntimeModeDisabledReason(agentsvc.RuntimeModeAuto, src),
+			Source:   src,
+		})
+	}
+	return limits
+}
+
+func claudeAutoModeFallbackNotice(source string) string {
+	switch source {
+	case agentsvc.RuntimeModeLimitManagedSettings:
+		return "Asking before running actions: your organization's Claude settings turn auto mode off. Switch permission mode or update settings to avoid repeated prompts."
+	case agentsvc.RuntimeModeLimitUserSettings:
+		return "Asking before running actions: your Claude settings turn auto mode off. Switch permission mode or update settings to avoid repeated prompts."
+	case agentsvc.RuntimeModeLimitProjectSettings:
+		return "Asking before running actions: this project's Claude settings turn auto mode off. Switch permission mode or update settings to avoid repeated prompts."
+	case agentsvc.RuntimeModeLimitSettings:
+		return "Asking before running actions: Claude's settings turn auto mode off. Switch permission mode or update settings to avoid repeated prompts."
+	default:
+		return "Asking before running actions: Claude's auto mode is unavailable here. Switch permission mode or try another model."
+	}
 }
 
 // ModelSettingsFingerprint computes a deterministic fingerprint of model-routing-sensitive settings
@@ -799,56 +727,7 @@ func ResolveBypassAvailability(configDir, cwd string, launchSettings ...map[stri
 // Matches T3 Code ClaudeCodeModelRoutes.ts `claudeModelSettingsKey` so global probe routes are only
 // applied to a turn when the turn's effective cwd settings match the probe's settings.
 func ModelSettingsFingerprint(configDir, cwd string, launchSettings ...map[string]any) string {
-	type snapshot struct {
-		AvailableModels any               `json:"availableModels,omitempty"`
-		ModelOverrides  any               `json:"modelOverrides,omitempty"`
-		Env             map[string]string `json:"env,omitempty"`
-	}
-	snap := snapshot{Env: make(map[string]string)}
-	applyDoc := func(doc map[string]any) {
-		if doc == nil {
-			return
-		}
-		if v, ok := doc["availableModels"]; ok {
-			snap.AvailableModels = v
-		}
-		if v, ok := doc["modelOverrides"]; ok {
-			snap.ModelOverrides = v
-		}
-		if envObj, ok := doc["env"].(map[string]any); ok {
-			for k, rv := range envObj {
-				ku := strings.ToUpper(strings.TrimSpace(k))
-				if strings.HasPrefix(ku, "ANTHROPIC_") ||
-					strings.HasPrefix(ku, "CLAUDE_CODE_USE_") ||
-					strings.HasPrefix(ku, "AWS_") ||
-					strings.HasPrefix(ku, "CLOUD_ML_") ||
-					strings.HasPrefix(ku, "VERTEX_") {
-					if s, okS := stringifySettingsScalar(rv); okS {
-						snap.Env[ku] = s
-					}
-				}
-			}
-		}
-	}
-	for _, p := range claudeSettingsFiles(configDir, cwd) {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var doc map[string]any
-		if UnmarshalLenientJSON(raw, &doc) == nil {
-			applyDoc(doc)
-		}
-	}
-	for _, ls := range launchSettings {
-		applyDoc(ls)
-	}
-	raw, err := json.Marshal(snap)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	return agentsvc.ClaudeModelSettingsFingerprint(configDir, cwd, launchSettings...)
 }
 
 // HasLaunchSettingsModelOverride reports whether launch-arg settings override model routing fields.

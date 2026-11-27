@@ -40,20 +40,20 @@ var (
 const extModelsCacheConfigKey = "ext_models_cache"
 
 func (s *Service) loadExternalModelsDiskCacheLocked() {
-	if s.extModelsDiskLoaded {
+	if s.extCLI.modelsDiskLoaded {
 		return
 	}
-	s.extModelsDiskLoaded = true
+	s.extCLI.modelsDiskLoaded = true
 	var doc persistedExtEngineModelsDoc
 	if !s.readConfigJSON(extModelsCacheConfigKey, &doc) || len(doc.Engines) == 0 {
 		return
 	}
-	if s.extModelsCache == nil {
-		s.extModelsCache = make(map[string]cachedExtEngineModels, len(doc.Engines))
+	if s.extCLI.modelsCache == nil {
+		s.extCLI.modelsCache = make(map[string]cachedExtEngineModels, len(doc.Engines))
 	}
 	for eng, entry := range doc.Engines {
-		if _, exists := s.extModelsCache[eng]; !exists && len(entry.Models) > 0 {
-			s.extModelsCache[eng] = entry
+		if _, exists := s.extCLI.modelsCache[eng]; !exists && len(entry.Models) > 0 {
+			s.extCLI.modelsCache[eng] = entry
 		}
 	}
 }
@@ -96,19 +96,19 @@ func (s *Service) ExternalEngineModels(ctx context.Context, engine string, refre
 
 	// 1. Check in-memory + lazily loaded disk cache first when not forced and binary path unchanged.
 	var staleFallback []ModelOption
-	s.extModelsMu.Lock()
+	s.extCLI.modelsMu.Lock()
 	s.loadExternalModelsDiskCacheLocked()
-	if cached, ok := s.extModelsCache[eng]; ok && cached.BinPath == binPath && len(cached.Models) > 0 {
+	if cached, ok := s.extCLI.modelsCache[eng]; ok && cached.BinPath == binPath && len(cached.Models) > 0 {
 		if !refresh && time.Since(cached.ProbedAt) < externalEngineModelsCacheTTL {
 			out := make([]ModelOption, len(cached.Models))
 			copy(out, cached.Models)
-			s.extModelsMu.Unlock()
+			s.extCLI.modelsMu.Unlock()
 			return out, nil
 		}
 		staleFallback = make([]ModelOption, len(cached.Models))
 		copy(staleFallback, cached.Models)
 	}
-	s.extModelsMu.Unlock()
+	s.extCLI.modelsMu.Unlock()
 
 	// 2. Ask the registered ProviderDriver (returns models discovered from live sessions or Pi RPC).
 	if drv, ok := s.Driver(drvName); ok && drv != nil {
@@ -164,24 +164,24 @@ func (s *Service) ExternalEngineModels(ctx context.Context, engine string, refre
 func (s *Service) cacheExternalEngineModels(eng, binPath string, models []ModelOption) {
 	cp := make([]ModelOption, len(models))
 	copy(cp, models)
-	s.extModelsMu.Lock()
+	s.extCLI.modelsMu.Lock()
 	s.loadExternalModelsDiskCacheLocked()
-	if s.extModelsCache == nil {
-		s.extModelsCache = make(map[string]cachedExtEngineModels)
+	if s.extCLI.modelsCache == nil {
+		s.extCLI.modelsCache = make(map[string]cachedExtEngineModels)
 	}
-	s.extModelsCache[eng] = cachedExtEngineModels{
+	s.extCLI.modelsCache[eng] = cachedExtEngineModels{
 		Models:   cp,
 		ProbedAt: time.Now(),
 		BinPath:  binPath,
 	}
-	snap := make(map[string]cachedExtEngineModels, len(s.extModelsCache))
-	for k, v := range s.extModelsCache {
+	snap := make(map[string]cachedExtEngineModels, len(s.extCLI.modelsCache))
+	for k, v := range s.extCLI.modelsCache {
 		mc := make([]ModelOption, len(v.Models))
 		copy(mc, v.Models)
 		v.Models = mc
 		snap[k] = v
 	}
-	s.extModelsMu.Unlock()
+	s.extCLI.modelsMu.Unlock()
 	s.saveExternalModelsDiskCache(snap)
 }
 

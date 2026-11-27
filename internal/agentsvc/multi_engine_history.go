@@ -37,9 +37,11 @@ func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess Session, p
 		LastSeq:         s.SessionLastSeq(sess.ID),
 	}
 
+	preSeq := res.LastSeq
+	preActive := res.ActiveTurnID
 	buckets, tokenFallback, diffFallback := s.loadMultiEngineTurnBuckets(ctx, sess, proj, true)
 	turns := mergeChronologicalMultiEngineTurns(buckets)
-	turns, res.ActiveTurnID = s.overlayLiveStreamOnHydrate(sess.ID, res.ActiveTurnID, turns)
+	turns, res.ActiveTurnID, res.LastSeq = s.overlayLiveStreamOnHydrateWithSeq(sess.ID, res.ActiveTurnID, turns, preSeq, preActive)
 	turns = s.overlayPersistedSchedulerEvents(sess.ID, turns)
 	if current, _, ok := s.store.FindSessionAny(sess.ID); ok {
 		res.Session = current
@@ -65,7 +67,6 @@ func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess Session, p
 	res.QueuedTurns = s.QueuedTurns(sess.ID)
 	res.Warnings = s.sessionWarnings(sess.ID)
 	res.ModelReroute = s.sessionModelReroute(sess.ID)
-	res.LastSeq = s.SessionLastSeq(sess.ID)
 	if res.ActiveTurnID == "" && res.Session.Status == "idle" && len(res.QueuedTurns) == 0 && !res.Session.IsCreation() {
 		if ps := s.promptSuggestionForSession(sess.ID); ps != nil {
 			if len(res.Turns) == 0 || res.Turns[len(res.Turns)-1].TurnID == ps.TurnID {
@@ -512,16 +513,16 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 				dropEngineBindings[EngineAntigravity] = true
 				if oldAgyTID != "" {
 					var cancels []context.CancelFunc
-					s.agyRuntimeMu.Lock()
+					s.agy.rt.mu.Lock()
 					curClient := s.antigravityClientForThreadLocked(oldAgyTID)
-					delete(s.agyLoadedSessions, oldAgyTID)
-					for _, ref := range s.agyDetachedTools[oldAgyTID] {
+					delete(s.agy.rt.loadedSessions, oldAgyTID)
+					for _, ref := range s.agy.rt.detachedTools[oldAgyTID] {
 						if ref != nil && ref.tailCancel != nil {
 							cancels = append(cancels, ref.tailCancel)
 						}
 					}
-					delete(s.agyDetachedTools, oldAgyTID)
-					s.agyRuntimeMu.Unlock()
+					delete(s.agy.rt.detachedTools, oldAgyTID)
+					s.agy.rt.mu.Unlock()
 					for _, cancel := range cancels {
 						cancel()
 					}

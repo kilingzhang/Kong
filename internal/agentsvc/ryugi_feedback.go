@@ -191,8 +191,8 @@ func sameExtensionArtifact(card, target *ArtifactCardMeta) bool {
 func (s *Service) persistExtensionNotice(sessionID string, notice persistedSchedulerEvent) (
 	updated, existing persistedSchedulerEvent, err error,
 ) {
-	s.schedEventsMu.Lock()
-	defer s.schedEventsMu.Unlock()
+	s.sched.schedEventsMu.Lock()
+	defer s.sched.schedEventsMu.Unlock()
 	records := slices.Clone(s.loadPersistedSchedulerEventsLocked(sessionID))
 	ev := notice.Item.ExtensionEvent
 	for _, rec := range records {
@@ -233,8 +233,8 @@ func (s *Service) persistExtensionNotice(sessionID string, notice persistedSched
 
 // clearExtensionWake removes accepted wake requests from the durable inbox.
 func (s *Service) clearExtensionWake(sessionID string, eventIDs map[string]bool) error {
-	s.schedEventsMu.Lock()
-	defer s.schedEventsMu.Unlock()
+	s.sched.schedEventsMu.Lock()
+	defer s.sched.schedEventsMu.Unlock()
 	records := slices.Clone(s.loadPersistedSchedulerEventsLocked(sessionID))
 	for i := range records {
 		if eventIDs[records[i].ID] {
@@ -245,8 +245,8 @@ func (s *Service) clearExtensionWake(sessionID string, eventIDs map[string]bool)
 }
 
 func (s *Service) persistExtensionArtifact(sessionID, turnID string, item TurnItem, requestReview bool) (persistedSchedulerEvent, error) {
-	s.schedEventsMu.Lock()
-	defer s.schedEventsMu.Unlock()
+	s.sched.schedEventsMu.Lock()
+	defer s.sched.schedEventsMu.Unlock()
 	records := slices.Clone(s.loadPersistedSchedulerEventsLocked(sessionID))
 	for i, rec := range records {
 		if rec.Item == nil {

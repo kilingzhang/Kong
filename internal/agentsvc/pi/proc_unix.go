@@ -5,10 +5,12 @@ package pi
 import (
 	"os/exec"
 	"syscall"
+
+	"kong/internal/agentsvc"
 )
 
 func setProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	agentsvc.SetProcessGroup(cmd)
 }
 
 func killProcessGroup(cmd *exec.Cmd) error {
@@ -16,7 +18,7 @@ func killProcessGroup(cmd *exec.Cmd) error {
 		return nil
 	}
 	if pgid, err := syscall.Getpgid(cmd.Process.Pid); err == nil && pgid > 0 {
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		_ = agentsvc.KillProcessGroup(pgid, 0)
 	}
 	return cmd.Process.Kill()
 }

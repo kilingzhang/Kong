@@ -21,7 +21,6 @@ const (
 	cliproxyCodexBase  = "https://chatgpt.com/backend-api/wham"
 	cliproxyCreditURL  = cliproxyCodexBase + "/rate-limit-reset-credits"
 	cliproxyGrokCLIVer = "1.0.77"
-	cliproxyAgyURL     = agyDailyEndpoint + "/v1internal:retrieveUserQuotaSummary"
 )
 
 var cliproxyCreditNamespace = [16]byte{
@@ -500,10 +499,10 @@ func cliproxyReadHubAccount(
 	case "xai":
 		base.Driver = ProviderGrok
 		hdr := map[string]string{
-			"Authorization":        "Bearer $TOKEN$",
-			"x-xai-token-auth":     "xai-grok-cli",
+			"Authorization":         "Bearer $TOKEN$",
+			"x-xai-token-auth":      "xai-grok-cli",
 			"x-grok-client-version": cliproxyGrokCLIVer,
-			"User-Agent":           "grok-cli/" + cliproxyGrokCLIVer,
+			"User-Agent":            "grok-cli/" + cliproxyGrokCLIVer,
 		}
 		body, err := cliproxyAPICall(ctx, client, hub, acct, hdr, defaultGrokUsageURL, nil)
 		if err != nil {
@@ -514,46 +513,6 @@ func cliproxyReadHubAccount(
 			return failReading(ProviderGrok, nil), true
 		}
 		base.Windows = wins
-		return base, true
-
-	case "antigravity":
-		base.Driver = ProviderAntigravity
-		project := strings.TrimSpace(acct.ProjectID)
-		if project == "" {
-			return failReading(ProviderAntigravity, nil), true
-		}
-		hdr := map[string]string{
-			"Authorization": "Bearer $TOKEN$",
-			"Content-Type":  "application/json",
-			"User-Agent":    antigravityUserAgent(),
-		}
-		reqMs := now.UnixMilli()
-		body, err := cliproxyAPICall(ctx, client, hub, acct, hdr, cliproxyAgyURL, map[string]string{"project": project})
-		if err != nil {
-			return failReading(ProviderAntigravity, err), true
-		}
-		wins, wErr := ParseAntigravitySummaryWindows([]byte(body), reqMs)
-		if wErr != nil || len(wins) == 0 {
-			return failReading(ProviderAntigravity, wErr), true
-		}
-		base.Windows = wins
-		if uiBody, uiErr := cliproxyAPICall(ctx, client, hub, acct, hdr, agyDefaultUserInfoURL, nil); uiErr == nil {
-			var ui struct {
-				ID    string `json:"id"`
-				Email string `json:"email"`
-			}
-			if json.Unmarshal([]byte(uiBody), &ui) == nil {
-				if ui.ID != "" {
-					// Match local Antigravity accountKey so identical Google accounts merge without leaking identity when fingerprinted.
-					base.AccountKey = sha256HexString("google-account\x00" + ui.ID)
-					base.Email = ""
-					base.WorkspaceID = ""
-					base.WorkspaceName = ""
-				} else if ui.Email != "" && base.Email == "" {
-					base.Email = strings.TrimSpace(ui.Email)
-				}
-			}
-		}
 		return base, true
 
 	default:
@@ -597,14 +556,14 @@ func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) (
 	now := s.now()
 	s.mu.Lock()
 	client := s.httpClient
-	if !refresh && !s.hubLimitsAt.IsZero() && now.Sub(s.hubLimitsAt) < 60*time.Second && s.hubLastLimits != nil {
-		accts := append([]ProviderAccountLimits(nil), s.hubLastLimits...)
-		errs := append([]string(nil), s.hubLastErrors...)
+	if !refresh && !s.quotas.hubLimitsAt.IsZero() && now.Sub(s.quotas.hubLimitsAt) < 60*time.Second && s.quotas.hubLastLimits != nil {
+		accts := append([]ProviderAccountLimits(nil), s.quotas.hubLastLimits...)
+		errs := append([]string(nil), s.quotas.hubLastErrors...)
 		s.mu.Unlock()
 		return accts, errs
 	}
 	sources := mapsCloneLimitSources(s.settings.LimitSources)
-	prevGood := append([]ProviderAccountLimits(nil), s.hubLastLimits...)
+	prevGood := append([]ProviderAccountLimits(nil), s.quotas.hubLastLimits...)
 	s.mu.Unlock()
 
 	if len(sources) == 0 {
@@ -660,7 +619,7 @@ func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) (
 					continue
 				}
 				switch f.Provider {
-				case "codex", "claude", "xai", "antigravity":
+				case "codex", "claude", "xai":
 					enabled = append(enabled, f)
 				}
 			}
@@ -706,9 +665,9 @@ func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) (
 	allAccounts = keepLastGoodHubReadings(prevGood, allAccounts)
 
 	s.mu.Lock()
-	s.hubLastLimits = append([]ProviderAccountLimits(nil), allAccounts...)
-	s.hubLastErrors = append([]string(nil), allErrors...)
-	s.hubLimitsAt = now
+	s.quotas.hubLastLimits = append([]ProviderAccountLimits(nil), allAccounts...)
+	s.quotas.hubLastErrors = append([]string(nil), allErrors...)
+	s.quotas.hubLimitsAt = now
 	s.mu.Unlock()
 	return allAccounts, allErrors
 }
@@ -797,7 +756,7 @@ func (s *Service) consumeCliproxyResetCredit(ctx context.Context, in ConsumeRese
 
 	// Force cache invalidation for next Limits() read.
 	s.mu.Lock()
-	s.hubLimitsAt = time.Time{}
+	s.quotas.hubLimitsAt = time.Time{}
 	s.mu.Unlock()
 	return ConsumeResetCreditResult{
 		Outcome: outcome,

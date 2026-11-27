@@ -86,8 +86,8 @@ func TestConsumeClaudeResetCreditIdempotencyAndCacheInvalidation(t *testing.T) {
 		HTTPClient:        srv.Client(),
 		AllowNetworkFetch: true,
 		Env: map[string]string{
-			"CLAUDE_CODE_OAUTH_TOKEN":      "tok-123",
-			"CLAUDE_OAUTH_USAGE_BASE_URL":  srv.URL,
+			"CLAUDE_CODE_OAUTH_TOKEN":     "tok-123",
+			"CLAUDE_OAUTH_USAGE_BASE_URL": srv.URL,
 		},
 	})
 	if err != nil {
@@ -97,8 +97,8 @@ func TestConsumeClaudeResetCreditIdempotencyAndCacheInvalidation(t *testing.T) {
 	// Seed cached limits + NextCreditID so omitted creditID defaults to NextCreditID.
 	seededAt := time.Now().Add(-30 * time.Second)
 	svc.mu.Lock()
-	svc.claudeLimitsAt = seededAt
-	svc.claudeLastLimits = []ProviderAccountLimits{{
+	svc.quotas.claudeLimitsAt = seededAt
+	svc.quotas.claudeLastLimits = []ProviderAccountLimits{{
 		Driver: ProviderClaude,
 		Windows: []LimitWindow{
 			{ID: "five_hour", Kind: LimitWindowSession, Label: "Session", UsedPercent: 100},
@@ -123,10 +123,10 @@ func TestConsumeClaudeResetCreditIdempotencyAndCacheInvalidation(t *testing.T) {
 		t.Fatalf("expected identical idempotent request_id across retry, got %+v", seenReqIDs)
 	}
 	svc.mu.Lock()
-	refreshedAt := svc.claudeLimitsAt
+	refreshedAt := svc.quotas.claudeLimitsAt
 	var postFiveHour float64 = -1
-	if len(svc.claudeLastLimits) > 0 && len(svc.claudeLastLimits[0].Windows) > 0 {
-		postFiveHour = svc.claudeLastLimits[0].Windows[0].UsedPercent
+	if len(svc.quotas.claudeLastLimits) > 0 && len(svc.quotas.claudeLastLimits[0].Windows) > 0 {
+		postFiveHour = svc.quotas.claudeLastLimits[0].Windows[0].UsedPercent
 	}
 	svc.mu.Unlock()
 	if !refreshedAt.IsZero() && !refreshedAt.After(seededAt) {

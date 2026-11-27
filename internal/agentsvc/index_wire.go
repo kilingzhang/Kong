@@ -12,8 +12,9 @@ const (
 	// Wire projection bounds keep IndexSnapshot compact across bootstrap,
 	// index list, and realtime index broadcasts while preserving every field
 	// consumed by desktop/mobile list, sidebar, badge, and card UIs.
-	wireSubagentPromptMaxRunes         = 280
-	wireSubagentResultMaxRunes         = 320
+	wireSubagentPromptMaxRunes         = 160
+	wireSubagentResultMaxRunes         = 160
+	wireSettledSubagentResultMaxRunes  = 120
 	wireOrchestratorActivePlanMaxBytes = 4096
 	wireLastErrorMaxBytes              = 512
 
@@ -129,8 +130,17 @@ func ProjectSessionForWire(sess Session) Session {
 
 	if sess.ProviderSubagent != nil {
 		sm := sess.ProviderSubagent.Clone()
-		sm.Prompt = CleanSubagentResultPreview(sm.Prompt, wireSubagentPromptMaxRunes)
-		sm.Result = CleanSubagentResultPreview(sm.Result, wireSubagentResultMaxRunes)
+		if IsSubagentSettledStatus(sm.Status) {
+			// Settled subagents' full prompt/result live in the parent turn item
+			// and child session history; omitting Prompt and keeping a 120-rune
+			// Result preview avoids bloating IndexSnapshot across hundreds of
+			// historical subagents.
+			sm.Prompt = ""
+			sm.Result = CleanSubagentResultPreview(sm.Result, wireSettledSubagentResultMaxRunes)
+		} else {
+			sm.Prompt = CleanSubagentResultPreview(sm.Prompt, wireSubagentPromptMaxRunes)
+			sm.Result = CleanSubagentResultPreview(sm.Result, wireSubagentResultMaxRunes)
+		}
 		out.ProviderSubagent = sm
 	}
 

@@ -4,8 +4,13 @@ package agentsvc
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
@@ -220,7 +225,7 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 
 	// 1. First switch Antigravity -> Claude (no warm runtime available): fallback carries full_thread_summary!
 	claudeProfile := NormalizeExecutionProfile(ExecutionProfile{Driver: DriverClaude, ProviderInstanceID: "claude:default", Model: "claude-opus-4-6"})
-	decisionToClaude := svc.switcher.Evaluate(sess, LiveSessionSnapshot{}, TargetTurnConfig{Profile: claudeProfile, Cwd: workspace})
+	decisionToClaude := svc.hooks.switcher.Evaluate(sess, LiveSessionSnapshot{}, TargetTurnConfig{Profile: claudeProfile, Cwd: workspace})
 	if decisionToClaude.Kind != TransitionCreateWithHandoff || decisionToClaude.ResumeNativeThreadID != "" {
 		t.Fatalf("expected fresh create_with_handoff to Claude, got %+v", decisionToClaude)
 	}
@@ -260,7 +265,7 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 	})
 
 	agyProfile := NormalizeExecutionProfile(ExecutionProfile{Driver: DriverACP, ProviderInstanceID: "acp:antigravity", Model: "gemini-4-neon"})
-	decisionBackAgy := svc.switcher.Evaluate(sess, LiveSessionSnapshot{}, TargetTurnConfig{Profile: agyProfile, Cwd: workspace})
+	decisionBackAgy := svc.hooks.switcher.Evaluate(sess, LiveSessionSnapshot{}, TargetTurnConfig{Profile: agyProfile, Cwd: workspace})
 	if decisionBackAgy.Kind != TransitionCreateWithHandoff || decisionBackAgy.ResumeNativeThreadID != "agy-thr-1" {
 		t.Fatalf("expected return to Antigravity with ResumeNativeThreadID=agy-thr-1, got %+v", decisionBackAgy)
 	}
@@ -290,9 +295,9 @@ func TestSetSessionSelectionPersistenceAndGuards(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
-		ProjectID: proj.ID,
-		Engine:    EngineCodex,
-		Model:     "gpt-5.4",
+		ProjectID:       proj.ID,
+		Engine:          EngineCodex,
+		Model:           "gpt-5.4",
 		ReasoningEffort: "medium",
 	})
 	if err != nil {
@@ -332,26 +337,543 @@ func TestSetSessionSelectionPersistenceAndGuards(t *testing.T) {
 	if !ok || cur.EffectiveEngine() != EngineClaude || cur.UserSelection.Model != "claude-sonnet-4-6" {
 		t.Fatalf("started session must remain untouched after rejected cross-engine set, got %+v", cur.UserSelection)
 	}
+}
 
-	// 4. Queued cross-engine turn cannot be steered into an active turn of the old engine.
-	_, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.Status = "running"
+type crossEngineSteerMockDriver struct {
+	name            string
+	mu              sync.Mutex
+	startErr        error
+	hasBgTasks      bool
+	interruptCalls  int
+	startedPrompts  []string
+	startedHandoffs []*HandoffBundle
+	startedModels   []string
+	activeSessions  map[string]*crossEngineSteerMockSession
+	onStartEmitPart string
+	onOpenHook      func()
+	onStartHook     func()
+	autoComplete    bool
+}
+
+func (d *crossEngineSteerMockDriver) Name() string { return d.name }
+func (d *crossEngineSteerMockDriver) OpenSession(_ context.Context, cfg ProviderSessionConfig) (ProviderSession, error) {
+	d.mu.Lock()
+	openHook := d.onOpenHook
+	d.mu.Unlock()
+	if openHook != nil {
+		openHook()
+	}
+	s := &crossEngineSteerMockSession{
+		cfg:   cfg,
+		drv:   d,
+		alive: true,
+	}
+	d.mu.Lock()
+	if d.activeSessions == nil {
+		d.activeSessions = make(map[string]*crossEngineSteerMockSession)
+	}
+	d.activeSessions[cfg.SessionID] = s
+	d.mu.Unlock()
+	return s, nil
+}
+func (d *crossEngineSteerMockDriver) ListModels(context.Context, string) ([]ModelOption, error) {
+	return nil, nil
+}
+func (d *crossEngineSteerMockDriver) ListSkills(context.Context, string) ([]SkillMeta, error) {
+	return nil, nil
+}
+func (d *crossEngineSteerMockDriver) Close() error { return nil }
+
+type crossEngineSteerMockSession struct {
+	cfg          ProviderSessionConfig
+	drv          *crossEngineSteerMockDriver
+	mu           sync.Mutex
+	alive        bool
+	turnSeq      int
+	activeTurnID string
+}
+
+func (s *crossEngineSteerMockSession) Driver() string             { return s.drv.name }
+func (s *crossEngineSteerMockSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
+func (s *crossEngineSteerMockSession) ServerID() string           { return s.cfg.ServerID }
+func (s *crossEngineSteerMockSession) NativeThreadID() string     { return "thr-" + s.drv.name + "-" + s.cfg.SessionID }
+func (s *crossEngineSteerMockSession) Cwd() string                { return s.cfg.Cwd }
+func (s *crossEngineSteerMockSession) RuntimeMode() string        { return s.cfg.RuntimeMode }
+func (s *crossEngineSteerMockSession) CurrentModel() string       { return s.cfg.Profile.Model }
+func (s *crossEngineSteerMockSession) CurrentEffort() string      { return s.cfg.Profile.Effort }
+func (s *crossEngineSteerMockSession) Alive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.alive
+}
+func (s *crossEngineSteerMockSession) HasRunningBackgroundTasks() bool {
+	s.drv.mu.Lock()
+	defer s.drv.mu.Unlock()
+	return s.drv.hasBgTasks
+}
+func (s *crossEngineSteerMockSession) SwitchModelInSession(context.Context, string, string, string) error {
+	return nil
+}
+func (s *crossEngineSteerMockSession) AttachMCP(context.Context, string, string) error { return nil }
+func (s *crossEngineSteerMockSession) StartTurn(_ context.Context, req ProviderTurnRequest) (string, error) {
+	s.drv.mu.Lock()
+	if s.drv.startErr != nil {
+		err := s.drv.startErr
+		s.drv.mu.Unlock()
+		return "", err
+	}
+	s.drv.startedPrompts = append(s.drv.startedPrompts, req.Prompt)
+	s.drv.startedHandoffs = append(s.drv.startedHandoffs, req.Handoff)
+	s.drv.startedModels = append(s.drv.startedModels, req.Model)
+	partText := s.drv.onStartEmitPart
+	startHook := s.drv.onStartHook
+	autoComplete := s.drv.autoComplete
+	s.drv.mu.Unlock()
+	if startHook != nil {
+		startHook()
+	}
+
+	s.mu.Lock()
+	s.turnSeq++
+	turnID := fmt.Sprintf("turn-%s-%d", s.drv.name, s.turnSeq)
+	s.activeTurnID = turnID
+	s.mu.Unlock()
+
+	if s.cfg.OnEvent != nil {
+		s.cfg.OnEvent(SessionEvent{
+			Type:      "turn_started",
+			SessionID: s.cfg.SessionID,
+			ThreadID:  s.NativeThreadID(),
+			TurnID:    turnID,
+		})
+		if partText != "" {
+			s.cfg.OnEvent(SessionEvent{
+				Type:      "item_completed",
+				SessionID: s.cfg.SessionID,
+				ThreadID:  s.NativeThreadID(),
+				TurnID:    turnID,
+				ItemID:    turnID + "-partial",
+				Item: &TurnItem{
+					ID:     turnID + "-partial",
+					Kind:   "assistant",
+					Text:   partText,
+					Status: "completed",
+				},
+			})
+		}
+		if autoComplete {
+			go s.finishTurn("completed")
+		}
+	}
+	return turnID, nil
+}
+func (s *crossEngineSteerMockSession) SteerTurn(context.Context, ProviderTurnRequest) (string, bool, error) {
+	return "", false, errors.New("unexpected same-engine SteerTurn on old engine")
+}
+func (s *crossEngineSteerMockSession) InterruptTurn(_ context.Context, _ string) error {
+	s.drv.mu.Lock()
+	s.drv.interruptCalls++
+	s.drv.mu.Unlock()
+	go s.finishTurn("interrupted")
+	return nil
+}
+func (s *crossEngineSteerMockSession) finishTurn(status string) {
+	s.mu.Lock()
+	tid := s.activeTurnID
+	s.activeTurnID = ""
+	s.mu.Unlock()
+	if tid == "" || s.cfg.OnEvent == nil {
+		return
+	}
+	s.cfg.OnEvent(SessionEvent{
+		Type:      "turn_completed",
+		SessionID: s.cfg.SessionID,
+		ThreadID:  s.NativeThreadID(),
+		TurnID:    tid,
+		Status:    status,
 	})
-	if err != nil {
-		t.Fatalf("mark running: %v", err)
-	}
-	enqRes, err := svc.EnqueueTurn(context.Background(), StartTurnOptions{
-		SessionID: sess.ID,
-		Prompt:    "run this on codex next",
-		Engine:    EngineCodex,
-		Model:     "gpt-5.4",
+}
+func (s *crossEngineSteerMockSession) ForkSession(context.Context, ProviderForkOptions) (string, error) {
+	return "", ErrUnsupportedCapability
+}
+func (s *crossEngineSteerMockSession) Close() error {
+	s.mu.Lock()
+	s.alive = false
+	s.mu.Unlock()
+	return nil
+}
+
+func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
+	t.Run("queued_steer_switches_engine_holds_running_and_preserves_other_queue_items", func(t *testing.T) {
+		var (
+			mu              sync.Mutex
+			statuses        []string
+			switchEvs       []SchedulerEventMeta
+			turnEnded       []SessionEvent
+			minActiveTurns  atomic.Int64
+			idleDipObserved atomic.Bool
+			recordStat      atomic.Bool
+			svc             *Service
+		)
+		minActiveTurns.Store(99)
+		observeActive := func() {
+			if !recordStat.Load() || svc == nil {
+				return
+			}
+			n := int64(svc.ActiveTurnCount())
+			for {
+				prev := minActiveTurns.Load()
+				if n >= prev || minActiveTurns.CompareAndSwap(prev, n) {
+					break
+				}
+			}
+			if n == 0 {
+				idleDipObserved.Store(true)
+			}
+		}
+		var err error
+		svc, err = New(Options{
+			StateDir: t.TempDir(),
+			OnIndexChanged: func(snap IndexSnapshot) {
+				if !recordStat.Load() {
+					return
+				}
+				observeActive()
+				mu.Lock()
+				for _, s := range snap.Sessions {
+					statuses = append(statuses, s.Status)
+				}
+				mu.Unlock()
+			},
+			OnSessionEvent: func(ev SessionEvent) {
+				observeActive()
+				mu.Lock()
+				if ev.Type == "turn_completed" {
+					turnEnded = append(turnEnded, ev)
+				}
+				if ev.Type == "scheduler_event" && ev.SchedulerEvent != nil && ev.SchedulerEvent.EventKind == EventKindProviderSwitch {
+					switchEvs = append(switchEvs, *ev.SchedulerEvent)
+				}
+				mu.Unlock()
+			},
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = svc.Close() }()
+
+		claudeDrv := &crossEngineSteerMockDriver{
+			name:            DriverClaude,
+			onStartEmitPart: "Claude partial analysis before steer",
+		}
+		acpDrv := &crossEngineSteerMockDriver{
+			name: DriverACP,
+			onOpenHook: func() {
+				observeActive()
+				time.Sleep(15 * time.Millisecond)
+				observeActive()
+			},
+			onStartHook: func() {
+				observeActive()
+				time.Sleep(15 * time.Millisecond)
+				observeActive()
+			},
+		}
+		svc.RegisterDriver(claudeDrv)
+		svc.RegisterDriver(acpDrv)
+
+		proj, _, err := svc.AddProject("proj", t.TempDir())
+		if err != nil {
+			t.Fatalf("AddProject: %v", err)
+		}
+		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+			ProjectID: proj.ID,
+			Engine:    EngineClaude,
+			Model:     "claude-opus-4-6",
+		})
+		if err != nil {
+			t.Fatalf("CreateSessionWithOptions: %v", err)
+		}
+
+		ctx := context.Background()
+		if _, turn1, err := svc.StartTurnWithOptions(ctx, sess.ID, "Investigate logs", TurnOptions{}); err != nil || turn1 == "" {
+			t.Fatalf("StartTurnWithOptions turn1: turn=%q err=%v", turn1, err)
+		}
+
+		// Queue a priority same-engine item #1 and a cross-engine Antigravity item #2.
+		q1, err := svc.EnqueueTurn(ctx, StartTurnOptions{
+			SessionID: sess.ID,
+			Prompt:    "Follow up after handoff",
+			Engine:    EngineClaude,
+			Priority:  true,
+		})
+		if err != nil || q1.Queued == nil {
+			t.Fatalf("EnqueueTurn q1: res=%+v err=%v", q1, err)
+		}
+		q2, err := svc.EnqueueTurn(ctx, StartTurnOptions{
+			SessionID: sess.ID,
+			Prompt:    "Take over on Gemini now",
+			Engine:    EngineAntigravity,
+			Model:     "gemini-4-neon",
+		})
+		if err != nil || q2.Queued == nil {
+			t.Fatalf("EnqueueTurn q2: res=%+v err=%v", q2, err)
+		}
+
+		stopPoll := make(chan struct{})
+		pollDone := make(chan struct{})
+		recordStat.Store(true)
+		go func() {
+			defer close(pollDone)
+			for {
+				observeActive()
+				select {
+				case <-stopPoll:
+					return
+				case <-time.After(1 * time.Millisecond):
+				}
+			}
+		}()
+		res, err := svc.SteerQueuedTurn(ctx, sess.ID, q2.Queued.ID)
+		close(stopPoll)
+		<-pollDone
+		recordStat.Store(false)
+		if err != nil {
+			t.Fatalf("SteerQueuedTurn cross-engine: %v", err)
+		}
+		if idleDipObserved.Load() || minActiveTurns.Load() < 1 {
+			t.Fatalf("ActiveTurnCount must never dip to 0 across cross-engine steer handoff (min=%d)", minActiveTurns.Load())
+		}
+		if res.Steered {
+			t.Fatalf("expected Steered=false for cross-engine handoff turn")
+		}
+		if res.TurnID == "" || res.Session.EffectiveEngine() != EngineAntigravity {
+			t.Fatalf("expected active session switched to antigravity with new turn, got engine=%q turn=%q", res.Session.EffectiveEngine(), res.TurnID)
+		}
+		if len(res.QueuedTurns) != 1 || res.QueuedTurns[0].ID != q1.Queued.ID {
+			t.Fatalf("expected q1 to remain queued without stealing the slot, got %+v", res.QueuedTurns)
+		}
+
+		claudeDrv.mu.Lock()
+		claudeInterrupts := claudeDrv.interruptCalls
+		claudeStarts := len(claudeDrv.startedPrompts)
+		claudeDrv.mu.Unlock()
+		if claudeInterrupts != 1 || claudeStarts != 1 {
+			t.Fatalf("expected Claude interrupted once with no premature q1 start, interrupts=%d starts=%d", claudeInterrupts, claudeStarts)
+		}
+
+		acpDrv.mu.Lock()
+		agyPrompts := append([]string(nil), acpDrv.startedPrompts...)
+		agyHandoffs := append([]*HandoffBundle(nil), acpDrv.startedHandoffs...)
+		agyModels := append([]string(nil), acpDrv.startedModels...)
+		agySess := acpDrv.activeSessions[sess.ID]
+		acpDrv.mu.Unlock()
+		if len(agyPrompts) != 1 || !strings.Contains(agyPrompts[0], "Take over on Gemini now") {
+			t.Fatalf("expected Antigravity to receive steered prompt, got %+v", agyPrompts)
+		}
+		if len(agyHandoffs) != 1 || agyHandoffs[0] == nil || !strings.Contains(agyHandoffs[0].Instruction, "Claude partial analysis before steer") {
+			t.Fatalf("expected cross-engine handoff to include interrupted Claude partial progress, got %+v", agyHandoffs)
+		}
+		if len(agyModels) != 1 || agyModels[0] != "gemini-4-neon" {
+			t.Fatalf("expected Antigravity model gemini-4-neon, got %+v", agyModels)
+		}
+
+		mu.Lock()
+		for _, st := range statuses {
+			if st != "running" {
+				mu.Unlock()
+				t.Fatalf("expected session status to remain running across cross-engine steer handoff, got statuses=%v", statuses)
+			}
+		}
+		if len(turnEnded) != 1 || turnEnded[0].Status != "interrupted" || !turnEnded[0].WillContinue {
+			mu.Unlock()
+			t.Fatalf("expected interrupted turn_completed with WillContinue=true, got %+v", turnEnded)
+		}
+		if len(switchEvs) != 1 || switchEvs[0].FromPhase != EngineClaude || switchEvs[0].ToPhase != EngineAntigravity {
+			mu.Unlock()
+			t.Fatalf("expected provider_switch event claude->antigravity, got %+v", switchEvs)
+		}
+		mu.Unlock()
+
+		// Completing the Antigravity turn should drain q1 back onto Claude automatically.
+		agySess.finishTurn("completed")
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			claudeDrv.mu.Lock()
+			n := len(claudeDrv.startedPrompts)
+			claudeDrv.mu.Unlock()
+			if n >= 2 {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		claudeDrv.mu.Lock()
+		gotClaudeStarts := len(claudeDrv.startedPrompts)
+		claudeSess := claudeDrv.activeSessions[sess.ID]
+		claudeDrv.mu.Unlock()
+		if gotClaudeStarts != 2 {
+			t.Fatalf("expected remaining queued item q1 to drain after Antigravity turn completed, claude starts=%d", gotClaudeStarts)
+		}
+		// Completing the final drained turn must drop ActiveTurnCount cleanly back to 0 (no leak).
+		claudeSess.finishTurn("completed")
+		deadline = time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) && svc.ActiveTurnCount() != 0 {
+			time.Sleep(15 * time.Millisecond)
+		}
+		if got := svc.ActiveTurnCount(); got != 0 {
+			t.Fatalf("expected ActiveTurnCount == 0 once all turns complete, got %d", got)
+		}
 	})
-	if err != nil || enqRes.Queued == nil {
-		t.Fatalf("EnqueueTurn cross-engine: res=%+v err=%v", enqRes, err)
-	}
-	if _, steerErr := svc.SteerQueuedTurn(context.Background(), sess.ID, enqRes.Queued.ID); steerErr == nil || !strings.Contains(steerErr.Error(), "cross-engine") {
-		t.Fatalf("expected SteerQueuedTurn to reject cross-engine queued turn while busy, got err=%v", steerErr)
-	}
+
+	t.Run("direct_cross_engine_steer_interrupts_and_hands_off", func(t *testing.T) {
+		svc, err := New(Options{StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = svc.Close() }()
+
+		claudeDrv := &crossEngineSteerMockDriver{name: DriverClaude}
+		acpDrv := &crossEngineSteerMockDriver{name: DriverACP, onStartEmitPart: "Gemini draft"}
+		svc.RegisterDriver(claudeDrv)
+		svc.RegisterDriver(acpDrv)
+
+		proj, _, err := svc.AddProject("proj", t.TempDir())
+		if err != nil {
+			t.Fatalf("AddProject: %v", err)
+		}
+		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+			ProjectID: proj.ID,
+			Engine:    EngineAntigravity,
+			Model:     "gemini-4-neon",
+		})
+		if err != nil {
+			t.Fatalf("CreateSessionWithOptions: %v", err)
+		}
+
+		ctx := context.Background()
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Draft with Gemini", TurnOptions{}); err != nil {
+			t.Fatalf("StartTurnWithOptions: %v", err)
+		}
+		gotSess, turn2, steered, err := svc.SteerTurnDetailed(ctx, StartTurnOptions{
+			SessionID: sess.ID,
+			Prompt:    "Switch directly to Claude",
+			Engine:    EngineClaude,
+			Model:     "claude-opus-4-6",
+		})
+		if err != nil {
+			t.Fatalf("SteerTurnDetailed cross-engine: %v", err)
+		}
+		if steered || turn2 == "" || gotSess.EffectiveEngine() != EngineClaude {
+			t.Fatalf("unexpected direct cross-engine steer result: engine=%q turn=%q steered=%v", gotSess.EffectiveEngine(), turn2, steered)
+		}
+		acpDrv.mu.Lock()
+		agyInterrupts := acpDrv.interruptCalls
+		acpDrv.mu.Unlock()
+		if agyInterrupts != 1 {
+			t.Fatalf("expected active Antigravity turn interrupted once, got %d", agyInterrupts)
+		}
+	})
+
+	t.Run("background_tasks_guard_rejects_without_interrupting_and_restores_queue", func(t *testing.T) {
+		svc, err := New(Options{StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = svc.Close() }()
+
+		claudeDrv := &crossEngineSteerMockDriver{name: DriverClaude, hasBgTasks: true}
+		acpDrv := &crossEngineSteerMockDriver{name: DriverACP}
+		svc.RegisterDriver(claudeDrv)
+		svc.RegisterDriver(acpDrv)
+
+		proj, _, err := svc.AddProject("proj", t.TempDir())
+		if err != nil {
+			t.Fatalf("AddProject: %v", err)
+		}
+		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+			ProjectID: proj.ID,
+			Engine:    EngineClaude,
+		})
+		if err != nil {
+			t.Fatalf("CreateSessionWithOptions: %v", err)
+		}
+
+		ctx := context.Background()
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Run background agent", TurnOptions{}); err != nil {
+			t.Fatalf("StartTurnWithOptions: %v", err)
+		}
+		enq, err := svc.EnqueueTurn(ctx, StartTurnOptions{
+			SessionID: sess.ID,
+			Prompt:    "Switch to Gemini",
+			Engine:    EngineAntigravity,
+		})
+		if err != nil || enq.Queued == nil {
+			t.Fatalf("EnqueueTurn: %v", err)
+		}
+		if _, err := svc.SteerQueuedTurn(ctx, sess.ID, enq.Queued.ID); err == nil || !strings.Contains(err.Error(), "background agents or commands") {
+			t.Fatalf("expected background task guard error, got %v", err)
+		}
+		claudeDrv.mu.Lock()
+		interrupts := claudeDrv.interruptCalls
+		claudeDrv.mu.Unlock()
+		if interrupts != 0 {
+			t.Fatalf("must not interrupt active turn when background task guard rejects switch, interrupts=%d", interrupts)
+		}
+		if q := svc.QueuedTurns(sess.ID); len(q) != 1 || q[0].ID != enq.Queued.ID {
+			t.Fatalf("expected queued turn restored after guard failure, got %+v", q)
+		}
+	})
+
+	t.Run("target_start_failure_releases_held_completion_and_restores_queue", func(t *testing.T) {
+		svc, err := New(Options{StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = svc.Close() }()
+
+		claudeDrv := &crossEngineSteerMockDriver{name: DriverClaude}
+		acpDrv := &crossEngineSteerMockDriver{name: DriverACP, startErr: errors.New("target engine unavailable")}
+		svc.RegisterDriver(claudeDrv)
+		svc.RegisterDriver(acpDrv)
+
+		proj, _, err := svc.AddProject("proj", t.TempDir())
+		if err != nil {
+			t.Fatalf("AddProject: %v", err)
+		}
+		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+			ProjectID: proj.ID,
+			Engine:    EngineClaude,
+		})
+		if err != nil {
+			t.Fatalf("CreateSessionWithOptions: %v", err)
+		}
+
+		ctx := context.Background()
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Long running turn", TurnOptions{}); err != nil {
+			t.Fatalf("StartTurnWithOptions: %v", err)
+		}
+		enq, err := svc.EnqueueTurn(ctx, StartTurnOptions{
+			SessionID: sess.ID,
+			Prompt:    "Switch to broken target",
+			Engine:    EngineAntigravity,
+		})
+		if err != nil || enq.Queued == nil {
+			t.Fatalf("EnqueueTurn: %v", err)
+		}
+		if _, err := svc.SteerQueuedTurn(ctx, sess.ID, enq.Queued.ID); err == nil || !strings.Contains(err.Error(), "target engine unavailable") {
+			t.Fatalf("expected target engine start error, got %v", err)
+		}
+		cur, _, ok := svc.FindSession(sess.ID)
+		if !ok || cur.Status == "running" {
+			t.Fatalf("session must not stay stuck in running after failed cross-engine steer start, status=%q", cur.Status)
+		}
+		if got := svc.ActiveTurnCount(); got != 0 {
+			t.Fatalf("expected ActiveTurnCount == 0 after failed cross-engine steer start, got %d", got)
+		}
+		if q := svc.QueuedTurns(sess.ID); len(q) != 1 || q[0].ID != enq.Queued.ID {
+			t.Fatalf("expected queued turn restored after failed target start, got %+v", q)
+		}
+	})
 }
 
 func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {

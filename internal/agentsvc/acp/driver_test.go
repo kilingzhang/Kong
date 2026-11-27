@@ -1229,3 +1229,136 @@ func TestACPHTTPMCPSetModeElicitationPlanAndIdleTimeout(t *testing.T) {
 		t.Fatal("expected idle ACP session to be reaped after IdleTimeout once guard cleared")
 	}
 }
+
+func TestACPUsageUpdateAccumulationAcrossTurnsAndCompaction(t *testing.T) {
+	var promptSeq int
+	factory := func(_ context.Context, _ SpawnSpec) (StdioPipes, error) {
+		serverIn, clientOut := io.Pipe()
+		clientIn, serverOut := io.Pipe()
+		go func() {
+			defer serverOut.Close()
+			defer serverIn.Close()
+			enc := json.NewEncoder(serverOut)
+			send := func(v map[string]any) {
+				_ = enc.Encode(v)
+			}
+			sc := bufio.NewScanner(serverIn)
+			for sc.Scan() {
+				var req map[string]any
+				if json.Unmarshal(sc.Bytes(), &req) != nil {
+					continue
+				}
+				id := req["id"]
+				method, _ := req["method"].(string)
+				switch method {
+				case "initialize":
+					send(map[string]any{
+						"jsonrpc": "2.0", "id": id,
+						"result": map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}},
+					})
+				case "session/new":
+					send(map[string]any{
+						"jsonrpc": "2.0", "id": id,
+						"result": map[string]any{"sessionId": "native-acp-acc"},
+					})
+				case "session/prompt":
+					promptSeq++
+					switch promptSeq {
+					case 1:
+						send(map[string]any{
+							"jsonrpc": "2.0", "method": "session/update",
+							"params": map[string]any{
+								"sessionId": "native-acp-acc",
+								"update":    map[string]any{"sessionUpdate": "usage_update", "used": 1000, "size": 100000},
+							},
+						})
+					case 2:
+						send(map[string]any{
+							"jsonrpc": "2.0", "method": "session/update",
+							"params": map[string]any{
+								"sessionId": "native-acp-acc",
+								"update":    map[string]any{"sessionUpdate": "usage_update", "used": 1500, "size": 100000},
+							},
+						})
+					case 3:
+						send(map[string]any{
+							"jsonrpc": "2.0", "method": "session/update",
+							"params": map[string]any{
+								"sessionId": "native-acp-acc",
+								"update": map[string]any{
+									"sessionUpdate": "tool_call",
+									"toolCallId":    "acp-compaction:1",
+									"kind":          "compaction",
+									"status":        "completed",
+								},
+							},
+						})
+					}
+					send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+				}
+			}
+		}()
+		return StdioPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{TransportFactory: factory})
+	defer drv.Close()
+
+	var mu sync.Mutex
+	var snaps []*agentsvc.TokenUsageSnapshot
+	done := make(chan struct{}, 4)
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:          "sess-acp-acc",
+		ProviderInstanceID: "acp:kimi",
+		Cwd:                t.TempDir(),
+		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
+				cp := *ev.TokenUsage
+				mu.Lock()
+				snaps = append(snaps, &cp)
+				mu.Unlock()
+			}
+			if ev.Type == "turn_completed" {
+				done <- struct{}{}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+
+	for _, prompt := range []string{"Turn 1", "Turn 2", "/compact"} {
+		if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: prompt}); err != nil {
+			t.Fatalf("StartTurn %q: %v", prompt, err)
+		}
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for %q", prompt)
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(snaps) != 2 {
+		t.Fatalf("expected 2 usage_update snapshots across turns 1..2, got %d", len(snaps))
+	}
+	if snaps[0].TotalTokens != 1000 || snaps[1].TotalTokens != 2500 || snaps[1].LastTurnTotalTokens != 1500 {
+		t.Fatalf("expected Turn 2 TotalTokens=2500 LastTurnTotalTokens=1500, got %+v and %+v", snaps[0], snaps[1])
+	}
+	acpSess := sess.(*Session)
+	acpSess.mu.Lock()
+	leftUsed := acpSess.lastUsedTokens
+	acpSess.mu.Unlock()
+	if leftUsed != 0 {
+		t.Fatalf("expected compaction to reset lastUsedTokens=0, got %d", leftUsed)
+	}
+}

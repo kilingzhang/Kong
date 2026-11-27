@@ -13,7 +13,7 @@ func TestPutDraftRejectsStaleTimestampAndPreservesWhitespace(t *testing.T) {
 		drafts: newDraftStoreWithDB(nil, func() time.Time { return now }),
 	}
 	var events []DraftEvent
-	svc.onDraftChanged = func(ev DraftEvent) {
+	svc.callbacks.onDraftChanged = func(ev DraftEvent) {
 		events = append(events, ev)
 	}
 

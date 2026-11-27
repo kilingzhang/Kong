@@ -150,7 +150,7 @@ func TestWorktreeMcpStatusAndHandoffFlow(t *testing.T) {
 	defer svc.Close()
 
 	contCh := make(chan string, 1)
-	svc.worktreeTurnDispatcher = func(_ context.Context, sessionID, prompt string, _ TurnOptions) error {
+	svc.wt.worktreeTurnDispatcher = func(_ context.Context, sessionID, prompt string, _ TurnOptions) error {
 		contCh <- sessionID + "::" + prompt
 		return nil
 	}

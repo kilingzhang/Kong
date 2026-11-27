@@ -80,8 +80,9 @@ type AntigravityStatus struct {
 	AuthConfig    AntigravityAuthConfig `json:"auth_config"`
 	AuthState     AntigravityAuthState  `json:"auth_state"`
 	Account       AccountStatus         `json:"account"`
-	Models        []ModelOption         `json:"models,omitempty"`
-	SlashCommands []string              `json:"slash_commands,omitempty"`
+	Models                []ModelOption         `json:"models,omitempty"`
+	SlashCommands         []string              `json:"slash_commands,omitempty"`
+	SupportedRuntimeModes []string              `json:"supported_runtime_modes,omitempty"`
 }
 
 // AntigravitySpawnSpec describes an `agy acp` process launch request.

@@ -216,27 +216,27 @@ func TestPerInstanceProbeCacheIsolation(t *testing.T) {
 	defer svc.Close()
 
 	workDir := t.TempDir()
-	svc.claudeMu.Lock()
-	svc.claudeCfg = normalizeClaudeConfig(ClaudeConfig{
+	svc.claude.mu.Lock()
+	svc.claude.cfg = normalizeClaudeConfig(ClaudeConfig{
 		ActiveInstanceID: "default",
 		Instances: []ClaudeAccountInstance{
 			{ID: "default", Name: "Default"},
 			{ID: "bedrock", Name: "Bedrock", ConfigDir: workDir},
 		},
 	})
-	svc.claudeProbesByInstance["default"] = &claudeInstanceProbeEntry{
+	svc.claude.probesByInstance["default"] = &claudeInstanceProbeEntry{
 		status: ClaudeStatus{
 			Models:      BuiltInClaudeModels(),
 			ModelRoutes: map[string]string{"claude-opus-4-6": "claude-opus-4-6"},
 		},
 	}
-	svc.claudeProbesByInstance["bedrock"] = &claudeInstanceProbeEntry{
+	svc.claude.probesByInstance["bedrock"] = &claudeInstanceProbeEntry{
 		status: ClaudeStatus{
 			Models:      BuiltInClaudeModels(),
 			ModelRoutes: map[string]string{"claude-opus-4-6": "us.anthropic.claude-opus-4-6-v1:0"},
 		},
 	}
-	svc.claudeMu.Unlock()
+	svc.claude.mu.Unlock()
 
 	_, defRoutes := svc.ClaudeModelCatalogAndRoutesForInstance("claude:default")
 	_, bedRoutes := svc.ClaudeModelCatalogAndRoutesForInstance("claude:bedrock")
@@ -380,6 +380,66 @@ func TestDiscoverClaudeSkillsInstalledOptInAndShadowing(t *testing.T) {
 		if sk.Name == "shadowed" {
 			t.Fatal("lower-precedence project skill was not shadowed by user-invocable: false user skill")
 		}
+	}
+}
+
+func TestDiscoverClaudeSkillsMarketplaceRootEntry(t *testing.T) {
+	tmp := t.TempDir()
+	cfgDir := filepath.Join(tmp, "claude-home")
+	marketplaceDir := filepath.Join(tmp, "marketplace")
+	marketplaceJSON := `{
+		"name": "shared-root",
+		"plugins": [
+			{"name": "collection-a", "source": "./", "skills": ["./skills/skill-one"]},
+			{"name": "collection-b", "source": "./", "skills": ["./skills/skill-two"]}
+		]
+	}`
+	instA := filepath.Join(cfgDir, "plugins", "cache", "shared-root", "collection-a", "abc123")
+	instB := filepath.Join(cfgDir, "plugins", "cache", "shared-root", "collection-b", "abc123")
+	for _, root := range []string{marketplaceDir, instA, instB} {
+		for _, pair := range [][2]string{{"skill-one", "# One"}, {"skill-two", "# Two"}} {
+			dir := filepath.Join(root, "skills", pair[0])
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\ndescription: "+pair[1]+"\n---\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(root, ".claude-plugin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".claude-plugin", "marketplace.json"), []byte(marketplaceJSON), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "plugins", "known_marketplaces.json"), []byte(`{
+		"shared-root": {"installLocation": `+mustJSONStr(marketplaceDir)+`}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "plugins", "installed_plugins.json"), []byte(`{
+		"version": 2,
+		"plugins": {
+			"collection-a@shared-root": [{"scope": "user", "installPath": `+mustJSONStr(instA)+`}],
+			"collection-b@shared-root": [{"scope": "user", "installPath": `+mustJSONStr(instB)+`}]
+		}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "settings.json"), []byte(`{
+		"enabledPlugins": {"collection-a@shared-root": true, "collection-b@shared-root": true}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	skills := DiscoverClaudeSkillsWithOptions(ClaudeSkillDiscoveryOptions{ConfigDir: cfgDir})
+	var names []string
+	for _, sk := range skills {
+		names = append(names, sk.Name)
+	}
+	if len(names) != 2 || names[0] != "collection-a:skill-one" || names[1] != "collection-b:skill-two" {
+		t.Fatalf("expected [collection-a:skill-one collection-b:skill-two], got %v", names)
 	}
 }
 

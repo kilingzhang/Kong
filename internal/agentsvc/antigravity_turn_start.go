@@ -1,0 +1,414 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"errors"
+	"kong/internal/usagesvc"
+	"strings"
+	"sync"
+	"time"
+)
+
+func (s *Service) endAntigravitySessionLoad(threadID string, client *agyACPClient) {
+	if strings.TrimSpace(threadID) == "" {
+		return
+	}
+	if client != nil {
+		client.FlushNotifs()
+	}
+	s.agy.rt.mu.Lock()
+	if s.agy.rt.loadingSessions != nil {
+		if n := s.agy.rt.loadingSessions[threadID]; n <= 1 {
+			delete(s.agy.rt.loadingSessions, threadID)
+		} else {
+			s.agy.rt.loadingSessions[threadID] = n - 1
+		}
+	}
+	s.agy.rt.mu.Unlock()
+}
+
+func modelListedInConfigOptions(opts []agyConfigOption, modelID string) bool {
+	for _, m := range parseModelsFromConfigOptions(opts) {
+		if m.ID == modelID {
+			return true
+		}
+	}
+	return false
+}
+
+// legacyAntigravityFamily matches T3 Code AntigravityAcpSupport.legacyAntigravityFamily:
+// Runtime 1.4 lists `gemini-3.8-flash` where 1.3 listed `gemini-3.8-flash-high`.
+func legacyAntigravityFamily(opts []agyConfigOption, modelID string) string {
+	best := ""
+	for _, m := range parseModelsFromConfigOptions(opts) {
+		if m.ID != "" && strings.HasPrefix(modelID, m.ID+"-") && len(m.ID) > len(best) {
+			best = m.ID
+		}
+	}
+	return best
+}
+
+func modelDisplayNameFromConfigOptions(opts []agyConfigOption, modelID string) string {
+	for _, m := range parseModelsFromConfigOptions(opts) {
+		if m.ID == modelID {
+			return m.DisplayName
+		}
+	}
+	return ""
+}
+
+func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj Project, prompt string, opts TurnOptions, mcpEndpoint, mcpToken, toolsSig string) (Session, string, error) {
+	trimmedPrompt := strings.TrimSpace(prompt)
+	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
+	cleanSkills := normalizeSkillInputs(opts.Skills)
+	cleanMentions := normalizeMentionInputs(opts.Mentions)
+	if trimmedPrompt == "" && len(cleanMedia) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0 {
+		return Session{}, "", errors.New("prompt must not be empty")
+	}
+
+	effModel := strings.TrimSpace(opts.Model)
+	if effModel == "" && sess.EffectiveEngine() == EngineAntigravity {
+		effModel = sess.UserSelection.Model
+	}
+	effEffort := strings.TrimSpace(opts.ReasoningEffort)
+	if effEffort == "" && sess.EffectiveEngine() == EngineAntigravity {
+		effEffort = sess.UserSelection.Effort
+	}
+	persistedRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	effRuntime := persistedRuntime
+	if strings.TrimSpace(opts.runtimeModeOverride) != "" {
+		effRuntime = NormalizeRuntimeMode(opts.runtimeModeOverride)
+	}
+	wantSkipPermissions := effRuntime == RuntimeModeFullAccess && allSchedulersNil(&sess)
+
+	client, err := s.ensureAntigravityClientForMode(ctx, proj.RootPath, wantSkipPermissions)
+	if err != nil {
+		s.recordAntigravityStartError(sess.ID, err)
+		return Session{}, "", err
+	}
+
+	sess = s.ensureAntigravitySideChatSeed(ctx, sess)
+	cleanMedia = s.prepareSessionMediaForSend(sess.ID, cleanMedia)
+	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
+
+	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
+	prevThreadID := sess.NativeThreadIDForEngine(EngineAntigravity)
+	threadID, resolvedModel, resolvedEffort, err := s.ensureAntigravitySession(rpcCtx, client, sess, proj, effModel, effEffort, effRuntime, mcpEndpoint, mcpToken, toolsSig, opts.resourceDiagnosticID != "")
+	cancel()
+	if err != nil {
+		s.recordAntigravityStartError(sess.ID, err)
+		return Session{}, "", err
+	}
+	if mcpEndpoint != "" && mcpToken != "" {
+		s.recordSharedMCPAttachment(sess.ID, threadID, mcpEndpoint, mcpToken, toolsSig)
+	} else {
+		s.clearSharedMCPAttachment(sess.ID)
+	}
+	s.supersedeAntigravityOutOfTurn(ctx, threadID)
+
+	autoTitle := deriveAntigravityAutoTitle(sess.Title, opts, trimmedPrompt, cleanMedia, cleanMentions, cleanSkills)
+	prep, err := s.prepareAntigravityContextualPrompt(sess, proj, client, agyPromptPrepInput{
+		prompt:           prompt,
+		threadID:         threadID,
+		prevThreadID:     prevThreadID,
+		effModel:         effModel,
+		effEffort:        effEffort,
+		resolvedModel:    resolvedModel,
+		resolvedEffort:   resolvedEffort,
+		effRuntime:       effRuntime,
+		opts:             opts,
+		cleanAttachments: cleanAttachments,
+		cleanMedia:       cleanMedia,
+		cleanSkills:      cleanSkills,
+		cleanMentions:    cleanMentions,
+	})
+	if err != nil {
+		return Session{}, "", err
+	}
+
+	turnID := newID("turn")
+	nowMs := time.Now().UnixMilli()
+	turnStartedAt := s.resolveTurnStartedAt(sess.ID, opts.IsSchedulerTurn, nowMs)
+	pending := s.beginTurnStart(sess.ID, opts.resourceDiagnosticID)
+	if pending == nil {
+		return Session{}, "", ErrResourcePaused
+	}
+
+	updated, err := s.commitAntigravityTurnSession(sess.ID, pending, agyTurnSessionCommit{
+		threadID:             threadID,
+		turnID:               turnID,
+		nowMs:                nowMs,
+		turnStartedAt:        turnStartedAt,
+		persistedRuntime:     persistedRuntime,
+		effModel:             effModel,
+		effEffort:            effEffort,
+		resolvedModel:        resolvedModel,
+		resolvedEffort:       resolvedEffort,
+		autoTitle:            autoTitle,
+		mergeBackPrefix:      prep.mergeBackPrefix,
+		deliveredSideContext: prep.deliveredSideContext,
+		opts:                 opts,
+		isSlashCmd:           prep.isSlashCmd,
+		deliverContext:       prep.deliverContext,
+	})
+	if err != nil {
+		return Session{}, "", err
+	}
+
+	wantImmediateInterrupt := s.finishTurnStart(sess.ID, pending, turnID)
+	turnState, promptCtx, promptCancel := s.registerAndEmitAntigravityTurnStart(client, sess, proj, prompt, opts, prep, agyTurnStartMeta{
+		threadID:         threadID,
+		turnID:           turnID,
+		nowMs:            nowMs,
+		turnStartedAt:    turnStartedAt,
+		cleanAttachments: cleanAttachments,
+		cleanMedia:       cleanMedia,
+		cleanSkills:      cleanSkills,
+		cleanMentions:    cleanMentions,
+	})
+	if wantImmediateInterrupt {
+		turnState.cancelPrompt()
+	}
+
+	go s.runAntigravityPromptGoroutine(promptCtx, promptCancel, client, turnState, prep.blocks, 1, turnState.ctrl.promptQueuedCh)
+	return updated, turnID, nil
+}
+
+func newAntigravityPromptCancelFunc(
+	client *agyACPClient,
+	ts *agyActiveTurnState,
+	threadID string,
+	promptCancel context.CancelFunc,
+	promptQueuedCh chan struct{},
+) context.CancelFunc {
+	return func() {
+		if !ts.cancelRequested.CompareAndSwap(false, true) {
+			return
+		}
+		go func() {
+			// Match T3 Code cancelBehavior: "wait-for-prompt": never emit session/cancel
+			// before session/prompt has been written to stdin, and give agy a bounded window
+			// to return session/prompt cleanly before forcing local cancellation.
+			select {
+			case <-promptQueuedCh:
+			case <-ts.doneCh:
+				return
+			case <-time.After(2 * time.Second):
+			}
+			_ = client.SessionCancel(threadID)
+			grace := agyPromptCancelGrace
+			if grace <= 0 {
+				grace = 5 * time.Second
+			}
+			select {
+			case <-ts.doneCh:
+				return
+			case <-time.After(grace):
+				ts.resourceCancelForced.Store(true)
+				promptCancel()
+			}
+		}()
+	}
+}
+
+func (s *Service) steerAntigravityTurnNonDestructive(ctx context.Context, sess Session, ts *agyActiveTurnState, opts StartTurnOptions) (Session, string, error) {
+	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
+	cleanMedia = s.prepareSessionMediaForSend(sess.ID, cleanMedia)
+	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
+	cleanSkills := normalizeSkillInputs(opts.Skills)
+	cleanMentions := normalizeMentionInputs(opts.Mentions)
+	trimmedPrompt := strings.TrimSpace(opts.Prompt)
+	if trimmedPrompt == "" && len(cleanMedia) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0 {
+		return Session{}, "", errors.New("prompt must not be empty")
+	}
+	providerPrompt := opts.Prompt
+	if !isNativeSlashCommandPrompt(opts.Prompt) {
+		providerPrompt = neutralizeAntigravitySlashCommands(opts.Prompt, kongReservedAntigravitySlashCommands)
+	}
+	s.agy.rt.mu.Lock()
+	loadedCfgOpts := s.agy.rt.loadedSessions[ts.threadID].configOptions
+	s.agy.rt.mu.Unlock()
+	activeModelID := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
+	activeModelName := modelDisplayNameFromConfigOptions(loadedCfgOpts, activeModelID)
+
+	blocks, err := buildAntigravityPromptBlocks(
+		providerPrompt,
+		cleanMedia,
+		cleanSkills,
+		cleanMentions,
+		ts.client.initRes,
+		ts.client.runtimeVersion,
+		activeModelID,
+		activeModelName,
+	)
+	if err != nil {
+		return Session{}, "", err
+	}
+
+	nowMs := time.Now().UnixMilli()
+	userItem := TurnItem{
+		ID:          newID("user"),
+		Kind:        "user",
+		Text:        truncateUTF8Bytes(opts.Prompt, maxHydrateItemTextBytes),
+		Attachments: append([]string(nil), cleanAttachments...),
+		Media:       append([]MediaInput(nil), cleanMedia...),
+		Skills:      append([]SkillInput(nil), cleanSkills...),
+		Mentions:    append([]MentionInput(nil), cleanMentions...),
+		StartedAtMs: nowMs,
+		Status:      "completed",
+	}
+
+	promptCtx, promptCancel := context.WithCancel(context.Background())
+	promptQueuedCh := make(chan struct{})
+	cancelFn := newAntigravityPromptCancelFunc(ts.client, ts, ts.threadID, promptCancel, promptQueuedCh)
+
+	ts.mu.Lock()
+	if ts.curStreamKind != "" {
+		if closedEv, ok := s.closeOpenAntigravityStreamItemLocked(ts); ok {
+			s.batcher.FlushItem(ts.sessionID, ts.turnID, closedEv.ItemID)
+			s.emitEvent(closedEv)
+		}
+	}
+	ts.items = append(ts.items, cloneTurnItem(userItem))
+	ts.ctrl.promptQueuedCh = promptQueuedCh
+	ts.cancelPrompt = cancelFn
+	ts.mu.Unlock()
+
+	ts.cancelRequested.Store(false)
+	ts.inactivityTimedOut.Store(false)
+	newGen := ts.ctrl.steerGen.Add(1)
+	ts.touchActivity()
+
+	userCopy := cloneTurnItem(userItem)
+	s.emitEvent(SessionEvent{
+		Type:      "item_started",
+		SessionID: ts.sessionID,
+		ThreadID:  ts.threadID,
+		TurnID:    ts.turnID,
+		ItemID:    userCopy.ID,
+		Status:    "user",
+		Text:      userCopy.Text,
+		Item:      &userCopy,
+	})
+	userDoneCopy := cloneTurnItem(userItem)
+	s.emitEvent(SessionEvent{
+		Type:      "item_completed",
+		SessionID: ts.sessionID,
+		ThreadID:  ts.threadID,
+		TurnID:    ts.turnID,
+		ItemID:    userDoneCopy.ID,
+		Status:    "user",
+		Text:      userDoneCopy.Text,
+		Item:      &userDoneCopy,
+	})
+
+	go s.runAntigravityPromptGoroutine(promptCtx, promptCancel, ts.client, ts, blocks, newGen, promptQueuedCh)
+	return sess, ts.turnID, nil
+}
+
+func (s *Service) runAntigravityPromptGoroutine(
+	promptCtx context.Context,
+	promptCancel context.CancelFunc,
+	client *agyACPClient,
+	ts *agyActiveTurnState,
+	blocks []map[string]any,
+	myGen uint64,
+	promptQueuedCh chan struct{},
+) {
+	var closeQueuedOnce sync.Once
+	markQueued := func() {
+		if promptQueuedCh != nil {
+			closeQueuedOnce.Do(func() { close(promptQueuedCh) })
+		}
+	}
+	defer func() {
+		if myGen == 0 || ts.ctrl.steerGen.Load() == myGen {
+			ts.closeDone()
+		}
+	}()
+	defer markQueued()
+	defer promptCancel()
+
+	watchdogDone := make(chan struct{})
+	if timeout := agyPromptInactivityTimeout; timeout > 0 {
+		interval := agyPromptInactivityCheckInterval
+		if interval <= 0 || interval > timeout/4 {
+			interval = max(timeout/4, 10*time.Millisecond)
+		}
+		if ts.lastActivityNano.Load() == 0 {
+			ts.touchActivity()
+		}
+		go func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-watchdogDone:
+					return
+				case <-promptCtx.Done():
+					return
+				case <-ticker.C:
+					// Match T3 Code promptInactivityPaused: pause watchdog while waiting on
+					// approvals/elicitations or while any foreground tool/subagent is open.
+					if s.pendingCountForSession(ts.sessionID) > 0 || ts.hasOpenForegroundTools() {
+						ts.touchActivity()
+						continue
+					}
+					last := time.Unix(0, ts.lastActivityNano.Load())
+					if time.Since(last) >= timeout {
+						ts.inactivityTimedOut.Store(true)
+						_ = client.SessionCancel(ts.threadID)
+						promptCancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	curBlocks := blocks
+	var promptRes agyPromptResult
+	var promptErr error
+	for {
+		promptRes, promptErr = client.SessionPromptWithQueued(promptCtx, ts.threadID, curBlocks, markQueued)
+		// Drain every queued session/update emitted before the session/prompt reply arrived.
+		client.FlushNotifs()
+
+		if promptErr != nil || ts.inactivityTimedOut.Load() || ts.cancelRequested.Load() ||
+			(myGen != 0 && ts.ctrl.steerGen.Load() != myGen) ||
+			promptRes.StopReason == "cancelled" || promptRes.StopReason == "error" {
+			break
+		}
+		resumePrompt, ok := s.prepareAntigravityAutoResume(promptCtx, ts, promptRes.StopReason)
+		if !ok {
+			break
+		}
+		s.reconcileAntigravityTurnTokenUsage(ts, promptRes.Usage)
+		curBlocks = []map[string]any{{"type": "text", "text": resumePrompt}}
+	}
+	close(watchdogDone)
+
+	if myGen != 0 && ts.ctrl.steerGen.Load() != myGen {
+		return
+	}
+	finishCh := s.beginAntigravityTurnFinish(ts)
+	s.completeAntigravityTurn(ts, promptRes, promptErr, false, finishCh)
+}
+
+func antigravityAutoResumePrompt(outcome *usagesvc.AntigravityTurnErrorOutcome, isOutOfTurn bool) string {
+	if outcome == nil || outcome.ThreadBroken || outcome.Class == "usage_limit" {
+		return ""
+	}
+	if p := strings.TrimSpace(outcome.ResumePrompt); p != "" {
+		return p
+	}
+	// An out-of-turn wakeup only fires inside an already-authenticated live conversation,
+	// so a 401 on its very first LLM call after a long background task is also the hourly
+	// OAuth token-refresh race (google-antigravity/antigravity-cli#1091).
+	if isOutOfTurn && outcome.Code == "UNAUTHENTICATED" {
+		return "continue"
+	}
+	return ""
+}

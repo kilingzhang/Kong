@@ -174,9 +174,9 @@ func TestUniversalAgentsSkillsDiscoveryAndClaudePluginView(t *testing.T) {
 	}
 	defer svc.Close()
 
-	svc.claudeMu.Lock()
-	svc.claudeCfg.ConfigDir = claudeCfgDir
-	svc.claudeMu.Unlock()
+	svc.claude.mu.Lock()
+	svc.claude.cfg.ConfigDir = claudeCfgDir
+	svc.claude.mu.Unlock()
 
 	bridge := &stubProjectionExtBridge{
 		active: true,
@@ -428,9 +428,9 @@ func TestListSkillsForEngineAndAntigravityDriver(t *testing.T) {
 	}
 	defer svc.Close()
 
-	svc.claudeMu.Lock()
-	svc.claudeCfg.ConfigDir = claudeCfgDir
-	svc.claudeMu.Unlock()
+	svc.claude.mu.Lock()
+	svc.claude.cfg.ConfigDir = claudeCfgDir
+	svc.claude.mu.Unlock()
 
 	proj, _, err := svc.AddProject("EngineScoped", repoDir)
 	if err != nil {

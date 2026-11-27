@@ -161,6 +161,12 @@ type SkillsForInstanceProvider interface {
 	ListSkillsForInstance(ctx context.Context, instanceID, cwd string) ([]SkillMeta, error)
 }
 
+// RuntimeModeLimitsProvider is optionally implemented by a ProviderDriver that reports
+// supported permission modes and per-directory mode limits.
+type RuntimeModeLimitsProvider interface {
+	RuntimeModeLimits(ctx context.Context, instanceID, cwd string) (RuntimeModeLimitsResponse, error)
+}
+
 // CapabilitiesForDriver returns the declared ProviderCapabilities for drv, falling back to
 // safe minimal defaults when drv does not implement CapabilitiesProvider.
 func CapabilitiesForDriver(drv ProviderDriver) ProviderCapabilities {
@@ -320,6 +326,50 @@ func (s *Service) ProviderSkills(ctx context.Context, driver, instanceID, cwd st
 		return s.ListClaudeSkillsForInstance(ctx, instanceID, cwd)
 	}
 	return s.ListUniversalSkills(ctx, cwd)
+}
+
+// ProviderRuntimeModeLimits reports supported runtime modes and per-directory mode limits for a provider.
+func (s *Service) ProviderRuntimeModeLimits(ctx context.Context, driver, instanceID, cwd string) (RuntimeModeLimitsResponse, error) {
+	eng := NormalizeEngine(driver)
+	cleanCwd := strings.TrimSpace(cwd)
+	cleanInst := strings.TrimSpace(instanceID)
+	if drv, ok := s.DriverForEngine(eng); ok {
+		if lp, ok := drv.(RuntimeModeLimitsProvider); ok {
+			return lp.RuntimeModeLimits(ctx, cleanInst, cleanCwd)
+		}
+	}
+	switch eng {
+	case EngineClaude:
+		return RuntimeModeLimitsResponse{
+			Driver:     eng,
+			InstanceID: cleanInst,
+			Cwd:        cleanCwd,
+			SupportedModes: []string{
+				RuntimeModeFullAccess,
+				RuntimeModeAuto,
+				RuntimeModeWorkspaceWrite,
+				RuntimeModeReadOnly,
+			},
+		}, nil
+	case EngineAntigravity:
+		return RuntimeModeLimitsResponse{
+			Driver:         eng,
+			InstanceID:     cleanInst,
+			Cwd:            cleanCwd,
+			SupportedModes: s.antigravitySupportedRuntimeModes(),
+		}, nil
+	default:
+		return RuntimeModeLimitsResponse{
+			Driver:     eng,
+			InstanceID: cleanInst,
+			Cwd:        cleanCwd,
+			SupportedModes: []string{
+				RuntimeModeFullAccess,
+				RuntimeModeWorkspaceWrite,
+				RuntimeModeReadOnly,
+			},
+		}, nil
+	}
 }
 
 // ProviderBinaryList returns binary statuses for all supported managed/external CLI runtimes.

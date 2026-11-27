@@ -10,11 +10,12 @@ import (
 	"syscall"
 	"time"
 
+	"kong/internal/agentsvc"
 	"kong/internal/resourcediag"
 )
 
 func setProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	agentsvc.SetProcessGroup(cmd)
 }
 
 // KillProcessGroupTree sends SIGTERM followed by SIGKILL to the dedicated process group `-pgid`

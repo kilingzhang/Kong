@@ -345,7 +345,7 @@ func TestClaudeImportedHistoryPreservedWhenNewKongTurnCompletes(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	defer svc.Close()
-	svc.claudeCfg.ConfigDir = claudeCfgDir
+	svc.claude.cfg.ConfigDir = claudeCfgDir
 	svc.RegisterDriver(&fakeUnifiedDriver{driverName: DriverClaude})
 
 	proj, _, err := svc.AddProject("Imported", projDir)
@@ -457,7 +457,7 @@ func TestClaudeActiveTurnHydrateDoesNotDuplicateNativeTranscript(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	defer svc.Close()
-	svc.claudeCfg.ConfigDir = claudeCfgDir
+	svc.claude.cfg.ConfigDir = claudeCfgDir
 
 	proj, _, err := svc.AddProject("ActiveClaude", projDir)
 	if err != nil {
@@ -594,9 +594,9 @@ func TestClaudeActiveTurnHydrateDoesNotDuplicateNativeTranscript(t *testing.T) {
 
 	// Case 3: Image-only (empty text) brand-new active turn must also deduplicate.
 	svc.clearActiveTurn(sess.ID)
-	svc.streamMu.Lock()
-	delete(svc.streamBySession, sess.ID)
-	svc.streamMu.Unlock()
+	svc.streams.streamMu.Lock()
+	delete(svc.streams.streamBySession, sess.ID)
+	svc.streams.streamMu.Unlock()
 	imgOnlyTurnID := "claude-turn-2"
 	writeJSONL(
 		`{"type":"user","uuid":"u-img-only","sessionId":"` + nativeID + `","cwd":"` + filepath.ToSlash(projDir) + `","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}},{"type":"text","text":"Attached files:\n- [Attached image is saved at: ` + filepath.ToSlash(imgPath) + `]"}]}}`,
@@ -771,5 +771,71 @@ func TestOverlayLiveStreamDedupesImageOnlyPrimaryUserItem(t *testing.T) {
 	merged, _ := svc.overlayLiveStreamOnHydrate(sessID, turnID, base)
 	if len(merged) != 1 || len(merged[0].Items) != 1 {
 		t.Fatalf("expected 1 deduplicated image-only user item, got %+v", merged)
+	}
+}
+
+func TestOverlayLiveStreamOnHydrateWithSeqBoundsConcurrentTurnCompletion(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer svc.Close()
+
+	const sessID = "sess-hydrate-seq"
+	const turnID = "turn-1"
+
+	svc.deliverSessionEvent(SessionEvent{Type: "turn_started", SessionID: sessID, TurnID: turnID})
+	svc.deliverSessionEvent(SessionEvent{
+		Type:      "item_started",
+		SessionID: sessID,
+		TurnID:    turnID,
+		ItemID:    "cmd-1",
+		Status:    "command",
+		Item:      &TurnItem{ID: "cmd-1", Kind: "command", Status: "running"},
+	})
+	preSeq := svc.SessionLastSeq(sessID)
+	if preSeq != 2 {
+		t.Fatalf("preSeq = %d, want 2", preSeq)
+	}
+
+	// Case 1: Turn stays active while persisted history is read -> live overlay
+	// captures newer live events atomically at snapSeq.
+	svc.deliverSessionEvent(SessionEvent{
+		Type:      "item_completed",
+		SessionID: sessID,
+		TurnID:    turnID,
+		ItemID:    "cmd-1",
+		Status:    "command",
+		Item:      &TurnItem{ID: "cmd-1", Kind: "command", Status: "completed"},
+	})
+	turns, active, snapSeq := svc.overlayLiveStreamOnHydrateWithSeq(sessID, turnID, nil, preSeq, turnID)
+	if active != turnID || snapSeq != 3 || len(turns) != 1 {
+		t.Fatalf("active turn overlay: turns=%d active=%q snapSeq=%d, want 1/%q/3", len(turns), active, snapSeq, turnID)
+	}
+
+	// Case 2: Turn completes after preSeq while persisted history was still
+	// reading pre-completion disk state -> st.liveItems is cleared, so seq MUST
+	// stay bounded to preSeq rather than skipping turn_completed.
+	preCompleteSeq := svc.SessionLastSeq(sessID)
+	svc.deliverSessionEvent(SessionEvent{
+		Type:      "item_completed",
+		SessionID: sessID,
+		TurnID:    turnID,
+		ItemID:    "msg-final",
+		Status:    "assistant",
+		Text:      "Final answer",
+		Item:      &TurnItem{ID: "msg-final", Kind: "assistant", Text: "Final answer", Status: "completed"},
+	})
+	svc.deliverSessionEvent(SessionEvent{Type: "turn_completed", SessionID: sessID, TurnID: turnID, Status: "completed"})
+	if cur := svc.SessionLastSeq(sessID); cur != 5 {
+		t.Fatalf("cur lastSeq = %d, want 5", cur)
+	}
+
+	_, _, boundedSeq := svc.overlayLiveStreamOnHydrateWithSeq(sessID, "", nil, preCompleteSeq, turnID)
+	if boundedSeq != preCompleteSeq {
+		t.Fatalf("boundedSeq = %d, want preCompleteSeq=%d (must not skip concurrent turn_completed at seq 5)", boundedSeq, preCompleteSeq)
 	}
 }
