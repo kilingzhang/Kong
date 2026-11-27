@@ -749,7 +749,10 @@ private func inspectSystemInterfaceSubnets() -> (hasTailscale: Bool, lanSubnets:
         let b1 = UInt8((ip >> 16) & 0xff)
         let b2 = UInt8((ip >> 8) & 0xff)
         if b0 == 100 && b1 >= 64 && b1 <= 127 {
-            hasTailscale = true
+            let lowerName = name.lowercased()
+            if lowerName.hasPrefix("utun") || lowerName.hasPrefix("tailscale") {
+                hasTailscale = true
+            }
             continue
         }
         if !isTransientVirtualInterfaceName(name) && !name.lowercased().hasPrefix("pdp_ip") {

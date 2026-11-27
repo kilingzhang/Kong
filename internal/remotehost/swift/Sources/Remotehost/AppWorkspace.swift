@@ -136,6 +136,9 @@ final class AppWorkspaceManager: @unchecked Sendable {
     private var storageURL: URL?
     private var iconCache: [String: Data] = [:]
     private var remoteCache: [pid_t: (windows: [AXUIElement], scannedAt: TimeInterval)] = [:]
+    private var installedAppsCache: [(entry: AppEntry, sortKey: String)] = []
+    private var installedAppsDirMtimes: [String: Date] = [:]
+    private var installedAppsCachedAt: CFAbsoluteTime = 0
 
     private typealias AXGetWindowFn = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
     private static let axGetWindow: AXGetWindowFn? = {
@@ -731,39 +734,9 @@ final class AppWorkspaceManager: @unchecked Sendable {
                     record(entry, sortKey: keys.sortKey, runningRank: rankByPID[snap.pid] ?? Int.max)
                 }
 
-                // 2. Installed apps in standard macOS directories (including 1-level
-                // subdirectories such as Utilities / Setapp) + Finder.app, matching Snug.
-                let directories = ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"]
-                let extras = [URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")]
-                let bundleURLs = directories.flatMap(Self.appBundles) + extras
-
-                for url in bundleURLs {
-                    let fullPath = url.path
-                    guard let bundle = Bundle(url: url) else { continue }
-                    let bid = bundle.bundleIdentifier ?? ""
-                    guard !bid.isEmpty else { continue }
-                    if isKongServerIdentity(bid, fullPath) { continue }
-
-                    let info = bundle.infoDictionary ?? [:]
-                    let kongApp = isKongAppIdentity(bid, fullPath)
-                    if !kongApp && (Self.plistFlag(info["LSUIElement"]) || Self.plistFlag(info["LSBackgroundOnly"])) {
-                        continue
-                    }
-
-                    let name = Self.displayName(url).trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !name.isEmpty else { continue }
-                    let english = (info["CFBundleName"] as? String) ?? name
-                    let keys = Self.buildSearchKeys(name: name, english: english, bundleID: bid)
-                    let entry = AppEntry(
-                        name: name,
-                        bundleID: bid,
-                        path: fullPath,
-                        running: false,
-                        pid: 0,
-                        searchKey: keys.searchKey,
-                        iconPNG: self.cachedAppIconPNG(path: fullPath, bundleID: bid, runningIcon: nil)
-                    )
-                    record(entry, sortKey: keys.sortKey, runningRank: Int.max)
+                // 2. Installed apps in standard macOS directories (cached by dir mtimes + 60s TTL).
+                for cached in self.cachedInstalledApps() {
+                    record(cached.entry, sortKey: cached.sortKey, runningRank: Int.max)
                 }
 
                 // Running apps first (by front-to-back recent-use z-order, tie-breaking
@@ -780,6 +753,71 @@ final class AppWorkspaceManager: @unchecked Sendable {
                 }.map(\.entry)
             }
         }
+    }
+
+    private func cachedInstalledApps() -> [(entry: AppEntry, sortKey: String)] {
+        let directories = ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"]
+        let fm = FileManager.default
+        var currentMtimes: [String: Date] = [:]
+        for dir in directories {
+            if let attrs = try? fm.attributesOfItem(atPath: dir),
+               let mtime = attrs[.modificationDate] as? Date {
+                currentMtimes[dir] = mtime
+            }
+        }
+        let now = CFAbsoluteTimeGetCurrent()
+        let hit: [(entry: AppEntry, sortKey: String)]? = lock.withLock {
+            if !installedAppsCache.isEmpty,
+               (now - installedAppsCachedAt) < 60.0,
+               installedAppsDirMtimes == currentMtimes {
+                return installedAppsCache
+            }
+            return nil
+        }
+        if let hit {
+            return hit
+        }
+
+        let extras = [URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")]
+        let bundleURLs = directories.flatMap(Self.appBundles) + extras
+        var built: [(entry: AppEntry, sortKey: String)] = []
+        built.reserveCapacity(bundleURLs.count)
+
+        for url in bundleURLs {
+            let fullPath = url.path
+            guard let bundle = Bundle(url: url) else { continue }
+            let bid = bundle.bundleIdentifier ?? ""
+            guard !bid.isEmpty else { continue }
+            if isKongServerIdentity(bid, fullPath) { continue }
+
+            let info = bundle.infoDictionary ?? [:]
+            let kongApp = isKongAppIdentity(bid, fullPath)
+            if !kongApp && (Self.plistFlag(info["LSUIElement"]) || Self.plistFlag(info["LSBackgroundOnly"])) {
+                continue
+            }
+
+            let name = Self.displayName(url).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { continue }
+            let english = (info["CFBundleName"] as? String) ?? name
+            let keys = Self.buildSearchKeys(name: name, english: english, bundleID: bid)
+            let entry = AppEntry(
+                name: name,
+                bundleID: bid,
+                path: fullPath,
+                running: false,
+                pid: 0,
+                searchKey: keys.searchKey,
+                iconPNG: self.cachedAppIconPNG(path: fullPath, bundleID: bid, runningIcon: nil)
+            )
+            built.append((entry: entry, sortKey: keys.sortKey))
+        }
+
+        lock.withLock {
+            installedAppsCache = built
+            installedAppsDirMtimes = currentMtimes
+            installedAppsCachedAt = now
+        }
+        return built
     }
 
     // MARK: - Open App

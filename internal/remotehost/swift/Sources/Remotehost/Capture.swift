@@ -68,7 +68,7 @@ private struct ResolvedCapture {
         } else {
             configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(key.fps))
         }
-        configuration.queueDepth = key.fps > 60 ? 8 : 5
+        configuration.queueDepth = key.fps > 60 ? 4 : 3
         configuration.showsCursor = key.showCursor
         configuration.capturesAudio = key.captureAudio
         if key.captureAudio {
@@ -361,7 +361,7 @@ final class CaptureSources: @unchecked Sendable {
         opts: CaptureOptions,
         onAudio: ScreenSource.AudioHandler? = nil
     ) throws -> (AsyncThrowingStream<(CVPixelBuffer, CMTime), Error>, ScreenSource, @Sendable () -> Void, () -> Void) {
-        let (samples, continuation) = AsyncThrowingStream<(CVPixelBuffer, CMTime), Error>.makeStream(bufferingPolicy: .bufferingNewest(6))
+        let (samples, continuation) = AsyncThrowingStream<(CVPixelBuffer, CMTime), Error>.makeStream(bufferingPolicy: .bufferingNewest(2))
         let key = resolved.key
         let id = UUID()
         let source = try lock.withLock {

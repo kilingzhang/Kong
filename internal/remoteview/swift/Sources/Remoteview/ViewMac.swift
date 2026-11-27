@@ -26,10 +26,8 @@ final class RemoteSurface: NativeView, Surface {
     private var announcedAspect = false
 
     // Viewport & zoom/pan state (open-screen-sharing model)
-    private var zoom: CGFloat = 1.0
-    private var viewportCenter = CGPoint(x: 0.5, y: 0.5)
-    private var scaleActual = false
-    private var lastReportedViewport: (zoom: CGFloat, actual: Bool, left: CGFloat, top: CGFloat, w: CGFloat, h: CGFloat)?
+    private var viewport = RemoteViewportState()
+    private var zoom: CGFloat { viewport.zoom }
 
     // Interaction configuration pushed from Go
     private var interaction = InteractionState(
@@ -137,18 +135,17 @@ final class RemoteSurface: NativeView, Surface {
         hasFrameSize = true
         if !announcedAspect {
             announcedAspect = true
-            emit(InputAction(
-                kind: "aspect_size", x: 0, y: 0, button: "", clicks: 0, deltaX: 0, deltaY: 0,
-                key: "", modifiers: [], text: "", hasKeyCode: false, keyCode: 0, precise: false,
-                scrollPhase: "", zoom: Double(zoom), scaleActual: scaleActual, letterLeft: 0,
-                letterTop: 0, viewWidth: Double(next.width), viewHeight: Double(next.height),
-                active: false, zoomMode: interaction.zoomMode
+            emit(InputAction.remoteEvent(
+                kind: "aspect_size",
+                point: .zero,
+                viewport: viewport,
+                viewSize: next,
+                active: false,
+                zoomMode: interaction.zoomMode
             ))
         }
-        if scaleActual {
-            zoom = actualSizeZoom
-        }
-        clampCenter()
+        viewport.syncActualZoomIfNeeded(viewSize: bounds.size, remoteSize: remoteSize, screenScale: backingScale)
+        viewport.clampCenter(viewSize: bounds.size, remoteSize: remoteSize)
         layoutDisplay()
         updateCursorOverlay()
         syncFastDisplayState()
@@ -156,6 +153,9 @@ final class RemoteSurface: NativeView, Surface {
     }
 
     func setRemoteCursor(x: Double, y: Double, shape: String, visible: Bool) {
+        let prevShape = remoteCursorShape
+        let prevVisible = remoteCursorVisible
+        let prevPointer = lastPointer
         if !shape.isEmpty {
             remoteCursorShape = shape
         }
@@ -164,8 +164,12 @@ final class RemoteSurface: NativeView, Surface {
         if !interaction.controlling && visible {
             lastPointer = CGPoint(x: min(max(CGFloat(x), 0), 1), y: min(max(CGFloat(y), 0), 1))
         }
-        updateCursor()
-        updateCursorOverlay()
+        if remoteCursorShape != prevShape {
+            updateCursor()
+        }
+        if remoteCursorShape != prevShape || remoteCursorVisible != prevVisible || (!interaction.controlling && lastPointer != prevPointer) {
+            updateCursorOverlay()
+        }
     }
 
     func setInteraction(_ next: InteractionState) {
@@ -187,50 +191,19 @@ final class RemoteSurface: NativeView, Surface {
     }
 
     func setScaleMode(actualSize: Bool) {
-        scaleActual = actualSize
-        if actualSize {
-            zoom = actualSizeZoom
-        } else {
-            zoom = 1.0
-            viewportCenter = CGPoint(x: 0.5, y: 0.5)
-        }
-        clampCenter()
+        viewport.setScaleMode(actualSize: actualSize, viewSize: bounds.size, remoteSize: remoteSize, screenScale: backingScale)
         layoutDisplay()
         reportViewportIfChanged(force: true)
     }
 
     func stepZoom(factor: Double) {
-        if factor <= 0 {
-            setScaleMode(actualSize: false)
-            return
-        }
-        let targetZoom = max(1.0, min(maximumZoom, zoom * CGFloat(factor)))
-        scaleActual = abs(targetZoom - actualSizeZoom) < 0.02 && targetZoom > 1.01
-        if targetZoom <= 1.01 {
-            zoom = 1.0
-            viewportCenter = CGPoint(x: 0.5, y: 0.5)
-            scaleActual = false
-        } else {
-            zoom = targetZoom
-            clampCenter()
-        }
+        _ = viewport.stepZoom(factor: factor, viewSize: bounds.size, remoteSize: remoteSize, screenScale: backingScale)
         layoutDisplay()
         reportViewportIfChanged(force: true)
     }
 
     func setViewport(zoom newZoom: Double, panX: Double, panY: Double) {
-        let clamped = CGFloat(min(max(newZoom.isFinite ? newZoom : 1, 1), Double(maximumZoom)))
-        zoom = clamped
-        if clamped <= 1.01 {
-            zoom = 1.0
-            viewportCenter = CGPoint(x: 0.5, y: 0.5)
-            scaleActual = false
-        } else {
-            let px = panX.isFinite ? CGFloat(panX) : 0
-            let py = panY.isFinite ? CGFloat(panY) : 0
-            viewportCenter = CGPoint(x: 0.5 - px / clamped, y: 0.5 - py / clamped)
-            clampCenter()
-        }
+        viewport.setViewport(zoom: newZoom, panX: panX, panY: panY, viewSize: bounds.size, remoteSize: remoteSize, screenScale: backingScale)
         layoutDisplay()
         reportViewportIfChanged(force: false)
     }
@@ -495,10 +468,8 @@ final class RemoteSurface: NativeView, Surface {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        if scaleActual {
-            zoom = actualSizeZoom
-        }
-        clampCenter()
+        viewport.syncActualZoomIfNeeded(viewSize: bounds.size, remoteSize: remoteSize, screenScale: backingScale)
+        viewport.clampCenter(viewSize: bounds.size, remoteSize: remoteSize)
         layoutDisplay()
         replayLastSampleIfNeeded(forceFlush: false)
         reportViewportIfChanged(force: false)
@@ -506,10 +477,8 @@ final class RemoteSurface: NativeView, Surface {
 
     override func layout() {
         super.layout()
-        if scaleActual {
-            zoom = actualSizeZoom
-        }
-        clampCenter()
+        viewport.syncActualZoomIfNeeded(viewSize: bounds.size, remoteSize: remoteSize, screenScale: backingScale)
+        viewport.clampCenter(viewSize: bounds.size, remoteSize: remoteSize)
         layoutDisplay()
         replayLastSampleIfNeeded(forceFlush: false)
         reportViewportIfChanged(force: false)
@@ -543,9 +512,6 @@ final class RemoteSurface: NativeView, Surface {
         let became = super.becomeFirstResponder()
         if became {
             updateCaptureState()
-            if interaction.controlling && NSEvent.modifierFlags.contains(.capsLock) {
-                emitKey(kind: "key_down", keyCode: 57, modifiers: [])
-            }
         }
         return became
     }
@@ -612,85 +578,31 @@ final class RemoteSurface: NativeView, Surface {
     }
 
     private var fitScale: CGFloat {
-        guard bounds.width > 0, bounds.height > 0, remoteSize.width > 0, remoteSize.height > 0 else { return 1 }
-        return min(bounds.width / remoteSize.width, bounds.height / remoteSize.height)
+        viewport.fitScale(viewSize: bounds.size, remoteSize: remoteSize)
     }
 
     private var actualSizeZoom: CGFloat {
-        let oneToOne = 1.0 / max(1.0, backingScale)
-        let fit = max(0.0001, fitScale)
-        return max(1.0, oneToOne / fit)
+        viewport.actualSizeZoom(viewSize: bounds.size, remoteSize: remoteSize, screenScale: backingScale)
     }
 
     private var maximumZoom: CGFloat {
-        max(4.0, actualSizeZoom * 2.0)
+        viewport.maximumZoom(viewSize: bounds.size, remoteSize: remoteSize, screenScale: backingScale)
     }
 
     private var imageRect: CGRect {
-        guard bounds.width > 0, bounds.height > 0, remoteSize.width > 0, remoteSize.height > 0 else {
-            return bounds
-        }
-        let scale = fitScale * zoom
-        let bs = max(1.0, backingScale)
-        let w = round(remoteSize.width * scale * bs) / bs
-        let h = round(remoteSize.height * scale * bs) / bs
-        let originX: CGFloat
-        let originY: CGFloat
-        if zoom <= 1.001 {
-            originX = round(((bounds.width - w) * 0.5) * bs) / bs
-            originY = round(((bounds.height - h) * 0.5) * bs) / bs
-        } else {
-            // viewportCenter is normalized (0..1) top-down; convert to AppKit bottom-up
-            let rawX = bounds.midX - viewportCenter.x * w
-            let rawY = bounds.midY - (1.0 - viewportCenter.y) * h
-            originX = round(rawX * bs) / bs
-            originY = round(rawY * bs) / bs
-        }
-        return CGRect(x: originX, y: originY, width: w, height: h)
-    }
-
-    private func clampCenter() {
-        guard zoom > 1.001, bounds.width > 0, bounds.height > 0 else {
-            viewportCenter = CGPoint(x: 0.5, y: 0.5)
-            return
-        }
-        let scale = fitScale * zoom
-        let w = remoteSize.width * scale
-        let h = remoteSize.height * scale
-        if w <= bounds.width {
-            viewportCenter.x = 0.5
-        } else {
-            let halfVis = (bounds.width * 0.5) / w
-            viewportCenter.x = min(max(viewportCenter.x, halfVis), 1.0 - halfVis)
-        }
-        if h <= bounds.height {
-            viewportCenter.y = 0.5
-        } else {
-            let halfVis = (bounds.height * 0.5) / h
-            viewportCenter.y = min(max(viewportCenter.y, halfVis), 1.0 - halfVis)
-        }
+        viewport.imageRect(viewBounds: bounds, remoteSize: remoteSize, screenScale: backingScale, isBottomUpY: true)
     }
 
     private func setZoom(_ newZoom: CGFloat, keeping remotePoint: CGPoint, at viewPoint: NSPoint) {
-        let clamped = min(max(newZoom, 1.0), maximumZoom)
-        if clamped <= 1.01 {
-            zoom = 1.0
-            viewportCenter = CGPoint(x: 0.5, y: 0.5)
-            scaleActual = false
-        } else {
-            zoom = clamped
-            scaleActual = abs(clamped - actualSizeZoom) < 0.02
-            let scale = fitScale * zoom
-            let w = max(1, remoteSize.width * scale)
-            let h = max(1, remoteSize.height * scale)
-            // Keep remotePoint positioned at viewPoint:
-            // viewPoint.x = bounds.midX + (remotePoint.x - viewportCenter.x) * w
-            // AppKit viewPoint.y = bounds.midY + ((1 - remotePoint.y) - (1 - viewportCenter.y)) * h
-            //                    = bounds.midY + (viewportCenter.y - remotePoint.y) * h
-            viewportCenter.x = remotePoint.x - (viewPoint.x - bounds.midX) / w
-            viewportCenter.y = remotePoint.y + (viewPoint.y - bounds.midY) / h
-            clampCenter()
-        }
+        viewport.setZoom(
+            newZoom,
+            keeping: remotePoint,
+            at: viewPoint,
+            viewBounds: bounds,
+            remoteSize: remoteSize,
+            screenScale: backingScale,
+            isBottomUpY: true
+        )
         layoutDisplay()
         reportViewportIfChanged(force: false)
     }
@@ -706,41 +618,13 @@ final class RemoteSurface: NativeView, Surface {
     }
 
     private func panViewport(by deltaView: CGSize) {
-        guard zoom > 1.001 else { return }
-        let rect = imageRect
-        guard rect.width > 0, rect.height > 0 else { return }
-        viewportCenter.x -= deltaView.width / rect.width
-        // AppKit dragging upward increases deltaView.height -> move content up -> increase top-down viewportCenter.y
-        viewportCenter.y += deltaView.height / rect.height
-        clampCenter()
-        layoutDisplay()
+        if viewport.pan(by: deltaView, imageRect: imageRect, viewSize: bounds.size, remoteSize: remoteSize, isBottomUpY: true) {
+            layoutDisplay()
+        }
     }
 
     private func keepPointerVisible() {
-        guard zoom > 1.001 else { return }
-        let rect = imageRect
-        guard rect.width > 0, rect.height > 0 else { return }
-        let halfVisX = min(0.5, (bounds.width * 0.5) / rect.width)
-        let halfVisY = min(0.5, (bounds.height * 0.5) / rect.height)
-        let marginX = min(0.08, halfVisX * 0.25)
-        let marginY = min(0.08, halfVisY * 0.25)
-        var changed = false
-        if lastPointer.x < viewportCenter.x - halfVisX + marginX {
-            viewportCenter.x = lastPointer.x + halfVisX - marginX
-            changed = true
-        } else if lastPointer.x > viewportCenter.x + halfVisX - marginX {
-            viewportCenter.x = lastPointer.x - halfVisX + marginX
-            changed = true
-        }
-        if lastPointer.y < viewportCenter.y - halfVisY + marginY {
-            viewportCenter.y = lastPointer.y + halfVisY - marginY
-            changed = true
-        } else if lastPointer.y > viewportCenter.y + halfVisY - marginY {
-            viewportCenter.y = lastPointer.y - halfVisY + marginY
-            changed = true
-        }
-        if changed {
-            clampCenter()
+        if viewport.keepPointerVisible(lastPointer, imageRect: imageRect, viewSize: bounds.size, remoteSize: remoteSize) {
             layoutDisplay()
         }
     }
@@ -763,63 +647,38 @@ final class RemoteSurface: NativeView, Surface {
     }
 
     private func reportViewportIfChanged(force: Bool) {
-        let rect = imageRect
-        let letterLeft = max(0, rect.minX)
-        let letterTop = max(0, bounds.height - rect.maxY)
-        if !force, let prev = lastReportedViewport,
-           abs(prev.zoom - zoom) < 0.005,
-           prev.actual == scaleActual,
-           abs(prev.left - letterLeft) < 0.5,
-           abs(prev.top - letterTop) < 0.5,
-           abs(prev.w - bounds.width) < 0.5,
-           abs(prev.h - bounds.height) < 0.5 {
+        guard let metrics = viewport.viewportMetricsIfChanged(
+            force: force,
+            imageRect: imageRect,
+            viewSize: bounds.size,
+            isBottomUpY: true
+        ) else {
             return
         }
-        lastReportedViewport = (zoom, scaleActual, letterLeft, letterTop, bounds.width, bounds.height)
-        emit(InputAction(
+        emit(InputAction.remoteEvent(
             kind: "viewport",
-            x: Double(lastPointer.x),
-            y: Double(lastPointer.y),
-            button: "",
-            clicks: 0,
-            deltaX: 0,
-            deltaY: 0,
-            key: "",
-            modifiers: [],
-            text: "",
-            hasKeyCode: false,
-            keyCode: 0,
-            precise: false,
-            scrollPhase: "",
-            zoom: Double(zoom),
-            scaleActual: scaleActual,
-            letterLeft: Double(letterLeft),
-            letterTop: Double(letterTop),
-            viewWidth: Double(bounds.width),
-            viewHeight: Double(bounds.height),
+            point: lastPointer,
+            viewport: viewport,
+            letterLeft: metrics.letterLeft,
+            letterTop: metrics.letterTop,
+            viewSize: bounds.size,
             active: isPointerLocked,
             zoomMode: interaction.zoomMode
         ))
     }
 
     private func normalizedPoint(for viewPoint: NSPoint, clamped: Bool, allowEdgeMargin: Bool = false) -> CGPoint? {
-        let rect = imageRect
-        guard rect.width > 0, rect.height > 0 else { return nil }
-        if !clamped {
-            let hitRect = allowEdgeMargin ? rect.insetBy(dx: -Self.edgePointerMargin, dy: -Self.edgePointerMargin) : rect
-            guard hitRect.contains(viewPoint) else { return nil }
-        }
-        let nx = min(max((viewPoint.x - rect.minX) / rect.width, 0), 1)
-        let ny = min(max(1.0 - (viewPoint.y - rect.minY) / rect.height, 0), 1)
-        return CGPoint(x: nx, y: ny)
+        viewport.normalizedPoint(
+            for: viewPoint,
+            imageRect: imageRect,
+            clamped: clamped,
+            edgeMargin: allowEdgeMargin ? Self.edgePointerMargin : 0,
+            isBottomUpY: true
+        )
     }
 
     private func viewPoint(for normalized: CGPoint) -> NSPoint {
-        let rect = imageRect
-        return NSPoint(
-            x: rect.minX + normalized.x * rect.width,
-            y: rect.minY + (1.0 - normalized.y) * rect.height
-        )
+        viewport.viewPoint(for: normalized, imageRect: imageRect, isBottomUpY: true)
     }
 
     // MARK: - Pointer Lock & Global Shortcuts
@@ -1339,81 +1198,44 @@ final class RemoteSurface: NativeView, Surface {
     }
 
     private func emitPointer(kind: String, point: CGPoint, button: String, clicks: Int, modifiers: NSEvent.ModifierFlags) {
-        emit(InputAction(
+        emit(InputAction.remoteEvent(
             kind: kind,
-            x: Double(point.x),
-            y: Double(point.y),
+            point: point,
             button: button,
             clicks: clicks,
-            deltaX: 0,
-            deltaY: 0,
-            key: "",
             modifiers: modifierStrings(from: modifiers),
-            text: "",
-            hasKeyCode: false,
-            keyCode: 0,
-            precise: false,
-            scrollPhase: "",
-            zoom: Double(zoom),
-            scaleActual: scaleActual,
-            letterLeft: 0,
-            letterTop: 0,
-            viewWidth: Double(bounds.width),
-            viewHeight: Double(bounds.height),
+            viewport: viewport,
+            viewSize: bounds.size,
             active: isPointerLocked,
             zoomMode: interaction.zoomMode
         ))
     }
 
     private func emitScroll(point: CGPoint, dx: Double, dy: Double, precise: Bool, phase: String, modifiers: NSEvent.ModifierFlags) {
-        emit(InputAction(
+        emit(InputAction.remoteEvent(
             kind: "scroll",
-            x: Double(point.x),
-            y: Double(point.y),
-            button: "",
-            clicks: 0,
+            point: point,
             deltaX: dx,
             deltaY: dy,
-            key: "",
             modifiers: modifierStrings(from: modifiers),
-            text: "",
-            hasKeyCode: false,
-            keyCode: 0,
             precise: precise,
             scrollPhase: phase,
-            zoom: Double(zoom),
-            scaleActual: scaleActual,
-            letterLeft: 0,
-            letterTop: 0,
-            viewWidth: Double(bounds.width),
-            viewHeight: Double(bounds.height),
+            viewport: viewport,
+            viewSize: bounds.size,
             active: isPointerLocked,
             zoomMode: interaction.zoomMode
         ))
     }
 
     private func emitKey(kind: String, keyCode: Int, modifiers: [String]) {
-        emit(InputAction(
+        emit(InputAction.remoteEvent(
             kind: kind,
-            x: Double(lastPointer.x),
-            y: Double(lastPointer.y),
-            button: "",
-            clicks: 0,
-            deltaX: 0,
-            deltaY: 0,
-            key: "",
+            point: lastPointer,
             modifiers: modifiers,
-            text: "",
             hasKeyCode: true,
             keyCode: keyCode,
-            precise: false,
-            scrollPhase: "",
-            zoom: Double(zoom),
-            scaleActual: scaleActual,
-            letterLeft: 0,
-            letterTop: 0,
-            viewWidth: Double(bounds.width),
-            viewHeight: Double(bounds.height),
+            viewport: viewport,
+            viewSize: bounds.size,
             active: isPointerLocked,
             zoomMode: interaction.zoomMode
         ))
@@ -1421,54 +1243,23 @@ final class RemoteSurface: NativeView, Surface {
 
     private func emitText(_ text: String) {
         guard !text.isEmpty else { return }
-        emit(InputAction(
+        emit(InputAction.remoteEvent(
             kind: "text",
-            x: Double(lastPointer.x),
-            y: Double(lastPointer.y),
-            button: "",
-            clicks: 0,
-            deltaX: 0,
-            deltaY: 0,
-            key: "",
-            modifiers: [],
+            point: lastPointer,
             text: text,
-            hasKeyCode: false,
-            keyCode: 0,
-            precise: false,
-            scrollPhase: "",
-            zoom: Double(zoom),
-            scaleActual: scaleActual,
-            letterLeft: 0,
-            letterTop: 0,
-            viewWidth: Double(bounds.width),
-            viewHeight: Double(bounds.height),
+            viewport: viewport,
+            viewSize: bounds.size,
             active: isPointerLocked,
             zoomMode: interaction.zoomMode
         ))
     }
 
     private func emitState(kind: String, active: Bool) {
-        emit(InputAction(
+        emit(InputAction.remoteEvent(
             kind: kind,
-            x: Double(lastPointer.x),
-            y: Double(lastPointer.y),
-            button: "",
-            clicks: 0,
-            deltaX: 0,
-            deltaY: 0,
-            key: "",
-            modifiers: [],
-            text: "",
-            hasKeyCode: false,
-            keyCode: 0,
-            precise: false,
-            scrollPhase: "",
-            zoom: Double(zoom),
-            scaleActual: scaleActual,
-            letterLeft: 0,
-            letterTop: 0,
-            viewWidth: Double(bounds.width),
-            viewHeight: Double(bounds.height),
+            point: lastPointer,
+            viewport: viewport,
+            viewSize: bounds.size,
             active: active,
             zoomMode: interaction.zoomMode
         ))
@@ -1601,13 +1392,14 @@ extension RemoteSurface {
               let jsonStr = String(data: data, encoding: .utf8) else {
             return false
         }
-        emit(InputAction(
-            kind: "drop_files", x: Double(lastPointer.x), y: Double(lastPointer.y),
-            button: "", clicks: 0, deltaX: 0, deltaY: 0, key: "", modifiers: [],
-            text: jsonStr, hasKeyCode: false, keyCode: 0, precise: false, scrollPhase: "",
-            zoom: Double(zoom), scaleActual: scaleActual, letterLeft: 0, letterTop: 0,
-            viewWidth: Double(bounds.width), viewHeight: Double(bounds.height),
-            active: false, zoomMode: interaction.zoomMode
+        emit(InputAction.remoteEvent(
+            kind: "drop_files",
+            point: lastPointer,
+            text: jsonStr,
+            viewport: viewport,
+            viewSize: bounds.size,
+            active: false,
+            zoomMode: interaction.zoomMode
         ))
         return true
     }

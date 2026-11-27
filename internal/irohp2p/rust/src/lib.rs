@@ -209,7 +209,7 @@ struct AcceptQueue {
 struct EndpointSlot {
     ep: IrohEndpoint,
     memory_lookup: MemoryLookup,
-    bypass_plan: Option<tun_bypass::PhysicalBypassPlan>,
+    bypass_plan: Arc<Mutex<Option<tun_bypass::PhysicalBypassPlan>>>,
     shutdown_tx: watch::Sender<bool>,
     shutdown_rx: watch::Receiver<bool>,
     accept_queue: Option<AcceptQueue>,
@@ -491,7 +491,7 @@ impl Endpoint for NativeEndpoint {
         *self.inner.lock().unwrap() = Some(EndpointSlot {
             ep,
             memory_lookup,
-            bypass_plan,
+            bypass_plan: Arc::new(Mutex::new(bypass_plan)),
             shutdown_tx,
             shutdown_rx,
             accept_queue,
@@ -595,12 +595,16 @@ impl Endpoint for NativeEndpoint {
         let (ep, bypass_plan) = {
             let guard = self.inner.lock().unwrap();
             let slot = guard.as_ref().ok_or(Error::Closed)?;
-            (slot.ep.clone(), slot.bypass_plan.clone())
+            (slot.ep.clone(), Arc::clone(&slot.bypass_plan))
         };
         let rt = tokio_rt()?;
         rt.spawn(async move {
+            let next_plan = tun_bypass::detect_fake_ip_tun_plan();
+            if let Ok(mut guard) = bypass_plan.lock() {
+                *guard = next_plan.clone();
+            }
             ep.network_change().await;
-            if let Some(ref plan) = bypass_plan {
+            if let Some(ref plan) = next_plan {
                 let _ = tun_bypass::pin_bound_udp_sockets(&ep.bound_sockets(), plan);
             }
         });

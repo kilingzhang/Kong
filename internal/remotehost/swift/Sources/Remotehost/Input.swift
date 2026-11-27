@@ -155,6 +155,7 @@ final class InputController: @unchecked Sendable {
     private var lastDesktopCheck: CFAbsoluteTime = 0
     private var cachedHitWindow: DesktopWindow?
     private var cachedHitAt: CFAbsoluteTime = 0
+    private var cachedHitPoint: CGPoint = .zero
     /// Optional Snug-aligned hook: intercepts a left-click on a placed window's
     /// red close button on a virtual display so the host restores original frame
     /// and zoom before closing (preventing apps from saving narrow phone geometry).
@@ -165,15 +166,19 @@ final class InputController: @unchecked Sendable {
 
     private func cachedHitTest(_ point: CGPoint, forceFresh: Bool) throws -> DesktopWindow {
         let now = CFAbsoluteTimeGetCurrent()
-        if !forceFresh, let cached = cachedHitWindow,
-           (now - cachedHitAt) < 0.10,
-           cached.id != 0,
-           cached.frame.contains(point) {
-            return cached
+        if !forceFresh, let cached = cachedHitWindow {
+            if cached.id != 0, (now - cachedHitAt) < 0.10, cached.frame.contains(point) {
+                return cached
+            }
+            if cached.id == 0, (now - cachedHitAt) < 0.05,
+               abs(point.x - cachedHitPoint.x) <= 6, abs(point.y - cachedHitPoint.y) <= 6 {
+                return cached
+            }
         }
         let window = try DesktopWindow.hitTest(point)
         cachedHitWindow = window
         cachedHitAt = now
+        cachedHitPoint = point
         return window
     }
 
@@ -181,14 +186,31 @@ final class InputController: @unchecked Sendable {
         wakeDisplayIfNeeded()
         try lock.withLock {
             guard !closed else { throw CancellationError() }
-            var pointer = CGEvent(source: nil)?.location
+            var pointer: CGPoint?
+            var batchFocusPID: pid_t?
+            @inline(__always)
+            func resolveBatchFocus() throws -> pid_t {
+                if let cached = batchFocusPID {
+                    return cached
+                }
+                let focus = try safeFocus()
+                batchFocusPID = focus
+                return focus
+            }
+            @inline(__always)
+            func resolvePointer(_ event: InputEvent) throws -> CGPoint {
+                if event.kind != "mouse_move", event.x == 0, event.y == 0, pointer == nil {
+                    pointer = CGEvent(source: nil)?.location
+                }
+                return try position(event, pointer)
+            }
             for event in events {
                 try Task.checkCancellation()
                 do {
                     try validate(event)
                     switch event.kind {
                     case "mouse_move":
-                        let point = try position(event, pointer)
+                        let point = try resolvePointer(event)
                         let targetPID: pid_t
                         if buttons.isEmpty {
                             targetPID = 0
@@ -198,12 +220,12 @@ final class InputController: @unchecked Sendable {
                         try sendPointer(event, point, targetPID)
                         pointer = point
                     case "scroll":
-                        let point = try position(event, pointer)
+                        let point = try resolvePointer(event)
                         let window = try cachedHitTest(point, forceFresh: false)
                         try sendPointer(event, point, window.pid)
                         pointer = point
                     case "mouse_down", "mouse_up":
-                        let point = try position(event, pointer)
+                        let point = try resolvePointer(event)
                         if (event.button.isEmpty || event.button == "left") &&
                            event.displayID != 0 && CGDisplayIsMain(event.displayID) == 0 {
                             if event.kind == "mouse_down", let intercept = closeButtonInterceptor,
@@ -222,13 +244,13 @@ final class InputController: @unchecked Sendable {
                         try sendPointer(event, point, window.pid)
                         pointer = point
                     case "key_down", "key_up":
-                        let focus = try safeFocus()
+                        let focus = try resolveBatchFocus()
                         try checkKeyboardDisplay(event.displayID)
                         try sendKey(event, focus)
                     case "text":
-                        _ = try safeFocus()
+                        _ = try resolveBatchFocus()
                         try checkKeyboardDisplay(event.displayID)
-                        try sendText(event)
+                        try sendText(event, focusChecked: true)
                     default:
                         continue
                     }
@@ -451,10 +473,12 @@ final class InputController: @unchecked Sendable {
         event.post(tap: .cghidEventTap)
     }
 
-    private func sendText(_ input: InputEvent) throws {
+    private func sendText(_ input: InputEvent, focusChecked: Bool = false) throws {
         guard !input.text.isEmpty else { return }
         let modifiers = try combinedFlags(input.modifiers)
-        _ = try safeFocus()
+        if !focusChecked {
+            _ = try safeFocus()
+        }
         try checkKeyboardDisplay(input.displayID)
 
         // Batch Unicode scalars into UTF-16 chunks of up to 16 UniChars without
@@ -492,12 +516,20 @@ final class InputController: @unchecked Sendable {
 
     private func combinedFlags(_ values: [String]) throws -> CGEventFlags {
         var result = try flags(values)
+        reconcileActiveModifiers(result)
         for code in activeModifierCodes {
             if let flag = modifierFlag(for: code) {
                 result.insert(flag)
             }
         }
         return result
+    }
+
+    private func reconcileActiveModifiers(_ explicitFlags: CGEventFlags) {
+        activeModifierCodes = activeModifierCodes.filter { code in
+            guard let flag = modifierFlag(for: code) else { return false }
+            return flag == .maskAlphaShift || explicitFlags.contains(flag)
+        }
     }
 
     private func modifierFlag(for code: CGKeyCode) -> CGEventFlags? {

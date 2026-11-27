@@ -255,14 +255,6 @@ func RenderMermaidSVG(c *ui.Context, code string, theme MermaidThemeKey) *Mermai
 }
 
 func MermaidDiagramTypeLabel(t pele.DiagramType) string { return mermaidDiagramTypeLabel(t) }
-func PrepareMermaidSVG(raw string, theme map[string]string) (string, error) {
-	return prepareMermaidSVG(raw, theme)
-}
-func ResolveMermaidVars(svg string, theme map[string]string, post ...func(string) string) (string, error) {
-	return resolveMermaidVars(svg, theme, post...)
-}
-func ResolveMermaidColorMix(value string) string { return resolveMermaidColorMix(value) }
-func PromoteMermaidRectRadii(svg string) string  { return promoteMermaidRectRadii(svg) }
 
 func (k mermaidThemeKey) PeleVars() map[string]string {
 	uiFont := strings.TrimSpace(k.uiFont)

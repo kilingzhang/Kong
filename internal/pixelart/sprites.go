@@ -166,49 +166,6 @@ func RenderOrbitSpinner(c *ui.Context, size float32, dark bool, p Palette, disab
 	return el
 }
 
-func RenderTurnGlint(c *ui.Context, size float32, prog float32, dark bool, p Palette) ui.Element {
-	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
-	el := ui.Box(c).Size(size, size).Shrink(0)
-	el.Draw(func(pt *ui.Painter, r ui.Rect) {
-		cell := r.W / 5
-		px := max(float32(1.4), cell*0.86)
-		off := (cell - px) * 0.5
-		env := float32(math.Sin(float64(clamp01(prog)) * math.Pi))
-		fillCell := func(gx, gy int, col ui.Color) {
-			pt.Fill(ui.Rect{
-				X: r.X + float32(gx)*cell + off,
-				Y: r.Y + float32(gy)*cell + off,
-				W: px,
-				H: px,
-			}, col, 0)
-		}
-		cosmos.DrawGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.72, tertiary.Mix(primary, 0.35), mapBoolFloat(dark, 0.36, 0.24)*env)
-		fillCell(2, 2, tertiary.Alpha(max(0.35, env)))
-		if env > 0.2 {
-			ray := primary.Alpha(0.9 * env)
-			fillCell(2, 1, ray)
-			fillCell(2, 3, ray)
-			fillCell(1, 2, ray)
-			fillCell(3, 2, ray)
-		}
-		if env > 0.55 {
-			tip := secondary.Alpha(0.75 * env)
-			fillCell(2, 0, tip)
-			fillCell(2, 4, tip)
-			fillCell(0, 2, tip)
-			fillCell(4, 2, tip)
-		}
-		if env > 0.62 {
-			diag := tertiary.Alpha(0.58 * env)
-			fillCell(0, 0, diag)
-			fillCell(4, 0, diag)
-			fillCell(0, 4, diag)
-			fillCell(4, 4, diag)
-		}
-	})
-	return el
-}
-
 func RenderPlanetBadge(c *ui.Context, size float32, p Palette) ui.Element {
 	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
 	grid := [9]string{
@@ -681,33 +638,4 @@ func DrawTrayBackgroundAndHeader(pt *ui.Painter, cardRect ui.Rect, trayBg ui.Col
 			}
 		})
 	})
-}
-
-func DrawTrayStarMotes(pt *ui.Painter, r ui.Rect, dark bool, p Palette) {
-	if r.W < 190 || r.H < 14 {
-		return
-	}
-	primary, secondary, tertiary := p.Primary, p.Secondary, p.Tertiary
-	type mote struct {
-		dx, dy, sz, aLight, aDark float32
-		col                       ui.Color
-	}
-	motes := [4]mote{
-		{136, 6, 2, 0.34, 0.46, primary},
-		{112, 13, 1.5, 0.28, 0.36, tertiary},
-		{88, 5, 2, 0.38, 0.50, secondary},
-		{68, 12, 1.5, 0.26, 0.34, primary},
-	}
-	for _, m := range motes {
-		if m.dx >= r.W*0.45 {
-			continue
-		}
-		x := r.X + r.W - m.dx
-		y := r.Y + min(r.H-m.sz-1, max(float32(2), m.dy))
-		alpha := m.aLight
-		if dark {
-			alpha = m.aDark
-		}
-		pt.Fill(ui.Rect{X: x, Y: y, W: m.sz, H: m.sz}, m.col.Alpha(alpha), 0)
-	}
 }

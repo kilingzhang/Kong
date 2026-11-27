@@ -26,8 +26,8 @@ func testPixelPalette() Palette {
 
 func TestSessionLoaderLibraryRegistryAndDeterministicSelection(t *testing.T) {
 	loaders := SessionLoaders()
-	if len(loaders) < 3 {
-		t.Fatalf("expected at least 3 session loaders (orbit + 2 matrix), got %d", len(loaders))
+	if len(loaders) != 11 {
+		t.Fatalf("expected 11 session loaders (orbit + 10 matrix), got %d", len(loaders))
 	}
 	seen := make(map[LoaderKind]bool)
 	seenNames := make(map[string]bool)
@@ -42,7 +42,20 @@ func TestSessionLoaderLibraryRegistryAndDeterministicSelection(t *testing.T) {
 		}
 		seenNames[name] = true
 	}
-	for _, want := range []LoaderKind{LoaderOrbit, LoaderMatrixRipple, LoaderMatrixSynapse} {
+	wantAll := []LoaderKind{
+		LoaderOrbit,
+		LoaderMatrixRipple,
+		LoaderMatrixSynapse,
+		LoaderMatrixEmbers,
+		LoaderMatrixDiamond,
+		LoaderMatrixBreath,
+		LoaderMatrixArcs,
+		LoaderMatrixPerimeter,
+		LoaderMatrixArrow,
+		LoaderMatrixFigure8,
+		LoaderMatrixGlider,
+	}
+	for _, want := range wantAll {
 		if !seen[want] {
 			t.Fatalf("expected %v in SessionLoaders()", want)
 		}
@@ -63,15 +76,15 @@ func TestSessionLoaderLibraryRegistryAndDeterministicSelection(t *testing.T) {
 		}
 	}
 
-	// Distinct session IDs distribute across every loader in the library.
+	// Distinct session IDs distribute uniformly across every loader in the library.
 	counts := make(map[LoaderKind]int, len(loaders))
-	const totalSessions = 300
+	totalSessions := len(loaders) * 100
 	for i := 0; i < totalSessions; i++ {
 		kind := SessionLoaderForID(fmt.Sprintf("sess-%04d", i))
 		counts[kind]++
 	}
 	for _, kind := range loaders {
-		// Expect roughly 100 each out of 300; allow generous chi-square headroom.
+		// Expect roughly 100 each out of len(loaders)*100; allow generous chi-square headroom.
 		if counts[kind] < 60 || counts[kind] > 140 {
 			t.Fatalf("skewed distribution for %v: got %d/%d (all=%v)", kind, counts[kind], totalSessions, counts)
 		}
@@ -170,6 +183,106 @@ func TestLoadersAnimateAndRespectDisableMotion(t *testing.T) {
 				t.Fatalf("%v must stay frozen when disableMotion=true", kind)
 			}
 		})
+	}
+}
+
+func TestNewMatrixLoadersGeometryAndDynamics(t *testing.T) {
+	// Diamond pulse ignites at center, expands to diamond ring, and rests calmly.
+	dStart, _, _, _ := matrixDiamondLevels(90)
+	if dStart[3][3] < 0.85 {
+		t.Fatalf("diamond should ignite at center (3,3), got %.3f", dStart[3][3])
+	}
+	dMid, _, _, _ := matrixDiamondLevels(620)
+	if dMid[1][3] <= dMid[3][3] || dMid[2][2] <= dMid[3][3] {
+		t.Fatalf("diamond mid-wave should light radius-2 diamond brighter than center: top=%.3f diag=%.3f center=%.3f",
+			dMid[1][3], dMid[2][2], dMid[3][3])
+	}
+	dRest, _, _, _ := matrixDiamondLevels(1680)
+	if dRest[3][3] != 0 || dRest[0][0] != 0 {
+		t.Fatalf("diamond should rest cleanly during pause, got center=%.3f corner=%.3f", dRest[3][3], dRest[0][0])
+	}
+
+	// Breath expands from center core to full outer ring and contracts back.
+	bCore, _, _, _ := matrixBreathLevels(0)
+	if bCore[3][3] <= bCore[0][3] {
+		t.Fatalf("breath at t=0 should focus at center (%.3f) over outer edge (%.3f)", bCore[3][3], bCore[0][3])
+	}
+	bRing, _, _, _ := matrixBreathLevels(1100)
+	if bRing[0][3] <= bRing[3][3] {
+		t.Fatalf("breath at peak should light outer ring (%.3f) over center (%.3f)", bRing[0][3], bRing[3][3])
+	}
+
+	// Twin arcs alternate top arch, side brackets + center pivot, and bottom arch.
+	aTop, _, _, _ := matrixArcsLevels(0)
+	if aTop[1][3] <= aTop[5][3] {
+		t.Fatalf("arcs at t=0 should form top arch (%.3f) over bottom (%.3f)", aTop[1][3], aTop[5][3])
+	}
+	aSide, _, _, _ := matrixArcsLevels(375)
+	if aSide[3][1] <= aSide[1][3] || aSide[3][5] <= aSide[5][3] || aSide[3][3] < 0.8 {
+		t.Fatalf("arcs at quarter-cycle should light left/right brackets + pivot: L=%.3f R=%.3f C=%.3f T=%.3f",
+			aSide[3][1], aSide[3][5], aSide[3][3], aSide[1][3])
+	}
+	aBot, _, _, _ := matrixArcsLevels(750)
+	if aBot[5][3] <= aBot[1][3] {
+		t.Fatalf("arcs at half-cycle should form bottom arch (%.3f) over top (%.3f)", aBot[5][3], aBot[1][3])
+	}
+
+	// Perimeter loop is a closed 24-cell orthogonal border path.
+	for i, pt := range perimeterLoop7x7 {
+		if pt[0] != 0 && pt[0] != 6 && pt[1] != 0 && pt[1] != 6 {
+			t.Fatalf("perimeter step %d not on outer border: %v", i, pt)
+		}
+		next := perimeterLoop7x7[(i+1)%len(perimeterLoop7x7)]
+		dx := next[0] - pt[0]
+		if dx < 0 {
+			dx = -dx
+		}
+		dy := next[1] - pt[1]
+		if dy < 0 {
+			dy = -dy
+		}
+		if dx+dy != 1 {
+			t.Fatalf("perimeter step %d->%d not orthogonal: %v -> %v", i, (i+1)%len(perimeterLoop7x7), pt, next)
+		}
+	}
+
+	// Arrow sweeps shaft then lights arrowhead wings while keeping non-arrow corners off.
+	arrStart, _, _, _ := matrixArrowLevels(220)
+	if arrStart[3][0] <= arrStart[3][6] {
+		t.Fatalf("arrow early pulse should light left shaft (%.3f) before right tip (%.3f)", arrStart[3][0], arrStart[3][6])
+	}
+	arrHead, _, _, _ := matrixArrowLevels(960)
+	if arrHead[1][4] < 0.5 || arrHead[5][4] < 0.5 || arrHead[3][6] < 0.8 {
+		t.Fatalf("arrow head should light vertical barb and tip: topBarb=%.3f botBarb=%.3f tip=%.3f",
+			arrHead[1][4], arrHead[5][4], arrHead[3][6])
+	}
+	if arrHead[0][0] != 0 || arrHead[6][6] != 0 {
+		t.Fatalf("arrow corners outside mask must stay unlit: (0,0)=%.3f (6,6)=%.3f", arrHead[0][0], arrHead[6][6])
+	}
+
+	// Glider preserves exact 5 live cells per generation and translates (+1,+1) every 4 generations.
+	for g := 0; g < 28; g++ {
+		m := gliderMaskAtGen(g)
+		count := 0
+		for r := 0; r < 7; r++ {
+			for c := 0; c < 7; c++ {
+				if m[r][c] {
+					count++
+				}
+			}
+		}
+		if count != 5 {
+			t.Fatalf("glider generation %d live cells = %d, want 5", g, count)
+		}
+	}
+	m0 := gliderMaskAtGen(0)
+	m4 := gliderMaskAtGen(4)
+	for r := 0; r < 7; r++ {
+		for c := 0; c < 7; c++ {
+			if m0[r][c] != m4[(r+1)%7][(c+1)%7] {
+				t.Fatalf("glider generation 4 did not translate (+1,+1) at (%d,%d)", c, r)
+			}
+		}
 	}
 }
 

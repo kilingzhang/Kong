@@ -288,7 +288,7 @@ final class HostService: Service, @unchecked Sendable {
             let ws = workspace
             Task.detached(priority: .utility) {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if vd.restoreDriftedOtherDisplays(from: beforeOthers) {
+                if await vd.restoreDriftedOtherDisplays(from: beforeOthers) {
                     try? await Task.sleep(nanoseconds: 800_000_000)
                 }
                 let afterOthers = vd.snapshotOtherDisplays()
@@ -314,13 +314,13 @@ final class HostService: Service, @unchecked Sendable {
         if vdID != 0 {
             workspace.clearStrandedWindows(on: vdID)
         }
-        virtualDisplay.destroy()
+        await virtualDisplay.destroy()
         if vdID != 0 && (!beforeOthers.isEmpty || !beforeWindows.isEmpty) {
             let vd = virtualDisplay
             let ws = workspace
             Task.detached(priority: .utility) {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if vd.restoreDriftedOtherDisplays(from: beforeOthers) {
+                if await vd.restoreDriftedOtherDisplays(from: beforeOthers) {
                     try? await Task.sleep(nanoseconds: 800_000_000)
                 }
                 let afterOthers = vd.snapshotOtherDisplays()
@@ -404,7 +404,7 @@ final class HostService: Service, @unchecked Sendable {
         }
         captures.close()
         input.close()
-        virtualDisplay.destroy()
+        virtualDisplay.destroySync()
         let toRestore = displayModeLock.withLock { () -> [(CGDirectDisplayID, CGDisplayMode)] in
             let items = Array(savedDisplayModes)
             savedDisplayModes.removeAll()
@@ -533,8 +533,17 @@ private final class CursorClassifier {
     private let known: [Data: String]
     private var cursorIDMap: [ObjectIdentifier: String] = [:]
     private var imageIDMap: [ObjectIdentifier: String] = [:]
+    private let currentSeedFn: (@convention(c) () -> Int32)?
+    private var lastSeed: Int32 = 0
+    private var hasLastSeed = false
+    private var lastShape: String = "default"
 
     private init() {
+        var seedFn: (@convention(c) () -> Int32)?
+        if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGSCurrentCursorSeed") {
+            seedFn = unsafeBitCast(sym, to: (@convention(c) () -> Int32).self)
+        }
+        currentSeedFn = seedFn
         var map: [Data: String] = [:]
         var cMap: [ObjectIdentifier: String] = [:]
         var iMap: [ObjectIdentifier: String] = [:]
@@ -567,6 +576,21 @@ private final class CursorClassifier {
     }
 
     func currentShape() -> String {
+        if let seedFn = currentSeedFn {
+            let seed = seedFn()
+            if hasLastSeed && seed == lastSeed {
+                return lastShape
+            }
+            let resolved = resolveShape()
+            lastSeed = seed
+            hasLastSeed = true
+            lastShape = resolved
+            return resolved
+        }
+        return resolveShape()
+    }
+
+    private func resolveShape() -> String {
         guard let cur = NSCursor.currentSystem else {
             return "default"
         }

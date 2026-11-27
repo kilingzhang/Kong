@@ -38,7 +38,9 @@ type encodeOutput struct {
 
 type subscriber struct {
 	id            string
-	frames        chan kongd.RemoteHostFrame
+	video         chan kongd.RemoteHostFrame
+	audio         chan kongd.RemoteHostFrame
+	done          chan struct{}
 	needsKeyframe bool
 }
 
@@ -53,6 +55,7 @@ func New() (kongd.RemoteHostBackend, error) {
 }
 
 func newBackend(service remotehost.Service) *backend {
+	setActiveSecurityService(service)
 	return &backend{service: service, outputs: make(map[remotehost.CaptureOptions]*encodeOutput)}
 }
 
@@ -90,30 +93,76 @@ func (b *backend) Capture(ctx context.Context, encoderID string, opts kongd.Remo
 		if ctx.Err() != nil {
 			return
 		}
-		sub := &subscriber{id: encoderID, frames: make(chan kongd.RemoteHostFrame, 32), needsKeyframe: true}
+		sub := &subscriber{
+			id:            encoderID,
+			video:         make(chan kongd.RemoteHostFrame, 6),
+			audio:         make(chan kongd.RemoteHostFrame, 8),
+			done:          make(chan struct{}),
+			needsKeyframe: true,
+		}
 		out, err := b.subscribe(options, sub)
 		if err != nil {
 			yield(kongd.RemoteHostFrame{}, err)
 			return
 		}
 		defer b.unsubscribe(options, out, sub)
+		drainRemaining := func() bool {
+			for {
+				select {
+				case frame := <-sub.video:
+					if !yield(frame, nil) {
+						return false
+					}
+					continue
+				default:
+				}
+				select {
+				case frame := <-sub.audio:
+					if !yield(frame, nil) {
+						return false
+					}
+					continue
+				default:
+					return true
+				}
+			}
+		}
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case frame, ok := <-sub.frames:
+			case frame := <-sub.video:
 				if ctx.Err() != nil {
-					return
-				}
-				if !ok {
-					if out.terminal != nil {
-						yield(kongd.RemoteHostFrame{}, out.terminal)
-					}
 					return
 				}
 				if !yield(frame, nil) {
 					return
 				}
+				continue
+			default:
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case frame := <-sub.video:
+				if ctx.Err() != nil || !yield(frame, nil) {
+					return
+				}
+			case frame := <-sub.audio:
+				if ctx.Err() != nil || !yield(frame, nil) {
+					return
+				}
+			case <-sub.done:
+				if ctx.Err() != nil {
+					return
+				}
+				if !drainRemaining() {
+					return
+				}
+				if out.terminal != nil {
+					yield(kongd.RemoteHostFrame{}, out.terminal)
+				}
+				return
 			}
 		}
 	}
@@ -198,20 +247,23 @@ func (b *backend) runOutput(ctx context.Context, opts remotehost.CaptureOptions,
 	}
 	out.terminal = terminal
 	for sub := range out.subscribers {
-		close(sub.frames)
+		close(sub.done)
 	}
 }
 
 func (s *subscriber) offer(frame kongd.RemoteHostFrame) (needIDR bool) {
 	if frame.Codec.IsAudio() {
-		// Reserve half of the subscriber buffer strictly for video so audio bursts
-		// can never evict or drop video frames.
-		if len(s.frames) >= cap(s.frames)/2 {
-			return false
-		}
 		select {
-		case s.frames <- frame:
+		case s.audio <- frame:
 		default:
+			select {
+			case <-s.audio:
+			default:
+			}
+			select {
+			case s.audio <- frame:
+			default:
+			}
 		}
 		return false
 	}
@@ -220,19 +272,38 @@ func (s *subscriber) offer(frame kongd.RemoteHostFrame) (needIDR bool) {
 			return false
 		}
 		select {
-		case s.frames <- frame:
+		case s.video <- frame:
 			s.needsKeyframe = false
 			return false
 		default:
+			if frame.Keyframe {
+				for {
+					select {
+					case <-s.video:
+					default:
+						goto pushKF
+					}
+				}
+			pushKF:
+				select {
+				case s.video <- frame:
+					s.needsKeyframe = false
+					return false
+				default:
+				}
+			}
 			s.needsKeyframe = true
 			return true
 		}
 	}
 	select {
-	case <-s.frames:
+	case <-s.video:
 	default:
 	}
-	s.frames <- frame
+	select {
+	case s.video <- frame:
+	default:
+	}
 	return false
 }
 
@@ -410,6 +481,7 @@ func (b *backend) Close() error {
 		b.outputs = nil
 		b.mu.Unlock()
 		b.workers.Wait()
+		clearActiveSecurityService(b.service)
 		b.closeErr = backendError(b.service.Close())
 	})
 	return b.closeErr

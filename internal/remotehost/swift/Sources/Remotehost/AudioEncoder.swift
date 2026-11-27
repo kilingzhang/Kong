@@ -9,14 +9,29 @@ final class AudioEncoder: @unchecked Sendable {
     private static let channels: UInt32 = 2
     private static let framesPerPacket: Int = 1024
     private static let bytesPerFrame: Int = Int(channels) * MemoryLayout<Float32>.size
+    private static let packetBytes: Int = framesPerPacket * bytesPerFrame
+    private static let silencePeakThreshold: Float32 = 1e-4
+
+    private final class Feeder {
+        var ptr: UnsafeMutableRawPointer?
+        var len: Int = 0
+        var consumed = false
+    }
 
     private var converter: AudioConverterRef?
     private var pcmRing = Data()
-    private var ringStartPTSMicros: Int64 = 0
+    private var ringBasePTSMicros: Int64 = 0
+    private var emittedPacketsSinceBase: Int64 = 0
     private var hasPTS = false
+    private var scratchPCM: [Float32] = []
+    private let pcmInScratch: UnsafeMutableRawPointer
+    private let feeder = Feeder()
+    private var outBytes = [UInt8](repeating: 0, count: 4096)
+    private var silentPacketHangover = 0
     private let lock = NSLock()
 
     init() {
+        self.pcmInScratch = UnsafeMutableRawPointer.allocate(byteCount: Self.packetBytes, alignment: 16)
         var inDesc = AudioStreamBasicDescription(
             mSampleRate: Self.sampleRate,
             mFormatID: kAudioFormatLinearPCM,
@@ -54,6 +69,7 @@ final class AudioEncoder: @unchecked Sendable {
         if let converter {
             AudioConverterDispose(converter)
         }
+        pcmInScratch.deallocate()
     }
 
     func encode(_ sample: CMSampleBuffer) -> [Frame] {
@@ -104,7 +120,8 @@ final class AudioEncoder: @unchecked Sendable {
                 ? CMTimeConvertScale(pts, timescale: 1_000_000, method: .default).value
                 : 0
             if !hasPTS {
-                ringStartPTSMicros = ptsMicros
+                ringBasePTSMicros = ptsMicros
+                emittedPacketsSinceBase = 0
                 hasPTS = true
             }
 
@@ -113,7 +130,10 @@ final class AudioEncoder: @unchecked Sendable {
             let isNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
             guard isFloat, asbd.mBitsPerChannel == 32 else { return [] }
 
-            var interleaved = [Float32](repeating: 0, count: numSamples * 2)
+            let neededFloats = numSamples * 2
+            if scratchPCM.count < neededFloats {
+                scratchPCM = [Float32](repeating: 0, count: neededFloats)
+            }
             if isNonInterleaved {
                 let leftBuf = buffers[0]
                 let rightBuf = buffers.count > 1 ? buffers[1] : buffers[0]
@@ -123,8 +143,8 @@ final class AudioEncoder: @unchecked Sendable {
                 let rCount = min(numSamples, Int(rightBuf.mDataByteSize) / 4)
                 let count = min(lCount, rCount)
                 for i in 0..<count {
-                    interleaved[i * 2] = lPtr[i]
-                    interleaved[i * 2 + 1] = rPtr[i]
+                    scratchPCM[i * 2] = lPtr[i]
+                    scratchPCM[i * 2 + 1] = rPtr[i]
                 }
             } else {
                 let buf = buffers[0]
@@ -132,60 +152,76 @@ final class AudioEncoder: @unchecked Sendable {
                 let ch = max(1, Int(asbd.mChannelsPerFrame))
                 let avail = min(numSamples, Int(buf.mDataByteSize) / (4 * ch))
                 for i in 0..<avail {
-                    interleaved[i * 2] = ptr[i * ch]
-                    interleaved[i * 2 + 1] = ch > 1 ? ptr[i * ch + 1] : ptr[i * ch]
+                    scratchPCM[i * 2] = ptr[i * ch]
+                    scratchPCM[i * 2 + 1] = ch > 1 ? ptr[i * ch + 1] : ptr[i * ch]
                 }
             }
 
-            interleaved.withUnsafeBytes { raw in
+            scratchPCM.prefix(neededFloats).withUnsafeBytes { raw in
                 pcmRing.append(contentsOf: raw)
             }
 
-            let packetBytes = Self.framesPerPacket * Self.bytesPerFrame
+            let packetBytes = Self.packetBytes
             // Cap ring backlog at ~150ms to prevent latency drift.
             if pcmRing.count > packetBytes * 8 {
                 let dropBytes = pcmRing.count - packetBytes * 2
                 pcmRing.removeFirst(dropBytes)
-                ringStartPTSMicros = ptsMicros
+                ringBasePTSMicros = ptsMicros
+                emittedPacketsSinceBase = 0
             }
 
             var outFrames: [Frame] = []
             while pcmRing.count >= packetBytes {
                 let chunk = pcmRing.prefix(packetBytes)
+                let dst = pcmInScratch.assumingMemoryBound(to: UInt8.self)
+                chunk.copyBytes(to: dst, count: packetBytes)
                 pcmRing.removeFirst(packetBytes)
-                if let aac = convertChunk(converter: converter, pcm: chunk) {
+                if pcmRing.isEmpty {
+                    pcmRing.removeAll(keepingCapacity: true)
+                }
+
+                let packetPTS = ringBasePTSMicros + (emittedPacketsSinceBase * Int64(Self.framesPerPacket) * 1_000_000) / Int64(Self.sampleRate)
+                emittedPacketsSinceBase += 1
+
+                let samplesPtr = pcmInScratch.assumingMemoryBound(to: Float32.self)
+                let floatCount = Self.framesPerPacket * Int(Self.channels)
+                var hasSignal = false
+                for idx in 0..<floatCount {
+                    if abs(samplesPtr[idx]) >= Self.silencePeakThreshold {
+                        hasSignal = true
+                        break
+                    }
+                }
+                if hasSignal {
+                    silentPacketHangover = 3
+                } else if silentPacketHangover > 0 {
+                    silentPacketHangover -= 1
+                } else {
+                    continue
+                }
+
+                if let aac = convertPreparedChunk(converter: converter, len: packetBytes) {
                     outFrames.append(Frame(
                         data: aac,
                         codec: .codecAAC,
                         keyframe: true,
                         width: Int(Self.sampleRate),
                         height: Int(Self.channels),
-                        ptsMicros: ringStartPTSMicros,
+                        ptsMicros: packetPTS,
                         avcc: Data()
                     ))
                 }
-                ringStartPTSMicros += Int64(Double(Self.framesPerPacket) / Self.sampleRate * 1_000_000)
             }
             return outFrames
         }
     }
 
-    private func convertChunk(converter: AudioConverterRef, pcm: Data) -> Data? {
-        final class Feeder {
-            let ptr: UnsafeMutableRawPointer
-            let len: Int
-            var consumed = false
-            init(_ data: Data) {
-                self.len = data.count
-                self.ptr = UnsafeMutableRawPointer.allocate(byteCount: max(1, data.count), alignment: 16)
-                data.copyBytes(to: ptr.assumingMemoryBound(to: UInt8.self), count: data.count)
-            }
-            deinit { ptr.deallocate() }
-        }
-        let feeder = Feeder(pcm)
+    private func convertPreparedChunk(converter: AudioConverterRef, len: Int) -> Data? {
+        feeder.ptr = pcmInScratch
+        feeder.len = len
+        feeder.consumed = false
         let refcon = Unmanaged.passUnretained(feeder).toOpaque()
 
-        var outBytes = [UInt8](repeating: 0, count: 4096)
         var outPacketCount: UInt32 = 1
         var packetDesc = AudioStreamPacketDescription()
 
@@ -206,7 +242,7 @@ final class AudioEncoder: @unchecked Sendable {
                         return -1
                     }
                     let f = Unmanaged<Feeder>.fromOpaque(inUserData).takeUnretainedValue()
-                    if f.consumed {
+                    if f.consumed || f.ptr == nil {
                         ioNumberDataPackets.pointee = 0
                         return noErr
                     }

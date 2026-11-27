@@ -58,6 +58,8 @@ type InputAction struct {
 
 // InteractionState configures how the native RemoteSurface handles mouse,
 // touch, keyboard, IME, zoom, pointer lock, and cursor sync.
+//
+//archlint:allow ARCH-STATE cross-platform remote view interaction descriptor
 type InteractionState struct {
 	Controlling       bool
 	ObserveOnly       bool

@@ -147,19 +147,34 @@ final class VideoDecoder {
 
     private func makeSample(_ data: Data, ptsMicros: Int64) throws -> CMSampleBuffer {
         var block: CMBlockBuffer?
-        let status = CMBlockBufferCreateWithMemoryBlock(
-            allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: data.count,
-            blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
-            offsetToData: 0, dataLength: data.count, flags: 0, blockBufferOut: &block
+        let nsData = data as NSData
+        let retained = Unmanaged.passRetained(nsData).toOpaque()
+        var blockSource = CMBlockBufferCustomBlockSource(
+            version: UInt32(kCMBlockBufferCustomBlockSourceVersion),
+            AllocateBlock: nil,
+            FreeBlock: { refcon, _, _ in
+                if let refcon {
+                    Unmanaged<NSData>.fromOpaque(refcon).release()
+                }
+            },
+            refCon: retained
         )
-        guard status == noErr, let block else { throw RemoteviewError.keyframeRequired }
-        let copied = data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
-            guard let base = bytes.baseAddress else { return kCMBlockBufferBadLengthParameterErr }
-            return CMBlockBufferReplaceDataBytes(
-                with: base, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes.count
-            )
+        let status = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
+            memoryBlock: UnsafeMutableRawPointer(mutating: nsData.bytes),
+            blockLength: data.count,
+            blockAllocator: nil,
+            customBlockSource: &blockSource,
+            offsetToData: 0,
+            dataLength: data.count,
+            flags: 0,
+            blockBufferOut: &block
+        )
+        if status != noErr {
+            Unmanaged<NSData>.fromOpaque(retained).release()
+            throw RemoteviewError.keyframeRequired
         }
-        guard copied == noErr else { throw RemoteviewError.keyframeRequired }
+        guard let block else { throw RemoteviewError.keyframeRequired }
 
         var timing = CMSampleTimingInfo(
             duration: .invalid, presentationTimeStamp: CMTime(value: ptsMicros, timescale: 1_000_000),

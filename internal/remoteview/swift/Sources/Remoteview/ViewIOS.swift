@@ -90,12 +90,10 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     private var hasFrameSize = false
 
     // Viewport, zoom/pan, and smart keyboard auto-lift state
-    private var zoom: CGFloat = 1.0
-    private var viewportCenter = CGPoint(x: 0.5, y: 0.5)
-    private var scaleActual = false
+    private var viewport = RemoteViewportState()
+    private var zoom: CGFloat { viewport.zoom }
     private var keyboardLift: CGFloat = 0
     private var lastKeyboardTop: CGFloat = 0
-    private var lastReportedViewport: (zoom: CGFloat, actual: Bool, left: CGFloat, top: CGFloat, w: CGFloat, h: CGFloat)?
 
     // Interaction configuration pushed from Go
     private var interaction = InteractionState(
@@ -287,10 +285,8 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         if hasFrameSize && next == remoteSize { return }
         remoteSize = next
         hasFrameSize = true
-        if scaleActual {
-            zoom = actualSizeZoom
-        }
-        clampCenter()
+        viewport.syncActualZoomIfNeeded(viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
+        viewport.clampCenter(viewSize: bounds.size, remoteSize: remoteSize)
         liftAboveKeyboard()
         layoutDisplay()
         syncFastDisplayState()
@@ -327,52 +323,21 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     }
 
     func setScaleMode(actualSize: Bool) {
-        scaleActual = actualSize
-        if actualSize {
-            zoom = actualSizeZoom
-        } else {
-            zoom = 1.0
-            viewportCenter = CGPoint(x: 0.5, y: 0.5)
-        }
-        clampCenter()
+        viewport.setScaleMode(actualSize: actualSize, viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
         liftAboveKeyboard()
         layoutDisplay()
         reportViewportIfChanged(force: true)
     }
 
     func stepZoom(factor: Double) {
-        if factor <= 0 {
-            setScaleMode(actualSize: false)
-            return
-        }
-        let targetZoom = max(1.0, min(maximumZoom, zoom * CGFloat(factor)))
-        scaleActual = abs(targetZoom - actualSizeZoom) < 0.02 && targetZoom > 1.01
-        if targetZoom <= 1.01 {
-            zoom = 1.0
-            viewportCenter = CGPoint(x: 0.5, y: 0.5)
-            scaleActual = false
-        } else {
-            zoom = targetZoom
-            clampCenter()
-        }
+        _ = viewport.stepZoom(factor: factor, viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
         liftAboveKeyboard()
         layoutDisplay()
         reportViewportIfChanged(force: true)
     }
 
     func setViewport(zoom newZoom: Double, panX: Double, panY: Double) {
-        let clamped = CGFloat(min(max(newZoom.isFinite ? newZoom : 1, 1), Double(maximumZoom)))
-        zoom = clamped
-        if clamped <= 1.01 {
-            zoom = 1.0
-            viewportCenter = CGPoint(x: 0.5, y: 0.5)
-            scaleActual = false
-        } else {
-            let px = panX.isFinite ? CGFloat(panX) : 0
-            let py = panY.isFinite ? CGFloat(panY) : 0
-            viewportCenter = CGPoint(x: 0.5 - px / clamped, y: 0.5 - py / clamped)
-            clampCenter()
-        }
+        viewport.setViewport(zoom: newZoom, panX: panX, panY: panY, viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
         liftAboveKeyboard()
         layoutDisplay()
         syncFastDisplayState()
@@ -681,10 +646,8 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if scaleActual {
-            zoom = actualSizeZoom
-        }
-        clampCenter()
+        viewport.syncActualZoomIfNeeded(viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
+        viewport.clampCenter(viewSize: bounds.size, remoteSize: remoteSize)
         let kbTop = coveredKeyboardTop ?? 0
         if abs(kbTop - lastKeyboardTop) > 1 {
             lastKeyboardTop = kbTop
@@ -712,18 +675,15 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     }
 
     private var fitScale: CGFloat {
-        guard bounds.width > 0, bounds.height > 0, remoteSize.width > 0, remoteSize.height > 0 else { return 1 }
-        return min(bounds.width / remoteSize.width, bounds.height / remoteSize.height)
+        viewport.fitScale(viewSize: bounds.size, remoteSize: remoteSize)
     }
 
     private var actualSizeZoom: CGFloat {
-        let oneToOne = 1.0 / max(1.0, screenScale)
-        let fit = max(0.0001, fitScale)
-        return max(1.0, oneToOne / fit)
+        viewport.actualSizeZoom(viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
     }
 
     private var maximumZoom: CGFloat {
-        max(4.0, actualSizeZoom * 2.0)
+        viewport.maximumZoom(viewSize: bounds.size, remoteSize: remoteSize, screenScale: screenScale)
     }
 
     private var coveredKeyboardTop: CGFloat? {
@@ -749,67 +709,23 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     }
 
     private var unliftedImageRect: CGRect {
-        guard bounds.width > 0, bounds.height > 0, remoteSize.width > 0, remoteSize.height > 0 else {
-            return bounds
-        }
-        let scale = fitScale * zoom
-        let ss = max(1.0, screenScale)
-        let w = round(remoteSize.width * scale * ss) / ss
-        let h = round(remoteSize.height * scale * ss) / ss
-        let originX: CGFloat
-        let originY: CGFloat
-        if zoom <= 1.001 {
-            originX = round(((bounds.width - w) * 0.5) * ss) / ss
-            originY = round(((bounds.height - h) * 0.5) * ss) / ss
-        } else {
-            originX = round((bounds.midX - viewportCenter.x * w) * ss) / ss
-            originY = round((bounds.midY - viewportCenter.y * h) * ss) / ss
-        }
-        return CGRect(x: originX, y: originY, width: w, height: h)
+        viewport.imageRect(viewBounds: bounds, remoteSize: remoteSize, screenScale: screenScale, isBottomUpY: false)
     }
 
     private var imageRect: CGRect {
         unliftedImageRect.offsetBy(dx: 0, dy: -keyboardLift)
     }
 
-    private func clampCenter() {
-        guard zoom > 1.001, bounds.width > 0, bounds.height > 0 else {
-            viewportCenter = CGPoint(x: 0.5, y: 0.5)
-            return
-        }
-        let scale = fitScale * zoom
-        let w = remoteSize.width * scale
-        let h = remoteSize.height * scale
-        if w <= bounds.width {
-            viewportCenter.x = 0.5
-        } else {
-            let halfVis = (bounds.width * 0.5) / w
-            viewportCenter.x = min(max(viewportCenter.x, halfVis), 1.0 - halfVis)
-        }
-        if h <= bounds.height {
-            viewportCenter.y = 0.5
-        } else {
-            let halfVis = (bounds.height * 0.5) / h
-            viewportCenter.y = min(max(viewportCenter.y, halfVis), 1.0 - halfVis)
-        }
-    }
-
     private func setZoom(_ newZoom: CGFloat, keeping remotePoint: CGPoint, at viewPoint: CGPoint) {
-        let clamped = min(max(newZoom, 1.0), maximumZoom)
-        if clamped <= 1.01 {
-            zoom = 1.0
-            viewportCenter = CGPoint(x: 0.5, y: 0.5)
-            scaleActual = false
-        } else {
-            zoom = clamped
-            scaleActual = abs(clamped - actualSizeZoom) < 0.02
-            let scale = fitScale * zoom
-            let w = max(1, remoteSize.width * scale)
-            let h = max(1, remoteSize.height * scale)
-            viewportCenter.x = remotePoint.x - (viewPoint.x - bounds.midX) / w
-            viewportCenter.y = remotePoint.y - (viewPoint.y - bounds.midY) / h
-            clampCenter()
-        }
+        viewport.setZoom(
+            newZoom,
+            keeping: remotePoint,
+            at: viewPoint,
+            viewBounds: bounds,
+            remoteSize: remoteSize,
+            screenScale: screenScale,
+            isBottomUpY: false
+        )
         liftAboveKeyboard()
         layoutDisplay()
         syncFastDisplayState()
@@ -826,45 +742,14 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     }
 
     private func panViewport(by delta: CGPoint) {
-        guard zoom > 1.001 else { return }
-        let rect = imageRect
-        guard rect.width > 0, rect.height > 0 else { return }
-        viewportCenter.x -= delta.x / rect.width
-        viewportCenter.y -= delta.y / rect.height
-        clampCenter()
-        layoutDisplay()
+        if viewport.pan(by: CGSize(width: delta.x, height: delta.y), imageRect: imageRect, viewSize: bounds.size, remoteSize: remoteSize, isBottomUpY: false) {
+            layoutDisplay()
+        }
     }
 
     private func keepPointerVisible() {
         liftAboveKeyboard()
-        guard zoom > 1.001 else {
-            layoutDisplay()
-            return
-        }
-        let rect = imageRect
-        guard rect.width > 0, rect.height > 0 else { return }
-        let halfVisX = min(0.5, (bounds.width * 0.5) / rect.width)
-        let halfVisY = min(0.5, (bounds.height * 0.5) / rect.height)
-        let marginX = min(0.08, halfVisX * 0.25)
-        let marginY = min(0.08, halfVisY * 0.25)
-        var changed = false
-        if pointer.x < viewportCenter.x - halfVisX + marginX {
-            viewportCenter.x = pointer.x + halfVisX - marginX
-            changed = true
-        } else if pointer.x > viewportCenter.x + halfVisX - marginX {
-            viewportCenter.x = pointer.x - halfVisX + marginX
-            changed = true
-        }
-        if pointer.y < viewportCenter.y - halfVisY + marginY {
-            viewportCenter.y = pointer.y + halfVisY - marginY
-            changed = true
-        } else if pointer.y > viewportCenter.y + halfVisY - marginY {
-            viewportCenter.y = pointer.y - halfVisY + marginY
-            changed = true
-        }
-        if changed {
-            clampCenter()
-        }
+        _ = viewport.keepPointerVisible(pointer, imageRect: imageRect, viewSize: bounds.size, remoteSize: remoteSize)
         layoutDisplay()
     }
 
@@ -889,60 +774,32 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     }
 
     private func reportViewportIfChanged(force: Bool) {
-        let rect = imageRect
-        let letterLeft = max(0, rect.minX)
-        let letterTop = max(0, rect.minY)
-        if !force, let prev = lastReportedViewport,
-           abs(prev.zoom - zoom) < 0.005,
-           prev.actual == scaleActual,
-           abs(prev.left - letterLeft) < 0.5,
-           abs(prev.top - letterTop) < 0.5,
-           abs(prev.w - bounds.width) < 0.5,
-           abs(prev.h - bounds.height) < 0.5 {
+        guard let metrics = viewport.viewportMetricsIfChanged(
+            force: force,
+            imageRect: imageRect,
+            viewSize: bounds.size,
+            isBottomUpY: false
+        ) else {
             return
         }
-        lastReportedViewport = (zoom, scaleActual, letterLeft, letterTop, bounds.width, bounds.height)
-        emit(InputAction(
+        emit(InputAction.remoteEvent(
             kind: "viewport",
-            x: Double(pointer.x),
-            y: Double(pointer.y),
-            button: "",
-            clicks: 0,
-            deltaX: 0,
-            deltaY: 0,
-            key: "",
-            modifiers: [],
-            text: "",
-            hasKeyCode: false,
-            keyCode: 0,
-            precise: false,
-            scrollPhase: "",
-            zoom: Double(zoom),
-            scaleActual: scaleActual,
-            letterLeft: Double(letterLeft),
-            letterTop: Double(letterTop),
-            viewWidth: Double(bounds.width),
-            viewHeight: Double(bounds.height),
+            point: pointer,
+            viewport: viewport,
+            letterLeft: metrics.letterLeft,
+            letterTop: metrics.letterTop,
+            viewSize: bounds.size,
             active: isIPadPointerLocked,
             zoomMode: interaction.zoomMode
         ))
     }
 
     private func normalizedPoint(for viewPoint: CGPoint, clamped: Bool) -> CGPoint? {
-        let rect = imageRect
-        guard rect.width > 0, rect.height > 0 else { return nil }
-        if !clamped && !rect.contains(viewPoint) { return nil }
-        let nx = min(max((viewPoint.x - rect.minX) / rect.width, 0), 1)
-        let ny = min(max((viewPoint.y - rect.minY) / rect.height, 0), 1)
-        return CGPoint(x: nx, y: ny)
+        viewport.normalizedPoint(for: viewPoint, imageRect: imageRect, clamped: clamped, edgeMargin: 0, isBottomUpY: false)
     }
 
     private func viewPoint(for normalized: CGPoint) -> CGPoint {
-        let rect = imageRect
-        return CGPoint(
-            x: rect.minX + normalized.x * rect.width,
-            y: rect.minY + normalized.y * rect.height
-        )
+        viewport.viewPoint(for: normalized, imageRect: imageRect, isBottomUpY: false)
     }
 
     // MARK: - Smooth Exponential Scroll Momentum (Snug Scrolling.Momentum + CADisplayLink)
@@ -1625,13 +1482,14 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
             guard let self, !paths.isEmpty,
                   let data = try? JSONSerialization.data(withJSONObject: paths),
                   let jsonStr = String(data: data, encoding: .utf8) else { return }
-            self.emit(InputAction(
-                kind: "drop_files", x: Double(self.pointer.x), y: Double(self.pointer.y),
-                button: "", clicks: 0, deltaX: 0, deltaY: 0, key: "", modifiers: [],
-                text: jsonStr, hasKeyCode: false, keyCode: 0, precise: false, scrollPhase: "",
-                zoom: Double(self.zoom), scaleActual: self.scaleActual, letterLeft: 0, letterTop: 0,
-                viewWidth: Double(self.bounds.width), viewHeight: Double(self.bounds.height),
-                active: false, zoomMode: self.interaction.zoomMode
+            self.emit(InputAction.remoteEvent(
+                kind: "drop_files",
+                point: self.pointer,
+                text: jsonStr,
+                viewport: self.viewport,
+                viewSize: self.bounds.size,
+                active: false,
+                zoomMode: self.interaction.zoomMode
             ))
         }
     }
@@ -1646,81 +1504,42 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         if kind == "mouse_down" {
             keyProxy.resetBuffer()
         }
-        emit(InputAction(
+        emit(InputAction.remoteEvent(
             kind: kind,
-            x: Double(point.x),
-            y: Double(point.y),
+            point: point,
             button: button,
             clicks: clicks,
-            deltaX: 0,
-            deltaY: 0,
-            key: "",
-            modifiers: [],
-            text: "",
-            hasKeyCode: false,
-            keyCode: 0,
-            precise: false,
-            scrollPhase: "",
-            zoom: Double(zoom),
-            scaleActual: scaleActual,
-            letterLeft: 0,
-            letterTop: 0,
-            viewWidth: Double(bounds.width),
-            viewHeight: Double(bounds.height),
+            viewport: viewport,
+            viewSize: bounds.size,
             active: isIPadPointerLocked,
             zoomMode: interaction.zoomMode
         ))
     }
 
     private func emitScroll(point: CGPoint, dx: Double, dy: Double, precise: Bool, phase: String) {
-        emit(InputAction(
+        emit(InputAction.remoteEvent(
             kind: "scroll",
-            x: Double(point.x),
-            y: Double(point.y),
-            button: "",
-            clicks: 0,
+            point: point,
             deltaX: dx,
             deltaY: dy,
-            key: "",
-            modifiers: [],
-            text: "",
-            hasKeyCode: false,
-            keyCode: 0,
             precise: precise,
             scrollPhase: phase,
-            zoom: Double(zoom),
-            scaleActual: scaleActual,
-            letterLeft: 0,
-            letterTop: 0,
-            viewWidth: Double(bounds.width),
-            viewHeight: Double(bounds.height),
+            viewport: viewport,
+            viewSize: bounds.size,
             active: isIPadPointerLocked,
             zoomMode: interaction.zoomMode
         ))
     }
 
     private func emitKey(kind: String, keyCode: Int, modifiers: [String]) {
-        emit(InputAction(
+        emit(InputAction.remoteEvent(
             kind: kind,
-            x: Double(pointer.x),
-            y: Double(pointer.y),
-            button: "",
-            clicks: 0,
-            deltaX: 0,
-            deltaY: 0,
-            key: "",
+            point: pointer,
             modifiers: modifiers,
-            text: "",
             hasKeyCode: true,
             keyCode: keyCode,
-            precise: false,
-            scrollPhase: "",
-            zoom: Double(zoom),
-            scaleActual: scaleActual,
-            letterLeft: 0,
-            letterTop: 0,
-            viewWidth: Double(bounds.width),
-            viewHeight: Double(bounds.height),
+            viewport: viewport,
+            viewSize: bounds.size,
             active: isIPadPointerLocked,
             zoomMode: interaction.zoomMode
         ))
@@ -1728,54 +1547,23 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
 
     private func emitText(_ text: String) {
         guard !text.isEmpty else { return }
-        emit(InputAction(
+        emit(InputAction.remoteEvent(
             kind: "text",
-            x: Double(pointer.x),
-            y: Double(pointer.y),
-            button: "",
-            clicks: 0,
-            deltaX: 0,
-            deltaY: 0,
-            key: "",
-            modifiers: [],
+            point: pointer,
             text: text,
-            hasKeyCode: false,
-            keyCode: 0,
-            precise: false,
-            scrollPhase: "",
-            zoom: Double(zoom),
-            scaleActual: scaleActual,
-            letterLeft: 0,
-            letterTop: 0,
-            viewWidth: Double(bounds.width),
-            viewHeight: Double(bounds.height),
+            viewport: viewport,
+            viewSize: bounds.size,
             active: isIPadPointerLocked,
             zoomMode: interaction.zoomMode
         ))
     }
 
     private func emitState(kind: String, active: Bool) {
-        emit(InputAction(
+        emit(InputAction.remoteEvent(
             kind: kind,
-            x: Double(pointer.x),
-            y: Double(pointer.y),
-            button: "",
-            clicks: 0,
-            deltaX: 0,
-            deltaY: 0,
-            key: "",
-            modifiers: [],
-            text: "",
-            hasKeyCode: false,
-            keyCode: 0,
-            precise: false,
-            scrollPhase: "",
-            zoom: Double(zoom),
-            scaleActual: scaleActual,
-            letterLeft: 0,
-            letterTop: 0,
-            viewWidth: Double(bounds.width),
-            viewHeight: Double(bounds.height),
+            point: pointer,
+            viewport: viewport,
+            viewSize: bounds.size,
             active: active,
             zoomMode: interaction.zoomMode
         ))

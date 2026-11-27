@@ -48,14 +48,14 @@ func TestEncoderRefcounts(t *testing.T) {
 	t.Cleanup(func() { _ = b.Close() })
 	ctx := t.Context()
 	opts := remotehost.CaptureOptions{Mode: remotehost.CaptureLive, Codec: remotehost.CodecJPEG, Preset: "standard"}
-	sub1 := &subscriber{id: "viewer-a", frames: make(chan kongd.RemoteHostFrame, 1)}
-	sub2 := &subscriber{id: "viewer-b", frames: make(chan kongd.RemoteHostFrame, 1)}
+	sub1 := &subscriber{id: "viewer-a", video: make(chan kongd.RemoteHostFrame, 1), done: make(chan struct{})}
+	sub2 := &subscriber{id: "viewer-b", video: make(chan kongd.RemoteHostFrame, 1), done: make(chan struct{})}
 	out, err := b.subscribe(opts, sub1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := receive(t, fake.started)
-	if frame := receive(t, sub1.frames); string(frame.Data) != "frame" {
+	if frame := receive(t, sub1.video); string(frame.Data) != "frame" {
 		t.Fatalf("received %q", frame.Data)
 	}
 	same, err := b.subscribe(opts, sub2)
@@ -70,7 +70,7 @@ func TestEncoderRefcounts(t *testing.T) {
 	}
 	high := opts
 	high.Preset = "high"
-	sub3 := &subscriber{id: "viewer-c", frames: make(chan kongd.RemoteHostFrame, 1)}
+	sub3 := &subscriber{id: "viewer-c", video: make(chan kongd.RemoteHostFrame, 1), done: make(chan struct{})}
 	other, err := b.subscribe(high, sub3)
 	if err != nil || other == out {
 		t.Fatalf("distinct preset did not create an encoder: %v", err)
@@ -164,7 +164,7 @@ func TestVideoSubscriberOverflowRequestsKeyframe(t *testing.T) {
 
 	opts := remotehost.CaptureOptions{Mode: remotehost.CaptureLive, Codec: remotehost.CodecHEVC, Preset: "high"}
 	// 1-slot channel that we intentionally do not drain so the 2nd frame overflows.
-	sub := &subscriber{id: "slow-viewer", frames: make(chan kongd.RemoteHostFrame, 1), needsKeyframe: true}
+	sub := &subscriber{id: "slow-viewer", video: make(chan kongd.RemoteHostFrame, 1), done: make(chan struct{}), needsKeyframe: true}
 	out, err := b.subscribe(opts, sub)
 	if err != nil {
 		t.Fatal(err)

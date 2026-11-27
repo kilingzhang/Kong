@@ -5,8 +5,8 @@
       "files": {
         "darwin-universal": {
           "name": "Applecloud-darwin-universal.tar.gz",
-          "sha256": "5bf2683c87371d7888993cfcf155f2916dcc9ce82477596a4ceb014261caa465",
-          "sourceHash": "a7ab192eef8f4ad0c8899e2f10485b142745df6c2cd7ae3fa515875512b5b313"
+          "sha256": "c04fbdbc5ab93cca5ec28259e20776c1da5dff374de896e4b0578419247b9fc1",
+          "sourceHash": "4d9670a7a366f31bd09410cf82a7ae9ea7ec1ccb3461ff5b42122c1c03251dd7"
         }
       }
     }

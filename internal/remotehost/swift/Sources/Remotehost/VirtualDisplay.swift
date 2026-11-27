@@ -33,6 +33,8 @@ final class VirtualDisplayManager: @unchecked Sendable {
     private var registeredAspectKey: String = ""
     private var bornAt: TimeInterval = 0
     private var reconfigRegistered = false
+    private var lifecycleBusy = false
+    private var lifecycleWaiters: [CheckedContinuation<Void, Never>] = []
     var onReconfiguration: (@Sendable (CGDirectDisplayID) -> Void)?
 
     private static let minimumLifetime: TimeInterval = 2.0
@@ -127,7 +129,7 @@ final class VirtualDisplayManager: @unchecked Sendable {
 
     /// Snug `ScreenSet.settle`: restores any physical display whose mode macOS
     /// silently changed when our virtual display appeared or disappeared.
-    func restoreDriftedOtherDisplays(from before: [OtherDisplaySnapshot]) -> Bool {
+    func restoreDriftedOtherDisplays(from before: [OtherDisplaySnapshot]) async -> Bool {
         guard !before.isEmpty else { return false }
         let nowMap = Dictionary(
             snapshotOtherDisplays().map { ($0.id, $0) },
@@ -144,7 +146,7 @@ final class VirtualDisplayManager: @unchecked Sendable {
             if same { continue }
             guard CGDisplayIsAsleep(was.id) == 0 else { continue }
             let wantHiDPI = was.pixelWidth > was.width
-            if Self.runModeHelper(id: was.id, width: was.width, height: was.height, hidpi: wantHiDPI) {
+            if await Self.runModeHelper(id: was.id, width: was.width, height: was.height, hidpi: wantHiDPI) {
                 restoredAny = true
                 continue
             }
@@ -184,7 +186,43 @@ final class VirtualDisplayManager: @unchecked Sendable {
         return (landscapeMaxPixelsWide, landscapeMaxPixelsHigh, CGSize(width: 310, height: 194))
     }
 
+    private func withSerializedLifecycle<T>(_ body: () async throws -> T) async rethrows -> T {
+        await acquireLifecycle()
+        defer { releaseLifecycle() }
+        return try await body()
+    }
+
+    private func acquireLifecycle() async {
+        await withCheckedContinuation { cont in
+            lock.withLock {
+                if !lifecycleBusy {
+                    lifecycleBusy = true
+                    cont.resume()
+                } else {
+                    lifecycleWaiters.append(cont)
+                }
+            }
+        }
+    }
+
+    private func releaseLifecycle() {
+        let next: CheckedContinuation<Void, Never>? = lock.withLock {
+            if !lifecycleWaiters.isEmpty {
+                return lifecycleWaiters.removeFirst()
+            }
+            lifecycleBusy = false
+            return nil
+        }
+        next?.resume()
+    }
+
     func ensure(width rawWidth: Int, height rawHeight: Int, hidpi: Bool) async throws -> Display {
+        try await withSerializedLifecycle {
+            try await ensureUnlocked(width: rawWidth, height: rawHeight, hidpi: hidpi)
+        }
+    }
+
+    private func ensureUnlocked(width rawWidth: Int, height rawHeight: Int, hidpi: Bool) async throws -> Display {
         try checkDesktop()
         let portrait = rawHeight > rawWidth
         let boundsSpec = Self.maxPixelBounds(portrait: portrait)
@@ -215,7 +253,7 @@ final class VirtualDisplayManager: @unchecked Sendable {
             // Fast path: if the requested size is already in the active mode ladder
             // (same aspect ratio & orientation), switch via CGDisplaySetDisplayMode
             // without rewriting the descriptor's mode table.
-            if existing.3, Self.switchDisplayMode(id: existing.1, width: clampedW, height: clampedH, hidpi: hidpi) {
+            if existing.3, await Self.switchDisplayMode(id: existing.1, width: clampedW, height: clampedH, hidpi: hidpi) {
                 lock.withLock {
                     logicalWidth = clampedW
                     logicalHeight = clampedH
@@ -227,7 +265,7 @@ final class VirtualDisplayManager: @unchecked Sendable {
             guard let settings = makeSettings(sizes: ladder, hidpi: hidpi),
                   Self.applySettings(existingObj, settings: settings) else {
                 // Fall back to recreating cleanly if WindowServer rejected in-place resize.
-                destroy()
+                await destroyUnlocked()
                 targetID = try await createDisplayWithFallbackSerials(sizes: ladder, portrait: portrait, targetWidth: clampedW, targetHeight: clampedH, hidpi: hidpi, aspectKey: aspectKey)
                 return await waitAndDescribe(id: targetID, width: clampedW, height: clampedH, hidpi: hidpi)
             }
@@ -242,16 +280,22 @@ final class VirtualDisplayManager: @unchecked Sendable {
         } else {
             // Recreate when no display exists or orientation changed (portrait <-> landscape
             // requires matching maxPixelsWide/High & physical dimensions).
-            destroy()
+            await destroyUnlocked()
             let ladder = Self.steppedSizes(baseWidth: clampedW, baseHeight: clampedH, maxLogicalW: maxLogicalW, maxLogicalH: maxLogicalH, minH: minH)
             targetID = try await createDisplayWithFallbackSerials(sizes: ladder, portrait: portrait, targetWidth: clampedW, targetHeight: clampedH, hidpi: hidpi, aspectKey: aspectKey)
         }
         return await waitAndDescribe(id: targetID, width: clampedW, height: clampedH, hidpi: hidpi)
     }
 
-    func destroy() {
+    func destroy() async {
+        await withSerializedLifecycle {
+            await destroyUnlocked()
+        }
+    }
+
+    private func takeForDestroy() -> (AnyObject?, CGDirectDisplayID, TimeInterval) {
         unregisterReconfigCallback()
-        let old: (AnyObject?, CGDirectDisplayID, TimeInterval) = lock.withLock {
+        return lock.withLock {
             defer {
                 displayObj = nil
                 displayID = 0
@@ -262,9 +306,32 @@ final class VirtualDisplayManager: @unchecked Sendable {
             }
             return (displayObj, displayID, bornAt)
         }
+    }
+
+    private func destroyUnlocked() async {
+        let old = takeForDestroy()
         if old.1 != 0 {
-            // Snug ScreenSet.reconcile: honor minimum virtual display lifetime (2s)
-            // so rapid create+release cycles never wedge macOS WindowServer.
+            let age = ProcessInfo.processInfo.systemUptime - old.2
+            if old.2 > 0 && age >= 0 && age < Self.minimumLifetime {
+                let ns = UInt64((Self.minimumLifetime - age) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: ns)
+            }
+            Self.leaveCursorIfInside(old.1)
+        }
+        autoreleasepool {
+            _ = old.0 // Released outside lock so WindowServer teardown never deadlocks.
+        }
+        if old.1 != 0 {
+            let deadline = ProcessInfo.processInfo.systemUptime + Self.offlineTimeout
+            while CGDisplayIsOnline(old.1) != 0 && ProcessInfo.processInfo.systemUptime < deadline {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+    }
+
+    func destroySync() {
+        let old = takeForDestroy()
+        if old.1 != 0 {
             let age = ProcessInfo.processInfo.systemUptime - old.2
             if old.2 > 0 && age >= 0 && age < Self.minimumLifetime {
                 Thread.sleep(forTimeInterval: Self.minimumLifetime - age)
@@ -272,7 +339,7 @@ final class VirtualDisplayManager: @unchecked Sendable {
             Self.leaveCursorIfInside(old.1)
         }
         autoreleasepool {
-            _ = old.0 // Released outside lock so WindowServer teardown never deadlocks.
+            _ = old.0
         }
         if old.1 != 0 {
             let deadline = ProcessInfo.processInfo.systemUptime + Self.offlineTimeout
@@ -312,10 +379,10 @@ final class VirtualDisplayManager: @unchecked Sendable {
                     _ = await waitUntilModeListedAndSwitch(id: id, width: targetWidth, height: targetHeight, hidpi: hidpi)
                     return id
                 }
-                destroy()
+                await destroyUnlocked()
             } catch {
                 lastError = error
-                destroy()
+                await destroyUnlocked()
             }
         }
         throw lastError
@@ -448,13 +515,26 @@ final class VirtualDisplayManager: @unchecked Sendable {
            (current.pixelWidth > current.width) == hidpi {
             return true
         }
-        for _ in 0..<25 {
-            if Self.switchDisplayMode(id: id, width: width, height: height, hidpi: hidpi) {
-                return true
+        for attempt in 0..<25 {
+            if Self.hasListedMode(id: id, width: width, height: height, hidpi: hidpi, allowFallback: attempt == 24) {
+                if await Self.switchDisplayMode(id: id, width: width, height: height, hidpi: hidpi) {
+                    return true
+                }
             }
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
         return false
+    }
+
+    private static func hasListedMode(id: CGDirectDisplayID, width: Int, height: Int, hidpi: Bool, allowFallback: Bool) -> Bool {
+        let opts: CFDictionary = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue as Any] as CFDictionary
+        guard let list = CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode] else {
+            return false
+        }
+        if list.contains(where: { $0.width == width && $0.height == height && ($0.pixelWidth > $0.width) == hidpi }) {
+            return true
+        }
+        return allowFallback && list.contains(where: { $0.width == width && $0.height == height })
     }
 
     /// Snug `VirtualDisplayService.runHelper`: executes `CGConfigureDisplayWithDisplayMode`
@@ -486,7 +566,7 @@ final class VirtualDisplayManager: @unchecked Sendable {
         return nil
     }
 
-    private static func runModeHelper(id: CGDirectDisplayID, width: Int, height: Int, hidpi: Bool) -> Bool {
+    private static func runModeHelper(id: CGDirectDisplayID, width: Int, height: Int, hidpi: Bool) async -> Bool {
         guard let helperURL = resolveModeHelperExecutable() else { return false }
         let proc = Process()
         proc.executableURL = helperURL
@@ -502,25 +582,47 @@ final class VirtualDisplayManager: @unchecked Sendable {
         proc.environment = env
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
-        let done = DispatchSemaphore(value: 0)
-        proc.terminationHandler = { _ in done.signal() }
-        do {
-            try proc.run()
-        } catch {
-            proc.terminationHandler = nil
-            return false
-        }
-        if done.wait(timeout: .now() + Self.helperTimeout) == .timedOut {
-            if proc.isRunning {
-                proc.terminate()
+        return await withCheckedContinuation { cont in
+            let gate = NSLock()
+            var settled = false
+            func finish(_ ok: Bool) {
+                let resume = gate.withLock {
+                    guard !settled else { return false }
+                    settled = true
+                    return true
+                }
+                if resume {
+                    cont.resume(returning: ok)
+                }
             }
-            return false
+            proc.terminationHandler = { finishedProc in
+                finish(finishedProc.terminationStatus == 0)
+            }
+            do {
+                try proc.run()
+            } catch {
+                proc.terminationHandler = nil
+                finish(false)
+                return
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.helperTimeout) {
+                let timedOut = gate.withLock {
+                    guard !settled else { return false }
+                    settled = true
+                    return true
+                }
+                if timedOut {
+                    if proc.isRunning {
+                        proc.terminate()
+                    }
+                    cont.resume(returning: false)
+                }
+            }
         }
-        return proc.terminationStatus == 0
     }
 
-    private static func switchDisplayMode(id: CGDirectDisplayID, width: Int, height: Int, hidpi: Bool) -> Bool {
-        if runModeHelper(id: id, width: width, height: height, hidpi: hidpi) {
+    private static func switchDisplayMode(id: CGDirectDisplayID, width: Int, height: Int, hidpi: Bool) async -> Bool {
+        if await runModeHelper(id: id, width: width, height: height, hidpi: hidpi) {
             return true
         }
         return switchDisplayModeInProcess(id: id, width: width, height: height, hidpi: hidpi)

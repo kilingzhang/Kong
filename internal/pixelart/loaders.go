@@ -19,6 +19,22 @@ const (
 	LoaderMatrixRipple
 	// LoaderMatrixSynapse is a 7x7 LED matrix with orthogonal thought walkers and central synapse bursts.
 	LoaderMatrixSynapse
+	// LoaderMatrixEmbers is a 7x7 LED matrix with drifting organic ember clouds and firing sparks.
+	LoaderMatrixEmbers
+	// LoaderMatrixDiamond is a 7x7 LED matrix emitting a Manhattan diamond pulse from center with a calm rest beat.
+	LoaderMatrixDiamond
+	// LoaderMatrixBreath is a 7x7 LED matrix with a smooth Euclidean ring breathing in and out.
+	LoaderMatrixBreath
+	// LoaderMatrixArcs is a 7x7 LED matrix with twin symmetric arcs gliding between top/bottom arches around a center pivot.
+	LoaderMatrixArcs
+	// LoaderMatrixPerimeter is a 7x7 LED matrix with a clockwise border comet and synchronized center heartbeat.
+	LoaderMatrixPerimeter
+	// LoaderMatrixArrow is a 7x7 LED matrix with a left-to-right impulse sweeping into a glowing rightward arrow.
+	LoaderMatrixArrow
+	// LoaderMatrixFigure8 is a 7x7 LED matrix with a comet weaving a vertical Figure-8 Lissajous ribbon.
+	LoaderMatrixFigure8
+	// LoaderMatrixGlider is a 7x7 LED matrix running Conway's Game of Life glider on a toroidal grid.
+	LoaderMatrixGlider
 
 	loaderKindCount
 )
@@ -32,6 +48,14 @@ var sessionLoaderLibrary = []LoaderKind{
 	LoaderOrbit,
 	LoaderMatrixRipple,
 	LoaderMatrixSynapse,
+	LoaderMatrixEmbers,
+	LoaderMatrixDiamond,
+	LoaderMatrixBreath,
+	LoaderMatrixArcs,
+	LoaderMatrixPerimeter,
+	LoaderMatrixArrow,
+	LoaderMatrixFigure8,
+	LoaderMatrixGlider,
 }
 
 // SessionLoaders returns all loading animations available to the session event stream.
@@ -50,6 +74,22 @@ func (k LoaderKind) String() string {
 		return "matrix-ripple"
 	case LoaderMatrixSynapse:
 		return "matrix-synapse"
+	case LoaderMatrixEmbers:
+		return "matrix-embers"
+	case LoaderMatrixDiamond:
+		return "matrix-diamond"
+	case LoaderMatrixBreath:
+		return "matrix-breath"
+	case LoaderMatrixArcs:
+		return "matrix-arcs"
+	case LoaderMatrixPerimeter:
+		return "matrix-perimeter"
+	case LoaderMatrixArrow:
+		return "matrix-arrow"
+	case LoaderMatrixFigure8:
+		return "matrix-figure8"
+	case LoaderMatrixGlider:
+		return "matrix-glider"
 	default:
 		return "orbit"
 	}
@@ -82,6 +122,22 @@ func RenderLoader(c *ui.Context, kind LoaderKind, size float32, dark bool, p Pal
 		return RenderMatrixRippleLoader(c, size, dark, p, disableMotion)
 	case LoaderMatrixSynapse:
 		return RenderMatrixSynapseLoader(c, size, dark, p, disableMotion)
+	case LoaderMatrixEmbers:
+		return RenderMatrixEmbersLoader(c, size, dark, p, disableMotion)
+	case LoaderMatrixDiamond:
+		return RenderMatrixDiamondLoader(c, size, dark, p, disableMotion)
+	case LoaderMatrixBreath:
+		return RenderMatrixBreathLoader(c, size, dark, p, disableMotion)
+	case LoaderMatrixArcs:
+		return RenderMatrixArcsLoader(c, size, dark, p, disableMotion)
+	case LoaderMatrixPerimeter:
+		return RenderMatrixPerimeterLoader(c, size, dark, p, disableMotion)
+	case LoaderMatrixArrow:
+		return RenderMatrixArrowLoader(c, size, dark, p, disableMotion)
+	case LoaderMatrixFigure8:
+		return RenderMatrixFigure8Loader(c, size, dark, p, disableMotion)
+	case LoaderMatrixGlider:
+		return RenderMatrixGliderLoader(c, size, dark, p, disableMotion)
 	default:
 		return RenderOrbitSpinner(c, size, dark, p, disableMotion)
 	}

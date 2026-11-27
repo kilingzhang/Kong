@@ -21,6 +21,26 @@ var (
 	securityState   remotehost.SecurityState
 )
 
+func setActiveSecurityService(svc remotehost.Service) {
+	if svc == nil {
+		return
+	}
+	securityMu.Lock()
+	securitySvc = svc
+	securitySvcErr = nil
+	securityTried = true
+	securityMu.Unlock()
+}
+
+func clearActiveSecurityService(svc remotehost.Service) {
+	securityMu.Lock()
+	if securitySvc == svc {
+		securitySvc = nil
+		securityTried = false
+	}
+	securityMu.Unlock()
+}
+
 func securityService() (remotehost.Service, error) {
 	if !securityTried {
 		securityTried = true
