@@ -307,16 +307,6 @@ type agentUserMetaRowArgs struct {
 	turnHovered bool
 }
 
-type projectMonogramOpts struct {
-	dark     bool
-	p        kit.Palette
-	name     string
-	size     float32
-	radius   float32
-	fontSize float32
-	errState bool
-}
-
 type agentComposerSkillPreviewArgs struct {
 	t         *ui.Theme
 	p         kit.Palette

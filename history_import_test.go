@@ -321,7 +321,7 @@ func TestProjectFilterPopoverHasNoHistorySyncRow(t *testing.T) {
 	m := locales.In("en")
 	click(t, env.tt, m.SidebarProjectFilter())
 	env.tt.Frame()
-	if !env.a.agent.sidebarSearch.projectFilterOpen {
+	if !env.a.agent.sidebarSearch.ProjectFilterOpen {
 		t.Fatal("expected the project filter popover to open")
 	}
 	if _, ok := findInPopup(env.tt, ui.RoleButton, "Sync Codex history"); ok {
@@ -364,8 +364,8 @@ func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 	if _, ok := a.agentFindProject(newProj.ID); !ok {
 		t.Fatalf("expected %q to be immediately findable before agent_index_delta arrives", newProj.ID)
 	}
-	if a.agent.sidebarSearch.selectedProjectID != newProj.ID {
-		t.Fatalf("expected selectedProjectID=%q, got %q", newProj.ID, a.agent.sidebarSearch.selectedProjectID)
+	if a.agent.sidebarSearch.SelectedProjectID != newProj.ID {
+		t.Fatalf("expected selectedProjectID=%q, got %q", newProj.ID, a.agent.sidebarSearch.SelectedProjectID)
 	}
 	if pv := a.agent.ensurePaneView(blkID); pv.targetProjectID != newProj.ID {
 		t.Fatalf("expected pane targetProjectID=%q, got %q", newProj.ID, pv.targetProjectID)

@@ -144,7 +144,7 @@ func TestSidebarSearchKeyboardScrollsIntoView(t *testing.T) {
 		tt.Key(0, ui.KeyDown)
 		tt.Frame()
 		matches := a.agentMatchingSessions(a.agent.searchQuery)
-		idx := a.agent.sidebarSearch.searchHighlightIdx
+		idx := a.agent.sidebarSearch.SearchHighlightIdx
 		if idx < 0 || idx >= len(matches) {
 			t.Fatalf("down %d: highlight %d of %d matches", i+1, idx, len(matches))
 		}
@@ -185,14 +185,14 @@ func TestProjectFilterKeyboardScrollsIntoView(t *testing.T) {
 	tt.Frame()
 	click(t, tt, a.msg().SidebarProjectFilter())
 	tt.Frame()
-	if !a.agent.sidebarSearch.projectFilterOpen {
+	if !a.agent.sidebarSearch.ProjectFilterOpen {
 		t.Fatal("expected the project filter popup to open")
 	}
 	for i := 0; i < 14; i++ {
 		tt.Key(0, ui.KeyDown)
 		tt.Frame()
-		idx := a.agent.sidebarSearch.projectFilterHighlight
-		filtered := a.agentFilteredProjects(a.agent.sidebarSearch.projectFilterQuery)
+		idx := a.agent.sidebarSearch.ProjectFilterHighlight
+		filtered := a.agentFilteredProjects(a.agent.sidebarSearch.ProjectFilterQuery)
 		name := ""
 		switch {
 		case idx == 0:

@@ -143,7 +143,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	a.setTestAgentService(svc)
 	attachTestTerminalKongd(t, a)
 	a.applyAgentIndex(snap)
-	a.agent.sidebarSearch.selectedProjectID = proj1.ID
+	a.agent.sidebarSearch.SelectedProjectID = proj1.ID
 
 	ctxWin := int64(128000)
 	sv1 := a.agent.ensureSessionView(sess1.ID)
@@ -818,7 +818,7 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.applyAgentIndex(snap)
-	a.agent.sidebarSearch.selectedProjectID = proj.ID
+	a.agent.sidebarSearch.SelectedProjectID = proj.ID
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 820)

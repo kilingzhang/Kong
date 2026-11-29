@@ -1,0 +1,228 @@
+package sidebar
+
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+const (
+	HeaderHeight     float32 = 30
+	RowHeight float32 = 26
+)
+
+// RemoteHostInfo describes a configured remote server host and its live connectivity.
+type RemoteHostInfo struct {
+	ID               string
+	Label            string
+	Disabled         bool
+	Connected        bool
+	Connecting       bool
+	PresenceState    kongproto.NodePresenceState
+	ConfirmedOffline bool
+}
+
+// TerminalEntry describes one live or stashed workspace terminal available to the quick palette.
+type TerminalEntry struct {
+	WindowID         string
+	BlockID          string
+	TerminalID       string
+	AgentSessionID   string
+	ProjectID        string
+	DraftChatBlockID string
+	StashKey         string
+	Title            string
+	LiveCwd          string
+	Exited           bool
+	Active           bool
+}
+
+// PaletteChatBlockInfo captures the resolved active chat block actions available in the palette.
+type PaletteChatBlockInfo struct {
+	BlockID           string
+	SessionID         string
+	HasProjectRoot    bool
+	RemoteDesktopHost string
+	CanStartSideChat  bool
+}
+
+// PaletteWorkspaceState holds read-only layout/block context needed to build the quick palette.
+type PaletteWorkspaceState struct {
+	WindowCount      int
+	BlockCount       int
+	ActiveWindowID   string
+	ActiveBlockID    string
+	HasActiveSession bool
+	ActiveSession    agentproto.Session
+	ActiveTerminalID string
+	ActiveTermBlkID  string
+	ActiveChat       *PaletteChatBlockInfo
+	Terminals        []TerminalEntry
+}
+
+// SessionViewInfo summarizes per-session client view state needed by sidebar shelves/rows.
+type SessionViewInfo struct {
+	PendingRequests int
+	Goal            *agentproto.GoalState
+	HasSwarmBoard   bool
+}
+
+// Host supplies application services, stores, and cross-subsystem actions to the sidebar and palette package.
+type Host interface {
+	Tx(c *ui.Context) locales.Messages
+	EffectiveLocale(c *ui.Context) string
+	IsDesktopPlatform() bool
+	UseTouchUI(c *ui.Context) bool
+	UsesPhoneSessionRoot() bool
+	PhoneWorkspace() bool
+	TouchControlSize(c *ui.Context, desktop float32) float32
+	TouchHapticLight(c *ui.Context)
+	TouchHapticSelection(c *ui.Context)
+	Material() int
+	SetMaterial(material int)
+	Motion() int
+	Viewport() kit.ViewportProfile
+	EffectiveSidebarWidth(winW float32) float32
+	AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
+	RuntimeReady() bool
+	CompactSidebarOpen() bool
+	SetCompactSidebarOpen(open bool)
+	SetPreferencesScheme(scheme int)
+	PreferencesLayout() int
+	PreferencesChanged()
+
+	IndexRevision() uint64
+	IndexProjects() []agentproto.Project
+	IndexSessions() []agentproto.Session
+	IndexArchivedSessions() []agentproto.Session
+	SessionViewInfo(sessionID string) SessionViewInfo
+	ConfirmedOfflineRemoteHostsHash() uint64
+	FindProject(id string) (agentproto.Project, bool)
+	FindSession(id string) (agentproto.Session, bool)
+	UserProjects() []agentproto.Project
+	HasCreationProject() bool
+	FilteredProjects(query string) []agentproto.Project
+	ScopedFilterProjects() []agentproto.Project
+	MatchingSessions(query string) []agentproto.Session
+	SessionMatchesQuery(sess agentproto.Session, proj agentproto.Project, q string) bool
+	IsMachineInScope(serverID string) bool
+	IsSessionInScope(sess agentproto.Session) bool
+	SingleMachineFilterID() string
+	ClearMachineFilter()
+	ToggleMachineFilter(serverID string)
+	ClearProjectFilter()
+	ToggleProjectFilter(projectID string)
+	SetSingleProjectFilter(projectID string)
+	ClearSidebarFilters()
+	PinnedSessionMoveBounds(sessionID string) (canUp, canDown bool)
+	CachedGitBranchForProject(proj agentproto.Project) (string, bool)
+	SyncPending(c *ui.Context, projectID string) bool
+	WorktreeSidebarLabel(sess agentproto.Session) string
+	EngineDisplayLabel(tx locales.Messages, engine string) string
+	SessionTitleText(title string) string
+	TitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session, turnRunning bool) string
+	IsUntouchedEmptySession(sess agentproto.Session) bool
+	SessionCopyID(sess agentproto.Session) string
+	FormatTurnStallText(tx locales.Messages, now time.Time, stall *agentproto.SessionStallState) string
+	BuildSessionReference(sess agentproto.Session, projectName string) any
+
+	HasRemoteHosts() bool
+	HasIngressGatewayTarget() bool
+	IngressPresenceState() kongproto.NodePresenceState
+	LocalServerConnected() bool
+	LocalServerConnecting() bool
+	ServerLabel(serverID string) string
+	RemoteHosts() []RemoteHostInfo
+	IsRemoteHostConfirmedOffline(serverID string) bool
+
+	ActiveSidebarSessionID() string
+	PaletteWorkspaceState() PaletteWorkspaceState
+	SplitFocusedBlock(blockID, direction string)
+	SwapWithNextBlock(blockID string)
+	FocusTerminalBlock(entry TerminalEntry)
+	OpenTerminal(mode, direction string)
+	TerminalFind(blockID string)
+	TerminalClear(blockID, termID string)
+	TerminalRestart(blockID string)
+	OpenExplorerPath(rootPath string)
+	CreateSession(projectID, targetBlockID string)
+	SelectProjectForPane(blockID, projectID string)
+	OpenProjectPicker(targetBlockID string)
+	OpenRemoteProjectPicker(serverID, targetBlockID string)
+	RemoveProject(projectID string)
+	ToggleProjectPin(projectID string)
+	SetRememberedNewSessionProjectID(projectID string)
+	BindActivePaneToSession(sessionID string)
+	EnterPhoneThreadView()
+	RenameSession(sessionID, title string)
+	RegenerateSessionTitle(sessionID string)
+	ForkSession(sessionID, title string)
+	RequestArchiveWithCheck(sessionID string)
+	MovePinnedSession(sessionID string, delta int)
+	SetSessionPinned(sessionID string, pinned bool)
+	ToggleSessionPin(sessionID string)
+	SetSessionSettled(sessionID string, settled bool)
+	ToggleSessionSettled(sessionID string)
+	SetSessionUnread(sessionID string, unread bool)
+	ToggleSessionUnread(sessionID string)
+	TriggerShortcutNewSession()
+	TriggerSidebarPullRefresh()
+	CanOpenInLocalHostShell(serverID string) bool
+
+	ToggleSidebar()
+	ToggleWorkspaceRightPanel(blockID string)
+	ToggleWorkspaceTerminalSplit(blockID string)
+	EnsureSwarmBoardSplitOpen(blockID, sessionID string)
+	StepContentWidth(delta float64)
+	ExecuteShortcut(id string) bool
+	ShortcutDisplayFor(id string) string
+	OpenSettings()
+	OpenAppearanceTypographySettings()
+	OpenUsageModal()
+	UsageOpen() bool
+	OpenScheduledTasks()
+	OpenCreationSession(forceNew bool)
+	OpenCreationWorkshop()
+	DrainCreationMain()
+	OpenRemoteDesktop(chatID string)
+	OpenWorkspaceGitAction(c *ui.Context, chatID, action string)
+	OpenWorkspaceBranchPopover(c *ui.Context, chatID string)
+	StartSideChat(chatID string)
+	ShowActionBlockedToast(title, reason string)
+	ReopenOnboarding()
+	StartScreensaver()
+	RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages)
+	RenderSidebarExtensionActions(c *ui.Context, t *ui.Theme, p kit.Palette, buttonSize, btnRadius, actionGap float32, disableMotion bool)
+	OpenFeedbackDialog(hasPendingCrash bool)
+	FeedbackState() (open bool, hasPendingCrash bool)
+	AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []kit.ActionSheetItem)
+	AttachAdaptiveContextMenuLazy(c *ui.Context, p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem)
+	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
+	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
+	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
+	MobileSwipeRowWrap(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, spec kit.MobileSwipeRowSpec, buildRow func(ui.Element, ui.Color, func() bool) ui.Element)
+}
+
+// Controller manages the sidebar session list, project filter, project picker, and quick palette.
+type Controller struct {
+	h           Host
+	search      *SearchState
+	shelves     *ShelfState
+	palette     *PaletteState
+	searchQuery *string
+}
+
+// New constructs a Controller sharing search, shelf, and palette state owned by the app.
+func New(h Host, search *SearchState, shelves *ShelfState, palette *PaletteState, searchQuery *string) *Controller {
+	return &Controller{
+		h:           h,
+		search:      search,
+		shelves:     shelves,
+		palette:     palette,
+		searchQuery: searchQuery,
+	}
+}

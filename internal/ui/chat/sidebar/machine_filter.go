@@ -1,4 +1,4 @@
-package main
+package sidebar
 
 import (
 	"github.com/egoist/mygo/ui"
@@ -8,33 +8,25 @@ import (
 	"kong/locales"
 )
 
-var sidebarMachineIcon = kit.IconRef{
-	Symbol: "desktopcomputer",
-	SVG: ui.MustParseSVG([]byte(
-		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">` +
-			`<rect x="1.5" y="2" width="13" height="9" rx="1.5"/><path d="M8 11v3m-3 0h6"/>` +
-			`</svg>`,
-	)),
-}
 
-func (a *app) sidebarMachineScopeSummary(tx locales.Messages) (string, bool) {
-	count := len(a.agent.sidebarSearch.machineFilterIDs)
+func (s *Controller) sidebarMachineScopeSummary(tx locales.Messages) (string, bool) {
+	count := len(s.search.MachineFilterIDs)
 	if count == 0 {
 		return tx.SidebarAllMachines(), false
 	}
 	if count == 1 {
-		sid := a.agentSingleMachineFilterID()
-		if sid == localServerID && a.isDesktopPlatform() {
+		sid := s.h.SingleMachineFilterID()
+		if sid == kit.LocalServerID && s.h.IsDesktopPlatform() {
 			return tx.HostLocalLabel(), true
 		}
-		return a.serverLabel(sid), true
+		return s.h.ServerLabel(sid), true
 	}
 	return tx.SidebarFilterMachineCount(count), true
 }
 
-func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, m kit.UIMetrics, tx locales.Messages) {
-	surf := a.agentSurfaces(t, p)
-	value, filtered := a.sidebarMachineScopeSummary(tx)
+func (s *Controller) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, m kit.UIMetrics, tx locales.Messages) {
+	surf := s.h.AgentSurfaces(t, p)
+	value, filtered := s.sidebarMachineScopeSummary(tx)
 	tone := tones.Secondary
 	if filtered {
 		tone = p.Accent
@@ -51,22 +43,22 @@ func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p kit.Palett
 		btn.Background(p.Text.Alpha(0.045))
 	}
 	btn.Children(func() {
-		sidebarMachineIcon.StandardView(c, tone).Shrink(0)
+		kit.SidebarMachineIcon.StandardView(c, tone).Shrink(0)
 		ui.Text(c, tx.SidebarMachine()).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).SingleLine().Shrink(0)
 		ui.Text(c, value).FontSize(max(12, m.FontSize-0.5)).TextColor(tone).
 			Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine().Ellipsis("…")
 		kit.RenderDisclosureChevron(c, 10, 0.75, 0, tones.Tertiary)
 	})
-	btn.OnClick(func() { a.agent.sidebarSearch.machineFilterPicking = true })
+	btn.OnClick(func() { s.search.MachineFilterPicking = true })
 }
 
-func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, m kit.UIMetrics, tx locales.Messages) {
-	surf := a.agentSurfaces(t, p)
+func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, m kit.UIMetrics, tx locales.Messages) {
+	surf := s.h.AgentSurfaces(t, p)
 	activePill := p.Accent.Mix(surf.PopoverBg, 0.88)
-	summary, filtered := a.sidebarMachineScopeSummary(tx)
+	summary, filtered := s.sidebarMachineScopeSummary(tx)
 	returnToProjects := func() {
-		a.agent.sidebarSearch.machineFilterPicking = false
-		a.agent.sidebarSearch.projectFilterPendingFocus = true
+		s.search.MachineFilterPicking = false
+		s.search.ProjectFilterPendingFocus = true
 	}
 	back := ui.ButtonBase(c.Key("sidebar-machine-back")).FillWidth().Height(kit.WorkspaceControlSize(c, 30)).
 		Shrink(0).Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
@@ -91,9 +83,9 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p kit.Pale
 		ui.Column(c).Gap(2).Children(func() {
 			option := func(id, name, status string) {
 				isAll := id == ""
-				selected := len(a.agent.sidebarSearch.machineFilterIDs) == 0
+				selected := len(s.search.MachineFilterIDs) == 0
 				if !isAll {
-					selected = a.agent.sidebarSearch.machineFilterIDs[id]
+					selected = s.search.MachineFilterIDs[id]
 				}
 				btn := ui.ButtonBase(c.Key("sidebar-machine-"+id)).FillWidth().Height(kit.WorkspaceControlSize(c, 30)).
 					Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).Label(name).AccessSelected(selected)
@@ -108,7 +100,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p kit.Pale
 					btn.Background(surf.RowHover)
 				}
 				btn.Children(func() {
-					sidebarMachineIcon.StandardView(c, tones.Secondary).Shrink(0)
+					kit.SidebarMachineIcon.StandardView(c, tones.Secondary).Shrink(0)
 					lbl := ui.Text(c, name).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
 						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 					if selected {
@@ -120,7 +112,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p kit.Pale
 					ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
 						if isAll {
 							if selected {
-								agentCheckIcon.StandardView(c, p.Accent)
+								kit.AgentCheckIcon.StandardView(c, p.Accent)
 							}
 						} else {
 							renderFilterMultiSelectBox(c, p, tones, selected)
@@ -128,50 +120,47 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p kit.Pale
 					})
 				})
 				btn.OnClick(func() {
-					a.touchHapticSelection(c)
+					s.h.TouchHapticSelection(c)
 					if isAll {
 						if !selected {
-							a.agent.resetProjectFilterSearch()
+							s.search.ResetProjectFilterSearch()
 						}
-						a.agentClearMachineFilter()
+						s.h.ClearMachineFilter()
 						returnToProjects()
 						return
 					}
-					a.agent.resetProjectFilterSearch()
-					a.agentToggleMachineFilter(id)
+					s.search.ResetProjectFilterSearch()
+					s.h.ToggleMachineFilter(id)
 				})
 			}
 			option("", tx.SidebarAllMachines(), "")
-			if a.isDesktopPlatform() {
-				option(localServerID, tx.HostLocalLabel(), "")
-			} else if a.hasIngressGatewayTarget() {
+			if s.h.IsDesktopPlatform() {
+				option(kit.LocalServerID, tx.HostLocalLabel(), "")
+			} else if s.h.HasIngressGatewayTarget() {
 				status := ""
-				a.gw.mu.RLock()
-				ingressState := a.gw.ingressPresence.state
-				a.gw.mu.RUnlock()
-				if a.server.connecting {
+				ingressState := s.h.IngressPresenceState()
+				if s.h.LocalServerConnecting() {
 					status = tx.SidebarConnecting()
-				} else if !a.server.connected && ingressState == kongproto.NodePresenceRestarting {
+				} else if !s.h.LocalServerConnected() && ingressState == kongproto.NodePresenceRestarting {
 					status = tx.RemoteStatusRestarting()
-				} else if !a.server.connected {
+				} else if !s.h.LocalServerConnected() {
 					status = kit.RemotePresenceShortStatusLabel(tx, ingressState)
 				}
-				option(localServerID, a.serverLabel(localServerID), status)
+				option(kit.LocalServerID, s.h.ServerLabel(kit.LocalServerID), status)
 			}
-			for _, rec := range a.remoteHostsSnapshot() {
-				conn, _ := a.remoteConnSnapshot(rec.ID)
+			for _, rec := range s.h.RemoteHosts() {
 				status := ""
 				switch {
 				case rec.Disabled:
 					status = tx.RemoteStatusDisabled()
-				case !conn.connected && conn.presence.state == kongproto.NodePresenceRestarting:
+				case !rec.Connected && rec.PresenceState == kongproto.NodePresenceRestarting:
 					status = tx.RemoteStatusRestarting()
-				case conn.connecting:
+				case rec.Connecting:
 					status = tx.SidebarConnecting()
-				case !conn.connected:
-					status = kit.RemotePresenceShortStatusLabel(tx, conn.presence.state)
+				case !rec.Connected:
+					status = kit.RemotePresenceShortStatusLabel(tx, rec.PresenceState)
 				}
-				option(rec.ID, a.serverLabel(rec.ID), status)
+				option(rec.ID, s.h.ServerLabel(rec.ID), status)
 			}
 		})
 	})

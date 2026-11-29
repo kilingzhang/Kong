@@ -1,6 +1,7 @@
 package main
 
 import (
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -322,14 +323,14 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 			if showBadge || showName {
 				crumbChildren := func() {
 					if showBadge {
-						badgeBg, badgeFg := projectBadgeColors(t.Dark, p, proj.Name)
+						badgeBg, badgeFg := kit.ProjectBadgeColors(t.Dark, p, proj.Name)
 						badge := ui.Box(c.Key("hdr-proj-badge-"+blk.ID)).Size(20, 20).Radius(5).Center().Shrink(0).
 							Background(badgeBg)
 						if a.material == 0 {
 							badge.Border(0.5, p.Border)
 						}
 						badge.Children(func() {
-							ui.Text(c, projectMonogram(proj.Name)).FontSize(10.5).FontWeight(700).TextColor(badgeFg).SingleLine()
+							ui.Text(c, kit.ProjectMonogram(proj.Name)).FontSize(10.5).FontWeight(700).TextColor(badgeFg).SingleLine()
 						})
 					}
 					if showName {
@@ -364,7 +365,7 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 						Height(kit.WorkspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(5).
 						AlignItems(ui.Center).Shrink(1).MinWidth(0).
 						Role(ui.RolePopUpButton).
-						Label(tx.AgentHeaderProjectCrumb(a.projectDisplayName(tx, proj))).
+						Label(tx.AgentHeaderProjectCrumb(kit.ProjectDisplayName(tx, proj))).
 						Tooltip(pathfmt.ShortenHome(proj.RootPath))
 					if crumb.Pressed() {
 						crumb.Background(p.Pressed)
@@ -377,14 +378,14 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 						a.touchHapticSelection(c)
 						*open = !*open
 					})
-					a.renderAgentProjectPickerPopover(c, t, p, a.agentChatTones(t, p), tx, crumb, agentProjectPickerProps{
-						keyID:         "hdr-proj-sheet-" + blk.ID,
-						sheetTitle:    tx.PaletteSectionProjects(),
-						selected:      &pv.projectPickerVal,
-						open:          open,
-						currentProjID: proj.ID,
-						attachFrom:    ui.AnchorBottomStart,
-						attachTo:      ui.AnchorTopStart,
+					a.sidebarUI().RenderProjectPickerPopover(c, t, p, a.agentChatTones(t, p), tx, crumb, sidebarui.ProjectPickerProps{
+						KeyID:         "hdr-proj-sheet-" + blk.ID,
+						SheetTitle:    tx.PaletteSectionProjects(),
+						Selected:      &pv.projectPickerVal,
+						Open:          open,
+						CurrentProjID: proj.ID,
+						AttachFrom:    ui.AnchorBottomStart,
+						AttachTo:      ui.AnchorTopStart,
 					})
 				}
 				if showName {
@@ -410,7 +411,7 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 			})
 			sessBtn.OnClick(func() {
 				a.touchHapticSelection(c)
-				a.openQuickPalette(false)
+				a.sidebarUI().OpenQuickPalette(false)
 				c.Services().Invalidate()
 			})
 		} else if blk.Kind == blockKindExplorer {
@@ -623,7 +624,7 @@ func (a *app) appendCompactLeafOverflowActions(c *ui.Context, hc *leafHeaderCtx,
 		}
 		overflow = append(overflow, paneAction{
 			label: tx.PaletteTitle(),
-			run:   func() { a.openQuickPalette(false) },
+			run:   func() { a.sidebarUI().OpenQuickPalette(false) },
 		})
 	}
 

@@ -100,7 +100,7 @@ func TestMobileSessionListSwipeActionsAndScrollMomentumGate(t *testing.T) {
 			a.agent.index.Sessions[i].Status = "running"
 		}
 	}
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	tt.Frame()
 	runRow, ok := tt.AccessByRole(ui.RoleButton, sessRun.Title)
 	if !ok {

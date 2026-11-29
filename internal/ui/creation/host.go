@@ -11,7 +11,7 @@ import (
 
 // VirtualProjectID identifies the uninitialized Creative Workshop entry in
 // project selectors before a Creation session is opened on disk.
-const VirtualProjectID = "__creation_kong__"
+const VirtualProjectID = agentproto.CreationVirtualProjectID
 
 // PopoverButtonOpts describes a standard pill/action button inside Creation
 // popovers without exposing root-internal theme tone structs.

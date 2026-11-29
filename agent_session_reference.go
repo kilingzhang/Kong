@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
 	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
@@ -37,7 +38,7 @@ func newAgentSessionReference(sess agentproto.Session, project string) agentSess
 		SessionID: sessionID,
 		ThreadID:  sess.ActiveNativeThreadID(),
 		AgentType: sess.EffectiveEngine(),
-		ServerID:  agentSessionServerID(sess),
+		ServerID:  kit.AgentSessionServerID(sess),
 		Title:     strings.TrimSpace(sess.Title),
 		Project:   project,
 	}
@@ -294,4 +295,29 @@ func (a *app) configureAgentSessionReferenceLink(link ui.Element, ref *agentSess
 			a.companion().FocusSessionBlock(id)
 		}
 	})
+}
+
+// Titles can outlive the prompt excerpt that created them, including older
+// placeholders cut off in the middle of a serialized reference.
+func agentSessionTitleText(title string) string {
+	refs := collectAgentPromptReferences(title)
+	if len(refs) > 0 {
+		var text strings.Builder
+		cursor := 0
+		for _, ref := range refs {
+			text.WriteString(title[cursor:ref.start])
+			if ref.session != nil {
+				text.WriteString(ref.session.Title)
+			} else {
+				text.WriteString(assistantCitationFlatText(ref.citation.Text))
+			}
+			cursor = ref.end
+		}
+		text.WriteString(title[cursor:])
+		title = text.String()
+	}
+	if i := strings.Index(title, sessionReferenceOpen+"{"); i >= 0 {
+		title = title[:i]
+	}
+	return strings.TrimSpace(title)
 }

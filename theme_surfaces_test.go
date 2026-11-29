@@ -563,7 +563,7 @@ func TestThemeSurfacesQuickPaletteNavigationAndShortcuts(t *testing.T) {
 	// Verify ⌘K opens unified Quick Switcher (Sessions + Projects + Commands).
 	tt.Key(ui.Super, ui.KeyK)
 	tt.Frame()
-	if !a.agent.paletteNav.paletteOpen || a.agent.paletteNav.palettePreferCommands {
+	if !a.agent.paletteNav.PaletteOpen || a.agent.paletteNav.PalettePreferCommands {
 		t.Fatal("expected ⌘K to open Quick Switcher with sessions prioritized")
 	}
 	if !tt.HasText(a.msg().PaletteSectionSessions()) || !tt.HasText(a.msg().PaletteSectionProjects()) || !tt.HasText(a.msg().PaletteSectionCommands()) {
@@ -592,14 +592,14 @@ func TestThemeSurfacesQuickPaletteNavigationAndShortcuts(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.paletteNav.paletteOpen {
+	if a.agent.paletteNav.PaletteOpen {
 		t.Fatal("expected Escape to close Quick Palette")
 	}
 
 	// Verify ⇧⌘P opens palette prioritizing Commands first.
 	tt.Key(ui.Super|ui.Shift, ui.KeyP)
 	tt.Frame()
-	if !a.agent.paletteNav.paletteOpen || !a.agent.paletteNav.palettePreferCommands {
+	if !a.agent.paletteNav.PaletteOpen || !a.agent.paletteNav.PalettePreferCommands {
 		t.Fatal("expected ⇧⌘P to open palette with palettePreferCommands=true")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -612,7 +612,7 @@ func TestThemeSurfacesQuickPaletteNavigationAndShortcuts(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.agent.paletteNav.paletteOpen {
+	if a.agent.paletteNav.PaletteOpen {
 		t.Fatal("expected Enter on palette item to close palette")
 	}
 	if blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]; blk == nil || blk.SessionID != s2.ID {
@@ -997,7 +997,7 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	}
 	tt.Key(ui.Super, ui.Key1)
 	tt.Frame()
-	if a.agent.paletteNav.paletteOpen {
+	if a.agent.paletteNav.PaletteOpen {
 		t.Fatal("expected ⌘1 in Quick Switcher to execute first entry and close palette")
 	}
 	_ = proj

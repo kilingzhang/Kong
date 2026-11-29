@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 )
 
 type phoneNavStackState struct {
@@ -571,39 +569,6 @@ func (a *app) renderFloatingLayer(c *ui.Context, args floatingLayerRenderArgs) {
 			}
 		})
 	})
-}
-
-func projectMonogram(name string) string {
-	clean := strings.TrimSpace(name)
-	if clean == "" {
-		return "•"
-	}
-	parts := strings.FieldsFunc(clean, func(r rune) bool {
-		return r == '-' || r == '_' || r == '.' || r == '/' || unicode.IsSpace(r)
-	})
-	if len(parts) >= 2 {
-		r1, _ := utf8.DecodeRuneInString(parts[0])
-		r2, _ := utf8.DecodeRuneInString(parts[1])
-		if r1 != utf8.RuneError && r2 != utf8.RuneError && r1 < 0x80 && r2 < 0x80 {
-			return strings.ToUpper(string(r1) + string(r2))
-		}
-	}
-	runes := []rune(clean)
-	if runes[0] >= 0x80 {
-		return string(runes[0])
-	}
-	if len(runes) == 1 {
-		return strings.ToUpper(string(runes[0]))
-	}
-	for _, r := range runes[1:] {
-		if (r >= 'A' && r <= 'Z') || unicode.IsDigit(r) {
-			return strings.ToUpper(string([]rune{runes[0], r}))
-		}
-	}
-	if runes[1] < 0x80 {
-		return strings.ToUpper(string(runes[:2]))
-	}
-	return strings.ToUpper(string(runes[0]))
 }
 
 func (a *app) reconcilePaneProjectPicker(blk *UIBlock) {

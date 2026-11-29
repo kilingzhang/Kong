@@ -691,7 +691,7 @@ func (h *voiceHost) IsComposerBlockVisibleOnScreen(voiceBlockID string) bool {
 	if h.a == nil || voiceBlockID == "" {
 		return false
 	}
-	if h.a.settings.Window.InWindowOpen || h.a.usage.Open || h.a.shell().Onboarding.Open || h.a.shell().Screensaver.Open || h.a.agent.paletteNav.paletteOpen {
+	if h.a.settings.Window.InWindowOpen || h.a.usage.Open || h.a.shell().Onboarding.Open || h.a.shell().Screensaver.Open || h.a.agent.paletteNav.PaletteOpen {
 		return false
 	}
 	win := h.a.ensureLayout().activeWindow()
@@ -712,7 +712,7 @@ func (h *voiceHost) NavigateToVoiceBlock(voiceBlockID string) {
 	}
 	h.a.settings.Window.InWindowOpen = false
 	h.a.usage.Open = false
-	h.a.agent.paletteNav.paletteOpen = false
+	h.a.agent.paletteNav.PaletteOpen = false
 	h.a.compactNavA.compactSidebarOpen = false
 	h.a.enterPhoneThreadView()
 	if h.a.canPopCompactPane() {

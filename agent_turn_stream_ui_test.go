@@ -937,7 +937,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	a.server.gen = 1
 	a.applyServerState(boot.State)
 	a.applyAgentIndex(projResp.Index)
-	a.agent.sidebarSearch.selectedProjectID = projResp.Project.ID
+	a.agent.sidebarSearch.SelectedProjectID = projResp.Project.ID
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/usr/bin/true"}
 

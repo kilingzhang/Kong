@@ -1,6 +1,7 @@
 package main
 
 import (
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/cosmos"
 	"kong/internal/kongproto"
 	toolcards "kong/internal/ui/chat/toolcards"
@@ -1735,7 +1736,7 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 		if sb.Y <= recentsHdr.Y {
 			t.Fatalf("layout=%d expected session below Recents shelf (sessY=%.1f <= recentsY=%.1f)", layout, sb.Y, recentsHdr.Y)
 		}
-		wantSessH := agentSessionCardHeight(kit.Metrics(false))
+		wantSessH := sidebarui.SessionCardHeight(kit.Metrics(false))
 		if sb.H != wantSessH {
 			t.Fatalf("layout=%d expected compact two-line card height %.1f, got %.1f", layout, wantSessH, sb.H)
 		}
@@ -1932,7 +1933,7 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 
 	// 5. Working shelf disclosure collapse/expand across Snappy, Natural, MotionOff, and ReduceMotion.
 	a.setAgentSessionStatus(s2.ID, "running", "")
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	tt.Frame()
 	hasSidebarSession := func(name string) bool {
 		for _, info := range tt.AccessAll() {
@@ -4192,7 +4193,7 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	}
 
 	// 1. Default SidebarText=13: verify compact two-line session card height, 14x14 monogram chip ink, and alignment in Left & Right layouts.
-	wantSessH := agentSessionCardHeight(kit.Metrics(false))
+	wantSessH := sidebarui.SessionCardHeight(kit.Metrics(false))
 	for _, layout := range []int{1, 2} {
 		a.prefs.Interface.Layout = layout
 		tt.Move(600, 300)
@@ -4247,7 +4248,7 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	s2Large := findSidebarBtn("New Thread", 1, 1100)
 	largeMetrics := kit.Metrics(false)
 	largeMetrics.FontSize = 20
-	if wantLarge := agentSessionCardHeight(largeMetrics); s2Large.H != wantLarge {
+	if wantLarge := sidebarui.SessionCardHeight(largeMetrics); s2Large.H != wantLarge {
 		t.Fatalf("SidebarText=20 expected compact two-line session card height %.1f, got %.1f", wantLarge, s2Large.H)
 	}
 	if s2Large.X+s2Large.W > a.sidebarWidth+1 {
@@ -4267,7 +4268,7 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 			break
 		}
 	}
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	tt.Move(600, 300)
 	tt.Frame()
 
@@ -5171,7 +5172,7 @@ func TestAgentSessionRunningTimerStaysAtRightEdge(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -5187,7 +5188,7 @@ func TestAgentSessionRunningTimerStaysAtRightEdge(t *testing.T) {
 	snap.Sessions = []agentproto.Session{sess}
 	a.applyAgentIndex(snap)
 	tt := newTester(t, a)
-	clock := formatSidebarDuration(a.msg(), 130*time.Minute)
+	clock := kit.FormatSidebarDuration(a.msg(), 130*time.Minute)
 	measure := func() (ui.Rect, float32) {
 		t.Helper()
 		row, ok := tt.AccessByRole(ui.RoleButton, sess.Title)
@@ -6552,7 +6553,7 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 }
 
 func (a *app) agentSidebarShelfBuckets() (working, pinned, recents, settled []agentproto.Session, anyRunning bool) {
-	working, pinned, recents, _, settled, anyRunning = a.agentSidebarShelfBucketsFull()
+	working, pinned, recents, _, settled, anyRunning = a.sidebarUI().ShelfBucketsFull()
 	return working, pinned, recents, settled, anyRunning
 }
 

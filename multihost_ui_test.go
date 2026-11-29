@@ -1,6 +1,7 @@
 package main
 
 import (
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"context"
 	"encoding/json"
 	"errors"
@@ -534,9 +535,9 @@ func TestSidebarMetaRowOpticalAlignment(t *testing.T) {
 			"cursor",
 			"muse",
 		} {
-			col := sidebarEngineBrandColor(eng, dark, fallback, false, false)
+			col := sidebarui.EngineBrandColor(eng, dark, fallback, false, false)
 			if col.R == fallback.R && col.G == fallback.G && col.B == fallback.B {
-				t.Fatalf("sidebarEngineBrandColor(%q, dark=%v) fell back to monochrome gray %+v", eng, dark, col)
+				t.Fatalf("sidebarui.EngineBrandColor(%q, dark=%v) fell back to monochrome gray %+v", eng, dark, col)
 			}
 		}
 	}
@@ -679,7 +680,7 @@ func TestSettledSessionShowsPlainMachineLabel(t *testing.T) {
 			CreatedAt: remoteSettled2Updated,
 		}},
 	})
-	a.agent.sidebarShelves.settledExpanded = true
+	a.agent.sidebarShelves.SettledExpanded = true
 	tt.Frame()
 
 	row, ok := findSidebarButton(tt, "Remote Settled")

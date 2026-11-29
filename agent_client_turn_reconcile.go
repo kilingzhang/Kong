@@ -719,7 +719,7 @@ func (a *app) agentOpenAttachmentPicker(blockID string) {
 		}
 	}
 	if defaultPath == "" {
-		if p, ok := a.agentFindProject(a.agent.sidebarSearch.selectedProjectID); ok {
+		if p, ok := a.agentFindProject(a.agent.sidebarSearch.SelectedProjectID); ok {
 			defaultPath = p.RootPath
 		}
 	}

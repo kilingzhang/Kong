@@ -1,0 +1,165 @@
+package sidebar
+
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+)
+
+// SearchState owns sidebar search, inline rename, project filter, and machine filter state.
+type SearchState struct {
+	SelectedProjectID     string
+	SelectedProjectAuto   bool
+	RenamingSessionID     string
+	RenamingSessionSource string
+	RenameOriginalTitle   string
+	RenameDraft           string
+	SearchHighlightIdx    int
+	SearchHandle          ui.Handle
+	SearchPendingFocus    bool
+	// SearchShown is the match scrolled into view as the highlight moved to it,
+	// and SearchShownQuery is the query it was found under.
+	SearchShown               string
+	SearchShownQuery          string
+	ProjectFilterIDs          map[string]bool
+	MachineFilterIDs          map[string]bool
+	MachineFilterPicking      bool
+	ProjectFilterOpen         bool
+	ProjectFilterQuery        string
+	SidebarHeaderHandle       ui.Handle
+	ProjectFilterBtnHandle    ui.Handle
+	ProjectFilterSearchHandle ui.Handle
+	ProjectFilterPendingFocus bool
+	ProjectFilterHighlight    int
+	ProjectFilterOpenedAt     time.Time
+	// ProjectFilterShown scrolls the highlighted row into view as the highlight moves to it.
+	ProjectFilterShown      string
+	ProjectFilterShownQuery string
+}
+
+// ResetProjectFilterSearch clears the project-filter query and keyboard highlight.
+func (s *SearchState) ResetProjectFilterSearch() {
+	if s == nil {
+		return
+	}
+	s.ProjectFilterQuery = ""
+	s.ProjectFilterHighlight = -1
+	s.ProjectFilterShown = ""
+}
+
+// ShelfState owns sidebar shelf drawer expansion, scroll positions, hover card, and cache state.
+type ShelfState struct {
+	WorkingExpanded           bool
+	ScheduledExpanded         bool
+	OlderExpanded             bool
+	SettledExpanded           bool
+	SidebarRecentSessionID    string
+	SidebarRecentPosition     int
+	KeepActiveUnreadSessionID string
+	SidebarListScroll         ui.ScrollState
+	SidebarSearchScroll       ui.ScrollState
+	SidebarBucketsCache       BucketsCacheState
+	HoveredSessionID          string
+	HoveredProjectID          string
+	SidebarHoverCardID        string
+	SidebarHoverCardSince     time.Time
+	SidebarHoverCardAnchor    ui.Handle
+	SidebarRefresh            ui.RefreshState
+	SidebarRefreshSeq         uint64
+}
+
+// BucketsCacheState caches computed sidebar shelf buckets between unchanged renders.
+type BucketsCacheState struct {
+	Valid      bool
+	Sig        uint64
+	AgeMinute  int64
+	Working    []agentproto.Session
+	Pinned     []agentproto.Session
+	RecentsAll []agentproto.Session
+	Recents    []agentproto.Session
+	Scheduled  []agentproto.Session
+	Older      []agentproto.Session
+	Settled    []agentproto.Session
+	AnyRunning bool
+}
+
+// PaletteState owns quick-palette open/query/scroll/cache state.
+type PaletteState struct {
+	PaletteScroll         ui.ScrollState
+	PaletteCache          QuickPaletteCacheState
+	PaletteOpen           bool
+	PaletteQuery          string
+	PaletteHighlight      int
+	PalettePreferCommands bool
+	PaletteInputHandle    ui.Handle
+	PalettePendingFocus   bool
+	PaletteShown          string
+	PaletteShownQuery     string
+}
+
+// PaletteEntryKind classifies rows displayed inside the quick palette.
+type PaletteEntryKind int
+
+const (
+	PaletteEntryCommand PaletteEntryKind = iota
+	PaletteEntrySession
+	PaletteEntryProject
+	PaletteEntryTerminal
+)
+
+// PaletteEntry represents a single executable row in the quick palette.
+type PaletteEntry struct {
+	Key           string
+	Kind          PaletteEntryKind
+	Title         string
+	subtitle      string
+	projectName   string
+	sessionCopyID string
+	tag           string
+	tooltip       string
+	badge         string
+	accent        bool
+	active        bool
+	running       bool
+	danger        bool
+	Run           func()
+}
+
+// PaletteSection groups palette entries under a section heading.
+type PaletteSection struct {
+	key     string
+	title   string
+	entries []PaletteEntry
+}
+
+// QuickPaletteCacheState caches built palette sections across identical frames.
+type QuickPaletteCacheState struct {
+	valid          bool
+	query          string
+	preferCommands bool
+	dark           bool
+	locale         string
+	indexRev       uint64
+	sessionCount   int
+	projectCount   int
+	windowCount    int
+	blockCount     int
+	activeBlkID    string
+	activeSessID   string
+	ageMinute      int64
+	Sections       []PaletteSection
+	flat           []PaletteEntry
+}
+
+// ProjectPickerProps configures the workspace/pane project picker popover or sheet.
+type ProjectPickerProps struct {
+	KeyID         string
+	SheetTitle    string
+	Selected      *string
+	Open          *bool
+	CurrentProjID string
+	AttachFrom    ui.Anchor
+	AttachTo      ui.Anchor
+	OnOpenSheet   func()
+}

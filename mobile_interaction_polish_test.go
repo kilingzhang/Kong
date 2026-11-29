@@ -183,15 +183,15 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	// Re-focus composer to expand the bottom context strip after Sandbox sheet dismissed & blurred.
 	pv.compFocus.composerFocused = true
 	tt.Frame()
-	projTrig, ok := tt.AccessByRole(ui.RolePopUpButton, a.projectDisplayName(tx, proj))
+	projTrig, ok := tt.AccessByRole(ui.RolePopUpButton, kit.ProjectDisplayName(tx, proj))
 	if !ok {
-		t.Fatalf("missing project RolePopUpButton trigger %q", a.projectDisplayName(tx, proj))
+		t.Fatalf("missing project RolePopUpButton trigger %q", kit.ProjectDisplayName(tx, proj))
 	}
 	tt.ClickAt(projTrig.Bounds.X+projTrig.Bounds.W/2, projTrig.Bounds.Y+projTrig.Bounds.H/2)
 	tt.Frame()
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "04-project-picker-sheet", tt)
-	p2Row, ok := tt.AccessByRole(ui.RoleButton, a.projectDisplayName(tx, proj2))
+	p2Row, ok := tt.AccessByRole(ui.RoleButton, kit.ProjectDisplayName(tx, proj2))
 	if !ok || p2Row.Bounds.H < 44 {
 		t.Fatalf("expected >=44pt second project row inside mobile sheet, ok=%v bounds=%+v", ok, p2Row.Bounds)
 	}
@@ -209,7 +209,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "05-sidebar-project-filter-sheet", tt)
-	a.agent.sidebarSearch.projectFilterOpen = false
+	a.agent.sidebarSearch.ProjectFilterOpen = false
 	a.compactNavA.phoneOnSessionList = false
 	tt.Frame()
 
@@ -979,7 +979,7 @@ func mobileSheetSpring() ui.Animation {
 	}
 
 	// Bottom project picker sheet
-	if pTrig, ok := tt.AccessByRole(ui.RolePopUpButton, a.projectDisplayName(tx, proj)); ok {
+	if pTrig, ok := tt.AccessByRole(ui.RolePopUpButton, kit.ProjectDisplayName(tx, proj)); ok {
 		rec.tapAt60(pTrig.Bounds.X+pTrig.Bounds.W/2, pTrig.Bounds.Y+pTrig.Bounds.H/2, 30)
 		rec.tapAt60(196, 120, 22)
 	}
@@ -1014,12 +1014,12 @@ func mobileSheetSpring() ui.Animation {
 	}
 
 	// Quick switcher bottom sheet -> swipe down to dismiss
-	a.openQuickPalette(false)
+	a.sidebarUI().OpenQuickPalette(false)
 	rec.hold60(30)
 	if pal, ok := tt.Access(tx.PaletteTitle()); ok {
 		rec.drag60(196, pal.Bounds.Y+16, 196, pal.Bounds.Y+240, 20, 22)
 	} else {
-		a.agent.paletteNav.paletteOpen = false
+		a.agent.paletteNav.PaletteOpen = false
 		rec.hold60(18)
 	}
 

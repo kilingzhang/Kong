@@ -448,12 +448,12 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.hold(10)
 
 		// 8. Open Quick Palette bottom sheet -> drag down to dismiss.
-		a.openQuickPalette(false)
+		a.sidebarUI().OpenQuickPalette(false)
 		rec.hold(18)
 		if pal, ok := tt.Access(tx.PaletteTitle()); ok {
 			rec.drag(196, pal.Bounds.Y+16, 196, pal.Bounds.Y+190, 14, 12)
 		} else {
-			a.agent.paletteNav.paletteOpen = false
+			a.agent.paletteNav.PaletteOpen = false
 			rec.hold(8)
 		}
 

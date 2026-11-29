@@ -14,7 +14,7 @@ func TestAgentTurnStallBannerBadgeAndExtendRPC(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	gw := a.setTestAgentService(h.svc)
 	origFallback := gw.fallback
 
@@ -149,7 +149,7 @@ func TestAgentTurnStallReconcileSignatureAndFormatting(t *testing.T) {
 			Status:    "running",
 		}},
 	}
-	sigEmpty := a.sidebarBucketsSignature()
+	sigEmpty := a.sidebarUI().BucketsSignature()
 
 	st1 := &agentproto.SessionStallState{
 		Kind:        agentproto.StallKindIdleProcess,
@@ -168,7 +168,7 @@ func TestAgentTurnStallReconcileSignatureAndFormatting(t *testing.T) {
 	if a.reconcileAgentSessionRuntimeStatus(sessID, auth) {
 		t.Fatal("expected identical TurnStall reconcile to report unchanged")
 	}
-	sigWarned := a.sidebarBucketsSignature()
+	sigWarned := a.sidebarUI().BucketsSignature()
 	if sigWarned == sigEmpty {
 		t.Fatal("expected sidebarBucketsSignature to change when TurnStall appears")
 	}
@@ -179,7 +179,7 @@ func TestAgentTurnStallReconcileSignatureAndFormatting(t *testing.T) {
 	if !a.reconcileAgentSessionRuntimeStatus(sessID, auth) {
 		t.Fatal("expected CPU bucket change to mark reconcile dirty")
 	}
-	if sigUpdated := a.sidebarBucketsSignature(); sigUpdated == sigWarned {
+	if sigUpdated := a.sidebarUI().BucketsSignature(); sigUpdated == sigWarned {
 		t.Fatal("expected sidebarBucketsSignature to change when TurnStall CPU changes")
 	}
 

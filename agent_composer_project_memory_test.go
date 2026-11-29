@@ -297,12 +297,12 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 
 	// 1. Remote cache arrives before local index: default upgrades to local once local arrives.
 	a.recordServerAgentIndex(host.ID, remoteSnap)
-	if a.agent.sidebarSearch.selectedProjectID != remoteProjID {
-		t.Fatalf("expected temporary fallback to only available remote project %q, got %q", remoteProjID, a.agent.sidebarSearch.selectedProjectID)
+	if a.agent.sidebarSearch.SelectedProjectID != remoteProjID {
+		t.Fatalf("expected temporary fallback to only available remote project %q, got %q", remoteProjID, a.agent.sidebarSearch.SelectedProjectID)
 	}
 	a.recordLocalAgentIndex(localSnap)
-	if a.agent.sidebarSearch.selectedProjectID != "proj-kong" {
-		t.Fatalf("expected default project to upgrade to local proj-kong once local index arrives, got %q", a.agent.sidebarSearch.selectedProjectID)
+	if a.agent.sidebarSearch.SelectedProjectID != "proj-kong" {
+		t.Fatalf("expected default project to upgrade to local proj-kong once local index arrives, got %q", a.agent.sidebarSearch.SelectedProjectID)
 	}
 
 	// 2. Viewing a remote session with no remembered choice still defaults New Session to a local project.
@@ -346,12 +346,12 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	b.gw.hosts = []kongproto.HostRecord{host}
 	b.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
 	b.recordLocalAgentIndex(localSnap)
-	if b.agent.sidebarSearch.selectedProjectID != "proj-kong" {
-		t.Fatalf("expected temporary local default before remembered remote host connects, got %q", b.agent.sidebarSearch.selectedProjectID)
+	if b.agent.sidebarSearch.SelectedProjectID != "proj-kong" {
+		t.Fatalf("expected temporary local default before remembered remote host connects, got %q", b.agent.sidebarSearch.SelectedProjectID)
 	}
 	b.recordServerAgentIndex(host.ID, remoteSnap)
-	if b.agent.sidebarSearch.selectedProjectID != remoteProjID {
-		t.Fatalf("expected remembered remote project %q restored once remote index arrives, got %q", remoteProjID, b.agent.sidebarSearch.selectedProjectID)
+	if b.agent.sidebarSearch.SelectedProjectID != remoteProjID {
+		t.Fatalf("expected remembered remote project %q restored once remote index arrives, got %q", remoteProjID, b.agent.sidebarSearch.SelectedProjectID)
 	}
 
 	// 5. If the remembered project disappears, New Session falls back to a local project.

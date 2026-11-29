@@ -144,7 +144,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 		st := ui.NewTester(func(c *ui.Context) {
 			appView.applyTheme(c)
 			p := appView.themePalette(sh.dark, kit.Colors(sh.dark))
-			lblCol := agentTraceLabelColor(sh.dark, p, false)
+			lblCol := kit.AgentTraceLabelColor(sh.dark, p, false)
 			ui.Column(c).Fill().Background(p.Canvas).Padding(18).Gap(12).Children(func() {
 				ui.Text(c, sh.name+" @ "+curStep.String()).FontSize(11).TextColor(p.Text.Alpha(0.55))
 				// Inline session timeline rows in 2 balanced columns for every loader kind.

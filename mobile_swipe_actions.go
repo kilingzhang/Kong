@@ -130,8 +130,8 @@ func (a *app) mobileSwipeScrollGateActive(c *ui.Context, listSt *mobileSwipeList
 		return false
 	}
 	now := c.Now()
-	curY := a.agent.sidebarShelves.sidebarListScroll.Y
-	curSearchY := a.agent.sidebarShelves.sidebarSearchScroll.Y
+	curY := a.agent.sidebarShelves.SidebarListScroll.Y
+	curSearchY := a.agent.sidebarShelves.SidebarSearchScroll.Y
 	scrolledDelta := false
 	if listSt.scrollInitialized {
 		if mobileSwipeAbs(curY-listSt.lastScrollY) > 1.5 ||
@@ -144,8 +144,8 @@ func (a *app) mobileSwipeScrollGateActive(c *ui.Context, listSt *mobileSwipeList
 	listSt.scrollInitialized = true
 
 	scrolling := scrolledDelta ||
-		a.agent.sidebarShelves.sidebarListScroll.Scrolling() || a.agent.sidebarShelves.sidebarListScroll.Active() ||
-		a.agent.sidebarShelves.sidebarSearchScroll.Scrolling() || a.agent.sidebarShelves.sidebarSearchScroll.Active()
+		a.agent.sidebarShelves.SidebarListScroll.Scrolling() || a.agent.sidebarShelves.SidebarListScroll.Active() ||
+		a.agent.sidebarShelves.SidebarSearchScroll.Scrolling() || a.agent.sidebarShelves.SidebarSearchScroll.Active()
 	if scrolling {
 		listSt.lastScrollActiveAt = now
 		// Scrolling the list vertically closes any currently revealed row tray.

@@ -726,7 +726,7 @@ func (h *approvalsHost) HasBlockingPopover(blockID string) bool {
 	if h.a == nil {
 		return false
 	}
-	if h.a.agent.paletteNav.paletteOpen {
+	if h.a.agent.paletteNav.PaletteOpen {
 		return true
 	}
 	pv := h.a.agent.panes[blockID]

@@ -161,7 +161,7 @@ func (h *threadDetailsHost) FindProject(id string) (agentproto.Project, bool) {
 }
 func (h *threadDetailsHost) UserProjects() []agentproto.Project { return h.a.agentUserProjects() }
 func (h *threadDetailsHost) ProjectDisplayName(tx locales.Messages, p agentproto.Project) string {
-	return h.a.projectDisplayName(tx, p)
+	return kit.ProjectDisplayName(tx, p)
 }
 func (h *threadDetailsHost) FindSession(id string) (agentproto.Session, bool) {
 	return h.a.agentFindSession(id)
@@ -453,7 +453,7 @@ func (h *threadDetailsHost) RenderWorktreeRepoSwitcher(c *ui.Context, args threa
 	})
 }
 func (h *threadDetailsHost) RenderProjectMonogram(c *ui.Context, dark bool, p kit.Palette, name string) {
-	renderProjectMonogram(c, projectMonogramOpts{dark: dark, p: p, name: name, size: 17, radius: 4, fontSize: 9.5})
+	kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: dark, P: p, Name: name, Size: 17, Radius: 4, FontSize: 9.5})
 }
 func (h *threadDetailsHost) AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []threaddetails.MenuActionItem) {
 	mapped := make([]phoneActionSheetItem, len(items))

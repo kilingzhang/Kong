@@ -823,7 +823,7 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 	aEmpty.material = 0
 	aEmpty.setTestAgentService(h.svc)
 	aEmpty.applyAgentIndex(snap)
-	aEmpty.agent.sidebarSearch.selectedProjectID = ""
+	aEmpty.agent.sidebarSearch.SelectedProjectID = ""
 	emptyBlk := &UIBlock{ID: "empty-blk", Kind: blockKindAgentChat}
 	aEmpty.ensureLayout().Blocks[emptyBlk.ID] = emptyBlk
 	emptyPV := aEmpty.agent.ensurePaneView(emptyBlk.ID)
@@ -890,7 +890,7 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 	savePillSnap(t, ttEmpty, "pill-new-session-empty-longpress-overdrive.png")
 	ttEmpty.Release(ex, ey)
 	ttEmpty.Frame()
-	if aEmpty.agent.sidebarSearch.selectedProjectID != proj.ID || emptyPV.targetProjectID != proj.ID {
-		t.Fatalf("expected clicking empty-new-session pill to target project %s, got selected=%q pv=%q", proj.ID, aEmpty.agent.sidebarSearch.selectedProjectID, emptyPV.targetProjectID)
+	if aEmpty.agent.sidebarSearch.SelectedProjectID != proj.ID || emptyPV.targetProjectID != proj.ID {
+		t.Fatalf("expected clicking empty-new-session pill to target project %s, got selected=%q pv=%q", proj.ID, aEmpty.agent.sidebarSearch.SelectedProjectID, emptyPV.targetProjectID)
 	}
 }

@@ -391,8 +391,8 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 		}
 	}
 	updateStatus(a.agent.index.Sessions, true)
-	if (status == "running" || status == "interrupted") && a.agent.sidebarShelves.keepActiveUnreadSessionID == sessionID {
-		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
+	if (status == "running" || status == "interrupted") && a.agent.sidebarShelves.KeepActiveUnreadSessionID == sessionID {
+		a.agent.sidebarShelves.KeepActiveUnreadSessionID = ""
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
 	a.gw.mu.Lock()

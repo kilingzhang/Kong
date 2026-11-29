@@ -1,12 +1,14 @@
 package main
 
 import (
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	companionui "kong/internal/ui/chat/companion"
+	sidebarui "kong/internal/ui/chat/sidebar"
 	worktreeui "kong/internal/ui/chat/worktree"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 type agentProviderStatusState struct {
@@ -29,84 +31,21 @@ type agentProviderStatusState struct {
 	claudeSettings           claudeSettingsFormState
 }
 
-type agentSidebarSearchState struct {
-	selectedProjectID     string
-	selectedProjectAuto   bool
-	renamingSessionID     string
-	renamingSessionSource string
-	renameOriginalTitle   string
-	renameDraft           string
-	searchHighlightIdx    int
-	searchHandle          ui.Handle
-	searchPendingFocus    bool
-	// searchShown is the match scrolled into view as the highlight moved to
-	// it, and searchShownQuery the query it was found under: the match
-	// highlighted shows once, so the wheel scrolls on past it, and the
-	// first again as the query changes.
-	searchShown               string
-	searchShownQuery          string
-	projectFilterIDs          map[string]bool
-	machineFilterIDs          map[string]bool
-	machineFilterPicking      bool
-	projectFilterOpen         bool
-	projectFilterQuery        string
-	sidebarHeaderHandle       ui.Handle
-	projectFilterBtnHandle    ui.Handle
-	projectFilterSearchHandle ui.Handle
-	projectFilterPendingFocus bool
-	projectFilterHighlight    int
-	projectFilterOpenedAt     time.Time
-	// projectFilterShown scrolls the highlighted row into view as the
-	// highlight moves to it, and projectFilterShownQuery the query it was
-	// found under, as searchShown does for the sidebar's search.
-	projectFilterShown      string
-	projectFilterShownQuery string
-}
+type agentSidebarSearchState = sidebarui.SearchState
 
-type agentSidebarShelfState struct {
-	workingExpanded           bool
-	scheduledExpanded         bool
-	olderExpanded             bool
-	settledExpanded           bool
-	sidebarRecentSessionID    string
-	sidebarRecentPosition     int
-	keepActiveUnreadSessionID string
-	sidebarListScroll         ui.ScrollState
-	sidebarSearchScroll       ui.ScrollState
-	sidebarBucketsCache       sidebarBucketsCacheState
-	hoveredSessionID          string
-	hoveredProjectID          string
-	sidebarHoverCardID        string
-	sidebarHoverCardSince     time.Time
-	sidebarHoverCardAnchor    ui.Handle
-	sidebarRefresh            ui.RefreshState
-	sidebarRefreshSeq         uint64
-}
+type agentSidebarShelfState = sidebarui.ShelfState
 
 type agentPaletteNavState struct {
-	paletteScroll         ui.ScrollState
-	paletteCache          quickPaletteCacheState
-	paletteOpen           bool
-	paletteQuery          string
-	paletteHighlight      int
-	palettePreferCommands bool
-	paletteInputHandle    ui.Handle
-	palettePendingFocus   bool
-	// paletteShown is the entry scrolled into view as the highlight moved
-	// to it, and paletteShownQuery the query it was found under: the entry
-	// highlighted then scrolls into view once, so the wheel scrolls on
-	// past it, and the first entry again as the query changes.
-	paletteShown      string
-	paletteShownQuery string
-	navHistory        []workspaceNavEntry
-	navIndex          int
-	navApplying       bool
-	swipeDir          int // -1 back, +1 forward, 0 idle
-	swipeDist         float32
-	swipeY            float32
-	swipeTime         time.Time
-	swipeLocked       bool
-	swipeIgnored      bool
+	sidebarui.PaletteState
+	navHistory  []workspaceNavEntry
+	navIndex    int
+	navApplying bool
+	swipeDir    int // -1 back, +1 forward, 0 idle
+	swipeDist   float32
+	swipeY      float32
+	swipeTime   time.Time
+	swipeLocked bool
+	swipeIgnored bool
 }
 
 type agentFrontendCaches struct {

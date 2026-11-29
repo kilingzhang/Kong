@@ -330,7 +330,7 @@ func TestScreensaverFluidInteractionAndExit(t *testing.T) {
 	if !a.shell().Screensaver.Open {
 		t.Fatal("Cmd+K unexpectedly exited screensaver")
 	}
-	if a.agent.paletteNav.paletteOpen {
+	if a.agent.paletteNav.PaletteOpen {
 		t.Fatal("key leaked through and opened Quick Switcher")
 	}
 	tt.Type("hello")
@@ -345,7 +345,7 @@ func TestScreensaverFluidInteractionAndExit(t *testing.T) {
 	if a.shell().Screensaver.Open {
 		t.Fatal("Esc did not exit screensaver")
 	}
-	if a.agent.paletteNav.paletteOpen {
+	if a.agent.paletteNav.PaletteOpen {
 		t.Fatal("Esc leaked through and opened Quick Switcher")
 	}
 }

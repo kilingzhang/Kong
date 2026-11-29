@@ -169,17 +169,17 @@ func TestChatHeaderBreadcrumbsNavigate(t *testing.T) {
 	}
 	tt.ClickAt(sessCrumb.Bounds.X+sessCrumb.Bounds.W/2, sessCrumb.Bounds.Y+sessCrumb.Bounds.H/2)
 	tt.Frame()
-	if !a.agent.paletteNav.paletteOpen {
+	if !a.agent.paletteNav.PaletteOpen {
 		t.Fatal("session breadcrumb did not open the quick switcher")
 	}
 	saveBreadcrumbSnapshot(t, tt, "header-session-switcher")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.paletteNav.paletteOpen {
+	if a.agent.paletteNav.PaletteOpen {
 		t.Fatal("quick switcher did not close")
 	}
 
-	projCrumb, ok := headerAccess(tt, a.projectDisplayName(a.msg(), proj))
+	projCrumb, ok := headerAccess(tt, kit.ProjectDisplayName(a.msg(), proj))
 	if !ok {
 		t.Fatalf("project breadcrumb missing: %v", tt.Texts())
 	}
@@ -189,7 +189,7 @@ func TestChatHeaderBreadcrumbsNavigate(t *testing.T) {
 		t.Fatalf("project switcher did not open: %v", tt.Texts())
 	}
 	saveBreadcrumbSnapshot(t, tt, "header-project-menu")
-	click(t, tt, a.projectDisplayName(a.msg(), other))
+	click(t, tt, kit.ProjectDisplayName(a.msg(), other))
 	tt.Frame()
 	activeWin := a.ensureLayout().activeWindow()
 	chatBlk := a.ensureLayout().Blocks[activeWin.FocusedBlockID]

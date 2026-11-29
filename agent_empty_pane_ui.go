@@ -1,6 +1,7 @@
 package main
 
 import (
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -268,7 +269,7 @@ type agentBottomSheetOpenKey struct {
 func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages, selected *string, proj agentproto.Project) ui.Element {
 	projSID, _ := splitServerEntityID(proj.ID)
 	canRevealProj := proj.ID != "" && !proj.IsCreation() && a.canOpenInLocalHostShell(projSID)
-	projDisplay := a.projectDisplayName(tx, proj)
+	projDisplay := kit.ProjectDisplayName(tx, proj)
 	projLabel := projDisplay
 	if a.hasRemoteHosts() && proj.ID != "" && !proj.IsCreation() {
 		projLabel = a.serverLabel(projSID) + " · " + projDisplay
@@ -337,15 +338,15 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p kit.Palette
 	}
 	a.attachAdaptiveContextMenu(c, p, b, "hdr-proj-actions-"+proj.ID, shownText, hdrProjItems)
 
-	a.renderAgentProjectPickerPopover(c, t, p, tones, tx, b, agentProjectPickerProps{
-		keyID:         fmt.Sprintf("bottom-proj-sheet-%p", selected),
-		sheetTitle:    projLabel,
-		selected:      selected,
-		open:          open,
-		currentProjID: proj.ID,
-		attachFrom:    ui.AnchorTopStart,
-		attachTo:      ui.AnchorBottomStart,
-		onOpenSheet:   func() { a.blurFocusedInputs(c) },
+	a.sidebarUI().RenderProjectPickerPopover(c, t, p, tones, tx, b, sidebarui.ProjectPickerProps{
+		KeyID:         fmt.Sprintf("bottom-proj-sheet-%p", selected),
+		SheetTitle:    projLabel,
+		Selected:      selected,
+		Open:          open,
+		CurrentProjID: proj.ID,
+		AttachFrom:    ui.AnchorTopStart,
+		AttachTo:      ui.AnchorBottomStart,
+		OnOpenSheet:   func() { a.blurFocusedInputs(c) },
 	})
 	return b
 }
@@ -493,12 +494,12 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 	}
 	// Keep the empty-state card compact at the top of the pane so Y >= 210 stays bare surface.
 	ui.Column(c.Key("chat-empty-"+blk.ID)).Padding(14, 18).Gap(6).MaxWidth(520).MinWidth(0).Shrink(0).Children(func() {
-		proj, ok := a.agentFindProject(a.agent.sidebarSearch.selectedProjectID)
+		proj, ok := a.agentFindProject(a.agent.sidebarSearch.SelectedProjectID)
 		if !ok {
 			proj, _ = a.agentDefaultProject()
 		}
 		renderTitle(tx.AgentEmptyNoSessionTitle())
-		ui.Text(c, tx.AgentEmptyNoSessionBody(a.projectDisplayName(tx, proj))).FontSize(m.SmallFont).TextColor(tones.Secondary)
+		ui.Text(c, tx.AgentEmptyNoSessionBody(kit.ProjectDisplayName(tx, proj))).FontSize(m.SmallFont).TextColor(tones.Secondary)
 		ui.Row(c).Padding(4, 0, 0, 0).Gap(8).Wrap().Children(func() {
 			emptyNewBtn := ui.ButtonBase(c.Key("empty-new-session-"+blk.ID)).
 				Height(32).Padding(0, 14, 0, 12).Gap(7).

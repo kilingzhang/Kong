@@ -700,12 +700,12 @@ func (a *app) applyHostsListOutput(out kongproto.HostsListOutput) {
 	a.gw.mu.Unlock()
 
 	if !a.hasRemoteHosts() {
-		clear(a.agent.sidebarSearch.machineFilterIDs)
-		a.agent.sidebarSearch.machineFilterPicking = false
+		clear(a.agent.sidebarSearch.MachineFilterIDs)
+		a.agent.sidebarSearch.MachineFilterPicking = false
 	} else {
-		for sid := range a.agent.sidebarSearch.machineFilterIDs {
+		for sid := range a.agent.sidebarSearch.MachineFilterIDs {
 			if sid != localServerID && !keep[sid] {
-				delete(a.agent.sidebarSearch.machineFilterIDs, sid)
+				delete(a.agent.sidebarSearch.MachineFilterIDs, sid)
 			}
 		}
 	}

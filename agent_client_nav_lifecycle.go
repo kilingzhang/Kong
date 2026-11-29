@@ -233,7 +233,7 @@ func (a *app) applyNavEntry(e workspaceNavEntry) {
 			a.pinOtherUnboundPaneProjects(blk.ID)
 			a.switchChatBlockToDraft(blk, e.ProjectID)
 			pv.targetProjectID = e.ProjectID
-			a.agent.sidebarSearch.selectedProjectID = e.ProjectID
+			a.agent.sidebarSearch.SelectedProjectID = e.ProjectID
 			a.syncAgentAttachments()
 			a.invalidateAllWindows()
 		}
@@ -354,8 +354,8 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 	pv.cosmos = cosmos.DirectorState{}
 	pv.emptyFluid = kit.PixelFluidState{}
 	pv.targetProjectID = projectID
-	a.agent.sidebarSearch.selectedProjectID = projectID
-	a.agent.sidebarSearch.selectedProjectAuto = false
+	a.agent.sidebarSearch.SelectedProjectID = projectID
+	a.agent.sidebarSearch.SelectedProjectAuto = false
 	a.enterPhoneThreadView()
 	a.recordWorkspaceNav()
 	a.syncAgentAttachments()
@@ -523,8 +523,8 @@ func (a *app) bindCreatedAgentSession(req agentTurnSubmitRequest, bind agentCrea
 	}
 	projSID, _ := splitServerEntityID(projectID)
 	a.recordMutationAgentIndex(projSID, snap)
-	a.agent.sidebarSearch.selectedProjectID = projectID
-	a.agent.sidebarSearch.selectedProjectAuto = false
+	a.agent.sidebarSearch.SelectedProjectID = projectID
+	a.agent.sidebarSearch.SelectedProjectAuto = false
 	a.setRememberedNewSessionProjectID(projectID)
 	a.agentEnsureProjectRevealed(projectID)
 	sv := a.agent.ensureSessionView(sess.ID)

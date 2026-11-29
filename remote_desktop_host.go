@@ -353,7 +353,7 @@ func (h *remoteDesktopHost) IsEmbeddedTabFocused(rpID string) bool {
 	if h.a == nil || h.a.layout == nil || rpID == "" {
 		return false
 	}
-	if h.a.agent.paletteNav.paletteOpen || h.a.settings.Window.InWindowOpen {
+	if h.a.agent.paletteNav.PaletteOpen || h.a.settings.Window.InWindowOpen {
 		return false
 	}
 	win := h.a.layout.windowContainingBlock(rpID)
@@ -461,7 +461,7 @@ func (h *shortcutsHost) FocusSidebarSearch() bool        { return h.a.focusSideb
 func (h *shortcutsHost) NavigateHistory(delta int) bool  { return h.a.navigateHistory(delta) }
 func (h *shortcutsHost) TriggerNewSession()              { h.a.triggerShortcutNewSession() }
 func (h *shortcutsHost) ToggleActiveOrSelectedPin() bool { return h.a.toggleActiveOrSelectedPin() }
-func (h *shortcutsHost) ToggleQuickPalette(cmd bool)     { h.a.toggleQuickPalette(cmd) }
+func (h *shortcutsHost) ToggleQuickPalette(cmd bool)     { h.a.sidebarUI().ToggleQuickPalette(cmd) }
 func (h *shortcutsHost) ToggleScreensaver()              { h.a.shell().ToggleScreensaver() }
 func (h *shortcutsHost) ToggleLayoutGuides()             { h.a.shell().ToggleLayoutGuides() }
 func (h *shortcutsHost) CheckUpdatesInteractive(w *mygo.Window) {

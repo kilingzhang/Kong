@@ -60,7 +60,7 @@ func TestMobileSessionLongPressOpensUnifiedBottomActionSheet(t *testing.T) {
 		tx.AgentPinSession(),
 		tx.AgentMarkSessionUnread(),
 		tx.AgentSettleSession(),
-		tx.SidebarFilterByProject(a.projectDisplayName(tx, proj)),
+		tx.SidebarFilterByProject(kit.ProjectDisplayName(tx, proj)),
 		tx.AgentCopyPath(),
 		tx.AgentRenameSession(),
 		tx.AgentRegenerateTitle(),

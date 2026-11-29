@@ -96,8 +96,8 @@ func (a *app) agentBlockEffectiveServerAndRoot(blk *UIBlock) (serverID, rootPath
 			rootPath = cwd
 		}
 	}
-	if rootPath == "" && a.agent.sidebarSearch.selectedProjectID != "" {
-		if p, ok := a.agentFindProject(a.agent.sidebarSearch.selectedProjectID); ok {
+	if rootPath == "" && a.agent.sidebarSearch.SelectedProjectID != "" {
+		if p, ok := a.agentFindProject(a.agent.sidebarSearch.SelectedProjectID); ok {
 			proj = p
 			hasProj = true
 			rootPath = strings.TrimSpace(p.RootPath)

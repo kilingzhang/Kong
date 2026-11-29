@@ -349,7 +349,7 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 		Name:     "DemoProject",
 		RootPath: "/Users/example/DemoProject",
 	}}
-	a.agent.sidebarSearch.selectedProjectID = "proj-demo"
+	a.agent.sidebarSearch.SelectedProjectID = "proj-demo"
 	tt.SetSize(720, 480)
 	tt.Frame()
 	if !tt.HasText("DemoProject") || !tt.HasText("Add Folder…") || !tt.HasText("Codex CLI ready") {
@@ -644,7 +644,7 @@ func TestOnboardingRenderArtifacts(t *testing.T) {
 		Name:     "Kong",
 		RootPath: "/Users/example/Kong",
 	}}
-	a.agent.sidebarSearch.selectedProjectID = "proj-kong"
+	a.agent.sidebarSearch.SelectedProjectID = "proj-kong"
 	a.shell().SetOnboardingStep(shellui.OnboardStepReady, time.Time{})
 	tt.Frame()
 	tt.Advance(280 * time.Millisecond)

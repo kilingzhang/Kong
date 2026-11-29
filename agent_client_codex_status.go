@@ -200,7 +200,7 @@ func (a *app) ensureModelCatalogsForOpenPanes() {
 			}
 		}
 	}
-	if pid := a.agent.sidebarSearch.selectedProjectID; pid != "" && !a.agent.sidebarSearch.selectedProjectAuto {
+	if pid := a.agent.sidebarSearch.SelectedProjectID; pid != "" && !a.agent.sidebarSearch.SelectedProjectAuto {
 		psid, _ := splitServerEntityID(pid)
 		checkSID(psid)
 	}

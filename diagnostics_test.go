@@ -555,7 +555,7 @@ func TestSessionContextMenuCopySessionIDAcrossAllSurfaces(t *testing.T) {
 			UpdatedAt:       nowMs - 6000,
 		},
 	}
-	a.agent.sidebarShelves.settledExpanded = true
+	a.agent.sidebarShelves.SettledExpanded = true
 
 	tt := testpreview.NewTester(t, a.view, 1280, 820)
 	tt.Advance(300 * time.Millisecond)
@@ -648,7 +648,7 @@ func TestSessionContextMenuCopySessionIDAcrossAllSurfaces(t *testing.T) {
 	// 7. Quick Palette (Cmd+K) session row right-click also supports Copy Session ID.
 	a.agent.searchQuery = ""
 	a.setLanguage("en")
-	a.openQuickPalette(false)
+	a.sidebarUI().OpenQuickPalette(false)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	for _, info := range tt.AccessAll() {

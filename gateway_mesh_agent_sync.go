@@ -525,8 +525,8 @@ func (a *app) onRemoteProjectAddedForBlock(serverID string, qualifiedRaw json.Ra
 	a.gw.mu.Unlock()
 
 	delete(a.agent.collapsedProjects, out.Project.ID)
-	a.agent.sidebarSearch.selectedProjectID = out.Project.ID
-	a.agent.sidebarSearch.selectedProjectAuto = false
+	a.agent.sidebarSearch.SelectedProjectID = out.Project.ID
+	a.agent.sidebarSearch.SelectedProjectAuto = false
 	a.rebuildMergedAgentIndex()
 	if bindBlockID != "" {
 		a.agentSelectProjectForPane(bindBlockID, out.Project.ID)

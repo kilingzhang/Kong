@@ -249,7 +249,7 @@ func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckAr
 			ui.Row(c.Key("session-goal-hdr-" + sess.ID)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Row(c.Key("session-goal-meta-" + sess.ID)).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 					if vis.isActive && working {
-						kit.RenderPixelOrbitSpinner(c, 11, t.Dark, sidebarStatusSpritePalette(vis.tone), disableMotion)
+						kit.RenderPixelOrbitSpinner(c, 11, t.Dark, kit.SidebarStatusSpritePalette(vis.tone), disableMotion)
 					} else {
 						vis.icon.StandardView(c, vis.tone).Shrink(0)
 					}

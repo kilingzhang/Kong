@@ -123,8 +123,9 @@ const (
 	SessionRoleWorker      = "worker"
 	SessionRoleVerifier    = "verifier"
 
-	ProjectMetaSystemKey = "system"
-	CreationProjectName  = "Kong"
+	ProjectMetaSystemKey     = "system"
+	CreationProjectName      = "Kong"
+	CreationVirtualProjectID = "__creation_kong__"
 )
 
 // Canonical session lineage kinds.

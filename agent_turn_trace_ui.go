@@ -234,7 +234,7 @@ func (a *app) renderRunningTurnTrace(
 			sv.disclosures.traceWasRunning = make(map[string]bool)
 		}
 		sv.disclosures.traceWasRunning[traceKey] = true
-		liveCol := agentTraceLabelColor(t.Dark, p, false)
+		liveCol := kit.AgentTraceLabelColor(t.Dark, p, false)
 		ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
 			MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 			renderAgentTimelineLoader(c, firstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
@@ -288,7 +288,7 @@ func (a *app) renderRunningTurnTrace(
 		a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, false, 0)
 		showPostWork := !anyGroupRunning && (anyGroupExpanded || (len(groups) > 0 && groups[len(groups)-1].kind == agentTimelineAnsweredInput))
 		if showPostWork {
-			workCol := agentTraceLabelColor(t.Dark, p, false)
+			workCol := kit.AgentTraceLabelColor(t.Dark, p, false)
 			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
 				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 				renderAgentTimelineLoader(c, firstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
@@ -375,11 +375,11 @@ func (a *app) renderWorkedForDisclosure(
 				}
 				row.Children(func() {
 					activeRow := row.Hovered() || row.Pressed()
-					labelCol := agentTraceLabelColor(t.Dark, p, activeRow)
-					chevCol := agentTraceMetaColor(t.Dark, p, activeRow)
+					labelCol := kit.AgentTraceLabelColor(t.Dark, p, activeRow)
+					chevCol := kit.AgentTraceMetaColor(t.Dark, p, activeRow)
 					labelmotion.RenderMorphLabel(c, "worked-label-"+traceKey, label, traceFont, labelCol,
 						labelmotion.Style{DisableMotion: disableMotion}).Shrink(1)
-					renderAgentTraceChevron(c, bodyProg*90, chevCol)
+					kit.RenderAgentTraceChevron(c, bodyProg*90, chevCol)
 				})
 				row.OnClick(func() {
 					next := !workedExpanded

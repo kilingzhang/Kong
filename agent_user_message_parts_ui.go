@@ -47,7 +47,7 @@ func (a *app) renderUserMessageSkillMentionChips(c *ui.Context, mc userMessageBo
 					mBtn := ui.ButtonBase(c.Key("user-mention-"+itemKey+"-"+strconv.Itoa(idx))).
 						Padding(2, 7).Radius(99).Center().
 						Background(tones.CardBg).Border(0.5, tones.CardBorder).Label(lbl)
-					keepAgentPreviewControlInView(mBtn, sidebarPreview)
+					kit.KeepPreviewControlInView(mBtn, sidebarPreview)
 					if tip != "" {
 						mBtn.Tooltip(tip)
 					}
@@ -107,14 +107,14 @@ func (a *app) renderUserMessageImageGallery(c *ui.Context, mc userMessageBodyRen
 					}
 				}
 				if sidebarPreview {
-					tileW, tileH = 44, agentSidebarPreviewControlHeight
+					tileW, tileH = 44, kit.AgentSidebarPreviewControlHeight
 				}
 
 				tile := ui.ButtonBase(c.Key("user-att-img-"+itemKey+"-"+strconv.Itoa(idx))).
 					Size(tileW, tileH).MaxWidthPercent(100).MinWidth(0).Radius(10).Clip().Center().
 					Background(tones.CardBg).Border(0.5, tones.CardBorder).
 					Label(label).Disabled(!canOpen)
-				keepAgentPreviewControlInView(tile, sidebarPreview)
+				kit.KeepPreviewControlInView(tile, sidebarPreview)
 				if canOpen {
 					tile.Tooltip(tx.AgentPreviewFileTooltip(label))
 					if tile.Pressed() {
@@ -186,7 +186,7 @@ func (a *app) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRender
 					Background(tones.CardBg).Border(0.5, tones.CardBorder)
 				playSize := float32(26)
 				if sidebarPreview {
-					player.Height(agentSidebarPreviewControlHeight).Padding(0, 6).Radius(6).Gap(5)
+					player.Height(kit.AgentSidebarPreviewControlHeight).Padding(0, 6).Radius(6).Gap(5)
 					playSize = 20
 				}
 				player.Children(func() {
@@ -202,7 +202,7 @@ func (a *app) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRender
 					playBtn := ui.ButtonBase(c.Key("user-audio-play-"+itemKey+"-"+strconv.Itoa(idx))).
 						Size(playSize, playSize).Radius(playSize / 2).Center().Shrink(0).
 						Background(p.Accent).Label(playLbl).Tooltip(playLbl).Disabled(!canPlay)
-					keepAgentPreviewControlInView(playBtn, sidebarPreview)
+					kit.KeepPreviewControlInView(playBtn, sidebarPreview)
 					if canPlay {
 						if playBtn.Pressed() {
 							playBtn.Background(p.Accent.Alpha(0.84))
@@ -222,7 +222,7 @@ func (a *app) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRender
 							nameBtn := ui.ButtonBase(c.Key("user-audio-name-" + itemKey + "-" + strconv.Itoa(idx))).
 								Grow(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Start).Radius(4).
 								Label(label).Disabled(!canOpen)
-							keepAgentPreviewControlInView(nameBtn, sidebarPreview)
+							kit.KeepPreviewControlInView(nameBtn, sidebarPreview)
 							if canOpen {
 								nameBtn.Tooltip(tx.AgentPreviewFileTooltip(label))
 								if nameBtn.Hovered() {
@@ -259,7 +259,7 @@ func (a *app) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRender
 						waveBtn := ui.ButtonBase(c.Key("user-audio-wave-" + itemKey + "-" + strconv.Itoa(idx))).
 							FillWidth().Height(12).Radius(3).Label(label).
 							Tooltip(tx.AgentPreviewFileTooltip(label)).Disabled(!canOpen)
-						keepAgentPreviewControlInView(waveBtn, sidebarPreview)
+						kit.KeepPreviewControlInView(waveBtn, sidebarPreview)
 						if canOpen {
 							waveBtn.OnClick(func() {
 								a.agentPreviewMediaAt(location, m, label)
@@ -314,7 +314,7 @@ func (a *app) renderUserMessageFileChips(c *ui.Context, mc userMessageBodyRender
 					Height(24).MaxWidthPercent(100).MinWidth(0).Padding(0, 8).Radius(6).Gap(5).AlignItems(ui.Center).
 					Background(tones.CardBg).Border(0.5, tones.CardBorder).
 					Label(displayName).Disabled(!canOpen)
-				keepAgentPreviewControlInView(chipBtn, sidebarPreview)
+				kit.KeepPreviewControlInView(chipBtn, sidebarPreview)
 				if canOpen {
 					chipBtn.Tooltip(tx.AgentPreviewFileTooltip(displayName))
 					if chipBtn.Pressed() {

@@ -20,8 +20,8 @@ func TestSidebarTimeUnitsStayLatinInChinese(t *testing.T) {
 		{"minutes", kit.FormatRelativeAge(tx, now, now.Add(-5*time.Minute).UnixMilli()), "5m"},
 		{"hours", kit.FormatRelativeAge(tx, now, now.Add(-7*time.Hour).UnixMilli()), "7h"},
 		{"days", kit.FormatRelativeAge(tx, now, now.Add(-3*24*time.Hour).UnixMilli()), "3d"},
-		{"duration minutes", formatSidebarDuration(tx, 5*time.Minute), "5m"},
-		{"duration hours", formatSidebarDuration(tx, 2*time.Hour+9*time.Minute), "2h 9m"},
+		{"duration minutes", kit.FormatSidebarDuration(tx, 5*time.Minute), "5m"},
+		{"duration hours", kit.FormatSidebarDuration(tx, 2*time.Hour+9*time.Minute), "2h 9m"},
 	}
 	for _, tc := range cases {
 		if tc.got != tc.want {
@@ -48,7 +48,7 @@ func TestSidebarTimeUnitsRenderLatinInChinese(t *testing.T) {
 		}
 	}
 	env.a.applyAgentIndex(snap)
-	env.a.agent.sidebarShelves.olderExpanded = true
+	env.a.agent.sidebarShelves.OlderExpanded = true
 	env.tt.Frame()
 	for _, want := range []string{"5m", "7h", "3d"} {
 		if !env.tt.HasText(want) {

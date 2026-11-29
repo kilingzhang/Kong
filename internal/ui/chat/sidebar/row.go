@@ -1,4 +1,4 @@
-package main
+package sidebar
 
 import (
 	"github.com/egoist/mygo/ui"
@@ -19,15 +19,15 @@ type agentSidebarSessionRowSpec struct {
 	keyPrefix         string
 	searchHighlighted bool
 	recentPosition    int
-	previews          *agentSidebarPreviewRequests
+	previews          *sidebarPreviewRequests
 }
 
-func (a *app) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSpec) {
+func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSpec) {
 	t, p, m, tx := spec.t, spec.p, spec.m, spec.tx
 	sess, active, keyPrefix := spec.sess, spec.active, spec.keyPrefix
 	searchHighlighted, recentPosition, previews := spec.searchHighlighted, spec.recentPosition, spec.previews
-	phoneRoot := a.usesPhoneSessionRoot()
-	sessRowH, monogramSize, monogramRadius := agentSessionCardHeight(m), float32(14), float32(3.5)
+	phoneRoot := s.h.UsesPhoneSessionRoot()
+	sessRowH, monogramSize, monogramRadius := SessionCardHeight(m), float32(14), float32(3.5)
 	if phoneRoot {
 		sessRowH = max(58, m.FontSize*2+28)
 		monogramSize = 16
@@ -42,15 +42,15 @@ func (a *app) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSp
 			monogramRadius = 4.5
 		}
 	}
-	renameSource := a.agent.sidebarSearch.renamingSessionSource
-	showRename := a.agent.sidebarSearch.renamingSessionID == sess.ID && (renameSource == "" && keyPrefix == "sess-" || renameSource == keyPrefix)
+	renameSource := s.search.RenamingSessionSource
+	showRename := s.search.RenamingSessionID == sess.ID && (renameSource == "" && keyPrefix == "sess-" || renameSource == keyPrefix)
 	if showRename {
-		a.renderSidebarSessionRenameRow(c, m, tx, sess, keyPrefix, renameSource, sessRowH)
+		s.renderSidebarSessionRenameRow(c, m, tx, sess, keyPrefix, renameSource, sessRowH)
 		return
 	}
 
-	title := agentSessionTitleText(sess.Title)
-	glass := a.material == 0
+	title := s.h.SessionTitleText(sess.Title)
+	glass := s.h.Material() == 0
 	sessRadius := float32(6)
 	if phoneRoot {
 		sessRadius = 12
@@ -58,58 +58,58 @@ func (a *app) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSp
 			sessRadius = 10
 		}
 	}
-	sideTones := a.agentSidebarTextTones(t, p)
-	statusColors := sidebarSessionStatusColors(t.Dark)
-	pendingCount := a.sidebarSessionPendingCount(sess)
+	sideTones := kit.AgentSidebarTextTones(t, p)
+	statusColors := kit.SidebarSessionStatusColors(t.Dark)
+	pendingCount := s.SessionPendingCount(sess)
 	priority := sidebarPriority(sess, pendingCount)
 	statusLabel, statusTip := "", ""
-	statusTone := statusColors.completed
+	statusTone := statusColors.Completed
 	switch priority {
 	case sidebarUnreadFailure:
 		statusLabel = tx.SidebarUnreadFailure()
 		statusTip = tx.AgentUnreadErrorBadgeTooltip()
-		statusTone = statusColors.failed
+		statusTone = statusColors.Failed
 	case sidebarUnreadResult:
 		statusLabel = tx.SidebarUnreadResult()
 		statusTip = tx.AgentUnreadBadgeTooltip()
 	}
-	proj, hasProj := a.agentFindProject(sess.ProjectID)
+	proj, hasProj := s.h.FindProject(sess.ProjectID)
 	projLabel := tx.AgentProjectFolder()
 	if hasProj && strings.TrimSpace(proj.Name) != "" {
 		projLabel = strings.TrimSpace(proj.Name)
 	}
 	projText := projLabel
 	if hasProj {
-		projText = a.projectDisplayName(tx, proj)
+		projText = kit.ProjectDisplayName(tx, proj)
 	}
-	sid := agentSessionServerID(sess)
+	sid := kit.AgentSessionServerID(sess)
 	hostLabel := ""
-	if sid != localServerID {
-		hostLabel = a.serverLabel(sid)
+	if sid != kit.LocalServerID {
+		hostLabel = s.h.ServerLabel(sid)
 	}
 	if title == "" {
 		title = tx.AgentUntitledSession()
 	}
-	singleProjFiltered := hasProj && len(a.agent.sidebarSearch.projectFilterIDs) == 1 && a.agent.sidebarSearch.projectFilterIDs[proj.ID]
+	singleProjFiltered := hasProj && len(s.search.ProjectFilterIDs) == 1 && s.search.ProjectFilterIDs[proj.ID]
 	stalledBackground := sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0
-	stalledTurn := sessionHasActiveTurnStall(sess)
+	stalledTurn := kit.SessionHasActiveTurnStall(sess)
 	activelyRunning := !stalledBackground && !stalledTurn && sess.HasActiveWork()
 	waitingBackground := stalledBackground
 	turnRunning := activelyRunning || waitingBackground || stalledTurn
-	a.scheduleSidebarRowTimer(c, sess, activelyRunning, waitingBackground)
+	s.scheduleSidebarRowTimer(c, sess, activelyRunning, waitingBackground)
 
 	titleLineH := max(float32(18), m.FontSize+5)
 	metaLineH := max(float32(15), m.FontSize+2)
 	pinH := min(kit.WorkspaceControlSize(c, 16), titleLineH)
 	actionLabel := tx.AgentSettleSession()
-	actionIcon := agentSettleCheckIcon
+	actionIcon := kit.AgentSettleCheckIcon
 	if sess.SettledAt != nil {
 		actionLabel = tx.AgentReopenSession()
 		actionIcon = kit.AgentResetIcon
 	}
 	rc := &sidebarRowRenderCtx{
 		t: t, p: p, m: m, tx: tx,
-		surf: a.agentSurfaces(t, p), sideTones: sideTones, statusColors: statusColors,
+		surf: s.h.AgentSurfaces(t, p), sideTones: sideTones, statusColors: statusColors,
 		sess: sess, proj: proj, previews: previews,
 		keyPrefix: keyPrefix, title: title, projLabel: projLabel, projText: projText,
 		hostLabel: hostLabel, statusLabel: statusLabel, statusTip: statusTip,
@@ -129,17 +129,17 @@ func (a *app) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSp
 		},
 	}
 	buildSessionRow := func(fgBacking ui.Color, suppressClick func() bool) ui.Element {
-		return a.buildSidebarSessionRowElement(c, rc, fgBacking, suppressClick)
+		return s.buildSidebarSessionRowElement(c, rc, fgBacking, suppressClick)
 	}
-	if a.useTouchUI(c) {
-		a.mobileSwipeRowWrap(c, t, p, tx, mobileSwipeRowSpec{
-			rowKey:      keyPrefix + sess.ID,
-			sess:        sess,
-			turnRunning: turnRunning,
-			sessRowH:    sessRowH,
-			sessRadius:  sessRadius,
-			actionLabel: actionLabel,
-			actionIcon:  actionIcon,
+	if s.h.UseTouchUI(c) {
+		s.h.MobileSwipeRowWrap(c, t, p, tx, kit.MobileSwipeRowSpec{
+			RowKey:      keyPrefix + sess.ID,
+			Sess:        sess,
+			TurnRunning: turnRunning,
+			SessRowH:    sessRowH,
+			SessRadius:  sessRadius,
+			ActionLabel: actionLabel,
+			ActionIcon:  actionIcon,
 		}, func(_ ui.Element, fgBacking ui.Color, suppressClick func() bool) ui.Element {
 			return buildSessionRow(fgBacking, suppressClick)
 		})
@@ -148,7 +148,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSp
 	buildSessionRow(ui.Color{}, nil)
 }
 
-func (a *app) scheduleSidebarRowTimer(c *ui.Context, sess agentproto.Session, activelyRunning, waitingBackground bool) {
+func (s *Controller) scheduleSidebarRowTimer(c *ui.Context, sess agentproto.Session, activelyRunning, waitingBackground bool) {
 	if c.WindowHidden() {
 		return
 	}
@@ -170,14 +170,7 @@ func (a *app) scheduleSidebarRowTimer(c *ui.Context, sess agentproto.Session, ac
 			}
 			c.After(rem)
 		}
-	} else if (waitingBackground && sess.BackgroundTaskStalledSinceMs > 0) || sessionHasActiveTurnStall(sess) {
+	} else if (waitingBackground && sess.BackgroundTaskStalledSinceMs > 0) || kit.SessionHasActiveTurnStall(sess) {
 		c.After(time.Minute)
 	}
-}
-
-func sessionHasActiveTurnStall(sess agentproto.Session) bool {
-	return !(sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0) &&
-		sess.HasActiveWork() &&
-		sess.TurnStall != nil &&
-		sess.TurnStall.SinceMs > 0
 }

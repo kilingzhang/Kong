@@ -1,4 +1,4 @@
-package main
+package sidebar
 
 import (
 	"github.com/egoist/mygo/ui"
@@ -8,58 +8,49 @@ import (
 	"strings"
 )
 
-func (a *app) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme, tx locales.Messages, query string) ([]paletteSection, []paletteEntry) {
-	wl := a.ensureLayout()
-	activeBlkID := ""
+func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme, tx locales.Messages, query string) ([]PaletteSection, []PaletteEntry) {
+	ws := s.h.PaletteWorkspaceState()
+	activeBlkID := ws.ActiveBlockID
 	activeSessID := ""
-	winCount := len(wl.Windows)
-	blkCount := len(wl.Blocks)
-	if win := wl.activeWindow(); win != nil {
-		activeBlkID = win.FocusedBlockID
-		if blk := wl.Blocks[activeBlkID]; blk != nil {
-			if blk.Kind == blockKindAgentChat && blk.SessionID != "" {
-				activeSessID = blk.SessionID
-			} else if blk.AgentSessionID != "" {
-				activeSessID = blk.AgentSessionID
-			} else if chatBlk := a.primaryChatBlockInWindow(win); chatBlk != nil {
-				activeSessID = chatBlk.SessionID
-			}
-		}
+	if ws.HasActiveSession {
+		activeSessID = ws.ActiveSession.ID
 	}
+	winCount := ws.WindowCount
+	blkCount := ws.BlockCount
 	ageMin := c.Now().Unix() / 30
-	loc := a.effectiveLocale(c)
-	cache := &a.agent.paletteNav.paletteCache
+	loc := s.h.EffectiveLocale(c)
+	cache := &s.palette.PaletteCache
 	if cache.valid &&
 		cache.query == query &&
-		cache.preferCommands == a.agent.paletteNav.palettePreferCommands &&
+		cache.preferCommands == s.palette.PalettePreferCommands &&
 		cache.dark == t.Dark &&
 		cache.locale == loc &&
-		cache.indexRev == a.agent.index.Revision &&
-		cache.sessionCount == len(a.agent.index.Sessions) &&
-		cache.projectCount == len(a.agent.index.Projects) &&
+		cache.indexRev == s.h.IndexRevision() &&
+		cache.sessionCount == len(s.h.IndexSessions()) &&
+		cache.projectCount == len(s.h.IndexProjects()) &&
 		cache.windowCount == winCount &&
 		cache.blockCount == blkCount &&
 		cache.activeBlkID == activeBlkID &&
 		cache.activeSessID == activeSessID &&
 		cache.ageMinute == ageMin {
-		return cache.sections, cache.flat
+		return cache.Sections, cache.flat
 	}
-	sections, flat := a.buildQuickPaletteSections(c, t, tx, query)
-	*cache = quickPaletteCacheState{
+	sections, flat := s.buildQuickPaletteSections(c, t, tx, query)
+	*cache = QuickPaletteCacheState{
 		valid:          true,
 		query:          query,
-		preferCommands: a.agent.paletteNav.palettePreferCommands,
+		preferCommands: s.palette.PalettePreferCommands,
 		dark:           t.Dark,
 		locale:         loc,
-		indexRev:       a.agent.index.Revision,
-		sessionCount:   len(a.agent.index.Sessions),
-		projectCount:   len(a.agent.index.Projects),
+		indexRev:       s.h.IndexRevision(),
+		sessionCount:   len(s.h.IndexSessions()),
+		projectCount:   len(s.h.IndexProjects()),
 		windowCount:    winCount,
 		blockCount:     blkCount,
 		activeBlkID:    activeBlkID,
 		activeSessID:   activeSessID,
 		ageMinute:      ageMin,
-		sections:       sections,
+		Sections:       sections,
 		flat:           flat,
 	}
 	return sections, flat
@@ -68,12 +59,12 @@ func (a *app) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme, tx loc
 type quickPaletteRenderCtx struct {
 	t             *ui.Theme
 	p             kit.Palette
-	tones         agentTones
+	tones         kit.AgentTones
 	surf          kit.AgentSurfaceSpec
 	m             kit.UIMetrics
 	tx            locales.Messages
-	sections      []paletteSection
-	entries       []paletteEntry
+	sections      []PaletteSection
+	entries       []PaletteEntry
 	runEntry      func(int)
 	sheetMaxListH float32
 	touch         bool
@@ -81,34 +72,34 @@ type quickPaletteRenderCtx struct {
 	unfiltered    bool
 }
 
-func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCtx) bool {
+func (s *Controller) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCtx) bool {
 	t, p, tones, surf, tx := qc.t, qc.p, qc.tones, qc.surf, qc.tx
 	entries, touch, sheet := qc.entries, qc.touch, qc.sheet
 	total := len(entries)
 	inputFocused := false
-	prevQ := a.agent.paletteNav.paletteQuery
+	prevQ := s.palette.PaletteQuery
 	renderInputCore := func() {
-		agentSearchIcon.StandardView(c, tones.Secondary).Shrink(0)
-		in := ui.TextInputBase(c.Key("quick-palette-input"), &a.agent.paletteNav.paletteQuery).
-			Bind(&a.agent.paletteNav.paletteInputHandle).
+		kit.AgentSearchIcon.StandardView(c, tones.Secondary).Shrink(0)
+		in := ui.TextInputBase(c.Key("quick-palette-input"), &s.palette.PaletteQuery).
+			Bind(&s.palette.PaletteInputHandle).
 			Grow(1).MinWidth(0).FontSize(14).TextColor(p.Text).
 			PlaceholderColor(tones.Tertiary).
 			Placeholder(tx.PaletteSearchPlaceholder()).
 			Label(tx.PaletteSearchPlaceholder())
 		inputFocused = in.Focused()
 
-		if a.agent.paletteNav.palettePendingFocus {
-			a.agent.paletteNav.paletteInputHandle.Focus(c)
-			a.agent.paletteNav.palettePendingFocus = false
+		if s.palette.PalettePendingFocus {
+			s.palette.PaletteInputHandle.Focus(c)
+			s.palette.PalettePendingFocus = false
 		}
 
 		in.OnTextKey(func(k ui.TextKey) bool {
 			if k.Mods == ui.Cmd && k.Key >= ui.Key1 && k.Key <= ui.Key6 && strings.TrimSpace(k.Text()) == "" {
 				idx := int(k.Key - ui.Key1)
 				if idx >= 0 && idx < len(entries) {
-					fn := entries[idx].run
+					fn := entries[idx].Run
 					k.SetText("")
-					a.closeQuickPalette()
+					s.CloseQuickPalette()
 					if fn != nil {
 						fn()
 					}
@@ -118,26 +109,26 @@ func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCt
 			switch k.Key {
 			case ui.KeyDown:
 				if total > 0 {
-					a.agent.paletteNav.paletteHighlight = (a.agent.paletteNav.paletteHighlight + 1) % total
+					s.palette.PaletteHighlight = (s.palette.PaletteHighlight + 1) % total
 				}
 				return true
 			case ui.KeyUp:
 				if total > 0 {
-					a.agent.paletteNav.paletteHighlight = (a.agent.paletteNav.paletteHighlight - 1 + total) % total
+					s.palette.PaletteHighlight = (s.palette.PaletteHighlight - 1 + total) % total
 				}
 				return true
 			case ui.KeyEnter:
 				if k.Mods == 0 {
 					curEntries := entries
-					idx := a.agent.paletteNav.paletteHighlight
-					if curQ := k.Text(); curQ != a.agent.paletteNav.paletteQuery {
-						_, curEntries = a.buildQuickPaletteSections(c, t, tx, curQ)
+					idx := s.palette.PaletteHighlight
+					if curQ := k.Text(); curQ != s.palette.PaletteQuery {
+						_, curEntries = s.buildQuickPaletteSections(c, t, tx, curQ)
 						idx = 0
 					}
 					if idx >= 0 && idx < len(curEntries) {
-						fn := curEntries[idx].run
+						fn := curEntries[idx].Run
 						k.SetText("")
-						a.closeQuickPalette()
+						s.CloseQuickPalette()
 						if fn != nil {
 							fn()
 						}
@@ -146,13 +137,13 @@ func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCt
 				}
 			case ui.KeyEscape:
 				k.SetText("")
-				a.closeQuickPalette()
+				s.CloseQuickPalette()
 				return true
 			}
 			return false
 		})
 
-		if a.agent.paletteNav.paletteQuery != "" {
+		if s.palette.PaletteQuery != "" {
 			clearSize := float32(20)
 			if touch {
 				clearSize = 32
@@ -164,13 +155,13 @@ func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCt
 			} else if kit.TouchHover(c, clr) {
 				clr.Background(surf.RowHover)
 			}
-			kit.ApplyTouchPressScale(c, clr, 0.92, a.agentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, clr, 0.92, kit.MotionDisabled(s.h.Motion(), c))
 			clr.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 			clr.OnClick(func() {
-				a.touchHapticLight(c)
-				a.agent.paletteNav.paletteQuery = ""
-				a.agent.paletteNav.paletteHighlight = 0
-				a.agent.paletteNav.paletteInputHandle.Focus(c)
+				s.h.TouchHapticLight(c)
+				s.palette.PaletteQuery = ""
+				s.palette.PaletteHighlight = 0
+				s.palette.PaletteInputHandle.Focus(c)
 			})
 		}
 	}
@@ -189,41 +180,41 @@ func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCt
 			if closeBtn.Pressed() {
 				closeBtn.Background(p.Pressed)
 			}
-			kit.ApplyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, closeBtn, 0.92, kit.MotionDisabled(s.h.Motion(), c))
 			closeBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 			closeBtn.OnClick(func() {
-				a.touchHapticLight(c)
-				a.closeQuickPalette()
+				s.h.TouchHapticLight(c)
+				s.CloseQuickPalette()
 			})
 		})
 	} else {
 		ui.Row(c.Key("quick-palette-search-row")).Height(44).Padding(0, 14).Gap(10).AlignItems(ui.Center).Children(func() {
 			renderInputCore()
-			if a.agent.paletteNav.paletteQuery == "" && touch {
+			if s.palette.PaletteQuery == "" && touch {
 				closeBtn := ui.ButtonBase(c.Key("quick-palette-close")).Size(40, 40).Radius(8).Center().
 					Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
 				if closeBtn.Pressed() {
 					closeBtn.Background(p.Pressed)
 				}
-				kit.ApplyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
+				kit.ApplyTouchPressScale(c, closeBtn, 0.92, kit.MotionDisabled(s.h.Motion(), c))
 				closeBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 				closeBtn.OnClick(func() {
-					a.touchHapticLight(c)
-					a.closeQuickPalette()
+					s.h.TouchHapticLight(c)
+					s.CloseQuickPalette()
 				})
 			}
 		})
 	}
 	ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder).Shrink(0)
 
-	if a.agent.paletteNav.paletteQuery != prevQ {
-		a.agent.paletteNav.paletteHighlight = 0
+	if s.palette.PaletteQuery != prevQ {
+		s.palette.PaletteHighlight = 0
 	}
 
 	return inputFocused
 }
 
-func (a *app) renderQuickPaletteResultsList(c *ui.Context, qc quickPaletteRenderCtx) {
+func (s *Controller) renderQuickPaletteResultsList(c *ui.Context, qc quickPaletteRenderCtx) {
 	t, p, tones, m, tx := qc.t, qc.p, qc.tones, qc.m, qc.tx
 	sections, entries := qc.sections, qc.entries
 	sheet, sheetMaxListH, touch := qc.sheet, qc.sheetMaxListH, qc.touch
@@ -234,16 +225,16 @@ func (a *app) renderQuickPaletteResultsList(c *ui.Context, qc quickPaletteRender
 		if sheetMaxListH > 0 {
 			listMaxH = max(float32(180), sheetMaxListH-52)
 		}
-		if !a.viewport.KeyboardOpen && a.viewport.SafeBottom > 0 {
-			listPadBot = a.viewport.SafeBottom + 8
+		if !s.h.Viewport().KeyboardOpen && s.h.Viewport().SafeBottom > 0 {
+			listPadBot = s.h.Viewport().SafeBottom + 8
 		}
 	}
-	palScroll := ui.Scroll(c.Key("quick-palette-scroll")).Grow(1).MinHeight(0).MaxHeight(listMaxH).TrackScroll(&a.agent.paletteNav.paletteScroll).Clip()
+	palScroll := ui.Scroll(c.Key("quick-palette-scroll")).Grow(1).MinHeight(0).MaxHeight(listMaxH).TrackScroll(&s.palette.PaletteScroll).Clip()
 	palViewH := palScroll.LayoutBounds().H
 	if palViewH <= 0 {
 		palViewH = listMaxH
 	}
-	palScrollY := a.agent.paletteNav.paletteScroll.Y
+	palScrollY := s.palette.PaletteScroll.Y
 	palScroll.Children(func() {
 		const itemGap = float32(4)
 		ui.Column(c).Padding(6, 6, listPadBot, 6).Gap(itemGap).MinWidth(0).Children(func() {
@@ -259,7 +250,7 @@ func (a *app) renderQuickPaletteResultsList(c *ui.Context, qc quickPaletteRender
 				isHeader bool
 				secKey   string
 				secTitle string
-				entry    paletteEntry
+				entry    PaletteEntry
 				flatIdx  int
 				h        float32
 			}
@@ -269,12 +260,12 @@ func (a *app) renderQuickPaletteResultsList(c *ui.Context, qc quickPaletteRender
 				vrows = append(vrows, palVisualRow{isHeader: true, secKey: sec.key, secTitle: sec.title, h: 22})
 				for _, entry := range sec.entries {
 					rowH := float32(34)
-					if entry.kind == paletteEntrySession {
+					if entry.Kind == PaletteEntrySession {
 						rowH = 36
 					}
 					if touch {
 						rowH = 44
-						if entry.kind == paletteEntrySession {
+						if entry.Kind == PaletteEntrySession {
 							rowH = 46
 						}
 					} else {
@@ -294,8 +285,8 @@ func (a *app) renderQuickPaletteResultsList(c *ui.Context, qc quickPaletteRender
 				bandBot := palScrollY + palViewH + overscan
 				// Keep highlighted item mounted if it hasn't scrolled into view yet.
 				needHighlightScroll := false
-				if a.agent.paletteNav.paletteHighlight >= 0 && a.agent.paletteNav.paletteHighlight < len(entries) &&
-					a.agent.paletteNav.paletteShown != entries[a.agent.paletteNav.paletteHighlight].key {
+				if s.palette.PaletteHighlight >= 0 && s.palette.PaletteHighlight < len(entries) &&
+					s.palette.PaletteShown != entries[s.palette.PaletteHighlight].Key {
 					needHighlightScroll = true
 				}
 				if !needHighlightScroll {
@@ -340,7 +331,7 @@ func (a *app) renderQuickPaletteResultsList(c *ui.Context, qc quickPaletteRender
 					})
 					continue
 				}
-				a.renderQuickPaletteEntryRow(c, qc, vr.entry, vr.flatIdx, vr.h)
+				s.renderQuickPaletteEntryRow(c, qc, vr.entry, vr.flatIdx, vr.h)
 			}
 			if botPadH > 0 {
 				ui.Box(c.Key("palette-vpad-bot")).FillWidth().Height(botPadH).Shrink(0)
@@ -349,25 +340,25 @@ func (a *app) renderQuickPaletteResultsList(c *ui.Context, qc quickPaletteRender
 	})
 }
 
-func (a *app) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRenderCtx, entry paletteEntry, idx int, rowH float32) {
+func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRenderCtx, entry PaletteEntry, idx int, rowH float32) {
 	t, p, tones, surf, tx := qc.t, qc.p, qc.tones, qc.surf, qc.tx
 	touch, unfiltered, runEntry := qc.touch, qc.unfiltered, qc.runEntry
-	highlighted := idx == a.agent.paletteNav.paletteHighlight
+	highlighted := idx == s.palette.PaletteHighlight
 	titleSize := float32(13)
 	if touch {
 		titleSize = 13.5
 	}
-	btn := ui.ButtonBase(c.Key("palette-item-"+entry.key)).
+	btn := ui.ButtonBase(c.Key("palette-item-"+entry.Key)).
 		Height(rowH).Radius(8).Padding(0, 12).Gap(9).
 		AlignItems(ui.Center).Justify(ui.Start).
-		Role(ui.RoleOption).Label(entry.title).AccessSelected(highlighted)
+		Role(ui.RoleOption).Label(entry.Title).AccessSelected(highlighted)
 	if entry.tooltip != "" {
 		btn.Tooltip(entry.tooltip)
 	}
-	if highlighted && a.agent.paletteNav.paletteShown != entry.key {
+	if highlighted && s.palette.PaletteShown != entry.Key {
 		// The highlight moved to it: it scrolls into view
 		// once, so the wheel scrolls on past it.
-		a.agent.paletteNav.paletteShown = entry.key
+		s.palette.PaletteShown = entry.Key
 		btn.ScrollIntoView()
 	}
 	if btn.Pressed() {
@@ -375,34 +366,34 @@ func (a *app) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRenderCtx
 	} else if highlighted || kit.TouchHover(c, btn) {
 		btn.Background(surf.RowSelected)
 	}
-	kit.ApplyTouchPressScale(c, btn, 0.985, a.agentMotionDisabled(c))
+	kit.ApplyTouchPressScale(c, btn, 0.985, kit.MotionDisabled(s.h.Motion(), c))
 	if btn.Clicked() {
-		a.touchHapticSelection(c)
+		s.h.TouchHapticSelection(c)
 	}
 
 	btn.Children(func() {
-		switch entry.kind {
-		case paletteEntrySession:
+		switch entry.Kind {
+		case PaletteEntrySession:
 			chipName := entry.projectName
 			if chipName == "" {
-				chipName = entry.title
+				chipName = entry.Title
 			}
-			renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: chipName, size: 20, radius: 5, fontSize: 9.5, errState: entry.danger})
-		case paletteEntryTerminal:
+			kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: chipName, Size: 20, Radius: 5, FontSize: 9.5, ErrState: entry.danger})
+		case PaletteEntryTerminal:
 			ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
 				kit.TerminalIcon.StandardView(c, tones.Secondary)
 			})
-		case paletteEntryProject:
-			if entry.key == "proj-add" {
-				agentFolderPlusIcon.StandardView(c, tones.Secondary).Shrink(0)
+		case PaletteEntryProject:
+			if entry.Key == "proj-add" {
+				kit.AgentFolderPlusIcon.StandardView(c, tones.Secondary).Shrink(0)
 			} else {
-				renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: entry.title, size: 20, radius: 5, fontSize: 9.5})
+				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: entry.Title, Size: 20, Radius: 5, FontSize: 9.5})
 			}
 		default:
-			agentSquarePenIcon.StandardView(c, tones.Secondary).Shrink(0)
+			kit.AgentSquarePenIcon.StandardView(c, tones.Secondary).Shrink(0)
 		}
 
-		titleTxt := ui.Text(c, entry.title).FontSize(titleSize).SingleLine().Ellipsis("…").MinWidth(0).TextColor(p.Text)
+		titleTxt := ui.Text(c, entry.Title).FontSize(titleSize).SingleLine().Ellipsis("…").MinWidth(0).TextColor(p.Text)
 		if entry.subtitle == "" {
 			titleTxt.Grow(1)
 		} else {
@@ -418,13 +409,13 @@ func (a *app) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRenderCtx
 			ui.Box(c).Padding(1, 6).Radius(4).Background(surf.SegmentTrackBg).Shrink(0).Children(func() {
 				ui.Text(c, entry.tag).FontSize(10.5).TextColor(tones.Secondary).SingleLine()
 			})
-		} else if entry.kind == paletteEntrySession && entry.projectName != "" {
+		} else if entry.Kind == PaletteEntrySession && entry.projectName != "" {
 			ui.Box(c).Padding(1, 6).Radius(4).Background(surf.SegmentTrackBg).Shrink(0).Children(func() {
 				ui.Text(c, entry.projectName).FontSize(10.5).TextColor(tones.Tertiary).MaxWidth(110).SingleLine().Ellipsis("…")
 			})
 		}
 
-		if entry.badge != "" && !(touch && entry.kind == paletteEntryCommand) {
+		if entry.badge != "" && !(touch && entry.Kind == PaletteEntryCommand) {
 			badgeCol := tones.Tertiary
 			if entry.running {
 				badgeCol = p.Accent
@@ -446,28 +437,28 @@ func (a *app) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRenderCtx
 	if entry.sessionCopyID != "" {
 		copyID := entry.sessionCopyID
 		services := c.Services()
-		a.attachAdaptiveContextMenuLazy(c, p, btn, "palette-entry-actions-"+entry.key, entry.title, func() []phoneActionSheetItem {
+		s.h.AttachAdaptiveContextMenuLazy(c, p, btn, "palette-entry-actions-"+entry.Key, entry.Title, func() []kit.ActionSheetItem {
 			copyIc := kit.CopyIcon
-			return []phoneActionSheetItem{{
-				label: tx.AgentCopySessionID(),
-				icon:  &copyIc,
-				run:   func() { services.WriteClipboard(copyID) },
+			return []kit.ActionSheetItem{{
+				Label: tx.AgentCopySessionID(),
+				Icon:  &copyIc,
+				Run:   func() { services.WriteClipboard(copyID) },
 			}}
 		})
 	}
 }
 
-func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
-	tx := a.tx(c)
-	tones := a.agentChatTones(t, p)
-	surf := a.agentSurfaces(t, p)
+func (s *Controller) RenderQuickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
+	tx := s.h.Tx(c)
+	tones := kit.AgentChatTones(s.h.Material(), t, p)
+	surf := s.h.AgentSurfaces(t, p)
 
-	ui.DialogBase(c.Key("quick-palette"), &a.agent.paletteNav.paletteOpen, func(backdrop, panel ui.Element) {
-		touch := a.useTouchUI(c)
-		sheet, sheetMaxListH := a.configureAdaptiveDialog(c, backdrop, panel, 540)
+	ui.DialogBase(c.Key("quick-palette"), &s.palette.PaletteOpen, func(backdrop, panel ui.Element) {
+		touch := s.h.UseTouchUI(c)
+		sheet, sheetMaxListH := s.h.ConfigureAdaptiveDialog(c, backdrop, panel, 540)
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
 		if !sheet {
-			vp := a.viewport
+			vp := s.h.Viewport()
 			backdrop.Justify(ui.Start).
 				Padding(max(float32(56), vp.SafeTop+16), max(float32(16), vp.SafeRight+8), max(float32(16), vp.SafeBottom+8), max(float32(16), vp.SafeLeft+8))
 		}
@@ -475,35 +466,35 @@ func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m k
 			Background(surf.PopoverBg).
 			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.32)).
 			Label(tx.PaletteTitle())
-		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: surf.PopoverBorder, desktopRadius: 14})
+		s.h.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: surf.PopoverBorder, DesktopRadius: 14})
 
-		if !a.agent.paletteNav.paletteOpen {
+		if !s.palette.PaletteOpen {
 			return
 		}
-		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "quick-palette", sheet: sheet, open: &a.agent.paletteNav.paletteOpen, onDismiss: a.closeQuickPalette, baseAlpha: 0.36, borderColor: surf.PopoverBorder}) {
+		if s.h.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "quick-palette", Sheet: sheet, Open: &s.palette.PaletteOpen, OnDismiss: s.CloseQuickPalette, BaseAlpha: 0.36, BorderColor: surf.PopoverBorder}) {
 			return
 		}
 
-		sections, entries := a.buildQuickPaletteSectionsCached(c, t, tx, a.agent.paletteNav.paletteQuery)
-		if a.agent.paletteNav.paletteShownQuery != a.agent.paletteNav.paletteQuery {
-			a.agent.paletteNav.paletteShownQuery = a.agent.paletteNav.paletteQuery
-			a.agent.paletteNav.paletteShown = ""
+		sections, entries := s.buildQuickPaletteSectionsCached(c, t, tx, s.palette.PaletteQuery)
+		if s.palette.PaletteShownQuery != s.palette.PaletteQuery {
+			s.palette.PaletteShownQuery = s.palette.PaletteQuery
+			s.palette.PaletteShown = ""
 		}
 		total := len(entries)
 		if total == 0 {
-			a.agent.paletteNav.paletteHighlight = 0
-		} else if a.agent.paletteNav.paletteHighlight < 0 {
-			a.agent.paletteNav.paletteHighlight = total - 1
-		} else if a.agent.paletteNav.paletteHighlight >= total {
-			a.agent.paletteNav.paletteHighlight = 0
+			s.palette.PaletteHighlight = 0
+		} else if s.palette.PaletteHighlight < 0 {
+			s.palette.PaletteHighlight = total - 1
+		} else if s.palette.PaletteHighlight >= total {
+			s.palette.PaletteHighlight = 0
 		}
 
 		runEntry := func(idx int) {
 			if idx < 0 || idx >= len(entries) {
 				return
 			}
-			fn := entries[idx].run
-			a.closeQuickPalette()
+			fn := entries[idx].Run
+			s.CloseQuickPalette()
 			if fn != nil {
 				fn()
 			}
@@ -512,36 +503,36 @@ func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m k
 			t: t, p: p, tones: tones, surf: surf, m: m, tx: tx,
 			sections: sections, entries: entries, runEntry: runEntry,
 			sheetMaxListH: sheetMaxListH, touch: touch, sheet: sheet,
-			unfiltered: strings.TrimSpace(a.agent.paletteNav.paletteQuery) == "",
+			unfiltered: strings.TrimSpace(s.palette.PaletteQuery) == "",
 		}
 
 		panel.Children(func() {
-			c.OnWindowShortcut(0, ui.KeyEscape, func() { a.closeQuickPalette() })
+			c.OnWindowShortcut(0, ui.KeyEscape, func() { s.CloseQuickPalette() })
 			if qc.unfiltered {
 				for i := 0; i < total && i < 6; i++ {
 					idx := i
 					c.OnWindowShortcut(ui.Cmd, ui.Key1+ui.Key(idx), func() { runEntry(idx) })
 				}
 			}
-			inputFocused := a.renderQuickPaletteSearchRow(c, qc)
+			inputFocused := s.renderQuickPaletteSearchRow(c, qc)
 			if !inputFocused {
 				c.OnWindowShortcut(0, ui.KeyDown, func() {
 					if total > 0 {
-						a.agent.paletteNav.paletteHighlight = (a.agent.paletteNav.paletteHighlight + 1) % total
+						s.palette.PaletteHighlight = (s.palette.PaletteHighlight + 1) % total
 					}
 				})
 				c.OnWindowShortcut(0, ui.KeyUp, func() {
 					if total > 0 {
-						a.agent.paletteNav.paletteHighlight = (a.agent.paletteNav.paletteHighlight - 1 + total) % total
+						s.palette.PaletteHighlight = (s.palette.PaletteHighlight - 1 + total) % total
 					}
 				})
 				c.OnWindowShortcut(0, ui.KeyEnter, func() {
 					if total > 0 {
-						runEntry(a.agent.paletteNav.paletteHighlight)
+						runEntry(s.palette.PaletteHighlight)
 					}
 				})
 			}
-			a.renderQuickPaletteResultsList(c, qc)
+			s.renderQuickPaletteResultsList(c, qc)
 			if !touch {
 				ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder).Shrink(0)
 				ui.Row(c.Key("quick-palette-footer")).Height(32).Padding(0, 14).Gap(8).

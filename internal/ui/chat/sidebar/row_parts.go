@@ -1,9 +1,8 @@
-package main
+package sidebar
 
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
@@ -39,11 +38,11 @@ type sidebarRowRenderCtx struct {
 	m              kit.UIMetrics
 	tx             locales.Messages
 	surf           kit.AgentSurfaceSpec
-	sideTones      agentSidebarTones
-	statusColors   sidebarSessionColors
+	sideTones      kit.AgentSidebarTones
+	statusColors   kit.SidebarSessionColors
 	sess           agentproto.Session
 	proj           agentproto.Project
-	previews       *agentSidebarPreviewRequests
+	previews       *sidebarPreviewRequests
 	keyPrefix      string
 	title          string
 	projLabel      string
@@ -73,28 +72,28 @@ type sidebarRowRenderCtx struct {
 	frame          sidebarRowFrameFlags
 }
 
-func (a *app) renderSidebarSessionRenameRow(
+func (s *Controller) renderSidebarSessionRenameRow(
 	c *ui.Context, m kit.UIMetrics, tx locales.Messages,
 	sess agentproto.Session, keyPrefix, renameSource string, sessRowH float32,
 ) {
-	if a.agent.sidebarShelves.sidebarHoverCardID == sess.ID {
-		a.agent.sidebarShelves.sidebarHoverCardID = ""
-		a.agent.sidebarShelves.sidebarHoverCardSince = time.Time{}
+	if s.shelves.SidebarHoverCardID == sess.ID {
+		s.shelves.SidebarHoverCardID = ""
+		s.shelves.SidebarHoverCardSince = time.Time{}
 	}
 	finish := func(title string) {
-		if a.agent.sidebarSearch.renamingSessionID != sess.ID || a.agent.sidebarSearch.renamingSessionSource != renameSource {
+		if s.search.RenamingSessionID != sess.ID || s.search.RenamingSessionSource != renameSource {
 			return
 		}
-		a.agent.sidebarSearch.renamingSessionID = ""
-		a.agent.sidebarSearch.renamingSessionSource = ""
+		s.search.RenamingSessionID = ""
+		s.search.RenamingSessionSource = ""
 		title = strings.TrimSpace(title)
-		if title != "" && title != strings.TrimSpace(a.agent.sidebarSearch.renameOriginalTitle) && title != strings.TrimSpace(sess.Title) {
-			a.agentRenameSession(sess.ID, title)
+		if title != "" && title != strings.TrimSpace(s.search.RenameOriginalTitle) && title != strings.TrimSpace(sess.Title) {
+			s.h.RenameSession(sess.ID, title)
 		}
 	}
 	ui.Row(c.Key(keyPrefix+"rename-"+sess.ID)).Height(sessRowH).Shrink(0).
 		Padding(0, 4, 0, 8).AlignItems(ui.Center).MinWidth(0).Children(func() {
-		in := ui.TextInput(c.Key("rename-in-"+sess.ID), &a.agent.sidebarSearch.renameDraft).
+		in := ui.TextInput(c.Key("rename-in-"+sess.ID), &s.search.RenameDraft).
 			Grow(1).MinWidth(0).Height(sessRowH).FontSize(m.FontSize).FontWeight(500).
 			AutoFocus().
 			Placeholder(tx.AgentRenamePlaceholder()).
@@ -111,17 +110,17 @@ func (a *app) renderSidebarSessionRenameRow(
 			return false
 		})
 		in.OnUnmount(func() {
-			finish(a.agent.sidebarSearch.renameDraft)
+			finish(s.search.RenameDraft)
 		})
 		if in.FocusLeft() {
 			// Apply pending text input before reading the draft on blur.
 			in.Changed()
-			finish(a.agent.sidebarSearch.renameDraft)
+			finish(s.search.RenameDraft)
 		}
 	})
 }
 
-func (a *app) buildSidebarSessionRowElement(
+func (s *Controller) buildSidebarSessionRowElement(
 	c *ui.Context, rc *sidebarRowRenderCtx, fgBacking ui.Color, suppressClick func() bool,
 ) ui.Element {
 	p := rc.p
@@ -136,33 +135,33 @@ func (a *app) buildSidebarSessionRowElement(
 	if fgBacking.A > 0 {
 		row.Background(fgBacking)
 	}
-	if searchHighlighted && a.agent.sidebarSearch.searchShown != sess.ID {
-		a.agent.sidebarSearch.searchShown = sess.ID
+	if searchHighlighted && s.search.SearchShown != sess.ID {
+		s.search.SearchShown = sess.ID
 		row.ScrollIntoView()
 	}
 	rowHovered := kit.TouchHover(c, row)
 	if rowHovered {
-		a.agent.sidebarShelves.hoveredSessionID = sess.ID
-		if a.agent.sidebarShelves.sidebarHoverCardID != sess.ID {
-			a.agent.sidebarShelves.sidebarHoverCardID = sess.ID
-			a.agent.sidebarShelves.sidebarHoverCardSince = c.Now()
+		s.shelves.HoveredSessionID = sess.ID
+		if s.shelves.SidebarHoverCardID != sess.ID {
+			s.shelves.SidebarHoverCardID = sess.ID
+			s.shelves.SidebarHoverCardSince = c.Now()
 		}
-		if elapsed := c.Now().Sub(a.agent.sidebarShelves.sidebarHoverCardSince); elapsed < agentSidebarHoverCardDelay {
-			c.After(agentSidebarHoverCardDelay - elapsed)
+		if elapsed := c.Now().Sub(s.shelves.SidebarHoverCardSince); elapsed < HoverCardDelay {
+			c.After(HoverCardDelay - elapsed)
 		}
-		row.Bind(&a.agent.sidebarShelves.sidebarHoverCardAnchor)
-		rc.previews.hover = &agentSidebarHoverCardRequest{session: sess}
-	} else if a.agent.sidebarShelves.sidebarHoverCardID == sess.ID {
-		a.agent.sidebarShelves.sidebarHoverCardID = ""
-		a.agent.sidebarShelves.sidebarHoverCardSince = time.Time{}
+		row.Bind(&s.shelves.SidebarHoverCardAnchor)
+		rc.previews.hover = &sidebarHoverCardRequest{session: sess}
+	} else if s.shelves.SidebarHoverCardID == sess.ID {
+		s.shelves.SidebarHoverCardID = ""
+		s.shelves.SidebarHoverCardSince = time.Time{}
 	}
 	rc.fgBacking = fgBacking
 	rc.frame = sidebarRowFrameFlags{
 		rowHovered: rowHovered,
 		showAction: rowHovered && !turnRunning,
 	}
-	a.attachAdaptiveContextMenuLazy(c, p, row, "session-actions-"+keyPrefix+sess.ID, title, func() []phoneActionSheetItem {
-		return a.buildSidebarSessionMenuItems(c, rc)
+	s.h.AttachAdaptiveContextMenuLazy(c, p, row, "session-actions-"+keyPrefix+sess.ID, title, func() []kit.ActionSheetItem {
+		return s.buildSidebarSessionMenuItems(c, rc)
 	})
 
 	row.Children(func() {
@@ -170,14 +169,14 @@ func (a *app) buildSidebarSessionRowElement(
 			if suppressClick != nil && suppressClick() {
 				return
 			}
-			a.touchHapticSelection(c)
-			a.compactNavA.compactSidebarOpen = false
+			s.h.TouchHapticSelection(c)
+			s.h.SetCompactSidebarOpen(false)
 			if rc.recentPosition >= 0 {
-				a.agent.sidebarShelves.sidebarRecentSessionID = sess.ID
-				a.agent.sidebarShelves.sidebarRecentPosition = rc.recentPosition
+				s.shelves.SidebarRecentSessionID = sess.ID
+				s.shelves.SidebarRecentPosition = rc.recentPosition
 			}
-			a.enterPhoneThreadView()
-			a.bindActivePaneToSession(sess.ID)
+			s.h.EnterPhoneThreadView()
+			s.h.BindActivePaneToSession(sess.ID)
 		}
 		hasUnread := rc.statusLabel != ""
 		isError := sess.Status == "error"
@@ -208,73 +207,73 @@ func (a *app) buildSidebarSessionRowElement(
 		rc.titleWeight = titleWeight
 		rc.labelColor = labelColor
 		if compact {
-			a.renderCompactSidebarSessionRow(c, row, rc, openSession)
+			s.renderCompactSidebarSessionRow(c, row, rc, openSession)
 			return
 		}
 		branch := strings.TrimSpace(sess.Branch)
-		if wtLbl := worktreeui.SidebarSessionLabel(sess); wtLbl != "" {
+		if wtLbl := s.h.WorktreeSidebarLabel(sess); wtLbl != "" {
 			branch = wtLbl
 		} else if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
-			branch, _ = a.agentCachedGitBranchForProject(proj)
+			branch, _ = s.h.CachedGitBranchForProject(proj)
 		}
-		a.renderFullSidebarSessionRow(c, row, rc, branch, openSession)
+		s.renderFullSidebarSessionRow(c, row, rc, branch, openSession)
 	})
 	return row
 }
 
-func (a *app) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCtx) []phoneActionSheetItem {
+func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCtx) []kit.ActionSheetItem {
 	tx, sess, proj := rc.tx, rc.sess, rc.proj
 	keyPrefix := rc.keyPrefix
 	hasProj := rc.flags.hasProj
 	singleProjFiltered, turnRunning := rc.work.singleProjFiltered, rc.work.turnRunning
 	services := c.Services()
 	pinLbl := tx.AgentPinSession()
-	pinMenuIc := agentPinIcon
+	pinMenuIc := kit.AgentPinIcon
 	if sess.PinnedAt != nil {
 		pinLbl = tx.AgentUnpinSession()
-		pinMenuIc = agentPinSlashIcon
+		pinMenuIc = kit.AgentPinSlashIcon
 	}
 	moveUpIc := kit.RDChevronUpIcon
 	moveDownIc := kit.RDChevronDownIcon
-	settleIc := agentSettleCheckIcon
+	settleIc := kit.AgentSettleCheckIcon
 	if sess.SettledAt != nil {
 		settleIc = kit.AgentResetIcon
 	}
-	filterIc := agentListFilterIcon
+	filterIc := kit.AgentListFilterIcon
 	copyMenuIc := kit.CopyIcon
 	renameIc := kit.WSEditIcon
-	regenIc := agentSparkIcon
-	forkIc := agentForkIcon
+	regenIc := kit.AgentSparkIcon
+	forkIc := kit.AgentForkIcon
 	archiveIc := kit.AgentArchiveIcon
-	sessionMenuItems := []phoneActionSheetItem{{
-		label: pinLbl,
-		icon:  &pinMenuIc,
-		run: func() {
-			a.agentToggleSessionPin(sess.ID)
+	sessionMenuItems := []kit.ActionSheetItem{{
+		Label: pinLbl,
+		Icon:  &pinMenuIc,
+		Run: func() {
+			s.h.ToggleSessionPin(sess.ID)
 		},
 	}}
 	if sess.PinnedAt != nil {
-		canUp, canDown := a.agentPinnedSessionMoveBounds(sess.ID)
+		canUp, canDown := s.h.PinnedSessionMoveBounds(sess.ID)
 		sessionMenuItems = append(sessionMenuItems,
-			phoneActionSheetItem{
-				label: tx.AgentMovePinUp(),
-				icon:  &moveUpIc,
-				run: func() {
+			kit.ActionSheetItem{
+				Label: tx.AgentMovePinUp(),
+				Icon:  &moveUpIc,
+				Run: func() {
 					if canUp {
-						a.agentMovePinnedSession(sess.ID, -1)
+						s.h.MovePinnedSession(sess.ID, -1)
 					} else {
-						a.shell().ActionBlockedToast(tx.AgentMovePinUp(), tx.AgentPinMoveBlockedTop())
+						s.h.ShowActionBlockedToast(tx.AgentMovePinUp(), tx.AgentPinMoveBlockedTop())
 					}
 				},
 			},
-			phoneActionSheetItem{
-				label: tx.AgentMovePinDown(),
-				icon:  &moveDownIc,
-				run: func() {
+			kit.ActionSheetItem{
+				Label: tx.AgentMovePinDown(),
+				Icon:  &moveDownIc,
+				Run: func() {
 					if canDown {
-						a.agentMovePinnedSession(sess.ID, 1)
+						s.h.MovePinnedSession(sess.ID, 1)
 					} else {
-						a.shell().ActionBlockedToast(tx.AgentMovePinDown(), tx.AgentPinMoveBlockedBottom())
+						s.h.ShowActionBlockedToast(tx.AgentMovePinDown(), tx.AgentPinMoveBlockedBottom())
 					}
 				},
 			},
@@ -282,77 +281,77 @@ func (a *app) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCt
 	}
 	if !turnRunning {
 		unreadLbl := tx.AgentMarkSessionUnread()
-		unreadIc := agentMarkUnreadIcon
+		unreadIc := kit.AgentMarkUnreadIcon
 		if sess.HasUnread {
 			unreadLbl = tx.AgentMarkSessionRead()
-			unreadIc = agentMarkReadIcon
+			unreadIc = kit.AgentMarkReadIcon
 		}
 		settleLbl := tx.AgentSettleSession()
 		if sess.SettledAt != nil {
 			settleLbl = tx.AgentReopenSession()
 		}
 		sessionMenuItems = append(sessionMenuItems,
-			phoneActionSheetItem{
-				label: unreadLbl,
-				icon:  &unreadIc,
-				run: func() {
-					a.agentToggleSessionUnread(sess.ID)
+			kit.ActionSheetItem{
+				Label: unreadLbl,
+				Icon:  &unreadIc,
+				Run: func() {
+					s.h.ToggleSessionUnread(sess.ID)
 				},
 			},
-			phoneActionSheetItem{
-				label: settleLbl,
-				icon:  &settleIc,
-				run: func() {
-					a.agentToggleSessionSettled(sess.ID)
+			kit.ActionSheetItem{
+				Label: settleLbl,
+				Icon:  &settleIc,
+				Run: func() {
+					s.h.ToggleSessionSettled(sess.ID)
 				},
 			},
 		)
 	}
 	if hasProj {
-		filterLbl := tx.SidebarFilterByProject(a.projectDisplayName(tx, proj))
+		filterLbl := tx.SidebarFilterByProject(kit.ProjectDisplayName(tx, proj))
 		if singleProjFiltered {
 			filterLbl = tx.SidebarShowAllProjects()
 		}
 		projID := proj.ID
-		sessionMenuItems = append(sessionMenuItems, phoneActionSheetItem{
-			label: filterLbl,
-			icon:  &filterIc,
-			run: func() {
+		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
+			Label: filterLbl,
+			Icon:  &filterIc,
+			Run: func() {
 				if singleProjFiltered {
-					a.agentClearProjectFilter()
+					s.h.ClearProjectFilter()
 				} else {
-					a.agentSetSingleProjectFilter(projID)
+					s.h.SetSingleProjectFilter(projID)
 				}
 			},
 		})
 	}
 	if hasProj && proj.RootPath != "" {
 		rootPath := proj.RootPath
-		sessionMenuItems = append(sessionMenuItems, phoneActionSheetItem{
-			label: tx.AgentCopyPath(),
-			icon:  &copyMenuIc,
-			run: func() {
+		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
+			Label: tx.AgentCopyPath(),
+			Icon:  &copyMenuIc,
+			Run: func() {
 				services.WriteClipboard(rootPath)
 			},
 		})
 	}
-	if copyID := agentSessionCopyID(sess); copyID != "" {
-		sessionMenuItems = append(sessionMenuItems, phoneActionSheetItem{
-			label: tx.AgentCopySessionID(),
-			icon:  &copyMenuIc,
-			run: func() {
+	if copyID := s.h.SessionCopyID(sess); copyID != "" {
+		sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
+			Label: tx.AgentCopySessionID(),
+			Icon:  &copyMenuIc,
+			Run: func() {
 				services.WriteClipboard(copyID)
 			},
 		})
 	}
-	sessionMenuItems = append(sessionMenuItems, phoneActionSheetItem{
-		label: tx.AgentRenameSession(),
-		icon:  &renameIc,
-		run: func() {
-			a.agent.sidebarSearch.renamingSessionID = sess.ID
-			a.agent.sidebarSearch.renamingSessionSource = keyPrefix
-			a.agent.sidebarSearch.renameOriginalTitle = sess.Title
-			a.agent.sidebarSearch.renameDraft = sess.Title
+	sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
+		Label: tx.AgentRenameSession(),
+		Icon:  &renameIc,
+		Run: func() {
+			s.search.RenamingSessionID = sess.ID
+			s.search.RenamingSessionSource = keyPrefix
+			s.search.RenameOriginalTitle = sess.Title
+			s.search.RenameDraft = sess.Title
 		},
 	})
 	regenLbl := tx.AgentRegenerateTitle()
@@ -360,34 +359,34 @@ func (a *app) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCt
 		regenLbl = tx.AgentRegeneratingTitle()
 	}
 	sessionMenuItems = append(sessionMenuItems,
-		phoneActionSheetItem{
-			label: regenLbl,
-			icon:  &regenIc,
-			run: func() {
-				if reason := agentTitleRegenBlockedReason(tx, sess, turnRunning); reason != "" {
-					a.shell().ActionBlockedToast(tx.AgentRegenerateTitle(), reason)
+		kit.ActionSheetItem{
+			Label: regenLbl,
+			Icon:  &regenIc,
+			Run: func() {
+				if reason := s.h.TitleRegenBlockedReason(tx, sess, turnRunning); reason != "" {
+					s.h.ShowActionBlockedToast(tx.AgentRegenerateTitle(), reason)
 				} else {
-					a.agentRegenerateSessionTitle(sess.ID)
+					s.h.RegenerateSessionTitle(sess.ID)
 				}
 			},
 		},
-		phoneActionSheetItem{
-			label: tx.AgentTurnForkAction(),
-			icon:  &forkIc,
-			run: func() {
-				a.agentForkSession(sess.ID, "")
+		kit.ActionSheetItem{
+			Label: tx.AgentTurnForkAction(),
+			Icon:  &forkIc,
+			Run: func() {
+				s.h.ForkSession(sess.ID, "")
 			},
 		},
 	)
 	if !turnRunning {
 		sessionMenuItems = append(sessionMenuItems,
-			phoneActionSheetItem{separator: true},
-			phoneActionSheetItem{
-				label:       tx.AgentArchiveSession(),
-				icon:        &archiveIc,
-				destructive: true,
-				run: func() {
-					a.worktreeUI().RequestArchiveWithCheck(sess.ID)
+			kit.ActionSheetItem{Separator: true},
+			kit.ActionSheetItem{
+				Label:       tx.AgentArchiveSession(),
+				Icon:        &archiveIc,
+				Destructive: true,
+				Run: func() {
+					s.h.RequestArchiveWithCheck(sess.ID)
 				},
 			},
 		)
@@ -395,7 +394,7 @@ func (a *app) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCt
 	return sessionMenuItems
 }
 
-func (a *app) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *sidebarRowRenderCtx, pressed bool) {
+func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *sidebarRowRenderCtx, pressed bool) {
 	t, p, surf := rc.t, rc.p, rc.surf
 	sessRadius, fgBacking := rc.sessRadius, rc.fgBacking
 	active, phoneRoot, glass, searchHighlighted := rc.flags.active, rc.flags.phoneRoot, rc.flags.glass, rc.flags.searchHighlighted
@@ -469,7 +468,7 @@ func (a *app) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *sidebarRo
 	}
 }
 
-func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func()) {
+func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func()) {
 	t, p, m, tx := rc.t, rc.p, rc.m, rc.tx
 	sess, proj := rc.sess, rc.proj
 	keyPrefix, title, projLabel, projText, hostLabel := rc.keyPrefix, rc.title, rc.projLabel, rc.projText, rc.hostLabel
@@ -480,37 +479,37 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 	hasFork := rc.work.hasFork
 	rowHovered := rc.frame.rowHovered
 	effEngine := sess.EffectiveEngine()
-	engineLabel := a.engineDisplayLabel(tx, effEngine)
-	ref := a.buildAgentSessionReference(sess, strings.TrimSpace(proj.Name))
+	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
+	ref := s.h.BuildSessionReference(sess, strings.TrimSpace(proj.Name))
 	var btn, content ui.Element
 	sessionButton := func() ui.Element {
 		b := ui.ButtonBase(c.Key(keyPrefix + "btn-" + sess.ID)).Label(title).AccessSelected(active).OnClick(openSession)
 		b.Description(engineLabel)
-		kit.ApplyTouchPressScale(c, b, 0.985, a.agentMotionDisabled(c))
+		kit.ApplyTouchPressScale(c, b, 0.985, kit.MotionDisabled(s.h.Motion(), c))
 		return b
 	}
 	monogram := func(size, radius, fontSize float32) {
-		renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: projLabel, size: size, radius: radius, fontSize: fontSize})
+		kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: projLabel, Size: size, Radius: radius, FontSize: fontSize})
 	}
 	styleSidebarRowSurface := func(el ui.Element, pressed bool) {
-		a.styleSidebarRowSurface(c, el, rc, pressed)
+		s.styleSidebarRowSurface(c, el, rc, pressed)
 	}
 	btn = sessionButton().Height(sessRowH).Radius(sessRadius)
-	if !a.useTouchUI(c) {
+	if !s.h.UseTouchUI(c) {
 		btn.Drag(ref)
 	}
 	content = btn
 	content.FillWidth().Shrink(0).MinWidth(0).Padding(0, 8, 0, 8).
 		Gap(6).AlignItems(ui.Center).Justify(ui.Start).Tooltip(projText)
-	showReopen := rowHovered || btn.Focused() || a.useTouchUI(c)
+	showReopen := rowHovered || btn.Focused() || s.h.UseTouchUI(c)
 	metaFontSize := max(float32(11), m.FontSize-2)
 	compactHostLabel := ""
-	if hostLabel != "" && len(a.agent.sidebarSearch.machineFilterIDs) != 1 {
+	if hostLabel != "" && len(s.search.MachineFilterIDs) != 1 {
 		compactHostLabel = hostLabel
 	}
 	tsMs := max(sess.UpdatedAt, sess.CreatedAt)
 	age := ""
-	if !a.useTouchUI(c) {
+	if !s.h.UseTouchUI(c) {
 		age = kit.FormatRelativeAge(tx, c.Now(), tsMs)
 	}
 	ageSlotMinW := max(reopenSize-4, metaFontSize*2.1)
@@ -520,7 +519,7 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 		if active || rowHovered {
 			monogram(monogramSize, monogramRadius, 7.5)
 		} else {
-			renderMutedProjectMonogram(c, p, projLabel, monogramSize, monogramRadius, 7.5)
+			kit.RenderMutedProjectMonogram(c, p, projLabel, monogramSize, monogramRadius, 7.5)
 		}
 		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
 			if statusTip != "" {
@@ -538,11 +537,11 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 						forkTone = sideTones.TitleRecede
 					}
 					ui.Box(c.Key(keyPrefix+"fork-"+sess.ID)).Size(pinW, pinH).Center().Shrink(0).Children(func() {
-						agentForkIcon.StandardView(c, forkTone)
+						kit.AgentForkIcon.StandardView(c, forkTone)
 					})
 				}
 				if compactHostLabel != "" {
-					displayHost := displayHostLabel(compactHostLabel)
+					displayHost := kit.DisplayHostLabel(compactHostLabel)
 					ui.Row(c).MaxWidth(84).MinWidth(0).Shrink(0).
 						AlignItems(ui.Center).Tooltip(tx.SidebarMachineScope(compactHostLabel)).Children(func() {
 						ui.Text(c, displayHost).FontSize(metaFontSize).FontWeight(400).
@@ -587,10 +586,10 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 		reopen.Opacity(0)
 	}
 	reopen.Children(func() { kit.AgentResetIcon.StandardView(c, sideTones.Section) })
-	reopen.OnClick(func() { a.agentSetSessionSettled(sess.ID, false) })
+	reopen.OnClick(func() { s.h.SetSessionSettled(sess.ID, false) })
 }
 
-func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, branch string, openSession func()) {
+func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, branch string, openSession func()) {
 	t, p, m, tx := rc.t, rc.p, rc.m, rc.tx
 	sess, proj := rc.sess, rc.proj
 	keyPrefix, title, projLabel, projText, hostLabel := rc.keyPrefix, rc.title, rc.projLabel, rc.projText, rc.hostLabel
@@ -603,20 +602,20 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 	activelyRunning, hasPin, hasFork := rc.work.activelyRunning, rc.work.hasPin, rc.work.hasFork
 	rowHovered, showAction := rc.frame.rowHovered, rc.frame.showAction
 	effEngine := sess.EffectiveEngine()
-	engineLabel := a.engineDisplayLabel(tx, effEngine)
-	ref := a.buildAgentSessionReference(sess, strings.TrimSpace(proj.Name))
+	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
+	ref := s.h.BuildSessionReference(sess, strings.TrimSpace(proj.Name))
 	var btn, content ui.Element
 	sessionButton := func() ui.Element {
 		b := ui.ButtonBase(c.Key(keyPrefix + "btn-" + sess.ID)).Label(title).AccessSelected(active).OnClick(openSession)
 		b.Description(engineLabel)
-		kit.ApplyTouchPressScale(c, b, 0.985, a.agentMotionDisabled(c))
+		kit.ApplyTouchPressScale(c, b, 0.985, kit.MotionDisabled(s.h.Motion(), c))
 		return b
 	}
 	monogram := func(size, radius, fontSize float32) {
-		renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: projLabel, size: size, radius: radius, fontSize: fontSize})
+		kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: projLabel, Size: size, Radius: radius, FontSize: fontSize})
 	}
 	styleSidebarRowSurface := func(el ui.Element, pressed bool) {
-		a.styleSidebarRowSurface(c, el, rc, pressed)
+		s.styleSidebarRowSurface(c, el, rc, pressed)
 	}
 	rowPadV, rowPadH := float32(4), float32(8)
 	rowGap := float32(0)
@@ -631,7 +630,7 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 		metaLineH = max(18, metaLineH+2)
 	}
 	btn = sessionButton().Height(sessRowH).Radius(sessRadius)
-	if !a.useTouchUI(c) {
+	if !s.h.UseTouchUI(c) {
 		btn.Drag(ref)
 	}
 	content = btn
@@ -639,7 +638,7 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 		Gap(rowGap).AlignItems(ui.Start).Justify(ui.Center)
 	var pinSlot ui.Element
 	content.Children(func() {
-		renderStatus := func() { a.renderSidebarRowStatusBadge(c, rc, metaFontSize) }
+		renderStatus := func() { s.renderSidebarRowStatusBadge(c, rc, metaFontSize) }
 
 		titleRow := ui.Row(c.Key(keyPrefix + "title-" + sess.ID)).FillWidth().Height(titleLineH).
 			AlignItems(ui.Center).Gap(6).MinWidth(0)
@@ -681,7 +680,7 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 						forkTone = sideTones.TitleRecede
 					}
 					ui.Box(c.Key(keyPrefix+"fork-"+sess.ID)).Size(pinW, pinH).Center().Shrink(0).Children(func() {
-						agentForkIcon.StandardView(c, forkTone)
+						kit.AgentForkIcon.StandardView(c, forkTone)
 					})
 				}
 				if hasPin {
@@ -723,29 +722,29 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 				badge := tx.AgentSidebarPendingBadge(pendingCount)
 				ui.Row(c.Key(keyPrefix+"pending-"+sess.ID)).
 					Padding(1, 5).Radius(99).Gap(3).AlignItems(ui.Center).Shrink(0).
-					Background(statusColors.pendingBackground).Border(0.5, statusColors.pending.Alpha(0.26)).
+					Background(statusColors.PendingBackground).Border(0.5, statusColors.Pending.Alpha(0.26)).
 					Tooltip(badge).Children(func() {
-					kit.RenderPixelPendingBeacon(c, 9, t.Dark, sidebarStatusSpritePalette(statusColors.pending))
+					kit.RenderPixelPendingBeacon(c, 9, t.Dark, kit.SidebarStatusSpritePalette(statusColors.Pending))
 					ui.Text(c, badge).FontSize(max(10, m.FontSize-3)).FontWeight(500).FontFeatures("tnum").
-						TextColor(statusColors.pending).SingleLine()
+						TextColor(statusColors.Pending).SingleLine()
 				})
 			}
 			if hostLabel != "" {
-				displayHost := displayHostLabel(hostLabel)
+				displayHost := kit.DisplayHostLabel(hostLabel)
 				hostMaxW := float32(128)
 				if pendingCount > 0 {
 					hostMaxW = 76
 				}
 				ui.Row(c).Shrink(0).MaxWidth(hostMaxW).AlignItems(ui.Center).Gap(2).
 					Tooltip(tx.SidebarMachineScope(hostLabel)).Children(func() {
-					sidebarMachineIcon.StandardView(c, sideTones.Meta).Shrink(0).
+					kit.SidebarMachineIcon.StandardView(c, sideTones.Meta).Shrink(0).
 						Label(tx.SidebarMachineScope(hostLabel)).Translate(0, 0.25)
 					ui.Text(c, displayHost).FontSize(metaFontSize).FontWeight(400).
 						TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).
 						Translate(0, -0.75)
 				})
 			}
-			brandCol := sidebarEngineBrandColor(effEngine, t.Dark, sideTones.Meta, active || rowHovered, false)
+			brandCol := EngineBrandColor(effEngine, t.Dark, sideTones.Meta, active || rowHovered, false)
 			ui.Box(c).Size(pinW, metaLineH).Center().Shrink(0).Children(func() {
 				kit.EngineBrandIcon(effEngine).DrawView(c, 13.5, brandCol, 0, false).
 					Label(engineLabel).Tooltip(engineLabel).Translate(0, 0.25)
@@ -756,10 +755,10 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 		row.Border(kit.SelectionRimWidth(t.Dark), ui.Color{})
 	}
 	styleSidebarRowSurface(row, btn.Pressed())
-	a.renderSidebarRowPinAndSettle(c, pinSlot, rc, rowPadV, rowPadH)
+	s.renderSidebarRowPinAndSettle(c, pinSlot, rc, rowPadV, rowPadH)
 }
 
-func (a *app) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRenderCtx, metaFontSize float32) {
+func (s *Controller) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRenderCtx, metaFontSize float32) {
 	t, tx, sess := rc.t, rc.tx, rc.sess
 	keyPrefix, statusLabel, statusTone := rc.keyPrefix, rc.statusLabel, rc.statusTone
 	pinW, pinH := rc.pinW, rc.pinH
@@ -775,18 +774,18 @@ func (a *app) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRenderCtx
 			elapsed = max(0, c.Now().Sub(time.UnixMilli(startMs)))
 		}
 		goal := sess.Schedulers.Goal
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.goal != nil {
-			goal = sv.goal
+		if info := s.h.SessionViewInfo(sess.ID); info.Goal != nil {
+			goal = info.Goal
 		}
-		ui.Text(c, formatSidebarDuration(tx, elapsed)).
+		ui.Text(c, kit.FormatSidebarDuration(tx, elapsed)).
 			FontSize(metaFontSize).FontWeight(500).FontFeatures("tnum").
-			TextColor(statusColors.running).SingleLine().Shrink(0)
+			TextColor(statusColors.Running).SingleLine().Shrink(0)
 		if goal != nil && agentproto.NormalizeThreadGoalStatus(goal.Status) == "active" {
-			agentGoalIcon.StandardView(c, statusColors.running).
+			kit.AgentGoalIcon.StandardView(c, statusColors.Running).
 				Label(tx.AgentGoalTitle()).Tooltip(tx.AgentGoalTitle()).Shrink(0)
 		}
 		ui.Box(c).Size(pinW, pinH).Center().Shrink(0).Children(func() {
-			kit.RenderPixelOrbitSpinner(c, 11, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
+			kit.RenderPixelOrbitSpinner(c, 11, t.Dark, kit.SidebarStatusSpritePalette(statusColors.Running), kit.MotionDisabled(s.h.Motion(), c))
 		})
 	} else if waitingBackground {
 		// Match T3 Code Sidebar.logic.ts: background work awaiting completion renders
@@ -795,8 +794,8 @@ func (a *app) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRenderCtx
 		waitTip := tx.AgentBackgroundTasksRunning(sess.BackgroundTaskCount)
 		if sess.BackgroundTaskStalledSinceMs > 0 {
 			silentFor := max(time.Minute, c.Now().Sub(time.UnixMilli(sess.BackgroundTaskStalledSinceMs)))
-			waitColor = statusColors.pending
-			waitTip = tx.AgentBackgroundTaskStalledTooltip(formatSidebarDuration(tx, silentFor))
+			waitColor = statusColors.Pending
+			waitTip = tx.AgentBackgroundTaskStalledTooltip(kit.FormatSidebarDuration(tx, silentFor))
 		}
 		ui.Row(c.Key(keyPrefix + "bg-wait-" + sess.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Tooltip(waitTip).Children(func() {
 			ui.Box(c).Size(5, 5).Radius(2.5).Background(waitColor).Shrink(0)
@@ -804,9 +803,9 @@ func (a *app) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRenderCtx
 				FontSize(metaFontSize).FontWeight(500).
 				TextColor(waitColor).SingleLine().Shrink(0)
 		})
-	} else if sessionHasActiveTurnStall(sess) {
-		stallColor := statusColors.pending
-		stallTip := formatAgentTurnStallText(tx, c.Now(), sess.TurnStall)
+	} else if kit.SessionHasActiveTurnStall(sess) {
+		stallColor := statusColors.Pending
+		stallTip := s.h.FormatTurnStallText(tx, c.Now(), sess.TurnStall)
 		ui.Row(c.Key(keyPrefix + "turn-stall-" + sess.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Tooltip(stallTip).Children(func() {
 			ui.Box(c).Size(5, 5).Radius(2.5).Background(stallColor).Shrink(0)
 			ui.Text(c, tx.SidebarStalled()).
@@ -828,7 +827,7 @@ func (a *app) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRenderCtx
 	}
 }
 
-func (a *app) renderSidebarRowPinAndSettle(c *ui.Context, pinSlot ui.Element, rc *sidebarRowRenderCtx, rowPadV, rowPadH float32) {
+func (s *Controller) renderSidebarRowPinAndSettle(c *ui.Context, pinSlot ui.Element, rc *sidebarRowRenderCtx, rowPadV, rowPadH float32) {
 	p, m, tx, sess := rc.p, rc.m, rc.tx, rc.sess
 	keyPrefix, actionLabel, actionIcon := rc.keyPrefix, rc.actionLabel, rc.actionIcon
 	titleLineH, pinW, pinH := rc.titleLineH, rc.pinW, rc.pinH
@@ -850,17 +849,17 @@ func (a *app) renderSidebarRowPinAndSettle(c *ui.Context, pinSlot ui.Element, rc
 		} else if pb.Hovered() {
 			pb.Background(p.Hover)
 		}
-		pinIcon := agentPinIcon
+		pinIcon := kit.AgentPinIcon
 		pinTone := sideTones.Section
 		if active || rowHovered {
 			pinTone = sideTones.TitleRecede
 		}
 		if pb.Hovered() || pb.Pressed() {
-			pinIcon = agentPinSlashIcon
+			pinIcon = kit.AgentPinSlashIcon
 			pinTone = p.Text
 		}
 		pb.Children(func() { pinIcon.StandardView(c, pinTone) })
-		pb.OnClick(func() { a.agentSetSessionPinned(sess.ID, false) })
+		pb.OnClick(func() { s.h.SetSessionPinned(sess.ID, false) })
 	}
 
 	if showAction {
@@ -885,6 +884,6 @@ func (a *app) renderSidebarRowPinAndSettle(c *ui.Context, pinSlot ui.Element, rc
 			ui.Text(c, actionLabel).FontSize(max(11, m.FontSize-2)).FontWeight(400).
 				TextColor(tone).SingleLine().Shrink(0)
 		})
-		action.OnClick(func() { a.agentToggleSessionSettled(sess.ID) })
+		action.OnClick(func() { s.h.ToggleSessionSettled(sess.ID) })
 	}
 }

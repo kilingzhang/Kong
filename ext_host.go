@@ -58,7 +58,7 @@ func (h *extHost) ThemePalette(dark bool, cs kit.Palette) kit.Palette {
 	return h.a.themePalette(dark, cs)
 }
 func (h *extHost) SidebarChromeIconTone(t *ui.Theme, p kit.Palette, active bool) ui.Color {
-	return h.a.sidebarChromeIconTone(t, p, active)
+	return kit.SidebarChromeIconTone(h.a.material, t, p, active)
 }
 func (h *extHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
 func (h *extHost) DismissCompactSidebar()            { h.a.compactNavA.compactSidebarOpen = false }

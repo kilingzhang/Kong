@@ -43,7 +43,7 @@ func (h *usageHost) Msg() locales.Messages                     { return h.a.msg(
 func (h *usageHost) FormatAppError(_ locales.Messages, err error) string {
 	return h.a.formatAppError(err)
 }
-func (h *usageHost) PaletteOpen() bool             { return h.a.agent.paletteNav.paletteOpen }
+func (h *usageHost) PaletteOpen() bool             { return h.a.agent.paletteNav.PaletteOpen }
 func (h *usageHost) DismissOffset() *ui.Point      { return &h.a.compactNavB.usageDismissOffset }
 func (h *usageHost) RefreshControl() *ui.RefreshState { return &h.a.compactNavB.usageRefresh }
 func (h *usageHost) CloseCompactSidebar()          { h.a.compactNavA.compactSidebarOpen = false }

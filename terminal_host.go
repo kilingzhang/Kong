@@ -330,8 +330,8 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 	targetSID := localServerID
 	if anchorBlk != nil {
 		targetSID = serverIDForBlock(anchorBlk)
-	} else if a.agent.sidebarSearch.selectedProjectID != "" {
-		targetSID, _ = splitServerEntityID(a.agent.sidebarSearch.selectedProjectID)
+	} else if a.agent.sidebarSearch.SelectedProjectID != "" {
+		targetSID, _ = splitServerEntityID(a.agent.sidebarSearch.SelectedProjectID)
 	}
 	validDir := func(sid, dir string) bool {
 		return a.isValidDirForServer(sid, dir)
@@ -387,9 +387,9 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 			return "", anchorBlk.ProjectID
 		}
 	}
-	if a.agent.sidebarSearch.selectedProjectID != "" {
-		pSID, _ := splitServerEntityID(a.agent.sidebarSearch.selectedProjectID)
-		if proj, ok := a.agentFindProject(a.agent.sidebarSearch.selectedProjectID); ok && validDir(pSID, proj.RootPath) {
+	if a.agent.sidebarSearch.SelectedProjectID != "" {
+		pSID, _ := splitServerEntityID(a.agent.sidebarSearch.SelectedProjectID)
+		if proj, ok := a.agentFindProject(a.agent.sidebarSearch.SelectedProjectID); ok && validDir(pSID, proj.RootPath) {
 			return proj.RootPath, proj.ID
 		}
 	}
@@ -834,13 +834,13 @@ func (h *companionHost) RenderStopTaskButton(c *ui.Context, opts companionui.Sto
 	})
 }
 func (h *companionHost) RenderTraceChevron(c *ui.Context, rotDeg float32, col ui.Color) {
-	renderAgentTraceChevron(c, rotDeg, col)
+	kit.RenderAgentTraceChevron(c, rotDeg, col)
 }
 func (h *companionHost) TraceLabelColor(dark bool, p kit.Palette, active bool) ui.Color {
-	return agentTraceLabelColor(dark, p, active)
+	return kit.AgentTraceLabelColor(dark, p, active)
 }
 func (h *companionHost) TraceMetaColor(dark bool, p kit.Palette, active bool) ui.Color {
-	return agentTraceMetaColor(dark, p, active)
+	return kit.AgentTraceMetaColor(dark, p, active)
 }
 func (h *companionHost) TraceStatusGutter(c *ui.Context) ui.Element { return agentTraceStatusGutter(c) }
 func (h *companionHost) FormatWorkDuration(ms int64) string         { return formatAgentWorkDuration(ms) }

@@ -354,11 +354,11 @@ func (a *app) renderAgentMinimalUpdatesGroup(
 			kit.ApplyTouchPressScale(c, row, 0.985, disableMotion)
 			row.Children(func() {
 				activeRow := kit.TouchHover(c, row) || row.Pressed()
-				color := agentTraceLabelColor(t.Dark, p, activeRow)
-				chevCol := agentTraceMetaColor(t.Dark, p, activeRow)
+				color := kit.AgentTraceLabelColor(t.Dark, p, activeRow)
+				chevCol := kit.AgentTraceMetaColor(t.Dark, p, activeRow)
 				labelmotion.RenderMorphLabel(c, "work-label-"+updatesKey, updatesLabel, traceFont, color,
 					labelmotion.Style{DisableMotion: disableMotion}).Shrink(1)
-				renderAgentTraceChevron(c, updatesProg*90, chevCol)
+				kit.RenderAgentTraceChevron(c, updatesProg*90, chevCol)
 			})
 			row.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -474,8 +474,8 @@ func (a *app) renderAgentMinimalWorkGroup(
 			}
 			ephRow.Children(func() {
 				activeRow := hasWorkItems && (ephRow.Hovered() || ephRow.Pressed())
-				color := agentTraceLabelColor(t.Dark, p, activeRow)
-				metaCol := agentTraceMetaColor(t.Dark, p, activeRow)
+				color := kit.AgentTraceLabelColor(t.Dark, p, activeRow)
+				metaCol := kit.AgentTraceMetaColor(t.Dark, p, activeRow)
 				if ephShimmer {
 					renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), traceFont, t.Dark, p, disableMotion)
 				}
@@ -495,7 +495,7 @@ func (a *app) renderAgentMinimalWorkGroup(
 					})
 				}
 				if hasWorkItems {
-					renderAgentTraceChevron(c, ephProg*90, metaCol)
+					kit.RenderAgentTraceChevron(c, ephProg*90, metaCol)
 				}
 			})
 			if hasWorkItems {
@@ -524,7 +524,7 @@ func (a *app) renderAgentMinimalWorkGroup(
 			})
 		}
 		if showPostWorkWorking {
-			workCol := agentTraceLabelColor(t.Dark, p, false)
+			workCol := kit.AgentTraceLabelColor(t.Dark, p, false)
 			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
 				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 				renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), traceFont, t.Dark, p, disableMotion)

@@ -320,8 +320,8 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	if !tt.HasText(tx.AgentReqAllowOnce()) || !tt.HasText(tx.AgentReqAllowSession()) || !tt.HasText(tx.AgentReqDecline()) {
 		t.Fatalf("expected Allow once / Allow for session / Decline buttons in CommandExecution deck, texts=%v", tt.Texts())
 	}
-	if !a.agent.sidebarShelves.workingExpanded {
-		a.agent.sidebarShelves.workingExpanded = true
+	if !a.agent.sidebarShelves.WorkingExpanded {
+		a.agent.sidebarShelves.WorkingExpanded = true
 		tt.Frame()
 	}
 	if !tt.HasText(tx.AgentSidebarPendingBadge(1)) {
@@ -1900,18 +1900,18 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 
 	// --- 4e. M1 Polish: inline session rename .AutoFocus() + active-session daemonErr banner ---
 	// Open Working and use the same row source as its context menu.
-	a.agent.sidebarShelves.workingExpanded = true
-	a.agent.sidebarSearch.renamingSessionID = sess.ID
-	a.agent.sidebarSearch.renamingSessionSource = "work-sess-"
-	a.agent.sidebarSearch.renameDraft = sess.Title
+	a.agent.sidebarShelves.WorkingExpanded = true
+	a.agent.sidebarSearch.RenamingSessionID = sess.ID
+	a.agent.sidebarSearch.RenamingSessionSource = "work-sess-"
+	a.agent.sidebarSearch.RenameDraft = sess.Title
 	tt.Frame()
 	if !tt.Focused(tx.AgentRenamePlaceholder()) {
 		if active, _ := tt.TextInputActive(); !active {
 			t.Fatalf("expected inline session rename TextInput AutoFocus active, texts=%v", tt.Texts())
 		}
 	}
-	a.agent.sidebarSearch.renamingSessionID = ""
-	a.agent.sidebarSearch.renamingSessionSource = ""
+	a.agent.sidebarSearch.RenamingSessionID = ""
+	a.agent.sidebarSearch.RenamingSessionSource = ""
 	a.agent.providerStat.daemonErr = "IPC socket disconnected"
 	tt.Frame()
 	if !tt.HasText("IPC socket disconnected") || !tt.HasText(tx.AgentDaemonErrorRetry()) {

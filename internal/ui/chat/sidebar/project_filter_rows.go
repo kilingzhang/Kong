@@ -1,4 +1,4 @@
-package main
+package sidebar
 
 import (
 	"github.com/egoist/mygo"
@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"kong/internal/pathfmt"
-	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 )
 
@@ -21,7 +20,7 @@ type projectFilterFolderAction struct {
 type projectFilterPopoverCtx struct {
 	t             *ui.Theme
 	p             kit.Palette
-	tones         agentTones
+	tones         kit.AgentTones
 	surf          kit.AgentSurfaceSpec
 	m             kit.UIMetrics
 	tx            locales.Messages
@@ -32,16 +31,16 @@ type projectFilterPopoverCtx struct {
 	disableMotion bool
 }
 
-func (a *app) styleDesktopProjectFilterPanel(
+func (s *Controller) styleDesktopProjectFilterPanel(
 	c *ui.Context, t *ui.Theme, surf kit.AgentSurfaceSpec, tx locales.Messages,
 	panel, layoutAnchor ui.Element, sheet bool,
 ) {
-	disableMotion := a.agentMotionDisabled(c)
+	disableMotion := kit.MotionDisabled(s.h.Motion(), c)
 	if !sheet {
-		headerW := a.agent.sidebarSearch.sidebarHeaderHandle.Bounds(c).W
+		headerW := s.search.SidebarHeaderHandle.Bounds(c).W
 		if headerW <= 0 {
 			winW, _ := c.Size()
-			headerW = max(float32(200), a.effectiveSidebarWidth(winW)-20)
+			headerW = max(float32(200), s.h.EffectiveSidebarWidth(winW)-20)
 		}
 		panelW := max(float32(200), min(float32(364), headerW))
 		panel.Column().Width(panelW).MaxHeight(340).Margin(5, 0, 0, 0).Padding(5).Gap(2).Radius(11).
@@ -52,14 +51,14 @@ func (a *app) styleDesktopProjectFilterPanel(
 		} else {
 			panel.Shadow(0, 10, 28, -2, ui.RGBA(15, 15, 22, 0.13))
 		}
-		if a.prefs.Interface.Layout == 2 {
+		if s.h.PreferencesLayout() == 2 {
 			panel.AttachTo(layoutAnchor, ui.AnchorBottomEnd, ui.AnchorTopEnd)
 		} else {
 			panel.AttachTo(layoutAnchor, ui.AnchorBottomStart, ui.AnchorTopStart)
 		}
 
-		if !disableMotion && !a.agent.sidebarSearch.projectFilterOpenedAt.IsZero() {
-			raw := c.Now().Sub(a.agent.sidebarSearch.projectFilterOpenedAt).Seconds() / 0.135
+		if !disableMotion && !s.search.ProjectFilterOpenedAt.IsZero() {
+			raw := c.Now().Sub(s.search.ProjectFilterOpenedAt).Seconds() / 0.135
 			if raw < 1 {
 				if raw < 0 {
 					raw = 0
@@ -73,7 +72,7 @@ func (a *app) styleDesktopProjectFilterPanel(
 
 }
 
-func renderFilterMultiSelectBox(c *ui.Context, p kit.Palette, tones agentTones, selected bool) {
+func renderFilterMultiSelectBox(c *ui.Context, p kit.Palette, tones kit.AgentTones, selected bool) {
 	box := ui.Box(c).Size(15, 15).Radius(4).Shrink(0).Center()
 	if selected {
 		box.Background(p.Accent).Border(0.5, p.Accent)
@@ -85,7 +84,7 @@ func renderFilterMultiSelectBox(c *ui.Context, p kit.Palette, tones agentTones, 
 	}
 }
 
-func (a *app) renderProjectFilterSearchInputRow(
+func (s *Controller) renderProjectFilterSearchInputRow(
 	c *ui.Context, fc projectFilterPopoverCtx,
 	projectsInScope func(string) []agentproto.Project,
 	runHighlightAction func([]agentproto.Project, int) bool,
@@ -93,56 +92,56 @@ func (a *app) renderProjectFilterSearchInputRow(
 	t, p, tones, surf, m, tx := fc.t, fc.p, fc.tones, fc.surf, fc.m, fc.tx
 	filtered, sheet, disableMotion := fc.filtered, fc.sheet, fc.disableMotion
 	totalActions := 1 + len(filtered) + len(fc.folderActions)
-	searchRowH := a.touchControlSize(c, 30)
+	searchRowH := s.h.TouchControlSize(c, 30)
 	searchRow := ui.Row(c.Key("project-filter-search-in-box")).FillWidth().Height(searchRowH).Padding(0, 8).Gap(8).AlignItems(ui.Center)
 	if sheet {
 		searchRow.Radius(10).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
 	}
 	searchRow.Children(func() {
 		ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
-			agentSearchIcon.StandardView(c, tones.Tertiary)
+			kit.AgentSearchIcon.StandardView(c, tones.Tertiary)
 		})
-		in := ui.TextInputBase(c.Key("project-filter-search-in"), &a.agent.sidebarSearch.projectFilterQuery).
-			Bind(&a.agent.sidebarSearch.projectFilterSearchHandle).
+		in := ui.TextInputBase(c.Key("project-filter-search-in"), &s.search.ProjectFilterQuery).
+			Bind(&s.search.ProjectFilterSearchHandle).
 			Grow(1).MinWidth(0).
 			FontSize(m.FontSize).FontWeight(500).
 			TextColor(p.Text).PlaceholderColor(tones.Tertiary).
 			Placeholder(tx.SidebarProjectSearchPlaceholder()).
 			Label(tx.SidebarProjectSearchPlaceholder())
-		if a.agent.sidebarSearch.projectFilterPendingFocus {
-			a.agent.sidebarSearch.projectFilterPendingFocus = false
+		if s.search.ProjectFilterPendingFocus {
+			s.search.ProjectFilterPendingFocus = false
 			if !sheet {
-				a.agent.sidebarSearch.projectFilterSearchHandle.Focus(c)
+				s.search.ProjectFilterSearchHandle.Focus(c)
 			}
 		}
 		in.OnChange(func() {
-			if q := strings.TrimSpace(a.agent.sidebarSearch.projectFilterQuery); q != "" && len(projectsInScope(q)) > 0 {
-				a.agent.sidebarSearch.projectFilterHighlight = 1
+			if q := strings.TrimSpace(s.search.ProjectFilterQuery); q != "" && len(projectsInScope(q)) > 0 {
+				s.search.ProjectFilterHighlight = 1
 			} else {
-				a.agent.sidebarSearch.projectFilterHighlight = -1
+				s.search.ProjectFilterHighlight = -1
 			}
 		})
 		in.OnTextKey(func(k ui.TextKey) bool {
 			switch k.Key {
 			case ui.KeyDown:
-				if a.agent.sidebarSearch.projectFilterHighlight < 0 {
-					a.agent.sidebarSearch.projectFilterHighlight = 0
+				if s.search.ProjectFilterHighlight < 0 {
+					s.search.ProjectFilterHighlight = 0
 				} else {
-					a.agent.sidebarSearch.projectFilterHighlight = (a.agent.sidebarSearch.projectFilterHighlight + 1) % totalActions
+					s.search.ProjectFilterHighlight = (s.search.ProjectFilterHighlight + 1) % totalActions
 				}
 				return true
 			case ui.KeyUp:
-				if a.agent.sidebarSearch.projectFilterHighlight < 0 {
-					a.agent.sidebarSearch.projectFilterHighlight = totalActions - 1
+				if s.search.ProjectFilterHighlight < 0 {
+					s.search.ProjectFilterHighlight = totalActions - 1
 				} else {
-					a.agent.sidebarSearch.projectFilterHighlight = (a.agent.sidebarSearch.projectFilterHighlight - 1 + totalActions) % totalActions
+					s.search.ProjectFilterHighlight = (s.search.ProjectFilterHighlight - 1 + totalActions) % totalActions
 				}
 				return true
 			case ui.KeyEnter:
 				curFiltered := filtered
-				idx := a.agent.sidebarSearch.projectFilterHighlight
+				idx := s.search.ProjectFilterHighlight
 				curQ := k.Text()
-				if curQ != a.agent.sidebarSearch.projectFilterQuery {
+				if curQ != s.search.ProjectFilterQuery {
 					curFiltered = projectsInScope(curQ)
 					idx = -1
 				}
@@ -151,14 +150,14 @@ func (a *app) renderProjectFilterSearchInputRow(
 				}
 				return runHighlightAction(curFiltered, idx)
 			case ui.KeyEscape:
-				a.agent.sidebarSearch.projectFilterOpen = false
+				s.search.ProjectFilterOpen = false
 				return true
 			}
 			return false
 		})
-		if a.agent.sidebarSearch.projectFilterQuery != "" {
+		if s.search.ProjectFilterQuery != "" {
 			clrSz := float32(16)
-			if sheet || a.useTouchUI(c) {
+			if sheet || s.h.UseTouchUI(c) {
 				clrSz = 36
 			}
 			clr := ui.ButtonBase(c.Key("project-filter-search-clear")).
@@ -171,12 +170,12 @@ func (a *app) renderProjectFilterSearchInputRow(
 			}
 			kit.ApplyTouchPressScale(c, clr, 0.92, disableMotion)
 			clr.Children(func() {
-				kit.CloseIcon.StandardView(c, a.sidebarChromeIconTone(t, p, kit.TouchHover(c, clr) || clr.Pressed()))
+				kit.CloseIcon.StandardView(c, kit.SidebarChromeIconTone(s.h.Material(), t, p, kit.TouchHover(c, clr) || clr.Pressed()))
 			})
 			clr.OnClick(func() {
-				a.touchHapticLight(c)
-				a.agent.resetProjectFilterSearch()
-				a.agent.sidebarSearch.projectFilterSearchHandle.Focus(c)
+				s.h.TouchHapticLight(c)
+				s.search.ResetProjectFilterSearch()
+				s.search.ProjectFilterSearchHandle.Focus(c)
 			})
 		}
 	})
@@ -187,16 +186,16 @@ func (a *app) renderProjectFilterSearchInputRow(
 
 }
 
-func (a *app) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopoverCtx) {
+func (s *Controller) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopoverCtx) {
 	p, tones, surf, m, tx := fc.p, fc.tones, fc.surf, fc.m, fc.tx
 	filtered, folderActions, openFolder := fc.filtered, fc.folderActions, fc.openFolder
 	sheet, disableMotion := fc.sheet, fc.disableMotion
 	activePill := p.Accent.Mix(surf.PopoverBg, 0.88)
-	hlIdx := a.agent.sidebarSearch.projectFilterHighlight
-	if a.agent.sidebarSearch.projectFilterShownQuery != a.agent.sidebarSearch.projectFilterQuery {
+	hlIdx := s.search.ProjectFilterHighlight
+	if s.search.ProjectFilterShownQuery != s.search.ProjectFilterQuery {
 		// The query changed the rows: the first shows from the top.
-		a.agent.sidebarSearch.projectFilterShownQuery = a.agent.sidebarSearch.projectFilterQuery
-		a.agent.sidebarSearch.projectFilterShown = ""
+		s.search.ProjectFilterShownQuery = s.search.ProjectFilterQuery
+		s.search.ProjectFilterShown = ""
 	}
 
 	filterRowH := kit.WorkspaceControlSize(c, 30)
@@ -212,13 +211,13 @@ func (a *app) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopov
 	}
 	filterScrollEl.Children(func() {
 		ui.Column(c).Gap(2).Children(func() {
-			allSelected := len(a.agent.sidebarSearch.projectFilterIDs) == 0
+			allSelected := len(s.search.ProjectFilterIDs) == 0
 			allBtn := ui.ButtonBase(c.Key("project-filter-all")).FillWidth().Height(filterRowH).Radius(8).
 				Padding(0, 10).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
 				Label(tx.SidebarAllProjects()).AccessSelected(allSelected)
-			if hlIdx == 0 && a.agent.sidebarSearch.projectFilterShown != "all" {
+			if hlIdx == 0 && s.search.ProjectFilterShown != "all" {
 				// The highlight moved to it: it scrolls into view once.
-				a.agent.sidebarSearch.projectFilterShown = "all"
+				s.search.ProjectFilterShown = "all"
 				allBtn.ScrollIntoView()
 			}
 			switch {
@@ -232,7 +231,7 @@ func (a *app) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopov
 			kit.ApplyTouchPressScale(c, allBtn, 0.98, disableMotion)
 			allBtn.Children(func() {
 				ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
-					agentFolderIcon.StandardView(c, tones.Secondary)
+					kit.AgentFolderIcon.StandardView(c, tones.Secondary)
 				})
 				lbl := ui.Text(c, tx.SidebarAllProjects()).FontSize(max(12, m.FontSize-0.5)).
 					Grow(1).MinWidth(0).SingleLine().TextColor(p.Text)
@@ -243,13 +242,13 @@ func (a *app) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopov
 				}
 				ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
 					if allSelected {
-						agentCheckIcon.StandardView(c, p.Accent)
+						kit.AgentCheckIcon.StandardView(c, p.Accent)
 					}
 				})
 			})
 			allBtn.OnClick(func() {
-				a.touchHapticSelection(c)
-				a.agentToggleProjectFilter("")
+				s.h.TouchHapticSelection(c)
+				s.h.ToggleProjectFilter("")
 			})
 
 			if len(filtered) == 0 {
@@ -266,7 +265,7 @@ func (a *app) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopov
 					ui.Box(c.Key("filter-proj-top")).FillWidth().Height(topPad).Shrink(0)
 				}
 				for i := first; i < last; i++ {
-					a.renderProjectFilterSingleProjectRow(c, fc, filtered[i], 1+i, filterRowH, activePill)
+					s.renderProjectFilterSingleProjectRow(c, fc, filtered[i], 1+i, filterRowH, activePill)
 				}
 				if botPad > 0 {
 					ui.Box(c.Key("filter-proj-bot")).FillWidth().Height(botPad).Shrink(0)
@@ -282,8 +281,8 @@ func (a *app) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopov
 					Padding(0, 10).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
 					Label(action.label)
 				highlighted := hlIdx == 1+len(filtered)+i
-				if highlighted && a.agent.sidebarSearch.projectFilterShown != key {
-					a.agent.sidebarSearch.projectFilterShown = key
+				if highlighted && s.search.ProjectFilterShown != key {
+					s.search.ProjectFilterShown = key
 					row.ScrollIntoView()
 				}
 				tone := tones.Secondary
@@ -298,13 +297,13 @@ func (a *app) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopov
 				kit.ApplyTouchPressScale(c, row, 0.98, disableMotion)
 				row.Children(func() {
 					ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
-						agentFolderPlusIcon.StandardView(c, p.Accent)
+						kit.AgentFolderPlusIcon.StandardView(c, p.Accent)
 					})
 					ui.Text(c, action.label).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(tone).
 						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				})
 				row.OnClick(func() {
-					a.touchHapticSelection(c)
+					s.h.TouchHapticSelection(c)
 					openFolder(action.serverID)
 				})
 			}
@@ -312,25 +311,25 @@ func (a *app) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopov
 	})
 }
 
-func (a *app) buildProjectFilterContextMenu(
+func (s *Controller) buildProjectFilterContextMenu(
 	tx locales.Messages, services ui.Services, projCopy agentproto.Project,
 	pinned, isVirtualCreation, canRevealProj bool,
-) []phoneActionSheetItem {
-	newSessIc := agentSquarePenIcon
-	pinProjIc := agentPinIcon
+) []kit.ActionSheetItem {
+	newSessIc := kit.AgentSquarePenIcon
+	pinProjIc := kit.AgentPinIcon
 	if pinned {
-		pinProjIc = agentPinSlashIcon
+		pinProjIc = kit.AgentPinSlashIcon
 	}
 	revealIc := kit.FolderIcon
 	copyPathIc := kit.CopyIcon
 	removeIc := kit.AgentTrashIcon
-	projMenuItems := []phoneActionSheetItem{{
-		label: tx.AgentNewSession(),
-		icon:  &newSessIc,
-		run: func() {
-			a.agent.sidebarSearch.projectFilterOpen = false
-			a.setRememberedNewSessionProjectID(projCopy.ID)
-			a.agentCreateSession(projCopy.ID, "")
+	projMenuItems := []kit.ActionSheetItem{{
+		Label: tx.AgentNewSession(),
+		Icon:  &newSessIc,
+		Run: func() {
+			s.search.ProjectFilterOpen = false
+			s.h.SetRememberedNewSessionProjectID(projCopy.ID)
+			s.h.CreateSession(projCopy.ID, "")
 		},
 	}}
 	if !isVirtualCreation {
@@ -338,29 +337,29 @@ func (a *app) buildProjectFilterContextMenu(
 		if pinned {
 			pinLbl = tx.AgentUnpinProject()
 		}
-		projMenuItems = append(projMenuItems, phoneActionSheetItem{
-			label: pinLbl,
-			icon:  &pinProjIc,
-			run: func() {
-				a.agentToggleProjectPin(projCopy.ID)
+		projMenuItems = append(projMenuItems, kit.ActionSheetItem{
+			Label: pinLbl,
+			Icon:  &pinProjIc,
+			Run: func() {
+				s.h.ToggleProjectPin(projCopy.ID)
 			},
 		})
-		if canRevealProj && a.winLifecycle.runtimeReady && projCopy.RootPath != "" {
+		if canRevealProj && s.h.RuntimeReady() && projCopy.RootPath != "" {
 			rootPath := projCopy.RootPath
-			projMenuItems = append(projMenuItems, phoneActionSheetItem{
-				label: tx.FilePreviewRevealInFinder(),
-				icon:  &revealIc,
-				run: func() {
+			projMenuItems = append(projMenuItems, kit.ActionSheetItem{
+				Label: tx.FilePreviewRevealInFinder(),
+				Icon:  &revealIc,
+				Run: func() {
 					go mygo.Shell.ShowItemInFolder(rootPath)
 				},
 			})
 		}
 		if projCopy.RootPath != "" {
 			rootPath := projCopy.RootPath
-			projMenuItems = append(projMenuItems, phoneActionSheetItem{
-				label: tx.AgentCopyPath(),
-				icon:  &copyPathIc,
-				run: func() {
+			projMenuItems = append(projMenuItems, kit.ActionSheetItem{
+				Label: tx.AgentCopyPath(),
+				Icon:  &copyPathIc,
+				Run: func() {
 					services.WriteClipboard(rootPath)
 				},
 			})
@@ -368,16 +367,16 @@ func (a *app) buildProjectFilterContextMenu(
 		if !projCopy.IsCreation() {
 			projID := projCopy.ID
 			projMenuItems = append(projMenuItems,
-				phoneActionSheetItem{separator: true},
-				phoneActionSheetItem{
-					label:       tx.AgentRemoveProject(),
-					icon:        &removeIc,
-					destructive: true,
-					run: func() {
-						if len(a.agentUserProjects()) <= 1 {
-							a.agent.sidebarSearch.projectFilterOpen = false
+				kit.ActionSheetItem{Separator: true},
+				kit.ActionSheetItem{
+					Label:       tx.AgentRemoveProject(),
+					Icon:        &removeIc,
+					Destructive: true,
+					Run: func() {
+						if len(s.h.UserProjects()) <= 1 {
+							s.search.ProjectFilterOpen = false
 						}
-						a.agentRemoveProject(projID)
+						s.h.RemoveProject(projID)
 					},
 				},
 			)
@@ -386,20 +385,20 @@ func (a *app) buildProjectFilterContextMenu(
 	return projMenuItems
 }
 
-func (a *app) renderProjectFilterSingleProjectRow(
+func (s *Controller) renderProjectFilterSingleProjectRow(
 	c *ui.Context, fc projectFilterPopoverCtx, proj agentproto.Project,
 	rowIdx int, rowH float32, activePill ui.Color,
 ) {
 	t, p, tones, surf, m, tx := fc.t, fc.p, fc.tones, fc.surf, fc.m, fc.tx
 	sheet, disableMotion := fc.sheet, fc.disableMotion
-	hlIdx := a.agent.sidebarSearch.projectFilterHighlight
+	hlIdx := s.search.ProjectFilterHighlight
 	services := c.Services()
-	isVirtualCreation := proj.ID == creationui.VirtualProjectID
-	inScope := !isVirtualCreation && a.agent.sidebarSearch.projectFilterIDs[proj.ID]
+	isVirtualCreation := proj.ID == agentproto.CreationVirtualProjectID
+	inScope := !isVirtualCreation && s.search.ProjectFilterIDs[proj.ID]
 	pinned := !isVirtualCreation && proj.PinnedAt != nil
 	row := ui.Row(c.Key("filter-proj-row-" + proj.ID)).FillWidth().Height(rowH).Radius(8).AlignItems(ui.Center).MinWidth(0)
-	if hlIdx == rowIdx && a.agent.sidebarSearch.projectFilterShown != "proj-"+proj.ID {
-		a.agent.sidebarSearch.projectFilterShown = "proj-" + proj.ID
+	if hlIdx == rowIdx && s.search.ProjectFilterShown != "proj-"+proj.ID {
+		s.search.ProjectFilterShown = "proj-" + proj.ID
 		row.ScrollIntoView()
 	}
 	rowHovered := kit.TouchHover(c, row)
@@ -408,21 +407,21 @@ func (a *app) renderProjectFilterSingleProjectRow(
 	if kit.UsesTouchControls(c) || sheet {
 		pinSize = 36
 	}
-	projSID, _ := splitServerEntityID(proj.ID)
-	canRevealProj := !isVirtualCreation && a.canOpenInLocalHostShell(projSID)
-	projMenuTitle := a.projectDisplayName(tx, proj)
+	projSID, _ := kit.SplitServerEntityID(proj.ID)
+	canRevealProj := !isVirtualCreation && s.h.CanOpenInLocalHostShell(projSID)
+	projMenuTitle := kit.ProjectDisplayName(tx, proj)
 	projCopy := proj
-	a.attachAdaptiveContextMenuLazy(c, p, row, "filter-proj-actions-"+proj.ID, projMenuTitle, func() []phoneActionSheetItem {
-		return a.buildProjectFilterContextMenu(tx, services, projCopy, pinned, isVirtualCreation, canRevealProj)
+	s.h.AttachAdaptiveContextMenuLazy(c, p, row, "filter-proj-actions-"+proj.ID, projMenuTitle, func() []kit.ActionSheetItem {
+		return s.buildProjectFilterContextMenu(tx, services, projCopy, pinned, isVirtualCreation, canRevealProj)
 	})
 	row.Children(func() {
 		rowTip := pathfmt.ShortenHome(proj.RootPath)
 		if isVirtualCreation {
 			rowTip = tx.CreationSidebarTooltip()
 		}
-		projLabel := a.projectDisplayName(tx, proj)
-		if len(a.agent.sidebarSearch.machineFilterIDs) != 1 && a.hasRemoteHosts() && !isVirtualCreation {
-			projLabel = a.serverLabel(projSID) + " · " + projLabel
+		projLabel := kit.ProjectDisplayName(tx, proj)
+		if len(s.search.MachineFilterIDs) != 1 && s.h.HasRemoteHosts() && !isVirtualCreation {
+			projLabel = s.h.ServerLabel(projSID) + " · " + projLabel
 		}
 		rowBtn := ui.ButtonBase(c.Key("filter-proj-"+proj.ID)).FillHeight().Grow(1).MinWidth(0).
 			Radius(8).Padding(0, 10).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
@@ -438,7 +437,7 @@ func (a *app) renderProjectFilterSingleProjectRow(
 		kit.ApplyTouchPressScale(c, rowBtn, 0.98, disableMotion)
 		rowBtn.Children(func() {
 			ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
-				renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: proj.Name, size: 18, radius: 4.5, fontSize: 9.5})
+				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: proj.Name, Size: 18, Radius: 4.5, FontSize: 9.5})
 			})
 			lbl := ui.Text(c, projLabel).FontSize(max(12, m.FontSize-0.5)).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
@@ -455,8 +454,8 @@ func (a *app) renderProjectFilterSingleProjectRow(
 			})
 		})
 		rowBtn.OnClick(func() {
-			a.touchHapticSelection(c)
-			a.agentToggleProjectFilter(proj.ID)
+			s.h.TouchHapticSelection(c)
+			s.h.ToggleProjectFilter(proj.ID)
 		})
 
 		if showPin {
@@ -474,23 +473,23 @@ func (a *app) renderProjectFilterSingleProjectRow(
 				pb.Background(p.Hover)
 			}
 			kit.ApplyTouchPressScale(c, pb, 0.90, disableMotion)
-			icon := agentPinIcon
+			icon := kit.AgentPinIcon
 			tone := tones.Tertiary
 			if pinned {
 				tone = p.Accent
 				if kit.TouchHover(c, pb) || pb.Pressed() {
-					icon = agentPinSlashIcon
+					icon = kit.AgentPinSlashIcon
 					tone = p.Text
 				} else {
-					icon = agentPinFillIcon
+					icon = kit.AgentPinFillIcon
 				}
 			} else if kit.TouchHover(c, pb) || pb.Pressed() {
 				tone = p.Text
 			}
 			pb.Children(func() { icon.StandardView(c, tone) })
 			pb.OnClick(func() {
-				a.touchHapticLight(c)
-				a.agentToggleProjectPin(proj.ID)
+				s.h.TouchHapticLight(c)
+				s.h.ToggleProjectPin(proj.ID)
 			})
 		}
 	})

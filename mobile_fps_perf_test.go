@@ -133,14 +133,14 @@ func BenchmarkMobileSessionListScroll(b *testing.B) {
 	a, _, _, _, _ := seedMobileFPSApp(b, 120, 4, 0)
 	a.compactNavA.phoneOnSessionList = true
 	tt := newMobileFPSTester(a)
-	maxY := a.agent.sidebarShelves.sidebarListScroll.MaxY
+	maxY := a.agent.sidebarShelves.SidebarListScroll.MaxY
 	if maxY < 200 {
 		b.Fatalf("expected scrollable session list, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		a.agent.sidebarShelves.sidebarListScroll.Y = float32((i*37)%int(maxY-40)) + 20
+		a.agent.sidebarShelves.SidebarListScroll.Y = float32((i*37)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -210,19 +210,19 @@ func BenchmarkMobileQuickPaletteScroll(b *testing.B) {
 	a, _, _, _, _ := seedMobileFPSApp(b, 120, 4, 0)
 	a.compactNavA.phoneOnSessionList = false
 	tt := newMobileFPSTester(a)
-	a.openQuickPalette(false)
+	a.sidebarUI().OpenQuickPalette(false)
 	for range 25 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	maxY := a.agent.paletteNav.paletteScroll.MaxY
+	maxY := a.agent.paletteNav.PaletteScroll.MaxY
 	if maxY < 200 {
 		b.Fatalf("expected scrollable quick palette, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		a.agent.paletteNav.paletteScroll.Y = float32((i*41)%int(maxY-40)) + 20
+		a.agent.paletteNav.PaletteScroll.Y = float32((i*41)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -355,7 +355,7 @@ func TestMobileSessionListVirtualScrollAndTap(t *testing.T) {
 		return n, first
 	}
 
-	maxY := a.agent.sidebarShelves.sidebarListScroll.MaxY
+	maxY := a.agent.sidebarShelves.SidebarListScroll.MaxY
 	if maxY < 2000 {
 		t.Fatalf("expected 120-session list MaxY >= 2000, got %.1f", maxY)
 	}
@@ -365,7 +365,7 @@ func TestMobileSessionListVirtualScrollAndTap(t *testing.T) {
 		t.Fatalf("expected virtualized sidebar to mount 1..40 session rows, got %d", mountedTop)
 	}
 	// Scroll near bottom and verify bottom sessions mount cleanly without crashing.
-	a.agent.sidebarShelves.sidebarListScroll.Y = maxY - 20
+	a.agent.sidebarShelves.SidebarListScroll.Y = maxY - 20
 	tt.Advance(16 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
@@ -377,7 +377,7 @@ func TestMobileSessionListVirtualScrollAndTap(t *testing.T) {
 		t.Fatalf("expected scrolling to bottom to render different session rows than top (both %q)", firstTop)
 	}
 	// Scroll back to top and tap a session row to verify interaction still works.
-	a.agent.sidebarShelves.sidebarListScroll.Y = 0
+	a.agent.sidebarShelves.SidebarListScroll.Y = 0
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
@@ -458,19 +458,19 @@ func TestMobileQuickPaletteVirtualScroll(t *testing.T) {
 	a, _, _, _, _ := seedMobileFPSApp(t, 120, 2, 0)
 	a.compactNavA.phoneOnSessionList = false
 	tt := newMobileFPSTester(a)
-	a.openQuickPalette(false)
+	a.sidebarUI().OpenQuickPalette(false)
 	for range 25 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	maxY := a.agent.paletteNav.paletteScroll.MaxY
+	maxY := a.agent.paletteNav.PaletteScroll.MaxY
 	if maxY < 1000 {
 		t.Fatalf("expected 120-session quick palette MaxY >= 1000, got %.1f", maxY)
 	}
-	a.agent.paletteNav.paletteScroll.Y = maxY * 0.5
+	a.agent.paletteNav.PaletteScroll.Y = maxY * 0.5
 	tt.Advance(16 * time.Millisecond)
 	tt.Frame()
-	if a.agent.paletteNav.paletteCache.sections == nil || len(a.agent.paletteNav.paletteCache.sections) == 0 {
+	if a.agent.paletteNav.PaletteCache.Sections == nil || len(a.agent.paletteNav.PaletteCache.Sections) == 0 {
 		t.Fatalf("expected quick palette sections cache to be populated")
 	}
 }

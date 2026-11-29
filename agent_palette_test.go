@@ -26,7 +26,7 @@ func TestQuickPaletteHidesSettledAndArchivedSessions(t *testing.T) {
 		ArchivedSessions: []agentproto.Session{archived},
 	}
 	a.applyAgentIndex(snapshot)
-	a.agent.sidebarSearch.projectFilterIDs[project.ID] = true
+	a.agent.sidebarSearch.ProjectFilterIDs[project.ID] = true
 	for _, sess := range []agentproto.Session{settled, archived} {
 		id := sess.ID + "-terminal"
 		a.paneMaps.sessionLayouts[sessionPaneOwnerKey(sess.ID, "", "")] = &sessionPaneLayout{

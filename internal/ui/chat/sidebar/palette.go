@@ -1,0 +1,508 @@
+package sidebar
+
+import (
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+func (s *Controller) OpenQuickPalette(preferCommands bool) {
+	s.palette.PaletteOpen = true
+	s.palette.PalettePreferCommands = preferCommands
+	s.palette.PaletteHighlight = 0
+	s.palette.PaletteQuery = ""
+	s.palette.PaletteCache.valid = false
+	s.palette.PalettePendingFocus = true
+	s.palette.PaletteShown = ""
+	s.palette.PaletteShownQuery = ""
+	s.palette.PaletteScroll = ui.ScrollState{}
+}
+
+func (s *Controller) ToggleQuickPalette(preferCommands bool) {
+	if s.palette.PaletteOpen && s.palette.PalettePreferCommands == preferCommands {
+		s.CloseQuickPalette()
+		return
+	}
+	s.OpenQuickPalette(preferCommands)
+}
+
+func (s *Controller) CloseQuickPalette() {
+	s.palette.PaletteOpen = false
+	s.palette.PalettePendingFocus = false
+	s.palette.PaletteQuery = ""
+}
+
+// QuickPaletteEntries returns flat palette entries for query across current workspace state.
+func (s *Controller) QuickPaletteEntries(c *ui.Context, t *ui.Theme, tx locales.Messages, query string) []PaletteEntry {
+	_, flat := s.buildQuickPaletteSections(c, t, tx, query)
+	return flat
+}
+
+type paletteBuildCtx struct {
+	t             *ui.Theme
+	tx            locales.Messages
+	ws            PaletteWorkspaceState
+	activeBlkID   string
+	activeSess    agentproto.Session
+	q             string
+	ql            string
+	hasActiveSess bool
+	cmdOnly       bool
+}
+
+func (s *Controller) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.Messages, query string) ([]PaletteSection, []PaletteEntry) {
+	ws := s.h.PaletteWorkspaceState()
+	raw := strings.TrimSpace(query)
+	cmdOnly := strings.HasPrefix(raw, ">")
+	q := raw
+	if cmdOnly {
+		q = strings.TrimSpace(strings.TrimPrefix(raw, ">"))
+	}
+	pc := paletteBuildCtx{
+		t: t, tx: tx, ws: ws, activeBlkID: ws.ActiveBlockID, activeSess: ws.ActiveSession,
+		q: q, ql: strings.ToLower(q), hasActiveSess: ws.HasActiveSession, cmdOnly: cmdOnly,
+	}
+	cmds := s.collectQuickPaletteCommands(c, pc)
+	var terminals, sessions, projects []PaletteEntry
+	if !cmdOnly {
+		terminals = s.collectQuickPaletteTerminals(pc)
+		sessions = s.collectQuickPaletteSessions(c, pc)
+		projects = s.collectQuickPaletteProjects(pc)
+	}
+	var sections []PaletteSection
+	if cmdOnly {
+		if len(cmds) > 0 {
+			sections = append(sections, PaletteSection{key: "commands", title: tx.PaletteSectionCommands(), entries: cmds})
+		}
+	} else if s.palette.PalettePreferCommands {
+		if len(cmds) > 0 {
+			sections = append(sections, PaletteSection{key: "commands", title: tx.PaletteSectionCommands(), entries: cmds})
+		}
+		if len(terminals) > 0 {
+			sections = append(sections, PaletteSection{key: "terminals", title: tx.PaletteSectionTerminals(), entries: terminals})
+		}
+		if len(sessions) > 0 {
+			sections = append(sections, PaletteSection{key: "sessions", title: tx.PaletteSectionSessions(), entries: sessions})
+		}
+		if len(projects) > 0 {
+			sections = append(sections, PaletteSection{key: "projects", title: tx.PaletteSectionProjects(), entries: projects})
+		}
+	} else {
+		if len(terminals) > 0 {
+			sections = append(sections, PaletteSection{key: "terminals", title: tx.PaletteSectionTerminals(), entries: terminals})
+		}
+		if len(sessions) > 0 {
+			sections = append(sections, PaletteSection{key: "sessions", title: tx.PaletteSectionSessions(), entries: sessions})
+		}
+		if len(projects) > 0 {
+			sections = append(sections, PaletteSection{key: "projects", title: tx.PaletteSectionProjects(), entries: projects})
+		}
+		if len(cmds) > 0 {
+			sections = append(sections, PaletteSection{key: "commands", title: tx.PaletteSectionCommands(), entries: cmds})
+		}
+	}
+
+	var flat []PaletteEntry
+	for _, sec := range sections {
+		flat = append(flat, sec.entries...)
+	}
+	return sections, flat
+}
+
+func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildCtx) []PaletteEntry {
+	t, tx, ws := pc.t, pc.tx, pc.ws
+	activeSess, hasActiveSess, ql := pc.activeSess, pc.hasActiveSess, pc.ql
+	var cmds []PaletteEntry
+	addCmd := func(key, title, badge string, fn func()) {
+		if ql != "" && !strings.Contains(strings.ToLower(title), ql) && !strings.Contains(strings.ToLower(badge), ql) {
+			return
+		}
+		cmds = append(cmds, PaletteEntry{
+			Key:   key,
+			Kind:  PaletteEntryCommand,
+			Title: title,
+			badge: badge,
+			Run:   fn,
+		})
+	}
+
+	desktopPalette := s.h.IsDesktopPlatform() && !s.h.PhoneWorkspace()
+	addCmd("cmd-new-chat", tx.PaletteCmdNewChat(), s.h.ShortcutDisplayFor("session.new"), func() {
+		s.h.TriggerShortcutNewSession()
+	})
+	if desktopPalette {
+		addCmd("cmd-new-terminal", tx.PaletteCmdNewTerminal(), s.h.ShortcutDisplayFor("client.tab.new"), func() {
+			s.h.OpenTerminal("tab", "")
+		})
+		addCmd("cmd-split-term-right", tx.PaletteCmdSplitTerminalRight(), "", func() {
+			s.h.OpenTerminal("split", "horizontal")
+		})
+		addCmd("cmd-split-term-down", tx.PaletteCmdSplitTerminalDown(), "", func() {
+			s.h.OpenTerminal("split", "vertical")
+		})
+		addCmd("cmd-new-floating-term", tx.PaletteCmdNewFloatingTerminal(), s.h.ShortcutDisplayFor("pane.new_floating"), func() {
+			s.h.OpenTerminal("float", "")
+		})
+	}
+	addCmd("cmd-open-explorer", tx.PaletteCmdNewExplorer(), "", func() {
+		s.h.OpenExplorerPath("")
+	})
+	if s.h.IsDesktopPlatform() && kit.PreviewDemoRoot() != "" {
+		addCmd("cmd-preview-gallery", tx.PaletteCmdPreviewGallery(), "", func() {
+			s.h.OpenExplorerPath(kit.PreviewDemoRoot())
+		})
+	}
+	if ws.ActiveTermBlkID != "" {
+		bid := ws.ActiveTermBlkID
+		tid := ws.ActiveTerminalID
+		addCmd("cmd-term-find", tx.PaletteCmdTerminalFind(), s.h.ShortcutDisplayFor("client.find.open"), func() {
+			s.h.TerminalFind(bid)
+		})
+		addCmd("cmd-term-clear", tx.PaletteCmdTerminalClear(), "", func() {
+			s.h.TerminalClear(bid, tid)
+		})
+		addCmd("cmd-term-restart", tx.PaletteCmdTerminalRestart(), "", func() {
+			s.h.TerminalRestart(bid)
+		})
+	}
+	addCmd("cmd-open-usage", tx.PaletteCmdOpenUsage(), s.h.ShortcutDisplayFor("client.usage.open"), func() {
+		s.h.OpenUsageModal()
+	})
+	addCmd("cmd-open-scheduled-tasks", tx.PaletteCmdScheduledTasks(), "", func() {
+		s.h.OpenScheduledTasks()
+	})
+	if s.h.IsDesktopPlatform() && runtime.GOOS == "darwin" {
+		addCmd("cmd-creation-open", tx.ShortcutActionClientCreationOpen(), s.h.ShortcutDisplayFor("client.creation.open"), func() {
+			s.h.OpenCreationSession(false)
+		})
+		addCmd("cmd-creation-workshop", tx.ShortcutActionClientCreationWorkshop(), s.h.ShortcutDisplayFor("client.creation.workshop"), func() {
+			s.h.OpenCreationWorkshop()
+		})
+	}
+	if hasActiveSess {
+		sessID := activeSess.ID
+		if !activeSess.HasActiveWork() {
+			if activeSess.HasUnread {
+				addCmd("cmd-mark-read", tx.PaletteCmdMarkSessionRead(), "", func() {
+					s.h.SetSessionUnread(sessID, false)
+				})
+			} else {
+				addCmd("cmd-mark-unread", tx.PaletteCmdMarkSessionUnread(), "", func() {
+					s.h.SetSessionUnread(sessID, true)
+				})
+			}
+		}
+		if activeSess.SettledAt != nil {
+			addCmd("cmd-reopen", tx.PaletteCmdReopenSession(), "", func() {
+				s.h.SetSessionSettled(sessID, false)
+			})
+		} else if !activeSess.HasActiveWork() {
+			addCmd("cmd-settle", tx.PaletteCmdSettleSession(), "", func() {
+				s.h.SetSessionSettled(sessID, true)
+			})
+		}
+	}
+	addCmd("cmd-toggle-sidebar", tx.PaletteCmdToggleSidebar(), s.h.ShortcutDisplayFor("client.sidebar.toggle"), func() {
+		s.h.ToggleSidebar()
+	})
+	s.appendPaletteActiveBlockCommands(c, pc, addCmd, desktopPalette)
+	isDark := t.Dark
+	addCmd("cmd-appearance", tx.PaletteCmdToggleAppearance(), "", func() {
+		if isDark {
+			s.h.SetPreferencesScheme(1)
+		} else {
+			s.h.SetPreferencesScheme(2)
+		}
+		s.h.PreferencesChanged()
+	})
+	if s.h.IsDesktopPlatform() {
+		if s.h.Material() == 1 {
+			addCmd("cmd-material", tx.PaletteCmdSwitchMaterialGlass(), "", func() {
+				s.h.SetMaterial(0)
+				s.h.PreferencesChanged()
+			})
+		} else {
+			addCmd("cmd-material", tx.PaletteCmdSwitchMaterialClassic(), "", func() {
+				s.h.SetMaterial(1)
+				s.h.PreferencesChanged()
+			})
+		}
+	}
+	addCmd("cmd-settings", tx.PaletteCmdOpenSettings(), s.h.ShortcutDisplayFor("client.settings"), func() {
+		s.h.OpenSettings()
+	})
+	addCmd("cmd-typography", tx.PaletteCmdCustomizeTypography(), "", func() {
+		s.h.OpenAppearanceTypographySettings()
+	})
+	addCmd("cmd-font-increase", tx.PaletteCmdIncreaseFont(), s.h.ShortcutDisplayFor("client.font.increase"), func() {
+		s.h.ExecuteShortcut("client.font.increase")
+	})
+	addCmd("cmd-font-decrease", tx.PaletteCmdDecreaseFont(), s.h.ShortcutDisplayFor("client.font.decrease"), func() {
+		s.h.ExecuteShortcut("client.font.decrease")
+	})
+	addCmd("cmd-font-reset", tx.PaletteCmdResetFont(), s.h.ShortcutDisplayFor("client.font.reset"), func() {
+		s.h.ExecuteShortcut("client.font.reset")
+	})
+	addCmd("cmd-width-wider", tx.PaletteCmdWidenContent(), "", func() {
+		s.h.StepContentWidth(40)
+	})
+	addCmd("cmd-width-narrower", tx.PaletteCmdNarrowContent(), "", func() {
+		s.h.StepContentWidth(-40)
+	})
+	addCmd("cmd-welcome-guide", tx.PaletteCmdWelcomeGuide(), "", func() {
+		s.h.ReopenOnboarding()
+	})
+	addCmd("cmd-screensaver", tx.PaletteCmdScreensaver(), s.h.ShortcutDisplayFor("client.screensaver"), func() {
+		s.h.StartScreensaver()
+	})
+
+	return cmds
+}
+
+func (s *Controller) appendPaletteActiveBlockCommands(
+	c *ui.Context, pc paletteBuildCtx, addCmd func(string, string, string, func()), desktopPalette bool,
+) {
+	tx, activeBlkID, chat := pc.tx, pc.activeBlkID, pc.ws.ActiveChat
+	if activeBlkID == "" {
+		return
+	}
+	blkID := activeBlkID
+	addCmd("cmd-toggle-terminal", tx.PaletteCmdToggleTerminal(), s.h.ShortcutDisplayFor("pane.toggle_terminal"), func() {
+		s.h.ToggleWorkspaceTerminalSplit(blkID)
+	})
+	addCmd("cmd-toggle-changes", tx.WorkspaceToggleChangesTooltip(), s.h.ShortcutDisplayFor("pane.toggle_changes"), func() {
+		s.h.ToggleWorkspaceRightPanel(blkID)
+	})
+	if chat != nil {
+		chatID := chat.BlockID
+		desktopTitle := tx.PaletteCmdRemoteDesktop()
+		if lbl := strings.TrimSpace(chat.RemoteDesktopHost); lbl != "" {
+			desktopTitle = tx.PaletteCmdRemoteDesktopHost(kit.DisplayHostLabel(lbl))
+		}
+		addCmd("cmd-remote-desktop", desktopTitle, "", func() {
+			s.h.OpenRemoteDesktop(chatID)
+		})
+		if chat.HasProjectRoot {
+			addCmd("cmd-switch-branch", tx.PaletteCmdSwitchBranch(), "", func() {
+				s.h.OpenWorkspaceBranchPopover(c, chatID)
+			})
+			addCmd("cmd-git-commit-push", tx.PaletteCmdGitCommitPush(), "", func() {
+				s.h.OpenWorkspaceGitAction(c, chatID, "commit_push")
+			})
+		}
+		if chat.SessionID != "" {
+			if chat.CanStartSideChat {
+				addCmd("cmd-new-sidechat", tx.PaletteCmdNewSideChat(), "", func() {
+					s.h.StartSideChat(chatID)
+				})
+			}
+			if s.h.SessionViewInfo(chat.SessionID).HasSwarmBoard {
+				chatSessID := chat.SessionID
+				addCmd("cmd-open-swarm-board", tx.PaletteCmdOpenSwarmBoard(), "", func() {
+					s.h.EnsureSwarmBoardSplitOpen(chatID, chatSessID)
+				})
+			}
+		}
+	}
+	if desktopPalette {
+		addCmd("cmd-split-right", tx.PaletteCmdSplitRight(), s.h.ShortcutDisplayFor("pane.split.right"), func() {
+			s.h.SplitFocusedBlock(blkID, "horizontal")
+		})
+		addCmd("cmd-split-down", tx.PaletteCmdSplitDown(), s.h.ShortcutDisplayFor("pane.split.down"), func() {
+			s.h.SplitFocusedBlock(blkID, "vertical")
+		})
+		addCmd("cmd-float-pane", tx.PaletteCmdFloatPane(), s.h.ShortcutDisplayFor("pane.float"), func() {
+			s.h.ExecuteShortcut("pane.float")
+		})
+		addCmd("cmd-swap-pane", tx.PaletteCmdSwapPane(), "", func() {
+			s.h.SwapWithNextBlock(blkID)
+		})
+		addCmd("cmd-zoom-pane", tx.PaletteCmdZoomPane(), s.h.ShortcutDisplayFor("pane.zoom"), func() {
+			s.h.ExecuteShortcut("pane.zoom")
+		})
+		addCmd("cmd-close-pane", tx.PaletteCmdClosePane(), s.h.ShortcutDisplayFor("pane.close"), func() {
+			s.h.ExecuteShortcut("pane.close")
+		})
+	}
+}
+
+func (s *Controller) collectQuickPaletteTerminals(pc paletteBuildCtx) []PaletteEntry {
+	tx, ql := pc.tx, pc.ql
+	archived := s.h.IndexArchivedSessions()
+	var terminals []PaletteEntry
+	for _, te := range pc.ws.Terminals {
+		cwd := pathfmt.ShortenHome(te.LiveCwd)
+		projName := ""
+		if te.ProjectID != "" {
+			if proj, ok := s.h.FindProject(te.ProjectID); ok {
+				projName = kit.ProjectDisplayName(tx, proj)
+			}
+		}
+		if te.AgentSessionID != "" {
+			if sess, ok := s.h.FindSession(te.AgentSessionID); ok {
+				if sess.SettledAt != nil || sess.ArchivedAt != nil {
+					continue
+				}
+				sessTitle := strings.TrimSpace(sess.Title)
+				if sessTitle == "" {
+					sessTitle = tx.AgentUntitledSession()
+				}
+				if projName != "" {
+					projName += " / " + sessTitle
+				} else {
+					projName = sessTitle
+				}
+			} else if slices.ContainsFunc(archived, func(sess agentproto.Session) bool {
+				return sess.ID == te.AgentSessionID
+			}) {
+				continue
+			}
+		}
+		if ql != "" && !strings.Contains(strings.ToLower(te.Title), ql) && !strings.Contains(strings.ToLower(cwd), ql) && !strings.Contains(strings.ToLower(projName), ql) {
+			continue
+		}
+		badge := cwd
+		if te.Exited {
+			badge = tx.TerminalExitedBadge()
+		}
+		entryCopy := te
+		terminals = append(terminals, PaletteEntry{
+			Key:         "term-" + te.BlockID,
+			Kind:        PaletteEntryTerminal,
+			Title:       te.Title,
+			projectName: projName,
+			badge:       badge,
+			tooltip:     cwd,
+			active:      te.Active,
+			Run: func() {
+				s.h.FocusTerminalBlock(entryCopy)
+			},
+		})
+	}
+	return terminals
+}
+
+func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildCtx) []PaletteEntry {
+	tx, activeSess, hasActiveSess, ql := pc.tx, pc.activeSess, pc.hasActiveSess, pc.ql
+	var sessions []PaletteEntry
+	working, pinned, recents, scheduled, _, _ := s.ShelfBucketsFull()
+	seenSess := make(map[string]bool, len(working)+len(pinned)+len(recents)+len(scheduled))
+	appendSession := func(sess agentproto.Session) {
+		if sess.SettledAt != nil || sess.ArchivedAt != nil || s.h.IsUntouchedEmptySession(sess) || seenSess[sess.ID] {
+			return
+		}
+		seenSess[sess.ID] = true
+		proj, _ := s.h.FindProject(sess.ProjectID)
+		if !s.h.SessionMatchesQuery(sess, proj, ql) {
+			return
+		}
+		title := strings.TrimSpace(sess.Title)
+		if title == "" {
+			title = tx.AgentUntitledSession()
+		}
+		badge := ""
+		activeWork := kit.SessionHasActiveWork(sess)
+		if activeWork {
+			startMs := max(sess.UpdatedAt, sess.CreatedAt)
+			if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
+				startMs = *sess.TurnStartedAt
+			}
+			if startMs > 0 {
+				badge = kit.FormatSidebarDuration(tx, max(0, c.Now().Sub(time.UnixMilli(startMs))))
+			}
+		} else {
+			badge = kit.FormatRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))
+		}
+		sessID := sess.ID
+		copyID := s.h.SessionCopyID(sess)
+		sessions = append(sessions, PaletteEntry{
+			Key:           "sess-" + sess.ID,
+			Kind:          PaletteEntrySession,
+			Title:         title,
+			projectName:   kit.ProjectDisplayName(tx, proj),
+			sessionCopyID: copyID,
+			badge:         badge,
+			accent:        activeWork,
+			active:        hasActiveSess && sess.ID == activeSess.ID,
+			running:       activeWork,
+			danger:        sess.Status == "error" && sess.HasUnread,
+			Run: func() {
+				s.h.BindActivePaneToSession(sessID)
+			},
+		})
+	}
+	for _, bucket := range [][]agentproto.Session{working, pinned, recents, scheduled} {
+		for _, sess := range bucket {
+			appendSession(sess)
+		}
+	}
+	// Ensure sessions hidden behind an active sidebar project filter stay reachable in Cmd+K.
+	for _, sess := range s.h.IndexSessions() {
+		if sess.IsHiddenChild() || s.h.IsRemoteHostConfirmedOffline(kit.AgentSessionServerID(sess)) {
+			continue
+		}
+		appendSession(sess)
+	}
+
+	return sessions
+}
+
+func (s *Controller) collectQuickPaletteProjects(pc paletteBuildCtx) []PaletteEntry {
+	tx, activeBlkID, hasActiveSess, q, ql := pc.tx, pc.activeBlkID, pc.hasActiveSess, pc.q, pc.ql
+	var projects []PaletteEntry
+	for _, proj := range s.h.FilteredProjects(q) {
+		if !s.h.IsDesktopPlatform() && proj.IsCreation() {
+			continue
+		}
+		projID := proj.ID
+		sub := pathfmt.ShortenHome(proj.RootPath)
+		if sub == "" {
+			sub = filepath.Base(proj.RootPath)
+		}
+		projTitle := kit.ProjectDisplayName(tx, proj)
+		shownSub := ""
+		if ql != "" && !strings.Contains(strings.ToLower(projTitle), ql) {
+			shownSub = sub
+		}
+		blkID := activeBlkID
+		inDraft := blkID != "" && !hasActiveSess
+		projects = append(projects, PaletteEntry{
+			Key:      "proj-" + proj.ID,
+			Kind:     PaletteEntryProject,
+			Title:    projTitle,
+			subtitle: shownSub,
+			tag:      tx.PaletteTagLocal(),
+			tooltip:  sub,
+			active:   proj.ID == s.search.SelectedProjectID,
+			Run: func() {
+				if inDraft {
+					s.h.SelectProjectForPane(blkID, projID)
+					return
+				}
+				s.h.SetRememberedNewSessionProjectID(projID)
+				s.h.CreateSession(projID, "")
+			},
+		})
+	}
+	addLabel := tx.AgentAddProject()
+	if ql == "" || strings.Contains(strings.ToLower(addLabel), ql) {
+		blkID := activeBlkID
+		projects = append(projects, PaletteEntry{
+			Key:   "proj-add",
+			Kind:  PaletteEntryProject,
+			Title: addLabel,
+			Run: func() {
+				s.h.OpenProjectPicker(blkID)
+			},
+		})
+	}
+	return projects
+}

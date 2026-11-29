@@ -283,7 +283,7 @@ func TestSidebarScheduledDrawerPlacementAndToggle(t *testing.T) {
 	tt.Frame()
 
 	// Verify bucket classification: both scheduled sessions go into scheduled, not recents/working/older.
-	working, _, recents, scheduled, settled, anyRunning := a.agentSidebarShelfBucketsFull()
+	working, _, recents, scheduled, settled, anyRunning := a.sidebarUI().ShelfBucketsFull()
 	if !anyRunning {
 		t.Fatal("expected anyRunning=true")
 	}
@@ -345,7 +345,7 @@ func TestSidebarScheduledDrawerPlacementAndToggle(t *testing.T) {
 	}
 	a.recordLocalAgentIndex(snap)
 	tt.Frame()
-	_, _, _, scheduledAfter, settledAfter, _ := a.agentSidebarShelfBucketsFull()
+	_, _, _, scheduledAfter, settledAfter, _ := a.sidebarUI().ShelfBucketsFull()
 	if len(scheduledAfter) != 1 || scheduledAfter[0].ID != schedRun.ID {
 		t.Fatalf("expected only running scheduled session left in 调度, got %d", len(scheduledAfter))
 	}
@@ -484,8 +484,8 @@ func TestScheduledTaskThreadDetailsTimelineQueueAndMCPAlignment(t *testing.T) {
 	}
 
 	// 4. Verify Command Palette exposes "打开定时任务".
-	a.agent.paletteNav.paletteOpen = true
-	a.agent.paletteNav.palettePreferCommands = true
+	a.agent.paletteNav.PaletteOpen = true
+	a.agent.paletteNav.PalettePreferCommands = true
 	tt.Frame()
 	if !tt.HasText(tx.PaletteCmdScheduledTasks()) {
 		t.Fatalf("expected Command Palette entry %q", tx.PaletteCmdScheduledTasks())

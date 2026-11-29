@@ -148,7 +148,7 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 	a.prefs.Interface.ThreadDetailsOpen = true
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(snap)
-	a.agent.sidebarSearch.selectedProjectID = proj.ID
+	a.agent.sidebarSearch.SelectedProjectID = proj.ID
 
 	sv := a.agent.ensureSessionView(parent.ID)
 	sv.items = []*agentRenderItem{
@@ -300,7 +300,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	a.prefs.Interface.ThreadDetailsOpen = true
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(snap)
-	a.agent.sidebarSearch.selectedProjectID = proj.ID
+	a.agent.sidebarSearch.SelectedProjectID = proj.ID
 
 	sv := a.agent.ensureSessionView(parent.ID)
 	sv.items = []*agentRenderItem{

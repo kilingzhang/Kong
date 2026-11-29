@@ -293,7 +293,7 @@ func (a *app) saveCreationUISnapshot(path string) error {
 		Windows:          wl.Windows,
 		Blocks:           wl.Blocks,
 		PaneDrafts:       drafts,
-		SelectedProject:  a.agent.sidebarSearch.selectedProjectID,
+		SelectedProject:  a.agent.sidebarSearch.SelectedProjectID,
 		SettingsOpen:     a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed(),
 		SettingsSelected: a.settings.Nav.Selected,
 		SettingsSubpage:  a.settings.Nav.Subpage,
@@ -319,7 +319,7 @@ func (a *app) restoreCreationUISnapshot(path string) {
 	}
 	a.collapsed = snap.Collapsed
 	if snap.SelectedProject != "" {
-		a.agent.sidebarSearch.selectedProjectID = snap.SelectedProject
+		a.agent.sidebarSearch.SelectedProjectID = snap.SelectedProject
 	}
 	if len(snap.Windows) > 0 && len(snap.Blocks) > 0 {
 		maxSuffix := 0

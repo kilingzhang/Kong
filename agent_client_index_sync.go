@@ -175,26 +175,26 @@ func (a *app) applyLocalProviderBinaryState(st agentproto.ProviderBinaryState) b
 }
 
 func (a *app) applyAgentIndex(snap agentproto.IndexSnapshot) {
-	prevSelected := a.agent.sidebarSearch.selectedProjectID
+	prevSelected := a.agent.sidebarSearch.SelectedProjectID
 	a.agent.index = snap
 	a.settings.ArchiveCache.Valid = false
 	if len(snap.Profiles) > 0 {
 		a.agent.profiles = snap.Profiles
 	}
-	if a.agent.sidebarSearch.selectedProjectID != "" {
-		if _, ok := a.agentFindProject(a.agent.sidebarSearch.selectedProjectID); !ok {
-			a.agent.sidebarSearch.selectedProjectID = ""
-			a.agent.sidebarSearch.selectedProjectAuto = false
+	if a.agent.sidebarSearch.SelectedProjectID != "" {
+		if _, ok := a.agentFindProject(a.agent.sidebarSearch.SelectedProjectID); !ok {
+			a.agent.sidebarSearch.SelectedProjectID = ""
+			a.agent.sidebarSearch.SelectedProjectAuto = false
 		}
 	}
-	if a.agent.sidebarSearch.selectedProjectID == "" || a.agent.sidebarSearch.selectedProjectAuto {
+	if a.agent.sidebarSearch.SelectedProjectID == "" || a.agent.sidebarSearch.SelectedProjectAuto {
 		if defProj, ok := a.agentDefaultProject(); ok {
-			a.agent.sidebarSearch.selectedProjectID = defProj.ID
+			a.agent.sidebarSearch.SelectedProjectID = defProj.ID
 			lastID := a.rememberedNewSessionProjectID()
-			a.agent.sidebarSearch.selectedProjectAuto = !(lastID != "" && defProj.ID == lastID)
+			a.agent.sidebarSearch.SelectedProjectAuto = !(lastID != "" && defProj.ID == lastID)
 		}
 	}
-	if cur := a.agent.sidebarSearch.selectedProjectID; cur != "" && cur != prevSelected && !a.agent.sidebarSearch.selectedProjectAuto {
+	if cur := a.agent.sidebarSearch.SelectedProjectID; cur != "" && cur != prevSelected && !a.agent.sidebarSearch.SelectedProjectAuto {
 		if sid, _ := splitServerEntityID(cur); sid != localServerID {
 			a.ensureModelCatalogsForServerAsync(sid)
 		}
@@ -206,9 +206,9 @@ func (a *app) applyAgentIndex(snap agentproto.IndexSnapshot) {
 			}
 		}
 	}
-	for pid := range a.agent.sidebarSearch.projectFilterIDs {
+	for pid := range a.agent.sidebarSearch.ProjectFilterIDs {
 		if _, ok := a.agentFindProject(pid); !ok {
-			delete(a.agent.sidebarSearch.projectFilterIDs, pid)
+			delete(a.agent.sidebarSearch.ProjectFilterIDs, pid)
 		}
 	}
 	for _, sess := range snap.Sessions {
@@ -324,10 +324,10 @@ func (a *app) markVisibleActiveSessionRead() {
 	if activeID == "" {
 		return
 	}
-	if a.agent.sidebarShelves.keepActiveUnreadSessionID != "" && activeID != a.agent.sidebarShelves.keepActiveUnreadSessionID {
-		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
+	if a.agent.sidebarShelves.KeepActiveUnreadSessionID != "" && activeID != a.agent.sidebarShelves.KeepActiveUnreadSessionID {
+		a.agent.sidebarShelves.KeepActiveUnreadSessionID = ""
 	}
-	if activeID == a.agent.sidebarShelves.keepActiveUnreadSessionID {
+	if activeID == a.agent.sidebarShelves.KeepActiveUnreadSessionID {
 		return
 	}
 	if sess, ok := a.agentFindSession(activeID); ok && sess.HasUnread && !sess.HasActiveWork() {
@@ -465,8 +465,8 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 	if prevSessionID != sessionID && !slices.Contains(blk.SideChatTabs, sessionID) {
 		blk.SideChatTabs = nil
 	}
-	if a.agent.sidebarShelves.keepActiveUnreadSessionID != "" && a.agent.sidebarShelves.keepActiveUnreadSessionID != sessionID {
-		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
+	if a.agent.sidebarShelves.KeepActiveUnreadSessionID != "" && a.agent.sidebarShelves.KeepActiveUnreadSessionID != sessionID {
+		a.agent.sidebarShelves.KeepActiveUnreadSessionID = ""
 	}
 	blk.SessionID = sessionID
 	if sessionID != "" {

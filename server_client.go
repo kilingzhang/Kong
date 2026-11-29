@@ -586,7 +586,7 @@ func (a *app) runningSessionCount() int {
 		if sid, _ := splitServerEntityID(s.ID); sid != localServerID {
 			continue
 		}
-		if agentSessionHasActiveWork(s) {
+		if kit.SessionHasActiveWork(s) {
 			n++
 		}
 	}

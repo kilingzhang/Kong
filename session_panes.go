@@ -129,8 +129,8 @@ func (a *app) chatBlockOwnerKey(blk *UIBlock, overrideSessionID, overrideDraftPr
 	if projID == "" {
 		if pv := a.agent.panes[blk.ID]; pv != nil && pv.targetProjectID != "" {
 			projID = pv.targetProjectID
-		} else if a.agent.sidebarSearch.selectedProjectID != "" {
-			projID = a.agent.sidebarSearch.selectedProjectID
+		} else if a.agent.sidebarSearch.SelectedProjectID != "" {
+			projID = a.agent.sidebarSearch.SelectedProjectID
 		} else if defProj, ok := a.agentDefaultProject(); ok {
 			projID = defProj.ID
 		}

@@ -1,6 +1,10 @@
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	"kong/internal/agentproto"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // AdaptiveDialogPanelOpts configures adaptive confirmation dialogs and sheets.
 type AdaptiveDialogPanelOpts struct {
@@ -20,4 +24,27 @@ type AdaptiveSheetGestureOpts struct {
 	OnDismiss   func()
 	BaseAlpha   float32
 	BorderColor ui.Color
+}
+
+// ActionSheetItem describes one action or separator in an adaptive menu or sheet.
+type ActionSheetItem struct {
+	Label       string
+	Subtitle    string
+	Icon        *IconRef
+	Destructive bool
+	Disabled    bool
+	Checked     bool
+	Separator   bool
+	Run         func()
+}
+
+// MobileSwipeRowSpec configures a touch-swipeable session row.
+type MobileSwipeRowSpec struct {
+	RowKey      string
+	Sess        agentproto.Session
+	TurnRunning bool
+	SessRowH    float32
+	SessRadius  float32
+	ActionLabel string
+	ActionIcon  IconRef
 }

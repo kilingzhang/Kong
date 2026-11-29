@@ -118,15 +118,15 @@ func (a *app) renderAgentThoughtDisclosure(
 			}
 			row.Children(func() {
 				activeRow := hasBody && (kit.TouchHover(c, row) || row.Pressed())
-				color := agentTraceLabelColor(t.Dark, p, activeRow)
-				chevCol := agentTraceMetaColor(t.Dark, p, activeRow)
+				color := kit.AgentTraceLabelColor(t.Dark, p, activeRow)
+				chevCol := kit.AgentTraceMetaColor(t.Dark, p, activeRow)
 				if running {
 					renderAgentTimelineLoader(c, sessID, traceFont, t.Dark, p, disableMotion)
 				}
 				labelmotion.RenderMorphLabel(c, "work-label-"+stateKey, label, traceFont, color,
 					kit.AgentShimmerStyle(t.Dark, p, color, running, disableMotion)).Shrink(1)
 				if hasBody {
-					renderAgentTraceChevron(c, rowProg*90, chevCol)
+					kit.RenderAgentTraceChevron(c, rowProg*90, chevCol)
 				}
 			})
 			if hasBody {
@@ -445,8 +445,8 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 					})
 				}
 				activeRow := kit.TouchHover(c, row) || row.Pressed()
-				color := agentTraceLabelColor(t.Dark, p, activeRow)
-				metaCol := agentTraceMetaColor(t.Dark, p, activeRow)
+				color := kit.AgentTraceLabelColor(t.Dark, p, activeRow)
+				metaCol := kit.AgentTraceMetaColor(t.Dark, p, activeRow)
 				if groupShimmer && !expanded {
 					renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), traceFont, t.Dark, p, disableMotion)
 				}
@@ -465,7 +465,7 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 						ui.Text(c, failBadge).FontSize(10).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
 					})
 				}
-				renderAgentTraceChevron(c, rowProg*90, metaCol)
+				kit.RenderAgentTraceChevron(c, rowProg*90, metaCol)
 			})
 			row.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -836,8 +836,8 @@ func (a *app) renderAgentTraceToolStepHeader(c *ui.Context, args agentTraceToolS
 			}
 
 			activeRow := (kit.TouchHover(c, btn) || btn.Pressed()) && hasDetail
-			labelColor := agentTraceLabelColor(t.Dark, p, activeRow)
-			metaColor := agentTraceMetaColor(t.Dark, p, activeRow)
+			labelColor := kit.AgentTraceLabelColor(t.Dark, p, activeRow)
+			metaColor := kit.AgentTraceMetaColor(t.Dark, p, activeRow)
 			if running && !background {
 				renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), stepFont, t.Dark, p, disableMotion)
 			} else if item.Kind == "plan" {
@@ -881,7 +881,7 @@ func (a *app) renderAgentTraceToolStepHeader(c *ui.Context, args agentTraceToolS
 				} else if declined {
 					chevColor = p.Warning
 				}
-				renderAgentTraceChevron(c, stepProg*90, chevColor)
+				kit.RenderAgentTraceChevron(c, stepProg*90, chevColor)
 			}
 		})
 		if background && item.ID != "" && a.agentCanStopBackgroundTask(blockID) {

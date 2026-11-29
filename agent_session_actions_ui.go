@@ -468,8 +468,8 @@ func (a *app) agentDeleteSessions(sessionIDs []string) {
 }
 
 func (a *app) agentMarkSessionRead(sessionID string) {
-	if a.agent.sidebarShelves.keepActiveUnreadSessionID == sessionID {
-		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
+	if a.agent.sidebarShelves.KeepActiveUnreadSessionID == sessionID {
+		a.agent.sidebarShelves.KeepActiveUnreadSessionID = ""
 	}
 	sess, ok := a.agentFindSession(sessionID)
 	if !ok || !sess.HasUnread {
@@ -526,7 +526,7 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	prevKeepActiveUnread := a.agent.sidebarShelves.keepActiveUnreadSessionID
+	prevKeepActiveUnread := a.agent.sidebarShelves.KeepActiveUnreadSessionID
 	var (
 		found        bool
 		prevUnread   bool
@@ -567,10 +567,10 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 	a.gw.mu.Unlock()
 	if unread {
 		if a.activeSidebarSessionID(nil) == sessionID {
-			a.agent.sidebarShelves.keepActiveUnreadSessionID = sessionID
+			a.agent.sidebarShelves.KeepActiveUnreadSessionID = sessionID
 		}
-	} else if a.agent.sidebarShelves.keepActiveUnreadSessionID == sessionID {
-		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
+	} else if a.agent.sidebarShelves.KeepActiveUnreadSessionID == sessionID {
+		a.agent.sidebarShelves.KeepActiveUnreadSessionID = ""
 	}
 	if found {
 		a.mobileRuntime().SyncLiveActivity()
@@ -592,7 +592,7 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 				return
 			}
 			if err != nil {
-				a.agent.sidebarShelves.keepActiveUnreadSessionID = prevKeepActiveUnread
+				a.agent.sidebarShelves.KeepActiveUnreadSessionID = prevKeepActiveUnread
 				if found {
 					restore := func(sessions []agentproto.Session) {
 						for i := range sessions {

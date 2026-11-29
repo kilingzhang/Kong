@@ -62,7 +62,7 @@ func TestAgentBackgroundRunningCommandRow(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("background-row", h.repoDir)
 	if err != nil {
@@ -169,7 +169,7 @@ func TestAgentSettledTraceKeepsBackgroundRowVisible(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("background-summary", h.repoDir)
 	if err != nil {
@@ -300,7 +300,7 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("bg-banner-repo", h.repoDir)
 	if err != nil {
@@ -545,7 +545,7 @@ func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
 	spy := &stopTaskSpyService{}
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	gw := a.setTestAgentService(h.svc)
 	spy.attach(gw)
 	proj, _, err := h.svc.AddProject("bg-stop-gating", h.repoDir)
@@ -695,7 +695,7 @@ func TestAgentSubagentRowStopTwoStepConfirm(t *testing.T) {
 	spy := &stopTaskSpyService{}
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	gw := a.setTestAgentService(h.svc)
 	spy.attach(gw)
 	proj, _, err := h.svc.AddProject("subagent-stop-confirm", h.repoDir)
@@ -932,7 +932,7 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	gw := a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("bg-banner-stop", h.repoDir)
 	if err != nil {

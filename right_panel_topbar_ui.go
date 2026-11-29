@@ -44,8 +44,8 @@ type rightPanelRenderCtx struct {
 func (a *app) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanelRenderCtx) {
 	win, blk, ownerChat, rp, options := rc.win, rc.blk, rc.ownerChat, rc.rp, rc.options
 	// Single-key shortcuts (B/T/F/D/P/L/M/R/S/W) and ArrowUp/ArrowDown/Enter for "+" add-surface popover or empty launcher.
-	typingActive := a.agent.paletteNav.paletteOpen
-	rpOverlaysBlocked := a.agent.paletteNav.paletteOpen || a.shell().Screensaver.Open || a.shell().Onboarding.Open || a.usage.Open || a.settings.Window.InWindowOpen || a.agent.sidebarSearch.projectFilterOpen
+	typingActive := a.agent.paletteNav.PaletteOpen
+	rpOverlaysBlocked := a.agent.paletteNav.PaletteOpen || a.shell().Screensaver.Open || a.shell().Onboarding.Open || a.usage.Open || a.settings.Window.InWindowOpen || a.agent.sidebarSearch.ProjectFilterOpen
 	if ownerChat != nil {
 		if chatPV := a.agent.panes[ownerChat.ID]; chatPV != nil {
 			if chatPV.compFocus.composerFocused || chatPV.tdLayout.CommitDialogOpen || chatPV.tdMenusB.ScriptModalOpen || chatPV.anyTDMenuOpen() {
@@ -61,7 +61,7 @@ func (a *app) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanelRenderC
 			rpOverlaysBlocked = true
 		}
 	}
-	if rp.addMenuOpen && !a.agent.paletteNav.paletteOpen {
+	if rp.addMenuOpen && !a.agent.paletteNav.PaletteOpen {
 		var availIndices []int
 		for i, opt := range options {
 			if opt.available {

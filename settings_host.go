@@ -839,7 +839,7 @@ func (h *settingsHost) FindSessionAny(sessionID string) (agentproto.Session, boo
 	return h.a.agentFindSessionAny(sessionID)
 }
 func (h *settingsHost) ProjectDisplayName(tx locales.Messages, proj agentproto.Project) string {
-	return h.a.projectDisplayName(tx, proj)
+	return kit.ProjectDisplayName(tx, proj)
 }
 func (h *settingsHost) ServerLabel(serverID string) string           { return h.a.serverLabel(serverID) }
 func (h *settingsHost) SessionCopyID(sess agentproto.Session) string { return agentSessionCopyID(sess) }
@@ -860,8 +860,8 @@ func (h *settingsHost) AttachContextMenuLazy(c *ui.Context, p kit.Palette, targe
 	})
 }
 func (h *settingsHost) RenderProjectMonogram(c *ui.Context, opts settingsui.ProjectMonogramOpts) {
-	renderProjectMonogram(c, projectMonogramOpts{
-		dark: opts.Dark, p: opts.Palette, name: opts.Name, size: opts.Size, radius: opts.Radius, fontSize: opts.FontSize,
+	kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
+		Dark: opts.Dark, P: opts.Palette, Name: opts.Name, Size: opts.Size, Radius: opts.Radius, FontSize: opts.FontSize,
 	})
 }
 func (h *settingsHost) UnarchiveSessions(ids []string) { h.a.agentUnarchiveSessions(ids) }
@@ -883,7 +883,7 @@ func (h *settingsHost) ServerGenFor(serverID string) uint64 { return h.a.serverG
 func (h *settingsHost) ProjectsOnServer(serverID string) []agentproto.Project {
 	return h.a.scheduledTasks().ProjectsOnServer(serverID)
 }
-func (h *settingsHost) SelectedProjectID() string { return h.a.agent.sidebarSearch.selectedProjectID }
+func (h *settingsHost) SelectedProjectID() string { return h.a.agent.sidebarSearch.SelectedProjectID }
 func (h *settingsHost) ProviderListExternalThreads(agent, projectID string, onLoaded func([]agentproto.ExternalThreadCandidate, error)) {
 	agentchat.ListExternalThreads(h.a.externalThreadsHost(), agent, projectID, onLoaded)
 }

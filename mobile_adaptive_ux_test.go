@@ -1014,7 +1014,7 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	tt.Frame()
 
 	// 3. Adaptive Bottom Sheets (Quick Switcher + Add Remote Host) & Model Picker Expand + Dismiss.
-	a.agent.paletteNav.paletteOpen = true
+	a.agent.paletteNav.PaletteOpen = true
 	tt.Frame()
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "20b-quick-palette-grabber", tt)
@@ -1023,7 +1023,7 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 		t.Fatalf("missing Quick Palette panel %q", tx.PaletteTitle())
 	}
 	dragFinger(tt, 196, palNode.Bounds.Y+16, 196, palNode.Bounds.Y+180, nil)
-	if a.agent.paletteNav.paletteOpen {
+	if a.agent.paletteNav.PaletteOpen {
 		t.Fatal("expected downward drag on Quick Palette sheet to dismiss it")
 	}
 
@@ -1071,15 +1071,15 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	a.compactNavA.phoneOnSessionList = true
 	tt.Frame()
 	tt.Frame()
-	sbBefore := a.agent.sidebarShelves.sidebarRefreshSeq
+	sbBefore := a.agent.sidebarShelves.SidebarRefreshSeq
 	dragFinger(tt, 140, 260, 140, 480, nil)
-	if (runtime.GOOS == "ios" || runtime.GOOS == "android") && a.agent.sidebarShelves.sidebarRefreshSeq <= sbBefore {
-		t.Fatalf("expected session list PullToRefresh triggered, seq %d->%d", sbBefore, a.agent.sidebarShelves.sidebarRefreshSeq)
+	if (runtime.GOOS == "ios" || runtime.GOOS == "android") && a.agent.sidebarShelves.SidebarRefreshSeq <= sbBefore {
+		t.Fatalf("expected session list PullToRefresh triggered, seq %d->%d", sbBefore, a.agent.sidebarShelves.SidebarRefreshSeq)
 	}
-	a.agent.sidebarShelves.sidebarRefresh.Refreshing = true
+	a.agent.sidebarShelves.SidebarRefresh.Refreshing = true
 	a.triggerSidebarPullRefresh()
-	if a.agent.sidebarShelves.sidebarRefreshSeq <= sbBefore || a.agent.sidebarShelves.sidebarRefresh.Refreshing {
-		t.Fatalf("expected session list refresh hook to increment & settle cleanly, seq %d->%d refreshing=%v", sbBefore, a.agent.sidebarShelves.sidebarRefreshSeq, a.agent.sidebarShelves.sidebarRefresh.Refreshing)
+	if a.agent.sidebarShelves.SidebarRefreshSeq <= sbBefore || a.agent.sidebarShelves.SidebarRefresh.Refreshing {
+		t.Fatalf("expected session list refresh hook to increment & settle cleanly, seq %d->%d refreshing=%v", sbBefore, a.agent.sidebarShelves.SidebarRefreshSeq, a.agent.sidebarShelves.SidebarRefresh.Refreshing)
 	}
 	a.compactNavA.phoneOnSessionList = false
 	tt.Frame()
@@ -1436,9 +1436,9 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	if !a.compactNavA.phoneOnSessionList {
 		t.Fatal("diagonal vertical scrolling inside standalone Session List unexpectedly left list")
 	}
-	if a.agent.sidebarShelves.sidebarListScroll.Y <= 100 {
+	if a.agent.sidebarShelves.SidebarListScroll.Y <= 100 {
 		t.Fatalf("expected 28-session list to scroll on touch drag, got Y=%.1f MaxY=%.1f",
-			a.agent.sidebarShelves.sidebarListScroll.Y, a.agent.sidebarShelves.sidebarListScroll.MaxY)
+			a.agent.sidebarShelves.SidebarListScroll.Y, a.agent.sidebarShelves.SidebarListScroll.MaxY)
 	}
 
 	// Tap "Kong" brand header scrolls long Session List smoothly back to top.
@@ -1446,8 +1446,8 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 		t.Fatalf("tap Kong header to scroll session list to top: %v", err)
 	}
 	tt.Frame()
-	if a.agent.sidebarShelves.sidebarListScroll.Y > 1 {
-		t.Fatalf("expected tapping Kong brand header to scroll session list back to top, got Y=%.1f", a.agent.sidebarShelves.sidebarListScroll.Y)
+	if a.agent.sidebarShelves.SidebarListScroll.Y > 1 {
+		t.Fatalf("expected tapping Kong brand header to scroll session list back to top, got Y=%.1f", a.agent.sidebarShelves.SidebarListScroll.Y)
 	}
 	a.compactNavA.phoneOnSessionList = false
 	tt.Frame()

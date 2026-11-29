@@ -300,7 +300,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: false, Status: "running", Command: "go test ./..."},
 	}
 	sv.contentSeq++
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	a.bindActivePaneToSession(sRun.ID)
 
 	tt := newTester(t, a)
@@ -794,8 +794,8 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 	pObsidian := a.themePalette(true, kit.Colors(true))
 	a.prefs.Themes.DarkID = "copper-dusk"
 	pAmber := a.themePalette(true, kit.Colors(true))
-	bgObs, fgObs := projectBadgeColors(true, pObsidian, "Kong")
-	bgAmb, fgAmb := projectBadgeColors(true, pAmber, "Kong")
+	bgObs, fgObs := kit.ProjectBadgeColors(true, pObsidian, "Kong")
+	bgAmb, fgAmb := kit.ProjectBadgeColors(true, pAmber, "Kong")
 	if bgObs == bgAmb && fgObs == fgAmb {
 		t.Fatalf("expected projectBadgeColors to adapt between obsidian-dusk and copper-dusk: %v/%v", bgObs, fgObs)
 	}

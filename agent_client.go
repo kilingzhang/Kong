@@ -401,8 +401,8 @@ func newAgentFrontendState() agentFrontendState {
 		dismissedSuggestions: make(map[string]bool),
 		prefetchActive:       make(map[string]bool),
 		sidebarSearch: agentSidebarSearchState{
-			projectFilterIDs: make(map[string]bool),
-			machineFilterIDs: make(map[string]bool),
+			ProjectFilterIDs: make(map[string]bool),
+			MachineFilterIDs: make(map[string]bool),
 		},
 		paletteNav: agentPaletteNavState{
 			navIndex: -1,

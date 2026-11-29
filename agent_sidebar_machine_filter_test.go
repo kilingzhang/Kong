@@ -1,6 +1,7 @@
 package main
 
 import (
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"image/png"
 	"kong/internal/agentproto"
 	"math"
@@ -74,12 +75,12 @@ func TestSidebarMachineFilter(t *testing.T) {
 	}
 	save("machine-filter-choices.png")
 	clickPopup(host.Label)
-	if !a.agent.sidebarSearch.projectFilterOpen || !a.agent.sidebarSearch.machineFilterPicking || len(a.agent.sidebarSearch.machineFilterIDs) != 1 || !a.agent.sidebarSearch.machineFilterIDs[host.ID] {
-		t.Fatalf("selecting a machine should keep the machine picker open for multi-select: open=%v picking=%v ids=%+v", a.agent.sidebarSearch.projectFilterOpen, a.agent.sidebarSearch.machineFilterPicking, a.agent.sidebarSearch.machineFilterIDs)
+	if !a.agent.sidebarSearch.ProjectFilterOpen || !a.agent.sidebarSearch.MachineFilterPicking || len(a.agent.sidebarSearch.MachineFilterIDs) != 1 || !a.agent.sidebarSearch.MachineFilterIDs[host.ID] {
+		t.Fatalf("selecting a machine should keep the machine picker open for multi-select: open=%v picking=%v ids=%+v", a.agent.sidebarSearch.ProjectFilterOpen, a.agent.sidebarSearch.MachineFilterPicking, a.agent.sidebarSearch.MachineFilterIDs)
 	}
 	save("machine-filter-choices-selected.png")
 	clickPopup(m.NavBack())
-	if !a.agent.sidebarSearch.projectFilterOpen || a.agent.sidebarSearch.machineFilterPicking || len(a.agent.sidebarSearch.machineFilterIDs) != 1 || !a.agent.sidebarSearch.machineFilterIDs[host.ID] {
+	if !a.agent.sidebarSearch.ProjectFilterOpen || a.agent.sidebarSearch.MachineFilterPicking || len(a.agent.sidebarSearch.MachineFilterIDs) != 1 || !a.agent.sidebarSearch.MachineFilterIDs[host.ID] {
 		t.Fatal("returning from machine picker should show the selected machine's projects in the open filter")
 	}
 	if _, ok := findInPopup(tt, ui.RoleButton, env.proj1.Name); !ok {
@@ -97,8 +98,8 @@ func TestSidebarMachineFilter(t *testing.T) {
 
 	clickPopup(env.proj1.Name)
 	remoteProjectID := qualifyServerEntityID(host.ID, env.proj1.ID)
-	if !a.agent.sidebarSearch.projectFilterOpen || !a.agent.sidebarSearch.machineFilterIDs[host.ID] || !a.agent.sidebarSearch.projectFilterIDs[remoteProjectID] {
-		t.Fatalf("machine and project should both be selected while popover stays open: open=%v machines=%v projects=%v", a.agent.sidebarSearch.projectFilterOpen, a.agent.sidebarSearch.machineFilterIDs, a.agent.sidebarSearch.projectFilterIDs)
+	if !a.agent.sidebarSearch.ProjectFilterOpen || !a.agent.sidebarSearch.MachineFilterIDs[host.ID] || !a.agent.sidebarSearch.ProjectFilterIDs[remoteProjectID] {
+		t.Fatalf("machine and project should both be selected while popover stays open: open=%v machines=%v projects=%v", a.agent.sidebarSearch.ProjectFilterOpen, a.agent.sidebarSearch.MachineFilterIDs, a.agent.sidebarSearch.ProjectFilterIDs)
 	}
 	save("machine-filter-projects-checked.png")
 	tt.Key(0, ui.KeyEscape)
@@ -137,7 +138,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 	}
 	save("machine-filter-scope-chip.png")
 	click(t, tt, combined)
-	if len(a.agent.sidebarSearch.machineFilterIDs) != 0 || len(a.agent.sidebarSearch.projectFilterIDs) != 0 || !tt.HasText("Remote Recent") {
+	if len(a.agent.sidebarSearch.MachineFilterIDs) != 0 || len(a.agent.sidebarSearch.ProjectFilterIDs) != 0 || !tt.HasText("Remote Recent") {
 		t.Fatal("clearing the scope chip should restore all machines and projects")
 	}
 	if _, ok := tt.Find(host.Label); !ok {
@@ -158,8 +159,8 @@ func TestSidebarMachineFilter(t *testing.T) {
 	clickPopup(m.SidebarMachineScope(m.SidebarAllMachines()))
 	clickPopup(m.HostLocalLabel())
 	clickPopup(host.Label)
-	if len(a.agent.sidebarSearch.machineFilterIDs) != 2 || !a.agent.sidebarSearch.machineFilterIDs[localServerID] || !a.agent.sidebarSearch.machineFilterIDs[host.ID] {
-		t.Fatalf("expected both local and remote machines selected, got %+v", a.agent.sidebarSearch.machineFilterIDs)
+	if len(a.agent.sidebarSearch.MachineFilterIDs) != 2 || !a.agent.sidebarSearch.MachineFilterIDs[localServerID] || !a.agent.sidebarSearch.MachineFilterIDs[host.ID] {
+		t.Fatalf("expected both local and remote machines selected, got %+v", a.agent.sidebarSearch.MachineFilterIDs)
 	}
 	clickPopup(m.NavBack())
 	if _, ok := findInPopup(tt, ui.RoleButton, m.SidebarMachineScope(m.SidebarFilterMachineCount(2))); !ok {
@@ -169,8 +170,8 @@ func TestSidebarMachineFilter(t *testing.T) {
 	remoteProjLabel := host.Label + " · " + env.proj1.Name
 	clickPopup(localProjLabel)
 	clickPopup(remoteProjLabel)
-	if len(a.agent.sidebarSearch.projectFilterIDs) != 2 || !a.agent.sidebarSearch.projectFilterIDs[env.proj1.ID] || !a.agent.sidebarSearch.projectFilterIDs[remoteProjectID] {
-		t.Fatalf("expected both local and remote projects selected, got %+v", a.agent.sidebarSearch.projectFilterIDs)
+	if len(a.agent.sidebarSearch.ProjectFilterIDs) != 2 || !a.agent.sidebarSearch.ProjectFilterIDs[env.proj1.ID] || !a.agent.sidebarSearch.ProjectFilterIDs[remoteProjectID] {
+		t.Fatalf("expected both local and remote projects selected, got %+v", a.agent.sidebarSearch.ProjectFilterIDs)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -182,15 +183,15 @@ func TestSidebarMachineFilter(t *testing.T) {
 	click(t, tt, m.SidebarProjectFilterMulti("2")+" · "+m.SidebarFilterMachineCount(2))
 	clickPopup(m.SidebarMachineScope(m.SidebarFilterMachineCount(2)))
 	clickPopup(m.HostLocalLabel())
-	if len(a.agent.sidebarSearch.machineFilterIDs) != 1 || !a.agent.sidebarSearch.machineFilterIDs[host.ID] {
-		t.Fatalf("expected unchecking local to leave only remote host selected, got %+v", a.agent.sidebarSearch.machineFilterIDs)
+	if len(a.agent.sidebarSearch.MachineFilterIDs) != 1 || !a.agent.sidebarSearch.MachineFilterIDs[host.ID] {
+		t.Fatalf("expected unchecking local to leave only remote host selected, got %+v", a.agent.sidebarSearch.MachineFilterIDs)
 	}
-	if len(a.agent.sidebarSearch.projectFilterIDs) != 1 || !a.agent.sidebarSearch.projectFilterIDs[remoteProjectID] {
-		t.Fatalf("expected local project pruned when local machine unchecked, got %+v", a.agent.sidebarSearch.projectFilterIDs)
+	if len(a.agent.sidebarSearch.ProjectFilterIDs) != 1 || !a.agent.sidebarSearch.ProjectFilterIDs[remoteProjectID] {
+		t.Fatalf("expected local project pruned when local machine unchecked, got %+v", a.agent.sidebarSearch.ProjectFilterIDs)
 	}
 	clickPopup(m.NavBack())
 	clickPopup(m.SidebarAllProjects())
-	if len(a.agent.sidebarSearch.projectFilterIDs) != 0 || len(a.agent.sidebarSearch.machineFilterIDs) != 1 || !a.agent.sidebarSearch.machineFilterIDs[host.ID] || !tt.HasText("Remote Recent") {
+	if len(a.agent.sidebarSearch.ProjectFilterIDs) != 0 || len(a.agent.sidebarSearch.MachineFilterIDs) != 1 || !a.agent.sidebarSearch.MachineFilterIDs[host.ID] || !tt.HasText("Remote Recent") {
 		t.Fatal("All Projects should restore all projects within the chosen machine")
 	}
 	if _, visible := findSidebarButton(tt, env.s1.Title); visible {
@@ -204,7 +205,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 		t.Fatal("sidebar search leaked a local result into remote scope")
 	}
 	click(t, tt, m.SidebarClearFilters())
-	if len(a.agent.sidebarSearch.machineFilterIDs) != 0 || len(a.agentMatchingSessions(env.s1.Title)) != 1 {
+	if len(a.agent.sidebarSearch.MachineFilterIDs) != 0 || len(a.agentMatchingSessions(env.s1.Title)) != 1 {
 		t.Fatal("clearing filters should restore cross-machine search results")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -215,22 +216,22 @@ func TestSidebarMachineFilter(t *testing.T) {
 	clickPopup(m.HostLocalLabel())
 	clickPopup(m.NavBack())
 	_, localVisible := findSidebarButton(tt, env.s1.Title)
-	if len(a.agent.sidebarSearch.machineFilterIDs) != 1 || !a.agent.sidebarSearch.machineFilterIDs[localServerID] || tt.HasText("Remote Recent") || !localVisible {
+	if len(a.agent.sidebarSearch.MachineFilterIDs) != 1 || !a.agent.sidebarSearch.MachineFilterIDs[localServerID] || tt.HasText("Remote Recent") || !localVisible {
 		t.Fatal("local filter should show only local sessions")
 	}
 	clickPopup(m.SidebarMachineScope(m.HostLocalLabel()))
 	clickPopup(m.NavBack())
-	if a.agent.sidebarSearch.machineFilterPicking || !a.agent.sidebarSearch.projectFilterOpen || !a.agent.sidebarSearch.machineFilterIDs[localServerID] {
+	if a.agent.sidebarSearch.MachineFilterPicking || !a.agent.sidebarSearch.ProjectFilterOpen || !a.agent.sidebarSearch.MachineFilterIDs[localServerID] {
 		t.Fatal("Back should return to the current project selection")
 	}
 	clickPopup(m.SidebarMachineScope(m.HostLocalLabel()))
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.sidebarSearch.projectFilterOpen {
+	if a.agent.sidebarSearch.ProjectFilterOpen {
 		t.Fatal("Escape should dismiss the machine picker")
 	}
 	a.applyHostsListOutput(kongproto.HostsListOutput{})
-	if len(a.agent.sidebarSearch.machineFilterIDs) != 0 {
+	if len(a.agent.sidebarSearch.MachineFilterIDs) != 0 {
 		t.Fatal("removing all remote machines should restore an unfiltered sidebar")
 	}
 }
@@ -371,13 +372,13 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 	}
 
 	// Quick palette (Cmd+K) must also exclude confirmed-offline sessions while keeping active/transient ones.
-	var paletteEntries []paletteEntry
+	var paletteEntries []sidebarui.PaletteEntry
 	testpreview.NewTester(t, func(c *ui.Context) {
-		paletteEntries = a.collectQuickPaletteSessions(c, paletteBuildCtx{tx: a.msg(), ql: "task"})
+		paletteEntries = a.sidebarUI().QuickPaletteEntries(c, c.Theme(), a.msg(), "task")
 	}, 400, 300).Frame()
 	hasPaletteTitle := func(title string) bool {
 		for _, e := range paletteEntries {
-			if e.title == title {
+			if e.Title == title {
 				return true
 			}
 		}

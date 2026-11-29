@@ -157,7 +157,7 @@ func (h *explorerHost) BlockWorkspaceServerID(blockID string) string {
 }
 
 func (h *explorerHost) SelectedProjectID() string {
-	return h.a.agent.sidebarSearch.selectedProjectID
+	return h.a.agent.sidebarSearch.SelectedProjectID
 }
 
 func (h *explorerHost) FindProject(projectID string) (agentproto.Project, bool) {

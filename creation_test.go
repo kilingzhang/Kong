@@ -128,7 +128,7 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 		if !tt.HasText(a.msg().CreationSessionTitle()) {
 			t.Fatal("expected Creation Mode in sidebar Projects popover before first creation open")
 		}
-		a.agent.sidebarSearch.projectFilterOpen = false
+		a.agent.sidebarSearch.ProjectFilterOpen = false
 		tt.Frame()
 
 		// Open the bottom composer project selector popup and verify Creation Mode is listed.
@@ -151,8 +151,8 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 	if !sysProj.IsCreation() || !sysSess.IsCreation() || sysProj.Name != agentproto.CreationProjectName {
 		t.Fatalf("expected system project (%q) & session to be flagged IsCreation: proj=%+v sess=%+v", agentproto.CreationProjectName, sysProj, sysSess)
 	}
-	if projectMonogram(sysProj.Name) != "KO" {
-		t.Fatalf("expected KO monogram for %q, got %q", sysProj.Name, projectMonogram(sysProj.Name))
+	if kit.ProjectMonogram(sysProj.Name) != "KO" {
+		t.Fatalf("expected KO monogram for %q, got %q", sysProj.Name, kit.ProjectMonogram(sysProj.Name))
 	}
 
 	userProjs := a.agentUserProjects()
@@ -176,8 +176,8 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 	// [KO] Creation Mode header, and exposes interactive bottom project selector.
 	a.bindActivePaneToSession(sysSess.ID)
 	tt.Frame()
-	if a.agent.sidebarSearch.selectedProjectID != sysProj.ID {
-		t.Fatalf("selectedProjectID = %q, want %q", a.agent.sidebarSearch.selectedProjectID, sysProj.ID)
+	if a.agent.sidebarSearch.SelectedProjectID != sysProj.ID {
+		t.Fatalf("selectedProjectID = %q, want %q", a.agent.sidebarSearch.SelectedProjectID, sysProj.ID)
 	}
 	if !tt.HasText("KO") || !tt.HasText("Creation Mode") || !tt.HasText("Open Creative Workshop") || !tt.HasText("Vanilla") {
 		t.Fatal("expected [KO] Creation Mode header, Open Creative Workshop CTA, and Vanilla status pill inside active creation session")
@@ -288,7 +288,7 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 	// session's project and clears any filter), so the Creation Mode session row
 	// whose project sublabel now reads "Creation Mode" too stays out of the label
 	// list and the header crumb is the first match.
-	a.agent.sidebarSearch.projectFilterIDs = map[string]bool{otherProj.ID: true}
+	a.agent.sidebarSearch.ProjectFilterIDs = map[string]bool{otherProj.ID: true}
 	tt.Frame()
 
 	headerCrumb := func(label string) ui.Rect {
@@ -312,7 +312,7 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 	}
 	// The workspace project presents itself under the mode name too; the stored
 	// project name stays internal.
-	if got := a.projectDisplayName(a.msg(), sysProj); got != a.msg().CreationSessionTitle() {
+	if got := kit.ProjectDisplayName(a.msg(), sysProj); got != a.msg().CreationSessionTitle() {
 		t.Fatalf("expected the Creation Mode project to display as %q, got %q", a.msg().CreationSessionTitle(), got)
 	}
 	if info, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().CreationSessionTitle()); !ok || info.Bounds.W <= 0 {
@@ -345,7 +345,7 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 	// Creating a session reveals its project and clears the filter; scope the
 	// sidebar back to the other project so the hidden session row keeps the
 	// header crumb the first "Creation Mode" label again.
-	a.agent.sidebarSearch.projectFilterIDs = map[string]bool{otherProj.ID: true}
+	a.agent.sidebarSearch.ProjectFilterIDs = map[string]bool{otherProj.ID: true}
 	tt.Frame()
 	if blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]; blk == nil || blk.SessionID != "" {
 		t.Fatalf("expected an unbound draft pane under Creation Mode")

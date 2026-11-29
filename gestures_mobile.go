@@ -201,7 +201,7 @@ func (a *app) triggerSidebarPullRefresh() {
 	if a == nil {
 		return
 	}
-	a.agent.sidebarShelves.sidebarRefreshSeq++
+	a.agent.sidebarShelves.SidebarRefreshSeq++
 	a.refreshServerStatus()
 	a.refreshCodexStatusAsync()
 	if a.winLifecycle.runtimeReady {
@@ -226,7 +226,7 @@ func (a *app) triggerSidebarPullRefresh() {
 	a.gw.mu.RUnlock()
 
 	if len(targets) == 0 {
-		a.agent.sidebarShelves.sidebarRefresh.Refreshing = false
+		a.agent.sidebarShelves.SidebarRefresh.Refreshing = false
 		a.invalidateAllWindows()
 		return
 	}
@@ -272,7 +272,7 @@ func (a *app) triggerSidebarPullRefresh() {
 					a.recordServerAgentIndex(res.sid, res.snap)
 				}
 			}
-			a.agent.sidebarShelves.sidebarRefresh.Refreshing = false
+			a.agent.sidebarShelves.SidebarRefresh.Refreshing = false
 			a.invalidateAllWindows()
 		})
 	})

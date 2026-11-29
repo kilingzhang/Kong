@@ -311,7 +311,7 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 		fireWithMode(text, !a.defaultFollowUpSteer())
 	}
 	hasPendingReq := sv != nil && len(sv.pendingRequests) > 0
-	if !isDraft && !hasPendingReq && !a.agent.paletteNav.paletteOpen && !c.FocusTakesText() &&
+	if !isDraft && !hasPendingReq && !a.agent.paletteNav.PaletteOpen && !c.FocusTakesText() &&
 		blk != nil && sv != nil && len(sv.schedUI.queuedTurns) > 0 {
 		if win := a.ensureLayout().activeWindow(); win != nil && win.FocusedBlockID == blk.ID {
 			steerFirst := func() { a.agentSteerFirstQueuedTurn(blk.ID) }

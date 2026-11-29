@@ -114,7 +114,7 @@ func (h *shellHost) PreferencesChanged()     { h.a.preferencesChanged() }
 func (h *shellHost) SetLanguage(lang string) { h.a.setLanguage(lang) }
 func (h *shellHost) RefreshMain()            { h.a.refreshMain() }
 func (h *shellHost) OpenMainWindow()         { h.a.openMainWindow() }
-func (h *shellHost) CloseQuickPalette()      { h.a.closeQuickPalette() }
+func (h *shellHost) CloseQuickPalette()      { h.a.sidebarUI().CloseQuickPalette() }
 func (h *shellHost) MarkVisibleActiveSessionRead() { h.a.markVisibleActiveSessionRead() }
 func (h *shellHost) BindActivePaneToSession(sessionID string) {
 	h.a.bindActivePaneToSession(sessionID)
@@ -226,13 +226,13 @@ func (h *shellHost) ReadyProject(tx locales.Messages) shellui.ReadyProjectSnapsh
 	if count == 0 {
 		return shellui.ReadyProjectSnapshot{}
 	}
-	proj, ok := h.a.agentFindProject(h.a.agent.sidebarSearch.selectedProjectID)
+	proj, ok := h.a.agentFindProject(h.a.agent.sidebarSearch.SelectedProjectID)
 	if !ok {
 		proj = h.a.agent.index.Projects[0]
 	}
 	return shellui.ReadyProjectSnapshot{
 		Count:    count,
-		Name:     h.a.projectDisplayName(tx, proj),
+		Name:     kit.ProjectDisplayName(tx, proj),
 		RootPath: proj.RootPath,
 	}
 }
@@ -760,7 +760,7 @@ func (h *mobileRuntimeHost) LiveActivitySessionsSnapshot() []mobileclient.Sessio
 					pendingApprovals++
 				}
 			}
-		} else if cnt := h.a.sidebarSessionPendingCount(sess); cnt > 0 {
+		} else if cnt := h.a.sidebarUI().SessionPendingCount(sess); cnt > 0 {
 			pendingApprovals = cnt
 		}
 		effStatus := sess.Status

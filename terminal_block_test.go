@@ -1,6 +1,7 @@
 package main
 
 import (
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"context"
 	"encoding/json"
 	"image/png"
@@ -218,7 +219,7 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 
 	dir := t.TempDir()
 	a.agent.index.Projects = []agentproto.Project{{ID: "proj-1", Name: "SampleProj", RootPath: dir}}
-	a.agent.sidebarSearch.selectedProjectID = "proj-1"
+	a.agent.sidebarSearch.SelectedProjectID = "proj-1"
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 800)
@@ -591,7 +592,7 @@ func TestTerminalWindowTabsAndQuickPaletteIntegration(t *testing.T) {
 	tt.Frame()
 
 	// Palette commands & open terminal listing in the real quick palette overlay
-	a.openQuickPalette(true)
+	a.sidebarUI().OpenQuickPalette(true)
 	tt.Frame()
 	if !tt.HasText("New Terminal Tab") || !tt.HasText("Open Terminals") {
 		t.Fatalf("expected terminal palette command and open terminal entry in quick palette")
@@ -1063,10 +1064,10 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	if v := a.term.View(termBlkID); v == nil || !v.UnreadBell {
 		t.Fatalf("expected unreadBell set on parked terminal view, got %+v", v)
 	}
-	_, entries := a.buildQuickPaletteSections(nil, &ui.Theme{}, a.msg(), "Alpha Session")
-	var foundEntry *paletteEntry
+	entries := a.sidebarUI().QuickPaletteEntries(nil, &ui.Theme{}, a.msg(), "Alpha Session")
+	var foundEntry *sidebarui.PaletteEntry
 	for i := range entries {
-		if entries[i].kind == paletteEntryTerminal && entries[i].key == "term-"+termBlkID {
+		if entries[i].Kind == sidebarui.PaletteEntryTerminal && entries[i].Key == "term-"+termBlkID {
 			foundEntry = &entries[i]
 			break
 		}
@@ -1074,7 +1075,7 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	if foundEntry == nil {
 		t.Fatalf("expected Quick Palette to list stashed sessA terminal, entries=%+v", entries)
 	}
-	foundEntry.run()
+	foundEntry.Run()
 	tt.Frame()
 	if win.FocusedBlockID != termBlkID {
 		t.Fatalf("expected Quick Palette terminal entry to switch to sessA and focus %s, got %s", termBlkID, win.FocusedBlockID)

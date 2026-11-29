@@ -473,7 +473,7 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 			}
 			if sess.ID != "" && sess.BackgroundTaskCount > 0 && (sv == nil || sv.activeTurnID == "") {
 				a.renderAgentBackgroundTasksBanner(c, t, p, tx, blk.ID, sess)
-			} else if sessionHasActiveTurnStall(sess) && sess.ID != "" {
+			} else if kit.SessionHasActiveTurnStall(sess) && sess.ID != "" {
 				a.renderAgentTurnStallBanner(c, t, p, tx, blk.ID, sess)
 			}
 			a.companion().RenderMergeBackNotice(c, p, kit.AgentTones(tones), tx, blk.ID, sess)
@@ -500,7 +500,7 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 // renderAgentBackgroundTasksBanner keeps finite background commands running
 // after a turn settled visible above the composer with a one-click stop action.
 func (a *app) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blkID string, sess agentproto.Session) {
-	statusColors := sidebarSessionStatusColors(t.Dark)
+	statusColors := kit.SidebarSessionStatusColors(t.Dark)
 	stalled := sess.BackgroundTaskStalledSinceMs > 0
 	bgColor := p.InfoContainer.Alpha(0.72)
 	borderColor := p.Info.Alpha(0.30)
@@ -514,16 +514,16 @@ func (a *app) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p kit
 		bgColor = p.WarningContainer.Alpha(0.82)
 		borderColor = p.Warning.Alpha(0.35)
 		textColor = p.WarningOnContainer
-		bannerText = tx.AgentBackgroundTasksNoOutput(sess.BackgroundTaskCount, formatSidebarDuration(tx, silentFor))
+		bannerText = tx.AgentBackgroundTasksNoOutput(sess.BackgroundTaskCount, kit.FormatSidebarDuration(tx, silentFor))
 	}
 	row := ui.Row(c.Key("bg-tasks-banner-"+blkID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
 		AlignItems(ui.Center).Radius(10).
 		Background(bgColor).Border(0.5, borderColor)
 	row.Children(func() {
 		if stalled {
-			ui.Box(c).Size(7, 7).Radius(3.5).Background(statusColors.pending).Shrink(0)
+			ui.Box(c).Size(7, 7).Radius(3.5).Background(statusColors.Pending).Shrink(0)
 		} else {
-			kit.RenderPixelOrbitSpinner(c, 12, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
+			kit.RenderPixelOrbitSpinner(c, 12, t.Dark, kit.SidebarStatusSpritePalette(statusColors.Running), a.agentMotionDisabled(c))
 		}
 		ui.Text(c, bannerText).FontSize(12).FontWeight(500).TextColor(textColor).Grow(1).MinWidth(0)
 		if stalled {
@@ -541,14 +541,14 @@ func (a *app) renderAgentTurnStallBanner(c *ui.Context, t *ui.Theme, p kit.Palet
 	if !c.WindowHidden() {
 		c.After(time.Minute)
 	}
-	statusColors := sidebarSessionStatusColors(t.Dark)
+	statusColors := kit.SidebarSessionStatusColors(t.Dark)
 	textColor := p.WarningOnContainer
 	bannerText := formatAgentTurnStallText(tx, c.Now(), sess.TurnStall)
 	row := ui.Row(c.Key("turn-stall-banner-"+blkID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
 		AlignItems(ui.Center).Radius(10).
 		Background(p.WarningContainer.Alpha(0.82)).Border(0.5, p.Warning.Alpha(0.35))
 	row.Children(func() {
-		ui.Box(c).Size(7, 7).Radius(3.5).Background(statusColors.pending).Shrink(0)
+		ui.Box(c).Size(7, 7).Radius(3.5).Background(statusColors.Pending).Shrink(0)
 		ui.Text(c, bannerText).FontSize(12).FontWeight(500).TextColor(textColor).Grow(1).MinWidth(0)
 		a.renderAgentBannerActionButton(c, p, "turn-stall-continue-"+blkID, tx.AgentTurnStallContinueButton(), textColor, func() {
 			a.agentExtendTurnStall(sess.ID)
@@ -578,7 +578,7 @@ func formatAgentTurnStallText(tx locales.Messages, now time.Time, st *agentproto
 		return ""
 	}
 	silentFor := max(time.Minute, now.Sub(time.UnixMilli(st.SinceMs)))
-	dur := formatSidebarDuration(tx, silentFor)
+	dur := kit.FormatSidebarDuration(tx, silentFor)
 	switch st.Kind {
 	case agentproto.StallKindSingleCoreSpin:
 		if st.ProcessName != "" && st.ProcessPID > 0 {

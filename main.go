@@ -533,7 +533,7 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW f
 	if !a.shell().Screensaver.Open {
 		c.OnWindowShortcut(0, ui.KeyBack, func() { a.navigateHistory(-1) })
 		c.OnWindowShortcut(0, ui.KeyForward, func() { a.navigateHistory(1) })
-		if !a.shell().Onboarding.Open && !a.usage.Open && !a.settings.Window.InWindowOpen && !a.agent.paletteNav.paletteOpen {
+		if !a.shell().Onboarding.Open && !a.usage.Open && !a.settings.Window.InWindowOpen && !a.agent.paletteNav.PaletteOpen {
 			c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
 				if win := a.ensureLayout().activeWindow(); win != nil {
 					a.reopenLastClosedRightPanelTab(win.FocusedBlockID)
@@ -722,7 +722,7 @@ func (a *app) view(c *ui.Context) {
 		a.renderDesktopWorkspace(c, bar, shell, desktopWorkspaceArgs{t: t, p: p, m: m, windowW: vp.WindowW, h: h})
 	}
 	a.usage.RenderOverlay(c, t, p, m)
-	a.quickPaletteOverlay(c, t, p, m)
+	a.sidebarUI().RenderQuickPaletteOverlay(c, t, p, m)
 	a.agentRollbackOverlay(c, t, p)
 	a.companion().RenderSideChatDeleteOverlay(c, t, p)
 	a.worktreeUI().RenderOrphanDeleteModal(c, t, p, kit.AgentTones(a.agentChatTones(t, p)), a.agentSurfaces(t, p), a.tx(c))

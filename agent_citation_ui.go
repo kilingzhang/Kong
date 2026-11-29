@@ -116,7 +116,7 @@ func (a *app) renderAgentCitationCard(c *ui.Context, args agentCitationCardArgs)
 			Border(0.5, p.Text.Alpha(0.08)).Cursor(ui.CursorPointer).
 			Role(ui.RoleLink).Label(tx.AgentCitationCardLabel())
 		if sidebarPreview {
-			card.Padding(0, 8).Height(agentSidebarPreviewControlHeight).AlignItems(ui.Center)
+			card.Padding(0, 8).Height(kit.AgentSidebarPreviewControlHeight).AlignItems(ui.Center)
 		}
 		shade, hoverShade := float32(0.055), float32(0.09)
 		if t.Dark {
@@ -223,7 +223,7 @@ func (a *app) renderAgentUserCitationBody(c *ui.Context, args agentCitationCardA
 				Padding(5, 8).Gap(5).AlignItems(ui.Center).Radius(8).
 				Background(p.Accent.Alpha(0.08)).Cursor(ui.CursorPointer).
 				Role(ui.RoleLink).Label(label)
-			keepAgentPreviewControlInView(link, sidebarPreview)
+			kit.KeepPreviewControlInView(link, sidebarPreview)
 			if link.Hovered() || link.FocusVisible() {
 				link.Background(p.Accent.Alpha(0.15))
 			}
@@ -253,7 +253,7 @@ func (a *app) renderAgentUserCitationBody(c *ui.Context, args agentCitationCardA
 				cit: match.citation, altCit: altCit, translatedQuote: transQuote, translatedComment: transComment,
 				key: refKey, sidebarPreview: sidebarPreview,
 			})
-			keepAgentPreviewControlInView(card, sidebarPreview)
+			kit.KeepPreviewControlInView(card, sidebarPreview)
 		}
 		cursor = match.end
 	}

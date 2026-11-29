@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/ui/kit"
 )
 
@@ -44,7 +45,7 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 		}
 		tt.Move(row.X+row.W/2, row.Y+row.H/2)
 		tt.Frame()
-		tt.Advance(agentSidebarHoverCardDelay + 40*time.Millisecond)
+		tt.Advance(sidebarui.HoverCardDelay + 40*time.Millisecond)
 		tt.Frame()
 
 		card, ok := tt.AccessByRole(ui.RolePopup, sess.Title)
@@ -57,7 +58,7 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 		if math.Abs(float64(card.Bounds.Y-row.Y)) > 1 {
 			t.Fatalf("preview for %q should align to the row top: row=%+v card=%+v", sess.Title, row, card.Bounds)
 		}
-		if card.Bounds.W < agentSidebarHoverCardMinWidth || card.Bounds.W > agentSidebarHoverCardMaxWidth {
+		if card.Bounds.W < sidebarui.HoverCardMinWidth || card.Bounds.W > sidebarui.HoverCardMaxWidth {
 			t.Fatalf("preview for %q should fit its content within the width bounds, got %.1f", sess.Title, card.Bounds.W)
 		}
 		if _, ok := findInPopup(tt, ui.RoleText, sess.Title); !ok {
@@ -99,7 +100,7 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 	}
 	tt.Move(row.X+row.W/2, row.Y+row.H/2)
 	tt.Frame()
-	tt.Advance(agentSidebarHoverCardDelay + 40*time.Millisecond)
+	tt.Advance(sidebarui.HoverCardDelay + 40*time.Millisecond)
 	tt.Frame()
 	if tt.HasText("FIRST MESSAGE SHOULD NOT BE INLINE") {
 		t.Fatal("the session row rendered a first-message preview instead of using the hover card")
@@ -132,7 +133,7 @@ func TestSidebarHoverCardWidthAdaptsToContent(t *testing.T) {
 		}
 		tt.Move(row.X+row.W/2, row.Y+row.H/2)
 		tt.Frame()
-		tt.Advance(agentSidebarHoverCardDelay + 40*time.Millisecond)
+		tt.Advance(sidebarui.HoverCardDelay + 40*time.Millisecond)
 		tt.Frame()
 		card, ok := tt.AccessByRole(ui.RolePopup, title)
 		if !ok || card.Offscreen {
@@ -152,21 +153,21 @@ func TestSidebarHoverCardWidthAdaptsToContent(t *testing.T) {
 	applySession(longTitle, longModel)
 	longWidth := hoverWidth(longTitle, "sidebar-hover-card-width-long")
 
-	if shortWidth < agentSidebarHoverCardMinWidth {
-		t.Fatalf("short content should keep the card at least %.1fpt wide, got %.1f", agentSidebarHoverCardMinWidth, shortWidth)
+	if shortWidth < sidebarui.HoverCardMinWidth {
+		t.Fatalf("short content should keep the card at least %.1fpt wide, got %.1f", sidebarui.HoverCardMinWidth, shortWidth)
 	}
 	if longWidth <= shortWidth {
 		t.Fatalf("longer content should widen the card: short=%.1f long=%.1f", shortWidth, longWidth)
 	}
-	if longWidth > agentSidebarHoverCardMaxWidth {
-		t.Fatalf("long content should stop at %.1fpt, got %.1f", agentSidebarHoverCardMaxWidth, longWidth)
+	if longWidth > sidebarui.HoverCardMaxWidth {
+		t.Fatalf("long content should stop at %.1fpt, got %.1f", sidebarui.HoverCardMaxWidth, longWidth)
 	}
 }
 
 func TestSidebarHoverCardCoversRunningSessions(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	a.agent.sidebarShelves.workingExpanded = true
+	a.agent.sidebarShelves.WorkingExpanded = true
 	a.setAgentSessionStatus(env.s2.ID, "running", "")
 	tt.Frame()
 
@@ -176,7 +177,7 @@ func TestSidebarHoverCardCoversRunningSessions(t *testing.T) {
 	}
 	tt.Move(row.X+row.W/2, row.Y+row.H/2)
 	tt.Frame()
-	tt.Advance(agentSidebarHoverCardDelay + 40*time.Millisecond)
+	tt.Advance(sidebarui.HoverCardDelay + 40*time.Millisecond)
 	tt.Frame()
 
 	card, ok := tt.AccessByRole(ui.RolePopup, env.s2.Title)
@@ -200,7 +201,7 @@ func TestSidebarHoverActionStaysInsideCardAndSettles(t *testing.T) {
 	}
 	tt.Move(row.X+row.W/2, row.Y+row.H/2)
 	tt.Frame()
-	tt.Advance(agentSidebarHoverCardDelay + 40*time.Millisecond)
+	tt.Advance(sidebarui.HoverCardDelay + 40*time.Millisecond)
 	tt.Frame()
 	saveSnapshot(t, tt, "sidebar-hover-action")
 	action, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSettleSession())

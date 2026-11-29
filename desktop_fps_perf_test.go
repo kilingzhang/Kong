@@ -98,14 +98,14 @@ func BenchmarkDesktopChatScroll40TurnsClassic(b *testing.B) {
 func BenchmarkDesktopSidebarScroll120Glass(b *testing.B) {
 	a, _, _, _, _ := seedDesktopFPSApp(b, 120, 20, 0)
 	tt := newDesktopFPSTester(a)
-	maxY := a.agent.sidebarShelves.sidebarListScroll.MaxY
+	maxY := a.agent.sidebarShelves.SidebarListScroll.MaxY
 	if maxY < 200 {
 		b.Fatalf("expected scrollable desktop sidebar, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		a.agent.sidebarShelves.sidebarListScroll.Y = float32((i*41)%int(maxY-40)) + 20
+		a.agent.sidebarShelves.SidebarListScroll.Y = float32((i*41)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}

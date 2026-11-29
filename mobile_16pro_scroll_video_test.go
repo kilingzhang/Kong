@@ -125,11 +125,11 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		rec.drag(190, 620, 160, 240, 12, 8)
 		rec.drag(190, 620, 162, 220, 12, 14)
 		t.Logf("[01] After 3 diagonal vertical swipes in 28-session list: onSessionList=%v listScrollY=%.1f maxY=%.1f",
-			a.compactNavA.phoneOnSessionList, a.agent.sidebarShelves.sidebarListScroll.Y, a.agent.sidebarShelves.sidebarListScroll.MaxY)
+			a.compactNavA.phoneOnSessionList, a.agent.sidebarShelves.SidebarListScroll.Y, a.agent.sidebarShelves.SidebarListScroll.MaxY)
 
 		// 4b. Tap "Kong" brand header to smoothly scroll 28-session list back to top!
 		rec.tapAccess("Kong", 18)
-		t.Logf("[01] After tapping Kong brand header to scroll-to-top: listScrollY=%.1f", a.agent.sidebarShelves.sidebarListScroll.Y)
+		t.Logf("[01] After tapping Kong brand header to scroll-to-top: listScrollY=%.1f", a.agent.sidebarShelves.SidebarListScroll.Y)
 
 		// 5. Tap session card at top of list to push back into Thread cleanly.
 		if a.compactNavA.phoneOnSessionList {
@@ -163,25 +163,25 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		rec.hold(10)
 
 		// 1. Quick Palette (30+ sessions & commands): scroll DOWN, then scroll BACK UP mid-list!
-		a.openQuickPalette(false)
+		a.sidebarUI().OpenQuickPalette(false)
 		rec.hold(14)
 		// Scroll down the palette list (drag finger up: y=660 -> y=340).
 		rec.drag(196, 660, 196, 340, 12, 8)
 		rec.drag(196, 660, 196, 340, 12, 10)
-		t.Logf("[02] Quick Palette after scrolling down 2x: open=%v", a.agent.paletteNav.paletteOpen)
+		t.Logf("[02] Quick Palette after scrolling down 2x: open=%v", a.agent.paletteNav.PaletteOpen)
 		// Scroll BACK UP mid-list (drag finger down: y=440 -> y=680) -> MUST scroll list up, NOT dismiss sheet!
 		rec.drag(196, 440, 196, 680, 12, 12)
-		t.Logf("[02] Quick Palette after scrolling BACK UP mid-list: open=%v", a.agent.paletteNav.paletteOpen)
+		t.Logf("[02] Quick Palette after scrolling BACK UP mid-list: open=%v", a.agent.paletteNav.PaletteOpen)
 		// Now drag down from top grabber/header to dismiss sheet cleanly.
-		if a.agent.paletteNav.paletteOpen {
+		if a.agent.paletteNav.PaletteOpen {
 			if pal, ok := tt.Access(tx.PaletteTitle()); ok {
 				rec.drag(196, pal.Bounds.Y+16, 196, pal.Bounds.Y+200, 12, 12)
 			} else {
-				a.closeQuickPalette()
+				a.sidebarUI().CloseQuickPalette()
 				rec.hold(8)
 			}
 		}
-		t.Logf("[02] Quick Palette after grabber dismiss: open=%v", a.agent.paletteNav.paletteOpen)
+		t.Logf("[02] Quick Palette after grabber dismiss: open=%v", a.agent.paletteNav.PaletteOpen)
 
 		// 2. Model & Effort Sheet: seed 16 models so it overflows well on 393x852!
 		a.agent.providerStat.daemon.Models = nil

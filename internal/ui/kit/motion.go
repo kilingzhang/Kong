@@ -376,3 +376,29 @@ func AgentShimmerStyle(dark bool, p Palette, base ui.Color, shimmer, disableMoti
 		Glow:          labelmotion.AccentShimmerGlow(dark, primary),
 	}
 }
+
+// MotionDisabled reports whether UI motion should be suppressed for motion mode or context accessibility.
+func MotionDisabled(motion int, c *ui.Context) bool {
+	if motion == int(MotionOff) {
+		return true
+	}
+	return c != nil && (c.Preferences().ReduceMotion || c.Instant())
+}
+
+// DisclosureAnim returns the disclosure animation for the configured motion mode.
+func DisclosureAnim(motion int) ui.Animation {
+	return MotionDisclosureAnimForMode(MotionMode(motion))
+}
+
+// ScrollGlideAnim returns the scroll-glide animation for the configured motion mode.
+func ScrollGlideAnim(motion int) ui.Animation {
+	return MotionScrollGlideAnimForMode(MotionMode(motion))
+}
+
+// Progress animates or jumps an element disclosure progress value depending on motion settings.
+func Progress(el ui.Element, key string, open bool, motion int, c *ui.Context) float32 {
+	if MotionDisabled(motion, c) {
+		return el.Jump(key, BoolToFloat(open))
+	}
+	return el.AnimateTo(key, BoolToFloat(open), DisclosureAnim(motion))
+}

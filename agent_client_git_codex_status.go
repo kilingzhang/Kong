@@ -39,8 +39,8 @@ func (a *app) agentPaneProject(blk *UIBlock) (agentproto.Project, bool) {
 			}
 		}
 	}
-	if a.agent.sidebarSearch.selectedProjectID != "" {
-		if proj, ok := a.agentFindProject(a.agent.sidebarSearch.selectedProjectID); ok {
+	if a.agent.sidebarSearch.SelectedProjectID != "" {
+		if proj, ok := a.agentFindProject(a.agent.sidebarSearch.SelectedProjectID); ok {
 			return proj, true
 		}
 	}
@@ -83,8 +83,8 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 	// Switch the sidebar's active project cleanly.
 	a.gw.mu.Unlock()
 	a.pinOtherUnboundPaneProjects(blockID)
-	a.agent.sidebarSearch.selectedProjectID = projectID
-	a.agent.sidebarSearch.selectedProjectAuto = false
+	a.agent.sidebarSearch.SelectedProjectID = projectID
+	a.agent.sidebarSearch.SelectedProjectAuto = false
 	a.setRememberedNewSessionProjectID(projectID)
 	delete(a.agent.collapsedProjects, projectID)
 	if blockID != "" {
@@ -633,8 +633,8 @@ findVisible:
 	} else {
 		wl.focusWorkspaceBlock(win, blk.ID)
 	}
-	if a.agent.sidebarShelves.keepActiveUnreadSessionID != "" && a.agent.sidebarShelves.keepActiveUnreadSessionID != sessionID {
-		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
+	if a.agent.sidebarShelves.KeepActiveUnreadSessionID != "" && a.agent.sidebarShelves.KeepActiveUnreadSessionID != sessionID {
+		a.agent.sidebarShelves.KeepActiveUnreadSessionID = ""
 	}
 	if sess, ok := a.agentFindSession(sessionID); ok {
 		if switched {
@@ -649,8 +649,8 @@ findVisible:
 			a.agentMarkSessionRead(sessionID)
 		}
 		a.agentEnsureProjectRevealed(sess.ProjectID)
-		a.agent.sidebarSearch.selectedProjectID = sess.ProjectID
-		a.agent.sidebarSearch.selectedProjectAuto = false
+		a.agent.sidebarSearch.SelectedProjectID = sess.ProjectID
+		a.agent.sidebarSearch.SelectedProjectAuto = false
 	}
 	return blk
 }

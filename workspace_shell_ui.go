@@ -105,7 +105,6 @@ func (a *app) renderContentSlot(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 
 func (a *app) sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
 	m.FontSize = float32(a.prefs.Interface.SidebarText)
-	wl := a.ensureLayout()
 	phoneRoot := a.usesPhoneSessionRoot()
 	sidebarSurface, activeSurface, _, _ := a.mainSurfaces(t, p)
 	side := ui.Column(c).FillWidth().FillHeight().MinHeight(0)
@@ -150,20 +149,20 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics
 			kit.ApplyTouchPressScale(c, brand, 0.96, a.agentMotionDisabled(c))
 			brand.Children(func() {
 				if phoneRoot {
-					kit.RenderPixelKongMark(c, 18, t.Dark, p, a.agentAnySessionRunning(), a.agentMotionDisabled(c))
+					kit.RenderPixelKongMark(c, 18, t.Dark, p, a.sidebarUI().AnySessionRunning(), a.agentMotionDisabled(c))
 					ui.Text(c, "Kong").FontSize(20).FontWeight(700).TextColor(p.Text).SingleLine()
 				} else {
-					kit.RenderPixelKongMark(c, 14, t.Dark, p, a.agentAnySessionRunning(), a.agentMotionDisabled(c))
+					kit.RenderPixelKongMark(c, 14, t.Dark, p, a.sidebarUI().AnySessionRunning(), a.agentMotionDisabled(c))
 					ui.Text(c, "Kong").FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
 				}
 			})
 			brand.OnClick(func() {
-				if a.agent.sidebarShelves.sidebarListScroll.Y > 1 {
+				if a.agent.sidebarShelves.SidebarListScroll.Y > 1 {
 					a.touchHapticLight(c)
 					if a.agentMotionDisabled(c) {
-						a.agent.sidebarShelves.sidebarListScroll.Y = 0
+						a.agent.sidebarShelves.SidebarListScroll.Y = 0
 					} else {
-						a.agent.sidebarShelves.sidebarListScroll.ScrollTo(0, 0, a.agentScrollGlideAnim())
+						a.agent.sidebarShelves.SidebarListScroll.ScrollTo(0, 0, a.agentScrollGlideAnim())
 					}
 					c.Invalidate()
 				}
@@ -187,10 +186,10 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics
 				})
 				newBtn.OnClick(func() {
 					a.touchHapticSelection(c)
-					a.agent.sidebarSearch.projectFilterOpen = false
+					a.agent.sidebarSearch.ProjectFilterOpen = false
 					a.triggerShortcutNewSession()
 				})
-				if a.agent.sidebarShelves.sidebarListScroll.Y > 4 {
+				if a.agent.sidebarShelves.SidebarListScroll.Y > 4 {
 					ui.Box(c.Key("phone-root-nav-hairline")).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).
 						Background(p.Border.Alpha(0.65)).IgnoreInput(true)
 				}
@@ -249,7 +248,7 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics
 			// Keep the search header below the revealed native traffic-light capsule in macOS full screen.
 			topPadding = 30
 		}
-		a.renderAgentSidebarBody(c, t, p, m, wl, topPadding)
+		a.sidebarUI().RenderBody(c, t, p, m, topPadding)
 		// The reference app separates the glass sidebar from the pane with a one point line
 		// in both schemes: a lit line in dark mode and a subtle dark hairline
 		// in light mode reinforcing the sidebar's tonal step.
