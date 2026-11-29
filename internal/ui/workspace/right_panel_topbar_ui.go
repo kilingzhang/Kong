@@ -1,12 +1,8 @@
-package main
+package workspace
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/ui/chat/wireinspector"
-	"kong/internal/ui/explorer"
-	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
-	"kong/internal/ui/simdevices"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -24,13 +20,13 @@ type rightPanelRenderCtx struct {
 	p                kit.Palette
 	m                kit.UIMetrics
 	tx               locales.Messages
-	tones            agentTones
+	tones            kit.AgentTones
 	surf             kit.AgentSurfaceSpec
-	wl               *workspaceLayout
-	win              *WorkspaceWindow
-	blk              *UIBlock
-	ownerChat        *UIBlock
-	rp               *rightPanelPane
+	wl               *kit.WorkspaceLayout
+	win              *kit.WorkspaceWindow
+	blk              *kit.UIBlock
+	ownerChat        *kit.UIBlock
+	rp               *RightPanelPane
 	options          []rpLauncherOption
 	sid              string
 	root             string
@@ -41,27 +37,24 @@ type rightPanelRenderCtx struct {
 	flags            rightPanelRenderFlags
 }
 
-func (a *app) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanelRenderCtx) {
+func (w *Controller) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanelRenderCtx) {
 	win, blk, ownerChat, rp, options := rc.win, rc.blk, rc.ownerChat, rc.rp, rc.options
 	// Single-key shortcuts (B/T/F/D/P/L/M/R/S/W) and ArrowUp/ArrowDown/Enter for "+" add-surface popover or empty launcher.
-	typingActive := a.agent.paletteNav.PaletteOpen
-	rpOverlaysBlocked := a.agent.paletteNav.PaletteOpen || a.shell().Screensaver.Open || a.shell().Onboarding.Open || a.usage.Open || a.settings.Window.InWindowOpen || a.agent.sidebarSearch.ProjectFilterOpen
+	typingActive, rpOverlaysBlocked := w.host.OverlaysBlockingShortcuts()
 	if ownerChat != nil {
-		if chatPV := a.agent.panes[ownerChat.ID]; chatPV != nil {
-			if chatPV.compFocus.composerFocused || chatPV.tdLayout.CommitDialogOpen || chatPV.tdMenusB.ScriptModalOpen || chatPV.anyTDMenuOpen() {
-				typingActive = true
-			}
-			if chatPV.pickerUI.modelPickerOpen || chatPV.wsGitA.WorkspacePopoverOpen || chatPV.tdLayout.CommitDialogOpen || chatPV.tdMenusB.ScriptModalOpen || chatPV.anyTDMenuOpen() {
-				rpOverlaysBlocked = true
-			}
-		}
-	}
-	if activeSC := a.activeRightPanelSideChatBlock(blk); activeSC != nil {
-		if scPV := a.agent.panes[activeSC.ID]; scPV != nil && (scPV.pickerUI.modelPickerOpen || scPV.wsGitA.WorkspacePopoverOpen || scPV.triggerUI.composerTriggerKind != "") {
+		if compFocused, _, tdBlock, rpBlock, _ := w.host.ChatPaneUIState(ownerChat.ID); compFocused || tdBlock {
+			typingActive = true
+			rpOverlaysBlocked = rpOverlaysBlocked || rpBlock
+		} else if rpBlock {
 			rpOverlaysBlocked = true
 		}
 	}
-	if rp.addMenuOpen && !a.agent.paletteNav.PaletteOpen {
+	if activeSC := w.ActiveRightPanelSideChatBlock(blk); activeSC != nil {
+		if _, _, _, rpBlock, _ := w.host.ChatPaneUIState(activeSC.ID); rpBlock {
+			rpOverlaysBlocked = true
+		}
+	}
+	if rp.AddMenuOpen && !typingActive {
 		var availIndices []int
 		for i, opt := range options {
 			if opt.available {
@@ -69,31 +62,31 @@ func (a *app) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanelRenderC
 			}
 		}
 		c.OnWindowShortcut(0, ui.KeyEscape, func() {
-			rp.addMenuOpen = false
-			rp.addMenuHighlightIdx = -1
+			rp.AddMenuOpen = false
+			rp.AddMenuHighlightIdx = -1
 			c.Invalidate()
 		})
 		c.OnWindowShortcut(0, ui.KeyDown, func() {
 			if len(availIndices) > 0 {
-				rp.addMenuHighlightIdx = (rp.addMenuHighlightIdx + 1) % len(availIndices)
+				rp.AddMenuHighlightIdx = (rp.AddMenuHighlightIdx + 1) % len(availIndices)
 				c.Invalidate()
 			}
 		})
 		c.OnWindowShortcut(0, ui.KeyUp, func() {
 			if len(availIndices) > 0 {
-				if rp.addMenuHighlightIdx <= 0 {
-					rp.addMenuHighlightIdx = len(availIndices) - 1
+				if rp.AddMenuHighlightIdx <= 0 {
+					rp.AddMenuHighlightIdx = len(availIndices) - 1
 				} else {
-					rp.addMenuHighlightIdx--
+					rp.AddMenuHighlightIdx--
 				}
 				c.Invalidate()
 			}
 		})
 		c.OnWindowShortcut(0, ui.KeyEnter, func() {
-			if rp.addMenuHighlightIdx >= 0 && rp.addMenuHighlightIdx < len(availIndices) {
-				rp.addMenuOpen = false
-				chosen := options[availIndices[rp.addMenuHighlightIdx]]
-				rp.addMenuHighlightIdx = -1
+			if rp.AddMenuHighlightIdx >= 0 && rp.AddMenuHighlightIdx < len(availIndices) {
+				rp.AddMenuOpen = false
+				chosen := options[availIndices[rp.AddMenuHighlightIdx]]
+				rp.AddMenuHighlightIdx = -1
 				chosen.run()
 			}
 		})
@@ -102,13 +95,13 @@ func (a *app) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanelRenderC
 			if item.available && len(item.shortcut) == 1 && item.shortcut[0] >= 'A' && item.shortcut[0] <= 'Z' {
 				k := ui.KeyA + ui.Key(item.shortcut[0]-'A')
 				c.OnWindowShortcut(0, k, func() {
-					rp.addMenuOpen = false
-					rp.addMenuHighlightIdx = -1
+					rp.AddMenuOpen = false
+					rp.AddMenuHighlightIdx = -1
 					item.run()
 				})
 			}
 		}
-	} else if rp.activeSurfaceID == "" && win != nil && win.FocusedBlockID == blk.ID && !typingActive {
+	} else if rp.ActiveSurfaceID == "" && win != nil && win.FocusedBlockID == blk.ID && !typingActive {
 		var availIndices []int
 		for i, opt := range options {
 			if opt.available {
@@ -117,23 +110,23 @@ func (a *app) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanelRenderC
 		}
 		c.OnWindowShortcut(0, ui.KeyDown, func() {
 			if len(availIndices) > 0 {
-				rp.highlightIdx = (rp.highlightIdx + 1) % len(availIndices)
+				rp.HighlightIdx = (rp.HighlightIdx + 1) % len(availIndices)
 				c.Invalidate()
 			}
 		})
 		c.OnWindowShortcut(0, ui.KeyUp, func() {
 			if len(availIndices) > 0 {
-				if rp.highlightIdx <= 0 {
-					rp.highlightIdx = len(availIndices) - 1
+				if rp.HighlightIdx <= 0 {
+					rp.HighlightIdx = len(availIndices) - 1
 				} else {
-					rp.highlightIdx--
+					rp.HighlightIdx--
 				}
 				c.Invalidate()
 			}
 		})
 		c.OnWindowShortcut(0, ui.KeyEnter, func() {
-			if rp.highlightIdx >= 0 && rp.highlightIdx < len(availIndices) {
-				options[availIndices[rp.highlightIdx]].run()
+			if rp.HighlightIdx >= 0 && rp.HighlightIdx < len(availIndices) {
+				options[availIndices[rp.HighlightIdx]].run()
 			}
 		})
 		for _, opt := range options {
@@ -145,24 +138,24 @@ func (a *app) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanelRenderC
 				})
 			}
 		}
-	} else if win != nil && win.FocusedBlockID == blk.ID && len(rp.surfaces) >= 2 && !rpOverlaysBlocked {
+	} else if win != nil && win.FocusedBlockID == blk.ID && len(rp.Surfaces) >= 2 && !rpOverlaysBlocked {
 		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() {
-			a.cycleRightPanelSurface(blk.ID, -1)
+			w.CycleRightPanelSurface(blk.ID, -1)
 		})
 		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() {
-			a.cycleRightPanelSurface(blk.ID, 1)
+			w.CycleRightPanelSurface(blk.ID, 1)
 		})
 		for idx := 0; idx < 9; idx++ {
 			targetIdx := idx
 			c.OnWindowShortcut(ui.Cmd, ui.Key1+ui.Key(targetIdx), func() {
-				a.selectRightPanelSurfaceAt(blk.ID, targetIdx)
+				w.SelectRightPanelSurfaceAt(blk.ID, targetIdx)
 			})
 		}
 	}
 
 }
 
-func (a *app) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderCtx) {
+func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderCtx) {
 	p, win, blk := rc.p, rc.win, rc.blk
 	hdrHeight, backPrimaryID := rc.hdrHeight, rc.backPrimaryID
 	reserveTitleBarRight, showBackBtn := rc.flags.reserveTitleBarRight, rc.flags.showBackBtn
@@ -172,29 +165,29 @@ func (a *app) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderCtx) {
 		barPadL = 4
 	}
 	barPadR := float32(7)
-	if reserveTitleBarRight && a.isDesktopPlatform() {
+	if reserveTitleBarRight && w.IsDesktopPlatform() {
 		if barR := float32(c.TitleBar().Right); barR > 0 {
 			barPadR = max(barPadR, barR+8)
 		}
 	}
 	topBar := ui.Row(c.Key("rp-topbar-"+blk.ID)).FillWidth().Height(hdrHeight).Shrink(0).
 		Padding(0, barPadR, 0, barPadL).Gap(4).AlignItems(ui.Center)
-	if a.isDesktopPlatform() {
+	if w.IsDesktopPlatform() {
 		topBar.DragWindow()
 	}
 	topBar.Children(func() {
 		if showBackBtn {
-			a.renderPhonePaneBack(c, p, win, backPrimaryID, blk.ID)
+			w.renderPhonePaneBack(c, p, win, backPrimaryID, blk.ID)
 		}
 		ui.Row(c.Key("rp-tabbar-left-" + blk.ID)).FillHeight().Grow(1).Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			a.renderRightPanelTabStrip(c, rc)
-			a.renderRightPanelAddSurfaceControl(c, rc)
+			w.renderRightPanelTabStrip(c, rc)
+			w.renderRightPanelAddSurfaceControl(c, rc)
 		})
-		a.renderRightPanelTopBarRight(c, rc)
+		w.renderRightPanelTopBarRight(c, rc)
 	})
 }
 
-func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
+func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 	p, tx, tones, surf := rc.p, rc.tx, rc.tones, rc.surf
 	blk, rp := rc.blk, rc.rp
 	contentPaneW := rc.contentPaneW
@@ -203,28 +196,28 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 	if touch {
 		tabH, tabSelH, tabCloseSz = 38, 36, 30
 	}
-	if len(rp.surfaces) > 0 {
+	if len(rp.Surfaces) > 0 {
 		tabsScroll := ui.ScrollHorizontal(c.Key("rp-tabs-scroll-"+blk.ID)).
 			FillHeight().Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).
-			TrackScroll(&rp.tabScroll).
+			TrackScroll(&rp.TabScroll).
 			ScrollbarAxes(true, false).
 			ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 4, ThumbWidth: 2, MinLength: 20})
-		kit.ApplyHorizontalScrollFadeMask(tabsScroll, &rp.tabScroll)
+		kit.ApplyHorizontalScrollFadeMask(tabsScroll, &rp.TabScroll)
 		tabScrollSvcs := c.Services()
 		tabsScroll.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputScroll || ev.Mods&ui.Shift != 0 || rp.tabScroll.MaxX <= 0.5 {
+			if ev.Kind != ui.InputScroll || ev.Mods&ui.Shift != 0 || rp.TabScroll.MaxX <= 0.5 {
 				return false
 			}
 			ax, ay := kit.AbsF(ev.DX), kit.AbsF(ev.DY)
 			if ay > ax && ev.DY != 0 {
-				next := rp.tabScroll.X + ev.DY
+				next := rp.TabScroll.X + ev.DY
 				if next < 0 {
 					next = 0
-				} else if next > rp.tabScroll.MaxX {
-					next = rp.tabScroll.MaxX
+				} else if next > rp.TabScroll.MaxX {
+					next = rp.TabScroll.MaxX
 				}
-				if next != rp.tabScroll.X {
-					rp.tabScroll.X = next
+				if next != rp.TabScroll.X {
+					rp.TabScroll.X = next
 					tabScrollSvcs.Invalidate()
 					return true
 				}
@@ -232,25 +225,25 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 			return false
 		})
 		tabsScroll.Children(func() {
-			canReorder := len(rp.surfaces) > 1 && !touch
-			narrowTouchTabs := touch && ((contentPaneW > 0 && contentPaneW < 450) || a.viewport.IsCompact())
+			canReorder := len(rp.Surfaces) > 1 && !touch
+			narrowTouchTabs := touch && ((contentPaneW > 0 && contentPaneW < 450) || w.host.Viewport().IsCompact())
 			var dragMoveID, dragTargetID string
 			var dragMoveBefore bool
-			for i, s := range rp.surfaces {
+			for i, s := range rp.Surfaces {
 				surfItem := s
 				idx := i
-				isActive := surfItem.ID == rp.activeSurfaceID
-				showTabClose := !narrowTouchTabs || isActive || len(rp.surfaces) <= 1
-				tabTitle := a.resolveRightPanelTabTitle(rc, surfItem)
+				isActive := surfItem.ID == rp.ActiveSurfaceID
+				showTabClose := !narrowTouchTabs || isActive || len(rp.Surfaces) <= 1
+				tabTitle := w.resolveRightPanelTabTitle(rc, surfItem)
 				padRight := float32(6)
 				if !showTabClose {
 					padRight = 10
 				}
 				tabRow := ui.Row(c.Key("rp-tab-"+surfItem.ID)).Height(tabH).Padding(0, padRight, 0, 10).Radius(8).Gap(5).
 					AlignItems(ui.Center).Shrink(0)
-				if rp.revealSurfaceID == surfItem.ID {
+				if rp.RevealSurfaceID == surfItem.ID {
 					tabRow.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollNearest})
-					rp.revealSurfaceID = ""
+					rp.RevealSurfaceID = ""
 				}
 				if isActive {
 					tabRow.Background(surf.RowSelected)
@@ -266,7 +259,7 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 						return true
 					case ui.InputPointerUp:
 						if !ev.Canceled {
-							a.closeRightPanelSurface(blk.ID, rp, surfItem.ID)
+							w.CloseRightPanelSurface(blk.ID, rp, surfItem.ID)
 						}
 						return true
 					}
@@ -278,7 +271,7 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 						drag, _ = ui.DragOver[rightPanelTabDrag](tabRow)
 					}
 					if drag.rpID == blk.ID && drag.surfID != "" && drag.surfID != surfItem.ID {
-						from := slices.IndexFunc(rp.surfaces, func(x *rightPanelSurface) bool { return x.ID == drag.surfID })
+						from := slices.IndexFunc(rp.Surfaces, func(x *RightPanelSurface) bool { return x.ID == drag.surfID })
 						if from >= 0 {
 							before := from > idx
 							if dropped {
@@ -295,12 +288,12 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 						}
 					}
 				}
-				tabIcon := rightPanelSurfaceIcon(surfItem.Kind, surfItem.FilePath)
+				tabIcon := RightPanelSurfaceIcon(surfItem.Kind, surfItem.FilePath)
 				tabFg := tones.Secondary
 				if isActive {
 					tabFg = p.Text
 				}
-				disableTabMotion := a.agentMotionDisabled(c)
+				disableTabMotion := kit.MotionDisabled(w.host.Motion(), c)
 				tabRow.Children(func() {
 					selBtn := ui.ButtonBase(c.Key("rp-tab-sel-" + surfItem.ID)).Height(tabSelH).Gap(5).
 						AlignItems(ui.Center).Label(tabTitle).AccessSelected(isActive)
@@ -332,8 +325,8 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 						}()).TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…")
 					})
 					selBtn.OnClick(func() {
-						a.touchHapticSelection(c)
-						a.activateRightPanelSurface(blk.ID, rp, surfItem.ID)
+						w.TouchHapticSelection(c)
+						w.ActivateRightPanelSurface(blk.ID, rp, surfItem.ID)
 					})
 
 					if showTabClose {
@@ -354,130 +347,127 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 							kit.CloseIcon.StandardView(c, closeTone)
 						})
 						closeBtn.OnClick(func() {
-							a.touchHapticLight(c)
-							a.closeRightPanelSurface(blk.ID, rp, surfItem.ID)
+							w.TouchHapticLight(c)
+							w.CloseRightPanelSurface(blk.ID, rp, surfItem.ID)
 						})
 					}
 				})
-				a.attachRightPanelTabContextMenu(c, tabRow, rc, surfItem, tabTitle, idx)
+				w.attachRightPanelTabContextMenu(c, tabRow, rc, surfItem, tabTitle, idx)
 			}
 			if dragMoveID != "" {
-				a.moveRightPanelSurface(blk.ID, rp, dragMoveID, dragTargetID, dragMoveBefore)
+				w.MoveRightPanelSurface(blk.ID, rp, dragMoveID, dragTargetID, dragMoveBefore)
 			}
 		})
 	}
 
 }
 
-func (a *app) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem *rightPanelSurface) string {
+func (w *Controller) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem *RightPanelSurface) string {
 	tx, wl, blk := rc.tx, rc.wl, rc.blk
 	tabTitle := surfItem.Title
-	if surfItem.Kind == rpKindSideChat && surfItem.SubBlockID != "" {
+	if surfItem.Kind == RPKindSideChat && surfItem.SubBlockID != "" {
 		if subBlk := wl.Blocks[surfItem.SubBlockID]; subBlk != nil && subBlk.SessionID != "" {
-			if sess, ok := a.agentFindSession(subBlk.SessionID); ok && strings.TrimSpace(sess.Title) != "" {
+			if sess, ok := w.host.FindSession(subBlk.SessionID); ok && strings.TrimSpace(sess.Title) != "" {
 				tabTitle = strings.TrimSpace(sess.Title)
 			}
 		}
-	} else if surfItem.Kind == rpKindWire {
+	} else if surfItem.Kind == RPKindWire {
 		tabTitle = tx.RpSurfaceWireInspector()
-	} else if surfItem.Kind == rpKindRemoteDesktop {
-		if lbl, ok := a.remoteDesktop().EmbeddedTitle(blk.ID, surfItem.ID); ok {
+	} else if surfItem.Kind == RPKindRemoteDesktop {
+		if lbl, ok := w.host.RDEmbeddedTitle(blk.ID, surfItem.ID); ok {
 			tabTitle = lbl
 		} else if strings.TrimSpace(tabTitle) == "" {
 			tabTitle = tx.RpSurfaceRemoteDesktop()
 		}
-	} else if surfItem.Kind == rpKindBrowser && surfItem.Page != nil {
-		if surfItem.Page.ExtensionPreview != nil {
-			if resolved := a.subsystems.extUI.ResolvedInlineArtideckTitle(surfItem.Page.ExtensionPreview); resolved != "" &&
-				(extensionsui.IsPlaceholderArtifactTitle(surfItem.Page.ExtensionPreview.Card) || strings.TrimSpace(tabTitle) == "" || strings.TrimSpace(tabTitle) == strings.TrimSpace(surfItem.Page.ExtensionPreview.Card.Title)) {
-				tabTitle = resolved
-			}
-		} else if strings.TrimSpace(surfItem.Page.Title) != "" && strings.TrimSpace(tabTitle) == "" {
-			tabTitle = strings.TrimSpace(surfItem.Page.Title)
+	} else if surfItem.Kind == RPKindBrowser && surfItem.Page != nil {
+		if resolved := w.host.ExtResolvedTabTitle(surfItem.Page, tabTitle); resolved != "" {
+			tabTitle = resolved
+		} else if pgTitle := w.host.ExtPageTitle(surfItem.Page); strings.TrimSpace(pgTitle) != "" && strings.TrimSpace(tabTitle) == "" {
+			tabTitle = strings.TrimSpace(pgTitle)
 		}
 	}
 	return tabTitle
 }
 
-func (a *app) attachRightPanelTabContextMenu(
+func (w *Controller) attachRightPanelTabContextMenu(
 	c *ui.Context, tabRow ui.Element, rc *rightPanelRenderCtx,
-	surfItem *rightPanelSurface, tabTitle string, idx int,
+	surfItem *RightPanelSurface, tabTitle string, idx int,
 ) {
 	p, tx, win, blk, rp := rc.p, rc.tx, rc.win, rc.blk, rc.rp
-	var tabItems []phoneActionSheetItem
-	if surfItem.Kind == rpKindRemoteDesktop {
-		if a.remoteDesktop().IsEmbeddedAt(blk.ID, surfItem.ID) {
+	var tabItems []kit.ActionSheetItem
+	if surfItem.Kind == RPKindRemoteDesktop {
+		if w.host.RDIsEmbeddedAt(blk.ID, surfItem.ID) {
 			tabItems = append(tabItems,
-				phoneActionSheetItem{
-					label: tx.RemoteDesktopPopOutWindow(),
-					run:   func() { a.remoteDesktop().PopOutToWindow() },
+				kit.ActionSheetItem{
+					Label: tx.RemoteDesktopPopOutWindow(),
+					Run:   func() { w.host.RDPopOutToWindow() },
 				},
-				phoneActionSheetItem{separator: true},
+				kit.ActionSheetItem{Separator: true},
 			)
 		}
 	}
-	if surfItem.Kind == rpKindFile && surfItem.FilePath != "" {
+	if surfItem.Kind == RPKindFile && surfItem.FilePath != "" {
 		filePath := surfItem.FilePath
 		copyIc := kit.CopyIcon
 		tabItems = append(tabItems,
-			phoneActionSheetItem{
-				label: tx.RpTabCopyPath(),
-				icon:  &copyIc,
-				run:   func() { c.Services().WriteClipboard(filePath) },
+			kit.ActionSheetItem{
+				Label: tx.RpTabCopyPath(),
+				Icon:  &copyIc,
+				Run:   func() { c.Services().WriteClipboard(filePath) },
 			},
-			phoneActionSheetItem{separator: true},
+			kit.ActionSheetItem{Separator: true},
 		)
 	}
 	surfID := surfItem.ID
 	closeIc := kit.CloseIcon
-	tabItems = append(tabItems, phoneActionSheetItem{
-		label: tx.RpTabClose(),
-		icon:  &closeIc,
-		run:   func() { a.closeRightPanelSurface(blk.ID, rp, surfID) },
+	tabItems = append(tabItems, kit.ActionSheetItem{
+		Label: tx.RpTabClose(),
+		Icon:  &closeIc,
+		Run:   func() { w.CloseRightPanelSurface(blk.ID, rp, surfID) },
 	})
-	if len(rp.surfaces) > 1 {
-		tabItems = append(tabItems, phoneActionSheetItem{
-			label: tx.RpTabCloseOthers(),
-			run:   func() { a.closeOtherRightPanelSurfaces(blk.ID, rp, surfID) },
+	if len(rp.Surfaces) > 1 {
+		tabItems = append(tabItems, kit.ActionSheetItem{
+			Label: tx.RpTabCloseOthers(),
+			Run:   func() { w.closeOtherRightPanelSurfaces(blk.ID, rp, surfID) },
 		})
 	}
-	if idx+1 < len(rp.surfaces) {
-		tabItems = append(tabItems, phoneActionSheetItem{
-			label: tx.RpTabCloseToRight(),
-			run:   func() { a.closeRightOfRightPanelSurface(blk.ID, rp, surfID) },
+	if idx+1 < len(rp.Surfaces) {
+		tabItems = append(tabItems, kit.ActionSheetItem{
+			Label: tx.RpTabCloseToRight(),
+			Run:   func() { w.closeRightOfRightPanelSurface(blk.ID, rp, surfID) },
 		})
 	}
-	if a.hasClosedRightPanelTabs(win, blk) {
+	if w.HasClosedRightPanelTabs(win, blk) {
 		tabItems = append(tabItems,
-			phoneActionSheetItem{separator: true},
-			phoneActionSheetItem{
-				label: tx.RpTabReopenClosed(),
-				run:   func() { a.reopenLastClosedRightPanelTab(blk.ID) },
+			kit.ActionSheetItem{Separator: true},
+			kit.ActionSheetItem{
+				Label: tx.RpTabReopenClosed(),
+				Run:   func() { w.ReopenLastClosedRightPanelTab(blk.ID) },
 			},
 		)
 	}
-	if len(rp.surfaces) > 1 {
+	if len(rp.Surfaces) > 1 {
 		tabItems = append(tabItems,
-			phoneActionSheetItem{separator: true},
-			phoneActionSheetItem{
-				label:       tx.RpTabCloseAll(),
-				destructive: true,
-				run:         func() { a.closeAllRightPanelSurfaces(blk.ID, rp) },
+			kit.ActionSheetItem{Separator: true},
+			kit.ActionSheetItem{
+				Label:       tx.RpTabCloseAll(),
+				Destructive: true,
+				Run:         func() { w.CloseAllRightPanelSurfaces(blk.ID, rp) },
 			},
 		)
 	}
-	a.attachAdaptiveContextMenu(c, p, tabRow, "rp-tab-actions-"+blk.ID+"-"+surfItem.ID, tabTitle, tabItems)
+	w.AttachAdaptiveContextMenu(c, p, tabRow, "rp-tab-actions-"+blk.ID+"-"+surfItem.ID, tabTitle, tabItems)
 }
 
-func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRenderCtx) {
+func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRenderCtx) {
 	p, tx, tones, surf := rc.p, rc.tx, rc.tones, rc.surf
 	blk, rp, options := rc.blk, rc.rp, rc.options
 	headerActionTone := rc.headerActionTone
 	touch := rc.flags.touch
-	addBtnSize := a.touchControlSize(c, 24)
+	addBtnSize := w.TouchControlSize(c, 24)
 	addBtn := ui.ButtonBase(c.Key("rp-add-"+blk.ID)).Size(addBtnSize, addBtnSize).Radius(6).Center().Shrink(0).
 		Label(tx.RpAddSurfaceTooltip()).Tooltip(tx.RpAddSurfaceTooltip())
-	if rp.addMenuOpen {
+	if rp.AddMenuOpen {
 		addBtn.Background(p.AccentContainer)
 	} else if addBtn.Pressed() {
 		addBtn.Background(p.Pressed)
@@ -485,7 +475,7 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 		addBtn.Background(p.Hover)
 	}
 	addFg := headerActionTone
-	if rp.addMenuOpen {
+	if rp.AddMenuOpen {
 		addFg = p.Accent
 	} else if addBtn.Hovered() {
 		addFg = p.Text
@@ -494,12 +484,12 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 		kit.NewTabIcon.ActionView(c, addFg)
 	})
 	addBtn.OnClick(func() {
-		rp.addMenuOpen = !rp.addMenuOpen
-		rp.addMenuHighlightIdx = -1
+		rp.AddMenuOpen = !rp.AddMenuOpen
+		rp.AddMenuHighlightIdx = -1
 		c.Services().Invalidate()
 	})
-	if rp.addMenuOpen || kit.IsPhoneWorkspace(c) {
-		kit.PhonePopoverOrSheet(c, addBtn, kit.PhonePopoverSheetOpts{Key: "rp-add-pop-" + blk.ID, Open: &rp.addMenuOpen, Title: tx.RpOpenASurface(),
+	if rp.AddMenuOpen || kit.IsPhoneWorkspace(c) {
+		kit.PhonePopoverOrSheet(c, addBtn, kit.PhonePopoverSheetOpts{Key: "rp-add-pop-" + blk.ID, Open: &rp.AddMenuOpen, Title: tx.RpOpenASurface(),
 			SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
 			renderMenuRows := func() {
 				if sheet {
@@ -531,7 +521,7 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 						myRank = availRank
 						availRank++
 					}
-					isAddHighlighted := item.available && rp.addMenuHighlightIdx == myRank
+					isAddHighlighted := item.available && rp.AddMenuHighlightIdx == myRank
 					row := ui.ButtonBase(c.Key("rp-add-opt-"+blk.ID+"-"+item.kind)).
 						FillWidth().Height(rowH).Padding(0, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center).
 						Label(item.label).Disabled(!item.available)
@@ -554,7 +544,7 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 							row.Background(surf.RowHover)
 						}
 						if sheet {
-							kit.ApplyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
+							kit.ApplyTouchPressScale(c, row, 0.98, kit.MotionDisabled(w.host.Motion(), c))
 						}
 					}
 					fg := p.Text
@@ -582,9 +572,9 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 						if !item.available {
 							return
 						}
-						a.touchHapticSelection(c)
-						rp.addMenuOpen = false
-						rp.addMenuHighlightIdx = -1
+						w.TouchHapticSelection(c)
+						rp.AddMenuOpen = false
+						rp.AddMenuHighlightIdx = -1
 						item.run()
 					})
 				}
@@ -602,26 +592,26 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 	}
 }
 
-func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx) {
+func (w *Controller) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx) {
 	p, tx := rc.p, rc.tx
 	wl, win, blk, ownerChat, rp := rc.wl, rc.win, rc.blk, rc.ownerChat, rc.rp
 	headerActionTone, contentPaneW := rc.headerActionTone, rc.contentPaneW
 	touch := rc.flags.touch
 	// Right: [Reload ↻ (Artideck)] [Maximize ↗/↙] [Terminal _] [RightPanel |]
-	var activeTopSurf *rightPanelSurface
-	for _, s := range rp.surfaces {
-		if s.ID == rp.activeSurfaceID {
+	var activeTopSurf *RightPanelSurface
+	for _, s := range rp.Surfaces {
+		if s.ID == rp.ActiveSurfaceID {
 			activeTopSurf = s
 			break
 		}
 	}
 	rightGap := float32(4)
-	hdrBtnSize := a.touchControlSize(c, 24)
-	if touch && (a.viewport.SlideOverInspector || (contentPaneW > 0 && contentPaneW < 460)) {
+	hdrBtnSize := w.TouchControlSize(c, 24)
+	if touch && (w.host.Viewport().SlideOverInspector || (contentPaneW > 0 && contentPaneW < 460)) {
 		rightGap = 2
 		hdrBtnSize = 38
 	}
-	disableMotion := a.agentMotionDisabled(c)
+	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 	ui.Row(c.Key("rp-topbar-right-" + blk.ID)).Shrink(0).Gap(rightGap).AlignItems(ui.Center).Children(func() {
 		renderHdrBtn := func(key string, icon kit.IconRef, label string, active bool, run func()) {
 			btn := ui.ButtonBase(c.Key(key)).Size(hdrBtnSize, hdrBtnSize).Radius(8).Center().Shrink(0).
@@ -644,19 +634,20 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 				icon.ActionView(c, fg)
 			})
 			btn.OnClick(func() {
-				a.touchHapticSelection(c)
+				w.TouchHapticSelection(c)
 				if run != nil {
 					run()
 				}
 			})
 		}
 
-		if activeTopSurf != nil && activeTopSurf.Kind == rpKindBrowser && activeTopSurf.Page != nil && activeTopSurf.Page.InlineArtideck != nil {
+		if activeTopSurf != nil && activeTopSurf.Kind == RPKindBrowser && activeTopSurf.Page != nil && w.host.ExtHasInlineArtideck(activeTopSurf.Page) {
 			artideckPage := activeTopSurf.Page
+			refreshing := w.host.ExtBrowserRefreshing(artideckPage)
 			reloadBtn := ui.ButtonBase(c.Key("rp-artideck-reload-"+activeTopSurf.ID)).Size(hdrBtnSize, hdrBtnSize).Radius(8).Center().Shrink(0).
-				Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload()).Disabled(artideckPage.BrowserRefreshing)
+				Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload()).Disabled(refreshing)
 			fg := headerActionTone
-			if artideckPage.BrowserRefreshing {
+			if refreshing {
 				fg = headerActionTone.Alpha(0.42)
 			} else if reloadBtn.Pressed() {
 				reloadBtn.Background(p.Pressed)
@@ -670,13 +661,13 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 				kit.RefreshIcon.ActionView(c, fg)
 			})
 			reloadBtn.OnClick(func() {
-				a.touchHapticSelection(c)
-				a.reloadRightPanelBrowser(artideckPage)
+				w.TouchHapticSelection(c)
+				w.host.ExtReloadBrowser(artideckPage)
 				c.Services().Invalidate()
 			})
 		}
 
-		if !a.compactNavA.phoneWorkspace {
+		if !w.NavA.PhoneWorkspace {
 			isZoomed := win != nil && win.ZoomedBlockID == blk.ID
 			maxIcon := kit.RpMaximizeIcon
 			maxTip := tx.RpMaximizeTooltip()
@@ -685,7 +676,7 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 				maxTip = tx.RpRestoreTooltip()
 			}
 			renderHdrBtn("rp-max-"+blk.ID, maxIcon, maxTip, isZoomed, func() {
-				wl.toggleZoom(blk.ID)
+				wl.ToggleZoom(blk.ID)
 				c.Services().Invalidate()
 			})
 
@@ -693,19 +684,19 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 			if ownerChat != nil {
 				anchorID = ownerChat.ID
 			}
-			termOpen := a.findOwnedTerminalBlock(win, ownerChat) != nil
+			termOpen := w.FindOwnedTerminalBlock(win, ownerChat) != nil
 			renderHdrBtn("rp-term-"+blk.ID, kit.WSTerminalDrawerIcon, tx.WorkspaceToggleTerminalTooltip(), termOpen, func() {
-				a.toggleWorkspaceTerminalSplit(anchorID)
+				w.ToggleWorkspaceTerminalSplit(anchorID)
 			})
 		}
 
 		renderHdrBtn("rp-close-panel-"+blk.ID, kit.WSChangesPanelIcon, tx.WorkspaceToggleChangesTooltip(), true, func() {
-			a.toggleWorkspaceRightPanel(blk.ID)
+			w.ToggleWorkspaceRightPanel(blk.ID)
 		})
 	})
 }
 
-func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderCtx) {
+func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderCtx) {
 	p, tx, tones, surf := rc.p, rc.tx, rc.tones, rc.surf
 	blk, rp, options := rc.blk, rc.rp, rc.options
 	hdrHeight := rc.hdrHeight
@@ -717,7 +708,7 @@ func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderC
 		launchGap = 7
 	}
 	launcherBotPad := max(float32(20), hdrHeight*0.5)
-	disableLauncherMotion := a.agentMotionDisabled(c)
+	disableLauncherMotion := kit.MotionDisabled(w.host.Motion(), c)
 	phone := kit.IsPhoneWorkspace(c)
 	hasAnyAvailable := false
 	for _, opt := range options {
@@ -744,7 +735,7 @@ func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderC
 						myRank = availRank
 						availRank++
 					}
-					isHighlighted := item.available && rp.highlightIdx == myRank
+					isHighlighted := item.available && rp.HighlightIdx == myRank
 					ui.Row(c.Key("rp-launch-wrap-" + blk.ID + "-" + item.kind)).FillWidth().AlignItems(ui.Center).Children(func() {
 						btn := ui.ButtonBase(c.Key("rp-launch-"+blk.ID+"-"+item.kind)).
 							Grow(1).MinWidth(0).Height(launchRowH).Padding(0, 14).Radius(12).Gap(12).AlignItems(ui.Center).
@@ -788,7 +779,7 @@ func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderC
 						})
 						btn.OnClick(func() {
 							if item.available {
-								a.touchHapticSelection(c)
+								w.TouchHapticSelection(c)
 								item.run()
 							}
 						})
@@ -799,16 +790,16 @@ func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderC
 	})
 }
 
-func (a *app) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderCtx) {
+func (w *Controller) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderCtx) {
 	t, p, m, tx, tones, surf := rc.t, rc.p, rc.m, rc.tx, rc.tones, rc.surf
 	wl, blk, ownerChat, rp := rc.wl, rc.blk, rc.ownerChat, rc.rp
 	sid := rc.sid
 	contentPaneW := rc.contentPaneW
 	fadeContent := rc.flags.fadeContent
 	// Render active surface body
-	var activeSurf *rightPanelSurface
-	for _, s := range rp.surfaces {
-		if s.ID == rp.activeSurfaceID {
+	var activeSurf *RightPanelSurface
+	for _, s := range rp.Surfaces {
+		if s.ID == rp.ActiveSurfaceID {
 			activeSurf = s
 			break
 		}
@@ -817,81 +808,72 @@ func (a *app) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderC
 		return
 	}
 	// Only the visible Device tab streams video; pause hidden tabs without closing sessions.
-	for _, s := range rp.surfaces {
-		if s.Kind != rpKindDevice || s.devView.DeviceView == nil || s.devView.DeviceView.IsDestroyed() {
-			continue
-		}
-		wantPaused := s.ID != activeSurf.ID
-		if s.devView.DeviceViewPaused != wantPaused {
-			s.devView.DeviceViewPaused = wantPaused
-			if wantPaused {
-				a.subsystems.simDevices.EvalWebView(s.devView.DeviceView, "window.__kongDevice && window.__kongDevice.pause()")
-			} else {
-				a.subsystems.simDevices.EvalWebView(s.devView.DeviceView, "window.__kongDevice && window.__kongDevice.resume()")
-			}
-		}
-	}
+	w.host.SimDevPauseOtherViews(rp.Surfaces, activeSurf.ID)
 	bodyHost := ui.Column(c.Key("rp-body-" + activeSurf.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0)
 	bodyHost.Children(func() {
 		switch activeSurf.Kind {
-		case rpKindBrowser:
-			a.renderRightPanelBrowserSurface(c, rc, activeSurf)
-		case rpKindTerminal:
-			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				a.term.RenderBlock(c, t, p, m, a.terminalBlockMeta(subBlk), fadeContent)
+		case RPKindBrowser:
+			var devPorts []int
+			if ownerChat != nil {
+				devPorts = w.host.CachedLocalDevServerPorts(ownerChat.ID)
 			}
-		case rpKindFiles:
+			activeSurf.Page = w.host.ExtRenderBrowserSurface(c, activeSurf.Page, ExtBrowserRenderOpts{
+				Theme: t, Pal: p, Tones: tones, Surf: surf, Tx: tx,
+				SurfID: activeSurf.ID, DevPorts: devPorts, MonoFont: w.host.MonoFontFamily(),
+				OnSync: func() { w.host.ExtSyncSurfaceTitle(activeSurf) },
+			})
+		case RPKindTerminal:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				a.renderRightPanelFilesSurface(c, rc, subBlk)
+				w.host.TerminalRenderBlock(c, t, p, m, subBlk, fadeContent)
 			}
-		case rpKindFile:
+		case RPKindFiles:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				a.explorer().RenderFilePreviewBlock(c, explorer.RenderPreviewOpts{Theme: t, Palette: p, Metrics: m, BlockID: subBlk.ID, FadeContent: fadeContent, PaneW: contentPaneW})
+				w.renderRightPanelFilesSurface(c, rc, subBlk)
 			}
-		case rpKindDiff:
+		case RPKindFile:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				a.gitPanel().RenderBlock(c, t, p, m, subBlk.ID, fadeContent, contentPaneW)
+				w.host.RenderFilePreviewBlock(c, t, p, m, subBlk.ID, fadeContent, contentPaneW)
 			}
-		case rpKindPR:
-			a.renderRightPanelSinglePRSurface(c, rc, activeSurf)
-		case rpKindPRs:
-			a.renderRightPanelLinkedPRsSurface(c, rc)
-		case rpKindDevice:
+		case RPKindDiff:
+			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
+				w.host.GitPanelRenderBlock(c, t, p, m, subBlk.ID, fadeContent, contentPaneW)
+			}
+		case RPKindPR:
+			w.renderRightPanelSinglePRSurface(c, rc, activeSurf)
+		case RPKindPRs:
+			w.renderRightPanelLinkedPRsSurface(c, rc)
+		case RPKindDevice:
 			anchorID := blk.ID
 			threadID := ""
 			if ownerChat != nil {
 				anchorID = ownerChat.ID
 				threadID = strings.TrimSpace(ownerChat.SessionID)
 			}
-			a.subsystems.simDevices.RenderPanelSurface(c, simdevices.PanelSurfaceCtx{
-				Theme: t, Palette: p,
-				Tones:    simdevices.ChatTones{Secondary: tones.Secondary, Tertiary: tones.Tertiary},
-				Surfaces: surf, Tx: tx,
-				RPID: blk.ID, SurfaceID: activeSurf.ID,
-				Title: &activeSurf.Title, View: &activeSurf.devView, Menus: &activeSurf.devMenus,
+			w.host.SimDevRenderPanelSurface(c, SimDevPanelSurfaceOpts{
+				Theme: t, Pal: p, Tones: tones, Surf: surf, Tx: tx,
+				RPID: blk.ID, SurfID: activeSurf.ID, Title: &activeSurf.Title,
+				DevView: &activeSurf.DevView, DevMenus: &activeSurf.DevMenus,
 				ThreadID: threadID, AnchorID: anchorID, ServerID: sid,
 			})
-		case rpKindRemoteDesktop:
-			a.renderRightPanelRemoteDesktopSurface(c, rc, activeSurf)
-		case rpKindSideChat:
+		case RPKindRemoteDesktop:
+			w.renderRightPanelRemoteDesktopSurface(c, rc, activeSurf)
+		case RPKindSideChat:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				a.renderRightPanelSideChatSurface(c, rc, subBlk)
+				w.renderRightPanelSideChatSurface(c, rc, subBlk)
 			}
-		case rpKindWire:
+		case RPKindWire:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
 				if ownerChat != nil && ownerChat.SessionID != "" && subBlk.OwnerSessionID != ownerChat.SessionID {
 					subBlk.SessionID = ownerChat.SessionID
 					subBlk.OwnerSessionID = ownerChat.SessionID
 				}
-				a.wireInspector().RenderBlock(c, t, p, m, wireinspector.BlockRef{
-					ID:             subBlk.ID,
-					SessionID:      subBlk.SessionID,
-					OwnerSessionID: subBlk.OwnerSessionID,
-				}, fadeContent, contentPaneW)
+				w.host.WireRenderBlock(c, t, p, m, subBlk, fadeContent, contentPaneW)
 			}
 		}
-		if activeSurf.Kind != rpKindSideChat {
-			a.renderPanelSelectionOverlay(c, bodyHost, panelSelectionOverlayArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, ownerChat: ownerChat, surfaceKey: activeSurf.ID})
+		if activeSurf.Kind != RPKindSideChat {
+			w.host.RenderPanelSelectionOverlay(c, bodyHost, PanelSelectionOverlayOpts{
+				Theme: t, Pal: p, Tones: tones, Tx: tx, Blk: blk, OwnerChat: ownerChat, SurfaceKey: activeSurf.ID,
+			})
 		}
 	})
 }

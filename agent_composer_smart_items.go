@@ -188,7 +188,7 @@ func (a *app) buildAgentComposerSlashItems(args agentComposerTriggerArgs, q stri
 		addBuiltIn(agentSlashRollback, tx.AgentSlashRollbackDesc(), tx.AgentSlashRollbackDesc())
 	}
 	isRootPane := true
-	if isDraftSideChatBlock(blk) {
+	if kit.IsDraftSideChatBlock(blk) {
 		isRootPane = false
 	} else if hasSession {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok && (sess.IsSideChat() || sess.IsSubagent()) {

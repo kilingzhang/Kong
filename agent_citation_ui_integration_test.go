@@ -62,7 +62,7 @@ func TestAgentCitationCardRevealsSource(t *testing.T) {
 	}
 	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
 	tt.Frame()
-	blockID := a.ensureLayout().activeWindow().FocusedBlockID
+	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.panes[blockID]
 	if pv == nil || pv.citations.citationHighlight.MessageID != "a0" {
 		t.Fatalf("citation did not reveal its source: %#v", pv)
@@ -253,7 +253,7 @@ func TestAgentSentCitationCard(t *testing.T) {
 	if before.Bounds.Y >= card.Bounds.Y || card.Bounds.Y+card.Bounds.H > commentText.Bounds.Y || commentText.Bounds.Y >= after.Bounds.Y {
 		t.Fatalf("sent citation reading order: before %v, card %v, comment %v, after %v", before.Bounds, card.Bounds, commentText.Bounds, after.Bounds)
 	}
-	blockID := a.ensureLayout().activeWindow().FocusedBlockID
+	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.panes[blockID]
 	tt.ClickAt(commentText.Bounds.X+3, commentText.Bounds.Y+commentText.Bounds.H/2)
 	tt.Frame()

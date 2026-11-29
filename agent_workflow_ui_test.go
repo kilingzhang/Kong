@@ -248,7 +248,7 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 			tt := testpreview.NewTester(t, a.view, 1440, 820)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 			a.bindActivePaneToSession(root.ID)
-			parentBlockID := a.ensureLayout().activeWindow().FocusedBlockID
+			parentBlockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 			compID := a.companion().OpenSubagentPane(coord.ID, parentBlockID)
 			if compID == "" {
 				t.Fatal("failed to open workflow coordinator pane")
@@ -279,7 +279,7 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 				// Click CodeScanner -> opens level-2 member pane.
 				click(t, tt, "CodeScanner · "+tx.AgentWorkflowStatusCompleted())
 				tt.Frame()
-				compBlk := a.ensureLayout().Blocks[compID]
+				compBlk := a.wsCtrl().EnsureLayout().Blocks[compID]
 				if compBlk == nil || compBlk.SessionID != member1.ID {
 					t.Fatalf("expected companion split to navigate to member %q, got %+v", member1.ID, compBlk)
 				}
@@ -412,7 +412,7 @@ func TestAgentWorkflowThreadDetailsLineageAndSnapshots(t *testing.T) {
 	click(t, tt, "MigrationLint")
 	tt.Frame()
 	var openMember bool
-	for _, blk := range a.ensureLayout().Blocks {
+	for _, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && (blk.SessionID == member.ID || strings.Contains(strings.Join(blk.SideChatTabs, ","), member.ID)) {
 			openMember = true
 		}
@@ -422,7 +422,7 @@ func TestAgentWorkflowThreadDetailsLineageAndSnapshots(t *testing.T) {
 	}
 
 	// Close companion split so Thread Details inline card stays visible, then stop active workflow row.
-	for _, blk := range a.ensureLayout().Blocks {
+	for _, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.Companion {
 			a.companion().CloseSideChatPaneBlock(blk.ID)
 			break

@@ -37,7 +37,7 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 	tt.SetSize(1024, 900)
 	tt.SetDark(false)
 	a.bindActivePaneToSession(sess.ID)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
@@ -687,7 +687,7 @@ func TestAgentPinnedStreamContentSeqDoesNotPulseScrollMoving(t *testing.T) {
 	tt := newTester(t, a)
 	tt.SetSize(960, 640)
 	a.bindActivePaneToSession(sess.ID)
-	pv := a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID)
+	pv := a.agent.ensurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
 	pv.creating.pinnedBottom = true
 	pv.scroll.Y = 1e9
 	tt.Frame()

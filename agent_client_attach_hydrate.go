@@ -267,7 +267,7 @@ func (a *app) hasInFlightRemoteAttachForServer(ownerSID, excludeSessionID string
 }
 
 func (a *app) syncAgentAttachments() {
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	desired := make(map[string]struct{})
 	for _, blk := range wl.Blocks {
 		if blk != nil && blk.SessionID != "" {
@@ -910,7 +910,7 @@ func (a *app) agentRetryTurnError(blockID, sessionID string) {
 	if sess, ok := a.agentFindSession(sessionID); ok && sess.IsProviderNativeSubagent() {
 		return
 	}
-	blk := a.ensureLayout().Blocks[blockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil || blk.SessionID != sessionID {
 		a.agentRetryHydrateSession(sessionID)
 		return

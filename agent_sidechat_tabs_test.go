@@ -31,8 +31,8 @@ func TestThreadDetailsSideChatListSwitchesAndReopensWithDrafts(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	wl := a.ensureLayout()
-	parentBlock := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	parentBlock := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	parentBlock.SessionID = parent.ID
 	a.agent.ensureSessionView(parent.ID).Items = []*agentRenderItem{{Kind: "user", Text: "Start here"}}
 	a.prefs.Interface.ThreadDetailsOpen = true
@@ -43,14 +43,14 @@ func TestThreadDetailsSideChatListSwitchesAndReopensWithDrafts(t *testing.T) {
 
 	activeSideChat := func(t *testing.T) (*UIBlock, *rightPanelSurface, *agentPaneView) {
 		t.Helper()
-		rpBlk := a.findOwnedRightPanelBlock(wl.activeWindow(), parentBlock)
+		rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(wl.ActiveWindow(), parentBlock)
 		if rpBlk == nil {
 			t.Fatal("right panel did not open for the side chat")
 		}
-		rp := a.ensureRightPanelPane(rpBlk.ID)
+		rp := a.wsCtrl().EnsureRightPanelPane(rpBlk.ID)
 		var surf *rightPanelSurface
-		for _, s := range rp.surfaces {
-			if s.ID == rp.activeSurfaceID {
+		for _, s := range rp.Surfaces {
+			if s.ID == rp.ActiveSurfaceID {
 				surf = s
 				break
 			}
@@ -104,9 +104,9 @@ func TestThreadDetailsSideChatListSwitchesAndReopensWithDrafts(t *testing.T) {
 
 	// Closing the right panel keeps the side chat session and its draft for
 	// the next open.
-	a.toggleWorkspaceRightPanel(parentBlock.ID)
+	a.wsCtrl().ToggleWorkspaceRightPanel(parentBlock.ID)
 	tt.Frame()
-	if a.findOwnedRightPanelBlock(wl.activeWindow(), parentBlock) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(wl.ActiveWindow(), parentBlock) != nil {
 		t.Fatal("right panel stayed open after closing")
 	}
 	click(t, tt, first.Title)

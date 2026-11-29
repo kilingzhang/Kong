@@ -207,7 +207,7 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	a.server.Connected = true
 	a.server.Status = kongproto.ServerStatus{Running: true, HostID: "mobile-client-host"}
@@ -240,7 +240,7 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	})
 	tt.Frame()
 
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
@@ -345,7 +345,7 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	a.server.Connected = true
 	a.server.Status = kongproto.ServerStatus{Running: true, HostID: "mobile-client-host"}
@@ -373,7 +373,7 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	}
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{ServerID: "mac-host", Path: wavPath})
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	snap, _ := a.explorer().PreviewSnapshot(blk.ID)
 	if snap.KindName != "audio" {
 		t.Fatalf("remote audio kind = %q, want audio (err=%q)", snap.KindName, snap.ErrText)

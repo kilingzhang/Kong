@@ -23,63 +23,6 @@ import (
 	"kong/locales"
 )
 
-type adaptiveSheetGestureArgs struct {
-	key         string
-	sheet       bool
-	open        *bool
-	onDismiss   func()
-	baseAlpha   float32
-	borderColor ui.Color
-}
-
-type splitTreeLeafOpts struct {
-	targetBlockID string
-	newBlockID    string
-	direction     string
-	newFirst      bool
-	splitID       string
-	firstLeafID   string
-	secondLeafID  string
-	percent       float32
-}
-
-type floatingLayerRenderArgs struct {
-	t   *ui.Theme
-	p   kit.Palette
-	m   kit.UIMetrics
-	wl  *workspaceLayout
-	win *WorkspaceWindow
-	fl  *WindowLayer
-	z   int
-}
-
-type phoneRootNavArgs struct {
-	t       *ui.Theme
-	p       kit.Palette
-	m       kit.UIMetrics
-	vp      kit.ViewportProfile
-	windowW float32
-	h       float32
-}
-
-type adaptiveDialogPanelOpts struct {
-	sheet         bool
-	borderColor   ui.Color
-	desktopRadius float32
-	topPad        float32
-	horizPad      float32
-	bottomPad     float32
-}
-
-type rightPanelBlockOpts struct {
-	t                  *ui.Theme
-	p                  kit.Palette
-	m                  kit.UIMetrics
-	fadeContent        bool
-	contentPaneW       float32
-	reserveTitleBarRgt bool
-}
-
 type scheduledPromptCardArgs struct {
 	tones       agentTones
 	p           kit.Palette
@@ -90,25 +33,6 @@ type scheduledPromptCardArgs struct {
 	projectRoot string
 	item        *agentRenderItem
 	paneW       float32
-}
-
-type desktopWorkspaceArgs struct {
-	t       *ui.Theme
-	p       kit.Palette
-	m       kit.UIMetrics
-	windowW float32
-	h       float32
-}
-
-type agentHeaderContextMenuArgs struct {
-	p               kit.Palette
-	tx              locales.Messages
-	wl              *workspaceLayout
-	win             *WorkspaceWindow
-	layer           *WindowLayer
-	blk             *UIBlock
-	isTiled         bool
-	isSingleInLayer bool
 }
 
 func (a *app) threadDetails() *threaddetails.Controller {
@@ -126,7 +50,7 @@ func tdBlockRef(blk *UIBlock) threaddetails.BlockRef {
 		ID:         blk.ID,
 		ProjectID:  blk.ProjectID,
 		SessionID:  blk.SessionID,
-		LastBounds: blk.lastBounds,
+		LastBounds: blk.LastBounds,
 	}
 }
 
@@ -134,11 +58,11 @@ func (a *app) fillTDHeaderActionsArgs(
 	wl *workspaceLayout, win *WorkspaceWindow, blk *UIBlock, args threaddetails.HeaderActionsArgs,
 ) threaddetails.HeaderActionsArgs {
 	args.Block = tdBlockRef(blk)
-	args.TermOpen = a.findOwnedTerminalBlock(win, blk) != nil
-	args.RightPanelOpen = a.findOwnedRightPanelBlock(win, blk) != nil && (win == nil || win.ZoomedBlockID != blk.ID)
-	args.HiddenRightPanelTabs = a.hiddenRightPanelTabCount(win, blk)
+	args.TermOpen = a.wsCtrl().FindOwnedTerminalBlock(win, blk) != nil
+	args.RightPanelOpen = a.wsCtrl().FindOwnedRightPanelBlock(win, blk) != nil && (win == nil || win.ZoomedBlockID != blk.ID)
+	args.HiddenRightPanelTabs = a.wsCtrl().HiddenRightPanelTabCount(win, blk)
 	args.OnClosePane = func() {
-		wl.closeBlock(blk.ID)
+		wl.CloseBlock(blk.ID)
 		a.syncAgentAttachments()
 		a.recordWorkspaceNav()
 	}
@@ -154,8 +78,8 @@ func (h *threadDetailsHost) PaneState(blockID string, create bool) threaddetails
 	return h.a.agent.panes[blockID].tdState()
 }
 func (h *threadDetailsHost) BlockEffectiveServerAndRoot(blockID string) (string, string, agentproto.Project, bool) {
-	blk := h.a.ensureLayout().Blocks[blockID]
-	return h.a.agentBlockEffectiveServerAndRoot(blk)
+	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
+	return h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(blk)
 }
 func (h *threadDetailsHost) FindProject(id string) (agentproto.Project, bool) {
 	return h.a.agentFindProject(id)
@@ -190,11 +114,11 @@ func (h *threadDetailsHost) SideChatDisabledReason(tx locales.Messages, blockID 
 	return h.a.companion().SideChatDisabledReason(tx, blockID)
 }
 func (h *threadDetailsHost) CanShowThreadDetails(blockID string) bool {
-	blk := h.a.ensureLayout().Blocks[blockID]
-	if h.a == nil || blk == nil || blk.Kind != blockKindAgentChat || h.a.isCompanionBlock(blk) {
+	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
+	if h.a == nil || blk == nil || blk.Kind != blockKindAgentChat || h.a.wsCtrl().IsCompanionBlock(blk) {
 		return false
 	}
-	_, _, proj, hasProj := h.a.agentBlockEffectiveServerAndRoot(blk)
+	_, _, proj, hasProj := h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(blk)
 	return !(hasProj && proj.IsCreation())
 }
 func (h *threadDetailsHost) CanOpenInLocalHostShell(sid string) bool {
@@ -259,19 +183,19 @@ func (h *threadDetailsHost) SetPreferredProjectScriptID(pid, scID string) {
 	h.a.gwMgr().SetPreferredProjectScriptID(pid, scID)
 }
 func (h *threadDetailsHost) IsCompactOrPhoneWorkspace() bool {
-	return h.a.compactNavA.compactWorkspace || h.a.compactNavA.phoneWorkspace
+	return h.a.wsCtrl().NavA.CompactWorkspace || h.a.wsCtrl().NavA.PhoneWorkspace
 }
-func (h *threadDetailsHost) IsDesktopPlatform() bool       { return h.a.isDesktopPlatform() }
-func (h *threadDetailsHost) UseTouchUI(c *ui.Context) bool { return h.a.useTouchUI(c) }
+func (h *threadDetailsHost) IsDesktopPlatform() bool       { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *threadDetailsHost) UseTouchUI(c *ui.Context) bool { return h.a.wsCtrl().UseTouchUI(c) }
 func (h *threadDetailsHost) TouchControlSize(c *ui.Context, b float32) float32 {
-	return h.a.touchControlSize(c, b)
+	return h.a.wsCtrl().TouchControlSize(c, b)
 }
-func (h *threadDetailsHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
-func (h *threadDetailsHost) TouchHapticLight(c *ui.Context)     { h.a.touchHapticLight(c) }
+func (h *threadDetailsHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
+func (h *threadDetailsHost) TouchHapticLight(c *ui.Context)     { h.a.wsCtrl().TouchHapticLight(c) }
 func (h *threadDetailsHost) MotionDisabled(c *ui.Context) bool  { return h.a.agentMotionDisabled(c) }
 func (h *threadDetailsHost) MonoFontFamily() string             { return h.a.monoFontFamily() }
 func (h *threadDetailsHost) EstimatedCanvasWidth(c *ui.Context) float32 {
-	return h.a.estimatedCanvasWidth(c)
+	return h.a.wsCtrl().EstimatedCanvasWidth(c)
 }
 func (h *threadDetailsHost) ViewportKeyboardState() (bool, float32, float32, float32) {
 	return h.a.viewport.KeyboardOpen, h.a.viewport.UsableH, h.a.viewport.IMEHeight, h.a.viewport.SafeBottom
@@ -322,7 +246,7 @@ func (h *threadDetailsHost) SetProjectScripts(pid string, scripts []agentproto.P
 	h.a.agentSetProjectScripts(pid, scripts, onDone)
 }
 func (h *threadDetailsHost) RunProjectScriptInTerminal(blockID string, script agentproto.ProjectScript) {
-	h.a.runProjectScriptInWorkspaceTerminal(blockID, script)
+	h.a.wsCtrl().RunProjectScriptInWorkspaceTerminal(blockID, script)
 }
 func (h *threadDetailsHost) SelectProjectForPane(blockID, pid string) {
 	h.a.agentSelectProjectForPane(blockID, pid)
@@ -336,16 +260,16 @@ func (h *threadDetailsHost) RebindSessionToWorktree(blockID, sid, sessionID, wtP
 }
 func (h *threadDetailsHost) ForceRefreshSession(sid string) { h.a.agentForceRefreshSession(sid) }
 func (h *threadDetailsHost) ToggleTerminalSplit(blockID string) {
-	h.a.toggleWorkspaceTerminalSplit(blockID)
+	h.a.wsCtrl().ToggleWorkspaceTerminalSplit(blockID)
 }
 func (h *threadDetailsHost) ToggleRightPanel(blockID string) {
-	h.a.toggleWorkspaceRightPanel(blockID)
+	h.a.wsCtrl().ToggleWorkspaceRightPanel(blockID)
 }
 func (h *threadDetailsHost) OpenRightPanelSurface(blockID, kind, target string) {
-	h.a.openRightPanelSurface(blockID, kind, target)
+	h.a.wsCtrl().OpenRightPanelSurface(blockID, kind, target)
 }
 func (h *threadDetailsHost) SwitchBlockSession(blockID, sessionID string) {
-	h.a.switchBlockSession(h.a.ensureLayout().Blocks[blockID], sessionID)
+	h.a.switchBlockSession(h.a.wsCtrl().EnsureLayout().Blocks[blockID], sessionID)
 }
 func (h *threadDetailsHost) OpenSubagentPane(subID, parentBlockID string) {
 	h.a.companion().OpenSubagentPane(subID, parentBlockID)
@@ -463,27 +387,27 @@ func (h *threadDetailsHost) RenderProjectMonogram(c *ui.Context, dark bool, p ki
 	kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: dark, P: p, Name: name, Size: 17, Radius: 4, FontSize: 9.5})
 }
 func (h *threadDetailsHost) AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []threaddetails.MenuActionItem) {
-	mapped := make([]phoneActionSheetItem, len(items))
+	mapped := make([]kit.ActionSheetItem, len(items))
 	for i, it := range items {
-		mapped[i] = phoneActionSheetItem{
-			label: it.Label, icon: it.Icon, disabled: it.Disabled, checked: it.Checked, separator: it.Separator, run: it.Run,
+		mapped[i] = kit.ActionSheetItem{
+			Label: it.Label, Icon: it.Icon, Disabled: it.Disabled, Checked: it.Checked, Separator: it.Separator, Run: it.Run,
 		}
 	}
-	h.a.attachAdaptiveContextMenu(c, p, el, key, title, mapped)
+	h.a.wsCtrl().AttachAdaptiveContextMenu(c, p, el, key, title, mapped)
 }
 func (h *threadDetailsHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32) {
-	return h.a.configureAdaptiveDialog(c, backdrop, panel, maxDesktopW)
+	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxDesktopW)
 }
 func (h *threadDetailsHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts threaddetails.AdaptiveDialogPanelOpts) {
-	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
-		sheet: opts.Sheet, borderColor: opts.BorderColor, desktopRadius: opts.DesktopRadius,
-		topPad: opts.TopPad, horizPad: opts.HorizPad, bottomPad: opts.BottomPad,
+	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
+		Sheet: opts.Sheet, BorderColor: opts.BorderColor, DesktopRadius: opts.DesktopRadius,
+		TopPad: opts.TopPad, HorizPad: opts.HorizPad, BottomPad: opts.BottomPad,
 	})
 }
 func (h *threadDetailsHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, args threaddetails.AdaptiveSheetGestureArgs) bool {
-	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
-		key: args.Key, sheet: args.Sheet, open: args.Open, onDismiss: args.OnDismiss,
-		baseAlpha: args.BaseAlpha, borderColor: args.BorderColor,
+	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
+		Key: args.Key, Sheet: args.Sheet, Open: args.Open, OnDismiss: args.OnDismiss,
+		BaseAlpha: args.BaseAlpha, BorderColor: args.BorderColor,
 	})
 }
 
@@ -672,7 +596,7 @@ func (s *toolCardSession) IsMergedGoalCompleted(blockID, itemID string) bool {
 		return false
 	}
 	var sess agentproto.Session
-	if blk := s.a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+	if blk := s.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 		sess, _ = s.a.agentFindSession(blk.SessionID)
 	}
 	mergedItem, _ := agentMergedGoalCompletedEvent(s.sv, s.a.effectiveSessionGoal(s.sv, sess))
@@ -682,7 +606,7 @@ func (s *toolCardSession) IsMergedGoalCompleted(blockID, itemID string) bool {
 type toolCardsHost struct{ a *app }
 
 func (h *toolCardsHost) BlockSessionID(blockID string) string {
-	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		return blk.SessionID
 	}
 	return ""
@@ -727,7 +651,7 @@ func (h *toolCardsHost) ScrollGlideAnim() ui.Animation           { return h.a.ag
 func (h *toolCardsHost) AgentProgress(el ui.Element, key string, active bool, c *ui.Context) float32 {
 	return h.a.agentProgress(el, key, active, c)
 }
-func (h *toolCardsHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
+func (h *toolCardsHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
 func (h *toolCardsHost) TrackDisclosureAnchor(blockID, anchorKey string, el ui.Element) {
 	trackAgentDisclosureAnchor(h.a.agent.panes[blockID], anchorKey, el)
 }
@@ -804,7 +728,7 @@ func (h *toolCardsHost) ParseGoalCompletedDetail(raw string) (summary, evidence 
 	return parseGoalCompletedDetail(raw)
 }
 func (h *toolCardsHost) OpenSwarmBoardAtSeq(blockID string, seq int64) {
-	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 		h.a.ensureSwarmBoardSplitOpen(blockID, blk.SessionID)
 		h.a.swarmBoardJumpToSeq(blk.SessionID, seq)
 	}

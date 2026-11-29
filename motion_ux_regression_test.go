@@ -132,8 +132,8 @@ func TestDraftSlashCommandsFilterSessionOnlyAndDeduplicateOrc(t *testing.T) {
 func TestGitChangesErrorCardDoesNotFireRefreshDuringRender(t *testing.T) {
 	a := newApp()
 	a.agent.index.Projects = []agentproto.Project{{ID: "proj-1", Name: "Repo", RootPath: "/tmp/repo"}}
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	blk := wl.Blocks[win.FocusedBlockID]
 	blk.Kind = blockKindGitChanges
 	blk.ProjectID = "proj-1"

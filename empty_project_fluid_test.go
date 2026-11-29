@@ -235,7 +235,7 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 			if !ok {
 				t.Fatal("missing Content Pane")
 			}
-			blkID := a.ensureLayout().activeWindow().FocusedBlockID
+			blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 			pv := a.agent.ensurePaneView(blkID)
 			startFlow := pv.emptyFluid.FlowTime
 
@@ -282,7 +282,7 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		if !ok {
 			t.Fatal("missing Content Pane")
 		}
-		blkID := a.ensureLayout().activeWindow().FocusedBlockID
+		blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 		pv := a.agent.ensurePaneView(blkID)
 
 		skyX := pane.X + pane.W*0.30
@@ -334,16 +334,16 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		tt.SetVibrancy(false)
 		tt.Frame()
 
-		wl := a.ensureLayout()
-		anchorID := wl.activeWindow().FocusedBlockID
-		if id := wl.splitBlockWithPercent(anchorID, "horizontal", blockKindAgentChat, 50); id == "" {
+		wl := a.wsCtrl().EnsureLayout()
+		anchorID := wl.ActiveWindow().FocusedBlockID
+		if id := wl.SplitBlockWithPercent(anchorID, "horizontal", blockKindAgentChat, 50); id == "" {
 			t.Fatal("failed to split the empty chat pane")
 		}
 		tt.Frame()
 
-		win := a.layout.activeWindow()
+		win := a.layout.ActiveWindow()
 		var ids []string
-		collectLeafBlockIDs(win.Layers[0].Layout, &ids)
+		kit.CollectLeafBlockIDs(win.Layers[0].Layout, &ids)
 		if len(ids) != 2 {
 			t.Fatalf("expected 2 split blocks, got %d", len(ids))
 		}
@@ -389,7 +389,7 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		tt.Advance(120 * time.Millisecond)
 		tt.Frame()
 
-		blkID := a.ensureLayout().activeWindow().FocusedBlockID
+		blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 		pv := a.agent.ensurePaneView(blkID)
 		ftRunning := pv.emptyFluid.FlowTime
 		if ftRunning <= 4.2 {
@@ -426,7 +426,7 @@ func TestEmptyProjectFluidOffAndReduceMotion(t *testing.T) {
 	if !ok {
 		t.Fatal("missing Content Pane")
 	}
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	off0 := tt.Image()
@@ -492,7 +492,7 @@ func TestEmptyProjectFluidTransitionsToNewSessionCosmos(t *testing.T) {
 		t.Fatalf("expected initial empty-project state before adding project")
 	}
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.agentAddProject("Cosmos-Repo", h.repoDir, blkID)
 	tt.Frame()
 

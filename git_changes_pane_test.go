@@ -53,7 +53,7 @@ func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitpa
 	})
 	a.agent.sidebarSearch.SelectedProjectID = proj.ID
 
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	blk := &UIBlock{
 		ID:                "blk-git-changes-test",
 		Kind:              blockKindGitChanges,

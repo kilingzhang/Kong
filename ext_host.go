@@ -40,9 +40,9 @@ func (h *extHost) PostUIUpdate(fn func()) {
 func (h *extHost) RunServerMain(fn func()) { h.a.gwMgr().RunServerMain(fn) }
 func (h *extHost) InvalidateAllWindows()   { h.a.invalidateAllWindows() }
 func (h *extHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
-func (h *extHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
+func (h *extHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *extHost) UseTouchUI(c *ui.Context) bool {
-	return h.a.useTouchUI(c)
+	return h.a.wsCtrl().UseTouchUI(c)
 }
 func (h *extHost) MotionDisabled(c *ui.Context) bool {
 	return h.a.agentMotionDisabled(c)
@@ -61,8 +61,8 @@ func (h *extHost) ThemePalette(dark bool, cs kit.Palette) kit.Palette {
 func (h *extHost) SidebarChromeIconTone(t *ui.Theme, p kit.Palette, active bool) ui.Color {
 	return kit.SidebarChromeIconTone(h.a.material, t, p, active)
 }
-func (h *extHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
-func (h *extHost) DismissCompactSidebar()             { h.a.compactNavA.compactSidebarOpen = false }
+func (h *extHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
+func (h *extHost) DismissCompactSidebar()             { h.a.wsCtrl().NavA.CompactSidebarOpen = false }
 func (h *extHost) QueueErrorToast(title, body string) {
 	h.a.shell().QueueToast("error", title, body)
 }
@@ -74,51 +74,51 @@ func (h *extHost) SyncWindowFullScreenSpace(w *mygo.Window) {
 	h.a.syncWindowFullScreenSpace(w)
 }
 func (h *extHost) BlockInfo(blockID string) (exists bool, sessionID, workspaceServerID string) {
-	blk := h.a.ensureLayout().Blocks[blockID]
+	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil {
 		return false, "", ""
 	}
 	return true, blk.SessionID, h.a.blockWorkspaceServerID(blk)
 }
 func (h *extHost) BlockEffectiveProjectRoot(blockID string) string {
-	blk := h.a.ensureLayout().Blocks[blockID]
+	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil {
 		return ""
 	}
-	_, root, _, _ := h.a.agentBlockEffectiveServerAndRoot(blk)
+	_, root, _, _ := h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(blk)
 	return root
 }
 func (h *extHost) BlockVisibleForInlineArtideck(blockID string) bool {
-	if h.a.usesPhoneSessionRoot() && h.a.compactNavA.phoneOnSessionList {
+	if h.a.wsCtrl().UsesPhoneSessionRoot() && h.a.wsCtrl().NavA.PhoneOnSessionList {
 		return false
 	}
-	win := h.a.ensureLayout().activeWindow()
+	win := h.a.wsCtrl().EnsureLayout().ActiveWindow()
 	if win == nil {
 		return false
 	}
 	for _, layer := range win.Layers {
-		if layer.Minimized || !splitNodeContainsBlock(layer.Layout, blockID) {
+		if layer.Minimized || !kit.SplitNodeContainsBlock(layer.Layout, blockID) {
 			continue
 		}
-		if win.ZoomedBlockID != "" && splitNodeContainsBlock(layer.Layout, win.ZoomedBlockID) {
+		if win.ZoomedBlockID != "" && kit.SplitNodeContainsBlock(layer.Layout, win.ZoomedBlockID) {
 			return win.ZoomedBlockID == blockID
 		}
-		return !h.a.compactNavA.phoneWorkspace || layer.Kind != layerKindTiled || win.FocusedBlockID == blockID ||
-			!splitNodeContainsBlock(layer.Layout, win.FocusedBlockID)
+		return !h.a.wsCtrl().NavA.PhoneWorkspace || layer.Kind != layerKindTiled || win.FocusedBlockID == blockID ||
+			!kit.SplitNodeContainsBlock(layer.Layout, win.FocusedBlockID)
 	}
 	return false
 }
 func (h *extHost) RightPanelOwningSubBlock(blockID string) (string, bool) {
-	parent := h.a.rightPanelOwningSubBlock(blockID)
+	parent := h.a.wsCtrl().RightPanelOwningSubBlock(blockID)
 	if parent == "" {
 		return "", false
 	}
-	rp := h.a.paneMaps.rightPanels[parent]
+	rp := h.a.wsCtrl().RightPanels[parent]
 	if rp == nil {
 		return parent, false
 	}
-	for _, surf := range rp.surfaces {
-		if surf.ID == rp.activeSurfaceID && surf.SubBlockID == blockID {
+	for _, surf := range rp.Surfaces {
+		if surf.ID == rp.ActiveSurfaceID && surf.SubBlockID == blockID {
 			return parent, true
 		}
 	}
@@ -166,64 +166,70 @@ func (h *extHost) SessionArtideckReviewCard(sessionID, kind, slug string) *agent
 
 func (h *extHost) RightPanelPages() []*extensionsui.PageSurface {
 	var pages []*extensionsui.PageSurface
-	for _, rp := range h.a.paneMaps.rightPanels {
+	for _, rp := range h.a.wsCtrl().RightPanels {
 		if rp == nil {
 			continue
 		}
-		for _, s := range rp.surfaces {
-			if s != nil && s.Page != nil {
-				pages = append(pages, s.Page)
+		for _, s := range rp.Surfaces {
+			if s != nil {
+				if page, _ := s.Page.(*extensionsui.PageSurface); page != nil {
+					pages = append(pages, page)
+				}
 			}
 		}
 	}
 	return pages
 }
 func (h *extHost) OpenRightPanelBrowserPage(anchorBlockID string, page *extensionsui.PageSurface) string {
-	return h.a.openRightPanelBrowserSurface(anchorBlockID, page)
+	return h.a.wsCtrl().OpenRightPanelBrowserSurface(anchorBlockID, page)
 }
 func (h *extHost) OpenRightPanelSurfaceWithPreview(anchorBlockID, url string, preview *extensionsui.ArtifactPreview) string {
-	return h.a.openRightPanelSurfaceWithPreview(anchorBlockID, rpKindBrowser, url, preview)
+	return h.a.wsCtrl().OpenRightPanelSurfaceWithPreview(anchorBlockID, rpKindBrowser, url, preview)
 }
 func (h *extHost) CloseRightPanelPage(rightPanelID string, page *extensionsui.PageSurface) {
-	rp := h.a.paneMaps.rightPanels[rightPanelID]
+	rp := h.a.wsCtrl().RightPanels[rightPanelID]
 	if rp == nil || page == nil {
 		return
 	}
-	for _, s := range rp.surfaces {
-		if s != nil && s.Page == page {
-			h.a.closeRightPanelSurface(rightPanelID, rp, s.ID)
-			return
+	for _, s := range rp.Surfaces {
+		if s != nil {
+			if sp, _ := s.Page.(*extensionsui.PageSurface); sp == page {
+				h.a.wsCtrl().CloseRightPanelSurface(rightPanelID, rp, s.ID)
+				return
+			}
 		}
 	}
 }
 func (h *extHost) CloseExtensionRightPanelTabs(pluginID string) {
-	if h.a == nil || h.a.layout == nil || len(h.a.paneMaps.rightPanels) == 0 {
+	if h.a == nil || h.a.layout == nil || len(h.a.wsCtrl().RightPanels) == 0 {
 		return
 	}
-	for rpID, rp := range h.a.paneMaps.rightPanels {
+	for rpID, rp := range h.a.wsCtrl().RightPanels {
 		if rp == nil {
 			continue
 		}
 		var closing []string
-		for _, s := range rp.surfaces {
-			if s.Kind == rpKindBrowser && s.RelPath == "ext:"+pluginID &&
-				(s.Page == nil || s.Page.ExtensionPreview == nil || s.Page.ExtensionPreview.ServerID == localServerID) {
-				closing = append(closing, s.ID)
+		for _, s := range rp.Surfaces {
+			if s.Kind == rpKindBrowser && s.RelPath == "ext:"+pluginID {
+				page, _ := s.Page.(*extensionsui.PageSurface)
+				if page == nil || page.ExtensionPreview == nil || page.ExtensionPreview.ServerID == localServerID {
+					closing = append(closing, s.ID)
+				}
 			}
 		}
 		for _, sid := range closing {
-			h.a.closeRightPanelSurface(rpID, rp, sid)
+			h.a.wsCtrl().CloseRightPanelSurface(rpID, rp, sid)
 		}
 	}
 }
 func (h *extHost) NavigateBrowserPage(page *extensionsui.PageSurface, rawURL string) {
-	h.a.navigateRightPanelBrowser(page, rawURL)
+	h.a.subsystems.extUI.NavigateRightPanelBrowser(page, rawURL)
 }
 func (h *extHost) ReloadBrowserPage(page *extensionsui.PageSurface) {
-	h.a.reloadRightPanelBrowser(page)
+	h.a.subsystems.extUI.ReloadRightPanelBrowser(page)
 }
 func (h *extHost) DestroyPageResources(page *extensionsui.PageSurface) {
-	h.a.destroyRightPanelPageResources(page)
+	h.a.subsystems.extUI.DestroyRightPanelPageResources(page)
 }
 
 func (h *extHost) HasControlBackendFor(serverID string) bool {
@@ -239,6 +245,17 @@ func (h *extHost) CallGatewayLocal(ctx context.Context, method string, params, o
 		return 0, fmt.Errorf("gateway offline")
 	}
 	return gw.CallNode(ctx, "", method, params, out)
+}
+func (h *extHost) MainWindow() *mygo.Window   { return h.a.win }
+func (h *extHost) HasActiveKongdClient() bool { return h.a.activeKongdClient() != nil }
+func (h *extHost) TargetNodeID(serverID string) string {
+	return h.a.gwMgr().TargetNodeID(serverID)
+}
+func (h *extHost) EnsureLoopbackPortURL(nodeID string, port int, subpath string) (string, error) {
+	return h.a.nodeBridge.EnsureLoopbackPortURL(h.a.activeKongdClient, nodeID, port, subpath)
+}
+func (h *extHost) CloseLoopbackPort(nodeID string, port int) {
+	h.a.nodeBridge.CloseLoopbackPort(nodeID, port)
 }
 func (h *extHost) EnsureExtURL(serverID string, req kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput) (string, error) {
 	return h.a.nodeBridge.EnsureExtURL(h.a.activeKongdClient, h.a.gwMgr().TargetNodeID(serverID), req, ticket)
@@ -293,18 +310,6 @@ func (h *extHost) ApplyRemoteExtensionCatalog(serverID string, extensions []kong
 			st.ExtCatalogState.ExtCatalog = catalog
 		}
 		st.ExtCatalogState.ExtLoaded = true
-	}
-}
-
-func syncRightPanelSurfacePageTitle(s *rightPanelSurface, page *extensionsui.PageSurface) {
-	if s == nil || page == nil {
-		return
-	}
-	if strings.TrimSpace(page.Title) != "" {
-		s.Title = page.Title
-	}
-	if strings.TrimSpace(page.RelPath) != "" {
-		s.RelPath = page.RelPath
 	}
 }
 
@@ -378,7 +383,7 @@ func (a *app) selectionTranslationTargetNode(blk *UIBlock, pv *agentPaneView, se
 	if blk == nil && pv != nil {
 		for blockID, pane := range a.agent.panes {
 			if pane == pv {
-				blk = a.ensureLayout().Blocks[blockID]
+				blk = a.wsCtrl().EnsureLayout().Blocks[blockID]
 				break
 			}
 		}
@@ -395,7 +400,7 @@ func (a *app) selectionTranslationTargetNode(blk *UIBlock, pv *agentPaneView, se
 		if cur.OwnerChatBlockID == "" {
 			break
 		}
-		cur = a.ensureLayout().Blocks[cur.OwnerChatBlockID]
+		cur = a.wsCtrl().EnsureLayout().Blocks[cur.OwnerChatBlockID]
 	}
 	return ""
 }
@@ -439,7 +444,7 @@ func builtInTranslateSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ 
 				targetBlk = sel.OwnerChat
 			}
 			if targetBlk == nil && sel.BlockID != "" {
-				targetBlk = a.ensureLayout().Blocks[sel.BlockID]
+				targetBlk = a.wsCtrl().EnsureLayout().Blocks[sel.BlockID]
 			}
 			targetNodeID := a.selectionTranslationTargetNode(targetBlk, nil, sel.SessionID)
 			if st := a.ensurePanelSelection(sel.BlockID); st != nil {
@@ -530,7 +535,7 @@ func (h *translationHost) InvalidateAllWindows()             { h.a.invalidateAll
 func (h *translationHost) InvalidateSettingsViews()          { h.a.invalidateSettingsViews() }
 func (h *translationHost) Tx(c *ui.Context) locales.Messages { return h.a.tx(c) }
 func (h *translationHost) Messages() locales.Messages        { return h.a.msg() }
-func (h *translationHost) IsDesktopPlatform() bool           { return h.a.isDesktopPlatform() }
+func (h *translationHost) IsDesktopPlatform() bool           { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *translationHost) CompactDockedComposer() bool {
 	return h.a.viewport.DockedComposer && h.a.viewport.IsCompact()
 }
@@ -542,20 +547,20 @@ func (h *translationHost) MotionDisabled(c *ui.Context) bool { return h.a.agentM
 func (h *translationHost) ContentFontSize() float32          { return h.a.contentFontSize() }
 func (h *translationHost) ProseLineHeight() float32          { return h.a.proseLineHeight() }
 func (h *translationHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	return h.a.configureAdaptiveDialog(c, backdrop, panel, maxW)
+	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
 }
 func (h *translationHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, sheet bool, borderColor ui.Color) {
-	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
-		sheet: sheet, borderColor: borderColor, desktopRadius: 12,
-		topPad: 12, horizPad: 12, bottomPad: 12,
+	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
+		Sheet: sheet, BorderColor: borderColor, DesktopRadius: 12,
+		TopPad: 12, HorizPad: 12, BottomPad: 12,
 	})
 }
 func (h *translationHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, key string, sheet bool, onDismiss func(), borderColor ui.Color) bool {
-	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
-		key: key, sheet: sheet, onDismiss: onDismiss, baseAlpha: 0.36, borderColor: borderColor,
+	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
+		Key: key, Sheet: sheet, OnDismiss: onDismiss, BaseAlpha: 0.36, BorderColor: borderColor,
 	})
 }
-func (h *translationHost) TouchHapticLight(c *ui.Context) { h.a.touchHapticLight(c) }
+func (h *translationHost) TouchHapticLight(c *ui.Context) { h.a.wsCtrl().TouchHapticLight(c) }
 func (h *translationHost) IsSubagentOrSwarmSession(sessionID string) bool {
 	sess, ok := h.a.agentFindSession(sessionID)
 	return ok && (sess.IsProviderNativeSubagent() || sess.IsSwarmChild())

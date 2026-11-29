@@ -66,7 +66,7 @@ func (a *app) agentSessionVisible(sessionID string) bool {
 	if sessionID == "" {
 		return false
 	}
-	for _, blk := range a.ensureLayout().Blocks {
+	for _, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.SessionID == sessionID {
 			return true
 		}
@@ -87,7 +87,7 @@ func (a *app) agentFindSessionAny(sessionID string) (agentproto.Session, bool) {
 }
 
 func (a *app) agentBlockProjectRoot(blockID, sessionID string) string {
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	if wl != nil && blockID != "" {
 		if blk := wl.Blocks[blockID]; blk != nil {
 			if proj, ok := a.agentPaneProject(blk); ok && proj.RootPath != "" {
@@ -394,9 +394,9 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 	}
 	applyDeleted := func(snap *agentproto.IndexSnapshot) {
 		var deletedBlocks []string
-		if wl := a.ensureLayout(); wl != nil {
+		if wl := a.wsCtrl().EnsureLayout(); wl != nil {
 			for id, blk := range wl.Blocks {
-				if blk != nil && len(blk.SideChatTabs) == 0 && a.rightPanelOwningSubBlock(id) == "" && deletedIDs[blk.SessionID] {
+				if blk != nil && len(blk.SideChatTabs) == 0 && a.wsCtrl().RightPanelOwningSubBlock(id) == "" && deletedIDs[blk.SessionID] {
 					deletedBlocks = append(deletedBlocks, id)
 				}
 			}
@@ -423,7 +423,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 		a.gwMgr().RecordMutationAgentIndex(sid, snap)
 		a.pruneStaleBlockSessions()
 		for _, blockID := range deletedBlocks {
-			a.ensureLayout().closeBlock(blockID)
+			a.wsCtrl().EnsureLayout().CloseBlock(blockID)
 		}
 		a.syncAgentAttachments()
 		a.invalidateAllWindows()

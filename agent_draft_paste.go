@@ -581,7 +581,7 @@ func (a *app) agentAttachDataURI(blockID, raw string) bool {
 		return false
 	}
 	ownerKey := kit.SanitizeOwnerKey(blockID)
-	if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 		ownerKey = kit.SanitizeOwnerKey(blk.SessionID)
 	}
 	savedPath, err := a.agentSavePastedBytes(ownerKey, "pasted", ext, data)

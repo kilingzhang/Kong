@@ -80,7 +80,7 @@ func seedLongScrollSession(t *testing.T, a *app, sessID, repoDir string, turns i
 		sv.IndexRenderItem(it)
 	}
 	sv.ContentSeq++
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	return sv, pv
 }
@@ -319,7 +319,7 @@ func TestScrollFeelCodeBlockAxisAndHistoryDisambiguation(t *testing.T) {
 	if pv.scroll.Y >= startY-30 {
 		t.Fatalf("expected diagonal vertical swipe over code block to scroll timeline up: startY=%v endY=%v", startY, pv.scroll.Y)
 	}
-	if cur := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID].SessionID; cur != sess2.ID {
+	if cur := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID].SessionID; cur != sess2.ID {
 		t.Fatalf("expected diagonal swipe not to navigate session away from %s, got %s", sess2.ID, cur)
 	}
 
@@ -337,7 +337,7 @@ func TestScrollFeelCodeBlockAxisAndHistoryDisambiguation(t *testing.T) {
 	tt.ScrollPhase(cx, cy, 55, 0, ui.ScrollPhaseChanged, ui.ScrollPhaseNone)
 	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
 	tt.Frame()
-	if cur := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID].SessionID; cur != sess2.ID {
+	if cur := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID].SessionID; cur != sess2.ID {
 		t.Fatalf("horizontal swipe over scrollable code block navigated away from %s to %s instead of scrolling code block", sess2.ID, cur)
 	}
 	if a.agent.paletteNav.swipeDir != 0 {
@@ -432,7 +432,7 @@ func TestScrollFeelTraditionalDirectionGesturesAndTerminalMultiplier(t *testing.
 	tt.ScrollPhaseDirection(700, 360, 50, 0, ui.ScrollPhaseChanged, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
 	tt.ScrollPhaseDirection(700, 360, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
 	tt.Frame()
-	if cur := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID].SessionID; cur != sess1.ID {
+	if cur := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID].SessionID; cur != sess1.ID {
 		t.Fatalf("traditional physical swipe RIGHT should navigate back to %s, got %s", sess1.ID, cur)
 	}
 	tt.ScrollPhaseDirection(700, 360, 0, 0, ui.ScrollPhaseBegan, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
@@ -440,25 +440,25 @@ func TestScrollFeelTraditionalDirectionGesturesAndTerminalMultiplier(t *testing.
 	tt.ScrollPhaseDirection(700, 360, -50, 0, ui.ScrollPhaseChanged, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
 	tt.ScrollPhaseDirection(700, 360, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
 	tt.Frame()
-	if cur := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID].SessionID; cur != sess2.ID {
+	if cur := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID].SessionID; cur != sess2.ID {
 		t.Fatalf("traditional physical swipe LEFT should navigate forward to %s, got %s", sess2.ID, cur)
 	}
 
 	// Compact drawer under Traditional Scrolling: physical swipe RIGHT opens, physical swipe LEFT closes.
-	a.compactNavA.compactWorkspace = true
-	a.compactNavA.compactSidebarOpen = false
+	a.wsCtrl().NavA.CompactWorkspace = true
+	a.wsCtrl().NavA.CompactSidebarOpen = false
 	a.winLifecycle.gestureX = 0
-	if !a.handleCompactSidebarTrackpadSwipe(ui.InputEvent{
+	if !a.wsCtrl().HandleCompactSidebarTrackpadSwipe(ui.InputEvent{
 		Kind: ui.InputScroll, Precise: true, X: 20, DX: 80,
 		ScrollDirection: ui.ScrollDirectionTraditional, Time: now.Add(2 * time.Second),
-	}) || !a.compactNavA.compactSidebarOpen {
-		t.Fatalf("traditional physical swipe RIGHT should open compact sidebar (open=%v)", a.compactNavA.compactSidebarOpen)
+	}) || !a.wsCtrl().NavA.CompactSidebarOpen {
+		t.Fatalf("traditional physical swipe RIGHT should open compact sidebar (open=%v)", a.wsCtrl().NavA.CompactSidebarOpen)
 	}
-	if !a.handleCompactSidebarTrackpadCloseWithContext(nil, ui.InputEvent{
+	if !a.wsCtrl().HandleCompactSidebarTrackpadCloseWithContext(nil, ui.InputEvent{
 		Kind: ui.InputScroll, Precise: true, X: 120, DX: -80,
 		ScrollDirection: ui.ScrollDirectionTraditional, Time: now.Add(2500 * time.Millisecond),
-	}) || a.compactNavA.compactSidebarOpen {
-		t.Fatalf("traditional physical swipe LEFT should close compact sidebar (open=%v)", a.compactNavA.compactSidebarOpen)
+	}) || a.wsCtrl().NavA.CompactSidebarOpen {
+		t.Fatalf("traditional physical swipe LEFT should close compact sidebar (open=%v)", a.wsCtrl().NavA.CompactSidebarOpen)
 	}
 }
 
@@ -600,7 +600,7 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 		sv.IndexRenderItem(it)
 	}
 	sv.ContentSeq++
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	pv.creating.pinnedBottom = true
 	pv.scroll.Y = 1e9

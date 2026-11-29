@@ -130,7 +130,7 @@ func (a *app) agentBlockSessionID(blockID string) string {
 	if a == nil || blockID == "" {
 		return ""
 	}
-	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		return blk.SessionID
 	}
 	return ""

@@ -38,10 +38,10 @@ func (a *app) findWireInspectorBlockInWindow(win *WorkspaceWindow, sessionID str
 	if win == nil || sessionID == "" {
 		return nil
 	}
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	var ids []string
 	for _, layer := range win.Layers {
-		collectLeafBlockIDs(layer.Layout, &ids)
+		kit.CollectLeafBlockIDs(layer.Layout, &ids)
 	}
 	for _, id := range ids {
 		if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindWireInspector &&
@@ -55,7 +55,7 @@ func (a *app) findWireInspectorBlockInWindow(win *WorkspaceWindow, sessionID str
 // hasWireInspectorSurfaceInWindow reports whether win has a visible Right Panel
 // whose active tab is a Wire Inspector surface for sessionID.
 func (a *app) hasWireInspectorSurfaceInWindow(win *WorkspaceWindow, sessionID string) bool {
-	if win == nil || sessionID == "" || a.layout == nil || a.paneMaps.rightPanels == nil {
+	if win == nil || sessionID == "" || a.layout == nil || a.wsCtrl().RightPanels == nil {
 		return false
 	}
 	wl := a.layout
@@ -64,18 +64,18 @@ func (a *app) hasWireInspectorSurfaceInWindow(win *WorkspaceWindow, sessionID st
 			continue
 		}
 		var ids []string
-		collectLeafBlockIDs(layer.Layout, &ids)
+		kit.CollectLeafBlockIDs(layer.Layout, &ids)
 		for _, id := range ids {
 			blk := wl.Blocks[id]
 			if blk == nil || blk.Kind != blockKindRightPanel {
 				continue
 			}
-			rp := a.paneMaps.rightPanels[blk.ID]
-			if rp == nil || rp.activeSurfaceID == "" {
+			rp := a.wsCtrl().RightPanels[blk.ID]
+			if rp == nil || rp.ActiveSurfaceID == "" {
 				continue
 			}
-			for _, s := range rp.surfaces {
-				if s.ID != rp.activeSurfaceID || s.Kind != rpKindWire || s.SubBlockID == "" {
+			for _, s := range rp.Surfaces {
+				if s.ID != rp.ActiveSurfaceID || s.Kind != rpKindWire || s.SubBlockID == "" {
 					continue
 				}
 				if subBlk := wl.Blocks[s.SubBlockID]; subBlk != nil &&
@@ -209,7 +209,7 @@ func (h *wireInspectorHost) AttachSelectable(c *ui.Context, blockID string, src 
 }
 
 func (h *wireInspectorHost) IsRightPanelSubBlock(blockID string) bool {
-	return h.a.rightPanelOwningSubBlock(blockID) != ""
+	return h.a.wsCtrl().RightPanelOwningSubBlock(blockID) != ""
 }
 
 func (h *wireInspectorHost) RenderSelectionOverlay(c *ui.Context, root ui.Element, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID, surfaceKey string) {
@@ -240,14 +240,14 @@ type gitPanelHost struct {
 }
 
 func (h *gitPanelHost) ResolveTarget(blockID string) (serverID, rootPath, baseRef string, ok bool) {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	blk := wl.Blocks[blockID]
 	if blk == nil || blk.Kind != blockKindGitChanges {
 		return "", "", "", false
 	}
-	if win := wl.windowContainingBlock(blk.ID); win != nil {
-		if owner := h.a.owningChatBlockInWindow(win, blk); owner != nil {
-			sid, root, proj, hasProj := h.a.agentBlockEffectiveServerAndRoot(owner)
+	if win := wl.WindowContainingBlock(blk.ID); win != nil {
+		if owner := h.a.wsCtrl().OwningChatBlockInWindow(win, blk); owner != nil {
+			sid, root, proj, hasProj := h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(owner)
 			if hasProj && proj.ID != "" {
 				blk.ProjectID = proj.ID
 			}
@@ -255,7 +255,7 @@ func (h *gitPanelHost) ResolveTarget(blockID string) (serverID, rootPath, baseRe
 			return sid, root, blk.GitChangesBaseRef, true
 		}
 	}
-	sid, root, _, _ := h.a.agentBlockEffectiveServerAndRoot(blk)
+	sid, root, _, _ := h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(blk)
 	return sid, root, blk.GitChangesBaseRef, true
 }
 
@@ -287,7 +287,7 @@ func (h *gitPanelHost) SetBlockFileListHeight(blockID string, height float32) {
 func (h *gitPanelHost) BlockLastHeight(blockID string) float32 {
 	if h.a.layout != nil {
 		if blk := h.a.layout.Blocks[blockID]; blk != nil {
-			return blk.lastBounds.H
+			return blk.LastBounds.H
 		}
 	}
 	return 0
@@ -349,19 +349,19 @@ func (h *gitPanelHost) AnimateProgress(el ui.Element, key string, open bool, c *
 }
 
 func (h *gitPanelHost) UseTouchUI(c *ui.Context) bool {
-	return h.a.useTouchUI(c)
+	return h.a.wsCtrl().UseTouchUI(c)
 }
 
 func (h *gitPanelHost) TouchControlSize(c *ui.Context, standard float32) float32 {
-	return h.a.touchControlSize(c, standard)
+	return h.a.wsCtrl().TouchControlSize(c, standard)
 }
 
 func (h *gitPanelHost) TouchHapticSelection(c *ui.Context) {
-	h.a.touchHapticSelection(c)
+	h.a.wsCtrl().TouchHapticSelection(c)
 }
 
 func (h *gitPanelHost) TouchHapticLight(c *ui.Context) {
-	h.a.touchHapticLight(c)
+	h.a.wsCtrl().TouchHapticLight(c)
 }
 
 func (h *gitPanelHost) MonoFontFamily() string {
@@ -380,7 +380,7 @@ func (h *gitPanelHost) DockedComposerBottomInset() float32 {
 }
 
 func (h *gitPanelHost) IsRightPanelSubBlock(blockID string) bool {
-	return h.a.rightPanelOwningSubBlock(blockID) != ""
+	return h.a.wsCtrl().RightPanelOwningSubBlock(blockID) != ""
 }
 
 func (h *gitPanelHost) AttachSelectable(c *ui.Context, blockID string, src kit.TextSelectionSource, el ui.Element) {
@@ -401,14 +401,14 @@ func (h *gitPanelHost) RenderSelectionOverlay(c *ui.Context, root ui.Element, ar
 }
 
 func (h *gitPanelHost) RenderSummaryActionButton(c *ui.Context, p kit.Palette, surf kit.AgentSurfaceSpec, tx locales.Messages, blockID string, disableMotion bool) {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	blk := wl.Blocks[blockID]
 	if blk == nil {
 		return
 	}
 	var ownerChat *UIBlock
-	if win := wl.windowContainingBlock(blk.ID); win != nil {
-		ownerChat = h.a.owningChatBlockInWindow(win, blk)
+	if win := wl.WindowContainingBlock(blk.ID); win != nil {
+		ownerChat = h.a.wsCtrl().OwningChatBlockInWindow(win, blk)
 		if ownerChat == nil {
 			ownerChat = h.a.primaryChatBlockInWindow(win)
 		}
@@ -432,12 +432,12 @@ func (h *gitPanelHost) RenderSummaryActionButton(c *ui.Context, p kit.Palette, s
 }
 
 func (h *gitPanelHost) OpenFilePreview(blockID, serverID, rootPath, relPath string) {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	blk := wl.Blocks[blockID]
 	anchorID := blockID
 	if blk != nil {
-		if win := wl.windowContainingBlock(blk.ID); win != nil {
-			if owner := h.a.owningChatBlockInWindow(win, blk); owner != nil {
+		if win := wl.WindowContainingBlock(blk.ID); win != nil {
+			if owner := h.a.wsCtrl().OwningChatBlockInWindow(win, blk); owner != nil {
 				anchorID = owner.ID
 			}
 		}
@@ -450,10 +450,10 @@ func (h *gitPanelHost) OpenFilePreview(blockID, serverID, rootPath, relPath stri
 }
 
 func (h *gitPanelHost) RenderMobileTopScrollEdge(c *ui.Context, key string, bg ui.Color, height float32) {
-	kit.RenderMobileTopScrollEdge(c, key, bg, height, h.a.isDesktopPlatform(), h.a.material == 0)
+	kit.RenderMobileTopScrollEdge(c, key, bg, height, h.a.wsCtrl().IsDesktopPlatform(), h.a.material == 0)
 }
 
-func (h *gitPanelHost) TouchHapticSuccess(c *ui.Context) { h.a.touchHapticSuccess(c) }
+func (h *gitPanelHost) TouchHapticSuccess(c *ui.Context) { h.a.wsCtrl().TouchHapticSuccess(c) }
 func (h *gitPanelHost) Msg() locales.Messages            { return h.a.msg() }
 func (h *gitPanelHost) Viewport() kit.ViewportProfile    { return h.a.viewport }
 
@@ -461,14 +461,14 @@ func (h *gitPanelHost) SendReviewCommentsToAgent(c *ui.Context, blockID, formatt
 	if h.a == nil || blockID == "" || formattedText == "" {
 		return false
 	}
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	blk := wl.Blocks[blockID]
 	if blk == nil {
 		return false
 	}
 	var targetChat *UIBlock
-	if win := wl.windowContainingBlock(blk.ID); win != nil {
-		targetChat = h.a.owningChatBlockInWindow(win, blk)
+	if win := wl.WindowContainingBlock(blk.ID); win != nil {
+		targetChat = h.a.wsCtrl().OwningChatBlockInWindow(win, blk)
 		if targetChat == nil {
 			targetChat = h.a.primaryChatBlockInWindow(win)
 		}
@@ -493,23 +493,23 @@ func (h *gitPanelHost) SendReviewCommentsToAgent(c *ui.Context, blockID, formatt
 	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: pv.draft}
 	pv.compFocus.composerFocused = true
 	pv.compFocus.composerFocusBind = true
-	if win := wl.windowContainingBlock(targetChat.ID); win != nil {
+	if win := wl.WindowContainingBlock(targetChat.ID); win != nil {
 		win.FocusedBlockID = targetChat.ID
 	}
-	h.a.enterPhoneThreadView()
-	h.a.touchHapticSuccess(c)
+	h.a.wsCtrl().EnterPhoneThreadView()
+	h.a.wsCtrl().TouchHapticSuccess(c)
 	h.a.invalidateAllWindows()
 	return true
 }
 
 func (h *gitPanelHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts gitpanel.AdaptiveSheetGestureOpts) bool {
-	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
-		key:         opts.Key,
-		sheet:       opts.Sheet,
-		open:        opts.Open,
-		onDismiss:   opts.OnDismiss,
-		baseAlpha:   opts.BaseAlpha,
-		borderColor: opts.BorderColor,
+	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
+		Key:         opts.Key,
+		Sheet:       opts.Sheet,
+		Open:        opts.Open,
+		OnDismiss:   opts.OnDismiss,
+		BaseAlpha:   opts.BaseAlpha,
+		BorderColor: opts.BorderColor,
 	})
 }
 
@@ -527,7 +527,7 @@ type outboxHost struct {
 	a *app
 }
 
-func (h *outboxHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
+func (h *outboxHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *outboxHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
 func (h *outboxHost) AgentStateDir() string   { return h.a.agentStateDir() }
 func (h *outboxHost) HasControlBackendFor(serverID string) bool {
@@ -603,10 +603,10 @@ func (h *outboxHost) ContentFontSize() float32          { return h.a.contentFont
 func (h *outboxHost) ProseLineHeight() float32          { return h.a.proseLineHeight() }
 func (h *outboxHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
 func (h *outboxHost) TouchControlSize(c *ui.Context, minPx float32) float32 {
-	return h.a.touchControlSize(c, minPx)
+	return h.a.wsCtrl().TouchControlSize(c, minPx)
 }
-func (h *outboxHost) TouchHapticLight(c *ui.Context)     { h.a.touchHapticLight(c) }
-func (h *outboxHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
+func (h *outboxHost) TouchHapticLight(c *ui.Context)     { h.a.wsCtrl().TouchHapticLight(c) }
+func (h *outboxHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
 func (h *outboxHost) IsAudioPath(path string) bool       { return agentIsAudioPath(path) }
 func (h *outboxHost) FileIcon(path string) kit.IconRef   { return agentComposerFileIcon(path) }
 func (h *outboxHost) OptimisticMediaLabel(trimmed string, media []agentproto.MediaInput, atts []string) string {
@@ -687,13 +687,13 @@ func (h *approvalsHost) Progress(el ui.Element, key string, open bool, c *ui.Con
 func (h *approvalsHost) MonoFontFamily() string                  { return h.a.monoFontFamily() }
 func (h *approvalsHost) ScaledDocFont(base float32) float32      { return h.a.scaledDocFont(base) }
 func (h *approvalsHost) ScaledCardMonoFont(base float32) float32 { return h.a.scaledCardMonoFont(base) }
-func (h *approvalsHost) UseTouchUI(c *ui.Context) bool           { return h.a.useTouchUI(c) }
+func (h *approvalsHost) UseTouchUI(c *ui.Context) bool           { return h.a.wsCtrl().UseTouchUI(c) }
 func (h *approvalsHost) TouchControlSize(c *ui.Context, minPx float32) float32 {
-	return h.a.touchControlSize(c, minPx)
+	return h.a.wsCtrl().TouchControlSize(c, minPx)
 }
-func (h *approvalsHost) TouchHapticSelection(c *ui.Context)   { h.a.touchHapticSelection(c) }
-func (h *approvalsHost) TouchHapticLight(c *ui.Context)       { h.a.touchHapticLight(c) }
-func (h *approvalsHost) TouchHapticSuccess(c *ui.Context)     { h.a.touchHapticSuccess(c) }
+func (h *approvalsHost) TouchHapticSelection(c *ui.Context)   { h.a.wsCtrl().TouchHapticSelection(c) }
+func (h *approvalsHost) TouchHapticLight(c *ui.Context)       { h.a.wsCtrl().TouchHapticLight(c) }
+func (h *approvalsHost) TouchHapticSuccess(c *ui.Context)     { h.a.wsCtrl().TouchHapticSuccess(c) }
 func (h *approvalsHost) FolderIcon() kit.IconRef              { return agentFolderIcon }
 func (h *approvalsHost) ShieldReadIcon() kit.IconRef          { return agentShieldReadIcon }
 func (h *approvalsHost) SquarePenIcon() kit.IconRef           { return agentSquarePenIcon }
@@ -708,7 +708,7 @@ func (h *approvalsHost) IsBlockFocused(blockID string) bool {
 	if h.a == nil || blockID == "" {
 		return false
 	}
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	if wl == nil {
 		return false
 	}

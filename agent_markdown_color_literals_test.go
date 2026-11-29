@@ -57,7 +57,7 @@ func TestAgentMarkdownColorLiterals(t *testing.T) {
 	tt.SetVibrancy(false)
 	a.bindActivePaneToSession(sess.ID)
 	tt.Frame()
-	pv := a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID)
+	pv := a.agent.ensurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
 	pv.creating.pinnedBottom = false
 	pv.scroll.Y = 0
 	tt.Frame()

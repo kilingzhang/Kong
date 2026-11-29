@@ -824,10 +824,10 @@ func (a *app) triggerSwarmStop(sessionID string) {
 		sv.swarmBoard = nil
 		sv.ContentSeq++
 	}
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	for _, win := range wl.Windows {
 		if sb := a.findSwarmBoardBlockInWindow(win, sessionID); sb != nil {
-			wl.closeBlock(sb.ID)
+			wl.CloseBlock(sb.ID)
 		}
 	}
 	a.invalidateAllWindows()

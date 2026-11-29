@@ -294,14 +294,14 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 	traceBase := traceInfo.Bounds
 
 	// Open a File Preview split pane and verify preview loads cleanly.
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.explorer().OpenFilePreviewFromBlock(blkID, repoDir, kit.FilePreviewTarget{Path: sampleFile})
 	tt.Frame()
-	previewBlkID := a.ensureLayout().activeWindow().FocusedBlockID
+	previewBlkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	if snap, ok := a.explorer().PreviewSnapshot(previewBlkID); !ok || snap.Path != sampleFile {
 		t.Fatalf("expected default FilePreview opened %q, got snap=%+v ok=%v", sampleFile, snap, ok)
 	}
-	a.ensureLayout().closeBlock(previewBlkID)
+	a.wsCtrl().EnsureLayout().CloseBlock(previewBlkID)
 	tt.Frame()
 
 	// Verify UIScale 125% zoom and custom fonts/sizes in a normal 1100x760 window.
@@ -409,7 +409,7 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 	// Re-open File Preview with custom typography active and render snapshot.
 	a.explorer().OpenFilePreviewFromBlock(blkID, repoDir, kit.FilePreviewTarget{Path: sampleFile})
 	tt.Frame()
-	previewBlkID = a.ensureLayout().activeWindow().FocusedBlockID
+	previewBlkID = a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	if snap, ok := a.explorer().PreviewSnapshot(previewBlkID); !ok || snap.Path != sampleFile {
 		t.Fatalf("expected FilePreview open for %q, got snap=%+v ok=%v", sampleFile, snap, ok)
 	}
@@ -494,7 +494,7 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	a.preferencesChanged()
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	if !pv.creating.pinnedBottom || pv.scroll.MaxY <= 100 {
 		t.Fatalf("expected overflowing scaled timeline pinned to bottom: pinned=%v maxY=%.1f", pv.creating.pinnedBottom, pv.scroll.MaxY)
@@ -596,8 +596,8 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{})
 
 	// 3. When a Terminal pane is active, client.font.* targets Terminal.FontSize again.
-	wl := a.ensureLayout()
-	termBlkID := wl.splitBlock(blkID, "horizontal", blockKindTerminal)
+	wl := a.wsCtrl().EnsureLayout()
+	termBlkID := wl.SplitBlock(blkID, "horizontal", blockKindTerminal)
 	wl.Blocks[termBlkID].TerminalCommand = []string{"/bin/sh", "-c", "sleep 2"}
 	tt.Frame()
 	if !a.executeShortcut("client.font.increase") || a.prefs.Terminal.FontSize != 14 || a.prefs.Interface.FontSize != 18 {
@@ -738,7 +738,7 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	a.preferencesChanged()
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	if !pv.creating.pinnedBottom || pv.scroll.MaxY <= 60 {
 		t.Fatalf("expected overflowing wide timeline pinned to bottom: pinned=%v maxY=%.1f", pv.creating.pinnedBottom, pv.scroll.MaxY)

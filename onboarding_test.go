@@ -226,7 +226,7 @@ func TestOnboardingStateIsolatedPerDevice(t *testing.T) {
 	mobile := false
 	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), &memBootstrapSecrets{})
 	mob := newApp()
-	mob.compactNavB.platformDesktopOverride = &mobile
+	mob.wsCtrl().NavB.PlatformDesktopOverride = &mobile
 	mob.gw.Mu.Lock()
 	mob.gw.BootstrapStore = store
 	mob.gw.Mu.Unlock()
@@ -690,7 +690,7 @@ func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t 
 
 	mobile := false
 	a := newApp()
-	a.compactNavB.platformDesktopOverride = &mobile
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobile
 	a.gw.Mu.Lock()
 	a.gw.BootstrapStore = store
 	a.gw.Mu.Unlock()
@@ -713,7 +713,7 @@ func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t 
 		t.Fatal("expected onboarding_dismissed=true to persist in bootstrap_gateways.json")
 	}
 	a2 := newApp()
-	a2.compactNavB.platformDesktopOverride = &mobile
+	a2.wsCtrl().NavB.PlatformDesktopOverride = &mobile
 	a2.gw.Mu.Lock()
 	a2.gw.BootstrapStore = store2
 	a2.gw.Mu.Unlock()
@@ -733,7 +733,7 @@ func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t 
 		Token:     "tok-123",
 	})
 	a3 := newApp()
-	a3.compactNavB.platformDesktopOverride = &mobile
+	a3.wsCtrl().NavB.PlatformDesktopOverride = &mobile
 	a3.gw.Mu.Lock()
 	a3.gw.BootstrapStore = pairedStore
 	a3.gw.Mu.Unlock()

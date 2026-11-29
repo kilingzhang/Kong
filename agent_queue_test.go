@@ -903,7 +903,7 @@ func TestAgentQueueCmdEnterSteersWithoutSplittingPane(t *testing.T) {
 	})
 	tx := a.msg()
 	pv := a.agent.ensurePaneView(blkID)
-	initialBlocks := len(a.ensureLayout().Blocks)
+	initialBlocks := len(a.wsCtrl().EnsureLayout().Blocks)
 
 	if got := shortcutsui.Key(a.prefs.Shortcuts, "pane.split.auto"); got != "" {
 		t.Fatalf("expected pane.split.auto default shortcut to be empty, got %q", got)
@@ -921,8 +921,8 @@ func TestAgentQueueCmdEnterSteersWithoutSplittingPane(t *testing.T) {
 
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	pumpWithAdvance(h, a, tt, 150*time.Millisecond)
-	if len(a.ensureLayout().Blocks) != initialBlocks {
-		t.Fatalf("Cmd+Enter must not split the pane: blocks=%d want=%d", len(a.ensureLayout().Blocks), initialBlocks)
+	if len(a.wsCtrl().EnsureLayout().Blocks) != initialBlocks {
+		t.Fatalf("Cmd+Enter must not split the pane: blocks=%d want=%d", len(a.wsCtrl().EnsureLayout().Blocks), initialBlocks)
 	}
 	mu.Lock()
 	gotSteers := append([]string(nil), steerCalls...)
@@ -945,8 +945,8 @@ func TestAgentQueueCmdEnterSteersWithoutSplittingPane(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	pumpWithAdvance(h, a, tt, 150*time.Millisecond)
-	if len(a.ensureLayout().Blocks) != initialBlocks {
-		t.Fatalf("Cmd+Enter with draft must not split the pane: blocks=%d want=%d", len(a.ensureLayout().Blocks), initialBlocks)
+	if len(a.wsCtrl().EnsureLayout().Blocks) != initialBlocks {
+		t.Fatalf("Cmd+Enter with draft must not split the pane: blocks=%d want=%d", len(a.wsCtrl().EnsureLayout().Blocks), initialBlocks)
 	}
 	if pv.draft != "" {
 		t.Fatalf("expected composer draft cleared after direct Cmd+Enter steer, got %q", pv.draft)
@@ -966,8 +966,8 @@ func TestAgentQueueCmdEnterSteersWithoutSplittingPane(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	pumpWithAdvance(h, a, tt, 150*time.Millisecond)
-	if len(a.ensureLayout().Blocks) != initialBlocks {
-		t.Fatalf("Cmd+Enter while unfocused must not split the pane: blocks=%d want=%d", len(a.ensureLayout().Blocks), initialBlocks)
+	if len(a.wsCtrl().EnsureLayout().Blocks) != initialBlocks {
+		t.Fatalf("Cmd+Enter while unfocused must not split the pane: blocks=%d want=%d", len(a.wsCtrl().EnsureLayout().Blocks), initialBlocks)
 	}
 	mu.Lock()
 	gotSteers = append([]string(nil), steerCalls...)

@@ -24,7 +24,7 @@ func (a *app) agentCanStopBackgroundTask(blockID string) bool {
 	if a == nil {
 		return false
 	}
-	blk := a.ensureLayout().Blocks[blockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil || strings.TrimSpace(blk.SessionID) == "" {
 		return false
 	}
@@ -87,7 +87,7 @@ func (a *app) renderAgentStopTaskButton(c *ui.Context, opts agentStopTaskButtonO
 				ui.Text(c, tx.AgentStopTaskConfirmAction()).FontSize(fontSize).FontWeight(600).TextColor(p.DangerOnContainer).SingleLine()
 			})
 			confirmBtn.OnClick(func() {
-				a.touchHapticSelection(c)
+				a.wsCtrl().TouchHapticSelection(c)
 				a.agent.mediaModals.stopTaskConfirmKey = ""
 				a.agent.mediaModals.stopTaskConfirmAt = time.Time{}
 				if onConfirm != nil {
@@ -108,7 +108,7 @@ func (a *app) renderAgentStopTaskButton(c *ui.Context, opts agentStopTaskButtonO
 				ui.Text(c, tx.ServerCancel()).FontSize(fontSize).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 			})
 			cancelBtn.OnClick(func() {
-				a.touchHapticSelection(c)
+				a.wsCtrl().TouchHapticSelection(c)
 				a.agent.mediaModals.stopTaskConfirmKey = ""
 				a.agent.mediaModals.stopTaskConfirmAt = time.Time{}
 				c.Services().Invalidate()
@@ -129,7 +129,7 @@ func (a *app) renderAgentStopTaskButton(c *ui.Context, opts agentStopTaskButtonO
 		ui.Text(c, tx.AgentStopTaskAction()).FontSize(fontSize).FontWeight(500).TextColor(p.DangerOnContainer).SingleLine()
 	})
 	stopBtn.OnClick(func() {
-		a.touchHapticSelection(c)
+		a.wsCtrl().TouchHapticSelection(c)
 		a.agent.mediaModals.stopTaskConfirmKey = confirmKey
 		a.agent.mediaModals.stopTaskConfirmAt = c.Now()
 		c.Services().Invalidate()
@@ -193,7 +193,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 		}
 		if item.DetailMeta.DetailTruncated {
 			sessID := ""
-			if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+			if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 				sessID = blk.SessionID
 			}
 			a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sessID, sv: sv, item: item, key: "assistant-pull-" + itemKey})
@@ -203,7 +203,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 			paneTr = &pv.transUI
 		}
 		sessIDForTr, engForTr := "", ""
-		if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+		if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 			sessIDForTr = blk.SessionID
 			engForTr = a.effectivePaneEngine(blk, pv)
 		}
@@ -280,7 +280,7 @@ func (a *app) renderAgentAssistantFooter(c *ui.Context, args agentAssistantItemA
 
 			sessID := ""
 			engine := ""
-			if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+			if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 				sessID = blk.SessionID
 				engine = a.effectivePaneEngine(blk, pv)
 			}
@@ -310,7 +310,7 @@ func (a *app) renderAgentAssistantFooter(c *ui.Context, args agentAssistantItemA
 				if !forkPending {
 					turnID := item.TurnID
 					forkBtn.OnClick(func() {
-						a.touchHapticMedium(c)
+						a.wsCtrl().TouchHapticMedium(c)
 						a.agentForkSession(sessID, turnID)
 					})
 				}
@@ -424,7 +424,7 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 	}
 	lane := a.threadDetails().ResolveChatLane(c, tdBlockRef(blk), pv.tdState(), paneW, sidePad, colMaxW)
 	sideChatWidth := float32(0)
-	if sess.IsSideChat() && a.isDesktopPlatform() && !a.viewport.DockedComposer {
+	if sess.IsSideChat() && a.wsCtrl().IsDesktopPlatform() && !a.viewport.DockedComposer {
 		sideChatWidth = lane.Width
 	}
 	wrap := ui.Row(c.Key("composer-wrap-"+blk.ID)).Justify(ui.Center).Padding(padTop, sidePad+lane.InsetEnd, padBot, sidePad+lane.InsetStart).MinWidth(0)

@@ -132,7 +132,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		return s.buildSidebarSessionRowElement(c, rc, fgBacking, suppressClick)
 	}
 	if s.h.UseTouchUI(c) {
-		s.h.MobileSwipeRowWrap(c, t, p, tx, kit.MobileSwipeRowSpec{
+		s.mobileSwipeRowWrap(c, t, p, tx, kit.MobileSwipeRowSpec{
 			RowKey:      keyPrefix + sess.ID,
 			Sess:        sess,
 			TurnRunning: turnRunning,

@@ -69,8 +69,8 @@ func TestSchedulingUIDefaultSingleModelUnchanged(t *testing.T) {
 	tt.SetSize(1200, 760)
 	tt.Frame()
 
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if sb := a.findSwarmBoardBlockInWindow(win, sess.ID); sb != nil {
 		t.Fatalf("expected no Swarm Board split in default single-model chat, found %s", sb.ID)
 	}
@@ -195,7 +195,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 
 	// 1. Slash command autocomplete includes /goal, /orchestrator (searchable via "orc"), /swarm.
 	tx := a.msg()
-	items := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{blk: a.ensureLayout().Blocks[blkID], pv: pv, effModel: "gpt-5.4", shownEffort: "medium", tx: tx, trig: agentComposerTrigger{kind: "/", query: ""}})
+	items := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{blk: a.wsCtrl().EnsureLayout().Blocks[blkID], pv: pv, effModel: "gpt-5.4", shownEffort: "medium", tx: tx, trig: agentComposerTrigger{kind: "/", query: ""}})
 	seenSlash := map[agentSlashCmdID]bool{}
 	for _, it := range items {
 		seenSlash[it.slashID] = true
@@ -205,7 +205,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 			t.Fatalf("expected slash command %q in autocomplete", want)
 		}
 	}
-	orcItems := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{blk: a.ensureLayout().Blocks[blkID], pv: pv, effModel: "gpt-5.4", shownEffort: "medium", tx: tx, trig: agentComposerTrigger{kind: "/", query: "orc"}})
+	orcItems := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{blk: a.wsCtrl().EnsureLayout().Blocks[blkID], pv: pv, effModel: "gpt-5.4", shownEffort: "medium", tx: tx, trig: agentComposerTrigger{kind: "/", query: "orc"}})
 	foundOrc := false
 	for _, it := range orcItems {
 		if it.slashID == agentSlashOrchestrator {
@@ -263,7 +263,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	if pv.pickerUI.modelPickerOpen {
 		t.Fatalf("expected clicking Orchestrator row to close picker popover directly")
 	}
-	if a.findOrchestratorBlockInWindow(a.ensureLayout().activeWindow(), sess.ID) == nil {
+	if a.findOrchestratorBlockInWindow(a.wsCtrl().EnsureLayout().ActiveWindow(), sess.ID) == nil {
 		t.Fatalf("expected clicking Orchestrator row to auto-open blockKindOrchestrator split pane")
 	}
 	// Clicking the active Orchestrator composer pill opens Stage 2 picker directly (no intermediate status card).
@@ -283,7 +283,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	tt.Frame()
 
 	// Switching back to a single model automatically disables Orchestrator.
-	a.selectComposerEngineAndModel(a.msg(), a.ensureLayout().Blocks[blkID], pv, localServerID, agentproto.EngineCodex, "gpt-5.4", false)
+	a.selectComposerEngineAndModel(a.msg(), a.wsCtrl().EnsureLayout().Blocks[blkID], pv, localServerID, agentproto.EngineCodex, "gpt-5.4", false)
 	tt.Frame()
 	if sv.Orchestrator != nil && sv.Orchestrator.Enabled {
 		t.Fatalf("expected selecting single model to disable Orchestrator")
@@ -1087,8 +1087,8 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	tt.Frame()
 
 	// 1. Verify blockKindSwarmBoard opened automatically beside blockKindAgentChat at 61.8% : 38.2%.
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	sbBlk := a.findSwarmBoardBlockInWindow(win, sess.ID)
 	if sbBlk == nil {
 		t.Fatalf("expected blockKindSwarmBoard to open automatically on active Swarm delta")
@@ -1161,7 +1161,7 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	if !st.PinnedBottom {
 		t.Fatalf("expected Swarm Board initially pinned to bottom")
 	}
-	sbBounds := sbBlk.lastBounds
+	sbBounds := sbBlk.LastBounds
 	scrollX := sbBounds.X + sbBounds.W*0.5
 	scrollY := sbBounds.Y + sbBounds.H - 120
 	if sbBounds.W <= 0 {
@@ -1247,7 +1247,7 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 
 	// 8. Test close & reopen cleanliness.
 	a.closeSwarmBoardBlock(sbBlk)
-	wl.closeBlock(sbBlk.ID)
+	wl.CloseBlock(sbBlk.ID)
 	tt.Frame()
 	if a.findSwarmBoardBlockInWindow(win, sess.ID) != nil {
 		t.Fatalf("expected Swarm Board closed")

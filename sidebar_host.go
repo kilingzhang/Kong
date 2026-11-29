@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -26,28 +28,28 @@ type sidebarHost struct {
 
 func (h *sidebarHost) Tx(c *ui.Context) locales.Messages    { return h.a.tx(c) }
 func (h *sidebarHost) EffectiveLocale(c *ui.Context) string { return h.a.effectiveLocale(c) }
-func (h *sidebarHost) IsDesktopPlatform() bool              { return h.a.isDesktopPlatform() }
-func (h *sidebarHost) UseTouchUI(c *ui.Context) bool        { return h.a.useTouchUI(c) }
-func (h *sidebarHost) UsesPhoneSessionRoot() bool           { return h.a.usesPhoneSessionRoot() }
-func (h *sidebarHost) PhoneWorkspace() bool                 { return h.a.compactNavA.phoneWorkspace }
+func (h *sidebarHost) IsDesktopPlatform() bool              { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *sidebarHost) UseTouchUI(c *ui.Context) bool        { return h.a.wsCtrl().UseTouchUI(c) }
+func (h *sidebarHost) UsesPhoneSessionRoot() bool           { return h.a.wsCtrl().UsesPhoneSessionRoot() }
+func (h *sidebarHost) PhoneWorkspace() bool                 { return h.a.wsCtrl().NavA.PhoneWorkspace }
 func (h *sidebarHost) TouchControlSize(c *ui.Context, d float32) float32 {
-	return h.a.touchControlSize(c, d)
+	return h.a.wsCtrl().TouchControlSize(c, d)
 }
-func (h *sidebarHost) TouchHapticLight(c *ui.Context)     { h.a.touchHapticLight(c) }
-func (h *sidebarHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
+func (h *sidebarHost) TouchHapticLight(c *ui.Context)     { h.a.wsCtrl().TouchHapticLight(c) }
+func (h *sidebarHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
 func (h *sidebarHost) Material() int                      { return h.a.material }
 func (h *sidebarHost) SetMaterial(m int)                  { h.a.material = m }
 func (h *sidebarHost) Motion() int                        { return h.a.motion }
 func (h *sidebarHost) Viewport() kit.ViewportProfile      { return h.a.viewport }
 func (h *sidebarHost) EffectiveSidebarWidth(winW float32) float32 {
-	return h.a.effectiveSidebarWidth(winW)
+	return h.a.wsCtrl().EffectiveSidebarWidth(winW)
 }
 func (h *sidebarHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return h.a.agentSurfaces(t, p)
 }
 func (h *sidebarHost) RuntimeReady() bool              { return h.a.winLifecycle.runtimeReady }
-func (h *sidebarHost) CompactSidebarOpen() bool        { return h.a.compactNavA.compactSidebarOpen }
-func (h *sidebarHost) SetCompactSidebarOpen(open bool) { h.a.compactNavA.compactSidebarOpen = open }
+func (h *sidebarHost) CompactSidebarOpen() bool        { return h.a.wsCtrl().NavA.CompactSidebarOpen }
+func (h *sidebarHost) SetCompactSidebarOpen(open bool) { h.a.wsCtrl().NavA.CompactSidebarOpen = open }
 func (h *sidebarHost) SetPreferencesScheme(scheme int) { h.a.prefs.Interface.Scheme = scheme }
 func (h *sidebarHost) PreferencesLayout() int          { return h.a.prefs.Interface.Layout }
 func (h *sidebarHost) PreferencesChanged()             { h.a.preferencesChanged() }
@@ -165,18 +167,18 @@ func (h *sidebarHost) RemoteHosts() []sidebarui.RemoteHostInfo {
 }
 
 func (h *sidebarHost) ActiveSidebarSessionID() string {
-	return h.a.activeSidebarSessionID(h.a.ensureLayout())
+	return h.a.activeSidebarSessionID(h.a.wsCtrl().EnsureLayout())
 }
 
 func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	tx := h.a.msg()
 	ws := sidebarui.PaletteWorkspaceState{
 		WindowCount:    len(wl.Windows),
 		BlockCount:     len(wl.Blocks),
 		ActiveWindowID: wl.ActiveWindowID,
 	}
-	if win := wl.activeWindow(); win != nil {
+	if win := wl.ActiveWindow(); win != nil {
 		ws.ActiveBlockID = win.FocusedBlockID
 		if blk := wl.Blocks[ws.ActiveBlockID]; blk != nil {
 			if blk.Kind == blockKindAgentChat && blk.SessionID != "" {
@@ -188,8 +190,8 @@ func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
 			}
 		}
 		if ws.ActiveBlockID != "" {
-			if chatBlk := h.a.resolveWorkspaceChatBlock(win, ws.ActiveBlockID); chatBlk != nil {
-				_, root, _, hasProj := h.a.agentBlockEffectiveServerAndRoot(chatBlk)
+			if chatBlk := h.a.wsCtrl().ResolveWorkspaceChatBlock(win, ws.ActiveBlockID); chatBlk != nil {
+				_, root, _, hasProj := h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(chatBlk)
 				remoteLabel := ""
 				if hostRec, ok := h.a.remoteDesktop().SessionHost(chatBlk.ID); ok {
 					remoteLabel = hostRec.Label
@@ -243,13 +245,13 @@ func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
 	for _, w := range wl.Windows {
 		for _, layer := range w.Layers {
 			var ids []string
-			collectLeafBlockIDs(layer.Layout, &ids)
+			kit.CollectLeafBlockIDs(layer.Layout, &ids)
 			for _, bid := range ids {
 				addTerm(bid, wl.Blocks[bid], w, "")
 			}
 		}
 	}
-	for sKey, st := range h.a.paneMaps.sessionLayouts {
+	for sKey, st := range h.a.wsCtrl().SessionLayouts {
 		if st == nil {
 			continue
 		}
@@ -261,18 +263,18 @@ func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
 }
 
 func (h *sidebarHost) SplitFocusedBlock(blockID, direction string) {
-	wl := h.a.ensureLayout()
-	newID := wl.splitBlock(blockID, direction, blockKindAgentChat)
+	wl := h.a.wsCtrl().EnsureLayout()
+	newID := wl.SplitBlock(blockID, direction, blockKindAgentChat)
 	if newID != "" {
-		if win := wl.activeWindow(); win != nil {
+		if win := wl.ActiveWindow(); win != nil {
 			win.FocusedBlockID = newID
 		}
 		h.a.recordWorkspaceNav()
 	}
 }
-func (h *sidebarHost) SwapWithNextBlock(blockID string) { h.a.ensureLayout().swapWithNext(blockID) }
+func (h *sidebarHost) SwapWithNextBlock(blockID string) { h.a.wsCtrl().EnsureLayout().SwapWithNext(blockID) }
 func (h *sidebarHost) FocusTerminalBlock(te sidebarui.TerminalEntry) {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	if te.WindowID != "" {
 		for _, w := range wl.Windows {
 			if w.ID != te.WindowID {
@@ -281,7 +283,7 @@ func (h *sidebarHost) FocusTerminalBlock(te sidebarui.TerminalEntry) {
 			wl.ActiveWindowID = w.ID
 			for _, l := range w.Layers {
 				var lids []string
-				collectLeafBlockIDs(l.Layout, &lids)
+				kit.CollectLeafBlockIDs(l.Layout, &lids)
 				for _, id := range lids {
 					if id == te.BlockID {
 						l.Minimized = false
@@ -309,7 +311,7 @@ func (h *sidebarHost) FocusTerminalBlock(te sidebarui.TerminalEntry) {
 					cid = parts[0]
 				}
 				if chatBlk := wl.Blocks[cid]; chatBlk != nil && chatBlk.Kind == blockKindAgentChat {
-					if cw := wl.windowContainingBlock(cid); cw != nil {
+					if cw := wl.WindowContainingBlock(cid); cw != nil {
 						wl.ActiveWindowID = cw.ID
 					}
 					h.a.switchChatBlockToDraft(chatBlk, parts[1])
@@ -317,11 +319,11 @@ func (h *sidebarHost) FocusTerminalBlock(te sidebarui.TerminalEntry) {
 			}
 		}
 	}
-	if w := wl.windowContainingBlock(te.BlockID); w != nil {
+	if w := wl.WindowContainingBlock(te.BlockID); w != nil {
 		wl.ActiveWindowID = w.ID
 		for _, l := range w.Layers {
 			var lids []string
-			collectLeafBlockIDs(l.Layout, &lids)
+			kit.CollectLeafBlockIDs(l.Layout, &lids)
 			for _, id := range lids {
 				if id == te.BlockID {
 					l.Minimized = false
@@ -370,7 +372,7 @@ func (h *sidebarHost) SetRememberedNewSessionProjectID(p string) {
 	h.a.gwMgr().SetRememberedNewSessionProjectID(p)
 }
 func (h *sidebarHost) BindActivePaneToSession(sid string) { h.a.bindActivePaneToSession(sid) }
-func (h *sidebarHost) EnterPhoneThreadView()              { h.a.enterPhoneThreadView() }
+func (h *sidebarHost) EnterPhoneThreadView()              { h.a.wsCtrl().EnterPhoneThreadView() }
 func (h *sidebarHost) RenameSession(sid, title string)    { h.a.agentRenameSession(sid, title) }
 func (h *sidebarHost) RegenerateSessionTitle(sid string)  { h.a.agentRegenerateSessionTitle(sid) }
 func (h *sidebarHost) ForkSession(sid, targetBlk string)  { h.a.agentForkSession(sid, targetBlk) }
@@ -390,9 +392,9 @@ func (h *sidebarHost) CanOpenInLocalHostShell(sid string) bool {
 	return h.a.gwMgr().CanOpenInLocalHostShell(sid)
 }
 
-func (h *sidebarHost) ToggleSidebar()                          { h.a.toggleSidebar() }
-func (h *sidebarHost) ToggleWorkspaceRightPanel(bid string)    { h.a.toggleWorkspaceRightPanel(bid) }
-func (h *sidebarHost) ToggleWorkspaceTerminalSplit(bid string) { h.a.toggleWorkspaceTerminalSplit(bid) }
+func (h *sidebarHost) ToggleSidebar()                          { h.a.wsCtrl().ToggleSidebar() }
+func (h *sidebarHost) ToggleWorkspaceRightPanel(bid string)    { h.a.wsCtrl().ToggleWorkspaceRightPanel(bid) }
+func (h *sidebarHost) ToggleWorkspaceTerminalSplit(bid string) { h.a.wsCtrl().ToggleWorkspaceTerminalSplit(bid) }
 func (h *sidebarHost) EnsureSwarmBoardSplitOpen(bid, sid string) {
 	h.a.ensureSwarmBoardSplitOpen(bid, sid)
 }
@@ -436,62 +438,99 @@ func (h *sidebarHost) FeedbackState() (open bool, hasPendingCrash bool) {
 	return sh.Feedback.Open, sh.Feedback.Capture.PendingCrash != nil
 }
 
-func convertActionSheetItems(items []kit.ActionSheetItem) []phoneActionSheetItem {
-	out := make([]phoneActionSheetItem, len(items))
-	for i, it := range items {
-		out[i] = phoneActionSheetItem{
-			label:       it.Label,
-			subtitle:    it.Subtitle,
-			icon:        it.Icon,
-			destructive: it.Destructive,
-			disabled:    it.Disabled,
-			checked:     it.Checked,
-			separator:   it.Separator,
-			run:         it.Run,
-		}
-	}
-	return out
-}
-
 func (h *sidebarHost) AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []kit.ActionSheetItem) {
-	h.a.attachAdaptiveContextMenu(c, p, el, key, title, convertActionSheetItems(items))
+	h.a.wsCtrl().AttachAdaptiveContextMenu(c, p, el, key, title, items)
 }
 func (h *sidebarHost) AttachAdaptiveContextMenuLazy(c *ui.Context, p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem) {
-	h.a.attachAdaptiveContextMenuLazy(c, p, el, key, title, func() []phoneActionSheetItem {
-		return convertActionSheetItems(build())
-	})
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, el, key, title, build)
 }
 func (h *sidebarHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32) {
-	return h.a.configureAdaptiveDialog(c, backdrop, panel, maxDesktopW)
+	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxDesktopW)
 }
 func (h *sidebarHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
-	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
-		sheet:         opts.Sheet,
-		borderColor:   opts.BorderColor,
-		desktopRadius: opts.DesktopRadius,
-		topPad:        opts.TopPad,
-		horizPad:      opts.HorizPad,
-		bottomPad:     opts.BottomPad,
-	})
+	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, opts)
 }
 func (h *sidebarHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
-	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
-		key:         opts.Key,
-		sheet:       opts.Sheet,
-		open:        opts.Open,
-		onDismiss:   opts.OnDismiss,
-		baseAlpha:   opts.BaseAlpha,
-		borderColor: opts.BorderColor,
-	})
+	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
 }
-func (h *sidebarHost) MobileSwipeRowWrap(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, spec kit.MobileSwipeRowSpec, buildRow func(ui.Element, ui.Color, func() bool) ui.Element) {
-	h.a.mobileSwipeRowWrap(c, t, p, tx, mobileSwipeRowSpec{
-		rowKey:      spec.RowKey,
-		sess:        spec.Sess,
-		turnRunning: spec.TurnRunning,
-		sessRowH:    spec.SessRowH,
-		sessRadius:  spec.SessRadius,
-		actionLabel: spec.ActionLabel,
-		actionIcon:  spec.ActionIcon,
-	}, buildRow)
+
+func (a *app) triggerSidebarPullRefresh() {
+	if a == nil {
+		return
+	}
+	a.agent.sidebarShelves.SidebarRefreshSeq++
+	a.gwMgr().RefreshServerStatus()
+	a.refreshCodexStatusAsync()
+	if a.winLifecycle.runtimeReady {
+		a.cloudMesh().TriggerSync()
+	}
+
+	type refreshTarget struct {
+		sid string
+		gen uint64
+	}
+	var targets []refreshTarget
+	if a.gwMgr().HasControlBackendFor(localServerID) {
+		targets = append(targets, refreshTarget{sid: localServerID, gen: a.gwMgr().ServerGenFor(localServerID)})
+	}
+	a.gw.Mu.RLock()
+	for sid, st := range a.gw.Nodes {
+		if st == nil || st.Summary.IsIngress || !st.Connected || st.Record.Disabled {
+			continue
+		}
+		targets = append(targets, refreshTarget{sid: sid, gen: st.Gen})
+	}
+	a.gw.Mu.RUnlock()
+
+	if len(targets) == 0 {
+		a.agent.sidebarShelves.SidebarRefresh.Refreshing = false
+		a.invalidateAllWindows()
+		return
+	}
+
+	a.gwMgr().RunAgentRPC(func() {
+		type refreshResult struct {
+			sid  string
+			gen  uint64
+			snap agentproto.IndexSnapshot
+		}
+		var (
+			mu      sync.Mutex
+			wg      sync.WaitGroup
+			results []refreshResult
+		)
+		fetchOne := func(t refreshTarget) {
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			defer cancel()
+			var snap agentproto.IndexSnapshot
+			if _, err := a.gwMgr().CallAgentRPC(ctx, t.sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err == nil {
+				mu.Lock()
+				results = append(results, refreshResult{sid: t.sid, gen: t.gen, snap: snap})
+				mu.Unlock()
+			}
+		}
+		if a.gwMgr().IsInlineTestGateway() {
+			for _, target := range targets {
+				fetchOne(target)
+			}
+		} else {
+			for _, target := range targets {
+				wg.Add(1)
+				go func(t refreshTarget) {
+					defer wg.Done()
+					fetchOne(t)
+				}(target)
+			}
+			wg.Wait()
+		}
+		a.agentRunMain(func() {
+			for _, res := range results {
+				if a.gwMgr().ServerGenFor(res.sid) == res.gen {
+					a.gwMgr().RecordServerAgentIndex(res.sid, res.snap)
+				}
+			}
+			a.agent.sidebarShelves.SidebarRefresh.Refreshing = false
+			a.invalidateAllWindows()
+		})
+	})
 }

@@ -21,13 +21,13 @@ func seedDesktopFPSApp(tb testing.TB, numSessions, numTurns, material int) (*app
 	tb.Helper()
 	a, proj, sess, blk, sv := seedMobileFPSApp(tb, numSessions, numTurns, material)
 	d := true
-	a.compactNavB.platformDesktopOverride = &d
+	a.wsCtrl().NavB.PlatformDesktopOverride = &d
 	a.prefs.Interface.Layout = 1 // Left sidebar (default macOS layout)
 	a.prefs.Interface.GlassPanes = true
 	a.collapsed = false
-	a.compactNavA.compactWorkspace = false
-	a.compactNavA.phoneWorkspace = false
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.CompactWorkspace = false
+	a.wsCtrl().NavA.PhoneWorkspace = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	return a, proj, sess, blk, sv
 }
 
@@ -128,9 +128,9 @@ func BenchmarkDesktopMouseMoveHoverGlass(b *testing.B) {
 
 func BenchmarkDesktopMultiSplitChatAndGitGlass(b *testing.B) {
 	a, proj, _, blk, _ := seedDesktopFPSApp(b, 120, 20, 0)
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	gitBlkID := wl.splitBlock(blk.ID, "horizontal", blockKindGitChanges)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	gitBlkID := wl.SplitBlock(blk.ID, "horizontal", blockKindGitChanges)
 	win.FocusedBlockID = gitBlkID
 	gitBlk := wl.Blocks[gitBlkID]
 	gitBlk.ProjectID = proj.ID

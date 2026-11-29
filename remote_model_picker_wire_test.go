@@ -536,8 +536,8 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 
 	// Select "build-pc · DeepFace" on the active workspace pane.
 	remoteProjID := qualifyServerEntityID(magicNodeID, addedMagic.Project.ID)
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	a.agentSelectProjectForPane(blk.ID, remoteProjID)
 
 	// Wait until remote RPCs (provider.status, provider.refresh, provider.binary.list, config.node.get) finish cleanly.

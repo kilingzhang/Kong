@@ -219,7 +219,7 @@ func (a *app) renderAgentQueuedTurnsDeckBody(c *ui.Context, args agentQueueDeckB
 						})
 						colBtn.OnClick(func() {
 							if !closing {
-								a.touchHapticSelection(c)
+								a.wsCtrl().TouchHapticSelection(c)
 								st.mobileExpanded = false
 							}
 						})
@@ -283,7 +283,7 @@ func (a *app) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueueDeckBo
 				if closing || st == nil {
 					return
 				}
-				a.touchHapticSelection(c)
+				a.wsCtrl().TouchHapticSelection(c)
 				st.mobileExpanded = true
 			})
 
@@ -319,7 +319,7 @@ func (a *app) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueueDeckBo
 				if closing {
 					return
 				}
-				a.touchHapticMedium(c)
+				a.wsCtrl().TouchHapticMedium(c)
 				a.agentSteerQueuedTurn(blk.ID, blk.SessionID, firstID)
 			})
 		})
@@ -378,7 +378,7 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 			if closing {
 				return
 			}
-			a.touchHapticMedium(c)
+			a.wsCtrl().TouchHapticMedium(c)
 			a.agentSteerQueuedTurn(blk.ID, blk.SessionID, item.ID)
 		})
 
@@ -401,7 +401,7 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 			if closing {
 				return
 			}
-			a.touchHapticLight(c)
+			a.wsCtrl().TouchHapticLight(c)
 			a.agentEditQueuedTurn(c, blk.ID, blk.SessionID, item.ID)
 		})
 
@@ -424,7 +424,7 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 			if closing {
 				return
 			}
-			a.touchHapticWarning(c)
+			a.wsCtrl().TouchHapticWarning(c)
 			a.agentRemoveQueuedTurn(blk.SessionID, item.ID)
 		})
 	}

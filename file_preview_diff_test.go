@@ -95,7 +95,7 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 
 	// Click "查看变更" -> Frame 0 must open right-split Diff view (never "未找到文件").
 	click(t, tt, a.msg().AgentReqViewDiff())
-	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	rightBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if rightBlk == nil {
 		t.Fatal("expected right-split file preview pane to open on View Diff click")
 	}
@@ -380,7 +380,7 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 		}
 	}
 	click(t, tt, "removed-old.go")
-	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	rightBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if rightBlk == nil {
 		t.Fatal("expected deleted file diff click to open right-split preview")
 	}
@@ -436,10 +436,10 @@ func TestFilePreviewDiffTrackScrollWheelSwipeAndScrollbarDrag(t *testing.T) {
 	if !ok {
 		t.Fatal("expected target")
 	}
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	var leafIDs []string
-	collectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
 	a.explorer().OpenFilePreviewFromBlock(leafIDs[0], proj.RootPath, tgt)
 	tt.Frame()
 
@@ -532,14 +532,14 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	diff1 := "@@ -0,0 +1,1 @@\n+first revision line\n"
 	diff2 := "@@ -0,0 +1,2 @@\n+first revision line\n+second revision line\n"
 	a.agent.ensureSessionView(s1.ID).TurnDiff = diff1
 	a.agentOpenTurnDiffPreview(chatID, s1.ID, a.msg())
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if blk == nil {
 		t.Fatal("missing turn diff preview block")
 	}
@@ -564,7 +564,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 		t.Fatalf("turn diff nav entry = %+v, want session %q", navEntry, s1.ID)
 	}
 
-	floatID := a.floatBlockToNewLayer(a.ensureLayout(), blk)
+	floatID := a.wsCtrl().FloatBlockToNewLayer(a.wsCtrl().EnsureLayout(), blk)
 	if floatID == "" {
 		t.Fatal("failed to float the turn diff preview")
 	}
@@ -639,7 +639,7 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	diffText := "@@ -0,0 +1,2 @@\n+first line of the turn diff\n+second line of the turn diff\n"
 	tgt, ok := kit.MakeFileChangePreviewTarget(agentproto.FileChangeMeta{
@@ -653,7 +653,7 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 	}
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, tgt)
 	tt.Frame()
-	srcBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	srcBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if srcBlk == nil {
 		t.Fatal("missing tiled preview block")
 	}
@@ -663,7 +663,7 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 	}
 
 	before := make(map[string]bool)
-	for id := range a.ensureLayout().Blocks {
+	for id := range a.wsCtrl().EnsureLayout().Blocks {
 		before[id] = true
 	}
 	var floatBtn *ui.AccessInfo
@@ -682,7 +682,7 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 	tt.ClickAt(floatBtn.Bounds.X+floatBtn.Bounds.W/2, floatBtn.Bounds.Y+floatBtn.Bounds.H/2)
 	tt.Frame()
 	newID := ""
-	for id := range a.ensureLayout().Blocks {
+	for id := range a.wsCtrl().EnsureLayout().Blocks {
 		if !before[id] {
 			newID = id
 			break
@@ -691,7 +691,7 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 	if newID == "" {
 		t.Fatal("float header action produced no block")
 	}
-	newBlk := a.ensureLayout().Blocks[newID]
+	newBlk := a.wsCtrl().EnsureLayout().Blocks[newID]
 	if newBlk == nil || newBlk.Kind != blockKindFilePreview {
 		t.Fatalf("floated block = %+v, want a file preview", newBlk)
 	}
@@ -699,12 +699,12 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 		t.Fatalf("floated preview path = %q, want %q", newBlk.FilePath, srcBlk.FilePath)
 	}
 	inFloating := false
-	for _, layer := range a.ensureLayout().activeWindow().Layers {
+	for _, layer := range a.wsCtrl().EnsureLayout().ActiveWindow().Layers {
 		if layer.Kind != layerKindFloating {
 			continue
 		}
 		var ids []string
-		collectLeafBlockIDs(layer.Layout, &ids)
+		kit.CollectLeafBlockIDs(layer.Layout, &ids)
 		if slices.Contains(ids, newID) {
 			inFloating = true
 			break
@@ -731,19 +731,19 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !a.ensureLayout().closeBlock(newID) {
+	if !a.wsCtrl().EnsureLayout().CloseBlock(newID) {
 		t.Fatal("failed to close the floated diff pane")
 	}
 	tt.Frame()
 
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: readme})
 	tt.Frame()
-	mdBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	mdBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if mdBlk == nil {
 		t.Fatal("missing rendered markdown preview block")
 	}
 	beforeMD := make(map[string]bool)
-	for id := range a.ensureLayout().Blocks {
+	for id := range a.wsCtrl().EnsureLayout().Blocks {
 		beforeMD[id] = true
 	}
 	floatBtn = nil
@@ -762,7 +762,7 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 	tt.ClickAt(floatBtn.Bounds.X+floatBtn.Bounds.W/2, floatBtn.Bounds.Y+floatBtn.Bounds.H/2)
 	tt.Frame()
 	mdID := ""
-	for id := range a.ensureLayout().Blocks {
+	for id := range a.wsCtrl().EnsureLayout().Blocks {
 		if !beforeMD[id] {
 			mdID = id
 			break
@@ -785,7 +785,7 @@ func TestFloatPaneShortcutCopiesPreviewWhenOnlyTiledPane(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	diffText := "@@ -0,0 +1,2 @@\n+shortcut float first line\n+shortcut float second line\n"
 	tgt, ok := kit.MakeFileChangePreviewTarget(agentproto.FileChangeMeta{
@@ -799,15 +799,15 @@ func TestFloatPaneShortcutCopiesPreviewWhenOnlyTiledPane(t *testing.T) {
 	}
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, tgt)
 	tt.Frame()
-	previewBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	previewBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if previewBlk == nil {
 		t.Fatal("missing tiled preview block")
 	}
-	if !a.ensureLayout().closeBlock(chatID) {
+	if !a.wsCtrl().EnsureLayout().CloseBlock(chatID) {
 		t.Fatal("failed to close the chat pane")
 	}
 	tt.Frame()
-	win := a.ensureLayout().activeWindow()
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
 	if win.FocusedBlockID != previewBlk.ID {
 		t.Fatalf("focused block = %q, want the remaining preview %q", win.FocusedBlockID, previewBlk.ID)
 	}
@@ -817,7 +817,7 @@ func TestFloatPaneShortcutCopiesPreviewWhenOnlyTiledPane(t *testing.T) {
 	}
 
 	before := make(map[string]bool)
-	for id := range a.ensureLayout().Blocks {
+	for id := range a.wsCtrl().EnsureLayout().Blocks {
 		before[id] = true
 	}
 	if !a.executeShortcut("pane.float") {
@@ -825,7 +825,7 @@ func TestFloatPaneShortcutCopiesPreviewWhenOnlyTiledPane(t *testing.T) {
 	}
 	tt.Frame()
 	newID := ""
-	for id := range a.ensureLayout().Blocks {
+	for id := range a.wsCtrl().EnsureLayout().Blocks {
 		if !before[id] {
 			newID = id
 			break
@@ -834,7 +834,7 @@ func TestFloatPaneShortcutCopiesPreviewWhenOnlyTiledPane(t *testing.T) {
 	if newID == "" {
 		t.Fatal("pane.float shortcut produced no floating copy")
 	}
-	nb := a.ensureLayout().Blocks[newID]
+	nb := a.wsCtrl().EnsureLayout().Blocks[newID]
 	if nb == nil || nb.Kind != blockKindFilePreview || nb.FilePath != previewBlk.FilePath {
 		t.Fatalf("floated block = %+v, want a preview of %q", nb, previewBlk.FilePath)
 	}
@@ -845,7 +845,7 @@ func TestFloatPaneShortcutCopiesPreviewWhenOnlyTiledPane(t *testing.T) {
 	if !hasTextFragment(tt, "shortcut float first line") {
 		t.Fatalf("floated diff content missing, texts=%v", tt.Texts())
 	}
-	if a.ensureLayout().Blocks[previewBlk.ID] == nil {
+	if a.wsCtrl().EnsureLayout().Blocks[previewBlk.ID] == nil {
 		t.Fatal("floating the only tiled pane must keep the original pane")
 	}
 }
@@ -976,7 +976,7 @@ func TestFilePreviewDiffHeadlessSnapshots(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	rightBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if goTgt, ok := kit.MakeFileChangePreviewTarget(agentproto.FileChangeMeta{
 		Path:      svcGo,
 		Kind:      "update",
@@ -998,7 +998,7 @@ func TestAttachedComposerTrayMicroPreviewAndSparkSettle(t *testing.T) {
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-tray"})
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
@@ -1073,7 +1073,7 @@ func TestAttachedComposerTrayMicroPreviewAndSparkSettle(t *testing.T) {
 	}
 	tt.ClickAt(firstLineRect.X+firstLineRect.W/2, firstLineRect.Y+firstLineRect.H/2)
 	tt.Frame()
-	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	rightBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if rightBlk == nil {
 		t.Fatalf("expected clicking inline diff micro-preview to open right-split Diff view")
 	}
@@ -1179,7 +1179,7 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 		}
 	}
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.bindActivePaneToSession(s1.ID)
 
 	tt := testpreview.NewTester(t, a.view, 1280, 820)
@@ -1420,7 +1420,7 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 	}
 
 	// Narrow 520pt (collapsed sidebar = ~480pt pane) and 380pt ultra-narrow responsive renders.
-	a.toggleSidebar()
+	a.wsCtrl().ToggleSidebar()
 	narrowSuites := []struct {
 		prefix string
 		width  int

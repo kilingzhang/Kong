@@ -235,7 +235,7 @@ func newM2AppHarness(t *testing.T, custom func(h *agentTestHarness, tr *testMock
 	h.waitForEvent(t, a, tt, "turn_started")
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	return h, a, tt, proj, sess, blkID
 }
 
@@ -456,7 +456,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	tt.Frame()
 
 	var previewBlk *UIBlock
-	for _, blk := range a.ensureLayout().Blocks {
+	for _, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
 			previewBlk = blk
 			break
@@ -472,7 +472,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	})
 	// Close file preview split so timeline pane gets full width back for later sub-steps.
 	if previewBlk != nil {
-		a.ensureLayout().closeBlock(previewBlk.ID)
+		a.wsCtrl().EnsureLayout().CloseBlock(previewBlk.ID)
 		tt.Frame()
 	}
 
@@ -1832,7 +1832,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 		t.Fatalf("expected /clear to wipe draft/attachments/skills/mentions, got draft=%q atts=%+v skills=%+v mentions=%+v", pv.draft, pv.attachments, pv.selectedSkills, pv.mentions)
 	}
 	runSlash("/new", "/new")
-	if b := a.ensureLayout().Blocks[blkID]; b != nil && b.SessionID != "" {
+	if b := a.wsCtrl().EnsureLayout().Blocks[blkID]; b != nil && b.SessionID != "" {
 		t.Fatalf("expected /new to open a fresh unbound draft pane, still bound to %q", b.SessionID)
 	}
 	// Re-bind back to active session to verify paste, drop, send, M1 polish, narrow bounds, and i18n.
@@ -1940,9 +1940,9 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	pv.reqDeck.contextPopoverOpen = false
 	tt.Frame()
 	// Close preview pane and open pending deck + context popover for live i18n check.
-	for id, blk := range a.ensureLayout().Blocks {
+	for id, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
-			a.ensureLayout().closeBlock(id)
+			a.wsCtrl().EnsureLayout().CloseBlock(id)
 		}
 	}
 	tt.SetSize(1024, 680)

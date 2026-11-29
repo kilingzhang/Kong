@@ -80,7 +80,7 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRowArgs) {
 	}
 	now := c.Now()
 	sessID := ""
-	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		sessID = blk.SessionID
 	}
 	sess, hasSess := a.agentFindSession(sessID)
@@ -197,7 +197,7 @@ func (a *app) agentOpenRollbackConfirm(blockID string, sv *agentSessionView, ite
 		return
 	}
 	sessID := ""
-	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		sessID = blk.SessionID
 	}
 	if sessID == "" {
@@ -325,13 +325,13 @@ func (a *app) agentRestoreDraft(sessionID string, restore *agentRestoreDraft) {
 		pv.compFocus.composerHandle.Focus()
 		a.savePersistedPaneDraft(blk, pv, "")
 	}
-	if blk := a.ensureLayout().Blocks[restore.blockID]; blk != nil && blk.SessionID == sessionID {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[restore.blockID]; blk != nil && blk.SessionID == sessionID {
 		apply(blk)
 		a.invalidateAllWindows()
 		return
 	}
 	applied := false
-	for _, blk := range a.ensureLayout().Blocks {
+	for _, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.SessionID == sessionID {
 			apply(blk)
 			applied = true
@@ -383,20 +383,20 @@ func (a *app) agentRollbackOverlay(c *ui.Context, t *ui.Theme, p kit.Palette) {
 
 	ui.DialogBase(c.Key("codex-rollback-confirm"), &st.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
-		sheet, bodyMaxH := a.configureAdaptiveDialog(c, backdrop, panel, 600)
+		sheet, bodyMaxH := a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, 600)
 		panel.Column().
 			Background(surf.PopoverBg).
 			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.30)).
 			Gap(12).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: surf.PopoverBorder, desktopRadius: 14, topPad: 18, horizPad: 18, bottomPad: 18})
+		a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: surf.PopoverBorder, DesktopRadius: 14, TopPad: 18, HorizPad: 18, BottomPad: 18})
 		if !st.open {
 			return
 		}
-		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "codex-rollback-confirm", sheet: sheet, open: &st.open, onDismiss: closeDialog, baseAlpha: 0.36, borderColor: surf.PopoverBorder}) {
+		if a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "codex-rollback-confirm", Sheet: sheet, Open: &st.open, OnDismiss: closeDialog, BaseAlpha: 0.36, BorderColor: surf.PopoverBorder}) {
 			return
 		}
 		c.OnWindowShortcut(0, ui.KeyEscape, closeDialog)
-		btnH := a.touchControlSize(c, 28)
+		btnH := a.wsCtrl().TouchControlSize(c, 28)
 		listMaxH := min(float32(330), max(float32(120), bodyMaxH-80))
 
 		panel.Children(func() {
@@ -464,7 +464,7 @@ func (a *app) renderAgentRollbackFilesList(c *ui.Context, args agentRollbackView
 
 	if st.fileCount > 8 {
 		ui.TextInputBase(c.Key("codex-rollback-file-filter"), &st.fileFilter).
-			Bind(&st.fileFilterH).FillWidth().Height(a.touchControlSize(c, 26)).Radius(7).Padding(0, 8).FontSize(11.5).
+			Bind(&st.fileFilterH).FillWidth().Height(a.wsCtrl().TouchControlSize(c, 26)).Radius(7).Padding(0, 8).FontSize(11.5).
 			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
 			TextColor(p.Text).PlaceholderColor(tones.Tertiary).
 			Placeholder(tx.AgentRollbackFileFilter()).Label(tx.AgentRollbackFileFilter()).Shrink(0)

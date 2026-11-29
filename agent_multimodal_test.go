@@ -202,7 +202,7 @@ func waitForFilePreviewPath(t *testing.T, a *app, tt *testpreview.Tester, wantPa
 	cleanWant := filepath.Clean(wantPath)
 	for i := 0; i < 60; i++ {
 		tt.Frame()
-		for _, blk := range a.ensureLayout().Blocks {
+		for _, blk := range a.wsCtrl().EnsureLayout().Blocks {
 			if blk == nil || blk.Kind != blockKindFilePreview {
 				continue
 			}

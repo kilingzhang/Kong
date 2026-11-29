@@ -25,8 +25,8 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 
 	// Simulate an iPad / mobile client connected to a macOS Kong Server ingress node.
 	mobileFlag := false
-	a.compactNavB.platformDesktopOverride = &mobileFlag
-	defer func() { a.compactNavB.platformDesktopOverride = nil }()
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobileFlag
+	defer func() { a.wsCtrl().NavB.PlatformDesktopOverride = nil }()
 
 	macCaps := kongproto.NodeCapabilities{
 		OS:                         "darwin",
@@ -174,7 +174,7 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 	a := newApp()
 	desktop := true
-	a.compactNavB.platformDesktopOverride = &desktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)

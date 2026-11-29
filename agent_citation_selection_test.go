@@ -78,7 +78,7 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	tt.Release(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
 	tt.Frame()
 
-	blockID := a.ensureLayout().activeWindow().FocusedBlockID
+	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.panes[blockID]
 	sel := citationSelectionFor(pv)
 	if sel == nil {
@@ -210,7 +210,7 @@ func TestAgentCitationCommentEditing(t *testing.T) {
 	click(t, tt, "Save")
 	tt.Frame()
 
-	blockID := a.ensureLayout().activeWindow().FocusedBlockID
+	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.panes[blockID]
 	if pv == nil || !strings.Contains(pv.draft, "comment=Looks+good") {
 		t.Fatalf("comment was not saved into the citation: %q", pv.draft)
@@ -231,9 +231,9 @@ func TestAgentCitationCommentEditing(t *testing.T) {
 		t.Fatalf("Escape did not remove the new cite: %q, wanted %q", pv.draft, before)
 	}
 	click(t, tt, a.msg().AgentCitationEditComment())
-	blocks := len(a.ensureLayout().Blocks)
+	blocks := len(a.wsCtrl().EnsureLayout().Blocks)
 	tt.Key(ui.Cmd, ui.KeyEnter)
-	if len(a.ensureLayout().Blocks) != blocks || pv.citations.citationComment != nil {
+	if len(a.wsCtrl().EnsureLayout().Blocks) != blocks || pv.citations.citationComment != nil {
 		t.Fatal("Cmd+Enter in the comment editor must send without splitting the pane")
 	}
 }
@@ -280,7 +280,7 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 			sv.ContentSeq++
 			tt.Frame()
 
-			blockID := a.ensureLayout().activeWindow().FocusedBlockID
+			blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 			pv := a.agent.panes[blockID]
 			cit := citation.Citation{
 				Version:       citation.Version,

@@ -19,7 +19,7 @@ import (
 func (a *app) renderAgentTurnMinimap(c *ui.Context, args agentTurnMinimapArgs) {
 	p, tx, blockID, pv, colMaxW, lane :=
 		args.p, args.tx, args.blockID, args.pv, args.colMaxW, args.lane
-	if pv == nil || a.useTouchUI(c) {
+	if pv == nil || a.wsCtrl().UseTouchUI(c) {
 		return
 	}
 	n := len(pv.turnMinimapY)
@@ -306,20 +306,20 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p kit.Palette
 		kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	b.OnClick(func() {
-		a.touchHapticSelection(c)
+		a.wsCtrl().TouchHapticSelection(c)
 		*open = !*open
 	})
 
 	folderServices := c.Services()
 	revealIc := kit.FolderIcon
 	copyPathIc := kit.CopyIcon
-	var hdrProjItems []phoneActionSheetItem
+	var hdrProjItems []kit.ActionSheetItem
 	if canRevealProj {
 		rootPath := proj.RootPath
-		hdrProjItems = append(hdrProjItems, phoneActionSheetItem{
-			label: tx.FilePreviewRevealInFinder(),
-			icon:  &revealIc,
-			run: func() {
+		hdrProjItems = append(hdrProjItems, kit.ActionSheetItem{
+			Label: tx.FilePreviewRevealInFinder(),
+			Icon:  &revealIc,
+			Run: func() {
 				if a.winLifecycle.runtimeReady && rootPath != "" {
 					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(rootPath)
 				}
@@ -328,15 +328,15 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p kit.Palette
 	}
 	if proj.RootPath != "" {
 		rootPath := proj.RootPath
-		hdrProjItems = append(hdrProjItems, phoneActionSheetItem{
-			label: tx.AgentCopyPath(),
-			icon:  &copyPathIc,
-			run: func() {
+		hdrProjItems = append(hdrProjItems, kit.ActionSheetItem{
+			Label: tx.AgentCopyPath(),
+			Icon:  &copyPathIc,
+			Run: func() {
 				folderServices.WriteClipboard(rootPath)
 			},
 		})
 	}
-	a.attachAdaptiveContextMenu(c, p, b, "hdr-proj-actions-"+proj.ID, shownText, hdrProjItems)
+	a.wsCtrl().AttachAdaptiveContextMenu(c, p, b, "hdr-proj-actions-"+proj.ID, shownText, hdrProjItems)
 
 	a.sidebarUI().RenderProjectPickerPopover(c, t, p, tones, tx, b, sidebarui.ProjectPickerProps{
 		KeyID:         fmt.Sprintf("bottom-proj-sheet-%p", selected),
@@ -346,7 +346,7 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p kit.Palette
 		CurrentProjID: proj.ID,
 		AttachFrom:    ui.AnchorTopStart,
 		AttachTo:      ui.AnchorBottomStart,
-		OnOpenSheet:   func() { a.blurFocusedInputs(c) },
+		OnOpenSheet:   func() { a.wsCtrl().BlurFocusedInputs(c) },
 	})
 	return b
 }
@@ -359,13 +359,13 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 		darkTheme := t.Dark
 		title, detail := tx.AgentEmptyNoProjectTitle(), tx.AgentEmptyNoProjectBody()
 		projectAction := tx.AgentAddProject()
-		if !a.isDesktopPlatform() && a.connectedProjectPickerServer(blk.ID) == "" {
+		if !a.wsCtrl().IsDesktopPlatform() && a.connectedProjectPickerServer(blk.ID) == "" {
 			title, detail = tx.RemoteHostsTitle(), ""
 			projectAction = tx.RemoteManageHosts()
 		}
 		col := ui.Column(c.Key("chat-empty-"+blk.ID)).Fill().Clip().Padding(12, 32, 16, 32).AlignItems(ui.Center).MinWidth(0)
 		dragOver := false
-		if a.isDesktopPlatform() {
+		if a.wsCtrl().IsDesktopPlatform() {
 			dragOver = col.FileDragOver()
 			if dropped := col.DroppedFiles(); len(dropped) > 0 {
 				a.agentAddDroppedProjectPaths(blk.ID, dropped)
@@ -412,7 +412,7 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 					if sc := a.shortcutDisplayFor("session.new"); sc != "" {
 						btnTip += "  " + sc
 					}
-					btnH := a.touchControlSize(c, 36)
+					btnH := a.wsCtrl().TouchControlSize(c, 36)
 					narrowBtn := a.viewport.IsCompactOrShort()
 					btn := ui.ButtonBase(c.Key("empty-add-project-"+blk.ID)).Height(btnH).Padding(0, 16).Radius(10).Gap(8).
 						AlignItems(ui.Center).Justify(ui.Center).Label(btnLabel).Tooltip(btnTip)
@@ -463,7 +463,7 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 					btn.OnClick(func() {
 						a.agentOpenProjectPicker(blk.ID)
 					})
-					if !a.isDesktopPlatform() && a.connectedProjectPickerServer(blk.ID) == "" {
+					if !a.wsCtrl().IsDesktopPlatform() && a.connectedProjectPickerServer(blk.ID) == "" {
 						services := c.Services()
 						qrBtn := kit.SettingsButton(c, "empty-scan-qr-"+blk.ID, p, tx.RemoteScanQR()).
 							Height(btnH).Padding(0, 14).Radius(10).

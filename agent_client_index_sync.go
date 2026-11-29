@@ -264,9 +264,9 @@ func (a *app) applyAgentIndex(snap agentproto.IndexSnapshot) {
 
 func (a *app) activeSidebarSessionID(wl *workspaceLayout) string {
 	if wl == nil {
-		wl = a.ensureLayout()
+		wl = a.wsCtrl().EnsureLayout()
 	}
-	win := wl.activeWindow()
+	win := wl.ActiveWindow()
 	if win == nil {
 		return ""
 	}
@@ -293,16 +293,16 @@ func (a *app) isActiveSessionVisibleForAutoRead() bool {
 	if a.shell().Screensaver.Open || a.shell().Onboarding.Open || a.settings.Window.InWindowOpen || a.usage.Open {
 		return false
 	}
-	if a.usesPhoneSessionRoot() && a.compactNavA.phoneOnSessionList {
+	if a.wsCtrl().UsesPhoneSessionRoot() && a.wsCtrl().NavA.PhoneOnSessionList {
 		return false
 	}
-	if a.compactNavA.compactWorkspace && a.compactNavA.compactSidebarOpen {
+	if a.wsCtrl().NavA.CompactWorkspace && a.wsCtrl().NavA.CompactSidebarOpen {
 		return false
 	}
 	if a.remoteDesktop().IsCoveringMainWindow() {
 		return false
 	}
-	if a.isDesktopPlatform() {
+	if a.wsCtrl().IsDesktopPlatform() {
 		if a.winLifecycle.windowUnfocused {
 			return false
 		}
@@ -336,7 +336,7 @@ func (a *app) markVisibleActiveSessionRead() {
 }
 
 func (a *app) pruneStaleBlockSessions() {
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	var staleTermSessions []string
 	for _, blk := range wl.Blocks {
 		if blk == nil {
@@ -350,8 +350,8 @@ func (a *app) pruneStaleBlockSessions() {
 			}
 		}
 	}
-	for k, stash := range a.paneMaps.sessionLayouts {
-		a.pruneParkedSideChatPanes(k, stash)
+	for k, stash := range a.wsCtrl().SessionLayouts {
+		a.wsCtrl().PruneParkedSideChatPanes(k, stash)
 		if sid, ok := strings.CutPrefix(k, "sess:"); ok && sid != "" {
 			if _, exists := a.agentFindSession(sid); !exists {
 				if !slices.Contains(staleTermSessions, sid) {
@@ -363,7 +363,7 @@ func (a *app) pruneStaleBlockSessions() {
 	for _, sid := range staleTermSessions {
 		a.closeTerminalsForSession(sid)
 	}
-	a.pruneStaleRightPanelSideChats()
+	a.wsCtrl().PruneStaleRightPanelSideChats()
 	for _, blk := range wl.Blocks {
 		if blk != nil && a.companion().PruneSideChatTabs(blk.ID) {
 			a.companion().CloseSideChatPaneBlock(blk.ID)
@@ -410,7 +410,7 @@ func (a *app) agentUnbindSessionPanes(sessionID string) {
 	if sess, ok := a.agentFindSession(sessionID); ok {
 		projectID = sess.ProjectID
 	}
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	var targets []*UIBlock
 	for _, blk := range wl.Blocks {
 		if blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID == sessionID {
@@ -436,9 +436,9 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 	}
 	pv := a.agent.ensurePaneView(blk.ID)
 	prevSessionID := blk.SessionID
-	prevOwnerKey := a.chatBlockOwnerKey(blk, prevSessionID, "")
-	nextOwnerKey := a.chatBlockOwnerKey(blk, sessionID, draftProjectID)
-	isCompanion := a.isCompanionBlock(blk)
+	prevOwnerKey := a.wsCtrl().ChatBlockOwnerKey(blk, prevSessionID, "")
+	nextOwnerKey := a.wsCtrl().ChatBlockOwnerKey(blk, sessionID, draftProjectID)
+	isCompanion := a.wsCtrl().IsCompanionBlock(blk)
 	if !isCompanion && sessionID != "" {
 		if s, ok := a.agentFindSession(sessionID); ok && s.IsHiddenChild() {
 			isCompanion = true
@@ -458,8 +458,8 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 		a.savePersistedPaneDraft(blk, pv, prevProjID)
 	}
 	if !isCompanion && prevOwnerKey != nextOwnerKey {
-		if win := a.ensureLayout().windowContainingBlock(blk.ID); win != nil {
-			a.stashSessionPanesForChatBlock(win, blk, prevSessionID, prevOwnerKey)
+		if win := a.wsCtrl().EnsureLayout().WindowContainingBlock(blk.ID); win != nil {
+			a.wsCtrl().StashSessionPanesForChatBlock(win, blk, prevSessionID, prevOwnerKey)
 		}
 	}
 	if prevSessionID != sessionID && !slices.Contains(blk.SideChatTabs, sessionID) {
@@ -503,8 +503,8 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 		targetProjID := a.agentDraftProjectIDForPane(blk, pv, draftProjectID)
 		a.restorePersistedUnboundDraftToPane(targetProjID, pv)
 		if !isCompanion && prevOwnerKey != nextOwnerKey {
-			if win := a.ensureLayout().windowContainingBlock(blk.ID); win != nil {
-				a.restoreSessionPanesForChatBlock(win, blk, nextOwnerKey)
+			if win := a.wsCtrl().EnsureLayout().WindowContainingBlock(blk.ID); win != nil {
+				a.wsCtrl().RestoreSessionPanesForChatBlock(win, blk, nextOwnerKey)
 			}
 		}
 		return
@@ -538,8 +538,8 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 		pv.citations.lastSyncedDraft = captureComposerDraftSnapshot(sessKey, pv)
 	}
 	if !isCompanion && prevOwnerKey != nextOwnerKey {
-		if win := a.ensureLayout().windowContainingBlock(blk.ID); win != nil {
-			a.restoreSessionPanesForChatBlock(win, blk, nextOwnerKey)
+		if win := a.wsCtrl().EnsureLayout().WindowContainingBlock(blk.ID); win != nil {
+			a.wsCtrl().RestoreSessionPanesForChatBlock(win, blk, nextOwnerKey)
 		}
 	}
 }

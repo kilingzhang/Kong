@@ -101,7 +101,7 @@ func (a *app) submitAgentTurn(req agentTurnSubmitRequest) {
 		alwaysThinking *bool
 		ultracode      bool
 	)
-	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		if pv := a.agent.panes[blockID]; pv != nil {
 			ctxWindow, alwaysThinking, ultracode, _ = a.agentResolvePaneClaudeExtras(blk, pv)
 		}
@@ -271,7 +271,7 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 	var blk *UIBlock
 	var pv *agentPaneView
 	if blockID != "" {
-		blk = a.ensureLayout().Blocks[blockID]
+		blk = a.wsCtrl().EnsureLayout().Blocks[blockID]
 		pv = a.agent.ensurePaneView(blockID)
 		if pv.creating.creatingSession {
 			return
@@ -295,7 +295,7 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 
 	restoreOnError := func() {
 		if blockID != "" {
-			if curBlk := a.ensureLayout().Blocks[blockID]; curBlk != nil && curBlk.SessionID == "" {
+			if curBlk := a.wsCtrl().EnsureLayout().Blocks[blockID]; curBlk != nil && curBlk.SessionID == "" {
 				a.restoreAgentPaneDraftOnError(blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
 				return
 			}
@@ -315,7 +315,7 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 		alwaysThinking *bool
 		ultracode      bool
 	)
-	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		ctxWindow, alwaysThinking, ultracode, _ = a.agentResolvePaneClaudeExtras(blk, pv)
 	}
 	sid, _ := splitServerEntityID(projectID)
@@ -530,7 +530,7 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 	var steerCtxWin string
 	var steerAlwaysThink *bool
 	var steerUltra bool
-	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		if pv := a.agent.panes[blockID]; pv != nil {
 			steerEngine = a.effectivePaneEngine(blk, pv)
 			steerCtxWin, steerAlwaysThink, steerUltra, _ = a.agentResolvePaneClaudeExtras(blk, pv)
@@ -587,7 +587,7 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 		pv.creating.pinnedBottom = true
 		pv.scrollAnchor.holdScrollFrames = 0
 		pv.scroll.Y = math.MaxFloat32
-		if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+		if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 			a.clearPersistedComposerDraftForPane(blk, pv)
 		} else {
 			a.clearPersistedComposerDraftByKey(agentchat.SessionDraftKey(sessionID))
@@ -700,7 +700,7 @@ func (a *app) agentRespondRequest(sessionID, requestID string, decision agentpro
 	if a.agent.reqInFlight[requestID] {
 		return
 	}
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	for blockID, pv := range a.agent.panes {
 		if pv == nil {
 			continue
@@ -721,7 +721,7 @@ func (a *app) agentRespondRequest(sessionID, requestID string, decision agentpro
 	sv := a.agent.ensureSessionView(sessionID)
 	finish := func(err error) {
 		delete(a.agent.reqInFlight, requestID)
-		curLayout := a.ensureLayout()
+		curLayout := a.wsCtrl().EnsureLayout()
 		for blockID, pv := range a.agent.panes {
 			if pv == nil {
 				continue

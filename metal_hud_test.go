@@ -349,8 +349,8 @@ func TestMetalHUDClearsRightPanelSideChatActions(t *testing.T) {
 	}
 	a.applyAgentIndex(snap)
 
-	wl := a.ensureLayout()
-	parentBlock := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	parentBlock := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	parentBlock.SessionID = parent.ID
 	if id := a.companion().OpenSideChatPane(side.ID, parentBlock.ID); id == "" {
 		t.Fatal("side chat did not open in Right Panel")

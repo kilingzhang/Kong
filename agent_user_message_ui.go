@@ -141,7 +141,7 @@ func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p ki
 		label = tx.AgentMessageShowLess()
 	}
 	btnH := float32(20)
-	if a.useTouchUI(c) {
+	if a.wsCtrl().UseTouchUI(c) {
 		btnH = 38
 	}
 	btn := ui.ButtonBase(c.Key("user-msg-toggle-"+itemKey)).Height(btnH).Padding(0, 6).Radius(7).
@@ -165,7 +165,7 @@ func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p ki
 		kit.RenderDisclosureChevron(c, 12, 1, rot, color)
 	})
 	btn.OnClick(func() {
-		a.touchHapticSelection(c)
+		a.wsCtrl().TouchHapticSelection(c)
 		if sv == nil {
 			return
 		}
@@ -232,7 +232,7 @@ func (a *app) renderAgentRunningActionCluster(c *ui.Context, args agentRunningCl
 	if actionSize <= 0 {
 		actionSize = kit.WorkspaceControlSize(c, 30)
 	}
-	if a.useTouchUI(c) {
+	if a.wsCtrl().UseTouchUI(c) {
 		a.renderAgentTouchRunningActions(c, args, agentRunningClusterRenderState{
 			actionSize: actionSize, scale: scale, alpha: alpha,
 			sendPressedScale: sendPressedScale, stopPressedScale: stopPressedScale,
@@ -320,7 +320,7 @@ func (a *app) renderAgentTouchRunningActions(
 			})
 		})
 		stopBtn.OnClick(func() {
-			a.touchHapticWarning(c)
+			a.wsCtrl().TouchHapticWarning(c)
 			if onInterrupt != nil {
 				onInterrupt()
 			}
@@ -348,28 +348,28 @@ func (a *app) renderAgentTouchRunningActions(
 				ui.Text(c, st.primaryLabel).FontSize(13).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 			})
 			queueBtn.OnClick(func() {
-				a.touchHapticMedium(c)
+				a.wsCtrl().TouchHapticMedium(c)
 				sendDraftWithMode(st.defaultSteer)
 			})
-			a.attachAdaptiveContextMenuLazy(c, p, queueBtn, "composer-followup-mode-"+blk.ID, tx.AgentFollowUpMenuTitle(), func() []phoneActionSheetItem {
-				queueItem := phoneActionSheetItem{
-					label:    tx.AgentQueueButton(),
-					subtitle: tx.AgentFollowUpQueueShortDesc(),
-					icon:     &agentQueueIcon,
-					checked:  !st.defaultSteer,
-					run:      func() { sendDraftWithMode(false) },
+			a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, queueBtn, "composer-followup-mode-"+blk.ID, tx.AgentFollowUpMenuTitle(), func() []kit.ActionSheetItem {
+				queueItem := kit.ActionSheetItem{
+					Label:    tx.AgentQueueButton(),
+					Subtitle: tx.AgentFollowUpQueueShortDesc(),
+					Icon:     &agentQueueIcon,
+					Checked:  !st.defaultSteer,
+					Run:      func() { sendDraftWithMode(false) },
 				}
-				steerItem := phoneActionSheetItem{
-					label:    tx.AgentFollowUpSteerNowAction(),
-					subtitle: tx.AgentFollowUpSteerShortDesc(),
-					icon:     &agentSteerIcon,
-					checked:  st.defaultSteer,
-					run:      func() { sendDraftWithMode(true) },
+				steerItem := kit.ActionSheetItem{
+					Label:    tx.AgentFollowUpSteerNowAction(),
+					Subtitle: tx.AgentFollowUpSteerShortDesc(),
+					Icon:     &agentSteerIcon,
+					Checked:  st.defaultSteer,
+					Run:      func() { sendDraftWithMode(true) },
 				}
 				if st.defaultSteer {
-					return []phoneActionSheetItem{steerItem, queueItem}
+					return []kit.ActionSheetItem{steerItem, queueItem}
 				}
-				return []phoneActionSheetItem{queueItem, steerItem}
+				return []kit.ActionSheetItem{queueItem, steerItem}
 			})
 		}
 	})

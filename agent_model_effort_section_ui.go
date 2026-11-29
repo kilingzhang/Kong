@@ -268,7 +268,7 @@ func (a *app) renderModelEffortFastControl(c *ui.Context, fc *modelEffortFrameCt
 		}
 		fastBtn.Children(func() { boltIcon.StandardView(c, fastCol) })
 		fastBtn.OnClick(func() {
-			a.touchHapticSelection(c)
+			a.wsCtrl().TouchHapticSelection(c)
 			if fc.props.onToggleFast != nil {
 				fc.props.onToggleFast(!isFast)
 			}
@@ -295,7 +295,7 @@ func (a *app) renderModelEffortResetControl(c *ui.Context, fc *modelEffortFrameC
 	}
 	resetBtn.Children(func() { kit.AgentResetIcon.StandardView(c, resetCol) })
 	resetBtn.OnClick(func() {
-		a.touchHapticSelection(c)
+		a.wsCtrl().TouchHapticSelection(c)
 		if fc.props.onReset != nil {
 			fc.props.onReset()
 		}
@@ -534,7 +534,7 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 					ui.Text(c, tx.AgentImageEditorDone()).FontSize(13).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
 				})
 				doneBtn.OnClick(func() {
-					a.touchHapticLight(c)
+					a.wsCtrl().TouchHapticLight(c)
 					*fc.searchFocused = false
 					*st.open = false
 					*st.listOpen = false
@@ -633,7 +633,7 @@ func (a *app) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFrameCtx)
 					}
 					clr.Children(func() { kit.CloseIcon.DrawView(c, 12, tones.Tertiary, 0, false) })
 					clr.OnClick(func() {
-						a.touchHapticLight(c)
+						a.wsCtrl().TouchHapticLight(c)
 						*st.query = ""
 					})
 				}
@@ -650,7 +650,7 @@ func (a *app) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFrameCtx)
 					ui.Text(c, tx.AgentRenameCancel()).FontSize(14).FontWeight(500).TextColor(p.Accent).SingleLine()
 				})
 				cancelBtn.OnClick(func() {
-					a.touchHapticLight(c)
+					a.wsCtrl().TouchHapticLight(c)
 					*st.query = ""
 					*fc.searchFocused = false
 				})

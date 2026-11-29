@@ -135,7 +135,7 @@ func (a *app) renderComposerAttachButton(c *ui.Context, fc *composerRenderCtx, s
 
 func (a *app) renderComposerTouchPlusButton(c *ui.Context, fc *composerRenderCtx, size float32) {
 	p, tones, surf, tx, blk, pv := fc.p, fc.tones, fc.surf, fc.tx, fc.blk, fc.pv
-	if !a.useTouchUI(c) {
+	if !a.wsCtrl().UseTouchUI(c) {
 		return
 	}
 	plusBtn := ui.ButtonBase(c.Key("composer-plus-"+blk.ID)).
@@ -167,7 +167,7 @@ func (a *app) renderComposerTouchPlusButton(c *ui.Context, fc *composerRenderCtx
 	if kit.IsPhoneWorkspace(c) {
 		plusOpen := ui.Local(c.Root(), "composer-plus-open-"+blk.ID, func() bool { return false })
 		plusBtn.OnClick(func() {
-			a.touchHapticSelection(c)
+			a.wsCtrl().TouchHapticSelection(c)
 			*plusOpen = !*plusOpen
 		})
 		kit.PhonePopoverOrSheet(c, plusBtn, kit.PhonePopoverSheetOpts{Key: "composer-plus-sheet-" + blk.ID, Open: plusOpen, Title: tx.AgentComposerActionsLabel(),
@@ -203,7 +203,7 @@ func (a *app) renderComposerTouchPlusButton(c *ui.Context, fc *composerRenderCtx
 						ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
 					})
 					row.OnClick(func() {
-						a.touchHapticSelection(c)
+						a.wsCtrl().TouchHapticSelection(c)
 						*plusOpen = false
 						item.run()
 					})
@@ -212,7 +212,7 @@ func (a *app) renderComposerTouchPlusButton(c *ui.Context, fc *composerRenderCtx
 		})
 	} else {
 		plusBtn.Menu(func(menu *ui.Menu) {
-			if !a.isDesktopPlatform() {
+			if !a.wsCtrl().IsDesktopPlatform() {
 				if menu.Item(tx.AgentAttachPhotos()).Chosen() {
 					a.agentPickImages(blk.ID, false)
 				}
@@ -278,7 +278,7 @@ func (a *app) renderComposerSuggestionChips(c *ui.Context, fc *composerRenderCtx
 	})
 	suggested := fc.offeredSuggestion
 	acceptBtn.OnClick(func() {
-		a.touchHapticSelection(c)
+		a.wsCtrl().TouchHapticSelection(c)
 		pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: suggested}
 		pv.compFocus.composerHandle.Focus(c)
 		a.invalidateAllWindows()
@@ -298,7 +298,7 @@ func (a *app) renderComposerSuggestionChips(c *ui.Context, fc *composerRenderCtx
 		kit.ApplyTouchPressScale(c, dismissBtn, 0.92, fc.disableMotion)
 		dismissBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 		dismissBtn.OnClick(func() {
-			a.touchHapticLight(c)
+			a.wsCtrl().TouchHapticLight(c)
 			a.agentDismissPromptSuggestion(sessID, turnID)
 			a.invalidateAllWindows()
 		})
@@ -367,7 +367,7 @@ func (a *app) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, 
 		Center().Shrink(0).Label(btnLabel).
 		Tooltip(btnTooltip).Disabled(!btnEnabled)
 	visualSize := actionHeight
-	if (fc.vpFlags.compactCapsuleInline || a.useTouchUI(c)) && actionHeight > 36 {
+	if (fc.vpFlags.compactCapsuleInline || a.wsCtrl().UseTouchUI(c)) && actionHeight > 36 {
 		visualSize = 36
 	}
 	activeBg := p.Accent
@@ -432,7 +432,7 @@ func (a *app) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, 
 		if !btnEnabled {
 			return
 		}
-		a.touchHapticMedium(c)
+		a.wsCtrl().TouchHapticMedium(c)
 		if showContinue {
 			if !fc.disableMotion {
 				pv.lastSendAt = c.Now()
@@ -643,12 +643,12 @@ func (a *app) handleComposerTextKey(
 			k.SetText("")
 			return true
 		}
-		if k.Mods == 0 && !fc.running && strings.TrimSpace(k.Text()) == "" && isDraftSideChatBlock(blk) && a.isUntouchedDraftSideChat(blk) {
-			if rpID := a.rightPanelOwningSubBlock(blk.ID); rpID != "" {
-				if rp := a.paneMaps.rightPanels[rpID]; rp != nil {
-					for _, s := range rp.surfaces {
+		if k.Mods == 0 && !fc.running && strings.TrimSpace(k.Text()) == "" && kit.IsDraftSideChatBlock(blk) && a.wsCtrl().IsUntouchedDraftSideChat(blk) {
+			if rpID := a.wsCtrl().RightPanelOwningSubBlock(blk.ID); rpID != "" {
+				if rp := a.wsCtrl().RightPanels[rpID]; rp != nil {
+					for _, s := range rp.Surfaces {
 						if s.SubBlockID == blk.ID {
-							a.closeRightPanelSurface(rpID, rp, s.ID)
+							a.wsCtrl().CloseRightPanelSurface(rpID, rp, s.ID)
 							return true
 						}
 					}
@@ -800,7 +800,7 @@ func (a *app) renderAgentUnifiedComposerCardContents(
 			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsSideChat() {
 				fc.basePlaceholder = tx.AgentSideChatComposerPlaceholder()
 			}
-		} else if isDraftSideChatBlock(blk) {
+		} else if kit.IsDraftSideChatBlock(blk) {
 			fc.basePlaceholder = tx.AgentSideChatComposerPlaceholder()
 		}
 		fc.placeholderText = fc.basePlaceholder

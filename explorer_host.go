@@ -49,7 +49,7 @@ func toExplorerBlockRef(blk *UIBlock) explorer.BlockRef {
 		ExplorerSelectedPath: blk.ExplorerSelectedPath,
 		ExplorerExpanded:     blk.ExplorerExpanded,
 		ExplorerShowHidden:   blk.ExplorerShowHidden,
-		LastBoundsH:          blk.lastBounds.H,
+		LastBoundsH:          blk.LastBounds.H,
 	}
 }
 
@@ -169,20 +169,20 @@ func (h *explorerHost) FindSession(sessionID string) (agentproto.Session, bool) 
 }
 
 func (h *explorerHost) RightPanelOwningSubBlock(blockID string) string {
-	return h.a.rightPanelOwningSubBlock(blockID)
+	return h.a.wsCtrl().RightPanelOwningSubBlock(blockID)
 }
 
 func (h *explorerHost) OpenFileInRightPanel(rpID, projectRoot string, target kit.FilePreviewTarget) bool {
-	return h.a.openFileInRightPanel(rpID, projectRoot, target)
+	return h.a.wsCtrl().OpenFileInRightPanel(rpID, projectRoot, target)
 }
 
 func (h *explorerHost) EnterPhoneThreadView() {
-	h.a.enterPhoneThreadView()
+	h.a.wsCtrl().EnterPhoneThreadView()
 }
 
 func (h *explorerHost) EnsureTiledFilePreviewBlock(sourceBlockID string) (blockID, defaultServerID string, ok bool) {
-	wl := h.a.ensureLayout()
-	win := wl.activeWindow()
+	wl := h.a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil {
 		return "", "", false
 	}
@@ -197,7 +197,7 @@ func (h *explorerHost) EnsureTiledFilePreviewBlock(sourceBlockID string) (blockI
 		return "", "", false
 	}
 	var tiledIDs []string
-	collectLeafBlockIDs(tiled.Layout, &tiledIDs)
+	kit.CollectLeafBlockIDs(tiled.Layout, &tiledIDs)
 
 	var previewBlk *UIBlock
 	for _, id := range tiledIDs {
@@ -218,28 +218,28 @@ func (h *explorerHost) EnsureTiledFilePreviewBlock(sourceBlockID string) (blockI
 		var newID string
 		sourceBlk := wl.Blocks[sourceBlockID]
 		if sourceBlk != nil && sourceBlk.Kind == blockKindExplorer {
-			if ownerChat := h.a.owningChatBlockInWindow(win, sourceBlk); ownerChat != nil && slices.Contains(tiledIDs, ownerChat.ID) {
-				newID = wl.splitBlockWithPercent(ownerChat.ID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
+			if ownerChat := h.a.wsCtrl().OwningChatBlockInWindow(win, sourceBlk); ownerChat != nil && slices.Contains(tiledIDs, ownerChat.ID) {
+				newID = wl.SplitBlockWithPercent(ownerChat.ID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
 			} else if chat := h.a.primaryChatBlockInWindow(win); chat != nil && slices.Contains(tiledIDs, chat.ID) {
-				newID = wl.splitBlockWithPercent(chat.ID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
+				newID = wl.SplitBlockWithPercent(chat.ID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
 			} else {
-				newID = wl.splitBlockSideWithPercent(anchorID, "left", blockKindFilePreview, 28)
+				newID = wl.SplitBlockSideWithPercent(anchorID, "left", blockKindFilePreview, 28)
 			}
 		} else {
-			newID = wl.splitBlockWithPercent(anchorID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
+			newID = wl.SplitBlockWithPercent(anchorID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
 		}
 		if newID == "" {
 			return "", "", false
 		}
 		previewBlk = wl.Blocks[newID]
-		h.a.bindAuxiliaryBlockOwnerFromAnchor(previewBlk, wl.Blocks[anchorID])
+		h.a.wsCtrl().BindAuxiliaryBlockOwnerFromAnchor(previewBlk, wl.Blocks[anchorID])
 	} else {
 		win.FocusedBlockID = previewBlk.ID
 		if win.ZoomedBlockID != "" && win.ZoomedBlockID != previewBlk.ID {
 			win.ZoomedBlockID = ""
 		}
 		if src := wl.Blocks[sourceBlockID]; src != nil {
-			h.a.rebindAuxiliaryBlockOwnerFromAnchor(previewBlk, src)
+			h.a.wsCtrl().RebindAuxiliaryBlockOwnerFromAnchor(previewBlk, src)
 		}
 	}
 	if previewBlk == nil {
@@ -256,8 +256,8 @@ func (h *explorerHost) EnsureTiledFilePreviewBlock(sourceBlockID string) (blockI
 
 func (h *explorerHost) EnsureTiledExplorerBlock(sourceBlockID, rootOverride, serverID string) (blockID string, retargeted, ok bool) {
 	sid := normalizeServerID(serverID)
-	wl := h.a.ensureLayout()
-	win := wl.activeWindow()
+	wl := h.a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil {
 		return "", false, false
 	}
@@ -271,14 +271,14 @@ func (h *explorerHost) EnsureTiledExplorerBlock(sourceBlockID, rootOverride, ser
 	if tiled == nil {
 		return "", false, false
 	}
-	h.a.enterPhoneThreadView()
+	h.a.wsCtrl().EnterPhoneThreadView()
 	var ids []string
-	collectLeafBlockIDs(tiled.Layout, &ids)
+	kit.CollectLeafBlockIDs(tiled.Layout, &ids)
 
 	for _, id := range ids {
-		if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindExplorer && h.a.blockMatchesAnchorOwner(blk, sourceBlockID, win) {
+		if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindExplorer && h.a.wsCtrl().BlockMatchesAnchorOwner(blk, sourceBlockID, win) {
 			win.FocusedBlockID = id
-			h.a.bindAuxiliaryBlockOwnerFromAnchor(blk, wl.Blocks[sourceBlockID])
+			h.a.wsCtrl().BindAuxiliaryBlockOwnerFromAnchor(blk, wl.Blocks[sourceBlockID])
 			if strings.TrimSpace(rootOverride) != "" {
 				blk.ServerID = sid
 				blk.ProjectID = ""
@@ -308,7 +308,7 @@ func (h *explorerHost) EnsureTiledExplorerBlock(sourceBlockID, rootOverride, ser
 	if anchorID == "" {
 		return "", false, false
 	}
-	newID := wl.splitBlockWithPercent(anchorID, "horizontal", blockKindExplorer, kit.GoldenSplitPct)
+	newID := wl.SplitBlockWithPercent(anchorID, "horizontal", blockKindExplorer, kit.GoldenSplitPct)
 	if newID == "" {
 		return "", false, false
 	}
@@ -319,7 +319,7 @@ func (h *explorerHost) EnsureTiledExplorerBlock(sourceBlockID, rootOverride, ser
 	blk.ExplorerRoot = strings.TrimSpace(rootOverride)
 	blk.ExplorerExpanded = make(map[string]bool)
 	blk.ExplorerShowHidden = false
-	h.a.bindAuxiliaryBlockOwnerFromAnchor(blk, wl.Blocks[anchorID])
+	h.a.wsCtrl().BindAuxiliaryBlockOwnerFromAnchor(blk, wl.Blocks[anchorID])
 	if blk.ExplorerRoot != "" {
 		blk.ServerID = sid
 		blk.ProjectID = ""
@@ -338,10 +338,10 @@ func (h *explorerHost) bindExplorerProject(blk *UIBlock, sourceBlockID string, w
 	if blk == nil {
 		return
 	}
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	if sourceBlockID != "" {
 		if anchor := wl.Blocks[sourceBlockID]; anchor != nil {
-			blk.ServerID = serverIDForBlock(anchor)
+			blk.ServerID = kit.ServerIDForBlock(anchor)
 			if anchor.ProjectID != "" {
 				blk.ProjectID = anchor.ProjectID
 				blk.ServerID, _ = splitServerEntityID(anchor.ProjectID)
@@ -355,7 +355,7 @@ func (h *explorerHost) bindExplorerProject(blk *UIBlock, sourceBlockID string, w
 	}
 	if blk.ProjectID == "" && win != nil {
 		if chat := h.a.primaryChatBlockInWindow(win); chat != nil {
-			blk.ServerID = serverIDForBlock(chat)
+			blk.ServerID = kit.ServerIDForBlock(chat)
 			if proj, ok := h.a.agentPaneProject(chat); ok {
 				blk.ProjectID = proj.ID
 				blk.ServerID, _ = splitServerEntityID(proj.ID)
@@ -365,13 +365,13 @@ func (h *explorerHost) bindExplorerProject(blk *UIBlock, sourceBlockID string, w
 }
 
 func (h *explorerHost) InitExplorerSplitMeta(newBlockID, srcBlockID string) (serverID, projectID, explorerRoot string, ok bool) {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	nb := wl.Blocks[newBlockID]
 	src := wl.Blocks[srcBlockID]
 	if nb == nil || src == nil {
 		return "", "", "", false
 	}
-	nb.ServerID = serverIDForBlock(src)
+	nb.ServerID = kit.ServerIDForBlock(src)
 	nb.ProjectID = src.ProjectID
 	nb.ExplorerRoot = src.ExplorerRoot
 	nb.ExplorerExpanded = make(map[string]bool)
@@ -379,13 +379,13 @@ func (h *explorerHost) InitExplorerSplitMeta(newBlockID, srcBlockID string) (ser
 }
 
 func (h *explorerHost) InitFilePreviewFloatMeta(newBlockID, srcBlockID string) (serverID string, ok bool) {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	nb := wl.Blocks[newBlockID]
 	src := wl.Blocks[srcBlockID]
 	if nb == nil || src == nil {
 		return "", false
 	}
-	nb.ServerID = serverIDForBlock(src)
+	nb.ServerID = kit.ServerIDForBlock(src)
 	nb.SessionID = src.SessionID
 	nb.ProjectID = src.ProjectID
 	nb.FilePath = src.FilePath
@@ -536,13 +536,13 @@ func (h *explorerHost) AgentChatColumnMaxWidth(canvasW float32) float32 {
 }
 
 func (h *explorerHost) EstimatedCanvasWidth(c *ui.Context) float32 {
-	return h.a.estimatedCanvasWidth(c)
+	return h.a.wsCtrl().EstimatedCanvasWidth(c)
 }
 
 // ShellChromePort
 
 func (h *explorerHost) IsDesktopPlatform() bool {
-	return h.a.isDesktopPlatform()
+	return h.a.wsCtrl().IsDesktopPlatform()
 }
 
 func (h *explorerHost) IsCompactViewport() bool {
@@ -550,19 +550,19 @@ func (h *explorerHost) IsCompactViewport() bool {
 }
 
 func (h *explorerHost) IsPhoneWorkspace() bool {
-	return h.a.compactNavA.phoneWorkspace
+	return h.a.wsCtrl().NavA.PhoneWorkspace
 }
 
 func (h *explorerHost) UseTouchUI(c *ui.Context) bool {
-	return h.a.useTouchUI(c)
+	return h.a.wsCtrl().UseTouchUI(c)
 }
 
 func (h *explorerHost) TouchControlSize(c *ui.Context, standard float32) float32 {
-	return h.a.touchControlSize(c, standard)
+	return h.a.wsCtrl().TouchControlSize(c, standard)
 }
 
 func (h *explorerHost) TouchHapticSelection(c *ui.Context) {
-	h.a.touchHapticSelection(c)
+	h.a.wsCtrl().TouchHapticSelection(c)
 }
 
 func (h *explorerHost) MotionDisabled(c *ui.Context) bool {
@@ -727,21 +727,21 @@ func (h *companionHost) ApplySideChatClose(serverID, sessionID string, snap *age
 }
 
 func (h *companionHost) BlockByID(blockID string) (companionui.BlockRef, bool) {
-	blk := h.a.ensureLayout().Blocks[blockID]
+	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil {
 		return companionui.BlockRef{}, false
 	}
 	return toCompanionBlockRef(blk), true
 }
 func (h *companionHost) FindBlockIncludingHidden(blockID string) (companionui.BlockRef, bool) {
-	blk := h.a.findBlockIncludingHidden(blockID)
+	blk := h.a.wsCtrl().FindBlockIncludingHidden(blockID)
 	if blk == nil {
 		return companionui.BlockRef{}, false
 	}
 	return toCompanionBlockRef(blk), true
 }
 func (h *companionHost) AllLayoutBlocks() []companionui.BlockRef {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	out := make([]companionui.BlockRef, 0, len(wl.Blocks))
 	for _, blk := range wl.Blocks {
 		if blk != nil {
@@ -751,21 +751,21 @@ func (h *companionHost) AllLayoutBlocks() []companionui.BlockRef {
 	return out
 }
 func (h *companionHost) WindowContainingBlock(blockID string) (string, []string, bool) {
-	win := h.a.ensureLayout().windowContainingBlock(blockID)
+	win := h.a.wsCtrl().EnsureLayout().WindowContainingBlock(blockID)
 	if win == nil {
 		return "", nil, false
 	}
-	return win.ID, leafBlockIDsInWindow(win), true
+	return win.ID, kit.LeafBlockIDsInWindow(win), true
 }
 func (h *companionHost) ActiveWindowID() string {
-	win := h.a.ensureLayout().activeWindow()
+	win := h.a.wsCtrl().EnsureLayout().ActiveWindow()
 	if win == nil {
 		return ""
 	}
 	return win.ID
 }
 func (h *companionHost) SetActiveWindowID(windowID string) {
-	h.a.ensureLayout().ActiveWindowID = windowID
+	h.a.wsCtrl().EnsureLayout().ActiveWindowID = windowID
 }
 func findWorkspaceWindowByID(wl *workspaceLayout, windowID string) *WorkspaceWindow {
 	if wl == nil || windowID == "" {
@@ -780,67 +780,67 @@ func findWorkspaceWindowByID(wl *workspaceLayout, windowID string) *WorkspaceWin
 }
 
 func (h *companionHost) WindowZoomedBlockID(windowID string) string {
-	if win := findWorkspaceWindowByID(h.a.ensureLayout(), windowID); win != nil {
+	if win := findWorkspaceWindowByID(h.a.wsCtrl().EnsureLayout(), windowID); win != nil {
 		return win.ZoomedBlockID
 	}
 	return ""
 }
 func (h *companionHost) ClearWindowZoom(windowID string) {
-	if win := findWorkspaceWindowByID(h.a.ensureLayout(), windowID); win != nil {
+	if win := findWorkspaceWindowByID(h.a.wsCtrl().EnsureLayout(), windowID); win != nil {
 		win.ZoomedBlockID = ""
 	}
 }
 func (h *companionHost) UnzoomWindowExcept(windowID, keepBlockID string) {
-	if win := findWorkspaceWindowByID(h.a.ensureLayout(), windowID); win != nil && win.ZoomedBlockID != "" && win.ZoomedBlockID != keepBlockID {
+	if win := findWorkspaceWindowByID(h.a.wsCtrl().EnsureLayout(), windowID); win != nil && win.ZoomedBlockID != "" && win.ZoomedBlockID != keepBlockID {
 		win.ZoomedBlockID = ""
 	}
 }
 func (h *companionHost) BlockOwnerSlot(blockID string) (string, string, bool, bool) {
-	return h.a.blockOwnerSlot(h.a.ensureLayout().Blocks[blockID])
+	return h.a.wsCtrl().BlockOwnerSlot(h.a.wsCtrl().EnsureLayout().Blocks[blockID])
 }
 func (h *companionHost) MarkCompanionBlockOwner(blockID, rootSessionID, rootBlockID string) {
-	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		blk.Companion = true
-		h.a.setAuxiliaryBlockOwner(blk, rootSessionID, rootBlockID)
+		h.a.wsCtrl().SetAuxiliaryBlockOwner(blk, rootSessionID, rootBlockID)
 	}
 }
 func (h *companionHost) FocusWorkspaceBlock(windowID, blockID string) bool {
-	wl := h.a.ensureLayout()
-	return wl.focusWorkspaceBlock(findWorkspaceWindowByID(wl, windowID), blockID)
+	wl := h.a.wsCtrl().EnsureLayout()
+	return wl.FocusWorkspaceBlock(findWorkspaceWindowByID(wl, windowID), blockID)
 }
 func (h *companionHost) SwitchBlockSession(blockID, sessionID string) {
-	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		h.a.switchBlockSession(blk, sessionID)
 	}
 }
 func (h *companionHost) ResetAndSwitchBlockSession(blockID, sessionID string) {
-	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		blk.SessionID = ""
 		h.a.switchBlockSession(blk, sessionID)
 	}
 }
 func (h *companionHost) SetBlockSideChatTabs(blockID string, tabs []string) {
-	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		blk.SideChatTabs = tabs
 	}
 }
 func (h *companionHost) SplitCompanionChatRight(windowID, rootBlockID, rootSessionID, childSessionID string) (string, bool) {
-	wl := h.a.ensureLayout()
-	newID := wl.splitBlockSideWithPercent(rootBlockID, "right", blockKindAgentChat, 62)
+	wl := h.a.wsCtrl().EnsureLayout()
+	newID := wl.SplitBlockSideWithPercent(rootBlockID, "right", blockKindAgentChat, 62)
 	newBlk := wl.Blocks[newID]
 	if newBlk == nil {
 		return "", false
 	}
 	newBlk.Companion = true
-	h.a.setAuxiliaryBlockOwner(newBlk, rootSessionID, rootBlockID)
+	h.a.wsCtrl().SetAuxiliaryBlockOwner(newBlk, rootSessionID, rootBlockID)
 	newBlk.SideChatTabs = []string{childSessionID}
 	return newID, true
 }
 func (h *companionHost) CloseBlockWithReplacement(windowID, blockID string) bool {
-	return h.a.ensureLayout().closeBlockWithReplacement(blockID, true)
+	return h.a.wsCtrl().EnsureLayout().CloseBlockWithReplacement(blockID, true)
 }
 func (h *companionHost) ToggleZoomBlock(blockID string) {
-	h.a.ensureLayout().toggleZoom(blockID)
+	h.a.wsCtrl().EnsureLayout().ToggleZoom(blockID)
 }
 func (h *companionHost) BindActivePaneToSession(sessionID string) {
 	h.a.bindActivePaneToSession(sessionID)
@@ -852,33 +852,33 @@ func (h *companionHost) BindWorkspaceChat(rootID, preferredParentBlockID string)
 	return ""
 }
 func (h *companionHost) ChatBlockForSessionInWindow(windowID, rootID string) string {
-	if blk := h.a.chatBlockForSessionInWindow(findWorkspaceWindowByID(h.a.ensureLayout(), windowID), rootID); blk != nil {
+	if blk := h.a.chatBlockForSessionInWindow(findWorkspaceWindowByID(h.a.wsCtrl().EnsureLayout(), windowID), rootID); blk != nil {
 		return blk.ID
 	}
 	return ""
 }
 func (h *companionHost) FindRightPanelSideChat(sideChatID string) (string, string, string, string, bool) {
-	win, rpBlk, rp, surf, subBlk := h.a.findRightPanelSideChat(sideChatID)
+	win, rpBlk, rp, surf, subBlk := h.a.wsCtrl().FindRightPanelSideChat(sideChatID)
 	if win == nil || rpBlk == nil || rp == nil || surf == nil || subBlk == nil {
 		return "", "", "", "", false
 	}
 	return win.ID, rpBlk.ID, surf.ID, subBlk.ID, true
 }
 func (h *companionHost) OpenRightPanelSurface(parentBlockID, sideChatID string) string {
-	return h.a.openRightPanelSurface(parentBlockID, rpKindSideChat, sideChatID)
+	return h.a.wsCtrl().OpenRightPanelSurface(parentBlockID, rpKindSideChat, sideChatID)
 }
 func (h *companionHost) ActivateRightPanelSideChat(winID, rpBlockID, surfID, subBlockID string) bool {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	win := findWorkspaceWindowByID(wl, winID)
-	rp := h.a.paneMaps.rightPanels[rpBlockID]
+	rp := h.a.wsCtrl().RightPanels[rpBlockID]
 	if win == nil || rp == nil {
 		return false
 	}
 	wl.ActiveWindowID = win.ID
-	if !wl.focusWorkspaceBlock(win, rpBlockID) {
+	if !wl.FocusWorkspaceBlock(win, rpBlockID) {
 		return false
 	}
-	rp.activeSurfaceID = surfID
+	rp.ActiveSurfaceID = surfID
 	if win.ZoomedBlockID != "" && win.ZoomedBlockID != rpBlockID {
 		win.ZoomedBlockID = ""
 	}
@@ -889,11 +889,11 @@ func (h *companionHost) ActivateRightPanelSideChat(winID, rpBlockID, surfID, sub
 	return true
 }
 func (h *companionHost) CloseRightPanelForSubBlock(subBlockID string) {
-	if rpID := h.a.rightPanelOwningSubBlock(subBlockID); rpID != "" {
-		if rp := h.a.paneMaps.rightPanels[rpID]; rp != nil {
-			for _, s := range rp.surfaces {
+	if rpID := h.a.wsCtrl().RightPanelOwningSubBlock(subBlockID); rpID != "" {
+		if rp := h.a.wsCtrl().RightPanels[rpID]; rp != nil {
+			for _, s := range rp.Surfaces {
 				if s.SubBlockID == subBlockID {
-					h.a.closeRightPanelSurface(rpID, rp, s.ID)
+					h.a.wsCtrl().CloseRightPanelSurface(rpID, rp, s.ID)
 					return
 				}
 			}
@@ -901,7 +901,7 @@ func (h *companionHost) CloseRightPanelForSubBlock(subBlockID string) {
 	}
 }
 func (h *companionHost) RightPanelOwningSubBlock(subBlockID string) string {
-	return h.a.rightPanelOwningSubBlock(subBlockID)
+	return h.a.wsCtrl().RightPanelOwningSubBlock(subBlockID)
 }
 func (h *companionHost) FocusPaneComposer(blockID string) {
 	h.a.agent.ensurePaneView(blockID).compFocus.composerHandle.Focus()

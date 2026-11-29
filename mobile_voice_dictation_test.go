@@ -276,7 +276,7 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	pv.draft = ""
 	pv.triggerUI.pendingTextReplace = nil
 	pv.compFocus.composerFocused = false
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	liveSvc := newReadyFakeMobileVoiceService("done")
 	a.voice().DictationServiceFactory = func() (mobilevoice.Service, error) {
 		return liveSvc, nil
@@ -329,7 +329,7 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 
 	// Navigating to Session List shows the collapsed right-edge docked pill flush to x=393;
 	// tapping expands it to show Cancel, Return-to-thread, waveform, and Confirm!
-	a.compactNavA.phoneOnSessionList = true
+	a.wsCtrl().NavA.PhoneOnSessionList = true
 	tt.Frame()
 	tt.Frame()
 	expandBtn, ok := tt.AccessByRole(ui.RoleButton, tx.MobileVoiceExpandPill())
@@ -363,7 +363,7 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	// Tapping target thread returns straight back to the active thread and collapses the pill.
 	tt.ClickAt(returnBtn.Bounds.X+returnBtn.Bounds.W/2, returnBtn.Bounds.Y+returnBtn.Bounds.H/2)
 	tt.Frame()
-	if a.compactNavA.phoneOnSessionList {
+	if a.wsCtrl().NavA.PhoneOnSessionList {
 		t.Fatal("expected tapping destination thread in expanded voice pill to navigate back to thread")
 	}
 
@@ -487,7 +487,7 @@ func TestMobileVoiceAndFollowUpInteractiveVideo(t *testing.T) {
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.motion = int(kit.MotionSnappy)
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tx := a.msg()
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.draft = ""

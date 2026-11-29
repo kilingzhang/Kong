@@ -73,7 +73,7 @@ func (a *app) renderAgentThoughtDisclosure(
 	gs := sv.timelineGroupState(stateKey)
 	expanded := agentResolveGroupExpanded(gs, forceOpen) && hasBody
 	sessID := ""
-	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		sessID = blk.SessionID
 	}
 	if expanded && truncItem != nil && sessID != "" {
@@ -132,7 +132,7 @@ func (a *app) renderAgentThoughtDisclosure(
 			})
 			if hasBody {
 				row.OnClick(func() {
-					a.touchHapticSelection(c)
+					a.wsCtrl().TouchHapticSelection(c)
 					next := !expanded
 					armAgentDisclosureAnchor(pv, "thought:"+stateKey, row, disableMotion)
 					if next {
@@ -249,7 +249,7 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 		}
 		sessID := ""
 		engine := ""
-		if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+		if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 			sessID = blk.SessionID
 			engine = a.effectivePaneEngine(blk, pv)
 		}
@@ -469,7 +469,7 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 				kit.RenderAgentTraceChevron(c, rowProg*90, metaCol)
 			})
 			row.OnClick(func() {
-				a.touchHapticSelection(c)
+				a.wsCtrl().TouchHapticSelection(c)
 				next := !expanded
 				armAgentDisclosureAnchor(pv, "group:"+stateKey, row, disableMotion)
 				if pv != nil && pv.scroll.MaxY > 2 {
@@ -653,7 +653,7 @@ func agentJoinedStepDiff(item *agentRenderItem) string {
 }
 
 func (a *app) attachAgentStepContextMenu(el ui.Element, c *ui.Context, tx locales.Messages, blockID, projectRoot string, item *agentRenderItem) {
-	if a.useTouchUI(c) {
+	if a.wsCtrl().UseTouchUI(c) {
 		// Preserve native long-press text selection on touch screens instead of
 		// intercepting long press with a context menu.
 		return
@@ -773,7 +773,7 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, args agentTraceToolStepArg
 		})
 
 		if stepExpanded && item.DetailMeta.DetailTruncated && !item.DetailMeta.DetailLoading && !item.DetailMeta.DetailError {
-			if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+			if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 				a.agentPullItemDetailDeferred(blk.SessionID, item.TurnID, item.ID)
 			}
 		}
@@ -896,7 +896,7 @@ func (a *app) renderAgentTraceToolStepHeader(c *ui.Context, args agentTraceToolS
 		if hasDetail {
 			trackAgentDisclosureAnchor(pv, "step:"+itemKey, btn)
 			btn.OnClick(func() {
-				a.touchHapticSelection(c)
+				a.wsCtrl().TouchHapticSelection(c)
 				next := !stepExpanded
 				armAgentDisclosureAnchor(pv, "step:"+itemKey, btn, disableMotion)
 				sv.setToolExpanded(item, next)
@@ -912,7 +912,7 @@ func (a *app) renderAgentTraceToolStepHeader(c *ui.Context, args agentTraceToolS
 					}
 					sv.Disclosures.DisclosureExpandSeq++
 					if item.DetailMeta.DetailTruncated {
-						if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+						if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 							item.DetailMeta.DetailError = false
 							a.agentPullItemDetail(blk.SessionID, item.TurnID, item.ID)
 						}

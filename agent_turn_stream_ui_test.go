@@ -945,7 +945,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 
 	tt := newTester(t, a)
 	var blk *UIBlock
-	for _, cand := range a.ensureLayout().Blocks {
+	for _, cand := range a.wsCtrl().EnsureLayout().Blocks {
 		if cand != nil && cand.Kind == blockKindAgentChat {
 			blk = cand
 			break
@@ -1162,7 +1162,7 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	tt.SetDark(false)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.bindActivePaneToSession(sess.ID)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
@@ -1248,7 +1248,7 @@ func TestBindCreatedSessionWithAtomicInitialTurnAvoidsDuplicateSendAndDuplicateU
 	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}})
 
 	var blk *UIBlock
-	for _, cand := range a.ensureLayout().Blocks {
+	for _, cand := range a.wsCtrl().EnsureLayout().Blocks {
 		if cand != nil && cand.Kind == blockKindAgentChat {
 			blk = cand
 			break

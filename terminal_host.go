@@ -28,12 +28,12 @@ type terminalHost struct {
 }
 
 func (h *terminalHost) MainWindow() *mygo.Window                   { return h.a.win }
-func (h *terminalHost) DesktopPlatform() bool                      { return h.a.isDesktopPlatform() }
-func (h *terminalHost) UseTouchUI(c *ui.Context) bool              { return h.a.useTouchUI(c) }
+func (h *terminalHost) DesktopPlatform() bool                      { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *terminalHost) UseTouchUI(c *ui.Context) bool              { return h.a.wsCtrl().UseTouchUI(c) }
 func (h *terminalHost) MotionDisabled(c *ui.Context) bool          { return h.a.agentMotionDisabled(c) }
-func (h *terminalHost) TouchHapticLight(c *ui.Context)             { h.a.touchHapticLight(c) }
-func (h *terminalHost) TouchHapticSelection(c *ui.Context)         { h.a.touchHapticSelection(c) }
-func (h *terminalHost) BlurFocusedInputs(c *ui.Context)            { h.a.blurFocusedInputs(c) }
+func (h *terminalHost) TouchHapticLight(c *ui.Context)             { h.a.wsCtrl().TouchHapticLight(c) }
+func (h *terminalHost) TouchHapticSelection(c *ui.Context)         { h.a.wsCtrl().TouchHapticSelection(c) }
+func (h *terminalHost) BlurFocusedInputs(c *ui.Context)            { h.a.wsCtrl().BlurFocusedInputs(c) }
 func (h *terminalHost) Tx(c *ui.Context) locales.Messages          { return h.a.tx(c) }
 func (h *terminalHost) Msg() locales.Messages                      { return h.a.msg() }
 func (h *terminalHost) Material() int                              { return h.a.material }
@@ -179,7 +179,7 @@ func (h *terminalHost) FocusBlockOnHover(blockID string) {
 	if h.a.layout == nil {
 		return
 	}
-	if win := h.a.layout.activeWindow(); win != nil && win.FocusedBlockID != blockID {
+	if win := h.a.layout.ActiveWindow(); win != nil && win.FocusedBlockID != blockID {
 		win.FocusedBlockID = blockID
 	}
 }
@@ -190,16 +190,16 @@ func (h *terminalHost) CloseBlock(blockID string) bool {
 	if h.a.layout == nil {
 		return false
 	}
-	return h.a.layout.closeBlock(blockID)
+	return h.a.layout.CloseBlock(blockID)
 }
 func (h *terminalHost) CanCloseAnyBlock() bool {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	return len(wl.Blocks) > 1 || len(wl.Windows) > 1
 }
 func (h *terminalHost) RemoveStashedPane(blockID string) {
 	_, stashKey, stash := h.a.findTerminalBlock(blockID)
 	if stash != nil {
-		h.a.removeStashedPane(stashKey, stash, blockID)
+		h.a.wsCtrl().RemoveStashedPane(stashKey, stash, blockID)
 	}
 }
 func (h *terminalHost) ReconcileServerSessionTerminals(list []kongproto.SessionInfo) {
@@ -210,7 +210,7 @@ func (h *terminalHost) OpenFilePreviewFromBlock(blockID, baseDir string, target 
 }
 func (h *terminalHost) IsRemoteBlock(blockID string) bool {
 	if blk, _, _ := h.a.findTerminalBlock(blockID); blk != nil {
-		return serverIDForBlock(blk) != localServerID
+		return kit.ServerIDForBlock(blk) != localServerID
 	}
 	return false
 }
@@ -243,7 +243,7 @@ func (a *app) findTerminalBlock(blockID string) (blk *UIBlock, stashKey string, 
 			return blk, "", nil
 		}
 	}
-	for k, st := range a.paneMaps.sessionLayouts {
+	for k, st := range a.wsCtrl().SessionLayouts {
 		if st == nil {
 			continue
 		}
@@ -251,7 +251,7 @@ func (a *app) findTerminalBlock(blockID string) (blk *UIBlock, stashKey string, 
 			return blk, k, st
 		}
 	}
-	for _, hidden := range a.paneMaps.hiddenRightPanels {
+	for _, hidden := range a.wsCtrl().HiddenRightPanels {
 		if hidden == nil {
 			continue
 		}
@@ -286,12 +286,12 @@ func (a *app) matchingTerminalBlockIDs(terminalID string) []string {
 	if a.layout != nil {
 		appendUnique(a.layout.Blocks)
 	}
-	for _, st := range a.paneMaps.sessionLayouts {
+	for _, st := range a.wsCtrl().SessionLayouts {
 		if st != nil {
 			appendUnique(st.Blocks)
 		}
 	}
-	for _, hidden := range a.paneMaps.hiddenRightPanels {
+	for _, hidden := range a.wsCtrl().HiddenRightPanels {
 		if hidden != nil {
 			appendUnique(hidden.SubBlocks)
 		}
@@ -334,7 +334,7 @@ func (a *app) isValidDirForServer(serverID, dir string) bool {
 func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) {
 	targetSID := localServerID
 	if anchorBlk != nil {
-		targetSID = serverIDForBlock(anchorBlk)
+		targetSID = kit.ServerIDForBlock(anchorBlk)
 	} else if a.agent.sidebarSearch.SelectedProjectID != "" {
 		targetSID, _ = splitServerEntityID(a.agent.sidebarSearch.SelectedProjectID)
 	}
@@ -363,7 +363,7 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 		case blockKindFilePreview, blockKindExplorer:
 			pid := anchorBlk.ProjectID
 			if pid == "" && a.layout != nil {
-				if win := a.layout.windowContainingBlock(anchorBlk.ID); win != nil {
+				if win := a.layout.WindowContainingBlock(anchorBlk.ID); win != nil {
 					if chatBlk := a.primaryChatBlockInWindow(win); chatBlk != nil {
 						if proj, ok := a.agentPaneProject(chatBlk); ok {
 							pid = proj.ID
@@ -412,7 +412,7 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 }
 
 func (a *app) bindTerminalBlockOwnerFromAnchor(blk *UIBlock, anchorBlk *UIBlock) {
-	a.bindAuxiliaryBlockOwnerFromAnchor(blk, anchorBlk)
+	a.wsCtrl().BindAuxiliaryBlockOwnerFromAnchor(blk, anchorBlk)
 }
 
 func (a *app) initTerminalBlockContextDefaults(blk *UIBlock, anchorBlk *UIBlock) {
@@ -429,7 +429,7 @@ func (a *app) initTerminalBlockContextDefaults(blk *UIBlock, anchorBlk *UIBlock)
 	if sid, _ := splitServerEntityID(blk.ProjectID); sid != localServerID {
 		blk.ServerID = sid
 	} else if anchorBlk != nil {
-		blk.ServerID = serverIDForBlock(anchorBlk)
+		blk.ServerID = kit.ServerIDForBlock(anchorBlk)
 	}
 }
 
@@ -437,7 +437,7 @@ func (a *app) initStandaloneTerminalBlockDefaults(blk *UIBlock, anchorBlk *UIBlo
 	if blk == nil {
 		return
 	}
-	a.clearAuxiliaryBlockOwner(blk)
+	a.wsCtrl().ClearAuxiliaryBlockOwner(blk)
 	a.initTerminalBlockContextDefaults(blk, anchorBlk)
 }
 
@@ -447,9 +447,9 @@ func (a *app) initTerminalBlockDefaults(blk *UIBlock, anchorBlk *UIBlock) {
 	}
 	a.bindTerminalBlockOwnerFromAnchor(blk, anchorBlk)
 	if anchorBlk == nil && blk.AgentSessionID != "" {
-		if win := a.ensureLayout().windowContainingBlock(blk.ID); win != nil {
-			for _, id := range leafBlockIDsInWindow(win) {
-				if chatBlk := a.ensureLayout().Blocks[id]; chatBlk != nil && chatBlk.Kind == blockKindAgentChat && chatBlk.SessionID == blk.AgentSessionID {
+		if win := a.wsCtrl().EnsureLayout().WindowContainingBlock(blk.ID); win != nil {
+			for _, id := range kit.LeafBlockIDsInWindow(win) {
+				if chatBlk := a.wsCtrl().EnsureLayout().Blocks[id]; chatBlk != nil && chatBlk.Kind == blockKindAgentChat && chatBlk.SessionID == blk.AgentSessionID {
 					anchorBlk = chatBlk
 					break
 				}
@@ -460,8 +460,8 @@ func (a *app) initTerminalBlockDefaults(blk *UIBlock, anchorBlk *UIBlock) {
 }
 
 func (a *app) openNewTerminalInWorkspace(mode, direction string) string {
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	var anchor *UIBlock
 	if win != nil {
 		anchor = wl.Blocks[win.FocusedBlockID]
@@ -470,15 +470,15 @@ func (a *app) openNewTerminalInWorkspace(mode, direction string) string {
 	standaloneTab := mode == "tab"
 	switch mode {
 	case "tab":
-		w := wl.addWindow(blockKindTerminal)
+		w := wl.AddWindow(blockKindTerminal)
 		if w != nil {
 			newID = w.FocusedBlockID
 		}
 	case "float":
-		newID = wl.addFloatingLayer(blockKindTerminal)
+		newID = wl.AddFloatingLayer(blockKindTerminal)
 	default:
 		if anchor == nil {
-			w := wl.addWindow(blockKindTerminal)
+			w := wl.AddWindow(blockKindTerminal)
 			if w != nil {
 				newID = w.FocusedBlockID
 			}
@@ -487,10 +487,10 @@ func (a *app) openNewTerminalInWorkspace(mode, direction string) string {
 			if direction == "" {
 				direction = "horizontal"
 			}
-			newID = wl.splitBlock(anchor.ID, direction, blockKindTerminal)
+			newID = wl.SplitBlock(anchor.ID, direction, blockKindTerminal)
 			if a.prefs.Interface.AutoBalance && win != nil {
 				for _, l := range win.Layers {
-					balanceSplitTree(l.Layout)
+					kit.BalanceSplitTree(l.Layout)
 				}
 			}
 		}
@@ -514,7 +514,7 @@ func (a *app) activeTerminalBlock() (*UIBlock, *terminalui.BlockView) {
 	if a.layout == nil {
 		return nil, nil
 	}
-	win := a.layout.activeWindow()
+	win := a.layout.ActiveWindow()
 	if win == nil {
 		return nil, nil
 	}
@@ -529,7 +529,7 @@ func (a *app) isTerminalBlockFocusedAndActive(blockID string) bool {
 	if a.layout == nil {
 		return false
 	}
-	win := a.layout.activeWindow()
+	win := a.layout.ActiveWindow()
 	if win == nil || win.FocusedBlockID != blockID || a.layout.Blocks[blockID] == nil {
 		return false
 	}
@@ -547,7 +547,7 @@ func (a *app) focusTerminalBySessionID(terminalID string) {
 		for _, w := range a.layout.Windows {
 			for _, l := range w.Layers {
 				var ids []string
-				collectLeafBlockIDs(l.Layout, &ids)
+				kit.CollectLeafBlockIDs(l.Layout, &ids)
 				for _, id := range ids {
 					if blk := a.layout.Blocks[id]; blk != nil && blk.Kind == blockKindTerminal && blk.TerminalID == terminalID {
 						a.layout.ActiveWindowID = w.ID
@@ -567,7 +567,7 @@ func (a *app) focusTerminalBySessionID(terminalID string) {
 	}
 	var agentSessionID string
 	var draftChatID, draftProjID string
-	for key, st := range a.paneMaps.sessionLayouts {
+	for key, st := range a.wsCtrl().SessionLayouts {
 		if st == nil {
 			continue
 		}
@@ -598,7 +598,7 @@ func (a *app) focusTerminalBySessionID(terminalID string) {
 	}
 	if draftChatID != "" {
 		if chatBlk := a.layout.Blocks[draftChatID]; chatBlk != nil && chatBlk.Kind == blockKindAgentChat {
-			if win := a.layout.windowContainingBlock(draftChatID); win != nil {
+			if win := a.layout.WindowContainingBlock(draftChatID); win != nil {
 				a.layout.ActiveWindowID = win.ID
 			}
 			a.switchChatBlockToDraft(chatBlk, draftProjID)
@@ -614,24 +614,24 @@ func (a *app) closeTerminalsForSession(sessionID string) {
 	if a.layout != nil {
 		for _, w := range a.layout.Windows {
 			var toClose []string
-			for _, id := range leafBlockIDsInWindow(w) {
+			for _, id := range kit.LeafBlockIDsInWindow(w) {
 				if b := a.layout.Blocks[id]; b != nil && b.Kind == blockKindTerminal && b.AgentSessionID == sessionID {
 					toClose = append(toClose, id)
 				}
 			}
 			for _, bid := range toClose {
-				a.closeBlockInWindow(w, bid)
+				a.wsCtrl().CloseBlockInWindow(w, bid)
 			}
 		}
 	}
-	stashKey := sessionPaneOwnerKey(sessionID, "", "")
-	if st := a.paneMaps.sessionLayouts[stashKey]; st != nil {
-		delete(a.paneMaps.sessionLayouts, stashKey)
+	stashKey := kit.SessionPaneOwnerKey(sessionID, "", "")
+	if st := a.wsCtrl().SessionLayouts[stashKey]; st != nil {
+		delete(a.wsCtrl().SessionLayouts, stashKey)
 		for bid := range st.Blocks {
 			a.deletePaneBlock(bid)
 		}
 	}
-	a.destroyHiddenRightPanel(stashKey)
+	a.wsCtrl().DestroyHiddenRightPanel(stashKey)
 	a.term.CloseUnboundForSession(sessionID)
 }
 
@@ -653,7 +653,7 @@ func (a *app) reconcileServerSessionTerminals(list []kongproto.SessionInfo) {
 		var liveWin *WorkspaceWindow
 		var liveChat *UIBlock
 		for _, w := range wl.Windows {
-			for _, id := range leafBlockIDsInWindow(w) {
+			for _, id := range kit.LeafBlockIDsInWindow(w) {
 				if b := wl.Blocks[id]; b != nil && b.Kind == blockKindAgentChat && b.SessionID == info.AgentSessionID {
 					liveWin = w
 					liveChat = b
@@ -670,13 +670,13 @@ func (a *app) reconcileServerSessionTerminals(list []kongproto.SessionInfo) {
 			wl.ActiveWindowID = liveWin.ID
 			anchorID := liveChat.ID
 			direction := "horizontal"
-			for _, id := range leafBlockIDsInWindow(liveWin) {
+			for _, id := range kit.LeafBlockIDsInWindow(liveWin) {
 				if b := wl.Blocks[id]; b != nil && b.Kind == blockKindTerminal && b.AgentSessionID == info.AgentSessionID {
 					anchorID = id
 					direction = "vertical"
 				}
 			}
-			newID := wl.splitBlock(anchorID, direction, blockKindTerminal)
+			newID := wl.SplitBlock(anchorID, direction, blockKindTerminal)
 			if newID != "" {
 				if blk := wl.Blocks[newID]; blk != nil {
 					sid, _ := splitServerEntityID(info.ID)
@@ -684,7 +684,7 @@ func (a *app) reconcileServerSessionTerminals(list []kongproto.SessionInfo) {
 					blk.TerminalID = info.ID
 					blk.ProjectID = info.ProjectID
 					a.setTerminalBlockCwd(blk, info.Cwd)
-					a.setAuxiliaryBlockOwner(blk, info.AgentSessionID, "")
+					a.wsCtrl().SetAuxiliaryBlockOwner(blk, info.AgentSessionID, "")
 				}
 			}
 			liveWin.FocusedBlockID = prevFocus
@@ -692,42 +692,42 @@ func (a *app) reconcileServerSessionTerminals(list []kongproto.SessionInfo) {
 			continue
 		}
 
-		stashKey := sessionPaneOwnerKey(info.AgentSessionID, "", "")
-		if a.paneMaps.sessionLayouts == nil {
-			a.paneMaps.sessionLayouts = make(map[string]*sessionPaneLayout)
+		stashKey := kit.SessionPaneOwnerKey(info.AgentSessionID, "", "")
+		if a.wsCtrl().SessionLayouts == nil {
+			a.wsCtrl().SessionLayouts = make(map[string]*sessionPaneLayout)
 		}
-		st := a.paneMaps.sessionLayouts[stashKey]
+		st := a.wsCtrl().SessionLayouts[stashKey]
 		if st == nil {
 			st = &sessionPaneLayout{Blocks: make(map[string]*UIBlock)}
-			a.paneMaps.sessionLayouts[stashKey] = st
+			a.wsCtrl().SessionLayouts[stashKey] = st
 		} else if st.Blocks == nil {
 			st.Blocks = make(map[string]*UIBlock)
 		}
-		blk := wl.createBlock(blockKindTerminal)
+		blk := wl.CreateBlock(blockKindTerminal)
 		delete(wl.Blocks, blk.ID)
 		sid, _ := splitServerEntityID(info.ID)
 		blk.ServerID = sid
 		blk.TerminalID = info.ID
 		blk.ProjectID = info.ProjectID
 		a.setTerminalBlockCwd(blk, info.Cwd)
-		a.setAuxiliaryBlockOwner(blk, info.AgentSessionID, "")
+		a.wsCtrl().SetAuxiliaryBlockOwner(blk, info.AgentSessionID, "")
 		st.Blocks[blk.ID] = blk
 		if st.TiledTree == nil {
 			st.TiledTree = &SplitNode{
-				ID:        wl.allocID("split"),
+				ID:        wl.AllocID("split"),
 				Direction: "horizontal",
 				Percent:   50,
-				First:     &SplitNode{ID: wl.allocID("leaf"), BlockID: chatSlotPlaceholder},
-				Second:    &SplitNode{ID: wl.allocID("leaf"), BlockID: blk.ID},
+				First:     &SplitNode{ID: wl.AllocID("leaf"), BlockID: chatSlotPlaceholder},
+				Second:    &SplitNode{ID: wl.AllocID("leaf"), BlockID: blk.ID},
 			}
 		} else {
 			var ids []string
-			collectLeafBlockIDs(st.TiledTree, &ids)
+			kit.CollectLeafBlockIDs(st.TiledTree, &ids)
 			target := chatSlotPlaceholder
 			if len(ids) > 0 {
 				target = ids[len(ids)-1]
 			}
-			next, ok := splitTreeLeaf(st.TiledTree, target, blk.ID, "vertical", wl.allocID("split"), wl.allocID("leaf"), wl.allocID("leaf"))
+			next, ok := kit.SplitTreeLeaf(st.TiledTree, target, blk.ID, "vertical", wl.AllocID("split"), wl.AllocID("leaf"), wl.AllocID("leaf"))
 			if ok {
 				st.TiledTree = next
 			}
@@ -743,7 +743,7 @@ func (a *app) activeAppTheme(dark bool) (prefs.AppTheme, bool) {
 }
 
 func (h *companionHost) ResolveChatLaneInsets(c *ui.Context, blockID string, paneW, sidePad, colMaxW float32) (float32, float32) {
-	blk := h.a.ensureLayout().Blocks[blockID]
+	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
 	lane := h.a.threadDetails().ResolveChatLane(c, tdBlockRef(blk), h.a.agent.panes[blockID].tdState(), paneW, sidePad, colMaxW)
 	return lane.InsetStart, lane.InsetEnd
 }
@@ -855,7 +855,7 @@ func (h *companionHost) FormatSentTime(ms int64, now time.Time) string {
 func (h *companionHost) ScaledDocFont(base float32) float32 { return h.a.scaledDocFont(base) }
 func (h *companionHost) MonoFontFamily() string             { return h.a.monoFontFamily() }
 func (h *companionHost) TouchControlSize(c *ui.Context, base float32) float32 {
-	return h.a.touchControlSize(c, base)
+	return h.a.wsCtrl().TouchControlSize(c, base)
 }
 func (h *companionHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return h.a.agentSurfaces(t, p)
@@ -872,10 +872,10 @@ func (h *companionHost) SetDisclosureAnimating(blockID string) {
 	}
 }
 func (h *companionHost) MotionDisabled(c *ui.Context) bool  { return h.a.agentMotionDisabled(c) }
-func (h *companionHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
-func (h *companionHost) TouchHapticMedium(c *ui.Context)    { h.a.touchHapticMedium(c) }
-func (h *companionHost) TouchHapticSuccess(c *ui.Context)   { h.a.touchHapticSuccess(c) }
-func (h *companionHost) TouchHapticWarning(c *ui.Context)   { h.a.touchHapticWarning(c) }
+func (h *companionHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
+func (h *companionHost) TouchHapticMedium(c *ui.Context)    { h.a.wsCtrl().TouchHapticMedium(c) }
+func (h *companionHost) TouchHapticSuccess(c *ui.Context)   { h.a.wsCtrl().TouchHapticSuccess(c) }
+func (h *companionHost) TouchHapticWarning(c *ui.Context)   { h.a.wsCtrl().TouchHapticWarning(c) }
 func (h *companionHost) Msg() locales.Messages              { return h.a.msg() }
 func (h *companionHost) Tx(c *ui.Context) locales.Messages  { return h.a.tx(c) }
 func (h *companionHost) QueueToast(kind, title, detail string) {
@@ -886,19 +886,19 @@ func (h *companionHost) ActionBlockedToast(title, reason string) {
 	h.a.shell().ActionBlockedToast(title, reason)
 }
 func (h *companionHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) bool {
-	sheet, _ := h.a.configureAdaptiveDialog(c, backdrop, panel, maxDesktopW)
+	sheet, _ := h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxDesktopW)
 	return sheet
 }
 func (h *companionHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts companionui.AdaptivePanelOpts) {
-	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
-		sheet: opts.Sheet, borderColor: opts.BorderColor, desktopRadius: opts.DesktopRadius,
-		topPad: opts.TopPad, horizPad: opts.HorizPad, bottomPad: opts.BottomPad,
+	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
+		Sheet: opts.Sheet, BorderColor: opts.BorderColor, DesktopRadius: opts.DesktopRadius,
+		TopPad: opts.TopPad, HorizPad: opts.HorizPad, BottomPad: opts.BottomPad,
 	})
 }
 func (h *companionHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts companionui.SheetGestureOpts) bool {
-	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
-		key: opts.Key, sheet: opts.Sheet, open: opts.Open, onDismiss: opts.OnDismiss,
-		baseAlpha: opts.BaseAlpha, borderColor: opts.BorderColor,
+	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
+		Key: opts.Key, Sheet: opts.Sheet, Open: opts.Open, OnDismiss: opts.OnDismiss,
+		BaseAlpha: opts.BaseAlpha, BorderColor: opts.BorderColor,
 	})
 }
 func (h *companionHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }

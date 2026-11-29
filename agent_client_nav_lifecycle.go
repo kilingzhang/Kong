@@ -17,14 +17,14 @@ import (
 )
 
 func (a *app) currentWorkspaceNavEntry() (workspaceNavEntry, bool) {
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil {
 		return workspaceNavEntry{}, false
 	}
 	blk := wl.Blocks[win.FocusedBlockID]
 	if blk != nil && blk.Kind == blockKindRightPanel {
-		if scBlk := a.activeRightPanelSideChatBlock(blk); scBlk != nil && scBlk.SessionID != "" {
+		if scBlk := a.wsCtrl().ActiveRightPanelSideChatBlock(blk); scBlk != nil && scBlk.SessionID != "" {
 			blk = scBlk
 		}
 	}
@@ -33,7 +33,7 @@ func (a *app) currentWorkspaceNavEntry() (workspaceNavEntry, bool) {
 			WindowID:          win.ID,
 			Kind:              "file",
 			FilePath:          blk.FilePath,
-			FileServerID:      serverIDForBlock(blk),
+			FileServerID:      kit.ServerIDForBlock(blk),
 			TurnDiffSessionID: blk.TurnDiffSessionID,
 		}
 		if snap, ok := a.explorer().PreviewSnapshot(blk.ID); ok {
@@ -44,7 +44,7 @@ func (a *app) currentWorkspaceNavEntry() (workspaceNavEntry, bool) {
 		}
 		return entry, true
 	}
-	if blk == nil || blk.Kind != blockKindAgentChat || (a.isCompanionBlock(blk) && blk.SessionID == "") {
+	if blk == nil || blk.Kind != blockKindAgentChat || (a.wsCtrl().IsCompanionBlock(blk) && blk.SessionID == "") {
 		blk = a.focusedWorkspaceChat(win)
 	}
 	if blk == nil {
@@ -207,7 +207,7 @@ func (a *app) applyNavEntry(e workspaceNavEntry) {
 	a.agent.paletteNav.navApplying = true
 	defer func() { a.agent.paletteNav.navApplying = false }()
 
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	if e.WindowID != "" {
 		for _, w := range wl.Windows {
 			if w.ID == e.WindowID {
@@ -216,7 +216,7 @@ func (a *app) applyNavEntry(e workspaceNavEntry) {
 			}
 		}
 	}
-	win := wl.activeWindow()
+	win := wl.ActiveWindow()
 	if win == nil {
 		return
 	}
@@ -298,8 +298,8 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 	}
 	if projectID == creationui.VirtualProjectID {
 		if bindBlockID != "" {
-			if wl := a.ensureLayout(); wl != nil {
-				if win := wl.activeWindow(); win != nil {
+			if wl := a.wsCtrl().EnsureLayout(); wl != nil {
+				if win := wl.ActiveWindow(); win != nil {
 					win.FocusedBlockID = bindBlockID
 				}
 			}
@@ -312,7 +312,7 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 	}
 	a.agentEnsureProjectRevealed(projectID)
 
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	var win *WorkspaceWindow
 	var blk *UIBlock
 	if bindBlockID != "" {
@@ -320,11 +320,11 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 		if blk == nil {
 			return
 		}
-		win = wl.windowContainingBlock(bindBlockID)
+		win = wl.WindowContainingBlock(bindBlockID)
 		if win != nil {
 			wl.ActiveWindowID = win.ID
 		} else {
-			win = wl.activeWindow()
+			win = wl.ActiveWindow()
 		}
 		if blk.Kind == blockKindFilePreview {
 			blk.Kind = blockKindAgentChat
@@ -356,7 +356,7 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 	pv.targetProjectID = projectID
 	a.agent.sidebarSearch.SelectedProjectID = projectID
 	a.agent.sidebarSearch.SelectedProjectAuto = false
-	a.enterPhoneThreadView()
+	a.wsCtrl().EnterPhoneThreadView()
 	a.recordWorkspaceNav()
 	a.syncAgentAttachments()
 	pv.compFocus.composerHandle.Focus()
@@ -545,7 +545,7 @@ func (a *app) bindCreatedAgentSession(req agentTurnSubmitRequest, bind agentCrea
 		sv.LastSeq = lastSeq
 	}
 	if blockID != "" {
-		if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID == "" {
+		if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID == "" {
 			if pv != nil {
 				pv.draft = ""
 				pv.attachments = nil
@@ -553,14 +553,14 @@ func (a *app) bindCreatedAgentSession(req agentTurnSubmitRequest, bind agentCrea
 				pv.selectedSkills = nil
 				pv.mentions = nil
 			}
-			a.promoteDraftPanesToSession(blk, sess.ID)
+			a.wsCtrl().PromoteDraftPanesToSession(blk, sess.ID)
 			a.switchBlockSession(blk, sess.ID)
 			pane := a.agent.ensurePaneView(blockID)
 			pane.pickerUI.modelOverride = model
 			pane.pickerUI.effortOverride = effort
 			pane.pickerUI.sandboxOverride = sandboxMode
 			pane.compFocus.composerHandle.Focus()
-			if win := a.ensureLayout().windowContainingBlock(blockID); win != nil &&
+			if win := a.wsCtrl().EnsureLayout().WindowContainingBlock(blockID); win != nil &&
 				a.agent.paletteNav.navIndex >= 0 && a.agent.paletteNav.navIndex < len(a.agent.paletteNav.navHistory) &&
 				a.agent.paletteNav.navHistory[a.agent.paletteNav.navIndex].Kind == "draft" &&
 				a.agent.paletteNav.navHistory[a.agent.paletteNav.navIndex].WindowID == win.ID &&
@@ -629,7 +629,7 @@ func (a *app) bindCreatedAgentSession(req agentTurnSubmitRequest, bind agentCrea
 			pv.mentions = pendingMentions
 		}
 		if blockID != "" {
-			if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID == sess.ID {
+			if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID == sess.ID {
 				a.savePersistedPaneDraft(blk, pv, "")
 			}
 		}
@@ -639,7 +639,7 @@ func (a *app) bindCreatedAgentSession(req agentTurnSubmitRequest, bind agentCrea
 func (a *app) applyBoundAtomicTurnStart(sv *agentSessionView, pv *agentPaneView, req agentTurnSubmitRequest, startedTurnID string) {
 	sessID := ""
 	if pv != nil && req.BlockID != "" {
-		if blk := a.ensureLayout().Blocks[req.BlockID]; blk != nil {
+		if blk := a.wsCtrl().EnsureLayout().Blocks[req.BlockID]; blk != nil {
 			sessID = blk.SessionID
 		}
 	}

@@ -340,7 +340,7 @@ func assertSandboxCapsAndApprovals(t *testing.T, h *sandboxIntegrationHarness, w
 	wsTester.Advance(400 * time.Millisecond)
 	wsTester.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	pv.pickerUI.modelPickerOpen = true
 	wsTester.Frame()
@@ -597,7 +597,7 @@ func TestDeveloperToolsFakeAgentSandboxToggleAndMultiTurnWalkthrough(t *testing.
 		}
 	}
 	saveSandboxSnapshot(t, wsTester, "sandbox-chat-slash-demo-popup-zh.png")
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	wsTester.Key(0, ui.KeyEscape)
 	pv.clearDraftAll()
@@ -756,7 +756,7 @@ func assertMCPFormAndMediaCitations(t *testing.T, h *sandboxIntegrationHarness, 
 		wsTester.ClickAt(traceBtn.Bounds.X+traceBtn.Bounds.W/2, traceBtn.Bounds.Y+traceBtn.Bounds.H/2)
 		wsTester.Advance(250 * time.Millisecond)
 		wsTester.Frame()
-		if blk := a.ensureLayout().activeWindow().FocusedBlockID; blk != "" {
+		if blk := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID; blk != "" {
 			a.agent.ensurePaneView(blk).scroll.Y = 1e9
 		}
 		wsTester.Frame()
@@ -805,7 +805,7 @@ func TestDeveloperToolsFakeAgentSandboxRichCardsAndPortIntegration(t *testing.T)
 	click(t, wsTester, "实施方案：对话面板解耦与 Fake Agent 对接")
 	wsTester.Advance(250 * time.Millisecond)
 	wsTester.Frame()
-	if blk := a.ensureLayout().activeWindow().FocusedBlockID; blk != "" {
+	if blk := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID; blk != "" {
 		a.agent.ensurePaneView(blk).scroll.Y = 1e9
 	}
 	wsTester.Advance(200 * time.Millisecond)

@@ -43,13 +43,13 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	var workspace ui.Rect
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		a.view(c)
-		workspace = a.ensureLayout().activeWindow().canvasHandle.Bounds(c)
+		workspace = a.wsCtrl().EnsureLayout().ActiveWindow().CanvasHandle.Bounds(c)
 	}, 390, 780, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})
 	tt.Frame()
 	before := workspace
-	if before.W != 390 || a.compactNavA.compactSidebarOpen {
+	if before.W != 390 || a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatalf("expected the compact workspace to occupy the full width, got %+v", before)
 	}
 	open, ok := tt.AccessByRole(ui.RoleButton, tx.ShowSidebar())
@@ -59,31 +59,31 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	if err := tt.Click(tx.ShowSidebar()); err != nil {
 		t.Fatal(err)
 	}
-	if !a.compactNavA.compactSidebarOpen || workspace != before {
-		t.Fatalf("overlay changed workspace geometry: open=%v, got %+v, want %+v", a.compactNavA.compactSidebarOpen, workspace, before)
+	if !a.wsCtrl().NavA.CompactSidebarOpen || workspace != before {
+		t.Fatalf("overlay changed workspace geometry: open=%v, got %+v, want %+v", a.wsCtrl().NavA.CompactSidebarOpen, workspace, before)
 	}
 	tt.ClickAt(375, 400)
-	if a.compactNavA.compactSidebarOpen {
+	if a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("the mask did not dismiss the sidebar")
 	}
 
 	tt.TouchDown(1, 70, 300)
 	tt.TouchUp(1, 150, 310)
-	if a.compactNavA.compactSidebarOpen {
+	if a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("a swipe away from the edge opened the sidebar")
 	}
 	tt.TouchDown(2, 10, 300)
 	tt.TouchMove(2, 85, 307)
 	tt.TouchUp(2, 105, 310)
-	if !a.compactNavA.compactSidebarOpen {
+	if !a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("a left-edge swipe did not open the sidebar")
 	}
 	if err := tt.Click(sess.Title); err != nil {
 		t.Fatal(err)
 	}
-	wl := a.ensureLayout()
-	if got := wl.Blocks[wl.activeWindow().FocusedBlockID].SessionID; a.compactNavA.compactSidebarOpen || got != sess.ID {
-		t.Fatalf("session selection did not close the drawer and activate the session: open=%v, session=%q", a.compactNavA.compactSidebarOpen, got)
+	wl := a.wsCtrl().EnsureLayout()
+	if got := wl.Blocks[wl.ActiveWindow().FocusedBlockID].SessionID; a.wsCtrl().NavA.CompactSidebarOpen || got != sess.ID {
+		t.Fatalf("session selection did not close the drawer and activate the session: open=%v, session=%q", a.wsCtrl().NavA.CompactSidebarOpen, got)
 	}
 	overflow, ok := tt.Find(tx.LayoutPaneActions())
 	if !ok || overflow.W < kit.MinTouchTarget || overflow.H < kit.MinTouchTarget {
@@ -109,12 +109,12 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	tt.SetSize(700, 780)
 	tt.Scroll(12, 300, -36, 1)
 	tt.Scroll(12, 300, -36, 1)
-	if !a.compactNavA.compactSidebarOpen {
+	if !a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("a narrow desktop window did not open the drawer with a left-edge trackpad swipe")
 	}
 	tt.SetSize(kit.CompactWorkspaceWidth, 780)
 	tt.Frame()
-	if a.compactNavA.compactWorkspace || workspace.W >= kit.CompactWorkspaceWidth {
+	if a.wsCtrl().NavA.CompactWorkspace || workspace.W >= kit.CompactWorkspaceWidth {
 		t.Fatalf("wide window did not restore the docked sidebar: workspace=%+v", workspace)
 	}
 }
@@ -122,7 +122,7 @@ func TestCompactSidebarOverlay(t *testing.T) {
 func TestCoarsePointerComposerReturnsAndSubmits(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	pv := a.agent.ensurePaneView(blk.ID)
 	tx := a.msg()
 	var submissions []string
@@ -178,8 +178,8 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snapshot)
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	a.switchBlockSession(blk, sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
@@ -202,7 +202,7 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 
 	// 1. iPad portrait (820pt) on touch uses the overlay drawer; attaching a
 	// fine pointer (Magic Keyboard) at 820pt switches to the docked sidebar.
-	if !a.compactNavA.compactWorkspace {
+	if !a.wsCtrl().NavA.CompactWorkspace {
 		t.Fatal("expected 820pt coarse-pointer portrait viewport to use compact drawer")
 	}
 	// Tool card copy action and prompt suggestion dismiss button are visible without hover.
@@ -216,11 +216,11 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	// 2. 1:1 finger-tracking drawer drag open, edge-to-edge safe-area fill, and swipe-left close.
 	tt.TouchDown(10, 8, 400)
 	tt.TouchMove(10, 150, 404)
-	if a.compactNavA.compactDrawerDragMode != compactDrawerDragOpen || a.compactNavA.compactDrawerDragProgress <= 0.2 || a.compactNavA.compactDrawerDragProgress >= 0.9 {
-		t.Fatalf("expected live finger-tracking open progress, mode=%d progress=%.2f", a.compactNavA.compactDrawerDragMode, a.compactNavA.compactDrawerDragProgress)
+	if a.wsCtrl().NavA.CompactDrawerDragMode != compactDrawerDragOpen || a.wsCtrl().NavA.CompactDrawerDragProgress <= 0.2 || a.wsCtrl().NavA.CompactDrawerDragProgress >= 0.9 {
+		t.Fatalf("expected live finger-tracking open progress, mode=%d progress=%.2f", a.wsCtrl().NavA.CompactDrawerDragMode, a.wsCtrl().NavA.CompactDrawerDragProgress)
 	}
 	tt.TouchUp(10, 180, 405)
-	if !a.compactNavA.compactSidebarOpen {
+	if !a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("expected edge drag release past threshold to open drawer")
 	}
 	img := tt.Image()
@@ -238,11 +238,11 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	// Swipe left across the open drawer closes it smoothly.
 	tt.TouchDown(11, 240, 420)
 	tt.TouchMove(11, 120, 424)
-	if a.compactNavA.compactDrawerDragMode != compactDrawerDragClose || a.compactNavA.compactDrawerDragProgress >= 0.85 {
-		t.Fatalf("expected live finger-tracking close progress, mode=%d progress=%.2f", a.compactNavA.compactDrawerDragMode, a.compactNavA.compactDrawerDragProgress)
+	if a.wsCtrl().NavA.CompactDrawerDragMode != compactDrawerDragClose || a.wsCtrl().NavA.CompactDrawerDragProgress >= 0.85 {
+		t.Fatalf("expected live finger-tracking close progress, mode=%d progress=%.2f", a.wsCtrl().NavA.CompactDrawerDragMode, a.wsCtrl().NavA.CompactDrawerDragProgress)
 	}
 	tt.TouchUp(11, 90, 426)
-	if a.compactNavA.compactSidebarOpen {
+	if a.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("expected swipe-left on open drawer to close it")
 	}
 	tt.Frame()
@@ -267,7 +267,7 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	// with the pane header instead of colliding with y=0 status bar, and widens divider grip.
 	tt.SetSize(1180, 820)
 	tt.Frame()
-	if a.compactNavA.compactWorkspace {
+	if a.wsCtrl().NavA.CompactWorkspace {
 		t.Fatal("expected 1180pt landscape viewport to keep docked dual-pane workspace")
 	}
 	hideBtn, ok := tt.AccessByRole(ui.RoleButton, tx.HideSidebar())
@@ -370,8 +370,8 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		LastOutputTokens:      7200,
 		ModelContextWindow:    &ctxWin,
 	}
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	chatID := win.FocusedBlockID
 	wl.Blocks[chatID].ProjectID = proj.ID
 	wl.Blocks[chatID].SessionID = sess.ID
@@ -384,18 +384,18 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		a.view(c)
 		if blk := wl.Blocks[chatID]; blk != nil {
-			chatBounds = blk.leafHandle.Bounds(c)
+			chatBounds = blk.LeafHandle.Bounds(c)
 		}
 		if previewID != "" {
 			if blk := wl.Blocks[previewID]; blk != nil {
-				previewBounds = blk.leafHandle.Bounds(c)
+				previewBounds = blk.LeafHandle.Bounds(c)
 			}
 		}
 	}, 390, 844, ui.TesterOptions{Preferences: phonePrefs, Dark: false})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
-	if !a.compactNavA.phoneWorkspace || !a.compactNavA.compactWorkspace {
-		t.Fatalf("expected phoneWorkspace=true compactWorkspace=true on 390x844, got phone=%v compact=%v", a.compactNavA.phoneWorkspace, a.compactNavA.compactWorkspace)
+	if !a.wsCtrl().NavA.PhoneWorkspace || !a.wsCtrl().NavA.CompactWorkspace {
+		t.Fatalf("expected phoneWorkspace=true compactWorkspace=true on 390x844, got phone=%v compact=%v", a.wsCtrl().NavA.PhoneWorkspace, a.wsCtrl().NavA.CompactWorkspace)
 	}
 
 	// 1. Opening a File Preview on 390pt iPhone renders 100% full-width instead of a 241pt/149pt sliver split,
@@ -450,11 +450,11 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	tt.Frame()
-	if a.compactNavA.phoneWorkspace {
+	if a.wsCtrl().NavA.PhoneWorkspace {
 		t.Fatal("expected phoneWorkspace=false on 820pt iPad")
 	}
-	if !a.compactNavA.compactWorkspace || !a.viewport.SlideOverInspector {
-		t.Fatalf("expected Medium Slide-Over Inspector on 820pt iPad, compact=%v slideOver=%v", a.compactNavA.compactWorkspace, a.viewport.SlideOverInspector)
+	if !a.wsCtrl().NavA.CompactWorkspace || !a.viewport.SlideOverInspector {
+		t.Fatalf("expected Medium Slide-Over Inspector on 820pt iPad, compact=%v slideOver=%v", a.wsCtrl().NavA.CompactWorkspace, a.viewport.SlideOverInspector)
 	}
 	if chatBounds.W != 820 || previewBounds.W < 340 || previewBounds.W > 480 {
 		t.Fatalf("expected full-width chat (820) + Slide-Over Inspector preview (340..480) on 820pt iPad, chat=%+v preview=%+v", chatBounds, previewBounds)
@@ -477,7 +477,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	tt.Frame()
-	if a.compactNavA.compactWorkspace {
+	if a.wsCtrl().NavA.CompactWorkspace {
 		t.Fatal("expected compactWorkspace=false on 1180pt iPad")
 	}
 	if chatBounds.W <= 0 || previewBounds.W <= 0 || chatBounds.W >= 1180 || previewBounds.W >= 1180 {
@@ -485,7 +485,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	}
 
 	// Return to 390x844 iPhone and close preview for bottom-sheet checks.
-	wl.closeBlock(previewID)
+	wl.CloseBlock(previewID)
 	previewID = ""
 	tt.SetSize(390, 844)
 	tt.SetInsets(59, 0, 34, 0)

@@ -45,27 +45,27 @@ func (h *mediaHost) MonoFontFamily() string            { return h.a.monoFontFami
 func (h *mediaHost) Viewport(c *ui.Context) kit.ViewportProfile {
 	vp := h.a.viewport
 	if vp.WindowW == 0 {
-		vp = h.a.updateViewportProfile(c)
+		vp = h.a.wsCtrl().UpdateViewportProfile(c)
 	}
 	return vp
 }
 
-func (h *mediaHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
+func (h *mediaHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *mediaHost) IsMainWindowLive() bool  { return h.a.win != nil && !h.a.win.IsDestroyed() }
 func (h *mediaHost) IsSettingsWindowLive() bool {
 	return h.a.winLifecycle.settingsWin != nil && !h.a.winLifecycle.settingsWin.IsDestroyed()
 }
 func (h *mediaHost) TouchControlSize(c *ui.Context, base float32) float32 {
-	return h.a.touchControlSize(c, base)
+	return h.a.wsCtrl().TouchControlSize(c, base)
 }
-func (h *mediaHost) UseTouchUI(c *ui.Context) bool     { return h.a.useTouchUI(c) }
+func (h *mediaHost) UseTouchUI(c *ui.Context) bool     { return h.a.wsCtrl().UseTouchUI(c) }
 func (h *mediaHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
 func (h *mediaHost) MotionMode() kit.MotionMode        { return kit.MotionMode(h.a.motion) }
 func (h *mediaHost) GestureSheetAnim(c *ui.Context) ui.Animation {
-	return h.a.gestureSheetAnim(c)
+	return h.a.wsCtrl().GestureSheetAnim(c)
 }
-func (h *mediaHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
-func (h *mediaHost) TouchHapticLight(c *ui.Context)     { h.a.touchHapticLight(c) }
+func (h *mediaHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
+func (h *mediaHost) TouchHapticLight(c *ui.Context)     { h.a.wsCtrl().TouchHapticLight(c) }
 func (h *mediaHost) IsRuntimeReady() bool               { return h.a.winLifecycle.runtimeReady }
 func (h *mediaHost) InvalidateAllWindows()              { h.a.invalidateAllWindows() }
 
@@ -76,7 +76,7 @@ func (h *mediaHost) ReadEditorSourceBytes(serverID string, m agentproto.MediaInp
 func (a *app) voiceHostOwnerKey(blockID string) string {
 	owner := blockID
 	if a != nil {
-		if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+		if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 			owner = blk.SessionID
 		}
 	}
@@ -479,12 +479,12 @@ func (h *voiceHost) RunOnMain(fn func())     { h.a.agentRunOnMain(fn) }
 func (h *voiceHost) InvalidateAllWindows()   { h.a.invalidateAllWindows() }
 func (h *voiceHost) StateDir() string        { return h.a.agentStateDir() }
 func (h *voiceHost) Window() *mygo.Window    { return h.a.win }
-func (h *voiceHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
+func (h *voiceHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *voiceHost) GlassMaterial() bool     { return h.a.material == 0 }
 func (h *voiceHost) BottomInset() float32    { return h.a.viewport.HWBottom }
 func (h *voiceHost) PreferBuiltInMic() bool  { return h.a.prefs.Interface.VoicePreferBuiltInMic }
 func (h *voiceHost) UseTouchUI(c *ui.Context) bool {
-	return h.a.useTouchUI(c)
+	return h.a.wsCtrl().UseTouchUI(c)
 }
 func (h *voiceHost) MotionDisabled(c *ui.Context) bool {
 	return h.a.agentMotionDisabled(c)
@@ -494,9 +494,9 @@ func (h *voiceHost) Msg() locales.Messages             { return h.a.msg() }
 func (h *voiceHost) AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
 	return kit.AgentTones(h.a.agentChatTones(t, p))
 }
-func (h *voiceHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
-func (h *voiceHost) TouchHapticLight(c *ui.Context)     { h.a.touchHapticLight(c) }
-func (h *voiceHost) TouchHapticMedium(c *ui.Context)    { h.a.touchHapticMedium(c) }
+func (h *voiceHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
+func (h *voiceHost) TouchHapticLight(c *ui.Context)     { h.a.wsCtrl().TouchHapticLight(c) }
+func (h *voiceHost) TouchHapticMedium(c *ui.Context)    { h.a.wsCtrl().TouchHapticMedium(c) }
 func (h *voiceHost) PauseAllVideoPreviews()             { h.a.explorer().PauseAllVideoPreviews() }
 func (h *voiceHost) UsesGatewayFS(serverID string) bool { return h.a.gwMgr().UsesGatewayFS(serverID) }
 func (h *voiceHost) CanOpenInLocalHostShell(serverID string) bool {
@@ -518,7 +518,7 @@ func (h *voiceHost) VoiceDraftOwnerKey(blockID string) string {
 	if h.a == nil || blockID == "" {
 		return ""
 	}
-	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 		return blockID + ":" + blk.SessionID
 	}
 	return blockID + ":draft"
@@ -596,7 +596,7 @@ func (h *voiceHost) CollectContextualTerms(blockID string) []string {
 			}
 		}
 	}
-	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		if proj, ok := h.a.agentPaneProject(blk); ok {
 			add(proj.Name)
 			if proj.RootPath != "" {
@@ -678,7 +678,7 @@ func (h *voiceHost) VoiceThreadTitle(tx locales.Messages, blockID string) string
 	if h.a == nil || blockID == "" {
 		return tx.MobileVoiceReturnToThread()
 	}
-	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 		if sess, ok := h.a.agentFindSession(blk.SessionID); ok {
 			if title := strings.TrimSpace(sess.Title); title != "" {
 				return title
@@ -694,15 +694,15 @@ func (h *voiceHost) IsComposerBlockVisibleOnScreen(voiceBlockID string) bool {
 	if h.a.settings.Window.InWindowOpen || h.a.usage.Open || h.a.shell().Onboarding.Open || h.a.shell().Screensaver.Open || h.a.agent.paletteNav.PaletteOpen {
 		return false
 	}
-	win := h.a.ensureLayout().activeWindow()
+	win := h.a.wsCtrl().EnsureLayout().ActiveWindow()
 	if win == nil || win.FocusedBlockID != voiceBlockID {
 		return false
 	}
-	if h.a.usesPhoneSessionRoot() {
-		return !h.a.compactNavA.phoneOnSessionList && !h.a.canPopCompactPane()
+	if h.a.wsCtrl().UsesPhoneSessionRoot() {
+		return !h.a.wsCtrl().NavA.PhoneOnSessionList && !h.a.wsCtrl().CanPopCompactPane()
 	}
-	if h.a.compactNavA.compactWorkspace {
-		return !h.a.compactNavA.compactSidebarOpen && !h.a.canPopCompactPane()
+	if h.a.wsCtrl().NavA.CompactWorkspace {
+		return !h.a.wsCtrl().NavA.CompactSidebarOpen && !h.a.wsCtrl().CanPopCompactPane()
 	}
 	return true
 }
@@ -713,12 +713,12 @@ func (h *voiceHost) NavigateToVoiceBlock(voiceBlockID string) {
 	h.a.settings.Window.InWindowOpen = false
 	h.a.usage.Open = false
 	h.a.agent.paletteNav.PaletteOpen = false
-	h.a.compactNavA.compactSidebarOpen = false
-	h.a.enterPhoneThreadView()
-	if h.a.canPopCompactPane() {
-		h.a.popToPrimaryPane()
+	h.a.wsCtrl().NavA.CompactSidebarOpen = false
+	h.a.wsCtrl().EnterPhoneThreadView()
+	if h.a.wsCtrl().CanPopCompactPane() {
+		h.a.wsCtrl().PopToPrimaryPane()
 	}
-	if w := h.a.ensureLayout().activeWindow(); w != nil {
+	if w := h.a.wsCtrl().EnsureLayout().ActiveWindow(); w != nil {
 		w.FocusedBlockID = voiceBlockID
 	}
 	h.a.voice().Dictation.FloatingExpanded = false

@@ -92,7 +92,7 @@ func TestAgentForkContextBannerNavigatesToSource(t *testing.T) {
 	tt.ClickAt(originBtn.X+originBtn.W/2, originBtn.Y+originBtn.H/2)
 	tt.Frame()
 
-	blk := a.ensureLayout().Blocks[blkID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
 	if blk == nil || blk.SessionID != sess.ID {
 		got := ""
 		if blk != nil {
@@ -116,7 +116,7 @@ func TestAgentForkContextBannerNavigatesToSource(t *testing.T) {
 	if _, ok := a.agentFindSession(sess.ID); !ok {
 		t.Fatalf("expected the archived source session to reopen")
 	}
-	blk = a.ensureLayout().Blocks[blkID]
+	blk = a.wsCtrl().EnsureLayout().Blocks[blkID]
 	if blk == nil || blk.SessionID != sess.ID {
 		got := ""
 		if blk != nil {

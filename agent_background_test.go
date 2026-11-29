@@ -769,7 +769,7 @@ func TestMobileFastAttachClearsStaleActiveTurnForBackgroundTasksBanner(t *testin
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
 	desktop := false
-	a.compactNavB.platformDesktopOverride = &desktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("mobile-bg-banner", h.repoDir)
 	if err != nil {

@@ -504,7 +504,7 @@ func TestMobileSettingsAllowsIntegrationsForConnectedMac(t *testing.T) {
 
 	a := newApp()
 	mobile := false
-	a.compactNavB.platformDesktopOverride = &mobile
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobile
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
@@ -809,7 +809,7 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 
 	a := newApp()
 	mobile := false
-	a.compactNavB.platformDesktopOverride = &mobile
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobile
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
@@ -949,7 +949,7 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 func TestDesktopRendersServerMeshNodesDirectly(t *testing.T) {
 	a := newApp()
 	desktop := true
-	a.compactNavB.platformDesktopOverride = &desktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
@@ -992,7 +992,7 @@ func TestDesktopRendersServerMeshNodesDirectly(t *testing.T) {
 func TestMobileSettingsHeaderNodePillPopoverBelowAndNoDuplicateBar(t *testing.T) {
 	a := newApp()
 	mobile := false
-	a.compactNavB.platformDesktopOverride = &mobile
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobile
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
@@ -1021,7 +1021,7 @@ func TestMobileSettingsHeaderNodePillPopoverBelowAndNoDuplicateBar(t *testing.T)
 
 	coarse := ui.Preferences{Pointer: ui.PointerCoarse}
 	tt := ui.NewTesterWith(func(c *ui.Context) {
-		a.updateViewportProfile(c)
+		a.wsCtrl().UpdateViewportProfile(c)
 		_, p, _ := a.applyTheme(c)
 		a.renderInWindowSettings(c, p)
 	}, 393, 852, ui.TesterOptions{Preferences: coarse, Dark: true})
@@ -1058,7 +1058,7 @@ func TestMobileSettingsHeaderNodePillPopoverBelowAndNoDuplicateBar(t *testing.T)
 func TestRemoteNodeKongCLIVisibleAndInstallRoutesToRemote(t *testing.T) {
 	a := newApp()
 	desktop := true
-	a.compactNavB.platformDesktopOverride = &desktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)

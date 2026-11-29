@@ -82,7 +82,7 @@ func (a *app) renderAgentReviewTargetChips(c *ui.Context, surf kit.AgentSurfaceS
 		pv.reqDeck.reviewTargetKind = "uncommittedChanges"
 	}
 	tgtH := float32(24)
-	if sheet || a.useTouchUI(c) {
+	if sheet || a.wsCtrl().UseTouchUI(c) {
 		tgtH = 38
 	}
 	ui.Row(c.Key("review-targets")).FillWidth().Wrap().Gap(6).Children(func() {
@@ -109,7 +109,7 @@ func (a *app) renderAgentReviewTargetChips(c *ui.Context, surf kit.AgentSurfaceS
 			})
 			kind := opt.kind
 			btn.OnClick(func() {
-				a.touchHapticSelection(c)
+				a.wsCtrl().TouchHapticSelection(c)
 				pv.reqDeck.reviewTargetKind = kind
 			})
 		}
@@ -273,7 +273,7 @@ func (a *app) renderAgentSessionNoticesBar(
 				ui.Text(c, tx.AgentModelReroutedFmt(reroute)).FontSize(12).FontWeight(500).
 					TextColor(p.InfoOnContainer).Grow(1).MinWidth(0)
 				dismissSz := float32(20)
-				if a.useTouchUI(c) {
+				if a.wsCtrl().UseTouchUI(c) {
 					dismissSz = 36
 				}
 				cls := ui.ButtonBase(c.Key("reroute-dismiss-"+sess.ID)).Size(dismissSz, dismissSz).Radius(6).Center().
@@ -288,7 +288,7 @@ func (a *app) renderAgentSessionNoticesBar(
 					kit.CloseIcon.StandardView(c, p.InfoOnContainer)
 				})
 				cls.OnClick(func() {
-					a.touchHapticLight(c)
+					a.wsCtrl().TouchHapticLight(c)
 					sv.ModelReroute = ""
 					a.invalidateAllWindows()
 				})
@@ -308,7 +308,7 @@ func (a *app) renderAgentSessionNoticesBar(
 				ui.Text(c, msg).FontSize(12).FontWeight(500).
 					TextColor(p.WarningOnContainer).Grow(1).MinWidth(0)
 				dismissSz := float32(20)
-				if a.useTouchUI(c) {
+				if a.wsCtrl().UseTouchUI(c) {
 					dismissSz = 36
 				}
 				cls := ui.ButtonBase(c.Key("warning-dismiss-"+sess.ID+"-"+strconv.Itoa(idx))).Size(dismissSz, dismissSz).Radius(6).Center().
@@ -323,7 +323,7 @@ func (a *app) renderAgentSessionNoticesBar(
 					kit.CloseIcon.StandardView(c, p.WarningOnContainer)
 				})
 				cls.OnClick(func() {
-					a.touchHapticLight(c)
+					a.wsCtrl().TouchHapticLight(c)
 					a.agentDismissAgentWarning(sess.ID, msg)
 				})
 			})

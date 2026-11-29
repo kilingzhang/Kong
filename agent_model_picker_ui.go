@@ -27,7 +27,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 			ui.Text(c, tx.ComposerPickerFavSubtitle()).FontSize(11.5).TextColor(tones.Tertiary)
 			browseLbl := tx.ComposerPickerBrowseCurrentFmt(fc.activeAgentLabel)
 			browseBtn := ui.ButtonBase(c.Key("model-fav-browse-agent-"+keyID)).
-				Height(a.touchControlSize(c, 26)).Padding(0, 12).Radius(8).Gap(5).
+				Height(a.wsCtrl().TouchControlSize(c, 26)).Padding(0, 12).Radius(8).Gap(5).
 				AlignItems(ui.Center).Justify(ui.Center).
 				Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
 				Label(browseLbl)
@@ -43,7 +43,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 				agentChevronRight.StandardView(c, tones.Tertiary).Shrink(0)
 			})
 			browseBtn.OnClick(func() {
-				a.touchHapticSelection(c)
+				a.wsCtrl().TouchHapticSelection(c)
 				fc.setScope(fc.effEngine, true)
 			})
 		})
@@ -58,7 +58,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 				msg = tx.ClaudeStatusMissingBinary()
 			}
 			ui.Text(c, msg).FontSize(12).TextColor(tones.Secondary)
-			emptyBtnH := a.touchControlSize(c, 26)
+			emptyBtnH := a.wsCtrl().TouchControlSize(c, 26)
 			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
 				if !clSt.Installed && popSID == localServerID {
 					instBtn := ui.ButtonBase(c.Key("model-claude-install-"+keyID)).
@@ -69,7 +69,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 						ui.Text(c, tx.ClaudeBannerInstallAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 					})
 					instBtn.OnClick(func() {
-						a.touchHapticSelection(c)
+						a.wsCtrl().TouchHapticSelection(c)
 						a.gwMgr().InstallExternalCLIBinaryAsync(agentproto.EngineClaude)
 					})
 				} else if clSt.Installed && clSt.AuthStatus == agentproto.ClaudeAuthStatusUnauthenticated {
@@ -81,7 +81,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 						ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 					})
 					signBtn.OnClick(func() {
-						a.touchHapticSelection(c)
+						a.wsCtrl().TouchHapticSelection(c)
 						a.settingsCtrl().RunClaudeRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentproto.EngineClaude}, 20*time.Second)
 					})
 				}
@@ -94,7 +94,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
 				})
 				setBtn.OnClick(func() {
-					a.touchHapticSelection(c)
+					a.wsCtrl().TouchHapticSelection(c)
 					*st.open = false
 					*st.listOpen = false
 					a.settingsCtrl().OpenDeviceSettingsForHost(popSID, "integrations")
@@ -112,7 +112,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 				msg = tx.AgyStatusMissingBinary()
 			}
 			ui.Text(c, msg).FontSize(12).TextColor(tones.Secondary)
-			emptyBtnH := a.touchControlSize(c, 26)
+			emptyBtnH := a.wsCtrl().TouchControlSize(c, 26)
 			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
 				if agySt.Installed && !agySt.Account.SignedIn {
 					signBtn := ui.ButtonBase(c.Key("model-agy-signin-"+keyID)).
@@ -123,7 +123,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 						ui.Text(c, tx.AgyBannerSignInAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 					})
 					signBtn.OnClick(func() {
-						a.touchHapticSelection(c)
+						a.wsCtrl().TouchHapticSelection(c)
 						a.settingsCtrl().RunAntigravityAuthRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentproto.EngineAntigravity}, 20*time.Second)
 					})
 				}
@@ -136,7 +136,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
 				})
 				setBtn.OnClick(func() {
-					a.touchHapticSelection(c)
+					a.wsCtrl().TouchHapticSelection(c)
 					*st.open = false
 					*st.listOpen = false
 					a.settingsCtrl().OpenDeviceSettingsForHost(popSID, "integrations")
@@ -151,7 +151,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 				AlignItems(ui.Start).Children(func() {
 				ui.Text(c, tx.CodexStatusMissingBinary()).FontSize(12).TextColor(tones.Secondary)
 				setBtn := ui.ButtonBase(c.Key("model-codex-settings-"+keyID)).
-					Height(a.touchControlSize(c, 26)).Padding(0, 12).Radius(8).Center().
+					Height(a.wsCtrl().TouchControlSize(c, 26)).Padding(0, 12).Radius(8).Center().
 					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
 					Label(tx.AgyBannerSettingsAction())
 				kit.ApplyTouchPressScale(c, setBtn, 0.96, fc.disableMotion)
@@ -159,7 +159,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
 				})
 				setBtn.OnClick(func() {
-					a.touchHapticSelection(c)
+					a.wsCtrl().TouchHapticSelection(c)
 					*st.open = false
 					*st.listOpen = false
 					a.settingsCtrl().OpenDeviceSettingsForHost(popSID, "integrations")
@@ -187,7 +187,7 @@ func (a *app) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortFrameCtx
 			moreLbl = "‹ " + tx.AgentModelShowLess()
 		}
 		moreBtn := ui.ButtonBase(c.Key("model-show-more-"+keyID)).
-			FillWidth().MinHeight(a.touchControlSize(c, 26)).Radius(8).Padding(0, 8).
+			FillWidth().MinHeight(a.wsCtrl().TouchControlSize(c, 26)).Radius(8).Padding(0, 8).
 			AlignItems(ui.Center).Justify(ui.Center).Label(moreLbl)
 		if moreBtn.Pressed() {
 			moreBtn.Background(p.Pressed)
@@ -197,7 +197,7 @@ func (a *app) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortFrameCtx
 		kit.ApplyTouchPressScale(c, moreBtn, 0.97, fc.disableMotion)
 		moreBtn.Children(func() { ui.Text(c, moreLbl).FontSize(11.5).TextColor(tones.Secondary).SingleLine() })
 		moreBtn.OnClick(func() {
-			a.touchHapticSelection(c)
+			a.wsCtrl().TouchHapticSelection(c)
 			*st.expanded = !*st.expanded
 		})
 	}
@@ -207,7 +207,7 @@ func (a *app) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortFrameCtx
 		isLoading := a.agent.binExtB.ExtModelsLoading[loadingKey]
 		refreshLbl := tx.ExtCliRefreshModelsAction()
 		refreshBtn := ui.ButtonBase(c.Key("model-ext-refresh-"+keyID+"-"+scope)).
-			FillWidth().MinHeight(a.touchControlSize(c, 26)).Radius(8).Padding(0, 8).
+			FillWidth().MinHeight(a.wsCtrl().TouchControlSize(c, 26)).Radius(8).Padding(0, 8).
 			AlignItems(ui.Center).Justify(ui.Center).Label(refreshLbl).Disabled(isLoading)
 		if isLoading {
 			refreshBtn.Opacity(0.5)
@@ -219,7 +219,7 @@ func (a *app) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortFrameCtx
 		kit.ApplyTouchPressScale(c, refreshBtn, 0.97, fc.disableMotion)
 		refreshBtn.Children(func() { ui.Text(c, refreshLbl).FontSize(11.5).TextColor(tones.Tertiary).SingleLine() })
 		refreshBtn.OnClick(func() {
-			a.touchHapticSelection(c)
+			a.wsCtrl().TouchHapticSelection(c)
 			a.gwMgr().RefreshExternalEngineModelsAsync(popSID, scope, true)
 		})
 	}
@@ -339,7 +339,7 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 				}
 			})
 			item.OnClick(func() {
-				a.touchHapticSelection(c)
+				a.wsCtrl().TouchHapticSelection(c)
 				*fc.searchFocused = false
 				if props.onSelectModel != nil {
 					props.onSelectModel(rEng, rVal, fc.sheet)
@@ -356,7 +356,7 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 				}
 				kit.ApplyTouchPressScale(c, cfgBtn, 0.90, fc.disableMotion)
 				cfgBtn.Children(func() { kit.SettingsIcon.StandardView(c, tones.Tertiary) }).OnClick(func() {
-					a.touchHapticSelection(c)
+					a.wsCtrl().TouchHapticSelection(c)
 					*st.open = false
 					*st.listOpen = false
 					*st.query = ""
@@ -378,7 +378,7 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 			kit.ApplyTouchPressScale(c, starBtn, 0.88, fc.disableMotion)
 			starBtn.Children(func() { starIcon.StandardView(c, starCol) })
 			starBtn.OnClick(func() {
-				a.touchHapticLight(c)
+				a.wsCtrl().TouchHapticLight(c)
 				a.gwMgr().ToggleFavoriteEngineModelForServer(fc.popSID, rEng, rVal)
 			})
 		})
@@ -431,7 +431,7 @@ func (a *app) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffortFrameCt
 						}
 					})
 					pill.OnClick(func() {
-						a.touchHapticSelection(c)
+						a.wsCtrl().TouchHapticSelection(c)
 						*st.query = ""
 						*fc.searchFocused = false
 						fc.setScope(scopeID, true)
@@ -752,7 +752,7 @@ func (a *app) renderModelEffortPopoverCore(
 	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "model-effort-sheet-" + keyID, Open: st.open, Title: tx.AgentModelPickerLabel(),
 		SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, OnOpenSheet: func() {
 			*searchFocused = false
-			a.blurFocusedInputs(c)
+			a.wsCtrl().BlurFocusedInputs(c)
 		}}, func(panel ui.Element, sheet bool) {
 		if !*st.open {
 			*searchFocused = false

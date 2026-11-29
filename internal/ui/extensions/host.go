@@ -175,6 +175,11 @@ type Host interface {
 	CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error)
 	HasGateway() bool
 	CallGatewayLocal(ctx context.Context, method string, params, out any) (uint64, error)
+	MainWindow() *mygo.Window
+	HasActiveKongdClient() bool
+	TargetNodeID(serverID string) string
+	EnsureLoopbackPortURL(nodeID string, port int, subpath string) (string, error)
+	CloseLoopbackPort(nodeID string, port int)
 	EnsureExtURL(serverID string, req kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput) (string, error)
 	SetBridgeLocale(locale string)
 	CloseExtServerPlugin(serverID, pluginID string)

@@ -293,7 +293,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	a := newApp()
 	defer a.term.Shutdown()
 	desktopFalse := false
-	a.compactNavB.platformDesktopOverride = &desktopFalse
+	a.wsCtrl().NavB.PlatformDesktopOverride = &desktopFalse
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
@@ -316,14 +316,14 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	tt.Frame()
 
 	tx := a.msg()
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	chatBlk := a.primaryChatBlockInWindow(win)
 	pv := a.agent.ensurePaneView(chatBlk.ID)
 
 	// 1. iPhone (390x844): inline card MUST NOT render even though ThreadDetailsOpen=true.
-	if !a.compactNavA.phoneWorkspace || !a.compactNavA.compactWorkspace {
-		t.Fatalf("expected phone compact mode on 390x844, got phone=%v compact=%v", a.compactNavA.phoneWorkspace, a.compactNavA.compactWorkspace)
+	if !a.wsCtrl().NavA.PhoneWorkspace || !a.wsCtrl().NavA.CompactWorkspace {
+		t.Fatalf("expected phone compact mode on 390x844, got phone=%v compact=%v", a.wsCtrl().NavA.PhoneWorkspace, a.wsCtrl().NavA.CompactWorkspace)
 	}
 	if tt.HasText("Mobile Verifier") {
 		t.Fatal("inline ThreadDetailsCard must never render on iPhone")
@@ -419,7 +419,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	tt.Frame()
-	if a.compactNavA.compactWorkspace {
+	if a.wsCtrl().NavA.CompactWorkspace {
 		t.Fatal("expected 1366x1024 iPad Pro landscape to use expanded workspace")
 	}
 	if !tt.HasText("Mobile Verifier") {

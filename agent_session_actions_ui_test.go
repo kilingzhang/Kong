@@ -391,7 +391,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	}
 	a.agentOpenTurnDiffPreview(blkID, sess.ID, tx)
 	tt.Frame()
-	if fpBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview); fpBlk == nil {
+	if fpBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview); fpBlk == nil {
 		t.Fatalf("expected agentOpenTurnDiffPreview to open split FilePreview")
 	} else if _, ok := a.explorer().PreviewSnapshot(fpBlk.ID); !ok {
 		t.Fatalf("expected agentOpenTurnDiffPreview to populate FilePreview snapshot for %q", fpBlk.ID)
@@ -606,7 +606,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	forkBtnR := requireButtonByAccessOrText(t, tt, tx.AgentTurnForkAction())
 	tt.ClickAt(forkBtnR.X+forkBtnR.W/2, forkBtnR.Y+forkBtnR.H/2)
 	tt.Frame()
-	blk := a.ensureLayout().Blocks[blkID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
 	if blk == nil || blk.SessionID == sess.ID {
 		mu.Lock()
 		fc := forkCount
@@ -1458,7 +1458,7 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 	tt := newTester(t, a)
 	tx := a.msg()
 	var blk *UIBlock
-	for _, cand := range a.ensureLayout().Blocks {
+	for _, cand := range a.wsCtrl().EnsureLayout().Blocks {
 		if cand != nil && cand.SessionID == sessID {
 			blk = cand
 			break

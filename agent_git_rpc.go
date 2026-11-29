@@ -4,17 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"kong/internal/agentproto"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
-	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -32,208 +28,6 @@ const (
 	gitSummaryCacheTTL       = 5 * time.Second
 	remoteGitSummaryCacheTTL = 30 * time.Second
 )
-
-func (a *app) resolveWorkspaceChatBlock(win *WorkspaceWindow, blockID string) *UIBlock {
-	if a == nil {
-		return nil
-	}
-	wl := a.ensureLayout()
-	if win == nil {
-		win = wl.activeWindow()
-	}
-	if win == nil {
-		return nil
-	}
-	if blockID != "" {
-		if blk := wl.Blocks[blockID]; blk != nil {
-			if blk.Kind == blockKindAgentChat && !a.isCompanionBlock(blk) {
-				return blk
-			}
-			if owner := a.owningChatBlockInWindow(win, blk); owner != nil {
-				return owner
-			}
-		}
-	}
-	if win.FocusedBlockID != "" && win.FocusedBlockID != blockID {
-		if blk := wl.Blocks[win.FocusedBlockID]; blk != nil {
-			if blk.Kind == blockKindAgentChat && !a.isCompanionBlock(blk) {
-				return blk
-			}
-			if owner := a.owningChatBlockInWindow(win, blk); owner != nil {
-				return owner
-			}
-		}
-	}
-	return a.primaryChatBlockInWindow(win)
-}
-
-func (a *app) agentBlockEffectiveServerAndRoot(blk *UIBlock) (serverID, rootPath string, proj agentproto.Project, hasProj bool) {
-	serverID = localServerID
-	if a == nil {
-		return serverID, "", agentproto.Project{}, false
-	}
-	if blk != nil {
-		if p, ok := a.agentPaneProject(blk); ok {
-			proj = p
-			hasProj = true
-			rootPath = strings.TrimSpace(p.RootPath)
-			serverID, _ = splitServerEntityID(p.ID)
-			return normalizeServerID(serverID), rootPath, proj, true
-		}
-		serverID = a.blockWorkspaceServerID(blk)
-		if blk.ProjectID != "" {
-			if p, ok := a.agentFindProject(blk.ProjectID); ok {
-				proj = p
-				hasProj = true
-				rootPath = strings.TrimSpace(p.RootPath)
-				if sid, _ := splitServerEntityID(p.ID); sid != "" {
-					serverID = sid
-				}
-				return normalizeServerID(serverID), rootPath, proj, true
-			}
-		}
-		if cwd := strings.TrimSpace(a.terminalBlockCwd(blk)); cwd != "" {
-			rootPath = cwd
-		}
-	}
-	if rootPath == "" && a.agent.sidebarSearch.SelectedProjectID != "" {
-		if p, ok := a.agentFindProject(a.agent.sidebarSearch.SelectedProjectID); ok {
-			proj = p
-			hasProj = true
-			rootPath = strings.TrimSpace(p.RootPath)
-			if sid, _ := splitServerEntityID(p.ID); sid != "" {
-				serverID = sid
-			}
-		}
-	}
-	return normalizeServerID(serverID), rootPath, proj, hasProj
-}
-
-func (a *app) findOwnedTerminalBlock(win *WorkspaceWindow, chatBlk *UIBlock) *UIBlock {
-	if a == nil || win == nil || chatBlk == nil {
-		return nil
-	}
-	wl := a.ensureLayout()
-	singleChat := a.countPrimaryChatBlocksInWindow(win) <= 1
-	for _, layer := range win.Layers {
-		if layer == nil {
-			continue
-		}
-		var ids []string
-		collectLeafBlockIDs(layer.Layout, &ids)
-		for _, id := range ids {
-			cand := wl.Blocks[id]
-			if cand == nil || cand.Kind != blockKindTerminal {
-				continue
-			}
-			if owned, _ := a.blockBelongsToChatSlot(win, cand, chatBlk, chatBlk.SessionID, singleChat); owned {
-				return cand
-			}
-		}
-	}
-	return nil
-}
-
-func (a *app) toggleWorkspaceTerminalSplit(blockID string) bool {
-	wl := a.ensureLayout()
-	win := wl.windowContainingBlock(blockID)
-	if win == nil {
-		win = wl.activeWindow()
-	}
-	if win == nil {
-		return false
-	}
-	chatBlk := a.resolveWorkspaceChatBlock(win, blockID)
-	anchorBlk := chatBlk
-	if anchorBlk == nil {
-		anchorBlk = wl.Blocks[blockID]
-	}
-	if anchorBlk == nil {
-		return false
-	}
-	if existing := a.findOwnedTerminalBlock(win, anchorBlk); existing != nil {
-		wl.closeBlock(existing.ID)
-		win.FocusedBlockID = anchorBlk.ID
-		a.syncAgentAttachments()
-		a.recordWorkspaceNav()
-		a.invalidateAllWindows()
-		return true
-	}
-
-	targetID := anchorBlk.ID
-	if !slices.Contains(leafBlockIDsInWindow(win), targetID) {
-		return false
-	}
-	a.enterPhoneThreadView()
-	newID := wl.splitBlockSideWithPercent(targetID, "down", blockKindTerminal, kit.GoldenSplitPct)
-	if newID == "" {
-		return false
-	}
-	if termBlk := wl.Blocks[newID]; termBlk != nil {
-		a.initTerminalBlockDefaults(termBlk, anchorBlk)
-		a.bindAuxiliaryBlockOwnerFromAnchor(termBlk, anchorBlk)
-		a.term.MarkPendingFocus(newID, true)
-	}
-	a.recordWorkspaceNav()
-	a.invalidateAllWindows()
-	return true
-}
-
-func (a *app) runProjectScriptInWorkspaceTerminal(chatBlockID string, script agentproto.ProjectScript) string {
-	cmd := strings.TrimRight(strings.TrimSpace(script.Command), "\r\n")
-	if cmd == "" {
-		return ""
-	}
-	wl := a.ensureLayout()
-	win := wl.windowContainingBlock(chatBlockID)
-	if win == nil {
-		win = wl.activeWindow()
-	}
-	if win == nil {
-		return ""
-	}
-	wl.ActiveWindowID = win.ID
-	chatBlk := a.resolveWorkspaceChatBlock(win, chatBlockID)
-	if chatBlk == nil {
-		chatBlk = wl.Blocks[chatBlockID]
-	}
-	if chatBlk == nil {
-		return ""
-	}
-
-	termBlk := a.findOwnedTerminalBlock(win, chatBlk)
-	if termBlk != nil {
-		for _, l := range win.Layers {
-			if l == nil {
-				continue
-			}
-			var ids []string
-			collectLeafBlockIDs(l.Layout, &ids)
-			if slices.Contains(ids, termBlk.ID) {
-				l.Minimized = false
-				break
-			}
-		}
-	} else {
-		newID := wl.splitBlockSideWithPercent(chatBlk.ID, "down", blockKindTerminal, kit.GoldenSplitPct)
-		if newID == "" {
-			return ""
-		}
-		termBlk = wl.Blocks[newID]
-		if termBlk == nil {
-			return ""
-		}
-		a.initTerminalBlockDefaults(termBlk, chatBlk)
-		a.bindAuxiliaryBlockOwnerFromAnchor(termBlk, chatBlk)
-	}
-
-	win.FocusedBlockID = termBlk.ID
-	if win.ZoomedBlockID != "" && win.ZoomedBlockID != termBlk.ID {
-		win.ZoomedBlockID = ""
-	}
-	a.term.StageInput(termBlk.ID, cmd, true, false)
-	return termBlk.ID
-}
 
 func gitSummaryCacheKey(serverID, rootPath, baseRef string) string {
 	sid := normalizeServerID(serverID)
@@ -307,7 +101,7 @@ func (a *app) refreshGitStateAfterTurn(sessionID string) {
 			if blk == nil {
 				continue
 			}
-			bSID, bRoot, _, _ := a.agentBlockEffectiveServerAndRoot(blk)
+			bSID, bRoot, _, _ := a.wsCtrl().AgentBlockEffectiveServerAndRoot(blk)
 			if bSID == sid && bRoot != "" && filepath.Clean(bRoot) == cleanRoot {
 				a.agentGitSummaryForServer(bSID, bRoot, "HEAD", true)
 			}
@@ -605,105 +399,6 @@ func (a *app) fetchGitDiffForServer(serverID string, in kongrpc.FSGitDiffInput, 
 			}
 		})
 	})
-}
-
-func (a *app) attachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element, args agentHeaderContextMenuArgs) {
-	p, tx, wl, win, layer, blk, isTiled, isSingleInLayer :=
-		args.p, args.tx, args.wl, args.win, args.layer, args.blk, args.isTiled, args.isSingleInLayer
-	if wl == nil || win == nil || layer == nil || blk == nil {
-		return
-	}
-	peerSplitPct := float32(50)
-	if a.prefs.Interface.GoldenSplits {
-		peerSplitPct = kit.GoldenSplitPct
-	}
-	items := []phoneActionSheetItem{
-		{
-			label: tx.LayoutSplitH(),
-			run: func() {
-				wl.splitBlockWithPercent(blk.ID, "horizontal", blockKindAgentChat, peerSplitPct)
-				if a.prefs.Interface.AutoBalance && !a.prefs.Interface.GoldenSplits {
-					balanceSplitTree(layer.Layout)
-				}
-				a.recordWorkspaceNav()
-			},
-		},
-		{
-			label: tx.LayoutSplitV(),
-			run: func() {
-				wl.splitBlockWithPercent(blk.ID, "vertical", blockKindAgentChat, peerSplitPct)
-				if a.prefs.Interface.AutoBalance && !a.prefs.Interface.GoldenSplits {
-					balanceSplitTree(layer.Layout)
-				}
-				a.recordWorkspaceNav()
-			},
-		},
-		{
-			label: tx.LayoutSplitTerminal(),
-			run: func() {
-				newID := wl.splitBlockWithPercent(blk.ID, "horizontal", blockKindTerminal, kit.GoldenSplitPct)
-				if newID != "" {
-					a.initTerminalBlockDefaults(wl.Blocks[newID], blk)
-					a.term.MarkPendingFocus(newID, false)
-				}
-				a.recordWorkspaceNav()
-			},
-		},
-		{
-			label: tx.LayoutSplitExplorer(),
-			run:   func() { a.explorer().OpenExplorerInWorkspace(blk.ID, "") },
-		},
-	}
-	if blk.SessionID != "" {
-		if a.companion().SideChatDisabledReason(tx, blk.ID) == "" {
-			items = append(items, phoneActionSheetItem{
-				label: tx.AgentSideChatNew(),
-				run:   func() { a.companion().StartSideChat(blk.ID, "") },
-			})
-		}
-		if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.swarmBoard != nil {
-			items = append(items, phoneActionSheetItem{
-				label: tx.SwarmBoardOpenTooltip(),
-				run:   func() { a.ensureSwarmBoardSplitOpen(blk.ID, blk.SessionID) },
-			})
-		}
-	}
-	if isTiled {
-		items = append(items, phoneActionSheetItem{
-			label: tx.LayoutAddFloat(),
-			run:   func() { a.floatBlockToNewLayer(wl, blk) },
-		})
-	}
-	if !isSingleInLayer {
-		items = append(items, phoneActionSheetItem{
-			label: tx.LayoutSwapNext(),
-			run:   func() { wl.swapWithNext(blk.ID) },
-		})
-	}
-	zoomLabel := tx.LayoutZoom()
-	if win.ZoomedBlockID == blk.ID {
-		zoomLabel = tx.LayoutUnzoom()
-	}
-	if !isSingleInLayer || win.ZoomedBlockID == blk.ID {
-		items = append(items, phoneActionSheetItem{
-			label: zoomLabel,
-			run:   func() { wl.toggleZoom(blk.ID) },
-		})
-	}
-	if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1) {
-		closeIc := kit.CloseIcon
-		items = append(items, phoneActionSheetItem{
-			label:       tx.LayoutClosePane(),
-			icon:        &closeIc,
-			destructive: true,
-			run: func() {
-				wl.closeBlock(blk.ID)
-				a.syncAgentAttachments()
-				a.recordWorkspaceNav()
-			},
-		})
-	}
-	a.attachAdaptiveContextMenu(c, p, hdr, "hdr-actions-"+blk.ID, tx.LayoutPaneActions(), items)
 }
 
 func (a *app) toastGitActionSuccess(out kongrpc.FSGitActionOutput, tx locales.Messages) {

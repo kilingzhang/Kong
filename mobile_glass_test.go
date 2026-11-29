@@ -24,7 +24,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 	var gotActive bool
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		a.view(c)
-		gotActive = kit.MobileLiquidGlassActive(c, a.isDesktopPlatform(), a.material == 0)
+		gotActive = kit.MobileLiquidGlassActive(c, a.wsCtrl().IsDesktopPlatform(), a.material == 0)
 	}, 393, 852, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 		Dark:        true,
@@ -77,7 +77,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{Path: sampleFile})
 	tt.SetSize(820, 1180)
 	tt.SetInsets(24, 0, 20, 0)
-	a.compactNavA.compactSidebarOpen = true
+	a.wsCtrl().NavA.CompactSidebarOpen = true
 	tt.Frame()
 	tt.Advance(240 * time.Millisecond)
 	tt.Frame()
@@ -87,7 +87,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 
 	// Desktop platform never activates mobileLiquidGlassActive.
 	desk := true
-	a.compactNavB.platformDesktopOverride = &desk
+	a.wsCtrl().NavB.PlatformDesktopOverride = &desk
 	tt.Frame()
 	if gotActive {
 		t.Fatal("expected mobileLiquidGlassActive=false on desktop platform")
@@ -95,7 +95,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 
 	// Mobile Settings Appearance must expose the Classic / Glass style toggle.
 	mob := false
-	a.compactNavB.platformDesktopOverride = &mob
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mob
 	a.settings.Window.InWindowOpen = true
 	a.settings.Nav.WasStacked = true
 	a.settings.Nav.ShowCategories = false
@@ -155,8 +155,8 @@ func TestMobileSafeAreaMatchesCanvasWithoutBottomSeam(t *testing.T) {
 				{name: "session-list", onSessList: true},
 				{name: "chat-thread", onSessList: false},
 			} {
-				a.compactNavA.phoneOnSessionList = viewCase.onSessList
-				a.compactNavA.phoneRootSkipAnim = true
+				a.wsCtrl().NavA.PhoneOnSessionList = viewCase.onSessList
+				a.wsCtrl().NavA.PhoneRootSkipAnim = true
 				tt.Frame()
 				tt.Frame()
 				saveMobileRenderPNG(t, renderDir, "mobile-safe-area-"+tc.name+"-"+viewCase.name, tt)

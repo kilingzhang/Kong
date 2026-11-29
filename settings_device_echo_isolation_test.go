@@ -675,8 +675,8 @@ func TestRemoteMachineSwitchUpdatesModelPickerAgentsFavoritesAndEmptyStates(t *t
 	a.agent.binExtB.ExtBinariesServerLoaded["dev-host"] = true
 
 	remoteProjID := qualifyServerEntityID("dev-host", "proj-dev")
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	pv := a.agent.ensurePaneView(blk.ID)
 
 	a.agentSelectProjectForPane(blk.ID, "proj-local")

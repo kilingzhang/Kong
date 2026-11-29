@@ -1,9 +1,9 @@
-package main
+package sidebar
 
 import (
-	"kong/internal/agentproto"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
@@ -28,47 +28,6 @@ const (
 	mobileSwipeCollapseDuration     = 200 * time.Millisecond
 )
 
-type mobileSwipeListStateKey struct{}
-
-type mobileSwipeListState struct {
-	openKey            string
-	activeRows         map[string]struct{}
-	lastScrollActiveAt time.Time
-	lastScrollY        float32
-	lastSearchScrollY  float32
-	scrollInitialized  bool
-}
-
-type mobileSwipeRowStateKey struct{ key string }
-
-type mobileSwipeRowState struct {
-	offset          ui.Point
-	lastShownX      float32
-	dragStartX      float32
-	crossedOpen     bool
-	crossedFull     bool
-	hadRightDrag    bool
-	commitFullSwipe bool
-	wasDragging     bool
-	commitAnim      mobileSwipeCommitState
-}
-
-type mobileSwipeCommitState struct {
-	committing      string // "", "archive", "settle"
-	commitStartH    float32
-	commitStartW    float32
-	commitStartX    float32
-	commitSeedSlide bool
-	commitTriggered bool
-}
-
-func mobileSwipeAbs(v float32) float32 {
-	if v < 0 {
-		return -v
-	}
-	return v
-}
-
 func mobileSwipeClamp01(v float32) float32 {
 	if v < 0 {
 		return 0
@@ -91,19 +50,13 @@ func mobileSwipeLeadingCushion(over float32) float32 {
 	return (over * stiffness * maxShift) / (maxShift + over*stiffness)
 }
 
-func mobileSwipeListStateFor(c *ui.Context) *mobileSwipeListState {
-	return ui.Local(c.Root(), mobileSwipeListStateKey{}, func() mobileSwipeListState {
-		return mobileSwipeListState{}
-	})
-}
-
-func (a *app) mobileSwipeSnapAnim(c *ui.Context) ui.Animation {
-	if a.agentMotionDisabled(c) || (c != nil && c.Instant()) {
+func (s *Controller) mobileSwipeSnapAnim(c *ui.Context) ui.Animation {
+	if kit.MotionDisabled(s.h.Motion(), c) || (c != nil && c.Instant()) {
 		return ui.Animation{Duration: time.Millisecond}
 	}
 	// Critically damped, weighted iOS-style springs: carry the finger's release
 	// velocity into a grounded settle without papery overshoot or wobble.
-	switch kit.MotionMode(a.motion) {
+	switch kit.MotionMode(s.h.Motion()) {
 	case kit.MotionSnappy:
 		return ui.Animation{Spring: ui.SpringOptions{
 			Duration:  340 * time.Millisecond,
@@ -125,74 +78,56 @@ func (a *app) mobileSwipeSnapAnim(c *ui.Context) ui.Animation {
 	}
 }
 
-func (a *app) mobileSwipeScrollGateActive(c *ui.Context, listSt *mobileSwipeListState) bool {
-	if a == nil || c == nil || listSt == nil {
+func (s *Controller) mobileSwipeScrollGateActive(c *ui.Context, listSt *kit.MobileSwipeListState) bool {
+	if c == nil || listSt == nil {
 		return false
 	}
 	now := c.Now()
-	curY := a.agent.sidebarShelves.SidebarListScroll.Y
-	curSearchY := a.agent.sidebarShelves.SidebarSearchScroll.Y
+	curY := s.shelves.SidebarListScroll.Y
+	curSearchY := s.shelves.SidebarSearchScroll.Y
 	scrolledDelta := false
-	if listSt.scrollInitialized {
-		if mobileSwipeAbs(curY-listSt.lastScrollY) > 1.5 ||
-			mobileSwipeAbs(curSearchY-listSt.lastSearchScrollY) > 1.5 {
+	if listSt.ScrollInitialized {
+		if kit.AbsF(curY-listSt.LastScrollY) > 1.5 ||
+			kit.AbsF(curSearchY-listSt.LastSearchScrollY) > 1.5 {
 			scrolledDelta = true
 		}
 	}
-	listSt.lastScrollY = curY
-	listSt.lastSearchScrollY = curSearchY
-	listSt.scrollInitialized = true
+	listSt.LastScrollY = curY
+	listSt.LastSearchScrollY = curSearchY
+	listSt.ScrollInitialized = true
 
 	scrolling := scrolledDelta ||
-		a.agent.sidebarShelves.SidebarListScroll.Scrolling() || a.agent.sidebarShelves.SidebarListScroll.Active() ||
-		a.agent.sidebarShelves.SidebarSearchScroll.Scrolling() || a.agent.sidebarShelves.SidebarSearchScroll.Active()
+		s.shelves.SidebarListScroll.Scrolling() || s.shelves.SidebarListScroll.Active() ||
+		s.shelves.SidebarSearchScroll.Scrolling() || s.shelves.SidebarSearchScroll.Active()
 	if scrolling {
-		listSt.lastScrollActiveAt = now
+		listSt.LastScrollActiveAt = now
 		// Scrolling the list vertically closes any currently revealed row tray.
-		if listSt.openKey != "" {
-			listSt.openKey = ""
+		if listSt.OpenKey != "" {
+			listSt.OpenKey = ""
 		}
 		// Schedule one wake-up after the brief cooldown so Draggable re-attaches
 		// promptly once scroll momentum settles, then drop back to 0 idle redraws.
 		c.After(mobileSwipeScrollGateWindow)
 		return true
 	}
-	if !listSt.lastScrollActiveAt.IsZero() {
-		elapsed := now.Sub(listSt.lastScrollActiveAt)
+	if !listSt.LastScrollActiveAt.IsZero() {
+		elapsed := now.Sub(listSt.LastScrollActiveAt)
 		if elapsed < mobileSwipeScrollGateWindow {
 			c.After(mobileSwipeScrollGateWindow - elapsed)
 			return true
 		}
-		listSt.lastScrollActiveAt = time.Time{}
+		listSt.LastScrollActiveAt = time.Time{}
 	}
 	return false
 }
 
-// mobileSwipeRowSpec configures a touch-swipeable session row.
-type mobileSwipeRowSpec struct {
-	rowKey      string
-	sess        agentproto.Session
-	turnRunning bool
-	sessRowH    float32
-	sessRadius  float32
-	actionLabel string
-	actionIcon  kit.IconRef
-}
-
-// mobileSwipeRowWrap wraps a session row on touch UI with horizontal left-swipe
-// actions (Archive + Settle/Reopen for idle sessions; Pin/Unpin for running
-// sessions), rubber-band right-swipe feedback, zero-lag same-frame action tray
-// reveal, spring-animated full-swipe settle/reopen detent with hysteresis and
-// haptic feedback, animated row slide-out + height collapse, single-open-row
-// exclusivity, and a vertical scroll-momentum gate so fast list scrolling stays
-// smooth while horizontal swipes remain immediately responsive at rest.
 type mobileSwipeEvalCtx struct {
 	t                  *ui.Theme
 	p                  kit.Palette
 	tx                 locales.Messages
-	spec               mobileSwipeRowSpec
-	listSt             *mobileSwipeListState
-	rowSt              *mobileSwipeRowState
+	spec               kit.MobileSwipeRowSpec
+	listSt             *kit.MobileSwipeListState
+	rowSt              *kit.MobileSwipeRowState
 	setRowActive       func(bool)
 	beginCommit        func(action string, startX float32)
 	measuredW          float32
@@ -236,31 +171,41 @@ func mobileSwipeOpaqueBacking(t *ui.Theme, p kit.Palette) ui.Color {
 	return out
 }
 
-func (a *app) stepMobileSwipeCollapseAnim(c *ui.Context, host ui.Element, sc *mobileSwipeEvalCtx) bool {
+func (s *Controller) touchHapticMedium(c *ui.Context) {
+	if s != nil && s.h.RuntimeReady() && s.h.UseTouchUI(c) {
+		mygo.Haptics.Medium()
+	}
+}
+
+func (s *Controller) touchHapticSuccess(c *ui.Context) {
+	if s != nil && s.h.RuntimeReady() && s.h.UseTouchUI(c) {
+		mygo.Haptics.Success()
+	}
+}
+
+func (s *Controller) stepMobileSwipeCollapseAnim(c *ui.Context, host ui.Element, sc *mobileSwipeEvalCtx) bool {
 	rowSt, spec, setRowActive, disableMotion := sc.rowSt, sc.spec, sc.setRowActive, sc.disableMotion
-	// Drive animated row height collapse once an action commits.
-	if rowSt.commitAnim.committing != "" {
-		startH := rowSt.commitAnim.commitStartH
+	if rowSt.CommitAnim.Committing != "" {
+		startH := rowSt.CommitAnim.CommitStartH
 		if startH <= 0 {
-			startH = spec.sessRowH
+			startH = spec.SessRowH
 		}
 		if disableMotion {
 			host.Jump("swipe-collapse-h", 0)
-			if !rowSt.commitAnim.commitTriggered {
-				rowSt.commitAnim.commitTriggered = true
-				act := rowSt.commitAnim.committing
-				rowSt.commitAnim.committing = ""
-				rowSt.commitAnim.commitSeedSlide = false
-				rowSt.offset = ui.Point{}
+			if !rowSt.CommitAnim.CommitTriggered {
+				rowSt.CommitAnim.CommitTriggered = true
+				act := rowSt.CommitAnim.Committing
+				rowSt.CommitAnim.Committing = ""
+				rowSt.CommitAnim.CommitSeedSlide = false
+				rowSt.Offset = ui.Point{}
 				setRowActive(false)
-				a.executeMobileSwipeRowCommit(c, spec.sess.ID, act)
+				s.executeMobileSwipeRowCommit(c, spec.Sess.ID, act)
 			}
 			host.Height(0).Opacity(0)
 			return true
 		}
-		// Seed initial height on first committing frame.
-		if !rowSt.commitAnim.commitTriggered {
-			rowSt.commitAnim.commitTriggered = true
+		if !rowSt.CommitAnim.CommitTriggered {
+			rowSt.CommitAnim.CommitTriggered = true
 			host.Jump("swipe-collapse-h", startH)
 			c.AnimationFrame()
 		}
@@ -271,52 +216,42 @@ func (a *app) stepMobileSwipeCollapseAnim(c *ui.Context, host ui.Element, sc *mo
 		frac := max(float32(0), min(float32(1), collapseH/max(float32(1), startH)))
 		host.Height(collapseH).Opacity(frac)
 		if collapseH <= 0.75 {
-			act := rowSt.commitAnim.committing
-			rowSt.commitAnim.committing = ""
-			rowSt.commitAnim.commitSeedSlide = false
-			rowSt.commitAnim.commitTriggered = false
-			rowSt.offset = ui.Point{}
+			act := rowSt.CommitAnim.Committing
+			rowSt.CommitAnim.Committing = ""
+			rowSt.CommitAnim.CommitSeedSlide = false
+			rowSt.CommitAnim.CommitTriggered = false
+			rowSt.Offset = ui.Point{}
 			setRowActive(false)
-			a.executeMobileSwipeRowCommit(c, spec.sess.ID, act)
+			s.executeMobileSwipeRowCommit(c, spec.Sess.ID, act)
 			return true
 		}
 	}
-
 	return false
 }
 
-func (a *app) stepMobileSwipeForegroundDrag(c *ui.Context, fg ui.Element, sc *mobileSwipeEvalCtx) (float32, bool, bool) {
+func (s *Controller) stepMobileSwipeForegroundDrag(c *ui.Context, fg ui.Element, sc *mobileSwipeEvalCtx) (float32, bool, bool) {
 	spec, listSt, rowSt := sc.spec, sc.listSt, sc.rowSt
 	measuredW, measuredH, actionsW, fullSwipeThresh := sc.measuredW, sc.measuredH, sc.actionsW, sc.fullSwipeThresh
 	scrollGate, isOpen, canFullSwipeSettle, disableMotion := sc.scrollGate, sc.isOpen, sc.canFullSwipeSettle, sc.disableMotion
 	beginCommit := sc.beginCommit
 	var shownX float32
 	var dragging, transitioning bool
-	if rowSt.commitAnim.committing == "" && (!scrollGate || isOpen || rowSt.wasDragging || mobileSwipeAbs(rowSt.offset.X) > 0.5 || mobileSwipeAbs(rowSt.lastShownX) > 0.5) {
-		// Setting StartBounds over the full row lets MyGo's overScroller delay
-		// content touches (100ms UIKit delaysContentTouches) so vertical scrolls
-		// and horizontal swipes never flash row press highlights on finger-down.
+	if rowSt.CommitAnim.Committing == "" && (!scrollGate || isOpen || rowSt.WasDragging || kit.AbsF(rowSt.Offset.X) > 0.5 || kit.AbsF(rowSt.LastShownX) > 0.5) {
 		startRect := ui.Rect{X: 0, Y: 0, W: max(measuredW, 2000), H: max(measuredH, 400)}
-		fg.Draggable(&rowSt.offset, ui.DraggableOptions{
+		fg.Draggable(&rowSt.Offset, ui.DraggableOptions{
 			Axis:        ui.Horizontal,
 			Bounds:      &ui.Rect{X: -actionsW, W: actionsW},
 			StartBounds: &startRect,
 			Snap: func(pt ui.Point) ui.Point {
-				// Draggable updates *offset to the exact physical rubber-banded
-				// release position right before invoking Snap(projected).
-				physX := rowSt.offset.X
-				rowSt.commitFullSwipe = false
-				// Commit full-swipe settle when pulled physically past the elastic
-				// detent (with hysteresis) and not actively flicking right to cancel.
-				latched := (rowSt.crossedFull && -physX >= fullSwipeThresh-mobileSwipeDetentHysteresis) ||
+				physX := rowSt.Offset.X
+				rowSt.CommitFullSwipe = false
+				latched := (rowSt.CrossedFull && -physX >= fullSwipeThresh-mobileSwipeDetentHysteresis) ||
 					-physX >= fullSwipeThresh
 				if canFullSwipeSettle && latched && -pt.X >= actionsW*0.90 {
-					rowSt.commitFullSwipe = true
+					rowSt.CommitFullSwipe = true
 					return ui.Point{X: -actionsW}
 				}
-				// Balance physical displacement and projected velocity so tiny
-				// accidental touches never fly open while decisive flicks feel crisp.
-				if rowSt.dragStartX <= -actionsW*0.5 {
+				if rowSt.DragStartX <= -actionsW*0.5 {
 					if -physX >= actionsW*mobileSwipeClosePhysicalRatio && -pt.X >= actionsW*mobileSwipeCloseProjRatio {
 						return ui.Point{X: -actionsW}
 					}
@@ -329,7 +264,7 @@ func (a *app) stepMobileSwipeForegroundDrag(c *ui.Context, fg ui.Element, sc *mo
 				}
 				return ui.Point{}
 			},
-			Animation: a.mobileSwipeSnapAnim(c),
+			Animation: s.mobileSwipeSnapAnim(c),
 		})
 		dragOff := fg.DragOffset()
 		rawShownX := dragOff.X
@@ -337,71 +272,70 @@ func (a *app) stepMobileSwipeForegroundDrag(c *ui.Context, fg ui.Element, sc *mo
 		dragging = fg.Dragging()
 		transitioning = fg.Transitioning()
 		if rawShownX > 0 {
-			if dragging && rowSt.dragStartX > -4 {
-				rowSt.hadRightDrag = true
+			if dragging && rowSt.DragStartX > -4 {
+				rowSt.HadRightDrag = true
 			}
-			if rowSt.hadRightDrag {
+			if rowSt.HadRightDrag {
 				shownX = mobileSwipeLeadingCushion(rawShownX)
 			} else {
-				// Closing flicks settle dead-flush at 0 with zero rightward flap.
 				shownX = 0
 			}
 			fg.Translate(shownX-rawShownX, 0)
 		} else if rawShownX <= 0.05 && !dragging {
-			rowSt.hadRightDrag = false
+			rowSt.HadRightDrag = false
 		}
-		rowSt.lastShownX = shownX
+		rowSt.LastShownX = shownX
 		if dragging {
-			if !rowSt.wasDragging {
-				rowSt.dragStartX = shownX
-				rowSt.crossedOpen = -shownX >= actionsW*mobileSwipeOpenHapticRatio
+			if !rowSt.WasDragging {
+				rowSt.DragStartX = shownX
+				rowSt.CrossedOpen = -shownX >= actionsW*mobileSwipeOpenHapticRatio
 			}
-			if shownX < -1 && listSt.openKey != spec.rowKey {
-				listSt.openKey = spec.rowKey
-			} else if shownX > 1 && listSt.openKey != "" && listSt.openKey != spec.rowKey {
-				listSt.openKey = ""
+			if shownX < -1 && listSt.OpenKey != spec.RowKey {
+				listSt.OpenKey = spec.RowKey
+			} else if shownX > 1 && listSt.OpenKey != "" && listSt.OpenKey != spec.RowKey {
+				listSt.OpenKey = ""
 			}
-			if !rowSt.crossedOpen && -shownX >= actionsW*mobileSwipeOpenHapticRatio {
-				rowSt.crossedOpen = true
-				a.touchHapticSelection(c)
-			} else if rowSt.crossedOpen && -shownX < actionsW*mobileSwipeOpenHapticResetRatio {
-				rowSt.crossedOpen = false
+			if !rowSt.CrossedOpen && -shownX >= actionsW*mobileSwipeOpenHapticRatio {
+				rowSt.CrossedOpen = true
+				s.h.TouchHapticSelection(c)
+			} else if rowSt.CrossedOpen && -shownX < actionsW*mobileSwipeOpenHapticResetRatio {
+				rowSt.CrossedOpen = false
 			}
 			if canFullSwipeSettle {
-				if !rowSt.crossedFull && -shownX >= fullSwipeThresh {
-					rowSt.crossedFull = true
-					a.touchHapticMedium(c)
-				} else if rowSt.crossedFull && -shownX < fullSwipeThresh-mobileSwipeDetentHysteresis {
-					rowSt.crossedFull = false
-					a.touchHapticLight(c)
+				if !rowSt.CrossedFull && -shownX >= fullSwipeThresh {
+					rowSt.CrossedFull = true
+					s.touchHapticMedium(c)
+				} else if rowSt.CrossedFull && -shownX < fullSwipeThresh-mobileSwipeDetentHysteresis {
+					rowSt.CrossedFull = false
+					s.h.TouchHapticLight(c)
 				}
 			}
 		} else {
-			if rowSt.commitFullSwipe {
-				rowSt.commitFullSwipe = false
-				rowSt.crossedOpen = false
-				rowSt.crossedFull = false
-				a.touchHapticSuccess(c)
+			if rowSt.CommitFullSwipe {
+				rowSt.CommitFullSwipe = false
+				rowSt.CrossedOpen = false
+				rowSt.CrossedFull = false
+				s.touchHapticSuccess(c)
 				beginCommit("settle", shownX)
-			} else if rowSt.wasDragging {
-				if rowSt.offset.X <= -actionsW*0.5 {
-					listSt.openKey = spec.rowKey
-				} else if listSt.openKey == spec.rowKey {
-					listSt.openKey = ""
+			} else if rowSt.WasDragging {
+				if rowSt.Offset.X <= -actionsW*0.5 {
+					listSt.OpenKey = spec.RowKey
+				} else if listSt.OpenKey == spec.RowKey {
+					listSt.OpenKey = ""
 				}
-				rowSt.crossedOpen = false
-				rowSt.crossedFull = false
+				rowSt.CrossedOpen = false
+				rowSt.CrossedFull = false
 			}
 		}
-		rowSt.wasDragging = dragging
-	} else if rowSt.commitAnim.committing != "" {
-		slideTarget := -max(rowSt.commitAnim.commitStartW, 380)
+		rowSt.WasDragging = dragging
+	} else if rowSt.CommitAnim.Committing != "" {
+		slideTarget := -max(rowSt.CommitAnim.CommitStartW, 380)
 		if disableMotion {
 			shownX = fg.Jump("swipe-slide-out", slideTarget)
 		} else {
-			if rowSt.commitAnim.commitSeedSlide {
-				rowSt.commitAnim.commitSeedSlide = false
-				fg.Jump("swipe-slide-out", rowSt.commitAnim.commitStartX)
+			if rowSt.CommitAnim.CommitSeedSlide {
+				rowSt.CommitAnim.CommitSeedSlide = false
+				fg.Jump("swipe-slide-out", rowSt.CommitAnim.CommitStartX)
 				c.AnimationFrame()
 			}
 			shownX = fg.AnimateTo("swipe-slide-out", slideTarget, ui.Animation{
@@ -409,10 +343,10 @@ func (a *app) stepMobileSwipeForegroundDrag(c *ui.Context, fg ui.Element, sc *mo
 				Ease:     kit.PixelEaseOut,
 			})
 		}
-		rowSt.lastShownX = shownX
+		rowSt.LastShownX = shownX
 		fg.Translate(shownX, 0)
 	} else {
-		rowSt.lastShownX = 0
+		rowSt.LastShownX = 0
 	}
 
 	return shownX, dragging, transitioning
@@ -440,7 +374,7 @@ func renderMobileSwipeTrayButton(c *ui.Context, b mobileSwipeActionBtnSpec, disa
 		circleH := float32(34)
 		badge := ui.Box(c).Size(circleW, circleH).Radius(circleH / 2).Center().
 			Background(circleBg)
-		if !disableMotion && mobileSwipeAbs(badgeScale-1) > 0.002 {
+		if !disableMotion && kit.AbsF(badgeScale-1) > 0.002 {
 			badge.Scale(badgeScale, badgeScale)
 		}
 		badge.Children(func() {
@@ -454,7 +388,7 @@ func renderMobileSwipeTrayButton(c *ui.Context, b mobileSwipeActionBtnSpec, disa
 	})
 }
 
-func (a *app) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx, shownX float32, dragging bool) {
+func (s *Controller) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx, shownX float32, dragging bool) {
 	t, p, tx, spec, listSt, rowSt := sc.t, sc.p, sc.tx, sc.spec, sc.listSt, sc.rowSt
 	actionsW, fullSwipeThresh := sc.actionsW, sc.fullSwipeThresh
 	canFullSwipeSettle, disableMotion, beginCommit := sc.canFullSwipeSettle, sc.disableMotion, sc.beginCommit
@@ -467,18 +401,17 @@ func (a *app) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx,
 	if canFullSwipeSettle && -shownX > actionsW {
 		anticipation = mobileSwipeClamp01((-shownX - actionsW) / max(float32(1), fullSwipeThresh-actionsW))
 	}
-	// Arm full-swipe only during active drag or commit — never from settle momentum.
-	fullArmed := (rowSt.commitAnim.committing == "settle") || (canFullSwipeSettle && dragging && (rowSt.crossedFull || -shownX >= fullSwipeThresh))
-	archiveCommitting := rowSt.commitAnim.committing == "archive"
+	fullArmed := (rowSt.CommitAnim.Committing == "settle") || (canFullSwipeSettle && dragging && (rowSt.CrossedFull || -shownX >= fullSwipeThresh))
+	archiveCommitting := rowSt.CommitAnim.Committing == "archive"
 
 	trayBg := p.Canvas
 	if t.Dark {
 		trayBg = p.Canvas.Mix(p.SurfaceSubtle, 0.45)
 	}
 	trayBg.A = 255
-	tray := ui.Row(c.Key(spec.rowKey+"-swipe-tray")).
+	tray := ui.Row(c.Key(spec.RowKey+"-swipe-tray")).
 		Absolute().Top(0).Bottom(0).Right(0).Width(revealW).ZIndex(0).
-		Radius(spec.sessRadius).Background(trayBg).Padding(0, 8).Gap(6).
+		Radius(spec.SessRadius).Background(trayBg).Padding(0, 8).Gap(6).
 		AlignItems(ui.Center).Justify(ui.End).Clip()
 
 	fullTarget := float32(0)
@@ -497,8 +430,6 @@ func (a *app) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx,
 		fullT = max(float32(0), min(float32(1.06), fullT))
 	}
 	fullClamp := mobileSwipeClamp01(fullT)
-	// Subtle trailing parallax while opening that settles to 0 at rest so
-	// resting UI geometry stays identical to the original circular layout.
 	parallaxX := (1 - revealEase) * 14 * (1 - fullClamp)
 
 	tray.Children(func() {
@@ -506,23 +437,23 @@ func (a *app) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx,
 			b.parallaxX = parallaxX
 			renderMobileSwipeTrayButton(c, b, disableMotion)
 		}
-		if spec.turnRunning {
+		if spec.TurnRunning {
 			pinLbl := tx.AgentPinSession()
-			pinIcon := agentPinIcon
-			if spec.sess.PinnedAt != nil {
+			pinIcon := kit.AgentPinIcon
+			if spec.Sess.PinnedAt != nil {
 				pinLbl = tx.AgentUnpinSession()
-				pinIcon = agentPinSlashIcon
+				pinIcon = kit.AgentPinSlashIcon
 			}
 			renderAction(mobileSwipeActionBtnSpec{
-				key: spec.rowKey + "-swipe-pin", label: pinLbl, icon: pinIcon,
+				key: spec.RowKey + "-swipe-pin", label: pinLbl, icon: pinIcon,
 				circleBg: p.Accent, textCol: p.Accent,
 				width: mobileSwipeSingleBtnWidth - 16, circleW: 34,
 				badgeScale: revealScale, alpha: revealAlpha,
 				onTap: func() {
-					a.touchHapticLight(c)
-					rowSt.offset = ui.Point{}
-					listSt.openKey = ""
-					a.agentToggleSessionPin(spec.sess.ID)
+					s.h.TouchHapticLight(c)
+					rowSt.Offset = ui.Point{}
+					listSt.OpenKey = ""
+					s.h.ToggleSessionPin(spec.Sess.ID)
 				},
 			})
 			return
@@ -532,7 +463,7 @@ func (a *app) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx,
 		if archiveCommitting {
 			pillW := max(float32(56), min(revealW-24, 108))
 			renderAction(mobileSwipeActionBtnSpec{
-				key: spec.rowKey + "-swipe-archive", label: tx.AgentArchiveSession(), displayLabel: tx.CatArchive(), icon: kit.AgentArchiveIcon,
+				key: spec.RowKey + "-swipe-archive", label: tx.AgentArchiveSession(), displayLabel: tx.CatArchive(), icon: kit.AgentArchiveIcon,
 				circleBg: p.Danger, textCol: p.Danger,
 				width: max(baseBtnW, revealW-16), circleW: pillW,
 				badgeScale: 1.04, alpha: revealAlpha, hidden: true,
@@ -543,13 +474,13 @@ func (a *app) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx,
 		archVis := 1 - fullClamp
 		if archVis > 0.04 {
 			renderAction(mobileSwipeActionBtnSpec{
-				key: spec.rowKey + "-swipe-archive", label: tx.AgentArchiveSession(), displayLabel: tx.CatArchive(), icon: kit.AgentArchiveIcon,
+				key: spec.RowKey + "-swipe-archive", label: tx.AgentArchiveSession(), displayLabel: tx.CatArchive(), icon: kit.AgentArchiveIcon,
 				circleBg: p.Danger, textCol: p.Danger,
 				width: baseBtnW * archVis, circleW: 34,
 				badgeScale: revealScale * (0.72 + 0.28*archVis), alpha: revealAlpha * archVis,
 				hidden: fullArmed,
 				onTap: func() {
-					a.touchHapticMedium(c)
+					s.touchHapticMedium(c)
 					beginCommit("archive", shownX)
 				},
 			})
@@ -562,38 +493,38 @@ func (a *app) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx,
 		settleCircleW := baseCircleW + (pillCircleW-baseCircleW)*fullClamp
 		settleScale := revealScale*(1+0.04*anticipation)*(1-fullClamp) + (1+0.05*fullT)*fullClamp
 		renderAction(mobileSwipeActionBtnSpec{
-			key: spec.rowKey + "-swipe-settle", label: spec.actionLabel, icon: spec.actionIcon,
+			key: spec.RowKey + "-swipe-settle", label: spec.ActionLabel, icon: spec.ActionIcon,
 			circleBg: p.Accent, textCol: p.Accent,
 			width: settleBtnW, circleW: settleCircleW,
 			badgeScale: settleScale, alpha: revealAlpha,
-			hidden: rowSt.commitAnim.committing != "",
+			hidden: rowSt.CommitAnim.Committing != "",
 			onTap: func() {
-				a.touchHapticLight(c)
+				s.h.TouchHapticLight(c)
 				beginCommit("settle", shownX)
 			},
 		})
 	})
 }
 
-func (a *app) mobileSwipeRowWrap(
+func (s *Controller) mobileSwipeRowWrap(
 	c *ui.Context,
 	t *ui.Theme,
 	p kit.Palette,
 	tx locales.Messages,
-	spec mobileSwipeRowSpec,
+	spec kit.MobileSwipeRowSpec,
 	buildRow func(host ui.Element, fgBacking ui.Color, suppressClick func() bool) ui.Element,
 ) {
-	listSt := mobileSwipeListStateFor(c)
-	scrollGate := a.mobileSwipeScrollGateActive(c, listSt)
-	isOpen := listSt.openKey == spec.rowKey
+	listSt := kit.MobileSwipeListStateFor(c)
+	scrollGate := s.mobileSwipeScrollGateActive(c, listSt)
+	isOpen := listSt.OpenKey == spec.RowKey
 
 	if scrollGate && !isOpen {
-		if _, active := listSt.activeRows[spec.rowKey]; !active {
-			host := ui.Box(c.Key(spec.rowKey + "-swipe-host")).FillWidth().Radius(spec.sessRadius).Shrink(0)
+		if _, active := listSt.ActiveRows[spec.RowKey]; !active {
+			host := ui.Box(c.Key(spec.RowKey + "-swipe-host")).FillWidth().Radius(spec.SessRadius).Shrink(0)
 			host.Children(func() {
 				buildRow(host, ui.Color{}, func() bool {
-					if listSt.openKey != "" && listSt.openKey != spec.rowKey {
-						listSt.openKey = ""
+					if listSt.OpenKey != "" && listSt.OpenKey != spec.RowKey {
+						listSt.OpenKey = ""
 						c.Invalidate()
 						return true
 					}
@@ -604,53 +535,53 @@ func (a *app) mobileSwipeRowWrap(
 		}
 	}
 
-	rowSt := ui.Local(c.Root(), mobileSwipeRowStateKey{key: spec.rowKey}, func() mobileSwipeRowState {
-		return mobileSwipeRowState{}
+	rowSt := ui.Local(c.Root(), kit.MobileSwipeRowStateKey{Key: spec.RowKey}, func() kit.MobileSwipeRowState {
+		return kit.MobileSwipeRowState{}
 	})
 	setRowActive := func(active bool) {
 		if active {
-			if listSt.activeRows == nil {
-				listSt.activeRows = make(map[string]struct{}, 4)
+			if listSt.ActiveRows == nil {
+				listSt.ActiveRows = make(map[string]struct{}, 4)
 			}
-			listSt.activeRows[spec.rowKey] = struct{}{}
-		} else if listSt.activeRows != nil {
-			delete(listSt.activeRows, spec.rowKey)
+			listSt.ActiveRows[spec.RowKey] = struct{}{}
+		} else if listSt.ActiveRows != nil {
+			delete(listSt.ActiveRows, spec.RowKey)
 		}
 	}
-	disableMotion := a.agentMotionDisabled(c) || c.Instant()
+	disableMotion := kit.MotionDisabled(s.h.Motion(), c) || c.Instant()
 	actionsW := mobileSwipeActionBtnWidth * 2
-	canFullSwipeSettle := !spec.turnRunning
-	if spec.turnRunning {
+	canFullSwipeSettle := !spec.TurnRunning
+	if spec.TurnRunning {
 		actionsW = mobileSwipeSingleBtnWidth
 	}
-	if !isOpen && !rowSt.wasDragging && rowSt.commitAnim.committing == "" && rowSt.offset.X < 0 {
-		rowSt.offset = ui.Point{}
-		rowSt.crossedOpen = false
-		rowSt.crossedFull = false
+	if !isOpen && !rowSt.WasDragging && rowSt.CommitAnim.Committing == "" && rowSt.Offset.X < 0 {
+		rowSt.Offset = ui.Point{}
+		rowSt.CrossedOpen = false
+		rowSt.CrossedFull = false
 	}
 
-	host := ui.Box(c.Key(spec.rowKey + "-swipe-host")).FillWidth().Radius(spec.sessRadius).Shrink(0)
+	host := ui.Box(c.Key(spec.RowKey + "-swipe-host")).FillWidth().Radius(spec.SessRadius).Shrink(0)
 	measuredW := max(host.LayoutBounds().W, float32(180))
 	if host.LayoutBounds().W < 180 {
 		measuredW = 360
 	}
-	measuredH := max(host.LayoutBounds().H, spec.sessRowH)
+	measuredH := max(host.LayoutBounds().H, spec.SessRowH)
 	fullOver := max(mobileSwipeFullCommitMinOver, min(mobileSwipeFullCommitMaxOver, measuredW*mobileSwipeFullCommitWidthRatio))
 	fullSwipeThresh := actionsW + fullOver
 
 	beginCommit := func(action string, startX float32) {
-		if rowSt.commitAnim.committing != "" {
+		if rowSt.CommitAnim.Committing != "" {
 			return
 		}
-		rowSt.commitAnim.committing = action
-		rowSt.commitAnim.commitStartH = measuredH
-		rowSt.commitAnim.commitStartW = measuredW
-		rowSt.commitAnim.commitStartX = startX
-		rowSt.commitAnim.commitSeedSlide = true
-		rowSt.commitAnim.commitTriggered = false
-		rowSt.offset = ui.Point{X: -max(measuredW, 380)}
-		if listSt.openKey == spec.rowKey {
-			listSt.openKey = ""
+		rowSt.CommitAnim.Committing = action
+		rowSt.CommitAnim.CommitStartH = measuredH
+		rowSt.CommitAnim.CommitStartW = measuredW
+		rowSt.CommitAnim.CommitStartX = startX
+		rowSt.CommitAnim.CommitSeedSlide = true
+		rowSt.CommitAnim.CommitTriggered = false
+		rowSt.Offset = ui.Point{X: -max(measuredW, 380)}
+		if listSt.OpenKey == spec.RowKey {
+			listSt.OpenKey = ""
 		}
 		setRowActive(true)
 		c.Invalidate()
@@ -662,30 +593,30 @@ func (a *app) mobileSwipeRowWrap(
 		measuredW: measuredW, measuredH: measuredH, actionsW: actionsW, fullSwipeThresh: fullSwipeThresh,
 		scrollGate: scrollGate, isOpen: isOpen, canFullSwipeSettle: canFullSwipeSettle, disableMotion: disableMotion,
 	}
-	if a.stepMobileSwipeCollapseAnim(c, host, sc) {
+	if s.stepMobileSwipeCollapseAnim(c, host, sc) {
 		return
 	}
 
 	opaqueBacking := mobileSwipeOpaqueBacking(t, p)
 	host.Children(func() {
 		fgBg := ui.Color{}
-		if rowSt.lastShownX < -0.5 || rowSt.offset.X < -0.5 || rowSt.commitAnim.committing != "" {
+		if rowSt.LastShownX < -0.5 || rowSt.Offset.X < -0.5 || rowSt.CommitAnim.Committing != "" {
 			fgBg = opaqueBacking
 		}
 		suppressClick := func() bool {
-			if rowSt.commitAnim.committing != "" {
+			if rowSt.CommitAnim.Committing != "" {
 				return true
 			}
-			if rowSt.offset.X < -6 || rowSt.lastShownX < -6 {
-				rowSt.offset = ui.Point{}
-				if listSt.openKey == spec.rowKey {
-					listSt.openKey = ""
+			if rowSt.Offset.X < -6 || rowSt.LastShownX < -6 {
+				rowSt.Offset = ui.Point{}
+				if listSt.OpenKey == spec.RowKey {
+					listSt.OpenKey = ""
 				}
 				c.Invalidate()
 				return true
 			}
-			if listSt.openKey != "" && listSt.openKey != spec.rowKey {
-				listSt.openKey = ""
+			if listSt.OpenKey != "" && listSt.OpenKey != spec.RowKey {
+				listSt.OpenKey = ""
 				c.Invalidate()
 				return true
 			}
@@ -694,8 +625,8 @@ func (a *app) mobileSwipeRowWrap(
 		fg := buildRow(host, fgBg, suppressClick)
 		fg.ZIndex(1)
 
-		shownX, dragging, transitioning := a.stepMobileSwipeForegroundDrag(c, fg, sc)
-		if mobileSwipeAbs(shownX) > 0.5 || rowSt.commitAnim.committing != "" {
+		shownX, dragging, transitioning := s.stepMobileSwipeForegroundDrag(c, fg, sc)
+		if kit.AbsF(shownX) > 0.5 || rowSt.CommitAnim.Committing != "" {
 			host.Clip()
 		}
 		if shownX < -0.5 {
@@ -708,21 +639,21 @@ func (a *app) mobileSwipeRowWrap(
 				shadowAlpha = 0.28 * shadowFrac
 			}
 			fg.Shadow(4, 0, 12, 0, ui.RGBA(0, 0, 0, shadowAlpha))
-			a.renderMobileSwipeActionTray(c, sc, shownX, dragging)
+			s.renderMobileSwipeActionTray(c, sc, shownX, dragging)
 		}
-		setRowActive(rowSt.commitAnim.committing != "" || dragging || transitioning || mobileSwipeAbs(rowSt.offset.X) > 0.5 || mobileSwipeAbs(shownX) > 0.5)
+		setRowActive(rowSt.CommitAnim.Committing != "" || dragging || transitioning || kit.AbsF(rowSt.Offset.X) > 0.5 || kit.AbsF(shownX) > 0.5)
 	})
 }
 
-func (a *app) executeMobileSwipeRowCommit(c *ui.Context, sessionID, action string) {
-	if a == nil || sessionID == "" {
+func (s *Controller) executeMobileSwipeRowCommit(c *ui.Context, sessionID, action string) {
+	if s == nil || sessionID == "" {
 		return
 	}
 	switch action {
 	case "archive":
-		a.worktreeUI().RequestArchiveWithCheck(sessionID)
+		s.h.RequestArchiveWithCheck(sessionID)
 	case "settle":
-		a.agentToggleSessionSettled(sessionID)
+		s.h.ToggleSessionSettled(sessionID)
 	}
 	if c != nil {
 		c.Invalidate()

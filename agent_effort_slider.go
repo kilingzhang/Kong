@@ -329,7 +329,7 @@ func (a *app) renderAgentPixelEffortSlider(c *ui.Context, args agentEffortSlider
 	})
 
 	sliderH := effortSliderH
-	if a.useTouchUI(c) {
+	if a.wsCtrl().UseTouchUI(c) {
 		sliderH = max(effortSliderH, 40)
 	}
 	sb := ui.SliderBase(c.Key("effort-slider-"+blk.ID), &s.value, 0, float64(max(1, maxIdx))).
@@ -341,9 +341,9 @@ func (a *app) renderAgentPixelEffortSlider(c *ui.Context, args agentEffortSlider
 
 	fireStopHaptic := func(nextIdx int) {
 		if s.isGalaxyStop(nextIdx, maxIdx) {
-			a.touchHapticMedium(c)
+			a.wsCtrl().TouchHapticMedium(c)
 		} else {
-			a.touchHapticSelection(c)
+			a.wsCtrl().TouchHapticSelection(c)
 		}
 	}
 

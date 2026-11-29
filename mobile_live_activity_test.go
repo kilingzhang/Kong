@@ -154,9 +154,9 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	a.setAgentSessionStatus(sess1.ID, "idle", "")
 
 	// 5. Deep link routing: kong://session/<sess2.ID> exits session list and opens sess2.
-	a.compactNavA.phoneOnSessionList = true
+	a.wsCtrl().NavA.PhoneOnSessionList = true
 	a.handleOpenURL("kong://session/" + sess2.ID)
-	if a.compactNavA.phoneOnSessionList {
+	if a.wsCtrl().NavA.PhoneOnSessionList {
 		t.Fatal("expected kong://session deep link to enter phone Thread view")
 	}
 	if blk.SessionID != sess2.ID {
@@ -168,14 +168,14 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create third session: %v", err)
 	}
-	a.compactNavA.phoneOnSessionList = true
+	a.wsCtrl().NavA.PhoneOnSessionList = true
 	a.handleOpenURL("kong://session/" + sess3.ID)
 	if blk.SessionID == sess3.ID {
 		t.Fatal("expected unknown session deep link queued until index arrives")
 	}
 	a.applyAgentIndex(snap3)
-	if a.compactNavA.phoneOnSessionList || blk.SessionID != sess3.ID {
-		t.Fatalf("expected queued cold-start deep link to open %q on index load, got session=%q onList=%v", sess3.ID, blk.SessionID, a.compactNavA.phoneOnSessionList)
+	if a.wsCtrl().NavA.PhoneOnSessionList || blk.SessionID != sess3.ID {
+		t.Fatalf("expected queued cold-start deep link to open %q on index load, got session=%q onList=%v", sess3.ID, blk.SessionID, a.wsCtrl().NavA.PhoneOnSessionList)
 	}
 
 	// 7. Push token sync to connected remote kongd hosts (start + update + dirty-check + unregister).
@@ -280,16 +280,16 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 		Status:    "running",
 	})
 	a.agent.statCaches.sessionIdxByID = nil
-	a.compactNavA.phoneOnSessionList = true
+	a.wsCtrl().NavA.PhoneOnSessionList = true
 	a.handleOpenURL("kong://session/@host:mac-b%2Fsess-remote-42")
-	if a.compactNavA.phoneOnSessionList || blk.SessionID != remoteID {
-		t.Fatalf("expected escaped qualified remote deep link to resolve to %q, got session=%q onList=%v", remoteID, blk.SessionID, a.compactNavA.phoneOnSessionList)
+	if a.wsCtrl().NavA.PhoneOnSessionList || blk.SessionID != remoteID {
+		t.Fatalf("expected escaped qualified remote deep link to resolve to %q, got session=%q onList=%v", remoteID, blk.SessionID, a.wsCtrl().NavA.PhoneOnSessionList)
 	}
 	blk.SessionID = ""
-	a.compactNavA.phoneOnSessionList = true
+	a.wsCtrl().NavA.PhoneOnSessionList = true
 	a.handleOpenURL("kong://session/sess-remote-42")
-	if a.compactNavA.phoneOnSessionList || blk.SessionID != remoteID {
-		t.Fatalf("expected unqualified remote deep link to resolve to %q, got session=%q onList=%v", remoteID, blk.SessionID, a.compactNavA.phoneOnSessionList)
+	if a.wsCtrl().NavA.PhoneOnSessionList || blk.SessionID != remoteID {
+		t.Fatalf("expected unqualified remote deep link to resolve to %q, got session=%q onList=%v", remoteID, blk.SessionID, a.wsCtrl().NavA.PhoneOnSessionList)
 	}
 }
 

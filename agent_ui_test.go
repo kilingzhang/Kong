@@ -140,7 +140,7 @@ func TestAgentComposerShiftEnterSendStopAndEscInterrupt(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	rIn, ok := tt.Find(a.msg().AgentComposerPlaceholder())
 	if !ok {
 		t.Fatal("missing composer input")
@@ -229,7 +229,7 @@ func TestAgentThoughtRailToggleMarkdownRevealCopyAndLiveLocaleSwitch(t *testing.
 	a.bindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.agentStartTurn(sess.ID, blkID, "Please review layout", "", "")
 	harness.waitForEvent(t, a, tt, "turn_completed")
 
@@ -569,7 +569,7 @@ func TestAgentSettleActiveSessionReturnsPaneToNewSession(t *testing.T) {
 	// Settling a session that is not on screen keeps the open pane untouched.
 	a.agentToggleSessionSettled(sessBack.ID)
 	tt.Frame()
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if blk == nil || blk.SessionID != sessActive.ID {
 		t.Fatalf("settling a background session must not release the open pane, got %+v", blk)
 	}
@@ -723,7 +723,7 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 	}
 
 	// Scroll up inside the chat timeline -> pinnedBottom unlocks -> floating Jump pill appears.
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	if pv.scroll.MaxY <= 40 {
 		t.Fatalf("expected timeline overflow MaxY > 40, got %.1f", pv.scroll.MaxY)
@@ -1020,7 +1020,7 @@ func TestAgentTurnErrorBannerShowsRetryForFailedTurnAndRestoredDraft(t *testing.
 
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sess.ID)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	sv := a.agent.ensureSessionView(sess.ID)
 	pv := a.agent.ensurePaneView(blkID)
 
@@ -1277,7 +1277,7 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	tt.SetDark(true)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t1"})
@@ -1357,8 +1357,8 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	save(tt, "08-narrow-720x480-zh")
 
 	// Expanded M1 unified micro-trace rail in Dark Glass + English with command output & colored diff.
-	if win := a.ensureLayout().activeWindow(); win != nil && win.FocusedBlockID != "" {
-		a.ensureLayout().closeBlock(win.FocusedBlockID)
+	if win := a.wsCtrl().EnsureLayout().ActiveWindow(); win != nil && win.FocusedBlockID != "" {
+		a.wsCtrl().EnsureLayout().CloseBlock(win.FocusedBlockID)
 	}
 	sess3, snap, err := h.svc.CreateSession(proj.ID, "Unified Trace M1", "", "")
 	if err != nil {
@@ -1505,7 +1505,7 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	// 1. Live thinking spinner schedules idle frames while running and stops once completed.
@@ -1833,7 +1833,7 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	tt.Frame()
 
 	// 3. Per-session draft, modelOverride, effortOverride, and scroll isolation across clicks.
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	pv.draft = "draft-for-s1"
 	pv.pickerUI.modelOverride = "gpt-5.4"
@@ -1878,20 +1878,20 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	}
 
 	// 4. Split-pane click-to-focus: bind left=s1, right=s2, then click s1 in sidebar -> focuses left without overwriting right.
-	splitLayout := a.ensureLayout()
-	if id := splitLayout.splitBlockWithPercent(blkID, "horizontal", blockKindAgentChat, 50); id == "" {
+	splitLayout := a.wsCtrl().EnsureLayout()
+	if id := splitLayout.SplitBlockWithPercent(blkID, "horizontal", blockKindAgentChat, 50); id == "" {
 		t.Fatal("failed to split the active chat pane")
 	}
 	tt.Frame()
-	win := splitLayout.activeWindow()
+	win := splitLayout.ActiveWindow()
 	var leafIDs []string
-	collectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
 	if len(leafIDs) != 2 {
 		t.Fatalf("expected 2 split panes, got %d", len(leafIDs))
 	}
 	leftID, rightID := leafIDs[0], leafIDs[1]
-	a.ensureLayout().Blocks[leftID].SessionID = s1.ID
-	a.ensureLayout().Blocks[rightID].SessionID = s2.ID
+	a.wsCtrl().EnsureLayout().Blocks[leftID].SessionID = s1.ID
+	a.wsCtrl().EnsureLayout().Blocks[rightID].SessionID = s2.ID
 	win.FocusedBlockID = rightID
 	tt.Frame()
 
@@ -1905,12 +1905,12 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	if win.ZoomedBlockID != "" {
 		t.Fatalf("expected clicking s1 in hidden split pane to clear zoom, got %q", win.ZoomedBlockID)
 	}
-	if a.ensureLayout().Blocks[rightID].SessionID != s2.ID {
-		t.Fatalf("right pane session was overwritten: got %q", a.ensureLayout().Blocks[rightID].SessionID)
+	if a.wsCtrl().EnsureLayout().Blocks[rightID].SessionID != s2.ID {
+		t.Fatalf("right pane session was overwritten: got %q", a.wsCtrl().EnsureLayout().Blocks[rightID].SessionID)
 	}
 
 	// 4b. Focusing a file-preview split pane preserves the active chat session highlight in the sidebar.
-	previewID := a.ensureLayout().splitBlock(leftID, "horizontal", blockKindFilePreview)
+	previewID := a.wsCtrl().EnsureLayout().SplitBlock(leftID, "horizontal", blockKindFilePreview)
 	if previewID == "" {
 		t.Fatal("failed to create file-preview split block")
 	}
@@ -1928,7 +1928,7 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	if !previewActiveFound {
 		t.Fatal("missing session s1 button in sidebar while file-preview split focused")
 	}
-	a.ensureLayout().closeBlock(previewID)
+	a.wsCtrl().EnsureLayout().CloseBlock(previewID)
 	tt.Frame()
 
 	// 5. Working shelf disclosure collapse/expand across Snappy, Natural, MotionOff, and ReduceMotion.
@@ -2328,7 +2328,7 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	// 1. Live running Markdown commentary strips ** in collapsed subtitle and renders Markdown cleanly when expanded.
@@ -2400,7 +2400,7 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	}
 	tt.Frame()
 	var previewBlkID string
-	for id, blk := range a.ensureLayout().Blocks {
+	for id, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
 			previewBlkID = id
 			break
@@ -2412,14 +2412,14 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	if snap, ok := a.explorer().PreviewSnapshot(previewBlkID); !ok || snap.Path != mainPath || snap.TargetLine != 12 {
 		t.Fatalf("expected split preview path=%q line=12, got path=%q line=%d ok=%v", mainPath, snap.Path, snap.TargetLine, ok)
 	}
-	a.ensureLayout().closeBlock(previewBlkID)
+	a.wsCtrl().EnsureLayout().CloseBlock(previewBlkID)
 	tt.Frame()
 
 	// Clicking file header inside expanded Edited main.go card also opens split preview.
 	click(t, tt, "Edited main.go")
 	click(t, tt, "main.go")
 	var previewBlkID2 string
-	for id, blk := range a.ensureLayout().Blocks {
+	for id, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
 			previewBlkID2 = id
 			break
@@ -2428,7 +2428,7 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	if previewBlkID2 == "" {
 		t.Fatal("expected clicking main.go inside diff card to open split preview")
 	}
-	a.ensureLayout().closeBlock(previewBlkID2)
+	a.wsCtrl().EnsureLayout().CloseBlock(previewBlkID2)
 	click(t, tt, "Edited main.go")
 	tt.Frame()
 
@@ -2590,7 +2590,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	if !pv.creating.pinnedBottom || pv.scroll.MaxY <= 100 || pv.scroll.Y != pv.scroll.MaxY {
 		t.Fatalf("expected pinned overflowing timeline: pinned=%v y=%.1f maxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
@@ -3238,7 +3238,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	if !pv.creating.pinnedBottom || pv.scroll.MaxY <= 100 {
 		t.Fatalf("expected overflowing pinned timeline: pinned=%v maxY=%.1f", pv.creating.pinnedBottom, pv.scroll.MaxY)
@@ -3454,7 +3454,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	tt.ClickAt(srvMatchBtn.Bounds.X+srvMatchBtn.Bounds.W*0.4, srvMatchBtn.Bounds.Y+srvMatchBtn.Bounds.H*0.5)
 	tt.Frame()
 	var previewBlkID string
-	for id, blk := range a.ensureLayout().Blocks {
+	for id, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
 			previewBlkID = id
 			break
@@ -3467,7 +3467,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	if snap, ok := a.explorer().PreviewSnapshot(previewBlkID); !ok || (snap.Path != wantSrvPath && snap.Path != srvPath) || snap.TargetLine != 792 {
 		t.Fatalf("expected split preview path=%q line=792, got path=%q line=%d ok=%v", wantSrvPath, snap.Path, snap.TargetLine, ok)
 	}
-	a.ensureLayout().closeBlock(previewBlkID)
+	a.wsCtrl().EnsureLayout().CloseBlock(previewBlkID)
 	tt.Frame()
 
 	// Animation Style: Off -> instant 1-frame jump to compound-attributed codex_client.go (2/4) & click line 923.
@@ -3501,7 +3501,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	agentClientPath := filepath.Join(h.repoDir, "codex_client.go")
 	wantCCPath, _ := filepath.EvalSymlinks(agentClientPath)
 	ccPreviewID := ""
-	for id, blk := range a.ensureLayout().Blocks {
+	for id, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
 			ccPreviewID = id
 			break
@@ -3513,7 +3513,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	if snap, ok := a.explorer().PreviewSnapshot(ccPreviewID); !ok || (snap.Path != wantCCPath && snap.Path != agentClientPath) || snap.TargetLine != 923 {
 		t.Fatalf("expected split preview path=%q line=923, got path=%q line=%d ok=%v", wantCCPath, snap.Path, snap.TargetLine, ok)
 	}
-	a.ensureLayout().closeBlock(ccPreviewID)
+	a.wsCtrl().EnsureLayout().CloseBlock(ccPreviewID)
 	tt.Frame()
 	a.motion = int(kit.MotionSnappy)
 
@@ -3570,9 +3570,9 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 		t.Fatalf("expected expanded Read card full lines, texts=%v", tt.Texts())
 	}
 	clickBtn("main.go")
-	for id, blk := range a.ensureLayout().Blocks {
+	for id, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
-			a.ensureLayout().closeBlock(id)
+			a.wsCtrl().EnsureLayout().CloseBlock(id)
 			tt.Frame()
 		}
 	}
@@ -3595,10 +3595,10 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	tt.Frame()
 	clickBtn("file12.go")
 	foundListPreview := false
-	for id, blk := range a.ensureLayout().Blocks {
+	for id, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
 			foundListPreview = true
-			a.ensureLayout().closeBlock(id)
+			a.wsCtrl().EnsureLayout().CloseBlock(id)
 			tt.Frame()
 		}
 	}
@@ -3665,7 +3665,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	if preview := a.media().ImagePreview; !preview.Open || preview.Label != "preview.png" || preview.Width != 24 || preview.Height != 16 {
 		t.Fatalf("expected the viewed image in the lightbox, got open=%v name=%q size=%dx%d", preview.Open, preview.Label, preview.Width, preview.Height)
 	}
-	for _, blk := range a.ensureLayout().Blocks {
+	for _, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
 			t.Fatal("clicking the viewed image thumbnail opened a split")
 		}
@@ -4391,7 +4391,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 		st.Helper()
 		m := a.msg()
 		toggleLabel := m.HideSidebar()
-		if a.compactNavA.compactWorkspace {
+		if a.wsCtrl().NavA.CompactWorkspace {
 			// The compact sidebar stays closed as a drawer until opened.
 			toggleLabel = m.ShowSidebar()
 		}
@@ -4438,7 +4438,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	}
 
 	// Stage A: New Session + Pane/Preview Chrome across all 4 Theme/Material modes.
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.agent.ensurePaneView(blkID).pickerUI.effortOverride = "medium"
 
 	modes := []struct {
@@ -4744,7 +4744,7 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 		t.Fatalf("expected cosmic motion in Snappy mode (diffPixels=%d <= 60)", diff)
 	}
 	tt1.Advance(6 * time.Second)
-	blkID1 := a1.ensureLayout().activeWindow().FocusedBlockID
+	blkID1 := a1.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv1 := a1.agent.ensurePaneView(blkID1)
 	if pv1.cosmos.Elapsed() <= 5.0 {
 		t.Fatalf("expected director elapsed to advance across multi-second run, got %.2fs", pv1.cosmos.Elapsed())
@@ -4779,7 +4779,7 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	baseKeyImg := cloneTestRGBA(ttBaseKey.Image())
 
 	aKey, ttTypedKey := makeApp(fixedSeed)
-	blkKey := aKey.ensureLayout().activeWindow().FocusedBlockID
+	blkKey := aKey.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pvKey := aKey.agent.ensurePaneView(blkKey)
 	pvKey.draft = "design a quantum cosmos"
 	ttTypedKey.Frame()
@@ -4842,7 +4842,7 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	baseBurstImg := cloneTestRGBA(ttBaseClick.Image())
 
 	aClick, ttClick := makeApp(strikeSeed)
-	blkClick := aClick.ensureLayout().activeWindow().FocusedBlockID
+	blkClick := aClick.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pvClick := aClick.agent.ensurePaneView(blkClick)
 	beforeHead := pvClick.cosmos.StrikeHead()
 	ttClick.ClickAt(380, 175)
@@ -4901,7 +4901,7 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 		ttLight.SetDark(false)
 		ttLight.SetVibrancy(false)
 		ttLight.Frame()
-		blkL := aLight.ensureLayout().activeWindow().FocusedBlockID
+		blkL := aLight.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 		pvL := aLight.agent.ensurePaneView(blkL)
 		pvL.cosmos.TriggerSubmitPulse(ttLight.Now())
 		ttLight.Advance(360 * time.Millisecond)
@@ -4978,7 +4978,7 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 		tt.SetDark(dark)
 		tt.SetVibrancy(false)
 		tt.Frame()
-		blk := a.ensureLayout().activeWindow().FocusedBlockID
+		blk := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 		return a, tt, a.agent.ensurePaneView(blk)
 	}
 
@@ -5350,7 +5350,7 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 	tt.ClickAt(meBtn.Bounds.X+meBtn.Bounds.W/2, meBtn.Bounds.Y+meBtn.Bounds.H/2)
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	sInfo, ok := tt.AccessByRole(ui.RoleSlider, a.msg().AgentEffortGroupLabel())
 	if !ok {
@@ -5481,8 +5481,8 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 760)
-	win := a.ensureLayout().activeWindow()
-	blk := a.ensureLayout().Blocks[win.FocusedBlockID]
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
+	blk := a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID]
 
 	// 1. Per-session attachment isolation across Session 1 -> Session 2 -> Draft -> Session 1.
 	a.switchBlockSession(blk, s1.ID)
@@ -5608,7 +5608,7 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	winW, winH := 1040, 740
 	tt.SetSize(winW, winH)
 	a.bindActivePaneToSession(sess.ID)
-	pv := a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID)
+	pv := a.agent.ensurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 
@@ -6005,7 +6005,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	countExact := func(texts []string, target string) int {

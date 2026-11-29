@@ -44,8 +44,8 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	a.toggleWireInspectorSplit(blkID, sess.ID)
 	tt.Frame()
 
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	wireBlk := a.findWireInspectorBlockInWindow(win, sess.ID)
 	if wireBlk == nil {
 		t.Fatalf("expected blockKindWireInspector split pane to open")
@@ -739,13 +739,13 @@ func (a *app) toggleWireInspectorSplit(chatBlockID, sessionID string) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if chatBlockID != "" {
 		for _, w := range wl.Windows {
 			var wIDs []string
 			for _, l := range w.Layers {
-				collectLeafBlockIDs(l.Layout, &wIDs)
+				kit.CollectLeafBlockIDs(l.Layout, &wIDs)
 			}
 			for _, id := range wIDs {
 				if id == chatBlockID {
@@ -758,7 +758,7 @@ func (a *app) toggleWireInspectorSplit(chatBlockID, sessionID string) {
 	if win != nil {
 		if existing := a.findWireInspectorBlockInWindow(win, sessionID); existing != nil {
 			a.closeWireInspectorBlock(existing)
-			wl.closeBlock(existing.ID)
+			wl.CloseBlock(existing.ID)
 			a.syncAgentAttachments()
 			a.recordWorkspaceNav()
 			a.invalidateAllWindows()
@@ -773,13 +773,13 @@ func (a *app) ensureWireInspectorSplitOpen(chatBlockID, sessionID string) string
 	if strings.TrimSpace(sessionID) == "" {
 		return ""
 	}
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if chatBlockID != "" {
 		for _, w := range wl.Windows {
 			var wIDs []string
 			for _, l := range w.Layers {
-				collectLeafBlockIDs(l.Layout, &wIDs)
+				kit.CollectLeafBlockIDs(l.Layout, &wIDs)
 			}
 			for _, id := range wIDs {
 				if id == chatBlockID {
@@ -802,7 +802,7 @@ func (a *app) ensureWireInspectorSplitOpen(chatBlockID, sessionID string) string
 	if targetChatID == "" {
 		var ids []string
 		for _, layer := range win.Layers {
-			collectLeafBlockIDs(layer.Layout, &ids)
+			kit.CollectLeafBlockIDs(layer.Layout, &ids)
 		}
 		for _, id := range ids {
 			if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID == sessionID {
@@ -815,7 +815,7 @@ func (a *app) ensureWireInspectorSplitOpen(chatBlockID, sessionID string) string
 		return ""
 	}
 	const wireInspectorSplitPct float32 = 55.0
-	newID := wl.splitBlockSideWithPercent(targetChatID, "right", blockKindWireInspector, wireInspectorSplitPct)
+	newID := wl.SplitBlockSideWithPercent(targetChatID, "right", blockKindWireInspector, wireInspectorSplitPct)
 	if newID == "" {
 		return ""
 	}

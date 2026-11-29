@@ -464,13 +464,13 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	ttFP.SetDark(false)
 	ttFP.SetVibrancy(false)
 	ttFP.Frame()
-	chatID := aFP.ensureLayout().activeWindow().FocusedBlockID
+	chatID := aFP.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	aFP.explorer().OpenFilePreviewFromBlock(chatID, h.repoDir, kit.FilePreviewTarget{
 		Path: serviceGoPath,
 		Line: 349,
 	})
 	ttFP.Frame()
-	rightBlk := findTiledBlockByKind(aFP.ensureLayout(), aFP.ensureLayout().activeWindow(), blockKindFilePreview)
+	rightBlk := findTiledBlockByKind(aFP.wsCtrl().EnsureLayout(), aFP.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if rightBlk == nil {
 		t.Fatal("expected file preview block to open")
 	}
@@ -825,7 +825,7 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 	aEmpty.applyAgentIndex(snap)
 	aEmpty.agent.sidebarSearch.SelectedProjectID = ""
 	emptyBlk := &UIBlock{ID: "empty-blk", Kind: blockKindAgentChat}
-	aEmpty.ensureLayout().Blocks[emptyBlk.ID] = emptyBlk
+	aEmpty.wsCtrl().EnsureLayout().Blocks[emptyBlk.ID] = emptyBlk
 	emptyPV := aEmpty.agent.ensurePaneView(emptyBlk.ID)
 
 	ttEmpty := testpreview.NewTester(t, func(c *ui.Context) {

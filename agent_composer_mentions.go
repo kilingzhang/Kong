@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
 	"context"
 	"fmt"
 	"kong/internal/agentproto"
@@ -132,7 +133,7 @@ func (a *app) agentSetSessionSelectionFull(sessionID string, upd agentproto.Sess
 			s.UserSelection = updated.UserSelection
 			return true
 		})
-		if wl := a.ensureLayout(); wl != nil {
+		if wl := a.wsCtrl().EnsureLayout(); wl != nil {
 			for _, blk := range wl.Blocks {
 				if blk != nil && blk.SessionID == sessionID {
 					a.reconcilePaneSelectionAfterSessionUpdate(blk.ID, updated)
@@ -262,7 +263,7 @@ func (a *app) agentSubmitOrSteerSkipTranslation(blockID, prompt string, steerNow
 }
 
 func (a *app) agentSubmitOrSteerModeWithSkip(blockID, prompt string, steerNow, skipTranslation bool) {
-	blk := a.ensureLayout().Blocks[blockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil {
 		return
 	}
@@ -305,7 +306,7 @@ func (a *app) agentSubmitOrSteerModeWithSkip(blockID, prompt string, steerNow, s
 }
 
 func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow, skipTranslation bool) {
-	blk := a.ensureLayout().Blocks[blockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil {
 		return
 	}
@@ -390,7 +391,7 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow, s
 }
 
 func (a *app) agentSteerFirstQueuedTurn(blockID string) bool {
-	blk := a.ensureLayout().Blocks[blockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil || blk.SessionID == "" {
 		return false
 	}
@@ -420,7 +421,7 @@ func (a *app) agentSteerFirstQueuedTurn(blockID string) bool {
 // codexSubmitGoalCommand runs a goal-row action without attaching composer
 // context or clearing the draft the user is editing.
 func (a *app) agentSubmitGoalCommand(blockID, prompt string) {
-	blk := a.ensureLayout().Blocks[blockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil || blk.SessionID == "" {
 		return
 	}
@@ -457,7 +458,7 @@ func (a *app) agentSubmitGoalCommand(blockID, prompt string) {
 }
 
 func (a *app) agentSubmitPrompt(blockID, prompt string, skipTranslation bool) {
-	blk := a.ensureLayout().Blocks[blockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil {
 		return
 	}
@@ -520,7 +521,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string, skipTranslation bool) {
 		return
 	}
 	if blk.SessionID == "" {
-		if isDraftSideChatBlock(blk) {
+		if kit.IsDraftSideChatBlock(blk) {
 			a.companion().CreateSideChatAndStartTurn(companionui.SideChatTurnReq{
 				BlockID: blockID, Prompt: prompt, Model: model, Effort: effort,
 				SandboxMode: sandbox, ServiceTier: serviceTier, Attachments: atts, Media: media, Skills: skills, Mentions: mentions,
@@ -592,11 +593,11 @@ func findAgentItemByOptKey(sv *agentSessionView, optID string) *agentRenderItem 
 func (a *app) restoreAgentPaneDraftOnError(blockID, prompt string, atts []string, cleanMedia []agentproto.MediaInput, cleanSkills []agentproto.SkillInput, cleanMentions []agentproto.MentionInput) {
 	pv := a.agent.panes[blockID]
 	sessID := ""
-	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		sessID = blk.SessionID
 	}
 	restoreAgentFailedDraft(pv, a.translation().UserOriginalPromptForSent(sessID, blockID, prompt), atts, cleanMedia, cleanSkills, cleanMentions)
-	if blk := a.ensureLayout().Blocks[blockID]; blk != nil && pv != nil {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && pv != nil {
 		a.savePersistedPaneDraft(blk, pv, "")
 	}
 }
@@ -644,16 +645,16 @@ func (a *app) restoreAgentTurnDraftOnError(sessionID, blockID, prompt string, at
 		a.restoreAgentFailedDraftToSessionView(sessionID, prompt, atts, media, skills, mentions)
 		return
 	}
-	blk := a.ensureLayout().Blocks[blockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil {
 		if sess, ok := a.agentFindSession(sessionID); ok && sess.IsHiddenChild() {
 			rootID := a.companion().RootCompanionParentID(sess.ID)
-			key := sessionPaneOwnerKey(rootID, "", "")
-			if parked := a.paneMaps.sessionLayouts[key]; parked != nil {
+			key := kit.SessionPaneOwnerKey(rootID, "", "")
+			if parked := a.wsCtrl().SessionLayouts[key]; parked != nil {
 				blk = parked.Blocks[blockID]
 			}
 			if blk == nil {
-				if hidden := a.paneMaps.hiddenRightPanels[key]; hidden != nil {
+				if hidden := a.wsCtrl().HiddenRightPanels[key]; hidden != nil {
 					blk = hidden.SubBlocks[blockID]
 				}
 			}
@@ -720,7 +721,7 @@ func (a *app) agentSessionResumeState(blk *UIBlock, sv *agentSessionView) (canRe
 }
 
 func (a *app) agentResumeSession(blockID, continuePrompt string) {
-	blk := a.ensureLayout().Blocks[blockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil || blk.SessionID == "" {
 		return
 	}

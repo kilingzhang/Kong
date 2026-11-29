@@ -62,8 +62,8 @@ func TestAgentContextSystemLinesCenterInPane(t *testing.T) {
 		}}
 	}
 
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	tt := newTester(t, a)
 	tx := a.msg()
 	for _, size := range [][2]int{{1100, 760}, {720, 480}} {

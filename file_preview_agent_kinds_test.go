@@ -36,12 +36,12 @@ func TestAgentPreviewKindsHeadless(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	open := func(path string) explorer.PreviewSnapshot {
 		a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: path})
 		tt.Frame()
-		blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+		blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 		if blk == nil {
 			t.Fatal("missing preview block")
 		}
@@ -194,7 +194,7 @@ func TestAgentPreviewKindsSnapshots(t *testing.T) {
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	open := func(path string) {
 		a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: path})
 		tt.Frame()
@@ -283,7 +283,7 @@ func TestAgentPreviewKindsSnapshots(t *testing.T) {
 	gitRun("commit", "-m", "Add session notes")
 	agentKindsWrite(t, gitNote, "# Session notes\n\nFirst version.\n\nSecond version.\n")
 	open(gitNote)
-	gitBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	gitBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if gitBlk == nil || !tt.HasText("M") {
 		t.Fatalf("git badge missing: blk=%+v texts=%v", gitBlk, tt.Texts())
 	}

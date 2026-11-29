@@ -20,11 +20,11 @@ func (a *app) agentOpenProjectPickerWithDone(targetBlockID string, onPicked func
 	if !kit.PlatformDesktop {
 		sid := a.connectedProjectPickerServer(targetBlockID)
 		if sid == "" {
-			a.compactNavA.compactSidebarOpen = false
+			a.wsCtrl().NavA.CompactSidebarOpen = false
 			a.showDevicesSettings()
 			return
 		}
-		a.compactNavA.compactSidebarOpen = false
+		a.wsCtrl().NavA.CompactSidebarOpen = false
 		a.subsystems.devices.OpenRemoteFolderPicker(sid, func(chosenSID, chosenPath string) {
 			a.addRemoteProjectForBlock(chosenSID, chosenPath, targetBlockID)
 			if onPicked != nil {
@@ -420,11 +420,11 @@ func (a *app) toggleActiveOrSelectedPin() bool {
 			return true
 		}
 	}
-	win := a.ensureLayout().activeWindow()
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
 	if win == nil {
 		return false
 	}
-	blk := a.ensureLayout().Blocks[win.FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID]
 	if blk == nil || blk.Kind != blockKindAgentChat {
 		if blk != nil && blk.AgentSessionID != "" {
 			a.agentToggleSessionPin(blk.AgentSessionID)
@@ -447,17 +447,17 @@ func (a *app) primaryChatBlockInWindow(win *WorkspaceWindow) *UIBlock {
 	if win == nil {
 		return nil
 	}
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	var fallback *UIBlock
 	for _, layer := range win.Layers {
 		if layer.Minimized {
 			continue
 		}
 		var ids []string
-		collectLeafBlockIDs(layer.Layout, &ids)
+		kit.CollectLeafBlockIDs(layer.Layout, &ids)
 		for _, id := range ids {
 			if b := wl.Blocks[id]; b != nil && b.Kind == blockKindAgentChat {
-				if !a.isCompanionBlock(b) {
+				if !a.wsCtrl().IsCompanionBlock(b) {
 					return b
 				}
 				if fallback == nil {
@@ -736,12 +736,12 @@ func (a *app) agentMatchingSessions(query string) []agentproto.Session {
 }
 
 func (a *app) focusSidebarSearch() bool {
-	if a.usesPhoneSessionRoot() {
-		a.compactNavA.phoneOnSessionList = true
-	} else if a.compactNavA.compactWorkspace {
-		a.compactNavA.compactSidebarOpen = true
+	if a.wsCtrl().UsesPhoneSessionRoot() {
+		a.wsCtrl().NavA.PhoneOnSessionList = true
+	} else if a.wsCtrl().NavA.CompactWorkspace {
+		a.wsCtrl().NavA.CompactSidebarOpen = true
 	} else if a.collapsed {
-		a.toggleSidebar()
+		a.wsCtrl().ToggleSidebar()
 	}
 	a.agent.sidebarSearch.SearchPendingFocus = true
 	a.agent.sidebarSearch.SearchHandle.Focus()
@@ -830,8 +830,8 @@ func (a *app) agentPreferredNewSessionProject() (agentproto.Project, bool) {
 	var activeTermProj agentproto.Project
 	var hasActiveTermProj bool
 	var activeChatBlk *UIBlock
-	if wl := a.ensureLayout(); wl != nil {
-		if win := wl.activeWindow(); win != nil {
+	if wl := a.wsCtrl().EnsureLayout(); wl != nil {
+		if win := wl.ActiveWindow(); win != nil {
 			blk := wl.Blocks[win.FocusedBlockID]
 			if blk != nil && blk.Kind == blockKindTerminal && blk.ProjectID != "" {
 				if proj, ok := a.agentFindProject(blk.ProjectID); ok && inScope(proj.ID) {

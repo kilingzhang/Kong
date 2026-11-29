@@ -141,7 +141,7 @@ func TestNetworkPreferencesBackgroundKeepAliveDefaultAndPersistence(t *testing.T
 func TestMobileKeepAliveSyncTracksConnectionsAndDirtyChecks(t *testing.T) {
 	a := newApp()
 	isDesktop := false
-	a.compactNavB.platformDesktopOverride = &isDesktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &isDesktop
 	fake := newFakeMobileKeepAliveService()
 	a.mobileRuntime().KeepAlive.Backend = fake
 
@@ -342,7 +342,7 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 
 	a := newApp()
 	isDesktop := false
-	a.compactNavB.platformDesktopOverride = &isDesktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &isDesktop
 	a.mobileRuntime().KeepAlive.ProbeTimeout = 200 * time.Millisecond
 	fake := newFakeMobileKeepAliveService()
 	a.mobileRuntime().KeepAlive.Backend = fake
@@ -488,7 +488,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 
 	a := newApp()
 	isDesktop := false
-	a.compactNavB.platformDesktopOverride = &isDesktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &isDesktop
 	a.winLifecycle.runtimeReady = true
 	a.shell().Dispatch.RunOnMainHook = enqueueMain
 	a.agent.binCodex.BinaryDispatchMain = enqueueMain
@@ -585,7 +585,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 		a.server.Connected = true
 		a.server.Status = boot.ServerStatus
 		a.gwMgr().SetActiveGateway(gateway.WrapKongdClient(cli), "mac-studio", "Mac Studio", "tcp", 0)
-		wl := a.ensureLayout()
+		wl := a.wsCtrl().EnsureLayout()
 		var blk *UIBlock
 		for _, cand := range wl.Blocks {
 			if cand != nil && cand.Kind == blockKindAgentChat {
@@ -673,7 +673,7 @@ func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	isDesktop := false
-	a.compactNavB.platformDesktopOverride = &isDesktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &isDesktop
 	fake := newFakeMobileKeepAliveService()
 	a.mobileRuntime().KeepAlive.Backend = fake
 	a.mobileRuntime().StartKeepAliveRuntime()

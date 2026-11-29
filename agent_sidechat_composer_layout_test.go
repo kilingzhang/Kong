@@ -39,8 +39,8 @@ func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/develop\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wl := a.ensureLayout()
-	parentBlock := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	parentBlock := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	parentBlock.SessionID = parent.ID
 	sideBlockID := a.companion().OpenSideChatPane(side.ID, parentBlock.ID)
 	if sideBlockID == "" {

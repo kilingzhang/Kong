@@ -70,7 +70,7 @@ func (a *app) renderComposerToolbarRow(c *ui.Context, fc *composerRenderCtx, pop
 				}
 			})
 			expBtn.OnClick(func() {
-				a.touchHapticSelection(c)
+				a.wsCtrl().TouchHapticSelection(c)
 				pv.compFocus.composerExpanded = !pv.compFocus.composerExpanded
 				if pv.compFocus.composerExpanded {
 					if qst := a.getAgentQueueDeckState(blk.ID, false); qst != nil {
@@ -82,7 +82,7 @@ func (a *app) renderComposerToolbarRow(c *ui.Context, fc *composerRenderCtx, pop
 
 		if voice.Supported() || a.voice().DictationSupported() {
 			voiceLbl := tx.AgentVoiceRecord()
-			if !a.isDesktopPlatform() {
+			if !a.wsCtrl().IsDesktopPlatform() {
 				voiceLbl = a.voice().MobileVoiceLabel(tx)
 			}
 			voiceBtn := ui.ButtonBase(c.Key("voice-btn-"+blk.ID)).
@@ -100,8 +100,8 @@ func (a *app) renderComposerToolbarRow(c *ui.Context, fc *composerRenderCtx, pop
 				agentMicIcon.StandardView(c, tones.Secondary)
 			})
 			voiceBtn.OnClick(func() {
-				if !a.isDesktopPlatform() {
-					a.touchHapticSelection(c)
+				if !a.wsCtrl().IsDesktopPlatform() {
+					a.wsCtrl().TouchHapticSelection(c)
 					a.voice().ToggleMobileVoice(blk.ID)
 				} else {
 					a.voice().ToggleVoiceRecord(blk.ID)
@@ -123,8 +123,8 @@ func (a *app) renderComposerToolbarRow(c *ui.Context, fc *composerRenderCtx, pop
 				kit.RenderDisclosureChevron(c, 12, 1, 90, tones.Secondary)
 			})
 			hideKB.OnClick(func() {
-				a.touchHapticLight(c)
-				a.blurFocusedInputs(c)
+				a.wsCtrl().TouchHapticLight(c)
+				a.wsCtrl().BlurFocusedInputs(c)
 			})
 		}
 
@@ -236,7 +236,7 @@ func (a *app) renderComposerInputRow(
 		if fc.vpFlags.compactCapsuleInline {
 			if voice.Supported() || a.voice().DictationSupported() {
 				voiceLbl := tx.AgentVoiceRecord()
-				if !a.isDesktopPlatform() {
+				if !a.wsCtrl().IsDesktopPlatform() {
 					voiceLbl = a.voice().MobileVoiceLabel(tx)
 				}
 				voiceBtn := ui.ButtonBase(c.Key("voice-btn-"+blk.ID)).
@@ -250,8 +250,8 @@ func (a *app) renderComposerInputRow(
 					agentMicIcon.StandardView(c, tones.Secondary)
 				})
 				voiceBtn.OnClick(func() {
-					a.touchHapticSelection(c)
-					if !a.isDesktopPlatform() {
+					a.wsCtrl().TouchHapticSelection(c)
+					if !a.wsCtrl().IsDesktopPlatform() {
 						a.voice().ToggleMobileVoice(blk.ID)
 					} else {
 						a.voice().ToggleVoiceRecord(blk.ID)
@@ -313,7 +313,7 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 	hasPendingReq := sv != nil && len(sv.PendingRequests) > 0
 	if !isDraft && !hasPendingReq && !a.agent.paletteNav.PaletteOpen && !c.FocusTakesText() &&
 		blk != nil && sv != nil && len(sv.Sched.QueuedTurns) > 0 {
-		if win := a.ensureLayout().activeWindow(); win != nil && win.FocusedBlockID == blk.ID {
+		if win := a.wsCtrl().EnsureLayout().ActiveWindow(); win != nil && win.FocusedBlockID == blk.ID {
 			steerFirst := func() { a.agentSteerFirstQueuedTurn(blk.ID) }
 			c.OnWindowShortcut(ui.Cmd, ui.KeyEnter, steerFirst)
 			if ui.Cmd != ui.Super {
@@ -560,13 +560,13 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 		kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	meBtn.OnClick(func() {
-		a.touchHapticSelection(c)
+		a.wsCtrl().TouchHapticSelection(c)
 		pv.pickerUI.modelPickerOpen = !pv.pickerUI.modelPickerOpen
 		pv.pickerUI.modelListOpen = orchActive && pv.pickerUI.modelPickerOpen
 		pv.pickerUI.modelPickerQuery = ""
 		if pv.pickerUI.modelPickerOpen {
 			if kit.IsPhoneWorkspace(c) {
-				a.blurFocusedInputs(c)
+				a.wsCtrl().BlurFocusedInputs(c)
 			}
 			if orchActive {
 				pv.pickerUI.modelPickerScope = composerScopeOrchestration
@@ -715,7 +715,7 @@ func (a *app) renderAgentBottomContextStrip(c *ui.Context, args agentBottomConte
 				sandbox.Shrink(1)
 			}
 			a.renderAgentContextRingControl(c, agentContextRingArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, sv: sv, disableMotion: disableMotion})
-			if a.viewport.KeyboardOpen || (!a.isDesktopPlatform() && pv.compFocus.composerFocused) {
+			if a.viewport.KeyboardOpen || (!a.wsCtrl().IsDesktopPlatform() && pv.compFocus.composerFocused) {
 				kbH := metaCtrlH
 				kbW := kbH
 				if a.viewport.DockedComposer && a.viewport.IsCompact() {
@@ -735,7 +735,7 @@ func (a *app) renderAgentBottomContextStrip(c *ui.Context, args agentBottomConte
 					kit.RenderDisclosureChevron(c, 12, 1, 90, tones.Secondary)
 				})
 				hideKB.OnClick(func() {
-					a.blurFocusedInputs(c)
+					a.wsCtrl().BlurFocusedInputs(c)
 				})
 			}
 		})

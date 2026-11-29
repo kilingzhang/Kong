@@ -18,7 +18,7 @@ func TestFilePreviewSkillCardHeadless(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	skillDir := filepath.Join(proj.RootPath, "skills", "app-experience-study")
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
@@ -39,7 +39,7 @@ func TestFilePreviewSkillCardHeadless(t *testing.T) {
 
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: skillPath})
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	snap, ok := a.explorer().PreviewSnapshot(blk.ID)
 	if !ok || snap.KindName != "markdown" || !snap.MarkdownPreviewMode {
 		t.Fatalf("skill preview state = snap %+v ok=%v", snap, ok)
@@ -80,7 +80,7 @@ func TestFilePreviewSkillCardReferencedFileUpdatesPaneTitle(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	skillDir := filepath.Join(proj.RootPath, "skills", "app-experience-study")
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
@@ -99,7 +99,7 @@ func TestFilePreviewSkillCardReferencedFileUpdatesPaneTitle(t *testing.T) {
 
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: skillPath})
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
@@ -155,7 +155,7 @@ func TestFilePreviewSkillHeadlessSnapshots(t *testing.T) {
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	skillDir := filepath.Join(proj.RootPath, "skills", "app-experience-study")
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
@@ -178,7 +178,7 @@ func TestFilePreviewSkillHeadlessSnapshots(t *testing.T) {
 	contextTestWrite(t, filepath.Join(skillDir, "scripts", "capture.sh"), "echo capture\n")
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: skillPath, Line: 1})
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if snap, ok := a.explorer().PreviewSnapshot(blk.ID); blk == nil || !ok || !snap.MarkdownPreviewMode {
 		t.Fatal("expected a line-linked SKILL.md to open in Rendered Preview")
 	}

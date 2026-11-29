@@ -174,7 +174,7 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	parentBlkID = a.ensureLayout().activeWindow().FocusedBlockID
+	parentBlkID = a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.agentOpenRollbackConfirm(parentBlkID, sv, sv.Items[0])
 	if got := a.agent.mediaModals.rollbackConfirm.turnCount; got != 1 {
 		t.Fatalf("expected rollback turnCount=1 ignoring notification wakes, got %d", got)
@@ -222,9 +222,9 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 	tt.Frame()
 	saveNotificationTestPNG(t, renderDir, "subagent-notif-03-clicked-split.png", tt)
 
-	win := a.ensureLayout().activeWindow()
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
 	compBlkID := a.companion().FindCompanionSplitInWindow(win.ID, parentBlkID, parent.ID)
-	compBlk := a.ensureLayout().Blocks[compBlkID]
+	compBlk := a.wsCtrl().EnsureLayout().Blocks[compBlkID]
 	if compBlk == nil || compBlk.SessionID != subPopo.ID {
 		t.Fatalf("expected clicking notification row to open subSync companion pane (%q), got %+v", subPopo.ID, compBlk)
 	}

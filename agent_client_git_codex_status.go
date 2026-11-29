@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
 	"context"
 	"github.com/egoist/mygo"
 	"io"
@@ -25,7 +26,7 @@ func (a *app) agentPaneProject(blk *UIBlock) (agentproto.Project, bool) {
 			}
 		}
 	}
-	if isDraftSideChatBlock(blk) {
+	if kit.IsDraftSideChatBlock(blk) {
 		if parent, ok := a.agentFindSession(blk.OwnerSessionID); ok {
 			if proj, ok := a.agentFindProject(parent.ProjectID); ok {
 				return proj, true
@@ -48,7 +49,7 @@ func (a *app) agentPaneProject(blk *UIBlock) (agentproto.Project, bool) {
 }
 
 func (a *app) pinOtherUnboundPaneProjects(exceptBlockID string) {
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	for id, blk := range wl.Blocks {
 		if id == exceptBlockID || blk == nil || blk.Kind != blockKindAgentChat || blk.SessionID != "" {
 			continue
@@ -71,7 +72,7 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 	}
 	var prevProjID string
 	if blockID != "" {
-		if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.Kind == blockKindAgentChat {
+		if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.Kind == blockKindAgentChat {
 			if cur, ok := a.agentPaneProject(blk); ok {
 				prevProjID = cur.ID
 			}
@@ -95,7 +96,7 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 			pv.pickerUI.modelPickerExpanded = false
 			pv.pickerUI.modelPickerQuery = ""
 		}
-		blk := a.ensureLayout().Blocks[blockID]
+		blk := a.wsCtrl().EnsureLayout().Blocks[blockID]
 		needDraftSwitch := false
 		if blk != nil && blk.Kind == blockKindAgentChat {
 			if blk.SessionID != "" {
@@ -406,8 +407,8 @@ func (a *app) chatBlockForSessionInWindow(win *WorkspaceWindow, sessionID string
 	if sessionID == "" {
 		return nil
 	}
-	wl := a.ensureLayout()
-	for _, id := range leafBlockIDsInWindow(win) {
+	wl := a.wsCtrl().EnsureLayout()
+	for _, id := range kit.LeafBlockIDsInWindow(win) {
 		if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID == sessionID {
 			return blk
 		}
@@ -419,21 +420,21 @@ func (a *app) focusedWorkspaceChat(win *WorkspaceWindow) *UIBlock {
 	if win == nil {
 		return nil
 	}
-	return a.owningChatBlockInWindow(win, a.ensureLayout().Blocks[win.FocusedBlockID])
+	return a.wsCtrl().OwningChatBlockInWindow(win, a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID])
 }
 
 func (a *app) isSideChatBlock(blk *UIBlock) bool {
-	return a.isCompanionBlock(blk)
+	return a.wsCtrl().IsCompanionBlock(blk)
 }
 
 func (a *app) ensureChatTargetInActiveWindow() (*WorkspaceWindow, *UIBlock) {
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil {
 		return nil, nil
 	}
 	if chat := a.focusedWorkspaceChat(win); chat != nil {
-		if wl.focusWorkspaceBlock(win, chat.ID) {
+		if wl.FocusWorkspaceBlock(win, chat.ID) {
 			return win, chat
 		}
 	}
@@ -446,7 +447,7 @@ func (a *app) ensureChatTargetInActiveWindow() (*WorkspaceWindow, *UIBlock) {
 				continue
 			}
 			var ids []string
-			collectLeafBlockIDs(l.Layout, &ids)
+			kit.CollectLeafBlockIDs(l.Layout, &ids)
 			for _, id := range ids {
 				b := wl.Blocks[id]
 				if b == nil {
@@ -502,14 +503,14 @@ func (a *app) ensureChatTargetInActiveWindow() (*WorkspaceWindow, *UIBlock) {
 	}
 	if blk == nil {
 		orphanSessID := ""
-		for _, id := range leafBlockIDsInWindow(win) {
+		for _, id := range kit.LeafBlockIDsInWindow(win) {
 			if b := wl.Blocks[id]; b != nil && b.Kind == blockKindTerminal && b.AgentSessionID != "" {
 				orphanSessID = b.AgentSessionID
 				break
 			}
 		}
 		if orphanSessID != "" {
-			blk = wl.createBlock(blockKindAgentChat)
+			blk = wl.CreateBlock(blockKindAgentChat)
 			blk.SessionID = orphanSessID
 			var tiledLayer *WindowLayer
 			for _, l := range win.Layers {
@@ -520,38 +521,38 @@ func (a *app) ensureChatTargetInActiveWindow() (*WorkspaceWindow, *UIBlock) {
 			}
 			if tiledLayer == nil {
 				win.Layers = append([]*WindowLayer{{
-					ID:     wl.allocID("layer"),
+					ID:     wl.AllocID("layer"),
 					Kind:   layerKindTiled,
 					Bounds: [4]float32{0, 0, 1, 1},
-					Layout: &SplitNode{ID: wl.allocID("leaf"), BlockID: blk.ID},
+					Layout: &SplitNode{ID: wl.AllocID("leaf"), BlockID: blk.ID},
 				}}, win.Layers...)
 			} else if tiledLayer.Layout == nil {
-				tiledLayer.Layout = &SplitNode{ID: wl.allocID("leaf"), BlockID: blk.ID}
+				tiledLayer.Layout = &SplitNode{ID: wl.AllocID("leaf"), BlockID: blk.ID}
 			} else {
 				tiledLayer.Layout = &SplitNode{
-					ID:        wl.allocID("split"),
+					ID:        wl.AllocID("split"),
 					Direction: "horizontal",
 					Percent:   50,
-					First:     &SplitNode{ID: wl.allocID("leaf"), BlockID: blk.ID},
+					First:     &SplitNode{ID: wl.AllocID("leaf"), BlockID: blk.ID},
 					Second:    tiledLayer.Layout,
 				}
 			}
 		} else {
-			win = wl.addWindow(blockKindAgentChat)
+			win = wl.AddWindow(blockKindAgentChat)
 			blk = wl.Blocks[win.FocusedBlockID]
 		}
 	}
 	if blk != nil {
-		wl.focusWorkspaceBlock(win, blk.ID)
+		wl.FocusWorkspaceBlock(win, blk.ID)
 	}
 	return win, blk
 }
 
 func (a *app) workspaceChatTarget(preferredBlockID string) (*WorkspaceWindow, *UIBlock) {
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if blk := wl.Blocks[preferredBlockID]; blk != nil && blk.Kind == blockKindAgentChat &&
-		!a.isSideChatBlock(blk) && wl.focusWorkspaceBlock(win, blk.ID) {
+		!a.isSideChatBlock(blk) && wl.FocusWorkspaceBlock(win, blk.ID) {
 		return win, blk
 	}
 	return a.ensureChatTargetInActiveWindow()
@@ -580,15 +581,15 @@ func (a *app) bindWorkspaceSession(sessionID, preferredBlockID string) {
 	} else if a.bindWorkspaceChat(sessionID, preferredBlockID) == nil {
 		return
 	}
-	a.enterPhoneThreadView()
+	a.wsCtrl().EnterPhoneThreadView()
 	a.recordWorkspaceNav()
 	a.syncAgentAttachments()
 	a.invalidateAllWindows()
 }
 
 func (a *app) bindWorkspaceChat(sessionID, preferredBlockID string) *UIBlock {
-	wl := a.ensureLayout()
-	activeWin := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	activeWin := wl.ActiveWindow()
 	if activeWin == nil {
 		return nil
 	}
@@ -605,7 +606,7 @@ findVisible:
 	for _, w := range windows {
 		for _, l := range w.Layers {
 			var ids []string
-			collectLeafBlockIDs(l.Layout, &ids)
+			kit.CollectLeafBlockIDs(l.Layout, &ids)
 			for _, bid := range ids {
 				if b := wl.Blocks[bid]; b != nil && b.Kind == blockKindAgentChat && b.SessionID == sessionID {
 					if l.Minimized {
@@ -631,7 +632,7 @@ findVisible:
 		}
 		a.switchBlockSession(blk, sessionID)
 	} else {
-		wl.focusWorkspaceBlock(win, blk.ID)
+		wl.FocusWorkspaceBlock(win, blk.ID)
 	}
 	if a.agent.sidebarShelves.KeepActiveUnreadSessionID != "" && a.agent.sidebarShelves.KeepActiveUnreadSessionID != sessionID {
 		a.agent.sidebarShelves.KeepActiveUnreadSessionID = ""

@@ -63,7 +63,7 @@ func TestFollowUpBehaviorPreferenceAndKeyboardShortcuts(t *testing.T) {
 func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "en"
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	a.motion = int(kit.MotionSnappy)
 	tx := a.msg()
 

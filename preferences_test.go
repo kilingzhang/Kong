@@ -482,7 +482,7 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	//    - Codex models populate immediately.
 	//    - cli.runtime.list retries (attempt #2) and succeeds.
 	//    - Antigravity fails its first models.refresh, then retrying via scope switch recovers.
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.agentSelectProjectForPane(blkID, remoteProjID)
 
 	if cxMods := a.settingsCtrl().CodexModelsForServer(remoteNodeID); len(cxMods) != 1 || cxMods[0].Model != "gpt-remote-only" {

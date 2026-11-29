@@ -103,7 +103,7 @@ func setupMultiHostProjectPickerTestApp(t *testing.T, lang string) (*app, *agent
 	})
 
 	activeID := qualifyServerEntityID("build-pc", "magic-deepface")
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	a.agentSelectProjectForPane(blk.ID, activeID)
 	return a, svc
 }
@@ -232,7 +232,7 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RolePopup, tx.PaletteSectionProjects()); ok {
 		t.Fatal("expected popup to close after selecting project")
 	}
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != qualifyServerEntityID("build-pc", "magic-comfy") {
 		t.Fatalf("expected pane project switched to ComfyUI-aki, got ok=%v proj=%+v", ok, proj)
 	}
@@ -346,7 +346,7 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 	tt.ClickAt(betaRow.X+betaRow.W/2, betaRow.Y+betaRow.H/2)
 	tt.Frame()
 	tt.Frame()
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != p2.ID {
 		t.Fatalf("expected project switched to %s, got %+v", p2.ID, proj)
 	}

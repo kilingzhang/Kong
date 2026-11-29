@@ -72,8 +72,8 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 	a.bindActivePaneToSession(sessA.ID)
 	tt.Frame()
 
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	chatID := win.FocusedBlockID
 	if chat := wl.Blocks[chatID]; chat == nil || chat.Kind != blockKindAgentChat || chat.SessionID != sessA.ID {
 		t.Fatalf("expected session %q in the chat pane, got %+v", sessA.ID, chat)
@@ -87,7 +87,7 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 		t.Fatal("expected an open file preview split")
 	}
 	previewID := previewBlk.ID
-	floatID := wl.addFloatingLayer(blockKindFilePreview)
+	floatID := wl.AddFloatingLayer(blockKindFilePreview)
 	if floatID == "" {
 		t.Fatal("expected a floating preview pane")
 	}
@@ -109,7 +109,7 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 		t.Fatalf("expected focus back on the chat pane, got %q", win.FocusedBlockID)
 	}
 	var live []string
-	collectLeafBlockIDs(win.Layers[0].Layout, &live)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &live)
 	if len(live) != 1 || live[0] != chatID {
 		t.Fatalf("expected clean chat-only layout for session %q, got %v", sessB.ID, live)
 	}
@@ -119,7 +119,7 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 	if len(win.Layers) != 1 {
 		t.Fatalf("expected floating layer parked too, got %d layers", len(win.Layers))
 	}
-	stash := a.paneMaps.sessionLayouts[sessionPaneOwnerKey(sessA.ID, "", "")]
+	stash := a.wsCtrl().SessionLayouts[kit.SessionPaneOwnerKey(sessA.ID, "", "")]
 	if stash == nil {
 		t.Fatal("expected the session layout parked under session alpha")
 	}
@@ -196,12 +196,12 @@ func TestArbitraryFutureBlockKindFollowsOwningSessionAutomatically(t *testing.T)
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(snap)
 
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	leftID := win.FocusedBlockID
 	wl.Blocks[leftID].SessionID = sessPeer.ID
 
-	rightID := wl.splitBlockSideWithPercent(leftID, "right", blockKindAgentChat, 50)
+	rightID := wl.SplitBlockSideWithPercent(leftID, "right", blockKindAgentChat, 50)
 	if rightID == "" {
 		t.Fatal("failed to create second primary chat split")
 	}
@@ -209,7 +209,7 @@ func TestArbitraryFutureBlockKindFollowsOwningSessionAutomatically(t *testing.T)
 	win.FocusedBlockID = rightID
 
 	const futureKind = "future-canvas-pane"
-	futureID := wl.splitBlockSideWithPercent(rightID, "right", futureKind, 62)
+	futureID := wl.SplitBlockSideWithPercent(rightID, "right", futureKind, 62)
 	if futureID == "" {
 		t.Fatal("failed to split hypothetical future pane kind")
 	}
@@ -234,7 +234,7 @@ func TestArbitraryFutureBlockKindFollowsOwningSessionAutomatically(t *testing.T)
 	if wl.Blocks[futureID] != nil {
 		t.Fatal("future pane stayed in live layout instead of parking with sessA")
 	}
-	stash := a.paneMaps.sessionLayouts[sessionPaneOwnerKey(sessA.ID, "", "")]
+	stash := a.wsCtrl().SessionLayouts[kit.SessionPaneOwnerKey(sessA.ID, "", "")]
 	if stash == nil || stash.Blocks[futureID] != futureBlk {
 		t.Fatalf("expected future pane parked under %q, stash=%+v", sessA.ID, stash)
 	}
@@ -244,7 +244,7 @@ func TestArbitraryFutureBlockKindFollowsOwningSessionAutomatically(t *testing.T)
 	if wl.Blocks[futureID] != futureBlk {
 		t.Fatalf("expected future pane restored under %q, got %+v", sessA.ID, wl.Blocks[futureID])
 	}
-	restoredSplit := findSplitParent(win.Layers[0].Layout, rightID)
+	restoredSplit := kit.FindSplitParent(win.Layers[0].Layout, rightID)
 	if restoredSplit == nil || restoredSplit.Second.BlockID != futureID || restoredSplit.Percent != 62 {
 		t.Fatalf("expected restored 62%% split for future pane, got %+v", restoredSplit)
 	}
@@ -256,8 +256,8 @@ func TestMultiChatPreviewExplorerAndDraftPromotionFollowOwner(t *testing.T) {
 	tt := newTester(t, a)
 	tt.SetSize(1440, 860)
 
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	draftBlk := wl.Blocks[win.FocusedBlockID]
 	if draftBlk == nil || draftBlk.SessionID != "" {
 		t.Fatalf("expected initial focused draft pane, got %+v", draftBlk)
@@ -275,7 +275,7 @@ func TestMultiChatPreviewExplorerAndDraftPromotionFollowOwner(t *testing.T) {
 		t.Fatalf("expected both auxiliary panes bound to draft %q, got preview=%q explorer=%q", draftBlk.ID, previewA.OwnerChatBlockID, explorerA.OwnerChatBlockID)
 	}
 
-	a.promoteDraftPanesToSession(draftBlk, sessA.ID)
+	a.wsCtrl().PromoteDraftPanesToSession(draftBlk, sessA.ID)
 	a.switchBlockSession(draftBlk, sessA.ID)
 	if previewA.OwnerSessionID != sessA.ID || previewA.OwnerChatBlockID != "" {
 		t.Fatalf("expected promoted FilePreview owner=%q, got %+v", sessA.ID, previewA)
@@ -285,13 +285,13 @@ func TestMultiChatPreviewExplorerAndDraftPromotionFollowOwner(t *testing.T) {
 	}
 
 	// Open a second primary chat pane (sessB) and open its own Explorer without hijacking sessA's Explorer.
-	chatB := wl.splitBlockSideWithPercent(draftBlk.ID, "left", blockKindAgentChat, 50)
+	chatB := wl.SplitBlockSideWithPercent(draftBlk.ID, "left", blockKindAgentChat, 50)
 	wl.Blocks[chatB].SessionID = sessB.ID
 	win.FocusedBlockID = chatB
 	a.explorer().OpenExplorerInWorkspace(chatB, "")
 
 	explorerCount := 0
-	for _, id := range leafBlockIDsInWindow(win) {
+	for _, id := range kit.LeafBlockIDsInWindow(win) {
 		if b := wl.Blocks[id]; b != nil && b.Kind == blockKindExplorer {
 			explorerCount++
 		}

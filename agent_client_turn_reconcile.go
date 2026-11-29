@@ -714,7 +714,7 @@ func agentAttachmentOpenFilters(tx locales.Messages, desktop bool) []mygo.FileFi
 func (a *app) agentOpenAttachmentPicker(blockID string) {
 	tx := a.msg()
 	defaultPath := ""
-	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		if p, ok := a.agentPaneProject(blk); ok {
 			defaultPath = p.RootPath
 		}
@@ -724,7 +724,7 @@ func (a *app) agentOpenAttachmentPicker(blockID string) {
 			defaultPath = p.RootPath
 		}
 	}
-	filters := agentAttachmentOpenFilters(tx, a.isDesktopPlatform())
+	filters := agentAttachmentOpenFilters(tx, a.wsCtrl().IsDesktopPlatform())
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:      a.win,

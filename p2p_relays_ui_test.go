@@ -175,7 +175,7 @@ func TestMobileReceivesAndSyncsPersonalIrohRelaysViaMeshProfile(t *testing.T) {
 	a := newApp()
 	a.persistSettings = true
 	mobile := false
-	a.compactNavB.platformDesktopOverride = &mobile
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobile
 	gw := newFakeGateway("host:mac-dev")
 	var pushedRelays []kongproto.CustomIrohRelay
 	gw.Handle("config.mesh.set", func(_ context.Context, _ string, params json.RawMessage) (any, error) {

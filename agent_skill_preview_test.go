@@ -133,8 +133,8 @@ func TestArtideckExtensionSkillPopupAndInlineTokenRecognition(t *testing.T) {
 
 	// 2. Verify composer $artideck popup lists both Artideck skills with "artideck" badge and selects primary skill on Enter.
 	a, tt, _ := newSkillPreviewHarness(t)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	blk := a.ensureLayout().Blocks[blkID]
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
+	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
 	proj, _ := a.agentPaneProject(blk)
 	a.agent.statCaches.skillsByProject[proj.ID] = artifactsOnlySkills
 	pv := a.agent.ensurePaneView(blkID)
@@ -154,7 +154,7 @@ func TestArtideckExtensionSkillPopupAndInlineTokenRecognition(t *testing.T) {
 
 func TestComposerSkillTokenHoverCardAndInstructions(t *testing.T) {
 	a, tt, skillPath := newSkillPreviewHarness(t)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	caret, ok := focusDraftWithSkill(t, a, tt)
@@ -213,7 +213,7 @@ func TestComposerSkillTokenHoverCardAndInstructions(t *testing.T) {
 	if pv.skillCard.open {
 		t.Fatal("expected the card to close after View instructions")
 	}
-	previewBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	previewBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if previewBlk == nil || previewBlk.FilePath != skillPath {
 		t.Fatalf("expected the skill's SKILL.md in the file preview, blk=%+v", previewBlk)
 	}
@@ -224,7 +224,7 @@ func TestComposerSkillTokenHoverCardAndInstructions(t *testing.T) {
 
 func TestComposerSkillTokenHoverOnLaterLine(t *testing.T) {
 	a, tt, _ := newSkillPreviewHarness(t)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	click(t, tt, a.msg().AgentComposerPlaceholder())
@@ -254,7 +254,7 @@ func TestComposerSkillTokenHoverOnLaterLine(t *testing.T) {
 
 func TestComposerSkillTokenClickPinsCard(t *testing.T) {
 	a, tt, _ := newSkillPreviewHarness(t)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	caret, ok := focusDraftWithSkill(t, a, tt)
@@ -309,7 +309,7 @@ func TestComposerSkillTokenClickPinsCard(t *testing.T) {
 
 func TestComposerSkillTokenCardLocalized(t *testing.T) {
 	a, tt, _ := newSkillPreviewHarness(t)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	caret, ok := focusDraftWithSkill(t, a, tt)

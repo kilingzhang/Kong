@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
 	"strings"
@@ -294,7 +295,7 @@ func (a *app) agentDraftProjectIDForPane(blk *UIBlock, pv *agentPaneView, fallba
 }
 
 func (a *app) composerDraftKeyForPane(blk *UIBlock, pv *agentPaneView, fallbackProjectID string) (key, sessionID, projectID string) {
-	if isDraftSideChatBlock(blk) {
+	if kit.IsDraftSideChatBlock(blk) {
 		return "", "", ""
 	}
 	if blk != nil && blk.SessionID != "" {
@@ -385,7 +386,7 @@ func (a *app) syncAllOpenPanesToComposerDrafts() {
 	if a == nil {
 		return
 	}
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	for blockID, pv := range a.agent.panes {
 		if pv == nil {
 			continue
@@ -394,8 +395,8 @@ func (a *app) syncAllOpenPanesToComposerDrafts() {
 		if wl != nil {
 			blk = wl.Blocks[blockID]
 		}
-		if blk == nil && a.paneMaps.sessionLayouts != nil {
-			for _, stash := range a.paneMaps.sessionLayouts {
+		if blk == nil && a.wsCtrl().SessionLayouts != nil {
+			for _, stash := range a.wsCtrl().SessionLayouts {
 				if stash != nil && stash.Blocks[blockID] != nil {
 					blk = stash.Blocks[blockID]
 					break
@@ -403,7 +404,7 @@ func (a *app) syncAllOpenPanesToComposerDrafts() {
 			}
 		}
 		if blk == nil {
-			for _, hidden := range a.paneMaps.hiddenRightPanels {
+			for _, hidden := range a.wsCtrl().HiddenRightPanels {
 				if hidden != nil && hidden.SubBlocks[blockID] != nil {
 					blk = hidden.SubBlocks[blockID]
 					break

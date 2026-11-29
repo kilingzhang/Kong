@@ -3,6 +3,7 @@
 package main
 
 import (
+	"kong/internal/ui/workspace"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -34,7 +35,7 @@ func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Servi
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
 	d := desktop
-	a.compactNavB.platformDesktopOverride = &d
+	a.wsCtrl().NavB.PlatformDesktopOverride = &d
 	projDir := t.TempDir()
 	tr := &testMockTransport{}
 	tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
@@ -121,13 +122,13 @@ func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Servi
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snapshot)
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	blk.ProjectID = proj.ID
 	a.switchBlockSession(blk, sess.ID)
 	// Thread-focused mobile tests start inside the seeded session; fresh app
 	// startup defaults to phoneOnSessionList=true (verified separately).
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Items = []*agentRenderItem{
@@ -172,7 +173,7 @@ func TestMobileViewportProfileAndPointerFlipStability(t *testing.T) {
 	var lastTouch bool
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		a.view(c)
-		lastTouch = a.useTouchUI(c)
+		lastTouch = a.wsCtrl().UseTouchUI(c)
 	}, 820, 1180, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
@@ -228,8 +229,8 @@ func TestMobileViewportProfileAndPointerFlipStability(t *testing.T) {
 	tt.SetSize(1180, 820)
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
-	if a.viewport.WidthClass != kit.ViewportWidthExpanded || a.viewport.SinglePane || a.viewport.SlideOverInspector || a.compactNavA.compactWorkspace {
-		t.Fatalf("expected Expanded dual-pane profile on 1180x820, got %+v compact=%v", a.viewport, a.compactNavA.compactWorkspace)
+	if a.viewport.WidthClass != kit.ViewportWidthExpanded || a.viewport.SinglePane || a.viewport.SlideOverInspector || a.wsCtrl().NavA.CompactWorkspace {
+		t.Fatalf("expected Expanded dual-pane profile on 1180x820, got %+v compact=%v", a.viewport, a.wsCtrl().NavA.CompactWorkspace)
 	}
 }
 
@@ -717,9 +718,9 @@ func TestMobileAdaptiveRenderArtifacts(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "844x390_landscape_short", tt)
 
 	// 5-7: iPad Mini, Slide-Over Inspector on 820x1180, Expanded 1180x820.
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{Path: samplePath})
-	wl.activeWindow().FocusedBlockID = blk.ID
+	wl.ActiveWindow().FocusedBlockID = blk.ID
 
 	tt.SetSize(744, 1133)
 	tt.SetInsets(24, 0, 20, 0)
@@ -902,14 +903,14 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 
 			// Left-edge 1:1 finger swipe right from Thread peeks Session List and pops back to root (no side drawer on phones).
 			dragFinger(tt, 20, 420, 290, 422, func() {
-				if a.compactNavB.phoneRootPopOffset.X <= 80 {
-					t.Fatalf("[%s] expected live 1:1 thread swipe-back tracking, offset=%+v", modeName, a.compactNavB.phoneRootPopOffset)
+				if a.wsCtrl().NavB.PhoneRootPopOffset.X <= 80 {
+					t.Fatalf("[%s] expected live 1:1 thread swipe-back tracking, offset=%+v", modeName, a.wsCtrl().NavB.PhoneRootPopOffset)
 				}
 			})
 			settleFrames(tt)
-			if !a.compactNavA.phoneOnSessionList || a.compactNavA.compactSidebarOpen {
+			if !a.wsCtrl().NavA.PhoneOnSessionList || a.wsCtrl().NavA.CompactSidebarOpen {
 				t.Fatalf("[%s] expected phone thread swipe-back to land on standalone Session List (no drawer), onList=%v drawer=%v",
-					modeName, a.compactNavA.phoneOnSessionList, a.compactNavA.compactSidebarOpen)
+					modeName, a.wsCtrl().NavA.PhoneOnSessionList, a.wsCtrl().NavA.CompactSidebarOpen)
 			}
 
 			// Tapping a session card on the standalone Session List pushes into the Thread view.
@@ -917,7 +918,7 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 				t.Fatalf("[%s] tap session row on standalone Session List: %v", modeName, err)
 			}
 			settleFrames(tt)
-			if a.compactNavA.phoneOnSessionList {
+			if a.wsCtrl().NavA.PhoneOnSessionList {
 				t.Fatalf("[%s] expected tapping session row to enter Thread view", modeName)
 			}
 		})
@@ -932,17 +933,17 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	})
 	ttDesk.Frame()
 	ttDesk.Frame()
-	if !aDesk.compactNavA.compactWorkspace || aDesk.compactNavA.compactSidebarOpen {
-		t.Fatalf("expected narrow 620pt desktop window in compact mode with closed drawer, compact=%v open=%v", aDesk.compactNavA.compactWorkspace, aDesk.compactNavA.compactSidebarOpen)
+	if !aDesk.wsCtrl().NavA.CompactWorkspace || aDesk.wsCtrl().NavA.CompactSidebarOpen {
+		t.Fatalf("expected narrow 620pt desktop window in compact mode with closed drawer, compact=%v open=%v", aDesk.wsCtrl().NavA.CompactWorkspace, aDesk.wsCtrl().NavA.CompactSidebarOpen)
 	}
 	ttDesk.Scroll(260, 400, -120, 0)
 	ttDesk.Frame()
-	if !aDesk.compactNavA.compactSidebarOpen {
+	if !aDesk.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("expected two-finger trackpad scroll right at x=260 to open compact drawer")
 	}
 	ttDesk.Scroll(200, 400, 120, 0)
 	ttDesk.Frame()
-	if aDesk.compactNavA.compactSidebarOpen {
+	if aDesk.wsCtrl().NavA.CompactSidebarOpen {
 		t.Fatal("expected two-finger trackpad scroll left to close compact drawer")
 	}
 
@@ -968,8 +969,8 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	a.explorer().OpenExplorerInWorkspace(blk.ID, proj.RootPath)
 	tt.Frame()
 	tt.Frame()
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	expID := win.FocusedBlockID
 	if expID == "" || expID == blk.ID {
 		t.Fatalf("expected Explorer block focused on phone, got %q (primary %q)", expID, blk.ID)
@@ -993,18 +994,18 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	tt.SetScale(2)
 	tt.SetSize(820, 1180)
 	tt.SetInsets(24, 0, 20, 0)
-	a.setSlideOverInspectorOpen(win, true)
+	a.wsCtrl().SetSlideOverInspectorOpen(win, true)
 	win.FocusedBlockID = expID
 	tt.Frame()
 	tt.Frame()
-	if !a.isSlideOverInspectorOpen(win) {
+	if !a.wsCtrl().IsSlideOverInspectorOpen(win) {
 		t.Fatal("expected iPad slide-over inspector open before swipe dismiss")
 	}
 	dragFinger(tt, 430, 420, 770, 424, nil)
-	if a.isSlideOverInspectorOpen(win) {
+	if a.wsCtrl().IsSlideOverInspectorOpen(win) {
 		t.Fatal("expected swipe-right on iPad slide-over inspector to dismiss it")
 	}
-	a.popToPrimaryPane()
+	a.wsCtrl().PopToPrimaryPane()
 
 	// Back to iPhone 16 Pro @3x.
 	tt.SetSize(393, 852)
@@ -1068,7 +1069,7 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	}
 
 	// 4. Standalone Session List Pull-to-Refresh (overscroll bounce only active on ios/android builds; verify refresh hook settles cleanly on darwin too).
-	a.compactNavA.phoneOnSessionList = true
+	a.wsCtrl().NavA.PhoneOnSessionList = true
 	tt.Frame()
 	tt.Frame()
 	sbBefore := a.agent.sidebarShelves.SidebarRefreshSeq
@@ -1081,7 +1082,7 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	if a.agent.sidebarShelves.SidebarRefreshSeq <= sbBefore || a.agent.sidebarShelves.SidebarRefresh.Refreshing {
 		t.Fatalf("expected session list refresh hook to increment & settle cleanly, seq %d->%d refreshing=%v", sbBefore, a.agent.sidebarShelves.SidebarRefreshSeq, a.agent.sidebarShelves.SidebarRefresh.Refreshing)
 	}
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt.Frame()
 
 	// 5. Chat timeline downward pan blurs focused composer.
@@ -1422,18 +1423,18 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 
 	// 1. Mid-screen horizontal drag right in long chat must NOT accidentally pop to Session List or open any drawer.
 	drag(tt, 140, 420, 320, 422)
-	if a.compactNavA.phoneOnSessionList || a.compactNavA.compactSidebarOpen {
-		t.Fatalf("mid-screen horizontal drag right in chat unexpectedly left Thread, onList=%v drawer=%v", a.compactNavA.phoneOnSessionList, a.compactNavA.compactSidebarOpen)
+	if a.wsCtrl().NavA.PhoneOnSessionList || a.wsCtrl().NavA.CompactSidebarOpen {
+		t.Fatalf("mid-screen horizontal drag right in chat unexpectedly left Thread, onList=%v drawer=%v", a.wsCtrl().NavA.PhoneOnSessionList, a.wsCtrl().NavA.CompactSidebarOpen)
 	}
 
 	// 2. Left-edge swipe right pops to standalone 28-session list; diagonal vertical swipes scroll list cleanly.
 	drag(tt, 14, 420, 310, 422)
-	if !a.compactNavA.phoneOnSessionList || a.compactNavA.compactSidebarOpen {
-		t.Fatalf("expected left-edge swipe right to pop to standalone Session List (no drawer), onList=%v drawer=%v", a.compactNavA.phoneOnSessionList, a.compactNavA.compactSidebarOpen)
+	if !a.wsCtrl().NavA.PhoneOnSessionList || a.wsCtrl().NavA.CompactSidebarOpen {
+		t.Fatalf("expected left-edge swipe right to pop to standalone Session List (no drawer), onList=%v drawer=%v", a.wsCtrl().NavA.PhoneOnSessionList, a.wsCtrl().NavA.CompactSidebarOpen)
 	}
 	drag(tt, 190, 620, 156, 260)
 	drag(tt, 190, 620, 158, 240)
-	if !a.compactNavA.phoneOnSessionList {
+	if !a.wsCtrl().NavA.PhoneOnSessionList {
 		t.Fatal("diagonal vertical scrolling inside standalone Session List unexpectedly left list")
 	}
 	if a.agent.sidebarShelves.SidebarListScroll.Y <= 100 {
@@ -1449,7 +1450,7 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	if a.agent.sidebarShelves.SidebarListScroll.Y > 1 {
 		t.Fatalf("expected tapping Kong brand header to scroll session list back to top, got Y=%.1f", a.agent.sidebarShelves.SidebarListScroll.Y)
 	}
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt.Frame()
 
 	// 3. Model Picker sheet with 16 models: scroll down then back up inside model list must NOT dismiss sheet.
@@ -1477,10 +1478,10 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 
 	// 4. Right Panel with wide code: mid-screen horizontal pan right must NOT pop panel; left-edge swipe MUST pop.
 	fpath := filepath.Join(proj.RootPath, "module_01_scroll_controller.go")
-	a.openRightPanelSurface(blk.ID, rpKindFile, fpath)
+	a.wsCtrl().OpenRightPanelSurface(blk.ID, workspace.RPKindFile, fpath)
 	tt.Frame()
 	tt.Frame()
-	win := a.ensureLayout().activeWindow()
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
 	rpID := win.FocusedBlockID
 	if rpID == "" || rpID == blk.ID {
 		t.Fatalf("expected Right Panel focused, got %q", rpID)

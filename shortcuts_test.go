@@ -436,9 +436,9 @@ func TestShortcutWindowActionsAffectOnlyTargetWindow(t *testing.T) {
 func TestClosePaneBeforeWindow(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	wl := a.ensureLayout()
-	first := wl.activeWindow().FocusedBlockID
-	second := wl.splitBlock(first, "horizontal", blockKindAgentChat)
+	wl := a.wsCtrl().EnsureLayout()
+	first := wl.ActiveWindow().FocusedBlockID
+	second := wl.SplitBlock(first, "horizontal", blockKindAgentChat)
 	if len(wl.Blocks) != 2 {
 		t.Fatalf("split made %d panes, want 2", len(wl.Blocks))
 	}
@@ -462,9 +462,9 @@ func TestClosePaneBeforeWindow(t *testing.T) {
 
 func TestClosePaneClosesWorkspaceWindowWhenAnotherRemains(t *testing.T) {
 	a := newApp()
-	wl := a.ensureLayout()
-	firstWindow := wl.activeWindow().ID
-	wl.addWindow(blockKindAgentChat)
+	wl := a.wsCtrl().EnsureLayout()
+	firstWindow := wl.ActiveWindow().ID
+	wl.AddWindow(blockKindAgentChat)
 	if !a.closeFocusedPane() {
 		t.Fatal("the last pane of a second workspace window must close the window")
 	}
@@ -520,21 +520,21 @@ func TestWindowSupportsFullScreen(t *testing.T) {
 func TestCloseFocusedPaneClosesRightPanelTabsOneByOne(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	chatID := win.FocusedBlockID
 	chatBlk := wl.Blocks[chatID]
 
-	browserID := a.openRightPanelSurface(chatID, rpKindBrowser, "")
-	filesID := a.openRightPanelSurface(chatID, rpKindFiles, "")
-	deviceID := a.openRightPanelSurface(chatID, rpKindDevice, "")
+	browserID := a.wsCtrl().OpenRightPanelSurface(chatID, rpKindBrowser, "")
+	filesID := a.wsCtrl().OpenRightPanelSurface(chatID, rpKindFiles, "")
+	deviceID := a.wsCtrl().OpenRightPanelSurface(chatID, rpKindDevice, "")
 
-	rpBlk := a.findOwnedRightPanelBlock(win, chatBlk)
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk)
 	if rpBlk == nil {
 		t.Fatal("expected Right Panel to open")
 	}
-	rp := a.paneMaps.rightPanels[rpBlk.ID]
-	if rp == nil || len(rp.surfaces) != 3 {
+	rp := a.wsCtrl().RightPanels[rpBlk.ID]
+	if rp == nil || len(rp.Surfaces) != 3 {
 		t.Fatalf("expected 3 Right Panel tabs, got %+v", rp)
 	}
 	if win.FocusedBlockID != rpBlk.ID {
@@ -542,33 +542,33 @@ func TestCloseFocusedPaneClosesRightPanelTabsOneByOne(t *testing.T) {
 	}
 
 	// Activate middle tab (Files) and press ⌘W: closes Files only, keeping Browser + Device.
-	rp.activeSurfaceID = filesID
+	rp.ActiveSurfaceID = filesID
 	if !a.closeFocusedPane() {
 		t.Fatal("first ⌘W did not close active Right Panel tab")
 	}
-	if a.findOwnedRightPanelBlock(win, chatBlk) == nil || win.FocusedBlockID != rpBlk.ID {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk) == nil || win.FocusedBlockID != rpBlk.ID {
 		t.Fatal("first ⌘W should keep Right Panel open and focused while tabs remain")
 	}
-	if len(rp.surfaces) != 2 || rp.activeSurfaceID != deviceID {
-		t.Fatalf("expected [Browser, Device] with Device active, got len=%d active=%q", len(rp.surfaces), rp.activeSurfaceID)
+	if len(rp.Surfaces) != 2 || rp.ActiveSurfaceID != deviceID {
+		t.Fatalf("expected [Browser, Device] with Device active, got len=%d active=%q", len(rp.Surfaces), rp.ActiveSurfaceID)
 	}
 
 	// Second ⌘W: closes Device only, keeping Browser active.
 	if !a.closeFocusedPane() {
 		t.Fatal("second ⌘W did not close second Right Panel tab")
 	}
-	if a.findOwnedRightPanelBlock(win, chatBlk) == nil || win.FocusedBlockID != rpBlk.ID {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk) == nil || win.FocusedBlockID != rpBlk.ID {
 		t.Fatal("second ⌘W should keep Right Panel open while final tab remains")
 	}
-	if len(rp.surfaces) != 1 || rp.activeSurfaceID != browserID {
-		t.Fatalf("expected [Browser] active, got len=%d active=%q", len(rp.surfaces), rp.activeSurfaceID)
+	if len(rp.Surfaces) != 1 || rp.ActiveSurfaceID != browserID {
+		t.Fatalf("expected [Browser] active, got len=%d active=%q", len(rp.Surfaces), rp.ActiveSurfaceID)
 	}
 
 	// Third ⌘W: closes the last tab (Browser) and automatically closes the Right Panel sidebar.
 	if !a.closeFocusedPane() {
 		t.Fatal("third ⌘W did not close last Right Panel tab")
 	}
-	if a.findOwnedRightPanelBlock(win, chatBlk) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk) != nil {
 		t.Fatal("closing the last Right Panel tab via ⌘W should auto-close the Right Panel")
 	}
 	if win.FocusedBlockID != chatID {
@@ -581,14 +581,14 @@ func TestCloseFocusedPaneClosesRightPanelTabsOneByOne(t *testing.T) {
 	}
 
 	// Empty Right Panel (0 tabs) closes directly on ⌘W.
-	emptyRPID := a.ensureWorkspaceRightPanelOpen(chatID)
+	emptyRPID := a.wsCtrl().EnsureWorkspaceRightPanelOpen(chatID)
 	if emptyRPID == "" || win.FocusedBlockID != emptyRPID {
 		t.Fatalf("expected empty Right Panel open and focused, id=%q focused=%q", emptyRPID, win.FocusedBlockID)
 	}
 	if !a.closeFocusedPane() {
 		t.Fatal("⌘W did not close empty Right Panel")
 	}
-	if a.findOwnedRightPanelBlock(win, chatBlk) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk) != nil {
 		t.Fatal("empty Right Panel remained open after ⌘W")
 	}
 }
@@ -597,16 +597,16 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	chatID := win.FocusedBlockID
 	chatBlk := wl.Blocks[chatID]
 
 	// 1. Sole draft chat + Right Panel (Browser, Files): focusing the draft chat and pressing ⌘W
 	//    closes Right Panel tabs instead of deleting the draft chat and leaving an orphaned Right Panel.
-	a.openRightPanelSurface(chatID, rpKindBrowser, "")
-	a.openRightPanelSurface(chatID, rpKindFiles, "")
-	rpBlk := a.findOwnedRightPanelBlock(win, chatBlk)
+	a.wsCtrl().OpenRightPanelSurface(chatID, rpKindBrowser, "")
+	a.wsCtrl().OpenRightPanelSurface(chatID, rpKindFiles, "")
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk)
 	if rpBlk == nil {
 		t.Fatal("expected Right Panel open")
 	}
@@ -614,15 +614,15 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 	if !a.closeFocusedPane() {
 		t.Fatal("first ⌘W on sole draft chat with Right Panel should close active Right Panel tab")
 	}
-	if wl.Blocks[chatID] == nil || len(a.paneMaps.rightPanels[rpBlk.ID].surfaces) != 1 {
-		t.Fatalf("expected draft chat preserved and 1 Right Panel tab left, chat=%v rp=%+v", wl.Blocks[chatID], a.paneMaps.rightPanels[rpBlk.ID])
+	if wl.Blocks[chatID] == nil || len(a.wsCtrl().RightPanels[rpBlk.ID].Surfaces) != 1 {
+		t.Fatalf("expected draft chat preserved and 1 Right Panel tab left, chat=%v rp=%+v", wl.Blocks[chatID], a.wsCtrl().RightPanels[rpBlk.ID])
 	}
 	win.FocusedBlockID = chatID
 	if !a.closeFocusedPane() {
 		t.Fatal("second ⌘W should close final Right Panel tab and sidebar")
 	}
-	if wl.Blocks[chatID] == nil || a.findOwnedRightPanelBlock(win, chatBlk) != nil {
-		t.Fatalf("expected sole draft chat preserved and Right Panel closed, chat=%v rp=%v", wl.Blocks[chatID], a.findOwnedRightPanelBlock(win, chatBlk))
+	if wl.Blocks[chatID] == nil || a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk) != nil {
+		t.Fatalf("expected sole draft chat preserved and Right Panel closed, chat=%v rp=%v", wl.Blocks[chatID], a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk))
 	}
 
 	// 2. Sole live session chat + non-sidechat Right Panel (Browser): closing the focused chat
@@ -632,8 +632,8 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 	})
 	a.bindActivePaneToSession("sess-1")
 	chatBlk = a.primaryChatBlockInWindow(win)
-	a.openRightPanelSurface(chatBlk.ID, rpKindBrowser, "http://localhost:8080")
-	rpBlk = a.findOwnedRightPanelBlock(win, chatBlk)
+	a.wsCtrl().OpenRightPanelSurface(chatBlk.ID, rpKindBrowser, "http://localhost:8080")
+	rpBlk = a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk)
 	if rpBlk == nil {
 		t.Fatal("expected Right Panel open for live session")
 	}
@@ -641,7 +641,7 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 	if !a.closeFocusedPane() {
 		t.Fatal("⌘W on live session chat should close it cleanly")
 	}
-	if a.findOwnedRightPanelBlock(win, nil) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, nil) != nil {
 		t.Fatal("closing sole live chat stranded an orphaned Right Panel")
 	}
 	nextChat := a.primaryChatBlockInWindow(win)
@@ -650,7 +650,7 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 	}
 	// Re-selecting the session restores its parked Right Panel too.
 	a.bindActivePaneToSession("sess-1")
-	if restored := a.findOwnedRightPanelBlock(win, nextChat); restored == nil {
+	if restored := a.wsCtrl().FindOwnedRightPanelBlock(win, nextChat); restored == nil {
 		t.Fatal("reopening session did not restore its parked Right Panel")
 	}
 }

@@ -119,19 +119,19 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	vp := a.viewport
 	if vp.WindowW == 0 {
-		vp = a.updateViewportProfile(c)
+		vp = a.wsCtrl().UpdateViewportProfile(c)
 	}
 	_, contentBg, _, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
 	dialog := ui.DialogBase(c.Key("mobile-qr-scanner"), &a.subsystems.qrScanner.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.56))
-		sheet, bodyMaxH := a.configureAdaptiveDialog(c, backdrop, panel, 420)
+		sheet, bodyMaxH := a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, 420)
 		panel.Column().Clip().Background(contentBg).
 			Shadow(0, 20, 52, 0, ui.RGBA(0, 0, 0, 0.32)).Gap(12).Label(tx.RemoteScanQR())
 		if !sheet {
 			panel.Height(min(max(240, vp.UsableH-32), 480))
 		}
-		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: p.BorderStrong, desktopRadius: 16, topPad: 16, horizPad: 16, bottomPad: 16})
-		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "mobile-qr-scanner", sheet: sheet, open: &a.subsystems.qrScanner.open, onDismiss: a.closeMobileQRScanner, baseAlpha: 0.56, borderColor: p.BorderStrong}) {
+		a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: p.BorderStrong, DesktopRadius: 16, TopPad: 16, HorizPad: 16, BottomPad: 16})
+		if a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "mobile-qr-scanner", Sheet: sheet, Open: &a.subsystems.qrScanner.open, OnDismiss: a.closeMobileQRScanner, BaseAlpha: 0.56, BorderColor: p.BorderStrong}) {
 			return
 		}
 		camH := max(float32(180), min(float32(320), bodyMaxH))
@@ -185,24 +185,24 @@ func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.
 	fileIc := kit.FileDocIcon
 	photoIc := kit.FileImageIcon
 	cameraIc := kit.RDCameraIcon
-	items := []phoneActionSheetItem{
+	items := []kit.ActionSheetItem{
 		{
-			label: tx.AgentAttachPhotos(),
-			icon:  &photoIc,
-			run:   func() { a.feedbackPickImages(false) },
+			Label: tx.AgentAttachPhotos(),
+			Icon:  &photoIc,
+			Run:   func() { a.feedbackPickImages(false) },
 		},
 		{
-			label: tx.AgentAttachTakePhoto(),
-			icon:  &cameraIc,
-			run:   func() { a.feedbackPickImages(true) },
+			Label: tx.AgentAttachTakePhoto(),
+			Icon:  &cameraIc,
+			Run:   func() { a.feedbackPickImages(true) },
 		},
 		{
-			label: tx.AgentAttachChooseFiles(),
-			icon:  &fileIc,
-			run:   func() { a.shell().OpenFeedbackFilePicker() },
+			Label: tx.AgentAttachChooseFiles(),
+			Icon:  &fileIc,
+			Run:   func() { a.shell().OpenFeedbackFilePicker() },
 		},
 	}
-	a.attachAdaptiveMenuButton(c, p, btn, "feedback-attach-picker-sheet", tx.FeedbackAddAttachmentsAction(), items)
+	a.wsCtrl().AttachAdaptiveMenuButton(c, p, btn, "feedback-attach-picker-sheet", tx.FeedbackAddAttachmentsAction(), items)
 }
 
 func (a *app) feedbackPickImages(camera bool) {

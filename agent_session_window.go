@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
 	"slices"
@@ -148,7 +149,7 @@ func (a *app) isSessionVisibleInWorkspace(sessionID string) bool {
 				continue
 			}
 			var ids []string
-			collectLeafBlockIDs(layer.Layout, &ids)
+			kit.CollectLeafBlockIDs(layer.Layout, &ids)
 			for _, bid := range ids {
 				blk := a.layout.Blocks[bid]
 				if blk == nil {

@@ -309,14 +309,14 @@ func (a *app) renderAgentSandboxPhoneButton(
 		kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	b.OnClick(func() {
-		a.touchHapticSelection(c)
+		a.wsCtrl().TouchHapticSelection(c)
 		*sheetOpen = !*sheetOpen
 		if *sheetOpen {
 			a.ensureRuntimeModeLimitsAsync(props.ServerID, props.Engine, props.Cwd)
 		}
 	})
 	kit.PhonePopoverOrSheet(c, b, kit.PhonePopoverSheetOpts{Key: fmt.Sprintf("sandbox-sheet-%p", props.Selected), Open: sheetOpen, Title: shownLabel,
-		SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, OnOpenSheet: func() { a.blurFocusedInputs(c) }}, func(panel ui.Element, _ bool) {
+		SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, OnOpenSheet: func() { a.wsCtrl().BlurFocusedInputs(c) }}, func(panel ui.Element, _ bool) {
 		a.ensureRuntimeModeLimitsAsync(props.ServerID, props.Engine, props.Cwd)
 		ui.Column(c).FillWidth().Gap(4).Padding(4, 0, 8, 0).Children(func() {
 			for _, opt := range options {
@@ -358,7 +358,7 @@ func (a *app) renderAgentSandboxPhoneButton(
 				})
 				if !isDisabled {
 					row.OnClick(func() {
-						a.touchHapticSelection(c)
+						a.wsCtrl().TouchHapticSelection(c)
 						if props.Selected != nil {
 							*props.Selected = itemOpt.Value
 						}

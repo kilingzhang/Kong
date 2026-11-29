@@ -3,6 +3,7 @@
 package main
 
 import (
+	"kong/internal/ui/workspace"
 	"kong/internal/client/prefs"
 	"testing"
 
@@ -222,9 +223,9 @@ func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 		{ID: "host:studio", HostID: "hostid:studio", Label: "Studio Mac", Endpoints: []string{"p2p://studio"}},
 		{ID: "host:mini", HostID: "hostid:mini", Label: "Mac mini", Endpoints: []string{"p2p://mini"}},
 	}
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	remoteBlk := wl.createBlock(blockKindAgentChat)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	remoteBlk := wl.CreateBlock(blockKindAgentChat)
 	remoteBlk.ServerID = "host:studio"
 
 	rd := a.remoteDesktop()
@@ -251,11 +252,11 @@ func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 
 	// Right Panel "Open a surface" launcher exposes Remote desktop and opens the bound host.
 	win.Layers[0].Layout = &SplitNode{BlockID: remoteBlk.ID}
-	rpID := a.ensureWorkspaceRightPanelOpen(remoteBlk.ID)
+	rpID := a.wsCtrl().EnsureWorkspaceRightPanelOpen(remoteBlk.ID)
 	rpBlk := wl.Blocks[rpID]
 	ttRightPanel := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 420})
+		a.wsCtrl().RenderRightPanelBlock(c, rpBlk, workspace.RightPanelBlockOpts{Theme: c.Theme(), Pal: p, Met: kit.Metrics(false), ContentPaneW: 420})
 	}, 420, 640)
 	ttRightPanel.Frame()
 	rdBtn, found := ttRightPanel.AccessByRole(ui.RoleButton, a.msg().RpSurfaceRemoteDesktop())
@@ -271,7 +272,7 @@ func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 	rd.Close(false)
 
 	// Local session with multiple remote hosts opens the host picker dialog.
-	localBlk := wl.createBlock(blockKindAgentChat)
+	localBlk := wl.CreateBlock(blockKindAgentChat)
 	localBlk.ServerID = localServerID
 	win.Layers[0].Layout = &SplitNode{BlockID: localBlk.ID}
 	win.FocusedBlockID = localBlk.ID
@@ -297,31 +298,31 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 		{ID: "host:studio", HostID: "hostid:studio", Label: "Studio Mac", Endpoints: []string{"p2p://studio"}},
 		{ID: "host:mini", HostID: "hostid:mini", Label: "Mac mini", Endpoints: []string{"p2p://mini"}},
 	}
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	remoteBlk := wl.createBlock(blockKindAgentChat)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	remoteBlk := wl.CreateBlock(blockKindAgentChat)
 	remoteBlk.ServerID = "host:studio"
 	win.Layers[0].Layout = &SplitNode{BlockID: remoteBlk.ID}
 	win.FocusedBlockID = remoteBlk.ID
 
 	rd := a.remoteDesktop()
 	rd.OpenForBlock(remoteBlk.ID)
-	rpBlk := a.findOwnedRightPanelBlock(win, remoteBlk)
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, remoteBlk)
 	if rpBlk == nil {
 		t.Fatal("expected Right Panel split block to open for embedded Remote Desktop")
 	}
-	rp := a.paneMaps.rightPanels[rpBlk.ID]
+	rp := a.wsCtrl().RightPanels[rpBlk.ID]
 	if !rd.IsOpen() || rd.RecordID() != "host:studio" {
 		t.Fatalf("expected embedded remote desktop open for host:studio, got open=%v recordID=%q", rd.IsOpen(), rd.RecordID())
 	}
-	if rp == nil || len(rp.surfaces) != 1 || rp.surfaces[0].Kind != rpKindRemoteDesktop || !rd.IsEmbeddedAt(rpBlk.ID, rp.activeSurfaceID) {
+	if rp == nil || len(rp.Surfaces) != 1 || rp.Surfaces[0].Kind != rpKindRemoteDesktop || !rd.IsEmbeddedAt(rpBlk.ID, rp.ActiveSurfaceID) {
 		t.Fatalf("expected active rpKindRemoteDesktop tab in Right Panel, got %+v", rp)
 	}
-	surfID := rp.activeSurfaceID
+	surfID := rp.ActiveSurfaceID
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 520})
+		a.wsCtrl().RenderRightPanelBlock(c, rpBlk, workspace.RightPanelBlockOpts{Theme: c.Theme(), Pal: p, Met: kit.Metrics(false), ContentPaneW: 520})
 		rd.RenderGlobalOverlays(c, p, false, false)
 	}, 520, 680)
 	tt.Frame()
@@ -349,10 +350,10 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 		t.Fatalf("expected pop-out to keep session open and clear embedded bindings, got open=%v embedded=%v",
 			rd.IsOpen(), rd.IsEmbeddedAt(rpBlk.ID, surfID))
 	}
-	if len(rp.surfaces) != 0 {
-		t.Fatalf("expected pop-out to remove embedded tab from Right Panel, got %d surfaces", len(rp.surfaces))
+	if len(rp.Surfaces) != 0 {
+		t.Fatalf("expected pop-out to remove embedded tab from Right Panel, got %d surfaces", len(rp.Surfaces))
 	}
-	if a.findOwnedRightPanelBlock(win, remoteBlk) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, remoteBlk) != nil {
 		t.Fatal("expected popping out the only Right Panel tab to auto-close the Right Panel")
 	}
 	ttWin := ui.NewTester(func(c *ui.Context) {
@@ -363,21 +364,21 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 		t.Fatalf("expected Move to right panel button in standalone Remote Desktop window; texts=%v", ttWin.Texts())
 	}
 	ttWin.Click(a.msg().RemoteDesktopDockInSidebar())
-	dockedRP := a.findOwnedRightPanelBlock(win, remoteBlk)
+	dockedRP := a.wsCtrl().FindOwnedRightPanelBlock(win, remoteBlk)
 	if dockedRP == nil {
 		t.Fatal("expected clicking Move to right panel to reopen Right Panel")
 	}
-	dockedPane := a.paneMaps.rightPanels[dockedRP.ID]
-	if !rd.IsOpen() || dockedPane == nil || len(dockedPane.surfaces) != 1 || !rd.IsEmbeddedAt(dockedRP.ID, dockedPane.activeSurfaceID) {
+	dockedPane := a.wsCtrl().RightPanels[dockedRP.ID]
+	if !rd.IsOpen() || dockedPane == nil || len(dockedPane.Surfaces) != 1 || !rd.IsEmbeddedAt(dockedRP.ID, dockedPane.ActiveSurfaceID) {
 		t.Fatalf("expected dock to re-embed live session in Right Panel, got open=%v pane=%+v", rd.IsOpen(), dockedPane)
 	}
 	rd.Close(false)
-	if a.findOwnedRightPanelBlock(win, remoteBlk) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, remoteBlk) != nil {
 		t.Fatal("expected closing embedded Remote Desktop as the only tab to auto-close the Right Panel")
 	}
 
 	// Picking a host from the Host Picker dialog embeds it in the Right Panel split on desktop.
-	localBlk := wl.createBlock(blockKindAgentChat)
+	localBlk := wl.CreateBlock(blockKindAgentChat)
 	localBlk.ServerID = localServerID
 	win.Layers[0].Layout = &SplitNode{BlockID: localBlk.ID}
 	win.FocusedBlockID = localBlk.ID
@@ -395,19 +396,19 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	}
 	ttPicker.ClickAt(miniBtn.Bounds.X+miniBtn.Bounds.W/2, miniBtn.Bounds.Y+miniBtn.Bounds.H/2)
 	ttPicker.Frame()
-	pickedRP := a.findOwnedRightPanelBlock(win, localBlk)
+	pickedRP := a.wsCtrl().FindOwnedRightPanelBlock(win, localBlk)
 	if !rd.IsOpen() || rd.RecordID() != "host:mini" || pickedRP == nil {
 		t.Fatalf("expected host picker choice to open Mac mini embedded in Right Panel, got open=%v recordID=%q rp=%v",
 			rd.IsOpen(), rd.RecordID(), pickedRP)
 	}
 
 	// Closing the Right Panel Remote Desktop tab disconnects Remote Desktop cleanly and closes the Right Panel.
-	rp2 := a.paneMaps.rightPanels[pickedRP.ID]
-	a.closeRightPanelSurface(pickedRP.ID, rp2, rp2.activeSurfaceID)
+	rp2 := a.wsCtrl().RightPanels[pickedRP.ID]
+	a.wsCtrl().CloseRightPanelSurface(pickedRP.ID, rp2, rp2.ActiveSurfaceID)
 	if rd.IsOpen() {
 		t.Fatal("expected closing Right Panel Remote Desktop tab to close Remote Desktop session")
 	}
-	if a.findOwnedRightPanelBlock(win, localBlk) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, localBlk) != nil {
 		t.Fatal("expected closing the last Remote Desktop tab to auto-close the Right Panel")
 	}
 }

@@ -92,7 +92,7 @@ func TestAgentSessionCardDragReferencesSourceInQueuedTurn(t *testing.T) {
 	tt.Release(x, y)
 	ref := a.buildAgentSessionReference(source, proj.Name)
 	want := "Check 中文 " + ref.promptText() + " "
-	if pv.draft != want || a.ensureLayout().Blocks[blockID].SessionID != target.ID {
+	if pv.draft != want || a.wsCtrl().EnsureLayout().Blocks[blockID].SessionID != target.ID {
 		t.Fatalf("drop changed target session or inserted the wrong draft: %q", pv.draft)
 	}
 	label := a.settingsCtrl().EngineDisplayLabel(tx, source.EffectiveEngine()) + " · " + source.Title
@@ -286,7 +286,7 @@ func TestAgentSessionCardDragEmitsCanonicalHostIDAndClickFocuses(t *testing.T) {
 	tt.Press(cx, cy)
 	tt.Release(cx, cy)
 	tt.Frame()
-	if got := a.ensureLayout().Blocks[blockID].SessionID; got != source.ID {
+	if got := a.wsCtrl().EnsureLayout().Blocks[blockID].SessionID; got != source.ID {
 		t.Fatalf("clicking chip focused session %q, want %q", got, source.ID)
 	}
 }

@@ -88,8 +88,8 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 		ResourceProtection: &agentproto.ResourceProtection{Phase: agentproto.ResourceProtectionPaused},
 	}
 	a.agent.index.Sessions = []agentproto.Session{sess}
-	layout := a.ensureLayout()
-	blk := layout.Blocks[layout.activeWindow().FocusedBlockID]
+	layout := a.wsCtrl().EnsureLayout()
+	blk := layout.Blocks[layout.ActiveWindow().FocusedBlockID]
 	blk.SessionID = sess.ID
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.draft = "unsent draft"

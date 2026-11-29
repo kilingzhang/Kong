@@ -182,7 +182,7 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 		}
 	})
 	ctxBtn.OnClick(func() {
-		a.touchHapticSelection(c)
+		a.wsCtrl().TouchHapticSelection(c)
 		pv.reqDeck.contextPopoverOpen = !pv.reqDeck.contextPopoverOpen
 		if pv.reqDeck.contextPopoverOpen && !disableMotion && !c.Instant() {
 			loc.openedAt = c.Now()

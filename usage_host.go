@@ -24,29 +24,29 @@ func (h *usageHost) PopoverSurface(t *ui.Theme, p kit.Palette) (bg, border ui.Co
 	specs := h.a.agentSurfaces(t, p)
 	return specs.PopoverBg, specs.PopoverBorder
 }
-func (h *usageHost) UsesTouchUI(c *ui.Context) bool { return h.a.useTouchUI(c) }
+func (h *usageHost) UsesTouchUI(c *ui.Context) bool { return h.a.wsCtrl().UseTouchUI(c) }
 func (h *usageHost) Viewport() kit.ViewportProfile  { return h.a.viewport }
 func (h *usageHost) EnsureViewport(c *ui.Context) kit.ViewportProfile {
 	if h.a.viewport.WindowW == 0 {
-		return h.a.updateViewportProfile(c)
+		return h.a.wsCtrl().UpdateViewportProfile(c)
 	}
 	return h.a.viewport
 }
 func (h *usageHost) TouchControlSize(c *ui.Context, base float32) float32 {
-	return h.a.touchControlSize(c, base)
+	return h.a.wsCtrl().TouchControlSize(c, base)
 }
-func (h *usageHost) GestureNavAnim(c *ui.Context) ui.Animation { return h.a.gestureNavAnim(c) }
-func (h *usageHost) TouchHapticSelection(c *ui.Context)        { h.a.touchHapticSelection(c) }
-func (h *usageHost) TouchHapticLight(c *ui.Context)            { h.a.touchHapticLight(c) }
+func (h *usageHost) GestureNavAnim(c *ui.Context) ui.Animation { return h.a.wsCtrl().GestureNavAnim(c) }
+func (h *usageHost) TouchHapticSelection(c *ui.Context)        { h.a.wsCtrl().TouchHapticSelection(c) }
+func (h *usageHost) TouchHapticLight(c *ui.Context)            { h.a.wsCtrl().TouchHapticLight(c) }
 func (h *usageHost) Tx(c *ui.Context) locales.Messages         { return h.a.tx(c) }
 func (h *usageHost) Msg() locales.Messages                     { return h.a.msg() }
 func (h *usageHost) FormatAppError(_ locales.Messages, err error) string {
 	return h.a.gwMgr().FormatAppError(err)
 }
 func (h *usageHost) PaletteOpen() bool                { return h.a.agent.paletteNav.PaletteOpen }
-func (h *usageHost) DismissOffset() *ui.Point         { return &h.a.compactNavB.usageDismissOffset }
-func (h *usageHost) RefreshControl() *ui.RefreshState { return &h.a.compactNavB.usageRefresh }
-func (h *usageHost) CloseCompactSidebar()             { h.a.compactNavA.compactSidebarOpen = false }
+func (h *usageHost) DismissOffset() *ui.Point         { return &h.a.auxScrolls.usageDismissOffset }
+func (h *usageHost) RefreshControl() *ui.RefreshState { return &h.a.auxScrolls.usageRefresh }
+func (h *usageHost) CloseCompactSidebar()             { h.a.wsCtrl().NavA.CompactSidebarOpen = false }
 func (h *usageHost) ShowMainWindow() {
 	if h.a.winLifecycle.runtimeReady && h.a.win != nil && !h.a.win.IsDestroyed() {
 		h.a.win.Show()
@@ -57,28 +57,28 @@ func (h *usageHost) InvalidateAllWindows()         { h.a.invalidateAllWindows() 
 func (h *usageHost) MarkVisibleActiveSessionRead() { h.a.markVisibleActiveSessionRead() }
 
 func (h *usageHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	return h.a.configureAdaptiveDialog(c, backdrop, panel, maxW)
+	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
 }
 
 func (h *usageHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
-	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
-		sheet:         opts.Sheet,
-		borderColor:   opts.BorderColor,
-		desktopRadius: opts.DesktopRadius,
-		topPad:        opts.TopPad,
-		horizPad:      opts.HorizPad,
-		bottomPad:     opts.BottomPad,
+	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
+		Sheet:         opts.Sheet,
+		BorderColor:   opts.BorderColor,
+		DesktopRadius: opts.DesktopRadius,
+		TopPad:        opts.TopPad,
+		HorizPad:      opts.HorizPad,
+		BottomPad:     opts.BottomPad,
 	})
 }
 
 func (h *usageHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
-	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
-		key:         opts.Key,
-		sheet:       opts.Sheet,
-		open:        opts.Open,
-		onDismiss:   opts.OnDismiss,
-		baseAlpha:   opts.BaseAlpha,
-		borderColor: opts.BorderColor,
+	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
+		Key:         opts.Key,
+		Sheet:       opts.Sheet,
+		Open:        opts.Open,
+		OnDismiss:   opts.OnDismiss,
+		BaseAlpha:   opts.BaseAlpha,
+		BorderColor: opts.BorderColor,
 	})
 }
 

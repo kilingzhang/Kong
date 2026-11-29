@@ -79,11 +79,11 @@ func TestNavigationPreservesState(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	win1Block := a.ensureLayout().activeWindow().FocusedBlockID
+	win1Block := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.agent.ensurePaneView(win1Block).draft = "draft-one"
 
 	click(t, tt, "Session Two")
-	if a.ensureLayout().Blocks[win1Block].SessionID != s2.ID {
+	if a.wsCtrl().EnsureLayout().Blocks[win1Block].SessionID != s2.ID {
 		t.Fatal("failed to bind Session Two")
 	}
 	if got := a.agent.ensurePaneView(win1Block).draft; got != "" {
@@ -91,11 +91,11 @@ func TestNavigationPreservesState(t *testing.T) {
 	}
 
 	click(t, tt, "Session One")
-	if a.ensureLayout().Blocks[win1Block].SessionID != s1.ID || a.agent.ensurePaneView(win1Block).draft != "draft-one" {
+	if a.wsCtrl().EnsureLayout().Blocks[win1Block].SessionID != s1.ID || a.agent.ensurePaneView(win1Block).draft != "draft-one" {
 		t.Fatal("navigation discarded Session One draft state")
 	}
 	click(t, tt, "Session Two")
-	if a.ensureLayout().Blocks[win1Block].SessionID != s2.ID {
+	if a.wsCtrl().EnsureLayout().Blocks[win1Block].SessionID != s2.ID {
 		t.Fatal("navigation discarded Session Two session state")
 	}
 }
@@ -215,7 +215,7 @@ func TestSidebarWidthShrinksWithNarrowWindow(t *testing.T) {
 
 	tt.SetSize(954, 690)
 	tt.Frame()
-	sideW := a.effectiveSidebarWidth(954)
+	sideW := a.wsCtrl().EffectiveSidebarWidth(954)
 	if math.Abs(float64(sideW-286.2)) > 0.1 {
 		t.Fatalf("narrow sidebar width=%.2f, want 286.2 (30%% of 954)", sideW)
 	}
@@ -241,7 +241,7 @@ func TestSidebarWidthShrinksWithNarrowWindow(t *testing.T) {
 	a.sidebarWidth = 380
 	tt.SetSize(1400, 800)
 	tt.Frame()
-	if got := a.effectiveSidebarWidth(1400); got != 380 {
+	if got := a.wsCtrl().EffectiveSidebarWidth(1400); got != 380 {
 		t.Fatalf("wide sidebar width=%.2f, want 380", got)
 	}
 	grip, ok = tt.Find("Resize Sidebar")

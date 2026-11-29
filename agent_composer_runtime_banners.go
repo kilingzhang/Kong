@@ -226,7 +226,7 @@ func (a *app) reconnectClaudeMCPServerForServer(serverID, sessionID, serverName 
 }
 
 func (a *app) stopClaudeTaskForSession(blockID, taskID string) {
-	blk := a.ensureLayout().Blocks[blockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[blockID]
 	if blk == nil || strings.TrimSpace(blk.SessionID) == "" || strings.TrimSpace(taskID) == "" {
 		return
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
 	"kong/internal/kongproto"
 	terminalui "kong/internal/ui/terminal"
 )
@@ -15,7 +16,7 @@ func (a *app) onRemoteTerminalServerConnected(serverID string, list []kongproto.
 	}
 	if a.layout != nil {
 		for id, blk := range a.layout.Blocks {
-			if blk == nil || serverIDForBlock(blk) != sid {
+			if blk == nil || kit.ServerIDForBlock(blk) != sid {
 				continue
 			}
 			if v := a.term.View(id); v != nil && v.Term == nil && !v.Attaching {

@@ -134,14 +134,14 @@ func (a *app) renderAgentCitationCard(c *ui.Context, args agentCitationCardArgs)
 			card.Border(1, p.Accent.Alpha(0.55))
 		}
 		card.OnClick(func() {
-			a.touchHapticSelection(c)
-			wl := a.ensureLayout()
+			a.wsCtrl().TouchHapticSelection(c)
+			wl := a.wsCtrl().EnsureLayout()
 			blk := wl.Blocks[blockID]
 			view := pv
 			if blockID == "" {
-				if blk = a.focusedWorkspaceChat(wl.activeWindow()); blk == nil {
+				if blk = a.focusedWorkspaceChat(wl.ActiveWindow()); blk == nil {
 					a.bindActivePaneToSession(cit.ThreadID)
-					blk = a.focusedWorkspaceChat(wl.activeWindow())
+					blk = a.focusedWorkspaceChat(wl.ActiveWindow())
 				}
 				if blk != nil {
 					view = a.agent.ensurePaneView(blk.ID)
@@ -545,7 +545,7 @@ func (a *app) renderAgentCitationCommentEditor(
 		dialogOpen := true
 		ui.DialogBase(c.Key("citation-comment-dialog-"+blk.ID), &dialogOpen, func(backdrop, panel ui.Element) {
 			backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
-			sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 420)
+			sheet, _ := a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, 420)
 			card := panel.Column().
 				Role(ui.RolePopup).Label(tx.AgentCitationComment()).
 				Gap(12).
@@ -555,10 +555,10 @@ func (a *app) renderAgentCitationCommentEditor(
 			} else {
 				card.Background(bg)
 			}
-			a.styleAdaptiveDialogPanel(c, card, adaptiveDialogPanelOpts{sheet: sheet, borderColor: surf.PopoverBorder, desktopRadius: 13, topPad: 24, horizPad: 16, bottomPad: 14})
-			if a.bindAdaptiveSheetGesture(c, backdrop, card, adaptiveSheetGestureArgs{key: "citation-comment-dialog-" + blk.ID, sheet: sheet, onDismiss: func() {
+			a.wsCtrl().StyleAdaptiveDialogPanel(c, card, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: surf.PopoverBorder, DesktopRadius: 13, TopPad: 24, HorizPad: 16, BottomPad: 14})
+			if a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, card, kit.AdaptiveSheetGestureOpts{Key: "citation-comment-dialog-" + blk.ID, Sheet: sheet, OnDismiss: func() {
 				a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
-			}, baseAlpha: 0.36, borderColor: surf.PopoverBorder}) {
+			}, BaseAlpha: 0.36, BorderColor: surf.PopoverBorder}) {
 				return
 			}
 			card.Children(func() {
@@ -683,7 +683,7 @@ func (a *app) renderAgentCitationCommentBody(
 			ui.Text(c, tx.AgentCitationCancel()).FontSize(btnFontSize).FontWeight(500).TextColor(p.Text).SingleLine()
 		})
 		cancel.OnClick(func() {
-			a.touchHapticLight(c)
+			a.wsCtrl().TouchHapticLight(c)
 			a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
 		})
 		save := ui.ButtonBase(c.Key("citation-comment-save-"+blk.ID)).
@@ -707,7 +707,7 @@ func (a *app) renderAgentCitationCommentBody(
 				TextColor(p.AccentOnSolid).SingleLine()
 		})
 		save.OnClick(func() {
-			a.touchHapticSuccess(c)
+			a.wsCtrl().TouchHapticSuccess(c)
 			a.finishAgentCitationComment(c, pv, citationCommentSave, true, onSend)
 		})
 	})

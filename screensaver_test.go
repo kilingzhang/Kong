@@ -850,8 +850,8 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 	if a.shell().Screensaver.Open {
 		t.Fatal("clicking approval card did not close screensaver")
 	}
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	if blk == nil || blk.SessionID != "sess-need-approval" {
 		t.Fatalf("clicking approval card did not switch to sess-need-approval: blk=%+v", blk)
 	}

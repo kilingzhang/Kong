@@ -266,7 +266,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
-	if a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID).pickerUI.modelPickerOpen {
+	if a.agent.ensurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID).pickerUI.modelPickerOpen {
 		t.Fatal("expected Escape to close Model·Effort popover")
 	}
 	draftME, ok = tt.AccessByRole(ui.RoleButton, "Default Model · Low")
@@ -284,7 +284,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	tt.ClickAt(highX, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	if !a.agent.ensurePaneView(blkID).pickerUI.modelPickerOpen {
 		t.Fatal("expected interacting with Effort slider to keep Model·Effort popover open")
 	}
@@ -420,7 +420,7 @@ func TestThemeSurfacesSettleReopenWorkingTimerAndDrawer(t *testing.T) {
 			}
 		}
 	}
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if blk == nil || blk.SessionID != "" {
 		t.Fatalf("expected settling the open session to release its pane, got %+v", blk)
 	}
@@ -441,7 +441,7 @@ func TestThemeSurfacesSettleReopenWorkingTimerAndDrawer(t *testing.T) {
 	}
 	click(t, tt, "Completed Refactor")
 	tt.Frame()
-	if active := a.activeSidebarSessionID(a.ensureLayout()); active != sSettle.ID {
+	if active := a.activeSidebarSessionID(a.wsCtrl().EnsureLayout()); active != sSettle.ID {
 		t.Fatalf("clicking the settled row opened %q, want %q", active, sSettle.ID)
 	}
 	click(t, tt, a.msg().AgentReopenSession())
@@ -615,7 +615,7 @@ func TestThemeSurfacesQuickPaletteNavigationAndShortcuts(t *testing.T) {
 	if a.agent.paletteNav.PaletteOpen {
 		t.Fatal("expected Enter on palette item to close palette")
 	}
-	if blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]; blk == nil || blk.SessionID != s2.ID {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]; blk == nil || blk.SessionID != s2.ID {
 		t.Fatalf("expected ⌘K selection to switch pane to s2 (%q), got %+v", s2.ID, blk)
 	}
 
@@ -930,7 +930,7 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	tt.Frame()
 	click(t, tt, a.msg().AgentSandboxFullAccess())
 	click(t, tt, a.msg().AgentSandboxReadOnly())
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	if !a.prefs.Interface.FastMode || pv.pickerUI.sandboxOverride != agentproto.RuntimeModeReadOnly {
 		t.Fatalf("expected FastMode=true and sandboxOverride=read-only, got fast=%v sandbox=%q", a.prefs.Interface.FastMode, pv.pickerUI.sandboxOverride)

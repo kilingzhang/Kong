@@ -41,7 +41,7 @@ type composerModelRowItem struct {
 // in-session engine switching via ProviderSwitchService + context handoff (matching T3 Code).
 // Hidden child sessions, Creation Mode sessions, and provider-native subagents stay pinned.
 func (a *app) canSwitchPaneEngine(blk *UIBlock) bool {
-	if isDraftSideChatBlock(blk) {
+	if kit.IsDraftSideChatBlock(blk) {
 		return false
 	}
 	if blk == nil || blk.SessionID == "" {
@@ -55,7 +55,7 @@ func (a *app) canSwitchPaneEngine(blk *UIBlock) bool {
 }
 
 func (a *app) effectivePaneEngine(blk *UIBlock, pv *agentPaneView) string {
-	if isDraftSideChatBlock(blk) {
+	if kit.IsDraftSideChatBlock(blk) {
 		if parent, ok := a.agentFindSession(blk.OwnerSessionID); ok {
 			return parent.EffectiveEngine()
 		}

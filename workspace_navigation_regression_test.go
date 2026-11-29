@@ -14,10 +14,10 @@ import (
 func setupWorkspaceSplitChats(t *testing.T, env *sidebarTestEnv) (*WorkspaceWindow, *UIBlock, *UIBlock) {
 	t.Helper()
 	a := env.a
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	left := wl.Blocks[win.FocusedBlockID]
-	rightID := wl.splitBlockSideWithPercent(left.ID, "right", blockKindAgentChat, 50)
+	rightID := wl.SplitBlockSideWithPercent(left.ID, "right", blockKindAgentChat, 50)
 	a.bindActivePaneToSession(env.s2.ID)
 	right := wl.Blocks[rightID]
 	if left.SessionID != env.s1.ID || right == nil || right.SessionID != env.s2.ID {
@@ -75,8 +75,8 @@ func TestWorkspaceTerminalFocusSwitchesItsOwner(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a := env.a
 	win, left, right := setupWorkspaceSplitChats(t, env)
-	wl := a.ensureLayout()
-	termID := wl.splitBlockSideWithPercent(right.ID, "down", blockKindTerminal, 50)
+	wl := a.wsCtrl().EnsureLayout()
+	termID := wl.SplitBlockSideWithPercent(right.ID, "down", blockKindTerminal, 50)
 	terminal := wl.Blocks[termID]
 	a.bindTerminalBlockOwnerFromAnchor(terminal, right)
 	if terminal.AgentSessionID != env.s2.ID || win.FocusedBlockID != termID {
@@ -87,7 +87,7 @@ func TestWorkspaceTerminalFocusSwitchesItsOwner(t *testing.T) {
 		t.Fatalf("selecting C while focused in B's terminal: left replaced by C=%t, right still B=%t",
 			left.SessionID == env.s3.ID, right.SessionID == env.s2.ID)
 	}
-	parked := a.paneMaps.sessionLayouts[sessionPaneOwnerKey(env.s2.ID, "", "")]
+	parked := a.wsCtrl().SessionLayouts[kit.SessionPaneOwnerKey(env.s2.ID, "", "")]
 	if wl.Blocks[termID] != nil || parked == nil || parked.Blocks[termID] != terminal {
 		t.Fatal("the terminal did not remain with its owning session")
 	}
@@ -121,13 +121,13 @@ func TestWorkspaceHistoryRestoresOriginalSplit(t *testing.T) {
 func TestWorkspaceHistoryRestoresSideChatUnderParent(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	main := wl.Blocks[win.FocusedBlockID]
 	side, sideID := openWorkspaceTestSideChat(t, env, main)
-	wl.addWindow(blockKindAgentChat)
+	wl.AddWindow(blockKindAgentChat)
 	a.bindActivePaneToSession(env.s3.ID)
-	if !(&shortcutsHost{a: a}).CycleWorkspaceTab(-1) || wl.activeWindow() != win || a.agent.paletteNav.navHistory[a.agent.paletteNav.navIndex].SessionID != side.ID {
+	if !(&shortcutsHost{a: a}).CycleWorkspaceTab(-1) || wl.ActiveWindow() != win || a.agent.paletteNav.navHistory[a.agent.paletteNav.navIndex].SessionID != side.ID {
 		t.Fatal("setup failed to record side chat in workspace history")
 	}
 	tt.SetSize(1440, 860)
@@ -138,8 +138,8 @@ func TestWorkspaceHistoryRestoresSideChatUnderParent(t *testing.T) {
 	}
 	tt.Key(ui.Super, ui.KeyBracketLeft)
 	tt.Frame()
-	rpBlk := a.findOwnedRightPanelBlock(win, main)
-	if main.SessionID != env.s1.ID || rpBlk == nil || wl.Blocks[sideID] == nil || win.FocusedBlockID != rpBlk.ID || a.activeRightPanelSideChatBlock(rpBlk) != wl.Blocks[sideID] {
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, main)
+	if main.SessionID != env.s1.ID || rpBlk == nil || wl.Blocks[sideID] == nil || win.FocusedBlockID != rpBlk.ID || a.wsCtrl().ActiveRightPanelSideChatBlock(rpBlk) != wl.Blocks[sideID] {
 		t.Fatalf("Back to side chat: side chat replaced main=%t, original side pane still parked=%t",
 			main.SessionID == side.ID, wl.Blocks[sideID] == nil)
 	}
@@ -148,13 +148,13 @@ func TestWorkspaceHistoryRestoresSideChatUnderParent(t *testing.T) {
 func TestWorkspaceSelectingMinimizedSessionRestoresExistingFloat(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	main := wl.Blocks[win.FocusedBlockID]
-	floatID := wl.addFloatingLayer(blockKindAgentChat)
+	floatID := wl.AddFloatingLayer(blockKindAgentChat)
 	a.bindActivePaneToSession(env.s2.ID)
 	floatLayer := win.Layers[len(win.Layers)-1]
-	if wl.Blocks[floatID].SessionID != env.s2.ID || !wl.minimizeFocusedFloating() {
+	if wl.Blocks[floatID].SessionID != env.s2.ID || !wl.MinimizeFocusedFloating() {
 		t.Fatal("setup failed to minimize B's floating pane")
 	}
 	tt.Frame()
@@ -169,11 +169,11 @@ func TestWorkspaceSelectingMinimizedSessionRestoresExistingFloat(t *testing.T) {
 func TestWorkspaceClosingOnlyTiledPaneKeepsItsFloatingPane(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a := env.a
-	wl := a.ensureLayout()
-	win := wl.addWindow(blockKindAgentChat)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.AddWindow(blockKindAgentChat)
 	tiledID := win.FocusedBlockID
 	a.bindActivePaneToSession(env.s2.ID)
-	floatID := wl.addFloatingLayer(blockKindAgentChat)
+	floatID := wl.AddFloatingLayer(blockKindAgentChat)
 	a.bindActivePaneToSession(env.s3.ID)
 	if wl.Blocks[floatID].SessionID != env.s3.ID {
 		t.Fatal("setup failed to open C in the floating pane")
@@ -182,16 +182,16 @@ func TestWorkspaceClosingOnlyTiledPaneKeepsItsFloatingPane(t *testing.T) {
 	if !a.closeFocusedPane() {
 		t.Fatal("close shortcut did not close the tiled pane")
 	}
-	if got := wl.windowContainingBlock(floatID); got == nil {
-		t.Fatalf("closing tiled pane discarded floating pane; workspace itself removed=%t", wl.activeWindow() != win)
+	if got := wl.WindowContainingBlock(floatID); got == nil {
+		t.Fatalf("closing tiled pane discarded floating pane; workspace itself removed=%t", wl.ActiveWindow() != win)
 	}
 }
 
 func TestWorkspaceClosingParentDoesNotStrandSideChat(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	main := wl.Blocks[win.FocusedBlockID]
 	side, sideID := openWorkspaceTestSideChat(t, env, main)
 	const draft = "Unsent side question"
@@ -217,12 +217,12 @@ func TestWorkspaceClosingParentDoesNotStrandSideChat(t *testing.T) {
 func TestWorkspaceClosingExistingOrphanSideChatReturnsToDraft(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	main := wl.Blocks[win.FocusedBlockID]
 	side, sideID := openWorkspaceTestSideChat(t, env, main)
 	layer := win.Layers[0]
-	layer.Layout, _ = removeTreeLeaf(layer.Layout, main.ID)
+	layer.Layout, _ = kit.RemoveTreeLeaf(layer.Layout, main.ID)
 	delete(wl.Blocks, main.ID)
 	tt.Frame()
 	if !a.closeFocusedPane() {
@@ -243,10 +243,10 @@ func TestWorkspaceClosingExistingOrphanSideChatReturnsToDraft(t *testing.T) {
 func TestWorkspaceClosingOtherPanesKeepsFocusedSideChatAndParent(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a := env.a
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	win, parent, peer := setupWorkspaceSplitChats(t, env)
 	_, sideID := openWorkspaceTestSideChat(t, env, parent)
-	rpBlk := a.findOwnedRightPanelBlock(win, parent)
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, parent)
 	if !a.executeShortcut("pane.close_others") {
 		t.Fatal("close other panes did not close the independent split")
 	}
@@ -259,7 +259,7 @@ func TestWorkspaceHistoryKeepsFileHost(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a := env.a
 	win, left, right := setupWorkspaceSplitChats(t, env)
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	const host = "workspace-audit-remote"
 	right.SessionID = qualifyServerEntityID(host, "remote-session")
 	right.ServerID = host

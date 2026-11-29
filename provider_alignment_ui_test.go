@@ -202,7 +202,7 @@ func TestProviderAlignmentOptionalQuestionDeselectAndSkip(t *testing.T) {
 	tt.Advance(240 * time.Millisecond)
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	if !tt.HasText(a.msg().AgentReqOptionalBadge()) {
 		t.Fatalf("expected Optional badge for optional question, texts=%v", tt.Texts())
@@ -387,7 +387,7 @@ func TestProviderAlignmentClaudeUltrathinkAccentAndEffortLock(t *testing.T) {
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	pv.pickerUI.engineOverride = agentproto.EngineClaude
 	pv.pickerUI.modelOverride = "claude-opus-4-6"

@@ -358,7 +358,7 @@ func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 		Revision: 5,
 		Projects: []agentproto.Project{existingProj},
 	})
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	a.agentAddProject("DeepFace", `F:\DeepFace`, blkID)
 

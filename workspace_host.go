@@ -1,0 +1,583 @@
+package main
+
+import (
+	"context"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
+	creationui "kong/internal/ui/creation"
+	"kong/internal/ui/explorer"
+	"kong/internal/ui/kit"
+	sidebarui "kong/internal/ui/chat/sidebar"
+	shortcutsui "kong/internal/ui/shortcuts"
+	"kong/internal/ui/workspace"
+	"kong/locales"
+)
+
+type (
+	UIBlock             = kit.UIBlock
+	SplitNode           = kit.SplitNode
+	WindowLayer         = kit.WindowLayer
+	WorkspaceWindow     = kit.WorkspaceWindow
+	workspaceLayout   = kit.WorkspaceLayout
+	sessionPaneLayout = kit.SessionPaneLayout
+	rightPanelSurface = workspace.RightPanelSurface
+)
+
+const (
+	blockKindAgentChat     = kit.BlockKindAgentChat
+	blockKindTerminal      = kit.BlockKindTerminal
+	blockKindExplorer      = kit.BlockKindExplorer
+	blockKindFilePreview   = kit.BlockKindFilePreview
+	blockKindGitChanges    = kit.BlockKindGitChanges
+	blockKindRightPanel    = kit.BlockKindRightPanel
+	blockKindSwarmBoard    = kit.BlockKindSwarmBoard
+	blockKindOrchestrator  = kit.BlockKindOrchestrator
+	blockKindWireInspector = kit.BlockKindWireInspector
+
+	layerKindTiled    = kit.LayerKindTiled
+	layerKindFloating = kit.LayerKindFloating
+
+	chatSlotPlaceholder = kit.ChatSlotPlaceholder
+
+	rpKindBrowser       = workspace.RPKindBrowser
+	rpKindTerminal      = workspace.RPKindTerminal
+	rpKindFiles         = workspace.RPKindFiles
+	rpKindDiff          = workspace.RPKindDiff
+	rpKindPR            = workspace.RPKindPR
+	rpKindPRs           = workspace.RPKindPRs
+	rpKindDevice        = workspace.RPKindDevice
+	rpKindRemoteDesktop = workspace.RPKindRemoteDesktop
+	rpKindSideChat      = workspace.RPKindSideChat
+	rpKindWire          = workspace.RPKindWire
+
+	compactDrawerDragIdle  = workspace.CompactDrawerDragIdle
+	compactDrawerDragOpen  = workspace.CompactDrawerDragOpen
+	compactDrawerDragClose = workspace.CompactDrawerDragClose
+)
+
+func (a *app) wsCtrl() *workspace.Controller {
+	if a.ws == nil {
+		a.ws = workspace.New(&workspaceHost{a: a})
+	}
+	return a.ws
+}
+
+type workspaceHost struct {
+	a *app
+}
+
+func (h *workspaceHost) Layout() *kit.WorkspaceLayout {
+	if wl := h.a.layout; wl != nil {
+		if wl.OnCloseBlock == nil {
+			wl.OnCloseBlock = h.a.wsCtrl().ParkSideChatPanesForClosingBlock
+		}
+		if wl.OnDeleteBlock == nil {
+			wl.OnDeleteBlock = h.a.deletePaneBlock
+		}
+		return wl
+	}
+	return nil
+}
+
+func (h *workspaceHost) SetLayout(wl *kit.WorkspaceLayout) {
+	h.a.layout = wl
+	if wl != nil {
+		wl.OnCloseBlock = h.a.wsCtrl().ParkSideChatPanesForClosingBlock
+		wl.OnDeleteBlock = h.a.deletePaneBlock
+	}
+}
+
+func (h *workspaceHost) Viewport() kit.ViewportProfile           { return h.a.viewport }
+func (h *workspaceHost) SetViewport(vp kit.ViewportProfile)        { h.a.viewport = vp }
+func (h *workspaceHost) InterfacePrefs() prefs.InterfacePreferences { return h.a.prefs.Interface }
+func (h *workspaceHost) ShortcutsPrefs() prefs.ShortcutPreferences  { return h.a.prefs.Shortcuts }
+func (h *workspaceHost) Material() int                             { return h.a.material }
+func (h *workspaceHost) Density() int                              { return h.a.density }
+func (h *workspaceHost) Motion() int                               { return h.a.motion }
+func (h *workspaceHost) Collapsed() bool                           { return h.a.collapsed }
+func (h *workspaceHost) SetCollapsed(collapsed bool)               { h.a.collapsed = collapsed }
+func (h *workspaceHost) SidebarWidth() float32                     { return h.a.sidebarWidth }
+func (h *workspaceHost) SetSidebarWidth(width float32)             { h.a.sidebarWidth = width }
+func (h *workspaceHost) PreferencesChanged()                       { h.a.preferencesChanged() }
+func (h *workspaceHost) ResolvedUIZoom() float32                   { return h.a.resolvedUIZoom() }
+func (h *workspaceHost) MonoFontFamily() string                    { return h.a.monoFontFamily() }
+
+func (h *workspaceHost) MainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected ui.Color) {
+	return kit.MainSurfaces(h.a.material, h.a.wsCtrl().IsDesktopPlatform(), h.a.prefs.Interface.GlassPanes, h.a.prefs.Interface.Tint, t, p)
+}
+
+func (h *workspaceHost) AgentChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
+	return kit.AgentChatTones(h.a.material, t, p)
+}
+
+func (h *workspaceHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
+	return kit.AgentSurfaces(h.a.material, t, p)
+}
+
+func (h *workspaceHost) SidebarEdgeColor(dark bool, p kit.Palette) (ui.Color, float32) {
+	return kit.SidebarEdgeColor(h.a.material, h.a.prefs.Interface.Tint, dark, p)
+}
+
+func (h *workspaceHost) SplitDividerColor(dark bool, p kit.Palette) ui.Color {
+	return kit.SplitDividerColor(h.a.material, h.a.prefs.Interface.GlassPanes, h.a.prefs.Interface.Tint, dark, p)
+}
+
+func (h *workspaceHost) Window() *mygo.Window              { return h.a.win }
+func (h *workspaceHost) SetWindow(w *mygo.Window)          { h.a.win = w }
+func (h *workspaceHost) RuntimeReady() bool                { return h.a.winLifecycle.runtimeReady }
+func (h *workspaceHost) FullScreen() bool                  { return h.a.winLifecycle.fullScreen }
+func (h *workspaceHost) SetFullScreen(fs bool)             { h.a.winLifecycle.fullScreen = fs }
+func (h *workspaceHost) SetWindowMinimized(min bool)       { h.a.winLifecycle.windowMinimized = min }
+func (h *workspaceHost) SetWindowUnfocused(unfocused bool) { h.a.winLifecycle.windowUnfocused = unfocused }
+func (h *workspaceHost) SetBackgrounded(bg bool)           { h.a.backgrounded = bg }
+func (h *workspaceHost) AppliedVibrancy() mygo.Vibrancy    { return h.a.winLifecycle.appliedVibrancy }
+func (h *workspaceHost) SetAppliedVibrancy(v mygo.Vibrancy) {
+	h.a.winLifecycle.appliedVibrancy = v
+}
+
+func (h *workspaceHost) ConfigureWindowChrome(w *mygo.Window, onExitFullScreen func()) error {
+	if chrome := h.a.ensureWindowChrome(); chrome != nil {
+		if err := chrome.Configure(w, onExitFullScreen); err != nil {
+			log.Printf("Configure native window chrome: %v", err)
+			return err
+		}
+	}
+	return nil
+}
+
+func (h *workspaceHost) MainView(c *ui.Context)                   { h.a.view(c) }
+func (h *workspaceHost) CurrentLocale() string                    { return h.a.currentLocale() }
+func (h *workspaceHost) Tx(c *ui.Context) locales.Messages        { return h.a.tx(c) }
+func (h *workspaceHost) Msg() locales.Messages                    { return h.a.msg() }
+func (h *workspaceHost) InvalidateAllWindows()                    { h.a.invalidateAllWindows() }
+func (h *workspaceHost) RefreshMain()                             { h.a.refreshMain() }
+func (h *workspaceHost) UpdateDockVisibility()                    { h.a.shell().UpdateDockVisibility() }
+func (h *workspaceHost) SyncMetalHUD(w *mygo.Window) {
+	if h.a.shell().MetalHUDWanted() {
+		h.a.shell().SyncMetalHUDMainWindow(w)
+	}
+}
+
+func (h *workspaceHost) OnSettingsLeftFullScreen(entered bool) {
+	if entered {
+		h.a.settings.Window.OnFullScreenSpace = false
+		return
+	}
+	if h.a.settings.Window.OnFullScreenSpace {
+		h.a.settings.Window.OnFullScreenSpace = false
+		h.a.syncSettingsFullScreenSpace()
+		if h.a.winLifecycle.settingsWin != nil && !h.a.winLifecycle.settingsWin.IsDestroyed() {
+			h.a.winLifecycle.settingsWin.ShowInactive()
+		}
+	}
+}
+
+func (h *workspaceHost) StopAllAudioAndRecording() { h.a.voice().StopAllAudioAndRecording() }
+func (h *workspaceHost) CloseMobileAndInlinePreviews() {
+	h.a.subsystems.extUI.CloseMobilePreview()
+	h.a.subsystems.extUI.CloseAllInlineArtideck()
+}
+func (h *workspaceHost) SyncActionFullScreenSpaces() {
+	h.a.subsystems.extUI.SyncActionFullScreenSpaces()
+}
+
+func (h *workspaceHost) OverlaysBlockingShortcuts() (paletteOpen, anyBlocking bool) {
+	paletteOpen = h.a.agent.paletteNav.PaletteOpen
+	anyBlocking = h.a.agent.paletteNav.PaletteOpen ||
+		h.a.shell().Screensaver.Open ||
+		h.a.shell().Onboarding.Open ||
+		h.a.usage.Open ||
+		h.a.settings.Window.InWindowOpen ||
+		h.a.agent.sidebarSearch.ProjectFilterOpen
+	return paletteOpen, anyBlocking
+}
+
+func (h *workspaceHost) OverlaysBlockingNavigation() bool {
+	return h.a.shell().Onboarding.Open ||
+		h.a.shell().Screensaver.Open ||
+		h.a.usage.Open ||
+		h.a.settings.Window.InWindowOpen ||
+		h.a.agent.paletteNav.PaletteOpen ||
+		h.a.agent.sidebarSearch.ProjectFilterOpen ||
+		h.a.media().HasOpenModal()
+}
+
+func (h *workspaceHost) SidebarToggleShortcut() (ui.Modifiers, ui.Key, bool) {
+	keys := shortcutsui.Key(h.a.prefs.Shortcuts, "client.sidebar.toggle")
+	mods, key, ok := shortcutsui.Parse(keys)
+	if !ok || shortcutsui.ExecutableWinner(h.a.prefs.Shortcuts, keys) != "client.sidebar.toggle" {
+		return 0, 0, false
+	}
+	return mods, key, true
+}
+
+func (h *workspaceHost) GestureTrackpadState() (x float32, t time.Time, ignored bool) {
+	w := &h.a.winLifecycle
+	return w.gestureX, w.gestureTime, w.gestureIgnored
+}
+
+func (h *workspaceHost) SetGestureTrackpadState(x float32, t time.Time, ignored bool) {
+	w := &h.a.winLifecycle
+	w.gestureX, w.gestureTime, w.gestureIgnored = x, t, ignored
+}
+
+func (h *workspaceHost) SidebarListScrollY() float32 {
+	return h.a.agent.sidebarShelves.SidebarListScroll.Y
+}
+
+func (h *workspaceHost) ScrollSidebarListToTop(disableMotion bool) {
+	var anim ui.Animation
+	if !disableMotion {
+		anim = h.a.agentScrollGlideAnim()
+	}
+	h.a.agent.sidebarShelves.SidebarListScroll.ScrollTo(0, 0, anim)
+}
+
+func (h *workspaceHost) RecordWorkspaceNav() { h.a.recordWorkspaceNav() }
+func (h *workspaceHost) CanNavigateHistory(dir int) bool {
+	return h.a.canNavigateHistory(dir)
+}
+func (h *workspaceHost) HandleContentHistoryGesture(c *ui.Context, ev ui.InputEvent) bool {
+	return h.a.handleContentHistoryGestureWithContext(c, ev)
+}
+func (h *workspaceHost) HistorySwipeOverlay(c *ui.Context, p kit.Palette) {
+	h.a.historySwipeOverlay(c, p)
+}
+func (h *workspaceHost) TrackLayoutGuide(label string, handle *ui.Handle) {
+	h.a.shell().TrackLayoutGuide(label, handle)
+}
+func (h *workspaceHost) SidebarGuideHandle() *ui.Handle {
+	return &h.a.shell().LayoutGuides.Sidebar
+}
+func (h *workspaceHost) SelectedProjectID() string      { return h.a.agent.sidebarSearch.SelectedProjectID }
+func (h *workspaceHost) SetProjectFilterOpen(open bool) { h.a.agent.sidebarSearch.ProjectFilterOpen = open }
+func (h *workspaceHost) AnySessionRunning() bool        { return h.a.sidebarUI().AnySessionRunning() }
+
+func (h *workspaceHost) RenderSidebarBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topPad float32) {
+	h.a.sidebarUI().RenderBody(c, t, p, m, topPad)
+}
+
+func (h *workspaceHost) OpenQuickPalette(preferCommands bool) {
+	h.a.sidebarUI().OpenQuickPalette(preferCommands)
+}
+
+func (h *workspaceHost) ProjectPickerVal(blockID string) (val string, clearVal func()) {
+	pv := h.a.agent.panes[blockID]
+	if pv == nil || pv.projectPickerVal == "" {
+		return "", nil
+	}
+	val = pv.projectPickerVal
+	clearVal = func() {
+		pv.projectPickerVal = ""
+	}
+	return val, clearVal
+}
+
+func (h *workspaceHost) RenderProjectPickerPopover(c *ui.Context, anchor ui.Element, opts workspace.ProjectPickerPopoverOpts) {
+	pv := h.a.agent.ensurePaneView(opts.BlockID)
+	h.a.sidebarUI().RenderProjectPickerPopover(c, opts.Theme, opts.Pal, opts.Tones, opts.Tx, anchor, sidebarui.ProjectPickerProps{
+		KeyID:         "hdr-proj-sheet-" + opts.BlockID,
+		SheetTitle:    opts.Tx.PaletteSectionProjects(),
+		Selected:      &pv.projectPickerVal,
+		Open:          opts.Open,
+		CurrentProjID: opts.CurrentProjID,
+		AttachFrom:    ui.AnchorBottomStart,
+		AttachTo:      ui.AnchorTopStart,
+	})
+}
+
+func (h *workspaceHost) OpenSettings()                 { h.a.openSettings() }
+func (h *workspaceHost) OpenSettingsCategory(cat string) { h.a.settingsCtrl().OpenSettingsCategory(cat) }
+func (h *workspaceHost) ShortcutDisplayFor(id string) string {
+	return h.a.shortcutDisplayFor(id)
+}
+func (h *workspaceHost) TriggerShortcutNewSession() { h.a.triggerShortcutNewSession() }
+func (h *workspaceHost) ShowActionBlockedToast(title, reason string) {
+	h.a.shell().ActionBlockedToast(title, reason)
+}
+func (h *workspaceHost) CanOpenInLocalHostShell(serverID string) bool {
+	return h.a.gwMgr().CanOpenInLocalHostShell(serverID)
+}
+func (h *workspaceHost) HasControlBackendFor(serverID string) bool {
+	return h.a.gwMgr().HasControlBackendFor(serverID)
+}
+func (h *workspaceHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
+}
+
+func (h *workspaceHost) FindProject(id string) (agentproto.Project, bool) {
+	return h.a.agentFindProject(id)
+}
+func (h *workspaceHost) FindSession(id string) (agentproto.Session, bool) {
+	return h.a.agentFindSession(id)
+}
+func (h *workspaceHost) DefaultProject() (agentproto.Project, bool) { return h.a.agentDefaultProject() }
+func (h *workspaceHost) PaneProject(blk *kit.UIBlock) (agentproto.Project, bool) {
+	return h.a.agentPaneProject(blk)
+}
+func (h *workspaceHost) PaneTargetProjectID(blockID string) string {
+	if pv := h.a.agent.panes[blockID]; pv != nil {
+		return pv.targetProjectID
+	}
+	return ""
+}
+func (h *workspaceHost) BlockWorkspaceServerID(blk *kit.UIBlock) string {
+	return h.a.blockWorkspaceServerID(blk)
+}
+func (h *workspaceHost) HasChatPane(blockID string) bool { return h.a.agent.panes[blockID] != nil }
+
+func (h *workspaceHost) ChatPaneDraftState(blockID string) (draft string, attachments []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput, model, effort, sandbox string, creating bool) {
+	pv := h.a.agent.panes[blockID]
+	if pv == nil {
+		return "", nil, nil, nil, nil, "", "", "", false
+	}
+	return pv.draft, pv.attachments, pv.media,
+		pv.selectedSkills, pv.mentions,
+		pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride,
+		pv.creating.creatingSession
+}
+
+func (h *workspaceHost) RestoreChatPaneDraftState(blockID string, snap workspace.ClosedSideChatDraftSnapshot) {
+	pv := h.a.agent.ensurePaneView(blockID)
+	pv.draft = snap.Draft
+	pv.attachments = append([]string(nil), snap.Attachments...)
+	pv.media = append([]agentproto.MediaInput(nil), snap.Media...)
+	pv.selectedSkills = append([]agentproto.SkillInput(nil), snap.SelectedSkills...)
+	pv.mentions = append([]agentproto.MentionInput(nil), snap.Mentions...)
+	pv.pickerUI.modelOverride = snap.ModelOverride
+	pv.pickerUI.effortOverride = snap.EffortOverride
+	pv.pickerUI.sandboxOverride = snap.SandboxOverride
+}
+
+func (h *workspaceHost) ChatPaneUIState(blockID string) (composerFocused, wsPopoverOpen, tdBlocking, rpOverlayBlocking bool, creationPopoverOpen *bool) {
+	pv := h.a.agent.panes[blockID]
+	if pv == nil {
+		return false, false, false, false, nil
+	}
+	composerFocused = pv.compFocus.composerFocused
+	wsPopoverOpen = pv.wsGitA.WorkspacePopoverOpen
+	tdBlocking = pv.compFocus.composerFocused || pv.tdLayout.CommitDialogOpen || pv.tdMenusB.ScriptModalOpen || pv.anyTDMenuOpen()
+	rpOverlayBlocking = pv.pickerUI.modelPickerOpen || pv.wsGitA.WorkspacePopoverOpen ||
+		pv.tdLayout.CommitDialogOpen || pv.tdMenusB.ScriptModalOpen ||
+		pv.anyTDMenuOpen() || pv.triggerUI.composerTriggerKind != ""
+	creationPopoverOpen = &pv.reqDeck.creationPopoverOpen
+	return
+}
+
+func (h *workspaceHost) SessionTurnDiffNonEmpty(sessionID string) bool {
+	if sv := h.a.agent.sessions[sessionID]; sv != nil {
+		return strings.TrimSpace(sv.TurnDiff) != ""
+	}
+	return false
+}
+
+func (h *workspaceHost) ResolvePaneTurnOptions(blk *kit.UIBlock) (model, effort, sandbox string) {
+	var pv *agentPaneView
+	if blk != nil {
+		pv = h.a.agent.panes[blk.ID]
+	}
+	model, effort, sandbox, _ = h.a.agentResolvePaneTurnOptions(blk, pv)
+	return model, effort, sandbox
+}
+
+func (h *workspaceHost) FocusChatComposer(blockID string) {
+	h.a.agent.ensurePaneView(blockID).compFocus.composerHandle.Focus()
+}
+func (h *workspaceHost) BlurChatInputs(c *ui.Context) {
+	for _, pv := range h.a.agent.panes {
+		if pv != nil {
+			pv.compFocus.composerFocusBind = false
+			pv.compFocus.composerFocused = false
+			pv.compFocus.composerHandle.CancelFocus(c)
+		}
+	}
+}
+func (h *workspaceHost) ParkAndSavePaneDraft(blk *kit.UIBlock) {
+	if blk == nil {
+		return
+	}
+	pv := h.a.agent.panes[blk.ID]
+	if pv == nil {
+		return
+	}
+	if blk.SessionID != "" {
+		applyAgentPaneDraftToSession(h.a.agent.ensureSessionView(blk.SessionID), pv)
+	}
+	h.a.savePersistedPaneDraft(blk, pv, "")
+}
+func (h *workspaceHost) SwitchBlockSession(blk *kit.UIBlock, sessionID string) {
+	h.a.switchBlockSession(blk, sessionID)
+}
+func (h *workspaceHost) ChatBlockForSessionInWindow(win *kit.WorkspaceWindow, sessionID string) *kit.UIBlock {
+	return h.a.chatBlockForSessionInWindow(win, sessionID)
+}
+func (h *workspaceHost) PrimaryChatBlockInWindow(win *kit.WorkspaceWindow) *kit.UIBlock {
+	return h.a.primaryChatBlockInWindow(win)
+}
+func (h *workspaceHost) MarkVisibleActiveSessionRead()            { h.a.markVisibleActiveSessionRead() }
+func (h *workspaceHost) SyncAgentAttachments()                    { h.a.syncAgentAttachments() }
+func (h *workspaceHost) DeletePaneBlock(blockID string)           { h.a.deletePaneBlock(blockID) }
+func (h *workspaceHost) OpenProjectPicker(blockID string)         { h.a.agentOpenProjectPicker(blockID) }
+func (h *workspaceHost) OpenRemoteProjectPicker(sid, id string)   { h.a.openRemoteProjectPicker(sid, id) }
+func (h *workspaceHost) SelectProjectForPane(blockID, pid string) { h.a.agentSelectProjectForPane(blockID, pid) }
+func (h *workspaceHost) ForceRefreshSession(sessionID string)     { h.a.agentForceRefreshSession(sessionID) }
+func (h *workspaceHost) OpenTurnDiffPreview(blockID, sessionID string, tx locales.Messages) {
+	h.a.agentOpenTurnDiffPreview(blockID, sessionID, tx)
+}
+func (h *workspaceHost) SessionHasSwarmBoard(sessionID string) bool {
+	if sv := h.a.agent.sessions[sessionID]; sv != nil {
+		return sv.swarmBoard != nil && len(sv.swarmBoard.Members) > 0
+	}
+	return false
+}
+func (h *workspaceHost) EnsureSwarmBoardSplitOpen(blockID, sessionID string) {
+	h.a.ensureSwarmBoardSplitOpen(blockID, sessionID)
+}
+func (h *workspaceHost) CloseSwarmBoardBlock(blk *kit.UIBlock)       { h.a.closeSwarmBoardBlock(blk) }
+func (h *workspaceHost) CloseOrchestratorPaneBlock(blk *kit.UIBlock) { h.a.closeOrchestratorPaneBlock(blk) }
+
+func (h *workspaceHost) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32) {
+	h.a.renderAgentChatBlock(c, t, p, m, blk, fadeContent, paneW)
+}
+func (h *workspaceHost) RenderSwarmBoardBlock(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, fadeContent bool) {
+	h.a.orchestrator().RenderSwarmBoardBlock(c, h.a.swarmBoardArgs(c, t, p, blk, fadeContent))
+}
+func (h *workspaceHost) RenderOrchestratorPaneBlock(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock) {
+	h.a.orchestrator().RenderPaneBlock(c, h.a.orchestratorPaneArgs(c, t, p, blk))
+}
+
+func (h *workspaceHost) CreationVirtualProjectID() string { return creationui.VirtualProjectID }
+func (h *workspaceHost) CreationHeaderState(creationW float32, showActions, isSingleInLayer bool) (any, bool) {
+	hl := creationui.ComputeHeaderLayout(creationW, showActions, isSingleInLayer, h.a.creation.EffectiveStatus().PendingReady)
+	return hl, hl.ShowStatusPill
+}
+func (h *workspaceHost) RenderCreationHeaderStatusPill(c *ui.Context, opts workspace.CreationHeaderStatusPillOpts) {
+	hl, ok := opts.Layout.(creationui.HeaderLayout)
+	if !ok {
+		return
+	}
+	h.a.creation.RenderHeaderStatusPill(c, creationui.HeaderStatusPillArgs{
+		Theme:       opts.Theme,
+		Palette:     opts.Pal,
+		Metrics:     opts.Met,
+		Tx:          opts.Tx,
+		BlockID:     opts.BlockID,
+		PopoverOpen: opts.PopoverOpen,
+		Layout:      hl,
+	})
+}
+func (h *workspaceHost) RenderCreationHeaderActions(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, tx locales.Messages, blockID string, layout any) {
+	hl, ok := layout.(creationui.HeaderLayout)
+	if !ok {
+		return
+	}
+	h.a.creation.RenderHeaderActions(c, t, p, m, tx, blockID, hl)
+}
+func (h *workspaceHost) OpenCreationSession()  { h.a.creation.OpenSession(false) }
+func (h *workspaceHost) OpenCreationWorkshop() { h.a.creation.OpenWorkshop() }
+
+func (h *workspaceHost) RenderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool, paneW float32) {
+	h.a.explorer().RenderFilePreviewBlock(c, explorer.RenderPreviewOpts{
+		Theme: t, Palette: p, Metrics: m, BlockID: blockID, FadeContent: fadeContent, PaneW: paneW,
+	})
+}
+func (h *workspaceHost) RenderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool) {
+	h.a.explorer().RenderExplorerBlock(c, explorer.RenderExplorerOpts{
+		Theme: t, Palette: p, Metrics: m, BlockID: blockID, FadeContent: fadeContent,
+	})
+}
+func (h *workspaceHost) InitExplorerSplit(newID, srcID string) {
+	h.a.explorer().InitExplorerSplit(newID, srcID)
+}
+func (h *workspaceHost) InitFilePreviewFloat(newID, srcID string) {
+	h.a.explorer().InitFilePreviewFloat(newID, srcID)
+}
+func (h *workspaceHost) ExplorerRoot(blockID string) string      { return h.a.explorer().ExplorerRoot(blockID) }
+func (h *workspaceHost) ExplorerRootLabel(blockID string) string { return h.a.explorer().ExplorerRootLabel(blockID) }
+func (h *workspaceHost) ExplorerServerID(blockID string) string  { return h.a.explorer().ExplorerServerID(blockID) }
+func (h *workspaceHost) ExplorerHeaderChromeVisible(blockID string) bool {
+	return h.a.explorer().ExplorerHeaderChromeVisible(blockID)
+}
+func (h *workspaceHost) PreviewLineRange(blockID string) (int, int) {
+	if snap, ok := h.a.explorer().PreviewSnapshot(blockID); ok {
+		return snap.TargetLine, snap.TargetEndLine
+	}
+	return 0, 0
+}
+func (h *workspaceHost) RefreshExplorerPane(blockID string) {
+	h.a.explorer().RefreshExplorerPane(blockID)
+}
+func (h *workspaceHost) OpenExplorerInWorkspace(blockID, rootPath string) {
+	h.a.explorer().OpenExplorerInWorkspace(blockID, rootPath)
+}
+func (h *workspaceHost) OpenPreviewTarget(blockID string, target kit.FilePreviewTarget, projectRoot string) {
+	h.a.explorer().OpenPreviewTarget(blockID, target, projectRoot)
+}
+func (h *workspaceHost) DetachPreviewMedia(blockID string)   { h.a.explorer().DetachPreviewMedia(blockID) }
+func (h *workspaceHost) IsMediaScrubberPreview(id string) bool { return h.a.explorer().IsMediaScrubberPreview(id) }
+
+func (h *workspaceHost) TerminalRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool) {
+	h.a.term.RenderBlock(c, t, p, m, h.a.terminalBlockMeta(blk), fadeContent)
+}
+func (h *workspaceHost) TerminalBlockTitle(tx locales.Messages, blk *kit.UIBlock) string {
+	return h.a.term.BlockTitle(tx, h.a.terminalBlockMeta(blk))
+}
+func (h *workspaceHost) TerminalLiveCwd(blk *kit.UIBlock) string {
+	if blk == nil {
+		return ""
+	}
+	return h.a.term.LiveCwd(blk.ID, h.a.terminalBlockCwd(blk))
+}
+func (h *workspaceHost) TerminalHasUnreadBell(blockID string) bool {
+	if v := h.a.term.View(blockID); v != nil {
+		return v.UnreadBell
+	}
+	return false
+}
+func (h *workspaceHost) TerminalResolvedShellDark(dark bool) bool {
+	return h.a.term.ResolvedShellDark(dark)
+}
+func (h *workspaceHost) TerminalClearIcon() kit.IconRef { return h.a.termClearIcon() }
+func (h *workspaceHost) InitTerminalBlockDefaults(dst, src *kit.UIBlock) {
+	h.a.initTerminalBlockDefaults(dst, src)
+}
+func (h *workspaceHost) TerminalMarkPendingFocus(blockID string, userInitiated bool) {
+	h.a.term.MarkPendingFocus(blockID, userInitiated)
+}
+func (h *workspaceHost) TerminalOpenFind(blockID string)         { h.a.term.OpenFind(blockID) }
+func (h *workspaceHost) TerminalClearBlock(blockID, tid string)  { h.a.term.ClearBlock(blockID, tid) }
+func (h *workspaceHost) TerminalDetachView(blockID string)       { h.a.term.DetachView(blockID) }
+func (h *workspaceHost) TerminalUpdateAgentSession(blockID, tid, sid string) {
+	h.a.term.UpdateAgentSession(blockID, tid, sid)
+}
+func (h *workspaceHost) TerminalBlurAllViews(c *ui.Context) { h.a.term.BlurAllViews(c) }
+func (h *workspaceHost) TerminalBlockCwd(blk *kit.UIBlock) string {
+	return h.a.terminalBlockCwd(blk)
+}
+func (h *workspaceHost) OpenTerminalTab() { h.a.openNewTerminalInWorkspace("tab", "") }
+func (h *workspaceHost) TerminalStageInput(blockID, cmd string, autoRun, focus bool) {
+	h.a.term.StageInput(blockID, cmd, autoRun, focus)
+}
+func (h *workspaceHost) ThreadDetailsRenderHeaderActions(c *ui.Context, opts workspace.TDHeaderActionsOpts) {
+	h.a.threadDetails().RenderHeaderActions(c, h.a.fillTDHeaderActionsArgs(opts.Layout, opts.Win, opts.Blk, threaddetailsHeaderArgs(opts.Theme, opts.Pal, opts.Tx, opts.ActionTone, opts.ActionGap, opts.CanClosePane, opts.LeafW)))
+}
+func (h *workspaceHost) ThreadDetailsRenderPopoverSheet(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, anchor ui.Element) {
+	h.a.threadDetails().RenderPopoverSheet(c, t, p, tx, tdBlockRef(blk), anchor)
+}
+func (h *workspaceHost) ThreadDetailsOpenWorkspacePopover(c *ui.Context, blockID, tab string) {
+	h.a.threadDetails().OpenWorkspacePopover(c, blockID, tab)
+}
+func (h *workspaceHost) CachedLocalDevServerPorts(chatBlockID string) []int {
+	raw := h.a.threadDetails().CachedLocalDevServers(chatBlockID)
+	ports := make([]int, 0, len(raw))
+	for _, srv := range raw {
+		ports = append(ports, srv.Port)
+	}
+	return ports
+}

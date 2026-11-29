@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/workspace"
 	"kong/internal/citation"
 	"os"
 	"path/filepath"
@@ -81,13 +82,13 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.TargetLang = "zh-Hans"
 
-	wl := a.ensureLayout()
-	chatBlk := wl.createBlock(blockKindAgentChat)
+	wl := a.wsCtrl().EnsureLayout()
+	chatBlk := wl.CreateBlock(blockKindAgentChat)
 	chatBlk.SessionID = "sess-rp-sel"
-	rpBlk := wl.createBlock(blockKindRightPanel)
+	rpBlk := wl.CreateBlock(blockKindRightPanel)
 	rpBlk.OwnerChatBlockID = chatBlk.ID
 	rpBlk.OwnerSessionID = chatBlk.SessionID
-	subBlk := a.registerRightPanelSubBlock(rpBlk.ID, blockKindFilePreview, chatBlk)
+	subBlk := a.wsCtrl().RegisterRightPanelSubBlock(rpBlk.ID, blockKindFilePreview, chatBlk)
 
 	tmpDir := t.TempDir()
 	codePath := filepath.Join(tmpDir, "demo.go")
@@ -97,20 +98,20 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 	}
 	a.explorer().OpenPreviewTarget(subBlk.ID, kit.FilePreviewTarget{Path: codePath}, tmpDir)
 
-	rp := a.ensureRightPanelPane(rpBlk.ID)
-	rp.surfaces = []*rightPanelSurface{{
+	rp := a.wsCtrl().EnsureRightPanelPane(rpBlk.ID)
+	rp.Surfaces = []*rightPanelSurface{{
 		ID:         "surf-code",
-		Kind:       rpKindFile,
+		Kind:       workspace.RPKindFile,
 		Title:      "demo.go",
 		SubBlockID: subBlk.ID,
 		FilePath:   codePath,
 	}}
-	rp.activeSurfaceID = "surf-code"
+	rp.ActiveSurfaceID = "surf-code"
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		tTheme := c.Theme()
 		p := kit.Colors(tTheme.Dark)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: tTheme, p: p, m: kit.Metrics(false), contentPaneW: 900})
+		a.wsCtrl().RenderRightPanelBlock(c, rpBlk, workspace.RightPanelBlockOpts{Theme: tTheme, Pal: p, Met: kit.Metrics(false), ContentPaneW: 900})
 	}, 900, 560)
 
 	tt.Frame()
@@ -156,12 +157,12 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 	if st := a.paneMaps.panelSelections[rpBlk.ID]; st == nil || !strings.Contains(st.text, "func hello() string") {
 		t.Fatalf("expected active panel selection after re-select, got %+v", st)
 	}
-	rp.surfaces = append(rp.surfaces, &rightPanelSurface{
+	rp.Surfaces = append(rp.Surfaces, &rightPanelSurface{
 		ID:    "surf-pr",
 		Kind:  rpKindPR,
 		Title: "PR #1",
 	})
-	rp.activeSurfaceID = "surf-pr"
+	rp.ActiveSurfaceID = "surf-pr"
 	tt.Frame()
 	if st := a.paneMaps.panelSelections[rpBlk.ID]; st != nil && st.text != "" {
 		t.Fatalf("expected panel selection cleared after switching right-panel tab, got %q", st.text)

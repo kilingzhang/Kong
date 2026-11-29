@@ -3,6 +3,7 @@
 package main
 
 import (
+	"kong/internal/ui/workspace"
 	"fmt"
 	"kong/internal/agentproto"
 	settingsui "kong/internal/ui/settings"
@@ -200,7 +201,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 
 	// 6. Standalone Session List Project Filter mobile bottom sheet.
-	a.compactNavA.phoneOnSessionList = true
+	a.wsCtrl().NavA.PhoneOnSessionList = true
 	tt.Frame()
 	tt.Frame()
 	if err := tt.Click(tx.SidebarProjectFilter()); err != nil {
@@ -210,7 +211,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "05-sidebar-project-filter-sheet", tt)
 	a.agent.sidebarSearch.ProjectFilterOpen = false
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt.Frame()
 
 	// 7. Settings native mobile controls: 46x26 switch, settingsSelect bottom sheet with OnChange, notification grid.
@@ -275,9 +276,9 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 
 	// 9. Git Changes mobile collapsible file list + Base Branch bottom sheet.
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	gcID := wl.splitBlockSide(blk.ID, "right", blockKindGitChanges)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	gcID := wl.SplitBlockSideWithPercent(blk.ID, "right", blockKindGitChanges, 50)
 	gcBlk := wl.Blocks[gcID]
 	gcBlk.ProjectID = proj.ID
 	gp := a.gitPanel().EnsurePane(gcBlk.ID)
@@ -310,7 +311,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 		t.Fatal("expected selecting a file on narrow phone Git Changes pane to auto-collapse file list")
 	}
 	saveMobileRenderPNG(t, dir, "08b-git-changes-collapsed", tt)
-	a.popToPrimaryPane()
+	a.wsCtrl().PopToPrimaryPane()
 	tt.Frame()
 
 	// 10. File Preview More Actions mobile bottom sheet + >=38pt wrap toggle.
@@ -337,7 +338,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	}
 	tt.ClickAt(196, 100)
 	tt.Frame()
-	a.popToPrimaryPane()
+	a.wsCtrl().PopToPrimaryPane()
 	tt.Frame()
 }
 
@@ -375,7 +376,7 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 		saveMobileRenderPNG(t, dir, "10b-workspace-swipe-back-peek", tt)
 	})
 	advanceAndFrame(tt, 24*time.Millisecond, 25)
-	if a.ensureLayout().activeWindow().FocusedBlockID != blk.ID {
+	if a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID != blk.ID {
 		t.Fatalf("expected swipe-right on Explorer to pop cleanly to primary chat %q", blk.ID)
 	}
 
@@ -462,11 +463,11 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 	tt.Frame()
 
 	// 5. Right Panel empty launcher scrollability on short landscape (852x393) & iPhone SE (375x667).
-	rpID := a.ensureWorkspaceRightPanelOpen(blk.ID)
-	rp := a.ensureRightPanelPane(rpID)
-	rp.surfaces = nil
-	rp.activeSurfaceID = ""
-	a.ensureLayout().activeWindow().FocusedBlockID = rpID
+	rpID := a.wsCtrl().EnsureWorkspaceRightPanelOpen(blk.ID)
+	rp := a.wsCtrl().EnsureRightPanelPane(rpID)
+	rp.Surfaces = nil
+	rp.ActiveSurfaceID = ""
+	a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID = rpID
 	tt.SetSize(852, 393)
 	tt.SetInsets(0, 59, 21, 59)
 	tt.Frame()
@@ -488,9 +489,9 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 	// Verify Terminal touch accessory bar sizing (50pt height, 42x42 keys).
 	attachTestTerminalKongd(t, a)
 	defer a.term.Shutdown()
-	a.popToPrimaryPane()
-	a.toggleWorkspaceTerminalSplit(blk.ID)
-	termBlkID := a.ensureLayout().activeWindow().FocusedBlockID
+	a.wsCtrl().PopToPrimaryPane()
+	a.wsCtrl().ToggleWorkspaceTerminalSplit(blk.ID)
+	termBlkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	termDeadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(termDeadline) {
 		tt.Frame()
@@ -654,7 +655,7 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 			a.prefs.Interface.Language = "zh-Hans"
 			a.prefs.Interface.Scheme = 2
 			d := false
-			a.compactNavB.platformDesktopOverride = &d
+			a.wsCtrl().NavB.PlatformDesktopOverride = &d
 			a.motion = int(kit.MotionNatural)
 			if reduceMotion {
 				a.motion = int(kit.MotionOff)
@@ -688,7 +689,7 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 			a.applyAgentIndex(snap)
 
 			// Fresh mobile app MUST default to standalone Session List root page!
-			if !a.compactNavA.phoneOnSessionList {
+			if !a.wsCtrl().NavA.PhoneOnSessionList {
 				t.Fatalf("[%s] expected fresh mobile app to default phoneOnSessionList=true", modeName)
 			}
 
@@ -700,9 +701,9 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 
-			if !a.usesPhoneSessionRoot() || !a.compactNavA.phoneOnSessionList || a.compactNavA.compactSidebarOpen {
+			if !a.wsCtrl().UsesPhoneSessionRoot() || !a.wsCtrl().NavA.PhoneOnSessionList || a.wsCtrl().NavA.CompactSidebarOpen {
 				t.Fatalf("[%s] expected standalone Session List root page active with no drawer, root=%v onList=%v drawer=%v",
-					modeName, a.usesPhoneSessionRoot(), a.compactNavA.phoneOnSessionList, a.compactNavA.compactSidebarOpen)
+					modeName, a.wsCtrl().UsesPhoneSessionRoot(), a.wsCtrl().NavA.PhoneOnSessionList, a.wsCtrl().NavA.CompactSidebarOpen)
 			}
 			if _, hasDrawerToggle := tt.AccessByRole(ui.RoleButton, tx.HideSidebar()); hasDrawerToggle {
 				t.Fatalf("[%s] unexpected HideSidebar drawer button on standalone mobile Session List", modeName)
@@ -725,7 +726,7 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 				saveMobileRenderPNG(t, dir, "02-phone-push-midflight", tt)
 			}
 			advanceAndFrame(tt, 20*time.Millisecond, 26)
-			if a.compactNavA.phoneOnSessionList {
+			if a.wsCtrl().NavA.PhoneOnSessionList {
 				t.Fatalf("[%s] expected tapping session card to push into Thread view", modeName)
 			}
 			if _, hasDrawer := tt.AccessByRole(ui.RoleButton, tx.ShowSidebar()); hasDrawer {
@@ -740,20 +741,20 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 			}
 
 			// Level 1 -> Level 2 (Explorer), Back -> Level 1 (Thread), Back -> Level 0 (Session List).
-			wl := a.ensureLayout()
-			chatID := wl.activeWindow().FocusedBlockID
+			wl := a.wsCtrl().EnsureLayout()
+			chatID := wl.ActiveWindow().FocusedBlockID
 			a.explorer().OpenExplorerInWorkspace(chatID, projDir)
 			advanceAndFrame(tt, 20*time.Millisecond, 20)
-			if !a.canPopCompactPane() || a.compactNavA.phoneOnSessionList {
-				t.Fatalf("[%s] expected Level 2 Explorer open over Thread, canPop=%v onList=%v", modeName, a.canPopCompactPane(), a.compactNavA.phoneOnSessionList)
+			if !a.wsCtrl().CanPopCompactPane() || a.wsCtrl().NavA.PhoneOnSessionList {
+				t.Fatalf("[%s] expected Level 2 Explorer open over Thread, canPop=%v onList=%v", modeName, a.wsCtrl().CanPopCompactPane(), a.wsCtrl().NavA.PhoneOnSessionList)
 			}
 			if err := tt.Click(tx.NavBack()); err != nil {
 				t.Fatalf("[%s] tap Back on Level 2 Explorer: %v", modeName, err)
 			}
 			advanceAndFrame(tt, 20*time.Millisecond, 20)
-			if a.canPopCompactPane() || a.compactNavA.phoneOnSessionList {
+			if a.wsCtrl().CanPopCompactPane() || a.wsCtrl().NavA.PhoneOnSessionList {
 				t.Fatalf("[%s] expected Level 2 Back to land on Level 1 Thread (not Session List), canPop=%v onList=%v",
-					modeName, a.canPopCompactPane(), a.compactNavA.phoneOnSessionList)
+					modeName, a.wsCtrl().CanPopCompactPane(), a.wsCtrl().NavA.PhoneOnSessionList)
 			}
 
 			// Live 1:1 left-edge swipe-back from Level 1 Thread peeks Session List underlay and pops to Level 0.
@@ -763,9 +764,9 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 				}
 			})
 			advanceAndFrame(tt, 20*time.Millisecond, 26)
-			if !a.compactNavA.phoneOnSessionList || a.compactNavA.compactSidebarOpen {
+			if !a.wsCtrl().NavA.PhoneOnSessionList || a.wsCtrl().NavA.CompactSidebarOpen {
 				t.Fatalf("[%s] expected left-edge swipe-back on Thread to return to standalone Session List, onList=%v drawer=%v",
-					modeName, a.compactNavA.phoneOnSessionList, a.compactNavA.compactSidebarOpen)
+					modeName, a.wsCtrl().NavA.PhoneOnSessionList, a.wsCtrl().NavA.CompactSidebarOpen)
 			}
 
 			// Light mode check on standalone Session List root page.
@@ -785,7 +786,7 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 				t.Fatalf("[%s] tap New Chat on standalone Session List: %v", modeName, err)
 			}
 			advanceAndFrame(tt, 20*time.Millisecond, 24)
-			if a.compactNavA.phoneOnSessionList {
+			if a.wsCtrl().NavA.PhoneOnSessionList {
 				t.Fatalf("[%s] expected tapping New Chat to push into Thread view", modeName)
 			}
 			_ = sess1
@@ -808,7 +809,7 @@ func TestRecordMobileFullFlowShowcaseVideo(t *testing.T) {
 	a.motion = int(kit.MotionNatural)
 	a.prefs.Interface.Motion = int(kit.MotionNatural)
 	// Showcase starts with the real default landing page: standalone Session List root page!
-	a.compactNavA.phoneOnSessionList = true
+	a.wsCtrl().NavA.PhoneOnSessionList = true
 
 	// Seed rich multi-project & multi-session state for realistic mobile flows.
 	proj2Dir := t.TempDir()
@@ -1033,21 +1034,21 @@ func mobileSheetSpring() ui.Animation {
 	// 5. Level-2 / Level-3 iOS parallax push/pop: right panel, explorer, code preview, git changes, terminal
 	// =========================================================================
 	// 5a. Right panel (parallax push + 48pt launch cards + open file tab + edge swipe back)
-	rpID := a.ensureWorkspaceRightPanelOpen(blk.ID)
+	rpID := a.wsCtrl().EnsureWorkspaceRightPanelOpen(blk.ID)
 	rec.hold60(34)
-	if rp := a.paneMaps.rightPanels[rpID]; rp != nil {
-		rp.addMenuOpen = true
+	if rp := a.wsCtrl().RightPanels[rpID]; rp != nil {
+		rp.AddMenuOpen = true
 		rec.hold60(24)
-		rp.addMenuOpen = false
+		rp.AddMenuOpen = false
 		rec.hold60(18)
 	}
-	a.openRightPanelSurface(blk.ID, rpKindFiles, "")
+	a.wsCtrl().OpenRightPanelSurface(blk.ID, rpKindFiles, "")
 	rec.hold60(24)
-	a.openRightPanelSurface(blk.ID, rpKindFile, sampleFile)
+	a.wsCtrl().OpenRightPanelSurface(blk.ID, workspace.RPKindFile, sampleFile)
 	rec.hold60(26)
 	rec.drag60(16, 420, 315, 420, 24, 24)
-	if rpBlk := a.findOwnedRightPanelBlock(a.ensureLayout().activeWindow(), blk); rpBlk != nil {
-		a.toggleWorkspaceRightPanel(rpBlk.ID)
+	if rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(a.wsCtrl().EnsureLayout().ActiveWindow(), blk); rpBlk != nil {
+		a.wsCtrl().ToggleWorkspaceRightPanel(rpBlk.ID)
 		rec.hold60(10)
 	}
 
@@ -1063,8 +1064,8 @@ func mobileSheetSpring() ui.Animation {
 	rec.drag60(16, 420, 315, 420, 24, 24)
 
 	// 5c. Git Changes page (44pt file row tap auto-collapses list + edge swipe back)
-	wl := a.ensureLayout()
-	gcID := wl.splitBlockSide(blk.ID, "right", blockKindGitChanges)
+	wl := a.wsCtrl().EnsureLayout()
+	gcID := wl.SplitBlockSideWithPercent(blk.ID, "right", blockKindGitChanges, 50)
 	gcBlk := wl.Blocks[gcID]
 	gcBlk.ProjectID = proj.ID
 	gp := a.gitPanel().EnsurePane(gcID)
@@ -1082,13 +1083,13 @@ func mobileSheetSpring() ui.Animation {
 		},
 	}
 	gp.SelectedPath = "gestures_mobile.go"
-	wl.activeWindow().FocusedBlockID = gcID
+	wl.ActiveWindow().FocusedBlockID = gcID
 	rec.hold60(34)
 	rec.tapRole60(ui.RoleButton, "sheet.go", 26)
 	rec.drag60(16, 420, 315, 420, 24, 22)
 
 	// 5d. Terminal + 50pt touch accessory bar (sticky Ctrl highlight + IME toggle) -> back to thread -> back to Session List
-	a.toggleWorkspaceTerminalSplit(blk.ID)
+	a.wsCtrl().ToggleWorkspaceTerminalSplit(blk.ID)
 	rec.hold60(32)
 	rec.tapRole60(ui.RoleButton, "Ctrl", 18)
 	rec.animateIME60(336, 16)

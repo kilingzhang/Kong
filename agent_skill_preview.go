@@ -323,7 +323,7 @@ func (a *app) renderAgentSkillPreviewCard(c *ui.Context, in ui.Element, args age
 	if kit.IsPhoneWorkspace(c) {
 		local.skillCardHovered = false
 		sheetOpen := st.open
-		kit.PhonePopoverOrSheet(c, in, kit.PhonePopoverSheetOpts{Key: "composer-skill-sheet-" + blk.ID, Open: &sheetOpen, Title: "$" + st.name, SheetBg: bg, BorderCol: surf.PopoverBorder, OnOpenSheet: func() { a.blurFocusedInputs(c) }}, func(_ ui.Element, _ bool) {
+		kit.PhonePopoverOrSheet(c, in, kit.PhonePopoverSheetOpts{Key: "composer-skill-sheet-" + blk.ID, Open: &sheetOpen, Title: "$" + st.name, SheetBg: bg, BorderCol: surf.PopoverBorder, OnOpenSheet: func() { a.wsCtrl().BlurFocusedInputs(c) }}, func(_ ui.Element, _ bool) {
 			ui.Column(c).FillWidth().Padding(4, 2, 10, 2).Gap(10).Children(func() {
 				ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
@@ -352,7 +352,7 @@ func (a *app) renderAgentSkillPreviewCard(c *ui.Context, in ui.Element, args age
 							TextColor(p.Text).SingleLine()
 					})
 					view.OnClick(func() {
-						a.touchHapticSelection(c)
+						a.wsCtrl().TouchHapticSelection(c)
 						agentOpenSkillPreview(a, blk, proj, st.path)
 						st.dismiss()
 					})

@@ -44,7 +44,7 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	tt := newTester(t, a)
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	if pv.composerSelProject != projA.ID {
 		t.Fatalf("expected draft composer bound to first project %q, got %q", projA.ID, pv.composerSelProject)
@@ -308,7 +308,7 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	// 2. Viewing a remote session with no remembered choice still defaults New Session to a local project.
 	a.bindActivePaneToSession(remoteSessID)
 	a.triggerShortcutNewSession()
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != "proj-kong" {
 		t.Fatalf("expected New Session without remembered choice to default to local proj-kong, got ok=%v proj=%+v", ok, proj)
 	}
@@ -357,7 +357,7 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	// 5. If the remembered project disappears, New Session falls back to a local project.
 	b.gwMgr().RecordServerAgentIndex(host.ID, agentproto.IndexSnapshot{})
 	b.triggerShortcutNewSession()
-	blkB := b.ensureLayout().Blocks[b.ensureLayout().activeWindow().FocusedBlockID]
+	blkB := b.wsCtrl().EnsureLayout().Blocks[b.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if proj, ok := b.agentPaneProject(blkB); !ok || proj.ID != "proj-kong" {
 		t.Fatalf("expected missing remembered project to fall back to local proj-kong, got ok=%v proj=%+v", ok, proj)
 	}

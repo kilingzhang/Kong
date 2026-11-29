@@ -68,8 +68,8 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 760)
-	win := a.ensureLayout().activeWindow()
-	blk := a.ensureLayout().Blocks[win.FocusedBlockID]
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
+	blk := a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID]
 
 	// 1. Enter unsent draft via real UI typing + attachment, skill, mention, and request answers in s1.
 	pendingReq := agentproto.PendingRequest{
@@ -167,8 +167,8 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	ttB.SetSize(1100, 760)
 	ttB.Frame()
 
-	winB := b.ensureLayout().activeWindow()
-	blkB := b.ensureLayout().Blocks[winB.FocusedBlockID]
+	winB := b.wsCtrl().EnsureLayout().ActiveWindow()
+	blkB := b.wsCtrl().EnsureLayout().Blocks[winB.FocusedBlockID]
 	pvB := b.agent.ensurePaneView(blkB.ID)
 	if pvB.draft != "unsent new session draft" {
 		t.Fatalf("expected unbound draft restored after restart, got %q", pvB.draft)
@@ -245,7 +245,7 @@ func TestComposerDraftsClearedOnSubmitSlashClearDeleteAndArchive(t *testing.T) {
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 760)
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	pv := a.agent.ensurePaneView(blk.ID)
 
 	// Persist drafts on s1, s2, and unbound draft.
@@ -282,7 +282,7 @@ func TestComposerDraftsClearedOnSubmitSlashClearDeleteAndArchive(t *testing.T) {
 	b := newComposerDraftPersistTestApp(t, h.svc, prefsPath)
 	ttB := newTester(t, b)
 	ttB.Frame()
-	blkB := b.ensureLayout().Blocks[b.ensureLayout().activeWindow().FocusedBlockID]
+	blkB := b.wsCtrl().EnsureLayout().Blocks[b.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	pvB := b.agent.ensurePaneView(blkB.ID)
 	if pvB.draft != "" {
 		t.Fatalf("expected cleared unbound draft to stay empty after restart, got %q", pvB.draft)
@@ -318,7 +318,7 @@ func TestComposerDraftsRestoredToOriginatingSessionOnAsyncError(t *testing.T) {
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 760)
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	pv := a.agent.ensurePaneView(blk.ID)
 
 	// User starts on s2 with an active draft in s2.
@@ -342,7 +342,7 @@ func TestComposerDraftsRestoredToOriginatingSessionOnAsyncError(t *testing.T) {
 	// Verify it persisted on disk for s1 across restart.
 	b := newComposerDraftPersistTestApp(t, h.svc, prefsPath)
 	ttB := newTester(t, b)
-	blkB := b.ensureLayout().Blocks[b.ensureLayout().activeWindow().FocusedBlockID]
+	blkB := b.wsCtrl().EnsureLayout().Blocks[b.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	b.switchBlockSession(blkB, s1.ID)
 	ttB.Frame()
 	if got := b.agent.ensurePaneView(blkB.ID).draft; got != "failed s1 prompt" {
@@ -367,7 +367,7 @@ func TestComposerDraftsProjectSwitchCarriesDraftCleanly(t *testing.T) {
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 760)
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	pv := a.agent.ensurePaneView(blk.ID)
 
 	a.switchChatBlockToDraft(blk, projA.ID)
@@ -412,7 +412,7 @@ func TestComposerDraftsFlushBeforeQuitAndCreationSnapshot(t *testing.T) {
 	}
 	a.applyAgentIndex(snap)
 
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	a.switchBlockSession(blk, s1.ID)
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.draft = "unsent before quit"
@@ -427,7 +427,7 @@ func TestComposerDraftsFlushBeforeQuitAndCreationSnapshot(t *testing.T) {
 	// Restoring creation snapshot in a fresh app recovers both draft text and skills.
 	b := newComposerDraftPersistTestApp(t, h.svc, prefsPath)
 	b.restoreCreationUISnapshot(snapPath)
-	blkB := b.ensureLayout().Blocks[blk.ID]
+	blkB := b.wsCtrl().EnsureLayout().Blocks[blk.ID]
 	pvB := b.agent.ensurePaneView(blkB.ID)
 	if pvB.draft != "unsent before quit" {
 		t.Fatalf("expected creation snapshot draft restored, got %q", pvB.draft)
@@ -510,8 +510,8 @@ func TestCrossNodeComposerDraftsBidirectionalKeyQualificationAndLiveSync(t *test
 	}
 
 	// 2. Inbound: draft_changed from host:peer-b qualifies key and live-updates an open unmodified pane.
-	win := a.ensureLayout().activeWindow()
-	blk := a.ensureLayout().Blocks[win.FocusedBlockID]
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
+	blk := a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID]
 	blk.Kind = blockKindAgentChat
 	blk.SessionID = remoteSID
 	pv := a.agent.ensurePaneView(blk.ID)
@@ -590,7 +590,7 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 	tt.Frame()
 	tt.Frame()
 
-	blockID := a.ensureLayout().activeWindow().FocusedBlockID
+	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.panes[blockID]
 	if pv == nil || pv.citations.citationComment == nil {
 		t.Fatal("expected citation comment editor to open after clicking Cite")
@@ -686,8 +686,8 @@ func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testin
 
 	remoteSID := qualifyServerEntityID("host:peer-b", "sess-remote-race")
 	qKey := agentchat.SessionDraftKey(remoteSID)
-	win := a.ensureLayout().activeWindow()
-	blk := a.ensureLayout().Blocks[win.FocusedBlockID]
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
+	blk := a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID]
 	blk.Kind = blockKindAgentChat
 	blk.SessionID = remoteSID
 	pv := a.agent.ensurePaneView(blk.ID)

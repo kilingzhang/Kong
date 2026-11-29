@@ -3,6 +3,7 @@
 package main
 
 import (
+	"kong/internal/ui/workspace"
 	"fmt"
 	"kong/internal/agentproto"
 	"os"
@@ -114,32 +115,32 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		// 2. Horizontal drag right in the MIDDLE of chat content (x=140 -> x=320, e.g. panning a wide table/code block):
 		//    MUST NOT accidentally pop back to Session List!
 		rec.drag(140, 420, 320, 422, 12, 12)
-		t.Logf("[01] After mid-screen horizontal drag right (x=140->320): onSessionList=%v", a.compactNavA.phoneOnSessionList)
+		t.Logf("[01] After mid-screen horizontal drag right (x=140->320): onSessionList=%v", a.wsCtrl().NavA.PhoneOnSessionList)
 
 		// 3. Left-edge swipe right (x=14 -> x=310): MUST pop back to standalone Session List smoothly 1:1.
 		rec.drag(14, 420, 310, 422, 14, 14)
-		t.Logf("[01] After left-edge swipe right (x=14->310): onSessionList=%v", a.compactNavA.phoneOnSessionList)
+		t.Logf("[01] After left-edge swipe right (x=14->310): onSessionList=%v", a.wsCtrl().NavA.PhoneOnSessionList)
 
 		// 4. Inside 28-session standalone list: scroll down with a realistic slightly diagonal right-hand thumb swipe!
 		rec.drag(190, 620, 156, 280, 12, 8)
 		rec.drag(190, 620, 160, 240, 12, 8)
 		rec.drag(190, 620, 162, 220, 12, 14)
 		t.Logf("[01] After 3 diagonal vertical swipes in 28-session list: onSessionList=%v listScrollY=%.1f maxY=%.1f",
-			a.compactNavA.phoneOnSessionList, a.agent.sidebarShelves.SidebarListScroll.Y, a.agent.sidebarShelves.SidebarListScroll.MaxY)
+			a.wsCtrl().NavA.PhoneOnSessionList, a.agent.sidebarShelves.SidebarListScroll.Y, a.agent.sidebarShelves.SidebarListScroll.MaxY)
 
 		// 4b. Tap "Kong" brand header to smoothly scroll 28-session list back to top!
 		rec.tapAccess("Kong", 18)
 		t.Logf("[01] After tapping Kong brand header to scroll-to-top: listScrollY=%.1f", a.agent.sidebarShelves.SidebarListScroll.Y)
 
 		// 5. Tap session card at top of list to push back into Thread cleanly.
-		if a.compactNavA.phoneOnSessionList {
+		if a.wsCtrl().NavA.PhoneOnSessionList {
 			if _, ok := tt.Access("Session #28 — Long List & Scroll Audit"); ok {
 				rec.tapAccess("Session #28 — Long List & Scroll Audit", 18)
 			} else {
 				rec.tapAccess("Adaptive Layout Thread", 18)
 			}
 		}
-		t.Logf("[01] After tapping session card to return to Thread: onSessionList=%v", a.compactNavA.phoneOnSessionList)
+		t.Logf("[01] After tapping session card to return to Thread: onSessionList=%v", a.wsCtrl().NavA.PhoneOnSessionList)
 		if blk.SessionID != sess.ID {
 			a.switchBlockSession(blk, sess.ID)
 			rec.hold(8)
@@ -243,8 +244,8 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		rec.setInsets(59, 0, 34, 0)
 		rec.hold(10)
 
-		wl := a.ensureLayout()
-		win := wl.activeWindow()
+		wl := a.wsCtrl().EnsureLayout()
+		win := wl.ActiveWindow()
 
 		// 1. Explorer with 45 files -> scroll all the way to bottom (check Home Indicator clearance!) -> edge swipe pop.
 		a.explorer().OpenExplorerInWorkspace(blk.ID, proj.RootPath)
@@ -261,7 +262,7 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		//    Test horizontal tab strip swipe right + wide code horizontal pan right (MUST NOT accidentally pop Right Panel!).
 		for i := 1; i <= 6; i++ {
 			fpath := filepath.Join(proj.RootPath, fmt.Sprintf("module_%02d_scroll_controller.go", i))
-			a.openRightPanelSurface(blk.ID, rpKindFile, fpath)
+			a.wsCtrl().OpenRightPanelSurface(blk.ID, workspace.RPKindFile, fpath)
 		}
 		rec.hold(14)
 		rpID := win.FocusedBlockID
@@ -278,11 +279,11 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		}
 
 		// Open Git Changes tab in Right Panel with 16 changed files + wide diff!
-		if rp := a.paneMaps.rightPanels[rpID]; rp != nil {
-			a.openRightPanelSurface(blk.ID, rpKindDiff, "")
+		if rp := a.wsCtrl().RightPanels[rpID]; rp != nil {
+			a.wsCtrl().OpenRightPanelSurface(blk.ID, rpKindDiff, "")
 			rec.hold(8)
 			diffSubID := ""
-			for _, tab := range rp.surfaces {
+			for _, tab := range rp.Surfaces {
 				if tab.Kind == rpKindDiff && tab.SubBlockID != "" {
 					diffSubID = tab.SubBlockID
 				}

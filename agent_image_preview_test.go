@@ -348,9 +348,9 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	if fp := waitForFilePreviewPath(t, a, tt, wavPath); fp.Path != wavPath {
 		t.Fatalf("expected audio preview to open %q, got %q", wavPath, fp.Path)
 	}
-	for id, blk := range a.ensureLayout().Blocks {
+	for id, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
-			a.ensureLayout().closeBlock(id)
+			a.wsCtrl().EnsureLayout().CloseBlock(id)
 			tt.Frame()
 		}
 	}

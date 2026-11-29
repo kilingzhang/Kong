@@ -759,9 +759,9 @@ func TestAgentImageEditorMobileSmallScreenUX(t *testing.T) {
 	defer a.voice().StopAllAudioAndRecording()
 	defer a.media().CloseEditor()
 	mobile := false
-	a.compactNavB.platformDesktopOverride = &mobile
-	defer func() { a.compactNavB.platformDesktopOverride = nil }()
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobile
+	defer func() { a.wsCtrl().NavB.PlatformDesktopOverride = nil }()
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	a.material = 1
 	a.prefs.Interface.Material = 1
 	a.motion = int(kit.MotionOff)

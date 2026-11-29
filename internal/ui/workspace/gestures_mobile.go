@@ -1,67 +1,61 @@
-package main
+package workspace
 
 import (
-	"context"
-	"kong/internal/agentproto"
-	"sync"
-	"time"
-
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"time"
 )
 
-func (a *app) touchHapticSelection(c *ui.Context) {
-	if a != nil && a.winLifecycle.runtimeReady && a.useTouchUI(c) {
+func (w *Controller) TouchHapticSelection(c *ui.Context) {
+	if w != nil && w.host.RuntimeReady() && w.UseTouchUI(c) {
 		mygo.Haptics.Selection()
 	}
 }
 
-func (a *app) touchHapticLight(c *ui.Context) {
-	if a != nil && a.winLifecycle.runtimeReady && a.useTouchUI(c) {
+func (w *Controller) TouchHapticLight(c *ui.Context) {
+	if w != nil && w.host.RuntimeReady() && w.UseTouchUI(c) {
 		mygo.Haptics.Light()
 	}
 }
 
-func (a *app) touchHapticMedium(c *ui.Context) {
-	if a != nil && a.winLifecycle.runtimeReady && a.useTouchUI(c) {
+func (w *Controller) TouchHapticMedium(c *ui.Context) {
+	if w != nil && w.host.RuntimeReady() && w.UseTouchUI(c) {
 		mygo.Haptics.Medium()
 	}
 }
 
-func (a *app) touchHapticSuccess(c *ui.Context) {
-	if a != nil && a.winLifecycle.runtimeReady && a.useTouchUI(c) {
+func (w *Controller) TouchHapticSuccess(c *ui.Context) {
+	if w != nil && w.host.RuntimeReady() && w.UseTouchUI(c) {
 		mygo.Haptics.Success()
 	}
 }
 
-func (a *app) touchHapticWarning(c *ui.Context) {
-	if a != nil && a.winLifecycle.runtimeReady && a.useTouchUI(c) {
+func (w *Controller) TouchHapticWarning(c *ui.Context) {
+	if w != nil && w.host.RuntimeReady() && w.UseTouchUI(c) {
 		mygo.Haptics.Warning()
 	}
 }
 
-func (a *app) gestureDragAnim(c *ui.Context) ui.Animation {
-	if a.agentMotionDisabled(c) || (c != nil && c.Instant()) {
+func (w *Controller) GestureDragAnim(c *ui.Context) ui.Animation {
+	if kit.MotionDisabled(w.host.Motion(), c) || (c != nil && c.Instant()) {
 		return kit.MotionInstantDrag
 	}
-	return kit.MotionDragSettleAnimForMode(kit.MotionMode(a.motion))
+	return kit.MotionDragSettleAnimForMode(kit.MotionMode(w.host.Motion()))
 }
 
-func (a *app) gestureSheetAnim(c *ui.Context) ui.Animation {
-	if a.agentMotionDisabled(c) || (c != nil && c.Instant()) {
+func (w *Controller) GestureSheetAnim(c *ui.Context) ui.Animation {
+	if kit.MotionDisabled(w.host.Motion(), c) || (c != nil && c.Instant()) {
 		return kit.MotionInstantDrag
 	}
-	return kit.MotionSheetAnimForMode(kit.MotionMode(a.motion))
+	return kit.MotionSheetAnimForMode(kit.MotionMode(w.host.Motion()))
 }
 
-func (a *app) gestureNavAnim(c *ui.Context) ui.Animation {
-	if a.agentMotionDisabled(c) || (c != nil && c.Instant()) {
+func (w *Controller) GestureNavAnim(c *ui.Context) ui.Animation {
+	if kit.MotionDisabled(w.host.Motion(), c) || (c != nil && c.Instant()) {
 		return kit.MotionInstantDrag
 	}
-	return kit.MotionNavPushAnimForMode(kit.MotionMode(a.motion))
+	return kit.MotionNavPushAnimForMode(kit.MotionMode(w.host.Motion()))
 }
 
 type adaptiveDialogDragState struct {
@@ -76,9 +70,9 @@ type adaptiveDialogDragState struct {
 // fading, haptic feedback, and a dynamic top grabber pill to compact
 // bottom-sheet dialogs. It returns true when the sheet dismissed this frame so
 // callers can return before building panel children.
-func (a *app) bindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, args adaptiveSheetGestureArgs) bool {
+func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, args kit.AdaptiveSheetGestureOpts) bool {
 	key, sheet, open, onDismiss, baseAlpha, borderColor :=
-		args.key, args.sheet, args.open, args.onDismiss, args.baseAlpha, args.borderColor
+		args.Key, args.Sheet, args.Open, args.OnDismiss, args.BaseAlpha, args.BorderColor
 	st := ui.Local(c.Root(), kit.AdaptiveSheetDragKey{Key: "dlg:" + key}, func() adaptiveDialogDragState {
 		return adaptiveDialogDragState{}
 	})
@@ -89,7 +83,7 @@ func (a *app) bindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element
 		st.enterPrimed = false
 		return false
 	}
-	disableMotion := a.agentMotionDisabled(c) || c.Instant() || !a.useTouchUI(c)
+	disableMotion := kit.MotionDisabled(w.host.Motion(), c) || c.Instant() || !w.UseTouchUI(c)
 	_, winH := c.Size()
 	if h := panel.LayoutBounds().H; h > 80 {
 		st.lastPanelH = h
@@ -126,7 +120,7 @@ func (a *app) bindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element
 		st.enterPrimed = true
 		c.AnimationFrame()
 	} else {
-		enterY = panel.AnimateTo("sheet-enter-y", 0, a.gestureSheetAnim(c))
+		enterY = panel.AnimateTo("sheet-enter-y", 0, w.GestureSheetAnim(c))
 	}
 	if enterY > 0.5 {
 		panel.Translate(0, enterY)
@@ -141,7 +135,7 @@ func (a *app) bindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element
 			}
 			return ui.Point{}
 		},
-		Animation: a.gestureSheetAnim(c),
+		Animation: w.GestureSheetAnim(c),
 	}
 	panel.Draggable(&st.offset, dragOpts)
 
@@ -154,7 +148,7 @@ func (a *app) bindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element
 		st.enterPrimed = false
 		backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
 		panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
-		a.touchHapticLight(c)
+		w.TouchHapticLight(c)
 		if onDismiss != nil {
 			onDismiss()
 		} else if open != nil {
@@ -190,90 +184,10 @@ func (a *app) bindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element
 	return false
 }
 
-func (a *app) isMediaScrubberPreview(blk *UIBlock) bool {
-	if a == nil || blk == nil || blk.Kind != blockKindFilePreview {
+func (w *Controller) IsMediaScrubberPreview(blk *kit.UIBlock) bool {
+	if w == nil || blk == nil || blk.Kind != kit.BlockKindFilePreview {
 		return false
 	}
-	return a.explorer().IsMediaScrubberPreview(blk.ID)
+	return w.host.IsMediaScrubberPreview(blk.ID)
 }
 
-func (a *app) triggerSidebarPullRefresh() {
-	if a == nil {
-		return
-	}
-	a.agent.sidebarShelves.SidebarRefreshSeq++
-	a.gwMgr().RefreshServerStatus()
-	a.refreshCodexStatusAsync()
-	if a.winLifecycle.runtimeReady {
-		a.cloudMesh().TriggerSync()
-	}
-
-	type refreshTarget struct {
-		sid string
-		gen uint64
-	}
-	var targets []refreshTarget
-	if a.gwMgr().HasControlBackendFor(localServerID) {
-		targets = append(targets, refreshTarget{sid: localServerID, gen: a.gwMgr().ServerGenFor(localServerID)})
-	}
-	a.gw.Mu.RLock()
-	for sid, st := range a.gw.Nodes {
-		if st == nil || st.Summary.IsIngress || !st.Connected || st.Record.Disabled {
-			continue
-		}
-		targets = append(targets, refreshTarget{sid: sid, gen: st.Gen})
-	}
-	a.gw.Mu.RUnlock()
-
-	if len(targets) == 0 {
-		a.agent.sidebarShelves.SidebarRefresh.Refreshing = false
-		a.invalidateAllWindows()
-		return
-	}
-
-	a.gwMgr().RunAgentRPC(func() {
-		type refreshResult struct {
-			sid  string
-			gen  uint64
-			snap agentproto.IndexSnapshot
-		}
-		var (
-			mu      sync.Mutex
-			wg      sync.WaitGroup
-			results []refreshResult
-		)
-		fetchOne := func(t refreshTarget) {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
-			var snap agentproto.IndexSnapshot
-			if _, err := a.gwMgr().CallAgentRPC(ctx, t.sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err == nil {
-				mu.Lock()
-				results = append(results, refreshResult{sid: t.sid, gen: t.gen, snap: snap})
-				mu.Unlock()
-			}
-		}
-		if a.gwMgr().IsInlineTestGateway() {
-			for _, target := range targets {
-				fetchOne(target)
-			}
-		} else {
-			for _, target := range targets {
-				wg.Add(1)
-				go func(t refreshTarget) {
-					defer wg.Done()
-					fetchOne(t)
-				}(target)
-			}
-			wg.Wait()
-		}
-		a.agentRunMain(func() {
-			for _, res := range results {
-				if a.gwMgr().ServerGenFor(res.sid) == res.gen {
-					a.gwMgr().RecordServerAgentIndex(res.sid, res.snap)
-				}
-			}
-			a.agent.sidebarShelves.SidebarRefresh.Refreshing = false
-			a.invalidateAllWindows()
-		})
-	})
-}

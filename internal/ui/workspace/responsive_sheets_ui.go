@@ -1,15 +1,14 @@
-package main
+package workspace
 
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
-	shortcutsui "kong/internal/ui/shortcuts"
 	"math"
 	"time"
 )
 
-func (a *app) handlePhoneRootTouchPop(c *ui.Context, touches []ui.Touch, windowW float32) {
-	if len(touches) != 1 || a.canPopCompactPane() || a.shell().Onboarding.Open || a.shell().Screensaver.Open || a.usage.Open || a.settings.Window.InWindowOpen {
+func (w *Controller) HandlePhoneRootTouchPop(c *ui.Context, touches []ui.Touch, windowW float32) {
+	if len(touches) != 1 || w.CanPopCompactPane() || w.host.OverlaysBlockingNavigation() {
 		return
 	}
 	touch := touches[0]
@@ -21,18 +20,18 @@ func (a *app) handlePhoneRootTouchPop(c *ui.Context, touches []ui.Touch, windowW
 	absDY := max(dy, -dy)
 	switch touch.Phase {
 	case ui.TouchBegan:
-		a.compactNavA.compactTouchStartAt = c.Now()
+		w.NavA.CompactTouchStartAt = c.Now()
 	case ui.TouchEnded:
-		vel := kit.SwipeVelocityX(c, touch, a.compactNavA.compactTouchStartAt)
-		a.compactNavA.compactTouchStartAt = time.Time{}
+		vel := kit.SwipeVelocityX(c, touch, w.NavA.CompactTouchStartAt)
+		w.NavA.CompactTouchStartAt = time.Time{}
 		fastFlick := dx >= 28 && vel >= kit.CompactSwipeVelocityMin && dx > 1.5*absDY
 		if (dx >= kit.CompactSidebarTravel && dx > 1.5*absDY) || fastFlick {
-			a.touchHapticLight(c)
-			a.compactNavA.phoneRootSkipAnim = false
-			a.returnToPhoneSessionList(c)
+			w.TouchHapticLight(c)
+			w.NavA.PhoneRootSkipAnim = false
+			w.ReturnToPhoneSessionList(c)
 		}
 	case ui.TouchCanceled:
-		a.compactNavA.compactTouchStartAt = time.Time{}
+		w.NavA.CompactTouchStartAt = time.Time{}
 	}
 }
 
@@ -44,41 +43,41 @@ type phoneRootNavState struct {
 	primed     bool
 }
 
-func (a *app) renderPhoneSessionListPage(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) ui.Element {
+func (w *Controller) renderPhoneSessionListPage(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) ui.Element {
 	page := ui.Column(c.Key("phone-session-list-page")).Absolute().Fill().Clip()
 	page.Children(func() {
-		a.sidebar(c, t, p, m, max(barHeight, 54))
+		w.Sidebar(c, t, p, m, max(barHeight, 54))
 	})
 	return page
 }
 
-func (a *app) renderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, shell ui.Element, args phoneRootNavArgs) {
-	t, p, m, vp, windowW, h := args.t, args.p, args.m, args.vp, args.windowW, args.h
-	disableMotion := a.agentMotionDisabled(c) || c.Instant()
+func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, shell ui.Element, args PhoneRootNavArgs) {
+	t, p, m, vp, windowW, h := args.Theme, args.Pal, args.Met, args.VP, args.WindowW, args.H
+	disableMotion := kit.MotionDisabled(w.host.Motion(), c) || c.Instant()
 	nav := ui.Local(shell, "phone-root-nav", func() phoneRootNavState {
 		return phoneRootNavState{
 			inited:     true,
-			prevOnList: a.compactNavA.phoneOnSessionList,
+			prevOnList: w.NavA.PhoneOnSessionList,
 		}
 	})
 	if !nav.inited {
 		nav.inited = true
-		nav.prevOnList = a.compactNavA.phoneOnSessionList
+		nav.prevOnList = w.NavA.PhoneOnSessionList
 	}
 	targetPos := float32(1)
-	if a.compactNavA.phoneOnSessionList {
+	if w.NavA.PhoneOnSessionList {
 		targetPos = 0
 	}
-	if nav.prevOnList != a.compactNavA.phoneOnSessionList {
-		nav.prevOnList = a.compactNavA.phoneOnSessionList
-		if a.compactNavA.phoneRootSkipAnim || disableMotion {
-			a.compactNavA.phoneRootSkipAnim = false
+	if nav.prevOnList != w.NavA.PhoneOnSessionList {
+		nav.prevOnList = w.NavA.PhoneOnSessionList
+		if w.NavA.PhoneRootSkipAnim || disableMotion {
+			w.NavA.PhoneRootSkipAnim = false
 			nav.animating = false
 			nav.primed = false
 			shell.Jump("phone-root-pos", targetPos)
 		} else {
 			nav.animating = true
-			nav.pushing = !a.compactNavA.phoneOnSessionList
+			nav.pushing = !w.NavA.PhoneOnSessionList
 			nav.primed = true
 			c.AnimationFrame()
 		}
@@ -89,7 +88,7 @@ func (a *app) renderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, she
 		nav.animating = false
 		rootPos = shell.Jump("phone-root-pos", targetPos)
 	} else {
-		rootPos = shell.AnimateTo("phone-root-pos", targetPos, a.gestureNavAnim(c))
+		rootPos = shell.AnimateTo("phone-root-pos", targetPos, w.GestureNavAnim(c))
 		rootPos = max(float32(0), min(float32(1), rootPos))
 		if nav.animating && (math.Abs(float64(rootPos-targetPos)) <= 0.004 || shell.Settled("phone-root-pos")) {
 			nav.animating = false
@@ -99,20 +98,20 @@ func (a *app) renderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, she
 
 	renderThreadChromeAndContent := func(host ui.Element) {
 		host.Children(func() {
-			if a.compactNavA.compactTogglePane == "" {
+			if w.NavA.CompactTogglePane == "" {
 				chrome := ui.Row(c.Key("compact-chrome")).FillWidth().Height(h).Shrink(0).
 					Padding(0, 8, 0, max(8, float32(bar.Left)+8)).AlignItems(ui.Center)
 				chrome.Children(func() {
-					if !a.renderPhoneCompactChromeBack(c, p) {
-						a.renderPhoneSessionListBack(c, p, "chrome")
+					if !w.RenderPhoneCompactChromeBack(c, p) {
+						w.renderPhoneSessionListBack(c, p, "chrome")
 					}
 				})
 			}
-			a.renderContentSlot(c, t, p, m, h, 1)
+			w.RenderContentSlot(c, t, p, m, h, 1)
 		})
 	}
 
-	_, activeSurface, _, _ := a.mainSurfaces(t, p)
+	_, activeSurface, _, _ := w.host.MainSurfaces(t, p)
 	threadBg := activeSurface
 	if threadBg.A < 255 {
 		threadBg = p.Canvas
@@ -121,17 +120,17 @@ func (a *app) renderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, she
 
 	shell.Children(func() {
 		// At rest on Level 0 (Session List root page): zero workspace rendering overhead.
-		if a.compactNavA.phoneOnSessionList && !nav.animating {
-			a.compactNavB.phoneRootPopOffset = ui.Point{}
-			a.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0)
+		if w.NavA.PhoneOnSessionList && !nav.animating {
+			w.NavB.PhoneRootPopOffset = ui.Point{}
+			w.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0)
 			return
 		}
 
 		// Live 1:1 left-edge swipe-back from Level 1 (Thread) to Level 0 (Session List).
-		allowEdgePop := !a.compactNavA.phoneOnSessionList && !nav.animating && a.useTouchUI(c) &&
-			!a.canPopCompactPane() && !a.shell().Onboarding.Open && !a.shell().Screensaver.Open && !a.usage.Open && !a.settings.Window.InWindowOpen
+		allowEdgePop := !w.NavA.PhoneOnSessionList && !nav.animating && w.UseTouchUI(c) &&
+			!w.CanPopCompactPane() && !w.host.OverlaysBlockingNavigation()
 		if !allowEdgePop {
-			a.compactNavB.phoneRootPopOffset = ui.Point{}
+			w.NavB.PhoneRootPopOffset = ui.Point{}
 		}
 
 		// Animated Push (Session List -> Thread) or Pop (Thread -> Session List).
@@ -139,7 +138,7 @@ func (a *app) renderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, she
 		// move two textures instead of re-rasterizing both screens every frame.
 		if nav.animating {
 			edgeSep := p.Border.Alpha(0.75)
-			underlay := a.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0).
+			underlay := w.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0).
 				Cache().Translate(-windowW*0.22*rootPos, 0)
 			if nav.pushing {
 				underlay.IgnoreInput(true)
@@ -173,26 +172,26 @@ func (a *app) renderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, she
 				Rigid:       true,
 				StartBounds: &ui.Rect{X: 0, Y: h, W: 28, H: 100000},
 				Snap:        ui.Nearest(ui.Point{}, ui.Point{X: dragW}),
-				Animation:   a.gestureNavAnim(c),
+				Animation:   w.GestureNavAnim(c),
 			}
-			threadHost.Draggable(&a.compactNavB.phoneRootPopOffset, dragOpts)
+			threadHost.Draggable(&w.NavB.PhoneRootPopOffset, dragOpts)
 			dragX = threadHost.DragOffset().X
-			if !threadHost.Dragging() && a.compactNavB.phoneRootPopOffset.X >= dragW*0.5 &&
+			if !threadHost.Dragging() && w.NavB.PhoneRootPopOffset.X >= dragW*0.5 &&
 				(disableMotion || !threadHost.Transitioning() || dragX >= dragW*0.92) {
-				a.compactNavA.phoneRootSkipAnim = true
-				a.compactNavB.phoneRootPopOffset = ui.Point{}
-				a.touchHapticLight(c)
-				a.returnToPhoneSessionList(c)
-				a.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0)
+				w.NavA.PhoneRootSkipAnim = true
+				w.NavB.PhoneRootPopOffset = ui.Point{}
+				w.TouchHapticLight(c)
+				w.ReturnToPhoneSessionList(c)
+				w.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0)
 				return
 			}
 			if dragX > 16 && vp.KeyboardOpen {
-				a.blurFocusedInputs(c)
+				w.BlurFocusedInputs(c)
 			}
 			popFrac = max(float32(0), min(float32(1), dragX/dragW))
 		}
 		if popFrac > 0.005 {
-			a.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0).
+			w.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0).
 				Cache().Translate(-windowW*0.22*(1-popFrac), 0).IgnoreInput(true)
 			ui.Box(c.Key("phone-root-scrim")).Absolute().Fill().ZIndex(1).
 				Background(ui.RGBA(0, 0, 0, 0.16*(1-popFrac))).IgnoreInput(true)
@@ -203,9 +202,9 @@ func (a *app) renderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, she
 	})
 }
 
-func (a *app) renderPhonePaneBack(c *ui.Context, p kit.Palette, win *WorkspaceWindow, primaryID, blockID string) {
-	tx := a.tx(c)
-	backSize := a.touchControlSize(c, 28)
+func (w *Controller) renderPhonePaneBack(c *ui.Context, p kit.Palette, win *kit.WorkspaceWindow, primaryID, blockID string) {
+	tx := w.host.Tx(c)
+	backSize := w.TouchControlSize(c, 28)
 	backBtn := ui.ButtonBase(c.Key("phone-pane-back-"+blockID)).
 		Size(backSize, backSize).Shrink(0).Radius(8).Center().
 		Label(tx.NavBack()).Tooltip(tx.NavBack())
@@ -217,43 +216,43 @@ func (a *app) renderPhonePaneBack(c *ui.Context, p kit.Palette, win *WorkspaceWi
 		backBtn.Background(p.Hover)
 		backCol = p.Text
 	}
-	kit.ApplyTouchPressScale(c, backBtn, 0.92, a.agentMotionDisabled(c))
+	kit.ApplyTouchPressScale(c, backBtn, 0.92, kit.MotionDisabled(w.host.Motion(), c))
 	backBtn.Children(func() { kit.NavBackIcon.StandardView(c, backCol) })
 	backBtn.OnClick(func() {
-		a.touchHapticLight(c)
+		w.TouchHapticLight(c)
 		win.FocusedBlockID = primaryID
 		if win.ZoomedBlockID != "" && win.ZoomedBlockID != primaryID {
 			win.ZoomedBlockID = ""
 		}
-		if a.viewport.SlideOverInspector {
-			a.setSlideOverInspectorOpen(win, false)
+		if w.host.Viewport().SlideOverInspector {
+			w.SetSlideOverInspectorOpen(win, false)
 		}
-		a.recordWorkspaceNav()
+		w.host.RecordWorkspaceNav()
 		c.Services().Invalidate()
 	})
 }
 
-func (a *app) renderPhoneCompactChromeBack(c *ui.Context, p kit.Palette) bool {
-	if !a.compactNavA.phoneWorkspace {
+func (w *Controller) RenderPhoneCompactChromeBack(c *ui.Context, p kit.Palette) bool {
+	if !w.NavA.PhoneWorkspace {
 		return false
 	}
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := w.EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil {
 		return false
 	}
 	for _, layer := range win.Layers {
-		if layer.Kind != layerKindTiled || layer.Layout == nil {
+		if layer.Kind != kit.LayerKindTiled || layer.Layout == nil {
 			continue
 		}
 		var tiledIDs []string
-		collectLeafBlockIDs(layer.Layout, &tiledIDs)
+		kit.CollectLeafBlockIDs(layer.Layout, &tiledIDs)
 		if len(tiledIDs) <= 1 {
 			return false
 		}
-		primaryID := a.phonePrimaryBlockID(win, layer)
+		primaryID := w.PhonePrimaryBlockID(win, layer)
 		if primaryID != "" && win.FocusedBlockID != "" && win.FocusedBlockID != primaryID {
-			a.renderPhonePaneBack(c, p, win, primaryID, win.FocusedBlockID)
+			w.renderPhonePaneBack(c, p, win, primaryID, win.FocusedBlockID)
 			return true
 		}
 		return false
@@ -265,10 +264,10 @@ func (a *app) renderPhoneCompactChromeBack(c *ui.Context, p kit.Palette) bool {
 // compact sheets (short or narrow screens, including when an IME is visible) and
 // tablet/desktop centered modals. Returns whether sheet mode is active and the
 // safe maximum scroll-body height so primary actions remain reachable.
-func (a *app) configureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32) {
-	vp := a.viewport
+func (w *Controller) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32) {
+	vp := w.host.Viewport()
 	if vp.WindowW == 0 || vp.WindowH == 0 {
-		vp = a.updateViewportProfile(c)
+		vp = w.UpdateViewportProfile(c)
 	}
 	_, winH := c.Size()
 	top, right, bottom, left := c.SafeArea()
@@ -312,9 +311,9 @@ func (a *app) configureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element,
 // styleAdaptiveDialogPanel applies surface framing for centered dialogs versus
 // flush mobile bottom sheets after configureAdaptiveDialog, keeping controls above
 // the Home Indicator when no software keyboard is open.
-func (a *app) styleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts adaptiveDialogPanelOpts) {
+func (w *Controller) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
 	sheet, borderColor, desktopRadius, topPad, horizPad, bottomPad :=
-		opts.sheet, opts.borderColor, opts.desktopRadius, opts.topPad, opts.horizPad, opts.bottomPad
+		opts.Sheet, opts.BorderColor, opts.DesktopRadius, opts.TopPad, opts.HorizPad, opts.BottomPad
 	if !sheet {
 		if desktopRadius > 0 {
 			panel.Radius(desktopRadius)
@@ -322,9 +321,9 @@ func (a *app) styleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts ada
 		panel.Border(1, borderColor).Padding(topPad, horizPad, bottomPad, horizPad)
 		return
 	}
-	vp := a.viewport
+	vp := w.host.Viewport()
 	if vp.WindowW == 0 || vp.WindowH == 0 {
-		vp = a.updateViewportProfile(c)
+		vp = w.UpdateViewportProfile(c)
 	}
 	_, _, bottom, _ := c.SafeArea()
 	imeOpen := vp.KeyboardOpen || bottom >= kit.KeyboardIMEThreshold
@@ -338,162 +337,125 @@ func (a *app) styleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts ada
 	kit.DrawSheetCrystalRim(panel, c.Theme().Dark, c.Preferences().HighContrast, borderColor)
 }
 
-func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, shell ui.Element, windowW, barHeight float32) {
-	if a.usesPhoneSessionRoot() {
+func (w *Controller) RenderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, shell ui.Element, windowW, barHeight float32) {
+	if w.UsesPhoneSessionRoot() {
 		return
 	}
-	target := kit.BoolToFloat(a.compactNavA.compactSidebarOpen)
-	mode := kit.MotionMode(a.motion)
-	vp := a.viewport
+	target := kit.BoolToFloat(w.NavA.CompactSidebarOpen)
+	mode := kit.MotionMode(w.host.Motion())
+	vp := w.host.Viewport()
 	top, left, bottom := vp.SafeTop, vp.SafeLeft, vp.HWBottom
-	drawerWidth := a.compactDrawerWidth(c, windowW)
+	drawerWidth := w.CompactDrawerWidth(c, windowW)
 	sheetWidth := left + drawerWidth
 	var progress float32
-	if a.compactNavA.compactDrawerDragMode != compactDrawerDragIdle {
-		progress = shell.Jump("compact-drawer", a.compactNavA.compactDrawerDragProgress)
+	if w.NavA.CompactDrawerDragMode != CompactDrawerDragIdle {
+		progress = shell.Jump("compact-drawer", w.NavA.CompactDrawerDragProgress)
 	} else if mode == kit.MotionOff || c.Preferences().ReduceMotion {
 		progress = shell.Jump("compact-drawer", target)
 	} else {
 		progress = shell.AnimateTo("compact-drawer", target, kit.SidebarAnimation(mode))
 	}
-	if progress <= 0.001 && !a.compactNavA.compactSidebarOpen && a.compactNavA.compactDrawerDragMode == compactDrawerDragIdle {
+	if progress <= 0.001 && !w.NavA.CompactSidebarOpen && w.NavA.CompactDrawerDragMode == CompactDrawerDragIdle {
 		return
 	}
 	progress = max(0, min(progress, 1))
 	// Dismiss any active software keyboard once the drawer begins entering so
 	// the keyboard never lingers over the mobile sidebar list.
-	if a.useTouchUI(c) && progress > 0.08 && vp.KeyboardOpen {
-		a.blurFocusedInputs(c)
+	if w.UseTouchUI(c) && progress > 0.08 && vp.KeyboardOpen {
+		w.BlurFocusedInputs(c)
 	}
 	ui.Overlay(c, func() {
 		backdrop := ui.Box(c.Key("compact-sidebar-overlay")).Absolute().Top(0).Right(0).Bottom(0).Left(0).
 			Background(ui.RGBA(0, 0, 0, 0.44*progress)).Modal().Clip()
-		if a.compactNavA.compactSidebarOpen {
-			if a.isDesktopPlatform() && !a.compactNavB.touchInputActive && !kit.UsesTouchControls(c) {
+		if w.NavA.CompactSidebarOpen {
+			if w.IsDesktopPlatform() && !w.NavB.TouchInputActive && !kit.UsesTouchControls(c) {
 				backdrop.HandleInput(func(ev ui.InputEvent) bool {
-					return a.handleCompactSidebarTrackpadCloseWithContext(c, ev)
+					return w.HandleCompactSidebarTrackpadCloseWithContext(c, ev)
 				})
 			}
 			touches := backdrop.Touches()
 			backdropDragging := false
 			var closeX float32
-			if a.useTouchUI(c) {
+			if w.UseTouchUI(c) {
 				dragOpts := ui.DraggableOptions{
 					Axis:      ui.Horizontal,
 					Bounds:    &ui.Rect{X: -sheetWidth, W: sheetWidth},
 					Rigid:     true,
 					Snap:      ui.Nearest(ui.Point{}, ui.Point{X: -sheetWidth}),
-					Animation: a.gestureNavAnim(c),
+					Animation: w.GestureNavAnim(c),
 				}
-				backdrop.Draggable(&a.compactNavB.compactDrawerCloseOffset, dragOpts)
+				backdrop.Draggable(&w.NavB.CompactDrawerCloseOffset, dragOpts)
 				backdropDragging = backdrop.Dragging()
 				closeX = backdrop.DragOffset().X
 				backdrop.Translate(-closeX, 0)
 				disableMotion := mode == kit.MotionOff || c.Preferences().ReduceMotion || c.Instant()
-				if !backdropDragging && a.compactNavB.compactDrawerCloseOffset.X <= -sheetWidth*0.5 &&
+				if !backdropDragging && w.NavB.CompactDrawerCloseOffset.X <= -sheetWidth*0.5 &&
 					(disableMotion || !backdrop.Transitioning() || closeX <= -sheetWidth*0.92) {
-					a.compactNavA.compactSidebarOpen = false
-					a.compactNavB.compactDrawerCloseOffset = ui.Point{}
-					a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
+					w.NavA.CompactSidebarOpen = false
+					w.NavB.CompactDrawerCloseOffset = ui.Point{}
+					w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
 					shell.Jump("compact-drawer", 0)
-					a.markVisibleActiveSessionRead()
-					a.touchHapticLight(c)
+					w.host.MarkVisibleActiveSessionRead()
+					w.TouchHapticLight(c)
 					c.Invalidate()
 					return
 				}
 				if backdropDragging || closeX < -0.5 {
 					progress = max(0, min(1, 1+closeX/max(1, sheetWidth)))
 					progress = shell.Jump("compact-drawer", progress)
-					a.compactNavA.compactDrawerDragMode = compactDrawerDragClose
-					a.compactNavA.compactDrawerDragProgress = progress
+					w.NavA.CompactDrawerDragMode = CompactDrawerDragClose
+					w.NavA.CompactDrawerDragProgress = progress
 					backdrop.Background(ui.RGBA(0, 0, 0, 0.44*progress))
-				} else if a.compactNavB.compactDrawerCloseOffset.X == 0 && len(touches) == 0 && a.compactNavA.compactDrawerDragMode == compactDrawerDragClose {
-					a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
+				} else if w.NavB.CompactDrawerCloseOffset.X == 0 && len(touches) == 0 && w.NavA.CompactDrawerDragMode == CompactDrawerDragClose {
+					w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
 				}
 			}
 			if len(touches) > 0 && !backdropDragging && closeX >= -0.5 {
-				a.handleCompactSidebarTouchClose(c, touches, drawerWidth)
-				if a.compactNavA.compactDrawerDragMode == compactDrawerDragClose {
-					progress = shell.Jump("compact-drawer", a.compactNavA.compactDrawerDragProgress)
+				w.handleCompactSidebarTouchClose(c, touches, drawerWidth)
+				if w.NavA.CompactDrawerDragMode == CompactDrawerDragClose {
+					progress = shell.Jump("compact-drawer", w.NavA.CompactDrawerDragProgress)
 					backdrop.Background(ui.RGBA(0, 0, 0, 0.44*progress))
 				}
 			}
 		} else {
-			a.compactNavB.compactDrawerCloseOffset = ui.Point{}
+			w.NavB.CompactDrawerCloseOffset = ui.Point{}
 		}
-		keys := shortcutsui.Key(a.prefs.Shortcuts, "client.sidebar.toggle")
-		mods, key, haveKey := shortcutsui.Parse(keys)
-		if backdrop.OverlayShortcut(0, ui.KeyEscape) ||
-			(haveKey && shortcutsui.ExecutableWinner(a.prefs.Shortcuts, keys) == "client.sidebar.toggle" && backdrop.OverlayShortcut(mods, key)) {
-			a.compactNavA.compactSidebarOpen = false
-			a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
-			a.markVisibleActiveSessionRead()
+		mods, key, haveKey := w.host.SidebarToggleShortcut()
+		if backdrop.OverlayShortcut(0, ui.KeyEscape) || (haveKey && backdrop.OverlayShortcut(mods, key)) {
+			w.NavA.CompactSidebarOpen = false
+			w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
+			w.host.MarkVisibleActiveSessionRead()
 		}
 		backdrop.Children(func() {
 			ui.ButtonBase(c.Key("compact-sidebar-mask")).Absolute().Top(0).Right(0).Bottom(0).
 				Left(sheetWidth * progress).AccessHidden(true).TabStop(false).KeepFocus().
 				OnClick(func() {
-					a.touchHapticLight(c)
-					a.compactNavA.compactSidebarOpen = false
-					a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
-					a.markVisibleActiveSessionRead()
+					w.TouchHapticLight(c)
+					w.NavA.CompactSidebarOpen = false
+					w.NavA.CompactDrawerDragMode = CompactDrawerDragIdle
+					w.host.MarkVisibleActiveSessionRead()
 				})
-			_, surface, _, _ := a.mainSurfaces(t, p)
+			_, surface, _, _ := w.host.MainSurfaces(t, p)
 			if surface.A < 255 {
 				surface = p.Canvas.Mix(surface, float32(surface.A)/255)
 			}
 			surface.A = 255
-			edge, edgeWidth := a.sidebarEdgeColor(t.Dark, p)
-			drawer := ui.Column(c.Key("sidebar-slot")).Bind(&a.shell().LayoutGuides.Sidebar).Absolute().
+			edge, edgeWidth := w.host.SidebarEdgeColor(t.Dark, p)
+			drawer := ui.Column(c.Key("sidebar-slot")).Bind(w.host.SidebarGuideHandle()).Absolute().
 				Top(0).Bottom(0).Left(0).Width(sheetWidth).Padding(top, 0, bottom, left).
 				Translate((progress-1)*sheetWidth, 0).
 				Shadow(10, 0, 28, 0, ui.RGBA(0, 0, 0, 0.28*progress)).
-				Clip().IgnoreInput(!a.compactNavA.compactSidebarOpen && a.compactNavA.compactDrawerDragMode == compactDrawerDragIdle)
+				Clip().IgnoreInput(!w.NavA.CompactSidebarOpen && w.NavA.CompactDrawerDragMode == CompactDrawerDragIdle)
 			if progress > 0.001 && progress < 0.999 {
 				drawer.Cache()
 			}
-			kit.ApplyMobileOverlayPaneGlass(c, drawer, surface, a.isDesktopPlatform(), a.material == 0)
+			kit.ApplyMobileOverlayPaneGlass(c, drawer, surface, w.IsDesktopPlatform(), w.host.Material() == 0)
 			if edge.A > 0 {
 				drawer.BorderWidth(0, edgeWidth, 0, 0).BorderColor(edge)
 			}
-			drawer.Children(func() { a.sidebar(c, t, p, m, barHeight) })
-			a.shell().TrackLayoutGuide(a.tx(c).LayoutGuidesSidebar(), &a.shell().LayoutGuides.Sidebar)
+			drawer.Children(func() { w.Sidebar(c, t, p, m, barHeight) })
+			w.host.TrackLayoutGuide(w.host.Tx(c).LayoutGuidesSidebar(), w.host.SidebarGuideHandle())
 		})
 	})
 }
 
-func agentComposerSubmitKey(k ui.TextKey, touchControls bool) bool {
-	if k.Key != ui.KeyEnter {
-		return false
-	}
-	if touchControls {
-		return k.Mods == ui.Cmd || k.Mods == ui.Super
-	}
-	return k.Mods == 0 || k.Mods == ui.Cmd || k.Mods == ui.Super
-}
-
-// agentComposerAlternateSubmitKey reports whether k requests the alternate
-// running-turn follow-up mode (Steer when default is Queue, or Queue when
-// default is Steer). On desktop, ⌘↩ / Super+↩ overrides plain ↩; on touch
-// devices with a hardware keyboard (where ⌘↩ is primary submit), ⌘⇧↩, ⌘⌥↩,
-// or Ctrl+↩ triggers the alternate mode.
-func agentComposerAlternateSubmitKey(k ui.TextKey, touchControls bool) bool {
-	if k.Key != ui.KeyEnter {
-		return false
-	}
-	if !touchControls {
-		return k.Mods == ui.Cmd || k.Mods == ui.Super
-	}
-	return k.Mods == (ui.Cmd|ui.Shift) ||
-		k.Mods == (ui.Super|ui.Shift) ||
-		k.Mods == (ui.Cmd|ui.Alt) ||
-		k.Mods == (ui.Super|ui.Alt) ||
-		(ui.Cmd != ui.Ctrl && k.Mods == ui.Ctrl)
-}
-
-func agentComposerSubmitHint(c *ui.Context) string {
-	if kit.UsesTouchControls(c) {
-		return " (⌘↩)"
-	}
-	return " (↩)"
-}

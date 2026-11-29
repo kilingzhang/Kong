@@ -46,7 +46,7 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	// 1. Empty running turn renders pure flush-left "Working".

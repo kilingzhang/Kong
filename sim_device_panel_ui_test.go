@@ -3,6 +3,7 @@
 package main
 
 import (
+	"kong/internal/ui/workspace"
 	"encoding/json"
 	"os"
 	"strings"
@@ -25,15 +26,15 @@ func seedDeviceUIState(a *app, state kongproto.ServiceState) *simdevices.ServerC
 func TestDevicePanelSetupWizardFlow(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.setLanguage("en")
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	chatBlk := wl.createBlock(blockKindAgentChat)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	chatBlk := wl.CreateBlock(blockKindAgentChat)
 	win.Layers[0].Layout = &SplitNode{BlockID: chatBlk.ID}
 	win.FocusedBlockID = chatBlk.ID
 
-	rpID := a.ensureWorkspaceRightPanelOpen(chatBlk.ID)
+	rpID := a.wsCtrl().EnsureWorkspaceRightPanelOpen(chatBlk.ID)
 	rpBlk := wl.Blocks[rpID]
-	a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
+	a.wsCtrl().OpenRightPanelSurface(chatBlk.ID, rpKindDevice, "")
 
 	st := seedDeviceUIState(a, kongproto.ServiceState{
 		HostStatus:          kongproto.HostStatusReady,
@@ -56,7 +57,7 @@ func TestDevicePanelSetupWizardFlow(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 520})
+		a.wsCtrl().RenderRightPanelBlock(c, rpBlk, workspace.RightPanelBlockOpts{Theme: c.Theme(), Pal: p, Met: kit.Metrics(false), ContentPaneW: 520})
 	}, 520, 680)
 	tt.Frame()
 
@@ -105,15 +106,15 @@ func TestDevicePanelSetupWizardFlow(t *testing.T) {
 func TestDevicePanelPickerGroupedAndWarnings(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.setLanguage("zh-Hans")
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	chatBlk := wl.createBlock(blockKindAgentChat)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	chatBlk := wl.CreateBlock(blockKindAgentChat)
 	win.Layers[0].Layout = &SplitNode{BlockID: chatBlk.ID}
 	win.FocusedBlockID = chatBlk.ID
 
-	rpID := a.ensureWorkspaceRightPanelOpen(chatBlk.ID)
+	rpID := a.wsCtrl().EnsureWorkspaceRightPanelOpen(chatBlk.ID)
 	rpBlk := wl.Blocks[rpID]
-	a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
+	a.wsCtrl().OpenRightPanelSurface(chatBlk.ID, rpKindDevice, "")
 
 	seedDeviceUIState(a, kongproto.ServiceState{
 		HostStatus:          kongproto.HostStatusReady,
@@ -145,7 +146,7 @@ func TestDevicePanelPickerGroupedAndWarnings(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 500})
+		a.wsCtrl().RenderRightPanelBlock(c, rpBlk, workspace.RightPanelBlockOpts{Theme: c.Theme(), Pal: p, Met: kit.Metrics(false), ContentPaneW: 500})
 	}, 500, 680)
 	tt.Frame()
 
@@ -176,15 +177,15 @@ func TestDevicePanelPickerGroupedAndWarnings(t *testing.T) {
 func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.setLanguage("en")
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	chatBlk := wl.createBlock(blockKindAgentChat)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	chatBlk := wl.CreateBlock(blockKindAgentChat)
 	win.Layers[0].Layout = &SplitNode{BlockID: chatBlk.ID}
 	win.FocusedBlockID = chatBlk.ID
 
-	rpID := a.ensureWorkspaceRightPanelOpen(chatBlk.ID)
+	rpID := a.wsCtrl().EnsureWorkspaceRightPanelOpen(chatBlk.ID)
 	rpBlk := wl.Blocks[rpID]
-	rp := a.ensureRightPanelPane(rpID)
+	rp := a.wsCtrl().EnsureRightPanelPane(rpID)
 
 	st := seedDeviceUIState(a, kongproto.ServiceState{
 		HostStatus:          kongproto.HostStatusReady,
@@ -208,9 +209,9 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 		Platform: kongproto.PlatformIOS,
 		Name:     "iPhone 18 Pro",
 	}
-	surfID := a.openRightPanelDeviceTarget(chatBlk.ID, target)
+	surfID := a.wsCtrl().OpenRightPanelDeviceTarget(chatBlk.ID, target)
 	var devSurf *rightPanelSurface
-	for _, s := range rp.surfaces {
+	for _, s := range rp.Surfaces {
 		if s.ID == surfID {
 			devSurf = s
 			break
@@ -222,7 +223,7 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 760})
+		a.wsCtrl().RenderRightPanelBlock(c, rpBlk, workspace.RightPanelBlockOpts{Theme: c.Theme(), Pal: p, Met: kit.Metrics(false), ContentPaneW: 760})
 		a.subsystems.simDevices.RenderFloatingMiniPlayer(c, c.Theme(), p)
 	}, 760, 720)
 	tt.Frame()
@@ -235,8 +236,9 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	}
 	tt.ClickAt(flatBtn.Bounds.X+flatBtn.Bounds.W/2, flatBtn.Bounds.Y+flatBtn.Bounds.H/2)
 	tt.Frame()
-	if devSurf.devView.DevicePresentation != "flat" {
-		t.Fatalf("expected DevicePresentation=flat, got %q", devSurf.devView.DevicePresentation)
+	dv, _ := devSurf.DevView.(*simdevices.SurfaceViewerState)
+	if dv == nil || dv.DevicePresentation != "flat" {
+		t.Fatalf("expected DevicePresentation=flat, got %+v", dv)
 	}
 
 	// 2. Open Device Tools Drawer
@@ -246,7 +248,7 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	}
 	tt.ClickAt(toolsBtn.Bounds.X+toolsBtn.Bounds.W/2, toolsBtn.Bounds.Y+toolsBtn.Bounds.H/2)
 	tt.Frame()
-	if !devSurf.devView.DeviceToolsOpen {
+	if !dv.DeviceToolsOpen {
 		t.Fatal("expected DeviceToolsOpen=true after clicking tools button")
 	}
 	texts := strings.Join(tt.Texts(), " | ")
@@ -297,7 +299,7 @@ func TestDeviceSettingsMobileDevicesAndSources(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.setLanguage("en")
 	desktop := true
-	a.compactNavB.platformDesktopOverride = &desktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 	a.gwMgr().ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: "self", HostID: "hostid-local", Label: "Local Mac", IsIngress: true, IsLocalMachine: true, Online: true, Direct: true, ActiveRoute: "local"},
 		{ID: "host:mac-mini", HostID: "hostid-mini", Label: "Mac Mini", Online: true, Direct: true, ActiveRoute: "ssh"},
@@ -361,16 +363,16 @@ func TestDeviceSettingsMobileDevicesAndSources(t *testing.T) {
 func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.setLanguage("en")
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	chatBlk := wl.createBlock(blockKindAgentChat)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	chatBlk := wl.CreateBlock(blockKindAgentChat)
 	chatBlk.SessionID = "thread-dev-1"
 	win.Layers[0].Layout = &SplitNode{BlockID: chatBlk.ID}
 	win.FocusedBlockID = chatBlk.ID
 
-	rpID := a.ensureWorkspaceRightPanelOpen(chatBlk.ID)
+	rpID := a.wsCtrl().EnsureWorkspaceRightPanelOpen(chatBlk.ID)
 	rpBlk := wl.Blocks[rpID]
-	rp := a.ensureRightPanelPane(rpID)
+	rp := a.wsCtrl().EnsureRightPanelPane(rpID)
 
 	st := seedDeviceUIState(a, kongproto.ServiceState{
 		HostStatus:          kongproto.HostStatusReady,
@@ -403,7 +405,7 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 	}
 
 	// 1. iOS Workspace + Tools Drawer parity
-	surfID := a.openRightPanelDeviceTarget(chatBlk.ID, simdevices.TargetRef{
+	surfID := a.wsCtrl().OpenRightPanelDeviceTarget(chatBlk.ID, simdevices.TargetRef{
 		ServerID: localServerID,
 		HostID:   kongproto.LocalHostID,
 		DeviceID: "IOS-1",
@@ -411,18 +413,23 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 		Name:     "iPhone 18 Pro",
 	})
 	var devSurf *rightPanelSurface
-	for _, s := range rp.surfaces {
+	for _, s := range rp.Surfaces {
 		if s.ID == surfID {
 			devSurf = s
 			break
 		}
 	}
-	devSurf.devView.DeviceToolsOpen = true
-	devSurf.devView.DeviceAxOverlay = true
+	dv, _ := devSurf.DevView.(*simdevices.SurfaceViewerState)
+	if dv == nil {
+		dv = &simdevices.SurfaceViewerState{}
+		devSurf.DevView = dv
+	}
+	dv.DeviceToolsOpen = true
+	dv.DeviceAxOverlay = true
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 760})
+		a.wsCtrl().RenderRightPanelBlock(c, rpBlk, workspace.RightPanelBlockOpts{Theme: c.Theme(), Pal: p, Met: kit.Metrics(false), ContentPaneW: 760})
 	}, 760, 1200)
 	tt.Frame()
 
@@ -454,14 +461,14 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 	}
 
 	// 2. Android Tools Drawer parity (Orientation shown; Clear location, Reset permission, Face ID, Push hidden)
-	devSurf.devView.DeviceTarget = &simdevices.TargetRef{
+	dv.DeviceTarget = &simdevices.TargetRef{
 		ServerID: localServerID,
 		HostID:   kongproto.LocalHostID,
 		DeviceID: "AND-1",
 		Platform: kongproto.PlatformAndroid,
 		Name:     "Pixel 9",
 	}
-	devSurf.devView.DeviceAxOverlay = false
+	dv.DeviceAxOverlay = false
 	tt.Frame()
 
 	andTexts := strings.Join(tt.Texts(), " | ")
@@ -487,7 +494,7 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 	}
 
 	// 3. External session close reconciles open workspace back to picker + renders failed host update banner
-	devSurf.devView.DeviceTarget = &simdevices.TargetRef{
+	dv.DeviceTarget = &simdevices.TargetRef{
 		ServerID: localServerID,
 		HostID:   kongproto.LocalHostID,
 		DeviceID: "IOS-1",
@@ -507,7 +514,7 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 		Sessions: []kongproto.DeviceSession{},
 		Revision: 3,
 	})
-	if devSurf.devView.DeviceTarget != nil {
+	if dv.DeviceTarget != nil {
 		t.Fatal("expected active workspace target to clear when its session ends externally")
 	}
 	tt.Frame()

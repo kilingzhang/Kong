@@ -37,13 +37,13 @@ func (a *app) isMainSurfaceHidden(c *ui.Context) bool {
 
 func (a *app) pixelFluidEnv(c *ui.Context, disableMotion bool) kit.PixelFluidEnv {
 	var safeTop float32
-	if c != nil && !a.isDesktopPlatform() {
+	if c != nil && !a.wsCtrl().IsDesktopPlatform() {
 		safeTop = a.viewport.SafeTop
 	}
 	return kit.PixelFluidEnv{
 		SeedOverride:  a.agent.cosmosSeedOverride,
 		Motion:        kit.MotionMode(a.motion),
-		Desktop:       a.isDesktopPlatform(),
+		Desktop:       a.wsCtrl().IsDesktopPlatform(),
 		GlassMaterial: a.material == 0,
 		SafeTop:       safeTop,
 		DisableMotion: disableMotion,
@@ -74,22 +74,22 @@ type shellHost struct {
 func (h *shellHost) Prefs() *prefs.Preferences               { return &h.a.prefs }
 func (h *shellHost) Messages(c *ui.Context) locales.Messages { return h.a.tx(c) }
 func (h *shellHost) EffectiveLocale(c *ui.Context) string    { return h.a.effectiveLocale(c) }
-func (h *shellHost) IsDesktopPlatform() bool                 { return h.a.isDesktopPlatform() }
-func (h *shellHost) UseTouchUI(c *ui.Context) bool           { return h.a.useTouchUI(c) }
+func (h *shellHost) IsDesktopPlatform() bool                 { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *shellHost) UseTouchUI(c *ui.Context) bool           { return h.a.wsCtrl().UseTouchUI(c) }
 func (h *shellHost) TouchControlSize(c *ui.Context, b float32) float32 {
-	return h.a.touchControlSize(c, b)
+	return h.a.wsCtrl().TouchControlSize(c, b)
 }
-func (h *shellHost) TouchHapticLight(c *ui.Context)              { h.a.touchHapticLight(c) }
-func (h *shellHost) TouchHapticMedium(c *ui.Context)             { h.a.touchHapticMedium(c) }
-func (h *shellHost) TouchHapticSelection(c *ui.Context)          { h.a.touchHapticSelection(c) }
-func (h *shellHost) GestureNavAnim(c *ui.Context) ui.Animation   { return h.a.gestureNavAnim(c) }
-func (h *shellHost) GestureSheetAnim(c *ui.Context) ui.Animation { return h.a.gestureSheetAnim(c) }
+func (h *shellHost) TouchHapticLight(c *ui.Context)              { h.a.wsCtrl().TouchHapticLight(c) }
+func (h *shellHost) TouchHapticMedium(c *ui.Context)             { h.a.wsCtrl().TouchHapticMedium(c) }
+func (h *shellHost) TouchHapticSelection(c *ui.Context)          { h.a.wsCtrl().TouchHapticSelection(c) }
+func (h *shellHost) GestureNavAnim(c *ui.Context) ui.Animation   { return h.a.wsCtrl().GestureNavAnim(c) }
+func (h *shellHost) GestureSheetAnim(c *ui.Context) ui.Animation { return h.a.wsCtrl().GestureSheetAnim(c) }
 func (h *shellHost) Viewport() kit.ViewportProfile               { return h.a.viewport }
 func (h *shellHost) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
-	return h.a.updateViewportProfile(c)
+	return h.a.wsCtrl().UpdateViewportProfile(c)
 }
 func (h *shellHost) EffectiveSidebarWidth(winW float32) float32 {
-	return h.a.effectiveSidebarWidth(winW)
+	return h.a.wsCtrl().EffectiveSidebarWidth(winW)
 }
 
 func (h *shellHost) MaterialPtr() *int                      { return &h.a.material }
@@ -118,7 +118,7 @@ func (h *shellHost) ToggleMainWindowFullScreen() {
 func (h *shellHost) PreferencesChanged()           { h.a.preferencesChanged() }
 func (h *shellHost) SetLanguage(lang string)       { h.a.setLanguage(lang) }
 func (h *shellHost) RefreshMain()                  { h.a.refreshMain() }
-func (h *shellHost) OpenMainWindow()               { h.a.openMainWindow() }
+func (h *shellHost) OpenMainWindow()               { h.a.wsCtrl().OpenMainWindow() }
 func (h *shellHost) CloseQuickPalette()            { h.a.sidebarUI().CloseQuickPalette() }
 func (h *shellHost) MarkVisibleActiveSessionRead() { h.a.markVisibleActiveSessionRead() }
 func (h *shellHost) BindActivePaneToSession(sessionID string) {
@@ -191,7 +191,7 @@ func (h *shellHost) IsReleaseBuild() bool {
 }
 
 func (h *shellHost) PushLocalOnboardingCompletedAsync() {
-	if h.a == nil || !h.a.isDesktopPlatform() {
+	if h.a == nil || !h.a.wsCtrl().IsDesktopPlatform() {
 		return
 	}
 	nc, _ := h.a.gwMgr().NodeConfigFor(localServerID)
@@ -272,8 +272,8 @@ func (h *shellHost) OpenProjectPicker(targetBlockID string) {
 }
 
 func (h *shellHost) primaryOnboardingBlockID() string {
-	if wl := h.a.ensureLayout(); wl != nil {
-		if win := wl.activeWindow(); win != nil {
+	if wl := h.a.wsCtrl().EnsureLayout(); wl != nil {
+		if win := wl.ActiveWindow(); win != nil {
 			if blk := h.a.primaryChatBlockInWindow(win); blk != nil {
 				return blk.ID
 			}
@@ -416,7 +416,7 @@ func (a *app) canPairServer() bool {
 
 func (a *app) showDevicesSettings() {
 	a.settings.Navigate(0)
-	a.compactNavB.serverScroll.ScrollTo(0, 0, ui.Animation{})
+	a.auxScrolls.serverScroll.ScrollTo(0, 0, ui.Animation{})
 	a.backgrounded = false
 	a.shell().UpdateDockVisibility()
 	a.openSettings()
@@ -507,7 +507,7 @@ func (h *shellHost) RefreshServerStatus() { h.a.gwMgr().RefreshServerStatus() }
 func (h *shellHost) OpenUsageFromTray() {
 	h.a.backgrounded = false
 	h.a.shell().UpdateDockVisibility()
-	h.a.openMainWindow()
+	h.a.wsCtrl().OpenMainWindow()
 	h.a.usage.OpenModal()
 }
 func (h *shellHost) OpenSettingsFromTray() {
@@ -575,28 +575,28 @@ func (h *shellHost) HasOpenMediaModal() bool {
 }
 
 func (h *shellHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	return h.a.configureAdaptiveDialog(c, backdrop, panel, maxW)
+	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
 }
 
 func (h *shellHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts shellui.AdaptiveDialogPanelOpts) {
-	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
-		sheet:         opts.Sheet,
-		borderColor:   opts.BorderColor,
-		desktopRadius: opts.DesktopRadius,
-		topPad:        opts.TopPad,
-		horizPad:      opts.HorizPad,
-		bottomPad:     opts.BottomPad,
+	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
+		Sheet:         opts.Sheet,
+		BorderColor:   opts.BorderColor,
+		DesktopRadius: opts.DesktopRadius,
+		TopPad:        opts.TopPad,
+		HorizPad:      opts.HorizPad,
+		BottomPad:     opts.BottomPad,
 	})
 }
 
 func (h *shellHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts shellui.AdaptiveSheetGestureOpts) bool {
-	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
-		key:         opts.Key,
-		sheet:       opts.Sheet,
-		open:        opts.Open,
-		onDismiss:   opts.OnDismiss,
-		baseAlpha:   opts.BaseAlpha,
-		borderColor: opts.BorderColor,
+	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
+		Key:         opts.Key,
+		Sheet:       opts.Sheet,
+		Open:        opts.Open,
+		OnDismiss:   opts.OnDismiss,
+		BaseAlpha:   opts.BaseAlpha,
+		BorderColor: opts.BorderColor,
 	})
 }
 
@@ -665,7 +665,7 @@ type mobileRuntimeHost struct {
 	a *app
 }
 
-func (h *mobileRuntimeHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
+func (h *mobileRuntimeHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *mobileRuntimeHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
 func (h *mobileRuntimeHost) AllowQuit() bool         { return h.a.allowQuit }
 func (h *mobileRuntimeHost) ServerGen() uint64       { return h.a.server.Gen }
@@ -830,7 +830,7 @@ func (h *mobileRuntimeHost) ResolveSessionID(rawID string) (string, bool) {
 }
 
 func (h *mobileRuntimeHost) OpenSessionDeepLink(resolved string) {
-	h.a.enterPhoneThreadView()
+	h.a.wsCtrl().EnterPhoneThreadView()
 	h.a.bindActivePaneToSession(resolved)
 	h.a.invalidateAllWindows()
 }

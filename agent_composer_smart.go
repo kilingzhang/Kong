@@ -537,7 +537,7 @@ func (a *app) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Element, ar
 				kit.ApplyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
 				closeBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 				closeBtn.OnClick(func() {
-					a.touchHapticLight(c)
+					a.wsCtrl().TouchHapticLight(c)
 					local.dismiss(trig)
 					pv.triggerUI.composerTriggerKind = ""
 					pv.triggerUI.composerTriggerIdx = 0
@@ -571,9 +571,9 @@ func (a *app) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Element, ar
 
 		vp := a.viewport
 		if vp.WindowW == 0 {
-			vp = a.updateViewportProfile(c)
+			vp = a.wsCtrl().UpdateViewportProfile(c)
 		}
-		touch := a.useTouchUI(c)
+		touch := a.wsCtrl().UseTouchUI(c)
 		maxScrollH := float32(220)
 		availAboveKB := vp.WindowH - vp.SafeTop - vp.SafeBottom - pv.composerH - 64
 		if availAboveKB > 0 {
@@ -647,7 +647,7 @@ func (a *app) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Element, ar
 						}
 					})
 					row.OnClick(func() {
-						a.touchHapticSelection(c)
+						a.wsCtrl().TouchHapticSelection(c)
 						a.acceptAgentComposerPopupItem(c, agentComposerTriggerArgs{
 							blk: blk, pv: pv, proj: proj,
 							effModel: effModel, shownEffort: shownEffort, effSandbox: effSandbox,

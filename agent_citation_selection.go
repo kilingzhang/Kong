@@ -353,7 +353,7 @@ func (a *app) selectionHostBlockID(blockID string) string {
 	if a == nil || blockID == "" {
 		return blockID
 	}
-	if rpID := a.rightPanelOwningSubBlock(blockID); rpID != "" {
+	if rpID := a.wsCtrl().RightPanelOwningSubBlock(blockID); rpID != "" {
 		return rpID
 	}
 	return blockID
@@ -571,7 +571,7 @@ func (a *app) resolveSelectionTargetChat(blk *UIBlock, ownerChat *UIBlock) *UIBl
 			}
 		}
 	}
-	if win := a.layout.activeWindow(); win != nil {
+	if win := a.layout.ActiveWindow(); win != nil {
 		if b := a.layout.Blocks[win.FocusedBlockID]; b != nil && b.Kind == blockKindAgentChat {
 			return b
 		}
@@ -641,7 +641,7 @@ func (a *app) citePanelSelectionToChat(c *ui.Context, targetChat *UIBlock, sel c
 	if pv == nil {
 		return
 	}
-	_, root, _, _ := a.agentBlockEffectiveServerAndRoot(targetChat)
+	_, root, _, _ := a.wsCtrl().AgentBlockEffectiveServerAndRoot(targetChat)
 	formatted := formatPanelSelectionCitation(sel, root)
 	if formatted == "" {
 		return
@@ -668,7 +668,7 @@ func (a *app) citePanelSelectionToChat(c *ui.Context, targetChat *UIBlock, sel c
 		sel.Clear()
 	}
 	if a.layout != nil {
-		if win := a.layout.activeWindow(); win != nil {
+		if win := a.layout.ActiveWindow(); win != nil {
 			win.FocusedBlockID = targetChat.ID
 		}
 	}
@@ -828,7 +828,7 @@ func (a *app) renderSelectionToolbarBar(c *ui.Context, host ui.Element, args sel
 		}
 	}
 	const inset, gap, fontSize = 8, 5, 11.5
-	touchUI := a.useTouchUI(c) || !a.isDesktopPlatform()
+	touchUI := a.wsCtrl().UseTouchUI(c) || !a.wsCtrl().IsDesktopPlatform()
 	vertGap := float32(gap)
 	height := float32(24)
 	padX := float32(inset)

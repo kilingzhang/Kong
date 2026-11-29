@@ -398,7 +398,7 @@ func TestFakeSDKPureUICapabilityDrivenControls(t *testing.T) {
 		t.Fatalf("expected background Stop button when SupportsStopBackgroundTask is enabled, texts=%v", tt.Texts())
 	}
 
-	blkID := h.app.ensureLayout().activeWindow().FocusedBlockID
+	blkID := h.app.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := h.app.agent.ensurePaneView(blkID)
 	pv.pickerUI.modelPickerOpen = true
 	tt.Frame()

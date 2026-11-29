@@ -208,8 +208,8 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	expectedTarget := matches[1].ID
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if got := a.ensureLayout().activeWindow().FocusedBlockID; a.ensureLayout().Blocks[got].SessionID != expectedTarget {
-		t.Fatalf("expected Enter to bind highlighted session %s, got %s", expectedTarget, a.ensureLayout().Blocks[got].SessionID)
+	if got := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID; a.wsCtrl().EnsureLayout().Blocks[got].SessionID != expectedTarget {
+		t.Fatalf("expected Enter to bind highlighted session %s, got %s", expectedTarget, a.wsCtrl().EnsureLayout().Blocks[got].SessionID)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -572,7 +572,7 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	if !tt.HasText(m.AgentEmptySessionReady()) {
 		t.Fatalf("expected right-hand New Session hero %q to appear immediately", m.AgentEmptySessionReady())
 	}
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if blk == nil || blk.SessionID != "" {
 		t.Fatalf("expected unbound draft pane after clicking New chat, got blk=%+v", blk)
 	}
@@ -613,7 +613,7 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	if tt.HasText(m.SidebarNewSessionPickerTitle()) || len(a.agent.index.Sessions) != beforeCount {
 		t.Fatal("single filtered project should open right-hand draft directly without picker or creating a session")
 	}
-	blk = a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk = a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if blk.SessionID != "" {
 		t.Fatalf("expected unbound draft pane for single filtered project, got SessionID=%q", blk.SessionID)
 	}
@@ -630,10 +630,10 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	if err := os.WriteFile(sampleFile, []byte("# Alpha Repo\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.explorer().OpenFilePreviewFromBlock(chatID, env.proj1.RootPath, kit.FilePreviewTarget{Path: sampleFile})
 	tt.Frame()
-	if previewBlk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]; previewBlk == nil || previewBlk.Kind != blockKindFilePreview {
+	if previewBlk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]; previewBlk == nil || previewBlk.Kind != blockKindFilePreview {
 		t.Fatalf("expected split file preview pane to be focused before clicking New chat, got %+v", previewBlk)
 	}
 	tt.ClickAt(hdrNew.X+hdrNew.W/2, hdrNew.Y+hdrNew.H/2)
@@ -643,16 +643,16 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	}
 	// Close the split preview pane and focus back to clean state, then test single-pane file preview fallback.
 	var splitIDs []string
-	if win := a.ensureLayout().activeWindow(); win != nil && len(win.Layers) > 0 {
-		collectLeafBlockIDs(win.Layers[0].Layout, &splitIDs)
+	if win := a.wsCtrl().EnsureLayout().ActiveWindow(); win != nil && len(win.Layers) > 0 {
+		kit.CollectLeafBlockIDs(win.Layers[0].Layout, &splitIDs)
 	}
 	for _, id := range splitIDs {
-		if b := a.ensureLayout().Blocks[id]; b != nil && b.Kind == blockKindFilePreview {
-			a.ensureLayout().closeBlock(id)
+		if b := a.wsCtrl().EnsureLayout().Blocks[id]; b != nil && b.Kind == blockKindFilePreview {
+			a.wsCtrl().EnsureLayout().CloseBlock(id)
 		}
 	}
 	tt.Frame()
-	soleBlk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	soleBlk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	soleBlk.Kind = blockKindFilePreview
 	soleBlk.FilePath = sampleFile
 	soleBlk.SessionID = ""
@@ -672,7 +672,7 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	if len(a.agent.index.Sessions) != beforeCount {
 		t.Fatal("⇧⌘N session.new shortcut should not create a session before sending")
 	}
-	blk = a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk = a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if blk.SessionID != "" {
 		t.Fatalf("expected unbound draft after ⇧⌘N, got SessionID=%q", blk.SessionID)
 	}
@@ -1048,7 +1048,7 @@ func TestSidebarShelvesScrollTogetherInCompactWindow(t *testing.T) {
 	a.agent.sidebarShelves.WorkingExpanded = true
 	a.agent.sidebarShelves.SettledExpanded = true
 	tt.SetSize(640, 556)
-	a.compactNavA.compactSidebarOpen = true
+	a.wsCtrl().NavA.CompactSidebarOpen = true
 	tt.Frame()
 
 	scroll := &a.agent.sidebarShelves.SidebarListScroll
@@ -1123,21 +1123,21 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	// 3. Back via shortcut (⌘[), mouse thumb button (KeyBack), and content swipe.
 	tt.Key(ui.Super, ui.KeyBracketLeft) // -> File Preview
 	tt.Frame()
-	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if blk.Kind != blockKindFilePreview || blk.FilePath != previewFile {
 		t.Fatalf("Back #1 expected file preview %q, got kind=%q path=%q", previewFile, blk.Kind, blk.FilePath)
 	}
 
 	tt.Key(0, ui.KeyBack) // mouse side button Back -> s2
 	tt.Frame()
-	blk = a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk = a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if blk.SessionID != env.s2.ID {
 		t.Fatalf("KeyBack expected session %s, got %s", env.s2.ID, blk.SessionID)
 	}
 
 	tt.Key(ui.Super, ui.KeyBracketLeft) // ⌘[ -> s1
 	tt.Frame()
-	blk = a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk = a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if blk.SessionID != env.s1.ID {
 		t.Fatalf("⌘[ expected session %s, got %s", env.s1.ID, blk.SessionID)
 	}
@@ -1145,7 +1145,7 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	// 4. Forward via ⌘], KeyForward, and content horizontal swipe.
 	tt.Key(ui.Super, ui.KeyBracketRight) // ⌘] -> s2
 	tt.Frame()
-	if blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]; blk.SessionID != env.s2.ID {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]; blk.SessionID != env.s2.ID {
 		t.Fatalf("⌘] expected session %s, got %s", env.s2.ID, blk.SessionID)
 	}
 
@@ -1157,7 +1157,7 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	}
 	tt.Scroll(650, 320, 45, 0) // exceeds +80 -> Forward -> File Preview
 	tt.Frame()
-	blk = a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	blk = a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if blk.Kind != blockKindFilePreview {
 		t.Fatalf("swipe forward expected File Preview, got kind=%q sess=%s", blk.Kind, blk.SessionID)
 	}
@@ -1165,7 +1165,7 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	// Swipe left/back (negative DX) back to s2.
 	tt.Scroll(650, 320, -90, 0)
 	tt.Frame()
-	if blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]; blk.SessionID != env.s2.ID {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]; blk.SessionID != env.s2.ID {
 		t.Fatalf("swipe back expected s2, got %s", blk.SessionID)
 	}
 
@@ -1187,7 +1187,7 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Super, ui.KeyBracketLeft) // -> s1
 	tt.Frame()
-	if blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]; blk.SessionID != env.s1.ID {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]; blk.SessionID != env.s1.ID {
 		t.Fatalf("expected ⌘[ back to s1, got %s", blk.SessionID)
 	}
 
@@ -1945,7 +1945,7 @@ func TestSidebarOlderThan24hDrawerBetweenWorkingAndSettled(t *testing.T) {
 	}
 	tt.ClickAt(olderBtn.X+olderBtn.W/2, olderBtn.Y+olderBtn.H/2)
 	tt.Frame()
-	if got := a.activeSidebarSessionID(a.ensureLayout()); got != olderSession.ID {
+	if got := a.activeSidebarSessionID(a.wsCtrl().EnsureLayout()); got != olderSession.ID {
 		t.Fatalf("expected clicking >24h session to activate %q, got %q", olderSession.ID, got)
 	}
 }
@@ -2509,10 +2509,10 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	// 1. Mobile background keeps unread until foreground power resume.
 	mobile := false
 	desktop := true
-	a.compactNavB.platformDesktopOverride = &mobile
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobile
 	tt.SetSize(390, 844)
 	tt.Frame()
-	a.enterPhoneThreadView()
+	a.wsCtrl().EnterPhoneThreadView()
 	a.mobileRuntime().OnPowerSuspend()
 	assertLocalUnreadAfterTurn("mobile background turn", s1.ID, true)
 	markUnreadFromServer(s1.ID)
@@ -2522,17 +2522,17 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	assertUnread("mobile power resume", s1.ID, false)
 
 	// 2. Phone Session List keeps s1 unread even when s2 is opened, and clears when s1 is opened.
-	a.returnToPhoneSessionList(nil)
+	a.wsCtrl().ReturnToPhoneSessionList(nil)
 	tt.Frame()
 	assertLocalUnreadAfterTurn("phone session list turn", s1.ID, true)
 	markUnreadFromServer(s1.ID)
 	assertUnread("phone session list index", s1.ID, true)
-	a.enterPhoneThreadView()
+	a.wsCtrl().EnterPhoneThreadView()
 	a.bindActivePaneToSession(s2.ID)
 	tt.Frame()
 	assertUnread("opening s2 preserves s1 unread", s1.ID, true)
-	a.returnToPhoneSessionList(nil)
-	a.enterPhoneThreadView()
+	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().EnterPhoneThreadView()
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
 	assertUnread("opening s1 clears unread", s1.ID, false)
@@ -2560,17 +2560,17 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 
 	tt.SetSize(760, 844)
 	tt.Frame()
-	a.compactNavA.compactSidebarOpen = true
+	a.wsCtrl().NavA.CompactSidebarOpen = true
 	markUnreadFromServer(s1.ID)
 	assertUnread("compact sidebar drawer open", s1.ID, true)
-	a.toggleSidebar()
+	a.wsCtrl().ToggleSidebar()
 	assertUnread("closing compact sidebar clears unread", s1.ID, false)
 
 	// Embedded desktop Remote Desktop in Right Panel keeps main chat visible and permits auto-read.
-	a.compactNavB.platformDesktopOverride = &desktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 	tt.SetSize(1280, 840)
 	tt.Frame()
-	if anchorID := a.layout.activeWindow().FocusedBlockID; anchorID != "" {
+	if anchorID := a.layout.ActiveWindow().FocusedBlockID; anchorID != "" {
 		a.remoteDesktop().OpenHostEmbedded(kongproto.HostRecord{ID: "host:embed-test", Label: "Embed"}, anchorID)
 	}
 	markUnreadFromServer(s1.ID)

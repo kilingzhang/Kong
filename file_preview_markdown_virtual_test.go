@@ -44,8 +44,8 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.explorer().OpenFilePreviewFromBlock(chatBlk.ID, proj.RootPath, kit.FilePreviewTarget{Path: mdPath})
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	fpID := win.FocusedBlockID
 	win.FocusedBlockID = chatBlk.ID
 
@@ -65,7 +65,7 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 		}
 	}
 
-	bounds := wl.Blocks[fpID].lastBounds
+	bounds := wl.Blocks[fpID].LastBounds
 	cx, cy := bounds.X+bounds.W*0.5, bounds.Y+bounds.H*0.5
 	for range 18 {
 		tt.Scroll(cx, cy, 0, 120)

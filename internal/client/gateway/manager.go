@@ -628,7 +628,7 @@ func (g *Manager) SwitchIngressGatewayAsync(targetID string) {
 }
 
 type InlineTestGatewayMarker interface {
-	isInlineTestDouble() bool
+	IsInlineTestDouble() bool
 }
 
 // isInlineTestGateway reports whether the active gateway is a pure in-memory
@@ -641,7 +641,7 @@ func (g *Manager) IsInlineTestGateway() bool {
 	if gw == nil || !gw.Connected() {
 		return false
 	}
-	if m, ok := gw.(InlineTestGatewayMarker); ok && m.isInlineTestDouble() {
+	if m, ok := gw.(InlineTestGatewayMarker); ok && m.IsInlineTestDouble() {
 		return true
 	}
 	return gw.RawClient() == nil

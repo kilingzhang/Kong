@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/ui/workspace"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -136,28 +137,29 @@ func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
 func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	blk.SessionID = "locale-session"
 
 	card := agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", ProjectRoot: t.TempDir()}
 	preview := a.subsystems.extUI.ArtifactPreviewFor(blk.ID, localServerID, card)
 	inlinePage := a.subsystems.extUI.EnsureInlineArtideckPreview(preview, a.subsystems.extUI.InlineArtideckArtifactKey(preview))
-	a.navigateRightPanelBrowser(inlinePage.Surface, "http://127.0.0.1:41001/document/spec")
+	a.subsystems.extUI.NavigateRightPanelBrowser(inlinePage.Surface, "http://127.0.0.1:41001/document/spec")
 
 	mobileSurf := &extensionsui.PageSurface{ExtensionPreview: preview}
 	a.subsystems.extUI.MobilePreview = mobileSurf
-	a.navigateRightPanelBrowser(mobileSurf, "http://127.0.0.1:41001/document/spec")
+	a.subsystems.extUI.NavigateRightPanelBrowser(mobileSurf, "http://127.0.0.1:41001/document/spec")
 
-	plainSurf := &rightPanelSurface{ID: "plain", Kind: rpKindBrowser, Page: &extensionsui.PageSurface{}}
-	a.paneMaps.rightPanels["rp-1"] = &rightPanelPane{surfaces: []*rightPanelSurface{plainSurf}}
-	a.navigateRightPanelBrowser(plainSurf.Page, "https://example.com")
+	plainPage := &extensionsui.PageSurface{}
+	plainSurf := &rightPanelSurface{ID: "plain", Kind: rpKindBrowser, Page: plainPage}
+	a.wsCtrl().RightPanels["rp-1"] = &workspace.RightPanelPane{Surfaces: []*rightPanelSurface{plainSurf}}
+	a.subsystems.extUI.NavigateRightPanelBrowser(plainPage, "https://example.com")
 
 	if inlinePage.Surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" {
 		t.Fatalf("initial ExtensionLocale = (%q, %q), want en-US", inlinePage.Surface.ExtensionLocale, mobileSurf.ExtensionLocale)
 	}
-	if plainSurf.Page.ExtensionLocale != "" {
-		t.Fatalf("non-extension browser surface got ExtensionLocale=%q", plainSurf.Page.ExtensionLocale)
+	if plainPage.ExtensionLocale != "" {
+		t.Fatalf("non-extension browser surface got ExtensionLocale=%q", plainPage.ExtensionLocale)
 	}
 
 	a.setLanguage("zh-Hans")
@@ -167,8 +169,8 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 	if inlinePage.Surface.ExtensionLocale != "zh-CN" || mobileSurf.ExtensionLocale != "zh-CN" {
 		t.Fatalf("after zh-Hans switch ExtensionLocale = (%q, %q), want zh-CN", inlinePage.Surface.ExtensionLocale, mobileSurf.ExtensionLocale)
 	}
-	if plainSurf.Page.ExtensionLocale != "" {
-		t.Fatalf("non-extension browser surface mutated on language switch: %q", plainSurf.Page.ExtensionLocale)
+	if plainPage.ExtensionLocale != "" {
+		t.Fatalf("non-extension browser surface mutated on language switch: %q", plainPage.ExtensionLocale)
 	}
 
 	// Switching language back to English updates immediately.

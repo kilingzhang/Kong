@@ -270,7 +270,7 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 		}
 	}
 	var sessTurnStartMs int64
-	if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.HasActiveWork() && sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
 			sessTurnStartMs = *sess.TurnStartedAt
 		}
@@ -362,7 +362,7 @@ func (a *app) renderAgentMinimalUpdatesGroup(
 				kit.RenderAgentTraceChevron(c, updatesProg*90, chevCol)
 			})
 			row.OnClick(func() {
-				a.touchHapticSelection(c)
+				a.wsCtrl().TouchHapticSelection(c)
 				armAgentDisclosureAnchor(pv, "timeline-row:"+updatesKey, row, disableMotion)
 				next := !updatesExpanded
 				if pv != nil && pv.scroll.MaxY > 2 {

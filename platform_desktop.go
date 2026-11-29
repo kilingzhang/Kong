@@ -24,7 +24,7 @@ func (a *app) openSettings() {
 	a.gwMgr().RefreshServerStatus()
 	a.settingsCtrl().RefreshCodexBinaryStatusAsync()
 	a.settingsCtrl().RefreshAntigravityBinaryStatusAsync()
-	if !a.isDesktopPlatform() {
+	if !a.wsCtrl().IsDesktopPlatform() {
 		if a.viewport.IsCompactOrShort() {
 			a.settings.Nav.ShowCategories = true
 		} else {
@@ -86,7 +86,7 @@ func (a *app) renderPlatformSettings(c *ui.Context, p kit.Palette) {
 }
 
 func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
-	if !a.isDesktopPlatform() {
+	if !a.wsCtrl().IsDesktopPlatform() {
 		a.bindMobileAttachmentPickerSheet(c, p, btn, blockID)
 		return
 	}
@@ -98,7 +98,7 @@ func (a *app) bindFeedbackAttachmentPicker(_ *ui.Context, _ kit.Palette, btn ui.
 }
 
 func (a *app) openRemoteDesktopWindow(title string) bool {
-	if !a.winLifecycle.runtimeReady || !a.isDesktopPlatform() {
+	if !a.winLifecycle.runtimeReady || !a.wsCtrl().IsDesktopPlatform() {
 		return false
 	}
 	if title == "" {

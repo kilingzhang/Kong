@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/voice"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -67,7 +68,7 @@ func (a *app) mobileComposerCompactResting(
 	}
 	if pv.compFocus.composerFocused || a.viewport.KeyboardOpen || pv.compFocus.composerExpanded ||
 		pv.pickerUI.modelPickerOpen || pv.reqDeck.contextPopoverOpen || pv.reqDeck.reviewPopoverOpen || pv.skillCard.open ||
-		*ui.Local(c.Root(), phoneActionSheetOpenKey{key: "attach-picker-sheet-" + blk.ID}, func() bool { return false }) ||
+		*ui.Local(c.Root(), kit.PhoneActionSheetOpenKey{Key: "attach-picker-sheet-" + blk.ID}, func() bool { return false }) ||
 		kit.PhoneSheetActive(c, "attach-picker-sheet-"+blk.ID) ||
 		*ui.Local(c.Root(), "composer-plus-open-"+blk.ID, func() bool { return false }) ||
 		kit.PhoneSheetActive(c, "composer-plus-sheet-"+blk.ID) ||
@@ -153,7 +154,7 @@ func (a *app) applyMobileComposerCardChrome(
 	bg := surf.PopoverBg
 	bg.A = 255
 	card.Background(bg).NoShadow()
-	if kit.MobileLiquidGlassActive(c, a.isDesktopPlatform(), a.material == 0) {
+	if kit.MobileLiquidGlassActive(c, a.wsCtrl().IsDesktopPlatform(), a.material == 0) {
 		shadowAlpha := float32(0.06)
 		if t.Dark {
 			shadowAlpha = 0.22
@@ -336,7 +337,7 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 			AlignItems(ui.Center).Justify(ui.Center).
 			MaxWidth(statusMaxW).
 			Opacity(statusProg).IgnoreInput(true)
-		kit.ApplyMobileFloatingPillGlass(c, statusEl, kit.MobileFloatingPillOpts{Palette: p, Radius: pillH / 2, Interactive: false, Hovered: false, Pressed: false, Desktop: a.isDesktopPlatform(), GlassMaterial: a.material == 0})
+		kit.ApplyMobileFloatingPillGlass(c, statusEl, kit.MobileFloatingPillOpts{Palette: p, Radius: pillH / 2, Interactive: false, Hovered: false, Pressed: false, Desktop: a.wsCtrl().IsDesktopPlatform(), GlassMaterial: a.material == 0})
 		if pv.creating.pendingChipError && !hasAuxStatus {
 			statusEl.Border(0.75, p.Danger.Alpha(0.45))
 		}
@@ -384,7 +385,7 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 		} else {
 			jp.Size(jumpHitH, jumpHitH).Radius(jumpHitH / 2)
 		}
-		kit.ApplyMobileFloatingPillGlass(c, jp, kit.MobileFloatingPillOpts{Palette: p, Radius: jumpHitH / 2, Interactive: true, Hovered: jp.Hovered(), Pressed: jp.Pressed(), Desktop: a.isDesktopPlatform(), GlassMaterial: a.material == 0})
+		kit.ApplyMobileFloatingPillGlass(c, jp, kit.MobileFloatingPillOpts{Palette: p, Radius: jumpHitH / 2, Interactive: true, Hovered: jp.Hovered(), Pressed: jp.Pressed(), Desktop: a.wsCtrl().IsDesktopPlatform(), GlassMaterial: a.material == 0})
 		kit.ApplyTouchPressScale(c, jp, 0.92, disableMotion)
 		jp.Children(func() {
 			if liveStreamPill {
@@ -397,7 +398,7 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 		})
 		glideAnim := a.agentScrollGlideAnim()
 		jp.OnClick(func() {
-			a.touchHapticLight(c)
+			a.wsCtrl().TouchHapticLight(c)
 			pv.creating.pinnedBottom = true
 			pv.scrollAnchor.holdScrollFrames = 0
 			if disableMotion {
@@ -419,4 +420,74 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 		pv.creating.pendingChipLabel = ""
 		pv.creating.pendingChipError = false
 	}
+}
+
+func (a *app) bindMobileAttachmentPickerSheet(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
+	tx := a.msg()
+	photoIc := kit.FileImageIcon
+	cameraIc := kit.RDCameraIcon
+	fileIc := kit.FileDocIcon
+	items := []kit.ActionSheetItem{
+		{
+			Label: tx.AgentAttachPhotos(),
+			Icon:  &photoIc,
+			Run:   func() { a.agentPickImages(blockID, false) },
+		},
+		{
+			Label: tx.AgentAttachTakePhoto(),
+			Icon:  &cameraIc,
+			Run:   func() { a.agentPickImages(blockID, true) },
+		},
+		{
+			Label: tx.AgentAttachChooseFiles(),
+			Icon:  &fileIc,
+			Run:   func() { a.agentOpenAttachmentPicker(blockID) },
+		},
+	}
+	if voice.Supported() {
+		voiceIc := kit.AudioWaveIcon
+		items = append(items, kit.ActionSheetItem{
+			Label:    tx.AgentVoiceAudioNote(),
+			Subtitle: tx.AgentVoiceAudioNoteSubtitle(),
+			Icon:     &voiceIc,
+			Run:      func() { a.voice().ToggleVoiceRecord(blockID) },
+		})
+	}
+	a.wsCtrl().AttachAdaptiveMenuButton(c, p, btn, "attach-picker-sheet-"+blockID, tx.AgentAttachFiles(), items)
+}
+
+func agentComposerSubmitKey(k ui.TextKey, touchControls bool) bool {
+	if k.Key != ui.KeyEnter {
+		return false
+	}
+	if touchControls {
+		return k.Mods == ui.Cmd || k.Mods == ui.Super
+	}
+	return k.Mods == 0 || k.Mods == ui.Cmd || k.Mods == ui.Super
+}
+
+// agentComposerAlternateSubmitKey reports whether k requests the alternate
+// running-turn follow-up mode (Steer when default is Queue, or Queue when
+// default is Steer). On desktop, ⌘↩ / Super+↩ overrides plain ↩; on touch
+// devices with a hardware keyboard (where ⌘↩ is primary submit), ⌘⇧↩, ⌘⌥↩,
+// or Ctrl+↩ triggers the alternate mode.
+func agentComposerAlternateSubmitKey(k ui.TextKey, touchControls bool) bool {
+	if k.Key != ui.KeyEnter {
+		return false
+	}
+	if !touchControls {
+		return k.Mods == ui.Cmd || k.Mods == ui.Super
+	}
+	return k.Mods == (ui.Cmd|ui.Shift) ||
+		k.Mods == (ui.Super|ui.Shift) ||
+		k.Mods == (ui.Cmd|ui.Alt) ||
+		k.Mods == (ui.Super|ui.Alt) ||
+		(ui.Cmd != ui.Ctrl && k.Mods == ui.Ctrl)
+}
+
+func agentComposerSubmitHint(c *ui.Context) string {
+	if kit.UsesTouchControls(c) {
+		return " (⌘↩)"
+	}
+	return " (↩)"
 }

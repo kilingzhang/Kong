@@ -151,8 +151,8 @@ func TestArchiveSettingsOpenRestoresAndBindsThread(t *testing.T) {
 	if _, ok := a.agentFindSession(sessionA.ID); !ok {
 		t.Fatal("Open did not restore the archived thread")
 	}
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil {
 		t.Fatal("missing active workspace window")
 	}

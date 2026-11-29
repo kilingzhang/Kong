@@ -19,7 +19,7 @@ func TestMermaidMarkdownToggleAndLightbox(t *testing.T) {
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	path := filepath.Join(proj.RootPath, "mesh.md")
 	text := "# 组网\n\n```mermaid\nflowchart LR\n  subgraph Discovery[\"发现层\"]\n    D1[\"iCloud Auto-Mesh\\nCloudKit Private DB\"]\n    D2[\"局域网发现\\nmDNS\"]\n  end\n  subgraph Transport[\"传输层\"]\n    T0[\"Tier 0: LAN\"]\n    T1[\"Tier 1: Iroh P2P\"]\n  end\n  Discovery --> Transport\n```\n"
@@ -79,7 +79,7 @@ func TestMermaidMarkdownHeadlessSnapshots(t *testing.T) {
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	path := filepath.Join(proj.RootPath, "diagram.md")
 	text := "# 组网与多图表示例\n\n```mermaid\nflowchart LR\n  subgraph Discovery[\"发现层\"]\n    D1[\"iCloud Auto-Mesh\\nCloudKit Private DB + KVS\\n(仅存名片/HPKE加密凭证/中继配置)\"]\n    D2[\"局域网发现\\nmDNS (_kong._tcp.local.)\\n+ Ed25519签名UDP多播\"]\n    D3[\"手动配对\\nPairingBundle v2 / 6位PIN\"]\n  end\n  subgraph Transport[\"传输层\"]\n    T0[\"Tier 0: Local / LAN\\nHTTPS :8421 (TLS Pinning)\"]\n    T1[\"Tier 1: Cross-Network\\nIroh P2P (QUIC + 自动UDP打洞)\\nTailscale (Auto/Built-in)\"]\n    T2[\"Tier 2: Fallback\\n自建 kong-relay (内层E2E TLS)\\nSSH ControlMaster 隧道\"]\n  end\n  subgraph Sync[\"同步与终端\"]\n    S1[\"kong.control.v1 (WS)\\nBootstrap + Index Delta + Event Replay\"]\n    S2[\"kong.terminal.v1 (Binary WS)\\nPTY VT 帧流\"]\n  end\n  Discovery --> Transport --> Sync\n```\n\n```mermaid\nsequenceDiagram\n  participant U as 用户\n  participant K as Kong\n  participant S as Server\n  U->>K: 描述问题\n  K->>S: 同步上下文\n  Note right of S: 增量索引\n  S-->>K: Delta 响应\n  K-->>U: 渲染完成\n```\n\n```mermaid\nmindmap\n  root((Kong))\n    Preview\n      Mermaid\n      Markdown\n    Mesh\n      iCloud\n      Iroh P2P\n```\n"
@@ -99,7 +99,7 @@ func TestMermaidMarkdownHeadlessSnapshots(t *testing.T) {
 
 	// Zoom the file preview pane to full width (~960pt, matching the chat column)
 	// and capture both light and dark views plus the vector lightbox.
-	if w := a.ensureLayout().activeWindow(); w != nil {
+	if w := a.wsCtrl().EnsureLayout().ActiveWindow(); w != nil {
 		w.ZoomedBlockID = w.FocusedBlockID
 	}
 	a.prefs.Interface.Scheme = 1

@@ -22,6 +22,7 @@ import (
 	"kong/internal/ui/simdevices"
 	terminalui "kong/internal/ui/terminal"
 	usageui "kong/internal/ui/usage"
+	"kong/internal/ui/workspace"
 	"kong/locales"
 	"os"
 	"runtime"
@@ -100,11 +101,10 @@ type app struct {
 	motion              int
 	motionSeg           int
 	collapsed           bool
-	compactNavA         appCompactPhoneState
-	compactNavB         appCompactOffsetsState
 	viewport            kit.ViewportProfile
 	sidebarWidth        float32
-	sidebarDrag         appSidebarDragState
+	auxScrolls          appAuxScrollState
+	ws                  *workspace.Controller
 	agent               agentFrontendState
 	term                *terminalui.Controller
 	paneMaps            appWorkspacePaneMaps
@@ -118,21 +118,16 @@ func newApp() *app {
 		paneStyle:    1,
 		prefs:        prefs.Default(),
 		section:      sectionWorkspace,
-		layout:       newWorkspaceLayout(),
+		layout:       kit.NewWorkspaceLayout(),
 		sidebarWidth: kit.Metrics(false).SidebarWidth,
 		gw:           gateway.NewRuntime(),
 		agent:        newAgentFrontendState(),
-		compactNavA: appCompactPhoneState{
-			phoneOnSessionList: true,
-		},
 		paneMaps: appWorkspacePaneMaps{
-			rightPanels:          make(map[string]*rightPanelPane),
-			hiddenRightPanels:    make(map[string]*hiddenRightPanel),
-			closedRightPanelTabs: make(map[string][]closedRightPanelTab),
-			rpSubBlockParents:    make(map[string]string),
-			sessionLayouts:       make(map[string]*sessionPaneLayout),
+			panelSelections: make(map[string]*panelSelectionState),
 		},
 	}
+	a.ws = workspace.New(&workspaceHost{a: a})
+	a.ws.NavA.PhoneOnSessionList = true
 	a.term = terminalui.New(&terminalHost{a: a})
 	a.settings = settingsui.New(&settingsHost{a: a})
 	a.creation = creationui.New(&creationHost{a: a})
@@ -144,8 +139,8 @@ func newApp() *app {
 	a.subsystems.gitPanel = gitpanel.New(&gitPanelHost{a: a})
 	a.subsystems.media = mediaui.New(&mediaHost{a: a})
 	a.subsystems.shell = shellui.New(&shellHost{a: a})
-	a.layout.onCloseBlock = a.parkSideChatPanesForClosingBlock
-	a.layout.onDeleteBlock = a.deletePaneBlock
+	a.layout.OnCloseBlock = a.ws.ParkSideChatPanesForClosingBlock
+	a.layout.OnDeleteBlock = a.deletePaneBlock
 	return a
 }
 
@@ -156,7 +151,7 @@ func (a *app) deletePaneBlock(blockID string) {
 	if blockID == "" {
 		return
 	}
-	if wl := a.ensureLayout(); wl != nil {
+	if wl := a.wsCtrl().EnsureLayout(); wl != nil {
 		if blk := wl.Blocks[blockID]; blk != nil && blk.Kind == blockKindAgentChat {
 			if pv := a.agent.panes[blockID]; pv != nil {
 				if blk.SessionID != "" {
@@ -169,10 +164,10 @@ func (a *app) deletePaneBlock(blockID string) {
 	a.explorer().DestroyFilePreviewPane(blockID)
 	a.explorer().DestroyExplorerPane(blockID)
 	a.gitPanel().DestroyPane(blockID)
-	a.destroyRightPanelPane(blockID)
+	a.wsCtrl().DestroyRightPanelPane(blockID)
 	a.destroyPanelSelection(blockID)
-	a.destroyHiddenRightPanelsForDraftBlock(blockID)
-	a.destroyClosedRightPanelTabsForDraftBlock(blockID)
+	a.wsCtrl().DestroyHiddenRightPanelsForDraftBlock(blockID)
+	a.wsCtrl().DestroyClosedRightPanelTabsForDraftBlock(blockID)
 	delete(a.agent.panes, blockID)
 	a.term.DeleteBlock(blockID)
 }
@@ -406,7 +401,7 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) 
 }
 
 func (a *app) applyMainRootBackdrop(c *ui.Context, root ui.Element, t *ui.Theme, p kit.Palette) {
-	desktopPlatform := a.isDesktopPlatform()
+	desktopPlatform := a.wsCtrl().IsDesktopPlatform()
 	f := &a.prefs.Interface
 	prefs := c.Preferences()
 	switch {
@@ -448,13 +443,13 @@ func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p kit.Palette
 	if !hasSafeInsets {
 		return
 	}
-	if !a.compactNavA.compactWorkspace && f.Layout != 0 {
+	if !a.wsCtrl().NavA.CompactWorkspace && f.Layout != 0 {
 		shown := !a.collapsed && f.ToolbarBehavior != "Hidden" &&
 			(f.ToolbarBehavior != "Show on hover" || kit.EffectiveNoHover(c) || a.shell().LayoutGuides.Sidebar.Bounds(c).W > 0)
 		if shown {
 			sidebarSurface, _, _, _ := a.mainSurfaces(t, p)
 			if sidebarSurface.A > 0 {
-				sideW := a.effectiveSidebarWidth(max(0, contentW))
+				sideW := a.wsCtrl().EffectiveSidebarWidth(max(0, contentW))
 				edge, edgeWidth := a.sidebarEdgeColor(t.Dark, p)
 				drawBand := func(key string, topBand bool) {
 					bandH := safeBottom
@@ -497,46 +492,46 @@ func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p kit.Palette
 }
 
 func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW float32) {
-	desktopPlatform := a.isDesktopPlatform()
-	if !a.compactNavA.compactWorkspace {
-		if !a.compactNavB.touchInputActive && !kit.UsesTouchControls(c) {
+	desktopPlatform := a.wsCtrl().IsDesktopPlatform()
+	if !a.wsCtrl().NavA.CompactWorkspace {
+		if !a.wsCtrl().NavB.TouchInputActive && !kit.UsesTouchControls(c) {
 			shell.HandleInput(func(ev ui.InputEvent) bool {
 				return a.handleSidebarGestureWithContext(c, ev)
 			})
 		}
-	} else if a.usesPhoneSessionRoot() {
-		a.compactNavA.compactSidebarOpen = false
-		a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
-		a.compactNavB.compactDrawerOpenOffset = ui.Point{}
-		if !a.compactNavA.phoneOnSessionList {
+	} else if a.wsCtrl().UsesPhoneSessionRoot() {
+		a.wsCtrl().NavA.CompactSidebarOpen = false
+		a.wsCtrl().NavA.CompactDrawerDragMode = compactDrawerDragIdle
+		a.wsCtrl().NavB.CompactDrawerOpenOffset = ui.Point{}
+		if !a.wsCtrl().NavA.PhoneOnSessionList {
 			if touches := shell.Touches(); len(touches) > 0 {
-				a.handlePhoneRootTouchPop(c, touches, windowW)
+				a.wsCtrl().HandlePhoneRootTouchPop(c, touches, windowW)
 			}
 		} else {
-			a.compactNavB.phoneRootPopOffset = ui.Point{}
+			a.wsCtrl().NavB.PhoneRootPopOffset = ui.Point{}
 		}
-	} else if !a.compactNavA.compactSidebarOpen {
-		if desktopPlatform && !a.compactNavB.touchInputActive && !kit.UsesTouchControls(c) {
+	} else if !a.wsCtrl().NavA.CompactSidebarOpen {
+		if desktopPlatform && !a.wsCtrl().NavB.TouchInputActive && !kit.UsesTouchControls(c) {
 			shell.HandleInput(func(ev ui.InputEvent) bool {
-				return a.handleCompactSidebarTrackpadSwipeWithContext(c, ev)
+				return a.wsCtrl().HandleCompactSidebarTrackpadSwipeWithContext(c, ev)
 			})
 		}
 		if touches := shell.Touches(); len(touches) > 0 {
-			a.handleCompactSidebarTouchOpen(c, touches, windowW)
+			a.wsCtrl().HandleCompactSidebarTouchOpen(c, touches, windowW)
 		}
-		if !a.useTouchUI(c) || a.canPopCompactPane() || a.shell().Onboarding.Open || a.shell().Screensaver.Open || a.usage.Open || a.settings.Window.InWindowOpen {
-			a.compactNavB.compactDrawerOpenOffset = ui.Point{}
+		if !a.wsCtrl().UseTouchUI(c) || a.wsCtrl().CanPopCompactPane() || a.shell().Onboarding.Open || a.shell().Screensaver.Open || a.usage.Open || a.settings.Window.InWindowOpen {
+			a.wsCtrl().NavB.CompactDrawerOpenOffset = ui.Point{}
 		}
 	} else {
-		a.compactNavB.compactDrawerOpenOffset = ui.Point{}
+		a.wsCtrl().NavB.CompactDrawerOpenOffset = ui.Point{}
 	}
 	if !a.shell().Screensaver.Open {
 		c.OnWindowShortcut(0, ui.KeyBack, func() { a.navigateHistory(-1) })
 		c.OnWindowShortcut(0, ui.KeyForward, func() { a.navigateHistory(1) })
 		if !a.shell().Onboarding.Open && !a.usage.Open && !a.settings.Window.InWindowOpen && !a.agent.paletteNav.PaletteOpen {
 			c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
-				if win := a.ensureLayout().activeWindow(); win != nil {
-					a.reopenLastClosedRightPanelTab(win.FocusedBlockID)
+				if win := a.wsCtrl().EnsureLayout().ActiveWindow(); win != nil {
+					a.wsCtrl().ReopenLastClosedRightPanelTab(win.FocusedBlockID)
 				}
 			})
 		}
@@ -546,65 +541,65 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW f
 func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
 	vp := a.viewport
 	bar := c.TitleBar()
-	if !a.isDesktopPlatform() {
+	if !a.wsCtrl().IsDesktopPlatform() {
 		bar = ui.TitleBar{}
 	}
-	h := a.touchControlSize(c, max(float32(bar.Height), m.PaneHeaderHeight))
+	h := a.wsCtrl().TouchControlSize(c, max(float32(bar.Height), m.PaneHeaderHeight))
 	if vp.IsShort() && vp.KeyboardOpen {
 		h = 36
 	}
-	a.compactNavA.compactTogglePane = a.compactSidebarTogglePane()
-	if a.usesPhoneSessionRoot() {
-		a.renderPhoneRootNavigationStack(c, bar, shell, phoneRootNavArgs{t: t, p: p, m: m, vp: vp, windowW: vp.WindowW, h: h})
+	a.wsCtrl().NavA.CompactTogglePane = a.wsCtrl().CompactSidebarTogglePane()
+	if a.wsCtrl().UsesPhoneSessionRoot() {
+		a.wsCtrl().RenderPhoneRootNavigationStack(c, bar, shell, workspace.PhoneRootNavArgs{Theme: t, Pal: p, Met: m, VP: vp, WindowW: vp.WindowW, H: h})
 		return
 	}
 	shell.Children(func() {
-		if !a.compactNavA.compactSidebarOpen && a.useTouchUI(c) && !a.canPopCompactPane() && !a.shell().Onboarding.Open && !a.shell().Screensaver.Open && !a.usage.Open && !a.settings.Window.InWindowOpen {
-			drawerW := max(1, a.compactDrawerWidth(c, vp.WindowW))
+		if !a.wsCtrl().NavA.CompactSidebarOpen && a.wsCtrl().UseTouchUI(c) && !a.wsCtrl().CanPopCompactPane() && !a.shell().Onboarding.Open && !a.shell().Screensaver.Open && !a.usage.Open && !a.settings.Window.InWindowOpen {
+			drawerW := max(1, a.wsCtrl().CompactDrawerWidth(c, vp.WindowW))
 			drawerEdge := ui.Box(c.Key("compact-drawer-edge-open")).Absolute().
 				Left(0).Top(h).Bottom(0).Width(16).ZIndex(25)
 			dragOpts := ui.DraggableOptions{
 				Axis: ui.Horizontal, Bounds: &ui.Rect{W: drawerW}, Rigid: true,
-				Snap: ui.Nearest(ui.Point{}, ui.Point{X: drawerW}), Animation: a.gestureNavAnim(c),
+				Snap: ui.Nearest(ui.Point{}, ui.Point{X: drawerW}), Animation: a.wsCtrl().GestureNavAnim(c),
 			}
-			drawerEdge.Draggable(&a.compactNavB.compactDrawerOpenOffset, dragOpts)
+			drawerEdge.Draggable(&a.wsCtrl().NavB.CompactDrawerOpenOffset, dragOpts)
 			dragX := drawerEdge.DragOffset().X
 			drawerEdge.Translate(-dragX, 0)
 			disableMotion := a.agentMotionDisabled(c) || c.Instant()
-			if !drawerEdge.Dragging() && a.compactNavB.compactDrawerOpenOffset.X >= drawerW*0.5 &&
+			if !drawerEdge.Dragging() && a.wsCtrl().NavB.CompactDrawerOpenOffset.X >= drawerW*0.5 &&
 				(disableMotion || !drawerEdge.Transitioning() || dragX >= drawerW*0.90) {
-				a.compactNavA.compactSidebarOpen = true
-				a.compactNavB.compactDrawerOpenOffset = ui.Point{}
-				a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
-				a.compactNavA.compactDrawerDragProgress = 0
-				a.blurFocusedInputs(c)
-				a.touchHapticSelection(c)
+				a.wsCtrl().NavA.CompactSidebarOpen = true
+				a.wsCtrl().NavB.CompactDrawerOpenOffset = ui.Point{}
+				a.wsCtrl().NavA.CompactDrawerDragMode = compactDrawerDragIdle
+				a.wsCtrl().NavA.CompactDrawerDragProgress = 0
+				a.wsCtrl().BlurFocusedInputs(c)
+				a.wsCtrl().TouchHapticSelection(c)
 				c.Invalidate()
 			} else if drawerEdge.Dragging() || dragX > 0.5 {
 				if dragX > 16 && vp.KeyboardOpen {
-					a.blurFocusedInputs(c)
+					a.wsCtrl().BlurFocusedInputs(c)
 				}
-				a.compactNavA.compactDrawerDragMode = compactDrawerDragOpen
-				a.compactNavA.compactDrawerDragProgress = max(0, min(1, dragX/drawerW))
-			} else if a.compactNavB.compactDrawerOpenOffset.X == 0 && len(shell.Touches()) == 0 && a.compactNavA.compactDrawerDragMode == compactDrawerDragOpen {
-				a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
+				a.wsCtrl().NavA.CompactDrawerDragMode = compactDrawerDragOpen
+				a.wsCtrl().NavA.CompactDrawerDragProgress = max(0, min(1, dragX/drawerW))
+			} else if a.wsCtrl().NavB.CompactDrawerOpenOffset.X == 0 && len(shell.Touches()) == 0 && a.wsCtrl().NavA.CompactDrawerDragMode == compactDrawerDragOpen {
+				a.wsCtrl().NavA.CompactDrawerDragMode = compactDrawerDragIdle
 			}
 		}
-		if a.compactNavA.compactTogglePane == "" {
+		if a.wsCtrl().NavA.CompactTogglePane == "" {
 			chrome := ui.Row(c.Key("compact-chrome")).FillWidth().Height(h).Shrink(0).
 				Padding(0, 8, 0, max(8, float32(bar.Left)+8)).AlignItems(ui.Center)
-			if a.isDesktopPlatform() {
+			if a.wsCtrl().IsDesktopPlatform() {
 				chrome.DragWindow()
 			}
 			chrome.Children(func() {
-				if !a.renderPhoneCompactChromeBack(c, p) {
-					a.compactSidebarToggle(c, p, false)
+				if !a.wsCtrl().RenderPhoneCompactChromeBack(c, p) {
+					a.wsCtrl().CompactSidebarToggle(c, p, false)
 				}
 			})
 		}
-		a.renderContentSlot(c, t, p, m, h, 1)
+		a.wsCtrl().RenderContentSlot(c, t, p, m, h, 1)
 	})
-	a.renderCompactSidebar(c, t, p, m, shell, vp.WindowW, h)
+	a.wsCtrl().RenderCompactSidebar(c, t, p, m, shell, vp.WindowW, h)
 }
 
 func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, h float32) {
@@ -620,7 +615,7 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 	a.shell().RenderMobileCapturePromptOverlay(c, p)
 	a.shell().RenderWindowPillToasts(c, p)
 	a.shell().NotificationOverlay(c, p)
-	hasTopTabBar := !a.compactNavA.compactWorkspace && a.prefs.Interface.Layout == 0 && !a.collapsed
+	hasTopTabBar := !a.wsCtrl().NavA.CompactWorkspace && a.prefs.Interface.Layout == 0 && !a.collapsed
 	hudTop := shellui.MetalHUDTopOffset(h, m.PaneHeaderHeight, hasTopTabBar)
 	a.shell().RenderMetalDebugHUD(c, a.tx(c), hudTop)
 	a.shell().RenderLayoutGuides(c, p)
@@ -632,8 +627,8 @@ func (a *app) view(c *ui.Context) {
 	a.shell().BeginLayoutGuides()
 	t, p, m := a.applyTheme(c)
 	a.shell().ObserveRenderDiagnostics(c, t.Dark)
-	desktopPlatform := a.isDesktopPlatform()
-	vp := a.updateViewportProfile(c)
+	desktopPlatform := a.wsCtrl().IsDesktopPlatform()
+	vp := a.wsCtrl().UpdateViewportProfile(c)
 	if a.winLifecycle.fullScreen || !desktopPlatform || vp.SafeTop > 0 || vp.SafeRight > 0 || vp.HWBottom > 0 || vp.SafeLeft > 0 {
 		m.WindowRadius = 0
 	}
@@ -642,13 +637,13 @@ func (a *app) view(c *ui.Context) {
 		switch ev.Kind {
 		case ui.InputPointerDown, ui.InputPointerMove, ui.InputPointerUp:
 			if ev.Pointer == ui.PointerTouch {
-				a.compactNavB.touchInputActive = true
+				a.wsCtrl().NavB.TouchInputActive = true
 			} else if ev.Pointer == ui.PointerMouse {
-				a.compactNavB.touchInputActive = false
+				a.wsCtrl().NavB.TouchInputActive = false
 			}
 		case ui.InputScroll:
 			if !ev.Precise {
-				a.compactNavB.touchInputActive = false
+				a.wsCtrl().NavB.TouchInputActive = false
 			}
 		}
 		a.shell().NoteUserActivity(ev, c.Now())
@@ -658,14 +653,14 @@ func (a *app) view(c *ui.Context) {
 	if !desktopPlatform {
 		bar = ui.TitleBar{}
 	}
-	h := a.touchControlSize(c, max(float32(bar.Height), m.PaneHeaderHeight))
+	h := a.wsCtrl().TouchControlSize(c, max(float32(bar.Height), m.PaneHeaderHeight))
 	if vp.IsShort() && vp.KeyboardOpen {
 		h = 36
 	}
-	a.compactNavA.compactTogglePane = ""
-	if !a.compactNavA.compactWorkspace {
-		a.compactNavA.compactSidebarOpen = false
-		a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
+	a.wsCtrl().NavA.CompactTogglePane = ""
+	if !a.wsCtrl().NavA.CompactWorkspace {
+		a.wsCtrl().NavA.CompactSidebarOpen = false
+		a.wsCtrl().NavA.CompactDrawerDragMode = compactDrawerDragIdle
 	}
 	a.shell().ObserveIdlePointerActivity(root, c)
 	a.shell().ArmScreensaverIdleTimer(c)
@@ -716,10 +711,10 @@ func (a *app) view(c *ui.Context) {
 		}
 	}
 	a.bindMainShellNavigation(c, shell, vp.WindowW)
-	if a.compactNavA.compactWorkspace {
+	if a.wsCtrl().NavA.CompactWorkspace {
 		a.renderCompactMainShell(c, shell, t, p, m)
 	} else {
-		a.renderDesktopWorkspace(c, bar, shell, desktopWorkspaceArgs{t: t, p: p, m: m, windowW: vp.WindowW, h: h})
+		a.wsCtrl().RenderDesktopWorkspace(c, bar, shell, workspace.DesktopWorkspaceArgs{Theme: t, Pal: p, Met: m, WindowW: vp.WindowW, H: h})
 	}
 	a.usage.RenderOverlay(c, t, p, m)
 	a.sidebarUI().RenderQuickPaletteOverlay(c, t, p, m)
@@ -764,7 +759,7 @@ func (a *app) syncWindowFullScreenSpace(w *mygo.Window) {
 
 func (a *app) refreshMain() {
 	if a.win != nil && !a.win.IsDestroyed() {
-		a.syncMainWindowMaterial()
+		a.wsCtrl().SyncMainWindowMaterial()
 		a.win.Invalidate()
 	}
 }

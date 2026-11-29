@@ -146,7 +146,7 @@ func TestAgentStreamingStabilityNoAccordionYoYoOrScrollUnpin(t *testing.T) {
 	tt.SetSize(960, 560)
 	tt.SetDark(true)
 	a.bindActivePaneToSession(sess.ID)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	sv := a.agent.ensureSessionView(sess.ID)

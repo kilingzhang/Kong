@@ -3,6 +3,7 @@
 package main
 
 import (
+	"kong/internal/ui/workspace"
 	"fmt"
 	"image"
 	"image/color"
@@ -484,24 +485,24 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.hold(12)
 
 		// 1. Open Right Panel empty launcher -> open Files & Diff tabs -> inspect top bar & tabs!
-		rpID := a.ensureWorkspaceRightPanelOpen(blk.ID)
+		rpID := a.wsCtrl().EnsureWorkspaceRightPanelOpen(blk.ID)
 		rec.hold(22)
-		if rp := a.paneMaps.rightPanels[rpID]; rp != nil {
+		if rp := a.wsCtrl().RightPanels[rpID]; rp != nil {
 			// Open "+" menu inside Right Panel
-			rp.addMenuOpen = true
+			rp.AddMenuOpen = true
 			rec.hold(20)
-			rp.addMenuOpen = false
+			rp.AddMenuOpen = false
 			rec.hold(8)
 		}
-		a.openRightPanelSurface(blk.ID, rpKindFiles, "")
+		a.wsCtrl().OpenRightPanelSurface(blk.ID, rpKindFiles, "")
 		rec.hold(20)
-		a.openRightPanelSurface(blk.ID, rpKindFile, samplePath)
+		a.wsCtrl().OpenRightPanelSurface(blk.ID, workspace.RPKindFile, samplePath)
 		rec.hold(20)
 		// Try swipe-right to pop Right Panel back to Chat.
 		rec.drag(32, 420, 310, 420, 16, 16)
 		// Close right panel cleanly before next pane demo.
-		if rpBlk := a.findOwnedRightPanelBlock(a.ensureLayout().activeWindow(), blk); rpBlk != nil {
-			a.toggleWorkspaceRightPanel(rpBlk.ID)
+		if rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(a.wsCtrl().EnsureLayout().ActiveWindow(), blk); rpBlk != nil {
+			a.wsCtrl().ToggleWorkspaceRightPanel(rpBlk.ID)
 			rec.hold(10)
 		}
 
@@ -513,11 +514,11 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		// Header swipe to switch pane.
 		rec.drag(280, 82, 130, 82, 12, 16)
 		// Body swipe-right pop back to primary chat.
-		a.ensureLayout().activeWindow().FocusedBlockID = a.ensureLayout().activeWindow().FocusedBlockID
+		a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID = a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 		rec.drag(36, 420, 310, 420, 14, 16)
 
 		// 3. Open Terminal split -> inspect terminal + touch accessory bar + IME open!
-		a.toggleWorkspaceTerminalSplit(blk.ID)
+		a.wsCtrl().ToggleWorkspaceTerminalSplit(blk.ID)
 		rec.hold(20)
 		rec.animateIME(336, 10)
 		rec.hold(22)
@@ -622,7 +623,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.drag(260, 540, 20, 540, 14, 14)
 
 		// 2. Open Right Panel as Slide-Over Inspector -> inspect -> swipe right to dismiss!
-		a.openRightPanelSurface(blk.ID, rpKindFiles, "")
+		a.wsCtrl().OpenRightPanelSurface(blk.ID, rpKindFiles, "")
 		rec.hold(24)
 		rec.drag(420, 540, 780, 540, 16, 16)
 
@@ -685,9 +686,9 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.hold(22)
 
 		// Open Right Panel with Files + File tab side by side with persistent sidebar & chat.
-		a.openRightPanelSurface(blk.ID, rpKindFiles, "")
+		a.wsCtrl().OpenRightPanelSurface(blk.ID, rpKindFiles, "")
 		rec.hold(20)
-		a.openRightPanelSurface(blk.ID, rpKindFile, samplePath)
+		a.wsCtrl().OpenRightPanelSurface(blk.ID, workspace.RPKindFile, samplePath)
 		rec.hold(22)
 	})
 
@@ -704,7 +705,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.setInsets(59, 0, 34, 0)
 
 		// 1. Start on standalone Phone Session List: partial swipe left to inspect Archive + Settle labels, then tap back closed.
-		a.compactNavA.phoneOnSessionList = true
+		a.wsCtrl().NavA.PhoneOnSessionList = true
 		rec.hold(16)
 		if rowNode, ok := tt.Access("Mobile Gesture & Sheet Polish"); ok {
 			ry := rowNode.Bounds.Y + rowNode.Bounds.H*0.5
@@ -724,7 +725,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.hold(14)
 
 		// 3. Switch back to active session & show User-Input Question Deck + Command Approval Deck above docked composer!
-		a.compactNavA.phoneOnSessionList = false
+		a.wsCtrl().NavA.PhoneOnSessionList = false
 		a.switchBlockSession(blk, sess.ID)
 		rec.hold(12)
 		sv.PendingRequests = []agentproto.PendingRequest{{
@@ -765,7 +766,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.hold(24)
 
 		// Navigate back to Session List while voice dictation stays active -> Right-edge Global Floating Voice Pill appears!
-		a.returnToPhoneSessionList(nil)
+		a.wsCtrl().ReturnToPhoneSessionList(nil)
 		rec.hold(20)
 		rec.tapAccess(tx.MobileVoiceExpandPill(), 24)
 		rec.tapAccess(tx.MobileVoiceCollapsePill(), 16)

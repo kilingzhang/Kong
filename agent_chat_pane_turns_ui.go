@@ -73,7 +73,7 @@ func (a *app) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRenderCtx
 	blk, pv, paneW := rc.blk, rc.pv, rc.paneW
 	sess, ok := a.agentFindSession(blk.SessionID)
 	var sv *agentSessionView
-	if (blk.SessionID == "" || !ok) && isDraftSideChatBlock(blk) {
+	if (blk.SessionID == "" || !ok) && kit.IsDraftSideChatBlock(blk) {
 		if draftSess, hasDraft := a.companion().DraftSideChatPreviewSession(blk.ID); hasDraft {
 			sess = draftSess
 			if pv.creating.creatingSession && pv.creating.creatingSessionView != nil {
@@ -182,7 +182,7 @@ func (a *app) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx) {
 	followBottom := sessionChanged || pv.scrollAnchor.lastContentSeq != sv.ContentSeq || maxYGrewWhilePinned
 	pv.scrollAnchor.disclosureAnimating = false
 	pv.creating.streamingActive = sess.Status == "running" || sv.Status == "running"
-	activeWin := a.ensureLayout().activeWindow()
+	activeWin := a.wsCtrl().EnsureLayout().ActiveWindow()
 	a.observeMobileStreamHaptics(c, sess.ID, sv, activeWin != nil && activeWin.FocusedBlockID == blk.ID)
 
 	rc.prevMaxY = prevMaxY
@@ -256,7 +256,7 @@ func (a *app) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneRenderCt
 		if pv.scroll.Scrolling() {
 			a.clearCitationSelectionFor(pv)
 		}
-		if a.useTouchUI(c) {
+		if a.wsCtrl().UseTouchUI(c) {
 			touches := timelineWrap.Touches()
 			for _, touch := range touches {
 				if touch.Phase != ui.TouchEnded && touch.Phase != ui.TouchCanceled {
@@ -270,7 +270,7 @@ func (a *app) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneRenderCt
 					dy := touch.Y - touch.StartY
 					if dy > 36 && dy > 1.5*max(dx, -dx) {
 						pv.compFocus.touchFocusTracked = false
-						a.blurFocusedInputs(c)
+						a.wsCtrl().BlurFocusedInputs(c)
 						break
 					}
 				}
@@ -311,7 +311,7 @@ func (a *app) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneRenderCt
 			})
 		})
 		if a.viewport.DockedComposer {
-			kit.RenderMobileTopScrollEdge(c, "chat-top-edge-"+blk.ID, p.Canvas, 18, a.isDesktopPlatform(), a.material == 0)
+			kit.RenderMobileTopScrollEdge(c, "chat-top-edge-"+blk.ID, p.Canvas, 18, a.wsCtrl().IsDesktopPlatform(), a.material == 0)
 		}
 		followStream := pv.scrollAnchor.streamRevealFrames > 0
 		if pv.creating.pinnedBottom && !pv.scroll.Active() && !touchActive && !holdingDisclosure && !rc.flags.pendingArtideckReveal && !pv.mdLayout.hasChatSelection && (followBottom || followStream) {
@@ -352,7 +352,7 @@ func (a *app) bindChatPaneScrollViewport(c *ui.Context, scroll ui.Element, rc *c
 	prevMaxY := rc.prevMaxY
 	sessionChanged, holdingDisclosure := rc.flags.sessionChanged, rc.flags.holdingDisclosure
 	if pv != nil {
-		if a.useTouchUI(c) && pv.compFocus.composerFocused {
+		if a.wsCtrl().UseTouchUI(c) && pv.compFocus.composerFocused {
 			if !pv.compFocus.touchFocusTracked {
 				pv.compFocus.touchFocusAnchorY = pv.scroll.Y
 				pv.compFocus.touchFocusTracked = true
@@ -367,7 +367,7 @@ func (a *app) bindChatPaneScrollViewport(c *ui.Context, scroll ui.Element, rc *c
 				pv.compFocus.touchFocusAnchorY = pv.scroll.Y
 			} else if pv.scroll.Y < pv.compFocus.touchFocusAnchorY-24 {
 				pv.compFocus.touchFocusTracked = false
-				a.blurFocusedInputs(c)
+				a.wsCtrl().BlurFocusedInputs(c)
 			}
 		} else {
 			pv.compFocus.touchFocusTracked = false
@@ -544,7 +544,7 @@ func (a *app) renderChatPaneDisplayTurns(
 		if viewH <= 0 {
 			viewH = 900
 		}
-		compactTimeline := !a.isDesktopPlatform() || a.viewport.IsCompact()
+		compactTimeline := !a.wsCtrl().IsDesktopPlatform() || a.viewport.IsCompact()
 		overscan := max(float32(480), viewH*0.55)
 		collapseMinTurns := 8
 		keepEdges := 2
@@ -569,7 +569,7 @@ func (a *app) renderChatPaneDisplayTurns(
 			!sessionChanged
 		estY := float32(18)
 		estYValid := true
-		computeMinimap := pv != nil && !a.useTouchUI(c)
+		computeMinimap := pv != nil && !a.wsCtrl().UseTouchUI(c)
 		if pv != nil {
 			pv.turnMinimapY = pv.turnMinimapY[:0]
 			pv.turnMinimapLabels = sv.TurnCache.CachedTurnLabels
@@ -864,7 +864,7 @@ func (a *app) renderDesktopChatFloatingPills(
 		})
 		glideAnim := a.agentScrollGlideAnim()
 		jp.OnClick(func() {
-			a.touchHapticLight(c)
+			a.wsCtrl().TouchHapticLight(c)
 			pv.creating.pinnedBottom = true
 			pv.scrollAnchor.holdScrollFrames = 0
 			if disableMotion {

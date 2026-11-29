@@ -27,11 +27,11 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 
 	root.Children(func() {
 		if fadeContent {
-			_, _, inact, _ := a.mainSurfaces(t, p)
+			_, _, inact, _ := kit.MainSurfaces(a.material, a.wsCtrl().IsDesktopPlatform(), a.prefs.Interface.GlassPanes, a.prefs.Interface.Tint, t, p)
 			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact, a.prefs.Interface.Tint)
 		}
 		defer a.threadDetails().RenderResidentOverlay(c, threaddetails.ResidentOverlayArgs{Theme: t, Palette: p, Tx: tx, Block: tdBlockRef(blk), PaneW: paneW})
-		a.reconcilePaneProjectPicker(blk)
+		a.wsCtrl().ReconcilePaneProjectPicker(blk)
 		rc := &chatPaneRenderCtx{
 			t: t, p: p, m: m, tx: tx, tones: tones,
 			blk: blk, pv: pv, paneW: paneW,
@@ -99,7 +99,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 
 func (a *app) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *agentPaneView, colMaxW float32) {
 	fontSz, lineHt, touchMode := a.contentFontSize(), a.proseLineHeight(), kit.UsesTouchControls(c)
-	if !a.isDesktopPlatform() {
+	if !a.wsCtrl().IsDesktopPlatform() {
 		touchMode = true
 	}
 	if math.Abs(float64(colMaxW-pv.mdLayout.turnHeightsW)) > 0.5 ||

@@ -181,6 +181,13 @@ func (f *fakeHost) HasGateway() bool { return f.hasGateway }
 func (f *fakeHost) CallGatewayLocal(context.Context, string, any, any) (uint64, error) {
 	return 1, nil
 }
+func (f *fakeHost) MainWindow() *mygo.Window      { return nil }
+func (f *fakeHost) HasActiveKongdClient() bool    { return false }
+func (f *fakeHost) TargetNodeID(id string) string { return id }
+func (f *fakeHost) EnsureLoopbackPortURL(_ string, port int, subpath string) (string, error) {
+	return "http://127.0.0.1" + subpath, nil
+}
+func (f *fakeHost) CloseLoopbackPort(string, int) {}
 func (f *fakeHost) EnsureExtURL(serverID string, req kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput) (string, error) {
 	if f.ensureExtURLFn != nil {
 		return f.ensureExtURLFn(serverID, req, ticket)

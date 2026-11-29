@@ -65,7 +65,7 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	if !tt.HasText("Select environment") {
 		t.Fatalf("missing first question, texts=%v", tt.Texts())

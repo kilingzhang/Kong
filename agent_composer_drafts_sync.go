@@ -280,7 +280,7 @@ func (a *app) applyLiveComposerDraftToOpenPanes(key string, entry agentchat.Pers
 	if hasEntry {
 		target = entry
 	}
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	for blockID, pv := range a.agent.panes {
 		if pv == nil {
 			continue

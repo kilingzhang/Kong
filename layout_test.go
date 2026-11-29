@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
 	"kong/internal/client/prefs"
 	"math"
 	"testing"
@@ -48,19 +49,19 @@ func TestWindowLayerSplitNodeAndDemoBlocks(t *testing.T) {
 	tt.Frame()
 
 	// Verify SplitNode tree structure (2 tiled leaves).
-	win := a.layout.activeWindow()
+	win := a.layout.ActiveWindow()
 	var ids []string
-	collectLeafBlockIDs(win.Layers[0].Layout, &ids)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &ids)
 	if len(ids) != 2 {
 		t.Fatalf("expected 2 tiled split leaves, got %d", len(ids))
 	}
 
 	// 3. Test Swap and Zoom on the tiled SplitNode tree.
 	firstBeforeSwap := ids[0]
-	a.layout.swapWithNext(win.FocusedBlockID)
+	a.layout.SwapWithNext(win.FocusedBlockID)
 	tt.Frame()
 	ids = nil
-	collectLeafBlockIDs(win.Layers[0].Layout, &ids)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &ids)
 	if ids[0] == firstBeforeSwap {
 		t.Fatal("Swap did not swap tiled split leaves")
 	}
@@ -122,7 +123,7 @@ func TestSplitDividerDragChangesPercent(t *testing.T) {
 	a.executeShortcut("pane.split.right")
 	tt.Frame()
 
-	win := a.layout.activeWindow()
+	win := a.layout.ActiveWindow()
 	root := win.Layers[0].Layout
 	if root.Percent != 50 {
 		t.Fatalf("expected initial split percent 50, got %v", root.Percent)
@@ -161,9 +162,9 @@ func TestSplitPaneFocusAndInactiveDistinction(t *testing.T) {
 			a.executeShortcut("pane.split.right")
 			tt.Frame()
 
-			win := a.layout.activeWindow()
+			win := a.layout.ActiveWindow()
 			var ids []string
-			collectLeafBlockIDs(win.Layers[0].Layout, &ids)
+			kit.CollectLeafBlockIDs(win.Layers[0].Layout, &ids)
 			if len(ids) != 2 {
 				t.Fatalf("expected 2 split blocks, got %d", len(ids))
 			}
@@ -492,12 +493,12 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 
 	floatTermID := a.openNewTerminalInWorkspace("float", "")
 	if floatTermID != "" {
-		if blk := a.ensureLayout().Blocks[floatTermID]; blk != nil {
+		if blk := a.wsCtrl().EnsureLayout().Blocks[floatTermID]; blk != nil {
 			blk.TerminalCommand = []string{"/bin/sh", "-c", "sleep 2"}
 		}
 	}
 	tt.Frame()
-	win := a.layout.activeWindow()
+	win := a.layout.ActiveWindow()
 	if len(win.Layers) != 2 || win.Layers[1].Kind != layerKindFloating {
 		t.Fatalf("expected floating layer created, got %+v", win.Layers)
 	}
@@ -506,7 +507,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	if !a.executeShortcut("pane.split.right") {
 		t.Fatal("expected pane.split.right inside floating layer to succeed")
 	}
-	if blk := a.ensureLayout().Blocks[win.FocusedBlockID]; blk != nil && blk.Kind == blockKindTerminal {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID]; blk != nil && blk.Kind == blockKindTerminal {
 		blk.TerminalCommand = []string{"/bin/sh", "-c", "sleep 2"}
 	}
 	tt.Move(10, 10)
@@ -514,7 +515,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 
 	fl := win.Layers[1]
 	var floatIDs []string
-	collectLeafBlockIDs(fl.Layout, &floatIDs)
+	kit.CollectLeafBlockIDs(fl.Layout, &floatIDs)
 	if len(floatIDs) != 2 {
 		t.Fatalf("expected 2 split leaves in floating layer, got %v", floatIDs)
 	}
@@ -525,12 +526,12 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 		win.FocusedBlockID = focusID
 		tt.Frame()
 
-		if fl.lastBounds.W <= 0 || fl.lastBounds.H <= 0 {
-			t.Fatalf("expected floating layer lastBounds to be populated, got %+v", fl.lastBounds)
+		if fl.LastBounds.W <= 0 || fl.LastBounds.H <= 0 {
+			t.Fatalf("expected floating layer lastBounds to be populated, got %+v", fl.LastBounds)
 		}
 		for _, id := range floatIDs {
 			blk := a.layout.Blocks[id]
-			if blk == nil || blk.lastBounds.W <= 0 || blk.lastBounds.H <= 0 {
+			if blk == nil || blk.LastBounds.W <= 0 || blk.LastBounds.H <= 0 {
 				t.Fatalf("expected split leaf %s lastBounds to be populated, got %+v", id, blk)
 			}
 		}
@@ -542,7 +543,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 			if info.Role != ui.RoleButton {
 				continue
 			}
-			inFloatY := info.Bounds.Y >= fl.lastBounds.Y-0.5 && info.Bounds.Y+info.Bounds.H <= fl.lastBounds.Y+fl.lastBounds.H+0.5
+			inFloatY := info.Bounds.Y >= fl.LastBounds.Y-0.5 && info.Bounds.Y+info.Bounds.H <= fl.LastBounds.Y+fl.LastBounds.H+0.5
 			if !inFloatY {
 				continue
 			}
@@ -554,13 +555,13 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 				if math.Abs(float64(info.Bounds.W-24)) > 0.5 || math.Abs(float64(info.Bounds.H-24)) > 0.5 {
 					t.Fatalf("floating action %q expected 24x24, got %+v", info.Name, info.Bounds)
 				}
-				assertRectInside("floating action "+info.Name, info.Bounds, fl.lastBounds)
+				assertRectInside("floating action "+info.Name, info.Bounds, fl.LastBounds)
 				checkedActionCount++
 				if info.Name == m.LayoutClosePane() {
 					if floatClose.Name == "" || info.Bounds.Y < floatClose.Bounds.Y {
 						floatClose = info
 					}
-					inFocusedX := focusedBlk != nil && info.Bounds.X >= focusedBlk.lastBounds.X-0.5 && info.Bounds.X+info.Bounds.W <= focusedBlk.lastBounds.X+focusedBlk.lastBounds.W+0.5
+					inFocusedX := focusedBlk != nil && info.Bounds.X >= focusedBlk.LastBounds.X-0.5 && info.Bounds.X+info.Bounds.W <= focusedBlk.LastBounds.X+focusedBlk.LastBounds.W+0.5
 					if inFocusedX && (leafClose.Name == "" || info.Bounds.Y > leafClose.Bounds.Y) {
 						leafClose = info
 					}
@@ -573,7 +574,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 		if leafClose.Name == "" || floatClose.Name == "" || leafClose.Bounds.Y <= floatClose.Bounds.Y {
 			t.Fatalf("expected distinct floating drag-bar close (%+v) and split leaf close (%+v)", floatClose, leafClose)
 		}
-		assertRectInside("focused leaf close ("+focusID+")", leafClose.Bounds, focusedBlk.lastBounds)
+		assertRectInside("focused leaf close ("+focusID+")", leafClose.Bounds, focusedBlk.LastBounds)
 	}
 
 	// Verify Zoom / Restore inside the split floating layer.
@@ -582,7 +583,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	var zoomBtn ui.AccessInfo
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleButton && info.Name == m.LayoutZoom() &&
-			info.Bounds.Y >= fl.lastBounds.Y-0.5 && info.Bounds.Y+info.Bounds.H <= fl.lastBounds.Y+fl.lastBounds.H+0.5 {
+			info.Bounds.Y >= fl.LastBounds.Y-0.5 && info.Bounds.Y+info.Bounds.H <= fl.LastBounds.Y+fl.LastBounds.H+0.5 {
 			zoomBtn = info
 			break
 		}
@@ -598,7 +599,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	var restoreBtn ui.AccessInfo
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleButton && info.Name == m.LayoutUnzoom() &&
-			info.Bounds.Y >= fl.lastBounds.Y-0.5 && info.Bounds.Y+info.Bounds.H <= fl.lastBounds.Y+fl.lastBounds.H+0.5 {
+			info.Bounds.Y >= fl.LastBounds.Y-0.5 && info.Bounds.Y+info.Bounds.H <= fl.LastBounds.Y+fl.LastBounds.H+0.5 {
 			restoreBtn = info
 			break
 		}
@@ -606,9 +607,9 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	if restoreBtn.Name == "" {
 		t.Fatal("expected Restore button after zooming split floating leaf")
 	}
-	assertRectInside("floating restore", restoreBtn.Bounds, fl.lastBounds)
-	if a.layout.Blocks[floatIDs[0]].lastBounds.X == a.layout.Blocks[floatIDs[1]].lastBounds.X &&
-		a.layout.Blocks[floatIDs[0]].lastBounds.W == a.layout.Blocks[floatIDs[1]].lastBounds.W {
+	assertRectInside("floating restore", restoreBtn.Bounds, fl.LastBounds)
+	if a.layout.Blocks[floatIDs[0]].LastBounds.X == a.layout.Blocks[floatIDs[1]].LastBounds.X &&
+		a.layout.Blocks[floatIDs[0]].LastBounds.W == a.layout.Blocks[floatIDs[1]].LastBounds.W {
 		t.Fatal("did not expect zoomed leaf to share exact unzoomed bounds with sibling")
 	}
 	tt.ClickAt(restoreBtn.Bounds.X+restoreBtn.Bounds.W/2, restoreBtn.Bounds.Y+restoreBtn.Bounds.H/2)
@@ -621,7 +622,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	var closeBtns []ui.AccessInfo
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleButton && info.Name == m.LayoutClosePane() &&
-			info.Bounds.Y >= fl.lastBounds.Y-0.5 && info.Bounds.Y+info.Bounds.H <= fl.lastBounds.Y+fl.lastBounds.H+0.5 {
+			info.Bounds.Y >= fl.LastBounds.Y-0.5 && info.Bounds.Y+info.Bounds.H <= fl.LastBounds.Y+fl.LastBounds.H+0.5 {
 			closeBtns = append(closeBtns, info)
 		}
 	}
@@ -638,7 +639,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	tt.Frame()
 
 	floatIDs = nil
-	collectLeafBlockIDs(win.Layers[1].Layout, &floatIDs)
+	kit.CollectLeafBlockIDs(win.Layers[1].Layout, &floatIDs)
 	if len(win.Layers) != 2 || len(floatIDs) != 1 {
 		t.Fatalf("expected closing one split floating leaf to leave 1 leaf in float, got layers=%d leaves=%v", len(win.Layers), floatIDs)
 	}
@@ -650,14 +651,14 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	click(t, tt, m.PaletteCmdSplitRight())
 	tt.Frame()
 	floatIDs = nil
-	collectLeafBlockIDs(win.Layers[1].Layout, &floatIDs)
+	kit.CollectLeafBlockIDs(win.Layers[1].Layout, &floatIDs)
 	if len(floatIDs) != 2 {
 		t.Fatalf("expected 2 leaves in split floating layer again, got %v", floatIDs)
 	}
 	closeBtns = nil
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleButton && info.Name == m.LayoutClosePane() &&
-			info.Bounds.Y >= fl.lastBounds.Y-0.5 && info.Bounds.Y+info.Bounds.H <= fl.lastBounds.Y+fl.lastBounds.H+0.5 {
+			info.Bounds.Y >= fl.LastBounds.Y-0.5 && info.Bounds.Y+info.Bounds.H <= fl.LastBounds.Y+fl.LastBounds.H+0.5 {
 			closeBtns = append(closeBtns, info)
 		}
 	}
@@ -673,8 +674,4 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	if len(win.Layers) != 1 {
 		t.Fatalf("expected closing split floating layer to dismiss entire floating window, got %d layers", len(win.Layers))
 	}
-}
-
-func (wl *workspaceLayout) splitBlockSide(targetBlockID, side, newKind string) string {
-	return wl.splitBlockSideWithPercent(targetBlockID, side, newKind, 50)
 }

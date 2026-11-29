@@ -449,7 +449,7 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	tt.SetVibrancy(false)
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	// Open Model·Effort popover and verify entrance state + instant ⌘K Quick Palette.
@@ -860,7 +860,7 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 	ett.Frame()
 
 	// Select top effort stop directly and open Model·Effort popover.
-	blk := ea.primaryChatBlockInWindow(ea.ensureLayout().activeWindow())
+	blk := ea.primaryChatBlockInWindow(ea.wsCtrl().EnsureLayout().ActiveWindow())
 	if blk == nil {
 		t.Fatal("missing primary chat block")
 	}
@@ -1023,7 +1023,7 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	ctt.SetVibrancy(false)
 	ctt.Frame()
 
-	blk := ca.primaryChatBlockInWindow(ca.ensureLayout().activeWindow())
+	blk := ca.primaryChatBlockInWindow(ca.wsCtrl().EnsureLayout().ActiveWindow())
 	if blk == nil {
 		t.Fatal("missing primary chat block")
 	}
@@ -1236,7 +1236,7 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 	tt.Frame()
 	click(t, tt, mainApp.msg().WorkspaceToggleTerminalTooltip())
 	tt.Frame()
-	win := mainApp.layout.activeWindow()
+	win := mainApp.layout.ActiveWindow()
 	root := win.Layers[0].Layout
 	if math.Abs(float64(root.Percent-kit.GoldenSplitPct)) > 0.05 {
 		t.Fatalf("expected Toggle terminal golden ratio %.4f, got %.4f", kit.GoldenSplitPct, root.Percent)
@@ -1250,7 +1250,7 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 	tt2.Frame()
 	mainApp2.executeShortcut("pane.split.right")
 	tt2.Frame()
-	w2 := mainApp2.layout.activeWindow()
+	w2 := mainApp2.layout.ActiveWindow()
 	r2 := w2.Layers[0].Layout
 	if math.Abs(float64(r2.Percent-kit.GoldenSplitPct)) > 0.05 {
 		t.Fatalf("expected GoldenSplits=true horizontal split percent %.4f, got %.4f", kit.GoldenSplitPct, r2.Percent)

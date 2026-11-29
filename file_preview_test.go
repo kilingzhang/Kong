@@ -161,7 +161,7 @@ func findTiledBlockByKind(wl *workspaceLayout, win *WorkspaceWindow, kind string
 			continue
 		}
 		var ids []string
-		collectLeafBlockIDs(layer.Layout, &ids)
+		kit.CollectLeafBlockIDs(layer.Layout, &ids)
 		for _, id := range ids {
 			if blk := wl.Blocks[id]; blk != nil && blk.Kind == kind {
 				return blk
@@ -318,10 +318,10 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 	// 1. Click service.go:1090 -> opens right split preview and centers line 1090.
 	clickFileLink(t, tt, "service.go:1090")
 
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	var leafIDs []string
-	collectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
 	if len(leafIDs) != 2 {
 		t.Fatalf("expected 2 tiled leaves after clicking file link, got %d (%v)", len(leafIDs), leafIDs)
 	}
@@ -354,7 +354,7 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 	// 2. Click service.go:349 -> reuses existing right preview pane and jumps to line 349.
 	clickFileLink(t, tt, "service.go:349")
 	leafIDs = nil
-	collectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
 	if len(leafIDs) != 2 {
 		t.Fatalf("expected right preview pane reuse (2 leaves), got %d", len(leafIDs))
 	}
@@ -385,11 +385,11 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 		t.Fatalf("expected preview pane to leave the window with session %q, still live: %+v", s1.ID, rightBlk)
 	}
 	leafIDs = nil
-	collectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
 	if len(leafIDs) != 1 || leafIDs[0] != leftBlk.ID {
 		t.Fatalf("expected a clean chat-only layout for session %q, got %v", s2.ID, leafIDs)
 	}
-	stash := a.paneMaps.sessionLayouts[sessionPaneOwnerKey(s1.ID, "", "")]
+	stash := a.wsCtrl().SessionLayouts[kit.SessionPaneOwnerKey(s1.ID, "", "")]
 	if stash == nil || stash.Blocks[rightBlk.ID] == nil {
 		t.Fatalf("expected preview pane parked under session %q, stash=%+v", s1.ID, stash)
 	}
@@ -407,7 +407,7 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 		t.Fatalf("expected preview pane restored with session %q, got %+v", s1.ID, rightBlk)
 	}
 	leafIDs = nil
-	collectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
 	if len(leafIDs) != 2 || !slices.Contains(leafIDs, rightBlk.ID) {
 		t.Fatalf("expected restored chat+preview split, got %v", leafIDs)
 	}
@@ -420,12 +420,12 @@ func TestFilePreviewMarkdownModesFindWrapCopyTimerAndFallbacks(t *testing.T) {
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
 
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	// 1. Open README.md without line -> defaults to Rendered Preview; switch to Code; open README.md:45 -> stays in Preview and the jump pill opens Code at the target line.
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: readme})
 	tt.Frame()
-	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	rightBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if rightBlk == nil {
 		t.Fatal("missing right preview block")
 	}
@@ -576,12 +576,12 @@ func TestFilePreviewMarkdownModesFindWrapCopyTimerAndFallbacks(t *testing.T) {
 	}
 
 	// 4. Close right split pane -> deletes preview state and restores 1 leaf.
-	win := a.ensureLayout().activeWindow()
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
 	win.FocusedBlockID = rightBlk.ID
 	tt.Frame()
 	click(t, tt, a.msg().LayoutClosePane())
 	var remaining []string
-	collectLeafBlockIDs(win.Layers[0].Layout, &remaining)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &remaining)
 	if len(remaining) != 1 || remaining[0] != chatID {
 		t.Fatalf("expected single chat pane remaining after close, got %v", remaining)
 	}
@@ -599,8 +599,8 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sess.ID)
 	tt.Frame()
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	a.explorer().OpenFilePreviewFromBlock(win.FocusedBlockID, proj.RootPath, kit.FilePreviewTarget{Path: imagePath})
 	tt.Frame()
 	pane := findTiledBlockByKind(wl, win, blockKindFilePreview)
@@ -683,7 +683,7 @@ func TestFilePreviewMarkdownLinkUpdatesPaneTitle(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	docsDir := filepath.Join(proj.RootPath, "docs")
 	if err := os.MkdirAll(docsDir, 0o755); err != nil {
@@ -700,7 +700,7 @@ func TestFilePreviewMarkdownLinkUpdatesPaneTitle(t *testing.T) {
 
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: aPath})
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
@@ -732,7 +732,7 @@ func TestFilePreviewDefaultsToRenderedAndWrap(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	docPath := filepath.Join(proj.RootPath, "docs", "guide.md")
 	if err := os.MkdirAll(filepath.Dir(docPath), 0o755); err != nil {
@@ -748,7 +748,7 @@ func TestFilePreviewDefaultsToRenderedAndWrap(t *testing.T) {
 
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: docPath, Line: 12})
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
@@ -786,13 +786,13 @@ func TestFilePreviewLocalizationMotionOffAndGlassClassicSurfaces(t *testing.T) {
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
 
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	// 1. Entrance animation with motionSnappy settles cleanly and motionOff/ReduceMotion finishes at frame 0.
 	a.motion = int(kit.MotionSnappy)
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: svcGo, Line: 1090})
 	tt.Frame()
-	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	rightBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	tt.Advance(180 * time.Millisecond)
 	tt.Frame()
 	assertLineVisibleAndHighlighted(t, a, tt, rightBlk.ID, 1090)
@@ -845,8 +845,8 @@ func TestFilePreviewLocalizationMotionOffAndGlassClassicSurfaces(t *testing.T) {
 			if edTheme.Background.A != 0 || edTheme.Background.R == 0 {
 				t.Fatalf("mat=%d dark=%v: expected non-zero RGB transparent editor Background so resolve() doesn't fill opaque, got %+v", mat, dark, edTheme.Background)
 			}
-			activeBg, _ := a.paneSurfaceStyle(theme, p, false, true)
-			inactiveBg, fade := a.paneSurfaceStyle(theme, p, false, false)
+			activeBg, _ := a.wsCtrl().PaneSurfaceStyle(theme, p, false, true)
+			inactiveBg, fade := a.wsCtrl().PaneSurfaceStyle(theme, p, false, false)
 			if activeBg == inactiveBg || !fade {
 				t.Fatalf("mat=%d dark=%v: expected distinct active (%v) and inactive (%v) pane surfaces with fade=%v", mat, dark, activeBg, inactiveBg, fade)
 			}
@@ -898,7 +898,7 @@ func TestFilePreviewHeadlessSnapshots(t *testing.T) {
 	tt.Frame()
 
 	clickFileLink(t, tt, "service.go:1090")
-	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	rightBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	assertLineVisibleAndHighlighted(t, a, tt, rightBlk.ID, 1090)
 
 	// 1. Light Glass (zh-Hans, :1090 right split)
@@ -1037,7 +1037,7 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 
 	// Clicking the existing remote file inline code reference opens the right split preview at line 1.
 	clickFileLink(t, tt, docRel+":1")
-	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	rightBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if rightBlk == nil {
 		t.Fatal("expected right split file preview to open for remote inline code file link")
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -580,7 +581,7 @@ func (a *app) captureDiagWindowsSummary() ([]shellui.DiagnosticWindowSummary, ma
 				Bounds:    l.Bounds,
 			}
 			var leafIDs []string
-			collectLeafBlockIDs(l.Layout, &leafIDs)
+			kit.CollectLeafBlockIDs(l.Layout, &leafIDs)
 			for _, bid := range leafIDs {
 				blk := wl.Blocks[bid]
 				if blk == nil {
@@ -601,8 +602,8 @@ func (a *app) captureDiagWindowsSummary() ([]shellui.DiagnosticWindowSummary, ma
 					ProjectID:      blk.ProjectID,
 					HasFilePreview: blk.FilePath != "",
 					TerminalID:     blk.TerminalID,
-					Width:          blk.lastBounds.W,
-					Height:         blk.lastBounds.H,
+					Width:          blk.LastBounds.W,
+					Height:         blk.LastBounds.H,
 				}
 				if pv := a.agent.panes[blk.ID]; pv != nil {
 					ps.ScrollY = pv.scroll.Y

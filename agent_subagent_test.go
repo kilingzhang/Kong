@@ -219,8 +219,8 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	}
 
 	// Open side chat in Right Panel, then click Shared Markup Entry -> opens subagent in its companion split.
-	wl := a.ensureLayout()
-	parentBlockID := wl.activeWindow().FocusedBlockID
+	wl := a.wsCtrl().EnsureLayout()
+	parentBlockID := wl.ActiveWindow().FocusedBlockID
 	sideSubBlockID := a.companion().OpenSideChatPane(sideChat.ID, parentBlockID)
 	if sideSubBlockID == "" {
 		t.Fatal("failed to open side chat in Right Panel")
@@ -234,7 +234,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	tt.ClickAt(rowR.X+rowR.W/2, rowR.Y+rowR.H/2)
 	tt.Frame()
 
-	compBlkID := a.companion().FindCompanionSplitInWindow(wl.activeWindow().ID, parentBlockID, parent.ID)
+	compBlkID := a.companion().FindCompanionSplitInWindow(wl.ActiveWindow().ID, parentBlockID, parent.ID)
 	compBlk := wl.Blocks[compBlkID]
 	if compBlk == nil || compBlk.SessionID != subAlpha.ID || len(compBlk.SideChatTabs) != 1 {
 		t.Fatalf("expected subagent companion split active for subAlpha, got blk=%+v", compBlk)
@@ -353,7 +353,7 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			tt.SetPreferences(ui.Preferences{ReduceMotion: reduce, TextScale: 1})
 			a.bindActivePaneToSession(parent.ID)
 			tt.Frame()
-			parentBlockID := a.ensureLayout().activeWindow().FocusedBlockID
+			parentBlockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 			compID := a.companion().OpenSubagentPane(subAlpha.ID, parentBlockID)
 			if compID == "" {
 				t.Fatal("failed to open subagent companion pane")
@@ -473,7 +473,7 @@ func TestRenderAgentSubagentSnapshots(t *testing.T) {
 	}
 
 	// Open side chat + subagent in right 62:38 companion split.
-	parentBlockID := a.ensureLayout().activeWindow().FocusedBlockID
+	parentBlockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	_ = a.companion().OpenSideChatPane(sideChat.ID, parentBlockID)
 	_ = a.companion().OpenSubagentPane(subAlpha.ID, parentBlockID)
 	tt.Frame()
@@ -511,14 +511,14 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 
 	a.bindActivePaneToSession(parentA.ID)
 	tt.Frame()
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	parentBlock := wl.Blocks[win.FocusedBlockID]
 	if parentBlock == nil || parentBlock.SessionID != parentA.ID {
 		t.Fatalf("expected active block bound to %q, got %+v", parentA.ID, parentBlock)
 	}
 
-	peerBlockID := wl.splitBlockSideWithPercent(parentBlock.ID, "left", blockKindAgentChat, 65)
+	peerBlockID := wl.SplitBlockSideWithPercent(parentBlock.ID, "left", blockKindAgentChat, 65)
 	if peerBlockID == "" {
 		t.Fatal("independent peer chat pane did not open")
 	}
@@ -533,7 +533,7 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	}
 	tt.Frame()
 
-	split := findSplitParent(win.Layers[0].Layout, parentBlock.ID)
+	split := kit.FindSplitParent(win.Layers[0].Layout, parentBlock.ID)
 	if split == nil || split.Direction != "horizontal" || split.First.BlockID != parentBlock.ID || split.Second.BlockID != compBlockID || split.Percent != 62 {
 		t.Fatalf("expected 62:38 right companion split, got %+v", split)
 	}
@@ -546,10 +546,10 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	a.bindActivePaneToSession(parentB.ID)
 	tt.Frame()
 
-	key := sessionPaneOwnerKey(parentA.ID, "", "")
-	parked := a.paneMaps.sessionLayouts[key]
+	key := kit.SessionPaneOwnerKey(parentA.ID, "", "")
+	parked := a.wsCtrl().SessionLayouts[key]
 	if parentBlock.SessionID != parentB.ID || wl.Blocks[compBlockID] != nil || parked == nil || parked.Blocks[compBlockID] == nil {
-		t.Fatalf("switching away from %q did not park subagent companion pane: live=%v parked=%+v", parentA.ID, leafBlockIDsInWindow(win), parked)
+		t.Fatalf("switching away from %q did not park subagent companion pane: live=%v parked=%+v", parentA.ID, kit.LeafBlockIDsInWindow(win), parked)
 	}
 	if win.FocusedBlockID != parentBlock.ID {
 		t.Fatalf("expected focus back on %q after parking companion pane, got %q", parentBlock.ID, win.FocusedBlockID)
@@ -561,8 +561,8 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	// Switching to a draft (New chat) must keep Session Beta clean and keep parentA's split parked.
 	a.switchChatBlockToDraft(parentBlock, proj.ID)
 	tt.Frame()
-	if parentBlock.SessionID != "" || wl.Blocks[compBlockID] != nil || a.paneMaps.sessionLayouts[key] == nil {
-		t.Fatalf("switching to draft lost or leaked parked companion split: session=%q compLive=%v parked=%v", parentBlock.SessionID, wl.Blocks[compBlockID] != nil, a.paneMaps.sessionLayouts[key] != nil)
+	if parentBlock.SessionID != "" || wl.Blocks[compBlockID] != nil || a.wsCtrl().SessionLayouts[key] == nil {
+		t.Fatalf("switching to draft lost or leaked parked companion split: session=%q compLive=%v parked=%v", parentBlock.SessionID, wl.Blocks[compBlockID] != nil, a.wsCtrl().SessionLayouts[key] != nil)
 	}
 
 	// Switching back to parentA restores the exact 62:38 right companion split and SideChatTabs.
@@ -573,7 +573,7 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 		t.Fatalf("switching back did not restore companion split and SideChatTabs: parent=%q restored=%+v", parentBlock.SessionID, restored)
 	}
 	_ = sideChat
-	restoredSplit := findSplitParent(win.Layers[0].Layout, parentBlock.ID)
+	restoredSplit := kit.FindSplitParent(win.Layers[0].Layout, parentBlock.ID)
 	if restoredSplit == nil || restoredSplit.Percent != 62 || restoredSplit.Second.BlockID != compBlockID {
 		t.Fatalf("subagent companion split ratio/position was not restored: %+v", restoredSplit)
 	}
@@ -586,8 +586,8 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 		Sessions: []agentproto.Session{parentA, parentB, peer, subBeta, subGamma},
 	})
 	a.pruneStaleBlockSessions()
-	if a.paneMaps.sessionLayouts[key] != nil {
-		t.Fatalf("removing parked subagent and side chat left sessionLayouts entry intact: %+v", a.paneMaps.sessionLayouts[key])
+	if a.wsCtrl().SessionLayouts[key] != nil {
+		t.Fatalf("removing parked subagent and side chat left sessionLayouts entry intact: %+v", a.wsCtrl().SessionLayouts[key])
 	}
 	a.bindActivePaneToSession(parentA.ID)
 	tt.Frame()
@@ -694,8 +694,8 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			a.bindActivePaneToSession(parent.ID)
 			tt.Frame()
 
-			wl := a.ensureLayout()
-			parentBlockID := wl.activeWindow().FocusedBlockID
+			wl := a.wsCtrl().EnsureLayout()
+			parentBlockID := wl.ActiveWindow().FocusedBlockID
 			compID := a.companion().OpenSubagentPane(subProbe.ID, parentBlockID)
 			if compID == "" {
 				t.Fatal("failed to open subagent companion pane")
@@ -744,7 +744,7 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			if cfg.material == 0 {
 				img := tt.Image()
 				compBlk := wl.Blocks[compID]
-				midX := int((compBlk.lastBounds.X + compBlk.lastBounds.W*0.5) * 2)
+				midX := int((compBlk.LastBounds.X + compBlk.LastBounds.W*0.5) * 2)
 				maxY := int(badgeR.Y*2) - 2
 				if maxY > 3 {
 					base := img.RGBAAt(midX, 2)
@@ -789,13 +789,13 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 					t.Fatalf("%s: missing Side chat action %q in Right Panel header", cfg.name, label)
 				}
 			}
-			a.toggleWorkspaceRightPanel(parentBlockID)
+			a.wsCtrl().ToggleWorkspaceRightPanel(parentBlockID)
 			tt.Frame()
 
 			// Re-open subagent, collapse sidebar, zoom companion pane -> clears traffic lights & offers Restore.
 			compID = a.companion().OpenSubagentPane(subProbe.ID, parentBlockID)
 			a.collapsed = true
-			wl.toggleZoom(compID)
+			wl.ToggleZoom(compID)
 			tt.Frame()
 			tt.Frame()
 
@@ -812,18 +812,18 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			}
 			tt.ClickAt(restoreBtn.Bounds.X+restoreBtn.Bounds.W/2, restoreBtn.Bounds.Y+restoreBtn.Bounds.H/2)
 			tt.Frame()
-			if wl.activeWindow().ZoomedBlockID != "" || len(wl.Blocks) != 2 {
-				t.Fatalf("%s: Restore did not unzoom back to 2-pane split: zoomed=%q blocks=%d", cfg.name, wl.activeWindow().ZoomedBlockID, len(wl.Blocks))
+			if wl.ActiveWindow().ZoomedBlockID != "" || len(wl.Blocks) != 2 {
+				t.Fatalf("%s: Restore did not unzoom back to 2-pane split: zoomed=%q blocks=%d", cfg.name, wl.ActiveWindow().ZoomedBlockID, len(wl.Blocks))
 			}
 
 			// Floating single companion pane omits duplicate inner MenuClosePane button.
-			floatID := a.floatBlockToNewLayer(wl, wl.Blocks[compID])
+			floatID := a.wsCtrl().FloatBlockToNewLayer(wl, wl.Blocks[compID])
 			if floatID == "" {
 				t.Fatalf("%s: failed to float companion pane", cfg.name)
 			}
 			wl.Blocks[floatID].SessionID = subProbe.ID
 			wl.Blocks[floatID].Companion = true
-			wl.closeBlock(compID)
+			wl.CloseBlock(compID)
 			tt.Frame()
 			tt.Frame()
 			if openParentBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSubagentOpenParent()); !ok {
@@ -936,8 +936,8 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 	}
 
 	// Open completed V2 subagent companion pane and hydrate from Service (rollout -> user turn item).
-	wl := a.ensureLayout()
-	parentBlkID := wl.activeWindow().FocusedBlockID
+	wl := a.wsCtrl().EnsureLayout()
+	parentBlkID := wl.ActiveWindow().FocusedBlockID
 	compID := a.companion().OpenSubagentPane(subProbe.ID, parentBlkID)
 	if compID == "" {
 		t.Fatal("failed to open V2 subagent companion pane")

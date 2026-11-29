@@ -108,21 +108,6 @@ func (a *app) invalidateAllWindows() {
 	}
 }
 
-func serverIDForBlock(blk *UIBlock) string {
-	if blk == nil {
-		return localServerID
-	}
-	if sid := normalizeServerID(blk.ServerID); sid != localServerID {
-		return sid
-	}
-	for _, candidate := range []string{blk.SessionID, blk.AgentSessionID, blk.ProjectID, blk.TerminalID} {
-		if sid, _ := splitServerEntityID(candidate); sid != localServerID {
-			return sid
-		}
-	}
-	return localServerID
-}
-
 func (a *app) blockWorkspaceServerID(blk *UIBlock) string {
 	if blk == nil {
 		return localServerID
@@ -146,7 +131,7 @@ func (a *app) blockWorkspaceServerID(blk *UIBlock) string {
 		sid, _ := splitServerEntityID(blk.TerminalID)
 		return sid
 	}
-	return serverIDForBlock(blk)
+	return kit.ServerIDForBlock(blk)
 }
 
 func (a *app) blockWorkspaceServerIDByID(blockID string) string {
@@ -204,7 +189,7 @@ func (h *gatewayHost) PostHubUIUpdate(fn func())             { h.a.postHubUIUpda
 func (h *gatewayHost) InvalidateAllWindows()                 { h.a.invalidateAllWindows() }
 func (h *gatewayHost) InvalidateSettingsViews()              { h.a.invalidateSettingsViews() }
 func (h *gatewayHost) RefreshMain()                          { h.a.refreshMain() }
-func (h *gatewayHost) OpenMainWindow()                       { h.a.openMainWindow() }
+func (h *gatewayHost) OpenMainWindow()                       { h.a.wsCtrl().OpenMainWindow() }
 func (h *gatewayHost) OpenSettings()                         { h.a.openSettings() }
 func (h *gatewayHost) ClearBackgrounded()                    { h.a.backgrounded = false }
 func (h *gatewayHost) RelaunchForInstall()                   { h.a.shell().RelaunchForInstall() }
@@ -212,7 +197,7 @@ func (h *gatewayHost) PreferencesChanged()                   { h.a.preferencesCh
 func (h *gatewayHost) RefreshCreationStatus()                { h.a.creation.RefreshStatus() }
 func (h *gatewayHost) HandleCreationEvent(d json.RawMessage) { h.a.creation.HandleEvent(d) }
 func (h *gatewayHost) IsTestProcess() bool                   { return flag.Lookup("test.v") != nil }
-func (h *gatewayHost) IsDesktopPlatform() bool               { return h.a.isDesktopPlatform() }
+func (h *gatewayHost) IsDesktopPlatform() bool               { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *gatewayHost) IsAllowQuit() bool                     { return h.a.allowQuit }
 func (h *gatewayHost) IsRuntimeReady() bool                  { return h.a.winLifecycle.runtimeReady }
 func (h *gatewayHost) WithE2E() bool                         { return creationui.WithE2E }
@@ -368,7 +353,7 @@ func (h *gatewayHost) HandleServerOverlayUpdatedRaw(sid string, raw json.RawMess
 }
 
 func (h *gatewayHost) ToggleSidebar() bool {
-	h.a.toggleSidebar()
+	h.a.wsCtrl().ToggleSidebar()
 	return h.a.collapsed
 }
 

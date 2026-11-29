@@ -30,7 +30,7 @@ type devicesHost struct {
 
 func (h *devicesHost) Prefs() *prefs.Preferences { return &h.a.prefs }
 func (h *devicesHost) PreferencesChanged()       { h.a.preferencesChanged() }
-func (h *devicesHost) IsDesktopPlatform() bool   { return h.a.isDesktopPlatform() }
+func (h *devicesHost) IsDesktopPlatform() bool   { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *devicesHost) EffectiveLocale(c *ui.Context) string {
 	return h.a.effectiveLocale(c)
 }
@@ -43,30 +43,30 @@ func (h *devicesHost) DisclosureAnim(c *ui.Context) ui.Animation {
 }
 func (h *devicesHost) MonoFontFamily() string { return h.a.monoFontFamily() }
 func (h *devicesHost) TouchControlSize(c *ui.Context, base float32) float32 {
-	return h.a.touchControlSize(c, base)
+	return h.a.wsCtrl().TouchControlSize(c, base)
 }
-func (h *devicesHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
+func (h *devicesHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
 func (h *devicesHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	return h.a.configureAdaptiveDialog(c, backdrop, panel, maxW)
+	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
 }
 func (h *devicesHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
-	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
-		sheet:         opts.Sheet,
-		borderColor:   opts.BorderColor,
-		desktopRadius: opts.DesktopRadius,
-		topPad:        opts.TopPad,
-		horizPad:      opts.HorizPad,
-		bottomPad:     opts.BottomPad,
+	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
+		Sheet:         opts.Sheet,
+		BorderColor:   opts.BorderColor,
+		DesktopRadius: opts.DesktopRadius,
+		TopPad:        opts.TopPad,
+		HorizPad:      opts.HorizPad,
+		BottomPad:     opts.BottomPad,
 	})
 }
 func (h *devicesHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
-	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
-		key:         opts.Key,
-		sheet:       opts.Sheet,
-		open:        opts.Open,
-		onDismiss:   opts.OnDismiss,
-		baseAlpha:   opts.BaseAlpha,
-		borderColor: opts.BorderColor,
+	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
+		Key:         opts.Key,
+		Sheet:       opts.Sheet,
+		Open:        opts.Open,
+		OnDismiss:   opts.OnDismiss,
+		BaseAlpha:   opts.BaseAlpha,
+		BorderColor: opts.BorderColor,
 	})
 }
 func (h *devicesHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
@@ -571,7 +571,7 @@ func (a *app) handleOpenURL(rawURL string) {
 	if _, err := kongrpc.ParsePairingCode(rawURL); err != nil {
 		return
 	}
-	if !a.winLifecycle.runtimeReady || (a.isDesktopPlatform() && a.gwMgr().RemoteHostStore() == nil) {
+	if !a.winLifecycle.runtimeReady || (a.wsCtrl().IsDesktopPlatform() && a.gwMgr().RemoteHostStore() == nil) {
 		a.subsystems.pendingOpenURL = rawURL
 		return
 	}
@@ -579,7 +579,7 @@ func (a *app) handleOpenURL(rawURL string) {
 }
 
 func (a *app) findAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bool) {
-	if a == nil || a.isDesktopPlatform() {
+	if a == nil || a.wsCtrl().IsDesktopPlatform() {
 		return gateway.BootstrapGateway{}, false
 	}
 	now := time.Now()

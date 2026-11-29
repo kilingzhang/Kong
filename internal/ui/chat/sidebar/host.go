@@ -204,7 +204,6 @@ type Host interface {
 	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
 	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
 	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
-	MobileSwipeRowWrap(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, spec kit.MobileSwipeRowSpec, buildRow func(ui.Element, ui.Color, func() bool) ui.Element)
 }
 
 // Controller manages the sidebar session list, project filter, project picker, and quick palette.

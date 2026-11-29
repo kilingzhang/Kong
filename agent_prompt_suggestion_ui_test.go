@@ -186,8 +186,8 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 	tt.SetVibrancy(false)
 	tt.Frame()
 
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	if blk == nil {
 		t.Fatal("missing focused chat block")
 	}
@@ -601,8 +601,8 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 	tt.SetVibrancy(false)
 	tt.Frame()
 
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	if blk == nil {
 		t.Fatal("missing focused chat block")
 	}

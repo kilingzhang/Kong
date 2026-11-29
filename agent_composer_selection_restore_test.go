@@ -75,7 +75,7 @@ func TestComposerSelectionSurvivesSessionRoundTrip(t *testing.T) {
 
 	tt := newTester(t, a)
 	tt.Frame()
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	click := func(label string) {
@@ -123,13 +123,13 @@ func TestComposerSelectionSurvivesSessionRoundTrip(t *testing.T) {
 
 	// Open the existing session from the sidebar.
 	click("Existing")
-	if blk := a.ensureLayout().Blocks[blkID]; blk == nil || blk.SessionID != sess.ID {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blkID]; blk == nil || blk.SessionID != sess.ID {
 		t.Fatalf("expected block bound to session %q", sess.ID)
 	}
 
 	// Back to New Session.
 	click(a.msg().SidebarNewChat())
-	if blk := a.ensureLayout().Blocks[blkID]; blk == nil || blk.SessionID != "" {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[blkID]; blk == nil || blk.SessionID != "" {
 		t.Fatalf("expected draft pane after New chat")
 	}
 	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != "" {
@@ -167,8 +167,8 @@ func TestComposerSelectionInEmptySession(t *testing.T) {
 
 	tt := newTester(t, a)
 	tt.Frame()
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	blk := a.ensureLayout().Blocks[blkID]
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
+	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
 	pv := a.agent.ensurePaneView(blkID)
 
 	// Open the untouched empty session, as the sidebar does.
@@ -214,8 +214,8 @@ func TestComposerSelectionRememberedFromSession(t *testing.T) {
 
 	tt := newTester(t, a)
 	tt.Frame()
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	blk := a.ensureLayout().Blocks[blkID]
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
+	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
 	pv := a.agent.ensurePaneView(blkID)
 
 	a.switchBlockSession(blk, sess.ID)
@@ -264,7 +264,7 @@ func TestComposerSelectionHealsWhenModelListLoads(t *testing.T) {
 	}
 	tt := newTester(t, a)
 	tt.Frame()
-	pv := a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID)
+	pv := a.agent.ensurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
 	if pv.pickerUI.modelOverride != "" {
 		t.Fatalf("expected the unknown model to be held back, got %q", pv.pickerUI.modelOverride)
 	}
@@ -304,8 +304,8 @@ func TestComposerSelectionRestoresAfterStaleSession(t *testing.T) {
 
 	tt := newTester(t, a)
 	tt.Frame()
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	blk := a.ensureLayout().Blocks[blkID]
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
+	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
 	pv := a.agent.ensurePaneView(blkID)
 	a.switchBlockSession(blk, sess.ID)
 	tt.Frame()

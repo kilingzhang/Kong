@@ -327,7 +327,7 @@ func (f *FakeGateway) DialRaw(context.Context) (net.Conn, error) {
 }
 
 func (f *FakeGateway) PrepareExtensionHTTPRequest(*http.Request) {}
-func (f *FakeGateway) isInlineTestDouble() bool                  { return true }
+func (f *FakeGateway) IsInlineTestDouble() bool                  { return true }
 func (f *FakeGateway) RawClient() *kongrpc.Client {
 	f.mu.Lock()
 	defer f.mu.Unlock()

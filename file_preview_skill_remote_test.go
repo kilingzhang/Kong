@@ -102,7 +102,7 @@ func TestFilePreviewRemoteSkillCardHeadless(t *testing.T) {
 	tt := newWideTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	a.server.Connected = true
 	a.server.Status = kongproto.ServerStatus{Running: true, HostID: "local-preview-host"}
@@ -134,7 +134,7 @@ func TestFilePreviewRemoteSkillCardHeadless(t *testing.T) {
 
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: skillPath, ServerID: "gpu-box"})
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
@@ -153,7 +153,7 @@ func TestFilePreviewRemoteSkillCardHeadless(t *testing.T) {
 		t.Fatalf("breadcrumb click: %v; texts=%v", err, tt.Texts())
 	}
 	tt.Frame()
-	explorerBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindExplorer)
+	explorerBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindExplorer)
 	if explorerBlk == nil {
 		t.Fatal("remote breadcrumb did not open the Explorer")
 	}

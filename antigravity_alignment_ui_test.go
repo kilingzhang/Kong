@@ -59,8 +59,8 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	tt := newTester(t, a)
 	tt.SetSize(1100, 780)
 	a.bindActivePaneToSession(sess.ID)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	blk := a.ensureLayout().Blocks[blkID]
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
+	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
 	pv := a.agent.ensurePaneView(blkID)
 
 	// 1. Slash menu hides Codex-only /review and /fast, surfaces native Antigravity commands,

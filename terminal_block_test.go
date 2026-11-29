@@ -231,8 +231,8 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 	if err := tt.Click(a.msg().WorkspaceToggleTerminalTooltip()); err != nil {
 		t.Fatalf("Toggle terminal click failed: %v", err)
 	}
-	wl := a.ensureLayout()
-	termBlkID := wl.activeWindow().FocusedBlockID
+	wl := a.wsCtrl().EnsureLayout()
+	termBlkID := wl.ActiveWindow().FocusedBlockID
 	termBlk := wl.Blocks[termBlkID]
 	if termBlk == nil || termBlk.Kind != blockKindTerminal || termBlk.TerminalCwd != dir {
 		t.Fatalf("unexpected terminal block: %+v (want cwd=%s)", termBlk, dir)
@@ -245,11 +245,11 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 	waitTerminalContains(t, tt, v, "KONG_TERMINAL_OK_12345")
 
 	// Zoom & Restore via shortcuts
-	if !a.executeShortcut("pane.zoom") || wl.activeWindow().ZoomedBlockID != termBlkID {
+	if !a.executeShortcut("pane.zoom") || wl.ActiveWindow().ZoomedBlockID != termBlkID {
 		t.Fatal("pane.zoom did not zoom terminal pane")
 	}
 	tt.Frame()
-	if !a.executeShortcut("pane.zoom") || wl.activeWindow().ZoomedBlockID != "" {
+	if !a.executeShortcut("pane.zoom") || wl.ActiveWindow().ZoomedBlockID != "" {
 		t.Fatal("pane.zoom did not restore terminal pane")
 	}
 	tt.Frame()
@@ -260,7 +260,7 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 	}
 	tt.Frame()
 	hasFloat := false
-	for _, l := range wl.activeWindow().Layers {
+	for _, l := range wl.ActiveWindow().Layers {
 		if l.Kind == layerKindFloating && !l.Minimized {
 			hasFloat = true
 			break
@@ -283,7 +283,7 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 		t.Fatal("closeFocusedPane did not close split pane")
 	}
 	tt.Frame()
-	if !wl.closeBlock(termBlkID) {
+	if !wl.CloseBlock(termBlkID) {
 		t.Fatal("expected closing terminal block to succeed when chat pane remains")
 	}
 	tt.Frame()
@@ -299,9 +299,9 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	termBlkID := wl.splitBlock(win.FocusedBlockID, "horizontal", blockKindTerminal)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	termBlkID := wl.SplitBlock(win.FocusedBlockID, "horizontal", blockKindTerminal)
 	termBlk := wl.Blocks[termBlkID]
 	termBlk.TerminalCommand = []string{"/bin/sh", "-c", "printf 'alpha needle one\\nbeta needle two\\n'; sleep 10"}
 
@@ -381,9 +381,9 @@ func TestTerminalOpenLinkOpensFilePreviewAndIgnoresWebURLs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	termID := wl.splitBlock(win.FocusedBlockID, "horizontal", blockKindTerminal)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	termID := wl.SplitBlock(win.FocusedBlockID, "horizontal", blockKindTerminal)
 	blk := wl.Blocks[termID]
 	blk.TerminalCwd = dir
 	blk.TerminalCommand = []string{"/bin/sh", "-c", "sleep 2"}
@@ -430,9 +430,9 @@ func TestTerminalExitedBehaviorAndRestart(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Terminal.ExitBehavior = "keep"
 
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	termID := wl.splitBlock(win.FocusedBlockID, "horizontal", blockKindTerminal)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	termID := wl.SplitBlock(win.FocusedBlockID, "horizontal", blockKindTerminal)
 	blk := wl.Blocks[termID]
 	blk.TerminalCommand = []string{"/bin/sh", "-c", "printf 'DONE_ONCE\\n'"}
 
@@ -460,7 +460,7 @@ func TestTerminalExitedBehaviorAndRestart(t *testing.T) {
 
 	// Switch to close-clean on another short-lived terminal
 	a.prefs.Terminal.ExitBehavior = "close-clean"
-	term2 := wl.splitBlock(win.FocusedBlockID, "vertical", blockKindTerminal)
+	term2 := wl.SplitBlock(win.FocusedBlockID, "vertical", blockKindTerminal)
 	wl.Blocks[term2].TerminalCommand = []string{"/bin/sh", "-c", "exit 0"}
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -481,9 +481,9 @@ func TestTerminalNotificationsBellAndOSC(t *testing.T) {
 	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 
-	wl := a.ensureLayout()
-	chatID := wl.activeWindow().FocusedBlockID
-	termID := wl.splitBlock(chatID, "horizontal", blockKindTerminal)
+	wl := a.wsCtrl().EnsureLayout()
+	chatID := wl.ActiveWindow().FocusedBlockID
+	termID := wl.SplitBlock(chatID, "horizontal", blockKindTerminal)
 	blk := wl.Blocks[termID]
 	blk.TerminalID = "term-bell-1"
 	v := a.term.EnsureView(termID)
@@ -492,7 +492,7 @@ func TestTerminalNotificationsBellAndOSC(t *testing.T) {
 	v.HasInfo = true
 
 	// Focus back on chat pane so terminal is unfocused
-	wl.activeWindow().FocusedBlockID = chatID
+	wl.ActiveWindow().FocusedBlockID = chatID
 
 	a.prefs.Notifications.Terminal = false
 	a.term.HandleEvent(kongproto.Event{TerminalID: "term-bell-1", Kind: "bell"})
@@ -510,7 +510,7 @@ func TestTerminalNotificationsBellAndOSC(t *testing.T) {
 	}
 
 	// Focusing terminal clears unread bell indicator
-	wl.activeWindow().FocusedBlockID = termID
+	wl.ActiveWindow().FocusedBlockID = termID
 	if a.isTerminalBlockFocusedAndActive(termID) {
 		v.UnreadBell = false
 	}
@@ -580,11 +580,11 @@ func TestTerminalWindowTabsAndQuickPaletteIntegration(t *testing.T) {
 	}
 	tt.Frame()
 
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	if len(wl.Windows) != 2 {
 		t.Fatalf("expected 2 workspace tabs after clicking New Terminal Tab, got %d", len(wl.Windows))
 	}
-	activeWin := wl.activeWindow()
+	activeWin := wl.ActiveWindow()
 	if blk := wl.Blocks[activeWin.FocusedBlockID]; blk == nil || blk.Kind != blockKindTerminal {
 		t.Fatalf("expected new tab focused block to be terminal, got %+v", blk)
 	}
@@ -617,7 +617,7 @@ func TestTerminalFloatingDarkGlassBackingIsReadable(t *testing.T) {
 	if floatTermID == "" {
 		t.Fatal("failed to open floating terminal")
 	}
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	wl.Blocks[floatTermID].TerminalCommand = []string{"/bin/sh", "-c", "printf 'FLOAT_DARK_GLASS_OK\\n'; sleep 2"}
 
 	tt := newTester(t, a)
@@ -625,7 +625,7 @@ func TestTerminalFloatingDarkGlassBackingIsReadable(t *testing.T) {
 	tt.SetVibrancy(true)
 	waitTerminalContains(t, tt, a.term.View(floatTermID), "FLOAT_DARK_GLASS_OK")
 
-	b := wl.Blocks[floatTermID].lastBounds
+	b := wl.Blocks[floatTermID].LastBounds
 	if b.W < 100 || b.H < 100 {
 		t.Fatalf("unexpected floating terminal bounds: %+v", b)
 	}
@@ -673,12 +673,12 @@ func TestTerminalRenderSnapshotsAcrossModesAndMotion(t *testing.T) {
 			a.motion = cfg.motion
 			a.prefs.Interface.Motion = cfg.motion
 
-			wl := a.ensureLayout()
+			wl := a.wsCtrl().EnsureLayout()
 			var termID string
 			if cfg.floating {
 				termID = a.openNewTerminalInWorkspace("float", "")
 			} else {
-				termID = wl.splitBlock(wl.activeWindow().FocusedBlockID, "horizontal", blockKindTerminal)
+				termID = wl.SplitBlock(wl.ActiveWindow().FocusedBlockID, "horizontal", blockKindTerminal)
 			}
 			wl.Blocks[termID].TerminalCommand = []string{"/bin/sh", "-c", "printf '\\033[32mOK\\033[0m Kong Terminal\\n'; sleep 2"}
 
@@ -753,12 +753,12 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	a.bindActivePaneToSession(sessA.ID)
 	tt.Frame()
 
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	chatBlkID := a.primaryChatBlockInWindow(win).ID
 
 	// Open horizontal split terminal in sessA -> inherits dirA and binds AgentSessionID == sessA.ID.
-	if !a.toggleWorkspaceTerminalSplit(chatBlkID) {
+	if !a.wsCtrl().ToggleWorkspaceTerminalSplit(chatBlkID) {
 		t.Fatal("failed to open terminal split")
 	}
 	tt.Frame()
@@ -813,7 +813,7 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 		t.Fatalf("expected window focus moved to chat block %s, got %s", chatBlkID, win.FocusedBlockID)
 	}
 	var tiledAfterB []string
-	collectLeafBlockIDs(win.Layers[0].Layout, &tiledAfterB)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &tiledAfterB)
 	if len(tiledAfterB) != 1 || tiledAfterB[0] != chatBlkID || len(win.Layers) != 1 {
 		t.Fatalf("expected clean single chat pane on sessB without leaked terminals, tiled=%v layers=%d", tiledAfterB, len(win.Layers))
 	}
@@ -825,7 +825,7 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	}
 
 	// Open terminal in sessB ("创造模式") -> inherits dirB!
-	if !a.toggleWorkspaceTerminalSplit(chatBlkID) {
+	if !a.wsCtrl().ToggleWorkspaceTerminalSplit(chatBlkID) {
 		t.Fatal("failed to open terminal split on sessB")
 	}
 	tt.Frame()
@@ -856,7 +856,7 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 
 	// Verify exact split ratio (58%), all 3 terminals restored, and live VT buffer replayed!
 	var restoredTiled []string
-	collectLeafBlockIDs(win.Layers[0].Layout, &restoredTiled)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &restoredTiled)
 	if len(restoredTiled) != 3 || !slices.Contains(restoredTiled, termAID1) || !slices.Contains(restoredTiled, termAID2) {
 		t.Fatalf("expected restored tiled tree [chat, term1, term2], got %v", restoredTiled)
 	}
@@ -925,15 +925,15 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	a.agentCreateSession(proj.ID, "")
 	tt.Frame()
 
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	chatBlk := a.primaryChatBlockInWindow(win)
 	if chatBlk == nil || chatBlk.SessionID != "" {
 		t.Fatalf("expected unbound draft chat block, got %+v", chatBlk)
 	}
 
 	// Open terminal inside the unsent draft.
-	if !a.toggleWorkspaceTerminalSplit(chatBlk.ID) {
+	if !a.wsCtrl().ToggleWorkspaceTerminalSplit(chatBlk.ID) {
 		t.Fatal("failed to open terminal split on draft")
 	}
 	tt.Frame()
@@ -969,7 +969,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	a.agentCreateSession(proj.ID, "")
 	tt.Frame()
 	var draftIDs []string
-	collectLeafBlockIDs(win.Layers[0].Layout, &draftIDs)
+	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &draftIDs)
 	if len(draftIDs) != 1 || draftIDs[0] != chatBlk.ID {
 		t.Fatalf("expected subsequent new draft to be clean without old terminal, got %v", draftIDs)
 	}
@@ -983,7 +983,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	if wl.Blocks[termID] != nil {
 		t.Fatal("expected settled session terminal parked out of the New Session pane")
 	}
-	if stash := a.paneMaps.sessionLayouts["sess:"+createdSess.ID]; stash == nil || stash.Blocks[termID] == nil {
+	if stash := a.wsCtrl().SessionLayouts["sess:"+createdSess.ID]; stash == nil || stash.Blocks[termID] == nil {
 		t.Fatalf("expected settled session terminal parked in sessionLayouts, got %+v", stash)
 	}
 	if info, ok := testTerminalBackendGet(t, a, backendTermID); !ok || info.Exited {
@@ -993,7 +993,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	// Archive promoted session -> bound terminal UI & backend PTY are closed cleanly.
 	a.agentArchiveSession(createdSess.ID)
 	tt.Frame()
-	if wl.Blocks[termID] != nil || a.paneMaps.sessionLayouts["sess:"+createdSess.ID] != nil {
+	if wl.Blocks[termID] != nil || a.wsCtrl().SessionLayouts["sess:"+createdSess.ID] != nil {
 		t.Fatal("expected archived session terminal removed from window and sessionLayouts")
 	}
 	if _, ok := testTerminalBackendGet(t, a, backendTermID); ok {
@@ -1044,13 +1044,13 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	tt.Frame()
 
 	// Create terminal in sessA then park it by switching to sessB.
-	win := a.ensureLayout().activeWindow()
-	if !a.toggleWorkspaceTerminalSplit(a.primaryChatBlockInWindow(win).ID) {
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
+	if !a.wsCtrl().ToggleWorkspaceTerminalSplit(a.primaryChatBlockInWindow(win).ID) {
 		t.Fatal("failed to open terminal split")
 	}
 	tt.Frame()
 	termBlkID := win.FocusedBlockID
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	wl.Blocks[termBlkID].TerminalCommand = []string{"/bin/sh", "-c", "printf 'PARKED_OK\\n'; sleep 10"}
 	a.term.RestartBlock(termBlkID)
 	waitTerminalContains(t, tt, a.term.View(termBlkID), "PARKED_OK")
@@ -1093,14 +1093,14 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.term.OnServerConnected([]kongproto.SessionInfo{reconnInfo})
-	stB := a.paneMaps.sessionLayouts["sess:"+sessB.ID]
+	stB := a.wsCtrl().SessionLayouts["sess:"+sessB.ID]
 	if stB == nil || len(stB.Blocks) != 1 {
 		t.Fatalf("expected onTerminalServerConnected to queue reconn-term-b in sessB stash, got %+v", stB)
 	}
 	a.bindActivePaneToSession(sessB.ID)
 	tt.Frame()
 	var reconnBlkID string
-	for _, id := range leafBlockIDsInWindow(win) {
+	for _, id := range kit.LeafBlockIDsInWindow(win) {
 		if b := wl.Blocks[id]; b != nil && b.Kind == blockKindTerminal && b.TerminalID == "reconn-term-b" {
 			reconnBlkID = id
 			break

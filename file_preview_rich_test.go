@@ -30,7 +30,7 @@ func TestFilePreviewAdaptiveRichKindsHeadless(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	csvPath := filepath.Join(proj.RootPath, "scores.csv")
 	csvText := "name,age,score\nAda,36,92\nCara,41,98\n"
@@ -39,7 +39,7 @@ func TestFilePreviewAdaptiveRichKindsHeadless(t *testing.T) {
 	}
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: csvPath})
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
@@ -171,7 +171,7 @@ func TestFilePreviewRichHeadlessSnapshots(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	csvPath := filepath.Join(proj.RootPath, "release-plan.csv")
 	csvText := "Feature,Owner,Status,Progress\nAdaptive preview,Avery,In progress,0.65\nData table,Jordan,Done,1\nNative video,Avery,Ready for review,0.9\nRemote sync,Weekend,Paused,0.3\n"
@@ -295,7 +295,7 @@ func TestFilePreviewCSVDiffModesHeadless(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	csvPath := filepath.Join(proj.RootPath, "diff.csv")
 	if err := os.WriteFile(csvPath, []byte("name,age\nAda,37\nCara,41\n"), 0o644); err != nil {
@@ -308,7 +308,7 @@ func TestFilePreviewCSVDiffModesHeadless(t *testing.T) {
 		PreferDiff: true,
 	})
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	snap, _ := a.explorer().PreviewSnapshot(blk.ID)
 	if !snap.ShowingDiff {
 		t.Fatal("CSV with a diff should open the diff view")
@@ -337,7 +337,7 @@ func TestFilePreviewCSVReloadsOnFileChange(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	csvPath := filepath.Join(proj.RootPath, "live.csv")
 	if err := os.WriteFile(csvPath, []byte("name,score\nAda,36\n"), 0o644); err != nil {

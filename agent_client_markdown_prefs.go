@@ -101,7 +101,7 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 				a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, target)
 				services.Invalidate()
 			}
-			if !remoteFS && a.isDesktopPlatform() {
+			if !remoteFS && a.wsCtrl().IsDesktopPlatform() {
 				if m.Item(curTx.FilePreviewOpenExternal()).Chosen() {
 					if a.winLifecycle.runtimeReady {
 						go func(p string) { _ = mygo.Shell.OpenPath(p) }(target.Path)

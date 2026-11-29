@@ -20,7 +20,7 @@ func TestFloatingLayerDragTracksPointer(t *testing.T) {
 					a.prefs.Interface.Layout = layout
 					a.collapsed = collapsed
 					a.motion = int(kit.MotionOff)
-					a.ensureLayout().addFloatingLayer(blockKindAgentChat)
+					a.wsCtrl().EnsureLayout().AddFloatingLayer(blockKindAgentChat)
 					tt := newTester(t, a)
 					tt.SetSize(width, 900)
 					tt.Frame()
@@ -89,7 +89,7 @@ func TestNarrowSplitPaneActionsStayInsidePane(t *testing.T) {
 				Sessions: []agentproto.Session{sess},
 			})
 
-			a.ensureLayout().splitBlock("", "horizontal", blockKindAgentChat)
+			a.wsCtrl().EnsureLayout().SplitBlock("", "horizontal", blockKindAgentChat)
 			a.bindActivePaneToSession(sess.ID)
 			tt := newTester(t, a)
 			tt.SetSize(900, 600)
@@ -128,12 +128,12 @@ func TestSidebarCollapseRestoresWindowWidth(t *testing.T) {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			a := newApp()
 			for range 3 {
-				collapsed := a.sidebarWindowWidth(width)
+				collapsed := a.wsCtrl().SidebarWindowWidth(width)
 				if collapsed < min(mainWindowAutoResizeFloor, width) || collapsed > width {
 					t.Fatalf("collapse changed %d to invalid width %d", width, collapsed)
 				}
 				a.collapsed = true
-				if restored := a.sidebarWindowWidth(collapsed); restored != width {
+				if restored := a.wsCtrl().SidebarWindowWidth(collapsed); restored != width {
 					t.Fatalf("collapse/expand changed width from %d to %d", width, restored)
 				}
 				a.collapsed = false

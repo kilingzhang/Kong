@@ -341,8 +341,8 @@ func TestSelectionTranslationRoutesToSessionOwnerAndFallsBackToIngress(t *testin
 	a.prefs.Translation.Enabled = true
 
 	// Bind a chat block to a remote session owned by host:dev.
-	wl := a.ensureLayout()
-	blk := wl.createBlock(blockKindAgentChat)
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.CreateBlock(blockKindAgentChat)
 	blk.SessionID = qualifyServerEntityID("host:dev", "sess-remote-1")
 	pv := a.agent.ensurePaneView(blk.ID)
 

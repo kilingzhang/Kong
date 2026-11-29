@@ -25,7 +25,7 @@ func (a *app) observeMobileStreamHaptics(c *ui.Context, sessID string, sv *agent
 		return
 	}
 	st := &a.agent.mediaModals.streamHaptics
-	if !a.useTouchUI(c) || !isFocused || c.WindowHidden() || !a.prefs.Interface.StreamHaptics {
+	if !a.wsCtrl().UseTouchUI(c) || !isFocused || c.WindowHidden() || !a.prefs.Interface.StreamHaptics {
 		st.seeded = false
 		st.lastTextLen = 0
 		return
@@ -65,7 +65,7 @@ func (a *app) observeMobileStreamHaptics(c *ui.Context, sessID string, sv *agent
 		st.testHook()
 		return
 	}
-	if a.winLifecycle.runtimeReady && !a.isDesktopPlatform() {
+	if a.winLifecycle.runtimeReady && !a.wsCtrl().IsDesktopPlatform() {
 		mygo.Haptics.Selection()
 	}
 }

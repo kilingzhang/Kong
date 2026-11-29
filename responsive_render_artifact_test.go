@@ -40,8 +40,8 @@ func TestResponsiveRenderArtifact(t *testing.T) {
 			{ID: "orbit-followup", ProjectID: proj.ID, Title: "Worker health checks", Status: "idle"},
 			{ID: "orbit-docs", ProjectID: proj.ID, Title: "Document the event stream", Status: "idle"},
 		}})
-		workspace := a.ensureLayout()
-		block := workspace.Blocks[workspace.activeWindow().FocusedBlockID]
+		workspace := a.wsCtrl().EnsureLayout()
+		block := workspace.Blocks[workspace.ActiveWindow().FocusedBlockID]
 		a.switchBlockSession(block, sess.ID)
 		sv := a.agent.ensureSessionView(sess.ID)
 		sv.Hydration.Hydrated = true
@@ -80,7 +80,7 @@ func TestResponsiveRenderArtifact(t *testing.T) {
 			}
 		}
 		write(size.name)
-		if size.coarse && a.compactNavA.compactWorkspace {
+		if size.coarse && a.wsCtrl().NavA.CompactWorkspace {
 			if err := tt.Click(a.msg().ShowSidebar()); err != nil {
 				t.Fatal(err)
 			}

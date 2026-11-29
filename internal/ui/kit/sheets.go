@@ -320,3 +320,52 @@ func PhoneSheetShown(c *ui.Context, key string) bool {
 	})
 	return st.shown
 }
+
+// PhoneActionSheetOpenKey identifies open state stored on the UI root for phone action sheets.
+type PhoneActionSheetOpenKey struct{ Key string }
+
+// MobileSwipeListStateKey identifies list-level mobile row swipe state on the UI root.
+type MobileSwipeListStateKey struct{}
+
+// MobileSwipeListState coordinates active open rows and vertical scroll gating across session rows.
+type MobileSwipeListState struct {
+	OpenKey            string
+	ActiveRows         map[string]struct{}
+	LastScrollActiveAt time.Time
+	LastScrollY        float32
+	LastSearchScrollY  float32
+	ScrollInitialized  bool
+}
+
+// MobileSwipeRowStateKey identifies per-row swipe physics state stored on the UI root.
+type MobileSwipeRowStateKey struct{ Key string }
+
+// MobileSwipeCommitState tracks the animated slide-out and collapse after committing an action.
+type MobileSwipeCommitState struct {
+	Committing      string // "", "archive", "settle"
+	CommitStartH    float32
+	CommitStartW    float32
+	CommitStartX    float32
+	CommitSeedSlide bool
+	CommitTriggered bool
+}
+
+// MobileSwipeRowState tracks interactive horizontal swipe offsets and haptic detents for one row.
+type MobileSwipeRowState struct {
+	Offset          ui.Point
+	LastShownX      float32
+	DragStartX      float32
+	CrossedOpen     bool
+	CrossedFull     bool
+	HadRightDrag    bool
+	CommitFullSwipe bool
+	WasDragging     bool
+	CommitAnim      MobileSwipeCommitState
+}
+
+// MobileSwipeListStateFor returns or initializes the root-scoped swipe list state.
+func MobileSwipeListStateFor(c *ui.Context) *MobileSwipeListState {
+	return ui.Local(c.Root(), MobileSwipeListStateKey{}, func() MobileSwipeListState {
+		return MobileSwipeListState{}
+	})
+}

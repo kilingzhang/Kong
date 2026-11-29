@@ -364,14 +364,14 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 
 	// 2b. Narrow split (900x600): metadata wraps cleanly without ellipsizing workspace or project name,
 	// and switching one unbound split pane preserves the other unbound pane's project.
-	origBlkID := a.ensureLayout().activeWindow().FocusedBlockID
+	origBlkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	tt.SetSize(900, 600)
 	tt.Frame()
 	a.executeShortcut("pane.split.right")
 	tt.Frame()
 	var splitLeafIDs []string
-	if win := a.ensureLayout().activeWindow(); win != nil && len(win.Layers) > 0 {
-		collectLeafBlockIDs(win.Layers[0].Layout, &splitLeafIDs)
+	if win := a.wsCtrl().EnsureLayout().ActiveWindow(); win != nil && len(win.Layers) > 0 {
+		kit.CollectLeafBlockIDs(win.Layers[0].Layout, &splitLeafIDs)
 	}
 	if len(splitLeafIDs) != 2 {
 		t.Fatalf("expected 2 leaf blocks after split, got %v", splitLeafIDs)
@@ -388,15 +388,15 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	}
 	a.agentSelectProjectForPane(rightID, projPlain.ID)
 	tt.Frame()
-	leftProj, leftOK := a.agentPaneProject(a.ensureLayout().Blocks[leftID])
-	rightProj, rightOK := a.agentPaneProject(a.ensureLayout().Blocks[rightID])
+	leftProj, leftOK := a.agentPaneProject(a.wsCtrl().EnsureLayout().Blocks[leftID])
+	rightProj, rightOK := a.agentPaneProject(a.wsCtrl().EnsureLayout().Blocks[rightID])
 	if !leftOK || !rightOK || leftProj.ID != projGit.ID || rightProj.ID != projPlain.ID {
 		t.Fatalf("expected independent split projects (%s vs %s), got left=%+v(%v) right=%+v(%v)", projGit.ID, projPlain.ID, leftProj, leftOK, rightProj, rightOK)
 	}
 	if !tt.HasText("KR") || !tt.HasText("PD") {
 		t.Fatalf("expected both KR and PD monograms visible after switching right split pane, texts=%v", tt.Texts())
 	}
-	a.ensureLayout().closeBlock(rightID)
+	a.wsCtrl().EnsureLayout().CloseBlock(rightID)
 	tt.SetSize(1100, 760)
 	tt.Frame()
 
@@ -432,7 +432,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	}
 
 	// Switch back to Kong-Repo via bottom-left project strip while preserving draft.
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	pv.draft = "keep my draft"
 	tt.Frame()
@@ -685,7 +685,7 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	tt.SetVibrancy(false)
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	a.agentSetPaneFastMode(pv, true)
 	tt.Frame()

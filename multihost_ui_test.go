@@ -615,7 +615,7 @@ func TestMultiHostPinnedSessionsAboveRecents(t *testing.T) {
 	}
 
 	click(t, tt, env.s2.Title)
-	if w := a.ensureLayout(); w.Blocks[w.activeWindow().FocusedBlockID].SessionID != env.s2.ID {
+	if w := a.wsCtrl().EnsureLayout(); w.Blocks[w.ActiveWindow().FocusedBlockID].SessionID != env.s2.ID {
 		t.Fatal("expected clicking a pinned row to activate its session")
 	}
 	for _, info := range tt.AccessAll() {
@@ -1165,9 +1165,9 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 	tt.Frame()
 
 	// Click "分屏打开终端" once on the remote chat pane.
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	if !a.toggleWorkspaceTerminalSplit(a.primaryChatBlockInWindow(win).ID) {
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	if !a.wsCtrl().ToggleWorkspaceTerminalSplit(a.primaryChatBlockInWindow(win).ID) {
 		t.Fatal("failed to open terminal split")
 	}
 	tt.Frame()
@@ -1245,7 +1245,7 @@ doneDrain:
 	tt.Frame()
 
 	var termIDs []string
-	for _, bid := range leafBlockIDsInWindow(win) {
+	for _, bid := range kit.LeafBlockIDsInWindow(win) {
 		if b := wl.Blocks[bid]; b != nil && b.Kind == blockKindTerminal {
 			termIDs = append(termIDs, bid)
 		}

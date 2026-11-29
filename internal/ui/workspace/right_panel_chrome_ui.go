@@ -1,0 +1,146 @@
+package workspace
+
+import (
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
+)
+
+func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts RightPanelBlockOpts) {
+	t, p, m, fadeContent, contentPaneW, reserveTitleBarRight :=
+		opts.Theme, opts.Pal, opts.Met, opts.FadeContent, opts.ContentPaneW, opts.ReserveTitleBarRgt
+	tx := w.host.Tx(c)
+	tones := w.host.AgentChatTones(t, p)
+	surf := w.host.AgentSurfaces(t, p)
+	wl := w.EnsureLayout()
+	win := wl.WindowContainingBlock(blk.ID)
+	if win == nil {
+		win = wl.ActiveWindow()
+	}
+	ownerChat := w.ResolveRightPanelOwnerChat(wl, blk)
+	sid, root, _, hasProj := w.AgentBlockEffectiveServerAndRoot(ownerChat)
+	if !hasProj && blk.ProjectID != "" {
+		sid, root, _, hasProj = w.AgentBlockEffectiveServerAndRoot(blk)
+	}
+	var sum kongrpc.FSGitSummaryOutput
+	if root != "" {
+		sum, _, _ = w.host.GitSummary(sid, root, "HEAD", false)
+		if sum.IsRepo && sum.HasGH {
+			rp := w.EnsureRightPanelPane(blk.ID)
+			w.ensureRightPanelPRs(blk.ID, rp, sid, root, false)
+		}
+	}
+
+	rp := w.EnsureRightPanelPane(blk.ID)
+	if rp.ActiveSurfaceID != "" {
+		found := false
+		for _, s := range rp.Surfaces {
+			if s.ID == rp.ActiveSurfaceID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			if len(rp.Surfaces) > 0 {
+				rp.ActiveSurfaceID = rp.Surfaces[len(rp.Surfaces)-1].ID
+			} else {
+				rp.ActiveSurfaceID = ""
+			}
+		}
+	}
+
+	options := w.buildRightPanelLauncherOptions(tx, blk.ID, rp, ownerChat, sum, hasProj, root)
+	touch := w.UseTouchUI(c)
+	if !w.IsDesktopPlatform() {
+		filtered := make([]rpLauncherOption, 0, len(options))
+		for _, opt := range options {
+			if !opt.available && (opt.kind == RPKindBrowser || opt.kind == RPKindDevice) {
+				continue
+			}
+			filtered = append(filtered, opt)
+		}
+		options = filtered
+	}
+
+	headerActionTone := p.Muted
+	if w.host.Material() == 0 && w.host.InterfacePrefs().GlassPanes {
+		headerActionTone = p.Text.Alpha(kit.ChromeFaintAlpha)
+	}
+	hdrHeight := w.TouchControlSize(c, m.PaneHeaderHeight)
+	showBackBtn, backPrimaryID := w.resolveRightPanelPhoneBack(win, blk.ID)
+	rc := &rightPanelRenderCtx{
+		t: t, p: p, m: m, tx: tx, tones: tones, surf: surf,
+		wl: wl, win: win, blk: blk, ownerChat: ownerChat, rp: rp,
+		options: options, sid: sid, root: root, backPrimaryID: backPrimaryID,
+		headerActionTone: headerActionTone, hdrHeight: hdrHeight, contentPaneW: contentPaneW,
+		flags: rightPanelRenderFlags{
+			fadeContent: fadeContent, reserveTitleBarRight: reserveTitleBarRight,
+			touch: touch, showBackBtn: showBackBtn,
+		},
+	}
+	w.bindRightPanelWindowShortcuts(c, rc)
+
+	rootCol := ui.Column(c.Key("right-panel-" + blk.ID)).Fill().MinWidth(0).MinHeight(0)
+	if fadeContent {
+		rootCol.Opacity(0.75)
+	}
+	rootCol.Children(func() {
+		w.renderRightPanelTopBar(c, rc)
+		if (len(rp.Surfaces) > 0 || showBackBtn) && surf.HeaderHairline.A > 0 {
+			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
+		}
+		if rp.ActiveSurfaceID == "" {
+			w.renderRightPanelEmptyLauncher(c, rc)
+			return
+		}
+		w.renderRightPanelActiveSurface(c, rc)
+	})
+}
+
+func (w *Controller) resolveRightPanelPhoneBack(win *kit.WorkspaceWindow, blkID string) (bool, string) {
+	if win == nil || (!w.NavA.PhoneWorkspace && !w.host.Viewport().SlideOverInspector) {
+		return false, ""
+	}
+	for _, layer := range win.Layers {
+		if layer.Kind == kit.LayerKindTiled && layer.Layout != nil {
+			if pid := w.PhonePrimaryBlockID(win, layer); pid != "" && pid != blkID {
+				return true, pid
+			}
+			break
+		}
+	}
+	return false, ""
+}
+
+func (w *Controller) renderRightPanelSideChatSurface(c *ui.Context, rc *rightPanelRenderCtx, subBlk *kit.UIBlock) {
+	t, p, _, surf, tx, m, headerActionTone, fadeContent, contentPaneW :=
+		rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.m, rc.headerActionTone, rc.flags.fadeContent, rc.contentPaneW
+	if subBlk == nil {
+		return
+	}
+	var sideSess agentproto.Session
+	hasSideSess := false
+	if subBlk.SessionID != "" {
+		if sess, ok := w.host.FindSession(subBlk.SessionID); ok && sess.IsSideChat() {
+			sideSess, hasSideSess = sess, true
+		}
+	} else if sess, ok := w.host.DraftSideChatPreviewSession(subBlk.ID); ok {
+		sideSess, hasSideSess = sess, true
+	}
+	if hasSideSess {
+		barH := w.TouchControlSize(c, 32)
+		ui.Row(c.Key("rp-sidechat-bar-"+subBlk.ID)).FillWidth().Height(barH).Shrink(0).
+			Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+			w.host.RenderSideChatHeader(c, SideChatHeaderOpts{
+				Theme: t, Pal: p, Tx: tx, Blk: subBlk, Sess: sideSess, LeafW: contentPaneW, ActionTone: headerActionTone,
+			})
+		})
+		if surf.HeaderHairline.A > 0 {
+			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
+		}
+	}
+	ui.Column(c.Key("rp-sidechat-body-" + subBlk.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Children(func() {
+		w.host.RenderAgentChatBlock(c, t, p, m, subBlk, fadeContent, contentPaneW)
+	})
+}

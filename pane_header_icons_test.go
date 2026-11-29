@@ -47,7 +47,7 @@ func TestHeaderActionIconsShareOneOpticalSize(t *testing.T) {
 			a.material = cfg.material
 			a.motion = int(kit.MotionOff)
 			a.prefs.Interface.Motion = int(kit.MotionOff)
-			a.ensureLayout().splitBlock("", "horizontal", blockKindAgentChat)
+			a.wsCtrl().EnsureLayout().SplitBlock("", "horizontal", blockKindAgentChat)
 
 			tt := newTester(t, a)
 			tt.SetSize(1400, 820)
@@ -121,8 +121,8 @@ func TestTerminalPaneHeaderActionIconsOpticalSize(t *testing.T) {
 			a.motion = int(kit.MotionOff)
 			a.prefs.Interface.Motion = int(kit.MotionOff)
 
-			wl := a.ensureLayout()
-			termID := wl.splitBlock("", "horizontal", blockKindTerminal)
+			wl := a.wsCtrl().EnsureLayout()
+			termID := wl.SplitBlock("", "horizontal", blockKindTerminal)
 			if blk := wl.Blocks[termID]; blk != nil {
 				blk.TerminalCommand = []string{"/bin/sh", "-c", "sleep 2"}
 			}

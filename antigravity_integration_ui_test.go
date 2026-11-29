@@ -233,8 +233,8 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	}
 
 	// 7. Cross-agent search: drill in, type "opus" -> finds Antigravity's Agy Opus 5.5 and switches in 1 click!
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.pickerUI.modelListOpen = true
 	pv.pickerUI.modelPickerScope = agentproto.EngineCodex
@@ -607,8 +607,8 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 	// Verify in-place cross-agent switching is enabled on a normal session with turns
 	// (matching T3 Code: selecting another agent stages the switch on the same session
 	// until the next turn is sent, rather than opening a brand-new draft session).
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	if !a.canSwitchPaneEngine(blk) {
 		t.Fatal("expected canSwitchPaneEngine=true on normal session with turns")
 	}

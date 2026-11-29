@@ -18,8 +18,8 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 	tx := a.msg()
 
 	// Create a Git Changes block inside the active window and seed a sample diff.
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	diffBlk := &UIBlock{
 		ID:               "blk-git-review",
 		Kind:             blockKindGitChanges,

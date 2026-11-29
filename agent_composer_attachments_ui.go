@@ -317,7 +317,7 @@ func (a *app) renderAgentComposerImageChip(c *ui.Context, args agentComposerDeck
 	thumb := a.toolCards().LoadImageThumbForBlock(blk.ID, src)
 	imageOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || (thumb != nil && thumb.OK && thumb.Src != nil)
 	chipH, thumbSize, editBtnSize := float32(34), float32(24), float32(20)
-	if a.useTouchUI(c) {
+	if a.wsCtrl().UseTouchUI(c) {
 		chipH, thumbSize, editBtnSize = 42, 28, 30
 	}
 	ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
@@ -375,7 +375,7 @@ func (a *app) renderAgentComposerAudioChip(c *ui.Context, args agentComposerDeck
 	}
 	canPlay := src != "" && !loadingRemote
 	audioChipH, playBtnSz := float32(30), float32(20)
-	if a.useTouchUI(c) {
+	if a.wsCtrl().UseTouchUI(c) {
 		audioChipH, playBtnSz = 40, 28
 	}
 	ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
@@ -509,7 +509,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 
 			bannerBtnH := float32(22)
 			bannerBtnR := float32(6)
-			if a.useTouchUI(c) {
+			if a.wsCtrl().UseTouchUI(c) {
 				bannerBtnH = 32
 				bannerBtnR = bannerBtnH / 2
 			}
@@ -531,7 +531,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 			})
 
 			dismissSize := float32(20)
-			if a.useTouchUI(c) {
+			if a.wsCtrl().UseTouchUI(c) {
 				dismissSize = 30
 			}
 			dismissBtn := ui.ButtonBase(c.Key("voice-denied-dismiss-"+blk.ID)).
@@ -576,7 +576,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 			if best, ok := a.agentFindBestModelWithModalityForEngine(modSID, modEngine, effModel, unsup); ok {
 				modBtnH := float32(22)
 				modBtnR := float32(6)
-				if a.useTouchUI(c) {
+				if a.wsCtrl().UseTouchUI(c) {
 					modBtnH = 32
 					modBtnR = modBtnH / 2
 				}
@@ -701,7 +701,7 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 		ui.Text(c, tx.AgentVoiceCancel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 	})
 	cancelBtn.OnClick(func() {
-		a.touchHapticLight(c)
+		a.wsCtrl().TouchHapticLight(c)
 		a.voice().CancelVoiceRecord(blk.ID)
 	})
 
@@ -718,7 +718,7 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 		ui.Text(c, tx.AgentVoiceDone()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 	})
 	doneBtn.OnClick(func() {
-		a.touchHapticMedium(c)
+		a.wsCtrl().TouchHapticMedium(c)
 		a.voice().FinishVoiceRecord(blk.ID)
 	})
 }

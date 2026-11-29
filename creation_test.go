@@ -132,7 +132,7 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 		tt.Frame()
 
 		// Open the bottom composer project selector popup and verify Creation Mode is listed.
-		blkID := a.ensureLayout().activeWindow().FocusedBlockID
+		blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 		_ = blkID
 		projBtn, ok := tt.AccessByRole(ui.RolePopUpButton, "RegularProj")
 		if !ok {
@@ -182,7 +182,7 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 	if !tt.HasText("KO") || !tt.HasText("Creation Mode") || !tt.HasText("Open Creative Workshop") || !tt.HasText("Vanilla") {
 		t.Fatal("expected [KO] Creation Mode header, Open Creative Workshop CTA, and Vanilla status pill inside active creation session")
 	}
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	if info, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().CreationSessionTitle()); !ok || info.Bounds.W <= 0 {
 		t.Fatalf("expected interactive bottom composer project selector labeled Creation Mode, got ok=%v info=%+v", ok, info)
 	}
@@ -190,8 +190,8 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 	// Triggering New chat while inside Kong opens a new unbound draft pane under Kong with header customization controls.
 	a.triggerShortcutNewSession()
 	tt.Frame()
-	if a.ensureLayout().Blocks[blkID].SessionID != "" {
-		t.Fatalf("expected unbound draft pane after New chat, got SessionID=%q", a.ensureLayout().Blocks[blkID].SessionID)
+	if a.wsCtrl().EnsureLayout().Blocks[blkID].SessionID != "" {
+		t.Fatalf("expected unbound draft pane after New chat, got SessionID=%q", a.wsCtrl().EnsureLayout().Blocks[blkID].SessionID)
 	}
 	if !tt.HasText("KO") || !tt.HasText("Creation Mode") || !tt.HasText("Vanilla") || !tt.HasText("Open Creative Workshop") {
 		t.Fatal("expected [KO] Creation Mode header controls on unbound New Session pane under Kong project")
@@ -347,7 +347,7 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 	// header crumb the first "Creation Mode" label again.
 	a.agent.sidebarSearch.ProjectFilterIDs = map[string]bool{otherProj.ID: true}
 	tt.Frame()
-	if blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]; blk == nil || blk.SessionID != "" {
+	if blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]; blk == nil || blk.SessionID != "" {
 		t.Fatalf("expected an unbound draft pane under Creation Mode")
 	}
 	scope := headerCrumb(a.msg().CreationSessionTitle())
@@ -362,7 +362,7 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	a, _, _, _, _, sysSess := seedCreationIsolationFixtures(t)
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sysSess.ID)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	findRect := func(label string) ui.Rect {
 		t.Helper()
@@ -519,7 +519,7 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	if !tt.HasText("生成失败") || !tt.HasText("gate 2 build libKongCore.dylib failed") {
 		t.Fatalf("expected Build Failed header pill and error notice inside popover, got %v", tt.Texts())
 	}
-	a.ensureLayout().splitBlock(blkID, "horizontal", blockKindAgentChat)
+	a.wsCtrl().EnsureLayout().SplitBlock(blkID, "horizontal", blockKindAgentChat)
 	tt.SetSize(1024, 678)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
@@ -756,9 +756,9 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	a.server.Cfg = daemonctl.Config{StateDir: stateDir}
 	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	a.settings.NavigateSubpage("creative_workshop")
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	splitBlkID := wl.splitBlock(win.FocusedBlockID, "horizontal", blockKindAgentChat)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	splitBlkID := wl.SplitBlock(win.FocusedBlockID, "horizontal", blockKindAgentChat)
 	if blk := wl.Blocks[splitBlkID]; blk != nil {
 		blk.SessionID = "sess-self-1"
 	}
@@ -807,7 +807,7 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	if b.settings.Nav.Selected != settingsui.CategoryIndex("advanced") || b.settings.Nav.Subpage != "creative_workshop" {
 		t.Fatalf("settings route not restored: selected=%d subpage=%q", b.settings.Nav.Selected, b.settings.Nav.Subpage)
 	}
-	thirdID := b.layout.splitBlock(splitBlkID, "vertical", blockKindAgentChat)
+	thirdID := b.layout.SplitBlock(splitBlkID, "vertical", blockKindAgentChat)
 	if thirdID == "" || thirdID == splitBlkID || thirdID == win.FocusedBlockID {
 		t.Fatalf("nextID collision after snapshot restore: got %q", thirdID)
 	}
@@ -845,7 +845,7 @@ func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	if pv.scroll.MaxY <= 120 || !pv.creating.pinnedBottom {
 		t.Fatalf("expected overflowing pinned creation chat timeline, maxY=%.1f pinned=%v", pv.scroll.MaxY, pv.creating.pinnedBottom)
@@ -982,7 +982,7 @@ func TestCreationRenderArtifacts(t *testing.T) {
 	// 1. Main Creation Mode header controls EN Light (popover closed, clean active chat canvas).
 	ttMain := newTester(t, a)
 	a.bindActivePaneToSession(sysSess.ID)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	ttMain.Frame()
 	save(ttMain, "creation-01-banner-en-light")
 
@@ -1221,7 +1221,7 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 	a, _, _, _, _, sysSess := seedCreationIsolationFixtures(t)
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sysSess.ID)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.creation.Loaded = true
 
 	// 1. Neither source nor toolchain installed -> unified on-demand CTA in header + detail in popover.
@@ -1327,7 +1327,7 @@ func TestCreationBuildProgressAndCopyLogsUI(t *testing.T) {
 	a, _, _, _, _, sysSess := seedCreationIsolationFixtures(t)
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sysSess.ID)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.creation.Loaded = true
 	a.creation.Status = kongproto.StatusSnapshot{
 		ActiveSlot:     kongproto.SlotFactory,
@@ -1480,7 +1480,7 @@ func TestCreationNamedVersionsHeaderPopoverAndTimelineUI(t *testing.T) {
 	a, _, _, _, _, sysSess := seedCreationIsolationFixtures(t)
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sysSess.ID)
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.creation.Loaded = true
 	a.creation.Status = kongproto.StatusSnapshot{
 		ActiveSlot:         kongproto.SlotA,

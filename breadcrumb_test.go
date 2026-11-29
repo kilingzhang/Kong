@@ -81,7 +81,7 @@ func TestFilePreviewBreadcrumbOpensFolderInExplorer(t *testing.T) {
 	tt := newWideTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: filepath.Join(docsDir, "guide.md")})
 	tt.Frame()
@@ -91,7 +91,7 @@ func TestFilePreviewBreadcrumbOpensFolderInExplorer(t *testing.T) {
 	click(t, tt, "docs")
 	tt.Frame()
 
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindExplorer)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindExplorer)
 	if blk == nil {
 		t.Fatal("breadcrumb did not open the Explorer")
 	}
@@ -110,7 +110,7 @@ func TestFilePreviewBreadcrumbExpandsCollapsedPath(t *testing.T) {
 	tt := newWideTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: filepath.Join(deepDir, "note.md")})
 	tt.Frame()
@@ -191,8 +191,8 @@ func TestChatHeaderBreadcrumbsNavigate(t *testing.T) {
 	saveBreadcrumbSnapshot(t, tt, "header-project-menu")
 	click(t, tt, kit.ProjectDisplayName(a.msg(), other))
 	tt.Frame()
-	activeWin := a.ensureLayout().activeWindow()
-	chatBlk := a.ensureLayout().Blocks[activeWin.FocusedBlockID]
+	activeWin := a.wsCtrl().EnsureLayout().ActiveWindow()
+	chatBlk := a.wsCtrl().EnsureLayout().Blocks[activeWin.FocusedBlockID]
 	if chatBlk == nil || chatBlk.Kind != blockKindAgentChat {
 		t.Fatalf("focused block = %+v", chatBlk)
 	}

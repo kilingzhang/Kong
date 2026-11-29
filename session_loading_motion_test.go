@@ -38,7 +38,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 	a.motion = int(kit.MotionSnappy)
 	sessID := sampleIDs[pixelart.LoaderMatrixRipple]
 	blk := &UIBlock{ID: "blk-trace-loader", Kind: blockKindAgentChat, SessionID: sessID}
-	a.ensureLayout().Blocks[blk.ID] = blk
+	a.wsCtrl().EnsureLayout().Blocks[blk.ID] = blk
 	sv := &agentSessionView{SessionCore: agentchat.SessionCore{Status: "running"}}
 	pv := a.agent.ensurePaneView(blk.ID)
 	runningSeg := agentTurnSegment{

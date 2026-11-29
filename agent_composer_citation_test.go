@@ -29,7 +29,7 @@ func TestAgentComposerCitationKeyboardEditing(t *testing.T) {
 	tt.Frame()
 	click(t, tt, a.msg().AgentComposerPlaceholder())
 
-	pv := a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID)
+	pv := a.agent.ensurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
 	citation := citation.Serialize(citation.Citation{
 		Version: citation.Version, EnvironmentID: "local", ThreadID: sess.ID,
 		MessageID: "a1", Text: "原文", Start: 0, End: 2,
@@ -73,7 +73,7 @@ func TestAgentComposerCitationStaysInsideSideChatPane(t *testing.T) {
 	}
 	a.applyAgentIndex(snap)
 	a.bindActivePaneToSession(parent.ID)
-	parentBlock := a.ensureLayout().activeWindow().FocusedBlockID
+	parentBlock := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	sideBlock := a.companion().OpenSideChatPane(side.ID, parentBlock)
 	if sideBlock == "" {
 		t.Fatal("side chat did not open")
@@ -90,7 +90,7 @@ func TestAgentComposerCitationStaysInsideSideChatPane(t *testing.T) {
 	}, 1360, 760)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	for _, focused := range []string{sideBlock, parentBlock} {
-		a.ensureLayout().activeWindow().FocusedBlockID = focused
+		a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID = focused
 		tt.Frame()
 		tt.Frame()
 		link, ok := tt.AccessByRole(ui.RoleLink, quote)

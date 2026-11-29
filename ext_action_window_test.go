@@ -77,7 +77,7 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 	key := extensionsui.ActionWindowKey{PluginID: plugin, ActionID: action.ID}
 	first := a.subsystems.extUI.ActionWindows[key]
 	a.subsystems.extUI.OpenActionWindow(plugin, action)
-	if first == nil || a.subsystems.extUI.ActionWindows[key] != first || len(a.paneMaps.rightPanels) != 0 {
+	if first == nil || a.subsystems.extUI.ActionWindows[key] != first || len(a.wsCtrl().RightPanels) != 0 {
 		t.Fatal("expected one standalone surface and no workspace panel")
 	}
 	nextUpdate()()

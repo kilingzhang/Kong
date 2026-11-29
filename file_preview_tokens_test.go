@@ -116,10 +116,10 @@ func TestFilePreviewGitDiffActionHeadless(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: path})
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	var gitBtn ui.AccessInfo
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, a.msg().FilePreviewGitModified()) {
@@ -143,7 +143,7 @@ func TestFilePreviewCopyAsContextHeadless(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	path := filepath.Join(proj.RootPath, "context.md")
 	if err := os.WriteFile(path, []byte("# Context\n\nUse this.\n"), 0o644); err != nil {

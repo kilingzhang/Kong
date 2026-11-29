@@ -863,7 +863,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	chatBlockID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatBlockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	projID := proj.ID
 	projRoot := h.repoDir
 	sessID := sess.ID
@@ -968,12 +968,12 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 	}
 
 	// Simulate opening an extension Right Panel browser tab and verify disabling/uninstalling closes it cleanly.
-	surfID := a.openRightPanelSurface(chatBlockID, rpKindBrowser, "http://127.0.0.1:59999/artboard/arch-flow")
+	surfID := a.wsCtrl().OpenRightPanelSurface(chatBlockID, rpKindBrowser, "http://127.0.0.1:59999/artboard/arch-flow")
 	if surfID == "" {
 		t.Fatalf("expected openRightPanelSurface to create a browser surface")
 	}
-	for _, rp := range a.paneMaps.rightPanels {
-		for _, s := range rp.surfaces {
+	for _, rp := range a.wsCtrl().RightPanels {
+		for _, s := range rp.Surfaces {
 			if s.ID == surfID {
 				s.Title = artMeta.Title
 				s.RelPath = "ext:artideck"
@@ -981,8 +981,8 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 		}
 	}
 	a.subsystems.extUI.ApplySnapshot(nil, kongrpc.BuiltInExtensionCatalog())
-	for _, rp := range a.paneMaps.rightPanels {
-		for _, s := range rp.surfaces {
+	for _, rp := range a.wsCtrl().RightPanels {
+		for _, s := range rp.Surfaces {
 			if strings.Contains(s.RelPath, "ext:artideck") {
 				t.Fatalf("expected disabling/uninstalling artideck to close Right Panel tab %q", s.ID)
 			}
@@ -1006,7 +1006,7 @@ func TestArtideckPreviewReopensExistingTab(t *testing.T) {
 	t.Cleanup(func() { a.nodeBridge.CloseExtPlugin("") })
 	updates := make(chan func(), 4)
 	a.subsystems.extDispatchMain = func(fn func()) { updates <- fn }
-	anchor := a.ensureLayout().activeWindow().FocusedBlockID
+	anchor := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	card := agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "artboard", Slug: "settings-page", Title: "Settings artboard", ProjectRoot: t.TempDir()}
 	for range 2 {
 		a.subsystems.extUI.OpenArtifactPreview(anchor, localServerID, card)
@@ -1018,13 +1018,16 @@ func TestArtideckPreviewReopensExistingTab(t *testing.T) {
 		}
 	}
 	var tabs []*rightPanelSurface
-	for _, rp := range a.paneMaps.rightPanels {
-		tabs = append(tabs, rp.surfaces...)
+	for _, rp := range a.wsCtrl().RightPanels {
+		tabs = append(tabs, rp.Surfaces...)
 	}
 	if len(tabs) != 1 || tabs[0].Title != card.Title {
 		t.Fatalf("opening the same Artideck preview twice created %d tabs", len(tabs))
 	}
-	tab := tabs[0].Page
+	tab, _ := tabs[0].Page.(*extensionsui.PageSurface)
+	if tab == nil {
+		t.Fatal("expected *extensionsui.PageSurface")
+	}
 	bridgeKey := [3]string{localServerID, card.PluginID, card.ProjectRoot}
 	beforeTicket := a.nodeBridge.ExtTicketFor(bridgeKey)
 	beforeURL := tab.BrowserURL
@@ -1081,7 +1084,7 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			a := newApp()
-			a.compactNavB.platformDesktopOverride = &desktop
+			a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 			a.prefs.Interface.Language = "en"
 			a.motion = int(kit.MotionOff)
 			const serverID = "artideck-remote-test"
@@ -1102,7 +1105,7 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 				tt.SetSize(390, 844)
 			}
 			a.bindActivePaneToSession(sess.ID)
-			a.enterPhoneThreadView()
+			a.wsCtrl().EnterPhoneThreadView()
 			sv := a.agent.ensureSessionView(sess.ID)
 			sv.Hydration.Hydrated, sv.Status = true, "idle"
 			const legacyURL = "http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX"
@@ -1179,10 +1182,10 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 				t.Fatal("local extension snapshot closed the remote preview")
 			}
 			if desktop {
-				rp := a.paneMaps.rightPanels[page.RightPanelID]
-				for _, s := range rp.surfaces {
-					if s.Page == tab {
-						a.closeRightPanelSurface(page.RightPanelID, rp, s.ID)
+				rp := a.wsCtrl().RightPanels[page.RightPanelID]
+				for _, s := range rp.Surfaces {
+					if s.Page == page.Surface {
+						a.wsCtrl().CloseRightPanelSurface(page.RightPanelID, rp, s.ID)
 						break
 					}
 				}

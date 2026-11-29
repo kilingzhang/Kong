@@ -372,7 +372,7 @@ func (a *app) renderAgentMemorySession(c *ui.Context, args agentMemoryCiteArgs) 
 		kit.ApplyTouchPressScale(c, copyBtn, 0.92, a.agentMotionDisabled(c))
 		copyBtn.Children(func() { kit.CopyIcon.StandardView(c, tones.Secondary) })
 		copyBtn.OnClick(func() {
-			a.touchHapticSuccess(c)
+			a.wsCtrl().TouchHapticSuccess(c)
 			services.WriteClipboard(threadID)
 		})
 	})

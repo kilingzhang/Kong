@@ -69,7 +69,7 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	tt.Frame()
 	writeRender(t, dir, "ag-ask-card-single.png", tt)
 
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	pv.reqDeck.reqQuestionIdx = 1
 	sv.ContentSeq++

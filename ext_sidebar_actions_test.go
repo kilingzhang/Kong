@@ -24,7 +24,7 @@ func TestSidebarExtensionActions(t *testing.T) {
 	a.agent.providerStat.DaemonLoaded = true
 	a.sidebarWidth = 288
 	desktop := true
-	a.compactNavB.platformDesktopOverride = &desktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 
 	tt := newTester(t, a)
 	tt.SetScale(2)

@@ -161,7 +161,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	tt.Frame()
 
 	// Scroll up so the embedded media cards sit in the middle and text sits behind the floating composer.
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(chatID)
 	pv.creating.pinnedBottom = false
 	pv.scroll.Y = 40
@@ -205,7 +205,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	tt.Frame()
 
 	var fpSnap *explorer.PreviewSnapshot
-	for _, blk := range a.ensureLayout().Blocks {
+	for _, blk := range a.wsCtrl().EnsureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
 			if s, ok := a.explorer().PreviewSnapshot(blk.ID); ok && s.Path == videoPath {
 				sCopy := s
@@ -442,7 +442,7 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(chatID)
 	pv.creating.pinnedBottom = false
 	pv.scroll.Y = 0

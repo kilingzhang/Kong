@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
@@ -19,8 +18,8 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	blk.SessionID = "review-session"
 	root := t.TempDir()
 	history := &agentRenderItem{ID: "old", ArtifactCard: &agentproto.ArtifactCardMeta{
@@ -127,8 +126,8 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 func TestInlineArtideckPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 	a := newApp()
 	t.Cleanup(func() { a.nodeBridge.CloseExtPlugin("") })
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	root := t.TempDir()
 	card := agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "opaque", ProjectRoot: root}
 	makePage := func(card agentproto.ArtifactCardMeta) *extensionsui.InlineArtideckPreview {
@@ -175,8 +174,8 @@ func TestInlineArtideckPreviewAdaptiveHeightAndResize(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	blk.SessionID = "adaptive-height-session"
 
 	pv := a.agent.ensurePaneView(blk.ID)
@@ -233,8 +232,8 @@ func TestInlineArtideckPreviewAdaptiveHeightAndResize(t *testing.T) {
 
 func TestInlineArtideckCardUsesResolvedTitleOverOpaqueID(t *testing.T) {
 	a := newApp()
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	root := t.TempDir()
 	card := agentproto.ArtifactCardMeta{
 		PluginID:    "artideck",
@@ -456,63 +455,5 @@ func TestRightPanelArtideckReloadInUnifiedHeader(t *testing.T) {
 	}
 	if !tt.HasText("Kong 会话 CPU 与内存保护 · 最终审核报告") {
 		t.Fatalf("expected right-panel tab to display resolved document title, texts=%v", tt.Texts())
-	}
-}
-
-func TestRightPanelBrowserLoadErrorMatchingAndRenderProcessGone(t *testing.T) {
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	wl := a.ensureLayout()
-	blkID := wl.activeWindow().FocusedBlockID
-	wl.Blocks[blkID].SessionID = "sess-crash"
-
-	preview := a.subsystems.extUI.ArtifactPreviewFor(blkID, localServerID, agentproto.ArtifactCardMeta{
-		PluginID: "artideck", Kind: "document", Slug: "daily-review", Title: "Daily Review",
-		ProjectRoot: t.TempDir(), SessionID: "sess-crash",
-	})
-	page := a.subsystems.extUI.EnsureInlineArtideckPreview(preview, a.subsystems.extUI.InlineArtideckArtifactKey(preview))
-	s := page.Surface
-	s.BrowserURL = "http://127.0.0.1:54321/document/BF58s1qwquRwjjxxAElf1"
-
-	// Cancelled and frame-load-interrupted errors are ignored; empty URL, trailing slash,
-	// and same-origin errors all match so failures are never swallowed into a white box.
-	if rightPanelBrowserMatchesLoadError(s, &mygo.LoadError{URL: s.BrowserURL, Code: -999, Description: "cancelled"}) {
-		t.Fatal("expected -999 cancelled error to be ignored")
-	}
-	if rightPanelBrowserMatchesLoadError(s, &mygo.LoadError{URL: s.BrowserURL, Code: 102, Description: "interrupted"}) {
-		t.Fatal("expected 102 frame load interrupted to be ignored")
-	}
-	for _, tc := range []string{
-		"",
-		s.BrowserURL,
-		s.BrowserURL + "/",
-		"http://127.0.0.1:54321/embed/document/daily-review",
-	} {
-		if !rightPanelBrowserMatchesLoadError(s, &mygo.LoadError{URL: tc, Code: -1004, Description: "Could not connect"}) {
-			t.Fatalf("expected load error for URL %q to match", tc)
-		}
-	}
-	if rightPanelBrowserMatchesLoadError(s, &mygo.LoadError{URL: "http://127.0.0.1:59999/other", Code: -1004}) {
-		t.Fatal("expected unrelated origin load error not to match")
-	}
-
-	// Render process termination while hidden clears BrowserURL and increments recovery counter
-	// so the card reloads cleanly when next viewed instead of showing a permanent white WebView.
-	a.winLifecycle.windowMinimized = true
-	a.handleRightPanelBrowserRenderProcessGone(s, nil, "terminated")
-	if s.BrowserCrashRecoveries != 1 {
-		t.Fatalf("expected BrowserCrashRecoveries=1, got %d", s.BrowserCrashRecoveries)
-	}
-	if s.BrowserURL != "" {
-		t.Fatalf("expected BrowserURL cleared while hidden so next render reloads, got %q", s.BrowserURL)
-	}
-	if s.BrowserErr != "" {
-		t.Fatalf("expected first hidden crash recovery not to set error, got %q", s.BrowserErr)
-	}
-
-	// A second crash before load succeeds surfaces BrowserErr instead of looping forever.
-	a.handleRightPanelBrowserRenderProcessGone(s, nil, "terminated")
-	if s.BrowserErr == "" {
-		t.Fatal("expected repeated render process crash to surface BrowserErr with retry UI")
 	}
 }

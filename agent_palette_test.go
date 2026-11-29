@@ -29,7 +29,7 @@ func TestQuickPaletteHidesSettledAndArchivedSessions(t *testing.T) {
 	a.agent.sidebarSearch.ProjectFilterIDs[project.ID] = true
 	for _, sess := range []agentproto.Session{settled, archived} {
 		id := sess.ID + "-terminal"
-		a.paneMaps.sessionLayouts[sessionPaneOwnerKey(sess.ID, "", "")] = &sessionPaneLayout{
+		a.wsCtrl().SessionLayouts[kit.SessionPaneOwnerKey(sess.ID, "", "")] = &sessionPaneLayout{
 			Blocks: map[string]*UIBlock{
 				id: {ID: id, Kind: blockKindTerminal, AgentSessionID: sess.ID, TerminalCwd: filepath.Join(project.RootPath, id)},
 			},

@@ -42,24 +42,24 @@ func TestFloatPaneShortcutKeepsExplorerRootWhenOnlyTiledPane(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	a.explorer().OpenExplorerInWorkspace(chatID, "")
 	tt.Frame()
-	explorerBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindExplorer)
+	explorerBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindExplorer)
 	if explorerBlk == nil {
 		t.Fatal("missing Explorer block")
 	}
-	if !a.ensureLayout().closeBlock(chatID) {
+	if !a.wsCtrl().EnsureLayout().CloseBlock(chatID) {
 		t.Fatal("failed to close the chat pane")
 	}
 	tt.Frame()
-	if a.ensureLayout().activeWindow().FocusedBlockID != explorerBlk.ID {
+	if a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID != explorerBlk.ID {
 		t.Fatal("expected the Explorer to be the focused remaining pane")
 	}
 
 	before := make(map[string]bool)
-	for id := range a.ensureLayout().Blocks {
+	for id := range a.wsCtrl().EnsureLayout().Blocks {
 		before[id] = true
 	}
 	if !a.executeShortcut("pane.float") {
@@ -67,7 +67,7 @@ func TestFloatPaneShortcutKeepsExplorerRootWhenOnlyTiledPane(t *testing.T) {
 	}
 	tt.Frame()
 	newID := ""
-	for id := range a.ensureLayout().Blocks {
+	for id := range a.wsCtrl().EnsureLayout().Blocks {
 		if !before[id] {
 			newID = id
 			break
@@ -76,7 +76,7 @@ func TestFloatPaneShortcutKeepsExplorerRootWhenOnlyTiledPane(t *testing.T) {
 	if newID == "" {
 		t.Fatal("pane.float shortcut produced no floating copy")
 	}
-	nb := a.ensureLayout().Blocks[newID]
+	nb := a.wsCtrl().EnsureLayout().Blocks[newID]
 	if nb == nil || nb.Kind != blockKindExplorer {
 		t.Fatalf("floated block = %+v, want an Explorer", nb)
 	}
@@ -94,11 +94,11 @@ func TestExplorerBrowseExpandOpenAndHidden(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	a.explorer().OpenExplorerInWorkspace(chatID, "")
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindExplorer)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindExplorer)
 	if blk == nil {
 		t.Fatal("missing Explorer block")
 	}
@@ -120,17 +120,17 @@ func TestExplorerBrowseExpandOpenAndHidden(t *testing.T) {
 
 	click(t, tt, "main.go")
 	tt.Frame()
-	previewBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	previewBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if previewBlk == nil {
 		t.Fatal("clicking a file did not open a preview")
 	}
 	if snap, ok := a.explorer().PreviewSnapshot(previewBlk.ID); !ok || filepath.Base(snap.Path) != "main.go" {
 		t.Fatalf("preview snapshot = %+v ok=%v", snap, ok)
 	}
-	if previewBlk.lastBounds.W > 0 && previewBlk.lastBounds.W < 150 {
-		t.Fatalf("preview pane too narrow: %.1f", previewBlk.lastBounds.W)
+	if previewBlk.LastBounds.W > 0 && previewBlk.LastBounds.W < 150 {
+		t.Fatalf("preview pane too narrow: %.1f", previewBlk.LastBounds.W)
 	}
-	if findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindExplorer) == nil {
+	if findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindExplorer) == nil {
 		t.Fatal("Explorer disappeared when the preview opened")
 	}
 
@@ -175,7 +175,7 @@ func TestExplorerHeaderIsSingleTitleRow(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	a.explorer().OpenExplorerInWorkspace(chatID, "")
 	tt.Frame()
@@ -228,17 +228,17 @@ func TestExplorerPreviewGalleryAndSnapshots(t *testing.T) {
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
-	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.explorer().OpenExplorerInWorkspace(chatID, root)
 	tt.Frame()
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindExplorer)
+	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindExplorer)
 	if blk == nil || a.explorer().ExplorerRoot(blk.ID) != root {
 		t.Fatalf("gallery explorer = %+v", blk)
 	}
 	if !tt.HasText("docs") || !tt.HasText("skill") || !tt.HasText("AGENTS.md") {
 		t.Fatalf("gallery rows missing: %v", tt.Texts())
 	}
-	if title := a.blockTitle(a.msg(), blk); title != a.msg().ExplorerGalleryTitle() {
+	if title := a.wsCtrl().BlockTitle(a.msg(), blk); title != a.msg().ExplorerGalleryTitle() {
 		t.Fatalf("gallery title = %q", title)
 	}
 	if err := os.MkdirAll(filepath.Join(root, "skill"), 0o755); err == nil {

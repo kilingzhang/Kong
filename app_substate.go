@@ -48,57 +48,18 @@ type appWindowLifecycleState struct {
 	windowChrome    windowchrome.Service
 }
 
-type appCompactPhoneState struct {
-	phoneWorkspace            bool
-	phoneOnSessionList        bool
-	phoneRootSkipAnim         bool
-	compactWorkspace          bool
-	compactSidebarOpen        bool
-	compactTogglePane         string
-	compactDrawerDragMode     uint8
-	compactDrawerDragProgress float32
-	compactTouchStartAt       time.Time
-}
-
-type appCompactOffsetsState struct {
-	compactSwipePopping       bool
-	compactDrawerOpenOffset   ui.Point
-	compactDrawerCloseOffset  ui.Point
-	phoneRootPopOffset        ui.Point
-	compactPanePopOffset      ui.Point
-	compactSlideOverOffset    ui.Point
-	compactHeaderSwipeOffset  ui.Point
-	usageRefresh              ui.RefreshState
-	usageDismissOffset        ui.Point
-	settingsBackOffset        ui.Point
-	touchInputActive          bool
-	platformDesktopOverride   *bool
-	hwSafeBottom              float32
-	compactInspectorDismissed map[string]bool
-	compactInspectorLastFocus map[string]string
-	compactInspectorLastCount map[string]int
-	serverScroll              ui.ScrollState
-}
-
-type appSidebarDragState struct {
-	sidebarHandle       ui.Handle
-	sidebarDragBase     float32
-	sidebarDragTotal    float32
-	sidebarDragging     bool
-	sidebarTouchDrag    bool
-	sidebarWindowResize int
+type appAuxScrollState struct {
+	usageRefresh       ui.RefreshState
+	usageDismissOffset ui.Point
+	settingsBackOffset ui.Point
+	serverScroll       ui.ScrollState
 }
 
 type appWorkspacePaneMaps struct {
-	explorerCtrl         *explorer.Controller
-	remoteMediaCacheDir  string
-	rightPanels          map[string]*rightPanelPane
-	panelSelections      map[string]*panelSelectionState
-	hiddenRightPanels    map[string]*hiddenRightPanel
-	closedRightPanelTabs map[string][]closedRightPanelTab
-	rpSubBlockParents    map[string]string
-	sessionLayouts       map[string]*sessionPaneLayout
-	terminalCwdMu        sync.Mutex
+	explorerCtrl        *explorer.Controller
+	remoteMediaCacheDir string
+	panelSelections     map[string]*panelSelectionState
+	terminalCwdMu       sync.Mutex
 }
 
 type appFeatureSubsystems struct {

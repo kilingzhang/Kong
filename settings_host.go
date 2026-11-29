@@ -77,26 +77,26 @@ func (h *settingsHost) PreferencesChanged()            { h.a.preferencesChanged(
 func (h *settingsHost) UpdatePreferencesChanged()      { h.a.shell().UpdatePreferencesChanged() }
 func (h *settingsHost) FollowUpBehavior() string       { return h.a.gwMgr().FollowUpBehavior() }
 func (h *settingsHost) AppVersion() string             { return h.a.shell().AppVersion() }
-func (h *settingsHost) PlatformDesktop() bool          { return h.a.isDesktopPlatform() }
-func (h *settingsHost) UsesTouchUI(c *ui.Context) bool { return h.a.useTouchUI(c) }
+func (h *settingsHost) PlatformDesktop() bool          { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *settingsHost) UsesTouchUI(c *ui.Context) bool { return h.a.wsCtrl().UseTouchUI(c) }
 func (h *settingsHost) Viewport() kit.ViewportProfile  { return h.a.viewport }
 func (h *settingsHost) EnsureViewport(c *ui.Context) kit.ViewportProfile {
 	if h.a.viewport.WindowW == 0 {
-		return h.a.updateViewportProfile(c)
+		return h.a.wsCtrl().UpdateViewportProfile(c)
 	}
 	return h.a.viewport
 }
 func (h *settingsHost) TouchControlSize(c *ui.Context, base float32) float32 {
-	return h.a.touchControlSize(c, base)
+	return h.a.wsCtrl().TouchControlSize(c, base)
 }
 func (h *settingsHost) MotionDisabled(c *ui.Context) bool     { return h.a.agentMotionDisabled(c) }
 func (h *settingsHost) PillMotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
 func (h *settingsHost) GestureNavAnim(c *ui.Context) ui.Animation {
-	return h.a.gestureNavAnim(c)
+	return h.a.wsCtrl().GestureNavAnim(c)
 }
 func (h *settingsHost) ScrollGlideAnim() ui.Animation        { return h.a.agentScrollGlideAnim() }
-func (h *settingsHost) TouchHapticSelection(c *ui.Context)   { h.a.touchHapticSelection(c) }
-func (h *settingsHost) TouchHapticLight(c *ui.Context)       { h.a.touchHapticLight(c) }
+func (h *settingsHost) TouchHapticSelection(c *ui.Context)   { h.a.wsCtrl().TouchHapticSelection(c) }
+func (h *settingsHost) TouchHapticLight(c *ui.Context)       { h.a.wsCtrl().TouchHapticLight(c) }
 func (h *settingsHost) EffectiveLocale(c *ui.Context) string { return h.a.effectiveLocale(c) }
 func (h *settingsHost) Msg() locales.Messages                { return h.a.msg() }
 func (h *settingsHost) Tx(c *ui.Context) locales.Messages    { return h.a.tx(c) }
@@ -114,26 +114,26 @@ func (h *settingsHost) SyncShortcutsMenu()                      { h.a.shortcuts(
 func (h *settingsHost) ShortcutConfigurationMenu(c *ui.Context) { h.a.shortcuts().ConfigurationMenu(c) }
 
 func (h *settingsHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
-	return h.a.configureAdaptiveDialog(c, backdrop, panel, maxW)
+	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)
 }
 func (h *settingsHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts settingsui.AdaptiveDialogPanelOpts) {
-	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
-		sheet:         opts.Sheet,
-		borderColor:   opts.BorderColor,
-		desktopRadius: opts.DesktopRadius,
-		topPad:        opts.TopPad,
-		horizPad:      opts.HorizPad,
-		bottomPad:     opts.BottomPad,
+	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
+		Sheet:         opts.Sheet,
+		BorderColor:   opts.BorderColor,
+		DesktopRadius: opts.DesktopRadius,
+		TopPad:        opts.TopPad,
+		HorizPad:      opts.HorizPad,
+		BottomPad:     opts.BottomPad,
 	})
 }
 func (h *settingsHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts settingsui.AdaptiveSheetGestureOpts) bool {
-	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
-		key:         opts.Key,
-		sheet:       opts.Sheet,
-		open:        opts.Open,
-		onDismiss:   opts.OnDismiss,
-		baseAlpha:   opts.BaseAlpha,
-		borderColor: opts.BorderColor,
+	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
+		Key:         opts.Key,
+		Sheet:       opts.Sheet,
+		Open:        opts.Open,
+		OnDismiss:   opts.OnDismiss,
+		BaseAlpha:   opts.BaseAlpha,
+		BorderColor: opts.BorderColor,
 	})
 }
 
@@ -149,7 +149,7 @@ func (h *settingsHost) MarkVisibleActiveSessionRead() { h.a.markVisibleActiveSes
 func (h *settingsHost) BindActivePaneToSession(id string) {
 	h.a.bindActivePaneToSession(id)
 }
-func (h *settingsHost) BackOffset() *ui.Point { return &h.a.compactNavB.settingsBackOffset }
+func (h *settingsHost) BackOffset() *ui.Point { return &h.a.auxScrolls.settingsBackOffset }
 func (h *settingsHost) OpenSettings()         { h.a.openSettings() }
 func (h *settingsHost) CloseSettingsWindow() {
 	if h.a.winLifecycle.settingsWin != nil && !h.a.winLifecycle.settingsWin.IsDestroyed() {
@@ -217,7 +217,7 @@ func (h *settingsHost) RemoteConnStatus(serverID string) (bool, bool, bool) {
 func (h *settingsHost) CategoryScrollState(catID string) *ui.ScrollState {
 	switch catID {
 	case "devices":
-		return &h.a.compactNavB.serverScroll
+		return &h.a.auxScrolls.serverScroll
 	case "advanced", "creation":
 		return &h.a.creation.SettingsScroll
 	default:
@@ -731,16 +731,16 @@ func (h *settingsHost) ProjectDisplayName(tx locales.Messages, proj agentproto.P
 func (h *settingsHost) ServerLabel(serverID string) string           { return h.a.gwMgr().ServerLabel(serverID) }
 func (h *settingsHost) SessionCopyID(sess agentproto.Session) string { return agentSessionCopyID(sess) }
 func (h *settingsHost) AttachContextMenuLazy(c *ui.Context, p kit.Palette, target ui.Element, key, title string, build func() []settingsui.ContextActionItem) {
-	h.a.attachAdaptiveContextMenuLazy(c, p, target, key, title, func() []phoneActionSheetItem {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, target, key, title, func() []kit.ActionSheetItem {
 		src := build()
-		out := make([]phoneActionSheetItem, len(src))
+		out := make([]kit.ActionSheetItem, len(src))
 		for i, item := range src {
-			out[i] = phoneActionSheetItem{
-				label:       item.Label,
-				icon:        item.Icon,
-				destructive: item.Destructive,
-				separator:   item.Separator,
-				run:         item.Run,
+			out[i] = kit.ActionSheetItem{
+				Label:       item.Label,
+				Icon:        item.Icon,
+				Destructive: item.Destructive,
+				Separator:   item.Separator,
+				Run:         item.Run,
 			}
 		}
 		return out

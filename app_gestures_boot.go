@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/workspace"
 	"encoding/json"
 	"fmt"
 	"github.com/egoist/mygo"
@@ -20,7 +21,7 @@ import (
 )
 
 func (a *app) handleSidebarGestureWithContext(c *ui.Context, ev ui.InputEvent) bool {
-	if a.compactNavB.touchInputActive || !a.isDesktopPlatform() {
+	if a.wsCtrl().NavB.TouchInputActive || !a.wsCtrl().IsDesktopPlatform() {
 		return false
 	}
 	f := &a.prefs.Interface
@@ -69,7 +70,7 @@ func (a *app) handleSidebarGestureWithContext(c *ui.Context, ev ui.InputEvent) b
 		a.winLifecycle.gestureX = 0
 	}
 	a.winLifecycle.gestureTime = ev.Time
-	swipeDX := trackpadSwipeDX(ev)
+	swipeDX := workspace.TrackpadSwipeDX(ev)
 	if f.Layout == 2 {
 		// Right-docked sidebar hides on swipe right and opens on swipe left.
 		swipeDX = -swipeDX
@@ -77,13 +78,13 @@ func (a *app) handleSidebarGestureWithContext(c *ui.Context, ev ui.InputEvent) b
 	a.winLifecycle.gestureX += swipeDX
 	if a.winLifecycle.gestureX > 80 {
 		if !a.collapsed {
-			a.toggleSidebar()
+			a.wsCtrl().ToggleSidebar()
 		}
 		a.winLifecycle.gestureX = 0
 	}
 	if a.winLifecycle.gestureX < -80 {
 		if a.collapsed {
-			a.toggleSidebar()
+			a.wsCtrl().ToggleSidebar()
 		}
 		a.winLifecycle.gestureX = 0
 	}
@@ -99,7 +100,7 @@ func (a *app) resetContentHistorySwipe() {
 }
 
 func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputEvent) bool {
-	if a.compactNavB.touchInputActive || !a.isDesktopPlatform() || (c != nil && kit.UsesTouchControls(c)) {
+	if a.wsCtrl().NavB.TouchInputActive || !a.wsCtrl().IsDesktopPlatform() || (c != nil && kit.UsesTouchControls(c)) {
 		return false
 	}
 	f := &a.prefs.Interface
@@ -122,7 +123,7 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 		}
 		return false
 	}
-	if a.isCompactSidebarTrackpadSwipe(ev) {
+	if a.wsCtrl().IsCompactSidebarTrackpadSwipe(ev) {
 		return false
 	}
 	now := ev.Time
@@ -132,7 +133,7 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 	if now.Sub(a.agent.paletteNav.swipeTime) > 300*time.Millisecond {
 		a.resetContentHistorySwipe()
 	}
-	swipeDX := trackpadSwipeDX(ev)
+	swipeDX := workspace.TrackpadSwipeDX(ev)
 	// Preserve the left-edge trackpad swipe to reopen a collapsed left sidebar.
 	if a.collapsed && f.Layout == 1 && f.Gesture != "Off" && ev.X < 48 && swipeDX < 0 && !a.agent.paletteNav.swipeLocked {
 		return false
@@ -368,7 +369,7 @@ func (a *app) configureLifecycle() {
 	})
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {
 		if !hasVisibleWindows && !a.allowQuit && a.winLifecycle.runtimeReady {
-			a.openMainWindow()
+			a.wsCtrl().OpenMainWindow()
 		}
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
@@ -479,7 +480,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			}
 		}
 		if !kit.PlatformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.shell().Onboarding.Open || a.shell().Screensaver.Open {
-			a.openMainWindow()
+			a.wsCtrl().OpenMainWindow()
 		} else {
 			a.backgrounded = a.shell().AppIcon.Tray != nil
 			a.shell().UpdateDockVisibility()

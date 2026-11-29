@@ -269,7 +269,7 @@ func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentproto.Sess
 		}
 	}
 
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	for blockID, pv := range a.agent.panes {
 		if pv == nil {
 			continue

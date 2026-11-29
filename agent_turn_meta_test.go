@@ -289,7 +289,7 @@ func TestAgentRollbackConfirmHandlesManyFilesLazily(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sess.ID)
 	tt.Frame()
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	sv := a.agent.ensureSessionView(sess.ID)
 	user := &agentRenderItem{
 		ID: "u-100", TurnID: "turn-100", Kind: "user", Text: "change 100 files",

@@ -30,7 +30,7 @@ func TestMobileSessionListSwipeActionsAndScrollMomentumGate(t *testing.T) {
 		}
 	}
 	a.applyAgentIndex(snap)
-	a.compactNavA.phoneOnSessionList = true
+	a.wsCtrl().NavA.PhoneOnSessionList = true
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
@@ -264,27 +264,27 @@ func TestMobileSessionListSwipePhysicsWeightAndProportionalReveal(t *testing.T) 
 	if _, snap, err := svc.CreateSession(proj.ID, "Second weighted row", "", ""); err == nil {
 		a.applyAgentIndex(snap)
 	}
-	a.compactNavA.phoneOnSessionList = true
+	a.wsCtrl().NavA.PhoneOnSessionList = true
 
 	var probeRowKey string
 	var lastShownX float32
 	viewWithProbe := func(c *ui.Context) {
 		a.view(c)
-		listSt := mobileSwipeListStateFor(c)
-		if probeRowKey == "" && listSt.openKey != "" {
-			probeRowKey = listSt.openKey
+		listSt := kit.MobileSwipeListStateFor(c)
+		if probeRowKey == "" && listSt.OpenKey != "" {
+			probeRowKey = listSt.OpenKey
 		}
 		if probeRowKey == "" {
-			for k := range listSt.activeRows {
+			for k := range listSt.ActiveRows {
 				probeRowKey = k
 				break
 			}
 		}
 		if probeRowKey != "" {
-			st := ui.Local(c.Root(), mobileSwipeRowStateKey{key: probeRowKey}, func() mobileSwipeRowState {
-				return mobileSwipeRowState{}
+			st := ui.Local(c.Root(), kit.MobileSwipeRowStateKey{Key: probeRowKey}, func() kit.MobileSwipeRowState {
+				return kit.MobileSwipeRowState{}
 			})
-			lastShownX = st.lastShownX
+			lastShownX = st.LastShownX
 		}
 	}
 
@@ -339,8 +339,8 @@ func TestMobileSessionListSwipePhysicsWeightAndProportionalReveal(t *testing.T) 
 		tt.Frame()
 	}
 	disp := -lastShownX
-	if disp >= 225 || disp <= mobileSwipeActionBtnWidth*2 {
-		t.Fatalf("expected progressive rubber-band displacement between %.1f and 225pt for 260pt drag, got %.1fpt", mobileSwipeActionBtnWidth*2, disp)
+	if disp >= 225 || disp <= 76*2 {
+		t.Fatalf("expected progressive rubber-band displacement between %.1f and 225pt for 260pt drag, got %.1fpt", float32(76*2), disp)
 	}
 	// Let the full-swipe pill spring settle briefly while held, then snapshot.
 	advanceAndFrame(tt, 24*time.Millisecond, 8)
@@ -356,7 +356,7 @@ func TestMobileSessionListSwipePhysicsWeightAndProportionalReveal(t *testing.T) 
 	tt.Advance(120 * time.Millisecond)
 	tt.FingerUp(xRight-148, y)
 	advanceAndFrame(tt, 24*time.Millisecond, 18)
-	if lastShownX > -mobileSwipeActionBtnWidth*1.8 {
+	if lastShownX > -76*1.8 {
 		t.Fatalf("expected row settled open at -actionsW, got lastShownX=%.1f", lastShownX)
 	}
 	saveMobileRenderPNG(t, renderDir, "swipe-03-open-rest-dark", tt)
@@ -392,7 +392,7 @@ func TestMobileSessionListSwipePhysicsWeightAndProportionalReveal(t *testing.T) 
 	tt.Advance(16 * time.Millisecond)
 	tt.FingerUp(row1.Bounds.X+140, y)
 	advanceAndFrame(tt, 24*time.Millisecond, 18)
-	if mobileSwipeAbs(lastShownX) > 0.5 {
+	if kit.AbsF(lastShownX) > 0.5 {
 		t.Fatalf("expected row to settle cleanly back to 0 after rightward cushion, got %.2f", lastShownX)
 	}
 }

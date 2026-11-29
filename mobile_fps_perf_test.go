@@ -28,7 +28,7 @@ func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int
 	a.motion = int(kit.MotionSnappy)
 	a.prefs.Interface.Motion = int(kit.MotionSnappy)
 	d := false
-	a.compactNavB.platformDesktopOverride = &d
+	a.wsCtrl().NavB.PlatformDesktopOverride = &d
 
 	svc, err := agentsvc.New(agentsvc.Options{StateDir: tb.TempDir()})
 	if err != nil {
@@ -69,8 +69,8 @@ func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int
 	}
 	a.applyAgentIndex(lastSnap)
 
-	wl := a.ensureLayout()
-	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	blk.ProjectID = firstProj.ID
 	a.switchBlockSession(blk, firstSess.ID)
 
@@ -131,7 +131,7 @@ func newMobileFPSTester(a *app) *ui.Tester {
 
 func BenchmarkMobileSessionListScroll(b *testing.B) {
 	a, _, _, _, _ := seedMobileFPSApp(b, 120, 4, 0)
-	a.compactNavA.phoneOnSessionList = true
+	a.wsCtrl().NavA.PhoneOnSessionList = true
 	tt := newMobileFPSTester(a)
 	maxY := a.agent.sidebarShelves.SidebarListScroll.MaxY
 	if maxY < 200 {
@@ -148,7 +148,7 @@ func BenchmarkMobileSessionListScroll(b *testing.B) {
 
 func BenchmarkMobileChatTimelineScroll20Turns(b *testing.B) {
 	a, _, _, blk, _ := seedMobileFPSApp(b, 10, 20, 0)
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt := newMobileFPSTester(a)
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.creating.pinnedBottom = false
@@ -167,7 +167,7 @@ func BenchmarkMobileChatTimelineScroll20Turns(b *testing.B) {
 
 func BenchmarkMobileChatTimelineScroll40Turns(b *testing.B) {
 	a, _, _, blk, _ := seedMobileFPSApp(b, 10, 40, 0)
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt := newMobileFPSTester(a)
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.creating.pinnedBottom = false
@@ -186,7 +186,7 @@ func BenchmarkMobileChatTimelineScroll40Turns(b *testing.B) {
 
 func BenchmarkMobileChatTimelineScroll40TurnsClassic(b *testing.B) {
 	a, _, _, blk, _ := seedMobileFPSApp(b, 10, 40, 1)
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt := newMobileFPSTester(a)
 	// Advance 2 extra frames so offscreen user-message measurements settle.
 	tt.Frame()
@@ -208,7 +208,7 @@ func BenchmarkMobileChatTimelineScroll40TurnsClassic(b *testing.B) {
 
 func BenchmarkMobileQuickPaletteScroll(b *testing.B) {
 	a, _, _, _, _ := seedMobileFPSApp(b, 120, 4, 0)
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt := newMobileFPSTester(a)
 	a.sidebarUI().OpenQuickPalette(false)
 	for range 25 {
@@ -230,11 +230,11 @@ func BenchmarkMobileQuickPaletteScroll(b *testing.B) {
 
 func BenchmarkMobileGitChangesDiffScroll(b *testing.B) {
 	a, proj, _, blk, _ := seedMobileFPSApp(b, 10, 4, 0)
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	// Create a synthetic git changes pane with 60 files and 600 diff lines.
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	gitBlkID := wl.splitBlock(blk.ID, "horizontal", blockKindGitChanges)
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	gitBlkID := wl.SplitBlock(blk.ID, "horizontal", blockKindGitChanges)
 	win.FocusedBlockID = gitBlkID
 	gitBlk := wl.Blocks[gitBlkID]
 	gitBlk.ProjectID = proj.ID
@@ -288,7 +288,7 @@ func BenchmarkMobileGitChangesDiffScroll(b *testing.B) {
 
 func BenchmarkMobileExplorerScroll(b *testing.B) {
 	a, proj, _, blk, _ := seedMobileFPSApp(b, 6, 2, 0)
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	for i := 0; i < 150; i++ {
 		p := filepath.Join(proj.RootPath, fmt.Sprintf("component_%03d.go", i))
 		if err := os.WriteFile(p, []byte("package demo\n"), 0o644); err != nil {
@@ -308,7 +308,7 @@ func BenchmarkMobileExplorerScroll(b *testing.B) {
 
 func TestMobileThemeCachePointerStability(t *testing.T) {
 	a, _, _, _, _ := seedMobileFPSApp(t, 4, 2, 0)
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	var observed []*ui.Theme
 	wrap := func(c *ui.Context) {
 		a.view(c)
@@ -338,7 +338,7 @@ func TestMobileThemeCachePointerStability(t *testing.T) {
 
 func TestMobileSessionListVirtualScrollAndTap(t *testing.T) {
 	a, _, _, _, _ := seedMobileFPSApp(t, 120, 2, 0)
-	a.compactNavA.phoneOnSessionList = true
+	a.wsCtrl().NavA.PhoneOnSessionList = true
 	tt := newMobileFPSTester(a)
 
 	countMountedSessions := func() (int, string) {
@@ -392,14 +392,14 @@ func TestMobileSessionListVirtualScrollAndTap(t *testing.T) {
 	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	tt.Advance(16 * time.Millisecond)
 	tt.Frame()
-	if a.compactNavA.phoneOnSessionList {
+	if a.wsCtrl().NavA.PhoneOnSessionList {
 		t.Fatalf("expected tapping a virtualized session row to open the thread view")
 	}
 }
 
 func TestMobileChatTimelineVirtualizationAndTrackScroll(t *testing.T) {
 	a, _, _, blk, sv := seedMobileFPSApp(t, 6, 20, 0)
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt := newMobileFPSTester(a)
 	tt.Frame()
 	tt.Frame()
@@ -456,7 +456,7 @@ func TestMobileChatTimelineVirtualizationAndTrackScroll(t *testing.T) {
 
 func TestMobileQuickPaletteVirtualScroll(t *testing.T) {
 	a, _, _, _, _ := seedMobileFPSApp(t, 120, 2, 0)
-	a.compactNavA.phoneOnSessionList = false
+	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt := newMobileFPSTester(a)
 	a.sidebarUI().OpenQuickPalette(false)
 	for range 25 {

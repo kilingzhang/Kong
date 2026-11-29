@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
@@ -123,5 +124,55 @@ Artideck comments document/spec (1 unread). c1 [open] r1 · m1 User 10:00: Clari
 	tt.Frame()
 	if !tt.HasText("Weekly Report") || !tt.HasText("Review Note") {
 		t.Fatalf("expected rendered artifact and event cards, texts=%v", tt.Texts())
+	}
+}
+
+func TestRightPanelBrowserLoadErrorMatchingAndRenderProcessGone(t *testing.T) {
+	fh := newFakeHost()
+	ctrl := New(fh)
+
+	preview := ctrl.ArtifactPreviewFor("blk-1", kit.LocalServerID, agentproto.ArtifactCardMeta{
+		PluginID: "artideck", Kind: "document", Slug: "daily-review", Title: "Daily Review",
+		ProjectRoot: t.TempDir(), SessionID: "sess-1",
+	})
+	page := ctrl.EnsureInlineArtideckPreview(preview, ctrl.InlineArtideckArtifactKey(preview))
+	s := page.Surface
+	s.BrowserURL = "http://127.0.0.1:54321/document/BF58s1qwquRwjjxxAElf1"
+
+	if rightPanelBrowserMatchesLoadError(s, &mygo.LoadError{URL: s.BrowserURL, Code: -999, Description: "cancelled"}) {
+		t.Fatal("expected -999 cancelled error to be ignored")
+	}
+	if rightPanelBrowserMatchesLoadError(s, &mygo.LoadError{URL: s.BrowserURL, Code: 102, Description: "interrupted"}) {
+		t.Fatal("expected 102 frame load interrupted to be ignored")
+	}
+	for _, tc := range []string{
+		"",
+		s.BrowserURL,
+		s.BrowserURL + "/",
+		"http://127.0.0.1:54321/embed/document/daily-review",
+	} {
+		if !rightPanelBrowserMatchesLoadError(s, &mygo.LoadError{URL: tc, Code: -1004, Description: "Could not connect"}) {
+			t.Fatalf("expected load error for URL %q to match", tc)
+		}
+	}
+	if rightPanelBrowserMatchesLoadError(s, &mygo.LoadError{URL: "http://127.0.0.1:59999/other", Code: -1004}) {
+		t.Fatal("expected unrelated origin load error not to match")
+	}
+
+	fh.minimized = true
+	ctrl.handleRightPanelBrowserRenderProcessGone(s, nil, "terminated")
+	if s.BrowserCrashRecoveries != 1 {
+		t.Fatalf("expected BrowserCrashRecoveries=1, got %d", s.BrowserCrashRecoveries)
+	}
+	if s.BrowserURL != "" {
+		t.Fatalf("expected BrowserURL cleared while hidden so next render reloads, got %q", s.BrowserURL)
+	}
+	if s.BrowserErr != "" {
+		t.Fatalf("expected first hidden crash recovery not to set error, got %q", s.BrowserErr)
+	}
+
+	ctrl.handleRightPanelBrowserRenderProcessGone(s, nil, "terminated")
+	if s.BrowserErr == "" {
+		t.Fatal("expected repeated render process crash to surface BrowserErr with retry UI")
 	}
 }

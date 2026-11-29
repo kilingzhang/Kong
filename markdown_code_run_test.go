@@ -192,8 +192,8 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 		t.Fatalf("click Run in Terminal: %v", err)
 	}
 
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	termIDs := countTerminalBlocksInWindow(wl, win)
 	if len(termIDs) != 1 {
 		t.Fatalf("expected 1 terminal split pane after first Run click, got %d (%v)", len(termIDs), termIDs)
@@ -323,12 +323,12 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 
-	wl := a.ensureLayout()
-	if !a.toggleWorkspaceTerminalSplit(wl.activeWindow().FocusedBlockID) {
+	wl := a.wsCtrl().EnsureLayout()
+	if !a.wsCtrl().ToggleWorkspaceTerminalSplit(wl.ActiveWindow().FocusedBlockID) {
 		t.Fatal("failed to open terminal split")
 	}
 	tt.Frame()
-	termBlkID := wl.activeWindow().FocusedBlockID
+	termBlkID := wl.ActiveWindow().FocusedBlockID
 	termBlk := wl.Blocks[termBlkID]
 	termBlk.TerminalCommand = []string{"/bin/sh", "-c", "printf 'EXITED_ONCE\\n'; exit 0"}
 	a.term.RestartBlock(termBlkID)
@@ -361,7 +361,7 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if got := countTerminalBlocksInWindow(wl, wl.activeWindow()); len(got) != 1 || got[0] != termBlkID {
+	if got := countTerminalBlocksInWindow(wl, wl.ActiveWindow()); len(got) != 1 || got[0] != termBlkID {
 		t.Fatalf("expected exited terminal pane %s to be reused in place, got %v", termBlkID, got)
 	}
 	if strings.Contains(v.Term.Text(), "AFTER_RESTART_OK") {
@@ -383,7 +383,7 @@ func findAccessNodesByLabel(nodes []ui.AccessInfo, label string) []ui.AccessInfo
 
 func countTerminalBlocksInWindow(wl *workspaceLayout, win *WorkspaceWindow) []string {
 	var out []string
-	for _, id := range leafBlockIDsInWindow(win) {
+	for _, id := range kit.LeafBlockIDsInWindow(win) {
 		if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindTerminal {
 			out = append(out, id)
 		}

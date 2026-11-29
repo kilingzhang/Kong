@@ -214,7 +214,7 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 		pv.selectedSkills = nil
 		pv.mentions = nil
 		pv.resetComposerTransientState()
-		if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+		if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 			a.clearPersistedComposerDraftForPane(blk, pv)
 		} else {
 			a.clearPersistedComposerDraftByKey(agentchat.SessionDraftKey(sessionID))

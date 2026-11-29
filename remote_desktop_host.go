@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/workspace"
 	"context"
 	"fmt"
 	"slices"
@@ -56,7 +57,7 @@ func (h *remoteDesktopHost) HostConnSnapshot(hostID string) (remotedesktop.HostC
 func (h *remoteDesktopHost) ClientLabel() string { return h.a.gwMgr().RemoteClientLabel() }
 
 func (h *remoteDesktopHost) LocalNetSnapshot() meshconn.LocalNetSnapshot {
-	if h.a != nil && !h.a.isDesktopPlatform() {
+	if h.a != nil && !h.a.wsCtrl().IsDesktopPlatform() {
 		if svc := h.a.cloudMesh().EnsureService(); svc != nil {
 			if np, ok := svc.(cloudmesh.NetSnapshotProvider); ok {
 				ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -176,20 +177,20 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 	}
 }
 
-func (h *remoteDesktopHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
-func (h *remoteDesktopHost) PhoneWorkspace() bool    { return h.a.compactNavA.phoneWorkspace }
+func (h *remoteDesktopHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *remoteDesktopHost) PhoneWorkspace() bool    { return h.a.wsCtrl().NavA.PhoneWorkspace }
 
 func (h *remoteDesktopHost) ViewportSize(c *ui.Context) (float32, float32) {
 	vp := h.a.viewport
 	if c != nil && (vp.WindowW <= 0 || vp.WindowH <= 0) {
-		vp = h.a.updateViewportProfile(c)
+		vp = h.a.wsCtrl().UpdateViewportProfile(c)
 	}
 	return vp.WindowW, vp.WindowH
 }
 
 func (h *remoteDesktopHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
 func (h *remoteDesktopHost) TouchControlSize(c *ui.Context, desktop float32) float32 {
-	return h.a.touchControlSize(c, desktop)
+	return h.a.wsCtrl().TouchControlSize(c, desktop)
 }
 func (h *remoteDesktopHost) ThemePalette(dark bool, base kit.Palette) kit.Palette {
 	return h.a.themePalette(dark, base)
@@ -200,7 +201,7 @@ func (h *remoteDesktopHost) DeferInvalidate() bool {
 	return h.a.shell().Dispatch.DeferInvalidate()
 }
 func (h *remoteDesktopHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
-func (h *remoteDesktopHost) BlurFocusedInputs(c *ui.Context) { h.a.blurFocusedInputs(c) }
+func (h *remoteDesktopHost) BlurFocusedInputs(c *ui.Context) { h.a.wsCtrl().BlurFocusedInputs(c) }
 func (h *remoteDesktopHost) MarkVisibleActiveSessionRead()   { h.a.markVisibleActiveSessionRead() }
 func (h *remoteDesktopHost) OpenSettingsCategory(id string)  { h.a.settingsCtrl().OpenSettingsCategory(id) }
 func (h *remoteDesktopHost) CloseInWindowSettings() {
@@ -224,22 +225,22 @@ func (h *remoteDesktopHost) ResizeDedicatedWindowToAspect(frameW, frameH int) {
 }
 
 func (h *remoteDesktopHost) BindAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, cfg remotedesktop.AdaptiveDialogConfig) (bool, float32, bool) {
-	sheet, bodyMaxH := h.a.configureAdaptiveDialog(c, backdrop, panel, cfg.MaxWidth)
-	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
-		sheet:         sheet,
-		borderColor:   cfg.BorderColor,
-		desktopRadius: cfg.DesktopRadius,
-		topPad:        cfg.TopPad,
-		horizPad:      cfg.HorizPad,
-		bottomPad:     cfg.BottomPad,
+	sheet, bodyMaxH := h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, cfg.MaxWidth)
+	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
+		Sheet:         sheet,
+		BorderColor:   cfg.BorderColor,
+		DesktopRadius: cfg.DesktopRadius,
+		TopPad:        cfg.TopPad,
+		HorizPad:      cfg.HorizPad,
+		BottomPad:     cfg.BottomPad,
 	})
-	dismissed := h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
-		key:         cfg.Key,
-		sheet:       sheet,
-		open:        cfg.Open,
-		onDismiss:   cfg.OnDismiss,
-		baseAlpha:   cfg.BaseAlpha,
-		borderColor: cfg.BorderColor,
+	dismissed := h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
+		Key:         cfg.Key,
+		Sheet:       sheet,
+		Open:        cfg.Open,
+		OnDismiss:   cfg.OnDismiss,
+		BaseAlpha:   cfg.BaseAlpha,
+		BorderColor: cfg.BorderColor,
 	})
 	return sheet, bodyMaxH, dismissed
 }
@@ -248,7 +249,7 @@ func (h *remoteDesktopHost) WorkspaceAnchorBlockID() string {
 	if h.a == nil || h.a.layout == nil {
 		return ""
 	}
-	win := h.a.layout.activeWindow()
+	win := h.a.layout.ActiveWindow()
 	if win == nil {
 		return ""
 	}
@@ -269,18 +270,18 @@ func (h *remoteDesktopHost) BlockServerID(blockID string) string {
 	if blk == nil {
 		return ""
 	}
-	sid, _, _, _ := h.a.agentBlockEffectiveServerAndRoot(blk)
+	sid, _, _, _ := h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(blk)
 	return sid
 }
 
 func (h *remoteDesktopHost) EnsureEmbeddedTab(anchorBlockID, title string) (string, string, bool) {
-	rpID := h.a.ensureWorkspaceRightPanelOpen(anchorBlockID)
+	rpID := h.a.wsCtrl().EnsureWorkspaceRightPanelOpen(anchorBlockID)
 	if rpID == "" {
 		return "", "", false
 	}
-	rp := h.a.ensureRightPanelPane(rpID)
+	rp := h.a.wsCtrl().EnsureRightPanelPane(rpID)
 	var surf *rightPanelSurface
-	for _, existing := range rp.surfaces {
+	for _, existing := range rp.Surfaces {
 		if existing.Kind == rpKindRemoteDesktop {
 			surf = existing
 			surf.Title = title
@@ -288,29 +289,29 @@ func (h *remoteDesktopHost) EnsureEmbeddedTab(anchorBlockID, title string) (stri
 		}
 	}
 	if surf == nil {
-		rp.nextSurfSeq++
+		rp.NextSurfSeq++
 		surf = &rightPanelSurface{
-			ID:    fmt.Sprintf("rps-%d", rp.nextSurfSeq),
+			ID:    fmt.Sprintf("rps-%d", rp.NextSurfSeq),
 			Kind:  rpKindRemoteDesktop,
 			Title: title,
 		}
-		rp.surfaces = append(rp.surfaces, surf)
+		rp.Surfaces = append(rp.Surfaces, surf)
 	}
-	rp.activeSurfaceID = surf.ID
-	rp.revealSurfaceID = surf.ID
+	rp.ActiveSurfaceID = surf.ID
+	rp.RevealSurfaceID = surf.ID
 	return rpID, surf.ID, true
 }
 
 func (h *remoteDesktopHost) DetachEmbeddedTab(rpID, surfID string) {
-	if h.a == nil || rpID == "" || surfID == "" || h.a.paneMaps.rightPanels == nil {
+	if h.a == nil || rpID == "" || surfID == "" || h.a.wsCtrl().RightPanels == nil {
 		return
 	}
-	rp := h.a.paneMaps.rightPanels[rpID]
+	rp := h.a.wsCtrl().RightPanels[rpID]
 	if rp == nil {
 		return
 	}
 	idx := -1
-	for i, s := range rp.surfaces {
+	for i, s := range rp.Surfaces {
 		if s.ID == surfID {
 			idx = i
 			break
@@ -319,18 +320,18 @@ func (h *remoteDesktopHost) DetachEmbeddedTab(rpID, surfID string) {
 	if idx < 0 {
 		return
 	}
-	rp.surfaces = append(rp.surfaces[:idx], rp.surfaces[idx+1:]...)
-	if rp.activeSurfaceID == surfID {
-		if len(rp.surfaces) == 0 {
-			rp.activeSurfaceID = ""
-		} else if idx < len(rp.surfaces) {
-			rp.activeSurfaceID = rp.surfaces[idx].ID
+	rp.Surfaces = append(rp.Surfaces[:idx], rp.Surfaces[idx+1:]...)
+	if rp.ActiveSurfaceID == surfID {
+		if len(rp.Surfaces) == 0 {
+			rp.ActiveSurfaceID = ""
+		} else if idx < len(rp.Surfaces) {
+			rp.ActiveSurfaceID = rp.Surfaces[idx].ID
 		} else {
-			rp.activeSurfaceID = rp.surfaces[len(rp.surfaces)-1].ID
+			rp.ActiveSurfaceID = rp.Surfaces[len(rp.Surfaces)-1].ID
 		}
 	}
-	if len(rp.surfaces) == 0 {
-		h.a.closeEmptyRightPanel(rpID)
+	if len(rp.Surfaces) == 0 {
+		h.a.wsCtrl().CloseEmptyRightPanel(rpID)
 	}
 }
 
@@ -338,11 +339,11 @@ func (h *remoteDesktopHost) IsEmbeddedTabVisible(rpID, surfID string) bool {
 	if h.a == nil || h.a.layout == nil || rpID == "" || surfID == "" {
 		return false
 	}
-	rp := h.a.paneMaps.rightPanels[rpID]
-	if rp == nil || rp.activeSurfaceID != surfID {
+	rp := h.a.wsCtrl().RightPanels[rpID]
+	if rp == nil || rp.ActiveSurfaceID != surfID {
 		return false
 	}
-	win := h.a.layout.windowContainingBlock(rpID)
+	win := h.a.layout.WindowContainingBlock(rpID)
 	if win == nil {
 		return false
 	}
@@ -356,7 +357,7 @@ func (h *remoteDesktopHost) IsEmbeddedTabFocused(rpID string) bool {
 	if h.a.agent.paletteNav.PaletteOpen || h.a.settings.Window.InWindowOpen {
 		return false
 	}
-	win := h.a.layout.windowContainingBlock(rpID)
+	win := h.a.layout.WindowContainingBlock(rpID)
 	return win != nil && win.FocusedBlockID == rpID
 }
 
@@ -364,7 +365,7 @@ func (h *remoteDesktopHost) FocusEmbeddedTab(rpID string) bool {
 	if h.a == nil || h.a.layout == nil || rpID == "" {
 		return false
 	}
-	if win := h.a.layout.windowContainingBlock(rpID); win != nil && win.FocusedBlockID != rpID {
+	if win := h.a.layout.WindowContainingBlock(rpID); win != nil && win.FocusedBlockID != rpID {
 		win.FocusedBlockID = rpID
 		return true
 	}
@@ -456,7 +457,7 @@ func (h *shortcutsHost) OpenShortcutsSettings() {
 	h.a.openSettings()
 }
 func (h *shortcutsHost) OpenUpdateSettings()             { h.a.shell().OpenUpdateSettings() }
-func (h *shortcutsHost) ToggleSidebar()                  { h.a.toggleSidebar() }
+func (h *shortcutsHost) ToggleSidebar()                  { h.a.wsCtrl().ToggleSidebar() }
 func (h *shortcutsHost) FocusSidebarSearch() bool        { return h.a.focusSidebarSearch() }
 func (h *shortcutsHost) NavigateHistory(delta int) bool  { return h.a.navigateHistory(delta) }
 func (h *shortcutsHost) TriggerNewSession()              { h.a.triggerShortcutNewSession() }
@@ -492,7 +493,7 @@ func (h *shortcutsHost) ContentFontSizeFloat() float64 { return h.a.contentFontS
 func (h *shortcutsHost) InvalidateAllWindows()         { h.a.invalidateAllWindows() }
 func (h *shortcutsHost) RefreshMain()                  { h.a.refreshMain() }
 func (h *shortcutsHost) CycleRightPanelSurface(delta int) bool {
-	return h.a.cycleFocusedRightPanelSurface(delta)
+	return h.a.wsCtrl().CycleFocusedRightPanelSurface(delta)
 }
 func (h *shortcutsHost) HasActiveTerminalBlock() bool {
 	blk, _ := h.a.activeTerminalBlock()
@@ -506,36 +507,36 @@ func (h *shortcutsHost) PasteToActiveTerminal(readClipboard func() string) {
 	}
 }
 func (h *shortcutsHost) FocusedBlockID() string {
-	if win := h.a.ensureLayout().activeWindow(); win != nil {
+	if win := h.a.wsCtrl().EnsureLayout().ActiveWindow(); win != nil {
 		return win.FocusedBlockID
 	}
 	return ""
 }
 func (h *shortcutsHost) BindConfigurationMenuButton(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, items []shortcutsui.MenuActionItem) {
-	sheetItems := make([]phoneActionSheetItem, len(items))
+	sheetItems := make([]kit.ActionSheetItem, len(items))
 	for i, it := range items {
-		sheetItems[i] = phoneActionSheetItem{
-			label: it.Label, icon: it.Icon, destructive: it.Destructive, run: it.Run,
+		sheetItems[i] = kit.ActionSheetItem{
+			Label: it.Label, Icon: it.Icon, Destructive: it.Destructive, Run: it.Run,
 		}
 	}
-	if kit.IsPhoneWorkspace(c) && h.a.useTouchUI(c) {
-		h.a.attachAdaptiveMenuButton(c, p, btn, key, title, sheetItems)
+	if kit.IsPhoneWorkspace(c) && h.a.wsCtrl().UseTouchUI(c) {
+		h.a.wsCtrl().AttachAdaptiveMenuButton(c, p, btn, key, title, sheetItems)
 		return
 	}
-	btn.PopoverMenuButton(func(m *ui.Menu) { populateUIMenuFromActions(m, sheetItems) })
+	btn.PopoverMenuButton(func(m *ui.Menu) { workspace.PopulateUIMenuFromActions(m, sheetItems) })
 }
 
 func (h *shortcutsHost) TabNew() bool {
 	a := h.a
-	if wl := a.ensureLayout(); wl != nil {
-		if win := wl.activeWindow(); win != nil {
+	if wl := a.wsCtrl().EnsureLayout(); wl != nil {
+		if win := wl.ActiveWindow(); win != nil {
 			if blk := wl.Blocks[win.FocusedBlockID]; blk != nil && blk.Kind == blockKindRightPanel {
-				rp := a.ensureRightPanelPane(blk.ID)
-				if len(rp.surfaces) > 0 {
-					rp.addMenuOpen = !rp.addMenuOpen
-					rp.addMenuHighlightIdx = -1
+				rp := a.wsCtrl().EnsureRightPanelPane(blk.ID)
+				if len(rp.Surfaces) > 0 {
+					rp.AddMenuOpen = !rp.AddMenuOpen
+					rp.AddMenuHighlightIdx = -1
 				} else {
-					rp.addMenuOpen = false
+					rp.AddMenuOpen = false
 				}
 				a.invalidateAllWindows()
 				return true
@@ -545,19 +546,19 @@ func (h *shortcutsHost) TabNew() bool {
 	if blk, _ := a.activeTerminalBlock(); blk != nil {
 		a.openNewTerminalInWorkspace("tab", "")
 	} else {
-		a.ensureLayout().addWindow(blockKindAgentChat)
+		a.wsCtrl().EnsureLayout().AddWindow(blockKindAgentChat)
 		a.recordWorkspaceNav()
 	}
 	return true
 }
 
 func (h *shortcutsHost) TabClose() bool {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	if len(wl.Windows) <= 1 {
 		return false
 	}
-	if win := wl.activeWindow(); win != nil {
-		wl.closeWindow(win.ID)
+	if win := wl.ActiveWindow(); win != nil {
+		wl.CloseWindow(win.ID)
 		h.a.syncAgentAttachments()
 		h.a.recordWorkspaceNav()
 	}
@@ -565,8 +566,8 @@ func (h *shortcutsHost) TabClose() bool {
 }
 
 func (h *shortcutsHost) TabCloseOthers() bool {
-	wl := h.a.ensureLayout()
-	win := wl.activeWindow()
+	wl := h.a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil || len(wl.Windows) <= 1 {
 		return false
 	}
@@ -577,7 +578,7 @@ func (h *shortcutsHost) TabCloseOthers() bool {
 		}
 	}
 	for _, wid := range closeIDs {
-		wl.closeWindow(wid)
+		wl.CloseWindow(wid)
 	}
 	h.a.syncAgentAttachments()
 	h.a.recordWorkspaceNav()
@@ -585,7 +586,7 @@ func (h *shortcutsHost) TabCloseOthers() bool {
 }
 
 func (h *shortcutsHost) CycleWorkspaceTab(delta int) bool {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	if len(wl.Windows) <= 1 {
 		return false
 	}
@@ -604,8 +605,8 @@ func (h *shortcutsHost) CycleWorkspaceTab(delta int) bool {
 
 func (h *shortcutsHost) SplitPane(side string) bool {
 	a := h.a
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil {
 		return false
 	}
@@ -618,12 +619,12 @@ func (h *shortcutsHost) SplitPane(side string) bool {
 	if a.prefs.Interface.GoldenSplits {
 		splitPct = kit.GoldenSplitPct
 	}
-	newID := wl.splitBlockSideWithPercent(win.FocusedBlockID, side, kind, splitPct)
+	newID := wl.SplitBlockSideWithPercent(win.FocusedBlockID, side, kind, splitPct)
 	if newID == "" {
 		return false
 	}
 	if a.prefs.Interface.AutoBalance && !a.prefs.Interface.GoldenSplits {
-		wl.balanceActiveWindow()
+		wl.BalanceActiveWindow()
 	}
 	if kind == blockKindTerminal {
 		a.initTerminalBlockDefaults(wl.Blocks[newID], anchor)
@@ -634,8 +635,8 @@ func (h *shortcutsHost) SplitPane(side string) bool {
 }
 
 func (h *shortcutsHost) FocusPane(dir string) bool {
-	wl := h.a.ensureLayout()
-	nextID := wl.focusBlockInDirection(dir)
+	wl := h.a.wsCtrl().EnsureLayout()
+	nextID := wl.FocusBlockInDirection(dir)
 	if nextID == "" {
 		return false
 	}
@@ -648,18 +649,18 @@ func (h *shortcutsHost) FocusPane(dir string) bool {
 
 func (h *shortcutsHost) FloatFocusedPane() bool {
 	a := h.a
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	var anchor *UIBlock
 	if win != nil {
 		anchor = wl.Blocks[win.FocusedBlockID]
 	}
-	newID, copiedSrc := wl.toggleFloatFocusedPane()
+	newID, copiedSrc := wl.ToggleFloatFocusedPane()
 	if newID == "" {
 		return false
 	}
 	if copiedSrc != nil {
-		a.initFloatedBlockCopy(newID, copiedSrc)
+		a.wsCtrl().InitFloatedBlockCopy(newID, copiedSrc)
 	} else if blk := wl.Blocks[newID]; blk != nil && blk.Kind == blockKindTerminal {
 		a.initTerminalBlockDefaults(blk, anchor)
 		a.term.MarkPendingFocus(blk.ID, true)
@@ -670,8 +671,8 @@ func (h *shortcutsHost) FloatFocusedPane() bool {
 
 func (h *shortcutsHost) NewFloatingPane() {
 	a := h.a
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	kind := blockKindAgentChat
 	if win != nil {
 		if anchor := wl.Blocks[win.FocusedBlockID]; anchor != nil && anchor.Kind == blockKindTerminal {
@@ -681,44 +682,44 @@ func (h *shortcutsHost) NewFloatingPane() {
 	if kind == blockKindTerminal {
 		a.openNewTerminalInWorkspace("float", "")
 	} else {
-		wl.addFloatingLayer(kind)
+		wl.AddFloatingLayer(kind)
 		a.recordWorkspaceNav()
 	}
 }
 
 func (h *shortcutsHost) MinimizeFocusedFloating() bool {
-	return h.a.ensureLayout().minimizeFocusedFloating()
+	return h.a.wsCtrl().EnsureLayout().MinimizeFocusedFloating()
 }
-func (h *shortcutsHost) MinimizeAllFloating() bool { return h.a.ensureLayout().minimizeAllFloating() }
+func (h *shortcutsHost) MinimizeAllFloating() bool { return h.a.wsCtrl().EnsureLayout().MinimizeAllFloating() }
 func (h *shortcutsHost) ZoomFocusedPane() bool {
-	wl := h.a.ensureLayout()
-	win := wl.activeWindow()
+	wl := h.a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil || win.FocusedBlockID == "" {
 		return false
 	}
-	wl.toggleZoom(win.FocusedBlockID)
+	wl.ToggleZoom(win.FocusedBlockID)
 	return true
 }
 func (h *shortcutsHost) ToggleTerminalSplit() bool {
-	win := h.a.ensureLayout().activeWindow()
-	return win != nil && h.a.toggleWorkspaceTerminalSplit(win.FocusedBlockID)
+	win := h.a.wsCtrl().EnsureLayout().ActiveWindow()
+	return win != nil && h.a.wsCtrl().ToggleWorkspaceTerminalSplit(win.FocusedBlockID)
 }
 func (h *shortcutsHost) ToggleRightPanel() bool {
-	win := h.a.ensureLayout().activeWindow()
+	win := h.a.wsCtrl().EnsureLayout().ActiveWindow()
 	if win == nil {
 		return false
 	}
-	h.a.toggleWorkspaceRightPanel(win.FocusedBlockID)
+	h.a.wsCtrl().ToggleWorkspaceRightPanel(win.FocusedBlockID)
 	return true
 }
 func (h *shortcutsHost) CloseFocusedPane() bool    { return h.a.closeFocusedPane() }
-func (h *shortcutsHost) BalanceActiveWindow() bool { return h.a.ensureLayout().balanceActiveWindow() }
-func (h *shortcutsHost) ApplyGoldenRatio() bool    { return h.a.ensureLayout().applyGoldenRatioActive() }
+func (h *shortcutsHost) BalanceActiveWindow() bool { return h.a.wsCtrl().EnsureLayout().BalanceActiveWindow() }
+func (h *shortcutsHost) ApplyGoldenRatio() bool    { return h.a.wsCtrl().EnsureLayout().ApplyGoldenRatioActive() }
 
 func (h *shortcutsHost) CloseOtherPanes() bool {
 	a := h.a
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil {
 		return false
 	}
@@ -730,7 +731,7 @@ func (h *shortcutsHost) CloseOtherPanes() bool {
 				childSessID = sess.ID
 			}
 		} else if blk.Kind == blockKindRightPanel {
-			if scBlk := a.activeRightPanelSideChatBlock(blk); scBlk != nil && scBlk.SessionID != "" {
+			if scBlk := a.wsCtrl().ActiveRightPanelSideChatBlock(blk); scBlk != nil && scBlk.SessionID != "" {
 				childSessID = scBlk.SessionID
 			}
 		}
@@ -741,12 +742,12 @@ func (h *shortcutsHost) CloseOtherPanes() bool {
 			}
 		}
 	}
-	return wl.closeOtherBlocks(win.FocusedBlockID, keepParentID) > 0
+	return wl.CloseOtherBlocks(win.FocusedBlockID, keepParentID) > 0
 }
 
 func (h *shortcutsHost) HandleFindShortcut(op string) bool {
-	wl := h.a.ensureLayout()
-	win := wl.activeWindow()
+	wl := h.a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil {
 		return false
 	}
@@ -770,22 +771,22 @@ func (h *shortcutsHost) HandleFindShortcut(op string) bool {
 // focus in the active workspace window, and the workspace window with it when
 // that was its last pane.
 func (a *app) closeFocusedPane() bool {
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil || win.FocusedBlockID == "" {
 		return false
 	}
 	blk := wl.Blocks[win.FocusedBlockID]
-	if blk != nil && blk.Kind == blockKindRightPanel && a.closeActiveRightPanelSurface(blk.ID) {
+	if blk != nil && blk.Kind == blockKindRightPanel && a.wsCtrl().CloseActiveRightPanelSurface(blk.ID) {
 		return true
 	}
 	// Never close the sole draft primary chat pane and leave an orphaned Right Panel behind.
-	if blk != nil && blk.Kind == blockKindAgentChat && !a.isCompanionBlock(blk) && blk.SessionID == "" && a.countPrimaryChatBlocksInWindow(win) == 1 {
-		if rpBlk := a.findOwnedRightPanelBlock(win, blk); rpBlk != nil {
-			if a.closeActiveRightPanelSurface(rpBlk.ID) {
+	if blk != nil && blk.Kind == blockKindAgentChat && !a.wsCtrl().IsCompanionBlock(blk) && blk.SessionID == "" && a.wsCtrl().CountPrimaryChatBlocksInWindow(win) == 1 {
+		if rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, blk); rpBlk != nil {
+			if a.wsCtrl().CloseActiveRightPanelSurface(rpBlk.ID) {
 				return true
 			}
-			if wl.closeBlock(rpBlk.ID) {
+			if wl.CloseBlock(rpBlk.ID) {
 				win.FocusedBlockID = blk.ID
 				a.syncAgentAttachments()
 				a.recordWorkspaceNav()
@@ -794,7 +795,7 @@ func (a *app) closeFocusedPane() bool {
 			}
 		}
 	}
-	isSideChat := blk != nil && (len(blk.SideChatTabs) > 0 || (blk.Kind == blockKindRightPanel && a.rightPanelHasSideChat(blk.ID)))
+	isSideChat := blk != nil && (len(blk.SideChatTabs) > 0 || (blk.Kind == blockKindRightPanel && a.wsCtrl().RightPanelHasSideChat(blk.ID)))
 	if blk != nil && !isSideChat {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
 			isSideChat = sess.IsHiddenChild()
@@ -804,7 +805,7 @@ func (a *app) closeFocusedPane() bool {
 		if !a.companion().CloseSideChatPaneBlock(blk.ID) {
 			return false
 		}
-	} else if !wl.closeBlock(win.FocusedBlockID) {
+	} else if !wl.CloseBlock(win.FocusedBlockID) {
 		return false
 	} else {
 		a.syncAgentAttachments()

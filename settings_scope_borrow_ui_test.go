@@ -113,7 +113,7 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 
 	// 3. Mobile Active Ingress Gateway status strip & explicit switcher popover (no Auto racing).
 	mobileDesktop := false
-	a.compactNavB.platformDesktopOverride = &mobileDesktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobileDesktop
 	a.gwMgr().ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: "mac-studio", HostID: "mac-studio", Label: "Mac Studio", Online: true, IsIngress: true, ActiveRoute: "lan", RTTMs: 12, Endpoints: []string{"https://192.168.1.50:8421"}},
 		{ID: "host:mac-a", HostID: "mac-a", Label: "Mac A", Online: true, ActiveRoute: "lan", Endpoints: []string{"https://192.168.1.51:8421"}},

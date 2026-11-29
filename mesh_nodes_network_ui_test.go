@@ -55,8 +55,8 @@ func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
 
 	a := newApp()
 	mobile := false
-	a.compactNavB.platformDesktopOverride = &mobile
-	defer func() { a.compactNavB.platformDesktopOverride = nil }()
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobile
+	defer func() { a.wsCtrl().NavB.PlatformDesktopOverride = nil }()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
@@ -277,8 +277,8 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 
 	// Disconnected mobile Devices & Network view (390x844): omits server controls while offline, shows Current Ingress + iCloud/P2P + My Devices + Advanced drill row.
 	mobile := false
-	a.compactNavB.platformDesktopOverride = &mobile
-	defer func() { a.compactNavB.platformDesktopOverride = nil }()
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobile
+	defer func() { a.wsCtrl().NavB.PlatformDesktopOverride = nil }()
 	a.server.Connected = false
 	a.prefs.Interface.Language = "en"
 	ttMobile := ui.NewTester(func(c *ui.Context) {
@@ -452,8 +452,8 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 520)
 	tt.Frame()
-	if a.compactNavB.serverScroll.MaxY <= 120 {
-		t.Fatalf("expected compact window to make Devices & Network scrollable, got MaxY=%v", a.compactNavB.serverScroll.MaxY)
+	if a.auxScrolls.serverScroll.MaxY <= 120 {
+		t.Fatalf("expected compact window to make Devices & Network scrollable, got MaxY=%v", a.auxScrolls.serverScroll.MaxY)
 	}
 	heading, ok := tt.Find("Kong Server")
 	if !ok {
@@ -465,7 +465,7 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	tt.Wheel(midX, 260, 0, 140)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	afterWheel := a.compactNavB.serverScroll.Y
+	afterWheel := a.auxScrolls.serverScroll.Y
 	if afterWheel <= 0 {
 		t.Fatalf("expected wheel scroll to advance Y > 0, got %v", afterWheel)
 	}
@@ -475,14 +475,14 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	tt.Frame()
 	tt.Scroll(midX, 260, 0, 14)
 	tt.Frame()
-	afterSwipe := a.compactNavB.serverScroll.Y
+	afterSwipe := a.auxScrolls.serverScroll.Y
 	if afterSwipe <= afterWheel {
 		t.Fatalf("expected small trackpad swipes to advance Y beyond %v, got %v", afterWheel, afterSwipe)
 	}
 
 	// 3. Scrollbar thumb drag + wheel back to top.
 	const viewH = float32(520)
-	maxY := a.compactNavB.serverScroll.MaxY
+	maxY := a.auxScrolls.serverScroll.MaxY
 	thumbLen := max(float32(28), viewH*viewH/(viewH+maxY))
 	thumbY := (afterSwipe/maxY)*(viewH-thumbLen) + thumbLen/2
 	dragToY := min(viewH-6, thumbY+70)
@@ -490,15 +490,15 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	tt.Move(888, dragToY)
 	tt.Release(888, dragToY)
 	tt.Frame()
-	if a.compactNavB.serverScroll.Y <= afterSwipe {
-		t.Fatalf("expected scrollbar drag to increase Y beyond %v (thumbY=%v maxY=%v), got %v", afterSwipe, thumbY, maxY, a.compactNavB.serverScroll.Y)
+	if a.auxScrolls.serverScroll.Y <= afterSwipe {
+		t.Fatalf("expected scrollbar drag to increase Y beyond %v (thumbY=%v maxY=%v), got %v", afterSwipe, thumbY, maxY, a.auxScrolls.serverScroll.Y)
 	}
 
 	tt.Wheel(midX, 260, 0, -(maxY + 400))
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if a.compactNavB.serverScroll.Y != 0 {
-		t.Fatalf("expected wheeling back to top to reach Y=0, got %v", a.compactNavB.serverScroll.Y)
+	if a.auxScrolls.serverScroll.Y != 0 {
+		t.Fatalf("expected wheeling back to top to reach Y=0, got %v", a.auxScrolls.serverScroll.Y)
 	}
 }
 
@@ -1424,8 +1424,8 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 
 	// Mobile narrow viewport (390pt) snapshot: expanded routes must stay inside 390pt without clipping.
 	mobile := false
-	a.compactNavB.platformDesktopOverride = &mobile
-	defer func() { a.compactNavB.platformDesktopOverride = nil }()
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobile
+	defer func() { a.wsCtrl().NavB.PlatformDesktopOverride = nil }()
 	a.prefs.Interface.Language = "zh-Hans"
 	ttMobile := ui.NewTester(renderMyDevices(false), 390, 1040)
 	for _, info := range ttMobile.AccessAll() {
@@ -1444,7 +1444,7 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 
 	a := newApp()
 	desktop := true
-	a.compactNavB.platformDesktopOverride = &desktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
@@ -1583,7 +1583,7 @@ func TestDevicesSettingsPairedClientsSharedICloudAndPeerFallback(t *testing.T) {
 	}
 
 	desktop := true
-	a.compactNavB.platformDesktopOverride = &desktop
+	a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
 	ttDesktop := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(true)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
@@ -1594,7 +1594,7 @@ func TestDevicesSettingsPairedClientsSharedICloudAndPeerFallback(t *testing.T) {
 	saveDevicesTestPNG(t, ttDesktop.Image(), "paired-devices-desktop.png")
 
 	mobile := false
-	a.compactNavB.platformDesktopOverride = &mobile
+	a.wsCtrl().NavB.PlatformDesktopOverride = &mobile
 	ttMobile := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(true)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {

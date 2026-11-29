@@ -69,8 +69,8 @@ func (h *creationHost) SwitchToWorkspaceSession(sessionID, draft string) {
 	h.a.section = sectionWorkspace
 	h.a.bindActivePaneToSession(sessionID)
 	if draft != "" {
-		if wl := h.a.ensureLayout(); wl != nil {
-			if win := wl.activeWindow(); win != nil && win.FocusedBlockID != "" {
+		if wl := h.a.wsCtrl().EnsureLayout(); wl != nil {
+			if win := wl.ActiveWindow(); win != nil && win.FocusedBlockID != "" {
 				pv := h.a.agent.ensurePaneView(win.FocusedBlockID)
 				pv.draft = draft
 			}
@@ -88,7 +88,7 @@ func (h *creationHost) FirstCreationSessionTitle() string {
 }
 
 func (h *creationHost) OpenMainWindow() {
-	h.a.openMainWindow()
+	h.a.wsCtrl().OpenMainWindow()
 }
 
 func (h *creationHost) OpenWorkshopSettings() {
@@ -114,8 +114,8 @@ func (h *creationHost) CloseSettingsSubpageAndWindow() {
 }
 
 func (h *creationHost) OpenCreationPopoverOnFocusedPane() {
-	wl := h.a.ensureLayout()
-	win := wl.activeWindow()
+	wl := h.a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if win == nil {
 		return
 	}
@@ -134,8 +134,8 @@ func (h *creationHost) OpenCreationPopoverOnFocusedPane() {
 }
 
 func (h *creationHost) CloseCreationPopoverOnFocusedPane() {
-	if wl := h.a.ensureLayout(); wl != nil {
-		if win := wl.activeWindow(); win != nil && win.FocusedBlockID != "" {
+	if wl := h.a.wsCtrl().EnsureLayout(); wl != nil {
+		if win := wl.ActiveWindow(); win != nil && win.FocusedBlockID != "" {
 			if pv := h.a.agent.panes[win.FocusedBlockID]; pv != nil {
 				pv.reqDeck.creationPopoverOpen = false
 			}
@@ -264,7 +264,7 @@ func (a *app) saveCreationUISnapshot(path string) error {
 		return nil
 	}
 	a.flushComposerDraftsNow()
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	drafts := make(map[string]uiContinuityPaneDraft)
 	for blockID, pv := range a.agent.panes {
 		if pv == nil {
@@ -355,16 +355,16 @@ func (a *app) restoreCreationUISnapshot(path string) {
 			Windows:        snap.Windows,
 			ActiveWindowID: snap.ActiveWindowID,
 			Blocks:         snap.Blocks,
-			nextID:         maxSuffix + 1,
-			onDeleteBlock: func(blockID string) {
+			NextID:         maxSuffix + 1,
+			OnDeleteBlock: func(blockID string) {
 				a.explorer().DestroyFilePreviewPane(blockID)
 				a.explorer().DestroyExplorerPane(blockID)
 				a.gitPanel().DestroyPane(blockID)
-				a.destroyRightPanelPane(blockID)
+				a.wsCtrl().DestroyRightPanelPane(blockID)
 				delete(a.agent.panes, blockID)
 			},
 		}
-		if a.layout.activeWindow() == nil && len(a.layout.Windows) > 0 {
+		if a.layout.ActiveWindow() == nil && len(a.layout.Windows) > 0 {
 			a.layout.ActiveWindowID = a.layout.Windows[0].ID
 		}
 	}
@@ -379,14 +379,14 @@ func (a *app) restoreCreationUISnapshot(path string) {
 		if d.SessionID == "" {
 			pv.composerSelProject = d.TargetProjectID
 			if pv.composerSelProject == "" {
-				if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+				if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 					if proj, ok := a.agentPaneProject(blk); ok {
 						pv.composerSelProject = proj.ID
 					}
 				}
 			}
 		}
-		if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+		if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 			a.restoreComposerDraftMissingFieldsForPane(blk, pv)
 		}
 	}
@@ -452,7 +452,7 @@ func (h *scheduledTasksHost) ServerIDs() []string {
 	hasLocal := h.a.gwMgr().HasControlBackendFor(localServerID)
 	h.a.gw.Mu.RLock()
 	hasHosts := len(h.a.gw.Hosts) > 0
-	if hasLocal || (h.a.isDesktopPlatform() && !hasHosts) {
+	if hasLocal || (h.a.wsCtrl().IsDesktopPlatform() && !hasHosts) {
 		ids = append(ids, localServerID)
 	}
 	for sid, conn := range h.a.gw.Nodes {
@@ -575,10 +575,10 @@ func (a *app) findCompanionBlockByKind(win *WorkspaceWindow, kind, sessionID str
 	if win == nil || sessionID == "" {
 		return nil
 	}
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	var ids []string
 	for _, layer := range win.Layers {
-		collectLeafBlockIDs(layer.Layout, &ids)
+		kit.CollectLeafBlockIDs(layer.Layout, &ids)
 	}
 	for _, id := range ids {
 		if blk := wl.Blocks[id]; blk != nil && blk.Kind == kind && (blk.OwnerSessionID == sessionID || blk.SessionID == sessionID) {
@@ -595,13 +595,13 @@ func (a *app) ensureCompanionSplitOpen(
 	if strings.TrimSpace(sessionID) == "" {
 		return ""
 	}
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
 	if chatBlockID != "" {
 		for _, w := range wl.Windows {
 			var wIDs []string
 			for _, l := range w.Layers {
-				collectLeafBlockIDs(l.Layout, &wIDs)
+				kit.CollectLeafBlockIDs(l.Layout, &wIDs)
 			}
 			for _, id := range wIDs {
 				if id == chatBlockID {
@@ -628,7 +628,7 @@ func (a *app) ensureCompanionSplitOpen(
 	if targetChatID == "" {
 		var ids []string
 		for _, layer := range win.Layers {
-			collectLeafBlockIDs(layer.Layout, &ids)
+			kit.CollectLeafBlockIDs(layer.Layout, &ids)
 		}
 		for _, id := range ids {
 			if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID == sessionID {
@@ -640,7 +640,7 @@ func (a *app) ensureCompanionSplitOpen(
 	if targetChatID == "" {
 		return ""
 	}
-	newID := wl.splitBlockSideWithPercent(targetChatID, "right", kind, splitPct)
+	newID := wl.SplitBlockSideWithPercent(targetChatID, "right", kind, splitPct)
 	if newID == "" {
 		return ""
 	}
@@ -700,14 +700,14 @@ func (a *app) maybeAutoOpenSwarmBoardSplit(sessionID, swarmID string) {
 }
 
 func (a *app) autoOpenCompanionSplit(sessionID, _ string, find func(*WorkspaceWindow, string) *UIBlock, open func(string, string) string) {
-	wl := a.ensureLayout()
+	wl := a.wsCtrl().EnsureLayout()
 	for _, win := range wl.Windows {
 		if find(win, sessionID) != nil {
 			return
 		}
 		var ids []string
 		for _, layer := range win.Layers {
-			collectLeafBlockIDs(layer.Layout, &ids)
+			kit.CollectLeafBlockIDs(layer.Layout, &ids)
 		}
 		for _, id := range ids {
 			if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindAgentChat && !blk.Companion && blk.SessionID == sessionID {
@@ -739,7 +739,7 @@ func toCompanionBlockRef(blk *UIBlock) companionui.BlockRef {
 		OwnerSessionID:  blk.OwnerSessionID,
 		KindIsAgentChat: blk.Kind == blockKindAgentChat,
 		Companion:       blk.Companion,
-		IsDraftSideChat: isDraftSideChatBlock(blk),
+		IsDraftSideChat: kit.IsDraftSideChatBlock(blk),
 		SideChatTabs:    blk.SideChatTabs,
 	}
 }
@@ -783,7 +783,7 @@ func (h *companionHost) PanePickerOverrides(blockID string) (model, effort, sand
 	return "", "", ""
 }
 func (h *companionHost) ResolvePaneTurnOptions(blockID string) (model, effort, sandbox, serviceTier string) {
-	blk := h.a.ensureLayout().Blocks[blockID]
+	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
 	pv := h.a.agent.ensurePaneView(blockID)
 	return h.a.agentResolvePaneTurnOptions(blk, pv)
 }
@@ -792,7 +792,7 @@ func (h *companionHost) PrepareComposerSideChatStart(parentBlockID, prompt strin
 	if !fromComposer {
 		return out, false
 	}
-	blk := h.a.ensureLayout().Blocks[parentBlockID]
+	blk := h.a.wsCtrl().EnsureLayout().Blocks[parentBlockID]
 	pv := h.a.agent.ensurePaneView(parentBlockID)
 	out.Attachments = agentchat.CloneStrings(pv.attachments)
 	out.Media = agentchat.CloneMedia(pv.media)
@@ -809,7 +809,7 @@ func (h *companionHost) PrepareComposerSideChatStart(parentBlockID, prompt strin
 	return out, true
 }
 func (h *companionHost) RestoreComposerSideChatDraft(parentBlockID, rawCommand string) {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	pv := h.a.agent.panes[parentBlockID]
 	blk := wl.Blocks[parentBlockID]
 	if blk == nil || pv == nil || strings.TrimSpace(rawCommand) == "" || pv.draft != "" {
@@ -821,7 +821,7 @@ func (h *companionHost) RestoreComposerSideChatDraft(parentBlockID, rawCommand s
 	h.a.flushComposerDraftsNow()
 }
 func (h *companionHost) ConsumeComposerSideChatDraft(parentBlockID, rawCommand string, sent companionui.ComposerSideChatPayload) {
-	wl := h.a.ensureLayout()
+	wl := h.a.wsCtrl().EnsureLayout()
 	pv := h.a.agent.panes[parentBlockID]
 	blk := wl.Blocks[parentBlockID]
 	if blk == nil || pv == nil || pv.draft != rawCommand {
@@ -897,7 +897,7 @@ func (h *companionHost) BindCreatedDraftSideChat(blockID, sessionID, sessionTitl
 	pv := h.a.agent.ensurePaneView(blockID)
 	pv.creating.creatingSession = false
 	pv.creating.creatingSessionView = nil
-	liveBlk := h.a.findBlockIncludingHidden(blockID)
+	liveBlk := h.a.wsCtrl().FindBlockIncludingHidden(blockID)
 	if liveBlk == nil {
 		return false
 	}
@@ -906,9 +906,9 @@ func (h *companionHost) BindCreatedDraftSideChat(blockID, sessionID, sessionTitl
 	sv.Hydration.NeedsHydrate = false
 	if liveBlk.SessionID == "" {
 		liveBlk.SessionID = sessionID
-		if rpID := h.a.rightPanelOwningSubBlock(blockID); rpID != "" {
-			if rp := h.a.paneMaps.rightPanels[rpID]; rp != nil {
-				for _, s := range rp.surfaces {
+		if rpID := h.a.wsCtrl().RightPanelOwningSubBlock(blockID); rpID != "" {
+			if rp := h.a.wsCtrl().RightPanels[rpID]; rp != nil {
+				for _, s := range rp.Surfaces {
 					if s.SubBlockID == blockID && sessionTitle != "" {
 						s.Title = sessionTitle
 						break
@@ -922,7 +922,7 @@ func (h *companionHost) BindCreatedDraftSideChat(blockID, sessionID, sessionTitl
 	return true
 }
 func (h *companionHost) UnbindDraftSideChatIfMatching(blockID, sessionID string) {
-	if curBlk := h.a.findBlockIncludingHidden(blockID); curBlk != nil && curBlk.SessionID == sessionID {
+	if curBlk := h.a.wsCtrl().FindBlockIncludingHidden(blockID); curBlk != nil && curBlk.SessionID == sessionID {
 		curBlk.SessionID = ""
 	}
 }
