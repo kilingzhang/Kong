@@ -82,10 +82,8 @@ type PreviewSnapshotRef struct {
 	TargetCol     int
 }
 
-// FeatureHost bridges chat to sibling L4 UI feature packages (threaddetails,
-// orchestrator, extensions, explorer, devices, shell, creation, remoteDesktop).
-type FeatureHost interface {
-	// ThreadDetails
+// ThreadDetailsPort bridges chat to the sibling internal/ui/threaddetails package.
+type ThreadDetailsPort interface {
 	SetTDChatPaneBounds(blockID string, r ui.Rect)
 	TDChatPaneWidth(blockID string) float32
 	TDBlockingOrMenuOpen(blockID string) bool
@@ -93,8 +91,10 @@ type FeatureHost interface {
 	ResetTDTransientState(blockID string)
 	ResolveTDChatLane(c *ui.Context, blk *kit.UIBlock, paneW, sidePad, colMaxW float32) kit.ChatCanvasLane
 	RenderTDResidentOverlay(c *ui.Context, opts TDResidentOverlayOpts)
+}
 
-	// Orchestrator & Swarm
+// OrchestratorPort bridges chat to the sibling internal/ui/orchestrator package (Orchestrator & Swarm).
+type OrchestratorPort interface {
 	RenderOrchestratorTopStrip(c *ui.Context, opts OrchestratorTopStripOpts)
 	ParseOrchestratorCommand(prompt string) (action, plannerSlot, executorSlot string, ok bool)
 	HandleOrchestratorCommand(blockID, sessionID, action, plannerSlot, executorSlot, orchID string)
@@ -107,8 +107,10 @@ type FeatureHost interface {
 	MaybeAutoOpenSwarmBoardSplit(sessionID, swarmID string)
 	FindSwarmBoardBlockInWindow(win *kit.WorkspaceWindow, sessionID string) *kit.UIBlock
 	SwarmBoardJumpToSeq(sessionID string, seq int64)
+}
 
-	// Extensions & Translation hooks
+// ExtensionsPort bridges chat to the sibling internal/ui/extensions and translation hooks.
+type ExtensionsPort interface {
 	HasPendingInlineArtideckReveal(blockID, sessionID string) bool
 	ReconcileInlineArtideckChoice(blockID string)
 	InlineArtideckBlockVisible(blockID string) bool
@@ -122,23 +124,29 @@ type FeatureHost interface {
 	RecordComposerTranslationSendFailure(blockID, prompt string, steerNow bool, errMsg string)
 	RecordFollowUpSendError(sv *SessionView, blockID, prompt string, steerNow bool, err error)
 	SelectionTranslationTargetNode(blk *kit.UIBlock, pv *PaneView, sessionID string) string
+}
 
-	// Explorer
+// ExplorerPort bridges chat to the sibling internal/ui/explorer file/diff preview panes.
+type ExplorerPort interface {
 	DestroyFilePreviewPane(blockID string)
 	OpenFilePreviewFromBlock(sourceBlockID, projectRoot string, target kit.FilePreviewTarget)
 	SyncTurnDiffPreviewPanes(sessionID, diff string)
 	SyncFilePreviewAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool)
 	RenderMermaidBlock(c *ui.Context, p kit.Palette, b *markdown.CodeBlockView)
 	PreviewSnapshot(blockID string) (PreviewSnapshotRef, bool)
+}
 
-	// Devices
+// DevicesPort bridges chat to the sibling internal/ui/devices remote host and picker flows.
+type DevicesPort interface {
 	RenderChatHostOfflineStrip(c *ui.Context, opts ChatHostOfflineStripOpts)
 	OpenRemoteFolderPicker(serverID string, onPick func(chosenSID, chosenPath string))
 	PairRemoteHostFromInput(raw string)
 	AddRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 	OpenRemoteProjectPicker(serverID, bindBlockID string)
+}
 
-	// Shell, Creation, RemoteDesktop
+// ShellAlertsPort bridges chat to root shell diagnostics, toasts, update triggers, and creation mode.
+type ShellAlertsPort interface {
 	DiagEnabled() bool
 	IsBlockingOverlayOpen() bool
 	IsRemoteDesktopCoveringMainWindow() bool

@@ -34,7 +34,15 @@ func TestIsForbiddenRepoPathAndServerDomain(t *testing.T) {
 		"internal/remotehost/remotehost.go",
 		"internal/remotehost/swift/Sources/Remotehost/Remotehost.swift",
 		"internal/remoteview/remoteview.go",
+		"internal/irohp2p/irohp2p.go",
+		"internal/irohp2p/rust/src/lib.rs",
+		"internal/speech/speech.go",
+		"internal/liveactivity/liveactivity.go",
+		"internal/mobilekeepalive/mobilekeepalive.go",
+		"internal/mobilevoice/mobilevoice.go",
 		"pkg/swift/Helper.swift",
+		"pkg/rust/src/lib.rs",
+		"pkg/zig/main.zig",
 		"custom_native.go",
 		"go.mod",
 		"go.sum",
@@ -63,7 +71,11 @@ func TestIsForbiddenRepoPathAndServerDomain(t *testing.T) {
 		}
 	}
 
-	if !MatchesServerDomain("internal/kongd/server.go") || !MatchesServerDomain("cmd/kong/main.go") || !MatchesServerDomain("internal/agentsvc/service.go") {
+	if !MatchesServerDomain("internal/kongd/server.go") ||
+		!MatchesServerDomain("cmd/kong/main.go") ||
+		!MatchesServerDomain("internal/agentsvc/service.go") ||
+		!MatchesServerDomain("internal/applecloud/swift/Sources/Applecloud/Applecloud.swift") ||
+		!MatchesServerDomain("internal/irohp2p/rust/src/lib.rs") {
 		t.Fatal("expected server domain match")
 	}
 	if MatchesServerDomain("agent_ui.go") || MatchesServerDomain("locales/zh-Hans.json") {

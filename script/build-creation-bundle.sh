@@ -222,9 +222,9 @@ SERVER_DOMAIN_SHA="$(
         find "$dir" -maxdepth 1 -type f \( -name '*.go' -o -name '*.c' -o -name '*.h' -o -name '*.m' -o -name '*.mm' -o -name '*.s' -o -name '*.swift' \) -print
       done
       printf '%s\n' "$REPO_ROOT/go.mod" "$REPO_ROOT/go.sum"
-      # Native remote-desktop host and Iroh P2P sources participate in the server binary:
+      # Native remote-desktop host, Apple CloudKit, and Iroh P2P sources participate in the server binary:
       # a change here must restart the server.
-      for pkg in internal/remotehost internal/remotehostsvc internal/irohp2p; do
+      for pkg in internal/remotehost internal/remotehostsvc internal/irohp2p internal/applecloud; do
         [ -d "$REPO_ROOT/$pkg" ] || continue
         find "$REPO_ROOT/$pkg" -type f \( -name '*.go' -o -name '*.swift' -o -name 'Package.swift' -o -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) \
           -not -path '*/.build/*' -not -path '*/target/*' -print

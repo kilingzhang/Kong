@@ -41,7 +41,17 @@ func IsForbiddenRepoPath(rel string) bool {
 		return true
 	case s == "internal/remoteview" || strings.HasPrefix(s, "internal/remoteview/"):
 		return true
-	case strings.Contains(s, "/swift/") || strings.HasSuffix(s, "_native.go"):
+	case s == "internal/irohp2p" || strings.HasPrefix(s, "internal/irohp2p/"):
+		return true
+	case s == "internal/speech" || strings.HasPrefix(s, "internal/speech/"):
+		return true
+	case s == "internal/liveactivity" || strings.HasPrefix(s, "internal/liveactivity/"):
+		return true
+	case s == "internal/mobilekeepalive" || strings.HasPrefix(s, "internal/mobilekeepalive/"):
+		return true
+	case s == "internal/mobilevoice" || strings.HasPrefix(s, "internal/mobilevoice/"):
+		return true
+	case strings.Contains(s, "/swift/") || strings.Contains(s, "/rust/") || strings.Contains(s, "/zig/") || strings.HasSuffix(s, "_native.go"):
 		return true
 	case s == "mygo.json" || s == "go.mod" || s == "go.sum" || s == "script/build-creation-bundle.sh":
 		return true

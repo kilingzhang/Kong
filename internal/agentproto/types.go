@@ -516,52 +516,72 @@ func (p Project) IsCreation() bool {
 	return p.Meta != nil && p.Meta[ProjectMetaSystemKey] == SessionRoleCreation
 }
 
+// SessionUnreadState tracks unread indicators and acknowledgement keys for a Session.
+type SessionUnreadState struct {
+	HasUnread      bool   `json:"has_unread,omitempty"`
+	LastUnreadKey  string `json:"last_unread_key,omitempty"`
+	AckedUnreadKey string `json:"acked_unread_key,omitempty"`
+}
+
+// SessionBackgroundState tracks finite background tasks, stall warnings, and pending wakeup handoffs.
+type SessionBackgroundState struct {
+	BackgroundTaskCount          int                `json:"background_task_count,omitempty"`
+	BackgroundTaskStalledSinceMs int64              `json:"background_task_stalled_since_ms,omitempty"`
+	TurnStall                    *SessionStallState `json:"turn_stall,omitempty"`
+	BackgroundWakeupPending      bool               `json:"background_wakeup_pending,omitempty"`
+}
+
+// SessionPinState stores sidebar pinning timestamp and sort key.
+type SessionPinState struct {
+	PinnedAt    *int64 `json:"pinned_at,omitempty"`
+	PinOrderKey string `json:"pin_order_key,omitempty"`
+}
+
+// SessionErrorState stores the last terminal error and optional action URL.
+type SessionErrorState struct {
+	LastError          string `json:"last_error,omitempty"`
+	LastErrorActionURL string `json:"last_error_action_url,omitempty"`
+}
+
 // Session represents a Schema v2 multi-engine conversational Agent session tied to a Project.
 type Session struct {
-	ID                           string                  `json:"id"`
-	ProjectID                    string                  `json:"project_id"`
-	Title                        string                  `json:"title,omitempty"`
-	TitleAuto                    bool                    `json:"title_auto,omitempty"`
-	Branch                       string                  `json:"branch,omitempty"`
-	TitlePending                 bool                    `json:"title_pending,omitempty"`
-	Lineage                      SessionLineage          `json:"lineage"`
-	SideChat                     *SideChatState          `json:"side_chat,omitempty"`
-	ProviderSubagent             *ProviderSubagentMeta   `json:"provider_subagent,omitempty"`
-	UserSelection                ExecutionProfile        `json:"user_selection"`
-	RuntimeMode                  string                  `json:"runtime_mode"` // NormalizeRuntimeMode("") == "full-access"; child sessions inherit it
-	WorktreeLeaseID              string                  `json:"worktree_lease_id,omitempty"`
-	WorktreePath                 string                  `json:"worktree_path,omitempty"`
-	TaskFolderRoot               string                  `json:"task_folder_root,omitempty"`
-	ScheduledTaskID              string                  `json:"scheduled_task_id,omitempty"`
-	ProviderThreads              []ProviderThreadBinding `json:"provider_threads"`
-	ActiveThreadRef              string                  `json:"active_thread_ref"`
-	PendingHandoff               *PendingHandoffState    `json:"pending_handoff,omitempty"`
-	OpeningThreadReadTool        *bool                   `json:"-"`
-	Schedulers                   SessionSchedulers       `json:"schedulers,omitempty"`
-	ResourceProtection           *ResourceProtection     `json:"resource_protection,omitempty"`
-	Status                       string                  `json:"status"` // "idle" | "running" | "error" | "interrupted" | "archived"
-	InterruptedByRestart         bool                    `json:"interrupted_by_restart,omitempty"`
-	AwaitingInput                bool                    `json:"awaiting_input,omitempty"`
-	HasUnread                    bool                    `json:"has_unread,omitempty"`
-	LastUnreadKey                string                  `json:"last_unread_key,omitempty"`
-	AckedUnreadKey               string                  `json:"acked_unread_key,omitempty"`
-	MessageCount                 int                     `json:"message_count,omitempty"`
-	PendingCount                 int                     `json:"pendingCount,omitempty"`
-	PendingApprovalCount         int                     `json:"pendingApprovalCount,omitempty"`
-	BackgroundTaskCount          int                     `json:"background_task_count,omitempty"`
-	BackgroundTaskStalledSinceMs int64                   `json:"background_task_stalled_since_ms,omitempty"`
-	TurnStall                    *SessionStallState      `json:"turn_stall,omitempty"`
-	BackgroundWakeupPending      bool                    `json:"background_wakeup_pending,omitempty"`
-	PinnedAt                     *int64                  `json:"pinned_at,omitempty"`
-	PinOrderKey                  string                  `json:"pin_order_key,omitempty"`
-	TurnStartedAt                *int64                  `json:"turn_started_at,omitempty"`
-	SettledAt                    *int64                  `json:"settled_at,omitempty"`
-	LastSettledAt                *int64                  `json:"last_settled_at,omitempty"`
-	CreatedAt                    int64                   `json:"created_at"`
-	UpdatedAt                    int64                   `json:"updated_at"`
-	ArchivedAt                   *int64                  `json:"archived_at,omitempty"`
-	LastError                    string                  `json:"last_error,omitempty"`
-	LastErrorActionURL           string                  `json:"last_error_action_url,omitempty"`
+	ID                    string                  `json:"id"`
+	ProjectID             string                  `json:"project_id"`
+	Title                 string                  `json:"title,omitempty"`
+	TitleAuto             bool                    `json:"title_auto,omitempty"`
+	Branch                string                  `json:"branch,omitempty"`
+	TitlePending          bool                    `json:"title_pending,omitempty"`
+	Lineage               SessionLineage          `json:"lineage"`
+	SideChat              *SideChatState          `json:"side_chat,omitempty"`
+	ProviderSubagent      *ProviderSubagentMeta   `json:"provider_subagent,omitempty"`
+	UserSelection         ExecutionProfile        `json:"user_selection"`
+	RuntimeMode           string                  `json:"runtime_mode"` // NormalizeRuntimeMode("") == "full-access"; child sessions inherit it
+	WorktreeLeaseID       string                  `json:"worktree_lease_id,omitempty"`
+	WorktreePath          string                  `json:"worktree_path,omitempty"`
+	TaskFolderRoot        string                  `json:"task_folder_root,omitempty"`
+	ScheduledTaskID       string                  `json:"scheduled_task_id,omitempty"`
+	ProviderThreads       []ProviderThreadBinding `json:"provider_threads"`
+	ActiveThreadRef       string                  `json:"active_thread_ref"`
+	PendingHandoff        *PendingHandoffState    `json:"pending_handoff,omitempty"`
+	OpeningThreadReadTool *bool                   `json:"-"`
+	Schedulers            SessionSchedulers       `json:"schedulers,omitempty"`
+	ResourceProtection    *ResourceProtection     `json:"resource_protection,omitempty"`
+	Status                string                  `json:"status"` // "idle" | "running" | "error" | "interrupted" | "archived"
+	InterruptedByRestart  bool                    `json:"interrupted_by_restart,omitempty"`
+	AwaitingInput         bool                    `json:"awaiting_input,omitempty"`
+	SessionUnreadState
+	MessageCount         int `json:"message_count,omitempty"`
+	PendingCount         int `json:"pendingCount,omitempty"`
+	PendingApprovalCount int `json:"pendingApprovalCount,omitempty"`
+	SessionBackgroundState
+	SessionPinState
+	TurnStartedAt *int64 `json:"turn_started_at,omitempty"`
+	SettledAt     *int64 `json:"settled_at,omitempty"`
+	LastSettledAt *int64 `json:"last_settled_at,omitempty"`
+	CreatedAt     int64  `json:"created_at"`
+	UpdatedAt     int64  `json:"updated_at"`
+	ArchivedAt    *int64 `json:"archived_at,omitempty"`
+	SessionErrorState
 }
 
 // HasActiveWork reports whether the session currently has an active turn,

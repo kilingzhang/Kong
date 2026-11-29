@@ -240,11 +240,11 @@ func (a *Controller) ApplyAgentIndex(snap agentproto.IndexSnapshot) {
 		}
 		if sess.Status != "" && sess.Status != "running" {
 			sv.Compacting = false
-			clearAgentSessionRetry(sv)
+			agentchat.ClearSessionRetry(sv.core())
 			// The backend no longer considers this session running, so any
 			// in-flight items belong to a turn that ended without a
 			// turn_completed event (for example a server restart mid-turn).
-			FinalizeAgentStaleTurnItemsForSession(sv, sess)
+			agentchat.FinalizeStaleTurnItemsForSession(sv.core(), sess)
 		}
 		if sess.LastError != "" {
 			sv.SetTurnError(sess.LastError, sv.TurnErrorResetAt, sess.LastErrorActionURL)

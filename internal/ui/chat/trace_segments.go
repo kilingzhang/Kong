@@ -154,7 +154,7 @@ func promoteTrailingCommentaryReplies(segs []AgentTurnSegment, activeTurnID stri
 		}
 		anyRunning := false
 		for _, it := range seg.TraceItems {
-			if it != nil && agentTurnItemRunning(it) && !AgentItemBackgroundRunning(it) {
+			if it != nil && agentTurnItemRunning(it) && !agentchat.ItemBackgroundRunning(it) {
 				anyRunning = true
 				break
 			}
@@ -626,7 +626,7 @@ func AgentTerminalAnswerKey(turn []AgentTurnSegment) string {
 			return ""
 		}
 		for _, it := range seg.TraceItems {
-			if it != nil && (!it.Completed || it.Status == "running") && !AgentItemBackgroundRunning(it) {
+			if it != nil && (!it.Completed || it.Status == "running") && !agentchat.ItemBackgroundRunning(it) {
 				return ""
 			}
 		}

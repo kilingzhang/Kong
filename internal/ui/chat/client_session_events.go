@@ -26,17 +26,17 @@ func (a *Controller) ApplyAgentSessionEvent(ev agentproto.SessionEvent) {
 	if (evStepKind == "" || evStepKind == "completed" || evStepKind == "running") && ev.Item != nil && ev.Item.Kind != "" {
 		evStepKind = ev.Item.Kind
 	}
-	if agentModelStepKind(evStepKind) && (ev.Type == "item_started" || ev.Type == "item_completed") {
+	if agentchat.IsModelStepKind(evStepKind) && (ev.Type == "item_started" || ev.Type == "item_completed") {
 		a.recordAgentRunningToolsDiag(sv, ev)
-		MarkAgentBackgroundRunningTools(sv, ev.TurnID)
+		agentchat.MarkBackgroundRunningTools(sv.core(), ev.TurnID)
 	} else if ev.Type == "turn_plan_updated" || ev.Type == "agent_delta" || ev.Type == "reasoning_text_delta" || ev.Type == "reasoning_summary_delta" {
-		MarkAgentBackgroundRunningTools(sv, ev.TurnID)
+		agentchat.MarkBackgroundRunningTools(sv.core(), ev.TurnID)
 	}
 	if a.applyAgentImmediateControlEvent(sv, ev) {
 		return
 	}
 	if ev.Type != "error" && ev.Type != "thread_name_updated" {
-		clearAgentSessionRetry(sv)
+		agentchat.ClearSessionRetry(sv.core())
 	}
 	itemKind := a.normalizeAgentEventUserItem(sv, &ev)
 
@@ -245,7 +245,7 @@ func (a *Controller) findOrCreateAgentRenderItem(sv *SessionView, itemID, turnID
 				existing.TurnID = turnID
 				sv.IndexRenderItem(existing)
 			}
-			applyPendingItemApproval(sv, existing)
+			agentchat.ApplyPendingItemApproval(sv.core(), existing)
 			return existing
 		}
 	}
@@ -278,7 +278,7 @@ func (a *Controller) findOrCreateAgentRenderItem(sv *SessionView, itemID, turnID
 		a.State.LocalOptimistic++
 		ri.ID = fmt.Sprintf("evt-item-%d", a.State.LocalOptimistic)
 	}
-	applyPendingItemApproval(sv, ri)
+	agentchat.ApplyPendingItemApproval(sv.core(), ri)
 	sv.Items = append(sv.Items, ri)
 	sv.IndexRenderItem(ri)
 	return ri
@@ -322,7 +322,7 @@ func (a *Controller) applyAgentTurnStartedEvent(sv *SessionView, ev agentproto.S
 		}
 		// A background command or active subagent outlives its origin turn;
 		// starting a wakeup continuation or follow-up turn must not mark it interrupted.
-		if AgentItemBackgroundRunning(it) {
+		if agentchat.ItemBackgroundRunning(it) {
 			continue
 		}
 		it.Completed = true
@@ -362,7 +362,7 @@ func (a *Controller) applyAgentItemStartedEvent(sv *SessionView, ev agentproto.S
 	if ev.Phase != "" {
 		ri.Phase = ev.Phase
 	}
-	if agentShouldPreferIncomingText(ri.Text, ev.Text) {
+	if agentchat.ShouldPreferIncomingText(ri.Text, ev.Text) {
 		ri.Text = ev.Text
 	}
 	copyTurnItemMeta(ri, ev.Item)
@@ -523,13 +523,13 @@ func (a *Controller) applyAgentItemCompletedEvent(sv *SessionView, ev agentproto
 	if ev.DurationMs > 0 {
 		ri.DurationMs = ev.DurationMs
 	}
-	if agentShouldPreferIncomingText(ri.ThoughtSummary, ev.ThoughtSummary) {
+	if agentchat.ShouldPreferIncomingText(ri.ThoughtSummary, ev.ThoughtSummary) {
 		ri.ThoughtSummary = ev.ThoughtSummary
 	}
-	if agentShouldPreferIncomingText(ri.ThoughtText, ev.ThoughtText) {
+	if agentchat.ShouldPreferIncomingText(ri.ThoughtText, ev.ThoughtText) {
 		ri.ThoughtText = ev.ThoughtText
 	}
-	if agentShouldPreferIncomingText(ri.Text, ev.Text) {
+	if agentchat.ShouldPreferIncomingText(ri.Text, ev.Text) {
 		ri.Text = ev.Text
 	}
 	if ev.Item != nil {
@@ -641,7 +641,7 @@ func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto
 			// A background command outlives a normally completed turn; keep
 			// it running until the engine reports the process exit. An
 			// interrupted or failed turn settles its leftovers instead.
-			if ev.Status == "completed" && AgentItemBackgroundRunning(it) {
+			if ev.Status == "completed" && agentchat.ItemBackgroundRunning(it) {
 				continue
 			}
 			if !it.Completed {
@@ -725,7 +725,7 @@ func (a *Controller) applyAgentErrorEvent(sv *SessionView, ev agentproto.Session
 				"detail":     ev.Error,
 			})
 		} else {
-			clearAgentSessionRetry(sv)
+			agentchat.ClearSessionRetry(sv.core())
 			if sv.ActiveTurnID == "" {
 				sv.Compacting = false
 			}

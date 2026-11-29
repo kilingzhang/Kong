@@ -712,15 +712,17 @@ func (d *Driver) ensureAntigravityOutOfTurnState(threadID string) *agyActiveTurn
 		projectRoot:       proj.RootPath,
 		startedAtMs:       nowMs,
 		preStepIdx:        preStepIdx,
-		lastUsageStepIdx:  preStepIdx,
+		agyTurnUsageState: agyTurnUsageState{lastUsageStepIdx: preStepIdx},
 		dbPath:            dbPath,
 		toolIdxByID:       make(map[string]int),
 		editPatchCache:    make(map[string]agyCachedEditDiff),
 		doneCh:            make(chan struct{}),
 		readyCh:           readyCh,
-		isOutOfTurn:       true,
-		outOfTurnSignalCh: make(chan struct{}, 1),
-		outOfTurnFinishCh: make(chan string, 1),
+		agyOutOfTurnState: agyOutOfTurnState{
+			isOutOfTurn:       true,
+			outOfTurnSignalCh: make(chan struct{}, 1),
+			outOfTurnFinishCh: make(chan string, 1),
+		},
 		cancelPrompt: func() {
 			_ = client.SessionCancel(tid)
 			outCancel()

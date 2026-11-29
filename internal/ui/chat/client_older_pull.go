@@ -112,7 +112,7 @@ func (a *Controller) ApplyAgentOlderTurns(sessionID string, res agentproto.Older
 				ri.UIKey = ri.ID
 			}
 			_ = agentchat.ItemKey(ri)
-			applyPendingItemApproval(sv, ri)
+			agentchat.ApplyPendingItemApproval(sv.core(), ri)
 			added = append(added, ri)
 			if it.ID != "" {
 				seen[it.ID] = true
@@ -299,7 +299,7 @@ func (a *Controller) applyAgentTurnItems(sessionID, turnID, requestedBeforeID st
 			ri.UIKey = ri.ID
 		}
 		_ = agentchat.ItemKey(ri)
-		applyPendingItemApproval(sv, ri)
+		agentchat.ApplyPendingItemApproval(sv.core(), ri)
 		added = append(added, ri)
 		if it.ID != "" {
 			seen[it.ID] = true
@@ -496,10 +496,10 @@ func applyPulledTurnItemDetail(dst *AgentRenderItem, full agentproto.TurnItem, s
 	if text != "" || full.Text == "" {
 		dst.Text = text
 	}
-	if full.ThoughtSummary != "" || dst.ThoughtSummary == "" || agentTextLooksTruncated(dst.ThoughtSummary) {
+	if full.ThoughtSummary != "" || dst.ThoughtSummary == "" || agentchat.TextLooksTruncated(dst.ThoughtSummary) {
 		dst.ThoughtSummary = full.ThoughtSummary
 	}
-	if full.ThoughtText != "" || dst.ThoughtText == "" || agentTextLooksTruncated(dst.ThoughtText) {
+	if full.ThoughtText != "" || dst.ThoughtText == "" || agentchat.TextLooksTruncated(dst.ThoughtText) {
 		dst.ThoughtText = full.ThoughtText
 	}
 	if full.Command != "" {
@@ -508,7 +508,7 @@ func applyPulledTurnItemDetail(dst *AgentRenderItem, full agentproto.TurnItem, s
 	if full.Cwd != "" {
 		dst.Cwd = full.Cwd
 	}
-	if full.Output != "" || agentTextLooksTruncated(dst.Output) {
+	if full.Output != "" || agentchat.TextLooksTruncated(dst.Output) {
 		dst.Output = full.Output
 	}
 	if full.Query != "" {
@@ -608,23 +608,6 @@ func agentResolveEventItemKind(sv *SessionView, ev agentproto.SessionEvent) stri
 	}
 }
 
-func agentTextLooksTruncated(s string) bool {
-	return strings.HasSuffix(s, "\n…") || strings.Contains(s, "\n…\n") || strings.Contains(s, "… [truncated]")
-}
-
-func agentShouldPreferIncomingText(cur, incoming string) bool {
-	if strings.TrimSpace(incoming) == "" {
-		return false
-	}
-	if strings.TrimSpace(cur) == "" {
-		return true
-	}
-	if agentTextLooksTruncated(incoming) && len(cur) > len(incoming) {
-		return false
-	}
-	return len(incoming) >= len(cur)
-}
-
 func copyTurnItemMeta(dst *AgentRenderItem, src *agentproto.TurnItem) {
 	if dst == nil || src == nil {
 		return
@@ -645,7 +628,7 @@ func copyTurnItemMeta(dst *AgentRenderItem, src *agentproto.TurnItem) {
 		dst.Cwd = src.Cwd
 	}
 	if src.Output != "" {
-		if dst.Output == "" || !agentTextLooksTruncated(src.Output) || len(src.Output) >= len(dst.Output) {
+		if dst.Output == "" || !agentchat.TextLooksTruncated(src.Output) || len(src.Output) >= len(dst.Output) {
 			dst.Output = src.Output
 		}
 	}
@@ -674,25 +657,25 @@ func copyTurnItemMeta(dst *AgentRenderItem, src *agentproto.TurnItem) {
 	if src.Query != "" {
 		dst.Query = src.Query
 	}
-	preferText := agentShouldPreferIncomingText(dst.Text, src.Text)
+	preferText := agentchat.ShouldPreferIncomingText(dst.Text, src.Text)
 	if dst.Kind == "user" {
 		if strings.TrimSpace(src.Text) != "" && src.ExtensionOverlays != nil {
 			if ov := src.ExtensionOverlays[translationui.PluginID]; ov != nil && ov.Kind == "user_translation" {
-				preferText = !assistantCitationProviderForm(src.Text) || assistantCitationProviderForm(dst.Text)
+				preferText = !agentchat.HasProviderCitationTag(src.Text) || agentchat.HasProviderCitationTag(dst.Text)
 			} else {
-				preferText = agentPreferIncomingUserText(dst.Text, src.Text)
+				preferText = agentchat.PreferIncomingUserText(dst.Text, src.Text)
 			}
 		} else {
-			preferText = agentPreferIncomingUserText(dst.Text, src.Text)
+			preferText = agentchat.PreferIncomingUserText(dst.Text, src.Text)
 		}
 	}
 	if preferText {
 		dst.Text = src.Text
 	}
-	if agentShouldPreferIncomingText(dst.ThoughtSummary, src.ThoughtSummary) {
+	if agentchat.ShouldPreferIncomingText(dst.ThoughtSummary, src.ThoughtSummary) {
 		dst.ThoughtSummary = src.ThoughtSummary
 	}
-	if agentShouldPreferIncomingText(dst.ThoughtText, src.ThoughtText) {
+	if agentchat.ShouldPreferIncomingText(dst.ThoughtText, src.ThoughtText) {
 		dst.ThoughtText = src.ThoughtText
 	}
 	if src.DurationMs > 0 {

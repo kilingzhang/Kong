@@ -85,7 +85,7 @@ func (a *Controller) applyAgentAttachResultWithOptions(sessionID string, res age
 			sv.Status = res.Session.Status
 			if res.Session.Status != "running" {
 				sv.Compacting = false
-				if FinalizeAgentStaleTurnItemsForSession(sv, res.Session) {
+				if agentchat.FinalizeStaleTurnItemsForSession(sv.core(), res.Session) {
 					changed = true
 				}
 			}
@@ -469,22 +469,6 @@ func (a *Controller) applyAgentCompacted(sv *SessionView, ev agentproto.SessionE
 func AgentUserMessageText(text string, sess agentproto.Session) string {
 	restored := citation.RestoreInPrompt(agentproto.StripConversationContext(text, sess))
 	return agentchat.NormalizeGoalUserPromptDisplay(restored)
-}
-
-func assistantCitationProviderForm(text string) bool {
-	return strings.Contains(text, "<"+citation.ProviderTag+">")
-}
-
-// codexPreferIncomingUserText keeps the restored composer form over the
-// provider's longer wire form. Length alone would otherwise preserve the
-// expanded <assistant_citations> payload through hydrate and reconciliation.
-func agentPreferIncomingUserText(cur, incoming string) bool {
-	curProvider := assistantCitationProviderForm(cur)
-	incomingProvider := assistantCitationProviderForm(incoming)
-	if curProvider != incomingProvider {
-		return !incomingProvider
-	}
-	return agentShouldPreferIncomingText(cur, incoming)
 }
 
 func agentUserItemMatchesOptimisticText(optText, serverText string, overlays map[string]*agentproto.TurnItemOverlay, sess agentproto.Session) bool {

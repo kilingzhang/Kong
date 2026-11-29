@@ -285,7 +285,7 @@ func AnalyzeAgentTurnTrace(sv *SessionView, seg AgentTurnSegment) AgentTurnTrace
 		itemRunning := (!it.Completed || it.Status == "running") &&
 			!(it.Kind == "plan" && it.Source != "proposed") &&
 			!(answerReady && it.Kind == "thought") &&
-			!AgentItemBackgroundRunning(it)
+			!agentchat.ItemBackgroundRunning(it)
 		if itemRunning {
 			sum.AnyTraceRunning = true
 		}
@@ -324,7 +324,7 @@ func AnalyzeAgentTurnTrace(sv *SessionView, seg AgentTurnSegment) AgentTurnTrace
 func agentBackgroundRunningItems(items []*AgentRenderItem) []*AgentRenderItem {
 	var out []*AgentRenderItem
 	for _, it := range items {
-		if it != nil && it.Kind != "subagent" && AgentItemBackgroundRunning(it) {
+		if it != nil && it.Kind != "subagent" && agentchat.ItemBackgroundRunning(it) {
 			out = append(out, it)
 		}
 	}
@@ -382,7 +382,7 @@ func agentSubTurnHasFinalAnswer(sv *SessionView, turnID string, planItem *AgentR
 func agentGroupCollapsedDeliverableItems(items []*AgentRenderItem) []*AgentRenderItem {
 	var out []*AgentRenderItem
 	for _, it := range items {
-		if it == nil || AgentItemBackgroundRunning(it) {
+		if it == nil || agentchat.ItemBackgroundRunning(it) {
 			continue
 		}
 		if !it.Completed || it.Status == "running" {
@@ -412,7 +412,7 @@ func agentGroupCollapsedDeliverableItems(items []*AgentRenderItem) []*AgentRende
 func agentCollapsedDeliverableItems(sv *SessionView, seg AgentTurnSegment) []*AgentRenderItem {
 	var out []*AgentRenderItem
 	for _, it := range seg.TraceItems {
-		if it == nil || AgentItemBackgroundRunning(it) {
+		if it == nil || agentchat.ItemBackgroundRunning(it) {
 			continue
 		}
 		running := !it.Completed || it.Status == "running"

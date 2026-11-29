@@ -132,6 +132,26 @@ type agyTurnControlState struct {
 	doneOnce            sync.Once
 }
 
+type agyOutOfTurnState struct {
+	isOutOfTurn        bool
+	outOfTurnSlotEpoch uint64
+	outOfTurnSignalCh  chan struct{}
+	outOfTurnFinishCh  chan string
+}
+
+type agyTurnUsageState struct {
+	sawAssistantAfterTool  bool
+	sawUsageAfterAssistant bool
+	lastUsageDBSteps       int
+	lastUsageStepIdx       int64
+}
+
+type agyTurnRecoveryState struct {
+	autoResumed         bool
+	preInspectedChecked bool
+	preInspectedOutcome *AntigravityTurnErrorOutcome
+}
+
 type agyActiveTurnState struct {
 	mu                     sync.Mutex
 	client                 *agyACPClient
@@ -165,19 +185,11 @@ type agyActiveTurnState struct {
 	doneCh                 chan struct{}
 	readyCh                chan struct{}
 	silentCollector        func(string)
-	isOutOfTurn            bool
-	outOfTurnSlotEpoch     uint64
 	resourceDiagnosticID   string
 	resourceCancelForced   atomic.Bool
-	outOfTurnSignalCh      chan struct{}
-	outOfTurnFinishCh      chan string
-	sawAssistantAfterTool  bool
-	sawUsageAfterAssistant bool
-	lastUsageDBSteps       int
-	lastUsageStepIdx       int64
-	autoResumed            bool
-	preInspectedChecked    bool
-	preInspectedOutcome    *AntigravityTurnErrorOutcome
+	agyOutOfTurnState
+	agyTurnUsageState
+	agyTurnRecoveryState
 }
 
 func (ts *agyActiveTurnState) closeDone() {

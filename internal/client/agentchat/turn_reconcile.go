@@ -1,0 +1,663 @@
+package agentchat
+
+import (
+	"slices"
+	"strings"
+	"time"
+
+	"kong/internal/agentproto"
+	"kong/internal/citation"
+)
+
+// StaleThought describes a thought item that a later completed item overtook
+// while the view still reported the thought as running.
+type StaleThought struct {
+	ItemID     string
+	TurnID     string
+	NextKind   string
+	DurationMs int64
+}
+
+// ReconcileTurnOpts supplies optional hooks when reconciling a completed turn's items.
+type ReconcileTurnOpts struct {
+	NormalizeUserText     func(string) string
+	NextOptimisticID      func() string
+	OnCompactionCompleted func(*SessionCore, *RenderItem)
+}
+
+// IsModelStepKind reports item kinds that begin a new model step. At that point
+// every tool call of the previous step has returned, so a still-running command
+// from that step is a background PTY session yielded to the model.
+func IsModelStepKind(kind string) bool {
+	switch kind {
+	case "thought", "assistant", "commentary", "plan":
+		return true
+	}
+	return false
+}
+
+// TextLooksTruncated reports whether s carries a server/preview truncation marker.
+func TextLooksTruncated(s string) bool {
+	return strings.HasSuffix(s, "\n…") || strings.Contains(s, "\n…\n") || strings.Contains(s, "… [truncated]")
+}
+
+// ShouldPreferIncomingText decides whether incoming text should replace cur
+// during hydrate or turn reconciliation without clobbering full text with truncated previews.
+func ShouldPreferIncomingText(cur, incoming string) bool {
+	if strings.TrimSpace(incoming) == "" {
+		return false
+	}
+	if strings.TrimSpace(cur) == "" {
+		return true
+	}
+	if TextLooksTruncated(incoming) && len(cur) > len(incoming) {
+		return false
+	}
+	return len(incoming) >= len(cur)
+}
+
+// HasProviderCitationTag reports whether text carries the provider wire citation block.
+func HasProviderCitationTag(text string) bool {
+	return strings.Contains(text, "<"+citation.ProviderTag+">")
+}
+
+// PreferIncomingUserText keeps the restored composer form over the provider's
+// expanded <assistant_citations> wire form during hydrate and reconciliation.
+func PreferIncomingUserText(cur, incoming string) bool {
+	curProvider := HasProviderCitationTag(cur)
+	incomingProvider := HasProviderCitationTag(incoming)
+	if curProvider != incomingProvider {
+		return !incomingProvider
+	}
+	return ShouldPreferIncomingText(cur, incoming)
+}
+
+// ApplyPendingItemApproval attaches a locally resolved approval decision waiting
+// for item reconciliation and consumes the pending entry.
+func ApplyPendingItemApproval(sv *SessionCore, ri *RenderItem) {
+	if sv == nil || ri == nil || ri.ID == "" || len(sv.PendingItemApprovals) == 0 {
+		return
+	}
+	pend, ok := sv.PendingItemApprovals[ri.ID]
+	if !ok {
+		return
+	}
+	if ri.ApprovalOutcome == "" && pend.Outcome != "" {
+		ri.ApprovalOutcome = pend.Outcome
+	}
+	if ri.HandlerAttribution == "" && pend.Attribution != "" {
+		ri.HandlerAttribution = pend.Attribution
+	}
+	delete(sv.PendingItemApprovals, ri.ID)
+}
+
+// ItemBackgroundRunning reports an active subagent or background PTY command
+// that outlived its tool step.
+func ItemBackgroundRunning(it *RenderItem) bool {
+	if it == nil {
+		return false
+	}
+	if it.Kind == "subagent" {
+		return agentproto.IsSubagentActiveStatus(it.Status)
+	}
+	if it.Kind != "command" || !it.Background {
+		return false
+	}
+	if it.Completed {
+		return false
+	}
+	return it.Status == "" || it.Status == "running"
+}
+
+// MarkBackgroundRunningTools flags still-running commands of turnID as background
+// once the model has moved on to a later step.
+func MarkBackgroundRunningTools(sv *SessionCore, turnID string) bool {
+	if sv == nil {
+		return false
+	}
+	changed := false
+	for _, it := range sv.Items {
+		if it == nil || it.Background || it.Kind != "command" || it.Completed {
+			continue
+		}
+		if it.Status != "" && it.Status != "running" {
+			continue
+		}
+		if turnID != "" && it.TurnID != "" && it.TurnID != turnID {
+			continue
+		}
+		it.Background = true
+		changed = true
+	}
+	return changed
+}
+
+// RecomputeBackgroundRunningTools rebuilds the Background flag from chronological
+// item order after hydration.
+func RecomputeBackgroundRunningTools(sv *SessionCore) {
+	if sv == nil {
+		return
+	}
+	seenModel := make(map[string]bool)
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
+		if it == nil {
+			continue
+		}
+		if IsModelStepKind(it.Kind) {
+			seenModel[it.TurnID] = true
+			continue
+		}
+		if it.Kind == "command" && !it.Completed && (it.Status == "" || it.Status == "running") && seenModel[it.TurnID] {
+			it.Background = true
+		}
+	}
+}
+
+// SettleOvertakenThoughts completes thought items overtaken by a later completed
+// step, repairing lost item_completed notifications without prematurely closing live thoughts.
+func SettleOvertakenThoughts(sv *SessionCore, now time.Time) []StaleThought {
+	if sv == nil || len(sv.Items) < 2 {
+		return nil
+	}
+	var settled []StaleThought
+	completedLater := false
+	nextKind := ""
+	var nextAt int64
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
+		if it == nil || it.Kind == "user" {
+			// A mid-turn steer may land while the model is still thinking.
+			continue
+		}
+		stepAt := it.StartedAtMs
+		if stepAt <= 0 {
+			stepAt = it.SentAtMs
+		}
+		if it.Kind == "thought" && !it.Completed && completedLater {
+			it.Completed = true
+			if it.Status == "" || it.Status == "running" {
+				it.Status = "completed"
+			}
+			if it.DurationMs <= 0 && stepAt > 0 && nextAt > stepAt && nextAt <= now.UnixMilli() {
+				it.DurationMs = nextAt - stepAt
+			}
+			settled = append(settled, StaleThought{
+				ItemID:     it.ID,
+				TurnID:     it.TurnID,
+				NextKind:   nextKind,
+				DurationMs: it.DurationMs,
+			})
+		} else if it.Completed && it.Status != "running" {
+			completedLater = true
+		}
+		nextKind = it.Kind
+		nextAt = stepAt
+	}
+	return settled
+}
+
+// FinalizeStaleTurnItemsForSession settles unfinished items when sess is no longer
+// running, preserving background commands only when the engine and session state warrant it.
+func FinalizeStaleTurnItemsForSession(sv *SessionCore, sess agentproto.Session) bool {
+	preserveBg := true
+	engine := agentproto.EngineForProfile(sess.UserSelection)
+	if th, ok := sess.ActiveThread(); ok {
+		if strings.TrimSpace(th.ProviderInstanceID) != "" {
+			engine = agentproto.NormalizeEngine(th.ProviderInstanceID)
+		} else if strings.TrimSpace(th.Driver) != "" {
+			engine = agentproto.NormalizeEngine(th.Driver)
+		}
+	}
+	if sess.Status == "idle" &&
+		!agentproto.DefaultCapabilitiesForEngine(engine).PreserveBackgroundOnIdle &&
+		sess.BackgroundTaskCount == 0 && !sess.BackgroundWakeupPending {
+		preserveBg = false
+	}
+	return FinalizeStaleTurnItemsWithBg(sv, sess.Status, preserveBg)
+}
+
+// FinalizeStaleTurnItemsWithBg settles unfinished turn items for a non-running session status.
+func FinalizeStaleTurnItemsWithBg(sv *SessionCore, sessionStatus string, preserveBackgroundOnIdle bool) bool {
+	if sv == nil || sessionStatus == "" || sessionStatus == "running" {
+		return false
+	}
+	changed := false
+	if sv.ActiveTurnID != "" {
+		sv.ActiveTurnID = ""
+		changed = true
+	}
+	itemStatus := "completed"
+	if sessionStatus == "interrupted" {
+		if !sv.Interrupted {
+			sv.Interrupted = true
+			changed = true
+		}
+		itemStatus = "interrupted"
+	}
+	for _, it := range sv.Items {
+		if it == nil || it.Completed {
+			continue
+		}
+		if sessionStatus == "idle" && preserveBackgroundOnIdle && ItemBackgroundRunning(it) {
+			continue
+		}
+		it.Completed = true
+		it.Background = false
+		if it.Status == "" || it.Status == "running" {
+			it.Status = itemStatus
+		}
+		if len(sv.DiagStaleTools) > 0 {
+			delete(sv.DiagStaleTools, it.ID)
+		}
+		changed = true
+	}
+	return changed
+}
+
+// ClearSessionRetry clears any transient reconnect/retry banner state on sv.
+func ClearSessionRetry(sv *SessionCore) {
+	if sv == nil {
+		return
+	}
+	sv.Hydration.RetryNotice = ""
+	sv.Hydration.RetryAttempt = 0
+	sv.Hydration.RetryMax = 0
+}
+
+// FindExistingReconcileTurnItem locates a matching render item (by ID or optimistic
+// user match) when reconciling completed turn items into sv.
+func FindExistingReconcileTurnItem(sv *SessionCore, turnID string, ti agentproto.TurnItem) (int, *RenderItem) {
+	if ti.ID != "" {
+		if existing := sv.LookupRenderItem(turnID, ti.ID); existing != nil {
+			for idx, it := range sv.Items {
+				if it == existing {
+					return idx, existing
+				}
+			}
+		}
+	}
+	if ti.Kind != "user" {
+		return -1, nil
+	}
+	tiTrim := strings.TrimSpace(ti.Text)
+	for idx, it := range sv.Items {
+		if it == nil || it.Kind != "user" {
+			continue
+		}
+		if it.TurnID != turnID && !(it.Optimistic && it.TurnID == "") {
+			continue
+		}
+		if (it.Phase == "steer") != (ti.Phase == "steer") && !(it.Optimistic && ti.Phase == "") {
+			continue
+		}
+		if it.Optimistic || (tiTrim != "" && strings.TrimSpace(it.Text) == tiTrim) {
+			if it.Optimistic && ti.ID != "" && sv.LookupRenderItem(turnID, ti.ID) == nil {
+				_ = ItemKey(it)
+				sv.UnindexRenderItemID(it.TurnID, it.ID)
+				it.ID = ti.ID
+				it.TurnID = turnID
+				it.Optimistic = false
+				sv.IndexRenderItem(it)
+			}
+			return idx, it
+		}
+	}
+	return -1, nil
+}
+
+// MergeCompletedTurnItem merges authoritative fields from ti into existing in place.
+func MergeCompletedTurnItem(sv *SessionCore, ev agentproto.SessionEvent, ti agentproto.TurnItem, existing *RenderItem) {
+	if existing.TurnID == "" {
+		existing.TurnID = ev.TurnID
+		sv.IndexRenderItem(existing)
+	}
+	if existing.Phase == "" && ti.Phase != "" {
+		existing.Phase = ti.Phase
+	}
+	if existing.Source == "" && ti.Source != "" {
+		existing.Source = ti.Source
+	}
+	if existing.ProcessID == "" && ti.ProcessID != "" {
+		existing.ProcessID = ti.ProcessID
+	}
+	if ti.Kind == "commentary" && existing.Kind == "assistant" {
+		existing.Kind = "commentary"
+	}
+	preferIncoming := ShouldPreferIncomingText(existing.Text, ti.Text)
+	if ti.Kind == "user" {
+		preferIncoming = PreferIncomingUserText(existing.Text, ti.Text)
+	}
+	if preferIncoming {
+		existing.Text = ti.Text
+	}
+	if ShouldPreferIncomingText(existing.ThoughtSummary, ti.ThoughtSummary) {
+		existing.ThoughtSummary = ti.ThoughtSummary
+	}
+	if ShouldPreferIncomingText(existing.ThoughtText, ti.ThoughtText) {
+		existing.ThoughtText = ti.ThoughtText
+	}
+	mergeCompletedTurnToolMeta(existing, ti)
+	if ti.Status == "failed" || ti.Status == "interrupted" || ti.Status == "completed" {
+		if ti.Status == "failed" || ti.Status == "interrupted" {
+			if existing.Status == "" || existing.Status == "running" || existing.Status == "completed" {
+				existing.Status = ti.Status
+			}
+		} else if existing.Status == "" || existing.Status == "running" {
+			existing.Status = "completed"
+		}
+		existing.Completed = true
+		existing.Background = false
+		if len(sv.DiagStaleTools) > 0 {
+			delete(sv.DiagStaleTools, existing.ID)
+		}
+	}
+	if ti.Kind == "subagent" {
+		if ti.Text != "" {
+			existing.Text = ti.Text
+		}
+		if ti.StartedAtMs > 0 {
+			existing.StartedAtMs = ti.StartedAtMs
+		}
+		if ti.CompletedAtMs > 0 {
+			existing.CompletedAtMs = ti.CompletedAtMs
+		}
+		if ti.DurationMs > 0 {
+			existing.DurationMs = ti.DurationMs
+		}
+		if ti.Status != "" {
+			existing.Status = ti.Status
+			existing.Completed = agentproto.IsSubagentSettledStatus(ti.Status)
+		}
+	}
+	mergeCompletedTurnAttachments(existing, ti)
+	ApplyPendingItemApproval(sv, existing)
+}
+
+func mergeCompletedTurnToolMeta(existing *RenderItem, ti agentproto.TurnItem) {
+	if existing.Command == "" && ti.Command != "" {
+		existing.Command = agentproto.UnwrapShellCommand(ti.Command)
+	}
+	if existing.Cwd == "" && ti.Cwd != "" {
+		existing.Cwd = ti.Cwd
+	}
+	if existing.Output == "" && ti.Output != "" {
+		existing.Output = ti.Output
+	}
+	if existing.ExitCode == nil && ti.ExitCode != nil {
+		v := *ti.ExitCode
+		existing.ExitCode = &v
+	}
+	if len(existing.Actions) == 0 && len(ti.Actions) > 0 {
+		acts := append([]agentproto.CommandActionMeta(nil), ti.Actions...)
+		for k := range acts {
+			if acts[k].Command != "" {
+				acts[k].Command = agentproto.UnwrapShellCommand(acts[k].Command)
+			}
+		}
+		existing.Actions = acts
+	}
+	if len(existing.Changes) == 0 && len(ti.Changes) > 0 {
+		existing.Changes = append([]agentproto.FileChangeMeta(nil), ti.Changes...)
+	}
+	if existing.ToolServer == "" && ti.ToolServer != "" {
+		existing.ToolServer = ti.ToolServer
+	}
+	if existing.ToolName == "" && ti.ToolName != "" {
+		existing.ToolName = ti.ToolName
+	}
+	if existing.Query == "" && ti.Query != "" {
+		existing.Query = ti.Query
+	}
+	if existing.StartedAtMs <= 0 && ti.StartedAtMs > 0 {
+		existing.StartedAtMs = ti.StartedAtMs
+	}
+	if existing.CompletedAtMs <= 0 && ti.CompletedAtMs > 0 {
+		existing.CompletedAtMs = ti.CompletedAtMs
+	}
+	if existing.DurationMs <= 0 && ti.DurationMs > 0 {
+		existing.DurationMs = ti.DurationMs
+	}
+	if existing.DetailMeta.CompactedFromTokens <= 0 && ti.CompactedFromTokens > 0 {
+		existing.DetailMeta.CompactedFromTokens = ti.CompactedFromTokens
+	}
+	if existing.Status != "failed" && existing.Status != "interrupted" &&
+		existing.DetailMeta.CompactedToTokens <= 0 && ti.CompactedToTokens > 0 {
+		existing.DetailMeta.CompactedToTokens = ti.CompactedToTokens
+	}
+}
+
+func mergeCompletedTurnAttachments(existing *RenderItem, ti agentproto.TurnItem) {
+	if len(existing.Attachments) == 0 && len(ti.Attachments) > 0 {
+		existing.Attachments = CloneStrings(ti.Attachments)
+	}
+	if len(existing.Media) == 0 && len(ti.Media) > 0 {
+		existing.Media = CloneMedia(ti.Media)
+	}
+	if len(existing.Skills) == 0 && len(ti.Skills) > 0 {
+		existing.Skills = CloneSkills(ti.Skills)
+	}
+	if len(existing.Mentions) == 0 && len(ti.Mentions) > 0 {
+		existing.Mentions = CloneMentions(ti.Mentions)
+	}
+	if existing.Citations == nil && ti.Citations != nil {
+		existing.Citations = CloneCitations(ti.Citations)
+	}
+	if len(ti.Subagents) > 0 {
+		existing.Subagents = CloneSubagents(ti.Subagents)
+	}
+	if len(ti.ExtensionOverlays) > 0 {
+		if existing.ExtensionOverlays == nil {
+			existing.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, len(ti.ExtensionOverlays))
+		}
+		for k, ov := range ti.ExtensionOverlays {
+			if ov != nil {
+				existing.ExtensionOverlays[k] = ov.Clone()
+			}
+		}
+	}
+}
+
+type reconcileTurnCtx struct {
+	ev           agentproto.SessionEvent
+	items        []agentproto.TurnItem
+	minInsertIdx int
+	turnStartMs  int64
+	opts         ReconcileTurnOpts
+}
+
+func insertCompletedTurnItem(sv *SessionCore, rc *reconcileTurnCtx, i int) {
+	ti := rc.items[i]
+	insIdx := -1
+	for j := i + 1; j < len(rc.items); j++ {
+		if laterIdx, later := FindExistingReconcileTurnItem(sv, rc.ev.TurnID, rc.items[j]); later != nil && laterIdx >= rc.minInsertIdx {
+			insIdx = laterIdx
+			break
+		}
+	}
+	if insIdx < 0 {
+		afterTurnIdx := -1
+		for idx, it := range sv.Items {
+			if it != nil && it.TurnID == rc.ev.TurnID {
+				afterTurnIdx = idx + 1
+			}
+		}
+		if afterTurnIdx >= 0 {
+			insIdx = max(rc.minInsertIdx, afterTurnIdx)
+		} else {
+			insIdx = max(rc.minInsertIdx, len(sv.Items))
+		}
+	}
+	if insIdx > len(sv.Items) {
+		insIdx = len(sv.Items)
+	}
+
+	var exitCode *int32
+	if ti.ExitCode != nil {
+		v := *ti.ExitCode
+		exitCode = &v
+	}
+	status := ti.Status
+	isBackgroundCmd := false
+	if rc.ev.Status == "completed" && ti.Kind == "command" && status == "running" {
+		for j := i + 1; j < len(rc.items); j++ {
+			if IsModelStepKind(rc.items[j].Kind) {
+				isBackgroundCmd = true
+				break
+			}
+		}
+	}
+	if ti.Kind == agentproto.TurnItemKindNotification {
+		if status == "" || status == "running" {
+			status = agentproto.SubagentStatusCompleted
+		}
+	} else if ti.Kind != "subagent" && !isBackgroundCmd && (status == "" || status == "running") {
+		switch {
+		case rc.ev.Status == "interrupted":
+			status = "interrupted"
+		case rc.ev.Status == "failed" && ti.Kind == "compaction":
+			status = "failed"
+		default:
+			status = "completed"
+		}
+	} else if ti.Kind == "subagent" && status == "" {
+		status = "completed"
+	}
+	acts := append([]agentproto.CommandActionMeta(nil), ti.Actions...)
+	for k := range acts {
+		if acts[k].Command != "" {
+			acts[k].Command = agentproto.UnwrapShellCommand(acts[k].Command)
+		}
+	}
+	id := ti.ID
+	if id == "" && rc.opts.NextOptimisticID != nil {
+		id = rc.opts.NextOptimisticID()
+	}
+	var sentAtMs int64
+	if ti.Kind == "user" {
+		sentAtMs = ti.StartedAtMs
+		if sentAtMs <= 0 {
+			sentAtMs = rc.turnStartMs
+		}
+	}
+	ri := &RenderItem{
+		ID:                 id,
+		TurnID:             rc.ev.TurnID,
+		Kind:               ti.Kind,
+		Phase:              ti.Phase,
+		Source:             ti.Source,
+		ProcessID:          ti.ProcessID,
+		Text:               ti.Text,
+		ThoughtSummary:     ti.ThoughtSummary,
+		ThoughtText:        ti.ThoughtText,
+		Command:            agentproto.UnwrapShellCommand(ti.Command),
+		Cwd:                ti.Cwd,
+		Output:             ti.Output,
+		ExitCode:           exitCode,
+		Actions:            acts,
+		Changes:            append([]agentproto.FileChangeMeta(nil), ti.Changes...),
+		ToolServer:         ti.ToolServer,
+		ToolName:           ti.ToolName,
+		Query:              ti.Query,
+		Status:             status,
+		Background:         isBackgroundCmd,
+		StartedAtMs:        ti.StartedAtMs,
+		CompletedAtMs:      ti.CompletedAtMs,
+		DurationMs:         ti.DurationMs,
+		SentAtMs:           sentAtMs,
+		Completed:          status != "running" && !(ti.Kind == "subagent" && agentproto.IsSubagentActiveStatus(status)),
+		Attachments:        CloneStrings(ti.Attachments),
+		Media:              CloneMedia(ti.Media),
+		Skills:             CloneSkills(ti.Skills),
+		Mentions:           CloneMentions(ti.Mentions),
+		Citations:          CloneCitations(ti.Citations),
+		Subagents:          CloneSubagents(ti.Subagents),
+		ApprovalOutcome:    ti.ApprovalOutcome,
+		HandlerAttribution: ti.HandlerAttribution,
+		AnsweredInput:      CloneAnsweredInputRecord(ti.AnsweredInput),
+		ExtensionOverlays:  agentproto.CloneOverlayMap(ti.ExtensionOverlays),
+		DetailMeta: RenderDetailMeta{
+			CompactedFromTokens: ti.CompactedFromTokens,
+			CompactedToTokens:   ti.CompactedToTokens,
+			ScheduledTaskID:     ti.ScheduledTaskID,
+			ScheduledTaskTitle:  ti.ScheduledTaskTitle,
+			FreshContext:        ti.FreshContext,
+		},
+	}
+	if ri.Kind == "compaction" && ri.Completed && rc.opts.OnCompactionCompleted != nil {
+		rc.opts.OnCompactionCompleted(sv, ri)
+	}
+	ApplyPendingItemApproval(sv, ri)
+	sv.Items = slices.Insert(sv.Items, insIdx, ri)
+	sv.IndexRenderItem(ri)
+	rc.minInsertIdx = insIdx + 1
+}
+
+// ReconcileTurnCompletedItems merges and inserts authoritative turn_completed items
+// into sv in chronological order while preserving optimistic items and pending approvals.
+func ReconcileTurnCompletedItems(sv *SessionCore, ev agentproto.SessionEvent, opts ReconcileTurnOpts) {
+	if sv == nil || ev.TurnID == "" || len(ev.TurnItems) == 0 {
+		return
+	}
+	if sv.ItemByID == nil {
+		sv.ItemByID = make(map[string]*RenderItem, len(sv.Items)+len(ev.TurnItems))
+	}
+	if sv.ItemByTurnAndID == nil {
+		sv.ItemByTurnAndID = make(map[string]*RenderItem, len(sv.Items)*2+len(ev.TurnItems)*2)
+	}
+	for _, it := range sv.Items {
+		if it != nil {
+			sv.IndexRenderItem(it)
+		}
+	}
+	items := ev.TurnItems
+	if opts.NormalizeUserText != nil {
+		cloned := false
+		for i, item := range items {
+			if item.Kind != "user" {
+				continue
+			}
+			if text := opts.NormalizeUserText(item.Text); text != item.Text {
+				if !cloned {
+					items = slices.Clone(items)
+					cloned = true
+				}
+				items[i].Text = text
+			}
+		}
+	}
+
+	var turnStartMs int64
+	minInsertIdx := -1
+	for idx, it := range sv.Items {
+		if it != nil && it.TurnID == ev.TurnID {
+			if minInsertIdx < 0 {
+				minInsertIdx = idx
+			}
+			if it.Kind == "user" && it.SentAtMs > 0 && turnStartMs == 0 {
+				turnStartMs = it.SentAtMs
+			}
+		}
+	}
+	if minInsertIdx < 0 {
+		minInsertIdx = len(sv.Items)
+	}
+
+	rc := &reconcileTurnCtx{
+		ev:           ev,
+		items:        items,
+		minInsertIdx: minInsertIdx,
+		turnStartMs:  turnStartMs,
+		opts:         opts,
+	}
+	for i, ti := range items {
+		if idx, existing := FindExistingReconcileTurnItem(sv, ev.TurnID, ti); existing != nil {
+			MergeCompletedTurnItem(sv, ev, ti, existing)
+			if idx+1 > rc.minInsertIdx {
+				rc.minInsertIdx = idx + 1
+			}
+			continue
+		}
+		insertCompletedTurnItem(sv, rc, i)
+	}
+}

@@ -60,6 +60,13 @@ type SessionView struct {
 	SwarmBoard     *agentSwarmBoardView
 }
 
+func (sv *SessionView) core() *agentchat.SessionCore {
+	if sv == nil {
+		return nil
+	}
+	return &sv.SessionCore
+}
+
 type AgentMdOptsKey struct {
 	inited          bool
 	Dark            bool

@@ -725,7 +725,7 @@ func claudeSettledBgTaskStopIDs(sv *SessionView) []string {
 		if it == nil || it.Kind != "command" {
 			return false
 		}
-		if AgentItemBackgroundRunning(it) {
+		if agentchat.ItemBackgroundRunning(it) {
 			return true
 		}
 		if it.Completed || (it.Status != "" && it.Status != "running") {

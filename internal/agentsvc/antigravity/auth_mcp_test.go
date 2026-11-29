@@ -831,12 +831,12 @@ func TestAntigravityTokenUsageDBBreakdownSpeedAndSelfHeal(t *testing.T) {
 
 	dbSessID := "sess-agy-db"
 	tsDB := &agyActiveTurnState{
-		sessionID:        dbSessID,
-		threadID:         threadID,
-		turnID:           "turn-db-1",
-		preStepIdx:       240,
-		lastUsageStepIdx: 240,
-		dbPath:           dbPath,
+		sessionID:         dbSessID,
+		threadID:          threadID,
+		turnID:            "turn-db-1",
+		preStepIdx:        240,
+		agyTurnUsageState: agyTurnUsageState{lastUsageStepIdx: 240},
+		dbPath:            dbPath,
 	}
 	drv.applyAntigravityUsageUpdate(tsDB, 318757, 1048576)
 	uDB := svc.TokenUsageForSession(dbSessID)

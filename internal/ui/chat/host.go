@@ -33,7 +33,12 @@ type Host interface {
 	SubsystemHost
 	WorkspaceHost
 	SettingsHost
-	FeatureHost
+	ThreadDetailsPort
+	OrchestratorPort
+	ExtensionsPort
+	ExplorerPort
+	DevicesPort
+	ShellAlertsPort
 
 	Material() int
 	Motion() int

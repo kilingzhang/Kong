@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"kong/internal/client/agentchat"
 	"fmt"
 	"strings"
 	"time"
@@ -376,7 +377,7 @@ func (a *Controller) recordAgentItemRestartedDiag(sv *SessionView, ev agentproto
 	})
 }
 
-func (a *Controller) recordAgentOvertakenThoughtsDiag(sessionID, threadID string, settled []AgentStaleThought, viewItems int) {
+func (a *Controller) recordAgentOvertakenThoughtsDiag(sessionID, threadID string, settled []agentchat.StaleThought, viewItems int) {
 	if !a.AgentDiagEnabled() || len(settled) == 0 {
 		return
 	}
@@ -451,13 +452,13 @@ func (a *Controller) recordAgentTurnEndLeftoversDiag(sv *SessionView, ev agentpr
 		if it := sv.ItemByID[id]; it != nil {
 			entry["kind"] = it.Kind
 			entry["command_len"] = len(it.Command)
-			entry["background"] = AgentItemBackgroundRunning(it)
+			entry["background"] = agentchat.ItemBackgroundRunning(it)
 		}
 		entries = append(entries, entry)
 	}
 	for id := range sv.DiagStaleTools {
 		it := sv.ItemByID[id]
-		if ev.Status != "completed" || it == nil || !AgentItemBackgroundRunning(it) {
+		if ev.Status != "completed" || it == nil || !agentchat.ItemBackgroundRunning(it) {
 			delete(sv.DiagStaleTools, id)
 		}
 	}

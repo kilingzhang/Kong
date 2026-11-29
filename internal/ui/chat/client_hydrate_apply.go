@@ -95,7 +95,7 @@ func (a *Controller) syncSessionMetaFromHydrate(sv *SessionView, res agentproto.
 			sv.Status = res.Session.Status
 			if res.Session.Status != "running" {
 				sv.Compacting = false
-				clearAgentSessionRetry(sv)
+				agentchat.ClearSessionRetry(sv.core())
 			}
 		}
 		sv.SetTurnError(res.Session.LastError, "", res.Session.LastErrorActionURL)
@@ -292,17 +292,17 @@ func mergePrevIntoHydratedRenderItem(ri, prev *AgentRenderItem, itemKind string)
 		if ri.DetailMeta.DetailTruncated && prev.DetailMeta.DetailLoading {
 			ri.DetailMeta.DetailLoading = true
 		}
-		preferIncoming := agentShouldPreferIncomingText(prev.Text, ri.Text)
+		preferIncoming := agentchat.ShouldPreferIncomingText(prev.Text, ri.Text)
 		if it.Kind == "user" {
-			preferIncoming = agentPreferIncomingUserText(prev.Text, ri.Text)
+			preferIncoming = agentchat.PreferIncomingUserText(prev.Text, ri.Text)
 		}
 		if !preferIncoming {
 			ri.Text = prev.Text
 		}
-		if !agentShouldPreferIncomingText(prev.ThoughtSummary, ri.ThoughtSummary) {
+		if !agentchat.ShouldPreferIncomingText(prev.ThoughtSummary, ri.ThoughtSummary) {
 			ri.ThoughtSummary = prev.ThoughtSummary
 		}
-		if !agentShouldPreferIncomingText(prev.ThoughtText, ri.ThoughtText) {
+		if !agentchat.ShouldPreferIncomingText(prev.ThoughtText, ri.ThoughtText) {
 			ri.ThoughtText = prev.ThoughtText
 		}
 		if prev.Output != "" && (ri.Output == "" || (strings.HasSuffix(ri.Output, "\n…") && len(prev.Output) > len(ri.Output))) {
@@ -408,7 +408,7 @@ func (ms *agentHydrateMergeState) mergeHydratedTurns(res agentproto.HydrateResul
 					continue
 				}
 			}
-			applyPendingItemApproval(sv, ri)
+			agentchat.ApplyPendingItemApproval(sv.core(), ri)
 			if ri.Kind == "assistant" && ri.Phase != "commentary" {
 				lastTurnAssistant = ri
 			}
@@ -541,8 +541,8 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 		sv.Sched.SchedulerEvents = hydratedSchedEvents
 	}
 	sv.PendingItemApprovals = nil
-	RecomputeAgentBackgroundRunningTools(sv)
-	FinalizeAgentStaleTurnItemsForSession(sv, res.Session)
+	agentchat.RecomputeBackgroundRunningTools(sv.core())
+	agentchat.FinalizeStaleTurnItemsForSession(sv.core(), res.Session)
 	if force {
 		sv.resetRenderCaches()
 		a.resetSessionPaneRenderCaches(res.Session.ID)
@@ -749,19 +749,3 @@ func (sv *SessionView) RebuildItemIndexes() {
 	}
 }
 
-func applyPendingItemApproval(sv *SessionView, ri *AgentRenderItem) {
-	if sv == nil || ri == nil || ri.ID == "" || len(sv.PendingItemApprovals) == 0 {
-		return
-	}
-	pend, ok := sv.PendingItemApprovals[ri.ID]
-	if !ok {
-		return
-	}
-	if ri.ApprovalOutcome == "" && pend.Outcome != "" {
-		ri.ApprovalOutcome = pend.Outcome
-	}
-	if ri.HandlerAttribution == "" && pend.Attribution != "" {
-		ri.HandlerAttribution = pend.Attribution
-	}
-	delete(sv.PendingItemApprovals, ri.ID)
-}

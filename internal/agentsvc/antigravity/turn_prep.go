@@ -426,7 +426,7 @@ func (d *Driver) registerAndEmitAntigravityTurnStart(
 		projectRoot:            proj.RootPath,
 		startedAtMs:            turnStartedAt,
 		preStepIdx:             preStepIdx,
-		lastUsageStepIdx:       preStepIdx,
+		agyTurnUsageState:      agyTurnUsageState{lastUsageStepIdx: preStepIdx},
 		dbPath:                 dbPath,
 		items:                  []agentproto.TurnItem{agentsvc.CloneTurnItem(userItem)},
 		toolIdxByID:            make(map[string]int),

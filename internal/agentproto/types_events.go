@@ -232,34 +232,57 @@ type HydrateResult struct {
 	SupplementalItems []SupplementalHistoryItem `json:"supplemental_items,omitzero"`
 }
 
+// SessionEventChunk carries multi-part chunk framing metadata for large stream deltas.
+type SessionEventChunk struct {
+	ChunkIndex int `json:"chunk_index,omitempty"`
+	ChunkTotal int `json:"chunk_total,omitempty"`
+}
+
+// SessionEventErrorMeta carries warning/verification/reset metadata attached to error or warning events.
+type SessionEventErrorMeta struct {
+	WarningKey      string `json:"warning_key,omitempty"`
+	VerificationURL string `json:"verification_url,omitempty"`
+	ResetAt         string `json:"reset_at,omitempty"`
+}
+
+// SessionEventRetry carries retry backoff metadata for transient provider errors.
+type SessionEventRetry struct {
+	WillRetry        bool  `json:"will_retry,omitempty"`
+	RetryAttempt     int   `json:"retry_attempt,omitempty"`
+	RetryMaxAttempts int   `json:"retry_max_attempts,omitempty"`
+	RetryDelayMs     int64 `json:"retry_delay_ms,omitempty"`
+}
+
+// SessionEventExtensions carries optional artifact, extension, overlay, and swarm payloads.
+type SessionEventExtensions struct {
+	ArtifactCard   *ArtifactCardMeta   `json:"artifact_card,omitempty"`
+	ExtensionEvent *ExtensionEventMeta `json:"extension_event,omitempty"`
+	Overlay        *TurnItemOverlay    `json:"overlay,omitempty"`
+	SwarmDelta     *SwarmBoardDelta    `json:"swarm_delta,omitempty"`
+}
+
 // SessionEvent is a live streamed update emitted to attached session subscribers.
 type SessionEvent struct {
-	Seq                     uint64              `json:"seq,omitempty"`
-	SessionID               string              `json:"session_id"`
-	ThreadID                string              `json:"thread_id,omitempty"`
-	TurnID                  string              `json:"turn_id,omitempty"`
-	ItemID                  string              `json:"item_id,omitempty"`
-	Type                    string              `json:"type"`
-	Phase                   string              `json:"phase,omitempty"`
-	ChunkIndex              int                 `json:"chunk_index,omitempty"`
-	ChunkTotal              int                 `json:"chunk_total,omitempty"`
-	Delta                   string              `json:"delta,omitempty"`
-	Text                    string              `json:"text,omitempty"`
-	WarningKey              string              `json:"warning_key,omitempty"`
-	ThoughtSummary          string              `json:"thought_summary,omitempty"`
-	ThoughtText             string              `json:"thought_text,omitempty"`
-	SummaryIndex            int64               `json:"summary_index,omitempty"`
-	DurationMs              int64               `json:"duration_ms,omitempty"`
-	CompletedAtMs           int64               `json:"completed_at_ms,omitempty"`
-	Status                  string              `json:"status,omitempty"`
-	Title                   string              `json:"title,omitempty"`
-	Error                   string              `json:"error,omitempty"`
-	VerificationURL         string              `json:"verification_url,omitempty"`
-	ResetAt                 string              `json:"reset_at,omitempty"`
-	WillRetry               bool                `json:"will_retry,omitempty"`
-	RetryAttempt            int                 `json:"retry_attempt,omitempty"`
-	RetryMaxAttempts        int                 `json:"retry_max_attempts,omitempty"`
-	RetryDelayMs            int64               `json:"retry_delay_ms,omitempty"`
+	Seq       uint64 `json:"seq,omitempty"`
+	SessionID string `json:"session_id"`
+	ThreadID  string `json:"thread_id,omitempty"`
+	TurnID    string `json:"turn_id,omitempty"`
+	ItemID    string `json:"item_id,omitempty"`
+	Type      string `json:"type"`
+	Phase     string `json:"phase,omitempty"`
+	SessionEventChunk
+	Delta          string `json:"delta,omitempty"`
+	Text           string `json:"text,omitempty"`
+	ThoughtSummary string `json:"thought_summary,omitempty"`
+	ThoughtText    string `json:"thought_text,omitempty"`
+	SummaryIndex   int64  `json:"summary_index,omitempty"`
+	DurationMs     int64  `json:"duration_ms,omitempty"`
+	CompletedAtMs  int64  `json:"completed_at_ms,omitempty"`
+	Status         string `json:"status,omitempty"`
+	Title          string `json:"title,omitempty"`
+	Error          string `json:"error,omitempty"`
+	SessionEventErrorMeta
+	SessionEventRetry
 	WillContinue            bool                `json:"will_continue,omitempty"`
 	BackgroundTaskCount     int                 `json:"background_task_count,omitempty"`
 	BackgroundWakeupPending bool                `json:"background_wakeup_pending,omitempty"`
@@ -274,11 +297,8 @@ type SessionEvent struct {
 	TokenUsage              *TokenUsageSnapshot `json:"tokenUsage,omitempty"`
 	Goal                    *GoalState          `json:"goal,omitempty"`
 	SchedulerEvent          *SchedulerEventMeta `json:"scheduler_event,omitempty"`
-	ArtifactCard            *ArtifactCardMeta   `json:"artifact_card,omitempty"`
-	ExtensionEvent          *ExtensionEventMeta `json:"extension_event,omitempty"`
-	Overlay                 *TurnItemOverlay    `json:"overlay,omitempty"`
-	SwarmDelta              *SwarmBoardDelta    `json:"swarm_delta,omitempty"`
-	RawEvent                json.RawMessage     `json:"rawEvent,omitempty"`
+	SessionEventExtensions
+	RawEvent json.RawMessage `json:"rawEvent,omitempty"`
 }
 
 // BinaryMode values select how Kong resolves external CLI binaries.

@@ -23,7 +23,7 @@ func TestResolveConfigExplicitStateDirIgnoresDiscoveryEnv(t *testing.T) {
 	}
 	want := filepath.Join(stateDir, "server.sock")
 	if len(want) > 96 {
-		want = filepath.Join(os.TempDir(), "kong-"+kongproto.Sha256Hex(stateDir)[:16]+".sock")
+		want = shortUnixSocketPath(stateDir)
 	}
 	if cfg.SocketPath != want {
 		t.Fatalf("socket path: got %q, want isolated %q", cfg.SocketPath, want)
@@ -67,7 +67,7 @@ func TestResolveConfigEnvStateDirIgnoresForeignDiscoverySocket(t *testing.T) {
 	}
 	want := filepath.Join(isolatedDir, "server.sock")
 	if len(want) > 96 {
-		want = filepath.Join(os.TempDir(), "kong-"+kongproto.Sha256Hex(isolatedDir)[:16]+".sock")
+		want = shortUnixSocketPath(isolatedDir)
 	}
 	if cfg.StateDir != filepath.Clean(isolatedDir) {
 		t.Fatalf("state dir: got %q, want %q", cfg.StateDir, isolatedDir)

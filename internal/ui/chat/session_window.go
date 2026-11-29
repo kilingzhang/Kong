@@ -1,9 +1,10 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
+	"kong/internal/ui/kit"
 	"slices"
 	"sort"
 	"strings"
@@ -75,7 +76,7 @@ func BuildKnownTurnFingerprints(sv *SessionView) []agentproto.KnownTurnFingerpri
 			order = append(order, acc)
 		}
 		acc.itemCount++
-		itemActive := !ri.Completed || ri.Status == "running" || AgentItemBackgroundRunning(ri)
+		itemActive := !ri.Completed || ri.Status == "running" || agentchat.ItemBackgroundRunning(ri)
 		if !itemActive && ri.Kind == "subagent" {
 			for _, sub := range ri.Subagents {
 				if agentproto.IsSubagentActiveStatus(sub.Status) {

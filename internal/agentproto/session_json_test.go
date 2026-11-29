@@ -1,0 +1,121 @@
+package agentproto
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestEmbeddedStructWireJSONFlatCompatibility(t *testing.T) {
+	pinned := int64(1700000123)
+	sess := Session{
+		ID:        "s1",
+		ProjectID: "p1",
+		Status:    "idle",
+		SessionUnreadState: SessionUnreadState{
+			HasUnread:      true,
+			LastUnreadKey:  "turn:1",
+			AckedUnreadKey: "turn:0",
+		},
+		SessionBackgroundState: SessionBackgroundState{
+			BackgroundTaskCount:          2,
+			BackgroundTaskStalledSinceMs: 999,
+			TurnStall:                    &SessionStallState{Kind: StallKindSilentOutput, SinceMs: 888},
+			BackgroundWakeupPending:      true,
+		},
+		SessionPinState: SessionPinState{
+			PinnedAt:    &pinned,
+			PinOrderKey: "pin-a",
+		},
+		SessionErrorState: SessionErrorState{
+			LastError:          "boom",
+			LastErrorActionURL: "https://example.invalid/fix",
+		},
+	}
+
+	rawSess, err := json.Marshal(sess)
+	if err != nil {
+		t.Fatalf("marshal Session: %v", err)
+	}
+	var sessMap map[string]any
+	if err := json.Unmarshal(rawSess, &sessMap); err != nil {
+		t.Fatalf("unmarshal Session map: %v", err)
+	}
+	for _, key := range []string{
+		"has_unread", "last_unread_key", "acked_unread_key",
+		"background_task_count", "background_task_stalled_since_ms", "turn_stall", "background_wakeup_pending",
+		"pinned_at", "pin_order_key",
+		"last_error", "last_error_action_url",
+	} {
+		if _, ok := sessMap[key]; !ok {
+			t.Fatalf("expected top-level JSON key %q in Session, got keys: %v", key, sessMap)
+		}
+	}
+	var roundSess Session
+	if err := json.Unmarshal(rawSess, &roundSess); err != nil {
+		t.Fatalf("unmarshal Session: %v", err)
+	}
+	if !roundSess.HasUnread || roundSess.LastUnreadKey != "turn:1" || roundSess.AckedUnreadKey != "turn:0" ||
+		roundSess.BackgroundTaskCount != 2 || !roundSess.BackgroundWakeupPending ||
+		roundSess.PinnedAt == nil || *roundSess.PinnedAt != pinned || roundSess.PinOrderKey != "pin-a" ||
+		roundSess.LastError != "boom" || roundSess.LastErrorActionURL != "https://example.invalid/fix" {
+		t.Fatalf("Session round-trip mismatch: %+v", roundSess)
+	}
+
+	ev := SessionEvent{
+		SessionID: "s1",
+		Type:      "error",
+		SessionEventChunk: SessionEventChunk{
+			ChunkIndex: 1,
+			ChunkTotal: 3,
+		},
+		SessionEventErrorMeta: SessionEventErrorMeta{
+			WarningKey:      "rate_limit",
+			VerificationURL: "https://example.invalid/verify",
+			ResetAt:         "2026-11-29T20:00:00Z",
+		},
+		SessionEventRetry: SessionEventRetry{
+			WillRetry:        true,
+			RetryAttempt:     2,
+			RetryMaxAttempts: 5,
+			RetryDelayMs:     1500,
+		},
+		SessionEventExtensions: SessionEventExtensions{
+			ArtifactCard:   &ArtifactCardMeta{ID: "art-1"},
+			ExtensionEvent: &ExtensionEventMeta{EventID: "ext-1"},
+			Overlay:        &TurnItemOverlay{PluginID: "plugin-1"},
+			SwarmDelta:     &SwarmBoardDelta{SwarmID: "sw-1"},
+		},
+	}
+
+	rawEv, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatalf("marshal SessionEvent: %v", err)
+	}
+	var evMap map[string]any
+	if err := json.Unmarshal(rawEv, &evMap); err != nil {
+		t.Fatalf("unmarshal SessionEvent map: %v", err)
+	}
+	for _, key := range []string{
+		"chunk_index", "chunk_total",
+		"warning_key", "verification_url", "reset_at",
+		"will_retry", "retry_attempt", "retry_max_attempts", "retry_delay_ms",
+		"artifact_card", "extension_event", "overlay", "swarm_delta",
+	} {
+		if _, ok := evMap[key]; !ok {
+			t.Fatalf("expected top-level JSON key %q in SessionEvent, got keys: %v", key, evMap)
+		}
+	}
+	var roundEv SessionEvent
+	if err := json.Unmarshal(rawEv, &roundEv); err != nil {
+		t.Fatalf("unmarshal SessionEvent: %v", err)
+	}
+	if roundEv.ChunkIndex != 1 || roundEv.ChunkTotal != 3 ||
+		roundEv.WarningKey != "rate_limit" || roundEv.VerificationURL != "https://example.invalid/verify" || roundEv.ResetAt != "2026-11-29T20:00:00Z" ||
+		!roundEv.WillRetry || roundEv.RetryAttempt != 2 || roundEv.RetryMaxAttempts != 5 || roundEv.RetryDelayMs != 1500 ||
+		roundEv.ArtifactCard == nil || roundEv.ArtifactCard.ID != "art-1" ||
+		roundEv.ExtensionEvent == nil || roundEv.ExtensionEvent.EventID != "ext-1" ||
+		roundEv.Overlay == nil || roundEv.Overlay.PluginID != "plugin-1" ||
+		roundEv.SwarmDelta == nil || roundEv.SwarmDelta.SwarmID != "sw-1" {
+		t.Fatalf("SessionEvent round-trip mismatch: %+v", roundEv)
+	}
+}

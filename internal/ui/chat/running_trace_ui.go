@@ -249,7 +249,7 @@ func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMin
 	var activeTool *AgentRenderItem
 	for i := len(allWorkItems) - 1; i >= 0; i-- {
 		it := allWorkItems[i]
-		if it != nil && it.Kind != "thought" && !(it.Kind == "plan" && it.Source != "proposed") && (!it.Completed || it.Status == "running") && !AgentItemBackgroundRunning(it) {
+		if it != nil && it.Kind != "thought" && !(it.Kind == "plan" && it.Source != "proposed") && (!it.Completed || it.Status == "running") && !agentchat.ItemBackgroundRunning(it) {
 			activeTool = it
 			break
 		}

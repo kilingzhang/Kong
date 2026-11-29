@@ -1,0 +1,293 @@
+package chat
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo"
+
+	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
+	mobileclient "kong/internal/client/mobile"
+	"kong/internal/client/prefs"
+	companionui "kong/internal/ui/chat/companion"
+	"kong/internal/ui/chat/gitpanel"
+	"kong/internal/ui/chat/wireinspector"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+type fakeGatewayHost struct {
+	gateway.Host
+}
+
+func (fakeGatewayHost) IsAgentIndexLoaded() bool { return false }
+func (fakeGatewayHost) FindSession(string) (agentproto.Session, bool) {
+	return agentproto.Session{}, false
+}
+func (fakeGatewayHost) InvalidateAllWindows() {}
+
+func newTestChatController(host *fakeChatHost) (*Controller, *prefs.Preferences) {
+	p := prefs.Default()
+	rt := gateway.NewRuntime()
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Prefs: &p,
+		Host:  fakeGatewayHost{},
+	})
+	return New(host, mgr, &rt, &p), &p
+}
+
+type fakeChatHost struct {
+	Host
+
+	runtimeReady      bool
+	invalidated       int
+	prefsChanged      int
+	syncedTurnDiffs   map[string]string
+	diagEnabled       bool
+	layout            *kit.WorkspaceLayout
+	clearedWorkingIDs []string
+}
+
+func newFakeChatHost() *fakeChatHost {
+	return &fakeChatHost{
+		syncedTurnDiffs: make(map[string]string),
+		layout:          kit.NewWorkspaceLayout(),
+	}
+}
+
+func (h *fakeChatHost) RuntimeReady() bool                     { return h.runtimeReady }
+func (h *fakeChatHost) InvalidateAllWindows()                  { h.invalidated++ }
+func (h *fakeChatHost) PreferencesChanged()                    { h.prefsChanged++ }
+func (h *fakeChatHost) DiagEnabled() bool                      { return h.diagEnabled }
+func (h *fakeChatHost) Msg() locales.Messages                  { return locales.In("en") }
+func (h *fakeChatHost) EnsureLayout() *kit.WorkspaceLayout     { return h.layout }
+func (h *fakeChatHost) WorkspaceLayout() *kit.WorkspaceLayout  { return h.layout }
+func (h *fakeChatHost) SyncTurnDiffPreviewPanes(sid, d string) { h.syncedTurnDiffs[sid] = d }
+func (h *fakeChatHost) ClearAgentWorkingActivity(sid string) {
+	h.clearedWorkingIDs = append(h.clearedWorkingIDs, sid)
+}
+func (h *fakeChatHost) MaybeApplyUpdateWhenIdle() {}
+func (h *fakeChatHost) MaybeAdvanceServerUpdate() {}
+func (h *fakeChatHost) NotifyAgentTurnStarted(sessionID, workingTitle string) bool {
+	return false
+}
+func (h *fakeChatHost) RecordDiag(category, event string, fields map[string]any) {}
+func (h *fakeChatHost) SyncFilePreviewAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool) {
+}
+func (h *fakeChatHost) MobileRuntime() *mobileclient.Controller  { return nil }
+func (h *fakeChatHost) Companion() *companionui.Controller       { return nil }
+func (h *fakeChatHost) IsBackgrounded() bool                     { return false }
+func (h *fakeChatHost) WindowMinimized() bool                    { return false }
+func (h *fakeChatHost) WindowUnfocused() bool                    { return false }
+func (h *fakeChatHost) IsRemoteDesktopCoveringMainWindow() bool  { return false }
+func (h *fakeChatHost) IsBlockingOverlayOpen() bool              { return false }
+func (h *fakeChatHost) UsesPhoneSessionRoot() bool               { return false }
+func (h *fakeChatHost) PhoneOnSessionList() bool                 { return false }
+func (h *fakeChatHost) CompactWorkspace() bool                   { return false }
+func (h *fakeChatHost) CompactSidebarOpen() bool                 { return false }
+func (h *fakeChatHost) IsDesktopPlatform() bool                  { return true }
+func (h *fakeChatHost) IsCompanionBlock(blk *kit.UIBlock) bool   { return false }
+func (h *fakeChatHost) GitPanel() *gitpanel.Controller           { return nil }
+func (h *fakeChatHost) WireInspector() *wireinspector.Controller { return nil }
+func (h *fakeChatHost) MainWindow() *mygo.Window                 { return nil }
+
+func TestNarrowFeaturePortsSatisfiedByHost(t *testing.T) {
+	var h Host = newFakeChatHost()
+	var (
+		_ ThreadDetailsPort = h
+		_ OrchestratorPort  = h
+		_ ExtensionsPort    = h
+		_ ExplorerPort      = h
+		_ DevicesPort       = h
+		_ ShellAlertsPort   = h
+	)
+}
+
+func TestApplyAgentAttachResultUpdatesViewAndSyncsDiffAndPendingCounts(t *testing.T) {
+	host := newFakeChatHost()
+	ctrl, _ := newTestChatController(host)
+	ctrl.State.Index = agentproto.IndexSnapshot{
+		Sessions: []agentproto.Session{{
+			ID:        "sess-1",
+			ProjectID: "proj-1",
+			Status:    "idle",
+		}},
+	}
+
+	res := agentproto.HydrateResult{
+		LastSeq:      12,
+		Replayed:     true,
+		ActiveTurnID: "turn-2",
+		TurnDiff:     "diff --git a/a.go b/a.go\n+ok\n",
+		Warnings:     []string{"rate limit near"},
+		ModelReroute: "gpt-5.4-fast",
+		Session: agentproto.Session{
+			ID:        "sess-1",
+			ProjectID: "proj-1",
+			Status:    "running",
+		},
+		PendingRequests: []agentproto.PendingRequest{
+			{ID: "req-1", Kind: agentproto.PendingRequestCommandExecution},
+			{ID: "req-2", Kind: agentproto.PendingRequestUserInput},
+		},
+		QueuedTurns: []agentproto.QueuedTurn{
+			{ID: "q-1", Prompt: "next step"},
+		},
+		AnsweredInputs: []agentproto.AnsweredInputRecord{
+			{ID: "ans-1", TurnID: "turn-1", ItemID: "item-1", AtMs: 1700000000000},
+		},
+	}
+
+	if !ctrl.ApplyAgentAttachResult("sess-1", res) {
+		t.Fatal("expected ApplyAgentAttachResult to report state change")
+	}
+	sv := ctrl.State.EnsureSessionView("sess-1")
+	if sv.LastSeq != 12 || sv.ActiveTurnID != "turn-2" || sv.Status != "running" {
+		t.Fatalf("unexpected view header: seq=%d turn=%q status=%q", sv.LastSeq, sv.ActiveTurnID, sv.Status)
+	}
+	if host.syncedTurnDiffs["sess-1"] != res.TurnDiff {
+		t.Fatalf("expected turn diff synced to ExplorerPort, got %q", host.syncedTurnDiffs["sess-1"])
+	}
+	if len(sv.PendingRequests) != 2 || len(sv.Sched.QueuedTurns) != 1 || sv.ModelReroute != "gpt-5.4-fast" {
+		t.Fatalf("unexpected pending/queued/reroute state: reqs=%d queued=%d reroute=%q",
+			len(sv.PendingRequests), len(sv.Sched.QueuedTurns), sv.ModelReroute)
+	}
+	if _, ok := sv.Disclosures.AnsweredUserInputs["ans-1"]; !ok {
+		t.Fatal("expected answered user input recorded on SessionView")
+	}
+
+	// Older attach response must not overwrite newer LastSeq status.
+	stale := agentproto.HydrateResult{
+		LastSeq: 5,
+		Session: agentproto.Session{ID: "sess-1", Status: "idle"},
+	}
+	ctrl.ApplyAgentAttachResult("sess-1", stale)
+	if sv.LastSeq != 12 || sv.Status != "running" {
+		t.Fatalf("stale attach overwrote newer state: seq=%d status=%q", sv.LastSeq, sv.Status)
+	}
+}
+
+func TestControllerEventStreamTurnLifecycleAndBackgroundReconcile(t *testing.T) {
+	host := newFakeChatHost()
+	ctrl, _ := newTestChatController(host)
+	ctrl.State.Index = agentproto.IndexSnapshot{
+		Sessions: []agentproto.Session{{
+			ID:        "sess-stream",
+			ProjectID: "proj-1",
+			Status:    "idle",
+		}},
+	}
+	sv := ctrl.State.EnsureSessionView("sess-stream")
+	sv.Items = []*AgentRenderItem{{
+		ID:         "opt-u1",
+		Kind:       "user",
+		Text:       "run tests",
+		Optimistic: true,
+		SentAtMs:   1000,
+	}}
+	sv.IndexRenderItem(sv.Items[0])
+
+	ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{
+		Seq:       1,
+		SessionID: "sess-stream",
+		TurnID:    "t-1",
+		Type:      "turn_started",
+	})
+	if sv.Status != "running" || sv.ActiveTurnID != "t-1" {
+		t.Fatalf("turn_started did not activate view: status=%q turn=%q", sv.Status, sv.ActiveTurnID)
+	}
+
+	ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{
+		Seq:       2,
+		SessionID: "sess-stream",
+		TurnID:    "t-1",
+		ItemID:    "cmd-1",
+		Type:      "item_started",
+		Item: &agentproto.TurnItem{
+			ID:      "cmd-1",
+			Kind:    "command",
+			Command: "go test ./...",
+			Status:  "running",
+		},
+	})
+	ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{
+		Seq:       3,
+		SessionID: "sess-stream",
+		TurnID:    "t-1",
+		ItemID:    "ans-1",
+		Type:      "agent_delta",
+		Delta:     "Tests are running",
+	})
+
+	cmd := sv.LookupRenderItem("t-1", "cmd-1")
+	if cmd == nil || !agentchat.ItemBackgroundRunning(cmd) {
+		t.Fatalf("expected running command to be flagged background after agent_delta, got %+v", cmd)
+	}
+
+	ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{
+		Seq:       4,
+		SessionID: "sess-stream",
+		TurnID:    "t-1",
+		Type:      "turn_completed",
+		Status:    "completed",
+		TurnItems: []agentproto.TurnItem{
+			{ID: "u-1", Kind: "user", Text: "run tests", Status: "completed"},
+			{ID: "cmd-1", Kind: "command", Command: "go test ./...", Status: "completed"},
+			{ID: "ans-1", Kind: "assistant", Text: "Tests are running — all passed.", Status: "completed"},
+		},
+	})
+
+	if sv.Status != "idle" || sv.ActiveTurnID != "" {
+		t.Fatalf("turn_completed did not settle view: status=%q turn=%q", sv.Status, sv.ActiveTurnID)
+	}
+	if len(sv.Items) != 3 {
+		t.Fatalf("expected 3 reconciled items, got %d", len(sv.Items))
+	}
+	if sv.Items[0].ID != "u-1" || sv.Items[0].Optimistic {
+		t.Fatalf("optimistic user item not reconciled: %+v", sv.Items[0])
+	}
+	if sv.Items[2].Text != "Tests are running — all passed." || !sv.Items[2].Completed {
+		t.Fatalf("assistant item not completed with final text: %+v", sv.Items[2])
+	}
+	// Duplicate/older seq event must be ignored cleanly.
+	ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{
+		Seq:       3,
+		SessionID: "sess-stream",
+		TurnID:    "t-1",
+		ItemID:    "ans-1",
+		Type:      "agent_delta",
+		Delta:     "stale",
+	})
+	if sv.Items[2].Text != "Tests are running — all passed." {
+		t.Fatalf("stale seq event mutated completed text: %q", sv.Items[2].Text)
+	}
+}
+
+func TestAgentPaneFastModeAndExternalURLValidation(t *testing.T) {
+	host := newFakeChatHost()
+	ctrl, p := newTestChatController(host)
+	pv := &PaneView{}
+
+	if ctrl.AgentPaneFastMode(pv) {
+		t.Fatal("default fast mode should be false")
+	}
+	ctrl.AgentSetPaneFastMode(pv, true)
+	if !ctrl.AgentPaneFastMode(pv) || !p.Interface.FastMode || host.prefsChanged != 1 {
+		t.Fatalf("expected fast mode persisted: pane=%v pref=%v prefsChanged=%d", pv.PickerUI.FastMode, p.Interface.FastMode, host.prefsChanged)
+	}
+	ctrl.AgentSetPaneFastMode(pv, true)
+	if host.prefsChanged != 1 || host.invalidated != 1 {
+		t.Fatalf("unchanged fast mode should invalidate instead of saving prefs: prefsChanged=%d invalidated=%d", host.prefsChanged, host.invalidated)
+	}
+
+	if !ctrl.AgentOpenExternalURL("https://example.com/path") {
+		t.Fatal("expected valid https URL accepted")
+	}
+	for _, bad := range []string{"", "   ", "file:///etc/passwd", "javascript:alert(1)", "https://"} {
+		if ctrl.AgentOpenExternalURL(bad) {
+			t.Fatalf("expected invalid URL %q rejected", bad)
+		}
+	}
+}
